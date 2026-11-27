@@ -84,6 +84,9 @@ pub struct PluPreparedRow {
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct PluRegisterSnapshotSummary {
     pub snapshot_at: Option<String>,
+    /// 最後に照合した精算回数の記録があるか。`snapshot_at` が無くてこれが true なら、
+    /// 前に照合した後に照合日時だけが消えている（restore の後。UI-08 が知らせの文を分ける。67 §67.9）
+    pub has_settlement_no: bool,
 }
 
 /// SD の読取りの後の照合の結果（33 §16.3）
@@ -181,11 +184,9 @@ pub fn refresh_plu_register_snapshot_from_sd(
                 return Ok(PluRegisterSnapshotRefresh::SkippedOlder);
             }
             // 既に写した観測。confirm したばかりの枠を、書込みの前の Z004 で未反映へ戻さない。
-            // 照合日時が無い（restore・版上げの後）ときは、等しくても照合して書出しを戻す
-            Some(previous)
-                if settlement_no == previous
-                    && system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?.is_some() =>
-            {
+            // 照合日時が無い（restore の後）ときも照合しない: backup の後にレジへ書いた枠は、
+            // 同じ精算の Z004 に写っていないので、照合すると空きと見て別の商品に割り当てうる
+            Some(previous) if settlement_no == previous => {
                 return Ok(PluRegisterSnapshotRefresh::Unchanged)
             }
             Some(_) => {}
@@ -325,12 +326,14 @@ fn import_plu_register_snapshot(
     tx.commit().map_err(db_tx_error)?;
     Ok(PluRegisterSnapshotSummary {
         snapshot_at: Some(snapshot_at),
+        has_settlement_no: true,
     })
 }
 
 pub fn get_plu_slot_summary(conn: &DbConnection) -> Result<PluRegisterSnapshotSummary, BizError> {
     Ok(PluRegisterSnapshotSummary {
         snapshot_at: system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?,
+        has_settlement_no: system_repo::get_setting(conn, SNAPSHOT_SETTLEMENT_NO_KEY)?.is_some(),
     })
 }
 
@@ -992,7 +995,9 @@ mod tests {
     fn test_prepare_plu_export_req907_requires_snapshot_without_writes() {
         // REQ-907 / 33 §16.3 の gate: 一度も照合していなければ、空きを仮定せずに拒む
         let (_dir, mut conn) = setup_test_db();
-        assert_eq!(get_plu_slot_summary(&conn).unwrap().snapshot_at, None);
+        let summary = get_plu_slot_summary(&conn).unwrap();
+        assert_eq!(summary.snapshot_at, None);
+        assert!(!summary.has_settlement_no);
         let before = reconcile_state(&conn);
         let result = prepare_plu_export(
             &mut conn,
@@ -1245,6 +1250,7 @@ mod tests {
     #[test]
     fn test_refresh_plu_register_snapshot_from_sd_req907_key_comparison() {
         // REQ-907 / 33 §16.3 手順 2〜3: key が無い・より大きいときだけ照合する。ほかは何も変えない
+        // （等しいときは照合日時の有無に依らない。照合日時が無い側は same_day_restore の test）
         let (_dir, mut conn) = setup_test_db();
         let file = |settlement_no: &str| {
             vec![snapshot_bytes(
@@ -1303,24 +1309,24 @@ mod tests {
     }
 
     #[test]
-    fn test_refresh_plu_register_snapshot_from_sd_req907_same_day_restore_reconciles_equal_settlement_no(
+    fn test_refresh_plu_register_snapshot_from_sd_req907_same_day_restore_stays_stopped_on_equal_settlement_no(
     ) {
-        // REQ-907 / 33 §16.3 手順 2・§16.8（owner の決定 TD-947）: その日の照合の後の backup を restore すると
-        // 照合日時が消える。同じ精算回数の SD でも、照合日時が無ければ照合して書出しが通る
+        // REQ-907 / 33 §16.3 手順 2・§16.8（owner の決定 TD-954）: その日の照合の後の backup を restore すると
+        // 照合日時が消える。同じ精算回数の SD では照合せず、書出しは次の精算の SD を読むまで止まる
+        // （等しい SD で照合すると、backup の後にレジへ書いた枠を空きと見て、別の商品に同じ枠を割り当てうる）
         use crate::mnt::backup::{create_backup, restore_backup};
         let (dir, mut conn) = setup_test_db();
         seed_product_for_plu(&conn, "RESTORE-A", "A", 1, false, true);
-        let sd = vec![snapshot_bytes(
-            "0042",
-            &[(217, "12345678EEEEEE".to_string())],
-        )];
-        let refreshed = |conn: &mut DbConnection| {
-            matches!(
-                refresh_plu_register_snapshot_from_sd(conn, &sd).unwrap(),
-                PluRegisterSnapshotRefresh::Refreshed(_)
-            )
+        let sd = |settlement_no: &str| {
+            vec![snapshot_bytes(
+                settlement_no,
+                &[(217, "12345678EEEEEE".to_string())],
+            )]
         };
-        assert!(refreshed(&mut conn));
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("0042")).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
         let backup = create_backup(&conn, &dir.path().join("backups")).unwrap();
         let mut conn = restore_backup(
             conn,
@@ -1328,19 +1334,36 @@ mod tests {
             &dir.path().join("test.db"),
         )
         .unwrap();
-        assert_eq!(get_plu_slot_summary(&conn).unwrap().snapshot_at, None);
+        // 照合日時が無く、精算回数の記録は残る（UI-08 が restore の後の知らせを出す条件。67 §67.9）
+        let summary = get_plu_slot_summary(&conn).unwrap();
+        assert_eq!(summary.snapshot_at, None);
+        assert!(summary.has_settlement_no);
 
-        assert!(refreshed(&mut conn));
+        let before = reconcile_state(&conn);
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("0042")).unwrap(),
+            PluRegisterSnapshotRefresh::Unchanged
+        ));
+        assert_eq!(reconcile_state(&conn), before);
+        let refused = prepare_plu_export(
+            &mut conn,
+            PluExportPrepareRequest {
+                mode: ExportMode::Diff,
+            },
+        );
+        assert!(
+            matches!(refused, Err(BizError::ValidationFailed(ref message)) if message.starts_with("register_snapshot_required"))
+        );
 
-        assert!(get_plu_slot_summary(&conn).unwrap().snapshot_at.is_some());
+        // 次の精算の SD を読むと照合され、書出しが通る
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("0043")).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
         assert_eq!(
             memory_numbers(&prepare(&mut conn, ExportMode::Diff)),
             vec![218]
         );
-        // 照合日時がある間は、等しい精算回数で照合しない（confirm したばかりの枠を守る）
-        let before = reconcile_state(&conn);
-        assert!(!refreshed(&mut conn));
-        assert_eq!(reconcile_state(&conn), before);
     }
 
     #[test]

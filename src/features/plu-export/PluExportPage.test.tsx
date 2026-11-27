@@ -145,6 +145,7 @@ function mockDefaultCommands() {
     status: "ok",
     data: {
       snapshot_at: "2026-08-18T12:00:00",
+      has_settlement_no: true,
     },
   });
 }
@@ -369,6 +370,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         status: "ok",
         data: {
           snapshot_at: "2026-08-20T17:34:05",
+          has_settlement_no: true,
         },
       });
 
@@ -916,8 +918,11 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     ).toBeInTheDocument();
   });
 
-  it("REQ-907 / UI-08-D11: 未照合では warning と売上データ取込みへの導線を出し、書出しへ進めない", async () => {
-    mockGetPluSlotSummary.mockResolvedValue({ status: "ok", data: { snapshot_at: null } });
+  it("REQ-907 / UI-08-D11: 一度も照合していないときは warning と売上データ取込みへの導線を出し、書出しへ進めない", async () => {
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: false },
+    });
 
     renderWithClient(<PluExportPage />);
 
@@ -937,6 +942,42 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(screen.getByRole("button", { name: "全件を書き出す" })).toBeDisabled();
     expect(mockPreparePluExport).not.toHaveBeenCalled();
     expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/バックアップから戻した/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / UI-08-D11: バックアップから戻した後（照合日時が無く、精算回数の記録がある）は、止まった理由と直し方を出し、書出しへ進めない", async () => {
+    // 67 §67.9 の snapshot required after restore（owner の決定 TD-954）: 同じ精算の SD を読み直しても照合しないので、
+    // 「一度読んでください」でなく、次の締めの後に読むことを案内する
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: true },
+    });
+
+    renderWithClient(<PluExportPage />);
+
+    const title = await screen.findByText(
+      "バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません",
+    );
+    const alert = title.closest('[data-slot="alert"]');
+    expect(alert).toHaveAttribute("data-variant", "warning");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(
+      screen.getByText(
+        "次の締め（精算）の後に、売上データ取込みでレジの SD を読むと、書き出せるようになります。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "売上データ取込みへ" })).toHaveAttribute(
+      "href",
+      "/csv-import",
+    );
+    expect(screen.queryByText("レジの登録状況がまだ読まれていません")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("売上データ取込みでレジの SD を一度読んでください。"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "差分を書き出す" })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole("button", { name: "全件" }));
+    expect(screen.getByRole("button", { name: "全件を書き出す" })).toBeDisabled();
+    expect(mockPreparePluExport).not.toHaveBeenCalled();
   });
 
   it("REQ-907 / UI-08-D11: 照合済みでは最終照合日時の 1 行だけを出し、Z004 を選ぶ step と件数の要約を持たない", async () => {

@@ -273,7 +273,7 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 - TSV保存後、利用者が「この書出しを未反映から外す」を明示実行 → CMD-08 confirm_plu_export_saved
 
 **【利用者操作フロー】**
-1. 未照合なら売上データ取込みで SD を一度読む導線を先に出す。最終照合日時は above the fold に 1 行で表示する
+1. 未照合なら売上データ取込みへの導線を先に出す（文は、一度も照合していないときと、restore の後に書出しが止まっているときで分ける。67 §67.9）。最終照合日時は above the fold に 1 行で表示する
 2. Diff / Full を選び、対象件数、保存後に必要なPCツール/SDカード/レジ操作を確認する
 3. `prepare_plu_export` でTSVを生成し、Tauri native save dialog で保存先を選ぶ
 4. 保存失敗またはキャンセル時は `plu_dirty` を変更せず、再保存・再生成できる

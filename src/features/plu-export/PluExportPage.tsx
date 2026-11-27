@@ -239,6 +239,9 @@ export function PluExportPage() {
   const isBusy = status === "preparing";
   const dirtyCount = dirtyQuery.data?.length ?? 0;
   const snapshotAt = slotSummaryQuery.data?.snapshot_at ?? null;
+  // 照合日時が無く精算回数の記録がある = 前に照合した後に照合日時が消えた（restore の後）。
+  // 同じ精算の SD を読み直しても照合しないので、文を分ける（67 §67.9、33 §16.8）
+  const stoppedAfterRestore = slotSummaryQuery.data?.has_settlement_no === true;
 
   async function savePreparedFile(nextPrepared: PluExportPrepareResponse) {
     const targetPath = await save({
@@ -385,9 +388,17 @@ export function PluExportPage() {
       {slotSummaryQuery.isSuccess && snapshotAt === null ? (
         <Alert variant="warning">
           <AlertTriangle />
-          <AlertTitle>レジの登録状況がまだ読まれていません</AlertTitle>
+          <AlertTitle>
+            {stoppedAfterRestore
+              ? "バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません"
+              : "レジの登録状況がまだ読まれていません"}
+          </AlertTitle>
           <AlertDescription className="space-y-3">
-            <p>売上データ取込みでレジの SD を一度読んでください。</p>
+            <p>
+              {stoppedAfterRestore
+                ? "次の締め（精算）の後に、売上データ取込みでレジの SD を読むと、書き出せるようになります。"
+                : "売上データ取込みでレジの SD を一度読んでください。"}
+            </p>
             <Button asChild variant="outline" size="sm">
               <Link to="/csv-import">売上データ取込みへ</Link>
             </Button>

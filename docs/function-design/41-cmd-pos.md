@@ -614,7 +614,7 @@ fn get_plu_slot_summary(
 ) -> Result<PluRegisterSnapshotSummary, CmdError>
 ```
 
-`app_settings` から最後に照合した日時（`snapshot_at`）だけを read-only で返す。未照合は null。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
+`app_settings` から最後に照合した日時（`snapshot_at`。未照合は null）と、最後に照合した精算回数の記録があるか（`has_settlement_no`。UI-08 が未照合の知らせの文を分ける。[67 §67.9](67-ui-plu-export.md)）を read-only で返す。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
 
 ---
 
