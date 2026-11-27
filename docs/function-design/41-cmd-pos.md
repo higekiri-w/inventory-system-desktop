@@ -575,12 +575,13 @@ prepared_rows: Vec<PluPreparedRow> // prepare が返した exact memory_no / pro
 struct PluExportConfirmResponse {
     updated_count: usize,            // 未反映から外した商品の数
     confirmed_at: String,
-    remaining_products: Vec<PluRemainingProduct>, // 保存の後に出力の行が変わっていて、未反映のまま残した商品（33 §16.5）。UI がその場で名指しして知らせる（67 §67.9）
+    remaining_products: Vec<PluRemainingProduct>, // 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）。UI がその場で名指しして、理由ごとの文で知らせる（67 §67.9）
 }
 
 struct PluRemainingProduct {
     product_code: String,
     name: String,
+    reason: PluRemainingReason, // wire は `representative_changed`（代表の商品が代わった） | `content_changed`（出力の行の中身が変わった）。見分けは BIZ-04（33 §16.5）
 }
 ```
 
@@ -595,7 +596,7 @@ struct PluRemainingProduct {
 - `prepare_plu_export` はファイル生成だけであり、保存キャンセル、保存失敗、PCツール投入失敗を回復できるように `plu_dirty` を残す
 - `confirm_plu_export_saved` は利用者が保存済み扱いにすると明示した後だけ呼ぶ
 - product_codes と memory_no は prepare 結果の exact set とし、prepare後に別商品・別 slot が変化しても巻き込まない
-- 保存の後に出力の行が変わった商品（照合の値が今の商品と合わない行の、今も対象の商品）は未反映に残し、error にせず結果の `remaining_products` で返す（外せる行は外す。D-168、33 §16.5）
+- 照合の値が今の商品と合わない行の、今も対象の商品は未反映に残し、error にせず結果の `remaining_products` で理由つきで返す（外せる行は外す。D-168、33 §16.5）
 
 ---
 

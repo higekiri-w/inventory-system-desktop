@@ -16,6 +16,7 @@ import {
   type PluExportPrepareResponse,
   type PluExportConfirmResponse,
   type PluPreparedRow,
+  type PluRemainingReason,
 } from "@/lib/bindings";
 import { formatLengthOrPlain } from "@/features/stock-inquiry/lib/format-stock-display";
 import { formatDateTime } from "@/lib/date-time";
@@ -66,6 +67,14 @@ const PENDING_PLU_EXPORT_KEYS = [
 /** UI-08-D4・D10（67 §67.9 の failure note before confirm）: 保存の後と復帰の Alert の両方に出す 1 つの文 */
 const IMPORT_FAILURE_RECOVERY_NOTE =
   "PCツールに取り込めなかった場合は、差分または全件を書き出し直してください。前に保存したファイルは取り込まないでください（保存の後にレジの登録状況が変わっていると、レジの登録を上書きします）。";
+
+/** 67 §67.9 の remaining after confirm: 未反映に残した理由ごとの本文（33 §16.5） */
+const REMAINING_REASON_NOTES: Record<PluRemainingReason, string> = {
+  representative_changed:
+    "保存の後に、同じJANの代表の商品が代わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
+  content_changed:
+    "保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
+};
 
 const MODE_OPTIONS = [
   { value: "diff", label: "差分", description: "未反映の商品だけ" },
@@ -330,7 +339,7 @@ export function PluExportPage() {
   const displayCount = pendingExport?.count ?? prepared?.count;
   const displayEncoding = pendingExport?.encoding ?? prepared?.encoding;
   const displaySavedPath = pendingExport?.savedPath ?? savedPath;
-  // 33 §16.5: 保存の後に出力の行が変わっていて、未反映のまま残した商品
+  // 33 §16.5: 保存した行が今の商品と合わず、未反映に残した商品
   const remainingProducts = confirmResult?.remaining_products ?? [];
   const excludedProducts = prepared?.excluded ?? [];
   const showPendingRecovery =
@@ -511,16 +520,21 @@ export function PluExportPage() {
               <AlertTriangle />
               <AlertTitle>未反映のまま残した商品があります</AlertTitle>
               <AlertDescription className="space-y-3">
-                <p>
-                  保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。
-                </p>
-                <ul className="list-disc pl-5">
-                  {remainingProducts.map((product) => (
-                    <li key={product.product_code}>
-                      {product.name}（{product.product_code}）
-                    </li>
-                  ))}
-                </ul>
+                {(Object.keys(REMAINING_REASON_NOTES) as PluRemainingReason[]).map((reason) => {
+                  const products = remainingProducts.filter((p) => p.reason === reason);
+                  return products.length > 0 ? (
+                    <div key={reason} className="space-y-3">
+                      <p>{REMAINING_REASON_NOTES[reason]}</p>
+                      <ul className="list-disc pl-5">
+                        {products.map((product) => (
+                          <li key={product.product_code}>
+                            {product.name}（{product.product_code}）
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null;
+                })}
               </AlertDescription>
             </Alert>
           ) : null}

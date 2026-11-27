@@ -33,7 +33,7 @@ function PluExportPage(): JSX.Element
 7. 保存成功後は `target_product_codes`、prepared rows（memory No. と照合の値）、保存先、件数、文字コード、保存日時を復帰用 `localStorage` に保存する。PLUファイル本文 (`bytes_base64`) は保存しない
 8. 画面再表示時に保存済み未確認の復帰状態があれば、ページ上部に `保存済みで未確認のPLU書出しがあります` を表示し、同じ exact product_code set で未反映解除できる導線を出す。保存日時は保存形の `savedAt`（`toISOString()` の UTC）を読むときだけローカル時刻へ直し、`YYYY-MM-DD HH:mm:ss` で出す（解釈できない値はそのまま出す）。保存する形は変えない
 9. 利用者が保存済み扱いを確認した場合だけ `commands.confirmPluExportSaved({ product_codes, prepared_rows })` を呼ぶ。復帰状態がある場合は復帰状態の `targetProductCodes` / `preparedRows` を使い、現在の差分一覧から再計算しない
-10. confirm成功後に D-052-C14 の SSOT helper を適用し、復帰状態を削除して未反映解除結果を表示する。結果の `remaining_products`（保存の後に出力の行が変わっていて、BIZ-04 が未反映に残した、今も対象の商品。33 §16.5）が空でなければ、その場で商品名と商品コードを名指しして書き出し直すよう知らせる（§67.9）。外した商品が 1 件も無ければ「未反映から外しました」は出さない
+10. confirm成功後に D-052-C14 の SSOT helper を適用し、復帰状態を削除して未反映解除結果を表示する。結果の `remaining_products`（保存した行が今の商品と合わず、BIZ-04 が未反映に残した、今も対象の商品。33 §16.5）が空でなければ、その場で商品名と商品コードを名指しして、`reason` ごとの文で書き出し直すよう知らせる（§67.9）。外した商品が 1 件も無ければ「未反映から外しました」は出さない
 
 ## 67.5 Design Decisions
 
@@ -87,7 +87,7 @@ function PluExportPage(): JSX.Element
 | `commands.listPluDirty()` | none | `ProductResponse[]` | 差分対象一覧（`plu_target=1`・`plu_dirty=1`・未廃番、D-028）。0件は空状態でエラーではない |
 | `commands.getPluSlotSummary()` | なし | `snapshot_at` | 最終照合日時を above the fold に表示。null なら売上データ取込みへの導線 |
 | `commands.preparePluExport({ mode })` | `"diff"` / `"full"` | `bytes_base64`, `suggested_filename`, `content_type`, `encoding`, `count`, `target_product_codes`, `prepared_rows[memory_no, content_hash]`, `excluded` | 未照合は `register_snapshot_required`。`no_free_slot` を含む要修正は生成から除外。slot 予約・external の採用は永続化し、成功後は D-052-C18 の SSOT helper を適用 |
-| `commands.confirmPluExportSaved({ product_codes, prepared_rows })` | prepare結果の `target_product_codes` / `prepared_rows` | `updated_count`, `confirmed_at`, `remaining_products[product_code, name]` | 保存済み確認。成功後は D-052-C14 の SSOT helper を適用。`remaining_products` が空でなければ名指しで知らせる |
+| `commands.confirmPluExportSaved({ product_codes, prepared_rows })` | prepare結果の `target_product_codes` / `prepared_rows` | `updated_count`, `confirmed_at`, `remaining_products[product_code, name, reason]` | 保存済み確認。成功後は D-052-C14 の SSOT helper を適用。`remaining_products` が空でなければ、`reason` ごとの文で名指しして知らせる |
 
 `target_product_codes` はprepare時のexact setである。confirm時にUIが現在の差分一覧から再計算しない。
 
@@ -134,7 +134,7 @@ function PluExportPage(): JSX.Element
 - excluded list title: `書出しに含めなかった商品（要修正）`
 - excluded reasons: `JAN未登録` / `JANが13桁ではありません` / `JANのチェックディジットが不正です` / `同じJANの商品で売価または税率が一致していません`
 - import note: `Diff / Full ともレジへ投入できます。`
-- remaining after confirm（33 §16.5、D-168。warning の Alert）: title `未反映のまま残した商品があります`、本文 `保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。` と、残した商品の `{商品名}（{商品コード}）` の一覧
+- remaining after confirm（33 §16.5、D-168。warning の Alert）: title `未反映のまま残した商品があります`。本文は `reason` ごとに、文と、その理由で残した商品の `{商品名}（{商品コード}）` の一覧を出す（owner の決定 2026-11-27、repo 外の回答台帳 TD-951）。`representative_changed`: `保存の後に、同じJANの代表の商品が代わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。`、`content_changed`: `保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。`
 - restored pending title: `保存済みで未確認のPLU書出しがあります`
 - discard button: `破棄して再書出し`
 

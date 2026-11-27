@@ -62,6 +62,12 @@ struct PluExportConfirmResult {
 struct PluRemainingProduct {
     product_code: String,
     name: String,
+    reason: PluRemainingReason, // 残した理由（§16.5）
+}
+
+enum PluRemainingReason { // wire は snake_case
+    RepresentativeChanged, // `representative_changed`: 保存の後に、同じ JAN の代表の商品が代わった
+    ContentChanged,        // `content_changed`: 代表は同じで、出力の行の中身が変わった
 }
 ```
 
@@ -175,7 +181,7 @@ prepare が返した exact `memory_no` / product_code set を **1 transaction** 
 
 - 出力の行の照合（D-160 (5)、D-168）: 行ごとに、その枠の JAN の今の対象の商品の全員から prepare と同じ規則（§16.4 手順 3 の代表行、IO-04 の 1 行）で照合の値を求め直し、request の `content_hash` と比べる。合否はこの値（file に書く行の byte 列）だけで決める。
 - 一致する product 行: `reserved -> active`、`activated_at=now`（照合で既に active なら維持）。対象群を `plu_dirty=0`, `plu_exported_at=now` にする。`updated_count` は、このうち確認の前に `plu_dirty=1` だった商品の数（反映済みだった商品を、外した数に入れない）。
-- 一致しない product 行（保存の後に名称・売価・税率・部門リンクのどれかが変わって行が変わった、群が不一致になった、群の代表が替わった、今の商品を PLU の文字コードで表せず行を作れない、対象の商品が無くなった）: 枠を変えず、その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を未反映にして `remaining_products`（商品コードと名称）で返す。反映済みだった商品も `plu_dirty=1` にする（共有 JAN の代表を廃番にした後は、残った商品が新しい代表になり、レジの行を書き直す要がある。owner の決定 2026-11-27、repo 外の回答台帳 TD-947）。もう対象でない商品（廃番・対象外）は変えず、返さない。`remaining_products` の商品はどれも未反映の一覧（§16.6.1）にあり、次の Diff の候補になる。error にしない（ほかの行は外す）。UI がその場で名指しして、書き出し直すよう知らせる（[67 §67.9](67-ui-plu-export.md)）。保存した file はその商品の古い内容を持つので、外すと店主が直した値がレジへ行かないまま反映済みになる。
+- 一致しない product 行（保存の後に名称・売価・税率・部門リンクのどれかが変わって行が変わった、群が不一致になった、群の代表が替わった、今の商品を PLU の文字コードで表せず行を作れない、対象の商品が無くなった）: 枠を変えず、その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を未反映にして `remaining_products`（商品コード・名称・理由）で返す。理由は行ごとに 1 つで、今の群の代表（最小の商品コード）が保存の時点の代表（`target_product_codes` の最小の商品コード。prepare は群の全員を入れる。§16.4 手順 3）と違えば `representative_changed`、同じなら `content_changed`（知らせの文を場合で分ける。owner の決定 2026-11-27、repo 外の回答台帳 TD-951）。反映済みだった商品も `plu_dirty=1` にする（共有 JAN の代表を廃番にした後は、残った商品が新しい代表になり、レジの行を書き直す要がある。owner の決定 2026-11-27、repo 外の回答台帳 TD-947）。もう対象でない商品（廃番・対象外）は変えず、返さない。`remaining_products` の商品はどれも未反映の一覧（§16.6.1）にあり、次の Diff の候補になる。error にしない（ほかの行は外す）。UI がその場で名指しして、理由ごとの文で書き出し直すよう知らせる（[67 §67.9](67-ui-plu-export.md)）。保存した file はその商品の古い内容を持つので、外すと店主が直した値がレジへ行かないまま反映済みになる。
 - retry: 既に同じ結果へ遷移済みなら idempotent success とする。別 JAN / 別 status への変化は拒否する。
 - operation_logs: 外した product 件数（`updated_count`）、残した件数、confirmed_at を記録し、実コードを記録しない。
 

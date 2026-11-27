@@ -1471,11 +1471,19 @@ export type PluRegisterSnapshotSummary = {
 	snapshot_at: string | null,
 };
 
-// 保存の後に出力の行が変わっていて、未反映のまま残した商品
+// 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
 export type PluRemainingProduct = {
 	product_code: string,
 	name: string,
+	reason: PluRemainingReason,
 };
+
+// 未反映に残した理由。UI-08 が知らせの文を分ける（67 §67.9）
+export type PluRemainingReason =
+// 保存の後に、同じ JAN の代表の商品が代わった
+"representative_changed" |
+// 保存の後に、出力の行の中身が変わった（代表は同じ）
+"content_changed";
 
 // §43.8.2
 export type PrepareOffsiteMediumRequest = {

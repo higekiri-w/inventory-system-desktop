@@ -94,7 +94,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 |-----------|------|-----------|------|
 | get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
 | prepare_plu_export | ExportMode（'full' / 'diff'） | BIZ-04 | PluExportPreparedResult（tsv_output, count, target_product_codes, prepared_rows[memory_no, content_hash], excluded〈no_free_slot含む〉） |
-| confirm_plu_export_saved | product_codes[], prepared_rows[memory_no, content_hash] | BIZ-04 | PluExportConfirmResult（updated_count, confirmed_at, remaining_products〈保存の後に出力の行が変わって未反映のまま残した商品〉） |
+| confirm_plu_export_saved | product_codes[], prepared_rows[memory_no, content_hash] | BIZ-04 | PluExportConfirmResult（updated_count, confirmed_at, remaining_products〈保存した行が今の商品と合わず未反映に残した商品。理由つき〉） |
 | list_plu_dirty | なし | BIZ-04経由 | Vec\<ProductResponse\>（plu_target=1・plu_dirty=1・未廃番の商品一覧。D-028） |
 
 ### CMD-09: 売上集計コマンド群

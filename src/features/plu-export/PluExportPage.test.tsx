@@ -571,7 +571,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
       data: {
         updated_count: 0,
         confirmed_at: "2026-07-01T12:00:00",
-        remaining_products: [{ product_code: "PLU-001", name: "赤い毛糸（改）" }],
+        remaining_products: [
+          { product_code: "PLU-001", name: "赤い毛糸（改）", reason: "content_changed" },
+        ],
       },
     });
 
@@ -595,9 +597,44 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         "保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
       ),
     ).toBeInTheDocument();
+    // TD-951: 中身が変わった商品に、代表の交代の文を出さない
+    expect(within(statusRegion).queryByText(/代表の商品が代わったため/)).not.toBeInTheDocument();
     // 1 件も外れていないので、外した知らせは出さない
     expect(screen.queryByText("未反映から外しました")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(PLU_EXPORT_PENDING_STORAGE_KEY)).toBeNull();
+  });
+
+  it("REQ-907 / 33 §16.5・67 §67.9（owner の決定 TD-951）: 代表の商品が代わって残した商品は、その理由で知らせる", async () => {
+    const user = userEvent.setup();
+    mockSave.mockResolvedValue("/home/kosei/PLU_20260701.txt");
+    mockWriteFile.mockResolvedValue(undefined);
+    mockConfirmPluExportSaved.mockResolvedValue({
+      status: "ok",
+      data: {
+        updated_count: 0,
+        confirmed_at: "2026-07-01T12:00:00",
+        remaining_products: [
+          { product_code: "PLU-002", name: "青い毛糸", reason: "representative_changed" },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+    await user.click(await screen.findByRole("button", { name: "この書出しを未反映から外す" }));
+
+    await screen.findByText("未反映のまま残した商品があります");
+    const statusRegion = expectStatusRegionBeforeContent();
+    expect(
+      within(statusRegion).getByText(
+        "保存の後に、同じJANの代表の商品が代わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
+      ),
+    ).toBeInTheDocument();
+    expect(within(statusRegion).getByText("青い毛糸（PLU-002）")).toBeInTheDocument();
+    // 商品の中身は変わっていないので、中身が変わった文は出さない
+    expect(
+      within(statusRegion).queryByText(/商品の内容（名称・売価・税率・部門）が変わったため/),
+    ).not.toBeInTheDocument();
   });
 
   it("REQ-907 / 33 §16.5: 行が変わっていない商品が外れ、残った商品だけを知らせる", async () => {
@@ -609,7 +646,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
       data: {
         updated_count: 1,
         confirmed_at: "2026-07-01T12:00:00",
-        remaining_products: [{ product_code: "PLU-002", name: "青い毛糸" }],
+        remaining_products: [
+          { product_code: "PLU-002", name: "青い毛糸", reason: "content_changed" },
+        ],
       },
     });
 

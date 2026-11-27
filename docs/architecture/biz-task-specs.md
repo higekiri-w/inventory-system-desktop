@@ -361,7 +361,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 1. `refresh_plu_register_snapshot_from_sd` は SD の読取りの窓の中の Z004 から精算回数が最大の 1 本を選び、IO-02 の `(memory_no, raw_code)` を 1 TX で 4 status と照合し、日時を保存する（件数は operation_logs だけ）。一度も照合していなければ prepare を `register_snapshot_required` で拒否する
 2. prepare は sticky slot を再利用し、同一コードの `external` slot があればそれを `active` として採用し、それ以外の未割当 JAN に最小 `free` を `reserved` として 1 TX で予約する。空きなしは該当 JAN だけ要修正へ送る
 3. Diff は dirty 対象、Full は対象の JAN の app 管理 reserved / active。external / free、対象の商品を持たない JAN の slot と要修正中の既存 slot は出力しない
-4. confirm は exact memory No. を再検証し、prepare が返した行の照合の値を今の商品から求め直して、一致する行だけ reserved→active にして対象商品を反映済みにする。保存の後に出力の行が変わった商品は未反映のまま残して結果に返す（33 §16.5、D-168）
+4. confirm は exact memory No. を再検証し、prepare が返した行の照合の値を今の商品から求め直して、一致する行だけ reserved→active にして対象商品を反映済みにする。一致しない行の今も対象の商品は未反映にして、理由（代表の商品が代わった／出力の行の中身が変わった）つきで結果に返す（33 §16.5、D-168）
 5. `plu_target` 1→0、廃番化、JAN 変更では枠を変えない（解放しない、clear 行を書かない。D-117）
 
 **制御構造**:

@@ -103,11 +103,22 @@ pub struct PluExportConfirmRequest {
     pub prepared_rows: Vec<PluPreparedRow>,
 }
 
-/// 保存の後に出力の行が変わっていて、未反映のまま残した商品
+/// 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PluRemainingProduct {
     pub product_code: String,
     pub name: String,
+    pub reason: PluRemainingReason,
+}
+
+/// 未反映に残した理由。UI-08 が知らせの文を分ける（67 §67.9）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PluRemainingReason {
+    /// 保存の後に、同じ JAN の代表の商品が代わった
+    RepresentativeChanged,
+    /// 保存の後に、出力の行の中身が変わった（代表は同じ）
+    ContentChanged,
 }
 
 /// PLU保存済み確認結果
@@ -552,6 +563,13 @@ pub fn confirm_plu_export_saved(
                     plu_dirty: Some(true),
                     ..Default::default()
                 };
+                // 代表は群の最小の商品コード（group_representative）。保存の時点の群は行の商品の全員
+                let current_first = group.iter().map(|p| &p.product.product_code).min();
+                let reason = if current_first != row.target_product_codes.iter().min() {
+                    PluRemainingReason::RepresentativeChanged
+                } else {
+                    PluRemainingReason::ContentChanged
+                };
                 for product in row_products {
                     if !group
                         .iter()
@@ -565,6 +583,7 @@ pub fn confirm_plu_export_saved(
                     remaining_products.push(PluRemainingProduct {
                         product_code: product.product_code,
                         name: product.name,
+                        reason,
                     });
                 }
                 continue;
@@ -1818,6 +1837,8 @@ mod tests {
             vec![PluRemainingProduct {
                 product_code: "ROW-HEAD".to_string(),
                 name: "B-HEAD".to_string(),
+                // TD-951: 代表は同じで、行の中身が変わった
+                reason: PluRemainingReason::ContentChanged,
             }]
         );
         assert_eq!(result.updated_count, 2);
@@ -1874,6 +1895,7 @@ mod tests {
             vec![PluRemainingProduct {
                 product_code: "ENC-B".to_string(),
                 name: "毛糸🧶".to_string(),
+                reason: PluRemainingReason::ContentChanged,
             }]
         );
         assert_eq!(dirty_codes(&conn), vec!["ENC-B"]);
@@ -1968,6 +1990,8 @@ mod tests {
             vec![PluRemainingProduct {
                 product_code: "REP-B".to_string(),
                 name: "NameB".to_string(),
+                // TD-951: 代表（REP-A）が廃番で抜け、REP-B が代表に代わった
+                reason: PluRemainingReason::RepresentativeChanged,
             }]
         );
         assert_eq!(dirty_codes(&conn), vec!["REP-B"]);
