@@ -6,7 +6,7 @@
 
 - Risk: R4
 - Plan Commit: d278bb1c98f6cd9ecbb26334d0716afe3b4105ac
-- Amendments: none
+- Amendments: c3b110c34038143eadcc7e04f2ec48d1f86abeaf
 
 `Plan Commit`・`Amendments` は `scripts/plan-approve.sh` が書く（手で写さない）。
 
