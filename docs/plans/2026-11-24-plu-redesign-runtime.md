@@ -108,7 +108,7 @@ D-160 (1) のとおり 1 本の lane。分けるべき技術の理由は見つ�
 - AC6（S6・S7）: 商品一覧に「PLU」列・PLU表示・一括操作が無く、URL の `plu` を無視する。商品フォームに「レジメモリNo.」が無い（T17〜T19）。
 - AC7（S8）: T13 は実装の前に red（`cd src-tauri && cargo test --lib -- test_update_product_req907_name_department_tax_change_sets_plu_dirty` が exit 101）、実装の後に exit 0。原価だけ・単位だけ・同じ値の更新では立てない。共有 JAN の片方だけ税率を変えると、その JAN は Diff・Full とも `group_price_mismatch` で除外される。保存の後に出力の行（S8 の照合の値の入力）が変わった商品は、復帰状態を経ても「未反映から外す」で未反映のまま残り、その場で名指しの知らせが出て、行が変わっていない商品だけが外れる: 名称の先頭の 1 文字を変えた商品は残り、CP932 の 16 バイトへの切り詰めで落ちる末尾だけを変えた商品は外れる。共有 JAN の代表の商品を廃番にした後の「未反映から外す」は、残った今も対象の商品を未反映にして返し、その商品が未反映の一覧と次の差分に出る（TD-947）。名指しの知らせは理由で分かれ、代表の商品が代わった行は「代表の商品が代わったため」、出力の行の中身が変わった行は前からの文のまま（TD-951）（T13・T20・T33）。
 - AC8（S9）: `restore_backup` の後、返った接続に `plu_register_snapshot_at` が無く、`plu_register_snapshot_settlement_no` は backup の値のまま。書出しは `register_snapshot_required` で拒まれる。key の削除が失敗すると `restore_backup` は失敗を返して元の DB に戻り、復元した DB の接続は公開されない（T16）。
-- AC9: Test Plan の mutation（M1〜M10・M14〜M17・M20）を 1 つずつ注入すると、名指しの test が red（Rust は `cargo test --lib -- <test 名>` が exit 101、frontend は `npm test -- <test の file>` が exit 1）になり、戻すと exit 0。
+- AC9: Test Plan の mutation（M1〜M10・M14〜M17・M20・M21〜M28）を 1 つずつ注入すると、名指しの test が red（Rust は `cargo test --lib -- <test 名>` が exit 101、frontend は `npm test -- <test の file>` が exit 1）になり、戻すと exit 0。
 - AC10（撤去の検査）: `rg -n 'release_pending|released_at|PLU_CLEAR_ROW_ENABLED|release_plu_slot_for_jan|bulk_set_plu_target|bulkSetPluTarget|find_products_for_bulk_plu_target|PluMigrationFilter|over_limit_warning|PluPreparedRowKind|PluExportRowKind|plu_memory_no|plu_register_snapshot_summary|importPluRegisterSnapshot|clear_row_enabled|with_clear_enabled|append_clear_rows' src src-tauri/src src-tauri/tests` の当たりが、`schema_v5.rs`・この lane の `schema_v<N>.rs`・`migration.rs` の v5 の test・UI-08 の旧い復帰状態を捨てる test だけ。`rg -c 'runtime の状態' docs --glob '!docs/archive/**' --glob '!docs/plans/**' --glob '!docs/research/**' --glob '!docs/decision-log.md' --glob '!docs/backlog.md'` が 0 件（起票の時点の `1edcedc3` は 6 file で 11 行: biz-task-specs 3・cmd-task-specs 2・io-task-specs 1・ui-task-specs 3・plu-tables 1・33 1。どれも PLU の注記）。
 - AC11（gate）: `docs/DEV_WORKFLOW.md` Verification Gates の Rust・bindings・frontend・traceability・docs の command が全部通り、`bash scripts/doc-consistency-check.sh` が ERROR 0。`cargo check --release` が通る（L3 の前）。
 
@@ -133,10 +133,10 @@ D-160 (1) のとおり 1 本の lane。分けるべき技術の理由は見つ�
 |---|---|---|---|---|
 | MNT-03-D9 の後の migration（D-117 (1)） | plu-tables の migration、22 の新しい節 | S1 | T1〜T4 | 非対象（L3 は空の DB。行のある DB は T1〜T4） |
 | BIZ-04-D3 / SPEC-PLS-D2 照合の表 | 33 §16.3 | S3 | T7・T8 | L3-1（照合が走ること。表の行は T7） |
-| D-117 (3) 精算回数の選択と key | 33 §16.3 手順 1〜3 | S3 | T5・T6 | L3-2 |
+| D-117 (3) 精算回数の選択と key | 33 §16.3 手順 1〜3 | S3 | T5・T6・T34 | L3-2 |
 | gate `register_snapshot_required` | 33 §16.3・§16.9 | S3・S5 | T9・T20 | L3-1 |
 | BIZ-04-D4 prepare（sticky・clear 無し・Diff の群） | 33 §16.4 | S2・S8 | T10・T12・T13・T28 | L3-4 |
-| BIZ-04-D5 confirm（IO-04 の行の byte 列が今と一致する分だけ外す） | 33 §16.5、41 §17.6、67 §67.8.1 | S2（clear の confirm を外す）・S8・S5 | T10・T13・T20 と既存の confirm の test | L3-4 |
+| BIZ-04-D5 confirm（IO-04 の行の byte 列が今と一致する分だけ外す） | 33 §16.5、41 §17.6、67 §67.8.1 | S2（clear の confirm を外す）・S8・S5 | T10・T13・T20・T33 と既存の confirm の test | L3-4 |
 | BIZ-04-D6 枠を解放しない | 33 §16.6、30 §4.4 4b | S2 | T11 | 非対象（BIZ） |
 | IO-04-D2・D4（IO-04-D3 の撤去） | 25 §12 | S2 | T23 | 非対象（D-168） |
 | BIZ-08 手順 10 | 37 §37.9 | S3 | T14 | L3-1 |
