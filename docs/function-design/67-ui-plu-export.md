@@ -33,7 +33,7 @@ function PluExportPage(): JSX.Element
 7. 保存成功後は `target_product_codes`、prepared rows（memory No. と照合の値）、保存先、件数、文字コード、保存日時を復帰用 `localStorage` に保存する。PLUファイル本文 (`bytes_base64`) は保存しない
 8. 画面再表示時に保存済み未確認の復帰状態があれば、ページ上部に `保存済みで未確認のPLU書出しがあります` を表示し、同じ exact product_code set で未反映解除できる導線を出す。保存日時は保存形の `savedAt`（`toISOString()` の UTC）を読むときだけローカル時刻へ直し、`YYYY-MM-DD HH:mm:ss` で出す（解釈できない値はそのまま出す）。保存する形は変えない
 9. 利用者が保存済み扱いを確認した場合だけ `commands.confirmPluExportSaved({ product_codes, prepared_rows })` を呼ぶ。復帰状態がある場合は復帰状態の `targetProductCodes` / `preparedRows` を使い、現在の差分一覧から再計算しない
-10. confirm成功後に D-052-C14 の SSOT helper を適用し、復帰状態を削除して未反映解除結果を表示する。結果の `remaining_products`（保存の後に出力の行が変わっていて、BIZ-04 が未反映のまま残した商品。33 §16.5）が空でなければ、その場で商品名と商品コードを名指しして書き出し直すよう知らせる（§67.9）。外した商品が 1 件も無ければ「未反映から外しました」は出さない
+10. confirm成功後に D-052-C14 の SSOT helper を適用し、復帰状態を削除して未反映解除結果を表示する。結果の `remaining_products`（保存の後に出力の行が変わっていて、BIZ-04 が未反映に残した、今も対象の商品。33 §16.5）が空でなければ、その場で商品名と商品コードを名指しして書き出し直すよう知らせる（§67.9）。外した商品が 1 件も無ければ「未反映から外しました」は出さない
 
 ## 67.5 Design Decisions
 
@@ -84,7 +84,7 @@ function PluExportPage(): JSX.Element
 
 | Command | Input | Output | UI handling |
 |---|---|---|---|
-| `commands.listPluDirty()` | none | `ProductResponse[]` | 差分対象一覧（`plu_target=1` かつ `plu_dirty=1`、D-028）。0件は空状態でエラーではない |
+| `commands.listPluDirty()` | none | `ProductResponse[]` | 差分対象一覧（`plu_target=1`・`plu_dirty=1`・未廃番、D-028）。0件は空状態でエラーではない |
 | `commands.getPluSlotSummary()` | なし | `snapshot_at` | 最終照合日時を above the fold に表示。null なら売上データ取込みへの導線 |
 | `commands.preparePluExport({ mode })` | `"diff"` / `"full"` | `bytes_base64`, `suggested_filename`, `content_type`, `encoding`, `count`, `target_product_codes`, `prepared_rows[memory_no, content_hash]`, `excluded` | 未照合は `register_snapshot_required`。`no_free_slot` を含む要修正は生成から除外。slot 予約・external の採用は永続化し、成功後は D-052-C18 の SSOT helper を適用 |
 | `commands.confirmPluExportSaved({ product_codes, prepared_rows })` | prepare結果の `target_product_codes` / `prepared_rows` | `updated_count`, `confirmed_at`, `remaining_products[product_code, name]` | 保存済み確認。成功後は D-052-C14 の SSOT helper を適用。`remaining_products` が空でなければ名指しで知らせる |
@@ -145,7 +145,7 @@ function PluExportPage(): JSX.Element
 ## 67.10 Query Invalidation
 
 - prepare成功: D-052-C18 の SSOT helper で slot summary を invalidate する。`plu_dirty` は変わらないが、予約・external採用で slot status が変わり得る
-- 売上データ取込みの SD の読取り（CMD-12 `scan_register_sd`）成功: 占有の照合で `snapshot_at` と、missing・conflict の商品の `plu_dirty` が変わり得るので slot summary と未反映一覧を stale 化する（D-052 の C17。Z004 を選ぶ snapshot の取込みの C17 をこの規則に置き換えた。D-168）
+- 売上データ取込みの SD の読取り（CMD-12 `scan_register_sd`）成功: 占有の照合で `snapshot_at` と、missing・conflict の商品の `plu_dirty` が変わり得るので slot summary と未反映一覧を stale 化する。走っている読取り（照合の前に始まったもの）は先に取り消す（遅れて返った古い応答が新しい扱いになり、この画面が未照合のまま残るのを防ぐ）（D-052 の C17。Z004 を選ぶ snapshot の取込みの C17 をこの規則に置き換えた。D-168）
 - save cancel / save failure: invalidateしない
 - 商品 update / 廃番 toggle 成功: D-052-C2、confirm成功: D-052-C14 を適用し、いずれも slot summary を stale 化する。具体的な query key 集合と除外判断は本書へ複製しない。
 
@@ -153,7 +153,7 @@ function PluExportPage(): JSX.Element
 
 - Diff対象0件: `listPluDirty` が 0 なら prepareを呼ばず、空状態で「PLU書出しが必要な商品はありません。」を表示する（何が無いかを言う、DSR-11。2026-10-24 に今の build の文へ合わせた、D-138 の design lane の X-06）。Full書出しは選べる
 - prepare validation error: Alertで表示し、差分一覧へ戻れる
-- 未照合: `register_snapshot_required` を表示し、売上データ取込みへの導線へフォーカスを移す
+- 未照合: warning の Alert（§67.9 の snapshot required）と「売上データ取込みへ」の link を出す。フォーカスは移さない（画面を開いただけでフォーカスを奪うと、読上げと keyboard の操作を妨げる。link は Tab で届く）
 - JANなし / 13桁以外 / チェックディジット不正 / 同一JAN価格不一致 / `no_free_slot`: prepareは失敗せず、該当商品を `excluded`（要修正一覧）として理由付きで表示する。既存 slot は維持し、今回のファイルには含めない
 - save cancel: dirtyは残る。トーストだけで済ませず、画面上に再保存導線を残す
 - save failure: Alert + 再保存 / 再生成

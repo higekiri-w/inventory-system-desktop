@@ -169,8 +169,12 @@ pub fn refresh_plu_register_snapshot_from_sd(
                 );
                 return Ok(PluRegisterSnapshotRefresh::SkippedOlder);
             }
-            // 既に写した観測。confirm したばかりの枠を、書込みの前の Z004 で未反映へ戻さない
-            Some(previous) if settlement_no == previous => {
+            // 既に写した観測。confirm したばかりの枠を、書込みの前の Z004 で未反映へ戻さない。
+            // 照合日時が無い（restore・版上げの後）ときは、等しくても照合して書出しを戻す
+            Some(previous)
+                if settlement_no == previous
+                    && system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?.is_some() =>
+            {
                 return Ok(PluRegisterSnapshotRefresh::Unchanged)
             }
             Some(_) => {}
@@ -201,7 +205,8 @@ fn import_plu_register_snapshot(
         .filter(|slot| matches!(slot.status, PluSlotStatus::Reserved | PluSlotStatus::Active))
         .filter_map(|slot| slot.scanning_code.as_deref())
         .collect();
-    // 同じ Z004 の中で同じ JAN を複数の空き枠で観測したら、最小の memory No. だけを採用する（観測は memory No. の昇順）
+    // 同じ Z004 の中で同じ JAN を複数の空き枠で観測したら、最小の memory No. だけを採用する
+    // （観測は IO-02 が memory No. の昇順に並べて返す。行の並びには依らない）
     let mut adopted: HashSet<String> = HashSet::new();
     let (mut conflict, mut missing, mut dropped, mut duplicate, mut released) = (0, 0, 0, 0, 0);
     let set_slot = |memory_no: i64, code: Option<&str>, status: PluSlotStatus, kept: &PluSlot| {
@@ -229,8 +234,11 @@ fn import_plu_register_snapshot(
         let no = current.memory_no;
         let current_code = current.scanning_code.as_deref();
         match (observed_slot.raw_code.as_deref(), current.status) {
-            (None, PluSlotStatus::Free | PluSlotStatus::Reserved) => {}
-            (None, PluSlotStatus::External) => set_slot(no, None, PluSlotStatus::Free, current)?,
+            (None, PluSlotStatus::Reserved) => {}
+            (None, PluSlotStatus::Free) if current_code.is_none() => {}
+            (None, PluSlotStatus::Free | PluSlotStatus::External) => {
+                set_slot(no, None, PluSlotStatus::Free, current)?
+            }
             (None, PluSlotStatus::Active) => {
                 missing += 1;
                 mark_target_products_dirty(&tx, current_code)?;
@@ -481,7 +489,13 @@ pub fn confirm_plu_export_saved(
             .flat_map(|row| row.target_product_codes.iter().cloned())
             .collect();
         let request_codes: BTreeSet<_> = req.product_codes.iter().cloned().collect();
-        if prepared_codes != request_codes {
+        // request の重複は上で拒んだので、数が合わなければ行の側に同じ商品コードが 2 回ある
+        let prepared_len: usize = req
+            .prepared_rows
+            .iter()
+            .map(|row| row.target_product_codes.len())
+            .sum();
+        if prepared_codes != request_codes || prepared_len != request_codes.len() {
             return Err(BizError::ValidationFailed(
                 "prepare と confirm の商品集合が一致しません".to_string(),
             ));
@@ -523,22 +537,36 @@ pub fn confirm_plu_export_saved(
                 row_products.push(product.product);
             }
 
-            // 保存の後に出力の行が変わった商品は、未反映のまま残す（書き出した file は古い内容）
+            // 保存の後に出力の行が変わった商品は、未反映に残す（書き出した file は古い内容）。
+            // 今の商品から行を作れない（PLU の文字コードで表せない名称など）ときも、行が変わった扱い
             let group: Vec<&ProductForPlu> = targets
                 .iter()
                 .filter(|p| p.product.jan_code.as_deref() == slot.scanning_code.as_deref())
                 .collect();
-            let current_hash = match group_representative(&group) {
-                Some(first) => Some(row_content_hash(&export_row(slot.memory_no, first))?),
-                None => None,
-            };
+            let current_hash = group_representative(&group)
+                .and_then(|first| row_content_hash(&export_row(slot.memory_no, first)).ok());
             if current_hash.as_deref() != Some(row.content_hash.as_str()) {
-                remaining_products.extend(row_products.into_iter().map(|product| {
-                    PluRemainingProduct {
+                // 残すのは今も対象の商品だけ。反映済みだった商品（代表が廃番になった群の残り）も
+                // 未反映にして、結果と未反映の一覧をそろえ、次の差分で書き出せるようにする
+                let dirty = ProductUpdates {
+                    plu_dirty: Some(true),
+                    ..Default::default()
+                };
+                for product in row_products {
+                    if !group
+                        .iter()
+                        .any(|p| p.product.product_code == product.product_code)
+                    {
+                        continue;
+                    }
+                    if !product.plu_dirty {
+                        product_repo::update_product(&tx, &product.product_code, &dirty)?;
+                    }
+                    remaining_products.push(PluRemainingProduct {
                         product_code: product.product_code,
                         name: product.name,
-                    }
-                }));
+                    });
+                }
                 continue;
             }
 
@@ -567,8 +595,9 @@ pub fn confirm_plu_export_saved(
                         product_code
                     )));
                 }
-                updated_count += 1;
             }
+            // 件数は、確認の前に未反映だった商品だけ（反映済みの商品を「外した」と数えない）
+            updated_count += row_products.iter().filter(|p| p.plu_dirty).count();
         }
 
         system_repo::insert_operation_log(
@@ -1255,6 +1284,76 @@ mod tests {
     }
 
     #[test]
+    fn test_refresh_plu_register_snapshot_from_sd_req907_same_day_restore_reconciles_equal_settlement_no(
+    ) {
+        // REQ-907 / 33 §16.3 手順 2・§16.8（owner の決定 TD-947）: その日の照合の後の backup を restore すると
+        // 照合日時が消える。同じ精算回数の SD でも、照合日時が無ければ照合して書出しが通る
+        use crate::mnt::backup::{create_backup, restore_backup};
+        let (dir, mut conn) = setup_test_db();
+        seed_product_for_plu(&conn, "RESTORE-A", "A", 1, false, true);
+        let sd = vec![snapshot_bytes(
+            "0042",
+            &[(217, "12345678EEEEEE".to_string())],
+        )];
+        let refreshed = |conn: &mut DbConnection| {
+            matches!(
+                refresh_plu_register_snapshot_from_sd(conn, &sd).unwrap(),
+                PluRegisterSnapshotRefresh::Refreshed(_)
+            )
+        };
+        assert!(refreshed(&mut conn));
+        let backup = create_backup(&conn, &dir.path().join("backups")).unwrap();
+        let mut conn = restore_backup(
+            conn,
+            std::path::Path::new(&backup.file_path),
+            &dir.path().join("test.db"),
+        )
+        .unwrap();
+        assert_eq!(get_plu_slot_summary(&conn).unwrap().snapshot_at, None);
+
+        assert!(refreshed(&mut conn));
+
+        assert!(get_plu_slot_summary(&conn).unwrap().snapshot_at.is_some());
+        assert_eq!(
+            memory_numbers(&prepare(&mut conn, ExportMode::Diff)),
+            vec![218]
+        );
+        // 照合日時がある間は、等しい精算回数で照合しない（confirm したばかりの枠を守る）
+        let before = reconcile_state(&conn);
+        assert!(!refreshed(&mut conn));
+        assert_eq!(reconcile_state(&conn), before);
+    }
+
+    #[test]
+    fn test_import_plu_register_snapshot_req907_min_memory_no_and_stale_free_code() {
+        // REQ-907 / 33 §16.3: 同じ JAN の複数の観測は、Z004 の行の並びによらず最小の memory No. を採用する。
+        // 空の観測の free の枠にコードが残っていれば NULL に戻す
+        let (_dir, mut conn) = setup_test_db();
+        let jan = valid_jan_from_seed(231);
+        seed_product_for_plu_with_jan(&conn, "ORDER-A", Some(&jan), "A", 1, false, false);
+        put_slot(&conn, 300, Some("STALE"), PluSlotStatus::Free);
+        let mut bytes = snapshot_bytes("0001", &[(217, jan.clone()), (218, jan.clone())]);
+        // 217 と 218 の行を入れ替える（同じコードなので、番号の末尾の 1 桁の入替えで足りる）
+        let line_start = |needle: &[u8]| {
+            bytes
+                .windows(needle.len())
+                .position(|window| window == needle)
+                .unwrap()
+        };
+        let (first, second) = (line_start(b"\r\n217,") + 4, line_start(b"\r\n218,") + 4);
+        bytes.swap(first, second);
+
+        import_plu_register_snapshot(&mut conn, &bytes, 1).unwrap();
+
+        assert_eq!(slot(&conn, 217).status, PluSlotStatus::Active);
+        assert_eq!(slot(&conn, 218).status, PluSlotStatus::External);
+        assert_eq!(
+            (slot(&conn, 300).status, slot(&conn, 300).scanning_code),
+            (PluSlotStatus::Free, None)
+        );
+    }
+
+    #[test]
     fn test_prepare_plu_export_req907_uses_min_free_and_sticky_allocation() {
         // REQ-907 / PLU-25: 最小の空きを取り、confirm の前の書き出し直し（Diff の後の Full）は同じ memory No.
         let (_dir, mut conn) = setup_test_db();
@@ -1729,6 +1828,154 @@ mod tests {
         assert_eq!(slot(&conn, 219).status, PluSlotStatus::Active);
     }
 
+    fn confirm(conn: &mut DbConnection, saved: &PluExportPreparedResult) -> PluExportConfirmResult {
+        confirm_plu_export_saved(
+            conn,
+            PluExportConfirmRequest {
+                product_codes: saved.target_product_codes.clone(),
+                prepared_rows: saved.prepared_rows.clone(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn dirty_codes(conn: &DbConnection) -> Vec<String> {
+        list_plu_dirty(conn)
+            .unwrap()
+            .into_iter()
+            .map(|product| product.product_code)
+            .collect()
+    }
+
+    #[test]
+    fn test_confirm_plu_export_saved_req907_unencodable_current_product_stays_as_mismatch() {
+        // REQ-907 / 33 §16.5: 保存の後に PLU の文字コードで表せない名称になった商品は、その行だけ不一致として残す。
+        // confirm の全体を error にしない（ほかの行は外す）
+        use crate::biz::product_service::{self, ProductUpdateRequest};
+        let (_dir, mut conn) = setup_test_db();
+        seed_product_for_plu(&conn, "ENC-A", "PlainA", 1, false, true);
+        seed_product_for_plu(&conn, "ENC-B", "PlainB", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Diff);
+        product_service::update_product(
+            &mut conn,
+            "ENC-B",
+            &ProductUpdateRequest {
+                name: Some("毛糸🧶".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let result = confirm(&mut conn, &saved);
+
+        assert_eq!(result.updated_count, 1);
+        assert_eq!(
+            result.remaining_products,
+            vec![PluRemainingProduct {
+                product_code: "ENC-B".to_string(),
+                name: "毛糸🧶".to_string(),
+            }]
+        );
+        assert_eq!(dirty_codes(&conn), vec!["ENC-B"]);
+        // prepare の文字コードの検査は保つ
+        assert!(matches!(
+            prepare_plu_export(
+                &mut conn,
+                PluExportPrepareRequest {
+                    mode: ExportMode::Diff
+                }
+            ),
+            Err(BizError::ExportError(_))
+        ));
+    }
+
+    #[test]
+    fn test_list_plu_dirty_req907_excludes_discontinued_products() {
+        // REQ-907 / 33 §16.6.1: 未反映の一覧は書出しの対象（未廃番）と同じ範囲。
+        // 廃番の商品で「レジにバーコード登録する」を入れ直しても、差分の対象に数えない
+        use crate::biz::product_service::{self, ProductUpdateRequest};
+        let (_dir, mut conn) = setup_test_db();
+        seed_product_for_plu(&conn, "DISC-A", "A", 1, false, true);
+        product_service::toggle_discontinue(&mut conn, "DISC-A").unwrap();
+        product_service::update_product(
+            &mut conn,
+            "DISC-A",
+            &ProductUpdateRequest {
+                plu_target: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let product = product_repo::find_by_product_code(&conn, "DISC-A")
+            .unwrap()
+            .unwrap()
+            .product;
+        assert!(product.is_discontinued && product.plu_target && product.plu_dirty);
+
+        assert_eq!(dirty_codes(&conn), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_confirm_plu_export_saved_req907_counts_only_products_that_were_dirty() {
+        // REQ-907 / 33 §16.5: 件数と操作ログは、確認の前に未反映だった商品だけを数える
+        let (_dir, mut conn) = setup_test_db();
+        let shared = valid_jan_from_seed(211);
+        seed_product_for_plu(&conn, "COUNT-CLEAN", "clean", 1, false, false);
+        seed_product_for_plu_with_jan(&conn, "COUNT-S1", Some(&shared), "S", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "COUNT-S2", Some(&shared), "S", 1, false, false);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(saved.target_product_codes.len(), 3);
+
+        let result = confirm(&mut conn, &saved);
+
+        assert_eq!(result.updated_count, 1);
+        assert!(result.remaining_products.is_empty());
+        let detail: String = conn
+            .query_row(
+                "SELECT detail_json FROM operation_logs WHERE operation_type = 'plu_export'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+        assert_eq!(
+            (&detail["count"], &detail["product_count"]),
+            (&serde_json::json!(1), &serde_json::json!(1))
+        );
+        // 何も外さない確認（全員が反映済み）は成功し、件数は 0
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 0);
+    }
+
+    #[test]
+    fn test_confirm_plu_export_saved_req907_marks_new_representative_dirty_after_discontinue() {
+        // REQ-907 / 33 §16.5（owner の決定 TD-947）: 共有 JAN の代表を廃番にした後の確認は、
+        // 今も対象の商品を未反映にして返す。結果と未反映の一覧が同じで、次の差分で書き出せる
+        use crate::biz::product_service;
+        let (_dir, mut conn) = setup_test_db();
+        let shared = valid_jan_from_seed(221);
+        seed_product_for_plu_with_jan(&conn, "REP-A", Some(&shared), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "REP-B", Some(&shared), "NameB", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 2);
+        assert_eq!(dirty_codes(&conn), Vec::<String>::new());
+
+        product_service::toggle_discontinue(&mut conn, "REP-A").unwrap();
+        let result = confirm(&mut conn, &saved);
+
+        assert_eq!(result.updated_count, 0);
+        assert_eq!(
+            result.remaining_products,
+            vec![PluRemainingProduct {
+                product_code: "REP-B".to_string(),
+                name: "NameB".to_string(),
+            }]
+        );
+        assert_eq!(dirty_codes(&conn), vec!["REP-B"]);
+        let diff = prepare(&mut conn, ExportMode::Diff);
+        assert_eq!(memory_numbers(&diff), memory_numbers(&saved));
+        assert_eq!(diff.target_product_codes, vec!["REP-B".to_string()]);
+    }
+
     #[test]
     fn test_prepare_plu_export_req402_does_not_update_dirty_or_exported_at() {
         // REQ-402 / D-027: PLUファイル生成だけでは未反映を解除しない
@@ -1891,6 +2138,23 @@ mod tests {
             },
         );
         assert!(matches!(duplicate, Err(BizError::ValidationFailed(_))));
+
+        // 1 行の中の同じ商品コード（集合の比較では消える重複）
+        let mut duplicate_in_row = prepared_rows_for_codes(&conn, &["PLU-RB1".to_string()]);
+        duplicate_in_row[0]
+            .target_product_codes
+            .push("PLU-RB1".to_string());
+        let duplicate_in_row = confirm_plu_export_saved(
+            &mut conn,
+            PluExportConfirmRequest {
+                product_codes: vec!["PLU-RB1".to_string()],
+                prepared_rows: duplicate_in_row,
+            },
+        );
+        assert!(matches!(
+            duplicate_in_row,
+            Err(BizError::ValidationFailed(_))
+        ));
 
         let missing_rows =
             prepared_rows_for_codes(&conn, &["PLU-RB1".to_string(), "NO-SUCH-PLU".to_string()]);

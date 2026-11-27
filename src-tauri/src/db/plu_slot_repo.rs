@@ -93,19 +93,6 @@ pub fn find_slots_by_scanning_code(
     Ok(slots)
 }
 
-pub fn find_slots_by_status(
-    conn: &DbConnection,
-    status: PluSlotStatus,
-) -> Result<Vec<PluSlot>, DbError> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {SLOT_COLUMNS} FROM plu_slots WHERE status = ?1 ORDER BY memory_no"
-    ))?;
-    let slots = stmt
-        .query_map(params![status.as_str()], row_to_slot)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(slots)
-}
-
 pub fn find_slot_by_memory_no(
     conn: &DbConnection,
     memory_no: i64,

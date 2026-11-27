@@ -306,7 +306,7 @@ fn restore_backup(
 - 決定: ステップ 6a のとおり。消すのは `plu_register_snapshot_at` だけで、`plu_register_snapshot_settlement_no` は消さない。位置は復元した DB の open の後・manifest を `committed` にする前。削除の失敗は復元の失敗（ステップ 8 の巻き戻し）にする
 - Why: backup の時点の照合日時が残ると、backup の後にレジで埋まった枠を空きとして予約しうる（[33 §16.3](33-biz-plu-export-service.md) の gate は照合日時の有無だけを見る）。消せば、次に SD を読んで照合するまで書出しが `register_snapshot_required` で止まる。精算回数を残すのは、backup の時点より古い SD の照合を restore の直後も止めるため（33 §16.8）。`committed` の後には元の DB へ戻す経路が無い（7b 以降の失敗は復元の成功を覆さない）ので、失敗を戻せる位置は `committed` の前だけ
 - Rejected alternatives: `committed` の後・`cleanup_committed` の中で消す（失敗しても接続を返すので、古い照合日時の接続を公開しうる）/ 起動時の補完（`complete_reconciled_restore`）にも削除を足す（前の版の app が残した `committed` の manifest が読めないときに通らない。前の版の DB は、起動と復元の open が流す migration〈[22 §24](22-mnt-migration.md) の手順 6〉が同じ key を消すので、復元の中断・完了・manifest が読めない、のどの形でも接続を返す前に消える。owner の決定 2026-11-26、repo 外の回答台帳 TD-912）/ 2 つの key を両方消す（restore の直後に、backup の時点より古い SD を照合しうる）
-- Guarantee range: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range。締めで今の SD を読む普通の流れでは起きない）。同じ日の backup を restore した後は、同じ精算回数の SD を読んでも照合されず（33 §16.3 手順 2 の「等しければ照合しない」）、次の精算まで書出しが止まる
+- Guarantee range: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range。締めで今の SD を読む普通の流れでは起きない）。同じ日の backup を restore した後は、同じ精算回数の SD を読めば照合され、書出しが戻る（照合日時が無い間は、等しい精算回数でも照合する。33 §16.3 手順 2）。その SD の Z004 が書込みの前のレジを写していると、backup の前に confirm した枠は空に見え、`missing_on_register` で商品が未反映に戻る（枠は変えない。差分を書き出し直せば済む）
 - 見直し契機: 照合済みの記録の持ち方（精算回数だけ）を変えるとき
 
 **重要: 失敗時の契約**

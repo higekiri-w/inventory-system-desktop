@@ -181,8 +181,15 @@ D-160 (1) のとおり 1 本の lane。分けるべき技術の理由は見つ�
 | D-052 | SD の読取りの後に summary・未反映一覧が古いまま | frontend（invalidate / refetch。oracle は独立に転記） | T22 `invalidation-contract.meta.test.ts` と scan の成功の handler の test | 集合から `pluDirty` を外す（M9） |
 | IO-04 | clear 行の形が残る・product 行が変わる | unit | T23 `plu_formatter.rs` の既存の product 行の test（期待値を変えない。clear 行の test は消す） | 列・桁を変える |
 | 書き出し直し（PLU-25） | confirm の前の書き出し直しで memory No. が変わる | unit | T28 `test_prepare_plu_export_req907_uses_min_free_and_sticky_allocation`（既存。Diff の後の Full が同じ memory No.） | 予約済みの枠の再利用を外す |
+| D-052 C17 の遅い応答（Final Review round 1 の是正） | SD の読取りの前に始まった slot summary・未反映一覧の読取りが後から返り、PLU 書出しが未照合のまま残る | frontend（hook。app の QueryClient の既定で、最初の読取りを止めたまま SD を読み、古い応答を返してから読み直す） | T29 `useDailyReportImportFlow.test.tsx` の「SD の読取りの前に始まった … の遅い応答は捨て、PLU 書出しへ戻ると読み直す」（2 つの key） | 無効化の前の取消しを外す（M21） |
+| confirm と文字コード（同上） | 今の商品を PLU の文字コードで表せないと、confirm の全体が error になり、ほかの行も外せない | unit | T30 `test_confirm_plu_export_saved_req907_unencodable_current_product_stays_as_mismatch` | 行の作り直しの失敗を error で返す（M22） |
+| 未反映の一覧の範囲（同上） | 廃番の商品が未反映の一覧と差分の件数に出る | unit | T31 `test_list_plu_dirty_req907_excludes_discontinued_products` | 一覧の条件から未廃番を外す（M23） |
+| confirm の件数（同上） | 反映済みだった商品を、外した件数と操作ログに数える | unit | T32 `test_confirm_plu_export_saved_req907_counts_only_products_that_were_dirty` | 行の商品の全員を数える（M24） |
+| 代表が替わった後の confirm（owner の決定 TD-947） | 共有 JAN の代表を廃番にした後の確認で、残った商品が未反映の一覧に出ない・結果と一覧が食い違う・次の差分に出ない | unit | T33 `test_confirm_plu_export_saved_req907_marks_new_representative_dirty_after_discontinue` | 一致しない行の商品を変えずに全員返す（M25） |
+| 同じ日の restore の後の照合（owner の決定 TD-947） | 照合日時が無いのに、等しい精算回数の SD で照合せず、書出しが次の精算まで止まる | unit（実の backup と restore を通す。照合日時がある間は等しい精算回数で照合しないことも見る） | T34 `test_refresh_plu_register_snapshot_from_sd_req907_same_day_restore_reconciles_equal_settlement_no` | 等しいときに照合日時を見ずに照合しない（M26） |
+| 照合と confirm の端（Final Review round 1 の P3） | Z004 の行の並びで採用する枠が変わる・空の観測の free の枠にコードが残る、1 行の中の同じ商品コードを confirm が受ける | unit | T35 `test_import_plu_register_snapshot_req907_min_memory_no_and_stale_free_code`、`test_confirm_plu_export_saved_req402_rejects_invalid_sets_and_rolls_back`（1 行の中の重複の case を足した） | free の枠のコードを残す・行の中の重複を集合の比較だけで見る |
 
-mutation（実装の run で 1 つずつ注入して red を確かめ、戻す）: M1〜M10・M14〜M17・M20 は表の「Would fail if...」の括弧のとおり（T24〜T27・M11〜M13 は、後の lane に分けた枠の使い回しの分、M18・M19 は外した起動時の削除の分で欠番）。
+mutation（実装の run で 1 つずつ注入して red を確かめ、戻す）: M1〜M10・M14〜M17・M20 は表の「Would fail if...」の括弧のとおり（T24〜T27・M11〜M13 は、後の lane に分けた枠の使い回しの分、M18・M19 は外した起動時の削除の分で欠番）。Final Review round 1 の是正の pin（T29〜T34）は M21〜M26 を同じやり方で確かめる。
 
 ## L3
 

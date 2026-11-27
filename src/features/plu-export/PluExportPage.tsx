@@ -658,9 +658,6 @@ export function PluExportPage() {
             <Alert variant="warning">
               <AlertTriangle />
               <AlertTitle>Diff / Full ともレジへ投入できます</AlertTitle>
-              <AlertDescription>
-                メモリNo.を永続化する前に作成した全件ファイルは再投入しないでください。
-              </AlertDescription>
             </Alert>
 
             <div className="grid gap-2 text-sm">

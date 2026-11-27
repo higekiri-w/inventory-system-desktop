@@ -740,7 +740,7 @@ pub(crate) fn list_shared_jan_conflicts(
     Ok(groups)
 }
 
-/// plu_dirty=1 の商品一覧を返す（PLU書出しの差分モード、BIZ-04 list_plu_dirty 用）
+/// 未反映（plu_dirty=1）の、書出しの対象（plu_target=1・未廃番）の商品一覧を返す（BIZ-04 list_plu_dirty 用）
 ///
 /// 20-io-product-repo.md §2.3 find_plu_dirty_products
 pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError> {
@@ -750,7 +750,8 @@ pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbEr
                 stock_quantity, stock_unit, is_discontinued,
                 plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
                 created_at, updated_at
-         FROM products WHERE plu_dirty = 1 AND plu_target = 1 ORDER BY product_code ASC",
+         FROM products WHERE plu_dirty = 1 AND plu_target = 1 AND is_discontinued = 0
+         ORDER BY product_code ASC",
     )?;
     let rows = stmt.query_map([], row_to_product)?;
     let mut products = Vec::new();

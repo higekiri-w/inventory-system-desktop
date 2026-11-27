@@ -689,9 +689,8 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
       screen.getByText("Diff / Full ともレジへ投入できます").closest('[data-slot="alert"]'),
     ).toHaveAttribute("role", "alert");
     expect(screen.getByText("Diff / Full ともレジへ投入できます")).toBeInTheDocument();
-    expect(
-      screen.getByText("メモリNo.を永続化する前に作成した全件ファイルは再投入しないでください。"),
-    ).toBeInTheDocument();
+    // 67 §67.9 の import note はこの 1 文だけ（メモリNo. の永続化の前の file の注意は正本に無い）
+    expect(screen.queryByText(/メモリNo\.を永続化する前/)).not.toBeInTheDocument();
     expect(
       screen.queryByText(new RegExp(["全件書出し", "のファイルだけ"].join(""))),
     ).not.toBeInTheDocument();

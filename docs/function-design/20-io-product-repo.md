@@ -114,7 +114,6 @@ PLU の移行 filter（検索条件の `plu` と WHERE の PLU 条件）、`Prod
 ```rust
 pub fn list_slots(conn: &DbConnection) -> Result<Vec<PluSlot>, DbError>
 pub fn find_slots_by_scanning_code(conn: &DbConnection, scanning_code: &str) -> Result<Vec<PluSlot>, DbError>
-pub fn find_slots_by_status(conn: &DbConnection, status: PluSlotStatus) -> Result<Vec<PluSlot>, DbError>
 pub fn find_slot_by_memory_no(conn: &DbConnection, memory_no: i64) -> Result<Option<PluSlot>, DbError>
 pub fn find_min_free_slot(conn: &DbConnection) -> Result<Option<PluSlot>, DbError>
 pub fn update_slot(conn: &DbConnection, update: PluSlotUpdate<'_>) -> Result<(), DbError>
@@ -217,7 +216,7 @@ fn insert_jan_alias(conn: &DbConnection, old_jan: &str, product_code: &str) -> R
 
 #### find_plu_dirty_products
 
-**関数要求**: plu_target=1 かつ plu_dirty=1 の商品一覧を返す（UI-08 差分プレビューと UI-00 PLU未反映通知の共通ソース。D-028 により plu_target 条件を追加）
+**関数要求**: plu_target=1・plu_dirty=1・未廃番の商品一覧を返す（UI-08 差分プレビューと UI-00 PLU未反映通知の共通ソース。D-028 により plu_target 条件を追加。未廃番は find_active_products_for_plu の「対象」と同じ範囲にする条件で、廃番の商品だけで差分の対象を数えない）
 
 **シグネチャ**:
 ```
@@ -225,7 +224,7 @@ fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError>
 ```
 
 **処理ステップ**:
-1. SQL実行: SELECT p.* FROM products p WHERE p.plu_dirty = 1 AND p.plu_target = 1 ORDER BY p.product_code ASC
+1. SQL実行: SELECT p.* FROM products p WHERE p.plu_dirty = 1 AND p.plu_target = 1 AND p.is_discontinued = 0 ORDER BY p.product_code ASC
 2. 結果をVec<Product>にマッピング（Product は p.* マッピングのため plu_target カラムを含む）
 3. 0件でもOk(空Vec)を返す（エラーではない）
 

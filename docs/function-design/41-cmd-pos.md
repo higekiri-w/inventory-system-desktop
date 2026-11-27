@@ -595,7 +595,7 @@ struct PluRemainingProduct {
 - `prepare_plu_export` はファイル生成だけであり、保存キャンセル、保存失敗、PCツール投入失敗を回復できるように `plu_dirty` を残す
 - `confirm_plu_export_saved` は利用者が保存済み扱いにすると明示した後だけ呼ぶ
 - product_codes と memory_no は prepare 結果の exact set とし、prepare後に別商品・別 slot が変化しても巻き込まない
-- 保存の後に出力の行が変わった商品（照合の値が今の商品と合わない行の商品）は未反映のまま残し、error にせず結果の `remaining_products` で返す（外せる行は外す。D-168）
+- 保存の後に出力の行が変わった商品（照合の値が今の商品と合わない行の、今も対象の商品）は未反映に残し、error にせず結果の `remaining_products` で返す（外せる行は外す。D-168、33 §16.5）
 
 ---
 
@@ -619,7 +619,7 @@ fn get_plu_slot_summary(
 
 #### list_plu_dirty
 
-**関数要求**: PLU書出しが必要な商品（plu_dirty=1）の一覧を返す。UI-08の差分対象プレビュー用
+**関数要求**: PLU書出しが必要な商品（plu_target=1・plu_dirty=1・未廃番）の一覧を返す。UI-08の差分対象プレビュー用
 
 **シグネチャ（Tauriコマンド）**:
 ```
