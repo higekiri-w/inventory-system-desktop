@@ -1570,3 +1570,4 @@ Use concise ADR-style entries.
 - Why: AGENTS.md の側の芯は owner が選べるための中身で、並べる順はその手段にすぎない。順を外せば、中身を落とさずに owner の求める読みやすい書き方ができる。
 - Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
 - Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
+- Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-970）。おすすめの確かさの言い表しの「確定」を「確かめ済み」に替えた（AGENTS.md の「確定扱いしない」の「確定」と同じ語で、「おすすめは A（確定）」が「A に決まった」と読まれうる。PR #317 の Final の Claude 側の P3）。
