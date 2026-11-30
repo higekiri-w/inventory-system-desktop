@@ -1582,3 +1582,14 @@ Use concise ADR-style entries.
 - Alternatives: `navigator.clipboard.readText()` のまま（許可の窓が出て、閉じると貼り付けが効かなくなる）; window を `enable_clipboard_access` で作る（window の作り直しになり、WebView2 の許可の窓が出なくなる根拠が無い）; plugin の 2.4 以降にして `tauri` を 2.12 へ上げる（貼り付けのために本体の版を動かすことになる）。
 - Guarantee range: 自動 test は plugin の `readText` を mock にして、それで読むこと・`navigator.clipboard.readText` を呼ばないこと（`TextFieldContextMenu.test.tsx`）と、plugin の登録と capability の許可が読取りの 1 つだけであること（`TextFieldContextMenu.mount.test.ts`）を固定する。配る build（release）で許可の窓なしに読めることは Windows の L3-2 で確かめる。
 - Revisit: 配る build で plugin の読取りが読めない・窓を出すと分かったとき。`tauri` を 2.12 以降に上げるとき（plugin の版も合わせて上げる）。
+
+## D-179: owner への問いの書き方を CLAUDE.md に置き、Human Gate の提示から並べる順の決まりを外す（2026-11-30）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-969）
+- Context: owner は、判断を聞くときの書き方（文章でつなげて帳票のように並べない、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ選ぶと起きることを箇条書きで比べる）を CLAUDE.md に入れ、AGENTS.md とぶつかる所はやりたいことを汲んで整えると決めた（TD-969 の要旨）。owner の文のうち 3 か所は Coordinator が計画の review を受けて変えた: 「（またはおすすめ）」は Human Gate の冒頭の判断事項と両立させるため「おすすめがあれば添える」に、「差の無いことは書かない」は承認の依頼で入るもの・入らないもの（DEV_WORKFLOW の Ready・merge の依頼）を落とさないため「選択肢に共通する事項は、比べる箇条書きから省く」にし、一次情報の項目に repo に残す文では回答台帳の ID で引く 1 文を足した。ぶつかる所は AGENTS.md の Decision and Approval Boundaries の Human Gate の項目で、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の提示の順と選択肢の冒頭の配置を決めていて、問いに合わせて文章を組み立てる形を縛っていた。
+- Decision: CLAUDE.md に「owner への問い」の節を足し、owner の 4 項目と、Coordinator が足した 1 項目（おすすめの確かさを文の中で「確定」「候補」「前提しだい」と言い表す）を置く。AGENTS.md の Human Gate の項目の第 1 文を「冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない）」に置き換える。冒頭の判断事項、選べる道を省かないこと、推奨の確度の区別（confirmed / candidate / precondition-dependent）、前提の判断の前に下流を確定扱いしないことは変えない。外すのは並べる順と、選択肢を冒頭に置く決まりだけ（選べる道は全部を添える）で、承認の境界は緩めない。
+- Why: AGENTS.md の側の芯は owner が選べるための中身で、並べる順はその手段にすぎない。順を外せば、中身を落とさずに owner の求める読みやすい書き方ができる。
+- Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
+- Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
+- Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-970）。おすすめの確かさの言い表しの「確定」を「確かめ済み」に替えた（AGENTS.md の「確定扱いしない」の「確定」と同じ語で、「おすすめは A（確定）」が「A に決まった」と読まれうる。PR #317 の Final の Claude 側の P3）。
+- Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-973・TD-974）。おすすめの確かさをラベル（「確かめ済み」「候補」「前提しだい」）で言い表す項目を、何を確かめていて何がまだかを文で言う形に替えた（ラベルだけでは owner に意味が伝わらなかった）。
