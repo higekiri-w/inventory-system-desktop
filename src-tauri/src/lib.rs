@@ -233,6 +233,92 @@ fn show_pre_window_fatal(message: &str) {
     eprintln!("起動できませんでした: {message}");
 }
 
+// spike（merge しない。TD-984 の S1〜S3 を owner が Windows で見るための試し）: WebView2 の元の
+// 右クリックのメニューを 4 項目に絞る。Name の綴りは `[ctxmenu]` の log で実測して決める。
+#[cfg(windows)]
+fn keeps_context_menu_item(name: &str) -> bool {
+    ["cut", "copy", "paste", "selectAll"]
+        .iter()
+        .any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
+#[cfg(windows)]
+fn trim_context_menu(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+    };
+
+    // SAFETY: args は WebView2 が handler を呼ぶ間だけ渡す生きた COM の object で、out の引数は
+    // どれもこの関数の stack にある初期化済みの値を指す。Name の PWSTR は take_pwstr が解放する。
+    unsafe {
+        let mut editable = windows_core::BOOL::default();
+        args.ContextMenuTarget()?.IsEditable(&mut editable)?;
+        if !editable.as_bool() {
+            return args.SetHandled(true);
+        }
+        let items = args.MenuItems()?;
+        let mut count = 0;
+        items.Count(&mut count)?;
+        for index in (0..count).rev() {
+            let item = items.GetValueAtIndex(index)?;
+            let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+            item.Kind(&mut kind)?;
+            let mut name = windows_core::PWSTR::null();
+            item.Name(&mut name)?;
+            let name = webview2_com::take_pwstr(name);
+            eprintln!("[ctxmenu] item name={name} kind={}", kind.0);
+            if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR
+                || !keeps_context_menu_item(&name)
+            {
+                items.RemoveValueAtIndex(index)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn restrict_context_menu(app: &tauri::App) {
+    use webview2_com::{
+        ContextMenuRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11,
+    };
+    use windows_core::Interface;
+
+    let Some(window) = app.get_webview_window("main") else {
+        eprintln!("[ctxmenu] error: main の window が無い");
+        return;
+    };
+    let dispatched = window.with_webview(|webview| {
+        let handler = ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+            if let Some(args) = args {
+                if let Err(error) = trim_context_menu(&args) {
+                    eprintln!("[ctxmenu] error: {error}");
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        // SAFETY: with_webview はこの closure を WebView2 の UI thread（main thread）で呼び、
+        // controller は生きている webview のもの。handler は WebView2 が参照を持ち続ける。
+        let registered = unsafe {
+            webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_11>())
+                .and_then(|core| core.add_ContextMenuRequested(&handler, &mut token))
+        };
+        match registered {
+            Ok(()) => eprintln!("[ctxmenu] handler registered"),
+            Err(error) => eprintln!("[ctxmenu] error: {error}"),
+        }
+    });
+    if let Err(error) = dispatched {
+        eprintln!("[ctxmenu] error: {error}");
+    }
+}
+
 /// tauri-specta で TS 型 bindings を `src/lib/bindings.ts` に生成（ADR-002 / 2026-04-20 採用）
 ///
 /// `#[specta::specta]` を付けた command の Rust 型を TypeScript 型定義 + command wrapper に
@@ -1519,6 +1605,9 @@ pub fn run() {
                 daily_report_preview_cache: Mutex::new(HashMap::new()),
                 register_sd_scan_cache: Mutex::new(HashMap::new()),
             });
+
+            #[cfg(windows)]
+            restrict_context_menu(app);
 
             Ok(())
         })
