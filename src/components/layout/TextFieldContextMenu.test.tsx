@@ -90,6 +90,12 @@ function openOn(field: HTMLElement, start?: number, end?: number) {
   return fireEvent.contextMenu(field);
 }
 
+// 開いたメニューの位置（Radix の popper の wrapper の transform）と、右クリックした点（150, 90）。
+// happy-dom は大きさを持たないので side="right" から左へ flip し、sideOffset の 2 だけ左に出る
+const menuPosition = () =>
+  document.querySelector<HTMLElement>("[data-radix-popper-content-wrapper]")?.style.transform;
+const CLICKED_AT = "translate(148px, 90px)";
+
 const itemNames = () => screen.queryAllByRole("menuitem").map((item) => item.textContent);
 const item = (name: string) => screen.getByRole("menuitem", { name });
 const commands = (name: string) => execCalls.filter((call) => call.args[0] === name);
@@ -213,10 +219,17 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
     // 開き直しの contextmenu の時点で focus が二つ目にある（数字の欄の選択は focus の欄で読む）
     const focusAtOpen: (Element | null)[] = [];
     second.addEventListener("contextmenu", () => focusAtOpen.push(document.activeElement));
+    // 一つ目を離れる blur の移り先（blur で保存する欄は移り先がメニューのときは保存しない）
+    const firstBlurTo: (EventTarget | null)[] = [];
+    first.addEventListener("blur", (event) => firstBlurTo.push(event.relatedTarget));
 
     // 実機と同じく pointerdown で閉じ始め、閉じる動きの間に二つ目の contextmenu が届く
     openOn(first, 1, 3);
-    await pointer.pointer({ keys: "[MouseRight]", target: second });
+    await pointer.pointer({
+      keys: "[MouseRight]",
+      target: second,
+      coords: { clientX: 150, clientY: 90 },
+    });
     expect(screen.getByRole("menu", { hidden: true })).toHaveAttribute("data-state", "closed");
     act(() => {
       second.setSelectionRange(2, 2);
@@ -227,10 +240,15 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
       expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
     });
     expect(focusAtOpen[focusAtOpen.length - 1]).toBe(second);
+    expect(firstBlurTo[firstBlurTo.length - 1]).toBe(second);
+    expect(menuPosition()).toBe(CLICKED_AT);
     expect(item("コピー")).toHaveAttribute("aria-disabled", "true");
     await pointer.click(item("すべて選択"));
     endCloseAnimation();
     await waitClosed();
+    // 開き直しは 1 回だけ（閉じた後にもう一度開かない）
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(document.activeElement).toBe(second);
     });
@@ -266,6 +284,54 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
     await waitClosed();
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("UI-CTX-D3: メニューを開いたまま同じ欄を右クリックすると、閉じた後に新しい位置で開き直す（TD-977）", async () => {
+    withCloseAnimation();
+    renderWith(<input aria-label="商品名" defaultValue="abcdef" />);
+    const field = screen.getByRole<HTMLInputElement>("textbox");
+    const pointer = user();
+    openOn(field, 1, 3);
+    await pointer.pointer({
+      keys: "[MouseRight]",
+      target: field,
+      coords: { clientX: 150, clientY: 90 },
+    });
+    expect(screen.getByRole("menu", { hidden: true })).toHaveAttribute("data-state", "closed");
+    endCloseAnimation();
+    await waitFor(() => {
+      expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
+    });
+    expect(menuPosition()).toBe(CLICKED_AT);
+  });
+
+  it("UI-CTX-D2: 閉じ切った後に遅く届いた数字の欄の右クリックは、その欄の選択で押せる形を決める", async () => {
+    withCloseAnimation();
+    renderWith(
+      <>
+        <input type="number" aria-label="数量" defaultValue="24" />
+        <input type="number" aria-label="原価" defaultValue="1234" />
+      </>,
+    );
+    const first = screen.getByRole("spinbutton", { name: "数量" });
+    const second = screen.getByRole("spinbutton", { name: "原価" });
+    // 数字の欄は selectionStart が null なので、選択は focus の欄の getSelection() で読む（一つ目だけが選択あり）
+    vi.spyOn(window, "getSelection").mockImplementation(
+      () => ({ toString: () => (document.activeElement === first ? "24" : "") }) as Selection,
+    );
+    openOn(first);
+    expect(item("コピー")).not.toHaveAttribute("aria-disabled");
+    // Radix は開いた次の tick から外の pointerdown を見る
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    // pointerdown で閉じ切り、一つ目に focus が戻った後に二つ目の contextmenu が届く（離すのが遅い右クリック）
+    fireEvent.pointerDown(document.documentElement, { button: 2, pointerType: "mouse" });
+    endCloseAnimation();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(first);
+    });
+    fireEvent.contextMenu(second);
+    expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
+    expect(item("コピー")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("UI-CTX-D3: Esc で閉じる動きの間に Enter を押しても何も打たない", async () => {

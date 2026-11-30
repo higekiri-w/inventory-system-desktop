@@ -90,7 +90,7 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
   // 閉じる動きの間（onOpenChange(false) の後）は項目の onSelect を受けない
   const openRef = useRef(false);
   const composingRef = useRef(false);
-  // 閉じかけに右クリックした別の欄と位置（TD-974）。閉じ切った後にその欄で開き直す
+  // 閉じかけに右クリックした欄と位置（TD-974・TD-977）。閉じ切った後にその欄で開き直す
   const reopenRef = useRef<{ field: TextField; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -105,7 +105,8 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // 前の控えが消えてから、同じ contextmenu の経路で開く（閉じかけのメニューを開き直すと元の欄の横に残る。J1）
+    // 前の控えが消えてから、同じ contextmenu の経路で開く（閉じかけのメニューを開き直すと元の欄の横に残る。H1）
+    // ponytail: caret は click の位置に移らず、その欄の前の選択のまま開く。L3 で困るという報告が出たら click の位置に caret を置く
     const reopen = reopenRef.current;
     if (target || !reopen) return;
     reopenRef.current = null;
@@ -136,14 +137,16 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
           const usable = field && !composingRef.current && !fromLongPress(event.nativeEvent);
           // Radix の open を飛ばす（defaultPrevented なら開かない）。メニューが生きている間は開き直さない
           if (target || !usable) {
-            // 項目を選ばずに閉じかけたメニューのときだけ、別の欄を控えて閉じ切った後に開く（TD-974）
+            // 項目を選ばずに閉じかけたメニューのときだけ、右クリックした欄（同じ欄も。TD-977）を控えて閉じ切った後に開く（TD-974）
             reopenRef.current =
-              target && usable && field !== target.field && !openRef.current && !actionRef.current
+              target && usable && !openRef.current && !actionRef.current
                 ? { field, x: event.clientX, y: event.clientY }
                 : null;
             event.preventDefault();
             return;
           }
+          // 数字の欄の選択は focus の欄の getSelection() で読むので、先にその欄へ focus を置く（遅く届いた右クリックで前の欄の選択を読まない）
+          field.focus({ preventScroll: true });
           setTarget({ field, readOnly: field.readOnly, selected: hasSelection(field) });
         }}
       >
@@ -168,6 +171,8 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
               const action = actionRef.current;
               actionRef.current = null;
               setTarget(null);
+              // 開き直す欄へ移る前に元の欄へ戻し、blur で保存する欄が「欄から離れた」blur を受けるようにする
+              target.field.focus();
               field.focus();
               if (action === "selectAll") field.select();
               else if (action === "paste") void paste(field);
