@@ -1565,7 +1565,7 @@ Use concise ADR-style entries.
 ## D-179: owner への問いの書き方を CLAUDE.md に置き、Human Gate の提示から並べる順の決まりを外す（2026-11-30）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-969）
-- Context: owner は、判断を聞くときの書き方（文章でつなげて帳票のように並べない、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ選ぶと起きることを箇条書きで比べる）を CLAUDE.md に入れ、AGENTS.md とぶつかる所はやりたいことを汲んで整えると決めた（TD-969 の要旨）。owner の文の「（またはおすすめ）」は、Human Gate の冒頭の判断事項と両立させるため「おすすめがあれば添える」にした（Coordinator）。ぶつかる所は AGENTS.md の Decision and Approval Boundaries の Human Gate の項目で、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の順で並べる決まりが、文章でつなげる書き方を許さなかった。
+- Context: owner は、判断を聞くときの書き方（文章でつなげて帳票のように並べない、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ選ぶと起きることを箇条書きで比べる）を CLAUDE.md に入れ、AGENTS.md とぶつかる所はやりたいことを汲んで整えると決めた（TD-969 の要旨）。owner の文のうち 3 か所は Coordinator が計画の review を受けて変えた: 「（またはおすすめ）」は Human Gate の冒頭の判断事項と両立させるため「おすすめがあれば添える」に、「差の無いことは書かない」は承認の依頼で入るもの・入らないもの（DEV_WORKFLOW の Ready・merge の依頼）を落とさないため「選択肢に共通する事項は、比べる箇条書きから省く」にし、一次情報の項目に repo に残す文では回答台帳の ID で引く 1 文を足した。ぶつかる所は AGENTS.md の Decision and Approval Boundaries の Human Gate の項目で、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の提示の順と選択肢の冒頭の配置を決めていて、問いに合わせて文章を組み立てる形を縛っていた。
 - Decision: CLAUDE.md に「owner への問い」の節を足し、owner の 4 項目と、Coordinator が足した 1 項目（おすすめの確かさを文の中で「確定」「候補」「前提しだい」と言い表す）を置く。AGENTS.md の Human Gate の項目の第 1 文を「冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない）」に置き換える。冒頭の判断事項、選べる道を省かないこと、推奨の確度の区別（confirmed / candidate / precondition-dependent）、前提の判断の前に下流を確定扱いしないことは変えない。外すのは並べる順と、選択肢を冒頭に置く決まりだけ（選べる道は全部を添える）で、承認の境界は緩めない。
 - Why: AGENTS.md の側の芯は owner が選べるための中身で、並べる順はその手段にすぎない。順を外せば、中身を落とさずに owner の求める読みやすい書き方ができる。
 - Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
