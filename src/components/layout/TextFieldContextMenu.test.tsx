@@ -254,6 +254,27 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
       expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
     }
+    // Chromium は長押しの後に contextmenu も送る: touch の PointerEvent と、touch 互換の MouseEvent
+    const field = screen.getByRole("textbox");
+    const touchContextMenu = new PointerEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      pointerType: "touch",
+      button: -1,
+    });
+    const compatContextMenu = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: -1,
+    });
+    Object.defineProperty(compatContextMenu, "sourceCapabilities", {
+      value: { firesTouchEvents: true },
+    });
+    for (const event of [touchContextMenu, compatContextMenu]) {
+      fireEvent.pointerDown(field, { pointerType: "touch", clientX: 10, clientY: 10 });
+      expect(fireEvent(field, event)).toBe(false);
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    }
   });
 
   it("UI-CTX-D2: 選択が無いと切り取り・コピーは押せない形", async () => {
@@ -355,7 +376,12 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
   it("UI-CTX-D3: 読めなかったら toast でコピーし直しを案内し欄を変えない", async () => {
     renderWith(<input aria-label="商品名" defaultValue="abc" />);
     const field = screen.getByRole<HTMLInputElement>("textbox");
-    readText = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+    // plugin は arboard の ContentNotAvailable の文を文字列で reject する（空・画像だけのクリップボード）
+    readText = () =>
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri の invoke は Error でなく文字列で reject する（plugin の実物の形）
+      Promise.reject(
+        "The clipboard contents were not available in the requested format or the clipboard is empty.",
+      );
     openOn(field, 1);
     await user().click(item("貼り付け"));
     await waitFor(() => {

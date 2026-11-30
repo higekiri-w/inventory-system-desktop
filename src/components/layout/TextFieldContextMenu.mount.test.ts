@@ -13,10 +13,19 @@ describe("TextFieldContextMenu の mount (UI-12 / UI-CTX-D1)", () => {
 
   it("UI-CTX-D3: clipboard の plugin を登録し、capability は文字の読取りだけを許す", () => {
     const lib = readFileSync(join(process.cwd(), "src-tauri/src/lib.rs"), "utf8");
-    expect(lib).toContain(".plugin(tauri_plugin_clipboard_manager::init())");
+    // 行頭（字下げの後）で見る: comment にした登録の行は合わない
+    expect(lib).toMatch(/^\s*\.plugin\(tauri_plugin_clipboard_manager::init\(\)\)/m);
     const capability = JSON.parse(
       readFileSync(join(process.cwd(), "src-tauri/capabilities/default.json"), "utf8"),
-    ) as { permissions: string[] };
+    ) as { windows: string[]; permissions: string[] };
+    const conf = JSON.parse(
+      readFileSync(join(process.cwd(), "src-tauri/tauri.conf.json"), "utf8"),
+    ) as { app: { windows: { label?: string }[] } };
+    // window の label の既定は "main"。許可がどの window にも届かないと貼り付けは権限の error になる
+    expect(conf.app.windows.length).toBeGreaterThan(0);
+    for (const window of conf.app.windows) {
+      expect(capability.windows).toContain(window.label ?? "main");
+    }
     // D-177: 書込み・画像の読取り・消去は許さない
     expect(capability.permissions.filter((p) => p.startsWith("clipboard-manager:"))).toEqual([
       "clipboard-manager:allow-read-text",

@@ -29,6 +29,20 @@ function textFieldOf(target: EventTarget): TextField | null {
   return target.closest(":disabled, fieldset:disabled") ? null : target;
 }
 
+// UI-CTX-D1: Chromium は touch・pen の長押しの後に contextmenu を送る（PointerEvent の pointerType、
+// または touch 互換の MouseEvent の sourceCapabilities）。pen のボタン（button 2）の右クリックは通す
+function fromLongPress(event: MouseEvent): boolean {
+  const { pointerType, sourceCapabilities } = event as MouseEvent & {
+    pointerType?: string;
+    sourceCapabilities?: { firesTouchEvents: boolean } | null;
+  };
+  return (
+    sourceCapabilities?.firesTouchEvents === true ||
+    pointerType === "touch" ||
+    (pointerType === "pen" && event.button !== 2)
+  );
+}
+
 function hasSelection(field: TextField): boolean {
   // 数字の欄は selectionStart が null なので getSelection() で読む（P2 の実測、repo 外の回答台帳 TD-913）
   if (field.selectionStart === null) return (window.getSelection()?.toString() ?? "") !== "";
@@ -99,7 +113,7 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
         onContextMenu={(event) => {
           const field = textFieldOf(event.target);
           // Radix の open を飛ばす（defaultPrevented なら開かない）。メニューが生きている間は開き直さない
-          if (target || !field || composingRef.current) {
+          if (target || !field || composingRef.current || fromLongPress(event.nativeEvent)) {
             event.preventDefault();
             return;
           }
