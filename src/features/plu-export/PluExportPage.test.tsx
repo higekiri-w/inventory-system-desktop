@@ -929,10 +929,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         "商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/レジの空きスロットが足りない/)).not.toBeInTheDocument();
   });
 
-  it("REQ-907 / 67 §67.9: 空き枠の不足で含めなかった商品には、商品マスタの修正を案内せず、空き枠が足りないことを知らせる", async () => {
+  it("REQ-907 / 67 §67.9: 空き枠の不足で含めなかった商品には、商品マスタの修正を案内しない（理由は商品ごとの行に出す）", async () => {
     const user = userEvent.setup();
     mockPreparePluExport.mockResolvedValue({
       status: "ok",
@@ -964,9 +963,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(await screen.findByText("NO-SLOT-B")).toBeInTheDocument();
     expect(screen.getByText("レジの空きスロットがありません")).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "「レジの空きスロットがありません」の商品は、レジの空きスロットが足りないため含めていません。商品マスタを修正しても変わりません。",
-      ),
+      screen.getByText(/これらの商品は今回のPLUファイルに含めていません。/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/JANコード・売価・税率を修正すると/)).not.toBeInTheDocument();
   });

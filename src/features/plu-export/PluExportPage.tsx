@@ -577,15 +577,10 @@ export function PluExportPage() {
           </h2>
           <p className="text-sm text-muted-foreground">
             これらの商品は今回のPLUファイルに含めていません。
-            {/* 案内は除外の理由に結ぶ（67 §67.9）: 空き枠の不足は商品マスタを直しても変わらない */}
+            {/* 修正の案内は除外の理由に結ぶ（67 §67.9）: 空き枠の不足は商品マスタを直しても変わらないので出さない */}
             {excludedProducts.some((product) => product.reason !== "no_free_slot") ? (
               <span className="font-medium text-foreground">
                 商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。
-              </span>
-            ) : null}
-            {excludedProducts.some((product) => product.reason === "no_free_slot") ? (
-              <span className="font-medium text-foreground">
-                「レジの空きスロットがありません」の商品は、レジの空きスロットが足りないため含めていません。商品マスタを修正しても変わりません。
               </span>
             ) : null}
           </p>
