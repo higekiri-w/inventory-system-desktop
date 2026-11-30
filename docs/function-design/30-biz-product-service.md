@@ -221,7 +221,7 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
    - selling_priceが変わった場合 → updatesにplu_dirty=trueを追加
 4b. **plu_target / JAN 遷移チェック**（BIZ-01-D3 / SPEC-PLS-D4、D-117 (1)）
    - plu_target が Some で既存値 0 → 1 に変わる場合 → updatesにplu_dirty=trueを追加（レジ登録が新たに必要になったため）
-   - 1 → 0 の場合は PLU の枠を変えない（BIZ-04 を呼ばない。枠は残り、書出しに出なくなる。[33 §16.6](33-biz-plu-export-service.md)）
+   - 1 → 0 の場合は PLU の枠の状態を変えない（枠は残り、その商品は書出しに出なくなる。同じ JAN の群がレジへ出す行が変わるときは、手順 5a が残る代表を未反映にする。[33 §16.6](33-biz-plu-export-service.md)）
    - CSV 上書き等の許可された経路で jan_code が変わる場合も、旧 JAN の枠を変えない。変更後の plu_target が 1 なら updatesにplu_dirty=trueを追加（新しい JAN のレジ登録が要るため）
 4c. **PLU の file の欄の変更チェック**（D-160 (5)。出所は AI の review、owner が採った〈TD-779 の 5〉）
    - name・department_id・tax_rate のどれかが Some で既存値と異なる場合 → updatesにplu_dirty=trueを追加（PLU の file の `名称`・`部門リンク`・`課税方式` が変わり、書き出さないとレジの登録が古いまま残るため。[25 §12](25-io-plu-formatter.md)）
@@ -229,7 +229,7 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
    - ProductUpdatesを構築してproduct_repo::update_product()を呼ぶ
 5a. **同じ JAN の群の出力の行の変化**（群から商品が抜けうる書込みの共通の手順。この関数の対象外化〈`plu_target` 1→0〉、§4.5 の廃番の切替、§4.9 の上書きの対象外化・JAN の変更が、BIZ-01 の 1 つの関数でこの手順を通る）
    - UPDATE の前後で、その商品の JAN（JAN を変える書込みは前の JAN と後の JAN の両方）の対象の商品の群がレジへ出す行（[33 §16.4](33-biz-plu-export-service.md) 手順 3 の代表行、IO-04 の 1 行）を比べ、変わっていれば UPDATE の後の代表を `plu_dirty=1` にする（共有 JAN の代表が群から抜けると、残った商品が代表になり、レジの行を書き直す要がある。抜けた商品は対象でないので、残る代表を未反映にしないと、PLU 書出しの確認を終えた後は未反映の一覧と次の Diff に出ない）
-   - 行が同じ・群が残らない・群の売価か税率がそろわないときは変えない（33 §16.6）。名称・売価・部門・税率の変更は、変えた商品が群に残って手順 4・4c で自分が未反映になるので、この手順に依らず Diff に出る
+   - 行が同じ・群が残らない・群の売価か税率がそろわないときは変えない（33 §16.6）。代表の行を作れない（IO-04 が error を返す。名称を PLU の文字コードで表せないとき）ときは代表の商品コードで比べ、行を作れない代表に代わったときも未反映にする（黙って残さず、次の Diff で prepare の文字コードの検査が名指す）。名称・売価・部門・税率の変更は、変えた商品が群に残って手順 4・4c で自分が未反映になるので、この手順に依らず Diff に出る
 6. **操作ログ記録**
    - operation_type = "product_update"
    - detail_json = 変更した field ごとの変更前後（BIZ-01-D7）。変更した field が 1 つも無ければ null（ログの行は書く）

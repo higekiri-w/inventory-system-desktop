@@ -706,19 +706,28 @@ fn export_row(memory_no: i64, product: &ProductForPlu) -> PluExportRow {
     }
 }
 
-/// その JAN の対象の商品の群が今レジへ出す行（代表の商品コードと、memory No. を固定した 1 行の byte 列）。
-/// 群が無い・売価か税率がそろわない・行を作れないときは None。
+/// 同じ JAN の対象の商品の群の代表と、その群が今レジへ出す行
+pub(crate) struct RepresentativeRow {
+    pub product_code: String,
+    /// memory No. を固定した 1 行の byte 列。行を作れない（名称を PLU の文字コードで表せないなど）ときは None
+    pub row: Option<Vec<u8>>,
+}
+
+/// その JAN の対象の商品の群の代表と行。群が無い・売価か税率がそろわないときは None。
+/// 行を作れないときも代表は返す（交代した代表を黙って残さず、次の差分で文字コードの検査が名指せるように）。
 /// BIZ-01 が、商品の変更の前後で出力の行が変わったかを比べる（33 §16.6）
 pub(crate) fn representative_row(
     conn: &DbConnection,
     jan_code: &str,
-) -> Result<Option<(String, Vec<u8>)>, BizError> {
+) -> Result<Option<RepresentativeRow>, BizError> {
     let targets = product_repo::find_active_products_for_plu_by_jan(conn, jan_code)?;
     let group: Vec<&ProductForPlu> = targets.iter().collect();
-    Ok(group_representative(&group).and_then(|first| {
+    Ok(group_representative(&group).map(|first| {
         let row = export_row(SCANNING_PLU_MEMORY_START as i64, first);
-        let bytes = plu_formatter::format_plu_row(&row).ok()?;
-        Some((first.product.product_code.clone(), bytes))
+        RepresentativeRow {
+            product_code: first.product.product_code.clone(),
+            row: plu_formatter::format_plu_row(&row).ok(),
+        }
     }))
 }
 
@@ -2115,6 +2124,34 @@ mod tests {
         let diff = prepare(&mut conn, ExportMode::Diff);
         assert_eq!(diff.target_product_codes, vec!["TGL-B".to_string()]);
         assert_eq!(memory_numbers(&diff), vec![217]);
+    }
+
+    #[test]
+    fn test_toggle_discontinue_req907_marks_unencodable_new_representative_dirty() {
+        // REQ-907 / 30 §4.4 手順 5a: 交代した代表の行を作れない（名称を PLU の文字コードで表せない）ときも、
+        // その代表を未反映にする。黙って残さず、次の差分で文字コードの検査が名指す
+        use crate::biz::product_service;
+        let (_dir, mut conn) = setup_test_db();
+        let shared = valid_jan_from_seed(281);
+        seed_product_for_plu_with_jan(&conn, "EMO-A", Some(&shared), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "EMO-B", Some(&shared), "毛糸🧶", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 2);
+        assert_eq!(dirty_codes(&conn), Vec::<String>::new());
+
+        product_service::toggle_discontinue(&mut conn, "EMO-A").unwrap();
+
+        assert_eq!(dirty_codes(&conn), vec!["EMO-B"]);
+        let diff = prepare_plu_export(
+            &mut conn,
+            PluExportPrepareRequest {
+                mode: ExportMode::Diff,
+            },
+        );
+        match diff {
+            Err(BizError::ExportError(message)) => assert!(message.contains("EMO-B"), "{message}"),
+            other => panic!("ExportError が期待されるが {:?} が返った", other),
+        }
     }
 
     #[test]

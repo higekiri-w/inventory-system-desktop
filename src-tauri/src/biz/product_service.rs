@@ -421,10 +421,13 @@ fn update_product_tracking_plu_rows(
     };
     let rows_before = rows()?;
     let updated = product_repo::update_product(conn, product_code, updates)?;
-    // 行が同じなら、レジの登録はもう正しいので変えない
+    // 行が同じなら、レジの登録はもう正しいので変えない。行を作れない代表は、商品コードで比べる
+    // （作れない代表に代わったら未反映にして、次の差分の文字コードの検査に名指させる）
+    let output = |rep: plu_export_service::RepresentativeRow| rep.row.ok_or(rep.product_code);
     for (before, after) in rows_before.into_iter().zip(rows()?) {
-        if let Some((representative, row)) = after {
-            if before.map(|(_, row)| row) != Some(row) {
+        if let Some(after) = after {
+            let representative = after.product_code.clone();
+            if before.map(output) != Some(output(after)) {
                 let dirty = ProductUpdates {
                     plu_dirty: Some(true),
                     ..Default::default()

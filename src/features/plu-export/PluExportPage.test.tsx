@@ -925,9 +925,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     ).toBeInTheDocument();
     // UI-08-D10 L3 P3: 修正対象は JAN だけでなく売価・税率も含む（除外理由と文言を一致させ、後半を強調表示）
     expect(
-      screen.getByText(
-        "商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。",
-      ),
+      screen.getByText("JANコード・売価・税率に不備がある商品は、商品マスタで修正してください。"),
     ).toBeInTheDocument();
   });
 
@@ -965,7 +963,53 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(
       screen.getByText(/これらの商品は今回のPLUファイルに含めていません。/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/JANコード・売価・税率を修正すると/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/商品マスタで修正してください/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 67 §67.9: JAN の不備と空き枠の不足が混ざる一覧では、不備がある商品だけに修正を案内する", async () => {
+    // 修正の案内は「不備がある商品は」と対象を言う（空き枠の不足の商品まで直せば含まれる、と読ませない）
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "ok",
+      data: {
+        bytes_base64: "QUJD",
+        suggested_filename: "PLU_20260701.txt",
+        content_type: "text/tab-separated-values",
+        encoding: "CP932",
+        count: 1,
+        target_product_codes: ["PLU-001"],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
+        excluded: [
+          {
+            product_code: "NO-JAN-001",
+            jan_code: null,
+            name: "JANなし商品",
+            memory_no: null,
+            reason: "missing_jan",
+          },
+          {
+            product_code: "NO-SLOT-B",
+            jan_code: "4901234567894",
+            name: "空き枠なし",
+            memory_no: null,
+            reason: "no_free_slot",
+          },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("NO-SLOT-B")).toBeInTheDocument();
+    expect(screen.getByText("JAN未登録")).toBeInTheDocument();
+    expect(screen.getByText("レジの空きスロットがありません")).toBeInTheDocument();
+    expect(
+      screen.getByText("JANコード・売価・税率に不備がある商品は、商品マスタで修正してください。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/次回の書出しから含まれます/)).not.toBeInTheDocument();
   });
 
   it("REQ-402 shows the CV17 recovery note as a separate warning alert after save", async () => {

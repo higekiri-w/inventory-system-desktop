@@ -580,7 +580,7 @@ export function PluExportPage() {
             {/* 修正の案内は除外の理由に結ぶ（67 §67.9）: 空き枠の不足は商品マスタを直しても変わらないので出さない */}
             {excludedProducts.some((product) => product.reason !== "no_free_slot") ? (
               <span className="font-medium text-foreground">
-                商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。
+                JANコード・売価・税率に不備がある商品は、商品マスタで修正してください。
               </span>
             ) : null}
           </p>
