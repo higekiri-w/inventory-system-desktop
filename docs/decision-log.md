@@ -1561,3 +1561,12 @@ Use concise ADR-style entries.
 - Decision: AGENTS.md の「使い手に押しつけない（D-127）」の項目に 2 文を足す。画面の振舞いは使い手がした操作から自然に期待する結果が出るものを正とする（ボタンは名のとおりに動く、番号を打って Enter を押せばその番号を探す）。review の指摘で使い手に見える振舞いが変わるときは、設計で決めた振舞いに戻す直しはそのまま入れ、設計を変える直しは、操作・今の結果・直した後の結果を並べて owner が選ぶ。共通の決まりなのでモデルごとに書き分けない（モデル固有の補助は `CLAUDE.md` と `docs/agent-guidance/`）。
 - Alternatives: 新しい項目を立てる（D-127 と同じ向きで、継ぎ足しになる）; 除外なしの形（Codex 1171。保存日数 0 を拒む仕様に戻す直しまで選択待ちになる）; 安全要件だけを除く形（設計どおりに戻す直しまで選択待ちになる。計画の review round 1 の 2 本の P2）; review を Claude 側だけにする（owner は採らない、TD-942。見つける力は残し、受け口を締める）; Coordinator の手元の checklist だけに置く（reviewer の発注に効かない）。
 - Revisit: この原則で決めた振舞いを店の L3 や実運用で owner が覆したとき。
+
+## D-179: owner への問いの書き方を CLAUDE.md に置き、Human Gate の提示から並べる順の決まりを外す（2026-11-30）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-969）
+- Context: owner は、判断を聞くときの書き方（文章でつなげて帳票のように並べない、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ選ぶと起きることを箇条書きで比べる）を CLAUDE.md に入れ、AGENTS.md とぶつかる所はやりたいことを汲んで整えると決めた（TD-969 の要旨）。owner の文の「（またはおすすめ）」は、Human Gate の冒頭の判断事項と両立させるため「おすすめがあれば添える」にした（Coordinator）。ぶつかる所は AGENTS.md の Decision and Approval Boundaries の Human Gate の項目で、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の順で並べる決まりが、文章でつなげる書き方を許さなかった。
+- Decision: CLAUDE.md に「owner への問い」の節を足し、owner の 4 項目と、Coordinator が足した 1 項目（おすすめの確かさを文の中で「確定」「候補」「前提しだい」と言い表す）を置く。AGENTS.md の Human Gate の項目の第 1 文を「冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない）」に置き換える。冒頭の判断事項、選べる道を省かないこと、推奨の確度の区別（confirmed / candidate / precondition-dependent）、前提の判断の前に下流を確定扱いしないことは変えない。外すのは並べる順と、選択肢を冒頭に置く決まりだけ（選べる道は全部を添える）で、承認の境界は緩めない。
+- Why: AGENTS.md の側の芯は owner が選べるための中身で、並べる順はその手段にすぎない。順を外せば、中身を落とさずに owner の求める読みやすい書き方ができる。
+- Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
+- Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
