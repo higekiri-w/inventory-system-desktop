@@ -785,7 +785,29 @@ pub fn find_active_products(conn: &DbConnection) -> Result<Vec<Product>, DbError
 ///
 /// 20-io-product-repo.md §2.3 find_active_products_for_plu
 pub fn find_active_products_for_plu(conn: &DbConnection) -> Result<Vec<ProductForPlu>, DbError> {
-    let mut stmt = conn.prepare(
+    query_active_products_for_plu(conn, None)
+}
+
+/// その JAN の PLU 書出しの対象の商品（同じ JAN の群）を返す
+///
+/// 20-io-product-repo.md §2.3 find_active_products_for_plu
+pub fn find_active_products_for_plu_by_jan(
+    conn: &DbConnection,
+    jan_code: &str,
+) -> Result<Vec<ProductForPlu>, DbError> {
+    query_active_products_for_plu(conn, Some(jan_code))
+}
+
+fn query_active_products_for_plu(
+    conn: &DbConnection,
+    jan_code: Option<&str>,
+) -> Result<Vec<ProductForPlu>, DbError> {
+    let jan_filter = if jan_code.is_some() {
+        "AND p.jan_code = ?1"
+    } else {
+        ""
+    };
+    let mut stmt = conn.prepare(&format!(
         "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
@@ -794,10 +816,10 @@ pub fn find_active_products_for_plu(conn: &DbConnection) -> Result<Vec<ProductFo
                 d.name as department_name
          FROM products p
          INNER JOIN departments d ON p.department_id = d.id
-         WHERE p.is_discontinued = 0 AND p.plu_target = 1
-         ORDER BY p.product_code ASC",
-    )?;
-    let rows = stmt.query_map([], row_to_product_for_plu)?;
+         WHERE p.is_discontinued = 0 AND p.plu_target = 1 {jan_filter}
+         ORDER BY p.product_code ASC"
+    ))?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(jan_code), row_to_product_for_plu)?;
     let mut products = Vec::new();
     for row in rows {
         products.push(row?);

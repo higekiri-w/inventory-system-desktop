@@ -255,10 +255,11 @@ fn find_active_products(conn: &DbConnection) -> Result<Vec<Product>, DbError>
 **シグネチャ**:
 ```
 fn find_active_products_for_plu(conn: &DbConnection) -> Result<Vec<ProductForPlu>, DbError>
+fn find_active_products_for_plu_by_jan(conn: &DbConnection, jan_code: &str) -> Result<Vec<ProductForPlu>, DbError>
 ```
 
 **処理ステップ**:
-1. SQL実行: SELECT p.*, d.name as department_name FROM products p INNER JOIN departments d ON p.department_id = d.id WHERE p.is_discontinued = 0 AND p.plu_target = 1 ORDER BY p.product_code ASC
+1. SQL実行: SELECT p.*, d.name as department_name FROM products p INNER JOIN departments d ON p.department_id = d.id WHERE p.is_discontinued = 0 AND p.plu_target = 1 ORDER BY p.product_code ASC（`_by_jan` は同じ SQL に `AND p.jan_code = ?1` を足し、その JAN の群だけを返す。BIZ-01 が商品の UPDATE の前後で群の出力の行を比べるのに使う。[30 §4.4](30-biz-product-service.md) 手順 5a）
 2. 結果をVec<ProductForPlu>にマッピング
 3. 0件でもOk(空Vec)を返す
 

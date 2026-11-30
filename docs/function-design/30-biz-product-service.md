@@ -227,6 +227,9 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
    - name・department_id・tax_rate のどれかが Some で既存値と異なる場合 → updatesにplu_dirty=trueを追加（PLU の file の `名称`・`部門リンク`・`課税方式` が変わり、書き出さないとレジの登録が古いまま残るため。[25 §12](25-io-plu-formatter.md)）
 5. **productsをUPDATE**
    - ProductUpdatesを構築してproduct_repo::update_product()を呼ぶ
+5a. **同じ JAN の群の出力の行の変化**（群から商品が抜けうる書込みの共通の手順。この関数の対象外化〈`plu_target` 1→0〉、§4.5 の廃番の切替、§4.9 の上書きの対象外化・JAN の変更が、BIZ-01 の 1 つの関数でこの手順を通る）
+   - UPDATE の前後で、その商品の JAN（JAN を変える書込みは前の JAN と後の JAN の両方）の対象の商品の群がレジへ出す行（[33 §16.4](33-biz-plu-export-service.md) 手順 3 の代表行、IO-04 の 1 行）を比べ、変わっていれば UPDATE の後の代表を `plu_dirty=1` にする（共有 JAN の代表が群から抜けると、残った商品が代表になり、レジの行を書き直す要がある。抜けた商品は対象でないので、残る代表を未反映にしないと、PLU 書出しの確認を終えた後は未反映の一覧と次の Diff に出ない）
+   - 行が同じ・群が残らない・群の売価か税率がそろわないときは変えない（33 §16.6）。名称・売価・部門・税率の変更は、変えた商品が群に残って手順 4・4c で自分が未反映になるので、この手順に依らず Diff に出る
 6. **操作ログ記録**
    - operation_type = "product_update"
    - detail_json = 変更した field ごとの変更前後（BIZ-01-D7）。変更した field が 1 つも無ければ null（ログの行は書く）
@@ -288,7 +291,7 @@ fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<boo
 3. **トランザクション開始**
 4. 廃番化（new_status=true）は `plu_target=0` も同時更新する。PLU の枠は変えない（D-117 (1)）。廃番解除は `plu_target` を自動で 1 に戻さない
 5. product_repo::update_product() を呼ぶ。廃番解除時は `plu_dirty` / `plu_target` の既存値を尊重する
-5a. 切替の前後で、同じ JAN の対象の商品の群がレジへ出す行（[33 §16.4](33-biz-plu-export-service.md) 手順 3 の代表行、IO-04 の 1 行）を比べ、変わっていれば切替の後の代表を `plu_dirty=1` にする（共有 JAN の代表を廃番にすると、残った商品が代表になり、レジの行を書き直す要がある。PLU 書出しの確認を終えた後の廃番でも、残った代表が未反映の一覧と次の Diff に出る）。行が同じ・群が残らない・群の売価か税率がそろわないときは変えない（33 §16.6）
+5a. 手順 5 の UPDATE は §4.4 の手順 5a を通る（切替で同じ JAN の群がレジへ出す行が変わっていれば、切替の後の代表を `plu_dirty=1` にする）
 6. system_repo::insert_operation_log(operation_type="product_discontinue")
 7. **COMMIT**
 8. new_statusを返す（trueなら廃番になった、falseなら復帰した）
@@ -574,7 +577,7 @@ struct ImportResult {
       - `PLU対象` が `1` / `0` ならその値を適用する。ただし `1` で JAN 不備なら preview warning 済みの `0` を使う。列なし / 空欄は `is_discontinued=0 かつ jan_code が 13 桁数字なら 1、それ以外 0` の既存導出規則を使う
       - initial_stock > 0 → inventory_repo::insert_movement に receiving として記録
       - 進行中の棚卸し → stocktake_repo::insert_stocktake_item に自動追加
-   d. 上書き更新の場合: `PLU対象` 列に `1` / `0` がある行だけ plu_target を更新する。列なし / 空欄は既存値を保持する。1→0 と JAN 変更は §4.4 の 4b と同じく PLU の枠を変えない（上書きは今どおり plu_target の値によらず plu_dirty=1。JAN の変更もこれで未反映になる。ただし単位だけを変える行は plu_dirty を変えず、単位を変えた商品ごとに TX の中で `product_update` のログを書く。BIZ-01-D8 の上書きの段、D-119）
+   d. 上書き更新の場合: `PLU対象` 列に `1` / `0` がある行だけ plu_target を更新する。列なし / 空欄は既存値を保持する。1→0 と JAN 変更は §4.4 の 4b と同じく PLU の枠を変えない。上書きの UPDATE は §4.4 の手順 5a を通り、対象外化・JAN の変更で前の JAN の群がレジへ出す行が変わっていれば、その群の残る代表を `plu_dirty=1` にする（上書きは今どおり plu_target の値によらず plu_dirty=1。JAN の変更もこれで未反映になる。ただし単位だけを変える行は plu_dirty を変えず、単位を変えた商品ごとに TX の中で `product_update` のログを書く。BIZ-01-D8 の上書きの段、D-119）
    e. （proposed・未実装、D-122）前の JAN の別名: 手順 1 の直後（行を処理する前）に §4.9.2 の判定表の「行を処理する前」の行（J3〜J5）を、全行を処理した後（COMMIT の前）に「全行を処理した後」の行（J6・J7）を、表の順に確かめる。全て満たせば組ごとに `product_repo::insert_jan_alias(old_jan, product_code)` で別名を書く。満たさない行があれば、その行の error（型・field・message は判定表）を返し、TX 全体を戻す。JAN を持った商品の別名は、DB の trigger が手順 a〜c の INSERT / UPDATE の中で消す（BIZ は消さない）
 
 3. **COMMIT**（tx.commit()）

@@ -708,17 +708,13 @@ fn export_row(memory_no: i64, product: &ProductForPlu) -> PluExportRow {
 
 /// その JAN の対象の商品の群が今レジへ出す行（代表の商品コードと、memory No. を固定した 1 行の byte 列）。
 /// 群が無い・売価か税率がそろわない・行を作れないときは None。
-/// BIZ-01 が、商品の変更の前後で出力の行が変わったかを比べる（33 §16.6）。
-/// ponytail: 対象の商品を全部読んで JAN で絞る（confirm と同じ出どころ）。廃番の操作が遅くなったら JAN で引く
+/// BIZ-01 が、商品の変更の前後で出力の行が変わったかを比べる（33 §16.6）
 pub(crate) fn representative_row(
     conn: &DbConnection,
     jan_code: &str,
 ) -> Result<Option<(String, Vec<u8>)>, BizError> {
-    let targets = product_repo::find_active_products_for_plu(conn)?;
-    let group: Vec<&ProductForPlu> = targets
-        .iter()
-        .filter(|p| p.product.jan_code.as_deref() == Some(jan_code))
-        .collect();
+    let targets = product_repo::find_active_products_for_plu_by_jan(conn, jan_code)?;
+    let group: Vec<&ProductForPlu> = targets.iter().collect();
     Ok(group_representative(&group).and_then(|first| {
         let row = export_row(SCANNING_PLU_MEMORY_START as i64, first);
         let bytes = plu_formatter::format_plu_row(&row).ok()?;
@@ -2119,6 +2115,79 @@ mod tests {
         let diff = prepare(&mut conn, ExportMode::Diff);
         assert_eq!(diff.target_product_codes, vec!["TGL-B".to_string()]);
         assert_eq!(memory_numbers(&diff), vec![217]);
+    }
+
+    #[test]
+    fn test_update_product_req907_untarget_marks_new_representative_dirty_when_row_changes() {
+        // REQ-907 / 30 §4.4 手順 5a・33 §16.6: 確認を終えた後に共有 JAN の代表を対象外にしても、
+        // 出力の行が変わるので、残る代表を未反映にする
+        use crate::biz::product_service::{self, ProductUpdateRequest};
+        let (_dir, mut conn) = setup_test_db();
+        let (changed, same) = (valid_jan_from_seed(261), valid_jan_from_seed(262));
+        seed_product_for_plu_with_jan(&conn, "OFF-A", Some(&changed), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "OFF-B", Some(&changed), "NameB", 1, false, true);
+        // 代表が代わっても 11 列が同じ群は未反映にしない
+        seed_product_for_plu_with_jan(&conn, "OFF-S1", Some(&same), "Same", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "OFF-S2", Some(&same), "Same", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 4);
+
+        for code in ["OFF-A", "OFF-S1"] {
+            product_service::update_product(
+                &mut conn,
+                code,
+                &ProductUpdateRequest {
+                    plu_target: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+
+        assert_eq!(dirty_codes(&conn), vec!["OFF-B"]);
+        let diff = prepare(&mut conn, ExportMode::Diff);
+        assert_eq!(diff.target_product_codes, vec!["OFF-B".to_string()]);
+        assert_eq!(memory_numbers(&diff), vec![217]);
+    }
+
+    #[test]
+    fn test_commit_import_req907_overwrite_marks_new_representative_dirty_when_member_leaves() {
+        // REQ-907 / 30 §4.9 手順 6 d・33 §16.6: 商品 CSV の上書きで共有 JAN の代表が群から抜ける
+        // （JAN の変更・PLU対象 0）と出力の行が変わるので、残る代表を未反映にする
+        use crate::biz::product_service;
+        let (_dir, mut conn) = setup_test_db();
+        let (jan_group, off_group, new_jan) = (
+            valid_jan_from_seed(271),
+            valid_jan_from_seed(272),
+            valid_jan_from_seed(273),
+        );
+        seed_product_for_plu_with_jan(&conn, "CSV-A", Some(&jan_group), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "CSV-B", Some(&jan_group), "NameB", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "CSV-C", Some(&off_group), "NameC", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "CSV-D", Some(&off_group), "NameD", 1, false, true);
+        // 共有 JAN の群は在庫連動にできない（30）ので、連動なしの商品にして、行も連動を変えない
+        conn.execute("UPDATE products SET pos_stock_sync=0", [])
+            .unwrap();
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 4);
+
+        let row = |code, jan: &str, plu_target| product_service::ImportRow {
+            pos_stock_sync: None,
+            plu_target,
+            ..import_row(code, jan)
+        };
+        product_service::commit_import(
+            &mut conn,
+            vec![
+                row("CSV-A", &new_jan, None),
+                row("CSV-C", &off_group, Some(false)),
+            ],
+            vec!["CSV-A".to_string(), "CSV-C".to_string()],
+        )
+        .unwrap();
+
+        // CSV-A は JAN の変更で自分も未反映（上書きの今までの規則）。CSV-C は対象外なので一覧に出ない
+        assert_eq!(dirty_codes(&conn), vec!["CSV-A", "CSV-B", "CSV-D"]);
     }
 
     #[test]

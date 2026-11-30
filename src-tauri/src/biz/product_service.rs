@@ -398,6 +398,44 @@ fn jan_in_use_message(conn: &DbConnection, jan: &str) -> Result<Option<String>, 
     )))
 }
 
+/// 商品を更新し、その商品の JAN（更新の前と後）の群がレジへ出す行が変わっていれば、今の代表を未反映にする。
+/// 群から商品が抜けうる書込み（廃番の切替・対象外化・JAN の変更）は全部ここを通す（30 §4.4 手順 5a、33 §16.6）。
+/// 抜けた商品は対象でなくなるので、残る代表を未反映にしないと、確認を終えた後は次の差分がレジの行を書き直せない。
+/// 名称・売価などの変更は、変えた商品が群に残って自分が未反映になるので、ここを通さなくても差分に出る
+fn update_product_tracking_plu_rows(
+    conn: &DbConnection,
+    product_code: &str,
+    old_jan: Option<&str>,
+    updates: &ProductUpdates,
+) -> Result<bool, BizError> {
+    let new_jan = updates
+        .jan_code
+        .as_ref()
+        .map_or(old_jan, |jan| jan.as_deref());
+    let mut jans: Vec<&str> = old_jan.into_iter().chain(new_jan).collect();
+    jans.dedup();
+    let rows = || {
+        jans.iter()
+            .map(|jan| plu_export_service::representative_row(conn, jan))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let rows_before = rows()?;
+    let updated = product_repo::update_product(conn, product_code, updates)?;
+    // 行が同じなら、レジの登録はもう正しいので変えない
+    for (before, after) in rows_before.into_iter().zip(rows()?) {
+        if let Some((representative, row)) = after {
+            if before.map(|(_, row)| row) != Some(row) {
+                let dirty = ProductUpdates {
+                    plu_dirty: Some(true),
+                    ..Default::default()
+                };
+                product_repo::update_product(conn, &representative, &dirty)?;
+            }
+        }
+    }
+    Ok(updated)
+}
+
 /// 同じ JAN の群の在庫連動の商品を在庫連動なしにし、求め直し、BIZ-01-D7 の形のログを書く（30 §4.2 手順 3a2。
 /// §4.4 の update の在庫連動の切替と同じ形）
 fn unlink_shared_jan_product(
@@ -528,7 +566,12 @@ pub fn update_product(
         updates.plu_dirty = Some(true);
     }
 
-    product_repo::update_product(&tx, product_code, &updates)?;
+    update_product_tracking_plu_rows(
+        &tx,
+        product_code,
+        existing.product.jan_code.as_deref(),
+        &updates,
+    )?;
     // 連動の切替の TX はその商品を求め直す（値は変わらない。30）
     if req
         .pos_stock_sync
@@ -719,34 +762,18 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
 
-    // 同じ JAN の群がレジへ出す行を、変更の前後で比べる（30 §4.5 手順 5a）
-    let jan = existing.product.jan_code.as_deref();
-    let representative_row = |conn: &DbConnection| {
-        jan.map(|jan| plu_export_service::representative_row(conn, jan))
-            .transpose()
-            .map(Option::flatten)
-    };
-    let row_before = representative_row(&tx)?.map(|(_, row)| row);
-
     let updates = ProductUpdates {
         is_discontinued: Some(new_status),
         plu_dirty: new_status.then_some(true),
         plu_target: new_status.then_some(false),
         ..Default::default()
     };
-    product_repo::update_product(&tx, product_code, &updates)?;
-
-    // 代表が代わって行が変わったら、今の代表を未反映にする。確認を終えた後の廃番でも、
-    // 次の差分がレジの行を書き直せる（行が同じなら、レジの登録はもう正しい）
-    if let Some((representative, row)) = representative_row(&tx)? {
-        if row_before != Some(row) {
-            let dirty = ProductUpdates {
-                plu_dirty: Some(true),
-                ..Default::default()
-            };
-            product_repo::update_product(&tx, &representative, &dirty)?;
-        }
-    }
+    update_product_tracking_plu_rows(
+        &tx,
+        product_code,
+        existing.product.jan_code.as_deref(),
+        &updates,
+    )?;
 
     let action = if new_status { "廃番" } else { "復帰" };
     let log = NewOperationLog {
@@ -1897,7 +1924,11 @@ pub fn commit_import(
                 updates.plu_dirty = None;
             }
             // #4 (P2): 戻り値チェック。対象が存在しない場合はスキップ
-            let updated = product_repo::update_product(&tx, &row.product_code, &updates)?;
+            let old_jan = existing
+                .as_ref()
+                .and_then(|existing| existing.product.jan_code.as_deref());
+            let updated =
+                update_product_tracking_plu_rows(&tx, &row.product_code, old_jan, &updates)?;
             if updated && toggles_link {
                 // 連動の切替はその商品を求め直す（値は変わらない。30）
                 recompute_stock(&tx, &row.product_code)?;
