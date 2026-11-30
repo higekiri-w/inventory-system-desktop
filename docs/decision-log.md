@@ -1553,3 +1553,14 @@ Use concise ADR-style entries.
 - Decision: 届いた日の列・「届いた」の操作・migration を作らない。入庫の画面（UI-02）の日付の欄の名と直近の一覧の列の見出しを `届いた日` にし、欄の下に「品物が店に届いた日です。後から入れるときは、届いた日を選んでください。」を出す。D-118 の受け入れた穴（届く前に入れた入庫の後に数えると、届いた後に在庫が実物より少なくなる。[ADR](adr/2026-10-16-stocktake-count-placement.md) の Consequences）は、店の流れに無い場面として残す。変えるのは TD-899 の A' が対象とした入庫の画面だけ。
 - Alternatives: 予定どおり届いた日の runtime を入れる（B。店の流れに無い場面のために列と操作と migration を足す）; 何もしない（C。欄の名が入庫日のままでは、後から打つときに打った日を選びやすい）; その日に打つ決まりを店に課す（owner の所感 TD-890 で採らない）。
 - Revisit: 届く前に入庫を打つ場面が店で出たとき。
+
+## D-174: 復元の通しの演習と PC の入れ替えの手順の owner の決定をまとめる: 演習は予行の日に演習だけの USB で、引越しは同じ版の MSI でレシートの写真と SD の原本の写しを写し、古い PC は 14 日後に消す（2026-11-30）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-959。Plan Packet `docs/plans/2026-11-27-restore-drill-runbook.md` の O1〜O7 を全部推奨どおり）
+- Context: D-162 (5) は通しの演習を初期投入の予行の data で行い、PC の入れ替え・故障の時の引越しの手順書も作ると決めた（TD-675・TD-842）。backup は DB だけ（71 §71.1）で、引越しで data folder の中の DB の外の物と古い PC の data をどう扱うかを決めた文書が無かった。
+- Decision: (1) 引越しの手順は [msi-distribution-runbook.md](msi-distribution-runbook.md) に「流れ 6: PC を入れ替える」として置く（O1）。(2) 演習は演習だけに使う USB メモリで行い、終わったら演習の folder と同じく保全する（O2。店に空きの USB メモリがあるかは店への問い）。(3) 演習と引越しの記録は配布の記録と同じ repo の外の場所に 1 行（O3）。(4) 予定した入れ替え（古い PC が動く）では、`images/receipts/` と `pos-sources/` を新しい PC の data folder の同じ path へ写し、`offsite-backup.json` は写さず新しい PC で媒体を登録し直し、`logs/` と WebView の localStorage は写さない。入れ替えの前に古い PC で PLU の保存済み未確認を済ませ、表示サイズと日報の folder は新しい PC で選び直す（O4）。PC を失ったときは 71 §71.13 の本番の復元のまま（DB の外の物は失う）。(5) 新しい PC へは古い PC に今入っている版と同じ MSI を入れる（O5）。(6) 古い PC の data folder と `%LOCALAPPDATA%` の folder は、新しい PC で照合が合い 14 日業務を続けた後に消し、消す日まで古い PC を店の外へ出さない（O6）。(7) 演習は初期投入の予行（[initial-load-runbook.md](initial-load-runbook.md) の流れ 2）の日に組み込む（O7）。
+- Why: (2) 店の控えの USB に予行の控えと目印を残さず、管理者の媒体に店の商品のデータを残さない。(4) レシートの写真は DB が相対 path で指すので同じ path へ写せば添付が開く。`pos-sources/` は D-111 の未決 A の「消さない」（TD-296）に合わせる。媒体の登録し直しは目印を引き継ぐ（71 §71.11.2 手順 4）。WebView の保存は WebView2 の内部の形で、丸ごとの写しが新しい PC で読めるかは未実測。(5) 復元と版の更新（migration）を同じ時に重ねない。(6) 新しい PC で不具合が出たときに古い PC から引き直せる間を残す。(7) 流れ 2 の手順 3〜7 の同じ日に収まり、予行の data を作り直さない。
+- Alternatives: (1) 新しい file・71 §71.13 の表に段を足す。(2) 店の控えの USB・管理者の手元の USB。(3) 回答台帳・PR の comment。(4) receipts と `pos-sources/` を捨てる; `offsite-backup.json`・`logs/`・`%LOCALAPPDATA%` の folder を丸ごと写す。(5) 最新の版の MSI。(6) 照合が合ったらすぐ消す; 古い PC をそのまま保管する。(7) 流れ 2 を別の日に手順 1 からもう一度流す。
+- Guarantee range: 写す物は管理者が folder を写す（写す機能は無い）。古い PC を消した後は、写さなかった `logs/` と WebView の localStorage は戻らない。Windows の「この PC をリセット」は手順に含めない。
+- Compatibility: docs だけ。D-162 は変えない（(5) の手順書の中身をここで決めた）。71 §71.13 の本番の復元の中身は変えない。
+- Revisit: DB の外の物を写す機能を入れるとき。PC を店の外へ出す・処分するときの消し方を決めるとき。
