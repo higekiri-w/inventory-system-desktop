@@ -194,6 +194,80 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
     expect(execCalls).toHaveLength(1);
   });
 
+  it("UI-CTX-D3: メニューを開いたまま別の欄を右クリックすると、閉じた後にその欄へ focus を移してその欄のメニューを開く（TD-974）", async () => {
+    withCloseAnimation();
+    renderWith(
+      <>
+        <h1>見出し</h1>
+        <input aria-label="一つ目" defaultValue="abcdef" />
+        <input aria-label="二つ目" defaultValue="uvwxyz" />
+        <input aria-label="三つ目" defaultValue="lmn" readOnly />
+      </>,
+    );
+    const first = screen.getByRole<HTMLInputElement>("textbox", { name: "一つ目" });
+    const second = screen.getByRole<HTMLInputElement>("textbox", { name: "二つ目" });
+    const third = screen.getByRole<HTMLInputElement>("textbox", { name: "三つ目" });
+    const heading = screen.getByRole("heading");
+    const pointer = user();
+
+    // 開き直しの contextmenu の時点で focus が二つ目にある（数字の欄の選択は focus の欄で読む）
+    const focusAtOpen: (Element | null)[] = [];
+    second.addEventListener("contextmenu", () => focusAtOpen.push(document.activeElement));
+
+    // 実機と同じく pointerdown で閉じ始め、閉じる動きの間に二つ目の contextmenu が届く
+    openOn(first, 1, 3);
+    await pointer.pointer({ keys: "[MouseRight]", target: second });
+    expect(screen.getByRole("menu", { hidden: true })).toHaveAttribute("data-state", "closed");
+    act(() => {
+      second.setSelectionRange(2, 2);
+    });
+    endCloseAnimation();
+    // 二つ目のメニュー（選択が無いので切り取り・コピーは押せない形）が、二つ目に focus を置いて開く
+    await waitFor(() => {
+      expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
+    });
+    expect(focusAtOpen[focusAtOpen.length - 1]).toBe(second);
+    expect(item("コピー")).toHaveAttribute("aria-disabled", "true");
+    await pointer.click(item("すべて選択"));
+    endCloseAnimation();
+    await waitClosed();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(second);
+    });
+    expect([second.selectionStart, second.selectionEnd]).toEqual([0, 6]);
+    expect([first.selectionStart, first.selectionEnd]).toEqual([1, 3]);
+
+    // 読取り専用の欄へ移ると、その欄の状態で切り取り・貼り付けが押せない形
+    openOn(first, 1, 3);
+    await pointer.pointer({ keys: "[MouseRight]", target: third });
+    act(() => {
+      third.setSelectionRange(0, 2);
+    });
+    endCloseAnimation();
+    await waitFor(() => {
+      expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
+    });
+    expect(document.activeElement).not.toBe(first);
+    expect(item("切り取り")).toHaveAttribute("aria-disabled", "true");
+    expect(item("貼り付け")).toHaveAttribute("aria-disabled", "true");
+    await pointer.click(item("コピー"));
+    endCloseAnimation();
+    await waitClosed();
+    await waitFor(() => {
+      expect(commands("copy")).toHaveLength(1);
+    });
+    expect(commands("copy")[0].active).toBe(third);
+    expect(execCalls).toHaveLength(1);
+
+    // 欄の外の右クリックは閉じるだけで何も開かない
+    openOn(first, 1, 3);
+    await pointer.pointer({ keys: "[MouseRight]", target: heading });
+    endCloseAnimation();
+    await waitClosed();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
   it("UI-CTX-D3: Esc で閉じる動きの間に Enter を押しても何も打たない", async () => {
     withCloseAnimation();
     renderWith(<input aria-label="商品名" defaultValue="abcdef" />);

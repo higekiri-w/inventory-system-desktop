@@ -90,6 +90,8 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
   // 閉じる動きの間（onOpenChange(false) の後）は項目の onSelect を受けない
   const openRef = useRef(false);
   const composingRef = useRef(false);
+  // 閉じかけに右クリックした別の欄と位置（TD-974）。閉じ切った後にその欄で開き直す
+  const reopenRef = useRef<{ field: TextField; x: number; y: number } | null>(null);
 
   useEffect(() => {
     // bubble で付ける（capture だと Radix の Trigger が先に defaultPrevented を見て開かない）
@@ -101,6 +103,22 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
       document.removeEventListener("contextmenu", block);
     };
   }, []);
+
+  useEffect(() => {
+    // 前の控えが消えてから、同じ contextmenu の経路で開く（閉じかけのメニューを開き直すと元の欄の横に残る。J1）
+    const reopen = reopenRef.current;
+    if (target || !reopen) return;
+    reopenRef.current = null;
+    reopen.field.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: reopen.x,
+        clientY: reopen.y,
+      }),
+    );
+  }, [target]);
 
   const disabled: Record<Action, boolean> = {
     cut: !target || target.readOnly || !target.selected,
@@ -115,8 +133,14 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
         asChild
         onContextMenu={(event) => {
           const field = textFieldOf(event.target);
+          const usable = field && !composingRef.current && !fromLongPress(event.nativeEvent);
           // Radix の open を飛ばす（defaultPrevented なら開かない）。メニューが生きている間は開き直さない
-          if (target || !field || composingRef.current || fromLongPress(event.nativeEvent)) {
+          if (target || !usable) {
+            // 項目を選ばずに閉じかけたメニューのときだけ、別の欄を控えて閉じ切った後に開く（TD-974）
+            reopenRef.current =
+              target && usable && field !== target.field && !openRef.current && !actionRef.current
+                ? { field, x: event.clientX, y: event.clientY }
+                : null;
             event.preventDefault();
             return;
           }
@@ -140,7 +164,7 @@ export function TextFieldContextMenu({ children }: { children: ReactNode }) {
             onCloseAutoFocus={(event) => {
               // Radix は閉じるとき欄に select() をかけるので止め、focus だけを戻して控えた操作を打つ
               event.preventDefault();
-              const { field } = target;
+              const field = reopenRef.current?.field ?? target.field;
               const action = actionRef.current;
               actionRef.current = null;
               setTarget(null);
