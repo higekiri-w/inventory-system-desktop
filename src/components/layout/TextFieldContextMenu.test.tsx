@@ -394,6 +394,22 @@ describe("TextFieldContextMenu (UI-12 / UI-CTX-D1〜D4)", () => {
     expect(field.value).toBe("abc");
   });
 
+  it("UI-CTX-D3: 空の文字だけのクリップボードでも読めないときと同じ toast を出し欄を変えない", async () => {
+    renderWith(<input aria-label="商品名" defaultValue="abc" />);
+    const field = screen.getByRole<HTMLInputElement>("textbox");
+    readText = () => Promise.resolve("");
+    openOn(field, 1);
+    await user().click(item("貼り付け"));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "貼り付ける文字がありません。貼り付けたい文字をコピーしてから、もう一度お試しください。",
+        { id: "text-field-paste-error", duration: 8000 },
+      );
+    });
+    expect(commands("insertText")).toHaveLength(0);
+    expect(field.value).toBe("abc");
+  });
+
   it("UI-CTX-D3: すべて選択で欄の全文が選ばれる", async () => {
     renderWith(<textarea aria-label="メモ" defaultValue="abcde" />);
     const field = screen.getByRole<HTMLTextAreaElement>("textbox");

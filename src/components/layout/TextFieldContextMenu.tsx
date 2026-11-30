@@ -50,12 +50,15 @@ function hasSelection(field: TextField): boolean {
 }
 
 async function paste(field: TextField) {
-  let text: string;
+  let text = "";
   try {
     // Rust 側で読む（navigator.clipboard.readText は WebView2 の許可の窓を出す。D-177）
     text = await readText();
   } catch {
-    // 空・画像だけのクリップボードでも reject する（arboard の ContentNotAvailable。TD-958）
+    // 空・画像だけのクリップボードでも reject する（arboard の ContentNotAvailable。TD-958）。下の空の文字と同じに扱う
+  }
+  // 空の文字だけのときも読めないときと同じ知らせを出し、欄は変えない（TD-967）
+  if (text === "") {
     toast.error(
       "貼り付ける文字がありません。貼り付けたい文字をコピーしてから、もう一度お試しください。",
       {
@@ -66,7 +69,7 @@ async function paste(field: TextField) {
     return;
   }
   // 読みの間に別の欄へ移っていたら、どちらの欄も変えない
-  if (text !== "" && document.activeElement === field) {
+  if (document.activeElement === field) {
     // insertText は input event を出すので React の onChange・maxLength・元に戻すの履歴に届く
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- 欄の state・元に戻すの履歴に届く代わりの標準 API が無い（UI-CTX-D3）
     document.execCommand("insertText", false, text);
