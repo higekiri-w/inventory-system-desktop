@@ -153,7 +153,7 @@ function PluExportPage(): JSX.Element
 ## 67.11 Error / Recovery
 
 - Diff対象0件: `listPluDirty` が 0 なら prepareを呼ばず、空状態で「PLU書出しが必要な商品はありません。」を表示する（何が無いかを言う、DSR-11。2026-10-24 に今の build の文へ合わせた、D-138 の design lane の X-06）。Full書出しは選べる
-- prepare validation error: Alertで表示し、差分一覧へ戻れる。`商品マスタのJANコードを確認してください。` の案内は、理由が `register_snapshot_required`（`CmdError.message` の接頭辞）のときは出さない（JAN を直しても書出しは戻らない。直し方は下の未照合の知らせが持つ）
+- prepare validation error: Alertで表示し、差分一覧へ戻れる。理由が `register_snapshot_required`（`CmdError.message` の接頭辞）のときは、`商品マスタのJANコードを確認してください。` の案内を出さず（JAN を直しても書出しは戻らない）、`getPluSlotSummary` を読み直して下の未照合の知らせを出す（拒まれるのは画面の summary が古いときで、拒否の文が指す案内をその場に出す。query の読み直しで、D-052 の成功時の集合には足さない）
 - 未照合: warning の Alert（§67.9 の snapshot required。restore の後に書出しが止まっているときは snapshot required after restore で、止まった理由と直し方を名指しする）と「売上データ取込みへ」の link を出す。フォーカスは移さない（画面を開いただけでフォーカスを奪うと、読上げと keyboard の操作を妨げる。link は Tab で届く）
 - JANなし / 13桁以外 / チェックディジット不正 / 同一JAN価格不一致 / `no_free_slot`: prepareは失敗せず、該当商品を `excluded`（要修正一覧）として理由付きで表示する。既存 slot は維持し、今回のファイルには含めない
 - save cancel: dirtyは残る。トーストだけで済ませず、画面上に再保存導線を残す

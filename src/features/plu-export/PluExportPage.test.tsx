@@ -311,6 +311,47 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(mockSave).not.toHaveBeenCalled();
   });
 
+  it("REQ-907 / 67 §67.11: prepare が未照合で拒まれたら summary を読み直し、止まった理由と直し方の知らせを出す", async () => {
+    // 画面の summary が古い（照合日時あり）まま拒まれた形。拒否の文が指す「画面の案内」をその場に出す
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "error",
+      error: {
+        kind: "validation",
+        message:
+          "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    expect(await screen.findByText(/^レジの登録状況: /)).toBeInTheDocument();
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: true },
+    });
+    await user.click(screen.getByRole("button", { name: "差分を書き出す" }));
+
+    expect(
+      await screen.findByText(
+        "バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "次の締め（精算）の後に、売上データ取込みでレジの SD を読むと、書き出せるようになります。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "売上データ取込みへ" })).toHaveAttribute(
+      "href",
+      "/csv-import",
+    );
+    expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
+    expect(screen.getByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
+  });
+
   it("REQ-402 confirms only after operator marks saved PLU file exported", async () => {
     const user = userEvent.setup();
     mockSave.mockResolvedValue("/home/kosei/PLU_20260701.txt");

@@ -289,8 +289,11 @@ export function PluExportPage() {
       setPrepared(nextPrepared);
       await savePreparedFile(nextPrepared);
     } catch (error) {
+      const message = describeError(error);
       setStatus("prepare_failed");
-      setErrorMessage(describeError(error));
+      setErrorMessage(message);
+      // 未照合の拒否は画面の summary が古い印。読み直して、拒否の文が指す未照合の知らせ（67 §67.9）を出す
+      if (message.startsWith("register_snapshot_required")) void slotSummaryQuery.refetch();
       scrollPageToTop();
       toast.error("PLU書出しを準備できませんでした");
     }
