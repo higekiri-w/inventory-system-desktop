@@ -79,7 +79,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 **廃番切替:**
 1. product_codeで既存商品を取得
 2. is_discontinuedを反転
-3. 廃番化は `plu_target=0` にする。復帰は `plu_target` を自動で戻さない。枠は解放しない（下の `PLU対象` の節。D-117）
+3. 廃番化は `plu_target=0` にする。復帰は `plu_target` を自動で戻さない。枠は解放しない（下の `PLU対象` の節。D-117）。切替で同じ JAN の群がレジへ出す行が変わるときは、切替の後の代表を未反映にする（30 §4.5 手順 5a）
 4. operation_logsに記録（operation_type='product_discontinue'）
 
 **独自コード発番:**

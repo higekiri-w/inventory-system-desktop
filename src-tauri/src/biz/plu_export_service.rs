@@ -6,6 +6,7 @@
 //!
 //! docs/function-design/33-biz-plu-export-service.md に基づく実装。
 
+use crate::constants::SCANNING_PLU_MEMORY_START;
 use crate::db::plu_slot_repo::{self, PluSlot, PluSlotStatus, PluSlotUpdate};
 use crate::db::product_repo::{self, Product, ProductForPlu, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
@@ -558,11 +559,17 @@ pub fn confirm_plu_export_saved(
                 .iter()
                 .filter(|p| p.product.jan_code.as_deref() == slot.scanning_code.as_deref())
                 .collect();
+            // 更新して数える・返すのは、保存時の商品のうち今も対象の商品だけ（廃番・対象外にした商品は変えない）
+            row_products.retain(|product| {
+                group
+                    .iter()
+                    .any(|p| p.product.product_code == product.product_code)
+            });
             let current_hash = group_representative(&group)
                 .and_then(|first| row_content_hash(&export_row(slot.memory_no, first)).ok());
             if current_hash.as_deref() != Some(row.content_hash.as_str()) {
-                // 残すのは今も対象の商品だけ。反映済みだった商品（代表が廃番になった群の残り）も
-                // 未反映にして、結果と未反映の一覧をそろえ、次の差分で書き出せるようにする
+                // 反映済みだった商品（代表が廃番になった群の残り）も未反映にして、
+                // 結果と未反映の一覧をそろえ、次の差分で書き出せるようにする
                 let dirty = ProductUpdates {
                     plu_dirty: Some(true),
                     ..Default::default()
@@ -575,12 +582,6 @@ pub fn confirm_plu_export_saved(
                     PluRemainingReason::ContentChanged
                 };
                 for product in row_products {
-                    if !group
-                        .iter()
-                        .any(|p| p.product.product_code == product.product_code)
-                    {
-                        continue;
-                    }
                     if !product.plu_dirty {
                         product_repo::update_product(&tx, &product.product_code, &dirty)?;
                     }
@@ -611,11 +612,11 @@ pub fn confirm_plu_export_saved(
                 plu_exported_at: Some(Some(confirmed_at.clone())),
                 ..Default::default()
             };
-            for product_code in &row.target_product_codes {
-                if !product_repo::update_product(&tx, product_code, &updates)? {
+            for product in &row_products {
+                if !product_repo::update_product(&tx, &product.product_code, &updates)? {
                     return Err(BizError::NotFound(format!(
                         "商品 {} が見つかりません",
-                        product_code
+                        product.product_code
                     )));
                 }
             }
@@ -705,6 +706,26 @@ fn export_row(memory_no: i64, product: &ProductForPlu) -> PluExportRow {
     }
 }
 
+/// その JAN の対象の商品の群が今レジへ出す行（代表の商品コードと、memory No. を固定した 1 行の byte 列）。
+/// 群が無い・売価か税率がそろわない・行を作れないときは None。
+/// BIZ-01 が、商品の変更の前後で出力の行が変わったかを比べる（33 §16.6）。
+/// ponytail: 対象の商品を全部読んで JAN で絞る（confirm と同じ出どころ）。廃番の操作が遅くなったら JAN で引く
+pub(crate) fn representative_row(
+    conn: &DbConnection,
+    jan_code: &str,
+) -> Result<Option<(String, Vec<u8>)>, BizError> {
+    let targets = product_repo::find_active_products_for_plu(conn)?;
+    let group: Vec<&ProductForPlu> = targets
+        .iter()
+        .filter(|p| p.product.jan_code.as_deref() == Some(jan_code))
+        .collect();
+    Ok(group_representative(&group).and_then(|first| {
+        let row = export_row(SCANNING_PLU_MEMORY_START as i64, first);
+        let bytes = plu_formatter::format_plu_row(&row).ok()?;
+        Some((first.product.product_code.clone(), bytes))
+    }))
+}
+
 /// 照合の値。入力は IO-04 が file に書く 1 行の byte 列だけ（切り詰めで落ちる名称の末尾は入らない）
 fn row_content_hash(row: &PluExportRow) -> Result<String, BizError> {
     let bytes = plu_formatter::format_plu_row(row).map_err(format_error)?;
@@ -734,10 +755,20 @@ fn build_all_excluded_message(excluded: &[PluExcludedProduct]) -> String {
         .map(|p| format!("{}（{}）", p.product_code, excluded_reason_label(&p.reason)))
         .collect::<Vec<_>>()
         .join("、");
-    format!(
-        "PLUファイルに書き出せる商品がありません。商品マスタで13桁JANを確認してください。対象: {}",
-        details
-    )
+    // 案内は除外の理由に結ぶ: 空き枠の不足・売価と税率の不一致は、JAN を直しても書き出せない
+    let jan_guidance = if excluded.iter().any(|p| {
+        matches!(
+            p.reason,
+            PluExcludedReason::MissingJan
+                | PluExcludedReason::InvalidJanFormat
+                | PluExcludedReason::InvalidCheckDigit
+        )
+    }) {
+        "商品マスタで13桁JANを確認してください。"
+    } else {
+        ""
+    };
+    format!("PLUファイルに書き出せる商品がありません。{jan_guidance}対象: {details}")
 }
 
 fn excluded_reason_label(reason: &PluExcludedReason) -> &'static str {
@@ -830,6 +861,7 @@ mod tests {
         );
     }
 
+    /// 照合日時も書く。restore の後の gate の test では使わない
     fn seed_product_for_plu_with_jan(
         conn: &DbConnection,
         product_code: &str,
@@ -2023,6 +2055,135 @@ mod tests {
         let diff = prepare(&mut conn, ExportMode::Diff);
         assert_eq!(memory_numbers(&diff), memory_numbers(&saved));
         assert_eq!(diff.target_product_codes, vec!["REP-B".to_string()]);
+    }
+
+    #[test]
+    fn test_confirm_plu_export_saved_req907_marks_reflected_group_member_dirty_when_row_changed() {
+        // REQ-907 / 33 §16.5（owner の決定 TD-947）: 一致しない行は、反映済みだった商品も未反映にして返す。
+        // 代表の廃番は toggle_discontinue が先に残る代表を未反映にするので、代表の名称の変更で確かめる
+        use crate::biz::product_service::{self, ProductUpdateRequest};
+        let (_dir, mut conn) = setup_test_db();
+        let shared = valid_jan_from_seed(251);
+        seed_product_for_plu_with_jan(&conn, "GRP-A", Some(&shared), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "GRP-B", Some(&shared), "NameB", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 2);
+        product_service::update_product(
+            &mut conn,
+            "GRP-A",
+            &ProductUpdateRequest {
+                name: Some("Renamed".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(dirty_codes(&conn), vec!["GRP-A"]);
+
+        let result = confirm(&mut conn, &saved);
+
+        let remaining: Vec<_> = result
+            .remaining_products
+            .iter()
+            .map(|product| (product.product_code.as_str(), product.reason))
+            .collect();
+        assert_eq!(
+            remaining,
+            vec![
+                ("GRP-A", PluRemainingReason::ContentChanged),
+                ("GRP-B", PluRemainingReason::ContentChanged),
+            ]
+        );
+        assert_eq!(dirty_codes(&conn), vec!["GRP-A", "GRP-B"]);
+    }
+
+    #[test]
+    fn test_toggle_discontinue_req907_marks_new_representative_dirty_when_row_changes() {
+        // REQ-907 / 30 §4.5・33 §16.6: 確認を終えた後に共有 JAN の代表を廃番にすると出力の行が変わるので、
+        // 残る代表を未反映にする（保存済みの書出しが無くても、未反映の一覧と次の差分に出る）
+        use crate::biz::product_service;
+        let (_dir, mut conn) = setup_test_db();
+        let (changed, same) = (valid_jan_from_seed(231), valid_jan_from_seed(232));
+        seed_product_for_plu_with_jan(&conn, "TGL-A", Some(&changed), "NameA", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "TGL-B", Some(&changed), "NameB", 1, false, true);
+        // 代表が代わっても 11 列が同じ群は、レジの登録がもう正しいので未反映にしない
+        seed_product_for_plu_with_jan(&conn, "TGL-S1", Some(&same), "Same", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "TGL-S2", Some(&same), "Same", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Full);
+        assert_eq!(confirm(&mut conn, &saved).updated_count, 4);
+        assert_eq!(dirty_codes(&conn), Vec::<String>::new());
+
+        product_service::toggle_discontinue(&mut conn, "TGL-A").unwrap();
+        product_service::toggle_discontinue(&mut conn, "TGL-S1").unwrap();
+
+        assert_eq!(dirty_codes(&conn), vec!["TGL-B"]);
+        let diff = prepare(&mut conn, ExportMode::Diff);
+        assert_eq!(diff.target_product_codes, vec!["TGL-B".to_string()]);
+        assert_eq!(memory_numbers(&diff), vec![217]);
+    }
+
+    #[test]
+    fn test_confirm_plu_export_saved_req907_same_row_after_representative_change_updates_only_current_targets(
+    ) {
+        // REQ-907 / 33 §16.5: 代表が代わっても出力の行（11 列）が同じなら確認を受ける（レジの登録はもう正しい）。
+        // 更新して数えるのは、保存時の商品のうち今も対象の商品だけ（廃番にした前の代表を「外した」と数えない）
+        use crate::biz::product_service;
+        let (_dir, mut conn) = setup_test_db();
+        let shared = valid_jan_from_seed(241);
+        seed_product_for_plu_with_jan(&conn, "SAME-A", Some(&shared), "Same", 1, false, true);
+        seed_product_for_plu_with_jan(&conn, "SAME-B", Some(&shared), "Same", 1, false, true);
+        let saved = prepare(&mut conn, ExportMode::Diff);
+        product_service::toggle_discontinue(&mut conn, "SAME-A").unwrap();
+
+        let result = confirm(&mut conn, &saved);
+
+        assert_eq!(result.updated_count, 1);
+        assert!(result.remaining_products.is_empty());
+        assert_eq!(dirty_codes(&conn), Vec::<String>::new());
+        assert_eq!(slot(&conn, 217).status, PluSlotStatus::Active);
+        let old = product_repo::find_by_product_code(&conn, "SAME-A")
+            .unwrap()
+            .unwrap()
+            .product;
+        assert!(old.plu_dirty && old.plu_exported_at.is_none());
+        let detail: String = conn
+            .query_row(
+                "SELECT detail_json FROM operation_logs WHERE operation_type = 'plu_export'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+        assert_eq!(detail["product_count"], serde_json::json!(1));
+    }
+
+    #[test]
+    fn test_prepare_plu_export_req907_all_excluded_message_ties_jan_guidance_to_reason() {
+        // REQ-907 / 33 §16.4: 全件が除外のときの案内は除外の理由に結ぶ。
+        // 空き枠の不足だけなら、JAN を直しても書き出せないので、JAN の確認を案内しない
+        let (_dir, mut conn) = setup_test_db();
+        seed_product_for_plu(&conn, "NO-SLOT-ONLY", "B", 1, false, true);
+        conn.execute(
+            "UPDATE plu_slots SET status='external', scanning_code='EXT-' || memory_no",
+            [],
+        )
+        .unwrap();
+        let message = |conn: &mut DbConnection| {
+            let req = PluExportPrepareRequest {
+                mode: ExportMode::Diff,
+            };
+            match prepare_plu_export(conn, req) {
+                Err(BizError::ValidationFailed(message)) => message,
+                other => panic!("ValidationFailed が期待されるが {:?} が返った", other),
+            }
+        };
+
+        let only_no_free = message(&mut conn);
+        assert!(only_no_free.contains("NO-SLOT-ONLY（レジの空きスロットがありません）"));
+        assert!(!only_no_free.contains("JAN"), "{only_no_free}");
+
+        // JAN の理由の商品が混ざれば、JAN の確認を案内する
+        seed_product_for_plu_with_jan(&conn, "JAN-NONE", None, "JANなし", 1, false, true);
+        assert!(message(&mut conn).contains("商品マスタで13桁JANを確認してください"));
     }
 
     #[test]

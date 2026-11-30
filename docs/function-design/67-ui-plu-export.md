@@ -27,7 +27,7 @@ function PluExportPage(): JSX.Element
 1. `commands.listPluDirty()` で未反映商品を取得し、その件数を Diff 対象件数として表示する
 2. 利用者がDiffまたはFullを選ぶ
 3. `getPluSlotSummary` を読み、`snapshot_at` があれば「レジの登録状況: {日時}（売上データ取込みで SD を読んだとき）」を above the fold に 1 行で出す。日時は `snapshot_at`（DB の時差なしの `YYYY-MM-DDTHH:MM:SS`）を `Date` に通さず、共有 `formatDateTime`（`src/lib/date-time.ts`）で `YYYY-MM-DD HH:mm:ss` にして出す。`snapshot_at` が無ければ、書出しの前に warning の Alert と売上データ取込み（`/csv-import`）への導線を出す（UI-08-D11）。文は `has_settlement_no` で分ける（§67.9）: false（一度も照合していない）は snapshot required、true（前に照合した後に照合日時が消えた）は snapshot required after restore。占有の件数は出さない
-4. `commands.preparePluExport({ mode })` を呼び、`bytes_base64`、memory No. と照合の値（`content_hash`。[33 §16.2](33-biz-plu-export-service.md)）付き prepared rows、`target_product_codes`、`excluded`（要修正一覧）を受け取る。成功後は slot 状態が変わり得るため D-052-C18 の SSOT helper を適用する。`excluded` が空でなければ理由付き一覧を表示し、商品マスタ修正へ誘導する
+4. `commands.preparePluExport({ mode })` を呼び、`bytes_base64`、memory No. と照合の値（`content_hash`。[33 §16.2](33-biz-plu-export-service.md)）付き prepared rows、`target_product_codes`、`excluded`（要修正一覧）を受け取る。成功後は slot 状態が変わり得るため D-052-C18 の SSOT helper を適用する。`excluded` が空でなければ理由付き一覧を表示し、除外の理由に合う案内を出す（§67.9 の excluded list lead）
 5. native save dialogで保存先を選び、CP932 PLUファイルバイト列を書き込む
 6. 保存キャンセルまたは保存失敗では `confirm_plu_export_saved` を呼ばず、未反映を残す
 7. 保存成功後は `target_product_codes`、prepared rows（memory No. と照合の値）、保存先、件数、文字コード、保存日時を復帰用 `localStorage` に保存する。PLUファイル本文 (`bytes_base64`) は保存しない
@@ -130,7 +130,7 @@ function PluExportPage(): JSX.Element
 - snapshot required（`snapshot_at` が無く `has_settlement_no` が false。一度も照合していない）: `レジの登録状況がまだ読まれていません。売上データ取込みでレジの SD を一度読んでください。` / action `売上データ取込みへ`（warning の Alert。1 文目を title、2 文目を本文にする）
 - snapshot required after restore（`snapshot_at` が無く `has_settlement_no` が true。前に照合した後に照合日時が消えた）: `バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません。次の締め（精算）の後に、売上データ取込みでレジの SD を読むと、書き出せるようになります。` / action `売上データ取込みへ`（warning の Alert。1 文目を title、2 文目を本文にする。前と同じ精算の SD を読み直しても照合しない〈33 §16.3 手順 2〉ので、「一度読んでください」と書かない。この状態になるのは、restore の後〈71 §71.7 ステップ 6a〉と、精算回数の記録がある DB の照合日時を migration が消した後で、文は両方に当たる形にする。[22 §24](22-mnt-migration.md) の migration は、前の版の DB が精算回数の key を持たないので snapshot required の側になる。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）
 - failure note before confirm: `PCツールに取り込めなかった場合は、差分または全件を書き出し直してください。前に保存したファイルは取り込まないでください（保存の後にレジの登録状況が変わっていると、レジの登録を上書きします）。`（UI-08-D10: 独立 warning Alert と restored pending Alert の両方に出る 1 つの文字列）
-- excluded list lead: `これらの商品は今回のPLUファイルに含めていません。商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。`（UI-08-D10 L3 P3: 修正対象を除外理由の全種（JAN不備 / 同一JANの売価・税率不一致）と一致させ、後半の行動文を強調表示して muted 一色の見落としを防ぐ）
+- excluded list lead: `これらの商品は今回のPLUファイルに含めていません。` に、一覧にある除外の理由に合う文を続ける（続ける文は強調表示して muted 一色の見落としを防ぐ。UI-08-D10 L3 P3）。JAN不備 / 同一JANの売価・税率不一致の商品があるとき: `商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。`。`no_free_slot` の商品があるとき: `「レジの空きスロットがありません」の商品は、レジの空きスロットが足りないため含めていません。商品マスタを修正しても変わりません。`（空き枠の不足は商品マスタを直しても変わらないので、`no_free_slot` だけの一覧に修正の案内を出さない）
 - format validation note: `JANコードが未登録または不正な商品は、スキャニングPLU書出しに含められません。商品マスタで13桁JANを確認してください。`
 - excluded list title: `書出しに含めなかった商品（要修正）`
 - excluded reasons: `JAN未登録` / `JANが13桁ではありません` / `JANのチェックディジットが不正です` / `同じJANの商品で売価または税率が一致していません`
@@ -153,7 +153,7 @@ function PluExportPage(): JSX.Element
 ## 67.11 Error / Recovery
 
 - Diff対象0件: `listPluDirty` が 0 なら prepareを呼ばず、空状態で「PLU書出しが必要な商品はありません。」を表示する（何が無いかを言う、DSR-11。2026-10-24 に今の build の文へ合わせた、D-138 の design lane の X-06）。Full書出しは選べる
-- prepare validation error: Alertで表示し、差分一覧へ戻れる。理由が `register_snapshot_required`（`CmdError.message` の接頭辞）のときは、`商品マスタのJANコードを確認してください。` の案内を出さず（JAN を直しても書出しは戻らない）、`getPluSlotSummary` を読み直して下の未照合の知らせを出す（拒まれるのは画面の summary が古いときで、拒否の文が指す案内をその場に出す。query の読み直しで、D-052 の成功時の集合には足さない）
+- prepare の失敗: destructive Alert に BIZ-04 の文と `もう一度準備する` を出し、差分一覧へ戻れる。画面は固定の修正の案内を足さない（全件が除外のときの案内は、BIZ-04 の文が除外の理由に結んで持つ。[33 §16.4](33-biz-plu-export-service.md)）。理由が `register_snapshot_required`（`CmdError.message` の接頭辞）のときは、この Alert と再試行を出さず（照合の前は再試行しても通らず、接頭辞は店主に見せない）、`getPluSlotSummary` を読み直して下の未照合の知らせにまとめる（拒まれるのは画面の summary が古いときで、拒否の文が指す案内をその場に出す。query の読み直しで、D-052 の成功時の集合には足さない）
 - 未照合: warning の Alert（§67.9 の snapshot required。restore の後に書出しが止まっているときは snapshot required after restore で、止まった理由と直し方を名指しする）と「売上データ取込みへ」の link を出す。フォーカスは移さない（画面を開いただけでフォーカスを奪うと、読上げと keyboard の操作を妨げる。link は Tab で届く）
 - JANなし / 13桁以外 / チェックディジット不正 / 同一JAN価格不一致 / `no_free_slot`: prepareは失敗せず、該当商品を `excluded`（要修正一覧）として理由付きで表示する。既存 slot は維持し、今回のファイルには含めない
 - save cancel: dirtyは残る。トーストだけで済ませず、画面上に再保存導線を残す

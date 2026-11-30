@@ -7,6 +7,7 @@ use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates}
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
 
+use super::plu_export_service;
 use super::stock_ledger::{recompute_stock, unlinked_sales_counted};
 use super::stocktake_service;
 use super::unit_amount::{stock_unit_kind, StockUnitKind};
@@ -718,6 +719,15 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
 
+    // 同じ JAN の群がレジへ出す行を、変更の前後で比べる（30 §4.5 手順 5a）
+    let jan = existing.product.jan_code.as_deref();
+    let representative_row = |conn: &DbConnection| {
+        jan.map(|jan| plu_export_service::representative_row(conn, jan))
+            .transpose()
+            .map(Option::flatten)
+    };
+    let row_before = representative_row(&tx)?.map(|(_, row)| row);
+
     let updates = ProductUpdates {
         is_discontinued: Some(new_status),
         plu_dirty: new_status.then_some(true),
@@ -725,6 +735,18 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
         ..Default::default()
     };
     product_repo::update_product(&tx, product_code, &updates)?;
+
+    // 代表が代わって行が変わったら、今の代表を未反映にする。確認を終えた後の廃番でも、
+    // 次の差分がレジの行を書き直せる（行が同じなら、レジの登録はもう正しい）
+    if let Some((representative, row)) = representative_row(&tx)? {
+        if row_before != Some(row) {
+            let dirty = ProductUpdates {
+                plu_dirty: Some(true),
+                ..Default::default()
+            };
+            product_repo::update_product(&tx, &representative, &dirty)?;
+        }
+    }
 
     let action = if new_status { "廃番" } else { "復帰" };
     let log = NewOperationLog {

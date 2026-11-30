@@ -167,7 +167,7 @@ prepare は **1 transaction** で対象抽出、JAN bucket / dedup、slot 予約
 7. 要修正判定中の JAN に既存 slot がある場合、その slot を維持し、Diff / Full とも出力しない。
 8. IO-04 へ `memory_no` 付き行を渡し、行ごとの照合の値（§16.2 の `content_hash`）を `prepared_rows` に入れる。成功時に予約を commit し、同じ snapshot と商品状態での再 prepare は同じ memory No. を返す。
 
-対象行がない場合は validation error とする。prepare 成功は CV17 / レジ反映の証明ではなく、商品 `plu_dirty` と `plu_exported_at` は confirm まで変更しない。
+対象行がない場合は validation error とし、文に除外した商品の商品コードと理由を並べる。13 桁 JAN を確かめる案内は、JAN の理由（未登録・13 桁でない・check digit 不正）の商品があるときだけ文に入れる（空き枠の不足と売価・税率の不一致は、JAN を直しても書き出せない）。prepare 成功は CV17 / レジ反映の証明ではなく、商品 `plu_dirty` と `plu_exported_at` は confirm まで変更しない。
 
 ### 16.5 confirm_plu_export_saved（BIZ-04-D5 / SPEC-PLS-D4、D5）
 
@@ -181,8 +181,8 @@ fn confirm_plu_export_saved(
 prepare が返した exact `memory_no` / product_code set を **1 transaction** で再検証する。重複（1 行の中の同じ商品コードを含む）、範囲外、存在しない slot、期待 status と不一致の payload は全体を拒否する。
 
 - 出力の行の照合（D-160 (5)、D-168）: 行ごとに、その枠の JAN の今の対象の商品の全員から prepare と同じ規則（§16.4 手順 3 の代表行、IO-04 の 1 行）で照合の値を求め直し、request の `content_hash` と比べる。合否はこの値（file に書く行の byte 列）だけで決める。
-- 一致する product 行: `reserved -> active`、`activated_at=now`（照合で既に active なら維持）。対象群を `plu_dirty=0`, `plu_exported_at=now` にする。`updated_count` は、このうち確認の前に `plu_dirty=1` だった商品の数（反映済みだった商品を、外した数に入れない）。
-- 一致しない product 行（保存の後に名称・売価・税率・部門リンクのどれかが変わって行が変わった、群が不一致になった、群の代表が替わった、今の商品を PLU の文字コードで表せず行を作れない、対象の商品が無くなった）: 枠を変えず、その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を未反映にして `remaining_products`（商品コード・名称・理由）で返す。理由は行ごとに 1 つで、今の群の代表（最小の商品コード）が保存の時点の代表（`target_product_codes` の最小の商品コード。prepare は群の全員を入れる。§16.4 手順 3）と違えば `representative_changed`、同じなら `content_changed`（知らせの文を場合で分ける。owner の決定 2026-11-27、repo 外の回答台帳 TD-951）。反映済みだった商品も `plu_dirty=1` にする（共有 JAN の代表を廃番にした後は、残った商品が新しい代表になり、レジの行を書き直す要がある。owner の決定 2026-11-27、repo 外の回答台帳 TD-947）。もう対象でない商品（廃番・対象外）は変えず、返さない。`remaining_products` の商品はどれも未反映の一覧（§16.6.1）にあり、次の Diff の候補になる。error にしない（ほかの行は外す）。UI がその場で名指しして、理由ごとの文で書き出し直すよう知らせる（[67 §67.9](67-ui-plu-export.md)）。保存した file はその商品の古い内容を持つので、外すと店主が直した値がレジへ行かないまま反映済みになる。
+- 一致する product 行: `reserved -> active`、`activated_at=now`（照合で既に active なら維持）。その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を `plu_dirty=0`, `plu_exported_at=now` にする。`updated_count` は、このうち確認の前に `plu_dirty=1` だった商品の数（反映済みだった商品を、外した数に入れない）。群の代表が替わっても行が同じなら一致する（レジの登録はもう正しい）。
+- 一致しない product 行（保存の後に名称・売価・税率・部門リンクのどれかが変わって行が変わった、群が不一致になった、群の代表が替わった、今の商品を PLU の文字コードで表せず行を作れない、対象の商品が無くなった）: 枠を変えず、その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を未反映にして `remaining_products`（商品コード・名称・理由）で返す。理由は行ごとに 1 つで、今の群の代表（最小の商品コード）が保存の時点の代表（`target_product_codes` の最小の商品コード。prepare は群の全員を入れる。§16.4 手順 3）と違えば `representative_changed`、同じなら `content_changed`（知らせの文を場合で分ける。owner の決定 2026-11-27、repo 外の回答台帳 TD-951）。反映済みだった商品も `plu_dirty=1` にする（共有 JAN の代表を廃番にした後は、残った商品が新しい代表になり、レジの行を書き直す要がある。owner の決定 2026-11-27、repo 外の回答台帳 TD-947）。もう対象でない商品（廃番・対象外）は、一致する行でも一致しない行でも変えず、数えず、返さない（廃番にした前の代表を、外した数に入れない）。`remaining_products` の商品はどれも未反映の一覧（§16.6.1）にあり、次の Diff の候補になる。error にしない（ほかの行は外す）。UI がその場で名指しして、理由ごとの文で書き出し直すよう知らせる（[67 §67.9](67-ui-plu-export.md)）。保存した file はその商品の古い内容を持つので、外すと店主が直した値がレジへ行かないまま反映済みになる。
 - retry: 既に同じ結果へ遷移済みなら idempotent success とする。別 JAN / 別 status への変化は拒否する。
 - operation_logs: 外した product 件数（`updated_count`）、残した件数、confirmed_at を記録し、実コードを記録しない。
 
@@ -194,7 +194,7 @@ prepare が返した exact `memory_no` / product_code set を **1 transaction** 
 
 | 商品の変化 | 枠 | 商品 |
 |---|---|---|
-| `plu_target: 1 -> 0`、廃番化（同時に `plu_target=0`） | 状態を変えない（`reserved` / `active` のまま）。Diff / Full に出さない。レジには前の登録が残る | — |
+| `plu_target: 1 -> 0`、廃番化（同時に `plu_target=0`） | 状態を変えない（`reserved` / `active` のまま）。Diff / Full に出さない。レジには前の登録が残る | 廃番の切替で、同じ JAN の対象の商品の群がレジへ出す行（§16.4 手順 3 の代表行、IO-04 の 1 行）が変わるときは、切替の後の代表を `plu_dirty=1`（[30 §4.5](30-biz-product-service.md) 手順 5a。確認〈§16.5〉を終えた後に代表を廃番にしても、残った代表が未反映の一覧と次の Diff に出る）。行が同じなら変えない |
 | `plu_target: 0 -> 1`（廃番解除の後の再対象化を含む） | その JAN の枠があれば次の prepare で同じ枠を使う | `plu_dirty=1` |
 | `plu_target=1` の商品の `jan_code` の変更 | 前の JAN の枠は状態を変えず残す（対象の商品を持たない JAN の枠になる）。新しい JAN は次の prepare で枠を予約する | `plu_dirty=1` |
 
@@ -225,7 +225,7 @@ fn list_plu_dirty(conn: &DbConnection) -> Result<Vec<Product>, BizError>
 
 - 保存キャンセル・保存失敗: 同じ mode を再 prepare すると予約済み memory No. を再利用する。
 - CV17 取込み失敗: Diff か Full を書き出し直す（前に保存した file は使わない。保存の後の SD の読取りの照合で枠が変わりうるため〈予約中の枠の `reservation_dropped`、対象の商品を持たない JAN の枠の external 化。§16.3〉。書き出し直しは sticky で同じ memory No. を使い、照合で枠が変わっていれば新しい枠を取る。`plu_dirty` は confirm まで残る〈D-027〉）。
-- DB の restore の後: `plu_register_snapshot_at` だけを消し、既存の gate（§16.3 の `register_snapshot_required`）で次に照合するまで書出しを止める。`plu_register_snapshot_settlement_no` は消さない（restore で戻った backup の時点の精算回数が、それより古い SD の照合を restore の直後も止める。D-160 (7)）。backup の時点と等しい精算回数の SD も照合しない（§16.3 手順 2）ので、その日の照合の後の backup を restore すると、次の精算の SD を読むまで書出しが止まる。止まっている間（`snapshot_at` が無く `has_settlement_no` が true）、UI-08 は止まった理由と直し方を知らせる（[67 §67.9](67-ui-plu-export.md) の snapshot required after restore。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。消す位置は [71 §71.7](71-mnt-backup.md) `restore_backup` のステップ 6a（復元した DB の接続を開いた後・manifest を `committed` にする前。消せなければ復元を失敗にして元の DB へ戻す。MNT-01-D13）。前の版の DB は、起動と復元の open が流す migration（[22 §24](22-mnt-migration.md) の手順 6）が同じ key を消すので、復元の中断・完了・manifest が読めない、のどの形でも接続を返す前に消える（D-168）。受け入れる限界: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range）。
+- DB の restore の後: `plu_register_snapshot_at` だけを消し、既存の gate（§16.3 の `register_snapshot_required`）で次に照合するまで書出しを止める。`plu_register_snapshot_settlement_no` は消さない（restore で戻った backup の時点の精算回数が、それより古い SD の照合を restore の直後も止める。D-160 (7)）。backup の時点と等しい精算回数の SD も照合しない（§16.3 手順 2）ので、その日の照合の後の backup を restore すると、次の精算の SD を読むまで書出しが止まる。止まっている間（`snapshot_at` が無く `has_settlement_no` が true）、UI-08 は止まった理由と直し方を知らせる（[67 §67.9](67-ui-plu-export.md) の snapshot required after restore。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。消す位置は [71 §71.7](71-mnt-backup.md) `restore_backup` のステップ 6a（復元した DB の接続を開いた後・manifest を `committed` にする前。消せなければ復元を失敗にして元の DB へ戻す。MNT-01-D13）。前の版の DB は、起動と復元の open が流す migration（[22 §24](22-mnt-migration.md) の手順 6）が同じ key を消すので、復元の中断・完了・manifest が読めない、のどの形でも接続を返す前に消える（D-168）。受け入れる限界: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range）。最初の照合より前に作った backup（精算回数の key が無い）を戻した後は、同じ精算の SD でも照合する（PR #315 の引き継ぎで塞ぐ）。
 - snapshot conflict: active slot を勝手に external / free へ変えず、商品を dirty にする（次の書出しでアプリのコードを書き直す）。
 - 占有の照合の失敗: BIZ-08 は IO-09-D4 の形の検査で外れた Z004 と読めない Z004 を除いて渡す（37 §37.9 手順 10）。行数と中身の検査は IO-02 `parse_plu_register_snapshot` が行い、`ImportError` なら照合しない。どちらも前回の照合を保ち、CMD-12 の scan は失敗にしない（§16.3）。
 - `NoFreeSlot`: 該当 JAN だけを excluded とし、既存 slot と他の生成行を保持する。

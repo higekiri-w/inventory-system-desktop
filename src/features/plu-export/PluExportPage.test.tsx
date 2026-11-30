@@ -274,7 +274,6 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(await screen.findByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
     expect(screen.getByText(/PLUファイルに書き出せる商品がありません/)).toBeInTheDocument();
     expect(screen.getByText(/商品マスタで13桁JANを確認してください/)).toBeInTheDocument();
-    expect(screen.getByText("商品マスタのJANコードを確認してください。")).toBeInTheDocument();
     expect(screen.getByText(/JAN-NONE/)).toBeInTheDocument();
     expect(screen.getByText(/JAN未登録/)).toBeInTheDocument();
     expect(screen.getByText(/JAN-SHORT/)).toBeInTheDocument();
@@ -285,15 +284,15 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expectStatusRegionBeforeContent();
   });
 
-  it("REQ-907 / 67 §67.11: prepare が未照合（register_snapshot_required）で拒まれたときは、JAN の確認を案内しない", async () => {
-    // 33 §16.3 の gate の文は止まった理由に依らない。JAN を直しても書出しは戻らない
+  it("REQ-907 / 67 §67.11: 空き枠の不足だけで書き出せないときは、JAN の確認を案内しない", async () => {
+    // 案内は BIZ-04 の文が除外の理由に結んで持つ（33 §16.4）。画面は固定の JAN の案内を足さない
     const user = userEvent.setup();
     mockPreparePluExport.mockResolvedValue({
       status: "error",
       error: {
         kind: "validation",
         message:
-          "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください",
+          "PLUファイルに書き出せる商品がありません。対象: NO-SLOT-B（レジの空きスロットがありません）",
         field: null,
         error_id: null,
         stocktake_recovery: null,
@@ -304,15 +303,13 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
 
     expect(await screen.findByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
-    expect(
-      screen.getByText(/レジの登録状況の照合が済んでいないので書き出せません/),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("商品マスタのJANコードを確認してください。")).not.toBeInTheDocument();
-    expect(mockSave).not.toHaveBeenCalled();
+    expect(screen.getByText(/NO-SLOT-B（レジの空きスロットがありません）/)).toBeInTheDocument();
+    expect(screen.queryByText(/JANコードを確認/)).not.toBeInTheDocument();
   });
 
-  it("REQ-907 / 67 §67.11: prepare が未照合で拒まれたら summary を読み直し、止まった理由と直し方の知らせを出す", async () => {
-    // 画面の summary が古い（照合日時あり）まま拒まれた形。拒否の文が指す「画面の案内」をその場に出す
+  it("REQ-907 / 67 §67.11: prepare が未照合で拒まれたら summary を読み直し、未照合の知らせだけを出す（汎用の失敗欄と再試行を出さない）", async () => {
+    // 画面の summary が古い（照合日時あり）まま拒まれた形。拒否の文が指す「画面の案内」をその場に出す。
+    // 照合の前は再試行しても通らず、内部の理由名（register_snapshot_required）は店主に見せない
     const user = userEvent.setup();
     mockPreparePluExport.mockResolvedValue({
       status: "error",
@@ -349,7 +346,10 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
       "/csv-import",
     );
     expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
-    expect(screen.getByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
+    expect(screen.queryByText("PLU書出しを準備できませんでした")).not.toBeInTheDocument();
+    expect(screen.queryByText(/register_snapshot_required/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "もう一度準備する" })).not.toBeInTheDocument();
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
   it("REQ-402 confirms only after operator marks saved PLU file exported", async () => {
@@ -929,6 +929,46 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         "商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/レジの空きスロットが足りない/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 67 §67.9: 空き枠の不足で含めなかった商品には、商品マスタの修正を案内せず、空き枠が足りないことを知らせる", async () => {
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "ok",
+      data: {
+        bytes_base64: "QUJD",
+        suggested_filename: "PLU_20260701.txt",
+        content_type: "text/tab-separated-values",
+        encoding: "CP932",
+        count: 1,
+        target_product_codes: ["PLU-001"],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
+        excluded: [
+          {
+            product_code: "NO-SLOT-B",
+            jan_code: "4901234567894",
+            name: "空き枠なし",
+            memory_no: null,
+            reason: "no_free_slot",
+          },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("NO-SLOT-B")).toBeInTheDocument();
+    expect(screen.getByText("レジの空きスロットがありません")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "「レジの空きスロットがありません」の商品は、レジの空きスロットが足りないため含めていません。商品マスタを修正しても変わりません。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/JANコード・売価・税率を修正すると/)).not.toBeInTheDocument();
   });
 
   it("REQ-402 shows the CV17 recovery note as a separate warning alert after save", async () => {

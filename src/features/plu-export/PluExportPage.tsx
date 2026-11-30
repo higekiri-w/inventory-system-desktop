@@ -290,10 +290,15 @@ export function PluExportPage() {
       await savePreparedFile(nextPrepared);
     } catch (error) {
       const message = describeError(error);
-      setStatus("prepare_failed");
-      setErrorMessage(message);
-      // 未照合の拒否は画面の summary が古い印。読み直して、拒否の文が指す未照合の知らせ（67 §67.9）を出す
-      if (message.startsWith("register_snapshot_required")) void slotSummaryQuery.refetch();
+      if (message.startsWith("register_snapshot_required")) {
+        // 未照合の拒否は画面の summary が古い印。照合の前は再試行しても通らないので、汎用の失敗欄を出さず、
+        // 読み直して未照合の知らせ（67 §67.9）にまとめる
+        setStatus("idle");
+        void slotSummaryQuery.refetch();
+      } else {
+        setStatus("prepare_failed");
+        setErrorMessage(message);
+      }
       scrollPageToTop();
       toast.error("PLU書出しを準備できませんでした");
     }
@@ -469,10 +474,6 @@ export function PluExportPage() {
             <Alert variant="destructive">
               <AlertTitle>PLU書出しを準備できませんでした</AlertTitle>
               <AlertDescription className="space-y-3">
-                {/* 未照合の拒否は JAN を直しても戻らないので、JAN の案内を出さない（67 §67.11） */}
-                {errorMessage?.startsWith("register_snapshot_required") ? null : (
-                  <p>商品マスタのJANコードを確認してください。</p>
-                )}
                 {errorMessage ? <p>{errorMessage}</p> : null}
                 <Button
                   type="button"
@@ -576,9 +577,17 @@ export function PluExportPage() {
           </h2>
           <p className="text-sm text-muted-foreground">
             これらの商品は今回のPLUファイルに含めていません。
-            <span className="font-medium text-foreground">
-              商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。
-            </span>
+            {/* 案内は除外の理由に結ぶ（67 §67.9）: 空き枠の不足は商品マスタを直しても変わらない */}
+            {excludedProducts.some((product) => product.reason !== "no_free_slot") ? (
+              <span className="font-medium text-foreground">
+                商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。
+              </span>
+            ) : null}
+            {excludedProducts.some((product) => product.reason === "no_free_slot") ? (
+              <span className="font-medium text-foreground">
+                「レジの空きスロットがありません」の商品は、レジの空きスロットが足りないため含めていません。商品マスタを修正しても変わりません。
+              </span>
+            ) : null}
           </p>
           <div className="overflow-x-auto rounded-md border">
             <table className="w-full min-w-[760px] text-sm">

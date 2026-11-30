@@ -288,6 +288,7 @@ fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<boo
 3. **トランザクション開始**
 4. 廃番化（new_status=true）は `plu_target=0` も同時更新する。PLU の枠は変えない（D-117 (1)）。廃番解除は `plu_target` を自動で 1 に戻さない
 5. product_repo::update_product() を呼ぶ。廃番解除時は `plu_dirty` / `plu_target` の既存値を尊重する
+5a. 切替の前後で、同じ JAN の対象の商品の群がレジへ出す行（[33 §16.4](33-biz-plu-export-service.md) 手順 3 の代表行、IO-04 の 1 行）を比べ、変わっていれば切替の後の代表を `plu_dirty=1` にする（共有 JAN の代表を廃番にすると、残った商品が代表になり、レジの行を書き直す要がある。PLU 書出しの確認を終えた後の廃番でも、残った代表が未反映の一覧と次の Diff に出る）。行が同じ・群が残らない・群の売価か税率がそろわないときは変えない（33 §16.6）
 6. system_repo::insert_operation_log(operation_type="product_discontinue")
 7. **COMMIT**
 8. new_statusを返す（trueなら廃番になった、falseなら復帰した）
