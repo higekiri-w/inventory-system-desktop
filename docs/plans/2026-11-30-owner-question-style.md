@@ -21,14 +21,14 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- `CLAUDE.md` に「## owner への問い」の節があり、判断を聞くときの書き方の 4 項目（文章でつなげる、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ箇条書きで比べる）を引ける。
+- `CLAUDE.md` に「## owner への問い」の節があり、判断を聞くときの書き方の 5 項目（文章でつなげる、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ箇条書きで比べる、おすすめの確かさを日本語で言い表す）を引ける。
 - `AGENTS.md` の Human Gate の項目が並べる順を決めず、冒頭に判断事項・確認済みの事実・選べる道の全部・条件付きの推奨とその理由を求め、推奨の確度の区別と、前提の判断の前に下流を確定扱いしない決まりを残す。
 - `docs/decision-log.md` の末尾に D-179 があり、その理由と出所を引ける。
 
 ### 失敗定義
 
 - S2 の後に、判断事項を冒頭に示さない・選べる道を省く・推奨の確度を区別しない・前提の判断の前に下流を確定扱いする読みを許す（承認の境界が緩む）。
-- `CLAUDE.md` の 4 項目と `AGENTS.md` の Human Gate の項目が、同じ問いに別の並べ方を求めたまま残る。
+- `CLAUDE.md` の 5 項目と `AGENTS.md` の Human Gate の項目が、同じ問いに別の並べ方を求めたまま残る。
 
 ### 非目的
 
@@ -49,6 +49,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や�
   - 軽い確認は、最初の 1 行で何を決めてほしいか（またはおすすめ）を出し、背景と理由を 2〜3 文にまとめる。
   - 判断のもとになる一次情報（原文・実測・出所）は、省いたり AI の言い換えだけに丸めたりせず、そのまま添える。要約だけだと owner が別の観点から判断できなくなる。
   - 費用・時間・取り返しのつかないリスクなど、選択肢で大事な違いがあるときだけ「選ぶと起きること」を箇条書きで比べる。差の無いこと（「追加費用はかかりません」など）は書かない。
+  - おすすめの確かさ（AGENTS.md の confirmed / candidate / precondition-dependent）は、文の中では「確定」「候補」「前提しだい」と言い表す。
   ```
 
 - S2 `AGENTS.md` Decision and Approval Boundaries の Human Gate の項目（:43）: 第 1 文だけを置き換える。第 2 文以降（推奨の確度の区別、前提の判断の前に下流を確定扱いしない）は変えない。
@@ -61,7 +62,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や�
 
   - Status: accepted（owner の決定、repo 外の回答台帳 TD-969）
   - Context: owner は、判断を聞くときの書き方（文章でつなげて帳票のように並べない、軽い確認は 1 行目に要点、一次情報をそのまま添える、差のあるときだけ選ぶと起きることを箇条書きで比べる）を CLAUDE.md に入れ、AGENTS.md とぶつかる所はやりたいことを汲んで整えると決めた（TD-969 の要旨）。ぶつかる所は AGENTS.md の Decision and Approval Boundaries の Human Gate の項目で、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の順で並べる決まりが、文章でつなげる書き方と、差の無いことを書かない書き方を許さなかった。
-  - Decision: CLAUDE.md に「owner への問い」の節を足し、4 項目を置く。AGENTS.md の Human Gate の項目の第 1 文を「冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない）」に置き換える。冒頭の判断事項、選べる道を省かないこと、推奨の確度の区別（confirmed / candidate / precondition-dependent）、前提の判断の前に下流を確定扱いしないことは変えない。外すのは並べる順の決まりだけで、承認の境界は緩めない。
+  - Decision: CLAUDE.md に「owner への問い」の節を足し、owner の 4 項目と、おすすめの確かさを文の中で「確定」「候補」「前提しだい」と言い表す 1 項目を置く。AGENTS.md の Human Gate の項目の第 1 文を「冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない）」に置き換える。冒頭の判断事項、選べる道を省かないこと、推奨の確度の区別（confirmed / candidate / precondition-dependent）、前提の判断の前に下流を確定扱いしないことは変えない。外すのは並べる順の決まりだけで、承認の境界は緩めない。
   - Why: AGENTS.md の側の芯は owner が選べるための中身で、並べる順はその手段にすぎない。順を外せば、中身を落とさずに owner の求める読みやすい書き方ができる。
   - Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
   - Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
@@ -73,7 +74,7 @@ Non-scope: `docs/agent-guidance/`（Codex 側。D-179 の Alternatives）、`.cl
 
 ## Acceptance Criteria
 
-- AC1: `git diff origin/main -- CLAUDE.md` が追加の行だけで、追加が S1 の節（見出しと 4 項目、前後の空行）と一致し、「## 長い作業の報告」の節の後・「## 座組と effort」の前にある。
+- AC1: `git diff origin/main -- CLAUDE.md` が追加の行だけで、追加が S1 の節（見出しと 5 項目、前後の空行）と一致し、「## 長い作業の報告」の節の後・「## 座組と effort」の前にある。
 - AC2: `git diff origin/main -- AGENTS.md` が :43 の 1 行の置換え（削除 1・追加 1）だけで、追加の行が S2 の「後」の文で始まり、第 2 文以降が今の行と同じ。`git grep -n "確認済み事実 → 未解決 gate" -- AGENTS.md` が 0 件。
 - AC3: `rg -n "^## D-179" docs/decision-log.md` が 1 件で file の最後の見出し、本文が S3 と一致、`git diff origin/main -- docs/decision-log.md` が追加の行だけ、`tail -c 1 docs/decision-log.md | od -c` が `\n` 1 つで最後の行が空でない。
 - AC4: `git diff --check origin/main...HEAD` が出力なし。
