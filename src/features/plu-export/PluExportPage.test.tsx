@@ -274,6 +274,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(await screen.findByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
     expect(screen.getByText(/PLUファイルに書き出せる商品がありません/)).toBeInTheDocument();
     expect(screen.getByText(/商品マスタで13桁JANを確認してください/)).toBeInTheDocument();
+    expect(screen.getByText("商品マスタのJANコードを確認してください。")).toBeInTheDocument();
     expect(screen.getByText(/JAN-NONE/)).toBeInTheDocument();
     expect(screen.getByText(/JAN未登録/)).toBeInTheDocument();
     expect(screen.getByText(/JAN-SHORT/)).toBeInTheDocument();
@@ -282,6 +283,32 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(mockWriteFile).not.toHaveBeenCalled();
     expect(mockConfirmPluExportSaved).not.toHaveBeenCalled();
     expectStatusRegionBeforeContent();
+  });
+
+  it("REQ-907 / 67 §67.11: prepare が未照合（register_snapshot_required）で拒まれたときは、JAN の確認を案内しない", async () => {
+    // 33 §16.3 の gate の文は止まった理由に依らない。JAN を直しても書出しは戻らない
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "error",
+      error: {
+        kind: "validation",
+        message:
+          "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
+    expect(
+      screen.getByText(/レジの登録状況の照合が済んでいないので書き出せません/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("商品マスタのJANコードを確認してください。")).not.toBeInTheDocument();
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
   it("REQ-402 confirms only after operator marks saved PLU file exported", async () => {

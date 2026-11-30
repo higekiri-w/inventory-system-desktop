@@ -466,7 +466,10 @@ export function PluExportPage() {
             <Alert variant="destructive">
               <AlertTitle>PLU書出しを準備できませんでした</AlertTitle>
               <AlertDescription className="space-y-3">
-                <p>商品マスタのJANコードを確認してください。</p>
+                {/* 未照合の拒否は JAN を直しても戻らないので、JAN の案内を出さない（67 §67.11） */}
+                {errorMessage?.startsWith("register_snapshot_required") ? null : (
+                  <p>商品マスタのJANコードを確認してください。</p>
+                )}
                 {errorMessage ? <p>{errorMessage}</p> : null}
                 <Button
                   type="button"

@@ -139,7 +139,7 @@ IO-02 の全スロット占有読取り mode が返す `(memory_no, raw_code)` �
 
 照合後、同じ TX で `app_settings` の key `plu_register_snapshot_at` と `plu_register_snapshot_settlement_no`（渡された精算回数）を更新し、件数（free / external / app 管理 / conflict / missing / dropped / duplicate / released）を operation_logs（`plu_register_snapshot_import`）に記録する。実コード・名称・単価は log に含めない。
 
-一度も照合していない状態の `prepare_plu_export` は `BizError::ValidationFailed`（reason=`register_snapshot_required`、文言「レジの登録状況がまだ読まれていません。売上データ取込みでレジの SD を一度読んでください」）で拒否する（読む前に空きを仮定しない gate。D-117 (3)）。
+照合日時（`plu_register_snapshot_at`）が無い状態（一度も照合していない・restore の後。§16.8）の `prepare_plu_export` は `BizError::ValidationFailed`（reason=`register_snapshot_required`、文言「レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください」）で拒否する（読む前に空きを仮定しない gate。D-117 (3)）。文言は止まった理由に依らず、理由ごとの直し方は UI-08 の未照合の知らせが持つ（[67 §67.9](67-ui-plu-export.md)）。
 
 ```rust
 pub fn get_plu_slot_summary(conn: &DbConnection) -> Result<PluRegisterSnapshotSummary, BizError>

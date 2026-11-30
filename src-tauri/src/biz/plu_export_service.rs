@@ -345,8 +345,9 @@ pub fn prepare_plu_export(
     req: PluExportPrepareRequest,
 ) -> Result<PluExportPreparedResult, BizError> {
     if system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?.is_none() {
+        // 文は止まった理由（一度も照合していない・restore の後）に依らない形。直し方は UI-08 の未照合の知らせが持つ
         return Err(BizError::ValidationFailed(
-            "register_snapshot_required: レジの登録状況がまだ読まれていません。売上データ取込みでレジの SD を一度読んでください".to_string(),
+            "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください".to_string(),
         ));
     }
     let tx = conn.transaction().map_err(db_tx_error)?;
@@ -994,6 +995,7 @@ mod tests {
     #[test]
     fn test_prepare_plu_export_req907_requires_snapshot_without_writes() {
         // REQ-907 / 33 §16.3 の gate: 一度も照合していなければ、空きを仮定せずに拒む
+        // 拒否の文は止まった理由に依らない（restore の後も同じ文。直し方は UI-08 が出す）
         let (_dir, mut conn) = setup_test_db();
         let summary = get_plu_slot_summary(&conn).unwrap();
         assert_eq!(summary.snapshot_at, None);
@@ -1006,7 +1008,7 @@ mod tests {
             },
         );
         assert!(
-            matches!(result, Err(BizError::ValidationFailed(ref message)) if message == "register_snapshot_required: レジの登録状況がまだ読まれていません。売上データ取込みでレジの SD を一度読んでください"),
+            matches!(result, Err(BizError::ValidationFailed(ref message)) if message == "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください"),
             "{result:?}"
         );
         assert_eq!(reconcile_state(&conn), before);

@@ -165,7 +165,7 @@ D-160 (1) のとおり 1 本の lane。分けるべき技術の理由は見つ�
 | key の比較 | 等しい（照合日時がある側。無い側は T34）・小さい・読めない key で照合する（negative: 何も変えない） | unit | T6 `test_refresh_plu_register_snapshot_from_sd_req907_key_comparison` | 比較を `>=` にする（M3） |
 | 照合の表 | 表の行の結果が違う（重複 → `external`、対象なしの別コード → `external`、照合の前の状態で判定） | unit（表の行ごと） | T7 `test_import_plu_register_snapshot_req907_reconciliation_table` | 対象なしの別コードを conflict に戻す（M5） |
 | 照合の TX | 失敗で枠・key・ログの一部が残る | unit | T8 `test_import_plu_register_snapshot_req907_rolls_back_settings_log_and_slots`（既存を新しい key に合わせる） | key の更新を TX の外に出す |
-| gate | 未照合で予約できる | unit | T9 `test_prepare_plu_export_req907_requires_snapshot_without_writes`（既存。文言を合わせる） | gate を外す |
+| gate | 未照合で予約できる | unit | T9 `test_prepare_plu_export_req907_requires_snapshot_without_writes`（既存。文言を合わせる。文は止まった理由に依らない形） | gate を外す |
 | clear 無し | 対象を持たない JAN の枠・clear 行が出る | unit | T10 `test_prepare_plu_export_req907_never_emits_rows_for_untargeted_slots` | prepare に対象外の枠の行を足す（M10） |
 | 枠を解放しない | 対象外化・廃番化・JAN の変更で枠が変わる | unit | T11 `test_product_service_req907_keeps_slot_on_untarget_discontinue_and_jan_change` | 解放の呼出しを戻す |
 | sticky | 再対象化で別の枠を取る | unit | T12 `test_prepare_plu_export_req907_retarget_reuses_same_memory_no` | 既存の枠の再利用を外す |
@@ -176,7 +176,7 @@ D-160 (1) のとおり 1 本の lane。分けるべき技術の理由は見つ�
 | search の状態 | URL の `plu` で絞り込む・戻り先に `plu` を運ぶ | frontend unit | T17 `search.test.ts`・`lib/return-to.test.ts` の `plu` を無視する case | schema に `plu` を残す |
 | UI-01a | 列・絞り込み・一括操作が残る | frontend | T18 `ProductListPage.test.tsx`・`components/ProductTable.test.tsx` | 列を残す |
 | UI-01b | 「レジメモリNo.」が残る | frontend | T19 `ProductFormPage.test.tsx` | 表示を残す |
-| UI-08 | 未照合で書出しへ進める、step・要約が残る、旧い復帰状態で壊れる、取り込めなかったときの案内が前の file の再投入を勧める、復帰状態からの confirm で未反映のまま残った商品を知らせない、restore の後に書出しが止まっているのに「一度読んでください」と出す・一度も照合していないのに restore の後の文を出す | frontend（initial / pending / success / failure / retry / revisit / restart） | T20 `PluExportPage.test.tsx` | 未照合の分岐を外す・残った商品の知らせを外す・未照合の文の場合分けを外す（M29） |
+| UI-08 | 未照合で書出しへ進める、step・要約が残る、旧い復帰状態で壊れる、取り込めなかったときの案内が前の file の再投入を勧める、復帰状態からの confirm で未反映のまま残った商品を知らせない、restore の後に書出しが止まっているのに「一度読んでください」と出す・一度も照合していないのに restore の後の文を出す、prepare が `register_snapshot_required` で拒まれたのに JAN の確認を案内する | frontend（initial / pending / success / failure / retry / revisit / restart） | T20 `PluExportPage.test.tsx` | 未照合の分岐を外す・残った商品の知らせを外す・未照合の文の場合分けを外す（M29）・`register_snapshot_required` の拒否でも JAN の案内を出す |
 | UI-07-D15 (8) | `false` で出る・`true` で出ない・読み直しても残る | frontend（success / refetch） | T21 `DailyReportImportPage.sd.test.tsx` | 表示の条件を反転する（M7 の UI 側） |
 | D-052 | SD の読取りの後に summary・未反映一覧が古いまま | frontend（invalidate / refetch。oracle は独立に転記） | T22 `invalidation-contract.meta.test.ts` と scan の成功の handler の test | 集合から `pluDirty` を外す（M9） |
 | IO-04 | clear 行の形が残る・product 行が変わる | unit | T23 `plu_formatter.rs` の既存の product 行の test（期待値を変えない。clear 行の test は消す） | 列・桁を変える |
