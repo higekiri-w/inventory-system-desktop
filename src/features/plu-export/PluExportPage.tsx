@@ -404,7 +404,7 @@ export function PluExportPage() {
           <AlertDescription className="space-y-3">
             <p>
               {stoppedAfterRestore
-                ? "次の締め（精算）の後に、売上データ取込みでレジの SD を読むと、書き出せるようになります。"
+                ? "売上データ取込みでレジの SD を読んでください。読んでも書き出せないときは、次の締め（精算）の後にもう一度読んでください。"
                 : "売上データ取込みでレジの SD を一度読んでください。"}
             </p>
             <Button asChild variant="outline" size="sm">
