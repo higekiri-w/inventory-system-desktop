@@ -99,12 +99,24 @@ pub enum PluRegisterSnapshotRefresh {
 }
 ```
 
-1. 各 bytes の精算の識別メタ（IO-02 の `settlement_metadata` の `settlement_no`。[23](23-io-z004-parser.md) の「精算の識別メタ」。23 の型は文字列のまま変えない）を読み、BIZ-04 の中で 10 進の整数として読む（ASCII の数字だけで、`i64` に収まる値。前の 0 は許す）。読めない bytes・読めない値は使わない。
-2. 読めた中で `settlement_no` が最大の 1 本を選ぶ（同じ値が 2 本以上あれば、bytes が同じならどれでもよく、違えば照合しない。`tracing::warn!` で記録する）。精算日時や file 名の日付では選ばない（レジの時計に依らない）。選んだ 1 本の精算回数を、`app_settings` の key `plu_register_snapshot_settlement_no`（最後に照合した Z004 の精算回数、10 進の整数の文字列）と比べる: key が無ければ照合する。key の値より大きければ照合する。小さければ照合しない（`tracing::warn!`、前回の照合を保つ。古い SD を読んだとき）。等しければ照合しない（既に写した観測。warn しない。同じ日に SD を読み直したとき、書込みの前のレジを写した Z004 で、confirm したばかりの枠を `missing_on_register` で未反映へ戻さないため）。`plu_register_snapshot_at` が無いとき（restore の後。§16.8）も、等しければ照合しない（backup の後にレジへ書いた枠は、同じ精算の Z004 に写っていない。照合すると空きと見て、別の商品に同じ枠を割り当てうる。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。key の値が整数として読めなければ照合しない（`tracing::warn!`）。
-3. 手順 2 で精算回数が key より小さくて照合しないときは `SkippedOlder`、ほかの照合しないとき・使える Z004 が無いときは `Unchanged`（どちらも何も変えない。前回の照合を保つ）。照合するときは下の `import_plu_register_snapshot` に bytes と精算回数を渡し、その結果を `Refreshed` で返す。
+1. 各 bytes の精算の識別メタ（IO-02 の `settlement_metadata` の `settlement_no`。[23](23-io-z004-parser.md) の「精算の識別メタ」。23 の型は文字列のまま変えない）を読み、`db::plu_slot_repo::parse_settlement_no` で 10 進の整数として読む（ASCII の数字だけで、`i64` に収まる値。前の 0 は許す。restore のステップ 6a と同じ 1 か所の読み方）。読めない bytes・読めない値は使わない。
+2. 読めた中で `settlement_no` が最大の 1 本を選ぶ（同じ値が 2 本以上あれば、bytes が同じならどれでもよく、違えば照合しない。`tracing::warn!` で記録する）。精算日時や file 名の日付では選ばない（レジの時計に依らない）。選んだ 1 本の精算回数を、`app_settings` の key `plu_register_snapshot_settlement_no`（最後に照合した Z004 の精算回数、10 進の整数の文字列）と比べる: key が無ければ照合する。key の値より大きければ照合する。小さければ照合しない（`tracing::warn!`、前回の照合を保つ。古い SD を読んだとき）。等しければ照合しない（既に写した観測。warn しない。同じ日に SD を読み直したとき、書込みの前のレジを写した Z004 で、confirm したばかりの枠を `missing_on_register` で未反映へ戻さないため）。`plu_register_snapshot_at` が無いとき（1 組を引き継がなかった restore の後と migration の後。§16.8）も、等しければ照合しない（backup の後にレジへ書いた枠は、同じ精算の Z004 に写っていない。照合すると空きと見て、別の商品に同じ枠を割り当てうる。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。1 組を引き継いだ restore の後は、等しい SD は上の「既に写した観測」に当たる。key の値が整数として読めなければ照合しない（`tracing::warn!`）。
+
+   待つ印（`app_settings` の key `plu_register_snapshot_wait_next_close`。一度も照合していない DB〈新しい PC〉に戻した restore が置く。§16.8、D-176 (2)）があるときだけ、選んだ 1 本の精算回数 N と key の比べを次の表に替える。戻した後に最初に読んだ SD の締めは、前の PC がレジへ入れた枠より前かもしれないので照合に使わず、精算回数だけを覚える。待つ印は行があるかだけを見て、値を読まない。
+
+   | N と精算回数の key | 結果 |
+   |---|---|
+   | key が無い、または N が key より大きい | 照合しない。1 つの TX で key を N にし、待つ印を消す |
+   | N が key と等しい | 照合しない。待つ印を消す（backup がその締めの照合の後のもの。次の締めの SD は上の規則で照合する） |
+   | N が key より小さい | 上の規則のまま照合しない（待つ印は残す。古い SD を基準にしない） |
+   | key が整数として読めない | 上の規則のまま照合しない（待つ印は残す） |
+
+   使える Z004 が無い・同じ値で中身が違うときも待つ印は残す。書込みの失敗は照合の失敗と同じ `Err` で、待つ印が残るので次の読取りでやり直す。待つ印を消した後は上の規則だけが働く: key より大きい SD で照合し、照合日時が入って書出しが戻る。待つ印が無ければ、新しく入れた店の最初の読取りは今までどおり照合する。
+
+3. 手順 2 で精算回数が key より小さくて照合しないときは `SkippedOlder`、ほかの照合しないとき・使える Z004 が無いときは `Unchanged`（どちらも前回の照合を保つ。変わるのは、待つ印の表の精算回数の key と待つ印だけ）。照合するときは下の `import_plu_register_snapshot` に bytes と精算回数を渡し、その結果を `Refreshed` で返す。
 4. CMD-12 は `Err` を scan の失敗にしない（日報の候補の一覧は返す）。`tracing::warn!` で記録し、前回の照合を保つ。`SkippedOlder` のときだけ、SD を読んだその場（売上データ取込みの読み終えた画面）で、照合しなかったことと理由（この SD の精算回数が前回の照合より小さい）を知らせる（[45 §45.6a](45-cmd-daily-report-import.md) 手順 2a、[55](55-ui-csv-import.md) UI-07-D15 (8)、D-160 (4)）。古い SD とレジの精算回数の戻りはアプリから見分けられない。ほかに利用者に見えるのは UI-08 の最終照合日時（UI-08-D11）だけである。
 
-照合済みの記録は、最後に照合した Z004 の精算回数（上の key）だけを持つ。レジの初期化・修理で精算回数が戻ると、その後の Z004 は key より小さいので照合が止まり、SD を読むたびに手順 4 の知らせが出る。開発者が key を消して照合を戻す（D-117 の Revisit。自動の脱出は持たない）。占有の照合は Z004 の取込み（`csv_imports`・売上・在庫）を作らない（D-118 で、旧 ADR〈時点証拠〉の資料の受領と全数読取りは作らないことになった）。占有の照合（[37](37-biz-daily-report-import-service.md) §37.9 の手順 10 で読んだ Z004 を BIZ-04 が照合する）の後に Z004 を取り込む順と TX の分け方は、37 §37.10（手順 3。Z004 の bytes を持つ `z004_files` は PLU の照合の後も残す）と BIZ-08-D7（D-121。項目ごとの TX、順は日報 → Z004 → EJ）が決めた。runtime は [backlog](../backlog.md) の「Z004 を SD の一括取込みに入れる runtime（B）」。停止 ADR の Z004 の業務 commit の停止（SPEC-STOP-D1）は、売上・在庫を作らない占有の照合に及ばない。
+照合済みの記録は、最後に照合した Z004 の精算回数（上の key）だけを持つ。DB の restore は、この key を `plu_slots` の全行・照合日時・待つ印と 1 組で復元の前の DB から引き継ぎ、古い方へ戻さない（§16.8）。レジの初期化・修理で精算回数が戻ると、その後の Z004 は key より小さいので照合が止まり、SD を読むたびに手順 4 の知らせが出る。開発者が key を消して照合を戻す（D-117 の Revisit。自動の脱出は持たない）。占有の照合は Z004 の取込み（`csv_imports`・売上・在庫）を作らない（D-118 で、旧 ADR〈時点証拠〉の資料の受領と全数読取りは作らないことになった）。占有の照合（[37](37-biz-daily-report-import-service.md) §37.9 の手順 10 で読んだ Z004 を BIZ-04 が照合する）の後に Z004 を取り込む順と TX の分け方は、37 §37.10（手順 3。Z004 の bytes を持つ `z004_files` は PLU の照合の後も残す）と BIZ-08-D7（D-121。項目ごとの TX、順は日報 → Z004 → EJ）が決めた。runtime は [backlog](../backlog.md) の「Z004 を SD の一括取込みに入れる runtime（B）」。停止 ADR の Z004 の業務 commit の停止（SPEC-STOP-D1）は、売上・在庫を作らない占有の照合に及ばない。
 
 #### import_plu_register_snapshot
 
@@ -139,7 +151,7 @@ IO-02 の全スロット占有読取り mode が返す `(memory_no, raw_code)` �
 
 照合後、同じ TX で `app_settings` の key `plu_register_snapshot_at` と `plu_register_snapshot_settlement_no`（渡された精算回数）を更新し、件数（free / external / app 管理 / conflict / missing / dropped / duplicate / released）を operation_logs（`plu_register_snapshot_import`）に記録する。実コード・名称・単価は log に含めない。
 
-照合日時（`plu_register_snapshot_at`）が無い状態（一度も照合していない・restore の後。§16.8）の `prepare_plu_export` は `BizError::ValidationFailed`（reason=`register_snapshot_required`、文言「レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください」）で拒否する（読む前に空きを仮定しない gate。D-117 (3)）。文言は止まった理由に依らず、理由ごとの直し方は UI-08 の未照合の知らせが持つ（[67 §67.9](67-ui-plu-export.md)）。
+照合日時（`plu_register_snapshot_at`）が無い状態（一度も照合していない・migration の後・restore の後に照合日時が無い〈1 組を引き継がなかったときと、復元の前の DB に照合日時が無かったとき〉。§16.8）の `prepare_plu_export` は `BizError::ValidationFailed`（reason=`register_snapshot_required`、文言「レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください」）で拒否する（読む前に空きを仮定しない gate。D-117 (3)）。文言は止まった理由に依らず、理由ごとの直し方は UI-08 の未照合の知らせが持つ（[67 §67.9](67-ui-plu-export.md)）。
 
 ```rust
 pub fn get_plu_slot_summary(conn: &DbConnection) -> Result<PluRegisterSnapshotSummary, BizError>
@@ -216,8 +228,8 @@ fn list_plu_dirty(conn: &DbConnection) -> Result<Vec<Product>, BizError>
 |---|---|
 | `io::z004_parser::parse_plu_register_snapshot` | layout A 全スロット占有の読取り |
 | `io::z004_parser::parse_z004` の `ParseResult.settlement_metadata`（精算の識別メタ） | 照合に使う Z004 の選択（§16.3 手順 1）。選ぶための関数を IO-02 に足さない（`extract_settlement_metadata` は private のまま）。`parse_z004` が `Err` の bytes は読めない bytes として使わない（D-168） |
-| `db::plu_slot_repo` | snapshot 照合、最小空き予約、sticky 取得、confirm の状態遷移 |
-| `db::product_repo` | PLU target 抽出、同一 JAN 群、dirty 更新 |
+| `db::plu_slot_repo` | snapshot 照合、最小空き予約、sticky 取得、confirm の状態遷移、精算回数の読み方（`parse_settlement_no`）と PLU の記録の 3 つの key 名（restore と同じものを使う） |
+| `db::product_repo` | PLU target 抽出、同一 JAN 群、dirty 更新（restore の後に対象の全部を未反映に戻すのは MNT-01 が `mark_all_plu_targets_dirty` で行う。71 §71.7 ステップ 6a） |
 | `io::plu_formatter::generate_plu_tsv` | memory No. 付き product 行の 11 field 出力（1 行の byte 列は IO-04 の `format_plu_row`。照合の値の入力も同じ関数。[25 §12.6](25-io-plu-formatter.md)） |
 | `db::operation_log_repo` | snapshot / prepare / confirm の要約記録 |
 
@@ -225,7 +237,7 @@ fn list_plu_dirty(conn: &DbConnection) -> Result<Vec<Product>, BizError>
 
 - 保存キャンセル・保存失敗: 同じ mode を再 prepare すると予約済み memory No. を再利用する。
 - CV17 取込み失敗: Diff か Full を書き出し直す（前に保存した file は使わない。保存の後の SD の読取りの照合で枠が変わりうるため〈予約中の枠の `reservation_dropped`、対象の商品を持たない JAN の枠の external 化。§16.3〉。書き出し直しは sticky で同じ memory No. を使い、照合で枠が変わっていれば新しい枠を取る。`plu_dirty` は confirm まで残る〈D-027〉）。
-- DB の restore の後: `plu_register_snapshot_at` だけを消し、既存の gate（§16.3 の `register_snapshot_required`）で次に照合するまで書出しを止める。`plu_register_snapshot_settlement_no` は消さない（restore で戻った backup の時点の精算回数が、それより古い SD の照合を restore の直後も止める。D-160 (7)）。backup の時点と等しい精算回数の SD も照合しない（§16.3 手順 2）ので、その日の照合の後の backup を restore すると、次の精算の SD を読むまで書出しが止まる。止まっている間（`snapshot_at` が無く `has_settlement_no` が true）、UI-08 は止まった理由と直し方を知らせる（[67 §67.9](67-ui-plu-export.md) の snapshot required after restore。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。消す位置は [71 §71.7](71-mnt-backup.md) `restore_backup` のステップ 6a（復元した DB の接続を開いた後・manifest を `committed` にする前。消せなければ復元を失敗にして元の DB へ戻す。MNT-01-D13）。前の版の DB は、起動と復元の open が流す migration（[22 §24](22-mnt-migration.md) の手順 6）が同じ key を消すので、復元の中断・完了・manifest が読めない、のどの形でも接続を返す前に消える（D-168）。受け入れる限界: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range）。最初の照合より前に作った backup（精算回数の key が無い）を戻した後は、同じ精算の SD でも照合する（PR #315 の引き継ぎで塞ぐ）。restore の後、backup の時点より後の締めの SD を読むと、その締めの後にレジへ入れた商品の枠を空きと見うる（PR #315 で塞ぐ）。
+- DB の restore の後: restore（[71 §71.7](71-mnt-backup.md) `restore_backup` のステップ 6a、MNT-01-D13、D-176）は、PLU の記録の 1 組（`plu_slots` の全行・`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・待つ印）を復元の前の DB から引き継ぎ、古い方へ戻さない。復元の前の DB に照合日時があれば、書出しは restore の前と同じに続けられ、restore の前に最後に読んだ SD と同じ精算回数の SD・それより古い SD は照合しない（§16.3 手順 2）。引き継がないとき（復元の前の DB に精算回数の key が無い・backup の方が精算回数が大きい・復元の前の DB を読めない。71 のステップ 6a の表）は、照合日時を消し、既存の gate（§16.3 の `register_snapshot_required`）で次に照合するまで書出しを止める。このとき backup の時点と等しい精算回数の SD も照合しない（§16.3 手順 2）。復元の前の DB に精算回数の key が無い（新しい PC）ときは待つ印が付き、戻した後に最初に読んだ SD では精算回数を覚えるだけで、それより後の締めの SD を読むまで書出しが止まる（§16.3 手順 2 の待つ印の表）。止まっている間、UI-08 は止まった理由と直し方を知らせる（[67 §67.9](67-ui-plu-export.md)。`has_settlement_no` が true なら snapshot required after restore、false なら snapshot required）。restore はあわせて、復元した DB の PLU の対象の商品を全部未反映（`plu_dirty=1`）に戻す: 商品の値段・名称は backup の時点へ戻り、レジは戻らないので、次の差分が JAN ごとに同じ枠（引き継いだ枠の sticky）へ復元した DB の内容で書き直す。restore の前に保存した書出しの confirm は、今の規則（§16.5）のまま決まる。前の版の DB は、起動と復元の open が流す migration（[22 §24](22-mnt-migration.md) の手順 6）が照合日時を消す（D-168）。残る限界は D-176 の Guarantee range が持つ。
 - snapshot conflict: active slot を勝手に external / free へ変えず、商品を dirty にする（次の書出しでアプリのコードを書き直す）。
 - 占有の照合の失敗: BIZ-08 は IO-09-D4 の形の検査で外れた Z004 と読めない Z004 を除いて渡す（37 §37.9 手順 10）。行数と中身の検査は IO-02 `parse_plu_register_snapshot` が行い、`ImportError` なら照合しない。どちらも前回の照合を保ち、CMD-12 の scan は失敗にしない（§16.3）。
 - `NoFreeSlot`: 該当 JAN だけを excluded とし、既存 slot と他の生成行を保持する。
@@ -234,7 +246,7 @@ fn list_plu_dirty(conn: &DbConnection) -> Result<Vec<Product>, BizError>
 
 - 同一 JAN は同一 memory No. を sticky に使い、prepare 順序や画面 filter で番号を変えない。
 - app は Z004 snapshot なしに空き slot を仮定しない。
-- app は枠を消さず、アプリ管理の枠（`reserved` / `active`）の JAN をアプリの操作で別の JAN に変えない（使い回さない）。アプリ管理の枠が別のコードの枠になるのは、照合でレジ側に別のコードを観測したとき（予約中の枠の `reservation_dropped`、対象の商品を持たない JAN の枠の external 化）だけである。`external` と `free` の観測の更新は §16.3 の照合の表に従う。
+- app は枠を消さず、アプリ管理の枠（`reserved` / `active`）の JAN をアプリの操作で別の JAN に変えない（使い回さない）。DB の restore も、復元の前の DB のアプリ管理の枠を 1 組で引き継ぎ、backup の時点の空きへ戻さない（引き継がない場合は 71 §71.7 ステップ 6a の表。§16.8）。アプリ管理の枠が別のコードの枠になるのは、照合でレジ側に別のコードを観測したとき（予約中の枠の `reservation_dropped`、対象の商品を持たない JAN の枠の external 化）だけである。`external` と `free` の観測の更新は §16.3 の照合の表に従う。
 - `external` / `free` と対象の商品を持たない JAN の slot は出力しない。要修正中の既存 slot は維持して出力しない。
 - Diff / Full とも CV17 投入可能。Full は対象の JAN の app 管理 slot 全体、Diff は未反映の対象。
 - slot 状態は売上、在庫、会計集計へ影響させない（SPEC-PLS-D8）。
