@@ -326,11 +326,11 @@ export const commands = {
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
 	listRecheckProducts: () => typedError<CountRecoveryTarget[], CmdError>(__TAURI_INVOKE("list_recheck_products")),
 	/**
-	 *  棚卸しを完了する（拒否は `stocktake_guard` の `completion_blocked`。42）
+	 *  棚卸しを完了する（基準日と初期在庫の選択を受ける。拒否は `stocktake_guard` の `completion_blocked`。42）
 	 *
 	 *  完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 	 */
-	completeStocktake: (stocktakeId: number) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId })),
+	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices })),
 	/**
 	 *  在庫整合性チェックを実行する
 	 *
@@ -417,9 +417,10 @@ export type AfterCompletionDiffItem = {
 	product_name: string,
 	stock_unit: ProductStockUnit,
 	valuation_quantity: number,
-	stock_at_completion: number,
-	stock_at_completion_low: number | null,
-	stock_at_completion_high: number | null,
+	// 基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）
+	stock_at_base_date: number,
+	stock_at_base_date_low: number | null,
+	stock_at_base_date_high: number | null,
 	// 円の十進の文字列（範囲の決まらない読取りの金額）
 	valuation_diff_yen: string,
 	valuation_diff_low_yen: string | null,
@@ -513,7 +514,9 @@ export type CmdError = {
 export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown";
 
 // 完了を拒む理由（35 の表）
-export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending";
+export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
+// 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
+"initial_stock_after_base_date";
 
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
 export type CostDiff = {
@@ -1983,9 +1986,9 @@ export type SettlementGap = {
 export type SettlementPendingHint = {
 	// (ii) に当たった取り込まれていない精算回数の区間（昇順）
 	missing: SettlementGap[],
-	// (i) に当たった明細の効く計数の日付の最大
+	// (i) に当たった明細の効く計数の日付と基準日の最大
 	on_or_after: string | null,
-	// (iii) に当たった明細の効く計数の日付の最小
+	// (iii) に当たった明細の効く計数の日付と基準日の最小
 	before: string | null,
 };
 
@@ -2142,6 +2145,8 @@ export type StocktakeRecordDetail = {
 	completed_at: string | null,
 	status: StocktakeStatus,
 	total_cost: number | null,
+	// 基準日（この版より前に完了した棚卸しと進行中は null。D-167）
+	base_date: string | null,
 	item_count: number,
 	items: StocktakeRecordDetailItem[],
 	after_completion: AfterCompletionDiff | null,
@@ -2161,6 +2166,8 @@ export type StocktakeRecordDetailItem = {
 	valuation_cost_price_centi: number | null,
 	// 差異が負で評価原価があるときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
 	loss_cost_centi: string | null,
+	// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
+	initial_stock_included: boolean | null,
 };
 
 // 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）

@@ -131,9 +131,27 @@ function isStocktakeNotInProgressError(error: unknown): boolean {
 
 const STOCKTAKE_NOT_IN_PROGRESS_MESSAGE = "この棚卸しは既に完了しています";
 
-/** 73 の「完了」の行: アプリが判定できない最後の精算の取込み忘れを問う（ADR D6 の H2） */
+/** 73 の「完了」の行: アプリが判定できない最後の精算の取込み忘れを、精算日で問う（ADR D6 の H2、D-167） */
 const LAST_SETTLEMENT_QUESTION =
-  "今日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません";
+  "基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません";
+
+/**
+ * 73 UI-10-D4（D-167・TD-934・TD-935）: 完了の確認の窓の答え。12/31 以外の確認・問われた初期在庫の品・品ごとの選択は
+ * 「棚卸し ID と基準日」の組に結び、同じ組の再試行（窓の開き直しを含む）では使い、基準日を変えたら問いごと外す
+ */
+export interface BaseDateAnswer {
+  stocktakeId: number;
+  baseDate: string;
+  nonYearEndConfirmed: boolean;
+  askedInitialStock: CountRecoveryTarget[];
+  /** 答えていない品は無い（undefined） */
+  initialStockChoices: Partial<Record<string, boolean>>;
+}
+
+/** 基準日の下限: 棚卸しの開始日の前年の 12/31（BIZ も拒む。TD-935） */
+export function lowestBaseDate(startedAt: string): string {
+  return `${String(Number(startedAt.slice(0, 4)) - 1)}-12-31`;
+}
 
 const PRODUCT_NAME_SEARCH_QUERY = {
   department_id: null,
@@ -226,6 +244,19 @@ async function loadStandaloneTarget(
   };
 }
 
+/**
+ * 片付いた target を完了の拒否から外す。`settlement_pending`（商品に依らない基準日の条件を含む）があれば、
+ * target が空になっても欄を残す（直し方の文を消さない。73 §73.7）
+ */
+function withoutTargets(
+  prev: StocktakeRecovery | null,
+  settled: (target: CountRecoveryTarget) => boolean,
+): StocktakeRecovery | null {
+  if (prev === null) return prev;
+  const targets = prev.targets.filter((target) => !settled(target));
+  return targets.length === 0 && prev.settlement_pending === null ? null : { ...prev, targets };
+}
+
 export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakePageProps) {
   const queryClient = useQueryClient();
   const stocktakeStatus = useStocktakeStatus();
@@ -238,6 +269,8 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [completedResult, setCompletedResult] = useState<StocktakeResult | null>(null);
   const [blocked, setBlocked] = useState<StocktakeRecovery | null>(null);
+  const [baseDateAnswer, setBaseDateAnswer] = useState<BaseDateAnswer | null>(null);
+  const [completedBaseDate, setCompletedBaseDate] = useState<string | null>(null);
   const [standaloneTarget, setStandaloneTarget] = useState<CountTarget | null>(null);
   // 前の保存の日付（画面を開いたまま日付が変わったら保存の前に確かめる。73 の「日付の変わり目」）
   const [lastSaveDay, setLastSaveDay] = useState<string | null>(null);
@@ -293,6 +326,11 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   const completeMutation = useCompleteStocktake();
 
   const isCompleting = completeMutation.isPending;
+  // 今の棚卸しの答えだけを使う（別の棚卸しの答えは問いごと外す）
+  const currentAnswer =
+    baseDateAnswer !== null && baseDateAnswer.stocktakeId === activeStocktakeId
+      ? baseDateAnswer
+      : null;
   const itemsData = itemsQuery.data;
   const progress = itemsData?.progress ?? { total_items: 0, counted_items: 0, uncounted_items: 0 };
   const statusLoaded = !stocktakeStatus.isLoading;
@@ -378,15 +416,15 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
 
   async function handleSaved(productCode: string) {
     setLastSaveDay(getLocalDateString());
-    // 片付いた理由（数え直し・未計数）を完了の拒否の一覧から外す（精算の理由は取込みで解ける）
-    setBlocked((prev) => {
-      if (prev === null) return prev;
-      const targets = prev.targets.filter(
+    // 片付いた理由（数え直し・未計数）を完了の拒否の一覧から外す（精算の理由は取込みで、初期在庫は確認の窓で解ける）
+    setBlocked((prev) =>
+      withoutTargets(
+        prev,
         (target) =>
-          target.product_code !== productCode || target.block_reason === "settlement_pending",
-      );
-      return targets.length === 0 ? null : { ...prev, targets };
-    });
+          target.product_code === productCode &&
+          (target.block_reason === "recheck" || target.block_reason === "uncounted"),
+      ),
+    );
     await invalidateByContract(queryClient, invalidationContract.stocktakeCountUpdate());
   }
 
@@ -442,13 +480,26 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
 
   async function handleCompleteConfirm() {
     productSuggestRef.current?.invalidateAndClose();
-    if (activeStocktakeId === null) return;
+    const answer = currentAnswer;
+    if (activeStocktakeId === null || answer === null) return;
     setErrorMessage(null);
     setBlocked(null);
     setIsConfirmOpen(false);
+    // 送るのは今の組で問われた品の選択だけ（前の基準日の選択は送らない。73 UI-10-D4）
+    const initialStockChoices = Object.fromEntries(
+      answer.askedInitialStock.flatMap((target) => {
+        const included = answer.initialStockChoices[target.product_code];
+        return included === undefined ? [] : [[target.product_code, included] as const];
+      }),
+    );
     try {
-      const result = await completeMutation.mutateAsync({ stocktakeId: activeStocktakeId });
+      const result = await completeMutation.mutateAsync({
+        stocktakeId: activeStocktakeId,
+        baseDate: answer.baseDate,
+        initialStockChoices,
+      });
       setLastStocktakeSnapshot(lastCompletedQuery.data);
+      setCompletedBaseDate(answer.baseDate);
       setCompletedResult(result);
       await invalidateByContract(queryClient, invalidationContract.stocktakeComplete());
     } catch (error) {
@@ -463,7 +514,29 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
         error.cmdError.kind === "stocktake_guard" &&
         error.cmdError.stocktake_recovery?.code === "completion_blocked"
       ) {
-        setBlocked(error.cmdError.stocktake_recovery);
+        const recovery = error.cmdError.stocktake_recovery;
+        setBlocked(recovery);
+        // 初期在庫の品は、この組（棚卸し ID と基準日）の問いに足す（前に答えた品の答えは残す）
+        const asked = recovery.targets.filter(
+          (target) => target.block_reason === "initial_stock_after_base_date",
+        );
+        if (asked.length > 0) {
+          setBaseDateAnswer((prev) =>
+            prev !== null &&
+            prev.stocktakeId === answer.stocktakeId &&
+            prev.baseDate === answer.baseDate
+              ? {
+                  ...prev,
+                  askedInitialStock: [
+                    ...prev.askedInitialStock.filter(
+                      (old) => !asked.some((target) => target.product_code === old.product_code),
+                    ),
+                    ...asked,
+                  ],
+                }
+              : prev,
+          );
+        }
         void refreshStocktakeItemsAfterValidation(queryClient);
         return;
       }
@@ -482,14 +555,13 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
         commands.zeroUncountedItems(activeStocktakeId, productCodes, businessDate),
         { source: "commands", cmd: "zero_uncounted_items" },
       );
-      setBlocked((prev) => {
-        if (prev === null) return prev;
-        const targets = prev.targets.filter(
+      setBlocked((prev) =>
+        withoutTargets(
+          prev,
           (target) =>
-            !(target.block_reason === "uncounted" && productCodes.includes(target.product_code)),
-        );
-        return targets.length === 0 ? null : { ...prev, targets };
-      });
+            target.block_reason === "uncounted" && productCodes.includes(target.product_code),
+        ),
+      );
       await invalidateByContract(queryClient, invalidationContract.stocktakeCountUpdate());
     } catch (error) {
       if (isStocktakeNotInProgressError(error)) {
@@ -504,7 +576,13 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   }
 
   if (completedResult !== null) {
-    return <StocktakeResultPage result={completedResult} lastStocktake={lastStocktakeSnapshot} />;
+    return (
+      <StocktakeResultPage
+        result={completedResult}
+        lastStocktake={lastStocktakeSnapshot}
+        baseDate={completedBaseDate}
+      />
+    );
   }
 
   // 保存（数・0 にする）・確定のどれかの保留中は、他の保存と確定を止める（73）
@@ -674,6 +752,31 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
           <StocktakeCompleteDialog
             open={isConfirmOpen}
             disabled={countDisabled}
+            lowestDate={lowestBaseDate(stocktakeStatus.activeStocktake?.started_at ?? "")}
+            answer={currentAnswer}
+            onBaseDateChange={(baseDate) => {
+              // 基準日を変えたら、前の日の確認・問い・選択と、前の日の精算・初期在庫の理由を外す
+              // （未計数・要再確認は日付に依らないので残す。次の確定で新しい日の理由が出る）
+              if (currentAnswer?.baseDate === baseDate) return;
+              setBlocked((prev) =>
+                withoutTargets(
+                  prev === null ? prev : { ...prev, settlement_pending: null },
+                  (target) =>
+                    target.block_reason === "settlement_pending" ||
+                    target.block_reason === "initial_stock_after_base_date",
+                ),
+              );
+              setBaseDateAnswer({
+                stocktakeId: activeStocktakeId,
+                baseDate,
+                nonYearEndConfirmed: false,
+                askedInitialStock: [],
+                initialStockChoices: {},
+              });
+            }}
+            onAnswerChange={(update) => {
+              setBaseDateAnswer((prev) => (prev === null ? prev : { ...prev, ...update }));
+            }}
             onOpenChange={setIsConfirmOpen}
             onConfirm={() => void handleCompleteConfirm()}
           />
@@ -1531,6 +1634,14 @@ interface StocktakeCompleteDialogProps {
   open: boolean;
   /** 確定・保存の保留中 */
   disabled: boolean;
+  /** 基準日の下限（開始日の前年の 12/31） */
+  lowestDate: string;
+  /** 今の棚卸しの答え（基準日を選ぶ前は null） */
+  answer: BaseDateAnswer | null;
+  onBaseDateChange: (baseDate: string) => void;
+  onAnswerChange: (
+    update: Partial<Pick<BaseDateAnswer, "nonYearEndConfirmed" | "initialStockChoices">>,
+  ) => void;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }
@@ -1538,14 +1649,30 @@ interface StocktakeCompleteDialogProps {
 export function StocktakeCompleteDialog({
   open,
   disabled,
+  lowestDate,
+  answer,
+  onBaseDateChange,
+  onAnswerChange,
   onOpenChange,
   onConfirm,
 }: StocktakeCompleteDialogProps) {
   const warningTitle = "確定すると取り消せません";
   const bodyText = "入力した内容で棚卸しを確定します。";
+  const today = getLocalDateString();
+  const baseDate = answer?.baseDate ?? "";
+  // 未選択と範囲の外（手で打った未来の日付を含む）は押せない。12/31 以外は確認まで押せない（TD-935）
+  const inRange = baseDate !== "" && baseDate >= lowestDate && baseDate <= today;
+  const yearEnd = baseDate.endsWith("-12-31");
+  const asked = answer?.askedInitialStock ?? [];
+  const choices = answer?.initialStockChoices ?? {};
+  const ready =
+    answer !== null &&
+    inRange &&
+    (yearEnd || answer.nonYearEndConfirmed) &&
+    asked.every((target) => choices[target.product_code] !== undefined);
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent className="max-h-[90vh] overflow-y-auto">
         <AlertDialogHeader>
           <AlertDialogTitle>棚卸しの確定</AlertDialogTitle>
           <AlertDialogDescription className="sr-only">
@@ -1561,9 +1688,90 @@ export function StocktakeCompleteDialog({
             <p>{LAST_SETTLEMENT_QUESTION}</p>
           </AlertDescription>
         </Alert>
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label htmlFor="stocktake-base-date">基準日（この日の終わりの在庫で評価します）</Label>
+            <Input
+              id="stocktake-base-date"
+              type="date"
+              min={lowestDate}
+              max={today}
+              value={baseDate}
+              disabled={disabled}
+              onChange={(event) => {
+                onBaseDateChange(event.target.value);
+              }}
+            />
+            <p className="text-sm text-muted-foreground">
+              基準日より後の入出庫と精算は評価額に入りません
+            </p>
+          </div>
+          {inRange && !yearEnd ? (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="stocktake-base-date-confirm"
+                checked={answer?.nonYearEndConfirmed === true}
+                disabled={disabled}
+                onCheckedChange={(checked) => {
+                  onAnswerChange({ nonYearEndConfirmed: checked === true });
+                }}
+              />
+              <Label htmlFor="stocktake-base-date-confirm">
+                {baseDate} の時点で評価します（12/31 ではありません）
+              </Label>
+            </div>
+          ) : null}
+          {asked.length > 0 ? (
+            <fieldset className="space-y-2">
+              <legend className="font-medium">
+                基準日より後に初期在庫を登録した商品があります。商品ごとに選んでください
+              </legend>
+              {asked.map((target) => (
+                <div
+                  key={target.product_code}
+                  role="radiogroup"
+                  aria-label={`${target.product_name}（${target.product_code}）`}
+                  className="space-y-1"
+                >
+                  <p>
+                    {target.product_name}{" "}
+                    <span className="font-mono text-sm text-muted-foreground">
+                      {target.product_code}
+                    </span>
+                  </p>
+                  {(
+                    [
+                      [true, "基準日にもう店にあった（評価に入れる）"],
+                      [false, "基準日の後に届いた（外す）"],
+                    ] as const
+                  ).map(([included, label]) => (
+                    <label key={label} className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name={`initial-stock-${target.product_code}`}
+                        checked={choices[target.product_code] === included}
+                        disabled={disabled}
+                        onChange={() => {
+                          onAnswerChange({
+                            initialStockChoices: { ...choices, [target.product_code]: included },
+                          });
+                        }}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </fieldset>
+          ) : null}
+        </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={disabled}>キャンセル</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={disabled} onClick={onConfirm}>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={disabled || !ready}
+            onClick={onConfirm}
+          >
             確定する
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -1605,6 +1813,9 @@ function CompletionBlockedPanel({
   const recheck = recovery.targets.filter((target) => target.block_reason === "recheck");
   const uncounted = recovery.targets.filter((target) => target.block_reason === "uncounted");
   const pending = recovery.targets.filter((target) => target.block_reason === "settlement_pending");
+  const initialStock = recovery.targets.filter(
+    (target) => target.block_reason === "initial_stock_after_base_date",
+  );
   const hintLines = settlementPendingHintLines(recovery.settlement_pending);
   const today = getLocalDateString();
 
@@ -1691,7 +1902,8 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {pending.length > 0 ? (
+      {/* 基準日の条件 1 は商品に依らないので、target が無くても hint があれば出す（D-167） */}
+      {pending.length > 0 || recovery.settlement_pending !== null ? (
         <BlockGroup title="取り込んでいない精算がある">
           {hintLines.map((line) => (
             <li key={line} className="font-medium">
@@ -1699,6 +1911,18 @@ function CompletionBlockedPanel({
             </li>
           ))}
           {pending.map((target) => (
+            <li key={target.product_code} className="flex flex-wrap items-center gap-2">
+              <span>{target.product_name}</span>
+              <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
+            </li>
+          ))}
+        </BlockGroup>
+      ) : null}
+
+      {initialStock.length > 0 ? (
+        <BlockGroup title="基準日の後に登録した初期在庫">
+          <li className="font-medium">「棚卸しを確定する」で商品ごとに選んでください</li>
+          {initialStock.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span>{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -1750,9 +1974,15 @@ function BlockGroup({ title, children }: { title: string; children: ReactNode })
 interface StocktakeResultPageProps {
   result: StocktakeResult;
   lastStocktake: LastStocktakeSummary | null | undefined;
+  /** 確定に送った基準日（D-167） */
+  baseDate?: string | null;
 }
 
-export function StocktakeResultPage({ result, lastStocktake }: StocktakeResultPageProps) {
+export function StocktakeResultPage({
+  result,
+  lastStocktake,
+  baseDate = null,
+}: StocktakeResultPageProps) {
   return (
     <PageShell>
       <PageHeader title="棚卸し結果" />
@@ -1763,6 +1993,7 @@ export function StocktakeResultPage({ result, lastStocktake }: StocktakeResultPa
         <CardContent className="space-y-2">
           <p className="text-3xl font-semibold">{formatYen(result.total_cost)}</p>
           <p>明細の数: {result.total_items.toLocaleString("ja-JP")}件</p>
+          {baseDate !== null ? <p>基準日: {baseDate}</p> : null}
           <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <Info aria-hidden="true" className="size-4" />
             確定では在庫は動きません（数を保存したときに在庫へ入っています）
