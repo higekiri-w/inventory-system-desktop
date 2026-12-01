@@ -84,7 +84,7 @@ enum PluRemainingReason { // wire は snake_case
 
 #### 入力の経路
 
-毎日の締めの売上データ取込みで、CMD-12 がレジの SD を読んだとき（[45 §45.6a](45-cmd-daily-report-import.md) `scan_register_sd`）に照合する。BIZ-08 の SD の読取り（[37 §37.9](37-biz-daily-report-import-service.md)）は、読取りの窓の中の Z004（`XZ` と `XZ_BKUP`）を読取り専用で読み、bytes を scan の snapshot の `plu_register_z004s` に入れて返す（DB へは書かない）。CMD-12 は scan の成功の後、同じ DB 接続を持ったまま `refresh_plu_register_snapshot_from_sd` を呼ぶ。店主が Z004 の file を選んで読む step は持たない（UI-08-D11）。
+毎日の締めの売上データ取込みで、CMD-12 がレジの SD を読んだとき（[45 §45.6a](45-cmd-daily-report-import.md) `scan_register_sd`）に照合する。BIZ-08 の SD の読取り（[37 §37.9](37-biz-daily-report-import-service.md)）は、読取りの窓の中の Z004（`XZ` と `XZ_BKUP`）を読取り専用で読み、相対 path つきで scan の snapshot の `z004_files` に入れて返す（DB へは書かない。同じ Z004 を SD の一括取込みも使う、37 §37.10）。CMD-12 は scan の成功の後、同じ DB 接続を持ったまま `z004_files` の bytes で `refresh_plu_register_snapshot_from_sd` を呼ぶ。店主が Z004 の file を選んで読む step は持たない（UI-08-D11）。
 
 ```rust
 pub fn refresh_plu_register_snapshot_from_sd(
