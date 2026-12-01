@@ -528,11 +528,18 @@ impl TemporalWorld {
     fn act(&mut self, action: Temporal) -> Option<String> {
         match action {
             Temporal::Start => {
-                self.stocktake = Some(
-                    stocktake_service::start_stocktake(self.world.conn_mut())
-                        .unwrap()
-                        .stocktake_id,
-                );
+                let stocktake_id = stocktake_service::start_stocktake(self.world.conn_mut())
+                    .unwrap()
+                    .stocktake_id;
+                // 開始日を DATE の年に揃える（実時計のままだと年が変わると基準日の下限が DATE より後になる。D-167）
+                self.world
+                    .conn()
+                    .execute(
+                        "UPDATE stocktakes SET started_at = '2026-09-01T09:00:00' WHERE id = ?1",
+                        [stocktake_id],
+                    )
+                    .unwrap();
+                self.stocktake = Some(stocktake_id);
             }
             Temporal::Count => self.save(false),
             Temporal::Recount => self.save(true),
@@ -585,6 +592,8 @@ impl TemporalWorld {
                     &stocktake_service::CompleteStocktakeRequest {
                         stocktake_id,
                         today: DATE.to_string(),
+                        base_date: DATE.to_string(),
+                        initial_stock_choices: Default::default(),
                     },
                 );
                 match result {

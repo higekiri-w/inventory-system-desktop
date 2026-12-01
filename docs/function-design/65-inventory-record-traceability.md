@@ -6,7 +6,7 @@
 
 - 計数は movement を作らない（D-118 の runtime から、棚卸しの確定の補正の movement〈`movement_type='stocktake'`〉は新しく作らない）。商品別の在庫変動の履歴には、計数を「数を確認（{数}、{日付}）」・「数を入れ直し（{数}、{日付}）」の行として movement と並びの鍵の順（新しい順）に混ぜて出す（読取りの合成。計数は `stock_counts` から読む。結果の型・並び・絞り込みは [44](44-cmd-inventory.md) の `list_movements`、表は [66](66-ui-stock-movements.md)）。
 - `stock_after` は記録を保存した時点の写しの値で、後入力で前に記録が入っても書き換えない（[tracking](../db-design/tracking-system-tables.md) の同名の契約）。鍵の順に並べ直した推移を求めて見せる機能は持たない（在庫変動の表は `stock_after` を保存した時点の値のまま出し、計数の行の「変動後在庫」は「—」。[66](66-ui-stock-movements.md)）。
-- 棚卸し詳細 `/stocktake/records/$stocktakeId` の商品行は、効く計数の値と日付・差（[35](35-biz-stocktake-service.md) の新契約の「読取り」）を出し、「今の数を入れ直す」から [73](73-ui-stocktake.md) の計数へ進める（過去の数の直接の編集は置かない）。完了した評価額は変わらないと明示し（非遡及）、完了の後に入った記録による差のある明細と評価額の差の合計を参考として出し、決まらない記録による差は要再確認の印と範囲で分けて出す（[35](35-biz-stocktake-service.md) の新契約の「完了」、owner の決定 TD-296）。
+- 棚卸し詳細 `/stocktake/records/$stocktakeId` の商品行は、効く計数の値と日付・差（[35](35-biz-stocktake-service.md) の新契約の「読取り」）を出し、「今の数を入れ直す」から [73](73-ui-stocktake.md) の計数へ進める（過去の数の直接の編集は置かない）。完了した評価額は変わらないと明示し（非遡及）、基準日の行（`base_date`）を出し、完了の後に入った記録による差のある明細と評価額の差の合計を参考として出し、決まらない記録による差は要再確認の印と範囲で分けて出す（[35](35-biz-stocktake-service.md) の新契約の「完了」、owner の決定 TD-296）。参考の差の列の見出しと説明の文は「基準日の時点の在庫」で、`base_date` が NULL の行（D-167 の前の完了）は見出し「完了の時点の在庫」と説明「完了の日より前の記録による差」のまま（どちらにも「基準日」を出さない）。初期在庫の選択のある明細（`initial_stock_included`）は「基準日にもう店にあった（評価に入れた）」「基準日の後に届いた（外した）」を出す（[D-167](../decision-log.md)）。
 - 入出庫の記録の一覧（`list_inventory_records`）の棚卸しの件数は、その棚卸しの明細の数（入庫・廃棄の記録の件数と同じく明細の数。movement からは数えない）。差のある明細は記録の詳細で示す（2026-10-22、b1 の起票で「完了の時点で計数のある明細のうち差が 0 でないものの数」を置き換えた。理由: 差は今の記録から求め直す値で、一覧の SQL では求めず、完了の時点の差を保存する列も持たない）。棚卸しの記録の詳細は補正の movement の一覧を持たない（計数は movement を作らない。今の詳細の「在庫変動」の節は外す）。
 - 詳細への到達と復帰は既存の入出庫履歴・商品別 movement・returnTo を使う。新しい route や Sidebar の項目は作らない。
 
@@ -72,7 +72,7 @@
 | CSV取込み履歴一覧 | `/csv-import/records` | 精算日、取込み日時、取込みID、ファイル名、状態で検索 |
 | CSV取込み詳細 | `/csv-import/records/$importId` | 取込みサマリ、sale_records、エラー行、関連 movements、rollback 状態 |
 | 棚卸し履歴一覧 | `/stocktake/records` | 棚卸し日、棚卸しID、状態、差異件数、ロス/増加原価で検索 |
-| 棚卸し詳細 | `/stocktake/records/$stocktakeId` | stocktake_items（効く計数・差異・評価数量・ロス原価）、完了の後の差（参考）、状態（進行中・完了） |
+| 棚卸し詳細 | `/stocktake/records/$stocktakeId` | stocktake_items（効く計数・差異・評価数量・ロス原価・初期在庫の選択）、基準日、完了の後の差（参考。基準日の時点の在庫と比べる）、状態（進行中・完了） |
 | 振替の詳細 | `/inventory/transfer/records/$recordId` | 減らした商品・増やした商品の明細、関連 movements（TRACE-D14、D-143。振替だけの一覧 route は作らず、入出庫履歴ハブで種別を絞る） |
 | 在庫変動履歴 | `/stock/$code/movements` | 商品別。各 movement から元業務記録へリンク |
 | 操作ログ | `/settings/logs` | 監査・保守ログ。業務記録詳細への任意リンクを持てる |

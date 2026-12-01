@@ -54,6 +54,7 @@ function makeDetail(overrides: Partial<StocktakeRecordDetail> = {}): StocktakeRe
     completed_at: "2026-08-27T18:00:00",
     status: "completed",
     total_cost: 2400,
+    base_date: null,
     item_count: 3,
     items: [
       {
@@ -68,6 +69,7 @@ function makeDetail(overrides: Partial<StocktakeRecordDetail> = {}): StocktakeRe
         valuation_quantity: 8,
         valuation_cost_price_centi: 30000,
         loss_cost_centi: "60000",
+        initial_stock_included: null,
       },
     ],
     after_completion: null,
@@ -142,6 +144,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
             stock_unit: "m",
             valuation_cost_price_centi: 15000,
             loss_cost_centi: "7500",
+            initial_stock_included: null,
           },
         ],
         after_completion: {
@@ -151,9 +154,9 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
               product_name: "後から入庫した糸",
               stock_unit: "pcs",
               valuation_quantity: 8,
-              stock_at_completion: 9,
-              stock_at_completion_low: null,
-              stock_at_completion_high: null,
+              stock_at_base_date: 9,
+              stock_at_base_date_low: null,
+              stock_at_base_date_high: null,
               valuation_diff_yen: "-500",
               valuation_diff_low_yen: null,
               valuation_diff_high_yen: null,
@@ -165,9 +168,9 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
               product_name: "決まらない糸",
               stock_unit: "pcs",
               valuation_quantity: 8,
-              stock_at_completion: 8,
-              stock_at_completion_low: 7,
-              stock_at_completion_high: 9,
+              stock_at_base_date: 8,
+              stock_at_base_date_low: 7,
+              stock_at_base_date_high: 9,
               valuation_diff_yen: "0",
               valuation_diff_low_yen: "-500",
               valuation_diff_high_yen: "500",
@@ -221,6 +224,75 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
     expect(within(after).queryByText("要再確認の差（合計に入れません）")).not.toBeInTheDocument();
   });
 
+  it("T11 D-167: 基準日・基準日の時点の在庫・初期在庫の選択を出し、基準日が null の行は完了の時点の文のまま", async () => {
+    const base = makeDetail().items[0];
+    const diffRow = {
+      product_code: "SRD-003",
+      product_name: "後から入庫した糸",
+      stock_unit: "pcs" as const,
+      valuation_quantity: 8,
+      stock_at_base_date: 9,
+      stock_at_base_date_low: null,
+      stock_at_base_date_high: null,
+      valuation_diff_yen: "500",
+      valuation_diff_low_yen: null,
+      valuation_diff_high_yen: null,
+    };
+    const afterCompletion = { confirmed: [diffRow], recheck: [], confirmed_total_yen: "500" };
+    mockGetStocktakeRecord.mockResolvedValue({
+      status: "ok",
+      data: makeDetail({
+        base_date: "2026-12-31",
+        items: [
+          { ...base, initial_stock_included: true },
+          {
+            ...base,
+            product_code: "SRD-005",
+            product_name: "年明けに登録した糸",
+            initial_stock_included: false,
+          },
+        ],
+        after_completion: afterCompletion,
+      }),
+    });
+    const view = renderWithClient(<StocktakeRecordDetailPage stocktakeId={51} />);
+    const header = await screen.findByText("基準日");
+    expect(header.parentElement).toHaveTextContent("基準日2026-12-31");
+    const included = screen.getByRole("row", { name: /SRD-001 合成棚卸し商品/ });
+    expect(
+      within(included).getByText("初期在庫: 基準日にもう店にあった（評価に入れた）"),
+    ).toBeInTheDocument();
+    const excluded = screen.getByRole("row", { name: /SRD-005 年明けに登録した糸/ });
+    expect(
+      within(excluded).getByText("初期在庫: 基準日の後に届いた（外した）"),
+    ).toBeInTheDocument();
+    const after = screen.getByRole("region", { name: "完了の後に入った記録による差" });
+    expect(
+      within(after).getByRole("columnheader", { name: "基準日の時点の在庫" }),
+    ).toBeInTheDocument();
+    expect(
+      within(after).getByText(
+        "完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（2026-12-31）の時点の在庫と比べて参考として出します。",
+      ),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    // 基準日が null の行（D-167 の前の完了）は見出しと説明の文を完了の時点の文で出し、どちらにも「基準日」が無い
+    mockGetStocktakeRecord.mockResolvedValue({
+      status: "ok",
+      data: makeDetail({ after_completion: afterCompletion }),
+    });
+    renderWithClient(<StocktakeRecordDetailPage stocktakeId={51} />);
+    const oldAfter = await screen.findByRole("region", { name: "完了の後に入った記録による差" });
+    const heading = within(oldAfter).getByRole("columnheader", { name: "完了の時点の在庫" });
+    const note = within(oldAfter).getByText(
+      "完了した評価額は書き換えません。完了の後に入れた、完了の日より前の記録による差を参考として出します。",
+    );
+    expect(heading).not.toHaveTextContent("基準日");
+    expect(note).not.toHaveTextContent("基準日");
+    expect(within(oldAfter).queryByText(/基準日/)).not.toBeInTheDocument();
+  });
+
   it("Matrix C18: 評価原価 8333 は ¥83.33、上限のロス原価は BIZ の 1/100 円の文字列のまま、ロスの無い行は —", async () => {
     const base = makeDetail().items[0];
     mockGetStocktakeRecord.mockResolvedValue({
@@ -233,6 +305,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
             product_name: "小数の原価",
             valuation_cost_price_centi: 8333,
             loss_cost_centi: "16666",
+            initial_stock_included: null,
           },
           {
             ...base,
@@ -243,6 +316,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
             valuation_quantity: 0,
             valuation_cost_price_centi: 99999999,
             loss_cost_centi: "99999998900000001",
+            initial_stock_included: null,
           },
           {
             ...base,
@@ -252,6 +326,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
             difference: 0,
             valuation_quantity: 10,
             loss_cost_centi: null,
+            initial_stock_included: null,
           },
         ],
       }),
@@ -273,6 +348,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
       count_value: 12,
       difference: 2,
       loss_cost_centi: null,
+      initial_stock_included: null,
     };
     mockGetStocktakeRecord.mockResolvedValue({
       status: "ok",
@@ -383,6 +459,7 @@ it.each([
         count_business_date: null,
         difference: 0,
         loss_cost_centi: null,
+        initial_stock_included: null,
       },
     ];
     mockGetStocktakeRecord.mockResolvedValue({ status: "ok", data: detail });

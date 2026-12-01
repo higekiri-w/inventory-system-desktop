@@ -819,14 +819,14 @@ fn find_stocktake_by_id(conn: &DbConnection, id: i64) -> Result<Option<Stocktake
 
 **シグネチャ**:
 ```
-fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, cutoff: StocktakeCutoff) -> Result<(), DbError>
+fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, cutoff: StocktakeCutoff, base_date: &str) -> Result<(), DbError>
 ```
 
 **StocktakeCutoff構造体**（完了の時点のカーソル。[tracking](../db-design/tracking-system-tables.md)、ADR D6）:
 - import_id: Option\<i64\>（`MAX(csv_imports.id)`、取り消したものを含む。無ければ None）, count_id: Option\<i64\>（`MAX(stock_counts.id)`）, movement_id: Option\<i64\>（`MAX(inventory_movements.id)`、無ければ 0）
 
 **処理ステップ**:
-1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, cutoff_import_id = ?, cutoff_count_id = ?, cutoff_movement_id = ? WHERE id = ? AND status = 'in_progress'
+1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, cutoff_import_id = ?, cutoff_count_id = ?, cutoff_movement_id = ?, base_date = ? WHERE id = ? AND status = 'in_progress'（基準日。D-167）
 2. affected_rows == 0 → DbError::NotFound（該当棚卸しが存在しないか完了済み）
 
 #### list_stocktake_items
@@ -869,8 +869,10 @@ fn update_stocktake_item_count(conn: &DbConnection, item_id: i64, actual_count: 
 
 **シグネチャ**:
 ```
-fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64) -> Result<(), DbError>
+fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64, valuation_quantity: i64, initial_stock_included: Option<bool>) -> Result<(), DbError>
 ```
+
+完了の TX で、明細の評価原価・評価数量と、登録日が基準日より後の初期在庫の選択（当たらない明細は NULL。D-167）を 1 つの UPDATE で書く。
 
 #### count_uncounted_items
 
@@ -958,7 +960,7 @@ fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow>, D
 
 ### 2.11a stocktake_repo — 棚卸し記録詳細取得（65 slice 4c 用）
 
-完了は補正の movement を作らない（D-118、b1）。明細ごとの効く計数・差異・ロス原価・完了の後の差は BIZ-06 が完了の時点のカーソルで求める（[35](35-biz-stocktake-service.md) の新契約の「読取り」「完了」）。本節の IO は header・明細・カーソルだけを返す。
+完了は補正の movement を作らない（D-118、b1）。明細ごとの効く計数・差異・ロス原価・完了の後の差は BIZ-06 が完了の時点のカーソルで求める（[35](35-biz-stocktake-service.md) の新契約の「読取り」「完了」）。本節の IO は header・明細・カーソル・基準日と明細の初期在庫の選択だけを返す（wire に出る `Stocktake` は変えない。D-167）。
 
 #### get_stocktake_record_detail
 
@@ -974,13 +976,15 @@ fn get_stocktake_record_detail(conn: &DbConnection, stocktake_id: i64) -> Result
 - item_count: i64（stocktake_items 全件数 = 対象商品数）
 - items: Vec\<StocktakeRecordItemRow\>（全ての明細、商品コードの順）
 - cutoff: StocktakeCutoff（完了の時点のカーソル。進行中は全て None）
+- base_date: Option\<String\>（基準日。D-167 の前の完了と進行中は None）
 
 **StocktakeRecordItemRow構造体**:
 - product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit（`parse_stock_unit`、D-113）
 - valuation_quantity: Option\<i64\>・valuation_cost_price_centi: Option\<i64\>（完了で固定した評価数量と評価原価〈1/100 円〉。進行中は None。[共通規則](10-common-rules.md) SPEC-UNIT-D5・D11）
+- initial_stock_included: Option\<bool\>（登録日が基準日より後の初期在庫の選択。当たらない明細・進行中は None。D-167）
 
 **処理ステップ**:
-1. stocktakes のヘッダとカーソルを stocktake_id で取得する。存在しない場合は DbError::NotFound
+1. stocktakes のヘッダとカーソルと基準日を stocktake_id で取得する。存在しない場合は DbError::NotFound
 2. stocktake_items の件数を COUNT で取得する（対象商品数）
 3. 明細: stocktake_items を products、departments と JOIN し、ORDER BY product_code ASC で返す
 
