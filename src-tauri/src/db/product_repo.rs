@@ -761,6 +761,14 @@ pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbEr
     Ok(products)
 }
 
+/// PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。ほかの列は変えない
+///
+/// 20-io-product-repo.md §2.3 mark_all_plu_targets_dirty（restore の後。71 §71.7 ステップ 6a）
+pub fn mark_all_plu_targets_dirty(conn: &DbConnection) -> Result<(), DbError> {
+    conn.execute("UPDATE products SET plu_dirty = 1 WHERE plu_target = 1", [])?;
+    Ok(())
+}
+
 /// 有効な（廃番でない）商品一覧を返す（PLU書出しの全件モード用）
 ///
 /// 20-io-product-repo.md §2.3 find_active_products

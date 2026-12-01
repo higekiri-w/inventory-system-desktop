@@ -1,6 +1,11 @@
 //! MNT-01-D1/D4/D5: crash-consistent restore transaction and startup reconciliation.
 
-use crate::db::{self, DbConnection, NewOperationLog};
+use crate::constants::{PLU_EXPORT_LIMIT, SCANNING_PLU_MEMORY_START};
+use crate::db::plu_slot_repo::{
+    self, parse_settlement_no, PluSlot, SNAPSHOT_AT_KEY, SNAPSHOT_SETTLEMENT_NO_KEY,
+    SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
+};
+use crate::db::{self, DbConnection, DbError, NewOperationLog};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -377,6 +382,102 @@ fn rollback_after_failure(
     }
 }
 
+/// PLU の記録の 1 組（71 §71.7 ステップ 6a、MNT-01-D13）のうち、待つ印の外
+struct PluRecord {
+    settlement_no: Option<String>,
+    snapshot_at: Option<String>,
+    slots: Vec<PluSlot>,
+}
+
+/// 復元の前の DB の PLU の記録の 1 組を、今の接続で読む（退避した file を後から開いて読まない:
+/// checkpoint が終わらないまま退避すると最後の更新は WAL にあり、退避の名前の WAL を SQLite は main に結び付けない）。
+/// 戻り値は（待つ印、残りの 1 組）。SQL の error と `plu_slots` の行の欠けは、読めた待つ印の外を引き継がず、
+/// 記録を残して復元を続ける（今の DB が壊れているときの直し方が restore なので、PLU の値のために復元を止めない）
+fn read_current_plu_record(conn: &DbConnection) -> (Option<String>, Option<PluRecord>) {
+    let setting = |key| db::system_repo::get_setting(conn, key);
+    let wait = setting(SNAPSHOT_WAIT_NEXT_CLOSE_KEY);
+    let record = (|| {
+        let record = PluRecord {
+            settlement_no: setting(SNAPSHOT_SETTLEMENT_NO_KEY)?,
+            snapshot_at: setting(SNAPSHOT_AT_KEY)?,
+            slots: plu_slot_repo::list_slots(conn)?,
+        };
+        // 引き継ぎは先に全行を空きにするので、行が欠けたまま引き継ぐと、欠けた番号の backup の枠が空きになる
+        let all = SCANNING_PLU_MEMORY_START as i64..=PLU_EXPORT_LIMIT as i64;
+        if !record.slots.iter().map(|slot| slot.memory_no).eq(all) {
+            return Err(DbError::QueryFailed(
+                "plu_slots の番号が全件と一致しません".to_string(),
+            ));
+        }
+        Ok(record)
+    })();
+    match (wait, record) {
+        (Ok(wait), Ok(record)) => (wait, Some(record)),
+        (wait, record) => {
+            tracing::warn!(
+                wait_error = ?wait.as_ref().err(),
+                record_error = ?record.err(),
+                "復元の前の DB の PLU の記録を読めないので、PLU の記録を引き継ぎません（復元は続けます）"
+            );
+            (wait.ok().flatten(), None)
+        }
+    }
+}
+
+/// 71 §71.7 ステップ 6a（MNT-01-D13、D-176）: 復元した DB の PLU の記録の 1 組を、復元の前の DB のものにするか
+/// backup のまま止めるかを決めて書き、PLU の対象の商品を全部未反映に戻す。`committed` の後には元の DB へ戻す
+/// 経路が無いので、その前に行う。どの読み書きの失敗も `Err`（呼出し側が接続を閉じて巻き戻す）
+fn carry_plu_record(
+    restored: &mut DbConnection,
+    current_wait: Option<&str>,
+    current: Option<&PluRecord>,
+) -> Result<(), DbError> {
+    let tx = restored.transaction()?;
+    // 1. 行を決める。引き継ぐのは、復元の前の DB に精算回数の key があり、backup の key がそれより大きくないとき
+    // （整数で比べる。どちらかが整数として読めなければ引き継ぐ: 読めない key で止まっていた照合を restore で解かない）
+    let backup_no = db::system_repo::get_setting(&tx, SNAPSHOT_SETTLEMENT_NO_KEY)?
+        .as_deref()
+        .and_then(parse_settlement_no);
+    let carried = current.filter(|record| {
+        record.settlement_no.as_deref().is_some_and(|value| {
+            !matches!(
+                (parse_settlement_no(value), backup_no),
+                (Some(current_no), Some(backup_no)) if backup_no > current_no
+            )
+        })
+    });
+    // 2. 商品は backup の時点へ戻り、レジは戻らないので、対象の商品を全部未反映にして次の差分でそろえる
+    db::product_repo::mark_all_plu_targets_dirty(&tx)?;
+    // 3. PLU の記録を書く
+    let set = |key: &str, value: Option<&str>| match value {
+        Some(value) => db::system_repo::upsert_setting(&tx, key, value),
+        None => db::system_repo::delete_setting(&tx, key),
+    };
+    match carried {
+        // 1 組を復元の前の DB と同じにする（無い key は消す。backup の照合日時・待つ印を残さない）
+        Some(record) => {
+            plu_slot_repo::replace_all_slots(&tx, &record.slots)?;
+            set(SNAPSHOT_SETTLEMENT_NO_KEY, record.settlement_no.as_deref())?;
+            set(SNAPSHOT_AT_KEY, record.snapshot_at.as_deref())?;
+            set(SNAPSHOT_WAIT_NEXT_CLOSE_KEY, current_wait)?;
+        }
+        // backup のまま。backup の時点の照合日時で書出しの gate を通さない
+        None => {
+            set(SNAPSHOT_AT_KEY, None)?;
+            // 一度も照合していない DB（新しい PC）に戻した後は、次の締めを待つ。すでにある待つ印は戻し直しで外さない
+            let never_reconciled = current.is_some_and(|record| record.settlement_no.is_none());
+            if never_reconciled || current_wait.is_some() {
+                set(
+                    SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
+                    Some(current_wait.unwrap_or("1")),
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub(super) fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
@@ -457,6 +558,8 @@ fn restore_backup_with_ops(
         }
     }
 
+    let (current_wait, current_record) = read_current_plu_record(&current_conn);
+
     // 接続 close により空 WAL/SHM が消える場合があるため、記録集合は close 後に確定する。
     drop(current_conn);
 
@@ -513,12 +616,10 @@ fn restore_backup_with_ops(
             .map_err(|error| io_message("復元DB sync に失敗", error))?;
         ops.sync_parent(&paths.main)
             .map_err(|error| io_message("復元DB directory sync に失敗", error))?;
-        let conn = db::open_existing_database(paths.main.to_str().unwrap_or(""))
+        let mut conn = db::open_existing_database(paths.main.to_str().unwrap_or(""))
             .map_err(|error| io_message("復元DB open に失敗", error))?;
-        // 71 §71.7 ステップ 6a（D-160 (7)）: backup の時点の照合日時で PLU の書出しの gate を通さない。
-        // `committed` の後には元の DB へ戻す経路が無いので、その前に消す。失敗は接続を閉じて巻き戻す
-        db::system_repo::delete_setting(&conn, "plu_register_snapshot_at")
-            .map_err(|error| io_message("復元DB の PLU の照合日時の削除に失敗", error))?;
+        carry_plu_record(&mut conn, current_wait.as_deref(), current_record.as_ref())
+            .map_err(|error| io_message("復元DB の PLU の記録の更新に失敗", error))?;
         Ok(conn)
     })();
 
@@ -783,6 +884,8 @@ pub(super) fn complete_reconciled_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::plu_slot_repo::{self, PluSlot, PluSlotStatus, PluSlotUpdate};
+    use crate::db::test_support::dump;
     use std::sync::Mutex;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1242,8 +1345,9 @@ mod tests {
 
     #[test]
     fn test_restore_backup_req907_clears_snapshot_at_keeps_settlement_no() {
-        // REQ-907 / 71 §71.7 ステップ 6a（D-160 (7)）: 復元した DB の接続を公開する前に照合日時だけを消す。
-        // 消せなければ元の DB へ戻し、接続を公開しない
+        // REQ-907 / 71 §71.7 ステップ 6a（MNT-01-D13、D-176）: 復元の前の DB に精算回数の key が無ければ、
+        // 復元した DB の接続を公開する前に照合日時を消す（精算回数は backup のまま）。
+        // 復元した DB への書込みに失敗すれば元の DB へ戻し、接続を公開しない
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("inventory.db");
         // backup は今の版の DB（前の版だと、復元の open の migration が先に key を消す）
@@ -1283,7 +1387,9 @@ mod tests {
             "{refused:?}"
         );
 
-        // 失敗: backup の中の trigger が照合日時の DELETE を拒む（production に hook を足さない）
+        // 失敗: backup の中の trigger が照合日時の DELETE を拒む（production に hook を足さない）。
+        // この restore は復元の前の DB の key が backup と等しいので引き継ぐ分岐に入る。照合日時を消すのは、
+        // 復元の前の DB（1 回目に復元した DB）に照合日時が無いからで、どの restore でも消すからではない（TD-979）
         let (blocked_path, blocked) = backup_with_keys("backup-blocked.db");
         blocked
             .execute_batch(
@@ -1295,7 +1401,7 @@ mod tests {
         drop(blocked);
         match restore_backup(restored, &blocked_path, &db_path) {
             Err(RestoreError::Recovered(message)) => {
-                assert!(message.contains("照合日時の削除に失敗"), "{message}")
+                assert!(message.contains("PLU の記録の更新に失敗"), "{message}")
             }
             other => panic!("Recovered が期待されるが {other:?}"),
         }
@@ -1311,6 +1417,570 @@ mod tests {
             .unwrap();
         assert_eq!(triggers, 0);
         assert_eq!(setting(&reopened, "plu_register_snapshot_at"), None);
+    }
+
+    // ---- MNT-01-D13（D-176）: PLU の記録の 1 組（`plu_slots`・精算回数・照合日時・待つ印）と未反映の印 ----
+
+    const SNO: &str = "plu_register_snapshot_settlement_no";
+    const AT: &str = "plu_register_snapshot_at";
+    const WAIT: &str = "plu_register_snapshot_wait_next_close";
+    /// 合成の JAN（枠の `scanning_code` に置くだけで、書出しはしない）
+    const JAN_X: &str = "4900000000017";
+    /// 復元の前の DB の照合日時（整形し直さず、文字列のまま引き継ぐ）
+    const T: &str = "2026-11-20T09:08:07+09:00";
+    const BACKUP_AT: &str = "2026-11-01T10:00:00";
+    /// `app_settings` に置く（key, 値）の並び
+    type Keys = &'static [(&'static str, &'static str)];
+
+    /// 合成の PLU の記録（key と枠）を持つ今の版の DB。枠の日時の列は `supplier` ごとに違う値にする
+    fn plu_database(
+        path: &Path,
+        supplier: &str,
+        settings: &[(&str, &str)],
+        slots: &[(i64, &str, PluSlotStatus)],
+    ) -> DbConnection {
+        let conn = database_with_supplier(path, supplier);
+        for (key, value) in settings {
+            db::system_repo::upsert_setting(&conn, key, value).unwrap();
+        }
+        let stamp = format!("2026-11-12T00:00:00 {supplier}");
+        for (memory_no, code, status) in slots {
+            plu_slot_repo::update_slot(
+                &conn,
+                PluSlotUpdate {
+                    memory_no: *memory_no,
+                    scanning_code: Some(code),
+                    status: *status,
+                    reserved_at: Some(&stamp),
+                    activated_at: (*status == PluSlotStatus::Active).then_some(stamp.as_str()),
+                    updated_at: &stamp,
+                },
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    fn setting(conn: &DbConnection, key: &str) -> Option<String> {
+        db::system_repo::get_setting(conn, key).unwrap()
+    }
+
+    /// PLU の記録の 1 組: 全行・全列の枠と、精算回数・照合日時・待つ印の値
+    fn plu_record(conn: &DbConnection) -> (Vec<PluSlot>, [Option<String>; 3]) {
+        (
+            plu_slot_repo::list_slots(conn).unwrap(),
+            [SNO, AT, WAIT].map(|key| setting(conn, key)),
+        )
+    }
+
+    /// 合成の商品。`plu_exported_at`・`updated_at` は売価ごとに違う固定の値にする（今の時刻にしない）
+    fn seed_plu_product(
+        conn: &DbConnection,
+        product_code: &str,
+        plu_target: bool,
+        plu_dirty: bool,
+        is_discontinued: bool,
+        selling_price: i64,
+    ) {
+        let product = crate::db::product_repo::NewProduct {
+            product_code: product_code.to_string(),
+            jan_code: None,
+            name: product_code.to_string(),
+            department_id: 1,
+            supplier_id: None,
+            selling_price,
+            cost_price_centi: 300,
+            tax_rate: "10".to_string(),
+            maker_code: None,
+            stock_quantity: 10,
+            stock_unit: "pcs".to_string(),
+            is_discontinued,
+            plu_dirty,
+            plu_exported_at: Some(format!("2026-01-02T00:00:00 {selling_price}")),
+            plu_target,
+            pos_stock_sync: true,
+        };
+        crate::db::product_repo::insert_product(conn, &product).unwrap();
+        conn.execute(
+            "UPDATE products SET updated_at = ?2 WHERE product_code = ?1",
+            rusqlite::params![product_code, format!("2026-01-01T00:00:00 {selling_price}")],
+        )
+        .unwrap();
+    }
+
+    /// 商品の `plu_dirty` の外の全列（restore が backup のまま残すもの）
+    fn products_except_dirty(conn: &DbConnection) -> Vec<Vec<rusqlite::types::Value>> {
+        dump(
+            conn,
+            "SELECT product_code, jan_code, name, department_id, supplier_id, selling_price,
+                    cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit,
+                    is_discontinued, plu_exported_at, plu_target, pos_stock_sync, created_at, updated_at
+             FROM products ORDER BY product_code",
+        )
+    }
+
+    fn dirty_by_code(conn: &DbConnection) -> Vec<Vec<rusqlite::types::Value>> {
+        dump(
+            conn,
+            "SELECT product_code, plu_dirty FROM products ORDER BY 1",
+        )
+    }
+
+    fn assert_export_refused(conn: &mut DbConnection, label: &str) {
+        let refused = crate::biz::plu_export_service::prepare_plu_export(
+            conn,
+            crate::biz::plu_export_service::PluExportPrepareRequest {
+                mode: crate::biz::plu_export_service::ExportMode::Full,
+            },
+        );
+        assert!(
+            matches!(refused, Err(crate::biz::BizError::ValidationFailed(ref message)) if message.starts_with("register_snapshot_required")),
+            "{label}: {refused:?}"
+        );
+    }
+
+    #[test]
+    fn test_restore_backup_req907_carries_plu_record_set_from_current_db() {
+        // REQ-907 / 71 §71.7 ステップ 6a（MNT-01-D13、D-176 (1)）: 復元の前の DB の精算回数が backup 以上なら、
+        // PLU の記録の 1 組を復元の前の DB のものにする。照合日時があれば書出しは止まらず、無ければ無いまま（backup の値を残さない）
+        let dir = tempfile::tempdir().unwrap();
+        let cases: [(&str, Keys, Keys); 2] = [
+            (
+                "照合日時がある（backup の待つ印は消える）",
+                &[(SNO, "45"), (AT, T)],
+                &[(SNO, "40"), (AT, BACKUP_AT), (WAIT, "1")],
+            ),
+            (
+                "照合日時が無く待つ印がある（backup の照合日時は残らない）",
+                &[(SNO, "45"), (WAIT, "1")],
+                &[(SNO, "40"), (AT, BACKUP_AT)],
+            ),
+        ];
+        for (index, (label, current_keys, backup_keys)) in cases.into_iter().enumerate() {
+            let db_path = dir.path().join(format!("inventory-{index}.db"));
+            let backup_path = dir.path().join(format!("backup-{index}.db"));
+            // 同じ JAN を、復元の前の DB は 217 番の active、backup は 218 番の reserved で持つ
+            let backup = plu_database(
+                &backup_path,
+                "new",
+                backup_keys,
+                &[
+                    (218, JAN_X, PluSlotStatus::Reserved),
+                    (400, "BACKUP-EXT", PluSlotStatus::External),
+                ],
+            );
+            seed_plu_product(&backup, "P-1", true, false, false, 700);
+            let backup_products = products_except_dirty(&backup);
+            drop(backup);
+            let conn = plu_database(
+                &db_path,
+                "old",
+                current_keys,
+                &[
+                    (217, JAN_X, PluSlotStatus::Active),
+                    (300, "CURRENT-EXT", PluSlotStatus::External),
+                ],
+            );
+            seed_plu_product(&conn, "P-1", true, false, false, 500);
+            let current = plu_record(&conn);
+
+            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+
+            assert_eq!(plu_record(&restored), current, "{label}");
+            assert_eq!(setting(&restored, SNO).as_deref(), Some("45"), "{label}");
+            let summary = crate::biz::plu_export_service::get_plu_slot_summary(&restored).unwrap();
+            assert!(summary.has_settlement_no, "{label}");
+            let has_at = current_keys.iter().any(|(key, _)| *key == AT);
+            assert_eq!(
+                summary.snapshot_at.as_deref(),
+                has_at.then_some(T),
+                "{label}"
+            );
+            assert_eq!(setting(&restored, WAIT).is_some(), !has_at, "{label}");
+            if !has_at {
+                assert_export_refused(&mut restored, label);
+            }
+            // 枠・3 つの key・対象の商品の `plu_dirty` の外は backup のまま
+            assert_eq!(supplier_names(&restored), vec!["new"], "{label}");
+            assert_eq!(products_except_dirty(&restored), backup_products, "{label}");
+        }
+    }
+
+    #[test]
+    fn test_restore_backup_req907_keeps_backup_record_and_stops_export_when_not_carried() {
+        // REQ-907 / 71 §71.7 ステップ 6a の表（MNT-01-D13、D-176）: 引き継がない行は backup のままで照合日時を消し、
+        // 次の照合まで書出しを止める。復元の前の DB に精算回数の key が無ければ待つ印を置く。精算回数は整数で比べる
+        let dir = tempfile::tempdir().unwrap();
+        // (場合, 復元の前の DB の key, backup の key, 引き継ぐか, 引き継がないときの復元した DB の待つ印)
+        let cases: [(&str, Keys, Keys, bool, bool); 9] = [
+            (
+                "backup の方が大きい（待つ印はどちらにも無い）",
+                &[(SNO, "45"), (AT, T)],
+                &[(SNO, "50"), (AT, BACKUP_AT)],
+                false,
+                false,
+            ),
+            (
+                "backup の方が大きい（復元の前の DB に待つ印）",
+                &[(SNO, "45"), (WAIT, "1")],
+                &[(SNO, "50"), (AT, BACKUP_AT)],
+                false,
+                true,
+            ),
+            (
+                "backup の方が大きい（backup に待つ印）",
+                &[(SNO, "45"), (AT, T)],
+                &[(SNO, "50"), (WAIT, "")],
+                false,
+                true,
+            ),
+            // 前の版から更新して最初の照合の前の形: key が無いまま reserved の行と照合日時を持つ
+            (
+                "復元の前の DB に key が無い",
+                &[(AT, T)],
+                &[(SNO, "42"), (AT, BACKUP_AT)],
+                false,
+                true,
+            ),
+            (
+                "どちらにも key が無い",
+                &[],
+                &[(AT, BACKUP_AT)],
+                false,
+                true,
+            ),
+            (
+                "等しい（042 と 42）",
+                &[(SNO, "042"), (AT, T)],
+                &[(SNO, "42"), (AT, BACKUP_AT)],
+                true,
+                false,
+            ),
+            // 文字列のまま比べると backup の方が大きい
+            (
+                "backup の方が小さい（100 と 99）",
+                &[(SNO, "100"), (AT, T)],
+                &[(SNO, "99"), (AT, BACKUP_AT)],
+                true,
+                false,
+            ),
+            (
+                "backup に key が無い",
+                &[(SNO, "45"), (AT, T)],
+                &[(AT, BACKUP_AT), (WAIT, "1")],
+                true,
+                false,
+            ),
+            (
+                "backup の key が整数として読めない",
+                &[(SNO, "45"), (AT, T)],
+                &[(SNO, "4x"), (AT, BACKUP_AT)],
+                true,
+                false,
+            ),
+        ];
+        for (index, (label, current_keys, backup_keys, carried, wait_expected)) in
+            cases.into_iter().enumerate()
+        {
+            let db_path = dir.path().join(format!("inventory-{index}.db"));
+            let backup_path = dir.path().join(format!("backup-{index}.db"));
+            let backup = plu_database(
+                &backup_path,
+                "new",
+                backup_keys,
+                &[(218, JAN_X, PluSlotStatus::Active)],
+            );
+            let (backup_slots, [backup_sno, _, _]) = plu_record(&backup);
+            drop(backup);
+            let conn = plu_database(
+                &db_path,
+                "old",
+                current_keys,
+                &[(217, JAN_X, PluSlotStatus::Reserved)],
+            );
+            let current = plu_record(&conn);
+
+            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+
+            assert_eq!(supplier_names(&restored), vec!["new"], "{label}");
+            if carried {
+                assert_eq!(plu_record(&restored), current, "{label}");
+                continue;
+            }
+            let (slots, [sno, at, wait]) = plu_record(&restored);
+            assert_eq!(slots, backup_slots, "{label}");
+            assert_eq!(
+                sno, backup_sno,
+                "{label}: 精算回数の key は backup のまま（無ければ無いまま）"
+            );
+            assert_eq!(at, None, "{label}");
+            assert_eq!(wait.is_some(), wait_expected, "{label}");
+            assert_export_refused(&mut restored, label);
+            let summary = crate::biz::plu_export_service::get_plu_slot_summary(&restored).unwrap();
+            assert_eq!(summary.has_settlement_no, backup_sno.is_some(), "{label}");
+        }
+    }
+
+    #[test]
+    fn test_restore_backup_req907_unreadable_or_incomplete_current_state_follows_dr2() {
+        // REQ-907 / 71 §71.7 ステップ 6a の表（MNT-01-D13、DR-2）: 復元の前の DB の key が整数として読めない文字列なら
+        // 1 組をそのまま引き継ぐ（止まっていた照合を restore で解かない）。読むときの SQL の error と
+        // `plu_slots` の行の欠けは、読めた待つ印の外を引き継がず、記録を残して復元を続ける
+        use crate::biz::plu_export_service::{
+            refresh_plu_register_snapshot_from_sd, tests::snapshot_bytes,
+            PluRegisterSnapshotRefresh,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backup_path = dir.path().join("backup.db");
+        // backup の 217 番は商品 A の JAN の active
+        let backup = plu_database(
+            &backup_path,
+            "new",
+            &[(SNO, "40"), (AT, BACKUP_AT)],
+            &[(217, JAN_X, PluSlotStatus::Active)],
+        );
+        let backup_slots = plu_record(&backup).0;
+        drop(backup);
+
+        for (index, unreadable) in ["4x", "", "9223372036854775808"].into_iter().enumerate() {
+            let db_path = dir.path().join(format!("unreadable-{index}.db"));
+            let conn = plu_database(
+                &db_path,
+                "old",
+                &[(SNO, unreadable), (AT, T)],
+                &[(218, JAN_X, PluSlotStatus::Active)],
+            );
+            let current = plu_record(&conn);
+            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            assert_eq!(plu_record(&restored), current, "{unreadable:?}");
+            assert_eq!(setting(&restored, SNO).as_deref(), Some(unreadable));
+            // 大きい精算回数の SD でも照合しない
+            let refresh = refresh_plu_register_snapshot_from_sd(
+                &mut restored,
+                &[snapshot_bytes("0099", &[])],
+            )
+            .unwrap();
+            assert!(
+                matches!(refresh, PluRegisterSnapshotRefresh::Unchanged),
+                "{unreadable:?}: {refresh:?}"
+            );
+            assert_eq!(plu_record(&restored), current, "{unreadable:?}");
+        }
+
+        // (復元の前の DB の壊し方, 復元した DB に待つ印があるか)。復元の前の DB だけが待つ印を持つ
+        let broken: [(&str, &str, bool); 6] = [
+            (
+                "plu_slots を読めない",
+                "ALTER TABLE plu_slots RENAME TO plu_slots_moved",
+                true,
+            ),
+            (
+                "精算回数の key を読めない",
+                "UPDATE app_settings SET value = X'3435' WHERE key = 'plu_register_snapshot_settlement_no'",
+                true,
+            ),
+            (
+                "照合日時の key を読めない",
+                "UPDATE app_settings SET value = X'3435' WHERE key = 'plu_register_snapshot_at'",
+                true,
+            ),
+            (
+                "待つ印の key を読めない",
+                "UPDATE app_settings SET value = X'31' WHERE key = 'plu_register_snapshot_wait_next_close'",
+                false,
+            ),
+            (
+                "217 番の行だけが欠けている",
+                "DELETE FROM plu_slots WHERE memory_no = 217",
+                true,
+            ),
+            ("行が 0 件", "DELETE FROM plu_slots", true),
+        ];
+        for (index, (label, break_sql, wait)) in broken.into_iter().enumerate() {
+            let db_path = dir.path().join(format!("broken-{index}.db"));
+            let conn = plu_database(
+                &db_path,
+                "old",
+                &[(SNO, "45"), (AT, T), (WAIT, "1")],
+                &[(218, JAN_X, PluSlotStatus::Active)],
+            );
+            conn.execute_batch(break_sql).unwrap();
+
+            let (restored, logs) =
+                crate::test_tracing::capture(|| restore_backup(conn, &backup_path, &db_path));
+            let restored = restored.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+
+            assert!(
+                logs.contains("WARN") && logs.contains("PLU の記録を引き継ぎません"),
+                "{label}: {logs}"
+            );
+            let (slots, [sno, at, wait_flag]) = plu_record(&restored);
+            assert_eq!(
+                slots, backup_slots,
+                "{label}: 217 番は backup の active のまま"
+            );
+            assert_eq!(sno.as_deref(), Some("40"), "{label}");
+            assert_eq!(at, None, "{label}");
+            assert_eq!(wait_flag.is_some(), wait, "{label}");
+        }
+    }
+
+    #[test]
+    fn test_restore_backup_req907_carry_write_failure_recovers() {
+        // REQ-907 / 71 §71.7 ステップ 6a・8（MNT-01-D13・D5）: 復元した DB への読み書きのどれが失敗しても
+        // 元の DB へ戻し、復元した DB の接続を公開しない。失敗は backup の中の trigger で起こす（production に hook を足さない）
+        let dir = tempfile::tempdir().unwrap();
+        let base_path = dir.path().join("backup-base.db");
+        let base = plu_database(
+            &base_path,
+            "new",
+            &[(SNO, "40"), (AT, BACKUP_AT)],
+            &[(218, JAN_X, PluSlotStatus::Reserved)],
+        );
+        seed_plu_product(&base, "P-1", true, false, false, 700);
+        drop(base);
+
+        let block_write = |key: &str| {
+            format!(
+                "CREATE TRIGGER block_insert BEFORE INSERT ON app_settings WHEN NEW.key = '{key}'
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;
+                 CREATE TRIGGER block_update BEFORE UPDATE ON app_settings WHEN NEW.key = '{key}'
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+            )
+        };
+        let block_delete = |key: &str| {
+            format!(
+                "CREATE TRIGGER block_delete BEFORE DELETE ON app_settings WHEN OLD.key = '{key}'
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+            )
+        };
+        let block_products = "CREATE TRIGGER block_dirty BEFORE UPDATE OF plu_dirty ON products
+                              BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+            .to_string();
+        let add_wait = "INSERT INTO app_settings (key, value, updated_at)
+                        VALUES ('plu_register_snapshot_wait_next_close', '1', '2026-11-01T10:00:00');";
+
+        // 復元の前の DB の形ごとに、その行が行う書込みを 1 つずつ拒む
+        let carried_with_at: Keys = &[(SNO, "45"), (AT, T)];
+        let carried_without_at: Keys = &[(SNO, "45"), (WAIT, "1")];
+        let not_carried: Keys = &[];
+        let cases: Vec<(&str, Keys, String)> = vec![
+            ("引き継ぐ: 精算回数の key の書込み", carried_with_at, block_write(SNO)),
+            ("引き継ぐ: 照合日時の key の書込み", carried_with_at, block_write(AT)),
+            (
+                "引き継ぐ: 待つ印の key の DELETE",
+                carried_with_at,
+                format!("{add_wait}{}", block_delete(WAIT)),
+            ),
+            (
+                "引き継ぐ: plu_slots の UPDATE",
+                carried_with_at,
+                "CREATE TRIGGER block_slots BEFORE UPDATE ON plu_slots
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+                    .to_string(),
+            ),
+            ("引き継ぐ: products の plu_dirty の UPDATE", carried_with_at, block_products.clone()),
+            ("引き継ぐ: 照合日時の key の DELETE", carried_without_at, block_delete(AT)),
+            ("引き継ぐ: 待つ印の key の書込み", carried_without_at, block_write(WAIT)),
+            ("引き継がない: 照合日時の key の DELETE", not_carried, block_delete(AT)),
+            ("引き継がない: 待つ印の key の書込み", not_carried, block_write(WAIT)),
+            ("引き継がない: products の plu_dirty の UPDATE", not_carried, block_products),
+            // 復元した DB の精算回数の key を読むときの SQL の error（値が BLOB。行が無い・読めない文字列のどちらとも違う）
+            (
+                "復元した DB の key の読みの error",
+                carried_with_at,
+                "UPDATE app_settings SET value = X'3530' WHERE key = 'plu_register_snapshot_settlement_no';"
+                    .to_string(),
+            ),
+        ];
+        for (index, (label, current_keys, inject_sql)) in cases.into_iter().enumerate() {
+            let db_path = dir.path().join(format!("inventory-{index}.db"));
+            let backup_path = dir.path().join(format!("backup-{index}.db"));
+            std::fs::copy(&base_path, &backup_path).unwrap();
+            let backup = db::open_existing_database(backup_path.to_str().unwrap()).unwrap();
+            backup.execute_batch(&inject_sql).unwrap();
+            drop(backup);
+            let conn = plu_database(
+                &db_path,
+                "old",
+                current_keys,
+                &[(217, JAN_X, PluSlotStatus::Active)],
+            );
+            seed_plu_product(&conn, "P-1", true, false, false, 500);
+            let before = (plu_record(&conn), dirty_by_code(&conn));
+
+            match restore_backup(conn, &backup_path, &db_path) {
+                Err(RestoreError::Recovered(message)) => {
+                    assert!(
+                        message.contains("PLU の記録の更新に失敗"),
+                        "{label}: {message}"
+                    )
+                }
+                other => panic!("{label}: Recovered が期待されるが {other:?}"),
+            }
+
+            assert_no_restore_artifacts(&RestorePaths::new(&db_path));
+            // 元の DB に戻っている（key が 45・照合日時が T のまま、枠と商品の未反映の印が復元の前のまま）
+            let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+            assert_eq!(supplier_names(&reopened), vec!["old"], "{label}");
+            assert_eq!(
+                (plu_record(&reopened), dirty_by_code(&reopened)),
+                before,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_restore_backup_req907_marks_all_plu_target_products_dirty() {
+        // REQ-907 / 71 §71.7 ステップ 6a（MNT-01-D13、D-176 (3)、DR-6）: restore の直後、PLU の対象の商品は全部未反映。
+        // 対象でない商品と、`plu_dirty` の外の列は backup のまま。引き継ぐ側でも引き継がない側でも同じ
+        let dir = tempfile::tempdir().unwrap();
+        let backup_path = dir.path().join("backup.db");
+        let backup = plu_database(&backup_path, "new", &[(SNO, "40"), (AT, BACKUP_AT)], &[]);
+        seed_plu_product(&backup, "TARGET-CLEAN", true, false, false, 100);
+        seed_plu_product(&backup, "TARGET-DIRTY", true, true, false, 200);
+        seed_plu_product(&backup, "OFF-CLEAN", false, false, false, 300);
+        seed_plu_product(&backup, "DISCONTINUED", false, false, true, 400);
+        let backup_products = products_except_dirty(&backup);
+        drop(backup);
+        let empty_path = dir.path().join("backup-empty.db");
+        drop(plu_database(&empty_path, "new", &[(SNO, "40")], &[]));
+
+        let sides: [(&str, Keys); 2] = [
+            ("引き継ぐ側", &[(SNO, "45"), (AT, T)]),
+            ("引き継がない側", &[]),
+        ];
+        for (index, (label, current_keys)) in sides.into_iter().enumerate() {
+            let db_path = dir.path().join(format!("inventory-{index}.db"));
+            let conn = plu_database(&db_path, "old", current_keys, &[]);
+            // 復元の前の DB の値は使わない
+            seed_plu_product(&conn, "TARGET-CLEAN", false, false, false, 900);
+            let restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            let dirty: Vec<(String, bool)> = restored
+                .prepare("SELECT product_code, plu_dirty FROM products ORDER BY 1")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(
+                dirty,
+                [
+                    ("DISCONTINUED", false),
+                    ("OFF-CLEAN", false),
+                    ("TARGET-CLEAN", true),
+                    ("TARGET-DIRTY", true),
+                ]
+                .map(|(code, dirty)| (code.to_string(), dirty)),
+                "{label}"
+            );
+            assert_eq!(products_except_dirty(&restored), backup_products, "{label}");
+
+            // 対象の商品が 0 件の backup でも成功する
+            let restored = restore_backup(restored, &empty_path, &db_path).unwrap();
+            assert!(dirty_by_code(&restored).is_empty(), "{label}");
+        }
     }
 
     #[test]
