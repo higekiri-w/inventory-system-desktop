@@ -882,6 +882,12 @@ mod tests {
         // (a) 計数に含まれた入庫: 入庫 +3 → その入庫を見た fresh な計数 10
         let counted = receive(&mut conn, "cs-a", "CS-A", 3, D);
         let stocktake_id = start_stocktake(&mut conn).unwrap().stocktake_id;
+        // 開始日を完了日の年に揃える（実時計のままだと年が変わると基準日の下限が TODAY より後になる。D-167）
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2026-11-01T09:00:00' WHERE id = ?1",
+            [stocktake_id],
+        )
+        .unwrap();
         let item_id = |conn: &DbConnection, code: &str| -> i64 {
             conn.query_row(
                 "SELECT id FROM stocktake_items WHERE stocktake_id = ?1 AND product_code = ?2",
@@ -903,6 +909,8 @@ mod tests {
             &CompleteStocktakeRequest {
                 stocktake_id,
                 today: TODAY.to_string(),
+                base_date: TODAY.to_string(),
+                initial_stock_choices: Default::default(),
             },
         )
         .unwrap();
@@ -943,7 +951,7 @@ mod tests {
                     (
                         row.product_code,
                         row.valuation_quantity,
-                        row.stock_at_completion,
+                        row.stock_at_base_date,
                     )
                 })
                 .collect()

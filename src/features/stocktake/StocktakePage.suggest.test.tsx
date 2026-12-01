@@ -185,6 +185,10 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "棚卸しを確定する" }));
+    // 基準日を選ぶまで「確定する」は押せない（D-167。開始日の前年の 12/31 は実時計の今日より前）
+    fireEvent.change(await screen.findByLabelText("基準日（この日の終わりの在庫で評価します）"), {
+      target: { value: "2025-12-31" },
+    });
     fireEvent.click(await screen.findByRole("button", { name: "確定する" }));
     expect(mockInvalidateAndClose).toHaveBeenCalledOnce();
     await waitFor(() => {

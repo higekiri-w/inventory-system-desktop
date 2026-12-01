@@ -156,6 +156,16 @@ async function renderPage(search: StocktakeSearch = {}) {
 // 計数の日付は PC の今日（73）。Date だけを差し替え、timer は本物のまま
 const TODAY = "2026-10-02";
 
+/** 確認の窓で基準日を選ぶ（12/31 以外は確認も入れる。D-167・73 UI-10-D4） */
+async function chooseBaseDate(user: ReturnType<typeof userEvent.setup>, date = TODAY) {
+  fireEvent.change(await screen.findByLabelText("基準日（この日の終わりの在庫で評価します）"), {
+    target: { value: date },
+  });
+  if (!date.endsWith("-12-31")) {
+    await user.click(screen.getByLabelText(`${date} の時点で評価します（12/31 ではありません）`));
+  }
+}
+
 function saveResult(overrides: Partial<StockCountSaveResult> = {}) {
   return ok({
     id: 9001,
@@ -613,6 +623,7 @@ describe("StocktakePage (UI-10)", () => {
     await renderPage();
 
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
 
     expect(await screen.findByRole("heading", { name: "棚卸し結果" })).toBeInTheDocument();
@@ -635,6 +646,7 @@ describe("StocktakePage (UI-10)", () => {
     await renderPage();
 
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
 
     expect(await screen.findByRole("heading", { name: "棚卸し結果" })).toBeInTheDocument();
@@ -657,6 +669,7 @@ describe("StocktakePage (UI-10)", () => {
     await renderPage();
 
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
 
     expect(await screen.findByText("整合性チェックは実行できませんでした")).toBeInTheDocument();
@@ -702,6 +715,7 @@ describe("StocktakePage (UI-10)", () => {
 
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
     mockGetActive.mockResolvedValue(ok(null));
+    await chooseBaseDate(user);
     await user.click(await screen.findByRole("button", { name: "確定する" }));
 
     expect(await screen.findByText("この棚卸しは既に完了しています")).toBeInTheDocument();
@@ -798,6 +812,7 @@ describe("StocktakePage (UI-10)", () => {
     await renderPage();
 
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
 
     expect(await screen.findByText("確定しています")).toBeInTheDocument();
@@ -2089,6 +2104,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await renderPage();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     const group = within(panel).getByRole("group", { name: "まだ数えていない" });
@@ -2532,16 +2548,17 @@ describe("StocktakePage D-118 b1（73）", () => {
     expect(warning).toHaveAttribute("data-variant", "warning");
     expect(
       within(dialog).getByText(
-        "今日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません",
+        "基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません",
       ),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確定する" })).toHaveAttribute(
       "data-variant",
       "destructive",
     );
+    await chooseBaseDate(user);
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
     await waitFor(() => {
-      expect(mockComplete).toHaveBeenCalledWith(77);
+      expect(mockComplete).toHaveBeenCalledWith(77, TODAY, {});
     });
 
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
@@ -2617,6 +2634,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await renderPage();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
     expect(
       await screen.findByText("棚卸しを完了できません（合成の未知の code）"),
@@ -2632,6 +2650,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await renderPage();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
 
     expect(await screen.findByRole("heading", { name: "棚卸し結果" })).toBeInTheDocument();
@@ -2769,6 +2788,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "棚卸しを確定する" }));
+    await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     invalidateSpy.mockClear();
@@ -2805,3 +2825,212 @@ describe("StocktakePage D-118 b1（73）", () => {
 });
 
 type CmdErrorShape = import("@/lib/bindings").CmdError;
+
+// ---- 基準日（D-167、73 UI-10-D4、packet 2026-11-24-stocktake-base-date の T10） ----
+
+describe("T10 基準日の確認の窓（D-167）", () => {
+  const BASE_LABEL = "基準日（この日の終わりの在庫で評価します）";
+  const YESTERDAY = "2026-10-01";
+
+  function blocked(
+    targets: CountRecoveryTarget[],
+    settlementPending: NonNullable<
+      CmdErrorShape["stocktake_recovery"]
+    >["settlement_pending"] = null,
+  ) {
+    return {
+      status: "error" as const,
+      error: {
+        kind: "stocktake_guard" as const,
+        message: "棚卸しを完了できません",
+        field: null,
+        error_id: null,
+        stocktake_recovery: {
+          code: "completion_blocked" as const,
+          targets,
+          settlement_pending: settlementPending,
+        },
+      },
+    };
+  }
+
+  function target(
+    code: string,
+    name: string,
+    reason: NonNullable<CountRecoveryTarget["block_reason"]>,
+  ) {
+    return recheckTarget({
+      product_code: code,
+      product_name: name,
+      block_reason: reason,
+      stock_range_low: null,
+      stock_range_high: null,
+      recount_reasons: [],
+    });
+  }
+
+  async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    return screen.getByRole("alertdialog");
+  }
+
+  it("T10 選ぶまで・範囲の外・12/31 以外の確認の前は押せず、送る要求と結果に基準日が入る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    await renderPage();
+    const user = userEvent.setup();
+    const dialog = await openDialog(user);
+    const input = within(dialog).getByLabelText(BASE_LABEL);
+    const confirm = within(dialog).getByRole("button", { name: "確定する" });
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("min", "2025-12-31");
+    expect(input).toHaveAttribute("max", TODAY);
+    expect(
+      within(dialog).getByText("基準日より後の入出庫と精算は評価額に入りません"),
+    ).toBeVisible();
+    expect(confirm).toBeDisabled();
+    // 手で打った未来の日付と、開始日の前年の 12/31 より前は押せない
+    for (const value of ["2026-10-03", "2025-12-30"]) {
+      fireEvent.change(input, { target: { value } });
+      expect(confirm).toBeDisabled();
+    }
+    // 12/31 ちょうどは確認なしで押せる
+    fireEvent.change(input, { target: { value: "2025-12-31" } });
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(confirm).toBeEnabled();
+    // 12/31 以外は確認を入れるまで押せない
+    fireEvent.change(input, { target: { value: YESTERDAY } });
+    expect(confirm).toBeDisabled();
+    await user.click(
+      within(dialog).getByLabelText(`${YESTERDAY} の時点で評価します（12/31 ではありません）`),
+    );
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(mockComplete).toHaveBeenCalledWith(77, YESTERDAY, {});
+    });
+    expect(await screen.findByText(`基準日: ${YESTERDAY}`)).toBeInTheDocument();
+  });
+
+  it("T10 確認と初期在庫の問い・選択は棚卸し ID と基準日の組に結び、基準日を変えると外れる", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    const asked = target("P-009", "今日登録した糸", "initial_stock_after_base_date");
+    mockComplete
+      .mockResolvedValueOnce(blocked([asked]))
+      .mockResolvedValueOnce(blocked([], { missing: [], on_or_after: YESTERDAY, before: null }));
+    await renderPage();
+    const user = userEvent.setup();
+
+    // 昨日を基準日にすると、今日登録した初期在庫の品が問われる
+    let dialog = await openDialog(user);
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
+    const group = within(panel).getByRole("group", { name: "基準日の後に登録した初期在庫" });
+    expect(within(group).getByText("今日登録した糸")).toBeInTheDocument();
+    expect(
+      within(group).getByText("「棚卸しを確定する」で商品ごとに選んでください"),
+    ).toBeInTheDocument();
+
+    // 開き直すと同じ基準日の確認は残り、品を選ぶまで押せない
+    dialog = await openDialog(user);
+    expect(within(dialog).getByLabelText(BASE_LABEL)).toHaveValue(YESTERDAY);
+    expect(within(dialog).getByRole("checkbox")).toBeChecked();
+    const question = within(dialog).getByRole("radiogroup", { name: "今日登録した糸（P-009）" });
+    const confirm = within(dialog).getByRole("button", { name: "確定する" });
+    expect(confirm).toBeDisabled();
+    await user.click(within(question).getByLabelText("基準日の後に届いた（外す）"));
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(mockComplete).toHaveBeenLastCalledWith(77, YESTERDAY, { "P-009": false });
+    });
+
+    // 同じ組の再試行では答えが残り、基準日を今日に変えると確認・問い・選択が外れる
+    dialog = await openDialog(user);
+    expect(
+      within(
+        within(dialog).getByRole("radiogroup", { name: "今日登録した糸（P-009）" }),
+      ).getByLabelText("基準日の後に届いた（外す）"),
+    ).toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: TODAY } });
+    expect(within(dialog).queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox")).not.toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "確定する" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await waitFor(() => {
+      expect(mockComplete).toHaveBeenLastCalledWith(77, TODAY, {});
+    });
+    expect(await screen.findByText(`基準日: ${TODAY}`)).toBeInTheDocument();
+  });
+
+  it("T10 商品の無い settlement_pending は欄を残し、最後の未計数を「0 にする」で片付けても直し方の文が残る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockResolvedValueOnce(
+      blocked([target("P-002", "青い糸", "uncounted")], {
+        missing: [],
+        on_or_after: TODAY,
+        before: null,
+      }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+    await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(screen.getByRole("button", { name: "確定する" }));
+    const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
+    const pendingLine = `精算日が ${TODAY} 以降の精算を取り込んでください`;
+    expect(
+      within(within(panel).getByRole("group", { name: "取り込んでいない精算がある" })).getByText(
+        pendingLine,
+      ),
+    ).toBeInTheDocument();
+    await user.click(
+      within(within(panel).getByRole("group", { name: "まだ数えていない" })).getByRole("button", {
+        name: "0 にする",
+      }),
+    );
+    await waitFor(() => {
+      expect(within(panel).queryByRole("group", { name: "まだ数えていない" })).toBeNull();
+    });
+    expect(
+      within(within(panel).getByRole("group", { name: "取り込んでいない精算がある" })).getByText(
+        pendingLine,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("T10 「数を保存」で最後の未計数の品を片付けても、精算の直し方の文と初期在庫の問いは残る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockResolvedValueOnce(
+      blocked(
+        [
+          target("P-001", "テスト毛糸", "uncounted"),
+          target("P-001", "テスト毛糸", "initial_stock_after_base_date"),
+        ],
+        { missing: [], on_or_after: TODAY, before: null },
+      ),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+    await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(screen.getByRole("button", { name: "確定する" }));
+    const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
+
+    await selectItemByCode("P-001");
+    await user.clear(screen.getByLabelText(/^実際の数/));
+    await user.type(screen.getByLabelText(/^実際の数/), "8");
+    await user.click(screen.getByRole("button", { name: "数を保存" }));
+    await waitFor(() => {
+      expect(within(panel).queryByRole("group", { name: "まだ数えていない" })).toBeNull();
+    });
+    expect(
+      within(panel).getByRole("group", { name: "取り込んでいない精算がある" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("group", { name: "基準日の後に登録した初期在庫" }),
+    ).toBeInTheDocument();
+  });
+});
