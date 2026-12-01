@@ -28,10 +28,13 @@ function ejResult(overrides: Partial<EjImportResult> = {}): EjImportResult {
   };
 }
 
-function renderInRouter(result: EjImportResult) {
-  const response: RegisterSdBulkResponse = {
-    items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } }],
-  };
+function renderInRouter(
+  result: EjImportResult,
+  items: RegisterSdBulkResponse["items"] = [
+    { source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } },
+  ],
+) {
+  const response: RegisterSdBulkResponse = { z004_new_count: 0, items };
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -43,6 +46,8 @@ function renderInRouter(result: EjImportResult) {
           scanned_from: "2026-11-01",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: null,
         }}
@@ -64,8 +69,15 @@ function renderInRouter(result: EjImportResult) {
       return <output>{JSON.stringify(receiptsRoute.useSearch())}</output>;
     },
   });
+  const csvRecordRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/csv-import/records/$importId",
+    component: function CsvRecord() {
+      return <output>{JSON.stringify(csvRecordRoute.useParams())}</output>;
+    },
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, receiptsRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, receiptsRoute, csvRecordRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   render(<RouterProvider router={router} />);
@@ -108,5 +120,32 @@ describe("SdBulkImport links to UI-09c REQ-908", () => {
     );
     expect(await screen.findByText(/記録 000200/)).toBeInTheDocument();
     expect(screen.queryByText(/前の控えは「レシートの控え」で見られます/)).not.toBeInTheDocument();
+  });
+
+  it("U2 REQ-401（(B)）: 一部を取り込んだ Z004 の「取り込まなかった行を見る」でその取込みの詳細が開く", async () => {
+    const user = userEvent.setup();
+    const router = renderInRouter(ejResult(), [
+      {
+        source: {
+          type: "Z004",
+          sd_relative_path: "XZ\\2026\\03\\Z004_21 .CSV",
+          settlement_date: "2026-03-21",
+        },
+        outcome: {
+          type: "ImportedZ004",
+          csv_import_id: 42,
+          status: "completed_partial",
+          total_items: 1,
+          total_amount: 1000,
+          skipped_count: 1,
+          settlement_gaps: [],
+          settlement_date_after_today: false,
+          recheck_targets: [],
+        },
+      },
+    ]);
+    await user.click(await screen.findByRole("link", { name: "取り込まなかった行を見る" }));
+    expect(await screen.findByRole("status")).toHaveTextContent('{"importId":"42"}');
+    expect(router.state.location.pathname).toBe("/csv-import/records/42");
   });
 });

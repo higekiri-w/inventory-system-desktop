@@ -42,7 +42,7 @@ import {
   type DailyReportSeries,
 } from "./hooks/useDailyReportImportFlow";
 import { AdditionalImportConfirmDialog } from "../csv-import/components/AdditionalImportConfirmDialog";
-import { SdBulkImport, SdEjSummaryLine } from "./components/SdBulkImport";
+import { SdBulkImport, SdEjSummaryLine, SdZ004SummaryLine } from "./components/SdBulkImport";
 import type { DailyReportSdScanView } from "./types";
 import {
   DailyReportRollbackConfirmDialog,
@@ -335,6 +335,7 @@ function DailyReportSourceStep({
                     </ul>
                   )}
                   <SdEjSummaryLine summary={scan.ej} />
+                  <SdZ004SummaryLine unreadableCount={scan.z004_unreadable_count} />
                 </>
               )}
             </div>

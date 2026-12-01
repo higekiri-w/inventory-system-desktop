@@ -747,8 +747,9 @@ fn read_settlement_no(bytes: &[u8]) -> Option<i64> {
     parse_settlement_no(&metadata.settlement_no?)
 }
 
-/// 10 進の整数（ASCII の数字だけ。前の 0 は許す）
-fn parse_settlement_no(value: &str) -> Option<i64> {
+/// 10 進の整数（ASCII の数字だけ。前の 0 は許す）。33 §16.3 手順 1 の読み方で、SD の一括取込みの Z004 の鍵
+/// （37 §37.10 手順 1 (b)）も共用する
+pub(crate) fn parse_settlement_no(value: &str) -> Option<i64> {
     (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| value.parse().ok())
         .flatten()

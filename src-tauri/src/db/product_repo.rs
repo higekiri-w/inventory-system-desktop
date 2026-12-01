@@ -693,6 +693,20 @@ pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), D
     Ok(())
 }
 
+/// 最初の商品の登録日（`created_at` の最小の先頭 10 文字、YYYY-MM-DD）。商品が 0 件なら None。
+/// SD の一括取込みが運用開始の前の Z004 を飛ばす境の日（37 §37.10 手順 1 (b)、D-172）の専用
+///
+/// 20-io-product-repo.md §2.3
+pub(crate) fn find_first_product_created_date(
+    conn: &DbConnection,
+) -> Result<Option<String>, DbError> {
+    Ok(conn.query_row(
+        "SELECT substr(MIN(created_at), 1, 10) FROM products",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// jan_code で商品を検索する（複数ヒットの可能性あり）
 ///
 /// ORDER BY product_code ASC で返す。

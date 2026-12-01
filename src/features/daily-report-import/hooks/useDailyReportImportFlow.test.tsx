@@ -521,6 +521,8 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: null,
         },
@@ -575,6 +577,8 @@ describe("useDailyReportImportFlow_req401", () => {
             scanned_from: "2026-02-20",
             candidates: [],
             skipped_unknown_count: 0,
+            z004_new_count: 0,
+            z004_unreadable_count: 0,
             tidy_failure: null,
             ej: null,
           },
@@ -921,6 +925,8 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
         },
@@ -988,6 +994,7 @@ describe("useDailyReportImportFlow_req401", () => {
     resolveBulk({
       status: "ok",
       data: {
+        z004_new_count: 0,
         items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...ejResult } }],
       },
     });
@@ -1062,6 +1069,8 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
@@ -1095,7 +1104,7 @@ describe("useDailyReportImportFlow_req401", () => {
     // closure round 2 #6: 一括のやり直しは、手で選んだ結果と error を消す（前の一括の結果に付いた値を次の結果に出さない）
     vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
       status: "ok",
-      data: { items: [] },
+      data: { z004_new_count: 0, items: [] },
     });
     act(() => {
       result.current.bulkImport();

@@ -1,7 +1,8 @@
 //! BIZ-08-D3: レジの SD から読む日報の候補（37 §37.9 手順 1〜10）。
 //! 手順 2a で、自動で見つけた SD の取り込んだ精算の Z を `XZ_BKUP` へ移す（BIZ-08-D11、§37.12）。
-//! 手順 9 の後に EJ を読んで数え（37 §37.10 の「§37.9 に足すもの」(A)）、手順 10 で窓の中の Z004 を読む
+//! 手順 9 の後に EJ を読んで数え（37 §37.10 の「§37.9 に足すもの」(A)）、手順 10 で窓の中の Z004 を読んで数える（同 (B)）
 
+use crate::biz::daily_report_import_service::bulk::count_z004_targets;
 use crate::biz::daily_report_import_service::parse::{
     build_bundle_hash, log_parse_diagnostics, number_column_message,
 };
@@ -143,13 +144,15 @@ pub(super) fn scan_with_roots(
         .map(|entry| entry.relative_path.clone())
         .collect();
 
-    // 手順 10 で読む Z004（窓の中の `XZ` と `XZ_BKUP`。IO-09 の列挙のまま）
-    let z004_paths: Vec<String> = listing
+    // 手順 10 で読む Z004（窓の中の `XZ` と `XZ_BKUP`。IO-09 の列挙のまま）。
+    // 手順 6 と同じまとめ方のため、`XZ` を先に、同じ area は相対 path の辞書順に並べておく
+    let mut z004_paths: Vec<(u8, String)> = listing
         .entries
         .iter()
         .filter(|entry| matches!(entry.kind, RegisterSdEntryKind::Z { series: 4, .. }))
-        .map(|entry| entry.relative_path.clone())
+        .map(|entry| (area_rank(entry.area), entry.relative_path.clone()))
         .collect();
+    z004_paths.sort();
 
     // 手順 4: (area、folder、日、接尾字、連番) が同じ Z001 / Z002 / Z005 を組にする
     let mut groups: BTreeMap<(String, u8, char, Option<u16>), Group> = BTreeMap::new();
@@ -264,26 +267,34 @@ pub(super) fn scan_with_roots(
         })
     };
 
-    // 手順 10: 窓の中の Z004 を PLU の占有の照合のために読む。読めない・形の外れた file は除いて続け、
-    // 同じ bytes は 1 つにまとめる。中身の解釈と選択は BIZ-04（33 §16.3）
-    let mut plu_register_z004s: Vec<Vec<u8>> = Vec::new();
-    for relative_path in z004_paths {
+    // 手順 10: 窓の中の Z004 を読む。読めない・形の外れた file は相対 path を z004_unreadable_files に入れて続け、
+    // 同じ bytes は手順 6 と同じ規則（`XZ` を優先、同じ area は相対 path の辞書順で最初）で 1 つにまとめる。
+    // 中身の解釈は PLU の占有の照合（BIZ-04、33 §16.3）と一括取込み（§37.10 手順 1 (b)）
+    let mut z004_files: Vec<SdSourceFile> = Vec::new();
+    let mut z004_unreadable_files = Vec::new();
+    for (_, relative_path) in z004_paths {
         match register_sd::read_register_sd_file(
             &root,
             &relative_path,
             constants::CSV_IMPORT_FILE_SIZE_LIMIT as u64,
         ) {
             Ok(read) if shape_ok(read.shape) => {
-                if !plu_register_z004s.contains(&read.bytes) {
-                    plu_register_z004s.push(read.bytes);
+                if !z004_files.iter().any(|kept| kept.bytes == read.bytes) {
+                    z004_files.push(SdSourceFile {
+                        sd_relative_path: relative_path,
+                        bytes: read.bytes,
+                    });
                 }
             }
             Ok(_) | Err(RegisterSdError::TooLarge { .. } | RegisterSdError::Io { .. }) => {
-                tracing::warn!(relative_path, "Z004 を PLU の占有の照合に使いませんでした");
+                tracing::warn!(relative_path, "Z004 のファイルを SD から読めませんでした");
+                z004_unreadable_files.push(relative_path);
             }
             Err(error) => return Err(sd_error(error)),
         }
     }
+    let z004_new_count = count_z004_targets(conn, &z004_files)?;
+    let z004_unreadable_count = z004_unreadable_files.len() as i64;
 
     Ok(DailyReportSdScanResult {
         scan: DailyReportSdScan {
@@ -293,23 +304,31 @@ pub(super) fn scan_with_roots(
             skipped_unknown_count,
             tidy_failure,
             ej,
+            z004_new_count,
+            z004_unreadable_count,
         },
         snapshot: DailyReportSdScanSnapshot {
             created_at: Instant::now(),
             files_by_candidate,
             ej_files,
             ej_unreadable_files,
-            plu_register_z004s,
+            z004_files,
+            z004_unreadable_files,
         },
     })
 }
 
 impl Candidate {
     fn area_rank(&self) -> u8 {
-        match self.area {
-            RegisterSdArea::Sales => 0,
-            RegisterSdArea::Backup => 1,
-        }
+        area_rank(self.area)
+    }
+}
+
+/// 手順 6: `XZ`（レジが書いた原本の置き場所）を先にする
+fn area_rank(area: RegisterSdArea) -> u8 {
+    match area {
+        RegisterSdArea::Sales => 0,
+        RegisterSdArea::Backup => 1,
     }
 }
 
