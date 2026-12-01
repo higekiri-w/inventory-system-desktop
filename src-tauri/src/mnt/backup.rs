@@ -652,7 +652,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 }
 
 /// 既定の保存先 `{app_data}/backups`（71 §71.9。設定が空のときと、起動の控えで設定を読めないときに使う）
-pub fn default_backup_dir(app_data: &Path) -> PathBuf {
+pub(crate) fn default_backup_dir(app_data: &Path) -> PathBuf {
     app_data.join("backups")
 }
 
