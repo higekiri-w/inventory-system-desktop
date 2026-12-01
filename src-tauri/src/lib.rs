@@ -282,7 +282,6 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::revise_product_price,
         cmd::product_cmd::toggle_discontinue,
         cmd::product_cmd::search_products,
-        cmd::product_cmd::bulk_set_plu_target,
         cmd::product_cmd::list_departments,
         cmd::product_cmd::list_suppliers,
         cmd::product_cmd::create_supplier,
@@ -333,10 +332,12 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::daily_report_import_cmd::parse_and_validate_daily_report_from_sd,
         cmd::daily_report_import_cmd::commit_register_sd_bulk_import,
         cmd::daily_report_import_cmd::import_ej_files,
+        cmd::daily_report_import_cmd::list_ej_records,
+        cmd::daily_report_import_cmd::find_ej_records_by_no,
+        cmd::daily_report_import_cmd::get_ej_record,
         // CMD-08: PLU書出し
         cmd::plu_export_cmd::prepare_plu_export,
         cmd::plu_export_cmd::confirm_plu_export_saved,
-        cmd::plu_export_cmd::import_plu_register_snapshot,
         cmd::plu_export_cmd::get_plu_slot_summary,
         cmd::plu_export_cmd::list_plu_dirty,
         // CMD-09: 売上集計
@@ -1526,7 +1527,6 @@ pub fn run() {
             cmd::product_cmd::revise_product_price,
             cmd::product_cmd::toggle_discontinue,
             cmd::product_cmd::search_products,
-            cmd::product_cmd::bulk_set_plu_target,
             cmd::product_cmd::list_departments,
             cmd::product_cmd::list_suppliers,
             cmd::product_cmd::create_supplier,
@@ -1577,10 +1577,12 @@ pub fn run() {
             cmd::daily_report_import_cmd::parse_and_validate_daily_report_from_sd,
             cmd::daily_report_import_cmd::commit_register_sd_bulk_import,
             cmd::daily_report_import_cmd::import_ej_files,
+            cmd::daily_report_import_cmd::list_ej_records,
+            cmd::daily_report_import_cmd::find_ej_records_by_no,
+            cmd::daily_report_import_cmd::get_ej_record,
             // CMD-08: PLU書出し
             cmd::plu_export_cmd::prepare_plu_export,
             cmd::plu_export_cmd::confirm_plu_export_saved,
-            cmd::plu_export_cmd::import_plu_register_snapshot,
             cmd::plu_export_cmd::get_plu_slot_summary,
             cmd::plu_export_cmd::list_plu_dirty,
             // CMD-09: 売上集計

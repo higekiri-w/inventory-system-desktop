@@ -270,11 +270,6 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :19
     (
         "biz/mod.rs",
-        "ProductBulkFilter",
-        "crate::db::product_repo::ProductBulkFilter",
-    ), // :21
-    (
-        "biz/mod.rs",
         "ProductSearchQuery",
         "crate::db::product_repo::ProductSearchQuery",
     ), // :21
@@ -313,6 +308,21 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
         "NewEjRecord",
         "crate::db::ej_repo::NewEjRecord",
     ), // EJ の記録の repo の型（24 §14.25、D-121）
+    (
+        "biz/mod.rs",
+        "EjRecordDetail",
+        "crate::db::ej_repo::EjRecordDetail",
+    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
+    (
+        "biz/mod.rs",
+        "EjRecordRef",
+        "crate::db::ej_repo::EjRecordRef",
+    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
+    (
+        "biz/mod.rs",
+        "EjRecordSummary",
+        "crate::db::ej_repo::EjRecordSummary",
+    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
     (
         "biz/mod.rs",
         "LastStocktakeSummary",
