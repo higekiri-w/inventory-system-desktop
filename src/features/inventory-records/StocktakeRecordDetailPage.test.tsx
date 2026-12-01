@@ -272,7 +272,7 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
     ).toBeInTheDocument();
     expect(
       within(after).getByText(
-        "完了した評価額は書き換えません。完了の後に入れた、基準日（2026-12-31）以前の記録による差を、基準日の時点の在庫と比べて参考として出します。",
+        "完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（2026-12-31）の時点の在庫と比べて参考として出します。",
       ),
     ).toBeInTheDocument();
     view.unmount();

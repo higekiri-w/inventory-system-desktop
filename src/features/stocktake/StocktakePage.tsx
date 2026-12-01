@@ -755,8 +755,17 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
             lowestDate={lowestBaseDate(stocktakeStatus.activeStocktake?.started_at ?? "")}
             answer={currentAnswer}
             onBaseDateChange={(baseDate) => {
-              // 基準日を変えたら、前の日の確認・問い・選択を外す
+              // 基準日を変えたら、前の日の確認・問い・選択と、前の日の精算・初期在庫の理由を外す
+              // （未計数・要再確認は日付に依らないので残す。次の確定で新しい日の理由が出る）
               if (currentAnswer?.baseDate === baseDate) return;
+              setBlocked((prev) =>
+                withoutTargets(
+                  prev === null ? prev : { ...prev, settlement_pending: null },
+                  (target) =>
+                    target.block_reason === "settlement_pending" ||
+                    target.block_reason === "initial_stock_after_base_date",
+                ),
+              );
               setBaseDateAnswer({
                 stocktakeId: activeStocktakeId,
                 baseDate,
@@ -1663,7 +1672,7 @@ export function StocktakeCompleteDialog({
     asked.every((target) => choices[target.product_code] !== undefined);
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent className="max-h-[90vh] overflow-y-auto">
         <AlertDialogHeader>
           <AlertDialogTitle>棚卸しの確定</AlertDialogTitle>
           <AlertDialogDescription className="sr-only">
@@ -1736,7 +1745,7 @@ export function StocktakeCompleteDialog({
                       [false, "基準日の後に届いた（外す）"],
                     ] as const
                   ).map(([included, label]) => (
-                    <label key={label} className="flex items-center gap-2 text-sm">
+                    <label key={label} className="flex items-center gap-2">
                       <input
                         type="radio"
                         name={`initial-stock-${target.product_code}`}

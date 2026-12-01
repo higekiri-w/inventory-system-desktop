@@ -3348,7 +3348,7 @@ mod tests {
     #[test]
     fn test_complete_stocktake_req205_base_date_back_calculates_through_later_count() {
         // REQ-205 / SPEC-STK-CNT-D6 / D-167（Test Plan T2）: 基準日より後の計数（既定・fresh）は、計数に入っている
-        // 基準日より後の記録を戻して基準日の時点の在庫にする
+        // 基準日より後の記録を戻して基準日の時点の在庫にする。計数に入っている基準日当日の記録は戻さない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T2-A", 10);
         seed_product(&conn, "T2-F", 10);
@@ -3357,6 +3357,7 @@ mod tests {
         settlement(&conn, 2, B);
         let s3 = settlement(&conn, 3, J2);
         for code in ["T2-A", "T2-F"] {
+            receive(&conn, code, 2, B);
             z004_movement(&conn, code, -2, s3);
             receive(&conn, code, 4, J2);
             recompute(&mut conn, code);
@@ -3366,7 +3367,7 @@ mod tests {
         save_on(&mut conn, "T2-F", 10, J3, true, item_f, J3);
         settlement(&conn, 4, J3);
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        // 10 + 1/2 の精算 2 − 1/2 の入庫 4
+        // 10 + 1/2 の精算 2 − 1/2 の入庫 4（12/31 の入庫 2 は基準日の在庫に入るので戻さない）
         assert_eq!(valuation_of(&conn, st_id, "T2-A").0, 8);
         assert_eq!(valuation_of(&conn, st_id, "T2-F").0, 8);
     }
@@ -3553,20 +3554,23 @@ mod tests {
     #[test]
     fn test_complete_stocktake_req205_initial_stock_after_base_date_requires_choice() {
         // REQ-205 / SPEC-STK-CNT-D6 初期在庫の確かめ / D-167・TD-934（Test Plan T12）: 登録日が基準日より後の
-        // 初期在庫の品（計数の有無に依らない）は選択が無ければ名指して拒み、選択どおりに評価して明細に残す
+        // 初期在庫の品（計数の有無に依らない）は選択が無ければ名指して拒み、選択どおりに評価して明細に残す。
+        // 登録日が基準日当日の品（S）は問わない
         let setup = || {
             let (dir, mut conn) = setup_test_db();
             seed_product(&conn, "T12-P", 0);
             seed_product_custom(&conn, "T12-Q", true, 0, 300);
             seed_product(&conn, "T12-R", 3);
+            seed_product(&conn, "T12-S", 0);
             initial_on(&conn, "T12-P", 5, J2);
+            initial_on(&conn, "T12-S", 2, B);
             initial_on(&conn, "T12-Q", 5, J2);
             receive(&conn, "T12-Q", -5, J3);
-            for code in ["T12-P", "T12-Q"] {
+            for code in ["T12-P", "T12-Q", "T12-S"] {
                 recompute(&mut conn, code);
             }
             let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-            for (code, value) in [("T12-P", 8), ("T12-R", 3)] {
+            for (code, value) in [("T12-P", 8), ("T12-R", 3), ("T12-S", 2)] {
                 let item = item_id(&conn, st_id, code);
                 save_on(&mut conn, code, value, J2, false, item, J3);
             }
@@ -3600,6 +3604,7 @@ mod tests {
         assert_eq!(valuation_of(&conn, st_id, "T12-P"), (8, Some(true)));
         assert_eq!(valuation_of(&conn, st_id, "T12-Q"), (5, Some(true)));
         assert_eq!(valuation_of(&conn, st_id, "T12-R"), (3, None));
+        assert_eq!(valuation_of(&conn, st_id, "T12-S"), (2, None));
 
         // 「外す」: P は 8 − 5、Q は 0。読み直した記録の詳細は選択を出し、保存した選択で比べるので差は空
         let (_d, mut conn, st_id) = setup();
@@ -3619,7 +3624,7 @@ mod tests {
             .iter()
             .map(|item| item.initial_stock_included)
             .collect();
-        assert_eq!(chosen, vec![Some(false), Some(false), None]);
+        assert_eq!(chosen, vec![Some(false), Some(false), None, None]);
         assert_eq!(
             detail.after_completion.unwrap(),
             AfterCompletionDiff {

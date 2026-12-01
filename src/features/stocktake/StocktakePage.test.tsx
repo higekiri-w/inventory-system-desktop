@@ -2888,8 +2888,10 @@ describe("T10 基準日の確認の窓（D-167）", () => {
       within(dialog).getByText("基準日より後の入出庫と精算は評価額に入りません"),
     ).toBeVisible();
     expect(confirm).toBeDisabled();
-    // 手で打った未来の日付と、開始日の前年の 12/31 より前は押せない
-    for (const value of ["2026-10-03", "2025-12-30"]) {
+    // 窓は画面に収まり、問う品が多くても縦に送って「確定する」に届く（RollbackConfirmDialog と同じ）
+    expect(dialog).toHaveClass("max-h-[90vh]", "overflow-y-auto");
+    // 手で打った未来の日付と、開始日の前年の 12/31 より前は押せない（12/31 の日で、確認の条件でなく範囲で止まることを見る）
+    for (const value of ["2026-12-31", "2024-12-31"]) {
       fireEvent.change(input, { target: { value } });
       expect(confirm).toBeDisabled();
     }
@@ -3032,5 +3034,73 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(
       within(panel).getByRole("group", { name: "基準日の後に登録した初期在庫" }),
     ).toBeInTheDocument();
+  });
+
+  it("T10 未計数 1 件と商品に依らない精算の案内だけの拒否で、その品を「数を保存」しても直し方の文が残る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockResolvedValueOnce(
+      blocked([target("P-001", "テスト毛糸", "uncounted")], {
+        missing: [],
+        on_or_after: TODAY,
+        before: null,
+      }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+    await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(screen.getByRole("button", { name: "確定する" }));
+    await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
+
+    await selectItemByCode("P-001");
+    await user.clear(screen.getByLabelText(/^実際の数/));
+    await user.type(screen.getByLabelText(/^実際の数/), "8");
+    await user.click(screen.getByRole("button", { name: "数を保存" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "まだ数えていない" })).toBeNull();
+    });
+    // 画面から取り直す（欄が消えて前の要素だけが残る形を見逃さない）
+    const panel = screen.getByRole("region", { name: "棚卸しを確定できない理由" });
+    expect(
+      within(within(panel).getByRole("group", { name: "取り込んでいない精算がある" })).getByText(
+        `精算日が ${TODAY} 以降の精算を取り込んでください`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("T10 基準日を変えて「キャンセル」すると、前の日の精算と初期在庫の理由は欄から外れ、未計数は残る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockResolvedValueOnce(
+      blocked(
+        [
+          target("P-002", "青い糸", "uncounted"),
+          target("P-009", "今日登録した糸", "initial_stock_after_base_date"),
+        ],
+        { missing: [], on_or_after: YESTERDAY, before: null },
+      ),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    // 昨日を基準日にして拒まれる
+    let dialog = await openDialog(user);
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await screen.findByRole("group", { name: "基準日の後に登録した初期在庫" });
+
+    // 開き直して今日に変え、キャンセルする
+    dialog = await openDialog(user);
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: TODAY } });
+    await user.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    const panel = screen.getByRole("region", { name: "棚卸しを確定できない理由" });
+    expect(within(panel).getByRole("group", { name: "まだ数えていない" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("group", { name: "基準日の後に登録した初期在庫" })).toBeNull();
+    expect(within(panel).queryByRole("group", { name: "取り込んでいない精算がある" })).toBeNull();
+    expect(screen.queryByText("今日登録した糸")).toBeNull();
   });
 });

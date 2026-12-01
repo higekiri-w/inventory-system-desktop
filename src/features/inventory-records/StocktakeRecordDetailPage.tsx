@@ -291,7 +291,7 @@ function AfterCompletionSection({
         <Info aria-hidden="true" className="size-4" />
         {baseDate === null
           ? "完了した評価額は書き換えません。完了の後に入れた、完了の日より前の記録による差を参考として出します。"
-          : `完了した評価額は書き換えません。完了の後に入れた、基準日（${baseDate}）以前の記録による差を、基準日の時点の在庫と比べて参考として出します。`}
+          : `完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（${baseDate}）の時点の在庫と比べて参考として出します。`}
       </p>
       <div className="space-y-2">
         <h3 className="font-semibold">確定の差</h3>
