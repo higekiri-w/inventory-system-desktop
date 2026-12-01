@@ -5,14 +5,18 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { EjImportResult, RegisterSdBulkResponse } from "@/lib/bindings";
+import { csvImportSearchSchema } from "@/features/csv-import/types";
 import { ejReceiptsSearchSchema } from "@/features/ej-receipts/types";
+import { returnToLinkProps } from "@/lib/return-to";
 import { SdBulkImport } from "./SdBulkImport";
 
 function ejResult(overrides: Partial<EjImportResult> = {}): EjImportResult {
@@ -69,15 +73,34 @@ function renderInRouter(
       return <output>{JSON.stringify(receiptsRoute.useSearch())}</output>;
     },
   });
+  // 詳細画面の「前の画面へ戻る」と同じ組み方（CsvImportRecordDetailPage の backLinkProps）
   const csvRecordRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/csv-import/records/$importId",
+    validateSearch: z.object({ returnTo: z.string().optional() }),
     component: function CsvRecord() {
-      return <output>{JSON.stringify(csvRecordRoute.useParams())}</output>;
+      const { returnTo } = csvRecordRoute.useSearch();
+      const back = returnToLinkProps(returnTo) ?? { to: "/inventory/records", search: {} };
+      return (
+        <>
+          <output>{JSON.stringify(csvRecordRoute.useParams())}</output>
+          <Link to={back.to} search={back.search}>
+            前の画面へ戻る
+          </Link>
+        </>
+      );
+    },
+  });
+  const csvImportRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/csv-import",
+    validateSearch: csvImportSearchSchema,
+    component: function CsvImport() {
+      return <p>{JSON.stringify(csvImportRoute.useSearch())}</p>;
     },
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, receiptsRoute, csvRecordRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, receiptsRoute, csvRecordRoute, csvImportRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   render(<RouterProvider router={router} />);
@@ -122,7 +145,7 @@ describe("SdBulkImport links to UI-09c REQ-908", () => {
     expect(screen.queryByText(/前の控えは「レシートの控え」で見られます/)).not.toBeInTheDocument();
   });
 
-  it("U2 REQ-401（(B)）: 一部を取り込んだ Z004 の「取り込まなかった行を見る」でその取込みの詳細が開く", async () => {
+  it("U2 REQ-401（(B)）・DSR-18: 一部を取り込んだ Z004 の「取り込まなかった行を見る」でその取込みの詳細が開き、「前の画面へ戻る」で日報取込みのタブに戻る", async () => {
     const user = userEvent.setup();
     const router = renderInRouter(ejResult(), [
       {
@@ -147,5 +170,8 @@ describe("SdBulkImport links to UI-09c REQ-908", () => {
     await user.click(await screen.findByRole("link", { name: "取り込まなかった行を見る" }));
     expect(await screen.findByRole("status")).toHaveTextContent('{"importId":"42"}');
     expect(router.state.location.pathname).toBe("/csv-import/records/42");
+    await user.click(screen.getByRole("link", { name: "前の画面へ戻る" }));
+    expect(await screen.findByText('{"tab":"daily-report"}')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/csv-import");
   });
 });

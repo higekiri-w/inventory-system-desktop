@@ -36,11 +36,25 @@ export function canBulkImport(scan: DailyReportSdScan): boolean {
   );
 }
 
-/** 一覧の下の読めない Z004 の文（0 は出さない） */
-export function SdZ004SummaryLine({ unreadableCount }: { unreadableCount: number }) {
-  if (unreadableCount === 0) return null;
+/** 一覧の下の Z004 の行（EJ の行と同じ形。TD-997）と読めない Z004 の文（0 は出さない） */
+export function SdZ004SummaryLine({
+  newCount,
+  unreadableCount,
+}: {
+  newCount: number;
+  unreadableCount: number;
+}) {
   return (
-    <p className="text-sm">{`読めない商品別の売上（Z004）のファイルが ${unreadableCount.toLocaleString()} 本あります`}</p>
+    <div className="space-y-1 text-sm" aria-label="商品別の売上（Z004）">
+      <p>
+        {newCount > 0
+          ? `商品別の売上（Z004）: 取り込める売上 ${newCount.toLocaleString()} 本`
+          : "商品別の売上（Z004）: 新しい売上はありません"}
+      </p>
+      {unreadableCount > 0 && (
+        <p>{`読めない商品別の売上（Z004）のファイルが ${unreadableCount.toLocaleString()} 本あります`}</p>
+      )}
+    </div>
   );
 }
 
@@ -243,6 +257,7 @@ function ItemRow({
               <Link
                 to="/csv-import/records/$importId"
                 params={{ importId: String(outcome.csv_import_id) }}
+                search={{ returnTo: "/csv-import?tab=daily-report" }}
                 className="text-primary underline underline-offset-4"
               >
                 取り込まなかった行を見る

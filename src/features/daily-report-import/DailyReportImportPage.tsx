@@ -226,7 +226,7 @@ function scanSummary(scan: DailyReportSdScan): string | null {
   if (unusable > 0) {
     return `取り込める精算はありません。取り込めない精算が ${String(unusable)} 件あります（「ファイルがそろっていません」「読めません」の行）。`;
   }
-  return "新しい精算はありません";
+  return "新しい日報はありません";
 }
 
 function DailyReportSourceStep({
@@ -335,7 +335,10 @@ function DailyReportSourceStep({
                     </ul>
                   )}
                   <SdEjSummaryLine summary={scan.ej} />
-                  <SdZ004SummaryLine unreadableCount={scan.z004_unreadable_count} />
+                  <SdZ004SummaryLine
+                    newCount={scan.z004_new_count}
+                    unreadableCount={scan.z004_unreadable_count}
+                  />
                 </>
               )}
             </div>

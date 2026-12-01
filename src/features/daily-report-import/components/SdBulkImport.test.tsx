@@ -482,13 +482,19 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
 });
 
 describe("SdZ004SummaryLine (UI-07-D17 (B))", () => {
+  it("U1 REQ-401（TD-997）: 取り込める Z004 の本数を EJ の行と同じ形で出し、0 本は「新しい売上はありません」", () => {
+    const view = render(<SdZ004SummaryLine newCount={3} unreadableCount={0} />);
+    expect(screen.getByText("商品別の売上（Z004）: 取り込める売上 3 本")).toBeInTheDocument();
+    view.unmount();
+    render(<SdZ004SummaryLine newCount={0} unreadableCount={0} />);
+    expect(screen.getByText("商品別の売上（Z004）: 新しい売上はありません")).toBeInTheDocument();
+    expect(screen.queryByText(/読めない商品別の売上/)).toBeNull();
+  });
+
   it("U4 REQ-401: 読めない Z004 の数を一覧の下に出し、0 は出さない", () => {
-    const view = render(<SdZ004SummaryLine unreadableCount={2} />);
+    render(<SdZ004SummaryLine newCount={0} unreadableCount={2} />);
     expect(
       screen.getByText("読めない商品別の売上（Z004）のファイルが 2 本あります"),
     ).toBeInTheDocument();
-    view.unmount();
-    const { container } = render(<SdZ004SummaryLine unreadableCount={0} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

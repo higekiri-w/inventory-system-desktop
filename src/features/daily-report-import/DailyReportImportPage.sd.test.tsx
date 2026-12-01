@@ -190,7 +190,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
         key === "A" ? 1 : 0,
       );
     }
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it("REQ-401 / UI-07-D15 (2): shows do-not-remove text while scanning", async () => {
@@ -328,7 +328,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
         "取り込める精算はありません。取り込めない精算が 2 件あります（「ファイルがそろっていません」「読めません」の行）。",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -337,16 +337,23 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
       "only imported",
       makeScan([candidate("A", "Imported"), candidate("B", "SameSettlementImported")]),
     ],
-  ])("REQ-401 / UI-07-D15 (3)(c): %s shows 新しい精算はありません", async (_label, scan) => {
+  ])("REQ-401 / UI-07-D15 (3)(c): %s shows 新しい日報はありません", async (_label, scan) => {
     await scanWith(scan);
-    expect(screen.getByText("新しい精算はありません")).toBeInTheDocument();
+    expect(screen.getByText("新しい日報はありません")).toBeInTheDocument();
     expect(screen.getByText(READ_DONE)).toBeInTheDocument();
+  });
+
+  it("U1 REQ-401 / UI-07-D17（TD-997）: 日報が取込み済みで Z004 だけが新しいとき、一覧の下に取り込める本数が出て「まとめて取り込む」が押せる", async () => {
+    await scanWith({ ...makeScan([candidate("A", "Imported")]), z004_new_count: 1 });
+    expect(screen.getByText("新しい日報はありません")).toBeInTheDocument();
+    expect(screen.getByText("商品別の売上（Z004）: 取り込める売上 1 本")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "まとめて取り込む" })).toBeEnabled();
   });
 
   it("REQ-401 / UI-07-D15 (3)(a): an importable row hides the summary text even with an unreadable row", async () => {
     await scanWith(makeScan([candidate("A", "NotImported"), candidate("B", "Unreadable")]));
     expect(screen.queryByText(/取り込める精算はありません/)).not.toBeInTheDocument();
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it.each([

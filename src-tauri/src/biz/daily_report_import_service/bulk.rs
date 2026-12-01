@@ -227,12 +227,9 @@ fn import_z004(
         },
     ) {
         Ok(parsed) => parsed,
-        Err(
-            BizError::ImportError(message)
-            | BizError::ValidationFailed(message)
-            | BizError::IdempotencyConflict(message)
-            | BizError::SettlementConflict { message, .. },
-        ) => return RegisterSdBulkOutcome::Skipped { message },
+        Err(BizError::ImportError(message) | BizError::SettlementConflict { message, .. }) => {
+            return RegisterSdBulkOutcome::Skipped { message }
+        }
         Err(error) => return RegisterSdBulkOutcome::Failed(error),
     };
     // BIZ-08-D5 の引継ぎ: 確定の前に写しを書き、書けなければ DB を変えずに止める

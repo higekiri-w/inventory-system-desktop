@@ -5099,6 +5099,104 @@ fn test_bulk_req401_z004_copy_failure_stops() {
     assert!(ej_saved(&conn).is_empty());
 }
 
+/// 2 本の Z004（精算回数 10・11）と EJ 1 本の窓
+fn z004_two_and_ej() -> DailyReportSdScanSnapshot {
+    let mut snapshot = z004_snapshot(
+        vec![
+            sd_z004("XZ\\2026\\03\\Z004_20 .CSV", 10, "2026-03-20"),
+            sd_z004("XZ\\2026\\03\\Z004_21 .CSV", 11, "2026-03-21"),
+        ],
+        &[],
+    );
+    snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])];
+    snapshot
+}
+
+#[test]
+fn test_bulk_req401_z004_commit_db_failure_stops() {
+    // REQ-401 / BIZ-08-D7 §37.10 手順 3・5: 確定の段の DB の失敗は、その Z004 の売上・履歴・在庫を変えずに Failed で止まり、
+    // 後の Z004 と EJ は NotAttempted
+    let (dir, mut conn) = z004_db(&["2026-03-10"]);
+    conn.execute_batch(
+        "CREATE TRIGGER block_first BEFORE INSERT ON csv_imports WHEN NEW.settlement_no = 10
+         BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;",
+    )
+    .unwrap();
+    let snapshot = z004_two_and_ej();
+    let result =
+        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
+            .unwrap();
+    assert_eq!(
+        bulk_outline(&result),
+        [
+            ("2026-03-20".to_string(), "failed"),
+            ("2026-03-21".to_string(), "not_attempted"),
+            ("EJ".to_string(), "not_attempted"),
+        ]
+    );
+    assert!(matches!(
+        result.items[0].outcome,
+        RegisterSdBulkOutcome::Failed(BizError::DatabaseError(_))
+    ));
+    assert_eq!(count_rows(&conn, "csv_imports"), 0);
+    assert_eq!(count_rows(&conn, "sale_records"), 0);
+    // 商品の登録の helper が入れた初期在庫の movement の 1 行だけ（一括は足していない）
+    assert_eq!(count_rows(&conn, "inventory_movements"), 1);
+    assert_eq!(stock_copy(&conn, "TEST-001").0, 10);
+    assert!(ej_saved(&conn).is_empty());
+    assert_eq!(result.z004_new_count, 2);
+}
+
+#[test]
+fn test_bulk_req401_z004_preview_db_failure_stops() {
+    // REQ-401 / BIZ-08-D7 §37.10 手順 3・5: preview の段の DB の失敗（JAN の引き当ての読取り）は Failed で止まり、
+    // 後の Z004 と EJ は NotAttempted
+    let (dir, mut conn) = z004_db(&["2026-03-10"]);
+    conn.execute_batch("ALTER TABLE products RENAME COLUMN jan_code TO jan_code_renamed;")
+        .unwrap();
+    let snapshot = z004_two_and_ej();
+    let result =
+        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
+            .unwrap();
+    assert_eq!(
+        bulk_outline(&result),
+        [
+            ("2026-03-20".to_string(), "failed"),
+            ("2026-03-21".to_string(), "not_attempted"),
+            ("EJ".to_string(), "not_attempted"),
+        ]
+    );
+    assert_eq!(count_rows(&conn, "csv_imports"), 0);
+    assert!(ej_saved(&conn).is_empty());
+}
+
+#[test]
+fn test_bulk_req401_z004_target_read_failure_commits_nothing() {
+    // REQ-401 / BIZ-08-D7 §37.10 手順 1 (b): 一括の対象の判定は何も確定する前に行い、その読取りが失敗すれば
+    // 日報も確定せずに関数の Err
+    let (dir, mut conn) = z004_db(&["2026-03-10"]);
+    conn.execute_batch("ALTER TABLE products RENAME COLUMN created_at TO created_at_renamed;")
+        .unwrap();
+    let mut snapshot = snapshot_of(
+        vec![(
+            "k",
+            as_sd_files(
+                bundle("2026-03-21", "0005", "12000"),
+                "XZ\\2026\\03",
+                "21 .CSV",
+            ),
+        )],
+        Vec::new(),
+    );
+    snapshot.z004_files = vec![sd_z004("XZ\\2026\\03\\Z004_21 .CSV", 10, "2026-03-21")];
+    let error =
+        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
+            .unwrap_err();
+    assert!(matches!(error, BizError::DatabaseError(_)), "{error:?}");
+    assert_eq!(count_rows(&conn, "daily_report_imports"), 0);
+    assert_eq!(count_rows(&conn, "csv_imports"), 0);
+}
+
 #[test]
 fn test_bulk_req401_z004_partial_carries_skipped_count() {
     // REQ-401 / 37 §37.10 手順 3・UI-07-D17（Test Plan B5）: 取り込まなかった行のある Z004 は 32 の ImportResult の

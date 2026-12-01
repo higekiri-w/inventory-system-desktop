@@ -605,6 +605,79 @@ describe("useDailyReportImportFlow_req401", () => {
     },
   );
 
+  it.each([
+    ["在庫照会", queryKeys.stockInquiry.list("all", "", null, 1, 50)],
+    ["レシートの控え", [...queryKeys.ejRecords.root(), "probe"]],
+  ])(
+    "U5 REQ-401 / D-052-C26: 一括取込みの前に始まった %s の遅い応答は捨て、開き直すと取込みの後の値を読む",
+    async (_label, queryKey) => {
+      // 在庫照会の最初の読取りが返る前に売上データ取込みへ移って一括で取り込む。古い応答は取込みの前の値（10）
+      const queryClient = createAppQueryClient();
+      const wrapper = makeWrapper(queryClient);
+      let resolveStale: (value: number) => void = () => undefined;
+      const read = vi
+        .fn<() => Promise<number>>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveStale = resolve;
+            }),
+        )
+        .mockResolvedValue(8);
+      const usePageQuery = () => useQuery({ queryKey, queryFn: read });
+      const page = renderHook(usePageQuery, { wrapper });
+      await waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(1);
+      });
+      page.unmount();
+
+      const { result } = renderHook(() => useDailyReportImportFlow(), { wrapper });
+      vi.mocked(commands.scanRegisterSd).mockResolvedValueOnce({
+        status: "ok",
+        data: {
+          scan: {
+            volume_label: "E:",
+            scanned_from: "2026-02-20",
+            candidates: [],
+            skipped_unknown_count: 0,
+            z004_new_count: 1,
+            z004_unreadable_count: 0,
+            tidy_failure: null,
+            ej: null,
+          },
+          scan_token: "scan-token",
+          plu_snapshot_skipped_older: false,
+        },
+      });
+      act(() => {
+        result.current.scanSd();
+      });
+      await waitFor(() => {
+        expect(result.current.state.status).toBe("sd_list");
+      });
+      vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
+        status: "ok",
+        data: { z004_new_count: 0, items: [] },
+      });
+      act(() => {
+        result.current.bulkImport();
+      });
+      await waitFor(() => {
+        expect(result.current.state.status).toBe("bulk_result");
+      });
+      await act(async () => {
+        resolveStale(10);
+        await Promise.resolve();
+      });
+
+      const revisit = renderHook(usePageQuery, { wrapper });
+      await waitFor(() => {
+        expect(revisit.result.current.data).toBe(8);
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("test_daily_report_command_req401_additional_confirmation_reaches_biz", async () => {
     // REQ-401 / I-W4 / I-U6 / SPEC-SDI-D3,D5: 日報UI trueをgenerated commandへ一回だけ渡す。
     const additional = makePreview();

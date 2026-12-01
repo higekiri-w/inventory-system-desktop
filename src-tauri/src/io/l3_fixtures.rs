@@ -300,8 +300,9 @@ mod sd_bulk {
     use crate::biz::csv_import_service::test_support::{create_test_product_with_jan, stock_copy};
     use crate::biz::daily_report_import_service::{
         commit_register_sd_bulk_import, import_ej_records, scan_register_sd_daily_reports,
-        DailyReportSdCandidateStatus, DailyReportSdScanResult, DailyReportSdSelection,
-        EjSourceFile, RegisterSdBulkOutcome, RegisterSdBulkSource, RegisterSdEjSummary,
+        DailyReportSdCandidateStatus, DailyReportSdScanResult, DailyReportSdScanSnapshot,
+        DailyReportSdSelection, EjSourceFile, RegisterSdBulkOutcome, RegisterSdBulkSource,
+        RegisterSdEjSummary,
     };
     use crate::db::test_support::setup_test_db;
     use crate::db::DbConnection;
@@ -398,10 +399,10 @@ mod sd_bulk {
     /// 書く出力先（`out` の下）
     const OUTPUTS: [&str; 6] = ["sd-a", "sd-b", "sd-c", "ej-manual", "sd-z", "sd-z2"];
 
-    /// (B) の Z004（T からの日数・精算回数・名前の接尾字・行〈商品の番号・個数・金額〉）。商品の行の JAN は `jan(1)`、
-    /// T の後の精算には登録の無い JAN（`jan(2)`）の行も 1 つ置く
     /// Z004 の商品の行（商品の番号・個数・金額）
     type Z004Rows = &'static [(usize, i32, i32)];
+    /// (B) の Z004（T からの日数・精算回数・名前の接尾字・行〈商品の番号・個数・金額〉）。商品の行の JAN は `jan(1)`、
+    /// T の後の精算には登録の無い JAN（`jan(2)`）の行も 1 つ置く
     const SD_Z_Z004S: [(i64, i64, char, Z004Rows); 4] = [
         (-2, 1, ' ', &[(1, 1, 1000)]),
         (-1, 2, ' ', &[(1, 1, 1000)]),
@@ -627,8 +628,22 @@ mod sd_bulk {
         )
         .unwrap();
         let app = out.join("app-z");
+        // L3-1・L3-2 の境で飛ばす T−2・T−1 の Z004 は、どちらの SD でも scan が読んでいる（数えないのは O1 の判定）
+        let excluded = [-2, -1].map(|offset| z004_relative(day_at(day, offset), ' '));
+        let assert_listed = |snapshot: &DailyReportSdScanSnapshot| {
+            for path in &excluded {
+                assert!(
+                    snapshot
+                        .z004_files
+                        .iter()
+                        .any(|file| &file.sd_relative_path == path),
+                    "{path}"
+                );
+            }
+        };
         // L3-1: T−2・T−1 の Z004 は O1 で数えない
         let z = scan(&conn, out, "sd-z", day);
+        assert_listed(&z.snapshot);
         assert_eq!(
             (z.scan.z004_new_count, z.scan.z004_unreadable_count),
             (2, 1)
@@ -668,6 +683,7 @@ mod sd_bulk {
         assert_eq!(stock_copy(&conn, "L3-P1").0, 5);
         // L3-2: 押せない（日報は取込み済み、Z004 の 2 つの数が 0、EJ は無い）
         let z2 = scan(&conn, out, "sd-z2", day);
+        assert_listed(&z2.snapshot);
         assert_eq!(statuses(&z2), [DailyReportSdCandidateStatus::Imported; 3]);
         assert_eq!(
             (
