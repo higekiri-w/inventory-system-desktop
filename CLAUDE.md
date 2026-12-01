@@ -18,6 +18,14 @@ tracked project hook inventoryは空で、`claude-code-harness`はproject scope�
 
 owner に渡すコピペ物（command・URL の一覧・checklist）は返答の本文に inline で書き、path は省略しない完全な形で書く（WSL は `/home/alice/...`、Windows は `C:\Users\Alice\...`、Windows から WSL の file は `\\wsl.localhost\Ubuntu-26.04\home\alice\...`。D-127）。
 
+## owner への問い
+
+- 判断を聞くときは、今どうなっているか・何を決めてほしいか・おすすめと理由を、自然な日本語の文章としてつなげて書く。項目名を見出しにして帳票のように並べない。
+- 軽い確認は、最初の 1 行で何を決めてほしいかを出し（おすすめがあれば添える）、背景と理由を 2〜3 文にまとめる。
+- 判断のもとになる一次情報（原文・実測・出所）は、省いたり AI の言い換えだけに丸めたりせず、そのまま添える。要約だけだと owner が別の観点から判断できなくなる。repo に残す文では、owner の所感の原文は回答台帳の ID で引く。
+- 費用・時間・取り返しのつかないリスクなど、選択肢で大事な違いがあるときだけ「選ぶと起きること」を箇条書きで比べる。選択肢に共通する事項は、比べる箇条書きから省く（「追加費用はかかりません」など）。
+- おすすめがどこまで確かか（AGENTS.md の confirmed / candidate / precondition-dependent）は、ラベルでなく、何を確かめていて何がまだかを文で言う（例:「まだ code で確かめていないので、変わるかもしれません」）。
+
 ## 座組と effort
 
 座組と effort の既定値は [座組表](docs/AGENT_OPERATING_MANUAL.md#座組) が正本で、ここに値を書かない。`.claude/settings.json` の `effortLevel` は main session の値。project設定を読まない `--safe-mode` 等の別セッションでは effort を明示指定し、要求値と取得できた実行metadataを記録する。
