@@ -1,6 +1,6 @@
 //! migration v17（vK）: 棚卸しの基準日と、初期在庫の選択の列（D-167）
 //!
-//! docs/function-design/22-mnt-migration.md §25 / MNT-03-D26 に基づく実装。
+//! docs/function-design/22-mnt-migration.md §26 / MNT-03-D27 に基づく実装。
 //! 列の意味の正本は docs/db-design/tracking-system-tables.md の「棚卸し」。
 //! NULL を許す列を足すだけで、既存の行の値を変えない（NULL = 基準日の前の版の完了・選択に当たらない明細）。
 
@@ -27,7 +27,7 @@ mod tests {
 
     #[test]
     fn migration_v17_adds_stocktake_base_date() {
-        // REQ-205 / 22 §25 MNT-03-D26 / tracking「棚卸し」（Test Plan T8）
+        // REQ-205 / 22 §26 MNT-03-D27 / tracking「棚卸し」（Test Plan T8）
         // 空の DB でも当たる
         let empty = tempfile::tempdir().unwrap();
         open(&empty, VK_VERSION);
