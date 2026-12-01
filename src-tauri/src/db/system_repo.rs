@@ -107,6 +107,12 @@ pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(),
     Ok(())
 }
 
+/// app_settings の 1 行を消す。key が無くても成功（20-io-product-repo.md §2.3 delete_setting）
+pub fn delete_setting(conn: &DbConnection, key: &str) -> Result<(), DbError> {
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", [key])?;
+    Ok(())
+}
+
 /// 操作ログをページング付きで取得する（第6段階追加）
 ///
 /// 20-io-product-repo.md §2.8

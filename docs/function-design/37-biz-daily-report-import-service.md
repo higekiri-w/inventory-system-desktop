@@ -371,7 +371,7 @@ fn list_daily_report_imports(
 
 ### 37.9 scan_register_sd_daily_reports（SD から読む候補、BIZ-08-D3）
 
-**関数要求**: レジの SD（IO-09、[29 §29.7](29-io-daily-report-parser.md#297-io-09-レジの-sd-の列挙と読取りd-111)）から Z001 / Z002 / Z005 を読み、精算ごとの束を取込みの候補として、取込み済みかの状態つきで返す。読んだ bytes は返り値の snapshot に持ち、preview はその snapshot から作る（SD を読み終えたら抜いてよい。SD-18）。窓の中の Z004 も読み、PLU の占有の照合のために snapshot に持つ（手順 10、D-117 (3)。未実装、手順 10 の末尾）。DB へは書かない。
+**関数要求**: レジの SD（IO-09、[29 §29.7](29-io-daily-report-parser.md#297-io-09-レジの-sd-の列挙と読取りd-111)）から Z001 / Z002 / Z005 を読み、精算ごとの束を取込みの候補として、取込み済みかの状態つきで返す。読んだ bytes は返り値の snapshot に持ち、preview はその snapshot から作る（SD を読み終えたら抜いてよい。SD-18）。窓の中の Z004 も読み、PLU の占有の照合のために snapshot に持つ（手順 10、D-117 (3)）。DB へは書かない。
 
 **シグネチャ**:
 
@@ -429,7 +429,7 @@ struct DailyReportSdScanSnapshot {
     files_by_candidate: HashMap<String, Vec<DailyReportInputFile>>, // NotImported の束だけ
     ej_files: Vec<SdSourceFile>,          // §37.10 の「§37.9 に足すもの」(A)
     ej_unreadable_files: Vec<String>,     // 同上
-    plu_register_z004s: Vec<Vec<u8>>, // 窓の中の Z004 の bytes（PLU の占有の照合へ渡す。D-117 (3)。未実装、手順 10）
+    plu_register_z004s: Vec<Vec<u8>>, // 窓の中の Z004 の bytes（PLU の占有の照合へ渡す。D-117 (3)、手順 10。CMD-12 が照合の後に空にする）
 }
 ```
 
@@ -445,7 +445,7 @@ struct DailyReportSdScanSnapshot {
 7. 状態を決める: 同じ `bundle_hash` の `completed` があれば `Imported`。無く、`settlement_no` が `None` なら `Unreadable`（BIZ-08-D6。snapshot に入れない）。`Some` で同じ `report_date`・`settlement_no` の別 `bundle_hash` の `completed` があれば（24 §14.18a）`SameSettlementImported`。それ以外は `NotImported`。`rolled_back` だけの束は `NotImported`（取消の後の取り込み直しを今どおり許す）。
 8. 候補を `path_date` の新しい順、同じ日は精算回数の大きい順（読めない束は後ろ、その中は相対 path の順）に並べる。
 9. `NotImported` の束の 3 本の bytes を `snapshot.files_by_candidate` に入れる。
-10. 窓の中の Z004（`XZ` と `XZ_BKUP`。名前の規則に合うもの）を IO-09 `read_register_sd_file` で読み（上限は手順 5 と同じ）、`Io`・`TooLarge` の file と、手順 5 と同じ形の検査（IO-09-D4）で外れた file を除いて続け、残りの bytes を `snapshot.plu_register_z004s` に入れて返す（同じ bytes は 1 つにまとめる）。行数と中身の検査は BIZ-04 が IO-02 `parse_plu_register_snapshot` で行い、`ImportError` なら照合しない（前回を保つ。33 §16.3）。Z004 の中身の解釈と選択は BIZ-04（[33 §16.3](33-biz-plu-export-service.md)）が行い、ここでは読まない。CMD-12 は scan の成功の後に BIZ-04 `refresh_plu_register_snapshot_from_sd` へ渡す（[45 §45.6a](45-cmd-daily-report-import.md)）。DB への書込みはその BIZ-04 の TX で、本関数は DB へ書かない（D-117 (3)。Z004 の業務の取込み〈BIZ-03〉とは別）。本手順と snapshot の `plu_register_z004s` は PLU の書出しの見直しの runtime の lane（[backlog](../backlog.md) の同名の項目）が実装する。SD 直読みの runtime（D-111）で実装したのは手順 1〜9 で、今の snapshot は `plu_register_z004s` を持たない（手順 9 の後に返す）。
+10. 窓の中の Z004（`XZ` と `XZ_BKUP`。名前の規則に合うもの）を IO-09 `read_register_sd_file` で読み（上限は手順 5 と同じ）、`Io`・`TooLarge` の file と、手順 5 と同じ形の検査（IO-09-D4）で外れた file を除いて続け、残りの bytes を `snapshot.plu_register_z004s` に入れて返す（同じ bytes は 1 つにまとめる）。行数と中身の検査は BIZ-04 が IO-02 `parse_plu_register_snapshot` で行い、`ImportError` なら照合しない（前回を保つ。33 §16.3）。Z004 の中身の解釈と選択は BIZ-04（[33 §16.3](33-biz-plu-export-service.md)）が行い、ここでは読まない。CMD-12 は scan の成功の後に BIZ-04 `refresh_plu_register_snapshot_from_sd` へ渡す（[45 §45.6a](45-cmd-daily-report-import.md)）。DB への書込みはその BIZ-04 の TX で、本関数は DB へ書かない（D-117 (3)。Z004 の業務の取込み〈BIZ-03〉とは別）。読む本数は窓の中の全部で、絞る規則は持たない（D-168。形の検査は手順 5 と同じ関数）。
 
 **preview への接続**: 利用者が `NotImported` の候補を選ぶと、CMD-12 が snapshot の 3 本を §37.3 `parse_and_validate_daily_report` に渡す。preview・commit・同日追加の確認・BIZ-08-D4 は手でファイルを選んだ経路と同じで、SD の経路だけに足す規則は BIZ-08-D6（精算回数のある束だけ）と BIZ-08-D5（写し）の 2 つ。同じ scan の中で同じ精算の別の bytes の束が 2 つ `NotImported` になる場合（原本と取込み後の file が同じ bytes であること〈SD-23。2026-10-31 に日報の 3 系列の 2 つの束で確かめた〉が外れ、CV17 の取込みも使った場合）、先に取り込んだ方の後のもう一方は §37.3 手順 8 の BIZ-08-D4 で止まる。
 
@@ -494,7 +494,7 @@ fn commit_register_sd_bulk_import(
 ```rust
 // §37.9 に足すもの（(A) は実装済み、(B) は未実装。SD 直読みの runtime の契約は変えない）
 // (A) §37.9 の scan は手順 9 の後に、IO-09 で EJ を読む（`XZ` 直下は全部、`XZ_BKUP` は窓の中。上限は手順 5 と同じ）。
-//     手順 10 は未実装なので 9 の後（手順 10 が入っても順は結果を変えない）。
+//     手順 10（Z004 の読取り）は EJ の後に行う（順は結果を変えない）。
 //     読めた file は全部 ej_files に入れ、`Io`・`TooLarge` で bytes を得られなかった file は名前だけを ej_unreadable_files に入れる。
 //     `InvalidPath` は手順 5 と同じく全体の失敗。形の検査は scan でしない（§37.11 手順 1 の 1 か所だけで行う）。ej_files で §37.11 plan_ej_records を呼ぶ
 // (A) IO-09 の bytes を受ける純関数 `measure_register_sd_shape(bytes: &[u8]) -> RegisterSdShape`（29 §29.7.6 手順 3）を、
@@ -593,9 +593,9 @@ enum RegisterSdBulkOutcome {
 - 保証の範囲: アプリが先に読み、CV17 の取込みで原本の bytes が変わった場合（SD-23 の前提が外れた場合）も、日報・Z004 は精算回数で止まり、EJ は記録の文が違えば保存済みを上書きせず知らせる（§37.11 の conflict）。
 - (b) の lane の答え（D-149、§37.12 BIZ-08-D11）: 日報の 3 系列は上の約束のとおり各 file の hash で決め、同じ精算の名前の組の Z001・Z002・Z005 の全部が当たるときだけ組ごと移す（一部だけを移すと束が割れる）。Z004 は取込み済みでなく、その組に付けて一緒に移す（Z004 の取込みが main に無く、取込み済みを条件にすると `XZ` に溜まるため。D-149 の Why。owner の決定 TD-576 の J1）。EJ は EJ の取込み（§37.11）の前なので移さない（上の約束の最後の文のとおり）。保留した記録の確定と移す順、conflict を含む EJ の扱いは、EJ を片付けの対象へ足すときに決める（D-149 の Revisit）。
 
-### 37.11 EJ の記録の取込みと閲覧（BIZ-08-D9、D-121。取込みは実装済み、閲覧は未実装）
+### 37.11 EJ の記録の取込みと閲覧（BIZ-08-D9、D-121）
 
-取込み（`plan_ej_records`・`import_ej_records`、手順 1〜5）は (A-1) の runtime（`src-tauri/src/biz/daily_report_import_service/ej.rs`）で実装した。閲覧（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`、下の「処理ステップ（閲覧）」と UI-09c）は [backlog](../backlog.md) の (A-2) で、未実装。
+取込み（`plan_ej_records`・`import_ej_records`、手順 1〜5）は (A-1) の runtime（`src-tauri/src/biz/daily_report_import_service/ej.rs`）で実装した。閲覧（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`、下の「処理ステップ（閲覧）」と UI-09c）は (A-2) の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、同じ `ej.rs`）で実装した。
 
 **関数要求**: EJ の file（SD の `XZ` 直下・`XZ_BKUP`、または利用者が選んだ file）を IO-08 `parse_ej` で記録に分け、まだ保存していない記録の文を `ej_records`（[pos-tables](../db-design/pos-tables.md) の「SD の一括取込みと EJ の控えの契約」）に保存する。保存した記録を日付と記録の番号で引き、レシートの控えとして見せる（UI-09c、[SCREEN_DESIGN](../SCREEN_DESIGN.md) の「レシートの控え画面」）。EJ は在庫に使わない（ADR SPEC-STK-CNT-D11）。
 
@@ -610,7 +610,7 @@ fn import_ej_records(
 
 fn plan_ej_records(conn: &DbConnection, files: &[EjSourceFile]) -> Result<EjImportPlan, BizError> // DB へ書かない。scan の数え（「新しい控え N 件」）と下の手順 1〜3
 
-fn list_ej_records(conn: &DbConnection, date: Option<String>) -> Result<EjRecordDay, BizError> // 以下の 3 つは (A-2)、未実装
+fn list_ej_records(conn: &DbConnection, date: Option<String>) -> Result<EjRecordDay, BizError> // 以下の 3 つは閲覧（UI-09c）
 
 fn find_ej_records_by_no(conn: &DbConnection, record_no: String) -> Result<Vec<EjRecordRef>, BizError>
 
@@ -710,11 +710,11 @@ struct EjRecordDetail {
 4. 保存（`import_ej_records` だけ。入力: 手順 3 の結果。出力: 入れた記録）。`files_with_new` の file のうち `sd_relative_path` が `Some` のものを、IO-10 `save_pos_source_copy` で TX の前に書く。1 本でも失敗したら DB を変えずに `BizError::SourceCopyFailed` を返す（BIZ-08-D5 と同じ。手で選んだ file は写さない）。TX を始め、手順 3 を TX の中の保存済みの文でやり直し（plan の後に別の取込みが入った場合）、(c) の記録を 24 §14.25 `insert_ej_record` で入れて COMMIT。保存済みは増えるだけ（insert-only）なので、やり直しで鍵が (c) へ移ることは無く、写しの無い記録は入らない。COMMIT の前の失敗は ROLLBACK で何も入れず `DatabaseError` を返す（写しは残るが同じ bytes の写しで害は無い）。
 5. 結果の数と名指し（出力: `EjImportResult`）。`inserted_count` は入れた記録の数、`already_count`・`conflict_count`・`held_count` は手順 4 の TX の中の値、`conflicts` は (a) の鍵を 4 桁の欄・番号の昇順に先頭 100 件（`conflict_count` は全件の数）、`unreadable_files` は手順 1 の名前。操作ログ `ej_import` を best-effort で書く（件数だけ。番号・文・file 名を載せない）。欠けを 24 §14.25 `list_ej_number_gaps` で求めて `gaps` に入れる。COMMIT の後のこの読取りが失敗しても取込みは失敗にせず、`gaps` を空にして診断 WARN を記録する（保存は済んでいる。控えの画面を開くと求め直して出す〈UI-09c-D5〉）。
 
-**処理ステップ（閲覧）**（(A-2)、未実装）:
+**処理ステップ（閲覧）**:
 
-- `list_ej_records`: `date` が `None` なら記録のある最も新しい日（無ければ `date: None`・空の一覧）。`Some` は `YYYY-MM-DD` の暦日でなければ `BizError::ValidationFailed("日付の形が正しくありません")`。その日（`printed_at` の先頭 10 文字）の記録を記録の番号の順に最大 1000 件返し、超えたら `truncated = true`。`prev_date`・`next_date` は記録のある隣の日。`gaps` は手順 5 と同じ。
+- `list_ej_records`: `date` が `None` なら記録のある最も新しい日（無ければ `date: None`・空の一覧）。`Some` は `YYYY-MM-DD` の暦日でなければ `BizError::ValidationFailed("日付の形が正しくありません")`（既存の `crate::biz::inventory_service::validate_business_date` で 10 バイトの ASCII の形を先に見てから暦日を見て、その error をこの文に替える。`2026-1-1` を拒む。翌日は `chrono::NaiveDate` で求めて 24 §14.25 に渡す）。その日（`printed_at` の先頭 10 文字）の記録を記録の番号の順に最大 1000 件返し、超えたら `truncated = true`。`prev_date`・`next_date` は記録のある隣の日。`gaps` は手順 5 と同じ。
 - `find_ej_records_by_no`: 1〜6 桁の ASCII 数字でなければ `BizError::ValidationFailed("記録の番号は 6 桁までの数字で入れてください")`。先頭を 0 で埋めて 6 桁にし、同じ番号の記録を全ての 4 桁の欄から返す（レジが 1 台なら 0 件か 1 件）。
-- `get_ej_record`: 無ければ `BizError::NotFound`。
+- `get_ej_record`: 無ければ `BizError::NotFound("その控えはありません")`。
 
 **BIZ-08-D9（EJ の記録の取込みと閲覧）**:
 
@@ -801,3 +801,4 @@ enum RegisterSdTidyFailure { // 画面の固定の文を選ぶだけ（55 UI-07-
 | 2026-11-17 | number-parse-align（実装、PR #274、D-158） | BIZ-08-D2a を `invalid_number` へ広げ、文の後半を `この日の日報は読めません。管理者に知らせてください。` に置き換えた（§37.7 の行も）。§37.9 の候補に `unreadable_reason` を足し、手順 5 で数の列の誤りの束に同じ文を入れるようにした（[Plan Packet](../plans/2026-11-17-number-parse-align.md)）。 |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群（docs、AI の調べ 2026-11-19、TD-774・814） | §37.9 の BIZ-08-D3・D6 と preview への接続の SD-23 を、確かめた事実（2026-10-23・10-31、日報の 3 系列）に置き換え、前後比較を待つ再検討を外した（精算回数の照合は残す）。§37.9 手順 10・§37.10 の「SD 直読みの runtime が実装する」を実装済みの形にした |
 | 2026-11-20 | sd-bulk-ej-runtime-a1（実装、PR #294） | §37.10 の日報と EJ の分（(A)）と §37.11 の取込みを実装し、proposed の注記を外した（Z004 の分〈(B)〉と §37.11 の閲覧〈(A-2)〉は未実装の印を残した）。§37.3 手順 8 の同日追加の確認を BIZ-08-D8 への参照にし、BIZ-08-D8 の NULL の判定を取得済みの同じ日の一覧の行で決める形に直した（24 §14.18b を消した）。BIZ-08-D8 の「後続の runtime が直す所」を消した。scan の EJ は手順 10 が未実装なので手順 9 の後に読むと書いた。§37.9 手順 4・末尾の EJ の申し送りを §37.10・§37.11 への参照に、snapshot と wire の型に EJ の field を足した。 |
+| 2026-11-25 | ej-receipts-a2（実装、PR #305） | §37.11 の閲覧（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record` と `EjRecordDay`）を実装し、(A-2) の未実装の印を外した。日付の検査に使う既存の関数と、`NotFound` の文を書いた（[Plan Packet](../plans/2026-11-24-ej-receipts-a2.md)）。 |
