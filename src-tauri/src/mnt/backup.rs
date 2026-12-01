@@ -2171,6 +2171,14 @@ mod tests {
 
             assert!(matches!(result, Err(DbError::QueryFailed(_))), "{point}");
             assert_eq!(backup_create_logs(&conn), 0, "{point}");
+            let pre = create_backup_with(
+                &conn,
+                &dir.path().join("pre"),
+                &PublishOps::new(Some(point)),
+                now,
+                true,
+            );
+            assert!(matches!(pre, Err(DbError::QueryFailed(_))), "pre {point}");
             if point == "sync_parent" {
                 // 公開の後の失敗: 検査済みの正式名が残る
                 assert_eq!(names_in(&backup_dir), vec![name_at(now)], "{point}");
