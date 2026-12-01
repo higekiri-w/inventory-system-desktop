@@ -430,7 +430,11 @@ entry error / filename filter の production-only / test-only 分岐が存在し
 
 **追加箇所**: `src-tauri/src/lib.rs` の `run` の setup で、DB の初期化（`prepare_database`）と操作ログの自動削除（`mnt::log_manager::cleanup_old_logs`）の後、State 管理（`app.manage`）の前に `run_startup_auto_backup` を呼ぶ
 
-**migration の前の控え**（proposed・未実装、[22](22-mnt-migration.md) §25 の MNT-03-D26）: `prepare_database` の中で、版が 1 以上でアプリの最大より小さい DB は、最初の migration の前に `create_pre_migration_backup`（`create_backup` の手順に、検査の前に作業名の中の `plu_register_snapshot_at` を消す段を足したもの）で控えを作る（保存先は下の `resolve_backup_dir`。作れないか設定を読めなければ既定の `{app_data}/backups`、既定でもだめなら起動を止める）。`backup_enabled` を見ず、`cleanup_old_backups` を呼ばない。下の起動時の自動 backup はその後で、今のまま。
+**migration の前の控え**（[22](22-mnt-migration.md) §25 の MNT-03-D26）: `prepare_database` の中で、版が 1 以上でアプリの最大より小さい DB は、最初の migration の前に `create_pre_migration_backup`（`create_backup` の手順に、検査の前に作業名の中の `plu_register_snapshot_at` を消す段を足したもの）で控えを作る（保存先は下の `resolve_backup_dir`。作れないか設定を読めなければ既定の `{app_data}/backups`、既定でもだめなら起動を止める）。`backup_enabled` を見ず、`cleanup_old_backups` を呼ばない。下の起動時の自動 backup はその後で、今のまま。
+
+```
+pub fn create_pre_migration_backup(conn: &DbConnection, backup_dir: &Path) -> Result<BackupResult, DbError>
+```
 
 ```
 // 自動バックアップチェック（起動時。lib.rs の run_startup_auto_backup の本体）
@@ -462,6 +466,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 
 - 決定: `get_setting` の DB error は `Err` として呼び出し元へ返し、既定ディレクトリへの fallback は「未設定または空文字」の場合に限る。本節の旧コード例（`.ok().flatten()` で両者を潰す形）は設計自体の欠陥だったため書き換えた（監査 P3-1 補強）。呼び出し元の契約:
   - lib.rs 起動時チェック: `Err` → `tracing::warn!` を記録して自動バックアップチェックをスキップし、起動は継続する
+  - lib.rs 更新の前の控え（[22](22-mnt-migration.md) §25 MNT-03-D26）: `Err` → warn して既定の `{app_data}/backups` で作る（`cleanup` を呼ばない）
   - CMD 層（settings_cmd）: `Err` → internal error として返す（既存の error 変換規約どおり）
 - Why: 設定済みの外部 backup path を DB error で読めないとき、無言で app data 配下へ fallback すると、バックアップの保存先誤認と、誤ったディレクトリに対する cleanup 実行につながる。「設定が無い」と「設定を読めない」は破壊的操作の前提として同値ではない
 - D-032（復元前強制バックアップ、break-glass 含む）との整合: 当該経路は `create_backup` 呼び出し時に DB error が internal error として伝搬する既存挙動のままで矛盾しない
