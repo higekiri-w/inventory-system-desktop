@@ -35,7 +35,6 @@ pub fn commit_register_sd_bulk_import(
     let mut items = Vec::new();
     let mut stopped = false;
     // 手順 1 (b) の一括の対象は、何も確定する前に今の DB で決める（scan の後に入った取込みも拾う）。
-    // 日報の確定は csv_imports と products を変えないので、日報の後に決めても同じ
     let z004_items = ordered_z004s(conn, snapshot)?;
     let today = today.format("%Y-%m-%d").to_string();
 
