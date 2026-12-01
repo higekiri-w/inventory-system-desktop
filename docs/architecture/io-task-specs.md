@@ -37,7 +37,7 @@ IO-02 は [23](../function-design/23-io-z004-parser.md) の精算の識別メタ
 - sales_repository: sale_records, csv_imports, csv_import_errors のCRUD
 - stocktake_repository: stocktakes, stocktake_items のCRUD
 - system_repository: operation_logs, app_settings のCRUD
-- plu_slot_repository: plu_slots の snapshot / reservation / confirm の CRUD と products の JAN JOIN
+- plu_slot_repository: plu_slots の snapshot / reservation / confirm の CRUD と products の JAN JOIN、restore の全行の置き換え、精算回数の読み方と PLU の記録の app_settings の key 名
 
 **【制御構造】**
 - コネクションプールは不要（1人運用デスクトップアプリ、単一接続で十分）

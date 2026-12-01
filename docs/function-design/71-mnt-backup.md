@@ -218,6 +218,9 @@ fn restore_backup(
 1. バックアップファイルの存在確認。存在しなければ `RestoreError::Recovered` を返す
 2. 現在の接続でWALをフラッシュ: `PRAGMA wal_checkpoint(TRUNCATE)`
    - 失敗 → `tracing::warn!` で警告して続行。**この非致命扱いの根拠は、ステップ4で旧DB一式（WAL含む）を退避することにある。したがってステップ4の退避が成功する場合に限り有効**（MNT-01-D1）
+2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）
+   - 読むときの SQL の error と行の欠けは `tracing::warn!` を残して復元を続け、ステップ 6a で、読めた待つ印の外を引き継がない（今の DB が壊れているときの直し方が restore なので、PLU の値のために復元を止めない）
+   - 退避した file を後から開いて読まない（checkpoint が終わらないまま退避すると最後の更新は WAL にあり、退避の名前の WAL を SQLite は main に結び付けない）
 3. `current_conn` をdrop（ファイルロック解放）
 3.5. durable manifest `{db_path}.restore_manifest` を作成する（MNT-01-D5: attempt ID + 退避対象存在集合 + phase=active を記録し、書込み → `sync_all` → 親 directory sync の完了後にのみ次へ進む。前回の manifest / manifest 一時ファイル（`.restore_manifest.tmp`）/ `.restore_backup` 遺物が残存していれば restore を開始せず Err）
 4. 現在のDBファイル一式を退避する。**main / 存在する WAL / 存在する SHM のすべてで退避（rename）成功が必須**（rename は main → WAL → SHM の順、各 rename は親 directory sync で永続化。MNT-01-D5）:
@@ -283,7 +286,23 @@ fn restore_backup(
 6. `db::init_database(db_path)` で新しい接続を作成
    - PRAGMA再設定＋マイグレーション実行が含まれる
    - 新しすぎる版の backup は差し替え後の open で拒否され、現在の DB に戻る（MNT-03-D11、22 §3.2。ステップ8の巻き戻しで `RestoreError::Recovered`）
-6a. 復元した DB の `app_settings` から key `plu_register_snapshot_at`（PLU の占有の最終照合日時）だけを消す（MNT-01-D13、D-160 (7)。`system_repo::delete_setting`。key が無ければ成功）。消せなければ新しい接続を閉じ、ステップ 8 の巻き戻しへ進む（`RestoreError::Recovered`。復元した DB の接続を公開しない）
+6a. 復元した DB の PLU の記録の 1 組（`plu_slots` の全行と、`app_settings` の 3 つの key: 最後に照合した精算回数・最後に照合した日時・次の締めを待つ印）を、ステップ 2a で読んだ復元の前の DB のものにするか、backup のまま止めるかを決めて書き、PLU の対象の商品を全部未反映に戻す（MNT-01-D13、D-176）。1 つの TX で次の順に行う。どの読み書きが失敗しても新しい接続を閉じ、ステップ 8 の巻き戻しへ進む（`RestoreError::Recovered`。復元した DB の接続を公開しない）
+   1. 復元した DB の key `plu_register_snapshot_settlement_no` を読み、下の表で行を決める（最後の行〈読めない・行の欠け〉は、復元の前の DB の key の値に依らず、ほかの行より先に当てる）。精算回数は `plu_slot_repo::parse_settlement_no` で整数にして比べる（文字列のまま比べない。前の 0 のある値と無い値は等しい）
+   2. PLU の対象の商品（`plu_target=1`）を全部 `plu_dirty=1` にする（`product_repo::mark_all_plu_targets_dirty`。下の表のどの行でも。対象が 0 件なら何も変えずに成功）。`plu_exported_at`・`updated_at`・対象でない商品は変えない
+   3. 決めた行のとおりに PLU の記録を書く
+      - 引き継ぐ行: `plu_slots` の全行（`plu_slot_repo::replace_all_slots`）と 3 つの key を、復元の前の DB と同じにする。復元の前の DB に値がある key は、その文字列をそのまま書く。値が無い key は消す（backup の照合日時・待つ印を残さない）
+      - 復元の前の DB に精算回数の key が無い行: 照合日時を消し、待つ印を書く（backup に精算回数の key が無くても書く）
+      - ほかの引き継がない行: 照合日時を消す。復元の前の DB に待つ印があれば（読めたとき）待つ印を書く。backup の待つ印は消さない
+
+   | 復元の前の DB | backup の key | 復元した DB の PLU の記録 | restore の後の書出し |
+   |---|---|---|---|
+   | 精算回数の key が無い（一度も照合していない: 新しい PC・作り直した DB。前の版から更新して最初の照合の前） | どれでも | backup のまま（照合日時は消す）。待つ印を置く | 最初に読んだ SD では照合せず、それより後の締めの SD を読むまで止まる（[33 §16.3](33-biz-plu-export-service.md) 手順 2） |
+   | key が整数 | 無い・整数として読めない・復元の前の DB 以下（等しいを含む） | 復元の前の DB の 1 組 | restore の前と同じ（復元の前の DB に照合日時があれば続けられ、無ければ次の照合まで止まる） |
+   | key が整数 | 復元の前の DB より大きい | backup のまま（照合日時は消す）。待つ印は、復元の前の DB か backup にあれば置く | 次の照合まで止まる |
+   | key が整数として読めない文字列（空文字・`i64` を超える値を含む） | どれでも | 復元の前の DB の 1 組（key はその文字列のまま。照合は今の規則〈key が読めなければ照合しない〉で止まったまま） | restore の前と同じ |
+   | 読むときに SQL の error（3 つの key・`plu_slots` のどれでも）、または `plu_slots` の番号が 217〜5000 の全件と一致しない | どれでも | backup のまま（照合日時は消す）。待つ印は、復元の前の DB か backup にあれば置く | 次の照合まで止まる |
+
+   引き継がないもの: 商品の側の列（`plu_exported_at`・`plu_target`・売価・名称。`plu_dirty` は手順 2 で決まり、復元の前の DB の値は使わない）と操作ログ。起動時の reconcile と `cleanup_committed` には足さない（ステップ 6a は `committed` の前に済むので、中断しても元の DB か、6a を終えた DB のどちらかが残る。MNT-01-D5 の不変条件のまま）
 7. 成功の場合（**committed manifest は operation_log 記録完了まで durable な pending marker として保持する** — manifest を log より先に消すと「7d INSERT 前の中断で manifest / temp / 退避が全て無く reconcile 非起動 → log 恒久欠落」の反例が成立する。Codex 第 6 round P2）:
    a. manifest の phase を `committed` へ原子的に durable 更新する（MNT-01-D5: 退避ファイル削除より前が必須。**更新失敗時は新接続を公開せず退避も削除しない** — 失敗点により「rename 前 = active 確定の Err」と「rename 後 sync 失敗 = durability 不明の unrecoverable」に分類する。D5 durability 契約 (e)）
    b. 退避ファイルを削除（`.restore_backup` ファイル群の unlink 完了後、**親 directory sync で永続化**してから次へ進む — D5 durability 契約 (d)）
@@ -301,13 +320,13 @@ fn restore_backup(
    d. `RestoreError::Recovered` を返す（元のDBファイルは復元済みだが、接続は呼び出し元が再確立する必要がある）
    e. 巻き戻し（8a-8b）が失敗した場合 → `RestoreError::Unrecoverable` で致命的エラー（manifest は削除しない — 次回起動の reconcile が解消する）
 
-**MNT-01-D13: restore は復元した DB の PLU の最終照合日時を、接続を公開する前に消す（D-160 (7)、D-168）**
+**MNT-01-D13: restore は PLU の記録の 1 組を古い方へ戻さず、残せないときは次の照合まで書出しを止め、対象の商品を全部未反映に戻す（D-176）**
 
-- 決定: ステップ 6a のとおり。消すのは `plu_register_snapshot_at` だけで、`plu_register_snapshot_settlement_no` は消さない。位置は復元した DB の open の後・manifest を `committed` にする前。削除の失敗は復元の失敗（ステップ 8 の巻き戻し）にする
-- Why: backup の時点の照合日時が残ると、backup の後にレジで埋まった枠を空きとして予約しうる（[33 §16.3](33-biz-plu-export-service.md) の gate は照合日時の有無だけを見る）。消せば、次に SD を読んで照合するまで書出しが `register_snapshot_required` で止まる。精算回数を残すのは、backup の時点より古い SD の照合を restore の直後も止めるため（33 §16.8）。`committed` の後には元の DB へ戻す経路が無い（7b 以降の失敗は復元の成功を覆さない）ので、失敗を戻せる位置は `committed` の前だけ
-- Rejected alternatives: `committed` の後・`cleanup_committed` の中で消す（失敗しても接続を返すので、古い照合日時の接続を公開しうる）/ 起動時の補完（`complete_reconciled_restore`）にも削除を足す（前の版の app が残した `committed` の manifest が読めないときに通らない。前の版の DB は、起動と復元の open が流す migration〈[22 §24](22-mnt-migration.md) の手順 6〉が同じ key を消すので、復元の中断・完了・manifest が読めない、のどの形でも接続を返す前に消える。owner の決定 2026-11-26、repo 外の回答台帳 TD-912）/ 2 つの key を両方消す（restore の直後に、backup の時点より古い SD を照合しうる）
-- Guarantee range: backup の時点の精算回数より大きく、restore の前の最後の照合より小さい精算回数の SD は、restore の後に照合しうる（D-168 の Guarantee range。締めで今の SD を読む普通の流れでは起きない）。同じ日の backup を restore した後は、同じ精算回数の SD を読んでも照合されず（33 §16.3 手順 2 の「等しければ照合しない」。backup の後にレジへ書いた枠は同じ精算の Z004 に写っていないので、照合すると空きと見て別の商品に同じ枠を割り当てうる）、次の精算の SD を読むまで書出しが止まる。止まっている間、PLU 書出しの画面が止まった理由と直し方を知らせる（33 §16.8、[67 §67.9](67-ui-plu-export.md)。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）
-- 見直し契機: 照合済みの記録の持ち方（精算回数だけ）を変えるとき
+- 決定: ステップ 2a・6a のとおり。(1) 復元の前の DB の PLU の記録の 1 組（`plu_slots` の全行・最後に照合した精算回数・最後に照合した日時・待つ印）を、ステップ 6a の表で復元した DB へ残す。1 組は混ぜず、全部を復元の前の DB のものにするか、backup のままにするかのどちらかにする。残した後に照合日時があれば書出しを止めない（owner の決定、repo 外の回答台帳 TD-979）。(2) 残さないときは照合日時を消して次の照合まで書出しを止める。復元の前の DB に精算回数の key が無い（新しい PC）ときは待つ印を置き、戻した後に最初に読んだ SD では照合しない（[33 §16.3](33-biz-plu-export-service.md) 手順 2。owner の決定、repo 外の回答台帳 TD-982）。すでにある待つ印は、残さない行でも外さない。(3) 復元した DB の PLU の対象の商品を全部未反映（`plu_dirty=1`）に戻す（owner の決定、repo 外の回答台帳 TD-976）。位置はどれも復元した DB の open の後・manifest を `committed` にする前で、復元した DB への読み書きの失敗は復元の失敗（ステップ 8 の巻き戻し）にする。復元の前の DB を読むときの失敗では復元を止めない
+- Why: restore は DB を backup の時点へ戻すが、レジは戻らない。PLU の記録を backup の時点へ戻すと、レジで使われている枠を空きと見て別の商品に割り当てうる（restore の前の最後の照合より古い SD で照合が成り立つ経路と、backup の後にレジへ書いた枠が空きに戻る経路）。1 組を引き継ぐと枠の表・精算回数・照合日時が restore の直前と同じなので、書出しを止める理由が無い（[33 §16.3](33-biz-plu-export-service.md) の gate が守るのは「読む前に空きを仮定しない」）。新しい PC には引き継ぐ 1 組が無く、戻した後に最初に読んだ SD の締めは、前の PC がレジへ入れた枠より前かもしれないので、その精算回数だけを覚え、それより後の締めの SD から照合する。商品の側（値段・名称・未反映の印）は backup の時点へ戻るので、レジと違う値のまま反映済みに見える商品を残さず、次の差分でレジをアプリの値にそろえる。`committed` の後には元の DB へ戻す経路が無い（7b 以降の失敗は復元の成功を覆さない）ので、失敗を戻せる位置は `committed` の前だけ
+- Rejected alternatives: 置き場と引き継ぐ形と新しい PC の待ち方の比べは D-176 の Alternatives。位置について: `committed` の後・`cleanup_committed` の中で行う（失敗しても接続を返すので、古い PLU の記録の接続を公開しうる）/ 起動時の補完（`complete_reconciled_restore`）にも足す（ステップ 6a は `committed` の前に済むので要らない。前の版の DB の照合日時は、起動と復元の open が流す migration〈[22 §24](22-mnt-migration.md) の手順 6〉が消す。owner の決定 2026-11-26、repo 外の回答台帳 TD-912）
+- Guarantee range: D-176 の Guarantee range が正本。restore の側の要点: 復元の前の DB を読むときに SQL の error が出たとき・`plu_slots` の行が欠けていたときは、読めた待つ印の外を引き継がず、引き継ぎで塞いだ 2 つの経路が残る。新しい PC への restore は引き継ぐものが無い。未反映に戻すのは印だけで、レジの中身は次の差分を CV17 でレジへ入れるまで backup の後の値のまま。書出しが止まっている間、PLU 書出しの画面が止まった理由と直し方を知らせる（33 §16.8、[67 §67.9](67-ui-plu-export.md)）
+- 見直し契機: 照合済みの記録の持ち方を変えるとき。D-176 の Revisit（新しい PC に戻した後に次の締めまで止まること・restore の直後に対象の商品が全部未反映になることが店で困るとき）
 
 **重要: 失敗時の契約**
 - `restore_backup` は失敗時に「退避復元済み」か「状態不明/未復旧」かを区別できる `Err` を返す（MNT-01-D4）。有効なDbConnectionは返さない
@@ -519,7 +538,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 
 | 対象 | 検証内容 |
 |---|---|
-| MNT-01-D13 restore の後の照合日時 | 今の版の backup（`plu_register_snapshot_at` と `plu_register_snapshot_settlement_no` を持つ）を復元すると、返った接続に照合日時が無く、精算回数は backup の値のまま、PLU の書出しが `register_snapshot_required` で拒まれる。照合日時の `DELETE` を拒む trigger を置いた backup では `RestoreError::Recovered` で元の DB に戻り、復元した DB の接続を返さない（`test_restore_backup_req907_clears_snapshot_at_keeps_settlement_no`。fixture を前の版の DB にすると、復元の open の migration が先に key を消すか trigger に当たるので、今の版で作る） |
+| MNT-01-D13 restore の後の PLU の記録 | ステップ 6a の表の行ごとに、返った接続の `plu_slots` の全行・3 つの key・書出しの gate を確かめる: 引き継ぐ行（`test_restore_backup_req907_carries_plu_record_set_from_current_db`）、引き継がない行と境（`test_restore_backup_req907_keeps_backup_record_and_stops_export_when_not_carried`）、読めない key・SQL の error・行の欠け（`test_restore_backup_req907_unreadable_or_incomplete_current_state_follows_dr2`）。復元した DB への読み書きを backup の中の trigger と BLOB の値で 1 つずつ失敗させると、`RestoreError::Recovered` で元の DB に戻り、復元した DB の接続を返さない（`test_restore_backup_req907_carry_write_failure_recovers`）。対象の商品だけが未反映に戻り、ほかの列は backup のまま（`test_restore_backup_req907_marks_all_plu_target_products_dirty`）。復元の前の DB に精算回数の key が無いときに照合日時が消え、精算回数は backup の値のまま（`test_restore_backup_req907_clears_snapshot_at_keeps_settlement_no`）。fixture を前の版の DB にすると、復元の open の migration が先に key を消すか trigger に当たるので、今の版で作る。restore と照合・書出しの通しは BIZ-04 の test が持つ（`src-tauri/src/biz/plu_export_service.rs` の `test_restore_*`） |
 | MNT-01-D7 作業名 | `VACUUM INTO` の失敗・検査の失敗を注入し、正式名の file が無く、作業名の file が消え、成功の操作ログが無い。作業名の削除の失敗も注入すると `tracing::warn!` で、次の `create_backup` の手順 3 が消す（中断の残りと同じ）。前回の作業名の掃除は規約に合う名前の `.partial` だけを消し、`notes.db.partial` 等を残す |
 | MNT-01-D7 公開 | 同じ名前の正式名が既にあるとき、既存の file の bytes が前後で同じで、作業名が消え、`DbError::QueryFailed`（§71.4.1）。注入した file 操作の記録で `sync_file` → 上書きしない公開 → `sync_parent` の順。sync・公開・親 directory の sync の各点の失敗で、成功の操作ログが無い |
 | MNT-01-D7 今日の判定 | 作業名 `inventory_backup_{今日}_{HHMMSS}.db.partial` だけ、または規約外の `inventory_backup_{今日}_manual.db` だけがある dir で `check_auto_backup` が backup を作る（今日の backup と数えない） |
