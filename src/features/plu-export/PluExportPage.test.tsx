@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { readFile, writeFile } from "@tauri-apps/plugin-fs";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
 import { PLU_EXPORT_PENDING_STORAGE_KEY, PluExportPage } from "./PluExportPage";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -15,12 +15,10 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: vi.fn(),
   save: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
-  readFile: vi.fn(),
   writeFile: vi.fn(),
 }));
 
@@ -33,7 +31,6 @@ vi.mock("@/lib/bindings", () => ({
     listPluDirty: vi.fn(),
     preparePluExport: vi.fn(),
     confirmPluExportSaved: vi.fn(),
-    importPluRegisterSnapshot: vi.fn(),
     getPluSlotSummary: vi.fn(),
   },
 }));
@@ -41,11 +38,8 @@ vi.mock("@/lib/bindings", () => ({
 const mockListPluDirty = vi.mocked(commands.listPluDirty);
 const mockPreparePluExport = vi.mocked(commands.preparePluExport);
 const mockConfirmPluExportSaved = vi.mocked(commands.confirmPluExportSaved);
-const mockImportPluRegisterSnapshot = vi.mocked(commands.importPluRegisterSnapshot);
 const mockGetPluSlotSummary = vi.mocked(commands.getPluSlotSummary);
 const mockSave = vi.mocked(save);
-const mockOpen = vi.mocked(open);
-const mockReadFile = vi.mocked(readFile);
 const mockWriteFile = vi.mocked(writeFile);
 const mockScrollTo = vi.fn();
 
@@ -87,8 +81,7 @@ function pendingExportJson(savedAt: string) {
     count: 1,
     encoding: "CP932",
     targetProductCodes: ["PLU-001"],
-    preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-    overLimitWarning: false,
+    preparedRows: [{ memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" }],
   });
 }
 
@@ -138,35 +131,21 @@ function mockDefaultCommands() {
       encoding: "CP932",
       count: 1,
       target_product_codes: ["PLU-001"],
-      prepared_rows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+      prepared_rows: [
+        { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+      ],
       excluded: [],
-      over_limit_warning: false,
     },
   });
   mockConfirmPluExportSaved.mockResolvedValue({
     status: "ok",
-    data: { updated_count: 1, confirmed_at: "2026-07-01T12:00:00" },
+    data: { updated_count: 1, confirmed_at: "2026-07-01T12:00:00", remaining_products: [] },
   });
   mockGetPluSlotSummary.mockResolvedValue({
     status: "ok",
     data: {
       snapshot_at: "2026-08-18T12:00:00",
-      free_count: 4_780,
-      external_count: 1,
-      app_managed_count: 3,
-      conflict_count: 0,
-      release_pending_count: 0,
-    },
-  });
-  mockImportPluRegisterSnapshot.mockResolvedValue({
-    status: "ok",
-    data: {
-      snapshot_at: "2026-08-18T12:00:00",
-      free_count: 4_780,
-      external_count: 1,
-      app_managed_count: 3,
-      conflict_count: 0,
-      release_pending_count: 0,
+      has_settlement_no: true,
     },
   });
 }
@@ -228,69 +207,8 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(screen.getByText("未登録")).toBeInTheDocument();
   });
 
-  it("REQ-907 enables Diff for a release-pending slot when no product is dirty", async () => {
-    // UI-08-D11: 登録解除待ちだけの状態でも operator が clear 行を書き出せる回帰 oracle.
-    const user = userEvent.setup();
+  it("REQ-907 / UI-08-D11: 未反映の商品が 0 件のときだけ Diff を無効にし、解除待ちの説明を持たない", async () => {
     mockListPluDirty.mockResolvedValue({ status: "ok", data: [] });
-    mockGetPluSlotSummary.mockResolvedValue({
-      status: "ok",
-      data: {
-        snapshot_at: "2026-08-20T17:34:00",
-        free_count: 3_850,
-        external_count: 933,
-        app_managed_count: 1,
-        conflict_count: 0,
-        release_pending_count: 1,
-      },
-    });
-    mockPreparePluExport.mockResolvedValue({
-      status: "ok",
-      data: {
-        bytes_base64: "QUJD",
-        suggested_filename: "PLU_20260820.txt",
-        content_type: "text/tab-separated-values",
-        encoding: "CP932",
-        count: 1,
-        target_product_codes: ["PLU-001"],
-        prepared_rows: [{ memory_no: 217, row_kind: "clear", target_product_codes: ["PLU-001"] }],
-        excluded: [],
-        over_limit_warning: false,
-      },
-    });
-    mockSave.mockResolvedValue("/synthetic/PLU_20260820.txt");
-    mockWriteFile.mockResolvedValue(undefined);
-
-    renderWithClient(<PluExportPage />);
-
-    expect(
-      await screen.findByText(
-        "レジ登録解除待ちが1件あります。差分を書き出すと、レジから登録を外す行を作成します。",
-      ),
-    ).toBeInTheDocument();
-    const diffButton = screen.getByRole("button", { name: "差分を書き出す" });
-    expect(diffButton).toBeEnabled();
-    expect(screen.getByText("差分対象").nextElementSibling).toHaveTextContent("1 件");
-
-    await user.click(diffButton);
-    await waitFor(() => {
-      expect(mockPreparePluExport).toHaveBeenCalledWith("diff");
-    });
-  });
-
-  it("REQ-907 keeps Diff disabled when app-managed slots exist without dirty or release-pending rows", async () => {
-    // UI-08-D11: app-managed total must not be substituted for the release-pending count.
-    mockListPluDirty.mockResolvedValue({ status: "ok", data: [] });
-    mockGetPluSlotSummary.mockResolvedValue({
-      status: "ok",
-      data: {
-        snapshot_at: "2026-08-20T17:34:00",
-        free_count: 3_850,
-        external_count: 933,
-        app_managed_count: 1,
-        conflict_count: 0,
-        release_pending_count: 0,
-      },
-    });
 
     renderWithClient(<PluExportPage />);
 
@@ -298,6 +216,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(diffButton).toBeDisabled();
     expect(screen.getByText("差分対象").nextElementSibling).toHaveTextContent("0 件");
     expect(screen.queryByText(/レジ登録解除待ちが/)).not.toBeInTheDocument();
+    expect(await screen.findByText("PLU書出しが必要な商品はありません。")).toBeInTheDocument();
   });
 
   it("REQ-402 does not confirm when the save dialog is cancelled", async () => {
@@ -365,6 +284,74 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expectStatusRegionBeforeContent();
   });
 
+  it("REQ-907 / 67 §67.11: 空き枠の不足だけで書き出せないときは、JAN の確認を案内しない", async () => {
+    // 案内は BIZ-04 の文が除外の理由に結んで持つ（33 §16.4）。画面は固定の JAN の案内を足さない
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "error",
+      error: {
+        kind: "validation",
+        message:
+          "PLUファイルに書き出せる商品がありません。対象: NO-SLOT-B（レジの空きスロットがありません）",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("PLU書出しを準備できませんでした")).toBeInTheDocument();
+    expect(screen.getByText(/NO-SLOT-B（レジの空きスロットがありません）/)).toBeInTheDocument();
+    expect(screen.queryByText(/JANコードを確認/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 67 §67.11: prepare が未照合で拒まれたら summary を読み直し、未照合の知らせだけを出す（汎用の失敗欄と再試行を出さない）", async () => {
+    // 画面の summary が古い（照合日時あり）まま拒まれた形。拒否の文が指す「画面の案内」をその場に出す。
+    // 照合の前は再試行しても通らず、内部の理由名（register_snapshot_required）は店主に見せない
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "error",
+      error: {
+        kind: "validation",
+        message:
+          "register_snapshot_required: レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    expect(await screen.findByText(/^レジの登録状況: /)).toBeInTheDocument();
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: true },
+    });
+    await user.click(screen.getByRole("button", { name: "差分を書き出す" }));
+
+    expect(
+      await screen.findByText(
+        "バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "売上データ取込みでレジの SD を読んでください。読んでも書き出せないときは、次の締め（精算）の後にもう一度読んでください。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "売上データ取込みへ" })).toHaveAttribute(
+      "href",
+      "/csv-import",
+    );
+    expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
+    expect(screen.queryByText("PLU書出しを準備できませんでした")).not.toBeInTheDocument();
+    expect(screen.queryByText(/register_snapshot_required/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "もう一度準備する" })).not.toBeInTheDocument();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
   it("REQ-402 confirms only after operator marks saved PLU file exported", async () => {
     const user = userEvent.setup();
     mockSave.mockResolvedValue("/home/kosei/PLU_20260701.txt");
@@ -399,7 +386,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     await waitFor(() => {
       expect(mockConfirmPluExportSaved).toHaveBeenCalledWith(
         ["PLU-001"],
-        [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+        [{ memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" }],
       );
     });
     expect(await screen.findByText("未反映から外しました")).toBeInTheDocument();
@@ -431,8 +418,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         count: 1,
         encoding: "CP932",
         targetProductCodes: ["PLU-001"],
-        preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-        overLimitWarning: false,
+        preparedRows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
         savedAt: "2026-07-01T12:00:00.000Z",
       });
     } finally {
@@ -450,17 +438,17 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         status: "ok",
         data: {
           snapshot_at: "2026-08-20T17:34:05",
-          free_count: 4_780,
-          external_count: 1,
-          app_managed_count: 3,
-          conflict_count: 0,
-          release_pending_count: 0,
+          has_settlement_no: true,
         },
       });
 
       renderWithClient(<PluExportPage />);
 
-      expect(await screen.findByText("最終読込み日時: 2026-08-20 17:34:05")).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          "レジの登録状況: 2026-08-20 17:34:05（売上データ取込みで SD を読んだとき）",
+        ),
+      ).toBeInTheDocument();
     } finally {
       if (originalTz === undefined) delete process.env.TZ;
       else process.env.TZ = originalTz;
@@ -508,8 +496,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         count: 1,
         encoding: "CP932",
         targetProductCodes: ["PLU-001"],
-        preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-        overLimitWarning: false,
+        preparedRows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
       }),
     );
 
@@ -536,7 +525,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     await waitFor(() => {
       expect(mockConfirmPluExportSaved).toHaveBeenCalledWith(
         ["PLU-001"],
-        [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+        [{ memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" }],
       );
     });
     expect(window.localStorage.getItem(PLU_EXPORT_PENDING_STORAGE_KEY)).toBeNull();
@@ -555,8 +544,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         count: 1,
         encoding: "CP932",
         targetProductCodes: ["PLU-001"],
-        preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-        overLimitWarning: false,
+        preparedRows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
       }),
     );
 
@@ -595,8 +585,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         count: 1,
         encoding: "CP932",
         targetProductCodes: ["PLU-001"],
-        preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-        overLimitWarning: false,
+        preparedRows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
         bytes_base64: "QUJD",
         productName: "赤い毛糸",
         sellingPrice: 550,
@@ -607,6 +598,137 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
 
     expect(screen.queryByText("保存済みで未確認のPLU書出しがあります")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(PLU_EXPORT_PENDING_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each([
+    ["overLimitWarning を持つ形", { overLimitWarning: false }, {}],
+    ["row_kind を持つ行", {}, { row_kind: "product" }],
+    ["照合の値を持たない行", {}, { content_hash: undefined }],
+  ])(
+    "REQ-907 / §67.8.1: D-117 の前の復帰状態（%s）は schema 不一致として捨てる",
+    (_label, extraState, extraRow) => {
+      window.localStorage.setItem(
+        PLU_EXPORT_PENDING_STORAGE_KEY,
+        JSON.stringify({
+          ...(JSON.parse(pendingExportJson("2026-07-01T12:00:00.000Z")) as object),
+          preparedRows: [
+            {
+              memory_no: 217,
+              target_product_codes: ["PLU-001"],
+              content_hash: "hash-217",
+              ...extraRow,
+            },
+          ],
+          ...extraState,
+        }),
+      );
+
+      renderWithClient(<PluExportPage />);
+
+      expect(screen.queryByText("保存済みで未確認のPLU書出しがあります")).not.toBeInTheDocument();
+      expect(window.localStorage.getItem(PLU_EXPORT_PENDING_STORAGE_KEY)).toBeNull();
+    },
+  );
+
+  it("REQ-907 / 33 §16.5（D-160 (5)）: 復帰状態からの confirm で未反映のまま残った商品を、その場で名指しして知らせる", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      PLU_EXPORT_PENDING_STORAGE_KEY,
+      pendingExportJson("2026-07-01T12:00:00.000Z"),
+    );
+    mockConfirmPluExportSaved.mockResolvedValue({
+      status: "ok",
+      data: {
+        updated_count: 0,
+        confirmed_at: "2026-07-01T12:00:00",
+        remaining_products: [
+          { product_code: "PLU-001", name: "赤い毛糸（改）", reason: "content_changed" },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "この書出しを未反映から外す" }));
+
+    // 復帰状態は照合の値を運ぶ（今の商品との照合は BIZ-04）
+    await waitFor(() => {
+      expect(mockConfirmPluExportSaved).toHaveBeenCalledWith(
+        ["PLU-001"],
+        [{ memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" }],
+      );
+    });
+    const title = await screen.findByText("未反映のまま残した商品があります");
+    const alert = title.closest('[data-slot="alert"]');
+    expect(alert).toHaveAttribute("data-variant", "warning");
+    const statusRegion = expectStatusRegionBeforeContent();
+    expect(within(statusRegion).getByText("赤い毛糸（改）（PLU-001）")).toBeInTheDocument();
+    expect(
+      within(statusRegion).getByText(
+        "保存の後に商品の内容（名称・売価・税率・部門）が変わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
+      ),
+    ).toBeInTheDocument();
+    // TD-951: 中身が変わった商品に、代表の交代の文を出さない
+    expect(within(statusRegion).queryByText(/代表の商品が代わったため/)).not.toBeInTheDocument();
+    // 1 件も外れていないので、外した知らせは出さない
+    expect(screen.queryByText("未反映から外しました")).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(PLU_EXPORT_PENDING_STORAGE_KEY)).toBeNull();
+  });
+
+  it("REQ-907 / 33 §16.5・67 §67.9（owner の決定 TD-951）: 代表の商品が代わって残した商品は、その理由で知らせる", async () => {
+    const user = userEvent.setup();
+    mockSave.mockResolvedValue("/home/kosei/PLU_20260701.txt");
+    mockWriteFile.mockResolvedValue(undefined);
+    mockConfirmPluExportSaved.mockResolvedValue({
+      status: "ok",
+      data: {
+        updated_count: 0,
+        confirmed_at: "2026-07-01T12:00:00",
+        remaining_products: [
+          { product_code: "PLU-002", name: "青い毛糸", reason: "representative_changed" },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+    await user.click(await screen.findByRole("button", { name: "この書出しを未反映から外す" }));
+
+    await screen.findByText("未反映のまま残した商品があります");
+    const statusRegion = expectStatusRegionBeforeContent();
+    expect(
+      within(statusRegion).getByText(
+        "保存の後に、同じJANの代表の商品が代わったため、次の商品は未反映から外していません。差分をもう一度書き出して、レジスターツールで取り込んでください。前に保存したファイルは取り込まないでください。",
+      ),
+    ).toBeInTheDocument();
+    expect(within(statusRegion).getByText("青い毛糸（PLU-002）")).toBeInTheDocument();
+    // 商品の中身は変わっていないので、中身が変わった文は出さない
+    expect(
+      within(statusRegion).queryByText(/商品の内容（名称・売価・税率・部門）が変わったため/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 33 §16.5: 行が変わっていない商品が外れ、残った商品だけを知らせる", async () => {
+    const user = userEvent.setup();
+    mockSave.mockResolvedValue("/home/kosei/PLU_20260701.txt");
+    mockWriteFile.mockResolvedValue(undefined);
+    mockConfirmPluExportSaved.mockResolvedValue({
+      status: "ok",
+      data: {
+        updated_count: 1,
+        confirmed_at: "2026-07-01T12:00:00",
+        remaining_products: [
+          { product_code: "PLU-002", name: "青い毛糸", reason: "content_changed" },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+    await user.click(await screen.findByRole("button", { name: "この書出しを未反映から外す" }));
+
+    expect(await screen.findByText("未反映から外しました")).toBeInTheDocument();
+    expect(screen.getByText("未反映のまま残した商品があります")).toBeInTheDocument();
+    expect(screen.getByText("青い毛糸（PLU-002）")).toBeInTheDocument();
   });
 
   it("REQ-402 shows confirm failure as a destructive top status with retry", async () => {
@@ -676,9 +798,8 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
       screen.getByText("Diff / Full ともレジへ投入できます").closest('[data-slot="alert"]'),
     ).toHaveAttribute("role", "alert");
     expect(screen.getByText("Diff / Full ともレジへ投入できます")).toBeInTheDocument();
-    expect(
-      screen.getByText("メモリNo.を永続化する前に作成した全件ファイルは再投入しないでください。"),
-    ).toBeInTheDocument();
+    // 67 §67.9 の import note はこの 1 文だけ（メモリNo. の永続化の前の file の注意は正本に無い）
+    expect(screen.queryByText(/メモリNo\.を永続化する前/)).not.toBeInTheDocument();
     expect(
       screen.queryByText(new RegExp(["全件書出し", "のファイルだけ"].join(""))),
     ).not.toBeInTheDocument();
@@ -695,7 +816,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         encoding: "CP932",
         count: 1,
         target_product_codes: ["PLU-001"],
-        prepared_rows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
         excluded: [
           {
             product_code: "NO-JAN-001",
@@ -712,7 +835,6 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
             reason: "invalid_check_digit",
           },
         ],
-        over_limit_warning: false,
       },
     });
 
@@ -739,7 +861,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         encoding: "CP932",
         count: 1,
         target_product_codes: ["PLU-001"],
-        prepared_rows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
         excluded: [
           {
             product_code: "UNKNOWN-001",
@@ -749,7 +873,6 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
             reason: "future_reason",
           },
         ],
-        over_limit_warning: false,
       },
     });
 
@@ -772,7 +895,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         encoding: "CP932",
         count: 1,
         target_product_codes: ["PLU-001"],
-        prepared_rows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
         excluded: [
           {
             product_code: "NO-JAN-001",
@@ -782,7 +907,6 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
             reason: "missing_jan",
           },
         ],
-        over_limit_warning: false,
       },
     });
 
@@ -801,10 +925,91 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     ).toBeInTheDocument();
     // UI-08-D10 L3 P3: 修正対象は JAN だけでなく売価・税率も含む（除外理由と文言を一致させ、後半を強調表示）
     expect(
-      screen.getByText(
-        "商品マスタでJANコード・売価・税率を修正すると、次回の書出しから含まれます。",
-      ),
+      screen.getByText("JANコード・売価・税率に不備がある商品は、商品マスタで修正してください。"),
     ).toBeInTheDocument();
+  });
+
+  it("REQ-907 / 67 §67.9: 空き枠の不足で含めなかった商品には、商品マスタの修正を案内しない（理由は商品ごとの行に出す）", async () => {
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "ok",
+      data: {
+        bytes_base64: "QUJD",
+        suggested_filename: "PLU_20260701.txt",
+        content_type: "text/tab-separated-values",
+        encoding: "CP932",
+        count: 1,
+        target_product_codes: ["PLU-001"],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
+        excluded: [
+          {
+            product_code: "NO-SLOT-B",
+            jan_code: "4901234567894",
+            name: "空き枠なし",
+            memory_no: null,
+            reason: "no_free_slot",
+          },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("NO-SLOT-B")).toBeInTheDocument();
+    expect(screen.getByText("レジの空きスロットがありません")).toBeInTheDocument();
+    expect(
+      screen.getByText(/これらの商品は今回のPLUファイルに含めていません。/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/商品マスタで修正してください/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 67 §67.9: JAN の不備と空き枠の不足が混ざる一覧では、不備がある商品だけに修正を案内する", async () => {
+    // 修正の案内は「不備がある商品は」と対象を言う（空き枠の不足の商品まで直せば含まれる、と読ませない）
+    const user = userEvent.setup();
+    mockPreparePluExport.mockResolvedValue({
+      status: "ok",
+      data: {
+        bytes_base64: "QUJD",
+        suggested_filename: "PLU_20260701.txt",
+        content_type: "text/tab-separated-values",
+        encoding: "CP932",
+        count: 1,
+        target_product_codes: ["PLU-001"],
+        prepared_rows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
+        excluded: [
+          {
+            product_code: "NO-JAN-001",
+            jan_code: null,
+            name: "JANなし商品",
+            memory_no: null,
+            reason: "missing_jan",
+          },
+          {
+            product_code: "NO-SLOT-B",
+            jan_code: "4901234567894",
+            name: "空き枠なし",
+            memory_no: null,
+            reason: "no_free_slot",
+          },
+        ],
+      },
+    });
+
+    renderWithClient(<PluExportPage />);
+    await user.click(await screen.findByRole("button", { name: "差分を書き出す" }));
+
+    expect(await screen.findByText("NO-SLOT-B")).toBeInTheDocument();
+    expect(screen.getByText("JAN未登録")).toBeInTheDocument();
+    expect(screen.getByText("レジの空きスロットがありません")).toBeInTheDocument();
+    expect(
+      screen.getByText("JANコード・売価・税率に不備がある商品は、商品マスタで修正してください。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/次回の書出しから含まれます/)).not.toBeInTheDocument();
   });
 
   it("REQ-402 shows the CV17 recovery note as a separate warning alert after save", async () => {
@@ -827,7 +1032,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     ).toHaveAttribute("role", "alert");
     expect(
       screen.getByText(
-        "PCツールに取り込めなかった場合は、保存済みファイルを再投入するか、差分または全件を書き出し直してください。",
+        "PCツールに取り込めなかった場合は、差分または全件を書き出し直してください。前に保存したファイルは取り込まないでください（保存の後にレジの登録状況が変わっていると、レジの登録を上書きします）。",
       ),
     ).toBeInTheDocument();
   });
@@ -845,8 +1050,9 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         count: 1,
         encoding: "CP932",
         targetProductCodes: ["PLU-001"],
-        preparedRows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-        overLimitWarning: false,
+        preparedRows: [
+          { memory_no: 217, target_product_codes: ["PLU-001"], content_hash: "hash-217" },
+        ],
       }),
     );
 
@@ -856,96 +1062,96 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     const statusRegion = screen.getByRole("region", { name: "PLU書出し状態" });
     expect(
       within(statusRegion).getByText(
-        "PCツールに取り込めなかった場合は、保存済みファイルを再投入するか、差分または全件を書き出し直してください。",
+        "PCツールに取り込めなかった場合は、差分または全件を書き出し直してください。前に保存したファイルは取り込まないでください（保存の後にレジの登録状況が変わっていると、レジの登録を上書きします）。",
       ),
     ).toBeInTheDocument();
   });
 
-  it("REQ-907 imports FilePicker bytes and unlocks export after snapshot summary refresh", async () => {
-    // REQ-907: A-V1 bytes are passed without a path.
-    const user = userEvent.setup();
-    mockGetPluSlotSummary
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          snapshot_at: null,
-          free_count: 0,
-          external_count: 0,
-          app_managed_count: 0,
-          conflict_count: 0,
-          release_pending_count: 0,
-        },
-      })
-      .mockResolvedValue({
-        status: "ok",
-        data: {
-          snapshot_at: "2026-08-18T13:00:00",
-          free_count: 4_700,
-          external_count: 20,
-          app_managed_count: 64,
-          conflict_count: 1,
-          release_pending_count: 0,
-        },
-      });
-    mockOpen.mockResolvedValue("/synthetic/Z004.csv");
-    mockReadFile.mockResolvedValue(new Uint8Array([1, 2, 3]));
+  it("REQ-907 / UI-08-D11: 一度も照合していないときは warning と売上データ取込みへの導線を出し、書出しへ進めない", async () => {
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: false },
+    });
 
-    const { queryClient } = renderWithClient(<PluExportPage />);
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-    expect(await screen.findByText("レジ設定の読込みが必要です")).toBeInTheDocument();
-    // SC20 / DSR-08: 既存文言・roleを保ってwarning variantへ移行する。
+    renderWithClient(<PluExportPage />);
+
+    const title = await screen.findByText("レジの登録状況がまだ読まれていません");
+    const alert = title.closest('[data-slot="alert"]');
+    expect(alert).toHaveAttribute("data-variant", "warning");
+    expect(alert).toHaveAttribute("role", "alert");
     expect(
-      screen.getByText("レジ設定の読込みが必要です").closest('[data-slot="alert"]'),
-    ).toHaveAttribute("data-variant", "warning");
-    expect(
-      screen.getByText("レジ設定の読込みが必要です").closest('[data-slot="alert"]'),
-    ).toHaveAttribute("role", "alert");
+      screen.getByText("売上データ取込みでレジの SD を一度読んでください。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "売上データ取込みへ" })).toHaveAttribute(
+      "href",
+      "/csv-import",
+    );
     expect(screen.getByRole("button", { name: "差分を書き出す" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "レジ登録状況のZ004を選ぶ" }));
-    await waitFor(() => {
-      expect(mockImportPluRegisterSnapshot).toHaveBeenCalledWith([1, 2, 3]);
-    });
-    await waitFor(() => {
-      expectExactInvalidations(
-        invalidateSpy.mock.calls,
-        d052InvalidationOracle.pluRegisterSnapshot(),
-      );
-    });
-    expect(await screen.findByText(/最終読込み日時:/)).toBeInTheDocument();
-    expect(screen.getByText("4,700 件")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "差分を書き出す" })).toBeEnabled();
+    await userEvent.setup().click(screen.getByRole("button", { name: "全件" }));
+    expect(screen.getByRole("button", { name: "全件を書き出す" })).toBeDisabled();
+    expect(mockPreparePluExport).not.toHaveBeenCalled();
+    expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/バックアップから戻した/)).not.toBeInTheDocument();
   });
-});
 
-it("SC20 / REQ-402: over-limit export retains its warning alert", async () => {
-  mockPreparePluExport.mockResolvedValue({
-    status: "ok",
-    data: {
-      bytes_base64: "QUJD",
-      suggested_filename: "PLU_synthetic.txt",
-      content_type: "text/tab-separated-values",
-      encoding: "CP932",
-      count: 1,
-      target_product_codes: ["PLU-001"],
-      prepared_rows: [{ memory_no: 217, row_kind: "product", target_product_codes: ["PLU-001"] }],
-      excluded: [],
-      over_limit_warning: true,
-    },
+  it("REQ-907 / UI-08-D11: バックアップから戻した後（照合日時が無く、精算回数の記録がある）は、止まった理由と直し方を出し、書出しへ進めない", async () => {
+    // 67 §67.9 の snapshot required after restore（owner の決定 TD-954・TD-976）: 今の SD を読めば直る場面があるので、
+    // まず読むことを案内し、だめなとき（同じ精算の SD は照合しない）の次の締めを添える
+    mockGetPluSlotSummary.mockResolvedValue({
+      status: "ok",
+      data: { snapshot_at: null, has_settlement_no: true },
+    });
+
+    renderWithClient(<PluExportPage />);
+
+    const title = await screen.findByText(
+      "バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません",
+    );
+    const alert = title.closest('[data-slot="alert"]');
+    expect(alert).toHaveAttribute("data-variant", "warning");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(
+      screen.getByText(
+        "売上データ取込みでレジの SD を読んでください。読んでも書き出せないときは、次の締め（精算）の後にもう一度読んでください。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "売上データ取込みへ" })).toHaveAttribute(
+      "href",
+      "/csv-import",
+    );
+    expect(screen.queryByText("レジの登録状況がまだ読まれていません")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("売上データ取込みでレジの SD を一度読んでください。"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "差分を書き出す" })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole("button", { name: "全件" }));
+    expect(screen.getByRole("button", { name: "全件を書き出す" })).toBeDisabled();
+    expect(mockPreparePluExport).not.toHaveBeenCalled();
   });
-  mockSave.mockResolvedValue(null);
-  renderWithClient(<PluExportPage />);
-  await userEvent.setup().click(await screen.findByRole("button", { name: "差分を書き出す" }));
-  const title = await screen.findByText("スキャニングPLU上限の4,784件を超えています");
-  expect(title.closest('[data-slot="alert"]')).toHaveAttribute("data-variant", "warning");
-  expect(title.closest('[data-slot="alert"]')).toHaveAttribute("role", "alert");
+
+  it("REQ-907 / UI-08-D11: 照合済みでは最終照合日時の 1 行だけを出し、Z004 を選ぶ step と件数の要約を持たない", async () => {
+    renderWithClient(<PluExportPage />);
+
+    expect(
+      await screen.findByText(
+        "レジの登録状況: 2026-08-18 12:00:00（売上データ取込みで SD を読んだとき）",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("レジの登録状況がまだ読まれていません")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "売上データ取込みへ" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /レジ登録状況/ })).not.toBeInTheDocument();
+    for (const label of ["空き", "外部登録", "アプリ管理", "競合"]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(await screen.findByRole("button", { name: "差分を書き出す" })).toBeEnabled();
+  });
 });
 
 it("⑮ SC4: 確定済みの操作説明を全文表示する", () => {
   renderWithClient(<PluExportPage />);
   expect(
     screen.getByText(
-      "レジのPLU登録状況を書き出すページです。『レジ登録状況を読み込む』でレジのCSV（Z004）を読み込み、空き・外部登録・アプリ管理・競合の件数を確認します。『差分を書き出す』（未反映の商品だけ）か『全件を書き出す』を選んで保存し、『この書出しを未反映から外す』を押して確定します。",
+      "レジに登録する商品のファイルを作るページです。レジの登録状況は、毎日の売上データ取込みでレジの SD を読むと自動で読み込まれます。『差分を書き出す』（未反映の商品だけ）か『全件を書き出す』を選んで保存し、レジスターツールで取り込んでレジへ反映した後、『この書出しを未反映から外す』を押して確定します。",
     ),
   ).toBeInTheDocument();
 });
