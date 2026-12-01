@@ -548,6 +548,18 @@ fn get_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbError
 2. 行あり → `Some(value)` を返す
 3. 行なし → `None` を返す
 
+#### has_setting（D-176）
+
+**関数要求**: app_settings に key の行があるかだけを返す。値は読まない（型を問わない。BIZ-04 の待つ印の判定。[33 §16.3](33-biz-plu-export-service.md) 手順 2）
+
+**シグネチャ**:
+```
+fn has_setting(conn: &DbConnection, key: &str) -> Result<bool, DbError>
+```
+
+**処理ステップ**:
+1. `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?1)`。SQL の失敗は `Err`
+
 #### get_all_settings（第6段階追加）
 
 **関数要求**: app_settingsの全キー・値ペアを取得する

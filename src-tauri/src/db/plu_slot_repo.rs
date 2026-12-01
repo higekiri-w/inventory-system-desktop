@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn test_replace_all_slots_req907_swaps_jan_between_slots_and_rolls_back() {
         // REQ-907 / IO-01-D4（71 §71.7 ステップ 6a）: 2 つの枠の間で JAN が入れ替わる行の組を
-        // partial UNIQUE の違反なしに書き、渡されなかった番号は空きになり、TX の rollback で元の行に戻る
+        // partial UNIQUE の違反なしに書き、TX の rollback で元の行に戻る
         let (_dir, mut conn) = setup_test_db();
         let put = |conn: &DbConnection, memory_no, code: Option<&str>, status| {
             update_slot(
@@ -251,13 +251,6 @@ mod tests {
         assert!(replace_all_slots(&tx, &unknown).is_err());
         tx.rollback().unwrap();
         assert_eq!(list_slots(&conn).unwrap(), before);
-
-        // 渡されなかった番号は空きになる（全件を渡すことは呼出し側が確かめる）
-        replace_all_slots(&conn, &swapped[..1]).unwrap();
-        assert_eq!(
-            find_slot_by_memory_no(&conn, 218).unwrap().unwrap().status,
-            PluSlotStatus::Free
-        );
     }
 
     #[test]

@@ -85,8 +85,7 @@ pub struct PluPreparedRow {
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct PluRegisterSnapshotSummary {
     pub snapshot_at: Option<String>,
-    /// 最後に照合した精算回数の記録があるか。`snapshot_at` が無くてこれが true なら、
-    /// 前に照合した後に照合日時だけが消えている（restore の後。UI-08 が知らせの文を分ける。67 §67.9）
+    /// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
     pub has_settlement_no: bool,
 }
 
@@ -188,7 +187,7 @@ pub fn refresh_plu_register_snapshot_from_sd(
             Some(previous) => Some(previous),
         },
     };
-    if system_repo::get_setting(conn, SNAPSHOT_WAIT_NEXT_CLOSE_KEY)?.is_some() {
+    if system_repo::has_setting(conn, SNAPSHOT_WAIT_NEXT_CLOSE_KEY)? {
         // 待つ印（新しい PC に戻した後。D-176 (2)）: 戻した後に最初に読んだ SD の締めは、前の PC が
         // レジへ入れた枠より前かもしれないので照合に使わず、精算回数だけを覚える。次の締めの SD から照合する
         let tx = conn.transaction().map_err(db_tx_error)?;
@@ -1827,6 +1826,50 @@ pub(crate) mod tests {
         // (5) restore をしていない DB（待つ印も key も無い）: 最初の Z004 で今までどおり照合する
         let (_dir, mut conn) = setup_test_db();
         assert!(refreshed(read_sd(&mut conn, "0043", &[])));
+    }
+
+    #[test]
+    fn test_restore_backup_with_blob_wait_flag_req907_reopens_export_after_next_close() {
+        // REQ-907 / 33 §16.3 手順 2（D-176 (2)）: 待つ印は行があるかだけを見て、値を読まない。
+        // 控えの待つ印の値が BLOB でも、戻した後の最初の SD で精算回数を覚え、次の締めの SD で照合して書出しが戻る
+        let (backup_dir, backup_conn) = setup_test_db();
+        seed_product_for_plu(&backup_conn, "BLOB-A", "A", 1, false, true);
+        system_repo::delete_setting(&backup_conn, SNAPSHOT_AT_KEY).unwrap();
+        system_repo::upsert_setting(&backup_conn, SNAPSHOT_SETTLEMENT_NO_KEY, "42").unwrap();
+        backup_conn
+            .execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, X'31', '2026-11-01T00:00:00')",
+                [SNAPSHOT_WAIT_NEXT_CLOSE_KEY],
+            )
+            .unwrap();
+        let backup = backup_of(&backup_conn, &backup_dir, "blob");
+        // 復元の前の DB: key が無い（復元が待つ印を書き直す）と、backup より小さい key（控えの印が残る）
+        for current_key in [None, Some("40")] {
+            let (dir, conn) = setup_test_db();
+            if let Some(key) = current_key {
+                system_repo::upsert_setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY, key).unwrap();
+            }
+            let mut conn = restore(conn, &dir, &backup);
+            assert!(export_refused(&mut conn), "{current_key:?}");
+
+            let first =
+                refresh_plu_register_snapshot_from_sd(&mut conn, &[snapshot_bytes("0043", &[])]);
+            assert!(
+                matches!(first, Ok(PluRegisterSnapshotRefresh::Unchanged)),
+                "{current_key:?}: {first:?}"
+            );
+            assert_eq!(
+                setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY).as_deref(),
+                Some("43"),
+                "{current_key:?}"
+            );
+            let second = read_sd(&mut conn, "0044", &occupied_217());
+            assert!(
+                matches!(second, PluRegisterSnapshotRefresh::Refreshed(_)),
+                "{current_key:?}: {second:?}"
+            );
+            assert!(!export_refused(&mut conn), "{current_key:?}");
+        }
     }
 
     #[test]
