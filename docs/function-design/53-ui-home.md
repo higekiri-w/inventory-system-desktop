@@ -59,7 +59,7 @@ UI-00 は 4 useQuery（D-3「独立 useQuery × 4」採用）+ 派生値で構�
 |---|---|---|
 | `sales` | `DailySalesReport` | `commands.getDailySales(yesterday)` |
 | `lowStock` | `ProductWithRelations[]` | `commands.listLowStock(false)` |
-| `pluDirty` | `ProductResponse[]` | `commands.listPluDirty()`（D-028: `plu_target=1` かつ `plu_dirty=1` のみ。JANなし等の PLU 対象外商品は通知件数に入らない） |
+| `pluDirty` | `ProductResponse[]` | `commands.listPluDirty()`（D-028: `plu_target=1`・`plu_dirty=1`・未廃番のみ。JANなし等の PLU 対象外商品は通知件数に入らない） |
 | `csvImports` | `PaginatedResult<CsvImport>` | `commands.listCsvImports(1, 1)` |
 
 #### 派生値（`useHomeSummary` 内で計算）
