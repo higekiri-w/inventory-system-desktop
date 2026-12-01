@@ -115,7 +115,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | preview_stock_count_placement | product_code, business_date | BIZ-06 後入力の確認と計数の欄の文脈 | CountPlacementPreview |
 | zero_uncounted_items | stocktake_id, product_codes, business_date | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
-| complete_stocktake | stocktake_id | BIZ-06 確定 | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked） |
+| complete_stocktake | stocktake_id, base_date, initial_stock_choices | BIZ-06 確定（基準日の時点の在庫で評価。D-167） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked） |
 
 ### CMD-11: 設定・ログコマンド群
 

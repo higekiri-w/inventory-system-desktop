@@ -21,6 +21,7 @@ src-tauri/src/
     schema_v13.rs -- 振替の種類と振替の記録の表（§21 の vT。先に merge する側が小さい番号を取る、§21）
     schema_v14.rs -- EJ の記録の文の表（§22 の vE）
     schema_v15.rs -- 入出庫の記録の取消の列と手動販売の売上の結び（§23 の vC）
+    schema_v17.rs -- 棚卸しの基準日と初期在庫の選択の列（§25 の vK）
 ```
 
 ### 3.2 migrate
@@ -576,3 +577,20 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 **回復**: §16 の「回復」と同じ（vP が COMMIT した DB は vP を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
 
 **テスト**（`schema_v16::tests`。packet の Test Plan の T1〜T4）: 5 つの status の行（同じ JAN の `release_pending` と `external`、同じ JAN の `release_pending` と `active` の 2 組を含む）を持つ直前の版の DB で vP が成功し、4,784 行の全部が、migration の前の行から test が独立に作った期待値と memory No. ごとに同じで、`released_at` 列が無い（`test_migration_req907_plu_slots_rebuild_maps_release_pending_to_external`）。同じコードの `external` の複数行と、`external` と `active` の同じコードを保存でき、`reserved` / `active` の同じコードの 2 行目と一覧に無い status が拒まれる（`…_unique_only_reserved_active`）。写しの後・確かめの前に 2 枠の JAN を入れ替える（test だけの hook）と vP は失敗し、schema・全表の行・版が元のまま（`…_verify_failure_rolls_back`）。2 つの key だけが消える（`…_drops_summary_key`）。
+
+## 25. MNT-03 追加: 棚卸しの基準日と初期在庫の選択の列の migration（D-167）
+
+**MNT-03-D26 / D-167**: 棚卸しの基準日の runtime の lane（Plan Packet `docs/plans/2026-11-24-stocktake-base-date.md`、導入の前の関門 17）の migration（以下 vK）。列の意味の正本は [tracking](../db-design/tracking-system-tables.md) の「棚卸し」と §16-17。版の番号は v17（PR #307 の v16・§24・MNT-03-D25 の次。同期の時点の main の最大は v16）。版の番号の規則は §21 と同じ（先に merge する側が小さい番号を取り、後から merge する側が file 名・`mod` の行・`migrations()` の登録・節と ID を取り直す。欠けは §21 の連番の test が CI で止める）。description は `棚卸しの基準日と初期在庫の選択の列（D-167）`、kind は `MigrationKind::Sql`、file は `src-tauri/src/db/schema_v17.rs`。
+
+**手順**（1 つの transaction。表を作り直さないので `foreign_keys` は変えない。止まる検査は置かない: 足す列は全て NULL を許し、既存の行は全て新しい CHECK を通る）:
+
+1. `ALTER TABLE stocktakes ADD COLUMN base_date TEXT`
+2. `ALTER TABLE stocktake_items ADD COLUMN initial_stock_included INTEGER CHECK (initial_stock_included IN (0, 1))`
+3. schema_versions に記録して COMMIT する（MNT-03-D1 の共有の helper）
+
+- 値は変えない: 既存の行の新しい列は全て NULL（基準日の前の版の完了・進行中と、選択に当たらない明細）。完了済みの評価額は書き換えず、`base_date` が NULL の完了済みの行の記録の詳細は前と同じ値を出す（[35](35-biz-stocktake-service.md) の「完了」、SPEC-STK-VAL-D6）。
+- DB の作り直しとの関係: 作り直しの起点でない。値のある開発・試験 DB（owner の PC の L3 用の DB を含む）にもそのまま当たる。
+
+**回復**: §16 の「回復」と同じ（vK が COMMIT した DB は vK を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
+
+**テスト**（`schema_v17::tests::migration_v17_adds_stocktake_base_date`。packet の Test Plan の T8）: 空の DB と、完了済みと進行中の棚卸しと明細を持つ直前の版の DB の両方で vK が成功し、既存の行の値と行数が変わらず新しい列が NULL、列の型が `TEXT`・`INTEGER` で NULL を許す。`initial_stock_included` は 0・1・NULL を受け、2・-1 を拒む。
