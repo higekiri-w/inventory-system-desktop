@@ -1473,10 +1473,7 @@ export type PluPreparedRow = {
 
 export type PluRegisterSnapshotSummary = {
 	snapshot_at: string | null,
-	/**
-	 *  最後に照合した精算回数の記録があるか。`snapshot_at` が無くてこれが true なら、
-	 *  前に照合した後に照合日時だけが消えている（restore の後。UI-08 が知らせの文を分ける。67 §67.9）
-	 */
+	// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
 	has_settlement_no: boolean,
 };
 

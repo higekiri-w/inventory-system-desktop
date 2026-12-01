@@ -10,8 +10,8 @@ use crate::biz::daily_report_import_service::{
     DailyReportInputFile, DailyReportSdScanSnapshot, EjSourceFile, RegisterSdBulkItem,
     RegisterSdBulkOutcome, RegisterSdBulkResult, RegisterSdBulkSource, SdSourceFile,
 };
-use crate::biz::plu_export_service::parse_settlement_no;
 use crate::biz::BizError;
+use crate::db::plu_slot_repo::parse_settlement_no;
 use crate::db::{product_repo, sales_repo, DbConnection};
 use crate::io::daily_report_parser::{self, DailyReportSourceFile};
 use crate::io::{pos_source_copy, z004_parser};
