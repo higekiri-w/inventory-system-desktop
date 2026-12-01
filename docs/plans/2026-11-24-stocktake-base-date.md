@@ -128,13 +128,13 @@ Non-scope: 今の在庫の求め直し（`derive_ledger`・`recompute_stock`・�
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| D6 評価数量 | 基準日より後の入出庫・精算が評価に入る／基準日当日が落ちる | unit | T1 `test_complete_stocktake_req205_base_date_excludes_later_records` | 引き算が無い（M1）、境目が `>=`（M2） |
-| D6 評価数量 | 基準日より後の計数（既定・fresh）で、間の記録を戻さない | unit | T2 `test_complete_stocktake_req205_base_date_back_calculates_through_later_count` | 計数に入っている記録を見ない |
+| D6 評価数量 | 基準日より後の入出庫・精算が評価に入る／基準日当日が落ちる | unit | T1 `test_complete_stocktake_req205_base_date_excludes_later_records` | 引き算が無い（M1） |
+| D6 評価数量 | 基準日より後の計数（既定・fresh）で、間の記録を戻さない | unit | T2 `test_complete_stocktake_req205_base_date_back_calculates_through_later_count` | 計数に入っている記録を見ない、境目が `>=`（M2） |
 | D3・D7 | 初期在庫・取消済みの記録・届く前に入れた記録（計数に入っていて日付が計数より後）を引く | unit | T3 `test_complete_stocktake_req205_base_date_keeps_initial_voided_and_prearrival` | 日付だけで全部を引く（M3） |
 | 入力の検査 | 形の誤り・未来・開始日の前年の 12/31 より前の基準日で完了する（12/31 ちょうどと、年 2 回目の棚卸しの 12/31 より後の日は通る） | unit | T4 `test_complete_stocktake_req205_rejects_invalid_or_future_base_date` | 検査が無い・下限が無いか 1 日ずれる（M8）・TX の中で書いた後に拒む |
 | 完了の条件 1 | 基準日までの精算が無い・欠けている・計数と基準日の間に欠けがあるのに完了する | unit | T5 `test_complete_stocktake_req205_base_date_settlement_pending` | 基準日を条件に当てない（M4）・区間の重なりを見ない・区間の検査を n で切る |
 | 初期在庫の確かめ | 登録日が基準日より後の初期在庫の品を、選ばずに完了する・選択どおりに評価しない・選択を残さない・保存した選択が完了の後の差に効かない | unit | T12 `test_complete_stocktake_req205_initial_stock_after_base_date_requires_choice` | 検査が計数のある品だけ（M7）か計数の無い品だけ・「外す」で V から引かない・明細に書かない・差の計算に保存した選択を渡さない（M9） |
-| 完了の後の差 | 完了の後に入れた基準日より後の記録が差に出る／基準日以前の記録が出ない／範囲がずれる | unit | T6 `test_get_stocktake_record_req206_after_completion_diff_at_base_date` | 差が基準日を見ない（M5） |
+| 完了の後の差 | 計数に入っていない基準日より後の記録が差に出る／基準日以前の記録が出ない／範囲がずれる | unit | T6 `test_get_stocktake_record_req206_after_completion_diff_at_base_date` | 差が基準日を見ない（M5） |
 | VAL-D6 | 基準日が NULL の完了済みの行の詳細が変わる | unit | T7 `test_get_stocktake_record_req206_null_base_date_keeps_completion_values` | NULL を今日や完了日とみなす（M6） |
 | D9・MNT-03 | 既存の行が変わる・空の DB で当たらない | unit | T8 `migration_v<N>_adds_stocktake_base_date` | 列の定義が違う・値を埋める |
 | CMD-10 の wire | 基準日が wire に無い・拒否の wire が変わる | unit | T9 `test_complete_stocktake_cmd_req205_base_date_wire`（既存の `…_completion_blocked_wire` は AC6 の精算の fixture で `settlement_pending: null` の完全一致を保つ） | 引数名・hint の形が設計と違う |
@@ -152,7 +152,7 @@ Non-scope: 今の在庫の求め直し（`derive_ledger`・`recompute_stock`・�
 
 状態の遷移（T10）: 窓を開く（未選択で確定不可）→ 選ぶ → 送信中（押せない）→ 成功（結果に基準日）／`completion_blocked`（欄に理由。窓を開き直しても同じ基準日の確認と答えは残り、基準日を変えると外れる）／`validation`（文を出して一覧を読み直す。今の振舞い）→ 再試行。
 
-mutation（実装の run で 1 つずつ注入して red を確かめ、戻す）: M1 評価数量を写しの在庫に戻す → T1・T2。M2 日付の比べを `>=` にする → T1。M3 計数の日付より後の「入っている」記録と初期在庫も引く → T3。M4 基準日の条件 1 を外す → T5。M5 `after_completion_diff` が基準日を渡さない → T6。M6 `base_date` が NULL の行を完了日とみなす → T7。M7 初期在庫の検査を計数のある品だけにする → T12。M8 下限を開始日の年の 12/31 にするか 1 日ずらす → T4。M9 `after_completion_diff` に保存した `initial_stock_included` を渡さない → T12。
+mutation（実装の run で 1 つずつ注入して red を確かめ、戻す）: M1 評価数量を写しの在庫に戻す → T1・T2。M2 日付の比べを `>=` にする → T2。M3 計数の日付より後の「入っている」記録と初期在庫も引く → T3。M4 基準日の条件 1 を外す → T5。M5 `after_completion_diff` が基準日を渡さない → T6。M6 `base_date` が NULL の行を完了日とみなす → T7。M7 初期在庫の検査を計数のある品だけにする → T12。M8 下限を開始日の年の 12/31 にするか 1 日ずらす → T4。M9 `after_completion_diff` に保存した `initial_stock_included` を渡さない → T12。
 
 ## L3
 
