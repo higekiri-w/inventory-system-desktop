@@ -40,7 +40,7 @@ merge は helper 経由で、専用 record と手順は [merge-evidence](docs/ag
 
 - 質問・説明・調査・レビュー・計画の依頼は、その範囲の確認と報告を許可する。変更・修正の依頼は、範囲内のローカル編集と相応の検証を許可する。同じ作業・操作の範囲内で既存の明示承認を引き継ぎ、同じ承認を繰り返し求めない。
 - 破壊的・外部・高コスト・大きな範囲拡張は、その操作の明示承認がなければ確認する。一般的な「進めたい」は未解決 Human Gate の承認に読み替えない。
-- 未解決 Human Gate は冒頭に判断事項と全ての選択肢を示し、確認済み事実 → 未解決 gate → 選択肢 → 条件付き推奨の順で提示して owner の選択を待つ。推奨は confirmed / candidate / precondition-dependent を区別する。前提のowner判断やfootprint・依存・安全確認を終える前に、下流のlane・実装・file選択を確定扱いしない。
+- 未解決 Human Gate は冒頭に判断事項を示し、確認済みの事実・選べる道の全部・条件付きの推奨とその理由を添えて owner の選択を待つ（並べ方は問わない。Claude の書き方は CLAUDE.md）。推奨は confirmed / candidate / precondition-dependent を区別する。前提のowner判断やfootprint・依存・安全確認を終える前に、下流のlane・実装・file選択を確定扱いしない。
 - 許可済みの独立作業とレビュー可能な準備を終えてから残る承認を求める。Skill による停止は具体的な指示を引用し、推測で gate を増やさない。
 - 疲労は説明を短くする材料に限る。容量最適化の明示依頼がない限り、作業の中止・延期・縮小・単線化の理由にしない。
 - GitHub PR レビュー依頼は、その PR への指摘投稿を含む。label、thread 状態、Ready、merge、close、issue comment などは別の明示承認に従う。
