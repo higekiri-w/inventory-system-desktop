@@ -109,7 +109,7 @@ PLU の移行 filter（検索条件の `plu` と WHERE の PLU 条件）、`Prod
 
 #### db::plu_slot_repo（IO-01-D4 / SPEC-PLS-D1）
 
-`plu_slots` の ordered lookup と状態遷移だけを担当し、transaction は呼出側 BIZ-04 が所有する。
+`plu_slots` の ordered lookup と状態遷移、PLU の記録の読み方（精算回数と `app_settings` の 3 つの key 名）を担当し、transaction は呼出側（BIZ-04、restore では MNT-01）が所有する。
 
 ```rust
 pub fn list_slots(conn: &DbConnection) -> Result<Vec<PluSlot>, DbError>
@@ -117,7 +117,16 @@ pub fn find_slots_by_scanning_code(conn: &DbConnection, scanning_code: &str) -> 
 pub fn find_slot_by_memory_no(conn: &DbConnection, memory_no: i64) -> Result<Option<PluSlot>, DbError>
 pub fn find_min_free_slot(conn: &DbConnection) -> Result<Option<PluSlot>, DbError>
 pub fn update_slot(conn: &DbConnection, update: PluSlotUpdate<'_>) -> Result<(), DbError>
+pub fn replace_all_slots(conn: &DbConnection, slots: &[PluSlot]) -> Result<(), DbError>
+pub fn parse_settlement_no(value: &str) -> Option<i64>
+pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
+pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
+pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
 ```
+
+- `replace_all_slots`: 全行をいったん空き（`status='free'`・`scanning_code` が NULL）にしてから、渡された行を memory No. ごとに `update_slot` で書く（restore の引き継ぎ。[71 §71.7](71-mnt-backup.md) ステップ 6a）。行ごとに上書きするだけだと、同じ JAN の `reserved` / `active` が途中で 2 行になり、partial UNIQUE で落ちる。渡す行が全件であることは呼出側が確かめる。書く先に無い memory No. は `update_slot` の error
+- `parse_settlement_no`: 精算回数を 10 進の整数として読む（ASCII の数字だけ、`i64` に収まる、前の 0 を許す。読めなければ `None`）。BIZ-04 の照合（[33 §16.3](33-biz-plu-export-service.md)）と restore が同じ読み方をする
+- key 名の定数は [plu-tables](../db-design/plu-tables.md) の key の表の 3 つ。過去の migration は、その版の時点の key 名を literal で持つ
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
@@ -230,6 +239,22 @@ fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError>
 
 **入力例**: なし（引数なし）
 **出力例**: `[Product { product_code: "4976383262108", name: "ﾊﾏﾅｶ ｱﾐｱﾐ極太", plu_dirty: true, ... }]`
+
+**エラーハンドリング**:
+- SQL実行失敗 → DbError::QueryFailed(詳細)
+
+#### mark_all_plu_targets_dirty（D-176）
+
+**関数要求**: PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。restore が復元した DB に行う（[71 §71.7](71-mnt-backup.md) ステップ 6a）。条件は BIZ-04 の照合の missing・conflict と同じ plu_target=1（廃番の商品は廃番化で対象から外れている。[33 §16.6](33-biz-plu-export-service.md)）
+
+**シグネチャ**:
+```
+fn mark_all_plu_targets_dirty(conn: &DbConnection) -> Result<(), DbError>
+```
+
+**処理ステップ**:
+1. SQL実行: UPDATE products SET plu_dirty = 1 WHERE plu_target = 1（plu_exported_at・updated_at・対象でない商品は変えない）
+2. 対象が0件でもOk（エラーではない）
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)

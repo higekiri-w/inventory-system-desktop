@@ -9,7 +9,7 @@
 
 ### 役割
 
-SR-S4000 のスキャニング PLU 領域について、レジで観測した占有とアプリが管理する JAN 単位の予約をメモリ No. ごとに永続化する。アプリ管理スロットはアプリ、既存登録はレジを authority とし、空き判定には Z004 全スロットダンプの照合を必須とする（**BIZ-04-D3 / SPEC-PLS-D1、D2**）。照合は毎日の締めの SD の読取りで自動で行う（[33 §16.3](../function-design/33-biz-plu-export-service.md)、D-117 (3)）。アプリは枠を消さず、ある JAN の枠を別の JAN に使い回さない（D-117 (1)）。
+SR-S4000 のスキャニング PLU 領域について、レジで観測した占有とアプリが管理する JAN 単位の予約をメモリ No. ごとに永続化する。アプリ管理スロットはアプリ、既存登録はレジを authority とし、空き判定には Z004 全スロットダンプの照合を必須とする（**BIZ-04-D3 / SPEC-PLS-D1、D2**）。照合は毎日の締めの SD の読取りで自動で行う（[33 §16.3](../function-design/33-biz-plu-export-service.md)、D-117 (3)）。アプリは枠を消さず、ある JAN の枠を別の JAN に使い回さない（D-117 (1)）。DB の restore は、`plu_slots` の全行を下の `app_settings` の 3 つの key と 1 組で復元の前の DB から引き継ぎ、古い方へ戻さない（[71 §71.7](../function-design/71-mnt-backup.md) ステップ 6a、D-176）。
 
 ### カラム定義
 
@@ -71,13 +71,16 @@ migration v5 は table と partial UNIQUE index を作り、memory No. 217〜500
 - スナップショット照合、prepare、confirm を呼出側の同一 transaction 内で行う CRUD
 - `products.jan_code` との結合
 - status CHECK、範囲 CHECK、partial UNIQUE 違反を `DbError` に変換し、部分更新を残さない
+- 全行の置き換え（restore の引き継ぎ。先に全行を空きにしてから書き、同じ JAN の `reserved` / `active` が途中で 2 行にならないようにする）
+- 精算回数の読み方（ASCII の数字だけの 10 進の整数）と、下の `app_settings` の 3 つの key 名（BIZ-04 の照合と MNT-01 の restore が同じものを使う）
 
 ## app_settings の PLU スナップショットキー
 
 | key | value | 説明 |
 |---|---|---|
-| plu_register_snapshot_at | ISO 8601 timestamp | 最後に Z004 全スロット占有を照合した日時 |
-| plu_register_snapshot_settlement_no | 10 進の整数の文字列 | 最後に照合した Z004 の精算回数。これより小さい精算回数の Z004 は照合しない（古い SD。33 §16.3 手順 2）。照合の TX で更新する |
+| plu_register_snapshot_at | ISO 8601 timestamp | 最後に Z004 全スロット占有を照合した日時。restore は 1 組で引き継ぎ、引き継がないときは消す（71 §71.7 ステップ 6a） |
+| plu_register_snapshot_settlement_no | 10 進の整数の文字列 | 最後に照合した Z004 の精算回数。これより小さい精算回数の Z004 は照合しない（古い SD。33 §16.3 手順 2）。照合の TX で更新する。待つ印があるときは、最初に読んだ SD の精算回数を照合せずに覚える。restore は 1 組で引き継ぐ |
+| plu_register_snapshot_wait_next_close | 見ない（行があるかだけを見る） | 次の締めを待つ印。一度も照合していない DB（新しい PC）に戻した restore が置き、戻した後に最初に読んだ SD では照合しない。その SD の精算回数を覚えたときに消す（33 §16.3 手順 2、D-176 (2)） |
 
 一度も照合していない状態では prepare を `register_snapshot_required` で拒否する。照合は毎日の締めの SD の読取りで行い、店主が別に読む操作は無い（**BIZ-04-D3 / SPEC-PLS-D2、D-117 (3)**）。占有の件数は app_settings に置かず、照合の operation_logs にだけ残す。
 

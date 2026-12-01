@@ -3,6 +3,20 @@
 use super::{DbConnection, DbError};
 use rusqlite::{params, OptionalExtension};
 
+/// `app_settings` の PLU の記録の key（plu-tables の key の表）。`plu_slots` の全行と合わせて 1 組で、
+/// restore は 1 組で引き継ぐ（71 §71.7 ステップ 6a）。過去の migration はその版の key 名を literal で持つ
+pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
+pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
+/// 次の締めを待つ印（D-176 (2)）。値は見ず、行があるかだけを見る
+pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
+
+/// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）
+pub fn parse_settlement_no(value: &str) -> Option<i64> {
+    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluSlotStatus {
     Free,
@@ -141,10 +155,110 @@ pub fn update_slot(conn: &DbConnection, update: PluSlotUpdate<'_>) -> Result<(),
     Ok(())
 }
 
+/// 全行を、渡された行に置き換える（restore の引き継ぎ。71 §71.7 ステップ 6a）。TX は呼出し側が持ち、
+/// 渡す行が全件であることも呼出し側が確かめる（渡されなかった番号は空きになる）
+pub fn replace_all_slots(conn: &DbConnection, slots: &[PluSlot]) -> Result<(), DbError> {
+    // 先に全行を空きにする: 行ごとに上書きするだけだと、同じ JAN の reserved / active が途中で 2 行になり partial UNIQUE で落ちる
+    conn.execute("UPDATE plu_slots SET scanning_code=NULL, status='free'", [])?;
+    for slot in slots {
+        update_slot(
+            conn,
+            PluSlotUpdate {
+                memory_no: slot.memory_no,
+                scanning_code: slot.scanning_code.as_deref(),
+                status: slot.status,
+                reserved_at: slot.reserved_at.as_deref(),
+                activated_at: slot.activated_at.as_deref(),
+                updated_at: &slot.updated_at,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::test_support::setup_test_db;
+
+    #[test]
+    fn test_parse_settlement_no_req907_ascii_digits_only() {
+        // REQ-907 / 33 §16.3 手順 1（S2）: BIZ-04 の照合と restore が使う 1 か所の読み方
+        for (value, expected) in [
+            ("42", Some(42)),
+            ("0042", Some(42)),
+            ("0", Some(0)),
+            ("9223372036854775807", Some(i64::MAX)),
+            ("9223372036854775808", None),
+            ("", None),
+            ("+42", None),
+            ("-42", None),
+            (" 42", None),
+            ("4x", None),
+            ("４２", None),
+        ] {
+            assert_eq!(parse_settlement_no(value), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn test_replace_all_slots_req907_swaps_jan_between_slots_and_rolls_back() {
+        // REQ-907 / IO-01-D4（71 §71.7 ステップ 6a）: 2 つの枠の間で JAN が入れ替わる行の組を
+        // partial UNIQUE の違反なしに書き、渡されなかった番号は空きになり、TX の rollback で元の行に戻る
+        let (_dir, mut conn) = setup_test_db();
+        let put = |conn: &DbConnection, memory_no, code: Option<&str>, status| {
+            update_slot(
+                conn,
+                PluSlotUpdate {
+                    memory_no,
+                    scanning_code: code,
+                    status,
+                    reserved_at: None,
+                    activated_at: None,
+                    updated_at: "2026-11-01T00:00:00",
+                },
+            )
+            .unwrap();
+        };
+        put(&conn, 217, Some("JAN-A"), PluSlotStatus::Active);
+        put(&conn, 218, Some("JAN-B"), PluSlotStatus::Reserved);
+        put(&conn, 300, Some("LEFT"), PluSlotStatus::External);
+        let before = list_slots(&conn).unwrap();
+
+        // 入れ替えた全件（300 番は空き）。全部の列が渡した値になる
+        let mut swapped = before.clone();
+        swapped[0].scanning_code = Some("JAN-B".to_string());
+        swapped[1].scanning_code = Some("JAN-A".to_string());
+        swapped[1].reserved_at = Some("2026-11-02T00:00:00".to_string());
+        swapped[1].updated_at = "2026-11-03T00:00:00".to_string();
+        let at_300 = swapped
+            .iter()
+            .position(|slot| slot.memory_no == 300)
+            .unwrap();
+        swapped[at_300].scanning_code = None;
+        swapped[at_300].status = PluSlotStatus::Free;
+
+        let tx = conn.transaction().unwrap();
+        replace_all_slots(&tx, &swapped).unwrap();
+        assert_eq!(list_slots(&tx).unwrap(), swapped);
+        tx.rollback().unwrap();
+        assert_eq!(list_slots(&conn).unwrap(), before);
+
+        // 書く先に無い memory No. は error（握りつぶさない）。TX ごと戻る
+        let mut unknown = swapped.clone();
+        unknown[0].memory_no = 5_001;
+        let tx = conn.transaction().unwrap();
+        assert!(replace_all_slots(&tx, &unknown).is_err());
+        tx.rollback().unwrap();
+        assert_eq!(list_slots(&conn).unwrap(), before);
+
+        // 渡されなかった番号は空きになる（全件を渡すことは呼出し側が確かめる）
+        replace_all_slots(&conn, &swapped[..1]).unwrap();
+        assert_eq!(
+            find_slot_by_memory_no(&conn, 218).unwrap().unwrap().status,
+            PluSlotStatus::Free
+        );
+    }
 
     #[test]
     fn test_plu_slot_repo_req907_order_lookup_min_free_update_and_rollback() {
