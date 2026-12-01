@@ -1572,6 +1572,17 @@ Use concise ADR-style entries.
 - Revisit: PLU の file の行の形を変えるとき（(7) の実機の L3 を置き直す）。scan の時間が店の PC で待てない長さになったとき（(2) の読む本数）。restore の後の同じ日の SD で書出しが止まることが店で困るとき（Guarantee range）。照合済みの記録の持ち方を変えるとき（(3)）。
 - Superseded in part by: D-176（(3) の restore の文のうち、消すのが照合日時だけであることと、その日の照合の後の backup を restore すると書出しが止まること。Guarantee range の「D-160 (7) の穴。直さずに受け入れる」「同じ日の backup を restore した後は…止まる」「最初の照合より前に作った backup…」の文と、2 つの「PR #315 で塞ぐ」の文。Revisit の「restore の後の同じ日の SD で書出しが止まることが店で困るとき」。restore の側の位置〈`committed` の前〉・起動時の補完に足さないこと・migration で照合日時を消すこと・1 組を引き継がなかった restore の後に等しい精算回数の SD を照合しないことは残る）
 
+## D-174: 復元の通しの演習と PC の入れ替えの手順の owner の決定をまとめる: 演習は予行の日に演習だけの USB で、引越しは同じ版の MSI でレシートの写真と SD の原本の写しを写し、古い PC のアプリの 2 つの folder は照合の後に 14 日業務を続けてから消す（2026-11-30）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-959・TD-976・TD-978。Plan Packet `docs/plans/2026-11-27-restore-drill-runbook.md` の O1〜O7 を全部推奨どおり）
+- Context: D-162 (5) は通しの演習を初期投入の予行の data で行い、PC の入れ替え・故障の時の引越しの手順書も作ると決めた（TD-675・TD-842）。backup は DB だけ（71 §71.1）で、引越しで data folder の中の DB の外の物と古い PC の data をどう扱うかを決めた文書が無かった。
+- Decision: (1) 引越しの手順は [msi-distribution-runbook.md](msi-distribution-runbook.md) に「流れ 6: PC を入れ替える」として置く（O1）。(2) 演習は演習だけに使う USB メモリで行い、終わったら演習の folder と同じく保全する（O2。店に演習だけに使える空きの USB メモリがある、TD-978）。(3) 演習と引越しの記録は配布の記録と同じ repo の外の場所に 1 行（O3）。(4) 予定した入れ替え（古い PC が動く）では、`images/receipts/` と `pos-sources/` を新しい PC の data folder の同じ path へ写し、`offsite-backup.json` は写さず新しい PC で媒体を登録し直し、`logs/` と WebView の localStorage は写さない。PLU の確定待ちの書出しは入れ替えの前に古い PC で片付け、表示サイズと日報の folder は新しい PC で選び直す（O4）。新しい PC の入力の再開は照合が全部合った後の 1 か所。PC を失ったときは 71 §71.13 の本番の復元のまま（DB の外の物は失う）。切り替えの点と照合の手順は msi-distribution-runbook.md の [流れ 6](msi-distribution-runbook.md#流れ-6-pc-を入れ替える) が持つ。(5) 新しい PC へは古い PC が使っていた版と同じ MSI を入れる。版は古い PC が動けば「設定 → アプリ」、失っていれば最後に使っていたと分かる記録で決め、決められなければ入れない（O5）。(6) 古い PC の data folder と `%LOCALAPPDATA%` の folder は、新しい PC で流れ 6 の照合が合い 14 日業務を続けた後に消し、消す日まで古い PC を店の外へ出さない（O6）。古い PC そのものの処分（リセット・廃棄）はアプリの範囲の外（TD-976）。(7) 演習は初期投入の予行（[initial-load-runbook.md](initial-load-runbook.md) の流れ 2）の日に組み込む（O7）。
+- Why: (2) 店の控えの USB に予行の控えと目印を残さず、管理者の媒体に店の商品のデータを残さない。(4) レシートの写真は DB が相対 path で指すので同じ path へ写せば添付が開く。`pos-sources/` は D-111 の未決 A の「消さない」（TD-296）に合わせる。媒体の登録し直しは目印を引き継ぐ（71 §71.11.2 手順 4）。WebView の保存は WebView2 の内部の形で、丸ごとの写しが新しい PC で読めるかは未実測。(5) 復元と版の更新（migration）を同じ時に重ねない。(6) 新しい PC で不具合が出たときに古い PC から引き直せる間を残す。(7) 流れ 2 の手順 3〜7 の同じ日に収まり、予行の data を作り直さない。
+- Alternatives: (1) 新しい file・71 §71.13 の表に段を足す。(2) 店の控えの USB・管理者の手元の USB。(3) 回答台帳・PR の comment。(4) receipts と `pos-sources/` を捨てる; `offsite-backup.json`・`logs/`・`%LOCALAPPDATA%` の folder を丸ごと写す。(5) 最新の版の MSI。(6) 照合が合ったらすぐ消す; 古い PC をそのまま保管する。(7) 流れ 2 を別の日に手順 1 からもう一度流す。
+- Guarantee range: 写す物は管理者が folder を写す（写す機能は無い）。古い PC を消した後は、写さなかった `logs/` と WebView の localStorage は戻らない。PC を失ったときは実際に戻した控えの時点まで戻り、DB の外の物は失う。新しい PC には引き継ぐ PLU の照合が無いので、戻した日は、次の締めの後の SD を読むまで PLU を書き出さない（TD-982。TD-975 を改めた）。2 つの folder の外に古い PC に残る物（既定でない保存先・流れ 3 の写し）の扱いは PC そのものの処分と同じく範囲の外。
+- Compatibility: docs だけ。D-162 は変えない（(5) の手順書の中身をここで決めた）。71 §71.13 の本番の復元の中身は変えない。
+- Revisit: DB の外の物を写す機能を入れるとき。
+
 ## D-175: 画面の振舞いは使い手の操作から自然に期待する結果を正とし、review の指摘で設計を変える直しは owner が選ぶ（2026-11-27）
 
 - Status: accepted（owner の原則と決定、repo 外の回答台帳 TD-936・TD-937・TD-939・TD-942・TD-943・TD-944・TD-945・TD-946）
