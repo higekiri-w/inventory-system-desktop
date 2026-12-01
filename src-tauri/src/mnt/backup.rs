@@ -648,7 +648,12 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
     Ok(get_backup_setting(conn, "backup_path")?
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| app_data.join("backups")))
+        .unwrap_or_else(|| default_backup_dir(app_data)))
+}
+
+/// 既定の保存先 `{app_data}/backups`（71 §71.9。設定が空のときと、起動の控えで設定を読めないときに使う）
+pub fn default_backup_dir(app_data: &Path) -> PathBuf {
+    app_data.join("backups")
 }
 
 /// SQLiteデータベースの安全なバックアップを作成する
@@ -775,10 +780,11 @@ fn create_backup_with(
     // 公開の後の失敗: 検査済みの正式名は残る（§71.4 のエラーハンドリング）
     let sync_failed =
         |e: String| DbError::QueryFailed(format!("バックアップの公開の確定に失敗: {}", e));
+    let synced = ops.sync_parent(&published).map_err(|e| e.to_string());
+    // test の注入は本物の結果に合流させ、本番と同じ失敗の扱いを通す
     #[cfg(test)]
-    run_step_hook("published", &published).map_err(sync_failed)?;
-    ops.sync_parent(&published)
-        .map_err(|e| sync_failed(e.to_string()))?;
+    let synced = synced.and_then(|()| run_step_hook("sync_parent", &published));
+    synced.map_err(sync_failed)?;
 
     // 5. ファイルサイズ取得（実体の path の正式名）
     let size_bytes = read_metadata(&published)
@@ -1600,7 +1606,13 @@ mod tests {
         let old = rusqlite::Connection::open(dir.path().join("old.db")).unwrap();
         db::migration::migrate_up_to(&old, app_max - 1).unwrap();
         db::system_repo::upsert_setting(&old, "backup_path", backup_dir.to_str().unwrap()).unwrap();
-        let backup = create_backup(&old, &backup_dir).unwrap();
+        // fixture の控えは固定の名前にし、復元の中で作られうる控え（今の時刻の名前）と重ねない
+        let fixed = chrono::NaiveDate::from_ymd_opt(2020, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let backup =
+            create_backup_with(&old, &backup_dir, &StdRestoreFileOps, fixed, false).unwrap();
         drop(old);
 
         let app_data = dir.path().join("app_data");

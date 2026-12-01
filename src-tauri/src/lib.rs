@@ -172,8 +172,8 @@ where
 ///
 /// 設定の保存先で作れない・設定を読めないときは既定の `{app_data}/backups` で作り、既定でも作れなければ
 /// `Err`（呼ぶ側は migrate しない）。`backup_enabled` を見ず、`cleanup_old_backups` を呼ばない。
-// ponytail: 止まる起動を繰り返すと起動のたびに控えが増える（保持日数で消える）。運用で再起動の繰返しが
-// 起きたら、同じ日・同じ版の控えがあれば作らない形にする
+// ponytail: 止まる起動を繰り返すと起動のたびに控えが増える（設定の保存先の控えは、通常の保持日数の掃除が
+// 走ったときに対象になる）。運用で再起動の繰返しが起きたら、同じ日・同じ版の控えがあれば作らない形にする
 fn backup_before_migration(
     conn: &db::DbConnection,
     app_data: &std::path::Path,
@@ -196,7 +196,7 @@ fn backup_before_migration(
             details.push_str(&format!("、設定の読取り: {error}"));
         }
     }
-    let default_dir = app_data.join("backups");
+    let default_dir = mnt::backup::default_backup_dir(app_data);
     if !dirs.contains(&default_dir) {
         dirs.push(default_dir);
     }
@@ -1702,6 +1702,16 @@ mod bindings_generation_tests {
                 "{case}: {attempts}"
             );
             assert!(attempts.ends_with('）'), "{case}: 理由が要る: {attempts}");
+            // file を置いて塞いだ保存先ごとに、控えの作成の失敗の理由がそのまま入る（空の理由で通さない）
+            let blocked =
+                std::iter::once(&default_dir).chain((case == "both_files").then_some(&configured));
+            for place in blocked {
+                let reason = format!(
+                    "{}（バックアップディレクトリの作成に失敗: ",
+                    place.display()
+                );
+                assert!(attempts.contains(&reason), "{case}: {attempts}");
+            }
             assert_eq!(logical_state(&db_path), before, "{case}: DB は変わらない");
             // どちらの保存先にも正式名も作業名も残らない（置いた file のまま）
             assert_eq!(std::fs::read(&default_dir).unwrap(), b"synthetic file");
@@ -1744,7 +1754,7 @@ mod bindings_generation_tests {
             // 設定の保存先（1 回目の公開）の後の親 directory の sync だけを失敗にする
             let mut first_publish = case == "sync_parent_failure";
             let _hook = crate::mnt::backup::set_step_hook(move |step, _path| {
-                if step == "published" && std::mem::take(&mut first_publish) {
+                if step == "sync_parent" && std::mem::take(&mut first_publish) {
                     return Err("injected sync_parent failure".to_string());
                 }
                 Ok(())
