@@ -66,7 +66,7 @@ DSR-16 との関係: 段 1 は線を引かずその役割の領域だけに使�
 |---|---|---|---|---|
 | focus ring | 操作 | 段に数えない（部品の状態） | `--ring` は `--primary` と同じ値。枠を持つ部品は focus で 1px の枠が `border-ring` になり透過の ring を添える。枠の無い部品（button・accordion・scroll-area）と、focus の前後で枠の色が変わらない部品（checked の checkbox・選んだ選択カード・押された toggle）は不透明な `focus-visible:ring-ring`（DSR-22 の 3:1、UI_TECH_STACK §5.4、D-094） | 済 |
 | 操作枠（入力欄・outline ボタンの枠） | ふつう・補足 | 段に数えない（DSR-22 の 3:1） | `--border-strong` | 済 |
-| 保存中のボタン（部品自身の busy） | 元の役割のまま（保存ボタンなら操作） | 元の段のまま。spinner と「保存中...」の文言を添える（02 ⑥ Spinner） | 入庫・手動販売ほかの保存ボタン、棚卸しの確定ボタン | 済 |
+| 保存中のボタン（部品自身の busy） | 元の役割のまま（保存ボタンなら操作） | 元の段のまま。spinner と「保存中...」の文言を添える（02 ⑥ Spinner） | 入庫・手動販売ほかの保存ボタン | 済 |
 | 待ちの spinner（取込み中・照合中の大きな spinner） | 進行中 | 段に数えない | `Loader2` の `text-ongoing`（32px） | 済 |
 | 進み具合の棒 | 作業の進み（棚卸し・整合性チェック）は進行中、比率（月次の部門比率）はふつう・補足 | 段に数えない | `progress` の棒は既定で `bg-ongoing`。部門比率は `indicatorClassName="bg-muted-foreground"` | 済 |
 | checkbox・radio の checked | 操作 | 段に数えない（小さな塗り） | `checkbox` の checked は `bg-primary`、ネイティブの radio・checkbox は `accent-primary` | 済 |
