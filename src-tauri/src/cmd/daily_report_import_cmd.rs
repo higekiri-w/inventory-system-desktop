@@ -2,6 +2,7 @@
 //!
 //! CMD層は薄いラッパー。token/cache管理とBizError→CmdError変換のみを持つ。
 
+use crate::biz::csv_import_service::ImportResult;
 use crate::biz::daily_report_import_service::{
     self, CachedDailyReportPreview, DailyReportImportResult, DailyReportImportRow,
     DailyReportInputFile, DailyReportPreviewData, DailyReportRollbackResult, DailyReportSdScan,
@@ -140,7 +141,7 @@ fn scan_register_sd_with_state(
         }
         Some(path) => DailyReportSdSelection::Selected(PathBuf::from(path)),
     };
-    let (mut result, plu_snapshot_skipped_older) = {
+    let (result, plu_snapshot_skipped_older) = {
         let mut conn = state
             .db
             .lock()
@@ -152,11 +153,16 @@ fn scan_register_sd_with_state(
             app_data_dir,
         )
         .map_err(CmdError::from)?;
-        // 手順 2a: 同じ DB 接続のまま PLU の占有を照合する。失敗は scan の失敗にしない（前回の照合を保つ）
-        let refresh = plu_export_service::refresh_plu_register_snapshot_from_sd(
-            &mut conn,
-            &result.snapshot.plu_register_z004s,
-        );
+        // 手順 2a: 同じ DB 接続のまま PLU の占有を照合する。失敗は scan の失敗にしない（前回の照合を保つ）。
+        // Z004 は一括取込み（§45.6c の (B)）も使うので snapshot に残す
+        let z004_bytes: Vec<Vec<u8>> = result
+            .snapshot
+            .z004_files
+            .iter()
+            .map(|file| file.bytes.clone())
+            .collect();
+        let refresh =
+            plu_export_service::refresh_plu_register_snapshot_from_sd(&mut conn, &z004_bytes);
         let skipped_older = match refresh {
             Ok(refresh) => matches!(refresh, PluRegisterSnapshotRefresh::SkippedOlder),
             Err(error) => {
@@ -166,8 +172,6 @@ fn scan_register_sd_with_state(
         };
         (result, skipped_older)
     };
-    // Z004 の bytes を cache に残さない
-    result.snapshot.plu_register_z004s = Vec::new();
     let scan_token = uuid::Uuid::new_v4().to_string();
     let mut cache = state
         .register_sd_scan_cache
@@ -343,6 +347,8 @@ fn commit_daily_report_import_with_state(
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct RegisterSdBulkResponse {
     pub items: Vec<RegisterSdBulkItemDto>,
+    /// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
+    pub z004_new_count: i64,
 }
 
 #[derive(Debug, serde::Serialize, specta::Type)]
@@ -355,6 +361,7 @@ pub struct RegisterSdBulkItemDto {
 #[serde(tag = "type")]
 pub enum RegisterSdBulkOutcomeDto {
     ImportedDailyReport(DailyReportImportResult),
+    ImportedZ004(ImportResult),
     ImportedEj(EjImportResult),
     Skipped {
         message: String,
@@ -390,7 +397,12 @@ pub fn commit_register_sd_bulk_import(
         .path()
         .app_data_dir()
         .map_err(|e| CmdError::internal("アプリデータの保存先を取得できませんでした", e))?;
-    commit_bulk_with_state(&state, &snapshot, &app_data_dir)
+    commit_bulk_with_state(
+        &state,
+        &snapshot,
+        &app_data_dir,
+        chrono::Local::now().date_naive(),
+    )
 }
 
 /// §45.6c 手順 1: scan の snapshot を取る（無い・30 分超は §45.6b 手順 2 と同じ kind・文）。snapshot は消さない
@@ -433,6 +445,7 @@ fn commit_bulk_with_state(
     state: &AppState,
     snapshot: &DailyReportSdScanSnapshot,
     app_data_dir: &Path,
+    today: chrono::NaiveDate,
 ) -> Result<RegisterSdBulkResponse, CmdError> {
     let mut conn = state
         .db
@@ -442,6 +455,7 @@ fn commit_bulk_with_state(
         &mut conn,
         snapshot,
         app_data_dir,
+        today,
     )
     .map_err(CmdError::from)?;
     let items = result
@@ -452,6 +466,9 @@ fn commit_bulk_with_state(
             outcome: match item.outcome {
                 RegisterSdBulkOutcome::ImportedDailyReport(result) => {
                     RegisterSdBulkOutcomeDto::ImportedDailyReport(result)
+                }
+                RegisterSdBulkOutcome::ImportedZ004(result) => {
+                    RegisterSdBulkOutcomeDto::ImportedZ004(result)
                 }
                 RegisterSdBulkOutcome::ImportedEj(result) => {
                     RegisterSdBulkOutcomeDto::ImportedEj(result)
@@ -473,7 +490,10 @@ fn commit_bulk_with_state(
             },
         })
         .collect();
-    Ok(RegisterSdBulkResponse { items })
+    Ok(RegisterSdBulkResponse {
+        items,
+        z004_new_count: result.z004_new_count,
+    })
 }
 
 // TX の間に window の close を受けられるよう main thread の外で動かす（45 §45.4 の「実行の thread」）。
@@ -1002,7 +1022,8 @@ mod tests {
             files_by_candidate,
             ej_files: Vec::new(),
             ej_unreadable_files: Vec::new(),
-            plu_register_z004s: Vec::new(),
+            z004_files: Vec::new(),
+            z004_unreadable_files: Vec::new(),
         }
     }
 
@@ -1173,7 +1194,7 @@ mod tests {
         let snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
         let app = dir.path().join("app-as-file");
         std::fs::write(&app, b"x").unwrap();
-        let response = commit_bulk_with_state(&state, &snapshot, &app).unwrap();
+        let response = commit_bulk_with_state(&state, &snapshot, &app, today()).unwrap();
         match &response.items[0].outcome {
             RegisterSdBulkOutcomeDto::Failed { kind, message } => {
                 assert_eq!(*kind, CmdErrorKind::Internal);
@@ -1186,6 +1207,46 @@ mod tests {
         }
         // snapshot は消さない（同じ token でやり直せる）
         assert!(scan_snapshot(&state, &scan.scan_token).is_ok());
+    }
+
+    #[test]
+    fn test_daily_report_cmd_req401_bulk_z004_wire_shape() {
+        // REQ-401 / CMD-12-D2 §45.6c（Test Plan K1）: Z004 の source と ImportedZ004 は `type` の tag と field を同じ object に
+        // 並べ、結果の数 z004_new_count を応答に持つ
+        let response = RegisterSdBulkResponse {
+            items: vec![RegisterSdBulkItemDto {
+                source: RegisterSdBulkSource::Z004 {
+                    sd_relative_path: "XZ\\2026\\03\\Z004_21 .CSV".to_string(),
+                    settlement_date: Some("2026-03-21".to_string()),
+                },
+                outcome: RegisterSdBulkOutcomeDto::ImportedZ004(ImportResult {
+                    csv_import_id: 7,
+                    status: crate::db::sales_repo::CsvImportStatus::CompletedPartial,
+                    total_items: 2,
+                    total_amount: 300,
+                    skipped_count: 1,
+                    settlement_gaps: Vec::new(),
+                    settlement_date_after_today: false,
+                    recheck_targets: Vec::new(),
+                }),
+            }],
+            z004_new_count: 3,
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value["items"][0]["source"],
+            serde_json::json!({
+                "type": "Z004",
+                "sd_relative_path": "XZ\\2026\\03\\Z004_21 .CSV",
+                "settlement_date": "2026-03-21",
+            })
+        );
+        let outcome = &value["items"][0]["outcome"];
+        assert_eq!(outcome["type"], "ImportedZ004");
+        assert_eq!(outcome["csv_import_id"], 7);
+        assert_eq!(outcome["status"], "completed_partial");
+        assert_eq!(outcome["skipped_count"], 1);
+        assert_eq!(value["z004_new_count"], 3);
     }
 
     #[test]
@@ -1226,8 +1287,8 @@ mod tests {
 
     #[test]
     fn test_scan_register_sd_req907_refreshes_snapshot_and_reports_skipped_older() {
-        // REQ-907 / CMD-12 §45.6a 手順 2a: 照合の結果に関わらず scan は成功し、SkippedOlder のときだけ flag が true。
-        // Z004 の bytes を cache に残さない
+        // REQ-907・REQ-401 / CMD-12 §45.6a 手順 2a（Test Plan Z4）: 照合の結果に関わらず scan は成功し、SkippedOlder の
+        // ときだけ flag が true。45 §45.6c の (B) で一括取込みが使うので、照合の後も Z004 を相対 path つきで cache に残す
         let (dir, state) = app_state();
         let root = sd_tree(&dir.path().join("sd"), "2026-03-21", "0005");
         let z004_path = root.join("XZ").join("2026").join("03").join("Z004_21 .CSV");
@@ -1248,7 +1309,7 @@ mod tests {
                 .unwrap()
         };
         let scan = |bytes: Vec<u8>| {
-            std::fs::write(&z004_path, bytes).unwrap();
+            std::fs::write(&z004_path, &bytes).unwrap();
             let response =
                 scan_register_sd_with_state(&state, selected.clone(), today(), None).unwrap();
             assert_eq!(
@@ -1257,7 +1318,12 @@ mod tests {
                 "日報の候補は照合に関わらず返る"
             );
             let cache = state.register_sd_scan_cache.lock().unwrap();
-            assert!(cache[&response.scan_token].plu_register_z004s.is_empty());
+            let kept: Vec<(&str, &[u8])> = cache[&response.scan_token]
+                .z004_files
+                .iter()
+                .map(|file| (file.sd_relative_path.as_str(), file.bytes.as_slice()))
+                .collect();
+            assert_eq!(kept, [("XZ\\2026\\03\\Z004_21 .CSV", bytes.as_slice())]);
             response.plu_snapshot_skipped_older
         };
 

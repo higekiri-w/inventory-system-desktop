@@ -13,8 +13,8 @@ import { RecheckTargetList } from "@/features/stocktake/components/RecheckTarget
 import type { CountRecoveryTarget, ImportResult, RollbackResult } from "@/lib/bindings";
 import { RollbackConfirmDialog } from "./RollbackConfirmDialog";
 
-/** 55: 要再確認の一覧の各行から 73 の「今の数を入れる」の入口（棚卸しの画面）へ進む */
-function RecheckTargets({ targets }: { targets: readonly CountRecoveryTarget[] }) {
+/** 55: 要再確認の一覧の各行から 73 の「今の数を入れる」の入口（棚卸しの画面）へ進む（SD の一括取込みの Z004 の結果も使う。UI-07-D17） */
+export function RecheckTargets({ targets }: { targets: readonly CountRecoveryTarget[] }) {
   return (
     <RecheckTargetList
       title="数え直しが必要な商品"

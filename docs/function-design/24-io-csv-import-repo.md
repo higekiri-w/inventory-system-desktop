@@ -250,6 +250,22 @@ fn find_blocking_import_by_file_hash(conn: &DbConnection, file_hash: &str) -> Re
 
 ---
 
+### 14.6a exists_csv_import_by_file_hash（D-172）
+
+**関数要求**: 指定の `file_hash` の csv_imports が状態に依らず 1 件でもあるか（取り消した〈`rolled_back`〉取込みを含む）を返す。SD の一括取込みが Z004 を項目にするかの判定（[37 §37.10](37-biz-daily-report-import-service.md) 手順 1 (b) の (i)。取り消した Z004 を一括が入れ直さない、owner の決定 TD-925）の専用で、呼び手は `biz::daily_report_import_service` だけ。重複取込みの拒否（§14.6、active だけ）には使わない。wire に出さない（`pub(crate)`）。
+
+**シグネチャ**:
+```
+pub(crate) fn exists_csv_import_by_file_hash(conn: &DbConnection, file_hash: &str) -> Result<bool, DbError>
+```
+
+**SQL方針**: `SELECT EXISTS (SELECT 1 FROM csv_imports WHERE file_hash = ?)`。`file_hash` は IO-02 の raw bytes の SHA-256（64 桁の小文字の hex）と同じ作り方を BIZ が渡す。index を足さない（取込みは 1 日 1〜2 行の表で、一括を押すたびに窓の中の Z004 の本数だけ呼ぶ。件数と時間は未実測）。
+
+**エラーハンドリング**:
+- SQL実行失敗 → DbError::QueryFailed(詳細)
+
+---
+
 ### 14.7 find_imports_by_settlement_date
 
 **関数要求**: settlement_date で有効な csv_imports を全件検索する。呼ぶのは test だけ（同日追加の確認は D-118 の b1 で Z004 から外れ、production の呼出しは無い。関数を外すかは code の lane）。
@@ -822,3 +838,4 @@ fn list_ej_number_gaps(conn: &DbConnection) -> Result<Vec<EjNumberGap>, DbError>
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | §14.7 の関数要求を、呼ぶのが test だけの今の形に直し、同日追加の確認の文を外した。 |
 | 2026-11-20 | sd-bulk-ej-runtime-a1（実装、PR #294） | §14.25 の保存の分（`NewEjRecord`・`EjNumberGap`・mode・kind の enum、`find_ej_record_texts`・`insert_ej_record`・`list_ej_number_gaps`。`src-tauri/src/db/ej_repo.rs`）を実装し、閲覧の分に (A-2) の未実装の印を残した。§14.18b を消した（BIZ-08-D8 は取得済みの同じ日の一覧の行で決める。37 §37.10）。 |
 | 2026-11-25 | ej-receipts-a2（実装、PR #305） | §14.25 の閲覧の分（`EjRecordSummary`・`EjRecordDetail`・`EjRecordRef`、5 つの関数と mode・kind を読む match）を実装し、(A-2) の未実装の印を外した。`list_ej_records_on_date`・`find_ej_adjacent_dates` のシグネチャに翌日の `next_date` を足した（SQL 方針の `?2` を BIZ が渡す形。SQL 方針は変えていない）。 |
+| 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | §14.6a `exists_csv_import_by_file_hash` を足した（SD の一括取込みの Z004 の対象の判定、D-172。[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |

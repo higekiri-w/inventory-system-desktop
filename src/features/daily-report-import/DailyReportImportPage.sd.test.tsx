@@ -90,6 +90,8 @@ function makeScan(
     scanned_from: "2026-02-20",
     candidates,
     skipped_unknown_count: skipped,
+    z004_new_count: 0,
+    z004_unreadable_count: 0,
     tidy_failure: tidyFailure,
     ej: null,
   };
@@ -188,7 +190,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
         key === "A" ? 1 : 0,
       );
     }
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it("REQ-401 / UI-07-D15 (2): shows do-not-remove text while scanning", async () => {
@@ -326,7 +328,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
         "取り込める精算はありません。取り込めない精算が 2 件あります（「ファイルがそろっていません」「読めません」の行）。",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -335,16 +337,23 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
       "only imported",
       makeScan([candidate("A", "Imported"), candidate("B", "SameSettlementImported")]),
     ],
-  ])("REQ-401 / UI-07-D15 (3)(c): %s shows 新しい精算はありません", async (_label, scan) => {
+  ])("REQ-401 / UI-07-D15 (3)(c): %s shows 新しい日報はありません", async (_label, scan) => {
     await scanWith(scan);
-    expect(screen.getByText("新しい精算はありません")).toBeInTheDocument();
+    expect(screen.getByText("新しい日報はありません")).toBeInTheDocument();
     expect(screen.getByText(READ_DONE)).toBeInTheDocument();
+  });
+
+  it("U1 REQ-401 / UI-07-D17（TD-997）: 日報が取込み済みで Z004 だけが新しいとき、一覧の下に取り込める本数が出て「まとめて取り込む」が押せる", async () => {
+    await scanWith({ ...makeScan([candidate("A", "Imported")]), z004_new_count: 1 });
+    expect(screen.getByText("新しい日報はありません")).toBeInTheDocument();
+    expect(screen.getByText("商品別の売上（Z004）: 取り込める売上 1 本")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "まとめて取り込む" })).toBeEnabled();
   });
 
   it("REQ-401 / UI-07-D15 (3)(a): an importable row hides the summary text even with an unreadable row", async () => {
     await scanWith(makeScan([candidate("A", "NotImported"), candidate("B", "Unreadable")]));
     expect(screen.queryByText(/取り込める精算はありません/)).not.toBeInTheDocument();
-    expect(screen.queryByText("新しい精算はありません")).not.toBeInTheDocument();
+    expect(screen.queryByText("新しい日報はありません")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -600,6 +609,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
     resolveBulk({
       status: "ok",
       data: {
+        z004_new_count: 0,
         items: [
           {
             source: { type: "DailyReport", candidate_key: "A", report_date: "2026-03-21" },
@@ -626,7 +636,8 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
       expect(onBlockingChange).toHaveBeenLastCalledWith(false);
     });
     expect(screen.getByRole("button", { name: "まとめて取り込む" })).toBeEnabled();
-    // REQ-908 I2: 一括の成功は C26（C10 の 3 key + 控えの prefix。UI_TECH_STACK §2.5）
+    // REQ-908 I2・REQ-401 U5: 一括の成功は C26（C10 の 3 key + 控えの prefix + C8 の重ならない key。UI_TECH_STACK §2.5）を
+    // 1 回ずつ（hook が別に csvImportCommit を呼ぶと同じ key が 2 度出て一致しない）
     expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.sdBulkImport());
   });
 
@@ -665,7 +676,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
   it("REQ-401 / UI-07-D17（Final round 1 #2）: 「1 件ずつ確かめてください」の「確認する」は、SD を読み直さずに保持中の scan_token とその行の candidate_key で個別の preview へ進む", async () => {
     mockBulk.mockResolvedValueOnce({
       status: "ok",
-      data: { items: [IMPORTED_A, NEEDS_B, ejItem(3)] },
+      data: { z004_new_count: 0, items: [IMPORTED_A, NEEDS_B, ejItem(3)] },
     });
     const user = await scanWith({
       ...makeScan([candidate("A", "NotImported"), candidate("B", "NotImported", "21", null)]),
@@ -691,10 +702,14 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
 
   it("REQ-401 / UI-07-D17（Final round 1 #2、closure round 2 #1 (b)）: 同じ scan で一括を 2 回押した後に戻った一覧でも、1 回目に入った束は取込み済み", async () => {
     mockBulk
-      .mockResolvedValueOnce({ status: "ok", data: { items: [IMPORTED_A, NEEDS_B, ejItem(3)] } })
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: { z004_new_count: 0, items: [IMPORTED_A, NEEDS_B, ejItem(3)] },
+      })
       .mockResolvedValueOnce({
         status: "ok",
         data: {
+          z004_new_count: 0,
           items: [
             { source: IMPORTED_A.source, outcome: { type: "Skipped", message: "取込み済みです" } },
             NEEDS_B,
@@ -727,7 +742,10 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
   });
 
   it("U1 REQ-401 / UI-07-D17（closure round 2 #1）: 日報も控えも全部入った後は、同じ scan の「まとめて取り込む」を押せない", async () => {
-    mockBulk.mockResolvedValueOnce({ status: "ok", data: { items: [IMPORTED_A, ejItem(3)] } });
+    mockBulk.mockResolvedValueOnce({
+      status: "ok",
+      data: { z004_new_count: 0, items: [IMPORTED_A, ejItem(3)] },
+    });
     const user = await scanWith({ ...makeScan([candidate("A", "NotImported")]), ej: EJ_NEW_3 });
     const bulk = screen.getByRole("button", { name: "まとめて取り込む" });
     expect(bulk).toBeEnabled();

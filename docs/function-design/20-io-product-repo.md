@@ -152,6 +152,20 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 - 外部キー制約違反（department_id不正）→ DbError::ForeignKeyViolation(詳細)
 - その他SQL実行失敗 → DbError::QueryFailed(詳細)
 
+#### find_first_product_created_date（D-172）
+
+**関数要求**: 最初の商品の登録日（`products.created_at` の最小の先頭 10 文字、`YYYY-MM-DD`）を返す。商品が 0 件なら None。SD の一括取込みが運用開始の前の Z004 を飛ばす境の日（[37 §37.10](37-biz-daily-report-import-service.md) 手順 1 (b)）の専用で、呼び手は `biz::daily_report_import_service` だけ。wire に出さない（`pub(crate)`）
+
+**シグネチャ**:
+```
+pub(crate) fn find_first_product_created_date(conn: &DbConnection) -> Result<Option<String>, DbError>
+```
+
+**SQL方針**: `SELECT substr(MIN(created_at), 1, 10) FROM products`。`created_at` は `insert_product` が PC の local の時刻を `%Y-%m-%dT%H:%M:%S` の同じ形で書くので、辞書順の最小が時刻の最小になる。`created_at` を更新する文と、本番の経路で products の行を消す文は無い（廃番は `is_discontinued`）ので、境の日は商品を足しても動かない。index を足さない（商品の数は店の取扱いの数で、一括を押すたびに 1 回呼ぶ）。
+
+**エラーハンドリング**:
+- SQL実行失敗 → DbError::QueryFailed(詳細)
+
 #### update_product
 
 **関数要求**: 商品の指定フィールドを更新する
