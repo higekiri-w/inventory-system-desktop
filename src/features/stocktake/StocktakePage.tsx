@@ -63,6 +63,7 @@ import {
 } from "@/features/stock-inquiry/lib/format-stock-display";
 import {
   commands,
+  type CompletionBlockReason,
   type CountRecoveryTarget,
   type LastStocktakeSummary,
   type ProductStockUnit,
@@ -1794,6 +1795,31 @@ export function settlementPendingHintLines(hint: SettlementPendingHint | null): 
   ];
 }
 
+/**
+ * 73 の「完了」: completion_blocked の理由を block_reason ごとの group に分ける（出す順。品の無い group は出さないが、
+ * 商品に依らない精算の案内〈`settlement_pending`〉があれば「取り込んでいない精算がある」は品が無くても出す。D-167）
+ */
+export function completionBlockedGroups(recovery: StocktakeRecovery) {
+  return (
+    [
+      ["recheck", "数え直しが必要"],
+      ["uncounted", "まだ数えていない"],
+      ["settlement_pending", "取り込んでいない精算がある"],
+      ["initial_stock_after_base_date", "基準日の後に登録した初期在庫"],
+    ] as const satisfies readonly (readonly [CompletionBlockReason, string])[]
+  )
+    .map(([reason, title]) => ({
+      reason,
+      title,
+      targets: recovery.targets.filter((target) => target.block_reason === reason),
+    }))
+    .filter(
+      (group) =>
+        group.targets.length > 0 ||
+        (group.reason === "settlement_pending" && recovery.settlement_pending !== null),
+    );
+}
+
 interface CompletionBlockedPanelProps {
   recovery: StocktakeRecovery;
   disabled: boolean;
@@ -1810,12 +1836,13 @@ function CompletionBlockedPanel({
 }: CompletionBlockedPanelProps) {
   const [zeroDate, setZeroDate] = useState(getLocalDateString());
   const [confirmZeroAll, setConfirmZeroAll] = useState(false);
-  const recheck = recovery.targets.filter((target) => target.block_reason === "recheck");
-  const uncounted = recovery.targets.filter((target) => target.block_reason === "uncounted");
-  const pending = recovery.targets.filter((target) => target.block_reason === "settlement_pending");
-  const initialStock = recovery.targets.filter(
-    (target) => target.block_reason === "initial_stock_after_base_date",
-  );
+  const groups = completionBlockedGroups(recovery);
+  const group = (reason: CompletionBlockReason) => groups.find((each) => each.reason === reason);
+  const recheck = group("recheck");
+  const uncounted = group("uncounted");
+  const pending = group("settlement_pending");
+  const initialStock = group("initial_stock_after_base_date");
+  const uncountedTargets = uncounted?.targets ?? [];
   const hintLines = settlementPendingHintLines(recovery.settlement_pending);
   const today = getLocalDateString();
 
@@ -1829,9 +1856,9 @@ function CompletionBlockedPanel({
         棚卸しを確定できません。次の理由を片付けてください
       </h2>
 
-      {recheck.length > 0 ? (
-        <BlockGroup title="数え直しが必要">
-          {recheck.map((target) => (
+      {recheck !== undefined ? (
+        <BlockGroup title={recheck.title}>
+          {recheck.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -1855,8 +1882,8 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {uncounted.length > 0 ? (
-        <BlockGroup title="まだ数えていない">
+      {uncounted !== undefined ? (
+        <BlockGroup title={uncounted.title}>
           <li className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
               <Label htmlFor="stocktake-zero-date">0 にする日付</Label>
@@ -1882,7 +1909,7 @@ function CompletionBlockedPanel({
               残りをまとめて 0 にする
             </Button>
           </li>
-          {uncounted.map((target) => (
+          {uncounted.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -1902,15 +1929,15 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {/* 基準日の条件 1 は商品に依らないので、target が無くても hint があれば出す（D-167） */}
-      {pending.length > 0 || recovery.settlement_pending !== null ? (
-        <BlockGroup title="取り込んでいない精算がある">
+      {/* 基準日の条件 1 は商品に依らないので、target が無くても hint があれば出す（D-167。completionBlockedGroups） */}
+      {pending !== undefined ? (
+        <BlockGroup title={pending.title}>
           {hintLines.map((line) => (
             <li key={line} className="font-medium">
               {line}
             </li>
           ))}
-          {pending.map((target) => (
+          {pending.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span>{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -1919,10 +1946,10 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {initialStock.length > 0 ? (
-        <BlockGroup title="基準日の後に登録した初期在庫">
+      {initialStock !== undefined ? (
+        <BlockGroup title={initialStock.title}>
           <li className="font-medium">「棚卸しを確定する」で商品ごとに選んでください</li>
-          {initialStock.map((target) => (
+          {initialStock.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span>{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -1936,7 +1963,7 @@ function CompletionBlockedPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>残りをまとめて 0 にしますか</AlertDialogTitle>
             <AlertDialogDescription>
-              まだ数えていない {uncounted.length}件を、{zeroDate} の数 0 として保存します。
+              まだ数えていない {uncountedTargets.length}件を、{zeroDate} の数 0 として保存します。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1945,7 +1972,7 @@ function CompletionBlockedPanel({
               onClick={() => {
                 setConfirmZeroAll(false);
                 onZero(
-                  uncounted.map((target) => target.product_code),
+                  uncountedTargets.map((target) => target.product_code),
                   zeroDate,
                 );
               }}
