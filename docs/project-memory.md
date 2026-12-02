@@ -164,6 +164,7 @@ Keep it factual and stable.
 - Daily register closing happens same-day, with the store kept open; during closing the SD card is imported through CV17, the reports are pasted into Excel and printed, and only then is the store closed — owner回答2026-09-22
 - Sales made between the day's register closing and the store's actual close are therefore folded into the next day's closing — Coordinator の推論（上の行の owner回答2026-09-22 からの帰結で、owner の発言ではない）
 - PC work such as product edits can also happen after the day's register closing — owner回答2026-09-22
+- 精算の後にレジを売らずに止めておける時間は場合による（決まった分数は無い）。店を閉めた後に管理者が 1 人で残ってレジの作業をしてよい — 店主回答（owner 経由）2026-12-02（repo 外の回答台帳 TD-1012）
 - Product lookup: check name on the shelf first; if absent, search the name on PC to find the maker, check the catalog, or call the supplier; product code is the final tie-breaker — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Year-end stocktake: use a paper list in shelf order; blank entries mean not-yet-counted; newly added items are hand-written onto the paper list — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - この行は前回の年末棚卸し（Excel シートを渡す前）の運用。2026-09-23 時点は、owner が渡した Excel シートへ、机に置いたノート PC と棚を往復して入力している（棚の前で PC を持って入力するのではない）— owner回答2026-09-23。訪店の観察では PC を持って移動しながら入力する場面もあり、回答と食い違う（時期・場面の違いかは確かめていない）。D-118 の計数の設計は入力の仕方に依らない（数えたら保存、前の日の分は日付を選ぶ）。次の年末の棚卸しも Excel で行うかは未確認
