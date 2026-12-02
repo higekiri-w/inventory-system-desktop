@@ -41,6 +41,7 @@ Goal Invariant:
 - 「棚卸しを確定できない理由」の欄（`CompletionBlockedPanel`）の中身と「0 にする」「入れ直す」の動き（S2 の group の列の共有は表示を変えない整え）。
 - 窓の中で未計数を 0 にする・数え直すなどの直す操作を足すこと（直す所は画面の欄のまま）。
 - 待ちの間・失敗の後の知らせの全体の形（UI の刷新の入力 (h)・(j)）。
+- 成功と `completion_blocked` 以外の失敗の後の focus（今も `body`。結果の見出し・上部の Alert へ移す案は採らない）。
 
 Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や証跡作業が Goal Invariant を前進させない場合は、Goal を置き換えず簡略化・defer・削除する。
 
@@ -49,27 +50,27 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や�
 - S1 `src/features/stocktake/StocktakePage.tsx` の `handleCompleteConfirm` と画面の本体:
   - 送信の前の `setIsConfirmOpen(false)` を消す（閉じかけの窓に問いを足す動きを置き換えで無くす）。
   - `completion_blocked` 以外の応答では全部窓を閉じ、その後は今の結果に戻る: 成功（結果画面）、`stocktake_not_in_progress`（上部の Alert と状態の読み直し）、`validation`・未知の `stocktake_recovery.code`・その他の kind（db・internal 等。最後の catch の上部の Alert と一覧の読み直し）。
-  - `completion_blocked` のときは窓を開いたまま、今の `setBlocked`・初期在庫の問いの追加（`askedInitialStock`）・一覧の読み直しを行い、今の試行が拒まれた旗（1 つ）を立てる。窓の中身は今の `blocked` とこの旗から導き、拒否の写しは持たない。旗は窓を閉じる（「閉じる」・「キャンセル」・Esc）・送り直す・基準日を変える、のどれかで外す。
+  - `completion_blocked` のときは窓を開いたまま、今の `setBlocked`・初期在庫の問いの追加（`askedInitialStock`）・一覧の読み直しを行い、今の試行が拒まれた旗（1 つ）を立てる。窓の中身は今の `blocked` とこの旗から導き、拒否の写しは持たない。旗は窓を開く（「棚卸しを確定する」の `onClick`）・送り直す・基準日を変える、のどれかで外す。窓を閉じる（「閉じる」・「キャンセル」・Esc）では外さない（`src/components/ui/alert-dialog.tsx:53` の閉じる動き〈200ms〉の間も中身は今の props で描かれるので、閉じた瞬間に外すと閉じかけの窓が「棚卸しの確定」に戻る。TD-1002 の失敗定義）。
   - 画面側の `<p role="status">確定しています</p>` と「棚卸しを確定する」の spinner（`StocktakePage.tsx:741`・`746-750`）は、送信中は窓の裏で見えないので消し、送信中の知らせは窓の中の「確定しています」に置き換える。
-  - 「棚卸しを確定できない理由」の欄の見出し（今の `h2`）に ref と `tabIndex={-1}` を付け、拒否の窓を閉じた後の focus の先にする（「棚卸しを確定する」は `AlertDialogTrigger` でないので、Radix は閉じた後の focus を戻さず `body` に落ちる。round 1 の Codex の実測）。
+  - 「棚卸しを確定できない理由」の欄の見出し（今の `h2`）に ref と `tabIndex={-1}` を付け、窓を閉じた後、欄が出ていれば focus の先にする（「棚卸しを確定する」は `AlertDialogTrigger` でないので、Radix は閉じた後の focus を戻さず `body` に落ちる。round 1 の Codex の実測）。
 - S2 同 file の `StocktakeCompleteDialog` と理由の group の列:
   - 先に別の commit（振舞いを変えない整え）で、`CompletionBlockedPanel` が持つ理由の group の分け方を純関数 1 つに出し、group の列（名と件数）を窓と欄の両方がそこから引く。名は「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」、品のある group は件数を添える（商品に依らない精算の案内だけの「取り込んでいない精算がある」は件数なし）。欄の表示は変えない。
   - 窓の出し分けは次の式で決める: 画面で片付ける理由がある ⇔ `recheck`・`uncounted`・`settlement_pending` のどれかの target があるか、`recovery.settlement_pending !== null`。どれも無く `initial_stock_after_base_date` の target があれば初期在庫だけ。
   - 「確定する」の `AlertDialogAction` は `event.preventDefault()` で押しただけでは閉じない（先例は `src/features/inventory-records/RecordCancel.tsx` の取消の確認の窓。応答を同じ窓で受ける）。送信中はボタンを押せず窓の中に「確定しています」を出し、「キャンセル」は disabled。送信中の Esc は `AlertDialogContent` の `onEscapeKeyDown` で止める（catalog ⑧ の本則。`onOpenChange` には条件を付けない）。外側のクリックは Radix の AlertDialog が常に止める（`react-alert-dialog/dist/index.mjs:75-76`）。
-  - 今の試行が拒まれ、画面で片付ける理由があれば、窓の中身を「棚卸しを確定できません」に替える: `AlertDialogTitle`「棚卸しを確定できません」、`AlertDialogDescription` に理由の group の列（上の純関数から。初期在庫の品が混ざれば「基準日の後に登録した初期在庫」も出る）と「閉じた後、画面の「棚卸しを確定できない理由」で片付けてください」、footer は「閉じる」（`AlertDialogCancel`）1 つ。替わったら ref で「閉じる」へ focus を移す。この窓では Esc を止めず、Esc は「閉じる」と同じ結果（窓が閉じ、focus が欄の見出しへ移る）にする（TD-1006）。閉じた後の focus は `AlertDialogContent` の `onCloseAutoFocus` で既定を止めて欄の見出しへ移す。
+  - 今の試行が拒まれ、画面で片付ける理由があれば、窓の中身を「棚卸しを確定できません」に替える: `AlertDialogTitle`「棚卸しを確定できません」、`AlertDialogDescription` に理由の group の列（上の純関数から。初期在庫の品が混ざれば「基準日の後に登録した初期在庫」も出る）と「閉じた後、画面の「棚卸しを確定できない理由」で片付けてください」、footer は「閉じる」（`AlertDialogCancel`）1 つ。替わったら ref で「閉じる」へ focus を移す。この窓では Esc を止めず、Esc は「閉じる」と同じ結果（窓が閉じ、focus が欄の見出しへ移る）にする（TD-1006）。窓が閉じたら、欄が出ていれば（`blocked !== null`）`AlertDialogContent` の `onCloseAutoFocus` で既定を止めて欄の見出しへ移す。欄が無ければ既定のまま（今と同じ）。初期在庫だけの窓の「キャンセル」もこれで欄の見出しへ移る。
   - 今の試行の拒否が初期在庫の品だけなら、確認の窓の中身のまま、問いの上に destructive の `Alert`「確定できませんでした」と「下の商品を選んでから、もう一度「確定する」を押してください」を出す。footer は今の「キャンセル」「確定する」。基準日を変えると、この `Alert` と問いが消えて確認の窓の中身に戻る（S1 の旗と今の `onBaseDateChange`）。
   - 窓を閉じた後に「棚卸しを確定する」で開き直すと、確認の窓の中身（題「棚卸しの確定」）から始まる。基準日・確認・答えは今のとおり組に結んで残る。
   - 新しい部品・hook・状態の仕組みは足さない（今の `AlertDialog`・`Alert`・`blocked` の state と、S1 の旗 1 つと、group の列の純関数 1 つで足りる）。
 - S3 `src/features/stocktake/StocktakePage.test.tsx`: Test Plan の T10-B1〜B6 を `describe("T10 基準日の確認の窓（D-167）")` の続きに足す。今の test のうち「確定する」の後に欄（`region`「棚卸しを確定できない理由」）を見るもの（起票の時点で見たのは U7 の 2 本、U15、T10 の 5 本、T18。全部は `rg -n 'name: "確定する"' src/features/stocktake/StocktakePage.test.tsx` の 20 か所から実装のときに洗う）は、窓が開いたままになるので「閉じる」を押す 1 手を足す。assert は消さない。T10 の「確認と初期在庫の問い・選択は棚卸し ID と基準日の組に結び…」は、初期在庫だけの拒否で窓が閉じない形（O1）に合わせて、開き直しの手順を「同じ窓で選ぶ」に替える（組への結び付きと基準日を変えたときに外れる assert は残す）。窓が開いている間に窓の外を role で引く assert は `{ hidden: true }` を付ける（assert の中身は変えない）。対象は T14 と U7 unknown: T14 は送信前に取った背景の「棚卸しを確定する」の `disabled` を見続け、「確定しています」は `within(dialog)` で見る。U7 unknown には `expect(screen.queryByRole("alertdialog")).toBeNull()` を足す。
 - S4 `src/features/stocktake/StocktakePage.suggest.test.tsx`: 確定中の lock の test W12（「棚卸しを確定する」→「確定する」を未解決の Promise で押す）は、窓が開いている間は窓の外が `aria-hidden` になるので、`queryByRole("listbox")` の否定に `{ hidden: true }` を付けて候補が DOM から消えたことを見る。無効化の呼出し順の assert は残す（lock の assert は弱めない）。
-- S5 `docs/function-design/73-ui-stocktake.md`: 拒否がそのまま欄へ行く前提の文を、各 1 句で「窓を経て欄へ行く」形に直す。対象は冒頭 D-118 の「完了」の行、UI-10-F5、UI-10-D4 の「初期在庫の選択」の段落（拒否の後に窓で問う時機）、UI-10-D6（spinner は窓の中の「確定しています」）、UI-10-D8 の `stocktake_guard`、§73.9 の `stocktake_guard` の行（未知の code も窓を閉じて上部の Alert）、§73.12 の 2 項（送信中の spinner と全操作 disabled、`stocktake_guard` の理由ごとの一覧）と T10 の行、§73.13 の L3-4。遷移は §73.7 にまとめる（3 を「窓の中で『確定しています』、窓の外の操作は窓が覆う」に、4 を窓の出し分けの式・「閉じる」と Esc・閉じた後の focus に。送信中の Esc は `onEscapeKeyDown` で止め、「棚卸しを確定できません」の窓では止めない、という範囲もここに書く）。§73.4 の状態遷移の表は `completing` を「窓の中で『確定しています』、窓の外の操作は窓が覆う」に、`blocked` を初期在庫だけの経路（同じ窓で問う）も載る書き方にする。§73.10 は今の欄の見出し「棚卸しを確定できません。次の理由を片付けてください」と新しい窓の題「棚卸しを確定できません」を分けて書き、窓の文言（「閉じた後、画面の「棚卸しを確定できない理由」で片付けてください」「閉じる」「確定できませんでした」「下の商品を選んでから、もう一度「確定する」を押してください」「確定しています」）を足す。更新履歴。設計の正本の更新は実装と同じ PR の Plan Commit の後の commit に入れる。
+- S5 `docs/function-design/73-ui-stocktake.md`: 拒否がそのまま欄へ行く前提の文を、各 1 句で「窓を経て欄へ行く」形に直す。対象は冒頭 D-118 の「完了」の行、UI-10-F5、UI-10-D4 の「初期在庫の選択」の段落（拒否の後に窓で問う時機）、UI-10-D6（spinner は窓の中の「確定しています」）、UI-10-D8 の `stocktake_guard`、§73.9 の `stocktake_guard` の行（未知の code も窓を閉じて上部の Alert）、§73.12 の 2 項（送信中の spinner と全操作 disabled、`stocktake_guard` の理由ごとの一覧）と T10 の行、§73.13 の L3-4。遷移は §73.7 にまとめる（3 を「窓の中で『確定しています』、窓の外の操作は窓が覆う」に、4 を窓の出し分けの式・「閉じる」と Esc・閉じた後の focus に。送信中の Esc は `onEscapeKeyDown` で止め、「棚卸しを確定できません」の窓では止めない、という範囲もここに書く）。§73.4 の状態遷移の表は `completing` を「窓の中で『確定しています』、窓の外の操作は窓が覆う」に、`blocked` を初期在庫だけの経路（同じ窓で問う）も載る書き方にする。§73.10 は今の欄の見出し「棚卸しを確定できません。次の理由を片付けてください」と新しい窓の題「棚卸しを確定できません」を分けて書き、窓の文言（「閉じた後、画面の「棚卸しを確定できない理由」で片付けてください」「閉じる」「確定できませんでした」「下の商品を選んでから、もう一度「確定する」を押してください」「確定しています」）を足す。更新履歴。`docs/ACCEPTANCE_SCENARIO.md` の Step 4 の第1層の 6（「確定する」の直後に「棚卸しを確定できない理由」を確認する手順）を「窓で理由を見て、『閉じる』か Esc で閉じてから欄を見る」に直す。設計の正本の更新は実装と同じ PR の Plan Commit の後の commit に入れる。
 
 Non-scope: `src-tauri/**`、`src/lib/bindings.ts`、`CompletionBlockedPanel` の表示（S2 の純関数への整えは表示を変えない）、`docs/backlog.md`・`Plans.md`（関門ではない。UI の刷新の入力の (h)・(j) は待ちの間の知らせ・失敗の後の止め方の全体の話で、この窓の話は無いので 1 句を足さない。`rg -n '確定できません|TD-1003|TD-1002' docs/backlog.md` は 0 件、2026-12-02）、`docs/design-system/02-component-catalog.md`（⑧ の「open=false への経路は onConfirm と onCancel」は RecordCancel と同じく応答を同じ窓で受ける例外で、catalog の書き換えは要らない。round 1 で 2 本ともこの読みを妥当とした。⑧ の「open」の行に 1 句足す案は採らない）。
 
 ## Acceptance Criteria
 
 - AC1: T10-B1〜B6 と、S3・S4 で手順を直した今の test が `npm test -- src/features/stocktake` で全 PASS。
-- AC2: 送信中に窓が開いていることを T10-B2 が見て、Test Plan の mutation の注入（送信の前に窓を閉じる・`preventDefault` を外す・`onEscapeKeyDown` の止めを外す・catch で窓を閉じない）でそれぞれ名指しの test が red になる。
+- AC2: 送信中に窓が開いていることを T10-B2 が見て、Test Plan の mutation の注入の全部で、それぞれ名指しの test が `npm test -- src/features/stocktake` で red になる（列挙は Test Plan の状態の遷移の段落の 1 か所）。
 - AC3: `npm run typecheck`・`npm run lint`・`npx prettier --check` が対象の file で通る。
 - AC4: 73 の S5 の節が実装の文言・遷移と一致し、`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan docs/plans/2026-12-02-stocktake-blocked-dialog.md` が ERROR なし、`bash scripts/check-workflow-git.sh` が OK。
 - AC5: `## L3` の L3-1・L3-2 が owner の PASS（Windows の native build で 1 回、helper の manual の record）。
@@ -105,7 +106,7 @@ A は TD-934 で決めた「窓で品ごとに選ぶ」を変えず、選ぶ時�
 | `stocktake_guard` の回復（未知の code を含む）、`stocktake_not_in_progress`・`validation` ほかの回復 | 73 §73.9、UI-10-D8 | S1・S5 | T10-B1・T10-B6、今の U7 unknown・T18 | 非対象（再現しにくい経路は自動 test。§73.13） |
 | 文言（欄の見出しと窓の題を分ける） | 73 §73.10 | S2・S5 | T10-B1・T10-B3 | L3-1・L3-2 |
 | テスト設計の起点 | 73 §73.12 | S3・S4・S5 | 本表 | 非対象 |
-| Dialog の開閉と a11y（Title + Description、Esc の扱い、focus） | catalog ⑧、73 §73.7、TD-1006 | S1・S2 | T10-B1・T10-B2 | L3-1 |
+| Dialog の開閉と a11y（Title + Description、Esc の扱い、focus） | catalog ⑧、73 §73.7、TD-1006 | S1・S2 | T10-B1・T10-B2・T10-B3 | L3-1・L3-2 |
 | D-175・D-127（使い手に押しつけない） | AGENTS.md Working Rules、decision-log D-175 | S2（O1） | T10-B3 | L3-2 |
 | `completion_blocked` の判定と wire | 40・35・42 | 変えない | 非対象（今の Rust の test） | 非対象 |
 
@@ -115,9 +116,9 @@ A は TD-934 で決めた「窓で品ごとに選ぶ」を変えず、選ぶ時�
 |---|---|---|---|---|
 | §73.7 の 4・§73.10・TD-1006 | 拒否の後に窓が閉じる・理由を名指さない・閉じた後に focus を失う | component | T10-B1 画面で片付ける理由の拒否は窓を「棚卸しを確定できません」に替えて「閉じる」へ focus を移し、「閉じる」で閉じると欄が出て focus が欄の見出しにある。Esc でも同じく窓が閉じ、欄が見え、focus が欄の見出しにある | 送信の前に窓を閉じる・拒否で窓を閉じる・題か group の名を出さない・「確定する」を残す・「閉じる」へ focus を移さない・閉じた後に欄の見出しへ focus を移さない（`toHaveFocus()` を 2 か所）・拒否の窓で Esc を止める |
 | §73.7 の 3・catalog ⑧ | 送信中に窓が閉じて応答を見逃す | component | T10-B2 送信中は窓が開いたままで、窓の中に「確定しています」が出て、Esc・外側のクリック・「キャンセル」で閉じず、成功で窓が閉じて結果画面へ | `preventDefault` を外す・`onEscapeKeyDown` の送信中の止めを外す・「キャンセル」を送信中に押せる。外側のクリックは Radix の AlertDialog が常に止める（`react-alert-dialog/dist/index.mjs:75-76`）ので変異で赤くならない |
-| UI-10-D4（O1 の A） | 初期在庫だけの拒否で開き直しが要る・基準日を変えても前の拒否の案内が残る | component | T10-B3 初期在庫だけの拒否は同じ窓に「確定できませんでした」と問いを出し、選んで押すと選択が送られる。基準日を変えると「確定できませんでした」と問いが消え、確認の窓の中身に戻り、新しい日付の要求に前の選択が入らない | 初期在庫だけの拒否で窓を閉じる・「確定できません」の窓に替える・問いを出さない・基準日を変えても旗を外さない |
+| UI-10-D4（O1 の A） | 初期在庫だけの拒否で開き直しが要る・基準日を変えても前の拒否の案内が残る | component | T10-B3 初期在庫だけの拒否は同じ窓に「確定できませんでした」と問いを出し、選んで押すと選択が送られる。基準日を変えると「確定できませんでした」と問いが消え、確認の窓の中身に戻り、新しい日付の要求に前の選択が入らない。「キャンセル」で閉じると focus が欄の見出しにあり、欄に「基準日の後に登録した初期在庫」が出ている | 初期在庫だけの拒否で窓を閉じる・「確定できません」の窓に替える・問いを出さない・基準日を変えても旗を外さない・欄が出ているのに閉じた後に欄の見出しへ focus を移さない |
 | §73.7 の 4 | 精算の案内や混ざった拒否で理由が落ちる・誤って初期在庫だけに分ける | component | T10-B4 入力 3 つ: (a) 数え直し・未計数と初期在庫が混ざった拒否、(b) `targets` が空で `settlement_pending` だけ、(c) 精算の案内 + 初期在庫の品。どれも「棚卸しを確定できません」に替わり、(a)・(c) は両方の理由の group の名が出て、閉じて開き直すと初期在庫の問いが出る | 初期在庫の group を窓の理由から外す・`askedInitialStock` を足さない・`recovery.settlement_pending` を出し分けの式から外す |
-| §73.4 | 開き直しで前の拒否の窓が出る | component | T10-B5 「閉じる」の後に開き直すと題は「棚卸しの確定」で、基準日・確認は残る | 閉じても旗を外さない・開き直しで答えを消す |
+| §73.4 | 開き直しで前の拒否の窓が出る | component | T10-B5 「閉じる」の後に開き直すと題は「棚卸しの確定」で、基準日・確認は残る | 開き直しで旗を外さない・開き直しで答えを消す |
 | §73.9 | `completion_blocked` 以外の失敗で窓が開いたまま残る | component | T10-B6 応答を保留して窓が開いていることを見てから `validation` を返し、窓が閉じて上部の Alert が読める（`stocktake_not_in_progress` は今の T18 で、未知の code は今の U7 unknown で窓が閉じることを足して見る） | catch で窓を閉じない |
 
 状態の遷移: 窓を開く → 送信中（窓は開いたまま、窓の中で「確定しています」、押せない、閉じない。T10-B2）→ 成功（窓を閉じて結果画面。T10-B2）／拒否で画面の理由あり（「確定できません」の窓 → 「閉じる」か Esc → 欄、focus は欄の見出し。T10-B1・B4）／拒否で初期在庫だけ（同じ窓で問い → 選ぶ → 再送信、または基準日を変えて確認の窓へ。T10-B3）／`completion_blocked` 以外の失敗（窓を閉じて今の回復。T10-B6・T18・U7 unknown）→ 開き直し（確認の窓から。T10-B5）。mutation の注入（実装の run で 1 つずつ入れて red を確かめ、戻す）: 送信の前に窓を閉じる → T10-B1・B3、`preventDefault` を外す → T10-B2、`onEscapeKeyDown` の送信中の止めを外す → T10-B2、catch で窓を閉じない → T10-B6・U7 unknown、出し分けの式から `recovery.settlement_pending` を外す → T10-B4。
@@ -126,7 +127,7 @@ A は TD-934 で決めた「窓で品ごとに選ぶ」を変えず、選ぶ時�
 
 Windows の native build で 1 回（`docs/DEV_WORKFLOW.md` の L3 Eligibility: 窓の閉じる動きの途中で中身が変わる見え方〈TD-1002〉は native の描画でしか見られず、新しい tool も故障注入も要らない）。
 
-用意は D-167 の packet（`docs/plans/2026-11-24-stocktake-base-date.md`）の `## L3` に揃える: DB は TD-892 の `park` で空の DB から始め、この PR の head の build で作った隔離した試験 DB だけを使う（店の DB・前の試しの DB を使わない）。精算は同じ packet と同じ形の合成の Z004（layout A、CP932・CRLF、精算回数つき、連番、対象の商品を動かさない）で、昨日と今日の 2 本を取り込む（今日までの精算がそろう）。商品 A と C を「初期在庫（必須）」0（0 は初期在庫の記録を作らない）、商品 B を「初期在庫（必須）」5 で今日登録してから「棚卸しを開始する」。A と B を今日の日付で「数を保存」し、C は数えずに残す。
+用意は D-167 の packet（`docs/plans/2026-11-24-stocktake-base-date.md`）の `## L3` に揃える: DB は TD-892 の `park` で空の DB から始め、この PR の head の build で作った隔離した試験 DB だけを使う（店の DB・前の試しの DB を使わない）。精算は同じ packet と同じ形の合成の Z004（layout A、CP932・CRLF、精算回数つき、連番、対象の商品を動かさない）で、一昨日・昨日・今日の 3 本を取り込む（今日までの精算がそろう。一昨日の分は基準日 = 昨日の既定の計数の (iii) を解く。`src-tauri/src/biz/stocktake_service.rs` の `complete_stocktake` の基準日の検査）。商品 A と C を「初期在庫（必須）」0（0 は初期在庫の記録を作らない）、商品 B を「初期在庫（必須）」5 で今日登録してから「棚卸しを開始する」。A と B を今日の日付で「数を保存」し、C は数えずに残す。
 
-- L3-1 棚卸しの画面 / 用意の状態で「棚卸しを確定する」を押し、基準日に今日を選んで 12/31 でない確認を入れ、「確定する」を押す / 窓は閉じずに「棚卸しを確定できません」に替わり、「まだ数えていない」と件数 1 が出て（基準日が今日なので B は問われず、精算はそろっている）、ボタンは「閉じる」だけ。「閉じる」を押すまで窓は残り、押すと画面に「棚卸しを確定できない理由」の欄が見える。押した直後に中身が一瞬だけ変わって消える動きが無い。
-- L3-2 棚卸しの画面 / L3-1 の後、欄の「まだ数えていない」で C を今日の日付で「0 にする」。「棚卸しを確定する」で開き直し、基準日を昨日に変えて 12/31 でない確認を入れ、「確定する」を押す / 窓は閉じず、同じ窓に「確定できませんでした」と B の問いが出る。B を選んで「確定する」を押すと確定し、結果画面に基準日（昨日）が出る（TD-1005）。
+- L3-1 棚卸しの画面 / 用意の状態で「棚卸しを確定する」を押し、基準日に今日を選んで 12/31 でない確認を入れ、「確定する」を押す / 窓は閉じずに「棚卸しを確定できません」に替わり、「まだ数えていない」と件数 1 が出て（基準日が今日なので B は問われず、精算はそろっている）、ボタンは「閉じる」だけ。「閉じる」か Esc を押すまで窓は残り、押すと画面に「棚卸しを確定できない理由」の欄が見える。「閉じる」か Esc を押すと、窓は「棚卸しを確定できません」の中身のまま消える（中身が一瞬だけ変わって消える動きが無い）。
+- L3-2 棚卸しの画面 / L3-1 の後、欄の「まだ数えていない」で C を今日の日付で「0 にする」。「棚卸しを確定する」で開き直し、基準日を昨日に変えて 12/31 でない確認を入れ（昨日が 12/31 なら確認は出ないのでそのまま）、「確定する」を押す / 窓は閉じず、同じ窓に「確定できませんでした」と B の問いが出る。ここで「キャンセル」を押すと、窓は中身が替わらずに消え、欄に「基準日の後に登録した初期在庫」が出る。もう一度「棚卸しを確定する」で開き直すと、基準日（昨日）と確認は残り、B の問いが出ている。B を選んで「確定する」を押すと確定し、結果画面に基準日（昨日）が出る（TD-1005）。
