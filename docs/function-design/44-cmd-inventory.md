@@ -80,6 +80,8 @@ struct ReceivingCreateRequest {
     idempotency_key: String,
     supplier_id: Option<i64>,
     receiving_date: String,       // YYYY-MM-DD
+    slip_date: Option<String>,    // 伝票の日付。None = 届いた日と同じ（D-178）
+    wholesaler_id: Option<i64>,   // 納品書の問屋（D-178）
     note: Option<String>,
     items: Vec<ReceivingItemInput>,
 }

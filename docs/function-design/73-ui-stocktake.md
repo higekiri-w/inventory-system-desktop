@@ -14,8 +14,10 @@
 | 日付の変わり目 | 画面を開いたまま PC の日付が前の保存から変わったら、保存の前に「日付が変わりました（{前} → {今日}）。今日の分として保存しますか」を確かめる |
 | 要再確認の一覧 | 棚卸しの有無にかかわらず、画面の上部に「数え直しが必要な商品」の一覧（[35](35-biz-stocktake-service.md) の `list_recheck_products`。各行は商品・範囲〈単位どおり。[40](40-cmd-product.md) の `CountRecoveryTarget` の範囲〉・理由）。棚卸しの明細の無い商品の「今の数を入れる」の欄の商品の文脈は [42](42-cmd-sales-stocktake.md) の `preview_stock_count_placement` の結果から読む。各行に「入れ直す」（`fresh=true`。行が `stocktake_item_id` を持てば一緒に送り、明細の実数の表示を置き換わった計数に揃える。ADR D5） |
 | 完了 | 既存の常時の確認 dialog と取消不可の警告を保ち、dialog で基準日を選ばせ（UI-10-D4。D-167）、確認の文に精算日で問う「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」と「基準日より後の入出庫と精算は評価額に入りません」を足す（アプリが判定できない最後の精算の取込み忘れ。ADR D6 の H2。取り込みが基準日より後の日でも、基準日の精算がそろっていれば「はい」と答えられる。D-175）。`completion_blocked` なら、`block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の一覧を出す。「取り込んでいない精算がある」は、`settlement_pending` があれば `targets` が空でも出す（基準日の条件 1 は商品に依らない）。「取り込んでいない精算がある」には、[40](40-cmd-product.md) の `SettlementPendingHint` から直し方を文で添える（`missing` があれば「精算 {n}〜{m} を取り込んでください」〈1 つなら「精算 {n} を取り込んでください」〉、`on_or_after` があれば「精算日が {日付} 以降の精算を取り込んでください」、`before` があれば「精算日が {日付} より前の精算を 1 本取り込んでください」。b1 の Plan Review round 1 の是正）。未計数の一覧に「0 にする」（選んだ商品）と「残りをまとめて 0 にする」（確認 dialog を挟む）。0 にする日付は「前の日の分を入れる」と同じく選べ、既定は今日（休業日に押したときは前の営業日を選べる）。帳簿の数とみなす選択は置かない |
+| 翌年請求の品の案内（[D-178](../decision-log.md)、owner TD-1014・TD-1019） | 進行中の棚卸しの計数の欄（「カウント入力」）の上に、開始の直後と再開の時から「翌年請求の品も、別に置いた箱を含めて数えてください。評価額からはアプリが外します」を出す（数の保存の前に読める位置。数えない箱の分をアプリが引くと二重に外れる） |
+| 完了の確認の翌年の分（D-178。UI-10-D4） | 確認の窓は、基準日を選ぶと、完了を止める理由が無くても、確定の前に翌年として外す明細の一覧を [42](42-cmd-sales-stocktake.md) の `preview_next_year_purchases` で読んで出す。明細ごとに「年内の仕入れ（評価に入れる）」を選べ、0 で止めた品・問屋を選んでいない入庫・境のある問屋が無いことを名指す。読取りの成功まで「確定する」を押せない。`next_year_changed` の拒否では一覧を読み直す |
 | 完了の結果 | 評価額（総額）と明細の数と基準日。完了は在庫を動かさない（保存のたびに在庫へ入っている）と分かる文言 |
-| 完了の後 | 棚卸しの記録の詳細に基準日を出し、完了の後に入った記録による差のある明細（基準日の時点の在庫と比べる。D-167）と評価額の差の合計を「参考（評価額は変わりません）」として出す。決まらない記録による差は「要再確認」と差の範囲で別に出し、確定の差の合計に入れない（[65](65-inventory-record-traceability.md)） |
+| 完了の後 | 棚卸しの記録の詳細に基準日を出し、完了の後に入った記録による差のある明細（基準日の時点の在庫と比べる。D-167。翌年の分を持つ完了は、今の翌年の分を除いた数と比べ、明細に翌年の分を出す。D-178）と評価額の差の合計を「参考（評価額は変わりません）」として出す。決まらない記録による差は「要再確認」と差の範囲で別に出し、確定の差の合計に入れない（[65](65-inventory-record-traceability.md)） |
 
 数量は整数・非負・wire 安全範囲を検査し（D-113: m の商品の実数は m で小数 2 桁まで受けて cm に直し、一覧と入力欄の在庫・実数・差異と確定の結果の一覧を m で出す〈owner の決定 TD-203〉。そのため `StocktakeItemDetail` と確定の結果に `stock_unit: ProductStockUnit` を足す〈今はどちらも単位を持たない〉。実数の上限は在庫の上限 `999999999`〈長さは `9999999.99` m〉になる。[共通規則](10-common-rules.md) SPEC-UNIT-D3・D11 と「入力の上限と安全な整数の範囲」）、IME 確定の Enter では送信しない。保存中（数の保存・0 にする）の連打・商品の変更・離脱・確定を抑止し、遅い応答が別の商品へ当たらないよう応答の商品コードを照合する（検索・「入れ直す」の読込み・前の日の分の日付の読取りは、最後の操作の応答だけを当てる）。既存のスキャン検索や部門の候補は検索結果の変化で選べなくしない。
 
@@ -80,6 +82,14 @@
 - **決定**: 確定 CTA「棚卸しを確定する」は 1 個（DSR-01）。押下時は**常に**確認ダイアログを挟む（title「棚卸しの確定」+ warning Alert「確定すると取り消せません」、本文「入力した内容で棚卸しを確定します。」と最後の精算の問い）。
 - **基準日の入力（D-167、owner TD-935）**: ダイアログに基準日の入力（「0 にする」の日付の入力と同じ `type="date"`、`min` は棚卸しの開始日の前年の 12/31、`max` は今日、既定値なし）と「基準日より後の入出庫と精算は評価額に入りません」の文を置く。未選択と範囲の外の値（手で打った未来の日付を含む）では「確定する」を押せない。12/31 以外の日は、その日で評価するときだけの明示の確認（check box「{日付} の時点で評価します（12/31 ではありません）」）を入れるまで押せない（年 2 回目の棚卸しも通せる）。既定値を置かないのは、年明けに「今日」のまま確定すると年明けの記録が評価に入り、確定は取り消せないため。開始のときには基準日を問わない（基準日が効くのは完了の評価だけ）。
 - **初期在庫の選択（D-167、owner TD-934）**: `completion_blocked` の `initial_stock_after_base_date` の品は、ダイアログで品ごとに「基準日にもう店にあった（評価に入れる）」「基準日の後に届いた（外す）」を選ばせ、全部選ぶまで「確定する」を押せない。選択は `initial_stock_choices` で送る。12/31 以外の確認、問われた品と品ごとの選択は「棚卸し ID と基準日」の組に結び、同じ組の再試行（ダイアログを開き直したときを含む）では使い、基準日を変えたら問いごと外す（前の組の選択を送らず、新しい基準日では BIZ がその日で返した品だけを問う）。未計数・要再確認・取り込んでいない精算は BIZ が `completion_blocked` で拒み、画面は理由ごとの一覧と「0 にする」「残りをまとめて 0 にする」を出す。確定結果画面は `total_cost`（税理士報告値）を主役に、明細の数、在庫は動かない旨、`integrity_result`（None 時はフォールバック文言）を並べる。
+- **翌年の分（D-178、owner TD-1008・TD-1014）**: 窓は、開くたび（保持している基準日と選択で。閉じている間に計数・精算・入庫が変わりうるので、同じ基準日でも前の応答を使わない）と、基準日を選ぶたびと、初期在庫か「年内の仕入れ」の選択を変えるたびに、`preview_next_year_purchases` を今の選択で呼ぶ（基準日が未選択か範囲の外の間は呼ばない）。読込み中は「翌年の仕入れを読み込んでいます」、失敗は理由と「再試行」を出し、どちらも「確定する」を押せない。確定はその回の成功まで無効にする。応答は呼んだ順の番号で最後の呼出しのものだけを当て、成功も失敗もそれより前の応答は捨てる（計数の欄の `previewSeqRef` と同じ手法）。成功では次を出す:
+  - 翌年として外す明細の一覧（問屋・伝票の日付・商品・数量〈単位つき〉。無ければ「翌年として外す明細はありません」）と、明細ごとの check box「年内の仕入れ（評価に入れる）」（owner TD-1008 の O1-6）。選択は初期在庫の選択と同じく「棚卸し ID と基準日」の組に結び、基準日を変えたら外す
+  - 0 で止めた品の名指し（翌年の分が基準日の在庫より多い品。基準日の在庫と翌年の分を単位つきで。O1-5）。最後の応答のとおりに出し、選択で消えれば消え、新しく当たれば出る（画面で同じ計算をしない）
+  - 問屋を選んでいない入庫の名指し（O1-7）: `入庫記録 #ID`（入庫の詳細〈[65](65-inventory-record-traceability.md) §65.5〉へのリンク。`returnTo` は今の棚卸しの画面の URL）・届いた日と、その下に明細ごとの商品・数量（`formatStockDisplay` で単位つき）、「このまま年内として確定できます。問屋が違うときは、入庫の記録を取り消し、問屋を選んで入れ直してください」
+  - 境のある問屋が無いとき: 「年内の境のある問屋が登録されていません。翌年の請求の仕入れは評価額から外していません（取引先の管理で問屋と境を入れてください）」
+  - 数え忘れの確認（O1-8）: 「翌年請求の品も、別に置いた箱を含めて数えましたか。評価額からはアプリが外します。数えていない箱があれば、確定せずに窓を閉じ、数えてから確定してください」
+
+  「確定する」は、その成功の応答の候補の全部と選択（`next_year_choices`）、名指した入庫の id（`next_year_unassigned_ids`）、境のある問屋の有無（`next_year_cutoff_exists`）を `complete_stocktake` へ送る。完了が `next_year_changed` で拒まれたら、code で見分けて（文言で分岐しない）窓を開き直して一覧を読み直し、「翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください」を窓に出す。残る明細の選択は残す（無くなった明細の選択は送らない）。`入庫記録 #ID` のリンクで `/stocktake` を離れると、窓の基準日・初期在庫と年内の選択は残らない（page の state。戻ると基準日を選び直し、読取りは空の選択で呼ばれる。選択を残す形にはしない）。
 - **Why**: `complete_stocktake` は評価額を固定する確定操作で、**確定の取り消し API が BIZ-06 に存在しない**。誤タップで確定した場合の回復手段は「新しい棚卸しを開始して全件数え直す」しかなく、数週間分の単独作業が失われる非対称に大きい損失になる。DSR-07（不可逆操作の直前確認）の対象として、儀式化の懸念より誤操作コストを優先する。
 - **Rejected**: 全件入力済み時の確認なし直確定（誤タップ時の損失が数週間分の再カウントと非対称に大きく、確定取消 API がない。68-ui-backup-restore が復元操作に確認を課すのと同じ risk profile）。
 - **Revisit trigger**: BIZ-06 に確定取消（reopen）API が追加された場合、全件入力済み時の確認省略を再検討してよい。
@@ -268,7 +278,7 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 ## 73.7 確定フロー
 
 1. 確定 CTA「棚卸しを確定する」を押すと常に `confirming_complete` へ遷移する（UI-10-D4）。
-2. ダイアログ title「棚卸しの確定」+ warning Alert（`AlertTitle`「確定すると取り消せません」+ 本文「入力した内容で棚卸しを確定します。」と「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」）と、基準日の入力・「基準日より後の入出庫と精算は評価額に入りません」・12/31 以外の確認・初期在庫の品ごとの選択（UI-10-D4）を表示し、基準日を選び（12/31 以外は確認を入れ、問われた品を全部選び）「確定する」で `complete_stocktake({ stocktake_id, base_date, initial_stock_choices })`、「キャンセル」で `counting` に戻る（選んだ基準日・確認・選択は残る）。
+2. ダイアログ title「棚卸しの確定」+ warning Alert（`AlertTitle`「確定すると取り消せません」+ 本文「入力した内容で棚卸しを確定します。」と「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」）と、基準日の入力・「基準日より後の入出庫と精算は評価額に入りません」・12/31 以外の確認・初期在庫の品ごとの選択（UI-10-D4）を表示し、基準日を選び（12/31 以外は確認を入れ、問われた品を全部選び、翌年の分の読取りが成功してから）「確定する」で `complete_stocktake({ stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })`、「キャンセル」で `counting` に戻る（選んだ基準日・確認・選択は残る。開き直すと翌年の分を読み直す。UI-10-D4）。
    - アクセシビリティ: Radix `AlertDialog` は `AlertDialogDescription` を `aria-describedby` に紐付けるため、`AlertDialogDescription` は `sr-only` にした上で「確定すると取り消せません。」+ warning Alert 本文を結合したテキストを持たせる（実装レビュー P2 是正、2026-07-08）。
 3. `completing` 中は spinner + 全操作 disabled（UI-10-D6）。
 4. `completion_blocked` なら、「棚卸しを確定できない理由」の欄に `block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の group を出す（冒頭の D-118 の節の「完了」の行。直し方の文、「0 にする」と「残りをまとめて 0 にする」〈確認 dialog、日付を選べる〉。初期在庫の group は「「棚卸しを確定する」で商品ごとに選んでください」）。「取り込んでいない精算がある」は `settlement_pending` があれば `targets` が空でも出す。片付いた理由は一覧から消える: 「0 にする」と「数を保存」は片付いた品の数え直し・未計数の理由だけを外し（`settlement_pending` と `initial_stock_after_base_date` は残す）、残りの `targets` が空でも `settlement_pending` があれば欄を片づけない。確認の窓で基準日を変えると、前の日の `settlement_pending` と `initial_stock_after_base_date` を外す（数え直し・未計数は残す）。
@@ -284,7 +294,8 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | 開始 | `start_stocktake()` | `StartStocktakeResult { stocktake_id, item_count }` | 進行中あり → `CmdError.kind = "stocktake_in_progress"` |
 | 一覧取得 | `get_stocktake_items({ stocktake_id, department_id?, counted_only?, page, per_page })` | `StocktakeItemListResponse { items: StocktakeItemDetail[], progress: StocktakeProgress, total_count, page, per_page }` | `page < 1` / `per_page < 1` は `kind = "validation"`。`per_page` は IO 側（`PAGINATION_MAX_PER_PAGE`）で 200 件を上限にクランプされる |
 | 計数の保存 | `save_stock_count({ request })` ほか 42 の 4 command | `StockCountSaveResult` ほか | 形・範囲・日付は `kind = "validation"`。完了済み棚卸し対象なら `kind = "stocktake_not_in_progress"` |
-| 確定 | `complete_stocktake({ stocktake_id, base_date, initial_stock_choices })` | `StocktakeResult { total_cost, total_items, integrity_result: IntegrityResult \| null }` | 基準日の形・未来・下限より前は `kind = "validation"`。未計数・要再確認・取り込んでいない精算・初期在庫の選択の欠けは `kind = "stocktake_guard"`（`completion_blocked`。40）。完了済みの二重確定は `kind = "stocktake_not_in_progress"` |
+| 翌年の分の読取り（D-178） | `preview_next_year_purchases({ stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids })` | `NextYearPreview { candidates, clamped, unassigned, cutoff_exists }`（[35](35-biz-stocktake-service.md) §20.4a） | 書かない読取り。基準日の形・未来・下限より前は `kind = "validation"`。完了を止める理由があっても返す |
+| 確定 | `complete_stocktake({ stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })` | `StocktakeResult { total_cost, total_items, integrity_result: IntegrityResult \| null }` | 基準日の形・未来・下限より前は `kind = "validation"`。未計数・要再確認・取り込んでいない精算・初期在庫の選択の欠けは `kind = "stocktake_guard"`（`completion_blocked`。40）。窓で見せた翌年の分が今と違えば `kind = "stocktake_guard"`（`next_year_changed`）。完了済みの二重確定は `kind = "stocktake_not_in_progress"` |
 
 `IntegrityResult { mismatches: IntegrityMismatch[], mismatch_count, checked_count, shared_jan_conflicts }`（`biz::integrity_service`）。
 
@@ -316,6 +327,8 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | UI 送信前（`actual_count` が空欄または空白のみ） | FieldError「数量を入力してください」。backend には到達しない（wire は `i64` で空欄の概念を持たない）。 |
 | UI 送信前（数量の形・範囲、未来の日付） | 発生源直近の FieldError（「0以上の数値を入力してください」、m は「数量は0以上で、小数は2桁までの m で入力してください」、「数が大きすぎます」、「未来の日付には保存できません」。DSR-03）。送信しない。 |
 | `stocktake_guard`（`complete_stocktake` の `completion_blocked`） | §73.7 の 4。理由ごとの一覧を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。未知の code は message を上部 Alert に出し、完了として扱わない（40）。 |
+| `stocktake_guard`（`complete_stocktake` の `next_year_changed`。D-178） | 確認の窓を開き直して翌年の分を読み直し、窓に BIZ の文「翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください」を出す。code で見分け、文言で分岐しない。残る明細の「年内の仕入れ」の選択は残す（UI-10-D4）。 |
+| `preview_next_year_purchases` の失敗 | 確認の窓の中に理由（`describeError`）と「再試行」を出し、「確定する」を押せない（UI-10-D4）。 |
 | `validation`（`complete_stocktake` の合計金額の範囲の外ほか） | 上部 Alert に BIZ の文（`describeError`）を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。 |
 | `integrity_result: null` | 結果画面に「整合性チェックは実行できませんでした」を表示する。棚卸し確定自体は成功として扱う（BIZ 側で確定 TX とは独立して整合性チェックが実行されるため）。 |
 | 一覧/状態取得の通信エラー | 上部 Alert（destructive）+ 再試行ボタン。 |
@@ -346,6 +359,14 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | 確定確認ダイアログ 12/31 以外の確認（D-167） | {日付} の時点で評価します（12/31 ではありません） |
 | 確定確認ダイアログ 初期在庫の選択（D-167） | 基準日より後に初期在庫を登録した商品があります。商品ごとに選んでください／基準日にもう店にあった（評価に入れる）／基準日の後に届いた（外す） |
 | 完了の拒否 初期在庫の group（D-167） | 基準日の後に登録した初期在庫／「棚卸しを確定する」で商品ごとに選んでください |
+| 計数の欄の上 翌年請求の品の案内（D-178、TD-1019） | 翌年請求の品も、別に置いた箱を含めて数えてください。評価額からはアプリが外します |
+| 確定確認ダイアログ 翌年の分 読込み中・失敗（D-178） | 翌年の仕入れを読み込んでいます／翌年の仕入れを読み込めませんでした（理由と「再試行」） |
+| 確定確認ダイアログ 翌年として外す明細（D-178） | 翌年として外す明細（評価額から外します）／{問屋} 伝票の日付 {日付} {商品名} {商品コード} {数量}／年内の仕入れ（評価に入れる）／翌年として外す明細はありません |
+| 確定確認ダイアログ 0 で止めた品（D-178） | 翌年の分が基準日の在庫より多い商品があります。評価数量は 0 にします／{商品名} {商品コード}: 基準日の在庫 {数量}、翌年の分 {数量} |
+| 確定確認ダイアログ 問屋を選んでいない入庫（D-178） | 問屋を選んでいない入庫があります／入庫記録 #{ID}（届いた日 {日付}）／{商品名} {商品コード} {数量}／このまま年内として確定できます。問屋が違うときは、入庫の記録を取り消し、問屋を選んで入れ直してください |
+| 確定確認ダイアログ 境のある問屋が無い（D-178） | 年内の境のある問屋が登録されていません。翌年の請求の仕入れは評価額から外していません（取引先の管理で問屋と境を入れてください） |
+| 確定確認ダイアログ 数え忘れの確認（D-178、TD-1014） | 翌年請求の品も、別に置いた箱を含めて数えましたか。評価額からはアプリが外します。数えていない箱があれば、確定せずに窓を閉じ、数えてから確定してください |
+| 確定確認ダイアログ `next_year_changed` の後（D-178） | 翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください（BIZ の文） |
 | 結果画面 基準日（D-167） | 基準日: {YYYY-MM-DD} |
 | 確定確認ダイアログ sr-only description（UI-10-D10、実装レビュー P2 是正） | 「確定すると取り消せません。」+ warning Alert 本文（`aria-describedby` に不可逆性 title を含める） |
 | 対象なし（find_stocktake_item None） | この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます |
@@ -390,6 +411,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - 一覧の在庫列は `current_stock` を表示し（`system_stock` ではない）、差異列は BIZ の `difference` を出す（画面で計算しない）。未入力行の最終カウントの列は「—」（前の計数を持ち業務日のある未入力行も「—」）。差異の列は BIZ の `difference` で、効く計数が無ければ「—」になる（BIZ は業務日と差異を同じ効く計数から作るので、前の計数を持つ未入力行の差異は数。35「読取り」）。最終カウントは保存の時刻でなく効く計数の業務日を出す（画面の小口の lane）。`system_stock !== current_stock` のケースで在庫列と差異列の数値が矛盾しないことを検証する（UI-10-D10、実装レビュー P2 是正）
 - 確定 CTA → 常に title「棚卸しの確定」+ warning Alert（最後の精算の問いを含む）のダイアログを経て、基準日を選んだ後に `complete_stocktake({ stocktake_id, base_date, initial_stock_choices })` が呼ばれる（UI-10-D4/D10、b1 の U7）
 - 基準日（D-167、packet の T10）: 未選択・未来の値（手で打った値を含む）では「確定する」を押せず、`min`・`max` は開始日の前年の 12/31 と今日。12/31 以外は確認を入れるまで押せない。初期在庫の品を選ぶまで押せない。基準日を変えると確認・問い・選択と欄の前の日の精算・初期在庫の理由が外れ（未計数は残る）、同じ基準日の再試行と開き直しでは残る。窓は画面の高さに収まり縦に送れる。商品の無い `settlement_pending`（`targets` が空）でも「取り込んでいない精算がある」と直し方の文が出て、最後の未計数の品を「0 にする」か「数を保存」で片付けても残る。結果画面に基準日が出る
+- 翌年の分（D-178、packet `docs/plans/2026-11-30-stocktake-next-year-purchases.md` の T11・T12）: 計数の欄の上の案内が開始の直後と再開の時に出る。拒否の理由が無くても確定の前に一覧が出る。読込み中と読取りの失敗では確定できず、再試行できる。基準日を A→B→A と選び、最初の A の応答（成功・失敗）が最後に届いても当てない。年内の選択・初期在庫の選択・窓の開き直しで読み直し、0 で止めた品の名指しが最後の応答のとおりに入れ替わる。問屋を選んでいない入庫の `入庫記録 #ID` のリンクがその id の詳細を開き、明細が単位つき（「2 個」「1.3 m」）で出る。選択・名指した入庫の id・境の有無が `complete_stocktake` の要求に入る。`next_year_changed` の拒否で一覧を読み直す（code で確かめる）
 - 確定結果画面が `total_cost`・明細の数・在庫を動かさない旨を表示し、補正の一覧を出さない。前回比較が総額カードとは別の独立した要素として表示される（UI-10-D5/D10、b1 の U8）
 - b1 の計数・要再確認・完了の拒否・「今の数を入れる」の振舞いは Matrix の U1〜U9・U15・U16（`StocktakePage.test.tsx`）
 - `integrity_result` が `null` のときフォールバック文言が表示される
@@ -455,3 +477,4 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | 2026-10-24 | stocktake-count-runtime-b1 の Final Review の是正 | §73.1 と UI-10-D7 の現在形の説明を CMD-10 の 11 command（`save_stock_count` ほか）に揃えた（廃止した `update_count` と「7 本」が残っていた）。 |
 | 2026-10-27 | 画面の小口（導入の前の関門 6、起票） | 一覧の最終カウント列を効く計数の業務日にする決定（UI-10-D10 の段落、§73.6）と、route の `product` が外れたときの「今の数を入れる」の欄の閉じ方と、閉じる時点で外れていれば保存の時の戻り先へ戻らないこと（冒頭の D-118 の節。Plan Review round 3 の是正で、棚卸しの画面を離れた後に届いた保存の成功では何もしないことを足した）を置いた（proposed・未実装。[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |
 | 2026-10-27 | 画面の小口の実装（PR #210） | UI-10-D10 の段落・§73.6 の最終カウント列と、冒頭の D-118 の節の「今の数を入れる」の行の route の `product` が外れたときの閉じ方を、実装済みの記述にした（[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |
+| 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 冒頭の節に翌年請求の品の案内と完了の確認の翌年の分の行を足し、UI-10-D4 に翌年の分の読取り・「年内の仕入れ」の選択・名指し・`next_year_changed` を置いた。§73.7・§73.8・§73.9・§73.10・§73.12 を合わせた（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)） |

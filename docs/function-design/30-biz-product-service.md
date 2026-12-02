@@ -433,6 +433,21 @@ fn list_suppliers_with_usage(
 2. IO 内部行を BIZ 所有の `SupplierWithUsage` に変換する
 3. name 昇順と 0 件取引先の包含を維持して返す
 
+### 4.7.7 問屋の一覧・作成・変更（D-178 / REQ-108）
+
+```rust
+fn list_wholesalers(conn: &DbConnection) -> Result<Vec<product_repo::Wholesaler>, BizError>
+fn create_wholesaler(conn: &DbConnection, name: &str, year_end_cutoff: Option<&str>) -> Result<product_repo::Wholesaler, BizError>
+fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_end_cutoff: Option<&str>) -> Result<product_repo::Wholesaler, BizError>
+```
+
+1. 名前は trim し、空は `ValidationFailed`（「問屋名を入力してください」）。同じ名前の別の行があれば `ValidationFailed`（「同じ名前の問屋が既にあります」。SPEC-SUP-D3 と同じ検査。作成でも既存の行を返さない: 境の違う行を黙って返さないため）
+2. 年内の境は trim し、空と None は境なし（NULL）。値があれば `MM-DD` の形（2 桁の数字・`-`・2 桁の数字）と、閏年でない年の暦の日（01-01〜12-31）であることを検査する。`02-29` は年で有無が変わるので拒む。外れれば `ValidationFailed`（「年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）」）
+3. `update_wholesaler` は不存在の ID を `NotFound`、名前も境も同じなら書かずに今の行を返す（同値 no-op）。変わるときは `product_repo::update_wholesaler` で `updated_at` と一緒に書く
+4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（改名・統合の `supplier_rename`・`supplier_merge` と違い、過去の記録の参照を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
+
+問屋の統合・削除は持たない（[master-tables](../db-design/master-tables.md) §3a）。
+
 ---
 
 ### 4.8 一括インポート: preview_import

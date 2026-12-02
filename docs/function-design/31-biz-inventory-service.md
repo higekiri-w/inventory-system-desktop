@@ -90,6 +90,8 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 - idempotency_key: String（UI/caller が1保存試行単位の安定キーとして生成し、CMD層は中継する。BIZ層は空文字・長さ制限・重複時 fingerprint 一致を検証する）
 - supplier_id: Option<i64>
 - receiving_date: String（YYYY-MM-DD）
+- slip_date: Option<String>（伝票の日付。YYYY-MM-DD。None = 届いた日と同じ。D-178）
+- wholesaler_id: Option<i64>（納品書の問屋。D-178）
 - note: Option<String>
 - items: Vec<ReceivingItemInput>
 
@@ -114,7 +116,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 **不変条件**: created=true ↔ idempotent_replay=false、created=false ↔ idempotent_replay=true。この2組み合わせ以外は生成しない
 
 **処理ステップ**:
-0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.receiving_date)`。外れたら `ValidationFailed` で何も書かない（上の「業務日の形と暦の検査」）
+0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.receiving_date)`。外れたら `ValidationFailed` で何も書かない（上の「業務日の形と暦の検査」）。`slip_date` があれば同じ関数で形と暦を検査し、届いた日より後なら `ValidationFailed`（「伝票の日付は届いた日より後にできません」。問屋の有無・締めの有無に依らない。D-178）
 1. **冪等性チェック**
    - inventory_repo::find_receiving_by_idempotency_key(conn, &req.idempotency_key)
    - Some((existing_id, existing_fp)) の場合:
@@ -125,6 +127,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
    a. items が空 → BizError::ValidationFailed("明細が1件以上必要です")
    b. 各item: quantity <= 0 → ValidationFailed、cost_price_centi < 0 → ValidationFailed、product_codeの存在チェック
    c. supplier_idがSome → 存在チェック
+   d. wholesaler_idがSome → 存在チェック。無ければ NotFound（「問屋が見つかりません: {id}」。c の取引先と同じ扱い。D-178）
 3. **request_fingerprint を計算**
 4. **トランザクション開始**（conn.transaction()）
 5. inventory_repo::insert_receiving_record(&tx, record) → record_id
@@ -139,7 +142,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
    - idempotent replay 時は step 1 で `cost_diffs: []` を返し、再提示しない
 
 **request_fingerprint 正規化**:
-- ヘッダ行: "{supplier_id}|{receiving_date}"
+- ヘッダ行: "{supplier_id}|{receiving_date}|{slip_date}|{wholesaler_id}"（D-178。伝票の日付か問屋の違う再送を同じ key で受けない）
 - item行: "{product_code}|{quantity}|{cost_price_centi}"
 - item行を行文字列全体の辞書順ASCでソート
 - ヘッダ行 + item行を "\n" で結合 → SHA-256 hex digest（小文字64文字）
@@ -445,7 +448,7 @@ enum BizError {
 
 | 関数 | ヘッダ（含める） | ヘッダ（除外） | item（含める） | item（除外） |
 |------|----------------|---------------|---------------|-------------|
-| create_receiving | supplier_id, receiving_date | note | product_code, quantity, cost_price_centi | — |
+| create_receiving | supplier_id, receiving_date, slip_date, wholesaler_id | note | product_code, quantity, cost_price_centi | — |
 | create_return | return_type, return_date, register_processed | receipt_image_path, note | product_code, direction, quantity | — |
 | create_manual_sale | sale_date, reason | note | product_code, quantity, amount | — |
 | create_disposal | disposal_date | — | product_code, disposal_type, quantity, cost_price_centi, reason | — |

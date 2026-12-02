@@ -22,6 +22,7 @@ src-tauri/src/
     schema_v14.rs -- EJ の記録の文の表（§22 の vE）
     schema_v15.rs -- 入出庫の記録の取消の列と手動販売の売上の結び（§23 の vC）
     schema_v17.rs -- 棚卸しの基準日と初期在庫の選択の列（§26 の vK）
+    schema_v18.rs -- 問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（§27 の vW）
 ```
 
 ### 3.2 migrate
@@ -610,3 +611,23 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 **回復**: §16 の「回復」と同じ（vK が COMMIT した DB は vK を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
 
 **テスト**（`schema_v17::tests::migration_v17_adds_stocktake_base_date`。packet の Test Plan の T8）: 空の DB と、完了済みと進行中の棚卸しと明細を持つ直前の版の DB の両方で vK が成功し、既存の行の値と行数が変わらず新しい列が NULL、列の型が `TEXT`・`INTEGER` で NULL を許す。`initial_stock_included` は 0・1・NULL を受け、2・-1 を拒む。
+
+## 27. MNT-03 追加: 問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分の migration（D-178）
+
+**MNT-03-D28 / D-178**: 翌年の仕入れを評価額から外す lane（Plan Packet `docs/plans/2026-11-30-stocktake-next-year-purchases.md`、導入の前の関門 17 の残り）の migration（以下 vW）。表と列の意味の正本は [master-tables](../db-design/master-tables.md) §3a、[transaction](../db-design/transaction-tables.md) §4-5、[tracking](../db-design/tracking-system-tables.md) の「棚卸し」と §16-17。版の番号は v18（実装の時点の main の最大は v17）。版の番号の規則は §21 と同じ（先に merge する側が小さい番号を取り、後から merge する側が file 名・`mod` の行・`migrations()` の登録・節と ID を取り直す。欠けは §21 の連番の test が CI で止める）。description は `問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（D-178）`、kind は `MigrationKind::Sql`、file は `src-tauri/src/db/schema_v18.rs`。
+
+**手順**（1 つの transaction。行のある表を作り直さないので `foreign_keys` は変えない。止まる検査は置かない: 足す列は全て NULL を許し、新しい表は空）:
+
+1. `CREATE TABLE wholesalers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, year_end_cutoff TEXT CHECK (year_end_cutoff IS NULL OR (length(year_end_cutoff) = 5 AND year_end_cutoff GLOB '[0-1][0-9]-[0-3][0-9]')), created_at TEXT NOT NULL, updated_at TEXT)`
+2. `CREATE TABLE stocktake_in_year_receivings (stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id), receiving_item_id INTEGER NOT NULL REFERENCES receiving_items(id), PRIMARY KEY (stocktake_id, receiving_item_id))`
+3. `ALTER TABLE receiving_records ADD COLUMN slip_date TEXT`、`ALTER TABLE receiving_records ADD COLUMN wholesaler_id INTEGER REFERENCES wholesalers(id)`
+4. `ALTER TABLE stocktake_items ADD COLUMN next_year_quantity INTEGER`
+5. schema_versions に記録して COMMIT する（MNT-03-D1 の共有の helper）
+
+- 値は変えない: 既存の入庫の `slip_date`・`wholesaler_id` と既存の明細の `next_year_quantity` は全て NULL（伝票の日付は届いた日と同じ、問屋は決まらない、翌年の分を持つ版より前の完了）。完了済みの評価額は書き換えず、`next_year_quantity` が NULL の完了済みの行の記録の詳細は前と同じ値を出す（[35](35-biz-stocktake-service.md) の「完了」、SPEC-STK-VAL-D6）。
+- DB の作り直しとの関係: 作り直しの起点でない。値のある開発・試験 DB にもそのまま当たる。
+- デモの再投入: `seed_demo::delete_all` は、`stocktake_in_year_receivings` を両親の表（`stocktakes`・`receiving_items`）より前に、`wholesalers` を `receiving_records` より後に消す（子の表が残ると外部キーで `--reset` が終わらない）。
+
+**回復**: §16 の「回復」と同じ（vW が COMMIT した DB は vW を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
+
+**テスト**（`schema_v18::tests::migration_v18_adds_wholesalers_and_next_year`。packet の Test Plan の T8）: 空の DB と、入庫・完了済みの棚卸しと明細を持つ直前の版の DB の両方で vW が成功し、既存の行の値と行数が変わらず新しい列が NULL。`year_end_cutoff` は NULL・`12-20` を受け、`1220`・`12/20`・`2026-12-20` を拒む。`wholesalers.name` の重複と、`stocktake_in_year_receivings` の同じ組の 2 回目・親の無い id を拒む。

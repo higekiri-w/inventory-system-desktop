@@ -23,13 +23,16 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | commit_import | ImportCommitRequest（valid_rows[], overwrite_codes[], old_jan_aliases[]〈{product_code, old_jan}、proposed・未実装、D-122〉） | BIZ-01 一括インポート後半 | ImportResult（created, updated, skipped, errors）。D-122: 上書きを選んだ別の行が前の JAN を持つと validation error（field `old_jan_aliases`） |
 | revise_product_price | PriceRevisionInput（product_code, new_selling_price, new_cost_price_centi, assign_supplier_id?） | BIZ-01 行単位価格改定 | PriceRevisionResult（product_code, changed, plu_dirty_set, supplier_assigned） |
 | create_supplier | name | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行） |
+| list_wholesalers | なし | BIZ-01 問屋の一覧（D-178、REQ-108） | Wholesaler[]（id, name, year_end_cutoff?） |
+| create_wholesaler | name, year_end_cutoff? | BIZ-01 問屋の作成 | Wholesaler（同名は validation） |
+| update_wholesaler | wholesaler_id, name, year_end_cutoff? | BIZ-01 問屋の改名・年内の境の変更 | Wholesaler |
 | list_price_history | product_code, limit | BIZ-01 価格履歴参照 | PriceHistoryEntry[]（DESC、既定10・上限100） |
 
 ### CMD-02: 入庫コマンド群
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, note?, items[]） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
+| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, slip_date?, wholesaler_id?, note?, items[]。D-178） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
 | list_receivings | ListQuery（page, per_page, date_from?, date_to?） | BIZ-02 入庫一覧 | ReceivingList（items[], total_count） |
 
 ### CMD-03: 返品・交換コマンド群
@@ -115,7 +118,8 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | preview_stock_count_placement | product_code, business_date | BIZ-06 後入力の確認と計数の欄の文脈 | CountPlacementPreview |
 | zero_uncounted_items | stocktake_id, product_codes, business_date | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
-| complete_stocktake | stocktake_id, base_date, initial_stock_choices | BIZ-06 確定（基準日の時点の在庫で評価。D-167） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked） |
+| preview_next_year_purchases | stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids | BIZ-06 翌年の分の読取り（D-178） | NextYearPreview（candidates[], clamped[], unassigned[], cutoff_exists） |
+| complete_stocktake | stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・next_year_changed） |
 
 ### CMD-11: 設定・ログコマンド群
 
