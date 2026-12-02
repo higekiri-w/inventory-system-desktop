@@ -73,8 +73,8 @@ Non-scope: `src-tauri/**`、`src/lib/bindings.ts`、`CompletionBlockedPanel` の
 - plan にしかない durable な判断の昇格先: 「確定の応答は確認の窓で受け、画面で片付ける理由があれば窓を『確定できません』に替えて閉じるボタンで閉じる」は 73 UI-10-D4 へ。decision-log の番号は要らないと見る（画面 1 つの局所の判断で、子の ID の UI-10-D4 で足りる）。
 - 前提・制約と延期した design gap: Radix の `AlertDialogAction` は押すと閉じ、`event.preventDefault()` で閉じない（repo の先例 4 か所: `RecordCancel.tsx`・`SharedJanCustomCodeDialog.tsx`・`DailyReportImportPage.tsx`・`BackupRestorePage.tsx`。`rg -n -A8 'AlertDialogAction' src --include='*.tsx' | rg preventDefault`、2026-12-02）。閉じた後の focus は Radix の既定で「棚卸しを確定する」へ戻り、欄はその上にある。
 - 絶対保証の例外と抜け道: 「送信中は窓が閉じない」は Esc・外側のクリック・「キャンセル」の 3 経路を T10-B2 で見る。アプリの窓ごと閉じる・画面を離れる経路は今のまま（応答は後で着き、`completedResult` か欄に出る）。
-- owner に決めてもらう事項: O1（下）。
-- 判定: ready（O1 は推奨の形で書いた。owner が B を選べば S1〜S5・T10-B3・L3-2 を差し替える）。
+- owner に決めてもらう事項: なし（O1 は owner が A に決めた。TD-1005、2026-12-02）。
+- 判定: ready。
 
 ### O1: 拒否の理由が初期在庫の品の選択だけのとき
 
@@ -84,6 +84,8 @@ Non-scope: `src-tauri/**`、`src/lib/bindings.ts`、`CompletionBlockedPanel` の
 - B: ほかの理由と同じく「棚卸しを確定できません」の窓に替えて「閉じる」だけを出し、閉じた後に開き直して選ぶ（TD-1003 の形を全部の理由でそろえる。開き直しの 1 手は今のまま残る）。
 
 A は TD-934 で決めた「窓で品ごとに選ぶ」を変えず、選ぶ時機だけを早める。B は TD-1003 の文面どおり。A の「キャンセル」が TD-1003 の閉じるボタンに当たるかは owner の読みで、code ではまだ確かめていない。
+
+決定: A（owner、TD-1005、2026-12-02）。
 
 ## Contract Ledger
 
