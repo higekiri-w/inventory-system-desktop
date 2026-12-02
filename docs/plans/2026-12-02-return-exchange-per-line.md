@@ -1,6 +1,6 @@
 # Plan Packet: 返品・交換の「レジで読んで戻したか」を明細ごとに問う（関門 14 の残り）
 
-起票: 2026-12-02（起点 `1167f1d2`）。出所は D-148 の Guarantee range と Revisit（「交換で片方だけをレジで読んだ組は記録ごとの 1 問では表せない」、TD-575 の Q4・TD-779 の 7 の続き）、店の答え（repo 外の回答台帳 TD-1013〈Q-115〉: 交換で片方だけをレジで読む打ち方は「ある」。レジに立つ人によって打ち方が違う）、owner の決定（TD-1016、2026-12-02: 明細ごとに問う lane を PLU を書く前に足す。関門 14 の前提。TD-772）。前の lane は PR #227（packet `docs/plans/2026-11-02-return-register-processed.md`、D-148）。本 commit は packet の起票だけで、設計正本の修正（S1）と実装は計画の固定の後。新しい決定の番号は D-182 を予約する（main の最大は D-179。並走の #316 が D-178、#322 が D-180、#323 が D-181 を予約）。Plans の関門 14 の行は #323 が直すので、この lane は触らない。関門 14 の残り（明細ごとの問い）はこの lane の merge で外す（#323 の merge の後に、この lane の同期で合わせる）。
+起票: 2026-12-02（起点 `1167f1d2`）。出所は D-148 の Guarantee range と Revisit（「交換で片方だけをレジで読んだ組は記録ごとの 1 問では表せない」、TD-575 の Q4・TD-779 の 7 の続き）、店の答え（repo 外の回答台帳 TD-1013〈Q-115〉: 交換で片方だけをレジで読む打ち方は「ある」。レジに立つ人によって打ち方が違う）、owner の決定（TD-1016、2026-12-02: 明細ごとに問う lane を PLU を書く前に足す。関門 14 の前提。TD-772）と、問いの形の owner の決定（TD-1020: 明細の各行に「読んだ／読んでいない」、既定なし、答えていない行があれば保存できない。TD-1021: 答えは 2 つのまま、問いの近くに確かめ方の案内を文で置く。どちらも 2026-12-02）。前の lane は PR #227（packet `docs/plans/2026-11-02-return-register-processed.md`、D-148）。設計正本の修正（S1）と実装は計画の固定の後。新しい決定の番号は D-182 を予約する（main の最大は D-179。並走の #316 が D-178、#322 が D-180、#323 が D-181 を予約）。Plans の関門 14 の行は #323 が直すので、この lane は触らない。関門 14 の残り（明細ごとの問い）はこの lane の merge で外す（#323 の merge の後に、この lane の同期で合わせる）。
 
 ## Workflow State
 
@@ -23,11 +23,11 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- 返品・交換の画面で、明細の行ごとに「レジでバーコードを読んだか」を選ぶ。どの行にも既定の選択は無く、選んでいない行が 1 つでもあれば保存できず、その行の近くに知らせが出る。
+- 返品・交換の画面で、明細の行ごとに「レジでバーコードを読んだか」を選ぶ。どの行にも既定の選択は無く、選んでいない行が 1 つでもあれば保存できず、その行の近くに知らせが出る（TD-1020）。
 - 交換で戻る品と渡す品の片方だけをレジで読んだとき、読んだ行の在庫連動の商品は Z004 の取込みに任せ（この保存で動かさない）、読んでいない行はこの保存で動かす。
 - 「読んだ」を選んだ行でも、Z004 の取込みが在庫を動かさない商品の行はこの保存で動かす（D-148 の (2) のまま。判定は Z004 の確定と同じ 1 つの関数 `z004_moves_stock`）。
 - 保存結果・記録の詳細で、明細の行ごとに選んだ答えと「この保存で反映」「取込みで反映」が文言で読める（冪等の再送も同じ）。同じ商品を戻りと渡しの両方に持つ交換でも、行ごとに正しく読める。
-- 入れる人がレジで打った人と違い、どの品を読んだか分からないとき、画面の上でどこで確かめられるか（レシートの控えの画面）と、選び違えたときの直し方（記録の取消と入れ直し、D-163）が読める（O2 の答えで形が決まる）。
+- 入れる人がレジで打った人と違い、どの品を読んだか分からないとき、問いの近くの案内で確かめ方（レジを打った人に聞く、その日の締めの後にレシートの控えの画面で、その取引の行が商品名か部門名かを見る）と、選び違えたときの直し方（記録の取消と入れ直し、D-163）が読める。案内は文だけで、画面を離れる link は置かない（TD-1021）。
 
 ### 失敗定義
 
@@ -42,7 +42,7 @@ Goal Invariant:
 
 - EJ（レシートの控え）から答えの既定を作る・答えを自動で確かめる（Design Readiness の「EJ で明細ごとに分かるか」の調べで、今の EJ の形では作れないと分かった）。
 - 記録の編集・明細ごとの取消（D-163 (4) のまま。取消は記録の全体だけで、movement を無効にする形は変えない）。
-- 「分からない」の 3 つ目の答えと、答えを後で埋める下書きの保存（O2 の (b)。owner が選べば別の lane）。
+- 「分からない」の 3 つ目の答えと、答えを後で埋める下書きの保存（owner が選ばなかった。TD-1021）。
 - Z004 の取込みの在庫連動の条件そのもの（`z004_moves_stock` の中身、D-166 の JAN-8）を変える。
 - `normalize_jan` の全桁ゼロの検査の順（backlog の残りの項目。この lane の外）。
 
@@ -59,7 +59,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や�
 
 S1 設計正本（計画の固定の後、実装より前の commit）:
 
-- `docs/decision-log.md`: D-182（末尾。上の形と O1・O2 の答え、Alternatives、Guarantee range、Compatibility）。D-148 に `- Superseded in part by: D-182（(1) の記録ごとの問い・(3) の結果の列の形）` の行を足す（本文は書き換えない）。
+- `docs/decision-log.md`: D-182（末尾。上の形と owner の決定〈TD-1020・TD-1021〉、Alternatives、Guarantee range、Compatibility）。D-148 に `- Superseded in part by: D-182（(1) の記録ごとの問い・(3) の結果の列の形）` の行を足す（本文は書き換えない）。
 - `docs/function-design/63-ui-return-exchange.md`: UI-03-D25（行ごとの問い・既定なし・行の近くの知らせ・結果と一覧と詳細の表示・確かめ方の案内）を足し、D23 の行に置き換えの注記。§63.3（form state: `registerProcessed` を行へ）・§63.4（payload）・§63.5・§63.6・§63.9・§63.10。
 - `docs/function-design/31-biz-inventory-service.md` §12.4: 構造体（`ReturnItemInput.register_processed`、`ReturnCreateResult.stock_applied_lines`）、手順 1・2（一意性の検査）・3（fingerprint）・6（行の値で判定）、設計判断の段。
 - `docs/function-design/22-mnt-migration.md`: 次の節（今の main では §27・MNT-03-D28。版の番号と節は §21 の規則で、#316 と先に merge する側が小さい番号を取る）。回復の段（backlog の「v8 より後の migration を足す lane の義務」）。
@@ -91,7 +91,7 @@ S6 UI（`src/features/return-exchange/`）:
 - `types.ts`: `ReturnExchangeFormValues.registerProcessed` を除き、`ReturnExchangeRow.registerProcessed: boolean | null`（`null` = 未選択）。form の error に行ごとの答えの error（数量の error と別の map）。
 - `lib/return-exchange-row-utils.ts`: 新しい行は `registerProcessed: null`。同じ `product_code + direction` の再追加（数量 +1）は行の答えを保つ。
 - `lib/return-exchange-request.ts`: 行の値が `null` の行ごとに `レジで読んだかを選んでください` を出して request を作らない。signature と payload の明細に `register_processed`。
-- `ReturnExchangePage.tsx`: header の「レジでの戻し方」の欄を除き、明細表に列「レジで読んだか」（行ごとに 2 つの選択肢。案の文言は O1 の (a)、決定は S1 の UI-03-D25）を足す。選択肢の group の accessible name に商品名を入れる。表の上に 2 つの答えの説明（D23 の説明文を行の答えの言い方に直したもの）と、分からないときの確かめ方の案内（O2）。保存結果の行の文言は `stock_applied_lines` に行の鍵（`productCode` と `direction`）が入るかで決め、行ごとの答えも出す。dirty の判定に行の答えを含める（行が在れば既に dirty）。最近の一覧の「レジでの戻し方」の列を除く（記録に 1 つの値が無くなる。行の答えは詳細で読む）。invalidation は `invalidationContract.returnExchange(result.stock_applied_lines.length > 0)`（`invalidation-contract.ts` と oracle は変えない）。
+- `ReturnExchangePage.tsx`: header の「レジでの戻し方」の欄を除き、明細表に列「レジで読んだか」（行ごとに「読んだ」「読んでいない」の 2 つの選択肢、既定なし。TD-1020。文言は S1 の UI-03-D25 で書く）を足す。選択肢の group の accessible name に商品名を入れる。表の上に 2 つの答えの説明（D23 の説明文を行の答えの言い方に直したもの）と、分からないときの確かめ方の案内（TD-1021: レジを打った人に聞く・締めの後にレシートの控えの画面で行が商品名か部門名かを見る・選び違えたら記録を取り消して入れ直す。文だけで link は置かない）。保存結果の行の文言は `stock_applied_lines` に行の鍵（`productCode` と `direction`）が入るかで決め、行ごとの答えも出す。dirty の判定に行の答えを含める（行が在れば既に dirty）。最近の一覧の「レジでの戻し方」の列を除く（記録に 1 つの値が無くなる。行の答えは詳細で読む）。invalidation は `invalidationContract.returnExchange(result.stock_applied_lines.length > 0)`（`invalidation-contract.ts` と oracle は変えない）。
 - `src/features/inventory-records/ReturnRecordDetailPage.tsx`: header の「レジでの戻し方」を除き、明細表に行の答えの列。movement が 0 件のときの説明文を行の答えの言い方に（「どの明細もレジでバーコードを読み、売上データ（Z004）の取込みで在庫に戻ります」）。
 
 直す既存 test（理由: 契約が D-182 で変わった所だけ。弱めない）: `returns.rs` の `register_processed` を使う test 全部（request の形を行へ。assert は変えない）、`return_repo.rs` の test（380〜580 行の `register_processed`）、`ReturnExchangePage.test.tsx`（header の radio の test を行の選択に、`stock_applied_product_codes` の resolve 値を `stock_applied_lines` に。保存する test は全部、行の答えを選ぶ操作を足す。どの test が当たるかは実装の時に `createReturn` の呼出しを見る test を全部見て決め、PR に数を書く）、`ReturnExchangePage.stale-search.test.tsx`・`.suggest.test.tsx`・`.unsaved-guard.test.tsx`（resolve 値の形と、保存の前の選択）、`return-exchange-request.test.ts`、`return-exchange-row-utils.test.ts`、`src/lib/request-helpers.test.ts`、`src/features/inventory-records/OtherRecordDetailPages.test.tsx`・`RecordCancel.test.tsx`（詳細の fixture の形と文言）。新しい文言と既存の matcher の衝突は実装の時に `rg -F` で確かめ、PR に書く。
@@ -114,17 +114,17 @@ S6 UI（`src/features/return-exchange/`）:
 - AC2（1 か所の判定）: `rg -n "z004_moves_stock" src-tauri/src` で定義 1 と呼出し 2（`commit.rs`・`returns.rs`）が今のまま。`returns.rs` に記録の `register_processed` を読む所が無い（`rg -n "req\.register_processed" src-tauri/src` が 0 件）。既存の Z004 の commit の test（`src-tauri/src/biz/csv_import_service/tests/`）が全部 PASS。
 - AC3（一意性と結果の行の鍵）: 同じ `product_code + direction` の明細が 2 つの要求を `ValidationFailed` で拒む（B5）。`stock_applied_lines` が新規と冪等の再送の 2 経路で同じ内容（B6）。
 - AC4（migration）: 空の DB と、記録の値が 0 と 1 の記録（明細つき）を持つ直前の版の DB の両方で migration が成功し、明細の `register_processed` が元の記録の値と同じで、記録・明細・movement の行数と他の列の値が変わらず、`return_records` に `register_processed` の列が無い（M1）。
-- AC5（画面）: 新しい行はどちらも選ばれていない。選んでいない行があると保存で `createReturn` を呼ばず、その行の近くに `レジで読んだかを選んでください` が出る（ページ先頭へスクロールしない）。選んだ値が request の行の `register_processed` になる。同じ商品の再追加で答えが保たれる（U1〜U4）。
+- AC5（画面）: 新しい行は「読んだ」「読んでいない」のどちらも選ばれていない（TD-1020）。選んでいない行があると保存で `createReturn` を呼ばず、その行の近くに `レジで読んだかを選んでください` が出る（ページ先頭へスクロールしない）。選んだ値が request の行の `register_processed` になる。同じ商品の再追加で答えが保たれる（U1〜U4）。問いの近くに確かめ方の案内が文であり、画面を離れる link が無い（U8、TD-1021）。
 - AC6（結果・一覧・詳細）: 保存結果の行の文言が `stock_applied_lines` の行の鍵に従い、同じ商品の戻りと渡しで別々に読める（U5）。最近の一覧に記録ごとの答えの列が無く、詳細の明細に行の答えが出る（U6）。invalidation が `stock_applied_lines` の空・非空に従って `d052InvalidationOracle.returnExchange` と一致する（U7）。
 - AC7: `bash scripts/doc-consistency-check.sh` と `--target plan docs/plans/2026-12-02-return-exchange-per-line.md` が ERROR なし、`bash scripts/check-workflow-git.sh` が通る。Rust・frontend・bindings・traceability の gate は `docs/DEV_WORKFLOW.md` Verification Gates のとおり。
 
 ## Design Readiness
 
 - 引用する設計正本（節まで）: D-148（Decision (1)〜(4)・Guarantee range・Revisit）、63 UI-03-D11・D12・D13・D15・D17・D23・D24 と §63.3〜§63.6・§63.9、31 §12.4、32 の冒頭（確定の TX の取り直しと共有 JAN）、D-163（(1)・(4)）と 31 §12.6c、22 §21・§25・§26、`docs/db-design/transaction-tables.md` の `return_records`・`return_items`、21 §10.3、44 の create_return・get_return_record、D-052 C5、29-io-ej-parser.md IO-08.6・IO-08.9、80 §80.0・§80.4・§80.8、37 §37.11、25 §12.4（PLU の名称）。
-- 必要な設計成果物: S1 の正本を updated in this PR（計画の固定の後、実装より前の commit）。新しい決定は D-182（予約）。O1・O2 の答えを待つので、起票の commit では正本を書かない。
-- plan にしかない durable な判断の昇格先: 答えの置き場・一意性の検査・結果の行の鍵・migration の写しと列の除去・fingerprint の形は D-182 と 31 §12.4・22、画面の形と文言・確かめ方の案内は 63 UI-03-D25、EJ の調べの結論は D-182 の Alternatives。
+- 必要な設計成果物: S1 の正本を updated in this PR（計画の固定の後、実装より前の commit）。新しい決定は D-182（予約）。
+- plan にしかない durable な判断の昇格先: 答えの置き場・一意性の検査・結果の行の鍵・migration の写しと列の除去・fingerprint の形は D-182 と 31 §12.4・22、画面の形と文言・確かめ方の案内は 63 UI-03-D25、EJ の調べの結論と owner が選ばなかった形（記録の問いを 3 択にして「品ごと」のときだけ行に問う、交換を戻り・渡しの側ごとの 2 問にする、「分からない」の答えで後から埋める、分からない行を「読んでいない」に寄せる。TD-1020・TD-1021）は D-182 の Alternatives。
 - EJ で明細ごとに「読んだか」が分かるかの調べ（未調べの点。owner に「その lane の計画で確かめる」と伝えた点）:
-  - 結論: 今の EJ からは、答えの既定も自動の確かめも作れない。人が目で見て確かめる手がかりには使える（O2）。
+  - 結論: 今の EJ からは、答えの既定も自動の確かめも作れない。人が目で見て確かめる手がかりには使える（TD-1021 の案内）。
   - 理由 1（行に商品の印が無い）: EJ の明細の復元は印字名称・数量・単価・金額だけを持ち（29-io-ej-parser.md の型定義の `EjItem`、IO-08.6）、商品コード・JAN・PLU の番号を持たない（project-memory の `.000` の行「EJ の区間の行に商品コードは無い」）。バーコードで読んだ行は PLU の名称（アプリが書き出す商品名の加工の値、16 バイトで切る。25 §12.4）、部門キーの行は部門名が印字される見込みで、人なら見分けられることが多いが、印字名称から商品への同定と部門名との衝突はどの層も持たない（IO-08.9 の表、37 §37.11 は明細を商品へ同定しない）。切り詰めた名称・部門名と同じ名称の商品では機械で見分けられない。PLU を書いた後の実物の EJ で、読んだ行と部門キーの行の印字の違いは未観測（合成の fixture は実物の形の写しなので、未観測の差を確かめる材料にならない。今の店は全部の商品を部門キーで売る〈PLU-24〉）。
   - 理由 2（記録と結べない）: 返品・交換の記録は EJ の記録の番号を持たず、どのレシートの取引かを結ぶ欄が無い。結ぶ欄を足しても、入れる人がその番号を探して打つ手間が増える（「使い手に押しつけない」に反する）。
   - 理由 3（時点）: EJ はその日の締めで SD を読んだときに入る（37 §37.11、55 UI-07-D17）。その日のうちに返品・交換を入れるとき、その取引の控えはまだアプリに無い。
@@ -132,31 +132,13 @@ S6 UI（`src/features/return-exchange/`）:
   - 使える条件: (i) 人が目で見る手がかりとしてなら今でも使える: レシートの控えの画面（UI-09c）でその日の控えを開くと、種類の label「返品」（返品モード）か、取引の中の `戻` の印の行と、その行の印字名称（商品名か部門名か）が読める（80 §80.4、IO-08.6 の戻の明細）。(ii) 自動の既定・確かめに使うには、EJ の明細の行に PLU の番号か JAN が出る（レジの設定で印字できるかは未確認、店・機器の事実）か、PLU の名称が商品ごとに一意で部門名と衝突しないことを書出しの時に保証し、かつ記録と EJ の取引を結ぶ手段が要る。どれも今の正本に無く、この lane の非目的。
 - 前提・制約と延期した design gap: 行ごとの答えの文言と表の列の置き方の最終形は S1（UI-03-D25）。fingerprint の形を変えるので、版を上げる前に保存した記録と同じ冪等キーで版の後に再送すると、再送ではなく `IdempotencyConflict` になる（キーは保存の試行ごとに作り、導入の前なので受け入れる。D-182 の Guarantee range に書く）。
 - 絶対保証（cannot happen / always happens）の例外と抜け道: 「読んだ行の在庫連動の商品は Z004 で必ず戻る」とは言わない（D-148 の Guarantee range のまま: 保存と確定の間の設定の変更、取込み忘れ、選び違え）。「1 つの行の答えは 1 つの値だけ」は DB の NOT NULL・CHECK と BIZ の一意性の検査で保つ。migration の「写した値 = 元の記録の値」は同じ TX の UPDATE で保ち、M1 で確かめる。
-- 判定: not ready（O1・O2 の owner の答えを待つ。答えが出たら S1 の正本に書いて ready にする）。
-
-### owner に決めてもらう事項
-
-**O1 行ごとの問いの置き方**: 今は記録に 1 つの問い（2 つから選ぶ）がある。店の答え（TD-1013）で、交換で片方だけを読む打ち方があると分かったので、答えを明細の行へ移す（TD-1016）。置き方を選ぶ。
-
-- (a) 明細の表の各行に「読んだ／読んでいない」の 2 つの選択を置き、どの行も既定なし【推奨】。返品 1 品なら今と同じ 1 回の click、交換の 2 品なら 2 回。仕組みが 1 つ（行の答えだけ）で、間違いの入る所が少ない。
-- (b) 記録の問いを 3 つ（全部読んだ／全部読んでいない／品ごとに選ぶ）にし、「品ごとに選ぶ」のときだけ行の選択を出す。多くの返品・交換は 1 回の click で済むが、画面の状態が 2 段になり、行を足した後に記録の答えを替えたときの扱いなど決めることが増える。
-- (c) 交換では「戻る品をレジで読んだか」「渡す品をレジで読んだか」の 2 問、返品では 1 問。店の答え（片方だけ）にちょうど合い、click は (a) 以下。ただし同じ側に 2 品以上あり、その中で読んだ品と読まなかった品が混ざる打ち方は表せない（その打ち方があるかは店に聞いていない）。
-- 推奨の理由: (a) は答えと在庫の判定が同じ単位（行）で、BIZ・DB・画面のどこでも 1 つの規則で済む。返品・交換の行の数はふつう少ない見込み（店の記録の数は未実測）。(c) は click が少ないが、同じ側の混ざりを表せず、また同じ問題が起きたら置き換えになる。確かめたこと: 今の code では行の判定の関数（`applies_stock_on_save`）は既に行ごとに呼ばれていて、答えの出どころを替えるだけで済む。まだのこと: 行ごとの選択を明細の表のどこに置くと読みやすいかは L3 で見る。
-- 中学生向けの 1 行: 「レジでバーコードを読んだか」を、品物ごとに 1 回ずつ選んでもらう形にするのがおすすめ。
-
-**O2 入れる人がどの品を読んだか分からないとき**: アプリに入れる人がレジを打った人と違うと、答えが分からないことがある。EJ（レシートの控え）からアプリが自動で答えを決めることは、今の EJ の形ではできない（Design Readiness の調べ: EJ の行に商品のコードが無い、記録と控えを結ぶ欄が無い、控えは締めで SD を読むまでアプリに入らない）。
-
-- (a) 2 つの答えのまま、問いのすぐ近くに確かめ方の案内を置く【推奨】: 「分からないときは、レジを打った人に聞くか、その日の締めで SD を読んだ後に『レシートの控え』の画面で、その取引の行が商品名（バーコードで読んだ）か部門名（部門キー）かを見てから入れてください。選び違えたときは、記録の詳細から取り消して入れ直せます」。案内は文だけにし、入力の途中で控えの画面へ移る link は置かない（移ると入れかけの内容を捨てる確認が出るため）。
-- (b) 3 つ目の答え「分からない」を足し、その行の在庫を動かさずに記録を「答え待ち」で保存し、後で答えを入れる。分からないまま入れられるが、答えを後から埋める画面・状態・在庫の後からの反映が新しく要り、lane が大きくなる（記録の編集は今の設計に無い。D-163 (4)）。
-- (c) 分からない行は「読んでいない」として保存する、と決めて案内する。在庫は必ずこの保存で動くが、PLU を書いた後に実はレジで読んでいた品は Z004 と二重に戻る（次の棚卸しで差として出る）。
-- 推奨の理由: (a) は事実を知っている人・資料（レジを打った人、レシートの控え）にたどり着く道を画面で名指し、間違えても取消で直せる（D-163 は実装済み）。(b) は確かめ方を後に送れるが仕組みが大きい。(c) は簡単だが二重に戻る向きの誤りを黙って許す。確かめたこと: 控えの画面で返品・交換の取引が「返品」の label と `戻` の印の行で読めることは設計（80 §80.4、IO-08.6）で確かめた。まだのこと: PLU を書いた後の実物の控えで、バーコードで読んだ行と部門キーの行の印字が本当に見分けられるかは未観測（PLU を書いた後の L3 か店の確かめになる）。
-- 中学生向けの 1 行: 分からないときは「レジの人に聞く」か「レシートの控えの画面で確かめる」と画面に書いておき、間違えたら取り消して入れ直せるようにするのがおすすめ。
+- 判定: ready（owner の決定は済み〈TD-1020・TD-1021〉。計画の review に出せる。設計正本は計画の固定の後の S1 で書く）。
 
 ## Contract Ledger
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| D-182 (1)・UI-03-D25（行ごとの問いと既定なし。D-148 (1)・UI-03-D23 の問いを置き換える） | 63 UI-03-D25（S1）、D-182 | S6 types.ts・row-utils・request・ReturnExchangePage.tsx | U1〜U4 | L3-1・L3-2 |
+| D-182 (1)・UI-03-D25（行ごとの問いと既定なし、TD-1020。D-148 (1)・UI-03-D23 の問いを置き換える） | 63 UI-03-D25（S1）、D-182 | S6 types.ts・row-utils・request・ReturnExchangePage.tsx | U1〜U4 | L3-1・L3-2 |
 | D-182 (2)（行の値で判定し、`z004_moves_stock` の 1 か所を通す。D-148 (2) を引き継ぐ） | 31 §12.4、32 の冒頭 | S4 returns.rs | B1〜B4、既存の Z004 commit の test | L3-3 |
 | D-182 (3)（明細の一意性の BIZ の検査。UI-03-D11 の最終防御） | 31 §12.4 手順 2、63 UI-03-D11 | S4 returns.rs | B5、既存の row-utils の test | 非対象（画面は既に行をまとめる） |
 | D-182 (4)（結果の行の鍵と再送。D-148 (3) の列の形を置き換える） | 31 §12.4、63 UI-03-D15・D25 | S4 returns.rs・S5 bindings・S6 ReturnExchangePage.tsx | B6・U5 | L3-3 |
@@ -164,7 +146,7 @@ S6 UI（`src/features/return-exchange/`）:
 | MNT-03-D28（仮の ID。答えの写しと列の除去の migration） | 22 の次の節（S1）、transaction-tables | S2 の migration の file（版の番号は 22 §21 の規則）・migration.rs | M1、§21 の連番の test | 非対象（画面に出ない） |
 | 21 §10.3（返品の明細の読み書き） | 21 §10.3、44 | S3 return_repo.rs | `return_repo.rs` の既存の test（形を直す）、U6 | L3-4 |
 | D-052 C5・UI-03-D17（invalidation の条件） | 63 UI-03-D17、D-052 C5 | S6 ReturnExchangePage.tsx（引数の出どころだけ） | U7、`invalidation-contract.meta.test.ts` | 非対象 |
-| UI-03-D25（確かめ方の案内。O2） | 63 UI-03-D25（S1） | S6 ReturnExchangePage.tsx | U8 | L3-1 |
+| UI-03-D25（確かめ方の案内。TD-1021） | 63 UI-03-D25（S1） | S6 ReturnExchangePage.tsx | U8 | L3-1 |
 | D-163（取消は記録の movement を無効にする） | 31 §12.6c | 変えない（答えを読まない） | `cancel.rs` の既存の test（request の形だけ直す） | L3-4 |
 | UI-03-D24（form lock と検索の世代） | 63 UI-03-D24 | 変えない | `ReturnExchangePage.stale-search.test.tsx`（resolve 値の形と保存の前の選択だけ直す） | 非対象 |
 
@@ -190,7 +172,7 @@ S6 UI（`src/features/return-exchange/`）:
 | UI-03-D25・D15 | 結果の行の文言が実際の動きと食い違う | component | U5: 同じ商品の戻りと渡しの 2 行で、`stock_applied_lines` に out だけ → 渡しの行が `この保存で反映`、戻りの行が `取込みで反映`。`idempotent_replay` でも同じ | 商品コードだけで文言を作る |
 | 21 §10.3・UI-03-D25 | 一覧と詳細に記録ごとの答えが残る、行の答えが出ない | component | U6: 最近の一覧に「レジでの戻し方」の列が無い。`OtherRecordDetailPages.test.tsx` の返品の詳細で明細の行ごとの答えと movement 0 件の説明文 | 表示を直し忘れる |
 | D-052 C5 | 在庫が動いたのに invalidate しない | component | U7: `stock_applied_lines` の非空 → `d052InvalidationOracle.returnExchange(true)`、空 → `(false)` と完全一致（mutation の注入: 引数を行の答えの有無に替えると red） | 条件を行の答えから作る |
-| UI-03-D25（O2） | 分からないときの確かめ方が画面に無い | component | U8: 問いの近くに案内の文（S1 で決めた文言）があり、link で画面を離れない | 案内を外す |
+| UI-03-D25（TD-1021） | 分からないときの確かめ方が画面に無い、案内から画面を離れる | component | U8: 問いの近くに案内の文（レジを打った人に聞く・レシートの控えの画面で見る・取り消して入れ直す。文言は S1）があり、案内の中に link・画面を移るボタンが無い | 案内を外す、控えの画面への link を置く |
 
 状態の遷移: initial（行なし）→ 行の追加（未選択）→ 行ごとの選択 → submit（未選択の行で止まる）→ submitting → success（結果の行・invalidate）／failure（行の答えを保持し、同内容の retry で同じ key。既存の UI-03-D13 の test が PASS）→ 続けて返品・交換で行が空に戻る（U3 の延長で 1 assert）。
 
@@ -198,7 +180,7 @@ S6 UI（`src/features/return-exchange/`）:
 
 前提: 開発用の DB に、(i) 13 桁の数字の JAN（合成の値、チェックディジットが合うもの）を持ち、その JAN の商品が 1 つだけの在庫連動の商品 A、(ii) 同じ形の商品 B、(iii) JAN の無い商品 C（どれも商品フォームで作れる。fixture の file は要らない）。migration の値の写しは M1 で確かめ、L3 では見ない。
 
-- L3-1 / 返品・交換の画面（入出庫 → 返品・交換） / 種別「交換」で A を戻り、B を渡しで足すと、どちらの行も「レジで読んだか」が選ばれていない。片方だけ選んで「返品・交換を保存」を押すと、選んでいない行の近くに「レジで読んだかを選んでください」が出て保存されない。問いの近くに分からないときの確かめ方の案内（O2 の答えの形）が読め、色だけで区別していない。
+- L3-1 / 返品・交換の画面（入出庫 → 返品・交換） / 種別「交換」で A を戻り、B を渡しで足すと、どちらの行も「レジで読んだか」が選ばれていない。片方だけ選んで「返品・交換を保存」を押すと、選んでいない行の近くに「レジで読んだかを選んでください」が出て保存されない。問いの近くに、分からないときの確かめ方（レジを打った人に聞く・締めの後にレシートの控えの画面で行が商品名か部門名かを見る・選び違えたら記録を取り消して入れ直す）の案内が文で読め、画面を離れる link が無い。選択肢は色だけで区別していない。
 - L3-2 / 同じ画面 / A を戻り、A を渡しでもう 1 行足し（同じ商品の 2 行）、戻りの行を「読んだ」、渡しの行を「読んでいない」にして保存 → 保存結果で戻りの行が「取込みで反映」、渡しの行が「この保存で反映」。
 - L3-3 / 同じ画面 / 返品で A（読んだ）・C（読んだ）を戻りで保存 → 保存結果で A が「取込みで反映」、C が「この保存で反映」。商品と在庫の画面で A は変わらず、C は増えている。
 - L3-4 / 保存結果の「詳細を見る」と最近の一覧 / 一覧に記録ごとの答えの列が無い。詳細の明細の行ごとに答えが読め、L3-3 の記録の「関連する在庫変動」に C の行だけがある。L3-3 の記録を取り消すと C の在庫が元に戻る。
