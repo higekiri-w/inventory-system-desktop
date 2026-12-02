@@ -799,7 +799,11 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
             onAnswerChange={(update) => {
               setBaseDateAnswer((prev) => (prev === null ? prev : { ...prev, ...update }));
             }}
-            onOpenChange={setIsConfirmOpen}
+            onOpenChange={(open) => {
+              // 描画を挟まずに届いた「キャンセル」・Esc も、送信中は閉じない（lock の ref で見る。73 §73.7 の 3）
+              if (!open && completeLockRef.current) return;
+              setIsConfirmOpen(open);
+            }}
             onConfirm={() => void handleCompleteConfirm()}
             onCloseAutoFocus={(event) => {
               // 「棚卸しを確定する」は trigger でなく、既定では focus が body に落ちる。欄が出ていれば欄の見出しへ（73 §73.7）

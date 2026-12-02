@@ -3312,11 +3312,8 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     ],
     ["(b) targets が空で精算の案内だけ", [], pendingToday, ["取り込んでいない精算がある"], false],
     [
-      "(c) 精算の案内と精算・初期在庫の品（精算は件数を添えない。TD-1007）",
-      [
-        target("P-003", "白い糸", "settlement_pending"),
-        target("P-009", "今日登録した糸", "initial_stock_after_base_date"),
-      ],
+      "(c) 商品に依らない精算の案内と初期在庫の品だけ",
+      [target("P-009", "今日登録した糸", "initial_stock_after_base_date")],
       pendingToday,
       ["取り込んでいない精算がある", "基準日の後に登録した初期在庫（1件）"],
       true,
@@ -3404,6 +3401,12 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(within(alert).getByText("操作できませんでした")).toBeInTheDocument();
     expect(within(alert).getByText("合計金額が大きすぎます")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "棚卸し結果" })).toBeNull();
+
+    // 開き直すと lock は外れている（Final の closure round 2）
+    const reopened = await openDialog(user);
+    expect(within(reopened).queryByRole("status")).toBeNull();
+    expect(within(reopened).getByRole("button", { name: "キャンセル" })).toBeEnabled();
+    expect(within(reopened).getByRole("button", { name: "確定する" })).toBeEnabled();
   });
 
   it("T10-B7 「確定する」を同じ tick に 2 回押しても送るのは 1 回で、窓は開いたまま（73 §73.7 の 3、Final Review round 1）", async () => {
@@ -3423,7 +3426,58 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(await within(dialog).findByRole("status")).toHaveTextContent("確定しています");
     expect(mockComplete).toHaveBeenCalledTimes(1);
     expect(dialog).toHaveAttribute("data-state", "open");
+    // 押したその場から「キャンセル」も Esc も効かない（Final の closure round 2）
+    expect(within(dialog).getByRole("button", { name: "キャンセル" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(dialog).toHaveAttribute("data-state", "open");
   });
+
+  it.each([
+    [
+      "「キャンセル」",
+      (dialog: HTMLElement) => {
+        within(dialog).getByRole("button", { name: "キャンセル" }).click();
+      },
+    ],
+    [
+      "Esc",
+      (dialog: HTMLElement) => {
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      },
+    ],
+  ] as const)(
+    "T10-B9 「確定する」の直後（描画を挟まず）に%sが届いても窓は応答まで残り、拒否なら「棚卸しを確定できません」を出す（73 §73.7 の 3、Final の closure round 2）",
+    async (_label, dismiss) => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      let resolveComplete: (
+        value: Awaited<ReturnType<typeof commands.completeStocktake>>,
+      ) => void = () => undefined;
+      mockComplete.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveComplete = resolve;
+          }),
+      );
+      await renderPage();
+      const user = userEvent.setup();
+
+      const dialog = await openDialog(user);
+      await chooseBaseDate(user);
+      act(() => {
+        within(dialog).getByRole("button", { name: "確定する" }).click();
+        dismiss(dialog);
+      });
+      expect(await within(dialog).findByRole("status")).toHaveTextContent("確定しています");
+      expect(dialog).toHaveAttribute("data-state", "open");
+
+      resolveComplete(blocked([target("P-002", "青い糸", "uncounted")]));
+      expect(
+        await within(dialog).findByRole("heading", { name: BLOCKED_TITLE }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("alertdialog")).toBe(dialog);
+      expect(mockComplete).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("T10-B8 validation で窓が閉じる動きの間も「確定しています」と押せないままで、2 回目は送られない（73 §73.7 の 3、Final Review round 1）", async () => {
     // 閉じる動きを保留する（jsdom 系は animation を描かないので、窓の content だけ閉じた後に animation があると見せる）
