@@ -5,7 +5,7 @@ wave に属さない単独の lane（起点 `70cc797f` = PR #306 の merge）。
 ## Workflow State
 
 - Risk: R3
-- Plan Commit: pending
+- Plan Commit: 2635020af9b28f27b631edfc69afd770746e0536
 - Amendments: none
 
 `Plan Commit`・`Amendments` は `scripts/plan-approve.sh` が書く（手で写さない）。
