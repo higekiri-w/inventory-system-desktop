@@ -151,6 +151,59 @@ fn judge(count: &StockCountRow, movement: &LedgerMovementRow, ledger: &Ledger) -
     }
 }
 
+/// 基準日で切るときの入力（ADR SPEC-STK-CNT-D6。35「完了」）
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BaseDate<'a> {
+    pub date: &'a str,
+    /// 登録日が基準日より後の初期在庫の店の選択（`Some(false)` = 基準日の後に届いた。TD-934）
+    pub initial_stock_included: Option<bool>,
+}
+
+/// movement が計数に入っているとき・入っていないときに土台へ足す数（`at` が None なら今の在庫: 0 と数量）。
+/// 基準日で切るとき、入っている記録は日付が基準日より後で計数の日付以前なら引き、入っていない記録は日付が
+/// 基準日以前なら足す。初期在庫は足しも引きもせず、外す選択の初期在庫だけを基準日より後の記録とする（ADR D6）
+fn shifts(
+    movement: &LedgerMovementRow,
+    count_date: &str,
+    at: Option<BaseDate>,
+) -> Result<(i64, i64), BizError> {
+    let Some(at) = at else {
+        return Ok((0, movement.quantity));
+    };
+    let quantity = movement.quantity;
+    let minus = 0_i64.checked_sub(quantity).ok_or_else(overflow)?;
+    let date = movement.business_date.as_str();
+    if movement.initial_stock {
+        let excluded = at.initial_stock_included == Some(false) && date > at.date;
+        return Ok(if excluded { (minus, 0) } else { (0, quantity) });
+    }
+    let included = if date > at.date && date <= count_date {
+        minus
+    } else {
+        0
+    };
+    let not_included = if date <= at.date { quantity } else { 0 };
+    Ok((included, not_included))
+}
+
+/// 決まらない精算に連動の売上の行があるか（理由 1 の行: movement の無い売上〈数量 0 で金額 ≠ 0 ほか〉も含む）
+fn undetermined_linked_sale(count: &StockCountRow, ledger: &Ledger) -> bool {
+    ledger.linked_sale_imports.iter().any(|import_id| {
+        ledger
+            .settlements
+            .iter()
+            .find(|s| s.import_id == *import_id)
+            .is_some_and(|settlement| {
+                judge_settlement(
+                    count,
+                    settlement.settlement_no,
+                    &settlement.settlement_date,
+                    &ledger.settlements,
+                ) == Window::Undetermined
+            })
+    })
+}
+
 /// 1 つの計数を土台にした値（写し・最小・最大）と理由 1・2 の有無
 struct FromCount {
     stock: i64,
@@ -160,52 +213,38 @@ struct FromCount {
     undetermined_movement: bool,
 }
 
-fn from_count(count: &StockCountRow, ledger: &Ledger) -> Result<FromCount, BizError> {
+fn from_count(
+    count: &StockCountRow,
+    ledger: &Ledger,
+    at: Option<BaseDate>,
+) -> Result<FromCount, BizError> {
     let mut base = count.count_value;
-    let (mut positive, mut negative) = (0_i64, 0_i64);
+    // 決まらない記録を入っていないとした分（写し）と、両方のうち小さい方・大きい方の和
+    let (mut stock, mut low, mut high) = (0_i64, 0_i64, 0_i64);
     let (mut undetermined_settlement, mut undetermined_movement) = (false, false);
     for movement in &ledger.movements {
+        let (included, not_included) = shifts(movement, &count.business_date, at)?;
         match judge(count, movement, ledger) {
-            Window::Included => {}
-            Window::NotIncluded => base = add(base, movement.quantity)?,
+            Window::Included => base = add(base, included)?,
+            Window::NotIncluded => base = add(base, not_included)?,
             Window::Undetermined => {
                 if movement.settlement_no.is_some() {
                     undetermined_settlement = true;
                 } else {
                     undetermined_movement = true;
                 }
-                if movement.quantity >= 0 {
-                    positive = add(positive, movement.quantity)?;
-                } else {
-                    negative = add(negative, movement.quantity)?;
-                }
+                stock = add(stock, not_included)?;
+                low = add(low, included.min(not_included))?;
+                high = add(high, included.max(not_included))?;
             }
         }
     }
     // 理由 1 の行: movement の無い連動の売上（数量 0 で金額 ≠ 0 ほか）も、決まらない精算なら要再確認
-    for import_id in &ledger.linked_sale_imports {
-        if let Some(settlement) = ledger
-            .settlements
-            .iter()
-            .find(|s| s.import_id == *import_id)
-        {
-            if judge_settlement(
-                count,
-                settlement.settlement_no,
-                &settlement.settlement_date,
-                &ledger.settlements,
-            ) == Window::Undetermined
-            {
-                undetermined_settlement = true;
-            }
-        }
-    }
-    let low = add(base, negative)?;
-    let high = add(base, positive)?;
+    undetermined_settlement |= undetermined_linked_sale(count, ledger);
     Ok(FromCount {
-        stock: add(low, positive)?,
-        low,
-        high,
+        stock: add(base, stock)?,
+        low: add(base, low)?,
+        high: add(base, high)?,
         undetermined_settlement,
         undetermined_movement,
     })
@@ -239,12 +278,21 @@ pub(crate) fn effective_counts(
 
 /// 入力から在庫を求める（読取りだけ。完了の時点の在庫は入力を絞って呼ぶ。35）
 pub(crate) fn derive_ledger(ledger: &Ledger) -> Result<DerivedStock, BizError> {
+    derive(ledger, None)
+}
+
+/// 入力から基準日の終わりの時点の在庫を求める（読取りだけ。完了の評価数量と完了の後の差が呼ぶ。ADR D6、35）
+pub(crate) fn derive_at_base_date(ledger: &Ledger, at: BaseDate) -> Result<DerivedStock, BizError> {
+    derive(ledger, Some(at))
+}
+
+fn derive(ledger: &Ledger, at: Option<BaseDate>) -> Result<DerivedStock, BizError> {
     let (effective, conflicting) = effective_counts(&ledger.counts)?;
     if effective.is_empty() {
-        // 効く計数が無ければ、精算を含む全ての有効な movement の和
+        // 効く計数が無ければ、精算を含む全ての有効な movement の和（基準日で切るなら基準日以前の記録と初期在庫）
         let mut stock = 0_i64;
         for movement in &ledger.movements {
-            stock = add(stock, movement.quantity)?;
+            stock = add(stock, shifts(movement, "", at)?.1)?;
         }
         return Ok(DerivedStock {
             stock,
@@ -255,7 +303,7 @@ pub(crate) fn derive_ledger(ledger: &Ledger) -> Result<DerivedStock, BizError> {
     let mut result: Option<(i64, i64, i64)> = None;
     let mut reasons = Vec::new();
     for count in &effective {
-        let part = from_count(count, ledger)?;
+        let part = from_count(count, ledger, at)?;
         if part.undetermined_settlement {
             reasons.push(RecheckReason::UndeterminedSettlement);
         }

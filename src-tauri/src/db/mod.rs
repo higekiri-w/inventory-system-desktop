@@ -33,6 +33,8 @@ mod schema_v12;
 mod schema_v13;
 mod schema_v14;
 mod schema_v15;
+mod schema_v16;
+mod schema_v17;
 mod schema_v2;
 mod schema_v3;
 mod schema_v4;
@@ -202,7 +204,24 @@ pub(crate) fn open_existing_database(db_path: &str) -> Result<DbConnection, DbEr
     configure_database(conn, db_path)
 }
 
+/// DB を開いて PRAGMA だけを設定する（migrate はしない）
+///
+/// 起動の DB の準備が、版の読み → migration の前の控え → `migrate_database` の順に呼ぶ
+/// （22-mnt-migration.md §25 MNT-03-D26）。
+pub(crate) fn open_configured_database(db_path: &str) -> Result<DbConnection, DbError> {
+    let conn = rusqlite::Connection::open(db_path)
+        .map_err(|e| DbError::ConnectionFailed(e.to_string()))?;
+    apply_pragmas(&conn)?;
+    Ok(conn)
+}
+
 fn configure_database(conn: DbConnection, db_path: &str) -> Result<DbConnection, DbError> {
+    apply_pragmas(&conn)?;
+    migrate_database(&conn, db_path)?;
+    Ok(conn)
+}
+
+fn apply_pragmas(conn: &DbConnection) -> Result<(), DbError> {
     // 2. PRAGMA foreign_keys = ON
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| DbError::PragmaFailed(format!("foreign_keys: {}", e)))?;
@@ -213,10 +232,13 @@ fn configure_database(conn: DbConnection, db_path: &str) -> Result<DbConnection,
 
     // 4. PRAGMA busy_timeout = 5000
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
-        .map_err(|e| DbError::PragmaFailed(format!("busy_timeout: {}", e)))?;
+        .map_err(|e| DbError::PragmaFailed(format!("busy_timeout: {}", e)))
+}
 
+/// migrate して初期化完了のログを出す（`configure_database` の手順 5・6）
+pub(crate) fn migrate_database(conn: &DbConnection, db_path: &str) -> Result<(), DbError> {
     // 5. マイグレーション実行（MNT-03）
-    migration::migrate(&conn)?;
+    migration::migrate(conn)?;
 
     // 6. 初期化完了ログ（§70.7.4）
     let schema_version: i64 = conn
@@ -228,7 +250,7 @@ fn configure_database(conn: DbConnection, db_path: &str) -> Result<DbConnection,
         .unwrap_or(0);
     tracing::info!(schema_version, db_path, "DB初期化完了");
 
-    Ok(conn)
+    Ok(())
 }
 
 /// 旧パス（CWD/inventory.db）から新パス（app_data_dir/inventory.db）へDB移行する

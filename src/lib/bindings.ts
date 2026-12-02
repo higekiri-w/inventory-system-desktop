@@ -18,8 +18,6 @@ export const commands = {
 	toggleDiscontinue: (productCode: string) => typedError<boolean, CmdError>(__TAURI_INVOKE("toggle_discontinue", { productCode })),
 	// 商品を検索する（ページング対応）
 	searchProducts: (query: ProductSearchQuery) => typedError<PaginatedResult<ProductWithRelations>, CmdError>(__TAURI_INVOKE("search_products", { query })),
-	// 現在の filter 一致全件の PLU 対象状態を更新する。
-	bulkSetPluTarget: (filter: ProductBulkFilter, pluTarget: boolean) => typedError<BulkPluTargetResult, CmdError>(__TAURI_INVOKE("bulk_set_plu_target", { filter, pluTarget })),
 	// 部門選択候補を全件取得する
 	listDepartments: () => typedError<Department[], CmdError>(__TAURI_INVOKE("list_departments")),
 	// 取引先選択候補を全件取得する
@@ -223,7 +221,6 @@ export const commands = {
 	 *  docs/function-design/41-cmd-pos.md §17.6 confirm_plu_export_saved
 	 */
 	confirmPluExportSaved: (productCodes: string[], preparedRows: PluPreparedRow[]) => typedError<PluExportConfirmResponse, CmdError>(__TAURI_INVOKE("confirm_plu_export_saved", { productCodes, preparedRows })),
-	importPluRegisterSnapshot: (fileBytes: number[]) => typedError<PluRegisterSnapshotSummary, CmdError>(__TAURI_INVOKE("import_plu_register_snapshot", { fileBytes })),
 	getPluSlotSummary: () => typedError<PluRegisterSnapshotSummary, CmdError>(__TAURI_INVOKE("get_plu_slot_summary")),
 	/**
 	 *  PLU書出しが必要な商品一覧を返す
@@ -329,11 +326,11 @@ export const commands = {
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
 	listRecheckProducts: () => typedError<CountRecoveryTarget[], CmdError>(__TAURI_INVOKE("list_recheck_products")),
 	/**
-	 *  棚卸しを完了する（拒否は `stocktake_guard` の `completion_blocked`。42）
+	 *  棚卸しを完了する（基準日と初期在庫の選択を受ける。拒否は `stocktake_guard` の `completion_blocked`。42）
 	 *
 	 *  完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 	 */
-	completeStocktake: (stocktakeId: number) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId })),
+	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices })),
 	/**
 	 *  在庫整合性チェックを実行する
 	 *
@@ -420,9 +417,10 @@ export type AfterCompletionDiffItem = {
 	product_name: string,
 	stock_unit: ProductStockUnit,
 	valuation_quantity: number,
-	stock_at_completion: number,
-	stock_at_completion_low: number | null,
-	stock_at_completion_high: number | null,
+	// 基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）
+	stock_at_base_date: number,
+	stock_at_base_date_low: number | null,
+	stock_at_base_date_high: number | null,
 	// 円の十進の文字列（範囲の決まらない読取りの金額）
 	valuation_diff_yen: string,
 	valuation_diff_low_yen: string | null,
@@ -485,14 +483,6 @@ export type BackupResult = {
 	size_bytes: number,
 };
 
-// filter 一致全件の PLU 対象状態を 1 transaction で更新する。
-export type BulkPluTargetResult = {
-	matched_count: number,
-	updated_count: number,
-	invalid_jan_skipped_count: number,
-	discontinued_skipped_count: number,
-};
-
 /**
  *  UI向け構造化エラー
  *
@@ -524,7 +514,9 @@ export type CmdError = {
 export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown";
 
 // 完了を拒む理由（35 の表）
-export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending";
+export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
+// 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
+"initial_stock_after_base_date";
 
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
 export type CostDiff = {
@@ -1440,6 +1432,8 @@ export type PluExcludedProductResponse = {
 export type PluExportConfirmResponse = {
 	updated_count: number,
 	confirmed_at: string,
+	// 保存の後に出力の行が変わっていて、未反映のまま残した商品（33 §16.5）
+	remaining_products: PluRemainingProduct[],
 };
 
 /**
@@ -1464,28 +1458,37 @@ export type PluExportPrepareResponse = {
 	prepared_rows: PluPreparedRow[],
 	// PLUファイルに含めなかった商品一覧
 	excluded: PluExcludedProductResponse[],
-	// PLU上限超過警告（互換維持フィールド）
-	over_limit_warning: boolean,
 };
-
-export type PluMigrationFilter = "all" | "target" | "pending" | "synced" | "excluded";
 
 export type PluPreparedRow = {
 	memory_no: number,
-	row_kind: PluPreparedRowKind,
 	target_product_codes: string[],
+	/**
+	 *  照合の値: IO-04 が file に書いたこの行の全 11 列の CP932 の byte 列の SHA-256（hex）。
+	 *  confirm が今の商品から同じ値を求め直して比べる（33 §16.5）
+	 */
+	content_hash: string,
 };
-
-export type PluPreparedRowKind = "product" | "clear";
 
 export type PluRegisterSnapshotSummary = {
 	snapshot_at: string | null,
-	free_count: number,
-	external_count: number,
-	app_managed_count: number,
-	conflict_count: number,
-	release_pending_count: number,
+	// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
+	has_settlement_no: boolean,
 };
+
+// 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
+export type PluRemainingProduct = {
+	product_code: string,
+	name: string,
+	reason: PluRemainingReason,
+};
+
+// 未反映に残した理由。UI-08 が知らせの文を分ける（67 §67.9）
+export type PluRemainingReason =
+// 保存の後に、同じ JAN の代表の商品が代わった
+"representative_changed" |
+// 保存の後に、出力の行の中身が変わった（代表は同じ）
+"content_changed";
 
 // §43.8.2
 export type PrepareOffsiteMediumRequest = {
@@ -1556,14 +1559,6 @@ export type Product = {
 	updated_at: string,
 };
 
-// PLU 対象一括更新用の商品検索条件（ページングなし）
-export type ProductBulkFilter = {
-	keyword: string | null,
-	department_id: number | null,
-	is_discontinued: boolean | null,
-	plu: PluMigrationFilter | null,
-};
-
 // 商品登録リクエスト（FUNC-4.2）
 export type ProductCreateRequest = {
 	jan_code: string | null,
@@ -1627,7 +1622,6 @@ export type ProductSearchQuery = {
 	include_unassigned?: boolean,
 	// None=全件、Some(false)=現行品のみ、Some(true)=廃番のみ
 	is_discontinued: boolean | null,
-	plu?: PluMigrationFilter | null,
 	sort_key: SortKey,
 	sort_order: SortOrder,
 	// 1始まり。0以下は DbError::QueryFailed
@@ -1686,7 +1680,6 @@ export type ProductUpdateResult = {
 export type ProductWithRelations = {
 	department_name: string,
 	supplier_name: string | null,
-	plu_memory_no: number | null,
 	// 写しの要再確認と範囲（ADR SPEC-STK-CNT-D2・D9。範囲は要再確認のときだけ両端が値。40）
 	stock_recheck: boolean,
 	stock_range_low: number | null,
@@ -1806,6 +1799,8 @@ export type RegisterSdEjSummary = {
 export type RegisterSdScanResponse = {
 	scan: DailyReportSdScan,
 	scan_token: string,
+	// §45.6a 手順 2a: この SD の Z004 の精算回数が前回の照合より小さくて、PLU の占有を照合しなかった
+	plu_snapshot_skipped_older: boolean,
 };
 
 // 37 §37.12: 片付けの失敗の種類。画面の固定の文を選ぶだけ（55 UI-07-D15 (7)）。数と path は診断ログ
@@ -1991,9 +1986,9 @@ export type SettlementGap = {
 export type SettlementPendingHint = {
 	// (ii) に当たった取り込まれていない精算回数の区間（昇順）
 	missing: SettlementGap[],
-	// (i) に当たった明細の効く計数の日付の最大
+	// (i) に当たった明細の効く計数の日付と基準日の最大
 	on_or_after: string | null,
-	// (iii) に当たった明細の効く計数の日付の最小
+	// (iii) に当たった明細の効く計数の日付と基準日の最小
 	before: string | null,
 };
 
@@ -2150,6 +2145,8 @@ export type StocktakeRecordDetail = {
 	completed_at: string | null,
 	status: StocktakeStatus,
 	total_cost: number | null,
+	// 基準日（この版より前に完了した棚卸しと進行中は null。D-167）
+	base_date: string | null,
 	item_count: number,
 	items: StocktakeRecordDetailItem[],
 	after_completion: AfterCompletionDiff | null,
@@ -2169,6 +2166,8 @@ export type StocktakeRecordDetailItem = {
 	valuation_cost_price_centi: number | null,
 	// 差異が負で評価原価があるときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
 	loss_cost_centi: string | null,
+	// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
+	initial_stock_included: boolean | null,
 };
 
 // 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）

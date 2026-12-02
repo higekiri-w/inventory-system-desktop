@@ -145,6 +145,8 @@ pub struct StocktakeRecordItemRow {
     pub stock_unit: ProductStockUnit,
     pub valuation_quantity: Option<i64>,
     pub valuation_cost_price_centi: Option<i64>,
+    /// 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない。D-167）
+    pub initial_stock_included: Option<bool>,
 }
 
 /// 棚卸し記録詳細の IO 内部型。
@@ -154,6 +156,8 @@ pub struct StocktakeRecordDetailCore {
     pub item_count: i64,
     pub items: Vec<StocktakeRecordItemRow>,
     pub cutoff: StocktakeCutoff,
+    /// 基準日（この版より前に完了した棚卸しと進行中は NULL。D-167）
+    pub base_date: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +268,7 @@ pub fn find_last_completed_stocktake(
 
 /// 棚卸しを確定する（status='completed'に更新）
 ///
-/// in_progress 状態のみ更新可能。二重確定を防止する。
+/// in_progress 状態のみ更新可能。二重確定を防止する。基準日も書く（D-167）。
 /// affected_rows=0 の場合は DbError::NotFound を返す。
 ///
 /// 20-io-product-repo.md §2.11
@@ -274,10 +278,11 @@ pub fn complete_stocktake(
     total_cost: i64,
     completed_at: &str,
     cutoff: StocktakeCutoff,
+    base_date: &str,
 ) -> Result<(), DbError> {
     let affected = conn.execute(
         "UPDATE stocktakes SET status = 'completed', total_cost = ?1, completed_at = ?2,
-             cutoff_import_id = ?3, cutoff_count_id = ?4, cutoff_movement_id = ?5
+             cutoff_import_id = ?3, cutoff_count_id = ?4, cutoff_movement_id = ?5, base_date = ?7
          WHERE id = ?6 AND status = 'in_progress'",
         rusqlite::params![
             total_cost,
@@ -285,7 +290,8 @@ pub fn complete_stocktake(
             cutoff.import_id,
             cutoff.count_id,
             cutoff.movement_id,
-            id
+            id,
+            base_date
         ],
     )?;
     if affected == 0 {
@@ -312,7 +318,7 @@ pub fn update_stocktake_item_count(
     Ok(affected == 1)
 }
 
-/// 棚卸し明細の評価原価と評価数量を固定する（完了の TX。35）
+/// 棚卸し明細の評価原価と評価数量と初期在庫の選択（当たらない明細は NULL。D-167）を固定する（完了の TX。35）
 ///
 /// 20-io-product-repo.md §2.11
 pub fn update_stocktake_item_valuation(
@@ -320,11 +326,18 @@ pub fn update_stocktake_item_valuation(
     item_id: i64,
     valuation_cost_price_centi: i64,
     valuation_quantity: i64,
+    initial_stock_included: Option<bool>,
 ) -> Result<(), DbError> {
     conn.execute(
-        "UPDATE stocktake_items SET valuation_cost_price_centi = ?1, valuation_quantity = ?2
+        "UPDATE stocktake_items SET valuation_cost_price_centi = ?1, valuation_quantity = ?2,
+             initial_stock_included = ?4
          WHERE id = ?3",
-        rusqlite::params![valuation_cost_price_centi, valuation_quantity, item_id],
+        rusqlite::params![
+            valuation_cost_price_centi,
+            valuation_quantity,
+            item_id,
+            initial_stock_included
+        ],
     )?;
     Ok(())
 }
@@ -580,21 +593,24 @@ pub fn get_stocktake_record_detail(
         [stocktake_id],
         |row| row.get(0),
     )?;
-    let cutoff = conn.query_row(
-        "SELECT cutoff_import_id, cutoff_count_id, cutoff_movement_id
+    let (cutoff, base_date) = conn.query_row(
+        "SELECT cutoff_import_id, cutoff_count_id, cutoff_movement_id, base_date
          FROM stocktakes WHERE id = ?1",
         [stocktake_id],
         |row| {
-            Ok(StocktakeCutoff {
-                import_id: row.get(0)?,
-                count_id: row.get(1)?,
-                movement_id: row.get(2)?,
-            })
+            Ok((
+                StocktakeCutoff {
+                    import_id: row.get(0)?,
+                    count_id: row.get(1)?,
+                    movement_id: row.get(2)?,
+                },
+                row.get(3)?,
+            ))
         },
     )?;
     let mut item_stmt = conn.prepare(
         "SELECT si.product_code, p.name, d.name, p.stock_unit,
-                si.valuation_quantity, si.valuation_cost_price_centi
+                si.valuation_quantity, si.valuation_cost_price_centi, si.initial_stock_included
          FROM stocktake_items si
          JOIN products p ON p.product_code = si.product_code
          JOIN departments d ON d.id = p.department_id
@@ -610,6 +626,7 @@ pub fn get_stocktake_record_detail(
                 stock_unit: parse_stock_unit(row.get(3)?)?,
                 valuation_quantity: row.get(4)?,
                 valuation_cost_price_centi: row.get(5)?,
+                initial_stock_included: row.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -618,6 +635,7 @@ pub fn get_stocktake_record_detail(
         item_count,
         items,
         cutoff,
+        base_date,
     })
 }
 
@@ -1162,7 +1180,15 @@ mod tests {
             count_id: None,
             movement_id: Some(0),
         };
-        complete_stocktake(&conn, id, 150000, "2026-12-31T18:00:00", cutoff).unwrap();
+        complete_stocktake(
+            &conn,
+            id,
+            150000,
+            "2026-12-31T18:00:00",
+            cutoff,
+            "2026-12-31",
+        )
+        .unwrap();
 
         let st = find_stocktake_by_id(&conn, id).unwrap().unwrap();
         assert_eq!(st.status, "completed");
@@ -1188,6 +1214,7 @@ mod tests {
             100,
             "2026-12-31T18:00:00",
             StocktakeCutoff::default(),
+            "2026-12-31",
         );
         assert!(
             matches!(result, Err(DbError::NotFound)),
@@ -1241,7 +1268,7 @@ mod tests {
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
         let item_id = seed_stocktake_item(&conn, st_id, "SV-001", 10, Some(8));
 
-        update_stocktake_item_valuation(&conn, item_id, 300, 8).unwrap();
+        update_stocktake_item_valuation(&conn, item_id, 300, 8, None).unwrap();
 
         let (val, quantity): (Option<i64>, Option<i64>) = conn
             .query_row(

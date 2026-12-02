@@ -14,7 +14,7 @@
 - `save_stock_count` の `stocktake_item_id` は明細の商品と `product_code` が同じでなければ BIZ が書く前に `ValidationFailed`（35）。
 - CMD は PC の今日（`today`、ローカルの日付）を BIZ へ渡す（[35](35-biz-stocktake-service.md) の新契約。BIZ は時計を読まない）。UI から today を受けない。
 - StockCountSaveResult は保存した計数の `id`・`count_kind`（`default` / `fresh`）、求め直しの後の `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`（[40](40-cmd-product.md) の enum）、`later_count_exists`。
-- `complete_stocktake` の入力は `stocktake_id` だけ（PC の今日は CMD が渡す）。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked`。
+- `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品コード → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked`。
 - get_stocktake_items / get_stocktake_record は、明細ごとに効く計数の値・種類・日付、写しの在庫と範囲、要再確認の理由、差異（35 の新契約の「読取り」）を BIZ から透過する。get_stocktake_record は完了の後の差（差のある明細と差の合計。35 の新契約の「完了」）も透過する。
 - `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（[75](75-ui-integrity-check.md)）。
 - b1 で新しい command の tauri / specta 属性、collect_commands への登録、旧い数の上書きの command の登録の削除、bindings の生成と全 caller / mock の切替を一緒に行った。
@@ -292,12 +292,14 @@ fn find_stocktake_item(
 fn complete_stocktake(
     state: State<AppState>,
     stocktake_id: i64,
+    base_date: String,
+    initial_stock_choices: HashMap<String, bool>,
 ) -> Result<StocktakeResult, CmdError>
 ```
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
-2. CompleteStocktakeRequest { stocktake_id, today: PC の今日 } を構築
+2. CompleteStocktakeRequest { stocktake_id, today: PC の今日, base_date, initial_stock_choices } を構築（基準日の検査は BIZ。[35](35-biz-stocktake-service.md) の「完了」）
 3. biz::stocktake_service::complete_stocktake(&mut conn, req) を呼ぶ
 4. Ok → StocktakeResult を返す（整合性チェック結果を含む）
 5. Err(BizError::StocktakeNotInProgress(msg)) → CmdError { kind: "stocktake_not_in_progress" }
@@ -336,7 +338,7 @@ fn get_stocktake_record(
 ) -> Result<StocktakeRecordDetail, CmdError>
 ```
 
-**出力型**: [35-biz-stocktake-service.md](35-biz-stocktake-service.md) §20.6a の StocktakeRecordDetail（BIZ 所有 wire DTO）
+**出力型**: [35-biz-stocktake-service.md](35-biz-stocktake-service.md) §20.6a の StocktakeRecordDetail（BIZ 所有 wire DTO。基準日 `base_date`、明細の `initial_stock_included`、完了の後の差の明細の `stock_at_base_date`・`stock_at_base_date_low`・`stock_at_base_date_high`〈基準日の時点の在庫。`base_date` が null の行は完了の時点の在庫〉を持つ。D-167）
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得

@@ -75,6 +75,15 @@ pub fn get_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbE
     }
 }
 
+/// app_settings に key の行があるかだけを返す。値は読まない（型を問わない。33 §16.3 手順 2 の待つ印）
+pub fn has_setting(conn: &DbConnection, key: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?1)",
+        rusqlite::params![key],
+        |row| row.get(0),
+    )?)
+}
+
 /// app_settingsの全キー・値ペアを取得する（第6段階追加）
 ///
 /// 20-io-product-repo.md §2.8
@@ -104,6 +113,12 @@ pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(),
          ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3",
         rusqlite::params![key, value, now],
     )?;
+    Ok(())
+}
+
+/// app_settings の 1 行を消す。key が無くても成功（20-io-product-repo.md §2.3 delete_setting）
+pub fn delete_setting(conn: &DbConnection, key: &str) -> Result<(), DbError> {
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", [key])?;
     Ok(())
 }
 
