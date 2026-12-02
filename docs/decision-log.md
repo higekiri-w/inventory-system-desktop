@@ -1346,6 +1346,7 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳、要旨）: TD-570（関門 10 に足す）、TD-575（Q1 既定を置かず必ず選ばせる、Q2 レジでバーコードを読んで戻したかを問う、Q3 レジの資料で戻らない商品の明細は BIZ がこの保存で動かし保存結果で名指す、Q4 今は記録ごとに 1 問）、TD-377〜TD-379 の (iii)（b1 の外の小さな lane）、TD-225（差額だけの戻しの交換の申し送り）。
 - Revisit: PLU をレジへ書く時期を決めるときに（TD-462）、交換の片方だけを読む打ち方があるかを店に確かめ、あれば明細ごとの問いを別の lane で足す（TD-575）。
 - Superseded in part by: D-166（2026-11-24。Decision (2) の `jan_code` の形の条件: 13 桁だけ〈8 桁は false〉を、13 桁か 8 桁〈JAN-8〉に置き換える。候補 1・在庫連動・全桁ゼロでない・返品と確定が同じ関数を通ることは残る）
+- Superseded in part by: D-182（(1) の記録ごとの問い・(3) の結果の列の形）
 
 ## D-149: 取り込んだ精算の Z をアプリが SD の `XZ` から `XZ_BKUP` へ移し、CV17 の毎日の Z の取込みをやめられるようにする（2026-11-02）
 
@@ -1624,3 +1625,22 @@ Use concise ADR-style entries.
 - Guarantee range: 「基準日より後の記録は評価に入らない」は記録の日付を信じる（日付を基準日以前にして入れた記録は入る）。基準日に精算が無く次の精算が基準日の売上を含むときは、その分だけ評価額が多く出る（ADR の A1 と同じ形）。初期在庫の選び違えはそのまま評価に入る。届いた後に在庫が実物より少なくなる穴（D-170 が残した）は基準日の時点の在庫にも同じ形で残る。
 - Compatibility: 完了済みの評価額（`total_cost`・`valuation_quantity`・`valuation_cost_price_centi`）は書き換えない。今の在庫の求め直し（写し・要再確認・差異）、操作ログの `difference_count`、入出庫履歴の一覧の棚卸しの業務日付（完了日）と「前回の棚卸し」の表示は変えない。
 - Revisit: O1 の E（翌年の仕入れを問屋の締め日で分ける）の lane を起こすとき。店が基準日の変更か完了の取消を求めたとき。Z004 が精算の中の売上の日時を持つようになったとき（O2）。
+
+## D-182: 返品・交換の「レジで読んだか」は明細の行ごとに既定なしで問い、答えを明細に持つ（記録ごとの 1 問を置き換える）（2026-12-02）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1016〈明細ごとに問う lane を PLU を書く前に足す〉・TD-1020〈問いの形〉・TD-1021〈答えは 2 つのまま、確かめ方の案内を置く〉。店の答えは TD-1013〈Q-115〉。lane「返品・交換の明細ごとの問い」、Plan Packet `docs/plans/2026-12-02-return-exchange-per-line.md`、PR #327。導入の前の関門 14 の残り）
+- Context: D-148 は「レジで商品のバーコードを読んで戻したか」を記録ごとに 1 問で問い、交換で戻る品と渡す品の片方だけをレジで読んだ組を表せないことを Guarantee range と Revisit に残した（TD-575 の Q4）。店の答え（TD-1013 の要旨）は、片方だけを読む打ち方は「ある」で、レジに立つ人によって打ち方が違う。PLU をレジへ書いた後は、読んだ行を「読んでいない」で保存すると Z004 の取込みと二重に動き、読んでいない行を「読んだ」で保存すると動かない。記録の 1 問ではどちらかが必ず起きる。
+- Decision:
+  1. 問いを明細の行ごとにする。答えは「読んだ」「読んでいない」の 2 つで、どの行にも既定を置かず、答えていない行が 1 つでもあれば保存できない（TD-1020）。問いの近くに、どの品を読んだか分からないときの確かめ方（レジを打った人に聞く、その日の締めの後にレシートの控えの画面でその取引の行が商品名か部門名かを見る）と、選び違えたときの直し方（記録の取消と入れ直し。D-163）を文で置き、画面を離れる link は置かない（TD-1021）。画面の形と文言は [63](function-design/63-ui-return-exchange.md) UI-03-D25。
+  2. 答えの置き場は明細の 1 か所にする: DB は `return_items.register_processed`、wire は `ReturnItemInput.register_processed`。記録（header）の `register_processed` は DB・wire・画面から除く（両方を残さない）。BIZ は行の値で在庫を動かすかを決め、判定は D-148 (2) のまま `z004_moves_stock` の 1 か所を通る（「読んでいない」の行は動かす。「読んだ」の行は、Z004 の取込みが在庫を動かす商品だけ動かさない）。
+  3. BIZ（`create_return`）は、同じ `product_code + direction` の明細が 2 つ以上ある要求を `ValidationFailed` で拒む（63 UI-03-D11 の不変条件の最終防御。generated command は画面の外からも呼べる）。これで結果の行の鍵が一意になる。
+  4. 結果（`ReturnCreateResult`）の `stock_applied_product_codes` を、行の鍵の列 `stock_applied_lines`（`ReturnLineKey { product_code, direction }`。`product_code`・`direction` の昇順、重複なし）に替える。冪等の再送は今までどおり記録の movement から作り、`direction` は movement の数量の符号（正 = `in`、負 = `out`）から決める。画面は保存結果と記録の詳細で、行ごとに答えと「この保存で反映」「取込みで反映」を出し、最近の一覧から記録ごとの答えの列を除く。詳細の反映は、取得済みの有効な movement（商品コードと数量の符号）から画面で決め、DB の列も商品の設定の再判定も足さない。
+  5. `request_fingerprint` は header を `{return_type}|{return_date}`、明細を `{product_code}|{quantity}|{direction}|{register_processed}` にする（行の答えだけを変えた再送は別の要求）。
+  6. migration（[22 §27](function-design/22-mnt-migration.md)、MNT-03-D28）は、明細に列を足し、記録の値を旧版が読んでいた `bool` の規則（0 は偽、0 でない整数は真）で 0・1 に直して同じ TX で明細へ写し、記録の列を除く。表は作り直さない。
+  7. 保存の後の invalidation（D-052 の C5）の条件は「`stock_applied_lines` が空でない」（D-148 (4) の条件を、替えた列で読むだけ。集合は変えない）。
+  8. 取消（D-163）は記録の movement を無効にするだけで答えを読まないので、変えない。
+- Why: 答えを行に持てば、片方だけを読んだ交換をそのまま表せ、二重と欠けのどちらも起こさない。記録の答えを残して行の答えと両方を判定に効かせると、2 つの値が食い違う組が作れる（継ぎ足さない。D-127）。行の判定を D-148 と同じ 1 つの関数に通すので、Z004 の確定（`recheck_matches`）と返品・交換が別の式にならない。結果を商品コードだけで返すと、同じ商品を戻り（読んだ）と渡し（読んでいない）の両方に持つ交換で 2 行を見分けられないので、行の鍵で返す。既定を置かないのは D-148 と同じ理由（どちらの既定も片方の向きで黙って誤る）。
+- Alternatives: 記録の問いを 3 択（全部読んだ・全部読んでいない・品ごと）にし「品ごと」のときだけ行に問う（記録の答えと行の答えの 2 か所が判定に効く形が残る。owner は選ばなかった、TD-1020）; 交換を戻りの側・渡しの側ごとの 2 問にする（同じ側に読んだ品と読んでいない品が混じる組を表せない。TD-1020）; 「分からない」の 3 つ目の答えを置き、後で埋める（保存の時に在庫を動かすかを決められず、答えを待つ下書きの状態が要る。TD-1021）; 分からない行を「読んでいない」に寄せる（PLU を書いた後に、読んだ行を二重に動かす。TD-1021）; EJ（レシートの控え）から答えの既定を作る・答えを自動で確かめる（今の EJ の明細は印字名称・数量・単価・金額だけで商品コード・JAN・PLU の番号を持たず〈[29](function-design/29-io-ej-parser.md) IO-08.6〉、返品・交換の記録は EJ の記録の番号を持たないので、機械では行と商品も、記録と取引も結べない。控えは取り込むまで参照できず、差額だけの打ち方は行が出ない。人が目で見る手がかりには使えるので案内に書く）; 結果の列を商品コードのまま残す（同じ商品の 2 行を見分けない）; 表を作り直して列を移す（`ADD COLUMN`・`UPDATE`・`DROP COLUMN` で足り、行の id と FK を変えない）。
+- Guarantee range: D-148 の Guarantee range のうち、保存と Z004 の確定の間の設定の変更・取込み忘れ・選び違え・`plu_target` を判定に入れないことは、行の単位でそのまま残る（「読んだ行の在庫連動の商品は Z004 で必ず反映する」とは言わない）。選び違えは保存結果と詳細の行の文言で気づけ、直し方は記録の取消と入れ直し（D-163）。「1 つの行の答えは 1 つの値」は DB の NOT NULL・CHECK と BIZ の一意性の検査で保つ。fingerprint の形が変わるので、この版より前に保存した記録と同じ冪等キーをこの版の後に再送すると、再送ではなく `IdempotencyConflict` になる（キーは保存の試行ごとに作り、導入の前なので受け入れる）。詳細の「この保存で反映」は今の有効な movement から読むので、取消済みの記録では出さない（「—」と取消の表示）。案内の「商品名か部門名か」は人が目で見分ける手がかりで、PLU を書いた後の実物の EJ で、読んだ行と部門キーの行の印字の違いはまだ観測していない（切り詰めた名称や部門名と同じ名称の商品では見分けられないことがある）。
+- Compatibility: D-148 の Decision (1) の記録ごとの問いと (3) の結果の列の形を置き換える（D-148 の `Superseded in part by: D-182` の行。D-148 (2) の判定と (4) の条件の意味は残る）。wire は `ReturnCreateRequest`・`ReturnRecordSummary`・`ReturnRecordDetail` から `register_processed` を除き、`ReturnItemInput`・`ReturnRecordDetailItem` に足す。操作ログ（`return_create`）の `detail_json` から `register_processed` の key を除く（答えは `return_items` が持つ。前の版が書いた log の行は書き換えない）。明細を持たない旧い記録の `register_processed` は写す先が無く、migration で消える（在庫の判定に効かない履歴で、導入の前）。記録ごとの答えを書く文書（63 の UI-03-D8・D15・D17・D18・D23 と本文、31 §12.4・§12.8、21 §10.3、44 の create_return・list_returns・get_return_record、`docs/db-design/transaction-tables.md` と `tracking-system-tables.md`、`docs/architecture/` の BIZ-02・CMD-03・UI-03、`docs/ARCHITECTURE.md`、`docs/FUNCTION_DESIGN.md`、65、`docs/diagrams/`、SCREEN_DESIGN、`docs/design-system/02-component-catalog.md`）は同じ PR で合わせた。時点を宣言した図（`docs/inventory_system_erd.html`、schema v12 の時点）と archive・merge 済みの packet は直さない。
+- Revisit: 店が毎行の問いを負担と言ったとき。EJ の明細の行に PLU の番号か JAN が出ると分かったとき、または PLU を書いた後の実物の EJ で読んだ行と部門キーの行の印字の違いを観測したとき（案内の文と、自動の確かめの可否を見直す）。

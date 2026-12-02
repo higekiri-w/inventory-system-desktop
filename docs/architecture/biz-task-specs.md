@@ -130,8 +130,8 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 - receiving_items[]: product_code, quantity, cost_price_centi
 
 返品固有の入力:
-- return_record: return_type('return'/'exchange'), return_date, register_processed, receipt_image_path, note
-- return_items[]: product_code, direction('in'/'out'), quantity
+- return_record: return_type('return'/'exchange'), return_date, receipt_image_path, note
+- return_items[]: product_code, direction('in'/'out'), quantity, register_processed（レジでその品のバーコードを読んだか。行ごと。D-182）
 
 手動販売出庫固有の入力:
 - manual_sale: sale_date, reason('plu_unregistered'/'other'), note
@@ -170,8 +170,8 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
    - return_recordsにINSERT → record_idを取得
    - 各return_itemについて:
      - return_itemsにINSERT
-     - register_processed=1（レジでバーコードを読んで戻した）かつ Z004 の取込みが在庫を動かす商品（`z004_moves_stock`。条件は [31](../function-design/31-biz-inventory-service.md) §12.4）の明細 → 在庫は動かさない（CSV取込みで自動反映）
-     - それ以外（register_processed=0、または Z004 が在庫を動かさない商品の明細。D-148）:
+     - その明細の register_processed=1（レジでその品のバーコードを読んだ。D-182）かつ Z004 の取込みが在庫を動かす商品（`z004_moves_stock`。条件は [31](../function-design/31-biz-inventory-service.md) §12.4）の明細 → 在庫は動かさない（CSV取込みで自動反映）
+     - それ以外（その明細の register_processed=0、または Z004 が在庫を動かさない商品の明細。D-148）:
        - direction='in'（戻り）→ 共通在庫変動処理（quantity=+数量, movement_type='return'）
        - direction='out'（渡し）→ 共通在庫変動処理（quantity=-数量, movement_type='return'）
    - operation_logsに記録（operation_type='return_create'）
@@ -201,7 +201,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 **【制御構造】**
 - 全てのヘッダ+明細+在庫更新+変動履歴はBEGIN〜COMMITで一括。途中で失敗したらROLLBACK
 - 在庫マイナス警告はエラーではなく警告。処理は続行する（利用者が後で確認）
-- 返品のregister_processedフラグ（レジでバーコードを読んで戻したか）は画面で既定なしに問う。BIZ層は渡された値と商品の設定から明細ごとに在庫を動かすかを決め、動かした商品コードを結果に返す（D-148）
+- 返品のregister_processedフラグ（レジでその品のバーコードを読んだか）は画面で明細の行ごとに既定なしに問う。BIZ層は行の値と商品の設定から明細ごとに在庫を動かすかを決め、動かした明細の鍵（商品コードと方向）を結果に返す（D-148、D-182）
 
 ---
 
