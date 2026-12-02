@@ -722,6 +722,7 @@ describe("StocktakePage (UI-10)", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "棚卸しを開始する" })).toBeInTheDocument();
     });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("T21 product name search fallback resolves item when a single candidate matches (owner L3 finding)", async () => {
@@ -811,13 +812,16 @@ describe("StocktakePage (UI-10)", () => {
     mockComplete.mockImplementationOnce(() => new Promise(() => undefined));
     await renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
+    // 送信中は窓が開いたまま（窓の外は aria-hidden）なので、背景の「棚卸しを確定する」は送信の前に取っておく
+    const trigger = await screen.findByRole("button", { name: "棚卸しを確定する" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("alertdialog");
     await chooseBaseDate(user);
-    await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
 
-    expect(await screen.findByText("確定しています")).toBeInTheDocument();
+    expect(await within(dialog).findByText("確定しています")).toBeInTheDocument();
     expect(screen.getByLabelText("商品を検索・スキャン")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "棚卸しを確定する" })).toBeDisabled();
+    expect(trigger).toBeDisabled();
   });
 
   it("T15 update success invalidates list so auto-added item appears without dedicated notification", async () => {
@@ -2106,6 +2110,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await user.click(await screen.findByRole("button", { name: "棚卸しを確定する" }));
     await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(await screen.findByRole("button", { name: "閉じる" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     const group = within(panel).getByRole("group", { name: "まだ数えていない" });
 
@@ -2561,6 +2566,7 @@ describe("StocktakePage D-118 b1（73）", () => {
       expect(mockComplete).toHaveBeenCalledWith(77, TODAY, {});
     });
 
+    await user.click(await within(dialog).findByRole("button", { name: "閉じる" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     const recheckGroup = within(panel).getByRole("group", { name: "数え直しが必要" });
     expect(within(recheckGroup).getByText("赤い糸")).toBeInTheDocument();
@@ -2639,10 +2645,14 @@ describe("StocktakePage D-118 b1（73）", () => {
     expect(
       await screen.findByText("棚卸しを完了できません（合成の未知の code）"),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "棚卸し結果" })).not.toBeInTheDocument();
+    // 窓が開いたままでも窓の外の要素を見落とさないよう hidden も引く
     expect(
-      screen.queryByRole("region", { name: "棚卸しを確定できない理由" }),
+      screen.queryByRole("heading", { name: "棚卸し結果", hidden: true }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "棚卸しを確定できない理由", hidden: true }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("U8 completion result shows valuation without adjustments", async () => {
@@ -2790,6 +2800,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await user.click(screen.getByRole("button", { name: "棚卸しを確定する" }));
     await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(await screen.findByRole("button", { name: "閉じる" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     invalidateSpy.mockClear();
     await user.click(within(panel).getByRole("button", { name: "0 にする" }));
@@ -2922,23 +2933,28 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     await renderPage();
     const user = userEvent.setup();
 
-    // 昨日を基準日にすると、今日登録した初期在庫の品が問われる
+    // 昨日を基準日にすると、今日登録した初期在庫の品が問われる（窓は閉じず、同じ窓で問う。O1、TD-1005）
     let dialog = await openDialog(user);
     fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
     await user.click(within(dialog).getByRole("checkbox"));
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
-    const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
-    const group = within(panel).getByRole("group", { name: "基準日の後に登録した初期在庫" });
+    const question = await within(dialog).findByRole("radiogroup", {
+      name: "今日登録した糸（P-009）",
+    });
+    // 窓の裏の欄（aria-hidden）にも理由が出ている
+    const panel = screen.getByRole("region", { name: "棚卸しを確定できない理由", hidden: true });
+    const group = within(panel).getByRole("group", {
+      name: "基準日の後に登録した初期在庫",
+      hidden: true,
+    });
     expect(within(group).getByText("今日登録した糸")).toBeInTheDocument();
     expect(
       within(group).getByText("「棚卸しを確定する」で商品ごとに選んでください"),
     ).toBeInTheDocument();
 
-    // 開き直すと同じ基準日の確認は残り、品を選ぶまで押せない
-    dialog = await openDialog(user);
+    // 同じ窓のまま同じ基準日の確認は残り、品を選ぶまで押せない
     expect(within(dialog).getByLabelText(BASE_LABEL)).toHaveValue(YESTERDAY);
     expect(within(dialog).getByRole("checkbox")).toBeChecked();
-    const question = within(dialog).getByRole("radiogroup", { name: "今日登録した糸（P-009）" });
     const confirm = within(dialog).getByRole("button", { name: "確定する" });
     expect(confirm).toBeDisabled();
     await user.click(within(question).getByLabelText("基準日の後に届いた（外す）"));
@@ -2949,6 +2965,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     });
 
     // 同じ組の再試行では答えが残り、基準日を今日に変えると確認・問い・選択が外れる
+    await user.click(await within(dialog).findByRole("button", { name: "閉じる" }));
     dialog = await openDialog(user);
     expect(
       within(
@@ -2981,6 +2998,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     await openDialog(user);
     await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(await screen.findByRole("button", { name: "閉じる" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
     const pendingLine = `精算日が ${TODAY} 以降の精算を取り込んでください`;
     expect(
@@ -3019,6 +3037,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     await openDialog(user);
     await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(await screen.findByRole("button", { name: "閉じる" }));
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
 
     await selectItemByCode("P-001");
@@ -3050,6 +3069,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     await openDialog(user);
     await chooseBaseDate(user);
     await user.click(screen.getByRole("button", { name: "確定する" }));
+    await user.click(await screen.findByRole("button", { name: "閉じる" }));
     await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
 
     await selectItemByCode("P-001");
@@ -3087,6 +3107,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
     await user.click(within(dialog).getByRole("checkbox"));
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await user.click(await within(dialog).findByRole("button", { name: "閉じる" }));
     await screen.findByRole("group", { name: "基準日の後に登録した初期在庫" });
 
     // 開き直して今日に変え、キャンセルする
@@ -3102,5 +3123,271 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(within(panel).queryByRole("group", { name: "基準日の後に登録した初期在庫" })).toBeNull();
     expect(within(panel).queryByRole("group", { name: "取り込んでいない精算がある" })).toBeNull();
     expect(screen.queryByText("今日登録した糸")).toBeNull();
+  });
+
+  // ---- 確定の応答は確認の窓で受ける（packet 2026-12-02-stocktake-blocked-dialog、73 §73.7、TD-1002・TD-1003・TD-1006） ----
+
+  const BLOCKED_TITLE = "棚卸しを確定できません";
+  const PANEL_HEADING = "棚卸しを確定できません。次の理由を片付けてください";
+  const CLOSE_HINT = "閉じた後、画面の「棚卸しを確定できない理由」で片付けてください";
+
+  function panelHeading() {
+    const panel = screen.getByRole("region", { name: "棚卸しを確定できない理由" });
+    return within(panel).getByRole("heading", { name: PANEL_HEADING });
+  }
+
+  it("T10-B1 画面で片付ける理由の拒否は窓を「棚卸しを確定できません」に替え、「閉じる」でも Esc でも閉じた後の focus は欄の見出し", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete
+      .mockResolvedValueOnce(blocked([target("P-002", "青い糸", "uncounted")]))
+      .mockResolvedValueOnce(blocked([target("P-002", "青い糸", "uncounted")]));
+    await renderPage();
+    const user = userEvent.setup();
+
+    let dialog = await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    const close = await within(dialog).findByRole("button", { name: "閉じる" });
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    expect(within(dialog).getByRole("heading", { name: BLOCKED_TITLE })).toBeInTheDocument();
+    expect(within(dialog).getByText("まだ数えていない（1件）")).toBeInTheDocument();
+    expect(within(dialog).getByText(CLOSE_HINT)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "確定する" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "キャンセル" })).toBeNull();
+    await waitFor(() => {
+      expect(close).toHaveFocus();
+    });
+    await user.click(close);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(panelHeading()).toHaveFocus();
+
+    // Esc も「閉じる」と同じ結果（TD-1006）
+    dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await within(dialog).findByRole("button", { name: "閉じる" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(panelHeading()).toBeVisible();
+    expect(panelHeading()).toHaveFocus();
+  });
+
+  it("T10-B2 送信中は窓が開いたまま「確定しています」を出し、Esc・外側のクリック・「キャンセル」で閉じず、成功で窓が閉じて結果画面へ", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    let resolveComplete: (
+      value: Awaited<ReturnType<typeof commands.completeStocktake>>,
+    ) => void = () => undefined;
+    mockComplete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveComplete = resolve;
+        }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    const dialog = await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    expect(await within(dialog).findByText("確定しています")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "確定する" })).toBeDisabled();
+    const cancel = within(dialog).getByRole("button", { name: "キャンセル" });
+    expect(cancel).toBeDisabled();
+    await user.click(cancel);
+    await user.keyboard("{Escape}");
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+
+    resolveComplete(
+      ok({ total_cost: 2500, total_items: 2, integrity_result: null }) as Awaited<
+        ReturnType<typeof commands.completeStocktake>
+      >,
+    );
+    expect(await screen.findByRole("heading", { name: "棚卸し結果" })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("T10-B3 初期在庫だけの拒否は同じ窓に「確定できませんでした」と問いを出し、選んで押すと送られ、基準日を変えると外れ、「キャンセル」の後の focus は欄の見出し", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete
+      .mockResolvedValueOnce(
+        blocked([target("P-009", "今日登録した糸", "initial_stock_after_base_date")]),
+      )
+      .mockResolvedValueOnce(
+        blocked([target("P-010", "あとで登録した糸", "initial_stock_after_base_date")]),
+      )
+      .mockResolvedValueOnce(
+        blocked([target("P-011", "今日の糸", "initial_stock_after_base_date")]),
+      );
+    await renderPage();
+    const user = userEvent.setup();
+
+    const dialog = await openDialog(user);
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+
+    // 窓は閉じず、題は確認の窓のまま、問いの上に destructive の知らせが出る
+    const notice = (await within(dialog).findByText("確定できませんでした")).closest(
+      '[data-slot="alert"]',
+    );
+    expect(notice).toHaveAttribute("data-variant", "destructive");
+    expect(
+      within(dialog).getByText("下の商品を選んでから、もう一度「確定する」を押してください"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    expect(within(dialog).getByRole("heading", { name: "棚卸しの確定" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("heading", { name: BLOCKED_TITLE })).toBeNull();
+    const confirm = within(dialog).getByRole("button", { name: "確定する" });
+    expect(confirm).toBeDisabled();
+    await user.click(
+      within(
+        within(dialog).getByRole("radiogroup", { name: "今日登録した糸（P-009）" }),
+      ).getByLabelText("基準日の後に届いた（外す）"),
+    );
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(mockComplete).toHaveBeenLastCalledWith(77, YESTERDAY, { "P-009": false });
+    });
+
+    // 次の品が問われても前の答えは残る。基準日を変えると知らせと問いが消え、確認の窓の中身に戻る
+    await within(dialog).findByRole("radiogroup", { name: "あとで登録した糸（P-010）" });
+    expect(within(dialog).getByText("確定できませんでした")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: TODAY } });
+    expect(within(dialog).queryByText("確定できませんでした")).toBeNull();
+    expect(within(dialog).queryByRole("radiogroup")).toBeNull();
+    expect(within(dialog).getByRole("checkbox")).not.toBeChecked();
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await waitFor(() => {
+      expect(mockComplete).toHaveBeenLastCalledWith(77, TODAY, {});
+    });
+
+    // 「キャンセル」で閉じると欄に初期在庫の理由が出て、focus は欄の見出し
+    await within(dialog).findByRole("radiogroup", { name: "今日の糸（P-011）" });
+    await user.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(panelHeading()).toHaveFocus();
+    expect(
+      within(screen.getByRole("region", { name: "棚卸しを確定できない理由" })).getByRole("group", {
+        name: "基準日の後に登録した初期在庫",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  const pendingToday: Parameters<typeof blocked>[1] = {
+    missing: [],
+    on_or_after: TODAY,
+    before: null,
+  };
+
+  it.each([
+    [
+      "(a) 数え直し・未計数と初期在庫が混ざった拒否",
+      [
+        target("P-001", "赤い糸", "recheck"),
+        target("P-002", "青い糸", "uncounted"),
+        target("P-009", "今日登録した糸", "initial_stock_after_base_date"),
+      ],
+      null,
+      ["数え直しが必要（1件）", "まだ数えていない（1件）", "基準日の後に登録した初期在庫（1件）"],
+      true,
+    ],
+    ["(b) targets が空で精算の案内だけ", [], pendingToday, ["取り込んでいない精算がある"], false],
+    [
+      "(c) 精算の案内と初期在庫の品",
+      [target("P-009", "今日登録した糸", "initial_stock_after_base_date")],
+      pendingToday,
+      ["取り込んでいない精算がある", "基準日の後に登録した初期在庫（1件）"],
+      true,
+    ],
+  ] as const)(
+    "T10-B4 %s は「棚卸しを確定できません」に替わり、理由の group を全部出し、開き直すと初期在庫の問いが出る",
+    async (_label, targets, settlementPending, groupLines, asksInitialStock) => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      mockComplete.mockResolvedValueOnce(blocked([...targets], settlementPending));
+      await renderPage();
+      const user = userEvent.setup();
+
+      let dialog = await openDialog(user);
+      await chooseBaseDate(user);
+      await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+      expect(
+        await within(dialog).findByRole("heading", { name: BLOCKED_TITLE }),
+      ).toBeInTheDocument();
+      for (const line of groupLines) {
+        expect(within(dialog).getByText(line)).toBeInTheDocument();
+      }
+      await user.click(within(dialog).getByRole("button", { name: "閉じる" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+
+      dialog = await openDialog(user);
+      if (asksInitialStock) {
+        expect(
+          within(dialog).getByRole("radiogroup", { name: "今日登録した糸（P-009）" }),
+        ).toBeInTheDocument();
+      } else {
+        expect(within(dialog).queryByRole("radiogroup")).toBeNull();
+      }
+    },
+  );
+
+  it("T10-B5 「閉じる」の後に開き直すと題は「棚卸しの確定」で、基準日と確認は残る", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockResolvedValueOnce(blocked([target("P-002", "青い糸", "uncounted")]));
+    await renderPage();
+    const user = userEvent.setup();
+
+    let dialog = await openDialog(user);
+    fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: YESTERDAY } });
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    await user.click(await within(dialog).findByRole("button", { name: "閉じる" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    dialog = await openDialog(user);
+    expect(within(dialog).getByRole("heading", { name: "棚卸しの確定" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("heading", { name: BLOCKED_TITLE })).toBeNull();
+    expect(within(dialog).getByLabelText(BASE_LABEL)).toHaveValue(YESTERDAY);
+    expect(within(dialog).getByRole("checkbox")).toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "確定する" })).toBeEnabled();
+  });
+
+  it("T10-B6 completion_blocked 以外の失敗（validation）は応答まで窓を開いたまま待ち、応答で窓を閉じて上部の Alert を出す", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    let resolveComplete: (
+      value: Awaited<ReturnType<typeof commands.completeStocktake>>,
+    ) => void = () => undefined;
+    mockComplete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveComplete = resolve;
+        }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    const dialog = await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+
+    resolveComplete(cmdError("validation", "合計金額が大きすぎます"));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("操作できませんでした")).toBeInTheDocument();
+    expect(within(alert).getByText("合計金額が大きすぎます")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "棚卸し結果" })).toBeNull();
   });
 });
