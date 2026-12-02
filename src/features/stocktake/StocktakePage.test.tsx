@@ -723,6 +723,12 @@ describe("StocktakePage (UI-10)", () => {
       expect(screen.getByRole("button", { name: "棚卸しを開始する" })).toBeInTheDocument();
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // 窓を閉じたこと自体を見る（棚卸しが無い間は窓ごと unmount するので、進行中に戻して開き直さずに確かめる）
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    await user.click(screen.getByRole("button", { name: "棚卸しを開始する" }));
+    expect(await screen.findByRole("button", { name: "棚卸しを確定する" })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("T21 product name search fallback resolves item when a single candidate matches (owner L3 finding)", async () => {
@@ -3138,9 +3144,13 @@ describe("T10 基準日の確認の窓（D-167）", () => {
 
   it("T10-B1 画面で片付ける理由の拒否は窓を「棚卸しを確定できません」に替え、「閉じる」でも Esc でも閉じた後の focus は欄の見出し", async () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    const reasons = [
+      target("P-002", "青い糸", "uncounted"),
+      target("P-003", "白い糸", "settlement_pending"),
+    ];
     mockComplete
-      .mockResolvedValueOnce(blocked([target("P-002", "青い糸", "uncounted")]))
-      .mockResolvedValueOnce(blocked([target("P-002", "青い糸", "uncounted")]));
+      .mockResolvedValueOnce(blocked(reasons))
+      .mockResolvedValueOnce(blocked(reasons));
     await renderPage();
     const user = userEvent.setup();
 
@@ -3151,6 +3161,8 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(screen.getByRole("alertdialog")).toBe(dialog);
     expect(within(dialog).getByRole("heading", { name: BLOCKED_TITLE })).toBeInTheDocument();
     expect(within(dialog).getByText("まだ数えていない（1件）")).toBeInTheDocument();
+    // 精算の group は商品の数を添えない（精算の本数に読めるため。TD-1007）
+    expect(within(dialog).getByText("取り込んでいない精算がある")).toBeInTheDocument();
     expect(within(dialog).getByText(CLOSE_HINT)).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "確定する" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "キャンセル" })).toBeNull();
@@ -3235,6 +3247,8 @@ describe("T10 基準日の確認の窓（D-167）", () => {
       '[data-slot="alert"]',
     );
     expect(notice).toHaveAttribute("data-variant", "destructive");
+    // 三角 icon は部品が描く 1 つだけ（catalog ⑥）
+    expect(notice?.querySelectorAll("svg")).toHaveLength(1);
     expect(
       within(dialog).getByText("下の商品を選んでから、もう一度「確定する」を押してください"),
     ).toBeInTheDocument();
@@ -3300,8 +3314,11 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     ],
     ["(b) targets が空で精算の案内だけ", [], pendingToday, ["取り込んでいない精算がある"], false],
     [
-      "(c) 精算の案内と初期在庫の品",
-      [target("P-009", "今日登録した糸", "initial_stock_after_base_date")],
+      "(c) 精算の案内と精算・初期在庫の品（精算は件数を添えない。TD-1007）",
+      [
+        target("P-003", "白い糸", "settlement_pending"),
+        target("P-009", "今日登録した糸", "initial_stock_after_base_date"),
+      ],
       pendingToday,
       ["取り込んでいない精算がある", "基準日の後に登録した初期在庫（1件）"],
       true,
@@ -3389,5 +3406,71 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(within(alert).getByText("操作できませんでした")).toBeInTheDocument();
     expect(within(alert).getByText("合計金額が大きすぎます")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "棚卸し結果" })).toBeNull();
+  });
+
+  it("T10-B7 「確定する」を同じ tick に 2 回押しても送るのは 1 回で、窓は開いたまま（73 §73.7 の 3、Final Review round 1）", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockComplete.mockImplementation(() => new Promise(() => undefined));
+    await renderPage();
+    const user = userEvent.setup();
+
+    const dialog = await openDialog(user);
+    await chooseBaseDate(user);
+    const confirm = within(dialog).getByRole("button", { name: "確定する" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("確定しています");
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+    expect(dialog).toHaveAttribute("data-state", "open");
+  });
+
+  it("T10-B8 validation で窓が閉じる動きの間も「確定しています」と押せないままで、2 回目は送られない（73 §73.7 の 3、Final Review round 1）", async () => {
+    // 閉じる動きを保留する（jsdom 系は animation を描かないので、窓の content だけ閉じた後に animation があると見せる）
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = realGetComputedStyle(element, pseudo);
+      if (!(element instanceof HTMLElement) || element.dataset.slot !== "alert-dialog-content") {
+        return style;
+      }
+      return new Proxy(style, {
+        get(target, prop) {
+          if (prop === "animationName") return element.dataset.state === "closed" ? "exit" : "none";
+          const value: unknown = Reflect.get(target, prop);
+          return typeof value === "function" ? (value as () => unknown).bind(target) : value;
+        },
+      });
+    });
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    let resolveComplete: (
+      value: Awaited<ReturnType<typeof commands.completeStocktake>>,
+    ) => void = () => undefined;
+    mockComplete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveComplete = resolve;
+        }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    const dialog = await openDialog(user);
+    await chooseBaseDate(user);
+    await user.click(within(dialog).getByRole("button", { name: "確定する" }));
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("確定しています");
+
+    resolveComplete(cmdError("validation", "合計金額が大きすぎます"));
+    await waitFor(() => {
+      expect(dialog).toHaveAttribute("data-state", "closed");
+    });
+    expect(await screen.findByText("合計金額が大きすぎます")).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("status")).toHaveTextContent("確定しています");
+    const fading = within(dialog).getByRole("button", { name: "確定する" });
+    expect(fading).toBeDisabled();
+    fireEvent.click(fading);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockComplete).toHaveBeenCalledTimes(1);
   });
 });

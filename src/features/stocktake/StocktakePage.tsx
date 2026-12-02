@@ -273,6 +273,14 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   // 今の確定の試行が completion_blocked で拒まれた（窓の中身は blocked とこの旗から導く。窓を開く・送り直す・基準日を
   // 変えると外し、窓を閉じても外さない〈閉じる動きの間も中身を替えない。73 §73.7、TD-1002〉）
   const [completionRejected, setCompletionRejected] = useState(false);
+  // 確定の送信の lock（押したその場で立てる。再入の guard は ref、窓の表示は state。completion_blocked で窓が残るときと
+  // 窓を開くときだけ外し、窓が自動で閉じるときは閉じる動きの間も「確定しています」のまま。73 §73.7 の 3）
+  const completeLockRef = useRef(false);
+  const [completeLocked, setCompleteLocked] = useState(false);
+  function setCompleteLock(locked: boolean) {
+    completeLockRef.current = locked;
+    setCompleteLocked(locked);
+  }
   const blockedHeadingRef = useRef<HTMLHeadingElement>(null);
   const [baseDateAnswer, setBaseDateAnswer] = useState<BaseDateAnswer | null>(null);
   const [completedBaseDate, setCompletedBaseDate] = useState<string | null>(null);
@@ -484,9 +492,11 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   }
 
   async function handleCompleteConfirm() {
+    if (completeLockRef.current) return;
     productSuggestRef.current?.invalidateAndClose();
     const answer = currentAnswer;
     if (activeStocktakeId === null || answer === null) return;
+    setCompleteLock(true);
     setErrorMessage(null);
     setBlocked(null);
     // 窓は応答まで開いたまま（応答を同じ窓で受ける。73 §73.7 の 3）
@@ -520,6 +530,7 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
         const recovery = error.cmdError.stocktake_recovery;
         setBlocked(recovery);
         setCompletionRejected(true);
+        setCompleteLock(false);
         // 初期在庫の品は、この組（棚卸し ID と基準日）の問いに足す（前に答えた品の答えは残す）
         const asked = recovery.targets.filter(
           (target) => target.block_reason === "initial_stock_after_base_date",
@@ -748,6 +759,7 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
               disabled={countDisabled}
               onClick={() => {
                 setCompletionRejected(false);
+                setCompleteLock(false);
                 setIsConfirmOpen(true);
               }}
             >
@@ -758,8 +770,8 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
 
           <StocktakeCompleteDialog
             open={isConfirmOpen}
-            disabled={countDisabled}
-            submitting={isCompleting}
+            disabled={countDisabled || completeLocked}
+            submitting={completeLocked}
             rejection={completionRejected ? blocked : null}
             lowestDate={lowestBaseDate(stocktakeStatus.activeStocktake?.started_at ?? "")}
             answer={currentAnswer}
@@ -1650,7 +1662,7 @@ interface StocktakeCompleteDialogProps {
   open: boolean;
   /** 確定・保存の保留中 */
   disabled: boolean;
-  /** 確定の送信中（窓の中で「確定しています」、Esc で閉じない） */
+  /** 確定の送信の lock（窓の中で「確定しています」、Esc で閉じない。自動で閉じる動きの間も立てたまま） */
   submitting: boolean;
   /** 今の確定の試行の completion_blocked（拒まれていなければ null） */
   rejection: StocktakeRecovery | null;
@@ -1680,21 +1692,10 @@ export function StocktakeCompleteDialog({
   onConfirm,
   onCloseAutoFocus,
 }: StocktakeCompleteDialogProps) {
-  // 画面で片付ける理由がある ⇔ 数え直し・未計数・精算の品か、商品に依らない精算の案内がある。
-  // それが無く初期在庫の品だけなら、同じ窓で問う（73 §73.7 の 4、O1）
-  const hasPageReasons =
-    rejection !== null &&
-    (rejection.settlement_pending !== null ||
-      rejection.targets.some(
-        (target) =>
-          target.block_reason === "recheck" ||
-          target.block_reason === "uncounted" ||
-          target.block_reason === "settlement_pending",
-      ));
+  // 理由の group が初期在庫だけなら同じ窓で問い、ほかの group があれば（空の拒否も）「確定できません」（73 §73.7 の 4、O1）
+  const groups = rejection === null ? [] : completionBlockedGroups(rejection);
   const initialStockOnly =
-    rejection !== null &&
-    !hasPageReasons &&
-    rejection.targets.some((target) => target.block_reason === "initial_stock_after_base_date");
+    groups.length > 0 && groups.every((group) => group.reason === "initial_stock_after_base_date");
   const cannotComplete = rejection !== null && !initialStockOnly;
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1728,12 +1729,14 @@ export function StocktakeCompleteDialog({
           <>
             <AlertDialogHeader>
               <AlertDialogTitle>棚卸しを確定できません</AlertDialogTitle>
-              <AlertDialogDescription asChild>
-                <div className="space-y-2 text-foreground">
+              {/* asChild の Slot は twMerge を通らないので、文字色は Description 側で上書きする */}
+              <AlertDialogDescription asChild className="space-y-2 text-foreground">
+                <div>
                   <ul className="list-disc space-y-1 pl-5">
-                    {completionBlockedGroups(rejection).map((group) => (
+                    {groups.map((group) => (
                       <li key={group.reason}>
-                        {group.targets.length > 0
+                        {/* 精算は商品の数を添えない（精算の本数に読める。TD-1007） */}
+                        {group.targets.length > 0 && group.reason !== "settlement_pending"
                           ? `${group.title}（${String(group.targets.length)}件）`
                           : group.title}
                       </li>
@@ -1801,7 +1804,6 @@ export function StocktakeCompleteDialog({
               ) : null}
               {initialStockOnly ? (
                 <Alert variant="destructive">
-                  <AlertTriangle />
                   <AlertTitle>確定できませんでした</AlertTitle>
                   <AlertDescription>
                     下の商品を選んでから、もう一度「確定する」を押してください
@@ -1900,7 +1902,7 @@ export function settlementPendingHintLines(hint: SettlementPendingHint | null): 
  * 73 の「完了」: completion_blocked の理由を block_reason ごとの group に分ける（出す順。品の無い group は出さないが、
  * 商品に依らない精算の案内〈`settlement_pending`〉があれば「取り込んでいない精算がある」は品が無くても出す。D-167）
  */
-export function completionBlockedGroups(recovery: StocktakeRecovery) {
+function completionBlockedGroups(recovery: StocktakeRecovery) {
   return (
     [
       ["recheck", "数え直しが必要"],
