@@ -6,7 +6,7 @@ wave に属さない単独の lane（起点 `70cc797f` = PR #306 の merge）。
 
 - Risk: R3
 - Plan Commit: 2635020af9b28f27b631edfc69afd770746e0536
-- Amendments: none
+- Amendments: d2f6f99faedf3e3c81c5ed48c4eab44b7a097121
 
 `Plan Commit`・`Amendments` は `scripts/plan-approve.sh` が書く（手で写さない）。
 
