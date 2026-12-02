@@ -15,7 +15,7 @@
 Risk: R3
 
 Reason:
-`docs/DEV_WORKFLOW.md` Risk Tiers の R3 の「DB・Tauri command の DTO・状態を持つ画面・operator の業務の流れ、migration」に当たる: `return_items` に列を足し `return_records` の列を除く migration、command `create_return` の入力（`ReturnItemInput`）と出力（`ReturnCreateResult`）・`list_returns`・`get_return_record` の出力の形、返品・交換の画面の form の状態（明細ごとの既定の無い必須の選択）と保存の流れを変える。R4 にしない理由は 2 つ: 除く列の値は保存の後の在庫の判定に効かない履歴だけ（在庫の判定は保存の時に済み、取消〈D-163〉も読まない。値は同じ TX で明細へ写す）。表を作り直さず（SQLite の `DROP COLUMN`、S2）、movement・在庫・FK の親の行を書き換えない。
+`docs/DEV_WORKFLOW.md` Risk Tiers の R3 の「DB・Tauri command の DTO・状態を持つ画面・operator の業務の流れ、migration」に当たる: `return_items` に列を足し `return_records` の列を除く migration、command `create_return` の入力（`ReturnItemInput`）と出力（`ReturnCreateResult`）・`list_returns`・`get_return_record` の出力の形、返品・交換の画面の form の状態（明細ごとの既定の無い必須の選択）と保存の流れを変える。R4 にしない理由は 2 つ: 除く列の値は保存の後の在庫の判定に効かない履歴だけ（在庫の判定は保存の時に済み、取消〈D-163〉も読まない。値は同じ TX で明細へ写す）。表を作り直さず（SQLite の `DROP COLUMN`、S2）、movement・在庫の行を書き換えず、FK の親の行の id と値を変えない。
 
 ## Goal
 
@@ -26,7 +26,7 @@ Goal Invariant:
 - 返品・交換の画面で、明細の行ごとに「レジでバーコードを読んだか」を選ぶ。どの行にも既定の選択は無く、選んでいない行が 1 つでもあれば保存できず、その行の近くに知らせが出る（TD-1020）。
 - 交換で戻る品と渡す品の片方だけをレジで読んだとき、読んだ行の在庫連動の商品は Z004 の取込みに任せ（この保存で動かさない）、読んでいない行はこの保存で動かす。
 - 「読んだ」を選んだ行でも、Z004 の取込みが在庫を動かさない商品の行はこの保存で動かす（D-148 の (2) のまま。判定は Z004 の確定と同じ 1 つの関数 `z004_moves_stock`）。
-- 保存結果・記録の詳細で、明細の行ごとに選んだ答えと「この保存で反映」「取込みで反映」が文言で読める（冪等の再送も同じ）。同じ商品を戻りと渡しの両方に持つ交換でも、行ごとに正しく読める。
+- 保存結果・記録の詳細で、明細の行ごとに選んだ答えと「この保存で反映」「取込みで反映」が文言で読める（冪等の再送も同じ。詳細は有効な記録だけで、取消済みの記録は既存の取消の表示）。同じ商品を戻りと渡しの両方に持つ交換でも、行ごとに正しく読める。
 - 入れる人がレジで打った人と違い、どの品を読んだか分からないとき、問いの近くの案内で確かめ方（レジを打った人に聞く、その日の締めの後にレシートの控えの画面で、その取引の行が商品名か部門名かを見る）と、選び違えたときの直し方（記録の取消と入れ直し、D-163）が読める。案内は文だけで、画面を離れる link は置かない（TD-1021）。
 
 ### 失敗定義
@@ -34,7 +34,7 @@ Goal Invariant:
 - 答えていない行があるのに保存でき、どちらかの意味で記録される。
 - 記録ごとの 1 問が残り、交換の片方だけを読んだ組が表せない（行の答えと別に記録の答えがあり、両方が在庫の判定に効く）。
 - 行の答えと在庫の判定が別々の式になり、Z004 の確定（`recheck_matches`）と返品・交換の判定が食い違いうる。
-- 同じ商品の戻り（読んだ）と渡し（読んでいない）を持つ交換で、保存結果の行の文言が実際の在庫の動きと食い違う（今の `stock_applied_product_codes` は商品コードだけで、2 行を見分けない）。
+- 同じ商品の戻り（読んだ）と渡し（読んでいない）を持つ交換で、保存結果・詳細の行の文言が実際の在庫の動きと食い違う（今の `stock_applied_product_codes` は商品コードだけで、2 行を見分けない）。
 - 方向を変えた行（合算した行を含む）が、前の方向の答えのまま保存される。
 - migration で既存の記録の答えが失われる、明細へ写した値が元の記録の値（旧版の `bool` の規則で 0・1 に直した値）と違う、または 0・1 の外の旧い整数で migration が止まる。
 - 在庫が動いたのに在庫系の画面の cache が古いまま残る（D-052 C5）。
@@ -71,7 +71,7 @@ S2 migration（`src-tauri/src/db/schema_v<N>.rs` を足し、`db/mod.rs`・`migr
 
 1. `ALTER TABLE return_items ADD COLUMN register_processed INTEGER NOT NULL DEFAULT 0 CHECK (register_processed IN (0, 1))`（既定は SQLite が NOT NULL の列を足すのに要るだけで、BIZ は常に値を書く。BIZ が書き忘れたときに在庫を動かす向き〈画面で「この保存で反映」と名指される〉に倒すため 0）。
 2. `UPDATE return_items SET register_processed = (SELECT CASE WHEN r.register_processed != 0 THEN 1 ELSE 0 END FROM return_records r WHERE r.id = return_items.return_record_id)`（旧列は `BOOLEAN NOT NULL` で 0・1 の外の整数も入りうる。旧版が rusqlite の `bool` で読む規則〈0 は偽、0 でない整数は負の値も真〉と同じに 0・1 へ直し、新しい CHECK で migration が止まって起動が止まる道を塞ぐ。今の画面から 0・1 の外の値が入る経路は無い）。
-3. `ALTER TABLE return_records DROP COLUMN register_processed`（列は index・制約・view・trigger に使われていない。bundled の SQLite〈`libsqlite3-sys 0.28.0`、`src-tauri/Cargo.lock`〉は 3.45.0 で、v17 相当の表でこの 3 文が通ることを計画の review round 1 の 2 本の reviewer が隔離した crate で実測した。表は作り直さない）。
+3. `ALTER TABLE return_records DROP COLUMN register_processed`（列は index・制約・view・trigger に使われていない。bundled の SQLite〈`libsqlite3-sys 0.28.0`、`src-tauri/Cargo.lock`〉は 3.45.0 で、`DROP COLUMN` が v17 相当の表で通ることは計画の review round 1 の 2 本の reviewer が、`CASE` を含むこの 3 文が旧い値 `2`・`-1` を 1 に直して通ることは closure round 2 の reviewer が（`2` は 2 本とも、`-1` は Codex）、隔離した crate で実測した。表は作り直さない）。
 
 S3 IO（`src-tauri/src/db/return_repo.rs`）: `NewReturnRecord` から `register_processed` を除き、`NewReturnItem` に足す。`ReturnRecordSummary`・`ReturnRecordDetail` から除き、`ReturnRecordDetailItem` に `register_processed: bool` を足す。`disposal_repo.rs` の test の `INSERT INTO return_records (... register_processed ...)`（832・1205 行）を新しい形に直す。
 
@@ -93,9 +93,9 @@ S6 UI（`src/features/return-exchange/`）:
 - `lib/return-exchange-row-utils.ts`: 新しい行は `registerProcessed: null`。同じ `product_code + direction` の再追加（数量 +1）は行の答えを保つ。方向を変えた行は、移るだけでも、移った先の行と数量を合算しても、`changeReturnRowDirection` の中で `registerProcessed: null` に戻す（答えは方向ごとの問いで、黙って片方の答えを引き継がない。D-127）。行の方向の選択と、種別の「交換 → 返品」（渡しの行を全部戻りへ移す）の 2 つの入口はどちらもこの helper を通るので、直すのはこの 1 か所。戻した行は答えるまで保存で止まる（下の request の検査）。
 - `lib/return-exchange-request.ts`: 行の値が `null` の行ごとに `レジで読んだかを選んでください` を出して request を作らない。signature と payload の明細に `register_processed`。
 - `ReturnExchangePage.tsx`: header の「レジでの戻し方」の欄を除き、明細表に列「レジで読んだか」（行ごとに「読んだ」「読んでいない」の 2 つの選択肢、既定なし。TD-1020。文言は S1 の UI-03-D25 で書く）を足す。選択肢の group の accessible name に商品名を入れる。表の上に 2 つの答えの説明（D23 の説明文を行の答えの言い方に直したもの）と、分からないときの確かめ方の案内（TD-1021: レジを打った人に聞く・締めの後にレシートの控えの画面で行が商品名か部門名かを見る・選び違えたら記録を取り消して入れ直す。文だけで link は置かない）。保存結果の行の文言は `stock_applied_lines` に行の鍵（`productCode` と `direction`）が入るかで決め、行ごとの答えも出す。dirty の判定に行の答えを含める（行が在れば既に dirty）。最近の一覧の「レジでの戻し方」の列を除く（記録に 1 つの値が無くなる。行の答えは詳細で読む）。invalidation は `invalidationContract.returnExchange(result.stock_applied_lines.length > 0)`（`invalidation-contract.ts` と oracle は変えない）。
-- `src/features/inventory-records/ReturnRecordDetailPage.tsx`: header の「レジでの戻し方」を除き、明細表に行の答えの列。movement が 0 件のときの説明文を行の答えの言い方に（例「どの明細もレジでバーコードを読み、売上データ（Z004）の取込みで在庫に反映されます」。戻りの行は増え、交換の渡しの行は減るので「戻ります」と言わない。文言は S1 の UI-03-D25）。
+- `src/features/inventory-records/ReturnRecordDetailPage.tsx`: header の「レジでの戻し方」を除き、明細表に行の答えの列と反映の列を足す（今の「関連する在庫変動」の表〈`MovementTable`〉は商品名も商品コードも出さないので、行ごとの反映はそこでは読めない）。反映の列は取得済みの `detail.movements`（`is_voided = 0` だけ）から決め、DB の列・商品の設定の再判定は足さない。有効な記録では、行と `product_code` が同じで数量の符号が方向に合う（戻りは正、渡しは負）movement があれば「この保存で反映」、無ければ答えが「読んだ」の行は「取込みで反映」。答えが「読んでいない」の行に対応が付かない（movement が無い、または符号が合わない）のは保存の契約では起きない食い違いなので、「取込みで反映」と言わず「この記録の在庫変動が見つかりません（商品別の在庫変動履歴で確かめてください）」と出す。数量の値・単位は比べず符号だけを見る（0 は要求の検査で拒むので movement に無く、来ても対応なし）。取消済みの記録は movement が全部無効で空になるので反映の列は「—」とし、既存の取消の表示（状態の badge・取消の知らせ・`CANCELED_MOVEMENTS_EMPTY_DESCRIPTION`）に任せる。有効な記録で movement が 0 件のときの説明文は答えに依らない言い方に（例「この記録の保存で動いた在庫はありません。明細ごとの反映は明細の表で読めます」。「戻ります」と言わない）。対応は画面の中の純粋な計算で、追加の読取りは無く、詳細の読取りの失敗は今の `RecordDetailError` のまま。文言は S1 の UI-03-D25。
 
-直す既存 test（理由: 契約が D-182 で変わった所だけ。弱めない）: `returns.rs` の `register_processed` を使う test 全部（request の形を行へ。assert は次の 3 本を除いて変えない）。assert を変える 3 本: `test_return_fingerprint_fixed_value_req202`（fingerprint の形が D-182 (5) で変わるので、固定値を新しい形の値に替える）、`test_create_return_req202_rejects_invalid_replay_before_idempotency_return`（test の中で fingerprint の header と明細の文字列を組み立て、`NewReturnRecord` に記録の値を渡すので、新しい形〈header から答えを除き、明細に行の答え〉に替える。拒む期待は変えない）、`test_create_return_req202_operation_log_record_contract`（`detail_json` の `register_processed` を `false` と比べる assert を、key が無いことの assert に替える。S4 で key を除く）。ほかに直す test: `return_repo.rs` の test（380〜580 行の `register_processed`）、`ReturnExchangePage.test.tsx`（header の radio の test を行の選択に、`stock_applied_product_codes` の resolve 値を `stock_applied_lines` に。保存する test は全部、行の答えを選ぶ操作を足す。どの test が当たるかは実装の時に `createReturn` の呼出しを見る test を全部見て決め、PR に数を書く）、`ReturnExchangePage.stale-search.test.tsx`・`.suggest.test.tsx`・`.unsaved-guard.test.tsx`（resolve 値の形と、保存の前の選択）、`return-exchange-request.test.ts`、`return-exchange-row-utils.test.ts`、`src/lib/request-helpers.test.ts`、`src/features/inventory-records/OtherRecordDetailPages.test.tsx`・`RecordCancel.test.tsx`（詳細の fixture の形と文言）。新しい文言と既存の matcher の衝突は実装の時に `rg -F` で確かめ、PR に書く。
+直す既存 test（理由: 契約が D-182 で変わった所だけ。弱めない）: `returns.rs` の `register_processed` を使う test 全部（request の形を行へ。在庫量・件数・拒否の期待は維持し、旧い結果の列〈商品コードの `Vec<String>`〉を比べる期待値は商品コードと方向の組〈`ReturnLineKey`〉に移す）。ほかに assert を変える 3 本: `test_return_fingerprint_fixed_value_req202`（fingerprint の形が D-182 (5) で変わるので、固定値を新しい形の値に替える）、`test_create_return_req202_rejects_invalid_replay_before_idempotency_return`（test の中で fingerprint の header と明細の文字列を組み立て、`NewReturnRecord` に記録の値を渡すので、新しい形〈header から答えを除き、明細に行の答え〉に替える。拒む期待は変えない）、`test_create_return_req202_operation_log_record_contract`（`detail_json` の `register_processed` を `false` と比べる assert を、key が無いことの assert に替える。S4 で key を除く）。ほかに直す test: `return_repo.rs` の test（380〜580 行の `register_processed`）、`ReturnExchangePage.test.tsx`（header の radio の test を行の選択に、`stock_applied_product_codes` の resolve 値を `stock_applied_lines` に。保存する test は全部、行の答えを選ぶ操作を足す。どの test が当たるかは実装の時に `createReturn` の呼出しを見る test を全部見て決め、PR に数を書く）、`ReturnExchangePage.stale-search.test.tsx`・`.suggest.test.tsx`・`.unsaved-guard.test.tsx`（resolve 値の形と、保存の前の選択）、`return-exchange-request.test.ts`、`return-exchange-row-utils.test.ts`、`src/lib/request-helpers.test.ts`、`src/features/inventory-records/OtherRecordDetailPages.test.tsx`・`RecordCancel.test.tsx`（詳細の fixture の形と文言）。新しい文言と既存の matcher の衝突は実装の時に `rg -F` で確かめ、PR に書く。
 
 型・JSON・関数の形を変える所:
 
@@ -116,7 +116,7 @@ S6 UI（`src/features/return-exchange/`）:
 - AC3（一意性と結果の行の鍵）: 同じ `product_code + direction` の明細が 2 つの要求を `ValidationFailed` で拒む（B5）。`stock_applied_lines` が新規と冪等の再送の 2 経路で同じ内容（B6）。
 - AC4（migration）: 空の DB と、記録の値が 0・1・0 と 1 の外の整数（`2`・`-1`）の記録（明細つき）を持つ直前の版の DB の両方で migration が成功し、明細の `register_processed` が元の記録の値を旧版の `bool` の規則で直した値（0 は 0、それ以外は 1）で、記録・明細・movement の行数と他の列の値が変わらず、`return_records` に `register_processed` の列が無い（M1）。
 - AC5（画面）: 新しい行は「読んだ」「読んでいない」のどちらも選ばれていない（TD-1020）。選んでいない行があると保存で `createReturn` を呼ばず、その行の近くに `レジで読んだかを選んでください` が出る（ページ先頭へスクロールしない）。選んだ値が request の行の `register_processed` になる。同じ商品の再追加で答えが保たれる（U1〜U4）。行の方向の選択と種別の「交換 → 返品」で方向が変わった行は、合算の有無によらず未選択に戻り、答えるまで保存で止まる（U2・U9）。問いの近くに確かめ方の案内が文であり、画面を離れる link が無い（U8、TD-1021）。
-- AC6（結果・一覧・詳細）: 保存結果の行の文言が `stock_applied_lines` の行の鍵に従い、同じ商品の戻りと渡しで別々に読める（U5）。最近の一覧に記録ごとの答えの列が無く、詳細の明細に行の答えが出る（U6）。invalidation が `stock_applied_lines` の空・非空に従って `d052InvalidationOracle.returnExchange` と一致する（U7）。
+- AC6（結果・一覧・詳細）: 保存結果の行の文言が `stock_applied_lines` の行の鍵に従い、同じ商品の戻りと渡しで別々に読める（U5）。最近の一覧に記録ごとの答えの列が無く、詳細の明細に行の答えと、有効な記録では movement の商品コードと符号から決めた反映の文言が出る（対応が付かない行と取消済みの記録を含む。U6）。invalidation が `stock_applied_lines` の空・非空に従って `d052InvalidationOracle.returnExchange` と一致する（U7）。
 - AC7: `bash scripts/doc-consistency-check.sh` と `--target plan docs/plans/2026-12-02-return-exchange-per-line.md` が ERROR なし、`bash scripts/check-workflow-git.sh` が通る。Rust・frontend・bindings・traceability の gate は `docs/DEV_WORKFLOW.md` Verification Gates のとおり。
 
 ## Design Readiness
@@ -168,11 +168,11 @@ S6 UI（`src/features/return-exchange/`）:
 | D-182 (2)（1 か所） | Z004 の確定の判定が変わる | unit | 既存の `test_z004_moves_stock_req401_*` と commit の test | `z004_moves_stock` の中身を変える |
 | UI-03-D25 | 既定が残る、選ばずに保存できる | unit（TS） | U1 `return-exchange-request.test.ts`: `null` の行ごとに行の error・request なし | `null` を true/false に寄せる |
 | UI-03-D25 | 新しい行に既定が入る、再追加で答えが消える、方向を変えた行に前の答えが残る | unit（TS） | U2 `return-exchange-row-utils.test.ts`: 新しい行は `null`、同じ商品 + 方向の再追加で数量 +1 と答えの保持。`changeReturnRowDirection` で移るだけの行と、移った先と合算した行（先の答えが「読んだ」、元が「読んでいない」の組と逆の組）の答えが `null`、合算の数量は今のまま、他の行の答えは変わらない | 方向の変更・合算で元か先の答えを引き継ぐ |
-| UI-03-D25 | 方向の変更の後に前の答えのまま保存される | component | U9 `ReturnExchangePage.test.tsx`: (a) 交換で A の戻り〈読んだ〉と A の渡し〈読んでいない〉から、渡しの行の方向を戻りへ変える → 合算の行が未選択、保存で `createReturn` 未呼出し・行の近くに文言。(b) 交換で A の渡しと B の渡しを答えてから種別を返品へ変える → 全部の行が未選択、保存で止まる。答えると保存できる | 入口の片方だけを直す、画面の側で答えを引き継ぐ |
+| UI-03-D25 | 方向の変更の後に前の答えのまま保存される | component | U9 `ReturnExchangePage.test.tsx`: (a) 交換で A の戻り〈読んだ〉・A の渡し〈読んでいない〉・B の渡し〈読んだ〉から、A の渡しの行の方向を戻りへ変える → 合算の行が未選択、B の答えは残る、保存で `createReturn` 未呼出し・合算の行の近くに文言。A を答え直すと保存でき、request の行の `register_processed` が A は答え直した値、B は元の値。(b) 交換で A の渡しと B の渡しを答えてから種別を返品へ変える → 全部の行が未選択、保存で止まる。答えると保存できる | 入口の片方だけを直す、画面の側で答えを引き継ぐ |
 | UI-03-D25 | 選ばずに保存で command が呼ばれる、error が行の近くに出ない | component | U3 `ReturnExchangePage.test.tsx`: 2 行のうち 1 行だけ選んで保存 → `createReturn` 未呼出し、未選択の行の近くに文言、スクロールしない。選ぶと消える | 初期値を入れる、validation を外す |
 | UI-03-D25 | 選んだ値と request が食い違う | component | U4: 交換の 2 行で別々に選ぶ → request の行の `register_processed` が行ごとに一致。選択の group の accessible name に商品名 | 行の取り違え |
 | UI-03-D25・D15 | 結果の行の文言が実際の動きと食い違う | component | U5: 同じ商品の戻りと渡しの 2 行で、`stock_applied_lines` に out だけ → 渡しの行が `この保存で反映`、戻りの行が `取込みで反映`。`idempotent_replay` でも同じ | 商品コードだけで文言を作る |
-| 21 §10.3・UI-03-D25 | 一覧と詳細に記録ごとの答えが残る、行の答えが出ない | component | U6: 最近の一覧に「レジでの戻し方」の列が無い。`OtherRecordDetailPages.test.tsx` の返品の詳細で明細の行ごとの答えと movement 0 件の説明文 | 表示を直し忘れる |
+| 21 §10.3・UI-03-D25 | 一覧と詳細に記録ごとの答えが残る、行の答えが出ない | component | U6: 最近の一覧に「レジでの戻し方」の列が無い。`OtherRecordDetailPages.test.tsx` の返品の詳細で、有効な交換の記録（A の戻り〈読んだ〉に movement なし、A の渡し〈読んでいない〉に負の movement、C の戻り〈読んだ〉に正の movement）→ 行ごとに答えと「取込みで反映」「この保存で反映」「この保存で反映」。対応が付かない case 1 つ（B の渡し〈読んでいない〉に、B の正の movement だけがある〈符号が合わない〉）→ B の行が「この記録の在庫変動が見つかりません…」で「取込みで反映」と出ない。取消済みの記録 → 反映の列が「—」と既存の取消の表示。有効で movement 0 件の説明文 | 表示を直し忘れる、商品コードだけで対応させ符号を見ない、取消済みを「取込みで反映」と読む |
 | D-052 C5 | 在庫が動いたのに invalidate しない | component | U7: `stock_applied_lines` の非空 → `d052InvalidationOracle.returnExchange(true)`、空 → `(false)` と完全一致（mutation の注入: 引数を行の答えの有無に替えると red） | 条件を行の答えから作る |
 | UI-03-D25（TD-1021） | 分からないときの確かめ方が画面に無い、案内から画面を離れる | component | U8: 問いの近くに案内の文（レジを打った人に聞く・レシートの控えの画面で見る・取り消して入れ直す。文言は S1）があり、案内の中に link・画面を移るボタンが無い | 案内を外す、控えの画面への link を置く |
 
@@ -185,4 +185,4 @@ S6 UI（`src/features/return-exchange/`）:
 - L3-1 / 返品・交換の画面（入出庫 → 返品・交換） / 種別「交換」で A を戻り、B を渡しで足すと、どちらの行も「レジで読んだか」が選ばれていない。片方だけ選んで「返品・交換を保存」を押すと、選んでいない行の近くに「レジで読んだかを選んでください」が出て保存されない。問いの近くに、分からないときの確かめ方（レジを打った人に聞く・締めの後にレシートの控えの画面で行が商品名か部門名かを見る・選び違えたら記録を取り消して入れ直す）の案内が文で読め、画面を離れる link が無い。選択肢は色だけで区別していない。
 - L3-2 / 同じ画面 / A を戻り、A を渡しでもう 1 行足し（同じ商品の 2 行）、戻りの行を「読んだ」、渡しの行を「読んでいない」にして保存 → 保存結果で戻りの行が「取込みで反映」、渡しの行が「この保存で反映」。
 - L3-3 / 同じ画面 / 返品で A（読んだ）・C（読んだ）を戻りで保存 → 保存結果で A が「取込みで反映」、C が「この保存で反映」。商品と在庫の画面で A は変わらず、C は増えている。
-- L3-4 / 保存結果の「詳細を見る」と最近の一覧 / 一覧に記録ごとの答えの列が無い。詳細の明細の行ごとに答えが読め、L3-3 の記録の「関連する在庫変動」に C の行だけがある。L3-3 の記録を取り消すと C の在庫が元に戻る。
+- L3-4 / 保存結果の「詳細を見る」と最近の一覧 / 一覧に記録ごとの答えの列が無い。L3-3 の記録の詳細の明細で、A の行が「読んだ」「取込みで反映」、C の行が「読んだ」「この保存で反映」と読める。L3-2 の記録の詳細でも、同じ商品の戻りが「取込みで反映」、渡しが「この保存で反映」。L3-3 の記録を取り消すと C の在庫が元に戻り、詳細の反映の列が「—」で取消の表示が出る。
