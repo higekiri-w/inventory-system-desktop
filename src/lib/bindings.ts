@@ -30,6 +30,12 @@ export const commands = {
 	mergeSuppliers: (sourceId: number, targetId: number) => typedError<SupplierMergeResult, CmdError>(__TAURI_INVOKE("merge_suppliers", { sourceId, targetId })),
 	// 取引先全件を関連商品数・入庫記録数付きで返す。
 	listSuppliersWithUsage: () => typedError<SupplierWithUsage[], CmdError>(__TAURI_INVOKE("list_suppliers_with_usage")),
+	// 問屋を全件返す（40。D-178 / REQ-108）
+	listWholesalers: () => typedError<Wholesaler[], CmdError>(__TAURI_INVOKE("list_wholesalers")),
+	// 問屋を作る（年内の境は `MM-DD`。null と空は境なし）
+	createWholesaler: (name: string, yearEndCutoff: string | null) => typedError<Wholesaler, CmdError>(__TAURI_INVOKE("create_wholesaler", { name, yearEndCutoff })),
+	// 問屋の名前と年内の境を変える
+	updateWholesaler: (wholesalerId: number, name: string, yearEndCutoff: string | null) => typedError<Wholesaler, CmdError>(__TAURI_INVOKE("update_wholesaler", { wholesalerId, name, yearEndCutoff })),
 	// 商品の価格履歴を取得する。
 	listPriceHistory: (productCode: string, limit: number) => typedError<PriceHistoryEntry[], CmdError>(__TAURI_INVOKE("list_price_history", { productCode, limit })),
 	/**
@@ -325,12 +331,15 @@ export const commands = {
 	zeroUncountedItems: (stocktakeId: number, productCodes: string[], businessDate: string) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes, businessDate })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
 	listRecheckProducts: () => typedError<CountRecoveryTarget[], CmdError>(__TAURI_INVOKE("list_recheck_products")),
+	// 翌年の分の読取り（完了の確認の窓が確定の前に出す。読取りだけ。42、35 §20.4a）。CMD は PC の今日を BIZ へ渡す
+	previewNextYearPurchases: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, inYearReceivingItemIds: number[]) => typedError<NextYearPreview, CmdError>(__TAURI_INVOKE("preview_next_year_purchases", { stocktakeId, baseDate, initialStockChoices, inYearReceivingItemIds })),
 	/**
-	 *  棚卸しを完了する（基準日と初期在庫の選択を受ける。拒否は `stocktake_guard` の `completion_blocked`。42）
+	 *  棚卸しを完了する（基準日と初期在庫の選択と、確認の窓で見せた翌年の分を受ける。拒否は `stocktake_guard` の
+	 *  `completion_blocked` か `next_year_changed`。42）
 	 *
 	 *  完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 	 */
-	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices })),
+	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, nextYearChoices: NextYearChoice[], nextYearUnassignedIds: number[], nextYearCutoffExists: boolean) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices, nextYearChoices, nextYearUnassignedIds, nextYearCutoffExists })),
 	/**
 	 *  在庫整合性チェックを実行する
 	 *
@@ -417,7 +426,10 @@ export type AfterCompletionDiffItem = {
 	product_name: string,
 	stock_unit: ProductStockUnit,
 	valuation_quantity: number,
-	// 基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）
+	/**
+	 *  基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）。翌年の分を持つ完了は、
+	 *  今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
+	 */
 	stock_at_base_date: number,
 	stock_at_base_date_low: number | null,
 	stock_at_base_date_high: number | null,
@@ -1307,6 +1319,63 @@ export type MovementSourceLink = {
 // 在庫変動種別（db-design/tracking-system-tables.md: inventory_movements.movement_type CHECK制約に対応）
 export type MovementType = "sale_auto" | "sale_manual" | "receiving" | "return" | "disposal" | "stocktake" | "transfer";
 
+// 翌年の候補の明細（35 §20.4a）
+export type NextYearCandidate = {
+	receiving_item_id: number,
+	receiving_record_id: number,
+	wholesaler_name: string,
+	// 伝票の日付（NULL を届いた日で埋めた後）
+	slip_date: string,
+	receiving_date: string,
+	product_code: string,
+	product_name: string,
+	// 保存値（個・cm）
+	quantity: number,
+	stock_unit: ProductStockUnit,
+};
+
+// 翌年の候補 1 つの選択（完了の要求。42）
+export type NextYearChoice = {
+	// 入庫の明細（`receiving_items`）の id
+	receiving_item_id: number,
+	// true = 年内の仕入れ（評価に入れる）
+	in_year: boolean,
+};
+
+// 翌年の分が基準日の時点の在庫より多く、評価数量を 0 で止める品（35 §20.4a）
+export type NextYearClampedItem = {
+	product_code: string,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	stock_at_base_date: number,
+	next_year_quantity: number,
+};
+
+// 翌年の分の読取りの結果（42 `preview_next_year_purchases`）
+export type NextYearPreview = {
+	// 選択に依らず候補の全部（届いた日・明細 id の順）
+	candidates: NextYearCandidate[],
+	// その選択で 0 で止まる品（商品コードの順）
+	clamped: NextYearClampedItem[],
+	unassigned: NextYearUnassignedReceiving[],
+	cutoff_exists: boolean,
+};
+
+// 問屋を選んでいない入庫の明細（35 §20.4a）
+export type NextYearUnassignedItem = {
+	product_code: string,
+	product_name: string,
+	quantity: number,
+	stock_unit: ProductStockUnit,
+};
+
+// 問屋を選んでいない入庫（年内として評価に入れ、確認の窓で名指す。35 §20.4a）
+export type NextYearUnassignedReceiving = {
+	receiving_record_id: number,
+	receiving_date: string,
+	items: NextYearUnassignedItem[],
+};
+
 // レジ日報由来の部門別集計行
 export type OfficialDailyDepartmentLine = {
 	department_id: number | null,
@@ -1691,6 +1760,10 @@ export type ReceivingCreateRequest = {
 	idempotency_key: string,
 	supplier_id: number | null,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 納品書の問屋。None は選んでいない（D-178）
+	wholesaler_id: number | null,
 	note: string | null,
 	items: ReceivingItemInput[],
 };
@@ -1714,6 +1787,10 @@ export type ReceivingItemInput = {
 export type ReceivingRecordDetail = {
 	id: number,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 問屋の名前。None は選んでいない（D-178）
+	wholesaler_name: string | null,
 	supplier_id: number | null,
 	supplier_name: string | null,
 	note: string | null,
@@ -1748,6 +1825,10 @@ export type ReceivingRecordWithSupplier = {
 	supplier_id: number | null,
 	supplier_name: string | null,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 問屋の名前。None は選んでいない（D-178）
+	wholesaler_name: string | null,
 	note: string | null,
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
@@ -2168,6 +2249,8 @@ export type StocktakeRecordDetailItem = {
 	loss_cost_centi: string | null,
 	// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
 	initial_stock_included: boolean | null,
+	// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0、翌年の分を持つ版より前の完了と進行中は null。D-178）
+	next_year_quantity: number | null,
 };
 
 // 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）
@@ -2178,7 +2261,9 @@ export type StocktakeRecovery = {
 };
 
 // 回復型の code（40）
-export type StocktakeRecoveryCode = "recount_required" | "completion_blocked";
+export type StocktakeRecoveryCode = "recount_required" | "completion_blocked" |
+// 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
+"next_year_changed";
 
 // 棚卸し完了結果（在庫を動かさないので補正の一覧は持たない）
 export type StocktakeResult = {
@@ -2276,6 +2361,18 @@ export type TransferRecordDetailItem = {
 export type UpdateSettingRequest = {
 	key: string,
 	value: string,
+};
+
+/**
+ *  問屋マスタの行（そのまま wire に出る。D-178 / REQ-108）
+ *
+ *  db-design/master-tables.md §3a wholesalers
+ */
+export type Wholesaler = {
+	id: number,
+	name: string,
+	// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+	year_end_cutoff: string | null,
 };
 
 /* Tauri Specta runtime */

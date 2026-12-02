@@ -206,6 +206,8 @@ mod tests {
                 idempotency_key: key.to_string(),
                 supplier_id: None,
                 receiving_date: date.to_string(),
+                slip_date: None,
+                wholesaler_id: None,
                 note: None,
                 items: vec![ReceivingItemInput {
                     product_code: code.to_string(),
@@ -911,6 +913,7 @@ mod tests {
                 today: TODAY.to_string(),
                 base_date: TODAY.to_string(),
                 initial_stock_choices: Default::default(),
+                ..Default::default()
             },
         )
         .unwrap();

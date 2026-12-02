@@ -14,6 +14,7 @@ import type {
   CmdErrorKind,
   CountRecoveryTarget,
   Department,
+  NextYearPreview,
   StockCountSaveResult,
   Stocktake,
   StocktakeItemDetail,
@@ -41,6 +42,7 @@ vi.mock("@/lib/bindings", () => ({
     zeroUncountedItems: vi.fn(),
     listRecheckProducts: vi.fn(),
     completeStocktake: vi.fn(),
+    previewNextYearPurchases: vi.fn(),
     searchProducts: vi.fn(),
   },
 }));
@@ -58,6 +60,7 @@ const mockPreviewPlacement = vi.mocked(commands.previewStockCountPlacement);
 const mockZero = vi.mocked(commands.zeroUncountedItems);
 const mockListRecheck = vi.mocked(commands.listRecheckProducts);
 const mockComplete = vi.mocked(commands.completeStocktake);
+const mockPreviewNextYear = vi.mocked(commands.previewNextYearPurchases);
 const mockScrollPageToTop = vi.mocked(scrollPageToTop);
 
 function ok<T>(data: T) {
@@ -156,7 +159,19 @@ async function renderPage(search: StocktakeSearch = {}) {
 // 計数の日付は PC の今日（73）。Date だけを差し替え、timer は本物のまま
 const TODAY = "2026-10-02";
 
-/** 確認の窓で基準日を選ぶ（12/31 以外は確認も入れる。D-167・73 UI-10-D4） */
+/** 翌年の分の読取りの応答（既定は候補・名指しなし、境のある問屋あり。D-178） */
+function nextYear(overrides: Partial<NextYearPreview> = {}): NextYearPreview {
+  return { candidates: [], clamped: [], unassigned: [], cutoff_exists: true, ...overrides };
+}
+
+/** 確認の窓の翌年の分の読取りが済む（成功か失敗が出る）まで待つ。それまで「確定する」は押せない（D-178） */
+async function nextYearSettled() {
+  await waitFor(() => {
+    expect(screen.queryByText("翌年の仕入れを読み込んでいます")).not.toBeInTheDocument();
+  });
+}
+
+/** 確認の窓で基準日を選ぶ（12/31 以外は確認も入れる。D-167・73 UI-10-D4）。翌年の分の読取りまで待つ */
 async function chooseBaseDate(user: ReturnType<typeof userEvent.setup>, date = TODAY) {
   fireEvent.change(await screen.findByLabelText("基準日（この日の終わりの在庫で評価します）"), {
     target: { value: date },
@@ -164,6 +179,7 @@ async function chooseBaseDate(user: ReturnType<typeof userEvent.setup>, date = T
   if (!date.endsWith("-12-31")) {
     await user.click(screen.getByLabelText(`${date} の時点で評価します（12/31 ではありません）`));
   }
+  await nextYearSettled();
 }
 
 function saveResult(overrides: Partial<StockCountSaveResult> = {}) {
@@ -194,6 +210,8 @@ beforeEach(() => {
   mockListRecheck.mockReset();
   mockListRecheck.mockResolvedValue(ok([]));
   mockComplete.mockReset();
+  mockPreviewNextYear.mockReset();
+  mockPreviewNextYear.mockResolvedValue(ok(nextYear()));
   mockSearchProducts.mockReset();
   mockScrollPageToTop.mockReset();
   mockSearchProducts.mockResolvedValue(ok({ items: [], total_count: 0, page: 1, per_page: 10 }));
@@ -2558,7 +2576,7 @@ describe("StocktakePage D-118 b1（73）", () => {
     await chooseBaseDate(user);
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
     await waitFor(() => {
-      expect(mockComplete).toHaveBeenCalledWith(77, TODAY, {});
+      expect(mockComplete).toHaveBeenCalledWith(77, TODAY, {}, [], [], true);
     });
 
     const panel = await screen.findByRole("region", { name: "棚卸しを確定できない理由" });
@@ -2898,17 +2916,21 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     // 12/31 ちょうどは確認なしで押せる
     fireEvent.change(input, { target: { value: "2025-12-31" } });
     expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(confirm).toBeEnabled();
+    await waitFor(() => {
+      expect(confirm).toBeEnabled();
+    });
     // 12/31 以外は確認を入れるまで押せない
     fireEvent.change(input, { target: { value: YESTERDAY } });
     expect(confirm).toBeDisabled();
     await user.click(
       within(dialog).getByLabelText(`${YESTERDAY} の時点で評価します（12/31 ではありません）`),
     );
-    expect(confirm).toBeEnabled();
+    await waitFor(() => {
+      expect(confirm).toBeEnabled();
+    });
     await user.click(confirm);
     await waitFor(() => {
-      expect(mockComplete).toHaveBeenCalledWith(77, YESTERDAY, {});
+      expect(mockComplete).toHaveBeenCalledWith(77, YESTERDAY, {}, [], [], true);
     });
     expect(await screen.findByText(`基準日: ${YESTERDAY}`)).toBeInTheDocument();
   });
@@ -2942,10 +2964,19 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     const confirm = within(dialog).getByRole("button", { name: "確定する" });
     expect(confirm).toBeDisabled();
     await user.click(within(question).getByLabelText("基準日の後に届いた（外す）"));
-    expect(confirm).toBeEnabled();
+    await waitFor(() => {
+      expect(confirm).toBeEnabled();
+    });
     await user.click(confirm);
     await waitFor(() => {
-      expect(mockComplete).toHaveBeenLastCalledWith(77, YESTERDAY, { "P-009": false });
+      expect(mockComplete).toHaveBeenLastCalledWith(
+        77,
+        YESTERDAY,
+        { "P-009": false },
+        [],
+        [],
+        true,
+      );
     });
 
     // 同じ組の再試行では答えが残り、基準日を今日に変えると確認・問い・選択が外れる
@@ -2962,7 +2993,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     await user.click(within(dialog).getByRole("checkbox"));
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
     await waitFor(() => {
-      expect(mockComplete).toHaveBeenLastCalledWith(77, TODAY, {});
+      expect(mockComplete).toHaveBeenLastCalledWith(77, TODAY, {}, [], [], true);
     });
     expect(await screen.findByText(`基準日: ${TODAY}`)).toBeInTheDocument();
   });
@@ -3102,5 +3133,449 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(within(panel).queryByRole("group", { name: "基準日の後に登録した初期在庫" })).toBeNull();
     expect(within(panel).queryByRole("group", { name: "取り込んでいない精算がある" })).toBeNull();
     expect(screen.queryByText("今日登録した糸")).toBeNull();
+  });
+
+  // 翌年の分（D-178。packet 2026-11-30-stocktake-next-year-purchases の Test Plan T11・T12）
+  describe("翌年の分（REQ-205 / 73 UI-10-D4 / D-178）", () => {
+    const NOTICE =
+      "翌年請求の品も、別に置いた箱を含めて数えてください。評価額からはアプリが外します";
+    const LOADING = "翌年の仕入れを読み込んでいます";
+    const IN_YEAR = "年内の仕入れ（評価に入れる）";
+    const CLAMP_TITLE = "翌年の分が基準日の在庫より多い商品があります。評価数量は 0 にします";
+
+    const candidate = (
+      overrides: Partial<NextYearPreview["candidates"][number]> = {},
+    ): NextYearPreview["candidates"][number] => ({
+      receiving_item_id: 31,
+      receiving_record_id: 11,
+      wholesaler_name: "問屋 A",
+      slip_date: "2026-09-28",
+      receiving_date: "2026-09-29",
+      product_code: "P-001",
+      product_name: "赤い糸",
+      quantity: 3,
+      stock_unit: "pcs",
+      ...overrides,
+    });
+    const clamped: NextYearPreview["clamped"][number] = {
+      product_code: "P-001",
+      product_name: "赤い糸",
+      stock_unit: "pcs",
+      stock_at_base_date: 2,
+      next_year_quantity: 3,
+    };
+    /** 手で決着させる読取りの応答 */
+    function deferred() {
+      let settle!: (value: Awaited<ReturnType<typeof commands.previewNextYearPurchases>>) => void;
+      const promise = new Promise<Awaited<ReturnType<typeof commands.previewNextYearPurchases>>>(
+        (resolve) => {
+          settle = resolve;
+        },
+      );
+      return { promise, settle };
+    }
+    function nextYearChanged(message: string) {
+      return {
+        status: "error" as const,
+        error: {
+          kind: "stocktake_guard" as const,
+          message,
+          field: null,
+          error_id: null,
+          stocktake_recovery: {
+            code: "next_year_changed" as const,
+            targets: [],
+            settlement_pending: null,
+          },
+        },
+      };
+    }
+    const confirmButton = (dialog: HTMLElement) =>
+      within(dialog).getByRole("button", { name: "確定する" });
+
+    it("T12 REQ-205: 翌年請求の品を数える案内が、開始の直後と再開の時に計数の欄の上に出る", async () => {
+      // 開始の直後
+      mockGetActive.mockResolvedValueOnce(ok(null)).mockResolvedValue(ok(activeStocktake()));
+      const first = await renderPage();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("button", { name: "棚卸しを開始する" }));
+      const notice = await screen.findByText(NOTICE);
+      const entry = screen.getByRole("heading", { name: "カウント入力" });
+      expect(notice.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      first.unmount();
+      // 再開の時（進行中の棚卸しで画面を開く）
+      await renderPage();
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    });
+
+    it("T12 REQ-205: 拒否の理由が無くても確定の前に一覧と名指しと数え忘れの確認が出て、選択と名指しが要求に入る", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      // 最初の応答は 0 で止める品あり。年内の仕入れを選んだ後の応答は名指しなし（画面で計算しない）
+      mockPreviewNextYear.mockImplementation((_id, _date, _choices, inYear) =>
+        Promise.resolve(
+          ok(
+            nextYear({
+              candidates: [candidate()],
+              clamped: inYear.length === 0 ? [clamped] : [],
+              cutoff_exists: false,
+            }),
+          ),
+        ),
+      );
+      await renderPage();
+      const user = userEvent.setup();
+      const dialog = await openDialog(user);
+      expect(mockPreviewNextYear).not.toHaveBeenCalled();
+      await chooseBaseDate(user);
+
+      expect(mockComplete).not.toHaveBeenCalled();
+      expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, []);
+      expect(
+        within(dialog).getByText("翌年として外す明細（評価額から外します）"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText(/問屋 A 伝票の日付 2026-09-28 赤い糸/)).toHaveTextContent(
+        "P-001 3 個",
+      );
+      expect(within(dialog).getByText(CLAMP_TITLE)).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("赤い糸 P-001: 基準日の在庫 2 個、翌年の分 3 個"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          "年内の境のある問屋が登録されていません。翌年の請求の仕入れは評価額から外していません（取引先の管理で問屋と境を入れてください）",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          "翌年請求の品も、別に置いた箱を含めて数えましたか。評価額からはアプリが外します。数えていない箱があれば、確定せずに窓を閉じ、数えてから確定してください",
+        ),
+      ).toBeInTheDocument();
+
+      // 年内の仕入れを選ぶと今の選択で読み直し、0 で止めた品の名指しが消える
+      await user.click(within(dialog).getByLabelText(IN_YEAR));
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, [31]);
+      });
+      await waitFor(() => {
+        expect(within(dialog).queryByText(CLAMP_TITLE)).toBeNull();
+      });
+      expect(within(dialog).getByLabelText(IN_YEAR)).toBeChecked();
+
+      await user.click(confirmButton(dialog));
+      await waitFor(() => {
+        expect(mockComplete).toHaveBeenCalledWith(
+          77,
+          TODAY,
+          {},
+          [{ receiving_item_id: 31, in_year: true }],
+          [],
+          false,
+        );
+      });
+    });
+
+    it("T11 REQ-201: 問屋を選んでいない入庫は入庫記録 #ID ごとに名指し、明細を単位つきで出し、id を要求に入れる", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      // 届いた日・商品・数量が同じ 2 件と、個数の品 2 と長さの品 130 cm の 1 枚
+      const same = [
+        { product_code: "P-001", product_name: "赤い糸", quantity: 2, stock_unit: "pcs" as const },
+      ];
+      mockPreviewNextYear.mockResolvedValue(
+        ok(
+          nextYear({
+            unassigned: [
+              { receiving_record_id: 12, receiving_date: "2026-09-29", items: same },
+              { receiving_record_id: 13, receiving_date: "2026-09-29", items: same },
+              {
+                receiving_record_id: 14,
+                receiving_date: "2026-09-30",
+                items: [
+                  ...same,
+                  { product_code: "L-001", product_name: "ゴム紐", quantity: 130, stock_unit: "m" },
+                ],
+              },
+            ],
+          }),
+        ),
+      );
+      const onSearchChange = vi.fn();
+      renderWithClient(
+        <StocktakePage
+          search={{}}
+          onSearchChange={onSearchChange}
+          renderReceivingRecordLink={(recordId) => (
+            <a href={`/inventory/receiving/records/${String(recordId)}`}>入庫記録 #{recordId}</a>
+          )}
+        />,
+      );
+      const user = userEvent.setup();
+      const dialog = await openDialog(user);
+      await chooseBaseDate(user);
+
+      expect(within(dialog).getByText("問屋を選んでいない入庫があります")).toBeInTheDocument();
+      for (const id of [12, 13, 14]) {
+        expect(
+          within(dialog).getByRole("link", { name: `入庫記録 #${String(id)}` }),
+        ).toHaveAttribute("href", `/inventory/receiving/records/${String(id)}`);
+      }
+      const mixed = within(dialog).getByRole("link", { name: "入庫記録 #14" }).closest("li");
+      expect(mixed).toHaveTextContent("届いた日 2026-09-30");
+      expect(mixed).toHaveTextContent("赤い糸 P-001 2 個");
+      expect(mixed).toHaveTextContent("ゴム紐 L-001 1.3 m");
+      expect(
+        within(dialog).getByText(
+          "このまま年内として確定できます。問屋が違うときは、入庫の記録を取り消し、問屋を選んで入れ直してください",
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(confirmButton(dialog));
+      await waitFor(() => {
+        expect(mockComplete).toHaveBeenCalledWith(77, TODAY, {}, [], [12, 13, 14], true);
+      });
+    });
+
+    it("T12 REQ-205: 読込み中と読取りの失敗では確定できず、再試行の成功で確定できる", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      const first = deferred();
+      mockPreviewNextYear.mockReturnValueOnce(first.promise);
+      await renderPage();
+      const user = userEvent.setup();
+      const dialog = await openDialog(user);
+      fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), {
+        target: { value: "2025-12-31" },
+      });
+
+      expect(await within(dialog).findByText(LOADING)).toBeInTheDocument();
+      expect(confirmButton(dialog)).toBeDisabled();
+      first.settle(cmdError("internal", "読取りに失敗しました"));
+      expect(
+        await within(dialog).findByText("翌年の仕入れを読み込めませんでした"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText(/読取りに失敗しました/)).toBeInTheDocument();
+      expect(confirmButton(dialog)).toBeDisabled();
+
+      await user.click(within(dialog).getByRole("button", { name: "再試行" }));
+      expect(await within(dialog).findByText("翌年として外す明細はありません")).toBeInTheDocument();
+      expect(mockPreviewNextYear).toHaveBeenCalledTimes(2);
+      expect(confirmButton(dialog)).toBeEnabled();
+    });
+
+    it.each([
+      {
+        label: "成功",
+        stale: ok(nextYear({ candidates: [candidate({ product_name: "古い応答の糸" })] })),
+      },
+      { label: "失敗", stale: cmdError("internal", "古い応答の失敗") },
+    ])(
+      "T12 REQ-205: 基準日を A→B→A と選び、最初の A の応答（$label）が最後に届いても当てない",
+      async ({ stale }) => {
+        mockGetActive.mockResolvedValue(ok(activeStocktake()));
+        const firstA = deferred();
+        const b = deferred();
+        const lastA = deferred();
+        mockPreviewNextYear
+          .mockReturnValueOnce(firstA.promise)
+          .mockReturnValueOnce(b.promise)
+          .mockReturnValueOnce(lastA.promise);
+        await renderPage();
+        const user = userEvent.setup();
+        const dialog = await openDialog(user);
+        const input = within(dialog).getByLabelText(BASE_LABEL);
+        for (const value of ["2025-12-31", TODAY, "2025-12-31"]) {
+          fireEvent.change(input, { target: { value } });
+          await within(dialog).findByText(LOADING);
+        }
+        await waitFor(() => {
+          expect(mockPreviewNextYear).toHaveBeenCalledTimes(3);
+        });
+
+        lastA.settle(ok(nextYear({ candidates: [candidate({ product_name: "今の応答の糸" })] })));
+        expect(await within(dialog).findByText(/今の応答の糸/)).toBeInTheDocument();
+        b.settle(ok(nextYear({ candidates: [candidate({ product_name: "別の日の糸" })] })));
+        firstA.settle(stale);
+        // 遅れて届いた応答を当てる余地を与えてから確かめる
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(within(dialog).getByText(/今の応答の糸/)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/古い応答の糸|別の日の糸/)).toBeNull();
+        expect(within(dialog).queryByText("翌年の仕入れを読み込めませんでした")).toBeNull();
+        expect(confirmButton(dialog)).toBeEnabled();
+      },
+    );
+
+    it.each([
+      { label: "名指しが出る", before: [], after: [clamped] },
+      { label: "名指しが消える", before: [clamped], after: [] },
+    ])(
+      "T12 REQ-205: 窓を閉じて同じ基準日で開き直すと読み直し、成功まで確定できず、0 で止めた品の$label",
+      async ({ before, after }) => {
+        mockGetActive.mockResolvedValue(ok(activeStocktake()));
+        const reopened = deferred();
+        mockPreviewNextYear
+          .mockResolvedValueOnce(ok(nextYear({ candidates: [candidate()], clamped: before })))
+          .mockReturnValueOnce(reopened.promise);
+        await renderPage();
+        const user = userEvent.setup();
+        let dialog = await openDialog(user);
+        fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), {
+          target: { value: "2025-12-31" },
+        });
+        await within(dialog).findByText(/問屋 A 伝票の日付/);
+        expect(within(dialog).queryAllByText(CLAMP_TITLE)).toHaveLength(before.length);
+        await user.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+        await waitFor(() => {
+          expect(screen.queryByRole("alertdialog")).toBeNull();
+        });
+
+        // 閉じている間に数え直した。同じ基準日でも前の応答を使わない
+        dialog = await openDialog(user);
+        expect(within(dialog).getByLabelText(BASE_LABEL)).toHaveValue("2025-12-31");
+        expect(await within(dialog).findByText(LOADING)).toBeInTheDocument();
+        expect(within(dialog).queryByText(CLAMP_TITLE)).toBeNull();
+        expect(confirmButton(dialog)).toBeDisabled();
+        reopened.settle(ok(nextYear({ candidates: [candidate()], clamped: after })));
+        await within(dialog).findByText(/問屋 A 伝票の日付/);
+        expect(within(dialog).queryAllByText(CLAMP_TITLE)).toHaveLength(after.length);
+        expect(confirmButton(dialog)).toBeEnabled();
+        expect(mockPreviewNextYear).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("T12 REQ-205: 初期在庫の選択で読み直して新しく当たる品を名指し、基準日を変えると前の日の年内の選択を使わない", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      mockComplete.mockResolvedValueOnce(
+        blocked([target("P-009", "今日登録した糸", "initial_stock_after_base_date")]),
+      );
+      // 初期在庫を外すと選んだ時だけ 0 で止まる
+      mockPreviewNextYear.mockImplementation((_id, _date, choices) =>
+        Promise.resolve(
+          ok(
+            nextYear({
+              candidates: [candidate()],
+              clamped: "P-009" in choices && !choices["P-009"] ? [clamped] : [],
+            }),
+          ),
+        ),
+      );
+      await renderPage();
+      const user = userEvent.setup();
+      let dialog = await openDialog(user);
+      await chooseBaseDate(user, YESTERDAY);
+      await user.click(within(dialog).getByLabelText(IN_YEAR));
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, YESTERDAY, {}, [31]);
+      });
+      await nextYearSettled();
+      await user.click(confirmButton(dialog));
+      await screen.findByRole("group", { name: "基準日の後に登録した初期在庫" });
+
+      // 同じ組で開き直すと年内の選択は残り、初期在庫を選ぶとその選択で読み直す
+      dialog = await openDialog(user);
+      await within(dialog).findByText(/問屋 A 伝票の日付/);
+      expect(within(dialog).getByLabelText(IN_YEAR)).toBeChecked();
+      expect(within(dialog).queryByText(CLAMP_TITLE)).toBeNull();
+      await user.click(within(dialog).getByLabelText("基準日の後に届いた（外す）"));
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(
+          77,
+          YESTERDAY,
+          { "P-009": false },
+          [31],
+        );
+      });
+      expect(await within(dialog).findByText(CLAMP_TITLE)).toBeInTheDocument();
+
+      // 基準日を変えると、前の日の応答と選択を使わない
+      fireEvent.change(within(dialog).getByLabelText(BASE_LABEL), { target: { value: TODAY } });
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, []);
+      });
+      await within(dialog).findByText(/問屋 A 伝票の日付/);
+      expect(within(dialog).getByLabelText(IN_YEAR)).not.toBeChecked();
+      expect(within(dialog).queryByText(CLAMP_TITLE)).toBeNull();
+    });
+
+    it("T12 REQ-205: next_year_changed の拒否は code で見分けて窓を開き直し、一覧を読み直して、残る明細の選択を残す", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      // 文言は BIZ の文と違うものにする（文言で分岐していないことを確かめる）
+      mockComplete.mockResolvedValueOnce(nextYearChanged("合成の拒否の文"));
+      // 拒否の後の読み直しでは、明細 32 が無くなり 33 が増えている
+      mockPreviewNextYear.mockImplementation(() =>
+        Promise.resolve(
+          ok(
+            nextYear({
+              candidates:
+                mockComplete.mock.calls.length === 0
+                  ? [candidate(), candidate({ receiving_item_id: 32, product_name: "消える糸" })]
+                  : [candidate(), candidate({ receiving_item_id: 33, product_name: "増えた糸" })],
+            }),
+          ),
+        ),
+      );
+      await renderPage();
+      const user = userEvent.setup();
+      let dialog = await openDialog(user);
+      await chooseBaseDate(user);
+      for (const box of within(dialog).getAllByLabelText(IN_YEAR)) {
+        await user.click(box);
+      }
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, [31, 32]);
+      });
+      await nextYearSettled();
+      const callsBefore = mockPreviewNextYear.mock.calls.length;
+      await user.click(confirmButton(dialog));
+
+      // 窓が開き直り、BIZ の文が出て、一覧を読み直す（完了の拒否の一覧には行かない）
+      dialog = await screen.findByRole("alertdialog");
+      expect(await within(dialog).findByText("合成の拒否の文")).toBeInTheDocument();
+      expect(await within(dialog).findByText(/増えた糸/)).toBeInTheDocument();
+      expect(mockPreviewNextYear.mock.calls.length).toBeGreaterThan(callsBefore);
+      expect(screen.queryByRole("region", { name: "棚卸しを確定できない理由" })).toBeNull();
+      const [kept, added] = within(dialog).getAllByLabelText(IN_YEAR);
+      expect(kept).toBeChecked();
+      expect(added).not.toBeChecked();
+
+      // 無くなった明細の選択は送らない
+      await user.click(confirmButton(dialog));
+      await waitFor(() => {
+        expect(mockComplete).toHaveBeenLastCalledWith(
+          77,
+          TODAY,
+          {},
+          [
+            { receiving_item_id: 31, in_year: true },
+            { receiving_item_id: 33, in_year: false },
+          ],
+          [],
+          true,
+        );
+      });
+      expect(await screen.findByText(`基準日: ${TODAY}`)).toBeInTheDocument();
+    });
+
+    it("T12 REQ-205: 画面を離れて戻ると基準日と選択は残らず、読取りは空の選択で呼ばれる", async () => {
+      mockGetActive.mockResolvedValue(ok(activeStocktake()));
+      mockPreviewNextYear.mockResolvedValue(ok(nextYear({ candidates: [candidate()] })));
+      const first = await renderPage();
+      const user = userEvent.setup();
+      let dialog = await openDialog(user);
+      await chooseBaseDate(user);
+      await user.click(within(dialog).getByLabelText(IN_YEAR));
+      await waitFor(() => {
+        expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, [31]);
+      });
+      // 入庫記録 #ID のリンクで移って戻る（page の state は残らない）
+      first.unmount();
+      await renderPage();
+      dialog = await openDialog(user);
+      expect(within(dialog).getByLabelText(BASE_LABEL)).toHaveValue("");
+      await chooseBaseDate(user);
+      expect(mockPreviewNextYear).toHaveBeenLastCalledWith(77, TODAY, {}, []);
+      expect(within(dialog).getByLabelText(IN_YEAR)).not.toBeChecked();
+    });
   });
 });

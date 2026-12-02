@@ -268,7 +268,7 @@ fn create_wholesaler(state: State<AppState>, name: String, year_end_cutoff: Opti
 fn update_wholesaler(state: State<AppState>, wholesaler_id: i64, name: String, year_end_cutoff: Option<String>) -> Result<Wholesaler, CmdError>
 ```
 
-`Wholesaler { id: i64, name: String, year_end_cutoff: Option<String> }`（`MM-DD`。null = 境なし）は IO の型をそのまま返す。CMD は DB 接続を取得して同名の BIZ-01 の関数（[30](30-biz-product-service.md) §4.7.7）を呼ぶだけで、名前と境の検査を持たない（空・重複・境の誤りは `validation`、不存在 ID は `not_found`）。`update_wholesaler` は改名と境の変更の両方を受ける（変えない側は今の値を送る）。3 command とも `collect_commands!` / `generate_handler!` に登録する。
+`Wholesaler { id: i64, name: String, year_end_cutoff: Option<String> }`（`MM-DD`。null = 境なし）は IO の型をそのまま返す（`Supplier` と同じく `biz` の re-export を通す。D-083 の allow list に足した）。CMD は DB 接続を取得して同名の BIZ-01 の関数（[30](30-biz-product-service.md) §4.7.7）を呼ぶだけで、名前と境の検査を持たない（空・重複・境の誤りは `validation`、不存在 ID は `not_found`）。`update_wholesaler` は改名と境の変更の両方を受ける（変えない側は今の値を送る）。3 command とも `collect_commands!` / `generate_handler!` に登録する。
 
 #### list_price_history コマンド（SPEC-PRV-D9 / REQ-102）
 

@@ -210,6 +210,12 @@ export function StocktakeRecordDetailPage({
                           : "初期在庫: 基準日の後に届いた（外した）"}
                       </div>
                     )}
+                    {item.next_year_quantity !== null && item.next_year_quantity > 0 ? (
+                      <div className="text-sm text-muted-foreground">
+                        翌年の分: {formatStockDisplay(item.next_year_quantity, item.stock_unit)}
+                        （評価数量から外した）
+                      </div>
+                    ) : null}
                   </TableCell>
                   <TableCell>{item.department_name}</TableCell>
                   <TableCell className="text-right tabular-nums">
@@ -264,7 +270,12 @@ export function StocktakeRecordDetailPage({
       </section>
 
       {detail.after_completion !== null ? (
-        <AfterCompletionSection diff={detail.after_completion} baseDate={detail.base_date} />
+        <AfterCompletionSection
+          diff={detail.after_completion}
+          baseDate={detail.base_date}
+          // 翌年の分を持つ完了（全部 0 も）。NULL はこの版より前の完了（65）
+          excludesNextYear={detail.items.some((item) => item.next_year_quantity !== null)}
+        />
       ) : null}
     </PageShell>
   );
@@ -272,16 +283,20 @@ export function StocktakeRecordDetailPage({
 
 /**
  * 65・35「完了」: 完了の後に入った記録による差（参考）。確定の差と要再確認の差を分け、確定の差だけ合計する。
- * 基準日の時点の在庫と比べる（D-167）。基準日が null の行（D-167 の前の完了）は完了の時点の在庫の文のまま
+ * 基準日の時点の在庫と比べる（D-167）。基準日が null の行（D-167 の前の完了）は完了の時点の在庫の文のまま。
+ * 翌年の分を持つ完了は、BIZ が今の翌年の分を引いた数を返すので、見出しと説明でそう言う（D-178。画面では引かない）
  */
 function AfterCompletionSection({
   diff,
   baseDate,
+  excludesNextYear,
 }: {
   diff: AfterCompletionDiff;
   baseDate: string | null;
+  excludesNextYear: boolean;
 }) {
-  const stockLabel = baseDate === null ? "完了の時点の在庫" : "基準日の時点の在庫";
+  const nextYearNote = excludesNextYear ? "（翌年の分を除く）" : "";
+  const stockLabel = baseDate === null ? "完了の時点の在庫" : `基準日の時点の在庫${nextYearNote}`;
   return (
     <section className="space-y-4 rounded-md border p-4" aria-label="完了の後に入った記録による差">
       <h2 className="text-xl font-semibold">
@@ -291,8 +306,13 @@ function AfterCompletionSection({
         <Info aria-hidden="true" className="size-4" />
         {baseDate === null
           ? "完了した評価額は書き換えません。完了の後に入れた、完了の日より前の記録による差を参考として出します。"
-          : `完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（${baseDate}）の時点の在庫と比べて参考として出します。`}
+          : `完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（${baseDate}）の時点の在庫${nextYearNote}と比べて参考として出します。`}
       </p>
+      {excludesNextYear ? (
+        <p className="text-sm text-muted-foreground">
+          問屋の年内の境を後から変えると、今の境で求めた差が出ます（評価額は変わりません）
+        </p>
+      ) : null}
       <div className="space-y-2">
         <h3 className="font-semibold">確定の差</h3>
         {diff.confirmed.length === 0 ? (

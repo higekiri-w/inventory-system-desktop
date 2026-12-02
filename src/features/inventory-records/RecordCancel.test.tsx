@@ -135,6 +135,8 @@ function receivingDetail(canceled = false): ReceivingRecordDetail {
   return {
     id: RECORD_ID,
     receiving_date: BUSINESS_DATE,
+    slip_date: null,
+    wholesaler_name: null,
     supplier_id: null,
     supplier_name: null,
     note: null,
@@ -1349,6 +1351,8 @@ describe("詳細で取り消して作業画面へ戻る（REQ-208 / D-052 C25 / 
               supplier_id: null,
               supplier_name: null,
               receiving_date: BUSINESS_DATE,
+              slip_date: null,
+              wholesaler_name: null,
               note: null,
               created_at: "2026-11-18T10:00:00",
               canceled_at: canceled ? CANCELED_AT : null,

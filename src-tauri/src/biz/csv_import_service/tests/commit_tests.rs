@@ -824,6 +824,7 @@ fn test_commit_req401_reused_settlement_no_after_rollback_falls_back_to_dates() 
             today: today.to_string(),
             base_date: today.to_string(),
             initial_stock_choices: Default::default(),
+            ..Default::default()
         },
     ) {
         Err(BizError::StocktakeGuard { recovery, .. }) => assert_eq!(

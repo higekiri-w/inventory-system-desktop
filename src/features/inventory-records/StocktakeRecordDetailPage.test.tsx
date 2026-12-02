@@ -70,6 +70,7 @@ function makeDetail(overrides: Partial<StocktakeRecordDetail> = {}): StocktakeRe
         valuation_cost_price_centi: 30000,
         loss_cost_centi: "60000",
         initial_stock_included: null,
+        next_year_quantity: null,
       },
     ],
     after_completion: null,
@@ -291,6 +292,86 @@ describe("StocktakeRecordDetailPage (REQ-206 / REQ-207)", () => {
     expect(heading).not.toHaveTextContent("基準日");
     expect(note).not.toHaveTextContent("基準日");
     expect(within(oldAfter).queryByText(/基準日/)).not.toBeInTheDocument();
+  });
+
+  it("T12 REQ-206 / D-178: 翌年の分を持つ完了は明細に翌年の分を単位つきで出し、完了の後の差の見出しと説明を「翌年の分を除く」にする", async () => {
+    const base = makeDetail().items[0];
+    const afterCompletion = {
+      confirmed: [
+        {
+          product_code: "SRD-001",
+          product_name: "合成棚卸し商品",
+          stock_unit: "pcs" as const,
+          valuation_quantity: 5,
+          stock_at_base_date: 6,
+          stock_at_base_date_low: null,
+          stock_at_base_date_high: null,
+          valuation_diff_yen: "300",
+          valuation_diff_low_yen: null,
+          valuation_diff_high_yen: null,
+        },
+      ],
+      recheck: [],
+      confirmed_total_yen: "300",
+    };
+    const WITHOUT_NEXT_YEAR = "基準日の時点の在庫（翌年の分を除く）";
+    const CUTOFF_NOTE =
+      "問屋の年内の境を後から変えると、今の境で求めた差が出ます（評価額は変わりません）";
+    const render = (quantities: (number | null)[]) => {
+      mockGetStocktakeRecord.mockResolvedValue({
+        status: "ok",
+        data: makeDetail({
+          base_date: "2026-12-31",
+          items: quantities.map((next_year_quantity, index) => ({
+            ...base,
+            product_code: `SRD-00${String(index + 1)}`,
+            stock_unit: index === 1 ? ("m" as const) : ("pcs" as const),
+            next_year_quantity,
+          })),
+          after_completion: afterCompletion,
+        }),
+      });
+      return renderWithClient(<StocktakeRecordDetailPage stocktakeId={51} />);
+    };
+
+    // 翌年の分が 3 個・130 cm・0 の 3 明細
+    let view = render([3, 130, 0]);
+    let after = await screen.findByRole("region", { name: "完了の後に入った記録による差" });
+    // 明細の表の行（完了の後の差の表にも同じ商品コードの行がある）
+    const itemRow = (code: string) => screen.getAllByRole("row", { name: new RegExp(code) })[0];
+    expect(itemRow("SRD-001")).toHaveTextContent("翌年の分: 3 個（評価数量から外した）");
+    expect(itemRow("SRD-002")).toHaveTextContent("翌年の分: 1.3 m（評価数量から外した）");
+    expect(itemRow("SRD-003")).not.toHaveTextContent("翌年の分");
+    expect(
+      within(after).getByRole("columnheader", { name: WITHOUT_NEXT_YEAR }),
+    ).toBeInTheDocument();
+    expect(
+      within(after).getByText(
+        "完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（2026-12-31）の時点の在庫（翌年の分を除く）と比べて参考として出します。",
+      ),
+    ).toBeInTheDocument();
+    expect(within(after).getByText(CUTOFF_NOTE)).toBeInTheDocument();
+    view.unmount();
+
+    // 翌年の分が全部 0 の完了も、比べる数は翌年の分を除いた数（見出しと説明は同じ）。明細には出さない
+    view = render([0]);
+    after = await screen.findByRole("region", { name: "完了の後に入った記録による差" });
+    expect(
+      within(after).getByRole("columnheader", { name: WITHOUT_NEXT_YEAR }),
+    ).toBeInTheDocument();
+    expect(within(after).getByText(CUTOFF_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(/翌年の分:/)).toBeNull();
+    view.unmount();
+
+    // 翌年の分を持つ版より前の完了（null）は見出しと説明が今までのまま
+    render([null]);
+    after = await screen.findByRole("region", { name: "完了の後に入った記録による差" });
+    expect(
+      within(after).getByRole("columnheader", { name: "基準日の時点の在庫" }),
+    ).toBeInTheDocument();
+    expect(within(after).queryByText(/翌年の分/)).toBeNull();
+    expect(within(after).queryByText(CUTOFF_NOTE)).toBeNull();
+    expect(screen.queryByText(/翌年の分:/)).toBeNull();
   });
 
   it("Matrix C18: 評価原価 8333 は ¥83.33、上限のロス原価は BIZ の 1/100 円の文字列のまま、ロスの無い行は —", async () => {

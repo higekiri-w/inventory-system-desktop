@@ -37,6 +37,8 @@ function makeReceivingDetail(): ReceivingRecordDetail {
   return {
     id: 12,
     receiving_date: "2026-06-27",
+    slip_date: null,
+    wholesaler_name: null,
     supplier_id: 1,
     supplier_name: "テスト商事",
     note: "午前便",
@@ -199,6 +201,26 @@ describe("other inventory record detail pages (REQ-201 / REQ-202 / REQ-203 / REQ
       "href",
       "/inventory/records?recordType=receiving_record",
     );
+  });
+
+  it("REQ-201 / 65 §65.5（T11）: 入庫の詳細に伝票の日付と問屋を出す（無ければ「届いた日と同じ」「—」）", async () => {
+    mockGetReceivingRecord.mockResolvedValue({
+      status: "ok",
+      data: { ...makeReceivingDetail(), slip_date: "2026-06-20", wholesaler_name: "問屋 A" },
+    });
+    const view = renderWithClient(<ReceivingRecordDetailPage recordId={12} />);
+    expect((await screen.findByText("伝票の日付")).parentElement).toHaveTextContent(
+      "伝票の日付2026-06-20",
+    );
+    expect(screen.getByText("問屋").parentElement).toHaveTextContent("問屋問屋 A");
+    view.unmount();
+
+    mockGetReceivingRecord.mockResolvedValue({ status: "ok", data: makeReceivingDetail() });
+    renderWithClient(<ReceivingRecordDetailPage recordId={12} />);
+    expect((await screen.findByText("伝票の日付")).parentElement).toHaveTextContent(
+      "伝票の日付届いた日と同じ",
+    );
+    expect(screen.getByText("問屋").parentElement).toHaveTextContent("問屋—");
   });
 
   it.each([

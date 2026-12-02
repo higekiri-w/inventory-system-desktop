@@ -370,9 +370,10 @@ mod tests {
                 text("0")
             ]]
         );
-        // v17（22 §26）が stocktake_items・stocktakes の後ろに 1 列ずつ足したので、その前の列
+        // v17（22 §26）が stocktake_items・stocktakes の後ろに 1 列ずつ、v18（22 §27）が stocktake_items の
+        // 後ろにもう 1 列足したので、その前の列
         assert_eq!(
-            last("stocktake_items", 2)[..1],
+            last("stocktake_items", 3)[..1],
             [vec![
                 text("valuation_quantity"),
                 text("INTEGER"),
