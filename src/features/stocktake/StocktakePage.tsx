@@ -1729,7 +1729,7 @@ export function StocktakeCompleteDialog({
         }}
         onCloseAutoFocus={onCloseAutoFocus}
       >
-        {rejection !== null && cannotComplete ? (
+        {cannotComplete ? (
           <>
             <AlertDialogHeader>
               <AlertDialogTitle>棚卸しを確定できません</AlertDialogTitle>
