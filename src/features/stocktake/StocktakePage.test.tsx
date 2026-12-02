@@ -3148,9 +3148,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
       target("P-002", "青い糸", "uncounted"),
       target("P-003", "白い糸", "settlement_pending"),
     ];
-    mockComplete
-      .mockResolvedValueOnce(blocked(reasons))
-      .mockResolvedValueOnce(blocked(reasons));
+    mockComplete.mockResolvedValueOnce(blocked(reasons)).mockResolvedValueOnce(blocked(reasons));
     await renderPage();
     const user = userEvent.setup();
 
@@ -3417,8 +3415,11 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     const dialog = await openDialog(user);
     await chooseBaseDate(user);
     const confirm = within(dialog).getByRole("button", { name: "確定する" });
-    fireEvent.click(confirm);
-    fireEvent.click(confirm);
+    // 1 つの act の中で 2 回押す（間に描画を挟まない。state の disabled より先に再入の guard が要る）
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
     expect(await within(dialog).findByRole("status")).toHaveTextContent("確定しています");
     expect(mockComplete).toHaveBeenCalledTimes(1);
     expect(dialog).toHaveAttribute("data-state", "open");
