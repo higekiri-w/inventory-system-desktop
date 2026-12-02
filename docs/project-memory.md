@@ -163,6 +163,7 @@ Keep it factual and stable.
   - 毎日の日計明細の精算とは別に PLU だけの精算をする運用にはしない見込み。Z004 は毎回の精算で日報と一緒に出ている — owner 回答 2026-10-07（repo 外の回答台帳 TD-135）。取扱説明書では、日計明細に PLU を含めるかは CV17 の設定（「PLU を含める」）で決まる。店のこの欄は「はい」 — CV17 の取扱説明書（`ECRCV17.pdf` 5.7.4）/ 2026-11-24 訪店で店の PC の CV17 の画面を見た（repo 外の回答台帳 TD-877）
 - Daily register closing happens same-day, with the store kept open; during closing the SD card is imported through CV17, the reports are pasted into Excel and printed, and only then is the store closed — owner回答2026-09-22
 - Sales made between the day's register closing and the store's actual close are therefore folded into the next day's closing — Coordinator の推論（上の行の owner回答2026-09-22 からの帰結で、owner の発言ではない）
+- 締め（精算）はふだん 17:30 ごろ — owner 回答 2026-12-02（repo 外の回答台帳 TD-1012）
 - PC work such as product edits can also happen after the day's register closing — owner回答2026-09-22
 - Product lookup: check name on the shelf first; if absent, search the name on PC to find the maker, check the catalog, or call the supplier; product code is the final tie-breaker — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Year-end stocktake: use a paper list in shelf order; blank entries mean not-yet-counted; newly added items are hand-written onto the paper list — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
