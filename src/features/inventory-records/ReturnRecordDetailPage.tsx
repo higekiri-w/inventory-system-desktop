@@ -21,6 +21,10 @@ import { EmptyState } from "@/components/patterns/EmptyState";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
 // 数量の桁区切りと単位名は共通formatterに揃える。
+import {
+  formatRegisterProcessed,
+  formatStockEffect,
+} from "@/features/return-exchange/lib/return-line-labels";
 import { formatStockDisplay } from "@/features/stock-inquiry/lib/format-stock-display";
 import { MovementTable, stockUnitMap } from "@/features/stock-movements/components/MovementTable";
 import { commands, type ReturnRecordDetail, type ReturnRecordDetailItem } from "@/lib/bindings";
@@ -52,14 +56,9 @@ const DIRECTION_LABELS: Record<string, string> = {
   out: "渡し（在庫-）",
 };
 
-// UI-03-D25: 行の答え（その行をレジで読んだか）
-function formatRegisterProcessed(value: boolean): string {
-  return value ? "読んだ" : "読んでいない";
-}
-
 // UI-03-D25: 行の在庫の反映は、取得済みの有効な movement（商品コードと数量の符号。戻りは正、渡しは負）から決める。
 // 保存の時の判定を商品の設定で求め直さない（設定を変えた後に実際の動きと食い違う）
-function formatStockEffect(detail: ReturnRecordDetail, item: ReturnRecordDetailItem): string {
+function formatLineStockEffect(detail: ReturnRecordDetail, item: ReturnRecordDetailItem): string {
   // 取消済みは movement が全部無効で空になる。既存の取消の表示に任せる
   if (detail.status === "canceled") return "—";
   const appliedOnSave = detail.movements.some(
@@ -67,10 +66,10 @@ function formatStockEffect(detail: ReturnRecordDetail, item: ReturnRecordDetailI
       movement.product_code === item.product_code &&
       (item.direction === "in" ? movement.quantity > 0 : movement.quantity < 0),
   );
-  if (appliedOnSave) return "この保存で反映";
+  if (appliedOnSave) return formatStockEffect(true);
   // 「読んでいない」の行に対応が付かないのは保存の契約では起きない食い違いなので、取込みで反映とは言わない
   return item.register_processed
-    ? "取込みで反映"
+    ? formatStockEffect(false)
     : "この記録の在庫変動が見つかりません（商品別の在庫変動履歴で確かめてください）";
 }
 
@@ -240,7 +239,7 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
                 </TableCell>
                 <TableCell>{formatRegisterProcessed(item.register_processed)}</TableCell>
                 <TableCell className="min-w-[10rem] whitespace-normal">
-                  {formatStockEffect(detail, item)}
+                  {formatLineStockEffect(detail, item)}
                 </TableCell>
                 <TableCell className="text-right">
                   <Link

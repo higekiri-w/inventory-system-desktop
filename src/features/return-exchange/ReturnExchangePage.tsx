@@ -64,6 +64,7 @@ import {
   removeReturnRow,
   updateReturnRow,
 } from "./lib/return-exchange-row-utils";
+import { formatRegisterProcessed, formatStockEffect } from "./lib/return-line-labels";
 import type {
   ProductCandidate,
   ReceiptImageState,
@@ -95,12 +96,7 @@ function formatReturnType(value: string): string {
   return value === "exchange" ? "交換" : "返品";
 }
 
-// UI-03-D25 の文言（63）。行の答え。null は未選択の行の値で、保存結果には出ない
-function formatRegisterProcessed(value: boolean | null): string {
-  if (value === null) return "—";
-  return value ? "読んだ" : "読んでいない";
-}
-
+// UI-03-D25 の文言（63）
 const REGISTER_PROCESSED_DESCRIPTIONS = {
   read: "レジでその品のバーコードを読んだ行です。在庫連動の商品は、売上データ（Z004）の取込みで在庫に反映します。レジの資料に載らない商品（POS販売で在庫を減らさない・JAN が無いか 8 桁でも 13 桁でもない・JAN が同じ商品がある）は、この保存で在庫を動かします。",
   notRead:
@@ -108,11 +104,6 @@ const REGISTER_PROCESSED_DESCRIPTIONS = {
   howToCheck:
     "どの品を読んだか分からないときは、レジを打った人に聞いてください。その日の締めの後なら、レシートの控えの画面でその取引を開くと、行が商品名（バーコードで読んだ）か部門名（部門キーで打った）かを見られます。選び違えたときは、記録の詳細で記録を取り消して入れ直してください。",
 } as const;
-
-// 説明の Badge と保存結果の行の文言（在庫をこの保存で動かすか）
-function formatStockEffect(appliedOnSave: boolean): string {
-  return appliedOnSave ? "この保存で反映" : "取込みで反映";
-}
 
 function formatDirection(direction: ReturnDirection): string {
   return direction === "out" ? "渡し（在庫-）" : "戻り（在庫+）";
