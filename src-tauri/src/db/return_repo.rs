@@ -39,7 +39,18 @@ fn parse_return_exchange_type(value: String) -> rusqlite::Result<ReturnExchangeT
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ReturnDirection {
     In,
@@ -74,7 +85,6 @@ fn parse_return_direction(value: String) -> rusqlite::Result<ReturnDirection> {
 pub struct NewReturnRecord {
     pub return_type: String,
     pub return_date: String,
-    pub register_processed: bool,
     pub receipt_image_path: Option<String>,
     pub note: Option<String>,
     pub idempotency_key: String,
@@ -88,6 +98,8 @@ pub struct NewReturnItem {
     pub product_code: String,
     pub direction: String,
     pub quantity: i64,
+    /// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+    pub register_processed: bool,
 }
 
 /// 返品記録一覧表示用
@@ -96,7 +108,6 @@ pub struct ReturnRecordSummary {
     pub id: i64,
     pub return_type: ReturnExchangeType,
     pub return_date: String,
-    pub register_processed: bool,
     pub note: Option<String>,
     pub created_at: String,
     /// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
@@ -113,6 +124,8 @@ pub struct ReturnRecordDetailItem {
     pub stock_unit: ProductStockUnit,
     pub direction: ReturnDirection,
     pub quantity: i64,
+    /// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+    pub register_processed: bool,
 }
 
 /// 返品・交換記録詳細
@@ -121,7 +134,6 @@ pub struct ReturnRecordDetail {
     pub id: i64,
     pub return_type: ReturnExchangeType,
     pub return_date: String,
-    pub register_processed: bool,
     pub receipt_image_path: Option<String>,
     pub note: Option<String>,
     pub status: String,
@@ -144,12 +156,11 @@ pub struct ReturnRecordDetail {
 pub fn insert_return_record(conn: &DbConnection, record: &NewReturnRecord) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO return_records (return_type, return_date, register_processed, receipt_image_path, note, idempotency_key, request_fingerprint, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO return_records (return_type, return_date, receipt_image_path, note, idempotency_key, request_fingerprint, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             record.return_type,
             record.return_date,
-            record.register_processed,
             record.receipt_image_path,
             record.note,
             record.idempotency_key,
@@ -163,13 +174,14 @@ pub fn insert_return_record(conn: &DbConnection, record: &NewReturnRecord) -> Re
 /// return_items に1行INSERT
 pub fn insert_return_item(conn: &DbConnection, item: &NewReturnItem) -> Result<(), DbError> {
     conn.execute(
-        "INSERT INTO return_items (return_record_id, product_code, direction, quantity)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO return_items (return_record_id, product_code, direction, quantity, register_processed)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
             item.return_record_id,
             item.product_code,
             item.direction,
             item.quantity,
+            item.register_processed,
         ],
     )?;
     Ok(())
@@ -208,7 +220,7 @@ pub fn list_return_records(
     )?;
 
     let data_sql = format!(
-        "SELECT id, return_type, return_date, register_processed, note, created_at, canceled_at \
+        "SELECT id, return_type, return_date, note, created_at, canceled_at \
          FROM return_records {} \
          ORDER BY return_date DESC, id DESC \
          LIMIT ?{} OFFSET ?{}",
@@ -228,10 +240,9 @@ pub fn list_return_records(
                     id: row.get(0)?,
                     return_type: parse_return_exchange_type(row.get(1)?)?,
                     return_date: row.get(2)?,
-                    register_processed: row.get(3)?,
-                    note: row.get(4)?,
-                    created_at: row.get(5)?,
-                    canceled_at: row.get(6)?,
+                    note: row.get(3)?,
+                    created_at: row.get(4)?,
+                    canceled_at: row.get(5)?,
                 })
             },
         )?
@@ -253,7 +264,7 @@ pub fn get_return_record_detail(
     record_id: i64,
 ) -> Result<ReturnRecordDetail, DbError> {
     let header = conn.query_row(
-        "SELECT id, return_type, return_date, register_processed, receipt_image_path, note, created_at
+        "SELECT id, return_type, return_date, receipt_image_path, note, created_at
          FROM return_records
          WHERE id = ?1",
         rusqlite::params![record_id],
@@ -262,19 +273,17 @@ pub fn get_return_record_detail(
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
+                row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
+                row.get::<_, String>(5)?,
             ))
         },
     );
-    let (id, return_type, return_date, register_processed, receipt_image_path, note, created_at) =
-        match header {
-            Ok(row) => row,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(DbError::NotFound),
-            Err(e) => return Err(DbError::from(e)),
-        };
+    let (id, return_type, return_date, receipt_image_path, note, created_at) = match header {
+        Ok(row) => row,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Err(DbError::NotFound),
+        Err(e) => return Err(DbError::from(e)),
+    };
     let return_type = parse_return_exchange_type(return_type).map_err(DbError::from)?;
 
     let (canceled_at, cancel_reason) = get_record_cancel(conn, "return_records", record_id)?;
@@ -287,7 +296,8 @@ pub fn get_return_record_detail(
             d.name,
             p.stock_unit,
             ri.direction,
-            ri.quantity
+            ri.quantity,
+            ri.register_processed
          FROM return_items ri
          JOIN products p ON p.product_code = ri.product_code
          JOIN departments d ON d.id = p.department_id
@@ -304,6 +314,7 @@ pub fn get_return_record_detail(
                 stock_unit: parse_stock_unit(row.get(4)?)?,
                 direction: parse_return_direction(row.get(5)?)?,
                 quantity: row.get(6)?,
+                register_processed: row.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -338,7 +349,6 @@ pub fn get_return_record_detail(
         id,
         return_type,
         return_date,
-        register_processed,
         receipt_image_path,
         note,
         status: record_status(canceled_at.as_deref()),
@@ -387,7 +397,6 @@ mod tests {
         let record = NewReturnRecord {
             return_type: "return".to_string(),
             return_date: "2026-04-06".to_string(),
-            register_processed: false,
             receipt_image_path: None,
             note: Some("テスト返品".to_string()),
             idempotency_key: "ret-key-1".to_string(),
@@ -401,6 +410,7 @@ mod tests {
             product_code: "TEST-RET".to_string(),
             direction: "in".to_string(),
             quantity: 2,
+            register_processed: false,
         };
         insert_return_item(&conn, &item).unwrap();
     }
@@ -411,8 +421,8 @@ mod tests {
         // FUNC-10.3: CHECK制約 — return_type 不正値
         let (_dir, conn) = setup_test_db();
         let result = conn.execute(
-            "INSERT INTO return_records (return_type, return_date, register_processed, idempotency_key, request_fingerprint, created_at)
-             VALUES ('invalid', '2026-04-06', 0, 'chk-1', 'fp', '2026-04-06T00:00:00')",
+            "INSERT INTO return_records (return_type, return_date, idempotency_key, request_fingerprint, created_at)
+             VALUES ('invalid', '2026-04-06', 'chk-1', 'fp', '2026-04-06T00:00:00')",
             [],
         );
         assert!(result.is_err(), "不正 return_type は CHECK で拒否");
@@ -427,7 +437,6 @@ mod tests {
         let r = NewReturnRecord {
             return_type: "return".to_string(),
             return_date: "2026-04-06".to_string(),
-            register_processed: false,
             receipt_image_path: None,
             note: None,
             idempotency_key: "dir-chk-1".to_string(),
@@ -450,7 +459,6 @@ mod tests {
         let r1 = NewReturnRecord {
             return_type: "return".to_string(),
             return_date: "2026-04-06".to_string(),
-            register_processed: false,
             receipt_image_path: None,
             note: None,
             idempotency_key: "ret-dup".to_string(),
@@ -473,7 +481,6 @@ mod tests {
         let r = NewReturnRecord {
             return_type: "exchange".to_string(),
             return_date: "2026-04-06".to_string(),
-            register_processed: true,
             receipt_image_path: None,
             note: None,
             idempotency_key: "ret-find-1".to_string(),
@@ -500,7 +507,6 @@ mod tests {
             let r = NewReturnRecord {
                 return_type: "return".to_string(),
                 return_date: format!("2026-04-0{}", i),
-                register_processed: false,
                 receipt_image_path: None,
                 note: None,
                 idempotency_key: format!("list-ret-{}", i),
@@ -537,7 +543,7 @@ mod tests {
 
     #[test]
     fn test_get_return_record_detail_req202_req206_includes_items_receipt_and_movements() {
-        // REQ-202 / REQ-206: 返品・交換詳細は明細、レシートパス、関連movementを返す
+        // REQ-202 / REQ-206 / D-182: 返品・交換詳細は明細（行の答えを含む）、レシートパス、関連movementを返す
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "RET-DET");
 
@@ -546,7 +552,6 @@ mod tests {
             &NewReturnRecord {
                 return_type: "exchange".to_string(),
                 return_date: "2026-06-27".to_string(),
-                register_processed: false,
                 receipt_image_path: Some("receipts/ret-detail.png".to_string()),
                 note: Some("サイズ交換".to_string()),
                 idempotency_key: "ret-detail".to_string(),
@@ -561,6 +566,8 @@ mod tests {
                 product_code: "RET-DET".to_string(),
                 direction: "in".to_string(),
                 quantity: 1,
+                // 既定（0）と違う値を書いて、行の答えの書込みと読取りを確かめる（D-182）
+                register_processed: true,
             },
         )
         .unwrap();
@@ -577,7 +584,6 @@ mod tests {
         assert_eq!(detail.id, record_id);
         assert_eq!(detail.return_type, ReturnExchangeType::Exchange);
         assert_eq!(detail.return_date, "2026-06-27");
-        assert!(!detail.register_processed);
         assert_eq!(
             detail.receipt_image_path,
             Some("receipts/ret-detail.png".to_string())
@@ -586,6 +592,7 @@ mod tests {
         assert_eq!(detail.items.len(), 1);
         assert_eq!(detail.items[0].product_code, "RET-DET");
         assert_eq!(detail.items[0].direction, ReturnDirection::In);
+        assert!(detail.items[0].register_processed);
         assert_eq!(detail.movements.len(), 1);
         assert_eq!(
             detail.movements[0].reference_type,

@@ -23,7 +23,7 @@ import { PageShell } from "@/components/patterns/PageShell";
 // 数量の桁区切りと単位名は共通formatterに揃える。
 import { formatStockDisplay } from "@/features/stock-inquiry/lib/format-stock-display";
 import { MovementTable, stockUnitMap } from "@/features/stock-movements/components/MovementTable";
-import { commands } from "@/lib/bindings";
+import { commands, type ReturnRecordDetail, type ReturnRecordDetailItem } from "@/lib/bindings";
 import { unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
 import { returnToLinkProps } from "@/lib/return-to";
@@ -52,9 +52,26 @@ const DIRECTION_LABELS: Record<string, string> = {
   out: "渡し（在庫-）",
 };
 
+// UI-03-D25: 行の答え（その行をレジで読んだか）
 function formatRegisterProcessed(value: boolean): string {
-  // UI-03-D23: 記録の値（レジでバーコードを読んで戻したか）
-  return value ? "バーコードで戻した" : "バーコードなし";
+  return value ? "読んだ" : "読んでいない";
+}
+
+// UI-03-D25: 行の在庫の反映は、取得済みの有効な movement（商品コードと数量の符号。戻りは正、渡しは負）から決める。
+// 保存の時の判定を商品の設定で求め直さない（設定を変えた後に実際の動きと食い違う）
+function formatStockEffect(detail: ReturnRecordDetail, item: ReturnRecordDetailItem): string {
+  // 取消済みは movement が全部無効で空になる。既存の取消の表示に任せる
+  if (detail.status === "canceled") return "—";
+  const appliedOnSave = detail.movements.some(
+    (movement) =>
+      movement.product_code === item.product_code &&
+      (item.direction === "in" ? movement.quantity > 0 : movement.quantity < 0),
+  );
+  if (appliedOnSave) return "この保存で反映";
+  // 「読んでいない」の行に対応が付かないのは保存の契約では起きない食い違いなので、取込みで反映とは言わない
+  return item.register_processed
+    ? "取込みで反映"
+    : "この記録の在庫変動が見つかりません（商品別の在庫変動履歴で確かめてください）";
 }
 
 // 空備考は他の記録画面と同じ「—」で示す。空白だけの値も空として扱う。
@@ -139,7 +156,7 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
       <RecordCanceledAlert cancel={cancel} detail={detail} />
 
       <section className="rounded-md border p-4">
-        <div className="grid gap-3 text-sm sm:grid-cols-6">
+        <div className="grid gap-3 text-sm sm:grid-cols-5">
           <div>
             <span className="text-muted-foreground">返品日</span>
             <div className="font-medium">{detail.return_date}</div>
@@ -149,10 +166,6 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
             <div className="font-medium">
               {RETURN_TYPE_LABELS[detail.return_type] ?? detail.return_type}
             </div>
-          </div>
-          <div>
-            <span className="text-muted-foreground">レジでの戻し方</span>
-            <div className="font-medium">{formatRegisterProcessed(detail.register_processed)}</div>
           </div>
           <div>
             <span className="text-muted-foreground">状態</span>
@@ -204,6 +217,8 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
               <TableHead>部門</TableHead>
               <TableHead>方向</TableHead>
               <TableHead className="text-right">数量</TableHead>
+              <TableHead>レジで読んだか</TableHead>
+              <TableHead>在庫の反映</TableHead>
               <TableHead className="text-right">在庫変動</TableHead>
             </TableRow>
           </TableHeader>
@@ -222,6 +237,10 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {formatStockDisplay(item.quantity, item.stock_unit)}
+                </TableCell>
+                <TableCell>{formatRegisterProcessed(item.register_processed)}</TableCell>
+                <TableCell className="min-w-[10rem] whitespace-normal">
+                  {formatStockEffect(detail, item)}
                 </TableCell>
                 <TableCell className="text-right">
                   <Link
@@ -247,7 +266,7 @@ function ReturnRecordDetailBody({ recordId, returnTo }: ReturnRecordDetailPagePr
             description={
               detail.status === "canceled"
                 ? CANCELED_MOVEMENTS_EMPTY_DESCRIPTION
-                : "レジでバーコードを読んで戻した記録で、どの商品も売上データ（Z004）の取込みで在庫に戻ります"
+                : "この記録の保存で動いた在庫はありません。明細ごとの反映は明細の表で読めます"
             }
           />
         ) : (

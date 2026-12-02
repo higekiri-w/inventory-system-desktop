@@ -19,6 +19,7 @@ export function productToReturnRow(
     currentStockQuantity: product.stock_quantity,
     direction,
     quantity: "1",
+    registerProcessed: null,
   };
 }
 
@@ -41,13 +42,15 @@ export function updateReturnRow(
   rows: ReturnExchangeRow[],
   productCode: string,
   direction: ReturnDirection,
-  patch: Partial<Pick<ReturnExchangeRow, "quantity" | "direction">>,
+  patch: Partial<Pick<ReturnExchangeRow, "quantity" | "registerProcessed">>,
 ): ReturnExchangeRow[] {
   return rows.map((row) =>
     row.productCode === productCode && row.direction === direction ? { ...row, ...patch } : row,
   );
 }
 
+// UI-03-D25: 方向が変わった行は、移るだけでも移った先と合算しても、答えを未選択に戻す
+// （答えは方向ごとの問いで、片方の答えを黙って引き継がない）
 export function changeReturnRowDirection(
   rows: ReturnExchangeRow[],
   productCode: string,
@@ -67,7 +70,7 @@ export function changeReturnRowDirection(
   if (targetRow === undefined) {
     return rows.map((row) =>
       row.productCode === productCode && row.direction === fromDirection
-        ? { ...row, direction: toDirection }
+        ? { ...row, direction: toDirection, registerProcessed: null }
         : row,
     );
   }
@@ -78,6 +81,7 @@ export function changeReturnRowDirection(
         ? {
             ...row,
             quantity: sumQuantityInputs(row.quantity, sourceRow.quantity, row.stockUnit) ?? "1",
+            registerProcessed: null,
           }
         : row,
     )
