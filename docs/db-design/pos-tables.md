@@ -33,7 +33,7 @@ Z004ファイルの取込み履歴。重複取込み防止、ロールバック�
 | id | INTEGER | PK AUTOINCREMENT | 取込みID |
 | filename | TEXT | NOT NULL | ファイル名（例: Z004_260321） |
 | settlement_date | TEXT | NOT NULL | 精算日（YYYY-MM-DD） |
-| file_hash | TEXT | NOT NULL, INDEX | ファイルのSHA-256ハッシュ。重複チェックはアプリ側で status IN ('completed','completed_partial') と組み合わせて判定 |
+| file_hash | TEXT | NOT NULL, INDEX | ファイルのSHA-256ハッシュ。重複チェックは「商品別CSV取込み（Z004）」タブではアプリ側で status IN ('completed','completed_partial') と組み合わせて判定（SD の一括は取り消した hash も飛ばす。D-172） |
 | total_items | INTEGER | NOT NULL | 取込み件数（正常に紐付けできた商品数） |
 | total_amount | INTEGER | NOT NULL | 売上合計金額（正常取込み分のみ） |
 | skipped_count | INTEGER | NOT NULL, DEFAULT 0 | スキップされた行数（マスタ未登録＋行エラー） |
@@ -62,7 +62,7 @@ Z004ファイルの取込み履歴。重複取込み防止、ロールバック�
 
 **ケース1: 同じファイルを2回取り込もうとした**
 - file_hashが一致 ＋ statusが'completed'または'completed_partial' → ブロック（「取込み済みです」）
-- file_hashが一致 ＋ statusが'rolled_back' → 許可（ロールバック後の再取込み）
+- file_hashが一致 ＋ statusが'rolled_back' → 「商品別CSV取込み（Z004）」タブで選んだときは許可（ロールバック後の再取込み）。SD の一括は取り消した hash も飛ばす（D-172）
 - 重複チェックSQL: `WHERE file_hash = ? AND status IN ('completed','completed_partial')`
 
 **ケース2: 同じ精算日の別ファイル（精算前後に2回CSV出力した等）**
