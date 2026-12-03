@@ -13,7 +13,7 @@
 | 保存 | 保存した数・在庫（写し・範囲）・差（35 の新契約の「読取り」）を反映し、保存済みの feedback を出して検索欄へ戻る。要再確認になれば理由を文字で出す |
 | 日付の変わり目 | 画面を開いたまま PC の日付が前の保存から変わったら、保存の前に「日付が変わりました（{前} → {今日}）。今日の分として保存しますか」を確かめる |
 | 要再確認の一覧 | 棚卸しの有無にかかわらず、画面の上部に「数え直しが必要な商品」の一覧（[35](35-biz-stocktake-service.md) の `list_recheck_products`。各行は商品・範囲〈単位どおり。[40](40-cmd-product.md) の `CountRecoveryTarget` の範囲〉・理由）。棚卸しの明細の無い商品の「今の数を入れる」の欄の商品の文脈は [42](42-cmd-sales-stocktake.md) の `preview_stock_count_placement` の結果から読む。各行に「入れ直す」（`fresh=true`。行が `stocktake_item_id` を持てば一緒に送り、明細の実数の表示を置き換わった計数に揃える。ADR D5） |
-| 完了 | 既存の常時の確認 dialog と取消不可の警告を保ち、dialog で基準日を選ばせ（UI-10-D4。D-167）、確認の文に精算日で問う「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」と「基準日より後の入出庫と精算は評価額に入りません」を足す（アプリが判定できない最後の精算の取込み忘れ。ADR D6 の H2。取り込みが基準日より後の日でも、基準日の精算がそろっていれば「はい」と答えられる。D-175）。`completion_blocked` なら、`block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の一覧を出す。「取り込んでいない精算がある」は、`settlement_pending` があれば `targets` が空でも出す（基準日の条件 1 は商品に依らない）。「取り込んでいない精算がある」には、[40](40-cmd-product.md) の `SettlementPendingHint` から直し方を文で添える（`missing` があれば「精算 {n}〜{m} を取り込んでください」〈1 つなら「精算 {n} を取り込んでください」〉、`on_or_after` があれば「精算日が {日付} 以降の精算を取り込んでください」、`before` があれば「精算日が {日付} より前の精算を 1 本取り込んでください」。b1 の Plan Review round 1 の是正）。未計数の一覧に「0 にする」（選んだ商品）と「残りをまとめて 0 にする」（確認 dialog を挟む）。0 にする日付は「前の日の分を入れる」と同じく選べ、既定は今日（休業日に押したときは前の営業日を選べる）。帳簿の数とみなす選択は置かない |
+| 完了 | 既存の常時の確認 dialog と取消不可の警告を保ち、dialog で基準日を選ばせ（UI-10-D4。D-167）、確認の文に精算日で問う「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」と「基準日より後の入出庫と精算は評価額に入りません」を足す（アプリが判定できない最後の精算の取込み忘れ。ADR D6 の H2。取り込みが基準日より後の日でも、基準日の精算がそろっていれば「はい」と答えられる。D-175）。`completion_blocked` なら、確認の窓で理由を名指して閉じた後（§73.7 の 4）、`block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の一覧を出す。「取り込んでいない精算がある」は、`settlement_pending` があれば `targets` が空でも出す（基準日の条件 1 は商品に依らない）。「取り込んでいない精算がある」には、[40](40-cmd-product.md) の `SettlementPendingHint` から直し方を文で添える（`missing` があれば「精算 {n}〜{m} を取り込んでください」〈1 つなら「精算 {n} を取り込んでください」〉、`on_or_after` があれば「精算日が {日付} 以降の精算を取り込んでください」、`before` があれば「精算日が {日付} より前の精算を 1 本取り込んでください」。b1 の Plan Review round 1 の是正）。未計数の一覧に「0 にする」（選んだ商品）と「残りをまとめて 0 にする」（確認 dialog を挟む）。0 にする日付は「前の日の分を入れる」と同じく選べ、既定は今日（休業日に押したときは前の営業日を選べる）。帳簿の数とみなす選択は置かない |
 | 完了の結果 | 評価額（総額）と明細の数と基準日。完了は在庫を動かさない（保存のたびに在庫へ入っている）と分かる文言 |
 | 完了の後 | 棚卸しの記録の詳細に基準日を出し、完了の後に入った記録による差のある明細（基準日の時点の在庫と比べる。D-167）と評価額の差の合計を「参考（評価額は変わりません）」として出す。決まらない記録による差は「要再確認」と差の範囲で別に出し、確定の差の合計に入れない（[65](65-inventory-record-traceability.md)） |
 
@@ -43,7 +43,7 @@
 | UI-10-F2 | 開始 CTA 押下で `start_stocktake` を呼び、成功後は継続表示（カウント画面）へ切り替える。 |
 | UI-10-F3 | 部門フィルタ・未入力のみ toggle・進捗（counted/total）付きの一覧を `get_stocktake_items` で取得・表示する。 |
 | UI-10-F4 | 検索/HID スキャンで商品を特定し、数量入力 → `save_stock_count` で 1 件即保存する（既定の計数。前に保存した数を今見て直すときは「入れ直す」の fresh な計数。冒頭の D-118 の節）。counted 済み商品への再入力を同一導線で常時許可する。 |
-| UI-10-F5 | 確定 CTA 押下時、常に確認ダイアログ（取消不可の警告と最後の精算の問い）を経て `complete_stocktake` を呼ぶ。拒否（`completion_blocked`）なら理由ごとの一覧と「0 にする」、成功なら結果画面（`total_cost` 主役 + 明細の数 + 在庫は動かない旨 + `integrity_result`）を表示する。 |
+| UI-10-F5 | 確定 CTA 押下時、常に確認ダイアログ（取消不可の警告と最後の精算の問い）を経て `complete_stocktake` を呼ぶ。拒否（`completion_blocked`）なら確認の窓を経て（§73.7 の 4）理由ごとの一覧と「0 にする」、成功なら結果画面（`total_cost` 主役 + 明細の数 + 在庫は動かない旨 + `integrity_result`）を表示する。 |
 | UI-10-F6 | 開始前画面・確定結果画面に、前回完了棚卸しの `total_cost` / `completed_at`（`get_last_completed_stocktake`）を併記する。 |
 | UI-10-F7 | 棚卸し中の商品登録・一括インポートによる明細自動追加（BIZ-01 実装済み）を、query invalidation / 再取得で自然に一覧へ反映する。専用通知は出さない。 |
 | UI-10-F8 | `complete_stocktake` は単一 TX のため IPC channel を使わず、spinner + ボタン disabled で進行中を示す。 |
@@ -79,7 +79,8 @@
 
 - **決定**: 確定 CTA「棚卸しを確定する」は 1 個（DSR-01）。押下時は**常に**確認ダイアログを挟む（title「棚卸しの確定」+ warning Alert「確定すると取り消せません」、本文「入力した内容で棚卸しを確定します。」と最後の精算の問い）。
 - **基準日の入力（D-167、owner TD-935）**: ダイアログに基準日の入力（「0 にする」の日付の入力と同じ `type="date"`、`min` は棚卸しの開始日の前年の 12/31、`max` は今日、既定値なし）と「基準日より後の入出庫と精算は評価額に入りません」の文を置く。未選択と範囲の外の値（手で打った未来の日付を含む）では「確定する」を押せない。12/31 以外の日は、その日で評価するときだけの明示の確認（check box「{日付} の時点で評価します（12/31 ではありません）」）を入れるまで押せない（年 2 回目の棚卸しも通せる）。既定値を置かないのは、年明けに「今日」のまま確定すると年明けの記録が評価に入り、確定は取り消せないため。開始のときには基準日を問わない（基準日が効くのは完了の評価だけ）。
-- **初期在庫の選択（D-167、owner TD-934）**: `completion_blocked` の `initial_stock_after_base_date` の品は、ダイアログで品ごとに「基準日にもう店にあった（評価に入れる）」「基準日の後に届いた（外す）」を選ばせ、全部選ぶまで「確定する」を押せない。選択は `initial_stock_choices` で送る。12/31 以外の確認、問われた品と品ごとの選択は「棚卸し ID と基準日」の組に結び、同じ組の再試行（ダイアログを開き直したときを含む）では使い、基準日を変えたら問いごと外す（前の組の選択を送らず、新しい基準日では BIZ がその日で返した品だけを問う）。未計数・要再確認・取り込んでいない精算は BIZ が `completion_blocked` で拒み、画面は理由ごとの一覧と「0 にする」「残りをまとめて 0 にする」を出す。確定結果画面は `total_cost`（税理士報告値）を主役に、明細の数、在庫は動かない旨、`integrity_result`（None 時はフォールバック文言）を並べる。
+- **初期在庫の選択（D-167、owner TD-934）**: `completion_blocked` の `initial_stock_after_base_date` の品は、ダイアログで品ごとに（拒否の理由がその品だけなら拒まれたその窓で、ほかの理由と混ざれば「棚卸しを確定できません」の窓を閉じて開き直した窓で。TD-1005）「基準日にもう店にあった（評価に入れる）」「基準日の後に届いた（外す）」を選ばせ、全部選ぶまで「確定する」を押せない。選択は `initial_stock_choices` で送る。12/31 以外の確認、問われた品と品ごとの選択は「棚卸し ID と基準日」の組に結び、同じ組の再試行（ダイアログを開き直したときを含む）では使い、基準日を変えたら問いごと外す（前の組の選択を送らず、新しい基準日では BIZ がその日で返した品だけを問う）。未計数・要再確認・取り込んでいない精算は BIZ が `completion_blocked` で拒み、画面は「棚卸しを確定できません」の窓を経て理由ごとの一覧と「0 にする」「残りをまとめて 0 にする」を出す。確定結果画面は `total_cost`（税理士報告値）を主役に、明細の数、在庫は動かない旨、`integrity_result`（None 時はフォールバック文言）を並べる。
+- **応答は確認の窓で受ける（TD-1002・TD-1003・TD-1005・TD-1006、2026-12-02）**: 「確定する」を押しても窓は応答まで閉じない。画面で片付ける理由の拒否なら窓を「棚卸しを確定できません」に替えて理由を名指し、「閉じる」か Esc で閉じたら欄の見出しへ focus を移す。初期在庫の品だけの拒否なら同じ窓で問う。それ以外の応答では窓を閉じる（§73.7 の 3・4）。閉じかけの窓に問いが足されて消える動き（TD-1002）を置き換えで無くし、理由を見てから閉じられるようにする（D-175）。
 - **Why**: `complete_stocktake` は評価額を固定する確定操作で、**確定の取り消し API が BIZ-06 に存在しない**。誤タップで確定した場合の回復手段は「新しい棚卸しを開始して全件数え直す」しかなく、数週間分の単独作業が失われる非対称に大きい損失になる。DSR-07（不可逆操作の直前確認）の対象として、儀式化の懸念より誤操作コストを優先する。
 - **Rejected**: 全件入力済み時の確認なし直確定（誤タップ時の損失が数週間分の再カウントと非対称に大きく、確定取消 API がない。68-ui-backup-restore が復元操作に確認を課すのと同じ risk profile）。
 - **Revisit trigger**: BIZ-06 に確定取消（reopen）API が追加された場合、全件入力済み時の確認省略を再検討してよい。
@@ -95,7 +96,7 @@
 
 ### UI-10-D6: IPC channel 不採用（10-4a 判定を「不採用」で確定）
 
-- **決定**: `complete_stocktake` は単一 TX で進捗の粒度が存在しないため、Tauri channel は使わない。spinner + ボタン disabled のみで完了を待つ。[UI_TECH_STACK.md §7.2](../UI_TECH_STACK.md) の 10-4a 判定はこの PR で「不採用」として閉じる。
+- **決定**: `complete_stocktake` は単一 TX で進捗の粒度が存在しないため、Tauri channel は使わない。確認の窓の中の「確定しています」（spinner つき）とボタン disabled のみで完了を待つ（窓は応答まで閉じない。§73.7 の 3）。[UI_TECH_STACK.md §7.2](../UI_TECH_STACK.md) の 10-4a 判定はこの PR で「不採用」として閉じる。
 - **Why**: UI-07（CSV 取込み）の 8-2b 判定と同根拠。`complete_stocktake` は完了の拒否の判定・評価額とカーソルの固定を 1 トランザクション内で行い（整合性チェックは TX の後）、途中経過を刻める中間状態がない。
 - **Rejected**: channel 経由の進捗表示（実装コストに見合う体験改善がない。§7.2 の再検討トリガ「UI-10 で channel 採用が決まったら CSV 取込みへ展開」はこの判定により不成立で閉じる）。
 - **Revisit trigger**: `complete_stocktake` が商品単位のバッチ処理に分割される設計変更が入った時。
@@ -108,7 +109,7 @@
 
 ### UI-10-D8: エラーは kind 別に専用ハンドリングする
 
-- **決定**: `CmdError.kind` が `stocktake_in_progress`（`start_stocktake` を進行中に呼んだ場合）なら、開始 CTA 経路を止めて継続表示へ切り替える。`stocktake_not_in_progress`（`save_stock_count` / `zero_uncounted_items` / `complete_stocktake` を完了済み棚卸しに対して呼んだ場合、他端末や再読み込みのタイミング差で発生し得る）なら、棚卸し状態を再取得して完了済み/未開始表示へ切り替える。`validation`（数量の形と範囲、日付、`page`/`per_page` 不正、合計金額の範囲の外）は FieldError か上部 Alert で回復する。`stocktake_guard`（`completion_blocked`）は理由ごとの一覧で回復する（b1）。`integrity_result: None`（整合性チェック失敗）は「整合性チェックは実行できませんでした」のフォールバック文言で表示する。
+- **決定**: `CmdError.kind` が `stocktake_in_progress`（`start_stocktake` を進行中に呼んだ場合）なら、開始 CTA 経路を止めて継続表示へ切り替える。`stocktake_not_in_progress`（`save_stock_count` / `zero_uncounted_items` / `complete_stocktake` を完了済み棚卸しに対して呼んだ場合、他端末や再読み込みのタイミング差で発生し得る）なら、棚卸し状態を再取得して完了済み/未開始表示へ切り替える。`validation`（数量の形と範囲、日付、`page`/`per_page` 不正、合計金額の範囲の外）は FieldError か上部 Alert で回復する。`stocktake_guard`（`completion_blocked`）は確認の窓（「棚卸しを確定できません」か初期在庫の問い）を経て理由ごとの一覧で回復する（b1。§73.7 の 4。未知の `stocktake_recovery.code` は窓を閉じて上部 Alert）。`integrity_result: None`（整合性チェック失敗）は「整合性チェックは実行できませんでした」のフォールバック文言で表示する。
 - **Why**: BIZ-06/CMD-10 は既に 3 つの意味あるエラー種別（`StocktakeInProgress` / `StocktakeNotInProgress` / `ValidationFailed`）を返すため、UI 側で汎用エラー表示にまとめると回復導線が失われる。
 - **Rejected**: 全エラーを共通の destructive Alert にまとめる（`stocktake_in_progress` は実は「継続表示に戻ればよいだけ」の非エラー的状況であり、汎用エラー表示では誤解を招く）。
 - **契約監査追記（2026-07-08）**: PR #159 の実装レビューで、UI-10-D11（フォーカス管理漏れ）を owner 確認質問で発見した後、73 全体を実装コードと突き合わせる監査を行った結果、`stocktake_not_in_progress` の実装漏れが追加で見つかった。`get_stocktake_items`（一覧取得）の `stocktake_not_in_progress` は invalidate 処理があったが、カウント保存と `complete_stocktake`（確定）で発生した場合は kind 判定・invalidate ともに未実装で、汎用エラー表示のまま画面が完了済み状態に固まっていた。加えて表示文言もバックエンドのエラーメッセージ文字列をそのまま出しており（たまたま UI 側の想定文言と一致していたため既存テストでは検出できなかった）、UI 固定文言としてハードコードされていなかった。3 箇所（一覧取得・カウント保存・確定）すべてで共通ヘルパー `isStocktakeNotInProgressError` による kind 判定 + UI 固定文言 + invalidate に統一した。§73.9 のエラーテーブルに詳細を追記。
@@ -130,7 +131,7 @@
 
 - **決定**: 2026-07-08、Windows native L3 実機観察（PR #159）と実装コード確認を受けて 3 点を追加・是正する。
   1. **一覧に「差異」「最終カウント」列を置く**。差異は BIZ が求める差異（[35](35-biz-stocktake-service.md) の「読取り」の `difference`: 効く計数の値 − その計数に入っている記録だけから求めた帳簿）を符号付きで出し、画面は計算しない。最終カウントは効く計数の業務日（上の段落）。`actual_count` が `null`（未入力）の行は差異・最終カウントとも「—」。在庫の列は「現在在庫」で、写し（`current_stock`。要再確認なら範囲と「要再確認」）を出す（カウント入力欄の選択商品情報表示も同様）。
-  2. **確定確認ダイアログに warning Alert（`border-warning bg-warning-soft text-warning-strong` + `AlertTriangle`）を `AlertDialogContent` 内へネストし、不可逆性を視覚的に強調する**。実装（PR #159）は `AlertDialogTitle` が「未入力の商品があります」という状態説明に留まり、取り消せないことを伝えていなかった。一次是正として `RestoreConfirmDialog`（`BackupRestorePage.tsx`）のタイトル強調パターンに倣い「棚卸しを確定します（取り消せません）」に統一したが、owner が Before/After 比較 Artifact を見た上で **warning Alert ネスト版の視認性を明示的に支持**（2026-07-08）。`AlertDialogTitle` は「棚卸しの確定」、`AlertDialogContent` 直下に常時 warning Alert を配置して `AlertTitle`「確定すると取り消せません」+ `AlertDescription` で不可逆性を伝える（UI-10-D4）。
+  2. **確定確認ダイアログに warning Alert（`border-warning bg-warning-soft text-warning-strong` + `AlertTriangle`）を `AlertDialogContent` 内へネストし、不可逆性を視覚的に強調する**。実装（PR #159）は `AlertDialogTitle` が「未入力の商品があります」という状態説明に留まり、取り消せないことを伝えていなかった。一次是正として `RestoreConfirmDialog`（`BackupRestorePage.tsx`）のタイトル強調パターンに倣い「棚卸しを確定します（取り消せません）」に統一したが、owner が Before/After 比較 Artifact を見た上で **warning Alert ネスト版の視認性を明示的に支持**（2026-07-08）。`AlertDialogTitle` は「棚卸しの確定」、warning Alert の `AlertTitle`「確定すると取り消せません」+ `AlertDescription` で不可逆性を伝える（UI-10-D4。出すのは確認の窓の中身を出している間だけで、表示の条件は §73.7 の 2）。
   3. **結果画面の前回比較を、総額カードから独立したカードに分離**する。既存実装は `formatLastStocktake()` の1文をコストカード内に注記として同居させており、独立した情報として認識しにくい。
 - **Why**: L3 実機観察で「警告文言が小さく薄いグレーで正確な文言を記録できなかった」という指摘、および一覧に差異・カウント日時が出ないため実カウントとシステム在庫の乖離を目視で追えないという指摘。原因はコード確認の結果、①既存の design-system 警告パターン（`BackupRestorePage.tsx` の `RestoreConfirmDialog`）を踏襲していなかったこと、②本設計書（UI-10-D2〜D9 初版）が一覧の情報構造・確定ダイアログの文言強度をここまで具体的に指定していなかったこと、の両方に起因する。warning Alert ネストへの再変更は、タイトル強調のみの一次是正版と Artifact の warning Alert 版を owner が実際に見比べ、後者を明示的に選んだため（2026-07-08）。
 - **Rejected**: 差異列の色分け（正=success系・負=destructive系）（同じ「差異」という概念の表現が画面間で割れる。DSR-01 の視覚言語継承を優先）。
@@ -233,8 +234,8 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | `starting` | 開始 CTA 押下、`start_stocktake` 実行中 | ボタン disabled |
 | `counting` | `get_active_stocktake` が `Some(Stocktake)` | 進捗ヘッダ + 一覧 + カウント入力 |
 | `confirming_complete` | 確定 CTA 押下 | 確定確認ダイアログ（常に） |
-| `blocked` | `complete_stocktake` が `completion_blocked` | 理由ごとの一覧と「0 にする」（`counting` の表示に重ねる） |
-| `completing` | `complete_stocktake` 実行中 | spinner + 操作 disabled（UI-10-D6） |
+| `blocked` | `complete_stocktake` が `completion_blocked` | 確認の窓が「棚卸しを確定できません」に替わり、閉じた後に理由ごとの一覧と「0 にする」（`counting` の表示に重ねる）。理由が初期在庫の品だけなら、窓は確認の窓のまま同じ窓で問う（§73.7 の 4） |
+| `completing` | `complete_stocktake` 実行中 | 窓の中で「確定しています」、窓の外の操作は窓が覆う（UI-10-D6） |
 | `completed_result` | `complete_stocktake` 成功 | 結果画面（`total_cost` / 明細の数 / `integrity_result` / 前回比較） |
 
 ## 73.5 カウント導線（処理ステップ）
@@ -270,8 +271,8 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 1. 確定 CTA「棚卸しを確定する」を押すと常に `confirming_complete` へ遷移する（UI-10-D4）。
 2. ダイアログ title「棚卸しの確定」+ warning Alert（`AlertTitle`「確定すると取り消せません」+ 本文「入力した内容で棚卸しを確定します。」と「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」）と、基準日の入力・「基準日より後の入出庫と精算は評価額に入りません」・12/31 以外の確認・初期在庫の品ごとの選択（UI-10-D4）を表示し、基準日を選び（12/31 以外は確認を入れ、問われた品を全部選び）「確定する」で `complete_stocktake({ stocktake_id, base_date, initial_stock_choices })`、「キャンセル」で `counting` に戻る（選んだ基準日・確認・選択は残る）。
    - アクセシビリティ: Radix `AlertDialog` は `AlertDialogDescription` を `aria-describedby` に紐付けるため、`AlertDialogDescription` は `sr-only` にした上で「確定すると取り消せません。」+ warning Alert 本文を結合したテキストを持たせる（実装レビュー P2 是正、2026-07-08）。
-3. `completing` 中は spinner + 全操作 disabled（UI-10-D6）。
-4. `completion_blocked` なら、「棚卸しを確定できない理由」の欄に `block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の group を出す（冒頭の D-118 の節の「完了」の行。直し方の文、「0 にする」と「残りをまとめて 0 にする」〈確認 dialog、日付を選べる〉。初期在庫の group は「「棚卸しを確定する」で商品ごとに選んでください」）。「取り込んでいない精算がある」は `settlement_pending` があれば `targets` が空でも出す。片付いた理由は一覧から消える: 「0 にする」と「数を保存」は片付いた品の数え直し・未計数の理由だけを外し（`settlement_pending` と `initial_stock_after_base_date` は残す）、残りの `targets` が空でも `settlement_pending` があれば欄を片づけない。確認の窓で基準日を変えると、前の日の `settlement_pending` と `initial_stock_after_base_date` を外す（数え直し・未計数は残す）。
+3. `completing` 中は窓の中で「確定しています」（spinner つき）、窓の外の操作は窓が覆う（UI-10-D6）。窓は応答まで開いたまま（「確定する」は押しただけでは閉じない）で、押したその場から「確定する」「キャンセル」は押せず（2 回目は送らない）、Esc は `onEscapeKeyDown` で止める（外側のクリックは Radix の AlertDialog が常に止める）。成功と `completion_blocked` 以外の応答（`stocktake_not_in_progress`・`validation`・未知の `stocktake_recovery.code`・その他の kind）では窓を閉じて §73.9 の回復へ（閉じる動きの間も「確定しています」と押せないまま）。
+4. `completion_blocked` なら、窓を開いたまま中身を出し分ける。画面で片付ける理由がある（`recheck`・`uncounted`・`settlement_pending` のどれかの `targets` があるか、`settlement_pending` の案内がある）なら、同じ窓が題「棚卸しを確定できません」に替わり、理由の group の名（品のある group は件数を添える。ただし「取り込んでいない精算がある」は添えない〈TD-1007〉。初期在庫の品が混ざれば「基準日の後に登録した初期在庫」も出る）と「閉じた後、画面の「棚卸しを確定できない理由」で片付けてください」、ボタン「閉じる」1 つを出して「閉じる」へ focus を移す。この窓は「閉じる」か Esc で閉じ（Esc は止めない。TD-1006）、閉じるまで消えない。それが無く初期在庫の品だけなら、窓は確認の窓の中身のまま、問いの上に destructive の「確定できませんでした」「下の商品を選んでから、もう一度「確定する」を押してください」と品ごとの問いを出し、選んで「確定する」をもう一度押せる（O1、TD-1005。基準日を変えると知らせと問いが消えて確認の窓の中身に戻る）。どちらの窓も閉じる動きの間は中身を替えず（TD-1002）、閉じた後に「棚卸しを確定できない理由」の欄が出ていれば focus を欄の見出しへ移す（「棚卸しを確定する」は trigger でなく、既定では `body` に落ちる）。開き直すと確認の窓の中身（題「棚卸しの確定」）から始まり、基準日・確認・答えは UI-10-D4 のとおり残る。「棚卸しを確定できない理由」の欄に `block_reason` ごとに「数え直しが必要」「まだ数えていない」「取り込んでいない精算がある」「基準日の後に登録した初期在庫」の group を出す（冒頭の D-118 の節の「完了」の行。直し方の文、「0 にする」と「残りをまとめて 0 にする」〈確認 dialog、日付を選べる〉。初期在庫の group は「「棚卸しを確定する」で商品ごとに選んでください」）。「取り込んでいない精算がある」は `settlement_pending` があれば `targets` が空でも出す。片付いた理由は一覧から消える: 「0 にする」と「数を保存」は片付いた品の数え直し・未計数の理由だけを外し（`settlement_pending` と `initial_stock_after_base_date` は残す）、残りの `targets` が空でも `settlement_pending` があれば欄を片づけない。確認の窓で基準日を変えると、前の日の `settlement_pending` と `initial_stock_after_base_date` を外す（数え直し・未計数は残す）。
 5. 成功時は `completed_result` へ遷移し、`total_cost`（主役、大きめの表示）、明細の数、選んだ基準日、「確定では在庫は動きません（数を保存したときに在庫へ入っています）」、`integrity_result`（`None` ならフォールバック文言）、前回完了棚卸しの独立カード（`total_cost` / `completed_at`、UI-10-D5/D10）を表示する。
 6. 失敗時は §73.9 のエラー処理に従う。
 
@@ -315,7 +316,7 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | `find_stocktake_item` が `None`（棚卸し対象に存在しないコード/JAN） | 検索欄直下に「この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます」を表示する。エラー扱いにせず次の入力を受け付ける。 |
 | UI 送信前（`actual_count` が空欄または空白のみ） | FieldError「数量を入力してください」。backend には到達しない（wire は `i64` で空欄の概念を持たない）。 |
 | UI 送信前（数量の形・範囲、未来の日付） | 発生源直近の FieldError（「0以上の数値を入力してください」、m は「数量は0以上で、小数は2桁までの m で入力してください」、「数が大きすぎます」、「未来の日付には保存できません」。DSR-03）。送信しない。 |
-| `stocktake_guard`（`complete_stocktake` の `completion_blocked`） | §73.7 の 4。理由ごとの一覧を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。未知の code は message を上部 Alert に出し、完了として扱わない（40）。 |
+| `stocktake_guard`（`complete_stocktake` の `completion_blocked`） | §73.7 の 4。確認の窓を経て理由ごとの一覧を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。未知の code は窓を閉じて message を上部 Alert に出し、完了として扱わない（40）。 |
 | `validation`（`complete_stocktake` の合計金額の範囲の外ほか） | 上部 Alert に BIZ の文（`describeError`）を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。 |
 | `integrity_result: null` | 結果画面に「整合性チェックは実行できませんでした」を表示する。棚卸し確定自体は成功として扱う（BIZ 側で確定 TX とは独立して整合性チェックが実行されるため）。 |
 | 一覧/状態取得の通信エラー | 上部 Alert（destructive）+ 再試行ボタン。 |
@@ -356,11 +357,16 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | 結果画面 明細の数（b1） | 明細の数: {N}件 |
 | 結果画面 在庫を動かさない旨（b1） | 確定では在庫は動きません（数を保存したときに在庫へ入っています） |
 | 要再確認の一覧 見出し（b1） | 数え直しが必要な商品 |
-| 完了の拒否 見出し（b1） | 棚卸しを確定できません。次の理由を片付けてください |
+| 完了の拒否 欄の見出し（b1） | 棚卸しを確定できません。次の理由を片付けてください |
+| 完了の拒否 窓の題（§73.7 の 4。欄の見出しとは別の文） | 棚卸しを確定できません |
+| 完了の拒否 窓の本文（§73.7 の 4） | 理由の group の名（品のある group は「{名}（{N}件）」。「取り込んでいない精算がある」は品があっても件数を添えない〈TD-1007〉）／閉じた後、画面の「棚卸しを確定できない理由」で片付けてください |
+| 完了の拒否 窓のボタン（§73.7 の 4） | 閉じる |
+| 完了の拒否 初期在庫の品だけの知らせ（§73.7 の 4。確認の窓の中） | 確定できませんでした／下の商品を選んでから、もう一度「確定する」を押してください |
+| 確定の送信中（§73.7 の 3。確認の窓の中） | 確定しています |
 | 整合性チェック失敗フォールバック | 整合性チェックは実行できませんでした |
 
 - 主動線 CTA は 1 個（DSR-01）。counting 画面の primary は「数を保存」のみとし、「棚卸しを確定する」「選択」（候補行）は `variant="outline"` へ降格する（本 PR、UI-10-D2 契約監査追記3）。未開始画面の「棚卸しを開始する」は同一画面に他の primary が無いため引き続き primary。状態は色だけで表さず、「入力済み」「未入力のみ表示」「未入力 N」等の日本語ラベル + アイコンを主情報にする（DSR-08）。未入力 Badge は件数 0 で success tone（`bg-success` + `CheckCircle2`）、1 件以上で warning tone（`border-warning-border bg-warning-soft text-warning-strong` + `AlertTriangle`）に分岐する（本 PR）。
-- 確定確認ダイアログは確定 CTA 押下時に**常に**表示する（UI-10-D4/D10。DSR-07 の不可逆操作直前確認 — 確定取消 API が存在しないため確認を省略しない）。`AlertDialogContent` 直下の warning Alert（常時表示）が `AlertTitle`「確定すると取り消せません」で不可逆性を明示する（b1 で未入力有無の分岐を外した。未計数は BIZ の拒否の一覧で示す）。DSR-08（色のみで意味を伝えない）を満たすため、warning の色は `AlertTriangle` アイコン + 太字テキストと併用する。
+- 確定確認ダイアログは確定 CTA 押下時に**常に**表示する（UI-10-D4/D10。DSR-07 の不可逆操作直前確認 — 確定取消 API が存在しないため確認を省略しない）。`AlertDialogContent` 直下の warning Alert（確認の窓の中身を出している間。「棚卸しを確定できません」の窓では出さない）が `AlertTitle`「確定すると取り消せません」で不可逆性を明示する（b1 で未入力有無の分岐を外した。未計数は BIZ の拒否の一覧で示す）。DSR-08（色のみで意味を伝えない）を満たすため、warning の色は `AlertTriangle` アイコン + 太字テキストと併用する。
 
 ## 73.11 Query Invalidation
 
@@ -389,15 +395,15 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - 進捗表示が `progress.counted_items` / `total_items` の値と一致し、`Progress` の value が同じ比率で表示される（UI-10-D10）
 - 一覧の在庫列は `current_stock` を表示し（`system_stock` ではない）、差異列は BIZ の `difference` を出す（画面で計算しない）。未入力行の最終カウントの列は「—」（前の計数を持ち業務日のある未入力行も「—」）。差異の列は BIZ の `difference` で、効く計数が無ければ「—」になる（BIZ は業務日と差異を同じ効く計数から作るので、前の計数を持つ未入力行の差異は数。35「読取り」）。最終カウントは保存の時刻でなく効く計数の業務日を出す（画面の小口の lane）。`system_stock !== current_stock` のケースで在庫列と差異列の数値が矛盾しないことを検証する（UI-10-D10、実装レビュー P2 是正）
 - 確定 CTA → 常に title「棚卸しの確定」+ warning Alert（最後の精算の問いを含む）のダイアログを経て、基準日を選んだ後に `complete_stocktake({ stocktake_id, base_date, initial_stock_choices })` が呼ばれる（UI-10-D4/D10、b1 の U7）
-- 基準日（D-167、packet の T10）: 未選択・未来の値（手で打った値を含む）では「確定する」を押せず、`min`・`max` は開始日の前年の 12/31 と今日。12/31 以外は確認を入れるまで押せない。初期在庫の品を選ぶまで押せない。基準日を変えると確認・問い・選択と欄の前の日の精算・初期在庫の理由が外れ（未計数は残る）、同じ基準日の再試行と開き直しでは残る。窓は画面の高さに収まり縦に送れる。商品の無い `settlement_pending`（`targets` が空）でも「取り込んでいない精算がある」と直し方の文が出て、最後の未計数の品を「0 にする」か「数を保存」で片付けても残る。結果画面に基準日が出る
+- 基準日（D-167、packet の T10）: 未選択・未来の値（手で打った値を含む）では「確定する」を押せず、`min`・`max` は開始日の前年の 12/31 と今日。12/31 以外は確認を入れるまで押せない。初期在庫の品を選ぶまで押せない。基準日を変えると確認・問い・選択と欄の前の日の精算・初期在庫の理由が外れ（未計数は残る）、同じ基準日の再試行と開き直しでは残る。初期在庫の品だけの拒否では窓を閉じずに同じ窓で問う（T10-B3）。窓は画面の高さに収まり縦に送れる。商品の無い `settlement_pending`（`targets` が空）でも「取り込んでいない精算がある」と直し方の文が出て、最後の未計数の品を「0 にする」か「数を保存」で片付けても残る。結果画面に基準日が出る
 - 確定結果画面が `total_cost`・明細の数・在庫を動かさない旨を表示し、補正の一覧を出さない。前回比較が総額カードとは別の独立した要素として表示される（UI-10-D5/D10、b1 の U8）
 - b1 の計数・要再確認・完了の拒否・「今の数を入れる」の振舞いは Matrix の U1〜U9・U15・U16（`StocktakePage.test.tsx`）
 - `integrity_result` が `null` のときフォールバック文言が表示される
 - `stocktake_in_progress` エラーで `get_active_stocktake` が invalidate/再取得され継続表示へ切り替わる（エラーメッセージのパースをしないことを assert する）、`stocktake_not_in_progress` エラーで UI 固定文言「この棚卸しは既に完了しています」が表示され状態再取得後の `not_started` 表示に切り替わる（UI-10-D8。数の保存の経路・`complete_stocktake` 経路の両方で検証、契約監査により追加）
-- `complete_stocktake` の `stocktake_guard`（`completion_blocked`）で理由ごとの一覧が出て、一覧 query（`itemsRoot`）が invalidate/再取得される（b1 の U7）
+- `complete_stocktake` の `stocktake_guard`（`completion_blocked`）で確認の窓が「棚卸しを確定できません」に替わり、「閉じる」の後に理由ごとの一覧が出て、一覧 query（`itemsRoot`）が invalidate/再取得される（b1 の U7）。理由ごとの窓の出し分け・「閉じる」と Esc・閉じた後の focus・開き直し・`completion_blocked` 以外で窓を閉じることは T10-B1〜B6（[packet](../plans/2026-12-02-stocktake-blocked-dialog.md)）
 - 数量に負数を入力 → FieldError が出て `save_stock_count` が呼ばれない
 - 棚卸し中に商品登録/インポートが行われた想定で invalidation 後に一覧の対象件数が増える。専用通知は出ない（UI-10-D9）
-- `complete_stocktake` 実行中は spinner 表示 + 全操作 disabled（UI-10-D6）
+- `complete_stocktake` 実行中は確認の窓が開いたまま窓の中に「確定しています」が出て、「確定する」「キャンセル」は押せず Esc でも閉じない。窓の外の操作は disabled（UI-10-D6、T14・T10-B2）
 
 ## 73.13 Windows Native L3
 
@@ -406,7 +412,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | L3-1 | `/stocktake`、継続表示ヘッダ | 棚卸しを開始する | ヘッダに「棚卸し中（開始日: YYYY-MM-DD HH:MM:SS）」の形式で**日時**が表示される（内部 ID の数字ではない）。進捗バーが表示される。アプリ再起動後も継続表示に戻る |
 | L3-2 | `/stocktake`、検索/スキャン欄・数量入力欄 | 検索欄をクリックしてカーソルを置く → 商品コード（またはバーコードスキャナで JAN）を入力し Enter → 数量を入力し Enter、を**マウスに触らず**3商品分連続で行う | 1商品目: コード確定後、自動的にカーソルが「実際の数」欄へ移る。数量確定後、自動的にカーソルが検索欄へ戻る。この一連が3商品ともマウスクリックなしで完了する |
 | L3-3 | `/stocktake`、一覧 | counted 済み（差異列に数値が入っている）で最終カウントが今日より前の日付の行（今日数えた行を今日入れ直しても日付は変わらず、更新を目で確かめられない）のコードを再度検索・スキャンし、「入れ直す」で別の数量を保存 | 確認ダイアログなしで保存でき、一覧の実カウント・差異・最終カウント（保存した日付）が更新される |
-| L3-4 | `/stocktake`、確定ダイアログ・結果画面 | 「棚卸しを確定する」を押し、基準日を選ぶ | ダイアログ title が「棚卸しの確定」、直下に黄色い警告ボックス（⚠️ アイコン + 太字「確定すると取り消せません」）と「基準日の最後の精算」の問いが表示され、基準日を選ぶまで「確定する」を押せない（基準日の L3 の台本は D-167 の packet の L3-1〜L3-5）。未計数があれば理由ごとの一覧が出て、片付けてから確定すると、結果画面の「前回の棚卸し」カードの金額が、画面上部の「仕入原価総額」（今回確定した金額）と**異なる値**になっている |
+| L3-4 | `/stocktake`、確定ダイアログ・結果画面 | 「棚卸しを確定する」を押し、基準日を選ぶ | ダイアログ title が「棚卸しの確定」、直下に黄色い警告ボックス（⚠️ アイコン + 太字「確定すると取り消せません」）と「基準日の最後の精算」の問いが表示され、基準日を選ぶまで「確定する」を押せない（基準日の L3 の台本は D-167 の packet の L3-1〜L3-5）。未計数があれば窓が閉じずに「棚卸しを確定できません」に替わって理由を名指し、「閉じる」か Esc で閉じると理由ごとの一覧が出て（窓の台本は [packet](../plans/2026-12-02-stocktake-blocked-dialog.md) の L3-1・L3-2）、片付けてから確定すると、結果画面の「前回の棚卸し」カードの金額が、画面上部の「仕入原価総額」（今回確定した金額）と**異なる値**になっている |
 | L3-6 | `/stocktake`、一覧 | カウント中に別画面（商品登録）で新商品を1件登録し、棚卸し画面へ戻る | 一覧を開き直すと新規商品の明細が表示される（専用の通知は出ない） |
 | L3-7 | `/stocktake`、検索/スキャン欄 | L3-6 で登録した新商品の**商品名**（コード/JANではなく）を検索欄に入力して「対象を確認」を押す | 「対象にありません」エラーにならず、1件だけ一致すれば自動的にその商品が選択され数量入力欄にフォーカスが移る。複数件一致する名前で試すと候補テーブル（商品コード/商品名/部門 + 選択ボタン）が表示され、選択すると対象が確定する |
 
@@ -455,3 +461,6 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | 2026-10-24 | stocktake-count-runtime-b1 の Final Review の是正 | §73.1 と UI-10-D7 の現在形の説明を CMD-10 の 11 command（`save_stock_count` ほか）に揃えた（廃止した `update_count` と「7 本」が残っていた）。 |
 | 2026-10-27 | 画面の小口（導入の前の関門 6、起票） | 一覧の最終カウント列を効く計数の業務日にする決定（UI-10-D10 の段落、§73.6）と、route の `product` が外れたときの「今の数を入れる」の欄の閉じ方と、閉じる時点で外れていれば保存の時の戻り先へ戻らないこと（冒頭の D-118 の節。Plan Review round 3 の是正で、棚卸しの画面を離れた後に届いた保存の成功では何もしないことを足した）を置いた（proposed・未実装。[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |
 | 2026-10-27 | 画面の小口の実装（PR #210） | UI-10-D10 の段落・§73.6 の最終カウント列と、冒頭の D-118 の節の「今の数を入れる」の行の route の `product` が外れたときの閉じ方を、実装済みの記述にした（[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |
+| 2026-12-02 | 「確定できません」の窓（PR #326） | 確定の応答を確認の窓で受ける形にした: 送信中は窓の中で「確定しています」、画面で片付ける理由の拒否は窓を「棚卸しを確定できません」に替えて「閉じる」か Esc で閉じ、閉じたら欄の見出しへ focus、初期在庫の品だけの拒否は同じ窓で問う（冒頭 D-118 の「完了」、UI-10-F5・D4・D6・D8、§73.4・§73.7・§73.9・§73.10・§73.12・§73.13。TD-1002・TD-1003・TD-1005・TD-1006。[Plan Packet](../plans/2026-12-02-stocktake-blocked-dialog.md)） |
+| 2026-12-02 | 「確定できません」の窓の Final Review round 1 の是正（PR #326） | §73.7 の 3 に押したその場からの送信の lock と自動で閉じる動きの間の表示、§73.7 の 4・§73.10 に「取り込んでいない精算がある」の件数を添えないこと（TD-1007）、§73.10 の warning Alert を確認の窓の中身を出している間に限ることを書いた |
+| 2026-12-02 | 「確定できません」の窓の Final の closure round 2 の是正（PR #326） | UI-10-D10 の「`AlertDialogContent` 直下に常時 warning Alert」を §73.7 の 2 への参照に置き換えた |
