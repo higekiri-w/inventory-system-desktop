@@ -346,6 +346,45 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     },
   );
 
+  it.each([false, true])(
+    "UI-03-D25・D15 (U5): 別の商品の同じ方向で、両方「読んだ」でも stock_applied_lines の商品だけを「この保存で反映」と出す（idempotent_replay=%s）",
+    async (idempotentReplay) => {
+      const user = userEvent.setup();
+      mockCreateReturn.mockResolvedValue(
+        saveOk(42, [{ product_code: "RT-002", direction: "in" }], idempotentReplay),
+      );
+      renderWithClient(<ReturnExchangePage />);
+      await addSingleProduct(user);
+      await addSecondProduct(user);
+      await answerEveryRow(user, READ);
+      await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+
+      const resultRegion = await screen.findByRole("region", { name: "保存結果" });
+      const savedTable = within(resultRegion).getByRole("table", { name: "保存した商品" });
+      const cellsOf = (code: string) => {
+        const row = within(savedTable).getByText(code).closest("tr");
+        if (row === null) throw new Error("expected table row");
+        return within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent);
+      };
+      expect(cellsOf("RT-001")).toEqual([
+        "RT-001",
+        "返品商品",
+        "戻り（在庫+）",
+        "読んだ",
+        "取込みで反映",
+      ]);
+      expect(cellsOf("RT-002")).toEqual([
+        "RT-002",
+        "返品商品2",
+        "戻り（在庫+）",
+        "読んだ",
+        "この保存で反映",
+      ]);
+    },
+  );
+
   it.each([
     [READ, [{ product_code: "RT-001", direction: "in" }], true],
     [READ, [], false],

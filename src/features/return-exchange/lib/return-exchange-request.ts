@@ -6,6 +6,7 @@ import type {
   ReturnExchangeFormValues,
   ReturnExchangeRow,
 } from "../types";
+import { rowKey } from "./return-exchange-row-utils";
 
 export { getLocalDateString } from "@/lib/request-helpers";
 
@@ -21,10 +22,6 @@ export interface ReceiptPathInput {
 
 export function createReturnExchangeIdempotencyKey(): string {
   return createPrefixedIdempotencyKey("return");
-}
-
-function rowKey(row: Pick<ReturnExchangeRow, "productCode" | "direction">): string {
-  return `${row.productCode}:${row.direction}`;
 }
 
 function normalizeRows(rows: ReturnExchangeRow[]) {

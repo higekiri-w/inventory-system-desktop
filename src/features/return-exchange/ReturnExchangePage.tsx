@@ -62,6 +62,7 @@ import {
   addProductToReturnRows,
   changeReturnRowDirection,
   removeReturnRow,
+  rowKey,
   updateReturnRow,
 } from "./lib/return-exchange-row-utils";
 import { formatRegisterProcessed, formatStockEffect } from "./lib/return-line-labels";
@@ -117,10 +118,6 @@ function formatNote(value: string | null | undefined): string {
 
 function hasNote(value: string | null | undefined): boolean {
   return (value?.trim() ?? "") !== "";
-}
-
-function rowKey(row: { productCode: string; direction: ReturnDirection }): string {
-  return `${row.productCode}:${row.direction}`;
 }
 
 function rowErrorSignature(row: ReturnExchangeFormValues["rows"][number]): string {
@@ -543,7 +540,7 @@ export function ReturnExchangePage() {
                   <TableCell className="font-medium">{row.productCode}</TableCell>
                   <TableCell>{row.productName}</TableCell>
                   <TableCell>{formatDirection(row.direction)}</TableCell>
-                  <TableCell>{formatRegisterProcessed(row.registerProcessed)}</TableCell>
+                  <TableCell>{formatRegisterProcessed(row.registerProcessed === true)}</TableCell>
                   <TableCell>
                     {formatStockEffect(
                       result.stock_applied_lines.some(

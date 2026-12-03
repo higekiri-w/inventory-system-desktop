@@ -7,6 +7,11 @@ function nextQuantity(row: ReturnExchangeRow): string {
   return addToQuantityInput(row.quantity, row.stockUnit, entryQuantityStep(row.stockUnit)) ?? "1";
 }
 
+// 行の鍵（商品 + 方向）。入力の error と画面の行で同じ鍵を使う
+export function rowKey(row: Pick<ReturnExchangeRow, "productCode" | "direction">): string {
+  return `${row.productCode}:${row.direction}`;
+}
+
 export function productToReturnRow(
   product: ProductWithRelations,
   direction: ReturnDirection,
