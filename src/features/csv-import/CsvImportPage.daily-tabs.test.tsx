@@ -301,6 +301,8 @@ describe("CsvImportPage daily report tabs_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
@@ -310,7 +312,10 @@ describe("CsvImportPage daily report tabs_req401", () => {
     });
     vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
       status: "ok",
-      data: { items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...EJ_RESULT } }] },
+      data: {
+        z004_new_count: 0,
+        items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...EJ_RESULT } }],
+      },
     });
     const user = userEvent.setup();
     renderPage();

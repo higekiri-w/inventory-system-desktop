@@ -731,6 +731,10 @@ export type DailyReportSdScan = {
 	tidy_failure: RegisterSdTidyFailure | null,
 	// EJ の数（37 §37.10 の「§37.9 に足すもの」(A)）。snapshot の ej_files と ej_unreadable_files がどちらも空なら None
 	ej: RegisterSdEjSummary | null,
+	// snapshot の z004_files のうち一括の対象の数（37 §37.10 手順 1 (b) の判定。一括が項目にする file と同じ関数で数える）
+	z004_new_count: number,
+	// snapshot の z004_unreadable_files の数
+	z004_unreadable_count: number,
 };
 
 // 日報の紙の内容（34 §19.3a、SALES-SHEET-D1〜D6）
@@ -1852,17 +1856,21 @@ export type RegisterSdBulkItemDto = {
 	outcome: RegisterSdBulkOutcomeDto,
 };
 
-export type RegisterSdBulkOutcomeDto = { type: "ImportedDailyReport" } & (DailyReportImportResult) | { type: "ImportedEj" } & (EjImportResult) | { type: "Skipped"; message: string } | { type: "NeedsIndividualConfirmation" } |
+export type RegisterSdBulkOutcomeDto = { type: "ImportedDailyReport" } & (DailyReportImportResult) | { type: "ImportedZ004" } & (ImportResult) | { type: "ImportedEj" } & (EjImportResult) | { type: "Skipped"; message: string } | { type: "NeedsIndividualConfirmation" } |
 // BizError に §45.7 の変換を当てた CmdError の kind と message
 { type: "Failed"; kind: CmdErrorKind; message: string } | { type: "NotAttempted" };
 
 // §45.6c の応答（37 §37.10 の内部の型から CMD が変える）
 export type RegisterSdBulkResponse = {
 	items: RegisterSdBulkItemDto[],
+	// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
+	z004_new_count: number,
 };
 
 // 項目の出所（45 §45.6c は wire にそのまま出す）
 export type RegisterSdBulkSource = { type: "DailyReport"; candidate_key: string; report_date: string | null } |
+// 1 本の Z004。settlement_date は parse_z004 が Ok の file の精算日（YYYY-MM-DD）、ほかは None
+{ type: "Z004"; sd_relative_path: string; settlement_date: string | null } |
 // EJ の file 全部で 1 項目
 { type: "Ej" };
 

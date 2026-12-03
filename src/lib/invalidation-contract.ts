@@ -163,12 +163,22 @@ export const invalidationContract = {
     queryKeys.dailySalesRoot(),
     queryKeys.monthlySalesRoot(),
   ],
-  // C26（55 UI-07-D17）: SD の一括取込みの成功。日報（C10）に控えを足す（C10 は ej_records を書かないので変えない）
+  // C26（55 UI-07-D17）: SD の一括取込みの成功。日報（C10）に控えと Z004 の確定（C8）を足す（重ならない key だけ。
+  // C10 は ej_records を書かないので変えない）
   sdBulkImport: () => [
     queryKeys.dailyReportImportLists(),
     queryKeys.dailySalesRoot(),
     queryKeys.monthlySalesRoot(),
     queryKeys.ejRecords.root(),
+    queryKeys.csvImportLists(),
+    queryKeys.inventoryRecords.root(),
+    queryKeys.lowStock(false),
+    queryKeys.stockInquiryRoot(),
+    queryKeys.productList.root(),
+    queryKeys.stockMovements.root(),
+    queryKeys.productForm.root(),
+    queryKeys.stocktake.itemsRoot(),
+    queryKeys.stocktake.recheckList(),
   ],
   // C27（45 §45.6c）: 手で選ぶ EJ の取込みの成功。控えだけ（日報・在庫・売上を変えない）
   ejImport: () => [queryKeys.ejRecords.root()],

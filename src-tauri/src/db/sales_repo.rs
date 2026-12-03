@@ -450,6 +450,21 @@ pub fn find_blocking_import_by_file_hash(
     }
 }
 
+/// 同じ file_hash の取込みが状態に依らず 1 件でもあるか（取り消した取込みを含む）。
+/// SD の一括取込みの Z004 の対象の判定（37 §37.10 手順 1 (b)、TD-925）の専用
+///
+/// 24-io-csv-import-repo.md §14.6a
+pub(crate) fn exists_csv_import_by_file_hash(
+    conn: &DbConnection,
+    file_hash: &str,
+) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM csv_imports WHERE file_hash = ?1)",
+        rusqlite::params![file_hash],
+        |row| row.get(0),
+    )?)
+}
+
 /// settlement_date で有効な csv_imports を検索する（同日追加確認用）
 ///
 /// 24-io-csv-import-repo.md §14.7

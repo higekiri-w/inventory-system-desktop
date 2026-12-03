@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type {
+  CountRecoveryTarget,
   DailyReportSdCandidateStatus,
   DailyReportSdScan,
   EjImportResult,
+  ImportResult,
   RegisterSdBulkResponse,
 } from "@/lib/bindings";
-import { SdBulkImport, SdEjSummaryLine } from "./SdBulkImport";
+import { canBulkImport, SdBulkImport, SdEjSummaryLine, SdZ004SummaryLine } from "./SdBulkImport";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/reports/daily">{children}</a>,
@@ -32,6 +34,8 @@ function makeScan(
       unreadable_reason: null,
     })),
     skipped_unknown_count: 0,
+    z004_new_count: 0,
+    z004_unreadable_count: 0,
     tidy_failure: null,
     ej,
   };
@@ -80,7 +84,10 @@ function renderBulk(
 }
 
 function ejResponse(result: EjImportResult): RegisterSdBulkResponse {
-  return { items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } }] };
+  return {
+    z004_new_count: 0,
+    items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } }],
+  };
 }
 
 describe("SdBulkImport (UI-07-D17)", () => {
@@ -110,6 +117,7 @@ describe("SdBulkImport (UI-07-D17)", () => {
   it("U1 REQ-401（closure round 2 #1）: 止まった結果の後は、畳んだ scan に残りが無くても「まとめて取り込む」を押し直せる", () => {
     // 日報は全部入り、EJ だけが止まった（scan の EJ の数は 0 のまま）
     const failedEj: RegisterSdBulkResponse = {
+      z004_new_count: 0,
       items: [
         {
           source: { type: "Ej" },
@@ -133,6 +141,7 @@ describe("SdBulkImport (UI-07-D17)", () => {
       report_date: "2026-03-21",
     });
     renderBulk(makeScan(["NotImported"], null), {
+      z004_new_count: 0,
       items: [
         {
           source: daily("a"),
@@ -291,6 +300,7 @@ describe("SdBulkImport (UI-07-D17)", () => {
 
   it("REQ-401 / UI-07-D17（Final round 1 #2）: 「1 件ずつ確かめてください」の行の「確認する」で、その束の個別の確認へ進む", async () => {
     const { onConfirmCandidate } = renderBulk(makeScan(["NotImported"], null), {
+      z004_new_count: 0,
       items: [
         {
           source: { type: "DailyReport", candidate_key: "k-confirm", report_date: "2026-03-21" },
@@ -341,5 +351,150 @@ describe("SdEjSummaryLine (UI-07-D17)", () => {
     expect(screen.getByText("レシートの控え（EJ）: 新しい控えはありません")).toBeInTheDocument();
     rerender(<SdEjSummaryLine summary={null} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+// UI-07-D17 の (B) の分（packet 2026-11-26-z004-sd-bulk-b の Test Plan U1〜U4）
+function makeZ004(overrides: Partial<ImportResult> = {}): ImportResult {
+  return {
+    csv_import_id: 7,
+    status: "completed",
+    total_items: 2,
+    total_amount: 3000,
+    skipped_count: 0,
+    settlement_gaps: [],
+    settlement_date_after_today: false,
+    recheck_targets: [],
+    ...overrides,
+  };
+}
+
+function z004Source(settlementDate: string | null, path = "XZ\\2026\\03\\Z004_21 .CSV") {
+  return { type: "Z004" as const, sd_relative_path: path, settlement_date: settlementDate };
+}
+
+const RECHECK: CountRecoveryTarget = {
+  product_code: "P1-SYN",
+  product_name: "合成の糸",
+  stock_unit: "pcs",
+  stock: 8,
+  stock_range_low: 8,
+  stock_range_high: 10,
+  stocktake_item_id: null,
+  stocktake_id: null,
+  action: "count_now",
+  block_reason: null,
+  recount_reasons: ["undetermined_settlement"],
+};
+
+describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
+  it.each([
+    ["z004_new_count 1", 1, 0, true],
+    ["z004_unreadable_count 1", 0, 1, true],
+    ["全部 0", 0, 0, false],
+  ] as const)(
+    "U1 REQ-401: Z004 だけの scan で %s のときの押せる・押せない",
+    (_label, fresh, unreadable, enabled) => {
+      const scan = {
+        ...makeScan(["Imported"], null),
+        z004_new_count: fresh,
+        z004_unreadable_count: unreadable,
+      };
+      expect(canBulkImport(scan)).toBe(enabled);
+    },
+  );
+
+  it("U2 REQ-401: Z004 の行は精算日（無ければ file 名）で名指し、部分成功は label を分けて取り込まなかった行を出す", () => {
+    const response: RegisterSdBulkResponse = {
+      z004_new_count: 0,
+      items: [
+        {
+          source: z004Source(null, "XZ\\2026\\03\\Z004_22 .CSV"),
+          outcome: {
+            type: "Skipped",
+            message:
+              "読めないファイルでした。SD を差し直してもう一度読むか、「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください",
+          },
+        },
+        { source: z004Source("2026-03-20"), outcome: { type: "ImportedZ004", ...makeZ004() } },
+        {
+          source: z004Source("2026-03-21"),
+          outcome: {
+            type: "ImportedZ004",
+            ...makeZ004({ status: "completed_partial", skipped_count: 1 }),
+          },
+        },
+      ],
+    };
+    renderBulk(makeScan(["Imported"], null), response);
+    const rows = within(screen.getByRole("list", { name: "まとめて取り込んだ結果" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]).toHaveTextContent("商品別の売上（Z004） Z004_22 .CSV");
+    expect(rows[0]).toHaveTextContent("取り込みませんでした");
+    expect(rows[0]).toHaveTextContent(
+      "「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください",
+    );
+    expect(rows[1]).toHaveTextContent("商品別の売上（Z004） 2026-03-20");
+    expect(within(rows[1]).getByText("取り込みました")).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent("2 件 / 合計 ¥3,000");
+    expect(rows[1]).not.toHaveTextContent("取り込まなかった行");
+    expect(rows[2]).toHaveTextContent("一部を取り込みました");
+    expect(within(rows[2]).queryByText("取り込みました")).toBeNull();
+    expect(rows[2]).toHaveTextContent("取り込まなかった行が 1 件あります");
+    expect(
+      within(rows[2]).getByRole("link", { name: "取り込まなかった行を見る" }),
+    ).toBeInTheDocument();
+  });
+
+  it("U3 REQ-401: Z004 の結果に 32 の知らせと要再確認の一覧を出し、無ければ出さない", () => {
+    const response: RegisterSdBulkResponse = {
+      z004_new_count: 0,
+      items: [
+        {
+          source: z004Source("2026-03-21"),
+          outcome: {
+            type: "ImportedZ004",
+            ...makeZ004({
+              settlement_gaps: [{ from: 3, to: 4 }],
+              settlement_date_after_today: true,
+              recheck_targets: [RECHECK],
+            }),
+          },
+        },
+        { source: z004Source("2026-03-22"), outcome: { type: "ImportedZ004", ...makeZ004() } },
+      ],
+    };
+    renderBulk(makeScan(["Imported"], null), response);
+    const rows = within(screen.getByRole("list", { name: "まとめて取り込んだ結果" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]).toHaveTextContent("精算 3〜4 が取り込まれていません");
+    expect(rows[0]).toHaveTextContent("レジと PC の日付がずれている可能性があります");
+    const recheck = within(rows[0]).getByRole("region", { name: "数え直しが必要な商品" });
+    expect(recheck).toHaveTextContent("合成の糸");
+    expect(within(recheck).getByText("棚卸しの画面で入れ直す")).toBeInTheDocument();
+    const last = rows[rows.length - 1];
+    expect(last).toHaveTextContent("2026-03-22");
+    expect(last).not.toHaveTextContent("が取り込まれていません");
+    expect(within(last).queryByRole("region", { name: "数え直しが必要な商品" })).toBeNull();
+  });
+});
+
+describe("SdZ004SummaryLine (UI-07-D17 (B))", () => {
+  it("U1 REQ-401（TD-997）: 取り込める Z004 の本数を EJ の行と同じ形で出し、0 本は「新しい売上はありません」", () => {
+    const view = render(<SdZ004SummaryLine newCount={3} unreadableCount={0} />);
+    expect(screen.getByText("商品別の売上（Z004）: 取り込める売上 3 本")).toBeInTheDocument();
+    view.unmount();
+    render(<SdZ004SummaryLine newCount={0} unreadableCount={0} />);
+    expect(screen.getByText("商品別の売上（Z004）: 新しい売上はありません")).toBeInTheDocument();
+    expect(screen.queryByText(/読めない商品別の売上/)).toBeNull();
+  });
+
+  it("U4 REQ-401: 読めない Z004 の数を一覧の下に出し、0 は出さない", () => {
+    render(<SdZ004SummaryLine newCount={0} unreadableCount={2} />);
+    expect(
+      screen.getByText("読めない商品別の売上（Z004）のファイルが 2 本あります"),
+    ).toBeInTheDocument();
   });
 });

@@ -63,6 +63,7 @@ import {
 } from "@/features/stock-inquiry/lib/format-stock-display";
 import {
   commands,
+  type CompletionBlockReason,
   type CountRecoveryTarget,
   type LastStocktakeSummary,
   type NextYearPreview,
@@ -293,6 +294,18 @@ export function StocktakePage({
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [completedResult, setCompletedResult] = useState<StocktakeResult | null>(null);
   const [blocked, setBlocked] = useState<StocktakeRecovery | null>(null);
+  // 今の確定の試行が completion_blocked で拒まれた（窓の中身は blocked とこの旗から導く。窓を開く・送り直す・基準日を
+  // 変えると外し、窓を閉じても外さない〈閉じる動きの間も中身を替えない。73 §73.7、TD-1002〉）
+  const [completionRejected, setCompletionRejected] = useState(false);
+  // 確定の送信の lock（押したその場で立てる。再入の guard は ref、窓の表示は state。completion_blocked・next_year_changed で窓が残る
+  // ときと窓を開くときだけ外し、窓が自動で閉じるときは閉じる動きの間も「確定しています」のまま。73 §73.7 の 3）
+  const completeLockRef = useRef(false);
+  const [completeLocked, setCompleteLocked] = useState(false);
+  function setCompleteLock(locked: boolean) {
+    completeLockRef.current = locked;
+    setCompleteLocked(locked);
+  }
+  const blockedHeadingRef = useRef<HTMLHeadingElement>(null);
   const [baseDateAnswer, setBaseDateAnswer] = useState<BaseDateAnswer | null>(null);
   // 完了が next_year_changed で拒まれたときに、開き直した確認の窓に出す BIZ の文（73 UI-10-D4）
   const [nextYearNotice, setNextYearNotice] = useState<string | null>(null);
@@ -506,13 +519,16 @@ export function StocktakePage({
 
   /** `nextYear` は確認の窓が最後に読んで見せた翌年の分（その内容のとおりに送り、BIZ が今と比べる） */
   async function handleCompleteConfirm(nextYear: NextYearPreview) {
+    if (completeLockRef.current) return;
     productSuggestRef.current?.invalidateAndClose();
     const answer = currentAnswer;
     if (activeStocktakeId === null || answer === null) return;
+    setCompleteLock(true);
     setErrorMessage(null);
     setBlocked(null);
     setNextYearNotice(null);
-    setIsConfirmOpen(false);
+    // 窓は応答まで開いたまま（応答を同じ窓で受ける。73 §73.7 の 3）
+    setCompletionRejected(false);
     try {
       const result = await completeMutation.mutateAsync({
         stocktakeId: activeStocktakeId,
@@ -528,28 +544,25 @@ export function StocktakePage({
         ),
         nextYearCutoffExists: nextYear.cutoff_exists,
       });
+      setIsConfirmOpen(false);
       setLastStocktakeSnapshot(lastCompletedQuery.data);
       setCompletedBaseDate(answer.baseDate);
       setCompletedResult(result);
       await invalidateByContract(queryClient, invalidationContract.stocktakeComplete());
     } catch (error) {
-      if (isStocktakeNotInProgressError(error)) {
-        setErrorMessage(STOCKTAKE_NOT_IN_PROGRESS_MESSAGE);
-        await refreshStocktakeStateAfterConflict(queryClient);
-        return;
-      }
-      // 窓で見せた翌年の分が今と違う: 窓を開き直して読み直す（code で見分ける。選択は残す。73 UI-10-D4）
+      // 窓で見せた翌年の分が今と違う: 窓を開いたまま lock を外し、窓が読み直す（code で見分ける。選択は残す。73 UI-10-D4）
       if (
         isInvokeError(error) &&
         error.cmdError.kind === "stocktake_guard" &&
         error.cmdError.stocktake_recovery?.code === "next_year_changed"
       ) {
         setNextYearNotice(describeError(error));
-        setIsConfirmOpen(true);
+        setCompleteLock(false);
         void refreshStocktakeItemsAfterValidation(queryClient);
         return;
       }
-      // 完了の拒否は理由ごとの一覧へ（型で分岐し message を解析しない。未知の code は文を出す。40）
+      // 完了の拒否は窓を開いたまま、窓（「棚卸しを確定できません」か初期在庫の問い）と理由ごとの一覧へ
+      // （型で分岐し message を解析しない。未知の code は窓を閉じて文を出す。40、73 §73.7 の 4）
       if (
         isInvokeError(error) &&
         error.cmdError.kind === "stocktake_guard" &&
@@ -557,6 +570,8 @@ export function StocktakePage({
       ) {
         const recovery = error.cmdError.stocktake_recovery;
         setBlocked(recovery);
+        setCompletionRejected(true);
+        setCompleteLock(false);
         // 初期在庫の品は、この組（棚卸し ID と基準日）の問いに足す（前に答えた品の答えは残す）
         const asked = recovery.targets.filter(
           (target) => target.block_reason === "initial_stock_after_base_date",
@@ -579,6 +594,13 @@ export function StocktakePage({
           );
         }
         void refreshStocktakeItemsAfterValidation(queryClient);
+        return;
+      }
+      // completion_blocked 以外の失敗は窓を閉じて今の回復へ（73 §73.9）
+      setIsConfirmOpen(false);
+      if (isStocktakeNotInProgressError(error)) {
+        setErrorMessage(STOCKTAKE_NOT_IN_PROGRESS_MESSAGE);
+        await refreshStocktakeStateAfterConflict(queryClient);
         return;
       }
       // validation（合計金額が大きすぎます ほか）は一覧を invalidate し、次の完了で最新の状態を使う
@@ -757,6 +779,7 @@ export function StocktakePage({
 
           {blocked !== null ? (
             <CompletionBlockedPanel
+              headingRef={blockedHeadingRef}
               recovery={blocked}
               disabled={countDisabled}
               onRecount={(target) => void openRecount(target)}
@@ -781,23 +804,21 @@ export function StocktakePage({
               variant="outline"
               disabled={countDisabled}
               onClick={() => {
+                setCompletionRejected(false);
+                setCompleteLock(false);
                 setIsConfirmOpen(true);
               }}
             >
-              {isCompleting ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}
+              <ClipboardCheck />
               棚卸しを確定する
             </Button>
           </div>
 
-          {isCompleting ? (
-            <p className="text-sm text-muted-foreground" role="status">
-              確定しています
-            </p>
-          ) : null}
-
           <StocktakeCompleteDialog
             open={isConfirmOpen}
-            disabled={countDisabled}
+            disabled={countDisabled || completeLocked}
+            submitting={completeLocked}
+            rejection={completionRejected ? blocked : null}
             stocktakeId={activeStocktakeId}
             lowestDate={lowestBaseDate(stocktakeStatus.activeStocktake?.started_at ?? "")}
             answer={currentAnswer}
@@ -808,6 +829,7 @@ export function StocktakePage({
               // （未計数・要再確認は日付に依らないので残す。次の確定で新しい日の理由が出る）
               if (currentAnswer?.baseDate === baseDate) return;
               setNextYearNotice(null);
+              setCompletionRejected(false);
               setBlocked((prev) =>
                 withoutTargets(
                   prev === null ? prev : { ...prev, settlement_pending: null },
@@ -829,10 +851,18 @@ export function StocktakePage({
               setBaseDateAnswer((prev) => (prev === null ? prev : { ...prev, ...update }));
             }}
             onOpenChange={(open) => {
+              // 描画を挟まずに届いた「キャンセル」・Esc も、送信中は閉じない（lock の ref で見る。73 §73.7 の 3）
+              if (!open && completeLockRef.current) return;
               setIsConfirmOpen(open);
               if (!open) setNextYearNotice(null);
             }}
             onConfirm={(nextYear) => void handleCompleteConfirm(nextYear)}
+            onCloseAutoFocus={(event) => {
+              // 「棚卸しを確定する」は trigger でなく、既定では focus が body に落ちる。欄が出ていれば欄の見出しへ（73 §73.7）
+              if (blockedHeadingRef.current === null) return;
+              event.preventDefault();
+              blockedHeadingRef.current.focus();
+            }}
           />
         </div>
       )}
@@ -1807,6 +1837,10 @@ interface StocktakeCompleteDialogProps {
   /** 確定・保存の保留中 */
   disabled: boolean;
   stocktakeId: number | null;
+  /** 確定の送信の lock（窓の中で「確定しています」、Esc で閉じない。自動で閉じる動きの間も立てたまま） */
+  submitting: boolean;
+  /** 今の確定の試行の completion_blocked（拒まれていなければ null） */
+  rejection: StocktakeRecovery | null;
   /** 基準日の下限（開始日の前年の 12/31） */
   lowestDate: string;
   /** 今の棚卸しの答え（基準日を選ぶ前は null） */
@@ -1823,12 +1857,15 @@ interface StocktakeCompleteDialogProps {
   onOpenChange: (open: boolean) => void;
   /** 引数は、窓が最後に読んで見せた翌年の分 */
   onConfirm: (nextYear: NextYearPreview) => void;
+  onCloseAutoFocus: (event: Event) => void;
 }
 
 export function StocktakeCompleteDialog({
   open,
   disabled,
   stocktakeId,
+  submitting,
+  rejection,
   lowestDate,
   answer,
   nextYearNotice,
@@ -1837,7 +1874,17 @@ export function StocktakeCompleteDialog({
   onAnswerChange,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
 }: StocktakeCompleteDialogProps) {
+  // 理由の group が初期在庫だけなら同じ窓で問い、ほかの group があれば（空の拒否も）「確定できません」（73 §73.7 の 4、O1）
+  const groups = rejection === null ? [] : completionBlockedGroups(rejection);
+  const initialStockOnly =
+    groups.length > 0 && groups.every((group) => group.reason === "initial_stock_after_base_date");
+  const cannotComplete = rejection !== null && !initialStockOnly;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (cannotComplete) closeRef.current?.focus();
+  }, [cannotComplete]);
   const warningTitle = "確定すると取り消せません";
   const bodyText = "入力した内容で棚卸しを確定します。";
   const today = getLocalDateString();
@@ -1890,6 +1937,10 @@ export function StocktakeCompleteDialog({
       },
     );
   }, [requestKey, scope, retryCount]);
+  // 完了が next_year_changed で拒まれたら、開いたままの窓で同じ選択のまま読み直す（ページが確定の頭で文を外すので毎回立ち上がる）
+  useEffect(() => {
+    if (nextYearNotice !== null) setRetryCount((count) => count + 1);
+  }, [nextYearNotice]);
   const inScope = nextYear !== null && nextYear.scope === scope ? nextYear : null;
   // 今の選択で読んだ応答だけで確定できる（その回の成功まで確定できない）
   const current = inScope !== null && inScope.key === requestKey ? inScope : null;
@@ -1903,152 +1954,209 @@ export function StocktakeCompleteDialog({
     nextYearPreview !== null;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-h-[90vh] overflow-y-auto">
-        <AlertDialogHeader>
-          <AlertDialogTitle>棚卸しの確定</AlertDialogTitle>
-          <AlertDialogDescription className="sr-only">
-            {warningTitle}。{bodyText}
-            {LAST_SETTLEMENT_QUESTION}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <Alert variant="warning">
-          <AlertTriangle />
-          <AlertTitle>{warningTitle}</AlertTitle>
-          <AlertDescription>
-            <p>{bodyText}</p>
-            <p>{LAST_SETTLEMENT_QUESTION}</p>
-          </AlertDescription>
-        </Alert>
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <Label htmlFor="stocktake-base-date">基準日（この日の終わりの在庫で評価します）</Label>
-            <Input
-              id="stocktake-base-date"
-              type="date"
-              min={lowestDate}
-              max={today}
-              value={baseDate}
-              disabled={disabled}
-              onChange={(event) => {
-                onBaseDateChange(event.target.value);
-              }}
-            />
-            <p className="text-sm text-muted-foreground">
-              基準日より後の入出庫と精算は評価額に入りません
-            </p>
-          </div>
-          {inRange && !yearEnd ? (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="stocktake-base-date-confirm"
-                checked={answer?.nonYearEndConfirmed === true}
-                disabled={disabled}
-                onCheckedChange={(checked) => {
-                  onAnswerChange({ nonYearEndConfirmed: checked === true });
-                }}
-              />
-              <Label htmlFor="stocktake-base-date-confirm">
-                {baseDate} の時点で評価します（12/31 ではありません）
-              </Label>
-            </div>
-          ) : null}
-          {asked.length > 0 ? (
-            <fieldset className="space-y-2">
-              <legend className="font-medium">
-                基準日より後に初期在庫を登録した商品があります。商品ごとに選んでください
-              </legend>
-              {asked.map((target) => (
-                <div
-                  key={target.product_code}
-                  role="radiogroup"
-                  aria-label={`${target.product_name}（${target.product_code}）`}
-                  className="space-y-1"
-                >
-                  <p>
-                    {target.product_name}{" "}
-                    <span className="font-mono text-sm text-muted-foreground">
-                      {target.product_code}
-                    </span>
-                  </p>
-                  {(
-                    [
-                      [true, "基準日にもう店にあった（評価に入れる）"],
-                      [false, "基準日の後に届いた（外す）"],
-                    ] as const
-                  ).map(([included, label]) => (
-                    <label key={label} className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name={`initial-stock-${target.product_code}`}
-                        checked={choices[target.product_code] === included}
-                        disabled={disabled}
-                        onChange={() => {
-                          onAnswerChange({
-                            initialStockChoices: { ...choices, [target.product_code]: included },
-                          });
-                        }}
-                      />
-                      {label}
-                    </label>
-                  ))}
+      <AlertDialogContent
+        className="max-h-[90vh] overflow-y-auto"
+        onEscapeKeyDown={(event) => {
+          // 送信中は閉じない（応答の後の知らせを見逃させない。catalog ⑧）。「確定できません」の窓では止めない（TD-1006）
+          if (submitting) event.preventDefault();
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        {cannotComplete ? (
+          <>
+            <AlertDialogHeader>
+              <AlertDialogTitle>棚卸しを確定できません</AlertDialogTitle>
+              {/* asChild の Slot は twMerge を通らないので、文字色は Description 側で上書きする */}
+              <AlertDialogDescription asChild className="space-y-2 text-foreground">
+                <div>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {groups.map((group) => (
+                      <li key={group.reason}>
+                        {/* 精算は商品の数を添えない（精算の本数に読める。TD-1007） */}
+                        {group.targets.length > 0 && group.reason !== "settlement_pending"
+                          ? `${group.title}（${String(group.targets.length)}件）`
+                          : group.title}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>閉じた後、画面の「棚卸しを確定できない理由」で片付けてください</p>
                 </div>
-              ))}
-            </fieldset>
-          ) : null}
-          {nextYearNotice !== null ? (
-            <Alert variant="warning" role="alert">
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel ref={closeRef}>閉じる</AlertDialogCancel>
+            </AlertDialogFooter>
+          </>
+        ) : (
+          <>
+            <AlertDialogHeader>
+              <AlertDialogTitle>棚卸しの確定</AlertDialogTitle>
+              <AlertDialogDescription className="sr-only">
+                {warningTitle}。{bodyText}
+                {LAST_SETTLEMENT_QUESTION}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <Alert variant="warning">
               <AlertTriangle />
-              <AlertDescription>{nextYearNotice}</AlertDescription>
-            </Alert>
-          ) : null}
-          {requestKey !== null && current === null ? (
-            <p className="text-sm text-muted-foreground" role="status">
-              翌年の仕入れを読み込んでいます
-            </p>
-          ) : null}
-          {current !== null && "error" in current ? (
-            <Alert variant="destructive" role="alert">
-              <AlertTitle>翌年の仕入れを読み込めませんでした</AlertTitle>
-              <AlertDescription className="space-y-2">
-                <p>{current.error}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setRetryCount((count) => count + 1);
-                  }}
-                >
-                  <RotateCcw />
-                  再試行
-                </Button>
+              <AlertTitle>{warningTitle}</AlertTitle>
+              <AlertDescription>
+                <p>{bodyText}</p>
+                <p>{LAST_SETTLEMENT_QUESTION}</p>
               </AlertDescription>
             </Alert>
-          ) : null}
-          {inScope !== null && "preview" in inScope ? (
-            <NextYearPanel
-              preview={inScope.preview}
-              inYearIds={inYearIds}
-              disabled={disabled}
-              onInYearChange={(ids) => {
-                onAnswerChange({ inYearReceivingItemIds: ids });
-              }}
-              renderReceivingRecordLink={renderReceivingRecordLink}
-            />
-          ) : null}
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={disabled}>キャンセル</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={disabled || !ready}
-            onClick={() => {
-              if (nextYearPreview !== null) onConfirm(nextYearPreview);
-            }}
-          >
-            確定する
-          </AlertDialogAction>
-        </AlertDialogFooter>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="stocktake-base-date">
+                  基準日（この日の終わりの在庫で評価します）
+                </Label>
+                <Input
+                  id="stocktake-base-date"
+                  type="date"
+                  min={lowestDate}
+                  max={today}
+                  value={baseDate}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    onBaseDateChange(event.target.value);
+                  }}
+                />
+                <p className="text-sm text-muted-foreground">
+                  基準日より後の入出庫と精算は評価額に入りません
+                </p>
+              </div>
+              {inRange && !yearEnd ? (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="stocktake-base-date-confirm"
+                    checked={answer?.nonYearEndConfirmed === true}
+                    disabled={disabled}
+                    onCheckedChange={(checked) => {
+                      onAnswerChange({ nonYearEndConfirmed: checked === true });
+                    }}
+                  />
+                  <Label htmlFor="stocktake-base-date-confirm">
+                    {baseDate} の時点で評価します（12/31 ではありません）
+                  </Label>
+                </div>
+              ) : null}
+              {initialStockOnly ? (
+                <Alert variant="destructive">
+                  <AlertTitle>確定できませんでした</AlertTitle>
+                  <AlertDescription>
+                    下の商品を選んでから、もう一度「確定する」を押してください
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {asked.length > 0 ? (
+                <fieldset className="space-y-2">
+                  <legend className="font-medium">
+                    基準日より後に初期在庫を登録した商品があります。商品ごとに選んでください
+                  </legend>
+                  {asked.map((target) => (
+                    <div
+                      key={target.product_code}
+                      role="radiogroup"
+                      aria-label={`${target.product_name}（${target.product_code}）`}
+                      className="space-y-1"
+                    >
+                      <p>
+                        {target.product_name}{" "}
+                        <span className="font-mono text-sm text-muted-foreground">
+                          {target.product_code}
+                        </span>
+                      </p>
+                      {(
+                        [
+                          [true, "基準日にもう店にあった（評価に入れる）"],
+                          [false, "基準日の後に届いた（外す）"],
+                        ] as const
+                      ).map(([included, label]) => (
+                        <label key={label} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name={`initial-stock-${target.product_code}`}
+                            checked={choices[target.product_code] === included}
+                            disabled={disabled}
+                            onChange={() => {
+                              onAnswerChange({
+                                initialStockChoices: {
+                                  ...choices,
+                                  [target.product_code]: included,
+                                },
+                              });
+                            }}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  ))}
+                </fieldset>
+              ) : null}
+              {nextYearNotice !== null ? (
+                <Alert variant="warning" role="alert">
+                  <AlertTriangle />
+                  <AlertDescription>{nextYearNotice}</AlertDescription>
+                </Alert>
+              ) : null}
+              {requestKey !== null && current === null ? (
+                <p className="text-sm text-muted-foreground" role="status">
+                  翌年の仕入れを読み込んでいます
+                </p>
+              ) : null}
+              {current !== null && "error" in current ? (
+                <Alert variant="destructive" role="alert">
+                  <AlertTitle>翌年の仕入れを読み込めませんでした</AlertTitle>
+                  <AlertDescription className="space-y-2">
+                    <p>{current.error}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setRetryCount((count) => count + 1);
+                      }}
+                    >
+                      <RotateCcw />
+                      再試行
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {inScope !== null && "preview" in inScope ? (
+                <NextYearPanel
+                  preview={inScope.preview}
+                  inYearIds={inYearIds}
+                  disabled={disabled}
+                  onInYearChange={(ids) => {
+                    onAnswerChange({ inYearReceivingItemIds: ids });
+                  }}
+                  renderReceivingRecordLink={renderReceivingRecordLink}
+                />
+              ) : null}
+            </div>
+            {submitting ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                確定しています
+              </p>
+            ) : null}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={disabled}>キャンセル</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={disabled || !ready}
+                onClick={(event) => {
+                  // 応答（拒否の理由・初期在庫の問い）を同じ窓で受けるので、押しただけでは閉じない（RecordCancel と同じ）
+                  event.preventDefault();
+                  if (nextYearPreview !== null) onConfirm(nextYearPreview);
+                }}
+              >
+                確定する
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -2068,7 +2176,34 @@ export function settlementPendingHintLines(hint: SettlementPendingHint | null): 
   ];
 }
 
+/**
+ * 73 の「完了」: completion_blocked の理由を block_reason ごとの group に分ける（出す順。品の無い group は出さないが、
+ * 商品に依らない精算の案内〈`settlement_pending`〉があれば「取り込んでいない精算がある」は品が無くても出す。D-167）
+ */
+function completionBlockedGroups(recovery: StocktakeRecovery) {
+  return (
+    [
+      ["recheck", "数え直しが必要"],
+      ["uncounted", "まだ数えていない"],
+      ["settlement_pending", "取り込んでいない精算がある"],
+      ["initial_stock_after_base_date", "基準日の後に登録した初期在庫"],
+    ] as const satisfies readonly (readonly [CompletionBlockReason, string])[]
+  )
+    .map(([reason, title]) => ({
+      reason,
+      title,
+      targets: recovery.targets.filter((target) => target.block_reason === reason),
+    }))
+    .filter(
+      (group) =>
+        group.targets.length > 0 ||
+        (group.reason === "settlement_pending" && recovery.settlement_pending !== null),
+    );
+}
+
 interface CompletionBlockedPanelProps {
+  /** 確定の窓を閉じた後の focus の先（73 §73.7） */
+  headingRef: RefObject<HTMLHeadingElement | null>;
   recovery: StocktakeRecovery;
   disabled: boolean;
   onRecount: (target: CountRecoveryTarget) => void;
@@ -2077,6 +2212,7 @@ interface CompletionBlockedPanelProps {
 
 /** 73 の「完了」: completion_blocked を block_reason ごとの一覧で出す（理由を 1 つの一覧に混ぜない） */
 function CompletionBlockedPanel({
+  headingRef,
   recovery,
   disabled,
   onRecount,
@@ -2084,12 +2220,13 @@ function CompletionBlockedPanel({
 }: CompletionBlockedPanelProps) {
   const [zeroDate, setZeroDate] = useState(getLocalDateString());
   const [confirmZeroAll, setConfirmZeroAll] = useState(false);
-  const recheck = recovery.targets.filter((target) => target.block_reason === "recheck");
-  const uncounted = recovery.targets.filter((target) => target.block_reason === "uncounted");
-  const pending = recovery.targets.filter((target) => target.block_reason === "settlement_pending");
-  const initialStock = recovery.targets.filter(
-    (target) => target.block_reason === "initial_stock_after_base_date",
-  );
+  const groups = completionBlockedGroups(recovery);
+  const group = (reason: CompletionBlockReason) => groups.find((each) => each.reason === reason);
+  const recheck = group("recheck");
+  const uncounted = group("uncounted");
+  const pending = group("settlement_pending");
+  const initialStock = group("initial_stock_after_base_date");
+  const uncountedTargets = uncounted?.targets ?? [];
   const hintLines = settlementPendingHintLines(recovery.settlement_pending);
   const today = getLocalDateString();
 
@@ -2098,14 +2235,18 @@ function CompletionBlockedPanel({
       aria-label="棚卸しを確定できない理由"
       className="space-y-4 rounded-md border border-destructive p-4"
     >
-      <h2 className="flex items-center gap-1.5 text-lg font-semibold">
+      <h2
+        ref={headingRef}
+        tabIndex={-1}
+        className="flex items-center gap-1.5 text-lg font-semibold"
+      >
         <AlertTriangle aria-hidden="true" className="size-5" />
         棚卸しを確定できません。次の理由を片付けてください
       </h2>
 
-      {recheck.length > 0 ? (
-        <BlockGroup title="数え直しが必要">
-          {recheck.map((target) => (
+      {recheck !== undefined ? (
+        <BlockGroup title={recheck.title}>
+          {recheck.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -2129,8 +2270,8 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {uncounted.length > 0 ? (
-        <BlockGroup title="まだ数えていない">
+      {uncounted !== undefined ? (
+        <BlockGroup title={uncounted.title}>
           <li className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
               <Label htmlFor="stocktake-zero-date">0 にする日付</Label>
@@ -2156,7 +2297,7 @@ function CompletionBlockedPanel({
               残りをまとめて 0 にする
             </Button>
           </li>
-          {uncounted.map((target) => (
+          {uncounted.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -2176,15 +2317,15 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {/* 基準日の条件 1 は商品に依らないので、target が無くても hint があれば出す（D-167） */}
-      {pending.length > 0 || recovery.settlement_pending !== null ? (
-        <BlockGroup title="取り込んでいない精算がある">
+      {/* 基準日の条件 1 は商品に依らないので、target が無くても hint があれば出す（D-167。completionBlockedGroups） */}
+      {pending !== undefined ? (
+        <BlockGroup title={pending.title}>
           {hintLines.map((line) => (
             <li key={line} className="font-medium">
               {line}
             </li>
           ))}
-          {pending.map((target) => (
+          {pending.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span>{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -2193,10 +2334,10 @@ function CompletionBlockedPanel({
         </BlockGroup>
       ) : null}
 
-      {initialStock.length > 0 ? (
-        <BlockGroup title="基準日の後に登録した初期在庫">
+      {initialStock !== undefined ? (
+        <BlockGroup title={initialStock.title}>
           <li className="font-medium">「棚卸しを確定する」で商品ごとに選んでください</li>
-          {initialStock.map((target) => (
+          {initialStock.targets.map((target) => (
             <li key={target.product_code} className="flex flex-wrap items-center gap-2">
               <span>{target.product_name}</span>
               <span className="font-mono text-sm text-muted-foreground">{target.product_code}</span>
@@ -2210,7 +2351,7 @@ function CompletionBlockedPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>残りをまとめて 0 にしますか</AlertDialogTitle>
             <AlertDialogDescription>
-              まだ数えていない {uncounted.length}件を、{zeroDate} の数 0 として保存します。
+              まだ数えていない {uncountedTargets.length}件を、{zeroDate} の数 0 として保存します。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2219,7 +2360,7 @@ function CompletionBlockedPanel({
               onClick={() => {
                 setConfirmZeroAll(false);
                 onZero(
-                  uncounted.map((target) => target.product_code),
+                  uncountedTargets.map((target) => target.product_code),
                   zeroDate,
                 );
               }}

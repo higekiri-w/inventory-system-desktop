@@ -43,9 +43,9 @@
 
 停止 ADR の 5 つの入口（Z004 の確定と取消を含む）は、本節の確定と取消を入れた b1 で一度に外した（SPEC-STK-CNT-D12・SPEC-STOP-D6）。
 
-#### SD の一括取込み（D-121、proposed・未実装）
+#### SD の一括取込み（D-121）
 
-SD の締めの一括取込み（[37 §37.10](37-biz-daily-report-import-service.md)、BIZ-08-D7）は、SD から読んだ Z004 を精算回数の昇順に、本節の preview の検査と確定をそのまま呼んで取り込む（runtime は backlog の「Z004 を SD の一括取込みに入れる runtime（B）」。本節の確定を入れる配布の単位の後）。上の表の拒否は、その file を飛ばして続ける。SD から読んだ file だけ、確定の TX の前に IO-10 の写しを書く（BIZ-08-D5 の引継ぎ。書けなければ確定しない）。ファイルを選ぶ経路（Z004 タブ）は写さず、ほかは変わらない。
+SD の締めの一括取込み（[37 §37.10](37-biz-daily-report-import-service.md)、BIZ-08-D7）は、SD から読んだ Z004 を精算回数の昇順に、本節の preview の検査と確定をそのまま呼んで取り込む（(B) の runtime、Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`）。上の表の拒否は、その file を飛ばして続ける。一括が項目にする Z004（取り消した分を含めて同じ hash の取込みのある file と、最初の商品の登録日以前の精算の file を除く。D-172）は 37 §37.10 手順 1 (b) が決め、本節の preview・確定と Z004 タブには当てない。SD から読んだ file だけ、確定の TX の前に IO-10 の写しを書く（BIZ-08-D5 の引継ぎ。書けなければ確定しない）。ファイルを選ぶ経路（Z004 タブ）は写さず、ほかは変わらない。
 
 ### 15.1 モジュール構成
 
@@ -553,3 +553,4 @@ enum BizError {
 | 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§15.0 の停止の節を外し、§15.2 の型（知らせ・`recheck_targets`）と §15.3〜§15.5 の手順を精算の識別・確定の取り直し・求め直しの新しい経路に置き換えた（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
 | 2026-10-25 | z004-rollback-entry（PR #197） | §15.6b（BIZ-03-D2）を現行に（取消の本体を `apply_rollback` に切り出し、取消と preview が呼ぶ。完了した棚卸しの判定は BIZ-06 の共有の関数）。冒頭の表の順 4 の文に取込みID を足し、`BizError::SettlementConflict` で返す（§15.10）（[Plan Packet](../plans/2026-10-23-z004-rollback-entry.md)） |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | §15.2 の型に `CsvParseAndValidateRequest.today`・`ParseValidateResult.settlement` を足し、§15.3 の手順を実装の順（日付の検査と順 1 は parse の直後、順 2〜5 は 1 つの関数）に直した。全て 0 の file を拒む旧い行、停止中の理由、同日の snapshot の不一致で token を消す文、2026-08-01 の注記を外した。 |
+| 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | 「SD の一括取込み」の proposed の注記を外し、一括の対象を 37 §37.10 手順 1 (b)（D-172）への参照で 1 文足した（本節の規則は変えない。[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |
