@@ -70,7 +70,7 @@ fn init_diagnostics(config: DiagnosticLogConfig) -> Result<(), DiagnosticLogErro
 1. `config.log_dir` ディレクトリの存在確認。存在しなければ `std::fs::create_dir_all` で作成
    - 作成失敗 → `DiagnosticLogError::DirectoryCreationFailed` を返す
 2. `tracing_appender::rolling::daily(config.log_dir, config.file_prefix)` で日次ローテーションアペンダーを作成
-   - ファイル名形式: `{prefix}.YYYY-MM-DD`（tracing-appenderのデフォルト動作）
+   - ファイル名形式: `{prefix}.YYYY-MM-DD`（tracing-appenderのデフォルト動作）。日付と切替えは UTC（tracing-appender 0.2.4 の `rolling` は `OffsetDateTime::now_utc()` で決める）なので、日本時間の 0:00〜8:59 に書いた行は前の日の名の file に入る。行の時刻（手順 3 の `LocalTime`）はローカル時刻のまま
 3. `tracing_subscriber::fmt()` でフォーマッターを構築:
    - `.with_writer(file_appender)` — ファイルに出力
    - `.with_ansi(false)` — ANSIカラーコード無効（ファイル出力のため）
