@@ -26,7 +26,7 @@ function PluExportPage(): JSX.Element
 
 1. `commands.listPluDirty()` で未反映商品を取得し、その件数を Diff 対象件数として表示する
 2. 利用者がDiffまたはFullを選ぶ
-3. `getPluSlotSummary` を読み、`snapshot_at` があれば「レジの登録状況: {日時}（売上データ取込みで SD を読んだとき）」を above the fold に 1 行で出す。日時は `snapshot_at`（DB の時差なしの `YYYY-MM-DDTHH:MM:SS`）を `Date` に通さず、共有 `formatDateTime`（`src/lib/date-time.ts`）で `YYYY-MM-DD HH:mm:ss` にして出す。`snapshot_at` が無ければ、書出しの前に warning の Alert と売上データ取込み（`/csv-import`）への導線を出す（UI-08-D11）。文は `has_settlement_no` で分ける（§67.9）: false（一度も照合していない）は snapshot required、true（前に照合した後に照合日時が消えた）は snapshot required after restore。占有の件数は出さない
+3. `getPluSlotSummary` を読み、`snapshot_at` があれば「レジの登録状況: {日時}（売上データ取込みで SD を読んだとき。精算 {n} の締め）」を above the fold に 1 行で出す（{n} は `settlement_no`。`settlement_no` が null のときは「。精算 {n} の締め」を出さない。D-183）。日時は `snapshot_at`（DB の時差なしの `YYYY-MM-DDTHH:MM:SS`）を `Date` に通さず、共有 `formatDateTime`（`src/lib/date-time.ts`）で `YYYY-MM-DD HH:mm:ss` にして出す。`snapshot_at` が無ければ、書出しの前に warning の Alert と売上データ取込み（`/csv-import`）への導線を出す（UI-08-D11）。文は `has_settlement_no` で分ける（§67.9）: false（一度も照合していない）は snapshot required、true（前に照合した後に照合日時が消えた）は snapshot required after restore。占有の件数は出さない
 4. `commands.preparePluExport({ mode })` を呼び、`bytes_base64`、memory No. と照合の値（`content_hash`。[33 §16.2](33-biz-plu-export-service.md)）付き prepared rows、`target_product_codes`、`excluded`（要修正一覧）を受け取る。成功後は slot 状態が変わり得るため D-052-C18 の SSOT helper を適用する。`excluded` が空でなければ理由付き一覧を表示し、除外の理由に合う案内を出す（§67.9 の excluded list lead）
 5. native save dialogで保存先を選び、CP932 PLUファイルバイト列を書き込む
 6. 保存キャンセルまたは保存失敗では `confirm_plu_export_saved` を呼ばず、未反映を残す
@@ -49,7 +49,7 @@ function PluExportPage(): JSX.Element
 | REQ-402 / status visibility | UI-08-D6 | PLUファイル保存、保存失敗、キャンセル、未反映解除結果はページ上部の注意文直下に表示し、状態遷移後はページ先頭へスクロールする。ページ全体は既存業務画面と同じ内側余白を持つ。confirm失敗は成功色の保存済み表示に混ぜず、失敗タイトルと再試行導線を持つ別 Alert にする。 | 保存後の `この書出しを未反映から外す` は次操作の要であり、下部に出すと利用者が見落とす。confirm失敗が成功表示に混ざると未反映解除に失敗した事実を見落とす。UI-02/03/04/05 の保存結果 visibility follow-up と DSR-01 の共通レイアウト継承に合わせる。 |
 | REQ-402 / D-028 L3 | UI-08-D10 | 注意情報はページ上部圏に集約する: 要修正一覧（excluded）は状態表示 section の直後・コンテンツ 2 カラムより前に置き、見出しに warning アイコン + 説明 1 行を添える。CV17 回復手順文言は保存完了の成功 Alert に埋めず、warning トーンの独立 Alert（タイトル `PCツールに取り込めなかった場合の回復手順`）とし、restored pending Alert 内にも同文を強調表示する。 | PR #124 L3 の owner 指摘（要修正一覧が最下部でスクロールしないと見えない / 事故防止文言が埋もれている）。安全側の案内は視線が最初に通る場所 + 強調（色のみ不可）で初めて効く。memory feedback-operator-ui-critical-notes-placement、DSR-03（データ安全系 = 上部 Alert 帯）整合。 |
 | REQ-402 / recovery | UI-08-D7 | PLUファイル保存後、未反映解除前に画面遷移・アプリ終了・PC再起動が起きても復帰できるよう、保存済み未確認状態を軽量 `localStorage` に残す。保存するのは `version`、mode、保存先、保存日時、推奨ファイル名、件数、文字コード、exact product_code / memory_no set だけで、ファイル本文や実ファイル内容は保存しない。confirm成功または `破棄して再書出し` で削除する。 | PCツール、SDカード、レジ操作はアプリ外の時間が長く、画面を開きっぱなしにする前提は実運用に合わない。履歴/監査ではないためDBテーブルは作らず、未完了作業の復帰に必要な最小状態だけを保持する。 |
-| REQ-907 / D-117 | UI-08-D11 | 占有は毎日の締めの売上データ取込みで SD を読んだときに自動で照合する（[33 §16.3](33-biz-plu-export-service.md)）。この画面は Z004 を選ぶ step と占有の件数の要約を持たず、最終照合日時を 1 行で出す。一度も照合していなければ、書出しより先に売上データ取込みへの導線を出す。前に照合した後に照合日時が消えて書出しが止まっているとき（restore の後に照合日時が無いとき。33 §16.8）は、同じ導線に、止まった理由と直し方の文を出す（§67.9。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。Diff 件数は `listPluDirty` 件数とし、0 のときだけ Diff を無効化する。 | 店は締めで毎日 SD を PC に差して読む（D-111）ので、店主の操作を 1 つ増やさずに、既存登録を空きと推測しない gate を保てる（SPEC-PLS-D2、D5、D7）。件数の表示を要する反例は無く、競合は商品を未反映に戻す規則が受け持つ（D-117 (5)）。旧形（FilePicker の step、件数の要約、解除待ちの説明）は D-117 で置き換えた。 |
+| REQ-907 / D-117 | UI-08-D11 | 占有は毎日の締めの売上データ取込みで SD を読んだときに自動で照合する（[33 §16.3](33-biz-plu-export-service.md)）。この画面は Z004 を選ぶ step と占有の件数の要約を持たず、最終照合日時と照合した締めの精算回数を 1 行で出す（精算回数は照合の入力の識別で、件数ではない。SD を読み終えた画面〈55 UI-07-D15 (8)〉の「精算 {n}」と同じ数で、2 つの画面が同じ締めを指すと分かる。精算日時はこの画面に残さない。D-183）。一度も照合していなければ、書出しより先に売上データ取込みへの導線を出す。前に照合した後に照合日時が消えて書出しが止まっているとき（restore の後に照合日時が無いとき。33 §16.8）は、同じ導線に、止まった理由と直し方の文を出す（§67.9。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）。Diff 件数は `listPluDirty` 件数とし、0 のときだけ Diff を無効化する。 | 店は締めで毎日 SD を PC に差して読む（D-111）ので、店主の操作を 1 つ増やさずに、既存登録を空きと推測しない gate を保てる（SPEC-PLS-D2、D5、D7）。件数の表示を要する反例は無く、競合は商品を未反映に戻す規則が受け持つ（D-117 (5)）。旧形（FilePicker の step、件数の要約、解除待ちの説明）は D-117 で置き換えた。 |
 
 ## 67.6 Route / Components
 
@@ -59,7 +59,7 @@ function PluExportPage(): JSX.Element
 
 - `PluExportPage`: page orchestration、query/mutation、save dialog、状態分岐
 - `PluDirtySummary`: 差分件数、最終書出し目安、0件空状態
-- `PluRegisterSnapshotPanel`: 最終照合日時の 1 行と、未照合のときの売上データ取込みへの導線（above the fold）
+- `PluRegisterSnapshotPanel`: 最終照合日時と照合した締めの精算回数の 1 行と、未照合のときの売上データ取込みへの導線（above the fold）
 - `PluExportModePanel`: Diff / Full の二択、対象件数、import note（§67.9）
 - `PluDirtyProductTable`: 差分対象商品一覧（`plu_target=1` の商品のみが対象。対象外商品はここに現れない）。商品コード、JANコード、商品名、売価、在庫を表示し、JAN未登録は `未登録` と出す。長さの商品の在庫は m で出す（[共通規則](10-common-rules.md) SPEC-UNIT-D3 の「表示する所」の表の 9 行目）
 - `PluExcludedTable`: prepare 結果の要修正一覧（D-028）。商品コードと理由（JAN未登録 / 13桁でない / チェックディジット不正 / 同一JAN内の価格・税率不一致）を表示し、商品マスタ編集への導線を出す
@@ -85,7 +85,7 @@ function PluExportPage(): JSX.Element
 | Command | Input | Output | UI handling |
 |---|---|---|---|
 | `commands.listPluDirty()` | none | `ProductResponse[]` | 差分対象一覧（`plu_target=1`・`plu_dirty=1`・未廃番、D-028）。0件は空状態でエラーではない |
-| `commands.getPluSlotSummary()` | なし | `snapshot_at`, `has_settlement_no` | 最終照合日時を above the fold に表示。null なら売上データ取込みへの導線（文は `has_settlement_no` で分ける。§67.9） |
+| `commands.getPluSlotSummary()` | なし | `snapshot_at`, `has_settlement_no`, `settlement_no` | 最終照合日時と照合した締めの精算回数（`settlement_no`。照合日時があるときだけ来る）を above the fold に表示。null なら売上データ取込みへの導線（文は `has_settlement_no` で分ける。§67.9） |
 | `commands.preparePluExport({ mode })` | `"diff"` / `"full"` | `bytes_base64`, `suggested_filename`, `content_type`, `encoding`, `count`, `target_product_codes`, `prepared_rows[memory_no, content_hash]`, `excluded` | 未照合は `register_snapshot_required`。`no_free_slot` を含む要修正は生成から除外。slot 予約・external の採用は永続化し、成功後は D-052-C18 の SSOT helper を適用 |
 | `commands.confirmPluExportSaved({ product_codes, prepared_rows })` | prepare結果の `target_product_codes` / `prepared_rows` | `updated_count`, `confirmed_at`, `remaining_products[product_code, name, reason]` | 保存済み確認。成功後は D-052-C14 の SSOT helper を適用。`remaining_products` が空でなければ、`reason` ごとの文で名指しして知らせる |
 
@@ -126,7 +126,7 @@ function PluExportPage(): JSX.Element
 - Full mode label: `全件を書き出す`
 - confirm button: `この書出しを未反映から外す`
 - result note: `アプリで確認できるのはPLUファイル保存までです。PCツールへの取込み、SDカード書出し、レジ読込みは手動で確認してください。`
-- snapshot status: `レジの登録状況: {YYYY-MM-DD HH:mm:ss}（売上データ取込みで SD を読んだとき）`
+- snapshot status: `レジの登録状況: {YYYY-MM-DD HH:mm:ss}（売上データ取込みで SD を読んだとき。精算 {n} の締め）`（{n} は `settlement_no`。桁区切りなし。null のときは `。精算 {n} の締め` を出さない。D-183）。未照合の 2 つの知らせは精算回数を出さない
 - snapshot required（`snapshot_at` が無く `has_settlement_no` が false。一度も照合していない）: `レジの登録状況がまだ読まれていません。売上データ取込みでレジの SD を一度読んでください。` / action `売上データ取込みへ`（warning の Alert。1 文目を title、2 文目を本文にする）
 - snapshot required after restore（`snapshot_at` が無く `has_settlement_no` が true。前に照合した後に照合日時が消えた）: `バックアップから戻した（またはアプリを新しい版にした）ので、今は書き出せません。売上データ取込みでレジの SD を読んでください。読んでも書き出せないときは、次の締め（精算）の後にもう一度読んでください。` / action `売上データ取込みへ`（warning の Alert。1 文目を title、残りを本文にする。今の SD を読めば直る場面がある〈待つ印が無く、今の SD の精算回数が記録より大きいとき〉ので、まず読むことを案内し、だめなとき〈記録と同じ精算の SD は照合しない。新しい PC に戻した後は待つ印があり、最初に読んだ SD では精算回数を覚えるだけで照合しない。33 §16.3 手順 2〉の次の締めを添える〈owner の決定、repo 外の回答台帳 TD-976〉。この状態になるのは、restore の後に照合日時が無いとき〈71 §71.7 ステップ 6a の表の、1 組を引き継がない行と、復元の前の DB に照合日時が無かった引き継ぐ行。1 組を引き継いで照合日時がある restore の後は、この知らせは出ず、書出しは止まらない〉と、精算回数の記録がある DB の照合日時を migration が消した後で、文は両方に当たる形にする。精算回数の key の無い backup を新しい PC に戻した後は、最初の SD を読むまで snapshot required の側になる。[22 §24](22-mnt-migration.md) の migration は、前の版の DB が精算回数の key を持たないので snapshot required の側になる。owner の決定 2026-11-28、repo 外の回答台帳 TD-954）
 - failure note before confirm: `PCツールに取り込めなかった場合は、差分または全件を書き出し直してください。前に保存したファイルは取り込まないでください（保存の後にレジの登録状況が変わっていると、レジの登録を上書きします）。`（UI-08-D10: 独立 warning Alert と restored pending Alert の両方に出る 1 つの文字列）
@@ -171,7 +171,7 @@ UI-08 implementation PRでは Windows native L3 と外部手順確認を必須�
 - Diff 0件 / Diffあり / Full の表示差
 - native save dialogで推奨ファイル名 `PLU_{YYYYMMDD}.txt` が出る
 - 保存キャンセル時に未反映が消えない
-- 締めの売上データ取込みで SD を読んだ後、この画面の最終照合日時がその読取りの時刻になる。未照合の DB では売上データ取込みへの導線が出て、書出しが拒まれる
+- 締めの売上データ取込みで SD を読んだ後、この画面の最終照合日時がその読取りの時刻になり、「精算 {n} の締め」が SD を読み終えた画面の「精算 {n}」と同じ数になる（D-183）。未照合の DB では売上データ取込みへの導線が出て、書出しが拒まれる
 - 保存後、confirm前なら同じ memory No. で Diff / Full を再書出しでき、どちらも CV17 へ投入できる
 - 保存後確認ボタンと保存失敗時の再保存導線がページ上部に見える
 - 保存後、画面遷移またはアプリ再起動相当の再表示でも `保存済みで未確認のPLU書出しがあります` がページ上部に出て、保存先・件数・文字コードを確認できる

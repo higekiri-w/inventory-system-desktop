@@ -132,7 +132,7 @@ Non-scope の file: `src-tauri/src/io/z004_parser.rs`（`settled_at` は今あ�
 |---|---|---|---|---|
 | AC1 照合した締めの値 | 前回の照合・窓の別の Z004・PC の時計の値を返す | unit（Rust） | `test_refresh_plu_register_snapshot_from_sd_req907_refreshed_returns_selected_settlement` | 返す精算回数・精算日時を最大の 1 本でなく最初・最後に読んだ Z004 から取るとき（mutation: 選んだ bytes と別の bytes のメタを返す） |
 | AC1 精算日時の欠け | 時刻の壊れた Z004 で照合をやめる・空の日時を返す | unit（Rust） | 同じ test の時刻の壊れた行 | `settled_at` が `None` のときに `Unchanged` にするか `Some("")` を返すとき |
-| AC2 既に照合済みと照合していない等しい SD の分け | 照合日時の無い DB・待つ印で既に照合済みを返す | unit（Rust） | `test_refresh_plu_register_snapshot_from_sd_req907_equal_settlement_no_is_current_only_with_snapshot_at` | 等しいときの分岐で照合日時を見ないとき（mutation: 照合日時の検査を外す） |
+| AC2 既に照合済みと照合していない等しい SD の分け | 照合日時の無い DB・待つ印で既に照合済みを返す | unit（Rust） | `test_refresh_plu_register_snapshot_from_sd_req907_equal_settlement_no_is_current_only_with_snapshot_at` | 同じ読取り内で最大の精算回数が key と等しいときの分岐で照合日時を見ないとき（mutation: 照合日時の検査を外す。別々の読取りの Z004 の内容は比べない。33 §16.3 手順 3・D-183 の Guarantee range） |
 | AC2 状態を変えない | 既に照合済みで枠・key・操作ログを書く | unit（Rust） | 同じ test の前後の比べ | 既に照合済みで TX を開いて書くとき |
 | AC3 summary の精算回数 | 未照合・restore の後に番号を出す、§67.9 の場合分けが変わる | unit（Rust） | `test_get_plu_slot_summary_req907_settlement_no_only_with_snapshot_at` | 照合日時が無いのに `settlement_no` を返すとき、読めない key で `Some` を返すとき、`has_settlement_no` の意味を変えるとき（restore の test の assert が落ちる） |
 | AC4 scan の応答 | 照合の結果が wire に載らない・`Err` で scan が失敗する | unit（Rust、CMD） | `test_scan_register_sd_req907_refreshes_snapshot_and_reports_skipped_older`（照合した・既に照合済み・古い SD・ほかの 4 つの結果に広げる） | 応答の field が照合の結果と食い違うとき |

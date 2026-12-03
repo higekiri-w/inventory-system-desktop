@@ -261,7 +261,7 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 
 **【状態管理】**
 - 書出しモード（'diff' / 'full'）。既定は 'diff'
-- レジ登録状況（未照合 / 最終照合日時。照合は売上データ取込みの SD の読取りで自動、D-117）
+- レジ登録状況（照合は売上データ取込みの SD の読取りで自動、D-117。表示は [67](../function-design/67-ui-plu-export.md) UI-08-D11）
 - 差分対象商品（CMD-08 list_plu_dirty）
 - 書出し準備結果（bytes_base64, suggested_filename, target_product_codes, prepared_rows[memory_no, content_hash], count, excluded）
 - 保存状態（'idle' / 'preparing' / 'save_dialog' / 'saved' / 'confirming_exported' / 'confirmed' / 'error'）
@@ -273,7 +273,7 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 - TSV保存後、利用者が「この書出しを未反映から外す」を明示実行 → CMD-08 confirm_plu_export_saved
 
 **【利用者操作フロー】**
-1. 未照合なら売上データ取込みへの導線を先に出す（文は、一度も照合していないときと、restore の後に書出しが止まっているときで分ける。67 §67.9）。最終照合日時は above the fold に 1 行で表示する
+1. レジの登録状況の 1 行と、未照合のときの売上データ取込みへの導線を above the fold に出す（文と出し分けは 67 UI-08-D11・§67.9）
 2. Diff / Full を選び、対象件数、保存後に必要なPCツール/SDカード/レジ操作を確認する
 3. `prepare_plu_export` でTSVを生成し、Tauri native save dialog で保存先を選ぶ
 4. 保存失敗またはキャンセル時は `plu_dirty` を変更せず、再保存・再生成できる
