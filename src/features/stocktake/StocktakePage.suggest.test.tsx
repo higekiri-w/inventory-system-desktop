@@ -197,8 +197,9 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
     expect(mockInvalidateAndClose.mock.invocationCallOrder[0]).toBeLessThan(
       mockComplete.mock.invocationCallOrder[0],
     );
+    // 確定中は窓が開いたまま（窓の外は aria-hidden）なので、hidden も引いて候補が DOM から消えたことを見る
     await waitFor(() => {
-      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument();
     });
   });
 

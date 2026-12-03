@@ -1,8 +1,18 @@
-import { AlertCircle, Ban, CheckCircle2, CircleDashed, ListChecks, Loader2 } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  CircleDashed,
+  ListChecks,
+  Loader2,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SettlementNoticeList } from "@/features/csv-import/components/PreviewStep";
+import { RecheckTargets } from "@/features/csv-import/components/ResultStep";
 import type {
   DailyReportSdScan,
   EjImportResult,
@@ -15,12 +25,36 @@ import { formatMoney } from "./DailyReportRollbackConfirmDialog";
 /// 55 UI-07-D17: 締めの一括取込みの操作と結果と、控えの画面（UI-09c）への link。
 /// 状態は色だけで示さず、日本語の label と icon を併用する
 
-/** 押せる条件: 日報の NotImported が 1 件以上か、EJ の 4 つの数のどれかが 1 以上 */
+/** 押せる条件: 日報の NotImported が 1 件以上か、EJ の 4 つの数か Z004 の 2 つの数のどれかが 1 以上 */
 export function canBulkImport(scan: DailyReportSdScan): boolean {
   const ej = scan.ej;
   return (
     scan.candidates.some((candidate) => candidate.status === "NotImported") ||
-    (ej !== null && ej.new_count + ej.held_count + ej.conflict_count + ej.unreadable_file_count > 0)
+    (ej !== null &&
+      ej.new_count + ej.held_count + ej.conflict_count + ej.unreadable_file_count > 0) ||
+    scan.z004_new_count + scan.z004_unreadable_count > 0
+  );
+}
+
+/** 一覧の下の Z004 の行（EJ の行と同じ形。TD-997）と読めない Z004 の文（0 は出さない） */
+export function SdZ004SummaryLine({
+  newCount,
+  unreadableCount,
+}: {
+  newCount: number;
+  unreadableCount: number;
+}) {
+  return (
+    <div className="space-y-1 text-sm" aria-label="商品別の売上（Z004）">
+      <p>
+        {newCount > 0
+          ? `商品別の売上（Z004）: 取り込める売上 ${newCount.toLocaleString()} 本`
+          : "商品別の売上（Z004）: 新しい売上はありません"}
+      </p>
+      {unreadableCount > 0 && (
+        <p>{`読めない商品別の売上（Z004）のファイルが ${unreadableCount.toLocaleString()} 本あります`}</p>
+      )}
+    </div>
   );
 }
 
@@ -57,6 +91,7 @@ const OUTCOME_LABEL: Record<
   { label: string; icon: ReactNode }
 > = {
   ImportedDailyReport: { label: "取り込みました", icon: <CheckCircle2 aria-hidden="true" /> },
+  ImportedZ004: { label: "取り込みました", icon: <CheckCircle2 aria-hidden="true" /> },
   Skipped: { label: "取り込みませんでした", icon: <Ban aria-hidden="true" /> },
   NeedsIndividualConfirmation: {
     label: "1 件ずつ確かめてください",
@@ -193,16 +228,50 @@ function ItemRow({
 }) {
   const { outcome, source } = item;
   if (outcome.type === "ImportedEj") return null;
-  const status = OUTCOME_LABEL[outcome.type];
-  const date = source.type === "DailyReport" ? (source.report_date ?? "日付の読めない日報") : "";
+  // 取り込まなかった行のある Z004 を「取り込みました」と出さない（読み直しでは同じ hash で二度と出ない）
+  const partial = outcome.type === "ImportedZ004" && outcome.status === "completed_partial";
+  const status = partial
+    ? { label: "一部を取り込みました", icon: <AlertTriangle aria-hidden="true" /> }
+    : OUTCOME_LABEL[outcome.type];
+  const title =
+    source.type === "DailyReport"
+      ? `日報 ${source.report_date ?? "日付の読めない日報"}`
+      : source.type === "Z004"
+        ? `商品別の売上（Z004） ${source.settlement_date ?? source.sd_relative_path.split("\\").pop() ?? ""}`
+        : "";
   return (
     <li className="space-y-1 p-3 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="font-medium">{`日報 ${date}`}</span>
+        <span className="font-medium">{title}</span>
         <Label icon={status.icon} label={status.label} />
       </div>
       {outcome.type === "ImportedDailyReport" && (
         <p>{`総売上 ${formatMoney(outcome.gross_amount)} / 純売上 ${formatMoney(outcome.net_amount)}`}</p>
+      )}
+      {outcome.type === "ImportedZ004" && (
+        <>
+          <p>{`${outcome.total_items.toLocaleString()} 件 / 合計 ${formatMoney(outcome.total_amount)}`}</p>
+          {partial && (
+            <p className="flex flex-wrap items-center gap-x-2">
+              <span>{`取り込まなかった行が ${outcome.skipped_count.toLocaleString()} 件あります`}</span>
+              <Link
+                to="/csv-import/records/$importId"
+                params={{ importId: String(outcome.csv_import_id) }}
+                search={{ returnTo: "/csv-import?tab=daily-report" }}
+                className="text-primary underline underline-offset-4"
+              >
+                取り込まなかった行を見る
+              </Link>
+            </p>
+          )}
+          {(outcome.settlement_gaps.length > 0 || outcome.settlement_date_after_today) && (
+            <SettlementNoticeList
+              gaps={outcome.settlement_gaps}
+              dateAfterToday={outcome.settlement_date_after_today}
+            />
+          )}
+          <RecheckTargets targets={outcome.recheck_targets} />
+        </>
       )}
       {(outcome.type === "Skipped" || outcome.type === "Failed") && <p>{outcome.message}</p>}
       {outcome.type === "NeedsIndividualConfirmation" && source.type === "DailyReport" && (
@@ -294,7 +363,11 @@ export function SdBulkImport({
                 </li>
               ) : (
                 <ItemRow
-                  key={item.source.candidate_key}
+                  key={
+                    item.source.type === "DailyReport"
+                      ? item.source.candidate_key
+                      : item.source.sd_relative_path
+                  }
                   item={item}
                   busy={busy}
                   onConfirmCandidate={onConfirmCandidate}

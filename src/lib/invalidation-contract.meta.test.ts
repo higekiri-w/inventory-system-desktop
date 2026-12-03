@@ -105,4 +105,16 @@ describe("UI-07 D-052 invalidation SSOT shape", () => {
       expect(new Set(entry.map((key) => JSON.stringify(key))).size).toBe(entry.length);
     }
   });
+
+  it("REQ-401 U5: C26 is the duplicate-free union of C10, the receipts prefix and C8 (55 UI-07-D17)", () => {
+    const keys = (entry: readonly (readonly unknown[])[]) =>
+      entry.map((key) => JSON.stringify(key));
+    const union = new Set([
+      ...keys(d052InvalidationOracle.dailyReportImport()),
+      ...keys(d052InvalidationOracle.ejImport()),
+      ...keys(d052InvalidationOracle.csvImportCommit()),
+    ]);
+    expect(keys(d052InvalidationOracle.sdBulkImport()).sort()).toEqual([...union].sort());
+    expect(keys(invalidationContract.sdBulkImport()).sort()).toEqual([...union].sort());
+  });
 });
