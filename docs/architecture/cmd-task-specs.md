@@ -78,7 +78,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| scan_register_sd | selected_path?（None = 自動で探す） | BIZ-08 §37.9 | RegisterSdScanResponse（scan, scan_token）。読んだ bytes は AppState の scan cache（30 分）に置く（CMD-12-D1、D-111） |
+| scan_register_sd | selected_path?（None = 自動で探す） | BIZ-08 §37.9、BIZ-04 占有の照合（33 §16.3） | RegisterSdScanResponse（field は 45 §45.6a）。読んだ bytes は AppState の scan cache（30 分）に置く（CMD-12-D1、D-111） |
 | parse_and_validate_daily_report_from_sd | scan_token, candidate_key | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | parse_and_validate_daily_report | DailyReportSourceFile[]（filename, file_bytes） | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | commit_daily_report_import | CommitDailyReportRequest（preview_token, additional_import_confirmed） | BIZ-08 Stage4 | DailyReportImportResult（daily_report_import_id, status, report_date, warning_count） |
@@ -95,7 +95,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at・has_settlement_no。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
+| get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at・has_settlement_no・settlement_no。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
 | prepare_plu_export | ExportMode（'full' / 'diff'） | BIZ-04 | PluExportPreparedResult（tsv_output, count, target_product_codes, prepared_rows[memory_no, content_hash], excluded〈no_free_slot含む〉） |
 | confirm_plu_export_saved | product_codes[], prepared_rows[memory_no, content_hash] | BIZ-04 | PluExportConfirmResult（updated_count, confirmed_at, remaining_products〈保存した行が今の商品と合わず未反映に残した商品。理由つき〉） |
 | list_plu_dirty | なし | BIZ-04経由 | Vec\<ProductResponse\>（plu_target=1・plu_dirty=1・未廃番の商品一覧。D-028） |

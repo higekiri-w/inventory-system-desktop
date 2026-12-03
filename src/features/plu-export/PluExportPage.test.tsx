@@ -146,6 +146,7 @@ function mockDefaultCommands() {
     data: {
       snapshot_at: "2026-08-18T12:00:00",
       has_settlement_no: true,
+      settlement_no: 130,
     },
   });
 }
@@ -327,7 +328,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(await screen.findByText(/^レジの登録状況: /)).toBeInTheDocument();
     mockGetPluSlotSummary.mockResolvedValue({
       status: "ok",
-      data: { snapshot_at: null, has_settlement_no: true },
+      data: { snapshot_at: null, has_settlement_no: true, settlement_no: null },
     });
     await user.click(screen.getByRole("button", { name: "差分を書き出す" }));
 
@@ -439,6 +440,8 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
         data: {
           snapshot_at: "2026-08-20T17:34:05",
           has_settlement_no: true,
+          // 照合日時はあるが key を整数として読めない DB（DR-3）: 精算回数の無い今の文
+          settlement_no: null,
         },
       });
 
@@ -1070,7 +1073,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
   it("REQ-907 / UI-08-D11: 一度も照合していないときは warning と売上データ取込みへの導線を出し、書出しへ進めない", async () => {
     mockGetPluSlotSummary.mockResolvedValue({
       status: "ok",
-      data: { snapshot_at: null, has_settlement_no: false },
+      data: { snapshot_at: null, has_settlement_no: false, settlement_no: null },
     });
 
     renderWithClient(<PluExportPage />);
@@ -1092,6 +1095,8 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(mockPreparePluExport).not.toHaveBeenCalled();
     expect(screen.queryByText(/^レジの登録状況: /)).not.toBeInTheDocument();
     expect(screen.queryByText(/バックアップから戻した/)).not.toBeInTheDocument();
+    // 未照合の知らせは精算回数を出さない（D-183）
+    expect(screen.queryByText(/精算 \d/)).not.toBeInTheDocument();
   });
 
   it("REQ-907 / UI-08-D11: バックアップから戻した後（照合日時が無く、精算回数の記録がある）は、止まった理由と直し方を出し、書出しへ進めない", async () => {
@@ -1099,7 +1104,7 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     // まず読むことを案内し、だめなとき（同じ精算の SD は照合しない）の次の締めを添える
     mockGetPluSlotSummary.mockResolvedValue({
       status: "ok",
-      data: { snapshot_at: null, has_settlement_no: true },
+      data: { snapshot_at: null, has_settlement_no: true, settlement_no: null },
     });
 
     renderWithClient(<PluExportPage />);
@@ -1123,20 +1128,22 @@ describe("PluExportPage (UI-08 / REQ-402)", () => {
     expect(
       screen.queryByText("売上データ取込みでレジの SD を一度読んでください。"),
     ).not.toBeInTheDocument();
+    // key があっても照合日時が無いので、精算回数を出さない（D-183、DR-3）
+    expect(screen.queryByText(/精算 \d/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "差分を書き出す" })).toBeDisabled();
     await userEvent.setup().click(screen.getByRole("button", { name: "全件" }));
     expect(screen.getByRole("button", { name: "全件を書き出す" })).toBeDisabled();
     expect(mockPreparePluExport).not.toHaveBeenCalled();
   });
 
-  it("REQ-907 / UI-08-D11: 照合済みでは最終照合日時の 1 行だけを出し、Z004 を選ぶ step と件数の要約を持たない", async () => {
+  it("REQ-907 / UI-08-D11 / D-183: 照合済みでは最終照合日時と照合した締めの精算回数の 1 行だけを出し、Z004 を選ぶ step と件数の要約を持たない", async () => {
     renderWithClient(<PluExportPage />);
 
-    expect(
-      await screen.findByText(
-        "レジの登録状況: 2026-08-18 12:00:00（売上データ取込みで SD を読んだとき）",
-      ),
-    ).toBeInTheDocument();
+    const line = await screen.findByText(
+      "レジの登録状況: 2026-08-18 12:00:00（売上データ取込みで SD を読んだとき。精算 130 の締め）",
+    );
+    expect(line).toBeInTheDocument();
+    expect(screen.getAllByText(/^レジの登録状況: /)).toEqual([line]);
     expect(screen.queryByText("レジの登録状況がまだ読まれていません")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "売上データ取込みへ" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /レジ登録状況/ })).not.toBeInTheDocument();

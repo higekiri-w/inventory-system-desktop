@@ -87,15 +87,29 @@ pub struct PluRegisterSnapshotSummary {
     pub snapshot_at: Option<String>,
     /// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
     pub has_settlement_no: bool,
+    /// 最後に照合した締めの精算回数。照合日時があり key を整数として読めるときだけ Some（UI-08-D11）
+    pub settlement_no: Option<i64>,
 }
 
-/// SD の読取りの後の照合の結果（33 §16.3）
-#[derive(Debug, Clone)]
+/// 照合に使った締め（33 §16.3 手順 2 で選んだ 1 本の Z004 の精算の識別メタ）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PluRegisterSnapshotSettlement {
+    pub settlement_no: i64,
+    /// IO-02 の `settled_at`（`YYYY-MM-DDTHH:MM`、レジの時計）。読めなければ None
+    pub settled_at: Option<String>,
+}
+
+/// SD の読取りの後の照合の結果（33 §16.3。wire は `kind` で分ける。45 §45.6a 手順 2a）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluRegisterSnapshotRefresh {
-    Refreshed(PluRegisterSnapshotSummary),
+    /// 選んだ締めで照合した
+    Refreshed(PluRegisterSnapshotSettlement),
+    /// 選んだ締めは照合日時のある前回の照合と同じ精算回数で、照合し直さなかった（今の照合がこの締めのもの）
+    AlreadyCurrent(PluRegisterSnapshotSettlement),
     /// 選んだ Z004 の精算回数が前回の照合より小さくて照合しなかった
     SkippedOlder,
-    /// ほかの照合しないとき・使える Z004 が無いとき
+    /// ほかの照合しないとき・使える Z004 が無いとき（CMD は照合の失敗もこれにする）
     Unchanged,
 }
 
@@ -142,24 +156,27 @@ pub fn refresh_plu_register_snapshot_from_sd(
     z004_files: &[Vec<u8>],
 ) -> Result<PluRegisterSnapshotRefresh, BizError> {
     // 手順 1〜2: 精算回数を読めた中の最大の 1 本。同じ値で bytes が違えば照合しない
-    let mut best: Option<(i64, &[u8])> = None;
+    let mut best: Option<(PluRegisterSnapshotSettlement, &[u8])> = None;
     let mut ambiguous = false;
     for bytes in z004_files {
-        let Some(settlement_no) = read_settlement_no(bytes) else {
+        let Some(settlement) = read_settlement(bytes) else {
             continue;
         };
-        match best {
-            Some((max, _)) if settlement_no < max => {}
-            Some((max, kept)) if settlement_no == max => ambiguous |= kept != bytes.as_slice(),
+        match &best {
+            Some((max, _)) if settlement.settlement_no < max.settlement_no => {}
+            Some((max, kept)) if settlement.settlement_no == max.settlement_no => {
+                ambiguous |= *kept != bytes.as_slice()
+            }
             _ => {
-                best = Some((settlement_no, bytes.as_slice()));
+                best = Some((settlement, bytes.as_slice()));
                 ambiguous = false;
             }
         }
     }
-    let Some((settlement_no, bytes)) = best else {
+    let Some((settlement, bytes)) = best else {
         return Ok(PluRegisterSnapshotRefresh::Unchanged);
     };
+    let settlement_no = settlement.settlement_no;
     if ambiguous {
         tracing::warn!(
             settlement_no,
@@ -204,12 +221,16 @@ pub fn refresh_plu_register_snapshot_from_sd(
     }
     // 既に写した観測。confirm したばかりの枠を、書込みの前の Z004 で未反映へ戻さない。
     // 照合日時が無い（引き継がなかった restore の後・migration の後）ときも照合しない: backup の後に
-    // レジへ書いた枠は、同じ精算の Z004 に写っていないので、照合すると空きと見て別の商品に割り当てうる
+    // レジへ書いた枠は、同じ精算の Z004 に写っていないので、照合すると空きと見て別の商品に割り当てうる。
+    // 照合日時があれば key は最後に照合した精算回数なので、今の照合がこの締めのもの（33 §16.3 手順 2、D-183）
     if previous == Some(settlement_no) {
-        return Ok(PluRegisterSnapshotRefresh::Unchanged);
+        return Ok(match system_repo::get_setting(conn, SNAPSHOT_AT_KEY)? {
+            Some(_) => PluRegisterSnapshotRefresh::AlreadyCurrent(settlement),
+            None => PluRegisterSnapshotRefresh::Unchanged,
+        });
     }
-    import_plu_register_snapshot(conn, bytes, settlement_no)
-        .map(PluRegisterSnapshotRefresh::Refreshed)
+    import_plu_register_snapshot(conn, bytes, settlement_no)?;
+    Ok(PluRegisterSnapshotRefresh::Refreshed(settlement))
 }
 
 /// 照合の本体（33 §16.3 の表）。1 つの TX で枠・app_settings・操作ログを書く
@@ -217,7 +238,7 @@ fn import_plu_register_snapshot(
     conn: &mut DbConnection,
     raw_bytes: &[u8],
     settlement_no: i64,
-) -> Result<PluRegisterSnapshotSummary, BizError> {
+) -> Result<(), BizError> {
     let observed = z004_parser::parse_plu_register_snapshot(raw_bytes)
         .map_err(|error| BizError::ImportError(error.to_string()))?;
     let snapshot_at = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -339,17 +360,21 @@ fn import_plu_register_snapshot(
             ),
         },
     )?;
-    tx.commit().map_err(db_tx_error)?;
-    Ok(PluRegisterSnapshotSummary {
-        snapshot_at: Some(snapshot_at),
-        has_settlement_no: true,
-    })
+    tx.commit().map_err(db_tx_error)
 }
 
 pub fn get_plu_slot_summary(conn: &DbConnection) -> Result<PluRegisterSnapshotSummary, BizError> {
+    let snapshot_at = system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?;
+    let key = system_repo::get_setting(conn, SNAPSHOT_SETTLEMENT_NO_KEY)?;
+    // 照合日時が無ければ key は照合した締めとは限らない（restore の後・待つ印で覚えただけ。DR-3）
+    let settlement_no = snapshot_at
+        .as_ref()
+        .and(key.as_deref())
+        .and_then(parse_settlement_no);
     Ok(PluRegisterSnapshotSummary {
-        snapshot_at: system_repo::get_setting(conn, SNAPSHOT_AT_KEY)?,
-        has_settlement_no: system_repo::get_setting(conn, SNAPSHOT_SETTLEMENT_NO_KEY)?.is_some(),
+        snapshot_at,
+        has_settlement_no: key.is_some(),
+        settlement_no,
     })
 }
 
@@ -756,10 +781,13 @@ fn format_error(error: plu_formatter::PluFormatError) -> BizError {
     BizError::ExportError(format!("PLUファイルの生成に失敗しました: {}", error))
 }
 
-/// 精算回数（IO-02 の精算の識別メタ）。読めない bytes・読めない値は None
-fn read_settlement_no(bytes: &[u8]) -> Option<i64> {
+/// 精算回数と精算日時（IO-02 の精算の識別メタ）。読めない bytes・読めない精算回数は None
+fn read_settlement(bytes: &[u8]) -> Option<PluRegisterSnapshotSettlement> {
     let metadata = z004_parser::parse_z004(bytes).ok()?.settlement_metadata?;
-    parse_settlement_no(&metadata.settlement_no?)
+    Some(PluRegisterSnapshotSettlement {
+        settlement_no: parse_settlement_no(metadata.settlement_no.as_deref()?)?,
+        settled_at: metadata.settled_at,
+    })
 }
 
 fn build_all_excluded_message(excluded: &[PluExcludedProduct]) -> String {
@@ -1103,7 +1131,7 @@ pub(crate) mod tests {
         );
         let untouched_free = slot(&conn, 238);
 
-        let summary = import_plu_register_snapshot(
+        import_plu_register_snapshot(
             &mut conn,
             &snapshot_bytes(
                 "0042",
@@ -1184,15 +1212,13 @@ pub(crate) mod tests {
             assert_eq!(plu_dirty(&conn, product_code), expected, "{product_code}");
         }
 
+        let summary = get_plu_slot_summary(&conn).unwrap();
         assert_eq!(
             summary.snapshot_at,
             system_repo::get_setting(&conn, SNAPSHOT_AT_KEY).unwrap()
         );
         assert!(summary.snapshot_at.is_some());
-        assert_eq!(
-            get_plu_slot_summary(&conn).unwrap().snapshot_at,
-            summary.snapshot_at
-        );
+        assert_eq!(summary.settlement_no, Some(42));
         assert_eq!(
             system_repo::get_setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY)
                 .unwrap()
@@ -1297,7 +1323,7 @@ pub(crate) mod tests {
     #[test]
     fn test_refresh_plu_register_snapshot_from_sd_req907_key_comparison() {
         // REQ-907 / 33 §16.3 手順 2〜3: key が無い・より大きいときだけ照合する。ほかは何も変えない
-        // （等しいときは照合日時の有無に依らない。照合日時が無い側は not_carried_restore の test）
+        // （等しいときは照合日時の有無で結果の種類だけが分かれる。equal_settlement_no_is_current_only_with_snapshot_at の test）
         let (_dir, mut conn) = setup_test_db();
         let file = |settlement_no: &str| {
             vec![snapshot_bytes(
@@ -1319,7 +1345,9 @@ pub(crate) mod tests {
         let unchanged: fn(&PluRegisterSnapshotRefresh) -> bool =
             |refresh| matches!(refresh, PluRegisterSnapshotRefresh::Unchanged);
         let cases: [Case; 4] = [
-            ("等しい", file("0010"), unchanged),
+            ("等しい", file("0010"), |refresh| {
+                matches!(refresh, PluRegisterSnapshotRefresh::AlreadyCurrent(_))
+            }),
             ("小さい", file("0009"), |refresh| {
                 matches!(refresh, PluRegisterSnapshotRefresh::SkippedOlder)
             }),
@@ -1353,6 +1381,131 @@ pub(crate) mod tests {
             &refresh_plu_register_snapshot_from_sd(&mut conn, &file("0099")).unwrap()
         ));
         assert_eq!(reconcile_state(&conn), before);
+    }
+
+    /// `snapshot_bytes` の「時刻」行の値を置き換える（ほかの行に `18:30` は無い）
+    fn snapshot_bytes_at(settlement_no: &str, time: &str, codes: &[(i64, String)]) -> Vec<u8> {
+        let bytes = snapshot_bytes(settlement_no, codes);
+        let (text, _, _) = encoding_rs::SHIFT_JIS.decode(&bytes);
+        let text = text.replacen("\"18:30\"", &format!("\"{time}\""), 1);
+        encoding_rs::SHIFT_JIS.encode(&text).0.into_owned()
+    }
+
+    fn settlement(settlement_no: i64, settled_at: Option<&str>) -> PluRegisterSnapshotSettlement {
+        PluRegisterSnapshotSettlement {
+            settlement_no,
+            settled_at: settled_at.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn test_refresh_plu_register_snapshot_from_sd_req907_refreshed_returns_selected_settlement() {
+        // REQ-907 / 33 §16.3 手順 2（D-183 の AC1）: 照合した結果は、選んだ最大の 1 本の精算回数と精算日時を返す
+        // （窓のほかの Z004・前回の照合の値でない）。時刻の壊れた Z004 でも照合は成り立ち、精算日時だけが None
+        let (_dir, mut conn) = setup_test_db();
+        let files = vec![
+            snapshot_bytes_at("0003", "17:00", &[]),
+            snapshot_bytes_at("0010", "19:05", &[(300, "NEW-10".to_string())]),
+            snapshot_bytes_at("0007", "20:00", &[]),
+        ];
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &files).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(settlement(10, Some("2026-08-15T19:05")))
+        );
+        assert_eq!(slot(&conn, 300).scanning_code.as_deref(), Some("NEW-10"));
+
+        let broken = vec![
+            snapshot_bytes_at("0011", "25:00", &[(301, "NEW-11".to_string())]),
+            snapshot_bytes_at("0010", "19:05", &[]),
+        ];
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &broken).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(settlement(11, None))
+        );
+        assert_eq!(slot(&conn, 301).scanning_code.as_deref(), Some("NEW-11"));
+        assert_eq!(
+            setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY).as_deref(),
+            Some("11")
+        );
+    }
+
+    #[test]
+    fn test_refresh_plu_register_snapshot_from_sd_req907_equal_settlement_no_is_current_only_with_snapshot_at(
+    ) {
+        // REQ-907 / 33 §16.3 手順 2（D-183 の AC2、O3）: 選んだ精算回数が key と等しく照合日時があるときだけ既に照合済みで、
+        // 照合した締めの値を返し、何も書かない。照合日時が無い等しい SD・待つ印・同じ精算回数で中身の違う Z004 は Unchanged
+        let (_dir, mut conn) = setup_test_db();
+        let sd = |time: &str| vec![snapshot_bytes_at("0042", time, &occupied_217())];
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("17:30")).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+
+        // 照合日時がある: 既に照合済み。値は今回の読取りで選んだ 1 本のもの
+        let before = reconcile_state(&conn);
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("17:31")).unwrap(),
+            PluRegisterSnapshotRefresh::AlreadyCurrent(settlement(42, Some("2026-08-15T17:31")))
+        );
+        assert_eq!(reconcile_state(&conn), before);
+
+        // 同じ読取りの中に同じ精算回数で中身の違う Z004: 照合しない
+        let ambiguous = vec![
+            snapshot_bytes_at("0042", "17:30", &[]),
+            sd("17:30").remove(0),
+        ];
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &ambiguous).unwrap(),
+            PluRegisterSnapshotRefresh::Unchanged
+        );
+        assert_eq!(reconcile_state(&conn), before);
+
+        // 照合日時が無い（引き継がなかった restore の後・migration の後）: 照合していないので Unchanged
+        system_repo::delete_setting(&conn, SNAPSHOT_AT_KEY).unwrap();
+        let before = reconcile_state(&conn);
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("17:30")).unwrap(),
+            PluRegisterSnapshotRefresh::Unchanged
+        );
+        assert_eq!(reconcile_state(&conn), before);
+
+        // 待つ印で等しい精算回数を読む: 待つ印を消すだけで Unchanged
+        system_repo::upsert_setting(&conn, SNAPSHOT_WAIT_NEXT_CLOSE_KEY, "").unwrap();
+        assert_eq!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd("17:30")).unwrap(),
+            PluRegisterSnapshotRefresh::Unchanged
+        );
+        assert_eq!(setting(&conn, SNAPSHOT_AT_KEY), None);
+    }
+
+    #[test]
+    fn test_get_plu_slot_summary_req907_settlement_no_only_with_snapshot_at() {
+        // REQ-907 / 33 §16.2（D-183 の AC3、DR-3）: settlement_no は照合日時があり key を整数として読めるときだけ Some。
+        // has_settlement_no は key があるかのまま（67 §67.9 の場合分け）
+        let (_dir, mut conn) = setup_test_db();
+        let summary = |conn: &DbConnection| {
+            let summary = get_plu_slot_summary(conn).unwrap();
+            (
+                summary.snapshot_at.is_some(),
+                summary.has_settlement_no,
+                summary.settlement_no,
+            )
+        };
+        // 一度も照合していない
+        assert_eq!(summary(&conn), (false, false, None));
+
+        // 照合した
+        read_sd(&mut conn, "0042", &[]);
+        assert_eq!(summary(&conn), (true, true, Some(42)));
+
+        // key が整数として読めない（開発者が key を壊したとき）
+        system_repo::upsert_setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY, "4x").unwrap();
+        assert_eq!(summary(&conn), (true, true, None));
+
+        // 照合日時が無い（restore の後・migration の後・待つ印で覚えただけ）
+        system_repo::upsert_setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY, "43").unwrap();
+        system_repo::delete_setting(&conn, SNAPSHOT_AT_KEY).unwrap();
+        assert_eq!(summary(&conn), (false, true, None));
     }
 
     /// 今の DB の backup を作り、その path を返す（file 名は秒までなので、backup ごとに別の folder に置く）
@@ -1573,9 +1726,13 @@ pub(crate) mod tests {
 
         assert_eq!(record(&conn), before_restore);
         let before = reconcile_state(&conn);
+        // 1 組（照合日時つき）を引き継いだので、今の照合はこの締めのもの（D-183）
         assert!(matches!(
             read_sd(&mut conn, "0042", &[]),
-            PluRegisterSnapshotRefresh::Unchanged
+            PluRegisterSnapshotRefresh::AlreadyCurrent(PluRegisterSnapshotSettlement {
+                settlement_no: 42,
+                ..
+            })
         ));
         assert_eq!(reconcile_state(&conn), before);
         let a_slot = slot(&conn, 217);

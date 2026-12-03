@@ -527,7 +527,11 @@ describe("useDailyReportImportFlow_req401", () => {
           ej: null,
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: true,
+        plu_snapshot: {
+          kind: "already_current",
+          settlement_no: 130,
+          settled_at: "2026-02-20T17:30",
+        },
       },
     });
     act(() => {
@@ -536,7 +540,15 @@ describe("useDailyReportImportFlow_req401", () => {
     await waitFor(() => {
       expect(result.current.state.status).toBe("sd_list");
     });
-    expect(result.current.state).toMatchObject({ scan: { plu_snapshot_skipped_older: true } });
+    expect(result.current.state).toMatchObject({
+      scan: {
+        plu_snapshot: {
+          kind: "already_current",
+          settlement_no: 130,
+          settled_at: "2026-02-20T17:30",
+        },
+      },
+    });
     await waitFor(() => {
       expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.registerSdScan());
     });
@@ -583,7 +595,7 @@ describe("useDailyReportImportFlow_req401", () => {
             ej: null,
           },
           scan_token: "scan-token",
-          plu_snapshot_skipped_older: false,
+          plu_snapshot: { kind: "unchanged" },
         },
       });
       act(() => {
@@ -646,7 +658,7 @@ describe("useDailyReportImportFlow_req401", () => {
             ej: null,
           },
           scan_token: "scan-token",
-          plu_snapshot_skipped_older: false,
+          plu_snapshot: { kind: "unchanged" },
         },
       });
       act(() => {
@@ -1004,7 +1016,7 @@ describe("useDailyReportImportFlow_req401", () => {
           ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: false,
+        plu_snapshot: { kind: "unchanged" },
       },
     });
     let resolveBulk!: (
@@ -1148,7 +1160,7 @@ describe("useDailyReportImportFlow_req401", () => {
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: false,
+        plu_snapshot: { kind: "unchanged" },
       },
     });
     act(() => {
