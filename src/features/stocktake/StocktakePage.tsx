@@ -596,7 +596,7 @@ export function StocktakePage({
         void refreshStocktakeItemsAfterValidation(queryClient);
         return;
       }
-      // completion_blocked 以外の失敗は窓を閉じて今の回復へ（73 §73.9）
+      // ここまでで処理しなかった失敗は窓を閉じて今の回復へ（73 §73.9）
       setIsConfirmOpen(false);
       if (isStocktakeNotInProgressError(error)) {
         setErrorMessage(STOCKTAKE_NOT_IN_PROGRESS_MESSAGE);

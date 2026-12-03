@@ -3915,7 +3915,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(within(dialog).getByRole("button", { name: "確定する" })).toBeEnabled();
   });
 
-  it("T10-B6 completion_blocked 以外の失敗（validation）は応答まで窓を開いたまま待ち、応答で窓を閉じて上部の Alert を出す", async () => {
+  it("T10-B6 validation の失敗は応答まで窓を開いたまま待ち、応答で窓を閉じて上部の Alert を出す", async () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
     let resolveComplete: (
       value: Awaited<ReturnType<typeof commands.completeStocktake>>,
