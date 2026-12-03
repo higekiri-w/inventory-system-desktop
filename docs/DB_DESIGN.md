@@ -25,7 +25,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 1a | product_jan_aliases | マスタ | REQ-104, 401 | 前の JAN の別名（JAN を直した商品の前の JAN の売上を同じ商品へたどる。proposed・未実装、D-122） |
 | 2 | departments | マスタ | REQ-103, 402 | 部門マスタ。Z005対応＋独自コード発番 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |
-| 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178、migration v18） |
+| 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178、migration v19） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
 | 5 | receiving_items | トランザクション | REQ-201 | 入庫記録明細（商品ごと） |
 | 6 | return_records | トランザクション | REQ-202 | 返品・交換記録ヘッダ |
@@ -49,7 +49,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 棚卸し明細（商品ごとの実カウント） |
 | 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（日付と精算の並びの位置を持つ append-only の計数。migration v9、D-118 の (a)。保存する経路と取込みのカーソルの列 `seen_import_id` は b1〈v11〉） |
-| 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178、migration v18） |
+| 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178、migration v19） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
 

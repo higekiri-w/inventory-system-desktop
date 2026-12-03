@@ -152,7 +152,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 
 ### 12.4 create_return（返品・交換記録）
 
-**関数要求**: 返品・交換記録を登録する。明細ごとに、`register_processed`（レジで商品のバーコードを読んで戻したか）と商品の設定から、この保存で在庫を動かすかを決める（D-148）
+**関数要求**: 返品・交換記録を登録する。明細ごとに、その行の `register_processed`（レジでその品のバーコードを読んだか）と商品の設定から、この保存で在庫を動かすかを決める（D-148、D-182）
 
 **シグネチャ**:
 ```
@@ -163,7 +163,6 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 - idempotency_key: String
 - return_type: ReturnExchangeType（"return" / "exchange"）
 - return_date: String（YYYY-MM-DD）
-- register_processed: bool（レジで商品のバーコードを読んで戻した〈Z004 に載る〉か。D-148。画面は既定を置かずに問う〈63 UI-03-D23〉）
 - receipt_image_path: Option<String>
 - note: Option<String>
 - items: Vec<ReturnItemInput>
@@ -172,40 +171,47 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 - product_code: String
 - direction: ReturnDirection（"in" / "out"）
 - quantity: i64（正の整数のみ）
+- register_processed: bool（レジでその品のバーコードを読んだ〈Z004 に載る〉か。行ごとの答え。D-182。画面は既定を置かずに行ごとに問う〈63 UI-03-D25〉）
 
 **ReturnCreateResult構造体**:
 - record_id: i64
 - created: bool
 - idempotent_replay: bool
 - stock_warnings: Vec<String>
-- stock_applied_product_codes: Vec<String>（この保存で在庫を動かした商品コード。昇順・重複なし。D-148 (3)）
+- stock_applied_lines: Vec<ReturnLineKey>（この保存で在庫を動かした明細の鍵。`product_code`・`direction` の昇順、重複なし。D-182 (4)）
+
+**ReturnLineKey構造体**（明細の鍵。手順 2 の検査で要求の中で一意）:
+- product_code: String
+- direction: ReturnDirection
 
 **処理ステップ**:
 0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_return_request_shape` の中で `validate_business_date(&req.return_date)`。明細ごとの在庫の判定より前なので、movement を作らない明細だけの記録も同じ検査を通る
-1. **冪等性チェック**（create_receivingと同パターン）。冪等の再送（`idempotent_replay`。TX の前の一致と、`DuplicateKey` の後の一致の 2 か所）は、既存の記録の movement（`reference_type = return_record`、`reference_id = record_id`。`return_repo::get_return_record_detail` の movement の読取りと同じ）の商品コードから `stock_applied_product_codes` を作る
+1. **冪等性チェック**（create_receivingと同パターン）。冪等の再送（`idempotent_replay`。TX の前の一致と、`DuplicateKey` の後の一致の 2 か所）は、既存の記録の movement（`reference_type = return_record`、`reference_id = record_id`。`return_repo::get_return_record_detail` の movement の読取りと同じ）の商品コードと数量の符号（正 = "in"、負 = "out"）から `stock_applied_lines` を作る（答えは読まない）
 2. **バリデーション**: items空チェック、return_type と direction の組み合わせ検証、各item の quantity/product_code検証（値域は enum 型で検査済み）
    - return_type == "return": direction は全itemで "in" のみ許可する。1件以上の "in" item が必要
    - return_type == "exchange": "in" item と "out" item を少なくとも1件ずつ要求する
+   - 同じ product_code + direction の item が 2 つ以上あれば拒む（63 UI-03-D11 の不変条件の最終防御。D-182 (3)。message は「明細{n}: 同じ商品・同じ方向の明細が既にあります」で、n は後から現れた item の番号。行の答えが同じでも違っても拒み、同じ商品の "in" と "out" は受ける）
    - 上記に違反した場合は BizError::ValidationFailed を返し、insert_return_record / insert_return_item / stock change は実行しない
 3. **request_fingerprint計算**
-   - ヘッダ行: "{return_type}|{return_date}|{register_processed}"
-   - item行: "{product_code}|{quantity}|{direction}"
+   - ヘッダ行: "{return_type}|{return_date}"
+   - item行: "{product_code}|{quantity}|{direction}|{register_processed}"（行の答え。D-182 (5)）
 4. **TX開始**
 5. insert_return_record → record_id
 6. 各item:
-   - insert_return_item
-   - 明細の在庫を動かすのは、`req.register_processed` が false のとき、または商品の `jan_code` が NULL か `z004_moves_stock(jan_code, &find_by_jan_code(conn, jan_code)?)` が false のとき（判定は TX の中で、明細の在庫の書込みの直前。`jan_code` は保存された値をそのまま渡し、正規化しない）。動かす明細は:
+   - insert_return_item（行の `register_processed` を書く）
+   - 明細の在庫を動かすのは、その行の `register_processed` が false のとき、または商品の `jan_code` が NULL か `z004_moves_stock(jan_code, &find_by_jan_code(conn, jan_code)?)` が false のとき（判定は TX の中で、明細の在庫の書込みの直前。`jan_code` は保存された値をそのまま渡し、正規化しない）。動かす明細は:
      - direction == "in" → apply_stock_change(return_date, None, +quantity, Return, ReturnRecord, record_id)
      - direction == "out" → apply_stock_change(return_date, None, -quantity, Return, ReturnRecord, record_id)
-     - 動かした商品コードを `stock_applied_product_codes` に入れる
+     - 動かした明細の鍵（product_code と direction）を `stock_applied_lines` に入れる
    - それ以外（レジでバーコードを読んで戻し、Z004 の取込みの確定がその商品の在庫を動かす明細）は在庫を動かさない（Z004 と二重に戻さない）
-7. **操作ログ**
+7. **操作ログ**（`detail_json` は record_type・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
 8. **COMMIT**
 
-**設計判断 — 明細ごとの在庫の判定（D-148）**: `register_processed` の意味は「レジで商品のバーコードを読んで戻した（Z004 に載る）」。読んで戻しても、Z004 の取込みが在庫を動かさない商品（`pos_stock_sync=false`・共有 JAN・JAN 無し・JAN が Z004 の照合の形でない）の明細は Z004 で戻らないので、この保存で動かす。
+**設計判断 — 明細ごとの在庫の判定（D-148、D-182）**: `register_processed` は明細の行ごとの答えで（D-182。記録の 1 つの値は持たない）、意味は「レジでその品のバーコードを読んだ（Z004 に載る）」。読んでも、Z004 の取込みが在庫を動かさない商品（`pos_stock_sync=false`・共有 JAN・JAN 無し・JAN が Z004 の照合の形でない）の明細は Z004 で戻らないので、この保存で動かす。
 - 判定の関数（BIZ の 1 か所。置き場は `csv_import_service`。code は `src-tauri/src/biz/csv_import_service/mod.rs`）: `pub(crate) fn z004_moves_stock(jan_code: &str, candidates: &[Product]) -> bool`。`candidates` は `product_repo::find_by_jan_code(conn, jan_code)` の結果。true になるのは、`jan_code` が ASCII 数字ちょうど 13 桁か 8 桁（JAN-8。D-166）で全桁ゼロでなく（[23](23-io-z004-parser.md) §13.5 の `normalize_jan` が `Ok(Some)` で返す値の形。前後の空白も削らずに比べる）、`candidates` が 1 商品だけで、その商品の `pos_stock_sync` が true のときだけ。それ以外（他の桁数・数字でない・空・全桁ゼロ・候補 0・候補 2 以上・在庫連動でない）は false。`plu_target` は見ない（理由は D-148 の Guarantee range）。
 - Z004 の確定の照合（[32](32-biz-csv-import-service.md) の冒頭の「確定の TX は … 連動の設定を取り直し」と共有 JAN の項。code は `src-tauri/src/biz/csv_import_service/commit.rs` の `recheck_matches`）もこの関数を通す。`recheck_matches` に渡る JAN は `normalize_jan` を通った値で必ず 13 桁か 8 桁の非ゼロの形に当たり、候補 0 は手前で拒むので、旧い式 `!shared && head.pos_stock_sync` と同じ値になる（振舞いは変わらない）。ただし反例が 1 つある: `normalize_jan` は全桁ゼロの検査を 14 桁の末尾の英字の除去より前に行うので、`0000000000000A` は `Ok(Some("0000000000000"))` を返し、13 桁の全桁ゼロの JAN を持つ在庫連動の商品がこの値で当たったときだけ、旧い式は在庫を動かし新しい式は動かさない（返品と確定は同じ関数を通るので、二重・欠けの食い違いは生じない。parser の順を直すのはこの lane の外の follow-up）。
-- 理由・棄却案・受け入れた穴は D-148。保存と Z004 の確定の間に `pos_stock_sync`・JAN を変えたときの食い違いは受け入れた穴（次の計数で直る）。
+- 行の鍵と一意性（D-182 (3)・(4)）: 結果を商品コードだけで返すと、同じ商品を戻りと渡しの両方に持つ交換で 2 行を見分けられないので、`product_code + direction` の鍵で返す。鍵が要求の中で一意であることは手順 2 の検査で保つ。冪等の再送は記録の movement の符号から同じ列を作るので、新規と再送の 2 経路で内容が同じになる。
+- 理由・棄却案・受け入れた穴は D-148 と D-182。保存と Z004 の確定の間に `pos_stock_sync`・JAN を変えたときの食い違いは受け入れた穴（次の計数で直る）。
 
 **設計判断 — return_type と direction の業務不変条件**:
 - 返品（return）は商品が戻る記録なので、明細 direction は "in" のみ許可する。"out" を含む返品は帳面上の意味が崩れるため BIZ-02 で拒否する
@@ -449,7 +455,7 @@ enum BizError {
 | 関数 | ヘッダ（含める） | ヘッダ（除外） | item（含める） | item（除外） |
 |------|----------------|---------------|---------------|-------------|
 | create_receiving | supplier_id, receiving_date, slip_date, wholesaler_id | note | product_code, quantity, cost_price_centi | — |
-| create_return | return_type, return_date, register_processed | receipt_image_path, note | product_code, direction, quantity | — |
+| create_return | return_type, return_date | receipt_image_path, note | product_code, direction, quantity, register_processed（行の答え。D-182） | — |
 | create_manual_sale | sale_date, reason | note | product_code, quantity, amount | — |
 | create_disposal | disposal_date | — | product_code, disposal_type, quantity, cost_price_centi, reason | — |
 

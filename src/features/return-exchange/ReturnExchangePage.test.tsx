@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import dateTimeSource from "./ReturnExchangePage.tsx?raw";
 
 import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
-import { commands } from "@/lib/bindings";
+import { commands, type ReturnLineKey } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { ReturnExchangePage } from "./ReturnExchangePage";
 
@@ -63,14 +63,16 @@ const mockCreateReturn = vi.mocked(commands.createReturn);
 const mockSaveReceiptImage = vi.mocked(commands.saveReceiptImage);
 const mockScrollTo = vi.fn();
 
-// UI-03-D23 の文言（63）
-const READ_AT_REGISTER = "レジでバーコードを読んで戻した";
-const NOT_READ_AT_REGISTER =
-  "バーコードを読んでいない（部門キー・差額だけの戻し・レジを通していない）";
-const readAtRegisterDescription =
-  "在庫連動の商品は、売上データ（Z004）の取込みで在庫に戻ります。レジの資料に載らない商品（POS販売で在庫を減らさない・JAN が無いか 8 桁でも 13 桁でもない・JAN が同じ商品がある）は、この保存で在庫を動かします。";
-const notReadAtRegisterDescription = "この保存で全部の商品の在庫を動かします。";
-const REGISTER_METHOD_REQUIRED = "レジでの戻し方を選んでください";
+// UI-03-D25 の文言（63）
+const READ = "読んだ";
+const NOT_READ = "読んでいない";
+const readDescription =
+  "レジでその品のバーコードを読んだ行です。在庫連動の商品は、売上データ（Z004）の取込みで在庫に反映します。レジの資料に載らない商品（POS販売で在庫を減らさない・JAN が無いか 8 桁でも 13 桁でもない・JAN が同じ商品がある）は、この保存で在庫を動かします。";
+const notReadDescription =
+  "部門キーで打った・差額だけを打った・レジを通していない行です。この保存で在庫を動かします。";
+const howToCheckGuide =
+  "どの品を読んだか分からないときは、レジを打った人に聞いてください。その日の締めの後なら、レシートの控えの画面でその取引を開くと、行が商品名（バーコードで読んだ）か部門名（部門キーで打った）かを見られます。選び違えたときは、記録の詳細で記録を取り消して入れ直してください。";
+const ANSWER_REQUIRED = "レジで読んだかを選んでください";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -112,12 +114,65 @@ async function addSingleProduct(user: ReturnType<typeof userEvent.setup>) {
   expect(await screen.findByText("RT-001")).toBeInTheDocument();
 }
 
-// UI-03-D23: 既定の選択が無いので、保存する test は保存の前にどちらかを選ぶ
-async function chooseRegisterMethod(
-  user: ReturnType<typeof userEvent.setup>,
-  label: string = NOT_READ_AT_REGISTER,
-) {
-  await user.click(screen.getByLabelText(label));
+async function addSecondProduct(user: ReturnType<typeof userEvent.setup>) {
+  mockSearchProducts.mockResolvedValueOnce({
+    status: "ok",
+    data: {
+      items: [makeMockProductWithRelations({ product_code: "RT-002", name: "返品商品2" })],
+      total_count: 1,
+      page: 1,
+      per_page: 10,
+    },
+  });
+  await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-002{enter}");
+  expect(await screen.findByText("RT-002")).toBeInTheDocument();
+}
+
+async function switchReturnType(user: ReturnType<typeof userEvent.setup>, name: "返品" | "交換") {
+  await user.click(screen.getByLabelText("種別"));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+async function switchAddDirection(user: ReturnType<typeof userEvent.setup>, name: "戻り" | "渡し") {
+  await user.click(screen.getByLabelText("追加方向"));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+// UI-03-D25: 行の選択肢の group は商品名と方向で名指す
+function answerGroup(productName: string, direction: "戻り" | "渡し" = "戻り") {
+  return screen.getByRole("radiogroup", {
+    name: `${productName}（${direction}）をレジで読んだか`,
+  });
+}
+
+function answerRadio(group: HTMLElement, answer: string) {
+  return within(group).getByRole("radio", { name: answer });
+}
+
+function rowOfGroup(group: HTMLElement) {
+  const row = group.closest("tr");
+  if (row === null) throw new Error("expected table row");
+  return row;
+}
+
+// UI-03-D25: 既定の選択が無いので、保存する test は保存の前に全部の行で答える
+async function answerEveryRow(user: ReturnType<typeof userEvent.setup>, answer: string = NOT_READ) {
+  for (const group of screen.getAllByRole("radiogroup")) {
+    await user.click(answerRadio(group, answer));
+  }
+}
+
+function saveOk(recordId: number, lines: ReturnLineKey[] = [], idempotentReplay = false) {
+  return {
+    status: "ok" as const,
+    data: {
+      record_id: recordId,
+      created: !idempotentReplay,
+      idempotent_replay: idempotentReplay,
+      stock_warnings: [],
+      stock_applied_lines: lines,
+    },
+  };
 }
 
 function dropReceipt(file: File) {
@@ -138,143 +193,214 @@ beforeEach(() => {
 });
 
 describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
-  it("UI-03-D23: レジでの戻し方の選択肢と Badge と説明文を文言で出し、既定の選択は無い", async () => {
+  it("UI-03-D25 (U8): 明細表の上に 2 つの答えの説明と確かめ方の案内を文で出し、案内に link・ボタンは無い。新しい行は未選択", async () => {
     const user = userEvent.setup();
     renderWithClient(<ReturnExchangePage />);
+    // header の欄は置かない
+    expect(screen.queryByText("レジでの戻し方")).not.toBeInTheDocument();
+    await addSingleProduct(user);
 
-    const fieldset = (await screen.findByText("レジでの戻し方")).closest("fieldset");
-    if (fieldset === null) throw new Error("expected fieldset");
-    expect(within(fieldset).getByText("取込みで反映")).toBeInTheDocument();
-    expect(within(fieldset).getByText("この保存で反映")).toBeInTheDocument();
-    expect(within(fieldset).getByText(readAtRegisterDescription)).toBeInTheDocument();
-    expect(within(fieldset).getByText(notReadAtRegisterDescription)).toBeInTheDocument();
-    expect(screen.getByLabelText(READ_AT_REGISTER)).not.toBeChecked();
-    expect(screen.getByLabelText(NOT_READ_AT_REGISTER)).not.toBeChecked();
+    const guide = screen.getByRole("region", { name: "レジで読んだかの答え方" });
+    expect(within(guide).getByText("取込みで反映")).toBeInTheDocument();
+    expect(within(guide).getByText("この保存で反映")).toBeInTheDocument();
+    expect(within(guide).getByText(readDescription)).toBeInTheDocument();
+    expect(within(guide).getByText(notReadDescription)).toBeInTheDocument();
+    expect(within(guide).getByText(howToCheckGuide)).toBeInTheDocument();
+    // TD-1021: 案内は文だけで、画面を離れる link・画面を移るボタンを置かない
+    expect(within(guide).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(guide).queryByRole("button")).not.toBeInTheDocument();
+    // 説明は明細表（問い）より前にある
+    const table = rowOfGroup(answerGroup("返品商品")).closest("table");
+    if (table === null) throw new Error("expected table");
+    expect(guide.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
 
-    await user.click(screen.getByLabelText(NOT_READ_AT_REGISTER));
-    expect(screen.getByLabelText(NOT_READ_AT_REGISTER)).toBeChecked();
-    expect(screen.getByLabelText(READ_AT_REGISTER)).not.toBeChecked();
-    await user.click(screen.getByLabelText(READ_AT_REGISTER));
-    expect(screen.getByLabelText(READ_AT_REGISTER)).toBeChecked();
-    expect(screen.getByLabelText(NOT_READ_AT_REGISTER)).not.toBeChecked();
+    const group = answerGroup("返品商品");
+    expect(within(group).getAllByRole("radio")).toHaveLength(2);
+    expect(answerRadio(group, READ)).not.toBeChecked();
+    expect(answerRadio(group, NOT_READ)).not.toBeChecked();
+
+    await user.click(answerRadio(group, NOT_READ));
+    expect(answerRadio(group, NOT_READ)).toBeChecked();
+    expect(answerRadio(group, READ)).not.toBeChecked();
+    await user.click(answerRadio(group, READ));
+    expect(answerRadio(group, READ)).toBeChecked();
+    expect(answerRadio(group, NOT_READ)).not.toBeChecked();
   });
 
-  it("UI-03-D23 (U2): 選ばずに保存すると欄の近くに error を出して createReturn を呼ばず、選ぶと消える", async () => {
+  it("UI-03-D25 (U3): 答えていない行があると、その行の近くに error を出して createReturn を呼ばず、選ぶと消える", async () => {
     const user = userEvent.setup();
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
+    await addSecondProduct(user);
+    await user.click(answerRadio(answerGroup("返品商品"), READ));
 
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
-    const fieldset = screen.getByText("レジでの戻し方").closest("fieldset");
-    if (fieldset === null) throw new Error("expected fieldset");
-    const error = await screen.findByText(REGISTER_METHOD_REQUIRED);
-    expect(fieldset).toContainElement(error);
-    expect(fieldset).toHaveAttribute("aria-describedby", error.id);
+    const error = await screen.findByText(ANSWER_REQUIRED);
+    const unanswered = answerGroup("返品商品2");
+    expect(rowOfGroup(unanswered)).toContainElement(error);
+    expect(unanswered).toHaveAttribute("aria-describedby", error.id);
+    expect(unanswered).toHaveAttribute("aria-invalid", "true");
+    expect(
+      within(rowOfGroup(answerGroup("返品商品"))).queryByText(ANSWER_REQUIRED),
+    ).not.toBeInTheDocument();
     expect(mockCreateReturn).not.toHaveBeenCalled();
     expect(mockScrollTo).not.toHaveBeenCalled();
 
-    await chooseRegisterMethod(user, READ_AT_REGISTER);
-    expect(screen.queryByText(REGISTER_METHOD_REQUIRED)).not.toBeInTheDocument();
+    await user.click(answerRadio(answerGroup("返品商品2"), NOT_READ));
+    expect(screen.queryByText(ANSWER_REQUIRED)).not.toBeInTheDocument();
   });
 
   it.each([
-    [READ_AT_REGISTER, true],
-    [NOT_READ_AT_REGISTER, false],
+    [READ, NOT_READ, true, false],
+    [NOT_READ, READ, false, true],
   ] as const)(
-    "UI-03-D23 (U3): 「%s」を選んで保存すると register_processed=%s を送る",
-    async (label, expected) => {
+    "UI-03-D25 (U4): 交換の戻りを「%s」、渡しを「%s」にして保存すると、行ごとの register_processed を送る",
+    async (inAnswer, outAnswer, inExpected, outExpected) => {
       const user = userEvent.setup();
-      mockCreateReturn.mockResolvedValue({
-        status: "ok",
-        data: {
-          record_id: 40,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [],
-        },
-      });
+      mockCreateReturn.mockResolvedValue(saveOk(40));
       renderWithClient(<ReturnExchangePage />);
+      await switchReturnType(user, "交換");
       await addSingleProduct(user);
-      await chooseRegisterMethod(user, label);
+      await switchAddDirection(user, "渡し");
+      await addSecondProduct(user);
+      await user.click(answerRadio(answerGroup("返品商品", "戻り"), inAnswer));
+      await user.click(answerRadio(answerGroup("返品商品2", "渡し"), outAnswer));
       await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
       await waitFor(() => {
         expect(mockCreateReturn).toHaveBeenCalledTimes(1);
       });
-      expect(mockCreateReturn.mock.calls[0][0].register_processed).toBe(expected);
+      const request = mockCreateReturn.mock.calls[0][0];
+      expect(request).not.toHaveProperty("register_processed");
+      expect(request.items).toEqual([
+        { product_code: "RT-001", direction: "in", quantity: 1, register_processed: inExpected },
+        { product_code: "RT-002", direction: "out", quantity: 1, register_processed: outExpected },
+      ]);
+    },
+  );
+
+  it("UI-03-D25・D11 (U4): 同じ商品 + 方向の再追加は数量を足し、行の答えを保つ", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<ReturnExchangePage />);
+    await addSingleProduct(user);
+    await user.click(answerRadio(answerGroup("返品商品"), READ));
+
+    await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-001{enter}");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("RT-001 の数量")).toHaveValue(2);
+    });
+    expect(answerRadio(answerGroup("返品商品"), READ)).toBeChecked();
+  });
+
+  it.each([false, true])(
+    "UI-03-D25・D15 (U5): 同じ商品の戻りと渡しを、stock_applied_lines の行の鍵どおりに別々に出す（idempotent_replay=%s）",
+    async (idempotentReplay) => {
+      const user = userEvent.setup();
+      mockCreateReturn.mockResolvedValue(
+        saveOk(41, [{ product_code: "RT-001", direction: "out" }], idempotentReplay),
+      );
+      renderWithClient(<ReturnExchangePage />);
+      await switchReturnType(user, "交換");
+      await addSingleProduct(user);
+      await switchAddDirection(user, "渡し");
+      await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-001{enter}");
+      await user.click(
+        answerRadio(
+          await screen.findByRole("radiogroup", { name: "返品商品（渡し）をレジで読んだか" }),
+          NOT_READ,
+        ),
+      );
+      await user.click(answerRadio(answerGroup("返品商品", "戻り"), READ));
+      await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+
+      const resultRegion = await screen.findByRole("region", { name: "保存結果" });
+      const savedTable = within(resultRegion).getByRole("table", { name: "保存した商品" });
+      expect(
+        within(savedTable)
+          .getAllByRole("columnheader")
+          .map((cell) => cell.textContent),
+      ).toEqual(["商品コード", "商品名", "方向", "レジで読んだか", "在庫の反映"]);
+      const cellsOf = (direction: string) => {
+        const row = within(savedTable).getByText(direction).closest("tr");
+        if (row === null) throw new Error("expected table row");
+        return within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent);
+      };
+      expect(cellsOf("戻り（在庫+）")).toEqual([
+        "RT-001",
+        "返品商品",
+        "戻り（在庫+）",
+        "読んだ",
+        "取込みで反映",
+      ]);
+      expect(cellsOf("渡し（在庫-）")).toEqual([
+        "RT-001",
+        "返品商品",
+        "渡し（在庫-）",
+        "読んでいない",
+        "この保存で反映",
+      ]);
     },
   );
 
   it.each([false, true])(
-    "UI-03-D23・D15 (U4): 保存結果の商品の行ごとに stock_applied_product_codes どおりの反映を出す（idempotent_replay=%s）",
+    "UI-03-D25・D15 (U5): 別の商品の同じ方向で、両方「読んだ」でも stock_applied_lines の商品だけを「この保存で反映」と出す（idempotent_replay=%s）",
     async (idempotentReplay) => {
       const user = userEvent.setup();
-      mockCreateReturn.mockResolvedValue({
-        status: "ok",
-        data: {
-          record_id: 41,
-          created: !idempotentReplay,
-          idempotent_replay: idempotentReplay,
-          stock_warnings: [],
-          stock_applied_product_codes: ["RT-002"],
-        },
-      });
+      mockCreateReturn.mockResolvedValue(
+        saveOk(42, [{ product_code: "RT-002", direction: "in" }], idempotentReplay),
+      );
       renderWithClient(<ReturnExchangePage />);
       await addSingleProduct(user);
-      mockSearchProducts.mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          items: [makeMockProductWithRelations({ product_code: "RT-002", name: "返品商品2" })],
-          total_count: 1,
-          page: 1,
-          per_page: 10,
-        },
-      });
-      await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-002{enter}");
-      expect(await screen.findByText("RT-002")).toBeInTheDocument();
-      await chooseRegisterMethod(user, READ_AT_REGISTER);
+      await addSecondProduct(user);
+      await answerEveryRow(user, READ);
       await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
       const resultRegion = await screen.findByRole("region", { name: "保存結果" });
-      expect(within(resultRegion).getByText("バーコードで戻した")).toBeInTheDocument();
       const savedTable = within(resultRegion).getByRole("table", { name: "保存した商品" });
-      const rowOf = (code: string) => {
+      const cellsOf = (code: string) => {
         const row = within(savedTable).getByText(code).closest("tr");
         if (row === null) throw new Error("expected table row");
-        return row;
+        return within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent);
       };
-      expect(within(rowOf("RT-001")).getByText("取込みで反映")).toBeInTheDocument();
-      expect(within(rowOf("RT-001")).queryByText("この保存で反映")).not.toBeInTheDocument();
-      expect(within(rowOf("RT-002")).getByText("この保存で反映")).toBeInTheDocument();
-      expect(within(rowOf("RT-002")).queryByText("取込みで反映")).not.toBeInTheDocument();
+      expect(cellsOf("RT-001")).toEqual([
+        "RT-001",
+        "返品商品",
+        "戻り（在庫+）",
+        "読んだ",
+        "取込みで反映",
+      ]);
+      expect(cellsOf("RT-002")).toEqual([
+        "RT-002",
+        "返品商品2",
+        "戻り（在庫+）",
+        "読んだ",
+        "この保存で反映",
+      ]);
     },
   );
 
   it.each([
-    [READ_AT_REGISTER, ["RT-001"], true],
-    [READ_AT_REGISTER, [], false],
-    [NOT_READ_AT_REGISTER, ["RT-001"], true],
+    [READ, [{ product_code: "RT-001", direction: "in" }], true],
+    [READ, [], false],
+    [NOT_READ, [{ product_code: "RT-001", direction: "in" }], true],
+    // 条件は行の答えでなく BIZ の結果の列（答えから作ると、この組で在庫系を invalidate する）
+    [NOT_READ, [], false],
   ] as const)(
-    "UI-03-D17・D23 (U5): 「%s」で列 %j なら在庫系 consumer の invalidation は returnExchange(%s) と一致する",
-    async (label, codes, stockApplied) => {
+    "UI-03-D17・D25 (U7): 「%s」で列 %j なら在庫系 consumer の invalidation は returnExchange(%s) と一致する",
+    async (answer, lines, stockApplied) => {
       const user = userEvent.setup();
-      mockCreateReturn.mockResolvedValue({
-        status: "ok",
-        data: {
-          record_id: 30,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [...codes],
-        },
-      });
+      mockCreateReturn.mockResolvedValue(saveOk(30, [...lines]));
 
       const { queryClient } = renderWithClient(<ReturnExchangePage />);
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
       await addSingleProduct(user);
-      await chooseRegisterMethod(user, label);
+      await answerEveryRow(user, answer);
       await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
       await waitFor(() => {
@@ -294,26 +420,101 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     },
   );
 
-  it("UI-03-D23: 続けて返品・交換ではレジでの戻し方が未選択に戻る", async () => {
+  it("UI-03-D25 (U9a): 行の方向を変えて合算した行は未選択に戻り、答えるまで保存で止まる。他の行の答えは残る", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 42,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: ["RT-001"],
-      },
+    mockCreateReturn.mockResolvedValue(saveOk(43));
+    renderWithClient(<ReturnExchangePage />);
+    // A の戻り〈読んだ〉・A の渡し〈読んでいない〉・B の渡し〈読んだ〉
+    await switchReturnType(user, "交換");
+    await addSingleProduct(user);
+    await switchAddDirection(user, "渡し");
+    await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-001{enter}");
+    await screen.findByRole("radiogroup", { name: "返品商品（渡し）をレジで読んだか" });
+    await addSecondProduct(user);
+    await user.click(answerRadio(answerGroup("返品商品", "戻り"), READ));
+    await user.click(answerRadio(answerGroup("返品商品", "渡し"), NOT_READ));
+    await user.click(answerRadio(answerGroup("返品商品2", "渡し"), READ));
+
+    // A の渡しの行を戻りへ変える（A の戻りと合算する）
+    await user.click(screen.getAllByLabelText("RT-001 の方向")[1]);
+    await user.click(await screen.findByRole("option", { name: "戻り（在庫+）" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText("RT-001 の数量")).toHaveLength(1);
     });
+    expect(screen.getByLabelText("RT-001 の数量")).toHaveValue(2);
+    const merged = answerGroup("返品商品", "戻り");
+    expect(answerRadio(merged, READ)).not.toBeChecked();
+    expect(answerRadio(merged, NOT_READ)).not.toBeChecked();
+    expect(answerRadio(answerGroup("返品商品2", "渡し"), READ)).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+    const error = await screen.findByText(ANSWER_REQUIRED);
+    expect(rowOfGroup(answerGroup("返品商品", "戻り"))).toContainElement(error);
+    expect(mockCreateReturn).not.toHaveBeenCalled();
+
+    await user.click(answerRadio(answerGroup("返品商品", "戻り"), NOT_READ));
+    await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+    await waitFor(() => {
+      expect(mockCreateReturn).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateReturn.mock.calls[0][0].items).toEqual([
+      { product_code: "RT-001", direction: "in", quantity: 2, register_processed: false },
+      { product_code: "RT-002", direction: "out", quantity: 1, register_processed: true },
+    ]);
+  });
+
+  it("UI-03-D25 (U9b): 種別を交換から返品へ変えて戻りへ移った行は全部未選択に戻り、答えるまで保存で止まる", async () => {
+    const user = userEvent.setup();
+    mockCreateReturn.mockResolvedValue(saveOk(44));
+    renderWithClient(<ReturnExchangePage />);
+    await switchReturnType(user, "交換");
+    await switchAddDirection(user, "渡し");
+    await addSingleProduct(user);
+    await addSecondProduct(user);
+    await user.click(answerRadio(answerGroup("返品商品", "渡し"), READ));
+    await user.click(answerRadio(answerGroup("返品商品2", "渡し"), NOT_READ));
+
+    await switchReturnType(user, "返品");
+
+    for (const name of ["返品商品", "返品商品2"]) {
+      const group = await screen.findByRole("radiogroup", {
+        name: `${name}（戻り）をレジで読んだか`,
+      });
+      expect(answerRadio(group, READ)).not.toBeChecked();
+      expect(answerRadio(group, NOT_READ)).not.toBeChecked();
+    }
+    await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+    expect(await screen.findAllByText(ANSWER_REQUIRED)).toHaveLength(2);
+    expect(mockCreateReturn).not.toHaveBeenCalled();
+
+    await user.click(answerRadio(answerGroup("返品商品"), NOT_READ));
+    await user.click(answerRadio(answerGroup("返品商品2"), READ));
+    await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
+    await waitFor(() => {
+      expect(mockCreateReturn).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateReturn.mock.calls[0][0].items).toEqual([
+      { product_code: "RT-001", direction: "in", quantity: 1, register_processed: false },
+      { product_code: "RT-002", direction: "in", quantity: 1, register_processed: true },
+    ]);
+  });
+
+  it("UI-03-D25: 続けて返品・交換では明細が空に戻り、足し直した行は未選択", async () => {
+    const user = userEvent.setup();
+    mockCreateReturn.mockResolvedValue(saveOk(42, [{ product_code: "RT-001", direction: "in" }]));
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     await user.click(await screen.findByRole("button", { name: "続けて返品・交換" }));
 
-    expect(screen.getByLabelText(READ_AT_REGISTER)).not.toBeChecked();
-    expect(screen.getByLabelText(NOT_READ_AT_REGISTER)).not.toBeChecked();
+    expect(screen.getByText("返品・交換する商品がありません")).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    await addSingleProduct(user);
+    const group = answerGroup("返品商品");
+    expect(answerRadio(group, READ)).not.toBeChecked();
+    expect(answerRadio(group, NOT_READ)).not.toBeChecked();
   });
 
   // T4 (UI-03-D22): recent list returnTo contract.
@@ -326,7 +527,6 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
             id: 30,
             return_date: "2026-06-27",
             return_type: "return",
-            register_processed: false,
             note: "袋破れ",
             created_at: "2026-06-27T10:00:00",
             canceled_at: null,
@@ -353,23 +553,14 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("REQ-202/UI-03-D19: note is multiline and visible in the saved result", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 36,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(36));
 
     renderWithClient(<ReturnExchangePage />);
     const noteField = await screen.findByLabelText("備考");
     expect(noteField.tagName).toBe("TEXTAREA");
     await user.type(noteField, "サイズ交換のため確認済み");
     await addSingleProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
     await waitFor(() => {
@@ -390,7 +581,6 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
             id: 31,
             return_date: "2026-11-18",
             return_type: "return",
-            register_processed: false,
             note: null,
             created_at: "2026-11-18T10:00:00",
             canceled_at: "2026-11-21T10:00:00",
@@ -399,7 +589,6 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
             id: 30,
             return_date: "2026-11-17",
             return_type: "return",
-            register_processed: false,
             note: null,
             created_at: "2026-11-17T10:00:00",
             canceled_at: null,
@@ -430,7 +619,6 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
             id: 30,
             return_date: "2026-06-27",
             return_type: "return",
-            register_processed: false,
             note: "袋破れ",
             created_at: "2026-06-27T10:00:00",
             canceled_at: null,
@@ -439,7 +627,6 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
             id: 31,
             return_date: "2026-06-28",
             return_type: "exchange",
-            register_processed: true,
             note: null,
             created_at: "2026-06-28T11:00:00",
             canceled_at: null,
@@ -462,30 +649,21 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     );
     expect(within(recentRegion).getByText("—")).toBeInTheDocument();
     expect(within(recentRegion).queryByText("備考なし")).not.toBeInTheDocument();
-    // UI-03-D23 (U6): 記録の値は true を「バーコードで戻した」、false を「バーコードなし」で出す
+    // UI-03-D25 (U6): 最近の一覧は記録ごとの答えの列を持たない（行の答えは詳細で読む）
     expect(
-      within(recentRegion).getByRole("columnheader", { name: "レジでの戻し方" }),
-    ).toBeInTheDocument();
-    expect(within(recentRegion).getByText("バーコードなし")).toBeInTheDocument();
-    expect(within(recentRegion).getByText("バーコードで戻した")).toBeInTheDocument();
+      within(recentRegion)
+        .getAllByRole("columnheader")
+        .map((cell) => cell.textContent),
+    ).toEqual(["返品日", "種別", "備考", "記録日時", "操作"]);
   });
 
   it("UI-03-D19: 保存結果の空備考は「—」で出す", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 32,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(32));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    await chooseRegisterMethod(user, READ_AT_REGISTER);
+    await answerEveryRow(user, READ);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
     expect(await screen.findByText("返品・交換を保存しました")).toBeInTheDocument();
@@ -535,16 +713,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
           stocktake_recovery: null,
         },
       })
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          record_id: 33,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [],
-        },
-      });
+      .mockResolvedValueOnce(saveOk(33));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
@@ -555,7 +724,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
       "src",
       "blob:receipt-preview",
     );
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     expect(
       await screen.findByText("一時的なエラー。詳細は診断ログに記録されています。"),
@@ -590,7 +759,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     const file = new File(["receipt"], "invalid.png", { type: "image/png" });
     dropReceipt(file);
     expect(await screen.findByText("invalid.png")).toBeInTheDocument();
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
     expect(
@@ -617,20 +786,11 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
           stocktake_recovery: null,
         },
       })
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          record_id: 34,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [],
-        },
-      });
+      .mockResolvedValueOnce(saveOk(34));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     expect(
       await screen.findByText("一時的なエラー。詳細は診断ログに記録されています。"),
@@ -666,7 +826,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
     expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
     expect(await screen.findByRole("button", { name: "保存中..." })).toBeDisabled();
@@ -704,16 +864,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
           stocktake_recovery: null,
         },
       })
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          record_id: 31,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [],
-        },
-      });
+      .mockResolvedValueOnce(saveOk(31));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
@@ -721,7 +872,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     dropReceipt(file);
     expect(await screen.findByText("receipt.png")).toBeInTheDocument();
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     expect(
       await screen.findByText("一時的なエラー。詳細は診断ログに記録されています。"),
@@ -752,20 +903,11 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
           stocktake_recovery: null,
         },
       })
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: {
-          record_id: 35,
-          created: true,
-          idempotent_replay: false,
-          stock_warnings: [],
-          stock_applied_product_codes: [],
-        },
-      });
+      .mockResolvedValueOnce(saveOk(35));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     expect(
       await screen.findByText("一時的なエラー。詳細は診断ログに記録されています。"),
@@ -856,20 +998,11 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("Codex round3 P2-class: 種別selectの初期値（返品）はreturn_typeとしてそのまま送信される", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 60,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(60));
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     await waitFor(() => {
       expect(mockCreateReturn).toHaveBeenCalledTimes(1);
@@ -880,16 +1013,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("Codex round3 P2-class: 種別selectで交換→返品へ明示的に戻すとreturn_typeがreturnとして送信される（初期値頼みではない検査）", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 63,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(63));
 
     renderWithClient(<ReturnExchangePage />);
     await user.click(screen.getByLabelText("種別"));
@@ -899,7 +1023,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     // 交換 → 返品へ明示的に戻す（渡し行が無いため hasOut ガードに抵触しない）。
     await user.click(screen.getByLabelText("種別"));
     await user.click(await screen.findByRole("option", { name: "返品" }));
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
 
     await waitFor(() => {
@@ -910,16 +1034,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("Codex round3 P2-class: 種別selectで交換へ切り替えるとreturn_typeがexchangeとして、追加方向の戻り・渡しがどちらもitems.directionとして送信される", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 61,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(61));
 
     renderWithClient(<ReturnExchangePage />);
     await user.click(screen.getByLabelText("種別"));
@@ -943,7 +1058,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-002{enter}");
     expect(await screen.findByText("RT-002")).toBeInTheDocument();
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     await waitFor(() => {
       expect(mockCreateReturn).toHaveBeenCalledTimes(1);
@@ -956,16 +1071,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("Codex round4 P2-class: 追加方向selectで渡しへ切り替えてから戻りへ戻すとRT-001のdirectionがinとして送信される（初期値頼みではない検査）", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 64,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(64));
 
     renderWithClient(<ReturnExchangePage />);
     await user.click(screen.getByLabelText("種別"));
@@ -994,7 +1100,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     await user.type(screen.getByLabelText("返品・交換商品検索"), "RT-002{enter}");
     expect(await screen.findByText("RT-002")).toBeInTheDocument();
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     await waitFor(() => {
       expect(mockCreateReturn).toHaveBeenCalledTimes(1);
@@ -1005,16 +1111,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
   it("Codex round3 P2-class: per-row の方向selectの戻り・渡しがどちらもitems.directionとしてそのまま送信される", async () => {
     const user = userEvent.setup();
-    mockCreateReturn.mockResolvedValue({
-      status: "ok",
-      data: {
-        record_id: 62,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings: [],
-        stock_applied_product_codes: [],
-      },
-    });
+    mockCreateReturn.mockResolvedValue(saveOk(62));
 
     renderWithClient(<ReturnExchangePage />);
     await user.click(screen.getByLabelText("種別"));
@@ -1043,7 +1140,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     await user.click(screen.getByLabelText("RT-002 の方向"));
     await user.click(await screen.findByRole("option", { name: "戻り（在庫+）" }));
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(screen.getByRole("button", { name: "返品・交換を保存" }));
     await waitFor(() => {
       expect(mockCreateReturn).toHaveBeenCalledTimes(1);
@@ -1055,7 +1152,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 });
 
 describe("ReturnExchangePage native input tokens（Lane 5 SC4d）", () => {
-  it("SC4d: 種別/備考/追加方向/方向の4箇所すべてがbg-control-surfaceでbg-backgroundを持たない、registerOptionClassラベルは不変", async () => {
+  it("SC4d: 種別/備考/追加方向/方向の4箇所すべてがbg-control-surfaceでbg-backgroundを持たない", async () => {
     const user = userEvent.setup();
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
@@ -1070,40 +1167,29 @@ describe("ReturnExchangePage native input tokens（Lane 5 SC4d）", () => {
       expect(field).toHaveClass("bg-control-surface");
       expect(field).not.toHaveClass("bg-background");
     }
-
-    // registerOptionClass のラジオ選択肢ラベルは対象外、bg-background のまま不変。
-    const registerLabel = screen.getByLabelText(NOT_READ_AT_REGISTER).closest("label");
-    expect(registerLabel).not.toBeNull();
-    expect(registerLabel).toHaveClass("bg-background");
   });
 });
 
-// SPEC-COLOR-EMPHASIS-RT-1 / D-CE17 / S21: 登録方法の選択カードは選ぶと枠が操作の色で focus の前後に
-// 変わらないため、focus は不透明な ring。radio の点は操作の色（accent-primary）。
-it("D-CE17 / S21: register option cards use the opaque focus ring and the operation-colored radio", async () => {
+// SPEC-COLOR-EMPHASIS-RT-1 / S21: radio の点は操作の色（accent-primary）。header の選択カードは D-182 で除いた
+// （行の選択肢は枠を持たない native の radio で、browser の focus の表示を消さない）。
+it("S21 / UI-03-D25: 行の選択肢は操作の色の radio で、既定の選択が無い", async () => {
   const user = userEvent.setup();
   renderWithClient(<ReturnExchangePage />);
-  const read = screen.getByLabelText(READ_AT_REGISTER);
-  const notRead = screen.getByLabelText(NOT_READ_AT_REGISTER);
-  for (const radio of [read, notRead]) {
+  await addSingleProduct(user);
+  const radios = within(answerGroup("返品商品")).getAllByRole("radio");
+  expect(radios).toHaveLength(2);
+  for (const radio of radios) {
     expect(radio).not.toBeChecked();
     expect(radio).toHaveClass("accent-primary");
-    const card = radio.closest("label");
-    expect(card).toHaveClass("focus-within:ring-ring", "border-border", "bg-background");
-    expect(card).not.toHaveClass("focus-within:ring-ring/50");
+    expect(radio.className).not.toMatch(/outline-none|appearance-none/);
   }
-  await user.click(read);
-  expect(read.closest("label")).toHaveClass("border-primary", "bg-primary/5");
-  await user.click(notRead);
-  expect(notRead.closest("label")).toHaveClass("border-warning-border", "bg-warning-soft");
-  expect(read.closest("label")).toHaveClass("border-border", "bg-background");
 });
 
 it("⑮ SC3/SC14: 副題と直近件数の説明を表示する", () => {
   renderWithClient(<ReturnExchangePage />);
   expect(
     screen.getByText(
-      "レジでの戻し方を選んで保存します。売上データの取込みで在庫に戻らない商品は、この保存で反映します",
+      "明細ごとにレジで読んだかを選んで保存します。売上データの取込みで在庫に反映しない明細は、この保存で反映します",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("直近 10 件の返品・交換を新しい順に表示します。")).toBeInTheDocument();
@@ -1148,7 +1234,7 @@ it.each([
       within(inputTable)
         .getAllByRole("columnheader")
         .map((cell) => cell.textContent),
-    ).toEqual(["商品コード", "商品名", "部門", "現在庫", "方向", "数量", "操作"]);
+    ).toEqual(["商品コード", "商品名", "部門", "現在庫", "方向", "数量", "レジで読んだか", "操作"]);
     const cells = within(inputRow).getAllByRole("cell");
     expect(cells[3].textContent).toBe(display);
     expect(

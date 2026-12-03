@@ -262,7 +262,7 @@
 
 ---
 
-## 3a. wholesalers（問屋マスタ、D-178、migration v18）
+## 3a. wholesalers（問屋マスタ、D-178、migration v19）
 
 ### 役割
 納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、棚卸しの完了が、境より後の伝票の日付の入庫を翌年の請求の仕入れとして評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。取引先の管理（UI-15、[78](../function-design/78-ui-supplier-management.md)）の問屋の節で登録・修正する（REQ-108）。

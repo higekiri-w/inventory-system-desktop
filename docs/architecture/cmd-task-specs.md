@@ -39,7 +39,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_return | ReturnCreateRequest（return_type, return_date, register_processed, receipt_image?, note?, items[]） | BIZ-02 返品記録 | Result（record_id） |
+| create_return | ReturnCreateRequest（return_type, return_date, receipt_image?, note?, items[]〈行ごとの register_processed を含む。D-182〉） | BIZ-02 返品記録 | Result（record_id） |
 | list_returns | ListQuery | BIZ-02 返品・交換一覧 | ReturnList |
 
 ### CMD-04: 手動販売出庫コマンド群

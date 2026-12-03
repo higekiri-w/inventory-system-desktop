@@ -1,28 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import type { ReturnExchangeFormValues } from "../types";
+import type { ReturnExchangeFormValues, ReturnExchangeRow } from "../types";
 import {
   buildReturnExchangeRequest,
   buildReturnExchangeSignature,
 } from "./return-exchange-request";
 
+function createRow(overrides: Partial<ReturnExchangeRow> = {}): ReturnExchangeRow {
+  return {
+    productCode: "RT-001",
+    productName: "返品商品",
+    departmentName: "布",
+    stockUnit: "pcs",
+    currentStockQuantity: 5,
+    direction: "in",
+    quantity: "2",
+    registerProcessed: true,
+    ...overrides,
+  };
+}
+
 function createValues(overrides: Partial<ReturnExchangeFormValues> = {}): ReturnExchangeFormValues {
   return {
     returnDate: "2026-06-26",
     returnType: "return",
-    registerProcessed: true,
     note: "",
-    rows: [
-      {
-        productCode: "RT-001",
-        productName: "返品商品",
-        departmentName: "布",
-        stockUnit: "pcs",
-        currentStockQuantity: 5,
-        direction: "in",
-        quantity: "2",
-      },
-    ],
+    rows: [createRow()],
     ...overrides,
   };
 }
@@ -38,50 +41,85 @@ describe("return exchange request builder (UI-03 / REQ-202)", () => {
       idempotency_key: "ret-key-1",
       return_type: "return",
       return_date: "2026-06-26",
-      register_processed: true,
       receipt_image_path: "images/receipts/test.jpg",
       note: "レシートあり",
-      items: [{ product_code: "RT-001", direction: "in", quantity: 2 }],
+      items: [{ product_code: "RT-001", direction: "in", quantity: 2, register_processed: true }],
     });
   });
 
-  it("REQ-202 / UI-03-D23 (U1): レジでの戻し方が未選択なら field error にして request を作らない", () => {
+  it("REQ-202 / UI-03-D25 (U1): 答えていない行ごとに行の error を出し、request を作らない", () => {
     const built = buildReturnExchangeRequest(
-      createValues({ registerProcessed: null }),
+      createValues({
+        returnType: "exchange",
+        rows: [
+          createRow({ registerProcessed: null }),
+          createRow({ productCode: "RT-002", direction: "out", registerProcessed: false }),
+          createRow({ productCode: "RT-003", direction: "out", registerProcessed: null }),
+        ],
+      }),
       "ret-key-1",
       { receiptImagePath: null },
     );
 
     expect(built.request).toBeNull();
-    expect(built.errors).toEqual({ registerProcessed: "レジでの戻し方を選んでください" });
+    // 数量の error（rows）とは別の map で、答えた行には出さない
+    expect(built.errors).toEqual({
+      rowAnswers: {
+        "RT-001:in": "レジで読んだかを選んでください",
+        "RT-003:out": "レジで読んだかを選んでください",
+      },
+    });
   });
 
-  it.each([true, false])(
-    "REQ-202 / UI-03-D23 (U3): 選んだ戻し方 %s をそのまま register_processed にする",
-    (registerProcessed) => {
-      const built = buildReturnExchangeRequest(createValues({ registerProcessed }), "ret-key-1", {
-        receiptImagePath: null,
-      });
+  it("REQ-202 / UI-03-D25 (U1): 答えていない行の数量の error は、答えの error と別に出る", () => {
+    const built = buildReturnExchangeRequest(
+      createValues({ rows: [createRow({ quantity: "0", registerProcessed: null })] }),
+      "ret-key-1",
+      { receiptImagePath: null },
+    );
 
-      expect(built.errors).toEqual({});
-      expect(built.request?.register_processed).toBe(registerProcessed);
-    },
-  );
+    expect(built.request).toBeNull();
+    expect(built.errors).toEqual({
+      rows: { "RT-001:in": "数量は1以上の整数で入力してください" },
+      rowAnswers: { "RT-001:in": "レジで読んだかを選んでください" },
+    });
+  });
+
+  it("REQ-202 / UI-03-D25 (U4): 選んだ答えを行ごとにそのまま register_processed にする", () => {
+    const built = buildReturnExchangeRequest(
+      createValues({
+        returnType: "exchange",
+        rows: [
+          createRow({ registerProcessed: true }),
+          createRow({ productCode: "RT-002", direction: "out", registerProcessed: false }),
+        ],
+      }),
+      "ret-key-1",
+      { receiptImagePath: null },
+    );
+
+    expect(built.errors).toEqual({});
+    expect(built.request).not.toHaveProperty("register_processed");
+    expect(built.request?.items).toEqual([
+      { product_code: "RT-001", direction: "in", quantity: 2, register_processed: true },
+      { product_code: "RT-002", direction: "out", quantity: 2, register_processed: false },
+    ]);
+  });
+
+  it("REQ-202 / UI-03-D13・D25: 行の答えは signature に入る（失敗の後に答えを変えたら別の要求）", () => {
+    const signatureOf = (registerProcessed: boolean | null) =>
+      buildReturnExchangeSignature(
+        createValues({ rows: [createRow({ registerProcessed })] }),
+        null,
+      );
+
+    expect(new Set([signatureOf(true), signatureOf(false), signatureOf(null)]).size).toBe(3);
+  });
 
   it("REQ-202 blocks return with out direction before submit", () => {
     const built = buildReturnExchangeRequest(
       createValues({
-        rows: [
-          {
-            productCode: "RT-001",
-            productName: "返品商品",
-            departmentName: "布",
-            stockUnit: "pcs",
-            currentStockQuantity: 5,
-            direction: "out",
-            quantity: "1",
-          },
-        ],
+        rows: [createRow({ direction: "out", quantity: "1" })],
       }),
       "ret-key-1",
       { receiptImagePath: null },
@@ -100,17 +138,7 @@ describe("return exchange request builder (UI-03 / REQ-202)", () => {
     const onlyOut = buildReturnExchangeRequest(
       createValues({
         returnType: "exchange",
-        rows: [
-          {
-            productCode: "RT-002",
-            productName: "交換商品",
-            departmentName: "布",
-            stockUnit: "pcs",
-            currentStockQuantity: 5,
-            direction: "out",
-            quantity: "1",
-          },
-        ],
+        rows: [createRow({ productCode: "RT-002", direction: "out", quantity: "1" })],
       }),
       "ret-key-2",
       { receiptImagePath: null },
@@ -147,7 +175,7 @@ describe("return exchange request の単位と上限（REQ-202 / UI-03-D12 / SPE
 
   it("REQ-202: m の商品は m で受けて cm の整数で送る（0.3 → 30）", () => {
     expect(build("m", "0.3").request?.items).toEqual([
-      { product_code: "RT-001", direction: "in", quantity: 30 },
+      { product_code: "RT-001", direction: "in", quantity: 30, register_processed: true },
     ]);
   });
 

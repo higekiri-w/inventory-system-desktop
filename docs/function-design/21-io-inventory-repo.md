@@ -160,7 +160,6 @@ fn insert_return_record(conn: &DbConnection, record: &NewReturnRecord) -> Result
 **NewReturnRecord構造体**:
 - return_type: String（"return" / "exchange"）
 - return_date: String
-- register_processed: bool
 - receipt_image_path: Option<String>
 - note: Option<String>
 - idempotency_key: String
@@ -178,6 +177,7 @@ fn insert_return_item(conn: &DbConnection, item: &NewReturnItem) -> Result<(), D
 - product_code: String
 - direction: String（"in" / "out"）
 - quantity: i64
+- register_processed: bool（レジでその品のバーコードを読んだか。行ごとの答え。D-182）
 
 #### list_return_records
 
@@ -187,11 +187,11 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 ```
 
 **ReturnRecordSummary構造体**:
-- id: i64, return_type: ReturnExchangeType, return_date: String, register_processed: bool, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 #### get_return_record_detail
 
-**関数要求**: 返品・交換記録詳細として、ヘッダ、明細、レシート画像パス、関連 `inventory_movements` を取得する。作成時に在庫を動かした明細が無い記録（`register_processed=true` で、全部の明細が Z004 の取込みで在庫に戻る商品。D-148）は movements が 0 件でも正常とする。movement の商品コードは `create_return` の冪等の再送が `stock_applied_product_codes` を作るのにも使う（[31](31-biz-inventory-service.md) §12.4）。
+**関数要求**: 返品・交換記録詳細として、ヘッダ、明細、レシート画像パス、関連 `inventory_movements` を取得する。作成時に在庫を動かした明細が無い記録（全部の明細が、レジで読んだ行で Z004 の取込みが在庫を動かす商品。D-148、D-182）は movements が 0 件でも正常とする。movement の商品コードと数量の符号は `create_return` の冪等の再送が `stock_applied_lines` を作るのにも使う（[31](31-biz-inventory-service.md) §12.4）。
 
 **シグネチャ**:
 ```
@@ -199,13 +199,13 @@ fn get_return_record_detail(conn: &DbConnection, record_id: i64) -> Result<Retur
 ```
 
 **ReturnRecordDetail構造体**:
-- id: i64, return_type: ReturnExchangeType, return_date: String, register_processed: bool, receipt_image_path: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, return_type: ReturnExchangeType, return_date: String, receipt_image_path: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
 - items: Vec<ReturnRecordDetailItem>
 - movements: Vec<MovementRecord>
 
 **ReturnRecordDetailItem構造体**:
 - id: i64, product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit
-- direction: ReturnDirection, quantity: i64
+- direction: ReturnDirection, quantity: i64, register_processed: bool（行の答え。D-182）
 
 **処理ステップ**:
 1. return_records のヘッダを record_id で取得する。存在しない場合は DbError::NotFound

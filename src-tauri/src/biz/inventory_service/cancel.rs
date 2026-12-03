@@ -279,7 +279,6 @@ mod tests {
                     ReturnExchangeType::Return
                 },
                 return_date: D.to_string(),
-                register_processed,
                 receipt_image_path: None,
                 note: None,
                 items: items
@@ -288,6 +287,7 @@ mod tests {
                         product_code: code.to_string(),
                         direction: *direction,
                         quantity: *quantity,
+                        register_processed,
                     })
                     .collect(),
             },

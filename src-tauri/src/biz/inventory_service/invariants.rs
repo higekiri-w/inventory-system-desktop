@@ -37,7 +37,6 @@ mod tests {
             idempotency_key: key.to_string(),
             return_type: ReturnExchangeType::Return,
             return_date: "2026-04-07".to_string(),
-            register_processed: false,
             receipt_image_path: None,
             note: None,
             items,
@@ -53,6 +52,7 @@ mod tests {
                 _ => panic!("test helper received invalid direction"),
             },
             quantity: qty,
+            register_processed: false,
         }
     }
 

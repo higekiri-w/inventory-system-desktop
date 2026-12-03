@@ -472,13 +472,13 @@ mod tests {
                     idempotency_key: key.into(),
                     return_type: ReturnExchangeType::Return,
                     return_date: date.clone(),
-                    register_processed,
                     receipt_image_path: None,
                     note: None,
                     items: vec![ReturnItemInput {
                         product_code: "E1".into(),
                         direction: ReturnDirection::In,
                         quantity: 1,
+                        register_processed,
                     }],
                 },
             )

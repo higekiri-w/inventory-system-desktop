@@ -1,147 +1,125 @@
-//! migration v18（vW）: 問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（D-178）
+//! migration v18（vR）: 返品・交換の「レジで読んだか」を記録から明細へ移す（D-182）
 //!
 //! docs/function-design/22-mnt-migration.md §27 / MNT-03-D28 に基づく実装。
-//! 表と列の意味の正本は docs/db-design/master-tables.md §3a、transaction-tables.md §4-5、
-//! tracking-system-tables.md の「棚卸し」。
-//! 新しい表は空、足す列は NULL を許し、既存の行の値を変えない。
+//! 列の意味の正本は docs/db-design/transaction-tables.md の §6-7。
+//! 表は作り直さない。記録の値を旧版の `bool` の読み方（0 は偽、0 でない整数は真）で 0・1 に直して明細へ写す。
 
-/// vW マイグレーション: `wholesalers`・`stocktake_in_year_receivings` と、入庫・棚卸しの明細の列
-pub(crate) fn get_v18_wholesalers_next_year_schema() -> &'static str {
-    "CREATE TABLE wholesalers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    year_end_cutoff TEXT CHECK (year_end_cutoff IS NULL OR (length(year_end_cutoff) = 5 AND year_end_cutoff GLOB '[0-1][0-9]-[0-3][0-9]')),
-    created_at TEXT NOT NULL,
-    updated_at TEXT
-);
-CREATE TABLE stocktake_in_year_receivings (
-    stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id),
-    receiving_item_id INTEGER NOT NULL REFERENCES receiving_items(id),
-    PRIMARY KEY (stocktake_id, receiving_item_id)
-);
-ALTER TABLE receiving_records ADD COLUMN slip_date TEXT;
-ALTER TABLE receiving_records ADD COLUMN wholesaler_id INTEGER REFERENCES wholesalers(id);
-ALTER TABLE stocktake_items ADD COLUMN next_year_quantity INTEGER;"
+/// vR マイグレーション: `return_items.register_processed` を足し、`return_records` の値を写して列を除く
+pub(crate) fn get_v18_return_item_register_processed_schema() -> &'static str {
+    "ALTER TABLE return_items ADD COLUMN register_processed INTEGER NOT NULL DEFAULT 0 CHECK (register_processed IN (0, 1));
+UPDATE return_items SET register_processed = (SELECT CASE WHEN r.register_processed != 0 THEN 1 ELSE 0 END FROM return_records r WHERE r.id = return_items.return_record_id);
+ALTER TABLE return_records DROP COLUMN register_processed;"
 }
 
 #[cfg(test)]
 mod tests {
     use crate::db::migration::migrate_up_to;
     use crate::db::test_support::{dump, seed_product};
+    use rusqlite::types::Value;
     use rusqlite::Connection;
 
-    const VW_VERSION: i64 = 18;
+    const VR_VERSION: i64 = 18;
 
     fn open(dir: &tempfile::TempDir, last_version: i64) -> Connection {
-        let conn = Connection::open(dir.path().join("vw.db")).unwrap();
+        let conn = Connection::open(dir.path().join("vr.db")).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         migrate_up_to(&conn, last_version).unwrap();
         conn
     }
 
     #[test]
-    fn migration_v18_adds_wholesalers_and_next_year() {
-        // REQ-205 / REQ-108 / 22 §27 MNT-03-D28 / ADR SPEC-STK-CNT-D9（Test Plan T8）
+    fn migration_v18_moves_register_processed_to_items() {
+        // REQ-202 / 22 §27 MNT-03-D28 / D-182 (6)（Test Plan M1）
         // 空の DB でも当たる
         let empty = tempfile::tempdir().unwrap();
-        open(&empty, VW_VERSION);
+        open(&empty, VR_VERSION);
 
-        // 直前の版の DB に入庫と、完了済みの棚卸しと明細を入れる（合成の値）
+        // 直前の版の DB に、記録の値が 0・1・2・-1 の記録と明細・movement を入れる（合成の値）
         let dir = tempfile::tempdir().unwrap();
-        let conn = open(&dir, VW_VERSION - 1);
-        seed_product(&conn, "VW-001");
+        let conn = open(&dir, VR_VERSION - 1);
+        seed_product(&conn, "VR-A");
+        seed_product(&conn, "VR-B");
         conn.execute_batch(
-            "INSERT INTO receiving_records (receiving_date, idempotency_key, request_fingerprint, created_at)
-                 VALUES ('2026-12-21', 'vw-key', 'vw-fp', '2026-12-21T09:00:00');
-             INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
-                 VALUES (1, 'VW-001', 3, 10000);
-             INSERT INTO stocktakes (started_at, completed_at, status, total_cost, base_date)
-                 VALUES ('2026-12-28T09:00:00', '2027-01-02T10:00:00', 'completed', 300, '2026-12-31');
-             INSERT INTO stocktake_items (stocktake_id, product_code, system_stock, actual_count,
-                     valuation_cost_price_centi, valuation_quantity)
-                 VALUES (1, 'VW-001', 3, 3, 10000, 3);",
+            "INSERT INTO return_records (id, return_type, return_date, register_processed, note,
+                     idempotency_key, request_fingerprint, created_at) VALUES
+                 (1, 'return', '2026-12-01', 0, '読んでいない', 'vr-0', 'fp', '2026-12-01T10:00:00'),
+                 (2, 'exchange', '2026-12-01', 1, NULL, 'vr-1', 'fp', '2026-12-01T11:00:00'),
+                 (3, 'return', '2026-12-01', 2, NULL, 'vr-2', 'fp', '2026-12-01T12:00:00'),
+                 (4, 'return', '2026-12-01', -1, NULL, 'vr-m1', 'fp', '2026-12-01T13:00:00'),
+                 (5, 'return', '2026-12-01', 1, '明細なし', 'vr-empty', 'fp', '2026-12-01T14:00:00');
+             INSERT INTO return_items (id, return_record_id, product_code, direction, quantity) VALUES
+                 (11, 1, 'VR-A', 'in', 1),
+                 (12, 2, 'VR-A', 'in', 2),
+                 (13, 2, 'VR-B', 'out', 3),
+                 (14, 3, 'VR-B', 'in', 4),
+                 (15, 4, 'VR-A', 'in', 5);
+             INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
+                     reference_type, reference_id, is_voided, created_at, business_date, phase)
+                 VALUES ('VR-A', 'return', 1, 1, 'return_record', 1, 0, '2026-12-01T10:00:00', '2026-12-01', 0);",
         )
         .unwrap();
-        // (表, 末尾に足した列の数)
-        let tables = [("receiving_records", 2), ("stocktake_items", 1)];
-        let before: Vec<_> = tables
-            .iter()
-            .map(|(table, _)| dump(&conn, &format!("SELECT * FROM {table} ORDER BY id")))
-            .collect();
+        // 記録は除く列を外した残りの列、明細は今の全部の列、movement は全部の列を比べる
+        let records_sql = "SELECT id, return_type, return_date, receipt_image_path, note,
+                 idempotency_key, request_fingerprint, created_at, canceled_at, cancel_reason
+             FROM return_records ORDER BY id";
+        let items_sql = "SELECT id, return_record_id, product_code, direction, quantity
+             FROM return_items ORDER BY id";
+        let movements_sql = "SELECT * FROM inventory_movements ORDER BY id";
+        let before = [records_sql, items_sql, movements_sql].map(|sql| dump(&conn, sql));
 
-        migrate_up_to(&conn, VW_VERSION).unwrap();
+        migrate_up_to(&conn, VR_VERSION).unwrap();
 
-        // 既存の行は値と行数が変わらず、末尾に足した列は NULL
-        for ((table, added), rows_before) in tables.iter().zip(&before) {
-            let rows_after = dump(&conn, &format!("SELECT * FROM {table} ORDER BY id"));
-            assert_eq!(rows_after.len(), rows_before.len(), "{table}");
-            for (after, row_before) in rows_after.iter().zip(rows_before) {
-                let (kept, new) = after.split_at(after.len() - added);
-                assert_eq!(kept, row_before.as_slice(), "{table}");
-                assert!(
-                    new.iter().all(|v| *v == rusqlite::types::Value::Null),
-                    "{table}"
-                );
-            }
-        }
-        for (table, column, expected) in [
-            ("receiving_records", "slip_date", "TEXT"),
-            ("receiving_records", "wholesaler_id", "INTEGER"),
-            ("stocktake_items", "next_year_quantity", "INTEGER"),
-        ] {
-            let declared: (String, bool) = conn
-                .query_row(
-                    &format!(
-                        "SELECT type, \"notnull\" FROM pragma_table_info('{table}') WHERE name = ?1"
-                    ),
-                    [column],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .unwrap();
-            assert_eq!(declared, (expected.to_string(), false), "{table}.{column}");
-        }
-
-        // 年内の境は NULL と MM-DD の形だけを受け、問屋名の重複を拒む
-        let insert = |name: &str, cutoff: &str| {
+        // 行数とほかの列の値は変わらない
+        let after = [records_sql, items_sql, movements_sql].map(|sql| dump(&conn, sql));
+        assert_eq!(after, before);
+        // 明細の値は親の記録の値を 0・1 に直した値（0 → 0、1・2・-1 → 1）
+        assert_eq!(
+            dump(
+                &conn,
+                "SELECT id, register_processed FROM return_items ORDER BY id"
+            ),
+            [(11, 0), (12, 1), (13, 1), (14, 1), (15, 1)]
+                .map(|(id, value)| vec![Value::Integer(id), Value::Integer(value)])
+        );
+        // 記録の列は無く、記録の列の数は 1 つ減っただけ
+        let record_columns: Vec<String> = dump(
+            &conn,
+            "SELECT name FROM pragma_table_info('return_records')",
+        )
+        .into_iter()
+        .map(|row| match &row[0] {
+            Value::Text(name) => name.clone(),
+            other => panic!("unexpected column name: {other:?}"),
+        })
+        .collect();
+        assert_eq!(
+            record_columns,
+            [
+                "id",
+                "return_type",
+                "return_date",
+                "receipt_image_path",
+                "note",
+                "idempotency_key",
+                "request_fingerprint",
+                "created_at",
+                "canceled_at",
+                "cancel_reason",
+            ]
+        );
+        // 明細の列は NOT NULL で、0・1 だけを受ける
+        let answer = |value: &str| {
             conn.execute(
-                &format!(
-                    "INSERT INTO wholesalers (name, year_end_cutoff, created_at)
-                     VALUES ('{name}', {cutoff}, '2026-12-01T00:00:00')"
-                ),
+                &format!("UPDATE return_items SET register_processed = {value} WHERE id = 11"),
                 [],
             )
         };
-        assert_eq!(insert("問屋 A", "'12-20'").unwrap(), 1);
-        assert_eq!(insert("問屋 B", "NULL").unwrap(), 1);
-        for (index, bad) in ["'1220'", "'12/20'", "'2026-12-20'"].iter().enumerate() {
-            assert!(insert(&format!("問屋 X{index}"), bad).is_err(), "{bad}");
+        assert!(answer("2").is_err());
+        assert!(answer("NULL").is_err());
+        for value in ["1", "0"] {
+            assert_eq!(answer(value).unwrap(), 1, "{value}");
         }
-        assert!(insert("問屋 A", "NULL").is_err(), "同じ名前");
-
-        // 入庫の問屋は wholesalers を参照する
-        assert!(conn
-            .execute(
-                "UPDATE receiving_records SET wholesaler_id = 99 WHERE id = 1",
-                []
-            )
-            .is_err());
-        conn.execute(
-            "UPDATE receiving_records SET wholesaler_id = 1, slip_date = '2026-12-21' WHERE id = 1",
-            [],
-        )
-        .unwrap();
-
-        // 年内の選択は同じ組の 2 回目と親の無い id を拒む
-        let choose = |stocktake_id: i64, item_id: i64| {
-            conn.execute(
-                "INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id)
-                 VALUES (?1, ?2)",
-                [stocktake_id, item_id],
-            )
-        };
-        assert_eq!(choose(1, 1).unwrap(), 1);
-        assert!(choose(1, 1).is_err(), "同じ組");
-        assert!(choose(99, 1).is_err(), "棚卸しが無い");
-        assert!(choose(1, 99).is_err(), "明細が無い");
+        // FK は壊れていない
+        assert!(dump(&conn, "PRAGMA foreign_key_check").is_empty());
     }
 }

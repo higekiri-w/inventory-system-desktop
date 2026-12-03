@@ -1910,7 +1910,6 @@ export type ReturnCreateRequest = {
 	idempotency_key: string,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	receipt_image_path: string | null,
 	note: string | null,
 	items: ReturnItemInput[],
@@ -1922,8 +1921,11 @@ export type ReturnCreateResult = {
 	created: boolean,
 	idempotent_replay: boolean,
 	stock_warnings: string[],
-	// この保存で在庫を動かした商品コード（昇順・重複なし。冪等の再送では記録の movement から作る。D-148 (3)）
-	stock_applied_product_codes: string[],
+	/**
+	 *  この保存で在庫を動かした明細の鍵（`product_code`・`direction` の昇順、重複なし。
+	 *  冪等の再送では記録の movement から作る。D-182 (4)）
+	 */
+	stock_applied_lines: ReturnLineKey[],
 };
 
 export type ReturnDirection = "in" | "out";
@@ -1934,6 +1936,14 @@ export type ReturnItemInput = {
 	product_code: string,
 	direction: ReturnDirection,
 	quantity: number,
+	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+	register_processed: boolean,
+};
+
+// 明細の鍵（要求の中で一意。D-182 (3)・(4)）
+export type ReturnLineKey = {
+	product_code: string,
+	direction: ReturnDirection,
 };
 
 // 返品・交換記録詳細
@@ -1941,7 +1951,6 @@ export type ReturnRecordDetail = {
 	id: number,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	receipt_image_path: string | null,
 	note: string | null,
 	status: string,
@@ -1963,6 +1972,8 @@ export type ReturnRecordDetailItem = {
 	stock_unit: ProductStockUnit,
 	direction: ReturnDirection,
 	quantity: number,
+	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+	register_processed: boolean,
 };
 
 // 返品記録一覧表示用
@@ -1970,7 +1981,6 @@ export type ReturnRecordSummary = {
 	id: number,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	note: string | null,
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
