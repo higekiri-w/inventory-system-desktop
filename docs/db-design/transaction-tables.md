@@ -29,7 +29,9 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 入庫記録ID |
 | supplier_id | INTEGER | FK → suppliers.id, NULLABLE | 取引先 |
-| receiving_date | TEXT | NOT NULL | 入庫日 |
+| receiving_date | TEXT | NOT NULL | 入庫日（品が店に届いた日。D-170） |
+| slip_date | TEXT | NULLABLE | 伝票の日付（`YYYY-MM-DD`。届いた日以前。NULL = 届いた日と同じ。migration v19、D-178） |
+| wholesaler_id | INTEGER | FK → wholesalers.id, NULLABLE | 納品書の問屋（NULL = 決まらない。migration v19、D-178） |
 | note | TEXT | NULLABLE | 備考 |
 | idempotency_key | TEXT | NOT NULL, 非空CHECK, UNIQUE INDEX | 再送を識別するキー（migration v2） |
 | request_fingerprint | TEXT | NOT NULL, 非空CHECK | 同じキーで異なる内容が送られた場合の検出用（migration v2） |
@@ -49,6 +51,7 @@
 - **ヘッダ＋明細に分けた理由**: 1回の入庫で複数商品を記録する（伝票1枚=ヘッダ1件、商品行=明細N件）。画面ラフの入庫リストがこの構造
 - **cost_price_centiを明細に持つ理由**: 入庫時点の原価を記録。商品マスタの原価は後から変わる可能性があるが、入庫時にいくらで仕入れたかは変わらない事実
 - `receiving_records.supplier_id` は取引先統合（SPEC-SUP-D4）で残す側の取引先へ付け替わり得る。統合は同一実体の重複解消であり、入庫日・明細・原価の事実は変更しない
+- **伝票の日付と問屋（D-178）**: 年末の評価で、請求が翌年になる仕入れを外すために持つ（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので header に持つ（`suppliers` は商品のメーカー/ブランドで、問屋とは別。[master-tables](master-tables.md) §3a）。どちらも任意で、`slip_date` は BIZ が形と暦と「届いた日より後でないこと」を検査する（[31](../function-design/31-biz-inventory-service.md)）。在庫の並びの鍵は届いた日のままで、`slip_date` は在庫を動かさない。保存の後に直す経路は持たない（直しは取消と入れ直し。D-163）
 
 ### 入出庫記録追跡と取消の列（2026-06-27 追加、2026-11-20 に D-163 で取消の形を置き換えた）
 

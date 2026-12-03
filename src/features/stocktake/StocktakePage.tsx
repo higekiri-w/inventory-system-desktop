@@ -66,6 +66,7 @@ import {
   type CompletionBlockReason,
   type CountRecoveryTarget,
   type LastStocktakeSummary,
+  type NextYearPreview,
   type ProductStockUnit,
   type ProductWithRelations,
   type RecountReason,
@@ -113,6 +114,8 @@ interface StocktakePageProps {
   onSearchChange: (updater: (prev: StocktakeSearch) => StocktakeSearch) => void;
   /** 73「今の数を入れる」: 保存の後に `returnTo` へ戻る（route の遷移） */
   onReturnTo?: (to: string) => void;
+  /** 確認の窓が名指す入庫の詳細へのリンク（route が作る。この画面は router を持たない。73 UI-10-D4） */
+  renderReceivingRecordLink?: (recordId: number) => ReactNode;
 }
 
 function formatYen(value: number): string {
@@ -147,7 +150,23 @@ export interface BaseDateAnswer {
   askedInitialStock: CountRecoveryTarget[];
   /** 答えていない品は無い（undefined） */
   initialStockChoices: Partial<Record<string, boolean>>;
+  /** 「年内の仕入れ（評価に入れる）」と選んだ入庫の明細の id（D-178 の O1-6） */
+  inYearReceivingItemIds: number[];
 }
+
+/** 送るのは今の組で問われた品の選択だけ（前の基準日の選択は送らない。73 UI-10-D4） */
+function askedInitialStockChoices(answer: BaseDateAnswer): Record<string, boolean> {
+  return Object.fromEntries(
+    answer.askedInitialStock.flatMap((target) => {
+      const included = answer.initialStockChoices[target.product_code];
+      return included === undefined ? [] : [[target.product_code, included] as const];
+    }),
+  );
+}
+
+/** 計数の欄の上と確認の窓に出す、翌年請求の品を数える案内（D-178 の O1-8。数えない箱の分を引くと二重に外れる） */
+const NEXT_YEAR_COUNT_NOTICE =
+  "翌年請求の品も、別に置いた箱を含めて数えてください。評価額からはアプリが外します";
 
 /** 基準日の下限: 棚卸しの開始日の前年の 12/31（BIZ も拒む。TD-935） */
 export function lowestBaseDate(startedAt: string): string {
@@ -258,7 +277,12 @@ function withoutTargets(
   return targets.length === 0 && prev.settlement_pending === null ? null : { ...prev, targets };
 }
 
-export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakePageProps) {
+export function StocktakePage({
+  search,
+  onSearchChange,
+  onReturnTo,
+  renderReceivingRecordLink,
+}: StocktakePageProps) {
   const queryClient = useQueryClient();
   const stocktakeStatus = useStocktakeStatus();
   const activeStocktakeId = stocktakeStatus.activeStocktakeId;
@@ -273,8 +297,8 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   // 今の確定の試行が completion_blocked で拒まれた（窓の中身は blocked とこの旗から導く。窓を開く・送り直す・基準日を
   // 変えると外し、窓を閉じても外さない〈閉じる動きの間も中身を替えない。73 §73.7、TD-1002〉）
   const [completionRejected, setCompletionRejected] = useState(false);
-  // 確定の送信の lock（押したその場で立てる。再入の guard は ref、窓の表示は state。completion_blocked で窓が残るときと
-  // 窓を開くときだけ外し、窓が自動で閉じるときは閉じる動きの間も「確定しています」のまま。73 §73.7 の 3）
+  // 確定の送信の lock（押したその場で立てる。再入の guard は ref、窓の表示は state。completion_blocked・next_year_changed で窓が残る
+  // ときと窓を開くときだけ外し、窓が自動で閉じるときは閉じる動きの間も「確定しています」のまま。73 §73.7 の 3）
   const completeLockRef = useRef(false);
   const [completeLocked, setCompleteLocked] = useState(false);
   function setCompleteLock(locked: boolean) {
@@ -283,6 +307,8 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
   }
   const blockedHeadingRef = useRef<HTMLHeadingElement>(null);
   const [baseDateAnswer, setBaseDateAnswer] = useState<BaseDateAnswer | null>(null);
+  // 完了が next_year_changed で拒まれたときに、開いたままの確認の窓に出す BIZ の文（73 UI-10-D4）
+  const [nextYearNotice, setNextYearNotice] = useState<string | null>(null);
   const [completedBaseDate, setCompletedBaseDate] = useState<string | null>(null);
   const [standaloneTarget, setStandaloneTarget] = useState<CountTarget | null>(null);
   // 前の保存の日付（画面を開いたまま日付が変わったら保存の前に確かめる。73 の「日付の変わり目」）
@@ -491,7 +517,8 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
     }
   }
 
-  async function handleCompleteConfirm() {
+  /** `nextYear` は確認の窓が最後に読んで見せた翌年の分（その内容のとおりに送り、BIZ が今と比べる） */
+  async function handleCompleteConfirm(nextYear: NextYearPreview) {
     if (completeLockRef.current) return;
     productSuggestRef.current?.invalidateAndClose();
     const answer = currentAnswer;
@@ -499,20 +526,23 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
     setCompleteLock(true);
     setErrorMessage(null);
     setBlocked(null);
+    setNextYearNotice(null);
     // 窓は応答まで開いたまま（応答を同じ窓で受ける。73 §73.7 の 3）
     setCompletionRejected(false);
-    // 送るのは今の組で問われた品の選択だけ（前の基準日の選択は送らない。73 UI-10-D4）
-    const initialStockChoices = Object.fromEntries(
-      answer.askedInitialStock.flatMap((target) => {
-        const included = answer.initialStockChoices[target.product_code];
-        return included === undefined ? [] : [[target.product_code, included] as const];
-      }),
-    );
     try {
       const result = await completeMutation.mutateAsync({
         stocktakeId: activeStocktakeId,
         baseDate: answer.baseDate,
-        initialStockChoices,
+        initialStockChoices: askedInitialStockChoices(answer),
+        // 無くなった明細の選択は送らない（見せた候補だけを、その選択で送る）
+        nextYearChoices: nextYear.candidates.map((candidate) => ({
+          receiving_item_id: candidate.receiving_item_id,
+          in_year: answer.inYearReceivingItemIds.includes(candidate.receiving_item_id),
+        })),
+        nextYearUnassignedIds: nextYear.unassigned.map(
+          (receiving) => receiving.receiving_record_id,
+        ),
+        nextYearCutoffExists: nextYear.cutoff_exists,
       });
       setIsConfirmOpen(false);
       setLastStocktakeSnapshot(lastCompletedQuery.data);
@@ -520,6 +550,17 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
       setCompletedResult(result);
       await invalidateByContract(queryClient, invalidationContract.stocktakeComplete());
     } catch (error) {
+      // 窓で見せた翌年の分が今と違う: 窓を開いたまま lock を外し、窓が読み直す（code で見分ける。選択は残す。73 UI-10-D4）
+      if (
+        isInvokeError(error) &&
+        error.cmdError.kind === "stocktake_guard" &&
+        error.cmdError.stocktake_recovery?.code === "next_year_changed"
+      ) {
+        setNextYearNotice(describeError(error));
+        setCompleteLock(false);
+        void refreshStocktakeItemsAfterValidation(queryClient);
+        return;
+      }
       // 完了の拒否は窓を開いたまま、窓（「棚卸しを確定できません」か初期在庫の問い）と理由ごとの一覧へ
       // （型で分岐し message を解析しない。未知の code は窓を閉じて文を出す。40、73 §73.7 の 4）
       if (
@@ -555,7 +596,7 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
         void refreshStocktakeItemsAfterValidation(queryClient);
         return;
       }
-      // completion_blocked 以外の失敗は窓を閉じて今の回復へ（73 §73.9）
+      // ここまでで処理しなかった失敗は窓を閉じて今の回復へ（73 §73.9）
       setIsConfirmOpen(false);
       if (isStocktakeNotInProgressError(error)) {
         setErrorMessage(STOCKTAKE_NOT_IN_PROGRESS_MESSAGE);
@@ -720,6 +761,11 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
             </Alert>
           ) : null}
 
+          <p className="flex items-center gap-1.5 text-sm">
+            <Info aria-hidden="true" className="size-4 shrink-0" />
+            {NEXT_YEAR_COUNT_NOTICE}
+          </p>
+
           <StocktakeCountEntry
             stocktakeId={activeStocktakeId}
             disabled={countDisabled}
@@ -773,12 +819,16 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
             disabled={countDisabled || completeLocked}
             submitting={completeLocked}
             rejection={completionRejected ? blocked : null}
+            stocktakeId={activeStocktakeId}
             lowestDate={lowestBaseDate(stocktakeStatus.activeStocktake?.started_at ?? "")}
             answer={currentAnswer}
+            nextYearNotice={nextYearNotice}
+            renderReceivingRecordLink={renderReceivingRecordLink}
             onBaseDateChange={(baseDate) => {
               // 基準日を変えたら、前の日の確認・問い・選択と、前の日の精算・初期在庫の理由を外す
               // （未計数・要再確認は日付に依らないので残す。次の確定で新しい日の理由が出る）
               if (currentAnswer?.baseDate === baseDate) return;
+              setNextYearNotice(null);
               setCompletionRejected(false);
               setBlocked((prev) =>
                 withoutTargets(
@@ -794,6 +844,7 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
                 nonYearEndConfirmed: false,
                 askedInitialStock: [],
                 initialStockChoices: {},
+                inYearReceivingItemIds: [],
               });
             }}
             onAnswerChange={(update) => {
@@ -803,8 +854,9 @@ export function StocktakePage({ search, onSearchChange, onReturnTo }: StocktakeP
               // 描画を挟まずに届いた「キャンセル」・Esc も、送信中は閉じない（lock の ref で見る。73 §73.7 の 3）
               if (!open && completeLockRef.current) return;
               setIsConfirmOpen(open);
+              if (!open) setNextYearNotice(null);
             }}
-            onConfirm={() => void handleCompleteConfirm()}
+            onConfirm={(nextYear) => void handleCompleteConfirm(nextYear)}
             onCloseAutoFocus={(event) => {
               // 「棚卸しを確定する」は trigger でなく、既定では focus が body に落ちる。欄が出ていれば欄の見出しへ（73 §73.7）
               if (blockedHeadingRef.current === null) return;
@@ -1662,10 +1714,130 @@ export function StocktakeItemList({
   );
 }
 
+/** 確認の窓の翌年の分（73 UI-10-D4、D-178）: 外す明細と「年内の仕入れ」の選択、名指し、数え忘れの確認 */
+function NextYearPanel({
+  preview,
+  inYearIds,
+  disabled,
+  onInYearChange,
+  renderReceivingRecordLink,
+}: {
+  preview: NextYearPreview;
+  inYearIds: number[];
+  disabled: boolean;
+  onInYearChange: (ids: number[]) => void;
+  renderReceivingRecordLink?: (recordId: number) => ReactNode;
+}) {
+  return (
+    <div className="space-y-3">
+      <section className="space-y-2" aria-labelledby="next-year-candidates-title">
+        <h3 id="next-year-candidates-title" className="font-medium">
+          翌年として外す明細（評価額から外します）
+        </h3>
+        {preview.candidates.length === 0 ? (
+          <p className="text-sm text-muted-foreground">翌年として外す明細はありません</p>
+        ) : (
+          <ul className="space-y-2">
+            {preview.candidates.map((candidate) => {
+              const id = `next-year-in-year-${String(candidate.receiving_item_id)}`;
+              return (
+                <li key={candidate.receiving_item_id} className="space-y-1 rounded-md border p-2">
+                  <p>
+                    {candidate.wholesaler_name} 伝票の日付 {candidate.slip_date}{" "}
+                    {candidate.product_name}{" "}
+                    <span className="font-mono text-sm text-muted-foreground">
+                      {candidate.product_code}
+                    </span>{" "}
+                    {formatStockDisplay(candidate.quantity, candidate.stock_unit)}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id={id}
+                      checked={inYearIds.includes(candidate.receiving_item_id)}
+                      disabled={disabled}
+                      onCheckedChange={(checked) => {
+                        const rest = inYearIds.filter((v) => v !== candidate.receiving_item_id);
+                        onInYearChange(
+                          checked === true ? [...rest, candidate.receiving_item_id] : rest,
+                        );
+                      }}
+                    />
+                    <Label htmlFor={id}>年内の仕入れ（評価に入れる）</Label>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      {preview.clamped.length > 0 ? (
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertTitle>
+            翌年の分が基準日の在庫より多い商品があります。評価数量は 0 にします
+          </AlertTitle>
+          <AlertDescription>
+            <ul>
+              {preview.clamped.map((item) => (
+                <li key={item.product_code}>
+                  {item.product_name} {item.product_code}: 基準日の在庫{" "}
+                  {formatStockDisplay(item.stock_at_base_date, item.stock_unit)}、翌年の分{" "}
+                  {formatStockDisplay(item.next_year_quantity, item.stock_unit)}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {preview.unassigned.length > 0 ? (
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertTitle>問屋を選んでいない入庫があります</AlertTitle>
+          <AlertDescription className="space-y-2">
+            <ul className="space-y-1">
+              {preview.unassigned.map((receiving) => (
+                <li key={receiving.receiving_record_id}>
+                  {/* 送信中・保留中は文字で出す（リンクで離れると応答を同じ窓で受けられない。73 §73.7 の 3） */}
+                  {(disabled ? null : renderReceivingRecordLink?.(receiving.receiving_record_id)) ??
+                    `入庫記録 #${String(receiving.receiving_record_id)}`}
+                  （届いた日 {receiving.receiving_date}）
+                  <ul className="list-disc pl-5">
+                    {receiving.items.map((item, index) => (
+                      <li key={`${item.product_code}-${String(index)}`}>
+                        {item.product_name} {item.product_code}{" "}
+                        {formatStockDisplay(item.quantity, item.stock_unit)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+            <p>
+              このまま年内として確定できます。問屋が違うときは、入庫の記録を取り消し、問屋を選んで入れ直してください
+            </p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {!preview.cutoff_exists ? (
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertDescription>
+            年内の境のある問屋が登録されていません。翌年の請求の仕入れは評価額から外していません（取引先の管理で問屋と境を入れてください）
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <p>
+        翌年請求の品も、別に置いた箱を含めて数えましたか。評価額からはアプリが外します。数えていない箱があれば、確定せずに窓を閉じ、数えてから確定してください
+      </p>
+    </div>
+  );
+}
+
 interface StocktakeCompleteDialogProps {
   open: boolean;
   /** 確定・保存の保留中 */
   disabled: boolean;
+  stocktakeId: number | null;
   /** 確定の送信の lock（窓の中で「確定しています」、Esc で閉じない。自動で閉じる動きの間も立てたまま） */
   submitting: boolean;
   /** 今の確定の試行の completion_blocked（拒まれていなければ null） */
@@ -1674,22 +1846,31 @@ interface StocktakeCompleteDialogProps {
   lowestDate: string;
   /** 今の棚卸しの答え（基準日を選ぶ前は null） */
   answer: BaseDateAnswer | null;
+  /** 完了が `next_year_changed` で拒まれた後の BIZ の文 */
+  nextYearNotice: string | null;
+  renderReceivingRecordLink?: (recordId: number) => ReactNode;
   onBaseDateChange: (baseDate: string) => void;
   onAnswerChange: (
-    update: Partial<Pick<BaseDateAnswer, "nonYearEndConfirmed" | "initialStockChoices">>,
+    update: Partial<
+      Pick<BaseDateAnswer, "nonYearEndConfirmed" | "initialStockChoices" | "inYearReceivingItemIds">
+    >,
   ) => void;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  /** 引数は、窓が最後に読んで見せた翌年の分 */
+  onConfirm: (nextYear: NextYearPreview) => void;
   onCloseAutoFocus: (event: Event) => void;
 }
 
 export function StocktakeCompleteDialog({
   open,
   disabled,
+  stocktakeId,
   submitting,
   rejection,
   lowestDate,
   answer,
+  nextYearNotice,
+  renderReceivingRecordLink,
   onBaseDateChange,
   onAnswerChange,
   onOpenChange,
@@ -1714,11 +1895,70 @@ export function StocktakeCompleteDialog({
   const yearEnd = baseDate.endsWith("-12-31");
   const asked = answer?.askedInitialStock ?? [];
   const choices = answer?.initialStockChoices ?? {};
+  const inYearIds = answer?.inYearReceivingItemIds ?? [];
+
+  // 翌年の分の読取り（D-178）。窓を開くたび・基準日を選ぶたび・初期在庫か年内の選択を変えるたびに、今の選択で
+  // 読み直す。閉じている間に計数・精算・入庫が変わりうるので、同じ基準日でも前の応答を使わない
+  const requestKey =
+    open && inRange && stocktakeId !== null && answer !== null
+      ? JSON.stringify([stocktakeId, baseDate, askedInitialStockChoices(answer), inYearIds])
+      : null;
+  // 窓を開いている間の棚卸しと基準日の組。同じ組の読み直し（選択の変更・再試行）の間は前の一覧を出したままにする
+  // （選んだ check box が消えて focus を失わないように）。組が変わるか窓を閉じたら前の応答は捨てる
+  const scope = requestKey === null ? null : `${String(stocktakeId)}|${baseDate}`;
+  const [nextYear, setNextYear] = useState<
+    | ({ scope: string; key: string | null } & ({ preview: NextYearPreview } | { error: string }))
+    | null
+  >(null);
+  const [retryCount, setRetryCount] = useState(0);
+  // 応答は最後の呼出しのものだけを当てる（成功も失敗も。計数の欄の previewSeqRef と同じ手法）
+  const nextYearSeqRef = useRef(0);
+  useEffect(() => {
+    const seq = ++nextYearSeqRef.current;
+    // 前の応答は「今の選択で読んだもの」ではなくなる（key を外す）
+    setNextYear((prev) => (prev !== null && prev.scope === scope ? { ...prev, key: null } : null));
+    if (requestKey === null || scope === null) return;
+    const [id, date, initialStockChoices, inYear] = JSON.parse(requestKey) as [
+      number,
+      string,
+      Record<string, boolean>,
+      number[],
+    ];
+    unwrapResult(commands.previewNextYearPurchases(id, date, initialStockChoices, inYear), {
+      source: "commands",
+      cmd: "preview_next_year_purchases",
+    }).then(
+      (preview) => {
+        if (seq === nextYearSeqRef.current) setNextYear({ scope, key: requestKey, preview });
+      },
+      (error: unknown) => {
+        if (seq === nextYearSeqRef.current) {
+          setNextYear({ scope, key: requestKey, error: describeError(error) });
+        }
+      },
+    );
+  }, [requestKey, scope, retryCount]);
+  // 完了が next_year_changed で拒まれたら、その描画のうちに前の応答を確定に使えなくし（key を外す）、開いたままの窓で
+  // 同じ選択のまま読み直す。effect を待つと、外す前の描画で古い一覧のまま押せる（ページが確定の頭で文を外すので毎回立ち上がる）
+  const [seenNotice, setSeenNotice] = useState(nextYearNotice);
+  if (seenNotice !== nextYearNotice) {
+    setSeenNotice(nextYearNotice);
+    if (nextYearNotice !== null) {
+      setNextYear((prev) => (prev === null ? null : { ...prev, key: null }));
+      setRetryCount((count) => count + 1);
+    }
+  }
+  const inScope = nextYear !== null && nextYear.scope === scope ? nextYear : null;
+  // 今の選択で読んだ応答だけで確定できる（その回の成功まで確定できない）
+  const current = inScope !== null && inScope.key === requestKey ? inScope : null;
+  const nextYearPreview = current !== null && "preview" in current ? current.preview : null;
+
   const ready =
     answer !== null &&
     inRange &&
     (yearEnd || answer.nonYearEndConfirmed) &&
-    asked.every((target) => choices[target.product_code] !== undefined);
+    asked.every((target) => choices[target.product_code] !== undefined) &&
+    nextYearPreview !== null;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
@@ -1860,6 +2100,47 @@ export function StocktakeCompleteDialog({
                   ))}
                 </fieldset>
               ) : null}
+              {nextYearNotice !== null ? (
+                <Alert variant="warning" role="alert">
+                  <AlertTriangle />
+                  <AlertDescription>{nextYearNotice}</AlertDescription>
+                </Alert>
+              ) : null}
+              {requestKey !== null && current === null ? (
+                <p className="text-sm text-muted-foreground" role="status">
+                  翌年の仕入れを読み込んでいます
+                </p>
+              ) : null}
+              {current !== null && "error" in current ? (
+                <Alert variant="destructive" role="alert">
+                  <AlertTitle>翌年の仕入れを読み込めませんでした</AlertTitle>
+                  <AlertDescription className="space-y-2">
+                    <p>{current.error}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setRetryCount((count) => count + 1);
+                      }}
+                    >
+                      <RotateCcw />
+                      再試行
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {inScope !== null && "preview" in inScope ? (
+                <NextYearPanel
+                  preview={inScope.preview}
+                  inYearIds={inYearIds}
+                  disabled={disabled}
+                  onInYearChange={(ids) => {
+                    onAnswerChange({ inYearReceivingItemIds: ids });
+                  }}
+                  renderReceivingRecordLink={renderReceivingRecordLink}
+                />
+              ) : null}
             </div>
             {submitting ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
@@ -1875,7 +2156,7 @@ export function StocktakeCompleteDialog({
                 onClick={(event) => {
                   // 応答（拒否の理由・初期在庫の問い）を同じ窓で受けるので、押しただけでは閉じない（RecordCancel と同じ）
                   event.preventDefault();
-                  onConfirm();
+                  if (nextYearPreview !== null) onConfirm(nextYearPreview);
                 }}
               >
                 確定する

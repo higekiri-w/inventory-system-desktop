@@ -76,16 +76,18 @@ fn insert_receiving_record(conn: &DbConnection, record: &NewReceivingRecord) -> 
 **NewReceivingRecord構造体**:
 - supplier_id: Option<i64>
 - receiving_date: String（YYYY-MM-DD）
+- slip_date: Option<String>（伝票の日付。None = 届いた日と同じ。D-178）
+- wholesaler_id: Option<i64>（納品書の問屋。D-178）
 - note: Option<String>
 - idempotency_key: String
 - request_fingerprint: String
 
 **処理ステップ**:
-1. INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, 現在日時)
+1. INSERT INTO receiving_records (supplier_id, receiving_date, slip_date, wholesaler_id, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 現在日時)
 2. last_insert_rowid() を返す
 
 **エラーハンドリング**:
-- supplier_id指定時のFK違反 → DbError::ForeignKeyViolation
+- supplier_id・wholesaler_id 指定時のFK違反 → DbError::ForeignKeyViolation
 - idempotency_key重複 → DbError::DuplicateKey（BIZ層でIdempotencyConflict判定に使用）
 - その他SQL実行失敗 → DbError::QueryFailed
 
@@ -104,7 +106,7 @@ fn insert_receiving_item(conn: &DbConnection, item: &NewReceivingItem) -> Result
 
 #### list_receiving_records
 
-**関数要求**: 入庫記録一覧をページング取得。取引先名をJOINで取得
+**関数要求**: 入庫記録一覧をページング取得。取引先名と問屋名をJOINで取得
 
 **シグネチャ**:
 ```
@@ -112,7 +114,7 @@ fn list_receiving_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagi
 ```
 
 **ReceivingRecordWithSupplier構造体**:
-- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, slip_date: Option<String>（None = 届いた日と同じ）, wholesaler_name: Option<String>（None = 問屋を選んでいない。D-178）, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 **処理ステップ**:
 1. WHERE句構築: date_from/date_to → receiving_date >= ? / receiving_date <= ?
@@ -130,7 +132,7 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 ```
 
 **ReceivingRecordDetail構造体**:
-- id: i64, receiving_date: String, supplier_id: Option<i64>, supplier_name: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, receiving_date: String, slip_date: Option<String>, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
 - total_cost: i64
 - items: Vec<ReceivingRecordDetailItem>
 - movements: Vec<MovementRecord>

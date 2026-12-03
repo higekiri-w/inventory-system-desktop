@@ -27,10 +27,11 @@
 | REQ-201 / scanner | UI-02-D5 | バーコードスキャナは HID キーボードとして商品追加欄へ入力される前提にする。初回実装はグローバルスキャン検知を置かず、フォーカス中の入力欄 + Enter で追加し、追加後は商品追加欄へフォーカスを戻す。 | 20ms 間隔などのグローバル検知は入力中の誤検知やフォーカス奪取リスクがある。実店舗確認前に全画面へ広げない。 |
 | REQ-201 / rows | UI-02-D6 | 同じ `product_code` を再追加した場合は既存行の数量を +1 し、重複行を増やさない。原価は既存行の値を維持し、必要なら利用者が編集する。 | 連続スキャンでは同一商品の数量増加が自然。重複明細を許すと確認負荷が上がる。原価差のある入庫は手入力で調整できる。 |
 | REQ-201 / quantities | UI-02-D7 | 数量は `> 0`（個数の商品は整数、`m` の商品は m で小数 2 桁まで受けて cm に直す。上限は `9999999`）、原価は小数 2 桁までの円 `>= 0`（上限は `999999.99`。送る値は 1/100 円の `cost_price_centi`。`決定（owner、D-113 J2）`、SPEC-UNIT-D5。error の文は `原価は0以上で、小数は2桁までで入力してください`、欄は `inputMode="decimal"`・`step="0.01"`）として保存前に frontend で止める。行の原価の初期値は商品の原価の入力の欄の初期値の文字列（8333 → `83.33`）。原価小計・合計は BIZ が返す値（丸めは TD-023 と同じ、`決定（owner、D-113 J3）`）。[共通規則](10-common-rules.md) SPEC-UNIT-D3・D5・D6。明細の原価は税抜（D-128 (1)）で、列の見出しは `原価（税抜）`、欄の名は `<商品コード> の原価（税抜）`（商品フォームの原価の label〈[51](51-ui-product-form.md) UI-01b-D22〉の書き方）。 | BIZ-02 も同じ validation を持つが、operator-facing form では保存前に日本語 field error を出す。m 表示切替は横断表示方針で扱うため非 scope。 |
+| REQ-201 / slip date・wholesaler | UI-02-D20 | ヘッダに `伝票の日付`（任意）と `問屋`（任意）を置く（[D-178](../decision-log.md)、owner の決定 TD-1008 の O1-2・O1-3）。伝票の日付は、直すまでは届いた日と同じ値を出して届いた日の変更に追い、直した後は追わない。送る `slip_date` は、直していなければ null（届いた日と同じ）、直していればその日付。届いた日より後の伝票の日付は保存前に field error `伝票の日付は届いた日より後にできません` で止める（問屋の有無に依らない。BIZ も拒む）。問屋は `commands.listWholesalers()` の一覧から納品書の問屋を選ぶ（既定は `選ばない`。送る `wholesaler_id` は null）。問屋の取得に失敗しても、問屋を選ばない保存は許す。どちらも UI-02-D8 の fingerprint に入るので、直して再送するときは新しい key にする。 | 年末の棚卸しで、請求が翌年になる仕入れを問屋の締めと伝票の日付で分ける（ADR SPEC-STK-CNT-D6 の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので header に置く。必須にしないのは、月末締め・現金の仕入れでは評価に効かず、年末以外の入庫を止めないため（選ばなかった入庫は棚卸しの完了の確認の窓で名指す。[73](73-ui-stocktake.md) UI-10-D4）。捨てた案: 商品のメーカーから問屋を決める（年に 1 回ある別の問屋からの仕入れを表せない）、伝票の日付を空欄で始める（ふだんは届いた日と同じで、毎回打たせない）。 |
 | REQ-201 / idempotency | UI-02-D8 | `idempotency_key` は画面で1保存試行単位に生成し、保存失敗後の同内容再試行では同じ key を再利用する。保存成功、フォームリセット、別伝票開始、または保存失敗後に伝票内容を編集して再送する場合は新しい key にする。 | 通信・内部エラー後の同内容再送で二重入庫を避ける。BIZ fingerprint は `note` を除外するため、同じ key のまま note だけ変えても保存済み伝票へ反映されない。fingerprint 対象項目を変えると conflict になるため、編集再送は新規伝票試行として扱う。 |
 | REQ-201 / submit | UI-02-D9 | 保存中はヘッダ、明細、商品追加、戻る/リセット導線を disabled にし、中断可能に見せない。 | backend は単一 TX。UI だけで cancel 可能に見せると在庫反映状態を誤認させる。 |
 | REQ-201 / result | UI-02-D10 | 保存成功後は record_id、登録明細数、stock_warnings、`idempotent_replay` の有無と、保存した商品の一覧（商品コード・商品名と、行ごとの「在庫を見る」）を表示し、「続けて入庫」の導線を出す。「在庫を見る」は商品と在庫の画面を `/products?q=<商品コード>&selected=<商品コード>` で開き、その商品の行の状態（在庫切れ・在庫少・在庫あり、[58](58-ui-stock-inquiry.md) 契約 H）と詳細を出す（D-138、proposed・未実装。今の build は「在庫照会へ戻る」で `/stock` を引数なしで開く）。画面の上の戻る導線は「商品と在庫へ」（`/products` を引数なしで開き、全商品の一覧が出る。[50](50-ui-product-list.md) UI-01a-D1）。 | 店頭作業では連続入庫があり得る。保存済みの証跡は record_id と件数で確認できるようにする。入れた後に時々、限られた商品について在庫が最低限要る数に達したかを確かめる（店主の答え Q-102・TD-423）ので、確かめたい商品だけを 1 回で開ける（Fluent 2 *Relevant*、DSR-19）。引数なしの一覧へ行かせて入れた商品を探し直させない（packet 段 1 の E-02）。限定: `q` は部分一致なので、その商品コードを含む商品が表示件数（既定 100）を超えて該当の商品が 1 ページ目に無いと、`selected` は外れて行は開かない（[58](58-ui-stock-inquiry.md) §58.4。一覧は `q` で絞られたまま残り、pager で届く。データは失わない）。保存の結果から完全一致の 1 行だけを出す形は採らない（統合の画面に別の表示の形を足す）。捨てた案: 保存の結果に在庫の数を出す（保存の結果は保存の後の在庫を返さず、商品ごとに読み直しが要る。基準との比べも出せない）、入れた全商品だけを出した一覧へ行く（商品コードの一覧で絞る検索が無く、command の型を変える）。 |
-| REQ-201 / list | UI-02-D11 | 画面下部に最近の入庫記録を `listReceivings(1, 10, null, null)` で表示する。詳細表示・編集・削除は初回実装では扱わない。 | CMD-02 の一覧契約を UI から疎通確認でき、直近伝票の保存結果も確認しやすい。詳細/取消は業務影響が大きく別設計にする。 |
+| REQ-201 / list | UI-02-D11 | 画面下部に最近の入庫記録を `listReceivings(1, 10, null, null)` で表示する。問屋（選んでいなければ `—`）と伝票の日付（null は `届いた日と同じ`）の列を持つ（D-178）。詳細表示・編集・削除は初回実装では扱わない。 | CMD-02 の一覧契約を UI から疎通確認でき、直近伝票の保存結果も確認しやすい。詳細/取消は業務影響が大きく別設計にする。 |
 | REQ-201 / cache | UI-02-D12 | 保存成功時の invalidation は [D-052](../decision-log.md) C4 と `src/lib/invalidation-contract.ts` を正本とする。 | 入庫で変わる在庫・履歴とその consumer を table.column 導出で一貫して stale 化し、画面側の key 列挙を廃止する。 |
 | REQ-201 / UI-02 | UI-02-D13 | Windows native L3 は owner 目視確認を必須にする。確認対象は navigation、取引先候補、商品検索/スキャン相当 Enter 追加、同一商品数量加算、cm 表示、validation、保存中 disable、結果表示、recent list、在庫を見る（D-138 の後。今の build は在庫照会）/商品登録導線。 | 新規 operator-facing screen であり、連続入力・日本語商品名・フォーカス戻しは CI だけでは判断しづらい。 |
 | REQ-201 / product add suggest | UI-02-D14 | 商品追加欄に live 候補プレビュー（catalog ⑮ ProductAddSuggest / SPEC-SUGGEST-D1〜D11）を追加する。Enter commit 経路（UI-02-D4）とフォーカス戻し（UI-02-D5）は不変。lock source は UI-02-D19 の form lock ref（suggest 層は同じ ref を `isLocked()` として読み、保存 event の中で `invalidateAndClose()` を同期で呼ぶ。新しい lock は作らない）、候補確定は既存の複数件候補テーブル選択と同一 handler。 | variant B。純 autocomplete 型（Enter 追加廃止）はスキャナ Enter が候補 async 読込み前に届くため退行・不採用（owner 方針 2026-08-04）。契約正本は catalog ⑮ に一元化し、画面 doc には画面固有の結線のみ置く（5 画面複製 drift 防止）。 |
@@ -80,7 +81,7 @@ src/
 
 商品検索の応答の採否は UI-02-D19 に従う。`submit` event は mutation 呼出しより先に form lock ref を lock して検索の世代を進め、validation・command の失敗では入力を保持したまま unlock する。success は `result` と同じく lock を維持し、リセットと `reset_for_next` で unlock して世代を進める。世代が変わる前に始めた `searching_product` の応答（`product_found` / `product_candidates` / `product_not_found` / `search_failed` のどれも）は捨てる。
 
-フォーム state は `receivingDate`, `supplierId`, `note`, `rows`, `idempotencyKey` を持つ。`rows` は `productCode`, `productName`, `stockUnit`, `currentStockQuantity`, `quantity`, `costPrice` を持つ UI 内部型とし、command payload には `product_code`, `quantity`, `cost_price_centi` だけを送る。`submit_error` 後に同内容を再送する場合は `idempotencyKey` を保持し、入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
+フォーム state は `receivingDate`, `slipDate`（直していなければ null。UI-02-D20）, `wholesalerId`, `supplierId`, `note`, `rows`, `idempotencyKey` を持つ。`rows` は `productCode`, `productName`, `stockUnit`, `currentStockQuantity`, `quantity`, `costPrice` を持つ UI 内部型とし、command payload には `product_code`, `quantity`, `cost_price_centi` だけを送る。`submit_error` 後に同内容を再送する場合は `idempotencyKey` を保持し、入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
 
 ## 61.4 Command / DTO Contract
 
@@ -104,6 +105,8 @@ UI-02 実装 PR では以下を generated binding に出す。
   idempotency_key: string,
   supplier_id: number | null,
   receiving_date: "YYYY-MM-DD",
+  slip_date: "YYYY-MM-DD" | null,
+  wholesaler_id: number | null,
   note: string | null,
   items: [{ product_code: string, quantity: number, cost_price_centi: number }]
 }
@@ -116,7 +119,7 @@ UI-02 実装 PR では以下を generated binding に出す。
 ## 61.5 表示 / 操作
 
 - PageHeader title は `入庫記録`、subtitle は仕入れ商品の到着時に在庫へ反映する作業であることを短く示す。
-- ヘッダは `届いた日`（既定は今日。欄の下に「品物が店に届いた日です。後から入れるときは、届いた日を選んでください。」を出す。D-170）、`取引先`（任意）、`備考`（任意）を置く。取引先取得失敗時は警告を出し、取引先未指定の保存は許可する。
+- ヘッダは `届いた日`（既定は今日。欄の下に「品物が店に届いた日です。後から入れるときは、届いた日を選んでください。」を出す。D-170）、`伝票の日付`（任意。既定は届いた日。欄の下に「納品書の日付です。届いた日と違うときだけ直してください。」。UI-02-D20）、`問屋`（任意。既定は `選ばない`。欄の下に「納品書の問屋を選びます。年末の棚卸しで、翌年の請求になる仕入れを分けるのに使います。」）、`取引先`（任意）、`備考`（任意）を置く。取引先・問屋の取得失敗時は警告を出し、未指定の保存は許可する。
 - 商品追加欄は `商品コード・JAN・商品名で追加` とし、Enter で検索する。候補が複数ある場合は小さな候補リストで商品コード、商品名、部門、現在庫を見せる（catalog ⑮ の取引 4 画面の先頭の列。今の build の候補は現在庫の列を持たない〈packet 段 1 の X-02〉、D-138 の runtime で正本に合わせる）。
 - 商品追加欄は入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-02-D14、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は ↓/↑ または click で選択でき、候補未選択の Enter は従来どおり検索を実行する。入力値が変わると候補は即座に閉じる。
 - 商品が見つからない場合は `商品登録へ` 導線を出す。入庫フォームは自動保存しないため、明細・入力がある状態での離脱（`商品登録へ` 導線を含む）は未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄確認を出す。
@@ -124,14 +127,15 @@ UI-02 実装 PR では以下を generated binding に出す。
 - 明細が 0 件の場合、保存ボタンは disabled にし、理由を「商品が追加されていません」と表示する。
 - 保存ボタンは `入庫を記録`。保存成功後は result panel へ移り、フォーム本文は操作不可にする。保存結果の「詳細を見る」は UI-02-D16 に従って現在の入庫画面 URL を `returnTo` として送る。保存結果や保存系エラーの Alert はページ先頭側に出るため、保存成功または command 失敗時はページ先頭へスクロールする。
 - 保存成功時に `cost_diffs` が 1 件以上なら原価差分ダイアログを表示する。説明文は、入庫の記録は保存済みであること、「マスタ原価をこの実原価に更新する」を選ぶと商品マスタの原価が今回の実原価に変わること、「見送って閉じる」を選ぶと入庫記録はそのまま残り商品マスタの原価は変わらないこと、の 3 点を明記する。各カードは商品名を一意見出しとして、商品コード・マスタ原価・今回の実原価を日本語ラベルで示し、状態を色だけに依存させない。「マスタ原価をこの実原価に更新する」は商品単位で実行し、成功 / 失敗を同じカードで判別できるようにする（UI-02-D15 / DSR-16）。更新成功後はカードのマスタ原価表示を更新後の値へ反映する。全行の更新が完了した場合、ダイアログ下部の閉じるボタンの文言を状態対応（「閉じる」）に変える。原価差分ダイアログは明示ボタンのみで閉じる（外側クリック・Escape・× では閉じない）。
-- 最近の入庫一覧は日付、取引先、備考、記録日時を表示する。「詳細を見る」は UI-02-D16 に従って現在の入庫画面 URL を `returnTo` として送る。作成画面内に詳細本文、編集、取消は出さない。
+- 最近の入庫一覧は日付、伝票の日付、問屋、取引先、備考、記録日時を表示する（UI-02-D11）。「詳細を見る」は UI-02-D16 に従って現在の入庫画面 URL を `returnTo` として送る。作成画面内に詳細本文、編集、取消は出さない。
 
 ## 61.6 Error / Recovery
 
 - 商品検索失敗: 商品追加欄の近くに Alert を出し、既存明細は保持する。
 - 商品 0 件: `商品が見つかりません` と表示し、`商品登録へ` 導線を出す。
 - 取引先取得失敗: 警告を出し、取引先未指定の保存は許可する。
-- 日付不正、明細 0 件、数量 0 以下、原価負数: command 呼び出し前に日本語 field error を出す。
+- 日付不正、届いた日より後の伝票の日付、明細 0 件、数量 0 以下、原価負数: command 呼び出し前に日本語 field error を出す。
+- 問屋取得失敗: 警告を出し、問屋を選ばない保存は許可する。
 - frontend validation error: エラー箇所が明細表や入力欄の近くに出るため、ページ先頭へはスクロールしない。
 - BIZ validation error: form state を保持する。入力を修正して再送する場合は新しい `idempotencyKey` を採番し、同じ key で異なる fingerprint を送らない。
 - internal error: 入力と `idempotencyKey` を保持し、同内容のまま同じ伝票として再試行できるようにする。入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
@@ -168,7 +172,8 @@ UI-02 実装 PR では以下を generated binding に出す。
 - UI-02-D9: submitting 中は戻る/リセット/入力/商品追加が disabled になる。
 - UI-02-D10: result で record_id、明細数、warning、idempotent replay が読め、保存成功時にページ先頭へスクロールする。保存した商品ごとの「在庫を見る」を押した先の `/products` で、route の parse の後の `q` と `selected` が商品コードの string（`1234567890123` のような数字だけの値でも）で、その行が開く（href の文字列は見ない。router の直列化は数字だけの値を引用符つきで出す）。引数なしの在庫の画面への link が無い（D-138）。
 - UI-02-D18: `productCode` で開くと明細が 1 行入り URL から外れる、F5 で 2 行目が入らない、見つからない・廃番は明細を入れず案内を出す（D-138）。
-- UI-02-D11: 最近の入庫一覧を取得し、空/取得失敗/成功を表示できる。
+- UI-02-D11: 最近の入庫一覧を取得し、空/取得失敗/成功を表示できる。問屋と伝票の日付（`—`・`届いた日と同じ`）が出る。
+- UI-02-D20: 伝票の日付の既定が届いた日で、届いた日を変えると直していない伝票の日付も追い、直した後は追わない。直した伝票の日付と選んだ問屋が要求に入り、直していなければ null を送る。届いた日より後の伝票の日付は保存の前に止まる（問屋を選んでいなくても）。
 - UI-02-D12: 保存成功時の実呼出し集合が D-052-C4 の独立 test oracle と完全一致する。
 - UI-02-D13: Windows native L3 で連続入力、フォーカス戻し、日本語表示、保存結果を確認する。
 - UI-02-D15: 保存完了時だけ原価差分ダイアログが出て、空配列 / idempotent replay では出ない。説明文から「入庫は保存済み」「更新時は商品マスタ原価が今回の実原価へ変わる」「見送り時は入庫記録を残して商品マスタ原価を変えない」の 3 点を読め、複数商品は一意見出しで識別できる。「マスタ原価をこの実原価に更新する」が `reviseProductPrice` を現売価据え置き・入庫実原価で呼び、見送りは無記録である。
@@ -179,6 +184,7 @@ UI-02 実装 PR では以下を generated binding に出す。
 
 | 日付 | 版 | 内容 |
 |---|---|---|
+| 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | UI-02-D20（伝票の日付と問屋の欄）を追加し、UI-02-D11 の最近の入庫に問屋と伝票の日付の列を足した。§61.3・§61.4・§61.5・§61.6・§61.9 を合わせた（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)）。 |
 | 2026-11-25 | 日付の欄の名（D-170、導入の前の関門 16 を閉じた） | §61.5 のヘッダの日付の欄の名を `届いた日` にし、欄の下の案内を置いた。冒頭の D-118 の注記を店の答え（TD-888）に合わせた。 |
 | 2026-11-16 | 原価の欄の税抜（PR #260） | UI-02-D7 に明細の原価の列の見出し `原価（税抜）` と欄の名 `<商品コード> の原価（税抜）` を置いた（D-128 (1)）。 |
 | 2026-11-11 | 導入の前の関門 13 の実装（`docs/plans/2026-11-03-stale-direct-search-guard.md`、PR #237） | UI-02-D19・UI-02-D14 を実装した（`ReceivingPage.tsx` の form lock ref と検索の世代 ref、suggest の `isLocked` を lock ref に）。§61.3・§61.6・§61.9 の「未実装」を外した。test は `ReceivingPage.stale-search.test.tsx`。 |

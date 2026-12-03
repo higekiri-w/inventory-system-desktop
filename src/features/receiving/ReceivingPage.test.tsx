@@ -54,6 +54,7 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/bindings", () => ({
   commands: {
     listSuppliers: vi.fn(),
+    listWholesalers: vi.fn(),
     createSupplier: vi.fn(),
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock("@/lib/bindings", () => ({
 }));
 
 const mockListSuppliers = vi.mocked(commands.listSuppliers);
+const mockListWholesalers = vi.mocked(commands.listWholesalers);
 const mockListReceivings = vi.mocked(commands.listReceivings);
 const mockSearchProducts = vi.mocked(commands.searchProducts);
 const mockCreateReceiving = vi.mocked(commands.createReceiving);
@@ -85,6 +87,10 @@ function mockDefaultQueries() {
   mockListSuppliers.mockResolvedValue({
     status: "ok",
     data: [makeMockSupplier({ id: 1, name: "テスト商事" })],
+  });
+  mockListWholesalers.mockResolvedValue({
+    status: "ok",
+    data: [{ id: 5, name: "問屋 A", year_end_cutoff: "12-20" }],
   });
   mockListReceivings.mockResolvedValue({
     status: "ok",
@@ -121,6 +127,7 @@ beforeEach(() => {
   mockScrollTo.mockReset();
   vi.stubGlobal("scrollTo", mockScrollTo);
   mockListSuppliers.mockReset();
+  mockListWholesalers.mockReset();
   mockListReceivings.mockReset();
   mockSearchProducts.mockReset();
   mockCreateReceiving.mockReset();
@@ -354,6 +361,148 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
     });
   });
 
+  it("REQ-201 / UI-02-D20（T11）: 伝票の日付は直すまで届いた日に追い、問屋と一緒に要求に入る", async () => {
+    const user = userEvent.setup();
+    mockCreateReceiving.mockResolvedValue({
+      status: "ok",
+      data: {
+        record_id: 12,
+        created: true,
+        idempotent_replay: false,
+        stock_warnings: [],
+        cost_diffs: [],
+      },
+    });
+    renderWithClient(<ReceivingPage />);
+    await addSingleProduct(user);
+    const receivingDate = screen.getByLabelText("届いた日");
+    const slipDate = screen.getByLabelText("伝票の日付");
+    const wholesaler = screen.getByRole("combobox", { name: "問屋" });
+
+    // 既定: 伝票の日付は届いた日、問屋は選ばない。届いた日を変えると追う
+    expect(slipDate).toHaveValue((receivingDate as HTMLInputElement).value);
+    expect(wholesaler).toHaveTextContent("選ばない");
+    fireEvent.change(receivingDate, { target: { value: "2026-06-25" } });
+    expect(slipDate).toHaveValue("2026-06-25");
+    // 直した後は追わない
+    fireEvent.change(slipDate, { target: { value: "2026-06-20" } });
+    fireEvent.change(receivingDate, { target: { value: "2026-06-27" } });
+    expect(slipDate).toHaveValue("2026-06-20");
+
+    await user.click(wholesaler);
+    await user.click(await screen.findByRole("option", { name: "問屋 A" }));
+    await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+    await waitFor(() => {
+      expect(mockCreateReceiving).toHaveBeenCalledWith(
+        expect.objectContaining({
+          receiving_date: "2026-06-27",
+          slip_date: "2026-06-20",
+          wholesaler_id: 5,
+        }),
+      );
+    });
+  });
+
+  it("REQ-201 / UI-02-D20（T11）: 直していない伝票の日付と選んでいない問屋は null で送り、問屋の候補の失敗でも保存できる", async () => {
+    const user = userEvent.setup();
+    mockListWholesalers.mockResolvedValue({
+      status: "error",
+      error: {
+        kind: "internal",
+        message: "DBエラー",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+    mockCreateReceiving.mockResolvedValue({
+      status: "ok",
+      data: {
+        record_id: 13,
+        created: true,
+        idempotent_replay: false,
+        stock_warnings: [],
+        cost_diffs: [],
+      },
+    });
+    renderWithClient(<ReceivingPage />);
+    await addSingleProduct(user);
+    expect(await screen.findByText("問屋の候補を取得できませんでした")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+    await waitFor(() => {
+      expect(mockCreateReceiving).toHaveBeenCalledWith(
+        expect.objectContaining({ slip_date: null, wholesaler_id: null }),
+      );
+    });
+  });
+
+  it("REQ-201 / UI-02-D20（T11）: 届いた日より後の伝票の日付は、問屋を選んでいなくても保存の前に止まり、直すと消える", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<ReceivingPage />);
+    await addSingleProduct(user);
+    fireEvent.change(screen.getByLabelText("届いた日"), { target: { value: "2026-06-25" } });
+    const slipDate = screen.getByLabelText("伝票の日付");
+    fireEvent.change(slipDate, { target: { value: "2026-06-26" } });
+    await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+
+    expect(await screen.findByText("伝票の日付は届いた日より後にできません")).toBeInTheDocument();
+    expect(slipDate).toHaveAttribute("aria-invalid", "true");
+    expect(mockCreateReceiving).not.toHaveBeenCalled();
+    // 入力は残り、直すと error が消える
+    expect(screen.getByText("はさみ")).toBeInTheDocument();
+    fireEvent.change(slipDate, { target: { value: "2026-06-25" } });
+    expect(screen.queryByText("伝票の日付は届いた日より後にできません")).toBeNull();
+  });
+
+  it("REQ-201 / UI-02-D11（T11）: 最近の入庫に伝票の日付と問屋を出す（無い行は「届いた日と同じ」「—」）", async () => {
+    const row = {
+      supplier_id: null,
+      supplier_name: null,
+      note: "合成の備考",
+      canceled_at: null,
+    };
+    mockListReceivings.mockResolvedValue({
+      status: "ok",
+      data: {
+        items: [
+          {
+            ...row,
+            id: 2,
+            receiving_date: "2026-06-27",
+            slip_date: "2026-06-20",
+            wholesaler_name: "問屋 A",
+            created_at: "2026-06-27T10:00:00",
+          },
+          {
+            ...row,
+            id: 1,
+            receiving_date: "2026-06-25",
+            slip_date: null,
+            wholesaler_name: null,
+            created_at: "2026-06-25T10:00:00",
+          },
+        ],
+        total_count: 2,
+        page: 1,
+        per_page: 10,
+      },
+    });
+    renderWithClient(<ReceivingPage />);
+    const table = (await screen.findByRole("cell", { name: "問屋 A" })).closest(
+      "table",
+    ) as HTMLElement;
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent),
+    ).toEqual(expect.arrayContaining(["届いた日", "伝票の日付", "問屋"]));
+    const [, chosen, untouched] = within(table).getAllByRole("row");
+    expect(within(chosen).getByText("2026-06-20")).toBeInTheDocument();
+    expect(within(chosen).getByText("問屋 A")).toBeInTheDocument();
+    expect(within(untouched).getByText("届いた日と同じ")).toBeInTheDocument();
+    expect(within(untouched).getByText("—")).toBeInTheDocument();
+  });
+
   // T2 (UI-02-D16): recent list returnTo contract.
   it("REQ-201/REQ-206: recent list exposes all-history and detail links", async () => {
     mockListReceivings.mockResolvedValue({
@@ -363,6 +512,8 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
           {
             id: 11,
             receiving_date: "2026-06-27",
+            slip_date: null,
+            wholesaler_name: null,
             supplier_id: 1,
             supplier_name: "テスト商事",
             note: "午前便",
@@ -607,6 +758,8 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
             supplier_id: null,
             supplier_name: null,
             receiving_date: "2026-11-18",
+            slip_date: null,
+            wholesaler_name: null,
             note: null,
             created_at: "2026-11-18T10:00:00",
             canceled_at: "2026-11-21T10:00:00",
@@ -616,6 +769,8 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
             supplier_id: null,
             supplier_name: null,
             receiving_date: "2026-11-17",
+            slip_date: null,
+            wholesaler_name: null,
             note: null,
             created_at: "2026-11-17T10:00:00",
             canceled_at: null,
@@ -646,6 +801,8 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
             supplier_id: 1,
             supplier_name: "テスト商事",
             receiving_date: "2026-06-25",
+            slip_date: null,
+            wholesaler_name: null,
             note: "午前便",
             created_at: "2026-06-25T10:00:00",
             canceled_at: null,
@@ -1213,6 +1370,8 @@ it.each([
         {
           id: 1,
           receiving_date: "2026-09-08",
+          slip_date: null,
+          wholesaler_name: "合成の問屋",
           supplier_name: "取引先",
           supplier_id: 1,
           note,

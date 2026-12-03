@@ -13,6 +13,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -31,7 +38,12 @@ import { PageShell } from "@/components/patterns/PageShell";
 import { formatStockUnitLabel } from "@/features/stock-inquiry/lib/format-stock-display";
 import { quantityInputAttributes } from "@/lib/unit-quantity";
 import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
-import { commands, type ProductWithRelations, type ReceivingCreateResult } from "@/lib/bindings";
+import {
+  commands,
+  type ProductWithRelations,
+  type ReceivingCreateResult,
+  type Wholesaler,
+} from "@/lib/bindings";
 import { formatDateTime } from "@/lib/date-time";
 import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
@@ -42,6 +54,7 @@ import {
   SupplierPickerDialog,
   supplierCurrentLabel,
 } from "@/features/suppliers/components/SupplierPickerDialog";
+import { useWholesalers } from "@/features/suppliers/hooks/useWholesalers";
 import {
   addProductToRows,
   removeReceivingRow,
@@ -69,6 +82,8 @@ function createEmptyForm(): ReceivingFormValues {
   return {
     supplierId: null,
     receivingDate: getLocalDateString(),
+    slipDate: null,
+    wholesalerId: null,
     note: "",
     rows: [],
   };
@@ -109,7 +124,88 @@ function clearStaleRowErrors(
     else delete nextErrors.rows;
   }
   if (nextValues.rows.length > 0) delete nextErrors.items;
+  if (
+    prevValues.slipDate !== nextValues.slipDate ||
+    prevValues.receivingDate !== nextValues.receivingDate
+  ) {
+    delete nextErrors.slipDate;
+  }
   return nextErrors;
+}
+
+/** 伝票の日付と問屋の欄（61 UI-02-D20、D-178）。伝票の日付は直すまで届いた日に追う（`slipDate` は null） */
+function SlipDateAndWholesalerFields({
+  slipDate,
+  wholesalerId,
+  wholesalers,
+  error,
+  disabled,
+  onChange,
+}: {
+  /** 欄に出す値（直していなければ届いた日） */
+  slipDate: string;
+  wholesalerId: number | null;
+  wholesalers: Wholesaler[];
+  error: string | undefined;
+  disabled: boolean;
+  onChange: (update: Partial<Pick<ReceivingFormValues, "slipDate" | "wholesalerId">>) => void;
+}) {
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)]">
+      <div className="space-y-2">
+        <Label htmlFor="receiving-slip-date">伝票の日付</Label>
+        <Input
+          id="receiving-slip-date"
+          type="date"
+          value={slipDate}
+          disabled={disabled}
+          aria-invalid={error !== undefined}
+          aria-describedby="receiving-slip-date-description"
+          onChange={(event) => {
+            // 空にすると、届いた日に追う既定に戻る
+            onChange({ slipDate: event.target.value === "" ? null : event.target.value });
+          }}
+        />
+        <p id="receiving-slip-date-description" className="text-sm text-muted-foreground">
+          納品書の日付です。届いた日と違うときだけ直してください。
+        </p>
+        {error !== undefined ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="receiving-wholesaler">問屋</Label>
+        <Select
+          value={wholesalerId?.toString() ?? "none"}
+          disabled={disabled}
+          onValueChange={(value) => {
+            onChange({ wholesalerId: value === "none" ? null : Number(value) });
+          }}
+        >
+          <SelectTrigger
+            id="receiving-wholesaler"
+            className="w-full"
+            aria-describedby="receiving-wholesaler-description"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">選ばない</SelectItem>
+            {wholesalers.map((wholesaler) => (
+              <SelectItem key={wholesaler.id} value={wholesaler.id.toString()}>
+                {wholesaler.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p id="receiving-wholesaler-description" className="text-sm text-muted-foreground">
+          納品書の問屋を選びます。年末の棚卸しで、翌年の請求になる仕入れを分けるのに使います。
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export function ReceivingPage() {
@@ -144,6 +240,8 @@ export function ReceivingPage() {
     gcTime: 5 * 60_000,
     retry: 0,
   });
+
+  const wholesalersQuery = useWholesalers();
 
   const recentQuery = useQuery({
     queryKey: queryKeys.receivings.recent(),
@@ -205,6 +303,8 @@ export function ReceivingPage() {
     values.rows.length > 0 ||
     values.supplierId !== initialValues.supplierId ||
     values.receivingDate !== initialValues.receivingDate ||
+    values.slipDate !== null ||
+    values.wholesalerId !== null ||
     values.note !== initialValues.note;
   const unsavedChanges = useUnsavedChangesWarning(hasInputChanges && !isFormLocked);
 
@@ -318,6 +418,13 @@ export function ReceivingPage() {
         <Alert>
           <AlertTitle>取引先候補を取得できませんでした</AlertTitle>
           <AlertDescription>取引先を指定しない入庫記録は保存できます。</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {wholesalersQuery.isError ? (
+        <Alert>
+          <AlertTitle>問屋の候補を取得できませんでした</AlertTitle>
+          <AlertDescription>問屋を選ばない入庫記録は保存できます。</AlertDescription>
         </Alert>
       ) : null}
 
@@ -445,6 +552,17 @@ export function ReceivingPage() {
             />
           </div>
         </div>
+
+        <SlipDateAndWholesalerFields
+          slipDate={values.slipDate ?? values.receivingDate}
+          wholesalerId={values.wholesalerId}
+          wholesalers={wholesalersQuery.data ?? []}
+          error={errors.slipDate}
+          disabled={isFormLocked}
+          onChange={(update) => {
+            updateValues((prev) => ({ ...prev, ...update }));
+          }}
+        />
 
         <div className="space-y-2">
           <Label htmlFor="receiving-note">備考</Label>
@@ -711,6 +829,8 @@ export function ReceivingPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>届いた日</TableHead>
+                <TableHead>伝票の日付</TableHead>
+                <TableHead>問屋</TableHead>
                 <TableHead>取引先</TableHead>
                 <TableHead>備考</TableHead>
                 <TableHead>記録日時</TableHead>
@@ -728,6 +848,8 @@ export function ReceivingPage() {
                       </Badge>
                     ) : null}
                   </TableCell>
+                  <TableCell>{record.slip_date ?? "届いた日と同じ"}</TableCell>
+                  <TableCell>{record.wholesaler_name ?? "—"}</TableCell>
                   <TableCell>{formatSupplierName(record.supplier_name)}</TableCell>
                   <TableCell
                     className="max-w-80 truncate"

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import { utf16String } from "@/lib/utf16-string";
 
@@ -26,6 +26,7 @@ export const Route = createFileRoute("/stocktake/")({
 function RouteComponent() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const returnTo = useRouterState({ select: (state) => state.location.href });
   const handleSearchChange = (updater: (prev: StocktakeSearch) => StocktakeSearch) => {
     void navigate({ search: (prev) => updater(prev) });
   };
@@ -36,6 +37,16 @@ function RouteComponent() {
       onReturnTo={(to) => {
         void navigate({ to });
       }}
+      renderReceivingRecordLink={(recordId) => (
+        <Link
+          to="/inventory/receiving/records/$recordId"
+          params={{ recordId: String(recordId) }}
+          search={{ returnTo }}
+          className="font-medium text-primary underline underline-offset-4"
+        >
+          入庫記録 #{recordId}
+        </Link>
+      )}
     />
   );
 }

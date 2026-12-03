@@ -421,6 +421,8 @@ mod tests {
                 idempotency_key: "e1-rcv".into(),
                 supplier_id: None,
                 receiving_date: date.clone(),
+                slip_date: None,
+                wholesaler_id: None,
                 note: None,
                 items: [2, 3]
                     .map(|quantity| ReceivingItemInput {
