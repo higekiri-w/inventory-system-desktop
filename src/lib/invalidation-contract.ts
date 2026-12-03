@@ -4,7 +4,7 @@ import { queryKeys } from "./query-keys";
 
 export type InvalidationKey = QueryKey;
 
-/** D-052-C1〜C22、C23（D-141）、C24（D-143）、C25（D-163）、C26・C27（D-121、UI-09c）: mutation 成功時に stale 化する consumer query の SSOT。C19 は欠番（D-168）。 */
+/** D-052-C1〜C22、C23（D-141）、C24（D-143）、C25（D-163）、C26・C27（D-121、UI-09c）、C28（D-178）: mutation 成功時に stale 化する consumer query の SSOT。C19 は欠番（D-168）。 */
 export const invalidationContract = {
   productCreate: () => [
     queryKeys.productList.root(),
@@ -108,6 +108,13 @@ export const invalidationContract = {
     queryKeys.productForm.root(),
     queryKeys.stocktake.itemsRoot(),
     queryKeys.stocktake.recheckList(),
+  ],
+  // C28（78 §78.7a、D-178）: 問屋の追加・変更。問屋の一覧、最近の入庫の問屋名、入庫の詳細の問屋名と
+  // 棚卸しの記録の詳細の参考の差（今の境で求める）
+  wholesalerSave: () => [
+    queryKeys.wholesalers(),
+    queryKeys.receivings.root(),
+    queryKeys.inventoryRecords.root(),
   ],
   // D-052-C25（65 §65.5b）: 入出庫の記録の取消。作業画面の直近の一覧の 3 つの root は、どの種類の取消でも同じ集合
   inventoryRecordCancel: () => [

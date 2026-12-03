@@ -76,16 +76,18 @@ fn insert_receiving_record(conn: &DbConnection, record: &NewReceivingRecord) -> 
 **NewReceivingRecord構造体**:
 - supplier_id: Option<i64>
 - receiving_date: String（YYYY-MM-DD）
+- slip_date: Option<String>（伝票の日付。None = 届いた日と同じ。D-178）
+- wholesaler_id: Option<i64>（納品書の問屋。D-178）
 - note: Option<String>
 - idempotency_key: String
 - request_fingerprint: String
 
 **処理ステップ**:
-1. INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, 現在日時)
+1. INSERT INTO receiving_records (supplier_id, receiving_date, slip_date, wholesaler_id, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 現在日時)
 2. last_insert_rowid() を返す
 
 **エラーハンドリング**:
-- supplier_id指定時のFK違反 → DbError::ForeignKeyViolation
+- supplier_id・wholesaler_id 指定時のFK違反 → DbError::ForeignKeyViolation
 - idempotency_key重複 → DbError::DuplicateKey（BIZ層でIdempotencyConflict判定に使用）
 - その他SQL実行失敗 → DbError::QueryFailed
 
@@ -104,7 +106,7 @@ fn insert_receiving_item(conn: &DbConnection, item: &NewReceivingItem) -> Result
 
 #### list_receiving_records
 
-**関数要求**: 入庫記録一覧をページング取得。取引先名をJOINで取得
+**関数要求**: 入庫記録一覧をページング取得。取引先名と問屋名をJOINで取得
 
 **シグネチャ**:
 ```
@@ -112,7 +114,7 @@ fn list_receiving_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagi
 ```
 
 **ReceivingRecordWithSupplier構造体**:
-- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, slip_date: Option<String>（None = 届いた日と同じ）, wholesaler_name: Option<String>（None = 問屋を選んでいない。D-178）, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 **処理ステップ**:
 1. WHERE句構築: date_from/date_to → receiving_date >= ? / receiving_date <= ?
@@ -130,7 +132,7 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 ```
 
 **ReceivingRecordDetail構造体**:
-- id: i64, receiving_date: String, supplier_id: Option<i64>, supplier_name: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, receiving_date: String, slip_date: Option<String>, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
 - total_cost: i64
 - items: Vec<ReceivingRecordDetailItem>
 - movements: Vec<MovementRecord>
@@ -158,7 +160,6 @@ fn insert_return_record(conn: &DbConnection, record: &NewReturnRecord) -> Result
 **NewReturnRecord構造体**:
 - return_type: String（"return" / "exchange"）
 - return_date: String
-- register_processed: bool
 - receipt_image_path: Option<String>
 - note: Option<String>
 - idempotency_key: String
@@ -176,6 +177,7 @@ fn insert_return_item(conn: &DbConnection, item: &NewReturnItem) -> Result<(), D
 - product_code: String
 - direction: String（"in" / "out"）
 - quantity: i64
+- register_processed: bool（レジでその品のバーコードを読んだか。行ごとの答え。D-182）
 
 #### list_return_records
 
@@ -185,11 +187,11 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 ```
 
 **ReturnRecordSummary構造体**:
-- id: i64, return_type: ReturnExchangeType, return_date: String, register_processed: bool, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 #### get_return_record_detail
 
-**関数要求**: 返品・交換記録詳細として、ヘッダ、明細、レシート画像パス、関連 `inventory_movements` を取得する。作成時に在庫を動かした明細が無い記録（`register_processed=true` で、全部の明細が Z004 の取込みで在庫に戻る商品。D-148）は movements が 0 件でも正常とする。movement の商品コードは `create_return` の冪等の再送が `stock_applied_product_codes` を作るのにも使う（[31](31-biz-inventory-service.md) §12.4）。
+**関数要求**: 返品・交換記録詳細として、ヘッダ、明細、レシート画像パス、関連 `inventory_movements` を取得する。作成時に在庫を動かした明細が無い記録（全部の明細が、レジで読んだ行で Z004 の取込みが在庫を動かす商品。D-148、D-182）は movements が 0 件でも正常とする。movement の商品コードと数量の符号は `create_return` の冪等の再送が `stock_applied_lines` を作るのにも使う（[31](31-biz-inventory-service.md) §12.4）。
 
 **シグネチャ**:
 ```
@@ -197,13 +199,13 @@ fn get_return_record_detail(conn: &DbConnection, record_id: i64) -> Result<Retur
 ```
 
 **ReturnRecordDetail構造体**:
-- id: i64, return_type: ReturnExchangeType, return_date: String, register_processed: bool, receipt_image_path: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, return_type: ReturnExchangeType, return_date: String, receipt_image_path: Option<String>, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
 - items: Vec<ReturnRecordDetailItem>
 - movements: Vec<MovementRecord>
 
 **ReturnRecordDetailItem構造体**:
 - id: i64, product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit
-- direction: ReturnDirection, quantity: i64
+- direction: ReturnDirection, quantity: i64, register_processed: bool（行の答え。D-182）
 
 **処理ステップ**:
 1. return_records のヘッダを record_id で取得する。存在しない場合は DbError::NotFound

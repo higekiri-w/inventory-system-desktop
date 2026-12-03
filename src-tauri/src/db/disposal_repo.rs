@@ -829,8 +829,8 @@ mod tests {
 
         conn.execute(
             "INSERT INTO return_records
-             (return_type, return_date, register_processed, idempotency_key, request_fingerprint, created_at)
-             VALUES ('return', '2026-08-02', 0, 'six-ret', 'fp', '2026-08-02T10:00:00')",
+             (return_type, return_date, idempotency_key, request_fingerprint, created_at)
+             VALUES ('return', '2026-08-02', 'six-ret', 'fp', '2026-08-02T10:00:00')",
             [],
         )
         .unwrap();
@@ -1202,8 +1202,8 @@ mod tests {
 
         conn.execute(
             "INSERT INTO return_records \
-             (return_type, return_date, register_processed, idempotency_key, request_fingerprint, created_at) \
-             VALUES ('return', '2026-06-27', 0, 'ir-ret', 'fp', '2026-06-27T10:00:00')",
+             (return_type, return_date, idempotency_key, request_fingerprint, created_at) \
+             VALUES ('return', '2026-06-27', 'ir-ret', 'fp', '2026-06-27T10:00:00')",
             [],
         )
         .unwrap();

@@ -54,10 +54,10 @@ const CONTINUE_LABEL = "続けて返品・交換";
 const FIRST_CODE = "RT-001";
 const LATE_NAME = "遅れて届いた商品";
 const NEW_NAME = "新しく読んだ商品";
-// UI-03-D23 の文言（63）
-const READ_AT_REGISTER = "レジでバーコードを読んで戻した";
+// UI-03-D25 の文言（63）
+const READ = "読んだ";
 
-// READ_AT_REGISTER で在庫連動・13 桁 JAN の fixture の商品なので BIZ は在庫を動かさず codes は空（31 §12.4）
+// 全部の行が「読んだ」で在庫連動・13 桁 JAN の fixture の商品なので BIZ は在庫を動かさず列は空（31 §12.4）
 const saveOk: CreateResponse = {
   status: "ok",
   data: {
@@ -65,7 +65,7 @@ const saveOk: CreateResponse = {
     created: true,
     idempotent_replay: false,
     stock_warnings: [],
-    stock_applied_product_codes: [],
+    stock_applied_lines: [],
   },
 };
 const saveFailed: CreateResponse = {
@@ -147,10 +147,12 @@ async function settle() {
   });
 }
 
-// UI-03-D23: 既定の選択が無いので保存の前に選ぶ。選ぶ値で変わるのは result panel の行の文言と在庫系の invalidation だけで、
+// UI-03-D25: 既定の選択が無いので保存の前に全部の行で選ぶ。選ぶ値で変わるのは result panel の行の文言と在庫系の invalidation だけで、
 // この file の assert（result panel の有無・create の回数・payload の明細）に影響しない
-async function chooseRegisterMethod(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByLabelText(READ_AT_REGISTER));
+async function answerEveryRow(user: ReturnType<typeof userEvent.setup>) {
+  for (const radio of screen.getAllByRole("radio", { name: READ })) {
+    await user.click(radio);
+  }
 }
 
 function saveButton() {
@@ -184,7 +186,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     expect(await screen.findByText(RESULT_TITLE)).toBeInTheDocument();
     late.resolve(lateOk);
@@ -205,7 +207,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     await waitFor(() => {
       expect(mockCreate).toHaveBeenCalledTimes(1);
@@ -229,7 +231,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     expect(await screen.findByText(RESULT_TITLE)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: CONTINUE_LABEL }));
@@ -238,7 +240,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     expect(screen.queryByText(LATE_NAME)).toBeNull();
 
     await addFirstProduct(user);
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     await waitFor(() => {
       expect(mockCreate).toHaveBeenCalledTimes(2);
@@ -285,7 +287,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     expect(await screen.findByText("保存に失敗しました")).toBeInTheDocument();
     late.resolve(lateOk);
@@ -394,7 +396,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
     late.resolve(lateOk);
     expect(await screen.findByText(LATE_NAME)).toBeInTheDocument();
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     await waitFor(() => {
       expect(mockCreate).toHaveBeenCalledTimes(1);
@@ -432,7 +434,7 @@ describe("ReturnExchangePage stale direct search (UI-03-D24 / REQ-202)", () => {
       dataTransfer: { files: [file] },
     });
 
-    await chooseRegisterMethod(user);
+    await answerEveryRow(user);
     await user.click(saveButton());
     expect(await screen.findByText(RESULT_TITLE)).toBeInTheDocument();
     bytes.resolve(new ArrayBuffer(7));

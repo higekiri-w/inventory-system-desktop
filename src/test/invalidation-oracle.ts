@@ -257,6 +257,8 @@ export const d052InvalidationOracle = {
     ["returns"],
     ["disposals"],
   ],
+  // C28: UI_TECH_STACK §2.5 の「C28 は問屋の追加・変更の成功で…3 key」から写す
+  wholesalerSave: () => [["wholesalers"], ["receivings"], ["inventory-records"]],
 } satisfies Record<string, (...args: never[]) => InvalidationKey[]>;
 
 function stableKey(key: InvalidationKey): string {

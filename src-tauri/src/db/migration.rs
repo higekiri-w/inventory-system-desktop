@@ -18,6 +18,8 @@ use super::schema_v14;
 use super::schema_v15;
 use super::schema_v16;
 use super::schema_v17;
+use super::schema_v18;
+use super::schema_v19;
 use super::schema_v2;
 use super::schema_v3;
 use super::schema_v4;
@@ -131,6 +133,16 @@ fn migrations() -> Vec<Migration> {
             version: 17,
             description: "棚卸しの基準日と初期在庫の選択の列（D-167）",
             kind: MigrationKind::Sql(schema_v17::get_v17_stocktake_base_date_schema()),
+        },
+        Migration {
+            version: 18,
+            description: "返品・交換の「レジで読んだか」を明細へ移す（D-182）",
+            kind: MigrationKind::Sql(schema_v18::get_v18_return_item_register_processed_schema()),
+        },
+        Migration {
+            version: 19,
+            description: "問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（D-178）",
+            kind: MigrationKind::Sql(schema_v19::get_v19_wholesalers_next_year_schema()),
         },
     ]
 }

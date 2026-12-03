@@ -242,6 +242,7 @@ fn test_response_only_enum_wire_serialize_req303_req501() {
                 StocktakeRecoveryCode::CompletionBlocked,
                 "completion_blocked",
             ),
+            (StocktakeRecoveryCode::NextYearChanged, "next_year_changed"),
         ] {
             assert_serialize(value, wire);
         }

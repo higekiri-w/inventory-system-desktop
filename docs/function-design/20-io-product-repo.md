@@ -469,6 +469,20 @@ fn list_suppliers_with_usage(
 
 IO / BIZ / CMD の公開関数名は `list_suppliers_with_usage` に統一し、用途別の別名は作らない。wire DTO `SupplierWithUsage` への変換は BIZ-01 が所有する。
 
+#### 問屋（wholesalers。D-178 / REQ-108）
+
+```rust
+struct Wholesaler { id: i64, name: String, year_end_cutoff: Option<String> }
+
+fn list_wholesalers(conn: &DbConnection) -> Result<Vec<Wholesaler>, DbError> // name 昇順の全件
+fn find_wholesaler_by_id(conn: &DbConnection, id: i64) -> Result<Option<Wholesaler>, DbError>
+fn find_wholesaler_by_name(conn: &DbConnection, name: &str) -> Result<Option<Wholesaler>, DbError> // 重複の検査（完全一致）
+fn insert_wholesaler(conn: &DbConnection, name: &str, year_end_cutoff: Option<&str>) -> Result<Wholesaler, DbError> // created_at は現在日時
+fn update_wholesaler(conn: &DbConnection, id: i64, name: &str, year_end_cutoff: Option<&str>) -> Result<(), DbError> // name・year_end_cutoff・updated_at を 1 つの UPDATE で
+```
+
+`Wholesaler` はそのまま wire に出る（`Supplier` と同じ）。名前と境の検査は BIZ-01（[30](30-biz-product-service.md) §4.7.7）。統合・削除は持たない。
+
 ---
 
 ### 2.6 product_repo — 価格履歴リポジトリ（同ファイル内）
@@ -869,10 +883,25 @@ fn update_stocktake_item_count(conn: &DbConnection, item_id: i64, actual_count: 
 
 **シグネチャ**:
 ```
-fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64, valuation_quantity: i64, initial_stock_included: Option<bool>) -> Result<(), DbError>
+fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64, valuation_quantity: i64, initial_stock_included: Option<bool>, next_year_quantity: i64) -> Result<(), DbError>
 ```
 
-完了の TX で、明細の評価原価・評価数量と、登録日が基準日より後の初期在庫の選択（当たらない明細は NULL。D-167）を 1 つの UPDATE で書く。
+完了の TX で、明細の評価原価・評価数量と、登録日が基準日より後の初期在庫の選択（当たらない明細は NULL。D-167）と、翌年の分（0 で止める前の N(p)。D-178）を 1 つの UPDATE で書く。
+
+#### 翌年の分の読み書き（D-178、`pub(crate)`）
+
+```
+pub(crate) fn list_next_year_candidate_rows(conn: &DbConnection) -> Result<Vec<NextYearCandidateRow>, DbError>
+pub(crate) fn list_wholesaler_cutoffs(conn: &DbConnection) -> Result<Vec<String>, DbError>
+pub(crate) fn list_unassigned_receiving_items(conn: &DbConnection, after: &str, base_date: &str) -> Result<Vec<UnassignedReceivingItemRow>, DbError>
+pub(crate) fn insert_stocktake_in_year_receiving(conn: &DbConnection, stocktake_id: i64, receiving_item_id: i64) -> Result<(), DbError>
+pub(crate) fn list_stocktake_in_year_receiving_ids(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<i64>, DbError>
+```
+
+- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`slip_date`・`receiving_date`・商品コード・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（届いた日 ≤ 基準日、伝票の日付 > 境、境 < 基準日）は SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
+- `list_wholesaler_cutoffs`: 境のある問屋の `year_end_cutoff`（境のある問屋の有無と、問屋の決まらない入庫の範囲の始まりを BIZ が求める）
+- `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
+- `insert_stocktake_in_year_receiving`・`list_stocktake_in_year_receiving_ids`: 完了の TX の書込みと、完了の後の比較の読み（[tracking](../db-design/tracking-system-tables.md) の `stocktake_in_year_receivings`）
 
 #### count_uncounted_items
 
@@ -982,6 +1011,7 @@ fn get_stocktake_record_detail(conn: &DbConnection, stocktake_id: i64) -> Result
 - product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit（`parse_stock_unit`、D-113）
 - valuation_quantity: Option\<i64\>・valuation_cost_price_centi: Option\<i64\>（完了で固定した評価数量と評価原価〈1/100 円〉。進行中は None。[共通規則](10-common-rules.md) SPEC-UNIT-D5・D11）
 - initial_stock_included: Option\<bool\>（登録日が基準日より後の初期在庫の選択。当たらない明細・進行中は None。D-167）
+- next_year_quantity: Option\<i64\>（完了で固定した翌年の分。翌年の分を持つ版より前の完了・進行中は None。D-178）
 
 **処理ステップ**:
 1. stocktakes のヘッダとカーソルと基準日を stocktake_id で取得する。存在しない場合は DbError::NotFound

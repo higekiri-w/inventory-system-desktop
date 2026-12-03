@@ -24,6 +24,10 @@ pub struct ReceivingCreateRequest {
     pub idempotency_key: String,
     pub supplier_id: Option<i64>,
     pub receiving_date: String,
+    /// 伝票の日付。None は届いた日と同じ（D-178）
+    pub slip_date: Option<String>,
+    /// 納品書の問屋。None は選んでいない（D-178）
+    pub wholesaler_id: Option<i64>,
     pub note: Option<String>,
     pub items: Vec<ReceivingItemInput>,
 }
@@ -84,13 +88,25 @@ pub fn create_receiving(
 
     // 業務日の形と暦の検査（DB を見ない検証の段。冪等の再送の判定と TX より前。31）
     validate_business_date(&req.receiving_date)?;
+    // 伝票の日付は届いた日以前（問屋の有無に依らない。日付は YYYY-MM-DD の文字列の比べ。D-178）
+    if let Some(slip_date) = &req.slip_date {
+        validate_business_date(slip_date)?;
+        if slip_date.as_str() > req.receiving_date.as_str() {
+            return Err(BizError::ValidationFailed(
+                "伝票の日付は届いた日より後にできません".to_string(),
+            ));
+        }
+    }
 
     // fingerprint 算出（リクエストフィールドのみ使用、DB参照不要）
-    let supplier_str = req
-        .supplier_id
-        .map(|id| id.to_string())
-        .unwrap_or_else(|| "null".to_string());
-    let header = format!("{}|{}", supplier_str, req.receiving_date);
+    let or_null = |id: Option<i64>| id.map_or_else(|| "null".to_string(), |id| id.to_string());
+    let header = format!(
+        "{}|{}|{}|{}",
+        or_null(req.supplier_id),
+        req.receiving_date,
+        req.slip_date.as_deref().unwrap_or("null"),
+        or_null(req.wholesaler_id)
+    );
     let item_lines: Vec<String> = req
         .items
         .iter()
@@ -165,6 +181,11 @@ pub fn create_receiving(
             )));
         }
     }
+    if let Some(wid) = req.wholesaler_id {
+        if product_repo::find_wholesaler_by_id(conn, wid)?.is_none() {
+            return Err(BizError::NotFound(format!("問屋が見つかりません: {}", wid)));
+        }
+    }
 
     // トランザクション
     let tx = conn
@@ -177,6 +198,8 @@ pub fn create_receiving(
         &crate::db::receiving_repo::NewReceivingRecord {
             supplier_id: req.supplier_id,
             receiving_date: req.receiving_date.clone(),
+            slip_date: req.slip_date.clone(),
+            wholesaler_id: req.wholesaler_id,
             note: req.note.clone(),
             idempotency_key: normalized_key.clone(),
             request_fingerprint: fingerprint.clone(),
@@ -326,6 +349,8 @@ mod tests {
             idempotency_key: key.to_string(),
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             items,
         }
@@ -360,6 +385,112 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(p.product.stock_quantity, 15);
+    }
+
+    #[test]
+    fn test_create_receiving_req201_slip_date_and_wholesaler() {
+        // REQ-201 / 31 §12.3・§12.8 / 61 UI-02-D20・UI-02-D8 / D-178（Test Plan T5）
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "RCV-SLIP", 0);
+        let wholesaler_id = crate::biz::product_service::create_wholesaler(&conn, "問屋 A", None)
+            .unwrap()
+            .id;
+        let req = |key: &str, slip_date: Option<&str>, wholesaler_id: Option<i64>| {
+            let mut req = make_receiving_req(key, vec![receiving_item("RCV-SLIP", 2, 300)]);
+            req.slip_date = slip_date.map(str::to_string);
+            req.wholesaler_id = wholesaler_id;
+            req
+        };
+
+        // 伝票の日付は届いた日（2026-04-07）以前。問屋の有無に依らず、形と暦も見る
+        for wholesaler in [None, Some(wholesaler_id)] {
+            let result =
+                create_receiving(&mut conn, req("slip-late", Some("2026-04-08"), wholesaler));
+            assert!(
+                matches!(&result, Err(BizError::ValidationFailed(message))
+                    if message == "伝票の日付は届いた日より後にできません"),
+                "{result:?}"
+            );
+        }
+        for bad in ["2026/04/01", "2026-02-30", ""] {
+            assert!(
+                matches!(
+                    create_receiving(&mut conn, req("slip-bad", Some(bad), None)),
+                    Err(BizError::ValidationFailed(_))
+                ),
+                "{bad}"
+            );
+        }
+        // 無い問屋
+        assert!(matches!(
+            create_receiving(&mut conn, req("no-wholesaler", None, Some(99_999))),
+            Err(BizError::NotFound(_))
+        ));
+        let records: i64 = conn
+            .query_row("SELECT COUNT(*) FROM receiving_records", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(records, 0, "拒んだ入庫は書かない");
+
+        // 届いた日と同じ日・前の日の伝票の日付と問屋は保存され、一覧と詳細に出る
+        let same_day = create_receiving(&mut conn, req("slip-same", Some("2026-04-07"), None));
+        assert!(same_day.unwrap().created);
+        let saved = create_receiving(
+            &mut conn,
+            req("slip-key", Some("2026-04-05"), Some(wholesaler_id)),
+        )
+        .unwrap();
+        let detail =
+            crate::biz::inventory_service::get_receiving_record(&conn, saved.record_id).unwrap();
+        assert_eq!(detail.slip_date.as_deref(), Some("2026-04-05"));
+        assert_eq!(detail.wholesaler_name.as_deref(), Some("問屋 A"));
+        let plain = create_receiving(&mut conn, req("plain-key", None, None)).unwrap();
+        let listed = receiving_repo::list_receiving_records(
+            &conn,
+            &crate::db::ListQuery {
+                page: 1,
+                per_page: 10,
+                date_from: None,
+                date_to: None,
+            },
+        )
+        .unwrap()
+        .items;
+        let row = |id: i64| listed.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(
+            (
+                row(saved.record_id).slip_date.as_deref(),
+                row(saved.record_id).wholesaler_name.as_deref()
+            ),
+            (Some("2026-04-05"), Some("問屋 A"))
+        );
+        assert_eq!(
+            (
+                row(plain.record_id).slip_date.as_deref(),
+                row(plain.record_id).wholesaler_name.as_deref()
+            ),
+            (None, None)
+        );
+
+        // 同じ key の再送: 同じ内容は replay、伝票の日付か問屋が違えば拒む（fingerprint に入る）
+        let replay = create_receiving(
+            &mut conn,
+            req("slip-key", Some("2026-04-05"), Some(wholesaler_id)),
+        )
+        .unwrap();
+        assert!(replay.idempotent_replay);
+        for (slip_date, wholesaler) in [
+            (Some("2026-04-06"), Some(wholesaler_id)),
+            (None, Some(wholesaler_id)),
+            (Some("2026-04-05"), None),
+        ] {
+            assert!(
+                matches!(
+                    create_receiving(&mut conn, req("slip-key", slip_date, wholesaler)),
+                    Err(BizError::IdempotencyConflict(_))
+                ),
+                "{slip_date:?} {wholesaler:?}"
+            );
+        }
     }
 
     #[test]

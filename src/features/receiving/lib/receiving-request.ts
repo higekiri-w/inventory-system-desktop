@@ -27,6 +27,8 @@ export function buildReceivingSignature(values: ReceivingFormValues): string {
   return JSON.stringify({
     supplier_id: values.supplierId,
     receiving_date: values.receivingDate.trim(),
+    slip_date: values.slipDate,
+    wholesaler_id: values.wholesalerId,
     note: values.note.trim(),
     items: normalizeRows(values.rows),
   });
@@ -43,6 +45,10 @@ export function buildReceivingRequest(
 
   if (receivingDate === "") {
     errors.receivingDate = "届いた日は必須です";
+  }
+  // 伝票の日付は届いた日以前（問屋の有無に依らない。YYYY-MM-DD の文字列の比べ。UI-02-D20）
+  if (values.slipDate !== null && values.slipDate > receivingDate) {
+    errors.slipDate = "伝票の日付は届いた日より後にできません";
   }
   if (values.rows.length === 0) {
     errors.items = "明細が1件以上必要です";
@@ -78,6 +84,8 @@ export function buildReceivingRequest(
       idempotency_key: idempotencyKey,
       supplier_id: values.supplierId,
       receiving_date: receivingDate,
+      slip_date: values.slipDate,
+      wholesaler_id: values.wholesalerId,
       note: note === "" ? null : note,
       items: items.map(({ product_code, quantity, cost_price_centi }) => ({
         product_code,

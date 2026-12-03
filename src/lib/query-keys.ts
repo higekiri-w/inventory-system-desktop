@@ -112,6 +112,8 @@ export const queryKeys = {
     root: () => ["suppliers"] as const,
     withUsage: () => ["suppliers", "with-usage"] as const,
   },
+  // 問屋の一覧（UI-15 の問屋の節と UI-02 の問屋の欄。78 §78.7a、D-178）
+  wholesalers: () => ["wholesalers"] as const,
   // UI-02 入庫記録
   // 設計: docs/function-design/61-ui-receiving.md §61.7
   receivings: {

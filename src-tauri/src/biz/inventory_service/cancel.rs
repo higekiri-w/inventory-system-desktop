@@ -206,6 +206,8 @@ mod tests {
                 idempotency_key: key.to_string(),
                 supplier_id: None,
                 receiving_date: date.to_string(),
+                slip_date: None,
+                wholesaler_id: None,
                 note: None,
                 items: vec![ReceivingItemInput {
                     product_code: code.to_string(),
@@ -277,7 +279,6 @@ mod tests {
                     ReturnExchangeType::Return
                 },
                 return_date: D.to_string(),
-                register_processed,
                 receipt_image_path: None,
                 note: None,
                 items: items
@@ -286,6 +287,7 @@ mod tests {
                         product_code: code.to_string(),
                         direction: *direction,
                         quantity: *quantity,
+                        register_processed,
                     })
                     .collect(),
             },
@@ -911,6 +913,7 @@ mod tests {
                 today: TODAY.to_string(),
                 base_date: TODAY.to_string(),
                 initial_stock_choices: Default::default(),
+                ..Default::default()
             },
         )
         .unwrap();

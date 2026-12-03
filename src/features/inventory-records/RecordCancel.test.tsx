@@ -135,6 +135,8 @@ function receivingDetail(canceled = false): ReceivingRecordDetail {
   return {
     id: RECORD_ID,
     receiving_date: BUSINESS_DATE,
+    slip_date: null,
+    wholesaler_name: null,
     supplier_id: null,
     supplier_name: null,
     note: null,
@@ -152,11 +154,12 @@ function returnDetail(canceled = false): ReturnRecordDetail {
     id: RECORD_ID,
     return_type: "return",
     return_date: BUSINESS_DATE,
-    register_processed: false,
     receipt_image_path: null,
     note: null,
     created_at: "2026-11-18T10:00:00",
-    items: [{ ...item, stock_unit: "pcs", direction: "in", quantity: 3 }],
+    items: [
+      { ...item, stock_unit: "pcs", direction: "in", quantity: 3, register_processed: false },
+    ],
     ...state(canceled, [movement("return_record", "RC-001")]),
   };
 }
@@ -568,13 +571,14 @@ describe("取消の失敗・結果不明の後の取り直し（REQ-208 / 65 §6
   it("取り直しが canceled: dialog を閉じて C25 を当て、取消の前の movement の商品だけ今の在庫を読んで負の在庫を知らせる", async () => {
     const user = userEvent.setup();
     // 関連 movement のある 3 つ（-1・0・長さの -30 cm）と、movement の無い明細（レジで読んで戻した商品、-1）
+    const line = { ...returnDetail().items[0], quantity: 1 };
     const active: ReturnRecordDetail = {
       ...returnDetail(),
       items: [
-        { ...item, id: 1, product_code: "RT-A", stock_unit: "pcs", direction: "in", quantity: 1 },
-        { ...item, id: 2, product_code: "RT-Z", stock_unit: "pcs", direction: "in", quantity: 1 },
-        { ...item, id: 3, product_code: "RT-L", stock_unit: "m", direction: "in", quantity: 30 },
-        { ...item, id: 4, product_code: "RT-C", stock_unit: "pcs", direction: "in", quantity: 1 },
+        { ...line, id: 1, product_code: "RT-A" },
+        { ...line, id: 2, product_code: "RT-Z" },
+        { ...line, id: 3, product_code: "RT-L", stock_unit: "m", quantity: 30 },
+        { ...line, id: 4, product_code: "RT-C", register_processed: true },
       ],
       movements: [
         movement("return_record", "RT-A", 901),
@@ -971,10 +975,10 @@ describe("取消の失敗・結果不明の後の取り直し（REQ-208 / 65 §6
   it("未確認の記録を開き直した読取りが失敗: error の表示に結果未確認の知らせを出し、関連 movement の無い記録は canceled を確かめても在庫を読まない", async () => {
     const user = userEvent.setup();
     const returns = PAGES[1];
-    // レジで読んで戻した返品（この保存で在庫を動かしていない。D-148）: 関連 movement が 0 件
+    // レジで読んで戻した返品（この保存で在庫を動かしていない。D-148、D-182）: 関連 movement が 0 件
     const active: ReturnRecordDetail = {
       ...returnDetail(),
-      register_processed: true,
+      items: returnDetail().items.map((line) => ({ ...line, register_processed: true })),
       movements: [],
     };
     returns.read
@@ -1349,6 +1353,8 @@ describe("詳細で取り消して作業画面へ戻る（REQ-208 / D-052 C25 / 
               supplier_id: null,
               supplier_name: null,
               receiving_date: BUSINESS_DATE,
+              slip_date: null,
+              wholesaler_name: null,
               note: null,
               created_at: "2026-11-18T10:00:00",
               canceled_at: canceled ? CANCELED_AT : null,
@@ -1368,7 +1374,6 @@ describe("詳細で取り消して作業画面へ戻る（REQ-208 / D-052 C25 / 
               id: RECORD_ID,
               return_type: "return" as const,
               return_date: BUSINESS_DATE,
-              register_processed: false,
               note: null,
               created_at: "2026-11-18T10:00:00",
               canceled_at: canceled ? CANCELED_AT : null,
