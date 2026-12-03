@@ -772,6 +772,7 @@ mod plu_snapshot {
     };
     use crate::biz::plu_export_service::{
         refresh_plu_register_snapshot_from_sd, PluRegisterSnapshotRefresh,
+        PluRegisterSnapshotSettlement,
     };
     use crate::db::test_support::setup_test_db;
     use crate::db::DbConnection;
@@ -877,7 +878,15 @@ mod plu_snapshot {
             count as i64, WINDOW_DAYS,
             "bytes の違う Z004 が窓の日数ぶん"
         );
-        assert!(matches!(first, PluRegisterSnapshotRefresh::Refreshed(_)));
+        // L3-1: 照合した締めは sd-a の最大の精算回数（130）と、その日の fixture の時刻 20:00
+        let latest = PluRegisterSnapshotSettlement {
+            settlement_no: SD_A_FIRST_SETTLEMENT + WINDOW_DAYS - 1,
+            settled_at: Some(format!("{}T20:00", day.format("%Y-%m-%d"))),
+        };
+        assert_eq!(first, PluRegisterSnapshotRefresh::Refreshed(latest.clone()));
+        // L3-1 の読み直し: 同じ SD をもう一度読むと既に照合済みで、同じ締めを返す
+        let (_, again) = refresh(&mut conn, out, "sd-a", day);
+        assert_eq!(again, PluRegisterSnapshotRefresh::AlreadyCurrent(latest));
         let setting = |key: &str| crate::db::system_repo::get_setting(&conn, key).unwrap();
         assert_eq!(
             setting("plu_register_snapshot_settlement_no"),
@@ -893,7 +902,7 @@ mod plu_snapshot {
         assert_eq!(external, 3);
         let (count, second) = refresh(&mut conn, out, "sd-b", day);
         assert_eq!(count as i64, SD_B_DAYS);
-        assert!(matches!(second, PluRegisterSnapshotRefresh::SkippedOlder));
+        assert_eq!(second, PluRegisterSnapshotRefresh::SkippedOlder);
     }
 
     #[test]

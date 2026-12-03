@@ -2,6 +2,7 @@ import type {
   DailyReportImportResult,
   DailyReportPreviewData,
   DailyReportSdScan,
+  PluRegisterSnapshotRefresh,
   RegisterSdBulkResponse,
 } from "@/lib/bindings";
 import { z } from "zod";
@@ -18,10 +19,12 @@ export type DailyReportImportRecordsSearch = z.output<typeof dailyReportImportRe
 export type DailyReportErrorRecoverTo = "idle" | "preview" | "sd_list";
 
 /**
- * 画面が持つ scan。scan の応答の `plu_snapshot_skipped_older`（45 §45.6a 手順 2a）を同じ名前で畳む。
+ * 画面が持つ scan。scan の応答の `plu_snapshot`（45 §45.6a 手順 2a）を同じ名前で畳む。
  * 一覧へ戻っても同じ scan の知らせは残り、読み直すと新しい応答の値になる（UI-07-D15 (8)）
  */
-export type DailyReportSdScanView = DailyReportSdScan & { plu_snapshot_skipped_older: boolean };
+export type DailyReportSdScanView = DailyReportSdScan & {
+  plu_snapshot: PluRegisterSnapshotRefresh;
+};
 
 /** SD から来たこと（UI-07-D15 (5)）。手で選んだ経路の状態は持たない */
 export interface DailyReportSdOrigin {

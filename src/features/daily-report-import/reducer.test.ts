@@ -96,7 +96,7 @@ describe("dailyReportImportReducer REQ-401", () => {
 
 // UI-07-D15 (4)〜(6)（D-111）: SD から来たことの持ち越しと一覧へ戻る遷移
 const scan: DailyReportSdScanView = {
-  plu_snapshot_skipped_older: false,
+  plu_snapshot: { kind: "unchanged" },
   volume_label: "E:",
   scanned_from: "2026-02-20",
   skipped_unknown_count: 0,
