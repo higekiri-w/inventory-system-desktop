@@ -448,6 +448,7 @@ fn next_year_breakdown(
         let cutoff = cutoff_date(&row.year_end_cutoff);
         let slip_date = row.slip_date.unwrap_or_else(|| row.receiving_date.clone());
         // 届いた日が基準日以前、伝票の日付が境より後、境が基準日より前
+        // （3 つ目は入庫の検査が伝票の日付 <= 届いた日を保証するので候補では届かない。DB に直に書かれた行への備えとして残す）
         let next_year = row.receiving_date.as_str() <= base_date
             && slip_date > cutoff
             && cutoff.as_str() < base_date;

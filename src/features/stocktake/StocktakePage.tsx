@@ -307,7 +307,7 @@ export function StocktakePage({
   }
   const blockedHeadingRef = useRef<HTMLHeadingElement>(null);
   const [baseDateAnswer, setBaseDateAnswer] = useState<BaseDateAnswer | null>(null);
-  // 完了が next_year_changed で拒まれたときに、開き直した確認の窓に出す BIZ の文（73 UI-10-D4）
+  // 完了が next_year_changed で拒まれたときに、開いたままの確認の窓に出す BIZ の文（73 UI-10-D4）
   const [nextYearNotice, setNextYearNotice] = useState<string | null>(null);
   const [completedBaseDate, setCompletedBaseDate] = useState<string | null>(null);
   const [standaloneTarget, setStandaloneTarget] = useState<CountTarget | null>(null);
@@ -1797,7 +1797,8 @@ function NextYearPanel({
             <ul className="space-y-1">
               {preview.unassigned.map((receiving) => (
                 <li key={receiving.receiving_record_id}>
-                  {renderReceivingRecordLink?.(receiving.receiving_record_id) ??
+                  {/* 送信中・保留中は文字で出す（リンクで離れると応答を同じ窓で受けられない。73 §73.7 の 3） */}
+                  {(disabled ? null : renderReceivingRecordLink?.(receiving.receiving_record_id)) ??
                     `入庫記録 #${String(receiving.receiving_record_id)}`}
                   （届いた日 {receiving.receiving_date}）
                   <ul className="list-disc pl-5">
@@ -1937,10 +1938,16 @@ export function StocktakeCompleteDialog({
       },
     );
   }, [requestKey, scope, retryCount]);
-  // 完了が next_year_changed で拒まれたら、開いたままの窓で同じ選択のまま読み直す（ページが確定の頭で文を外すので毎回立ち上がる）
-  useEffect(() => {
-    if (nextYearNotice !== null) setRetryCount((count) => count + 1);
-  }, [nextYearNotice]);
+  // 完了が next_year_changed で拒まれたら、その描画のうちに前の応答を確定に使えなくし（key を外す）、開いたままの窓で
+  // 同じ選択のまま読み直す。effect を待つと、外す前の描画で古い一覧のまま押せる（ページが確定の頭で文を外すので毎回立ち上がる）
+  const [seenNotice, setSeenNotice] = useState(nextYearNotice);
+  if (seenNotice !== nextYearNotice) {
+    setSeenNotice(nextYearNotice);
+    if (nextYearNotice !== null) {
+      setNextYear((prev) => (prev === null ? null : { ...prev, key: null }));
+      setRetryCount((count) => count + 1);
+    }
+  }
   const inScope = nextYear !== null && nextYear.scope === scope ? nextYear : null;
   // 今の選択で読んだ応答だけで確定できる（その回の成功まで確定できない）
   const current = inScope !== null && inScope.key === requestKey ? inScope : null;

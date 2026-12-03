@@ -3528,23 +3528,32 @@ describe("T10 基準日の確認の窓（D-167）", () => {
       expect(within(dialog).queryByText(CLAMP_TITLE)).toBeNull();
     });
 
-    it("T12 REQ-205: next_year_changed の拒否は code で見分けて窓を開き直し、一覧を読み直して、残る明細の選択を残す", async () => {
+    it("T12 REQ-205: next_year_changed の拒否は code で見分けて同じ窓で読み直し、成功まで確定できず、残る明細の選択を残す", async () => {
       mockGetActive.mockResolvedValue(ok(activeStocktake()));
       // 文言は BIZ の文と違うものにする（文言で分岐していないことを確かめる）
       mockComplete.mockResolvedValueOnce(nextYearChanged("合成の拒否の文"));
-      // 拒否の後の読み直しでは、明細 32 が無くなり 33 が増えている
-      mockPreviewNextYear.mockImplementation(() =>
-        Promise.resolve(
-          ok(
-            nextYear({
-              candidates:
-                mockComplete.mock.calls.length === 0
-                  ? [candidate(), candidate({ receiving_item_id: 32, product_name: "消える糸" })]
-                  : [candidate(), candidate({ receiving_item_id: 33, product_name: "増えた糸" })],
-            }),
-          ),
-        ),
-      );
+      // 拒否の後の読み直しでは、明細 32 が無くなり 33 が増えている。その応答は手で決着させる
+      const reread = deferred();
+      // 読み直しを呼んだ時点（拒否の後の描画が済んだ所）の「確定する」が押せるか
+      const enabledAtReread: boolean[] = [];
+      mockPreviewNextYear.mockImplementation(() => {
+        if (mockComplete.mock.calls.length === 0) {
+          return Promise.resolve(
+            ok(
+              nextYear({
+                candidates: [
+                  candidate(),
+                  candidate({ receiving_item_id: 32, product_name: "消える糸" }),
+                ],
+              }),
+            ),
+          );
+        }
+        enabledAtReread.push(
+          !screen.getByRole("button", { name: "確定する" }).hasAttribute("disabled"),
+        );
+        return reread.promise;
+      });
       await renderPage();
       const user = userEvent.setup();
       let dialog = await openDialog(user);
@@ -3559,10 +3568,28 @@ describe("T10 基準日の確認の窓（D-167）", () => {
       const callsBefore = mockPreviewNextYear.mock.calls.length;
       await user.click(confirmButton(dialog));
 
-      // 窓が開き直り、BIZ の文が出て、一覧を読み直す（完了の拒否の一覧には行かない）
+      // 同じ窓に BIZ の文が出て、一覧を読み直す（完了の拒否の一覧には行かない）。前の一覧では確定できない
       dialog = await screen.findByRole("alertdialog");
       expect(await within(dialog).findByText("合成の拒否の文")).toBeInTheDocument();
+      expect(confirmButton(dialog)).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "キャンセル" })).toBeEnabled();
+      await waitFor(() => {
+        expect(enabledAtReread.length).toBeGreaterThan(0);
+      });
+      expect(enabledAtReread).not.toContain(true);
+      expect(confirmButton(dialog)).toBeDisabled();
+      reread.settle(
+        ok(
+          nextYear({
+            candidates: [
+              candidate(),
+              candidate({ receiving_item_id: 33, product_name: "増えた糸" }),
+            ],
+          }),
+        ),
+      );
       expect(await within(dialog).findByText(/増えた糸/)).toBeInTheDocument();
+      expect(confirmButton(dialog)).toBeEnabled();
       expect(mockPreviewNextYear.mock.calls.length).toBeGreaterThan(callsBefore);
       expect(screen.queryByRole("region", { name: "棚卸しを確定できない理由" })).toBeNull();
       const [kept, added] = within(dialog).getAllByLabelText(IN_YEAR);
@@ -3663,8 +3690,24 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     expect(panelHeading()).toHaveFocus();
   });
 
-  it("T10-B2 送信中は窓が開いたまま「確定しています」を出し、Esc・外側のクリック・「キャンセル」で閉じず、成功で窓が閉じて結果画面へ", async () => {
+  it("T10-B2 送信中は窓が開いたまま「確定しています」を出し、Esc・外側のクリック・「キャンセル」・入庫記録のリンクで離れず、成功で窓が閉じて結果画面へ", async () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    // 問屋を選んでいない入庫（窓に入庫記録 #ID のリンクが出る）
+    mockPreviewNextYear.mockResolvedValue(
+      ok(
+        nextYear({
+          unassigned: [
+            {
+              receiving_record_id: 12,
+              receiving_date: "2026-09-29",
+              items: [
+                { product_code: "P-001", product_name: "赤い糸", quantity: 2, stock_unit: "pcs" },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
     let resolveComplete: (
       value: Awaited<ReturnType<typeof commands.completeStocktake>>,
     ) => void = () => undefined;
@@ -3674,14 +3717,27 @@ describe("T10 基準日の確認の窓（D-167）", () => {
           resolveComplete = resolve;
         }),
     );
-    await renderPage();
+    const onSearchChange = vi.fn();
+    renderWithClient(
+      <StocktakePage
+        search={{}}
+        onSearchChange={onSearchChange}
+        renderReceivingRecordLink={(recordId) => (
+          <a href={`/inventory/receiving/records/${String(recordId)}`}>入庫記録 #{recordId}</a>
+        )}
+      />,
+    );
     const user = userEvent.setup();
 
     const dialog = await openDialog(user);
     await chooseBaseDate(user);
+    expect(within(dialog).getByRole("link", { name: "入庫記録 #12" })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "確定する" }));
     expect(await within(dialog).findByText("確定しています")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確定する" })).toBeDisabled();
+    // 送信中は番号を文字で出し、リンクで入庫の詳細へ離れられない（応答を同じ窓で受ける。73 §73.7 の 3）
+    expect(within(dialog).queryByRole("link")).toBeNull();
+    expect(within(dialog).getByText(/入庫記録 #12/)).toBeInTheDocument();
     const cancel = within(dialog).getByRole("button", { name: "キャンセル" });
     expect(cancel).toBeDisabled();
     await user.click(cancel);

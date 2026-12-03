@@ -422,7 +422,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - b1 の計数・要再確認・完了の拒否・「今の数を入れる」の振舞いは Matrix の U1〜U9・U15・U16（`StocktakePage.test.tsx`）
 - `integrity_result` が `null` のときフォールバック文言が表示される
 - `stocktake_in_progress` エラーで `get_active_stocktake` が invalidate/再取得され継続表示へ切り替わる（エラーメッセージのパースをしないことを assert する）、`stocktake_not_in_progress` エラーで UI 固定文言「この棚卸しは既に完了しています」が表示され状態再取得後の `not_started` 表示に切り替わる（UI-10-D8。数の保存の経路・`complete_stocktake` 経路の両方で検証、契約監査により追加）
-- `complete_stocktake` の `stocktake_guard`（`completion_blocked`）で確認の窓が「棚卸しを確定できません」に替わり、「閉じる」の後に理由ごとの一覧が出て、一覧 query（`itemsRoot`）が invalidate/再取得される（b1 の U7）。理由ごとの窓の出し分け・「閉じる」と Esc・閉じた後の focus・開き直し・`completion_blocked` 以外で窓を閉じることは T10-B1〜B6（[packet](../plans/2026-12-02-stocktake-blocked-dialog.md)）
+- `complete_stocktake` の `stocktake_guard`（`completion_blocked`）で確認の窓が「棚卸しを確定できません」に替わり、「閉じる」の後に理由ごとの一覧が出て、一覧 query（`itemsRoot`）が invalidate/再取得される（b1 の U7）。理由ごとの窓の出し分け・「閉じる」と Esc・閉じた後の focus・開き直し・応答ごとに窓を閉じるか残すか（§73.7 の 3・4。`next_year_changed` は同じ窓で読み直す）は T10-B1〜B6（[packet](../plans/2026-12-02-stocktake-blocked-dialog.md)）
 - 数量に負数を入力 → FieldError が出て `save_stock_count` が呼ばれない
 - 棚卸し中に商品登録/インポートが行われた想定で invalidation 後に一覧の対象件数が増える。専用通知は出ない（UI-10-D9）
 - `complete_stocktake` 実行中は確認の窓が開いたまま窓の中に「確定しています」が出て、「確定する」「キャンセル」は押せず Esc でも閉じない。窓の外の操作は disabled（UI-10-D6、T14・T10-B2）
