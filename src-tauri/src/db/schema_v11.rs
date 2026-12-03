@@ -370,9 +370,11 @@ mod tests {
                 text("0")
             ]]
         );
+        // v17（22 §26）が stocktake_items・stocktakes の後ろに 1 列ずつ、v19（22 §28）が stocktake_items の
+        // 後ろにもう 1 列足したので、その前の列
         assert_eq!(
-            last("stocktake_items", 1),
-            vec![vec![
+            last("stocktake_items", 3)[..1],
+            [vec![
                 text("valuation_quantity"),
                 text("INTEGER"),
                 Value::Integer(0),
@@ -380,8 +382,8 @@ mod tests {
             ]]
         );
         assert_eq!(
-            last("stocktakes", 3),
-            vec![
+            last("stocktakes", 4)[..3],
+            [
                 vec![
                     text("cutoff_import_id"),
                     text("INTEGER"),

@@ -9,8 +9,28 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatSettlementGap } from "@/features/stocktake/lib/stocktake-formatters";
-import type { PreviewData } from "@/lib/bindings";
+import type { PreviewData, SettlementGap } from "@/lib/bindings";
 import { ErrorRowsTable } from "./ErrorRowsTable";
+
+/** 32 の知らせ（欠けた精算・日付のずれ）の list。preview と SD の一括取込みの Z004 の結果（55 UI-07-D17）が使う */
+export function SettlementNoticeList({
+  gaps,
+  dateAfterToday,
+}: {
+  gaps: readonly SettlementGap[];
+  dateAfterToday: boolean;
+}) {
+  return (
+    <ul className="ml-4 list-disc">
+      {gaps.map((gap) => (
+        <li key={`${String(gap.from)}-${String(gap.to)}`}>
+          {formatSettlementGap(gap)} が取り込まれていません
+        </li>
+      ))}
+      {dateAfterToday ? <li>レジと PC の日付がずれている可能性があります</li> : null}
+    </ul>
+  );
+}
 
 export interface PreviewStepProps {
   preview: PreviewData;
@@ -38,16 +58,10 @@ export function PreviewStep({
           <TriangleAlertIcon aria-hidden="true" />
           <AlertTitle>確かめてから取り込んでください</AlertTitle>
           <AlertDescription className="text-warning-strong">
-            <ul className="ml-4 list-disc">
-              {preview.settlement_gaps.map((gap) => (
-                <li key={`${String(gap.from)}-${String(gap.to)}`}>
-                  {formatSettlementGap(gap)} が取り込まれていません
-                </li>
-              ))}
-              {preview.settlement_date_after_today ? (
-                <li>レジと PC の日付がずれている可能性があります</li>
-              ) : null}
-            </ul>
+            <SettlementNoticeList
+              gaps={preview.settlement_gaps}
+              dateAfterToday={preview.settlement_date_after_today}
+            />
           </AlertDescription>
         </Alert>
       ) : null}

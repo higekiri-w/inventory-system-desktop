@@ -18,7 +18,7 @@ pub mod unit_amount;
 
 // CMD層がBIZ経由で直接使用するDB型の re-export（CMD→db直接依存を避けるために維持）
 #[allow(unused_imports)]
-pub use crate::db::product_repo::{Department, Supplier};
+pub use crate::db::product_repo::{Department, Supplier, Wholesaler};
 #[allow(unused_imports)]
 pub use crate::db::product_repo::{ProductSearchQuery, ProductStockUnit, ProductWithRelations};
 #[allow(unused_imports)]

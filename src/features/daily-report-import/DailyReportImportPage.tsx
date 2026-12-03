@@ -31,8 +31,10 @@ import type {
   DailyReportSdCandidate,
   DailyReportSdCandidateStatus,
   DailyReportSdScan,
+  PluRegisterSnapshotRefresh,
   RegisterSdTidyFailure,
 } from "@/lib/bindings";
+import { formatDateTime } from "@/lib/date-time";
 import { describeError } from "@/lib/describe-error";
 import {
   DAILY_REPORT_SERIES,
@@ -42,7 +44,7 @@ import {
   type DailyReportSeries,
 } from "./hooks/useDailyReportImportFlow";
 import { AdditionalImportConfirmDialog } from "../csv-import/components/AdditionalImportConfirmDialog";
-import { SdBulkImport, SdEjSummaryLine } from "./components/SdBulkImport";
+import { SdBulkImport, SdEjSummaryLine, SdZ004SummaryLine } from "./components/SdBulkImport";
 import type { DailyReportSdScanView } from "./types";
 import {
   DailyReportRollbackConfirmDialog,
@@ -217,6 +219,19 @@ const TIDY_FAILURE_TEXT: Record<RegisterSdTidyFailure, string> = {
 const PLU_SNAPSHOT_SKIPPED_OLDER_TEXT =
   "この SD では、レジの登録状況（PLU の書出しに使う）を読みませんでした。この SD の精算回数が、前にレジの登録状況を読んだときより小さいためです。前に使った古い SD を読んだのでなければ、管理者に伝えてください。取込みとレジの精算には差し支えありません。";
 
+/** UI-07-D15 (8)（D-183）: 照合した・既に照合済みの締め。精算日時はレジの時計（Z004 の時刻は分まで）。ほかは null */
+function pluSnapshotSettlementText(snapshot: PluRegisterSnapshotRefresh): string | null {
+  if (snapshot.kind !== "refreshed" && snapshot.kind !== "already_current") return null;
+  const no = String(snapshot.settlement_no);
+  const close =
+    snapshot.settled_at === null
+      ? `精算 ${no} の締めで`
+      : `${formatDateTime(snapshot.settled_at)} の精算（精算 ${no}）で`;
+  return snapshot.kind === "refreshed"
+    ? `レジの登録状況（PLU の書出しに使う）を、${close}読みました。`
+    : `レジの登録状況（PLU の書出しに使う）は、${close}読んであります。`;
+}
+
 /** UI-07-D15 (3) の一覧の上の文（状態の数だけで決める） */
 function scanSummary(scan: DailyReportSdScan): string | null {
   const count = (status: DailyReportSdCandidateStatus) =>
@@ -226,7 +241,7 @@ function scanSummary(scan: DailyReportSdScan): string | null {
   if (unusable > 0) {
     return `取り込める精算はありません。取り込めない精算が ${String(unusable)} 件あります（「ファイルがそろっていません」「読めません」の行）。`;
   }
-  return "新しい精算はありません";
+  return "新しい日報はありません";
 }
 
 function DailyReportSourceStep({
@@ -269,6 +284,7 @@ function DailyReportSourceStep({
   onConfirmFiles: () => void;
 }) {
   const summary = scan ? scanSummary(scan) : null;
+  const settlementText = scan ? pluSnapshotSettlementText(scan.plu_snapshot) : null;
   const complete = DAILY_REPORT_SERIES.every((series) =>
     manualFiles.some((file) => file.series === series),
   );
@@ -304,13 +320,18 @@ function DailyReportSourceStep({
                   <span>{TIDY_FAILURE_TEXT[scan.tidy_failure]}</span>
                 </p>
               )}
-              {scan.plu_snapshot_skipped_older && (
+              {scan.plu_snapshot.kind === "skipped_older" && (
                 <p
                   className="flex items-start gap-2 text-sm font-medium text-warning-strong"
                   role="status"
                 >
                   <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                   <span>{PLU_SNAPSHOT_SKIPPED_OLDER_TEXT}</span>
+                </p>
+              )}
+              {settlementText !== null && (
+                <p className="text-sm" role="status">
+                  {settlementText}
                 </p>
               )}
               {bulk}
@@ -335,6 +356,10 @@ function DailyReportSourceStep({
                     </ul>
                   )}
                   <SdEjSummaryLine summary={scan.ej} />
+                  <SdZ004SummaryLine
+                    newCount={scan.z004_new_count}
+                    unreadableCount={scan.z004_unreadable_count}
+                  />
                 </>
               )}
             </div>

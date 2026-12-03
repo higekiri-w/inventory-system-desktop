@@ -109,7 +109,7 @@ PLU の移行 filter（検索条件の `plu` と WHERE の PLU 条件）、`Prod
 
 #### db::plu_slot_repo（IO-01-D4 / SPEC-PLS-D1）
 
-`plu_slots` の ordered lookup と状態遷移だけを担当し、transaction は呼出側 BIZ-04 が所有する。
+`plu_slots` の ordered lookup と状態遷移、PLU の記録の読み方（精算回数と `app_settings` の 3 つの key 名）を担当し、transaction は呼出側（BIZ-04、restore では MNT-01）が所有する。
 
 ```rust
 pub fn list_slots(conn: &DbConnection) -> Result<Vec<PluSlot>, DbError>
@@ -117,7 +117,16 @@ pub fn find_slots_by_scanning_code(conn: &DbConnection, scanning_code: &str) -> 
 pub fn find_slot_by_memory_no(conn: &DbConnection, memory_no: i64) -> Result<Option<PluSlot>, DbError>
 pub fn find_min_free_slot(conn: &DbConnection) -> Result<Option<PluSlot>, DbError>
 pub fn update_slot(conn: &DbConnection, update: PluSlotUpdate<'_>) -> Result<(), DbError>
+pub fn replace_all_slots(conn: &DbConnection, slots: &[PluSlot]) -> Result<(), DbError>
+pub fn parse_settlement_no(value: &str) -> Option<i64>
+pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
+pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
+pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
 ```
+
+- `replace_all_slots`: 全行をいったん空き（`status='free'`・`scanning_code` が NULL）にしてから、渡された行を memory No. ごとに `update_slot` で書く（restore の引き継ぎ。[71 §71.7](71-mnt-backup.md) ステップ 6a）。行ごとに上書きするだけだと、同じ JAN の `reserved` / `active` が途中で 2 行になり、partial UNIQUE で落ちる。渡す行が全件であることは呼出側が確かめる。書く先に無い memory No. は `update_slot` の error
+- `parse_settlement_no`: 精算回数を 10 進の整数として読む（ASCII の数字だけ、`i64` に収まる、前の 0 を許す。読めなければ `None`）。BIZ-04 の照合（[33 §16.3](33-biz-plu-export-service.md)）と restore が同じ読み方をする
+- key 名の定数は [plu-tables](../db-design/plu-tables.md) の key の表の 3 つ。過去の migration は、その版の時点の key 名を literal で持つ
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
@@ -142,6 +151,20 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 - PRIMARY KEY重複（product_code既存）→ DbError::DuplicateKey(product_code)
 - 外部キー制約違反（department_id不正）→ DbError::ForeignKeyViolation(詳細)
 - その他SQL実行失敗 → DbError::QueryFailed(詳細)
+
+#### find_first_product_created_date（D-172）
+
+**関数要求**: 最初の商品の登録日（`products.created_at` の最小の先頭 10 文字、`YYYY-MM-DD`）を返す。商品が 0 件なら None。SD の一括取込みが運用開始の前の Z004 を飛ばす境の日（[37 §37.10](37-biz-daily-report-import-service.md) 手順 1 (b)）の専用で、呼び手は `biz::daily_report_import_service` だけ。wire に出さない（`pub(crate)`）
+
+**シグネチャ**:
+```
+pub(crate) fn find_first_product_created_date(conn: &DbConnection) -> Result<Option<String>, DbError>
+```
+
+**SQL方針**: `SELECT substr(MIN(created_at), 1, 10) FROM products`。`created_at` は `insert_product` が PC の local の時刻を `%Y-%m-%dT%H:%M:%S` の同じ形で書くので、辞書順の最小が時刻の最小になる。`created_at` を更新する文と、本番の経路で products の行を消す文は無い（廃番は `is_discontinued`）ので、境の日は商品を足しても動かない。index を足さない（商品の数は店の取扱いの数で、一括を押すたびに 1 回呼ぶ）。
+
+**エラーハンドリング**:
+- SQL実行失敗 → DbError::QueryFailed(詳細)
 
 #### update_product
 
@@ -230,6 +253,22 @@ fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError>
 
 **入力例**: なし（引数なし）
 **出力例**: `[Product { product_code: "4976383262108", name: "ﾊﾏﾅｶ ｱﾐｱﾐ極太", plu_dirty: true, ... }]`
+
+**エラーハンドリング**:
+- SQL実行失敗 → DbError::QueryFailed(詳細)
+
+#### mark_all_plu_targets_dirty（D-176）
+
+**関数要求**: PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。restore が復元した DB に行う（[71 §71.7](71-mnt-backup.md) ステップ 6a）。条件は BIZ-04 の照合の missing・conflict と同じ plu_target=1（廃番の商品は廃番化で対象から外れている。[33 §16.6](33-biz-plu-export-service.md)）
+
+**シグネチャ**:
+```
+fn mark_all_plu_targets_dirty(conn: &DbConnection) -> Result<(), DbError>
+```
+
+**処理ステップ**:
+1. SQL実行: UPDATE products SET plu_dirty = 1 WHERE plu_target = 1（plu_exported_at・updated_at・対象でない商品は変えない）
+2. 対象が0件でもOk（エラーではない）
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
@@ -430,6 +469,20 @@ fn list_suppliers_with_usage(
 
 IO / BIZ / CMD の公開関数名は `list_suppliers_with_usage` に統一し、用途別の別名は作らない。wire DTO `SupplierWithUsage` への変換は BIZ-01 が所有する。
 
+#### 問屋（wholesalers。D-178 / REQ-108）
+
+```rust
+struct Wholesaler { id: i64, name: String, year_end_cutoff: Option<String> }
+
+fn list_wholesalers(conn: &DbConnection) -> Result<Vec<Wholesaler>, DbError> // name 昇順の全件
+fn find_wholesaler_by_id(conn: &DbConnection, id: i64) -> Result<Option<Wholesaler>, DbError>
+fn find_wholesaler_by_name(conn: &DbConnection, name: &str) -> Result<Option<Wholesaler>, DbError> // 重複の検査（完全一致）
+fn insert_wholesaler(conn: &DbConnection, name: &str, year_end_cutoff: Option<&str>) -> Result<Wholesaler, DbError> // created_at は現在日時
+fn update_wholesaler(conn: &DbConnection, id: i64, name: &str, year_end_cutoff: Option<&str>) -> Result<(), DbError> // name・year_end_cutoff・updated_at を 1 つの UPDATE で
+```
+
+`Wholesaler` はそのまま wire に出る（`Supplier` と同じ）。名前と境の検査は BIZ-01（[30](30-biz-product-service.md) §4.7.7）。統合・削除は持たない。
+
 ---
 
 ### 2.6 product_repo — 価格履歴リポジトリ（同ファイル内）
@@ -522,6 +575,18 @@ fn get_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbError
 1. `SELECT value FROM app_settings WHERE key = ?1`
 2. 行あり → `Some(value)` を返す
 3. 行なし → `None` を返す
+
+#### has_setting（D-176）
+
+**関数要求**: app_settings に key の行があるかだけを返す。値は読まない（型を問わない。BIZ-04 の待つ印の判定。[33 §16.3](33-biz-plu-export-service.md) 手順 2）
+
+**シグネチャ**:
+```
+fn has_setting(conn: &DbConnection, key: &str) -> Result<bool, DbError>
+```
+
+**処理ステップ**:
+1. `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?1)`。SQL の失敗は `Err`
 
 #### get_all_settings（第6段階追加）
 
@@ -768,14 +833,14 @@ fn find_stocktake_by_id(conn: &DbConnection, id: i64) -> Result<Option<Stocktake
 
 **シグネチャ**:
 ```
-fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, cutoff: StocktakeCutoff) -> Result<(), DbError>
+fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, cutoff: StocktakeCutoff, base_date: &str) -> Result<(), DbError>
 ```
 
 **StocktakeCutoff構造体**（完了の時点のカーソル。[tracking](../db-design/tracking-system-tables.md)、ADR D6）:
 - import_id: Option\<i64\>（`MAX(csv_imports.id)`、取り消したものを含む。無ければ None）, count_id: Option\<i64\>（`MAX(stock_counts.id)`）, movement_id: Option\<i64\>（`MAX(inventory_movements.id)`、無ければ 0）
 
 **処理ステップ**:
-1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, cutoff_import_id = ?, cutoff_count_id = ?, cutoff_movement_id = ? WHERE id = ? AND status = 'in_progress'
+1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, cutoff_import_id = ?, cutoff_count_id = ?, cutoff_movement_id = ?, base_date = ? WHERE id = ? AND status = 'in_progress'（基準日。D-167）
 2. affected_rows == 0 → DbError::NotFound（該当棚卸しが存在しないか完了済み）
 
 #### list_stocktake_items
@@ -818,8 +883,25 @@ fn update_stocktake_item_count(conn: &DbConnection, item_id: i64, actual_count: 
 
 **シグネチャ**:
 ```
-fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64) -> Result<(), DbError>
+fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64, valuation_quantity: i64, initial_stock_included: Option<bool>, next_year_quantity: i64) -> Result<(), DbError>
 ```
+
+完了の TX で、明細の評価原価・評価数量と、登録日が基準日より後の初期在庫の選択（当たらない明細は NULL。D-167）と、翌年の分（0 で止める前の N(p)。D-178）を 1 つの UPDATE で書く。
+
+#### 翌年の分の読み書き（D-178、`pub(crate)`）
+
+```
+pub(crate) fn list_next_year_candidate_rows(conn: &DbConnection) -> Result<Vec<NextYearCandidateRow>, DbError>
+pub(crate) fn list_wholesaler_cutoffs(conn: &DbConnection) -> Result<Vec<String>, DbError>
+pub(crate) fn list_unassigned_receiving_items(conn: &DbConnection, after: &str, base_date: &str) -> Result<Vec<UnassignedReceivingItemRow>, DbError>
+pub(crate) fn insert_stocktake_in_year_receiving(conn: &DbConnection, stocktake_id: i64, receiving_item_id: i64) -> Result<(), DbError>
+pub(crate) fn list_stocktake_in_year_receiving_ids(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<i64>, DbError>
+```
+
+- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`slip_date`・`receiving_date`・商品コード・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（届いた日 ≤ 基準日、伝票の日付 > 境、境 < 基準日）は SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
+- `list_wholesaler_cutoffs`: 境のある問屋の `year_end_cutoff`（境のある問屋の有無と、問屋の決まらない入庫の範囲の始まりを BIZ が求める）
+- `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
+- `insert_stocktake_in_year_receiving`・`list_stocktake_in_year_receiving_ids`: 完了の TX の書込みと、完了の後の比較の読み（[tracking](../db-design/tracking-system-tables.md) の `stocktake_in_year_receivings`）
 
 #### count_uncounted_items
 
@@ -907,7 +989,7 @@ fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow>, D
 
 ### 2.11a stocktake_repo — 棚卸し記録詳細取得（65 slice 4c 用）
 
-完了は補正の movement を作らない（D-118、b1）。明細ごとの効く計数・差異・ロス原価・完了の後の差は BIZ-06 が完了の時点のカーソルで求める（[35](35-biz-stocktake-service.md) の新契約の「読取り」「完了」）。本節の IO は header・明細・カーソルだけを返す。
+完了は補正の movement を作らない（D-118、b1）。明細ごとの効く計数・差異・ロス原価・完了の後の差は BIZ-06 が完了の時点のカーソルで求める（[35](35-biz-stocktake-service.md) の新契約の「読取り」「完了」）。本節の IO は header・明細・カーソル・基準日と明細の初期在庫の選択だけを返す（wire に出る `Stocktake` は変えない。D-167）。
 
 #### get_stocktake_record_detail
 
@@ -923,13 +1005,16 @@ fn get_stocktake_record_detail(conn: &DbConnection, stocktake_id: i64) -> Result
 - item_count: i64（stocktake_items 全件数 = 対象商品数）
 - items: Vec\<StocktakeRecordItemRow\>（全ての明細、商品コードの順）
 - cutoff: StocktakeCutoff（完了の時点のカーソル。進行中は全て None）
+- base_date: Option\<String\>（基準日。D-167 の前の完了と進行中は None）
 
 **StocktakeRecordItemRow構造体**:
 - product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit（`parse_stock_unit`、D-113）
 - valuation_quantity: Option\<i64\>・valuation_cost_price_centi: Option\<i64\>（完了で固定した評価数量と評価原価〈1/100 円〉。進行中は None。[共通規則](10-common-rules.md) SPEC-UNIT-D5・D11）
+- initial_stock_included: Option\<bool\>（登録日が基準日より後の初期在庫の選択。当たらない明細・進行中は None。D-167）
+- next_year_quantity: Option\<i64\>（完了で固定した翌年の分。翌年の分を持つ版より前の完了・進行中は None。D-178）
 
 **処理ステップ**:
-1. stocktakes のヘッダとカーソルを stocktake_id で取得する。存在しない場合は DbError::NotFound
+1. stocktakes のヘッダとカーソルと基準日を stocktake_id で取得する。存在しない場合は DbError::NotFound
 2. stocktake_items の件数を COUNT で取得する（対象商品数）
 3. 明細: stocktake_items を products、departments と JOIN し、ORDER BY product_code ASC で返す
 

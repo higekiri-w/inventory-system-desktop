@@ -80,6 +80,8 @@ struct ReceivingCreateRequest {
     idempotency_key: String,
     supplier_id: Option<i64>,
     receiving_date: String,       // YYYY-MM-DD
+    slip_date: Option<String>,    // 伝票の日付。None = 届いた日と同じ（D-178）
+    wholesaler_id: Option<i64>,   // 納品書の問屋（D-178）
     note: Option<String>,
     items: Vec<ReceivingItemInput>,
 }
@@ -220,7 +222,7 @@ struct ReceivingRecordWithSupplier {
 
 #### create_return
 
-**関数要求**: 返品・交換記録を作成する。明細ごとに、register_processed（レジで商品のバーコードを読んで戻したか）と商品の設定から BIZ が決めた明細の在庫を更新する（[31](31-biz-inventory-service.md) §12.4、D-148）
+**関数要求**: 返品・交換記録を作成する。明細ごとに、その行の register_processed（レジでその品のバーコードを読んだか）と商品の設定から BIZ が決めた明細の在庫を更新する（[31](31-biz-inventory-service.md) §12.4、D-148、D-182）
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -237,7 +239,6 @@ struct ReturnCreateRequest {
     idempotency_key: String,
     return_type: ReturnExchangeType, // "return" | "exchange"
     return_date: String,          // YYYY-MM-DD
-    register_processed: bool,
     receipt_image_path: Option<String>,
     note: Option<String>,
     items: Vec<ReturnItemInput>,
@@ -246,6 +247,7 @@ struct ReturnItemInput {
     product_code: String,
     direction: ReturnDirection,   // "in" | "out"
     quantity: i64,
+    register_processed: bool,     // レジでその品のバーコードを読んだか（行ごとの答え。D-182）
 }
 ```
 
@@ -256,7 +258,11 @@ struct ReturnCreateResult {
     created: bool,
     idempotent_replay: bool,
     stock_warnings: Vec<String>,
-    stock_applied_product_codes: Vec<String>, // この保存で在庫を動かした商品コード（昇順・重複なし。冪等の再送も同じ。D-148）
+    stock_applied_lines: Vec<ReturnLineKey>, // この保存で在庫を動かした明細の鍵（product_code・direction の昇順、重複なし。冪等の再送も同じ。D-182）
+}
+struct ReturnLineKey {
+    product_code: String,
+    direction: ReturnDirection,
 }
 ```
 
@@ -267,7 +273,7 @@ struct ReturnCreateResult {
 4. Err(BizError) → CmdError に変換して返す
 
 **入力不変条件**:
-return_type / direction の値域は generated enum が検査し、exchange片側不足などの業務不変条件は BIZ-02 が最終防御する。CMD-03 は薄いラッパーとして request を中継し、BIZ validation error を `CmdError.kind="validation"` に変換する。
+return_type / direction の値域は generated enum が検査し、exchange片側不足・同じ product_code + direction の明細の重複などの業務不変条件は BIZ-02 が最終防御する。CMD-03 は薄いラッパーとして request を中継し、BIZ validation error を `CmdError.kind="validation"` に変換する。
 
 **入力例**:
 ```json
@@ -276,12 +282,11 @@ return_type / direction の値域は generated enum が検査し、exchange片�
     "idempotency_key": "ret-20260321-001",
     "return_type": "exchange",
     "return_date": "2026-03-21",
-    "register_processed": false,
     "receipt_image_path": null,
     "note": "色交換",
     "items": [
-      { "product_code": "HZ-0012", "direction": "in", "quantity": 1 },
-      { "product_code": "HZ-0013", "direction": "out", "quantity": 1 }
+      { "product_code": "HZ-0012", "direction": "in", "quantity": 1, "register_processed": false },
+      { "product_code": "HZ-0013", "direction": "out", "quantity": 1, "register_processed": false }
     ]
   }
 }
@@ -294,7 +299,10 @@ return_type / direction の値域は generated enum が検査し、exchange片�
   "created": true,
   "idempotent_replay": false,
   "stock_warnings": [],
-  "stock_applied_product_codes": ["HZ-0012", "HZ-0013"]
+  "stock_applied_lines": [
+    { "product_code": "HZ-0012", "direction": "in" },
+    { "product_code": "HZ-0013", "direction": "out" }
+  ]
 }
 ```
 
@@ -322,7 +330,6 @@ struct ReturnRecordSummary {
     id: i64,
     return_type: ReturnExchangeType,
     return_date: String,
-    register_processed: bool,
     note: Option<String>,
     created_at: String,
     canceled_at: Option<String>,   // 取消の日時。有効なら None（§23.7b、D-163）
@@ -563,7 +570,7 @@ struct ReceivingRecordDetail {
 
 #### get_return_record
 
-**関数要求**: 返品・交換記録詳細を取得し、明細、レジでの戻し方（register_processed）、レシート画像パス、関連在庫変動を表示できる形で返す。
+**関数要求**: 返品・交換記録詳細を取得し、明細（行ごとの register_processed を含む。D-182）、レシート画像パス、関連在庫変動を表示できる形で返す。
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -580,7 +587,6 @@ struct ReturnRecordDetail {
     id: i64,
     return_type: ReturnExchangeType,
     return_date: String,
-    register_processed: bool,
     receipt_image_path: Option<String>,
     note: Option<String>,
     status: String,                // "active" | "canceled"（canceled_at の有無。§23.7b）
@@ -592,7 +598,7 @@ struct ReturnRecordDetail {
 }
 ```
 
-**処理ステップ**: get_receiving_record と同パターン。この保存で在庫を動かした明細が無い記録（`register_processed=true` で、全部の明細が Z004 の取込みで在庫に戻る商品。D-148）は movements が 0 件でも正常に返す。
+**処理ステップ**: get_receiving_record と同パターン。この保存で在庫を動かした明細が無い記録（全部の明細が、レジで読んだ行で Z004 の取込みが在庫を動かす商品。D-148、D-182）は movements が 0 件でも正常に返す。`items` の `ReturnRecordDetailItem` は行の答え `register_processed: bool` を持つ（[21](21-io-inventory-repo.md) §10.3）。
 
 ---
 

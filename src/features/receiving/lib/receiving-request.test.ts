@@ -7,6 +7,8 @@ function makeValues(overrides: Partial<ReceivingFormValues> = {}): ReceivingForm
   return {
     supplierId: null,
     receivingDate: "2026-06-25",
+    slipDate: null,
+    wholesalerId: null,
     note: "",
     rows: [
       {
@@ -30,9 +32,31 @@ describe("receiving-request (UI-02-D7/D8 / REQ-201)", () => {
       idempotency_key: "key-1",
       supplier_id: null,
       receiving_date: "2026-06-25",
+      slip_date: null,
+      wholesaler_id: null,
       note: null,
       items: [{ product_code: "P-001", quantity: 2, cost_price_centi: 12000 }],
     });
+  });
+
+  it("REQ-201 / UI-02-D20（T11）: 伝票の日付と問屋が要求と signature に入り、届いた日より後の伝票の日付は止まる", () => {
+    const chosen = makeValues({ slipDate: "2026-06-20", wholesalerId: 5 });
+    const result = buildReceivingRequest(chosen, "key-1");
+    expect(result.errors).toEqual({});
+    expect(result.request).toMatchObject({ slip_date: "2026-06-20", wholesaler_id: 5 });
+    // 同じ日（境界）は通る
+    expect(buildReceivingRequest(makeValues({ slipDate: "2026-06-25" }), "key-1").errors).toEqual(
+      {},
+    );
+    // 伝票の日付か問屋を変えた再送は別の内容として扱う（冪等 key を作り直す）
+    for (const other of [makeValues(), makeValues({ slipDate: "2026-06-20" })]) {
+      expect(buildReceivingSignature(other)).not.toBe(buildReceivingSignature(chosen));
+    }
+
+    // 問屋を選んでいなくても止まる
+    const late = buildReceivingRequest(makeValues({ slipDate: "2026-06-26" }), "key-1");
+    expect(late.request).toBeNull();
+    expect(late.errors.slipDate).toBe("伝票の日付は届いた日より後にできません");
   });
 
   it("blocks blank date, empty rows, decimal quantity, and negative cost before command", () => {

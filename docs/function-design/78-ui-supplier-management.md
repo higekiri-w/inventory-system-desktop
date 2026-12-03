@@ -1,8 +1,8 @@
 # 78. UI-15: 取引先管理
 
-> 対応仕様: REQ-106, REQ-107
+> 対応仕様: REQ-106, REQ-107, REQ-108
 >
-> 入力ドキュメント: `docs/function-design/20-io-product-repo.md`、`docs/function-design/30-biz-product-service.md`、`docs/function-design/40-cmd-product.md`、`docs/db-design/master-tables.md`、D-052、D-075、D-078
+> 入力ドキュメント: `docs/function-design/20-io-product-repo.md`、`docs/function-design/30-biz-product-service.md`、`docs/function-design/40-cmd-product.md`、`docs/db-design/master-tables.md`、D-052、D-075、D-078、D-178
 
 ## 78.0 関数要求 / シグネチャ / 処理ステップの扱い
 
@@ -18,13 +18,13 @@
 
 UI-15 は、漸進追加で生じた表記揺れや同一メーカー/ブランドの重複を是正する operator-facing 画面である。route は `/settings/suppliers`、route file は `src/routes/settings/suppliers.tsx`、画面本体は `src/features/suppliers/SupplierManagementPage.tsx` とする。サイドバーの「システム管理」エリアから到達する。
 
-取引先の単独削除は提供しない。重複は統合で解消し、問屋チャネルと約 80 社の事前一括投入も本画面では扱わない。追加導線は REQ-106、改名・統合は REQ-107 の要求正本に従う。
+取引先の単独削除は提供しない。重複は統合で解消し、約 80 社の事前一括投入も本画面では扱わない。追加導線は REQ-106、改名・統合は REQ-107 の要求正本に従う。問屋（納品書を出す仕入先）は取引先（メーカー/ブランド）とは別の master で、同じ画面の「問屋」の節で登録・修正する（§78.7a、REQ-108、[D-178](../decision-log.md)。D-075 (6) の「問屋は持たない」を改めた）。
 
 ## 78.2 Design Intent Trace
 
 | Spec / requirement ID | 設計判断 | 理由 / 捨てた案 |
 |---|---|---|
-| SPEC-SUP-D1 / SPEC-SUP-D10 | 改名・統合・専用管理画面だけを Deferred から解除し、単独削除・問屋チャネル・事前一括投入は解除しない。 | typo と重複は日常運用で回復手段が必要だが、単独削除は参照の扱いが危険で統合により主要場面を代替できる。 |
+| SPEC-SUP-D1 / SPEC-SUP-D10 | 改名・統合・専用管理画面だけを Deferred から解除し、単独削除・事前一括投入は解除しない。問屋は `suppliers` に入れず、別の master（`wholesalers`）として SPEC-SUP-D12 で扱う（D-178）。 | typo と重複は日常運用で回復手段が必要だが、単独削除は参照の扱いが危険で統合により主要場面を代替できる。 |
 | SPEC-SUP-D2 | `/settings/suppliers` のシステム管理画面に、name 昇順一覧・usage 件数・「新しい取引先を追加」を置く。同画面に名前検索 input + scroll 一覧（取得済み一覧の client-side filter、箱の見た目は picker dialog と同じ、DSR-24）を併設する。 | 改名・統合は保守作業で、日常の商品管理操作と分ける。追加は既存の漸進補完を同じ画面からも行えるようにする。 |
 | SPEC-SUP-D3 | 改名は trim、空文字拒否、同値 no-op、他行との同名衝突は統合案内付き validation とする。 | UNIQUE error の技術文言を見せず、重複解消の正しい次操作を示す。 |
 | SPEC-SUP-D4 | 統合は products と receiving_records を残す側へ付け替えた後に消す側を削除する 1 transaction とする。 | 片側だけの付替えは FK 違反または過去記録の表示欠落を生む。 |
@@ -34,6 +34,7 @@ UI-15 は、漸進追加で生じた表記揺れや同一メーカー/ブラン�
 | SPEC-SUP-D8 | 新規 wire は rename / merge / usage 付き一覧の 3 command。既存 list / create wire は変更しない。 | 既存画面を壊さず UI-15 に必要な境界だけを追加する。 |
 | SPEC-SUP-D9 | navigation system エリアに `ui-15` を登録し、route 到達テストを持つ。 | route 実装だけ存在して operator が到達できない failure class を防ぐ。 |
 | SPEC-SUP-D11 | 取引先追加の成功時は DSR-19 に適合する完了 toast を出し、返された取引先と追加操作の完了を示す。 | 改名・統合には完了通知がある一方、追加だけ通知がなく、同じ管理画面内の操作結果が非対称だった。 |
+| SPEC-SUP-D12（REQ-108 / D-178） | 取引先の一覧の下に「問屋」の節を置き、問屋の名前と「年内の境」を追加・修正する（§78.7a）。名前の検査は SPEC-SUP-D3 と同じ（trim・空の拒否・同名の拒否）。統合・削除・一覧の取込みは持たない。 | 年末の棚卸しの評価で、請求が翌年になる仕入れを問屋の締めで分ける（ADR SPEC-STK-CNT-D6 の「翌年の分」）。問屋は数が少なく（店が用意する対応表を見て画面から入れる。owner の決定 TD-1008 の O1-4）、取込みの機能は要らない。別の画面にしないのは、仕入先の master の保守を 1 か所で済ませるため。 |
 
 ## 78.3 画面構成
 
@@ -112,6 +113,18 @@ usage 件数は `N件` と単位を付けて表示する。0 件も `0件` と�
 
 `統合する` pending 中は dialog を閉じる操作と二重送信を無効化する。成功後は dialog を閉じ、`SupplierMergeResult` の 2 件数と一致する完了通知を出して一覧を再取得する。失敗時は段階 2、source / target、件数表示を保持し、`統合できませんでした` と再試行導線を表示する。
 
+## 78.7a 問屋の節（REQ-108 / SPEC-SUP-D12 / D-178）
+
+取引先の一覧の下に、見出し `問屋` の節を置く。説明は「納品書を出す仕入先です。入庫のときに選びます。年内の境を入れると、棚卸しの評価額から翌年の請求になる仕入れを外します。」。
+
+- 一覧: `問屋名` / `年内の境` / `操作`。name 昇順で全件（`commands.listWholesalers()`。paging・検索は持たない。数件〜十数件を想定）。年内の境は、値があれば `12-20 までの伝票が年内`、無ければ `境なし（届いた日で分けます）` と文で出す（記号や空欄で表さない）
+- 追加: 一覧の上の欄 `問屋名`（必須）と `年内の境`（任意。`12-20` の形。欄の下に「この日までの伝票が年内です。月末締め・現金・前払いの問屋は空のままにします」）を入れ、`問屋を追加` で `commands.createWholesaler(name, yearEndCutoff)`。境が空なら null を送る。成功で欄を空に戻し、`問屋「<名>」を追加しました` の toast を出す（dialog は置かない。欄が 2 つで、一覧を見ながら入れる）
+- 修正: 行の `変更` で、その行の問屋名と年内の境を入力欄に切り替え、`保存` / Enter で `commands.updateWholesaler(wholesalerId, name, yearEndCutoff)`、`キャンセル` / Escape で元に戻す（§78.6 のインライン改名と同じ操作）。成功で `問屋を変更しました` の toast を出す。境を空にして保存すると境なしになる
+- 検査: 問屋名の空は UI が `問屋名を入力してください` で止め、CMD を呼ばない。同名・境の形と暦の誤り（`02-29`・`13-01`・`1220` ほか）は BIZ の文（[30](30-biz-product-service.md) §4.7.7）を、追加の欄の下・その行の中に出し、入力を保持する（UI に境の暦の検査を写さない）
+- 失敗: 一覧の取得の失敗は節の中に `問屋を読み込めませんでした` と `再試行` を出す（取引先の一覧は隠さない）。追加・修正の失敗は入力を保持し、同じ場所から再試行できる
+- 成功の後は D-052 C28 の SSOT helper を適用する（§78.9）
+- 境を変えても、完了済みの棚卸しの評価額は変わらない（記録の詳細の参考の差は今の境で出る。[65](65-inventory-record-traceability.md)）。節の説明の下に「境を変えても、完了した棚卸しの評価額は変わりません」を出す
+
 ## 78.8 Loading / Empty / Error / Recovery
 
 - Loading: table の列構造を保つ skeleton を表示する。追加 dialog の開閉 state は一覧再取得で失わない
@@ -129,6 +142,8 @@ usage 件数は `N件` と単位を付けて表示する。0 件も `0件` と�
 共通離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）は UI-USW-D3 (c)〈行単位の即時 DB 保存 + dialog 完結〉により適用しない。
 
 UI-15 の追加成功は自画面一覧の再取得だけを行い、既存 create flow と同様に D-052 entry を追加しない。
+
+問屋の追加・修正の成功は D-052 C28（`wholesalerSave`）を適用する。問屋の名前と境を読む consumer は、問屋の一覧（UI-15 の節と入庫の画面の問屋の欄。`queryKeys.wholesalers()`）、最近の入庫（`receivings.root()`）、入庫の詳細と棚卸しの記録の詳細の参考の差（`inventoryRecords.root()`）の 3 key。集合の正本は UI_TECH_STACK §2.5 と `src/lib/invalidation-contract.ts`。
 
 ## 78.10 実装 PR の登録・生成・検証義務（SPEC-SUP-D9）
 
@@ -153,11 +168,13 @@ UI-15 の追加成功は自画面一覧の再取得だけを行い、既存 crea
 - SPEC-SUP-D7: C21 / C22 が予約された全 consumer を invalidate し、片側の supplier cache だけを更新しない
 - SPEC-SUP-D8: existing list / create の wire が不変で、新規 3 command と DTO 2 種だけが generated bindings に追加される
 - SPEC-SUP-D11: 追加成功時に返された取引先と完了を示す toast が出て、duration / toast id が DSR-19 の基準に適合する
+- SPEC-SUP-D12 / REQ-108: 問屋の節に問屋名と年内の境（境なしの文を含む）が出て、追加と修正が `createWholesaler` / `updateWholesaler` を入力の値（空の境は null）で呼び、BIZ の検査の文がその場に出て入力が残り、成功で C28 の集合を invalidate する
 - operator UI: Loading / Empty / Error、件数、validation、完了通知を日本語 text / role / value で assert し、色 class だけの test にしない
 
 ## 78.12 Deferred
 
-- 取引先の単独削除、問屋チャネル、約 80 社の事前一括投入
+- 取引先の単独削除、約 80 社の事前一括投入
+- 問屋の統合・削除・一覧の取込み（D-178 の O1-4）
 - 任意並び替え、paging、bulk rename
 - 統合の自動 undo。誤統合時はバックアップ復元を含む別の owner 判断が必要であり、本画面に簡易 undo を設けない
 
@@ -165,6 +182,7 @@ UI-15 の追加成功は自画面一覧の再取得だけを行い、既存 crea
 
 | 日付 | 版 | 内容 |
 |---|---|---|
+| 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 問屋の節（§78.7a、SPEC-SUP-D12、REQ-108）を追加。§78.1・SPEC-SUP-D1/D10・§78.12 の「問屋は扱わない」を改め、§78.9 に D-052 C28 を足した（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)）。 |
 | 2026-09-10 | PR #50 | 取引先ピッカーと同型の名前検索・scroll 一覧を反映し、追加 dialog を canonical 実装へ統合。 |
 | 2026-09-10 | PR #49 取引先ピッカー design | SPEC-SUP-D2 に名前検索 input + scroll 一覧を追加し、テスト観点・画面構成を同期。Deferred から検索を解除。closure 是正で SPEC-SUP-D2 の DSR-24 参照を復元。 |
 | 2026-08-30 | PR #22 DSR-19 design sync | SPEC-SUP-D11 を追加し、取引先追加成功の完了 toast 契約を正本化（runtime は後続 R3）。 |

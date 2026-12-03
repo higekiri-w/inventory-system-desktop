@@ -124,10 +124,14 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
         "inventory_movements",
         "sale_records",
         "price_history",
+        // stocktake_in_year_receivings は stocktakes と receiving_items を参照する（D-178）
+        "stocktake_in_year_receivings",
         "stocktake_items",
         "stocktakes",
         "receiving_items",
         "receiving_records",
+        // wholesalers は receiving_records から参照される（D-178）
+        "wholesalers",
         "return_items",
         "return_records",
         "manual_sale_items",

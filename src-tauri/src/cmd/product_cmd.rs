@@ -3,7 +3,9 @@
 //! docs/function-design/40-cmd-product.md §5.4 + 42-cmd-sales-stocktake.md §22.6 に基づく実装。
 
 use crate::biz::product_service::{self, ImportRow};
-use crate::biz::{Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier};
+use crate::biz::{
+    Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
+};
 use crate::cmd::{AppState, CmdError, CmdErrorKind};
 use crate::constants;
 use tauri::State;
@@ -156,6 +158,50 @@ pub fn list_suppliers_with_usage(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     product_service::list_suppliers_with_usage(&conn).map_err(CmdError::from)
+}
+
+/// 問屋を全件返す（40。D-178 / REQ-108）
+#[tauri::command]
+#[specta::specta]
+pub fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::list_wholesalers(&conn).map_err(CmdError::from)
+}
+
+/// 問屋を作る（年内の境は `MM-DD`。null と空は境なし）
+#[tauri::command]
+#[specta::specta]
+pub fn create_wholesaler(
+    state: State<AppState>,
+    name: String,
+    year_end_cutoff: Option<String>,
+) -> Result<Wholesaler, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::create_wholesaler(&conn, &name, year_end_cutoff.as_deref())
+        .map_err(CmdError::from)
+}
+
+/// 問屋の名前と年内の境を変える
+#[tauri::command]
+#[specta::specta]
+pub fn update_wholesaler(
+    state: State<AppState>,
+    wholesaler_id: i64,
+    name: String,
+    year_end_cutoff: Option<String>,
+) -> Result<Wholesaler, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::update_wholesaler(&conn, wholesaler_id, &name, year_end_cutoff.as_deref())
+        .map_err(CmdError::from)
 }
 
 /// 商品の価格履歴を取得する。

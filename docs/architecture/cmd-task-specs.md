@@ -23,20 +23,23 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | commit_import | ImportCommitRequest（valid_rows[], overwrite_codes[], old_jan_aliases[]〈{product_code, old_jan}、proposed・未実装、D-122〉） | BIZ-01 一括インポート後半 | ImportResult（created, updated, skipped, errors）。D-122: 上書きを選んだ別の行が前の JAN を持つと validation error（field `old_jan_aliases`） |
 | revise_product_price | PriceRevisionInput（product_code, new_selling_price, new_cost_price_centi, assign_supplier_id?） | BIZ-01 行単位価格改定 | PriceRevisionResult（product_code, changed, plu_dirty_set, supplier_assigned） |
 | create_supplier | name | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行） |
+| list_wholesalers | なし | BIZ-01 問屋の一覧（D-178、REQ-108） | Wholesaler[]（id, name, year_end_cutoff?） |
+| create_wholesaler | name, year_end_cutoff? | BIZ-01 問屋の作成 | Wholesaler（同名は validation） |
+| update_wholesaler | wholesaler_id, name, year_end_cutoff? | BIZ-01 問屋の改名・年内の境の変更 | Wholesaler |
 | list_price_history | product_code, limit | BIZ-01 価格履歴参照 | PriceHistoryEntry[]（DESC、既定10・上限100） |
 
 ### CMD-02: 入庫コマンド群
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, note?, items[]） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
+| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, slip_date?, wholesaler_id?, note?, items[]。D-178） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
 | list_receivings | ListQuery（page, per_page, date_from?, date_to?） | BIZ-02 入庫一覧 | ReceivingList（items[], total_count） |
 
 ### CMD-03: 返品・交換コマンド群
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_return | ReturnCreateRequest（return_type, return_date, register_processed, receipt_image?, note?, items[]） | BIZ-02 返品記録 | Result（record_id） |
+| create_return | ReturnCreateRequest（return_type, return_date, receipt_image?, note?, items[]〈行ごとの register_processed を含む。D-182〉） | BIZ-02 返品記録 | Result（record_id） |
 | list_returns | ListQuery | BIZ-02 返品・交換一覧 | ReturnList |
 
 ### CMD-04: 手動販売出庫コマンド群
@@ -75,7 +78,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| scan_register_sd | selected_path?（None = 自動で探す） | BIZ-08 §37.9 | RegisterSdScanResponse（scan, scan_token）。読んだ bytes は AppState の scan cache（30 分）に置く（CMD-12-D1、D-111） |
+| scan_register_sd | selected_path?（None = 自動で探す） | BIZ-08 §37.9、BIZ-04 占有の照合（33 §16.3） | RegisterSdScanResponse（field は 45 §45.6a）。読んだ bytes は AppState の scan cache（30 分）に置く（CMD-12-D1、D-111） |
 | parse_and_validate_daily_report_from_sd | scan_token, candidate_key | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | parse_and_validate_daily_report | DailyReportSourceFile[]（filename, file_bytes） | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | commit_daily_report_import | CommitDailyReportRequest（preview_token, additional_import_confirmed） | BIZ-08 Stage4 | DailyReportImportResult（daily_report_import_id, status, report_date, warning_count） |
@@ -92,7 +95,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at・has_settlement_no。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
+| get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at・has_settlement_no・settlement_no。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
 | prepare_plu_export | ExportMode（'full' / 'diff'） | BIZ-04 | PluExportPreparedResult（tsv_output, count, target_product_codes, prepared_rows[memory_no, content_hash], excluded〈no_free_slot含む〉） |
 | confirm_plu_export_saved | product_codes[], prepared_rows[memory_no, content_hash] | BIZ-04 | PluExportConfirmResult（updated_count, confirmed_at, remaining_products〈保存した行が今の商品と合わず未反映に残した商品。理由つき〉） |
 | list_plu_dirty | なし | BIZ-04経由 | Vec\<ProductResponse\>（plu_target=1・plu_dirty=1・未廃番の商品一覧。D-028） |
@@ -115,7 +118,8 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | preview_stock_count_placement | product_code, business_date | BIZ-06 後入力の確認と計数の欄の文脈 | CountPlacementPreview |
 | zero_uncounted_items | stocktake_id, product_codes, business_date | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
-| complete_stocktake | stocktake_id | BIZ-06 確定 | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked） |
+| preview_next_year_purchases | stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids | BIZ-06 翌年の分の読取り（D-178） | NextYearPreview（candidates[], clamped[], unassigned[], cutoff_exists） |
+| complete_stocktake | stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・next_year_changed） |
 
 ### CMD-11: 設定・ログコマンド群
 

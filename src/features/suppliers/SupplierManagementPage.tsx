@@ -13,6 +13,7 @@ import type { SupplierWithUsage } from "@/lib/bindings";
 import { CreateSupplierDialog } from "./components/CreateSupplierDialog";
 import { MergeSupplierDialog } from "./components/MergeSupplierDialog";
 import { SupplierUsageTable } from "./components/SupplierUsageTable";
+import { WholesalerSection } from "./components/WholesalerSection";
 import { useSuppliersWithUsage } from "./hooks/useSuppliersWithUsage";
 
 export function SupplierManagementPage() {
@@ -87,6 +88,8 @@ export function SupplierManagementPage() {
           )}
         </>
       ) : null}
+
+      <WholesalerSection />
 
       <CreateSupplierDialog
         open={createOpen}

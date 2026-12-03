@@ -30,6 +30,12 @@ export const commands = {
 	mergeSuppliers: (sourceId: number, targetId: number) => typedError<SupplierMergeResult, CmdError>(__TAURI_INVOKE("merge_suppliers", { sourceId, targetId })),
 	// 取引先全件を関連商品数・入庫記録数付きで返す。
 	listSuppliersWithUsage: () => typedError<SupplierWithUsage[], CmdError>(__TAURI_INVOKE("list_suppliers_with_usage")),
+	// 問屋を全件返す（40。D-178 / REQ-108）
+	listWholesalers: () => typedError<Wholesaler[], CmdError>(__TAURI_INVOKE("list_wholesalers")),
+	// 問屋を作る（年内の境は `MM-DD`。null と空は境なし）
+	createWholesaler: (name: string, yearEndCutoff: string | null) => typedError<Wholesaler, CmdError>(__TAURI_INVOKE("create_wholesaler", { name, yearEndCutoff })),
+	// 問屋の名前と年内の境を変える
+	updateWholesaler: (wholesalerId: number, name: string, yearEndCutoff: string | null) => typedError<Wholesaler, CmdError>(__TAURI_INVOKE("update_wholesaler", { wholesalerId, name, yearEndCutoff })),
 	// 商品の価格履歴を取得する。
 	listPriceHistory: (productCode: string, limit: number) => typedError<PriceHistoryEntry[], CmdError>(__TAURI_INVOKE("list_price_history", { productCode, limit })),
 	/**
@@ -325,12 +331,15 @@ export const commands = {
 	zeroUncountedItems: (stocktakeId: number, productCodes: string[], businessDate: string) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes, businessDate })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
 	listRecheckProducts: () => typedError<CountRecoveryTarget[], CmdError>(__TAURI_INVOKE("list_recheck_products")),
+	// 翌年の分の読取り（完了の確認の窓が確定の前に出す。読取りだけ。42、35 §20.4a）。CMD は PC の今日を BIZ へ渡す
+	previewNextYearPurchases: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, inYearReceivingItemIds: number[]) => typedError<NextYearPreview, CmdError>(__TAURI_INVOKE("preview_next_year_purchases", { stocktakeId, baseDate, initialStockChoices, inYearReceivingItemIds })),
 	/**
-	 *  棚卸しを完了する（拒否は `stocktake_guard` の `completion_blocked`。42）
+	 *  棚卸しを完了する（基準日と初期在庫の選択と、確認の窓で見せた翌年の分を受ける。拒否は `stocktake_guard` の
+	 *  `completion_blocked` か `next_year_changed`。42）
 	 *
 	 *  完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 	 */
-	completeStocktake: (stocktakeId: number) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId })),
+	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, nextYearChoices: NextYearChoice[], nextYearUnassignedIds: number[], nextYearCutoffExists: boolean) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices, nextYearChoices, nextYearUnassignedIds, nextYearCutoffExists })),
 	/**
 	 *  在庫整合性チェックを実行する
 	 *
@@ -417,9 +426,13 @@ export type AfterCompletionDiffItem = {
 	product_name: string,
 	stock_unit: ProductStockUnit,
 	valuation_quantity: number,
-	stock_at_completion: number,
-	stock_at_completion_low: number | null,
-	stock_at_completion_high: number | null,
+	/**
+	 *  基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）。翌年の分を持つ完了は、
+	 *  今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
+	 */
+	stock_at_base_date: number,
+	stock_at_base_date_low: number | null,
+	stock_at_base_date_high: number | null,
 	// 円の十進の文字列（範囲の決まらない読取りの金額）
 	valuation_diff_yen: string,
 	valuation_diff_low_yen: string | null,
@@ -513,7 +526,9 @@ export type CmdError = {
 export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown";
 
 // 完了を拒む理由（35 の表）
-export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending";
+export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
+// 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
+"initial_stock_after_base_date";
 
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
 export type CostDiff = {
@@ -716,6 +731,10 @@ export type DailyReportSdScan = {
 	tidy_failure: RegisterSdTidyFailure | null,
 	// EJ の数（37 §37.10 の「§37.9 に足すもの」(A)）。snapshot の ej_files と ej_unreadable_files がどちらも空なら None
 	ej: RegisterSdEjSummary | null,
+	// snapshot の z004_files のうち一括の対象の数（37 §37.10 手順 1 (b) の判定。一括が項目にする file と同じ関数で数える）
+	z004_new_count: number,
+	// snapshot の z004_unreadable_files の数
+	z004_unreadable_count: number,
 };
 
 // 日報の紙の内容（34 §19.3a、SALES-SHEET-D1〜D6）
@@ -1304,6 +1323,63 @@ export type MovementSourceLink = {
 // 在庫変動種別（db-design/tracking-system-tables.md: inventory_movements.movement_type CHECK制約に対応）
 export type MovementType = "sale_auto" | "sale_manual" | "receiving" | "return" | "disposal" | "stocktake" | "transfer";
 
+// 翌年の候補の明細（35 §20.4a）
+export type NextYearCandidate = {
+	receiving_item_id: number,
+	receiving_record_id: number,
+	wholesaler_name: string,
+	// 伝票の日付（NULL を届いた日で埋めた後）
+	slip_date: string,
+	receiving_date: string,
+	product_code: string,
+	product_name: string,
+	// 保存値（個・cm）
+	quantity: number,
+	stock_unit: ProductStockUnit,
+};
+
+// 翌年の候補 1 つの選択（完了の要求。42）
+export type NextYearChoice = {
+	// 入庫の明細（`receiving_items`）の id
+	receiving_item_id: number,
+	// true = 年内の仕入れ（評価に入れる）
+	in_year: boolean,
+};
+
+// 翌年の分が基準日の時点の在庫より多く、評価数量を 0 で止める品（35 §20.4a）
+export type NextYearClampedItem = {
+	product_code: string,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	stock_at_base_date: number,
+	next_year_quantity: number,
+};
+
+// 翌年の分の読取りの結果（42 `preview_next_year_purchases`）
+export type NextYearPreview = {
+	// 選択に依らず候補の全部（届いた日・明細 id の順）
+	candidates: NextYearCandidate[],
+	// その選択で 0 で止まる品（商品コードの順）
+	clamped: NextYearClampedItem[],
+	unassigned: NextYearUnassignedReceiving[],
+	cutoff_exists: boolean,
+};
+
+// 問屋を選んでいない入庫の明細（35 §20.4a）
+export type NextYearUnassignedItem = {
+	product_code: string,
+	product_name: string,
+	quantity: number,
+	stock_unit: ProductStockUnit,
+};
+
+// 問屋を選んでいない入庫（年内として評価に入れ、確認の窓で名指す。35 §20.4a）
+export type NextYearUnassignedReceiving = {
+	receiving_record_id: number,
+	receiving_date: string,
+	items: NextYearUnassignedItem[],
+};
+
 // レジ日報由来の部門別集計行
 export type OfficialDailyDepartmentLine = {
 	department_id: number | null,
@@ -1467,13 +1543,30 @@ export type PluPreparedRow = {
 	content_hash: string,
 };
 
+// SD の読取りの後の照合の結果（33 §16.3。wire は `kind` で分ける。45 §45.6a 手順 2a）
+export type PluRegisterSnapshotRefresh =
+// 選んだ締めで照合した
+{ kind: "refreshed" } & (PluRegisterSnapshotSettlement) |
+// 選んだ締めは照合日時のある前回の照合と同じ精算回数で、照合し直さなかった（今の照合がこの締めのもの）
+{ kind: "already_current" } & (PluRegisterSnapshotSettlement) |
+// 選んだ Z004 の精算回数が前回の照合より小さくて照合しなかった
+{ kind: "skipped_older" } |
+// ほかの照合しないとき・使える Z004 が無いとき（CMD は照合の失敗もこれにする）
+{ kind: "unchanged" };
+
+// 照合に使った締め（33 §16.3 手順 2 で選んだ 1 本の Z004 の精算の識別メタ）
+export type PluRegisterSnapshotSettlement = {
+	settlement_no: number,
+	// IO-02 の `settled_at`（`YYYY-MM-DDTHH:MM`、レジの時計）。読めなければ None
+	settled_at: string | null,
+};
+
 export type PluRegisterSnapshotSummary = {
 	snapshot_at: string | null,
-	/**
-	 *  最後に照合した精算回数の記録があるか。`snapshot_at` が無くてこれが true なら、
-	 *  前に照合した後に照合日時だけが消えている（restore の後。UI-08 が知らせの文を分ける。67 §67.9）
-	 */
+	// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
 	has_settlement_no: boolean,
+	// 最後に照合した締めの精算回数。照合日時があり key を整数として読めるときだけ Some（UI-08-D11）
+	settlement_no: number | null,
 };
 
 // 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
@@ -1691,6 +1784,10 @@ export type ReceivingCreateRequest = {
 	idempotency_key: string,
 	supplier_id: number | null,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 納品書の問屋。None は選んでいない（D-178）
+	wholesaler_id: number | null,
 	note: string | null,
 	items: ReceivingItemInput[],
 };
@@ -1714,6 +1811,10 @@ export type ReceivingItemInput = {
 export type ReceivingRecordDetail = {
 	id: number,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 問屋の名前。None は選んでいない（D-178）
+	wholesaler_name: string | null,
 	supplier_id: number | null,
 	supplier_name: string | null,
 	note: string | null,
@@ -1748,6 +1849,10 @@ export type ReceivingRecordWithSupplier = {
 	supplier_id: number | null,
 	supplier_name: string | null,
 	receiving_date: string,
+	// 伝票の日付。None は届いた日と同じ（D-178）
+	slip_date: string | null,
+	// 問屋の名前。None は選んでいない（D-178）
+	wholesaler_name: string | null,
 	note: string | null,
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
@@ -1771,17 +1876,21 @@ export type RegisterSdBulkItemDto = {
 	outcome: RegisterSdBulkOutcomeDto,
 };
 
-export type RegisterSdBulkOutcomeDto = { type: "ImportedDailyReport" } & (DailyReportImportResult) | { type: "ImportedEj" } & (EjImportResult) | { type: "Skipped"; message: string } | { type: "NeedsIndividualConfirmation" } |
+export type RegisterSdBulkOutcomeDto = { type: "ImportedDailyReport" } & (DailyReportImportResult) | { type: "ImportedZ004" } & (ImportResult) | { type: "ImportedEj" } & (EjImportResult) | { type: "Skipped"; message: string } | { type: "NeedsIndividualConfirmation" } |
 // BizError に §45.7 の変換を当てた CmdError の kind と message
 { type: "Failed"; kind: CmdErrorKind; message: string } | { type: "NotAttempted" };
 
 // §45.6c の応答（37 §37.10 の内部の型から CMD が変える）
 export type RegisterSdBulkResponse = {
 	items: RegisterSdBulkItemDto[],
+	// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
+	z004_new_count: number,
 };
 
 // 項目の出所（45 §45.6c は wire にそのまま出す）
 export type RegisterSdBulkSource = { type: "DailyReport"; candidate_key: string; report_date: string | null } |
+// 1 本の Z004。settlement_date は parse_z004 が Ok の file の精算日（YYYY-MM-DD）、ほかは None
+{ type: "Z004"; sd_relative_path: string; settlement_date: string | null } |
 // EJ の file 全部で 1 項目
 { type: "Ej" };
 
@@ -1799,8 +1908,8 @@ export type RegisterSdEjSummary = {
 export type RegisterSdScanResponse = {
 	scan: DailyReportSdScan,
 	scan_token: string,
-	// §45.6a 手順 2a: この SD の Z004 の精算回数が前回の照合より小さくて、PLU の占有を照合しなかった
-	plu_snapshot_skipped_older: boolean,
+	// §45.6a 手順 2a: PLU の占有の照合の結果（照合した・既に照合済みは照合した締めつき。照合の失敗は `unchanged`）
+	plu_snapshot: PluRegisterSnapshotRefresh,
 };
 
 // 37 §37.12: 片付けの失敗の種類。画面の固定の文を選ぶだけ（55 UI-07-D15 (7)）。数と path は診断ログ
@@ -1821,7 +1930,6 @@ export type ReturnCreateRequest = {
 	idempotency_key: string,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	receipt_image_path: string | null,
 	note: string | null,
 	items: ReturnItemInput[],
@@ -1833,8 +1941,11 @@ export type ReturnCreateResult = {
 	created: boolean,
 	idempotent_replay: boolean,
 	stock_warnings: string[],
-	// この保存で在庫を動かした商品コード（昇順・重複なし。冪等の再送では記録の movement から作る。D-148 (3)）
-	stock_applied_product_codes: string[],
+	/**
+	 *  この保存で在庫を動かした明細の鍵（`product_code`・`direction` の昇順、重複なし。
+	 *  冪等の再送では記録の movement から作る。D-182 (4)）
+	 */
+	stock_applied_lines: ReturnLineKey[],
 };
 
 export type ReturnDirection = "in" | "out";
@@ -1845,6 +1956,14 @@ export type ReturnItemInput = {
 	product_code: string,
 	direction: ReturnDirection,
 	quantity: number,
+	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+	register_processed: boolean,
+};
+
+// 明細の鍵（要求の中で一意。D-182 (3)・(4)）
+export type ReturnLineKey = {
+	product_code: string,
+	direction: ReturnDirection,
 };
 
 // 返品・交換記録詳細
@@ -1852,7 +1971,6 @@ export type ReturnRecordDetail = {
 	id: number,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	receipt_image_path: string | null,
 	note: string | null,
 	status: string,
@@ -1874,6 +1992,8 @@ export type ReturnRecordDetailItem = {
 	stock_unit: ProductStockUnit,
 	direction: ReturnDirection,
 	quantity: number,
+	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
+	register_processed: boolean,
 };
 
 // 返品記録一覧表示用
@@ -1881,7 +2001,6 @@ export type ReturnRecordSummary = {
 	id: number,
 	return_type: ReturnExchangeType,
 	return_date: string,
-	register_processed: boolean,
 	note: string | null,
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
@@ -1986,9 +2105,9 @@ export type SettlementGap = {
 export type SettlementPendingHint = {
 	// (ii) に当たった取り込まれていない精算回数の区間（昇順）
 	missing: SettlementGap[],
-	// (i) に当たった明細の効く計数の日付の最大
+	// (i) に当たった明細の効く計数の日付と基準日の最大
 	on_or_after: string | null,
-	// (iii) に当たった明細の効く計数の日付の最小
+	// (iii) に当たった明細の効く計数の日付と基準日の最小
 	before: string | null,
 };
 
@@ -2145,6 +2264,8 @@ export type StocktakeRecordDetail = {
 	completed_at: string | null,
 	status: StocktakeStatus,
 	total_cost: number | null,
+	// 基準日（この版より前に完了した棚卸しと進行中は null。D-167）
+	base_date: string | null,
 	item_count: number,
 	items: StocktakeRecordDetailItem[],
 	after_completion: AfterCompletionDiff | null,
@@ -2164,6 +2285,10 @@ export type StocktakeRecordDetailItem = {
 	valuation_cost_price_centi: number | null,
 	// 差異が負で評価原価があるときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
 	loss_cost_centi: string | null,
+	// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
+	initial_stock_included: boolean | null,
+	// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0、翌年の分を持つ版より前の完了と進行中は null。D-178）
+	next_year_quantity: number | null,
 };
 
 // 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）
@@ -2174,7 +2299,9 @@ export type StocktakeRecovery = {
 };
 
 // 回復型の code（40）
-export type StocktakeRecoveryCode = "recount_required" | "completion_blocked";
+export type StocktakeRecoveryCode = "recount_required" | "completion_blocked" |
+// 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
+"next_year_changed";
 
 // 棚卸し完了結果（在庫を動かさないので補正の一覧は持たない）
 export type StocktakeResult = {
@@ -2272,6 +2399,18 @@ export type TransferRecordDetailItem = {
 export type UpdateSettingRequest = {
 	key: string,
 	value: string,
+};
+
+/**
+ *  問屋マスタの行（そのまま wire に出る。D-178 / REQ-108）
+ *
+ *  db-design/master-tables.md §3a wholesalers
+ */
+export type Wholesaler = {
+	id: number,
+	name: string,
+	// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+	year_end_cutoff: string | null,
 };
 
 /* Tauri Specta runtime */

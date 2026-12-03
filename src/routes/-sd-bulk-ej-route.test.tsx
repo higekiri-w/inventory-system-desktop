@@ -87,10 +87,12 @@ beforeEach(() => {
         scanned_from: "2026-11-19",
         candidates: [],
         skipped_unknown_count: 0,
+        z004_new_count: 0,
+        z004_unreadable_count: 0,
         tidy_failure: null,
         ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
       },
-      plu_snapshot_skipped_older: false,
+      plu_snapshot: { kind: "unchanged" },
     }),
   );
 });
@@ -156,7 +158,10 @@ describe("UI-09c-D3 番号で探す × 55 UI-07-D17 の一括（C26） REQ-908",
       }
       act(() => {
         resolveBulk(
-          ok({ items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...imported } }] }),
+          ok({
+            items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...imported } }],
+            z004_new_count: 0,
+          }),
         );
       });
       await screen.findByRole("link", { name: "レシートの控えを見る" });
