@@ -1543,10 +1543,30 @@ export type PluPreparedRow = {
 	content_hash: string,
 };
 
+// SD の読取りの後の照合の結果（33 §16.3。wire は `kind` で分ける。45 §45.6a 手順 2a）
+export type PluRegisterSnapshotRefresh =
+// 選んだ締めで照合した
+{ kind: "refreshed" } & (PluRegisterSnapshotSettlement) |
+// 選んだ締めは照合日時のある前回の照合と同じ精算回数で、照合し直さなかった（今の照合がこの締めのもの）
+{ kind: "already_current" } & (PluRegisterSnapshotSettlement) |
+// 選んだ Z004 の精算回数が前回の照合より小さくて照合しなかった
+{ kind: "skipped_older" } |
+// ほかの照合しないとき・使える Z004 が無いとき（CMD は照合の失敗もこれにする）
+{ kind: "unchanged" };
+
+// 照合に使った締め（33 §16.3 手順 2 で選んだ 1 本の Z004 の精算の識別メタ）
+export type PluRegisterSnapshotSettlement = {
+	settlement_no: number,
+	// IO-02 の `settled_at`（`YYYY-MM-DDTHH:MM`、レジの時計）。読めなければ None
+	settled_at: string | null,
+};
+
 export type PluRegisterSnapshotSummary = {
 	snapshot_at: string | null,
 	// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
 	has_settlement_no: boolean,
+	// 最後に照合した締めの精算回数。照合日時があり key を整数として読めるときだけ Some（UI-08-D11）
+	settlement_no: number | null,
 };
 
 // 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
@@ -1888,8 +1908,8 @@ export type RegisterSdEjSummary = {
 export type RegisterSdScanResponse = {
 	scan: DailyReportSdScan,
 	scan_token: string,
-	// §45.6a 手順 2a: この SD の Z004 の精算回数が前回の照合より小さくて、PLU の占有を照合しなかった
-	plu_snapshot_skipped_older: boolean,
+	// §45.6a 手順 2a: PLU の占有の照合の結果（照合した・既に照合済みは照合した締めつき。照合の失敗は `unchanged`）
+	plu_snapshot: PluRegisterSnapshotRefresh,
 };
 
 // 37 §37.12: 片付けの失敗の種類。画面の固定の文を選ぶだけ（55 UI-07-D15 (7)）。数と path は診断ログ

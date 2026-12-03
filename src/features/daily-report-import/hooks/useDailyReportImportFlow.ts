@@ -154,7 +154,7 @@ export function useDailyReportImportFlow() {
     onSuccess: async (data) => {
       dispatch({
         type: "scan_succeeded",
-        scan: { ...data.scan, plu_snapshot_skipped_older: data.plu_snapshot_skipped_older },
+        scan: { ...data.scan, plu_snapshot: data.plu_snapshot },
         scanToken: data.scan_token,
       });
       // D-052-C17: SD の読取りの中の PLU の占有の照合で、最終照合日時と未反映が変わりうる

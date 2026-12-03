@@ -31,8 +31,8 @@ pub struct DailyReportSourceFileRequest {
 pub struct RegisterSdScanResponse {
     pub scan: DailyReportSdScan,
     pub scan_token: String,
-    /// §45.6a 手順 2a: この SD の Z004 の精算回数が前回の照合より小さくて、PLU の占有を照合しなかった
-    pub plu_snapshot_skipped_older: bool,
+    /// §45.6a 手順 2a: PLU の占有の照合の結果（照合した・既に照合済みは照合した締めつき。照合の失敗は `unchanged`）
+    pub plu_snapshot: PluRegisterSnapshotRefresh,
 }
 
 const SCAN_EXPIRED_MESSAGE: &str =
@@ -141,7 +141,7 @@ fn scan_register_sd_with_state(
         }
         Some(path) => DailyReportSdSelection::Selected(PathBuf::from(path)),
     };
-    let (result, plu_snapshot_skipped_older) = {
+    let (result, plu_snapshot) = {
         let mut conn = state
             .db
             .lock()
@@ -163,14 +163,11 @@ fn scan_register_sd_with_state(
             .collect();
         let refresh =
             plu_export_service::refresh_plu_register_snapshot_from_sd(&mut conn, &z004_bytes);
-        let skipped_older = match refresh {
-            Ok(refresh) => matches!(refresh, PluRegisterSnapshotRefresh::SkippedOlder),
-            Err(error) => {
-                tracing::warn!(error = %error, "レジの占有を照合できませんでした（前回の照合を保ちます）");
-                false
-            }
-        };
-        (result, skipped_older)
+        let refresh = refresh.unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "レジの占有を照合できませんでした（前回の照合を保ちます）");
+            PluRegisterSnapshotRefresh::Unchanged
+        });
+        (result, refresh)
     };
     let scan_token = uuid::Uuid::new_v4().to_string();
     let mut cache = state
@@ -183,7 +180,7 @@ fn scan_register_sd_with_state(
     Ok(RegisterSdScanResponse {
         scan: result.scan,
         scan_token,
-        plu_snapshot_skipped_older,
+        plu_snapshot,
     })
 }
 
@@ -706,6 +703,7 @@ mod tests {
         DailyReportDuplicateCheck, DailyReportDuplicateStatus, DailyReportFileInfo,
         DailyReportTotals,
     };
+    use crate::biz::plu_export_service::PluRegisterSnapshotSettlement;
     use crate::db::test_support::setup_test_db;
     use std::time::{Duration, Instant};
 
@@ -1272,7 +1270,7 @@ mod tests {
     /// 合成の全枠の Z004（layout A、CP932・CRLF）。`rows` 行のうち 300 番だけに `code` を置く
     fn z004_dump(settlement: &str, code: &str, rows: i64) -> Vec<u8> {
         let mut text = format!(
-            "\"マシンNo.   \",\"0001\"\r\n\"ファイル    \",\"Z004_SYNTH\"\r\n\"精算回数    \",\"{settlement}\"\r\n\"日付        \",\"2026-03-21\"\r\n\r\n\"メモリNo.\",\"ｽｷｬﾆﾝｸﾞｺｰﾄﾞ\",\"名称\",\"個数\",\"金額\"\r\n"
+            "\"マシンNo.   \",\"0001\"\r\n\"ファイル    \",\"Z004_SYNTH\"\r\n\"精算回数    \",\"{settlement}\"\r\n\"日付        \",\"2026-03-21\"\r\n\"時刻        \",\"17:30\"\r\n\r\n\"メモリNo.\",\"ｽｷｬﾆﾝｸﾞｺｰﾄﾞ\",\"名称\",\"個数\",\"金額\"\r\n"
         );
         for memory_no in 1..=rows {
             let code = if memory_no == 300 {
@@ -1287,8 +1285,9 @@ mod tests {
 
     #[test]
     fn test_scan_register_sd_req907_refreshes_snapshot_and_reports_skipped_older() {
-        // REQ-907・REQ-401 / CMD-12 §45.6a 手順 2a（Test Plan Z4）: 照合の結果に関わらず scan は成功し、SkippedOlder の
-        // ときだけ flag が true。45 §45.6c の (B) で一括取込みが使うので、照合の後も Z004 を相対 path つきで cache に残す
+        // REQ-907・REQ-401 / CMD-12 §45.6a 手順 2a（Test Plan Z4・D-183 の AC4）: 照合の結果に関わらず scan は成功し、
+        // 応答は照合の結果を照合した締めつきで返す（照合の Err は unchanged）。45 §45.6c の (B) で一括取込みが使うので、
+        // 照合の後も Z004 を相対 path つきで cache に残す
         let (dir, state) = app_state();
         let root = sd_tree(&dir.path().join("sd"), "2026-03-21", "0005");
         let z004_path = root.join("XZ").join("2026").join("03").join("Z004_21 .CSV");
@@ -1324,22 +1323,54 @@ mod tests {
                 .map(|file| (file.sd_relative_path.as_str(), file.bytes.as_slice()))
                 .collect();
             assert_eq!(kept, [("XZ\\2026\\03\\Z004_21 .CSV", bytes.as_slice())]);
-            response.plu_snapshot_skipped_older
+            response.plu_snapshot
+        };
+        let settlement_10 = PluRegisterSnapshotSettlement {
+            settlement_no: 10,
+            settled_at: Some("2026-03-21T17:30".to_string()),
         };
 
         // 照合する（Refreshed）
-        assert!(!scan(z004_dump("0010", "CODE-10", 5_000)));
+        assert_eq!(
+            scan(z004_dump("0010", "CODE-10", 5_000)),
+            PluRegisterSnapshotRefresh::Refreshed(settlement_10.clone())
+        );
+        // wire は `kind` の tag と照合した締めの field を同じ object に並べる（UI-07-D15 (8) が読む形）
+        assert_eq!(
+            serde_json::to_value(PluRegisterSnapshotRefresh::AlreadyCurrent(
+                settlement_10.clone()
+            ))
+            .unwrap(),
+            serde_json::json!({
+                "kind": "already_current",
+                "settlement_no": 10,
+                "settled_at": "2026-03-21T17:30",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(PluRegisterSnapshotRefresh::SkippedOlder).unwrap(),
+            serde_json::json!({ "kind": "skipped_older" })
+        );
         assert!(setting("plu_register_snapshot_at").is_some());
         assert_eq!(
             setting("plu_register_snapshot_settlement_no").as_deref(),
             Some("10")
         );
         assert_eq!(slot_code().as_deref(), Some("CODE-10"));
-        // 精算回数が小さい SD（SkippedOlder）: flag だけが true で、前回の照合を保つ
-        assert!(scan(z004_dump("0009", "CODE-09", 5_000)));
-        // 等しい（Unchanged）と、照合の Err（行数が足りない全枠の Z004）は false
-        assert!(!scan(z004_dump("0010", "CODE-XX", 5_000)));
-        assert!(!scan(z004_dump("0011", "CODE-11", 4_999)));
+        // 精算回数が小さい SD（SkippedOlder）: 前回の照合を保つ
+        assert_eq!(
+            scan(z004_dump("0009", "CODE-09", 5_000)),
+            PluRegisterSnapshotRefresh::SkippedOlder
+        );
+        // 等しい（照合日時があるので既に照合済み。別の読取りの中身は比べない）と、照合の Err（行数が足りない全枠の Z004）は unchanged
+        assert_eq!(
+            scan(z004_dump("0010", "CODE-XX", 5_000)),
+            PluRegisterSnapshotRefresh::AlreadyCurrent(settlement_10)
+        );
+        assert_eq!(
+            scan(z004_dump("0011", "CODE-11", 4_999)),
+            PluRegisterSnapshotRefresh::Unchanged
+        );
         assert_eq!(slot_code().as_deref(), Some("CODE-10"));
         assert_eq!(
             setting("plu_register_snapshot_settlement_no").as_deref(),
