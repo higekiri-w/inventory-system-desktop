@@ -322,7 +322,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - `.gitignore` の `# src/lib/bindings.ts` の行で vendor-in に切替済（旧: gitignore 対象 / 現: PR に含めて push）
 ///
 /// 現時点で specta 適用済み:
-/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / get_product / preview_import / commit_import
+/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / commit_import
 /// - CMD-02: create_receiving / list_receivings
 /// - CMD-03: create_return / list_returns
 /// - CMD-04: create_manual_sale
@@ -334,7 +334,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - CMD-12: parse_and_validate_daily_report / commit_daily_report_import / rollback_daily_report_import / list_daily_report_imports
 /// - CMD-08: prepare_plu_export / confirm_plu_export_saved / list_plu_dirty
 /// - CMD-09: get_daily_sales / get_daily_report_sheet / get_monthly_sales / export_sales_csv
-/// - CMD-10: get_active_stocktake / start_stocktake / get_stocktake_items / find_stocktake_item / get_last_completed_stocktake / get_stocktake_record / save_stock_count / preview_stock_count_placement / zero_uncounted_items / list_recheck_products / complete_stocktake
+/// - CMD-10: get_active_stocktake / start_stocktake / get_stocktake_items / find_stocktake_item / get_last_completed_stocktake / get_stocktake_record / save_stock_count / preview_stock_count_placement / zero_uncounted_items / list_recheck_products / preview_next_year_purchases / complete_stocktake
 /// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup / save_receipt_image
 ///
 /// Phase 2 以降で段階的に拡張する。
@@ -366,6 +366,9 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::rename_supplier,
         cmd::product_cmd::merge_suppliers,
         cmd::product_cmd::list_suppliers_with_usage,
+        cmd::product_cmd::list_wholesalers,
+        cmd::product_cmd::create_wholesaler,
+        cmd::product_cmd::update_wholesaler,
         cmd::product_cmd::list_price_history,
         cmd::product_cmd::get_product,
         cmd::product_cmd::preview_import,
@@ -434,6 +437,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::preview_stock_count_placement,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
+        cmd::stocktake_cmd::preview_next_year_purchases,
         cmd::stocktake_cmd::complete_stocktake,
         cmd::integrity_cmd::run_integrity_check,
         cmd::integrity_cmd::fix_integrity,
@@ -2092,6 +2096,9 @@ pub fn run() {
             cmd::product_cmd::rename_supplier,
             cmd::product_cmd::merge_suppliers,
             cmd::product_cmd::list_suppliers_with_usage,
+            cmd::product_cmd::list_wholesalers,
+            cmd::product_cmd::create_wholesaler,
+            cmd::product_cmd::update_wholesaler,
             cmd::product_cmd::list_price_history,
             cmd::product_cmd::get_product,
             cmd::product_cmd::preview_import,
@@ -2160,6 +2167,7 @@ pub fn run() {
             cmd::stocktake_cmd::preview_stock_count_placement,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,
+            cmd::stocktake_cmd::preview_next_year_purchases,
             cmd::stocktake_cmd::complete_stocktake,
             // CMD-11 部分: 整合性チェック
             cmd::integrity_cmd::run_integrity_check,

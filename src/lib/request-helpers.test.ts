@@ -123,6 +123,8 @@ describe("request builder shared primitives", () => {
       {
         supplierId: null,
         receivingDate: "2026-07-29",
+        slipDate: null,
+        wholesalerId: null,
         note: "",
         rows: [
           {
@@ -224,6 +226,8 @@ describe("request builder shared primitives", () => {
       {
         supplierId: null,
         receivingDate: "2026-07-29",
+        slipDate: null,
+        wholesalerId: null,
         note: "",
         rows: [
           {

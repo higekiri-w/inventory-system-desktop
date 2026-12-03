@@ -597,6 +597,7 @@ impl TemporalWorld {
                         today: DATE.to_string(),
                         base_date: DATE.to_string(),
                         initial_stock_choices: Default::default(),
+                        ..Default::default()
                     },
                 );
                 match result {

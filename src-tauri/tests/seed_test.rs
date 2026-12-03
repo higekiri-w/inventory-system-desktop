@@ -361,10 +361,31 @@ fn seed_reset_req205_clears_stock_counts() {
         rusqlite::params![product_code, item_id],
     )
     .unwrap();
+    // 問屋つきの入庫と年内の仕入れの選択のある DB でも reset が通る（D-178。子の表を両親の表より先に消す）
+    conn.execute_batch(&format!(
+        "INSERT INTO wholesalers (name, year_end_cutoff, created_at)
+             VALUES ('問屋 A', '12-20', '2026-10-01T00:00:00');
+         INSERT INTO receiving_records (receiving_date, wholesaler_id, idempotency_key,
+                 request_fingerprint, created_at)
+             VALUES ('2026-10-01', last_insert_rowid(), 'seed-reset', 'seed-reset', '2026-10-01T09:00:00');
+         INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
+             VALUES (last_insert_rowid(), '{product_code}', 1, 100);
+         INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id)
+             VALUES ({stocktake_id}, last_insert_rowid());"
+    ))
+    .unwrap();
 
     run_seed(&mut conn, true).expect("--reset の run_seed 失敗");
-    let counts: i64 = conn
-        .query_row("SELECT COUNT(*) FROM stock_counts", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(counts, 0);
+    for table in [
+        "stock_counts",
+        "stocktake_in_year_receivings",
+        "wholesalers",
+    ] {
+        let rows: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
 }

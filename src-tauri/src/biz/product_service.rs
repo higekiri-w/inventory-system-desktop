@@ -899,6 +899,86 @@ pub fn rename_supplier(
     Ok(renamed)
 }
 
+/// 問屋を全件返す（30 §4.7.7、D-178 / REQ-108）
+pub fn list_wholesalers(conn: &DbConnection) -> Result<Vec<product_repo::Wholesaler>, BizError> {
+    product_repo::list_wholesalers(conn).map_err(BizError::from)
+}
+
+/// 問屋の名前（trim・空・同名の別の行）と年内の境（`MM-DD` の暦の日。空は境なし）を検査して整える
+fn normalize_wholesaler(
+    conn: &DbConnection,
+    own_id: Option<i64>,
+    name: &str,
+    year_end_cutoff: Option<&str>,
+) -> Result<(String, Option<String>), BizError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(BizError::ValidationFailed(
+            "問屋名を入力してください".to_string(),
+        ));
+    }
+    if product_repo::find_wholesaler_by_name(conn, name)?
+        .is_some_and(|other| Some(other.id) != own_id)
+    {
+        return Err(BizError::ValidationFailed(
+            "同じ名前の問屋が既にあります".to_string(),
+        ));
+    }
+    let cutoff = year_end_cutoff.map(str::trim).filter(|c| !c.is_empty());
+    if let Some(cutoff) = cutoff {
+        let bytes = cutoff.as_bytes();
+        let shaped = bytes.len() == 5
+            && bytes[2] == b'-'
+            && [0, 1, 3, 4].iter().all(|i| bytes[*i].is_ascii_digit());
+        // 閏年でない年で読むので 02-29 は通らない（年で有無が変わる日を境にしない）
+        if !shaped
+            || chrono::NaiveDate::parse_from_str(&format!("2001-{cutoff}"), "%Y-%m-%d").is_err()
+        {
+            return Err(BizError::ValidationFailed(
+                "年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）"
+                    .to_string(),
+            ));
+        }
+    }
+    Ok((name.to_string(), cutoff.map(str::to_string)))
+}
+
+/// 問屋を作る（30 §4.7.7）
+pub fn create_wholesaler(
+    conn: &DbConnection,
+    name: &str,
+    year_end_cutoff: Option<&str>,
+) -> Result<product_repo::Wholesaler, BizError> {
+    let (name, cutoff) = normalize_wholesaler(conn, None, name, year_end_cutoff)?;
+    product_repo::insert_wholesaler(conn, &name, cutoff.as_deref()).map_err(BizError::from)
+}
+
+/// 問屋の名前と年内の境を変える（同値は書かない。30 §4.7.7）
+pub fn update_wholesaler(
+    conn: &DbConnection,
+    wholesaler_id: i64,
+    name: &str,
+    year_end_cutoff: Option<&str>,
+) -> Result<product_repo::Wholesaler, BizError> {
+    let existing = product_repo::find_wholesaler_by_id(conn, wholesaler_id)?
+        .ok_or_else(|| BizError::NotFound(format!("問屋が見つかりません: {wholesaler_id}")))?;
+    let (name, cutoff) = normalize_wholesaler(conn, Some(wholesaler_id), name, year_end_cutoff)?;
+    let updated = product_repo::Wholesaler {
+        id: wholesaler_id,
+        name,
+        year_end_cutoff: cutoff,
+    };
+    if updated != existing {
+        product_repo::update_wholesaler(
+            conn,
+            wholesaler_id,
+            &updated.name,
+            updated.year_end_cutoff.as_deref(),
+        )?;
+    }
+    Ok(updated)
+}
+
 /// 重複した取引先を残す側へ統合し、同一 transaction で監査ログを記録する。
 pub fn merge_suppliers(
     conn: &mut DbConnection,
@@ -6371,6 +6451,93 @@ mod tests {
         let second = create_supplier(&conn, " 合成取引先 ".to_string()).unwrap();
         assert_eq!(first.id, second.id);
         assert_eq!(product_repo::list_suppliers(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_wholesaler_req108_name_and_cutoff_validation() {
+        // REQ-108 / 30 §4.7.7 / SPEC-SUP-D3 / D-178（Test Plan T13）
+        let (_dir, conn) = setup_test_db();
+        let a = create_wholesaler(&conn, "  問屋 A  ", Some(" 12-20 ")).unwrap();
+        assert_eq!(a.name, "問屋 A");
+        assert_eq!(a.year_end_cutoff.as_deref(), Some("12-20"));
+        // 空の境と None は境なし
+        let b = create_wholesaler(&conn, "問屋 B", Some("  ")).unwrap();
+        assert_eq!(b.year_end_cutoff, None);
+        assert_eq!(
+            create_wholesaler(&conn, "問屋 C", None)
+                .unwrap()
+                .year_end_cutoff,
+            None
+        );
+
+        let message = |result: Result<product_repo::Wholesaler, BizError>| match result {
+            Err(BizError::ValidationFailed(message)) => message,
+            other => panic!("ValidationFailed でない: {other:?}"),
+        };
+        // 名前の空・同名（作成でも既存の行を返さない）
+        assert_eq!(
+            message(create_wholesaler(&conn, " \t ", None)),
+            "問屋名を入力してください"
+        );
+        assert_eq!(
+            message(create_wholesaler(&conn, " 問屋 A ", Some("11-30"))),
+            "同じ名前の問屋が既にあります"
+        );
+        assert_eq!(
+            message(update_wholesaler(&conn, b.id, "問屋 A", None)),
+            "同じ名前の問屋が既にあります"
+        );
+        // 境の形と暦（02-29 は年で有無が変わるので拒む）
+        for bad in [
+            "02-29",
+            "13-01",
+            "00-10",
+            "04-31",
+            "1220",
+            "12/20",
+            "2026-12-20",
+            "1-20",
+            "１２-２０",
+        ] {
+            assert!(
+                message(create_wholesaler(&conn, "問屋 X", Some(bad))).starts_with("年内の境は"),
+                "{bad}"
+            );
+            assert!(
+                message(update_wholesaler(&conn, a.id, "問屋 A", Some(bad)))
+                    .starts_with("年内の境は"),
+                "{bad}"
+            );
+        }
+        for good in ["01-01", "02-28", "11-30", "12-31"] {
+            assert_eq!(
+                update_wholesaler(&conn, a.id, "問屋 A", Some(good))
+                    .unwrap()
+                    .year_end_cutoff
+                    .as_deref(),
+                Some(good)
+            );
+        }
+        // 改名と境を空にする変更、自分と同じ名前は通る、無い ID は NotFound
+        let renamed = update_wholesaler(&conn, a.id, " 問屋 A2 ", Some("")).unwrap();
+        assert_eq!(
+            (renamed.name.as_str(), renamed.year_end_cutoff.as_deref()),
+            ("問屋 A2", None)
+        );
+        assert_eq!(
+            update_wholesaler(&conn, a.id, "問屋 A2", None).unwrap(),
+            renamed
+        );
+        assert!(matches!(
+            update_wholesaler(&conn, 99_999, "問屋 Z", None),
+            Err(BizError::NotFound(_))
+        ));
+        let names: Vec<String> = list_wholesalers(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        assert_eq!(names, ["問屋 A2", "問屋 B", "問屋 C"]);
     }
 
     #[test]

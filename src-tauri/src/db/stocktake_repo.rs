@@ -147,6 +147,34 @@ pub struct StocktakeRecordItemRow {
     pub valuation_cost_price_centi: Option<i64>,
     /// 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない。D-167）
     pub initial_stock_included: Option<bool>,
+    /// 完了で固定した翌年の分（0 で止める前の N(p)。NULL = 翌年の分を持つ版より前の完了・進行中。D-178）
+    pub next_year_quantity: Option<i64>,
+}
+
+/// 翌年の候補の元の行（取り消していない入庫の明細 × 境のある問屋。日付の比べは BIZ-06。D-178）
+#[derive(Debug, Clone)]
+pub(crate) struct NextYearCandidateRow {
+    pub receiving_item_id: i64,
+    pub receiving_record_id: i64,
+    pub wholesaler_name: String,
+    pub year_end_cutoff: String,
+    pub slip_date: Option<String>,
+    pub receiving_date: String,
+    pub product_code: String,
+    pub product_name: String,
+    pub quantity: i64,
+    pub stock_unit: ProductStockUnit,
+}
+
+/// 問屋を選んでいない入庫の明細の行（D-178）
+#[derive(Debug, Clone)]
+pub(crate) struct UnassignedReceivingItemRow {
+    pub receiving_record_id: i64,
+    pub receiving_date: String,
+    pub product_code: String,
+    pub product_name: String,
+    pub quantity: i64,
+    pub stock_unit: ProductStockUnit,
 }
 
 /// 棚卸し記録詳細の IO 内部型。
@@ -318,7 +346,8 @@ pub fn update_stocktake_item_count(
     Ok(affected == 1)
 }
 
-/// 棚卸し明細の評価原価と評価数量と初期在庫の選択（当たらない明細は NULL。D-167）を固定する（完了の TX。35）
+/// 棚卸し明細の評価原価と評価数量と初期在庫の選択（当たらない明細は NULL。D-167）と翌年の分
+/// （0 で止める前の N(p)。D-178）を固定する（完了の TX。35）
 ///
 /// 20-io-product-repo.md §2.11
 pub fn update_stocktake_item_valuation(
@@ -327,19 +356,126 @@ pub fn update_stocktake_item_valuation(
     valuation_cost_price_centi: i64,
     valuation_quantity: i64,
     initial_stock_included: Option<bool>,
+    next_year_quantity: i64,
 ) -> Result<(), DbError> {
     conn.execute(
         "UPDATE stocktake_items SET valuation_cost_price_centi = ?1, valuation_quantity = ?2,
-             initial_stock_included = ?4
+             initial_stock_included = ?4, next_year_quantity = ?5
          WHERE id = ?3",
         rusqlite::params![
             valuation_cost_price_centi,
             valuation_quantity,
             item_id,
-            initial_stock_included
+            initial_stock_included,
+            next_year_quantity
         ],
     )?;
     Ok(())
+}
+
+/// 取り消していない入庫の明細のうち、入庫の問屋に年内の境があるものを、届いた日・明細 id の順で返す。
+/// 日付の比べ（翌年の候補の規則）は BIZ-06 の `next_year_breakdown` が持つ（20 §2.11、D-178）
+// ponytail: 全期間の入庫の明細を読む（単店舗の年数千行を想定）。重くなったら届いた日の下限を引数で足す
+pub(crate) fn list_next_year_candidate_rows(
+    conn: &DbConnection,
+) -> Result<Vec<NextYearCandidateRow>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT ri.id, rr.id, w.name, w.year_end_cutoff, rr.slip_date, rr.receiving_date,
+                ri.product_code, p.name, ri.quantity, p.stock_unit
+         FROM receiving_items ri
+         JOIN receiving_records rr ON rr.id = ri.receiving_record_id
+         JOIN wholesalers w ON w.id = rr.wholesaler_id
+         JOIN products p ON p.product_code = ri.product_code
+         WHERE rr.canceled_at IS NULL AND w.year_end_cutoff IS NOT NULL
+         ORDER BY rr.receiving_date, ri.id",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(NextYearCandidateRow {
+                receiving_item_id: row.get(0)?,
+                receiving_record_id: row.get(1)?,
+                wholesaler_name: row.get(2)?,
+                year_end_cutoff: row.get(3)?,
+                slip_date: row.get(4)?,
+                receiving_date: row.get(5)?,
+                product_code: row.get(6)?,
+                product_name: row.get(7)?,
+                quantity: row.get(8)?,
+                stock_unit: parse_stock_unit(row.get(9)?)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 境のある問屋の `year_end_cutoff`（`MM-DD`）の全部
+pub(crate) fn list_wholesaler_cutoffs(conn: &DbConnection) -> Result<Vec<String>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT year_end_cutoff FROM wholesalers WHERE year_end_cutoff IS NOT NULL ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 取り消していない、問屋を選んでいない入庫のうち `after < 届いた日 <= base_date` のものの明細
+/// （届いた日・入庫 id・明細 id の順）
+pub(crate) fn list_unassigned_receiving_items(
+    conn: &DbConnection,
+    after: &str,
+    base_date: &str,
+) -> Result<Vec<UnassignedReceivingItemRow>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT rr.id, rr.receiving_date, ri.product_code, p.name, ri.quantity, p.stock_unit
+         FROM receiving_items ri
+         JOIN receiving_records rr ON rr.id = ri.receiving_record_id
+         JOIN products p ON p.product_code = ri.product_code
+         WHERE rr.canceled_at IS NULL AND rr.wholesaler_id IS NULL
+           AND rr.receiving_date > ?1 AND rr.receiving_date <= ?2
+         ORDER BY rr.receiving_date, rr.id, ri.id",
+    )?;
+    let rows = stmt
+        .query_map([after, base_date], |row| {
+            Ok(UnassignedReceivingItemRow {
+                receiving_record_id: row.get(0)?,
+                receiving_date: row.get(1)?,
+                product_code: row.get(2)?,
+                product_name: row.get(3)?,
+                quantity: row.get(4)?,
+                stock_unit: parse_stock_unit(row.get(5)?)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 完了の TX で、店が「年内の仕入れ」と選んだ入庫の明細を棚卸しに結ぶ（tracking の同名の表）
+pub(crate) fn insert_stocktake_in_year_receiving(
+    conn: &DbConnection,
+    stocktake_id: i64,
+    receiving_item_id: i64,
+) -> Result<(), DbError> {
+    conn.execute(
+        "INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id) VALUES (?1, ?2)",
+        [stocktake_id, receiving_item_id],
+    )?;
+    Ok(())
+}
+
+/// 棚卸しに結んだ「年内の仕入れ」の入庫の明細の id（完了の後の比較の読み）
+pub(crate) fn list_stocktake_in_year_receiving_ids(
+    conn: &DbConnection,
+    stocktake_id: i64,
+) -> Result<Vec<i64>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT receiving_item_id FROM stocktake_in_year_receivings
+         WHERE stocktake_id = ?1 ORDER BY receiving_item_id",
+    )?;
+    let rows = stmt
+        .query_map([stocktake_id], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 /// 未入力アイテム数を取得する
@@ -610,7 +746,8 @@ pub fn get_stocktake_record_detail(
     )?;
     let mut item_stmt = conn.prepare(
         "SELECT si.product_code, p.name, d.name, p.stock_unit,
-                si.valuation_quantity, si.valuation_cost_price_centi, si.initial_stock_included
+                si.valuation_quantity, si.valuation_cost_price_centi, si.initial_stock_included,
+                si.next_year_quantity
          FROM stocktake_items si
          JOIN products p ON p.product_code = si.product_code
          JOIN departments d ON d.id = p.department_id
@@ -627,6 +764,7 @@ pub fn get_stocktake_record_detail(
                 valuation_quantity: row.get(4)?,
                 valuation_cost_price_centi: row.get(5)?,
                 initial_stock_included: row.get(6)?,
+                next_year_quantity: row.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1268,7 +1406,7 @@ mod tests {
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
         let item_id = seed_stocktake_item(&conn, st_id, "SV-001", 10, Some(8));
 
-        update_stocktake_item_valuation(&conn, item_id, 300, 8, None).unwrap();
+        update_stocktake_item_valuation(&conn, item_id, 300, 8, None, 0).unwrap();
 
         let (val, quantity): (Option<i64>, Option<i64>) = conn
             .query_row(

@@ -25,6 +25,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 1a | product_jan_aliases | マスタ | REQ-104, 401 | 前の JAN の別名（JAN を直した商品の前の JAN の売上を同じ商品へたどる。proposed・未実装、D-122） |
 | 2 | departments | マスタ | REQ-103, 402 | 部門マスタ。Z005対応＋独自コード発番 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |
+| 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178、migration v19） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
 | 5 | receiving_items | トランザクション | REQ-201 | 入庫記録明細（商品ごと） |
 | 6 | return_records | トランザクション | REQ-202 | 返品・交換記録ヘッダ |
@@ -48,6 +49,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 棚卸し明細（商品ごとの実カウント） |
 | 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（日付と精算の並びの位置を持つ append-only の計数。migration v9、D-118 の (a)。保存する経路と取込みのカーソルの列 `seen_import_id` は b1〈v11〉） |
+| 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178、migration v19） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
 
@@ -59,11 +61,11 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 | グループ | ファイル | テーブル |
 |---------|---------|---------|
-| マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers |
+| マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | PLU slot | [db-design/plu-tables.md](db-design/plu-tables.md) | plu_slots、PLU snapshot 用 app_settings key |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, return_records/items, manual_sales/items, disposal_records/items, transfer_records/items |
 | POS連携 | [db-design/pos-tables.md](db-design/pos-tables.md) | csv_imports, csv_import_errors, daily_report_imports, daily_report_summary_lines, daily_report_payment_lines, daily_report_department_lines, B-1/B-2パース仕様, sale_records, ej_records |
-| 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
+| 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stocktake_in_year_receivings, stock_counts, operation_logs, app_settings |
 
 ---
 

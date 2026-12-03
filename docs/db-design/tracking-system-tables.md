@@ -32,7 +32,8 @@
 この節は全部 b1 で入った（migration v11 の列と BIZ-06 の完了）。
 
 - `stocktakes` と `stocktake_items` は対象の一覧と評価の保存に残す。`stocktake_items.actual_count`・`counted_at` は、その明細の効く計数を表示のために写す（計数の値の正本は stock_counts）。`system_stock` は明細を作った時点の帳簿で、差異の計算に使わない参考値（表示する差異は 35 の新契約）。
-- 完了の TX で `valuation_cost_price_centi`（その時点の原価）と `total_cost` を固定する（評価数量は `max(基準日の時点の在庫, 0)`。D-167 の前の完了は `max(完了の時点の写しの在庫, 0)`）。足す列: `stocktake_items.valuation_quantity INTEGER NULL`（完了の TX で評価数量を保存。完了の前は NULL）と、stocktakes の完了の時点のカーソル `cutoff_import_id`・`cutoff_count_id`・`cutoff_movement_id`（INTEGER NULL。完了の時点の `MAX(csv_imports.id)`〈取り消したものを含む。取込みが無ければ NULL〉・`stock_counts` の最大 id・`inventory_movements` の最大 id〈無ければ 0〉。完了の前は NULL）。完了の後の比較は、完了の時点にあった記録（カーソル以下）に、完了の後に入れた完了の前の入出庫・初期在庫・精算の記録を足して求める（計数はカーソル以下だけ。精算は、完了の時点の精算の n〈`cutoff_import_id` 以下の取込みID を持つ、今 active な取込みの最大の精算回数〉以下の精算回数のものと、精算日が完了日より前のもの。ADR D6）。基準日（D-167、v17〈[22 §26](../function-design/22-mnt-migration.md)〉）: `stocktakes.base_date TEXT NULL`（完了の TX で書く基準日 `YYYY-MM-DD`。D-167 の前の完了と進行中は NULL。NULL の完了済みの行の完了の後の比較は完了の時点の在庫のまま）と `stocktake_items.initial_stock_included INTEGER NULL`（`CHECK (initial_stock_included IN (0, 1))`。登録日が基準日より後の初期在庫の店の選択で、1 = 評価に入れる、0 = 外す、NULL = 当たらない明細と完了の前。完了の後の比較もこの選択を当てる。ADR D6 の条件 4、TD-934）。完了の後の比較で評価に入る記録は基準日の時点の在庫の定義で決める（ADR D6）。どれも完了の後に書き換えない。完了の後に入った記録による差は読取りで求め、保存しない（[35](../function-design/35-biz-stocktake-service.md) の新契約、owner の決定 TD-296）。
+- 完了の TX で `valuation_cost_price_centi`（その時点の原価）と `total_cost` を固定する（評価数量は ADR SPEC-STK-CNT-D6 の「評価額」のとおり、基準日の時点の在庫から翌年の分を引いて 0 で止めた数。D-167 の前の完了は `max(完了の時点の写しの在庫, 0)`）。足す列: `stocktake_items.valuation_quantity INTEGER NULL`（完了の TX で評価数量を保存。完了の前は NULL）と、stocktakes の完了の時点のカーソル `cutoff_import_id`・`cutoff_count_id`・`cutoff_movement_id`（INTEGER NULL。完了の時点の `MAX(csv_imports.id)`〈取り消したものを含む。取込みが無ければ NULL〉・`stock_counts` の最大 id・`inventory_movements` の最大 id〈無ければ 0〉。完了の前は NULL）。完了の後の比較は、完了の時点にあった記録（カーソル以下）に、完了の後に入れた完了の前の入出庫・初期在庫・精算の記録を足して求める（計数はカーソル以下だけ。精算は、完了の時点の精算の n〈`cutoff_import_id` 以下の取込みID を持つ、今 active な取込みの最大の精算回数〉以下の精算回数のものと、精算日が完了日より前のもの。ADR D6）。基準日（D-167、v17〈[22 §26](../function-design/22-mnt-migration.md)〉）: `stocktakes.base_date TEXT NULL`（完了の TX で書く基準日 `YYYY-MM-DD`。D-167 の前の完了と進行中は NULL。NULL の完了済みの行の完了の後の比較は完了の時点の在庫のまま）と `stocktake_items.initial_stock_included INTEGER NULL`（`CHECK (initial_stock_included IN (0, 1))`。登録日が基準日より後の初期在庫の店の選択で、1 = 評価に入れる、0 = 外す、NULL = 当たらない明細と完了の前。完了の後の比較もこの選択を当てる。ADR D6 の条件 4、TD-934）。完了の後の比較で評価に入る記録は基準日の時点の在庫の定義で決める（ADR D6）。どれも完了の後に書き換えない。完了の後に入った記録による差は読取りで求め、保存しない（[35](../function-design/35-biz-stocktake-service.md) の新契約、owner の決定 TD-296）。
+- 翌年の分（D-178、v19〈[22 §28](../function-design/22-mnt-migration.md)〉）: `stocktake_items.next_year_quantity INTEGER NULL`（完了の TX で書く、選択の後の翌年の分 N(p)。0 で止める前の数で、候補の無い品は 0。NULL = 翌年の分を持つ版より前の完了と完了の前）と、店が確認の窓で「年内の仕入れ」と選んだ入庫の明細を棚卸しに結ぶ表 `stocktake_in_year_receivings`（完了の TX で書く。完了の後の比較は、この表の明細を翌年の候補から除く）。どちらも完了の後に書き換えない。
 - 自動の 0 の入力（auto_filled・force_fill）を持たない。完了の時点で廃番かつ在庫 0 の商品の明細は、未計数でも完了を止めない（計数の記録を作らない）。
 
 ### 移行（SPEC-STK-CNT-D10）
@@ -159,8 +160,18 @@ sale_recordsとinventory_movementsで符号の意味が異なる。混同防止�
 | actual_count | INTEGER | NULLABLE | 実カウント数。NULLなら未入力（D-118 の runtime からは、その明細の効く計数〈`stock_counts`〉を表示のために写した値） |
 | valuation_cost_price_centi | INTEGER | NULLABLE | 確定時の評価原価（1/100 円、価格の基準数量あたり。[master-tables](master-tables.md) products の価格の基準数量） |
 | counted_at | TEXT | NULLABLE | カウント日時（YYYY-MM-DDTHH:MM:SS）。NULLなら未入力 |
-| valuation_quantity | INTEGER | NULLABLE | 完了で固定した評価数量 `max(基準日の時点の在庫, 0)`（v11、D-118 の b1。D-167 の前の完了は `max(写しの在庫, 0)`。完了の前は NULL） |
+| valuation_quantity | INTEGER | NULLABLE | 完了で固定した評価数量（v11、D-118 の b1。式は ADR SPEC-STK-CNT-D6 の「評価額」。D-167 の前の完了は `max(写しの在庫, 0)`。完了の前は NULL） |
 | initial_stock_included | INTEGER | NULLABLE, CHECK IN (0, 1) | 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない明細と完了の前。v17、D-167・TD-934） |
+| next_year_quantity | INTEGER | NULLABLE | 完了で固定した翌年の分（評価数量から引いた、請求が翌年になる仕入れの数量。0 で止める前の数。候補の無い品は 0、NULL = この列より前の完了と完了の前。v19、D-178） |
+
+### stocktake_in_year_receivings カラム定義（v19、D-178）
+
+店が完了の確認の窓で「年内の仕入れ（評価に入れる）」と選んだ入庫の明細。完了の TX で書き、後から変えない。
+
+| カラム名 | 型 | 制約 | 説明 |
+|---------|---|----|------|
+| stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL, PK の一部 | 棚卸し |
+| receiving_item_id | INTEGER | FK → receiving_items.id, NOT NULL, PK の一部 | 年内の仕入れと選んだ入庫の明細 |
 
 ### 設計意図
 - **system_stockを明細に持つ理由**: 棚卸し中もCSV取込みで在庫が動く（SP-205-09修正）。

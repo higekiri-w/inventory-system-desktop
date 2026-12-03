@@ -17,6 +17,8 @@ mod tests {
             idempotency_key: key.to_string(),
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             items,
         }

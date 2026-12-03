@@ -10,6 +10,7 @@ export interface ReceivingRow {
 
 export type ReceivingFormErrors = Partial<{
   receivingDate: string;
+  slipDate: string;
   items: string;
   supplierId: string;
   note: string;
@@ -19,6 +20,9 @@ export type ReceivingFormErrors = Partial<{
 export interface ReceivingFormValues {
   supplierId: number | null;
   receivingDate: string;
+  /** 伝票の日付。null は直していない（届いた日と同じ。UI-02-D20） */
+  slipDate: string | null;
+  wholesalerId: number | null;
   note: string;
   rows: ReceivingRow[];
 }

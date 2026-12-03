@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands } from "@/lib/bindings";
-import type { CmdError, Supplier, SupplierWithUsage } from "@/lib/bindings";
+import type { CmdError, Supplier, SupplierWithUsage, Wholesaler } from "@/lib/bindings";
+import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { toast } from "sonner";
 import { SupplierManagementPage } from "./SupplierManagementPage";
 
@@ -15,6 +16,9 @@ vi.mock("@/lib/bindings", () => ({
     createSupplier: vi.fn(),
     renameSupplier: vi.fn(),
     mergeSuppliers: vi.fn(),
+    listWholesalers: vi.fn(),
+    createWholesaler: vi.fn(),
+    updateWholesaler: vi.fn(),
   },
 }));
 
@@ -22,6 +26,9 @@ const mockList = vi.mocked(commands.listSuppliersWithUsage);
 const mockCreate = vi.mocked(commands.createSupplier);
 const mockRename = vi.mocked(commands.renameSupplier);
 const mockMerge = vi.mocked(commands.mergeSuppliers);
+const mockListWholesalers = vi.mocked(commands.listWholesalers);
+const mockCreateWholesaler = vi.mocked(commands.createWholesaler);
+const mockUpdateWholesaler = vi.mocked(commands.updateWholesaler);
 
 const SUPPLIERS: SupplierWithUsage[] = [
   { id: 1, name: "あ取引先", product_count: 2, receiving_record_count: 1 },
@@ -50,6 +57,11 @@ function arrangeList(rows: SupplierWithUsage[] = SUPPLIERS) {
     status: "ok",
     data: { products_updated: 2, receiving_records_updated: 1 },
   });
+  arrangeWholesalers([]);
+}
+
+function arrangeWholesalers(rows: Wholesaler[]) {
+  mockListWholesalers.mockResolvedValue({ status: "ok", data: rows });
 }
 
 function renderPage() {
@@ -465,4 +477,117 @@ it("SPEC-SUP-D2: filters suppliers by name and shows no-match message", async ()
     "overflow-auto",
   );
   expect(mockList).toHaveBeenCalledTimes(1);
+});
+
+describe("SupplierManagementPage 問屋（UI-15 / REQ-108 / 78 §78.7a / D-178。Test Plan T10）", () => {
+  const A: Wholesaler = { id: 5, name: "問屋 A", year_end_cutoff: "12-20" };
+  const section = () => screen.findByRole("region", { name: "問屋" });
+
+  it("REQ-108: 問屋を名前と年内の境で追加でき、一覧に境の読み方で出て、空の境は境なしで送る", async () => {
+    const user = userEvent.setup();
+    mockCreateWholesaler.mockResolvedValue({ status: "ok", data: A });
+    const { client } = renderPage();
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const area = await section();
+    expect(await within(area).findByText("問屋はまだ登録されていません。")).toBeInTheDocument();
+
+    await user.type(within(area).getByLabelText("問屋名"), " 問屋 A ");
+    await user.type(within(area).getByLabelText("年内の境"), "12-20");
+    arrangeWholesalers([A]);
+    await user.click(within(area).getByRole("button", { name: "問屋を追加" }));
+
+    await waitFor(() => {
+      expect(mockCreateWholesaler).toHaveBeenCalledWith("問屋 A", "12-20");
+    });
+    expect(await within(area).findByText("12-20 までの伝票が年内")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("問屋「問屋 A」を追加しました");
+    expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.wholesalerSave());
+    expect(within(area).getByLabelText("問屋名")).toHaveValue("");
+
+    // 境を空のまま追加すると null（境なし）
+    const B: Wholesaler = { id: 6, name: "問屋 B", year_end_cutoff: null };
+    mockCreateWholesaler.mockResolvedValue({ status: "ok", data: B });
+    arrangeWholesalers([A, B]);
+    await user.type(within(area).getByLabelText("問屋名"), "問屋 B{Enter}");
+    await waitFor(() => {
+      expect(mockCreateWholesaler).toHaveBeenLastCalledWith("問屋 B", null);
+    });
+    expect(await within(area).findByText("境なし（届いた日で分けます）")).toBeInTheDocument();
+  });
+
+  it("REQ-108: 空の問屋名は呼ばずにその場に出し、BIZ の検査の誤りは入力を残してその場に出す", async () => {
+    const user = userEvent.setup();
+    mockCreateWholesaler.mockResolvedValue({
+      status: "error",
+      error: cmdError("validation", "同じ名前の問屋が既にあります"),
+    });
+    renderPage();
+    const area = await section();
+    await user.click(within(area).getByRole("button", { name: "問屋を追加" }));
+    expect(await within(area).findByRole("alert")).toHaveTextContent("問屋名を入力してください");
+    expect(mockCreateWholesaler).not.toHaveBeenCalled();
+
+    await user.type(within(area).getByLabelText("問屋名"), "問屋 A");
+    expect(within(area).queryByRole("alert")).toBeNull();
+    await user.click(within(area).getByRole("button", { name: "問屋を追加" }));
+    expect(await within(area).findByRole("alert")).toHaveTextContent(
+      "同じ名前の問屋が既にあります",
+    );
+    expect(within(area).getByLabelText("問屋名")).toHaveValue("問屋 A");
+  });
+
+  it("REQ-108: 年内の境を直せて、誤りは行に出て入力が残り、空にすると境なしになる", async () => {
+    const user = userEvent.setup();
+    arrangeWholesalers([A]);
+    const cutoffMessage =
+      "年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）";
+    mockUpdateWholesaler
+      .mockResolvedValueOnce({ status: "error", error: cmdError("validation", cutoffMessage) })
+      .mockResolvedValueOnce({ status: "ok", data: { ...A, year_end_cutoff: null } });
+    const { client } = renderPage();
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const area = await section();
+    await user.click(await within(area).findByRole("button", { name: "問屋 Aを変更" }));
+    const cutoff = within(area).getByLabelText("問屋 Aの年内の境");
+    expect(cutoff).toHaveValue("12-20");
+    await user.clear(cutoff);
+    await user.type(cutoff, "02-29");
+    await user.click(within(area).getByRole("button", { name: "保存" }));
+
+    expect(await within(area).findByRole("alert")).toHaveTextContent(cutoffMessage);
+    expect(mockUpdateWholesaler).toHaveBeenLastCalledWith(5, "問屋 A", "02-29");
+    expect(cutoff).toHaveValue("02-29");
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    await user.clear(cutoff);
+    arrangeWholesalers([{ ...A, year_end_cutoff: null }]);
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(mockUpdateWholesaler).toHaveBeenLastCalledWith(5, "問屋 A", null);
+    });
+    expect(await within(area).findByText("境なし（届いた日で分けます）")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("問屋を変更しました");
+    expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.wholesalerSave());
+    // 説明: 境を変えても完了した評価額は変わらない
+    expect(
+      within(area).getByText("境を変えても、完了した棚卸しの評価額は変わりません。"),
+    ).toBeInTheDocument();
+  });
+
+  it("REQ-108: 問屋の読込みの失敗は理由と再試行を出し、0 件と誤認させない", async () => {
+    mockListWholesalers.mockResolvedValue({
+      status: "error",
+      error: cmdError("internal", "問屋の取得に失敗"),
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const area = await section();
+    expect(
+      await within(area).findByText("問屋を読み込めませんでした", {}, { timeout: 3_000 }),
+    ).toBeInTheDocument();
+    expect(within(area).queryByText("問屋はまだ登録されていません。")).toBeNull();
+    arrangeWholesalers([A]);
+    await user.click(within(area).getByRole("button", { name: "再試行" }));
+    expect(await within(area).findByText("問屋 A")).toBeInTheDocument();
+  });
 });
