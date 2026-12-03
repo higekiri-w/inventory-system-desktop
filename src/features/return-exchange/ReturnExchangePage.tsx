@@ -2,7 +2,7 @@
 //
 // UI-03 返品・交換 page。設計: docs/function-design/63-ui-return-exchange.md
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Eye, ImagePlus, RotateCcw, Search, Trash2 } from "lucide-react";
@@ -62,14 +62,17 @@ import {
   addProductToReturnRows,
   changeReturnRowDirection,
   removeReturnRow,
+  rowKey,
   updateReturnRow,
 } from "./lib/return-exchange-row-utils";
+import { formatRegisterProcessed, formatStockEffect } from "./lib/return-line-labels";
 import type {
   ProductCandidate,
   ReceiptImageState,
   ReturnDirection,
   ReturnExchangeFormErrors,
   ReturnExchangeFormValues,
+  ReturnExchangeRow,
 } from "./types";
 
 const PRODUCT_SEARCH_QUERY = {
@@ -85,8 +88,6 @@ function createEmptyForm(): ReturnExchangeFormValues {
   return {
     returnDate: getLocalDateString(),
     returnType: "return",
-    // UI-03-D23: 既定を置かない（どちらの既定も片方の向きで黙って誤る。D-148）
-    registerProcessed: null,
     note: "",
     rows: [],
   };
@@ -96,30 +97,14 @@ function formatReturnType(value: string): string {
   return value === "exchange" ? "交換" : "返品";
 }
 
-// UI-03-D23 の文言（63）。true = レジでバーコードを読んで戻した
-const REGISTER_METHOD_LABELS = {
-  read: "レジでバーコードを読んで戻した",
-  notRead: "バーコードを読んでいない（部門キー・差額だけの戻し・レジを通していない）",
+// UI-03-D25 の文言（63）
+const REGISTER_PROCESSED_DESCRIPTIONS = {
+  read: "レジでその品のバーコードを読んだ行です。在庫連動の商品は、売上データ（Z004）の取込みで在庫に反映します。レジの資料に載らない商品（POS販売で在庫を減らさない・JAN が無いか 8 桁でも 13 桁でもない・JAN が同じ商品がある）は、この保存で在庫を動かします。",
+  notRead:
+    "部門キーで打った・差額だけを打った・レジを通していない行です。この保存で在庫を動かします。",
+  howToCheck:
+    "どの品を読んだか分からないときは、レジを打った人に聞いてください。その日の締めの後なら、レシートの控えの画面でその取引を開くと、行が商品名（バーコードで読んだ）か部門名（部門キーで打った）かを見られます。選び違えたときは、記録の詳細で記録を取り消して入れ直してください。",
 } as const;
-
-const REGISTER_METHOD_ERROR_ID = "return-register-method-error";
-
-// 記録の値の表示（保存結果・最近の一覧）。null は未選択の form の値で、保存結果には出ない
-function formatRegisterProcessed(value: boolean | null): string {
-  if (value === null) return "—";
-  return value ? "バーコードで戻した" : "バーコードなし";
-}
-
-function formatStockEffectDescription(value: boolean): string {
-  return value
-    ? "在庫連動の商品は、売上データ（Z004）の取込みで在庫に戻ります。レジの資料に載らない商品（POS販売で在庫を減らさない・JAN が無いか 8 桁でも 13 桁でもない・JAN が同じ商品がある）は、この保存で在庫を動かします。"
-    : "この保存で全部の商品の在庫を動かします。";
-}
-
-// 選択肢の Badge と保存結果の行の文言（在庫をこの保存で動かすか）
-function formatStockEffect(appliedOnSave: boolean): string {
-  return appliedOnSave ? "この保存で反映" : "取込みで反映";
-}
 
 function formatDirection(direction: ReturnDirection): string {
   return direction === "out" ? "渡し（在庫-）" : "戻り（在庫+）";
@@ -133,10 +118,6 @@ function formatNote(value: string | null | undefined): string {
 
 function hasNote(value: string | null | undefined): boolean {
   return (value?.trim() ?? "") !== "";
-}
-
-function rowKey(row: { productCode: string; direction: ReturnDirection }): string {
-  return `${row.productCode}:${row.direction}`;
 }
 
 function rowErrorSignature(row: ReturnExchangeFormValues["rows"][number]): string {
@@ -154,20 +135,56 @@ function createPreviewUrl(file: PickedFile): string {
   return "";
 }
 
-function registerOptionClass(
-  selected: boolean,
-  locked: boolean,
-  stockChangesOnSave: boolean,
-): string {
-  return cn(
-    "flex cursor-pointer gap-3 rounded-md border p-3 text-sm transition-colors",
-    "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring",
-    selected && stockChangesOnSave
-      ? "border-warning-border bg-warning-soft"
-      : selected
-        ? "border-primary bg-primary/5"
-        : "border-border bg-background hover:bg-muted/40",
-    locked && "cursor-not-allowed opacity-60",
+// UI-03-D25: 行ごとの問い。既定を置かず、文言で区別する。error はこの行の選択肢の下に出す
+function RegisterProcessedChoice({
+  row,
+  error,
+  disabled,
+  onChange,
+}: {
+  row: ReturnExchangeRow;
+  error: string | undefined;
+  disabled: boolean;
+  onChange: (answer: boolean) => void;
+}) {
+  const errorId = useId();
+  return (
+    <>
+      <div
+        role="radiogroup"
+        aria-label={`${row.productName}（${row.direction === "out" ? "渡し" : "戻り"}）をレジで読んだか`}
+        aria-invalid={error !== undefined}
+        aria-describedby={error !== undefined ? errorId : undefined}
+        className="flex flex-wrap gap-x-4 gap-y-1"
+      >
+        {[true, false].map((answer) => (
+          <label
+            key={String(answer)}
+            className={cn(
+              "flex cursor-pointer items-center gap-1.5 whitespace-nowrap",
+              disabled && "cursor-not-allowed opacity-60",
+            )}
+          >
+            <input
+              type="radio"
+              name={`return-register-processed-${rowKey(row)}`}
+              checked={row.registerProcessed === answer}
+              disabled={disabled}
+              className="accent-primary"
+              onChange={() => {
+                onChange(answer);
+              }}
+            />
+            {formatRegisterProcessed(answer)}
+          </label>
+        ))}
+      </div>
+      {error !== undefined ? (
+        <p id={errorId} className="mt-1 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -193,8 +210,18 @@ function clearStaleRowErrors(
     if (Object.keys(retainedRows).length > 0) nextErrors.rows = retainedRows;
     else delete nextErrors.rows;
   }
+  if (errors.rowAnswers !== undefined) {
+    // UI-03-D25: 答えた行（と、消えた・方向の変わった行）の文は消す
+    const unanswered = new Set(
+      nextValues.rows.filter((row) => row.registerProcessed === null).map(rowKey),
+    );
+    const retainedAnswers = Object.fromEntries(
+      Object.entries(errors.rowAnswers).filter(([key]) => unanswered.has(key)),
+    );
+    if (Object.keys(retainedAnswers).length > 0) nextErrors.rowAnswers = retainedAnswers;
+    else delete nextErrors.rowAnswers;
+  }
   if (nextValues.rows.length > 0) delete nextErrors.items;
-  if (nextValues.registerProcessed !== null) delete nextErrors.registerProcessed;
   return nextErrors;
 }
 
@@ -267,10 +294,10 @@ export function ReturnExchangePage() {
       setFailedSignature(null);
       setIdempotencyKey(createReturnExchangeIdempotencyKey());
       toast.success("返品・交換を保存しました", { id: "return-save-success" });
-      // UI-03-D23 / D-052 C5: 在庫系 consumer はこの保存で在庫を動かした商品があるときだけ
+      // UI-03-D25 / D-052 C5: 在庫系 consumer はこの保存で在庫を動かした明細があるときだけ
       await invalidateByContract(
         queryClient,
-        invalidationContract.returnExchange(data.stock_applied_product_codes.length > 0),
+        invalidationContract.returnExchange(data.stock_applied_lines.length > 0),
       );
     },
     onError: (error) => {
@@ -288,7 +315,6 @@ export function ReturnExchangePage() {
     values.rows.length > 0 ||
     values.returnDate !== initialValues.returnDate ||
     values.returnType !== initialValues.returnType ||
-    values.registerProcessed !== initialValues.registerProcessed ||
     values.note !== initialValues.note ||
     receipt !== null;
   const unsavedChanges = useUnsavedChangesWarning(hasInputChanges && !isFormLocked);
@@ -446,7 +472,7 @@ export function ReturnExchangePage() {
       <UnsavedChangesDialog warning={unsavedChanges} />
       <PageHeader
         title="返品・交換"
-        subtitle="レジでの戻し方を選んで保存します。売上データの取込みで在庫に戻らない商品は、この保存で反映します"
+        subtitle="明細ごとにレジで読んだかを選んで保存します。売上データの取込みで在庫に反映しない明細は、この保存で反映します"
         actions={
           !isFormLocked ? (
             <Button asChild variant="outline">
@@ -472,7 +498,7 @@ export function ReturnExchangePage() {
             <h2 className="text-xl font-semibold">返品・交換を保存しました</h2>
             {result.idempotent_replay ? <Badge variant="outline">再送結果</Badge> : null}
           </div>
-          <div className="grid gap-3 text-sm sm:grid-cols-4">
+          <div className="grid gap-3 text-sm sm:grid-cols-3">
             <div>
               <span className="text-muted-foreground">記録ID</span>
               <div className="font-medium">{result.record_id}</div>
@@ -480,10 +506,6 @@ export function ReturnExchangePage() {
             <div>
               <span className="text-muted-foreground">明細数</span>
               <div className="font-medium">{values.rows.length} 件</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">レジでの戻し方</span>
-              <div className="font-medium">{formatRegisterProcessed(values.registerProcessed)}</div>
             </div>
             <div>
               <span className="text-muted-foreground">画像</span>
@@ -501,13 +523,14 @@ export function ReturnExchangePage() {
               {formatNote(values.note)}
             </p>
           </div>
-          {/* UI-03-D23: どの明細で在庫を動かしたかは BIZ の結果（stock_applied_product_codes）が正本 */}
+          {/* UI-03-D25: どの明細で在庫を動かしたかは BIZ の結果（stock_applied_lines の行の鍵）が正本 */}
           <Table aria-label="保存した商品">
             <TableHeader>
               <TableRow>
                 <TableHead>商品コード</TableHead>
                 <TableHead>商品名</TableHead>
                 <TableHead>方向</TableHead>
+                <TableHead>レジで読んだか</TableHead>
                 <TableHead>在庫の反映</TableHead>
               </TableRow>
             </TableHeader>
@@ -517,9 +540,13 @@ export function ReturnExchangePage() {
                   <TableCell className="font-medium">{row.productCode}</TableCell>
                   <TableCell>{row.productName}</TableCell>
                   <TableCell>{formatDirection(row.direction)}</TableCell>
+                  <TableCell>{formatRegisterProcessed(row.registerProcessed === true)}</TableCell>
                   <TableCell>
                     {formatStockEffect(
-                      result.stock_applied_product_codes.includes(row.productCode),
+                      result.stock_applied_lines.some(
+                        (line) =>
+                          line.product_code === row.productCode && line.direction === row.direction,
+                      ),
                     )}
                   </TableCell>
                 </TableRow>
@@ -610,85 +637,6 @@ export function ReturnExchangePage() {
             </Select>
           </div>
         </div>
-
-        <fieldset
-          className="space-y-2"
-          aria-describedby={
-            errors.registerProcessed !== undefined ? REGISTER_METHOD_ERROR_ID : undefined
-          }
-        >
-          <legend className="text-sm font-medium">レジでの戻し方</legend>
-          <div className="grid gap-3 md:grid-cols-2">
-            <label
-              className={registerOptionClass(
-                values.registerProcessed === true,
-                isFormLocked,
-                false,
-              )}
-            >
-              <input
-                type="radio"
-                name="return-register-method"
-                aria-label={REGISTER_METHOD_LABELS.read}
-                checked={values.registerProcessed === true}
-                disabled={isFormLocked}
-                className="mt-1 accent-primary"
-                onChange={() => {
-                  updateValues((prev) => ({ ...prev, registerProcessed: true }));
-                }}
-              />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{REGISTER_METHOD_LABELS.read}</span>
-                  <Badge variant="outline" className="border-stone-200 bg-stone-50 text-stone-700">
-                    {formatStockEffect(false)}
-                  </Badge>
-                </span>
-                <span className="block text-muted-foreground">
-                  {formatStockEffectDescription(true)}
-                </span>
-              </span>
-            </label>
-            <label
-              className={registerOptionClass(
-                values.registerProcessed === false,
-                isFormLocked,
-                true,
-              )}
-            >
-              <input
-                type="radio"
-                name="return-register-method"
-                aria-label={REGISTER_METHOD_LABELS.notRead}
-                checked={values.registerProcessed === false}
-                disabled={isFormLocked}
-                className="mt-1 accent-primary"
-                onChange={() => {
-                  updateValues((prev) => ({ ...prev, registerProcessed: false }));
-                }}
-              />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{REGISTER_METHOD_LABELS.notRead}</span>
-                  <Badge
-                    variant="outline"
-                    className="border-warning-border bg-warning-soft text-warning-strong"
-                  >
-                    {formatStockEffect(true)}
-                  </Badge>
-                </span>
-                <span className="block text-muted-foreground">
-                  {formatStockEffectDescription(false)}
-                </span>
-              </span>
-            </label>
-          </div>
-          {errors.registerProcessed !== undefined ? (
-            <p id={REGISTER_METHOD_ERROR_ID} className="text-sm text-destructive">
-              {errors.registerProcessed}
-            </p>
-          ) : null}
-        </fieldset>
 
         <div className="space-y-2">
           <Label htmlFor="return-note">備考</Label>
@@ -880,6 +828,39 @@ export function ReturnExchangePage() {
           <p className="text-sm text-destructive">{errors.items}</p>
         ) : null}
 
+        {/* UI-03-D25: 2 つの答えの説明と確かめ方の案内。文だけで、画面を離れる link・ボタンは置かない（TD-1021） */}
+        {values.rows.length > 0 ? (
+          <section
+            aria-label="レジで読んだかの答え方"
+            className="space-y-2 rounded-md border bg-muted/20 p-3 text-sm"
+          >
+            <dl className="space-y-2">
+              <div>
+                <dt className="flex flex-wrap items-center gap-2 font-medium">
+                  {formatRegisterProcessed(true)}
+                  <Badge variant="outline" className="border-stone-200 bg-stone-50 text-stone-700">
+                    {formatStockEffect(false)}
+                  </Badge>
+                </dt>
+                <dd className="text-muted-foreground">{REGISTER_PROCESSED_DESCRIPTIONS.read}</dd>
+              </div>
+              <div>
+                <dt className="flex flex-wrap items-center gap-2 font-medium">
+                  {formatRegisterProcessed(false)}
+                  <Badge
+                    variant="outline"
+                    className="border-warning-border bg-warning-soft text-warning-strong"
+                  >
+                    {formatStockEffect(true)}
+                  </Badge>
+                </dt>
+                <dd className="text-muted-foreground">{REGISTER_PROCESSED_DESCRIPTIONS.notRead}</dd>
+              </div>
+            </dl>
+            <p>{REGISTER_PROCESSED_DESCRIPTIONS.howToCheck}</p>
+          </section>
+        ) : null}
+
         {values.rows.length === 0 ? (
           <EmptyState
             title="返品・交換する商品がありません"
@@ -896,6 +877,7 @@ export function ReturnExchangePage() {
                   <TableHead>現在庫</TableHead>
                   <TableHead>方向</TableHead>
                   <TableHead>数量</TableHead>
+                  <TableHead>レジで読んだか</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -958,6 +940,21 @@ export function ReturnExchangePage() {
                           {formatStockUnitLabel(row.stockUnit)}
                         </span>
                       </div>
+                    </TableCell>
+                    <TableCell>
+                      <RegisterProcessedChoice
+                        row={row}
+                        error={errors.rowAnswers?.[rowKey(row)]}
+                        disabled={isFormLocked}
+                        onChange={(answer) => {
+                          updateValues((prev) => ({
+                            ...prev,
+                            rows: updateReturnRow(prev.rows, row.productCode, row.direction, {
+                              registerProcessed: answer,
+                            }),
+                          }));
+                        }}
+                      />
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
@@ -1047,7 +1044,6 @@ export function ReturnExchangePage() {
               <TableRow>
                 <TableHead>返品日</TableHead>
                 <TableHead>種別</TableHead>
-                <TableHead>レジでの戻し方</TableHead>
                 <TableHead>備考</TableHead>
                 <TableHead>記録日時</TableHead>
                 <TableHead className="text-right">操作</TableHead>
@@ -1065,7 +1061,6 @@ export function ReturnExchangePage() {
                     ) : null}
                   </TableCell>
                   <TableCell>{formatReturnType(record.return_type)}</TableCell>
-                  <TableCell>{formatRegisterProcessed(record.register_processed)}</TableCell>
                   <TableCell className="max-w-[24rem] min-w-[14rem] whitespace-normal">
                     <span
                       className={hasNote(record.note) ? "text-foreground" : "text-muted-foreground"}

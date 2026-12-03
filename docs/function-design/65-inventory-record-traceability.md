@@ -63,8 +63,8 @@
 | 入出庫履歴ハブ | `/inventory/records` | Sidebar「入出庫履歴」。全種別横断検索、または種別タブへの入口 |
 | 入庫履歴一覧 | `/inventory/receiving/records` | 日付範囲、記録ID、商品、取引先、状態で検索 |
 | 入庫記録詳細 | `/inventory/receiving/records/$recordId` | 明細、原価、関連 movements、取消/訂正、CSV/印刷 |
-| 返品・交換履歴一覧 | `/inventory/return/records` | 種別、レジでの戻し方（バーコードで戻した／バーコードなし。D-148）、商品、画像有無、状態で検索 |
-| 返品・交換詳細 | `/inventory/return/records/$recordId` | 明細、レシート画像、在庫反映有無、関連 movements |
+| 返品・交換履歴一覧 | `/inventory/return/records` | 種別、商品、画像有無、状態で検索 |
+| 返品・交換詳細 | `/inventory/return/records/$recordId` | 明細（行ごとの「レジで読んだか」と在庫の反映。[63](63-ui-return-exchange.md) UI-03-D25）、レシート画像、関連 movements |
 | 手動販売履歴一覧 | `/inventory/manual-sale/records` | 日付、商品、理由、状態で検索 |
 | 手動販売詳細 | `/inventory/manual-sale/records/$recordId` | 明細、売上金額、日次売上へのリンク、関連 movements |
 | 廃棄・破損履歴一覧 | `/inventory/disposal/records` | 日付、記録ID、商品、部門、種別、理由、状態で検索 |
@@ -114,6 +114,7 @@
 | 原価 / ロス原価 | yes | no | no | yes | no | yes |
 | 金額 | no | no | yes | no | yes | no |
 | 種別 / 方向 / 理由 | no | yes | yes | yes | no | no |
+| レジで読んだか / 在庫の反映（行ごと。63 UI-03-D25、D-182） | no | yes | no | no | no | no |
 | 備考 | optional | yes | optional | optional | optional | optional |
 | 画像 | optional | receipt | no | optional | no | no |
 | 関連 inventory_movements | yes | この保存で在庫を動かした明細のみ（D-148） | yes | yes | yes | yes |

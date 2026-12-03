@@ -199,7 +199,6 @@ describe("request builder shared primitives", () => {
       {
         returnDate: "2026-07-29",
         returnType: "return",
-        registerProcessed: false,
         note: "",
         rows: [
           {
@@ -210,6 +209,7 @@ describe("request builder shared primitives", () => {
             currentStockQuantity: 1,
             direction: "in",
             quantity: "1",
+            registerProcessed: false,
           },
         ],
       },
@@ -217,7 +217,7 @@ describe("request builder shared primitives", () => {
       { receiptImagePath: null },
     );
     expect(returned.request?.items).toEqual([
-      { product_code: "RT-001", direction: "in", quantity: 1 },
+      { product_code: "RT-001", direction: "in", quantity: 1, register_processed: false },
     ]);
 
     const receivingBelowMin = buildReceivingRequest(
@@ -296,7 +296,6 @@ describe("request builder shared primitives", () => {
       {
         returnDate: "2026-07-29",
         returnType: "return",
-        registerProcessed: false,
         note: "",
         rows: [
           {
@@ -307,6 +306,7 @@ describe("request builder shared primitives", () => {
             currentStockQuantity: 1,
             direction: "in",
             quantity: "0",
+            registerProcessed: false,
           },
         ],
       },

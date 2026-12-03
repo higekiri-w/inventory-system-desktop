@@ -158,8 +158,9 @@ impl World {
                 let register_processed = matches!(operation, Operation::RegisterProcessedReturn);
                 let request = serde_json::from_value(json!({
                     "idempotency_key":key, "return_type":"return", "return_date":DATE,
-                    "register_processed":register_processed, "receipt_image_path":null, "note":null,
-                    "items":[{"product_code":CODES[0],"direction":"in","quantity":1}]
+                    "receipt_image_path":null, "note":null,
+                    "items":[{"product_code":CODES[0],"direction":"in","quantity":1,
+                        "register_processed":register_processed}]
                 }))
                 .unwrap();
                 assert!(
@@ -167,6 +168,8 @@ impl World {
                         .unwrap()
                         .created
                 );
+                // この保存で動かさないのは、行の答えが「読んだ」で、Z004 の取込みが在庫を動かす商品
+                // （CODES[0]。`Model::csv` の `sku == 0` と同じ商品）の行だけ（D-182 (2)）
                 if !register_processed {
                     self.model.stock[0] += 1;
                 }
