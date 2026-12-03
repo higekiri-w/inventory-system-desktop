@@ -7,7 +7,6 @@ import type { DailyReportPreviewResponse, DailyReportSourceFileRequest } from "@
 import { describeError } from "@/lib/describe-error";
 import { extractFilename } from "@/lib/extractFilename";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
-import { queryKeys } from "@/lib/query-keys";
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
 import { useWindowCloseGuard } from "@/lib/window-close-guard";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -152,8 +151,20 @@ export function useDailyReportImportFlow() {
         cmd: "scan_register_sd",
       }),
     retry: 0,
-    onSuccess: (data) => {
-      dispatch({ type: "scan_succeeded", scan: data.scan, scanToken: data.scan_token });
+    onSuccess: async (data) => {
+      dispatch({
+        type: "scan_succeeded",
+        scan: { ...data.scan, plu_snapshot_skipped_older: data.plu_snapshot_skipped_older },
+        scanToken: data.scan_token,
+      });
+      // D-052-C17: SD の読取りの中の PLU の占有の照合で、最終照合日時と未反映が変わりうる
+      // PLU 書出しを離れても走っている読取り（照合の前に読んだもの）が後から返って新しい扱いにならないよう、先に止める（C26 と同じ）
+      await Promise.all(
+        invalidationContract
+          .registerSdScan()
+          .map((queryKey) => queryClient.cancelQueries({ queryKey })),
+      );
+      await invalidateByContract(queryClient, invalidationContract.registerSdScan());
     },
     onError: (error: unknown) => {
       // BIZ-08 §37.9 の固定の文を「SD から読む」の直下の 1 スロットに出す
@@ -196,9 +207,13 @@ export function useDailyReportImportFlow() {
     retry: 0,
     onSuccess: async (response) => {
       dispatch({ type: "bulk_succeeded", response });
-      // C26: 一括は日報に加えて控えも入れる（UI_TECH_STACK §2.5）
-      // 控えの画面を離れても走っている読取り（取込みの前に読んだもの）に無効化が相乗りしないよう、先に止める
-      await queryClient.cancelQueries({ queryKey: queryKeys.ejRecords.root() });
+      // C26: 一括は日報に加えて控えと Z004（在庫・商品）も入れる（UI_TECH_STACK §2.5）
+      // 画面を離れても走っている読取り（取込みの前に読んだもの）が後から返って新しい扱いにならないよう、先に止める（C17 と同じ）
+      await Promise.all(
+        invalidationContract
+          .sdBulkImport()
+          .map((queryKey) => queryClient.cancelQueries({ queryKey })),
+      );
       await invalidateByContract(queryClient, invalidationContract.sdBulkImport());
     },
     onError: (error: unknown) => {

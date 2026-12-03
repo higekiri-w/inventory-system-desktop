@@ -10,7 +10,7 @@ src-tauri/src/
     restore.rs    -- リストアの本体と起動時の reconcile（§71.7、MNT-01-D1・D4・D5）
     offsite.rs    -- PC の外の控え（§71.11、MNT-01-D8・D11。D-114・D-130、runtime (b) で実装）
   db/
-    system_repo.rs -- get_setting, upsert_setting, insert_operation_log を使用
+    system_repo.rs -- get_setting, upsert_setting, delete_setting, insert_operation_log を使用
   lib.rs          -- setup hook に check_auto_backup 呼び出しを追加
 ```
 
@@ -218,6 +218,9 @@ fn restore_backup(
 1. バックアップファイルの存在確認。存在しなければ `RestoreError::Recovered` を返す
 2. 現在の接続でWALをフラッシュ: `PRAGMA wal_checkpoint(TRUNCATE)`
    - 失敗 → `tracing::warn!` で警告して続行。**この非致命扱いの根拠は、ステップ4で旧DB一式（WAL含む）を退避することにある。したがってステップ4の退避が成功する場合に限り有効**（MNT-01-D1）
+2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）
+   - 読むときの SQL の error と行の欠けは `tracing::warn!` を残して復元を続け、ステップ 6a で、読めた待つ印の外を引き継がない（今の DB が壊れているときの直し方が restore なので、PLU の値のために復元を止めない）
+   - 退避した file を後から開いて読まない（checkpoint が終わらないまま退避すると最後の更新は WAL にあり、退避の名前の WAL を SQLite は main に結び付けない）
 3. `current_conn` をdrop（ファイルロック解放）
 3.5. durable manifest `{db_path}.restore_manifest` を作成する（MNT-01-D5: attempt ID + 退避対象存在集合 + phase=active を記録し、書込み → `sync_all` → 親 directory sync の完了後にのみ次へ進む。前回の manifest / manifest 一時ファイル（`.restore_manifest.tmp`）/ `.restore_backup` 遺物が残存していれば restore を開始せず Err）
 4. 現在のDBファイル一式を退避する。**main / 存在する WAL / 存在する SHM のすべてで退避（rename）成功が必須**（rename は main → WAL → SHM の順、各 rename は親 directory sync で永続化。MNT-01-D5）:
@@ -251,11 +254,11 @@ fn restore_backup(
   - restore は最初のファイル mutation より前に durable manifest `{db_path}.restore_manifest` を作成する。manifest は (a) 一意 attempt ID（診断・テスト固定用）、(b) **退避対象の存在集合**（`{db_path}` / `-wal` / `-shm` それぞれの退避開始時点での有無）、(c) **phase**（`active` = 作成時 / `committed` = 新接続確立済み）を記録する。**manifest の不在を「復元完了」の判定に使ってはならない** — 現行実装（manifest 導入前）も同じ固定退避名 `.restore_backup` を使っており、manifest なしの退避遺物は「旧形式実装の任意時点中断の残骸（唯一の実データを含み得る）」と区別できない（Codex 再々レビュー P1-2）
   - **durability 契約**（Codex 再レビュー P1-2）: (a) manifest は「内容書込み → `sync_all` → 親 directory sync」の完了後にのみファイル mutation へ進む。(b) rename（退避・巻き戻し・元名復帰とも）は親 directory sync で永続化する。(c) 本体コピー完了後、`init_database` より前に新 main の `sync_all` + 親 directory sync を行う（userspace のコピー完了・page cache 経由の open 成功を永続化の根拠にしない）。(d) 成功時は新接続確立の直後（退避ファイル削除より前）に **phase=committed を原子的に durable 更新**（canonical 一時ファイル `{db_path}.restore_manifest.tmp` への書込み + `sync_all` + canonical 名への rename + 親 directory sync）する。cleanup は「退避ファイル群の unlink → **親 directory sync** → manifest unlink → 親 directory sync」の順で段階ごとに永続化する — 退避削除の永続化前に manifest を削除すると、電源断時の unlink 永続順序逆転で「manifest なし + 退避遺物あり」（fail-closed 行き）が**正常完了後に**出現し得る（Codex 第 4 round P2-1）。失敗時は巻き戻し完了後に manifest を durable 削除する。phase=committed の永続化前に退避ファイルを削除してはならない。(e) **cleanup 段階の失敗分類**（Codex 第 5 round P2-3 で精密化）: phase=committed への更新失敗は失敗点で 2 分する。(i) canonical 名への rename **前**の失敗（temp 書込み / sync / rename 自体の Err）= manifest は active **確定**。新接続を公開せず退避も削除せず Err — 次回起動の reconcile が active 一致分岐で旧データへ復帰する（既承認の巻き戻り受容窓と同じ挙動）。(ii) rename 成功**後**の親 directory sync 失敗 = **durability 不明**（名前空間上は committed 済みだが、電断をまたぐと active / committed のどちらへ回復するか確定できない）。新接続を公開せず退避も削除せず、unrecoverable（再起動必須）として返す — 事後状態を一意に断定せず、再起動時の reconcile が**実際に回復した canonical phase に従う**（active なら旧データ復帰、committed なら新 snapshot 採用。どちらも中核不変条件内）。この分類の operator 文言は**失敗を断定しない**: 「復元が完了したか確定できませんでした。アプリを再起動してください。」とし（unrecoverable 分類内の表示専用文言差し替え — 68 §68.7 の terminal 分岐・構造化識別子契約は不変）、結果は再起動後に確定する — 「失敗しました」と断定すると committed 回復（復元成功）時に事実と矛盾する（独立検証 round P2）。phase=committed 永続化後の cleanup 失敗（退避削除・manifest 削除）は復元成功を覆さない — committed manifest を残したまま新接続を返して warn を記録し、残骸は次回起動の reconcile（committed 分岐）が冪等に再処理する。ただし manifest unlink 成功後の親 directory sync 失敗では事後状態は「committed manifest 残置 **または** absent」のいずれか — committed なら次回 reconcile が再処理、absent なら（退避削除は既に durable のため）遺物なしの正常状態であり、どちらも安全に収束する。契約・テストはこの二値性を前提とし、単一状態を断定しない
   - 退避 rename は main → WAL → SHM の順で固定する（ファイル mutation は manifest 存在下でのみ行う）
-  - 起動シーケンス（lib.rs）は `init_database` より前に reconcile を実行する: canonical manifest・**manifest 一時ファイル（`.restore_manifest.tmp`）**・`.restore_backup` 遺物のいずれかが存在する場合、**DB を開かず・新規作成もせず**、次の決定論的規則で解消してから通常起動に進む（temp を起動条件に含めないと temp-only 孤児が reconcile に到達せず残り続ける — Codex 第 5 round P2-1）
+  - 起動シーケンス（lib.rs）は DB の準備より前に reconcile を実行する: canonical manifest・**manifest 一時ファイル（`.restore_manifest.tmp`）**・`.restore_backup` 遺物のいずれかが存在する場合、**DB を開かず・新規作成もせず**、次の決定論的規則で解消してから通常起動に進む（temp を起動条件に含めないと temp-only 孤児が reconcile に到達せず残り続ける — Codex 第 5 round P2-1）
     - manifest **あり（phase=active）** + 退避側の実在集合が manifest 記録集合と**一致** = 退避完了後（本体コピー / 接続確立前）の中断。元名側に存在する DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除してから、退避集合を rename で元名へ戻し、manifest を durable 削除する。記録集合に無い種別の元名側残骸（例: 元 DB が clean で WAL 無しと記録したのに `init_database` が生成した新世代 WAL が残る）もこの削除で必ず除去する — **存在ビットだけでは旧世代と attempt 生成世代を区別できないため、記録集合との一致/不一致を世代判定に使う**（Codex 再レビュー P1-1）
     - manifest **あり（phase=active）** + 退避側の実在集合が記録集合の**真部分集合**（退避ゼロ = mutation 未着手を含む） = 退避 rename 途中または未着手の中断。本体コピーは退避完了後にのみ始まるため、元名側に残るファイルは**旧世代の実データ** — 削除しない。退避側に実在するファイルのみ元名へ戻し（元名に同種別が存在する場合はそれを削除してから rename）、manifest を durable 削除する
     - manifest **あり（phase=active）** + 退避側の実在集合が記録集合の**部分集合でない**（記録に無い種別が退避側に存在する superset / mixed） = 本契約下では到達不能な状態（退避 rename は記録集合のファイルのみを対象とする）。自動解消せず起動中止（fail-closed + operator 可視化）とし、遺物を変更しない（Codex 再々レビュー P2-1）
-    - manifest **あり（phase=committed）** = 復元は完了済みで掃除・記録だけが未完 → `{db_path}` 一式を正とし、退避遺物を削除する（reconcile はファイル操作のみで DB を開かない原則を保つ）。**manifest はここで削除しない** — committed manifest は operation_log 記録完了まで durable な pending marker として残す（メモリ上の記録要求は `init_database` 失敗や log 書込み前中断で恒久消失する — Codex 第 6 round P2 で棄却）。起動シーケンスは reconcile 完了 → legacy 移行判定 → `init_database` の後、確立した接続で**補完処理**を実行する。補完処理の結果は 3 値で定義する（Codex 第 7 round P2-1、行分類と集約は第 8 round P2）: 対象は `operation_type = "backup_restore"` の既存記録で、**行分類**を先に定義する — `detail_json` が NULL（現行実装 backup.rs が実際に生成する旧形式 row）/ valid JSON だが `attempt_id` キーなし / 別の attempt ID、はいずれも **`NoMatch`**（エラーではない）。malformed JSON / `attempt_id` の不正な型は **parse failure**。**集約順序**: (1) exact match の行が 1 件でもあれば **`AlreadyPresent`**（malformed 行が併存していても match が勝つ）/ (2) match が無く、lookup error または parse failure が 1 件でもあれば **`Failed`**（誤 INSERT による重複より安全側） / (3) 全行 NoMatch かつ error なしなら `system_repo::insert_operation_log`（summary に起動時確定の旨・detail_json に attempt_id）を実行し、成否で **`Inserted` | `Failed`**。`AlreadyPresent` と `Inserted` はどちらも**補完成功**として manifest を durable 削除する（一致記録の検出だけで manifest を残すと毎起動の再処理が続き残骸ゼロへ収束しない）。`Failed` のみ `tracing::warn!` で記録して manifest を残置し（次回起動で再試行）、**起動は中止しない** — 監査記録 1 件の補完のために可用性を犠牲にしない（独立検証 round 第 2 P2 — 持続失敗の escape hatch は restore 開始時検査の committed 例外が担う）。(e)(ii) の不確定文言を見た operator が再起動後に結果を確認する第一手段は操作ログの復元完了記録だが、この記録は **best-effort**（Codex 第 7 round P2-2）: `Failed` が持続する障害下では operation_log に現れないことがあり、その場合の確認手段は診断ログ（tracing）と復元対象日時のデータ内容確認である。「恒久欠落は構造的に発生しない」と絶対保証しない — escape hatch（committed 例外の最終試行失敗 + 削除）と両立する条件付き保証として規定する
+    - manifest **あり（phase=committed）** = 復元は完了済みで掃除・記録だけが未完 → `{db_path}` 一式を正とし、退避遺物を削除する（reconcile はファイル操作のみで DB を開かない原則を保つ）。**manifest はここで削除しない** — committed manifest は operation_log 記録完了まで durable な pending marker として残す（メモリ上の記録要求は DB の準備の失敗や log 書込み前中断で恒久消失する — Codex 第 6 round P2 で棄却）。起動シーケンスは reconcile 完了 → legacy 移行判定 → DB の準備の後、確立した接続で**補完処理**を実行する。補完処理の結果は 3 値で定義する（Codex 第 7 round P2-1、行分類と集約は第 8 round P2）: 対象は `operation_type = "backup_restore"` の既存記録で、**行分類**を先に定義する — `detail_json` が NULL（現行実装 backup.rs が実際に生成する旧形式 row）/ valid JSON だが `attempt_id` キーなし / 別の attempt ID、はいずれも **`NoMatch`**（エラーではない）。malformed JSON / `attempt_id` の不正な型は **parse failure**。**集約順序**: (1) exact match の行が 1 件でもあれば **`AlreadyPresent`**（malformed 行が併存していても match が勝つ）/ (2) match が無く、lookup error または parse failure が 1 件でもあれば **`Failed`**（誤 INSERT による重複より安全側） / (3) 全行 NoMatch かつ error なしなら `system_repo::insert_operation_log`（summary に起動時確定の旨・detail_json に attempt_id）を実行し、成否で **`Inserted` | `Failed`**。`AlreadyPresent` と `Inserted` はどちらも**補完成功**として manifest を durable 削除する（一致記録の検出だけで manifest を残すと毎起動の再処理が続き残骸ゼロへ収束しない）。`Failed` のみ `tracing::warn!` で記録して manifest を残置し（次回起動で再試行）、**起動は中止しない** — 監査記録 1 件の補完のために可用性を犠牲にしない（独立検証 round 第 2 P2 — 持続失敗の escape hatch は restore 開始時検査の committed 例外が担う）。(e)(ii) の不確定文言を見た operator が再起動後に結果を確認する第一手段は操作ログの復元完了記録だが、この記録は **best-effort**（Codex 第 7 round P2-2）: `Failed` が持続する障害下では operation_log に現れないことがあり、その場合の確認手段は診断ログ（tracing）と復元対象日時のデータ内容確認である。「恒久欠落は構造的に発生しない」と絶対保証しない — escape hatch（committed 例外の最終試行失敗 + 削除）と両立する条件付き保証として規定する
     - manifest **なし** + 退避遺物あり = **旧形式実装（manifest 導入前）の中断残骸、または不明の遺物**。退避側が唯一の実データである可能性がある（現行実装で退避後・コピー前に中断したケース）ため、**自動削除せず**起動中止（fail-closed + operator 可視化）とする（Codex 再々レビュー P1-2。D5 実装の成功後掃除中断は phase=committed が識別するため、この分岐に落ちるのは旧形式・不明遺物のみ）
     - manifest が存在するが**読取・パース不能**（作成途中の中断による破損） = ファイル mutation は manifest の durable 化後にのみ始まるため、退避遺物が無ければ manifest のみ削除して通常起動へ進む。退避遺物が**ある**場合は自動解消せず起動中止（fail-closed + operator 可視化）とする
     - phase 更新の canonical 一時ファイル `{db_path}.restore_manifest.tmp` は **commit 判定に使わない**（Codex 第 4 round P2-2）: canonical manifest が存在する場合の temp は未 commit の残骸として durable 削除してから当該分岐を続行する。temp 単独（canonical manifest なし）の場合も先に durable 削除し、退避遺物の有無に応じて上記「manifest なし」系の規則を適用する — temp を残したまま reconcile を完了して「遺物ゼロ」を破ること、次回 restore の原子的更新（`create_new` 等）と衝突することを禁止する
@@ -274,15 +277,32 @@ fn restore_backup(
 
   - reconcile は**冪等**に設計する: 各分岐は現在の状態のみから解消先を決め、新たな中間状態を作らない。reconcile 自身が任意の時点で再中断されても（例: 一致分岐の巻き戻し途中で退避実在集合が真部分集合に減る）、再起動後の reconcile が同じ規則で残状態を一意に解消できる
   - restore 開始時に前回の manifest（phase=active）・manifest 一時ファイル（`.restore_manifest.tmp`）・`.restore_backup` 遺物のいずれかが残存している場合、restore を開始せず Err を返す（reconcile は起動時に完了しているはずで、実行中の残存は掃除失敗の兆候。fail-closed）。**例外: phase=committed の manifest のみ** — これは「復元完了済み・監査記録の補完だけが未完」の残骸であり（補完 INSERT の持続失敗で残り得る）、fail-closed で新規 restore を永久ブロックすると DB が健全なのに復元機能が使えなくなる。新規 restore 開始時に committed manifest が残っていた場合は補完処理（`AlreadyPresent | Inserted | Failed`）を最後に一度実行し、結果が `Failed` でも `tracing::warn!` を記録して durable 削除してから restore を開始する（operator が意図した新しい復元を旧 attempt の監査補完より優先する。この経路が log 保証を best-effort にする唯一の系列 — 独立検証 round 第 2 P2 + Codex 第 7 round P2-2）
-  - reconcile 自体の失敗は起動中止（MNT-03-D4 と同じ fail-closed + operator 可視化）とし、遺物を残したまま `init_database` に進んで空 DB を作ることを禁止する
-  - reconcile は **legacy 移行判定（22 §12）より前に**実行する。restore 中断で `{db_path}` が不在の間に legacy 移行判定が走ると「新 DB 無し」と誤認して旧 CWD DB を publish し得るため、順序は reconcile → legacy 移行判定 → `init_database` で固定する
-- Why: 退避 rename 後・コピー完了前に中断すると `{db_path}` が不在になり、現行起動は `init_database` が空 DB を新規作成して実データ（退避側に無傷で存在）を隠蔽する。manifest の記録集合は (1) 「`{db_path}` を信頼してよいか」（manifest の有無）と (2) 「元名側のファイルが旧世代か attempt 生成世代か」（退避実在集合と記録集合の一致/不一致）の両方を決定論化し、全中断タイミングで解消先が一意に決まる。存在ビットのみの固定 marker（本 D5 の旧案）では (2) を判定できず、「巻き戻しで退避に無い元名を削除する」と退避途中中断の旧 WAL 実データを失い、「削除しない」と restore 成功後中断の新世代 WAL/SHM が旧 main と混在残存する — どちらの単純規則にも反例が成立する（Codex 再レビュー P1-1）。phase=committed を退避削除より前に永続化するのは、成功後の掃除中断を「main 優先」で解消するためであり、**manifest の不在を commit 判定に使うと旧形式実装（同じ固定退避名を使用）の中断残骸 — 唯一の実データを含み得る — を成功後残骸と誤認して削除する**アップグレード境界の反例が成立するため、不在は fail-closed に送る（Codex 再々レビュー P1-2）。なお「新接続確立直後〜phase=committed 永続化前」の中断だけは、完了していた復元が reconcile で旧データへ巻き戻る（不変条件には違反しない安全側の挙動。operator は復元を再実行すればよく、この挙動は受容して文書化する）
+  - reconcile 自体の失敗は起動中止（MNT-03-D4 と同じ fail-closed + operator 可視化）とし、遺物を残したまま DB の準備に進んで空 DB を作ることを禁止する
+  - reconcile は **legacy 移行判定（22 §12）より前に**実行する。restore 中断で `{db_path}` が不在の間に legacy 移行判定が走ると「新 DB 無し」と誤認して旧 CWD DB を publish し得るため、順序は reconcile → legacy 移行判定 → DB の準備（open と PRAGMA → 版の読み → migration の前の控え〈22 §25〉→ `migrate_database`）で固定する
+- Why: 退避 rename 後・コピー完了前に中断すると `{db_path}` が不在になり、現行起動は DB の準備が空 DB を新規作成して実データ（退避側に無傷で存在）を隠蔽する。manifest の記録集合は (1) 「`{db_path}` を信頼してよいか」（manifest の有無）と (2) 「元名側のファイルが旧世代か attempt 生成世代か」（退避実在集合と記録集合の一致/不一致）の両方を決定論化し、全中断タイミングで解消先が一意に決まる。存在ビットのみの固定 marker（本 D5 の旧案）では (2) を判定できず、「巻き戻しで退避に無い元名を削除する」と退避途中中断の旧 WAL 実データを失い、「削除しない」と restore 成功後中断の新世代 WAL/SHM が旧 main と混在残存する — どちらの単純規則にも反例が成立する（Codex 再レビュー P1-1）。phase=committed を退避削除より前に永続化するのは、成功後の掃除中断を「main 優先」で解消するためであり、**manifest の不在を commit 判定に使うと旧形式実装（同じ固定退避名を使用）の中断残骸 — 唯一の実データを含み得る — を成功後残骸と誤認して削除する**アップグレード境界の反例が成立するため、不在は fail-closed に送る（Codex 再々レビュー P1-2）。なお「新接続確立直後〜phase=committed 永続化前」の中断だけは、完了していた復元が reconcile で旧データへ巻き戻る（不変条件には違反しない安全側の挙動。operator は復元を再実行すればよく、この挙動は受容して文書化する）
 - Rejected alternatives: 存在ビットのみの固定 marker `{db_path}.restore_inprogress`（本 D5 の旧案。上記の世代判定不能で棄却）/ **phase なしの manifest + 「manifest なし + 退避あり = 掃除中断」規則**（本 D5 の第 2 案。アップグレード境界で旧形式残骸の唯一の実データを削除する反例で棄却 — Codex 再々レビュー P1-2）/ attempt ごとの一意 staging 名（single-instance 前提下では固定退避名 + manifest 記録集合で決定論を確保でき、staging 名の列挙・掃除の複雑さに見合わない）/ reconcile なしで「退避があれば常に戻す」（成功後の掃除中断で完了済みの復元が巻き戻り、operator の操作結果を無効化する）/ 同期巻き戻し（ステップ 8）を「存在する退避だけ戻す」軽量手順にする（部分 migration が生成した新世代 WAL/SHM を残し世代混在を作る — reconcile 一致分岐と同一手順に統合。Codex 再々レビュー P1-1）
 - 見直し契機: restore を接続 API ベース（`rusqlite::backup` 等)へ置き換えるとき、または multi-instance 対応が要件化されるとき
 5. バックアップファイルを `{db_path}` にコピー
 6. `db::init_database(db_path)` で新しい接続を作成
    - PRAGMA再設定＋マイグレーション実行が含まれる
    - 新しすぎる版の backup は差し替え後の open で拒否され、現在の DB に戻る（MNT-03-D11、22 §3.2。ステップ8の巻き戻しで `RestoreError::Recovered`）
+6a. 復元した DB の PLU の記録の 1 組（`plu_slots` の全行と、`app_settings` の 3 つの key: 最後に照合した精算回数・最後に照合した日時・次の締めを待つ印）を、ステップ 2a で読んだ復元の前の DB のものにするか、backup のまま止めるかを決めて書き、PLU の対象の商品を全部未反映に戻す（MNT-01-D13、D-176）。1 つの TX で次の順に行う。どの読み書きが失敗しても新しい接続を閉じ、ステップ 8 の巻き戻しへ進む（`RestoreError::Recovered`。復元した DB の接続を公開しない）
+   1. 復元した DB の key `plu_register_snapshot_settlement_no` を読み、下の表で行を決める（最後の行〈読めない・行の欠け〉は、復元の前の DB の key の値に依らず、ほかの行より先に当てる）。精算回数は `plu_slot_repo::parse_settlement_no` で整数にして比べる（文字列のまま比べない。前の 0 のある値と無い値は等しい）
+   2. PLU の対象の商品（`plu_target=1`）を全部 `plu_dirty=1` にする（`product_repo::mark_all_plu_targets_dirty`。下の表のどの行でも。対象が 0 件なら何も変えずに成功）。`plu_exported_at`・`updated_at`・対象でない商品は変えない
+   3. 決めた行のとおりに PLU の記録を書く
+      - 引き継ぐ行: `plu_slots` の全行（`plu_slot_repo::replace_all_slots`）と 3 つの key を、復元の前の DB と同じにする。復元の前の DB に値がある key は、その文字列をそのまま書く。値が無い key は消す（backup の照合日時・待つ印を残さない）
+      - 復元の前の DB に精算回数の key が無い行: 照合日時を消し、待つ印を書く（backup に精算回数の key が無くても書く）
+      - ほかの引き継がない行: 照合日時を消す。復元の前の DB に待つ印があれば（読めたとき）待つ印を書く。backup の待つ印は消さない
+
+   | 復元の前の DB | backup の key | 復元した DB の PLU の記録 | restore の後の書出し |
+   |---|---|---|---|
+   | 精算回数の key が無い（一度も照合していない: 新しい PC・作り直した DB。前の版から更新して最初の照合の前） | どれでも | backup のまま（照合日時は消す）。待つ印を置く | 最初に読んだ SD では照合せず、それより後の締めの SD を読むまで止まる（[33 §16.3](33-biz-plu-export-service.md) 手順 2） |
+   | key が整数 | 無い・整数として読めない・復元の前の DB 以下（等しいを含む） | 復元の前の DB の 1 組 | restore の前と同じ（復元の前の DB に照合日時があれば続けられ、無ければ次の照合まで止まる） |
+   | key が整数 | 復元の前の DB より大きい | backup のまま（照合日時は消す）。待つ印は、復元の前の DB か backup にあれば置く | 次の照合まで止まる |
+   | key が整数として読めない文字列（空文字・`i64` を超える値を含む） | どれでも | 復元の前の DB の 1 組（key はその文字列のまま。照合は今の規則〈key が読めなければ照合しない〉で止まったまま） | restore の前と同じ |
+   | 読むときに SQL の error（3 つの key・`plu_slots` のどれでも）、または `plu_slots` の番号が 217〜5000 の全件と一致しない | どれでも | backup のまま（照合日時は消す）。待つ印は、復元の前の DB か backup にあれば置く | 次の照合まで止まる |
+
+   引き継がないもの: 商品の側の列（`plu_exported_at`・`plu_target`・売価・名称。`plu_dirty` は手順 2 で決まり、復元の前の DB の値は使わない）と操作ログ。起動時の reconcile と `cleanup_committed` には足さない（ステップ 6a は `committed` の前に済むので、中断しても元の DB か、6a を終えた DB のどちらかが残る。MNT-01-D5 の不変条件のまま）
 7. 成功の場合（**committed manifest は operation_log 記録完了まで durable な pending marker として保持する** — manifest を log より先に消すと「7d INSERT 前の中断で manifest / temp / 退避が全て無く reconcile 非起動 → log 恒久欠落」の反例が成立する。Codex 第 6 round P2）:
    a. manifest の phase を `committed` へ原子的に durable 更新する（MNT-01-D5: 退避ファイル削除より前が必須。**更新失敗時は新接続を公開せず退避も削除しない** — 失敗点により「rename 前 = active 確定の Err」と「rename 後 sync 失敗 = durability 不明の unrecoverable」に分類する。D5 durability 契約 (e)）
    b. 退避ファイルを削除（`.restore_backup` ファイル群の unlink 完了後、**親 directory sync で永続化**してから次へ進む — D5 durability 契約 (d)）
@@ -293,12 +313,20 @@ fn restore_backup(
    d. manifest を durable 削除する（unlink + 親 directory sync）。**7b〜7d の失敗は復元成功を覆さない** — committed manifest を残して warn 記録、新接続を返す（次回起動の reconcile が退避掃除・log 補完・manifest 削除を冪等に再処理）。manifest unlink 成功後の親 directory sync 失敗の事後状態は「committed 残置 / absent」の二値であり、どちらも安全に収束する（D5 (e)）
    e. 新しい `DbConnection` を返す
    - 注: 7c INSERT 前に中断しても committed manifest が durable に残るため、次回起動の reconcile → 起動シーケンスが補完処理（`AlreadyPresent | Inserted | Failed` — reconcile committed 分岐の定義参照）で回収する。中断のみでは log は欠落しない。ただし補完 `Failed` が持続する障害下では best-effort（committed 例外の escape hatch で manifest が削除され得る — 詳細と fallback は reconcile committed 分岐参照）
-8. 失敗の場合（ステップ5-6でエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`init_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
+8. 失敗の場合（ステップ5-6aでエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`init_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
    a. 元名側の DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除し、親 directory sync で永続化する
    b. manifest 記録集合の退避ファイルを rename で元名へ復帰する（`{db_path}.restore_backup` → `{db_path}`、WAL / SHM も記録集合に従う）
    c. 巻き戻し完了後に manifest を durable 削除する
    d. `RestoreError::Recovered` を返す（元のDBファイルは復元済みだが、接続は呼び出し元が再確立する必要がある）
    e. 巻き戻し（8a-8b）が失敗した場合 → `RestoreError::Unrecoverable` で致命的エラー（manifest は削除しない — 次回起動の reconcile が解消する）
+
+**MNT-01-D13: restore は PLU の記録の 1 組を古い方へ戻さず、残せないときは次の照合まで書出しを止め、対象の商品を全部未反映に戻す（D-176）**
+
+- 決定: ステップ 2a・6a のとおり。(1) 復元の前の DB の PLU の記録の 1 組（`plu_slots` の全行・最後に照合した精算回数・最後に照合した日時・待つ印）を、ステップ 6a の表で復元した DB へ残す。1 組は混ぜず、全部を復元の前の DB のものにするか、backup のままにするかのどちらかにする。残した後に照合日時があれば書出しを止めない（owner の決定、repo 外の回答台帳 TD-979）。(2) 残さないときは照合日時を消して次の照合まで書出しを止める。復元の前の DB に精算回数の key が無い（新しい PC）ときは待つ印を置き、戻した後に最初に読んだ SD では照合しない（[33 §16.3](33-biz-plu-export-service.md) 手順 2。owner の決定、repo 外の回答台帳 TD-982）。すでにある待つ印は、残さない行でも外さない。(3) 復元した DB の PLU の対象の商品を全部未反映（`plu_dirty=1`）に戻す（owner の決定、repo 外の回答台帳 TD-976）。位置はどれも復元した DB の open の後・manifest を `committed` にする前で、復元した DB への読み書きの失敗は復元の失敗（ステップ 8 の巻き戻し）にする。復元の前の DB を読むときの失敗では復元を止めない
+- Why: restore は DB を backup の時点へ戻すが、レジは戻らない。PLU の記録を backup の時点へ戻すと、レジで使われている枠を空きと見て別の商品に割り当てうる（restore の前の最後の照合より古い SD で照合が成り立つ経路と、backup の後にレジへ書いた枠が空きに戻る経路）。1 組を引き継ぐと枠の表・精算回数・照合日時が restore の直前と同じなので、書出しを止める理由が無い（[33 §16.3](33-biz-plu-export-service.md) の gate が守るのは「読む前に空きを仮定しない」）。新しい PC には引き継ぐ 1 組が無く、戻した後に最初に読んだ SD の締めは、前の PC がレジへ入れた枠より前かもしれないので、その精算回数だけを覚え、それより後の締めの SD から照合する。商品の側（値段・名称・未反映の印）は backup の時点へ戻るので、レジと違う値のまま反映済みに見える商品を残さず、次の差分でレジをアプリの値にそろえる。`committed` の後には元の DB へ戻す経路が無い（7b 以降の失敗は復元の成功を覆さない）ので、失敗を戻せる位置は `committed` の前だけ
+- Rejected alternatives: 置き場と引き継ぐ形と新しい PC の待ち方の比べは D-176 の Alternatives。位置について: `committed` の後・`cleanup_committed` の中で行う（失敗しても接続を返すので、古い PLU の記録の接続を公開しうる）/ 起動時の補完（`complete_reconciled_restore`）にも足す（ステップ 6a は `committed` の前に済むので要らない。前の版の DB の照合日時は、起動と復元の open が流す migration〈[22 §24](22-mnt-migration.md) の手順 6〉が消す。owner の決定 2026-11-26、repo 外の回答台帳 TD-912）
+- Guarantee range: D-176 の Guarantee range が正本。restore の側の要点: 復元の前の DB を読むときに SQL の error が出たとき・`plu_slots` の行が欠けていたときは、読めた待つ印の外を引き継がず、引き継ぎで塞いだ 2 つの経路が残る。新しい PC への restore は引き継ぐものが無い。未反映に戻すのは印だけで、レジの中身は次の差分を CV17 でレジへ入れるまで backup の後の値のまま。書出しが止まっている間、PLU 書出しの画面が止まった理由と直し方を知らせる（33 §16.8、[67 §67.9](67-ui-plu-export.md)）
+- 見直し契機: 照合済みの記録の持ち方を変えるとき。D-176 の Revisit（新しい PC に戻した後に次の締めまで止まること・restore の直後に対象の商品が全部未反映になることが店で困るとき）
 
 **重要: 失敗時の契約**
 - `restore_backup` は失敗時に「退避復元済み」か「状態不明/未復旧」かを区別できる `Err` を返す（MNT-01-D4）。有効なDbConnectionは返さない
@@ -421,6 +449,12 @@ entry error / filename filter の production-only / test-only 分岐が存在し
 
 **追加箇所**: `src-tauri/src/lib.rs` の `run` の setup で、DB の初期化（`prepare_database`）と操作ログの自動削除（`mnt::log_manager::cleanup_old_logs`）の後、State 管理（`app.manage`）の前に `run_startup_auto_backup` を呼ぶ
 
+**migration の前の控え**（[22](22-mnt-migration.md) §25 の MNT-03-D26）: `prepare_database` の中で、版が 1 以上でアプリの最大より小さい DB は、最初の migration の前に `create_pre_migration_backup`（`create_backup` の手順に、検査の前に作業名の中の `plu_register_snapshot_at` を消す段を足したもの）で控えを作る（保存先は下の `resolve_backup_dir`。作れないか設定を読めなければ既定の `{app_data}/backups`、既定でもだめなら起動を止める）。`backup_enabled` を見ず、`cleanup_old_backups` を呼ばない。下の起動時の自動 backup はその後で、今のまま。
+
+```
+pub fn create_pre_migration_backup(conn: &DbConnection, backup_dir: &Path) -> Result<BackupResult, DbError>
+```
+
 ```
 // 自動バックアップチェック（起動時。lib.rs の run_startup_auto_backup の本体）
 // backup_dir は設定値を優先、未設定/空ならデフォルト（app_data/backups）
@@ -451,6 +485,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 
 - 決定: `get_setting` の DB error は `Err` として呼び出し元へ返し、既定ディレクトリへの fallback は「未設定または空文字」の場合に限る。本節の旧コード例（`.ok().flatten()` で両者を潰す形）は設計自体の欠陥だったため書き換えた（監査 P3-1 補強）。呼び出し元の契約:
   - lib.rs 起動時チェック: `Err` → `tracing::warn!` を記録して自動バックアップチェックをスキップし、起動は継続する
+  - lib.rs 更新の前の控え（[22](22-mnt-migration.md) §25 MNT-03-D26）: `Err` → warn して既定の `{app_data}/backups` で作る（`cleanup` を呼ばない）
   - CMD 層（settings_cmd）: `Err` → internal error として返す（既存の error 変換規約どおり）
 - Why: 設定済みの外部 backup path を DB error で読めないとき、無言で app data 配下へ fallback すると、バックアップの保存先誤認と、誤ったディレクトリに対する cleanup 実行につながる。「設定が無い」と「設定を読めない」は破壊的操作の前提として同値ではない
 - D-032（復元前強制バックアップ、break-glass 含む）との整合: 当該経路は `create_backup` 呼び出し時に DB error が internal error として伝搬する既存挙動のままで矛盾しない
@@ -510,6 +545,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 
 | 対象 | 検証内容 |
 |---|---|
+| MNT-01-D13 restore の後の PLU の記録 | ステップ 6a の表の行ごとに、返った接続の `plu_slots` の全行・3 つの key・書出しの gate を確かめる: 引き継ぐ行（`test_restore_backup_req907_carries_plu_record_set_from_current_db`）、引き継がない行と境（`test_restore_backup_req907_keeps_backup_record_and_stops_export_when_not_carried`）、読めない key・SQL の error・行の欠け（`test_restore_backup_req907_unreadable_or_incomplete_current_state_follows_dr2`）。復元した DB への読み書きを backup の中の trigger と BLOB の値で 1 つずつ失敗させると、`RestoreError::Recovered` で元の DB に戻り、復元した DB の接続を返さない（`test_restore_backup_req907_carry_write_failure_recovers`）。対象の商品だけが未反映に戻り、ほかの列は backup のまま（`test_restore_backup_req907_marks_all_plu_target_products_dirty`）。復元の前の DB に精算回数の key が無いときに照合日時が消え、精算回数は backup の値のまま（`test_restore_backup_req907_clears_snapshot_at_keeps_settlement_no`）。fixture を前の版の DB にすると、復元の open の migration が先に key を消すか trigger に当たるので、今の版で作る。restore と照合・書出しの通しは BIZ-04 の test が持つ（`src-tauri/src/biz/plu_export_service.rs` の `test_restore_*`） |
 | MNT-01-D7 作業名 | `VACUUM INTO` の失敗・検査の失敗を注入し、正式名の file が無く、作業名の file が消え、成功の操作ログが無い。作業名の削除の失敗も注入すると `tracing::warn!` で、次の `create_backup` の手順 3 が消す（中断の残りと同じ）。前回の作業名の掃除は規約に合う名前の `.partial` だけを消し、`notes.db.partial` 等を残す |
 | MNT-01-D7 公開 | 同じ名前の正式名が既にあるとき、既存の file の bytes が前後で同じで、作業名が消え、`DbError::QueryFailed`（§71.4.1）。注入した file 操作の記録で `sync_file` → 上書きしない公開 → `sync_parent` の順。sync・公開・親 directory の sync の各点の失敗で、成功の操作ログが無い |
 | MNT-01-D7 今日の判定 | 作業名 `inventory_backup_{今日}_{HHMMSS}.db.partial` だけ、または規約外の `inventory_backup_{今日}_manual.db` だけがある dir で `check_auto_backup` が backup を作る（今日の backup と数えない） |
@@ -906,7 +942,7 @@ PC の外の控えが「ある」だけでなく「戻せる」ことを、店�
 | 段 | いつ | だれ | 手順 | 合格 |
 |---|---|---|---|---|
 | 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップ画面の「控えを選んで確かめる」→ 差した媒体の `InventoryBackup` の最新の file を選ぶ（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。確かめの間は 60 秒の確認が止まる（68 UI-11b-D15）ので、結果を見たら詳細を閉じて画面を `ready` に戻す（確認が再開する）。(2) card が「差してある控え: 控え N」と今日の日時になるのを待つ（再開から 60 秒以内）。A は (1) の代わりに、差してある媒体の最新の file を選ぶ | (1)「この控えは戻せます」と、作成日時がこの媒体を前に差していた最後の日（前回の入れ替えの日。A なら前の営業日）以降で、最後の記録がその日の作業と合う。(1) で 60 秒の写しが先に済んでいた場合は、最新が今日の控えになるので、2 番目に新しい file で (1) を見る。(2) card に今日の日時と、差した媒体の札 |
-| 通しの演習 | 運用を始める前（go-live の前。関門 12 の受入とは別の日でよい）と、migration を含むアプリの更新の後 | owner | 初期投入の予行（[initial-load-runbook.md](../initial-load-runbook.md) の流れ 2）の data で、開発用の Windows で行う。流れ 2 の中のどこで流すか（取り込んだ後の手動バックアップと、その控えが媒体へ写ること）、PC の外の控えの媒体の用意、退避した data folder を戻してから流れ 2 を続けることは、関門 3 の残りの (4) の手順書が決める。それまでこの行だけでは流さない。流すときは、戻す前に商品の数を控え、アプリを閉じてアプリのデータ folder を退避し、アプリを起動して同じ PC で「控えを選んで確かめる」で媒体の最新の控えを選び、確かめの結果を見てから 2 段の確認で戻す | 戻った後の画面で、商品の数（売上のある data なら最後の営業日の売上も）が、戻す前に控えた数と合う |
+| 通しの演習 | 運用を始める前（go-live の前。関門 12 の受入とは別の日でよい）と、migration を含むアプリの更新の後 | owner | 開発用の Windows で、[initial-load-runbook.md](../initial-load-runbook.md#復元の通しの演習) の「復元の通しの演習」の手順で行う | 戻った後の画面で、商品の数（売上のある data なら最後の営業日の売上も）が、戻す前に控えた数と合う |
 | 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動 → バックアップ画面の「控えを選んで確かめる」→ 媒体の最新の控え → 確かめの結果を見る → 2 段の確認 → 戻る → **バックアップ画面の「今すぐバックアップを作成」を押す**（新しい PC の起動時の自動 backup と復元の事前バックアップは空の DB の控えで、今日の backup と数えられ、押さないと媒体へ写る最新が空の控えになる）。押す前に「現在の保存先」が新しい PC の中の folder かを見て、古い PC の path（戻した DB の `backup_path`）なら「保存先を選ぶ」で選び直す →「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。登録し直した後、「控えを選んで確かめる」で媒体の最新の控えを開き、商品の数と最後の記録の日時が戻した結果と合う（空の控えが写っていない） |
 
 - 店の PC で通しの演習（実際の復元）をしない（演習の data と PC は TD-842、D-162）: 復元は店の今のデータを控えの時点へ戻す破壊的な操作（UI-11b、D-032）で、演習のために店の記録を巻き戻さない

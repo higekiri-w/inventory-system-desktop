@@ -9,6 +9,7 @@ use crate::biz::stocktake_service::{
 };
 use crate::biz::{LastStocktakeSummary, Stocktake, StocktakeItemDetail, StocktakeProgress};
 use crate::cmd::{AppState, CmdError};
+use std::collections::HashMap;
 use tauri::State;
 
 // ---------------------------------------------------------------------------
@@ -149,7 +150,7 @@ pub fn get_stocktake_record(
     stocktake_service::get_stocktake_record(&conn, stocktake_id).map_err(CmdError::from)
 }
 
-/// 棚卸しを完了する（拒否は `stocktake_guard` の `completion_blocked`。42）
+/// 棚卸しを完了する（基準日と初期在庫の選択を受ける。拒否は `stocktake_guard` の `completion_blocked`。42）
 ///
 /// 完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 #[tauri::command]
@@ -157,6 +158,8 @@ pub fn get_stocktake_record(
 pub fn complete_stocktake(
     state: State<AppState>,
     stocktake_id: i64,
+    base_date: String,
+    initial_stock_choices: HashMap<String, bool>,
 ) -> Result<stocktake_service::StocktakeResult, CmdError> {
     let mut conn = state
         .db
@@ -165,6 +168,8 @@ pub fn complete_stocktake(
     let req = CompleteStocktakeRequest {
         stocktake_id,
         today: today(),
+        base_date,
+        initial_stock_choices,
     };
     stocktake_service::complete_stocktake(&mut conn, &req).map_err(CmdError::from)
 }
@@ -240,9 +245,9 @@ pub fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecovery
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biz::stock_ledger::settlement_support::settlement;
     use crate::cmd::CmdErrorKind;
     use crate::db::test_support::{seed_product, setup_test_db};
-    use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
 
@@ -473,13 +478,22 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_cmd_req205_completion_blocked_wire() {
-        // REQ-205 / 42・40（b1 Matrix W4）: complete_stocktake(stocktake_id) の completion_blocked の wire が完全一致
+        // REQ-205 / 42・40（b1 Matrix W4）: complete_stocktake の completion_blocked の wire が完全一致。
+        // 基準日までの精算を取り込んで settlement_pending を null に保つ（D-167 で期待を変えない）
         let (_dir, conn, stocktake_id, item_id) = setup_in_progress_stocktake();
+        settlement(&conn, 1, "2026-09-30");
+        settlement(&conn, 2, BASE);
         let app = tauri::test::mock_builder()
             .manage(app_state_for_test(conn))
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
-        let error = complete_stocktake(app.state::<AppState>(), stocktake_id).unwrap_err();
+        let error = complete_stocktake(
+            app.state::<AppState>(),
+            stocktake_id,
+            BASE.to_string(),
+            HashMap::new(),
+        )
+        .unwrap_err();
         assert_eq!(
             serde_json::to_value(&error).unwrap(),
             serde_json::json!({
@@ -506,6 +520,90 @@ mod tests {
                     "settlement_pending": null,
                 },
             })
+        );
+    }
+
+    /// 固定の基準日（開始日 2026-10-01 の前年の 12/31 以降で、PC の今日より前）
+    const BASE: &str = "2026-10-01";
+
+    #[test]
+    fn test_complete_stocktake_cmd_req205_base_date_wire() {
+        // REQ-205 / 42・40 / D-167（Test Plan T9）: complete_stocktake(stocktake_id, base_date,
+        // initial_stock_choices) の拒否の wire（商品の無い hint と initial_stock_after_base_date）と、
+        // get_stocktake_record の base_date・initial_stock_included
+        let (_dir, conn, stocktake_id, item_id) = setup_in_progress_stocktake();
+        // 基準日より後に登録した初期在庫 5 と、明細を参照する基準日の計数 5
+        conn.execute_batch(&format!(
+            "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
+                 note, created_at, business_date, phase)
+             VALUES ('COUNT-001', 'receiving', 5, 5, '初期在庫投入', '2026-10-05T09:00:00', '2026-10-05', 0);
+             INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
+                 stocktake_item_id, counted_at)
+             VALUES ('COUNT-001', 5, 'default', '{BASE}', {item_id}, '{BASE}T10:00:00');"
+        ))
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(app_state_for_test(conn))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let complete = |choices: HashMap<String, bool>| {
+            complete_stocktake(
+                app.state::<AppState>(),
+                stocktake_id,
+                BASE.to_string(),
+                choices,
+            )
+        };
+        // 形の誤りは validation
+        let error = complete_stocktake(
+            app.state::<AppState>(),
+            stocktake_id,
+            "2026-13-01".to_string(),
+            HashMap::new(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, CmdErrorKind::Validation);
+        // 精算が無く、初期在庫の選択も無い
+        let error = complete(HashMap::new()).unwrap_err();
+        let recovery = &serde_json::to_value(&error).unwrap()["stocktake_recovery"];
+        assert_eq!(
+            recovery["settlement_pending"],
+            serde_json::json!({ "missing": [], "on_or_after": BASE, "before": BASE })
+        );
+        let reasons: Vec<&serde_json::Value> = recovery["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| &target["block_reason"])
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                &serde_json::json!("settlement_pending"),
+                &serde_json::json!("initial_stock_after_base_date")
+            ]
+        );
+        // 精算を取り込み、「基準日の後に届いた」を選ぶと確定し、記録の詳細に基準日と選択が出る
+        {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().unwrap();
+            settlement(&conn, 1, "2026-09-30");
+            settlement(&conn, 2, BASE);
+        }
+        let result = complete(HashMap::from([("COUNT-001".to_string(), false)])).unwrap();
+        assert_eq!(result.total_cost, 0, "計数 5 − 外した初期在庫 5");
+        let record = serde_json::to_value(
+            get_stocktake_record(app.state::<AppState>(), stocktake_id).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["base_date"], serde_json::json!(BASE));
+        assert_eq!(
+            record["items"][0]["initial_stock_included"],
+            serde_json::json!(false)
+        );
+        assert_eq!(
+            record["items"][0]["valuation_quantity"],
+            serde_json::json!(0)
         );
     }
 

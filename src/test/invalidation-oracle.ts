@@ -132,12 +132,22 @@ export const d052InvalidationOracle = {
     queryKeys.dailySalesRoot(),
     queryKeys.monthlySalesRoot(),
   ],
-  // C26: UI_TECH_STACK §2.5 の「C26 は SD の一括取込みの成功で、C10 の 3 key と控えの prefix」から写す
+  // C26: UI_TECH_STACK §2.5 の「C26 は SD の一括取込みの成功で、C10 の 3 key と控えの prefix と、C8 の key のうち
+  // C10 と重ならないもの」から写す
   sdBulkImport: () => [
     ["daily-report-imports", "list"],
     ["daily-sales"],
     ["monthly-sales"],
     ["ej-records"],
+    queryKeys.csvImportLists(),
+    queryKeys.inventoryRecords.root(),
+    queryKeys.lowStock(false),
+    queryKeys.stockInquiryRoot(),
+    queryKeys.productList.root(),
+    queryKeys.stockMovements.root(),
+    queryKeys.productForm.root(),
+    queryKeys.stocktake.itemsRoot(),
+    queryKeys.stocktake.recheckList(),
   ],
   // C27: 同「C27 は手で選ぶ EJ の取込みの成功で、控えの prefix だけ」から写す
   ejImport: () => [["ej-records"]],
@@ -191,14 +201,8 @@ export const d052InvalidationOracle = {
     queryKeys.lowStock(false),
     queryKeys.stockInquiryRoot(),
   ],
-  pluRegisterSnapshot: () => [queryKeys.pluSlotSummary()],
+  registerSdScan: () => [queryKeys.pluSlotSummary(), queryKeys.pluDirty()],
   pluExportPrepare: () => [queryKeys.pluSlotSummary()],
-  pluBulkTarget: () => [
-    queryKeys.productList.root(),
-    queryKeys.pluDirty(),
-    queryKeys.productForm.root(),
-    queryKeys.pluSlotSummary(),
-  ],
   productPriceRevise: (productCode: string) => [
     ["product-list"],
     ["product-form", "product", { productCode }],

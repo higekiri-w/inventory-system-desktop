@@ -153,7 +153,7 @@ fn scan_register_sd(
 struct RegisterSdScanResponse {
     scan: DailyReportSdScan, // 37 §37.9
     scan_token: String,
-    plu_snapshot_skipped_older: bool, // 手順 2a。未実装（PLU の書出しの見直しの runtime、D-160 (4)）
+    plu_snapshot_skipped_older: bool, // 手順 2a（D-160 (4)）
 }
 ```
 
@@ -163,7 +163,7 @@ struct RegisterSdScanResponse {
 1. `selected_path` を BIZ-08 の `DailyReportSdSelection`（37 §37.9。`None` → `Auto`、`Some` → `Selected(PathBuf)`）にする。CMD は IO-09 の型を使わない（`src-tauri/tests/architecture_test.rs` の LAYER_RULES で cmd → io は禁止）。空文字は `CmdError.kind="validation"`。
 1a. §45.4 手順 3a と同じ取り方で `app_data_dir` を得る（D-149、BIZ-08-D11）。得られなければ error にせず `None` にする（診断 WARN）。BIZ が片付けを飛ばして `tidy_failure = Some(Other)` にし、読取りは続く（§45.4 の commit と違い、scan は写しを書かなくても読める）。`selected_path` が `Some` でも渡し、使うかは BIZ が決める（37 §37.9 手順 2a）。
 2. DB接続を取得し、BIZ-08 `scan_register_sd_daily_reports(conn, selection, PC の今日の日付, app_data_dir)` を呼ぶ。SD を読む間（窓の範囲の小さな file と照合。利用者は 1 人）は DB の Mutex を持ったままでよい。BIZ の片付け（37 §37.12）もこの中で行う（SD の書込みは数本の改名）。CMD は SD の書込みの規則を持たず（CMD-12-D1）、`DailyReportSdScan.tidy_failure`（`Option<RegisterSdTidyFailure>`、specta の enum で `"SdWrite" | "PcCopy" | "Other"`）を変えずに返す。
-2a. 成功時、同じ DB 接続を持ったまま BIZ-04 `refresh_plu_register_snapshot_from_sd(conn, &snapshot.plu_register_z004s)` を呼ぶ（PLU の占有の照合、[33 §16.3](33-biz-plu-export-service.md)、D-117 (3)）。戻り値が `SkippedOlder` のときだけ response の `plu_snapshot_skipped_older` を `true` にする（`Refreshed`・`Unchanged`・`Err` は `false`。55 UI-07-D15 (8)、D-160 (4)）。`Err` は scan の失敗にせず、`tracing::warn!` で記録して手順 3 へ進む。照合の後、`plu_register_z004s` を空にしてから手順 3 で snapshot を cache に入れる（Z004 の bytes を cache に残さない）。本手順は PLU の書出しの見直しの runtime の lane が実装する（37 §37.9 手順 10 と同じ lane）。今の実装は手順 1・1a・2・3・4 で（1a は D-149）、手順 2 の後に手順 3 へ進む。
+2a. 成功時、同じ DB 接続を持ったまま BIZ-04 `refresh_plu_register_snapshot_from_sd(conn, <snapshot.z004_files の各 file の bytes>)` を呼ぶ（PLU の占有の照合、[33 §16.3](33-biz-plu-export-service.md)、D-117 (3)）。戻り値が `SkippedOlder` のときだけ response の `plu_snapshot_skipped_older` を `true` にする（`Refreshed`・`Unchanged`・`Err` は `false`。55 UI-07-D15 (8)、D-160 (4)）。`Err` は scan の失敗にせず、`tracing::warn!` で記録して手順 3 へ進む。照合の後も `z004_files` を空にせず、手順 3 で snapshot ごと cache に入れる（§45.6c の (B)。一括取込みが同じ Z004 を使う）。
 3. 成功時、UUID の scan_token を作り、`register_sd_scan_cache` を空にしてから snapshot を入れる（同時に持つ scan は最新の 1 つだけ）。
 4. response を返す。
 
@@ -188,7 +188,7 @@ fn parse_and_validate_daily_report_from_sd(
 
 ### 45.6c 一括取込みと EJ の控えのコマンド（CMD-12-D2、D-121）
 
-`commit_register_sd_bulk_import` と `import_ej_files` は (A-1) の runtime（Plan Packet `docs/plans/2026-11-20-sd-bulk-ej-runtime-a1.md`、`src-tauri/src/cmd/daily_report_import_cmd.rs`）で、閲覧の 3 command（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`）は (A-2) の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、同じ file）で実装した。Z004 の分（下の (B)）は「Z004 を SD の一括取込みに入れる runtime（B）」で、未実装。§45.6a・§45.6b（D-111、実装済み）は変えず、scan に次を足す: (A、実装済み) BIZ-08 の scan が EJ も読み、`DailyReportSdScan` の `ej`（`RegisterSdEjSummary`）と snapshot の `ej_files`・`ej_unreadable_files` を返す（37 §37.10 の「§37.9 に足すもの」）。CMD は今どおり scan の結果を返し snapshot を cache に置くだけで、EJ を読まない。(B) §45.6a 手順 2a の後に Z004 の bytes を空にせず、相対 path つきで snapshot の `z004_files` に残す（PLU の照合は今どおり。BIZ-08 の scan は読めなかった Z004 の相対 path を `z004_unreadable_files` に返す。37 §37.10 の「§37.9 に足すもの」）。`DailyReportSdScan` の `z004_new_count`（hash が active な取込みに無い Z004 の数）と `z004_unreadable_count`（読めなかった Z004 の数）を UI のボタンの有効化に使う（どちらも 37 §37.10。同じ bytes の Z004 は BIZ が 1 つにまとめた後に数える）。32 の新契約の検査は scan では回さない（数が多めに出て、押しても何も入らない側に倒れるだけで害が無い）。
+`commit_register_sd_bulk_import` と `import_ej_files` は (A-1) の runtime（Plan Packet `docs/plans/2026-11-20-sd-bulk-ej-runtime-a1.md`、`src-tauri/src/cmd/daily_report_import_cmd.rs`）で、閲覧の 3 command（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`）は (A-2) の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、同じ file）で実装した。Z004 の分（下の (B)）は (B) の runtime（Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`、同じ file）で実装した。§45.6a・§45.6b（D-111、実装済み）は変えず、scan に次を足す: (A、実装済み) BIZ-08 の scan が EJ も読み、`DailyReportSdScan` の `ej`（`RegisterSdEjSummary`）と snapshot の `ej_files`・`ej_unreadable_files` を返す（37 §37.10 の「§37.9 に足すもの」）。CMD は今どおり scan の結果を返し snapshot を cache に置くだけで、EJ を読まない。(B) §45.6a 手順 2a の後に Z004 の bytes を空にせず、相対 path つきで snapshot の `z004_files` に残す（PLU の照合は今どおり。BIZ-08 の scan は読めなかった Z004 の相対 path を `z004_unreadable_files` に返す。37 §37.10 の「§37.9 に足すもの」）。`DailyReportSdScan` の `z004_new_count`（37 §37.10 手順 1 (b) の一括の対象の Z004 の数。取り消した分を含めて同じ hash の取込みのある file と、運用開始の前の精算の file を数えない。D-172）と `z004_unreadable_count`（読めなかった Z004 の数）を UI のボタンの有効化に使う（どちらも 37 §37.10。同じ bytes の Z004 は BIZ が 1 つにまとめた後に数える）。32 の新契約の検査は scan では回さない（数が多めに出て、押しても何も入らない側に倒れるだけで害が無い）。
 
 ```rust
 #[tauri::command(async)] // §45.4 の「実行の thread」
@@ -198,7 +198,10 @@ fn commit_register_sd_bulk_import(
     scan_token: String,
 ) -> Result<RegisterSdBulkResponse, CmdError> // 下の wire の型。37 §37.10 の内部の型から CMD が変える
 
-struct RegisterSdBulkResponse { items: Vec<RegisterSdBulkItemDto> }
+struct RegisterSdBulkResponse {
+    items: Vec<RegisterSdBulkItemDto>,
+    z004_new_count: i64, // (B) 37 の RegisterSdBulkResult.z004_new_count（処理の後に数え直した一括の対象の Z004 の残り。55 UI-07-D17 が表示を合わせる）
+}
 struct RegisterSdBulkItemDto { source: RegisterSdBulkSource, outcome: RegisterSdBulkOutcomeDto } // source は 37 の enum をそのまま公開
 // RegisterSdBulkSource と RegisterSdBulkOutcomeDto の wire は `type` で分ける tagged enum（`#[serde(tag = "type")]`。
 // 中身のある variant は field をその object に並べる。例 `{ "type": "Failed", "kind": "internal", "message": "…" }`）
@@ -233,8 +236,8 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 **処理ステップ（`commit_register_sd_bulk_import`）**:
 1. scan_token の UUID の形を検証し、`register_sd_scan_cache` から snapshot を取る。無い・30 分超は §45.6b 手順 2 と同じ kind・文。
 2. `app_data_dir` を §45.4 手順 3a と同じく取る。
-3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, app_data_dir)` を呼ぶ。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
-4. 成功の後、UI が D-052 の C26（`src/lib/invalidation-contract.ts` の `sdBulkImport`。日報の取込みの C10 の 3 key と、控えの query の prefix `queryKeys.ejRecords.root()`〈`["ej-records"]`。UI-09c の日の一覧・番号で探す・控えの文の query をこの下に置く〉）を無効にする（UI-07-D17。今の契約は [UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。(B) の後は Z004 の取込みの対象（D-052 の product / list / detail）も足す。snapshot は消さない（やり直しで同じ token を使える。確定済みの項目は飛ばされる。BIZ-08-D7）。
+3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, app_data_dir, PC の今日の日付)` を呼ぶ（今日は 32 の知らせに使う。37 §37.10）。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
+4. 成功の後、UI が D-052 の C26（`src/lib/invalidation-contract.ts` の `sdBulkImport`。日報の取込みの C10 の 3 key と、控えの query の prefix `queryKeys.ejRecords.root()`〈`["ej-records"]`。UI-09c の日の一覧・番号で探す・控えの文の query をこの下に置く〉）を無効にする（UI-07-D17。今の契約は [UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。(B) で Z004 の確定（D-052 の C8 `csvImportCommit`）の key のうち C10 と重ならないものを C26 に足した（hook からの無効化は C26 の 1 回のまま）。snapshot は消さない（やり直しで同じ token を使える。確定済みの項目は飛ばされる。BIZ-08-D7）。
 
 **処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。成功の後に UI が無効にするのは D-052 の C27（`invalidationContract.ejImport`。控えの prefix `queryKeys.ejRecords.root()` だけで、日報・在庫・売上を変えない。[UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。
 
@@ -288,3 +291,4 @@ SPEC-SDI-D3を実装する同一commitでは `#[specta::specta]` と `specta::Ty
 | 2026-11-19 | 仕様の見直しの POS の取込みの群（docs、AI の調べ 2026-11-19、TD-774・814） | §45.6a 手順 2a・§45.6c の「SD 直読みの runtime が実装する」を実装済みの形にした |
 | 2026-11-20 | sd-bulk-ej-runtime-a1（実装、PR #294） | §45.6c の `commit_register_sd_bulk_import`・`import_ej_files` を `#[tauri::command(async)]` で実装し（§45.4 の「実行の thread」にも足した）、proposed の注記を外した。閲覧の 3 command と Z004 の分には未実装の印を残した。wire の tagged enum（`type`）と、(A-1) の invalidation（`dailyReportImport` だけ。控えの key は (A-2)）を書いた。 |
 | 2026-11-25 | ej-receipts-a2（実装、PR #305） | §45.6c の閲覧の 3 command を `#[tauri::command(async)]` で実装し（§45.4 の「実行の thread」に理由を書いた）、(A-2) の未実装の印を外した。手順 4 と `import_ej_files` の成功の後の invalidation を、UI_TECH_STACK §2.5 の D-052 の C26・C27 を指す文に置き換えた（[Plan Packet](../plans/2026-11-24-ej-receipts-a2.md)）。 |
+| 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | §45.6a 手順 2a を、照合に `z004_files` の bytes を渡し、照合の後も Z004 を cache に残す形にした。§45.6c の (B) の未実装の印を外し、`z004_new_count` の数え方を 37 §37.10 手順 1 (b) の一括の対象（D-172）に、`RegisterSdBulkResponse` に `z004_new_count`、手順 3 に PC の今日、手順 4 に C26 へ足した C8 の key を書いた（[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |

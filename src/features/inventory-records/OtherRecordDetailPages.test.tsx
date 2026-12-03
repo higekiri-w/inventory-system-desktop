@@ -6,8 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "@/lib/bindings";
 import type {
   ManualSaleRecordDetail,
+  MovementRecord,
   ReceivingRecordDetail,
   ReturnRecordDetail,
+  ReturnRecordDetailItem,
 } from "@/lib/bindings";
 import { renderWithRouter } from "@/test/render-with-router";
 import { ManualSaleRecordDetailPage } from "./ManualSaleRecordDetailPage";
@@ -89,7 +91,6 @@ function makeReturnDetail(): ReturnRecordDetail {
     id: 22,
     return_type: "exchange",
     return_date: "2026-06-27",
-    register_processed: false,
     receipt_image_path: "receipts/20260627.png",
     note: "サイズ交換",
     status: "active",
@@ -105,23 +106,69 @@ function makeReturnDetail(): ReturnRecordDetail {
         stock_unit: "pcs",
         direction: "in",
         quantity: 1,
+        register_processed: false,
       },
     ],
-    movements: [
-      {
-        id: 201,
-        product_code: "RTN-001",
-        movement_type: "return",
-        quantity: 1,
-        stock_after: 6,
-        reference_type: "return_record",
-        reference_id: 22,
-        source: { label: "返品・交換 #22", route: "/inventory/return/records/22" },
-        note: null,
-        created_at: "2026-06-27T10:00:00",
-      },
-    ],
+    movements: [returnMovement("RTN-001", 1)],
   };
+}
+
+function returnMovement(productCode: string, quantity: number): MovementRecord {
+  return {
+    id: 201,
+    product_code: productCode,
+    movement_type: "return",
+    quantity,
+    stock_after: 6,
+    reference_type: "return_record",
+    reference_id: 22,
+    source: { label: "返品・交換 #22", route: "/inventory/return/records/22" },
+    note: null,
+    created_at: "2026-06-27T10:00:00",
+  };
+}
+
+function returnItem(
+  productCode: string,
+  direction: ReturnRecordDetailItem["direction"],
+  registerProcessed: boolean,
+): ReturnRecordDetailItem {
+  return {
+    ...makeReturnDetail().items[0],
+    product_code: productCode,
+    direction,
+    register_processed: registerProcessed,
+  };
+}
+
+// 明細の表の行ごとの [商品コード, 方向, レジで読んだか, 在庫の反映]
+function returnItemCells() {
+  const section = screen.getByRole("heading", { name: "明細" }).closest("section");
+  if (section === null) throw new Error("expected section");
+  const table = within(section).getByRole("table");
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent),
+  ).toEqual([
+    "商品コード",
+    "商品名",
+    "部門",
+    "方向",
+    "数量",
+    "レジで読んだか",
+    "在庫の反映",
+    "在庫変動",
+  ]);
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => {
+      const cells = within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+      return [cells[0], cells[3], cells[5], cells[6]];
+    });
 }
 
 function makeManualSaleDetail(): ManualSaleRecordDetail {
@@ -228,16 +275,17 @@ describe("other inventory record detail pages (REQ-201 / REQ-202 / REQ-203 / REQ
     },
   );
 
-  it("REQ-202: 返品・交換詳細にレジでの戻し方、レシート有無、方向付き明細を表示する", async () => {
+  it("REQ-202 / UI-03-D25 (U6): 返品・交換詳細にレシート有無、方向・行の答え・在庫の反映付きの明細を表示し、header に記録ごとの答えは無い", async () => {
     mockGetReturnRecord.mockResolvedValue({ status: "ok", data: makeReturnDetail() });
 
     renderWithClient(<ReturnRecordDetailPage recordId={22} />);
 
     expect(await screen.findByRole("heading", { name: "返品・交換 #22" })).toBeInTheDocument();
     expect(screen.getByText("交換")).toBeInTheDocument();
-    // UI-03-D23 (U6): 記録の値は false を「バーコードなし」で出す
-    expect(screen.getByText("レジでの戻し方")).toBeInTheDocument();
-    expect(screen.getByText("バーコードなし")).toBeInTheDocument();
+    expect(screen.queryByText("レジでの戻し方")).not.toBeInTheDocument();
+    expect(returnItemCells()).toEqual([
+      ["RTN-001", "戻り（在庫+）", "読んでいない", "この保存で反映"],
+    ]);
     expect(screen.getByText("レシート画像")).toBeInTheDocument();
     expect(screen.getByText("添付あり")).toBeInTheDocument();
     const noteRegion = screen.getByRole("region", { name: "備考" });
@@ -246,20 +294,78 @@ describe("other inventory record detail pages (REQ-201 / REQ-202 / REQ-203 / REQ
     expect(screen.getByText("返品テスト商品")).toBeInTheDocument();
   });
 
-  it("REQ-202 / UI-03-D23 (U6): バーコードで戻した記録で在庫変動が 0 件なら、Z004 の取込みで戻ることを示す", async () => {
+  it("REQ-202 / UI-03-D25 (U6): 有効な記録の行の反映は、movement の商品コードと数量の符号から行ごとに決める", async () => {
     const detail = makeReturnDetail();
-    detail.register_processed = true;
+    detail.items = [
+      { ...returnItem("RTN-A", "in", true), id: 1 },
+      { ...returnItem("RTN-A", "out", false), id: 2 },
+      { ...returnItem("RTN-C", "in", true), id: 3 },
+      // 保存の契約では起きない食い違い: 「読んでいない」の渡しの行に、符号の合わない movement だけがある
+      { ...returnItem("RTN-B", "out", false), id: 4 },
+    ];
+    detail.movements = [
+      { ...returnMovement("RTN-A", -1), id: 201 },
+      { ...returnMovement("RTN-C", 1), id: 202 },
+      { ...returnMovement("RTN-B", 1), id: 203 },
+    ];
+    mockGetReturnRecord.mockResolvedValue({ status: "ok", data: detail });
+
+    renderWithClient(<ReturnRecordDetailPage recordId={22} />);
+
+    expect(await screen.findByRole("heading", { name: "返品・交換 #22" })).toBeInTheDocument();
+    expect(returnItemCells()).toEqual([
+      ["RTN-A", "戻り（在庫+）", "読んだ", "取込みで反映"],
+      ["RTN-A", "渡し（在庫-）", "読んでいない", "この保存で反映"],
+      ["RTN-C", "戻り（在庫+）", "読んだ", "この保存で反映"],
+      [
+        "RTN-B",
+        "渡し（在庫-）",
+        "読んでいない",
+        "この記録の在庫変動が見つかりません（商品別の在庫変動履歴で確かめてください）",
+      ],
+    ]);
+  });
+
+  it("REQ-202 / UI-03-D25 (U6): 有効な記録で在庫変動が 0 件なら、答えに依らない説明を出し、読んだ行は取込みで反映", async () => {
+    const detail = makeReturnDetail();
+    detail.items = [returnItem("RTN-001", "in", true)];
     detail.movements = [];
     mockGetReturnRecord.mockResolvedValue({ status: "ok", data: detail });
 
     renderWithClient(<ReturnRecordDetailPage recordId={22} />);
 
-    expect(await screen.findByText("バーコードで戻した")).toBeInTheDocument();
-    expect(screen.getByText("関連する在庫変動がありません")).toBeInTheDocument();
+    expect(await screen.findByText("関連する在庫変動がありません")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "レジでバーコードを読んで戻した記録で、どの商品も売上データ（Z004）の取込みで在庫に戻ります",
+        "この記録の保存で動いた在庫はありません。明細ごとの反映は明細の表で読めます",
       ),
+    ).toBeInTheDocument();
+    expect(returnItemCells()).toEqual([["RTN-001", "戻り（在庫+）", "読んだ", "取込みで反映"]]);
+  });
+
+  it("REQ-202 / REQ-208 / UI-03-D25 (U6): 取消済みの記録は反映の列を「—」にし、既存の取消の表示に任せる", async () => {
+    const detail = makeReturnDetail();
+    detail.items = [
+      { ...returnItem("RTN-A", "in", true), id: 1 },
+      { ...returnItem("RTN-B", "in", false), id: 2 },
+    ];
+    detail.status = "canceled";
+    detail.canceled_at = "2026-06-28T09:00:00";
+    detail.cancel_reason = "合成の取消の理由";
+    detail.movements = [];
+    mockGetReturnRecord.mockResolvedValue({ status: "ok", data: detail });
+
+    renderWithClient(<ReturnRecordDetailPage recordId={22} />);
+
+    expect(await screen.findByRole("heading", { name: "返品・交換 #22" })).toBeInTheDocument();
+    expect(returnItemCells()).toEqual([
+      ["RTN-A", "戻り（在庫+）", "読んだ", "—"],
+      ["RTN-B", "戻り（在庫+）", "読んでいない", "—"],
+    ]);
+    expect(screen.queryByText("取込みで反映")).not.toBeInTheDocument();
+    expect(screen.getByText("合成の取消の理由")).toBeInTheDocument();
+    expect(
+      screen.getByText("取り消したので、この記録は在庫を動かしていません"),
     ).toBeInTheDocument();
   });
 

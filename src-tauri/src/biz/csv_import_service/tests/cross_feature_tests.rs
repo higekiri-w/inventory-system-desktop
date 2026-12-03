@@ -158,8 +158,9 @@ impl World {
                 let register_processed = matches!(operation, Operation::RegisterProcessedReturn);
                 let request = serde_json::from_value(json!({
                     "idempotency_key":key, "return_type":"return", "return_date":DATE,
-                    "register_processed":register_processed, "receipt_image_path":null, "note":null,
-                    "items":[{"product_code":CODES[0],"direction":"in","quantity":1}]
+                    "receipt_image_path":null, "note":null,
+                    "items":[{"product_code":CODES[0],"direction":"in","quantity":1,
+                        "register_processed":register_processed}]
                 }))
                 .unwrap();
                 assert!(
@@ -167,6 +168,8 @@ impl World {
                         .unwrap()
                         .created
                 );
+                // この保存で動かさないのは、行の答えが「読んだ」で、Z004 の取込みが在庫を動かす商品
+                // （CODES[0]。`Model::csv` の `sku == 0` と同じ商品）の行だけ（D-182 (2)）
                 if !register_processed {
                     self.model.stock[0] += 1;
                 }
@@ -528,11 +531,18 @@ impl TemporalWorld {
     fn act(&mut self, action: Temporal) -> Option<String> {
         match action {
             Temporal::Start => {
-                self.stocktake = Some(
-                    stocktake_service::start_stocktake(self.world.conn_mut())
-                        .unwrap()
-                        .stocktake_id,
-                );
+                let stocktake_id = stocktake_service::start_stocktake(self.world.conn_mut())
+                    .unwrap()
+                    .stocktake_id;
+                // 開始日を DATE の年に揃える（実時計のままだと年が変わると基準日の下限が DATE より後になる。D-167）
+                self.world
+                    .conn()
+                    .execute(
+                        "UPDATE stocktakes SET started_at = '2026-09-01T09:00:00' WHERE id = ?1",
+                        [stocktake_id],
+                    )
+                    .unwrap();
+                self.stocktake = Some(stocktake_id);
             }
             Temporal::Count => self.save(false),
             Temporal::Recount => self.save(true),
@@ -585,6 +595,8 @@ impl TemporalWorld {
                     &stocktake_service::CompleteStocktakeRequest {
                         stocktake_id,
                         today: DATE.to_string(),
+                        base_date: DATE.to_string(),
+                        initial_stock_choices: Default::default(),
                     },
                 );
                 match result {

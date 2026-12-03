@@ -1,5 +1,10 @@
-import type { DailyReportSdScan, RegisterSdBulkResponse } from "@/lib/bindings";
-import type { DailyReportImportAction, DailyReportImportState, DailyReportSdOrigin } from "./types";
+import type { RegisterSdBulkResponse } from "@/lib/bindings";
+import type {
+  DailyReportImportAction,
+  DailyReportImportState,
+  DailyReportSdOrigin,
+  DailyReportSdScanView,
+} from "./types";
 
 /** SD の一覧の状態（UI-07-D15 (4)・(5)） */
 function sdList(origin: DailyReportSdOrigin): DailyReportImportState {
@@ -8,13 +13,14 @@ function sdList(origin: DailyReportSdOrigin): DailyReportImportState {
 
 /**
  * 一括の応答を同じ scan の表示に畳む（55 UI-07-D17。読み直さない。UI-07-D15 (6) と同じく CMD の snapshot は替えない）:
- * 入った日報の束を取込み済みに、EJ が入れば EJ の数を結果の数に（新しい控えは 0）。
+ * 入った日報の束を取込み済みに、EJ が入れば EJ の数を結果の数に（新しい控えは 0）、Z004 の数を処理の後に数え直した
+ * 結果の数に（Z004 だけを全部取り込んだ直後に押せて空の結果になるのを防ぐ）。
  * 次の一括は畳んだ scan を引き継ぐので、印は累積する
  */
 function foldBulkResponse(
-  scan: DailyReportSdScan,
+  scan: DailyReportSdScanView,
   response: RegisterSdBulkResponse,
-): DailyReportSdScan {
+): DailyReportSdScanView {
   const imported = new Set(
     response.items.flatMap((item) =>
       item.source.type === "DailyReport" && item.outcome.type === "ImportedDailyReport"
@@ -38,6 +44,7 @@ function foldBulkResponse(
           unreadable_file_count: ej.unreadable_files.length,
         }
       : scan.ej,
+    z004_new_count: response.z004_new_count,
   };
 }
 

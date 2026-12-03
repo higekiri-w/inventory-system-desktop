@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import type {
   DailyReportImportResult,
   DailyReportPreviewData,
-  DailyReportSdScan,
   RegisterSdBulkResponse,
 } from "@/lib/bindings";
 import type { InvokeError } from "@/lib/invoke";
+import { canBulkImport } from "./components/SdBulkImport";
 import { dailyReportImportReducer } from "./reducer";
-import type { DailyReportImportState, DailyReportSdOrigin } from "./types";
+import type { DailyReportImportState, DailyReportSdOrigin, DailyReportSdScanView } from "./types";
 
 const preview = {} as DailyReportPreviewData;
 const result = {} as DailyReportImportResult;
@@ -95,10 +95,13 @@ describe("dailyReportImportReducer REQ-401", () => {
 });
 
 // UI-07-D15 (4)〜(6)（D-111）: SD から来たことの持ち越しと一覧へ戻る遷移
-const scan: DailyReportSdScan = {
+const scan: DailyReportSdScanView = {
+  plu_snapshot_skipped_older: false,
   volume_label: "E:",
   scanned_from: "2026-02-20",
   skipped_unknown_count: 0,
+  z004_new_count: 0,
+  z004_unreadable_count: 0,
   tidy_failure: null,
   ej: null,
   candidates: [
@@ -232,15 +235,34 @@ describe("dailyReportImportReducer UI-07-D15 REQ-401", () => {
     expect(dailyReportImportReducer(manualResult, { type: "back_to_sd_list" })).toBe(manualResult);
   });
 
+  it("REQ-401 U1 / UI-07-D17 (B)（K3）: bulk_succeeded replaces z004_new_count with the recounted value, so a Z004-only scan is no longer importable", () => {
+    const z004Only: DailyReportSdScanView = {
+      ...scan,
+      candidates: scan.candidates.map((candidate) => ({ ...candidate, status: "Imported" })),
+      z004_new_count: 2,
+    };
+    expect(canBulkImport(z004Only)).toBe(true);
+    const folded = dailyReportImportReducer(
+      dailyReportImportReducer(
+        { status: "sd_list", scan: z004Only, scanToken: "scan-token" },
+        { type: "bulk_started" },
+      ),
+      { type: "bulk_succeeded", response: { items: [], z004_new_count: 0 } },
+    );
+    if (folded.status !== "bulk_result") throw new Error("not bulk_result");
+    expect(folded.scan.z004_new_count).toBe(0);
+    expect(canBulkImport(folded.scan)).toBe(false);
+  });
+
   it("REQ-401 / UI-07-D17（closure round 2 #1）: bulk_succeeded folds the response into the same scan, and the next bulk accumulates", () => {
-    const withEj: DailyReportSdScan = {
+    const withEj: DailyReportSdScanView = {
       ...scan,
       ej: { new_count: 4, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
     };
     const bulk = (from: DailyReportImportState, items: RegisterSdBulkResponse["items"]) =>
       dailyReportImportReducer(dailyReportImportReducer(from, { type: "bulk_started" }), {
         type: "bulk_succeeded",
-        response: { items },
+        response: { items, z004_new_count: 0 },
       });
     const daily = (key: string): RegisterSdBulkResponse["items"][number]["source"] => ({
       type: "DailyReport",

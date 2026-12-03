@@ -32,6 +32,7 @@ pub use rollback::rollback_daily_report_import;
 #[allow(unused_imports)]
 pub use scan::scan_register_sd_daily_reports;
 
+use crate::biz::csv_import_service::ImportResult;
 use crate::biz::BizError;
 use crate::io::daily_report_parser::DailyReportSourceKind;
 use serde::Serialize;
@@ -192,6 +193,10 @@ pub struct DailyReportSdScan {
     pub tidy_failure: Option<RegisterSdTidyFailure>,
     /// EJ の数（37 §37.10 の「§37.9 に足すもの」(A)）。snapshot の ej_files と ej_unreadable_files がどちらも空なら None
     pub ej: Option<RegisterSdEjSummary>,
+    /// snapshot の z004_files のうち一括の対象の数（37 §37.10 手順 1 (b) の判定。一括が項目にする file と同じ関数で数える）
+    pub z004_new_count: i64,
+    /// snapshot の z004_unreadable_files の数
+    pub z004_unreadable_count: i64,
 }
 
 /// scan の EJ の数（37 §37.10）。55 UI-07-D17 のボタンの条件と一覧の文
@@ -216,8 +221,10 @@ pub struct SdSourceFile {
 /// 37 §37.10 一括取込みの結果（BIZ の内部の型。wire は CMD-12 の RegisterSdBulkResponse）
 #[derive(Debug)]
 pub struct RegisterSdBulkResult {
-    /// 処理の順（日報 → EJ）。止まったかは Failed の item の有無で決まる
+    /// 処理の順（日報 → Z004 → EJ）。止まったかは Failed の item の有無で決まる
     pub items: Vec<RegisterSdBulkItem>,
+    /// 処理の後に、scan と同じ判定で数え直した snapshot の z004_files の一括の対象の残りの数（UI-07-D17 の表示を合わせる）
+    pub z004_new_count: i64,
 }
 
 #[derive(Debug)]
@@ -234,6 +241,11 @@ pub enum RegisterSdBulkSource {
         candidate_key: String,
         report_date: Option<String>,
     },
+    /// 1 本の Z004。settlement_date は parse_z004 が Ok の file の精算日（YYYY-MM-DD）、ほかは None
+    Z004 {
+        sd_relative_path: String,
+        settlement_date: Option<String>,
+    },
     /// EJ の file 全部で 1 項目
     Ej,
 }
@@ -241,6 +253,8 @@ pub enum RegisterSdBulkSource {
 #[derive(Debug)]
 pub enum RegisterSdBulkOutcome {
     ImportedDailyReport(DailyReportImportResult),
+    /// 32 の確定の結果（知らせと要再確認の一覧を含む）
+    ImportedZ004(ImportResult),
     /// 新しい記録が 0 件でも ImportedEj（件数で示す）
     ImportedEj(EjImportResult),
     /// 業務の検査で取り込まない。message は BIZ の固定の文のまま
@@ -299,6 +313,11 @@ pub struct DailyReportSdScanSnapshot {
     pub ej_files: Vec<SdSourceFile>,
     /// bytes を得られなかった EJ の file 名（相対 path の最後の要素）
     pub ej_unreadable_files: Vec<String>,
+    /// 窓の中の Z004（§37.9 手順 10。形の検査を通った分を同じ bytes で 1 つにまとめた後）。
+    /// PLU の占有の照合と一括取込みの両方が使う
+    pub z004_files: Vec<SdSourceFile>,
+    /// 手順 10 で bytes を得られなかった・形の外れた Z004 の相対 path（まとめずに 1 本ずつ）
+    pub z004_unreadable_files: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

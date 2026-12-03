@@ -21,6 +21,9 @@ src-tauri/src/
     schema_v13.rs -- 振替の種類と振替の記録の表（§21 の vT。先に merge する側が小さい番号を取る、§21）
     schema_v14.rs -- EJ の記録の文の表（§22 の vE）
     schema_v15.rs -- 入出庫の記録の取消の列と手動販売の売上の結び（§23 の vC）
+    schema_v16.rs -- PLU の枠の表の作り直し（§24 の vP）
+    schema_v17.rs -- 棚卸しの基準日と初期在庫の選択の列（§26 の vK）
+    schema_v18.rs -- 返品・交換の「レジで読んだか」を明細へ移す（§27 の vR）
 ```
 
 ### 3.2 migrate
@@ -66,7 +69,7 @@ fn migrate(conn: &DbConnection) -> Result<(), DbError>
 - 決定: `migrate` は最初の処理として、渡された同じ接続で DDL を発行せずに版を読み（step 1）、`migrations()` の最大 version より新しければ `DbError::SchemaNewerThanApp { db_version, app_max }` を返す（step 2）。比較は DB に論理的な書込みをする処理（`schema_versions` の `CREATE TABLE IF NOT EXISTS` 等の DDL、migration の BEGIN、`schema_versions` の INSERT）よりも前に置く。`configure_database` の PRAGMA（`journal_mode = WAL` を含む）の順は変えず、読取りをその前へ動かさない
 - 何を書かないか: DB の論理内容（表・行）・`schema_versions`・操作ログ・自動バックアップ。起動では操作ログの削除・起動時の自動バックアップ・復元後処理の補完が `prepare_database` の後にあるため、拒否すればどれも走らない。起こり得る物理的な書込みは SQLite の open / close によるもの（残った `-wal` の取込みと `-wal` / `-shm` の消去〈checkpoint〉と、rollback-journal mode の file〈`VACUUM INTO` で作った backup を復元した直後、legacy 移行の出力〉の `journal_mode` の header の書換え）で、どちらも論理内容を変えない
 - 同じ接続で DDL の前に読む理由: 別の read-only 接続は DB file が無い初回起動で開けない。同じ接続なら `schema_versions` が無い DB を版 0 と読み、最新版まで migrate できる。`schema_versions` が無いときだけ版 0 とし、その他の読取り失敗を版 0 に倒さない（新しすぎる DB を空の DB と誤認して書き込まないため）
-- 起動の文言: lib.rs は `SchemaNewerThanApp` だけを `StartupDatabaseError::SchemaNewerThanApp` へ写し、§12.4 の固有の文言で dialog を出して setup を Err で終える。`DatabaseInit` の「再起動してもう一度」は再起動で直らないため文言を分ける。他の init 失敗は `DatabaseInit` のまま
+- 起動の文言: lib.rs は `SchemaNewerThanApp` だけを `StartupDatabaseError::SchemaNewerThanApp` へ写し、§12.4 の固有の文言で dialog を出して setup を Err で終える。`DatabaseInit` の「再起動してもう一度」は再起動で直らないため文言を分ける。他の init 失敗は `DatabaseInit` のまま。起動は 版の読み → migration の前の控え（§25 の MNT-03-D26。版が 1 以上で app_max より小さいときだけ）→ `migrate` の順で、新しすぎる DB では控えを作らずに `migrate` の step 2 が拒む
 - 復元への波及: 復元は差し替えた file を `open_existing_database`（= `configure_database` → `migrate`）で開くため、新しすぎる版の backup は差し替え後の open で拒否され、既存の「開けなければ現在の DB に戻す」経路で `RestoreError::Recovered` になる（71 §71.7）。restore の中に版の事前検査は足さない（同じ判定の二重化）。復元の前の確かめ（71 §71.12 `inspect_backup`、MNT-01-D9、D-114 で 2026-10-07 に追加）は step 1 の版の読取り（`read_current_version_without_ddl`）を同じ関数として共有し、利用者への固有の文言と、確認の手順へ進む前の停止だけを受け持つ。差し替え後の open の拒否は最後の守りとして残る
 - 回復: 新しい版のアプリを入れ直せば、拒否された DB はそのまま開ける（論理内容は不変）
 - Why: 旧版のアプリが新しい DB に書くと、旧版の知らない列・表・制約を無視した書込みでデータを傷める。書込みの前に止めるのが最も安全
@@ -155,7 +158,7 @@ COMMIT
 
 **backfill の判定範囲**: JAN/EAN-13 チェックディジット検証は SQL で行わない。チェックディジット不正は BIZ-04 prepare の「要修正」バケット（PluExcludedReason::InvalidCheckDigit）がアプリ側で捕捉する。
 
-**廃番商品の扱い**: backfill は廃番商品を plu_target=0 にする（レジ登録対象に戻さない）。廃番切替時に plu_target を自動で 0 にするかは、スロット解放と不可分のため PLUスロット永続割当の設計で決めるとした。今の正本は [30 §4.5](30-biz-product-service.md) の手順 4（廃番化は `plu_target=0` も同時に更新する）と、枠の扱いの [33 §16.6](33-biz-plu-export-service.md)（BIZ-04-D6、D-117 (1)。枠を解放しない形の runtime は backlog の「PLU の書出しの見直しの runtime」）。
+**廃番商品の扱い**: backfill は廃番商品を plu_target=0 にする（レジ登録対象に戻さない）。廃番切替時に plu_target を自動で 0 にするかは、スロット解放と不可分のため PLUスロット永続割当の設計で決めるとした。今の正本は [30 §4.5](30-biz-product-service.md) の手順 4（廃番化は `plu_target=0` も同時に更新する）と、枠の扱いの [33 §16.6](33-biz-plu-export-service.md)（BIZ-04-D6、D-117 (1)。枠を解放しない形の runtime は §24 の migration と同じ lane で入れた）。
 
 ## 11. MNT-03 追加: migration v4（日報取込みテーブル）
 
@@ -268,6 +271,7 @@ operator 文言の固定部は次のとおりで、いずれも末尾に改行�
 | 保存場所作成 | アプリのデータ保存場所を作成できなかったため、起動を中止しました。ディスクの空き容量を確認し、パソコンを再起動してもう一度お試しください。繰り返し失敗する場合は管理者へ連絡してください。 |
 | `DatabaseInit` | データベースの準備に失敗したため、起動を中止しました。アプリを再起動してもう一度お試しください。繰り返し失敗する場合は診断ログ（アプリのデータフォルダ内）を添えて管理者へ連絡してください。 |
 | `SchemaNewerThanApp`（MNT-03-D11） | このデータは、より新しい版のアプリで使われています。この版のアプリで書き込むとデータを傷めるおそれがあるため、起動を中止しました（データは変更していません）。新しい版のアプリを入れ直してから起動してください。わからない場合は管理者へ連絡してください。 |
+| `PreMigrationBackup`（MNT-03-D26、§25） | 更新の前の控え（バックアップ）を作れなかったため、起動を中止しました。今回の起動では、データの形を新しい版に切り替える作業を始めていません。試した保存先と理由: {保存先ごとに「場所（理由）」を ・ でつなぐ}。バックアップ用の USB メモリを外しているなら、その USB メモリを差してからもう一度起動してください。表示された理由が空き不足なら、その保存先の空きを作ってからもう一度起動してください。それ以外のときは、この画面の内容を添えて管理者へ連絡してください。 |
 | `.run()` | アプリを起動できませんでした。アプリを再起動してもう一度お試しください。繰り返し失敗する場合は管理者へ連絡してください。 |
 
 - 正常起動では fatal 文言生成・dialog 表示を呼ばない。既存 RestoreReconcile / LegacyMigration の MNT-03-D4 文言と順序は変更しない
@@ -306,7 +310,7 @@ fixture / 注入の必須条件は 71 §71.10「fixture / 注入の必須条件�
 4. row count、範囲端、既定 status を同一 transaction 内で検証し、失敗時は §3.2 / MNT-03-D1 に従って rollback する。
 5. schema_versions に v5 を記録して commit する。v3 の `plu_target` backfill と v4 の日報 table は変更しない。
 
-v5 は適用済みの履歴として残す。D-117（2026-10-16）の後の表（status の 4 値、`released_at` を外す、partial UNIQUE を `reserved` / `active` だけ、既存の `release_pending` を `external`）は、D-117 の runtime の lane が足す migration で作る（手順は [db-design/plu-tables.md](../db-design/plu-tables.md) の「migration（D-117、runtime の lane）」。番号と本節への追記はその lane が行う）。
+v5 は適用済みの履歴として残す。D-117（2026-10-16）の後の表（status の 4 値、`released_at` を外す、partial UNIQUE を `reserved` / `active` だけ、既存の `release_pending` を `external`）は、§24 の migration（vP、MNT-03-D25）が作る。
 
 ## 14. MNT-03 追加: migration v6（suppliers.updated_at）
 
@@ -399,18 +403,18 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 2. アプリを止める（窓を全部閉じ、プロセスが残っていないことを確かめる）
 3. 日付の付いた folder を 1 つ作り、次を消さずにそこへ移す（元の場所ごとに sub folder を分け、どこから来たかが分かるようにする）: アプリの data の folder（`com.inventory-system.desktop` の名前の folder の全部）を丸ごと、アプリを起動する方法（ショートカット、exe の直接の起動）ごとの作業フォルダにある旧 DB 一式、手順 1 で控えた backup の保存先の中の backup の file（残すと、後で同じ保存先を設定したときに復元の画面に出る）、用意した USB メモリそれぞれの `InventoryBackup` の folder を丸ごと（残すと、同じ媒体を用意し直したときに古い写しが媒体に残り、控えを選ぶ画面で選べる。持ち帰っていて手元に無い媒体は、用意し直す前に同じく移す）
 4. 移した元の場所に、アプリの data の folder と作業フォルダの旧 DB が残っていないことを確かめる
-5. 新しい版のアプリを起動する。アプリの data の folder は無いので作られ（`src-tauri/src/lib.rs` の `run` の `StartupFailureKind::CreateAppDataDir`）、復元の遺物が無いので reconcile は何もせず、DB も作業フォルダの旧 DB も無いので取込みは起きず（`migrate_legacy_db` は `Ok(false)`）、`init_database` が空の DB を作り、v1 から vB までが当たる
+5. 新しい版のアプリを起動する。アプリの data の folder は無いので作られ（`src-tauri/src/lib.rs` の `run` の `StartupFailureKind::CreateAppDataDir`）、復元の遺物が無いので reconcile は何もせず、DB も作業フォルダの旧 DB も無いので取込みは起きず（`migrate_legacy_db` は `Ok(false)`）、DB の準備（`open_configured_database`）が空の DB を作り、版 0 なので控えは作らず（§25）、`migrate_database` で v1 から vB までが当たる
 6. 初期投入をやり直す。表示の倍率など WebView の保存は既定に戻るので、要れば選び直す
 
 **確かめた前提**（上の「アプリの data の folder」の項が引く）: WebView の保存（localStorage）は、Windows で端末ごとの folder（`%LOCALAPPDATA%\com.inventory-system.desktop`）の下の `EBWebView` の名前の folder（WebView2 の既定）にあり、`%APPDATA%\com.inventory-system.desktop` の下には無い。2026-10-21 に、原価の lane の L3 の作り直しの手順 3 で移す前に、2 つの folder の中の一覧（folder の名前だけ）を取って確かめた（Windows、`npm run tauri dev` の起動）。この観測は識別子を `com.inventory-system.desktop` へ変える前（D-132 (3)）の前の名の folder で取ったもので、置き場が識別子の名前の端末ごとの folder であることは名前に依らない（`tauri` の webview の用意は、`dataDirectory` の指定が無いとき識別子を端末ごとの data の folder で解く）。作り直しの手順は識別子の名前の folder を `%APPDATA%` と `%LOCALAPPDATA%` の両方とも丸ごと移すので、置き場がどちらでも移る。
 
-復元の遺物は、新しい版の起動で解かせずに folder ごと移す。確定済み（phase = committed）の manifest は reconcile が残し（`src-tauri/src/mnt/restore.rs` の `reconcile_restore_with_ops` の `CommittedPendingLog`）、`init_database` が成功した後の補完（`src-tauri/src/lib.rs` の `prepare_database_with_init`、`complete_reconciled_restore`）だけが操作ログを書いて消すので、vB が init の中で止まる DB では起動で解けない。移した folder の中で旧 DB と一緒に残り（補完は済まないまま）、新しい DB の操作ログに旧 DB の復元の記録は書かれない。
+復元の遺物は、新しい版の起動で解かせずに folder ごと移す。確定済み（phase = committed）の manifest は reconcile が残し（`src-tauri/src/mnt/restore.rs` の `reconcile_restore_with_ops` の `CommittedPendingLog`）、起動の DB の準備（`src-tauri/src/lib.rs` の `prepare_database_with_init` の、open と PRAGMA → 版の読み → 控え〈§25〉→ `migrate_database`）が成功した後の補完（`complete_reconciled_restore`）だけが操作ログを書いて消すので、vB が `migrate_database` で止まる DB では起動で解けない。移した folder の中で旧 DB と一緒に残り（補完は済まないまま）、新しい DB の操作ログに旧 DB の復元の記録は書かれない。
 
 **DB の作り直しと順**（D-119 の「作り直しを 1 回にまとめる順」を D-123 で置き換えた）: 開発・試験 DB の作り直しを要する migration は 2 つある。vB（行のある DB で止まる）と、棚卸しの数の置き場と在庫の求め直しの runtime の (a) の migration v9（D-118。棚卸しか Z004 の取込みを持つ DB で止まる。§19。実装済み）。リリース（店の PC への初回の導入）の前は、作り直しの回数を問わず、2 つの順に制約を置かない（owner の決定、repo 外の回答台帳 TD-311。[decision-log](../decision-log.md) D-123）。どちらが先でも、後に入る migration の止まる検査は外側の守りとして残り、止まった DB は上の作り直しの手順で作り直す（古い file は消さずに移す。手順 5 の「v1 から vB まで」は、その時点の最新の版まで、と読む）。棚卸しの runtime の (a)（v9）が vB より先に入ったので、後の vB で 2 回目の作り直しになる（owner は承認済み）。店の PC へ初めて入れる版は、それまでの作り直しの起点の migration を全部含む版にする（D-123 (4)）。
 
 **回復**（R4）: vU は 1 つの transaction で、TX の中の失敗（COMMIT の失敗で transaction を戻せた場合を含む）は、失敗した migration の変更と版だけが戻る。COMMIT が成功した後の `foreign_keys` の復元・再読取の失敗（§3.2 MNT-03-D1）は `MigrationFailed`（接続破棄必須）を返すが、版は記録済みで DB は新しい版として完全であり、接続を破棄して再起動すれば開ける（旧版のアプリでは開けない）。`migrate` は migration ごとに COMMIT する（§3 の処理ステップ 5、`migration.rs` の `migrate`）ので、同じ起動で先に成功した migration の版は残る。例: v7 の DB に vU と後の migration を含む版を入れて vU（8）が COMMIT し、後の migration が失敗すると、DB は版 8 になり、v7 までのアプリ（app_max 7）は `SchemaNewerThanApp` で開けない。旧版でそのまま開けるのは、残った版が旧版のアプリの最大以下のとき（その起動の最初の migration で止まったとき）だけで、それ以外は下の手順で更新の前の backup に戻す。成功した後に旧版へ戻す経路も、アプリの中の復元（[71](71-mnt-backup.md) §71.7）では作れない: 旧版のアプリは vU を適用した DB で起動を中止し（MNT-03-D11、§12.4 の文言）、復元の画面に届かない。新しい版のアプリで更新の前の backup を復元すると、open の migrate が vU を適用し直す（71 §71.7 のとおり。これは新しい版のまま古い時点のデータへ戻す経路で、旧版へ戻す経路ではない）。旧版へ戻すのは、管理者がアプリの外で行う次の手順だけにする（店の利用者の操作にしない。管理者の手順書は [migration-recovery-runbook](../migration-recovery-runbook.md) で、本節が正本）。71 の restore の契約（退避・manifest・reconcile）は変えず、この手順はアプリが止まっている間の file の置き換えで、71 の遺物を作らない。
 
-1. 更新の前に、旧版のアプリで backup を作っておく（71 §71.4）。起動時の自動の backup は migrate の後に作られるので（71 §71.9）、新しい版で作った backup は旧版で使えない
+1. 戻す控えを決める。既定は、新しい版の起動が最初の migration の前に作った控え（§25 の MNT-03-D26。旧版の版のままで、PLU の照合の日時を持たない。設定の保存先にあり、そこで作れなかった起動の分は既定の `{app_data}/backups` にある）。前の版の扱える版以下の控えのうち、戻す先の backup（[msi-distribution-runbook](../msi-distribution-runbook.md) の流れ 5 の「前の版と入力の基準」。照合の合わなかった版で流れ 3 をし直しても変わらない）を作った流れ 3 に続く更新の、控えを作った最初の起動のものを選ぶ。この控えを特定できないとき（その更新のどの起動も控えを作らなかったときを含む）だけ、戻す先の backup（更新の前に旧版のアプリで作った手動の backup〈71 §71.4〉で、配布の記録に名前と SHA-256 がある）を使う。旧版で作った backup は照合の日時を持つので、この道で戻した後は SD を読み直すまで PLU を書き出さない。migrate の後に作られた backup（起動時の自動の backup〈71 §71.9〉を含む）は、版が旧版のアプリの最大を超えていれば旧版で使えない（手順 4 で確かめる）
 2. アプリを止める（窓を全部閉じ、プロセスが残っていないことを確かめる）
 3. 何も動かす前に、復元の中断の遺物が無いことを確かめる: `{db_path}.restore_manifest`・`{db_path}.restore_manifest.tmp`・`*.restore_backup` のどれかがあれば手順を止める（起動の reconcile〈71 MNT-01-D5〉が扱う状態。手で消さず、file も動かさない）
 4. 何も動かす前に、戻す backup を確かめる: backup の写しを別の場所に作り、写しを読み取りだけで開いて、`SELECT MAX(version) FROM schema_versions` が旧版のアプリの最大の版以下（vU の前の版）で、`PRAGMA integrity_check` が `ok`。違えば別の backup で確かめ直し、合う backup が無ければ手順を止める（ここまでは `{db_path}` と `-wal`・`-shm` を動かさない）
@@ -552,3 +556,77 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 **回復**: §16 の「回復」と同じ（vC が COMMIT した DB は vC を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup。vC の後に入れた記録と取消は戻らない）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
 
 **テスト**（`schema_v15::tests::migration_v15_adds_cancel_columns_and_manual_sale_link`。packet の Test Plan の T9）: 空の DB と、5 つの記録（振替を含む）・手動販売の売上の行・Z004 の売上の行を持つ直前の版の DB の両方で vC が成功し、既存の行の新しい列が NULL、行数と値が変わらない。`canceled_at` だけ・`cancel_reason` だけ・半角空白だけの理由（SQLite の `trim` は半角空白だけを除くので、全角空白・tab だけの理由は DB を通り、BIZ が拒む。31 §12.6c の手順 1）・Z004 の行（`source='auto'`）への `manual_sale_id`・無い手動販売の ID が拒まれる。
+
+## 24. MNT-03 追加: PLU の枠の表の作り直しの migration（D-117、D-168）
+
+**MNT-03-D25 / D-117 (1) / D-168**: PLU の書出しの見直しの runtime の lane（Plan Packet `docs/plans/2026-11-24-plu-redesign-runtime.md`、導入の前の関門 14 の前提）の migration（以下 vP）。列と状態の意味の正本は [plu-tables](../db-design/plu-tables.md) の §25 と「migration（D-117）」。版の番号は v16（起票の時点の main の最大は v15）。版の番号の規則は §21 と同じ（先に merge する側が小さい番号を取り、後から merge する側が file 名・`mod` の行・`migrations()` の登録・節と ID を取り直す。欠けは §21 の連番の test が CI で止める）。description は `PLU の枠の作り直し（status を 4 値に、解放日時の列を外す。D-117）`、kind は `MigrationKind::Custom`、file は `src-tauri/src/db/schema_v16.rs`。
+
+**手順**（1 つの transaction。`plu_slots` を作り直すが、どの表も `plu_slots` を外部キーで参照せず、`plu_slots` も外部キーを持たないので `foreign_keys` は変えない。§21 の vT と同じ形）:
+
+1. BEGIN。止まる検査は置かない
+2. 作り直しの前の全行（memory No.・`scanning_code`・status・`reserved_at`・`activated_at`・`updated_at`）を読み、期待する行を作る（status の `release_pending` を `external` にし、ほかは同じ）
+3. `plu_slots_new` を 6 列（`released_at` を持たない）と status の 4 値の CHECK で作り、全行を `INSERT … SELECT` で写す。status の対応づけは写しの `CASE` で行う（旧い表を `UPDATE` しない。v5 の partial UNIQUE は `external` を含むので、v5 で保存できる同じ JAN の `release_pending` と `external`、`release_pending` と `active` の組が、旧い index の下の `UPDATE` で UNIQUE 違反になる）
+4. `DROP TABLE plu_slots`（旧い index も消える）、`ALTER TABLE plu_slots_new RENAME TO plu_slots`、partial UNIQUE index `idx_plu_slots_live_scanning_code` を `status IN ('reserved','active')` で作り直す
+5. 同じ TX の中で確かめる: 作り直しの後の全行が、手順 2 の期待する行と memory No. ごとに全部の列で NULL を含めて同じ。違えば ROLLBACK し、vP の変更を何も残さず版も記録せず `DbError::MigrationFailed`（vP だけの文: `レジの PLU の枠の記録を新しい形へ写せなかったので、この更新を取りやめ、この更新の変更は戻しました（同じ起動で先に済んだ別の更新は残ります）。起動し直しても同じ所で止まるときは、管理者に知らせてください。前の版のアプリで開けないときは、管理者が更新の前の backup に戻します（migration-recovery-runbook）: plu_slots（行数: {前} -> {後}、値の違う枠: {数}）`。実コードは文に入れない）
+6. `app_settings` の key `plu_register_snapshot_summary`（もう書かない・読まない）と `plu_register_snapshot_at`（前の版の DB の照合日時で PLU の書出しの gate を通さない。[33 §16.8](33-biz-plu-export-service.md)、owner の決定 TD-912）を消す。`plu_register_snapshot_settlement_no` は前の版の DB に無い
+7. schema_versions に記録して COMMIT する（MNT-03-D1 の共有の helper〈`commit_transaction`・`rollback_after_error`〉だけを使う）
+
+- 値は変えない: 枠（memory No. と JAN の組）・`reserved_at`・`activated_at`・`updated_at` は写しで変わらず、`reserved` / `active` の枠は同じ状態のまま。数量・在庫・売上・商品は変えない。捨てるのは `released_at` の値、`release_pending` と `external` の区別（この後の code はどちらも読まない）、最終照合日時（次に SD を読んで照合すれば入る）。
+- 手順 5 を置く理由: 写しで枠の JAN が入れ替わると、次の書出しがレジの別の枠を上書きし、レジに書いたものは DB を戻しても戻らない。
+- DB の作り直しとの関係: 作り直しの起点でない。値のある開発・試験 DB（owner の PC の L3 用の DB を含む）にもそのまま当たる。版を上げた DB は、PLU の書出しの前に売上データ取込みで SD を 1 回読む（手順 6。既にある `register_snapshot_required` の案内のとおり）。
+
+**止まった後の進め方**: §21 の同名の段と同じ（vP の変更は残らない。同じ起動で vP より前の migration が COMMIT していれば、その版と変更は残る。直した build で同じ DB を開けば vP が当たり直す）。
+
+**回復**: §16 の「回復」と同じ（vP が COMMIT した DB は vP を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
+
+**テスト**（`schema_v16::tests`。packet の Test Plan の T1〜T4）: 5 つの status の行（同じ JAN の `release_pending` と `external`、同じ JAN の `release_pending` と `active` の 2 組を含む）を持つ直前の版の DB で vP が成功し、4,784 行の全部が、migration の前の行から test が独立に作った期待値と memory No. ごとに同じで、`released_at` 列が無い（`test_migration_req907_plu_slots_rebuild_maps_release_pending_to_external`）。同じコードの `external` の複数行と、`external` と `active` の同じコードを保存でき、`reserved` / `active` の同じコードの 2 行目と一覧に無い status が拒まれる（`…_unique_only_reserved_active`）。写しの後・確かめの前に 2 枠の JAN を入れ替える（test だけの hook）と vP は失敗し、schema・全表の行・版が元のまま（`…_verify_failure_rolls_back`）。2 つの key だけが消える（`…_drops_summary_key`）。
+
+## 25. MNT-03 追加: migration の前の控え（D-162 (4)）
+
+**MNT-03-D26 / D-162 (4) / D-114**（Plan Packet `docs/plans/2026-11-27-migration-backup.md`、導入の前の関門 3 の (3)）: 起動の DB の準備（`src-tauri/src/lib.rs` の `prepare_database_with_init`）は、`init`（`db::open_configured_database`。DB の open と PRAGMA だけ）の後に `read_current_version_without_ddl` で版を読み、`0 < 版 < app_max_version()` のときだけ、最初の migration の前にその版のままの控えを `create_pre_migration_backup`（[71](71-mnt-backup.md) §71.4 の `create_backup` と同じ手順に、下の照合の日時を消す段を足したもの）で作ってから `migrate` する。節と ID は PR #307 の §24・MNT-03-D25 の次（後に merge する側が節・ID・test 名・comment を取り直す。§21 の規則と同じ）。
+
+- 保存先（owner の決定、repo 外の回答台帳 TD-930）: `resolve_backup_dir`（71 §71.9）の保存先。そこで作れなければ、その保存先が既定の `{app_data}/backups` と違うときだけ既定で作る。`resolve_backup_dir` の DB の error（設定を読めない）のときも既定で作る（起動の自動 backup の MNT-01-D2「読めない設定で既定へ fallback しない」は変えない）。既定でも作れなければ migration を 1 つも当てずに起動を止め、窓の前の dialog（§12.4 の MNT-03-D4・D5）に下の文を出す。
+- 照合の日時（TD-956）: 作業名への `VACUUM INTO` の後、§71.12 の検査の前に、作業名の中の `app_settings` の key `plu_register_snapshot_at` を消す（`journal_mode = DELETE` で閉じ、`-wal`・`-journal` を残さない。key が無ければ何も消えない）。消した後、同じ transaction で key が無いことを確かめ、残っていれば（trigger の `RAISE(IGNORE)` などで `DELETE` が error なしに 0 件で終わる）作れなかったのと同じに扱う。消した後の bytes を検査して公開する（MNT-01-D7）。消せなければ作れなかったのと同じに扱う。今の DB の key は消さない。`plu_register_snapshot_settlement_no` は消さない。どの戻し方（71 §71.7 の復元、§16「回復」の file のまま旧版へ戻す手順）でも、この控えを戻せば SD を読み直すまで PLU の書出しが止まる（[33](33-biz-plu-export-service.md) §16.8）。読み直した SD が戻した時点より新しく戻す前より古いときの照合は、復元の直前の精算回数を引き継ぐ #315（D-176）がアプリの中の復元（`restore_backup` の経路）だけで扱い、file のまま戻す道（この控えでも、旧版で作った照合の日時を持つ backup でも）は管理者の復旧の手順（手順書の lane。戻した後は SD を読み直すまで書き出さない・戻すのは起動が作った更新の前の控えを既定にする）が扱う。
+- 保ち方（TD-931）: 控えは普通の backup と同じ名前（71 §71.3）と folder で、設定の保存先の控えは通常の保持日数の掃除（MNT-01-D3）が走ったときにその対象になり、PC の外の控え（71 §71.11）にも写る。`backup_enabled` を見ない（設定で外せない）。`cleanup_old_backups` を呼ばない。
+- 作らない場合: 版が `app_max_version()` と同じ DB、DB の無い初回の起動（版 0）、新しすぎる DB（MNT-03-D11。版の比べが控えより前で、何も書かない）。
+- 順: reconcile（71 MNT-01-D5）と legacy の取込み（§12）の後。復元（71 §71.7）の中の migrate は変えない（`open_existing_database` は控えを作らない）。
+- 文言の固定部: §12.4 の表の `PreMigrationBackup` の行（末尾の `\n{details}` は DB の版とアプリの扱える版。設定を読めなかったときはその error も）。理由は控えの作成の `Err` の文をそのまま出す。設定を読めなかったときは、試した保存先の 1 つ目を「設定の保存先（設定を読めませんでした）」にする。前の版のアプリを入れ直す案内と、「この起動ではデータを変更していません」の保証は置かない（前の起動で migration が途中まで当たっていると前の版でも開けない。§16「回復」。同じ起動で控えの前に reconcile〈71 MNT-01-D5〉が退避していた DB を戻していることがある）。
+- 例外と抜け道: 控えは「その起動の最初の migration の前」の版で、同じ起動で後の migration が止まった DB の次の起動の控えは途中の版になる（最初の起動の控えは残る）。止まる起動を繰り返すと起動のたびに PC の中の保存先に控えが増える（同じ日・同じ版で作らない形は足さない。見直しは再起動の繰返しが運用で起きたとき）。控えは正式名なので §71.8 の今日の backup と定時の後の backup の判定に数える（定時の後に作れば、migration の後の版の自動 backup はその日のうちの起動では作られない）。既定へ移った控え（設定の保存先が別のとき）は、復元の画面の一覧・保持日数の掃除・PC の外の控え・§71.8 の判定のどれにも入らない。owner はこれを例外として受け入れた（TD-957）。USB メモリなどを差し直した後は、手動のバックアップ（バックアップ画面の「今すぐバックアップを作成」）で今のデータを保存できる（作るのは今の DB の控えで、更新の前の控えは既定の場所に残る）。旧版へ戻す管理者の手順（§16「回復」）はこの控えも拾う。控えの後に `create_backup` の手順が旧版の DB へ操作ログ `backup_create` を 1 行書く（控えには入らない）。PRAGMA（`journal_mode = WAL`）は今どおり控えの前に当たる（MNT-03-D11 の物理的な書込みと同じ）。
+- Why: migration は版ごとに COMMIT し、旧版のアプリは新しい版の DB を開けない（§16「回復」）。旧版へ戻す材料を更新の前の手作業に頼らず、アプリが戻せない変更の前に作る（D-162 (4)、TD-674・TD-679）。照合の日時を控えに残すと、file のまま旧版へ戻したときに、控えの後にレジで埋まった PLU の枠を空きとして書き出しうる（レジへ送った後は DB を戻しても戻らない）。
+- Rejected alternatives: 設定の保存先だけ（抜いた USB メモリなどだと差すまで起動できず、設定の画面にも届かない）/ 設定を読めないときは既定を試さずに止める（作れる控えを試さずに起動できなくなる）/ いつも既定の folder（設定の保存先と PC の外の控えに写らない）/ 別の名前・folder にして保持日数の掃除から外す（足す code と画面の扱いが増える）/ 作れなくても warn で続ける（D-162 (4) の「作れなければ止める」に反する）/ 照合の日時を検査の後に消す（検査を通っていない bytes を公開する）/ 照合の日時を今の DB から消す（更新のたびに SD の読み直しが要る）。
+- 見直し契機: 自動更新（backlog の保留「アプリの自動更新（updater）」）を入れるとき、店の人の更新の手順の lane がこの控えに別の保ち方を要るとしたとき、店の大きさの DB で窓が出るまでの待ちが長すぎたとき（packet の Contract Probe P1）、控えに残すと困る key が増えたとき。
+
+## 26. MNT-03 追加: 棚卸しの基準日と初期在庫の選択の列の migration（D-167）
+
+**MNT-03-D27 / D-167**: 棚卸しの基準日の runtime の lane（Plan Packet `docs/plans/2026-11-24-stocktake-base-date.md`、導入の前の関門 17）の migration（以下 vK）。列の意味の正本は [tracking](../db-design/tracking-system-tables.md) の「棚卸し」と §16-17。版の番号は v17（PR #307 の v16 の次。同期の時点の main の最大は v16）。節と ID は PR #311 の §25・MNT-03-D26 の次。版の番号の規則は §21 と同じ（先に merge する側が小さい番号を取り、後から merge する側が file 名・`mod` の行・`migrations()` の登録・節と ID を取り直す。欠けは §21 の連番の test が CI で止める）。description は `棚卸しの基準日と初期在庫の選択の列（D-167）`、kind は `MigrationKind::Sql`、file は `src-tauri/src/db/schema_v17.rs`。
+
+**手順**（1 つの transaction。表を作り直さないので `foreign_keys` は変えない。止まる検査は置かない: 足す列は全て NULL を許し、既存の行は全て新しい CHECK を通る）:
+
+1. `ALTER TABLE stocktakes ADD COLUMN base_date TEXT`
+2. `ALTER TABLE stocktake_items ADD COLUMN initial_stock_included INTEGER CHECK (initial_stock_included IN (0, 1))`
+3. schema_versions に記録して COMMIT する（MNT-03-D1 の共有の helper）
+
+- 値は変えない: 既存の行の新しい列は全て NULL（基準日の前の版の完了・進行中と、選択に当たらない明細）。完了済みの評価額は書き換えず、`base_date` が NULL の完了済みの行の記録の詳細は前と同じ値を出す（[35](35-biz-stocktake-service.md) の「完了」、SPEC-STK-VAL-D6）。
+- DB の作り直しとの関係: 作り直しの起点でない。値のある開発・試験 DB（owner の PC の L3 用の DB を含む）にもそのまま当たる。
+
+**回復**: §16 の「回復」と同じ（vK が COMMIT した DB は vK を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup）。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
+
+**テスト**（`schema_v17::tests::migration_v17_adds_stocktake_base_date`。packet の Test Plan の T8）: 空の DB と、完了済みと進行中の棚卸しと明細を持つ直前の版の DB の両方で vK が成功し、既存の行の値と行数が変わらず新しい列が NULL、列の型が `TEXT`・`INTEGER` で NULL を許す。`initial_stock_included` は 0・1・NULL を受け、2・-1 を拒む。
+
+## 27. MNT-03 追加: 返品・交換の「レジで読んだか」を明細へ移す migration（D-182）
+
+**MNT-03-D28 / D-182**: 返品・交換の明細ごとの問いの lane（Plan Packet `docs/plans/2026-12-02-return-exchange-per-line.md`、導入の前の関門 14 の残り）の migration（以下 vR）。列の意味の正本は [transaction](../db-design/transaction-tables.md) の §6-7。版の番号は v18（実装の時点の main の最大は v17。並走の PR #316 も migration を足す）。節と ID は §26・MNT-03-D27 の次。版の番号の規則は §21 と同じ（先に merge する側が小さい番号を取り、後から merge する側が file 名・`mod` の行・`migrations()` の登録・節と ID を取り直す。欠けは §21 の連番の test が CI で止める）。description は `返品・交換の「レジで読んだか」を明細へ移す（D-182）`、kind は `MigrationKind::Sql`、file は `src-tauri/src/db/schema_v18.rs`。
+
+**手順**（1 つの transaction。表を作り直さないので `foreign_keys` は変えない。止まる検査は置かない）:
+
+1. `ALTER TABLE return_items ADD COLUMN register_processed INTEGER NOT NULL DEFAULT 0 CHECK (register_processed IN (0, 1))`。既定は SQLite が NOT NULL の列を足すのに要るだけで、BIZ は常に値を書く。0 にするのは、書き忘れたときに在庫を動かす向き（画面で「この保存で反映」と名指される）へ倒すため
+2. `UPDATE return_items SET register_processed = (SELECT CASE WHEN r.register_processed != 0 THEN 1 ELSE 0 END FROM return_records r WHERE r.id = return_items.return_record_id)`。旧い列は `BOOLEAN NOT NULL` で 0・1 の外の整数も入りうる。旧版が rusqlite の `bool` で読んでいた規則（0 は偽、0 でない整数は負の値も真）と同じに 0・1 へ直すので、手順 1 の CHECK で止まらない（今の画面から 0・1 の外の値が入る経路は無い）
+3. `ALTER TABLE return_records DROP COLUMN register_processed`（列は index・制約・view・trigger に使われていない。bundled の SQLite〈`libsqlite3-sys`〉は `DROP COLUMN` を持つ。表は作り直さない）
+4. schema_versions に記録して COMMIT する（MNT-03-D1 の共有の helper）
+
+- 値の扱い: 明細の新しい列は、親の記録の値を手順 2 の規則で直した値（0 は 0、それ以外は 1）。記録・明細・movement の行数、行の id、ほかの列の値は変えない。在庫の判定は保存の時に済んでいて、取消（D-163）も答えを読まないので、求め直しの値は vR の前と同じ。明細を持たない旧い記録の値は写す先が無く、列と一緒に消える（D-182 の Compatibility）。
+- DB の作り直しとの関係: 作り直しの起点でない。値のある開発・試験 DB（owner の PC の L3 用の DB を含む）にもそのまま当たる。
+
+**回復**: §16 の「回復」の手順を使える（vR が COMMIT した DB は vR を知らない旧版のアプリでは開けない。旧版へ戻すのは更新の前の backup〈§25 の控えを含む〉。vR の後に入れた記録は戻らない）。vR は記録の列を除くので、vR の後の DB を旧版の形へ手で直す道は無く、戻すのは backup だけ。版の番号の取り直しと開発・試験 DB は §21 の同名の段と同じ。
+
+**テスト**（`schema_v18::tests::migration_v18_moves_register_processed_to_items`。packet の Test Plan の M1）: 空の DB と、記録の値が 0・1・2・-1 の記録と明細・movement を持つ直前の版の DB の両方で vR が成功し、明細の値が 0 → 0、1・2・-1 → 1、記録・明細・movement の行数とほかの列の値が変わらず、`return_records` に `register_processed` の列が無い。明細の列は 0・1 を受け、2・NULL を拒む。

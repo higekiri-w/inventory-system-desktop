@@ -5,6 +5,7 @@ import {
   addProductToReturnRows,
   changeReturnRowDirection,
   productToReturnRow,
+  updateReturnRow,
 } from "./return-exchange-row-utils";
 
 describe("return exchange row utils (UI-03 / REQ-202)", () => {
@@ -28,8 +29,72 @@ describe("return exchange row utils (UI-03 / REQ-202)", () => {
       currentStockQuantity: 12,
       direction: "out",
       quantity: "1",
+      // UI-03-D25 (U2): 新しい行は未選択（既定を置かない）
+      registerProcessed: null,
     });
   });
+
+  it("REQ-202 / UI-03-D25 (U2): 同じ商品 + 方向の再追加は数量を +1 し、行の答えを保つ", () => {
+    const product = makeMockProductWithRelations({ product_code: "RT-001" });
+    const other = makeMockProductWithRelations({ product_code: "RT-002" });
+    for (const answer of [true, false]) {
+      const answered = updateReturnRow(
+        addProductToReturnRows(addProductToReturnRows([], product, "in"), other, "in"),
+        "RT-001",
+        "in",
+        { registerProcessed: answer },
+      );
+
+      const rows = addProductToReturnRows(answered, product, "in");
+
+      expect(rows).toMatchObject([
+        { productCode: "RT-001", quantity: "2", registerProcessed: answer },
+        { productCode: "RT-002", quantity: "1", registerProcessed: null },
+      ]);
+    }
+  });
+
+  it("REQ-202 / UI-03-D25 (U2): 方向を変えて移るだけの行は未選択に戻り、他の行の答えは変わらない", () => {
+    const product = makeMockProductWithRelations({ product_code: "RT-001" });
+    const other = makeMockProductWithRelations({ product_code: "RT-002" });
+    for (const answer of [true, false]) {
+      const rows = [
+        { ...productToReturnRow(product, "out"), registerProcessed: answer },
+        { ...productToReturnRow(other, "out"), registerProcessed: answer },
+      ];
+
+      const changed = changeReturnRowDirection(rows, "RT-001", "out", "in");
+
+      expect(changed).toMatchObject([
+        { productCode: "RT-001", direction: "in", quantity: "1", registerProcessed: null },
+        { productCode: "RT-002", direction: "out", quantity: "1", registerProcessed: answer },
+      ]);
+    }
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "REQ-202 / UI-03-D25 (U2): 移った先（答え %s）と合算した行（元の答え %s）は未選択に戻り、数量は合算のまま",
+    (targetAnswer, sourceAnswer) => {
+      const product = makeMockProductWithRelations({ product_code: "RT-001" });
+      const other = makeMockProductWithRelations({ product_code: "RT-002" });
+      const rows = [
+        { ...productToReturnRow(product, "in"), quantity: "2", registerProcessed: targetAnswer },
+        { ...productToReturnRow(product, "out"), quantity: "3", registerProcessed: sourceAnswer },
+        { ...productToReturnRow(other, "out"), registerProcessed: sourceAnswer },
+      ];
+
+      const changed = changeReturnRowDirection(rows, "RT-001", "out", "in");
+
+      expect(changed).toMatchObject([
+        { productCode: "RT-001", direction: "in", quantity: "5", registerProcessed: null },
+        { productCode: "RT-002", direction: "out", quantity: "1", registerProcessed: sourceAnswer },
+      ]);
+      expect(changed).toHaveLength(2);
+    },
+  );
 
   it("REQ-202 increments duplicate product by product code and direction", () => {
     const product = makeMockProductWithRelations({ product_code: "RT-001" });

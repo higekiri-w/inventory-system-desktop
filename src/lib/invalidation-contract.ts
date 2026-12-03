@@ -4,7 +4,7 @@ import { queryKeys } from "./query-keys";
 
 export type InvalidationKey = QueryKey;
 
-/** D-052-C1〜C22、C23（D-141）、C24（D-143）、C25（D-163）、C26・C27（D-121、UI-09c）: mutation 成功時に stale 化する consumer query の SSOT。 */
+/** D-052-C1〜C22、C23（D-141）、C24（D-143）、C25（D-163）、C26・C27（D-121、UI-09c）: mutation 成功時に stale 化する consumer query の SSOT。C19 は欠番（D-168）。 */
 export const invalidationContract = {
   productCreate: () => [
     queryKeys.productList.root(),
@@ -156,12 +156,22 @@ export const invalidationContract = {
     queryKeys.dailySalesRoot(),
     queryKeys.monthlySalesRoot(),
   ],
-  // C26（55 UI-07-D17）: SD の一括取込みの成功。日報（C10）に控えを足す（C10 は ej_records を書かないので変えない）
+  // C26（55 UI-07-D17）: SD の一括取込みの成功。日報（C10）に控えと Z004 の確定（C8）を足す（重ならない key だけ。
+  // C10 は ej_records を書かないので変えない）
   sdBulkImport: () => [
     queryKeys.dailyReportImportLists(),
     queryKeys.dailySalesRoot(),
     queryKeys.monthlySalesRoot(),
     queryKeys.ejRecords.root(),
+    queryKeys.csvImportLists(),
+    queryKeys.inventoryRecords.root(),
+    queryKeys.lowStock(false),
+    queryKeys.stockInquiryRoot(),
+    queryKeys.productList.root(),
+    queryKeys.stockMovements.root(),
+    queryKeys.productForm.root(),
+    queryKeys.stocktake.itemsRoot(),
+    queryKeys.stocktake.recheckList(),
   ],
   // C27（45 §45.6c）: 手で選ぶ EJ の取込みの成功。控えだけ（日報・在庫・売上を変えない）
   ejImport: () => [queryKeys.ejRecords.root()],
@@ -215,14 +225,9 @@ export const invalidationContract = {
     queryKeys.lowStock(false),
     queryKeys.stockInquiryRoot(),
   ],
-  pluRegisterSnapshot: () => [queryKeys.pluSlotSummary()],
+  // C17（D-168）: SD の読取りの成功。占有の照合で最終照合日時と、missing・conflict の商品の未反映が変わりうる
+  registerSdScan: () => [queryKeys.pluSlotSummary(), queryKeys.pluDirty()],
   pluExportPrepare: () => [queryKeys.pluSlotSummary()],
-  pluBulkTarget: () => [
-    queryKeys.productList.root(),
-    queryKeys.pluDirty(),
-    queryKeys.productForm.root(),
-    queryKeys.pluSlotSummary(),
-  ],
   productPriceRevise: (productCode: string) => [
     queryKeys.productList.root(),
     queryKeys.productForm.product(productCode),
