@@ -7,7 +7,7 @@ owner の答え（repo 外の回答台帳、2026-12-02）: TD-992（店は今 PL
 ## Workflow State
 
 - Risk: R4
-- Plan Commit: pending
+- Plan Commit: 4129e9e36f9b2971255bee2f4ff563e3975ba256
 - Amendments: none
 
 `Plan Commit`・`Amendments` は `scripts/plan-approve.sh` が書く（手で写さない）。
