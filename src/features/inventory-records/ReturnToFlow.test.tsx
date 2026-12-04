@@ -49,6 +49,8 @@ function receivingDetail(): ReceivingRecordDetail {
   return {
     id: 12,
     receiving_date: "2026-07-15",
+    slip_date: null,
+    wholesaler_name: null,
     supplier_id: null,
     supplier_name: null,
     note: "synthetic",

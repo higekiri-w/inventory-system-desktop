@@ -769,6 +769,12 @@ fn test_commit_req401_reused_settlement_no_after_rollback_falls_back_to_dates() 
     let one = [("4912345678901", "商品A", 1, 100)];
     let first = commit_bytes(&mut conn, make_z004_bytes(1, "2026-05-09", &one), "a").unwrap();
     let stocktake_id = start_stocktake(&mut conn).unwrap().stocktake_id;
+    // 開始日を完了日の年に揃える（実時計のままだと年が変わると基準日の下限が today より後になる。D-167）
+    conn.execute(
+        "UPDATE stocktakes SET started_at = '2026-05-01T09:00:00' WHERE id = ?1",
+        [stocktake_id],
+    )
+    .unwrap();
     let item: i64 = conn
         .query_row(
             "SELECT id FROM stocktake_items WHERE stocktake_id = ?1 AND product_code = 'TEST-001'",
@@ -816,6 +822,9 @@ fn test_commit_req401_reused_settlement_no_after_rollback_falls_back_to_dates() 
         &CompleteStocktakeRequest {
             stocktake_id,
             today: today.to_string(),
+            base_date: today.to_string(),
+            initial_stock_choices: Default::default(),
+            ..Default::default()
         },
     ) {
         Err(BizError::StocktakeGuard { recovery, .. }) => assert_eq!(

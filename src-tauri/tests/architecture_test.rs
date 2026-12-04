@@ -270,6 +270,11 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :19
     (
         "biz/mod.rs",
+        "Wholesaler",
+        "crate::db::product_repo::Wholesaler",
+    ), // 問屋マスタの行（Supplier と同じく CMD の応答の型。40、D-178）
+    (
+        "biz/mod.rs",
         "ProductSearchQuery",
         "crate::db::product_repo::ProductSearchQuery",
     ), // :21

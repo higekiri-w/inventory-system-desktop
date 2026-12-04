@@ -16,22 +16,23 @@ export interface ReturnExchangeRow {
   currentStockQuantity: number;
   direction: ReturnDirection;
   quantity: string;
+  // UI-03-D25: その行をレジで読んだか。null は未選択（新しい行と方向を変えた行。既定を置かない）
+  registerProcessed: boolean | null;
 }
 
 export type ReturnExchangeFormErrors = Partial<{
   returnDate: string;
   returnType: string;
-  registerProcessed: string;
   items: string;
   receipt: string;
   rows: Record<string, string>;
+  // UI-03-D25: 答えていない行（数量の error と別の map。鍵は rows と同じ）
+  rowAnswers: Record<string, string>;
 }>;
 
 export interface ReturnExchangeFormValues {
   returnDate: string;
   returnType: ReturnExchangeType;
-  // UI-03-D23: null は未選択（既定を置かない）。true = レジでバーコードを読んで戻した
-  registerProcessed: boolean | null;
   note: string;
   rows: ReturnExchangeRow[];
 }

@@ -10,11 +10,12 @@
 | preview_stock_count_placement | `product_code`・`business_date` | Result<CountPlacementPreview, CmdError>（`later_count_exists` と、計数の欄に出す商品の文脈: `product_name`・`stock_unit`・写しの `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`・効く計数の `count_value`・`count_kind`・`count_business_date`〈計数が無ければ null〉。棚卸しの明細の無い商品を「今の数を入れる」で開くときの読取り。b1 の Plan Review round 1 の是正） |
 | zero_uncounted_items | `stocktake_id`・`product_codes: Vec<String>`・`business_date: String` | Result<Vec<StockCountSaveResult>, CmdError> |
 | list_recheck_products | なし | Result<Vec<CountRecoveryTarget>, CmdError> |
+| preview_next_year_purchases（D-178） | `stocktake_id`・`base_date`・`initial_stock_choices`・`in_year_receiving_item_ids: Vec<i64>` | Result<NextYearPreview, CmdError>（[35](35-biz-stocktake-service.md) §20.4a。書かない読取り） |
 
 - `save_stock_count` の `stocktake_item_id` は明細の商品と `product_code` が同じでなければ BIZ が書く前に `ValidationFailed`（35）。
 - CMD は PC の今日（`today`、ローカルの日付）を BIZ へ渡す（[35](35-biz-stocktake-service.md) の新契約。BIZ は時計を読まない）。UI から today を受けない。
 - StockCountSaveResult は保存した計数の `id`・`count_kind`（`default` / `fresh`）、求め直しの後の `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`（[40](40-cmd-product.md) の enum）、`later_count_exists`。
-- `complete_stocktake` の入力は `stocktake_id` だけ（PC の今日は CMD が渡す）。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked`。
+- `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品コード → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）・`next_year_choices`（確認の窓で見せた翌年の候補の全部の `{ receiving_item_id, in_year }`）・`next_year_unassigned_ids`（窓で名指した問屋の決まらない入庫の id）・`next_year_cutoff_exists`（窓で見せた境のある問屋の有無。3 つとも D-178。CMD は落とさず既定値にも替えずに BIZ へ渡す）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked` と `next_year_changed`。
 - get_stocktake_items / get_stocktake_record は、明細ごとに効く計数の値・種類・日付、写しの在庫と範囲、要再確認の理由、差異（35 の新契約の「読取り」）を BIZ から透過する。get_stocktake_record は完了の後の差（差のある明細と差の合計。35 の新契約の「完了」）も透過する。
 - `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（[75](75-ui-integrity-check.md)）。
 - b1 で新しい command の tauri / specta 属性、collect_commands への登録、旧い数の上書きの command の登録の削除、bindings の生成と全 caller / mock の切替を一緒に行った。
@@ -282,6 +283,24 @@ fn find_stocktake_item(
 
 シグネチャと入出力は本書冒頭の D-118 の節の表と code block。CMD は state.db.lock() で接続を取り、PC の今日（`chrono::Local`）を読んで BIZ（[35](35-biz-stocktake-service.md) §20.4）へ渡し、BizError を §22.3 で変換するだけ（業務条件を置かない）。
 
+#### preview_next_year_purchases（D-178）
+
+**関数要求**: 完了の確認の窓が確定の前に出す翌年の分の一覧を読む（書かない。先例は `preview_stock_count_placement`）
+
+**シグネチャ（Tauriコマンド）**:
+```
+#[tauri::command]
+fn preview_next_year_purchases(
+    state: State<AppState>,
+    stocktake_id: i64,
+    base_date: String,
+    initial_stock_choices: HashMap<String, bool>,
+    in_year_receiving_item_ids: Vec<i64>,
+) -> Result<NextYearPreview, CmdError>
+```
+
+**処理ステップ**: state.db.lock() で接続を取り、PC の今日を読んで `biz::stocktake_service::preview_next_year_purchases`（[35](35-biz-stocktake-service.md) §20.4a）へ渡し、結果をそのまま返す。基準日の形・未来・下限より前は `validation`、棚卸しの不存在は `not_found`、完了済みは `stocktake_not_in_progress`。完了を止める理由があっても一覧を返す。
+
 #### complete_stocktake
 
 **関数要求**: 棚卸しを確定する
@@ -292,16 +311,21 @@ fn find_stocktake_item(
 fn complete_stocktake(
     state: State<AppState>,
     stocktake_id: i64,
+    base_date: String,
+    initial_stock_choices: HashMap<String, bool>,
+    next_year_choices: Vec<NextYearChoice>,
+    next_year_unassigned_ids: Vec<i64>,
+    next_year_cutoff_exists: bool,
 ) -> Result<StocktakeResult, CmdError>
 ```
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
-2. CompleteStocktakeRequest { stocktake_id, today: PC の今日 } を構築
+2. CompleteStocktakeRequest { stocktake_id, today: PC の今日, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists } を構築（基準日の検査は BIZ。[35](35-biz-stocktake-service.md) の「完了」）
 3. biz::stocktake_service::complete_stocktake(&mut conn, req) を呼ぶ
 4. Ok → StocktakeResult を返す（整合性チェック結果を含む）
 5. Err(BizError::StocktakeNotInProgress(msg)) → CmdError { kind: "stocktake_not_in_progress" }
-6. Err(BizError::StocktakeGuard { message, recovery }) → CmdError { kind: "stocktake_guard", stocktake_recovery: Some(recovery) }（code `completion_blocked`。[40](40-cmd-product.md)）
+6. Err(BizError::StocktakeGuard { message, recovery }) → CmdError { kind: "stocktake_guard", stocktake_recovery: Some(recovery) }（code `completion_blocked` か `next_year_changed`。[40](40-cmd-product.md)）
 7. Err(other) → CmdError に通常変換（合計金額の範囲の外ほかは "validation"）
 
 #### get_last_completed_stocktake
@@ -336,7 +360,7 @@ fn get_stocktake_record(
 ) -> Result<StocktakeRecordDetail, CmdError>
 ```
 
-**出力型**: [35-biz-stocktake-service.md](35-biz-stocktake-service.md) §20.6a の StocktakeRecordDetail（BIZ 所有 wire DTO）
+**出力型**: [35-biz-stocktake-service.md](35-biz-stocktake-service.md) §20.6a の StocktakeRecordDetail（BIZ 所有 wire DTO。基準日 `base_date`、明細の `initial_stock_included`・`next_year_quantity`〈完了で固定した翌年の分。D-178〉、完了の後の差の明細の `stock_at_base_date`・`stock_at_base_date_low`・`stock_at_base_date_high`〈基準日の時点の在庫。`next_year_quantity` のある明細は今の翌年の分を引いて 0 で止めた数。`base_date` が null の行は完了の時点の在庫〉を持つ。D-167）
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
@@ -348,6 +372,8 @@ fn get_stocktake_record(
 read-only であり、preview_cache / 冪等キー / 操作ログ記録には関与しない（[41-cmd-pos.md](41-cmd-pos.md) §17.5 get_csv_import_record と同型）。
 
 2026-10-23 追記（D-118 の b1）: CMD-10 は `get_active_stocktake`・`start_stocktake`・`get_stocktake_items`・`find_stocktake_item`・`get_last_completed_stocktake`・`get_stocktake_record`・`save_stock_count`・`preview_stock_count_placement`・`zero_uncounted_items`・`list_recheck_products`・`complete_stocktake` の 11（`src-tauri/src/lib.rs` の 2 つの一覧）。
+
+2026-12-02 追記（D-178）: `preview_next_year_purchases` を足し、CMD-10 は 12。
 
 ---
 

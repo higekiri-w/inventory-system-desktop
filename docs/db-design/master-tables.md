@@ -55,7 +55,7 @@
 | stock_quantity | INTEGER | NOT NULL, DEFAULT 0 | 在庫数（個 or 枚 or cm。長さの商品〈`m`〉は cm の整数） |
 | stock_unit | TEXT | NOT NULL, DEFAULT 'pcs' | 数量単位。10 個の code（CHECK。上の「単位と原価の精度の契約」） |
 | is_discontinued | BOOLEAN | NOT NULL, DEFAULT 0 | 廃番フラグ。1=廃番 |
-| plu_dirty | BOOLEAN | NOT NULL, DEFAULT 1 | PLU書出し必要フラグ。新規登録/PLU の file の欄の変更（[30](../function-design/30-biz-product-service.md) §4.4 の手順 4〜4c）でON、UI-08でTSV保存後に利用者が書出し済み確認した時点でOFF |
+| plu_dirty | BOOLEAN | NOT NULL, DEFAULT 1 | PLU書出し必要フラグ。新規登録/PLU の file の欄の変更（[30](../function-design/30-biz-product-service.md) §4.4 の手順 4〜4c）と、backup の restore（対象の商品の全部。[71 §71.7](../function-design/71-mnt-backup.md) ステップ 6a）でON、UI-08でTSV保存後に利用者が書出し済み確認した時点でOFF |
 | plu_exported_at | TEXT | NULLABLE | 最後にアプリ側でPLU書出し済みにした日時。NULLなら未書出し。PCツール受理やレジ反映の証明ではない |
 | pos_stock_sync | BOOLEAN | NOT NULL, DEFAULT 1 | CSV取込みで在庫自動減算するか。0=しない（生地カテゴリ等） |
 | plu_target | BOOLEAN | NOT NULL, DEFAULT 0 | スキャニングPLU書出し対象か。0=対象外（JANなし商品、JANあり・使ってないグループコード商品、スポット特売品）。migration v3 で追加（D-028） |
@@ -71,7 +71,7 @@
 - **jan_code の形式 validation を DB に置かない理由（2026-08-11、JAN 専用欄正規化 change）**: JAN-8/13 + チェックディジット検証は手入力 create 経路の BIZ 保存時（BIZ-01-D1）と frontend（51 UI-01b-D17）、商品 CSV の取込みの preview と commit（BIZ-01-D10、2026-10-27、D-140）が所有し、DB CHECK は追加しない。既存 DB 行には非 JAN 値・非 13 桁値が実在し得るため（既存データ互換。BIZ-01-D10 より前の CSV の取込みは検証しなかった）、DB 制約は既存データの migration を強制してしまう。UNIQUE を付けない既存判断も不変。
 - **selling_price / cost_price_centi をINTEGERにした理由**: 浮動小数点の丸め誤差を避ける。売価は円の整数、原価はばらした商品の 1 個の原価を小数第 2 位まで持つので 1/100 円の整数（共通規則 SPEC-UNIT-D5）
 - **価格の基準数量（2026-09-25、[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め) SPEC-STK-VAL-D1）**: selling_price / cost_price_centi は、在庫数量で「価格の基準数量」ぶんに対する価格である。基準数量は stock_unit で決まり、個数の 9 単位 = 1（1 個あたり）、`m` = 100（1 m あたり。[共通規則](../function-design/10-common-rules.md) SPEC-UNIT-D4）。反物などの長さ商品は在庫を cm で持ち、価格は値札・仕入れ伝票と同じ 1 m あたりで登録する（店は残り・仕入れ・値札をすべて m で扱う。レジでも数量 1 = 1 m で打てる、未運用）。基準数量の列は持たない（理由・不採用案・見直す条件は 35 §20.5a）。棚卸しの評価額、入庫の原価小計、廃棄のロス原価、手動販売の金額の初期値（[62](../function-design/62-ui-manual-sale.md) UI-04-D18）はこの基準数量で割る（共通規則 SPEC-UNIT-D6・D7）。棚卸し記録詳細のロス原価も BIZ が同じ基準数量で割る（D-118 の b1。[35](../function-design/35-biz-stocktake-service.md) §20.5a）
-- **plu_dirtyフラグの理由**: 「レジ登録データ作成」画面の差分書出しモード（REQ-402）で「前回以降に変更があった商品」を高速に抽出するため。PLU の file の欄の変更（売価・名称・部門・税率・対象化・JAN。30 §4.4）と新規登録でON、TSV生成だけではOFFにせず、UI-08で保存後に利用者が書出し済み確認した時点でOFFにする（D-027）。
+- **plu_dirtyフラグの理由**: 「レジ登録データ作成」画面の差分書出しモード（REQ-402）で「前回以降に変更があった商品」を高速に抽出するため。PLU の file の欄の変更（売価・名称・部門・税率・対象化・JAN。30 §4.4）と新規登録、backup の restore（商品は backup の時点へ戻り、レジは戻らないので、対象の商品を全部 ON にして次の差分でそろえる。D-176 (3)）でON、TSV生成だけではOFFにせず、UI-08で保存後に利用者が書出し済み確認した時点でOFFにする（D-027）。
 - **plu_exported_atの理由**: plu_dirtyだけでは「未書出し」と「アプリ側では書出し済み」の区別がつかない。書出し済み確認日時を記録しておけば「最後にアプリでPLU TSVを作成・保存済みにしたのはいつか」が分かる。ただしPCツール受理やレジ側反映はこの値では証明しない（コードの反映は次の締めの Z004 の照合で分かるが、単価などは分からない。D-117 (7)）。
 - **pos_stock_syncの理由（指摘#9対応）**: REQ-401「生地カテゴリの在庫減算除外」の判定カラム。長さの単位（`m`）だけで判定すると長さの商品でもCSV連動したい商品が将来出たときに困る。明示的なフラグで制御する
 - **plu_targetの理由（D-028、2026-07-03）**: 「レジでスキャン販売する商品か」は JAN の有無と相関するが一致しない（JANあり・使ってないグループコード商品、valid JAN でも PLU 枠を割かないスポット特売品が現場に実在する）。jan_code からの純導出では表現できないため、pos_stock_sync と同型の明示フラグにする。UI-01b が jan_code の 13 桁数字判定から初期値を提案し、利用者が変更できる。DB DEFAULT は安全側の 0（レジ登録は opt-in）。plu_target=0 の商品は PLU 書出し抽出と UI-00 PLU未反映通知の対象外になり、部門売り + 手動販売出庫（UI-04）で扱う。インデックスは追加しない（plu_dirty との複合検索は数千行規模のためフルスキャンで十分）
@@ -238,7 +238,7 @@
 ## 3. suppliers（取引先マスタ）
 
 ### 役割
-メーカー/ブランド（値上げ連絡の主体）の名前をマスタ管理する（SPEC-PRV-D1）。owner 語彙ではこれを「取引先」と呼ぶ。入力揺れ防止のためにテーブル化し、商品登録・入庫記録・一括価格改定で候補となる。問屋（発注チャネル）は保持しない。
+メーカー/ブランド（値上げ連絡の主体）の名前をマスタ管理する（SPEC-PRV-D1）。owner 語彙ではこれを「取引先」と呼ぶ。入力揺れ防止のためにテーブル化し、商品登録・入庫記録・一括価格改定で候補となる。問屋は別の表 `wholesalers`（§3a）に持つ（[D-178](../decision-log.md)）。
 
 ### カラム定義
 
@@ -252,10 +252,33 @@
 ### 設計意図
 - **シンプルにname一つだけ**: 住所・電話番号等は発注システムの領域（スコープ外）。在庫管理システムでは値上げ連絡の主体となるメーカー/ブランドの識別だけが必要
 - **漸進補完（SPEC-PRV-D1 / SPEC-PRV-D6）**: 約 80 社を事前一括投入せず、UI-01b / UI-14 から必要なメーカー/ブランドを追加する。`products.supplier_id` は NULL 可のまま、UI-14 で取引先を指定して行確定したときに未設定の商品だけへ漸進的に設定し、既存値は上書きしない
-- **問屋チャネルを保持しない**: 本システムは発注を扱わず、値上げ連絡の絞り込み主体はメーカー/ブランドであるため、問屋テーブルや種別カラムは追加しない
+- **問屋は `suppliers` に入れない**: 値上げ連絡の絞り込み主体はメーカー/ブランドで、問屋は入庫の 1 回ごとに決まる（1 つのメーカーの品を別の問屋から仕入れることがある）。`suppliers` に種別カラムを足さず、問屋は `wholesalers`（§3a）と `receiving_records.wholesaler_id` で持つ（D-178。D-075 (6) を改めた）。本システムは発注を扱わない
 - **名称変更（SPEC-SUP-D3 / D5）**: UI-15 の改名は `name` を更新し、実際に名称が変わったときだけ `updated_at` を現在日時へ更新する。同値 no-op では更新しない。migration v6 適用時の既存行は `updated_at = created_at` で backfill し、追加後の列は SQLite 制約に合わせて NULLABLE のままにする。新規作成時は NULL を許容し、改名前の値として扱う
 - **重複統合（SPEC-SUP-D4）**: suppliers を参照するテーブルは `products.supplier_id` と `receiving_records.supplier_id` の 2 つ。統合は 1 transaction で両方を残す側へ付け替え、参照が 0 になった消す側の suppliers 行を DELETE する。参照が残った状態の削除経路や単独削除機能は設けない
 
 ### 困りそうなケース
 - **一回きりの仕入れ先**: 「その他」レコードを1件入れておき、入庫記録の備考に詳細を書く
 - **別実体を誤って統合した場合**: 統合は過去の products / receiving_records 参照を一括で付け替える不可逆操作であり、自動復元しない。UI-15 は対象名と影響件数を示す 2 段階確認を必須にする
+
+---
+
+## 3a. wholesalers（問屋マスタ、D-178、migration v19）
+
+### 役割
+納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、棚卸しの完了が、境より後の伝票の日付の入庫を翌年の請求の仕入れとして評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。取引先の管理（UI-15、[78](../function-design/78-ui-supplier-management.md)）の問屋の節で登録・修正する（REQ-108）。
+
+### カラム定義
+
+| カラム名 | 型 | 制約 | 説明 |
+|---------|---|----|------|
+| id | INTEGER | PK AUTOINCREMENT | 問屋ID |
+| name | TEXT | NOT NULL, UNIQUE | 問屋名 |
+| year_end_cutoff | TEXT | NULLABLE, CHECK（NULL か `MM-DD` の形） | 年内の境（この月日までの伝票の日付が年内。NULL = 境なし） |
+| created_at | TEXT | NOT NULL | 作成日時 |
+| updated_at | TEXT | NULLABLE | 最終変更日時（名前か境を変えたとき） |
+
+### 設計意図
+- **境は月日 1 つ**: 引く対象は 20 日締め（`12-20`）と、発注の月の分を翌月に請求する問屋（`11-30`）の 2 つの形で、月末締め・現金・前払いは境なし（届いた日 ≤ 基準日の判定〈D-167〉で既に正しい）。締めの種類の型は持たない。境は基準日の年の月日として読む（ADR D6）
+- **形と暦の検査**: DB の CHECK は形（長さ 5、`[0-1][0-9]-[0-3][0-9]`）だけを見る。暦の日（01-01〜12-31。`02-29` は年で有無が変わるので拒む）は BIZ-01 が検査する（[30](../function-design/30-biz-product-service.md) §4.7.7）
+- **名前**: trim・空の拒否・重複の拒否は `suppliers` の改名（SPEC-SUP-D3）と同じ検査。統合と削除は持たない（数が少ない。誤って作った問屋は入庫で選ばなければ評価に効かない）
+- **境の変更と完了済みの棚卸し**: 完了済みの評価額と明細の `next_year_quantity` は変わらない。記録の詳細の参考の差は今の境で求め直す（[65](../function-design/65-inventory-record-traceability.md)）

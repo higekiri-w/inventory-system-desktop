@@ -5,7 +5,7 @@ import { d052InvalidationOracle } from "@/test/invalidation-oracle";
 import { invalidationContract } from "./invalidation-contract";
 
 describe("UI-07 D-052 invalidation SSOT shape", () => {
-  it("REQ-907 B-I1 / REQ-908 I1: defines all 26 mutation entries exactly once against the independent oracle", () => {
+  it("REQ-907 B-I1 / REQ-908 I1: defines all 27 mutation entries exactly once against the independent oracle", () => {
     expect(Object.keys(invalidationContract).sort()).toEqual(
       [
         "productCreate",
@@ -34,6 +34,7 @@ describe("UI-07 D-052 invalidation SSOT shape", () => {
         "supplierMerge",
         "stockTransfer",
         "inventoryRecordCancel",
+        "wholesalerSave",
       ].sort(),
     );
     const actualEntries = [
@@ -64,6 +65,7 @@ describe("UI-07 D-052 invalidation SSOT shape", () => {
       invalidationContract.supplierMerge(),
       invalidationContract.stockTransfer(),
       invalidationContract.inventoryRecordCancel(),
+      invalidationContract.wholesalerSave(),
     ];
     const expectedEntries = [
       d052InvalidationOracle.productCreate(),
@@ -93,10 +95,11 @@ describe("UI-07 D-052 invalidation SSOT shape", () => {
       d052InvalidationOracle.supplierMerge(),
       d052InvalidationOracle.stockTransfer(),
       d052InvalidationOracle.inventoryRecordCancel(),
+      d052InvalidationOracle.wholesalerSave(),
     ];
 
     // returnExchange は stockApplied の true と false の両方を比べる（引数の取り違えを捕まえる。D-148 (4)）
-    expect(actualEntries).toHaveLength(27);
+    expect(actualEntries).toHaveLength(28);
     expect(actualEntries.map((entry) => entry.map((key) => JSON.stringify(key)).sort())).toEqual(
       expectedEntries.map((entry) => entry.map((key) => JSON.stringify(key)).sort()),
     );
@@ -104,5 +107,17 @@ describe("UI-07 D-052 invalidation SSOT shape", () => {
       expect(entry.length).toBeGreaterThan(0);
       expect(new Set(entry.map((key) => JSON.stringify(key))).size).toBe(entry.length);
     }
+  });
+
+  it("REQ-401 U5: C26 is the duplicate-free union of C10, the receipts prefix and C8 (55 UI-07-D17)", () => {
+    const keys = (entry: readonly (readonly unknown[])[]) =>
+      entry.map((key) => JSON.stringify(key));
+    const union = new Set([
+      ...keys(d052InvalidationOracle.dailyReportImport()),
+      ...keys(d052InvalidationOracle.ejImport()),
+      ...keys(d052InvalidationOracle.csvImportCommit()),
+    ]);
+    expect(keys(d052InvalidationOracle.sdBulkImport()).sort()).toEqual([...union].sort());
+    expect(keys(invalidationContract.sdBulkImport()).sort()).toEqual([...union].sort());
   });
 });

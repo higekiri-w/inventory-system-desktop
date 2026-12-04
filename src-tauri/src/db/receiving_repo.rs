@@ -18,6 +18,10 @@ use super::{DbConnection, DbError, PaginatedResult};
 pub struct NewReceivingRecord {
     pub supplier_id: Option<i64>,
     pub receiving_date: String,
+    /// 伝票の日付。None は届いた日と同じ（D-178）
+    pub slip_date: Option<String>,
+    /// 納品書の問屋。None は選んでいない（D-178）
+    pub wholesaler_id: Option<i64>,
     pub note: Option<String>,
     pub idempotency_key: String,
     pub request_fingerprint: String,
@@ -39,6 +43,10 @@ pub struct ReceivingRecordWithSupplier {
     pub supplier_id: Option<i64>,
     pub supplier_name: Option<String>,
     pub receiving_date: String,
+    /// 伝票の日付。None は届いた日と同じ（D-178）
+    pub slip_date: Option<String>,
+    /// 問屋の名前。None は選んでいない（D-178）
+    pub wholesaler_name: Option<String>,
     pub note: Option<String>,
     pub created_at: String,
     /// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
@@ -65,6 +73,10 @@ pub struct ReceivingRecordDetailItem {
 pub struct ReceivingRecordDetail {
     pub id: i64,
     pub receiving_date: String,
+    /// 伝票の日付。None は届いた日と同じ（D-178）
+    pub slip_date: Option<String>,
+    /// 問屋の名前。None は選んでいない（D-178）
+    pub wholesaler_name: Option<String>,
     pub supplier_id: Option<i64>,
     pub supplier_name: Option<String>,
     pub note: Option<String>,
@@ -94,8 +106,8 @@ pub fn insert_receiving_record(
 ) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at, slip_date, wholesaler_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         rusqlite::params![
             record.supplier_id,
             record.receiving_date,
@@ -103,6 +115,8 @@ pub fn insert_receiving_record(
             record.idempotency_key,
             record.request_fingerprint,
             now,
+            record.slip_date,
+            record.wholesaler_id,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -160,9 +174,11 @@ pub fn list_receiving_records(
 
     // data
     let data_sql = format!(
-        "SELECT rr.id, rr.supplier_id, s.name, rr.receiving_date, rr.note, rr.created_at, rr.canceled_at \
+        "SELECT rr.id, rr.supplier_id, s.name, rr.receiving_date, rr.note, rr.created_at, rr.canceled_at, \
+                rr.slip_date, w.name \
          FROM receiving_records rr \
          LEFT JOIN suppliers s ON rr.supplier_id = s.id \
+         LEFT JOIN wholesalers w ON rr.wholesaler_id = w.id \
          {} \
          ORDER BY rr.receiving_date DESC, rr.id DESC \
          LIMIT ?{} OFFSET ?{}",
@@ -186,6 +202,8 @@ pub fn list_receiving_records(
                     note: row.get(4)?,
                     created_at: row.get(5)?,
                     canceled_at: row.get(6)?,
+                    slip_date: row.get(7)?,
+                    wholesaler_name: row.get(8)?,
                 })
             },
         )?
@@ -207,9 +225,11 @@ pub fn get_receiving_record_detail(
     record_id: i64,
 ) -> Result<ReceivingRecordDetail, DbError> {
     let header = conn.query_row(
-        "SELECT rr.id, rr.receiving_date, rr.supplier_id, s.name, rr.note, rr.created_at
+        "SELECT rr.id, rr.receiving_date, rr.supplier_id, s.name, rr.note, rr.created_at,
+                rr.slip_date, w.name
          FROM receiving_records rr
          LEFT JOIN suppliers s ON s.id = rr.supplier_id
+         LEFT JOIN wholesalers w ON w.id = rr.wholesaler_id
          WHERE rr.id = ?1",
         rusqlite::params![record_id],
         |row| {
@@ -220,10 +240,21 @@ pub fn get_receiving_record_detail(
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         },
     );
-    let (id, receiving_date, supplier_id, supplier_name, note, created_at) = match header {
+    let (
+        id,
+        receiving_date,
+        supplier_id,
+        supplier_name,
+        note,
+        created_at,
+        slip_date,
+        wholesaler_name,
+    ) = match header {
         Ok(row) => row,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Err(DbError::NotFound),
         Err(e) => return Err(DbError::from(e)),
@@ -290,6 +321,8 @@ pub fn get_receiving_record_detail(
     Ok(ReceivingRecordDetail {
         id,
         receiving_date,
+        slip_date,
+        wholesaler_name,
         supplier_id,
         supplier_name,
         note,
@@ -343,6 +376,8 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: Some(supplier_id),
             receiving_date: "2026-04-06".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: Some("テスト入庫".to_string()),
             idempotency_key: "rcv-key-1".to_string(),
             request_fingerprint: "rcv-fp-1".to_string(),
@@ -377,6 +412,8 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: Some(9999),
             receiving_date: "2026-04-06".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             idempotency_key: "rcv-fk-1".to_string(),
             request_fingerprint: "fp".to_string(),
@@ -397,6 +434,8 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             idempotency_key: "rcv-fk-2".to_string(),
             request_fingerprint: "fp".to_string(),
@@ -445,6 +484,8 @@ mod tests {
         let r = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             idempotency_key: "dup-key".to_string(),
             request_fingerprint: "fp1".to_string(),
@@ -454,6 +495,8 @@ mod tests {
         let r2 = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             idempotency_key: "dup-key".to_string(),
             request_fingerprint: "fp2".to_string(),
@@ -477,6 +520,8 @@ mod tests {
             let r = NewReceivingRecord {
                 supplier_id: Some(sid),
                 receiving_date: format!("2026-04-0{}", i),
+                slip_date: None,
+                wholesaler_id: None,
                 note: None,
                 idempotency_key: format!("list-rcv-{}", i),
                 request_fingerprint: "fp".to_string(),
@@ -510,6 +555,8 @@ mod tests {
             let r = NewReceivingRecord {
                 supplier_id: None,
                 receiving_date: format!("2026-04-0{}", i),
+                slip_date: None,
+                wholesaler_id: None,
                 note: None,
                 idempotency_key: format!("df-rcv-{}", i),
                 request_fingerprint: "fp".to_string(),
@@ -551,6 +598,8 @@ mod tests {
         let r = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
+            slip_date: None,
+            wholesaler_id: None,
             note: None,
             idempotency_key: "find-rcv-1".to_string(),
             request_fingerprint: "fp-find-1".to_string(),
@@ -581,6 +630,8 @@ mod tests {
             &NewReceivingRecord {
                 supplier_id: Some(supplier_id),
                 receiving_date: "2026-06-27".to_string(),
+                slip_date: None,
+                wholesaler_id: None,
                 note: Some("納品書あり".to_string()),
                 idempotency_key: "rcv-detail".to_string(),
                 request_fingerprint: "fp-detail".to_string(),

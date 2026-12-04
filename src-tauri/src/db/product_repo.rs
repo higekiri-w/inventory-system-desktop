@@ -231,6 +231,17 @@ pub struct Supplier {
     pub created_at: String,
 }
 
+/// 問屋マスタの行（そのまま wire に出る。D-178 / REQ-108）
+///
+/// db-design/master-tables.md §3a wholesalers
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct Wholesaler {
+    pub id: i64,
+    pub name: String,
+    /// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+    pub year_end_cutoff: Option<String>,
+}
+
 /// UI-15 一覧用の IO 内部行。wire DTO への変換は BIZ-01 が所有する。
 #[derive(Debug)]
 pub(crate) struct SupplierUsageRow {
@@ -576,6 +587,82 @@ pub fn rename_supplier(
     find_supplier_by_id(conn, supplier_id)?.ok_or(DbError::NotFound)
 }
 
+// ---------------------------------------------------------------------------
+// Wholesaler 関数（20-io-product-repo.md §2.5 の「問屋」。D-178 / REQ-108）
+// ---------------------------------------------------------------------------
+
+fn query_wholesalers(
+    conn: &DbConnection,
+    where_sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Wholesaler>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, name, year_end_cutoff FROM wholesalers {where_sql} ORDER BY name ASC, id ASC"
+    ))?;
+    let rows = stmt.query_map(params, |row| {
+        Ok(Wholesaler {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            year_end_cutoff: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// 全ての問屋を name 昇順で返す
+pub fn list_wholesalers(conn: &DbConnection) -> Result<Vec<Wholesaler>, DbError> {
+    query_wholesalers(conn, "", [])
+}
+
+/// ID で問屋を 1 件取得する（無ければ None）
+pub fn find_wholesaler_by_id(conn: &DbConnection, id: i64) -> Result<Option<Wholesaler>, DbError> {
+    Ok(query_wholesalers(conn, "WHERE id = ?1", [id])?.pop())
+}
+
+/// 名前（完全一致）で問屋を 1 件取得する（重複の検査）
+pub fn find_wholesaler_by_name(
+    conn: &DbConnection,
+    name: &str,
+) -> Result<Option<Wholesaler>, DbError> {
+    Ok(query_wholesalers(conn, "WHERE name = ?1", [name])?.pop())
+}
+
+/// 問屋を 1 件作る（created_at は現在日時）
+pub fn insert_wholesaler(
+    conn: &DbConnection,
+    name: &str,
+    year_end_cutoff: Option<&str>,
+) -> Result<Wholesaler, DbError> {
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    conn.execute(
+        "INSERT INTO wholesalers (name, year_end_cutoff, created_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![name, year_end_cutoff, now],
+    )?;
+    Ok(Wholesaler {
+        id: conn.last_insert_rowid(),
+        name: name.to_string(),
+        year_end_cutoff: year_end_cutoff.map(str::to_string),
+    })
+}
+
+/// 問屋の名前と年内の境を 1 つの UPDATE で書く
+pub fn update_wholesaler(
+    conn: &DbConnection,
+    id: i64,
+    name: &str,
+    year_end_cutoff: Option<&str>,
+) -> Result<(), DbError> {
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let updated = conn.execute(
+        "UPDATE wholesalers SET name=?1, year_end_cutoff=?2, updated_at=?3 WHERE id=?4",
+        rusqlite::params![name, year_end_cutoff, now, id],
+    )?;
+    if updated == 0 {
+        return Err(DbError::NotFound);
+    }
+    Ok(())
+}
+
 /// source の全参照を target へ付け替え、source を削除する。
 pub fn merge_suppliers(
     conn: &DbConnection,
@@ -693,6 +780,20 @@ pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), D
     Ok(())
 }
 
+/// 最初の商品の登録日（`created_at` の最小の先頭 10 文字、YYYY-MM-DD）。商品が 0 件なら None。
+/// SD の一括取込みが運用開始の前の Z004 を飛ばす境の日（37 §37.10 手順 1 (b)、D-172）の専用
+///
+/// 20-io-product-repo.md §2.3
+pub(crate) fn find_first_product_created_date(
+    conn: &DbConnection,
+) -> Result<Option<String>, DbError> {
+    Ok(conn.query_row(
+        "SELECT substr(MIN(created_at), 1, 10) FROM products",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// jan_code で商品を検索する（複数ヒットの可能性あり）
 ///
 /// ORDER BY product_code ASC で返す。
@@ -759,6 +860,14 @@ pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbEr
         products.push(row?);
     }
     Ok(products)
+}
+
+/// PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。ほかの列は変えない
+///
+/// 20-io-product-repo.md §2.3 mark_all_plu_targets_dirty（restore の後。71 §71.7 ステップ 6a）
+pub fn mark_all_plu_targets_dirty(conn: &DbConnection) -> Result<(), DbError> {
+    conn.execute("UPDATE products SET plu_dirty = 1 WHERE plu_target = 1", [])?;
+    Ok(())
 }
 
 /// 有効な（廃番でない）商品一覧を返す（PLU書出しの全件モード用）

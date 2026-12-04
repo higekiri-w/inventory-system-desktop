@@ -19,6 +19,7 @@ vi.mock("@/lib/bindings", () => ({
     findStocktakeItem: vi.fn(),
     saveStockCount: vi.fn(),
     completeStocktake: vi.fn(),
+    previewNextYearPurchases: vi.fn(),
     searchProducts: vi.fn(),
     listRecheckProducts: vi.fn(),
   },
@@ -94,6 +95,9 @@ beforeEach(() => {
     }),
   );
   vi.mocked(commands.getLastCompletedStocktake).mockResolvedValue(ok(null));
+  vi.mocked(commands.previewNextYearPurchases).mockResolvedValue(
+    ok({ candidates: [], clamped: [], unassigned: [], cutoff_exists: true }),
+  );
   vi.mocked(commands.getStocktakeItems).mockResolvedValue(
     ok({
       items: [item()],
@@ -185,6 +189,12 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "棚卸しを確定する" }));
+    // 基準日を選ぶまで「確定する」は押せない（D-167。開始日の前年の 12/31 は実時計の今日より前）
+    fireEvent.change(await screen.findByLabelText("基準日（この日の終わりの在庫で評価します）"), {
+      target: { value: "2025-12-31" },
+    });
+    // 翌年の分の読取りが済むまで「確定する」は押せない（D-178）
+    await screen.findByText("翌年として外す明細はありません");
     fireEvent.click(await screen.findByRole("button", { name: "確定する" }));
     expect(mockInvalidateAndClose).toHaveBeenCalledOnce();
     await waitFor(() => {
@@ -193,8 +203,9 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
     expect(mockInvalidateAndClose.mock.invocationCallOrder[0]).toBeLessThan(
       mockComplete.mock.invocationCallOrder[0],
     );
+    // 確定中は窓が開いたまま（窓の外は aria-hidden）なので、hidden も引いて候補が DOM から消えたことを見る
     await waitFor(() => {
-      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument();
     });
   });
 

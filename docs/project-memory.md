@@ -165,13 +165,15 @@ Keep it factual and stable.
 - Sales made between the day's register closing and the store's actual close are therefore folded into the next day's closing — Coordinator の推論（上の行の owner回答2026-09-22 からの帰結で、owner の発言ではない）
 - 締め（精算）はふだん 17:30 ごろ — owner 回答 2026-12-02（repo 外の回答台帳 TD-1012）
 - PC work such as product edits can also happen after the day's register closing — owner回答2026-09-22
+- 精算の後にレジを売らずに止めておける時間は場合による（決まった分数は無い）。店を閉めた後に管理者が 1 人で残ってレジの作業をしてよい — 店主回答（owner 経由）2026-12-02（repo 外の回答台帳 TD-1012）
 - Product lookup: check name on the shelf first; if absent, search the name on PC to find the maker, check the catalog, or call the supplier; product code is the final tie-breaker — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Year-end stocktake: use a paper list in shelf order; blank entries mean not-yet-counted; newly added items are hand-written onto the paper list — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - この行は前回の年末棚卸し（Excel シートを渡す前）の運用。2026-09-23 時点は、owner が渡した Excel シートへ、机に置いたノート PC と棚を往復して入力している（棚の前で PC を持って入力するのではない）— owner回答2026-09-23。訪店の観察では PC を持って移動しながら入力する場面もあり、回答と食い違う（時期・場面の違いかは確かめていない）。D-118 の計数の設計は入力の仕方に依らない（数えたら保存、前の日の分は日付を選ぶ）。次の年末の棚卸しも Excel で行うかは未確認
   - 新規品の書き足しは、途中に手書きしたり最後にまとめたりで統一されていない（紙のリストに行を挿入できない前提での試行錯誤）。商品の場所はすべて把握している — 店主回答・owner 伝聞 2026-08-20
 - During stocktake, items received but not yet billed are excluded from the count; discarded items are subtracted from the count — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - 未会計の取り置きは数に入れる（取り置きは会計の前が多い）。取り寄せは先払いで、先払いの取り寄せ品がお渡し待ちの間に棚卸しになっても数えない。先払いの取り寄せは、受注の時点で JAN が分からないことがあるため、レジで部門キーで金額を打つ — 店主回答（owner 経由の質問票）2026-09-29
-  - 棚卸しの途中の入荷のうち、問屋の締め・請求・支払いの周期で請求と支払いが翌年になるものは、12 月末の在庫に数えない。見分けは問屋の締め日 — 店主回答（owner 経由の質問票）2026-09-29
+  - 棚卸しの途中の入荷のうち、問屋の締め・請求・支払いの周期で請求と支払いが翌年になるものは、12 月末の在庫（評価）に入れない。見分けは問屋の締め日 — 店主回答（owner 経由の質問票）2026-09-29。アプリの棚卸しでは、この品も別に置いた箱を含めて数え、アプリが評価額から外す（紙の棚卸しは数えなかった。D-178、owner の決定 TD-1014）
+  - 問屋の締め（repo 外の回答台帳 TD-916・917・926・963・1013 の要旨）: 締め日は 20 日と月末で、12 月も変わらない。現金・前払いは締め日なし。20 日締めの問屋は伝票の日付が 12/21 以降の分が翌年の請求。発注の月の分を翌月に請求する問屋が 1 つあり、12 月の発注分が翌年。月末締めの問屋は伝票と品が 12/31 までに届けば年内。見分けはどの問屋も伝票の日付。1 つのメーカーの品はふだん同じ問屋から仕入れ、別の問屋になるのは廃業・権利譲渡・急ぎのときで年に 1 回あるかないか。翌年請求の品は箱のままか種類ごとにまとめて置き、棚に出すかは場合による
 - 扱いたい商品を、仕入れる前にリストへ書き足しておくことがある（2026-11-17 の「品物が届く前にアプリへ先に入れることがたまにある」〈TD-762〉の中身。届く前に入庫を打つことではない）。手芸用品は品がそろった時点で出荷されるので、届く日は通常は前もって分からない（問屋への入荷が遅れて電話があり、その品を後日に回したときは分かる）。入荷の作業は、基本は値付け替えが先 — 店主回答（owner 経由）2026-11-25（repo 外の回答台帳 TD-888）
 - Price revision: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Price-revision notices: lists up to ~400 lines are worked through over several days, prioritizing high-volume items, without waiting for any listed effective date — 2026-08-21/22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`

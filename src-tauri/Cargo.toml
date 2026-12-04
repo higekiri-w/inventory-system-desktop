@@ -47,6 +47,10 @@ tauri-plugin-single-instance = "=2.4.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
+# UI-CTX-D1（D-184）: WebView2 の ContextMenuRequested を直に呼ぶ。wry の推移の依存として lock にある版に固定し、新しい crate を増やさない。
+# ponytail: tauri（wry）を上げるときは、この 2 つも Cargo.lock の wry の依存の版に合わせて上げる（合わないと 2 つの版が lock に並ぶ）。
+webview2-com = "=0.38.2"
+windows-core = "=0.61.2"
 
 [dev-dependencies]
 serial_test = "3"

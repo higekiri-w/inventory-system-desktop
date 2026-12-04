@@ -239,6 +239,8 @@ export function PluExportPage() {
   const isBusy = status === "preparing";
   const dirtyCount = dirtyQuery.data?.length ?? 0;
   const snapshotAt = slotSummaryQuery.data?.snapshot_at ?? null;
+  // D-183: 照合した締めの精算回数（照合日時があるときだけ来る）。SD を読み終えた画面の「精算 {n}」と同じ数
+  const settlementNo = slotSummaryQuery.data?.settlement_no ?? null;
   // 照合日時が無く精算回数の記録がある = 前に照合した後に照合日時が消えた（restore の後）。
   // 同じ精算の SD を読み直しても照合しないので、文を分ける（67 §67.9、33 §16.8）
   const stoppedAfterRestore = slotSummaryQuery.data?.has_settlement_no === true;
@@ -384,13 +386,14 @@ export function PluExportPage() {
         </AlertDescription>
       </Alert>
 
-      {/* UI-08-D11: 占有は売上データ取込みの SD の読取りで自動で照合する。ここは最終照合日時の 1 行だけ */}
+      {/* UI-08-D11: 占有は売上データ取込みの SD の読取りで自動で照合する。ここは最終照合日時（と照合した締めの精算回数）の 1 行だけ */}
       {slotSummaryQuery.isError ? (
         <p className="text-sm text-destructive">レジの登録状況を取得できませんでした。</p>
       ) : null}
       {slotSummaryQuery.isSuccess && snapshotAt !== null ? (
         <p className="text-sm">
-          レジの登録状況: {formatDateTime(snapshotAt)}（売上データ取込みで SD を読んだとき）
+          レジの登録状況: {formatDateTime(snapshotAt)}（売上データ取込みで SD を読んだとき
+          {settlementNo === null ? "" : `。精算 ${String(settlementNo)} の締め`}）
         </p>
       ) : null}
       {slotSummaryQuery.isSuccess && snapshotAt === null ? (

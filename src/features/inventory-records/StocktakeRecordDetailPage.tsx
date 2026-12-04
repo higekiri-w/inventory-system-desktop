@@ -160,6 +160,10 @@ export function StocktakeRecordDetailPage({
             <span className="text-muted-foreground">対象商品数</span>
             <div className="font-medium">{detail.item_count.toLocaleString("ja-JP")} 件</div>
           </div>
+          <div>
+            <span className="text-muted-foreground">基準日</span>
+            <div className="font-mono font-medium tabular-nums">{detail.base_date ?? "—"}</div>
+          </div>
           <div className="sm:col-span-2">
             <span className="text-muted-foreground">仕入原価総額</span>
             <div className="font-medium">
@@ -199,6 +203,19 @@ export function StocktakeRecordDetailPage({
                   <TableCell className="font-mono font-medium">{item.product_code}</TableCell>
                   <TableCell className="min-w-[12rem] whitespace-normal">
                     {item.product_name}
+                    {item.initial_stock_included === null ? null : (
+                      <div className="text-sm text-muted-foreground">
+                        {item.initial_stock_included
+                          ? "初期在庫: 基準日にもう店にあった（評価に入れた）"
+                          : "初期在庫: 基準日の後に届いた（外した）"}
+                      </div>
+                    )}
+                    {item.next_year_quantity !== null && item.next_year_quantity > 0 ? (
+                      <div className="text-sm text-muted-foreground">
+                        翌年の分: {formatStockDisplay(item.next_year_quantity, item.stock_unit)}
+                        （評価数量から外した）
+                      </div>
+                    ) : null}
                   </TableCell>
                   <TableCell>{item.department_name}</TableCell>
                   <TableCell className="text-right tabular-nums">
@@ -253,14 +270,33 @@ export function StocktakeRecordDetailPage({
       </section>
 
       {detail.after_completion !== null ? (
-        <AfterCompletionSection diff={detail.after_completion} />
+        <AfterCompletionSection
+          diff={detail.after_completion}
+          baseDate={detail.base_date}
+          // 翌年の分を持つ完了（全部 0 も）。NULL はこの版より前の完了（65）
+          excludesNextYear={detail.items.some((item) => item.next_year_quantity !== null)}
+        />
       ) : null}
     </PageShell>
   );
 }
 
-/** 65・35「完了」: 完了の後に入った記録による差（参考）。確定の差と要再確認の差を分け、確定の差だけ合計する */
-function AfterCompletionSection({ diff }: { diff: AfterCompletionDiff }) {
+/**
+ * 65・35「完了」: 完了の後に入った記録による差（参考）。確定の差と要再確認の差を分け、確定の差だけ合計する。
+ * 基準日の時点の在庫と比べる（D-167）。基準日が null の行（D-167 の前の完了）は完了の時点の在庫の文のまま。
+ * 翌年の分を持つ完了は、BIZ が今の翌年の分を引いた数を返すので、見出しと説明でそう言う（D-178。画面では引かない）
+ */
+function AfterCompletionSection({
+  diff,
+  baseDate,
+  excludesNextYear,
+}: {
+  diff: AfterCompletionDiff;
+  baseDate: string | null;
+  excludesNextYear: boolean;
+}) {
+  const nextYearNote = excludesNextYear ? "（翌年の分を除く）" : "";
+  const stockLabel = baseDate === null ? "完了の時点の在庫" : `基準日の時点の在庫${nextYearNote}`;
   return (
     <section className="space-y-4 rounded-md border p-4" aria-label="完了の後に入った記録による差">
       <h2 className="text-xl font-semibold">
@@ -268,14 +304,21 @@ function AfterCompletionSection({ diff }: { diff: AfterCompletionDiff }) {
       </h2>
       <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Info aria-hidden="true" className="size-4" />
-        完了した評価額は書き換えません。完了の後に入れた、完了の日より前の記録による差を参考として出します。
+        {baseDate === null
+          ? "完了した評価額は書き換えません。完了の後に入れた、完了の日より前の記録による差を参考として出します。"
+          : `完了した評価額は書き換えません。完了の後に入れた記録による差を、基準日（${baseDate}）の時点の在庫${nextYearNote}と比べて参考として出します。`}
       </p>
+      {excludesNextYear ? (
+        <p className="text-sm text-muted-foreground">
+          問屋の年内の境を後から変えると、今の境で求めた差が出ます（評価額は変わりません）
+        </p>
+      ) : null}
       <div className="space-y-2">
         <h3 className="font-semibold">確定の差</h3>
         {diff.confirmed.length === 0 ? (
           <p className="text-sm">確定の差はありません</p>
         ) : (
-          <AfterCompletionTable items={diff.confirmed} kind="confirmed" />
+          <AfterCompletionTable items={diff.confirmed} kind="confirmed" stockLabel={stockLabel} />
         )}
         <p className="font-medium">確定の差の合計: {formatYenString(diff.confirmed_total_yen)}</p>
       </div>
@@ -285,7 +328,7 @@ function AfterCompletionSection({ diff }: { diff: AfterCompletionDiff }) {
             <AlertTriangle aria-hidden="true" className="size-4" />
             要再確認の差（合計に入れません）
           </h3>
-          <AfterCompletionTable items={diff.recheck} kind="recheck" />
+          <AfterCompletionTable items={diff.recheck} kind="recheck" stockLabel={stockLabel} />
         </div>
       ) : null}
     </section>
@@ -295,9 +338,11 @@ function AfterCompletionSection({ diff }: { diff: AfterCompletionDiff }) {
 function AfterCompletionTable({
   items,
   kind,
+  stockLabel,
 }: {
   items: AfterCompletionDiffItem[];
   kind: "confirmed" | "recheck";
+  stockLabel: string;
 }) {
   return (
     <Table>
@@ -306,7 +351,7 @@ function AfterCompletionTable({
           <TableHead>商品コード</TableHead>
           <TableHead>商品名</TableHead>
           <TableHead className="text-right">評価数量</TableHead>
-          <TableHead className="text-right">完了の時点の在庫</TableHead>
+          <TableHead className="text-right">{stockLabel}</TableHead>
           <TableHead className="text-right">評価額の差</TableHead>
         </TableRow>
       </TableHeader>
@@ -314,8 +359,8 @@ function AfterCompletionTable({
         {items.map((item) => {
           const hasRange =
             kind === "recheck" &&
-            item.stock_at_completion_low !== null &&
-            item.stock_at_completion_high !== null;
+            item.stock_at_base_date_low !== null &&
+            item.stock_at_base_date_high !== null;
           return (
             <TableRow key={item.product_code}>
               <TableCell className="font-mono font-medium">{item.product_code}</TableCell>
@@ -325,10 +370,10 @@ function AfterCompletionTable({
               </TableCell>
               <TableCell className="text-right tabular-nums">
                 {hasRange &&
-                item.stock_at_completion_low !== null &&
-                item.stock_at_completion_high !== null
-                  ? `${formatRange(item.stock_at_completion_low, item.stock_at_completion_high, item.stock_unit)} 要再確認`
-                  : formatStockDisplay(item.stock_at_completion, item.stock_unit)}
+                item.stock_at_base_date_low !== null &&
+                item.stock_at_base_date_high !== null
+                  ? `${formatRange(item.stock_at_base_date_low, item.stock_at_base_date_high, item.stock_unit)} 要再確認`
+                  : formatStockDisplay(item.stock_at_base_date, item.stock_unit)}
               </TableCell>
               <TableCell className="text-right tabular-nums">
                 {kind === "recheck" &&

@@ -521,11 +521,17 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: null,
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: true,
+        plu_snapshot: {
+          kind: "already_current",
+          settlement_no: 130,
+          settled_at: "2026-02-20T17:30",
+        },
       },
     });
     act(() => {
@@ -534,7 +540,15 @@ describe("useDailyReportImportFlow_req401", () => {
     await waitFor(() => {
       expect(result.current.state.status).toBe("sd_list");
     });
-    expect(result.current.state).toMatchObject({ scan: { plu_snapshot_skipped_older: true } });
+    expect(result.current.state).toMatchObject({
+      scan: {
+        plu_snapshot: {
+          kind: "already_current",
+          settlement_no: 130,
+          settled_at: "2026-02-20T17:30",
+        },
+      },
+    });
     await waitFor(() => {
       expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.registerSdScan());
     });
@@ -575,11 +589,13 @@ describe("useDailyReportImportFlow_req401", () => {
             scanned_from: "2026-02-20",
             candidates: [],
             skipped_unknown_count: 0,
+            z004_new_count: 0,
+            z004_unreadable_count: 0,
             tidy_failure: null,
             ej: null,
           },
           scan_token: "scan-token",
-          plu_snapshot_skipped_older: false,
+          plu_snapshot: { kind: "unchanged" },
         },
       });
       act(() => {
@@ -596,6 +612,79 @@ describe("useDailyReportImportFlow_req401", () => {
       const revisit = renderHook(usePluQuery, { wrapper });
       await waitFor(() => {
         expect(revisit.result.current.data).toBe("照合の後");
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ["在庫照会", queryKeys.stockInquiry.list("all", "", null, 1, 50)],
+    ["レシートの控え", [...queryKeys.ejRecords.root(), "probe"]],
+  ])(
+    "U5 REQ-401 / D-052-C26: 一括取込みの前に始まった %s の遅い応答は捨て、開き直すと取込みの後の値を読む",
+    async (_label, queryKey) => {
+      // 在庫照会の最初の読取りが返る前に売上データ取込みへ移って一括で取り込む。古い応答は取込みの前の値（10）
+      const queryClient = createAppQueryClient();
+      const wrapper = makeWrapper(queryClient);
+      let resolveStale: (value: number) => void = () => undefined;
+      const read = vi
+        .fn<() => Promise<number>>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveStale = resolve;
+            }),
+        )
+        .mockResolvedValue(8);
+      const usePageQuery = () => useQuery({ queryKey, queryFn: read });
+      const page = renderHook(usePageQuery, { wrapper });
+      await waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(1);
+      });
+      page.unmount();
+
+      const { result } = renderHook(() => useDailyReportImportFlow(), { wrapper });
+      vi.mocked(commands.scanRegisterSd).mockResolvedValueOnce({
+        status: "ok",
+        data: {
+          scan: {
+            volume_label: "E:",
+            scanned_from: "2026-02-20",
+            candidates: [],
+            skipped_unknown_count: 0,
+            z004_new_count: 1,
+            z004_unreadable_count: 0,
+            tidy_failure: null,
+            ej: null,
+          },
+          scan_token: "scan-token",
+          plu_snapshot: { kind: "unchanged" },
+        },
+      });
+      act(() => {
+        result.current.scanSd();
+      });
+      await waitFor(() => {
+        expect(result.current.state.status).toBe("sd_list");
+      });
+      vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
+        status: "ok",
+        data: { z004_new_count: 0, items: [] },
+      });
+      act(() => {
+        result.current.bulkImport();
+      });
+      await waitFor(() => {
+        expect(result.current.state.status).toBe("bulk_result");
+      });
+      await act(async () => {
+        resolveStale(10);
+        await Promise.resolve();
+      });
+
+      const revisit = renderHook(usePageQuery, { wrapper });
+      await waitFor(() => {
+        expect(revisit.result.current.data).toBe(8);
       });
       expect(read).toHaveBeenCalledTimes(2);
     },
@@ -921,11 +1010,13 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: false,
+        plu_snapshot: { kind: "unchanged" },
       },
     });
     let resolveBulk!: (
@@ -988,6 +1079,7 @@ describe("useDailyReportImportFlow_req401", () => {
     resolveBulk({
       status: "ok",
       data: {
+        z004_new_count: 0,
         items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...ejResult } }],
       },
     });
@@ -1062,11 +1154,13 @@ describe("useDailyReportImportFlow_req401", () => {
           scanned_from: "2026-02-20",
           candidates: [],
           skipped_unknown_count: 0,
+          z004_new_count: 0,
+          z004_unreadable_count: 0,
           tidy_failure: null,
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
         scan_token: "scan-token",
-        plu_snapshot_skipped_older: false,
+        plu_snapshot: { kind: "unchanged" },
       },
     });
     act(() => {
@@ -1095,7 +1189,7 @@ describe("useDailyReportImportFlow_req401", () => {
     // closure round 2 #6: 一括のやり直しは、手で選んだ結果と error を消す（前の一括の結果に付いた値を次の結果に出さない）
     vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
       status: "ok",
-      data: { items: [] },
+      data: { z004_new_count: 0, items: [] },
     });
     act(() => {
       result.current.bulkImport();

@@ -123,10 +123,18 @@ function ReceivingRecordDetailBody({ recordId, returnTo }: ReceivingRecordDetail
       <RecordCanceledAlert cancel={cancel} detail={detail} />
 
       <section className="rounded-md border p-4">
-        <div className="grid gap-3 text-sm sm:grid-cols-6">
+        <div className="grid gap-3 text-sm sm:grid-cols-4">
           <div>
             <span className="text-muted-foreground">入庫日</span>
             <div className="font-medium">{detail.receiving_date}</div>
+          </div>
+          <div>
+            <span className="text-muted-foreground">伝票の日付</span>
+            <div className="font-medium">{detail.slip_date ?? "届いた日と同じ"}</div>
+          </div>
+          <div>
+            <span className="text-muted-foreground">問屋</span>
+            <div className="font-medium">{detail.wholesaler_name ?? "—"}</div>
           </div>
           <div>
             <span className="text-muted-foreground">取引先</span>

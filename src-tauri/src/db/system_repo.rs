@@ -75,6 +75,15 @@ pub fn get_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbE
     }
 }
 
+/// app_settings に key の行があるかだけを返す。値は読まない（型を問わない。33 §16.3 手順 2 の待つ印）
+pub fn has_setting(conn: &DbConnection, key: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?1)",
+        rusqlite::params![key],
+        |row| row.get(0),
+    )?)
+}
+
 /// app_settingsの全キー・値ペアを取得する（第6段階追加）
 ///
 /// 20-io-product-repo.md §2.8
