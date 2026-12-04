@@ -10,7 +10,7 @@
 店の実データとして扱うものは次の 3 つで、置き場の決まり方が違う。どれも、repo の checkout（ignored の `.local/` を含む）と cloud の同期の folder に置かず、AI の agent に渡さない。
 
 - **管理者が作る SD の写し**: レジの SD の `CASIO` の下の全 file。売上の Z 帳票と EJ を持つ `XZ`・`XZ_BKUP` のほか、`BACKUP` の `.000`（スマホへ送れなかった精算データの控えで、1 本が 1 回の精算の束）と `AUTOPGM` のレジの設定も入る（[project-memory](project-memory.md) の「レジ・レジスターツール」の SD の配置の行と、SD の `BACKUP` と `AUTOPGM` の行）。アプリが読まない file も同じ扱いにする。置いてよい所は 2 つだけで、管理者の USB メモリの、root でない日付の付いた folder（その USB メモリは店の PC と開発用の Windows でだけ開き、受入の間は管理者が手元に保管する）と、開発用の Windows の、drive の直下でない日付の付いた folder。
-  - 開発用の Windows の folder は、置く前に、repo の checkout の中（ignored の `.local/` も不可）でも `%OneDrive%` の下でもないことを確かめる（デスクトップ・ドキュメントは同期の下でありうる）。
+  - 開発用の Windows の folder は、置く前に、repo の checkout の中（ignored の `.local/` も不可）でも cloud の同期（`%OneDrive%` など）の下でもないことを確かめる（デスクトップ・ドキュメントは同期の下でありうる）。
   - どちらの置き場も、アプリの folder（`%APPDATA%`・`%LOCALAPPDATA%` の `com.inventory-system.desktop`）と、その別名の folder（下の「準備」の 2 で開発の data folder を退避した先と、下の「アプリが作る物」の、受入の data folder を別名で残した先）の中に作らない。中に置くと、準備の退避や片付けで写しが一緒に動く。
   - drive の直下・USB メモリの root に `CASIO` を置かない。開発用の Windows では自動の探索がその USB メモリを SD と見なし（29 IO-09 の手順 1）、店の PC で SD と一緒に差すと SD が 2 枚と数えられ（37 §37.9 の手順 1）、その drive への backup も止まる（71 MNT-01-D10）。
 - **アプリが作る物**: 受入の data folder（取り込んだ記録の DB・アプリが残す SD の写し〈IO-10〉・backup）と WebView の保存の folder。置き場は 2 つだけで、管理者は場所を選ばない。アプリの固定の場所（受入の間の `%APPDATA%\com.inventory-system.desktop` と `%LOCALAPPDATA%\com.inventory-system.desktop`。下の「準備」の 2・3）と、同じ `%APPDATA%`・`%LOCALAPPDATA%` の中で名前を変えて残す別名の folder。別名の folder ができるのは、終わった後の片付け（下の「終わった後」の 1）と、受入の data folder が壊れたときの保全（下の「受入の data folder が壊れたとき」）の 2 つだけ。backup の保存先を受入の data folder の外へ変えず（手順 6 の 1）、この場所から他（SD の写しの置き場・USB メモリ・repo・cloud を含む）へ写さない・移さない。
