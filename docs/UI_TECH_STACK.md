@@ -751,6 +751,17 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 1. **variant 付きの class は同じ variant で上書きする**: 共通 primitive が size・state の variant 付きの class を持つとき（例 `src/components/ui/alert-dialog.tsx` の `data-[size=default]:sm:max-w-lg`）、呼出し側の素の utility class（例 `sm:max-w-3xl`）は属性 selector の分だけ詳細度で負けて効かない。呼出し側も同じ variant 修飾子を付ける（例 `data-[size=default]:sm:max-w-3xl`。PR #15、2026-08-29、[packet](archive/plans/2026-08-29-ui-polish-batch.md) の owner L3-lite round 3 の是正）。一覧の選択行を `data-[state=selected]:` で固定する例は [catalog](design-system/02-component-catalog.md) の ⑫ 行インライン展開の使用トークンが持つ。
 2. **TanStack Router の `Link` は class の衝突を解かない**: `Link` は base の `className` と `activeProps`（と `inactiveProps`）の `className` を空白でつなぐだけで、tailwind-merge を通さない（`@tanstack/react-router` の `dist/esm/link.js` の className の組み立て。1.168.23 での観測で、lockfile の版 1.170.5 の file は手元で確かめていない）。base と `activeProps` に同じ CSS property の class（例 base の `border-l-transparent` と active の `border-l-primary`）を置くと両方が DOM に残り、生成 CSS の出現順で負けた側が見えない。RTL の `toHaveClass` も、`cn()`（tailwind-merge）を通る別の経路の検査も素通りする（PR #28、2026-09-02、[packet](archive/plans/2026-09-02-ui-current-location-accent.md) の L3 FAIL）。衝突する property は片側だけに置き、「active のときに負け側の class が共存しない」負の assert を test に足す。
 
+### 6.13 文字の欄の右クリックのメニュー
+
+右クリックで WebView2 の元のメニューを、文字の欄の中では「切り取り」「コピー」「貼り付け」「すべて選択」の 4 項目に絞り、欄の外では出さない（owner の決定、repo 外の回答台帳 TD-905・TD-984・TD-1030・TD-1031・TD-1034〜TD-1039。[decision-log](decision-log.md) D-184、[Plan Packet](plans/2026-11-25-context-menu.md)）。根拠の原則は [03-philosophy](design-system/03-philosophy.md) の *Effortless*（コンテキストメニュー等の Windows 慣習を踏襲）。実装は `src-tauri/src/context_menu.rs` で、Windows だけ、`run()` の `.setup` が診断ログの初期化の後に `main` の webview の `ICoreWebView2_11` に `ContextMenuRequested` の handler を登録する。frontend は右クリックを止めない。Windows 以外（開発の Linux の WebKitGTK）は元のメニューのまま。
+
+- **UI-CTX-D1（欄の中は元のメニューの 4 項目・欄の外は出さない）**: 文字の欄（D2）の中の右クリックでは、WebView2 の元のメニューから区切り線と、Name が `cut`・`copy`・`paste`・`selectAll` でない項目（`inspectElement`・`moreTools`・`print`・`pasteAndMatchStyle`・`redo`・`undo`・`emoji`・`other` ほか。綴りは PR #309 の試しの実機の実測）を消し、「切り取り」「コピー」「貼り付け」「すべて選択」の 4 つだけを区切り線なしで出す。欄の外（見出し・表・余白・ボタン・確認の窓の本文）では handler が Handled にして何も出さない。項目の表示名・並び・横のキーの案内は WebView2 の元のまま。欄の外の文字をメニューでコピーすることはしない（Ctrl+C は今のまま効く）。元に戻す・やり直しの項目は出さない（O3 = a）。登録に失敗したとき（WebView2 Runtime が `ICoreWebView2_11` の要る 1.0.1185.39 より古い、COM の呼出しの失敗）は診断ログに `warn` を残し、その起動の間は元のメニューが全部出る（D-184、TD-1037）。touch・pen の長押しは WebView2 に任せる（TD-1039）。
+- **UI-CTX-D2（欄かどうかと押せる・押せないは WebView2 が決める）**: 文字の欄かどうかは WebView2 の `ContextMenuTarget().IsEditable()` で決め、自前の判定を書かない。日付・月・時刻の欄は WebView2 が書き込める欄と見てメニューが出ても受け、出なくても受ける（TD-1034。前の O2 = a〈何も出さない〉を置き換える）。読取り専用・`disabled`・空の欄で出る・出ない、項目が押せる・押せないと、何もコピーしていない・画像だけのときの「貼り付け」は WebView2 の元のメニューに任せ、toast は出さない（TD-1035・TD-1036）。
+- **UI-CTX-D3（操作は WebView2 の元の命令・開き直し）**: 4 項目の操作は WebView2 の元の命令で、handler は項目を消すだけで残す 4 項目に触れない（切り取り・貼り付けは Ctrl+X・Ctrl+V と同じ元の命令で、欄の `input` event・`maxLength` に届く見込み。Windows の L3 で確かめる）。メニューを開いたまま同じ欄の別の位置か別の欄を右クリックすると、1 回でその位置にその欄のメニューが開き直り、そこで選んだ操作は最後に右クリックした欄だけに効く（TD-974・TD-977。WebView2 の元のメニューで合わなければ、操作と結果を owner に返して決める）。「貼り付け」で WebView2 の許可の窓（TD-952）は出ない見込み（元の命令は Web の clipboard の API の許可を通らない。Windows の L3 で確かめる）。
+- **UI-CTX-D4（キーボード・選択の色）**: メニューキー・Shift+F10・矢印・Enter・Esc と、メニューが出ている間も欄の選択の色が残ることは WebView2 の元のメニューのまま（キーで開いたメニューも D1 の handler を通る）。ショートカット一覧（54）に Shift+F10 は足さない。
+
+<!-- reviewed: 2026-12-03 -->
+
 ---
 
 ## 7. リスクと保留事項 / 更新履歴
@@ -879,6 +890,7 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 
 | 日付 | 内容 | 担当 |
 |------|------|------|
+| 2026-12-03 | §6.13「文字の欄の右クリックのメニュー」（UI-CTX-D1〜D4）を新設した（WebView2 の元のメニューを `ContextMenuRequested` で文字の欄の 4 項目に絞り、欄の外では出さない。owner の決定 TD-905・TD-984・TD-1030・TD-1031・TD-1034〜TD-1039。context-menu の実装、PR #309。D-184） | Claude（Opus 5.5） |
 | 2026-12-02 | §2.5 の D-052 に C28（`wholesalerSave`。問屋の追加・変更）を足した（翌年の仕入れ、PR #316、D-178。[Plan Packet](plans/2026-11-30-stocktake-next-year-purchases.md)） | Claude（Fable 5.2） |
 | 2026-12-02 | §2.5 の D-052 の C26 に C8 の key のうち C10 と重ならないものを足し（entry と handler の数は変わらない）、UI-USW-D5 の 4 の `sd-bulk-import` の文と表の下の段落を、一括が日報と商品別の売上（Z004）を 1 つずつ確定する形に直した（z004-sd-bulk-b の実装、PR #310。[Plan Packet](plans/2026-11-26-z004-sd-bulk-b.md)） | Claude（Opus 5.5） |
 | 2026-11-25 | §2.5 の D-052 に C26（`sdBulkImport`）・C27（`ejImport`）と C10 を変えない理由を足し、entry と handler の数を実測で直した。UI-USW-D1 の例外の名指しに手で選ぶ EJ の共有の hook を、UI-USW-D5 の 4 の `ej-import` の文と表の下の段落を 2 つの画面のどちらでも当たる形に、8 に控えの閲覧の 3 command を足した（ej-receipts-a2 の実装、PR #305。[Plan Packet](plans/2026-11-24-ej-receipts-a2.md)） | Claude（Opus 5.5） |
