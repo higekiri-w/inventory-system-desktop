@@ -1485,6 +1485,7 @@ Use concise ADR-style entries.
 - Revisit: (4) の知らせが続いて出るとき（レジの精算回数が戻った見込み。D-117 の Revisit の key の消去と照合に使う Z004 の選び方）。CV17 の取込みの時間が分かったとき（(6)）。
 - Superseded in part by: D-168（(3) の UI-08 の未照合のときの導線。restore の後に書出しが止まっている間は、止まった理由と直し方の文を出す。Guarantee range の (7) の、等しい精算回数の SD では照合せず次の締めの SD まで止まることは残る）
 - Superseded in part by: D-176（(7) の Decision・Guarantee range・Why。restore は照合日時だけを消すのでなく、PLU の記録の 1 組〈`plu_slots` の全行・精算回数・照合日時・待つ印〉を復元の前の DB から引き継ぎ、引き継いだ後に照合日時があれば書出しを止めない。引き継がないときに照合日時を消して次の照合まで止めることは残る）
+- Superseded in part by: owner の判断 2026-12-02（repo 外の回答台帳 TD-1018、[PLU の実機の確かめ](plu-export-and-real-csv-verification.md) の PLU-27）。(6) の CV17 の取込みの時間を計る時点を、初回の書込みから初回の導入の予行（[initial-load-runbook.md](initial-load-runbook.md#plu-の書込みの予行)）に替えた。Diff と Full を 1 つにするかを決める材料にすることは残る。
 
 ## D-161: repo の text の file は新しい clone で LF を既定とし、CSV は bytes のまま持つ（2026-11-20）
 
