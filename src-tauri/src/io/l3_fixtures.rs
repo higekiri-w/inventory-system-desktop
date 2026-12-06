@@ -301,9 +301,14 @@ mod sd_bulk {
     use crate::biz::daily_report_import_service::{
         commit_register_sd_bulk_import, import_ej_records, scan_register_sd_daily_reports,
         DailyReportSdCandidateStatus, DailyReportSdScanResult, DailyReportSdScanSnapshot,
-        DailyReportSdSelection, EjSourceFile, RegisterSdBulkOutcome, RegisterSdBulkSource,
-        RegisterSdEjSummary,
+        DailyReportSdSelection, EjSourceFile, RegisterSdBulkItem, RegisterSdBulkOutcome,
+        RegisterSdBulkSource, RegisterSdEjSummary,
     };
+    use crate::biz::inventory_service::{create_manual_sale, create_receiving, list_movements};
+    use crate::biz::stocktake_service::{
+        get_stocktake_items, save_stock_count, start_stocktake, SaveStockCountRequest,
+    };
+    use crate::db::inventory_repo::MovementQuery;
     use crate::db::test_support::setup_test_db;
     use crate::db::DbConnection;
     use crate::io::ej_parser::synthetic::{file as ej_bytes, header, item, totals, NAME_A, NAME_B};
@@ -398,6 +403,34 @@ mod sd_bulk {
 
     /// 書く出力先（`out` の下）
     const OUTPUTS: [&str; 6] = ["sd-a", "sd-b", "sd-c", "ej-manual", "sd-z", "sd-z2"];
+    /// 今日の T の入口が書く出力先（`out` の下）
+    const SD_Z_OUTPUTS: [&str; 2] = ["sd-z", "sd-z2"];
+
+    /// env の L3 の日 T（`INVENTORY_L3_DAY`、`YYYY-MM-DD`）と出力の folder（`INVENTORY_L3_OUT`）
+    fn l3_env() -> (NaiveDate, PathBuf) {
+        let day = std::env::var("INVENTORY_L3_DAY").expect("INVENTORY_L3_DAY が未設定です");
+        let day = NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+            .ok()
+            .filter(|parsed| parsed.format("%Y-%m-%d").to_string() == day)
+            .expect("INVENTORY_L3_DAY は YYYY-MM-DD で与えてください");
+        let out = std::env::var_os("INVENTORY_L3_OUT").expect("INVENTORY_L3_OUT が未設定です");
+        (day, PathBuf::from(out))
+    }
+
+    /// `outputs` が 1 つでも `out` に既にあれば何も書かずに止める（違う T の古い file が残り、L3 の数が変わるため）
+    fn refuse_existing_outputs(out: &Path, outputs: &[&str]) {
+        let existing: Vec<&str> = outputs
+            .iter()
+            .copied()
+            .filter(|name| out.join(name).exists())
+            .collect();
+        assert!(
+            existing.is_empty(),
+            "{} に前の入力物 {} があるので作りませんでした。空の folder を INVENTORY_L3_OUT に指定してください",
+            out.display(),
+            existing.join("・")
+        );
+    }
 
     /// Z004 の商品の行（商品の番号・個数・金額）
     type Z004Rows = &'static [(usize, i32, i32)];
@@ -420,7 +453,7 @@ mod sd_bulk {
 
     /// `sd-z`（日報の束・Z004 の 4 本・形の外れた Z004 の 1 本）と、形の外れた 1 本を除いた `sd-z2` を書く
     fn write_sd_z(out: &Path, day: NaiveDate) {
-        for folder in ["sd-z", "sd-z2"] {
+        for folder in SD_Z_OUTPUTS {
             let root = sd_root(&out.join(folder));
             std::fs::create_dir_all(root.join("XZ_BKUP")).unwrap();
             for bundle in SD_A_BUNDLES {
@@ -443,19 +476,16 @@ mod sd_bulk {
         put(&sd_root(&out.join("sd-z")), &z004_relative(day, 'B'), &lf);
     }
 
+    /// 今日の T の入口（受入台本の第 2 版）: `out` の下に sd-z・sd-z2 だけを書く。出力先が 1 つでも既にあれば何も書かずに止める
+    fn write_sd_z_files(out: &Path, day: NaiveDate) {
+        refuse_existing_outputs(out, &SD_Z_OUTPUTS);
+        write_sd_z(out, day);
+    }
+
     /// `out` の下に sd-a・sd-b・sd-c・ej-manual・sd-z・sd-z2 を書き、手で選ぶ EJ の path を返す。
-    /// 出力先が 1 つでも既にあれば何も書かずに止める（違う T の古い file が残り、L3 の数が変わるため）
+    /// 出力先が 1 つでも既にあれば何も書かずに止める
     fn write_sd_bulk_files(out: &Path, day: NaiveDate) -> PathBuf {
-        let existing: Vec<&str> = OUTPUTS
-            .into_iter()
-            .filter(|name| out.join(name).exists())
-            .collect();
-        assert!(
-            existing.is_empty(),
-            "{} に前の入力物 {} があるので作りませんでした。空の folder を INVENTORY_L3_OUT に指定してください",
-            out.display(),
-            existing.join("・")
-        );
+        refuse_existing_outputs(out, &OUTPUTS);
         let before = day_at(day, -1);
         let next = day_at(day, 1);
         // sd-a: T−1 と T（精算 2 回）の束、`XZ` の伸びる EJ（最後が保留）、`XZ_BKUP` の EJ（000104〜000105 が欠け）、LF の読めない EJ
@@ -618,15 +648,54 @@ mod sd_bulk {
         assert_eq!(again.scan.ej, summary(0, 1, 0));
     }
 
-    /// (B) の `## L3` の L3-1・L3-2 の数: T−1 に商品を登録した DB で sd-z を読み、一括の後に sd-z2 を読む
-    fn assert_z004_flow(out: &Path, day: NaiveDate) {
-        let (_dir, mut conn) = setup_test_db();
-        create_test_product_with_jan(&conn, "L3-P1", &super::jan(1), 10, true);
+    /// L3-P1（JAN は `jan(1)`、在庫連動、在庫 `stock`）だけを、登録日を T から `registered` 日にして持つ DB
+    fn z004_product_db(
+        day: NaiveDate,
+        registered: i64,
+        stock: i64,
+    ) -> (tempfile::TempDir, DbConnection) {
+        let (dir, conn) = setup_test_db();
+        create_test_product_with_jan(&conn, "L3-P1", &super::jan(1), stock, true);
         conn.execute(
             "UPDATE products SET created_at = ?1",
-            [format!("{}T10:00:00", day_at(day, -1).format("%Y-%m-%d"))],
+            [format!(
+                "{}T10:00:00",
+                day_at(day, registered).format("%Y-%m-%d")
+            )],
         )
         .unwrap();
+        (dir, conn)
+    }
+
+    /// 一括取込みの結果の Z004 の項目（精算日と、取り込めば `{status}:{skipped_count}`、飛ばせば `skipped`）
+    fn z004_outcomes(items: &[RegisterSdBulkItem]) -> Vec<(Option<String>, String)> {
+        items
+            .iter()
+            .filter_map(|item| match (&item.source, &item.outcome) {
+                (
+                    RegisterSdBulkSource::Z004 {
+                        settlement_date, ..
+                    },
+                    outcome,
+                ) => Some((
+                    settlement_date.clone(),
+                    match outcome {
+                        RegisterSdBulkOutcome::ImportedZ004(result) => {
+                            format!("{:?}:{}", result.status, result.skipped_count)
+                        }
+                        RegisterSdBulkOutcome::Skipped { .. } => "skipped".to_string(),
+                        other => format!("{other:?}"),
+                    },
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// (B) の `## L3` の L3-1・L3-2 の数: T から `registered` 日に商品を登録した DB で sd-z を読み、一括の後に sd-z2 を読む。
+    /// ponytail: 期待する数は登録日 T−1 の組の値。ほかの登録日で数を確かめるときは期待値も引数にする
+    fn assert_z004_flow(out: &Path, day: NaiveDate, registered: i64) {
+        let (_dir, mut conn) = z004_product_db(day, registered, 10);
         let app = out.join("app-z");
         // L3-1・L3-2 の境で飛ばす T−2・T−1 の Z004 は、どちらの SD でも scan が読んでいる（数えないのは O1 の判定）
         let excluded = [-2, -1].map(|offset| z004_relative(day_at(day, offset), ' '));
@@ -649,28 +718,7 @@ mod sd_bulk {
             (2, 1)
         );
         let bulk = commit_register_sd_bulk_import(&mut conn, &z.snapshot, &app, day).unwrap();
-        let z004: Vec<(Option<String>, String)> = bulk
-            .items
-            .iter()
-            .filter_map(|item| match (&item.source, &item.outcome) {
-                (
-                    RegisterSdBulkSource::Z004 {
-                        settlement_date, ..
-                    },
-                    outcome,
-                ) => Some((
-                    settlement_date.clone(),
-                    match outcome {
-                        RegisterSdBulkOutcome::ImportedZ004(result) => {
-                            format!("{:?}:{}", result.status, result.skipped_count)
-                        }
-                        RegisterSdBulkOutcome::Skipped { .. } => "skipped".to_string(),
-                        other => format!("{other:?}"),
-                    },
-                )),
-                _ => None,
-            })
-            .collect();
+        let z004 = z004_outcomes(&bulk.items);
         let t = Some(day.format("%Y-%m-%d").to_string());
         assert_eq!(
             z004,
@@ -695,6 +743,127 @@ mod sd_bulk {
         );
     }
 
+    /// 受入台本の第 2 版の第 1 部（AC9）の Step 2・4: 登録日 T−3・在庫 0 の DB で入庫 12・手動販売 3 の後に sd-z を
+    /// 一括で取り込み、計数 1 を保存して入れ直した後の棚卸し一覧の差異を見る
+    fn assert_acceptance_flow(out: &Path, day: NaiveDate) {
+        let (_dir, mut conn) = z004_product_db(day, -3, 0);
+        let date = day.format("%Y-%m-%d").to_string();
+        let receiving = serde_json::from_value(serde_json::json!({
+            "idempotency_key": "ac9-receiving", "supplier_id": null, "receiving_date": date,
+            "note": null,
+            "items": [{"product_code": "L3-P1", "quantity": 12, "cost_price_centi": 60_000}]
+        }))
+        .unwrap();
+        assert!(create_receiving(&mut conn, receiving).unwrap().created);
+        let sale = serde_json::from_value(serde_json::json!({
+            "idempotency_key": "ac9-sale", "sale_date": date, "reason": "other", "note": null,
+            "items": [{"product_code": "L3-P1", "quantity": 3, "amount": 300}],
+            "confirmation_token": null
+        }))
+        .unwrap();
+        let sale = create_manual_sale(&mut conn, sale).unwrap();
+        assert!(sale.created && !sale.needs_confirmation);
+        assert_eq!(stock_copy(&conn, "L3-P1").0, 9);
+
+        // Step 2: 「まとめて取り込む」で精算 1〜4 が全部入り、形の外れた 1 本は読めない Z004
+        let z = scan(&conn, out, "sd-z", day);
+        let text = |offset| Some(day_at(day, offset).format("%Y-%m-%d").to_string());
+        // 日報の候補は T−1・T・T だけ（T+1 の日報を書けば未来の日付で止まる）
+        assert_eq!(
+            report_dates(&z),
+            [text(-1), text(0), text(0)].map(Option::unwrap)
+        );
+        assert_eq!(
+            (z.scan.z004_new_count, z.scan.z004_unreadable_count),
+            (4, 1)
+        );
+        let bulk =
+            commit_register_sd_bulk_import(&mut conn, &z.snapshot, &out.join("app-ac9"), day)
+                .unwrap();
+        assert_eq!(
+            z004_outcomes(&bulk.items),
+            [
+                (None, "skipped".to_string()),
+                (text(-2), "Completed:0".to_string()),
+                (text(-1), "Completed:0".to_string()),
+                (text(0), "Completed:0".to_string()),
+                (text(0), "CompletedPartial:1".to_string()),
+            ]
+        );
+        assert_eq!(stock_copy(&conn, "L3-P1").0, 2);
+        // 在庫変動履歴（新しい順）: 精算回数・増減・変動後在庫
+        let history = list_movements(
+            &conn,
+            &MovementQuery {
+                product_code: "L3-P1".to_string(),
+                date_from: None,
+                date_to: None,
+                movement_type: None,
+                page: 1,
+                per_page: 50,
+            },
+        )
+        .unwrap();
+        let rows: Vec<(Option<i64>, i64, i64)> = history
+            .items
+            .iter()
+            .map(|item| {
+                let movement = item.movement.as_ref().unwrap();
+                (item.settlement_no, movement.quantity, movement.stock_after)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some(4), -3, 2),
+                (Some(3), -2, 5),
+                (None, -3, 9),
+                (None, 12, 12),
+                (Some(2), -1, 7),
+                (Some(1), -1, 8),
+            ]
+        );
+
+        // Step 4: 計数 1 を「数を保存」（要再確認）→「入れ直す」で 1 → 棚卸し一覧の差異 -4
+        let stocktake = start_stocktake(&mut conn).unwrap();
+        let (items, _) =
+            get_stocktake_items(&conn, stocktake.stocktake_id, None, None, 1, 50).unwrap();
+        let item_id = items.items[0].id;
+        let save = |conn: &mut DbConnection, fresh| {
+            save_stock_count(
+                conn,
+                &SaveStockCountRequest {
+                    product_code: "L3-P1".to_string(),
+                    count_value: 1,
+                    fresh,
+                    business_date: date.clone(),
+                    stocktake_item_id: Some(item_id),
+                },
+                &date,
+            )
+            .unwrap()
+        };
+        assert!(!save(&mut conn, false).recount_reasons.is_empty());
+        assert!(save(&mut conn, true).recount_reasons.is_empty());
+        let (items, _) =
+            get_stocktake_items(&conn, stocktake.stocktake_id, None, None, 1, 50).unwrap();
+        assert_eq!(
+            (items.items[0].count_value, items.items[0].difference),
+            (Some(1), Some(-4))
+        );
+    }
+
+    #[test]
+    fn test_l3_fixtures_req401_sd_z_today_reads_back() {
+        // REQ-401 / packet 2026-12-01-acceptance-scenario-v2 の AC9（Test Plan）: 今日の T の入口の処理で sd-z・sd-z2 を作り、
+        // (B) の読み戻しを当て、受入台本の第 1 部の Step 2・4 の数（Z004 の新規 4・変動後在庫 8・7・5・2・差異 -4）を確かめる
+        let today = chrono::Local::now().date_naive();
+        let dir = tempfile::tempdir().unwrap();
+        write_sd_z_files(dir.path(), today);
+        assert_z004_flow(dir.path(), today, -1);
+        assert_acceptance_flow(dir.path(), today);
+    }
+
     #[test]
     fn test_l3_fixtures_req401_sd_z004_inputs_read_back() {
         // REQ-401 / packet 2026-11-26-z004-sd-bulk-b の S5（Test Plan の L3 の入力物）: 固定の T で作った sd-z を、T−1 に商品を
@@ -702,7 +871,7 @@ mod sd_bulk {
         let day = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
         let dir = tempfile::tempdir().unwrap();
         write_sd_bulk_files(dir.path(), day);
-        assert_z004_flow(dir.path(), day);
+        assert_z004_flow(dir.path(), day, -1);
     }
 
     #[test]
@@ -733,29 +902,49 @@ mod sd_bulk {
         let sd_a = sd_root(&dir.path().join("sd-a"));
         assert!(!sd_a.join("XZ").join(ej_name(next, None)).exists());
         assert!(sd_a.join("XZ").join(ej_name(day, None)).exists());
+        // 今日の T の入口も、sd-z・sd-z2 が残る出力先には書かない
+        let error = std::panic::catch_unwind(|| write_sd_z_files(dir.path(), next)).unwrap_err();
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("前の入力物 sd-z・sd-z2 があるので作りませんでした"),
+            "{message}"
+        );
+        let next_z004 = z004_relative(next, 'B').replace('\\', "/");
+        assert!(!sd_root(&dir.path().join("sd-z")).join(next_z004).exists());
     }
 
     #[test]
     #[ignore = "INVENTORY_L3_DAY（YYYY-MM-DD）と INVENTORY_L3_OUT（出力の folder）を与えて手元で実行する"]
     fn write_sd_bulk_l3_fixtures() {
         // (A-1) の L3 の前に Coordinator が走らせる。T+1 の束を未来の日付にしないため、T は L3 の日の前日より前にする
-        let day = std::env::var("INVENTORY_L3_DAY").expect("INVENTORY_L3_DAY が未設定です");
-        let day = NaiveDate::parse_from_str(&day, "%Y-%m-%d")
-            .ok()
-            .filter(|parsed| parsed.format("%Y-%m-%d").to_string() == day)
-            .expect("INVENTORY_L3_DAY は YYYY-MM-DD で与えてください");
-        let out = std::env::var_os("INVENTORY_L3_OUT").expect("INVENTORY_L3_OUT が未設定です");
-        let out = Path::new(&out);
+        let (day, out) = l3_env();
+        let out = out.as_path();
         let manual = write_sd_bulk_files(out, day);
         // 読み戻しは別の一時 folder の写しで行い、出力の folder に app の写しを残さない
         let check = tempfile::tempdir().unwrap();
         let check_manual = write_sd_bulk_files(check.path(), day);
         assert_l3_flow(check.path(), &check_manual, day);
-        assert_z004_flow(check.path(), day);
+        assert_z004_flow(check.path(), day, -1);
         println!(
             "(A-1)・(B) の L3 の入力物を {} に書きました（T = {day}。sd-a・sd-b・sd-c・sd-z・sd-z2 と、手で選ぶ EJ {}）",
             out.display(),
             manual.display()
+        );
+    }
+
+    #[test]
+    #[ignore = "INVENTORY_L3_DAY（今日の YYYY-MM-DD）と INVENTORY_L3_OUT（出力の folder）を与えて手元で実行する"]
+    fn write_sd_z_today_l3_fixtures() {
+        // 受入台本の第 2 版の第 1 部の 2 回目の日に管理者が走らせる。T+1 の日報を書かず読まないので、T は今日でよい
+        let (day, out) = l3_env();
+        write_sd_z_files(&out, day);
+        // 読み戻しは別の一時 folder の写しで行い、出力の folder に app の写しを残さない
+        let check = tempfile::tempdir().unwrap();
+        write_sd_z_files(check.path(), day);
+        assert_z004_flow(check.path(), day, -1);
+        println!(
+            "受入台本の第 1 部の合成の SD を {} に書きました（T = {day}。sd-z・sd-z2）",
+            out.display()
         );
     }
 }
