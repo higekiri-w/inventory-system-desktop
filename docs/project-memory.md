@@ -162,7 +162,7 @@ Keep it factual and stable.
   - 導入の後、1 回の締めの間にアプリからの PLU の反映を 2 回以上することは「ありうる」 — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-148）
   - 毎日の日計明細の精算とは別に PLU だけの精算をする運用にはしない見込み。Z004 は毎回の精算で日報と一緒に出ている — owner 回答 2026-10-07（repo 外の回答台帳 TD-135）。取扱説明書では、日計明細に PLU を含めるかは CV17 の設定（「PLU を含める」）で決まる。店のこの欄は「はい」 — CV17 の取扱説明書（`ECRCV17.pdf` 5.7.4）/ 2026-11-24 訪店で店の PC の CV17 の画面を見た（repo 外の回答台帳 TD-877）
 - Daily register closing happens same-day, with the store kept open; during closing the SD card is imported through CV17, the reports are pasted into Excel and printed, and only then is the store closed — owner回答2026-09-22
-- 1 日の終わりに精算して営業終了が普通で、締めとその後の作業（SD の取込み・印刷）と閉店の間はほぼ無く、締めの後に売上は出ない前提でよい。1 日に精算が 2 回以上あるのは、アプリのために精算後の file を採りたい等の特例 — owner 回答 2026-12-07（repo 外の回答台帳 TD-1098・TD-1099）
+- 1 日の終わりに精算して営業終了が普通で、締めとその後の作業（SD の取込み・印刷）と閉店の間はほぼ無い。締めの後に売ることがあれば、その日にもう一度精算する（月に数回。店主回答 2026-10-16、TD-279）。アプリのために精算後の file を採るときも 1 日に 2 回以上になる — owner 回答 2026-12-07（repo 外の回答台帳 TD-1098・TD-1099・TD-1101）
 - 締め（精算）はふだん 17:30 ごろ — owner 回答 2026-12-02（repo 外の回答台帳 TD-1012）
 - PC work such as product edits can also happen after the day's register closing — owner回答2026-09-22
 - 精算の後にレジを売らずに止めておける時間は場合による（決まった分数は無い）。店を閉めた後に管理者が 1 人で残ってレジの作業をしてよい — 店主回答（owner 経由）2026-12-02（repo 外の回答台帳 TD-1012）
