@@ -767,6 +767,12 @@ mod sd_bulk {
 
         // Step 2: 「まとめて取り込む」で精算 1〜4 が全部入り、形の外れた 1 本は読めない Z004
         let z = scan(&conn, out, "sd-z", day);
+        let text = |offset| Some(day_at(day, offset).format("%Y-%m-%d").to_string());
+        // 日報の候補は T−1・T・T だけ（T+1 の日報を書けば未来の日付で止まる）
+        assert_eq!(
+            report_dates(&z),
+            [text(-1), text(0), text(0)].map(Option::unwrap)
+        );
         assert_eq!(
             (z.scan.z004_new_count, z.scan.z004_unreadable_count),
             (4, 1)
@@ -774,7 +780,6 @@ mod sd_bulk {
         let bulk =
             commit_register_sd_bulk_import(&mut conn, &z.snapshot, &out.join("app-ac9"), day)
                 .unwrap();
-        let text = |offset| Some(day_at(day, offset).format("%Y-%m-%d").to_string());
         assert_eq!(
             z004_outcomes(&bulk.items),
             [
