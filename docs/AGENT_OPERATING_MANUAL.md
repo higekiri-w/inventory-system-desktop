@@ -31,7 +31,7 @@
 - Writer ≠ Plan Reviewer
 - Writer ≠ Final Reviewer
 - Final Reviewer は Coordinator および Writer と fresh context（自己承認禁止）
-- Double Audit（独立2回の Contract Audit）の本数の条件は [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Review Rules」
+- Double Audit の条件は [DEV_WORKFLOW.md](DEV_WORKFLOW.md#review-rules) の「Review Rules」
 - Human Gate は owner 限定
 - fork は独立に数えない。第三者性の要る review は fork でない fresh な subagent を使う（owner 2026-09-23。fork は会話の全履歴を継承する: Claude Code 公式 [sub-agents](https://code.claude.com/docs/en/sub-agents)「How forks differ from other subagents」）
 - 同じ round で 2 本以上の review を回すとき（Plan Review・Final Review とも。Double Audit を含む）は、同じ round の各 reviewer に、他の reviewer の結果が置かれた場所すべて（例: 旧形式の packet の Review Response の段落、PR body、PR の comment / review、Coordinator が保存した local の報告 file、是正 commit の件名・本文）を読ませず、その発注の本文にも他の reviewer の結果とそれ由来の観点を書かない。発注の順や同時発注に依らず、どの reviewer の発注にもこの指示を入れる。closure・是正の発注は前回 findings から始めてよい（[code_review.md](code_review.md) の `## Verification Rules` の closure の文）。すべての結果がそろうまで Coordinator は結果を packet・PR body に転記しない。読んだと申告した run は独立に数えず取り直す。Codex の broad が round をまたいで pending のときは、Claude 側の findings の是正を進めてよく、Codex には是正後の HEAD への初回 broad として（先の findings を見せず）発注する。Codex の broad が返ったら、Claude 側も同じ HEAD で broad を取り直す（helper は同じ head/base の broad だけを Final Review Minimum に数える。`scripts/pr-gate.py` の `record`）。取り直しの発注にも Codex の結果と先の findings を見せない（2026-09-25 の dogfood 所見: PR #97・#94 で 2 回取り直した）

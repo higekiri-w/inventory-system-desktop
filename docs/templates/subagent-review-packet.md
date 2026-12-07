@@ -31,6 +31,7 @@ read-only の独立 reviewer。tracked file の編集、patch適用、git/PRの�
 4. データの安全: 店の実データ・secret を commit しない、local だけ・合成だけの置き場が分かれているか（R4 は packet の `## Data Safety` と照らす）。
 5. 前提の出所: 計画の事実と数が実測（command と出力）か出所付きか。owner の要望を AI の要約で裁定していないか。
 6. Risk: R2 以下として出された差分では、Risk の判定が正しいか（状態を持つ画面・migration・依存の追加・契約の変更でないか）。
+7. 検査の code の R2 では、[DEV_WORKFLOW.md](../DEV_WORKFLOW.md#risk-ごとの最小の流れ) の「Risk ごとの最小の流れ」にある必須の問いに答える。
 
 ## closure の固定の問い
 

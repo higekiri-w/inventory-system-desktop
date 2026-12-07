@@ -56,10 +56,10 @@ R2 と R3 で迷えば R3 にする（安定した契約・出力の schema・�
 
 | Risk | packet | 計画の review | Final Review | L3・目視 | owner |
 |---|---|---|---|---|---|
-| R0・R1 | なし。PR body の 5 行（目的・範囲・非目的・AC・Risk） | なし | なし | 画面に触れれば目視（helper の manual） | Ready・merge の承認（lane の外で見つけた目視の要らない R0 のうち規則の文書に触れないものと、保護の範囲に触れないハーネスの文書だけの目視の要らない R1 は AGENTS.md の常設の委任） |
+| R0・R1 | なし。PR body の 5 行（目的・範囲・非目的・AC・Risk） | なし | なし | 画面に触れれば目視（helper の manual） | Ready・merge の承認（常設の委任は [AGENTS.md](../AGENTS.md#decision-and-approval-boundaries) の委任の項目） |
 | R2 | なし。PR body の 5 行 | なし | 差分の review 1 本 | operator 向けの画面に触れれば目視（helper の manual） | Ready・merge の承認 |
-| R3 | 最小形（[Plan Packet Rules](#plan-packet-rules)） | 2 本（[座組](AGENT_OPERATING_MANUAL.md#座組)） | 2 本（helper が導く。TD-484） | `## L3` 節があれば L3 | Ready・merge の承認、L3 の PASS/FAIL |
-| R4 | 最小形と Recovery・Data Safety | 2 本 | 2 本 | 当たれば L3 | 上に加えて `r4` の明示の承認 |
+| R3 | 最小形（[Plan Packet Rules](#plan-packet-rules)） | [Review Rules](#review-rules) の計画の review の本数 | [Review Rules](#review-rules) の Final Review の本数 | `## L3` 節があれば L3 | Ready・merge の承認、L3 の PASS/FAIL |
+| R4 | 最小形と Recovery・Data Safety | [Review Rules](#review-rules) の計画の review の本数 | [Review Rules](#review-rules) の Final Review の本数 | 当たれば L3 | 上に加えて `r4` の明示の承認 |
 
 packet なしの道（R0〜R2）で helper が止める条件（`scripts/pr-gate.py` の `requirements`。保護の範囲は同じ file の [保護の定義](../scripts/pr-gate.py) の 1 か所が決め、ここに名を写さない）: 保護の範囲に触れる変更（印の範囲の本文・印の置き場・印を持つ file の削除と rename と種別・保護の path・足す path の大文字小文字だけの違い）、migration と依存（helper の `MIGRATION`・`DEPENDENCIES`）、classifier の `unknown=true` は R3 の packet で起票する。R0/R1 で、classifier が `set_full_areas` の側に置く path（`workflow` と `rust` がともに true）か、`workflow=true` の path で `.md` でない file に触れる変更は R2 で出す。ほかの runtime の変更を R2 にするかは人の Risk の判断で、差分の review の発注に「Risk の判定は正しいか（状態を持つ画面・migration・依存・契約の変更でないか）」を必ず入れる。
 
@@ -174,6 +174,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 
 ## L3
 
+<!-- protected:l3 -->
 operator 向けの画面を作る・実質的に変える PR は、merge の前に人の目視を置く。R3/R4 の packet は `## L3` 節（画面・到達手順・観測できる合格基準）に書き、R0〜R2 は helper の manual（`--manual required`）で目視を記録する。CI・unit test・Final Review はこの目視に代わらない。
 
 - **L3 Eligibility**: Windows/Tauri native の L3 に置く項目は、(1) Windows/Tauri native でしか観測できない、(2) 新しく持ち込む tool が要らない、(3) DB の lock の操作・合成の行の挿入・設定の復元のような故障注入の手順が要らない、の 3 つを全部満たすものだけ（満たさないものは自動 test へ回す。UI-11c の L3-7/L3-8 の教訓）。owner の役割は目視と PASS/FAIL で、証跡の整理・PR body の書式・waiver の文言は agent が持つ。
@@ -187,6 +188,7 @@ operator 向けの画面を作る・実質的に変える PR は、merge の前�
 | lane の docs だけの commit（classifier が docs だけ、`## L3` 節〈旧形式で無ければ `## Test Plan` 節と link する Matrix〉が byte で同じ）（C） | 使い回す（R4 は除く） | helper |
 | lane の手が docs と frontend の test の file の外（runtime・Rust の test・gate の文書・未知の path）、`## L3` 節の変更 | 取り直す | — |
 | FAIL を直した | 直した項目を取り直す | owner |
+<!-- /protected -->
 
 ## Subagent Budget
 
@@ -229,7 +231,12 @@ Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-trac
 <!-- protected:irreversible-finding -->
 - 不可逆 finding: 削除・作り直し・強制の修復などの破壊的な操作の根拠にする finding は、`actual harm path`・`affected candidate or mutation`・`non-destructive revalidation`・`blocker reason` の 4 項目を全部書く。安い安全な確かめ直しを先に回し、1 つでも欠ければ破壊的な操作の根拠にしない。
 <!-- /protected -->
+<!-- protected:plan-review-count -->
+- R3・R4 の初回の計画の review は独立の 2 本（[座組](AGENT_OPERATING_MANUAL.md#座組)）。
+<!-- /protected -->
+<!-- protected:final-review-count -->
 - Final Review（broad audit）の本数は helper が導く（packet の道は R3・R4・`workflow=true` = 2、旧形式の packet は書いた値。packet なしの R2 は 1）。Double Audit（独立の 2 本）は R4 と、保護の範囲に触れる packet の道の変更。R2 の検査の code は差分の review 1 本。R4 は加えて `r4` の明示の承認。
+<!-- /protected -->
 <!-- protected:writer-not-approver -->
 - Writer は自分を承認者にしない。
 <!-- /protected -->
@@ -251,7 +258,7 @@ Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-trac
 Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正本の契約が実装と test の両方から落ち、複数の code を読む review をすり抜けた）。audit は Writer の要約でなく設計正本から直接行い、[review packet](templates/subagent-review-packet.md) を使う。人の目視に代わらない。
 
 - Contract Ledger: packet の `Contract Ledger`（旧 packet は Spec Contract と Trace Matrix）は触る正本の節の契約・設計判断の ID を全部行にし、隣の契約の sweep で Scope が触りうる契約を足すか除外を書く。Final Review で各行の実装が契約に合うことを確かめる（行が在るだけで済ませない）。
-- Double audit: 本数の条件は [Review Rules](#review-rules)（PR #159 で 2 本目が 1 本目の見落としを拾った）。ほかの R3 も operator に見える状態の lifecycle に触れるなら 2 本目を勧める。
+- Double audit: 本数の条件は [Review Rules](#review-rules)（PR #159 で 2 本目が 1 本目の見落としを拾った）。
 - State Lifecycle: 状態を持つ UI・データの変更は、initial / pending / success / invalidate / refetch / revisit / restart / failure / retry の遷移を Test Plan で覆う。
 - Adjacent Pattern Audit: 確立した pattern（IME の isComposing、Enter、focus の順、formatter、query の invalidate、error の種類の対応、route と search の状態、accessibility）を移すときは元の pattern の全箇所を挙げ、移したか除外したかを確かめる。
 - Mutation / anti-tautology: mock の値を設計の期待値と見分けられるようにし、実装か assertion に実の mutation を注入して該当 test が red になることを確かめる（構造の推論だけで済ませない）。

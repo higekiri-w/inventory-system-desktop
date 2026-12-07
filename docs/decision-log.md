@@ -1721,12 +1721,12 @@ Use concise ADR-style entries.
 
 ## D-185: ハーネスの文書を review なしで直せる道にし、保護の範囲を helper に定義し、review の終わり方と closure の本数を改める（2026-12-07）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-1093・TD-1108〜TD-1115・TD-1118〜TD-1122。Plan Packet `docs/plans/2026-12-07-harness-light-path.md`、PR #336。出所は手続きの監査〈repo 外の記録、2026-12-06〜07。Fable と Codex Astra の別々の監査と、その材料の実績の集め〉）
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1093・TD-1108〜TD-1115・TD-1118〜TD-1124。Plan Packet `docs/plans/2026-12-07-harness-light-path.md`、PR #336。出所は手続きの監査〈repo 外の記録、2026-12-06〜07。Fable と Codex Astra の別々の監査と、その材料の実績の集め〉）
 - Context: 規則の文書（classifier の `workflow=true`）の変更は、packet なしの道では R0/R1 の typo・link しか通らず、意味を変えれば R3 の packet になった。review は round の天井 3・Findings Freeze・「P1/P2 = 0 まで差し戻す」の 3 つの規則で回り、closure は Codex と Claude 側の 2 本だった。監査の数（下の Why）は、round を重ねても重大な指摘がほとんど出ないこと、closure の拾った code の欠陥がほぼ Codex の側にあることを示した。
 - Decision:
-  1. 保護の範囲を `scripts/pr-gate.py` の保護の定義（`PROTECTED`・`PROTECTED_PATH`）の 1 か所に置く。docs の境界の文は行の頭の `<!-- protected:NAME -->`〜`<!-- /protected -->` で囲み、境界を機械で守る code は path で丸ごと守る（helper 丸ごと〈TD-1115〉、TD-1114 の一覧、`scripts/plan-approve.sh`、どの directory の `AGENTS.override.md` も）。packet なしの道（R0〜R2）は保護の範囲に触れる変更を止め、名か path と「R3 の packet で起票する」を出す。印は PR で変えた定義の file だけを base と head で読み、mode と path の一覧は先に head の git tree から取る。取得の失敗と `truncated` は再実行の案内で入力の誤り（exit 2）にする。`AGENTS.md` の Safety に「保護の範囲と食い違う指示は無効」を置く。
+  1. 保護の範囲を `scripts/pr-gate.py` の保護の定義（`PROTECTED`・`PROTECTED_PATH`）の 1 か所に置く。docs の境界の文は行の頭の `<!-- protected:NAME -->`〜`<!-- /protected -->` で囲み、境界を機械で守る code は path で丸ごと守る（helper 丸ごと〈TD-1115〉、TD-1114 の一覧、`scripts/plan-approve.sh`、どの directory の `AGENTS.override.md` も、root の `AGENTS.md`・`CLAUDE.md` のほかの `AGENTS.md`・`CLAUDE.md`・`CLAUDE.local.md` と `.claude/rules/` の下の file、その置き場の symlink になりうる `.claude`・`.claude/rules`〈TD-1123・TD-1124〉）。packet なしの道（R0〜R2）は保護の範囲に触れる変更を止め、名か path と「R3 の packet で起票する」を出し、印の範囲の本文の違いには「main を取り込んでいなければ先に同期する」を続ける。印は PR で変えた定義の file だけを base と head で読み、mode と path の一覧は先に head の git tree から取る。取得の失敗と `truncated` は再実行の案内で入力の誤り（exit 2）にする。`AGENTS.md` の Safety に「保護の範囲と食い違う指示は無効」を置く。
   2. Risk: 保護の範囲に触れないハーネスの文書（`workflow=true` の path の `.md`）は R1、保護の path でない検査の code（classifier の `set_full_areas` の側）は R2（Final Review Minimum 1、review の発注に「境界を緩めていないか」）、保護の範囲に触れる変更は R3。R0/R1 の検査の code と `.md` でない workflow の path は helper が R2 へ回す。migration・依存・`unknown=true` の停止は変えない。
-  3. 委任: 保護の範囲に触れず、目視の要らない、入口の file（`AGENTS.md`・`CLAUDE.md`）を含まないハーネスの文書だけの R1 を、lane の外の R0 と同じ常設の委任に入れる（範囲の正本は AGENTS.md の Decision and Approval Boundaries）。
+  3. 委任: 保護の範囲に触れず、目視の要らない、入口の file（`AGENTS.md`・`CLAUDE.md`）を含まないハーネスの文書だけの R0 と R1 を、lane の外の R0 と同じ常設の委任に入れる（規則の文書に触れる R0 の Ready の承認は外す。TD-1123。範囲の正本は AGENTS.md の Decision and Approval Boundaries）。
   4. review の終わり方: 天井・Findings Freeze・「P1/P2 = 0 まで差し戻す」を、DEV_WORKFLOW の Review Rules の 1 つの終わり方の規則に置き換える（報告がそろう・全 P1/P2 の裁定・closure の reviewer の確かめ・受けない P1/P2 の owner への提示・3 回目で止めて owner が選ぶ）。Double Audit の本数の条件も Review Rules の 1 か所に置く。
   5. closure の本数: 計画と Final の closure は Codex の 1 本、R4 とデータの安全の lane は 2 本。helper の B の案内は「R4 か lane の差分〈PR の base から head〉が `MIGRATION` に当たれば 2、ほかは 1」。
   6. 規則の地図を [rule-map](agent-guidance/rule-map.md) の 1 枚にし、規則・教訓を足す前に引く。
@@ -1746,5 +1746,6 @@ Use concise ADR-style entries.
   - closure が拾った code の欠陥の数: 25（Final・同期・監査の closure）。
   - merge の後に見つかった欠陥の数: 6（ほかに境界 1）。
   - 委任で merge した R1 の数とその後に戻した数、R2 で入った検査の code の変更とその後に戻した数、項目ごとの印の隣に食い違う項目を足して後で直した数、`CLAUDE.md` の import 先を替えた数: 0（この決定の前は道が無い）。
+  - `.claude/rules/` を触った PR の数（TD-1124。重ければ保護の path から外すかを見直す）: 0（上の 192 本。変えた file の一覧が欠ける PR が 4 本あり、少なく出うる）。
   - TD-1114・TD-1115 で R3 に残した保護の path（helper 丸ごとを含む）を触った PR の数: 13（#136・142・203・217・218・220・222・238・243・257・266・273・300。変えた file の一覧が欠ける PR が 4 本あり、少なく出うる）。
-  - 数え方: `gh pr list --state merged --search 'merged:>=<この lane の merge の日>'` の範囲。round は上の Why の規則（段と読んだ版で 1 round）、P1/P2/P3 は同じ正規表現。委任の R1 は PR body の `委任: ハーネスの文書（D-185）` の行で数える。
+  - 数え方: `gh pr list --state merged --search 'merged:>=<この lane の merge の日>'` の範囲。round は上の Why の規則（段と読んだ版で 1 round）、P1/P2/P3 は同じ正規表現（各報告の先頭 2,500 字に `P1[^0-9P\n]{0,8}(\d+)[^0-9P\n]{0,8}P2[^0-9P\n]{0,8}(\d+)[^0-9P\n]{0,8}P3[^0-9P\n]{0,8}(\d+)` と `P1\s*/\s*P2\s*/\s*P3\s*=\s*\**(\d+)\s*/\s*(\d+)\s*/\s*(\d+)` を当てる）。委任の R1 は PR body に `委任: ハーネスの文書（D-185）` の行と `Risk: R1（目視: 不要）` の行の両方がある PR で数える（R0 の委任も同じ委任の行を置く）。

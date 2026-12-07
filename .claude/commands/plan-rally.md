@@ -15,7 +15,7 @@ Planの独立レビューが必要なときだけ使うoptional helper。review�
 - mandatoryな反復回数、model名、agent log時間窓、個人memory更新を要求しない。
 - reviewerへWrite / Edit / commit / push / PR操作を渡さない。
 - 同じfindingのclosure確認と、新しいbroad reviewを混ぜない。
-- 終わり方の規則が段を止めたら（同じ段の3回目でも受けたP1/P2が残る）追加reviewを生成せず、Coordinatorへblockerを返す。
+- [終わり方の規則](../../docs/DEV_WORKFLOW.md#review-rules)が段を止めたら追加reviewを生成せず、Coordinatorへblockerを返す。
 
 ## 正本
 

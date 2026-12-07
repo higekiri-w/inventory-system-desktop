@@ -59,7 +59,7 @@ When the review is the independent review for R3/R4, run `docs/DEV_WORKFLOW.md` 
 6. Confirm every non-automatable assertion has an L3 item with screen, reachability steps, and observable pass criteria.
 7. Before Ready, compare the complete PR body with the final diff, current Workflow State, helper status and the dedicated records, manual gates, and residual risks; report stale text as a finding.
 
-For workflow gate changes and R4, require the independent double-audit defined by `docs/DEV_WORKFLOW.md`. Final Review results remain claims until the coordinator verifies each finding in the repository.
+Require the independent double-audit when the Review Rules of `docs/DEV_WORKFLOW.md` call for it. Final Review results remain claims until the coordinator verifies each finding in the repository.
 
 ## Output Format
 
