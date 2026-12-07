@@ -92,6 +92,7 @@ PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-sa
                             r'|\.codex/bin/.+|(?!(?:AGENTS|CLAUDE)\.md\Z)(?i:(?:.+/)?(?:agents(?:\.override)?|claude(?:\.local)?)\.md'
                             r'|(?:.+/)?\.claude(?:/rules(?:/.+)?)?)')
 RETRY = '再実行し、続くなら取得の原因を直す'
+HEADING = re.compile(r'(#{1,6}) (?!(?:.*[ \t])?#+$)\S.*')  # D-185 (S2): the one heading form a defined file takes
 # Gated Amendment 2: a base behind main shows a region main's R3 changed as a difference.
 BODY, SYNC = '印の範囲の本文が違う', 'main を取り込んでいなければ先に同期する'
 READ = ('modified', 'changed', 'unchanged')  # statuses whose defined file is read and compared
@@ -300,10 +301,13 @@ def sections(text):
 def regions(path, text):
     """D-185 (S2): ({name: (headings, body)}, {headings: non-blank lines under them}) of a defined file, or a str
     naming the first broken marker. Every line-head marker counts, inside a code fence too (the safe side).
-    A heading line counts in the bodies of the headings above it; a second level-1 heading, or a defined heading
-    column met twice, stops (a region could move under a same-named twin or a new top)."""
+    A heading here is one unindented line of `#`..`######`, a space and its text, without closing `#`s; any other
+    line Markdown reads as a heading (setext underline, closing `#`s, indent) stops, and the one level-1 heading
+    comes before the first level-2 one. A heading line counts in the bodies of the headings above it; a defined
+    heading column met twice stops (a region could move under a same-named twin)."""
     found, bodies, stack, fence, name, start, body = {}, {}, (), None, None, (), []
     defined, seen, titles = {headings for file, headings, _ in PROTECTED.values() if file == path}, set(), 0
+    para = False  # the line before is a paragraph line, so a `=`/`-` line under it would make a setext heading
     for line in text.splitlines(keepends=True):
         bare = line.rstrip()
         if bare.startswith(('<!-- protected', '<!-- /protected')):
@@ -322,11 +326,20 @@ def regions(path, text):
                     return f'印が定義の file・節の外（{name}）'
         elif name:
             body.append(line)
-        heading = re.match(r'(#{2,6}) ', line)
+        heading = HEADING.fullmatch(bare)
+        if fence is None and (re.match(r' {0,3}#{1,6}(?:[ \t]|$)', bare) and not heading
+                              or para and re.fullmatch(r' {0,3}(=+|-+)', bare)):
+            return f'見出しの書き方が違う（{bare}）'
+        para = False
         if fence is None and re.match(r'(```|~~~)', line):
             fence = line[:3]
         elif fence and line.startswith(fence):
             fence = None
+        elif fence is None and heading and len(heading[1]) == 1:
+            titles += 1
+            if titles > 1 or stack:
+                return f'見出し 1 は最初の見出し 2 より前に 1 つだけ（{bare}）'
+            continue
         elif fence is None and heading:
             stack = tuple(h for h in stack if len(h) - len(h.lstrip('#')) < len(heading[1])) + (bare,)
             if stack in defined and stack in seen:
@@ -335,10 +348,8 @@ def regions(path, text):
             for depth in range(1, len(stack)):
                 bodies.setdefault(stack[:depth], []).append(bare)
             continue
-        elif fence is None and re.match(r'#(?:[ \t]|$)', bare):
-            titles += 1
-            if titles > 1:
-                return f'見出し 1 が 2 つ以上（{bare}）'
+        elif fence is None and bare and not bare.startswith('<!-- '):
+            para = True
         if bare:
             for depth in range(1, len(stack) + 1):
                 bodies.setdefault(stack[:depth], []).append(bare)

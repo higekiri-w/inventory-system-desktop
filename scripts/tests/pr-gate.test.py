@@ -1442,6 +1442,7 @@ class Protected(unittest.TestCase):
                 self.stops('R1',[('modified',WF)],f'印の範囲の本文が違う（{name}）',head={WF:WF_TEXT.replace(old,new,1)},base={WF:WF_TEXT})
     def test_defined_files_hold_every_protected_name(self):
         # AC2: each defined file in this checkout holds every name defined for it, in place, and reads unchanged.
+        self.assertEqual(g.DEFINED,{'AGENTS.md',WF,'docs/AGENT_OPERATING_MANUAL.md','docs/agent-guidance/merge-evidence.md'})
         for path in sorted(g.DEFINED):
             with self.subTest(path=path):
                 text=(ROOT/path).read_text();found=g.regions(path,text)
@@ -1472,15 +1473,31 @@ class Protected(unittest.TestCase):
         twin=without+'\n## Workflow State\n\n以下は旧版の記録。\n\n'+block
         self.stops('R1',[('modified',WF)],'定義の見出しが 2 つ以上（## Workflow State）',head={WF:twin},base={WF:WF_TEXT})
         top=AGENTS_TEXT.replace('## Safety\n','# 廃止した規則（参考。効力なし）\n\n## Safety\n',1)
-        self.stops('R1',[('modified','AGENTS.md')],'見出し 1 が 2 つ以上',head={'AGENTS.md':top},base={'AGENTS.md':AGENTS_TEXT})
+        self.stops('R1',[('modified','AGENTS.md')],'見出し 1 は最初の見出し 2 より前に 1 つだけ',head={'AGENTS.md':top},base={'AGENTS.md':AGENTS_TEXT})
+    def test_heading_form_stops(self):
+        # AC2: a defined file takes one heading form (unindented `#`..`######`, a space, text, no closing `#`s) and
+        # its one level-1 heading before the first level-2 one; any other heading Markdown reads stops.
+        for name,path,text,line in (
+                ('setext level 1 before ## Safety','AGENTS.md',AGENTS_TEXT.replace('## Safety\n','廃止した規則\n===\n\n## Safety\n',1),'（===）'),
+                ('setext level 1 before ## L3',WF,WF_TEXT.replace('## L3\n','旧版の記録\n===\n\n## L3\n',1),'（===）'),
+                ('closing #s before the same-named section',WF,WF_TEXT.replace('## Review Rules\n','## Review Rules ##\n\n- x\n\n## Review Rules\n',1),'（## Review Rules ##）'),
+                ('indented heading',WF,WF_TEXT.replace('## L3\n','  ## L3\n',1),'（  ## L3）')):
+            with self.subTest(case=name):
+                self.stops('R1',[('modified',path)],'見出しの書き方が違う'+line,head={path:text},base={path:WF_TEXT if path==WF else AGENTS_TEXT})
+        moved=AGENTS_TEXT.replace('# AGENTS.md\n','',1).replace('## Safety\n','# AGENTS.md\n\n## Safety\n',1)
+        self.assertNotEqual(moved,AGENTS_TEXT)
+        self.stops('R1',[('modified','AGENTS.md')],'見出し 1 は最初の見出し 2 より前に 1 つだけ（# AGENTS.md）',head={'AGENTS.md':moved},base={'AGENTS.md':AGENTS_TEXT})
     def test_section_marker_leading_or_trailing_line_stops(self):
         # AC2: a section name's pair must wrap the whole body of its heading, blank lines aside.
         for name,head,label in (('leading',AGENTS_TEXT.replace('## Safety\n\n','## Safety\n\n前の行。\n\n',1),'safety'),
                                 ('trailing',AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n後ろの行。\n\n## npm',1),'safety'),
                                 ('trailing at the file end',AGENTS_TEXT+'\n後ろの行。\n','npm-supply-chain'),
+                                ('trailing after ## L3',WF_TEXT.replace('<!-- /protected -->\n\n## Subagent Budget','<!-- /protected -->\n\n後ろの行。\n\n## Subagent Budget',1),'l3'),
                                 ('trailing heading only',AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n### 補足\n\n## npm',1),'safety')):
             with self.subTest(case=name):
-                self.stops('R1',[('modified','AGENTS.md')],f'印の対が節の本文全体を囲んでいない（{label}）',head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+                path,text=(WF,WF_TEXT) if label=='l3' else ('AGENTS.md',AGENTS_TEXT)
+                self.assertNotEqual(head,text)
+                self.stops('R1',[('modified',path)],f'印の対が節の本文全体を囲んでいない（{label}）',head={path:head},base={path:text})
         # Control: a heading-only line in a section with no section name passes.
         head=AGENTS_TEXT.replace('## Memory Model\n','## Memory Model\n\n### 補足\n',1)
         self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
