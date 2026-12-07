@@ -838,9 +838,10 @@ class Gate:
         odd = [path for path in changed if modes.get(path) != '100644']
         require(not odd, f'{route}: 印を持つ file が普通の file（mode 100644）でない {", ".join(odd)}。R3 の packet で起票する')
         # D-186 (S4b): only a regular file goes on, wherever it stands; a symlink or gitlink reads its target outside the
-        # parent tree. A changed path the head keeps must be a regular file; a previous path is checked when it stays.
+        # parent tree. A changed path the head keeps must be a regular file; a previous path is checked when it stays
+        # as a non-directory (a directory there means the file left; its changed files are checked by their own names).
         kept = {item['filename'] for item in items if item['status'] != 'removed'}
-        kept |= {item['previous_filename'] for item in items if item.get('previous_filename') in modes}
+        kept |= {item['previous_filename'] for item in items if modes.get(item.get('previous_filename'), '040000') != '040000'}
         irregular = sorted(name for name in kept if modes.get(name) not in ('100644', '100755'))
         require(not irregular, f'{route}: 普通の file（mode 100644・100755）でない {", ".join(irregular)}。'
                 'symlink・gitlink の追加・付け替えほかは R3 の packet で起票する')

@@ -1899,6 +1899,12 @@ class Protected(unittest.TestCase):
                 entries=[dict(path='docs/new.md',mode=tree,type='tree')] if tree else []
                 self.stops('R1',[('added','docs/new.md')],'普通の file（mode 100644・100755）でない docs/new.md',
                            head={'docs/new.md':'本文。\n'},tree=dict(truncated=False,tree=entries))
+        # Final closure round 2: a file renamed into a directory of its own name leaves no file at the old path.
+        tree=dict(truncated=False,tree=[dict(path='docs/guide',mode='040000',type='tree'),
+                                        dict(path='docs/guide/index.md',mode='100644',type='blob')])
+        for risk in ('R0','R1','R2'):
+            with self.subTest(risk=risk,case='renamed into a directory of the old name'):
+                self.assertEqual(self.minimum(risk,[('renamed','docs/guide/index.md','docs/guide')],tree=tree),1 if risk=='R2' else 0)
         self.stops('R1',[('added','docs/.claude')],'保護の path の変更 docs/.claude',
                    tree=dict(truncated=False,tree=[dict(path='docs/.claude',mode='120000',type='blob')]))
     def test_skill_body_and_plain_new_skill_pass(self):
