@@ -106,7 +106,7 @@ FENCE_OPEN = re.compile(r'(```|~~~)[A-Za-z0-9_-]*')
 LIST_MARK = re.compile(r'(?:[-*+]|[0-9]{1,9}[.)]) (?=[^ ])')  # peeled only with exactly one space and text after it
 PLAIN = '変えてよい行は普通の文・表の行・list の項目・空行で、生 HTML を含まない'
 # D-186 (S4b): skill and command files, whose head (frontmatter) may carry hooks and tool permissions.
-HEADED = re.compile(r'(?i:(?:.+/)?skill\.md|(?:.+/)?\.claude/commands/.+\.md)')
+HEADED = re.compile(r'(?i:(?:.+/)?skill\.md|(?:.+/)?\.claude/commands/.*\.md)')
 HEAD_LINE = re.compile(r'(?:name|description|version): [^\s|>].*')
 # Gated Amendment 2: a base behind main shows a region main's R3 changed as a difference.
 BODY, SYNC = '印の範囲の本文が違う', 'main を取り込んでいなければ先に同期する'
@@ -148,7 +148,9 @@ def git(*args, binary=False, status=False):
 
 def changed(left, right):
     # MG-D13: renames count on both sides, so a rename into a generated path is a deletion elsewhere.
-    return {path for path in git('diff', '--name-only', '--no-renames', '-z', left, right, '--').split('\0') if path}
+    # D-186 (S2): NUL-separated bytes, decoded path by path; text mode would turn a CR inside a name into a LF.
+    output = git('diff', '--name-only', '--no-renames', '-z', left, right, '--', binary=True)
+    return {path.decode() for path in output.split(b'\0') if path}
 
 
 def classify(classifier, paths):
@@ -322,6 +324,12 @@ def hidden(text):
     return any(char not in '\n ' and unicodedata.category(char)[0] in 'CZ' for char in text)
 
 
+def atx(line):
+    """D-186 (S1): the HEADING match of a line as CommonMark reads it, trailing spaces dropped, or None. simple and
+    regions both read headings here, so `## x ## ` (a closing sequence, then spaces) is a heading to neither."""
+    return HEADING.fullmatch(line.rstrip(' '))
+
+
 def fence_step(fence, line):
     """D-186 (S1): the one fence reading of simple and regions. fence is the open fence or None; returns the fence
     after line and its kind: 'out' outside a fence, 'fence' for the open, inner and close lines, and 'bad' for an inner
@@ -369,7 +377,7 @@ def simple(text):
         if kind == 'bad':
             return number, line
         if kind == 'out' and not COMMENT.fullmatch(line) and (
-                not (plain(line) or HEADING.fullmatch(line))
+                not (plain(line) or atx(line))
                 or any(not any(line.startswith(word, at.start()) for word in PLACEHOLDERS) for at in RAW_HTML.finditer(line))):
             return number, line
     return opened if fence else None
@@ -418,7 +426,7 @@ def regions(path, text):
         elif name:
             body.append(line)
         fence, kind = fence_step(fence, line.rstrip('\n'))
-        heading = kind == 'out' and HEADING.fullmatch(bare)
+        heading = kind == 'out' and atx(line.rstrip('\n'))
         if heading and len(heading[1]) == 1:
             titles += 1
             if titles > 1 or stack:
@@ -664,6 +672,13 @@ def workflow_scope(env_base, names):
     return origin, [(path, packet_form(path, origin)) for path in active_packets(origin, names)]
 
 
+def added_packets(items):
+    """D-145 (5): the active packets among a PR's files, the dated packets it adds, renames or copies to (the base tree
+    has none of them). Gate.requirements and Gate.prepush both read them here."""
+    return {item['filename'] for item in items
+            if item['status'] in ('added', 'renamed', 'copied') and PACKET.fullmatch(item['filename'])}
+
+
 def body_line(pr):
     """R2N5: (line, risk, 要|不要) of the PR body's single Risk line outside HTML comments and fences."""
     lines = [line.strip() for line in markdown(pr.get('body') or '').replace('\r', '').splitlines()
@@ -725,14 +740,12 @@ class Gate:
         self.migration = any(MIGRATION.fullmatch(path) for path in paths)
         # D-145 (5): the PR binds to the active packets it adds (absent from the base tree), never to merged
         # packets it edits; a packet leaves docs/plans only by moving to the same-named archive.
-        active, leaving, moves, removed, written = set(), set(), set(), set(), set()
+        active, leaving, moves, removed, written = added_packets(items), set(), set(), set(), set()
         for item in items:
             status, name = item['status'], item['filename']
             require(status in ('added','removed','modified','renamed','copied','changed','unchanged'), f'unknown PR file status: {status}', 2)
             if status == 'removed':
                 removed.add(name)
-            elif status in ('added', 'renamed', 'copied') and PACKET.fullmatch(name):
-                active.add(name)
             if status in ('added', 'modified'):
                 written.add(name)
             if status == 'renamed':
@@ -824,11 +837,13 @@ class Gate:
         changed = sorted({item['filename'] for item in items if item['filename'] in DEFINED})
         odd = [path for path in changed if modes.get(path) != '100644']
         require(not odd, f'{route}: 印を持つ file が普通の file（mode 100644）でない {", ".join(odd)}。R3 の packet で起票する')
-        # D-186 (S4b): a link reads its target outside the parent tree, wherever it stands.
-        links = sorted({name for item in items for name in (item['filename'], item.get('previous_filename'))
-                        if modes.get(name) in ('120000', '160000')})
-        require(not links, f'{route}: 普通の file でない（symlink・gitlink）{", ".join(links)}。'
-                'symlink・gitlink の追加・付け替えは R3 の packet で起票する')
+        # D-186 (S4b): only a regular file goes on, wherever it stands; a symlink or gitlink reads its target outside the
+        # parent tree. A changed path the head keeps must be a regular file; a previous path is checked when it stays.
+        kept = {item['filename'] for item in items if item['status'] != 'removed'}
+        kept |= {item['previous_filename'] for item in items if item.get('previous_filename') in modes}
+        irregular = sorted(name for name in kept if modes.get(name) not in ('100644', '100755'))
+        require(not irregular, f'{route}: 普通の file（mode 100644・100755）でない {", ".join(irregular)}。'
+                'symlink・gitlink の追加・付け替えほかは R3 の packet で起票する')
         for path in changed:
             old, new = self.text_at(path, base), self.text_at(path, head)
             # D-186 (S1): a base behind main shows main's lines as changed, so the sync hint follows here too.
@@ -849,7 +864,7 @@ class Gate:
                 why = '頭の区切りが曖昧' if new is False else '頭に許さない行' if new and (
                     hidden(new) or not all(HEAD_LINE.fullmatch(line) for line in new.split('\n')[1:-1])) else None
             require(not why, f'{route}: {path} の{why}（skill・command の頭は name・description・version の 1 行の値だけ）'
-                    '。R3 の packet で起票する')
+                    '。R3 の packet で起票する' + (f'。{SYNC}' if why == '頭が base と違う' else ''))
 
     def text_at(self, path, ref):
         try:
@@ -967,8 +982,8 @@ class Gate:
         bases = git('merge-base', '--all', first, second).split()
         require(len(bases) == 1, f'merge {commit} has an ambiguous merge-base ({len(bases)} bases)')
         _, output = git('-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--name-only', '-z',
-                        first, second, status=True)
-        fields = [field for field in output.partition('\0\0')[0].split('\0') if field]
+                        first, second, binary=True, status=True)
+        fields = [field.decode() for field in output.partition(b'\0\0')[0].split(b'\0') if field]  # bytes, as in changed
         require(fields and SHA.fullmatch(fields[0]), 'command failed: git merge-tree (no tree)', 2)
         paths = changed(fields[0], commit) | set(fields[1:])
         if UNION in paths:
@@ -1384,7 +1399,9 @@ class Gate:
         review (an active packet whose Plan Commit is a SHA, or no active packet and the PR body's Risk R2) and the
         record holds no audit of H (broad at H with an audit, or an audited closure at H). Fails closed."""
         head = sha(self.args.remote_head)
-        pr = self.pr()
+        # D-186 (S5): any base is read here (a stacked lane's PR passes without a report); Gate.pr's conditions
+        # (base main, this repository) come at the record step, the only one that needs them.
+        pr = api(f'{self.endpoint}/pulls/{self.args.pr}')
         require(pr['head']['sha'] == head, f'remote の head が動いた（PR の head {pr["head"]["sha"]}、push の前の remote'
                 f' {head}）。git fetch して再実行する')
         pages = api(f'{self.endpoint}/issues/{self.args.pr}/comments?per_page=100', pages=True)
@@ -1395,10 +1412,11 @@ class Gate:
         require(try_git('cat-file', '-e', f'{head}^{{commit}}') is not None, f'remote の head {head} が手元に無い。git fetch して再実行する')
         files = [item for page in api(f'{self.endpoint}/pulls/{self.args.pr}/files?per_page=100', pages=True) for item in page]
         require(0 < len(files) < 3000, 'PR diff unavailable or truncated', 2)
-        active = sorted(item['filename'] for item in files if item['status'] in ('added', 'renamed', 'copied')
-                        and PACKET.fullmatch(item['filename']))
+        active = sorted(added_packets(files))
+        require(len(active) < 2, f'active な packet が 2 つ以上（{", ".join(active)}）。1 つの PR の packet は 1 つ'
+                '（Gate.requirements と同じ）')
         if active:
-            if all(parse_packet(self.contents(path, head))['plan_commit'] == 'pending' for path in active):
+            if parse_packet(self.contents(active[0], head))['plan_commit'] == 'pending':
                 return dict(review_reports=len(reports), lane='Plan Gate')
         else:
             if body_line(pr)[1] != 'R2':
@@ -1407,6 +1425,7 @@ class Gate:
                 f' repository の clean な checkout（例: 別の dir に git clone https://github.com/{REPO}.git して'
                 f' git checkout --detach {head}。helper が PR の base と違えば base の版の helper）で capture・record し、'
                 '元の checkout から push し直す（docs/agent-guidance/merge-evidence.md の record の段）')
+        require(self.same_pr(pr, self.pr()), 'PR の head・base が読む間に動いた。git fetch して再実行する')
         try:
             server = self.server_record()
         except (GateError, ValueError, KeyError, TypeError) as error:

@@ -66,17 +66,24 @@ if [[ "$1" == "api" ]]; then
     if [[ -n "${FAKE_API_FAIL:-}" && "$path" == *"$FAKE_API_FAIL"* ]]; then
         exit 1
     fi
+    # List files hold every page; like gh, answer the first page alone, each page in turn (--paginate) or one array of
+    # the pages (--paginate --slurp).
+    pages() {
+        if [[ " $* " == *" --paginate "* && " $* " == *" --slurp "* ]]; then cat "$file"
+        elif [[ " $* " == *" --paginate "* ]]; then jq -c '.[]' "$file"
+        else jq -c '.[0]' "$file"; fi
+    }
     case "$path" in
-        */pulls/7/files*) cat "$FAKE_API/files.json" ;;
-        */issues/7/comments*) cat "$FAKE_API/comments.json" ;;
+        */pulls/7/files*) file="$FAKE_API/files.json" pages "$@" ;;
+        */issues/7/comments*) file="$FAKE_API/comments.json" pages "$@" ;;
         */contents/*)
             name="${path#*/contents/}"
             jq -n --rawfile text "$FAKE_API/contents/${name%%\?*}" '{encoding: "base64", content: ($text | @base64)}'
             ;;
         */pulls/7)
-            jq -n --arg head "$FAKE_PR_HEAD" --arg body "$FAKE_PR_BODY" '{number: 7, state: "open", draft: true, body: $body,
+            jq -n --arg head "$FAKE_PR_HEAD" --arg body "$FAKE_PR_BODY" --arg base "${FAKE_PR_BASE:-main}" '{number: 7, state: "open", draft: true, body: $body,
                 head: {sha: $head, ref: "feature", repo: {full_name: "higekiri-w/inventory-system-desktop"}},
-                base: {sha: $head, ref: "main", repo: {full_name: "higekiri-w/inventory-system-desktop"}}}'
+                base: {sha: $head, ref: $base, repo: {full_name: "higekiri-w/inventory-system-desktop"}}}'
             ;;
         *) exit 3 ;;
     esac
@@ -180,7 +187,7 @@ run_hook() {
             FAKE_CARGO_FAIL_ON="${FAKE_CARGO_FAIL_ON:-}" \
             FAKE_WORKFLOW_GIT_EXIT="${FAKE_WORKFLOW_GIT_EXIT:-0}" \
             FAKE_READY_HEAD="$ready_head" \
-            FAKE_API="$api" FAKE_PR_HEAD="${FAKE_PR_HEAD:-$remote_oid}" FAKE_API_FAIL="${FAKE_API_FAIL:-}" \
+            FAKE_API="$api" FAKE_PR_BASE="${FAKE_PR_BASE:-main}" FAKE_PR_HEAD="${FAKE_PR_HEAD:-$remote_oid}" FAKE_API_FAIL="${FAKE_API_FAIL:-}" \
             FAKE_PR_BODY="${FAKE_PR_BODY:-Risk: R2（目視: 不要）}" \
             INVENTORY_PRE_PUSH_BYPASS_REASON="$bypass" \
             /bin/bash scripts/pre-push.sh origin https://github.com/example/repo.git
@@ -465,6 +472,7 @@ REVIEWED_HEAD=$H" | page
 stops "two reports in one comment"
 jq -n --argjson first "$(comment 4 'no report')" --argjson second "$report" '[[$first], [$second]]' > "$api/comments.json"
 stops "a report on the second page"
+assert_contains "$tmp/stderr.log" "record に H の監査が無い"
 # Not reports or not lanes with review: another author, no report, R0/R1, a packet still pending, a new branch.
 comment 5 "REVIEWED_HEAD=$H" someone-else | page
 passes "a report by someone else"
@@ -485,7 +493,14 @@ printf '## Workflow State\n- Risk: R3\n- Plan Commit: %s\n- Amendments: none\n\n
 stops "a packet whose Plan Commit is a SHA"
 FAKE_API_FAIL=/contents/
 stops "a packet fetch failure"
-unset FAKE_API_FAIL FAKE_PR_BODY
+unset FAKE_API_FAIL
+# Final round 1: two active packets stop as Gate.requirements stops them, even when both are still pending.
+printf '## Workflow State\n- Risk: R3\n- Plan Commit: pending\n- Amendments: none\n\n## Risk\nRisk: R3\n' > "$api/contents/$packet"
+cp "$api/contents/$packet" "$api/contents/docs/plans/2026-12-08-y.md"
+printf '[[{"filename":"%s","status":"added"},{"filename":"docs/plans/2026-12-08-y.md","status":"added"}]]' "$packet" > "$api/files.json"
+stops "two active packets"
+assert_contains "$tmp/stderr.log" "active な packet が 2 つ以上"
+unset FAKE_PR_BODY
 printf '[[{"filename":"docs/example.md","status":"modified"}]]' > "$api/files.json"
 run_hook true "" feature "" "$bin:$PATH" 0000000000000000000000000000000000000000 2> "$tmp/stderr.log" || fail "S5: a new branch was stopped"
 # Fail closed: the PR head moved, the comments or the H object cannot be read.
@@ -496,11 +511,21 @@ unset FAKE_PR_HEAD
 FAKE_API_FAIL=/comments
 stops "a comment fetch failure"
 unset FAKE_API_FAIL
-comment 7 "REVIEWED_HEAD=$missing_remote" | page
+# A missing H object stops even when the record holds an audit of H (Final round 1).
+{ comment 7 "REVIEWED_HEAD=$missing_remote"; record "$missing_remote" "[$(audit r1)]" null; } | page
 if run_hook true "" feature "" "$bin:$PATH" "$missing_remote" 2> "$tmp/stderr.log"; then
     fail "S5: a missing H object did not stop the push"
 fi
 assert_last_contains "$quality_log" "FAIL review-record"
+assert_contains "$tmp/stderr.log" "手元に無い"
+# Final round 1: a PR whose base is not main (a stacked lane) passes without a report and stops with one.
+FAKE_PR_BASE=agent/lead-lane
+printf '[[]]' > "$api/comments.json"
+passes "a PR on another base without a report"
+printf '%s\n' "$report" | page
+stops "a PR on another base with a report"
+assert_contains "$tmp/stderr.log" "PR repo/base mismatch"
+unset FAKE_PR_BASE
 # The emergency bypass still passes and is recorded.
 printf '%s\n' "$report" | page
 run_hook true owner-approved || fail "S5: the bypass did not pass"

@@ -438,6 +438,17 @@ class CodeFree(SyncCase):
             self.assertEqual(caught.exception.code,1)
             self.assertIn("1 行として読めない path 'docs/a\\nb.md'。path の名を 1 行で読める名に直す",str(caught.exception))
             self.assertNotIn('reuse undecidable',str(caught.exception))
+    def test_path_names_keep_cr_and_lf_on_reuse(self):
+        # AC5 (D-186 S2, Final round 1): Git's NUL-separated paths are decoded byte by byte, so CR and LF name two paths
+        # in the stop, from the main side (changed) and from a hand-resolved conflict (merge-tree).
+        self.repo.main({'docs/a\rb.md':'x\n','docs/a\nb.md':'y\n'});self.repo.sync()
+        with self.assertRaises(g.GateError) as caught:self.gate.reusable(self.repo.source,self.head(),self.repo.base)
+        self.assertIn("1 行として読めない path 'docs/a\\nb.md', 'docs/a\\rb.md'。",str(caught.exception))
+    def test_hand_resolved_cr_path_named_on_reuse(self):
+        self.repo.source=self.repo.commit({'docs/c\rd.md':'lane\n'});self.repo.main({'docs/c\rd.md':'main\n'})
+        self.repo.sync(files={'docs/c\rd.md':'both\n'})
+        with self.assertRaises(g.GateError) as caught:self.gate.reusable(self.repo.source,self.head(),self.repo.base,hands=True)
+        self.assertIn("1 行として読めない path 'docs/c\\rd.md'。",str(caught.exception))
     def test_code_free_rename_both_sides(self):
         self.repo.git('switch','-q','main');self.repo.move('src/x.ts','docs/x.md');self.repo.git('commit','-qm','move')
         self.repo.base=self.head();self.repo.git('switch','-q','lane');self.repo.sync()
@@ -1418,6 +1429,7 @@ class Protected(unittest.TestCase):
         self.load();s=self.state;s['pr']['body']=f'Risk: {risk}（目視: 不要）'
         s['files']=[dict(zip(('status','filename','previous_filename'),f)) for f in files]
         s['contents'].update(head or {});s['snapshots']={self.base:dict(head or {})|(base or {})};s['calls']=[]
+        s.pop('tree',None)  # D-186 (S4b): a tree given to one case must not serve the next (every changed path is read)
         s.update(state);self.save()
         return self.run_cli(action,'--risk',risk,expected=expected)
     def fetched(self,path):return sum('/contents/'+path+'?' in ' '.join(c) for c in self.load()['calls'])
@@ -1773,13 +1785,16 @@ class Protected(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertNotEqual(head,AGENTS_TEXT)
                 self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
+        # Final round 1: a line like a defined heading inside a fence of both versions counts as no heading.
+        text=AGENTS_TEXT.replace(at,'```\n## Safety\n```\n\n'+at,1)
+        self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':plain_edit(text)},base={'AGENTS.md':text})['blockers'],[])
         # A full-width space line is outside the simple form.
         self.s1_stop('R1','AGENTS.md',AGENTS_TEXT,AGENTS_TEXT.replace(at,'\u3000\n'+at,1),'\u3000',simple=True)
     def test_defined_files_on_main_are_simple(self):
         # AC2 (D-186 S1): the defined files of this checkout are in the simple form, so plain edits pass them.
         for path in sorted(g.DEFINED):
             with self.subTest(path=path):
-                text=(ROOT/path).read_text()
+                text=(ROOT/path).read_bytes().decode('utf-8')  # Final round 1: read_text would turn CRLF into LF
                 self.assertIsNone(g.simple(text))
                 self.assertIsNone(g.plain_change(text,plain_edit(text)))
     def test_defined_file_not_simple_stops(self):
@@ -1792,7 +1807,8 @@ class Protected(unittest.TestCase):
                ('CR','文\r文','文\r文'),('U+2028','文\u2028文','文\u2028文'),('U+3000','文\u3000文','文\u3000文'),
                ('U+200B','文\u200b文','文\u200b文'),('tag outside the placeholders','文 `<sup>`','文 `<sup>`'),
                ('fence with a spaced info','```a b\nx\n```','```a b'),
-               ('Codex round 1 sequence','```text\n````\n<div>\n文\n\n```','````'))
+               ('Codex round 1 sequence','```text\n````\n<div>\n文\n\n```','````'),
+               ('closing # then a space (Final round 1)','## 補足 ## ','## 補足 ## '),('bare closing # then a space','## # ','## # '))
         for name,text,line in cases:
             with self.subTest(case=name):
                 base=AGENTS_TEXT.replace(at,text+'\n\n'+at,1)
@@ -1803,6 +1819,9 @@ class Protected(unittest.TestCase):
         self.s1_stop('R1','AGENTS.md',base,AGENTS_TEXT,next(l for l in base.split('\n') if '\u2028' in l),version='base',simple=True)
         # Head only.
         self.s1_stop('R1','AGENTS.md',AGENTS_TEXT,AGENTS_TEXT.replace(at,'<div>\n\n'+at,1),'<div>',simple=True)
+        # Final round 1: simple and regions read one heading per line; trailing spaces alone keep a heading in the form.
+        text=AGENTS_TEXT.replace(at,'## 補足  \n\n'+at,1)
+        self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':plain_edit(text)},base={'AGENTS.md':text})['blockers'],[])
     def test_r3_stop_comes_before_r2_stop(self):
         # AC6 (D-186 S3): on R1 a protected change and check code together name the R3 stop first.
         head=AGENTS_TEXT.replace('- 小さく、確認可能な変更を優先する。','- 大きな変更でもよい。',1)
@@ -1839,7 +1858,9 @@ class Protected(unittest.TestCase):
                                        ('base unclear','---\nname: x\n',plain,'頭の区切りが曖昧')):
                 for risk in ('R0','R1','R2'):
                     with self.subTest(path=path,case=name,risk=risk):
-                        self.stops(risk,[('modified',path)],path,why,head={path:head},base={path:base})
+                        error=self.stops(risk,[('modified',path)],path,why,head={path:head},base={path:base})
+                        # Final round 1: base and head compared, so a base behind main may show main's change.
+                        (self.assertIn if why=='頭が base と違う' else self.assertNotIn)(SYNC_HINT,error)
             for name,head,why in (('hooks','---\nname: x\nhooks: {}\n---\n','頭に許さない行'),
                                   ('allowed-tools','---\nallowed-tools: Bash\n---\n','頭に許さない行'),
                                   ('indented line','---\nname: x\n  description: y\n---\n','頭に許さない行'),
@@ -1853,6 +1874,9 @@ class Protected(unittest.TestCase):
                                   ('lone CR in a value','---\ndescription: x\rversion: 1\n---\n','頭に許さない行'),
                                   ('CRLF','---\r\nname: x\r\n---\r\n','頭の区切りが曖昧')):
                 with self.subTest(path=path,case=name):self.stops('R1',[('added',path)],path,why,head={path:head})
+        # Final round 1: below .claude/commands/ and ending in .md, directly or in a child directory, an empty stem included.
+        for path in ('.claude/commands/.md','.claude/commands/topic/.md','docs/n/.Claude/Commands/x.MD'):
+            with self.subTest(command=path):self.stops('R1',[('added',path)],path,'頭に許さない行',head={path:'---\nhooks: {}\n---\n'})
         # A plain document copied or renamed into .claude/commands/ is a new file: its head is read.
         doc='---\ntitle: x\n---\n本文。\n'
         for status in ('copied','renamed'):
@@ -1866,9 +1890,15 @@ class Protected(unittest.TestCase):
                                  ('.agents/skills/sub','160000','modified')):
             with self.subTest(path=path,mode=mode,status=status):
                 tree=dict(truncated=False,tree=[dict(path=path,mode=mode,type='blob')])
-                self.stops('R1',[(status,path)],'普通の file でない（symlink・gitlink）'+path,tree=tree)
-        self.stops('R1',[('renamed','docs/y','docs/x')],'普通の file でない（symlink・gitlink）docs/y',
+                self.stops('R1',[(status,path)],'普通の file（mode 100644・100755）でない '+path,tree=tree)
+        self.stops('R1',[('renamed','docs/y','docs/x')],'普通の file（mode 100644・100755）でない docs/y',
                    tree=dict(truncated=False,tree=[dict(path='docs/y',mode='120000',type='blob')]))
+        # Final round 1: the positive form; a changed path the head tree lacks or holds in another mode stops too.
+        for name,tree in (('no entry',[]),('a tree','040000')):
+            with self.subTest(mode=name):
+                entries=[dict(path='docs/new.md',mode=tree,type='tree')] if tree else []
+                self.stops('R1',[('added','docs/new.md')],'普通の file（mode 100644・100755）でない docs/new.md',
+                           head={'docs/new.md':'本文。\n'},tree=dict(truncated=False,tree=entries))
         self.stops('R1',[('added','docs/.claude')],'保護の path の変更 docs/.claude',
                    tree=dict(truncated=False,tree=[dict(path='docs/.claude',mode='120000',type='blob')]))
     def test_skill_body_and_plain_new_skill_pass(self):
