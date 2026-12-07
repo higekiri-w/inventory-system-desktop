@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SPEC-MERGE-EVIDENCE / MG-D1a, MG-D5..D8, MG-D13: synthetic fixtures, no GitHub mutation."""
 import argparse
+import base64
 import contextlib
 import copy
 import importlib.util
@@ -307,6 +308,7 @@ class SyncCase(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.repo=Synth(tmp.name)
         self.gate=object.__new__(g.Gate);self.gate.args=args();self.gate.endpoint='repos/'+g.REPO
+        self.gate.migration=False  # D-185 (S6): requirements is stubbed here; the lane diff touches no migration
         for target,name,kw in ((g,'git',dict(side_effect=self.repo.bridge)),(self.gate,'contents',dict(return_value=CLASSIFIER))):
             patcher=patch.object(target,name,**kw);patcher.start();self.addCleanup(patcher.stop)
     def head(self):return self.repo.git('rev-parse','HEAD')
@@ -685,8 +687,14 @@ elif '/contents/' in path:
     elif name=='docs/plans':value=s.get('packets',[])
     else:
         ref=path.split('?ref=')[1]
-        content=s.get('snapshots',{}).get(ref,{}).get(name,s['contents'][name])
-        value={'encoding':'base64','content':base64.b64encode(content.encode()).decode()}
+        # D-185: an unnamed file reads as empty, so a test names only the files its case needs.
+        content=s.get('snapshots',{}).get(ref,{}).get(name,s['contents'].get(name,''))
+        value={'encoding':'base64','content':s['raw'][name] if name in s.get('raw',{}) else base64.b64encode(content.encode()).decode()}
+elif '/git/trees/' in path:
+    assert path.endswith('?recursive=1') and path.split('/git/trees/')[1].split('?')[0]==s['pr']['head']['sha']
+    # D-185: the head tree (path, mode, truncated); by default every file the PR or the contents name, as regular files.
+    names=sorted({f['filename'] for f in s.get('files',[]) if f['status']!='removed'}|set(s['contents']))
+    value=s['tree'] if 'tree' in s else dict(truncated=False,tree=[dict(path=n,mode='100644',type='blob') for n in names])
 elif '/rules/branches/main' in path:value=[s['effective']]
 elif '/rulesets/1' in path:value=s['policy']
 elif '/actions/workflows/ci.yml/runs' in path:value=[{'workflow_runs':s['runs']}]
@@ -1374,6 +1382,158 @@ class PacketScope(unittest.TestCase):
                 result=self.run_cli('status',expected=expected)
                 if expected:self.assertIn('PR diff unavailable or truncated',result)
 
+# D-185: the defined files as this checkout has them, markers included.
+AGENTS_TEXT=(ROOT/'AGENTS.md').read_text();WF='docs/DEV_WORKFLOW.md';WF_TEXT=(ROOT/WF).read_text()
+ROUTE='R3 の packet で起票する';RETRY='再実行し、続くなら取得の原因を直す'
+def region(text,name):
+    start=text.index(f'<!-- protected:{name} -->\n');return text[start:text.index('<!-- /protected -->\n',start)+len('<!-- /protected -->\n')]
+
+class Protected(unittest.TestCase):
+    """AC1..AC4 / D-185 (S2, S3): the no-packet route against the protected scope, through the CLI and the fake gh."""
+    tearDown=CLI.tearDown;save=CLI.save;load=CLI.load;run_cli=CLI.run_cli
+    def setUp(self):
+        CLI.setUp(self)
+        self.base=self.head;self.git('commit','--allow-empty','-qm','head');self.head=self.git('rev-parse','HEAD')
+        self.state['pr']['base']['sha']=self.base;self.state['pr']['head']['sha']=self.head;self.state['runs'][0]['head_sha']=self.head
+        self.save()
+    def case(self,risk,files,head=None,base=None,expected=0,action='status',**state):
+        """files: (status, filename[, previous_filename]); head and base: {path: text} at the PR head and base."""
+        self.load();s=self.state;s['pr']['body']=f'Risk: {risk}（目視: 不要）'
+        s['files']=[dict(zip(('status','filename','previous_filename'),f)) for f in files]
+        s['contents'].update(head or {});s['snapshots']={self.base:dict(head or {})|(base or {})};s['calls']=[]
+        s.update(state);self.save()
+        return self.run_cli(action,'--risk',risk,expected=expected)
+    def fetched(self,path):return sum('/contents/'+path+'?' in ' '.join(c) for c in self.load()['calls'])
+    def stops(self,risk,files,*texts,route=ROUTE,**kw):
+        error=self.case(risk,files,expected=1,**kw)
+        for text in (*texts,route):self.assertIn(text,error)
+        return error
+    def minimum(self,risk,files,**kw):
+        self.assertEqual(self.case(risk,files,**kw)['blockers'],['workflow record missing'] if risk=='R2' else [])
+        return json.loads(Path(self.case(risk,files,action='capture',**kw)['capture']).read_text())['requirements']['minimum']
+
+    def test_r1_harness_docs_outside_protected_pass(self):
+        # AC1: harness docs outside the protected scope pass R1, a defined file changed outside its markers included.
+        head=AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n足した文。\n',1)
+        files=[('modified','AGENTS.md'),('modified','docs/templates/plan-packet.md'),('added','.claude/commands/new.md')]
+        self.assertEqual(self.minimum('R1',files,head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT}),0)
+    def test_protected_region_body_change_stops(self):
+        # AC2: a changed body inside the markers stops every no-packet Risk; the reason names the file and the name.
+        head=AGENTS_TEXT.replace('- 小さく、確認可能な変更を優先する。','- 大きな変更でもよい。',1)
+        for risk in ('R0','R1','R2'):
+            with self.subTest(risk=risk):
+                self.stops(risk,[('modified','AGENTS.md')],'AGENTS.md','印の範囲の本文が違う（safety）',head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+        self.stops('R2',[('modified',WF)],WF,'（fail-closed）',head={WF:WF_TEXT.replace('- Fail-closed:','- Fail-open:',1)},base={WF:WF_TEXT})
+    def test_protected_marker_missing_duplicate_unknown_stop(self):
+        last='<!-- /protected -->\n'
+        cases=[('end missing at the file end',AGENTS_TEXT[:AGENTS_TEXT.rindex(last)],'終わりの印が欠ける（npm-supply-chain）'),
+               ('start missing',AGENTS_TEXT.replace('<!-- protected:safety -->\n','',1),'印の形か対が崩れた'),
+               ('end missing mid-file',AGENTS_TEXT.replace(last+'\n## npm','\n## npm',1),'印の形か対が崩れた'),
+               ('duplicate',AGENTS_TEXT.replace(last+'\n## npm',last+'<!-- protected:safety -->\n- x\n'+last+'\n## npm',1),'同じ名の印が 2 つ以上（safety）'),
+               ('unknown name',AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n<!-- protected:made-up -->\n- x\n'+last,1),'定義に無い名の印（made-up）'),
+               ('malformed',AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n<!-- protected:x-->\n',1),'印の形か対が崩れた')]
+        for name,head,reason in cases:
+            with self.subTest(case=name):self.stops('R1',[('modified','AGENTS.md')],reason,head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+    def test_protected_marker_moved_section_or_new_file_stops(self):
+        # AC2: a region moved whole keeps its body, so only its place stops it (another section, another file).
+        block=region(WF_TEXT,'fail-closed');without=WF_TEXT.replace(block,'',1)
+        moved=without.replace('## Review Rules\n\n','## Review Rules\n\n'+block,1)
+        self.stops('R1',[('modified',WF)],'印が定義の file・節の外（fail-closed）',head={WF:moved},base={WF:WF_TEXT})
+        self.stops('R1',[('modified',WF),('modified','docs/code_review.md')],'印が欠ける（fail-closed）',
+                   head={WF:without,'docs/code_review.md':'# review\n\n## Rules\n\n'+block},base={WF:WF_TEXT,'docs/code_review.md':'# review\n'})
+        self.assertEqual(self.fetched('docs/code_review.md'),0)
+        agents=AGENTS_TEXT.replace('## Working Rules\n\n','## Working Rules\n\n'+block,1)
+        self.stops('R1',[('modified',WF),('modified','AGENTS.md')],'（fail-closed）',head={WF:without,'AGENTS.md':agents},base={WF:WF_TEXT,'AGENTS.md':AGENTS_TEXT})
+    def test_section_marker_leading_or_trailing_line_stops(self):
+        # AC2: a section name's pair must wrap the whole body of its heading, blank lines aside.
+        for name,head,label in (('leading',AGENTS_TEXT.replace('## Safety\n\n','## Safety\n\n前の行。\n\n',1),'safety'),
+                                ('trailing',AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n後ろの行。\n\n## npm',1),'safety'),
+                                ('trailing at the file end',AGENTS_TEXT+'\n後ろの行。\n','npm-supply-chain')):
+            with self.subTest(case=name):
+                self.stops('R1',[('modified','AGENTS.md')],f'印の対が節の本文全体を囲んでいない（{label}）',head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+    def test_item_marker_outside_text_same_section_passes(self):
+        # AC2 control: plain text added next to an item's markers, in the same section, passes R1.
+        stop=region(WF_TEXT,'stop-cases')
+        self.assertEqual(self.case('R1',[('modified',WF)],head={WF:WF_TEXT.replace(stop,stop+'- 足した項目。\n',1)},base={WF:WF_TEXT})['blockers'],[])
+        tests=region(AGENTS_TEXT,'no-weakening-tests')
+        head=AGENTS_TEXT.replace(tests,tests+'- 足した項目。\n',1)
+        self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
+    def test_marker_scan_reads_only_defined_files(self):
+        # AC2 control (Gated Amendment 1): files that are not defined files are never read, whatever they hold.
+        old='docs/plans/2026-09-13-other.md';archive='docs/archive/plans/2026-09-13-other.md'
+        files=[('added','docs/notes.md'),('modified','docs/legacy.md'),('renamed',archive,old)]
+        result=self.case('R1',files,head={'docs/notes.md':'## Safety\n\n<!-- protected:safety -->\n- x\n<!-- protected:made-up -->\n'},
+                         raw={'docs/legacy.md':base64.b64encode('在庫'.encode('cp932')).decode()})
+        self.assertEqual(result['blockers'],[])
+        for path in ('docs/notes.md','docs/legacy.md',archive,'AGENTS.md',WF):
+            self.assertEqual(self.fetched(path),0,path)
+    def test_defined_file_fetch_failure_is_input_error(self):
+        # AC2: a fetch failure is an input error with <path>@<ref> and the retry hint, never the R3 refusal;
+        # the head tree comes first, so its failure or truncation reads no defined file.
+        files=[('modified','AGENTS.md')];texts=dict(head={'AGENTS.md':AGENTS_TEXT})
+        for name,state,where in (('defined file',dict(http_error_path='/contents/AGENTS.md'),'AGENTS.md@'),
+                                 ('tree',dict(http_error_path='/git/trees/'),'head の git tree@'),
+                                 ('truncated tree',dict(tree=dict(truncated=True,tree=[dict(path='AGENTS.md',mode='100644',type='blob')])),'truncated')):
+            with self.subTest(case=name):
+                error=self.case('R1',files,expected=2,**texts,**state)
+                for text in (where,RETRY):self.assertIn(text,error)
+                self.assertNotIn(ROUTE,error)
+                if name!='defined file':
+                    self.assertIn('head の git tree@'+self.head,error);self.assertEqual(self.fetched('AGENTS.md'),0)
+                self.load();self.state.pop('http_error_path',None);self.state.pop('tree',None);self.save()
+    def test_protected_file_deleted_or_renamed_stops(self):
+        # AC2: a defined file deleted or renamed stops before its body is read.
+        for risk in ('R0','R1','R2'):
+            for files in ([('removed','AGENTS.md')],[('renamed','docs/OLD.md',WF)],[('renamed',WF,'docs/OLD.md')]):
+                with self.subTest(risk=risk,files=files):
+                    self.stops(risk,files,'印を持つ file の削除・rename・追加')
+                    self.assertEqual(self.fetched('AGENTS.md')+self.fetched(WF),0)
+    def test_defined_file_symlink_stops(self):
+        # AC2: the head tree's mode decides; a symlink with the same text stops before the contents API is read.
+        tree=dict(truncated=False,tree=[dict(path='AGENTS.md',mode='120000',type='blob')])
+        self.stops('R1',[('modified','AGENTS.md')],'普通の file（mode 100644）でない AGENTS.md',head={'AGENTS.md':AGENTS_TEXT},tree=tree)
+        self.assertEqual(self.fetched('AGENTS.md'),0)
+    def test_case_only_variant_of_protected_path_stops(self):
+        # AC2: an added path, or one of its parent directories, that differs from another head path only in case stops.
+        known=[WF,'.claude/agents/reviewer.md']
+        for added in ('docs/dev_workflow.md','docs/dev_workflow.md/notes.md','.Claude/agents/x.md'):
+            with self.subTest(added=added):
+                tree=dict(truncated=False,tree=[dict(path=p,mode='100644',type='blob') for p in known+[added]])
+                self.stops('R1',[('added',added)],'大文字小文字だけ違う path を足す '+added,tree=tree)
+        tree=dict(truncated=False,tree=[dict(path=p,mode='100644',type='blob') for p in known+['docs/new-note.md']])
+        self.assertEqual(self.case('R1',[('added','docs/new-note.md')],tree=tree)['blockers'],[])
+    def test_protected_paths_stop_no_packet_route(self):
+        # AC2: protected paths (both sides of a rename) stop R0..R2 and are named in the reason.
+        paths=('scripts/pr-gate.py','.github/workflows/ci.yml','scripts/ci/classify-changes.sh','scripts/ci/check-required-jobs.sh',
+               '.github/merge-gate-ruleset.json','scripts/check-env-safety.sh','scripts/check-workflow-git.sh','scripts/plan-approve.sh',
+               '.claude/agents/reviewer.md','.claude/hooks/x.sh','.claude/settings.json','.codex/bin/read-safe-file.sh',
+               'docs/AGENTS.override.md','AGENTS.OVERRIDE.md','src/agents.override.md')
+        for risk in ('R0','R1','R2'):
+            for path in paths:
+                with self.subTest(risk=risk,path=path):self.stops(risk,[('modified',path)],'保護の path の変更 '+path)
+            for old,new in (('scripts/pr-gate.py','scripts/tests/gate_old.py'),('scripts/tests/gate_new.py','scripts/pr-gate.py')):
+                with self.subTest(risk=risk,rename=(old,new)):self.stops(risk,[('renamed',new,old)],'scripts/pr-gate.py')
+    def test_r2_check_code_passes_with_minimum_one(self):
+        # AC3: check code outside the protected paths passes R2 with one review.
+        for path in ('scripts/doc-consistency-check.sh','scripts/tests/x.test.py','.agents/skills/x/run.sh'):
+            with self.subTest(path=path):self.assertEqual(self.minimum('R2',[('modified',path)]),1)
+    def test_r1_check_code_still_stops(self):
+        # AC3: the same check code on R0/R1 goes to R2.
+        for risk in ('R0','R1'):
+            with self.subTest(risk=risk):self.stops(risk,[('modified','scripts/doc-consistency-check.sh')],'workflow かつ rust',route='R2 で出す')
+    def test_r1_non_markdown_workflow_path_stops(self):
+        # AC3: a workflow path that is not .md goes to R2; its .md neighbour stays on R1.
+        for risk in ('R0','R1'):
+            with self.subTest(risk=risk):self.stops(risk,[('added','.agents/skills/x/run.sh')],'.md でない',route='R2 で出す')
+        self.assertEqual(self.case('R1',[('added','.agents/skills/x/SKILL.md')])['blockers'],[])
+    def test_r2_dev_workflow_inside_protected_stops_outside_passes(self):
+        # AC4 (replaces the R2 refusal of docs/DEV_WORKFLOW.md by file name): inside the markers stops, outside passes with one review.
+        inside=WF_TEXT.replace('`bash scripts/plan-approve.sh <packet>','`bash scripts/plan-approve.sh --skip <packet>',1)
+        self.assertNotEqual(inside,WF_TEXT)
+        self.stops('R2',[('modified',WF)],'（plan-fixing）',head={WF:inside},base={WF:WF_TEXT})
+        outside=WF_TEXT.replace('## Done Definition\n\n','## Done Definition\n\n- 足した項目。\n',1)
+        self.assertEqual(self.minimum('R2',[('modified',WF)],head={WF:outside},base={WF:WF_TEXT}),1)
+
 # D-145: synthetic packets for the rebuild (Matrix docs/plans/test-matrices/2026-10-28-process-rebuild.md).
 PKT='docs/plans/2026-10-20-lane.md';MATRIX='docs/plans/test-matrices/2026-10-20-lane.md'
 def rebuild_packet(risk='R3',form='old',gate='ready,merge,manual',l3=None,test_plan=True,link=True,extra='',minimum='2',
@@ -1738,7 +1898,7 @@ class Hands(SyncCase):
         for name,build,req,kw in self.shapes():
             with self.subTest(shape=name):
                 build();old=self.old(req=req)
-                self.b_stop(old,'needs --reuse-approval',RULE_LINE.format(2 if req['risk']=='R4' or 'code' in name else 1),req=req,**kw)
+                self.b_stop(old,'needs --reuse-approval',RULE_LINE.format(2 if req['risk']=='R4' else 1),req=req,**kw)
                 record=self.b(old,req=req,**kw)
                 self.assertEqual(record['manual'],self.carried|dict(source_head=self.repo.source,reuse_approval=APPROVAL))
                 self.assertEqual(record['r4']['outcome'],'pending' if req['r4'] else 'not-required')
@@ -1830,16 +1990,17 @@ class Hands(SyncCase):
         message=self.stop(self.old(),'manual pass not carried','--reuse-from '+self.repo.source+' --reuse-approval POINTER',
                           '(redo L3)','--outcome pending')
         self.assertEqual(message.split('\n')[1:],['手で解いた path: docs/a.md, docs/c.md','lane の commit の path: '+FD+', '+TEST_TS,
-                                                  '取り込む main 側の code: src/app.ts, src/x.ts',RULE_LINE.format(2)])
+                                                  '取り込む main 側の code: src/app.ts, src/x.ts',RULE_LINE.format(1)])
         self.assertEqual(self.b_stop(None,'needs --reuse-approval').split('\n')[1:],message.split('\n')[1:])
         # AC6, the #236 shape: the hand-resolved paths and the code are on separate lines; no line for a kind with none.
         self.shapes()[0][1]()
         message=self.stop(self.old(),kind='r4',packet=PKT)
-        self.assertEqual(message.split('\n')[1:],['手で解いた path: docs/a.md, '+FD,'取り込む main 側の code: src/app.ts',RULE_LINE.format(2)])
+        self.assertEqual(message.split('\n')[1:],['手で解いた path: docs/a.md, '+FD,'取り込む main 側の code: src/app.ts',RULE_LINE.format(1)])
         self.restart();self.hand_sync()
         self.assertEqual(self.stop(self.old()).split('\n')[1:],['手で解いた path: docs/a.md',RULE_LINE.format(1)])
-        # No lane hand and two closures (main brings app code): both sentences are the ones before D-154, byte for byte.
-        self.restart();self.repo.main({'src/app.ts':'app2\n'});self.repo.sync()
+        # No lane hand and two closures (main brings app code; D-185: the lane diff touches a migration): both sentences
+        # are the ones before D-154, byte for byte.
+        self.restart();self.repo.main({'src/app.ts':'app2\n'});self.repo.sync();self.gate.migration=True
         message=self.stop(self.old())
         b=self.gate.cli('--kind','manual','--outcome','pass','--evidence',LANE_EVIDENCE[0],'--reuse-from',self.repo.source,'--reuse-approval','POINTER')
         pending=self.gate.cli('--kind','manual','--outcome','pending','--evidence','POINTER')
@@ -1936,14 +2097,15 @@ class Hands(SyncCase):
                         self.b_stop(reused,'manual pass not reusable: L3 節が変わった',approval=approval,req=req,packet=PKT)
                     with self.assertRaisesRegex(g.GateError,'L3 節が変わった'):self.status(current,req)
     def test_hands_guidance_closure_count_follows_main_paths(self):
-        # T16 / AC9 (TD-728 / TD-729): the count follows the lane's Risk and the main-side paths of the guided range.
+        # T16 / AC9 (TD-728 / TD-729), rewritten by D-185 (S6): the main-side paths of the guided range no longer
+        # decide the count; R3 and below take one closure whatever main brings (R4 and a migration: the test below).
         def count(expected,old=None,req=REQ,**kw):
             message=self.stop(old or self.old(req=req),'manual pass not carried',RULE_LINE.format(expected),req=req,**kw)
             self.assertNotIn(RULE_LINE.format(3-expected),message)
         def hand(main=None):self.restart();self.hand_sync(main)
-        for name,main,expected in (('a: docs only',None,1),('b: app code',{'src/lib/x.ts':'x\n'},2),
+        for name,main,expected in (('a: docs only',None,1),('b: app code',{'src/lib/x.ts':'x\n'},1),
                                    ('c: frontend test file and the generated traceability doc',{TEST_TS:'test\n',GEN_TRACE:'t1\nt2\nt3\nt4\n'},1),
-                                   ('d: gate document',{'docs/DEV_WORKFLOW.md':'gate\n'},2),('d: generated binding',{GEN_BIND:'b2\n'},2)):
+                                   ('d: gate document',{'docs/DEV_WORKFLOW.md':'gate\n'},1),('d: generated binding',{GEN_BIND:'b2\n'},1)):
             with self.subTest(case=name):hand(main);count(expected)
         with self.subTest(case='e: lane commit, no merge'):
             self.packet_lane();self.repo.commit({FD:'design\n'});count(1,packet=PKT)
@@ -1960,6 +2122,27 @@ class Hands(SyncCase):
                 refuse=self.b_stop(old,'the sync brings code '+TEST_TS,'after '+words+' and',req=req)
                 for message in (carry,refuse):
                     self.assertNotIn(other,message);self.assertNotIn('見るものと合否',message)
+
+    def test_b_closure_count_r4_or_migration_two_else_one(self):
+        # AC5 / D-185 (S6): two B closures for R4 or a lane whose PR diff (base to head) touches MIGRATION, else one,
+        # whatever the main side brings (app code here).
+        for req,migration,expected in ((REQ,False,1),(REQ,True,2),(R4,False,2),(R2,False,1),(R2,True,2),(LOW,False,1)):
+            with self.subTest(risk=req['risk'],migration=migration):
+                self.restart();self.hand_sync({'src/app.ts':'app2\n'});self.gate.migration=migration
+                message=self.stop(self.old(req=req),'manual pass not carried',RULE_LINE.format(expected),req=req)
+                self.assertNotIn(RULE_LINE.format(3-expected),message)
+        # requirements reads it from the PR's files, both sides of a rename (the no-packet route then stops on it).
+        gate=object.__new__(g.Gate);gate.endpoint='repos/'+g.REPO
+        pr=dict(head=dict(sha=H),base=dict(sha=B),body='Risk: R2（目視: 不要）')
+        tree=dict(truncated=False,tree=[dict(path='src/features/x/view.tsx',mode='100644',type='blob')])
+        for files,migration in (([dict(filename='src/features/x/view.tsx',status='modified')],False),
+                                ([dict(filename='src-tauri/src/db/old.rs',previous_filename='src-tauri/src/db/migration.rs',status='renamed')],True)):
+            with self.subTest(migration=migration),patch.object(g,'api',side_effect=lambda path,**kw:tree if '/git/trees/' in path else [files]), \
+                    patch.object(gate,'contents',side_effect=lambda name,ref:HELPER_TEXT if name==HELPER else CLASSIFIER):
+                gate.args=args(risk='R2');gate.migration=None
+                try:gate.requirements(pr)
+                except g.GateError as error:self.assertTrue(migration,error)
+                self.assertIs(gate.migration,migration)
 
 class NewForm(unittest.TestCase):
     """MN1..MN5, PH1..PH3 at the parser."""
@@ -2043,15 +2226,18 @@ class RebuildCLI(unittest.TestCase):
                      '--reviewed-head',self.head,'--pr-reviews','0')
         self.assertEqual(self.run_cli('status','--risk','R2','--manual','required')['blockers'],['manual incomplete'])
     def test_r2n2_r2n4_refused_paths(self):
-        cases=[('R2','docs/DEV_WORKFLOW.md','workflow=true'),('R2','weird/x.bin','unknown=true'),('R0','weird/x.bin','unknown=true'),
+        # D-185: the DEV_WORKFLOW refusal by file name became the pair in Protected (inside the markers stops, outside
+        # passes R2); scripts/pr-gate.py is now refused as a protected path, named in the reason.
+        cases=[('R2','weird/x.bin','unknown=true'),('R0','weird/x.bin','unknown=true'),
                ('R1','src-tauri/src/db/migration.rs','src-tauri/src/db/migration.rs'),('R2','src-tauri/src/db/schema_v12.rs','schema_v12.rs'),
                ('R0','src-tauri/src/db/migration_tx.rs','migration_tx.rs'),('R0','package.json','package.json'),('R1','.npmrc','.npmrc'),
-               ('R2','package-lock.json','package-lock.json'),('R1','scripts/pr-gate.py','workflow かつ rust')]
+               ('R2','package-lock.json','package-lock.json'),('R1','scripts/pr-gate.py','scripts/pr-gate.py')]
         for risk,path,reason in cases:
             with self.subTest(risk=risk,path=path):
                 self.body(f'Risk: {risk}（目視: 不要）');self.diff(path)
                 error=self.run_cli('status','--risk',risk,expected=1)
                 self.assertIn(reason,error);self.assertIn('R3 の packet で起票する',error)
+        self.load();self.state['contents']['AGENTS.md']=AGENTS_TEXT;self.save()  # D-185: a defined file carries its markers
         for risk,path in (('R2','src-tauri/src/stock.rs'),('R2','src/features/x/view.tsx'),('R0','AGENTS.md'),
                           ('R1','docs/templates/plan-packet.md'),('R0','.github/pull_request_template.md')):
             with self.subTest(accepted=path):
