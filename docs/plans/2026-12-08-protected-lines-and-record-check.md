@@ -5,7 +5,7 @@
 ## Workflow State
 
 - Risk: R3
-- Plan Commit: pending
+- Plan Commit: 07189b6b16a17453ac4c7627bb5663ea569a3f95
 - Amendments: none
 
 `Plan Commit`・`Amendments` は `scripts/plan-approve.sh` が書く（手で写さない）。
