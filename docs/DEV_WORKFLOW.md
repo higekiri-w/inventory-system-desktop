@@ -273,7 +273,7 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 - reviewer は読んだ SHA を報告の `REVIEWED_HEAD=<40hex>` の 1 行で返し、Coordinator は `record --report <報告の file>` で記録する（helper が capture の head と照合する。発注書に監査の SHA を写さない）。
 - L3 の後の P3 だけの docs の是正は、lane の docs だけの commit → push → capture → `record --kind review --review-stage docs --evidence <P3 だけと裁定した pointer>` で、L3 も review も取り直さない（C。gate の文書・計画の節・R4 は除く。[merge-evidence](agent-guidance/merge-evidence.md)）。
 - 要る L3・目視・owner の確かめが残る間は Draft のまま。Ready の前に PR body を最終の状態に照らして古い節を直す。
-- owner の承認（名指しの PR の束でよい）の後、Coordinator が helper `ready` → helper `merge` を実行する。Ready で CI を回し直さず、同じ head の Draft の run の `Merge gate` を merge の証拠に使う。
+- owner の承認（名指しの PR の束でよい。常設の委任は [AGENTS.md](../AGENTS.md#decision-and-approval-boundaries) の委任の項目）の後、Coordinator が helper `ready` → helper `merge` を実行する。Ready で CI を回し直さず、同じ head の Draft の run の `Merge gate` を merge の証拠に使う。
 - Ready の後に push が要れば Draft へ戻す（pre-push が Ready への push を止める）。
 - merge の後に closeout の PR を作らない。packet を archive へ移さず、Plans に完了の行を足さない（D-145 (5)(12)）。完了は merged の PR と git log、次の見通しは handoff が持つ。
 - GitHub Actions が使えない間は merge を止める（[ci.md](ci.md)）。オフラインの cache を merge の根拠にしない。
