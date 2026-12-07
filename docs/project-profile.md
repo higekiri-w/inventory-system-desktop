@@ -69,7 +69,7 @@ R3 examples for this project:
 - Report CSV schema, encoding, filename, or export UX contract.
 - UI route/search params, daily workflow screens, CSV import wizard states, unsaved/import-in-progress guards, query invalidation, or user-facing terminology.
 - Security/capability changes in `src-tauri/capabilities/`, `tauri.conf.json`, env handling, or filesystem access.
-- Test/workflow gates that affect what may be merged.
+- The protected scope of the merge gate (Risk Tiers in `docs/DEV_WORKFLOW.md`).
 
 R4 examples for this project:
 
@@ -121,8 +121,8 @@ Canonical risk routing lives in `docs/DEV_WORKFLOW.md`; these examples adapt the
 |---|---|
 | R0 | Fixing a typo, stale wording, or non-semantic link in docs. |
 | R1 | Refactoring an isolated pure helper where DB, CSV, command types, UI routes, report output, and business behavior stay unchanged. |
-| R2 | Adding a local UI helper, test helper, story/demo fixture, or developer script that does not change business contracts, output schemas, runtime defaults, or merge gates. |
-| R3 | Changing DB schema, CSV import, PLU export, inventory/sales/stocktake logic, Tauri command DTOs, generated bindings, report CSV, route/search behavior, daily operator flow, or workflow gates. |
+| R2 | Adding a local UI helper, test helper, story/demo fixture, or developer script that does not change business contracts, output schemas, runtime defaults, or the protected scope of the merge gate. |
+| R3 | Changing DB schema, CSV import, PLU export, inventory/sales/stocktake logic, Tauri command DTOs, generated bindings, report CSV, route/search behavior, daily operator flow, or the protected scope of the merge gate (Risk Tiers in `docs/DEV_WORKFLOW.md`). |
 | R4 | Deleting or migrating user data, restoring backups, altering real POS/register workflows, touching secrets/credentials, force-cleaning ignored data, or making irreversible local data changes. |
 
 ## Test Design Focus

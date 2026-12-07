@@ -15,7 +15,7 @@
 | 役割 | 責務 |
 |---|---|
 | Coordinator | thread を薄く保ち、委譲・統合・計画の固定（`scripts/plan-approve.sh`）・裁定を管理する。実作業は原則しない。承認依頼と `goal-drift signal` の扱いは [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「承認依頼」 |
-| Plan Reviewer | 計画を独立レビューし P1/P2 = 0 まで差し戻す。読んだ版を `REVIEWED_HEAD=` の 1 行で報告する。Writer と兼任不可 |
+| Plan Reviewer | 計画を独立レビューし、見つけたものを全部報告する（段の終わり方は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」）。読んだ版を `REVIEWED_HEAD=` の 1 行で報告する。Writer と兼任不可 |
 | Writer | 実装・docs 編集の書き手。one-writer rule（DEV_WORKFLOW `Subagent Budget`）に従う |
 | Final Reviewer | 実装後の Final Review（broad audit）の担当。R3/R4 は Contract Audit（DEV_WORKFLOW）を source docs 直読みで実施 |
 | Explorer / Evidence | read-only の広域探索・証跡収集・docs 同期。file:line 付き summary だけ返す |
@@ -25,20 +25,22 @@
 
 役割の担当は packet に書かず（D-145 (3)）、`## 座組` の表に従い、実効の model と effort を run 報告に残す。担当・model・effort は `## 座組` の表だけに置き、他文書へ複製しない。
 
+<!-- protected:independence -->
 以下の独立性制約は常に適用する:
 
 - Writer ≠ Plan Reviewer
 - Writer ≠ Final Reviewer
 - Final Reviewer は Coordinator および Writer と fresh context（自己承認禁止）
-- R4・workflow gate change は Double Audit（独立2回の Contract Audit。詳細は [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Contract Audit (R3/R4)」参照）
+- Double Audit の条件は [DEV_WORKFLOW.md](DEV_WORKFLOW.md#review-rules) の「Review Rules」
 - Human Gate は owner 限定
 - fork は独立に数えない。第三者性の要る review は fork でない fresh な subagent を使う（owner 2026-09-23。fork は会話の全履歴を継承する: Claude Code 公式 [sub-agents](https://code.claude.com/docs/en/sub-agents)「How forks differ from other subagents」）
 - 同じ round で 2 本以上の review を回すとき（Plan Review・Final Review とも。Double Audit を含む）は、同じ round の各 reviewer に、他の reviewer の結果が置かれた場所すべて（例: 旧形式の packet の Review Response の段落、PR body、PR の comment / review、Coordinator が保存した local の報告 file、是正 commit の件名・本文）を読ませず、その発注の本文にも他の reviewer の結果とそれ由来の観点を書かない。発注の順や同時発注に依らず、どの reviewer の発注にもこの指示を入れる。closure・是正の発注は前回 findings から始めてよい（[code_review.md](code_review.md) の `## Verification Rules` の closure の文）。すべての結果がそろうまで Coordinator は結果を packet・PR body に転記しない。読んだと申告した run は独立に数えず取り直す。Codex の broad が round をまたいで pending のときは、Claude 側の findings の是正を進めてよく、Codex には是正後の HEAD への初回 broad として（先の findings を見せず）発注する。Codex の broad が返ったら、Claude 側も同じ HEAD で broad を取り直す（helper は同じ head/base の broad だけを Final Review Minimum に数える。`scripts/pr-gate.py` の `record`）。取り直しの発注にも Codex の結果と先の findings を見せない（2026-09-25 の dogfood 所見: PR #97・#94 で 2 回取り直した）
 - Writer が Codex の packet は、Writer と別 vendor の Plan Reviewer を含める（担当は `## 座組`）。同じ vendor の fresh context はこの条件を満たさない（D-062 の原則「縛られる側に gate 文と検査器を書かせない」）
 - load-bearing な判断（Plan Gate、Final、裁定）は担当者が正本を直接読み、subagent の要約は claim として扱う（[DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Subagent Budget」の Load-bearing decisions の項）
 - Plan Reviewer と Final Reviewer は別の fresh context（同じ model・vendor でよい）
+<!-- /protected -->
 
-数値閾値（round の天井・Final Review の本数）は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) を参照し、本書には再掲しない。
+数値閾値（Final Review の本数）と review の段の終わり方は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」を参照し、本書には再掲しない。
 
 design lane は、製品の設計正本（`docs/function-design/`・`docs/db-design/`・`docs/SCREEN_DESIGN.md`・`docs/design-system/`・ADR）の変更を主目的とし、製品コードを変えない lane を指す。
 
@@ -51,7 +53,7 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 - owner が代替担当を指名するか、同 vendor の fresh context で再開する。§2 の独立性（Coordinator の自己承認禁止）は代替時も維持する
 - 代替が決まらない場合は [Plans.md](../Plans.md) のブロッカーへ記録し、pending の役割を要する段を進めない
 - Plan Review の Codex 分は上の 2 つ目の項目（pending の役割を要する遷移を進めない）の例外とし、`## 座組` の表の Codex 停止中の列に従う。Final Review の Codex の枠は 2 つ目の項目のとおり pending にする
-- Codex が使えない間の Final Review（TD-499、D-145 (13)）: R3 は Claude 側の 2 本（Fable 5.2 と fresh Opus 5.5。fork でない別 context）で進めてよい。ただし Fable 5.2 が Writer をした lane（`## 座組` の Writer 行の記録がある lane）はこの代わりを使わず、Codex の枠を pending にする。R4 と gate を変える変更（classifier `workflow=true`）は Codex を待ち、Codex の枠は Codex の別 model（`## 座組` の Final Reviewer 行の Codex の候補）でのみ代替できる
+- Codex が使えない間の Final Review（TD-499、D-145 (13)）: R3 は Claude 側の 2 本（Fable 5.2 と fresh Opus 5.5。fork でない別 context）で進めてよい。ただし Fable 5.2 が Writer をした lane（`## 座組` の Writer 行の記録がある lane）はこの代わりを使わず、Codex の枠を pending にする。R4 と保護の範囲に触れる変更（Double Audit の条件は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」）は Codex を待ち、Codex の枠は Codex の別 model（`## 座組` の Final Reviewer 行の Codex の候補）でのみ代替できる
 
 ### 3.5 Task Shape: one-shot irreversible
 
@@ -68,8 +70,8 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 |---|---|---|---|
 | Coordinator | Opus 5.5 の main session | 同じ | high（owner 2026-09-23） |
 | Writer | Opus 5.5 の subagent（Codex も可。Writer が Codex のときは §3 の独立性の項の Writer が Codex の場合に従う）。難所の lane は Fable 5.2 の subagent をピンチヒッターに出す（owner 2026-11-10、TD-620・627）。出す条件はどれか 1 つ: (1) 起票の時点で R4・データの安全（migration・restore・backup・削除）・戻しにくい設計 (2) 同じことを 2 回ミスした（是正の後に同じ指摘が再び出る・同じ test や gate が再び落ちる・同じ AC を 2 回満たせない。計画の段にも当てる） (3) 原因の見当がつかないバグ (4) Coordinator が要ると見たとき。交代した段の残りは Fable に任せきり、次の lane は Opus から始める。範囲は packet の Scope のままで、発注に code の所有を委ねる文を入れない（D-147）。起動: `subagent_type: writer-fable`（`.claude/agents/writer-fable.md`）。記録: `writer-fable` を出したら、Coordinator が段（計画の是正・実装・是正）と当たった条件（(4) は理由）を PR の comment に 1 行残す。この記録がある lane を「Fable 5.2 が Writer をした lane」とし（Fable が commit を書かずに止まった run も含める）、Final と closure の発注はこの記録から Claude 側を選ぶ | Opus 5.5 の subagent（難所の lane の Fable 5.2 の出し方と記録は左の列と同じ） | medium（owner 2026-09-23。Fable 5.2 = high〈owner 2026-11-10、TD-620。`writer-fable` の定義〉。Codex が Writer のときは Plan Reviewer 行の Codex の値）。起動: Agent tool では `subagent_type: writer`（`.claude/agents/writer.md`、effort medium）で起動する。定義を使わない起動は session の値（high）を継承する。subagent の入れ子は `.claude/settings.json` の `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` で止める（`docs/DEV_WORKFLOW.md` Subagent Budget の depth 1）。設定（`.claude/settings.json`）は本体の checkout を同期し、Claude Code を再起動してから頼る（公式 [env-vars](https://code.claude.com/docs/en/env-vars)「Set variables in settings files」は、保存で走行中の session に効く値と、起動時にだけ読む機能・file から外した変数を分け、`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` がどちらかは書いていない）。定義は相談役の行の起動の句と同じ条件で効く（公式 [sub-agents](https://code.claude.com/docs/en/sub-agents)「Write subagent files」・「Supported frontmatter fields」の `effort`）。実効値を run 報告に記録する（`/tasks`） |
-| Plan Reviewer | fresh Opus 5.5（fork でない）+ Codex（GPT-6.2 Astra 既定。owner の指定で GPT-6.2 Sol） | fresh Opus 5.5 だけで進める（§3.3） | Opus = medium（`subagent_type: reviewer`、`.claude/agents/reviewer.md`、effort medium、編集の tool なし。起動と実効の注意は Writer 行と同じ）。Codex は model ごと: Astra = 既定 medium・難所 high（owner 2026-09-07 / 08）、Sol = 既定 high（owner 2026-09-14） |
-| Final Reviewer | Claude 側 1 本 + Codex（GPT-6.2 Sol 既定、難所は GPT-6.2 Astra。本数は helper が Risk から導く）。Claude 側は R3 以上と design lane で Fable 5.2、それ以外は fresh Opus 5.5。closure（base 同期を含む）の Claude 側の既定は Fable 5.2（owner 2026-09-25、model は 2026-11-10 の TD-620）。Fable 5.2 が Writer をした lane（Writer 行の記録がある lane）は、closure を含め Claude 側を fresh Opus 5.5 にする（TD-627）。Codex の本務はレビューとしての合否判定で、是正の後の取り直しでも外さない。修正案は一案で採否は Coordinator（owner 決定 2026-09-25）。Fable が使えないときは §3.3 に従い理由を 1 行残して fresh Opus 5.5 で代えてよい。発注と実効の model か effort が違う（宣言なしに切り替わった、環境変数 `CLAUDE_CODE_EFFORT_LEVEL` が定義の effort を違う値で上書きした等）run は数えず取り直す | R3: Fable 5.2 + fresh Opus 5.5 の 2 本（§3.3、TD-499）。Fable 5.2 が Writer をした lane はこの代わりを使わず、Codex の枠を pending にする（TD-632）。R4 と gate を変える変更: Claude 側を済ませ、Codex の枠は pending（Ready 以降だけが止まる） | Fable 5.2 = high（owner 2026-09-25・2026-11-10。`subagent_type: reviewer-fable`、`.claude/agents/reviewer-fable.md`、effort high、編集の tool なし。起動の注意は相談役の行と同じ）、Opus = medium（Plan Reviewer 行と同じ `reviewer` の定義）、Codex は Plan Reviewer 行と同じ |
+| Plan Reviewer | fresh Opus 5.5（fork でない）+ Codex（GPT-6.2 Astra 既定。owner の指定で GPT-6.2 Sol）。計画と Gated Amendment の closure は Codex の 1 本（Writer・Coordinator と別の fresh context）。R4 とデータの安全の lane（Final Reviewer 行と同じ）は Codex と Claude 側の 2 本で、本数は Coordinator が Scope の予定の変更も入れて判断する（実差分が packet だけでも、Scope が `MIGRATION` に当たる変更を予定すれば 2 本。D-185） | fresh Opus 5.5 だけで進める（§3.3） | Opus = medium（`subagent_type: reviewer`、`.claude/agents/reviewer.md`、effort medium、編集の tool なし。起動と実効の注意は Writer 行と同じ）。Codex は model ごと: Astra = 既定 medium・難所 high（owner 2026-09-07 / 08）、Sol = 既定 high（owner 2026-09-14） |
+| Final Reviewer | Claude 側 1 本 + Codex（GPT-6.2 Sol 既定、難所は GPT-6.2 Astra。本数は helper が Risk から導く）。Claude 側は R3 以上と design lane で Fable 5.2、それ以外は fresh Opus 5.5。closure（base 同期を含む）は Codex の 1 本（Writer・Coordinator と別の fresh context）。R4 とデータの安全の lane（R4、lane の差分〈PR の base から head〉が helper の `MIGRATION` に当たる lane、restore・backup・削除に触れると Coordinator が起票の時と Gated Amendment のたびに判断した lane）は Codex と Claude 側の 2 本（D-185）。Fable 5.2 が Writer をした lane（Writer 行の記録がある lane）は Claude 側を fresh Opus 5.5 にする（TD-627）。Codex の本務はレビューとしての合否判定で、是正の後の取り直しでも外さない。修正案は一案で採否は Coordinator（owner 決定 2026-09-25）。Fable が使えないときは §3.3 に従い理由を 1 行残して fresh Opus 5.5 で代えてよい。発注と実効の model か effort が違う（宣言なしに切り替わった、環境変数 `CLAUDE_CODE_EFFORT_LEVEL` が定義の effort を違う値で上書きした等）run は数えず取り直す | R3: Fable 5.2 + fresh Opus 5.5 の 2 本（§3.3、TD-499）。Fable 5.2 が Writer をした lane はこの代わりを使わず、Codex の枠を pending にする（TD-632）。R4 と保護の範囲に触れる変更: Claude 側を済ませ、Codex の枠は pending（Ready 以降だけが止まる） | Fable 5.2 = high（owner 2026-09-25・2026-11-10。`subagent_type: reviewer-fable`、`.claude/agents/reviewer-fable.md`、effort high、編集の tool なし。起動の注意は相談役の行と同じ）、Opus = medium（Plan Reviewer 行と同じ `reviewer` の定義）、Codex は Plan Reviewer 行と同じ |
 | 相談役 | Fable 5.2（owner 2026-11-10、repo 外の回答台帳 TD-620）。起動: `subagent_type: consult-fable`（`.claude/agents/consult-fable.md`、frontmatter の `model: claude-fable-5-2`・`effort: high`、編集の tool なし）で起動し、Agent tool の呼出しで `model`・`effort` を渡さない（呼出しの値は定義の frontmatter より優先され、環境変数 `CLAUDE_CODE_EFFORT_LEVEL` は定義の `effort` より優先される。公式 [sub-agents](https://code.claude.com/docs/en/sub-agents)「Choose a model」「Choose an effort level」。alias の `fable` は、`ANTHROPIC_DEFAULT_FABLE_MODEL` が無ければ Claude apps gateway の session で Fable 5、それ以外で Fable 5.2 に解決する。公式 [model-config](https://code.claude.com/docs/en/model-config)「Model aliases」、2026-11-10 に確かめた。Fable 5.2 は Claude Code v2.1.321 以上で使え、Fable 5.2 を出すよう設定していない gateway は `claude-fable-5-2` を拒む。同「Work with Fable」）。定義は本体の checkout に在れば次の委譲から効き、再起動は要らない。ただし、session の開始時に `.claude/agents/` が無かった、定義が `--add-dir`・`/add-dir` で足した dir の中にある、session を `--disable-slash-commands` で始めた、のどれかに当たるときは Claude Code を再起動してから効く（公式 sub-agents「Write subagent files」）。実効の model と effort を run 報告に記録する。Plan Review・Final Review の P1/P2 の差し戻しや Gated Amendment の是正を書く前に、反例探しを頼んでよい（任意。D-145）。Writer・reviewer の数に入れない。使えないときは省くか fresh Opus 5.5 で代え、遷移を止めない。相談した run は closure に数えず、closure は fresh context で行う。advisor（公式 [advisor](https://code.claude.com/docs/en/advisor)、experimental）は座組の必須にしない。使う場合は main の Opus 5.5 に Fable 5.2（full model ID `claude-fable-5-2`）を組み、有効化は owner（`/advisor` 等）。Max では Fable の使用が週の上限の 50% を超えると usage credits になる | 同じ | high（owner 2026-09-25） |
 | Human Gate | owner（判断は owner。委任の範囲は [AGENTS.md](../AGENTS.md) の Decision and Approval Boundaries） | 同じ | — |
 
@@ -136,7 +138,7 @@ read-only の Reviewer（Plan Review / Final Review）と Explorer への発注�
 2. 対象と**読むもの**（packet〈旧形式は `## Review Response` の前まで〉、設計正本の触る節と隣接節、Scope が触る現物）と**読まないもの**（同じ round の他の reviewer の結果の置き場、PR body・comment。範囲は §3 の独立性の項と同じ）
 3. read-only 宣言（tracked file の編集・git / PR 操作の禁止。Final Review の review comment の投稿は例外として明記する）
 4. subagent 生成上限（既定 0）
-5. **判定の問い**。計画の review の発注は [review packet](templates/subagent-review-packet.md) の固定の問い（普通の一日・登録と生成・外の前提・データの安全・前提の出所）をそのまま入れ、冒頭 1 行で通常の操作列の成立を `成立 / 具体的な反例あり / 外部前提が未確認` で答えさせる。closure の発注は「是正で足した契約文と見送った経路を全部挙げる」を入れる。R2 の差分の review は「Risk の判定は正しいか」を入れる
+5. **判定の問い**。計画の review の発注は [review packet](templates/subagent-review-packet.md) の固定の問い（普通の一日・登録と生成・外の前提・データの安全・前提の出所）をそのまま入れ、冒頭 1 行で通常の操作列の成立を `成立 / 具体的な反例あり / 外部前提が未確認` で答えさせる。closure の発注は [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Review Rules」の closure の固定の問いを入れる。R2 の差分の review は「Risk の判定は正しいか」を、検査の code の R2 は加えて「境界を緩めていないか」（同「Risk ごとの最小の流れ」）を入れる
 6. **確かめる command**（AC の command を含めて具体に書く）。doc check は [review-checklist.md](quality/review-checklist.md) の段階別（PR 前は手元の既定 mode、PR 後は hosted の docs job の結果を読み、手元は hosted の赤の再現と `--target plan` だけ）に従う
 7. 報告フォーマット（先頭に読んだ版の `REVIEWED_HEAD=<40hex>` の 1 行、合否と P1/P2/P3 の件数、findings は file:line と具体的な反例と最小の修正案一案、AC 実測表、確認した対象と確認できなかった対象、全文 dump 禁止）
 8. 停止する条件（対象の branch・PR の不一致だけ。途中で許可を求めて止まらない）

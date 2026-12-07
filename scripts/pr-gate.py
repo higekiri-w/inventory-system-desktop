@@ -54,6 +54,48 @@ APPROVE = 'scripts/plan-approve.sh'
 # D-145 (8): the no-packet route (R0..R2) never takes migrations or dependencies.
 MIGRATION = re.compile(r'src-tauri/src/db/(migration|migration_tx|schema_v[^/]*)\.rs')
 DEPENDENCIES = frozenset({'package.json', 'package-lock.json', '.npmrc'})
+# D-185 (S2): the protected scope, defined here only. A name is (the file holding its markers, the headings that
+# enclose the start marker, 'section' when the pair wraps the whole body of the last heading or 'item'). Docs mark
+# a region with line-head `<!-- protected:NAME -->` ... `<!-- /protected -->`; a marker outside these files protects
+# nothing and is never read.
+AGENTS, WORKFLOW_DOC = 'AGENTS.md', 'docs/DEV_WORKFLOW.md'
+MANUAL_DOC, MERGE_DOC = 'docs/AGENT_OPERATING_MANUAL.md', 'docs/agent-guidance/merge-evidence.md'
+PROTECTED = {
+    'merge-via-helper': (AGENTS, ('## Working Rules',), 'item'),
+    'no-weakening-tests': (AGENTS, ('## Working Rules',), 'item'),
+    'no-patching-boundaries': (AGENTS, ('## Working Rules',), 'item'),
+    'approval-boundaries': (AGENTS, ('## Decision and Approval Boundaries',), 'section'),
+    'safety': (AGENTS, ('## Safety',), 'section'),
+    'npm-supply-chain': (AGENTS, ('## npm 供給網ガード（D-030）',), 'section'),
+    'r2-boundary-question': (WORKFLOW_DOC, ('## Risk Tiers', '### Risk ごとの最小の流れ'), 'item'),
+    'plan-fixing': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
+    'no-direct-merge': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
+    'relay-as-data': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
+    'fail-closed': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
+    'stop-cases': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
+    'irreversible-finding': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'plan-review-count': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'final-review-count': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'writer-not-approver': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'l3': (WORKFLOW_DOC, ('## L3',), 'section'),
+    'independence': (MANUAL_DOC, ('## 3. Role Assignment（役割割当の制約とAvailability）',), 'item'),
+    'stale-evidence': (MERGE_DOC, ('## 状態と非CI記録',), 'item'),
+}
+DEFINED = frozenset(file for file, _, _ in PROTECTED.values())
+# D-185 (S2, TD-1114 / TD-1115): code that guards the boundary by machine changes only on the packet route.
+# Gated Amendment 2 (TD-1123 / TD-1124): instruction files the agents load besides the root AGENTS.md (a defined
+# file) and the root CLAUDE.md (an entry file), and every `.claude/rules/` with the `.claude` or `.claude/rules`
+# that may stand as a symlink for it, in any directory and any case.
+PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-safety\.sh|check-workflow-git\.sh'
+                            r'|ci/classify-changes\.sh|ci/check-required-jobs\.sh)'
+                            r'|\.github/(workflows/.+|merge-gate-ruleset\.json)|\.claude/(agents/.+|hooks/.+|settings\.json)'
+                            r'|\.codex/bin/.+|(?!(?:AGENTS|CLAUDE)\.md\Z)(?i:(?:.+/)?(?:agents(?:\.override)?|claude(?:\.local)?)\.md'
+                            r'|(?:.+/)?\.claude(?:/rules(?:/.+)?)?)')
+RETRY = '再実行し、続くなら取得の原因を直す'
+HEADING = re.compile(r'(#{1,6}) (?!(?:.*[ \t])?#+$)\S.*')  # D-185 (S2): the one heading form a defined file takes
+# Gated Amendment 2: a base behind main shows a region main's R3 changed as a difference.
+BODY, SYNC = '印の範囲の本文が違う', 'main を取り込んでいなければ先に同期する'
+READ = ('modified', 'changed', 'unchanged')  # statuses whose defined file is read and compared
 BODY_RISK = re.compile(r'Risk: (R[0-2])（目視: (要|不要)）')
 REPORT_HEAD = re.compile(r'REVIEWED_HEAD=([0-9a-f]{40})')
 # D-145 (6): a lane commit may keep L3 and review only when the classifier sees docs and nothing else.
@@ -256,6 +298,86 @@ def sections(text):
     return found
 
 
+def regions(path, text):
+    """D-185 (S2): ({name: (headings, body)}, {headings: non-blank lines under them}) of a defined file, or a str
+    naming the first broken marker. Every line-head marker counts, inside a code fence too (the safe side).
+    A heading here is one unindented line of `#`..`######`, a space and its text, without closing `#`s; any other
+    line Markdown reads as a heading (setext underline, closing `#`s, indent) stops, and the one level-1 heading
+    comes before the first level-2 one. A heading line counts in the bodies of the headings above it; a defined
+    heading column met twice stops (a region could move under a same-named twin)."""
+    found, bodies, stack, fence, name, start, body = {}, {}, (), None, None, (), []
+    defined, seen, titles = {headings for file, headings, _ in PROTECTED.values() if file == path}, set(), 0
+    para = False  # the line before is a paragraph line, so a `=`/`-` line under it would make a setext heading
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip()
+        if bare.startswith(('<!-- protected', '<!-- /protected')):
+            opening = re.fullmatch(r'<!-- protected:([a-z0-9-]+) -->', bare)
+            if bare == '<!-- /protected -->' and name:
+                found[name], name = (start, ''.join(body)), None
+            elif not opening or name:
+                return f'印の形か対が崩れた（{bare}）'
+            else:
+                name, start, body = opening[1], stack, []
+                if name not in PROTECTED:
+                    return f'定義に無い名の印（{name}）'
+                if name in found:
+                    return f'同じ名の印が 2 つ以上（{name}）'
+                if PROTECTED[name][:2] != (path, stack):
+                    return f'印が定義の file・節の外（{name}）'
+        elif name:
+            body.append(line)
+        heading = HEADING.fullmatch(bare)
+        if fence is None and (re.match(r' {0,3}#{1,6}(?:[ \t]|$)', bare) and not heading
+                              or para and re.fullmatch(r' {0,3}(=+|-+)', bare)):
+            return f'見出しの書き方が違う（{bare}）'
+        para = False
+        if fence is None and re.match(r'(```|~~~)', line):
+            fence = line[:3]
+        elif fence and line.startswith(fence):
+            fence = None
+        elif fence is None and heading and len(heading[1]) == 1:
+            titles += 1
+            if titles > 1 or stack:
+                return f'見出し 1 は最初の見出し 2 より前に 1 つだけ（{bare}）'
+            continue
+        elif fence is None and heading:
+            stack = tuple(h for h in stack if len(h) - len(h.lstrip('#')) < len(heading[1])) + (bare,)
+            if stack in defined and stack in seen:
+                return f'定義の見出しが 2 つ以上（{" > ".join(stack)}）'
+            seen.add(stack)
+            for depth in range(1, len(stack)):
+                bodies.setdefault(stack[:depth], []).append(bare)
+            continue
+        elif fence is None and bare and not bare.startswith('<!-- '):
+            para = True
+        if bare:
+            for depth in range(1, len(stack) + 1):
+                bodies.setdefault(stack[:depth], []).append(bare)
+    if name:
+        return f'終わりの印が欠ける（{name}）'
+    return found, bodies
+
+
+def protected_change(path, old, new):
+    """D-185 (S2): why the protected regions of a defined file differ from base (old) to head (new), or None."""
+    after, before = regions(path, new), regions(path, old)
+    if isinstance(after, str):
+        return after
+    if isinstance(before, str):
+        return f'base の版で{before}'
+    for name, (file, headings, kind) in PROTECTED.items():
+        if file != path:
+            continue
+        if name not in after[0]:
+            return f'印が欠ける（{name}）'
+        if after[0][name] != before[0].get(name):
+            return f'{BODY}（{name}）'
+        lines = after[1].get(headings, [])
+        if kind == 'section' and (lines[:1] != [f'<!-- protected:{name} -->'] or lines[-1:] != ['<!-- /protected -->']):
+            return f'印の対が節の本文全体を囲んでいない（{name}）'
+    return None
+
+
 def packet_format(text):
     """D-145 (4): an old packet carries a Phase line; the git history decides which form it must be (packet_form)."""
     return 'old' if 'Phase' in workflow_fields(text) else 'new'
@@ -452,7 +574,8 @@ class Gate:
     # D-154, set by the reuse route (hands=True) only and always replaced, never added to in place:
     resolved = ()  # hand-resolved or hand-edited paths of the sync merges (inside the set)
     lane = ()  # paths of the lane commits that are not C (inside the set)
-    closures = 2  # how many B closures the walked column asks for (TD-728 / TD-729)
+    closures = 2  # how many B closures the walked column asks for (D-185 (S6))
+    migration = True  # whether the PR diff touches MIGRATION; unknown until requirements reads it (two closures)
 
     def __init__(self, args):
         self.args = args
@@ -473,8 +596,12 @@ class Gate:
 
     def contents(self, path, ref):
         value = api(f'{self.endpoint}/contents/{quote(path, safe="/")}?ref={sha(ref)}')
-        require(value.get('encoding') == 'base64', 'GitHub content unavailable', 2)
-        return base64.b64decode(value['content'], validate=False).decode()
+        require(isinstance(value, dict) and value.get('encoding') == 'base64' and isinstance(value.get('content'), str),
+                'GitHub content unavailable', 2)
+        try:  # GitHub wraps the base64 text with newlines
+            return base64.b64decode(value['content'].replace('\n', ''), validate=True).decode()
+        except ValueError as error:  # binascii.Error and UnicodeDecodeError
+            raise GateError(f'GitHub content undecodable ({type(error).__name__})', 2) from None
 
     def requirements(self, pr):
         head, base = pr['head']['sha'], pr['base']['sha']
@@ -487,8 +614,14 @@ class Gate:
         # GitHub lists at most 3000 files per PR; at the cap the diff may be truncated.
         require(0 < len(items) < 3000, 'PR diff unavailable or truncated')
         paths = [path for item in items for path in (item['filename'], item.get('previous_filename', item['filename']))]
+        # D-185 (S2): one path reads as one line; the classifier and the protected checks read paths line by line.
+        broken = sorted({path for path in paths if path.splitlines() != [path]})
+        require(not broken, f'1 行として読めない path {", ".join(map(repr, broken))}。R3 の packet で起票する')
         # Use current main, not the PR's classifier, to determine review requirements.
-        flags = classify(self.contents('scripts/ci/classify-changes.sh', base), paths)
+        classifier = self.contents('scripts/ci/classify-changes.sh', base)
+        flags = classify(classifier, paths)
+        # D-185 (S6): the lane diff decides the B closure count (reusable).
+        self.migration = any(MIGRATION.fullmatch(path) for path in paths)
         # D-145 (5): the PR binds to the active packets it adds (absent from the base tree), never to merged
         # packets it edits; a packet leaves docs/plans only by moving to the same-named archive.
         active, leaving, moves, removed, written = set(), set(), set(), set(), set()
@@ -529,22 +662,75 @@ class Gate:
             route = f'packet なしの道（{self.args.risk}）では通れない'
             stopped = sorted(p for p in paths if MIGRATION.fullmatch(p) or p in DEPENDENCIES)
             require(not stopped, f'{route}: migration・依存の変更 {", ".join(stopped)}。R3 の packet で起票する')
+            # D-185 (S2): protected paths, and a defined file removed, renamed or added, stop before anything is read.
+            hit = sorted({path for path in paths if PROTECTED_PATH.fullmatch(path)})
+            require(not hit, f'{route}: 保護の path の変更 {", ".join(hit)}。R3 の packet で起票する')
             require(flags['unknown'] == 'false', f'{route}: classifier が未知の path を出した（unknown=true）。R3 の packet で起票する')
-            require(not (flags['workflow'] == 'true' and flags['rust'] == 'true'),
-                    f'{route}: CI execution change（workflow かつ rust）。R3 の packet で起票する')
-            require(self.args.risk != 'R2' or flags['workflow'] == 'false',
-                    f'{route}: gate の文書・道具の変更（workflow=true）。R3 の packet で起票する')
+            moved = sorted({name for item in items if item['status'] not in READ for name in
+                            (item['filename'], item.get('previous_filename') if item['status'] == 'renamed' else None)
+                            if name in DEFINED})
+            require(not moved, f'{route}: 印を持つ file の削除・rename・追加 {", ".join(moved)}。R3 の packet で起票する')
+            # D-185 (S3): R0/R1 take harness docs only; check code (set_full_areas) and other workflow files go to R2.
+            if self.args.risk != 'R2':
+                # Each path alone: a rule doc next to a Rust file is no check code. ponytail: one classifier process
+                # per path (about 4 ms each), run only when the union hits; batch it when such PRs bring thousands.
+                def check_code(path):
+                    one = classify(classifier, [path])
+                    return one['workflow'] == 'true' and one['rust'] == 'true'
+                check = sorted({path for path in paths if check_code(path)}) if flags['workflow'] == flags['rust'] == 'true' else []
+                require(not check, f'{route}: 検査の code の変更（workflow かつ rust）{", ".join(check)}。R2 で出す')
+                other = [path for path in paths if not path.endswith('.md')]
+                require(not other or classify(classifier, other)['workflow'] == 'false',
+                        f'{route}: workflow=true の path で .md でない file。R2 で出す')
             # AR1: a merged packet may move to the same-named archive (the old closeout shape); a bare deletion stops.
             for packet in sorted(leaving):
                 archive = 'docs/archive/plans/' + Path(packet).name
                 require((packet, archive) in moves or (packet in removed and archive in written),
                         'packet leaving docs/plans must move to docs/archive/plans in this PR')
+            self.protected(items, head, base, route)
             result = dict(risk=self.args.risk, plan_commit=None, amendments=[], minimum=1 if self.args.risk == 'R2' else 0,
                           manual=self.args.manual == 'required', r4=False)
-        if result['minimum']:
+        if self.args.packet:  # D-185 (S3): the no-packet R2 keeps its one review whatever the classifier says
             double = result['risk'] == 'R4' or flags['workflow'] == 'true'
             require(not double or result['minimum'] == 2, 'required Double Audit minimum is 2')
         return result
+
+    def protected(self, items, head, base, route):
+        """D-185 (S2): with the head tree read first, stop on a case-only twin of an added path or of its parent
+        directories, on a changed defined file that is not a regular file, and on a changed protected region.
+        Only the changed defined files are read, at base and head."""
+        where = f'head の git tree@{head}'
+        try:
+            value = api(f'{self.endpoint}/git/trees/{head}?recursive=1')
+        except GateError as error:
+            raise GateError(f'{where} を取得できない（{error}）。{RETRY}', 2) from None
+        entries = value.get('tree') if isinstance(value, dict) else None
+        require(isinstance(entries, list) and all(isinstance(item, dict) and isinstance(item.get('path'), str)
+                and isinstance(item.get('mode'), str) for item in entries), f'{where} の形が違う。{RETRY}', 2)
+        require(value.get('truncated') is False, f'{where} が truncated で一覧が欠ける。{RETRY}', 2)
+        modes = {item['path']: item['mode'] for item in entries}
+        spellings = {}
+        for path in modes:
+            parts = path.split('/')
+            for depth in range(1, len(parts) + 1):
+                spellings.setdefault('/'.join(parts[:depth]).casefold(), set()).add('/'.join(parts[:depth]))
+        twins = sorted({item['filename'] for item in items if item['status'] in ('added', 'copied', 'renamed')
+                        for parts in [item['filename'].split('/')] for depth in range(1, len(parts) + 1)
+                        if spellings.get('/'.join(parts[:depth]).casefold(), set()) - {'/'.join(parts[:depth])}})
+        require(not twins, f'{route}: 大文字小文字だけ違う path を足す {", ".join(twins)}。R3 の packet で起票する')
+        changed = sorted({item['filename'] for item in items if item['filename'] in DEFINED})
+        odd = [path for path in changed if modes.get(path) != '100644']
+        require(not odd, f'{route}: 印を持つ file が普通の file（mode 100644）でない {", ".join(odd)}。R3 の packet で起票する')
+        for path in changed:
+            reason = protected_change(path, self.defined_text(path, base), self.defined_text(path, head))
+            require(not reason, f'{route}: 保護の範囲 {path} の{reason}。R3 の packet で起票する'
+                    + (f'。{SYNC}' if reason and reason.startswith(BODY) else ''))
+
+    def defined_text(self, path, ref):
+        try:
+            return self.contents(path, ref)
+        except GateError as error:
+            raise GateError(f'{path}@{ref} を取得できない（{error}）。{RETRY}', 2) from None
 
     def body_risk(self, pr):
         """R2N5: the PR body's single Risk line must say what --risk and --manual say."""
@@ -699,15 +885,13 @@ class Gate:
 
     def reusable(self, origin, head, base, docs=False, hands=False, risk=None):
         """Sync-only check from origin; returns the code paths the sync brings.
-        hands=True (D-154, the manual reuse route only) takes lane hands inside the set and sets self.closures:
-        1 when the lane's risk is R0..R3 and every main-side path except the generated traceability doc is inside
-        the set, else 2 (TD-728 / TD-729). This count never changes code_paths or the A condition."""
+        hands=True (D-154, the manual reuse route only) takes lane hands inside the set and sets self.closures
+        (D-185 (S6)): 2 when the lane is R4 or its PR diff (base to head) touches MIGRATION, else 1. This count
+        never changes code_paths or the A condition."""
         try:
             merges = self.sync_merges(origin, head, base, docs, hands)
-            if hands and risk in ('R0', 'R1', 'R2', 'R3'):  # an unnamed risk stays on the two-closure side
-                main = sorted(self.main_paths(merges) - {TRACEABILITY})
-                if not (main and outside(self.contents('scripts/ci/classify-changes.sh', base), main)):
-                    self.closures = 1
+            if hands:  # an unnamed risk stays on the two-closure side
+                self.closures = 1 if risk in ('R0', 'R1', 'R2', 'R3') and not self.migration else 2
             return self.code_paths(merges, base)
         except GateError as error:
             if error.code == 2:
