@@ -90,7 +90,7 @@ Non-scope: 重複 7 種の統合、手元の checklist（repo 外）、規則の
 ## Acceptance Criteria
 
 - AC1: helper の packet なしの道で、保護の範囲の外のハーネスの文書（`.md`）だけを変えた R1 の PR の条件が通る（`scripts/tests/pr-gate.test.py` の新しい test が PASS）。
-- AC2: 印の範囲の本文の変更・印の欠け・同じ名の印の重複・定義に無い名の印・印を持つ file の消失と rename・保護の path の変更（rename の旧新を含む）の各場合に、packet なしの道（R0・R1・R2）の helper が止め、理由の文に止めた名か path と「R3 の packet で起票する」を出す（各場合の test が PASS）。
+- AC2: 印の範囲の本文の変更・印の欠け・同じ名の印の重複・定義に無い名の印・印を持つ file の消失と rename・保護の path の変更（rename の旧新を含む）の各場合に、packet なしの道（R0・R1・R2）の helper が止め、理由の文に止めた名か path と「R3 の packet で起票する」を出す（`scripts/tests/pr-gate.test.py` の `test_protected_region_body_change_stops`・`test_protected_marker_missing_duplicate_unknown_stop`・`test_protected_file_deleted_or_renamed_stops`・`test_protected_code_region_change_stops_r2`・`test_protected_paths_stop_no_packet_route` が PASS）。
 - AC3: 保護の範囲の外の検査の code（例 `scripts/doc-consistency-check.sh`、`scripts/pr-gate.py` の印の外）を変えた R2 の PR の条件が通り、Final Review Minimum が 1 になる。同じ変更を R1 で出すと止まる。`workflow=true` の path の `.md` でない file（例 `.agents/skills/x/run.sh`）を R1 で出すと止まる（test が PASS）。
 - AC4: migration・依存・`unknown=true` の停止は R0〜R2 で今のまま、packet の道（R3/R4）の条件と R4・`workflow=true` の packet の Final Review Minimum 2 は変わらない（既存の test が PASS のまま。DEV_WORKFLOW の file 名による R2 の拒否の期待は AC2・AC3 の組に置き換え、ほかの既存の test を削除・skip・弱めない）。
 - AC5: helper の B の案内が、R4 か lane の差分が `MIGRATION` に当たるときは 2 本、ほかは 1 本を出す（`closure_words` の文と該当の test が PASS）。
