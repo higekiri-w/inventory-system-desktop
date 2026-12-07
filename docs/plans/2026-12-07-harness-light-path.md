@@ -76,7 +76,7 @@ Non-scope: 重複 7 種の統合、手元の checklist（repo 外）、規則の
 - AC7: `docs/DEV_WORKFLOW.md`・`docs/AGENT_OPERATING_MANUAL.md`・`docs/code_review.md`・`docs/templates/subagent-review-packet.md`・`docs/agent-guidance/merge-evidence.md`・`AGENTS.md` から、旧い規則の生きた指示が消えている: `rg -n 'P1/P2 = 0 まで差し戻す|round の天井は同じ reviewer 系で 3|Findings Freeze|是正で足した契約文と、是正で見送った経路を全部|P2を残したままpassにしない'` が docs/archive・decision-log・docs/plans の外で 0 件（decision-log と archive の記録は書き換えない）。新しい規則の文は S5 の内容を 1 か所（DEV_WORKFLOW の Review Rules）に持ち、ほかは link で指す。
 - AC8: closure の本数の文が S6 のとおり: 座組表・L3 の表の B・merge-evidence の B の本数の段が「R4・データの安全は 2 本、ほかは Codex の 1 本」で一致し、Claude 側の closure の既定の文が残っていない（`rg -n 'closure（base 同期を含む）の Claude 側の既定'` が 0 件）。
 - AC9: `docs/rule-map.md` が 1 つだけあり、最初の行が地図の規則、S1〜S6 の規則の行がある。`docs/DEV_WORKFLOW.md` の Source Index と Artifact Map が指す。ほかの生きた docs に「規則の一覧」を新しく作る指示が無い。
-- AC10: decision-log に D-185 があり、S8 の決定・理由・棄却・S9 の Revisit を持つ。backlog に S10 の 1 項目がある。
+- AC10: `rg -n "^## D-185" docs/decision-log.md` が 1 件で、その節が S8 の決定・理由・棄却と S9 の Revisit を持つ。`docs/backlog.md` に S10 の 1 項目がある（`rg -n "D-185" docs/backlog.md` が 1 件以上）。
 - AC11: `bash scripts/doc-consistency-check.sh` が ERROR 0、`bash scripts/doc-consistency-check.sh --target plan` が ERROR 0、`bash scripts/tests/run-workflow-tests.sh` が PASS、`bash scripts/check-workflow-git.sh` が PASS。
 
 ## Design Readiness
