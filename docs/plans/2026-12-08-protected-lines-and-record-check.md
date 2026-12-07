@@ -1,6 +1,6 @@
 # Plan Packet: 定義の file の変えた行を普通の行に限り、review の報告を record せずに head を進める push を止める
 
-起票: 2026-12-08（起点 `0d33bb3a`、origin/main）。出所は PR #336 の受けなかった指摘と follow-up に回した指摘（裁定の comment issuecomment-7485383760・7486408356・7487475682）、owner の決定（repo 外の回答台帳 TD-1125「すすめていいよ」〈根本は別の lane で正の形に〉・TD-1127「まとめて 1 本にしよ」〈record の抜けの検査と 1 本の R3 に〉）。decision-log の番号は D-186（予約）。
+起票: 2026-12-08（起点 `0d33bb3a`、origin/main）。出所は PR #336 の受けなかった指摘と follow-up に回した指摘（裁定の comment issuecomment-7485383760・7486408356・7487475682）、owner の決定（repo 外の回答台帳 TD-1125「すすめていいよ」〈根本は別の lane で正の形に〉・TD-1127「まとめて 1 本にしよ」〈record の抜けの検査と 1 本の R3 に〉・TD-1128「頭だけ R3」〈skill の frontmatter〉）。計画の review round 1 の裁定（PR #337 の comment「計画の review round 1 の裁定」）を入れた。decision-log の番号は D-186（予約）。
 
 ## Workflow State
 
@@ -23,110 +23,126 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- packet なしの道（R0〜R2）で、定義の 4 file（helper の `PROTECTED` が挙げる file）を変える PR は、変えた行（追加と削除の行）がすべて「普通の行」（S1）で、head の file 全体が「単純な形」（S1）のときだけ印の検査に進む。普通の行でない行（見出しの行・HTML・fence・区切りの線を含む）を変えると R3 に回る。PR #336 の Final で出た Markdown の別の書き方の迂回（TD-1125 の 3 件と見出しの名の付け替え）が、どれも packet なしの道で止まる。
-- 1 行として読めない path の停止の文が、道（packet の有無）に依らない直し方を言う。helper が classifier に渡すすべての path（packet なしの道・packet の道・同期の使い回しの道）で同じ停止が効く。
+- packet なしの道（R0〜R2）で、定義の 4 file（helper の `PROTECTED` が挙げる file）を変える PR は、変えた行（追加と削除の行）がすべて「普通の行」（S1）で、head の file 全体が「単純な形」（S1）のときだけ印の検査に進む。普通の行でない行を変えると R3 に回る。PR #336 の Final と PR #337 の計画の review で出た Markdown の別の書き方の迂回が、どれも packet なしの道で止まる。
+- 1 行として読めない path の停止の文が、道（packet の有無）に依らない直し方を言う。helper が classifier に渡すすべての path で同じ停止が効く。
 - packet なしの道で R3 の停止と R2 の停止の両方に当たる PR は、R3 の停止を先に案内する。
-- 下の directory の `.claude/settings.json`・`.claude/settings.local.json`・`.claude/agents/`・`.claude/hooks/`・`.codex/` が、root と同じく保護の path になる。
-- open の PR の branch に push するとき、remote の今の head に owner の書いた review の報告（`REVIEWED_HEAD=<その head>` の行を持つ PR の comment）があり、helper の record にその head の review（broad か closure）が無ければ、pre-push が push を止め、record の手順を案内する。
+- 下の directory の `.claude/settings.json`・`.claude/settings.local.json`・`.claude/agents`・`.claude/hooks`・`.codex` が、path そのものとその下の全部で保護の path になる。
+- packet なしの道で、skill と command の file（file 名が `SKILL.md` のものと `.claude/commands/` の下の `.md`）の頭（frontmatter）を変える・hooks や許可を持つ頭で足すと R3 に回る。本文の直しは今のまま通る（TD-1128）。
+- review の要る lane（Plan Commit を固定した packet の道と、packet なしの R2）の PR の branch に push するとき、remote の今の head H に owner の書いた review の報告があり、helper の record に H の review の監査が無ければ、pre-push が push を止め、record の手順を案内する。
 
 ### 失敗定義
 
-- packet なしの道で、定義の file の見出しの行・HTML・fence・区切りの線・字下げの code を足す・消す・書き換えて、印の検査を通って merge できる。普通の行だけを変えて、変えていない行の Markdown の読み（見出し・fence・HTML の塊）を変えて merge できる。
-- PR #336 で回したような普通の文・表の行・list の項目・空行だけの変更（今の 4 file の書き方）が、packet なしの道で止まる。
-- review の報告を PR に置いた head から、その head の record が無いまま head を進める push が通る（pre-push を迂回する既存の緊急の bypass は除く）。計画の review の段（Plan Commit が `pending`）の push、報告の無い head からの push、owner 以外の comment だけの head からの push が止まる。
+- packet なしの道で、定義の file の見出し・fence・HTML・区切りの線・字下げの code・link の参照の定義を足す・消す・書き換えて、または普通の行だけを変えて変えていない行の Markdown の読み（見出し・fence・印・HTML の塊）を変えて、印の検査を通って merge できる。
+- 今の 4 file の書き方の普通の直し（普通の文・表の行・list の項目・空行の追加・削除・書き換え）が、packet なしの道で止まる。
+- packet なしの道で、skill・command の file の頭に `hooks`・`allowed-tools` ほかを足す・書き換えて merge できる。
+- review の報告を PR に置いた head から、その head の監査の record が無いまま head を進める push が通る（既存の緊急の bypass と `--no-verify` は除く）。R0/R1 の PR、計画の review の段（Plan Commit が `pending`）、報告の無い head、owner 以外の comment だけの head からの push が止まる。
 
 ### 非目的
 
-- 定義の 4 file と保護の名の選び方（D-185 のまま）。印の範囲の本文の比べ・印の対・節の本文全体を囲む検査（D-185 のまま残す）。
+- 定義の 4 file と保護の名の選び方（D-185 のまま）。印の範囲の本文の比べ・印の対・節の本文全体を囲む検査・見出し 1 の置き場・定義の見出しの重複の検査（D-185 のまま残す）。
 - CommonMark の parser を入れる（helper は gh と標準ライブラリだけ。単純な形に限ることで helper の読みと Markdown の読みを一致させる）。
-- 下の directory の `.claude/skills/`（Claude Code は skills を下の directory でもそこの file を読み書きした時に読む。root の `.claude/skills/` と `.agents/skills/` もハーネスの文書で保護の path でないので、同じ扱いにそろえる）。
-- record の抜けの検査を server 側（GitHub の required check）に置く（今の push の検査と同じ L0 の置き場に足す）。
+- skill・command の本文の保護（TD-1128 で頭だけ）。
+- record の抜けの検査を server 側（GitHub の required check）に置く。報告ごとに監査の数を比べる（closure の record は 1 本の監査しか持たない〈`validate_record` の形〉ので、1 本以上の監査があるかを見る）。
 
 ## Scope
 
 - S1 定義の file の普通の行と単純な形（`scripts/pr-gate.py` の `regions`・`protected_change`・`Gate.protected`）:
-  - 普通の行: (a) 空か、ASCII の空白と tab だけの行。(b) 行頭の空白が 0〜3 個（tab は無い）で、その後ろから list の印（`-`・`*`・`+` か 1〜9 桁の数字と `.`・`)` の後に空白か tab）を何回はがしても、残りが空でなく、`#`・`<`・`>`・`` ``` ``・`~~~` で始まらず、`-`・`=`・`_`・`*`・空白・tab だけでできていない行（表の行・普通の文・list の項目・字下げ 1〜3 の続きの行）。(a)(b) とも、行のどこにも `<!--`・`-->` を含まない。
-  - 単純な形: fence の外の行が、普通の行・helper の `HEADING` の形の見出し（字下げなし）・行頭の印の行（`<!-- protected:NAME -->`・`<!-- /protected -->`）・1 行で閉じる HTML comment（`<!--` で始まり `-->` で終わり、間に `-->` が無い）・fence の行（字下げなしの `` ``` `` か `~~~` と英数字・`_`・`-` だけの info、閉じは開きと同じ 3 字だけの行）のどれか。fence は開きと閉じが対になる。fence の中の行は形を問わない。
-  - packet なしの道で変えた定義の file は、base と head の行の差分（`difflib` の行の比べ）の追加と削除の行がすべて普通の行で、head の file 全体が単純な形のときだけ、今の印の検査（印の対・本文の比べ・節の本文全体を囲む検査）に進む。外れたら、最初に外れた行の番号と中身（`repr`）を名指し、受ける形（普通の文・表の行・list の項目・空行）を言い、「R3 の packet で起票する」で止める（Fable P3: 止める文が受ける形を言わない）。
-  - 置き換えて消す（D-127）: `regions` の見出しの書き方の検査（setext の下線・閉じの `#`・字下げの見出しの停止と、そのための前の行の段落の追跡）、見出し 1 の置き場の検査、定義の見出しの重複の検査。見出しの行は packet なしの道で変えられなくなり、これらが守っていた形はどれも「単純な形」か「普通の行」の外で止まる。`test_heading_form_stops` は、消した枝が守っていた形を 1 つずつ新しい test の場合に移して置き換える（Fable P3: pin の足りない 5 枝を全部 pin する）。置き換えの理由を commit と PR に書く。
-  - Markdown を読む code は fence の判定を 1 つにする（Fable P3-4: `markdown`・`sections`・`regions` の 3 つ）。packet の読み（`markdown`・`sections`）の振舞いは変えない。1 つにできなければ、残す理由を `ponytail:` comment に書く。
-- S2 1 行として読めない path（`scripts/pr-gate.py` の `classify`・`Gate.requirements`）: 停止を helper が classifier に path を渡す 1 か所（`classify`）に移し、`outside()`・`Gate.sync_merges`・`Gate.code_paths` の使い回しの道にも効かせる。停止の文は道に依らない直し方（「path の名を 1 行で読める名に直す」）を言い、`repr` で path を名指す。
-- S3 停止の順（`Gate.requirements`）: packet なしの道で、保護の範囲の停止（`Gate.protected` の印の検査を含む）を、R0/R1 の検査の code の停止（「R2 で出す」）より先に置く。
-- S4 下の directory の設定（`scripts/pr-gate.py` の `PROTECTED_PATH`）: `.claude/agents/`・`.claude/hooks/`・`.claude/settings.json` を、どの directory のものも大文字小文字を問わず保護の path にし、`.claude/settings.local.json` を足す。下の directory の `.codex/`（その下の全部と、`.codex` という名の path そのもの〈directory の symlink〉）を大文字小文字を問わず保護の path にする。root の `.codex/` は今のとおり（`.codex/bin/` は保護の path、ほかは classifier の `unknown` で止まる）。一次情報（2026-12-08 に確かめた）: Claude Code は下の directory の `.claude/settings.json` をその directory を session の作業の directory にした時に読み（https://code.claude.com/docs/en/settings 「Claude Code reads the shared `.claude/settings.json` from the session's primary working directory」）、`.claude/agents/` は作業の directory から repository の root まで遡って読む（https://code.claude.com/docs/en/sub-agents 「every `.claude/agents/` between there and the repository root is scanned」）。Codex は project の root から作業の directory までの `.codex/config.toml` を、信頼した project で読む（https://learn.chatgpt.com/docs/config-file/config-basic 「For security, Codex loads project `.codex/` layers only when you trust the project.」、config-advanced の「Codex walks from the project root to your current working directory and loads every `.codex/config.toml` it finds.」）。今の classifier はこれらの path を `docs` だけと見る（`printf 'docs/.claude/settings.json\n' | bash scripts/ci/classify-changes.sh --files-from-stdin` の true は `docs` だけ。`docs/.codex/config.toml`・`docs/.claude/agents/x.md` も同じ）。大文字小文字の扱いはどの文書にも書かれていないので、`.claude/rules/` と同じく問わない側に倒す。
-- S5 record の抜けの検査（`scripts/pre-push.sh`）: GitHub への push で、branch に open の PR があり、remote の今の head（pre-push の入力の remote の oid、0 でないもの）を H とする。
-  - PR の issue comment のうち、author が repository の owner（helper の `OWNER`）で、行頭から `REVIEWED_HEAD=H` の 1 行を持つものを「H の報告」とする。
-  - H の報告があり、owner の書いた workflow record の comment（helper の `MARKER` を持つもの）に、`review.broad.head` か `review.closure.head` が H のものが無ければ、push を止める。止める文は H・報告の comment の URL・「record してから push する」と `docs/agent-guidance/merge-evidence.md` の record の手順を名指す。
-  - 止めないとき: PR が active な packet を足していて、H の版のその packet の `Plan Commit` が `pending`（計画の review の段。helper は capture できない）。報告が無い。remote の oid が 0（新しい branch）。
-  - PR・comment の取得の失敗は、今の Draft の確かめと同じく止める（fail-closed）。
-  - 記録できない事情（capture が別の理由で止まる等。checklist の #211 の場合）では、今の緊急の bypass（`INVENTORY_PRE_PUSH_BYPASS_REASON=owner-approved`）を owner の承認で使う。新しい逃げ道は足さない。
+  - 普通の行（正の形）: (a) 空か、ASCII の空白と tab だけの行。(b) 行頭の空白が 0〜3 個（tab は無い）で、その後ろから「list の印（`-`・`*`・`+` か 1〜9 桁の数字と `.`・`)`）と、その後ろの空白・tab の全部か行の終わり」を何回でもはがした残り（本文）が空でなく、本文の最初の字が Unicode の文字か数字（一般 category が `L*`・`N*`）か `|`・`*`・`` ` ``・`(`・`[`・`-`・`「`・`}` のどれかで、本文が `` `` `` で始まらず、本文が `[` で始まるときは最初の `]` の直後が `:` でなく、行が `-`・`=`・`_`・`*`・空白・tab だけでできていない行。(a)(b) とも、行のどこにも `<!--`・`-->` を含まない。許す最初の字は今の 4 file の普通の行の実測（計画の review round 1 の Claude の報告の「A」の段）から取った。ほかは全部、普通の行でない。
+  - 単純な形（正の形）: fence の外の行が、普通の行・helper の `HEADING` の形の見出し（字下げなし）・行頭の印の行（`<!-- protected:NAME -->`・`<!-- /protected -->`）・1 行で閉じる HTML comment（`<!--` で始まり `-->` で終わり、間に `-->` が無い）・fence の開き（字下げなしの `` ``` `` か `~~~` の 3 字と、英数字・`_`・`-` だけの info）のどれか。fence の中では、字下げ 0〜3 字の後に開きと同じ字が 3 字以上続き後ろが空白・tab だけの行（CommonMark が閉じと読む行）は、開きと同じ 3 字だけの行に限り、それが閉じになる。fence は file の終わりの前に閉じる。fence の中のほかの行は形を問わない。ほかは全部、単純な形でない。
+  - packet なしの道で変えた定義の file は、base と head の行の差分（`difflib` の行の比べ）の追加と削除の行がすべて普通の行で、head の file 全体が単純な形のときだけ、今の印の検査（印の対・本文の比べ・節の本文全体を囲む検査・見出し 1 の置き場・定義の見出しの重複）に進む。外れたら、最初に外れた行の番号と中身（`repr`）を名指し、受ける形（普通の文・表の行・list の項目・空行）を言い、「R3 の packet で起票する」で止める。本文の違いの停止と同じく、同期の案内（`SYNC`「main を取り込んでいなければ先に同期する」）を付ける（base と head の差に、head が取り込んでいない main の変更も出るため）。
+  - 置き換えて消す（D-127）: `regions` の見出しの書き方の検査（setext の下線・閉じの `#`・字下げの見出しの停止と、そのための前の行の段落の追跡）と、その docstring の見出しの規則の文。これらの形の行は単純な形でないので S1 で先に止まる。見出し 1 の置き場と定義の見出しの重複の検査は残す（行ごとの規則では判定できない）。`test_heading_form_stops` は、消した枝が守っていた形を 1 つずつ新しい test の場合に移して置き換え（pin の足りない 5 枝を全部 pin する）、置き換えの理由と対応の表を commit と PR に書く。
+  - Markdown を読む code の fence の判定は、packet の読み（`markdown`・`sections`）の振舞いを変えない。`markdown` は info つきの行でも閉じと読むので S1 の閉じと規則が違う。1 つにしない理由を `ponytail:` comment に書く。
+- S2 1 行として読めない path（`scripts/pr-gate.py` の `classify`・`Gate.requirements`）: 停止を helper が classifier に path を渡す 1 か所（`classify`）に移し、packet なしの道・packet の道・`outside()`・`Gate.code_paths` の使い回しの道に効かせる。停止は判定の結果（exit 1。`Gate.reusable` が包み直す exit 2 の入力の誤りにしない）で、文は道に依らない直し方（「path の名を 1 行で読める名に直す」）を言い、`repr` で path を名指す。
+- S3 停止の順（`Gate.requirements`）: packet なしの道で、保護の範囲の停止（`Gate.protected`。S1 と S4b を含む）を、R0/R1 の検査の code の停止と `.md` でない workflow の path の停止（「R2 で出す」）より先に置く。
+- S4 下の directory の設定（`scripts/pr-gate.py` の `PROTECTED_PATH`）: どの directory のものも大文字小文字を問わず、`.claude/agents`・`.claude/hooks`（path そのもの〈directory の symlink〉とその下の全部）、`.claude/settings.json`・`.claude/settings.local.json`、`.codex`（root でない directory の下の、path そのものとその下の全部）を保護の path にする。root の `.codex/` は今のとおり（`.codex/bin/` は保護の path、`.codex/README.md` は classifier で docs、`.codex/config.toml` は classifier の `unknown` で止まる）。一次情報（2026-12-08 に確かめた）: Claude Code は下の directory の `.claude/settings.json` をその directory を session の作業の directory にした時に読み（https://code.claude.com/docs/en/settings 「Claude Code reads the shared `.claude/settings.json` from the session's primary working directory」）、`.claude/agents/` は作業の directory から repository の root まで遡って読む（https://code.claude.com/docs/en/sub-agents 「every `.claude/agents/` between there and the repository root is scanned」）。Codex は project の root から作業の directory までの `.codex/config.toml` を、信頼した project で読む（https://learn.chatgpt.com/docs/config-file/config-basic 「For security, Codex loads project `.codex/` layers only when you trust the project.」、config-advanced の「Codex walks from the project root to your current working directory and loads every `.codex/config.toml` it finds.」）。今の classifier はこれらの path を `docs` だけと見る（`printf 'docs/.claude/settings.json\n' | bash scripts/ci/classify-changes.sh --files-from-stdin` の true は `docs` だけ。`docs/.codex/config.toml`・`docs/.claude/agents/x.md` も同じ）。大文字小文字の扱いはどの文書にも書かれていないので、`.claude/rules/` と同じく問わない側に倒す。
+- S4b skill と command の頭（`scripts/pr-gate.py`。TD-1128）: packet なしの道で、変えた path（rename の旧新を含む）のうち、file 名が大文字小文字を問わず `SKILL.md` のものと、大文字小文字を問わず `.claude/commands/` の下の `.md` を「頭を見る file」とする。頭は、1 行目が先頭の BOM と前後の空白を除いて `---` のときの、1 行目から、次の前後の空白を除いて `---` の行（無ければ file の終わり）までの行。
+  - head の版が普通の file（head の git tree の mode 100644）でなければ止める（symlink で別の file の頭を持ち込む道を塞ぐ）。
+  - base に同じ path（rename は旧の path）がある file: head の頭が base の頭と byte で同じ（頭が無い同士を含む）でなければ止める。
+  - 新しい file: 頭が無いか、頭の行が全部 `name: `・`description: `・`version: ` のどれかで始まる 1 行の値（値は空でなく、`|`・`>` で始まらない）のときだけ通す。
+  - 止める文は path と理由（「頭が base と違う」「頭に許さない行」「普通の file でない」）を言い、「R3 の packet で起票する」で止める。base と head の取得は `Gate.contents`（取得の失敗は今の定義の file と同じく exit 2 と再実行の案内）。
+  - 一次情報（計画の review round 1 の Claude の reviewer が 2026-12-08 に読んだ原文）: https://code.claude.com/docs/en/skills の frontmatter の表「`hooks` | No | Hook definitions as a YAML map keyed by event name, such as `PreToolUse`」「`allowed-tools` | No | Tools Claude can temporarily use without asking permission once this skill is invoked」、https://code.claude.com/docs/en/hooks「hooks can be defined directly in skills and subagents using frontmatter, in the same configuration format as settings-based hooks」。今の repo の skill 20 個の頭の行は `name`・`description`・`version`・`allowed-tools`（2 個）だけ。
+- S5 record の抜けの検査（`scripts/pr-gate.py` に関数か小さな subcommand、`scripts/pre-push.sh` がそれを呼ぶ）: GitHub への push で、branch に open の PR があり、pre-push の入力の remote の oid（0 でないもの）を H とする。
+  - 対象の PR: H の版で PR が足す active な packet の `Plan Commit` が SHA のもの（packet の道）と、packet が無く PR body の Risk の行が `R2` のもの。R0/R1 と `pending` は対象にしない。packet・PR body の読みは helper の今の読み（`parse_packet`・`body_risk` の行の形）を使う。
+  - PR の API の `head.sha` が H と違えば止める（「remote の head が動いた。`git fetch` して再実行」）。
+  - H の報告: author が repository の owner（helper の `OWNER`）の PR の issue comment で、前後の空白を除くと `REVIEWED_HEAD=H` になる行を 1 つ以上持つもの（helper の `report_head` と同じ正規化。1 つの comment に複数の報告があってよい）。comment は全 page を読む。
+  - 合格: H の報告が無い。または、helper の `Gate.server_record` と同じ読み（owner の `MARKER` の comment がちょうど 1 つ、形と `validate_record` を通る）で得た record の `review.broad` の head が H で audit が 1 本以上あるか、`review.closure` の head が H で `audit` の形（`sync_from` でない）である。outcome（pending・pass・fail）は問わない。それ以外は止める（record が無い・複数・形が崩れた・H の監査が無い）。
+  - 止める文は H・報告の comment の URL・回復の手順（H の clean な checkout〈例: 別 dir に `git clone --shared` して `git checkout --detach H`〉で `capture`・`record` してから、元の checkout から push し直す）と `docs/agent-guidance/merge-evidence.md` の record の段を名指す。
+  - PR・comment・record・packet の取得の失敗と、H の object が手元に無い場合は止める（fail-closed）。
+  - 記録できない事情（capture が別の理由で止まる等）では、今の緊急の bypass（`INVENTORY_PRE_PUSH_BYPASS_REASON=owner-approved`）を owner の承認で使う。新しい逃げ道は足さない。
 - S6 docs:
-  - `docs/agent-guidance/merge-evidence.md`: Helper の境界の段（packet なしの道の停止の文）に S1 の普通の行と単純な形、S2 の 1 行として読めない path の停止を書く（Fable P3-2）。`:116` の「1回以上」を座組表の本数の参照だけにする（Sol P3）。record の段に「review の報告を置いた head から head を進める push の前に record する（pre-push が止める。S5）」を 1 文。
-  - `docs/decision-log.md`: 新しい D-186（決定 S1〜S5・理由・棄却した案〈個別の書き方を 1 つずつ塞ぐ〈TD-1125 の C〉、CommonMark の parser を入れる、検査を server 側に置く、新しい逃げ道の行〉・Guarantee range・Compatibility・Revisit）。D-185 の Guarantee range の「節の位置は見出しの名で比べるので…follow-up の R3 で正の形に直す（TD-1125）」の文を D-186 への参照に置き換え、Compatibility に 1 行として読めない path の停止を足す（Fable P3-2）。
-  - `docs/agent-guidance/rule-map.md`: 保護の範囲の行に S1 の普通の行を、record の行（無ければ足す）に強制の場所（`scripts/pre-push.sh`）を書く。
+  - `docs/agent-guidance/merge-evidence.md`: Helper の境界の段（packet なしの道の停止の文）に S1 の普通の行と単純な形、S4b の頭の検査、S2 の 1 行として読めない path の停止を書く。116 行目の「1回以上」を座組表の本数の参照だけにする。record の段に「review の報告を置いた head から head を進める push の前に、その head の監査を record する。pre-push が止める（S5）。止まったときの回復の手順」を書く（条件の本文はここ 1 か所）。
+  - `docs/ci.md` の Pre-push Contract: S5 の停止を 1 句と、merge-evidence の record の段への link（条件は写さない）。
+  - `docs/decision-log.md`: 新しい D-186（決定 S1〜S5・理由・棄却した案〈個別の書き方を 1 つずつ塞ぐ〈TD-1125 の C〉、CommonMark の parser を入れる、skill の置き場を丸ごと保護〈TD-1128 の B〉、検査を server 側に置く、報告ごとに監査の数を比べる、新しい逃げ道の行〉・Guarantee range・Compatibility・Revisit）。D-185 の Guarantee range の「節の位置は見出しの名で比べるので…follow-up の R3 で正の形に直す（TD-1125）」の文を D-186 への参照に置き換え、Compatibility に 1 行として読めない path の停止を足す。
+  - `docs/agent-guidance/rule-map.md`: 保護の範囲の行に S1・S4b を、record の行（無ければ足す）に強制の場所（pre-push と helper）を書く。
   - `docs/backlog.md`: D-185 の follow-up の項目から、この lane で済ませた (4) を外す。
-- 呼出し側と隣: `scripts/tests/pr-gate.test.py`、`scripts/tests/pre-push.test.sh`、`scripts/tests/run-workflow-tests.sh`（入口、変えない見込み）、`scripts/ci/classify-changes.sh`（変えない）、`scripts/plan-approve.sh`（変えない）、定義の 4 file（中身は変えない。今の 4 file は S1 の単純な形を満たす: 起票の時に S1 の規則を書いた使い捨ての script で 4 file を読み、外れる行は 0 件）。
+- 呼出し側と隣: `scripts/tests/pr-gate.test.py`、`scripts/tests/pre-push.test.sh`、`scripts/tests/run-workflow-tests.sh`（入口、変えない見込み）、`scripts/ci/classify-changes.sh`（変えない）、`scripts/plan-approve.sh`（変えない）、定義の 4 file（中身は変えない）。今の 4 file は S1 の単純な形を満たす: Coordinator の使い捨ての script（S1 の規則を書いたもの、repo の外）で `python3 s1-check.py AGENTS.md docs/DEV_WORKFLOW.md docs/AGENT_OPERATING_MANUAL.md docs/agent-guidance/merge-evidence.md` → 4 file とも `non-simple: 0`。
 
-Non-scope: 定義の file・保護の名の追加、classifier の分類、`plan-approve.sh`・PK5、手元の checklist（repo 外。78 行目の教訓は検査に移した後に Coordinator が消す）、下の directory の `.claude/skills/`（非目的）。
+Non-scope: 定義の file・保護の名の追加、classifier の分類、`plan-approve.sh`・PK5、手元の checklist（repo 外。78 行目の教訓は検査に移した後に Coordinator が消す）、skill・command の本文。
 
 ## Acceptance Criteria
 
-- AC1: packet なしの道（R0・R1・R2 のそれぞれ）で、定義の file の次の変更が止まり、理由の文に行の番号と中身・受ける形・「R3 の packet で起票する」が出る: 見出しの行の書き換え・追加・削除（定義の見出しの名の付け替えと、親の見出しの重複を含む）、`<h1>` などの HTML の行、fence の行の追加・削除・ずらし（字下げ 1 の fence を含む）、閉じない `<!--`・`<div>`、`---`・`===`・`-` だけの行、`- # x` のような list の中の見出し、tab か 4 字以上の字下げで始まる行、`<!--`・`-->` を含む普通の文。PR #336 の裁定 issuecomment-7485383760・7486408356 が名指した迂回（HTML の `<h1>`・fence の閉じの長さ・複数行の HTML comment・`## **Review Rules**`・`## Review&#32;Rules`・fence のずらし・全角の空白の行・見出しの名の付け替え・親の見出しの重複）を 1 つずつ再現して、どれも止まるか印の検査で止まる（`scripts/tests/pr-gate.test.py` の `test_defined_file_changed_lines_must_be_plain`・`test_td1125_bypasses_stop` が PASS）。
-- AC2: 対照として、定義の file の印の外で、普通の文・表の行・list の項目（字下げ 2〜3 の入れ子を含む）・空行・全角の空白だけの行を足す・消す・書き換える R1 は通る（`test_defined_file_plain_changes_pass` が PASS）。main の定義の 4 file は単純な形を満たす（`test_defined_files_on_main_are_simple` が実物の 4 file を読んで PASS）。
-- AC3: 変えていない行に単純な形の外の行（setext の下線・HTML の塊・字下げの code）がある定義の file は、普通の行だけを変えても止まる（`test_defined_file_not_simple_stops` が PASS）。
-- AC4: `test_heading_form_stops` が守っていた形（setext の下線 `=`・`-`、閉じの `#`、字下げ 1〜3 の見出し、見出し 1 の置き場、定義の見出しの重複）を、新しい test が 1 つずつ止める。消した test の場合は全部どこかの test に移っている（commit に対応の表）。
-- AC5: 1 行として読めない path（`\n`・`\r` ほか `str.splitlines()` が区切る文字を含む path）は、packet なしの道・packet の道・同期の使い回しの道で止まり、文は道に依らず「path の名を 1 行で読める名に直す」を言う（`test_path_must_read_as_one_line` を packet の道と使い回しの道に広げて PASS）。
-- AC6: R1 で検査の code と保護の範囲の本文を両方変えた PR は、保護の範囲の停止（R3）を出す（`test_r3_stop_comes_before_r2_stop` が PASS）。
-- AC7: packet なしの道（R0・R1・R2）で、`docs/.claude/settings.json`・`docs/.claude/settings.local.json`・`docs/.claude/agents/x.md`・`docs/.claude/hooks/x.sh`・`docs/.codex/config.toml`・`src/.CODEX/rules/x.rules`・directory の symlink の `docs/.codex`（mode 120000）を足すか変えると止まる。対照として `docs/.claude/skills/x/SKILL.md` と `docs/codex-notes.md` は保護の path で止まらない（`test_nested_agent_config_paths_are_protected` が PASS）。
-- AC8: pre-push（`scripts/tests/pre-push.test.sh` の偽の `gh`）で: H の報告があり record に H が無い → 止まる。record の broad か closure の head が H → 通る。record が別の head だけ → 止まる。報告の author が owner でない → 通る。H の版の active な packet の `Plan Commit` が `pending` → 通る。報告が無い → 通る。新しい branch → 通る。comment の取得の失敗 → 止まる。`INVENTORY_PRE_PUSH_BYPASS_REASON=owner-approved` → 通り、bypass が記録される（既存）。
-- AC9: mutation: S1 の変えた行の検査を外すと AC1 の test が red、単純な形の検査を外すと AC3 の test が red、S5 の検査を外すと AC8 の「止まる」の場合が red（`python3 scripts/tests/pr-gate.test.py` と `bash scripts/tests/pre-push.test.sh` の結果。Writer と Coordinator が流して数を報告する）。
-- AC10: D-186 が decision-log に 1 つあり（`rg -n '^## D-186' docs/decision-log.md` が 1 件）、S1〜S5 の決定・棄却・Guarantee range・Revisit を持つ。D-185 の Guarantee range に TD-1125 の follow-up の文が残らない（`rg -n 'follow-up の R3 で正の形に直す' docs/decision-log.md` が 0 件）。`docs/agent-guidance/merge-evidence.md` に「1回以上」が無い（`rg -n '1回以上' docs/agent-guidance/merge-evidence.md` が 0 件）。
-- AC11: `bash scripts/doc-consistency-check.sh` が ERROR 0、`--target plan` が ERROR 0、`bash scripts/tests/run-workflow-tests.sh` が PASS、`bash scripts/check-workflow-git.sh` が PASS。
+- AC1: packet なしの道（R0・R1・R2 のそれぞれ）で、定義の file の次の変更が止まり、理由の文に行の番号と中身・受ける形・「R3 の packet で起票する」・同期の案内が出る: 見出しの行の書き換え・追加・削除（定義の見出しの名の付け替えと、親の見出しの重複を含む）、HTML の行、fence の行、`---`・`===`・`-`・`+`・`2.` だけの行、list の印の後ろに空白を 1〜4 字・tab を置いた見出し・fence・HTML（`- # x`・`-  # x`・`- \t# x`・`1.   ## x`・`-   ` + 3 つの backtick・`-  ` + div の HTML の開き）、tab か 4 字以上の字下げで始まる行、link の参照の定義（`[x]: y`・`[^x]: y`）、最初の字が書式の字（U+200B）の行、`<!--`・`-->` を含む普通の文。PR #336 の裁定 issuecomment-7485383760・7486408356 と PR #337 の計画の review round 1 の報告が名指した迂回を 1 つずつ再現して、どれも止まる（`scripts/tests/pr-gate.test.py` の `test_defined_file_changed_lines_must_be_plain`・`test_known_markdown_bypasses_stop` が PASS）。
+- AC2: 対照として、定義の file の印の外で、普通の文・表の行（区切りの行を含む）・list の項目（字下げ 2〜3 の入れ子を含む）・空行・全角の空白だけの行を足す・消す・書き換える R1 は通る（`test_defined_file_plain_changes_pass` が PASS）。main の定義の 4 file は単純な形を満たす（`test_defined_files_on_main_are_simple` が実物の 4 file を読んで PASS）。
+- AC3: 変えていない行に単純な形の外の行（setext の下線・HTML の塊・字下げの code・link の参照の定義、fence の中の長い閉じ〈3 字で開いた fence の中の 4 字の backtick の行〉）がある定義の file は、空行だけを変えても止まる（`test_defined_file_not_simple_stops` が PASS。計画の review round 1 の Codex の報告の 1 件目の並び〈info つきの 3 字の backtick の開き → 4 字の backtick の行 → div の HTML の開きの行 → 文 → 空行 → 3 字の backtick の行〉を含む）。
+- AC4: `test_heading_form_stops` が守っていた形（setext の下線 `=`・`-`、閉じの `#`、字下げ 1〜3 の見出し）を新しい test が 1 つずつ止め、見出し 1 の置き場と定義の見出しの重複は、異常な見出しを base と head の両方に置いて文だけを変える場合にも止まる（`test_protected_marker_moved_section_or_new_file_stops` ほか既存の test と新しい場合）。消した test の場合は全部どこかの test に移っている（commit に対応の表）。
+- AC5: 1 行として読めない path は、packet なしの道・packet の道・同期の使い回しの道で止まり、文は道に依らず「path の名を 1 行で読める名に直す」を言い、`reuse undecidable` の文に包まれない（`test_path_must_read_as_one_line` を広げて PASS）。
+- AC6: R1 で検査の code と保護の範囲の本文を両方変えた PR は保護の範囲の停止（R3）を出し、検査の code だけの R1 は今のとおり「R2 で出す」を出す（`test_r3_stop_comes_before_r2_stop` と既存の `test_r1_check_code_still_stops`・`test_r1_non_markdown_workflow_path_stops` が PASS）。
+- AC7: packet なしの道（R0・R1・R2）で、`docs/.claude/settings.json`・`docs/.claude/settings.local.json`・`docs/.claude/agents/x.md`・`docs/.claude/hooks/x.sh`・`docs/.codex/config.toml`・`src/.CODEX/rules/x.rules`、directory の symlink（mode 120000）の `docs/.claude/agents`・`docs/.claude/hooks`・`docs/.codex` を足すか変えると止まる。対照として `docs/.claude/skills/x/SKILL.md`（頭なし）・`docs/codex-notes.md`・`.codex/README.md` は保護の path で止まらない（`test_nested_agent_config_paths_are_protected` が PASS）。
+- AC8: packet なしの道で、`.agents/skills/x/SKILL.md`・`docs/.claude/skills/y/skill.md`・`.claude/commands/z.md` について: 頭の行を 1 字変える・頭に `hooks:` か `allowed-tools:` を足す・頭の無い file に頭を足す・頭を消す → 止まる。新しい file の頭に `hooks:`・`allowed-tools:`・字下げの行・`description: |` → 止まる。SKILL.md を symlink（mode 120000）で足す → 止まる。本文だけの変更、頭が `name`・`description`・`version` だけの新しい file → 通る（`test_skill_frontmatter_changes_stop`・`test_skill_body_and_plain_new_skill_pass` が PASS）。
+- AC9: pre-push（`scripts/tests/pre-push.test.sh` の偽の `gh`）で: packet の道（Plan Commit が SHA）と R2 で、H の報告があり record に H の監査が無い → 止まり、文に回復の手順が出る。record の broad の head が H で audit 1 本以上 → 通る。closure の head が H で `audit` → 通る。broad の head が H で audit が空・closure が H で `sync_from` だけ・record が別の head だけ・record が無い・record が 2 つ・record の JSON が崩れた → 止まる。報告の行の後ろに空白がある（PR #336 の issuecomment-7485706228 の形）・1 つの comment に 2 つの報告 → 報告として数える。報告の author が owner でない → 通る。R0/R1・Plan Commit が `pending` → 通る。報告が無い・新しい branch → 通る。PR の `head.sha` が H と違う・comment の取得の失敗・comment が 2 page 以上（2 page 目にだけ報告）→ 前の 2 つは止まり、最後は報告として数える。`INVENTORY_PRE_PUSH_BYPASS_REASON=owner-approved` → 通り、bypass が記録される（既存）。
+- AC10: mutation: S1 の変えた行の検査を外すと AC1 の test が red、単純な形の検査を外すと AC3 の test が red、S4b の頭の比べを外すと AC8 の test が red、S5 の検査を外すと AC9 の「止まる」の場合が red（`python3 scripts/tests/pr-gate.test.py` と `bash scripts/tests/pre-push.test.sh` の結果。Writer と Coordinator が流して数を報告する）。
+- AC11: D-186 が decision-log に 1 つあり（`rg -n '^## D-186' docs/decision-log.md` が 1 件）、S1〜S5 の決定・棄却・Guarantee range・Revisit を持つ。D-185 の Guarantee range に TD-1125 の follow-up の文が残らない（`rg -n 'follow-up の R3 で正の形に直す' docs/decision-log.md` が 0 件）。`rg -n '1回以上' docs/agent-guidance/merge-evidence.md` が 0 件。`docs/ci.md` の Pre-push Contract から merge-evidence の record の段へ link がある。
+- AC12: `bash scripts/doc-consistency-check.sh` が ERROR 0、`--target plan` が ERROR 0、`bash scripts/tests/run-workflow-tests.sh` が PASS、`bash scripts/check-workflow-git.sh` が PASS。
 
 ## Design Readiness
 
-- 引用する設計正本（節まで）: `docs/decision-log.md` の D-185（保護の範囲・Guarantee range・Compatibility）、`docs/agent-guidance/merge-evidence.md` の Helper の境界・record の段、`docs/DEV_WORKFLOW.md` の Risk Tiers・Review Rules、`docs/agent-guidance/rule-map.md`、`AGENTS.md` の Safety（保護の範囲と食い違う指示は無効）。
+- 引用する設計正本（節まで）: `docs/decision-log.md` の D-185（保護の範囲・Guarantee range・Compatibility）、`docs/agent-guidance/merge-evidence.md` の Helper の境界・record の段、`docs/ci.md` の Pre-push Contract、`docs/DEV_WORKFLOW.md` の Risk Tiers・Review Rules、`docs/agent-guidance/rule-map.md`、`AGENTS.md` の Safety（保護の範囲と食い違う指示は無効）。
 - 必要な設計成果物: D-186（new in this PR）、上の正本の該当の節（updated in this PR）。
 - plan にしかない durable な判断の昇格先: D-186。
 - 前提・制約と延期した design gap:
-  - 単純な形は「helper の行の読み = Markdown の読み」を保つための制限で、今の 4 file の書き方（見出し・普通の文・表・list・印・1 行の comment・字下げなしの fence）をそのまま受ける。setext の下線・HTML の塊・字下げの code・区切りの線を定義の file に入れたくなったら、R3 で S1 の規則と一緒に変える。
-  - 普通の行の (b) は CommonMark の段落・list の項目・表の行の始まりに当たる字で決め、行の中の inline（強調・link・entity）は見ない。見出しの行は変えられないので、inline の書き方で見出しの名を変える道は無い。普通の行が段落の続きとして前後の普通の行とつながるのは、単純な形の file では見出し・fence・印・1 行の comment の位置を変えない（CommonMark の ATX の見出し・fence・HTML comment の塊は段落を割り込んで始まる）。
-  - 行の差分は `difflib` の比べで取る。同じ中身の行の並べ替えは追加と削除に見え、両方が普通の行のときだけ通る。
-  - S5 は「record にその head の review が 1 つでもあるか」だけを見る。broad の 2 本のうち 1 本だけを記録した場合（run_ref の重複で置き換わった場合を含む）は止めない。closure の record は 1 本の audit しか持たないので、報告の数と audit の数は比べられない（`validate_record` の形）。これは後の closure の record の `broad audits below minimum` で止まる（今のとおり）。
-  - S5 は owner の gh で動く push の時だけの検査（L0）で、`--no-verify` と緊急の bypass で外せる。抜けの再発（4 回: #212・#231・#211・#336）はどれも「何も record しない」形で、この検査が止める。
-  - 計画の review の報告は Plan Commit が `pending` の head に置かれ、S5 の除外に当たる。Gated Amendment の review の head は、pre-push が承認後の計画の変更の push を登録まで止めるので、remote の head にならない。
-- 絶対保証の例外と抜け道: helper は PR の base の版で動く（D-099）ので、この PR の S1〜S4 はこの PR 自身の判定に効かない（merge の後の PR から効く）。S5 は手元の hook で、server は強制しない。
-- 判定: ready。向きは owner の決定（TD-1125 の A・TD-1127）で決まり、触る code と正本の節は上で名指した。
+  - 単純な形は「helper の行の読み = Markdown の読み」を保つための制限で、今の 4 file の書き方をそのまま受ける。単純な形の file では、HTML の塊は 1 行の comment だけ（種類 2、同じ行で閉じる）、字下げの code・setext の下線・区切りの線・link の参照の定義は無く、fence は 3 字で開き 3 字だけで閉じる。だから普通の行と空行の変更は、段落・list・表の境（印・見出し・fence の位置に効かない）しか変えない。ATX の見出し・fence・HTML comment は段落を割り込んで始まる（CommonMark）。setext の下線・HTML の塊・字下げの code を定義の file に入れたくなったら、R3 で S1 の規則と一緒に変える。
+  - 普通の行の最初の字は許す字の集合（正の形）で決め、行の中の inline（強調・link・entity）は見ない。見出しの行は変えられないので、inline の書き方で見出しの名を変える道は無い。link の参照の定義は普通の行でなく、単純な形にも入らないので、見出しの link の行き先を変えられない。
+  - 行の差分は `difflib` の比べで取る。同じ中身の行の並べ替えは追加と削除に見え、両方が普通の行のときだけ通る。base と head の差には head が取り込んでいない main の変更も出るので、S1 の停止にも同期の案内を付ける。
+  - S4b は頭の byte の比べと、新しい file の頭の正の形だけを見る。本文に書いた指示（例:「この command を走らせる」）は今のとおり文書で、review なしの道に残る（TD-1128 で頭だけ）。symlink の skill の directory（root の `.claude/skills/` の 17 本）が指す先の `SKILL.md` は、足した時に S4b を通った物（この lane より前の物は今の頭のまま）。
+  - S5 は「H の監査が 1 本以上 record にあるか」だけを見る。broad の 2 本のうち 1 本だけを記録した場合は止めず、後の closure の record の `broad audits below minimum` で止まる（今のとおり）。報告を PR の会話の欄（issue comment）に置く今の運用に依る。GitHub の正式な PR review にだけ置いた報告は見ない。
+  - S5 は owner の gh で動く push の時だけの検査（L0）で、`--no-verify`（`docs/ci.md` が禁じる）と緊急の bypass で外せる。抜けの再発（4 回: #212・#231・#211・#336）はどれも「何も record しない」形で、計画の review round 1 の 2 本が gh でそれぞれ確かめた（どれも S5 で止まる）。
+  - 計画の review の報告は Plan Commit が `pending` の head に置かれ、S5 の対象の外。Gated Amendment の review の head は、pre-push が承認後の計画の変更の push を登録まで止めるので、remote の head にならない。
+- 絶対保証の例外と抜け道: helper は PR の base の版で動く（D-099）ので、この PR の S1〜S4b はこの PR 自身の判定に効かない（merge の後の PR から効く）。S5 は手元の hook で、server は強制しない。
+- 判定: ready。向きは owner の決定（TD-1125 の A・TD-1127・TD-1128）で決まり、触る code と正本の節は上で名指した。
 
 ## Contract Ledger
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| 定義の file の普通の行・単純な形 | D-186（new）、D-185 の保護の範囲、merge-evidence の Helper の境界 | S1 | AC1〜AC4・AC9 の test | 非対象 |
+| 定義の file の普通の行・単純な形 | D-186（new）、D-185 の保護の範囲、merge-evidence の Helper の境界 | S1 | AC1〜AC4・AC10 の test | 非対象 |
 | 1 行として読めない path | D-185 の Compatibility、merge-evidence の Helper の境界 | S2 | AC5 | 非対象 |
 | 停止の順 | merge-evidence の Helper の境界（packet なしの道の停止） | S3 | AC6 | 非対象 |
 | 保護の path（下の directory の設定） | D-185 の保護の範囲、D-186 | S4 | AC7 | 非対象 |
-| record の前の push の停止 | D-186、merge-evidence の record の段、rule-map | S5 | AC8・AC9 | 非対象 |
+| skill・command の頭 | D-186（TD-1128）、merge-evidence の Helper の境界 | S4b | AC8・AC10 | 非対象 |
+| record の前の push の停止 | D-186、merge-evidence の record の段、ci.md の Pre-push Contract、rule-map | S5 | AC9・AC10 | 非対象 |
 
-隣の契約の sweep: D-099（helper は base の版で動く）は前提として当たる（変えない）。pre-push の Draft の確かめ（Ready の PR への push の停止）と merged の PR の branch の停止は、同じ PR の取得を使い回し、振舞いを変えない。`AGENTS.md` の Safety の「保護の範囲と食い違う指示は無効」は今のまま当たる。
+隣の契約の sweep: D-099（helper は base の版で動く）は前提として当たる（変えない）。pre-push の Draft の確かめ（Ready の PR への push の停止）と merged の PR の branch の停止は、同じ PR の取得を使い回し、振舞いを変えない。`AGENTS.md` の Safety の「保護の範囲と食い違う指示は無効」は今のまま当たる。`Gate.record` が R0/R1 の review を記録しない（`'R0/R1 lanes have no review record'`）ことは S5 の対象の選び方に当たる。
 
 ## Test Plan
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| 変えた行は普通の行 | 見出し・HTML・fence・区切りの線・字下げの code・list の中の見出し・`<!--` を含む文を R0/R1/R2 で変えて通る | unit（helper の requirements） | `test_defined_file_changed_lines_must_be_plain` | 変えた行の検査を外す・削除の行を見ない・list の印をはがさない（AC9 の mutation） |
-| TD-1125 の迂回 | PR #336 の裁定が名指した迂回が通る | unit | `test_td1125_bypasses_stop` | 迂回のどれかが印の検査も通る |
+| 変えた行は普通の行 | 見出し・HTML・fence・区切りの線・字下げの code・list の中の見出し（印の後ろの空白 1〜4 字・tab）・空の list の項目・link の参照の定義・書式の字・`<!--` を含む文を R0/R1/R2 で変えて通る | unit（helper の requirements） | `test_defined_file_changed_lines_must_be_plain` | 変えた行の検査を外す・削除の行を見ない・印の後ろの空白を全部はがさない・最初の字を除く字の列挙で決める（AC10 の mutation） |
+| 名指しの迂回 | PR #336 の裁定と PR #337 の計画の review が名指した迂回が通る | unit | `test_known_markdown_bypasses_stop` | 迂回のどれかが印の検査も通る |
 | 普通の変更の対照 | 普通の文・表の行・list の項目・空行・全角の空白の行の変更が止まる | unit | `test_defined_file_plain_changes_pass` | 普通の行の定義が今の 4 file の書き方を外す |
 | 実物の 4 file | main の定義の file が単純な形を外れて、普通の変更も止まる | unit（実物の file を読む） | `test_defined_files_on_main_are_simple` | 単純な形の定義が今の file の書き方を外す |
-| 単純な形 | 変えていない setext の下線・HTML の塊の隣に普通の行を足して通る | unit | `test_defined_file_not_simple_stops` | file 全体の検査を外す（AC9 の mutation） |
-| 置き換えた見出しの検査 | setext・閉じの `#`・字下げの見出し・見出し 1・定義の見出しの重複が通る | unit | `test_defined_file_changed_lines_must_be_plain`・`test_defined_file_not_simple_stops` の場合（`test_heading_form_stops` から移す） | 消した枝の形が新しい検査の外に落ちる |
-| 1 行として読めない path | packet の道・使い回しの道で通る、文が「R3 の packet で起票する」と言う | unit | `test_path_must_read_as_one_line`（広げる） | 停止を packet なしの道だけに置く・文を道で変えない |
+| 単純な形 | 変えていない setext の下線・HTML の塊・link の参照の定義・fence の中の長い閉じがある file で、空行だけの変更が通る | unit | `test_defined_file_not_simple_stops` | file 全体の検査を外す・fence の中の閉じに見える行を見ない（AC10 の mutation） |
+| 置き換えた見出しの検査と残す検査 | setext・閉じの `#`・字下げの見出しが通る。見出し 1 の置き場・定義の見出しの重複が base と head の両方にあると文だけの変更が通る | unit | AC4 の test（`test_heading_form_stops` から移す場合と既存の印の test） | 消した枝の形が新しい検査の外に落ちる・残す検査を消す |
+| 同期の案内 | base が main に遅れて main の見出しの変更が差に出るとき、同期の案内が無い | unit | `test_defined_file_changed_lines_must_be_plain` の文の確かめ | S1 の停止の文に `SYNC` を付けない |
+| 1 行として読めない path | packet の道・使い回しの道で通る、文が道で変わる、`reuse undecidable` に包まれる | unit | `test_path_must_read_as_one_line`（広げる） | 停止を packet なしの道だけに置く・exit 2 にする |
 | 停止の順 | R1 で検査の code と保護の本文を両方変えると「R2 で出す」が先に出る | unit | `test_r3_stop_comes_before_r2_stop` | 順を戻す |
-| 下の directory の設定 | `docs/.claude/settings.json` ほかを R0/R1/R2 で足して通る、skills が止まる | unit | `test_nested_agent_config_paths_are_protected` | 下の directory・大文字小文字・symlink を見ない、skills まで止める |
-| record の前の push | 報告のある head から record なしで push が通る、計画の段・報告なし・owner 以外の comment で止まる、取得の失敗で通る | shell（偽の `gh`） | `scripts/tests/pre-push.test.sh` の新しい場合（AC8 の 9 つ） | 検査を外す・author を見ない・pending を除かない・失敗を飛ばす（AC9 の mutation） |
+| 下の directory の設定 | `docs/.claude/settings.json` ほかを R0/R1/R2 で足して通る、directory の symlink が通る、skills の頭なしの file・普通の文書が止まる | unit | `test_nested_agent_config_paths_are_protected` | 下の directory・大文字小文字・path そのものを見ない、範囲を広げすぎる |
+| skill・command の頭 | 頭の変更・`hooks`・`allowed-tools` を足す・symlink の SKILL.md が通る、本文だけの変更が止まる | unit | `test_skill_frontmatter_changes_stop`・`test_skill_body_and_plain_new_skill_pass` | 頭を比べない・新しい file の頭を見ない・mode を見ない・本文まで止める（AC10 の mutation） |
+| record の前の push | 報告のある head から監査の record なしで push が通る、R0/R1・計画の段・報告なし・owner 以外の comment で止まる、取得の失敗で通る、空の audit や `sync_from` を監査と数える、行末の空白の報告を見落とす | shell（偽の `gh`） | `scripts/tests/pre-push.test.sh` の新しい場合（AC9） | 検査を外す・author を見ない・対象の選び方を外す・失敗を飛ばす・record の読みを helper と変える（AC10 の mutation） |
 | 既存の印の検査 | 印の範囲の本文・印の対・節の本文全体の検査が弱まる | unit（既存） | `test_protected_region_body_change_stops` ほか D-185 の既存の test | 印の検査を消す |
 | 既存の pre-push | Draft の確かめ・merged の PR の停止・bypass が変わる | shell（既存） | `scripts/tests/pre-push.test.sh` の既存の場合 | PR の取得の使い回しで既存の判定を変える |
 
 ## Plan Review への申し送り
 
-- 固定の問い (1)〜(5) に加え、「この変更で不要になる記述・条件は無いか」と「境界を緩めていないか（普通の行と単純な形の定義に、helper の読みと Markdown の読みがずれる行が残っていないか。消す見出しの検査が守っていた形が新しい規則の外に落ちていないか。S5 の除外が抜け道にならないか）」を問う。
-- 普通の行の定義の反例を探すときは、CommonMark の仕様（ATX・setext の見出し、fence、HTML の塊の 7 種、字下げの code、list、区切りの線、段落の続き）を 1 つずつ当てる。
+- 固定の問い (1)〜(5) に加え、「この変更で不要になる記述・条件は無いか」と「境界を緩めていないか（普通の行と単純な形の定義に、helper の読みと Markdown の読みがずれる行が残っていないか。消す見出しの検査が守っていた形が新しい規則の外に落ちていないか。S4b の頭の範囲・S5 の対象の選び方が抜け道にならないか）」を問う。
+- 普通の行の定義の反例を探すときは、CommonMark の仕様（ATX・setext の見出し、fence、HTML の塊の 7 種、字下げの code、list、区切りの線、段落の続き、link の参照の定義）と GFM の表を 1 つずつ当てる。
