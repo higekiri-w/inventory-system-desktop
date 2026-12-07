@@ -19,6 +19,6 @@ description: Implement inventory-system code or documentation changes against it
 
 検証の種類とタイミングは [Verification Gates](../../../docs/DEV_WORKFLOW.md#verification-gates) と [CI](../../../docs/ci.md) が所有する。実装中は対象テストと `local-ci.sh changed`。merge 前の feedback は push ごとの Draft の hosted の run で、手元で全 gate を回したいときだけ `local-ci.sh full`（任意）。
 
-Verify の後に [Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) で Draft PR を開き、helper の capture の後に [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) の Final Review（本数は helper が導く。R4 / workflow gate change は Double Audit。R2 は差分の review 1 本）を Draft で受ける。指摘は現物で確認し、成果物と検証、残る owner 確認を引き渡す。Ready / merge は明示承認に従う。
+Verify の後に [Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) で Draft PR を開き、helper の capture の後に [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) の Final Review（本数は helper が導く。Double Audit の条件は同じ Review Rules）を Draft で受ける。指摘は現物で確認し、成果物と検証、残る owner 確認を引き渡す。Ready / merge は明示承認に従う。
 
 最終報告には結果、必要な検証根拠、未完了事項を含める。正本にない工程や、無関係な清掃を完了条件に増やさない。

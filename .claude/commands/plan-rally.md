@@ -5,7 +5,7 @@ Planの独立レビューが必要なときだけ使うoptional helper。review�
 ## 実行フロー
 
 1. `docs/plans/` から依頼が名指しする active Plan Packet を一意に特定する。
-2. PacketのRisk、Plan Reviewer、Plan Review round 天井を確認する。
+2. PacketのRiskとPlan Reviewerを確認する。段の終わり方は`docs/DEV_WORKFLOW.md`のReview Rulesの終わり方の規則。
 3. 独立fresh contextのread-only reviewerへ、対象scopeと既存findingだけを渡す。
 4. 結果をP1 / P2 / P3、根拠、最小修正境界に整理し、Coordinatorへ返す。
 5. 修正と最終裁定はCoordinatorが行う。P1/P2=0でもWorkflow Stateとowner Human Gateを自動遷移させない。
@@ -15,7 +15,7 @@ Planの独立レビューが必要なときだけ使うoptional helper。review�
 - mandatoryな反復回数、model名、agent log時間窓、個人memory更新を要求しない。
 - reviewerへWrite / Edit / commit / push / PR操作を渡さない。
 - 同じfindingのclosure確認と、新しいbroad reviewを混ぜない。
-- Plan Review round 天井に達したら追加reviewを生成せず、Coordinatorへblockerを返す。
+- 終わり方の規則が段を止めたら（同じ段の3回目でも受けたP1/P2が残る）追加reviewを生成せず、Coordinatorへblockerを返す。
 
 ## 正本
 

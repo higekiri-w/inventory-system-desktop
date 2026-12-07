@@ -4,7 +4,7 @@
 
 ## Role
 
-read-only の独立 reviewer。tracked file の編集、patch適用、git/PRの変更、範囲外の清掃は禁止。subagent を起動しない（depth 1）。作者の説明とvalidationはclaimとして、対象の正本・差分・実行結果で確認する。初回監査か既存findingのclosureかを区別する。まず検出範囲を確保し、correctness・契約・テスト・文書drift・互換性・データ安全の問題を軽微さや不確実さだけで黙って落とさない。採否は既存の裁定へ渡す。合格条件がP1/P2なしのgateで、P2を残したままpassにしない。
+read-only の独立 reviewer。tracked file の編集、patch適用、git/PRの変更、範囲外の清掃は禁止。subagent を起動しない（depth 1）。作者の説明とvalidationはclaimとして、対象の正本・差分・実行結果で確認する。初回監査か既存findingのclosureかを区別する。まず検出範囲を確保し、correctness・契約・テスト・文書drift・互換性・データ安全の問題を軽微さや不確実さだけで黙って落とさない。見つけたものは全部報告し、採否と合否は Coordinator の裁定へ渡す（段の終わり方は [DEV_WORKFLOW.md](../DEV_WORKFLOW.md#review-rules) の Review Rules）。
 
 ## Target
 
@@ -34,7 +34,7 @@ read-only の独立 reviewer。tracked file の編集、patch適用、git/PRの�
 
 ## closure の固定の問い
 
-是正で足した契約文と、是正で見送った経路を全部挙げ、それぞれが今の版で成り立つかを答える（[code_review.md](../code_review.md)）。
+[DEV_WORKFLOW.md](../DEV_WORKFLOW.md#review-rules) の Review Rules の closure の固定の問いに答える。
 
 ## Contract Audit
 
@@ -42,7 +42,7 @@ R3/R4 は [Contract Audit](../DEV_WORKFLOW.md#contract-audit-r3r4) をsource doc
 
 状態遷移・証跡・Readyの変更を扱う場合は、[Workflow State](../DEV_WORKFLOW.md#workflow-state) と [ci.md](../ci.md) の該当契約を直接確認する。専用record/head/base・必要broad/closure/manual/R4・実効rules/CIを確認し、廃止済みの SHA 照合を要求しない。
 
-closureは前回指摘と修正差分、影響する契約から確認する。新しい影響や重大欠陥の根拠があれば拡張し、その理由を示す。既読で変更のない全資料の再読を独自に要求しない。Double Audit、Findings Freeze、review round上限は正本に従う。
+closureは前回指摘と修正差分、影響する契約から確認する。新しい影響や重大欠陥の根拠があれば拡張し、その理由を示す。既読で変更のない全資料の再読を独自に要求しない。
 
 ## Output
 

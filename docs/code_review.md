@@ -39,7 +39,7 @@ Risk tier describes the change. Severity describes each finding.
 
 実装後の状態は helper status と [MG-D5〜D8](agent-guidance/merge-evidence.md) の server record・CI で確認し、record の対象 head/base、broad/closure、manual/R4、実効 rules を検査する。reviewer は専用 record を編集しない。
 
-Review entry follows `AGENTS.md` `Session Start`. Initial review reads the touched source contracts directly. Closure starts from prior findings, correction diff, and affected contracts/tests; expand for newly affected behavior or concrete defect evidence. Do not impose a second full startup reading route. Existing Contract Audit / Double Audit, Findings Freeze, and gate evidence remain required.
+Review entry follows `AGENTS.md` `Session Start`. Initial review reads the touched source contracts directly. Closure starts from prior findings, correction diff, and affected contracts/tests; expand for newly affected behavior or concrete defect evidence. Do not impose a second full startup reading route. Contract Audit and gate evidence remain required; the Double Audit count and when a review stage ends are in [DEV_WORKFLOW Review Rules](DEV_WORKFLOW.md#review-rules).
 
 - P1 must include direct evidence: file/line, command output, schema contract, or reproducible path.
 - Split the problem claim from the suggested fix. A weak fix idea does not weaken a real finding.
@@ -54,7 +54,7 @@ Review entry follows `AGENTS.md` `Session Start`. Initial review reads the touch
 - data safety の review では `git status --short` を見て、実 POS / 店舗の成果物が ignored のままかを確かめる。
 - Before claiming that a file is absent, stale, duplicated, or divergent, confirm its file type with `git ls-files -s` (mode `120000` is a symlink) or `eza -l` (the symlink arrow). A static `git log` or a line-count difference in `diff --stat` is not evidence of a duplicate by itself.
 - Closure of an accepted P1/P2 confirms its pin: the pinning test (or L3 item / sweep) is in the diff and reverting the fix turns it red. A missing pin keeps that finding open; it is not a new finding.
-- closure の固定の問い（D-145）: 是正で足した契約文と、是正で見送った経路を全部挙げ、それぞれが今の版で成り立つかを答える。挙げ漏れた是正の文は closure を通さない。
+- closure の固定の問いと段の終わり方は [DEV_WORKFLOW](DEV_WORKFLOW.md#review-rules) の Review Rules（D-185）。
 
 ## Same PR vs Follow-up
 
