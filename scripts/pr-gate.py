@@ -74,17 +74,26 @@ PROTECTED = {
     'fail-closed': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
     'stop-cases': (WORKFLOW_DOC, ('## Workflow State',), 'item'),
     'irreversible-finding': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'plan-review-count': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'final-review-count': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
     'writer-not-approver': (WORKFLOW_DOC, ('## Review Rules',), 'item'),
+    'l3': (WORKFLOW_DOC, ('## L3',), 'section'),
     'independence': (MANUAL_DOC, ('## 3. Role Assignment（役割割当の制約とAvailability）',), 'item'),
     'stale-evidence': (MERGE_DOC, ('## 状態と非CI記録',), 'item'),
 }
 DEFINED = frozenset(file for file, _, _ in PROTECTED.values())
 # D-185 (S2, TD-1114 / TD-1115): code that guards the boundary by machine changes only on the packet route.
+# Gated Amendment 2 (TD-1123 / TD-1124): instruction files the agents load besides the root AGENTS.md (a defined
+# file) and the root CLAUDE.md (an entry file), and every `.claude/rules/` with the `.claude` or `.claude/rules`
+# that may stand as a symlink for it, in any directory and any case.
 PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-safety\.sh|check-workflow-git\.sh'
                             r'|ci/classify-changes\.sh|ci/check-required-jobs\.sh)'
                             r'|\.github/(workflows/.+|merge-gate-ruleset\.json)|\.claude/(agents/.+|hooks/.+|settings\.json)'
-                            r'|\.codex/bin/.+|(?:.+/)?(?i:agents\.override\.md)')
+                            r'|\.codex/bin/.+|(?!(?:AGENTS|CLAUDE)\.md\Z)(?i:(?:.+/)?(?:agents(?:\.override)?|claude(?:\.local)?)\.md'
+                            r'|(?:.+/)?\.claude(?:/rules(?:/.+)?)?)')
 RETRY = '再実行し、続くなら取得の原因を直す'
+# Gated Amendment 2: a base behind main shows a region main's R3 changed as a difference.
+BODY, SYNC = '印の範囲の本文が違う', 'main を取り込んでいなければ先に同期する'
 READ = ('modified', 'changed', 'unchanged')  # statuses whose defined file is read and compared
 BODY_RISK = re.compile(r'Risk: (R[0-2])（目視: (要|不要)）')
 REPORT_HEAD = re.compile(r'REVIEWED_HEAD=([0-9a-f]{40})')
@@ -290,8 +299,11 @@ def sections(text):
 
 def regions(path, text):
     """D-185 (S2): ({name: (headings, body)}, {headings: non-blank lines under them}) of a defined file, or a str
-    naming the first broken marker. Every line-head marker counts, inside a code fence too (the safe side)."""
+    naming the first broken marker. Every line-head marker counts, inside a code fence too (the safe side).
+    A heading line counts in the bodies of the headings above it; a second level-1 heading, or a defined heading
+    column met twice, stops (a region could move under a same-named twin or a new top)."""
     found, bodies, stack, fence, name, start, body = {}, {}, (), None, None, (), []
+    defined, seen, titles = {headings for file, headings, _ in PROTECTED.values() if file == path}, set(), 0
     for line in text.splitlines(keepends=True):
         bare = line.rstrip()
         if bare.startswith(('<!-- protected', '<!-- /protected')):
@@ -317,7 +329,16 @@ def regions(path, text):
             fence = None
         elif fence is None and heading:
             stack = tuple(h for h in stack if len(h) - len(h.lstrip('#')) < len(heading[1])) + (bare,)
+            if stack in defined and stack in seen:
+                return f'定義の見出しが 2 つ以上（{" > ".join(stack)}）'
+            seen.add(stack)
+            for depth in range(1, len(stack)):
+                bodies.setdefault(stack[:depth], []).append(bare)
             continue
+        elif fence is None and re.match(r'#(?:[ \t]|$)', bare):
+            titles += 1
+            if titles > 1:
+                return f'見出し 1 が 2 つ以上（{bare}）'
         if bare:
             for depth in range(1, len(stack) + 1):
                 bodies.setdefault(stack[:depth], []).append(bare)
@@ -339,7 +360,7 @@ def protected_change(path, old, new):
         if name not in after[0]:
             return f'印が欠ける（{name}）'
         if after[0][name] != before[0].get(name):
-            return f'印の範囲の本文が違う（{name}）'
+            return f'{BODY}（{name}）'
         lines = after[1].get(headings, [])
         if kind == 'section' and (lines[:1] != [f'<!-- protected:{name} -->'] or lines[-1:] != ['<!-- /protected -->']):
             return f'印の対が節の本文全体を囲んでいない（{name}）'
@@ -564,8 +585,12 @@ class Gate:
 
     def contents(self, path, ref):
         value = api(f'{self.endpoint}/contents/{quote(path, safe="/")}?ref={sha(ref)}')
-        require(value.get('encoding') == 'base64', 'GitHub content unavailable', 2)
-        return base64.b64decode(value['content'], validate=False).decode()
+        require(isinstance(value, dict) and value.get('encoding') == 'base64' and isinstance(value.get('content'), str),
+                'GitHub content unavailable', 2)
+        try:  # GitHub wraps the base64 text with newlines
+            return base64.b64decode(value['content'].replace('\n', ''), validate=True).decode()
+        except ValueError as error:  # binascii.Error and UnicodeDecodeError
+            raise GateError(f'GitHub content undecodable ({type(error).__name__})', 2) from None
 
     def requirements(self, pr):
         head, base = pr['head']['sha'], pr['base']['sha']
@@ -633,8 +658,13 @@ class Gate:
             require(not moved, f'{route}: 印を持つ file の削除・rename・追加 {", ".join(moved)}。R3 の packet で起票する')
             # D-185 (S3): R0/R1 take harness docs only; check code (set_full_areas) and other workflow files go to R2.
             if self.args.risk != 'R2':
-                require(not (flags['workflow'] == 'true' and flags['rust'] == 'true'),
-                        f'{route}: 検査の code の変更（workflow かつ rust）。R2 で出す')
+                # Each path alone: a rule doc next to a Rust file is no check code. ponytail: one classifier process
+                # per path (about 4 ms each), run only when the union hits; batch it when such PRs bring thousands.
+                def check_code(path):
+                    one = classify(classifier, [path])
+                    return one['workflow'] == 'true' and one['rust'] == 'true'
+                check = sorted({path for path in paths if check_code(path)}) if flags['workflow'] == flags['rust'] == 'true' else []
+                require(not check, f'{route}: 検査の code の変更（workflow かつ rust）{", ".join(check)}。R2 で出す')
                 other = [path for path in paths if not path.endswith('.md')]
                 require(not other or classify(classifier, other)['workflow'] == 'false',
                         f'{route}: workflow=true の path で .md でない file。R2 で出す')
@@ -679,12 +709,13 @@ class Gate:
         require(not odd, f'{route}: 印を持つ file が普通の file（mode 100644）でない {", ".join(odd)}。R3 の packet で起票する')
         for path in changed:
             reason = protected_change(path, self.defined_text(path, base), self.defined_text(path, head))
-            require(not reason, f'{route}: 保護の範囲 {path} の{reason}。R3 の packet で起票する')
+            require(not reason, f'{route}: 保護の範囲 {path} の{reason}。R3 の packet で起票する'
+                    + (f'。{SYNC}' if reason and reason.startswith(BODY) else ''))
 
     def defined_text(self, path, ref):
         try:
             return self.contents(path, ref)
-        except (GateError, UnicodeDecodeError) as error:
+        except GateError as error:
             raise GateError(f'{path}@{ref} を取得できない（{error}）。{RETRY}', 2) from None
 
     def body_risk(self, pr):
