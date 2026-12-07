@@ -49,6 +49,7 @@ bin="$tmp/bin"
 mkdir -p "$repo/scripts/ci" "$repo/scripts/tests" "$repo/src-tauri/src" "$bin"
 cp "$SOURCE_ROOT/scripts/pre-push.sh" "$repo/scripts/pre-push.sh"
 cp "$SOURCE_ROOT/scripts/ci/classify-changes.sh" "$repo/scripts/ci/classify-changes.sh"
+cp "$SOURCE_ROOT/scripts/pr-gate.py" "$repo/scripts/pr-gate.py"
 printf '#!/bin/bash\nexit 0\n' > "$repo/scripts/doc-consistency-check.sh"
 printf '#!/bin/bash\nexit 0\n' > "$repo/scripts/check-env-safety.sh"
 printf '#!/bin/bash\nexit "${FAKE_WORKFLOW_GIT_EXIT:-0}"\n' > "$repo/scripts/check-workflow-git.sh"
@@ -58,6 +59,28 @@ cat > "$bin/gh" <<'EOF'
 printf 'gh %s\n' "$*" >> "$CALL_LOG"
 if [[ "${FAKE_GH_EXIT:-0}" != "0" ]]; then
     exit "$FAKE_GH_EXIT"
+fi
+# D-186 (S5): the helper's REST reads (gh api --hostname github.com -X GET -H ACCEPT PATH ...) from files under $FAKE_API.
+if [[ "$1" == "api" ]]; then
+    path="$8"
+    if [[ -n "${FAKE_API_FAIL:-}" && "$path" == *"$FAKE_API_FAIL"* ]]; then
+        exit 1
+    fi
+    case "$path" in
+        */pulls/7/files*) cat "$FAKE_API/files.json" ;;
+        */issues/7/comments*) cat "$FAKE_API/comments.json" ;;
+        */contents/*)
+            name="${path#*/contents/}"
+            jq -n --rawfile text "$FAKE_API/contents/${name%%\?*}" '{encoding: "base64", content: ($text | @base64)}'
+            ;;
+        */pulls/7)
+            jq -n --arg head "$FAKE_PR_HEAD" --arg body "$FAKE_PR_BODY" '{number: 7, state: "open", draft: true, body: $body,
+                head: {sha: $head, ref: "feature", repo: {full_name: "higekiri-w/inventory-system-desktop"}},
+                base: {sha: $head, ref: "main", repo: {full_name: "higekiri-w/inventory-system-desktop"}}}'
+            ;;
+        *) exit 3 ;;
+    esac
+    exit 0
 fi
 head_branch=""
 query=""
@@ -87,9 +110,9 @@ if [[ "$state" == "merged" ]]; then
         printf '[]' | jq -r "$query"
     fi
 elif [[ -n "${FAKE_READY_HEAD:-}" && "$head_branch" == "$FAKE_READY_HEAD" ]]; then
-    printf '[{"isDraft":false}]' | jq -r "$query"
+    printf '[{"isDraft":false,"number":7}]' | jq -r "$query"
 elif [[ -n "${FAKE_GH_DRAFT:-}" ]]; then
-    printf '[{"isDraft":%s}]' "$FAKE_GH_DRAFT" | jq -r "$query"
+    printf '[{"isDraft":%s,"number":7}]' "$FAKE_GH_DRAFT" | jq -r "$query"
 else
     printf '[]' | jq -r "$query"
 fi
@@ -118,6 +141,7 @@ chmod +x "$repo/scripts/doc-consistency-check.sh" "$repo/scripts/check-env-safet
 git -C "$repo" init -q
 git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.invalid
+git -C "$repo" remote add origin https://github.com/higekiri-w/inventory-system-desktop.git
 printf 'base\n' > "$repo/README.md"
 git -C "$repo" add README.md
 git -C "$repo" commit -qm base
@@ -129,6 +153,12 @@ printf 'export {};\n' > "$repo/src/example.ts"
 git -C "$repo" add src/example.ts
 git -C "$repo" commit -qm frontend
 head_sha="$(git -C "$repo" rev-parse HEAD)"
+
+# D-186 (S5): the default API answers: an R2 PR whose head is the pushed remote oid, one plain file, no comments.
+api="$tmp/api"
+mkdir -p "$api/contents/docs/plans"
+printf '[[{"filename":"docs/example.md","status":"modified"}]]' > "$api/files.json"
+printf '[[]]' > "$api/comments.json"
 
 run_hook() {
     local draft="$1"
@@ -150,6 +180,8 @@ run_hook() {
             FAKE_CARGO_FAIL_ON="${FAKE_CARGO_FAIL_ON:-}" \
             FAKE_WORKFLOW_GIT_EXIT="${FAKE_WORKFLOW_GIT_EXIT:-0}" \
             FAKE_READY_HEAD="$ready_head" \
+            FAKE_API="$api" FAKE_PR_HEAD="${FAKE_PR_HEAD:-$remote_oid}" FAKE_API_FAIL="${FAKE_API_FAIL:-}" \
+            FAKE_PR_BODY="${FAKE_PR_BODY:-Risk: R2（目視: 不要）}" \
             INVENTORY_PRE_PUSH_BYPASS_REASON="$bypass" \
             /bin/bash scripts/pre-push.sh origin https://github.com/example/repo.git
     )
@@ -369,6 +401,111 @@ run_hook true "" docs-only
 if grep -Fq "npm " "$tmp/calls.log"; then
     fail "docs-only push ran frontend checks"
 fi
+
+# D-186 (S5): a review report on the remote head H stops a push until a record holds an audit of H (AC9).
+owner=higekiri-w
+H="$base_sha"
+other="$(git -C "$repo" rev-parse main~0)"
+[[ "$other" == "$H" ]] && other="$head_sha"
+comment() { # id body [login]
+    jq -n --argjson id "$1" --arg body "$2" --arg login "${3:-$owner}" \
+        '{id: $id, user: {login: $login}, html_url: ("https://github.com/x/pull/7#issuecomment-" + ($id | tostring)), body: $body, updated_at: "now"}'
+}
+audit() { printf '{"model":"m","run_ref":"%s","evidence":["https://example.invalid/%s"]}' "$1" "$1"; }
+record() { # broad_head audits closure
+    jq -n --arg head "$1" --argjson audits "$2" --argjson closure "$3" --arg base "$H" '
+        {version: 1, repo: "higekiri-w/inventory-system-desktop", pr: 7, head: $head, base: $base,
+         review: {outcome: "pending", broad: {head: $head, base: $base, plan_commit: null, amendments: [], audits: $audits},
+                  closure: $closure},
+         manual: {outcome: "not-required", evidence: []}, r4: {outcome: "not-required", evidence: []}} as $record
+        | {id: 99, user: {login: "higekiri-w"}, html_url: "https://github.com/x/pull/7#issuecomment-99", updated_at: "now",
+           body: ("<!-- inventory-workflow-v1 -->\n```json\n" + ($record | tojson) + "\n```")}'
+}
+page() { jq -s '[.]' > "$api/comments.json"; }
+stops() { # name
+    if run_hook true 2> "$tmp/stderr.log"; then
+        fail "S5: $1 did not stop the push"
+    fi
+    assert_last_contains "$quality_log" "FAIL review-record"
+}
+passes() { # name
+    run_hook true 2> "$tmp/stderr.log" || fail "S5: $1 stopped the push: $(cat "$tmp/stderr.log")"
+    assert_last_contains "$quality_log" "PASS "
+}
+report="$(comment 1 "見た。
+REVIEWED_HEAD=$H")"
+
+printf '%s\n' "$report" | page
+stops "R2 report without a record"
+for text in "H=$H" "issuecomment-1" "git clone https://github.com/higekiri-w/inventory-system-desktop.git" \
+    "git checkout --detach $H" "capture・record" "docs/agent-guidance/merge-evidence.md の record の段"; do
+    assert_contains "$tmp/stderr.log" "$text"
+done
+# Recovery: once H is recorded (as capture and record would write it), the same push passes.
+{ printf '%s\n' "$report"; record "$H" "[$(audit r1)]" null; } | page
+passes "broad at H with an audit"
+{ printf '%s\n' "$report"; record "$other" "[$(audit r1)]" "{\"head\":\"$H\",\"base\":\"$H\",\"audit\":$(audit r2)}"; } | page
+passes "audited closure at H"
+for name in broad-empty sync-closure other-head two-records broken-json; do
+    case "$name" in
+        broad-empty) rec="$(record "$H" "[]" null)" ;;
+        sync-closure) rec="$(record "$other" "[$(audit r1)]" "{\"head\":\"$H\",\"base\":\"$H\",\"sync_from\":\"$other\"}")" ;;
+        other-head) rec="$(record "$other" "[$(audit r1)]" null)" ;;
+        two-records) rec="$(record "$H" "[$(audit r1)]" null)"$'\n'"$(record "$H" "[$(audit r1)]" null | jq '.id = 98')" ;;
+        broken-json) rec="$(record "$H" "[$(audit r1)]" null | jq '.body = "<!-- inventory-workflow-v1 -->\n```json\n{\n```"')" ;;
+    esac
+    { printf '%s\n' "$report"; printf '%s\n' "$rec"; } | page
+    stops "record $name"
+done
+# Report forms: trailing spaces (PR #336 issuecomment-7485706228), two reports in one comment, a second page.
+comment 2 "  REVIEWED_HEAD=$H   " | page
+stops "a report line with spaces around it"
+comment 3 "REVIEWED_HEAD=$other
+REVIEWED_HEAD=$H" | page
+stops "two reports in one comment"
+jq -n --argjson first "$(comment 4 'no report')" --argjson second "$report" '[[$first], [$second]]' > "$api/comments.json"
+stops "a report on the second page"
+# Not reports or not lanes with review: another author, no report, R0/R1, a packet still pending, a new branch.
+comment 5 "REVIEWED_HEAD=$H" someone-else | page
+passes "a report by someone else"
+comment 6 "REVIEWED_HEAD=$other" | page
+passes "a report on another head"
+printf '%s\n' "$report" | page
+for body in "Risk: R0（目視: 不要）" "Risk: R1（目視: 要）"; do
+    FAKE_PR_BODY="$body"
+    passes "$body"
+done
+unset FAKE_PR_BODY
+packet=docs/plans/2026-12-08-x.md
+printf '[[{"filename":"%s","status":"added"},{"filename":"docs/example.md","status":"modified"}]]' "$packet" > "$api/files.json"
+printf '## Workflow State\n- Risk: R3\n- Plan Commit: pending\n- Amendments: none\n\n## Risk\nRisk: R3\n' > "$api/contents/$packet"
+FAKE_PR_BODY="本文に Risk の行なし"
+passes "a packet whose Plan Commit is pending"
+printf '## Workflow State\n- Risk: R3\n- Plan Commit: %s\n- Amendments: none\n\n## Risk\nRisk: R3\n' "$H" > "$api/contents/$packet"
+stops "a packet whose Plan Commit is a SHA"
+FAKE_API_FAIL=/contents/
+stops "a packet fetch failure"
+unset FAKE_API_FAIL FAKE_PR_BODY
+printf '[[{"filename":"docs/example.md","status":"modified"}]]' > "$api/files.json"
+run_hook true "" feature "" "$bin:$PATH" 0000000000000000000000000000000000000000 2> "$tmp/stderr.log" || fail "S5: a new branch was stopped"
+# Fail closed: the PR head moved, the comments or the H object cannot be read.
+FAKE_PR_HEAD="$other"
+stops "a PR head that is not H"
+assert_contains "$tmp/stderr.log" "git fetch"
+unset FAKE_PR_HEAD
+FAKE_API_FAIL=/comments
+stops "a comment fetch failure"
+unset FAKE_API_FAIL
+comment 7 "REVIEWED_HEAD=$missing_remote" | page
+if run_hook true "" feature "" "$bin:$PATH" "$missing_remote" 2> "$tmp/stderr.log"; then
+    fail "S5: a missing H object did not stop the push"
+fi
+assert_last_contains "$quality_log" "FAIL review-record"
+# The emergency bypass still passes and is recorded.
+printf '%s\n' "$report" | page
+run_hook true owner-approved || fail "S5: the bypass did not pass"
+assert_last_contains "$quality_log" "BYPASS owner-approved"
+printf '[[]]' > "$api/comments.json"
 
 grep -Fq 'classify-changes.sh' "$SOURCE_ROOT/scripts/pre-push.sh" || fail "pre-push does not call the shared classifier"
 
