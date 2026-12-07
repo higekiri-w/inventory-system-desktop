@@ -614,6 +614,9 @@ class Gate:
         # GitHub lists at most 3000 files per PR; at the cap the diff may be truncated.
         require(0 < len(items) < 3000, 'PR diff unavailable or truncated')
         paths = [path for item in items for path in (item['filename'], item.get('previous_filename', item['filename']))]
+        # D-185 (S2): one path reads as one line; the classifier and the protected checks read paths line by line.
+        broken = sorted({path for path in paths if path.splitlines() != [path]})
+        require(not broken, f'1 行として読めない path {", ".join(map(repr, broken))}。R3 の packet で起票する')
         # Use current main, not the PR's classifier, to determine review requirements.
         classifier = self.contents('scripts/ci/classify-changes.sh', base)
         flags = classify(classifier, paths)

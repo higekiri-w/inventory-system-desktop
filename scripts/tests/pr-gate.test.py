@@ -1575,6 +1575,15 @@ class Protected(unittest.TestCase):
                 with self.subTest(risk=risk,path=path):self.stops(risk,[('modified',path)],'保護の path の変更 '+path)
             for old,new in (('scripts/pr-gate.py','scripts/tests/gate_old.py'),('scripts/tests/gate_new.py','scripts/pr-gate.py')):
                 with self.subTest(risk=risk,rename=(old,new)):self.stops(risk,[('renamed',new,old)],'scripts/pr-gate.py')
+    def test_path_must_read_as_one_line(self):
+        # AC2 (D-185 S2): a changed path (either side of a rename) that splits into lines stops before it is classified.
+        for risk in ('R0','R1','R2'):
+            for files,bad in (([('added','.claude/rules/a\nb.md')],'.claude/rules/a\nb.md'),
+                              ([('added','docs/a\rb.md')],'docs/a\rb.md'),
+                              ([('added','docs/a\u2028b.md')],'docs/a\u2028b.md'),
+                              ([('renamed','docs/new.md','docs/old\nname.md')],'docs/old\nname.md')):
+                with self.subTest(risk=risk,path=bad):self.stops(risk,files,'1 行として読めない path '+repr(bad))
+        self.assertEqual(self.case('R1',[('added','docs/a b.md')])['blockers'],[])
     def test_nested_instruction_files_are_protected_paths(self):
         # AC2 (Gated Amendment 2, TD-1123 / TD-1124): instruction files below the root, the root CLAUDE.local.md,
         # every .claude/rules/ file and the .claude / .claude/rules a symlink may stand for, in any case.
