@@ -25,7 +25,7 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- 保護の範囲に触れないハーネスの文書（`.md`）の変更は、R1（目視: 不要）の packet なしの道で、review なしに merge まで進められる。Ready と merge は Coordinator が常設の委任で行い、次の owner への返答と handoff で報告する。
+- S4 の委任の条件を満たすハーネスの文書（`.md`）の変更は、R1（目視: 不要）の packet なしの道で、review なしに merge まで進められる。Ready と merge は Coordinator が常設の委任で行い、次の owner への返答と handoff で報告する。
 - 保護の範囲に触れない検査の code の変更は、R2（差分の review 1 本）で進められる。その review の発注は「境界を緩めていないか」を必ず問う。
 - 保護の範囲（下の S2: 境界の文の印の範囲と、境界を機械で守る code の path）に触れる変更は、今のとおり R3 の packet でしか進められない。packet なしの道でそれに触れると helper が止める。
 - review は 1 つの終わり方の規則で終わる。round の天井・Findings Freeze・「P1/P2 = 0 まで差し戻す」を置き換え、2 回目以降は受けた指摘が直ったかとその直しの響く先だけを見る。受けない P1/P2 は、その段を終える前に owner に見せる。
@@ -153,7 +153,7 @@ Non-scope: 重複 7 種の統合、手元の checklist（repo 外）、規則の
 | 印の走査の対照 | 定義の file でない file（既知の名の印を書いた新しい file・非 UTF-8 の file）の追加・変更で止まる・落ちる、archive を読む | unit | `test_marker_scan_reads_only_defined_files` | 変えた file 全部を読む |
 | 定義の file の種別 | `AGENTS.md` を同じ中身の file への symlink にして R1 で通り、次の R1 でリンク先の保護の文を変える | unit | `test_defined_file_symlink_stops`（偽の `gh` は git tree の API の応答の形で mode を返す。実の API の symlink の応答は Final で 1 回確かめる） | head の tree の mode を見ない・contents API の応答で判定する |
 | 大文字小文字の衝突 | `docs/DEV_WORKFLOW.md` を残して `docs/dev_workflow.md` か `docs/dev_workflow.md/notes.md` を足す、`.Claude/agents/x.md` を足して通る | unit | `test_case_only_variant_of_protected_path_stops` | 大文字小文字を区別して比べる・親の directory を見ない・定義の file だけと比べる |
-| 取得の失敗 | 定義の file の取得の失敗で通る、または「R3 の packet で起票する」と案内する | unit | `test_defined_file_fetch_failure_is_input_error` | 取得の失敗を飛ばす・保護の停止と同じ文にする |
+| 取得の失敗 | 定義の file の取得の失敗、head の git tree の取得の失敗、照合の相手を欠く `truncated: true` の tree で通る、または「R3 の packet で起票する」と案内する | unit | `test_defined_file_fetch_failure_is_input_error`（git tree の取得の失敗と、照合の相手を欠く `truncated: true` の応答でも、定義の file の本文を取りに行く前に exit 2 と再実行の案内が出ることを確かめる） | 取得の失敗を飛ばす・`truncated` を見ない・保護の停止と同じ文にする |
 | 項目ごとの名の対照 | 同じ節の印の外に普通の文を足す R1 が止まる | unit | `test_item_marker_outside_text_same_section_passes` | 節全体を本文として比べる |
 | 同じ file の R2 の対 | `docs/DEV_WORKFLOW.md` の保護の中の変更が R2 で通る、外だけの変更が止まる | unit | `test_r2_dev_workflow_inside_protected_stops_outside_passes` | file 名で拒む・印の範囲を比べない |
 | 保護の path | `scripts/pr-gate.py`・`.github/workflows/ci.yml`・classifier・`check-required-jobs.sh`・`.claude/agents/*` ほかを R2 で変えて通る、rename で旧 path が保護の path | unit | `test_protected_paths_stop_no_packet_route` | 保護の path の一致を外す・rename の旧を見ない |
