@@ -68,7 +68,7 @@ local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD�
 
 ## Pre-push Contract
 
-pre-pushは実際のpush先remote_refのReady状態を確認し、Ready pushと照会失敗を拒否する。修正はDraftへ戻す。push先のbranchのPRがopenに無くmergedにあればpushを拒否し、mainから新しいbranchを案内する。pushするfileに未stageの変更があればWARNを出してpushを続ける。Rust、docs、env、traceability、frontend routes/typecheck/lintとPK5・先走りの検査を維持する。修正後は対象検証・改版record・hosted finalを使う。
+pre-pushは実際のpush先remote_refのReady状態を確認し、Ready pushと照会失敗を拒否する。修正はDraftへ戻す。push先のbranchのPRがopenに無くmergedにあればpushを拒否し、mainから新しいbranchを案内する。pushするfileに未stageの変更があればWARNを出してpushを続ける。review の報告を置いた head の監査を record せずに head を進める push を拒否する（条件と回復は[merge-evidence](agent-guidance/merge-evidence.md#実行手順)の record の段）。Rust、docs、env、traceability、frontend routes/typecheck/lintとPK5・先走りの検査を維持する。修正後は対象検証・改版record・hosted finalを使う。
 
 Rustまたはtraceability分類では`cargo run --bin generate_traceability -- --check`を1回実行し、T1/T2/T4のERRORをpush拒否、T3を従来どおりWARNとして扱う。全Rust関数名へ`_reqNNN`だけを要求する重複検査は使わない。REQ対象の名前規約と、技術/workflowテストの適用SPEC・設計IDはreviewで確認し、機械検査の成功を全テストの仕様対応の証明にしない。
 

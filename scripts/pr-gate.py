@@ -3,6 +3,7 @@
 import argparse
 import base64
 import copy
+import difflib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from urllib.parse import quote
 
 REPO = 'higekiri-w/inventory-system-desktop'
@@ -88,11 +90,24 @@ DEFINED = frozenset(file for file, _, _ in PROTECTED.values())
 # that may stand as a symlink for it, in any directory and any case.
 PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-safety\.sh|check-workflow-git\.sh'
                             r'|ci/classify-changes\.sh|ci/check-required-jobs\.sh)'
-                            r'|\.github/(workflows/.+|merge-gate-ruleset\.json)|\.claude/(agents/.+|hooks/.+|settings\.json)'
+                            r'|\.github/(workflows/.+|merge-gate-ruleset\.json)'
                             r'|\.codex/bin/.+|(?!(?:AGENTS|CLAUDE)\.md\Z)(?i:(?:.+/)?(?:agents(?:\.override)?|claude(?:\.local)?)\.md'
-                            r'|(?:.+/)?\.claude(?:/rules(?:/.+)?)?)')
+                            r'|(?:.+/)?\.claude(?:/(?:rules|agents|hooks)(?:/.+)?|/settings(?:\.local)?\.json)?|.+/\.codex(?:/.+)?)')
 RETRY = '再実行し、続くなら取得の原因を直す'
 HEADING = re.compile(r'(#{1,6}) (?!(?:.*[ \t])?#+$)\S.*')  # D-185 (S2): the one heading form a defined file takes
+# D-186 (S1): the raw HTML starts the 4 defined files hold outside their marker lines (`git grep -ohE
+# '<[A-Za-z/!?][^>]*>?'` over them, 2026-12-08); none names an HTML element. Adding one is R3: a changed line never
+# holds a raw HTML start, so the no-packet route cannot.
+PLACEHOLDERS = ('<P3 だけと裁定した pointer>', '<REVIEWED_HEAD>', '<SHA>', '<active な packet>', '<candidate>', '<outcome>',
+                '<package>', '<packet>', '<path>', '<ref>', '<reviewer の REVIEWED_HEAD>', '<scope>', '<type>')
+RAW_HTML = re.compile(r'<[A-Za-z/!?]')  # every CommonMark inline raw HTML (tag, comment, declaration...) starts so
+COMMENT = re.compile(r'<!-- [^<>]* -->')  # one-line comment, the markers included; no `<!-->` or `--!>` close inside
+FENCE_OPEN = re.compile(r'(```|~~~)[A-Za-z0-9_-]*')
+LIST_MARK = re.compile(r'(?:[-*+]|[0-9]{1,9}[.)]) (?=[^ ])')  # peeled only with exactly one space and text after it
+PLAIN = '変えてよい行は普通の文・表の行・list の項目・空行で、生 HTML を含まない'
+# D-186 (S4b): skill and command files, whose head (frontmatter) may carry hooks and tool permissions.
+HEADED = re.compile(r'(?i:(?:.+/)?skill\.md|(?:.+/)?\.claude/commands/.*\.md)')
+HEAD_LINE = re.compile(r'(?:name|description|version): [^\s|>].*')
 # Gated Amendment 2: a base behind main shows a region main's R3 changed as a difference.
 BODY, SYNC = '印の範囲の本文が違う', 'main を取り込んでいなければ先に同期する'
 READ = ('modified', 'changed', 'unchanged')  # statuses whose defined file is read and compared
@@ -133,10 +148,15 @@ def git(*args, binary=False, status=False):
 
 def changed(left, right):
     # MG-D13: renames count on both sides, so a rename into a generated path is a deletion elsewhere.
-    return {path for path in git('diff', '--name-only', '--no-renames', '-z', left, right, '--').split('\0') if path}
+    # D-186 (S2): NUL-separated bytes, decoded path by path; text mode would turn a CR inside a name into a LF.
+    output = git('diff', '--name-only', '--no-renames', '-z', left, right, '--', binary=True)
+    return {path.decode() for path in output.split(b'\0') if path}
 
 
 def classify(classifier, paths):
+    # D-185 (S2) / D-186 (S2): the classifier reads paths line by line, so every route stops a path that is not one line.
+    broken = sorted({path for path in paths if path.splitlines() != [path]})
+    require(not broken, f'1 行として読めない path {", ".join(map(repr, broken))}。path の名を 1 行で読める名に直す')
     output = command(['bash', '-c', classifier, 'classify-changes', '--files-from-stdin'], data='\n'.join(paths)+'\n')
     flags = dict(line.split('=', 1) for line in output.splitlines())
     expected = set('rust rust_drift frontend docs env generated traceability workflow unknown'.split())
@@ -298,16 +318,95 @@ def sections(text):
     return found
 
 
+def hidden(text):
+    """D-186 (S1, S4b): whether text holds a control, format or separator character (Unicode C*, Z*) other than LF
+    and the ASCII space: `\r`, tab, U+2028, U+3000, U+200B and the like hide or move line starts."""
+    return any(char not in '\n ' and unicodedata.category(char)[0] in 'CZ' for char in text)
+
+
+def atx(line):
+    """D-186 (S1): the HEADING match of a line as CommonMark reads it, trailing spaces dropped, or None. simple and
+    regions both read headings here, so `## x ## ` (a closing sequence, then spaces) is a heading to neither."""
+    return HEADING.fullmatch(line.rstrip(' '))
+
+
+def fence_step(fence, line):
+    """D-186 (S1): the one fence reading of simple and regions. fence is the open fence or None; returns the fence
+    after line and its kind: 'out' outside a fence, 'fence' for the open, inner and close lines, and 'bad' for an inner
+    line that 0..3 spaces and three fence characters start (a close to CommonMark or the old reading) but is not the
+    exact three-character close.
+    ponytail: markdown and sections keep their own reading (an info string closes there); they read packets, never a
+    defined file, and changing them would move packet parsing. Join them when a packet must be in the simple form."""
+    if fence is None:
+        return (line[:3], 'fence') if FENCE_OPEN.fullmatch(line) else (None, 'out')
+    if line == fence:
+        return None, 'fence'
+    return fence, 'bad' if re.match(' {0,3}' + fence, line) else 'fence'
+
+
+def plain(line):
+    """D-186 (S1): a line that starts no Markdown block. Blank (ASCII spaces), or 0..3 spaces and, with every list
+    marker that one space and text follow peeled off, a body starting with a letter (L*), a digit (N*) that starts no
+    list marker, `|`, `[`, `(`, one backtick, or `**` and text; never `]:`, `<!--` or `-->` anywhere."""
+    if ']:' in line or '<!--' in line or '-->' in line:
+        return False
+    if not line.strip(' '):
+        return True
+    body = line.lstrip(' ')
+    if len(line) - len(body) > 3:
+        return False
+    while mark := LIST_MARK.match(body):
+        body = body[mark.end():]
+    kind = unicodedata.category(body[0])[0]
+    return (kind == 'L' or kind == 'N' and not re.match(r'\d{1,9}[.)](?:\s|$)', body) or body[0] in '|[('
+            or re.match(r'`(?!`)|\*\*[^*\s]', body) is not None)
+
+
+def simple(text):
+    """D-186 (S1): None when text is in the simple form, else (line number, line) of the first line outside it. No
+    hidden character; outside fences a plain line, a HEADING, or a one-line comment (the markers among them); raw HTML
+    starts outside comments only as PLACEHOLDERS; fences open unindented with a bare info, close with exactly the
+    three characters, and close before the end."""
+    fence, opened = None, None
+    for number, line in enumerate(text.split('\n'), 1):
+        if hidden(line):
+            return number, line
+        was, (fence, kind) = fence, fence_step(fence, line)
+        if was is None and fence:
+            opened = number, line
+        if kind == 'bad':
+            return number, line
+        if kind == 'out' and not COMMENT.fullmatch(line) and (
+                not (plain(line) or atx(line))
+                or any(not any(line.startswith(word, at.start()) for word in PLACEHOLDERS) for at in RAW_HTML.finditer(line))):
+            return number, line
+    return opened if fence else None
+
+
+def plain_change(old, new):
+    """D-186 (S1): why a defined file changed on the no-packet route goes to R3, or None. Base (old) and head (new) are
+    whole in the simple form, and every line the line diff adds or removes is plain without a raw HTML start."""
+    for version, text in (('base', old), ('head', new)):
+        found = simple(text)
+        if found:
+            return f'{version} の版の {found[0]} 行目 {found[1]!r} が単純な形でない（{PLAIN}）'
+    before, after = old.split('\n'), new.split('\n')
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        for version, lines, start in (('base', before[i1:i2], i1), ('head', after[j1:j2], j1)):
+            for number, line in enumerate(lines if tag != 'equal' else (), start + 1):
+                if not plain(line) or RAW_HTML.search(line):
+                    return f'{version} の {number} 行目 {line!r} は変えてよい行でない（{PLAIN}）'
+    return None
+
+
 def regions(path, text):
     """D-185 (S2): ({name: (headings, body)}, {headings: non-blank lines under them}) of a defined file, or a str
     naming the first broken marker. Every line-head marker counts, inside a code fence too (the safe side).
-    A heading here is one unindented line of `#`..`######`, a space and its text, without closing `#`s; any other
-    line Markdown reads as a heading (setext underline, closing `#`s, indent) stops, and the one level-1 heading
-    comes before the first level-2 one. A heading line counts in the bodies of the headings above it; a defined
-    heading column met twice stops (a region could move under a same-named twin)."""
+    A heading is a HEADING line outside fences (D-186 (S1): plain_change already holds both versions to the simple
+    form); the one level-1 heading comes before the first level-2 one. A heading line counts in the bodies of the
+    headings above it; a defined heading column met twice stops (a region could move under a same-named twin)."""
     found, bodies, stack, fence, name, start, body = {}, {}, (), None, None, (), []
     defined, seen, titles = {headings for file, headings, _ in PROTECTED.values() if file == path}, set(), 0
-    para = False  # the line before is a paragraph line, so a `=`/`-` line under it would make a setext heading
     for line in text.splitlines(keepends=True):
         bare = line.rstrip()
         if bare.startswith(('<!-- protected', '<!-- /protected')):
@@ -326,21 +425,14 @@ def regions(path, text):
                     return f'印が定義の file・節の外（{name}）'
         elif name:
             body.append(line)
-        heading = HEADING.fullmatch(bare)
-        if fence is None and (re.match(r' {0,3}#{1,6}(?:[ \t]|$)', bare) and not heading
-                              or para and re.fullmatch(r' {0,3}(=+|-+)', bare)):
-            return f'見出しの書き方が違う（{bare}）'
-        para = False
-        if fence is None and re.match(r'(```|~~~)', line):
-            fence = line[:3]
-        elif fence and line.startswith(fence):
-            fence = None
-        elif fence is None and heading and len(heading[1]) == 1:
+        fence, kind = fence_step(fence, line.rstrip('\n'))
+        heading = kind == 'out' and atx(line.rstrip('\n'))
+        if heading and len(heading[1]) == 1:
             titles += 1
             if titles > 1 or stack:
                 return f'見出し 1 は最初の見出し 2 より前に 1 つだけ（{bare}）'
             continue
-        elif fence is None and heading:
+        elif heading:
             stack = tuple(h for h in stack if len(h) - len(h.lstrip('#')) < len(heading[1])) + (bare,)
             if stack in defined and stack in seen:
                 return f'定義の見出しが 2 つ以上（{" > ".join(stack)}）'
@@ -348,14 +440,25 @@ def regions(path, text):
             for depth in range(1, len(stack)):
                 bodies.setdefault(stack[:depth], []).append(bare)
             continue
-        elif fence is None and bare and not bare.startswith('<!-- '):
-            para = True
         if bare:
             for depth in range(1, len(stack) + 1):
                 bodies.setdefault(stack[:depth], []).append(bare)
     if name:
         return f'終わりの印が欠ける（{name}）'
     return found, bodies
+
+
+def front(text):
+    """D-186 (S4b): the head (frontmatter) of a skill or command file, by its characters: None when the file does not
+    start with `---`; the text from the opening `---` line to the first `---` after it when that `---` is a whole
+    line; False when the bounds are unclear (a BOM, a first line longer than `---`, the first `---` after it inside a
+    value or indented, no close). Claude Code ends the head at the first `---` anywhere, so unclear bounds go to R3."""
+    if not text.startswith(('---', '\ufeff')):
+        return None
+    end = text.find('---', 4)
+    if not text.startswith('---\n') or end < 0 or text[end - 1] != '\n' or text[end + 3:end + 4] not in ('', '\n'):
+        return False
+    return text[:end + 3]
 
 
 def protected_change(path, old, new):
@@ -569,6 +672,22 @@ def workflow_scope(env_base, names):
     return origin, [(path, packet_form(path, origin)) for path in active_packets(origin, names)]
 
 
+def added_packets(items):
+    """D-145 (5): the active packets among a PR's files, the dated packets it adds, renames or copies to (the base tree
+    has none of them). Gate.requirements and Gate.prepush both read them here."""
+    return {item['filename'] for item in items
+            if item['status'] in ('added', 'renamed', 'copied') and PACKET.fullmatch(item['filename'])}
+
+
+def body_line(pr):
+    """R2N5: (line, risk, 要|不要) of the PR body's single Risk line outside HTML comments and fences."""
+    lines = [line.strip() for line in markdown(pr.get('body') or '').replace('\r', '').splitlines()
+             if line.strip().startswith('Risk:')]
+    require(len(lines) == 1 and BODY_RISK.fullmatch(lines[0]),
+            f'PR body needs exactly one line `Risk: R<0|1|2>（目視: 要|不要）` (found {len(lines)})')
+    return (lines[0], *BODY_RISK.fullmatch(lines[0]).groups())
+
+
 class Gate:
     docs_commits = ()  # lane docs commits the last sync_merges(docs=True) walked over (D-145 (6) C)
     # D-154, set by the reuse route (hands=True) only and always replaced, never added to in place:
@@ -614,9 +733,6 @@ class Gate:
         # GitHub lists at most 3000 files per PR; at the cap the diff may be truncated.
         require(0 < len(items) < 3000, 'PR diff unavailable or truncated')
         paths = [path for item in items for path in (item['filename'], item.get('previous_filename', item['filename']))]
-        # D-185 (S2): one path reads as one line; the classifier and the protected checks read paths line by line.
-        broken = sorted({path for path in paths if path.splitlines() != [path]})
-        require(not broken, f'1 行として読めない path {", ".join(map(repr, broken))}。R3 の packet で起票する')
         # Use current main, not the PR's classifier, to determine review requirements.
         classifier = self.contents('scripts/ci/classify-changes.sh', base)
         flags = classify(classifier, paths)
@@ -624,14 +740,12 @@ class Gate:
         self.migration = any(MIGRATION.fullmatch(path) for path in paths)
         # D-145 (5): the PR binds to the active packets it adds (absent from the base tree), never to merged
         # packets it edits; a packet leaves docs/plans only by moving to the same-named archive.
-        active, leaving, moves, removed, written = set(), set(), set(), set(), set()
+        active, leaving, moves, removed, written = added_packets(items), set(), set(), set(), set()
         for item in items:
             status, name = item['status'], item['filename']
             require(status in ('added','removed','modified','renamed','copied','changed','unchanged'), f'unknown PR file status: {status}', 2)
             if status == 'removed':
                 removed.add(name)
-            elif status in ('added', 'renamed', 'copied') and PACKET.fullmatch(name):
-                active.add(name)
             if status in ('added', 'modified'):
                 written.add(name)
             if status == 'renamed':
@@ -670,6 +784,7 @@ class Gate:
                             (item['filename'], item.get('previous_filename') if item['status'] == 'renamed' else None)
                             if name in DEFINED})
             require(not moved, f'{route}: 印を持つ file の削除・rename・追加 {", ".join(moved)}。R3 の packet で起票する')
+            self.protected(items, head, base, route)  # D-186 (S3): the R3 refusal comes before the R2 ones
             # D-185 (S3): R0/R1 take harness docs only; check code (set_full_areas) and other workflow files go to R2.
             if self.args.risk != 'R2':
                 # Each path alone: a rule doc next to a Rust file is no check code. ponytail: one classifier process
@@ -687,7 +802,6 @@ class Gate:
                 archive = 'docs/archive/plans/' + Path(packet).name
                 require((packet, archive) in moves or (packet in removed and archive in written),
                         'packet leaving docs/plans must move to docs/archive/plans in this PR')
-            self.protected(items, head, base, route)
             result = dict(risk=self.args.risk, plan_commit=None, amendments=[], minimum=1 if self.args.risk == 'R2' else 0,
                           manual=self.args.manual == 'required', r4=False)
         if self.args.packet:  # D-185 (S3): the no-packet R2 keeps its one review whatever the classifier says
@@ -697,8 +811,10 @@ class Gate:
 
     def protected(self, items, head, base, route):
         """D-185 (S2): with the head tree read first, stop on a case-only twin of an added path or of its parent
-        directories, on a changed defined file that is not a regular file, and on a changed protected region.
-        Only the changed defined files are read, at base and head."""
+        directories, on a changed defined file that is not a regular file, on any changed path the head tree holds as
+        a symlink or gitlink (D-186 (S4b)), on a defined file changed outside the plain form (D-186 (S1)), on a changed
+        protected region, and on a changed head of a skill or command file (D-186 (S4b)). Only the changed defined,
+        skill and command files are read, at base and head."""
         where = f'head の git tree@{head}'
         try:
             value = api(f'{self.endpoint}/git/trees/{head}?recursive=1')
@@ -721,12 +837,37 @@ class Gate:
         changed = sorted({item['filename'] for item in items if item['filename'] in DEFINED})
         odd = [path for path in changed if modes.get(path) != '100644']
         require(not odd, f'{route}: 印を持つ file が普通の file（mode 100644）でない {", ".join(odd)}。R3 の packet で起票する')
+        # D-186 (S4b): only a regular file goes on, wherever it stands; a symlink or gitlink reads its target outside the
+        # parent tree. A changed path the head keeps must be a regular file; a previous path is checked when it stays
+        # as a non-directory (a directory there means the file left; its changed files are checked by their own names).
+        kept = {item['filename'] for item in items if item['status'] != 'removed'}
+        kept |= {item['previous_filename'] for item in items if modes.get(item.get('previous_filename'), '040000') != '040000'}
+        irregular = sorted(name for name in kept if modes.get(name) not in ('100644', '100755'))
+        require(not irregular, f'{route}: 普通の file（mode 100644・100755）でない {", ".join(irregular)}。'
+                'symlink・gitlink の追加・付け替えほかは R3 の packet で起票する')
         for path in changed:
-            reason = protected_change(path, self.defined_text(path, base), self.defined_text(path, head))
+            old, new = self.text_at(path, base), self.text_at(path, head)
+            # D-186 (S1): a base behind main shows main's lines as changed, so the sync hint follows here too.
+            line = plain_change(old, new)
+            require(not line, f'{route}: 保護の範囲 {path} の {line}。R3 の packet で起票する。{SYNC}')
+            reason = protected_change(path, old, new)
             require(not reason, f'{route}: 保護の範囲 {path} の{reason}。R3 の packet で起票する'
                     + (f'。{SYNC}' if reason and reason.startswith(BODY) else ''))
+        for item in items:
+            path, status = item['filename'], item['status']
+            if status in ('removed', 'unchanged') or not HEADED.fullmatch(path):
+                continue
+            new = front(self.text_at(path, head))
+            if status in ('modified', 'changed'):
+                old = front(self.text_at(path, base))
+                why = '頭の区切りが曖昧' if new is False or old is False else '頭が base と違う' if old != new else None
+            else:  # added, or the new path of a rename or a copy: whatever it was before
+                why = '頭の区切りが曖昧' if new is False else '頭に許さない行' if new and (
+                    hidden(new) or not all(HEAD_LINE.fullmatch(line) for line in new.split('\n')[1:-1])) else None
+            require(not why, f'{route}: {path} の{why}（skill・command の頭は name・description・version の 1 行の値だけ）'
+                    '。R3 の packet で起票する' + (f'。{SYNC}' if why == '頭が base と違う' else ''))
 
-    def defined_text(self, path, ref):
+    def text_at(self, path, ref):
         try:
             return self.contents(path, ref)
         except GateError as error:
@@ -734,14 +875,10 @@ class Gate:
 
     def body_risk(self, pr):
         """R2N5: the PR body's single Risk line must say what --risk and --manual say."""
-        lines = [line.strip() for line in markdown(pr.get('body') or '').replace('\r', '').splitlines()
-                 if line.strip().startswith('Risk:')]
-        require(len(lines) == 1 and BODY_RISK.fullmatch(lines[0]),
-                f'PR body needs exactly one line `Risk: R<0|1|2>（目視: 要|不要）` (found {len(lines)})')
-        risk, seen = BODY_RISK.fullmatch(lines[0]).groups()
+        line, risk, seen = body_line(pr)
         manual = 'required' if seen == '要' else 'not-required'
         require((risk, manual) == (self.args.risk, self.args.manual),
-                f'PR body says {lines[0]} but the helper was given --risk {self.args.risk} --manual {self.args.manual}')
+                f'PR body says {line} but the helper was given --risk {self.args.risk} --manual {self.args.manual}')
 
     def packet_form(self, path, base, head):
         """D-145 (4) on the PR's own history: the form of the packet's first add after the base."""
@@ -846,8 +983,8 @@ class Gate:
         bases = git('merge-base', '--all', first, second).split()
         require(len(bases) == 1, f'merge {commit} has an ambiguous merge-base ({len(bases)} bases)')
         _, output = git('-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--name-only', '-z',
-                        first, second, status=True)
-        fields = [field for field in output.partition('\0\0')[0].split('\0') if field]
+                        first, second, binary=True, status=True)
+        fields = [field.decode() for field in output.partition(b'\0\0')[0].split(b'\0') if field]  # bytes, as in changed
         require(fields and SHA.fullmatch(fields[0]), 'command failed: git merge-tree (no tree)', 2)
         paths = changed(fields[0], commit) | set(fields[1:])
         if UNION in paths:
@@ -1257,6 +1394,49 @@ class Gate:
         require(self.server_record()['record'] == record, 'record read-back mismatch')
         return dict(recorded=args.kind,outcome=args.outcome,next='fresh capture before next record')
 
+    def prepush(self):
+        """D-186 (S5), called by scripts/pre-push.sh: stop a push over the remote head H of an open PR when the owner
+        reported a review of H (an issue comment line REVIEWED_HEAD=H, normalized like report_head) on a lane with
+        review (an active packet whose Plan Commit is a SHA, or no active packet and the PR body's Risk R2) and the
+        record holds no audit of H (broad at H with an audit, or an audited closure at H). Fails closed."""
+        head = sha(self.args.remote_head)
+        # D-186 (S5): any base is read here (a stacked lane's PR passes without a report); Gate.pr's conditions
+        # (base main, this repository) come at the record step, the only one that needs them.
+        pr = api(f'{self.endpoint}/pulls/{self.args.pr}')
+        require(pr['head']['sha'] == head, f'remote の head が動いた（PR の head {pr["head"]["sha"]}、push の前の remote'
+                f' {head}）。git fetch して再実行する')
+        pages = api(f'{self.endpoint}/issues/{self.args.pr}/comments?per_page=100', pages=True)
+        reports = [item['html_url'] for page in pages for item in page if item['user']['login'] == OWNER
+                   and any(line.strip() == f'REVIEWED_HEAD={head}' for line in (item.get('body') or '').splitlines())]
+        if not reports:
+            return dict(review_reports=0)
+        require(try_git('cat-file', '-e', f'{head}^{{commit}}') is not None, f'remote の head {head} が手元に無い。git fetch して再実行する')
+        files = [item for page in api(f'{self.endpoint}/pulls/{self.args.pr}/files?per_page=100', pages=True) for item in page]
+        require(0 < len(files) < 3000, 'PR diff unavailable or truncated', 2)
+        active = sorted(added_packets(files))
+        require(len(active) < 2, f'active な packet が 2 つ以上（{", ".join(active)}）。1 つの PR の packet は 1 つ'
+                '（Gate.requirements と同じ）')
+        if active:
+            if parse_packet(self.contents(active[0], head))['plan_commit'] == 'pending':
+                return dict(review_reports=len(reports), lane='Plan Gate')
+        else:
+            if body_line(pr)[1] != 'R2':
+                return dict(review_reports=len(reports), lane='no review')
+        step = (f'H={head} の review の報告（{", ".join(reports)}）の監査を record してから push する: origin が GitHub の'
+                f' repository の clean な checkout（例: 別の dir に git clone https://github.com/{REPO}.git して'
+                f' git checkout --detach {head}。helper が PR の base と違えば base の版の helper）で capture・record し、'
+                '元の checkout から push し直す（docs/agent-guidance/merge-evidence.md の record の段）')
+        require(self.same_pr(pr, self.pr()), 'PR の head・base が読む間に動いた。git fetch して再実行する')
+        try:
+            server = self.server_record()
+        except (GateError, ValueError, KeyError, TypeError) as error:
+            raise GateError(f'record を読めない（{error}）。{step}') from None
+        review = server['record']['review'] if server else {}
+        broad, closure = review.get('broad'), review.get('closure')
+        require(broad and broad['head'] == head and broad['audits'] or closure and closure['head'] == head
+                and 'audit' in closure, f'record に H の監査が無い。{step}')
+        return dict(review_reports=len(reports), recorded=head)
+
     def mutate(self, action):
         snap, pr=self.snapshot()
         require(not pr.get('merged'), 'PR already merged')
@@ -1293,7 +1473,7 @@ def report_head(path):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('status','capture','record','ready','merge'))
+    parser.add_argument('action',choices=('status','capture','record','ready','merge','prepush'))
     parser.add_argument('--pr',type=int,required=True)
     parser.add_argument('--repo',default=REPO)
     parser.add_argument('--packet',action='append')
@@ -1312,6 +1492,7 @@ def main():
     parser.add_argument('--pr-reviews',type=int)
     parser.add_argument('--reuse-from')
     parser.add_argument('--reuse-approval')
+    parser.add_argument('--remote-head',help='prepush: the remote head of the pushed branch (D-186 (S5))')
     args=parser.parse_args()
     try:
         require(args.pr > 0, 'PR number must be positive', 2)

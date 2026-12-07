@@ -95,10 +95,12 @@ if [[ "$REMOTE_URL" == *github.com* ]]; then
         [[ "${PUSH_REMOTE_REFS[$index]}" == refs/heads/* ]] || continue
         branch="${PUSH_REMOTE_REFS[$index]#refs/heads/}"
 
-        if ! pr_draft="$(gh pr list --head "$branch" --state open --json isDraft --jq 'if length == 0 then empty else .[0].isDraft end')"; then
+        if ! pr_state="$(gh pr list --head "$branch" --state open --json isDraft,number --jq 'if length == 0 then empty else "\(.[0].isDraft) \(.[0].number)" end')"; then
             echo "[pre-push] GitHub PR state lookup failed for $branch; blocking safely." >&2
             fail_gate ready-state-lookup
         fi
+        pr_draft="${pr_state%% *}"
+        pr_number="${pr_state#* }"
 
         case "$pr_draft" in
             false)
@@ -112,6 +114,15 @@ if [[ "$REMOTE_URL" == *github.com* ]]; then
                 fail_gate ready-state-lookup
                 ;;
         esac
+
+        # D-186 (S5): a review report on the remote head is recorded before a push moves the head past it.
+        remote_oid="${PUSH_REMOTE_OIDS[$index]}"
+        if [[ "$pr_draft" == true && "$remote_oid" != "$zero_sha" ]]; then
+            if ! python3 "$REPO_ROOT/scripts/pr-gate.py" prepush --pr "$pr_number" --remote-head "$remote_oid" > /dev/null; then
+                echo "[pre-push] Review record check failed for $branch (PR #$pr_number); see the message above." >&2
+                fail_gate review-record
+            fi
+        fi
 
         # SPEC-WF-HARNESS5-D6: an open PR wins; only a branch with no open PR is checked for a merged one.
         if [[ -z "$pr_draft" ]]; then
