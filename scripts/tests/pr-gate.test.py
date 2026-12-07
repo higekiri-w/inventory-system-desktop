@@ -428,6 +428,16 @@ class CodeFree(SyncCase):
         self.assertEqual(self.code({'weird/x.bin':'?\n'}),['weird/x.bin'])
         # The second sync adds a control path; the union over both merges names both.
         self.assertEqual(self.code({'scripts/pr-gate.py':'#\n','docs/c.md':'c\n'}),['scripts/pr-gate.py','weird/x.bin'])
+    def test_path_must_read_as_one_line_on_reuse(self):
+        # AC5 (D-186 S2): the sync reuse route classifies main-side paths too; a path that is not one line is a verdict
+        # (exit 1) naming the fix, never wrapped as `reuse undecidable`.
+        self.repo.main({'docs/a\nb.md':'x\n'});self.repo.sync()
+        for hands in (False,True):
+            with self.subTest(hands=hands),self.assertRaises(g.GateError) as caught:
+                self.gate.reusable(self.repo.source,self.head(),self.repo.base,hands=hands)
+            self.assertEqual(caught.exception.code,1)
+            self.assertIn("1 行として読めない path 'docs/a\\nb.md'。path の名を 1 行で読める名に直す",str(caught.exception))
+            self.assertNotIn('reuse undecidable',str(caught.exception))
     def test_code_free_rename_both_sides(self):
         self.repo.git('switch','-q','main');self.repo.move('src/x.ts','docs/x.md');self.repo.git('commit','-qm','move')
         self.repo.base=self.head();self.repo.git('switch','-q','lane');self.repo.sync()
@@ -1390,10 +1400,14 @@ AGENTS_TEXT=(ROOT/'AGENTS.md').read_text();WF='docs/DEV_WORKFLOW.md';WF_TEXT=(RO
 ROUTE='R3 の packet で起票する';RETRY='再実行し、続くなら取得の原因を直す';SYNC_HINT='main を取り込んでいなければ先に同期する'
 def region(text,name):
     start=text.index(f'<!-- protected:{name} -->\n');return text[start:text.index('<!-- /protected -->\n',start)+len('<!-- /protected -->\n')]
+# D-186 (S1): one plain sentence added under the level-1 heading, before the first level-2 heading.
+def plain_edit(text):return text.replace('\n## ','\n足した文。\n\n## ',1)
+ENTRY='は変えてよい行でない（変えてよい行は普通の文・表の行・list の項目・空行で、生 HTML を含まない）'
+NOT_SIMPLE='が単純な形でない（'
 
 class Protected(unittest.TestCase):
     """AC1..AC4 / D-185 (S2, S3): the no-packet route against the protected scope, through the CLI and the fake gh."""
-    tearDown=CLI.tearDown;save=CLI.save;load=CLI.load;run_cli=CLI.run_cli
+    tearDown=CLI.tearDown;save=CLI.save;load=CLI.load;run_cli=CLI.run_cli;packet_text=CLI.__dict__['packet_text']
     def setUp(self):
         CLI.setUp(self)
         self.base=self.head;self.git('commit','--allow-empty','-qm','head');self.head=self.git('rev-parse','HEAD')
@@ -1411,6 +1425,18 @@ class Protected(unittest.TestCase):
         error=self.case(risk,files,expected=1,**kw)
         for text in (*texts,route):self.assertIn(text,error)
         return error
+    def entry(self,path,head,base,line,version='head',risk='R1'):
+        """D-186 (S1): the entrance stop names the version, the line number and text, the plain forms and the sync hint."""
+        error=self.stops(risk,[('modified',path)],head={path:head},base={path:base})
+        number=[base,head][version=='head'].split('\n').index(line)+1
+        self.assertIn(f'{path} の {version} の {number} 行目 {line!r} {ENTRY}。{ROUTE}。{SYNC_HINT}',error)
+        return error
+    def later(self,path,text,reason,sync=False,files=None):
+        """D-186 (S1): a later check, on base and head that carry the same anomaly with one plain sentence changed."""
+        self.assertIsNone(g.simple(text))
+        error=self.stops('R1',files or [('modified',path)],reason,head={path:plain_edit(text)},base={path:text})
+        (self.assertIn if sync else self.assertNotIn)(SYNC_HINT,error)
+        self.assertNotIn(ENTRY,error)
     def minimum(self,risk,files,**kw):
         self.assertEqual(self.case(risk,files,**kw)['blockers'],['workflow record missing'] if risk=='R2' else [])
         return json.loads(Path(self.case(risk,files,action='capture',**kw)['capture']).read_text())['requirements']['minimum']
@@ -1419,7 +1445,8 @@ class Protected(unittest.TestCase):
         # AC1: harness docs outside the protected scope pass R1, a defined file changed outside its markers included.
         head=AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n足した文。\n',1)
         files=[('modified','AGENTS.md'),('modified','docs/templates/plan-packet.md'),('added','.claude/commands/new.md')]
-        self.assertEqual(self.minimum('R1',files,head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT}),0)
+        heads={'AGENTS.md':head,'.claude/commands/new.md':'本文だけの command。\n'}  # D-186 (S4b): a new command's head is read
+        self.assertEqual(self.minimum('R1',files,head=heads,base={'AGENTS.md':AGENTS_TEXT}),0)
     def test_protected_region_body_change_stops(self):
         # AC2: a changed body inside the markers stops every no-packet Risk; the reason names the file and the name.
         head=AGENTS_TEXT.replace('- 小さく、確認可能な変更を優先する。','- 大きな変更でもよい。',1)
@@ -1429,9 +1456,11 @@ class Protected(unittest.TestCase):
                 # Gated Amendment 2: the sync hint follows the R3 refusal (a base behind main shows main's R3 change).
                 self.assertIn(ROUTE+'。'+SYNC_HINT,error)
         self.stops('R2',[('modified',WF)],WF,'（fail-closed）',SYNC_HINT,head={WF:WF_TEXT.replace('- Fail-closed:','- Fail-open:',1)},base={WF:WF_TEXT})
-        # Only a changed body says it: a broken marker is no sync matter.
-        self.assertNotIn(SYNC_HINT,self.stops('R1',[('modified','AGENTS.md')],'印の形か対が崩れた',
-                                         head={'AGENTS.md':AGENTS_TEXT.replace('<!-- protected:safety -->\n','',1)},base={'AGENTS.md':AGENTS_TEXT}))
+        # D-186 (S1): removing the start marker stops at the entrance (the marker line is no plain line), sync hint included;
+        # the later check still names a broken marker without the sync hint (a broken marker is no sync matter).
+        broken=AGENTS_TEXT.replace('<!-- protected:safety -->\n','',1)
+        self.entry('AGENTS.md',broken,AGENTS_TEXT,'<!-- protected:safety -->',version='base')
+        self.later('AGENTS.md',broken,'印の形か対が崩れた')
     def test_new_protected_regions_body_change_stops(self):
         # AC2 (Gated Amendment 2): the first plan review count, the Final Review count and the L3 section, one at a time.
         for name,old,new in (('plan-review-count','計画の review は独立の 2 本','計画の review は独立の 1 本'),
@@ -1458,48 +1487,60 @@ class Protected(unittest.TestCase):
                ('unknown name',AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n<!-- protected:made-up -->\n- x\n'+last,1),'定義に無い名の印（made-up）'),
                ('malformed',AGENTS_TEXT.replace('## Session Start\n','## Session Start\n\n<!-- protected:x-->\n',1),'印の形か対が崩れた')]
         for name,head,reason in cases:
-            with self.subTest(case=name):self.stops('R1',[('modified','AGENTS.md')],reason,head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+            with self.subTest(case=name):
+                # D-186 (S1): a marker line changed stops at the entrance; the later check sees the anomaly in both versions.
+                error=self.stops('R1',[('modified','AGENTS.md')],SYNC_HINT,head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+                self.assertIn('<!-- ',error);self.assertTrue(ENTRY in error or NOT_SIMPLE in error,error)
+                self.assertIn(reason,g.protected_change('AGENTS.md',head,head))
+                if name!='malformed':self.later('AGENTS.md',head,reason)
+                else:self.assertIsNotNone(g.simple(head))  # `<!-- protected:x-->` is no one-line comment: not simple
     def test_protected_marker_moved_section_or_new_file_stops(self):
         # AC2: a region moved whole keeps its body, so only its place stops it (another section, another file).
+        # D-186 (S1): each move changes marker or heading lines, so it stops at the entrance with the sync hint; the
+        # later checks (place, missing, twin column, level-1 place) see the same anomaly in base and head.
         block=region(WF_TEXT,'fail-closed');without=WF_TEXT.replace(block,'',1)
         moved=without.replace('## Review Rules\n\n','## Review Rules\n\n'+block,1)
-        self.stops('R1',[('modified',WF)],'印が定義の file・節の外（fail-closed）',head={WF:moved},base={WF:WF_TEXT})
-        self.stops('R1',[('modified',WF),('modified','docs/code_review.md')],'印が欠ける（fail-closed）',
+        self.stops('R1',[('modified',WF)],ENTRY,SYNC_HINT,head={WF:moved},base={WF:WF_TEXT})
+        self.later(WF,moved,'印が定義の file・節の外（fail-closed）')
+        self.stops('R1',[('modified',WF),('modified','docs/code_review.md')],ENTRY,
                    head={WF:without,'docs/code_review.md':'# review\n\n## Rules\n\n'+block},base={WF:WF_TEXT,'docs/code_review.md':'# review\n'})
         self.assertEqual(self.fetched('docs/code_review.md'),0)
+        self.later(WF,without,'印が欠ける（fail-closed）',files=[('modified',WF),('modified','docs/code_review.md')])
+        self.assertEqual(self.fetched('docs/code_review.md'),0)
         agents=AGENTS_TEXT.replace('## Working Rules\n\n','## Working Rules\n\n'+block,1)
-        self.stops('R1',[('modified',WF),('modified','AGENTS.md')],'（fail-closed）',head={WF:without,'AGENTS.md':agents},base={WF:WF_TEXT,'AGENTS.md':AGENTS_TEXT})
+        self.stops('R1',[('modified',WF),('modified','AGENTS.md')],'AGENTS.md の head',ENTRY,head={WF:without,'AGENTS.md':agents},base={WF:WF_TEXT,'AGENTS.md':AGENTS_TEXT})
+        self.later('AGENTS.md',agents,'印が定義の file・節の外（fail-closed）')
         # Under a second heading of the same defined column, or below a second level-1 heading.
         twin=without+'\n## Workflow State\n\n以下は旧版の記録。\n\n'+block
-        self.stops('R1',[('modified',WF)],'定義の見出しが 2 つ以上（## Workflow State）',head={WF:twin},base={WF:WF_TEXT})
+        self.stops('R1',[('modified',WF)],ENTRY,SYNC_HINT,head={WF:twin},base={WF:WF_TEXT})
+        self.later(WF,twin,'定義の見出しが 2 つ以上（## Workflow State）')
         top=AGENTS_TEXT.replace('## Safety\n','# 廃止した規則（参考。効力なし）\n\n## Safety\n',1)
-        self.stops('R1',[('modified','AGENTS.md')],'見出し 1 は最初の見出し 2 より前に 1 つだけ',head={'AGENTS.md':top},base={'AGENTS.md':AGENTS_TEXT})
-    def test_heading_form_stops(self):
-        # AC2: a defined file takes one heading form (unindented `#`..`######`, a space, text, no closing `#`s) and
-        # its one level-1 heading before the first level-2 one; any other heading Markdown reads stops.
-        for name,path,text,line in (
-                ('setext level 1 before ## Safety','AGENTS.md',AGENTS_TEXT.replace('## Safety\n','廃止した規則\n===\n\n## Safety\n',1),'（===）'),
-                ('setext level 1 before ## L3',WF,WF_TEXT.replace('## L3\n','旧版の記録\n===\n\n## L3\n',1),'（===）'),
-                ('closing #s before the same-named section',WF,WF_TEXT.replace('## Review Rules\n','## Review Rules ##\n\n- x\n\n## Review Rules\n',1),'（## Review Rules ##）'),
-                ('indented heading',WF,WF_TEXT.replace('## L3\n','  ## L3\n',1),'（  ## L3）')):
-            with self.subTest(case=name):
-                self.stops('R1',[('modified',path)],'見出しの書き方が違う'+line,head={path:text},base={path:WF_TEXT if path==WF else AGENTS_TEXT})
+        self.entry('AGENTS.md',top,AGENTS_TEXT,'# 廃止した規則（参考。効力なし）')
+        self.later('AGENTS.md',top,'見出し 1 は最初の見出し 2 より前に 1 つだけ')
+    def test_level_one_heading_moved_stops(self):
+        # AC4 (from test_heading_form_stops): moving the level-1 heading changes heading lines (entrance); the later
+        # check still finds it below a level-2 heading when base and head both carry it there. The heading forms the
+        # removed branches stopped are cases of test_defined_file_changed_lines_must_be_plain and _not_simple_stops.
         moved=AGENTS_TEXT.replace('# AGENTS.md\n','',1).replace('## Safety\n','# AGENTS.md\n\n## Safety\n',1)
         self.assertNotEqual(moved,AGENTS_TEXT)
-        self.stops('R1',[('modified','AGENTS.md')],'見出し 1 は最初の見出し 2 より前に 1 つだけ（# AGENTS.md）',head={'AGENTS.md':moved},base={'AGENTS.md':AGENTS_TEXT})
+        self.stops('R1',[('modified','AGENTS.md')],ENTRY,SYNC_HINT,head={'AGENTS.md':moved},base={'AGENTS.md':AGENTS_TEXT})
+        self.later('AGENTS.md',moved,'見出し 1 は最初の見出し 2 より前に 1 つだけ（# AGENTS.md）')
     def test_section_marker_leading_or_trailing_line_stops(self):
         # AC2: a section name's pair must wrap the whole body of its heading, blank lines aside.
         for name,head,label in (('leading',AGENTS_TEXT.replace('## Safety\n\n','## Safety\n\n前の行。\n\n',1),'safety'),
                                 ('trailing',AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n後ろの行。\n\n## npm',1),'safety'),
                                 ('trailing at the file end',AGENTS_TEXT+'\n後ろの行。\n','npm-supply-chain'),
-                                ('trailing after ## L3',WF_TEXT.replace('<!-- /protected -->\n\n## Subagent Budget','<!-- /protected -->\n\n後ろの行。\n\n## Subagent Budget',1),'l3'),
-                                ('trailing heading only',AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n### 補足\n\n## npm',1),'safety')):
+                                ('trailing after ## L3',WF_TEXT.replace('<!-- /protected -->\n\n## Subagent Budget','<!-- /protected -->\n\n後ろの行。\n\n## Subagent Budget',1),'l3')):
             with self.subTest(case=name):
                 path,text=(WF,WF_TEXT) if label=='l3' else ('AGENTS.md',AGENTS_TEXT)
                 self.assertNotEqual(head,text)
                 self.stops('R1',[('modified',path)],f'印の対が節の本文全体を囲んでいない（{label}）',head={path:head},base={path:text})
-        # Control: a heading-only line in a section with no section name passes.
-        head=AGENTS_TEXT.replace('## Memory Model\n','## Memory Model\n\n### 補足\n',1)
+        # D-186 (S1): a trailing heading stops at the entrance; the later check sees it in both versions.
+        trailing=AGENTS_TEXT.replace('<!-- /protected -->\n\n## npm','<!-- /protected -->\n\n### 補足\n\n## npm',1)
+        self.entry('AGENTS.md',trailing,AGENTS_TEXT,'### 補足')
+        self.later('AGENTS.md',trailing,'印の対が節の本文全体を囲んでいない（safety）')
+        # Control: a plain sentence in a section with no section name passes (a heading there is AC1's stop).
+        head=AGENTS_TEXT.replace('## Memory Model\n','## Memory Model\n\n補足の文。\n',1)
         self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
     def test_item_marker_outside_text_same_section_passes(self):
         # AC2 control: plain text added next to an item's markers, in the same section, passes R1.
@@ -1554,7 +1595,8 @@ class Protected(unittest.TestCase):
     def test_case_only_variant_of_protected_path_stops(self):
         # AC2: an added path, or one of its parent directories, that differs from another head path only in case stops.
         known=[WF,'.claude/agents/reviewer.md']
-        for added in ('docs/dev_workflow.md','docs/dev_workflow.md/notes.md','.Claude/agents/x.md'):
+        # D-186 (S4): `.Claude/agents/x.md` is now a protected path in any case (test_nested_agent_config_paths_are_protected).
+        for added in ('docs/dev_workflow.md','docs/dev_workflow.md/notes.md','DOCS/notes.md'):
             with self.subTest(added=added):
                 tree=dict(truncated=False,tree=[dict(path=p,mode='100644',type='blob') for p in known+[added]])
                 self.stops('R1',[('added',added)],'大文字小文字だけ違う path を足す '+added,tree=tree)
@@ -1576,14 +1618,23 @@ class Protected(unittest.TestCase):
             for old,new in (('scripts/pr-gate.py','scripts/tests/gate_old.py'),('scripts/tests/gate_new.py','scripts/pr-gate.py')):
                 with self.subTest(risk=risk,rename=(old,new)):self.stops(risk,[('renamed',new,old)],'scripts/pr-gate.py')
     def test_path_must_read_as_one_line(self):
-        # AC2 (D-185 S2): a changed path (either side of a rename) that splits into lines stops before it is classified.
+        # AC5 (D-185 S2, D-186 S2): a changed path (either side of a rename) that splits into lines stops in classify, on
+        # every route, as a verdict (exit 1) that names the fix whatever the route.
+        fix='path の名を 1 行で読める名に直す'
+        cases=(([('added','.claude/rules/a\nb.md')],'.claude/rules/a\nb.md'),([('added','docs/a\rb.md')],'docs/a\rb.md'),
+               ([('added','docs/a\u2028b.md')],'docs/a\u2028b.md'),([('renamed','docs/new.md','docs/old\nname.md')],'docs/old\nname.md'))
         for risk in ('R0','R1','R2'):
-            for files,bad in (([('added','.claude/rules/a\nb.md')],'.claude/rules/a\nb.md'),
-                              ([('added','docs/a\rb.md')],'docs/a\rb.md'),
-                              ([('added','docs/a\u2028b.md')],'docs/a\u2028b.md'),
-                              ([('renamed','docs/new.md','docs/old\nname.md')],'docs/old\nname.md')):
-                with self.subTest(risk=risk,path=bad):self.stops(risk,files,'1 行として読めない path '+repr(bad))
+            for files,bad in cases:
+                with self.subTest(risk=risk,path=bad):self.stops(risk,files,'1 行として読めない path '+repr(bad),route=fix)
         self.assertEqual(self.case('R1',[('added','docs/a b.md')])['blockers'],[])
+        # The packet route.
+        packet,_=CLI.configure_packet(self)
+        for files,bad in cases:
+            with self.subTest(route='packet',path=bad):
+                self.load();self.state['files']=[dict(zip(('status','filename','previous_filename'),f)) for f in files]+[dict(filename=packet,status='added')]
+                self.save();error=self.run_cli('status','--packet',packet,expected=1)
+                for text in ('1 行として読めない path '+repr(bad),fix):self.assertIn(text,error)
+                self.assertNotIn(ROUTE,error)
     def test_nested_instruction_files_are_protected_paths(self):
         # AC2 (Gated Amendment 2, TD-1123 / TD-1124): instruction files below the root, the root CLAUDE.local.md,
         # every .claude/rules/ file and the .claude / .claude/rules a symlink may stand for, in any case.
@@ -1614,14 +1665,226 @@ class Protected(unittest.TestCase):
         # AC3: a workflow path that is not .md goes to R2; its .md neighbour stays on R1.
         for risk in ('R0','R1'):
             with self.subTest(risk=risk):self.stops(risk,[('added','.agents/skills/x/run.sh')],'.md でない',route='R2 で出す')
-        self.assertEqual(self.case('R1',[('added','.agents/skills/x/SKILL.md')])['blockers'],[])
+        # D-186 (S4b): the new SKILL.md's head is read; a plain head passes.
+        skill={'.agents/skills/x/SKILL.md':'---\nname: x\ndescription: x\n---\n本文。\n'}
+        self.assertEqual(self.case('R1',[('added','.agents/skills/x/SKILL.md')],head=skill)['blockers'],[])
     def test_r2_dev_workflow_inside_protected_stops_outside_passes(self):
         # AC4 (replaces the R2 refusal of docs/DEV_WORKFLOW.md by file name): inside the markers stops, outside passes with one review.
+        # D-186 (S1): line 107 holds `<packet>`, a raw HTML start, so it stops at the entrance; the later check is shown
+        # on line 108 inside the same markers, a plain sentence.
         inside=WF_TEXT.replace('`bash scripts/plan-approve.sh <packet>','`bash scripts/plan-approve.sh --skip <packet>',1)
         self.assertNotEqual(inside,WF_TEXT)
-        self.stops('R2',[('modified',WF)],'（plan-fixing）',head={WF:inside},base={WF:WF_TEXT})
+        line=next(l for l in WF_TEXT.split('\n') if 'plan-approve.sh <packet> <reviewer' in l)
+        self.entry(WF,inside,WF_TEXT,line,version='base',risk='R2')  # a rewritten line: its removed side comes first
+        later=WF_TEXT.replace('SHA は 40 桁の小文字 hex だけ、重複を拒む。','SHA は短縮でもよい。',1)
+        self.assertNotEqual(later,WF_TEXT)
+        self.stops('R2',[('modified',WF)],'印の範囲の本文が違う（plan-fixing）',SYNC_HINT,head={WF:later},base={WF:WF_TEXT})
         outside=WF_TEXT.replace('## Done Definition\n\n','## Done Definition\n\n- 足した項目。\n',1)
         self.assertEqual(self.minimum('R2',[('modified',WF)],head={WF:outside},base={WF:WF_TEXT}),1)
+    def s1_stop(self,risk,path,base,head,line,version='head',simple=False,number=None):
+        """D-186 (S1): a changed defined file stops with the version, line number and text, plain forms, R3 and sync."""
+        error=self.stops(risk,[('modified',path)],SYNC_HINT,head={path:head},base={path:base})
+        number=number or (head if version=='head' else base).split('\n').index(line)+1
+        self.assertIn(f'{path} の {version} の{"版の" if simple else ""} {number} 行目 {line!r} '
+                      f'{NOT_SIMPLE if simple else ENTRY}',error)
+        self.assertIn('普通の文・表の行・list の項目・空行',error)
+        return error
+    def test_defined_file_changed_lines_must_be_plain(self):
+        # AC1 (D-186 S1): each block start of the S1 table, list markers before it included, raw HTML starts, link
+        # reference definitions, format characters and comment ends, added before `## Memory Model` of AGENTS.md
+        # (outside every marker), stop R0, R1 and R2 at the entrance. (case, inserted text, first line out, not simple)
+        at='## Memory Model\n'
+        cases=(('ATX heading','## 補足',None),('parent heading twin','## Working Rules',None),
+               ('setext = (from test_heading_form_stops)','廃止した規則\n===','==='),
+               ('setext -','廃止した規則\n---','---'),('closing #s','## 補足 ##',None),
+               ('indented heading 1',' ## 補足',None),('indented heading 3','   ## 補足',None),
+               ('bare #','#',None),('# and tab','#\t補足',None),
+               ('HTML block','<div>',None),('fence','```\nx\n```','```'),('tilde fence','~~~\nx\n~~~','~~~'),
+               ('---','---',None),('===','===',None),('-','-',None),('+','+',None),('2.','2.',None),
+               ('- # x','- # x',None),('-  # x','-  # x',None),('- tab # x','- \t# x',None),
+               ('1.   ## x','1.   ## x',None),('-   fence','-   ```',None),('-  div','-  <div>',None),
+               ('tab indent','\tx',None),('4-space indent','    x',None),
+               ('link reference','[x]: y',None),('footnote','[^x]: y',None),
+               ('two-line label','[label\ncontinued]: /new','continued]: /new'),('escaped ] label','[a\\]b]: y',None),
+               ('list code (5 spaces)','-     x',None),('U+2028','a\u2028b',None),('U+200B first','\u200bx',None),
+               ('comment open','文 <!-- x',None),('comment close','文 --> x',None),
+               ('1. ---','1. ---',None),('+ ***','+ ***',None),('- - -','- - -',None),('- ===','- ===',None),
+               ('body -','-x',None),('body _','_x',None),('body =','=x',None),('body >','> x',None),
+               ('body ~','~x',None),('body <','<x',None),('body #','#x',None),('one *','*x',None),
+               ('1.','1.',None),('- 1.','- 1.',None),('1.  x','1.  x',None),
+               ('details mid-line','文 <details>',None),('closing details','文 </details>',None),
+               ('tag in a code span','文 `<sup>`',None),('placeholder in a plain line','文 `<packet>`',None))
+        for name,text,line in cases:
+            head=AGENTS_TEXT.replace(at,text+'\n\n'+at,1)
+            number=AGENTS_TEXT[:AGENTS_TEXT.index(at)].count('\n')+text.split('\n').index(line or text)+1
+            for risk in ('R0','R1','R2'):
+                with self.subTest(case=name,risk=risk):
+                    self.s1_stop(risk,'AGENTS.md',AGENTS_TEXT,head,line or text,simple=g.simple(head) is not None,number=number)
+        # Rewriting or removing a heading line (a defined heading's name included), each version named.
+        for name,head,line,version in (('heading rewritten',AGENTS_TEXT.replace(at,'## Memory Model（改）\n',1),at[:-1],'base'),
+                                       ('heading removed',AGENTS_TEXT.replace(at,'',1),at[:-1],'base'),
+                                       ('defined heading renamed',AGENTS_TEXT.replace('## Safety\n','## 安全\n',1),'## Safety','base')):
+            for risk in ('R0','R1','R2'):
+                with self.subTest(case=name,risk=risk):self.s1_stop(risk,'AGENTS.md',AGENTS_TEXT,head,line,version=version)
+    def test_known_markdown_bypasses_stop(self):
+        # AC1 (D-186 S1): the bypasses PR #336's rulings (issuecomment-7485383760, 7486408356) and PR #337's plan reviews
+        # named, one at a time; most leave every marker check passing (protected_change is None) yet move a section.
+        safety='## Safety\n';rules='## Review Rules\n'
+        region_end=AGENTS_TEXT.index('<!-- /protected -->\n',AGENTS_TEXT.index(safety))
+        cases=(('HTML h1 (Sol P2-1)','AGENTS.md',AGENTS_TEXT.replace(safety,'<h1>旧規則</h1>\n\n'+safety,1)),
+               ('fence opened before a heading (Sol P2-1, Fable)','AGENTS.md',AGENTS_TEXT.replace(safety,'```text\n'+safety,1)),
+               ('multi-line comment (Sol P2-1)','AGENTS.md',AGENTS_TEXT.replace(safety,'<!--\n'+safety,1)),
+               ('emphasis twin (Sol P2-2)',WF,WF_TEXT+'\n## **Review Rules**\n\n文。\n'),
+               ('entity twin (Sol P2-2)',WF,WF_TEXT+'\n## Review&#32;Rules\n\n文。\n'),
+               ('full-width space line (Fable)','AGENTS.md',AGENTS_TEXT.replace(safety,'\u3000\n'+safety,1)),
+               ('unclosed comment (Fable)','AGENTS.md',AGENTS_TEXT.replace(safety,'文 <!--\n\n'+safety,1)),
+               ('div (Fable)','AGENTS.md',AGENTS_TEXT.replace(safety,'<div>\n\n'+safety,1)),
+               ('fence indented by one space (Fable)','AGENTS.md',AGENTS_TEXT.replace(safety,' ```\n'+safety,1)),
+               ('heading renamed (Fable, broad redo)',WF,WF_TEXT.replace(rules,'## Review Rules（参考）\n',1)),
+               ('parent heading twin (Fable, broad redo)',WF,WF_TEXT.replace(rules,'## Workflow State\n\n'+rules,1)),
+               ('setext underline','AGENTS.md',AGENTS_TEXT.replace(safety,'廃止した規則\n===\n\n'+safety,1)),
+               ('closing #s twin',WF,WF_TEXT.replace(rules,'## Review Rules ##\n\n- x\n\n'+rules,1)),
+               ('details around a heading (#337 round 1)','AGENTS.md',
+                AGENTS_TEXT[:region_end].replace(safety,'文 <details>\n\n'+safety,1)+'<!-- /protected -->\n\n文 </details>\n'
+                +AGENTS_TEXT[region_end+len('<!-- /protected -->\n'):]))
+        for name,path,head in cases:
+            base=AGENTS_TEXT if path=='AGENTS.md' else WF_TEXT
+            with self.subTest(case=name):
+                self.assertNotEqual(head,base)
+                error=self.stops('R1',[('modified',path)],SYNC_HINT,head={path:head},base={path:base})
+                self.assertTrue(ENTRY in error or NOT_SIMPLE in error,error)
+        # Unchanged lines that read differently after an edit: a tag in a code span (#337 round 2), comments the HTML
+        # reader closes mid-line (#337 round 3), held in both versions while one sentence changes.
+        for name,line in (('tag in a code span','文 `<sup>` と `x'),('comment closed by <!-->','<!--> VISIBLE -->'),
+                          ('comment closed by --!>','<!-- note --!> VISIBLE -->')):
+            with self.subTest(case=name):
+                text=AGENTS_TEXT.replace(safety,line+'\n\n'+safety,1)
+                self.s1_stop('R1','AGENTS.md',text,plain_edit(text),line,version='base',simple=True)
+    def test_defined_file_plain_changes_pass(self):
+        # AC2 (D-186 S1): outside the markers, plain sentences, table rows (the delimiter row included), list items (nested
+        # by 2..3), `**`, a code span, a link, `(` and blank lines may be added, removed or rewritten on R1.
+        at='## Memory Model\n';intro=AGENTS_TEXT.split('\n')[2]
+        self.assertTrue(intro.startswith('Inventory-system は'),intro)
+        added='\n'.join(('足した文。','| 列 | 値 |','|---|---|','| a | 1 |','- 項目','  - 入れ子','   - 入れ子 3','1. 番号',
+                          '- 1) 番号の項目','**強調** の文','`code` の文','[link](x) の文','(括弧) の文','２つ目','',''))
+        for name,head in (('added',AGENTS_TEXT.replace(at,added+'\n'+at,1)),
+                          ('rewritten',AGENTS_TEXT.replace(intro,'Inventory-system は単店舗の在庫管理アプリ。',1)),
+                          ('removed',AGENTS_TEXT.replace(intro+'\n','',1)),('blank lines',AGENTS_TEXT.replace(at,'\n\n'+at,1))):
+            with self.subTest(case=name):
+                self.assertNotEqual(head,AGENTS_TEXT)
+                self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
+        # A full-width space line is outside the simple form.
+        self.s1_stop('R1','AGENTS.md',AGENTS_TEXT,AGENTS_TEXT.replace(at,'\u3000\n'+at,1),'\u3000',simple=True)
+    def test_defined_files_on_main_are_simple(self):
+        # AC2 (D-186 S1): the defined files of this checkout are in the simple form, so plain edits pass them.
+        for path in sorted(g.DEFINED):
+            with self.subTest(path=path):
+                text=(ROOT/path).read_text()
+                self.assertIsNone(g.simple(text))
+                self.assertIsNone(g.plain_change(text,plain_edit(text)))
+    def test_defined_file_not_simple_stops(self):
+        # AC3 (D-186 S1): an unchanged line outside the simple form stops a change of blank lines only, named in base.
+        at='## Memory Model\n'
+        cases=(('setext underline','廃止した規則\n===','==='),('HTML block','<div>\n文\n</div>','<div>'),
+               ('indented code','    code','    code'),('link reference','[x]: /y','[x]: /y'),
+               ('long close in a fence','```\n````\n```','````'),('info backticks in a fence','```\n```text\n```','```text'),
+               ('indented close in a fence','```\n   ```\n```','   ```'),('unclosed fence','```text\nx','```text'),
+               ('CR','文\r文','文\r文'),('U+2028','文\u2028文','文\u2028文'),('U+3000','文\u3000文','文\u3000文'),
+               ('U+200B','文\u200b文','文\u200b文'),('tag outside the placeholders','文 `<sup>`','文 `<sup>`'),
+               ('fence with a spaced info','```a b\nx\n```','```a b'),
+               ('Codex round 1 sequence','```text\n````\n<div>\n文\n\n```','````'))
+        for name,text,line in cases:
+            with self.subTest(case=name):
+                base=AGENTS_TEXT.replace(at,text+'\n\n'+at,1)
+                head=base.replace('\n## Session Start','\n\n## Session Start',1)
+                self.s1_stop('R1','AGENTS.md',base,head,line,version='base',simple=True)
+        # Only base out of the form (closure round 3): base has U+2028 before a heading, head turns it into a LF.
+        base=AGENTS_TEXT.replace('\n## Safety\n','\u2028## Safety\n',1)
+        self.s1_stop('R1','AGENTS.md',base,AGENTS_TEXT,next(l for l in base.split('\n') if '\u2028' in l),version='base',simple=True)
+        # Head only.
+        self.s1_stop('R1','AGENTS.md',AGENTS_TEXT,AGENTS_TEXT.replace(at,'<div>\n\n'+at,1),'<div>',simple=True)
+    def test_r3_stop_comes_before_r2_stop(self):
+        # AC6 (D-186 S3): on R1 a protected change and check code together name the R3 stop first.
+        head=AGENTS_TEXT.replace('- 小さく、確認可能な変更を優先する。','- 大きな変更でもよい。',1)
+        error=self.stops('R1',[('modified','scripts/doc-consistency-check.sh'),('modified','AGENTS.md')],'印の範囲の本文が違う（safety）',
+                         head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})
+        self.assertNotIn('R2 で出す',error)
+        skill='.agents/skills/x/SKILL.md'
+        error=self.stops('R1',[('modified','scripts/doc-consistency-check.sh'),('modified',skill)],'頭が base と違う',
+                         head={skill:'---\nname: y\n---\n'},base={skill:'---\nname: x\n---\n'})
+        self.assertNotIn('R2 で出す',error)
+    def test_nested_agent_config_paths_are_protected(self):
+        # AC7 (D-186 S4): settings, agents, hooks and .codex below any directory, the path itself and below, any case.
+        paths=('docs/.claude/settings.json','docs/.claude/settings.local.json','docs/.claude/agents/x.md','docs/.claude/hooks/x.sh',
+               'docs/.codex/config.toml','src/.CODEX/rules/x.rules','.Claude/agents/x.md','.claude/settings.local.json')
+        links=('docs/.claude/agents','docs/.claude/hooks','docs/.codex')
+        tree=dict(truncated=False,tree=[dict(path=p,mode='100644',type='blob') for p in paths]+[dict(path=p,mode='120000',type='blob') for p in links])
+        for risk in ('R0','R1','R2'):
+            for path in paths+links:
+                for status in ('added','modified'):
+                    with self.subTest(risk=risk,path=path,status=status):self.stops(risk,[(status,path)],'保護の path の変更 '+path,tree=tree)
+        # Controls: a skills file without a head, a plain note and the root .codex/README.md are no protected path.
+        for path in ('docs/.claude/skills/x/SKILL.md','docs/codex-notes.md','.codex/README.md'):
+            with self.subTest(control=path):
+                self.assertEqual(self.case('R1',[('added',path)],head={path:'本文。\n'})['blockers'],[])
+    def test_skill_frontmatter_changes_stop(self):
+        # AC8 (D-186 S4b): on the no-packet route, a changed head of a skill or command file, a new head outside
+        # name/description/version one-line values, unclear bounds, and symlinks or gitlinks anywhere stop.
+        plain='---\nname: x\ndescription: 説明\n---\n本文。\n'
+        for path in ('.agents/skills/x/SKILL.md','docs/.claude/skills/y/skill.md','.claude/commands/z.md'):
+            for name,base,head,why in (('one character',plain,plain.replace('説明','説朙'),'頭が base と違う'),
+                                       ('hooks added',plain,plain.replace('---\n本文','hooks:\n  PreToolUse: []\n---\n本文'),'頭が base と違う'),
+                                       ('allowed-tools added',plain,plain.replace('---\n本文','allowed-tools: Bash\n---\n本文'),'頭が base と違う'),
+                                       ('head added','本文。\n',plain,'頭が base と違う'),('head removed',plain,'本文。\n','頭が base と違う'),
+                                       ('base unclear','---\nname: x\n',plain,'頭の区切りが曖昧')):
+                for risk in ('R0','R1','R2'):
+                    with self.subTest(path=path,case=name,risk=risk):
+                        self.stops(risk,[('modified',path)],path,why,head={path:head},base={path:base})
+            for name,head,why in (('hooks','---\nname: x\nhooks: {}\n---\n','頭に許さない行'),
+                                  ('allowed-tools','---\nallowed-tools: Bash\n---\n','頭に許さない行'),
+                                  ('indented line','---\nname: x\n  description: y\n---\n','頭に許さない行'),
+                                  ('block scalar','---\ndescription: |\n  hooks: x\n---\n','頭に許さない行'),
+                                  ('block scalar after two spaces','---\ndescription:  |\n---\n','頭に許さない行'),
+                                  ('BOM','\ufeff---\nname: x\n---\n','頭の区切りが曖昧'),
+                                  ('opening with a space','--- \nname: x\n---\n','頭の区切りが曖昧'),
+                                  ('no close','---\nname: x\n本文。\n','頭の区切りが曖昧'),
+                                  ('--- in a value','---\ndescription: Plain---text\nversion: 1\n---\n','頭の区切りが曖昧'),
+                                  ('indented --- first','---\nname: x\n  ---\n---\n','頭の区切りが曖昧'),
+                                  ('lone CR in a value','---\ndescription: x\rversion: 1\n---\n','頭に許さない行'),
+                                  ('CRLF','---\r\nname: x\r\n---\r\n','頭の区切りが曖昧')):
+                with self.subTest(path=path,case=name):self.stops('R1',[('added',path)],path,why,head={path:head})
+        # A plain document copied or renamed into .claude/commands/ is a new file: its head is read.
+        doc='---\ntitle: x\n---\n本文。\n'
+        for status in ('copied','renamed'):
+            with self.subTest(status=status):
+                self.stops('R1',[(status,'.claude/commands/doc.md','docs/doc.md')],'頭に許さない行',head={'.claude/commands/doc.md':doc})
+        # Symlinks (120000) and gitlinks (160000) anywhere: a SKILL.md, a skill directory, the search directories, their parents.
+        for path,mode,status in (('.agents/skills/x/SKILL.md','120000','added'),('.claude/skills/x','120000','added'),
+                                 ('.claude/skills/x','120000','modified'),('docs/.claude/skills','120000','added'),
+                                 ('.agents/skills','120000','added'),('docs/.claude/commands','120000','added'),
+                                 ('docs/.agents','120000','added'),('docs/x','120000','modified'),('docs/sub','160000','added'),
+                                 ('.agents/skills/sub','160000','modified')):
+            with self.subTest(path=path,mode=mode,status=status):
+                tree=dict(truncated=False,tree=[dict(path=path,mode=mode,type='blob')])
+                self.stops('R1',[(status,path)],'普通の file でない（symlink・gitlink）'+path,tree=tree)
+        self.stops('R1',[('renamed','docs/y','docs/x')],'普通の file でない（symlink・gitlink）docs/y',
+                   tree=dict(truncated=False,tree=[dict(path='docs/y',mode='120000',type='blob')]))
+        self.stops('R1',[('added','docs/.claude')],'保護の path の変更 docs/.claude',
+                   tree=dict(truncated=False,tree=[dict(path='docs/.claude',mode='120000',type='blob')]))
+    def test_skill_body_and_plain_new_skill_pass(self):
+        # AC8 controls (D-186 S4b): body edits, a plain new head, no head, and an executable regular file pass.
+        plain='---\nname: x\ndescription: 説明\nversion: 1\n---\n本文。\n'
+        target='.agents/skills/x/SKILL.md'
+        # The edit reaches the file the existing .claude/skills/x symlink points at; the symlink is not changed.
+        tree=dict(truncated=False,tree=[dict(path=target,mode='100755',type='blob'),dict(path='.claude/skills/x',mode='120000',type='blob')])
+        for risk in ('R0','R1','R2'):
+            with self.subTest(risk=risk):
+                self.assertEqual(self.minimum(risk,[('modified',target)],head={target:plain+'足した本文。\n'},base={target:plain},tree=tree),
+                                 1 if risk=='R2' else 0)
+        for name,head in (('plain head',plain),('no head','本文だけ。\n'),('empty head','---\n---\n本文。\n')):
+            for path in ('docs/.claude/skills/y/skill.md','.claude/commands/z.md'):
+                with self.subTest(case=name,path=path):
+                    self.assertEqual(self.case('R1',[('added',path)],head={path:head})['blockers'],[])
 
 # D-145: synthetic packets for the rebuild (Matrix docs/plans/test-matrices/2026-10-28-process-rebuild.md).
 PKT='docs/plans/2026-10-20-lane.md';MATRIX='docs/plans/test-matrices/2026-10-20-lane.md'
