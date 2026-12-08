@@ -116,7 +116,7 @@ lint は次の 8 ファイルに限る。`npm run generate:routes` の後、自�
 
 **実装の分担と順番。** Writer の sandbox は network を使えない。
 
-1. Coordinator は計画の固定の後の HEAD の実装用 clone に、review 済みの `probe/package.json` と `probe/package-lock.json` を写す（解決をやり直すと日付で版が変わるため、やり直さない）。`src-tauri/Cargo.lock` は `cargo slot update -p cookie --precise 0.18.3` で作る。写した後に AC1 の設定の確かめ、`npm ci --ignore-scripts`、両 audit を行い、3 file を commit 1 にする（push しない）。commit 1 から再構築して AC1 の差分が空であることを確かめる。
+1. Coordinator は計画の固定の後の HEAD の実装用 clone に、review 済みの `probe/package.json` と `probe/package-lock.json` を写す（解決をやり直すと日付で版が変わるため、やり直さない）。`src-tauri/Cargo.lock` は `cargo slot update -p cookie --precise 0.18.3` で作る。写した後に AC1 の設定の確かめ、`npm ci --ignore-scripts`、両 audit を行う。commit の前に、npm の 2 file を `probe/` と `cmp` で比べ、作業ツリーの `git diff -- package.json package-lock.json src-tauri/Cargo.lock` を AC4・AC9 の版の組と照合する。一致したときだけ 3 file を commit 1 にする（push しない）。commit 1 から再構築して AC1 の差分が空であることを確かめる。
 2. Writer は commit 1 の上で `npm run generate:routes` の後に lint の表の 8 file を直し、`docs/backlog.md` の 146 行目の項目を削除する。Writer は作業ツリーで、AC5 の lint、AC6 の Vitest、AC7、AC8 の文書検査を offline で流す（commit 前の差分の確かめは `git diff` で見る）。clone の中の Writer は `git add` を拒まれるので、Coordinator が Writer の差分を照合して commit 2 にする。
 3. Coordinator は commit 1 と commit 2 がそろった HEAD で、`origin/main...HEAD` を起点にする差分の検査（AC4、AC5・AC6・AC8・AC9 の差分の部分）を流してから push する。依存だけの head を push すると hosted の lint が落ちる。
 
@@ -129,7 +129,7 @@ lint は次の 8 ファイルに限る。`npm run generate:routes` の後、自�
 - AC5 lint。`npm run generate:routes` の成功後に `npm run lint` が exit 0、`1 problem (0 errors, 1 warning)`。警告は `StocktakeCompleteDialog`（`src/features/stocktake/StocktakePage.tsx`）の既存 `complexity` のみ。`git diff origin/main...HEAD -- src eslint.config.js` で規則の抑制や実行時の判定変更がないことを確認する。
 - AC6 取込失敗からの復帰。`git diff origin/main...HEAD -- src/features/daily-report-import/reducer.test.ts` に `new InvokeError(...)` があり、`InvokeError` も `CmdError` も `as` で偽装しない。`kind` は `CMD_ERROR_KIND.INTERNAL`、context の `cmd` は `commit_daily_report_import`。`npx --no-install vitest run src/features/daily-report-import/reducer.test.ts` が exit 0。既存の `test_daily_report_ui_req401_import_failed_recovers_to_preview` が同じプレビューとトークンへの復帰を確認する。
 - AC7 既存の検査。routes 生成後に `npm run typecheck`、`npx --no-install vitest run`（インストール済みの `npx vitest run`）、`npm run build`、`npm run format:check` がすべて exit 0。全テストが通り、既存テストの削除・skip・弱体化はない。
-- AC8 文書。`git diff origin/main...HEAD -- docs/backlog.md` が解除条件の項目の削除だけを示す。`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` が ERROR なし。
+- AC8 文書。`git diff origin/main...HEAD -- docs/backlog.md` が解除条件の項目の削除だけを示す。`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` の両方が exit 0 なら PASS、それ以外（起点を解決できない等の異常終了を含む）は FAIL。
 
 - AC9 Rust の cookie。`git diff origin/main...HEAD -- src-tauri/Cargo.lock` が `cookie` の `version`（0.18.3）と `checksum` の 2 行だけ。`src-tauri/Cargo.toml` の差分なし。hosted の Rust の gate（lint・test・drift）が pass。
 
