@@ -116,13 +116,13 @@ lint は次の 8 ファイルに限る。`npm run generate:routes` の後、自�
 
 **実装の分担と順番。** Writer の sandbox は network を使えない。
 
-1. Coordinator は計画の固定の後の HEAD の実装用 clone に、review 済みの `probe/package.json` と `probe/package-lock.json` を写す（解決をやり直すと日付で版が変わるため、やり直さない）。`src-tauri/Cargo.lock` は `cargo slot update -p cookie --precise 0.18.3` で作る。写した後に AC1 の設定の確かめ、`npm ci --ignore-scripts`、両 audit を行い、3 file を commit 1 にする（push しない）。
-2. Writer は commit 1 の上で `npm run generate:routes` の後に lint の表の 8 file を直し、`docs/backlog.md` の 146 行目の項目を削除して、AC5〜AC8 を offline で確かめる。clone の中の Writer は `git add` を拒まれるので、Coordinator が Writer の差分を照合して commit 2 にする。
-3. push は commit 1 と commit 2 がそろってから行う。依存だけの head を push すると hosted の lint が落ちる。
+1. Coordinator は計画の固定の後の HEAD の実装用 clone に、review 済みの `probe/package.json` と `probe/package-lock.json` を写す（解決をやり直すと日付で版が変わるため、やり直さない）。`src-tauri/Cargo.lock` は `cargo slot update -p cookie --precise 0.18.3` で作る。写した後に AC1 の設定の確かめ、`npm ci --ignore-scripts`、両 audit を行い、3 file を commit 1 にする（push しない）。commit 1 から再構築して AC1 の差分が空であることを確かめる。
+2. Writer は commit 1 の上で `npm run generate:routes` の後に lint の表の 8 file を直し、`docs/backlog.md` の 146 行目の項目を削除する。Writer は作業ツリーで、AC5 の lint、AC6 の Vitest、AC7、AC8 の文書検査を offline で流す（commit 前の差分の確かめは `git diff` で見る）。clone の中の Writer は `git add` を拒まれるので、Coordinator が Writer の差分を照合して commit 2 にする。
+3. Coordinator は commit 1 と commit 2 がそろった HEAD で、`origin/main...HEAD` を起点にする差分の検査（AC4、AC5・AC6・AC8・AC9 の差分の部分）を流してから push する。依存だけの head を push すると hosted の lint が落ちる。
 
 ## Acceptance Criteria
 
-- AC1 再現性と供給網ガード。写した clone で `npm config get ignore-scripts min-release-age` が `true` と `7`、`env` に `npm_config_` で始まる変数が無い（どちらも記録する）。新版 18 組の公開日が解決の日（2026-12-08）の 7 日前より前であることを `publish-dates.txt` と照合する。Coordinator の `npm ci --ignore-scripts` が exit 0。依存変更の commit から再構築した後、`git diff HEAD -- package.json package-lock.json` が空。
+- AC1 再現性と供給網ガード。写した clone で `npm config get ignore-scripts min-release-age min-release-age-exclude` が `true`、`7`、空で、`env` に大文字小文字を問わず `npm_config_` で始まる変数が無い（どちらも記録する）。新版 18 組の公開日が解決の日（2026-12-08）の 7 日前より前であることを `publish-dates.txt` と照合する。Coordinator の `npm ci --ignore-scripts` が exit 0。依存変更の commit から再構築した後、`git diff HEAD -- package.json package-lock.json` が空。
 - AC2 監査。`npm audit --audit-level=high` と `npm audit` がともに exit 0 で `found 0 vulnerabilities`。
 - AC3 依存の木。`npm ls cross-spawn ws minimatch --all` が exit 0。cross-spawn 7.1.2、ws 8.23.1、typescript-estree 配下の minimatch 11.0.10、eslint 系の minimatch 3.1.5 だけが対象名で現れる。「更新前の依存と監査」の影響範囲の版と `overridden` はない。
 - AC4 差分。`git diff --name-only origin/main...HEAD` が、この packet、`package.json`、`package-lock.json`、`src-tauri/Cargo.lock`、lint の表の 8 file、`docs/backlog.md` の部分集合で、`.npmrc` は含まない。`package.json` と `package-lock.json` は `probe/` の file と byte で同じ（`cmp`）。`git diff origin/main...HEAD -- package.json package-lock.json` を照合する。manifest は Scope の 2 か所のみ。lockfile の `packages` のキー集合が前後で一致し、各キーの `version` の差分が Scope の 18 組と旧版・新版まで完全一致する。別の版に解決された場合も失敗とし、そのまま commit しない。
@@ -153,6 +153,7 @@ merge 後、Coordinator は Issue #320 の監視 workflow の次回 run で high
 | D-030 install と cooldown | `AGENTS.md` npm 供給網ガード、`.npmrc` | `ignore-scripts=true`、`min-release-age=7` のまま。除外・迂回なし | AC1・AC4 | 店の操作なし |
 | D-030 名指し・exact・lockfile | 同上 | 直接依存は `--save-exact`、親の範囲内で推移的依存だけを名指し更新。新規 runtime 依存なし | AC3・AC4 | 同上 |
 | D-030 監査と禁止操作 | 同上 | PR 前の audit。`npm audit fix --force`、一括 update・upgrade、npx の外部取得は使わない | AC2 | 同上 |
+| Dependabot alert 33（`cookie`、TD-1029） | `src-tauri/Cargo.lock` | `cookie` 0.18.1 → 0.18.3 の `version` と `checksum` だけ。`Cargo.toml` は変えない | AC9 | 同上 |
 | D-127 override の解除条件 | `AGENTS.md` Working Rules、`docs/backlog.md` 146 行目 | 親の更新と一緒に override と終了した項目を削除 | AC3・AC4・AC8 | 同上 |
 | Frontend の検証順 | `.github/workflows/ci.yml` Frontend job | routes を先に生成し、規則を保ったまま型表明のみ修正 | AC5・AC7 | 同上 |
 | REQ-401 取込失敗からの復帰 | `docs/function-design/90-traceability.md` REQ-401、`reducer.test.ts` | 合成の失敗を本物のクラスで表し、復帰後の値を検証 | AC6・AC7 | fixture の変更のみ |
