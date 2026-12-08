@@ -124,8 +124,9 @@ Keep it factual and stable.
   - `suppliers` はメーカー・ブランドを表す（D-075 (6)）。入庫ごとに納品書の問屋を選べる（D-178、TD-1008）。商品ごとの注文先を使って発注を助ける方針は採用済みで、商品のどこにどう持つかは発注側の設計に残る（repo 外の回答台帳 TD-193、D-178 の Revisit）。
 - Maker package renewals can change the maker's product code — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Color numbers are commonly used to find/order color-variant products — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
-  - 毛糸は色ごとに登録し、同じ色なら染めのロットが違っても分けない — 店主回答（owner 経由）2026-10-16・10-21（repo 外の回答台帳 TD-279・TD-357）
+  - 毛糸の染めのロットは仕入れ・在庫で分けない — 店主回答（owner 経由）2026-10-21（repo 外の回答台帳 TD-357）
 - 布・ファスナー以外にも、色やサイズの違う商品が同じ JAN を共有する例がある — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-163）
+- 在庫の Excel では、同じバーコードの色違い・サイズ違いを色別・サイズ別に分けて入れている — 店主回答（owner 経由）2026-10-16（repo 外の回答台帳 TD-279）
 - 問屋から個々の商品の JAN が知らされず、商品群を表す番号だけが届くことがある — owner 伝聞 2026-11-17（repo 外の回答台帳 TD-784）
 - Price-revision notices always carry barcode / product name / maker code / old & new price; one maker's notices lack catalog page references and renewals can confuse identification — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 「約定」: the owner can negotiate a lower cost directly with a sales rep on bulk orders, below the standard reference cost — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
@@ -150,8 +151,7 @@ Keep it factual and stable.
 - No off-PC or network backup destination is in use now — owner回答2026-09-19。導入では、アプリが USB メモリへ自動で写す PC の外の控えを型 C（2 本の入れ替え。1 本を差しっぱなし、1 本を owner が持ち帰る）で使い、「外部に保存するなら置き場所は店」（owner回答2026-09-23）はこれで見直した。USB は用意済みで、USB の控えは任意。クラウドは範囲外（外部のサービスに頼らない）— owner決定2026-10-08・2026-10-20・2026-10-22（repo 外の回答台帳 TD-196・TD-346・TD-381）— `docs/decision-log.md`（D-114）
 - No accounting/bookkeeping software; the Excel sheet above is the closest thing — owner回答2026-09-19。シートは店で使われ更新されている — owner 2026-11-24（TD-882）
 - No barcode label printer in the store; rejected earlier as impractical for a non-IT elderly-adjacent operator and because some items have no JAN — owner回答2026-09-19
-- 9 月 23 日の回答では、棚卸しは机の PC と棚を往復して入力していた。9 月 28 日の訪店時には、店主は台に PC を置き、キャスター付きの椅子に座って移動していた。台自体にキャスターがあるかは未確認 — owner 回答・観察 2026-09（repo 外の回答台帳 L-076・L-162・TD-032）
-- `suppliers` table intentionally holds maker/brand only, not the wholesaler order channel — owner回答2026-09-19
+- 9 月 23 日の回答では、棚卸しは机の PC と棚を往復して入力していた。9 月 28 日の訪店時には、店主は台に PC を置き、キャスター付きの椅子に座って移動していた。キャスター付きの作業台は、owner は「わからん、ないと思う」と答えた（2026-09-19）— owner 回答・観察 2026-09（repo 外の回答台帳 L-076・L-162・TD-032）
 - Only a single PC is in use; more than one PC would only happen if the PC itself is replaced — owner回答2026-09-19
 
 ### いまの手作業
@@ -244,8 +244,8 @@ Keep it factual and stable.
 
 - Register model: `CASIO SR-S4000`; main daily inputs are Z001/Z002/Z005, with Z004 as the item-level PLU track — 2026-06-30/2026-07-06 field-check — `docs/project-memory.md`
 - 店主のほかに、もう 1 人がレジを打つことがある — owner 回答 2026-12-02（repo 外の回答台帳 TD-1013）
-- 普段の支払いは現金と PayPay。市のクーポンや商品券にはレジの商品券キーを使う — owner 回答・店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-186・TD-149）
-- レジは店が購入して所有しており、ECR+ のサービス終了にリース満了は関係しない — 店主回答 2026-09-29・owner 回答 2026-10-07（repo 外の回答台帳 TD-051・TD-188）
+- 支払いは現金と PayPay だけで、カードは無い。市のクーポンや商品券にはレジの商品券キーを使う — owner 回答・店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-186・TD-149）
+- レジはリースでなく、店が購入して所有している — 店主回答 2026-09-29・owner 回答 2026-10-07（repo 外の回答台帳 TD-051・TD-188）
 - 店はレジ本体の在庫管理機能を使っていない — 店主回答 2026-03（repo 外の回答台帳 L-002）
 - 締めの途中でレジが止まり、締めを終えられず店外の人に対応を頼んだことがある — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-154・TD-155）
 - 店主はレジの修理も記録の全消去も経験していない。マシン番号の変更は、したことはないと思うとの回答 — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-157・TD-151）
