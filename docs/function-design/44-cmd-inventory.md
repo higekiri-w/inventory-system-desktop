@@ -494,7 +494,7 @@ struct InventoryRecordQuery {
     date_from: Option<String>,        // YYYY-MM-DD
     date_to: Option<String>,          // YYYY-MM-DD
     record_id: Option<i64>,
-    product_keyword: Option<String>,  // 商品コード / JAN / 商品名
+    product_keyword: Option<String>,  // 商品コード / 元JAN / 店内コード / 商品名
     department_id: Option<i64>,
     status: Option<String>,           // None は "all" 相当 | "all" | "active" | "canceled" | "in_progress"
     page: u32,

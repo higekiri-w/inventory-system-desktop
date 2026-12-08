@@ -2,6 +2,8 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a)・b1・b2 は実装済み）
 
+D-188のIO-01はキー検索と番号の候補検索を分ける（20 §2.3・2.11）。IO-03は元JAN・任意の店内コード列を文字列で往復する（26 §18）。
+
 SPEC-STK-CNT-D1・D2・D4・D9（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、並びの鍵付きの movement、写しの列の書込み、求め直しの読取り（[21](../function-design/21-io-inventory-repo.md)）。計数の保存と Z004 の分は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で入った。商品の読取りの写しの 3 列と、在庫変動の履歴の並べない 2 つの読取り（並びの鍵は履歴の行が持ち、`MovementRecord` の形は変えない）は b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入った。IO-01 は [20](../function-design/20-io-product-repo.md) / [21](../function-design/21-io-inventory-repo.md) / [24](../function-design/24-io-csv-import-repo.md) の新契約で、並びの鍵付きの movement と計数（`stock_counts`）を保存し、写しの列を書く（呼ぶのは BIZ の求め直しの関数だけ）。TX の開始と確定と業務の判断は BIZ が所有する。24 は Z004 の取込みに machine_no・settlement_no を保存し、active な精算の一覧を BIZ へ渡す。
 
 IO-02 は [23](../function-design/23-io-z004-parser.md) の精算の識別メタを純粋に抽出する（D-109 で実装済み）。時計・精算の系列の信用は判断しない。既存の CP932・改行・符号・売上の無い枠の読み飛ばし（[23 §13.4.2](../function-design/23-io-z004-parser.md)、D-103）と PLU の占有の mode は保つ。(a) の migration v9（movement の並びの鍵の列・`stock_counts`・写しの列、`db/schema_v9.rs`）は入った。Z004 の取込みの記録の識別の列（`csv_imports.machine_no`・`settlement_no`、`sale_records.stock_linked`）は b1 の migration v11（`db/schema_v11.rs`）で入った。旧 ADR（時点証拠）の受領・cursor・kind・flag・版の保存は置き換えた。
@@ -81,7 +83,7 @@ IO-02 は [23](../function-design/23-io-z004-parser.md) の精算の識別メタ
 **【制御構造】**
 - ステートレス。入力バイト列を受け取り、結果を返すだけ
 - 行単位エラーは他の行をブロックしない
-- 占有 mode は layout A preamble / header 検査を再利用し、売上列・JAN 妥当性を評価しない。13桁 + E は正規化し、8桁 + E×6 は raw のまま返す。データ行数が 5,000 でなければ ImportError で全体を拒否する（IO-02-D1 / SPEC-PLS-D2）
+- 占有 mode は layout A preamble / header 検査を再利用し、売上列・JAN 妥当性を評価しない。13桁 + E は正規化し、8桁 + E×6 も8桁に戻す。未知の占有は塞ぐ。データ行数が 5,000 でなければ ImportError で全体を拒否する（IO-02-D1 / SPEC-PLS-D2）
 
 ---
 
@@ -127,7 +129,7 @@ IO-02 は [23](../function-design/23-io-z004-parser.md) の精算の識別メタ
 **データ構造**: `PluExportRow` は `memory_no` を持つ。memory No. は 217〜5000 の入力値を 6 桁ゼロ埋めし、行順から生成しない。
 
 **処理構造**:
-- product 行は 13 桁 JAN、加工済み名称、単価、課税方式、固定列、部門リンクを既存 adapter 規則で出力する
+- product 行は 埋めない8/13桁の販売番号、加工済み名称、単価、課税方式、固定列、部門リンクを既存 adapter 規則で出力する
 - external / free slot は入力・出力しない
 - header / 列順、CP932、CRLF、商品名加工、tax mapping は [25-io-plu-formatter.md](../function-design/25-io-plu-formatter.md) を正本とする
 

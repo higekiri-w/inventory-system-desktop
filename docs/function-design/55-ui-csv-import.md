@@ -40,6 +40,8 @@
 
 #### 既存Z004 UIの扱い
 
+単独・SDとも共有行の選択は§55.2、結果の確認は§55.5。
+
 - `CsvImportPage` の「商品別CSV取込み（Z004）」タブが Z004 商品別CSV取込みトラック（`useCsvImportFlow` / reducer）で、既定のタブ（日報取込み）とは分ける。
 - Z004トラックは、PLU登録後にZ004が商品別売上として取得できることを実機確認してから運用主導線に出す。
 
@@ -96,7 +98,7 @@ UI-00 ([53-ui-home.md](53-ui-home.md)) が「4 useQuery 並列 + 部分障害許
 | `src/features/csv-import/hooks/useRollbackCsvImport.ts` | 取消の mutation（成功の Toast 8 秒・D-052-C9 の再取得・失敗の Toast）。取込みの画面と CSV取込みの詳細が使う（UI-07-D18） |
 | `src/features/csv-import/components/RollbackConfirmDialog.tsx` | 取消の確認（開くたびに `previewRollbackCsvImport` を読み、読めるまで「取り消す」を押せない）。取込みの結果の画面と CSV取込みの詳細が使う（UI-07-D18） |
 | `src/lib/extractFilename.ts` | 共通 FilePicker の dialog path / drop `File.name` から basename を取り出す純関数。`/` と `\` の両区切りに対応し、Windows WebView2 の絶対パス流入を両経路で防ぐ |
-| `src/features/csv-import/lib/formatErrorRow.ts` | `ErrorRow.error_type` 4 値（`unmatched_product` / `invalid_format` / `invalid_jan` / `invalid_number`）→ Badge variant + ラベル変換純関数 |
+| `src/features/csv-import/lib/formatErrorRow.ts` | pos-tables §12aの種別ごとに日本語の理由を出す。 |
 | `src/features/csv-import/components/ParseStep.tsx` | step 1/3。`FileDropzone` + `Loader2` spinner（parsing 中）+ 状態文言 |
 | `src/features/csv-import/components/PreviewStep.tsx` | step 2/3。`FileInfo` / `MatchedSummary` / `ErrorSummary` と知らせ（取り込まれていない精算・日付のずれ）の表示 + 「取り込む」「ファイルを選び直す」CTA |
 | `src/features/csv-import/components/ImportingStep.tsx` | step 3/3（commit 進行中）。`Loader2 + animate-spin` + 「取込み中…数百行で約 N 秒かかります」補助文言 + 離脱不可バナー |
@@ -118,6 +120,8 @@ UI-00 ([53-ui-home.md](53-ui-home.md)) が「4 useQuery 並列 + 部分障害許
 ---
 
 ### 55.2 React State
+
+数量・金額・元JAN・行番号と候補の品名／キー／店内番号を並べ、全量が分かる1品か「この行は決められない」を選ぶ。選び直し・戻る・破棄はDBに書かない。SDではfileごとに分ける（UI-07-D17）。
 
 UI-07 は `useReducer + discriminated union` の自力 state 機械（D-1: `feedback-recommend-with-explicit-basis.md` 適用 + Zustand 未導入 verify 済、状態数 6 の直線フロー、並行 / cancel / resume なし）+ 3 useMutation で構成。グローバル state は使わない（UI_TECH_STACK §2.6 維持）。
 
@@ -218,6 +222,8 @@ invalid 遷移（例: `idle` で `parse_succeeded`）は reducer 内で現 state
 
 ### 55.3 CMD 呼び出しパターン
 
+確定は41 §17.5、SDは45 §45.6cの行別回答を送る。対象・候補変更なら読み直し、疑いだけなら続行する。
+
 D-4 / D-052 採用 → query key は `src/lib/query-keys.ts`、mutation ごとの invalidation 集合は `src/lib/invalidation-contract.ts` を正本とする。success handler の直書きはタイポと契約 drift を生むため禁止する。
 
 #### 3 useMutation の queryKey 不要 / onSuccess invalidation
@@ -305,6 +311,10 @@ Phase 2 closeout で `typedInvoke` fallback / baseline 監視は撤去済み。C
 
 ### 55.5 エラー表示
 
+#### 箱の売上と返品・交換の確認
+
+元の売りと返品・交換の全明細を調べ、箱のバーコードで売上と返品が相殺され、未反映の在庫があるか確かめる。該当しなければそのまま進む。未反映なら売上と他の明細を保つ訂正手順が決まるまでownerへ連絡する。preview・取込み履歴の「相殺の疑い」からここを開く。「この行は決められない」「復元後の割当不一致」も元行と別の種別で表示し、後者には品名（欠落時はキー）・番号・原因と復元画面への入口を示す。
+
 #### CmdError kind 別表示マトリクス
 
 `unwrapResult` が throw する `InvokeError` は `kind` プロパティを持つ。useMutation `onError` で受け取り、以下の方針で表示する。
@@ -328,7 +338,7 @@ shadcn `<Alert variant="destructive">` でアイコン + タイトル + 本文 +
 
 #### `ErrorRowsTable.tsx` の描画ロジック
 
-`PreviewStep` 内で展開可能な `<Accordion>`（shadcn）で表示、初期は折りたたみ。trigger は件数のみの表示にせず明示的な操作文言とする — 閉時「エラー詳細を見る（N件）」/ 開時「エラー詳細を閉じる（N件）」で切り替え、展開 chevron は文言隣接に置き、行全体 click と keyboard focus を維持する（2026-08-03 owner Windows native L3 P3 起源: 件数のみの trigger + 右端 chevron は非 IT operator が展開可能な操作部と認識できない）。`ErrorSummary.items` は最大 100 件（BIZ-03 制限）、超過時は「他 N 件は CSV ログ参照」と末尾に表示。各行は `<TableRow>` で表示し、`error_type` 4 値ごとに `<Badge>` variant で色分けする。
+`PreviewStep` 内で展開可能な `<Accordion>`（shadcn）で表示、初期は折りたたみ。trigger は件数のみの表示にせず明示的な操作文言とする — 閉時「エラー詳細を見る（N件）」/ 開時「エラー詳細を閉じる（N件）」で切り替え、展開 chevron は文言隣接に置き、行全体 click と keyboard focus を維持する（2026-08-03 owner Windows native L3 P3 起源: 件数のみの trigger + 右端 chevron は非 IT operator が展開可能な操作部と認識できない）。`ErrorSummary.items` は最大 100 件（BIZ-03 制限）、超過時は「他 N 件は CSV ログ参照」と末尾に表示。各行は `<TableRow>` で表示し、pos-tables §12aの種別名と `<Badge>` variant で色分けする。
 
 | error_type | Badge variant | ラベル | 表示時の特記 |
 |---|---|---|---|
@@ -336,6 +346,9 @@ shadcn `<Alert variant="destructive">` でアイコン + タイトル + 本文 +
 | `invalid_format` | `destructive`（赤系）| 「フォーマット異常」 | normalized_jan が null になる可能性あり → 「(不明)」表示 |
 | `invalid_jan` | `outline`（橙系）| 「JAN 不正」 | normalized_jan は元の値を表示 |
 | `invalid_number` | `outline`（橙系）| 「数値不正」 | raw_quantity / raw_amount を `<code>` で表示 |
+| `possible_offset` | 注意 | 「相殺の疑い」 | 箱の売上と返品・交換の確認 |
+| `undecidable` | 注意 | 「この行は決められない」 | 元行は履歴に残る |
+| `assignment_mismatch` | 注意 | 「復元後の割当不一致」 | 復元画面を開く |
 
 `normalized_jan === null` のセルは「(不明)」と表示する（`formatErrorRow` で吸収）。
 
@@ -517,6 +530,8 @@ DB ロック競合等の `internal` も、解析・取込みの失敗では他�
 ---
 
 ### 55.11 取消の確認と、取り込んだ記録への導線（UI-07-D18）
+
+取込確定後に返品を入力したときは65 §65.5の取込み詳細から「箱の売上と返品・交換の確認」へ進む。
 
 取消の入口は 2 つ: 取込みの結果の画面の「取り消す」（§55.4 の手順 18）と、CSV取込みの詳細の「この取込みを取り消す」（[65](65-inventory-record-traceability.md) §65.5a）。どちらも同じ確認の部品を使い、確認の中身と取消の後の処理を 2 つに分けない。
 

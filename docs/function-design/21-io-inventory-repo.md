@@ -150,6 +150,9 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 
 ### 10.3 inventory_repo — 返品リポジトリ
 
+32が渡す返品日の範囲（両端込み）と群の不変キーで親と明細をJOINし、取消なし・direction=in・register_processed=true の明細の有無を返す。
+
+
 #### insert_return_record
 
 **シグネチャ**:
@@ -324,7 +327,7 @@ fn list_inventory_records(
 - date_from: Option<String>（YYYY-MM-DD）
 - date_to: Option<String>（YYYY-MM-DD）
 - record_id: Option<i64>
-- product_keyword: Option<String>（商品コード / JAN / 商品名）
+- product_keyword: Option<String>（商品コード / 元JAN / 店内コード / 商品名）
 - department_id: Option<i64>
 - status: Option<String>（None は "all" 相当。正規化後の許容値は "all" / "active" / "canceled" / "in_progress"）
 - page: u32

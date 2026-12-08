@@ -16,7 +16,7 @@ SR-S4000 のスキャニング PLU 領域について、レジで観測した占
 | カラム名 | 型 | 制約 | 説明 |
 |---|---|---|---|
 | memory_no | INTEGER | PRIMARY KEY, CHECK(217 <= memory_no AND memory_no <= 5000) | レジのスキャニング PLU メモリ No. |
-| scanning_code | TEXT | NULLABLE | app 管理時は 13 桁 JAN、既存登録はレジで観測したコード、free は NULL |
+| scanning_code | TEXT | NULLABLE | 管理枠は有効な8/13桁の販売番号、externalは観測値、freeはNULL。 |
 | status | TEXT | NOT NULL, CHECK(status IN ('free','external','reserved','active')) | スロット状態 |
 | reserved_at | TEXT | NULLABLE | 予約日時 |
 | activated_at | TEXT | NULLABLE | slot が active になった日時。アプリ側の記録で、書くのは reserved の保存済み確認（confirm）、照合での観測による採用（reserved → active、free → active）、prepare での external の採用。実レジへの反映完了は証明しない（UI-08-D2、D-011 / D-023） |
@@ -37,7 +37,7 @@ migration v5 は table と partial UNIQUE index を作り、memory No. 217〜500
 
 ### products との結合
 
-`plu_slots.scanning_code = products.jan_code` を JAN 単位の結合キーとする。product_code は slot identity に使わない。同一 JAN の商品群は 1 スロットを共有する。前の JAN の別名（[master-tables](master-tables.md) §1a、D-122）は結合キーに入れない（別名の JAN の枠は「対象の商品を持たない JAN の枠」のまま。枠の遷移は別名を読まず書かない）。商品一覧・商品詳細は memory No. を返さない（D-117 (5)。UI-01b-D19 の撤去）。
+商品ごとの販売番号と、33 §16.4で許す元JAN行の番号を管理枠に結ぶ。externalの同番号は複数可、管理枠は同番号1件。復元後は照合できた割当だけを使う。
 
 ### 状態遷移
 
@@ -69,12 +69,14 @@ migration v5 は table と partial UNIQUE index を作り、memory No. 217〜500
 - memory No. 順の全 slot 読取り、JAN / status による検索
 - 最小 `free` slot の予約、sticky allocation の再取得
 - スナップショット照合、prepare、confirm を呼出側の同一 transaction 内で行う CRUD
-- `products.jan_code` との結合
+- 個別の販売番号と条件付き元JAN行の番号で結合（§25「products との結合」）
 - status CHECK、範囲 CHECK、partial UNIQUE 違反を `DbError` に変換し、部分更新を残さない
 - 全行の置き換え（restore の引き継ぎ。先に全行を空きにしてから書き、同じ JAN の `reserved` / `active` が途中で 2 行にならないようにする）
 - 精算回数の読み方（ASCII の数字だけの 10 進の整数）と、下の `app_settings` の 3 つの key 名（BIZ-04 の照合と MNT-01 の restore が同じものを使う）
 
 ## app_settings の PLU スナップショットキー
+
+書出しの識別値 `plu_export_id` は下表の3つの占有照合キーとは独立した `app_settings` の1行。準備と同じTXで毎回新しい値に置き換え、次の準備まで再起動後も有効。復元時の無効化は71 §71.7。
 
 | key | value | 説明 |
 |---|---|---|

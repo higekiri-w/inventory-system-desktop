@@ -8,7 +8,7 @@
 |---|---|---|
 | csv_imports | machine_no TEXT | NOT NULL（新しい取込み）。IO-02 が Z004 のメタから読んだマシンNo.（leading zero を保つ文字列） |
 | csv_imports | settlement_no INTEGER | NOT NULL（新しい取込み）。IO-02 が読んだ精算回数を 10 進の整数にした値（0 以上） |
-| sale_records | stock_linked INTEGER | NOT NULL、0/1 の CHECK。確定の TX で、その行の商品の取込みのときの `pos_stock_sync` を写す（共有 JAN の行と商品の無い行は 0）。後から書き換えない。ADR D3 の理由 1 と D8 の在庫連動を始める検査が、今の設定でなくこの値で判定する |
+| sale_records | stock_linked INTEGER | NOT NULL、0/1 の CHECK。確定の TX で、その行の商品の取込みのときの `pos_stock_sync` を写す（帰属を決められない行は売上を作らない）。後から書き換えない。ADR D3 の理由 1 と D8 の在庫連動を始める検査が、今の設定でなくこの値で判定する |
 
 - 精算回数・マシンNo. を読めない Z004（従来の形）は取り込まない（preview で拒む。[32](../function-design/32-biz-csv-import-service.md) の新契約）。
 - 同じ machine_no・settlement_no の active な取込み（completed / completed_partial）は 1 つだけ（BIZ が preview と確定の TX で検査する。取り消した取込みは比べない）。DB の UNIQUE は張らない（取消の後の取り込み直しで同じ番号の行が複数になる）。
@@ -97,7 +97,7 @@ CSV取込み時にスキップされた行（マスタ未登録、フォーマ�
 | raw_name | TEXT | NOT NULL | Z004上の商品名（そのまま保存） |
 | raw_quantity | TEXT | NOT NULL | Z004上の個数（文字列。値の出どころは設計意図の「raw_quantity / raw_amountの値」） |
 | raw_amount | TEXT | NOT NULL | Z004上の金額（同上） |
-| error_type | TEXT | NOT NULL, CHECK(error_type IN ('unmatched_product','invalid_format','invalid_jan','invalid_number')) | エラー種別 |
+| error_type | TEXT | NOT NULL, CHECK(error_type IN ('unmatched_product','invalid_format','invalid_jan','invalid_number','possible_offset','undecidable','assignment_mismatch')) | エラー種別 |
 | error_message | TEXT | NOT NULL | エラー詳細（例: 「JAN 4973167064078 に該当する商品がありません」） |
 | created_at | TEXT | NOT NULL | 作成日時（YYYY-MM-DDTHH:MM:SS） |
 
@@ -109,6 +109,9 @@ CSV取込み時にスキップされた行（マスタ未登録、フォーマ�
 | invalid_format | フィールド数不正等 | Parse |
 | invalid_jan | JAN正規化不能（売上のある行だけ）、または商品コードの無い枠（PLU の登録を消した枠、コードを持たない通常 PLU）の売上（D-103） | Parse |
 | invalid_number | 個数・金額が数値でない | Parse |
+| possible_offset | 相殺の疑い | 確定時に再計算 |
+| undecidable | この行は決められない | 行別回答 |
+| assignment_mismatch | 復元後の割当不一致 | 割当照合 |
 
 ### 設計意図
 - **raw_quantity / raw_amountをTEXTで持つ理由**: 数値変換に失敗した行も保存するため。INTEGERだと変換失敗時に保存できない
@@ -356,23 +359,13 @@ COMMIT後に:
 
 ### Stage 2: Validate（構造化データ → 処理対象の選別）
 
-**空レコード除外**（エラーにもカウントしない）:
-- quantity = 0 かつ amount = 0 → 除外（PLU登録あるが当日販売なし。コード全桁0の行は Stage 1 で分類済みで、ここには来ない）
-
-**実データ判定**:
-- normalized_janが有効（非ゼロ）かつ（quantity ≠ 0 or amount ≠ 0）
-
-**マスタ照合**:
-- products.jan_codeで検索（product_codeへのfallbackはしない）
-- ヒット1件 → matched（紐付け成功）
-- ヒット0件 → 前の JAN の別名（[master-tables](master-tables.md) §1a、D-122、proposed・未実装）があればその商品で matched、無ければ unmatched（error_type='unmatched_product' → csv_import_errorsに記録）
-- ヒット複数件 → `ORDER BY product_code ASC`で先頭に紐付け（常に同じ商品に紐付く決定的ルール。先頭へ割り当てる限界は [backlog](../backlog.md) の DATA-2。共有 JAN の行は売上だけ記録し、在庫連動の外に置く〈movement を作らない。D-118、SPEC-STK-CNT-D4〉）
+**行の照合**: 32 §15.3の順に店内コード・元JAN候補を照合する。0/0、部分取込み、確定時の返品と候補の取り直しは同 §15.4。エラー行は§12aに元行を残す。
 
 **返品の扱い**:
 - quantity < 0 または amount < 0 → 返品として許可（ここで弾かない）
 
 **在庫連動の判定**:
-- Validate では判定しない。確定の TX で商品の今の `pos_stock_sync` を取り直し、`sale_records.stock_linked` に写す（共有 JAN の行は 0）。0 の行は売上だけ記録し、在庫を動かさない
+売上の product_code と stock_linked は確定TXの選択結果と連動の写し。過去の売上を再分類しない。
 
 **Validateの結果分類**:
 ```

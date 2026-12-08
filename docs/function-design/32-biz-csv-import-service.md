@@ -26,12 +26,10 @@
 
 - 確定の TX は、上の検査・JAN の候補・連動の設定を取り直し、売上（`sale_records`）と、在庫連動の商品の movement（`business_date = settlement_date`、`phase = 1`、`settlement_no`）を書き、取り込み済みの精算の一覧が変わるので、計数を持つ全ての商品と、その取込みの売上か movement を持つ全ての商品（在庫連動の on / off を問わない）を [31](31-biz-inventory-service.md) の `recompute_stock` で求め直す（ADR の横断の表と D2 の原理）。売上と在庫を動かす行の対応は今のまま（計数に入っているかで在庫の適用を分けない。入っているかは求め直しが ADR D3 の窓の判定表で決める）。売上の各行に、その商品の取込みのときの `pos_stock_sync` を `stock_linked` として写す（pos-tables。共有 JAN の行と商品の無い行は 0）。
 - 結果（`ImportResult`）に、求め直しの後に要再確認になった商品の一覧（`recheck_targets`: この TX で求め直した商品のうち、求め直しの後に `stock_recheck=1` の商品。[40](40-cmd-product.md) の CountRecoveryTarget。`recount_reasons` 付き）と、上の知らせを足す。要再確認は取込みを止めない。
-- 同じ JAN を複数の商品が持つ行（SPEC-STK-CNT-D4、owner の決定 TD-296）: 店内コードの lane ができるまで在庫連動の外に置き、売上を今の規則（先頭の商品）で記録し、どの候補の movement も作らない（候補に在庫連動の商品があっても同じ。行エラーにしない）。
-- 数量・金額とも 0 の行（日計 0）は今のまま売上も movement も作らない（相殺の判定に使わないので保持しない）。数量 0 で金額が 0 でない行の売上の記録は今のまま。
-- 正常な行が全て 0 の file（その精算で PLU の売上が無かった）は、今の空の対象の拒否をやめ、売上と movement を作らずに精算の識別メタだけを持つ取込みとして確定する（ADR D4。精算の並び・D3 の窓・欠けの判定に入る。取り込まないと、その精算が欠けとして残り、計数の窓が決まらない）。
-- preview の引き当てと確定の取り直しの食い違い（D-122 からの申し送り。2026-10-22、b1 の起票で決めた）: 確定の TX で JAN の候補を取り直した結果、preview の行（`MatchedRow`）の商品と違う商品に当たる行、または preview で引き当てた商品が無くなった行が 1 つでもあれば、何も書かずに `ImportError`（「商品の登録が読み込みの後に変わりました。ファイルを選び直してください」）を返す。理由: 利用者が preview で確かめた引き当てと違う商品へ黙って売上と在庫を入れない（D-127）。知らせて確定する案は、確かめていない引き当てで在庫を動かす。preview の後に変わった在庫連動の設定は、確定の TX の値を使う（`stock_linked` は確定の時点の `pos_stock_sync`）。
-- preview の cache の契約（上の食い違いの拒否と、確定の TX の順 1〜5 の取り直しに要る。b1 の Plan Review round 1 の是正、2026-10-22）: BIZ-03-D1 の「commit 最小内部契約」を次の形に改める（§15.2 の型の節と `src-tauri/tests/import_internal_contract_test.rs` の固定は b1 の実装で同じ形にする）。(1) `MatchedRow` は `line_no`・`normalized_jan`（IO-02 が正規化した JAN。形は [23](23-io-z004-parser.md) §13.5）・`product_code`（preview で引き当てた先頭の商品）・`shared_jan: bool`（preview の時点でその JAN を持つ商品が 2 つ以上）・`quantity: i64`（上の数量の換算の後の在庫の数量）・`amount` を持つ。`pos_stock_sync` は持たない（確定の TX で取り直す）。`normalized_jan` は表示のためでなく確定の判定のために持つので、「表示専用の JAN を cache へ複製しない」の理由に当たらない（D-122 からの申し送りの照合には、preview の時点の元の JAN が要る。商品コードと今の JAN からは、元の JAN の引当先が変わったことを求められない）。(2) `CachedPreview` は `created_at`・`matched_rows`・`error_rows`・`preview_data`・`settlement`（`machine_no`・`settlement_no`・`settlement_date`。parse の時点で順 1 を通った精算の識別メタ）を持つ。`active_same_date_import_ids` は外す（同じ日の追加の確認を Z004 で使わない）。(3) `CommitRequest` は `cached_data` と `today`（CMD が渡す PC の今日。知らせのため）を持ち、`additional_import_confirmed` は外す。(4) 確定の TX の照合: `settlement` で順 1〜5 を取り直す（file を読み直さない）。`matched_rows` の各行について `normalized_jan` で今の候補を引き、候補が無い、先頭の商品が `product_code` と違う、候補が 2 つ以上かどうかが `shared_jan` と違う、のどれかなら上の食い違いとして拒否する。`error_rows` のうち `unmatched_product` の行の JAN に今は候補がある場合も同じく拒否する（preview で「未登録」と確かめた行が、確定で黙って別の扱いにならない）。CMD は parse の結果から cache を作り、確定で token から復元して渡す（[41](41-cmd-pos.md)。cache の持ち主は今のまま CMD）。
-- 数量（SPEC-UNIT-D8 の BIZ の換算のうち整数の数量の分。2026-10-22、b1 の起票で決めた）: 行の数量（IO-02 の整数）は、商品を引いた後に在庫の数量へ換える。個数の単位はそのまま、長さの単位（`m`）は × 100 の cm（レジの数量 1 = 1 m、SPEC-UNIT-D4 の不変条件）。売上の `sale_records.quantity` も同じ在庫の数量で書く（日次・月次の集計の `length_cm` と手動販売の売上と同じ単位）。× 100 の後の絶対値が 1 明細の数量の上限（[共通規則](10-common-rules.md) の「入力の上限と安全な整数の範囲」の `9999999`）を越える行は、preview の行の error（今の数量の上限の行の error と同じ文）にする。小数の数量（`quantity_hundredths`、整数でない個数の行の扱い）は [backlog](../backlog.md) の「単位の拡張の残りの申し送り」の P で、それまで今の parser の行の error のまま（黙って入らない）。
+- 売上・movementは§15.4で帰属できた品について作る。共有元JANの0/0は§15.3の期間で相殺の疑いを調べる。
+- 売上が全くない精算も受け、識別メタと該当する行エラーを記録する。精算順と欠けの検査に含める。
+- previewと確定で同じ候補検索を使う。生の数量・金額・単位・元行・候補集合をtokenのcacheに保つ。
+- 数量（SPEC-UNIT-D8 の BIZ の換算のうち整数の数量の分。2026-10-22、b1 の起票で決めた）: 行の数量（IO-02 の整数）は、単独の品を解決、または共有行の1品を選択した後に在庫の数量へ換える。個数の単位はそのまま、長さの単位（`m`）は × 100 の cm（レジの数量 1 = 1 m、SPEC-UNIT-D4 の不変条件）。売上の `sale_records.quantity` も同じ在庫の数量で書く（日次・月次の集計の `length_cm` と手動販売の売上と同じ単位）。× 100 の後の絶対値が 1 明細の数量の上限（[共通規則](10-common-rules.md) の「入力の上限と安全な整数の範囲」の `9999999`）を越える行は、該当行の error（今の数量の上限の行の error と同じ文）にする。小数の数量（`quantity_hundredths`、整数でない個数の行の扱い）は [backlog](../backlog.md) の「単位の拡張の残りの申し送り」の P で、それまで今の parser の行の error のまま（黙って入らない）。
 - 知らせの wire: 欠けの区間の端（`from`・`to`）は上の表の順 1 の範囲の精算回数なので、wire の number で正確に運ぶ（文字列にしない）。
 
 #### 取消（rollback、SPEC-STK-CNT-D7）
@@ -80,6 +78,7 @@ src-tauri/src/
 
 - file_info: FileInfo
 - matched_summary: MatchedSummary
+- unresolved_rows: 非ゼロ共有行の元JAN・行番号・数量・金額・各候補の不変キー／品名／店内番号。
 - error_summary: ErrorSummary
 - settlement_gaps: Vec\<SettlementGap\>（知らせ (a): 取り込まれていない精算回数の区間、昇順。取込みを止めない）
 - settlement_date_after_today: bool（知らせ (b): 精算日が PC の今日より後）
@@ -114,9 +113,8 @@ src-tauri/src/
 
 - line_no: usize（Z004の行番号。1始まり）
 - normalized_jan: String（IO-02 が正規化した JAN。形は [23](23-io-z004-parser.md) §13.5。確定の TX で今の候補を引き直す）
-- product_code: String（preview で引き当てた先頭の商品コード）
-- shared_jan: bool（preview の時点でその JAN を持つ商品が 2 つ以上）
-- quantity: i64（在庫の数量に換えた後の値。長さの単位は × 100 の cm。正=販売、負=返品）
+- candidates: 不変キー・品名・店内番号の集合。単独・未解決・割当不一致を区別する。
+- quantity: i64（元の符号付き数量のまま保持し、帰属後に単位換算する）
 - amount: i32
 
 #### ErrorRow構造体
@@ -126,20 +124,20 @@ src-tauri/src/
 - name: String
 - raw_quantity: String
 - raw_amount: String
-- error_type: String（"unmatched_product" / "invalid_format" / "invalid_jan" / "invalid_number"）
+- error_type: CsvImportErrorType（pos-tables §12a）
 - error_message: String（利用者向け日本語メッセージ）
 
-**enum 契約化（D-061）**: `error_type` の4値は IO の `ParseErrorType` 3 variant + BIZ 生成 `unmatched_product` を合成した `CsvImportErrorType` generated enum で表す。IO→wire 変換は明示 match とし、値・利用者向け文言は不変。
+**enum 契約（D-061）**: IOの形式エラーとBIZの照合結果を pos-tables §12a の許容値に写す。未知値は取得エラー。
 
 #### CommitRequest構造体
 
 - cached_data: CachedPreview（CMD層がキャッシュから復元したデータ。matched_rows, error_rows, preview_data, settlement を含む）
-- today: String（CMD が渡す PC の今日。YYYY-MM-DD。知らせのため）
+- answers: Vec<RowAnswer>（§15.4の未解決行ごとの回答）
+- today: String（CMDが渡すPCの今日）
 
 **BIZ-03-D1（commit最小内部契約）**:
 
-- `MatchedRow` はcommitが在庫・売上・監査行の生成と確定の TX の照合に使う `line_no` / `normalized_jan` / `product_code` / `shared_jan` / `quantity` / `amount` だけを保持する（上の「計数の置き場と在庫の求め直しの契約」の preview の cache の契約。`pos_stock_sync` は確定の TX で取り直す）。商品名を30分cacheへ複製しない。
-- `CommitRequest` はCMDがtokenで復元済みの `cached_data` と、CMD が渡す `today` だけを受け取る。tokenのUUID検証・cache対応確認・TTL・成功時削除はCMD-07の責務であり、BIZ requestへ再格納しない。
+- tokenで復元した元行・候補に行別回答を照合する。数量・単位・候補・売価をUIの確定値として受けない。
 
 #### ImportResult構造体
 
@@ -163,6 +161,7 @@ src-tauri/src/
 - created_at: std::time::Instant（キャッシュ作成時刻。有効期限判定に使用）
 - matched_rows: Vec\<MatchedRow\>
 - error_rows: Vec\<ErrorRow\>
+- 0/0の元行・元JAN・候補は、previewの疑いの有無にかかわらず確定時の再計算に残す。
 - preview_data: PreviewData（フロントエンドに返した内容のコピー）
 - settlement: CachedSettlement（精算の識別メタ。`machine_no`・`settlement_no`・`settlement_date`。parse の時点で順 1 を通った値。確定の TX の順 1〜5 の取り直しに使う）
 
@@ -198,20 +197,13 @@ fn parse_and_validate(
 3. **行数ガード**
    - parse_result.total_data_lines > constants::CSV_IMPORT_LINE_LIMIT → BizError::ImportError("データ行数が上限（10,000行）を超えています")
 4. **Stage 2: Validate**
-   a. 空レコード除外（エラーにもカウントしない）
-      - quantity == 0 かつ amount == 0（PLU登録あるが当日販売なしのスロット）
-      - ※ コードが全桁ゼロかJANにならない行は、IO-02 parse_data_line が個数・金額とも0なら読み飛ばし（Ok(None)）、どちらかが0でなければ invalid_jan の行エラーにする（[23 §13.4.2](23-io-z004-parser.md) SPEC-Z4A-D8、D-103）。parsed_rows には JAN（[23 §13.5](23-io-z004-parser.md) の `Ok(Some)`）の行だけが来るため、BIZ-03では全桁ゼロの再判定は不要
-   b. 実データ行のマスタ照合: 各行について
-      - product_repo::find_by_jan_code(conn, &normalized_jan) を呼び出し
-      - ヒット1件 → MatchedRow { line_no, normalized_jan, product_code, shared_jan: false, quantity（在庫の数量に換えた後。上の「数量」）, amount }
-      - ヒット0件 → ErrorRow { line_no, normalized_jan: Some(normalized_jan), name, raw_quantity: quantity.to_string(), raw_amount: amount.to_string(), error_type: "unmatched_product", error_message: "JAN {jan} に該当する商品がありません" }
-        - （proposed・未実装、JAN の別名の runtime の lane、D-122）ヒット0件の行だけ、ErrorRow にする前に `product_repo::find_jan_alias(conn, &normalized_jan)` で前の JAN の別名（[master-tables](../db-design/master-tables.md) §1a、[30](30-biz-product-service.md) BIZ-01-D9）を引く。別名があればその商品をヒット1件と同じ形の MatchedRow にする（`pos_stock_sync` はその商品の値。warning は足さない）。無ければ上の ErrorRow のまま。不変条件（どの商品も持たない JAN だけが別名）により、ヒット1件・複数件の行に別名は無いので、引く順で結果は変わらない
-      - ヒット複数件 → ORDER BY product_code ASC で先頭を採用し `shared_jan: true`（確定で在庫連動の外。上の「確定」）。warnings に "JAN {jan} は複数商品に紐付いています（{code} を使用）" を追加
-      - 引き当ての規則（上の 3 つと別名）は 1 つの関数に置き、preview と、D-118 の確定の TX での JAN の候補の取り直し（上の「確定（commit）」）の両方がそれを使う（preview の後に別名ができた・消えた場合も、確定はその時点の DB で引き当てる）。結果は 0 件 / 1 件（別名を含む）/ 複数（先頭と件数）を区別して返す（preview は複数の行に上の warning を足し、確定は複数の行を上の「確定（commit）」の共有 JAN の行として扱う）。引き当ては取込みの時点の DB を使い、売れた日の商品の JAN の履歴は持たない（取り消して取り込み直すと、その時点の別名と JAN で引き当て直す）
-   c. parse_result.parse_errors を ErrorRow にマージ
+   a. 販売番号は照合済み店内コード→現在の元JANの全候補（両方0件の場合だけ、別件D-122の実装後に旧JAN）で解決する。元JANと同じキーを優先しない。復元後の不一致・欠落は該当行だけ assignment_mismatch。
+   b. 数量・金額がともに0なら回答・売上・movementは不要。共有元JANの場合だけ、同群のいずれかの品に取消なし・レジ読取済み・戻り方向の明細があるか21 §10.3で調べる。返品日の範囲は前の締めの日から今回の精算日まで両端込み（TD-1194、2026-12-09）。Coordinator案では今回より精算回数が小さいactiveのうち最大回数を前の締めとし、該当なしなら今回以前の全日。前の精算日の締め前の返品も含み、該当しなければそのまま進める。該当返品があれば possible_offset、なければ除外。SDでの予定を含むpreviewは37 §37.9。
+   c. 数量・金額のどちらかが非ゼロなら、0件はunmatched_product、単独は自動。共有行は§15.2の未解決行を表示し、全量を帰属する1品か「この行は決められない」を回答する。混在・内訳不明を按分しない。
+   d. parse_result.parse_errors を ErrorRow にマージ
       - ParseErrorType → error_type 文字列変換: InvalidFormat → "invalid_format", InvalidJan → "invalid_jan", InvalidNumber → "invalid_number"。商品コードの無い枠の売上（PLU の登録を消した枠、コードを持たない通常 PLU。SPEC-Z4A-D8）も IO-02 の InvalidJan として届き、"invalid_jan" の ErrorRow になる。取込みは completed_partial になり、文言で見分ける（新しい種別を足さない理由は 23 §13.4.2）
       - Option→String 変換規約: ParseError.raw_name/raw_quantity/raw_amount が None の場合、空文字列に変換する。None は error_type が invalid_format の場合にのみ発生する（フィールド分割前のエラーで値が取得できなかった）。Z004のフィールドは実運用で空文字にならないため、空文字はパース前エラーと判別可能。DB保存（csv_import_errors）は空文字のまま、UI表示時に error_type が invalid_format なら「(不明)」等に置換する
-   d. 正常な行が全て 0 の file（matched_rows も error_rows も空）は拒まず、精算の識別メタだけを持つ取込みとして preview へ進む（上の「確定」）
+   e. 正常な行が全て 0 の file（matched_rows も error_rows も空）は拒まず、精算の識別メタだけを持つ取込みとして preview へ進む（上の「確定」）
 5. **Stage 3: Preview**
    a. 上の表の順 2〜5 を順に検査する（順 3 は file_hash の重複: sales_repo::find_blocking_import_by_file_hash → Some → BizError::ImportError("このファイルは取込み済みです（取込みID: {id}、取込み日: {imported_at}）")）。確定の TX と同じ 1 つの関数を使う
    b. 知らせ（欠けの区間、精算日が今日より後）。今日は CMD が渡す PC の今日。精算の識別メタを `ParseValidateResult.settlement` で返す（CMD 層が `CachedPreview.settlement` に保持する）
@@ -291,10 +283,10 @@ fn commit_csv_import(
 
 1. **TX開始**（conn.transaction()。RAII Drop で自動 ROLLBACK）
 2. **順 1〜5 の取り直し**: cache の `settlement`（精算の識別メタ）で上の表の検査をやり直す（file を読み直さない。順 3 は file_hash の TX 内再チェックで TOCTOU を防ぐ）。当たれば何も書かずに `ImportError`
-3. **JAN の候補と連動の設定の取り直し**: cache の `normalized_jan` で候補を引き直し、候補が無い・先頭の商品が違う・共有 JAN かどうかが違う・未登録だった行に候補ができた、のどれかなら何も書かずに `ImportError`（「商品の登録が読み込みの後に変わりました。ファイルを選び直してください」）。在庫連動は行ごとに取り直す（共有 JAN の行は在庫連動の外）
+3. token・物理行・回答の重複／余剰／欠落、選択キーと現在の候補集合を再検査する。不整合なら書込み前に再preview。0/0はTX時点のactiveで§15.3の疑いを再計算し、疑いだけの変化は再回答を求めず、新しい結果を保存する。
 4. **csv_imports の INSERT**（精算の鍵 `machine_no`・`settlement_no` 付き。集計値は仮の 0）
-5. **売上と movement**: 各行の `sale_records` を `stock_linked`（取込みのときの連動）付きで書く。在庫連動で数量 ≠ 0 の行は movement（`movement_type = sale_auto`、`quantity = -row.quantity`〈INV-1〉、`business_date = settlement_date`、`settlement_no`、仮の `stock_after` = 今の写し）を `insert_movement` で書く（行ごとに `apply_stock_change` を呼ばない。[31](31-biz-inventory-service.md)）
-6. **error_rows の記録**（非空のとき `insert_csv_import_errors`）
+5. 帰属できた行だけ選んだ品の単位で換算・上限を検査し、そのキーに売上と当時のstock_linkedを記録する。movementは数量が動く連動品だけ。
+6. 決められない行・相殺の疑い・復元後の割当不一致は元行と種別を保存し、その行の売上・movementは作らない。ほかの行を確定する。
 7. **集計値の確定**（`update_csv_import_totals`。error_rows があれば completed_partial）
 8. **求め直し**: 計数を持つ全ての商品とこの取込みの売上か movement を持つ全ての商品を `recompute_stock` で 1 回ずつ求め直し、手順 5 の movement の `stock_after` を求め直しの後の写しの値で `update_movement_stock_after` に書く。在庫の上限の外は TX 全体が戻る
 9. **結果の材料**: 求め直した商品のうち要再確認の商品を `recheck_targets` に、欠けの区間を `settlement_gaps` に
@@ -336,6 +328,8 @@ Ok(ImportResult {
 ---
 
 ### 15.5 rollback_csv_import
+
+訂正は取込ID単位の取消後に再取込みして再選択する。精算の重複拒否・順序・再計算は冒頭の規則に従う。
 
 **関数要求**: 指定 csv_import IDだけを論理無効化し、記録から写しを求め直す（補償の movement を作らない。ADR D7）。冪等（既に rolled_back なら何もせず成功を返す）。同一settlement_dateの他importは残す。
 
@@ -423,7 +417,7 @@ file_hash は重複取込み判定の内部値であり operator 向け情報で
 **処理ステップ**:
 1. sales_repo::get_csv_import_record_detail(conn, import_id) を呼ぶ。IO 層の NotFound は「CSV取込み記録が見つかりません」を含む BizError::NotFound、その他の IO エラーは BizError::DatabaseError に変換する
 2. sales_repo::list_csv_import_error_rows(conn, import_id) を呼ぶ
-3. エラー行を ErrorRow へ写像する（line_no=source_line_no、name=raw_name、error_type は raw TEXT から `CsvImportErrorType` へ変換。DB CHECK により4値保証のため想定外値は BizError::DatabaseError で fail-fast）
+3. 元行をErrorRowへ写像し、error_typeは§15.2の型とpos-tables §12aのDB制約に従う。未知値は取得エラー。
 4. movements の各行に `biz::inventory_service` の `resolve_movement_source` と同一実装で source(label, route) を補完する（label/route 規則の独自複製を作らず、共有関数を再利用する）。共有のため `inventory_service/mod.rs` へ `pub(crate) use list::resolve_movement_source;` の re-export を 1 行追加する（`mod list` は private のため sibling module から現状 unreachable。同 file の `pub(crate) use common::apply_stock_change` と同型の既存慣習）
 5. CsvImportRecordDetail を構成して返す
 
@@ -504,7 +498,7 @@ pub fn preview_rollback_csv_import(
 **設計判断**:
 - HashMap の容量: 1人運用のため同時 preview 数は最大1件。HashMap 容量は問題にならない
 - **上限**: エントリ数上限10件（constants::PREVIEW_CACHE_LIMIT）。insert 前に len >= 10 なら最も古いエントリ（created_at が最小）を1件削除してから insert する（FIFO）。削除されたトークンで commit が呼ばれた場合、CMD層が「プレビューが見つかりません」CmdError を返す
-- 永続化しない理由: Preview データの matched_rows は preview の時点の引き当て（商品・共有 JAN か）を持ち、時間が経つと商品の登録と乖離する（確定の TX は取り直して、違えば拒む）。再起動後は再度 parse_and_validate を実行するのが正しい
+- cacheは揮発性。回答・選び直し・破棄ではDBを書かず、期限切れや再起動後は再previewする。
 - 30分の根拠: 利用者がプレビュー確認→取り込み判断に十分な時間。長すぎると在庫の乖離リスクが高まる
 - **commit失敗時**: CMD層は失敗・拒否ではキャッシュを削除しない（成功のときだけ削除。§15.4 の「TX失敗時」、[41](41-cmd-pos.md)）
 - **ライフサイクル規約まとめ**: (1) ワンタイム: commit 成功時に即削除、同一トークンでの再 commit は不可 (2) 揮発: アプリ再起動で全消失、再起動後のトークンは必ず無効 (3) トークン不存在（削除済み/再起動後/追い出し）: CmdError kind="import_error" message="プレビューが見つかりません。再度ファイルを選択してください" (4) 期限切れ: CmdError kind="import_error" message="プレビューの有効期限が切れました（30分）。再度ファイルを選択してください" → UIは「ファイル選択」画面に戻す導線を表示

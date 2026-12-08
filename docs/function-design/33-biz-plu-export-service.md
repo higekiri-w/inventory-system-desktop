@@ -1,6 +1,6 @@
 ## 16. BIZ-04: PLU書出しロジック
 
-> **D-072 / D-117 / REQ-907**: app 管理 slot は app、既存登録はレジを authority とする。毎日の締めの SD の読取りで Z004 の全スロットの占有を照合した後、JAN 単位の memory No. を永続予約し、Diff / Full とも CV17 へ投入できる（SPEC-PLS-D2、D3、D5）。アプリは枠を消さず（clear 行を書かない）、別の JAN に使い回さない（D-117 (1)）。
+> **D-188 / REQ-907**: レジの全枠の観測と管理枠を販売番号で照合する。設計済み・runtime待ち。
 
 ### 16.1 モジュール構成
 
@@ -31,11 +31,13 @@ enum PluExcludedReason {
     MissingJan,
     InvalidJanFormat,
     InvalidCheckDigit,
-    GroupPriceMismatch,
+    AssignmentMismatch,
     NoFreeSlot,
 }
 
 struct PluPreparedRow {
+    scanning_code: String,
+    row_kind: PluRowKind, // 商品別または売価・税率が一致する群の元JAN
     memory_no: i64,
     target_product_codes: Vec<String>,
     content_hash: String, // 照合の値（下）
@@ -43,6 +45,7 @@ struct PluPreparedRow {
 
 struct PluExportPreparedResult {
     plu_output: PluFileOutput,
+    export_id: String,
     count: usize,
     target_product_codes: Vec<String>,
     prepared_rows: Vec<PluPreparedRow>,
@@ -84,7 +87,7 @@ enum PluRemainingReason { // wire は snake_case
 
 `NoFreeSlot` の operator 文言は「レジの空きスロットがありません」とする。件数上限との比較ではなく、snapshot 後に `free` slot がないという実状態を表す。
 
-「対象の JAN」は、`plu_target=1`・未廃番の商品が持つ、13 桁数字かつ check digit 有効な JAN とする（§16.4 step 2 と同じ）。
+対象の販売番号は30 §4.3、復元後の割当検査は71 §71.7。以下の枠表のJANは照合対象の番号を指す。
 
 ### 16.3 占有の照合（BIZ-04-D3 / SPEC-PLS-D2、D-117 (3)）
 
@@ -117,6 +120,8 @@ pub enum PluRegisterSnapshotRefresh { // wire は `kind`（snake_case）で分�
    | N が key と等しい | 照合しない。待つ印を消す（backup がその締めの照合の後のもの。次の締めの SD は上の規則で照合する） |
    | N が key より小さい | 上の規則のまま照合しない（待つ印は残す。古い SD を基準にしない） |
    | key が整数として読めない | 上の規則のまま照合しない（待つ印は残す） |
+
+   発番待ちの基準がまだ無い場合は、PLUの待つ印の有無と別にこの表の最初の2行に当たるNだけを発番用の基準に記録する。基準が決まった読取りでは発番待ちを解除しない。
 
    使える Z004 が無い・同じ値で中身が違うときも待つ印は残す。書込みの失敗は照合の失敗と同じ `Err` で、待つ印が残るので次の読取りでやり直す。待つ印を消した後は上の規則だけが働く: key より大きい SD で照合し、照合日時が入って書出しが戻る。待つ印が無ければ、新しく入れた店の最初の読取りは今までどおり照合する。
 
@@ -157,6 +162,8 @@ IO-02 の全スロット占有読取り mode が返す `(memory_no, raw_code)` �
 照合の規則は、割当て後・反映前のレジ側の変化（予約中の枠に別のコードが入る、アプリが持つ JAN をレジが別の枠に持つ）を含めて D-117 (4) で残す。アプリはレジ側の重複を消さない（clear 行を持たない）。売上は JAN で商品へたどるので在庫は誤らないが、レジがどちらの枠で売るかによってレジの値段が前の値段になりうる（D-117 の Guarantee range）。
 
 照合後、同じ TX で `app_settings` の key `plu_register_snapshot_at` と `plu_register_snapshot_settlement_no`（渡された精算回数）を更新し、件数（free / external / app 管理 / conflict / missing / dropped / duplicate / released）を operation_logs（`plu_register_snapshot_import`）に記録する。実コード・名称・単価は log に含めない。
+発番待ち（71 §71.7）があるとき、手順2の表で基準にできる最初のSDの精算回数だけを保存する。同じSDの再読では解除しない。基準より後の締めの全枠照合で、発行先の分かる番号は予約に戻し、番号だけの枠は占有で塞ぐ。同じTXで各仲間の次の枝番を RESTORE_BRANCH_SKIP（100）、店の次の仲間番号を RESTORE_GROUP_SKIP（1,000）進め、待ちを解除する。失敗は全体を戻し、再試行で一度だけ適用する。範囲外の新規発番は30 §4.3。新PCは同じ確定でPLUも再開する。照合済みPLU記録を引き継いだ同じPCは採番だけ待つ場合がある。
+
 
 照合日時（`plu_register_snapshot_at`）が無い状態（一度も照合していない・migration の後・restore の後に照合日時が無い〈1 組を引き継がなかったときと、復元の前の DB に照合日時が無かったとき〉。§16.8）の `prepare_plu_export` は `BizError::ValidationFailed`（reason=`register_snapshot_required`、文言「レジの登録状況の照合が済んでいないので書き出せません。PLU 書出しの画面の案内に従ってください」）で拒否する（読む前に空きを仮定しない gate。D-117 (3)）。文言は止まった理由に依らず、理由ごとの直し方は UI-08 の未照合の知らせが持つ（[67 §67.9](67-ui-plu-export.md)）。
 
@@ -175,18 +182,18 @@ fn prepare_plu_export(
 ) -> Result<PluExportPreparedResult, BizError>
 ```
 
-prepare は **1 transaction** で対象抽出、JAN bucket / dedup、slot 予約、IO-04 行生成まで行う。
+prepareは対象抽出・占有照合・予約・行生成と新しい回の識別値の保存を1 TXで行う。同じ内容でも新しい識別値にする。
 
 1. snapshot gate を検査する。
-2. `plu_target=1`、未廃番、13 桁数字かつ check digit 有効な JAN を対象にする。出力の候補の JAN は、Full は対象の JAN の全部、Diff は未反映（`plu_dirty=1`）の対象の商品を 1 つでも持つ JAN。JAN 不備（Diff は未反映の商品だけ）と同一 JAN の売価・税率不一致は理由付き `excluded` とし、既存 slot を変更せず出力もしない。
-3. 同一 JAN 群は、Diff も Full も、その JAN の対象の商品の全員で作る（未反映の商品だけで作らない。共有 JAN の片方だけ売価・税率を直すと、未反映の商品だけの群は不一致を見逃して書き出す。D-168）。D-028 の代表行規則を維持し、`target_product_codes` へ群の全 member を持つ。
+2. 未廃番・PLU対象の各商品に販売番号1行・1枠。Diffは未反映の商品、Fullは対象全件。割当不一致、番号不正は該当品を要修正とする。
+3. 現在の元JANの群全体で売価・税率が一致する場合のみ元JAN代表行も出す（選び方はD-028）。箱の売上は32で品を選ぶ。一方でも異なる群は個別行だけ。元JANの残存登録を名指す。
 4. 既存 `reserved` / `active` slot は sticky allocation として再利用する（対象外にした後に対象へ戻した商品も、前と同じ枠を使う）。
 5. `reserved` / `active` を持たない JAN は、同一コードの `external` slot があれば新規予約せず、memory No. が最小のその slot を `active`（activated_at=now）として採用する（レジ既存登録の app 管理への移行）。`external` も無ければ memory No. が最小の `free` slot を `reserved` にする。空きがなければ `NoFreeSlot` へ積み、他の JAN の生成を続ける。固定件数との比較で prepare 全体を拒否しない。
-6. Diff は未反映の対象の商品を持つ JAN の product 行（手順 2 の候補）、Full は対象の JAN の `reserved` / `active` slot の product 行を作る。`external` / `free` と、対象の商品を持たない JAN の slot（売るのをやめた商品・JAN を変えた商品の前の JAN）はどちらにも含めない。
+6. Diff・Fullとも個別番号・条件付き元JAN番号の出力行を管理枠に割り当てる。external・freeのままの枠や対象の無い旧枠は出力しない。
 7. 要修正判定中の JAN に既存 slot がある場合、その slot を維持し、Diff / Full とも出力しない。
 8. IO-04 へ `memory_no` 付き行を渡し、行ごとの照合の値（§16.2 の `content_hash`）を `prepared_rows` に入れる。成功時に予約を commit し、同じ snapshot と商品状態での再 prepare は同じ memory No. を返す。
 
-対象行がない場合は validation error とし、文に除外した商品の商品コードと理由を並べる。13 桁 JAN を確かめる案内は、JAN の理由（未登録・13 桁でない・check digit 不正）の商品があるときだけ文に入れる（空き枠の不足と売価・税率の不一致は、JAN を直しても書き出せない）。prepare 成功は CV17 / レジ反映の証明ではなく、商品 `plu_dirty` と `plu_exported_at` は confirm まで変更しない。
+空きがなければその品だけ要修正。出力できる行が無いときは該当品・理由と対処を示す。新発番にexternalの既存番号を使わない。
 
 ### 16.5 confirm_plu_export_saved（BIZ-04-D5 / SPEC-PLS-D4、D5）
 
@@ -196,12 +203,12 @@ fn confirm_plu_export_saved(
     req: PluExportConfirmRequest,
 ) -> Result<PluExportConfirmResult, BizError>
 ```
+確認済み群は今回の保存済み行の元JANに結び、他の群への流用を拒む。売価・税率不一致群は各色の準備行すべての照合が通った場合だけ群単位で確定する。
 
-prepare が返した exact `memory_no` / product_code set を **1 transaction** で再検証する。重複（1 行の中の同じ商品コードを含む）、範囲外、存在しない slot、期待 status と不一致の payload は全体を拒否する。
+同じTXで、準備回の識別値がDBの最新値に一致することを先に確かめる。再起動をまたいでも次の準備まで有効。違えば未反映を消さない。
 
-- 出力の行の照合（D-160 (5)、D-168）: 行ごとに、その枠の JAN の今の対象の商品の全員から prepare と同じ規則（§16.4 手順 3 の代表行、IO-04 の 1 行）で照合の値を求め直し、request の `content_hash` と比べる。合否はこの値（file に書く行の byte 列）だけで決める。
-- 一致する product 行: `reserved -> active`、`activated_at=now`（照合で既に active なら維持）。その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を `plu_dirty=0`, `plu_exported_at=now` にする。`updated_count` は、このうち確認の前に `plu_dirty=1` だった商品の数（反映済みだった商品を、外した数に入れない）。群の代表が替わっても行が同じなら一致する（レジの登録はもう正しい）。
-- 一致しない product 行（保存の後に名称・売価・税率・部門リンクのどれかが変わって行が変わった、群が不一致になった、群の代表が替わった、今の商品を PLU の文字コードで表せず行を作れない、対象の商品が無くなった）: 枠を変えず、その行の商品のうち今も対象の商品（`plu_target=1`・未廃番）を未反映にして `remaining_products`（商品コード・名称・理由）で返す。理由は行ごとに 1 つで、今の群の代表（最小の商品コード）が保存の時点の代表（`target_product_codes` の最小の商品コード。prepare は群の全員を入れる。§16.4 手順 3）と違えば `representative_changed`、同じなら `content_changed`（知らせの文を場合で分ける。owner の決定 2026-11-27、repo 外の回答台帳 TD-951）。反映済みだった商品も `plu_dirty=1` にする（共有 JAN の代表を廃番にした後は、残った商品が新しい代表になり、レジの行を書き直す要がある。owner の決定 2026-11-27、repo 外の回答台帳 TD-947）。もう対象でない商品（廃番・対象外）は、一致する行でも一致しない行でも変えず、数えず、返さない（廃番にした前の代表を、外した数に入れない）。`remaining_products` の商品はどれも未反映の一覧（§16.6.1）にあり、次の Diff の候補になる。error にしない（ほかの行は外す）。UI がその場で名指しして、理由ごとの文で書き出し直すよう知らせる（[67 §67.9](67-ui-plu-export.md)）。保存した file はその商品の古い内容を持つので、外すと店主が直した値がレジへ行かないまま反映済みになる。
+- 色別行と条件付き元JAN代表行を別々に、現在の販売番号・割当・枠・対象キー・11列のhashで再照合する。旧準備、復元後の不一致、内容・代表の変化は該当品を未反映に残す。旧枠は自動解放しない。
+- 売価か税率が異なる群では、今回の色別行の照会一致と元JAN未登録の両方を確認した群を管理者が選ぶ。一致した行かつその群の選択がある品だけ反映済みにして枠をactiveにする。他の群・削除不能・照会不能は未反映、群別結果に品名・原因・ownerへの案内を返す。
 - retry: 既に同じ結果へ遷移済みなら idempotent success とする。別 JAN / 別 status への変化は拒否する。
 - operation_logs: 外した product 件数（`updated_count`）、残した件数、confirmed_at を記録し、実コードを記録しない。
 
@@ -215,7 +222,7 @@ prepare が返した exact `memory_no` / product_code set を **1 transaction** 
 |---|---|---|
 | `plu_target: 1 -> 0`、廃番化（同時に `plu_target=0`） | 状態を変えない（`reserved` / `active` のまま）。Diff / Full に出さない。レジには前の登録が残る | 同じ JAN の対象の商品の群がレジへ出す行（§16.4 手順 3 の代表行、IO-04 の 1 行）が変わるときは、残る代表を `plu_dirty=1`（[30 §4.4](30-biz-product-service.md) 手順 5a。確認〈§16.5〉を終えた後に代表を対象外・廃番にしても、残った代表が未反映の一覧と次の Diff に出る）。行が同じなら変えない |
 | `plu_target: 0 -> 1`（廃番解除の後の再対象化を含む） | その JAN の枠があれば次の prepare で同じ枠を使う | `plu_dirty=1` |
-| `plu_target=1` の商品の `jan_code` の変更 | 前の JAN の枠は状態を変えず残す。新しい JAN は次の prepare で枠を予約する | `plu_dirty=1`。前の JAN の群がレジへ出す行が変わるときは、その群の残る代表も `plu_dirty=1`（同上） |
+| 販売番号の変更（元JAN→店内コードを含む） | 旧枠は自動解放しない。新番号で§16.4を適用 | 対象品を未反映に戻し、旧準備行では確定できない。条件付き元JAN行も再照合 |
 
 前の JAN の枠のバーコードでレジが売った分は、次の Z004 にその JAN の行で出る。その JAN を持つ商品が無ければ、取込みは `unmatched_product` の行エラーで知らせる（[32](32-biz-csv-import-service.md) §15.3 手順 4 b〈Stage 2〉。黙って誤った商品へ付けない）。同じ商品へたどる経路は前の JAN の別名（D-122、proposed・未実装。[30](30-biz-product-service.md) BIZ-01-D9、[master-tables](../db-design/master-tables.md) §1a）: JAN を直すときに前の番号の現物が「ある」と答えた商品だけ、取込みがその JAN の行を別名で同じ商品へ入れる。別名は枠と独立で、本節の枠の扱い（状態を変えず残し、書き出さない）・§16.3 の照合・prepare・confirm は別名を読まず書かない。前の JAN の枠の値段はレジに残った前の値段のまま（売るのをやめた商品と同じ受け入れ済みの限界、D-117 の Guarantee range）。廃番解除は `plu_target` を自動復帰させない。
 
@@ -223,11 +230,13 @@ prepare が返した exact `memory_no` / product_code set を **1 transaction** 
 
 #### 16.6.1 list_plu_dirty
 
+差分一覧は販売番号と行種別を区別する。発番待ち・PLU書出し待ち・割当不一致は理由別に返す。
+
 ```rust
 fn list_plu_dirty(conn: &DbConnection) -> Result<Vec<Product>, BizError>
 ```
 
-`plu_target=1 AND plu_dirty=1 AND is_discontinued=0` の商品（未反映の、対象の商品。§16.2 の「対象」と同じ範囲で、廃番の商品は入れない）を product_code 順で返す read-only query。UI-00 の `PluNotificationBar` と UI-08 の既存 preview 契約を維持し、slot 予約・snapshot・集計状態を変更しない。未反映の商品は溜まり、店主は PLU を変えるとき（新商品・値段の変更）に CV17 をまとめて開いて 1 回で反映する（D-117 (6)）。
+`plu_target=1 AND plu_dirty=1 AND is_discontinued=0` の商品に販売番号と、条件を満たす群だけ元JAN行の番号を添える。商品数は個別の品数で、元JAN行を加算しない。対象の商品（未反映の、対象の商品。§16.2 の「対象」と同じ範囲で、廃番の商品は入れない）を product_code 順で返す read-only query。UI-00 の `PluNotificationBar` と UI-08 の既存 preview 契約を維持し、slot 予約・snapshot・集計状態を変更しない。未反映の商品は溜まり、店主は PLU を変えるとき（新商品・値段の変更）に CV17 をまとめて開いて 1 回で反映する（D-117 (6)）。
 
 ### 16.7 IO / repository への依存
 

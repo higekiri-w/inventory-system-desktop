@@ -395,7 +395,7 @@ export function useStockInquiry(params: {
 #### filterAndSortLowStockList（[items, q, dept, status] → ProductWithRelations[]、旧 filterLowStockList、UI-06a-D4 でリネーム）
 
 - `status === "low_stock"` → 在庫少の集合から廃番を除いた全件（在庫切れと在庫少を 1 つの一覧に。UI-06a-D8。今の build は `stockout` → `stock_quantity <= 0`、`low_stock` → `stock_quantity > 0` に分ける）
-- 加えて `q` あり → `product_code` / `name` / `jan_code` / `maker_code` の部分一致で絞り込み（「すべて」の `search_products` の keyword と同じ列。UI-06a-D8。今の build は `maker_code` を見ない）
+- 加えて `q` あり → `product_code` / `name` / `jan_code` / `instore_code` / `maker_code` の部分一致で絞り込み（「すべて」の `search_products` の keyword と同じ列。UI-06a-D8。今の build は `maker_code` を見ない） 選択・詳細へのリンクは不変キー。
 - 加えて `dept` あり → `department_id === dept` で絞り込み
 - フィルタ後、`supplier_name` 昇順（`localeCompare`、`null` は最後）→ `stock_quantity` 昇順 → `name` 昇順（`localeCompare`）で安定ソートする（UI-06a-D4、`status === "all"` の `search_products` 経路には適用しない）
 - `list_low_stock` 返り値は 100 件以下想定で frontend filter/sort で高速（Q-1 user 確定の frontend 派生範囲内）

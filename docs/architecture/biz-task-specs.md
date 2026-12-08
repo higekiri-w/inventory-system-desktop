@@ -4,12 +4,12 @@
 
 SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。詳細な契約は下記の source の同名の節を正とする。(a)（ADR SPEC-STK-CNT-D12）で入ったのは BIZ-01 の初期在庫の movement と求め直し、BIZ-02 / BIZ-07 の全部（精算の窓を除く）。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で、精算の窓、BIZ-01 の共有 JAN と在庫連動を始める検査、BIZ-03 の Z004 の識別・確定・取消、BIZ-06 の計数の保存と完了、BIZ-07 の共有 JAN の一覧が入った（旧本体は撤去した）。旧 ADR（時点証拠）の契約は置き換えた。
 
-- BIZ-01: [30](../function-design/30-biz-product-service.md)。共有 JAN の在庫連動の拒否、在庫連動を始めるときの連動しない間の売上の検査、初期在庫の movement と求め直し。
+- BIZ-01: [30](../function-design/30-biz-product-service.md)。店内コードの発番・群追加、在庫連動を始めるときの連動しない間の売上の検査、初期在庫の movement と求め直し。
 - BIZ-02 / BIZ-07: [31](../function-design/31-biz-inventory-service.md) / [36](../function-design/36-biz-integrity-check.md)。並びの鍵付きの movement、求め直しの関数（写しを書く唯一の経路）、要再確認の判定。整合性は写しと求め直しの比較で、補正は求め直しを写しへ書く（操作ログの必須は変えない）。
 - BIZ-03: [32](../function-design/32-biz-csv-import-service.md)。Z004 の machine_no・精算回数による識別・順の検査・欠けの知らせ、精算回数の無い file の拒否、確定と取消の後の求め直し、取込みの結果の要再確認の一覧。
 - BIZ-06: [35](../function-design/35-biz-stocktake-service.md)。計数の即保存（日付と置き場）、要再確認の一覧、完了の条件（決まらない精算の取込み・要再確認 0・未計数の片付け）と評価額の非遡及。
 
-日報 BIZ-08、売上レポート、PLU 書出しの意味と記録は変えない。EJ は在庫に使わない。
+日報→Z004→EJの順と回答は37 §37.10。PLUの個別・元JAN行は33 §16。EJは在庫に使わない。
 
 > **親文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)
 > **入力ドキュメント**: `docs/spec/requirements.md`、`docs/spec/requirements-coverage.md`、DB_DESIGN.md（テーブル定義書）
@@ -18,7 +18,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 
 ### BIZ-01: 商品管理ロジック
 
-**タスク要求**: 商品マスタの登録・修正・廃番管理・独自コード発番・売価変更履歴記録・一括価格改定・取引先追加・価格履歴参照・一括インポート・filter 全件 PLU 対象更新の業務ロジックを提供する
+**タスク要求**: 商品マスタの登録・修正・廃番管理・店内コード発番・売価変更履歴記録・一括価格改定・取引先追加・価格履歴参照・一括インポート・filter 全件 PLU 対象更新の業務ロジックを提供する
 
 **理由**: 商品マスタはシステムの中心であり、入出庫・CSV取込み・棚卸し・売上レポートの全てがproductsテーブルを参照する。商品データの整合性を保つルールをBIZ層に集約することで、CMD層やUI層から直接DB操作する事故を防ぐ
 
@@ -34,7 +34,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 - 価格履歴参照: product_code, limit
 
 出力データ:
-- 登録結果: 生成されたproduct_code（独自コード発番時）、成功/失敗
+- 登録結果・同じ要求の再送は30 §4.2。
 - 検索結果: 商品一覧（ページング対応）、在庫数・売価・原価含む
 - 一括インポート結果: プレビューデータ（正常行/エラー行/重複行）、取込み結果サマリ
 - 価格改定結果: product_code, changed, plu_dirty_set, supplier_assigned
@@ -46,8 +46,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 
 **商品新規登録:**
 1. product_codeの決定
-   - JANコード入力あり → product_codeとjan_codeの両方に同じ値をセット
-   - JANコード入力なし → departmentsのcode_prefix + next_seqで自動発番（例: HZ-0047）。発番後にnext_seq+1
+   - 元JANと店内コードを区別し、30 §4.2で不変キーを決める。
    - product_codeの重複チェック（既存商品との衝突確認）
 2. 入力バリデーション
    - name: 必須、空文字不可
@@ -82,13 +81,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 3. 廃番化は `plu_target=0` にする。復帰は `plu_target` を自動で戻さない。枠は解放しない（下の `PLU対象` の節。D-117）。切替で同じ JAN の群がレジへ出す行が変わるときは、切替の後の代表を未反映にする（30 §4.4 手順 5a）
 4. operation_logsに記録（operation_type='product_discontinue'）
 
-**独自コード発番:**
-1. department_idからdepartmentsを取得
-2. code_prefixがNULL → エラー（この部門は独自コード対象外）
-3. code_prefix + '-' + next_seqを0埋め4桁でフォーマット（例: "HZ-0047"）
-4. 生成したコードでproductsの重複チェック
-5. departments.next_seqを+1
-6. 生成したproduct_codeを返す
+**店内コード発番**: 群追加・番号予約・CSV持込みの規則は30 §4.2–4.3、§4.8–4.9。
 
 **一括インポート:**
 1. IO-03を呼んでファイル読込み＋エンコーディング判定＋パース
@@ -101,14 +94,14 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 8. operation_logsに記録
 
 **CSV 任意列 `PLU対象`（SPEC-PLS-D6。filter 一致全件の一括更新〈BIZ-01-D4〉は D-117 で外した）:**
-- `PLU対象` は `1` / `0` / 空欄。新規行の列なし / 空欄は既存導出、更新行は明示値がある場合だけ適用する。JAN が空か正しい 8 桁（13 桁の数字でない）のときの `1` は warning + `0`。形の誤った JAN（8 桁・13 桁の数字でないか、チェックディジットが合わない）は [30](../function-design/30-biz-product-service.md) BIZ-01-D10 の行の error で、warning に届かない
+- PLU対象の初期提案・上書きは30 §4.8–9。
 - 1→0 / JAN 変更 / 廃番化で PLU の枠を変えない（解放しない。D-117）。その書込みで前の JAN の群がレジへ出す行が変わるときは、残る代表を未反映にする（30 §4.4 手順 5a）
 
 **前の JAN の別名（D-122、proposed・未実装）:**
 - 上書きで JAN を直す行のうち、前の JAN をその商品だけが持ち、新規の行がその JAN を持たない行に「前の番号のバーコードが付いた現物は店にありますか」を出す（既定「ない」。上書きの選択に依らない条件で広めに出す）。「ある」の行は、commit が実際の上書きの選択で 30 BIZ-01-D9 の判定表を満たすとき（取込みの後にその JAN を誰も持たない等）だけ前の JAN を別名として残し、満たさなければ判定表の error で全体を戻す。商品が JAN を持つと、その JAN の別名は DB の trigger が消す
 
 **【制御構造】**
-- 独自コード発番はトランザクション内でnext_seqのread→increment→writeを行い排他制御（SQLiteの暗黙ロックで十分）
+- 予約・再送結果と商品・初期在庫を同じ書込みTXで確定する。
 - 一括インポートは「プレビュー」と「コミット」が別リクエスト。プレビュー結果はフロントエンド側で保持し、コミット時にバックエンドへ送信
 - 商品修正中に他の操作が同じ商品を触るケース → 1人運用なので楽観ロック不要。将来拡張でupdated_at一致チェックを追加可能
 
@@ -218,7 +211,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 
 段階間受け渡しデータ:
 - ParseResult: settlement_date, parsed_rows[]{line_no, normalized_jan, name, quantity, amount}, parse_errors[]{line_no, error_type, error_message}
-- ValidateResult: matched_rows[]{line_no, normalized_jan, product_code, shared_jan, quantity, amount}（`pos_stock_sync` は持たず、確定の TX で取り直す。[32](../function-design/32-biz-csv-import-service.md) §15.2）, error_rows[]{line_no, normalized_jan, name, quantity, amount, error_type, error_message}, excluded_count
+- 未解決行と候補、確定への回答とエラーの型は32 §15.2。
 - PreviewData: file_info{filename, settlement_date, file_hash}, matched_summary{count, total_amount, warnings}, error_summary{count, items[]}, settlement_gaps, settlement_date_after_today
 
 出力データ:
@@ -237,11 +230,9 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 4. parse_errorsが存在し、parsed_rowsも存在 → Stage 2に進む（行エラーは最終的にcsv_import_errorsに記録）
 
 **Stage 2: Validate**
-1. parsed_rowsの空レコード除外（JAN=0000...、quantity=0 and amount=0）
-2. 実データ行についてproducts.jan_codeで検索
-   - ヒット1件 → matched_rowsに追加
-   - ヒット0件 → 前の JAN の別名（D-122、proposed・未実装）があればその商品で matched_rows に追加、無ければ error_rowsに追加（error_type='unmatched_product'）
-   - ヒット複数件 → ORDER BY product_code ASCで先頭に紐付け（共有 JAN。売上だけ記録し、在庫連動の外に置く）
+1. 0/0の取引・共有元JANの疑いは32 §15.3、確定時の再計算は同 §15.4。
+2. 実データ行を32 §15.3の順で照合する。
+   - 店内コードと元JAN候補を32 §15.3で解決し、§15.4で選択した品の売上・連動だけを記録する。
 3. Stage 1のparse_errorsもerror_rowsにマージ
 4. ValidateResultを構築
 
@@ -355,13 +346,13 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 
 **タスク要求**: 毎日の SD の読取りで Z004 全スロットダンプからレジ占有を照合し、JAN 単位の memory No. を永続予約し、CV17 用 product 行を生成・確認する（D-072 / D-117 / REQ-907）。
 
-**データ構造**: `plu_slots`、products、snapshot 用 app_settings、operation_logs。prepare / confirm は exact product_code set と `memory_no`、行ごとの照合の値（`content_hash`）を受け渡す。要修正理由に `no_free_slot` を含む。
+**データ構造**: 準備・確認の識別値と行・群の型は33 §16.2、永続化はplu-tables §25。
 
 **処理構造**:
 1. `refresh_plu_register_snapshot_from_sd` は SD の読取りの窓の中の Z004 から精算回数が最大の 1 本を選び、IO-02 の `(memory_no, raw_code)` を 1 TX で 4 status と照合し、日時を保存する（件数は operation_logs だけ）。一度も照合していなければ prepare を `register_snapshot_required` で拒否する
-2. prepare は sticky slot を再利用し、同一コードの `external` slot があればそれを `active` として採用し、それ以外の未割当 JAN に最小 `free` を `reserved` として 1 TX で予約する。空きなしは該当 JAN だけ要修正へ送る
-3. Diff は dirty 対象、Full は対象の JAN の app 管理 reserved / active。external / free、対象の商品を持たない JAN の slot と要修正中の既存 slot は出力しない
-4. confirm は exact memory No. を再検証し、prepare が返した行の照合の値を今の商品から求め直して、一致する行だけ reserved→active にして対象商品を反映済みにする。一致しない行の今も対象の商品は未反映にして、理由（代表の商品が代わった／出力の行の中身が変わった）つきで結果に返す（33 §16.5、D-168）
+2. 枠の採用順と条件付き元JAN行は33 §16.4。
+3. Diff・Fullは対象品別に準備する。
+4. 33 §16.5で今回の回・内容・群別確認を再検証し、未反映の品と理由を返す。
 5. `plu_target` 1→0、廃番化、JAN 変更では枠を変えない（解放しない、clear 行を書かない。D-117）
 
 **制御構造**:

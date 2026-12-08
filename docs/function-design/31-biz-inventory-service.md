@@ -199,7 +199,7 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 5. insert_return_record → record_id
 6. 各item:
    - insert_return_item（行の `register_processed` を書く）
-   - 明細の在庫を動かすのは、その行の `register_processed` が false のとき、または商品の `jan_code` が NULL か `z004_moves_stock(jan_code, &find_by_jan_code(conn, jan_code)?)` が false のとき（判定は TX の中で、明細の在庫の書込みの直前。`jan_code` は保存された値をそのまま渡し、正規化しない）。動かす明細は:
+   - 棚卸し等と同様に選択済みの不変キーを使う。未読行または非連動品の明細だけ、この保存で在庫を動かす:
      - direction == "in" → apply_stock_change(return_date, None, +quantity, Return, ReturnRecord, record_id)
      - direction == "out" → apply_stock_change(return_date, None, -quantity, Return, ReturnRecord, record_id)
      - 動かした明細の鍵（product_code と direction）を `stock_applied_lines` に入れる
@@ -207,9 +207,7 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 7. **操作ログ**（`detail_json` は record_type・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
 8. **COMMIT**
 
-**設計判断 — 明細ごとの在庫の判定（D-148、D-182）**: `register_processed` は明細の行ごとの答えで（D-182。記録の 1 つの値は持たない）、意味は「レジでその品のバーコードを読んだ（Z004 に載る）」。読んでも、Z004 の取込みが在庫を動かさない商品（`pos_stock_sync=false`・共有 JAN・JAN 無し・JAN が Z004 の照合の形でない）の明細は Z004 で戻らないので、この保存で動かす。
-- 判定の関数（BIZ の 1 か所。置き場は `csv_import_service`。code は `src-tauri/src/biz/csv_import_service/mod.rs`）: `pub(crate) fn z004_moves_stock(jan_code: &str, candidates: &[Product]) -> bool`。`candidates` は `product_repo::find_by_jan_code(conn, jan_code)` の結果。true になるのは、`jan_code` が ASCII 数字ちょうど 13 桁か 8 桁（JAN-8。D-166）で全桁ゼロでなく（[23](23-io-z004-parser.md) §13.5 の `normalize_jan` が `Ok(Some)` で返す値の形。前後の空白も削らずに比べる）、`candidates` が 1 商品だけで、その商品の `pos_stock_sync` が true のときだけ。それ以外（他の桁数・数字でない・空・全桁ゼロ・候補 0・候補 2 以上・在庫連動でない）は false。`plu_target` は見ない（理由は D-148 の Guarantee range）。
-- Z004 の確定の照合（[32](32-biz-csv-import-service.md) の冒頭の「確定の TX は … 連動の設定を取り直し」と共有 JAN の項。code は `src-tauri/src/biz/csv_import_service/commit.rs` の `recheck_matches`）もこの関数を通す。`recheck_matches` に渡る JAN は `normalize_jan` を通った値で必ず 13 桁か 8 桁の非ゼロの形に当たり、候補 0 は手前で拒むので、旧い式 `!shared && head.pos_stock_sync` と同じ値になる（振舞いは変わらない）。ただし反例が 1 つある: `normalize_jan` は全桁ゼロの検査を 14 桁の末尾の英字の除去より前に行うので、`0000000000000A` は `Ok(Some("0000000000000"))` を返し、13 桁の全桁ゼロの JAN を持つ在庫連動の商品がこの値で当たったときだけ、旧い式は在庫を動かし新しい式は動かさない（返品と確定は同じ関数を通るので、二重・欠けの食い違いは生じない。parser の順を直すのはこの lane の外の follow-up）。
+**明細ごとの反映元（D-182・D-188）**: 紙・ラベルか箱のバーコードをレジで読んだ連動品は、この保存でmovementを作らず、当日の締めで帰属できた負の行だけ在庫を戻す。交換の片側だけ読んだ場合も行別。boolから番号を推定しない。共有元JANの0/0・混在は32 §15.3–4。保存後にJAN・連動を変更した場合の保証外はD-148。履歴検索の販売番号は65 §65.4。
 - 行の鍵と一意性（D-182 (3)・(4)）: 結果を商品コードだけで返すと、同じ商品を戻りと渡しの両方に持つ交換で 2 行を見分けられないので、`product_code + direction` の鍵で返す。鍵が要求の中で一意であることは手順 2 の検査で保つ。冪等の再送は記録の movement の符号から同じ列を作るので、新規と再送の 2 経路で内容が同じになる。
 - 理由・棄却案・受け入れた穴は D-148 と D-182。保存と Z004 の確定の間に `pos_stock_sync`・JAN を変えたときの食い違いは受け入れた穴（次の計数で直る）。
 

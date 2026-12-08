@@ -23,7 +23,7 @@
 | REQ-203 / UI-04 | UI-04-D1 | route は `/inventory/manual-sale` とし、file route は `src/routes/inventory/manual-sale.tsx`、画面本体は `src/features/manual-sale/ManualSalePage.tsx` に置く。 | 入出庫エリアの独立作業であり、UI-02/03/05 と route prefix をそろえる。 |
 | REQ-203 / CMD-04 | UI-04-D2 | UI は generated `commands.createManualSale(req)` のみを使う。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`ManualSaleCreateRequest` / `ManualSaleItemInput` / `ManualSaleCreateResult` を generated binding に出す。 | `manual_sale_cmd` は runtime `generate_handler!` には存在するが、現状 `collect_commands!` / `bindings.ts` にはない。`typedInvoke` fallback は退役済みなので ad hoc invoke は採用しない。 |
 | REQ-203 / reason | UI-04-D3 | 理由は `"plu_unregistered"` を既定値にし、UI 表示は「PLU未登録商品の販売」とする。`"other"` は「その他」と表示する。 | REQ-203 の主用途は CSV取込みで拾えない販売の補完、特に PLU 書出し前の新商品販売。enum の英語値を画面に出さない。 |
-| REQ-203 / product add | UI-04-D4 | 商品追加欄は商品コード / JAN / 商品名を同じ入力で扱い、Enter で `commands.searchProducts` を実行する。1件なら明細へ追加、複数件なら候補リストから選ぶ、0件なら商品登録への導線を出す。 | UI-02 と同じ scan-like flow にして学習コストを下げる。未登録商品の作成は `/products/new` へ逃がし、手動販売画面内で master mutation をしない。 |
+| REQ-203 / product add | UI-04-D4 | 商品追加欄は商品コード / 元JAN / 店内コード / 商品名を同じ入力で扱い、Enter で `commands.searchProducts` を実行する。1件なら明細へ追加、複数件なら候補リストから選ぶ、0件なら商品登録への導線を出す。 | UI-02 と同じ scan-like flow にして学習コストを下げる。未登録商品の作成は `/products/new` へ逃がし、手動販売画面内で master mutation をしない。 |
 | REQ-203 / scanner | UI-04-D5 | バーコードスキャナは HID キーボードとして商品追加欄へ入力される前提にする。初回実装はグローバルスキャン検知を置かず、フォーカス中の入力欄 + Enter で追加し、追加後は商品追加欄へフォーカスを戻す。 | UI-02 と同じ方針。グローバル検知は全画面 UX への影響が大きく別 Design Phase。 |
 | REQ-203 / rows | UI-04-D6 | 同じ `product_code` を再追加した場合は既存行の数量を +1 し、重複行を増やさない。販売金額は商品売価を初期値にし、重複追加時は売価分を加算する。利用者は金額を手修正できる。 | レジ外販売でも同一商品を連続入力する可能性がある。重複明細を許すと確認負荷が上がる。割引や端数調整は金額欄の手修正で扱う。 |
 | REQ-203 / validation | UI-04-D7 | 数量は整数 `> 0`、販売金額は整数 `>= 0`、販売日は必須として command 前に frontend で止める。 | BIZ-02 も同じ validation を持つが、operator-facing form では保存前に日本語 field error を出す。 |
@@ -120,7 +120,7 @@ UI-04 実装 PR では以下を generated binding に出す。
 
 - PageHeader title は `手動販売出庫`、subtitle はレジCSVに入らない販売を手入力し、在庫と売上へ反映する作業であることを短く示す。
 - ヘッダは `販売日`（既定は今日）、`理由`（既定「PLU未登録商品の販売」）、`備考`（任意）を置く。
-- 商品追加欄は `商品コード・JAN・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、売価を見せる。
+- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、売価を見せる。
 - 商品追加欄は入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-04-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は ↓/↑ または click で選択でき、候補未選択の Enter は従来どおり検索を実行する。入力値が変わると候補は即座に閉じる。
 - 商品が見つからない場合は `商品登録へ` 導線を出す。未登録商品は商品マスタに登録してから手動販売へ戻ることを日本語で示す。既存明細・入力がある状態での離脱（`商品登録へ` 導線を含む）は未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄確認を出す。
 - 明細表は商品コード、商品名、部門、現在庫、数量（単位を同じ cell に添える）、販売金額（同じ cell に「円」を添える）、行削除を表示する。数量と単位を一つの値として読めるよう独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。

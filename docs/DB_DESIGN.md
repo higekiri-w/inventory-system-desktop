@@ -21,9 +21,9 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 | # | テーブル名 | 種別 | 対応REQ | 役割 |
 |---|-----------|------|---------|------|
-| 1 | products | マスタ | REQ-101〜104 | 商品マスタ。システムの中心 |
+| 1 | products | マスタ | REQ-101〜104 | 不変キー、元JAN、店内コード。予約・再送表は [master §1](db-design/master-tables.md)、復元後の照合は71 §71.7。 |
 | 1a | product_jan_aliases | マスタ | REQ-104, 401 | 前の JAN の別名（JAN を直した商品の前の JAN の売上を同じ商品へたどる。proposed・未実装、D-122） |
-| 2 | departments | マスタ | REQ-103, 402 | 部門マスタ。Z005対応＋独自コード発番 |
+| 2 | departments | マスタ | REQ-103, 402 | 現在の所属とZ005の部門。 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |
 | 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178、migration v19） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
@@ -115,7 +115,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 - return_items.direction: CHECK(direction IN ('in','out'))
 - disposal_items.disposal_type: CHECK(disposal_type IN ('disposal','damage','other'))
 - csv_imports.status: CHECK(status IN ('completed','completed_partial','rolled_back'))
-- csv_import_errors.error_type: CHECK(error_type IN ('unmatched_product','invalid_format','invalid_jan','invalid_number'))
+- csv_import_errors.error_type の許容値は [pos-tables §12a](db-design/pos-tables.md)。
 - daily_report_imports.status: CHECK(status IN ('completed','rolled_back'))
 - daily_report_imports.source_adapter: CHECK(source_adapter IN ('casio_sr_s4000'))
 - daily_report_summary_lines.source_file: CHECK(source_file IN ('Z001'))

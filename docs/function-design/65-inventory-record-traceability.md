@@ -58,6 +58,8 @@
 
 ## 65.3 完成形ルート
 
+Z004取込み詳細から§65.5の「箱の売上と返品・交換の確認」へ進める。
+
 作成画面は既存 route を維持する。履歴・詳細・追跡は別 route に分ける。
 
 | 目的 | Route | 備考 |
@@ -89,7 +91,7 @@
 |---|---|---|
 | 日付範囲 | 全業務記録 | 業務日付で検索。created_at ではない |
 | 記録ID | 全業務記録 | ID exact match |
-| 商品コード / JAN / 商品名 | 全業務記録 | 明細 JOIN。商品名は部分一致。商品検索欄は共有 `SearchBar` の live 型（TRACE-D12）を使う。CSV取込みは `sale_records`（rollback 後の `is_voided=1` 行も履歴保持のため対象）、棚卸しは明細（`stocktake_items`）を検索母集団とする（D-118 の b1。進行中の棚卸しも明細で hit する） |
+| 商品コード / 元JAN / 店内コード / 商品名 | 全業務記録 | 明細 JOIN。商品名は部分一致。商品検索欄は共有 `SearchBar` の live 型（TRACE-D12）を使う。CSV取込みは `sale_records`（rollback 後の `is_voided=1` 行も履歴保持のため対象）、棚卸しは明細（`stocktake_items`）を検索母集団とする（D-118 の b1。進行中の棚卸しも明細で hit する） | 売上・計数の明細は当時の不変キーで結ぶ。
 | 部門 | 全業務記録 | 商品 master JOIN。完全な部門 master を選択肢に使う。CSV取込みは `sale_records`、棚卸しは明細（`stocktake_items`）から商品 master へ JOIN する（D-118 の b1） |
 | 状態 | 全業務記録 | slice 4d の現行正規化値は `active` / `canceled` / `in_progress`、filter は `all` / `active` / `canceled` / `in_progress`（表示は「すべて / 有効 / 取消済み / 進行中」）。条件は各 SELECT へ重複実装せず、`UNION ALL` 後の外側 derived table へ 1 回適用して WHERE に実反映する。入庫・返品交換・手動販売・廃棄・振替は header の `canceled_at` が NULL なら `active`、値があれば `canceled`（slice 5、D-163。`corrected` は持たない）。`in_progress` は CSV取込み / 棚卸しの正規化契約にのみ属する現行実装値（現行写像で実際に返すのは棚卸しのみ）として区別する |
 | 種別 | return / disposal / movement | return/exchange、disposal/damage/other、movement_type |
@@ -103,6 +105,8 @@
 - 検索対象が明細 JOIN を含む場合でも、返却単位は業務記録ヘッダ単位にする。明細単位 CSV は export command に分ける。
 
 ## 65.5 詳細表示
+
+Z004の取込み詳細には「箱の売上と返品・交換の確認」を常に表示し、55 §55.5の同名の案内を開く。締め後の返品を見返す人も、エラー行の有無にかかわらず同じ入口を使える。
 
 詳細画面は読み取りを主とする。有効な記録（`status === "active"`）に、その種類の取消の操作を出す（§65.5a・§65.5b。取消を持たない種類には出さない）。入れ直しは TRACE-D5。
 

@@ -62,7 +62,7 @@
 
 ### UI-10-D2: カウント主動線は検索/スキャン→数量入力→即保存、数を直すのは「入れ直す」
 
-- **決定**: 主動線は「検索/HID スキャンで商品を特定 → 数量入力 → 1 件即保存」で、保存は `save_stock_count`（1 商品 1 TX）。商品の特定は新規 CMD `find_stocktake_item({ stocktake_id, code })`（§73.8。`code` は商品コードまたは JAN の完全一致で該当明細を 1 発解決）で行う。計数済み（`actual_count` が既に入っている）商品の数を直すときは、同じ欄の「入れ直す」（fresh な計数。確認なし）で入れる。同じ日付で「数を保存」から違う数を入れると要再確認（ADR D3 の理由 3）になる（欄の文は冒頭の D-118 の節）。プレカウント専用の別機能は作らない。
+- **決定**: 主動線は「検索/HID スキャンで商品を特定 → 数量入力 → 1 件即保存」で、保存は `save_stock_count`（1 商品 1 TX）。商品の特定は§73.5で行い、明示選択の前には保存しない。
 - **Why**: 数えた後に売れた・入れた分は、Z004 と入出庫の記録から窓で決まる（ADR D3）。決まらないときと数え違えたときは、棚を今見た数を「入れ直す」で入れる（保存の前の記録を全て含む数になる）。直す導線に確認ダイアログを挟むと、一番要る訂正に摩擦を課す。
 - **Rejected**: 入れ直す時だけ確認ダイアログを挟む（都度訂正が前提の運用で毎回ダイアログを出すのは実質妨害になる。DSR-07 も可逆操作には確認なしを原則としており、数の保存は何度でも入れ直せる）。プレカウント専用モード（入れ直しで用が足りる）。クライアント側で全明細ページを順次取得して `product_code → stocktake_item_id` マップを構築する解決方式（数の保存の成功ごとに一覧 invalidation（§73.11）が走るため 1 件保存のたびに数千件・複数ページの再取得とマップ再構築が反復する。部門を跨いでスキャンする使い方にも弱い。薄い解決 CMD 1 本（BIZ wrapper 込み）の追加コストの方が明確に小さい）。
 - **Revisit trigger**: 入れ直しの件数が運用で負担になったとき（ADR の Revisit Trigger の PLU の販売の行）。
@@ -151,7 +151,7 @@
 
 - **決定**: 2026-07-08、owner からの確認質問（「他画面のようにカーソルを置いたまま連続スキャンできるのか」）を受けて実装を確認した結果、§73.5 が既に定めていた「解決できたら数量入力欄にフォーカスを移す」という契約が実装（PR #159）に反映されておらず、初期フォーカス・保存後のフォーカス復帰も未実装だったことが判明。`StocktakeCountEntry` に次の 3 つのフォーカス遷移を追加する。
   1. 画面表示時（コンポーネント mount 時）、検索/スキャン欄（`stocktake-code`）に自動フォーカスする。
-  2. `find_stocktake_item` が該当明細を解決したら、数量入力欄（`stocktake-actual-count`）に自動フォーカスする（§73.5 の既存契約の実装漏れ是正）。
+  2. 固有番号または選択済みの1品だけ数量欄へ進む。共有候補は品名で選ぶまで計数しない。取消で検索欄に戻す。
   3. 数の保存が成功したら、検索/スキャン欄に自動フォーカスを戻す（次のスキャンに備える）。
   1（mount 時）は `useEffect(() => { codeInputRef.current?.focus(); }, [])` で直接 `.focus()` を呼ぶ。mount 後の `useEffect` は DOM コミット後に実行されるため、`window.setTimeout` による遅延は不要。2・3（`find_stocktake_item` 解決成功後 / 数の保存の成功後）は、状態更新に伴い DOM 構造が切り替わる箇所であり、`ReceivingPage.tsx`（UI-02）の `addProduct` / `resetForm` と同じ理由で `useRef` + `window.setTimeout(() => ref.current?.focus(), 0)` パターンを踏襲する（state 更新後のレンダリング完了を待ってから focus する）。合わせて、数量入力欄に `onKeyDown` の Enter ハンドラを追加し、キーボードで数量を入力した場合も Enter で保存できるようにする（HID スキャナは数量欄では使わない想定だが、キーボード操作の対称性のため）。
 - **Why**: HID スキャナ運用（`docs/UI_TECH_STACK.md` §5.3、memory `barcode_scanner_ux.md`）は「フォーカスが正しい入力欄にある」ことが前提条件。フォーカス管理が欠けていると、1 件目はスキャンできても 2 件目以降は毎回マウスでクリックし直す必要があり、「検索欄にカーソルを置いたまま連続スキャンする」という運用が成立しない。UI-02/UI-03（入庫記録・返品交換）では同じ課題に対して確立済みのパターンがあるのに、UI-10 だけそれが実装されていなかった。Codex の複数回のレビューでも検出されず、owner の実運用視点の質問で発覚した。
@@ -252,14 +252,14 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 
 1. `counting` 状態で、部門フィルタ・未入力のみ toggle を指定して `get_stocktake_items` を呼び、明細一覧（`StocktakeItemDetail[]` + `progress`）を取得する。
 2. 検索/スキャン欄（対象確認欄。素の `Input` 直接実装で、catalog ⑮ ProductAddSuggest の live 候補プレビューを結線する — ⑨ SearchBar は一覧 filter 用のため本欄には用いない）に商品コードまたは JAN を入力する。HID スキャナは Enter キー入力として扱う既存パターンを踏襲する。商品名で探したい場合は既存の商品検索（`commands.searchProducts`、入出庫系画面の商品追加と同じ経路）で候補から選び、その `product_code` を使う。
-3. 入力値（商品コード/JAN）を `find_stocktake_item({ stocktake_id, code })` に渡し、該当明細（`StocktakeItemDetail`）を 1 発解決する（UI-10-D2、§73.8）。解決できたら数量入力欄にフォーカスを移す。counted 済み商品を指定した場合も同じ導線で、数量欄は空のまま前に保存した数を読取りで出し、入力を許可する（UI-10-D2、冒頭の D-118 の節）。`None` の場合、`commands.searchProducts` で商品名検索にフォールバックする（UI-10-D2 契約監査追記）: 0 件は §73.9 の回復に従う。1 件は自動的にその `product_code` で再解決して選択。複数件は候補テーブル（商品コード/商品名/部門）を表示し、選択した `product_code` で再解決する。検索/スキャン欄は入力中に live 候補プレビュー（UI-10-D12、catalog ⑮）を表示し、プレビューからの候補確定も本 step の `find_stocktake_item` 解決と同じ経路を通る。
+3. 読んだ番号を棚卸しID内で解決し、共有元JANなら全候補を出す。候補クリック、品名検索1件、直リンク `search.product` はすべて指定キー完全一致で同じ棚卸しの明細へ進む。未選択・取消は書込みなし。割当不一致は品名（欠落時はキー）・番号・原因を示し、復元画面へ案内する。
 4. 数量入力後 Enter または「数を保存」で `save_stock_count({ product_code, count_value, fresh: false, business_date, stocktake_item_id })` を呼ぶ（「入れ直す」は `fresh: true`、日付は今日）。空欄・空白のみは送信前に FieldError「数量を入力してください」で止める（ST-C5-D1、DSR-05）。数量は 0 以上 `999999999`（m の商品は m の小数 2 桁を cm に直す）で、外れれば送信前に FieldError（BIZ 側も同じ検証を持つ防御的二重チェック）。保存の前に、前の保存から PC の日付が変わっていれば確認を挟む（冒頭の D-118 の節の「日付の変わり目」）。
 5. 保存成功で「{商品名} を {数}（{日付}）で保存しました」（要再確認になれば理由を添える）を role="status" で出し、検索欄へ focus を戻す。1 件保存ごとの toast は出さない（4000 件規模の反復操作で toast が積み重なるとかえって妨げになるため）。
 6. D-052 の SSOT の `stocktakeCountUpdate`（明細の一覧・写しの consumer・要再確認の一覧）を invalidate して次の入力に備える。
 
 ### 設計判断: 検索/スキャン値の解決は新規 CMD `find_stocktake_item` で行う
 
-`get_stocktake_items` は `department_id` / `counted_only` / ページングのみを受け付け、商品コード・JAN・商品名による検索パラメータを持たない（`stocktake_repo::list_stocktake_items` 実装確認済み。`PAGINATION_MAX_PER_PAGE=200` のため商品マスタ全件を対象とする棚卸しでは 1 部門が複数ページに分かれ得る）。このギャップは主動線（UI-10-D2 の検索/スキャン → 即保存）の成立条件そのものであるため、クライアント側の回避策ではなく新規 CMD `find_stocktake_item({ stocktake_id, code })`（§73.8）で埋める。`code` は商品コードまたは JAN の完全一致で、該当明細を index 付き単一クエリで解決する。クライアント側マップ方式を却下した理由は UI-10-D2 の Rejected を参照。
+候補検索から選んだ商品のキーは、バーコードとして再検索せず棚卸しID・不変キーで完全一致させる。
 
 ## 73.6 一覧・フィルタ
 
@@ -298,7 +298,7 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | 翌年の分の読取り（D-178） | `preview_next_year_purchases({ stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids })` | `NextYearPreview { candidates, clamped, unassigned, cutoff_exists }`（[35](35-biz-stocktake-service.md) §20.4a） | 書かない読取り。基準日の形・未来・下限より前は `kind = "validation"`。完了を止める理由があっても返す |
 | 確定 | `complete_stocktake({ stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })` | `StocktakeResult { total_cost, total_items, integrity_result: IntegrityResult \| null }` | 基準日の形・未来・下限より前は `kind = "validation"`。未計数・要再確認・取り込んでいない精算・初期在庫の選択の欠けは `kind = "stocktake_guard"`（`completion_blocked`。40）。窓で見せた翌年の分が今と違えば `kind = "stocktake_guard"`（`next_year_changed`）。完了済みの二重確定は `kind = "stocktake_not_in_progress"` |
 
-`IntegrityResult { mismatches: IntegrityMismatch[], mismatch_count, checked_count, shared_jan_conflicts }`（`biz::integrity_service`）。
+整合性の型は36 §21。棚卸しの検索結果は42 CMD-10の単一／候補／なし／割当不一致を区別する。
 
 これらのコマンドには `#[specta::specta]` が付いていて、`src/lib/bindings.ts` に生成された関数（`startStocktake` / `getStocktakeItems` / `saveStockCount` / `previewStockCountPlacement` / `zeroUncountedItems` / `listRecheckProducts` / `completeStocktake`）がある（UI-10-D7）。
 
@@ -307,13 +307,12 @@ function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, I
 | 呼び出し | 入力 | 戻り |
 |---|---|---|
 | `get_active_stocktake()` | なし | `Option<Stocktake { id: i64, started_at: String, completed_at: Option<String>, status: String, total_cost: Option<i64> }>` |
-| `find_stocktake_item({ stocktake_id, code })` | `code`: 商品コードまたは JAN（完全一致） | `Option<StocktakeItemDetail>` |
+| `find_stocktake_item` | 棚卸しID、読取番号／指定済みキーの区別と値 | 42の単一／候補／なし／割当不一致 |
 | `get_last_completed_stocktake()` | なし | `Option<LastStocktakeSummary { stocktake_id: i64, completed_at: String, total_cost: i64 }>` |
 
 - `get_active_stocktake` BIZ 側: `stocktake_service::get_active_stocktake(conn) -> Result<Option<db::stocktake_repo::Stocktake>, BizError>`。`stocktake_repo::find_active_stocktake` を呼ぶだけの薄い wrapper で業務ルールを持たない。
 - `get_active_stocktake` IO 側: `stocktake_repo::find_active_stocktake(conn) -> Result<Option<Stocktake>, DbError>`（既存の実装をそのまま流用）。`Stocktake` 型は PR #159 で既に `specta::Type` 付与済み・`biz::mod` から re-export 済み（実コード確認済み）のため、型定義の追加作業は不要。
-- `find_stocktake_item` BIZ 側: `stocktake_service::find_stocktake_item(conn, stocktake_id, code) -> Result<Option<StocktakeItemDetail>, BizError>`。`stocktake_repo::find_stocktake_item_by_code` の行に効く計数・理由・差異を足す（35「読取り」）。
-- `find_stocktake_item` IO 側: `stocktake_repo::find_stocktake_item_by_code(conn, stocktake_id, code) -> Result<Option<StocktakeItemRow>, DbError>`。SQL は `list_stocktake_items` と同じ SELECT 列に `JOIN products p ON si.product_code = p.product_code` を加え、`WHERE si.stocktake_id = ?1 AND (p.product_code = ?2 OR p.jan_code = ?2) ORDER BY si.id ASC LIMIT 1`。`products.jan_code` / `stocktake_items(stocktake_id, product_code)` の既存インデックスで解決できる。同一 JAN が複数商品に付く場合は `si.id` 最小の 1 件を決定的に返す（既存 `find_by_jan_code` と同じ先勝ちの割り切り + 決定性の担保）。
+- `find_stocktake_item` の候補解決は35 §20.4と20 §2.11。同じ元JANで複数の明細があれば全件を返す。
 - `get_last_completed_stocktake` BIZ 側: `stocktake_service::get_last_completed_stocktake(conn) -> Result<Option<LastStocktakeSummary>, BizError>`。`stocktake_repo::find_last_completed_stocktake` を呼ぶだけの薄い wrapper で業務ルールを持たない。
 - `get_last_completed_stocktake` IO 側: `stocktake_repo::find_last_completed_stocktake(conn) -> Result<Option<LastStocktakeSummary>, DbError>`。SQL は `SELECT id, completed_at, total_cost FROM stocktakes WHERE status = 'completed' ORDER BY completed_at DESC, id DESC LIMIT 1`。`stocktakes.completed_at` / `total_cost` は `complete_stocktake`（IO）が同一 UPDATE で必ず両方書き込むため、`status='completed'` の行では両カラムとも非 NULL であることが保証される（[db-design/tracking-system-tables.md](../db-design/tracking-system-tables.md) §16-17）。DB スキーマ変更なし。
 - CMD 側: いずれも `state.db.lock()` → BIZ 呼出し → `BizError` → `CmdError` 変換のみ（既存 4 コマンドと同型、42-cmd §22.5 の CMD-10 原則）。業務ルールを持たない。

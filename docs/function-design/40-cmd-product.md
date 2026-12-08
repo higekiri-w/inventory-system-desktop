@@ -83,6 +83,8 @@ CMD層は薄いラッパー。型変換→BIZ呼び出し→エラー正規化�
 fn create_product(state: State<AppState>, req: ProductCreateRequest) -> Result<ProductCreateResult, CmdError>
 ```
 
+番号決定前の idempotency_key と別品追加の確認を受け、既存品を含む結果を返す。発番待ちは理由を識別できる結果にする。
+
 **処理ステップ**:
 1. state.db.lock() で接続を取得
 2. biz::product_service::create_product(conn, req) を呼ぶ
@@ -124,7 +126,7 @@ fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bo
 
 #### list_departments コマンド
 
-**関数要求**: UI-01a / UI-01b の部門選択候補として、部門マスタ全件を取得する。
+**関数要求**: 部門の一覧を返す。旧発番用の列は公開しない。
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -136,7 +138,7 @@ fn list_departments(state: State<AppState>) -> Result<Vec<Department>, CmdError>
 **処理ステップ**:
 1. state.db.lock() で接続を取得
 2. biz::product_service::list_departments(&conn) を呼ぶ
-3. Ok → `Vec<Department>` をそのまま返す
+3. 部門選択用の項目を返す。
 4. Err(BizError) → CmdErrorに変換して返す
 
 **設計判断**: UI-01a の部門フィルタは、検索結果の現在ページから候補を派生しない。候補は departments 初期データ 21 件を正とし、`product_repo::list_departments` を BIZ 経由で公開する。
@@ -297,7 +299,13 @@ struct PriceHistoryEntry {
 
 #### get_product コマンド
 
+get_productは不変キー完全一致、search_products は20 §2.3を使い、元JANと店内コード（未割当はnull）を含める。
+
 **処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果。`41-cmd` の `ProductResponse` は PLU dirty 一覧用の別型）は memory No. を含めない（CMD-01-D3 の `plu_memory_no` は D-117 (5) で撤去）。
+
+#### prepare_instore_code_csv・preview_import・commit_import
+
+準備は30 §4.8の予約済みCSVの写しを返し、新規発番が要る場合の待ちを識別する。previewは読み取り専用。任意の「店内コード」列を文字列として保ち、commitは選択した上書き・割当を再照合する。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
 

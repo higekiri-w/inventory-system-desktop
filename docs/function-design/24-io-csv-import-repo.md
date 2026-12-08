@@ -46,6 +46,8 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 
 ### 14.2 型定義
 
+原行の物理行番号・未加工値と、確定した商品キーおよびstock_linkedを区別する。
+
 **CsvImport構造体**:
 - id: i64
 - filename: String
@@ -75,7 +77,7 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 - raw_name: String
 - raw_quantity: String（値の出どころ〈ParseError 由来は元の文字列、unmatched_product は整数の文字列表現〉とTEXTで保持する理由は DB_DESIGN.md 12a 参照）
 - raw_amount: String（同上）
-- error_type: String（"unmatched_product" / "invalid_format" / "invalid_jan" / "invalid_number"）
+- error_type: pos-tables §12aの種別。
 - error_message: String（利用者向け日本語メッセージ）
 
 **VoidedMovement構造体**:
@@ -328,6 +330,8 @@ fn update_csv_import_totals(conn: &DbConnection, id: i64, total_items: i64, tota
 
 ### 14.10 insert_csv_import_errors（batch）
 
+pos-tables §12aの種別と元行を保存する。追加3種の行の売上・movementは作らない。
+
 **関数要求**: csv_import_errors に複数行を一括 INSERT する
 
 **シグネチャ**:
@@ -435,6 +439,8 @@ fn list_csv_imports(conn: &DbConnection, page: u32, per_page: u32) -> Result<Pag
 ---
 
 ### 14.13a get_csv_import_record_detail / list_csv_import_error_rows
+
+履歴に同じ種別・元行を返す。§14.11–12の取消はimport IDで当時の行だけを戻す。
 
 **関数要求**: CSV取込み記録詳細（ヘッダ、sale_records 明細、関連 `inventory_movements`）とエラー行を取得する。CSV取込み詳細画面（`/csv-import/records/$importId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 / §65.5）用
 

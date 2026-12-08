@@ -140,6 +140,8 @@ status filter は第1スライスでは公開しない。BIZ-08のquery型には
 
 ### 45.6a scan_register_sd（CMD-12-D1、D-111）
 
+scan_register_sd は対象fileのhash別に未解決行と候補を返す。共有0/0の疑いは37 §37.9に従う。
+
 **関数要求**: レジの SD を BIZ-08 §37.9 で読み、候補の一覧と scan_token を返す。
 
 ```rust
@@ -153,6 +155,7 @@ fn scan_register_sd(
 struct RegisterSdScanResponse {
     scan: DailyReportSdScan, // 37 §37.9
     scan_token: String,
+    unresolved_by_file: Vec<FileRows>, // hash・物理行・候補
     plu_snapshot: PluRegisterSnapshotRefresh, // 手順 2a（33 §16.3。D-160 (4)・D-183）
 }
 ```
@@ -188,6 +191,8 @@ fn parse_and_validate_daily_report_from_sd(
 
 ### 45.6c 一括取込みと EJ の控えのコマンド（CMD-12-D2、D-121）
 
+commit_register_sd_bulk_import は同じscan token内でfile hash別に41 §17.5の行別回答を受ける。ほかのfileの同じ行番号への流用を拒否する。従来の未解決行なしの入力は空回答。
+
 `commit_register_sd_bulk_import` と `import_ej_files` は (A-1) の runtime（Plan Packet `docs/plans/2026-11-20-sd-bulk-ej-runtime-a1.md`、`src-tauri/src/cmd/daily_report_import_cmd.rs`）で、閲覧の 3 command（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`）は (A-2) の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、同じ file）で実装した。Z004 の分（下の (B)）は (B) の runtime（Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`、同じ file）で実装した。§45.6a・§45.6b（D-111、実装済み）は変えず、scan に次を足す: (A、実装済み) BIZ-08 の scan が EJ も読み、`DailyReportSdScan` の `ej`（`RegisterSdEjSummary`）と snapshot の `ej_files`・`ej_unreadable_files` を返す（37 §37.10 の「§37.9 に足すもの」）。CMD は今どおり scan の結果を返し snapshot を cache に置くだけで、EJ を読まない。(B) §45.6a 手順 2a の後に Z004 の bytes を空にせず、相対 path つきで snapshot の `z004_files` に残す（PLU の照合は今どおり。BIZ-08 の scan は読めなかった Z004 の相対 path を `z004_unreadable_files` に返す。37 §37.10 の「§37.9 に足すもの」）。`DailyReportSdScan` の `z004_new_count`（37 §37.10 手順 1 (b) の一括の対象の Z004 の数。取り消した分を含めて同じ hash の取込みのある file と、運用開始の前の精算の file を数えない。D-172）と `z004_unreadable_count`（読めなかった Z004 の数）を UI のボタンの有効化に使う（どちらも 37 §37.10。同じ bytes の Z004 は BIZ が 1 つにまとめた後に数える）。32 の新契約の検査は scan では回さない（数が多めに出て、押しても何も入らない側に倒れるだけで害が無い）。
 
 ```rust
@@ -196,6 +201,7 @@ fn commit_register_sd_bulk_import(
     app: tauri::AppHandle,
     state: State<AppState>,
     scan_token: String,
+    answers_by_file: Vec<FileAnswers>, // 空回答互換、scan_token 内のhashに限定
 ) -> Result<RegisterSdBulkResponse, CmdError> // 下の wire の型。37 §37.10 の内部の型から CMD が変える
 
 struct RegisterSdBulkResponse {
@@ -236,7 +242,7 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 **処理ステップ（`commit_register_sd_bulk_import`）**:
 1. scan_token の UUID の形を検証し、`register_sd_scan_cache` から snapshot を取る。無い・30 分超は §45.6b 手順 2 と同じ kind・文。
 2. `app_data_dir` を §45.4 手順 3a と同じく取る。
-3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, app_data_dir, PC の今日の日付)` を呼ぶ（今日は 32 の知らせに使う。37 §37.10）。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
+3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, answers_by_file, app_data_dir, PC の今日の日付)` を呼ぶ（今日は 32 の知らせに使う。37 §37.10）。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
 4. 成功の後、UI が D-052 の C26（`src/lib/invalidation-contract.ts` の `sdBulkImport`。日報の取込みの C10 の 3 key と、控えの query の prefix `queryKeys.ejRecords.root()`〈`["ej-records"]`。UI-09c の日の一覧・番号で探す・控えの文の query をこの下に置く〉）を無効にする（UI-07-D17。今の契約は [UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。(B) で Z004 の確定（D-052 の C8 `csvImportCommit`）の key のうち C10 と重ならないものを C26 に足した（hook からの無効化は C26 の 1 回のまま）。snapshot は消さない（やり直しで同じ token を使える。確定済みの項目は飛ばされる。BIZ-08-D7）。
 
 **処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。成功の後に UI が無効にするのは D-052 の C27（`invalidationContract.ejImport`。控えの prefix `queryKeys.ejRecords.root()` だけで、日報・在庫・売上を変えない。[UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。

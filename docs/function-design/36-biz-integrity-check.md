@@ -11,7 +11,7 @@
 - 整合性の補正を計数の証拠にしない（計数を作らない）。
 - 型の形（D-118 の runtime の (a)）: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（前の `old_stock`・`new_stock`・`adjustment` を置き換えた。差は持たず、画面は `before` → `after` を並べる。[75](75-ui-integrity-check.md) §75.6）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。key の無い記録済みの log（`old_stock`・`new_stock`・`adjustment` の形）は読み手がそのまま読む（[74](74-ui-operation-logs.md)）。
 - 移行の知らせ（ADR SPEC-STK-CNT-D10）: (a) の migration（[22 §19](22-mnt-migration.md)）が写しを直したときは、`integrity_fix` の操作ログの detail_json に `"trigger": "migration"` を足す（`fix_integrity` が書く行には `trigger` を書かない）。整合性の画面がこの行を読んで知らせる（[75](75-ui-integrity-check.md)）。
-- 共有 JAN の違反の一覧（ADR SPEC-STK-CNT-D10 の最後の文・D4。b1 で実装済み）: `run_integrity_check` は、在庫連動（`pos_stock_sync=1`）の商品と同じ `jan_code` を持つ別の商品がある組を今の DB から求め、`IntegrityResult.shared_jan_conflicts`（要素は `jan_code` と、その JAN を持つ全ての商品の `product_code` の一覧〈商品コードの昇順〉。JAN の昇順）で返す。BIZ-01 の不変条件（[30](30-biz-product-service.md)）で新しい組は作られないので、移行の前からある組だけが出て、利用者が JAN か在庫連動を直すと消える。`fix_integrity` の対象にしない（自動では変えない）。写しの比較（`mismatches`）とは別の結果で、組があっても写しの比較の結果は変えない。`integrity_check` の操作ログは今の形のまま（組を記録しない）。
+- 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す。自動付替えをしない。
 
 ### 21.1 モジュール構成
 
@@ -32,6 +32,7 @@ struct IntegrityResult {
     mismatches: Vec<IntegrityMismatch>,  // 不整合商品リスト
     mismatch_count: usize,              // 不整合件数
     checked_count: usize,               // チェック対象商品数
+    allocation_issues: Vec<AllocationIssue>, // 割当の欠落・衝突と原因
 }
 ```
 
