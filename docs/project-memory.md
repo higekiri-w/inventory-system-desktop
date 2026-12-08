@@ -97,7 +97,7 @@ Keep it factual and stable.
 
 - Register is `CASIO SR-S4000` — 2026-06-30 field-check — `docs/project-memory.md`（本文書 POS Facts）
 - Store has `カシオレジスターツール for SR-S500/SR-C550/SR-S4000/SR-S200`（CV-17 1.1.1.0）installed on the PC — 2026-06 field-check — `docs/project-memory.md`
-- SD card → CV17 import is the existing data-recovery route from register to PC — 2026-08-01 owner判断 — `docs/plu-export-and-real-csv-verification.md`。2026-10-06 から、アプリ導入後の毎日の売上データ（Z・EJ）はアプリが SD を直接読み、CV17 は PLU の書込みだけに使う — owner判断2026-10-06 — `docs/decision-log.md`（D-111）。CV17 の Z の取込みをやめる時期と、EJ を D-121 の (A) まで月末に CV17 で取り込むことは `### 決めた運用` の D-149 (7) の行
+- SD card → CV17 import is the existing data-recovery route from register to PC — 2026-08-01 owner判断 — `docs/plu-export-and-real-csv-verification.md`。アプリ導入後の手順は「決めた運用」の SD 一括取込みの行。
 - Store also uses CASIO ECR+（スマホアプリ）daily, but it will not be the long-term primary POS integration because it has a planned service end — 2026-06-30 field-check — `docs/plu-export-and-real-csv-verification.md`（decision-log D-022 でも同じ懸念を記録）
   - 店主は 2026-03 のヒアリングで、ECR+（スマホ）が無いと精算できないと答えている — 店主回答（2026-03 ヒアリング）。その後、スマホを切ってレジ本体だけで精算した日が 2026-10 に 5 回あり、どれも精算は済んだ（スマホへの送信は失敗し、データを SD へ控えて次の精算で送る旨が印字された。取扱説明書も SD へ控えられれば精算できるとする。控えは SD の `BACKUP` の `.000` で、作られ方と消え方は `### レジ・レジスターツール` の SD の `BACKUP` と `AUTOPGM` の行）— owner 経由の確認 2026-10-07〜14
   - 今の店は ECR+ を精算のボタンとしてだけ使い、売上は見ていない。化粧品を PLU で登録していた時期は ECR+ で売上を見ていた — owner 伝聞（店から聞いた）2026-10-07・10-12・11-03（repo 外の回答台帳 TD-191・TD-233・TD-584）
@@ -111,27 +111,31 @@ Keep it factual and stable.
 - Excluded long-dormant items（単品コードなし）are sold via department key + amount, tracked only in the owner's memory — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - Of 216 normal PLU slots, only 2 have real store-entered data; the remaining 214 are factory-default `PLU####` placeholders — see also「レジ・レジスターツール」節の訂正事実 — 2026-08-17 実機機械抽出 — `docs/plu-export-and-real-csv-verification.md`
 - An 8-digit JAN (JAN-8, valid check digit) product scanned and sold at the register appears in Z004's 14-character code column as the 8 digits left-aligned + `EEEEEE` padding (a 13-digit JAN is 13 digits + `E`); `normalize_jan` reads it as the 8-digit JAN and the row moves that product's stock like a 13-digit JAN row (D-166). The product had no register entry, so the owner registered it as a scanning PLU on the spot (one more scanning PLU slot) — 2026-11-24 訪店（repo 外の回答台帳 TD-877、#289 の 2）
+  - この試験販売の翌日にレジで戻す操作を済ませた — owner 確認 2026-12-07（repo 外の回答台帳 TD-1084・TD-1105）
 - 10 scanning PLU slots hold an 8-digit code + `EEEEEE` padding; the owner rewrote them for a test and left them because PLU is unused (correcting the earlier "non-handicraft goods" description; the app treats them as `external` either way) — 2026-08-17 実機機械抽出 / owner回答 2026-10-07 — `docs/plu-export-and-real-csv-verification.md`
 - Fabric/ribbon/string receiving slips record quantity in `m`. Shown a list of 12 unit words prepared by the asking side (個・枚・本・袋・箱・巻・組・セット・玉・丁・m・cm), the store owner answered that none of them is unused and added no other word; this is not a record that the store counts items in each of the 12 (the words the store owner named unprompted on 2026-08-15 were 個・玉・枚・本・丁, and the 2026-09-12 version of the stock Excel had 0 rows in 巻 and cm; D-119) — 2026-09-14 店主回答（LINE の返信を owner が転記。旧記載の「owner原文」を訂正）— `docs/evidence/hearing-2026-09-14-stock-units.sanitized.md`
 - Some items are received boxed and sold individually after unboxing (e.g. one sewing-notion item) — 2026-09-14 owner原文 — `docs/evidence/hearing-2026-09-14-stock-units.sanitized.md`
   - 箱・袋で仕入れてばらす商品は、伝票が 1 袋いくらで、在庫はばらした 1 個あたりで数える（粒で数えるものも、詰め直した小袋もある）。1 個の原価は 1 袋の値段 ÷ 入り数を、小数第 3 位で四捨五入して小数第 2 位まで持つ。切り売りのひも類も同様の商品 — 店主回答（owner 経由の質問票）2026-09-29
-- Purchase orders are written on one sheet per wholesaler, grouped by wholesaler — 2026-09-05 owner原文 — `docs/evidence/hearing-2026-09-05-stock-inquiry.sanitized.md`
+- 発注書には、1 枚の中に複数の注文先（問屋・仕入先）を分けて書く — 店主回答 2026-09-05・09-29（repo 外の回答台帳 L-129・TD-057）、`docs/evidence/hearing-2026-09-05-stock-inquiry.sanitized.md`
 - Owner already knows almost all discontinued items and defunct suppliers from memory — 2026-09-05 owner原文 — `docs/evidence/hearing-2026-09-05-stock-inquiry.sanitized.md`
 - Counting words differ by category: 毛糸=玉, 布=枚, ファスナー=本, はさみ=丁, スナップ=枚, 刺繍糸=本, otherwise mostly 個 — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - 在庫計数 Excel では毛糸の単位が「個」になっているが、owner の入力の誤りで、数え方は「玉」。Excel は意味が通るのでそのままでよい — owner 2026-10-07。Excel から「個」で初期投入した毛糸は、登録の後に個数の単位どうしの変更で「玉」へ直せる（D-119）
-- The store never sources the same product from two different suppliers — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
-  - 訂正: 発注書を分ける「取引先」は注文先（問屋・仕入先）。同じ商品を 2 つ以上の注文先から仕入れるのは緊急時だけ（お客様に約束した日に、通常の仕入れ先の納品が間に合わないとき）。上の行の「never」は「通常は 1 つの注文先だけ」の意味 — 店主回答（owner 経由の質問票）2026-09-29
-  - この「取引先」は問屋・仕入先を指し、D-075 (6) が `suppliers` に持たせたメーカー/ブランドとは別の軸。見直しは `docs/backlog.md` の取引先の項目で扱い、決定はまだ変えていない
+- 同じ商品の注文先は通常 1 つ。客と約束した日に通常の仕入先の納品が間に合わない場合は、別の注文先から仕入れる — 店主回答 2026-09-29（repo 外の回答台帳 TD-066）
+  - `suppliers` はメーカー・ブランドを表す（D-075 (6)）。入庫ごとに納品書の問屋を選べる（D-178、TD-1008）。商品ごとの注文先を使って発注を助ける方針は採用済みで、商品のどこにどう持つかは発注側の設計に残る（repo 外の回答台帳 TD-193、D-178 の Revisit）。
 - Maker package renewals can change the maker's product code — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Color numbers are commonly used to find/order color-variant products — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
+  - 毛糸の染めのロットは仕入れ・在庫で分けない — 店主回答（owner 経由）2026-10-21（repo 外の回答台帳 TD-357）
+- 布・ファスナー以外にも、色やサイズの違う商品が同じ JAN を共有する例がある — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-163）
+- 在庫の Excel では、同じバーコードの色違い・サイズ違いを色別・サイズ別に分けて入れている — 店主回答（owner 経由）2026-10-16（repo 外の回答台帳 TD-279）
+- 問屋から個々の商品の JAN が知らされず、商品群を表す番号だけが届くことがある — owner 伝聞 2026-11-17（repo 外の回答台帳 TD-784）
 - Price-revision notices always carry barcode / product name / maker code / old & new price; one maker's notices lack catalog page references and renewals can confuse identification — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 「約定」: the owner can negotiate a lower cost directly with a sales rep on bulk orders, below the standard reference cost — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
-- Some hair-accessory items have no reference list price; the store sets cost itself for those — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
+- 参考上代のないヘア雑貨では、仕入原価を基に店が売価を決める — 2026-08-22 聞き取り（repo 外の回答台帳 L-187）、`docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 店にネットワーク（Wi-Fi・LAN）がある — owner回答2026-09-19
 - 店での運用を想定した市販の USB HID バーコードリーダーを owner が用意し（owner 2026-08-09）、店の PC で Excel シートの JAN 入力に使っている — owner回答2026-09-23
 - 店の PC は Windows 11 Pro 64-bit、画面は 1366×768・表示倍率 100%、BIZ UDPゴシックが入っている — owner確認 2026-09-29
 - プリンタは Canon TR8630（既定のプリンタ、標準 TCP/IP ポート）— owner確認 2026-09-29。2026-11-24 にも標準 TCP/IP ポートでつながっていた。Wi-Fi か有線 LAN かは未確認、Edge からの A4 1 枚の試し刷りは owner の判断で省いた — 2026-11-24 訪店（repo 外の回答台帳 TD-877）
-- 店の PC に Microsoft Edge WebView2 Runtime が入っている（MSI の手順書の M9）。Smart App Control はオフ。SD の読取り機（全スロット）の取外しの設定は既定のクイック削除 — 2026-11-24 訪店（repo 外の回答台帳 TD-877）
+- 店の PC に Microsoft Edge WebView2 Runtime が入っている（MSI の手順書の M9）。Smart App Control はオフ — 2026-11-24 訪店（repo 外の回答台帳 TD-877）
 
 ### 無いもの（owner回答 2026-09-19、種類2 全13件）
 
@@ -147,8 +151,7 @@ Keep it factual and stable.
 - No off-PC or network backup destination is in use now — owner回答2026-09-19。導入では、アプリが USB メモリへ自動で写す PC の外の控えを型 C（2 本の入れ替え。1 本を差しっぱなし、1 本を owner が持ち帰る）で使い、「外部に保存するなら置き場所は店」（owner回答2026-09-23）はこれで見直した。USB は用意済みで、USB の控えは任意。クラウドは範囲外（外部のサービスに頼らない）— owner決定2026-10-08・2026-10-20・2026-10-22（repo 外の回答台帳 TD-196・TD-346・TD-381）— `docs/decision-log.md`（D-114）
 - No accounting/bookkeeping software; the Excel sheet above is the closest thing — owner回答2026-09-19。シートは店で使われ更新されている — owner 2026-11-24（TD-882）
 - No barcode label printer in the store; rejected earlier as impractical for a non-IT elderly-adjacent operator and because some items have no JAN — owner回答2026-09-19
-- No wheeled/mobile work table in the store — owner回答2026-09-19
-- `suppliers` table intentionally holds maker/brand only, not the wholesaler order channel — owner回答2026-09-19
+- 9 月 23 日の回答では、棚卸しは机の PC と棚を往復して入力していた。9 月 28 日の訪店時には、店主は台に PC を置き、キャスター付きの椅子に座って移動していた。キャスター付きの作業台は、owner は「わからん、ないと思う」と答えた（2026-09-19）— owner 回答・観察 2026-09（repo 外の回答台帳 L-076・L-162・TD-032）
 - Only a single PC is in use; more than one PC would only happen if the PC itself is replaced — owner回答2026-09-19
 
 ### いまの手作業
@@ -157,7 +160,6 @@ Keep it factual and stable.
 - 締めで印刷している Excel は 1 シート（売上日報）で、A4 縦・1 ページに縮小して収める。上に年月日、その下に 4 つの枠（売上明細 Z001・取引キー Z002・部門 Z005・PLU Z004）を横に並べ、各枠の列は CSV と同じ（レコード / キャラクター / 個数(件数) / 金額）。行数は Z001 が 28、Z002 が 38、Z005 が 21。PLU の枠は見出しだけで中身は空。1 日 1 枚 — owner確認 2026-09-29
 - 締めで印刷する紙は A4 縦。見返すのは日付と印刷のずれの確認だけ。導入後も紙で要るもの = 日報・月の売上・棚卸しの一覧・入荷や廃棄の記録。申告の前に紙で作る集計の用紙の項目 = ページ番号、メーカー、JAN コード（メーカー型番と兼用）、売価、仕入れ価格、数量、金額 — 店主回答（owner 経由の質問票）2026-09-29
 - 「月の売上」の紙に部門ごとの月の合計がある — 2026-11-24 訪店（repo 外の回答台帳 TD-877）
-- 毎日の締めで EJ も取り込める（取込みの頻度は今は月 1 回ほど）— 店主回答（owner 経由の質問票）2026-09-29
 - PLU をレジに書いた後の値下げ品の売り方: バーコードのある商品は読んでから値引きキー、バーコードの無い商品は部門キー（今は PLU を使っておらず、全部の商品を部門キーで売る。PLU-24、2026-07-23。2026-09-17 の確かめも同じ） — 店主回答（owner 経由の質問票）2026-09-29
   - 導入の後、1 回の締めの間にアプリからの PLU の反映を 2 回以上することは「ありうる」 — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-148）
   - 毎日の日計明細の精算とは別に PLU だけの精算をする運用にはしない見込み。Z004 は毎回の精算で日報と一緒に出ている — owner 回答 2026-10-07（repo 外の回答台帳 TD-135）。取扱説明書では、日計明細に PLU を含めるかは CV17 の設定（「PLU を含める」）で決まる。店のこの欄は「はい」 — CV17 の取扱説明書（`ECRCV17.pdf` 5.7.4）/ 2026-11-24 訪店で店の PC の CV17 の画面を見た（repo 外の回答台帳 TD-877）
@@ -168,13 +170,14 @@ Keep it factual and stable.
 - 精算の後にレジを売らずに止めておける時間は場合による（決まった分数は無い）。店を閉めた後に管理者が 1 人で残ってレジの作業をしてよい — 店主回答（owner 経由）2026-12-02（repo 外の回答台帳 TD-1012）
 - Product lookup: check name on the shelf first; if absent, search the name on PC to find the maker, check the catalog, or call the supplier; product code is the final tie-breaker — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Year-end stocktake: use a paper list in shelf order; blank entries mean not-yet-counted; newly added items are hand-written onto the paper list — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
-  - この行は前回の年末棚卸し（Excel シートを渡す前）の運用。2026-09-23 時点は、owner が渡した Excel シートへ、机に置いたノート PC と棚を往復して入力している（棚の前で PC を持って入力するのではない）— owner回答2026-09-23。訪店の観察では PC を持って移動しながら入力する場面もあり、回答と食い違う（時期・場面の違いかは確かめていない）。D-118 の計数の設計は入力の仕方に依らない（数えたら保存、前の日の分は日付を選ぶ）。次の年末の棚卸しも Excel で行うかは未確認
+  - 紙のリストは前回の年末棚卸しで使った。2026 年末は在庫 Excel を埋めれば棚卸しが済むという owner の見込みで、11 月には店で入力・追記を続けていた。年末の実施結果は未確認 — owner 回答 2026-10-20・11-24（repo 外の回答台帳 TD-347・TD-882）。アプリの計数は入力場所に依らず、数えたら保存し、前日分は日付を選ぶ（D-118）。
   - 新規品の書き足しは、途中に手書きしたり最後にまとめたりで統一されていない（紙のリストに行を挿入できない前提での試行錯誤）。商品の場所はすべて把握している — 店主回答・owner 伝聞 2026-08-20
 - During stocktake, items received but not yet billed are excluded from the count; discarded items are subtracted from the count — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - 未会計の取り置きは数に入れる（取り置きは会計の前が多い）。取り寄せは先払いで、先払いの取り寄せ品がお渡し待ちの間に棚卸しになっても数えない。先払いの取り寄せは、受注の時点で JAN が分からないことがあるため、レジで部門キーで金額を打つ — 店主回答（owner 経由の質問票）2026-09-29
   - 棚卸しの途中の入荷のうち、問屋の締め・請求・支払いの周期で請求と支払いが翌年になるものは、12 月末の在庫（評価）に入れない。見分けは問屋の締め日 — 店主回答（owner 経由の質問票）2026-09-29。アプリの棚卸しでは、この品も別に置いた箱を含めて数え、アプリが評価額から外す（紙の棚卸しは数えなかった。D-178、owner の決定 TD-1014）
   - 問屋の締め（repo 外の回答台帳 TD-916・917・926・963・1013 の要旨）: 締め日は 20 日と月末で、12 月も変わらない。現金・前払いは締め日なし。20 日締めの問屋は伝票の日付が 12/21 以降の分が翌年の請求。発注の月の分を翌月に請求する問屋が 1 つあり、12 月の発注分が翌年。月末締めの問屋は伝票と品が 12/31 までに届けば年内。見分けはどの問屋も伝票の日付。1 つのメーカーの品はふだん同じ問屋から仕入れ、別の問屋になるのは廃業・権利譲渡・急ぎのときで年に 1 回あるかないか。翌年請求の品は箱のままか種類ごとにまとめて置き、棚に出すかは場合による
 - 扱いたい商品を、仕入れる前にリストへ書き足しておくことがある（2026-11-17 の「品物が届く前にアプリへ先に入れることがたまにある」〈TD-762〉の中身。届く前に入庫を打つことではない）。手芸用品は品がそろった時点で出荷されるので、届く日は通常は前もって分からない（問屋への入荷が遅れて電話があり、その品を後日に回したときは分かる）。入荷の作業は、基本は値付け替えが先 — 店主回答（owner 経由）2026-11-25（repo 外の回答台帳 TD-888）
+- 入荷時は伝票と発注書の数を照合する。不足は電話して赤伝票か先方負担の追送、多過ぎれば売る分は追加の仕入伝票、不要な分は着払いの返送と返品伝票で整える。検品後に値付けして品出しする — 店主回答 2026-03（repo 外の回答台帳 L-131）
 - Price revision: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Price-revision notices: lists up to ~400 lines are worked through over several days, prioritizing high-volume items, without waiting for any listed effective date — 2026-08-21/22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - A heavy stocktake year took about 1 week to transcribe onto the paper list, then 2-3 more days to transcribe into the PC — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
@@ -185,11 +188,19 @@ Keep it factual and stable.
 - 棚卸しは税理士の指示で年 1 回、大晦日時点で行い、報告するのは仕入原価の総額だけ。差異は棚卸しロスとして許容する — 店主回答（2026-03）。owner は年 1 回、多くても 2 回と述べた — owner 2026-08-27
 - 年末の棚卸しの時期は毎年変わらない — owner回答2026-09-19
 - 棚卸しで数える時間帯は決まっていない — owner 伝聞 2026-09-16
-- 10 月からの棚卸しの準備の中身は、値上げ品の原価・売価の確認と訂正、新商品のリストへの追加、原価不明品の問い合わせ — owner 伝聞 2026-07-07
+- 10 月からの棚卸しの準備の中身は、値上げ品の原価・売価の確認と訂正、新商品のリストへの追加、原価が分からない品の仕入先への問い合わせ（店主は FAX で確認する — repo 外の回答台帳 L-151） — owner 伝聞 2026-07-07
 - 棚卸しの途中でノート PC の蓋を閉じ（家へ持ち帰る場合を含む）、続きを後で入力することはたまにやる。アプリの完成後も続く見込み（今の頻度は Excel の棚卸しシートを埋める作業も込み）— owner回答2026-09-29
 - 値上げの PDF は画面では作業しにくいので、印刷して書き込み、後で PC の棚卸しリストの売価・原価をまとめて直す（紙と PC の二重管理）— owner 伝聞 2026-08-21
 - 期限切れ・破損品は記録しておらず、棚卸しのときに在庫数を変えてロスとして計上してきた — 店主回答（2026-03）
+- 客の返品より交換のほうが多い。無料配布やサンプル提供で在庫が減ることはない — 店主回答 2026-03（repo 外の回答台帳 L-132）
+- 客が返品したとき、店はレジで戻すほかに手書きの記録を残さない — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-171）
+- 日々は発注書を持って棚を回り、目視で在庫を把握する。正確な数量は年末の棚卸しで前年のリストと比べる — 店主回答 2026-03（repo 外の回答台帳 L-124・L-125）
+- 週末と週明けで発注用紙を分ける。発注を月の予算内に絞り、締め日や支払日が異なる仕入れの支払いが同じ月に重ならないようにする — 店主回答 2026-03（repo 外の回答台帳 L-126・L-127）
+- 発注方法は取引先ごとに異なる。専用用紙を FAX する、サイトで注文する、現地でスマホで QR を読んで精算所で送信する、現地で品をかごに入れてレジで精算する、の 4 通り — 店主回答 2026-03（repo 外の回答台帳 L-128）
+- 季節に合わせて仕入れるのは春夏物だけで、ほかは在庫が切れたときに発注する — 店主回答 2026-03（repo 外の回答台帳 L-183）
 - 発注時はメーカー品番で照会し、分からなければ JAN の一部、それも無ければメーカー名＋商品名で仕入先へ照会する。品番と JAN の対応が載る資料は商品によって異なる（カタログの一覧・一覧でない記載・品番だけ・カタログが無く現物確認だけ）— 店主回答（2026-03）
+- 廃番は取引先によって、メールや口頭の連絡、発注や訪問、カタログやサイトの品ぞろえの変化で分かる — 店主回答 2026-03（repo 外の回答台帳 L-184）
+- 廃番品や売れ残りは返品せず値下げして売る。色焼けした品も値下げする — 店主回答 2026-03（repo 外の回答台帳 L-185）
 - 在庫が少ないと感じる数は商品で違う（毛糸・スナップ・編み針・刺繍糸・はさみ類で目安が別、ミシン糸は定番色とそれ以外で分ける）— 店主回答（2026-08-15 フォーム）— `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 
 ### 営業中の作業と中断（owner回答 2026-09-19、旧記録の訂正）
@@ -200,20 +211,22 @@ Keep it factual and stable.
 - 入荷時の商品登録は営業中に発生し得る
 - 商品編集・新規登録・廃番のいずれも営業中に起こり得る、接客で中断されながら
 - 上記はいずれも owner回答2026-09-19 が基準。設計・レビューで「営業中はシステム操作が発生しない」という前提を置かない。
+- SD を PC に差している間に来客があり、レジを打った経験はない — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-156）
+- 店は SD を抜く前に PC で安全な取り外しを行う（owner 回答 2026-11-19、repo 外の回答台帳 TD-812）。店の PC の SD 読取り機は全スロットで既定のクイック削除に設定されていた（2026-11-24 訪店、TD-877）。
 
 ### 決めた運用（このアプリの使い方について owner が決めたこと）
 
 - （2026-10-16 に置き換え）2026-08-01 の「PLU へ段階的に移す」は D-117（owner 決定 TD-274）で置き換えた。段階導入の道具は持たず、レジで売る商品は商品ごとの欄で決める（商品一覧の一括の PLU 対象化・「PLU」列・絞り込みは PLU の書出しの見直しの runtime〈2026-11-26、D-168〉で外した） — owner判断2026-10-16 — `docs/decision-log.md`（D-117）
-- 毎日の売上データ（Z001/Z002/Z004/Z005 と EJ）の取込みは、CV17 を開かずにアプリがレジの SD から直接読む。CV17 は PLU をレジへ書き込むときだけ使う（日報〈Z001/Z002/Z005〉は売上データ取込み画面の「SD から読む」で読み、予備は利用者が選ぶ file。Z004・EJ を SD から取り込むのは後続の lane）。2026-08-01 の「SD → CV17 取込み → EcrDatas から選ぶ」の標準手順を置き換えた。取り込んだ原本の写しはアプリが PC 側に残す（取り込んだ精算の Z を SD の中で `XZ_BKUP` へ移すことと CV17 の運用の切替えは次の行、D-149）。SD の場所はアプリが自動で探し、見つからなければ利用者が選ぶ。アプリが気を利かせて、CV17 での作業を利用者から隠す方向 — owner判断2026-10-06 — `docs/decision-log.md`（D-111）
-- 取り込んだ精算の Z はアプリが「SD から読む」の中で SD の `XZ_BKUP` へ移す（EJ は移さない）。店はこの版を入れて最初の数日は今の順（CV17 の取込み → 「SD から読む」）を続け、精算が普段どおり終わるのを確かめた後に CV17 の Z の取込みをやめる。EJ は EJ の取込み（D-121 の (A)）まで毎月末日に CV17 で取り込む。それまでは CV17 の取込みを今の運用のまま続ける（日々の売上の Z は毎日、EJ は毎月末日）— owner判断2026-10-07・2026-11-02 — `docs/decision-log.md`（D-111 の運用の制約、D-149 (7)）
+- 毎日の締めでは、アプリの「SD から読む」でレジの SD を直接読み、「まとめて取り込む」で日報（Z001/Z002/Z005）・対象の Z004・EJ の順に取り込む。Z004 の対象は D-172、画面の手順は [売上データ取込み](function-design/55-ui-csv-import.md) UI-07-D17。SD を自動で見つけられなければ場所を選び、予備の手順では file を選ぶ。取り込んだ原本の写しは PC に残す（D-111、D-121、repo 外の回答台帳 TD-265・TD-813）。
+- 導入直後の数日は店で CV17 の取込みを先に行い、精算が普段どおり終わるのを確かめてから CV17 の Z 取込みをやめる（D-149 (7)）。EJ の一括取込みを備えた版では、移行後に CV17 を使うのは PLU をレジへ書き込むときだけ。アプリが SD 内の `XZ_BKUP` へ移すのは取込み済みの精算の Z で、EJ は移さない（D-111・D-149）。
 - v1.0 gates on including the Z004 automatic-inventory-sync path; the app will not ship v1.0 unfinished in that respect — 2026-08-16 owner裁定 — `docs/decision-log.md`（D-070）
 - Long-dormant no-code excluded items are not modeled as a system feature; they stay outside the product master and are re-registered at new price/cost if they come back — 2026-08-22 owner同意 — `docs/decision-log.md`（D-076）
 - The ~80 suppliers are not bulk pre-loaded; they get linked incrementally when chosen in flows like bulk price revision — 2026-08-21/22 owner同意 — `docs/decision-log.md`（D-075）
 - Weight-based units（g・kg）are not used in this app — 2026-09-13 owner原文 — [共通規則](function-design/10-common-rules.md) SPEC-UNIT-D1 の単位の一覧の段落、`docs/archive/2026-10-19-backlog-closed.md`（単位の拡張 項）
-- For the question "from how many cm at the shortest do you sell", the store owner chose the option "10 cm 単位"; whether 10 cm is the minimum or the increment is not determined by the answer (in 2026-03 the store owner said length items are also sold in 10 cm units). Remaining stock, purchasing, and price tags are all expressed in `m`（値札は 1 m あたり）. The app accepts lengths to 1 cm and does not enforce a 10 cm increment (D-119) — 2026-09-14 店主回答（LINE の返信を owner が転記。旧記載の最小と刻みの混同と「owner回答」を訂正）— `docs/evidence/hearing-2026-09-14-stock-units.sanitized.md`
+- 店は布・リボン・ひもを 10 cm ごとに切って売り、入庫や棚卸しでもそれより細かい長さは記入しない — 店主回答（owner 経由）2026-10-20・10-21（repo 外の回答台帳 TD-332・TD-364）。残量と仕入れは m 表記、値札は 1 m あたり（2026-09-14 聞き取り）。アプリは 1 cm の精度で長さを受け付け、10 cm 刻みを強制しない（D-119）。
 - Scanning-PLU の「単品売り」setting must always be `いいえ`; setting it to `はい` was confirmed on real hardware to make the register auto-settle and print a receipt on scan-call alone — 2026-08-19 Windows native L3実機確認 — `docs/project-memory.md`
 - 人は間違える前提で、間違えたときに検知・停止・訂正できる仕組み（起きても補える・実行前に止める・そもそも操作できない）で守り、設計で防げるものを運用に任せない — owner 判断 2026-09-18〜2026-09-23
-- 毎日の精算の作業に EJ（電子ジャーナル）の取込みを足すことを owner が了承した（SD からファイルを取るだけなので負担は小さい、という owner の判断で、店主本人には未確認）。アプリがどう支援するかは EJ の設計 lane で決める — owner判断2026-09-23
+- 毎日の締めに EJ（電子ジャーナル）の取込みを加えることを owner が了承した（2026-09-23）。店主も日々の締めで取り込めると回答した — 店主回答（owner 経由の質問票）2026-09-29（repo 外の回答台帳 TD-049）
 
 ### 利用者
 
@@ -222,7 +235,7 @@ Keep it factual and stable.
 - Design must assume a non-IT, possibly elderly, low-vision-adjacent user; readability and distinguishability are treated as functional requirements — （記録済み） — `docs/SCREEN_DESIGN.md`
 - One real user has glaucoma; this shaped the accessibility baseline (forced-colors, target size, contrast) — PR #95 Windows native L3 owner所見 — `docs/archive/plans/2026-08-23-ui-list-backbone-d.md`
   - 実利用者は赤と黄色の区別がつかない。文字が小さすぎる可能性もあり、老眼もある — owner 伝聞 2026-06-06
-- The PC screen is not customer-visible during normal operation (operator's back faces the screen); it is shown to customers only for maker-site catalogs — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
+- 普段は PC を操作する人の後ろが壁で、客から画面は見えない。客に画面を見せるのは、メーカーサイトのカタログを見せるときだけ — 2026-08-22 聞き取り（repo 外の回答台帳 L-160）、`docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 店主は、システムの在庫が実在庫と正確に合っていることを望み、ずれるならそのずれを棚卸しでロス（廃棄・万引き等）として出る範囲内にしてほしいと答えている — 店主回答（2026-03）
 - CSV 取込み画面の「エラー N 件」が展開できる操作部だと owner 自身も最初は気づかなかった。owner は、IT に不慣れな店主はもっと気づきにくいと判断した — owner判断2026-08-03
 - owner は店と家の 2 拠点を行き来し、家で作業するときはノート PC を家へ持って行く（PC は 1 台のまま）— owner回答2026-09-23
@@ -230,6 +243,13 @@ Keep it factual and stable.
 ### レジ・レジスターツール
 
 - Register model: `CASIO SR-S4000`; main daily inputs are Z001/Z002/Z005, with Z004 as the item-level PLU track — 2026-06-30/2026-07-06 field-check — `docs/project-memory.md`
+- 店主のほかに、もう 1 人がレジを打つことがある — owner 回答 2026-12-02（repo 外の回答台帳 TD-1013）
+- 支払いは現金と PayPay だけで、カードは無い。市のクーポンや商品券にはレジの商品券キーを使う — owner 回答・店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-186・TD-149）
+- レジはリースでなく、店が購入して所有している — 店主回答 2026-09-29・owner 回答 2026-10-07（repo 外の回答台帳 TD-051・TD-188）
+- 店はレジ本体の在庫管理機能を使っていない — 店主回答 2026-03（repo 外の回答台帳 L-002）
+- 締めの途中でレジが止まり、締めを終えられず店外の人に対応を頼んだことがある — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-154・TD-155）
+- 店主はレジの修理も記録の全消去も経験していない。マシン番号の変更は、したことはないと思うとの回答 — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-157・TD-151）
+- 金額以外の番号を印字するキーは普段使わず、小数の率で値引きを打った経験はない — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-158・TD-159）
 - Normal PLU occupies slots 1-216 (barcode-less, dial-in); scanning PLU is 217+ — 2026-07 field gate — `docs/project-memory.md`
 - Of the 216 normal PLU slots, only 2 hold real store data; the rest are unused factory defaults — 2026-08-17 実機機械抽出 — 2026-09-19 owner回答で、この2件はテスト登録だったと確認済み — `docs/plu-export-and-real-csv-verification.md`
 - 既存のスキャニング PLU は死蔵で、運用上は存在しないものとして扱ってよい — owner 伝聞 2026-07-06。件数は「約 929」でなく、2026-08-20 の画面で 933、その後もレジ側で名前のある枠が増えている（2026-10-12〜10-14 の Z004）。owner は、この時期にテストの流れでレジの登録を試したと答えた（owner 回答 2026-10-17、repo 外の回答台帳 TD-307。増えた枠がその登録かは照合していない）。アプリは毎日の SD の読取りで Z004 を照合して実数を読むので、件数を設計の前提にしない（D-117 (7)）— 件数の旧記載は `docs/archive/harness-context/2026-09-14-PROJECT_HANDOFF.md`
@@ -261,7 +281,7 @@ Keep it factual and stable.
 - レジの部門は 1〜20。PLU の部門リンクは部門か「ノンリンク」で、部門にリンクしない PLU の合計は日計明細に「ノンリンク」の行で出る — 取扱説明書（SR-S4000 日本語版 p.33・p.35・p.75）。アプリの部門の初期データは 21 で、20 個はレジの部門 1〜20 と 1 対 1（店主回答〈フォーム〉2026-10-07、repo 外の回答台帳 TD-146）、21 個目の名前は「ノンリンク」（`docs/db-design/master-tables.md` の初期データ、2026-03-29 確定）。21 個目がレジのどれに当たるかを店に聞く問いは、問いが古いとして聞き直さず、CV17 の部門リンクに「ノンリンク」をどう書くかの確かめに置き換えた（2026-10-16、repo 外の回答台帳 TD-296）。店の PC の CV17（1.1.1）で SD の設定を読み込み、部門とスキャニング PLU の一覧を書き出して照合した: 部門リンクの選択肢は「ノンリンク」+ 20 部門で、レジの 20 部門の名前と「ノンリンク」はアプリの初期データの 21 部門と文字まで全部一致し、既存のスキャニング PLU が使う部門リンクの値（13 種）も全部アプリの部門名と一致した — 2026-11-24 訪店（C3、repo 外の回答台帳 TD-877）。CV17 の PLU の取込みで受理を確かめた部門リンクの値は 3 部門（`docs/plu-export-and-real-csv-verification.md` の PLU-17）
 - レジは、登録の無いバーコードを読むと「新規商品です。単価を入れて部門キーを押してください。」と案内し、単価と部門キーで、その場の登録と売上を同時に行う — 取扱説明書（SR-S4000 日本語版 p.42）。どの枠に入るかと、この働きを止める設定は取扱説明書に書かれていない。店のレジでも、登録の無い商品のバーコードを試しに読んだときにこの案内が出た — 店主回答（owner の中継）2026-10-21（repo 外の回答台帳 TD-356）。店は今この働きを使っておらず、PLU をアプリで扱えるようになれば使うかもしれないと owner は答えた — owner 回答 2026-10-07（TD-133）
 - CASIO ECR+（スマホアプリ）has a planned service end and is not the long-term primary integration — 2026-09-19 owner が同じ認識を示し、既存記録との対応を確認済み — `docs/plu-export-and-real-csv-verification.md`（"サービス終了予定があるため長期の primary integration にはしない"）/ `docs/decision-log.md`（D-022 "despite service-end risk"）
-  - CASIO の公式ページ（<https://web.casio.jp/ecr/ble/ecr.html>、2026-09-24 確認）では、ECR+ は新規申込受付を 2026年1月4日に終了し、サービス提供は 2028年12月末に終了予定。ECR+ の終了後にレシートの控えをアプリで見られる必要があるかという問いに、owner はまず分からないと答えたうえで、ECR+ が終わるならレジの入替えと同時でないと困り、続かないなら代わりを自分たちで作るしかないと見ている — owner回答2026-09-23
+  - CASIO の公式ページ（<https://web.casio.jp/ecr/ble/ecr.html>、2026-09-24 確認）では、ECR+ は新規申込受付を 2026年1月4日に終了し、サービス提供は 2028年12月末に終了予定。ECR+ の終了後にレシートの控えをアプリで見られる必要があるかという問いに、owner はまず分からないと答えたうえで、ECR+ が終わるならレジの入替えと同時でないと困り、続かないなら代わりを自分たちで作るしかないと見ている — owner回答2026-09-23。店主は、サービス終了後もレシートの控えを PC で見たいと回答した — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-162）
   - 一方、店主は精算に ECR+ を要すると答えていたが、2026-10 にレジ本体だけで精算できることを確かめた（`### 在るもの` の ECR+ の行）。スマホへ送れなかった精算の SD の控え（`.000`）の作られ方と消え方は `### レジ・レジスターツール` の SD の `BACKUP` と `AUTOPGM` の行。ECR+ の終了の後の運用（Bluetooth を使わない運用への切替え）は `docs/backlog.md`（ECR+ のサービス終了の項）に置く
 - 精算の系列（持ち帰りの EJ 1,504 files〈2022-07-28〜2026-09-29〉と 2026-07〜09 の Z 帳票の手元集計）— 持ち帰りデータの手元集計 2026-09-29、数え直し 2026-09-29（Issue #105）
   - 2026-07〜09 の 103 組すべてで、Z001 / Z002 / Z005 の精算回数は同じ値を共有し、Z004 の精算回数はそれより +1。EJ の本文に `日計明細 Z` の題と終わりの印字がある完了した精算 1,618 件（見出しのモード欄は精算 1,593・空 20・点検 3・PGM 2）は、2022-08-18 以降、Z004 に一意に対応する（ヘッダの 4 桁 = machine_no。この期間の持ち帰りデータでは、EJ タイトル末尾 4 桁 + 1 が Z004 の settlement_no と同じ値だった。2 つは別の番号で、ＰＬＵだけの精算が入るたびに差が変わるので、これは 2022-08-18 以降の観測であって、対応づけの規則には使わない。対応づけは時点証拠 ADR の SPEC-STK-TIME-D5a。D-118〈2026-10-16〉で EJ を在庫に使わないことになり、この対応づけは在庫の判定には使わない）。記録の種類は見出しのモード欄ではなく本文の題の行で決める
@@ -280,7 +300,6 @@ Keep it factual and stable.
 - CSV export and print behavior have not been end-to-end verified in real use; owner's own characterization is "まともにテストしたことがない" / "印刷は中身を作っていない" — `docs/backlog.md`（CSV出力・印刷の実挙動確認 項）
 - Whether the store will want a network (UNC/NAS) backup destination is still open; current handling is low priority pending an explicit need — `docs/backlog.md`（バックアップ保存先のUNC/ネットワークパス対応 項）
 - 導入後、値上げのときに紙の前年リストを手で直す作業をやめるかは未確認。owner は、このアプリを渡すことがその作業の代わりになるはずと考えている — owner回答2026-09-23
-- 布・ファスナー以外に、複数の商品が同じバーコードを共有するものがあるかは、店主が確認中 — 店主回答（owner 経由の質問票）2026-09-29
 - スキャニング PLU の開始メモリ No. を 217 から変えられる範囲（通常 PLU の枠を減らす向きを含む）と、変えたときに登録済みの枠がどうなるかは未確認。CV17 の取扱説明書は設定の欄があることだけを書き、範囲は書いていない。owner は変えられる値のはずと理解している（未確認）— owner の理解 2026-11-17（repo 外の回答台帳 TD-773）/ CV17 の取扱説明書（`ECRCV17.pdf` 5.7.2）。店の PC の CV17 の画面でこの欄は 217 だった（変える範囲は見ていない）— 2026-11-24 訪店（repo 外の回答台帳 TD-877）
 - CV17 で、SD を差さずに設定の file（SD の写し）を開いて PLU の画面を見られるかは未確認。取扱説明書は、設定の読込みで「ファイルのパスを選択」を選べるとする（`ECRCV17.pdf` 5.2）。owner は、PLU の画面は SD が無いと開かないと思うと答えた（2026-10-07、repo 外の回答台帳 TD-144）。どちらも実機で確かめた記録は無い
 
