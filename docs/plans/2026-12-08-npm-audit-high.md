@@ -1,6 +1,6 @@
 # Plan Packet: npm の依存 cross-spawn・minimatch・ws の high・critical を名指しの更新で消す
 
-Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を報告している。owner は 2026-12-08 に他の作業と並行して対処することを希望した。今回の起票はこの packet だけとし、依存・コード・backlog の変更は計画の固定後に別 commit で行う。
+Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を報告している。owner は 2026-12-08 に他の作業と並行して対処することを希望した。同じ日に GitHub の Dependabot の open の alert を見ると、npm の 3 件（34・35・32）のほかに Rust の `cookie`（alert 33、medium、`src-tauri/Cargo.lock`、runtime、GHSA-8wcq-xq25-7fhm「Private cookie nonces can repeat in processes that fork」、影響 `>= 0.14.0, < 0.18.3`）があり、Issue #320 の npm の監視には出ない。これも同じ lane で直す（Coordinator の判断、依存の警告を直す owner の依頼の範囲）。今回の起票はこの packet だけとし、依存・コード・backlog の変更は計画の固定後に別 commit で行う。
 
 ## Workflow State
 
@@ -13,7 +13,7 @@ Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を�
 Risk: R3
 
 Reason:
-`docs/DEV_WORKFLOW.md` の Risk Tiers にある「依存の追加と更新」に該当する。3 パッケージは lint・test の道具の依存で、試験ビルドの `dist/` に各パッケージ名は現れなかった。製品コードの修正は実行時には消える型表明に限る。製品の振舞い、DB、店の実データ、secret、不可逆な操作に触れず、R4 の条件はない。
+`docs/DEV_WORKFLOW.md` の Risk Tiers にある「依存の追加と更新」に該当する。3 パッケージは lint・test の道具の依存で、試験ビルドの `dist/` に各パッケージ名は現れなかった。製品コードの修正は実行時には消える型表明に限る。Rust の `cookie` は製品の binary に入る runtime の依存（tauri・wry の下）だが、同じ 0.18 系の patch の更新で `Cargo.toml` を変えない。製品の振舞い、DB、店の実データ、secret、不可逆な操作に触れず、R4 の条件はない。
 
 ## Goal
 
@@ -21,6 +21,7 @@ Goal Invariant:
 
 ### 最小完了条件
 
+- `src-tauri/Cargo.lock` の `cookie` が 0.18.3 になり、Dependabot alert 33 の影響の範囲を外れる。Rust の build・test が今までどおり通る。
 - クリーンな install で、親の宣言から影響範囲外の版を再現できる。high 以上の audit と全重大度の audit がともに脆弱性 0 件を返す。
 - 新しい lint でも既存の `complexity` 警告だけが残り、型検査、既存テスト、build、format が通る。取込失敗からプレビューに戻れることを確かめるテストの意味を保つ。
 
@@ -65,6 +66,12 @@ audit の残り 6 件は `typescript-eslint` 系の親に付いた `Depends on v
 - 両側で `npm run generate:routes` の後に `npm run lint` を実行した。base は exit 0、`1 problem (0 errors, 1 warning)`（`lint-before.txt`）。probe の 8.74.0 は exit 1、`17 problems (16 errors, 1 warning)`、うち 15 errors が `--fix` の対象。8.73.0 でも同じ 16 件が出た（`lint-873.txt`）。既存の警告は `StocktakePage.tsx:1864:8` の `complexity`。routes 未生成の `lint-after.txt` は比較に使わない。
 - `lint-873.txt` にある `@typescript-eslint/no-unnecessary-type-assertion` の位置を Scope の対象一覧に記した。残る `@typescript-eslint/no-unsafe-class-instance-assignment` は `reducer.test.ts:14` の `const error = {} as InvokeError`。`src/lib/invoke.ts` が定義する `InvokeError` はコンストラクタに `CmdError` と `InvokeErrorContext` を取るクラスである。修正後の lint と format の結果は未実測。
 
+### Rust の cookie（Coordinator、2026-12-08 18:50 JST）
+
+- `Cargo.lock` の `cookie` は 0.18.1 の 1 つだけで、使うのは `tauri` 2.11.1・`tauri-runtime` 2.11.3・`wry` 0.55.1（Python の `tomllib` で `Cargo.lock` の `package` の `dependencies` を引いた）。製品の binary に入る runtime の依存。
+- crates.io の index（`https://index.crates.io/co/ok/cookie`）の 0.18 系は 0.18.0〜0.18.3 で、yank は無い。
+- `probe/src-tauri` で `cargo slot update -p cookie --precise 0.18.3` → `Updating cookie v0.18.1 -> v0.18.3`。`git diff --stat -- src-tauri/Cargo.lock` は 2 行の追加・2 行の削除（`cookie` の `version` と `checksum`）だけ。build・test は未実測（実装で AC9）。
+
 ### 案の比較
 
 - **(a) 採用。** 親を 8.74.0（exact）へ更新し、PR #245 の override を削除する。cross-spawn と ws は親の宣言範囲で名指し更新し、lockfile にだけ反映する。audit の両方が通る組を試せており、新たな lint エラーも下記の箇所に限定できる。
@@ -104,6 +111,8 @@ lint は次の 9 ファイルに限る。自動修正は先頭の 8 ファイル
 | `src/lib/invoke.ts` | 71 の型表明。`isCmdError` の実行時の判定を維持 |
 | `src/features/daily-report-import/reducer.test.ts` | 14 を手で直す。`InvokeError` を値として import し、合成の `CmdError` と `InvokeErrorContext` から `new InvokeError(...)` を作る。既存の失敗・復帰操作とアサーションを保つ |
 
+`src-tauri/Cargo.lock` は `cookie` の `version` 0.18.1 → 0.18.3 と、その `checksum` の 2 行だけを変える（`cargo slot update -p cookie --precise 0.18.3`。`src-tauri/Cargo.toml` は変えない）。Coordinator が依存の commit に一緒に入れる。
+
 `docs/backlog.md` は実装 PR で 146 行目「`@typescript-eslint/typescript-estree` の下の `minimatch` の `overrides` を外す条件」の項目を削除する。親を上げた時点で役目を終える。270 行目の npm 監視運用、`scripts/npm-security-monitor.sh`、`.npmrc`、`eslint.config.js` は対象外。lint 規則の削除・`eslint-disable` の追加は行わない。
 
 **実装の分担。** Writer の sandbox は network を使えない。Coordinator が実装用 clone で override を削除し、「更新を試した結果」の `npm install` と `npm update` を実行する。Coordinator が差分を照合し、`npm ci --ignore-scripts` と両 audit を実行して依存変更を commit する。Writer はこの依存を install 済みの clone で lint の 16 件を修正し、routes 生成、lint・typecheck・Vitest・build・format:check を offline で検証する。
@@ -118,6 +127,8 @@ lint は次の 9 ファイルに限る。自動修正は先頭の 8 ファイル
 - AC6 取込失敗からの復帰。`git diff 1c799560 -- src/features/daily-report-import/reducer.test.ts` に `new InvokeError(...)` があり、エラーを `as` で偽装しない。`npx --no-install vitest run src/features/daily-report-import/reducer.test.ts` が exit 0。既存の `test_daily_report_ui_req401_import_failed_recovers_to_preview` が同じプレビューとトークンへの復帰を確認する。
 - AC7 既存の検査。routes 生成後に `npm run typecheck`、`npx --no-install vitest run`（インストール済みの `npx vitest run`）、`npm run build`、`npm run format:check` がすべて exit 0。全テストが通り、既存テストの削除・skip・弱体化はない。
 - AC8 文書。`git diff 1c799560 -- docs/backlog.md` が解除条件の項目の削除だけを示す。`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` が ERROR なし。
+
+- AC9 Rust の cookie。`git diff 1c799560 -- src-tauri/Cargo.lock` が `cookie` の `version`（0.18.3）と `checksum` の 2 行だけ。`src-tauri/Cargo.toml` の差分なし。hosted の Rust の gate（lint・test・drift）が pass。
 
 merge 後、Coordinator は Issue #320 の監視 workflow の次回 run で high 以上が 0 件になるかを確認する。Issue の close・comment は Coordinator が owner に諮る。
 
@@ -153,4 +164,5 @@ merge 後、Coordinator は Issue #320 の監視 workflow の次回 run で high
 | lint の診断 | 未生成の routes や不要な型表明、規則の抑制で結果が変わる | CLI・差分照合 | AC5 生成後の lint と既存警告の照合 | 新しいエラーが残る、既存警告が消える、別の警告に入れ替わる |
 | REQ-401 | 型の偽装、または失敗後にプレビューを復元できない | unit・差分照合 | AC6 `test_daily_report_ui_req401_import_failed_recovers_to_preview` | 空オブジェクトを型表明で渡す、復帰時にプレビューかトークンを失う |
 | 開発環境の互換性 | 型・実行時・bundle・format の回帰 | CLI | AC7 typecheck・Vitest 全体・build・format:check | 更新後の道具で既存テストやビルドを完走できない、整形漏れが残る |
+| Rust の cookie | 影響範囲の版が残る、別の crate を巻き込む、tauri の build が壊れる | 差分照合・CI | AC9 `Cargo.lock` の差分と hosted の Rust の gate | `cookie` 以外の行が変わる、0.18.3 にならない、Rust の build か test が落ちる |
 | 解除条件と監視 | 役目を終えた項目が残る、監視項目まで落とす | 差分照合・docs | AC8 backlog 差分と文書検査 | 削除が 146 行目の項目以外に及ぶ、または packet 検査が失敗する |
