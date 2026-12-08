@@ -34,9 +34,9 @@ Goal Invariant:
 
 ### 正本へ入れる契約
 
-以下は設計案。導入前に実施すること、部門コード全廃、品ごとの割当、共有JANの選択、返品、JAN-8出力、紙・ラベルの使用と単品・一括出力、初回書込みでの確かめ、今回のreview編成はowner判断（Ledger）。番号の形と、部門の付け替えで番号を変えないことは2026-12-08のowner決定（TD-1163）。店内コードを別欄に持ち、商品の主キーを変えないのはCoordinator案。表示用の部門2桁の出所は「owner への問い」の4番目で確認する。
+以下は設計案。導入前に実施すること、部門コード全廃、品ごとの割当、共有JANの選択、返品、JAN-8出力、紙・ラベルの使用と単品・一括出力、初回書込みでの確かめ、今回のreview編成はowner判断（Ledger）。番号の形と、部門の付け替えで番号を変えないことは2026-12-08のowner決定（TD-1163）。店内コードを別欄に持ち、商品の主キーを変えないのはCoordinator案。表示用の部門2桁は部門ID（`departments.id`）の2桁を使う。アプリの部門IDの並びはレジの部門キーの番号と同じ（owner が確かめた、TD-1165）。部門に欄を足さない。
 
-1. **商品・発番**。元JANは任意・非一意の `products.jan_code`。新欄 `products.instore_code TEXT NULL` は値があるときだけ一意とし、DBのCHECKで先頭 `24`・ASCII数字ちょうど13桁を求める。形は `24` ＋ 発番時の部門2桁 ＋ 仲間5桁 ＋ 枝番3桁 ＋ EAN-13の検査数字1桁。BIZは既存のJAN検査数字検証を共用する。部門2桁は人が読む表示だけで、アプリは番号を分解して部門・仲間を引かない。所属部門は必ず `products.department_id` から引き、部門を付け替えても発行済みの店内コードはそのまま使う。
+1. **商品・発番**。元JANは任意・非一意の `products.jan_code`。新欄 `products.instore_code TEXT NULL` は値があるときだけ一意とし、DBのCHECKで先頭 `24`・ASCII数字ちょうど13桁を求める。形は `24` ＋ 発番時の部門2桁 ＋ 仲間5桁 ＋ 枝番3桁 ＋ EAN-13の検査数字1桁。BIZは既存のJAN検査数字検証を共用する。部門2桁は発番時の `departments.id` の2桁（TD-1165）。部門2桁は人が読む表示だけで、アプリは番号を分解して部門・仲間を引かない。所属部門は必ず `products.department_id` から引き、部門を付け替えても発行済みの店内コードはそのまま使う。
    同じ元JANの品を一つの仲間とし、元JANの無い品は1品で一つの仲間とする。通常品のキーは元JAN、JAN無しと新規の共有群の行は店内コードをキーにする。後から仲間を追加するときは既存品を品名で示し、別商品として追加する確認後、同じ書込みトランザクションで既存品にも未割当分のみ振る。保存済みキー・元JAN・既存の連動設定・FKは維持する。発行済みの番号は仲間が増えても振り直さない。
 2. **衝突と再使用**。店用の採番台帳（アプリ管理のSQLite、在庫DBの復元対象外）は、仲間ができたときに店で一つの順に仲間番号（`00001`〜`99999`）を一度だけ振る。台帳に元JANと仲間番号の対応（元JAN無しは品ごとの対応）、店で次に振る仲間番号、仲間ごとに次に振る枝番（`001`〜`999`）を持つ。新しい品にはその仲間の次の枝番を振る。台帳は仲間番号と枝番の組を一意に予約する。同じ仲間でも品ごとに発番時の部門2桁が違ってよく、部門を変えて同じ組を使うことはできない。
    書込みロック下で発行先・仲間・枝番・13桁の番号を予約し、商品を保存する前に台帳へ永続化する。商品・群・PLU未反映の変更は商品DBの1トランザクション。予約後に保存が失敗しても欠番としてよい。確定前は印刷不可。予約は発行先の不変キーと対にして残し、応答喪失・廃番・復元後も別の品への再使用を拒む。
@@ -55,7 +55,7 @@ Goal Invariant:
 |---|---|
 | decision-log.md | D-188を予約。DecisionはTD-1163の番号の形・仲間＋枝番の採番・部門表示の不変性を含む上記とLedger、Whyは品別在庫・既存履歴と同日締め、Alternativesは下記、Guarantee rangeは一意または選択済み連動品、Compatibilityは移行停止と履歴保持、出所はTD、RevisitはCV17・初回紙読取り・集約行・採番回復。D-028（集約・貼付け）、D-106（部門発番）、D-117（枠の鍵）、D-118（D4）、D-140（F2）、D-141（登録）、D-148（返品判定）、D-165（方向の具体化）、D-166（候補1・F2・PLU）、D-180（第2部の保証）、D-187（(3)の検証時点）に `Superseded in part by: D-188` と対象だけ追記。D-122の別名は別機能。既決本文は保存。 |
 | adr/2026-10-16-stocktake-count-placement.md | SPEC-STK-CNT-D4の先頭割当と群全体の連動禁止、D10・D12の旧違反診断を置換。D7の取消・D8の再計数・精算順は継承。 |
-| db-design/master-tables.md | §1/1a/2。instore_codeの列・制約、仲間＋枝番の一意性と13桁全体の双方向の衝突検査、元JAN群と別名、5パターンを更新。旧 `code_prefix`・`next_seq` の利用を廃止（TD-1161）。発番時に使う部門2桁の出所はowner確認待ち。推す案は任意のレジ部門番号（01〜99、未設定は発番時に00）。 |
+| db-design/master-tables.md | §1/1a/2。instore_codeの列・制約、仲間＋枝番の一意性と13桁全体の双方向の衝突検査、元JAN群と別名、5パターンを更新。旧 `code_prefix`・`next_seq` の利用を廃止（TD-1161）。部門2桁は `departments.id`（レジの部門キーと同じ番号、TD-1165）で、部門に欄を足さない。部門の初期データの id はレジの部門キーの番号にそろえたままにする旨を書く。 |
 | DB_DESIGN.md | テーブル一覧のproducts・departmentsと詳細への対応。店舗の採番台帳と業務DB・控えの関係。 |
 | function-design/20-io-product-repo.md | §2.3・2.11、IO-01-D5。キー検索と販売番号・元JANの候補検索を分ける。部門別採番APIを除き、検索・件数・ページングの母集団をそろえる。 |
 | function-design/22-mnt-migration.md | §16・18・19・25・28に続く新migration。既存キー・FK・行を保つ列と一意索引を追加。旧発番列は利用・公開を止め、既存行を書き換えて列値を消す移行はしない。旧形式の判定と停止文は下記。 |
@@ -78,7 +78,7 @@ Goal Invariant:
 | function-design/73-ui-stocktake.md | UI-10-D2・D11・D12、§73.5・73.8。共有元JANの選択、取消・キーボード復帰。 |
 | function-design/36-biz-integrity-check.md | §21のshared_jan_conflictsを廃し、要割当の欠落・番号衝突を名指す。正しい共有群を違反にしない。自動付替えなし。 |
 | function-design/75-ui-integrity-check.md | UI-13の共有群の違反一覧・直し方を新しい診断に替える。 |
-| function-design/40-cmd-product.md | CMD-01。create_productの群追加確認を明示する入力、get_product/search_productsの元JAN・店内番号、list_departmentsの旧発番欄の廃止と、問い4で任意のレジ部門番号を採る場合の入出力、preview_import/commit_importの店内コード列。新設prepare_instore_code_csvは準備するCSVの写しを返す。 |
+| function-design/40-cmd-product.md | CMD-01。create_productの群追加確認を明示する入力、get_product/search_productsの元JAN・店内番号、list_departmentsの旧発番欄の廃止、preview_import/commit_importの店内コード列。新設prepare_instore_code_csvは準備するCSVの写しを返す。 |
 | function-design/41-cmd-pos.md | §17.5・17.6。parse_and_validate_csvに未選択行、commit_csv_importにtoken＋行別回答。prepare_plu_export/list_plu_dirty/confirm_plu_export_savedの表示番号と準備行の照合。印刷用get_instore_barcodes(product_codes)は確定済みの品名・元JAN・店内番号を返す読取り。 |
 | function-design/42-cmd-sales-stocktake.md | CMD-10 find_stocktake_itemの単一/複数/なしの結果、選択済みキーでの指定。run_integrity_checkの診断型。 |
 | function-design/45-cmd-daily-report-import.md | §45.6a・c。scan_register_sdの未解決行、commit_register_sd_bulk_importのfile別・行別回答を同じscan tokenに結ぶ。 |
@@ -148,7 +148,6 @@ Goal Invariant:
 - ラベル用紙の幅・高さ、余白、列/段の数（ロールなら1片の寸法）と、印刷画面から実寸で出す形が店の機器で使えるか。案はWindowsの印刷ダイアログ1つで表とラベルを出すこと。単品・一括が同じ操作で済む。印刷経路が合わない場合の次案は実寸PDF。画像出力や専用機を前提にしない。
 - 11月24日に直に登録した8桁PLUは今も残っているか。あればその一覧を最初のprobeに使う案を推す。書式調査のためにレジの登録を変更せずに済む。
 - 同じ締めに共有元JANで複数品を売り、Z004の1枠の数量・金額に混ざった場合、店では内訳が分かるか。内訳不明時は当該Z004の確定を保留して固有番号の紙を案内する案を推す。1品を選ばせると別品の在庫に付くため。実際に混在し、店が内訳を特定できる場合は品別数量・金額の分割入力を別案としてowner判断に戻す。売上と返品が相殺され0/0になった行もZ004だけでは復元できない。
-- 商品を登録するとき、店内コードに印字する部門の2桁には、どの番号を使いましょうか。今の部門マスタにはレジの部門番号を入れる欄がなく、部門の頭文字と連番を使う旧コードは廃止します（TD-1161）。案Aは、旧コード用の欄に代えて、レジの部門番号（01〜99）を任意で登録できるようにします。空欄でも `00` を印字して発番を続けます。案Bは、欄を増やさずアプリの部門ID（`departments.id`）を2桁で印字しますが、店で見慣れた番号とは限らず、100以上のIDは収まりません。Coordinatorは、店の人がレジの部門キーと同じ番号を紙で読める案Aを推します。
 
 ## Contract Ledger
 
