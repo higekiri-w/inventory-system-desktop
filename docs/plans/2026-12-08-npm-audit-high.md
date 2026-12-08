@@ -5,7 +5,7 @@ Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を�
 ## Workflow State
 
 - Risk: R3
-- Plan Commit: pending
+- Plan Commit: d29195db73b1552e298c5ea4d0cd32a1614c7a11
 - Amendments: none
 
 ## Risk
