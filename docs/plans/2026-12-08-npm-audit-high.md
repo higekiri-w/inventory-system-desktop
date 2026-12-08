@@ -1,6 +1,6 @@
 # Plan Packet: npm の依存 cross-spawn・minimatch・ws の high・critical を名指しの更新で消す
 
-Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を報告している。owner は 2026-12-08 に他の作業と並行して対処することを希望した。同じ日に GitHub の Dependabot の open の alert を見ると、npm の 3 件（34・35・32）のほかに Rust の `cookie`（alert 33、medium、`src-tauri/Cargo.lock`、runtime、GHSA-8wcq-xq25-7fhm「Private cookie nonces can repeat in processes that fork」、影響 `>= 0.14.0, < 0.18.3`）があり、Issue #320 の npm の監視には出ない。これも同じ lane で直す（Coordinator の判断、依存の警告を直す owner の依頼の範囲）。今回の起票はこの packet だけとし、依存・コード・backlog の変更は計画の固定後に別 commit で行う。
+Issue #320 は日次の npm 監視で、2026-12-02 以降、上記の依存を報告している。owner は 2026-12-08 に他の作業と並行して対処することを希望した。同じ日に GitHub の Dependabot の open の alert を見ると、npm の 3 件（34・35・32）のほかに Rust の `cookie`（alert 33、medium、`src-tauri/Cargo.lock`、runtime、GHSA-8wcq-xq25-7fhm「Private cookie nonces can repeat in processes that fork」、影響 `>= 0.14.0, < 0.18.3`）があり、Issue #320 の npm の監視には出ない。open の alert は `gh api repos/higekiri-w/inventory-system-desktop/dependabot/alerts`（Coordinator、2026-12-08 20:50 JST）で 32・33・34・35 の 4 件。owner は 2026-12-03 に Dependabot の alert 32・33 を次に依存を上げるときにまとめて直すと判断した（回答台帳 TD-1029）。今回の更新がその機会に当たるので、cookie も同じ lane で直す。今回の起票はこの packet だけとし、依存・コード・backlog の変更は計画の固定後に別 commit で行う。
 
 ## Workflow State
 
@@ -54,7 +54,7 @@ audit の残り 6 件は `typescript-eslint` 系の親に付いた `Depends on v
 
 `npm view eslint@9.39.4 dependencies.cross-spawn` は `^7.0.6`、`npm view happy-dom@21.0.4 dependencies.ws` は `^8.21.0`。`npm view @typescript-eslint/typescript-estree@<版> dependencies.minimatch` は 8.73.0・8.74.0 とも `^11.0.1` で、8.72.3 は E404（stable なし）。`docs/backlog.md` の解除条件を上流の stable が満たした。
 
-公開日と `min-release-age=7` を照合した時点で選べた同一 major の最新版は typescript-eslint 8.74.0（11-23）、minimatch 11.0.10（11-30）、cross-spawn 7.1.2（11-29）、ws 8.23.1（11-27）。typescript-eslint 8.75.0 と minimatch 11.0.11 は 12-07 公開で 7 日未満だった。
+公開日と `min-release-age=7` を照合した時点で選べた同一 major の最新版は typescript-eslint 8.74.0（11-23）、minimatch 11.0.10（11-30）、cross-spawn 7.1.2（11-29）、ws 8.23.1（11-27）。typescript-eslint 8.75.0 と minimatch 11.0.11 は 12-07 公開で 7 日未満だった。採った新版 18 組の公開日は `npm view <pkg> time --json`（Coordinator、2026-12-08 20:55 JST）で引き直し、全部 2026-11-30T19:39Z 以前（最も新しいのは minimatch 11.0.10）で、解決の日の 7 日前より前だった（`publish-dates.txt`）。
 
 ### 更新を試した結果
 
@@ -63,7 +63,7 @@ audit の残り 6 件は `typescript-eslint` 系の親に付いた `Depends on v
 - `package.json` と `package-lock.json` の前後差分は Scope に示す。lockfile の `packages` のキーの追加・削除はなく、版が変わったキーは表の 18 個。`npm ls cross-spawn ws minimatch --all` には `cross-spawn@7.1.2`、`ws@8.23.1`、typescript-estree 配下に `minimatch@11.0.10`、eslint 系に `minimatch@3.1.5` が出て、`overridden` は消えた。
 - `npm audit --audit-level=high` と `npm audit` はともに exit 0、`found 0 vulnerabilities`（`audit-after.txt`、`audit-all.txt`）。
 - `npm run typecheck`、`npx vitest run`（215 files・2578 tests passed）、`npm run build` はいずれも exit 0（`tc.txt`、`vitest.txt`、`build.txt`）。`dist/` に対する `grep -rl` では cross-spawn・minimatch・ws の文字列に一致するファイルはなかった。
-- 両側で `npm run generate:routes` の後に `npm run lint` を実行した。base は exit 0、`1 problem (0 errors, 1 warning)`（`lint-before.txt`）。probe の 8.74.0 は exit 1、`17 problems (16 errors, 1 warning)`、うち 15 errors が `--fix` の対象。8.73.0 でも同じ 16 件が出た（`lint-873.txt`）。既存の警告は `StocktakePage.tsx:1864:8` の `complexity`。routes 未生成の `lint-after.txt` は比較に使わない。
+- 両側で `npm run generate:routes` の後に `npm run lint` を実行した。base は exit 0、`1 problem (0 errors, 1 warning)`（`lint-before.txt`）。probe の 8.74.0 は exit 1、`17 problems (16 errors, 1 warning)`、うち 15 errors が `--fix` の対象。8.73.0 でも同じ 16 件が出た（`lint-873.txt`）。既存の警告は `StocktakePage.tsx:1864:8` の `complexity`。`lint-after.txt` も 8.74.0 の routes 生成後の記録で、`lint-873.txt` と byte で同一（`cmp`）。
 - `lint-873.txt` にある `@typescript-eslint/no-unnecessary-type-assertion` の位置を Scope の対象一覧に記した。残る `@typescript-eslint/no-unsafe-class-instance-assignment` は `reducer.test.ts:14` の `const error = {} as InvokeError`。`src/lib/invoke.ts` が定義する `InvokeError` はコンストラクタに `CmdError` と `InvokeErrorContext` を取るクラスである。修正後の lint と format の結果は未実測。
 
 ### Rust の cookie（Coordinator、2026-12-08 18:50 JST）
@@ -97,7 +97,7 @@ audit の残り 6 件は `typescript-eslint` 系の親に付いた `Depends on v
 | `typescript-eslint` | 8.58.2 | 8.74.0 |
 | `ws` | 8.21.0 | 8.23.1 |
 
-lint は次の 9 ファイルに限る。自動修正は先頭の 8 ファイルのパスを明示して、install 済みの `npx --no-install eslint --fix` に渡す。15 件の不要な型表明だけを取り除き、実行時の式や検証は保つ。
+lint は次の 8 ファイルに限る。`npm run generate:routes` の後、自動修正は先頭の 7 ファイルのパスを明示して、install 済みの `npx --no-install eslint --fix` に渡す。直すのは 15 件の不要な型表明と、それで未使用になる型 import（`StockTransferPage.test.tsx` の `TransferCreateRequest`）の削除、変えた file の `npx --no-install prettier --write` による整形まで。実行時の式や検証は保つ。`src/features/stocktake/StocktakePage.tsx` の既存の `complexity` 警告は触らない（AC5）。
 
 | ファイル | `lint-873.txt` の行と対処 |
 |---|---|
@@ -106,29 +106,32 @@ lint は次の 9 ファイルに限る。自動修正は先頭の 8 ファイル
 | `src/features/operation-logs/OperationLogsPage.test.tsx` | 1457 の型表明 |
 | `src/features/stock-transfer/StockTransferPage.test.tsx` | 211、424、425、531、532、561 の型表明 |
 | `src/features/stocktake/StocktakePage.test.tsx` | 1344、2774、3749 の型表明 |
-| `src/features/stocktake/StocktakePage.tsx` | 1864 の既存警告のみ。自動修正対象の診断がなければ差分は不要 |
 | `src/hooks/useUnsavedChangesWarning.test.tsx` | 81、91 の型表明 |
 | `src/lib/invoke.ts` | 71 の型表明。`isCmdError` の実行時の判定を維持 |
-| `src/features/daily-report-import/reducer.test.ts` | 14 を手で直す。`InvokeError` を値として import し、合成の `CmdError` と `InvokeErrorContext` から `new InvokeError(...)` を作る。既存の失敗・復帰操作とアサーションを保つ |
+| `src/features/daily-report-import/reducer.test.ts` | 14 を手で直す。`InvokeError` と `CMD_ERROR_KIND` を値として import し、`new InvokeError(cmdError, context)` を作る。`CmdError` も `as` を使わず 5 field を書く: `kind: CMD_ERROR_KIND.INTERNAL`（`docs/function-design/45-cmd-daily-report-import.md` §45.7 の、preview と token を保つ取込みの失敗の種別）、`message`、`field: null`、`error_id: null`、`stocktake_recovery: null`。context は `{ source: "commands", cmd: "commit_daily_report_import" }`。形は `src/features/products/import/reducer.test.ts:35-46` の `invokeError` に倣う。parse の失敗の test が同じ変数を使うのは保ってよい（reducer は `kind`・`cmd` を読まない）。既存の失敗・復帰操作とアサーションを保つ |
 
 `src-tauri/Cargo.lock` は `cookie` の `version` 0.18.1 → 0.18.3 と、その `checksum` の 2 行だけを変える（`cargo slot update -p cookie --precise 0.18.3`。`src-tauri/Cargo.toml` は変えない）。Coordinator が依存の commit に一緒に入れる。
 
 `docs/backlog.md` は実装 PR で 146 行目「`@typescript-eslint/typescript-estree` の下の `minimatch` の `overrides` を外す条件」の項目を削除する。親を上げた時点で役目を終える。270 行目の npm 監視運用、`scripts/npm-security-monitor.sh`、`.npmrc`、`eslint.config.js` は対象外。lint 規則の削除・`eslint-disable` の追加は行わない。
 
-**実装の分担。** Writer の sandbox は network を使えない。Coordinator が実装用 clone で override を削除し、「更新を試した結果」の `npm install` と `npm update` を実行する。Coordinator が差分を照合し、`npm ci --ignore-scripts` と両 audit を実行して依存変更を commit する。Writer はこの依存を install 済みの clone で lint の 16 件を修正し、routes 生成、lint・typecheck・Vitest・build・format:check を offline で検証する。
+**実装の分担と順番。** Writer の sandbox は network を使えない。
+
+1. Coordinator は計画の固定の後の HEAD の実装用 clone に、review 済みの `probe/package.json` と `probe/package-lock.json` を写す（解決をやり直すと日付で版が変わるため、やり直さない）。`src-tauri/Cargo.lock` は `cargo slot update -p cookie --precise 0.18.3` で作る。写した後に AC1 の設定の確かめ、`npm ci --ignore-scripts`、両 audit を行い、3 file を commit 1 にする（push しない）。
+2. Writer は commit 1 の上で `npm run generate:routes` の後に lint の表の 8 file を直し、`docs/backlog.md` の 146 行目の項目を削除して、AC5〜AC8 を offline で確かめる。clone の中の Writer は `git add` を拒まれるので、Coordinator が Writer の差分を照合して commit 2 にする。
+3. push は commit 1 と commit 2 がそろってから行う。依存だけの head を push すると hosted の lint が落ちる。
 
 ## Acceptance Criteria
 
-- AC1 再現性。Coordinator の `npm ci --ignore-scripts` が exit 0。依存変更の commit から再構築した後、`git diff HEAD -- package.json package-lock.json` が空。
+- AC1 再現性と供給網ガード。写した clone で `npm config get ignore-scripts min-release-age` が `true` と `7`、`env` に `npm_config_` で始まる変数が無い（どちらも記録する）。新版 18 組の公開日が解決の日（2026-12-08）の 7 日前より前であることを `publish-dates.txt` と照合する。Coordinator の `npm ci --ignore-scripts` が exit 0。依存変更の commit から再構築した後、`git diff HEAD -- package.json package-lock.json` が空。
 - AC2 監査。`npm audit --audit-level=high` と `npm audit` がともに exit 0 で `found 0 vulnerabilities`。
 - AC3 依存の木。`npm ls cross-spawn ws minimatch --all` が exit 0。cross-spawn 7.1.2、ws 8.23.1、typescript-estree 配下の minimatch 11.0.10、eslint 系の minimatch 3.1.5 だけが対象名で現れる。「更新前の依存と監査」の影響範囲の版と `overridden` はない。
-- AC4 差分。`git diff 1c799560 -- package.json package-lock.json` を照合する。manifest は Scope の 2 か所のみ。lockfile の `packages` のキー集合が前後で一致し、各キーの `version` の差分が Scope の 18 組と旧版・新版まで完全一致する。別の版に解決された場合も失敗とし、そのまま commit しない。
-- AC5 lint。`npm run generate:routes` の成功後に `npm run lint` が exit 0、`1 problem (0 errors, 1 warning)`。警告は `StocktakeCompleteDialog`（`src/features/stocktake/StocktakePage.tsx`）の既存 `complexity` のみ。`git diff 1c799560 -- src eslint.config.js` で規則の抑制や実行時の判定変更がないことを確認する。
-- AC6 取込失敗からの復帰。`git diff 1c799560 -- src/features/daily-report-import/reducer.test.ts` に `new InvokeError(...)` があり、エラーを `as` で偽装しない。`npx --no-install vitest run src/features/daily-report-import/reducer.test.ts` が exit 0。既存の `test_daily_report_ui_req401_import_failed_recovers_to_preview` が同じプレビューとトークンへの復帰を確認する。
+- AC4 差分。`git diff --name-only origin/main...HEAD` が、この packet、`package.json`、`package-lock.json`、`src-tauri/Cargo.lock`、lint の表の 8 file、`docs/backlog.md` の部分集合で、`.npmrc` は含まない。`package.json` と `package-lock.json` は `probe/` の file と byte で同じ（`cmp`）。`git diff origin/main...HEAD -- package.json package-lock.json` を照合する。manifest は Scope の 2 か所のみ。lockfile の `packages` のキー集合が前後で一致し、各キーの `version` の差分が Scope の 18 組と旧版・新版まで完全一致する。別の版に解決された場合も失敗とし、そのまま commit しない。
+- AC5 lint。`npm run generate:routes` の成功後に `npm run lint` が exit 0、`1 problem (0 errors, 1 warning)`。警告は `StocktakeCompleteDialog`（`src/features/stocktake/StocktakePage.tsx`）の既存 `complexity` のみ。`git diff origin/main...HEAD -- src eslint.config.js` で規則の抑制や実行時の判定変更がないことを確認する。
+- AC6 取込失敗からの復帰。`git diff origin/main...HEAD -- src/features/daily-report-import/reducer.test.ts` に `new InvokeError(...)` があり、`InvokeError` も `CmdError` も `as` で偽装しない。`kind` は `CMD_ERROR_KIND.INTERNAL`、context の `cmd` は `commit_daily_report_import`。`npx --no-install vitest run src/features/daily-report-import/reducer.test.ts` が exit 0。既存の `test_daily_report_ui_req401_import_failed_recovers_to_preview` が同じプレビューとトークンへの復帰を確認する。
 - AC7 既存の検査。routes 生成後に `npm run typecheck`、`npx --no-install vitest run`（インストール済みの `npx vitest run`）、`npm run build`、`npm run format:check` がすべて exit 0。全テストが通り、既存テストの削除・skip・弱体化はない。
-- AC8 文書。`git diff 1c799560 -- docs/backlog.md` が解除条件の項目の削除だけを示す。`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` が ERROR なし。
+- AC8 文書。`git diff origin/main...HEAD -- docs/backlog.md` が解除条件の項目の削除だけを示す。`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` が ERROR なし。
 
-- AC9 Rust の cookie。`git diff 1c799560 -- src-tauri/Cargo.lock` が `cookie` の `version`（0.18.3）と `checksum` の 2 行だけ。`src-tauri/Cargo.toml` の差分なし。hosted の Rust の gate（lint・test・drift）が pass。
+- AC9 Rust の cookie。`git diff origin/main...HEAD -- src-tauri/Cargo.lock` が `cookie` の `version`（0.18.3）と `checksum` の 2 行だけ。`src-tauri/Cargo.toml` の差分なし。hosted の Rust の gate（lint・test・drift）が pass。
 
 merge 後、Coordinator は Issue #320 の監視 workflow の次回 run で high 以上が 0 件になるかを確認する。Issue の close・comment は Coordinator が owner に諮る。
 
