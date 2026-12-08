@@ -453,7 +453,7 @@ describe("PC の外の控えの知らせ (REQ-901 / UI-00-D12)", () => {
       const text = "PC の外の控えが 5 日写せていません。USB メモリが差してあるか確かめてください。";
       expect(await screen.findByText(text)).toBeInTheDocument();
       const callsBefore = mockGetOffsiteStatus.mock.calls.length;
-      offsite.resolve(result as Awaited<ReturnType<typeof commands.checkOffsiteBackup>>);
+      offsite.resolve(result);
       await waitFor(() => {
         expect(mockGetOffsiteStatus.mock.calls.length).toBeGreaterThan(callsBefore);
       });

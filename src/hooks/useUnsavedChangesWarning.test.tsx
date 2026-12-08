@@ -78,7 +78,7 @@ describe("useUnsavedChangesWarning (UI-12/UI-USW-D1/D2 / SPEC-UISN-2/3)", () => 
 
     const options = mockUseBlocker.mock.calls[mockUseBlocker.mock.calls.length - 1][0];
     expect(options.withResolver).toBe(true);
-    expect(options.shouldBlockFn({} as never)).toBe(false);
+    expect(options.shouldBlockFn({})).toBe(false);
     expect(typeof options.enableBeforeUnload).toBe("function");
     expect((options.enableBeforeUnload as () => boolean)()).toBe(false);
   });
@@ -88,7 +88,7 @@ describe("useUnsavedChangesWarning (UI-12/UI-USW-D1/D2 / SPEC-UISN-2/3)", () => 
     render(<Harness isDirty />);
 
     const options = mockUseBlocker.mock.calls[mockUseBlocker.mock.calls.length - 1][0];
-    expect(options.shouldBlockFn({} as never)).toBe(true);
+    expect(options.shouldBlockFn({})).toBe(true);
     expect((options.enableBeforeUnload as () => boolean)()).toBe(true);
     expect(await screen.findByText("編集内容が保存されていません")).toBeInTheDocument();
     await waitFor(() => {
