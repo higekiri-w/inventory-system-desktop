@@ -157,7 +157,7 @@ describe("DisposalPage (UI-05 / REQ-204)", () => {
     await waitFor(() => {
       expect(mockCreateDisposal).toHaveBeenCalledTimes(1);
     });
-    const [request] = mockCreateDisposal.mock.calls[0] as [DisposalCreateRequest];
+    const [request] = mockCreateDisposal.mock.calls[0];
     expect(request.items[0]?.cost_price_centi).toBe(8333);
   });
 

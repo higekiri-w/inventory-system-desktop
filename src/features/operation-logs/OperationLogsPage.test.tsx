@@ -1454,9 +1454,7 @@ describe("UI-11c REQ-902", () => {
     const resetButton = await screen.findByRole("button", { name: "絞り込みを解除" });
     await userEvent.setup().click(resetButton);
 
-    const updater = change.mock.calls[change.mock.calls.length - 1]?.[0] as (
-      prev: OperationLogsSearch,
-    ) => OperationLogsSearch;
+    const updater = change.mock.calls[change.mock.calls.length - 1]?.[0];
     const result = updater({
       start_date: "2026-07-01",
       end_date: "2026-07-11",
