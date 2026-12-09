@@ -88,6 +88,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 - supplier_id: Option<i64>（`None` なら取引先条件なし）
 - include_unassigned: bool（`supplier_id` 指定時だけ有効。true なら未設定商品も含める）
 - is_discontinued: Option<bool>（Noneなら全件、Some(false)なら現行品のみ）
+- plu_target: Option<bool>（D-189。「レジ」の指定がなければ None）
 - sort_key: SortKey（Name / ProductCode / StockQuantity / SellingPrice）
 - sort_order: SortOrder（Asc / Desc）
 - page: u32（1始まり）
@@ -100,6 +101,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
    - department_idがSome → `p.department_id = ?`
    - supplier_idがSome → include_unassigned が true なら `(p.supplier_id = ? OR p.supplier_id IS NULL)`、false なら `p.supplier_id = ?`。supplier_id が None なら flag を無視して条件を加えない（SPEC-PRVB-D1）
    - is_discontinuedがSome → `p.is_discontinued = ?`
+   - plu_target が Some → `p.plu_target = ?`。COUNT とページ取得に同じ条件を使う。
 2. COUNT(*) でtotal_countを取得
 3. ORDER BY句の構築（sort_key + sort_order）
 4. LIMIT clamped_per_page OFFSET (page - 1) * clamped_per_page で取得

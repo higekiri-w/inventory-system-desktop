@@ -93,10 +93,10 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 
 ### UI-01a: 商品検索・一覧
 
-**タスク要求**: 商品の検索・絞込み・並替え・一覧表示（PLU の移行状態の列・絞り込み・一括更新は D-117 で撤去）。D-138 で UI-06a と 1 つの画面「商品と在庫」（`/products`）にする（[50](../function-design/50-ui-product-list.md) UI-01a-D14〜D19、proposed・未実装）
+**タスク要求**: 商品の検索・絞込み・並替え・一覧表示（「レジ」列と絞り込みは商品の PLU 対象を示す。移行状態の列と一括更新は設けない。D-189）。D-138 で UI-06a と 1 つの画面「商品と在庫」（`/products`）にする（[50](../function-design/50-ui-product-list.md) UI-01a-D14〜D19、proposed・未実装）
 
 **【状態管理】**
-- 検索条件（keyword, department_id, is_discontinued, sort_key, sort_order）
+- 検索条件（keyword, department_id, is_discontinued, plu_target, sort_key, sort_order）
 - ページング状態（current_page, per_page, total_count）
 - 商品一覧データ
 
@@ -106,8 +106,8 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 
 **【利用者操作フロー】**
 1. 検索バーにキーワード入力（検索対象は [50 §50.6](../function-design/50-ui-product-list.md#506-表示と操作)、SPEC-PRV-D2）
-2. 部門フィルタ、廃番表示ON/OFF
-3. 一覧表示（商品コード/商品名/売価/原価/在庫数/部門/廃番状態）。原価は売価の右隣（UI-01a-D13）
+2. 状態に応じた条件で絞り込む（50 §50.4）。
+3. 一覧の列は 50 UI-01a-D16、「レジ」の表示は UI-01a-D10〜D12。
 4. 行クリックで商品編集画面へ遷移
 5. 「新規登録」ボタンでUI-01bへ遷移（新規モード）
 
