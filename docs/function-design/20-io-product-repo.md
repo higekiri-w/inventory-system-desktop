@@ -141,7 +141,7 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 ```
 
 **NewProduct構造体**:
-- product_code, jan_code, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued, plu_dirty, plu_exported_at, pos_stock_sync, plu_target（D-028: スキャニングPLU書出し対象フラグ。値の決定は BIZ-01 の責務）
+- product_code, jan_code, instore_code（未割当は None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued, plu_dirty, plu_exported_at, pos_stock_sync, plu_target（D-028: スキャニングPLU書出し対象フラグ。値の決定は BIZ-01 の責務）
 
 **処理ステップ**:
 1. INSERT INTO products (...) VALUES (...)を実行
@@ -176,6 +176,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 ```
 
 **ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code, plu_exported_at）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
+- instore_code: Option\<String\>（未割当の品に保存する番号。None は既存の割当を保持）
 - name: Option\<String\>
 - department_id: Option\<i64\>
 - supplier_id: Option\<Option\<i64\>\>

@@ -112,6 +112,7 @@
 | 各項目の生成義務 | commandを増減する項目自身が `src-tauri/src/lib.rs` の `run` での登録（`tauri::generate_handler!`）と `export_specta_bindings` から呼ぶ `export_bindings_to` でのSpecta生成（`collect_commands!`）、`src/lib/bindings.ts` の `ImportRow`・`PluPreparedRow`・`ProductCreateRequest`・`ProductResponse` 等、`docs/architecture/cmd-task-specs.md` の該当コマンド・callerとmock・wire往復・不正入力・traceabilityを同期。 `src/lib/invalidation-contract.ts`のC23/C26と `src/lib/query-keys.ts` の `queryKeys.stockMovements.list`・`queryKeys.priceRevision.history`、直リンクの再訪も対象。 |
 
 ①は発番上限、部門変更、元JAN訂正・別PCへの番号入りCSV、再復元・失敗再試行で一度だけ繰り上がることを試す。CSVでは対象外行だけにある外部番号を避け、元JANなし・両コード空の行と、店内コード空の共有行（商品コードの記入あり・なし）にだけ番号を付け（TD-1230・TD-1238）、単独JANのキー漏れとCSV外の既存品への色追加を別の行エラーで示す。正常行と未準備行を混ぜても確定できないことを試す。復元は予約あり・なしが残る合成DBで同じ控えを戻し直し、両方が残ることを確かめる。元JANを引き継いで同じキー・番号で再登録し、残った予約なしの行に理由と再登録不可が出ること、再訪しても残り、対応済みにすると0件になることを試す（TD-1229・TD-1231・TD-1232・TD-1237・TD-1240）。
+店内コード未割当の既存品 A と同じ元JANの新色 B を同じ CSV で準備し、A を上書き、B を新規登録して確定する。DB を読み直し、A の不変キーと履歴が保たれ、A に準備した番号が保存され、B も準備した番号で登録されたことを確かめる。
 
 ①の起票時にまず、22 §30で開発・試験DBだけを守る旧部門キーの検出と共有群の要割当を省けるか検討する（TD-1233、低優先）。
 
