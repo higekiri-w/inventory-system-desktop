@@ -194,7 +194,7 @@ operator 向けの画面を作る・実質的に変える PR は、merge の前�
 
 - 同時に動かす subagent の数は Coordinator が作業ごとに決める（owner 2026-09-23）。
 - Max delegation depth is 1: subagent は subagent を起動しない。
-- Sub-agent output contract: 約 20 項目までの証跡の要約（file と symbol か行）。raw log・file の全文を返さない。
+- Sub-agent output contract: 証跡を要約する（file と symbol か行）。review では見つけた指摘をすべて報告する。raw log・file の全文を返さない。
 - load-bearing な判断（計画の承認・Final Review・finding の裁定）は担当が正本を直接読む。subagent の要約は claim として扱う。
 - P3 だけの finding の扱いは [Review Rules](#review-rules) の終わり方の規則。
 
