@@ -41,6 +41,7 @@ Z004ファイルの取込み履歴。重複取込み防止、ロールバック�
 | imported_at | TEXT | NOT NULL | 取込み日時（YYYY-MM-DDTHH:MM:SS） |
 | machine_no | TEXT | CHECK(machine_no IS NOT NULL AND machine_no <> '') | マシンNo.（leading zero を保つ文字列。v11、D-118 の b1。冒頭の D-118 の節） |
 | settlement_no | INTEGER | CHECK(settlement_no IS NOT NULL AND settlement_no >= 0) | 精算回数（v11、D-118 の b1） |
+| settled_at | TEXT | NULL 可、既定値・索引なし | レジの精算日時（精算日と同じ日付の `YYYY-MM-DDTHH:MM`、[23 §13.3](../function-design/23-io-z004-parser.md)）。取込み ID ごとの表示値 |
 
 ### statusの値
 
@@ -77,7 +78,7 @@ Z004ファイルの取込み履歴。重複取込み防止、ロールバック�
 
 **file_hashのUNIQUE制約の修正**: 当初UNIQUE制約を付けていたが、ロールバック後の再取込みで同じハッシュのレコードが2件できる可能性がある（rolled_back + completed）。UNIQUE制約を外し、アプリ側でチェックに変更する
 
-`settlement_date` は集計・表示のgroup keyでありuniqueness keyではない。active identityは `file_hash + active status` と精算の鍵（machine_no・settlement_no）で判定する。訂正は対象import IDのrollbackと再取込みを明示した2操作で行う。
+`settlement_date` は集計・表示のgroup keyでありuniqueness keyではない。active identityは `file_hash + active status` と精算の鍵（machine_no・settlement_no）で判定する。`settled_at` は識別・並び・集計に使わず、取消後も対象 ID の値を保つ。訂正は対象import IDのrollbackと再取込みを明示した2操作で行う。
 
 ---
 

@@ -264,7 +264,7 @@ fn test_parse_and_validate_req401_parse_errors_merged() {
 #[test]
 fn test_parse_and_validate_req401_no_valid_data() {
     // REQ-401 / 32「確定」・packet S5・b1 Matrix Z9（期待を変えた。b1 Matrix T2）: 正常な行が全て 0 の
-    // file は拒まず、売上の行も行の error も無い preview になる（精算の識別メタだけを持つ取込みとして確定できる）
+    // file も明細のない取込みとして preview へ進む。表示用の精算日時はヘッダに残る（32 §15.4）。
     let (_dir, conn) = setup_test_db();
     // 全行が空レコード（qty=0, amt=0）
     let bytes = make_z004_bytes(
@@ -304,6 +304,7 @@ fn test_parse_and_validate_req401_file_hash_blocking() {
     let blocking_id = sales_repo::insert_csv_import(
         &conn,
         &NewCsvImport {
+            settled_at: None,
             filename: "Z004_260321".to_string(),
             settlement_date: "2026-03-21".to_string(),
             file_hash: file_hash.clone(),
@@ -587,6 +588,7 @@ pub(super) fn insert_rolled_back_import(conn: &crate::db::DbConnection, settleme
     sales_repo::insert_csv_import(
         conn,
         &NewCsvImport {
+            settled_at: None,
             filename: format!("rolled-back-{settlement_no}"),
             settlement_date: "2026-01-01".into(),
             file_hash: format!("rolled-back-hash-{settlement_no}"),

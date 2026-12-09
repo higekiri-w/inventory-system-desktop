@@ -102,16 +102,36 @@ pub(crate) fn layout_a_bytes(
     settlement_date: &str,
     data_lines: &[String],
 ) -> Vec<u8> {
+    layout_a_bytes_with_time(
+        machine_no,
+        settlement_raw,
+        settlement_date,
+        Some("20:00"),
+        data_lines,
+    )
+}
+
+pub(crate) fn layout_a_bytes_with_time(
+    machine_no: &str,
+    settlement_raw: &str,
+    settlement_date: &str,
+    time: Option<&str>,
+    data_lines: &[String],
+) -> Vec<u8> {
     let mut lines = vec![
         format!("\"マシンNo.   \",\"{machine_no}\""),
         "\"ファイル    \",\"Z004\"".to_string(),
         format!("\"精算回数    \",\"{settlement_raw}\""),
         format!("\"日付        \",\"{settlement_date}\""),
-        "\"時刻        \",\"20:00\"".to_string(),
+    ];
+    if let Some(time) = time {
+        lines.push(format!("\"時刻        \",\"{time}\""));
+    }
+    lines.extend([
         String::new(),
         "\"レコード    \",\"ｽｷｬﾆﾝｸﾞｺｰﾄﾞ \",\"キャラクター\",\"個数        \",\"金額        \""
             .to_string(),
-    ];
+    ]);
     lines.extend(data_lines.iter().cloned());
     let text = lines.join("\r\n");
     let (encoded, _, _) = SHIFT_JIS.encode(&text);

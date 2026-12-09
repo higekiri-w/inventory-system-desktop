@@ -1565,6 +1565,37 @@ mod tests {
     }
 
     #[test]
+    fn test_req901_settled_at_restore() {
+        // REQ-901 / MNT-03-D26・D30 / 71 §71.7
+        let dir = tempfile::tempdir().unwrap();
+        let old = rusqlite::Connection::open(dir.path().join("v19.db")).unwrap();
+        db::migration::migrate_up_to(&old, 19).unwrap();
+        let insert = "INSERT INTO csv_imports (id,filename,settlement_date,file_hash,total_items,total_amount,
+            skipped_count,status,imported_at,machine_no,settlement_no)
+            VALUES (42,'Z004.CSV','2026-03-21','test',1,100,0,'completed','2026-03-22T09:10:11','0001',1)";
+        old.execute(insert, []).unwrap();
+        let backup = create_backup(&old, &dir.path().join("backups")).unwrap();
+        drop(old);
+        let path = dir.path().join("main.db");
+        let current = db::init_database(path.to_str().unwrap()).unwrap();
+        current.execute(insert, []).unwrap();
+        current
+            .execute(
+                "UPDATE csv_imports SET settled_at='2026-03-21T18:35' WHERE id=42",
+                [],
+            )
+            .unwrap();
+
+        let restored = restore_backup(current, Path::new(&backup.file_path), &path).unwrap();
+        let value: Option<String> = restored
+            .query_row("SELECT settled_at FROM csv_imports WHERE id=42", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(value, None);
+    }
+
+    #[test]
     fn test_restore_backup_req901_runs_migration() {
         // REQ-901: バックアップ
         // Task: MNT-01

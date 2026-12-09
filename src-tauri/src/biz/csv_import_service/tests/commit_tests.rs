@@ -81,6 +81,7 @@ fn test_commit_req401_toctou_check() {
     sales_repo::insert_csv_import(
         &conn,
         &sales_repo::NewCsvImport {
+            settled_at: None,
             filename: "sneaky".to_string(),
             settlement_date: "2026-03-21".to_string(),
             file_hash,
@@ -626,6 +627,7 @@ fn test_commit_req401_rechecks_rules_in_tx() {
     sales_repo::insert_csv_import(
         &conn,
         &sales_repo::NewCsvImport {
+            settled_at: None,
             filename: "other".to_string(),
             settlement_date: "2026-03-07".to_string(),
             file_hash: "other-register".to_string(),

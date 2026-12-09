@@ -88,7 +88,8 @@ function makeDetail(overrides: Partial<CsvImportRecordDetail> = {}): CsvImportRe
   return {
     id: 41,
     filename: "synthetic-z004.csv",
-    settlement_date: "2026-08-02",
+    settlement_date: "2026-03-22",
+    settled_at: "2026-03-22T00:00",
     total_items: 1,
     total_amount: 880,
     skipped_count: 0,
@@ -110,6 +111,17 @@ function makeDetail(overrides: Partial<CsvImportRecordDetail> = {}): CsvImportRe
     movements: [makeMovement()],
     ...overrides,
   };
+}
+
+function expectHeaderClocks(register: string, imported = "2026-08-03 10:11:12") {
+  const registerLabel = screen.getByText("レジの精算日時");
+  const appLabel = screen.getByText("アプリの取込み日時");
+  expect(registerLabel.nextElementSibling?.textContent).toBe(register);
+  expect(registerLabel.parentElement?.nextElementSibling).toBe(appLabel.parentElement);
+  expect(appLabel.nextElementSibling?.textContent).toBe(imported);
+  expect(screen.getAllByText(register)).toHaveLength(1);
+  expect(screen.queryByText("精算日")).toBeNull();
+  expect(screen.queryByText("記録日時")).toBeNull();
 }
 
 function makeQueryClient() {
@@ -188,7 +200,9 @@ describe("CsvImportRecordDetailPage (REQ-206 / REQ-207)", () => {
 
     expect(await screen.findByRole("heading", { name: "CSV取込み #41" })).toBeInTheDocument();
     expect(screen.getByText("synthetic-z004.csv")).toBeInTheDocument();
-    expect(screen.getByText("2026-08-02")).toBeInTheDocument();
+    // REQ-206 / TRACE-D13: 精算票が前日 23:59 でも Z004 の翌日 00:00 を示す。
+    expectHeaderClocks("2026-03-22 00:00");
+    expect(screen.queryByText("2026-03-22")).toBeNull();
     expect(screen.getByText("成功")).toBeInTheDocument();
     expect(screen.getAllByText("¥880")).toHaveLength(2);
     expect(screen.getAllByText("2026-08-03 10:11:12")).toHaveLength(2);
@@ -518,6 +532,13 @@ describe("CsvImportRecordDetailPage の取消（65 §65.5a TRACE-D13）", () => 
         status: "ok",
         data: makeDetail({
           id,
+          ...(id === 42
+            ? {
+                settlement_date: "2026-03-21",
+                settled_at: null,
+                imported_at: "2026-03-24T09:00:01",
+              }
+            : {}),
           ...(id === 41 && rolledBack ? { status: "rolled_back", movements: [] } : {}),
         }),
       }),
@@ -549,9 +570,13 @@ describe("CsvImportRecordDetailPage の取消（65 §65.5a TRACE-D13）", () => 
     expect(screen.getByRole("link", { name: "商品別CSV取込み（Z004）を開く" })).toBeInTheDocument();
     expect(await screen.findByText("この取込みは取消済みです")).toBeInTheDocument();
 
+    expectHeaderClocks("2026-03-22 00:00");
+
     await router.navigate({ to: "/csv-import/records/$importId", params: { importId: "42" } });
 
     expect(await screen.findByRole("heading", { name: "CSV取込み #42" })).toBeInTheDocument();
+    expectHeaderClocks("2026-03-21（時刻の記録なし）", "2026-03-24 09:00:01");
+    expect(screen.queryByText("2026-03-22 00:00")).toBeNull();
     expect(screen.queryByText("取込みを取り消しました")).toBeNull();
     expect(screen.queryByRole("region", { name: "数え直しが必要な商品" })).toBeNull();
     expect(screen.queryByRole("link", { name: "商品別CSV取込み（Z004）を開く" })).toBeNull();
