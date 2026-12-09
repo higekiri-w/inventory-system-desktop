@@ -68,7 +68,7 @@ export function isCmdError(err: unknown): err is CmdError {
     err !== null &&
     !(err instanceof Error) &&
     "kind" in err &&
-    typeof (err as { kind: unknown }).kind === "string" &&
+    typeof err.kind === "string" &&
     "message" in err &&
     typeof (err as { message: unknown }).message === "string"
   );

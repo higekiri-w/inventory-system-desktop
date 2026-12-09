@@ -1341,9 +1341,8 @@ describe("StocktakePage SPEC-UIBB-1/2（filter-empty reset action、73 §73.6）
     await userEvent.setup().click(resetButton);
 
     const mockedOnSearchChange = vi.mocked(onSearchChange);
-    const updater = mockedOnSearchChange.mock.calls[
-      mockedOnSearchChange.mock.calls.length - 1
-    ]?.[0] as (prev: StocktakeSearch) => StocktakeSearch;
+    const updater =
+      mockedOnSearchChange.mock.calls[mockedOnSearchChange.mock.calls.length - 1]?.[0];
     const result = updater({ dept: 1, counted_only: false, page: 3 });
     expect(result.dept).toBeUndefined();
     expect(result.counted_only).toBeUndefined();
@@ -2771,9 +2770,8 @@ describe("StocktakePage D-118 b1（73）", () => {
         expect(screen.queryByRole("heading", { name: "今の数を入れる" })).not.toBeInTheDocument();
       });
       expect(onReturnTo).not.toHaveBeenCalled();
-      const updater = vi.mocked(onSearchChange).mock.calls[
-        vi.mocked(onSearchChange).mock.calls.length - 1
-      ]?.[0] as (prev: StocktakeSearch) => StocktakeSearch;
+      const updater =
+        vi.mocked(onSearchChange).mock.calls[vi.mocked(onSearchChange).mock.calls.length - 1]?.[0];
       expect(updater({ product: "P-005", returnTo, dept: 1 })).toEqual({
         product: undefined,
         returnTo: undefined,
@@ -3745,11 +3743,7 @@ describe("T10 基準日の確認の窓（D-167）", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.getByRole("alertdialog")).toBe(dialog);
 
-    resolveComplete(
-      ok({ total_cost: 2500, total_items: 2, integrity_result: null }) as Awaited<
-        ReturnType<typeof commands.completeStocktake>
-      >,
-    );
+    resolveComplete(ok({ total_cost: 2500, total_items: 2, integrity_result: null }));
     expect(await screen.findByRole("heading", { name: "棚卸し結果" })).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

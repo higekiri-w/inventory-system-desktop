@@ -10,7 +10,7 @@ import pageSource from "./StockTransferPage.tsx?raw";
 
 import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
-import type { ProductWithRelations, TransferCreateRequest } from "@/lib/bindings";
+import type { ProductWithRelations } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { StockTransferPage } from "./StockTransferPage";
 
@@ -208,7 +208,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     await waitFor(() => {
       expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
     });
-    const [request] = mockCreateTransfer.mock.calls[0] as [TransferCreateRequest];
+    const [request] = mockCreateTransfer.mock.calls[0];
     expect(request.transfer_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(request.items).toEqual([
       { product_code: "TR-M1", direction: "out", quantity: 150 },
@@ -421,8 +421,8 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
       await waitFor(() => {
         expect(mockCreateTransfer).toHaveBeenCalledTimes(2);
       });
-      const [first] = mockCreateTransfer.mock.calls[0] as [TransferCreateRequest];
-      const [second] = mockCreateTransfer.mock.calls[1] as [TransferCreateRequest];
+      const [first] = mockCreateTransfer.mock.calls[0];
+      const [second] = mockCreateTransfer.mock.calls[1];
       expect(first.items).toEqual(baseItems);
       expect(second.items).toEqual(baseItems);
       expect(second.idempotency_key).toBe(first.idempotency_key);
@@ -528,8 +528,8 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
         await waitFor(() => {
           expect(mockCreateTransfer).toHaveBeenCalledTimes(2);
         });
-        const [first] = mockCreateTransfer.mock.calls[0] as [TransferCreateRequest];
-        const [second] = mockCreateTransfer.mock.calls[1] as [TransferCreateRequest];
+        const [first] = mockCreateTransfer.mock.calls[0];
+        const [second] = mockCreateTransfer.mock.calls[1];
         expect(first.items).toEqual(baseItems);
         expect(second.items).toEqual(baseItems);
         expect(second.idempotency_key).toBe(first.idempotency_key);
@@ -558,7 +558,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
       await waitFor(() => {
         expect(mockCreateTransfer).toHaveBeenCalledTimes(callsBefore + 1);
       });
-      const [last] = mockCreateTransfer.mock.calls[callsBefore] as [TransferCreateRequest];
+      const [last] = mockCreateTransfer.mock.calls[callsBefore];
       const freshItem = { product_code: "TR-NEW", direction, quantity: 1 };
       expect(last.items).toEqual(
         direction === "out" ? [baseItems[0], freshItem, baseItems[1]] : [...baseItems, freshItem],

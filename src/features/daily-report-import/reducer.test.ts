@@ -4,14 +4,23 @@ import type {
   DailyReportPreviewData,
   RegisterSdBulkResponse,
 } from "@/lib/bindings";
-import type { InvokeError } from "@/lib/invoke";
+import { CMD_ERROR_KIND, InvokeError } from "@/lib/invoke";
 import { canBulkImport } from "./components/SdBulkImport";
 import { dailyReportImportReducer } from "./reducer";
 import type { DailyReportImportState, DailyReportSdOrigin, DailyReportSdScanView } from "./types";
 
 const preview = {} as DailyReportPreviewData;
 const result = {} as DailyReportImportResult;
-const error = {} as InvokeError;
+const error = new InvokeError(
+  {
+    kind: CMD_ERROR_KIND.INTERNAL,
+    message: "取込みに失敗しました",
+    field: null,
+    error_id: null,
+    stocktake_recovery: null,
+  },
+  { source: "commands", cmd: "commit_daily_report_import" },
+);
 
 describe("dailyReportImportReducer REQ-401", () => {
   it("test_daily_report_ui_req401_preview_to_importing_carries_snapshot", () => {
