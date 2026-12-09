@@ -306,7 +306,7 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・commit_import
 
-`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。生成したバイト列が `preview_import` と共通の `constants::CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、保存せず入力を分ける案内を返す。上限内なら自動保存した写しを読み戻してCSVとして解析し、入力と行数・各行の採番欄以外の値を照合する。成功時はファイル名と照合した行数を返し、60がその写しの読取り専用previewを開く。不一致なら行番号と欄を返す。上限超過・不一致のどちらも予約を確定せず一覧に載せない。
+`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読み戻しの不一致は行番号と欄を返し、一覧・予約を増やさない。成功時はファイル名と照合した行数を返す。
 
 一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す。発番待ちは§5.3の識別値で返す。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
 
