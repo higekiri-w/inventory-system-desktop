@@ -180,7 +180,7 @@ Frontend validation:
   - `m` の商品は m で小数 2 桁まで受けて cm に直す（0 は受ける、既定の `0` のまま登録できる）。error の文は [共通規則](10-common-rules.md) SPEC-UNIT-D3 の 0 を受ける欄の文 `数量は0以上で、小数は2桁までの m で入力してください`。個数の単位の商品は上の文。在庫の数量が `999999999` を越える → `在庫数が大きすぎます`
 - `tax_rate`: `"10" | "8" | "0"` 以外 → `税率を選択してください`
 - `stock_unit`: create mode で 10 個の code（UI-01b-D22）以外 → `数量単位を選択してください`。edit mode の個数の単位の商品は select が個数の単位だけを出す（UI-01b-D23。種類をまたぐ値は BIZ が拒み、保存の error に出す）
-- 発番待ちは33 §16.3の基準より後の締めの全枠照合後に登録を再試行するよう案内する。
+- 30 §4.3の発番待ちを受けたら、画面に再試行できる時点を示す。
 - `jan_code` 非 null（create のみ、UI-01b-D17）: trim と正規化を適用した後の値が ASCII 数字 8 桁または 13 桁でない → `JANコードは13桁または8桁で入力してください`
 - `jan_code` 非 null（create のみ、UI-01b-D17）: 桁数を満たすがモジュラス 10 チェックディジット整合でない → `JANコードのチェックディジットが一致しません。入力値を確認してください`
 - 上記 2 検査の実体は `src/features/products/lib/jan-code.ts`（named export、UI-01b-D18 の suggest 評価 pipeline と共用）が所有し、`product-form-request.ts` への inline 実装は禁止する。

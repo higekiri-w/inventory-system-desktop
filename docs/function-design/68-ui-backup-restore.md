@@ -40,7 +40,7 @@ UI は PR #141 で生成済みの `commands.*` だけを使う。
 | `commands.checkAutoBackup()` | 共通レイアウトが mount する `useAutoBackupCheck` の 60 秒 interval（画面に依らない）の自動バックアップ確認（UI-11b-D13）。 | `boolean` |
 | `commands.listBackups()` | バックアップ一覧。 | `BackupInfo[]` |
 | `commands.getEffectiveBackupDir()` | `backup_path` 未設定時の実効保存先（アプリ既定フォルダ）常時表示。 | `String` |
-| `commands.restoreBackup(request)` | 選択バックアップへの復元。 | `RestoreBackupRequest { backup_path }` -> `RestoreBackupResult`（回復経路と控えの日時） |
+| `commands.restoreBackup(request)` | 選択バックアップへの復元。 | `RestoreBackupRequest { backup_path }` -> `RestoreBackupResult`（43 §43.9） |
 | `commands.getOffsiteBackupStatus()` | 「PC の外の控え」の card とホームの知らせ（D-114）。 | `OffsiteBackupStatus` |
 | `commands.prepareOffsiteMedium(request)` | USB メモリを保存先として用意（D-114）。 | `PrepareOffsiteMediumRequest { selected_path }` -> `OffsiteMediumView` |
 | `commands.checkOffsiteBackup()` | 共通レイアウトの確認から PC の外へ写す（D-114、UI-11b-D16）。 | `OffsiteCheckResult` |
@@ -103,9 +103,9 @@ UI は PR #141 で生成済みの `commands.*` だけを使う。
 5. 最終確認 AlertDialog で「元に戻せません」と対象日時を再掲し、実行ボタンのラベルに対象日時を含める。
 6. `restoreBackup({ backup_path })` を呼ぶ。
 7. 成功時は React Query cache を `invalidate` ではなく全消去し、ホームへ遷移して §68.4の復元結果・必要な案内をsuccess Alertに出す。プロセス再起動は求めない。
-8. 失敗時は `CmdError.kind`（§68.7）に従って、recoverable failure または restart-required failure を表示する。
    - 43 §43.9が控えの採番表からの再開を返したときは「戻した控えは［作成日時］のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください。消えた商品を登録し直し、画面に『番号を照合できました』と出た品だけラベルを刷り直してください」と表示する。印刷プレビューは照合済みの品と除外理由を区別する（67 §67.12a）。
-   - 同じPCで控えの後に作った元JANの無い品が消えたら、残っている予約のキーと番号を示し、番号入りCSVで同じキーと番号を入れ直すよう案内する。
+   - 同じPCで控えの後に登録して消えた店内コード付きの品は、成功結果の一覧から予約のキー（品名の代わり）と番号、控えに商品がないことを示し、復元画面への導線を出す。入れ直しの方法は未決（ownerに問う）。
+8. 失敗時は `CmdError.kind`（§68.7）に従って、recoverable failure または restart-required failure を表示する。
    - 旧形式なら「選んだ控えの移行で停止しました」と22 §29の原因・対処を出す。元DBへ戻せたかを実際の結果で示し、復帰失敗は通常画面へ戻さない。
 
 ## 68.5 Design Decisions
@@ -178,7 +178,7 @@ restore_* 3 kind の表示（recoverable の定型 message、fatal Alert）に�
 | 手動 / 事前バックアップ | `commands.createBackup()` | `BackupResult` の `file_name` と `size_bytes` を表示。`file_path` は詳細/補助表示のみ。 |
 | 自動バックアップ確認 | `commands.checkAutoBackup()` | 共通レイアウトが mount する `useAutoBackupCheck` の 60 秒 interval（画面に依らない）で呼び、`true` の時は一覧を再取得する（UI-11b-D13）。 |
 | 一覧読込 | `commands.listBackups()` | `created_at` は `YYYY-MM-DD HH:MM:SS` 文字列。UI で和式日時へ整形する。 |
-| 復元 | `commands.restoreBackup({ backup_path })` | 成功時は再接続の上で RestoreBackupResult の回復経路・控えの作成日時を表示。失敗は§68.7の3種。 |
+| 復元 | `commands.restoreBackup({ backup_path })` | 成功時は再接続の上で 手順7の案内を表示。失敗は§68.7の3種。 |
 
 ## 68.9 UI / Wording
 

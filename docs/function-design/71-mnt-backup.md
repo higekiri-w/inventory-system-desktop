@@ -296,7 +296,7 @@ fn restore_backup(
 
    4. 同じTXで書出し識別値 plu_export_id を消す。全対象を未反映に戻すため、復元直前・控えのどちらの確認も使わない。
    5. 採番表（廃番・予約・次の値を含む）と app_settings の instore_issue_wait・instore_issue_baseline（未設定を含む）を一組で引き継ぐ。戻し直しでも待ち・基準を保つ。復元先にある予約を落とす表や回収不能の表は採用せず、控えの採番表から発番待ちで始める。PLUの待ちは下表で別に決める。
-   6. 両回復経路とも発行先の不変キーと予約を検査する。同じキーで番号が空なら戻し、一致なら保つ。欠落・不一致は予約を残し、売上・計数・PLU・印刷に渡さない。各入口で品名（欠落時はキー）・番号・原因から復元画面へ案内する。元JANの無い欠落品の入れ直しは68 §68.4。書込み失敗は手順8へ戻す。
+   6. 両回復経路とも発行先の不変キーと予約を検査する。同じキーで番号が空なら戻し、一致なら保つ。欠落・不一致は予約を残し、売上・計数・PLU・印刷に渡さない。各入口で品名（欠落時はキー）・番号・原因から復元画面へ案内する。控えの後に登録して消えた店内コード付きの品は、欠落した発行先のキーと予約の番号を43 §43.9の成功結果へ渡す。案内は68 §68.4。書込み失敗は手順8へ戻す。
 
    | 復元の前の DB | backup の key | 復元した DB の PLU の記録 | restore の後の書出し |
    |---|---|---|---|
@@ -315,7 +315,7 @@ fn restore_backup(
       - `summary`: `"バックアップから復元しました: {ファイル名}"`（表示用 — attempt ID を自由文字列に埋め込まない）
       - `detail_json`: `attempt_id` キーに manifest の attempt ID を構造化格納する（`operation_logs` の相関データ規約 = tracking-system-tables の detail_json 用法に従う）。冪等突合は「`operation_type = "backup_restore"` で絞った記録の `detail_json.attempt_id` と manifest の attempt ID の一致」で行う — summary の部分一致照合は契約にしない（独立検証 round P2。restore 記録は低頻度のため索引の要否は実装 PR1 で判断）
    d. manifest を durable 削除する（unlink + 親 directory sync）。**7b〜7d の失敗は復元成功を覆さない** — committed manifest を残して warn 記録、新接続を返す（次回起動の reconcile が退避掃除・log 補完・manifest 削除を冪等に再処理）。manifest unlink 成功後の親 directory sync 失敗の事後状態は「committed 残置 / absent」の二値であり、どちらも安全に収束する（D5 (e)）
-   e. 新しい接続、控えの採番表から再開したか、控えの作成日時を返す。
+   e. 新しい接続と、手順6aの割当検査を反映した43 §43.9の `RestoreBackupResult` を返す。
    - 注: 7c INSERT 前に中断しても committed manifest が durable に残るため、次回起動の reconcile → 起動シーケンスが補完処理（`AlreadyPresent | Inserted | Failed` — reconcile committed 分岐の定義参照）で回収する。中断のみでは log は欠落しない。ただし補完 `Failed` が持続する障害下では best-effort（committed 例外の escape hatch で manifest が削除され得る — 詳細と fallback は reconcile committed 分岐参照）
 8. 失敗の場合（ステップ5-6aでエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`init_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
    a. 元名側の DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除し、親 directory sync で永続化する

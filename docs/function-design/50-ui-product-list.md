@@ -98,7 +98,7 @@ per_page: number  // 上限 200。UI は 50 / 100 / 200 のみ送信し、200 �
 ## 50.6 表示と操作
 
 - 検索欄は商品名 / 商品コード / 元JAN / 店内コード / メーカー品番（`maker_code`）を同じ入力で扱う（SPEC-PRV-D2）。placeholder は「商品コード・商品名・元JAN・店内コード・メーカー品番で検索」とする。live 型（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.1、`debounceMs=200`）で入力から 200ms 後に search params を更新し、Enter は debounce を待たず即時反映する（IME 変換確定中の Enter は無視）。`type="search"` のネイティブ clear を使い、検索ボタンは持たない。可視 `Label htmlFor`「商品を検索」のみを accessible name とし、`aria-label` は持たない（UI-01a-D9、[component catalog ⑨](../design-system/02-component-catalog.md)）。
-- 現在の元JANが同じ品を並べ、元JAN無しは単独で、品名・販売番号を表示する。訂正後は新しい候補群へ移す。1品または選択した複数品から67の表・タグ印刷へ進む。
+- 現在の元JANが同じ品を並べ、元JAN無しは単独で、品名・販売番号を表示する。元JAN訂正後の表示は30 §4.3の元JAN訂正（Coordinator案）を参照。1品または選択した複数品から67の表・タグ印刷へ進む。
 - 部門フィルタは `commands.listDepartments()` 由来の全 21 部門から選ぶ。検索結果の現在ページから候補を作らない。
 - 廃番モードは `表示中` / `すべて` / `廃番のみ` の意味が日本語で分かる segmented control にする。
 - 状態のチップは「すべて」「在庫切れ・在庫少」の 2 つ（[58](58-ui-stock-inquiry.md) UI-06a-D8）。

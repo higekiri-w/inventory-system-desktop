@@ -227,13 +227,9 @@ function useCompleteStocktake(): UseMutationResult<StocktakeResult, InvokeError,
 
 // 前回完了棚卸し（CMD get_last_completed_stocktake）
 function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null, InvokeError>
-
-// 検索/スキャン値 → 対象明細解決（CMD find_stocktake_item を包む）
-function useFindStocktakeItem(): UseMutationResult<StocktakeItemDetail | null, InvokeError, {
-  stocktakeId: number;
-  code: string; // 商品コードまたは JAN の完全一致
-}>
 ```
+
+`useFindStocktakeItem` の引数と結果には、[42 CMD-10 の `find_stocktake_item`](42-cmd-sales-stocktake.md#find_stocktake_item) の生成型を使う。バーコード読取りと指定済みキーを区別し、単一明細・共有候補・該当なし・割当不一致を同じ契約で受ける。
 
 ### 状態遷移（ローカル UI 状態）
 

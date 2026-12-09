@@ -280,7 +280,7 @@ fn restore_backup(
 ) -> Result<RestoreBackupResult, CmdError>
 ```
 
-`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）と `backup_created_at: String`（選んだ控えの作成日時）。回復直後の割当検査を終えてから返す。照合できない品の予約は71 §71.7で保全する。
+`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目には予約の不変キーと店内コードを文字列で載せ、欠落がなければ空の一覧を返す。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得
@@ -288,7 +288,7 @@ fn restore_backup(
 3. DB Mutexのロックを取得
 4. `std::mem::replace` で現在の `DbConnection` を取り出す（一時的にin-memory接続を入れる）
 5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path)` で分岐する。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
-   復元成功時は控えの採番表から再開したか・控えの作成日時を68に返す。旧版停止と元DB復帰の成否を区別する。
+   成功時は上記の結果を68へ渡す。旧版停止と元DB復帰の成否を区別する。
 6. **`?`で早期returnしてはならない**（Mutex内のdummy接続が残るため。71 §71.7「重要: 失敗時の契約」参照）
 
 **注意**: リストア中は他のコマンドがブロックされる（Mutexロック中）。単一ユーザーアプリのため問題なし。本 command の CMD→MNT 直接呼び出しは D-060 (a) の正規経路（DB 接続所有権の交換を要する保守 orchestration に該当）。

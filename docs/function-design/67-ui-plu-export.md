@@ -107,16 +107,16 @@ function PluExportPage(): JSX.Element
   "suggestedFilename": "PLU_20260701.txt",
   "count": 1,
   "encoding": "CP932",
-  "targetProductCodes": ["12345670"],
+  "targetProductCodes": ["sample-key"],
   "preparedRows": [
-    { "memory_no": 217, "scanning_code": "12345670", "row_kind": "product", "target_product_codes": ["12345670"], "content_hash": "（SHA-256のhex）" }
+    { "memory_no": 217, "row_kind": "product", "target_product_codes": ["sample-key"], "content_hash": "（SHA-256のhex）" }
   ]
 }
 ```
 
 - 保存しないもの: `bytes_base64`、PLUファイル本文、JAN、商品名、価格、実PLUファイル、PCツール/SDカード/レジ側の結果。照合の値（`content_hash`）は file の 1 行の hash で、JAN・商品名・価格の生の値を含まない
 - 旧形式・識別値欠落・不一致なら確定を許さず再準備へ案内する。新しい未反映を消さない。
-- 再準備で群の選択を消す。確定時は保存した行と回の識別値、今回照会した群を送る。
+- 再準備で群の選択を消す。再起動後も、保存した対象キーで40 §5.4の `get_product` を読み、個別行は販売番号、元JAN行はその元JANを41 §17.6の確定要求の `scanning_code` に渡す。保存時の枠・行の種類・対象キー・照合値は作り直さない。回の識別値と今回照会した群を送り、33 §16.5が現在の割当・販売番号と保存時の行をDBで再照合する。
 - confirm成功時と `破棄して再書出し` 実行時に削除する。confirm失敗時は保持し、再試行できるようにする
 
 ## 67.9 UI / Wording
