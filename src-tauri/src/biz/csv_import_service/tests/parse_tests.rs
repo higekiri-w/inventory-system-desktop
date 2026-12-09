@@ -304,6 +304,7 @@ fn test_parse_and_validate_req401_file_hash_blocking() {
     let blocking_id = sales_repo::insert_csv_import(
         &conn,
         &NewCsvImport {
+            settled_at: None,
             filename: "Z004_260321".to_string(),
             settlement_date: "2026-03-21".to_string(),
             file_hash: file_hash.clone(),
@@ -587,6 +588,7 @@ pub(super) fn insert_rolled_back_import(conn: &crate::db::DbConnection, settleme
     sales_repo::insert_csv_import(
         conn,
         &NewCsvImport {
+            settled_at: None,
             filename: format!("rolled-back-{settlement_no}"),
             settlement_date: "2026-01-01".into(),
             file_hash: format!("rolled-back-hash-{settlement_no}"),

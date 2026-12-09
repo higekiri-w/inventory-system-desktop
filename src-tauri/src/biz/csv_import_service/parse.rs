@@ -17,37 +17,42 @@ use uuid::Uuid;
 /// 精算回数の上限（JavaScript の安全な整数。32 の表の順 1）
 const MAX_SETTLEMENT_NO: i64 = 9_007_199_254_740_991;
 
-/// 順 1: machine_no と settlement_no（ASCII の数字だけで 0 以上 `9007199254740991` 以下）を持つ（32）
-pub(super) fn settlement_identity(
+fn invalid_settlement() -> BizError {
+    BizError::ImportError(
+        "精算回数の無い file は取り込めません。レジの SD の商品別の売上（Z004）を選んでください"
+            .to_string(),
+    )
+}
+
+pub(super) fn check_settlement_identity(settlement: &CachedSettlement) -> Result<(), BizError> {
+    if settlement.machine_no.is_empty()
+        || !(0..=MAX_SETTLEMENT_NO).contains(&settlement.settlement_no)
+    {
+        return Err(invalid_settlement());
+    }
+    Ok(())
+}
+
+fn settlement_identity(
     metadata: Option<&SettlementMetadata>,
     settlement_date: &str,
 ) -> Result<CachedSettlement, BizError> {
-    let reject = || {
-        BizError::ImportError(
-            "精算回数の無い file は取り込めません。レジの SD の商品別の売上（Z004）を選んでください"
-                .to_string(),
-        )
-    };
-    let metadata = metadata.ok_or_else(reject)?;
-    let machine_no = metadata
-        .machine_no
-        .clone()
-        .filter(|machine| !machine.is_empty())
-        .ok_or_else(reject)?;
-    let raw = metadata.settlement_no.as_deref().ok_or_else(reject)?;
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(reject());
+    let metadata = metadata.ok_or_else(invalid_settlement)?;
+    let raw = metadata
+        .settlement_no
+        .as_deref()
+        .ok_or_else(invalid_settlement)?;
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid_settlement());
     }
-    let settlement_no = raw
-        .parse::<i64>()
-        .ok()
-        .filter(|no| *no <= MAX_SETTLEMENT_NO)
-        .ok_or_else(reject)?;
-    Ok(CachedSettlement {
-        machine_no,
-        settlement_no,
-        settlement_date: settlement_date.to_string(),
-    })
+    let settlement = CachedSettlement {
+        machine_no: metadata.machine_no.clone().ok_or_else(invalid_settlement)?,
+        settlement_no: raw.parse().map_err(|_| invalid_settlement())?,
+        settlement_date: settlement_date.to_owned(),
+        settled_at: metadata.settled_at.clone(),
+    };
+    check_settlement_identity(&settlement)?;
+    Ok(settlement)
 }
 
 /// 順 2〜5（preview と確定の TX の両方で取り直す。32 の表）。順 3 の文は呼び出し元で違う
@@ -285,7 +290,7 @@ pub fn parse_and_validate(
         });
     }
 
-    // 正常な行が全て 0 の file も精算の識別メタだけを持つ取込みとして受ける（ADR D4。空の拒否はしない）
+    // 正常な行が全て 0 の file も明細のない取込みとして受ける（ADR D4。空の拒否はしない）
 
     // 5. Stage 3: Preview
     // 5a. 順 2〜5（順 3 は file_hash の重複）。同じ精算日の別の精算は確認なしに進む（ADR D4）

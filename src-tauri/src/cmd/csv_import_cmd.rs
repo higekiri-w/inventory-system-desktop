@@ -296,10 +296,118 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn test_req401_settled_at_individual_and_sd() {
+        // REQ-401 / BIZ-03-D1・BIZ-08-D7 / TRACE-D13
+        use crate::biz::csv_import_service::test_support::{
+            create_test_product_with_jan, layout_a_bytes_with_time, stock_copy,
+        };
+        use crate::biz::daily_report_import_service::{
+            commit_register_sd_bulk_import, DailyReportSdScanSnapshot, RegisterSdBulkOutcome,
+            SdSourceFile,
+        };
+
+        for (date, time, expected) in [
+            ("2026-03-21", Some("18:35"), Some("2026-03-21T18:35")),
+            ("2026-03-21", None, None),
+            ("2026-03-21", Some("25:00"), None),
+            ("2026-03-21", Some("18:35:00"), None),
+            ("2026-03-21", Some("00:00"), Some("2026-03-21T00:00")),
+            // 精算票は前日 23:59。入力は翌日 00:00 の Z004 だけ。
+            ("2026-03-22", Some("00:00"), Some("2026-03-22T00:00")),
+        ] {
+            let bytes = layout_a_bytes_with_time(
+                "0001",
+                "0001",
+                date,
+                time,
+                &[r#""1","4912345678901","商品A","1","100""#.into()],
+            );
+            for from_sd in [false, true] {
+                let (dir, conn) = setup_test_db();
+                create_test_product_with_jan(&conn, "TEST-001", "4912345678901", 10, true);
+                conn.execute(
+                    "UPDATE products SET created_at='2026-03-20T09:00:00'
+                     WHERE product_code='TEST-001'",
+                    [],
+                )
+                .unwrap();
+                let app = app_with(conn);
+                let state = app.state::<AppState>();
+                let id = if from_sd {
+                    let snapshot = DailyReportSdScanSnapshot {
+                        created_at: std::time::Instant::now(),
+                        files_by_candidate: HashMap::new(),
+                        ej_files: vec![],
+                        ej_unreadable_files: vec![],
+                        z004_files: vec![SdSourceFile {
+                            sd_relative_path: r"XZ\2026\03\Z004_21 .CSV".into(),
+                            bytes: bytes.clone(),
+                        }],
+                        z004_unreadable_files: vec![],
+                    };
+                    let result = commit_register_sd_bulk_import(
+                        &mut state.db.lock().unwrap(),
+                        &snapshot,
+                        dir.path(),
+                        chrono::NaiveDate::from_ymd_opt(2026, 3, 23).unwrap(),
+                    )
+                    .unwrap();
+                    let RegisterSdBulkOutcome::ImportedZ004(import) = &result.items[0].outcome
+                    else {
+                        panic!("unexpected SD result: {result:?}");
+                    };
+                    import.csv_import_id
+                } else {
+                    let preview =
+                        parse_and_validate_csv(app.state(), bytes.clone(), "Z004.CSV".into())
+                            .unwrap();
+                    commit_csv_import(app.state(), preview.preview_token)
+                        .unwrap()
+                        .csv_import_id
+                };
+                let detail =
+                    serde_json::to_value(get_csv_import_record(app.state(), id).unwrap()).unwrap();
+                assert_eq!(detail["id"], id);
+                assert_eq!(detail.get("settled_at"), Some(&serde_json::json!(expected)));
+                assert!(detail.get("file_hash").is_none());
+                let conn = state.db.lock().unwrap();
+                let stored: Option<String> = conn
+                    .query_row(
+                        "SELECT settled_at FROM csv_imports WHERE id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(stored.as_deref(), expected);
+                let sale: (String, i64, i64) = conn
+                    .query_row(
+                        "SELECT sale_date, quantity, amount FROM sale_records
+                     WHERE csv_import_id=?1",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(sale, (date.to_owned(), 1, 100));
+                let movement: String = conn
+                    .query_row(
+                        "SELECT business_date FROM inventory_movements
+                     WHERE reference_type='csv_import' AND reference_id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(movement, date);
+                assert_eq!(stock_copy(&conn, "TEST-001").0, 9);
+            }
+        }
+    }
+
     fn insert_import(conn: &crate::db::DbConnection, status: &str, hash: &str) -> i64 {
         crate::db::sales_repo::insert_csv_import(
             conn,
             &crate::db::sales_repo::NewCsvImport {
+                settled_at: None,
                 filename: format!("Z004_{status}"),
                 settlement_date: "2026-03-21".into(),
                 file_hash: hash.into(),

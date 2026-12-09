@@ -186,8 +186,18 @@ function CsvImportRecordDetailBody({ importId, returnTo }: CsvImportRecordDetail
       <section className="rounded-md border p-4">
         <div className="grid gap-3 text-sm sm:grid-cols-4 lg:grid-cols-8">
           <div>
-            <span className="text-muted-foreground">精算日</span>
-            <div className="font-medium">{detail.settlement_date}</div>
+            <span className="text-muted-foreground">レジの精算日時</span>
+            <div className="font-mono font-medium tabular-nums">
+              {detail.settled_at === null
+                ? `${detail.settlement_date}（時刻の記録なし）`
+                : formatDateTime(detail.settled_at)}
+            </div>
+          </div>
+          <div>
+            <span className="text-muted-foreground">アプリの取込み日時</span>
+            <div className="font-mono font-medium tabular-nums">
+              {formatDateTime(detail.imported_at)}
+            </div>
           </div>
           <div className="sm:col-span-2">
             <span className="text-muted-foreground">ファイル名</span>
@@ -213,12 +223,6 @@ function CsvImportRecordDetailBody({ importId, returnTo }: CsvImportRecordDetail
           <div>
             <span className="text-muted-foreground">スキップ件数</span>
             <div className="font-medium">{detail.skipped_count.toLocaleString("ja-JP")} 件</div>
-          </div>
-          <div>
-            <span className="text-muted-foreground">記録日時</span>
-            <div className="font-mono font-medium tabular-nums">
-              {formatDateTime(detail.imported_at)}
-            </div>
           </div>
         </div>
       </section>
