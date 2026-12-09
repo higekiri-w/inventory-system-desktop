@@ -12,15 +12,12 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-01: 商品コマンド群
 
+`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`preview_import`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
+
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_product | ProductCreateRequest（name, department_id, selling_price, cost_price_centi, tax_rate, stock_unit, initial_stock, jan_code?, maker_code?, supplier_id?, pos_stock_sync） | BIZ-01 商品新規登録 | ProductCreateResult（product_code, success） |
 | update_product | ProductUpdateRequest（product_code, 変更フィールド群） | BIZ-01 商品修正 | Result（success, warnings[]） |
 | toggle_discontinue | product_code | BIZ-01 廃番切替 | Result（success, new_status） |
-| search_products | SearchQuery（keyword, department_id?, is_discontinued?, sort, page, per_page） | BIZ-01 商品検索 | ProductList（items[], total_count） |
-| get_product | product_code | BIZ-01 商品取得 | Product（全フィールド＋部門名＋取引先名） |
-| preview_import | FileBytes | BIZ-01 一括インポート前半 | ImportPreview（valid_rows[], error_rows[], duplicate_rows[]） |
-| commit_import | ImportCommitRequest（valid_rows[], overwrite_codes[], old_jan_aliases[]〈{product_code, old_jan}、proposed・未実装、D-122〉） | BIZ-01 一括インポート後半 | ImportResult（created, updated, skipped, errors）。D-122: 上書きを選んだ別の行が前の JAN を持つと validation error（field `old_jan_aliases`） |
 | revise_product_price | PriceRevisionInput（product_code, new_selling_price, new_cost_price_centi, assign_supplier_id?） | BIZ-01 行単位価格改定 | PriceRevisionResult（product_code, changed, plu_dirty_set, supplier_assigned） |
 | create_supplier | name | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行） |
 | list_wholesalers | なし | BIZ-01 問屋の一覧（D-178、REQ-108） | Wholesaler[]（id, name, year_end_cutoff?） |
@@ -66,19 +63,20 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-07: Z004商品別CSV取込みコマンド群
 
+`parse_and_validate_csv`・`commit_csv_import`・`get_csv_import_record` は [41 §17.5](../function-design/41-cmd-pos.md#175-cmd-07-コマンド)。
+
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| parse_and_validate_csv | FileBytes, filename | BIZ-03 Stage1+2 | ParseAndValidateResponse（preview_data, preview_token） |
-| commit_csv_import | preview_token | BIZ-03 Stage4 | ImportResult（csv_import_id, status, total_items, total_amount, skipped_count, settlement_gaps, settlement_date_after_today, recheck_targets） |
 | rollback_csv_import | csv_import_id | BIZ-03 ロールバック | RollbackResult（success, voided_sale_count, voided_movement_count, recheck_targets） |
 | preview_rollback_csv_import | csv_import_id | BIZ-03 取消の前の読取り（取消を TX で当てて戻す。何も書かない） | RollbackPreview（csv_import_id, settlement_no, recheck_targets, affected_stocktakes） |
 | list_csv_imports | ListQuery（page, per_page） | BIZ-03経由 | PaginatedResult\<CsvImport\> |
 
 ### CMD-12: 日報取込みコマンド群
 
+`scan_register_sd` は [45 §45.6a](../function-design/45-cmd-daily-report-import.md#456a-scan_register_sdcmd-12-d1d-111)、`commit_register_sd_bulk_import` は [45 §45.6c](../function-design/45-cmd-daily-report-import.md#456c-一括取込みと-ej-の控えのコマンドcmd-12-d2d-121)。
+
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| scan_register_sd | selected_path?（None = 自動で探す） | BIZ-08 §37.9、BIZ-04 占有の照合（33 §16.3） | RegisterSdScanResponse（field は 45 §45.6a）。読んだ bytes は AppState の scan cache（30 分）に置く（CMD-12-D1、D-111） |
 | parse_and_validate_daily_report_from_sd | scan_token, candidate_key | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | parse_and_validate_daily_report | DailyReportSourceFile[]（filename, file_bytes） | BIZ-08 Stage1+2 | DailyReportPreviewResponse（preview_data, preview_token） |
 | commit_daily_report_import | CommitDailyReportRequest（preview_token, additional_import_confirmed） | BIZ-08 Stage4 | DailyReportImportResult（daily_report_import_id, status, report_date, warning_count） |
@@ -93,12 +91,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-08: PLU書出しコマンド群
 
-| コマンド名 | 入力 | 呼び出すBIZ | 出力 |
-|-----------|------|-----------|------|
-| get_plu_slot_summary | なし | BIZ-04 | PluRegisterSnapshotSummary（snapshot_at・has_settlement_no・settlement_no。占有の照合は CMD-12 scan_register_sd が BIZ-04 を呼ぶ、D-117） |
-| prepare_plu_export | ExportMode（'full' / 'diff'） | BIZ-04 | PluExportPreparedResult（tsv_output, count, target_product_codes, prepared_rows[memory_no, content_hash], excluded〈no_free_slot含む〉） |
-| confirm_plu_export_saved | product_codes[], prepared_rows[memory_no, content_hash] | BIZ-04 | PluExportConfirmResult（updated_count, confirmed_at, remaining_products〈保存した行が今の商品と合わず未反映に残した商品。理由つき〉） |
-| list_plu_dirty | なし | BIZ-04経由 | Vec\<ProductResponse\>（plu_target=1・plu_dirty=1・未廃番の商品一覧。D-028） |
+`get_plu_slot_summary`・`prepare_plu_export`・`confirm_plu_export_saved`・`list_plu_dirty`・`get_instore_barcodes` は [41 §17.6](../function-design/41-cmd-pos.md#176-cmd-08-コマンド)。
 
 ### CMD-09: 売上集計コマンド群
 
@@ -109,6 +102,8 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | export_sales_csv | ReportParams | BIZ-05 + IO-05 | FileBytes |
 
 ### CMD-10: 棚卸しコマンド群
+
+`find_stocktake_item` は [42 §22.5](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -123,6 +118,8 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-11: 設定・ログコマンド群
 
+`restore_backup` は [43 §43.9](../function-design/43-cmd-settings-log.md#439-restore_backup)、`run_integrity_check` は [42 §22.7](../function-design/42-cmd-sales-stocktake.md#run_integrity_check) と同書 [§22.5 の割当診断](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)。
+
 | コマンド名 | 入力 | 呼び出すBIZ/MNT/IO | 出力 |
 |-----------|------|-----------|------|
 | get_settings | なし | BIZ-09 | AppSettings（全設定値） |
@@ -132,8 +129,6 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | create_backup | なし | MNT-01 | Result（backup_path） |
 | list_backups | なし | MNT-01 | BackupList（items[]{filename, created_at, size}） |
 | get_effective_backup_dir | なし | MNT-01（backup::resolve_backup_dir） | 実効バックアップ保存先（文字列） |
-| restore_backup | backup_path | MNT-01 | Result（success） |
-| run_integrity_check | なし | BIZ-07 | IntegrityResult（mismatches[]） |
 | fix_integrity | product_codes[] | BIZ-07 補正 | Result（fixed_count） |
 | check_auto_backup | なし | MNT-01（backup::check_auto_backup） | Result（bool） |
 | prepare_offsite_medium | selected_path | MNT-01（offsite::prepare_offsite_medium、D-114） | OffsiteMediumView |
