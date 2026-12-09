@@ -334,7 +334,7 @@ mod tests {
             dump(
                 &conn,
                 &format!(
-                    "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('{table}')"
+                    "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('{table}') ORDER BY cid"
                 ),
             )
         };
@@ -343,9 +343,20 @@ mod tests {
             let all = columns(table);
             all[all.len() - n..].to_vec()
         };
+        // v20（22 §29）が後ろに settled_at を足したので、末尾からでなく列名で引く
+        let csv_columns = columns("csv_imports");
+        let position = |name: &str| {
+            csv_columns
+                .iter()
+                .position(|column| column[0] == text(name))
+                .expect(name)
+        };
+        let machine = position("machine_no");
+        let settlement = position("settlement_no");
+        assert_eq!(settlement, machine + 1);
         assert_eq!(
-            last("csv_imports", 2),
-            vec![
+            csv_columns[machine..=settlement],
+            [
                 vec![
                     text("machine_no"),
                     text("TEXT"),

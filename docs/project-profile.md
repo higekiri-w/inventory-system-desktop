@@ -33,7 +33,7 @@ AI Quality Workflow を inventory-system に適用するための project-local 
 - `UI -> CMD -> BIZ -> IO/MNT` is one-way. UI must not call IO directly.
 - CMD layer is thin: type conversion, BIZ call, and response/error conversion only. Business rules stay in BIZ.
 - SQLite runs with foreign keys enabled, WAL mode, and busy timeout.
-- DB schema, CHECK constraints, FK relationships, indexes, and date formats are contractual. Date-only fields use `YYYY-MM-DD`; datetime fields use local JST `YYYY-MM-DDTHH:MM:SS`.
+- DB schema, CHECK constraints, FK relationships, indexes, and date formats are contractual. See the date and time conventions in [DB_DESIGN.md](DB_DESIGN.md#日時書式規約指摘18対応).
 - Stock consistency is based on `products.stock_quantity` and non-voided `inventory_movements`. Automatic repair is not allowed without user confirmation.
 - Inventory operations that write header + items + stock quantity + movement history must be transactional.
 - Operation logs are business audit logs; diagnostic logs are developer-facing file logs. They are separate systems.

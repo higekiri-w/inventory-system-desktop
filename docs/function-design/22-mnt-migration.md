@@ -25,6 +25,7 @@ src-tauri/src/
     schema_v17.rs -- 棚卸しの基準日と初期在庫の選択の列（§26 の vK）
     schema_v18.rs -- 返品・交換の「レジで読んだか」を明細へ移す（§27 の vR）
     schema_v19.rs -- 問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（§28 の vW）
+    schema_v20.rs -- Z004 の精算日時（§29）
 ```
 
 ### 3.2 migrate
@@ -40,7 +41,7 @@ fn migrate(conn: &DbConnection) -> Result<(), DbError>
 1. 渡された同じ接続で、DDL を発行せずに版を読む（MNT-03-D11）: schema_versionsテーブルの存在チェック（SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions')）。存在しない → current_version = 0。存在する → SELECT MAX(version) FROM schema_versions → current_version（NULLなら0）。存在確認・読取りのその他の失敗 → DbError::MigrationFailed（版 0 に倒さない）
 2. current_version をコード内のマイグレーションリストの最大 version（app_max。リストから導き、数値を別に書かない）と比べ、current_version > app_max → DbError::SchemaNewerThanApp { db_version: current_version, app_max } を返す。DDL もどの migration も始めない（MNT-03-D11）
 3. schema_versionsテーブルを確保（CREATE TABLE IF NOT EXISTS）
-4. コード内のマイグレーションリスト（MIGRATIONS定数）からcurrent_versionより大きいものを取得
+4. `migrations()` の登録（v20 は §29 の SQL）からcurrent_versionより大きいものを取得
 5. 各マイグレーションについて順番に:
    a. BEGIN
    b. SQLを実行
@@ -590,7 +591,7 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 - 照合の日時（TD-956）: 作業名への `VACUUM INTO` の後、§71.12 の検査の前に、作業名の中の `app_settings` の key `plu_register_snapshot_at` を消す（`journal_mode = DELETE` で閉じ、`-wal`・`-journal` を残さない。key が無ければ何も消えない）。消した後、同じ transaction で key が無いことを確かめ、残っていれば（trigger の `RAISE(IGNORE)` などで `DELETE` が error なしに 0 件で終わる）作れなかったのと同じに扱う。消した後の bytes を検査して公開する（MNT-01-D7）。消せなければ作れなかったのと同じに扱う。今の DB の key は消さない。`plu_register_snapshot_settlement_no` は消さない。どの戻し方（71 §71.7 の復元、§16「回復」の file のまま旧版へ戻す手順）でも、この控えを戻せば SD を読み直すまで PLU の書出しが止まる（[33](33-biz-plu-export-service.md) §16.8）。読み直した SD が戻した時点より新しく戻す前より古いときの照合は、復元の直前の精算回数を引き継ぐ #315（D-176）がアプリの中の復元（`restore_backup` の経路）だけで扱い、file のまま戻す道（この控えでも、旧版で作った照合の日時を持つ backup でも）は管理者の復旧の手順（手順書の lane。戻した後は SD を読み直すまで書き出さない・戻すのは起動が作った更新の前の控えを既定にする）が扱う。
 - 保ち方（TD-931）: 控えは普通の backup と同じ名前（71 §71.3）と folder で、設定の保存先の控えは通常の保持日数の掃除（MNT-01-D3）が走ったときにその対象になり、PC の外の控え（71 §71.11）にも写る。`backup_enabled` を見ない（設定で外せない）。`cleanup_old_backups` を呼ばない。
 - 作らない場合: 版が `app_max_version()` と同じ DB、DB の無い初回の起動（版 0）、新しすぎる DB（MNT-03-D11。版の比べが控えより前で、何も書かない）。
-- 順: reconcile（71 MNT-01-D5）と legacy の取込み（§12）の後。復元（71 §71.7）の中の migrate は変えない（`open_existing_database` は控えを作らない）。
+- 順: reconcile（71 MNT-01-D5）と legacy の取込み（§12）の後。旧版の控えの復元（[71 §71.7](71-mnt-backup.md)）の中の migrate は変えない（`open_existing_database` は控えを作らない）。
 - 文言の固定部: §12.4 の表の `PreMigrationBackup` の行（末尾の `\n{details}` は DB の版とアプリの扱える版。設定を読めなかったときはその error も）。理由は控えの作成の `Err` の文をそのまま出す。設定を読めなかったときは、試した保存先の 1 つ目を「設定の保存先（設定を読めませんでした）」にする。前の版のアプリを入れ直す案内と、「この起動ではデータを変更していません」の保証は置かない（前の起動で migration が途中まで当たっていると前の版でも開けない。§16「回復」。同じ起動で控えの前に reconcile〈71 MNT-01-D5〉が退避していた DB を戻していることがある）。
 - 例外と抜け道: 控えは「その起動の最初の migration の前」の版で、同じ起動で後の migration が止まった DB の次の起動の控えは途中の版になる（最初の起動の控えは残る）。止まる起動を繰り返すと起動のたびに PC の中の保存先に控えが増える（同じ日・同じ版で作らない形は足さない。見直しは再起動の繰返しが運用で起きたとき）。控えは正式名なので §71.8 の今日の backup と定時の後の backup の判定に数える（定時の後に作れば、migration の後の版の自動 backup はその日のうちの起動では作られない）。既定へ移った控え（設定の保存先が別のとき）は、復元の画面の一覧・保持日数の掃除・PC の外の控え・§71.8 の判定のどれにも入らない。owner はこれを例外として受け入れた（TD-957）。USB メモリなどを差し直した後は、手動のバックアップ（バックアップ画面の「今すぐバックアップを作成」）で今のデータを保存できる（作るのは今の DB の控えで、更新の前の控えは既定の場所に残る）。旧版へ戻す管理者の手順（§16「回復」）はこの控えも拾う。控えの後に `create_backup` の手順が旧版の DB へ操作ログ `backup_create` を 1 行書く（控えには入らない）。PRAGMA（`journal_mode = WAL`）は今どおり控えの前に当たる（MNT-03-D11 の物理的な書込みと同じ）。
 - Why: migration は版ごとに COMMIT し、旧版のアプリは新しい版の DB を開けない（§16「回復」）。旧版へ戻す材料を更新の前の手作業に頼らず、アプリが戻せない変更の前に作る（D-162 (4)、TD-674・TD-679）。照合の日時を控えに残すと、file のまま旧版へ戻したときに、控えの後にレジで埋まった PLU の枠を空きとして書き出しうる（レジへ送った後は DB を戻しても戻らない）。
@@ -651,7 +652,11 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 
 **テスト**（`schema_v19::tests::migration_v19_adds_wholesalers_and_next_year`。packet の Test Plan の T8）: 空の DB と、入庫・完了済みの棚卸しと明細を持つ直前の版の DB の両方で vW が成功し、既存の行の値と行数が変わらず新しい列が NULL。`year_end_cutoff` は NULL・`12-20` を受け、`1220`・`12/20`・`2026-12-20` を拒む。`wholesalers.name` の重複と、`stocktake_in_year_receivings` の同じ組の 2 回目・親の無い id を拒む。`migration_v19_follows_v18_from_v17` は、返品と入庫を持つ v17 の DB が vR（§27）、vW の順に上がり、明細の答えが写って入庫の新しい列が NULL になることを見る。
 
-### 29. v19の次の移行（D-188、runtime待ち）
+## 29. MNT-03 追加: Z004 の精算日時（v20）
+
+**MNT-03-D30 / REQ-903・REQ-901**: §3.2 の SQL migration で `ALTER TABLE csv_imports ADD COLUMN settled_at TEXT` だけを実行する。旧行の値を埋め戻さない。列の意味は [POS §12](../db-design/pos-tables.md)、起動時の控えと旧版の復元は §25 に従う。
+
+## 30. v20 の次の移行（D-188、runtime待ち）
 
 起動と控えの再オープンの両方で、DDL前に全部門・廃番・CSV由来を含む旧部門接頭辞＋ハイフン＋数字のキーを検出する。「部門の旧コードを使う商品があるため、このDBを移行できません。元のDBと控えを保管してください。開発・試験用は§16の退避手順で空のDBから開始できます。元の記録を使う場合は対応する旧版で開いてください」。復元時は68の案内へ戻す。
 

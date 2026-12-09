@@ -92,7 +92,8 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 ### 日時書式規約（指摘#18対応）
 - `*_date` カラム: YYYY-MM-DD（日付のみ。例: sale_date, receiving_date, disposal_date）
-- `*_at` カラム: YYYY-MM-DDTHH:MM:SS（日時。例: created_at, updated_at, imported_at）
+- アプリが記録する日時: YYYY-MM-DDTHH:MM:SS（日時。例: created_at, updated_at, imported_at）
+- 原資料から取得する日時は原資料の精度を保つ。`csv_imports.settled_at` と `ej_records.printed_at` の書式は [POS の各表定義](db-design/pos-tables.md) に従う。
 - タイムゾーン: ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
 - settlement_dateはYYYY-MM-DD（精算日は日付単位）
 

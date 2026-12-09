@@ -5343,6 +5343,10 @@ fn test_bulk_req401_z004_moves_stock_and_recheck() {
         panic!("{:?}", result.items[0].outcome);
     };
     assert_eq!(stock_copy(&conn, "TEST-001").0, 8);
+    let detail =
+        crate::biz::csv_import_service::get_csv_import_record(&conn, imported.csv_import_id)
+            .unwrap();
+    assert_eq!(detail.settled_at.as_deref(), Some("2026-03-20T20:00"));
     let targets: Vec<&str> = imported
         .recheck_targets
         .iter()

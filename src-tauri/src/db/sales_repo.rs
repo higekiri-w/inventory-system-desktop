@@ -105,6 +105,7 @@ pub struct CsvImport {
 /// 24-io-csv-import-repo.md §14.2
 #[derive(Debug)]
 pub struct NewCsvImport {
+    pub settled_at: Option<String>,
     pub filename: String,
     pub settlement_date: String,
     pub file_hash: String,
@@ -152,6 +153,7 @@ pub struct CsvImportRecordDetailItem {
 /// 24-io-csv-import-repo.md §14.13a
 #[derive(Debug)]
 pub struct CsvImportRecordDetailCore {
+    pub settled_at: Option<String>,
     pub header: CsvImport,
     pub items: Vec<CsvImportRecordDetailItem>,
     pub movements: Vec<super::inventory_repo::MovementRecord>,
@@ -398,8 +400,8 @@ pub fn insert_csv_import(conn: &DbConnection, record: &NewCsvImport) -> Result<i
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
         "INSERT INTO csv_imports (filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at,
-             machine_no, settlement_no)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             machine_no, settlement_no, settled_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         rusqlite::params![
             record.filename,
             record.settlement_date,
@@ -411,19 +413,21 @@ pub fn insert_csv_import(conn: &DbConnection, record: &NewCsvImport) -> Result<i
             now,
             record.machine_no,
             record.settlement_no,
+            record.settled_at,
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
+const CSV_IMPORT_HEADER: &str = "id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at";
+
 /// csv_imports からIDで1件取得する
 ///
 /// 24-io-csv-import-repo.md §14.5
 pub fn find_csv_import_by_id(conn: &DbConnection, id: i64) -> Result<Option<CsvImport>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports WHERE id = ?1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports WHERE id = ?1"
+    ))?;
     let mut rows = stmt.query(rusqlite::params![id])?;
     match rows.next()? {
         Some(row) => Ok(Some(row_to_csv_import(row)?)),
@@ -438,11 +442,11 @@ pub fn find_blocking_import_by_file_hash(
     conn: &DbConnection,
     file_hash: &str,
 ) -> Result<Option<CsvImport>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports WHERE file_hash = ?1 AND status IN ('completed','completed_partial')
-         ORDER BY id DESC LIMIT 1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         WHERE file_hash = ?1 AND status IN ('completed','completed_partial')
+         ORDER BY id DESC LIMIT 1"
+    ))?;
     let mut rows = stmt.query(rusqlite::params![file_hash])?;
     match rows.next()? {
         Some(row) => Ok(Some(row_to_csv_import(row)?)),
@@ -472,11 +476,11 @@ pub fn find_imports_by_settlement_date(
     conn: &DbConnection,
     date: &str,
 ) -> Result<Vec<CsvImport>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports WHERE settlement_date = ?1 AND status IN ('completed','completed_partial')
-         ORDER BY imported_at DESC, id DESC",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         WHERE settlement_date = ?1 AND status IN ('completed','completed_partial')
+         ORDER BY imported_at DESC, id DESC"
+    ))?;
     let rows = stmt.query_map(rusqlite::params![date], row_to_csv_import)?;
     let mut imports = Vec::new();
     for row in rows {
@@ -643,10 +647,10 @@ pub fn list_csv_imports(
         conn.query_row("SELECT COUNT(*) FROM csv_imports", [], |row| row.get(0))?;
 
     let offset = (page - 1) * per_page;
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports ORDER BY imported_at DESC, id DESC LIMIT ?1 OFFSET ?2",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         ORDER BY imported_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+    ))?;
     let rows = stmt.query_map(rusqlite::params![per_page, offset], row_to_csv_import)?;
     let mut items = Vec::new();
     for row in rows {
@@ -668,7 +672,13 @@ pub fn get_csv_import_record_detail(
     conn: &DbConnection,
     import_id: i64,
 ) -> Result<CsvImportRecordDetailCore, DbError> {
-    let header = find_csv_import_by_id(conn, import_id)?.ok_or(DbError::NotFound)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER}, settled_at FROM csv_imports WHERE id = ?1"
+    ))?;
+    let mut rows = stmt.query([import_id])?;
+    let row = rows.next()?.ok_or(DbError::NotFound)?;
+    let header = row_to_csv_import(row)?;
+    let settled_at = row.get("settled_at")?;
 
     let mut item_stmt = conn.prepare(
         "SELECT sr.id, sr.product_code, p.name, d.name, p.stock_unit,
@@ -721,6 +731,7 @@ pub fn get_csv_import_record_detail(
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(CsvImportRecordDetailCore {
+        settled_at,
         header,
         items,
         movements,
@@ -1937,6 +1948,7 @@ mod tests {
     /// テスト用に csv_imports を INSERT するヘルパー
     fn seed_csv_import(conn: &DbConnection, file_hash: &str, status: &str) -> i64 {
         let record = NewCsvImport {
+            settled_at: None,
             filename: "Z004_test".to_string(),
             settlement_date: "2026-03-21".to_string(),
             file_hash: file_hash.to_string(),
@@ -4104,6 +4116,7 @@ mod tests {
             insert_csv_import(
                 &conn,
                 &NewCsvImport {
+                    settled_at: None,
                     filename: "Z004.CSV".to_string(),
                     settlement_date: "2026-03-21".to_string(),
                     file_hash: hash.to_string(),

@@ -69,6 +69,7 @@ pub fn get_csv_import_record(
     }
 
     Ok(CsvImportRecordDetail {
+        settled_at: core.settled_at,
         id: core.header.id,
         filename: core.header.filename,
         settlement_date: core.header.settlement_date,

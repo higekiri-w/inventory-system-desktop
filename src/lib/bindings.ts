@@ -597,6 +597,7 @@ export type CsvImportErrorType = "unmatched_product" | "invalid_format" | "inval
  *  docs/function-design/32-biz-csv-import-service.md §15.6a
  */
 export type CsvImportRecordDetail = {
+	settled_at: string | null,
 	id: number,
 	filename: string,
 	settlement_date: string,

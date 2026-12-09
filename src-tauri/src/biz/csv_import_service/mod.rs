@@ -177,6 +177,7 @@ pub struct CommitRequest {
 /// 精算の識別メタ（parse の時点で順 1 を通った値。確定の TX はこれで順 1〜5 を取り直す）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedSettlement {
+    pub settled_at: Option<String>,
     pub machine_no: String,
     pub settlement_no: i64,
     pub settlement_date: String,
@@ -246,6 +247,7 @@ impl CsvImportErrorType {
 /// docs/function-design/32-biz-csv-import-service.md §15.6a
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct CsvImportRecordDetail {
+    pub settled_at: Option<String>,
     pub id: i64,
     pub filename: String,
     pub settlement_date: String,

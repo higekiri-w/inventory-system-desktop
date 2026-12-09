@@ -5,7 +5,7 @@
 //! 計数を持つ全ての商品とその取込みの商品を求め直す。
 
 use crate::biz::csv_import_service::parse::{
-    check_settlement_rules, settlement_gaps, settlement_identity,
+    check_settlement_identity, check_settlement_rules, settlement_gaps,
 };
 use crate::biz::csv_import_service::{
     z004_moves_stock, CommitRequest, CsvImportErrorType, ErrorRow, ImportResult, MatchedRow,
@@ -18,7 +18,6 @@ use crate::db::product_repo;
 use crate::db::sales_repo::{self, NewCsvImport, NewCsvImportError, NewSaleRecord};
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{DbConnection, DbError};
-use crate::io::z004_parser::SettlementMetadata;
 use std::collections::BTreeMap;
 
 /// プレビュー済みデータをDBに書き込む（CMD層から受け取ったキャッシュデータを使いTX内で一括実行する）
@@ -90,15 +89,7 @@ fn execute_commit(conn: &mut DbConnection, req: &CommitRequest) -> Result<Import
     let tx = conn.transaction().map_err(DbError::from)?;
 
     // 1. 順 1〜5 を cache の精算の識別メタで取り直す（file を読み直さない）
-    settlement_identity(
-        Some(&SettlementMetadata {
-            machine_no: Some(settlement.machine_no.clone()),
-            report_kind: None,
-            settlement_no: Some(settlement.settlement_no.to_string()),
-            settled_at: None,
-        }),
-        &settlement.settlement_date,
-    )?;
+    check_settlement_identity(settlement)?;
     check_settlement_rules(&tx, settlement, &file_info.file_hash, true)?;
 
     // 2. JAN の候補と在庫連動の設定を取り直す
@@ -110,6 +101,7 @@ fn execute_commit(conn: &mut DbConnection, req: &CommitRequest) -> Result<Import
         &NewCsvImport {
             filename: file_info.filename.clone(),
             settlement_date: settlement.settlement_date.clone(),
+            settled_at: settlement.settled_at.clone(),
             file_hash: file_info.file_hash.clone(),
             total_items: 0,
             total_amount: 0,

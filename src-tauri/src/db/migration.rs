@@ -21,6 +21,7 @@ use super::schema_v17;
 use super::schema_v18;
 use super::schema_v19;
 use super::schema_v2;
+use super::schema_v20;
 use super::schema_v3;
 use super::schema_v4;
 use super::schema_v5;
@@ -143,6 +144,11 @@ fn migrations() -> Vec<Migration> {
             version: 19,
             description: "問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（D-178）",
             kind: MigrationKind::Sql(schema_v19::get_v19_wholesalers_next_year_schema()),
+        },
+        Migration {
+            version: 20,
+            description: "Z004 の精算日時",
+            kind: MigrationKind::Sql(schema_v20::SETTLED_AT),
         },
     ]
 }

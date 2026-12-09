@@ -2813,6 +2813,7 @@ mod tests {
             sales_repo::insert_csv_import(
                 &conn,
                 &sales_repo::NewCsvImport {
+                    settled_at: None,
                     filename: "Z004.CSV".to_string(),
                     settlement_date: "2026-03-21".to_string(),
                     file_hash: format!("z004-{settlement_no}"),

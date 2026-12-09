@@ -453,7 +453,7 @@ entry error / filename filter の production-only / test-only 分岐が存在し
 
 ### 71.9 lib.rs 起動シーケンスの変更
 
-起動時も22 §29の旧DB起点検査を通す。失敗で旧行を変えない。
+起動時も22 §30の旧DB起点検査を通す。失敗で旧行を変えない。
 
 **追加箇所**: `src-tauri/src/lib.rs` の `run` の setup で、DB の初期化（`prepare_database`）と操作ログの自動削除（`mnt::log_manager::cleanup_old_logs`）の後、State 管理（`app.manage`）の前に `run_startup_auto_backup` を呼ぶ
 

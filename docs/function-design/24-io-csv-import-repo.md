@@ -69,6 +69,7 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 - status: String（"completed" / "completed_partial"）
 - machine_no: String（精算の鍵。Z004 の確定だけが作る。[POS](../db-design/pos-tables.md)）
 - settlement_no: i64（同上）
+- settled_at: Option\<String\>（[POS §12](../db-design/pos-tables.md)）
 
 **NewCsvImportError構造体**:
 - csv_import_id: i64
@@ -128,6 +129,8 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 | completed_partial | rolled_back | rollback_csv_import |
 | rolled_back | （状態変更なし） | rollback は冪等 |
 
+取消でヘッダに書くのは対象 ID の status のみ（[POS §12](../db-design/pos-tables.md)）。
+
 processing 相当の中間状態は存在しない。TX 内で INSERT → totals 確定まで一括実行するため、外部から観測できる中間状態が不要。
 
 **再取込み可否表**:
@@ -150,7 +153,7 @@ fn insert_csv_import(conn: &DbConnection, record: &NewCsvImport) -> Result<i64, 
 ```
 
 **処理ステップ**:
-1. INSERT INTO csv_imports (filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at) VALUES (?, ?, ?, ?, ?, ?, ?, 現在日時)
+1. NewCsvImport の各フィールドと、現在日時を imported_at として csv_imports に INSERT する
 2. last_insert_rowid() を返す
 
 **エラーハンドリング**:
@@ -161,6 +164,7 @@ fn insert_csv_import(conn: &DbConnection, record: &NewCsvImport) -> Result<i64, 
 入力: NewCsvImport {
   filename: "Z004_260321",
   settlement_date: "2026-03-21",
+  machine_no: "0001", settlement_no: 1, settled_at: Some("2026-03-21T18:30"),
   file_hash: "a1b2c3d4...（64文字hex）",
   total_items: 45,
   total_amount: 28500,
@@ -452,6 +456,7 @@ fn list_csv_import_error_rows(conn: &DbConnection, csv_import_id: i64) -> Result
 
 **CsvImportRecordDetailCore構造体**（IO 内部型。wire DTO は BIZ-03 側 [32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6a が所有）:
 - header: CsvImport（§14.2 既存型を再利用。file_hash を含むが wire DTO には載せない）
+- settled_at: Option\<String\>（指定 ID の詳細専用）
 - items: Vec\<CsvImportRecordDetailItem\>
 - movements: Vec\<MovementRecord\>（source=None のまま）
 
@@ -463,7 +468,7 @@ fn list_csv_import_error_rows(conn: &DbConnection, csv_import_id: i64) -> Result
 - source_line_no: i64, normalized_jan: Option\<String\>, raw_name: String, raw_quantity: String, raw_amount: String, error_type: String, error_message: String
 
 **処理ステップ**（get_csv_import_record_detail）:
-1. csv_imports のヘッダを import_id で取得する。存在しない場合は DbError::NotFound
+1. 取消と共通のヘッダ列に settled_at を足し、csv_imports を import_id で取得する。存在しない場合は DbError::NotFound
 2. sale_records を csv_import_id で products / departments と JOIN し、商品名・部門名・単位を付ける。is_voided を含め、ORDER BY id ASC（取込み順）で全行返す（rolled_back 取込みの明細も表示対象のため is_voided で絞らない）
 3. inventory_movements から `reference_type='csv_import'` かつ `reference_id=import_id` かつ `is_voided=0` の行を取得する（[21-io-inventory-repo.md](21-io-inventory-repo.md) §10.2 get_receiving_record_detail と同パターン。rollback 済み取込みは movements が void 済みのため 0 件になり、rollback 状態はヘッダ status で表示する）
 4. movements の source link は BIZ 層で補完するため、IO 層では source=None のまま返す

@@ -15,6 +15,7 @@ fn test_list_csv_imports_req401_normal() {
         sales_repo::insert_csv_import(
             &conn,
             &NewCsvImport {
+                settled_at: None,
                 filename: format!("Z004_{}", i),
                 settlement_date: format!("2026-03-2{}", i),
                 file_hash: format!("hash{}", i),
@@ -67,6 +68,7 @@ fn seed_detail_import(conn: &crate::db::DbConnection, status: &str) -> i64 {
     sales_repo::insert_csv_import(
         conn,
         &NewCsvImport {
+            settled_at: None,
             filename: "Z004_synthetic.csv".to_string(),
             settlement_date: "2026-08-03".to_string(),
             file_hash: "internal-file-hash".to_string(),
@@ -160,4 +162,43 @@ fn test_get_csv_import_record_req207_movement_source() {
 
     assert_eq!(source.label, format!("CSV取込み #{import_id}"));
     assert_eq!(source.route, format!("/csv-import/records/{import_id}"));
+}
+
+#[test]
+fn test_req206_settled_at_per_import_id() {
+    // REQ-206 / REQ-207 / TRACE-D13・SPEC-STK-CNT-D7
+    use crate::biz::csv_import_service::rollback_csv_import;
+    use crate::biz::csv_import_service::test_support::{commit_bytes, layout_a_bytes_with_time};
+    let import = |conn: &mut crate::db::DbConnection, number, time| {
+        let bytes = layout_a_bytes_with_time(
+            "0001",
+            number,
+            "2026-03-21",
+            Some(time),
+            &[r#""1","4912345678901","商品A","0","0""#.into()],
+        );
+        commit_bytes(conn, bytes, "Z004.CSV").unwrap().csv_import_id
+    };
+    let check = |conn: &crate::db::DbConnection, id, time: &str, status: &str| {
+        let detail = crate::biz::csv_import_service::get_csv_import_record(conn, id).unwrap();
+        assert_eq!(detail.id, id);
+        assert_eq!(detail.settled_at.unwrap(), format!("2026-03-21T{time}"));
+        assert_eq!(detail.status.as_str(), status);
+    };
+    let (_dir, mut conn) = crate::db::test_support::setup_test_db();
+    let first = import(&mut conn, "1", "18:35");
+    let second = import(&mut conn, "2", "18:35");
+    let third = import(&mut conn, "3", "09:12");
+    assert!(first != second && second != third && first != third);
+    for (id, time) in [(first, "18:35"), (second, "18:35"), (third, "09:12")] {
+        check(&conn, id, time, "completed");
+    }
+
+    let (_dir, mut conn) = crate::db::test_support::setup_test_db();
+    let old = import(&mut conn, "1", "18:35");
+    rollback_csv_import(&mut conn, old).unwrap();
+    let new = import(&mut conn, "1", "18:36");
+    assert_ne!(old, new);
+    check(&conn, old, "18:35", "rolled_back");
+    check(&conn, new, "18:36", "completed");
 }

@@ -422,7 +422,7 @@ fn get_csv_import_record(
 ) -> Result<CsvImportRecordDetail, CmdError>
 ```
 
-**出力型**: [32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6a の CsvImportRecordDetail（movements は source 補完済み）
+**出力型**: [32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6a の CsvImportRecordDetail（必須キー `settled_at` は文字列または JSON null。movements は source 補完済み）
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得

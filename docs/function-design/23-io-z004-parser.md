@@ -2,9 +2,9 @@
 
 ### 精算の識別メタ（D-109 で実装、D-118 で用途を改めた）
 
-`parse_z004` は純関数・DB 非依存のまま、`ParseResult` に `settlement_metadata: Option<SettlementMetadata>`（machine_no / report_kind / settlement_no / settled_at、各 Option、番号は文字列）を返す（D-109 の ② で実装済み）。settled_at は POS が印字した精算日時で、取引の時刻やアプリの受領の時刻ではない。parser は精算の系列・同一性・時計の信用を認定しない。
+`parse_z004` は純関数・DB 非依存のまま、`ParseResult` に `settlement_metadata: Option<SettlementMetadata>`（machine_no / report_kind / settlement_no / settled_at、各 Option、番号は文字列）を返す（D-109 の ② で実装済み）。settled_at は §13.3 で組み立てる Z004 の精算日時。精算票との照合は [project-memory](../project-memory.md) の D-183 に従い、精算票に合わせた時刻の補正はしない。parser は精算の系列・同一性・時計の信用を認定しない。
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4、D-118）からの用途: BIZ-03 は machine_no と settlement_no（10 進の整数にした値）と精算日で、Z004 を識別し、並べ、欠けを知らせる。machine_no か settlement_no を読めない file（従来の形）は BIZ-03 が取り込まない（[32](32-biz-csv-import-service.md) の新契約。parser は今どおり受理して None を返し、拒否は BIZ の責務）。精算日時は検知（精算日と精算回数の順の食い違い）と表示にだけ使い、前後の判定に使わない。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4、D-118）からの用途: BIZ-03 は machine_no と settlement_no（10 進の整数にした値）と精算日で、Z004 を識別し、並べ、欠けを知らせる。machine_no か settlement_no を読めない file（従来の形）は BIZ-03 が取り込まない（[32](32-biz-csv-import-service.md) の新契約。parser は今どおり受理して None を返し、拒否は BIZ の責務）。順の食い違いは精算日と精算回数で検知する。精算日時は取込み詳細に表示する。
 
 - 数量・金額とも 0 の正常 JAN の行を BIZ の判定まで保持する旧 ADR（時点証拠）の要求は外した（売上と返品の相殺の判定を持たない。SPEC-STK-CNT-D11）。parser の出力の形は変えない。
 - 処理は既存のサイズ外ガード・strict decode・改行の正規化・layout / header の検出・日付 / JAN / 符号の規則を維持する。PLU の占有の読取り mode も用途を維持する（D-117）。
@@ -43,7 +43,7 @@ Z004ファイルのパース成功時の結果。行単位エラーがあって�
 - machine_no: Option\<String\>
 - report_kind: Option\<String\>
 - settlement_no: Option\<String\>
-- settled_at: Option\<String\>（POS が印字した精算日時）
+- settled_at: Option\<String\>（§13.3 の分精度の値。有効な時分がなければ None）
 
 #### ParsedRow構造体
 
@@ -116,6 +116,7 @@ fn parse_z004(raw_bytes: &[u8]) -> Result<ParseResult, Z004ParseError>
    - layout A: 従来shapeの二重条件を満たさない場合、先頭20行以内から最初のヘッダ行を走査する。ヘッダ未検出 → Err(Z004ParseError::NoSettlementDate("ヘッダ行を検出できません。ファイル形式を確認してください"))
    - layout Aヘッダ検査: CSV分割後が5フィールドで、第2フィールドに「コード」または半角カナ「ｺｰﾄﾞ」、第5フィールドに「金額」を含むこと（実ファイルのヘッダ第2フィールドは半角カナ「ｽｷｬﾆﾝｸﾞｺｰﾄﾞ」、2026-08-17 実ファイル機械抽出）。フィールド数だけでなく位置アンカー付きラベル照合を重ね、5フィールドの非ヘッダ行を排除する
    - layout Aの精算日は、ヘッダより前のメタ行群で第1フィールドに「日付」を含む行を優先する。該当行に日付がない場合のみ、メタ行群の先頭から最初の日付パターンへfallbackする
+   - IO-02 が今の規則で Z004 から取得・正規化した精算日と、「時刻」行の時分から `YYYY-MM-DDTHH:MM` を組み立てる。「時刻」行が欠落するか有効な5文字の時分を得られないときは `settled_at` だけを None とする。
    - layout Aの日付は `YYYY-MM-DD` / `YYYY-M-D` / `YYYY/M/D`（dash / slash 両区切りとも月日1〜2桁）を受理し、`YYYY-MM-DD`へゼロ埋め正規化する。日付未検出 → Err(Z004ParseError::NoSettlementDate("精算日を抽出できません。ファイル形式を確認してください"))
    - 二形状のどちらでもない入力は上記致命的エラーで安全停止し、部分結果を返さない
 7. 検出したヘッダ行をスキップ
