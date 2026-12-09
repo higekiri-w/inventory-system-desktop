@@ -53,6 +53,8 @@ struct CmdError {
 
 **kind の enum 契約（D-061）**: `CmdErrorKind` は response 専用のため `#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]` + `#[serde(rename_all = "snake_case")]` の generated enum とし、`Deserialize` は付与しない。wire 表現は従来の snake_case 文字列と 1:1 完全一致（値・分岐・error_id 相関は不変）。値は 13 個（D-118 の b1 で `stocktake_guard` を足した）: `validation` / `duplicate` / `not_found` / `internal` / `import_error` / `export_error` / `idempotency_conflict` / `stocktake_in_progress` / `stocktake_not_in_progress` / `stocktake_guard` / `restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`。frontend は bindings 由来の literal union で分岐し、`CMD_ERROR_KIND` は生成 union に対する exhaustive 検査付きの定数 map とする。独自の手動 union は持たない。
 
+①で追加する `CmdError.kind = instore_issue_wait` は30 §4.3の発番待ちを表し、登録とCSV準備で共用する。同一JAN候補の確認は `duplicate` で`field=jan_code` と候補の `{product_code, name}` の配列を渡す。利用者が見た候補のキー集合を登録要求に載せる（30 §4.2）。
+
 **エラーID契約（CMD-ERR-D1）**: raw な失敗詳細を wire に載せず診断ログ側にのみ記録する kind（`internal` と `restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は、生成時に `error_id`（形式 `E-<YYYYMMDD-HHMMSS>-<4hex>`。chrono ローカル時刻 + uuid v4 短縮、新規依存なし）を発行し、response と `tracing::error!` の両方に同一値を載せる。利用者は画面に表示された error_id と診断ログ（[70-mnt-diagnostic-log.md](70-mnt-diagnostic-log.md)）の同一 error_id で事象を突合できる。日次ローテーションのログファイル特定を助けるため時刻併記形式とする。他の kind は None。
 
 **internal の sanitize 契約（CMD-ERR-D2）**: `CmdError::internal(user_message, detail)` は
@@ -304,7 +306,7 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・commit_import
 
-`prepare_instore_code_csv` は取込対象の全行と対象外行の外部番号を受ける。30 §4.8の準備処理が同 §4.3に従って全入力とDBの既知の占有を照合し、取込対象行だけの番号入りCSVを返す。発番待ちの結果は30 §4.3に従う。previewは読取り専用。任意の「店内コード」列を文字列として保ち、commitは選択した上書き・割当を再照合する。
+`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。成功時は `{app_data}/product-csv/` に自動保存した写しを特定できるファイル名を返す。60はその写しを直ちに読取り専用previewで開く。保存済み一覧は同フォルダの写しを新しい順に返し、選択行の「USB などへ書き出す」は同じバイト列を選んだ外部の保存先へ写す。発番待ちは§5.3の識別値で返す。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
 

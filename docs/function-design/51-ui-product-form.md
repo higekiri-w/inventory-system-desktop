@@ -43,7 +43,7 @@
 | REQ-101 / REQ-102 | UI-01b-D15 | create、update、廃番化・復帰の成功時 invalidation は [D-052](../decision-log.md) C1/C2 と `src/lib/invalidation-contract.ts` を正本とし、form 内に query key 集合を列挙しない。 | 商品・在庫・PLU・棚卸し consumer への追随を mutation 単位の SSOT で保証し、page と設計書の二重管理を避ける。 |
 | REQ-101 / REQ-402 | UI-01b-D16 | create の JAN 欄は全角数字を半角へ正規化する。適用点は composition 中でない onChange（キー入力・paste を含む全経路）と onCompositionEnd の確定値の 2 点。値全体が数字（半角/全角）の場合のみ写像し、混在値は無変換、composition 中は不加工。NFKC・trim 変更・記号/かな変換・チェックディジット補正は行わない。util は `normalizeComposedDigits` / `isComposedDigitsOnly` の既存実装を import 流用し、複製・挙動変更を禁止する。 | 日本語 IME 下のスキャナ/手入力・paste で全角数字が残ると保存 validation（UI-01b-D17）と PLU 提案（UI-01b-D18）が誤動作する（PR #65 初回 L3 の IME blocker 起源）。catalog ⑮ SPEC-SUGGEST-D11/D12 と同一写像で挙動を揃える。JAN 欄専用の別実装は D11 と drift するため不採用。 |
 | REQ-101 | UI-01b-D17 | create 保存時、jan_code 非 null なら「trim -> UI-01b-D16 と同一写像の全角→半角正規化 -> 検証」の順で適用し、正規化後の値が ASCII 数字 8 桁または 13 桁かつモジュラス 10 チェックディジット整合であることを必須とする。保存値は正規化後の値とする。この pipeline は frontend（`src/features/products/lib/jan-code.ts` 新設 + `product-form-request.ts`）が実行し、BIZ（BIZ-01-D1）は正規化後 wire 値を検証のみ行い再正規化しない。ISBN-10 は許容しない（本は 13 桁 JAN〈EAN-13/ISBN-13〉で登録 = owner 裁定 2026-08-11）。 | 手入力 typo・読み違いの防御（実バーコードはチェックディジット整合が保証される）。warn-only は防御にならず不採用。元JANは任意。 |
-| REQ-402 | UI-01b-D18 | 新規は正規化後の元JANがあり販売番号が有効ならオン（共有元JANの品も含む）、元JANがなければオフを提案する。利用者が選んだ値を優先する。 | 30 BIZ-01-D2、D-189。 |
+| REQ-402 | UI-01b-D18 | 通常の新規は正規化後の元JANがあり販売番号が有効ならオン（共有元JANの品も含む）、元JANがなければオフを提案する。利用者が選んだ値を優先する。 | 30 BIZ-01-D2、D-189。 |
 | REQ-402 / D-117 | UI-01b-D19 | edit mode は memory No.（「レジメモリNo.」）を表示しない（D-117 (5) で撤去）。廃番解除は `plu_target` を自動復帰させず、必要なら利用者が明示して再対象化する（再対象化すると前と同じ PLU の枠を使う）。 | 店主が番号を見る場面が無い（売上は JAN で商品へたどる）。廃番解除だけで意図せずレジ再登録されることを防ぐ。 |
 | REQ-102 / SPEC-PRV-D9 | UI-01b-D20 | edit mode に第 5 セクション「価格履歴」を置き、直近 10 件を表示する。「すべて表示」は limit 100 で再取得し、create mode ではセクション自体を出さない。空は「価格履歴はまだありません」、取得中は「読み込み中…」、取得失敗は inline error と「再試行」を表示する。 | 過去の価格を商品修正の文脈で確認し、紙の前年リスト参照を置き換える。price_history に契機カラムがないため変更契機の列は表示しない。 |
 | REQ-106 / SPEC-PRV-D6 | UI-01b-D21 | 「分類と取引先」セクションの取引先ピッカー dialog（DSR-24）内に「新しい取引先を追加」導線を置く。name は trim、空文字を拒否し、同名は既存行を返したうえで complete master data を再取得する。 | `suppliers` はメーカー/ブランドを漸進補完する。改名・統合は UI-15（[78-ui-supplier-management.md](78-ui-supplier-management.md)）で扱う。約 80 社の事前一括投入は扱わない。 |
@@ -129,8 +129,12 @@ UI-01b は以下の generated binding を使用する。
    - JAN 欄の全角数字は UI-01b-D16 に従い半角へ正規化する（composition 中でない onChange と onCompositionEnd の 2 点で適用、paste 経由を含む。composition 中は不加工）。
 3. 必須項目を入力する。
 4. 長さの単位（`m`）に変えた場合、`pos_stock_sync=false` を提案する。個数の単位に変えた場合は既定の `true` を復元する。自動提案は `onPosStockSyncSuggest`（touched を立てない）経路を使い、利用者の checkbox 操作（touched を立てる `onPosStockSyncChange`）と区別する。利用者が toggle を触った後（touched=true）はどちらの単位変更でも提案を発火しない。
-4b. 「レジにバーコード登録する」の初期値は UI-01b-D18 に従う。元JANのない品に店内コードが付いてもオンにせず、利用者が操作した後はその値を保つ。
-5. 初回登録前に再送キーを用意して40に渡す。応答喪失の再送は同じキー・内容で行う。通常の群追加の確認はUI-01b-D26に従う。
+4b. 通常の新規登録では UI-01b-D18 の初期値を使う。復元後の再登録では毎回、次の二択を未選択で開き、選ぶまで保存できない（TD-1259）。
+
+    - 「次の書き出しでレジの品名と売価を更新する」を選ぶと、PLU書出しに未反映として現れ、次回は同じ販売番号の枠を現在の値で更新する（33 §16.4 手順4）。
+    - 「アプリにだけ登録し直す」を選ぶと、以前のレジ登録が残り、以後アプリで売価を変更してもレジには届かない。
+
+5. 初回登録前に再送キーを用意して40に渡す。応答喪失の再送は同じキー・内容で行い、成功後の次の登録には新しいキーを使う。通常の群追加の確認はUI-01b-D26に従う。
 6. 成功時は保存された `product_code` を含む成功 toast（`toast.success`、`id: "product-save-success"`、`duration: 5000`）を navigate より前に発火し、UI-01b-D2の戻り先へ遷移する。通常の登録では許可された `returnTo` または `/products` へ戻る（UI-01b-D14）。
 
 ### Edit

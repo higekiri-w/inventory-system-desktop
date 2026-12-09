@@ -69,11 +69,11 @@ src/
 
 ## 60.3 State Machine
 
-「番号入りCSVを準備」で原本を上書きせず写しを保存。元表へ文字列で戻し、予行と本番に同じ写しを使う。発番待ちは51と同じ案内。戻る・再準備で既発行番号を変えない。
+「番号入りCSVを準備」は `{app_data}/product-csv/`（`images/`・`pos-sources/` と同階層）へ自動保存し、そのまま写しの読取り専用previewへ進む。保存先・写しの選び直しは不要。取込み画面には作成した写しを新しい順に並べ、選んだ行の写しを再確認できる。店のPCに運ぶときはその行の「USB などへ書き出す」を使う（TD-1262・TD-1263）。戻る・再準備でも番号を保ち、発番待ちは51と同じ案内にする。
 
 | State | 意味 | 主な表示 | 次の action |
 |---|---|---|---|
-| `idle` | ファイル未選択 | ドロップゾーン、CSV列の説明、注意文 | `file_selected` |
+| `idle` | ファイル未選択 | ドロップゾーン、CSV列の説明、注意文、作成した番号入りCSVの一覧 | `file_selected` |
 | `previewing` | CSV を backend で preview 中 | spinner + 「CSVを確認しています」 | `preview_succeeded` / `preview_failed` |
 | `preview` | preview 表示中 | 件数サマリ、エラー行、重複行、取込ボタン | `toggle_overwrite` / `commit_requested` / `reset` |
 | `committing` | commit 実行中 | 操作 disabled、spinner + 「取り込んでいます」 | `commit_succeeded` / `commit_failed` |
@@ -100,7 +100,7 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 
 ## 60.4 Command / DTO Contract
 
-「番号入りCSVを準備」では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。保存した写しを読取り専用previewで開き、キー・元JAN・店内コード・連動を照合する。
+「番号入りCSVを準備」では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。40 §5.4が返したファイル名の写しを直ちに読取り専用previewで開き、キー・元JAN・店内コード・連動を照合する。
 
 UI-01c 実装 PR では以下を generated binding に出す。
 
