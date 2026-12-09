@@ -193,6 +193,7 @@
     TEXT imported_at "NOT NULL"
     TEXT machine_no "v11; CHECK NOT NULL and not empty"
     INTEGER settlement_no "v11; CHECK NOT NULL and >= 0"
+    TEXT settled_at "v20; nullable; YYYY-MM-DDTHH:MM"
   }
 
   csv_import_errors {
