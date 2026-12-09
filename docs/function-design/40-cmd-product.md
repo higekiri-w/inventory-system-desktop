@@ -82,7 +82,7 @@ CMD層は薄いラッパー。型変換→BIZ呼び出し→エラー正規化�
 fn create_product(state: State<AppState>, req: ProductCreateRequest) -> Result<ProductCreateResult, CmdError>
 ```
 
-番号決定前の idempotency_key と別品追加の確認を受け、既存品を含む結果を返す。発番待ちの結果は30 §4.3に従う。
+30 §4.2の登録要求（復元後の再登録を含む）を渡し、既存品を含む結果を返す。発番待ちの結果は30 §4.3に従う。
 
 **処理ステップ**:
 1. state.db.lock() で接続を取得

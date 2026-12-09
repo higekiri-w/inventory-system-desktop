@@ -125,12 +125,12 @@ UI-01b は以下の generated binding を使用する。
 
 1. departments / suppliers を取得する。
 2. 商品コード欄:
-   - 元JANはあれば入力する。JAN無しの品は「保存時に店内コードを発行」と表示する。
+   - 元JANはあれば入力する。68 §68.4「この番号で登録し直す」から開いた場合は、渡された商品キーと店内コードを読取専用で表示し、保存時に30 §4.2の再登録要求として渡す。通常の新規登録でJAN無しの品は「保存時に店内コードを発行」と表示する。
    - JAN 欄の全角数字は UI-01b-D16 に従い半角へ正規化する（composition 中でない onChange と onCompositionEnd の 2 点で適用、paste 経由を含む。composition 中は不加工）。
 3. 必須項目を入力する。
 4. 長さの単位（`m`）に変えた場合、`pos_stock_sync=false` を提案する。個数の単位に変えた場合は既定の `true` を復元する。自動提案は `onPosStockSyncSuggest`（touched を立てない）経路を使い、利用者の checkbox 操作（touched を立てる `onPosStockSyncChange`）と区別する。利用者が toggle を触った後（touched=true）はどちらの単位変更でも提案を発火しない。
 4b. PLU対象の提案はUI-01b-D18。
-5. 初回登録前に再送キーを用意して40に渡す。応答喪失の再送は同じキー・内容とし、既存品または別商品をUI-01b-D26で選ぶ。
+5. 初回登録前に再送キーを用意して40に渡す。応答喪失の再送は同じキー・内容で行う。通常の群追加の確認はUI-01b-D26に従う。
 6. 成功時は保存された `product_code` を含む成功 toast（`toast.success`、`id: "product-save-success"`、`duration: 5000`）を navigate より前に発火し、safe な `returnTo` または `/products` へ遷移する。safe な `returnTo` は `/products` 一覧 route とその search params のみ（UI-01b-D14）。
 
 ### Edit
