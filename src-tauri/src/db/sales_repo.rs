@@ -442,11 +442,11 @@ pub fn find_blocking_import_by_file_hash(
     conn: &DbConnection,
     file_hash: &str,
 ) -> Result<Option<CsvImport>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports WHERE file_hash = ?1 AND status IN ('completed','completed_partial')
-         ORDER BY id DESC LIMIT 1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         WHERE file_hash = ?1 AND status IN ('completed','completed_partial')
+         ORDER BY id DESC LIMIT 1"
+    ))?;
     let mut rows = stmt.query(rusqlite::params![file_hash])?;
     match rows.next()? {
         Some(row) => Ok(Some(row_to_csv_import(row)?)),
@@ -476,11 +476,11 @@ pub fn find_imports_by_settlement_date(
     conn: &DbConnection,
     date: &str,
 ) -> Result<Vec<CsvImport>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports WHERE settlement_date = ?1 AND status IN ('completed','completed_partial')
-         ORDER BY imported_at DESC, id DESC",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         WHERE settlement_date = ?1 AND status IN ('completed','completed_partial')
+         ORDER BY imported_at DESC, id DESC"
+    ))?;
     let rows = stmt.query_map(rusqlite::params![date], row_to_csv_import)?;
     let mut imports = Vec::new();
     for row in rows {
@@ -647,10 +647,10 @@ pub fn list_csv_imports(
         conn.query_row("SELECT COUNT(*) FROM csv_imports", [], |row| row.get(0))?;
 
     let offset = (page - 1) * per_page;
-    let mut stmt = conn.prepare(
-        "SELECT id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at
-         FROM csv_imports ORDER BY imported_at DESC, id DESC LIMIT ?1 OFFSET ?2",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CSV_IMPORT_HEADER} FROM csv_imports
+         ORDER BY imported_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+    ))?;
     let rows = stmt.query_map(rusqlite::params![per_page, offset], row_to_csv_import)?;
     let mut items = Vec::new();
     for row in rows {

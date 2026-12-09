@@ -7,6 +7,7 @@ use crate::biz::csv_import_service::{
 use crate::biz::unit_amount::{stock_unit_kind, StockUnitKind};
 use crate::biz::BizError;
 use crate::constants;
+use crate::db::plu_slot_repo::parse_settlement_no;
 use crate::db::product_repo;
 use crate::db::sales_repo::{self, CsvImportStatus};
 use crate::db::system_repo::{self, NewOperationLog};
@@ -24,6 +25,7 @@ fn invalid_settlement() -> BizError {
     )
 }
 
+/// 順 1（32 の表）。preview と確定の TX の両方が呼ぶ
 pub(super) fn check_settlement_identity(settlement: &CachedSettlement) -> Result<(), BizError> {
     if settlement.machine_no.is_empty()
         || !(0..=MAX_SETTLEMENT_NO).contains(&settlement.settlement_no)
@@ -38,18 +40,24 @@ fn settlement_identity(
     settlement_date: &str,
 ) -> Result<CachedSettlement, BizError> {
     let metadata = metadata.ok_or_else(invalid_settlement)?;
-    let raw = metadata
-        .settlement_no
-        .as_deref()
-        .ok_or_else(invalid_settlement)?;
-    if !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid_settlement());
-    }
     let settlement = CachedSettlement {
         machine_no: metadata.machine_no.clone().ok_or_else(invalid_settlement)?,
-        settlement_no: raw.parse().map_err(|_| invalid_settlement())?,
+        settlement_no: metadata
+            .settlement_no
+            .as_deref()
+            .and_then(parse_settlement_no)
+            .ok_or_else(invalid_settlement)?,
         settlement_date: settlement_date.to_owned(),
-        settled_at: metadata.settled_at.clone(),
+        settled_at: metadata
+            .settled_at
+            .as_ref()
+            .filter(|value| {
+                matches!(
+                    value.as_bytes(),
+                    [.., b'T', h1, h2, b':', m1, m2] if [h1, h2, m1, m2].into_iter().all(u8::is_ascii_digit)
+                )
+            })
+            .cloned(),
     };
     check_settlement_identity(&settlement)?;
     Ok(settlement)

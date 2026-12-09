@@ -211,7 +211,7 @@ fn parse_and_validate(
    c. parse_result.parse_errors を ErrorRow にマージ
       - ParseErrorType → error_type 文字列変換: InvalidFormat → "invalid_format", InvalidJan → "invalid_jan", InvalidNumber → "invalid_number"。商品コードの無い枠の売上（PLU の登録を消した枠、コードを持たない通常 PLU。SPEC-Z4A-D8）も IO-02 の InvalidJan として届き、"invalid_jan" の ErrorRow になる。取込みは completed_partial になり、文言で見分ける（新しい種別を足さない理由は 23 §13.4.2）
       - Option→String 変換規約: ParseError.raw_name/raw_quantity/raw_amount が None の場合、空文字列に変換する。None は error_type が invalid_format の場合にのみ発生する（フィールド分割前のエラーで値が取得できなかった）。Z004のフィールドは実運用で空文字にならないため、空文字はパース前エラーと判別可能。DB保存（csv_import_errors）は空文字のまま、UI表示時に error_type が invalid_format なら「(不明)」等に置換する
-   d. 正常な行が全て 0 の file（matched_rows も error_rows も空）は拒まず、精算の識別メタだけを持つ取込みとして preview へ進む（上の「確定」）
+   d. 正常な行が全て 0 の file（matched_rows も error_rows も空）は、明細のない取込みとして preview へ進む。表示用の精算日時も保持する（保存するヘッダは §15.4）。
 5. **Stage 3: Preview**
    a. 上の表の順 2〜5 を順に検査する（順 3 は file_hash の重複: sales_repo::find_blocking_import_by_file_hash → Some → BizError::ImportError("このファイルは取込み済みです（取込みID: {id}、取込み日: {imported_at}）")）。確定の TX と同じ 1 つの関数を使う
    b. 知らせ（欠けの区間、精算日が今日より後）。今日は CMD が渡す PC の今日。精算の識別メタを `ParseValidateResult.settlement` で返す（CMD 層が `CachedPreview.settlement` に保持する）
@@ -290,7 +290,7 @@ fn commit_csv_import(
 **処理ステップ**（`csv_import_service/commit.rs`。上の「確定（commit）」の契約の手順）:
 
 1. **TX開始**（conn.transaction()。RAII Drop で自動 ROLLBACK）
-2. **順 1〜5 の取り直し**: cache の `settlement`（精算の識別メタ）で上の表の検査をやり直す（file を読み直さない。順 3 は file_hash の TX 内再チェックで TOCTOU を防ぐ）。当たれば何も書かずに `ImportError`
+2. **順 1〜5 の取り直し**: cache の `settlement` で「精算の識別と並び」の表の検査をやり直す（file を読み直さない。順 3 は file_hash の TX 内再チェックで TOCTOU を防ぐ）。拒否条件に当たれば何も書かず、その順に定めたエラーを返す。
 3. **JAN の候補と連動の設定の取り直し**: cache の `normalized_jan` で候補を引き直し、候補が無い・先頭の商品が違う・共有 JAN かどうかが違う・未登録だった行に候補ができた、のどれかなら何も書かずに `ImportError`（「商品の登録が読み込みの後に変わりました。ファイルを選び直してください」）。在庫連動は行ごとに取り直す（共有 JAN の行は在庫連動の外）
 4. **csv_imports の INSERT**（cache の settled_at と精算の鍵 `machine_no`・`settlement_no` 付き。集計値は仮の 0）
 5. **売上と movement**: 各行の `sale_records` を `stock_linked`（取込みのときの連動）付きで書く。在庫連動で数量 ≠ 0 の行は movement（`movement_type = sale_auto`、`quantity = -row.quantity`〈INV-1〉、`business_date = settlement_date`、`settlement_no`、仮の `stock_after` = 今の写し）を `insert_movement` で書く（行ごとに `apply_stock_change` を呼ばない。[31](31-biz-inventory-service.md)）
