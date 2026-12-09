@@ -116,6 +116,8 @@ let result = biz::some_function(&mut conn, ...);
 
 #### parse_and_validate_csv
 
+previewに元JAN・物理行・数量・金額と候補のキー／品名／店内番号を返す。単独・共有0/0には回答を求めない。
+
 **関数要求**: Z004ファイルを受け取り、BIZ-03のparse_and_validateを呼び出してプレビューデータを返す
 
 **シグネチャ（Tauriコマンド）**:
@@ -204,6 +206,8 @@ struct ParseAndValidateResponse {
 
 #### commit_csv_import
 
+tokenと行別回答の配列を受け、個々に `{line_no, product_code}` または `{line_no, undecidable: true}` を32 §15.4へ渡す。未解決行なしの従来入力は空回答。番号は文字列。
+
 **関数要求**: プレビュー済みデータの取込みを確定する。preview_tokenでキャッシュを復元してBIZ-03のcommitを実行する
 
 **シグネチャ（Tauriコマンド）**:
@@ -212,12 +216,14 @@ struct ParseAndValidateResponse {
 fn commit_csv_import(
     state: State<AppState>,
     preview_token: String,
+    answers: Vec<RowAnswer>, // 省略時は空
 ) -> Result<ImportResult, CmdError>
 ```
 
 **入力型**:
 ```
 preview_token: String       // parse_and_validate_csvが返したトークン
+answers: Vec<RowAnswer>     // 未解決の物理行ごとに1回答
 ```
 
 **出力型**:
@@ -241,7 +247,7 @@ struct ImportResult {
 3. キャッシュミス（不存在/追い出し/再起動） → CmdError { kind: "import_error", message: "プレビューが見つかりません。再度ファイルを選択してください" }
    - 有効期限切れ（created_at.elapsed() > 30分） → cache.remove → CmdError { kind: "import_error", message: "プレビューの有効期限が切れました（30分）。再度ファイルを選択してください" }
 4. state.db.lock() でDB接続を取得
-5. CommitRequest { cached_data, today: PC の今日 } を構築（preview_tokenの検証・cache対応確認はCMD層で完了し、BIZ requestへ重複保持しない。BIZ-03-D1）
+5. tokenで取得した元行・候補とその行別回答、PCの今日をCommitRequestに渡す。数量・金額・候補を利用者の入力から復元しない。
 6. biz::csv_import_service::commit_csv_import(&mut conn, req) を呼ぶ（BIZ実行中はcache lockなし）
 7. Ok → state.preview_cache.lock() → キャッシュからtoken削除 → ImportResult を返す
 8. Err(BizError) → CmdError に変換して返す。拒否・失敗ではキャッシュを保持する（token を消すのは手順 7 の成功のときだけ。message の文字列で分岐しない。preview の後に状況が変わった拒否は、同じ token で確定し直しても同じ拒否になり、30 分の期限で消える）
@@ -458,6 +464,8 @@ preview キャッシュ・idempotency・operation log 記録には関与しな�
 
 #### prepare_plu_export
 
+prepare と list_plu_dirty は対象品別行と条件付き元JAN代表行を区別する。発番待ち・PLU待ち・番号別割当不一致を返す。prepareは同じ中身でも毎回新しい export_id を返す。
+
 **関数要求**: CV17 1.1.1向けPLUタブ区切りテキストを生成して返す。フロントエンドが保存先を選び、保存する。prepare は slot 予約を 1 transaction で永続化するが、商品を反映済みにはしない（CMD-08-D3 / SPEC-PLS-D3〜D5）
 
 **シグネチャ（Tauriコマンド）**:
@@ -482,14 +490,17 @@ struct PluExportPrepareResponse {
     suggested_filename: String,      // PluFileOutput.suggested_filename（例: PLU_20260408.txt）
     content_type: String,            // PluFileOutput.content_type
     encoding: String,                // PluFileOutput.encoding
-    count: usize,                    // 書出し行数（dedup 後）
-    target_product_codes: Vec<String>,  // confirm対象。dedup 群の全メンバーを含むため count と長さが一致しないことがある（D-028）
+    export_id: String,
+    count: usize, // 個別行と条件付き元JAN行の合計
+    target_product_codes: Vec<String>,
     prepared_rows: Vec<PluPreparedRow>, // memory_no、exact product set、照合の値（BIZ の型をそのまま wire に出す）
     excluded: Vec<PluExcludedProductResponse>,  // 要修正一覧（D-028）
 }
 
 struct PluPreparedRow {
     memory_no: i64,
+    scanning_code: String,
+    row_kind: PluRowKind, // 個別行または条件付き元JAN行
     target_product_codes: Vec<String>,
     content_hash: String, // 照合の値（33 §16.2・§16.5。IO-04 が file に書いたこの行の全 11 列の CP932 の byte 列の SHA-256、hex）
 }
@@ -505,7 +516,7 @@ struct PluExcludedProductResponse {
     jan_code: Option<String>,
     name: String,
     memory_no: Option<i64>, // 既存 slot がある要修正行だけ Some。slot は維持し非出力
-    reason: String,  // "missing_jan" | "invalid_jan_format" | "invalid_check_digit" | "group_price_mismatch" | "no_free_slot"
+    reason: PluExcludedReason, // 33 §16.2の理由値
                      // BIZのPluExcludedReason列挙型をsnake_case文字列で表現。日本語文言への変換はUI側（67-ui excluded reasons 参照）
 }
 ```
@@ -518,7 +529,7 @@ struct PluExcludedProductResponse {
 2. state.db.lock() でDB接続を取得
 3. PluExportPrepareRequest { mode: export_mode } を構築
 4. biz::plu_export_service::prepare_plu_export(&mut conn, req) を呼ぶ（slot 予約 TX を BIZ-04 が所有）
-   - 一度も照合していなければ `register_snapshot_required`。JAN不備、同一JAN価格不一致、空きなしは BizError にならず `excluded`（要修正リスト）として Ok で返る。固定件数との比較は行わない
+   - 一度も照合していなければ `register_snapshot_required`。番号不備、復元後の割当不一致、空きなしは BizError にならず `excluded`（要修正リスト）として Ok で返る。固定件数との比較は行わない
 5. Ok → PluExportPreparedResult を PluExportPrepareResponse に変換（bytes → base64エンコード）して返す
 6. Err(BizError) → CmdError に変換して返す
 
@@ -538,12 +549,11 @@ struct PluExcludedProductResponse {
   "suggested_filename": "PLU_20260408.txt",
   "content_type": "text/tab-separated-values",
   "encoding": "CP932",
-  "count": 42,
-  "target_product_codes": ["4976383262108", "HZ-0099"],
-  "excluded": [
-    { "product_code": "BT-0012", "jan_code": null, "name": "JANなし商品", "reason": "missing_jan" }
-  ],
-    "prepared_rows": []
+  "export_id": "synthetic-export",
+  "count": 1,
+  "target_product_codes": ["12345670"],
+  "excluded": [],
+  "prepared_rows": [{"memory_no":217,"scanning_code":"12345670","row_kind":"product","target_product_codes":["12345670"],"content_hash":"（照合値）"}]
 }
 ```
 ※ bytes_base64 はCP932バイト列のbase64エンコード。フロントエンド側でbase64デコードし、native save dialogで選んだ保存先に書き込む。CV17 1.1.1 の import dialog では `.txt` を既定拡張子として扱う。
@@ -552,13 +562,17 @@ struct PluExcludedProductResponse {
 
 #### confirm_plu_export_saved
 
-**関数要求**: PLUファイル保存後に、フロントエンドが保持するprepare時の対象商品コードだけを書出し済みにする
+保存した export_id、準備行と両方を照会した群（色別行一致・元JAN未登録）を受け、33 §16.5のTXで照合した群別結果を返す。
+
+**関数要求**: 今回保存した行と群別の照会を33 §16.5で再検証し、条件を満たす商品だけ反映済みにする。
 
 **シグネチャ（Tauriコマンド）**:
 ```
 #[tauri::command]
 fn confirm_plu_export_saved(
     state: State<AppState>,
+    export_id: String,
+    confirmed_groups: Vec<String>, // 色別行一致と元JAN未登録を照会した元JAN
     product_codes: Vec<String>,
     prepared_rows: Vec<PluPreparedRow>,
 ) -> Result<PluExportConfirmResponse, CmdError>
@@ -566,6 +580,7 @@ fn confirm_plu_export_saved(
 
 **入力型**:
 ```
+export_id: String、confirmed_groups: Vec<String>
 product_codes: Vec<String>   // prepare_plu_exportが返したtarget_product_codes
 prepared_rows: Vec<PluPreparedRow> // prepare が返した exact memory_no / product set / 照合の値
 ```
@@ -574,6 +589,7 @@ prepared_rows: Vec<PluPreparedRow> // prepare が返した exact memory_no / pro
 ```
 struct PluExportConfirmResponse {
     updated_count: usize,            // 未反映から外した商品の数
+    groups: Vec<PluGroupConfirmResult>, // 33 §16.2の型をそのまま返す。結果と理由の判定は同 §16.5
     confirmed_at: String,
     remaining_products: Vec<PluRemainingProduct>, // 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）。UI がその場で名指しして、理由ごとの文で知らせる（67 §67.9）
 }
@@ -587,7 +603,7 @@ struct PluRemainingProduct {
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
-2. PluExportConfirmRequest { product_codes, prepared_rows } を構築
+2. export_id・product_codes・prepared_rows・confirmed_groups を PluExportConfirmRequest に渡す。
 3. biz::plu_export_service::confirm_plu_export_saved(&mut conn, req) を呼ぶ
 4. Ok → PluExportConfirmResponse に変換して返す
 5. Err(BizError) → CmdError に変換して返す
@@ -634,7 +650,7 @@ fn list_plu_dirty(
 
 **出力型**:
 ```
-// ProductResponseは既存のCMD-01で使用している商品レスポンス型
+// 商品ごとに現在の元JAN・店内コード・販売番号と、該当するときだけ元JAN行の番号を返す。
 Vec<ProductResponse>
 ```
 
@@ -664,8 +680,10 @@ Vec<ProductResponse>
     "plu_exported_at": null
   },
   {
-    "product_code": "HZ-0099",
+    "product_code": "2401000010019",
     "jan_code": null,
+    "instore_code": "2401000010019",
+    "scanning_code": "2401000010019",
     "name": "ヘアゴム花柄 ピンク",
     "department_id": 2,
     "department_name": "ヘア雑貨",
@@ -679,6 +697,10 @@ Vec<ProductResponse>
 ```
 
 ---
+
+#### get_instore_barcodes(product_codes)
+
+指定キーを読取り、照合済みの品名・元JAN・店内コードと印刷対象外の品・理由を返す。採番や書込みをしない。
 
 ### 17.7 非目的
 

@@ -24,7 +24,7 @@
 | REQ-204 / CMD-05 | UI-05-D2 | UI は generated `commands.createDisposal(req)` / `commands.listDisposals(page, perPage, dateFrom, dateTo)` のみを使う。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`DisposalCreateRequest` / `DisposalItemInput` / `DisposalCreateResult` / `DisposalRecordSummary` を generated binding に出す。 | `disposal_cmd` は runtime `generate_handler!` には存在するが、現状 `collect_commands!` / `bindings.ts` にはない。`typedInvoke` fallback は退役済みなので ad hoc invoke は採用しない。 |
 | REQ-204 / type | UI-05-D3 | 明細ごとに種別 `"disposal"`（廃棄）/ `"damage"`（破損）/ `"other"`（その他）を選ぶ。既定は `"damage"`、UI 表示は日本語のみとする。 | 店頭でよく起きる作業は破損・汚損のロス記録と考えられる。1伝票内に廃棄と破損が混在する可能性があるため、種別はヘッダではなく行単位にする。 |
 | REQ-204 / reason | UI-05-D4 | 理由は明細ごとに必須入力とする。 | backend の `create_disposal` は空理由を拒否する。理由はあとでロス原因を確認する主要情報なので、ヘッダ備考にはまとめない。 |
-| REQ-204 / product add | UI-05-D5 | 商品追加欄は商品コード / JAN / 商品名を同じ入力で扱い、Enter で `commands.searchProducts` を実行する。1件なら明細へ追加、複数件なら候補リストから選ぶ、0件なら商品登録への導線を出す。 | UI-02/03/04 と同じ scan-like flow にして学習コストを下げる。未登録商品作成は `/products/new` へ逃がし、廃棄画面内で master mutation をしない。 |
+| REQ-204 / product add | UI-05-D5 | 商品追加欄は商品コード / 元JAN / 店内コード / 商品名を同じ入力で扱い、Enter で `commands.searchProducts` を実行する。1件なら明細へ追加、複数件なら候補リストから選ぶ、0件なら商品登録への導線を出す。 | UI-02/03/04 と同じ scan-like flow にして学習コストを下げる。未登録商品作成は `/products/new` へ逃がし、廃棄画面内で master mutation をしない。 |
 | REQ-204 / scanner | UI-05-D6 | バーコードスキャナは HID キーボードとして商品追加欄へ入力される前提にする。初回実装はグローバルスキャン検知を置かず、フォーカス中の入力欄 + Enter で追加し、追加後は商品追加欄へフォーカスを戻す。 | UI-02/03/04 と同じ方針。グローバル検知は全画面 UX への影響が大きく別 Design Phase。 |
 | REQ-204 / rows | UI-05-D7 | 明細の一意性は `product_code + disposal_type + reason` とし、同じ組み合わせを再追加した場合は数量を +1 する。 | 同じ商品でも「破損」と「期限切れ」など理由が異なるロスは別明細として残す必要がある。product_code だけで統合すると理由の粒度が失われる。 |
 | REQ-204 / validation | UI-05-D8 | 数量は `> 0`（個数の商品は整数、`m` の商品は m で小数 2 桁まで受けて cm に直す。上限は `9999999`）、原価は小数 2 桁までの円 `>= 0`（上限は `999999.99`。送る値は 1/100 円の `cost_price_centi`。`決定（owner、D-113 J2）`、SPEC-UNIT-D5。error の文は `原価は0以上で、小数は2桁までで入力してください`、欄は `inputMode="decimal"`・`step="0.01"`）、廃棄日は必須、種別は `"disposal"` / `"damage"` / `"other"`、理由は空白不可として command 前に frontend で止める。BIZ-02 は同じ validation を最終防御として持つ。保存の後の結果の欄のロス原価合計は TS の twin で TD-023 の丸め（原価は 1/100 円のまま `BigInt` で掛け、原価の形式の誤りと上限越えの行は 0 として数える。共通規則 (c)）、保存した記録は BIZ が返す値（[共通規則](10-common-rules.md) SPEC-UNIT-D3・D5・D6・D9）。候補の一覧の原価は SPEC-UNIT-D5 の formatter（`¥83.33`）。候補の一覧と明細の原価は税抜（D-128 (1)）で、どちらも列の見出しは `原価（税抜）`、明細の欄の名は `<商品コード> の原価（税抜）`（商品フォームの原価の label〈[51](51-ui-product-form.md) UI-01b-D22〉の書き方）。 | operator-facing form では保存前に日本語 field error を出す。generated command は UI 以外からも呼べるため、業務不変条件は BIZ に置く。 |
@@ -114,7 +114,7 @@ UI-05 実装 PR では以下を generated binding に出す。
 
 - PageHeader title は `廃棄・破損`、subtitle は販売ではない理由で在庫を減らし、ロス理由と原価を残す作業であることを短く示す。
 - ヘッダは `廃棄日`（既定は今日）のみを置く。理由は明細単位に置く。
-- 商品追加欄は `商品コード・JAN・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、原価（見出しは `原価（税抜）`。UI-05-D8）を見せる。
+- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、原価（見出しは `原価（税抜）`。UI-05-D8）を見せる。
 - 商品追加欄は入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-05-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は ↓/↑ または click で選択でき、候補未選択の Enter は従来どおり検索を実行する。入力値が変わると候補は即座に閉じる。
 - 商品が見つからない場合は `商品登録へ` 導線を出す。未登録商品は商品マスタに登録してから廃棄・破損へ戻ることを日本語で示す。既存明細・入力がある状態での離脱（`商品登録へ` 導線を含む）は未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄確認を出す。
 - 明細表は商品コード、商品名、部門、現在庫、種別、数量（単位を同じ cell に添える）、原価（見出しは `原価（税抜）`、同じ cell に「円」を添える。UI-05-D8）、理由、行削除を表示する。数量と単位を一つの値として読めるよう独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。

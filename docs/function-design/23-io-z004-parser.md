@@ -192,7 +192,7 @@ pub fn parse_plu_register_snapshot(raw_bytes: &[u8]) -> Result<Vec<PluRegisterSl
 - memory_no は第1 field を整数として読み、重複・欠落・範囲外を許さない。結果は file の行の並びに依らず memory_no の昇順で返す（BIZ-04 の「最小の memory No. を採用する」規則が頼る。33 §16.3）。
 - 14 桁コードが全ゼロなら `raw_code=None` とし、行自体は skip しない。
 - 13 桁数字 + 右端 `E` は padding を 1 文字だけ除いて 13 桁へ正規化する。
-- **8 桁コード + `E`×6 は 14 桁 raw のまま返す**。JAN error にせず、BIZ-04 が `external` として扱える観測値を保存する。
+- 8桁＋大文字`EEEEEE`は既知のレジ詰めとして8桁に戻し、先頭ゼロを保つ。素の8桁も同じ番号で照合する。
 - 上記以外の非空コードは trim や JAN 補正をせず raw のまま返し、authority 判定を BIZ-04 に委ねる。
 - データ行数が **5,000** でない、memory No. が欠落・重複する、または layout A header を検出できない場合は `ImportError` として fail-closed し、部分結果を返さない。
 
@@ -250,7 +250,7 @@ fn parse_data_line(line: &str, line_no: usize) -> Result<Option<ParsedRow>, Pars
 
 | コード欄 | 個数・金額とも0 | 個数か金額が0でない |
 |---|---|---|
-| JAN（§13.5 の `Ok(Some)`。13桁 + 右パディング1文字、8桁 + `EEEEEE` を含む） | Ok(Some)。BIZ-03 が空レコード（quantity=0 かつ amount=0）として除外する（D-118 で相殺の判定は持たない。[32](32-biz-csv-import-service.md) の冒頭の D-118 の節） | Ok(Some) |
+| 有効な番号（既知の右詰めを除く） | Ok(Some)。物理行・符号付き数量・金額・正規化番号を32の相殺判定へ渡す | Ok(Some)。同じ情報を渡す |
 | 全桁0（未登録の枠、PLU の登録を消した枠、コードを持たない通常PLU。8桁の全部0 + `EEEEEE` を含む） | Ok(None) | InvalidJan（商品コードの無い枠の売上） |
 | JANにならない（§13.5 の `Err`） | Ok(None) | InvalidJan（normalize_jan の文言） |
 

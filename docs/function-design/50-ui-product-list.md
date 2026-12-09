@@ -18,7 +18,7 @@
 
 | Spec / requirement ID | Decision ID | 設計判断 | 理由 / 捨てた案 |
 |---|---|---|---|
-| REQ-103 / REQ-301 / UI-01a | UI-01a-D1 | 初めて開いたら、状態「すべて」で廃番以外の全商品を商品コードの昇順に一覧表示する。`page=1`, `per_page=100`, `is_discontinued=false` を既定値にする。検索語を入れなくても一覧が出る（在庫照会の検索駆動表示〈旧 58 契約 I〉は置き換えた。D-138、owner の決定 TD-425）。 | 何を入れれば何が出るかを覚えていなくても、開けば商品が見える（Nielsen #6 記憶より認識）。在庫照会を開いて何も出ない形が owner の所感（TD-413）の起点で、店主は PC で在庫を見るとき全部の商品の一覧が助かると答えた（Q-101・TD-422）。捨てた案: 在庫切れ・在庫少を初めに出す（店主の答えと違う。状態のチップか「在庫切れ・在庫少」の入口で 1 回で開ける）、案内だけ（旧契約 I。開いて何も出ない）。（`per_page` 既定は UI 一覧の背骨 D Lane 2 で 50 → 100 へ変更、§50.4 参照） |
+| REQ-103 / REQ-301 / UI-01a | UI-01a-D1 | 初めて開いたら、状態「すべて」で廃番以外を一覧表示する。同じ元JANの仲間は並べ、品名と販売番号で区別する（§50.6）。`page=1`, `per_page=100`, `is_discontinued=false` を既定値にする。検索語を入れなくても一覧が出る（在庫照会の検索駆動表示〈旧 58 契約 I〉は置き換えた。D-138、owner の決定 TD-425）。 | 何を入れれば何が出るかを覚えていなくても、開けば商品が見える（Nielsen #6 記憶より認識）。在庫照会を開いて何も出ない形が owner の所感（TD-413）の起点で、店主は PC で在庫を見るとき全部の商品の一覧が助かると答えた（Q-101・TD-422）。捨てた案: 在庫切れ・在庫少を初めに出す（店主の答えと違う。状態のチップか「在庫切れ・在庫少」の入口で 1 回で開ける）、案内だけ（旧契約 I。開いて何も出ない）。（`per_page` 既定は UI 一覧の背骨 D Lane 2 で 50 → 100 へ変更、§50.4 参照） |
 | REQ-103 / UI-01a | UI-01a-D2 | 検索条件、廃番モード、並替え、ページングは TanStack Router search params に持つ。 | F5 耐性、URL による再現、queryKey の安定、レビュー時の状態共有を優先する。ローカル `useState` のみは採用しない。 |
 | REQ-103 / REQ-301 / REQ-302 / UI-01a | UI-01a-D3 | Tauri CMD は既存の読取りの 3 つだけを使う: 一覧は `commands.searchProducts(query)`、状態の欄と「在庫切れ・在庫少」の一覧は `commands.listLowStock(includeDiscontinued)`（[58](58-ui-stock-inquiry.md) 契約 H）、行の詳細は `commands.getStockDetail(productCode)`（58 §58.7）。部門の候補は `commands.listDepartments()`（UI-01a-D7）。wire（command・DTO・bindings）は変えない（D-138）。 | 既存 `ProductSearchQuery` が keyword / department / discontinued / sort / paging を持ち、在庫少の集合と 1 商品の詳細も既存の command が返すため、新規 CMD や BIZ 追加は不要。 |
 | REQ-103 / UI-01a | UI-01a-D4 | UI-01a はページング UI を実装する。`perPage` は 50 / 100 / 200 の選択式にし、200 超を UI から送らない。 | 商品マスタは 4000 件規模がありうる。既存 IO 契約は 200 超クランプだが、UI は契約内の選択肢に制限する。 |
@@ -75,6 +75,8 @@ src/components/patterns/Pagination.tsx                  # 旧 features/products/
 
 ## 50.5 CMD / DTO 契約
 
+商品は不変キーで開く。get/search の元JAN・店内コードをそのまま表示する。
+
 一覧は `commands.searchProducts(query: ProductSearchQuery)` を呼ぶ。状態の欄・「在庫切れ・在庫少」の一覧の `commands.listLowStock` と行の詳細の `commands.getStockDetail` の型は [58](58-ui-stock-inquiry.md) §58.2（UI-01a-D3）。
 
 `ProductSearchQuery`（SPEC-PRV-D2 により keyword は `maker_code` を含む）:
@@ -95,7 +97,8 @@ per_page: number  // 上限 200。UI は 50 / 100 / 200 のみ送信し、200 �
 
 ## 50.6 表示と操作
 
-- 検索欄は商品名 / 商品コード / JAN コード / メーカー品番（`maker_code`）を同じ入力で扱う（SPEC-PRV-D2）。placeholder は「商品コード・商品名・JAN・メーカー品番で検索」とする。live 型（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.1、`debounceMs=200`）で入力から 200ms 後に search params を更新し、Enter は debounce を待たず即時反映する（IME 変換確定中の Enter は無視）。`type="search"` のネイティブ clear を使い、検索ボタンは持たない。可視 `Label htmlFor`「商品を検索」のみを accessible name とし、`aria-label` は持たない（UI-01a-D9、[component catalog ⑨](../design-system/02-component-catalog.md)）。
+- 検索欄は商品名 / 商品コード / 元JAN / 店内コード / メーカー品番（`maker_code`）を同じ入力で扱う（SPEC-PRV-D2）。placeholder は「商品コード・商品名・元JAN・店内コード・メーカー品番で検索」とする。live 型（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.1、`debounceMs=200`）で入力から 200ms 後に search params を更新し、Enter は debounce を待たず即時反映する（IME 変換確定中の Enter は無視）。`type="search"` のネイティブ clear を使い、検索ボタンは持たない。可視 `Label htmlFor`「商品を検索」のみを accessible name とし、`aria-label` は持たない（UI-01a-D9、[component catalog ⑨](../design-system/02-component-catalog.md)）。
+- 現在の元JANが同じ品を並べ、元JAN無しは単独で、品名・販売番号を表示する。元JAN訂正後の表示は30 §4.3の元JAN訂正（Coordinator案）を参照。1品または選択した複数品から67の表・タグ印刷へ進む。
 - 部門フィルタは `commands.listDepartments()` 由来の全 21 部門から選ぶ。検索結果の現在ページから候補を作らない。
 - 廃番モードは `表示中` / `すべて` / `廃番のみ` の意味が日本語で分かる segmented control にする。
 - 状態のチップは「すべて」「在庫切れ・在庫少」の 2 つ（[58](58-ui-stock-inquiry.md) UI-06a-D8）。

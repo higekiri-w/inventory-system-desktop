@@ -209,7 +209,7 @@ fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
-) -> Result<DbConnection, RestoreError>
+) -> Result<(DbConnection, RestoreBackupResult), RestoreError>
 ```
 
 注意: `current_conn` は所有権を取得する（dropしてファイルロックを解放するため）
@@ -218,7 +218,7 @@ fn restore_backup(
 1. バックアップファイルの存在確認。存在しなければ `RestoreError::Recovered` を返す
 2. 現在の接続でWALをフラッシュ: `PRAGMA wal_checkpoint(TRUNCATE)`
    - 失敗 → `tracing::warn!` で警告して続行。**この非致命扱いの根拠は、ステップ4で旧DB一式（WAL含む）を退避することにある。したがってステップ4の退避が成功する場合に限り有効**（MNT-01-D1）
-2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）
+2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）。同じ時点で採番表と発番待ち・基準回数を一組で回収する。同じPCでは店内コード付き商品の不変キー・番号・品名・元JAN（ある場合）を復元前の products から読み、前回の `restore_missing_products` の残りの行とともに手順6aの欠落品の照合に渡す。採番表の回収の成否はPLU記録と区別する。
    - 読むときの SQL の error と行の欠けは `tracing::warn!` を残して復元を続け、ステップ 6a で、読めた待つ印の外を引き継がない（今の DB が壊れているときの直し方が restore なので、PLU の値のために復元を止めない）
    - 退避した file を後から開いて読まない（checkpoint が終わらないまま退避すると最後の更新は WAL にあり、退避の名前の WAL を SQLite は main に結び付けない）
 3. `current_conn` をdrop（ファイルロック解放）
@@ -294,6 +294,12 @@ fn restore_backup(
       - 復元の前の DB に精算回数の key が無い行: 照合日時を消し、待つ印を書く（backup に精算回数の key が無くても書く）
       - ほかの引き継がない行: 照合日時を消す。復元の前の DB に待つ印があれば（読めたとき）待つ印を書く。backup の待つ印は消さない
 
+   4. 同じTXで書出し識別値 plu_export_id を消す。全対象を未反映に戻すため、復元直前・控えのどちらの確認も使わない。
+   5. 採番表（廃番・予約・次の値を含む）と app_settings の instore_issue_wait・instore_issue_baseline（未設定を含む）を一組で引き継ぐ。戻し直しでも待ち・基準を保つ。復元先にある予約を落とす表や回収不能の表は採用せず、控えの採番表から発番待ちで始める。PLUの待ちは下表で別に決める。
+   6. 両回復経路とも発行先の不変キーと予約を検査する。同じキーで番号が空なら戻し、一致なら保つ。欠落・不一致は予約を残し、売上・計数・PLU・印刷に渡さない。各入口で品名（欠落時はキー）・番号・原因から復元画面へ案内する。採用した予約の発行先、手順2aで読めた商品と前回の一覧を不変キーと番号の組でまとめる。復元先に商品キーがある組を除き、残る組には取得できた復元前の品名・元JANを添える（TD-1237・TD-1240）。
+      - 予約の有無は手順5で採用した採番表で組ごとに判定し直す。対応する予約がない組も一覧に残し、予約は作らない（TD-1232）。
+      - 43 §43.9の成功結果に渡す欠落品一覧を、このTXで復元先の `app_settings` の `restore_missing_products` にJSON配列で保存する（TD-1231）。0件なら空配列で置き換える。書込み失敗は手順8へ戻す。
+
    | 復元の前の DB | backup の key | 復元した DB の PLU の記録 | restore の後の書出し |
    |---|---|---|---|
    | 精算回数の key が無い（一度も照合していない: 新しい PC・作り直した DB。前の版から更新して最初の照合の前） | どれでも | backup のまま（照合日時は消す）。待つ印を置く | 最初に読んだ SD では照合せず、それより後の締めの SD を読むまで止まる（[33 §16.3](33-biz-plu-export-service.md) 手順 2） |
@@ -311,7 +317,7 @@ fn restore_backup(
       - `summary`: `"バックアップから復元しました: {ファイル名}"`（表示用 — attempt ID を自由文字列に埋め込まない）
       - `detail_json`: `attempt_id` キーに manifest の attempt ID を構造化格納する（`operation_logs` の相関データ規約 = tracking-system-tables の detail_json 用法に従う）。冪等突合は「`operation_type = "backup_restore"` で絞った記録の `detail_json.attempt_id` と manifest の attempt ID の一致」で行う — summary の部分一致照合は契約にしない（独立検証 round P2。restore 記録は低頻度のため索引の要否は実装 PR1 で判断）
    d. manifest を durable 削除する（unlink + 親 directory sync）。**7b〜7d の失敗は復元成功を覆さない** — committed manifest を残して warn 記録、新接続を返す（次回起動の reconcile が退避掃除・log 補完・manifest 削除を冪等に再処理）。manifest unlink 成功後の親 directory sync 失敗の事後状態は「committed 残置 / absent」の二値であり、どちらも安全に収束する（D5 (e)）
-   e. 新しい `DbConnection` を返す
+   e. 新しい接続と、手順6aの割当検査を反映した43 §43.9の `RestoreBackupResult` を返す。
    - 注: 7c INSERT 前に中断しても committed manifest が durable に残るため、次回起動の reconcile → 起動シーケンスが補完処理（`AlreadyPresent | Inserted | Failed` — reconcile committed 分岐の定義参照）で回収する。中断のみでは log は欠落しない。ただし補完 `Failed` が持続する障害下では best-effort（committed 例外の escape hatch で manifest が削除され得る — 詳細と fallback は reconcile committed 分岐参照）
 8. 失敗の場合（ステップ5-6aでエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`init_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
    a. 元名側の DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除し、親 directory sync で永続化する
@@ -446,6 +452,8 @@ entry error / filename filter の production-only / test-only 分岐が存在し
 ---
 
 ### 71.9 lib.rs 起動シーケンスの変更
+
+起動時も22 §30の旧DB起点検査を通す。失敗で旧行を変えない。
 
 **追加箇所**: `src-tauri/src/lib.rs` の `run` の setup で、DB の初期化（`prepare_database`）と操作ログの自動削除（`mnt::log_manager::cleanup_old_logs`）の後、State 管理（`app.manage`）の前に `run_startup_auto_backup` を呼ぶ
 
@@ -893,6 +901,8 @@ fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError>
 
 ### 71.12 inspect_backup（控えを確かめる、MNT-01-D9）
 
+控えの作成日時を復元結果へ渡す。移行停止は成功にせず、手順8の元DB復帰の結果を区別する。
+
 **関数要求**: 選んだ backup file を変えずに開き、この版のアプリで戻せるか（版）、壊れていないか（`quick_check`）、何が入っているか（商品の数・最後の記録）を返す。復元の前の確かめ（UI-11b-D15）と、復元の予行演習の短い確かめ（§71.13）と、`create_backup` の作業名の検査（MNT-01-D7 の手順 4a）と、PC の外へ写す元の検査（§71.11.4 手順 3a）が使う。どの入口も同じ 1 つの関数と下の「使える控え」の判定を使い、別の判定を書かない。
 
 **シグネチャ**:
@@ -936,6 +946,8 @@ struct BackupInspection {
 ---
 
 ### 71.13 復元の予行演習（D-114）
+
+新PCの採番回復は§71.7手順6aと同じ割当検査を通り、33 §16.3の基準より後の締めの全枠照合まで新規発番を待つ。
 
 PC の外の控えが「ある」だけでなく「戻せる」ことを、店の今のデータを変えずに確かめる手順。実施者と頻度は下の各段のとおり（owner 決定 2026-10-08、repo 外の回答台帳 TD-197、D-114）。
 

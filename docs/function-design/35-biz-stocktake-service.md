@@ -188,6 +188,8 @@ per_page の上限は既存どおりIO層が D-031
 
 ### 20.4 save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
+読取りは同じ棚卸しID内で店内番号→単独元JANまたは共有候補を返す。既に指定した商品キーは完全一致で解決する。割当不一致・未選択・取消では計数保存に進まない。
+
 契約は本書冒頭の「計数の保存」「完了」（未計数を片付ける操作）「読取り」、シグネチャは同じ節の code block。
 
 **処理ステップ**（`save_stock_count`。検査の順は b1 の packet の S4）:
@@ -396,6 +398,8 @@ fn get_stocktake_record(
 ---
 
 ### 20.9 stocktake_repo への依存
+
+検索・候補の母集団は20 §2.11。
 
 使う IO 関数のシグネチャと型は [20](20-io-product-repo.md) §2.9〜§2.11a（stocktake_repo）、[21](21-io-inventory-repo.md)（計数の保存とカーソル）、[24](24-io-csv-import-repo.md)（精算の読取りと取込みのカーソル）が正。本書に写さない。
 

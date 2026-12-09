@@ -4,6 +4,8 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D12）の詳細を、各文書の同名の節へ展開した。(a) で入ったのは、写しを記録から求め直す関数と並びの鍵付きの movement（21・31〈`biz/stock_ledger.rs`〉）、整合性の突合と補正（36・75）、計数の表と写しの列の migration v9（22 §19、`db/schema_v9.rs`）。b1（[Plan Packet](archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で、計数の保存と完了（35・42・73）、Z004 の識別・確定・取消（24・32・41・55）、共有 JAN と在庫連動を始める検査（30・51・60）、整合性の共有 JAN の一覧（36・75）、migration v11（22 §20）が入った。b2（[Plan Packet](plans/2026-10-23-stocktake-count-runtime-b2.md)）で、商品の結果の写しの 3 列（20・40）、商品の画面の範囲の表示と要再確認の案内（50・51・58・66）、在庫変動の履歴の計数の行（44・65・66）が入った。旧 ADR（時点証拠、superseded）の節は置き換えた。
 
+D-188（設計済み・runtime待ち）では群の連動を商品別とし、共有元JANは売上32・棚卸し73で品を選ぶ。商品登録30、PLU・全枠照合33、表とラベル67、復元71を参照。
+
 | 境界 | 詳細の source |
 |---|---|
 | 保存・写し・parser | [20](function-design/20-io-product-repo.md)、[21](function-design/21-io-inventory-repo.md)、[23](function-design/23-io-z004-parser.md)、[24](function-design/24-io-csv-import-repo.md) |
@@ -32,9 +34,9 @@
 - BIZ-06: 棚卸しロジック（stocktake_service）
 - BIZ-07: 整合性チェックロジック（integrity_service）
 - BIZ-08: 日報取込みロジック（daily_report_import_service）
-- CMD-01: 商品コマンド群（product_cmd）+ 一括インポート
+- CMD-01: 商品コマンド群（product_cmd）+ 一括インポート・番号入りCSVの準備（40 §5.4）
 - CMD-07: Z004商品別CSV取込みコマンド群（csv_import_cmd）
-- CMD-08: PLU書出しコマンド群（plu_export_cmd）
+- CMD-08: PLU書出しコマンド群（plu_export_cmd）・群別の確定・表／タグ用バーコードの読取り（41 §17.6）
 - CMD-09: 売上集計コマンド群（sales_cmd）
 - CMD-10: 棚卸しコマンド群（stocktake_cmd）
 - CMD-11 部分: 整合性チェックコマンド（integrity_cmd）

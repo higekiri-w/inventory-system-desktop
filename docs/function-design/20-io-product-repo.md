@@ -9,7 +9,7 @@
 | product_repo の更新型 | `ProductUpdates` から `stock_quantity` を除く（(a)、実装済み。数量の更新は [21](21-io-inventory-repo.md) の `update_stock_quantity` だけ）。商品の読取りの 4 つ（`find_by_product_code`・`search_products`・`get_stock_detail`・`list_low_stock_products`。`ProductWithRelations` を返す関数）は `stock_recheck`・`stock_range_low`・`stock_range_high` を返す（b2。SELECT の取引先名の後の 3 列で、`get_stock_detail` の最終入庫日・最終販売日はその後ろ）。`Product` を返す読取り（PLU の書出し・JAN の照合）は写しの 3 列を返さない |
 | stocktake_repo の明細の読取り | `get_stocktake_items`・`find_stocktake_item` は、明細を参照する計数（`stock_counts.stocktake_item_id`）の効く値と置き場の日付、写しの在庫・範囲を返す。差異と要再確認の理由は BIZ が求める |
 | 計数の読取り・保存 | [21](21-io-inventory-repo.md) の新契約（`insert_stock_count` と、商品の計数の鍵の順の一覧） |
-| 共有 JAN の読取り（b1） | `list_shared_jan_conflicts(conn) -> Result<Vec<(String, Vec<String>)>, DbError>`（`pub(crate)`）: 在庫連動の商品と同じ JAN を別の商品が持つ組を JAN の昇順、商品コードの昇順で返す（[36](36-biz-integrity-check.md) の共有 JAN の違反の一覧）。変更の後の状態の検査（BIZ-01）は今の `find_by_jan_code` で行う |
+| 割当診断 | 36 §21に必要な未割当・衝突を商品キー・番号付きで読む。 |
 
 SQL の失敗・整数の範囲外・FK 違反は DbError として返し、IO で前後や回復の可否を決めない。
 
@@ -96,7 +96,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 **処理ステップ**:
 1. page / per_page の入力ガードを行う（page >= 1、per_page >= 1）。per_page は D-031 の `PAGINATION_MAX_PER_PAGE = 200` でクランプする。(page - 1) * clamped_per_page の overflow は offset 計算時に DbError::QueryFailed。
 2. WHERE句の構築:
-   - keywordがSome → `(p.name LIKE '%keyword%' OR p.product_code LIKE '%keyword%' OR p.jan_code LIKE '%keyword%' OR p.maker_code LIKE '%keyword%')`（SPEC-PRV-D2）
+   - keywordは商品名・不変キー・元JAN・店内コード・メーカー品番を同じWHEREで検索し、COUNTとページに共用する。
    - department_idがSome → `p.department_id = ?`
    - supplier_idがSome → include_unassigned が true なら `(p.supplier_id = ? OR p.supplier_id IS NULL)`、false なら `p.supplier_id = ?`。supplier_id が None なら flag を無視して条件を加えない（SPEC-PRVB-D1）
    - is_discontinuedがSome → `p.is_discontinued = ?`
@@ -141,7 +141,7 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 ```
 
 **NewProduct構造体**:
-- product_code, jan_code, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued, plu_dirty, plu_exported_at, pos_stock_sync, plu_target（D-028: スキャニングPLU書出し対象フラグ。値の決定は BIZ-01 の責務）
+- product_code, jan_code, instore_code（未割当は None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued, plu_dirty, plu_exported_at, pos_stock_sync, plu_target（D-028: スキャニングPLU書出し対象フラグ。値の決定は BIZ-01 の責務）
 
 **処理ステップ**:
 1. INSERT INTO products (...) VALUES (...)を実行
@@ -176,6 +176,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 ```
 
 **ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code, plu_exported_at）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
+- instore_code: Option\<String\>（未割当の品に保存する番号。None は既存の割当を保持）
 - name: Option\<String\>
 - department_id: Option\<i64\>
 - supplier_id: Option\<Option\<i64\>\>
@@ -204,7 +205,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 
 #### find_by_jan_code
 
-**関数要求**: jan_codeで商品を検索する。複数ヒットの可能性あり（グループコード）
+**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。IO-01-D5の別名は両番号の候補がないときだけ。
 
 **シグネチャ**:
 ```
@@ -302,30 +303,12 @@ fn find_active_products_for_plu_by_jan(conn: &DbConnection, jan_code: &str) -> R
 2. 結果をVec<ProductForPlu>にマッピング
 3. 0件でもOk(空Vec)を返す
 
-**設計判断**: INNER JOIN を使用（FK制約で departments は必ず存在）。department_name は現在値（履歴ではない。PLU書出しはレジ登録用のため時点固定不要）。既存の find_active_products（商品一覧用）は変更しない。PLU書出しの差分モードも全件モードもこの関数の結果から群を作る（[33 §16.4](33-biz-plu-export-service.md) 手順 2・3。差分は未反映の商品を持つ JAN だけを出力の候補にし、不一致・代表の行・`target_product_codes` はその JAN の対象の商品の全員で決める。未反映の商品だけを読む `find_plu_dirty_products_for_plu` は、共有 JAN の片方だけの変更を見逃すので D-168 で外した）。
+部門名はINNER JOINで現在値を返す。差分・全件の候補は全対象を読み、33 §16.4で個別番号と条件付き元JAN行を作る。
 
 **定義**: PLU書出しの "対象" = `is_discontinued = 0 AND plu_target = 1`（D-028 三分バケットの「対象外」= plu_target=0 はここで除外される）。
 
 **入力例**: なし
 **出力例**: `[Product { product_code: "4976383262108", is_discontinued: false, ... }, ...]`
-
-**エラーハンドリング**:
-- SQL実行失敗 → DbError::QueryFailed(詳細)
-
----
-
-#### list_product_codes_by_prefix
-
-**関数要求**: product_code が指定の文字列で始まる商品の product_code を全件返す。独自コード発番で既存の番号を数えるため（30-biz §4.3、BIZ-01-D6）。番号の読み取りはしない（BIZ が持つ）
-
-**シグネチャ**:
-```
-fn list_product_codes_by_prefix(conn: &DbConnection, prefix: &str) -> Result<Vec<String>, DbError>
-```
-
-**処理ステップ**:
-1. SQL実行: SELECT product_code FROM products WHERE substr(product_code, 1, length(?1)) = ?1（`LIKE` は使わない。ASCII の大文字・小文字を同一視し、`%` `_` を特殊文字として扱うため）。廃番を含む全商品
-2. 0 行 → 空の Vec
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
@@ -348,39 +331,7 @@ fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Departme
 fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError>
 ```
 
-#### increment_next_seq
-
-**関数要求**: departmentsのnext_seqを+1して、インクリメント前の値を返す。独自コード発番用
-
-**シグネチャ**:
-```
-fn increment_next_seq(conn: &DbConnection, department_id: i64) -> Result<i64, DbError>
-```
-
-**処理ステップ**:
-1. SELECT next_seq FROM departments WHERE id = ? でcurrent_seqを取得
-2. 該当なし → DbError::NotFound
-3. UPDATE departments SET next_seq = next_seq + 1 WHERE id = ?
-4. current_seq（インクリメント前の値）を返す
-
-**注意**: この関数はトランザクション内で呼ばれることを前提とする（BIZ-01の独自コード発番処理内）。step 3 の SQL は next_seq が i64::MAX のとき next_seq を REAL にするため、呼び出し元の BIZ が先に止める（30-biz §4.3 step 3d）
-
-#### raise_next_seq
-
-**関数要求**: departments の next_seq が指定の値より小さいときだけ、その値へ上げる。下げない。独自コード発番で既存の番号を飛ばすため（30-biz §4.3、BIZ-01-D6）
-
-**シグネチャ**:
-```
-fn raise_next_seq(conn: &DbConnection, department_id: i64, at_least: i64) -> Result<(), DbError>
-```
-
-**処理ステップ**:
-1. UPDATE departments SET next_seq = MAX(next_seq, ?2) WHERE id = ?1
-2. 変更行数 0 → DbError::NotFound
-
-**注意**: increment_next_seq と同じく、トランザクション内で呼ばれることを前提とする（BIZ-01の独自コード発番処理内）
-
----
+部門の取得は発番欄を公開しない。採番と再送の書込みは master §1 の予約を呼出元TXで扱う。
 
 ### 2.5 product_repo — 取引先リポジトリ（同ファイル内）
 
@@ -806,6 +757,8 @@ fn get_monthly_sales_by_department(conn: &DbConnection, date_from: &str, date_to
 ---
 
 ### 2.11 stocktake_repo — 棚卸しリポジトリ拡張（BIZ-06 用）
+
+棚卸しでは対象ID内で固有番号または元JANの全候補を検索する。選択済みキーの完全一致はバーコード解決を通さない。
 
 #### insert_stocktake
 

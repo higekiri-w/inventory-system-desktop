@@ -18,7 +18,7 @@ src-tauri/src/
 **PluExportRow構造体**（BIZ-04から渡される行データ。33-biz-plu-export-service.md で定義）:
 - memory_no: i64（`plu_slots` 由来）
 - product_code: String
-- jan_code: Option\<String\>
+- scanning_code: String（33 §16.4が行ごとに解決した出力番号）
 - name: String
 - selling_price: i64
 - tax_rate: String（"10" / "8" / "0"）
@@ -63,9 +63,7 @@ fn generate_plu_tsv(rows: &[PluExportRow]) -> Result<PluFileOutput, PluFormatErr
 
 2. **各行のデータ変換**（rowsの順序を保持）:
    a. **メモリNo.** = 入力行の `memory_no`（`plu_slots` 由来）を 6 桁ゼロ埋めする。217..5000 の範囲外は拒否し、生成順から番号を導出しない（IO-04-D2 / SPEC-PLS-D3）。
-   b. **ｽｷｬﾆﾝｸﾞｺｰﾄﾞ** = jan_code（product_code へ fallback しない）
-      - jan_code は13桁数字かつJAN/EAN-13チェックディジット有効であること
-      - JANなし、13桁以外、チェックディジット不正は出力不可
+   b. **ｽｷｬﾆﾝｸﾞｺｰﾄﾞ** = 33 §16.4 の出力行の販売番号。全ゼロ以外のASCII数字8/13桁・検査数字を確かめ、左ゼロを保ち埋めずに出す（決定TD-1156、CV17一覧の観測TD-1172）。商品キーへの代用なし。
    c. **名称** = 商品名加工パイプライン（12.4参照）
    d. **単価** = selling_price（整数文字列）
    e. **課税方式** = 税区分マッピング（12.5参照）
@@ -95,7 +93,7 @@ fn generate_plu_tsv(rows: &[PluExportRow]) -> Result<PluFileOutput, PluFormatErr
 [
   PluExportRow {
     product_code: "4976383262108",
-    jan_code: Some("4976383262108"),
+    scanning_code: "12345670".to_string(),
     name: "ハマナカ アミアミ極太 col.42",
     selling_price: 648,
     tax_rate: "10",
@@ -113,7 +111,7 @@ fn generate_plu_tsv(rows: &[PluExportRow]) -> Result<PluFileOutput, PluFormatErr
 **エラーハンドリング**:
 - 空リスト → Ok（ヘッダのみのPLUファイルを返す。BIZ-04側で0件チェック済みのため到達しないが防御的に許容）
 - CP932エンコード不能 → PluFormatError::EncodingError("商品 {product_code} の名称にCP932非対応文字 '{char}' が含まれています")
-- JANなし / 13桁以外 / チェックディジット不正 → PluFormatError::InvalidScanningCode("商品 {product_code} のJANコードはスキャニングPLU書出しに使えません")
+- 販売番号が無効なら、その商品を InvalidScanningCode とする。
 - 税区分マッピング不正値 → 12.5のエラー参照
 
 ---
@@ -179,7 +177,7 @@ fn generate_plu_tsv(rows: &[PluExportRow]) -> Result<PluFileOutput, PluFormatErr
 - selling_price = 999999 → "999999"（6桁上限）
 - PLU総枠5000を通常PLUとスキャニングPLUで共有し、工場出荷時配分（通常PLU 216）の profile で memory No. = 217始まりで出力されること
 - suggested_filename = `.txt`
-- jan_code = None / 13桁以外 / チェックディジット不正 → InvalidScanningCode
+- 8/13桁の有効な販売番号を同じ11列・CP932で往復し、不正番号を拒否する。
 
 **手動互換性 gate（UI-08 implementation PR）**:
 - CV17 1.1.1 へ生成 `.txt` を投入し、11列ヘッダ、CP932、CRLF、税区分、部門リンク、16byte商品名、工場出荷時配分のスキャニングPLU memory range（217〜5000）、13桁JANコードの受理可否を確認する

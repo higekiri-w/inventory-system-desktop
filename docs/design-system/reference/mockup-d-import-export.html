@@ -149,7 +149,7 @@ td .code{font-weight:600;font-variant-numeric:tabular-nums}
 <div class="cards"><div class="card"><div class="lbl">登録対象</div><div class="val" style="color:var(--ok-strong)">1,175</div></div><div class="card"><div class="lbl">新規候補</div><div class="val">1,142</div></div><div class="card"><div class="lbl">重複</div><div class="val" style="color:var(--warn-strong)">44</div></div><div class="card"><div class="lbl">エラー</div><div class="val" style="color:var(--bad-strong)">18</div></div></div>
 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="badge b-class">ファイル: products_2026-08.csv</span><span class="badge b-emph">上書き 33 件</span></div>
 <div class="fs"><h2>新規登録候補</h2>
-<p class="sub" style="margin-top:-4px">PLU対象が空欄の場合は、13桁JANの商品を対象とする既定ルールを適用します。</p>
+<p class="sub" style="margin-top:-4px">PLU対象が空欄の場合は、新規は有効な販売番号から提案し、上書きは元の設定を保ちます。</p>
 <div class="tbl"><div class="scroll"><table><thead><tr><th>行</th><th>商品コード</th><th>商品名</th><th>部門ID</th><th class="num">売価</th><th>PLU対象</th></tr></thead><tbody id="tb-pimport-new"></tbody></table></div></div>
 </div>
 <div class="fs"><h2>既存商品との重複</h2>
@@ -196,7 +196,7 @@ td .code{font-weight:600;font-variant-numeric:tabular-nums}
   var names=['並太毛糸（生成）','コットンブロード','木製ボタン（大）','刺しゅう糸 25番','ワッペン（星）','レース 20mm','ファスナー 20cm','マスキングテープ','ビーズ（丸小）','フェルト 18cm角'];
   var codes=['HZ-0047','F-0132','H-0009','E-0031','W-0213','L-0044','Z-0120','MT-0310','B-0506','FE-0018'];
   /* 新規登録候補（ImportRowsTable: 行 / 商品コード / 商品名 / 部門ID / 売価 / PLU対象） */
-  h='';for(i=0;i<5;i++){var k=i%10;var plu=i%3===0?'既定（13桁JANなら対象）':i%3===1?'対象':'対象外';
+  h='';for(i=0;i<5;i++){var k=i%10;var plu=i%3===0?'既定（有効な販売番号なら対象）':i%3===1?'対象':'対象外';
     h+='<tr class="row"><td>'+(i+2)+'</td><td><span class="code">'+codes[k]+'</span></td><td>'+names[k]+'</td><td>'+(10+k)+'</td><td class="num">'+yen(300+k*40)+'</td><td>'+plu+'</td></tr>'}
   document.getElementById('tb-pimport-new').innerHTML=h;
   /* 既存商品との重複（上書き checkbox / 行 / 商品コード / 商品名 / 売価） */
@@ -204,13 +204,13 @@ td .code{font-weight:600;font-variant-numeric:tabular-nums}
     h+='<tr class="row"><td><input type="checkbox" aria-label="'+codes[k]+' を上書き"></td><td>'+(i+40)+'</td><td><span class="code">'+codes[k]+'</span></td><td>'+names[k]+'</td><td class="num">'+yen(300+k*40)+'</td></tr>'}
   document.getElementById('tb-pimport-dup').innerHTML=h;
   /* エラー行（行 / 内容、runtime に badge・赤背景なし） */
-  var errMsgs=['商品コードが空です','売価が数値ではありません','JANコードが13桁ではありません'];
+  var errMsgs=['商品コードが空です','売価が数値ではありません','JANコードの桁数が合いません'];
   h='';for(i=0;i<errMsgs.length;i++){h+='<tr class="row"><td>'+(i+80)+'</td><td>'+errMsgs[i]+'</td></tr>'}
   document.getElementById('tb-pimport-err').innerHTML=h;
 
   var exNames=['刺しゅう糸 25番（青系）','ビーズ（丸小・銀）','レース 15mm','リボン サテン 6mm','ゴムひも 10コール','チャコペン（赤）'];
   var exCodes=['E-0044','B-0512','L-0051','R-0102','G-0018','C-0009'];
-  var exReasons=['JAN未登録','JANが13桁ではありません','JANのチェックディジットが不正です','同じJANの商品で売価または税率が一致していません','レジの空きスロットがありません','JAN未登録'];
+  var exReasons=['販売番号未登録','番号の桁数が合いません','JANのチェックディジットが不正です','復元後の割当が一致しません','レジの空きスロットがありません','販売番号未登録'];
   h='';for(i=0;i<exCodes.length;i++){h+='<tr class="row"><td><span class="code">'+exCodes[i]+'</span></td><td>'+(i%2===0?'未登録':'490000000'+(3000+i))+'</td><td>'+exNames[i]+'</td><td>'+exReasons[i]+'</td></tr>'}
   document.getElementById('tb-plu-excl').innerHTML=h;
 
