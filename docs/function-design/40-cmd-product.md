@@ -304,7 +304,7 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・commit_import
 
-`prepare_instore_code_csv` は取込対象の全行と対象外行の外部番号を受ける。30 §4.8の準備処理が全入力とSDの占有を照合し、取込対象行だけの番号入りCSVを返す。発番待ちの結果は30 §4.3に従う。previewは読取り専用。任意の「店内コード」列を文字列として保ち、commitは選択した上書き・割当を再照合する。
+`prepare_instore_code_csv` は取込対象の全行と対象外行の外部番号を受ける。30 §4.8の準備処理が同 §4.3に従って全入力とDBの既知の占有を照合し、取込対象行だけの番号入りCSVを返す。発番待ちの結果は30 §4.3に従う。previewは読取り専用。任意の「店内コード」列を文字列として保ち、commitは選択した上書き・割当を再照合する。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
 

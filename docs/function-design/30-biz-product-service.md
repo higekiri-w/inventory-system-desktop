@@ -398,12 +398,12 @@ fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_e
 
 ### 4.8 一括インポート: preview_import
 
-**要採番行（TD-1230）** は、商品コードと店内コードの両方が空で、元JANが空か、同じ元JANを持つ別の行がCSV内またはDBにある行を指す。単独の元JANで商品コードが空の行は「商品コードが空です」の行エラーとする。
+**要採番行（TD-1230・TD-1238）** は、店内コードが空（上書きなら既存品にも割当がない）で、次のどちらかを満たす行を指す。①商品コードと元JANがともに空。②同じ空でない元JANの別商品が取込対象のCSVにある。②は商品コード記入済みの行も含む。CSVに載らない既存品と同じ元JANの色を追加する行は、準備・previewとも採番対象から外し、相手の品名と「この色は商品登録の画面から足してください（そこなら両方に番号が付きます）」を行エラーで示す。
 
-準備操作はSDの全枠を照合した後、元CSV全行とDBを調べ、要採番行だけに番号を予約した写しを返す。内容hashと元行で再準備時に同じ予約を返す。元資料を上書きせず、番号列を文字列で元表へ戻す。並べ替え・訂正後は既発行番号で照合し、新しい行だけ準備する。確定用previewは読取り専用とし、要採番行が残っていれば準備へ戻す。行順・品名で品を同定しない。
+準備は全対象行・対象外行の外部番号・DBの既知の占有を§4.3で照合する。新規の要採番行は発行した店内コードを商品キーにも入れ、既存品は不変キーを保ち、未割当の店内コード欄だけを埋める。対象行だけの写しを返す。内容hashと元行で再準備時に同じ予約を返す。元資料を上書きせず、番号列を文字列で元表へ戻す。並べ替え・訂正後は既発行番号で照合し、新しい行だけ準備する。確定用previewは読取り専用とし、要採番行が残っていれば準備へ戻す。行順・品名で品を同定しない。
 
 
-**関数要求**: 商品マスタCSVファイルをパースし、各行を正常/エラー/重複に分類したプレビューデータを返す。DBへの書き込みなし
+**関数要求**: 商品マスタCSVファイルをパースし、各行を正常/エラー/重複/要採番に分類したプレビューデータを返す。DBへの書き込みなし
 
 **シグネチャ**:
 ```
@@ -416,6 +416,8 @@ struct ImportPreview {
     valid_rows: Vec<ImportRow>,       // 正常行（新規登録可能）
     error_rows: Vec<ImportErrorRow>,  // バリデーションエラー行
     duplicate_rows: Vec<ImportDuplicateRow>, // product_code が既存の行
+    needs_number_lines: Vec<usize>,   // 要採番の元行番号。該当なしは空配列
+    has_number_conflict: bool,        // §4.3の衝突・割当不一致を含むときだけtrue
 }
 ```
 
@@ -475,13 +477,13 @@ struct OldJanAliasAnswer {
    - 任意列 `PLU対象` は `1` / `0` / 空欄だけを受理する。それ以外は行 error とし、IO-03 は raw 値の parse だけを担う（BIZ-01-D4 / SPEC-PLS-D6）
 
 4. **各行のバリデーション**
-   - 商品コード: 空なら本節の要採番行だけを準備へ案内し、それ以外は「商品コードが空です」の行エラーにする。値があれば 100 文字（UTF-16 code unit）以内であること。超過は「商品コードは100文字以内で入力してください」（BIZ-01-D5）
+   - 商品コード: 空で要採番行にも上記の色追加の行エラーにも当たらなければ「商品コードが空です」の行エラーにする。値があれば 100 文字（UTF-16 code unit）以内であること。超過は「商品コードは100文字以内で入力してください」（BIZ-01-D5）
    - 商品名: 空でないこと
    - 部門ID: 整数変換可能、departments に存在すること
    - 売価: 0以上の整数。原価: 小数 2 桁までの円（SPEC-UNIT-D10 の `原価` の行の error の分け方）
    - 税率: '10', '8', '0' のいずれか
    - BIZ-01-D10と§4.3の衝突検査を全行に適用する。上書き候補は既存キーで比較し、行ごとに明示選択する。
-   - バリデーション失敗 → error_rows に追加
+   - 検証に失敗した行は error_rows に入れる。ほかの要採番行は needs_number_lines に入れる。どちらも重複チェックには渡さない。
 
 5. **重複チェック**
    - product_code で product_repo::find_by_product_code(conn, code) を検索
@@ -490,7 +492,7 @@ struct OldJanAliasAnswer {
    - （proposed・未実装、JAN の別名の runtime の lane、D-122）全行の分類の後に、duplicate_rows の各行の `old_jan_question` を §4.9.2 の preview の判定で決め、JAN が別の商品の別名に当たる行（valid_rows と duplicate_rows）に §4.9.2 の warning を足す
 
 5. **結果返却**
-   - ImportPreview { valid_rows, error_rows, duplicate_rows }
+   - `ImportPreview` を返す。
 
 **エラーハンドリング**:
 - IO-03 パース失敗 → BizError::ImportError(メッセージ)
@@ -531,14 +533,14 @@ struct ImportResult {
 
 0b. （proposed・未実装、D-122）**前の JAN の答えの形の検査**: TX を開く前に §4.9.2 の判定表の「TX を開く前」の行（J1・J2）を確かめ、満たさなければその行の error を返し、DB を変えない
 
-1. **TX開始**。書込みロック下で全行・既存キー・予約・既知の全占有を§4.3で再照合し、別品への付替えなら何も書かずに拒否する。
+1. **TX開始**。書込みロック下で全行・既存キー・予約・既知の全占有を§4.3で再照合し、別品への付替えは拒否する。色の追加は§4.8の既存品を確定対象で再照合し、必要な相手の行が欠けたら書込み前に拒否して再previewへ戻す。
 
 2. **各行を処理**（TX内で直接 repo 関数を呼ぶ。create_product / update_product の BIZ 関数は内部でTXを開始するため、ネストTX回避のために呼ばない）
    - valid_rows の各行について:
    a. overwrite_codes に product_code が含まれる → product_repo::update_product で直接更新
    b. overwrite_codes に含まれない → product_repo::insert_product で直接INSERT
    c. 新規登録の場合:
-      - 予行DB・本番DBは同じ番号入りCSVを受け、発行先キー・元JAN・13桁・（仲間、枝番）を全行と占有で再照合する。同一予約を保ち、元JAN訂正で仲間番号が複数でも通す。付替えは行を示して停止。商品と予約を同時保存し、店の次の仲間番号・各仲間の次の枝番を各最大値より先へ進める。
+      - 予行DB・本番DBは同じ番号入りCSVを受け、発行先キー・元JAN・13桁・（仲間、枝番）を手順1で再照合する。同一予約を保ち、元JAN訂正で仲間番号が複数でも通す。付替えは行を示して停止。商品と予約を同時保存し、店の次の仲間番号・各仲間の次の枝番を各最大値より先へ進める。
       - PLU対象の明示値を優先し、省略時は§4.2の初期提案。上書きで店内コード列を省いたときは既存割当を保つ。
       - initial_stock > 0 → inventory_repo::insert_movement に receiving として記録
       - 進行中の棚卸し → stocktake_repo::insert_stocktake_item に自動追加
@@ -632,7 +634,6 @@ enum BizError {
     ValidationFailedAt { message: String, field: String },
     NotFound(String),
     DuplicateProductCode(String),
-    JanInUse(String),                 // BIZ-01-D11: 新規登録で入れた JAN を他の商品が使っている（message は BIZ が作る）
     DatabaseError(DbError),
     ImportError(String),
     IdempotencyConflict(String),

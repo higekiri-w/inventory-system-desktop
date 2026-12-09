@@ -589,7 +589,7 @@ prepared_rows: Vec<PluPreparedRow> // prepare が返した exact memory_no / pro
 ```
 struct PluExportConfirmResponse {
     updated_count: usize,            // 未反映から外した商品の数
-    groups: Vec<PluGroupConfirmResult>, // 確認・未反映と理由
+    groups: Vec<PluGroupConfirmResult>, // 33 §16.2の型をそのまま返す。結果と理由の判定は同 §16.5
     confirmed_at: String,
     remaining_products: Vec<PluRemainingProduct>, // 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）。UI がその場で名指しして、理由ごとの文で知らせる（67 §67.9）
 }

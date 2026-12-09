@@ -280,7 +280,7 @@ fn restore_backup(
 ) -> Result<RestoreBackupResult, CmdError>
 ```
 
-`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元前の品名（手順2aで取得できた場合）を持つ。欠落がなければ空の一覧を返す。
+`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元前の品名と元JAN（それぞれ取得できた場合。元JANは文字列）を持つ。欠落がなければ空の一覧を返す。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得

@@ -104,8 +104,8 @@ UI は PR #141 で生成済みの `commands.*` だけを使う。
 6. `restoreBackup({ backup_path })` を呼ぶ。
 7. 成功時は React Query cache を `invalidate` ではなく全消去し、ホームへ遷移する。ホームにUI-11b-D11の成功通知と、43 §43.9の結果に応じた次の案内を出す。プロセス再起動は求めない。
    - 43 §43.9が控えの採番表からの再開を返したときは「戻した控えは［作成日時］のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください。消えた商品を登録し直し、画面に『番号を照合できました』と出た品だけラベルを刷り直してください」と表示する。印刷プレビューは照合済みの品と除外理由を区別する（67 §67.12a）。
-   - 同じPCで控えの後に登録して消えた品は、ホームの案内と復元画面のどちらからも「未登録の品」一覧を開ける（TD-1231）。一覧を開くたびに（商品登録から戻ったときも）、`getSettings` で71 §71.7 手順6aに保存した43 §43.9の一覧を読み（設定キーが無ければ空）、各不変キーを `commands.getProduct` で現在のDBに照会する。商品があればその行を除き、`NotFound` の行に復元前の品名（取得できた場合）・商品キー・店内コードを表示する。それ以外の読取り失敗は理由を示して再試行できるようにし、登録済みと数えない。未登録が残る間は復元画面に入口を残し、最後の品を保存して戻ると未登録が0件と分かるようにする。全件登録済みか欠落0件なら復元画面の入口は表示しない。
-   - 予約がある行は「この番号で登録し直す」で、そのキーと番号を入れた商品登録（51 §7.5）を開く。予約がない行（71 §71.7 手順6aの6）は同じボタンを無効にし、「この番号の予約が見つからないため、同じ番号では登録できません。商品を新しく登録し、新しい番号のラベルに貼り替えてください」とその行に表示する（TD-1229・TD-1232）。
+   - ホームの復元成功の案内と復元画面から「未登録の品」一覧を開ける（TD-1231）。一覧を開くたびに（商品登録から戻ったときも）、`getSettings` で71 §71.7 手順6aに保存した43 §43.9の一覧を読み（キーなしは空、JSONを読めない場合は読取り失敗）、各不変キーを `commands.getProduct` で現在のDBに照会する。商品があればその行を除き、`NotFound` の行に復元前の品名（取得できた場合）・商品キー・店内コードを表示する。それ以外の読取り失敗は理由を示して再試行できるようにし、登録済みと数えない。未登録が残る間は復元画面に入口を残し、最後の行を登録または対応済みにしたときは未登録0件と表示する。残りが0件なら再訪時の入口は表示しない。
+   - 予約がある行は「この番号で登録し直す」で51 §7.5を開き、商品キー・店内コードと取得できた元JANを渡す。予約なしの行は再登録を無効にし、「この番号の予約が見つからないため、同じ番号では登録できません。商品を新しく登録し、新しい番号のラベルに貼り替えてください」と示す。その行の「対応したので一覧から外す」を押すと、`restore_missing_products` からそのキーと番号の組だけを除いて `updateSetting` で保存する。保存中はほかの行の操作と復元を待たせる。成功後に一覧と残数を更新し、失敗時は行を残す（TD-1229・TD-1232・TD-1237）。
 8. 失敗時は `CmdError.kind`（§68.7）に従って、recoverable failure または restart-required failure を表示する。
    - 旧形式なら「選んだ控えの移行で停止しました」と22 §29の原因・対処を出す。元DBへ戻せたかを実際の結果で示し、復帰失敗は通常画面へ戻さない。
 
@@ -135,7 +135,7 @@ UI は PR #141 で生成済みの `commands.*` だけを使う。
 | 要素 | 設計 |
 |---|---|
 | Route | `/settings/backup` は実装済み。`src/config/navigation.ts` の `ui-11b` も active 化済み。 |
-| Page | `BackupRestorePage` |
+| Page | `BackupRestorePage` の中に「未登録の品」一覧を置く。表示と入口は§68.4。 |
 | Components | `BackupSettingsPanel`, `ManualBackupPanel`, `BackupListTable`, `RestoreDetailPanel`, `RestoreConfirmDialog`, `BackupPathPicker`, `RestoreFatalAlert`, `OffsiteBackupPanel`（D-114） |
 | Query hooks | `useBackupSettings`, `useBackupList`, `useEffectiveBackupDir`, `useCreateBackup`, `useUpdateBackupSetting`, `useRestoreBackup`, `useAutoBackupCheck`, `useOffsiteBackupStatus`（D-114。status の読取りだけ）。D-114 の用意・作り直し・やめるは hook の file を分けず、`BackupRestorePage.tsx` の中の `useOffsiteActions` が 3 つの command を呼ぶ（invalidate を page に置く、§68.10）。控えの確かめは page が `commands.inspectBackup` を直接呼ぶ |
 | Native API | `@tauri-apps/plugin-dialog` の directory picker（保存先・USB メモリ）と file picker（「控えを選んで確かめる」、`.db`）。自由入力 path は置かない。 |
@@ -255,6 +255,7 @@ restore_* 3 kind の表示（recoverable の定型 message、fatal Alert）に�
 | UI-11b-L3-8 | 2 本目の用意と入れ替え（D-114） | 1 本目を抜いてから 2 本目を差し、「控え 2」として用意する（店の PC は空きの USB の口が 1 つで、2 本を同時に差さない。repo 外の回答台帳 TD-198）→「差してある控え: 控え 2」と今日の日時。2 本目を抜いた状態では「用意した USB メモリが差さっていません」。1 本目を差し直すと 60 秒以内に「差してある控え: 控え 1」（drive 文字が変わってもよい）。 |
 | UI-11b-L3-9 | 控えを選んで確かめる（D-114、UI-11b-D15） | USB メモリを差し直した後、その最新の控えを選ぶと「この控えは戻せます」と商品の数・最後の記録の日時が出る。閉じても DB は変わらない。 |
 | UI-11b-L3-10 | 保存先に USB メモリの InventoryBackup を選んだとき（D-130、71 MNT-01-D11） | 用意した USB メモリが差してある状態で「保存先を選ぶ」→ その USB メモリの `InventoryBackup` を選ぶと、「PC の中の保存先が、USB メモリの InventoryBackup フォルダと同じです。…」が出て、「現在の保存先」が前と同じ。 |
+| UI-11b-L3-11 | 未登録の品（合成DB） | 予約あり・なしが残る復元を行う。同じ控えを戻し直しても両行があり、元JAN入りの再登録から残りへ戻る。予約なしの理由と再登録不可を確認し、対応済みにすると0件、再訪時は入口が消える。 |
 
 L3 証跡に実店舗 DB、実 JAN、実商品名、価格、backup file、log file は入れない。必要な差分確認は synthetic / test DB で行う。
 

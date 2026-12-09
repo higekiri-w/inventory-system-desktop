@@ -66,8 +66,17 @@ struct PluRegisterSnapshotSettlement { // 照合に使った締め（§16.3 手�
 struct PluExportConfirmResult {
     updated_count: usize,                         // 未反映から外した商品の数
     confirmed_at: String,
-    remaining_products: Vec<PluRemainingProduct>, // 未反映に残した、今も対象の商品（§16.5）
+    groups: Vec<PluGroupConfirmResult>, // §16.5の群ごとに1件。対象群なしは空
+    remaining_products: Vec<PluRemainingProduct>, // 個別行の再照合で残した商品
 }
+
+struct PluGroupConfirmResult {
+    original_jan: String,
+    product_names: Vec<String>,
+    outcome: PluGroupConfirmOutcome,
+}
+
+enum PluGroupConfirmOutcome { Confirmed, MissingColorRow, RowMismatch, NotVerified }
 
 struct PluRemainingProduct {
     product_code: String,
@@ -208,7 +217,7 @@ fn confirm_plu_export_saved(
 同じTXで、準備回の識別値がDBの最新値に一致することを先に確かめる。再起動をまたいでも次の準備まで有効。違えば未反映を消さない。
 
 - 色別行と条件付き元JAN代表行を別々に、現在の販売番号・割当・枠・対象キー・11列のhashで再照合する。旧準備、復元後の不一致、内容・代表の変化は該当品を未反映に残す。旧枠は自動解放しない。
-- 売価か税率が異なる群は、現在の全対象品について今回の色別行がそろい、再照合がすべて通り、管理者が全色の照会一致と元JAN未登録を確認して選んだときだけ、群単位で反映済みにして枠をactiveにする。対象行の欠落・削除不能・照会不能なら群の確定を見送り、品名・原因・ownerへの案内を返す。選ばなかった群も確定しない。
+- 売価か税率が異なる群は、現在の全対象品について今回の色別行がそろい、再照合がすべて通り、管理者が全色の照会一致と元JAN未登録を確認して選んだときだけ、群単位で反映済みにして枠をactiveにする。群別結果は全対象品の行が欠ければ `MissingColorRow`、再照合に失敗すれば `RowMismatch`、照合が通っても群が選ばれていなければ `NotVerified`、すべて通れば `Confirmed`。未反映の群は品名と理由を返し、画面でownerへの連絡を案内する。削除不能・照会不能の別は選択の有無から推定しない。
 - retry: 既に同じ結果へ遷移済みなら idempotent success とする。別 JAN / 別 status への変化は拒否する。
 - operation_logs: 外した product 件数（`updated_count`）、残した件数、confirmed_at を記録し、実コードを記録しない。
 

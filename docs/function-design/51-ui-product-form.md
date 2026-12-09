@@ -125,7 +125,7 @@ UI-01b は以下の generated binding を使用する。
 
 1. departments / suppliers を取得する。
 2. 商品コード欄:
-   - 元JANはあれば入力する。68 §68.4「この番号で登録し直す」から開いた場合は、渡された商品キーと店内コードを読取専用で表示し、保存時に30 §4.2の再登録要求として渡す。通常の新規登録でJAN無しの品は「保存時に店内コードを発行」と表示する。
+   - 元JANはあれば入力する。68 §68.4「この番号で登録し直す」から開いた場合は、渡された商品キーと店内コードを読取専用で表示し、復元前の元JANがあれば元JAN欄に入れて開く（TD-1240）。保存時に30 §4.2の再登録要求として渡す。通常の新規登録でJAN無しの品は「保存時に店内コードを発行」と表示する。
    - JAN 欄の全角数字は UI-01b-D16 に従い半角へ正規化する（composition 中でない onChange と onCompositionEnd の 2 点で適用、paste 経由を含む。composition 中は不加工）。
 3. 必須項目を入力する。
 4. 長さの単位（`m`）に変えた場合、`pos_stock_sync=false` を提案する。個数の単位に変えた場合は既定の `true` を復元する。自動提案は `onPosStockSyncSuggest`（touched を立てない）経路を使い、利用者の checkbox 操作（touched を立てる `onPosStockSyncChange`）と区別する。利用者が toggle を触った後（touched=true）はどちらの単位変更でも提案を発火しない。
@@ -192,7 +192,7 @@ Error recovery:
 - 部門候補取得失敗: 部門必須のため保存不可。再読み込み / 一覧へ戻る導線を出す。
 - 取引先候補取得失敗: 警告を出す。取引先未指定なら保存可能。
 - `getProduct` not found: form を出さず「商品が見つかりません」を表示し、一覧へ戻る導線を出す。
-- save validation / duplicate: field error または form-level alert を出し、入力値は保持する。ただし create の kind `duplicate`・field `jan_code`（JAN を他の商品が使っている）は UI-01b-D26 のダイアログで出す。
+- save validation / duplicate: field error または form-level alert を出し、入力値は保持する。
 - save internal error: form-level alert を出し、保存ボタンを再度押せる状態に戻す。
 - 取引先追加エラー: inline error を出し、取引先名と商品 form の入力を保持して再試行可能にする。
 - 商品 form の初期値 / 読込み値を baseline として `useUnsavedChangesWarning` へ接続し、create / update 成功時は一覧遷移前に提出値へ baseline を同期して離脱ガードを解除する（UI-USW-D1）。
