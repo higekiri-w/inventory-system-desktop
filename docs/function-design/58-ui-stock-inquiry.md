@@ -195,12 +195,12 @@ const searchSchema = z.object({
 - `selected` undefined → `null` fallback（詳細カード閉）
 - 不正値（例: `?status=invalid`、`?dept=abc`）→ zod `.catch(undefined)` で吸収、ユーザに通知せず黙って fallback（UI-09a/b 同方針）
 - `selected` URL 化で詳細カード展開状態の F5 耐性を担保（detail query のみ再 fetch）
-- 条件の変更（[50](50-ui-product-list.md) §50.4 の条件の key: `q`・`dept`・`status`・`discontinued`・`sort`・`dir`・`perPage`）で `page=1` に戻す。page 移動だけは条件を維持する。pagination は「すべて」（`search_products` 経路）だけで、「在庫切れ・在庫少」（`list_low_stock` の client filter 経路）には当てない（UI-01a-D15、UI-06a-D1）。今の build は条件の key が `q`・`dept`・`status` だけ
+- 条件の変更（[50](50-ui-product-list.md) §50.4 の条件の key: `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`）で `page=1` に戻す。page 移動だけは条件を維持する。pagination は「すべて」（`search_products` 経路）だけで、「在庫切れ・在庫少」（`list_low_stock` の client filter 経路）には当てない（UI-01a-D15、UI-06a-D1）。今の build は条件の key が `q`・`dept`・`status` だけ
 - **範囲外 page**（UI-06a-D3、round 1 P1-2 対応）: `items` 空 かつ `total_count > 0` かつ `page > 1` のとき、通常の EmptyState（filter-empty reset action を含む）ではなく専用メッセージ「このページには表示する商品がありません」+「先頭ページに戻る」ボタン（`page=1` へ navigate、50 §50.4 の条件の key は維持）を表示する。74 §74.10（UI-11c-D8）と同型。この判定は EmptyState 系より優先する（§58.10 参照）
 
 #### `selected` ライフサイクル（race condition 回避。統合の画面の規則、D-138、proposed・未実装）
 
-- **条件の変更**（`q`・`dept`・`status`・`discontinued`・`sort`・`dir`・`perPage`、[50](50-ui-product-list.md) §50.4）= `page=1` に戻し、`selected` を URL から clear する（`navigate` で `selected: undefined`）。新しい一覧の非同期な含有判定を避けて race を回避する。選択は「今の一覧の条件に対する状態」として扱い、stale な詳細を残さない。結果 1 件なら自動展開が再発火するので、絞り込みの動線は崩れない。page の移動は条件を変えず、`selected` は下の「今の一覧に無ければ clear」に従う
+- **条件の変更**（`q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`、[50](50-ui-product-list.md) §50.4）= `page=1` に戻し、`selected` を URL から clear する（`navigate` で `selected: undefined`）。新しい一覧の非同期な含有判定を避けて race を回避する。選択は「今の一覧の条件に対する状態」として扱い、stale な詳細を残さない。結果 1 件なら自動展開が再発火するので、絞り込みの動線は崩れない。page の移動は条件を変えず、`selected` は下の「今の一覧に無ければ clear」に従う
 - 自動展開 useEffect の発火条件は `selected == null` ガードに加え、条件（上の key）と `page` の組ごとに 1 度だけ（UI-06a-D5、`useRef` に自動展開済みの条件 key を保持）。選択中行の再クリックで `onSelect(null)` が呼ばれ展開が閉じた（R2-3）後も、同じ条件のままでは自動展開が再発火しない。条件が変わった場合は新しい条件 key として改めて 1 度だけ自動展開する
 - **list 成功時に `selected` が今の一覧の items に不在**（stale/手打ち URL、CSV 取込み invalidation 後の該当外化）= `selected` を clear（`navigate` で `selected: undefined`、C-P2-1）。行インライン展開（§58.8）の描画先消失を防ぎ「選択は今の一覧の条件に対する状態」を一貫させる。`listQuery.isSuccess` ガードで loading 中の誤判定を回避。同一条件で自動展開済みの場合は再展開せず収束しない（UI-06a-D5 の設計上の帰結、"selected 不在 = 詳細が必ず消える" ではないが自動での再表示も保証しない）。限定: `q` は部分一致なので、外から `q=<商品コード>&selected=<商品コード>` で開いたとき（入出庫 4 画面の「在庫を見る」〈[61](61-ui-receiving.md) UI-02-D10〉、在庫変動履歴の fallback〈[66](66-ui-stock-movements.md) UI-06c-D9〉）、その商品コードを含む商品が表示件数を超えて該当の商品が 1 ページ目に無いと、`selected` は外れる。一覧は `q` で絞られたまま残り、pager で届く（データは失わない）
 - **検索語なしの `selected`**（例 `/products?selected=<商品コード>`、検索語なしの一覧から在庫変動履歴へ行って戻ったとき）= clear しない。D-138 で検索前の案内（旧契約 I）がなくなり、引数なしでも一覧が出るので、統合の前の検索前ガード（status=all かつ `q` 空で `selected` を clear し、detail query の `enabled` も止める）は要らない。その商品が今の一覧に無ければ上の規則で clear する
@@ -543,7 +543,7 @@ function StockInquiryPage() {
 - `StockDetailContent`: 詳細の内側描画（在庫数 / 売価 / 原価 / 最終入庫日（`format-last-date`）/ 最終販売日（`format-last-date`））+ isLoading/isError/data 全状態を内包。行インライン展開（list 成功時、`ProductListTable` の colSpan 展開行内、Card なし）と フォールバックカード（list 失敗時、`StockDetailCard` が Card で包む）で**共用**
 - `StockDetailCard`: `StockDetailContent` を Card で包む薄いラッパ（list 失敗 + selected != null のフォールバック専用、collapsible 不使用）
 - `detailQuery.isError` → `StockDetailContent` 内 inline エラー表示（部分障害許容、一覧は維持。両描画経路で共通）
-- 「商品修正」は `/products/$code/edit` への active link とし、`params.code` に対象商品コードを、`returnTo` に統合の画面の search state を `buildProductListReturnTo` で組んだ値（`status`・`selected` を含む）を渡す（50 UI-01a-D17、[51](51-ui-product-form.md) UI-01b-D2。保存・戻るで来た一覧とその行へ戻る）。今の build は `returnTo` を渡さず、保存の後は商品一覧へ着く。
+- 「商品修正」は `/products/$code/edit` への active link とし、`params.code` に対象商品コードを、`returnTo` に統合の画面の search state を `buildProductListReturnTo` で組んだ値（`status`・`selected`・`plu` を含む）を渡す（50 UI-01a-D17、[51](51-ui-product-form.md) UI-01b-D2。保存・戻るで来た一覧とその行へ戻る）。今の build は `returnTo` を渡さず、保存の後は商品一覧へ着く。
 - 「入庫記録」は `/inventory/receiving` への active link とし、search の `productCode` に対象商品コードを渡す（61 UI-02-D18。その商品を明細に 1 行入れた状態で開く）。廃番の商品の詳細にはこの導線を出さない（入庫の商品追加欄は廃番を出さない）。今の build は事前入力しない。
 - 「在庫変動履歴」は UI-06c で active link 化し、`/stock/$productCode/movements` へ遷移する。現在の画面の URL（`location.href`、search state 込み）を `returnTo` として送る（UI-06a-D7）。2 つの導線で作る側の規約が違う: 在庫変動履歴の `returnTo` は受け側（66 UI-06c-D9）が `returnToLinkProps` で解いて router の search object で戻すので、router の直列化のままの `location.href` でよい。商品修正の `returnTo` は受け口が router の parseSearch を通らない typed parse-back（51 UI-01b-D2）なので、手組みの `buildProductListReturnTo` で組む（router の直列化は数字だけの値を引用符つきで出し、受け口が引用符ごと受ける）。UI-06c の画面本体、filter、pagination、`MovementRecord.source` 元記録リンクは [66-ui-stock-movements.md](66-ui-stock-movements.md) を正とする。
 
@@ -645,7 +645,7 @@ function StockInquiryPage() {
 - **決定**: `ProductListTable` の行クリックを、選択中行の再クリックで `onSelect(null)` を呼ぶよう変更する（`selected` URL state が `undefined` になり展開が閉じる）。自動展開 `useEffect`（§58.4）に、§58.4 の条件の key（50 §50.4）と `page` から導出した key を `useRef` で保持するガードを追加し、同じ条件で一度自動展開したら再展開しない。条件が変われば新しい key として改めて 1 度だけ自動展開する。
 - **Why**: 既存の自動展開は `selected === null` ガードのみのため、再クリックで `selected` を `null` に戻しても同じ検索条件で結果がまだ 1 件なら即座に再展開し、「閉じる」操作を打ち消してしまう。`useRef` は URL 一本化の既存方針（§58.4）に追加の state を持ち込まずに済む。
 - **境界（意図的、defect ではない）**: `useRef` はコンポーネントインスタンスのメモリ上のため、full remount（サイドバー遷移で商品と在庫の画面を離れて戻る等。今の build は `/stock`）が起きると ref は初期化され、同じ検索条件でも自動展開が再度発火する。1 セッション内で条件を変えずに何度も開閉する操作を対象にした guard であり、画面を離れて戻る操作まで記憶する要件ではない。
-- **conditionKey の構成要素**: §58.4 の条件の key（50 §50.4 の `q`・`dept`・`status`・`discontinued`・`sort`・`dir`・`perPage`。統合の画面では `perPage` も URL の key）と `page`（D-138）。`q` は `trim()` せず生値をそのまま key に使う。今の build は URL 由来の `status`/`q`/`dept`/`page` の 4 項目（`useStockInquiry.ts` の `conditionKey`）で、`perPage` は page ローカルの state で対象外。
+- **conditionKey の構成要素**: §58.4 の条件の key（50 §50.4 の `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`。統合の画面では `perPage` も URL の key）と `page`（D-138）。`q` は `trim()` せず生値をそのまま key に使う。今の build は URL 由来の `status`/`q`/`dept`/`page` の 4 項目（`useStockInquiry.ts` の `conditionKey`）で、`perPage` は page ローカルの state で対象外。
 - **Rejected**: `selected` の変化元（ユーザー操作 vs 自動展開）を別 state で追跡する案（state 数が増え、URL 一本化の既存方針に反する）。
 
 #### UI-06a-D8: 状態のチップを 2 つにし、在庫切れ・在庫少を 1 つの一覧にする（D-138、2026-10-24）

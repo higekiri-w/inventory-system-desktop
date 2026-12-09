@@ -55,7 +55,7 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 - maker_code: Option<String>
 - supplier_id: Option<i64>
 - pos_stock_sync: bool
-- plu_target: bool（販売番号からの提案を利用者が確認した商品別の値）。
+- plu_target: bool（BIZ-01-D2 の提案または利用者が明示した値）。
 - 初回送信前に用意した idempotency_key、別品追加時は表示した既存品のキーと確認。
 - 復元後の再登録に限り、欠落品の不変キーと予約の店内コードを文字列の組で渡す（TD-1229）。
 
@@ -77,7 +77,7 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 
 **設計判断（BIZ-01-D1、JAN 形式 validation、2026-08-11。適用の経路は 2026-10-27 に BIZ-01-D10 で改めた）**: step 1g として jan_code が Some の場合の形式検証を追加する。適用は手入力 create 経路と商品 CSV の取込み（preview_import の行の検証と commit_import の TX を開く前の再検証。BIZ-01-D10、D-140。判定は下の core validator を共有し、文は経路ごとに持つ）。Z004 の取込み（商品を作らない）と既存 DB 行は対象外。edit は jan_code 変更不可（product_repo 契約）のため対象外。検証対象は受領済みの正規化後 wire 値であり、trim と全角→半角正規化は 51 UI-01b-D17（frontend）が実行済み、BIZ は再正規化しない。検証内容 = ASCII 数字 8 桁または 13 桁、かつモジュラス 10 チェックディジット整合。違反は `ValidationFailed`（文言は 51 UI-01b-D17 の 2 文言と完全一致）。チェックディジット判定は BIZ 所有の core validator（新設 module）が行い、CASIO adapter（io/plu_formatter）の CV17 出力検証関数は共有しない — adapter 詳細を core 契約へ昇格しない（[ARCHITECTURE.md POS Adapter Boundary](../ARCHITECTURE.md) / D-023）。EAN-8 は 7 桁データ部の先頭桁（idx 0）に重み 3 を割り当てる交互配分（idx 偶数 = 3 / 奇数 = 1）で、EAN-13（idx 偶数 = 1 / 奇数 = 3）とは重み配分の偶奇が逆である（既存 adapter 関数のコピー実装禁止）。core validator（BIZ）/ frontend validator（51 の `jan-code.ts`）/ adapter validator（IO-04）は同一 GS1 標準の意図的独立実装とし、golden 独立転記 oracle は 2 profile で拘束する: EAN-13 は三側共通（valid `4901234567887` / invalid `4901234567890`、偶奇反転 mutation の kill case = `4901234567887`）、EAN-8（GS1 公表例 `96385074` / synthetic `49123456`、kill case = `49123456`）は 販売番号を検証する三側で照合する。ISBN-10 は許容しない（本は 13 桁 JAN で登録 = owner 裁定 2026-08-11）。
 
-**BIZ-01-D2**: フォーム・CSVは有効な販売番号（§4.3）からPLU対象を提案し、明示設定を優先する。
+**BIZ-01-D2**: 新規登録のフォームと CSV では、元JAN（`jan_code`）があり販売番号（§4.3）が有効なら `PLU対象` に `1` を提案する。共有元JANと店内コードの両方がある品もこれに含む。元JANがなく店内コードだけの品は `0` を提案する。フォームでの操作と CSV の明示値 `1` / `0` を優先する（D-189）。
 
 2. 書込みロック下で再送キーと要求の fingerprint（再登録では指定したキーと番号も含む）を照合する。同じ要求なら保存済みの結果を返し、同じ鍵で別の内容なら拒否する。
 3. 再送に該当しない復元後の再登録では、同じ書込みロック下で指定キーの商品が欠落したままか、予約の発行先キーと13桁の番号が指定の組に一致するかを照合し、§4.3の衝突検査を通す。商品が既にある場合や照合に失敗した場合は書込み前に拒否する。一致した組をそのまま使って手順4へ進む。新しい番号を振らず、採番位置も進めない。
@@ -475,6 +475,7 @@ struct OldJanAliasAnswer {
    - 必須列: "商品コード", "商品名", "部門ID", "売価", "原価", "税率"
    - 不足 → BizError::ImportError("必須列が不足しています: {不足列名}")
    - 任意列 `PLU対象` は `1` / `0` / 空欄だけを受理する。それ以外は行 error とし、IO-03 は raw 値の parse だけを担う（BIZ-01-D4 / SPEC-PLS-D6）
+   - 列なし・空欄は、新規なら BIZ-01-D2 の提案を使い、上書きなら既存値を保つ。
 
 4. **各行のバリデーション**
    - 商品コード: 空で要採番行にも上記の色追加の行エラーにも当たらなければ「商品コードが空です」の行エラーにする。値があれば 100 文字（UTF-16 code unit）以内であること。超過は「商品コードは100文字以内で入力してください」（BIZ-01-D5）
