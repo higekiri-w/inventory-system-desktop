@@ -21,7 +21,6 @@ URL: https://google.github.io/eng-practices/
 | 汎用レビュー哲学（bug優先・scope規律・実証防御・指摘応答） | **このスキル** |
 | 重大度・出力形式 | `docs/code_review.md` |
 | 在庫システム設計書照合・層境界・在庫不変条件 | `inventory-code-review`（併用） |
-| Codex CLI 往復・gh 投稿・hook 機械強制・plan-rally | `preflight-codex-review` / `respond-to-codex-review` / `claude-codex-review-loop` |
 
 在庫設計書突合が必要なレビューは inventory-code-review も合わせて発動すること。
 
