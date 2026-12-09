@@ -12,7 +12,7 @@
 
 商品と在庫の画面は、商品を探し、在庫数と状態を確かめ、1 商品を直す・入庫する・在庫の増減を見るへ進む入口である（D-138）。商品検索（§50.6）、状態（すべて / 在庫切れ・在庫少）、部門絞込み、廃番状態の切替、並替え、ページングを扱い、行の下に開く詳細から商品修正・在庫変動履歴・入庫記録へ、画面の上から商品登録へ進む（SPEC-PRV-D2）。発注の準備（在庫切れ・在庫少の商品を取引先ごとに見る）も同じ画面の状態「在庫切れ・在庫少」で行う。
 
-この設計は UI 実装前の Design Phase 成果物であり、バックエンド関数 / CMD / DTO / DB 契約は既存の読取りの 3 つ（`search_products`・`list_low_stock`・`get_stock_detail`、UI-01a-D3）をそのまま使う。実装計画やテスト設計は Plan Packet / Test Design Matrix に置き、ここには実装者が迷わないための durable な設計判断を残す。
+この設計は UI 実装前の Design Phase 成果物であり、一覧・在庫の読取りには既存の 3 つの CMD（`search_products`・`list_low_stock`・`get_stock_detail`、UI-01a-D3）を使う。実装計画やテスト設計は Plan Packet / Test Design Matrix に置き、ここには実装者が迷わないための durable な設計判断を残す。
 
 ## 50.2 Design Intent Trace
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | REQ-103 / REQ-301 / UI-01a | UI-01a-D1 | 初めて開いたら、状態「すべて」で廃番以外を一覧表示する。同じ元JANの仲間は並べ、品名と販売番号で区別する（§50.6）。`page=1`, `per_page=100`, `is_discontinued=false` を既定値にする。検索語を入れなくても一覧が出る（在庫照会の検索駆動表示〈旧 58 契約 I〉は置き換えた。D-138、owner の決定 TD-425）。 | 何を入れれば何が出るかを覚えていなくても、開けば商品が見える（Nielsen #6 記憶より認識）。在庫照会を開いて何も出ない形が owner の所感（TD-413）の起点で、店主は PC で在庫を見るとき全部の商品の一覧が助かると答えた（Q-101・TD-422）。捨てた案: 在庫切れ・在庫少を初めに出す（店主の答えと違う。状態のチップか「在庫切れ・在庫少」の入口で 1 回で開ける）、案内だけ（旧契約 I。開いて何も出ない）。（`per_page` 既定は UI 一覧の背骨 D Lane 2 で 50 → 100 へ変更、§50.4 参照） |
 | REQ-103 / UI-01a | UI-01a-D2 | 検索条件、廃番モード、並替え、ページングは TanStack Router search params に持つ。 | F5 耐性、URL による再現、queryKey の安定、レビュー時の状態共有を優先する。ローカル `useState` のみは採用しない。 |
-| REQ-103 / REQ-301 / REQ-302 / UI-01a | UI-01a-D3 | Tauri CMD は既存の読取りの 3 つだけを使う: 一覧は `commands.searchProducts(query)`、状態の欄と「在庫切れ・在庫少」の一覧は `commands.listLowStock(includeDiscontinued)`（[58](58-ui-stock-inquiry.md) 契約 H）、行の詳細は `commands.getStockDetail(productCode)`（58 §58.7）。部門の候補は `commands.listDepartments()`（UI-01a-D7）。wire（command・DTO・bindings）は変えない（D-138）。 | 既存 `ProductSearchQuery` が keyword / department / discontinued / sort / paging を持ち、在庫少の集合と 1 商品の詳細も既存の command が返すため、新規 CMD や BIZ 追加は不要。 |
+| REQ-103 / REQ-301 / REQ-302 / UI-01a | UI-01a-D3 | Tauri CMD は既存の読取りの 3 つだけを使う: 一覧は `commands.searchProducts(query)`、状態の欄と「在庫切れ・在庫少」の一覧は `commands.listLowStock(includeDiscontinued)`（[58](58-ui-stock-inquiry.md) 契約 H）、行の詳細は `commands.getStockDetail(productCode)`（58 §58.7）。部門の候補は `commands.listDepartments()`（UI-01a-D7）。wire（command・DTO・bindings）の変更は、D-189 で検索条件に加える `plu_target`（省略可、`supplier_id` と同じ形）だけとする（§50.5）。 | 既存 `ProductSearchQuery` が keyword / department / discontinued / sort / paging を持ち、在庫少の集合と 1 商品の詳細も既存の command が返すため、新規 CMD や BIZ 追加は不要。 |
 | REQ-103 / UI-01a | UI-01a-D4 | UI-01a はページング UI を実装する。`perPage` は 50 / 100 / 200 の選択式にし、200 超を UI から送らない。 | 商品マスタは 4000 件規模がありうる。既存 IO 契約は 200 超クランプだが、UI は契約内の選択肢に制限する。 |
 | REQ-103 / UI-01a | UI-01a-D5 | バーコードスキャナは HID キーボード入力として検索欄に入る前提にする。専用スキャンボタン / 連続スキャン UX は実装しない。 | UI_TECH_STACK §5.3 と UI-06a の方針を継承する。未設計の HW 連携を実装済みに見せない。 |
 | REQ-103 / SP-103-08 | UI-01a-D6 | 生地は在庫数を単位付きで表示する。cm / m 表示切替はこの画面の初回実装では必須にせず、商品登録・修正や横断表示設定と合わせて再評価する。 | 現行 backend DTO は在庫数量と単位情報を返せる。cm / m 切替 UI は初回実装の範囲から外し、REQ を trace したうえで誤った局所設定を作らない。 |
@@ -86,7 +86,7 @@ src/components/patterns/Pagination.tsx                  # 旧 features/products/
 keyword: string | null
 department_id: number | null
 is_discontinued: boolean | null
-plu_target: boolean | null
+plu_target?: boolean | null
 sort_key: ProductSortKey
 sort_order: SortOrder
 page: number

@@ -88,7 +88,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 - supplier_id: Option<i64>（`None` なら取引先条件なし）
 - include_unassigned: bool（`supplier_id` 指定時だけ有効。true なら未設定商品も含める）
 - is_discontinued: Option<bool>（Noneなら全件、Some(false)なら現行品のみ）
-- plu_target: Option<bool>（D-189。「レジ」の指定がなければ None）
+- plu_target: Option<bool>（D-189。`supplier_id` と同じく省略可。省略または null は None で絞り込まない）
 - sort_key: SortKey（Name / ProductCode / StockQuantity / SellingPrice）
 - sort_order: SortOrder（Asc / Desc）
 - page: u32（1始まり）
