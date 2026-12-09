@@ -83,7 +83,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 ```
 
 **ProductSearchQuery構造体**:
-- keyword: Option<String>（商品名、product_code、jan_code、maker_codeの部分一致。SPEC-PRV-D2）
+- keyword: Option<String>（下記の keyword 条件の 5 列に部分一致。SPEC-PRV-D2）
 - department_id: Option<i64>
 - supplier_id: Option<i64>（`None` なら取引先条件なし）
 - include_unassigned: bool（`supplier_id` 指定時だけ有効。true なら未設定商品も含める）
