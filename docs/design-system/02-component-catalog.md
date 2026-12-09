@@ -614,7 +614,7 @@ toast.error(`出力に失敗しました: ${message}`, { id: `export-${reportTyp
 
 **使いどころ**: 一覧 / 記録画面の toolbar 全部、toolbar の全フィルタ入力。HID バーコードスキャナの Enter 確定に対応し、選択状態を URL state に連動させる。
 
-**商品を探す検索欄の当たる列**（D-138）: 商品の一覧の検索欄（商品と在庫・一括価格改定）は、どの画面・どの状態のチップでも商品名・商品コード・JAN・メーカー品番の 4 つに当たる（SPEC-PRV-D2。伝票と発注書でいちばん見る番号はメーカー品番、repo 外の回答台帳 TD-362）。同じ検索欄が状態によって当たる列を変えない（今の build の在庫照会は、在庫切れ・在庫少でメーカー品番に当たらない。[58](../function-design/58-ui-stock-inquiry.md) UI-06a-D8）。記録を商品の語で探す入出庫履歴の検索欄は対象外（記録を探す別の問い）。
+**商品を探す検索欄の当たる列**（D-138・D-188）: 商品の一覧の検索欄（商品と在庫・一括価格改定）は、どの画面・どの状態のチップでも商品名・商品コード・元JAN・店内コード・メーカー品番に当たる（[50 §50.6](../function-design/50-ui-product-list.md)、SPEC-PRV-D2。伝票と発注書でいちばん見る番号はメーカー品番、repo 外の回答台帳 TD-362）。同じ検索欄が状態によって当たる列を変えない（今の build の在庫照会は、在庫切れ・在庫少でメーカー品番に当たらない。[58](../function-design/58-ui-stock-inquiry.md) UI-06a-D8）。記録を商品の語で探す入出庫履歴の検索欄は対象外（記録を探す別の問い）。
 
 **canonical**: `src/components/patterns/SearchBar.tsx`（検索欄。`debounceMs` 未指定 = commit 型（Enter/ボタン確定 + trim、現在の採用箇所なし・機能残置）/ 指定 = live 型（debounce + Enter flush、商品一覧・在庫照会、`debounceMs=200`）。両モードとも `event.isComposing` ガードで IME 変換確定 Enter の誤発火を防止。商品一覧は 2026-08-03 owner L3 是正で commit 型から live 型へ統一）、`src/components/patterns/DepartmentFilter.tsx`（部門フィルタ。allLabel 既定「すべての部門」）
 
