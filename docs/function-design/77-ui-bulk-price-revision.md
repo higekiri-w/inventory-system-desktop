@@ -59,7 +59,7 @@ src/
 
 | search state | 型 / 既定 | CMD への変換 |
 |---|---|---|
-| `q` | string / `""` | trim 後に空なら keyword = null。非空なら商品名、product_code、jan_code、maker_codeの部分一致（SPEC-PRV-D2） |
+| `q` | string / `""` | trim 後に空なら keyword = null。非空なら [20 §2.3 `search_products`](20-io-product-repo.md#search_products) の keyword で部分一致（SPEC-PRV-D2） |
 | `supplier` | number or undefined | 選択した supplier_id。未指定なら supplier 条件なし |
 | `includeUnassigned` | boolean / 取引先指定時 true | true なら `supplier_id = X OR supplier_id IS NULL`、false なら `supplier_id = X` |
 | `dept` | number or undefined | department_id |
