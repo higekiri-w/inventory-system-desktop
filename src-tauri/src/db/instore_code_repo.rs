@@ -311,6 +311,11 @@ pub(crate) struct AllocationTables {
 }
 
 impl AllocationTables {
+    /// 一度も発番していない表か（次の仲間 1・仲間 0 件・予約 0 件）。前の PC の表を回収できた証拠にならない
+    pub(crate) fn is_initial(&self) -> bool {
+        self.next_group_no == 1 && self.groups.is_empty() && self.reservations.is_empty()
+    }
+
     /// `other` の予約を 1 件も落とさず、次の値も `other` より前へ戻さないか（71 §71.7 手順 6a の 5）
     pub(crate) fn covers(&self, other: &AllocationTables) -> bool {
         // 予約は（仲間、枝番、不変キー、店内コード）で比べる（CSV の出所・作成日時は割当ではない）

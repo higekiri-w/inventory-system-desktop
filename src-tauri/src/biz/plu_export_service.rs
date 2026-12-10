@@ -1609,7 +1609,7 @@ pub(crate) mod tests {
 
     use crate::biz::instore_code::{
         check_instore_assignment, find_products_by_sales_number, AssignmentRefusalReason,
-        SalesNumberLookup, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP,
+        SalesNumberLookup,
     };
     use crate::biz::product_service::tests::{
         add_color, allocation_state, default_create_request, instore, jan, make_csv, stored,
@@ -1702,7 +1702,7 @@ pub(crate) mod tests {
         // 合成の破損: 商品に番号があり予約だけ欠けた状態にし、レジにはその番号と、発行先の分からない番号がある
         conn.execute("DELETE FROM instore_code_reservations", [])
             .unwrap();
-        let unknown = instore(2, 2 + RESTORE_GROUP_SKIP as u64, 1);
+        let unknown = instore(2, 1_002, 1);
         let register = [(217, key_a.clone()), (218, unknown.clone())];
         // 後の締めの全枠照合で、待ちの解除の最後の書込みを失敗させる
         conn.execute_batch(
@@ -1752,11 +1752,7 @@ pub(crate) mod tests {
             "発行先の分かる番号は予約に戻る"
         );
         let resumed = allocation_state(&conn);
-        assert_eq!(
-            resumed.0,
-            2 + RESTORE_GROUP_SKIP,
-            "店の次の仲間番号を 1,000 進める"
-        );
+        assert_eq!(resumed.0, 1_002, "店の次の仲間番号 2 を 1,000 進める");
         let next_branch: i64 = conn
             .query_row(
                 "SELECT next_branch_no FROM instore_code_groups WHERE group_no = 1",
@@ -1764,17 +1760,13 @@ pub(crate) mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(
-            next_branch,
-            2 + RESTORE_BRANCH_SKIP,
-            "各仲間の次の枝番を 100 進める"
-        );
+        assert_eq!(next_branch, 102, "各仲間の次の枝番 2 を 100 進める");
         // 再読では二重に繰り上げない
         read_sd(&mut conn, "0051", &register);
         assert_eq!(allocation_state(&conn), resumed);
         // 番号だけの枠は占有として塞がり、新しい発番はその番号を飛ばす
         let created = create_numbered(&mut conn, "再開の後").unwrap();
-        assert_eq!(created, instore(2, 2 + RESTORE_GROUP_SKIP as u64, 2));
+        assert_eq!(created, instore(2, 1_002, 2));
         assert_ne!(created, unknown);
 
         // 戻し直し: 直前の採番表（繰上げの後）を回収し、待ちに戻らない。控えに無い品は未登録の一覧に出る
@@ -1912,14 +1904,99 @@ pub(crate) mod tests {
         read_sd(&mut conn, "0042", &[]);
         assert!(!issue_waiting(&conn));
         let resumed = allocation_state(&conn);
-        assert_eq!(resumed.0, 2 + RESTORE_GROUP_SKIP);
+        assert_eq!(resumed.0, 1_002);
         // 次の締めでは繰り上げない（一度だけ）
         read_sd(&mut conn, "0043", &[]);
         assert_eq!(allocation_state(&conn), resumed);
         assert_eq!(
             create_numbered(&mut conn, "再開の後").unwrap(),
-            instore(2, 2 + RESTORE_GROUP_SKIP as u64, 1)
+            instore(2, 1_002, 1)
         );
+    }
+
+    #[test]
+    fn test_restore_wait_req907_unissued_tables_are_not_adopted_so_new_pc_waits() {
+        // REQ-907 / 71 §71.7 ステップ 6a の 5・§71.13（Final round 1 の Codex P1-1 / Opus P2-1）:
+        // 初期のまま（次の仲間 1・仲間 0 件・予約 0 件）の採番表は、前の PC の表を回収できた証拠にならないので採用しない。
+        // 初回の発番の前の控えを新しい PC に戻すと、控えの表から発番待ちで始まり、前の PC が控えの後に出した番号を出さない
+        let (old_dir, mut old_pc) = setup_test_db();
+        let backup = backup_of(&old_pc, &old_dir, "b");
+        let paper = create_numbered(&mut old_pc, "控えの後に前のPCで発行").unwrap();
+        assert_eq!(paper, instore(2, 1, 1));
+
+        let (dir, new_pc) = setup_test_db();
+        let (mut conn, result) = restore_with_result(new_pc, &dir, &backup);
+        assert!(
+            result.used_backup_allocation,
+            "控えの日時と剥がす案内を出す"
+        );
+        assert!(issue_waiting(&conn));
+        assert!(matches!(
+            create_numbered(&mut conn, "待ちの間"),
+            Err(BizError::InstoreIssueWait(_))
+        ));
+
+        // 戻し直しでも待ちと基準を保つ（待ちの間の表は初期のままでも、待ち・基準ごと引き継ぐ）
+        read_sd(&mut conn, "0050", &[]);
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("50"));
+        let (mut conn, again) = restore_with_result(conn, &dir, &backup);
+        assert!(again.used_backup_allocation);
+        assert!(issue_waiting(&conn));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("50"));
+        read_sd(&mut conn, "0050", &[]);
+        assert!(issue_waiting(&conn));
+
+        // 基準より後の締めの全枠照合で再開し、仲間番号を 1,000 進めた先から出す
+        read_sd(&mut conn, "0051", &[]);
+        assert!(!issue_waiting(&conn));
+        let created = create_numbered(&mut conn, "再開の後").unwrap();
+        assert_eq!(created, instore(2, 1_001, 1));
+        assert_ne!(created, paper);
+    }
+
+    #[test]
+    fn test_restore_wait_req907_reconcile_of_baseline_close_keeps_waiting() {
+        // REQ-907 / 33 §16.3（Final round 1 の Opus P3-1）: 待ちを解くのは基準より後の締めの全枠照合だけ。
+        // 基準を覚えた読取りの照合が失敗し（最後に照合した精算回数 40 < 基準 41）、同じ締めを読み直して
+        // 全枠照合が通っても、基準と同じ締めでは解かない
+        let (dir, mut conn) = setup_test_db();
+        create_numbered(&mut conn, "控えの前の品").unwrap();
+        read_sd(&mut conn, "0040", &[]);
+        let backup = backup_of(&conn, &dir, "b");
+        conn.execute_batch("DROP TABLE instore_code_reservations")
+            .unwrap();
+        let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+        assert!(issue_waiting(&conn));
+
+        conn.execute_batch(
+            "CREATE TRIGGER fail_reconcile BEFORE INSERT ON operation_logs
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+        let failed =
+            refresh_plu_register_snapshot_from_sd(&mut conn, &[snapshot_bytes("0041", &[])]);
+        assert!(
+            matches!(failed, Err(BizError::DatabaseError(_))),
+            "{failed:?}"
+        );
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("41"));
+        assert_eq!(
+            setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY).as_deref(),
+            Some("40")
+        );
+        conn.execute_batch("DROP TRIGGER fail_reconcile").unwrap();
+
+        assert!(matches!(
+            read_sd(&mut conn, "0041", &[]),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+        assert!(
+            issue_waiting(&conn),
+            "基準と同じ締めの全枠照合では待ちを解かない"
+        );
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("41"));
+        read_sd(&mut conn, "0042", &[]);
+        assert!(!issue_waiting(&conn));
     }
 
     #[test]
@@ -1957,7 +2034,7 @@ pub(crate) mod tests {
             (paper, result)
         };
         let (first_paper, first) = reissue();
-        assert_eq!(first_paper, instore(2, 1, 3 + RESTORE_BRANCH_SKIP as u64));
+        assert_eq!(first_paper, instore(2, 1, 103));
         // レジに登録せず、発番の後の控えが無いまま PC を再度失う
         let (second_paper, second) = reissue();
 
@@ -2180,6 +2257,9 @@ pub(crate) mod tests {
         // （等しい SD で照合すると、backup の後にレジへ書いた枠を空きと見て、別の商品に同じ枠を割り当てうる）。
         // 同じ PC の restore は 1 組を引き継いで止まらない（D-176 (1)）ので、backup の方が精算回数の大きい形で作る
         let (dir, mut conn) = setup_test_db();
+        // 店内コードを発番済みの店にする（未発番の店の restore は発番待ちで始まり、照合しない読取りでも基準を覚える。
+        // 71 §71.7 ステップ 6a の 5。この試験は PLU の記録だけを見る）
+        create_numbered(&mut conn, "発番済みの店").unwrap();
         seed_product_for_plu(&conn, "RESTORE-A", "A", 1, false, true);
         assert!(matches!(
             read_sd(&mut conn, "0042", &occupied_217()),
@@ -2311,6 +2391,9 @@ pub(crate) mod tests {
         // REQ-907 / 33 §16.3 手順 2・§16.8（D-176 (1)）: 最初の照合より前に作った backup（精算回数の key が無い）を
         // 戻しても、PLU の記録は復元の前の DB の 1 組で、同じ精算の SD では照合せず、restore の前に取った枠を空きにしない
         let (dir, mut conn) = setup_test_db();
+        // 店内コードを発番済みの店にする（未発番の店の restore は発番待ちで始まり、照合しない読取りでも基準を覚える。
+        // 71 §71.7 ステップ 6a の 5。この試験は PLU の記録だけを見る）
+        create_numbered(&mut conn, "発番済みの店").unwrap();
         let jan_a = valid_jan_from_seed(2);
         seed_product_for_plu_with_jan(&conn, "KEYLESS-A", Some(&jan_a), "A", 1, false, true);
         // 一度も照合していない DB（seed の helper が書いた照合日時を外す）

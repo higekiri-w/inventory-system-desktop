@@ -521,12 +521,12 @@ fn carry_instore_record(
     };
     // 4. 全対象を未反映に戻すので、復元直前・控えのどちらの書出しの確認も使わない
     set(PLU_EXPORT_ID_KEY, None)?;
-    // 5. 復元の前の DB の採番の 1 組を引き継ぐ。回収できない・控えの予約を落とす表は採らず、控えの表から発番待ちで始める
+    // 5. 復元の前の DB の採番の 1 組を引き継ぐ。回収できない・控えの予約を落とす表は採らず、控えの表から発番待ちで始める。
+    // 初期のままの表（新しい PC・未発番の店）も採らない。待ちの間の戻し直しは、初期のままでも待ち・基準ごと引き継ぐ
     let backup_tables = instore_code_repo::read_allocation(tx)?;
-    let adopted = current
-        .allocation
-        .as_ref()
-        .filter(|(tables, ..)| tables.covers(&backup_tables));
+    let adopted = current.allocation.as_ref().filter(|(tables, wait, _)| {
+        (wait.is_some() || !tables.is_initial()) && tables.covers(&backup_tables)
+    });
     match adopted {
         Some((tables, wait, baseline)) => {
             instore_code_repo::replace_allocation(tx, tables)?;

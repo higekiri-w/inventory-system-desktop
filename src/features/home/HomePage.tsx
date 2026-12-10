@@ -16,6 +16,7 @@ import {
   consumeRestoreResult,
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
+import { RestorePeelGuidance } from "@/features/backup-restore/RestorePeelGuidance";
 import { useOffsiteBackupStatus } from "@/features/backup-restore/useOffsiteBackupStatus";
 import { InventoryActionGrid } from "./components/InventoryActionGrid";
 import { MiscActionRow } from "./components/MiscActionRow";
@@ -88,12 +89,7 @@ export function HomePage() {
           {restoreResult !== null &&
           (restoreResult.used_backup_allocation || restoreResult.missing_products.length > 0) ? (
             <AlertDescription className="space-y-2">
-              {restoreResult.used_backup_allocation ? (
-                <p>
-                  戻した控えは {restoreResult.backup_created_at}{" "}
-                  のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください。消えた商品を登録し直し、画面に「番号を照合できました」と出た品だけラベルを刷り直してください
-                </p>
-              ) : null}
+              <RestorePeelGuidance result={restoreResult} />
               {restoreResult.missing_products.length > 0 ? (
                 <p>
                   アプリに無くなった品が {restoreResult.missing_products.length.toLocaleString()}{" "}

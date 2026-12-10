@@ -373,7 +373,8 @@ pub(crate) mod tests {
             "SELECT product_code FROM products WHERE plu_target = 1 AND plu_dirty = 0"
         )
         .is_empty());
-        assert!(!result.used_backup_allocation && result.missing_products.is_empty());
+        // 復元の前の DB の採番表は初期のまま（未発番）なので採用せず、控えの表から発番待ちで始まる（71 §71.7 ステップ 6a の 5）
+        assert!(result.used_backup_allocation && result.missing_products.is_empty());
         assert_eq!(
             dump(
                 &restored,

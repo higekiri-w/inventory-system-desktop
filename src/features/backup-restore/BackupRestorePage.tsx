@@ -46,6 +46,7 @@ import {
   type BackupInspection,
   type BackupResult,
   type CmdErrorKind,
+  type RestoreBackupResult,
 } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
@@ -65,6 +66,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { formatBackupDate } from "./offsite-status-text";
 import { OffsiteBackupPanel, type OffsiteAction, type OffsiteMessage } from "./OffsiteBackupPanel";
 import { RestoreMissingProducts } from "./RestoreMissingProducts";
+import { RestorePeelGuidance } from "./RestorePeelGuidance";
 import { useOffsiteBackupStatus } from "./useOffsiteBackupStatus";
 
 const BACKUP_SETTING_KEYS = new Set([
@@ -276,6 +278,8 @@ export function BackupRestorePage() {
   // §68.4 の backup_path 変更の手順 3（path_update_error）。設定の card の中に出す
   const [pathError, setPathError] = useState<string | null>(null);
   const [fatalRestoreKind, setFatalRestoreKind] = useState<FatalRestoreKind | null>(null);
+  // 復元は成功したがホームへ遷移できなかったときの結果（68 §68.7 `restore_succeeded`）
+  const [restoredWithoutHome, setRestoredWithoutHome] = useState<RestoreBackupResult | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.backupRestore.settings(),
@@ -509,13 +513,13 @@ export function BackupRestorePage() {
     holdAutoBackupCheckForRestore();
     let fatal = false;
     // §68.7: CMD の Ok で成功を確定する。その後の画面の更新の失敗を復元の失敗と取り違えない
-    let restored = false;
+    let restored: RestoreBackupResult | null = null;
     try {
       const result = await unwrapResult(
         commands.restoreBackup({ backup_path: restoreState.selected.file_path }),
         { source: "commands", cmd: "restore_backup" },
       );
-      restored = true;
+      restored = result;
       queryClient.clear();
       // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag（43 §43.9 の結果を添える）
       setRestoreSuccessPending(result);
@@ -528,6 +532,8 @@ export function BackupRestorePage() {
         clearRestoreSuccessPending();
         console.warn("復元成功後の画面の更新に失敗しました:", error);
         toast.success("バックアップから復元しました");
+        // ホームの案内は flag と一緒に消えるので、控えの日時と剥がす案内はこの画面で出す
+        setRestoredWithoutHome(restored);
         return;
       }
       const kind = restoreErrorKind(error);
@@ -571,6 +577,16 @@ export function BackupRestorePage() {
 
       {fatalRestoreKind ? (
         <FatalRestoreAlert kind={fatalRestoreKind} errorId={restoreFailureErrorId} />
+      ) : null}
+
+      {restoredWithoutHome?.used_backup_allocation ? (
+        <Alert className="border-success bg-success-soft text-success-strong">
+          <CheckCircle2 />
+          <AlertTitle>バックアップから復元しました</AlertTitle>
+          <AlertDescription>
+            <RestorePeelGuidance result={restoredWithoutHome} />
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {statusMessage ? (

@@ -511,6 +511,28 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
     expect(mockToastSuccess).toHaveBeenCalledWith("バックアップから復元しました");
   });
 
+  it("test_ui11b_req907_shows_backup_time_and_peel_guidance_on_restore_page_when_navigate_rejects", async () => {
+    // REQ-907 / 68 §68.7 `restore_succeeded`（Final round 1 の Codex P2-15）: 控えの採番表から再開した復元で
+    // ホームへの遷移が失敗しても、控えの日時と剥がす案内を復元画面で出す（ホームの案内は 1 回だけの flag で、消すと出ない）
+    const user = userEvent.setup();
+    mockRestoreBackup.mockResolvedValueOnce(
+      ok({ ...RESTORED, used_backup_allocation: true, backup_created_at: "2026-12-01 09:30:00" }),
+    );
+    mockNavigate.mockRejectedValueOnce(new Error("synthetic navigate rejection"));
+    renderWithClient(<BackupRestorePage />);
+
+    await startRestoreConfirmation(user);
+    await user.click(screen.getByRole("button", { name: "7月3日 21:00 の控えに戻す" }));
+
+    expect(
+      await screen.findByText(
+        /戻した控えは 2026-12-01 09:30:00 のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/バックアップの復元に失敗しました/)).not.toBeInTheDocument();
+    expect(consumeRestoreSuccessPending()).toBe(false);
+  });
+
   it("QR-05 REQ-901 shows created backup file path after manual backup", async () => {
     const user = userEvent.setup();
 
