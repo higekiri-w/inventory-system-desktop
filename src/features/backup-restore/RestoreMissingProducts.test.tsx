@@ -100,7 +100,13 @@ function Harness({
         }
         const calls = mockUpdateSetting.mock.calls;
         const saved = calls.length > 0 ? calls[calls.length - 1][0] : undefined;
-        if (saved !== undefined) setSettings([saved as AppSetting]);
+        // 保存した key だけを置き換える（もう 1 つの一覧は変わらない）
+        if (saved !== undefined) {
+          setSettings((previous) => [
+            ...previous.filter((setting) => setting.key !== saved.key),
+            saved as AppSetting,
+          ]);
+        }
         return Promise.resolve({ isError: false });
       }}
     />
@@ -289,6 +295,56 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     renderList([...settingsOf([RESERVED]), janSetting([JAN_CLEARED])]);
     expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
     expect(screen.queryByText(/毛糸 白 の JAN/)).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / TD-1281: 元JAN を空にした品も「くわしく見る」から一覧を外せて残数が減り、最後の 1 件を外すと 0 件と出し、再訪では入口を出さない", async () => {
+    const user = userEvent.setup();
+    // 箱に JAN が無い等で入れ直せない品（JAN は空のまま）
+    const OTHER: RestoreJanClearedProduct = {
+      ...JAN_CLEARED,
+      product_code: "4900000000048",
+      name: "毛糸 黒",
+    };
+    mockGetProduct.mockImplementation((code) =>
+      Promise.resolve(code === RESERVED.product_code ? NOT_FOUND : productWithJan(null)),
+    );
+    mockUpdateSetting.mockResolvedValue({ status: "ok", data: null });
+    const open = renderList([...settingsOf([RESERVED]), janSetting([JAN_CLEARED, OTHER])]);
+
+    expect(await screen.findByText("復元の後に直す品（残り 3 件）")).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    await user.click(within(rows[0]).getByRole("button", { name: "くわしく見る" }));
+    expect(rows[0]).toHaveTextContent(
+      "JAN が無い品や、もう扱わない品は、一覧から外せます。対応したので一覧から外す",
+    );
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 白" }));
+    // 選んだ品だけを、元JAN を空にした品の一覧から除く（控えに無い品の一覧は書かない）
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_JAN_CLEARED_PRODUCTS_KEY,
+      value: JSON.stringify([OTHER]),
+    });
+    expect(await screen.findByText("復元の後に直す品（残り 2 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/毛糸 白 の JAN/)).not.toBeInTheDocument();
+    expect(screen.getByText("毛糸 黒 の JAN を入れ直してください")).toBeInTheDocument();
+    expect(screen.getByText("毛糸 赤 をもう一度登録してください")).toBeInTheDocument();
+    open.unmount();
+
+    // 最後の 1 件を外すと 0 件と出す
+    mockUpdateSetting.mockClear();
+    const last = renderList([janSetting([OTHER])]);
+    await user.click(await screen.findByRole("button", { name: "くわしく見る" }));
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 黒" }));
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_JAN_CLEARED_PRODUCTS_KEY,
+      value: "[]",
+    });
+    expect(await screen.findByText("復元の後に直す品は 0 件です")).toBeInTheDocument();
+    last.unmount();
+
+    // 再訪: 入口を出さない
+    const again = renderList([janSetting([])]);
+    expect(again.container).toBeEmptyDOMElement();
   });
 
   it("REQ-907: 一覧が空・key なしの再訪では入口を出さず、JSON を読めなければ読取りの失敗を出す", () => {

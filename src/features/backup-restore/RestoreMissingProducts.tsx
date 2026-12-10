@@ -3,7 +3,8 @@
 // UI-11b: 復元の後の「復元の後に直す品」一覧（68 §68.4、43 §43.9、D-188、TD-1279）。
 // 一覧は restore が `app_settings` に残した 2 つの JSON（控えに無い品 `restore_missing_products` と、
 // 元JAN を空にした品 `restore_jan_cleared_products`）で、開くたびに各不変キーを今の DB へ照会する。
-// 直し終わった品（登録し直した品、JAN を入れ直した品）は除く。採番表の予約はここから変えない。
+// 直し終わった品（登録し直した品、JAN を入れ直した品）は除く。直せない品は「対応したので一覧から外す」で外せる
+// （TD-1261・TD-1281）。採番表の予約はここから変えない。
 
 import { useQueries, useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -154,11 +155,10 @@ export function RestoreMissingProducts({
   });
 
   const removeMutation = useMutation({
-    mutationFn: async (target: RestoreMissingProduct) => {
-      // 選んだキーと番号の組だけを除く（ほかの行と、採番表の予約は変えない）
-      const rest = (entries ?? []).filter((entry) => !samePair(entry, target));
+    // 選んだ品だけを除いた一覧を、その一覧の key に保存する（もう 1 つの一覧と、採番表の予約は変えない）
+    mutationFn: async (target: { key: string; rest: unknown[] }) => {
       await unwrapResult(
-        commands.updateSetting({ key: RESTORE_MISSING_PRODUCTS_KEY, value: JSON.stringify(rest) }),
+        commands.updateSetting({ key: target.key, value: JSON.stringify(target.rest) }),
         { source: "commands", cmd: "update_setting" },
       );
       await reload();
@@ -212,6 +212,20 @@ export function RestoreMissingProducts({
         もう一度確かめる
       </Button>
     </div>
+  );
+  const removeButton = (label: string, key: string, rest: unknown[]) => (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={controlsDisabled}
+      aria-label={`対応したので一覧から外す: ${label}`}
+      onClick={() => {
+        removeMutation.mutate({ key, rest });
+      }}
+    >
+      対応したので一覧から外す
+    </Button>
   );
   const details = (children: React.ReactNode) => (
     <Collapsible>
@@ -286,6 +300,12 @@ export function RestoreMissingProducts({
                       <span className="font-mono">{entry.holder_product_code}</span>
                       ）の店内コードに付けました。
                     </p>
+                    <p>JAN が無い品や、もう扱わない品は、一覧から外せます。</p>
+                    {removeButton(
+                      entry.name,
+                      RESTORE_JAN_CLEARED_PRODUCTS_KEY,
+                      janEntries.filter((other) => other.product_code !== entry.product_code),
+                    )}
                   </>,
                 )}
               </li>
@@ -293,19 +313,11 @@ export function RestoreMissingProducts({
           })}
           {remaining.map(({ entry, lookup }) => {
             const label = nameOf(entry.name, entry.product_code);
-            const removeButton = (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={controlsDisabled}
-                aria-label={`対応したので一覧から外す: ${label}`}
-                onClick={() => {
-                  removeMutation.mutate(entry);
-                }}
-              >
-                対応したので一覧から外す
-              </Button>
+            // 選んだキーと番号の組だけを除く
+            const remove = removeButton(
+              label,
+              RESTORE_MISSING_PRODUCTS_KEY,
+              entries.filter((other) => !samePair(other, entry)),
             );
             return (
               <li
@@ -347,7 +359,7 @@ export function RestoreMissingProducts({
                     {label} を登録し直す
                   </Button>
                 ) : (
-                  removeButton
+                  remove
                 )}
                 {details(
                   <>
@@ -358,7 +370,7 @@ export function RestoreMissingProducts({
                     {entry.has_reservation ? (
                       <>
                         <p>もう扱わない品は、一覧から外せます。</p>
-                        {removeButton}
+                        {remove}
                       </>
                     ) : null}
                   </>,
