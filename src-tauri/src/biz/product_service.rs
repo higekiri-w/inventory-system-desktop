@@ -8179,6 +8179,30 @@ pub(crate) mod tests {
             "{:?}",
             own_jan.error_rows
         );
+
+        // 対照: 店内コードが枠の番号と重なる行は、相手を示す文のまま（自分の店内コードを元JAN にはできないので、
+        // 「JANコードの欄にも同じ番号を入れる」は直し方にならない）
+        let brought = instore(1, 50, 1);
+        conn.execute(
+            "UPDATE plu_slots SET status='external', scanning_code=?1 WHERE memory_no=218",
+            [&brought],
+        )
+        .unwrap();
+        let preview = preview_import(
+            &conn,
+            &make_csv(
+                "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード",
+                &[&format!("X-9,持込みの店内コード,1,500,300,10,,{brought}")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![(
+                2,
+                format!("店内コード {brought} は レジの PLU の 218 番の登録 {OVERLAP_TAIL}")
+            )]
+        );
     }
 
     #[test]
