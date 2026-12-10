@@ -2336,9 +2336,11 @@ pub(crate) fn describe_number_findings(
                             // 商品コードが、記録にあるレジの枠の番号と重なる。枠はアプリが外さない（33 §16.6）ので、
                             // PLU の書出しでは直らない。自分の元JAN と同じ番号のキーは枠と重ねてよいので、それを 1 つ目の
                             // 直し方にする。レジで観測しただけの番号（記録に無い）は、次の書出しと締めで外れうるので、この文にしない
-                            (Some(slot), _, _) => {
-                                conflict(register_slot_message(number, slot.memory_no))
-                            }
+                            (Some(slot), _, _) => conflict(register_slot_message(
+                                number,
+                                slot.memory_no,
+                                slot.status == crate::db::plu_slot_repo::PluSlotStatus::Reserved,
+                            )),
                             (None, Some((code, line_no)), _) => ImportNumberError {
                                 message: format!(
                                     "{overlap}。{line_no} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
@@ -2452,10 +2454,16 @@ pub(crate) fn describe_number_findings(
     Ok(described)
 }
 
-/// 商品コードが、記録にあるレジの枠の番号と重なる行の文（30 §4.3。枠の番号、PLU を書いても残ること、直し方の順）
-fn register_slot_message(number: &str, memory_no: i64) -> String {
+/// 商品コードが、記録にあるレジの枠の番号と重なる行の文（30 §4.3。枠の番号、PLU を書いても残ること、直し方の順）。
+/// `reserved` の枠はアプリが確保してまだレジへ書いていないこともあるので、レジに登録が残るとは言わない（33 §16.3・§16.4）
+fn register_slot_message(number: &str, memory_no: i64, reserved: bool) -> String {
+    let state = if reserved {
+        "アプリがこの番号を予約しています".to_string()
+    } else {
+        format!("PLU をレジへ書いても、レジの {memory_no} 番のこの登録は残ります")
+    };
     format!(
-        "商品コード {number} は レジの PLU の {memory_no} 番の登録 と重なっています。PLU をレジへ書いても、レジの {memory_no} 番のこの登録は残ります。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
+        "商品コード {number} は レジの PLU の {memory_no} 番の登録 と重なっています。{state}。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
     )
 }
 
@@ -8601,6 +8609,35 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(allocation_state(&conn), before, "何も書かない");
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_key_on_app_reserved_slot_says_app_reserved_the_number() {
+        // REQ-104 / 30 §4.3、33 §16.3・§16.4（closure round 2 の P3）: `reserved` の枠は、アプリが確保してまだレジへ
+        // 書いていないこともある。「レジのこの登録は残ります」と言わず、アプリが予約していることと、同じ直し方を示す
+        let (_dir, conn) = setup_test_db();
+        let (key, actual) = (jan(68), jan(69));
+        conn.execute(
+            "UPDATE plu_slots SET status='reserved', scanning_code=?1, reserved_at='2026-12-01T00:00:00' WHERE memory_no=217",
+            [&key],
+        )
+        .unwrap();
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[&format!(
+                "{key},予約の枠の番号がキーの新しい行,1,500,300,10,{actual}"
+            )],
+        );
+        assert_eq!(
+            import_error_messages(&preview_import(&conn, &csv).unwrap()),
+            vec![(
+                2,
+                format!(
+                    "商品コード {key} は レジの PLU の 217 番の登録 と重なっています。アプリがこの番号を予約しています。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
+                )
+            )]
+        );
     }
 
     #[test]
