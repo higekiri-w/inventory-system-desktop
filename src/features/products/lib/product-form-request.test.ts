@@ -11,8 +11,9 @@ import {
   type ProductFormValues,
 } from "./product-form-request";
 
-const prefixDepartment = makeMockDepartment({ id: 1, name: "毛糸", code_prefix: "Y" });
-const noPrefixDepartment = makeMockDepartment({ id: 2, name: "通常部門", code_prefix: null });
+const KEY = "product-create-test-key";
+const prefixDepartment = makeMockDepartment({ id: 1, name: "毛糸" });
+const noPrefixDepartment = makeMockDepartment({ id: 2, name: "通常部門" });
 
 function validValues(overrides: Partial<ProductFormValues> = {}): ProductFormValues {
   return {
@@ -29,7 +30,7 @@ function validValues(overrides: Partial<ProductFormValues> = {}): ProductFormVal
 
 describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
   it("builds JAN product request", () => {
-    const result = buildCreateProductRequest(validValues(), [prefixDepartment]);
+    const result = buildCreateProductRequest(validValues(), [prefixDepartment], KEY);
 
     expect(result.errors).toEqual({});
     expect(result.request).toMatchObject({
@@ -39,37 +40,53 @@ describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
       initial_stock: 10,
       pos_stock_sync: true,
       plu_target: false,
-      // REQ-101 / UI-01b-D26: 1 回目の登録は独自コードの道を選ばない
-      shared_jan_custom_code: false,
+      // REQ-101 / UI-01b-D26・51 §7.5 Create 5: 1 回目の登録は再送の鍵を載せ、候補の確認と再登録は載せない
+      idempotency_key: KEY,
+      confirmed_candidate_keys: null,
+      reregister: null,
     });
   });
 
-  it("allows JAN blank only when selected department has code_prefix", () => {
-    expect(
-      buildCreateProductRequest(validValues({ janCode: "", departmentId: 1 }), [
-        prefixDepartment,
-        noPrefixDepartment,
-      ]).request,
-    ).toMatchObject({ jan_code: null });
+  it("REQ-101 / UI-01b-D4 allows JAN blank in any department (店内コードは保存時に割り当てる)", () => {
+    // 旧い「JAN が空なら独自コードを振れる部門だけ」の制限は D-188 で外した（51 UI-01b-D4）
+    for (const departmentId of [1, 2]) {
+      const result = buildCreateProductRequest(
+        validValues({ janCode: "", departmentId }),
+        [prefixDepartment, noPrefixDepartment],
+        KEY,
+      );
+      expect(result.errors).toEqual({});
+      expect(result.request).toMatchObject({ jan_code: null, department_id: departmentId });
+    }
+  });
 
-    const result = buildCreateProductRequest(validValues({ janCode: "", departmentId: 2 }), [
-      prefixDepartment,
-      noPrefixDepartment,
-    ]);
-    expect(result.request).toBeNull();
-    expect(result.errors.janCode).toContain("独自コード発番対象");
+  it("REQ-101 / 30 §4.2 carries the reregister target only when given (TD-1229)", () => {
+    const target = { product_code: "2402000010016", instore_code: "2402000010016" };
+    const result = buildCreateProductRequest(
+      validValues({ janCode: "" }),
+      [prefixDepartment],
+      KEY,
+      target,
+    );
+    expect(result.request?.reregister).toEqual(target);
   });
 
   it("preserves m POS sync override in payload", () => {
-    const result = buildCreateProductRequest(validValues({ stockUnit: "m", posStockSync: true }), [
-      prefixDepartment,
-    ]);
+    const result = buildCreateProductRequest(
+      validValues({ stockUnit: "m", posStockSync: true }),
+      [prefixDepartment],
+      KEY,
+    );
 
     expect(result.request).toMatchObject({ stock_unit: "m", pos_stock_sync: true });
   });
 
   it("REQ-402 sends PLU target in create payload", () => {
-    const result = buildCreateProductRequest(validValues({ pluTarget: true }), [prefixDepartment]);
+    const result = buildCreateProductRequest(
+      validValues({ pluTarget: true }),
+      [prefixDepartment],
+      KEY,
+    );
 
     expect(result.request).toMatchObject({ plu_target: true });
   });
@@ -78,6 +95,7 @@ describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
     const result = buildCreateProductRequest(
       validValues({ janCode: " ４９０１２３４５６７８８７ " }),
       [prefixDepartment],
+      KEY,
     );
 
     expect(result.errors).toEqual({});
@@ -87,7 +105,7 @@ describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
   it.each(["4901234567887", "96385074", "49123456"])(
     "REQ-101 accepts a valid JAN-8 or JAN-13 wire value: %s",
     (janCode) => {
-      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment]);
+      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment], KEY);
 
       expect(result.errors).toEqual({});
       expect(result.request).toMatchObject({ jan_code: janCode });
@@ -97,7 +115,7 @@ describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
   it.each(["123456789012", "490123456788A"])(
     "REQ-101 returns exact JAN length error: %s",
     (janCode) => {
-      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment]);
+      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment], KEY);
 
       expect(result.request).toBeNull();
       expect(result.errors.janCode).toBe("JANコードは13桁または8桁で入力してください");
@@ -107,7 +125,7 @@ describe("buildCreateProductRequest (UI-01b-D4/D6)", () => {
   it.each(["4901234567890", "49123457"])(
     "REQ-101 returns exact JAN check digit error: %s",
     (janCode) => {
-      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment]);
+      const result = buildCreateProductRequest(validValues({ janCode }), [prefixDepartment], KEY);
 
       expect(result.request).toBeNull();
       expect(result.errors.janCode).toBe(
@@ -227,7 +245,7 @@ describe("buildUpdateProductRequest (UI-01b-D5)", () => {
 // UI-01b-D22 / SPEC-UNIT-D3・D5（X3・X5・X6）: 10 個の単位、m の初期在庫、売価・原価・初期在庫の上限
 describe("product form request の単位と上限（UI-01b-D22 / REQ-101）", () => {
   const create = (overrides: Partial<ProductFormValues>) =>
-    buildCreateProductRequest(validValues(overrides), [prefixDepartment]);
+    buildCreateProductRequest(validValues(overrides), [prefixDepartment], KEY);
 
   it("UI-01b-D22: m の初期在庫は m で受けて cm にする（既定の 0 も登録できる）", () => {
     expect(create({ stockUnit: "m", initialStock: "0" }).request).toMatchObject({

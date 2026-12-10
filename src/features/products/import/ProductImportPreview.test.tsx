@@ -44,6 +44,8 @@ describe("ProductImportPreview", () => {
           ],
           duplicate_rows: [],
           error_rows: [],
+          needs_number_lines: [],
+          has_number_conflict: false,
         }}
         overwriteCodes={[]}
         targetCount={3}
@@ -81,6 +83,8 @@ describe("ProductImportPreview", () => {
             },
           ],
           error_rows: [],
+          needs_number_lines: [],
+          has_number_conflict: false,
         }}
         overwriteCodes={["P-DUP"]}
         targetCount={1}
@@ -124,6 +128,8 @@ describe("ProductImportPreview", () => {
             raw_data: {},
             errors: [`合成の誤り ${String(lineNo)} 行目`],
           })),
+          needs_number_lines: [],
+          has_number_conflict: false,
         }}
         overwriteCodes={[]}
         targetCount={60}

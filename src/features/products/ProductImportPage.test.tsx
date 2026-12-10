@@ -66,6 +66,8 @@ function makePreview(overrides: Partial<ImportPreview> = {}): ImportPreview {
     valid_rows: [makeImportRow()],
     duplicate_rows: [],
     error_rows: [],
+    needs_number_lines: [],
+    has_number_conflict: false,
     ...overrides,
   };
 }
@@ -233,6 +235,8 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
         valid_rows: [],
         duplicate_rows: [],
         error_rows: [{ line_no: 2, raw_data: {}, errors: ["商品コードが空です"] }],
+        needs_number_lines: [],
+        has_number_conflict: false,
       }),
     });
 

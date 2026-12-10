@@ -229,6 +229,11 @@ export function ProductForm({
                 }));
               }}
             />
+            {mode === "create" && values.janCode.trim() === "" ? (
+              <p className="text-sm text-muted-foreground">
+                JANコードの無い商品は、保存時に店内コードを発行します。
+              </p>
+            ) : null}
             <FieldError message={errors.janCode} />
           </div>
         </div>
@@ -302,7 +307,6 @@ export function ProductForm({
                 {departments.map((department) => (
                   <SelectItem key={department.id} value={String(department.id)}>
                     {department.name}
-                    {department.code_prefix !== null ? "（独自コード可）" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>

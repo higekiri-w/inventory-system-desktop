@@ -15,13 +15,19 @@ import { PageHeader } from "@/components/patterns/PageHeader";
 import { UnsavedChangesDialog } from "@/components/patterns/UnsavedChangesDialog";
 import { PageShell } from "@/components/patterns/PageShell";
 import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
-import { commands, type ProductCreateRequest, type ProductWithRelations } from "@/lib/bindings";
+import {
+  commands,
+  type JanCandidate,
+  type ProductCreateRequest,
+  type ProductWithRelations,
+} from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
+import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
+import { JanCandidatesDialog } from "./components/JanCandidatesDialog";
 import { ProductForm } from "./components/ProductForm";
-import { SharedJanCustomCodeDialog } from "./components/SharedJanCustomCodeDialog";
 import { useProductFormOptions } from "./hooks/useProductFormOptions";
 import {
   buildCreateProductRequest,
@@ -37,6 +43,8 @@ export interface ProductFormPageProps {
   productCode?: string;
   returnTo?: string;
   onNavigateToList: (returnTo: string) => void;
+  /** UI-01b-D26: 同じ元JAN の候補から「同じ商品」として選んだ商品の修正の画面へ移る */
+  onNavigateToProduct?: (productCode: string, returnTo: string) => void;
   /** 51 の D-118 の節: 在庫連動を始める拒否（`recount_required`）の「今の数を入れる」の導線（73 の入口） */
   onNavigateToStocktake?: (search: { product: string; returnTo: string }) => void;
 }
@@ -51,6 +59,7 @@ export function ProductFormPage({
   productCode,
   returnTo,
   onNavigateToList,
+  onNavigateToProduct,
   onNavigateToStocktake,
 }: ProductFormPageProps) {
   const queryClient = useQueryClient();
@@ -68,11 +77,15 @@ export function ProductFormPage({
   const [posSyncTouched, setPosSyncTouched] = useState(false);
   const [pluTargetTouched, setPluTargetTouched] = useState(false);
   const [currentProduct, setCurrentProduct] = useState<ProductWithRelations | null>(null);
-  // UI-01b-D26: JAN を他の商品が使っているときの知らせと、送り直しに使う 1 回目の request
-  const [sharedJan, setSharedJan] = useState<{
-    message: string;
+  // UI-01b-D26: 同じ元JAN の候補（表示した集合）と、送り直しに使う request
+  const [janCandidates, setJanCandidates] = useState<{
+    candidates: JanCandidate[];
     request: ProductCreateRequest;
   } | null>(null);
+  // 51 §7.5 Create 5: 再送の鍵は初回の送信の前に用意し、応答を失った再送は同じ鍵で送る。成功したら次の鍵に替える
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    createPrefixedIdempotencyKey("product-create"),
+  );
 
   // 案内は保存の button から離れた欄の下に出るので、案内の領域へ focus を移す（51）
   useEffect(() => {
@@ -117,12 +130,13 @@ export function ProductFormPage({
       }),
     onSuccess: async (result, request) => {
       setSaveError(null);
-      setSharedJan(null);
+      setJanCandidates(null);
+      setIdempotencyKey(createPrefixedIdempotencyKey("product-create"));
       // UI-USW-D1: 保存成功後の画面遷移を離脱ガードで遮らないよう、先に基準値を同期する。
       flushSync(() => {
         setSavedValues({ ...values });
       });
-      // UI-01b-D14: 保存成功 toast は navigate より前に発火する。UI-01b-D26: 外した商品は 1 件 1 行で説明に添える
+      // UI-01b-D14: 保存成功 toast は navigate より前に発火する。UI-01b-D26: 店内コードが付いた商品は 1 件 1 行で説明に添える
       toast.success(
         `商品「${values.name.trim()}」を登録しました（商品コード: ${result.product_code}）`,
         {
@@ -138,8 +152,8 @@ export function ProductFormPage({
             ) : undefined,
         },
       );
-      if (request.shared_jan_custom_code) {
-        // C23（D-141）: 外した商品の修正の画面と要再確認の一覧も古くなる
+      if (request.confirmed_candidate_keys !== null) {
+        // C23（D-188）: 店内コードが付いた既存品の修正の画面も古くなる
         await invalidateByContract(queryClient, invalidationContract.productCreateSharedJan());
       } else {
         await invalidateByContract(queryClient, invalidationContract.productCreate());
@@ -147,24 +161,25 @@ export function ProductFormPage({
       onNavigateToList(safeReturnTo);
     },
     onError: (error, request) => {
-      // 型で分岐し message を解析しない。field の無い duplicate は通常の error として出す（40、UI-01b-D26）
-      if (
-        !request.shared_jan_custom_code &&
+      // 型で分岐し message を解析しない。候補の無い duplicate は通常の error として出す（40 §5.3、UI-01b-D26）。
+      // 確認の後の送り直しで候補が変わっていたら、BIZ が返した今の候補で確認し直す
+      const candidates =
         isInvokeError(error) &&
         error.cmdError.kind === "duplicate" &&
         error.cmdError.field === "jan_code"
-      ) {
-        // 1 段目は BIZ の message（BIZ-01-D11 が画面の語で作る）。表示は describeError を通す（UI-ERR-D1）
-        setSharedJan({ message: describeError(error), request });
+          ? (error.cmdError.jan_candidates ?? [])
+          : [];
+      if (candidates.length > 0) {
+        setJanCandidates({ candidates, request });
         return;
       }
-      setSharedJan(null);
+      setJanCandidates(null);
       setSaveError(describeError(error));
     },
   });
 
   const submitCreate = () => {
-    const built = buildCreateProductRequest(values, departments);
+    const built = buildCreateProductRequest(values, departments, idempotencyKey);
     setFormErrors(built.errors);
     if (built.request !== null) createMutation.mutate(built.request);
   };
@@ -243,10 +258,6 @@ export function ProductFormPage({
     (field) => values[field] !== savedValues[field],
   );
   const unsavedChanges = useUnsavedChangesWarning(isDirty);
-  const sharedJanDepartment =
-    sharedJan === null
-      ? undefined
-      : departments.find((department) => department.id === sharedJan.request.department_id);
 
   if (mode === "edit" && productQuery.isLoading) {
     return (
@@ -281,23 +292,29 @@ export function ProductFormPage({
   return (
     <PageShell>
       <UnsavedChangesDialog warning={unsavedChanges} />
-      <SharedJanCustomCodeDialog
-        open={sharedJan !== null}
-        message={sharedJan?.message ?? ""}
-        departmentName={sharedJanDepartment?.name ?? ""}
-        canAssignCustomCode={sharedJanDepartment?.code_prefix != null}
+      <JanCandidatesDialog
+        candidates={janCandidates?.candidates ?? null}
         isPending={createMutation.isPending}
+        onOpenProduct={(code) => {
+          // 入力は登録しないと dialog が断っているので、離脱の確認を重ねない（UI-USW-D1 の基準値を先に合わせる）
+          flushSync(() => {
+            setSavedValues({ ...values });
+          });
+          setJanCandidates(null);
+          onNavigateToProduct?.(code, safeReturnTo);
+        }}
         onConfirm={() => {
-          if (sharedJan === null) return;
-          // 同じ入力の値で、在庫連動の checkbox によらず在庫連動なしで送り直す（UI-01b-D26）
+          if (janCandidates === null) return;
+          // 同じ入力の値と同じ鍵で、表示した候補の商品コードを添えて送り直す（30 §4.2 手順 3）
           createMutation.mutate({
-            ...sharedJan.request,
-            shared_jan_custom_code: true,
-            pos_stock_sync: false,
+            ...janCandidates.request,
+            confirmed_candidate_keys: janCandidates.candidates.map(
+              (candidate) => candidate.product_code,
+            ),
           });
         }}
         onCancel={() => {
-          setSharedJan(null);
+          setJanCandidates(null);
         }}
       />
       <PageHeader title={title} />

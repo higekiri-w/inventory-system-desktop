@@ -26,6 +26,9 @@ function RouteComponent() {
       onNavigateToList={(returnTo) => {
         void navigate({ to: "/products", search: parseProductListSearchFromReturnTo(returnTo) });
       }}
+      onNavigateToProduct={(code, returnTo) => {
+        void navigate({ to: "/products/$code/edit", params: { code }, search: { returnTo } });
+      }}
     />
   );
 }

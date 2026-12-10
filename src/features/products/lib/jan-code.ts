@@ -24,6 +24,12 @@ export function validateJanCode(value: string): string | null {
   return expectedCheckDigit === digits[digits.length - 1] ? null : JAN_CHECK_DIGIT_ERROR;
 }
 
+/** 販売番号として有効か（30 §4.3: 全桁ゼロを除く数字 8/13 桁で検査数字が合う） */
+export function isValidSalesNumber(value: string): boolean {
+  return validateJanCode(value) === null && !/^0+$/.test(value);
+}
+
+/** UI-01b-D18（D-189）: 通常の新規は、元JAN があり販売番号が有効ならオンを提案する。元JAN が無ければオフ */
 export function suggestPluTarget(value: string | null): boolean {
-  return value !== null && /^\d{13}$/.test(normalizeJanCodeCandidate(value));
+  return value !== null && isValidSalesNumber(normalizeJanCodeCandidate(value));
 }

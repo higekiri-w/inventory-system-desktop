@@ -85,6 +85,7 @@ function makeProduct(productCode: string, stockQuantity: number): ProductWithRel
   return {
     product_code: productCode,
     jan_code: null,
+    instore_code: null,
     name: `synthetic-${productCode}`,
     department_id: 1,
     supplier_id: null,

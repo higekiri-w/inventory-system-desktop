@@ -80,12 +80,17 @@ beforeEach(() => {
   );
   mockListDepartments.mockResolvedValue({
     status: "ok",
-    data: [makeMockDepartment({ id: 1, code_prefix: "T" })],
+    data: [makeMockDepartment({ id: 1 })],
   });
   mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
   mockCreateProduct.mockResolvedValue({
     status: "ok",
-    data: { product_code: "T-0001", warnings: [] },
+    data: {
+      product_code: "T-0001",
+      instore_code: null,
+      reassigned_product_codes: [],
+      warnings: [],
+    },
   });
   mockUpdateProduct.mockResolvedValue({ status: "ok", data: { warnings: [] } });
 });
@@ -109,7 +114,7 @@ describe("ProductFormPage unsaved guard (UI-USW-D1/D3 / SPEC-UISN-2/3)", () => {
     expect(shouldBlockCurrentNavigation()).toBe(true);
 
     await user.click(screen.getByLabelText(/^部門/));
-    await user.click(await screen.findByRole("option", { name: "毛糸（独自コード可）" }));
+    await user.click(await screen.findByRole("option", { name: "毛糸" }));
     await user.clear(screen.getByLabelText(/^売価/));
     await user.type(screen.getByLabelText(/^売価/), "500");
     await user.clear(screen.getByLabelText(/^原価/));
