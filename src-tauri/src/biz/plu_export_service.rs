@@ -264,10 +264,11 @@ fn import_plu_register_snapshot(
 ) -> Result<(), BizError> {
     let observed = z004_parser::parse_plu_register_snapshot(raw_bytes)
         .map_err(|error| BizError::ImportError(error.to_string()))?;
-    let observed_codes: Vec<String> = observed
+    let observed_numbers: BTreeMap<i64, String> = observed
         .iter()
-        .filter_map(|slot| slot.raw_code.clone())
+        .filter_map(|slot| Some((slot.memory_no, slot.raw_code.clone()?)))
         .collect();
+    let observed_codes: Vec<String> = observed_numbers.values().cloned().collect();
     let snapshot_at = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let tx = conn.transaction().map_err(db_tx_error)?;
 
@@ -364,6 +365,17 @@ fn import_plu_register_snapshot(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(crate::db::DbError::from)?;
+    // 観測したが記録に無い番号（アプリの記録を保った枠の観測値と、枠を持たない memory No. の番号）を占有として残す。
+    // 番号の占有の照合が読み、新しい発番は飛ばす（30 §4.3「既知の占有」、下の「番号だけの枠は占有で塞ぐ」）
+    let recorded: HashSet<String> = plu_slot_repo::list_slots(&tx)?
+        .into_iter()
+        .filter_map(|slot| slot.scanning_code)
+        .collect();
+    let unrecorded: BTreeMap<i64, String> = observed_numbers
+        .into_iter()
+        .filter(|(_, code)| !recorded.contains(code))
+        .collect();
+    plu_slot_repo::replace_unrecorded_codes(&tx, &unrecorded)?;
     system_repo::upsert_setting(&tx, SNAPSHOT_AT_KEY, &snapshot_at)?;
     system_repo::upsert_setting(&tx, SNAPSHOT_SETTLEMENT_NO_KEY, &settlement_no.to_string())?;
     // 件数だけを残す（実コード・名称・単価は入れない）
@@ -1600,9 +1612,9 @@ pub(crate) mod tests {
         SalesNumberLookup, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP,
     };
     use crate::biz::product_service::tests::{
-        add_color, allocation_state, default_create_request, instore, jan, stored,
+        add_color, allocation_state, default_create_request, instore, jan, make_csv, stored,
     };
-    use crate::biz::product_service::{create_product, ProductCreateRequest};
+    use crate::biz::product_service::{create_product, preview_import, ProductCreateRequest};
     use crate::db::instore_code_repo::{ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY};
     use crate::mnt::backup::RestoreBackupResult;
 
@@ -1782,6 +1794,79 @@ pub(crate) mod tests {
                 .map(|missing| (missing.product_code.as_str(), missing.has_reservation))
                 .collect::<Vec<_>>(),
             vec![(created.as_str(), true)]
+        );
+    }
+
+    #[test]
+    fn test_allocation_req907_number_observed_on_register_but_not_in_record_stays_occupied() {
+        // REQ-907 / 30 §4.3（既知の占有）、33 §16.3（番号だけの枠は占有で塞ぐ）: 全枠照合がアプリの記録を保った枠
+        // （active の枠で記録と違う番号を観測）でも、観測した番号は占有として残り、発番が飛ばす。
+        // 持込みの店内コードとしても枠を名指して止める。レジから消えた後の照合で占有は外れる
+        let (old_dir, mut old_pc) = setup_test_db();
+        create_numbered(&mut old_pc, "旧PCで発行").unwrap();
+        let old_jan = jan(77);
+        create_product(
+            &mut old_pc,
+            ProductCreateRequest {
+                jan_code: Some(old_jan.clone()),
+                plu_target: true,
+                ..default_create_request()
+            },
+        )
+        .unwrap();
+        read_sd(&mut old_pc, "0040", &[(217, old_jan.clone())]);
+        let backup = backup_of(&old_pc, &old_dir, "b");
+
+        let (dir, fresh) = setup_test_db();
+        let (mut conn, result) = restore_with_result(fresh, &dir, &backup);
+        assert!(result.used_backup_allocation);
+        // 繰上げ（仲間 2 → 1002）の後に最初に発番される番号を、レジが 217 番に持っている
+        let observed = instore(2, 1_002, 1);
+        read_sd(&mut conn, "0050", &[]);
+        read_sd(&mut conn, "0051", &[(217, observed.clone())]);
+        let slot = |conn: &DbConnection| -> (String, String) {
+            conn.query_row(
+                "SELECT status, scanning_code FROM plu_slots WHERE memory_no = 217",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            slot(&conn),
+            ("active".to_string(), old_jan.clone()),
+            "枠はアプリの記録を保つ"
+        );
+
+        let issued = create_numbered(&mut conn, "新PCの別品").unwrap();
+        assert_eq!(
+            issued,
+            instore(2, 1_002, 2),
+            "観測した番号を飛ばして次の枝番"
+        );
+
+        // 持込みの店内コードとしても、枠を名指して止める
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード",
+            &[&format!("X-9,持込み,2,500,300,10,,{observed}")],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        assert!(
+            preview.error_rows[0].errors[0].contains(&format!(
+                "店内コード {observed} は レジの PLU の 217 番の登録 と重なっています"
+            )),
+            "{:?}",
+            preview.error_rows
+        );
+
+        // 次の締めでレジの 217 番が記録どおりに戻れば、観測した番号の占有は外れる
+        read_sd(&mut conn, "0052", &[(217, old_jan.clone())]);
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(
+            !preview.has_number_conflict && preview.error_rows.is_empty(),
+            "{:?}",
+            preview.error_rows
         );
     }
 

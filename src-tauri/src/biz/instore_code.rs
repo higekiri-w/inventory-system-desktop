@@ -3,6 +3,8 @@
 //! 形式は `24`＋発番時の部門 2 桁＋仲間 5 桁＋枝番 3 桁＋EAN-13 の検査数字。
 //! 採番表の読み書きは `db::instore_code_repo`、ここは規則だけを持つ。
 
+use std::collections::{HashMap, HashSet};
+
 use crate::db::instore_code_repo::{self, NumberHolder, Reservation};
 use crate::db::product_repo::{self, Product};
 use crate::db::{system_repo, DbConnection};
@@ -16,8 +18,8 @@ pub(crate) const RESTORE_BRANCH_SKIP: i64 = 100;
 pub(crate) const RESTORE_GROUP_SKIP: i64 = 1_000;
 
 /// 発番待ちを解く（33 §16.3）。基準より後の締めの全枠照合と同じ TX の中で呼ぶ（失敗は照合ごと戻り、一度だけ効く）。
-/// レジに写っていた店内コードのうち発行先の商品が分かるものは予約に戻す（番号だけの枠は `plu_slots` が占有として持ち、
-/// 発番が飛ばす）。そのうえで各仲間の次の枝番と店の次の仲間番号を進め、待ちと基準を消す
+/// レジに写っていた店内コードのうち発行先の商品が分かるものは予約に戻す（番号だけの枠は `plu_slots` と、
+/// 記録に無い観測の番号が占有として持ち、発番が飛ばす）。そのうえで各仲間の次の枝番と店の次の仲間番号を進め、待ちと基準を消す
 pub(crate) fn resume_issue_after_restore(
     conn: &DbConnection,
     observed_codes: &[String],
@@ -85,11 +87,11 @@ fn compose(department_id: i64, group_no: i64, branch_no: i64) -> String {
     format!("{body}{check}")
 }
 
-/// CSV の準備の発番の文脈（予約を内容 hash と元行に結び、CSV の中にある番号も飛ばす。30 §4.8）
+/// CSV の準備の発番の文脈（予約を内容 hash と元行に結び、CSV の中の番号と対象外の外部番号も飛ばす。30 §4.8）
 pub(crate) struct CsvIssue<'a> {
     pub content_hash: &'a str,
     pub line_no: i64,
-    pub taken: &'a std::collections::HashSet<String>,
+    pub numbers: &'a CsvNumbers<'a>,
 }
 
 /// 店内コードの 13 桁から（仲間、枝番）を読む（持込み・回復時の照合と繰上げだけに使う。30 §4.3）
@@ -107,7 +109,8 @@ pub(crate) fn pair_of(instore_code: &str) -> Option<(i64, i64)> {
 /// 新しい店内コードを 1 つ予約する（30 §4.3）。
 /// `group_no` が None なら新しい仲間、Some ならその仲間の次の枝番。
 /// `product_code` が None なら発番した番号そのものを発行先の不変キーにする（JAN 無し・共有群の新規行）。
-/// 既に使われている 13 桁（元JAN・不変キー・予約・PLU の枠）は飛ばす。使い切りは原因と対処の文で止める
+/// 発行先のキーに予約済みの番号があれば、新しく振らずにそれを返す（予約はキーに 1 つ。CSV の準備の後のフォーム登録など）。
+/// 既に使われている 13 桁（`is_occupied`）は飛ばす。使い切りは原因と対処の文で止める
 pub(crate) fn issue(
     conn: &DbConnection,
     department_id: i64,
@@ -115,6 +118,11 @@ pub(crate) fn issue(
     product_code: Option<&str>,
     csv: Option<&CsvIssue<'_>>,
 ) -> Result<Reservation, BizError> {
+    if let Some(key) = product_code {
+        if let Some(reserved) = instore_code_repo::find_reservation_by_product_code(conn, key)? {
+            return Ok(reserved);
+        }
+    }
     // ponytail: 部門 2 桁は部門 ID（seed は 1〜21）。部門を 100 以上に増やすときは桁の割当を設計から決め直す
     if !(1..=99).contains(&department_id) {
         return Err(BizError::ValidationFailed(
@@ -138,9 +146,7 @@ pub(crate) fn issue(
             )
         })?;
         let instore_code = compose(department_id, group_no, branch_no);
-        if csv.is_some_and(|csv| csv.taken.contains(&instore_code))
-            || !instore_code_repo::find_number_holders(conn, &instore_code)?.is_empty()
-        {
+        if is_occupied(conn, &instore_code, csv.map(|csv| csv.numbers))? {
             continue;
         }
         let reservation = Reservation {
@@ -183,54 +189,306 @@ pub(crate) fn describe_holder(
     })
 }
 
-/// 登録済みの品の、店内コードの形でないキーか（30 §4.3 の「先登録品の元JAN キー」。元JAN を直しても品はこのキーを保つ）
-// ponytail: 店内コードの形（先頭 24）の番号を元JAN としてキーにした品は外れ、仲間の元JAN との重なりで止まる。
-// その品の元JAN の訂正が要るようになったら、キーが店内コードとして発行・予約されていないことで見分ける
-pub(crate) fn is_registered_jan_key(conn: &DbConnection, key: &str) -> Result<bool, BizError> {
-    Ok(!is_instore_code_shape(key) && product_repo::find_by_product_code(conn, key)?.is_some())
+/// 照合で当たった相手を、利用者に見せる語にする
+pub(crate) fn describe_occupant(
+    conn: &DbConnection,
+    occupant: &NumberOccupant,
+) -> Result<String, BizError> {
+    Ok(match occupant {
+        NumberOccupant::Holder(holder) => describe_holder(conn, holder)?,
+        NumberOccupant::CsvRow { line_no, role } => {
+            format!("{line_no} 行目の「{}」", column_of(*role))
+        }
+        NumberOccupant::CsvPair {
+            line_no,
+            instore_code,
+        } => format!("{line_no} 行目の店内コード {instore_code}"),
+        NumberOccupant::External => "対象外行の外部番号".to_string(),
+    })
 }
 
-/// `number` を、発行先 `owner`（不変キー）と元JAN `jan` の品が使ってよいかを 13 桁全体で確かめる（30 §4.3）。
-/// 許すのは、本人のキーと本人の店内コード、元JAN どうしの一致、仲間の元JAN と先登録品の元JAN キーの一致。
-/// それ以外の相手がいれば、最初の相手を返す
-pub(crate) fn find_conflict(
-    conn: &DbConnection,
-    number: &str,
-    owner: &str,
-    jan: Option<&str>,
-) -> Result<Option<NumberHolder>, BizError> {
-    let number_is_own_jan = jan == Some(number);
-    let holders = instore_code_repo::find_number_holders(conn, number)?;
-    // 今その番号を元JAN に持つ品（仲間）がいるか
-    let has_jan_partner = holders
-        .iter()
-        .any(|holder| matches!(holder, NumberHolder::Jan { .. }));
-    for holder in holders {
-        let allowed = match &holder {
-            // 元JAN を直した先登録品は、キーが元の仲間の元JAN と同じ番号のまま残る（TD-1272）
-            NumberHolder::Jan { product_code } => {
-                number_is_own_jan
-                    || product_code == owner
-                    || (number == owner && is_registered_jan_key(conn, owner)?)
-            }
-            // 相手のキーは先登録品の元JAN キーで、その番号の元JAN の仲間が今いるなら許す
-            // （相手が元JAN を直した後も。TD-1272）
-            NumberHolder::ProductCode { product_code } => {
-                product_code == owner || (number_is_own_jan && has_jan_partner)
-            }
-            NumberHolder::InstoreCode { product_code } => product_code == owner,
-            // レジの枠は、元JAN としての登録か、本人に予約済みの番号なら本人のレジ登録
-            NumberHolder::PluSlot { .. } => {
-                number_is_own_jan
-                    || instore_code_repo::find_reservation_by_instore_code(conn, number)?
-                        .is_some_and(|reservation| reservation.product_code == owner)
-            }
+/// CSV の欄の名（行の文で使う）
+pub(crate) fn column_of(role: NumberRole) -> &'static str {
+    match role {
+        NumberRole::Jan => "JANコード",
+        NumberRole::Key => "商品コード",
+        NumberRole::Instore => "店内コード",
+    }
+}
+
+/// 番号の使い方（30 §4.3 の照合の両側）。並びは強さの順で、同じ CSV の中の重なりは強い欄の行で 1 回だけ示す
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum NumberRole {
+    /// 元JAN
+    Jan,
+    /// 不変キー（商品コード）
+    Key,
+    /// 店内コード
+    Instore,
+}
+
+/// 番号を使おうとする品（登録する品・再登録する品・CSV の行）
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NumberClaim<'a> {
+    pub number: &'a str,
+    pub role: NumberRole,
+    /// 発行先の不変キー（まだ決まらない新しい品は空）
+    pub owner: &'a str,
+    /// 本人の元JAN
+    pub jan: Option<&'a str>,
+}
+
+/// CSV の 1 行の番号（空欄は空文字）
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CsvRowNumbers<'a> {
+    pub line_no: usize,
+    pub key: &'a str,
+    pub jan: &'a str,
+    pub instore: &'a str,
+}
+
+/// 同じ CSV の全行の番号（キー・元JAN・店内コードと、店内コードの（仲間、枝番））と、対象外の行の外部番号（30 §4.3・§4.8）
+#[derive(Debug, Default)]
+pub(crate) struct CsvNumbers<'a> {
+    /// 番号 → それを使う（行、欄）
+    uses: HashMap<&'a str, Vec<(CsvRowNumbers<'a>, NumberRole)>>,
+    /// （仲間、枝番） → その組の店内コードを持つ行
+    pairs: HashMap<(i64, i64), Vec<CsvRowNumbers<'a>>>,
+    /// キー → その行
+    rows: HashMap<&'a str, CsvRowNumbers<'a>>,
+    external: HashSet<&'a str>,
+}
+
+impl<'a> CsvNumbers<'a> {
+    pub(crate) fn new(
+        rows: impl IntoIterator<Item = CsvRowNumbers<'a>>,
+        external: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut numbers = Self {
+            external: external.into_iter().collect(),
+            ..Self::default()
         };
-        if !allowed {
-            return Ok(Some(holder));
+        for row in rows {
+            for (number, role) in [
+                (row.key, NumberRole::Key),
+                (row.jan, NumberRole::Jan),
+                (row.instore, NumberRole::Instore),
+            ] {
+                if !number.is_empty() {
+                    numbers.uses.entry(number).or_default().push((row, role));
+                }
+            }
+            if let Some(pair) = pair_of(row.instore) {
+                numbers.pairs.entry(pair).or_default().push(row);
+            }
+            if !row.key.is_empty() {
+                numbers.rows.entry(row.key).or_insert(row);
+            }
+        }
+        numbers
+    }
+
+    /// その不変キーの行
+    pub(crate) fn row_of_key(&self, key: &str) -> Option<&CsvRowNumbers<'a>> {
+        self.rows.get(key)
+    }
+}
+
+/// 番号の照合で当たった相手（30 §4.3「行・相手・欄を示す」）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NumberOccupant {
+    /// DB の商品・予約・レジの枠（レジで観測したが記録に無い番号を含む）
+    Holder(NumberHolder),
+    /// 同じ CSV の行のその欄
+    CsvRow { line_no: usize, role: NumberRole },
+    /// 同じ CSV のほかの行の店内コード（13 桁は違うが、同じ（仲間、枝番））
+    CsvPair {
+        line_no: usize,
+        instore_code: String,
+    },
+    /// 対象外の行の外部番号
+    External,
+}
+
+/// 照合の相手を、許す組の判定に要る形にしたもの
+#[derive(Debug, Clone, Copy)]
+enum Other {
+    /// 品（DB の商品・予約か CSV の行）がその欄で持つ。`own` は本人か
+    Use { role: NumberRole, own: bool },
+    /// レジの枠
+    Slot,
+    /// 対象外の行の外部番号（元JAN として扱い、先頭の桁で由来を決めない）
+    External,
+    /// 同じ（仲間、枝番）の別の店内コード
+    Pair,
+}
+
+/// 登録済みの品のキーで、店内コードとして発行・予約した番号ではないか（30 §4.3 の「先登録品の元JAN キー」。TD-1272）。
+/// 番号の形（先頭 24）では決めない。元JAN を直しても品はこのキーを保つ
+fn is_first_registered_jan_key(conn: &DbConnection, key: &str) -> Result<bool, BizError> {
+    Ok(product_repo::find_by_product_code(conn, key)?.is_some()
+        && !instore_code_repo::find_number_holders(conn, key)?
+            .iter()
+            .any(|holder| matches!(holder, NumberHolder::InstoreCode { .. })))
+}
+
+/// 許す組（30 §4.3）。番号の一致を許すかは、ここだけが決める
+fn allows(
+    conn: &DbConnection,
+    claim: &NumberClaim<'_>,
+    other: Other,
+    has_jan_partner: bool,
+) -> Result<bool, BizError> {
+    use NumberRole::{Instore, Jan, Key};
+    let own_jan = claim.jan == Some(claim.number);
+    let reserved_to_owner = || -> Result<bool, BizError> {
+        Ok(
+            instore_code_repo::find_reservation_by_instore_code(conn, claim.number)?
+                .is_some_and(|reservation| reservation.product_code == claim.owner),
+        )
+    };
+    Ok(match (claim.role, other) {
+        // 1. 本人: キーと自分の店内コード（キーと自分の元JAN、同じ欄どうしも）。自分の店内コードを元JAN にはできない
+        (
+            role,
+            Other::Use {
+                role: held,
+                own: true,
+            },
+        ) => !matches!((role, held), (Jan, Instore) | (Instore, Jan)),
+        // 2. 元JAN どうし（レジの枠は元JAN としての登録、対象外の外部番号も元JAN）
+        (Jan, Other::Use { role: Jan, .. } | Other::Slot | Other::External) => true,
+        // 3. 仲間の元JAN と先登録品の元JAN キー（TD-1272）。相手のキーは、その番号を元JAN に持つ仲間が今いるときだけ
+        (Jan, Other::Use { role: Key, .. }) => has_jan_partner,
+        (Key, Other::Use { role: Jan, .. } | Other::External) => {
+            own_jan || is_first_registered_jan_key(conn, claim.owner)?
+        }
+        // 4. 本人の旧い枠（同じキーの登録済みの品の上書きだけ）と、本人に予約済みの番号の枠
+        (Key, Other::Slot) => {
+            own_jan
+                || reserved_to_owner()?
+                || product_repo::find_by_product_code(conn, claim.owner)?.is_some()
+        }
+        (Instore, Other::Slot) => reserved_to_owner()?,
+        _ => false,
+    })
+}
+
+/// `claim.number` を今使っている相手を全部挙げる（対象外の外部番号、同じ CSV の行、DB の順）
+fn occupants(
+    conn: &DbConnection,
+    claim: &NumberClaim<'_>,
+    csv: Option<(&CsvNumbers<'_>, &CsvRowNumbers<'_>)>,
+) -> Result<Vec<(NumberOccupant, Other)>, BizError> {
+    let mut found = Vec::new();
+    if let Some((numbers, row)) = csv {
+        if numbers.external.contains(claim.number) {
+            found.push((NumberOccupant::External, Other::External));
+        }
+        // 行は（元行、キー）で見分ける（wire の行は元行が重なりうる）
+        let same_row =
+            |other: &CsvRowNumbers<'_>| other.line_no == row.line_no && other.key == row.key;
+        for (other, role) in numbers.uses.get(claim.number).into_iter().flatten() {
+            // 自分自身と、より強い欄（その行の側で示す）は相手にしない
+            if (same_row(other) && *role == claim.role) || *role > claim.role {
+                continue;
+            }
+            let own = same_row(other) || (!other.key.is_empty() && other.key == claim.owner);
+            found.push((
+                NumberOccupant::CsvRow {
+                    line_no: other.line_no,
+                    role: *role,
+                },
+                Other::Use { role: *role, own },
+            ));
+        }
+        if claim.role == NumberRole::Instore {
+            let same_pair = pair_of(claim.number).and_then(|pair| numbers.pairs.get(&pair));
+            for other in same_pair.into_iter().flatten() {
+                if !same_row(other) && other.instore != claim.number {
+                    found.push((
+                        NumberOccupant::CsvPair {
+                            line_no: other.line_no,
+                            instore_code: other.instore.to_string(),
+                        },
+                        Other::Pair,
+                    ));
+                }
+            }
         }
     }
-    Ok(None)
+    let holders = instore_code_repo::find_number_holders(conn, claim.number)?;
+    // 自分の元JAN と同じ番号のキー（通常の単独品）は、元JAN の側で 1 回だけ見る
+    let key_is_own_jan = |key: &str| {
+        holders.iter().any(
+            |holder| matches!(holder, NumberHolder::Jan { product_code } if product_code == key),
+        )
+    };
+    for holder in &holders {
+        let other = match holder {
+            NumberHolder::Jan { product_code } => Other::Use {
+                role: NumberRole::Jan,
+                own: product_code == claim.owner,
+            },
+            NumberHolder::ProductCode { product_code } if key_is_own_jan(product_code) => continue,
+            NumberHolder::ProductCode { product_code } => Other::Use {
+                role: NumberRole::Key,
+                own: product_code == claim.owner,
+            },
+            NumberHolder::InstoreCode { product_code } => Other::Use {
+                role: NumberRole::Instore,
+                own: product_code == claim.owner,
+            },
+            NumberHolder::PluSlot { .. } => Other::Slot,
+        };
+        found.push((NumberOccupant::Holder(holder.clone()), other));
+    }
+    Ok(found)
+}
+
+/// 番号の占有の照合（30 §4.3）: `claim` の品がその番号をその欄で使ってよいかを、13 桁全体で確かめる。
+/// 相手は、DB の商品キー・元JAN・店内コード・予約（廃番・準備だけを含む）・レジの枠（記録と、観測したが記録に無い番号）と、
+/// `csv` を渡せば同じ CSV の全行・対象外の外部番号。フォームの登録・色追加・再登録、CSV の準備・preview・確定が呼ぶ。
+/// 許す組（`allows`）に当たらない相手を全部返す（対象外の外部番号、同じ CSV の行、DB の順）
+pub(crate) fn find_conflicts(
+    conn: &DbConnection,
+    claim: &NumberClaim<'_>,
+    csv: Option<(&CsvNumbers<'_>, &CsvRowNumbers<'_>)>,
+) -> Result<Vec<NumberOccupant>, BizError> {
+    let found = occupants(conn, claim, csv)?;
+    // 今その番号を元JAN に持つ品（仲間）がいるか
+    let has_jan_partner = found
+        .iter()
+        .any(|(occupant, _)| matches!(occupant, NumberOccupant::Holder(NumberHolder::Jan { .. })));
+    let mut conflicts = Vec::new();
+    for (occupant, other) in found {
+        if !allows(conn, claim, other, has_jan_partner)? {
+            conflicts.push(occupant);
+        }
+    }
+    Ok(conflicts)
+}
+
+/// その番号を誰かが使っているか（新しい発番は占有を飛ばす。30 §4.3）。相手は `find_conflicts` と同じ 1 つの一覧
+fn is_occupied(
+    conn: &DbConnection,
+    number: &str,
+    csv: Option<&CsvNumbers<'_>>,
+) -> Result<bool, BizError> {
+    // まだどの行のものでもない番号として見る（店内コードの欄は、CSV のどの欄の使用も相手にする）
+    let claim = NumberClaim {
+        number,
+        role: NumberRole::Instore,
+        owner: "",
+        jan: None,
+    };
+    let no_row = CsvRowNumbers {
+        line_no: usize::MAX,
+        key: "",
+        jan: "",
+        instore: "",
+    };
+    Ok(!occupants(conn, &claim, csv.map(|numbers| (numbers, &no_row)))?.is_empty())
 }
 
 /// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）

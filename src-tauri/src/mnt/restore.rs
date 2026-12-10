@@ -7,7 +7,7 @@ use crate::db::instore_code_repo::{
 };
 use crate::db::plu_slot_repo::{
     self, parse_settlement_no, PluSlot, SNAPSHOT_AT_KEY, SNAPSHOT_SETTLEMENT_NO_KEY,
-    SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
+    SNAPSHOT_UNRECORDED_CODES_KEY, SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
 };
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
 use serde::{Deserialize, Serialize};
@@ -390,6 +390,8 @@ fn rollback_after_failure(
 struct PluRecord {
     settlement_no: Option<String>,
     snapshot_at: Option<String>,
+    /// 観測したが枠の記録に無い番号（枠と同じ照合の結果なので、枠と一緒に引き継ぐ）
+    unrecorded_codes: Option<String>,
     slots: Vec<PluSlot>,
 }
 
@@ -404,6 +406,7 @@ fn read_current_plu_record(conn: &DbConnection) -> (Option<String>, Option<PluRe
         let record = PluRecord {
             settlement_no: setting(SNAPSHOT_SETTLEMENT_NO_KEY)?,
             snapshot_at: setting(SNAPSHOT_AT_KEY)?,
+            unrecorded_codes: setting(SNAPSHOT_UNRECORDED_CODES_KEY)?,
             slots: plu_slot_repo::list_slots(conn)?,
         };
         // 引き継ぎは先に全行を空きにするので、行が欠けたまま引き継ぐと、欠けた番号の backup の枠が空きになる
@@ -617,6 +620,10 @@ fn carry_plu_record(
             plu_slot_repo::replace_all_slots(&tx, &record.slots)?;
             set(SNAPSHOT_SETTLEMENT_NO_KEY, record.settlement_no.as_deref())?;
             set(SNAPSHOT_AT_KEY, record.snapshot_at.as_deref())?;
+            set(
+                SNAPSHOT_UNRECORDED_CODES_KEY,
+                record.unrecorded_codes.as_deref(),
+            )?;
             set(SNAPSHOT_WAIT_NEXT_CLOSE_KEY, current_wait)?;
         }
         // backup のまま。backup の時点の照合日時で書出しの gate を通さない
@@ -1597,6 +1604,7 @@ mod tests {
     const SNO: &str = "plu_register_snapshot_settlement_no";
     const AT: &str = "plu_register_snapshot_at";
     const WAIT: &str = "plu_register_snapshot_wait_next_close";
+    const UNRECORDED: &str = "plu_register_snapshot_unrecorded_codes";
     /// 合成の JAN（枠の `scanning_code` に置くだけで、書出しはしない）
     const JAN_X: &str = "4900000000017";
     /// 復元の前の DB の照合日時（整形し直さず、文字列のまま引き継ぐ）
@@ -1638,11 +1646,11 @@ mod tests {
         db::system_repo::get_setting(conn, key).unwrap()
     }
 
-    /// PLU の記録の 1 組: 全行・全列の枠と、精算回数・照合日時・待つ印の値
-    fn plu_record(conn: &DbConnection) -> (Vec<PluSlot>, [Option<String>; 3]) {
+    /// PLU の記録の 1 組: 全行・全列の枠と、精算回数・照合日時・待つ印・観測したが記録に無い番号の値
+    fn plu_record(conn: &DbConnection) -> (Vec<PluSlot>, [Option<String>; 4]) {
         (
             plu_slot_repo::list_slots(conn).unwrap(),
-            [SNO, AT, WAIT].map(|key| setting(conn, key)),
+            [SNO, AT, WAIT, UNRECORDED].map(|key| setting(conn, key)),
         )
     }
 
@@ -1720,14 +1728,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cases: [(&str, Keys, Keys); 2] = [
             (
-                "照合日時がある（backup の待つ印は消える）",
-                &[(SNO, "45"), (AT, T)],
-                &[(SNO, "40"), (AT, BACKUP_AT), (WAIT, "1")],
+                "照合日時がある（backup の待つ印は消える。観測したが記録に無い番号も復元の前の DB のもの）",
+                &[(SNO, "45"), (AT, T), (UNRECORDED, r#"{"217":"OBS-CURRENT"}"#)],
+                &[
+                    (SNO, "40"),
+                    (AT, BACKUP_AT),
+                    (WAIT, "1"),
+                    (UNRECORDED, r#"{"218":"OBS-BACKUP"}"#),
+                ],
             ),
             (
-                "照合日時が無く待つ印がある（backup の照合日時は残らない）",
+                "照合日時が無く待つ印がある（backup の照合日時・観測の番号は残らない）",
                 &[(SNO, "45"), (WAIT, "1")],
-                &[(SNO, "40"), (AT, BACKUP_AT)],
+                &[
+                    (SNO, "40"),
+                    (AT, BACKUP_AT),
+                    (UNRECORDED, r#"{"218":"OBS-BACKUP"}"#),
+                ],
             ),
         ];
         for (index, (label, current_keys, backup_keys)) in cases.into_iter().enumerate() {
@@ -1864,7 +1881,7 @@ mod tests {
                 backup_keys,
                 &[(218, JAN_X, PluSlotStatus::Active)],
             );
-            let (backup_slots, [backup_sno, _, _]) = plu_record(&backup);
+            let (backup_slots, [backup_sno, _, _, _]) = plu_record(&backup);
             drop(backup);
             let conn = plu_database(
                 &db_path,
@@ -1881,7 +1898,7 @@ mod tests {
                 assert_eq!(plu_record(&restored), current, "{label}");
                 continue;
             }
-            let (slots, [sno, at, wait]) = plu_record(&restored);
+            let (slots, [sno, at, wait, _]) = plu_record(&restored);
             assert_eq!(slots, backup_slots, "{label}");
             assert_eq!(
                 sno, backup_sno,
@@ -1990,7 +2007,7 @@ mod tests {
                 logs.contains("WARN") && logs.contains("PLU の記録を引き継ぎません"),
                 "{label}: {logs}"
             );
-            let (slots, [sno, at, wait_flag]) = plu_record(&restored);
+            let (slots, [sno, at, wait_flag, _]) = plu_record(&restored);
             assert_eq!(
                 slots, backup_slots,
                 "{label}: 217 番は backup の active のまま"

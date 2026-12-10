@@ -14,7 +14,9 @@ use crate::db::{DbConnection, DbError};
 use crate::io::product_csv_importer::{self, ParsedRow};
 use crate::io::{product_csv_store, report_csv_exporter};
 
-use super::instore_code::{self, CsvIssue};
+use super::instore_code::{
+    self, CsvIssue, CsvNumbers, CsvRowNumbers, NumberClaim, NumberOccupant, NumberRole,
+};
 use super::BizError;
 
 pub(super) const COL_PRODUCT_CODE: &str = "商品コード";
@@ -30,6 +32,16 @@ pub(super) fn field<'a>(row: &'a ParsedRow, column: &str) -> &'a str {
         .unwrap_or_default()
 }
 
+/// CSV の行の番号（照合と採番の分類の入力）
+pub(super) fn row_numbers(row: &ParsedRow) -> CsvRowNumbers<'_> {
+    CsvRowNumbers {
+        line_no: row.line_no,
+        key: field(row, COL_PRODUCT_CODE),
+        jan: field(row, COL_JAN),
+        instore: field(row, COL_INSTORE),
+    }
+}
+
 /// 行の採番の分類（30 §4.8 の冒頭）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Numbering {
@@ -37,56 +49,83 @@ pub(super) enum Numbering {
     NotNeeded,
     /// 要採番行（準備で店内コードを入れる）
     Needed,
-    /// CSV に載らない既存品と同じ元JAN の色を足す行（採番しない。相手の品名）
-    ColorOutsideCsv { partner_name: String },
+    /// CSV に載らない既存品と同じ元JAN の仲間に入る行（採番しない。相手の品名と、登録済みの品の上書きか）
+    ColorOutsideCsv {
+        partner_name: String,
+        overwrite: bool,
+    },
 }
 
-/// CSV に載らない既存品と同じ元JAN の色を足す行の error（preview と確定で同じ文。30 §4.8・§4.9 手順 1）
-pub(super) fn color_outside_csv_message(partner_name: &str) -> String {
-    format!(
-        "同じ元JANの商品「{partner_name}」がこのCSVにありません。この色は商品登録の画面から足してください（そこなら両方に番号が付きます）"
-    )
+impl Numbering {
+    /// 確定できない行の文（preview と確定で同じ文。30 §4.8・§4.9 手順 1）。要採番行は確定の側だけが文にする
+    pub(super) fn commit_error(&self) -> Option<String> {
+        match self {
+            Numbering::NotNeeded => None,
+            Numbering::Needed => Some(
+                "同じ元JANの商品に店内コードがまだ入っていません。番号入りCSVを準備してから取り込んでください"
+                    .to_string(),
+            ),
+            Numbering::ColorOutsideCsv {
+                partner_name,
+                overwrite,
+            } => Some(color_outside_csv_message(partner_name, *overwrite)),
+        }
+    }
 }
 
-/// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ
+/// CSV に載らない既存品と同じ元JAN の仲間に入る行の error。新しい色は商品登録の画面から足せる。
+/// 登録済みの品の元JAN を直す行は、修正の画面では元JAN を直せないので、相手の行も CSV に入れて準備からやり直す
+pub(super) fn color_outside_csv_message(partner_name: &str, overwrite: bool) -> String {
+    let fix = if overwrite {
+        "その商品の行もこのCSVに入れて、番号入りCSVの準備からやり直してください"
+    } else {
+        "この色は商品登録の画面から足してください（そこなら両方に番号が付きます）"
+    };
+    format!("同じ元JANの商品「{partner_name}」がこのCSVにありません。{fix}")
+}
+
+/// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ。preview・準備・確定の TX が同じ関数を呼ぶ
+/// （確定は確定の対象の行だけを渡すので、相手の行を外した確定は同じ文で止まる）
 pub(super) fn classify_numbering(
     conn: &DbConnection,
-    rows: &[ParsedRow],
-) -> Result<HashMap<usize, Numbering>, BizError> {
+    rows: &[CsvRowNumbers<'_>],
+) -> Result<Vec<Numbering>, BizError> {
     let csv_keys: HashSet<&str> = rows
         .iter()
-        .map(|row| field(row, COL_PRODUCT_CODE))
+        .map(|row| row.key)
         .filter(|key| !key.is_empty())
         .collect();
     let mut jan_rows: HashMap<&str, usize> = HashMap::new();
     for row in rows {
-        let jan = field(row, COL_JAN);
-        if !jan.is_empty() {
-            *jan_rows.entry(jan).or_default() += 1;
+        if !row.jan.is_empty() {
+            *jan_rows.entry(row.jan).or_default() += 1;
         }
     }
-    let mut classes = HashMap::with_capacity(rows.len());
+    let mut classes = Vec::with_capacity(rows.len());
     for row in rows {
-        let (key, jan) = (field(row, COL_PRODUCT_CODE), field(row, COL_JAN));
-        let existing = if key.is_empty() {
+        let existing = if row.key.is_empty() {
             None
         } else {
-            product_repo::find_by_product_code(conn, key)?
+            product_repo::find_by_product_code(conn, row.key)?
         };
-        let has_code = !field(row, COL_INSTORE).is_empty()
+        let has_code = !row.instore.is_empty()
             || existing
                 .as_ref()
                 .is_some_and(|found| found.product.instore_code.is_some());
-        let class = if jan.is_empty() {
+        let class = if row.jan.is_empty() {
             // ① 商品コードと元JAN がともに空
-            if key.is_empty() && !has_code {
+            if row.key.is_empty() && !has_code {
                 Numbering::Needed
             } else {
                 Numbering::NotNeeded
             }
         } else {
-            let outside = if existing.is_none() {
-                product_repo::find_by_jan_code(conn, jan)?
+            // その元JAN の仲間に新しく入る行（新しい行と、元JAN が変わる上書きの行）は、仲間の登録済みの品も CSV に要る
+            let joins = existing
+                .as_ref()
+                .is_none_or(|found| found.product.jan_code.as_deref() != Some(row.jan));
+            let outside = if joins {
+                product_repo::find_by_jan_code(conn, row.jan)?
                     .into_iter()
                     .find(|product| !csv_keys.contains(product.product_code.as_str()))
             } else {
@@ -95,13 +134,14 @@ pub(super) fn classify_numbering(
             match outside {
                 Some(partner) => Numbering::ColorOutsideCsv {
                     partner_name: partner.name,
+                    overwrite: existing.is_some(),
                 },
                 // ② 同じ空でない元JAN の別商品がこの CSV にある（商品コード記入済みの行も含む）
-                None if !has_code && jan_rows[jan] > 1 => Numbering::Needed,
+                None if !has_code && jan_rows[row.jan] > 1 => Numbering::Needed,
                 None => Numbering::NotNeeded,
             }
         };
-        classes.insert(row.line_no, class);
+        classes.push(class);
     }
     Ok(classes)
 }
@@ -263,21 +303,45 @@ pub(crate) fn prepare_instore_code_csv(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-    let needed: Vec<&ParsedRow> = {
-        let classes = classify_numbering(&tx, rows)?;
-        rows.iter()
-            .filter(|row| classes[&row.line_no] == Numbering::Needed)
-            .collect()
-    };
-
-    // CSV の中の番号（対象外の行を含む元JAN・商品コード・店内コード）と、対象外の行の外部番号は発番で避ける
-    let taken: HashSet<String> = rows
+    let all_numbers: Vec<CsvRowNumbers<'_>> = rows.iter().map(row_numbers).collect();
+    let needed: Vec<&ParsedRow> = rows
         .iter()
-        .flat_map(|row| [COL_PRODUCT_CODE, COL_JAN, COL_INSTORE].map(|column| field(row, column)))
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .chain(external)
+        .zip(classify_numbering(&tx, &all_numbers)?)
+        .filter(|(_, class)| *class == Numbering::Needed)
+        .map(|(row, _)| row)
         .collect();
+
+    // この CSV の全行の番号と、対象外の行の外部番号（発番で避け、記入済みの番号とも照合する。30 §4.3）
+    let numbers = CsvNumbers::new(
+        all_numbers.iter().copied(),
+        external.iter().map(String::as_str),
+    );
+    // 外部番号は写しに出ないので、記入済みの番号との重なりはここでだけ止められる
+    for row in &all_numbers {
+        let jan = Some(row.jan).filter(|jan| !jan.is_empty());
+        for (role, number) in [
+            (NumberRole::Instore, row.instore),
+            (NumberRole::Key, row.key),
+            (NumberRole::Jan, row.jan),
+        ] {
+            let claim = NumberClaim {
+                number,
+                role,
+                owner: row.key,
+                jan,
+            };
+            if !number.is_empty()
+                && instore_code::find_conflicts(&tx, &claim, Some((&numbers, row)))?
+                    .contains(&NumberOccupant::External)
+            {
+                return Err(import_error(format!(
+                    "{} 行目の{} {number} が、対象外行の外部番号と重なっています。元の資料を確かめて直してください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
+                    row.line_no,
+                    instore_code::column_of(role)
+                )));
+            }
+        }
+    }
     // この CSV が持ち込む番号（元JAN と（仲間、枝番））
     let brought: Vec<(&str, (i64, i64))> = rows
         .iter()
@@ -305,6 +369,7 @@ pub(crate) fn prepare_instore_code_csv(
     let mut issuing = false;
     for row in needed {
         let (key, jan) = (field(row, COL_PRODUCT_CODE), field(row, COL_JAN));
+        let this_row = row_numbers(row);
         // 前の準備がこの行（同じ内容の元行）か、この不変キーに予約した番号があれば、それを使う
         let reserved = match saved.get(&row.line_no) {
             Some(reservation) => Some(reservation.clone()),
@@ -314,8 +379,17 @@ pub(crate) fn prepare_instore_code_csv(
         let reservation = match reserved {
             // 前に予約した番号が、今回の CSV・外部番号と重なる（後から来た番号との衝突）: 割当を動かさず行を示す
             Some(reservation)
-                if taken.contains(&reservation.instore_code)
-                    && field(row, COL_PRODUCT_CODE) != reservation.instore_code =>
+                if !instore_code::find_conflicts(
+                    &tx,
+                    &NumberClaim {
+                        number: &reservation.instore_code,
+                        role: NumberRole::Instore,
+                        owner: &reservation.product_code,
+                        jan: Some(jan).filter(|jan| !jan.is_empty()),
+                    },
+                    Some((&numbers, &this_row)),
+                )?
+                .is_empty() =>
             {
                 return Err(import_error(format!(
                     "{} 行目に予約済みの店内コード {} が、このCSVの番号か対象外行の外部番号と重なっています。元の資料を確かめて直してください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
@@ -364,7 +438,7 @@ pub(crate) fn prepare_instore_code_csv(
                     Some(&CsvIssue {
                         content_hash: &content_hash,
                         line_no: row.line_no as i64,
-                        taken: &taken,
+                        numbers: &numbers,
                     }),
                 )?
             }
@@ -651,7 +725,7 @@ mod tests {
             import_error_messages(&preview),
             vec![
                 (6, text("商品コードが空です")),
-                (7, color_outside_csv_message("商品D-REG")),
+                (7, color_outside_csv_message("商品D-REG", false)),
             ]
         );
         commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
@@ -821,6 +895,83 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_allocation_req101_form_color_after_csv_prepare_uses_number_reserved_for_candidate() {
+        // REQ-101 / 30 §4.2 手順 3・§4.3（予約は発行先のキーに 1 つ）: CSV の準備が登録済みの品 P に予約した番号を、
+        // 確定の前にフォームから色を足すときも使う（P へ二重に予約して DB の一意制約で落ちない）。足す色だけが次の枝番
+        let (dir, mut conn) = setup_test_db();
+        let shared = jan(77);
+        seed_jan_product(&conn, "P", Some(&shared), true);
+        let csv = make_csv(
+            HEADER,
+            &[
+                &format!("P,赤,1,500,300,10,{shared}"),
+                &format!(",青,1,500,300,10,{shared}"),
+            ],
+        );
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+        let prepared = instore_code_repo::find_reservation_by_product_code(&conn, "P")
+            .unwrap()
+            .unwrap();
+        assert_eq!(prepared.instore_code, instore(1, 1, 1));
+        let before = reservations(&conn);
+
+        let color = add_color(&mut conn, &shared, 1).unwrap();
+        assert_eq!(
+            stored(&conn, "P").instore_code,
+            Some(prepared.instore_code.clone())
+        );
+        assert_eq!(color.reassigned_product_codes, vec!["P".to_string()]);
+        // 足した色は同じ仲間の、準備が予約した枝番（1・2）の次
+        assert_eq!(color.product_code, instore(1, 1, 3));
+        assert_eq!(reservations(&conn), before + 1, "P の予約は増えない");
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_external_number_equal_to_brought_instore_code_stops_prepare() {
+        // REQ-104 / 30 §4.3・§4.8（対象外行の外部番号も照合の相手）: 貼った外部番号が、CSV の行に記入済みの
+        // 店内コードと同じ番号なら、行と欄を示して準備を止める（写しは一覧に載らず、予約も採番位置も動かない）。
+        // 外部番号は写しに出ないので、ここで止めないと別の PC の取込みでは見えない
+        let (dir, mut conn) = setup_test_db();
+        let external = instore(1, 4, 1);
+        let csv = make_csv(
+            &format!("{HEADER},店内コード"),
+            &[
+                &format!("A,持込み,1,500,300,10,,{external}"),
+                ",要採番,1,500,300,10,,",
+            ],
+        );
+        let before = (reservations(&conn), next_group(&conn));
+        let message = import_error_text(prepare_instore_code_csv(
+            &mut conn,
+            dir.path(),
+            &csv,
+            &external,
+        ));
+        assert_eq!(
+            message,
+            format!(
+                "2 行目の店内コード {external} が、対象外行の外部番号と重なっています。元の資料を確かめて直してください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
+            )
+        );
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!((reservations(&conn), next_group(&conn)), before);
+
+        // 対照: 外部番号が行の元JAN と同じ番号（対象外の行にいる同じ元JAN の色）は止めない
+        let shared = jan(78);
+        let csv = make_csv(
+            HEADER,
+            &[
+                &format!("{shared},対象外の行と同じ元JAN,1,500,300,10,{shared}"),
+                ",要採番,1,500,300,10,",
+            ],
+        );
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, &shared).unwrap();
+        assert_eq!(listed(dir.path()).len(), 1);
+    }
+
+    #[test]
+    #[serial]
     fn test_csv_roundtrip_req104_new_color_needs_partner_overwrite_in_same_commit() {
         // REQ-104 / 30 §4.9 手順 1（Test Plan csv_roundtrip「A を飛ばして B を保存」）: 登録済みの A（上書き）と
         // 新しい色 B（新規）は一緒に確定する。A を外して B だけ確定すると書込みの前に拒み、A の品名を示す。
@@ -858,7 +1009,7 @@ mod tests {
         let error = commit_import(&mut conn, vec![b_row.clone()], vec![]).unwrap_err();
         assert!(
             matches!(&error, BizError::ValidationFailed(text)
-                if text.contains(&color_outside_csv_message("商品A-REG"))),
+                if text.contains(&color_outside_csv_message("商品A-REG", false))),
             "{error:?}"
         );
         untouched(&conn);

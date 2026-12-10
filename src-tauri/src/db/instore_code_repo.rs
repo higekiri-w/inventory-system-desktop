@@ -215,7 +215,7 @@ pub(crate) enum NumberHolder {
     ProductCode { product_code: String },
     /// 商品の店内コード、または予約（廃番・事前予約を含む）の発行済み番号
     InstoreCode { product_code: String },
-    /// レジの PLU の枠（アプリの外で登録された番号を含む）
+    /// レジの PLU の枠（アプリの外で登録された番号と、レジで観測したが記録に無い番号を含む）
     PluSlot { memory_no: i64 },
 }
 
@@ -250,10 +250,20 @@ pub(crate) fn find_number_holders(
     )?;
     let mut stmt = conn
         .prepare("SELECT memory_no FROM plu_slots WHERE scanning_code = ?1 ORDER BY memory_no")?;
-    for memory_no in stmt.query_map(params![number], |row| row.get(0))? {
-        holders.push(NumberHolder::PluSlot {
-            memory_no: memory_no?,
-        });
+    let recorded = stmt
+        .query_map(params![number], |row| row.get(0))?
+        .collect::<Result<Vec<i64>, _>>()?;
+    // 記録の枠と、レジで観測したが記録に無い番号（全枠照合が残す。33 §16.3）
+    for memory_no in recorded
+        .into_iter()
+        .chain(super::plu_slot_repo::find_unrecorded_memory_nos(
+            conn, number,
+        )?)
+    {
+        let holder = NumberHolder::PluSlot { memory_no };
+        if !holders.contains(&holder) {
+            holders.push(holder);
+        }
     }
     Ok(holders)
 }

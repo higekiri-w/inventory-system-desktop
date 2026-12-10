@@ -170,7 +170,7 @@ IO-02 の全スロット占有読取り mode が返す `(memory_no, raw_code)` �
 
 照合の規則は、割当て後・反映前のレジ側の変化（予約中の枠に別のコードが入る、アプリが持つ JAN をレジが別の枠に持つ）を含めて D-117 (4) で残す。アプリはレジ側の重複を消さない（clear 行を持たない）。売上は JAN で商品へたどるので在庫は誤らないが、レジがどちらの枠で売るかによってレジの値段が前の値段になりうる（D-117 の Guarantee range）。
 
-照合後、同じ TX で `app_settings` の key `plu_register_snapshot_at` と `plu_register_snapshot_settlement_no`（渡された精算回数）を更新し、件数（free / external / app 管理 / conflict / missing / dropped / duplicate / released）を operation_logs（`plu_register_snapshot_import`）に記録する。実コード・名称・単価は log に含めない。
+照合後、同じ TX で `app_settings` の key `plu_register_snapshot_at` と `plu_register_snapshot_settlement_no`（渡された精算回数）を更新し、観測したが照合の後の `plu_slots` の記録に無い番号（アプリの記録を保った枠の観測値など）を key `plu_register_snapshot_unrecorded_codes` に毎回置き換えて残し（番号の占有として 30 §4.3 の照合が読む）、件数（free / external / app 管理 / conflict / missing / dropped / duplicate / released）を operation_logs（`plu_register_snapshot_import`）に記録する。実コード・名称・単価は log に含めない。
 基準より後の締めの全枠照合で、発行先の分かる番号は予約に戻し、番号だけの枠は占有で塞ぐ。同じTXで各仲間の次の枝番を RESTORE_BRANCH_SKIP（100）、店の次の仲間番号を RESTORE_GROUP_SKIP（1,000）進め、待ちを解除する。失敗は全体を戻し、再試行で一度だけ適用する。範囲外の新規発番は30 §4.3。新PCは同じ確定でPLUも再開する。照合済みPLU記録を引き継いだ同じPCは採番だけ待つ場合がある。
 
 

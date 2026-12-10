@@ -9,6 +9,38 @@ pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
 pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
 /// 次の締めを待つ印（D-176 (2)）。値は見ず、行があるかだけを見る
 pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
+/// レジで観測したが `plu_slots` の記録に無い番号（memory No. → 番号の JSON object。33 §16.3）。
+/// 全枠照合が毎回丸ごと置き換え、番号の占有の照合（30 §4.3）が読む。無い番号が 0 件なら行を置かない
+pub const SNAPSHOT_UNRECORDED_CODES_KEY: &str = "plu_register_snapshot_unrecorded_codes";
+
+/// 観測したが記録に無い番号を置き換える（TX は呼出し側が持つ）
+pub fn replace_unrecorded_codes(
+    conn: &DbConnection,
+    codes: &std::collections::BTreeMap<i64, String>,
+) -> Result<(), DbError> {
+    if codes.is_empty() {
+        return super::system_repo::delete_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY);
+    }
+    let value = serde_json::to_string(codes).map_err(|error| {
+        DbError::QueryFailed(format!("観測した番号の一覧を保存できません: {error}"))
+    })?;
+    super::system_repo::upsert_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY, &value)
+}
+
+/// その番号を、記録に無い番号として観測した memory No.（昇順）。
+/// 読めない値は観測なしとして扱う（アプリだけが書く値で、次の全枠照合が置き換える）
+pub fn find_unrecorded_memory_nos(conn: &DbConnection, number: &str) -> Result<Vec<i64>, DbError> {
+    let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
+        return Ok(Vec::new());
+    };
+    let codes: std::collections::BTreeMap<i64, String> =
+        serde_json::from_str(&value).unwrap_or_default();
+    Ok(codes
+        .into_iter()
+        .filter(|(_, code)| code == number)
+        .map(|(memory_no, _)| memory_no)
+        .collect())
+}
 
 /// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）
 pub fn parse_settlement_no(value: &str) -> Option<i64> {

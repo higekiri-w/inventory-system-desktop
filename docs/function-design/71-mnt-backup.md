@@ -218,7 +218,7 @@ fn restore_backup(
 1. バックアップファイルの存在確認。存在しなければ `RestoreError::Recovered` を返す
 2. 現在の接続でWALをフラッシュ: `PRAGMA wal_checkpoint(TRUNCATE)`
    - 失敗 → `tracing::warn!` で警告して続行。**この非致命扱いの根拠は、ステップ4で旧DB一式（WAL含む）を退避することにある。したがってステップ4の退避が成功する場合に限り有効**（MNT-01-D1）
-2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）。同じ時点で採番表と発番待ち・基準回数を一組で回収する。同じPCでは店内コード付き商品の不変キー・番号・品名・元JAN（ある場合）を復元前の products から読み、前回の `restore_missing_products` の残りの行とともに手順6aの欠落品の照合に渡す。採番表の回収の成否はPLU記録と区別する。
+2a. 現在の接続で、復元の前の DB の PLU の記録の 1 組を読む（MNT-01-D13）: `app_settings` の 3 つの key（`plu_register_snapshot_settlement_no`・`plu_register_snapshot_at`・`plu_register_snapshot_wait_next_close`）と `plu_slots` の全行（`plu_slot_repo::list_slots`）、枠と同じ照合の結果である `plu_register_snapshot_unrecorded_codes`（観測したが記録に無い番号。手順 6a で枠と一緒に引き継ぐ）。読んだ行の番号が 217〜5000 の全件（4,784 行）と一致するかをここで確かめる（0 行も欠け）。同じ時点で採番表と発番待ち・基準回数を一組で回収する。同じPCでは店内コード付き商品の不変キー・番号・品名・元JAN（ある場合）を復元前の products から読み、前回の `restore_missing_products` の残りの行とともに手順6aの欠落品の照合に渡す。採番表の回収の成否はPLU記録と区別する。
    - 読むときの SQL の error と行の欠けは `tracing::warn!` を残して復元を続け、ステップ 6a で、読めた待つ印の外を引き継がない（今の DB が壊れているときの直し方が restore なので、PLU の値のために復元を止めない）
    - 退避した file を後から開いて読まない（checkpoint が終わらないまま退避すると最後の更新は WAL にあり、退避の名前の WAL を SQLite は main に結び付けない）
 3. `current_conn` をdrop（ファイルロック解放）
@@ -290,7 +290,7 @@ fn restore_backup(
    1. 復元した DB の key `plu_register_snapshot_settlement_no` を読み、下の表で行を決める（最後の行〈読めない・行の欠け〉は、復元の前の DB の key の値に依らず、ほかの行より先に当てる）。精算回数は `plu_slot_repo::parse_settlement_no` で整数にして比べる（文字列のまま比べない。前の 0 のある値と無い値は等しい）
    2. PLU の対象の商品（`plu_target=1`）を全部 `plu_dirty=1` にする（`product_repo::mark_all_plu_targets_dirty`。下の表のどの行でも。対象が 0 件なら何も変えずに成功）。`plu_exported_at`・`updated_at`・対象でない商品は変えない
    3. 決めた行のとおりに PLU の記録を書く
-      - 引き継ぐ行: `plu_slots` の全行（`plu_slot_repo::replace_all_slots`）と 3 つの key を、復元の前の DB と同じにする。復元の前の DB に値がある key は、その文字列をそのまま書く。値が無い key は消す（backup の照合日時・待つ印を残さない）
+      - 引き継ぐ行: `plu_slots` の全行（`plu_slot_repo::replace_all_slots`）と 3 つの key、枠と同じ照合の結果の `plu_register_snapshot_unrecorded_codes` を、復元の前の DB と同じにする。復元の前の DB に値がある key は、その文字列をそのまま書く。値が無い key は消す（backup の照合日時・待つ印を残さない）
       - 復元の前の DB に精算回数の key が無い行: 照合日時を消し、待つ印を書く（backup に精算回数の key が無くても書く）
       - ほかの引き継がない行: 照合日時を消す。復元の前の DB に待つ印があれば（読めたとき）待つ印を書く。backup の待つ印は消さない
 
