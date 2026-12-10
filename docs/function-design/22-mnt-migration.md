@@ -656,7 +656,7 @@ SQLite の `ALTER TABLE ADD COLUMN` 制約により、NOT NULL + 非定数 defau
 
 **MNT-03-D30 / REQ-903・REQ-901**: §3.2 の SQL migration で `ALTER TABLE csv_imports ADD COLUMN settled_at TEXT` だけを実行する。旧行の値を埋め戻さない。列の意味は [POS §12](../db-design/pos-tables.md)、起動時の控えと旧版の復元は §25 に従う。
 
-## 30. v20 の次の移行（D-188、runtime待ち）
+## 30. v21: 店内コードの列・採番表・再送表（D-188）
 
 v21 は起動・復元のどちらでも旧部門形式の商品キーを検出しない（TD-1258）。
 

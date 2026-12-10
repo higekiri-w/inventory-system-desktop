@@ -108,9 +108,12 @@ UI-01c 実装 PR では以下を generated binding に出す。
 
 | Command / Type | Existing backend | UI-01c usage |
 |---|---|---|
-| `commands.prepareInstoreCodeCsv` | 40 §5.4 | 対象CSVと対象外番号から番号入りの写しを保存 |
-| `commands.previewImport(fileBytes)` | Rust command は既存、generated 未対応 | file bytes を preview し、行分類を表示 |
-| `commands.commitImport(validRows, overwriteCodes)` | Rust command は既存、generated 未対応 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
+| `commands.prepareInstoreCodeCsv(fileBytes, externalNumbers)` | 40 §5.4 | 対象CSVと対象外番号から番号入りの写しを保存 |
+| `commands.listPreparedInstoreCsvs()` | 40 §5.4 | 準備に成功した写しの一覧（新しい順） |
+| `commands.previewPreparedInstoreCsv(fileName)` | 40 §5.4 | 選んだ写しの読取り専用 preview |
+| `commands.exportPreparedInstoreCsv(fileName, destinationPath)` | 40 §5.4 | 選んだ写しを、選んだ保存先へ同じ内容で書き出す |
+| `commands.previewImport(fileBytes)` | 40 §5.4 | file bytes を preview し、行分類を表示 |
+| `commands.commitImport(validRows, overwriteCodes)` | 40 §5.4 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
 | `ImportRow` | Rust type は既存、`specta::Type` 未対応 | commit payload、preview table |
 | `ImportErrorRow` | Rust type は既存、`specta::Type` 未対応 | error table |
 | `ImportDuplicateRow` | Rust type は既存、`specta::Type` 未対応 | duplicate table、overwrite 選択。（proposed・未実装、D-122）`old_jan_question: string \| null` で前の JAN の問いを出す行を示す（UI-01c-D17） |
