@@ -47,6 +47,17 @@ export function buildProductImportTargetRows(
   return [...preview.valid_rows, ...overwriteRows];
 }
 
+/** 上書きを選ばなかった重複行。書かない行で、確定を止める文がその行を名指せるように渡す（30 §4.9） */
+export function buildProductImportSkippedRows(
+  preview: ImportPreview,
+  overwriteCodes: readonly string[],
+): ImportRow[] {
+  const overwriteSet = new Set(overwriteCodes);
+  return preview.duplicate_rows
+    .filter((row) => !overwriteSet.has(row.import_row.product_code))
+    .map((row) => row.import_row);
+}
+
 export interface UseProductImportFlowResult {
   state: ProductImportState;
   targetRows: ImportRow[];
@@ -177,8 +188,12 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   });
 
   const commitMutation = useMutation({
-    mutationFn: (args: { targetRows: ImportRow[]; overwriteCodes: string[] }) =>
-      unwrapResult(commands.commitImport(args.targetRows, args.overwriteCodes), {
+    mutationFn: (args: {
+      targetRows: ImportRow[];
+      overwriteCodes: string[];
+      skippedRows: ImportRow[];
+    }) =>
+      unwrapResult(commands.commitImport(args.targetRows, args.overwriteCodes, args.skippedRows), {
         source: "commands",
         cmd: "commit_import",
       }),
@@ -229,7 +244,11 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     const rows = buildProductImportTargetRows(state.preview, state.overwriteCodes);
     if (rows.length === 0) return;
     dispatch({ type: "commit_requested", targetRows: rows });
-    commitMutation.mutate({ targetRows: rows, overwriteCodes: state.overwriteCodes });
+    commitMutation.mutate({
+      targetRows: rows,
+      overwriteCodes: state.overwriteCodes,
+      skippedRows: buildProductImportSkippedRows(state.preview, state.overwriteCodes),
+    });
   }, [state, commitMutation]);
 
   const dismissError = useCallback(() => {

@@ -335,7 +335,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
     await user.click(screen.getByRole("button", { name: "インポート実行" }));
 
     await waitFor(() => {
-      expect(mockCommitImport).toHaveBeenCalledWith(preview.valid_rows, []);
+      expect(mockCommitImport).toHaveBeenCalledWith(preview.valid_rows, [], []);
     });
     expect(await screen.findByText("インポート完了")).toBeInTheDocument();
     expect(screen.getByText("新規登録")).toBeInTheDocument();
@@ -407,6 +407,39 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
       expect(mockCommitImport).toHaveBeenCalledWith(
         [...preview.valid_rows, duplicateRow],
         ["P-002"],
+        [],
+      );
+    });
+  });
+
+  it("UI-01c-D6: 上書きを選ばなかった重複行は取り込まず、確定を止める文で名指せるように渡す", async () => {
+    // REQ-104 / 30 §4.9 手順 1: 選ばなかった行の上書きが要る確定は、BIZ がその行の行番号と品を名指して止める
+    const user = userEvent.setup();
+    const chosen = makeImportRow({ line_no: 3, product_code: "P-002", name: "布" });
+    const skipped = makeImportRow({ line_no: 4, product_code: "P-003", name: "糸" });
+    const preview = makePreview({
+      duplicate_rows: [
+        { line_no: 3, import_row: chosen, existing_product_code: "P-002" },
+        { line_no: 4, import_row: skipped, existing_product_code: "P-003" },
+      ],
+    });
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: preview });
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 1, updated_count: 1, skipped_count: 0 },
+    });
+
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByLabelText("P-002 を上書き"));
+    await user.click(screen.getByRole("button", { name: "インポート実行" }));
+    await user.click(await screen.findByRole("button", { name: "上書きして実行" }));
+
+    await waitFor(() => {
+      expect(mockCommitImport).toHaveBeenCalledWith(
+        [...preview.valid_rows, chosen],
+        ["P-002"],
+        [skipped],
       );
     });
   });

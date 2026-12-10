@@ -201,6 +201,9 @@ pub(crate) fn describe_held_row(line_no: usize, product: &str, why: Held) -> Str
         Held::RowError => format!(
             "{line_no} 行目（{product}）は行エラーのため取り込まれません。{line_no} 行目のエラーを直して、もう一度読み込んでください"
         ),
+        Held::OverwriteNotSelected => format!(
+            "{line_no} 行目（{product}）の上書きを選んでいません。{line_no} 行目の上書きも選んでから確定してください"
+        ),
     }
 }
 
@@ -267,6 +270,8 @@ pub(crate) struct CsvRowNumbers<'a> {
 pub(crate) enum Held {
     /// 行エラー（preview）
     RowError,
+    /// 上書きを選ばなかった登録済みの品の行（確定）
+    OverwriteNotSelected,
 }
 
 /// 同じ CSV の全行の番号（キー・元JAN・店内コードと、店内コードの（仲間、枝番））と、対象外の行の外部番号（30 §4.3・§4.8）

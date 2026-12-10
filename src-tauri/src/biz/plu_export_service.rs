@@ -3259,6 +3259,7 @@ pub(crate) mod tests {
             &mut conn,
             vec![import_row("JAN-CHANGE", &new_jan)],
             vec!["JAN-CHANGE".to_string()],
+            vec![],
         )
         .unwrap();
 
@@ -3733,6 +3734,7 @@ pub(crate) mod tests {
                 row("CSV-C", &off_group, Some(false)),
             ],
             vec!["CSV-A".to_string(), "CSV-C".to_string()],
+            vec![],
         )
         .unwrap();
 

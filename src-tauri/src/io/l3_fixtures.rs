@@ -1368,7 +1368,7 @@ mod instore_code {
                 "{name}: 外部番号を飛ばす"
             );
             // CSVの確定: 準備済みの写しは、表示の番号のまま保存される（予約も同じ数）
-            let saved = commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+            let saved = commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
             assert_eq!(saved.created_count, 4, "{name}");
             let reservations: i64 = conn
                 .query_row(
@@ -1421,7 +1421,7 @@ mod instore_code {
         assert_ne!(shown[0], shown[1]);
         let mut rows = preview.valid_rows;
         rows.push(a_row);
-        let saved = commit_import(&mut conn, rows, vec![a.clone()]).unwrap();
+        let saved = commit_import(&mut conn, rows, vec![a.clone()], vec![]).unwrap();
         assert_eq!((saved.created_count, saved.updated_count), (1, 1));
         let saved_number = |key: &str| -> String {
             conn.query_row(
