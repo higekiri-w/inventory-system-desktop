@@ -2039,6 +2039,72 @@ mod tests {
     }
 
     #[test]
+    fn test_search_products_req103_list_search_groups_same_jan_and_pages_without_gap_or_overlap() {
+        // REQ-103 / 20 §2.3・50 §50.5–6（Test Plan list_search、D-188）: 同じ元JAN の品は隣り合い、元JAN の無い品は単独。
+        // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
+        // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
+        let (_dir, conn) = setup_test_db();
+        let (jan_a, jan_b) = ("4901234567887", "4901234567894");
+        // 商品コードの順では同じ元JAN の品（K-1・K-4・K-6）が離れる並び
+        let rows = [
+            ("K-1", "あ 赤", Some(jan_a), Some("2401000010019")),
+            ("K-2", "い 単独", None, Some("2401000020018")),
+            ("K-3", "う 別の柄", Some(jan_b), None),
+            ("K-4", "え 青", Some(jan_a), Some("2401000010026")),
+            ("K-5", "お 単独", None, None),
+            ("K-6", "か 白", Some(jan_a), Some("2401000010033")),
+            ("K-7", "き 単独", None, Some("2401000030017")),
+        ];
+        for (code, name, jan, instore) in rows {
+            let mut product = create_test_product(code, name, 1);
+            product.jan_code = jan.map(str::to_string);
+            product.instore_code = instore.map(str::to_string);
+            insert_product(&conn, &product).unwrap();
+        }
+
+        let mut query = default_search_query();
+        query.per_page = 3;
+        let mut listed = Vec::new();
+        for page in 1..=3 {
+            query.page = page;
+            let result = search_products(&conn, &query).unwrap();
+            assert_eq!(result.total_count, 7, "総件数はページによらない");
+            listed.extend(result.items.into_iter().map(|item| item.product));
+        }
+        let codes: Vec<&str> = listed.iter().map(|p| p.product_code.as_str()).collect();
+        // 仲間は先頭の品（あ 赤）の位置に寄せて並ぶ。ページをまたいでも重複・漏れが無い
+        assert_eq!(codes, ["K-1", "K-4", "K-6", "K-2", "K-3", "K-5", "K-7"]);
+        for (product, (code, name, jan, instore)) in listed.iter().zip(
+            ["K-1", "K-4", "K-6", "K-2", "K-3", "K-5", "K-7"]
+                .map(|code| rows.into_iter().find(|row| row.0 == code).unwrap()),
+        ) {
+            assert_eq!(product.product_code, code);
+            assert_eq!(product.name, name);
+            assert_eq!(product.jan_code.as_deref(), jan);
+            assert_eq!(product.instore_code.as_deref(), instore);
+        }
+
+        // 降順でも仲間は隣り合う
+        query.per_page = 50;
+        query.page = 1;
+        query.sort_order = SortOrder::Desc;
+        let desc: Vec<String> = search_products(&conn, &query)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.product.product_code)
+            .collect();
+        assert_eq!(desc, ["K-7", "K-6", "K-4", "K-1", "K-5", "K-3", "K-2"]);
+
+        // 店内コードの完全一致は該当の 1 品
+        query.sort_order = SortOrder::Asc;
+        query.keyword = Some("2401000010026".to_string());
+        let result = search_products(&conn, &query).unwrap();
+        assert_eq!(result.total_count, 1);
+        assert_eq!(result.items[0].product.product_code, "K-4");
+    }
+
+    #[test]
     fn test_search_products_req103_per_page_clamps_to_max() {
         // REQ-103: 商品検索（コード検索/JAN検索/一覧検索/ページング）
         // FUNC-2.3 / D-031: search_products — per_page > 200 は200にクランプ

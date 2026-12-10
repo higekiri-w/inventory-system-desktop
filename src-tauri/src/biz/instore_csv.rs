@@ -216,12 +216,35 @@ fn verify_copy(
     Ok(())
 }
 
-/// 番号入りCSV を準備する（30 §4.8）。成功したときだけ予約が確定し、写しが一覧に載る
+/// 対象外の行の外部番号（元表から 1 行 1 番号で貼った文字列。60 §60.4）を番号の集合にする。
+/// 空の行は読み飛ばし、数字でない行は行を示して拒む（先頭の 0 は保つ）
+fn parse_external_numbers(text: &str) -> Result<HashSet<String>, BizError> {
+    let mut numbers = HashSet::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = line.trim();
+        if number.is_empty() {
+            continue;
+        }
+        if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(BizError::ValidationFailed(format!(
+                "対象外行の外部番号の {} 行目が数字ではありません: '{number}'。番号だけを 1 行に 1 つずつ入れてください",
+                index + 1
+            )));
+        }
+        numbers.insert(number.to_string());
+    }
+    Ok(numbers)
+}
+
+/// 番号入りCSV を準備する（30 §4.8）。成功したときだけ予約が確定し、写しが一覧に載る。
+/// `external_numbers` は照合だけに使い、写しには出さない
 pub(crate) fn prepare_instore_code_csv(
     conn: &mut DbConnection,
     app_data_dir: &Path,
     file_bytes: &[u8],
+    external_numbers: &str,
 ) -> Result<PreparedInstoreCsv, BizError> {
+    let external = parse_external_numbers(external_numbers)?;
     let parsed = super::product_service::parse_import_file(file_bytes)?;
     if !parsed.parse_errors.is_empty() {
         let lines: Vec<String> = parsed
@@ -247,12 +270,13 @@ pub(crate) fn prepare_instore_code_csv(
             .collect()
     };
 
-    // CSV の中の番号（対象外の行を含む元JAN・商品コード・店内コード）は発番で避ける
+    // CSV の中の番号（対象外の行を含む元JAN・商品コード・店内コード）と、対象外の行の外部番号は発番で避ける
     let taken: HashSet<String> = rows
         .iter()
         .flat_map(|row| [COL_PRODUCT_CODE, COL_JAN, COL_INSTORE].map(|column| field(row, column)))
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+        .chain(external)
         .collect();
     // この CSV が持ち込む番号（元JAN と（仲間、枝番））
     let brought: Vec<(&str, (i64, i64))> = rows
@@ -288,6 +312,16 @@ pub(crate) fn prepare_instore_code_csv(
             None => instore_code_repo::find_reservation_by_product_code(&tx, key)?,
         };
         let reservation = match reserved {
+            // 前に予約した番号が、今回の CSV・外部番号と重なる（後から来た番号との衝突）: 割当を動かさず行を示す
+            Some(reservation)
+                if taken.contains(&reservation.instore_code)
+                    && field(row, COL_PRODUCT_CODE) != reservation.instore_code =>
+            {
+                return Err(import_error(format!(
+                    "{} 行目に予約済みの店内コード {} が、このCSVの番号か対象外行の外部番号と重なっています。元の資料を確かめて直してください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
+                    row.line_no, reservation.instore_code
+                )));
+            }
             Some(reservation) => reservation,
             None => {
                 // 部門が決まらない行には発番しない（写しの確認でその行の error が出る）
@@ -556,16 +590,28 @@ mod tests {
         // 自動保存の失敗（置き場を作れない）: 予約は増えない
         let store = dir.path().join("product-csv");
         fs::write(&store, b"").unwrap();
-        let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv));
+        let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, ""));
         assert!(message.contains("保存できませんでした"), "{message}");
         assert_eq!(allocation_state(&conn), before);
         fs::remove_file(&store).unwrap();
 
-        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        // 元表の対象外の行の外部番号（写しに出さず、照合だけに使う）。先頭の 0 のある番号と空行を含む
+        let outside_numbers = format!("01234565\n\n{}\n", instore(1, 2, 1));
+        let refused = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "0123x\n");
+        assert!(
+            matches!(&refused, Err(BizError::ValidationFailed(message))
+                if message.starts_with("対象外行の外部番号の 1 行目が数字ではありません: '0123x'")),
+            "{refused:?}"
+        );
+        assert_eq!(allocation_state(&conn), before);
+
+        let prepared =
+            prepare_instore_code_csv(&mut conn, dir.path(), &csv, &outside_numbers).unwrap();
         assert_eq!(prepared.row_count, 7, "照合した行数は入力の件数");
         assert_eq!(csv, original);
-        // 2 行目は仲間 1 の枝 1（= 外部番号）を飛ばして枝 2。飛ばした番号は使い直さない
-        let (lone_code, first, second) = (instore(2, 1, 2), instore(1, 2, 1), instore(1, 2, 2));
+        // 2 行目は仲間 1 の枝 1（= CSV の対象外の行の番号）を、3 行目は仲間 2 の枝 1（= 外部番号）を飛ばす。
+        // 飛ばした番号は使い直さない
+        let (lone_code, first, second) = (instore(2, 1, 2), instore(1, 2, 2), instore(1, 2, 3));
         let text = |value: &str| value.to_string();
         let expected = vec![
             (
@@ -590,7 +636,8 @@ mod tests {
         assert_eq!(reservations(&conn), 3);
 
         // 再準備（同じ内容）は同じ予約と同じ写しを使う
-        let again = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        let again =
+            prepare_instore_code_csv(&mut conn, dir.path(), &csv, &outside_numbers).unwrap();
         assert_eq!(again, prepared);
         assert_eq!(listed(dir.path()), vec![prepared.file_name.clone()]);
         assert_eq!(reservations(&conn), 3);
@@ -636,7 +683,7 @@ mod tests {
         assert_ne!(utf8[3..], cp932[..]);
         for bytes in [utf8, cp932] {
             let (dir, mut conn) = setup_test_db();
-            let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &bytes).unwrap();
+            let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &bytes, "").unwrap();
             assert_eq!(prepared.row_count, 2);
             let listed = list_prepared_instore_csvs(dir.path()).unwrap();
             assert_eq!(listed.len(), 1);
@@ -721,7 +768,8 @@ mod tests {
         for (tamper, expected) in cases {
             let (dir, mut conn) = setup_test_db();
             let _guard = hook::after_save(tamper);
-            let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv));
+            let message =
+                import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, ""));
             assert!(message.starts_with(expected), "{message}");
             assert!(listed(dir.path()).is_empty());
             assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
@@ -742,7 +790,8 @@ mod tests {
         let cp932 = encoding_rs::SHIFT_JIS.encode(&text).0.into_owned();
         assert!(cp932.len() <= crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT);
         assert!(text.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT);
-        let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &cp932));
+        let message =
+            import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &cp932, ""));
         assert!(message.contains("上限（20MB）を超える"), "{message}");
         assert!(listed(dir.path()).is_empty());
         assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
@@ -755,7 +804,7 @@ mod tests {
         let (dir, mut conn) = setup_test_db();
         system_repo::upsert_setting(&conn, instore_code::ISSUE_WAIT_KEY, "1").unwrap();
         let csv = make_csv(HEADER, &[",元JANなし,2,500,300,10,"]);
-        let result = prepare_instore_code_csv(&mut conn, dir.path(), &csv);
+        let result = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "");
         assert!(
             matches!(&result, Err(BizError::InstoreIssueWait(message)) if message == instore_code::ISSUE_WAIT_MESSAGE),
             "{result:?}"
@@ -764,7 +813,7 @@ mod tests {
         assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
         // 新しい番号の要らない CSV は、待ちの間も写しを作れる
         let plain = make_csv(HEADER, &[&format!("K-1,通常,1,500,300,10,{}", jan(45))]);
-        prepare_instore_code_csv(&mut conn, dir.path(), &plain).unwrap();
+        prepare_instore_code_csv(&mut conn, dir.path(), &plain, "").unwrap();
         assert_eq!(reservations(&conn), 0);
     }
 
@@ -784,7 +833,7 @@ mod tests {
                 &format!(",新しい色,1,500,300,10,{shared}"),
             ],
         );
-        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
         let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);

@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
+import type { ImportPreview } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
+import { NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
 import { ProductImportDropzone } from "./import/ProductImportDropzone";
 import { ProductImportPreview } from "./import/ProductImportPreview";
 import { useProductImportFlow } from "./import/useProductImportFlow";
@@ -19,7 +21,7 @@ export function ProductImportPage() {
     <PageShell>
       <PageHeader
         title="商品一括インポート"
-        description="CSVファイルから複数の商品をまとめて登録・更新するページです。ファイルを選ぶと新規登録候補・既存商品との重複・エラー行の3つに分けて内容を確認でき、重複行は初期状態でスキップされるので上書きする行だけ個別に選んで取り込みます。取り込みを実行すると、新規登録・上書き更新・スキップの件数が画面に表示されます。"
+        description="CSVファイルから複数の商品をまとめて登録・更新するページです。ファイルを選ぶと新規登録候補・既存商品との重複・エラー・要採番を確認でき、重複行は初期状態でスキップされるので上書きする行だけ個別に選んで取り込みます。取り込みを実行すると、新規登録・上書き更新・スキップの件数が画面に表示されます。"
         actions={
           isCommitting ? undefined : (
             <Button type="button" variant="outline" asChild>
@@ -45,6 +47,55 @@ export function ProductImportPage() {
         <p className="text-sm text-muted-foreground">CSVを確認しています...</p>
       ) : null}
 
+      {state.status === "idle" ? (
+        <PreparedCsvList
+          entries={flow.preparedCsvs}
+          disabled={flow.isPreviewing}
+          onOpen={flow.openPreparedCsv}
+          onExport={flow.exportPreparedCsv}
+        />
+      ) : null}
+
+      {state.status === "preview" && state.prepared !== undefined ? (
+        <Alert>
+          <AlertTitle>
+            {state.prepared.rowCount !== null
+              ? `全 ${state.prepared.rowCount.toLocaleString()} 行を照合しました`
+              : "作成した番号入りCSVの内容です"}
+          </AlertTitle>
+          <AlertDescription className="space-y-3">
+            <p>
+              店内コードを入れた写しです（この画面からは取り込みません）。番号の列を元の表へ文字のまま戻すか、「USB
+              などへ書き出す」で保存したファイルを、この画面で選んで取り込んでください。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={() => {
+                  flow.exportPreparedCsv(state.filename);
+                }}
+              >
+                USB などへ書き出す
+              </Button>
+              <Button type="button" variant="outline" onClick={flow.reset}>
+                ファイルの選択へ戻る
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {state.status === "preview" &&
+      state.prepared === undefined &&
+      state.preview.needs_number_lines.length > 0 ? (
+        <NumberedCsvPrepare
+          needsNumberLines={state.preview.needs_number_lines}
+          isPreparing={flow.isPreparing}
+          error={flow.prepareError}
+          onPrepare={flow.prepareNumberedCsv}
+        />
+      ) : null}
+
       {state.status === "preview" ? (
         <ProductImportPreview
           filename={state.filename}
@@ -52,6 +103,8 @@ export function ProductImportPage() {
           overwriteCodes={state.overwriteCodes}
           targetCount={flow.targetRows.length}
           isCommitting={flow.isCommitting}
+          blockedReason={importBlockedReason(state.preview)}
+          readOnly={state.prepared !== undefined}
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}
           onReselect={(file) => {
@@ -114,6 +167,17 @@ export function ProductImportPage() {
       ) : null}
     </PageShell>
   );
+}
+
+/** UI-01c-D8: 要採番の行か、番号の衝突・割当の不一致がある間は確定できない。その理由（無ければ null） */
+function importBlockedReason(preview: ImportPreview): string | null {
+  if (preview.has_number_conflict) {
+    return "店内コードがほかの番号と重なっている行か、別の商品に発行した番号の行があるため、取り込めません。エラー行の内容のとおりに元の資料を確かめて直し、ファイルを選び直してください。";
+  }
+  if (preview.needs_number_lines.length > 0) {
+    return "店内コードが要る行が残っているため、取り込めません。「番号入りCSVを準備」で番号を入れてから取り込んでください。";
+  }
+  return null;
 }
 
 function ResultCount({ label, value }: { label: string; value: number }) {

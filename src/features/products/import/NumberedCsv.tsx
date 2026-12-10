@@ -1,0 +1,167 @@
+// src/features/products/import/NumberedCsv.tsx
+//
+// UI-01c: 番号入りCSV（店内コードを入れた写し）の準備と一覧（60 §60.3・§60.4、D-188）。
+// 準備は BIZ が写しを保存し、読み戻して全行を照合する（30 §4.8）。画面は結果を出すだけで、番号を作らない。
+
+import { useId, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { PreparedInstoreCsvEntry } from "@/lib/bindings";
+
+const MAX_LISTED_LINES = 20;
+
+/** 貼り付けた外部番号の件数（空の行は数えない。確かめは BIZ が行う） */
+function countNumbers(text: string): number {
+  return text.split("\n").filter((line) => line.trim() !== "").length;
+}
+
+export interface NumberedCsvPrepareProps {
+  /** 店内コードが要る行（元の CSV の行番号） */
+  needsNumberLines: number[];
+  isPreparing: boolean;
+  error: string | null;
+  onPrepare: (externalNumbers: string) => void;
+}
+
+/** preview に要採番の行があるときの案内と「番号入りCSVを準備」（UI-01c-D5・D8） */
+export function NumberedCsvPrepare({
+  needsNumberLines,
+  isPreparing,
+  error,
+  onPrepare,
+}: NumberedCsvPrepareProps) {
+  const [externalNumbers, setExternalNumbers] = useState("");
+  const fieldId = useId();
+  const listed = needsNumberLines.slice(0, MAX_LISTED_LINES);
+  const rest = needsNumberLines.length - listed.length;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>店内コードが要る行があります</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm">
+          {needsNumberLines.length.toLocaleString()} 行（{listed.join("、")} 行目
+          {rest > 0 ? ` ほか ${rest.toLocaleString()} 行` : ""}
+          ）は、JANコードが無いか、同じJANコードの商品がこのCSVにあるため、店内コードが要ります。「番号入りCSVを準備」を押すと、店内コードを入れた写しを作り、全部の行を元のCSVと照らし合わせます。元のファイルは変わりません。
+        </p>
+        <div className="space-y-1">
+          <Label htmlFor={fieldId}>対象外行の外部番号（任意）</Label>
+          <textarea
+            id={fieldId}
+            className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+            value={externalNumbers}
+            disabled={isPreparing}
+            aria-describedby={`${fieldId}-help`}
+            onChange={(event) => {
+              setExternalNumbers(event.target.value);
+            }}
+          />
+          <p id={`${fieldId}-help`} className="text-sm text-muted-foreground">
+            このCSVに入れなかった行の番号（JANコードなど）が元の表にあれば、1 行に 1
+            つずつ貼り付けてください。新しい店内コードがその番号と重ならないようにします（写しには出ません）。入力した番号:{" "}
+            {countNumbers(externalNumbers).toLocaleString()} 件
+          </p>
+        </div>
+        {error !== null ? (
+          <Alert variant="destructive">
+            <AlertTitle>番号入りCSVを準備できませんでした</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+        <Button
+          type="button"
+          disabled={isPreparing}
+          onClick={() => {
+            onPrepare(externalNumbers);
+          }}
+        >
+          {isPreparing ? "準備しています..." : "番号入りCSVを準備"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+export interface PreparedCsvListProps {
+  entries: PreparedInstoreCsvEntry[];
+  disabled: boolean;
+  onOpen: (fileName: string) => void;
+  onExport: (fileName: string) => void;
+}
+
+/** 準備に成功した番号入りCSV の一覧（新しい順）。選んだ写しを確かめ直すか、外へ書き出す */
+export function PreparedCsvList({ entries, disabled, onOpen, onExport }: PreparedCsvListProps) {
+  if (entries.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>作成した番号入りCSV</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          新しい順に並んでいます。店のPCへ運ぶときは「USB
+          などへ書き出す」で保存し、そのファイルをこの画面で選んで取り込みます。
+        </p>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>作成日時</TableHead>
+              <TableHead>ファイル名</TableHead>
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {entries.map((entry) => (
+              <TableRow key={entry.file_name}>
+                <TableCell className="tabular-nums">{entry.created_at}</TableCell>
+                <TableCell className="font-mono text-sm break-all whitespace-normal">
+                  {entry.file_name}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      aria-label={`内容を確かめる: ${entry.file_name}`}
+                      onClick={() => {
+                        onOpen(entry.file_name);
+                      }}
+                    >
+                      内容を確かめる
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      aria-label={`USB などへ書き出す: ${entry.file_name}`}
+                      onClick={() => {
+                        onExport(entry.file_name);
+                      }}
+                    >
+                      USB などへ書き出す
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}

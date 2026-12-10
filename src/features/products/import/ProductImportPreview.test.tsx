@@ -39,7 +39,9 @@ describe("ProductImportPreview", () => {
         preview={{
           valid_rows: [
             row("P-TARGET", true),
-            row("P-EXCLUDED", false, ["JAN が13桁でないため対象外として取り込みます"]),
+            row("P-EXCLUDED", false, [
+              "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます",
+            ]),
             row("P-DEFAULT", null),
           ],
           duplicate_rows: [],
@@ -64,7 +66,9 @@ describe("ProductImportPreview", () => {
     expect(
       screen.getByText("PLU対象が空欄の場合は、13桁JANの商品を対象とする既定ルールを適用します。"),
     ).toBeInTheDocument();
-    const warning = screen.getByText("JAN が13桁でないため対象外として取り込みます");
+    const warning = screen.getByText(
+      "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます",
+    );
     expect(warning.parentElement?.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   });
 

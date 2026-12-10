@@ -132,6 +132,10 @@ export const queryKeys = {
     root: () => ["disposals"] as const,
     recent: () => ["disposals", "recent", { page: 1, perPage: 10 }] as const,
   },
+  // UI-01c 商品一括インポート: 準備に成功した番号入りCSV の一覧（60 §60.3）
+  productImport: {
+    preparedCsvs: () => ["product-import", "prepared-csvs"] as const,
+  },
   // UI-11b バックアップ・復元
   backupRestore: {
     settings: () => ["backup-restore", "settings"] as const,

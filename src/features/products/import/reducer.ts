@@ -30,6 +30,7 @@ export function productImportReducer(
           filename: state.filename,
           preview: action.preview,
           overwriteCodes: [],
+          prepared: action.prepared,
         };
       }
       if (action.type === "preview_failed") {
