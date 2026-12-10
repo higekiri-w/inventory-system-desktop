@@ -8487,6 +8487,26 @@ pub(crate) mod tests {
         let fixed = preview_import(&conn, &csv("500")).unwrap();
         assert_eq!(import_error_messages(&fixed), vec![]);
         assert!(!fixed.has_number_conflict);
+
+        // 対照: 同じ商品コードの 2 つ目の行（行エラー）は、確定に入る 1 つ目の行の訂正を止めない
+        let twice = make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("R-1,元JANを直す品,1,500,300,10,{}", jan(134)),
+                &format!("{now_jan},直す前の番号がキーの行,1,500,300,10,{}", jan(135)),
+                &format!("R-1,同じ商品コードの 2 つ目,1,500,300,10,{}", jan(137)),
+            ],
+        );
+        let preview = preview_import(&conn, &twice).unwrap();
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![(4, "CSV内で商品コードが重複しています".to_string())]
+        );
+        assert!(!preview.has_number_conflict);
+        assert_eq!(
+            (preview.valid_rows.len(), preview.duplicate_rows.len()),
+            (1, 1)
+        );
     }
 
     #[test]
