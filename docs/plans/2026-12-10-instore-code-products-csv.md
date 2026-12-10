@@ -37,7 +37,7 @@ PLUの出力・印刷・商品一覧の「レジ」列とその絞込みは②�
 - `search_products` と商品一覧で20 §2.3・50 §50.5–50.6の検索・件数・並び・販売番号を実装する。旧部門欄による拒否と旧共有確認での一律非連動化を外す。返品・Z004の既存の呼出しを保ち、`list_shared_jan_conflicts` と `run_integrity_check` の置換は③で行う。
 - CSV入力は `io/product_csv_importer.rs`、写しは `io/report_csv_exporter.rs` の `export_csv` 経由で `escape_csv_field` と BOM 付きUTF-8を共用する。取込み画面の準備・一覧・持出しは60 §60.3–4、上書き対象の選択は `useProductImportFlow` と reducer。
 - `biz/product_service.rs` の `test_preview_import_req907_warns_and_disables_plu_target_without_13_digit_jan` は、有効なJAN-8の明示 `1` で旧警告が出ず、preview・保存値とも `1` を期待する（下表 `plu_defaults`）。
-- `inspect_backup` → `restore_backup_with_ops` と `refresh_plu_register_snapshot_from_sd` → `import_plu_register_snapshot` の全枠照合で下表の割当検査を共用する。復元後はホーム・復元画面から未登録一覧、再登録と残数へつなぐ（68 §68.4）。
+- `inspect_backup` → `restore_backup_with_ops` と `refresh_plu_register_snapshot_from_sd` → `import_plu_register_snapshot` の全枠照合で下表の割当検査を共用する。復元後はホーム・復元画面から「復元の後に直す品」の一覧（控えに無い品と、復元で元JANを空にした品。TD-1278・TD-1279）、再登録・JANの入れ直しと残数へつなぐ（68 §68.4）。
 - `src-tauri/src/io/l3_fixtures.rs` に①のWindows L3用の合成DB・控え・商品CSVを足す。読み戻しの試験で、番号・履歴・予約・SDの締め回数がL3の期待値と一致することを確かめる。④の実機結合は別。
 - 商品／設定CMD・エラー、両方のcommand登録、bindings、cmd-task-specs、mock・fixture、C23/C26と直リンクの再取得、traceabilityを同期する。新しいpub関数は該当のfunction designに名前を書く。実装PRで `rg -n 'runtime待ち|13 値|generated 未対応' docs` の①に該当する記述を直し、Plansの関門21とbacklog①は残る作業だけにする。
 
@@ -83,7 +83,7 @@ PLUの出力・印刷・商品一覧の「レジ」列とその絞込みは②�
 | BIZ-01-D5/D8/D10、UI-01c-D5/D6/D7/D8/D16/D18 | 26 §18、30 §4.8–9、40 §5.4、60        | parser・prepare・preview・commit・上書き選択 | csv_prepare、csv_roundtrip                      | CSV取込                 |
 | 22 §30、D-188 Compatibility                  | master §1、pos-tables §12a、22 §16/30 | v21・通常起動・控えの検査                    | migrate_v20                                     | 新種別を消費するZ004は③ |
 | MNT-01-D13、TD-1170・1173                    | 33 §16.3、71 §71.7/11/13              | restore・照合TX                              | restore_assignment、restore_wait、restore_limit | 復元                    |
-| TD-1229・1231・1232・1237・1240、UI-01b-D2   | 30 §4.2、43 §43.9、51 §7.5、68 §68.4  | 復元結果・欠落一覧・再登録                   | restore_missing                                 | UI-11b-L3-11            |
+| TD-1229・1231・1232・1237・1240・1278・1279、UI-01b-D2 | 30 §4.2、43 §43.9、51 §7.5、68 §68.4、71 §71.7 | 復元結果・欠落一覧・再登録 | restore_missing | UI-11b-L3-11 |
 | D-052 C23/C26、CMD-01                        | 40 §5.4、43 §43.9、UI_TECH_STACK      | lib.rs・生成・query key・mock                | wire_revisit                                    | 直リンク。SD回答は③     |
 | UI-01a-D1、IO-01-D5                          | 50 §50.5–6、20 §2.3                   | 商品一覧・search_products                    | list_search                                     | 商品一覧                |
 
