@@ -386,10 +386,13 @@ pub(crate) fn list_reservations(conn: &DbConnection) -> Result<Vec<Reservation>,
     Ok(rows)
 }
 
-/// 店内コードの付いた商品（不変キー・店内コード・品名・元JAN。71 §71.7 手順 2a）
+/// 店内コードの付いた商品の 1 行（不変キー・店内コード・品名・元JAN）
+pub(crate) type InstoreProductRow = (String, String, String, Option<String>);
+
+/// 店内コードの付いた商品（71 §71.7 手順 2a）
 pub(crate) fn list_instore_products(
     conn: &DbConnection,
-) -> Result<Vec<(String, String, String, Option<String>)>, DbError> {
+) -> Result<Vec<InstoreProductRow>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT product_code, instore_code, name, jan_code FROM products
          WHERE instore_code IS NOT NULL ORDER BY product_code",

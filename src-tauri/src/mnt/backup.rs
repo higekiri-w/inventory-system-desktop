@@ -123,6 +123,8 @@ fn read_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::metadata(path)
 }
 
+#[cfg(test)]
+pub(crate) use super::restore::RestoreMissingProduct;
 pub use super::restore::{RestoreBackupResult, RestoreError};
 
 /// バックアップ snapshot へ crash-consistent に置換する（MNT-01-D1/D4/D5）。

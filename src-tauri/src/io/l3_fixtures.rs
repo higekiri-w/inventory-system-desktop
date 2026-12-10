@@ -977,7 +977,7 @@ mod plu_snapshot {
     const OUTPUTS: [&str; 2] = ["sd-a", "sd-b"];
 
     /// 全枠の Z004。217〜219 番だけがレジの既存の登録（合成の JAN）で、ほかは空
-    fn full_slot_z004(settlement_no: i64, date: NaiveDate) -> Vec<u8> {
+    pub(super) fn full_slot_z004(settlement_no: i64, date: NaiveDate) -> Vec<u8> {
         let mut lines = vec![
             "\"マシンNo.   \",\"0001\"".to_string(),
             "\"ファイル    \",\"Z004\"".to_string(),
@@ -1001,7 +1001,7 @@ mod plu_snapshot {
     }
 
     /// `out/{folder}` の SD の `XZ` に、`day` から `days` 日ぶん遡った各日の Z004 を置く（精算回数は古い日から `first`〜）
-    fn write_sd(out: &Path, folder: &str, day: NaiveDate, days: i64, first: i64) {
+    pub(super) fn write_sd(out: &Path, folder: &str, day: NaiveDate, days: i64, first: i64) {
         let root = REGISTER_SD_FOLDER
             .iter()
             .fold(out.join(folder), |path, part| path.join(part));
@@ -1036,7 +1036,7 @@ mod plu_snapshot {
         write_sd(out, "sd-b", day, SD_B_DAYS, 1);
     }
 
-    fn refresh(
+    pub(super) fn refresh(
         conn: &mut DbConnection,
         out: &Path,
         folder: &str,
@@ -1118,6 +1118,284 @@ mod plu_snapshot {
         assert_l3_flow(out, day);
         println!(
             "PLU の runtime の L3 の入力物を {} に書きました（T = {day}。sd-a・sd-b）",
+            out.display()
+        );
+    }
+}
+
+/// 店内コードの①（packet `2026-12-10-instore-code-products-csv` の `## L3`）の入力物。合成の値だけ:
+/// - `instore-csv/`: 商品CSV（BOM 付き UTF-8 と CP932 の同じ内容）、対象外行の外部番号、通常エラー混在・番号衝突の CSV
+/// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）
+/// - `instore-sd-1`・`instore-sd-2`: 全枠の Z004 だけの合成の SD（基準になる締めと、その後の締め）
+///
+/// 読み戻しに BIZ の準備・取込み・復元・照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
+#[cfg(test)]
+mod instore_code {
+    use super::plu_snapshot::{refresh, write_sd};
+    use super::{cp932, jan};
+    use crate::biz::instore_csv::{prepare_instore_code_csv, read_prepared_instore_csv};
+    use crate::biz::plu_export_service::PluRegisterSnapshotRefresh;
+    use crate::biz::product_service::tests::{add_color, default_create_request};
+    use crate::biz::product_service::{
+        commit_import, create_product, preview_import, ProductCreateRequest,
+    };
+    use crate::biz::BizError;
+    use crate::db::test_support::setup_test_db;
+    use crate::db::DbConnection;
+    use chrono::NaiveDate;
+    use std::path::{Path, PathBuf};
+
+    const OUTPUTS: [&str; 4] = [
+        "instore-csv",
+        "instore-backup",
+        "instore-sd-1",
+        "instore-sd-2",
+    ];
+    /// 基準になる締めと、その後の締めの精算回数
+    const BASELINE_SETTLEMENT: i64 = 201;
+    const HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード";
+    /// 対象外行の外部番号（先頭の 0 のある JAN-8 と、最初に発番されるはずの店内コード）
+    fn external_numbers() -> String {
+        format!("01234565\r\n{}\r\n", first_issued())
+    }
+    /// 空の DB・部門 1 で最初に発番される 13 桁（仲間 1・枝 1）。外部番号に入れて、発番が飛ばすことを確かめる
+    fn first_issued() -> String {
+        "2401000010019".to_string()
+    }
+
+    /// 対象CSV: JAN のある通常の行、JAN の無い行（要採番）、同じ JAN の 2 行（要採番）
+    fn target_lines() -> Vec<String> {
+        vec![
+            HEADER.to_string(),
+            format!("L3C-JAN,合成 JAN の品,1,500,300,10,{},", jan(1)),
+            ",合成 番号の無い品,1,600,300,10,,".to_string(),
+            format!("L3C-RED,合成 毛糸 赤,1,700,300,10,{},", jan(2)),
+            format!("L3C-BLUE,合成 毛糸 青,1,700,300,10,{},", jan(2)),
+        ]
+    }
+
+    fn utf8_bom(lines: &[String]) -> Vec<u8> {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend((lines.join("\r\n") + "\r\n").into_bytes());
+        bytes
+    }
+
+    /// 店内コードの付いた品（元JAN なしの 1 品と、同じ元JAN の 2 色）を持つ合成 DB
+    fn seeded_db() -> (tempfile::TempDir, DbConnection, [String; 3]) {
+        let (dir, mut conn) = setup_test_db();
+        let request = |name: &str, jan_code: Option<String>| ProductCreateRequest {
+            name: name.to_string(),
+            jan_code,
+            department_id: 1,
+            initial_stock: 5,
+            ..default_create_request()
+        };
+        let lone = create_product(&mut conn, request("合成 控えの品", None)).unwrap();
+        let first = create_product(&mut conn, request("合成 控えの色 1", Some(jan(3)))).unwrap();
+        let second = add_color(&mut conn, &jan(3), 1).unwrap();
+        let keys = [lone.product_code, first.product_code, second.product_code];
+        (dir, conn, keys)
+    }
+
+    fn write_instore_files(out: &Path, day: NaiveDate) {
+        let existing: Vec<&str> = OUTPUTS
+            .into_iter()
+            .filter(|name| out.join(name).exists())
+            .collect();
+        assert!(
+            existing.is_empty(),
+            "{} に前の入力物 {} があるので作りませんでした。空の folder を INVENTORY_L3_OUT に指定してください",
+            out.display(),
+            existing.join("・")
+        );
+        let csv = out.join("instore-csv");
+        std::fs::create_dir_all(&csv).unwrap();
+        let put = |name: &str, bytes: Vec<u8>| std::fs::write(csv.join(name), bytes).unwrap();
+        put("products-utf8bom.csv", utf8_bom(&target_lines()));
+        put("products-cp932.csv", cp932(&target_lines()));
+        put("external-numbers.txt", external_numbers().into_bytes());
+        // 通常エラー混在: 売価が数でない 1 行と、正常な 1 行
+        put(
+            "products-errors.csv",
+            utf8_bom(&[
+                HEADER.to_string(),
+                format!("L3C-OK,合成 正常の品,1,500,300,10,{},", jan(4)),
+                format!("L3C-NG,合成 売価の誤り,1,abc,300,10,{},", jan(5)),
+            ]),
+        );
+        // 番号衝突: 2 行が同じ店内コードを持つ
+        put(
+            "products-conflict.csv",
+            utf8_bom(&[
+                HEADER.to_string(),
+                format!("L3C-X1,合成 衝突 1,1,500,300,10,,{}", first_issued()),
+                format!("L3C-X2,合成 衝突 2,1,500,300,10,,{}", first_issued()),
+            ]),
+        );
+        let (_dir, conn, _) = seeded_db();
+        crate::mnt::backup::create_backup(&conn, &out.join("instore-backup")).unwrap();
+        write_sd(out, "instore-sd-1", day, 1, BASELINE_SETTLEMENT);
+        write_sd(out, "instore-sd-2", day, 1, BASELINE_SETTLEMENT + 1);
+    }
+
+    fn read(out: &Path, name: &str) -> Vec<u8> {
+        std::fs::read(out.join("instore-csv").join(name)).unwrap()
+    }
+
+    /// `## L3` の行の順に読み戻す（番号・履歴・予約・SD の締め回数）
+    fn assert_instore_flow(out: &Path, day: NaiveDate) {
+        let external = String::from_utf8(read(out, "external-numbers.txt")).unwrap();
+        // 商品登録・一覧: 色を足しても、前からある品のキーと履歴（初期在庫の入庫の記録）が残り、2 品が別の番号を持つ
+        let (_seed_dir, seeded, [lone, first, second]) = seeded_db();
+        let numbers: Vec<Option<String>> = [&lone, &first, &second]
+            .into_iter()
+            .map(|key| {
+                seeded
+                    .query_row(
+                        "SELECT instore_code FROM products WHERE product_code = ?1",
+                        [key],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        assert!(numbers.iter().all(Option::is_some) && numbers[1] != numbers[2]);
+        let history: i64 = seeded
+            .query_row(
+                "SELECT COUNT(*) FROM inventory_movements WHERE product_code = ?1",
+                [&first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(history, 1, "色を足した後も、前からある品の履歴が残る");
+
+        // 商品CSVの準備: BOM 付き UTF-8 と CP932 のどちらも、行数・日本語・番号が写しと一致し、外部番号を使わない
+        let mut prepared_numbers = Vec::new();
+        for name in ["products-utf8bom.csv", "products-cp932.csv"] {
+            let (_dir, mut conn) = setup_test_db();
+            let data = tempfile::tempdir().unwrap();
+            let prepared =
+                prepare_instore_code_csv(&mut conn, data.path(), &read(out, name), &external)
+                    .unwrap();
+            assert_eq!(prepared.row_count, 4, "{name}");
+            let copy = read_prepared_instore_csv(data.path(), &prepared.file_name).unwrap();
+            let preview = preview_import(&conn, &copy).unwrap();
+            assert!(preview.needs_number_lines.is_empty() && !preview.has_number_conflict);
+            let rows: Vec<(String, Option<String>)> = preview
+                .valid_rows
+                .iter()
+                .map(|row| (row.name.clone(), row.instore_code.clone()))
+                .collect();
+            assert_eq!(rows[0], ("合成 JAN の品".to_string(), None), "{name}");
+            let issued: Vec<String> = rows[1..]
+                .iter()
+                .map(|(_, code)| code.clone().unwrap())
+                .collect();
+            assert!(
+                !issued.contains(&first_issued()),
+                "{name}: 外部番号を飛ばす"
+            );
+            // CSVの確定: 準備済みの写しは、表示の番号のまま保存される（予約も同じ数）
+            let saved = commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+            assert_eq!(saved.created_count, 4, "{name}");
+            let reservations: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM instore_code_reservations",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(reservations, 3, "{name}");
+            prepared_numbers.push(issued);
+        }
+        assert_eq!(
+            prepared_numbers[0], prepared_numbers[1],
+            "文字コードで番号は変わらない"
+        );
+
+        // CSVの確定: 通常エラー混在は正常行だけ、要採番・番号衝突は確定不可（画面が preview の値で止める）
+        let (_dir, conn) = setup_test_db();
+        let errors = preview_import(&conn, &read(out, "products-errors.csv")).unwrap();
+        assert_eq!((errors.valid_rows.len(), errors.error_rows.len()), (1, 1));
+        assert!(errors.needs_number_lines.is_empty() && !errors.has_number_conflict);
+        let needs = preview_import(&conn, &read(out, "products-utf8bom.csv")).unwrap();
+        assert_eq!(needs.needs_number_lines, vec![3, 4, 5]);
+        let conflict = preview_import(&conn, &read(out, "products-conflict.csv")).unwrap();
+        assert!(conflict.has_number_conflict);
+
+        // 発番待ち: 新しい PC へ控えを戻すと待ちで始まり、基準の SD（締め 201）では解けず、後の締め（202）の照合で再開する
+        let backup: PathBuf = std::fs::read_dir(out.join("instore-backup"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .next()
+            .expect("控えがありません");
+        let (dir, fresh) = setup_test_db();
+        let (mut conn, result) =
+            crate::mnt::backup::restore_backup(fresh, &backup, &dir.path().join("test.db"))
+                .unwrap();
+        assert!(result.used_backup_allocation && result.missing_products.is_empty());
+        let numbered = |conn: &mut DbConnection| {
+            create_product(
+                conn,
+                ProductCreateRequest {
+                    department_id: 1,
+                    ..default_create_request()
+                },
+            )
+        };
+        let waiting = |conn: &mut DbConnection| {
+            let data = tempfile::tempdir().unwrap();
+            let csv = read(out, "products-utf8bom.csv");
+            matches!(numbered(conn), Err(BizError::InstoreIssueWait(_)))
+                && matches!(
+                    prepare_instore_code_csv(conn, data.path(), &csv, ""),
+                    Err(BizError::InstoreIssueWait(_))
+                )
+        };
+        assert!(waiting(&mut conn));
+        refresh(&mut conn, out, "instore-sd-1", day);
+        let setting = |conn: &DbConnection, key: &str| {
+            crate::db::system_repo::get_setting(conn, key).unwrap()
+        };
+        assert_eq!(
+            setting(&conn, "instore_issue_baseline"),
+            Some(BASELINE_SETTLEMENT.to_string())
+        );
+        assert!(waiting(&mut conn), "基準の読取りでは新しい発番は 0 件");
+        let (_, later) = refresh(&mut conn, out, "instore-sd-2", day);
+        assert!(matches!(later, PluRegisterSnapshotRefresh::Refreshed(_)));
+        assert_eq!(setting(&conn, "instore_issue_wait"), None);
+        assert!(numbered(&mut conn).unwrap().instore_code.is_some());
+    }
+
+    #[test]
+    fn test_l3_fixtures_req104_req907_instore_code_inputs_read_back() {
+        // REQ-104・REQ-907 / packet 2026-12-10-instore-code-products-csv の `## L3`: 固定の T で作り、
+        // 準備・取込み・復元・照合で読み戻すと、番号・履歴・予約・SD の締め回数が L3 の期待と合う
+        let day = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        write_instore_files(dir.path(), day);
+        assert_instore_flow(dir.path(), day);
+    }
+
+    #[test]
+    #[ignore = "INVENTORY_L3_DAY（YYYY-MM-DD）と INVENTORY_L3_OUT（出力の folder）を与えて手元で実行する"]
+    fn write_instore_code_l3_fixtures() {
+        // L3 の前に Coordinator が走らせる。T は L3 の日（Z004 の日付を未来にしない）
+        let day = std::env::var("INVENTORY_L3_DAY").expect("INVENTORY_L3_DAY が未設定です");
+        let day = NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+            .ok()
+            .filter(|parsed| parsed.format("%Y-%m-%d").to_string() == day)
+            .expect("INVENTORY_L3_DAY は YYYY-MM-DD で与えてください");
+        let out = std::env::var_os("INVENTORY_L3_OUT").expect("INVENTORY_L3_OUT が未設定です");
+        let out = Path::new(&out);
+        write_instore_files(out, day);
+        // 読み戻しは別の一時 folder の写しで行う（出力の folder を読むだけでも足りるが、同じ生成を確かめる）
+        let check = tempfile::tempdir().unwrap();
+        write_instore_files(check.path(), day);
+        assert_instore_flow(check.path(), day);
+        println!(
+            "店内コードの①の L3 の入力物を {} に書きました（T = {day}。instore-csv・instore-backup・instore-sd-1・instore-sd-2）",
             out.display()
         );
     }

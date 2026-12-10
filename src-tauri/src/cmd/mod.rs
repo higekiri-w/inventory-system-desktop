@@ -93,8 +93,9 @@ pub struct CmdError {
     #[serde(default)]
     pub related_csv_import_id: Option<i64>,
     /// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+    // Box の slice: `Vec` のままだと `Result<_, CmdError>` の Err が 128 bytes に届く（clippy の result_large_err。wire は同じ配列）
     #[serde(default)]
-    pub jan_candidates: Option<Vec<crate::biz::product_service::JanCandidate>>,
+    pub jan_candidates: Option<Box<[crate::biz::product_service::JanCandidate]>>,
 }
 
 impl CmdError {
@@ -212,7 +213,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
-                jan_candidates: Some(candidates),
+                jan_candidates: Some(candidates.into_boxed_slice()),
             },
             BizError::InstoreIssueWait(message) => CmdError {
                 kind: CmdErrorKind::InstoreIssueWait,
@@ -423,7 +424,10 @@ mod tests {
         assert_eq!(cmd_err.kind, CmdErrorKind::Duplicate);
         assert_eq!(cmd_err.field.as_deref(), Some("jan_code"));
         assert_eq!(cmd_err.message, message);
-        assert_eq!(cmd_err.jan_candidates, Some(candidates));
+        assert_eq!(
+            cmd_err.jan_candidates.as_deref(),
+            Some(candidates.as_slice())
+        );
         let wire = serde_json::to_value(&cmd_err).unwrap();
         assert_eq!(
             wire["jan_candidates"],

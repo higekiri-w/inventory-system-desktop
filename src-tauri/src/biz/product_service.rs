@@ -2428,7 +2428,7 @@ pub fn commit_import(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::db::init_database;
     use serial_test::serial;

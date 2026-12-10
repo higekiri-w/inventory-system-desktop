@@ -375,6 +375,56 @@ mod tests {
     use tauri::Manager;
 
     #[test]
+    fn test_wire_revisit_req101_req104_numbers_keep_leading_zero_and_null_and_reject_numeric_input()
+    {
+        // REQ-101・REQ-104 / 40 §5.4、43 §43.9（Test Plan wire_revisit）: 番号は wire でも文字列。先頭の 0 と null は
+        // そのまま往復し、数値で来た番号は受けない（JS の数値にすると先頭の 0 が落ち、13 桁の比較が壊れる）
+        let create = |jan_code: serde_json::Value, reregister: serde_json::Value| {
+            serde_json::from_value::<product_service::ProductCreateRequest>(serde_json::json!({
+                "jan_code": jan_code, "name": "合成", "department_id": 1, "selling_price": 500,
+                "cost_price_centi": 300, "tax_rate": "10", "stock_unit": "pcs", "initial_stock": 0,
+                "maker_code": null, "supplier_id": null, "pos_stock_sync": true, "plu_target": false,
+                "idempotency_key": "k", "confirmed_candidate_keys": null, "reregister": reregister,
+            }))
+        };
+        let null = serde_json::Value::Null;
+        let target =
+            serde_json::json!({ "product_code": "2402000010016", "instore_code": "2402000010016" });
+        let kept = create("01234565".into(), target).unwrap();
+        assert_eq!(kept.jan_code.as_deref(), Some("01234565"));
+        assert_eq!(kept.reregister.unwrap().instore_code, "2402000010016");
+        assert_eq!(create(null.clone(), null.clone()).unwrap().jan_code, None);
+        assert!(create(1234565.into(), null.clone()).is_err());
+        let numeric =
+            serde_json::json!({ "product_code": "K-1", "instore_code": 2402000010016_i64 });
+        assert!(create(null.clone(), numeric).is_err());
+
+        // 取込みの行: preview が返した値を、確定がそのまま受ける
+        let row = serde_json::json!({
+            "line_no": 2, "product_code": "01234565", "name": "合成", "department_id": 1,
+            "selling_price": 500, "cost_price_centi": 300, "tax_rate": "10", "stock_unit": null,
+            "initial_stock": null, "jan_code": null, "maker_code": null, "supplier_id": null,
+            "pos_stock_sync": null, "plu_target": null, "instore_code": "2402000010016", "warnings": [],
+        });
+        let parsed: product_service::ImportRow = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), row);
+        let mut numeric_row = row.clone();
+        numeric_row["instore_code"] = 2402000010016_i64.into();
+        assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
+
+        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null を保つ
+        let missing = serde_json::json!([
+            { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
+              "name": "合成", "jan_code": "01234565" },
+            { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
+              "name": null, "jan_code": null },
+        ]);
+        let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
+            serde_json::from_value(missing.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), missing);
+    }
+
+    #[test]
     fn test_preview_import_req104_empty_file_validation() {
         // REQ-104 / BIZ-01-VAL-D1: 実CMDを空bytesで呼び、wire tripleを独立転記で固定する。
         let (_dir, conn) = setup_test_db();

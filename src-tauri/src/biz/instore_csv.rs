@@ -755,7 +755,8 @@ mod tests {
                 lines[51] = format!("{}{a}", lines[51].strip_suffix(b.as_str()).unwrap());
             });
         };
-        let cases: [(Box<dyn Fn(&Path)>, &str); 2] = [
+        type Tamper = Box<dyn Fn(&Path)>;
+        let cases: [(Tamper, &str); 2] = [
             (
                 Box::new(rename),
                 "番号入りCSVの 51 行目の「商品名」が元のCSVと一致しません",
