@@ -873,6 +873,14 @@ mod tests {
         );
         prepare_instore_code_csv(&mut conn, dir.path(), &csv, &shared).unwrap();
         assert_eq!(listed(dir.path()).len(), 1);
+
+        // 対照: 外部番号が、この CSV が触れない登録済みの品の店内コードと同じでも止めない（この準備が作った重なりではない）
+        seed_jan_product(&conn, "REG-1", Some(&jan(79)), false);
+        add_color(&mut conn, &jan(79), 1).unwrap();
+        let registered = stored(&conn, "REG-1").instore_code.unwrap();
+        let csv = make_csv(HEADER, &[",別の要採番,1,500,300,10,"]);
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, &registered).unwrap();
+        assert_eq!(listed(dir.path()).len(), 2);
     }
 
     #[test]

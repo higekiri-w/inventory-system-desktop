@@ -1749,8 +1749,11 @@ const COLUMN_KEY: &str = "商品コード";
 const COLUMN_JAN: &str = "JANコード";
 const COLUMN_INSTORE: &str = "店内コード";
 
-/// 書込みの試し（30 §4.8）。SAVEPOINT を開き、drop で必ず戻す（preview と準備は DB を変えない）
+/// 書込みの試し（30 §4.8）。SAVEPOINT を開き、必ず戻す（preview と準備は DB を変えない）。
+/// 戻すのは `close`。error で抜ける道は drop が戻す（呼出し側は error を返すので、TX は commit されない）
 pub(crate) struct ImportTrial<'c>(&'c DbConnection);
+
+const TRIAL_ROLLBACK: &str = "ROLLBACK TO import_trial; RELEASE import_trial";
 
 impl<'c> ImportTrial<'c> {
     pub(crate) fn open(conn: &'c DbConnection) -> Result<Self, BizError> {
@@ -1758,14 +1761,18 @@ impl<'c> ImportTrial<'c> {
             .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
         Ok(Self(conn))
     }
+
+    /// 試しを戻す。戻せなければ error（準備の TX に試しの行を残したまま commit させない）
+    fn close(self) -> Result<(), BizError> {
+        let rolled_back = self.0.execute_batch(TRIAL_ROLLBACK);
+        std::mem::forget(self);
+        rolled_back.map_err(|e| BizError::DatabaseError(DbError::from(e)))
+    }
 }
 
 impl Drop for ImportTrial<'_> {
     fn drop(&mut self) {
-        if let Err(error) = self
-            .0
-            .execute_batch("ROLLBACK TO import_trial; RELEASE import_trial")
-        {
+        if let Err(error) = self.0.execute_batch(TRIAL_ROLLBACK) {
             tracing::error!(%error, "商品 CSV の書込みの試しを戻せませんでした");
         }
     }
@@ -2174,6 +2181,10 @@ pub(crate) fn check_import_numbers(
                 }
                 blamed = true;
             }
+        }
+        // 対象外行の外部番号と、この CSV が触れない登録済みの番号の一致は止めない（この取込みが作った重なりではない）
+        if !blamed && [&violation.a, &violation.b].contains(&&NumberUse::External) {
+            continue;
         }
         if !blamed {
             // どの行の欄にも写せない一致（番号と両方の使い方を示して止める）
@@ -2818,10 +2829,9 @@ fn preview_rows(
             }
         })
         .collect();
-    let check = {
-        let _trial = ImportTrial::open(conn)?;
-        check_import_numbers(conn, &rows, external)?
-    };
+    let trial = ImportTrial::open(conn)?;
+    let check = check_import_numbers(conn, &rows, external)?;
+    trial.close()?;
     let mut described = describe_number_findings(conn, &rows, &check.findings, false)?;
 
     // 5. 行を、エラー・要採番・新規・上書きの候補に分ける
