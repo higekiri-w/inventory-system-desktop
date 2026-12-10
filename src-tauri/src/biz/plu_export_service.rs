@@ -2325,6 +2325,63 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_restore_assignment_req907_req402_jan_cleared_product_is_excluded_from_plu_export_with_reason(
+    ) {
+        // REQ-907・REQ-402 / 71 §71.7 ステップ 6a の 6、33 §16.4（TD-1278）: 復元が元JAN を空にした品 A は、PLU の対象の
+        // まま JAN の無い登録済みの品になる。書出しは止まらず、A を理由（JAN未登録）つきの対象外にし、ほかの品は書き出す
+        let (dir, mut conn) = setup_test_db();
+        let named = |name: &str, jan_code: String| ProductCreateRequest {
+            name: name.to_string(),
+            jan_code: Some(jan_code),
+            plu_target: true,
+            ..default_create_request()
+        };
+        let key_b = create_product(&mut conn, named("品B", jan(1)))
+            .unwrap()
+            .product_code;
+        let key_a = create_product(&mut conn, named("品A", jan(2)))
+            .unwrap()
+            .product_code;
+        let x = instore(2, 1, 1);
+        // 合成: 控えの時点の A の元JAN は X（控えの後に、店が CSV で直した）
+        let set_jan = |conn: &DbConnection, value: &str| {
+            conn.execute(
+                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
+                [key_a.as_str(), value],
+            )
+            .unwrap();
+        };
+        set_jan(&conn, &x);
+        let backup = backup_of(&conn, &dir, "b");
+        set_jan(&conn, &jan(2));
+        add_color(&mut conn, &jan(1), 2).unwrap();
+        let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(result.jan_cleared_products.len(), 1);
+        let a = stored(&conn, &key_a);
+        assert_eq!(
+            (a.jan_code, a.instore_code, a.plu_target),
+            (None, None, true)
+        );
+
+        // 合成: レジの登録状況の照合が済んだ状態（復元の後は、照合まで書出しが止まる）
+        system_repo::upsert_setting(&conn, SNAPSHOT_AT_KEY, "after-restore").unwrap();
+        let prepared = prepare_plu_export(
+            &mut conn,
+            PluExportPrepareRequest {
+                mode: ExportMode::Full,
+            },
+        )
+        .unwrap();
+        let excluded: Vec<(&str, &PluExcludedReason)> = prepared
+            .excluded
+            .iter()
+            .map(|item| (item.product_code.as_str(), &item.reason))
+            .collect();
+        assert_eq!(excluded, [(key_a.as_str(), &PluExcludedReason::MissingJan)]);
+        assert_eq!(prepared.target_product_codes, vec![key_b]);
+    }
+
+    #[test]
     fn test_restore_assignment_req907_number_held_as_another_products_key_keeps_reservation_only() {
         // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3: 引き継いだ予約の番号 X が、控えの他品 A の商品コードのとき
         // （キーは変えられない）。許す組に無いので何も変えない: B に渡さず、A の元JAN も外さず、予約を残し、照会は拒む
