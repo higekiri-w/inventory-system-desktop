@@ -195,16 +195,19 @@ pub(crate) fn describe_product(
     )
 }
 
-/// CSV にあるが確定に入らない行を名指す文（その行が入らない理由と直し方。30 §4.3）
-pub(crate) fn describe_held_row(line_no: usize, product: &str, why: Held) -> String {
-    match why {
-        Held::RowError => format!(
-            "{line_no} 行目（{product}）は行エラーのため取り込まれません。{line_no} 行目のエラーを直して、もう一度読み込んでください"
-        ),
-        Held::OverwriteNotSelected => format!(
-            "{line_no} 行目（{product}）の上書きを選んでいません。{line_no} 行目の上書きも選んでから確定してください"
-        ),
-    }
+/// 行エラーで確定に入らない行を名指す文（その行が入らない理由と直し方。30 §4.3）
+pub(crate) fn describe_held_row(line_no: usize, product: &str) -> String {
+    format!(
+        "{line_no} 行目（{product}）は行エラーのため取り込まれません。{line_no} 行目のエラーを直して、もう一度読み込んでください"
+    )
+}
+
+/// 確定で、上書きの要る相手の行を品で名指す文（30 §4.9 手順 1）。確定は上書きを選ばなかった行を受け取らないので、
+/// 行番号は示せず、その品の行が CSV に無い場合（読み込みの後に登録が変わった）の直し方 `otherwise` も添える
+pub(crate) fn describe_unselected_row(product: &str, otherwise: &str) -> String {
+    format!(
+        "このCSVに {product}の行があれば、その行の上書きも選んでから確定してください。無ければ、{otherwise}"
+    )
 }
 
 /// 照合で当たった相手を、利用者に見せる語にする
@@ -265,15 +268,6 @@ pub(crate) struct CsvRowNumbers<'a> {
     pub instore: &'a str,
 }
 
-/// CSV にあるが確定に入らない行の理由
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Held {
-    /// 行エラー（preview）
-    RowError,
-    /// 上書きを選ばなかった登録済みの品の行（確定）
-    OverwriteNotSelected,
-}
-
 /// 同じ CSV の全行の番号（キー・元JAN・店内コードと、店内コードの（仲間、枝番））と、対象外の行の外部番号（30 §4.3・§4.8）
 #[derive(Debug, Default)]
 pub(crate) struct CsvNumbers<'a> {
@@ -283,8 +277,10 @@ pub(crate) struct CsvNumbers<'a> {
     pairs: HashMap<(i64, i64), Vec<CsvRowNumbers<'a>>>,
     /// キー → 確定に入るその行
     rows: HashMap<&'a str, CsvRowNumbers<'a>>,
-    /// キー → CSV にあるが確定に入らないその行
-    held: HashMap<&'a str, (CsvRowNumbers<'a>, Held)>,
+    /// キー → CSV にあるが行エラーで確定に入らないその行
+    held: HashMap<&'a str, CsvRowNumbers<'a>>,
+    /// 確定の対象の行だけか（上書きを選ばなかった重複行は入っていない）
+    selected_only: bool,
     external: HashSet<&'a str>,
 }
 
@@ -317,13 +313,9 @@ impl<'a> CsvNumbers<'a> {
         numbers
     }
 
-    /// CSV にあるが確定に入らない行を分ける（30 §4.3）。その行の上書きは起きないので、その品の番号は DB の今の値で見て、
+    /// 行エラーで確定に入らない行を分ける（30 §4.3）。その行の上書きは起きないので、その品の番号は DB の今の値で見て、
     /// 同じ元JAN の相手としても CSV に無いものとして扱う。同じ CSV の行どうしの重なりは変えない
-    pub(crate) fn hold(
-        mut self,
-        rows: impl IntoIterator<Item = CsvRowNumbers<'a>>,
-        why: Held,
-    ) -> Self {
+    pub(crate) fn hold(mut self, rows: impl IntoIterator<Item = CsvRowNumbers<'a>>) -> Self {
         for row in rows {
             // そのキーの確定に入る行が別にあれば、その行で見る
             let kept_elsewhere = self
@@ -334,8 +326,14 @@ impl<'a> CsvNumbers<'a> {
                 continue;
             }
             self.rows.remove(row.key);
-            self.held.entry(row.key).or_insert((row, why));
+            self.held.entry(row.key).or_insert(row);
         }
+        self
+    }
+
+    /// 確定の対象の行だけを渡したことを記す（確定の TX）。文が、上書きの要る相手の行を名指せるようにする
+    pub(crate) fn selected_only(mut self) -> Self {
+        self.selected_only = true;
         self
     }
 
@@ -344,19 +342,19 @@ impl<'a> CsvNumbers<'a> {
         self.rows.get(key)
     }
 
-    /// その不変キーの、CSV にあるが確定に入らない行（行番号と理由）
-    pub(crate) fn held_row_of_key(&self, key: &str) -> Option<(usize, Held)> {
-        self.held.get(key).map(|(row, why)| (row.line_no, *why))
+    /// その不変キーの、行エラーで確定に入らない行の行番号
+    pub(crate) fn held_row_of_key(&self, key: &str) -> Option<usize> {
+        self.held.get(key).map(|row| row.line_no)
     }
 
-    /// 確定に入れば、その相手との重なりが無くなる行（`occupants` の `jan_stays` の答えを変える、確定に入らない行）。
-    /// 元JAN の相手は行が別の値へ直すとき、キーの相手は行が元JAN をそのキーの番号にするとき
-    /// 戻り値は（その品の不変キー、行番号、確定に入らない理由）
+    /// 確定に入れば、その相手との重なりが無くなる行（`occupants` の `jan_stays` の答えを変える、行エラーの行）。
+    /// 元JAN の相手は行が別の値へ直すとき、キーの相手は行が元JAN をそのキーの番号にするとき。
+    /// 戻り値は（その品の不変キー、行番号）
     pub(crate) fn held_row_clearing<'h>(
         &self,
         holder: &'h NumberHolder,
         number: &str,
-    ) -> Option<(&'h str, usize, Held)> {
+    ) -> Option<(&'h str, usize)> {
         let (product_code, stays_now) = match holder {
             NumberHolder::Jan { product_code } => (product_code.as_str(), true),
             NumberHolder::ProductCode { product_code } => (product_code.as_str(), false),
@@ -364,8 +362,24 @@ impl<'a> CsvNumbers<'a> {
         };
         self.held
             .get(product_code)
-            .filter(|(row, _)| (row.jan == number) != stays_now)
-            .map(|(row, why)| (product_code, row.line_no, *why))
+            .filter(|row| (row.jan == number) != stays_now)
+            .map(|row| (product_code, row.line_no))
+    }
+
+    /// 確定の対象の行に、その品の行が入っていないか。入っていなければ、同じ元JAN の相手としても、
+    /// 元JAN を直す品としても数えていない
+    pub(crate) fn is_unselected(&self, product_code: &str) -> bool {
+        self.selected_only && !self.rows.contains_key(product_code)
+    }
+
+    /// その相手（品の元JAN・キー）の品が、確定の対象の行に入っていなければ、その品の不変キー
+    pub(crate) fn unselected_product_of<'h>(&self, holder: &'h NumberHolder) -> Option<&'h str> {
+        match holder {
+            NumberHolder::Jan { product_code } | NumberHolder::ProductCode { product_code } => {
+                Some(product_code.as_str()).filter(|code| self.is_unselected(code))
+            }
+            _ => None,
+        }
     }
 }
 

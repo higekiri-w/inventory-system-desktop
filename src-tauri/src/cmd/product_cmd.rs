@@ -348,21 +348,18 @@ pub fn export_prepared_instore_csv(
 /// プレビュー済みの一括インポートを確定する
 ///
 /// valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
-/// skipped_rows（上書きを選ばなかった重複行）は書かず、確定を止める文でその行を名指すためだけに使う（30 §4.9）
 #[tauri::command]
 #[specta::specta]
 pub fn commit_import(
     state: State<AppState>,
     valid_rows: Vec<ImportRow>,
     overwrite_codes: Vec<String>,
-    skipped_rows: Vec<ImportRow>,
 ) -> Result<product_service::ProductImportResult, CmdError> {
     let mut conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::commit_import(&mut conn, valid_rows, overwrite_codes, skipped_rows)
-        .map_err(CmdError::from)
+    product_service::commit_import(&mut conn, valid_rows, overwrite_codes).map_err(CmdError::from)
 }
 
 // ---------------------------------------------------------------------------

@@ -50,21 +50,28 @@ pub(super) enum Numbering {
     /// 要採番行（準備で店内コードを入れる）
     Needed,
     /// CSV に載らない既存品と同じ元JAN の仲間に入る行（採番しない。相手の品名と、登録済みの品の上書きか）。
-    /// 相手の行が CSV にあるが確定に入らないときは、その行を名指す文を `held` に持つ
+    /// 相手の行が確定に入れば通るとき（preview は行エラーの相手の行、確定は上書きの要る相手の品）は、
+    /// その行を名指す文を `other_row` に持つ
     ColorOutsideCsv {
         partner_name: String,
         overwrite: bool,
-        held: Option<String>,
+        other_row: Option<String>,
     },
 }
 
 impl Numbering {
-    /// CSV にあるが確定に入らない相手の行を名指す分類か
-    pub(super) fn names_held_row(&self) -> bool {
-        matches!(self, Numbering::ColorOutsideCsv { held: Some(_), .. })
+    /// 相手の行を名指す分類か（その文は自分で直し方を言い切る）
+    pub(super) fn names_other_row(&self) -> bool {
+        matches!(
+            self,
+            Numbering::ColorOutsideCsv {
+                other_row: Some(_),
+                ..
+            }
+        )
     }
 
-    /// 確定できない行の文（preview と確定で同じ文。30 §4.8・§4.9 手順 1）。要採番行は確定の側だけが文にする
+    /// 確定できない行の文（30 §4.8・§4.9 手順 1）。要採番行は確定の側だけが文にする
     pub(super) fn commit_error(&self) -> Option<String> {
         match self {
             Numbering::NotNeeded => None,
@@ -73,16 +80,13 @@ impl Numbering {
                     .to_string(),
             ),
             Numbering::ColorOutsideCsv {
-                partner_name,
-                held: Some(held),
+                other_row: Some(message),
                 ..
-            } => Some(format!(
-                "同じ元JANの商品「{partner_name}」の行はこのCSVにありますが、{held}"
-            )),
+            } => Some(message.clone()),
             Numbering::ColorOutsideCsv {
                 partner_name,
                 overwrite,
-                held: None,
+                other_row: None,
             } => Some(color_outside_csv_message(partner_name, *overwrite)),
         }
     }
@@ -91,12 +95,19 @@ impl Numbering {
 /// CSV に載らない既存品と同じ元JAN の仲間に入る行の error。新しい色は商品登録の画面から足せる。
 /// 登録済みの品の元JAN を直す行は、修正の画面では元JAN を直せないので、相手の行も CSV に入れて準備からやり直す
 pub(super) fn color_outside_csv_message(partner_name: &str, overwrite: bool) -> String {
-    let fix = if overwrite {
+    format!(
+        "同じ元JANの商品「{partner_name}」がこのCSVにありません。{}",
+        color_outside_csv_fix(overwrite)
+    )
+}
+
+/// 相手の行が CSV に無いときの直し方
+fn color_outside_csv_fix(overwrite: bool) -> &'static str {
+    if overwrite {
         "その商品の行もこのCSVに入れて、番号入りCSVの準備からやり直してください"
     } else {
         "この色は商品登録の画面から足してください（そこなら両方に番号が付きます）"
-    };
-    format!("同じ元JANの商品「{partner_name}」がこのCSVにありません。{fix}")
+    }
 }
 
 /// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ。preview・準備・確定の TX が同じ関数を呼ぶ。
@@ -143,18 +154,31 @@ pub(super) fn classify_numbering(
                 None
             };
             match outside {
-                Some(partner) => Numbering::ColorOutsideCsv {
-                    held: match csv.held_row_of_key(&partner.product_code) {
-                        Some((line_no, why)) => Some(instore_code::describe_held_row(
-                            line_no,
-                            &instore_code::describe_product(conn, &partner.product_code)?,
-                            why,
+                Some(partner) => {
+                    let product = || instore_code::describe_product(conn, &partner.product_code);
+                    let other_row = match csv.held_row_of_key(&partner.product_code) {
+                        Some(line_no) => Some(format!(
+                            "同じ元JANの商品「{}」の行はこのCSVにありますが、{}",
+                            partner.name,
+                            instore_code::describe_held_row(line_no, &product()?)
+                        )),
+                        // 確定に入っていない相手: preview を通った行なら、相手の行の上書きで通る
+                        None if csv.is_unselected(&partner.product_code) => Some(format!(
+                            "同じ元JANの商品 {}の行も一緒に取り込む必要があります。{}",
+                            product()?,
+                            instore_code::describe_unselected_row(
+                                &product()?,
+                                color_outside_csv_fix(existing.is_some())
+                            )
                         )),
                         None => None,
-                    },
-                    partner_name: partner.name,
-                    overwrite: existing.is_some(),
-                },
+                    };
+                    Numbering::ColorOutsideCsv {
+                        other_row,
+                        partner_name: partner.name,
+                        overwrite: existing.is_some(),
+                    }
+                }
                 // ② 同じ空でない元JAN の別商品がこの CSV にある（商品コード記入済みの行も含む）
                 None if !has_code && jan_rows[row.jan] > 1 => Numbering::Needed,
                 None => Numbering::NotNeeded,
@@ -751,7 +775,7 @@ mod tests {
                 (7, color_outside_csv_message("商品D-REG", false)),
             ]
         );
-        commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
         // 割当は商品と予約に入り、PLU 対象の既定は「元JAN あり＋有効な店内コード → 1、元JAN なし → 0」（D-189）
         let numbered = stored(&conn, "K-1");
         assert_eq!(numbered.instore_code.as_deref(), Some(first.as_str()));
@@ -1065,20 +1089,12 @@ mod tests {
         };
 
         // A を外して B だけ
-        let error = commit_import(&mut conn, vec![b_row.clone()], vec![], vec![]).unwrap_err();
-        assert!(
-            matches!(&error, BizError::ValidationFailed(text)
-                if text.contains(&color_outside_csv_message("商品A-REG", false))),
-            "{error:?}"
-        );
-        untouched(&conn);
-
-        // A の行が CSV にあって上書きを選んでいないとき（画面が選ばなかった重複行を渡す）は、A の行を行番号と品で名指す
-        let error =
-            commit_import(&mut conn, vec![b_row.clone()], vec![], vec![a_row.clone()]).unwrap_err();
+        // 確定は選ばなかった行を受け取らないので、上書きの要る相手を品（キーと品名）で名指す。
+        // 画面に残って選び直せるので、ファイルの選び直しは求めない
+        let error = commit_import(&mut conn, vec![b_row.clone()], vec![]).unwrap_err();
         assert!(
             matches!(&error, BizError::ValidationFailed(text) if *text == format!(
-                "商品 {b_code} の行（3 行目）: 同じ元JANの商品「商品A-REG」の行はこのCSVにありますが、2 行目（A-REG「商品A-REG」）の上書きを選んでいません。2 行目の上書きも選んでから確定してください。取込みを止めました（どの行も取り込んでいません）"
+                "商品 {b_code} の行（3 行目）: 同じ元JANの商品 A-REG「商品A-REG」の行も一緒に取り込む必要があります。このCSVに A-REG「商品A-REG」の行があれば、その行の上書きも選んでから確定してください。無ければ、この色は商品登録の画面から足してください（そこなら両方に番号が付きます）。取込みを止めました（どの行も取り込んでいません）"
             )),
             "{error:?}"
         );
@@ -1090,7 +1106,6 @@ mod tests {
             &mut conn,
             vec![a_row.clone(), b_row.clone()],
             vec!["A-REG".to_string()],
-            vec![],
         )
         .unwrap_err();
         assert!(
@@ -1103,13 +1118,8 @@ mod tests {
         untouched(&conn);
 
         // A の上書きと B の新規を一緒に確定する
-        let result = commit_import(
-            &mut conn,
-            vec![a_row, b_row],
-            vec!["A-REG".to_string()],
-            vec![],
-        )
-        .unwrap();
+        let result =
+            commit_import(&mut conn, vec![a_row, b_row], vec!["A-REG".to_string()]).unwrap();
         assert_eq!((result.created_count, result.updated_count), (1, 1));
         let a = stored(&conn, "A-REG");
         assert_eq!(a.instore_code.as_deref(), Some(a_code.as_str()));
@@ -1145,7 +1155,7 @@ mod tests {
         let preview = preview_import(&conn, &csv).unwrap();
         assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
         assert!(preview.needs_number_lines.is_empty());
-        commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
         let assigned = |conn: &DbConnection| -> Vec<Option<String>> {
             ["X-1", "X-2", lone.as_str(), "E-8"]
                 .map(|key| stored(conn, key).instore_code)
@@ -1185,7 +1195,7 @@ mod tests {
                 .into_iter()
                 .map(|row| row.import_row)
                 .collect();
-            let result = commit_import(&mut conn, rows, vec![key.to_string()], vec![]).unwrap();
+            let result = commit_import(&mut conn, rows, vec![key.to_string()]).unwrap();
             assert_eq!(result.updated_count, 1, "{key}");
             assert!(stored(&conn, key).name.ends_with("（改）"));
         }

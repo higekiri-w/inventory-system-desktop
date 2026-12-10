@@ -1851,6 +1851,22 @@ pub(crate) mod tests {
             "{:?}",
             preview.error_rows
         );
+        // 商品コードとしても止める。観測しただけの番号（記録に無い）は次の書出しと締めで外れうるので、
+        // 記録にある枠の文（PLU をレジへ書いても残る）にはしない
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
+            &[&format!(
+                "{observed},キーが観測の番号,2,500,300,10,{}",
+                jan(79)
+            )],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert_eq!(
+            preview.error_rows[0].errors,
+            vec![format!(
+                "商品コード {observed} は レジの PLU の 217 番の登録 と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
+            )]
+        );
 
         // 次の締めでレジの 217 番が記録どおりに戻れば、観測した番号の占有は外れる
         read_sd(&mut conn, "0052", &[(217, old_jan.clone())]);
@@ -3259,7 +3275,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![import_row("JAN-CHANGE", &new_jan)],
             vec!["JAN-CHANGE".to_string()],
-            vec![],
         )
         .unwrap();
 
@@ -3734,7 +3749,6 @@ pub(crate) mod tests {
                 row("CSV-C", &off_group, Some(false)),
             ],
             vec!["CSV-A".to_string(), "CSV-C".to_string()],
-            vec![],
         )
         .unwrap();
 

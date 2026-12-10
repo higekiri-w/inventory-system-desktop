@@ -3,13 +3,15 @@
 //! 30-biz-product-service.md §4 に基づく実装。
 //! IO層の関数を組み合わせ、トランザクション制御付きの業務ロジックを提供する。
 
-use crate::db::instore_code_repo;
+use crate::db::instore_code_repo::{self, NumberHolder};
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
-use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
+use crate::db::{
+    inventory_repo, plu_slot_repo, stocktake_repo, DbConnection, DbError, PaginatedResult,
+};
 
 use super::instore_code::{
-    self, CsvNumbers, CsvRowNumbers, Held, NumberClaim, NumberOccupant, NumberRole,
+    self, CsvNumbers, CsvRowNumbers, NumberClaim, NumberOccupant, NumberRole,
 };
 use super::instore_csv;
 use super::inventory_service::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
@@ -1674,12 +1676,12 @@ struct ImportNumberError {
     message: String,
     /// 番号の衝突か（店内コードの形の error は false）
     conflict: bool,
-    /// CSV にあるが確定に入らない行を名指したか（直し方は、その行を確定に入れること）
-    names_held_row: bool,
+    /// 直し方がほかの行にあるか（行エラーを直す、上書きも選ぶ）。その文は自分で直し方を言い切る
+    names_other_row: bool,
 }
 
 /// 番号の重なりを、欄・番号・相手を名指す行の文にする（30 §4.3「行・相手・欄を示す」）。
-/// CSV にあるが確定に入らない行が入れば無くなる重なりは、その行と直し方を名指す
+/// ほかの行が確定に入れば無くなる重なりは、その行と直し方を名指す（preview は行エラーの行、確定は上書きの要る相手の品）
 fn import_overlap_error(
     conn: &DbConnection,
     role: NumberRole,
@@ -1689,26 +1691,47 @@ fn import_overlap_error(
 ) -> Result<ImportNumberError, BizError> {
     let column = instore_code::column_of(role);
     let recheck = "元の資料を確かめて直し、もう一度読み込んでください";
-    let mut names_held_row = false;
+    let mut names_other_row = false;
     let message = match occupant {
+        // 商品コードが、記録にあるレジの枠の番号と重なる。枠はアプリが外さない（33 §16.6）ので、PLU の書出しでは直らない。
+        // 自分の元JAN と同じ番号のキーは枠と重ねてよい（`allows`）ので、それを 1 つ目の直し方にする。
+        // レジで観測しただけの番号（記録に無い）は、次の書出しと締めで外れうるので、この文にしない
+        NumberOccupant::Holder(holder @ NumberHolder::PluSlot { memory_no })
+            if role == NumberRole::Key
+                && plu_slot_repo::find_slot_by_memory_no(conn, *memory_no)?
+                    .is_some_and(|slot| slot.scanning_code.as_deref() == Some(number)) =>
+        {
+            format!(
+                "{column} {number} は {} と重なっています。PLU をレジへ書いても、レジの {memory_no} 番のこの登録は残ります。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください",
+                instore_code::describe_holder(conn, holder)?
+            )
+        }
         NumberOccupant::Holder(holder) => {
             let overlap = format!(
                 "{column} {number} は {} と重なっています",
                 instore_code::describe_holder(conn, holder)?
             );
-            match csv.held_row_clearing(holder, number) {
-                Some((product_code, line_no, why)) => {
-                    names_held_row = true;
+            let product = |code: &str| instore_code::describe_product(conn, code);
+            match (
+                csv.held_row_clearing(holder, number),
+                csv.unselected_product_of(holder),
+            ) {
+                (Some((product_code, line_no)), _) => {
+                    names_other_row = true;
                     format!(
                         "{overlap}。{line_no} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
-                        instore_code::describe_held_row(
-                            line_no,
-                            &instore_code::describe_product(conn, product_code)?,
-                            why
-                        )
+                        instore_code::describe_held_row(line_no, &product(product_code)?)
                     )
                 }
-                None => format!(
+                // 確定に入っていない品の元JAN・キーとの重なり: preview を通った行なら、その品の行の上書きで無くなる
+                (None, Some(product_code)) => {
+                    names_other_row = true;
+                    format!(
+                        "{overlap}。{}",
+                        instore_code::describe_unselected_row(&product(product_code)?, recheck)
+                    )
+                }
+                (None, None) => format!(
                     "{overlap}。{recheck}。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
                 ),
             }
@@ -1731,7 +1754,7 @@ fn import_overlap_error(
     Ok(ImportNumberError {
         message,
         conflict: true,
-        names_held_row,
+        names_other_row,
     })
 }
 
@@ -1794,7 +1817,7 @@ fn import_row_assignment_error(
 }
 
 /// 行の番号（店内コード・商品コード・JANコード）の検査（30 §4.3・§4.8 手順 4・§4.9 手順 1）。
-/// preview と確定の TX が同じ関数を呼び、同じ文を返す。戻り値は、店内コードの文、次に商品コードか JANコードの最初の文
+/// preview と確定の TX が同じ関数を呼ぶ。戻り値は、店内コードの文、次に商品コードか JANコードの最初の文
 fn import_row_number_errors(
     conn: &DbConnection,
     row: &CsvRowNumbers<'_>,
@@ -1824,7 +1847,7 @@ fn import_row_number_errors(
                 Some((message, conflict)) => Some(ImportNumberError {
                     message,
                     conflict,
-                    names_held_row: false,
+                    names_other_row: false,
                 }),
                 None => match found.first() {
                     Some(occupant) => Some(overlap(NumberRole::Instore, row.instore, occupant)?),
@@ -1915,7 +1938,6 @@ fn preview_rows(
             .iter()
             .copied()
             .filter(|row| error_lines.contains(&row.line_no)),
-        Held::RowError,
     );
     let numbering = instore_csv::classify_numbering(conn, &row_numbers, &csv_numbers)?;
     let mut needs_number_lines = Vec::new();
@@ -2234,42 +2256,33 @@ fn preview_rows(
     })
 }
 
-/// 確定に渡った行の番号（照合と採番の分類の入力）
-fn import_row_numbers(row: &ImportRow) -> CsvRowNumbers<'_> {
-    CsvRowNumbers {
-        line_no: row.line_no,
-        key: &row.product_code,
-        jan: row.jan_code.as_deref().unwrap_or_default(),
-        instore: row.instore_code.as_deref().unwrap_or_default(),
-    }
-}
-
 /// 確定の TX の中で、番号の照合と採番の分類を書く前に取り直す（30 §4.9 手順 1）。preview と同じ関数を
 /// 確定の対象の行に当てる。当たれば最初の行を名指して確定全体を止める（どの行も書かない）。
-/// `skipped_rows`（上書きを選ばなかった重複行）は確定に入らない行として分け、その上書きを選べば通る拒否で名指す。
-/// 止めるかどうかは確定の対象の行と DB だけで決まる
-fn import_commit_number_check(
-    conn: &DbConnection,
-    rows: &[ImportRow],
-    skipped_rows: &[ImportRow],
-) -> Result<(), BizError> {
-    let row_numbers: Vec<CsvRowNumbers<'_>> = rows.iter().map(import_row_numbers).collect();
-    let csv_numbers = CsvNumbers::new(row_numbers.iter().copied(), []).hold(
-        skipped_rows.iter().map(import_row_numbers),
-        Held::OverwriteNotSelected,
-    );
+/// 上書きを選ばなかった行は受け取らないので、その行の上書きで無くなる拒否は、相手の品を名指す
+fn import_commit_number_check(conn: &DbConnection, rows: &[ImportRow]) -> Result<(), BizError> {
+    let row_numbers: Vec<CsvRowNumbers<'_>> = rows
+        .iter()
+        .map(|row| CsvRowNumbers {
+            line_no: row.line_no,
+            key: &row.product_code,
+            jan: row.jan_code.as_deref().unwrap_or_default(),
+            instore: row.instore_code.as_deref().unwrap_or_default(),
+        })
+        .collect();
+    let csv_numbers = CsvNumbers::new(row_numbers.iter().copied(), []).selected_only();
     let numbering = instore_csv::classify_numbering(conn, &row_numbers, &csv_numbers)?;
     for (numbers, class) in row_numbers.iter().zip(&numbering) {
-        let (message, names_held_row) = match import_row_number_errors(conn, numbers, &csv_numbers)?
-            .into_iter()
-            .next()
-        {
-            Some(error) => (Some(error.message), error.names_held_row),
-            None => (class.commit_error(), class.names_held_row()),
-        };
+        let (message, names_other_row) =
+            match import_row_number_errors(conn, numbers, &csv_numbers)?
+                .into_iter()
+                .next()
+            {
+                Some(error) => (Some(error.message), error.names_other_row),
+                None => (class.commit_error(), class.names_other_row()),
+            };
         if let Some(message) = message {
-            // 選ばなかった行の上書きを選べば通る拒否は、画面に残って直せる。ほかは読み込み直す
-            let reload = if names_held_row {
+            // ほかの行を名指す文は自分で直し方を言い切る（上書きを選ぶなら画面に残って直せる）。ほかは読み込み直す
+            let reload = if names_other_row {
                 ""
             } else {
                 "。ファイルを選び直してもう一度読み込んでください"
@@ -2292,7 +2305,6 @@ pub fn commit_import(
     conn: &mut DbConnection,
     valid_rows: Vec<ImportRow>,
     overwrite_codes: Vec<String>,
-    skipped_rows: Vec<ImportRow>,
 ) -> Result<ProductImportResult, BizError> {
     // BIZ-01-D5: wire から来る行を信頼せず、TX を開く前に商品コードの上限を再検証する
     if valid_rows
@@ -2329,7 +2341,7 @@ pub fn commit_import(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-    import_commit_number_check(&tx, &valid_rows, &skipped_rows)?;
+    import_commit_number_check(&tx, &valid_rows)?;
 
     let mut created_count = 0usize;
     let mut updated_count = 0usize;
@@ -4339,7 +4351,7 @@ pub(crate) mod tests {
             shape_error_rows(&result),
             vec![(4, vec![shape_f4("2000000000038")])]
         );
-        commit_import(&mut conn, result.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, result.valid_rows, vec![]).unwrap();
         assert!(stored(&conn, "PLU-C2-SHORT").plu_target);
         assert!(!stored(&conn, "PLU-C2-NONE").plu_target);
     }
@@ -4551,13 +4563,7 @@ pub(crate) mod tests {
 
         // (d) を上書きすると JAN が空になる
         let clear_row = preview.duplicate_rows[0].import_row.clone();
-        commit_import(
-            &mut conn,
-            vec![clear_row],
-            vec!["OWN-JAN".to_string()],
-            vec![],
-        )
-        .unwrap();
+        commit_import(&mut conn, vec![clear_row], vec!["OWN-JAN".to_string()]).unwrap();
         let cleared = product_repo::find_by_product_code(&conn, "OWN-JAN")
             .unwrap()
             .unwrap();
@@ -4680,7 +4686,7 @@ pub(crate) mod tests {
             make_import_row("CI-001", "商品A"),
             make_import_row("CI-002", "商品B"),
         ];
-        let result = commit_import(&mut conn, rows, vec![], vec![]).unwrap();
+        let result = commit_import(&mut conn, rows, vec![]).unwrap();
         assert_eq!(result.created_count, 2);
         assert_eq!(result.updated_count, 0);
 
@@ -4709,7 +4715,7 @@ pub(crate) mod tests {
         let mut rows = preview_import(&conn, &missing_csv).unwrap().valid_rows;
         rows.extend(preview_import(&conn, &empty_csv).unwrap().valid_rows);
 
-        commit_import(&mut conn, rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, rows, vec![]).unwrap();
         let units: Vec<String> = {
             let mut stmt = conn
                 .prepare(
@@ -4776,7 +4782,7 @@ pub(crate) mod tests {
             .iter()
             .map(|code| code.to_string())
             .collect();
-        let result = commit_import(conn, rows, overwrite_codes, vec![]);
+        let result = commit_import(conn, rows, overwrite_codes);
         assert!(
             matches!(result, Err(BizError::ValidationFailed(ref message)) if message.starts_with(expected_message)),
             "{expected_message}: {result:?}"
@@ -4867,7 +4873,7 @@ pub(crate) mod tests {
         }
 
         // commit: 正規化した code で入り、空は pcs
-        commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
         assert_eq!(product_stock_and_unit(&conn, "UL-0").1, "ball");
         assert_eq!(product_stock_and_unit(&conn, "UL-4").1, "pcs");
     }
@@ -4929,7 +4935,7 @@ pub(crate) mod tests {
 
         // commit: m の 25 は在庫 2500 cm で入る
         let preview = preview_unit_rows(&conn, "IC", &["m,25", "pcs,25"]);
-        commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
         assert_eq!(
             product_stock_and_unit(&conn, "IC-0"),
             (2500, "m".to_string())
@@ -4957,7 +4963,7 @@ pub(crate) mod tests {
         }
         let mut edge = make_import_row("IS-EDGE", "上限の端");
         edge.initial_stock = Some(999_999_999);
-        commit_import(&mut conn, vec![edge], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![edge], vec![]).unwrap();
         assert_eq!(product_stock_and_unit(&conn, "IS-EDGE").0, 999_999_999);
     }
 
@@ -4969,7 +4975,7 @@ pub(crate) mod tests {
         let (_dir, mut conn) = setup_test_db();
         let mut existing = make_import_row("OU-M", "合成の反物");
         existing.stock_unit = Some("m".to_string());
-        commit_import(&mut conn, vec![existing], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![existing], vec![]).unwrap();
         // 在庫 100 cm は入庫の明細（数量 100・原価 333 円〈33300〉）から。単位が変わると、この明細の金額の意味も変わる
         let received = crate::biz::inventory_service::create_receiving(
             &mut conn,
@@ -5011,7 +5017,6 @@ pub(crate) mod tests {
         commit_import(
             &mut conn,
             vec![make_import_row("OU-PCS", "合成の糸")],
-            vec![],
             vec![],
         )
         .unwrap();
@@ -5060,7 +5065,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|row| row.import_row)
                 .collect();
-            let result = commit_import(&mut conn, rows, vec!["OU-M".to_string()], vec![]).unwrap();
+            let result = commit_import(&mut conn, rows, vec!["OU-M".to_string()]).unwrap();
             assert_eq!(result.updated_count, 1);
             assert_eq!(
                 product_stock_and_unit(&conn, "OU-M"),
@@ -5078,7 +5083,7 @@ pub(crate) mod tests {
         // commit は上書きの行の初期在庫を読まない
         let mut ignored = make_import_row("OU-M", "上書きの後");
         ignored.initial_stock = Some(-1);
-        commit_import(&mut conn, vec![ignored], vec!["OU-M".to_string()], vec![]).unwrap();
+        commit_import(&mut conn, vec![ignored], vec!["OU-M".to_string()]).unwrap();
         assert_eq!(
             product_stock_and_unit(&conn, "OU-M"),
             (100, "m".to_string())
@@ -5089,7 +5094,7 @@ pub(crate) mod tests {
     fn commit_unit_product(conn: &mut DbConnection, code: &str, unit: &str) {
         let mut row = make_import_row(code, "合成の商品");
         row.stock_unit = Some(unit.to_string());
-        commit_import(conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(conn, vec![row], vec![]).unwrap();
     }
 
     fn product_plu_dirty(conn: &DbConnection, code: &str) -> bool {
@@ -5229,7 +5234,7 @@ pub(crate) mod tests {
                     .map(|row| row.import_row)
                     .collect();
                 assert_eq!(rows.len(), 1);
-                commit_import(&mut conn, rows, vec![code.clone()], vec![]).unwrap();
+                commit_import(&mut conn, rows, vec![code.clone()]).unwrap();
                 assert_eq!(product_stock_and_unit(&conn, &code).1, "ball", "{code}");
                 assert_eq!(product_plu_dirty(&conn, &code), initial, "{code}");
             }
@@ -5271,7 +5276,7 @@ pub(crate) mod tests {
             row.supplier_id = Some(supplier.parse().unwrap());
             row.pos_stock_sync = Some(true);
             row.plu_target = Some(false);
-            commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+            commit_import(&mut conn, vec![row], vec![]).unwrap();
             product_repo::update_product(
                 &conn,
                 &code,
@@ -5315,7 +5320,7 @@ pub(crate) mod tests {
             .map(|row| row.import_row)
             .collect();
         assert_eq!(rows.len(), cases.len());
-        commit_import(&mut conn, rows, codes.clone(), vec![]).unwrap();
+        commit_import(&mut conn, rows, codes.clone()).unwrap();
         for ((label, _, _), code) in cases.iter().zip(&codes) {
             assert!(
                 product_plu_dirty(&conn, code),
@@ -5341,7 +5346,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![a, b, c],
             vec!["LG-A".to_string(), "LG-B".to_string(), "LG-C".to_string()],
-            vec![],
         )
         .unwrap();
         assert_eq!(
@@ -5388,7 +5392,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![make_import_row("LF-NEW", "同じ取込みの新規"), changed],
             vec!["LF-PCS".to_string()],
-            vec![],
         );
         assert!(result.is_err(), "{result:?}");
         assert_eq!(import_side_effects(&conn), before);
@@ -5425,7 +5428,7 @@ pub(crate) mod tests {
                 vec!["原価が大きすぎます".to_string()]
             ]
         );
-        commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
 
         let with_prices = |code: &str, selling_price: i64, cost_price_centi: i64| ImportRow {
             selling_price,
@@ -5460,7 +5463,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![with_prices("PL-EDGE", 999_999, 99_999_999)],
             vec!["PL-EDGE".to_string()],
-            vec![],
         )
         .unwrap();
         let prices: (i64, i64) = conn
@@ -5721,7 +5723,7 @@ pub(crate) mod tests {
         let (_dir, mut conn) = setup_test_db();
         // 既存商品を作成
         let existing = make_import_row("CO-001", "旧名前");
-        commit_import(&mut conn, vec![existing], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![existing], vec![]).unwrap();
 
         // 上書き
         let updated = ImportRow {
@@ -5729,8 +5731,7 @@ pub(crate) mod tests {
             selling_price: 999,
             ..make_import_row("CO-001", "新名前")
         };
-        let result =
-            commit_import(&mut conn, vec![updated], vec!["CO-001".to_string()], vec![]).unwrap();
+        let result = commit_import(&mut conn, vec![updated], vec!["CO-001".to_string()]).unwrap();
         assert_eq!(result.updated_count, 1);
         assert_eq!(result.created_count, 0);
 
@@ -5753,11 +5754,11 @@ pub(crate) mod tests {
         // 既存商品を作成（stock_unit="m", supplier_id=None）
         let mut existing = make_import_row("OP-001", "既存商品");
         existing.stock_unit = Some("m".to_string());
-        commit_import(&mut conn, vec![existing], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![existing], vec![]).unwrap();
 
         // 上書き: stock_unit/pos_stock_sync は None（変更しない）
         let updated = make_import_row("OP-001", "更新商品"); // stock_unit = None
-        commit_import(&mut conn, vec![updated], vec!["OP-001".to_string()], vec![]).unwrap();
+        commit_import(&mut conn, vec![updated], vec!["OP-001".to_string()]).unwrap();
 
         let stock_unit: String = conn
             .query_row(
@@ -5784,7 +5785,7 @@ pub(crate) mod tests {
             let mut bad = make_import_row("IMP-BAD-JAN", "形の誤ったJAN");
             bad.jan_code = Some(jan.to_string());
             let before = product_count(&conn);
-            let result = commit_import(&mut conn, vec![bad], vec![], vec![]);
+            let result = commit_import(&mut conn, vec![bad], vec![]);
             assert!(
                 matches!(result, Err(BizError::ValidationFailed(ref msg)) if *msg == shape_f3(jan)),
                 "{result:?}"
@@ -5794,7 +5795,7 @@ pub(crate) mod tests {
         let mut short = make_import_row("IMP-SHORT", "8桁");
         short.jan_code = Some("96385074".to_string());
 
-        commit_import(&mut conn, vec![valid, no_jan, short], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![valid, no_jan, short], vec![]).unwrap();
 
         for (code, expected) in [
             ("IMP-VALID", true),
@@ -5810,13 +5811,7 @@ pub(crate) mod tests {
         let mut overwrite = make_import_row("IMP-VALID", "有効JAN更新");
         // IMP-SHORT と別の正しい 8 桁（在庫連動の商品どうしで JAN を共有しない。30 の D-118 の節）
         overwrite.jan_code = Some("49123456".to_string());
-        commit_import(
-            &mut conn,
-            vec![overwrite],
-            vec!["IMP-VALID".to_string()],
-            vec![],
-        )
-        .unwrap();
+        commit_import(&mut conn, vec![overwrite], vec!["IMP-VALID".to_string()]).unwrap();
 
         let overwritten = product_repo::find_by_product_code(&conn, "IMP-VALID")
             .unwrap()
@@ -5834,7 +5829,7 @@ pub(crate) mod tests {
         let mut existing = make_import_row("PLU-C4-KEEP", "既存対象外");
         existing.jan_code = Some("2000000000015".to_string());
         existing.plu_target = Some(false);
-        commit_import(&mut conn, vec![existing], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![existing], vec![]).unwrap();
 
         let mut new_default = make_import_row("PLU-C4-NEW", "既定対象");
         new_default.jan_code = Some("2000000000039".to_string());
@@ -5846,7 +5841,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![new_default, overwrite_blank],
             vec!["PLU-C4-KEEP".to_string()],
-            vec![],
         )
         .unwrap();
 
@@ -5880,7 +5874,7 @@ pub(crate) mod tests {
         let mut turn_on = make_import_row("PLU-C5-ON", "対象化");
         turn_on.jan_code = Some(new_jan.to_string());
         turn_on.plu_target = Some(false);
-        commit_import(&mut conn, vec![turn_off, turn_on], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![turn_off, turn_on], vec![]).unwrap();
         conn.execute(
             "UPDATE plu_slots SET scanning_code=?1, status='reserved', reserved_at='2026-08-19T00:00:00' WHERE memory_no=217",
             rusqlite::params![old_jan],
@@ -5900,7 +5894,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![off_update, on_update, explicit_new_off],
             vec!["PLU-C5-OFF".to_string(), "PLU-C5-ON".to_string()],
-            vec![],
         )
         .unwrap();
 
@@ -5935,7 +5928,7 @@ pub(crate) mod tests {
         let (_dir, mut conn) = setup_test_db();
         let mut row = make_import_row("IM-001", "初期在庫あり");
         row.initial_stock = Some(10);
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
 
         let qty: i64 = conn
             .query_row(
@@ -5955,19 +5948,19 @@ pub(crate) mod tests {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let mut row = make_import_row("IM-E3", "初期在庫 4");
         row.initial_stock = Some(4);
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
         let expected = ((4, false, None, None), vec![(4, today, 4)]);
         assert_eq!(copy_and_initial_movements(&conn, "IM-E3"), expected);
 
         // 上書きの行は初期在庫を見ず、在庫も movement も変えない
         let mut row = make_import_row("IM-E3", "上書き");
         row.initial_stock = Some(99);
-        commit_import(&mut conn, vec![row], vec!["IM-E3".to_string()], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec!["IM-E3".to_string()]).unwrap();
         assert_eq!(copy_and_initial_movements(&conn, "IM-E3"), expected);
 
         let mut row = make_import_row("IM-E3-ZERO", "初期在庫 0");
         row.initial_stock = Some(0);
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
         assert_eq!(
             copy_and_initial_movements(&conn, "IM-E3-ZERO"),
             ((0, false, None, None), vec![])
@@ -5988,7 +5981,7 @@ pub(crate) mod tests {
         .unwrap();
 
         let row = make_import_row("AS-001", "棚卸し中追加");
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
 
         let count: i64 = conn
             .query_row(
@@ -6007,7 +6000,7 @@ pub(crate) mod tests {
         // BIZ-01 §4.8: 棚卸しなし → stocktake_item作成なし
         let (_dir, mut conn) = setup_test_db();
         let row = make_import_row("NS-001", "棚卸しなし");
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
 
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM stocktake_items", [], |row| row.get(0))
@@ -6022,7 +6015,7 @@ pub(crate) mod tests {
         // BIZ-01 §4.8: 操作ログ記録
         let (_dir, mut conn) = setup_test_db();
         let row = make_import_row("OL-001", "ログテスト");
-        commit_import(&mut conn, vec![row], vec![], vec![]).unwrap();
+        commit_import(&mut conn, vec![row], vec![]).unwrap();
 
         let op_type: String = conn
             .query_row(
@@ -6040,7 +6033,7 @@ pub(crate) mod tests {
         // REQ-104: 一括インポート — 空配列は created_count=0
         // BIZ-01 §4.8: 空配列
         let (_dir, mut conn) = setup_test_db();
-        let result = commit_import(&mut conn, vec![], vec![], vec![]).unwrap();
+        let result = commit_import(&mut conn, vec![], vec![]).unwrap();
         assert_eq!(result.created_count, 0);
         assert_eq!(result.updated_count, 0);
     }
@@ -6068,7 +6061,7 @@ pub(crate) mod tests {
         good_row.initial_stock = Some(5);
         let long_row = make_import_row(&"A".repeat(101), "長すぎる商品");
 
-        let result = commit_import(&mut conn, vec![good_row, long_row], vec![], vec![]);
+        let result = commit_import(&mut conn, vec![good_row, long_row], vec![]);
 
         assert!(matches!(
             result,
@@ -6115,7 +6108,7 @@ pub(crate) mod tests {
         for (bad_row, expected) in cases {
             let mut good_row = make_import_row("SHAPE-OK", "正しい行");
             good_row.initial_stock = Some(5);
-            let result = commit_import(&mut conn, vec![good_row, bad_row], vec![], vec![]);
+            let result = commit_import(&mut conn, vec![good_row, bad_row], vec![]);
             assert!(
                 matches!(result, Err(BizError::ValidationFailed(ref msg)) if *msg == expected),
                 "{result:?}"
@@ -6128,7 +6121,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![shaped("SHAPE-OWN", Some("4901234567890"))],
             vec!["SHAPE-OWN".to_string()],
-            vec![],
         );
         assert!(
             matches!(result, Err(BizError::ValidationFailed(ref msg)) if *msg == shape_f4("4901234567890")),
@@ -6151,7 +6143,7 @@ pub(crate) mod tests {
         let mut bad_row = make_import_row("RB-002", "不正商品");
         bad_row.department_id = 9999; // 存在しない部門 → FK違反
 
-        let result = commit_import(&mut conn, vec![good_row, bad_row], vec![], vec![]);
+        let result = commit_import(&mut conn, vec![good_row, bad_row], vec![]);
         assert!(result.is_err(), "FK違反でエラーを返すべき");
 
         // RB-001 もロールバックされている
@@ -7640,7 +7632,7 @@ pub(crate) mod tests {
             row.jan_code = Some(jan_code);
             let mut normal = make_import_row("N-9", "正常");
             normal.line_no = 2;
-            let error = commit_import(&mut conn, vec![normal, row], vec![], vec![]).unwrap_err();
+            let error = commit_import(&mut conn, vec![normal, row], vec![]).unwrap_err();
             let BizError::ValidationFailed(text) = error else {
                 panic!("ValidationFailed を期待しました: {error:?}")
             };
@@ -7728,12 +7720,19 @@ pub(crate) mod tests {
             (
                 vec![wire("N-1", old_key.clone(), 1)],
                 "N-1",
-                format!("JANコード {old_key} は {old_key}「商品{old_key}」 の商品コード {tail}"),
+                // 確定に入っていない品のキー・元JAN との重なりは、その品を名指す（上書きを選ばなかった行かもしれない）
+                format!(
+                    "JANコード {old_key} は {old_key}「商品{old_key}」 の商品コード と重なっています。{}",
+                    unselected_row_fix(&format!("{old_key}「商品{old_key}」"))
+                ),
             ),
             (
                 vec![wire(&q_jan, jan(45), 1)],
                 q_jan.as_str(),
-                format!("商品コード {q_jan} は Q-1「商品Q-1」 の元JAN {tail}"),
+                format!(
+                    "商品コード {q_jan} は Q-1「商品Q-1」 の元JAN と重なっています。{}",
+                    unselected_row_fix("Q-1「商品Q-1」")
+                ),
             ),
             (
                 vec![wire(&jan(46), jan(47), 1), wire("N-7", jan(46), 2)],
@@ -7745,7 +7744,7 @@ pub(crate) mod tests {
                 ),
             ),
         ] {
-            let error = commit_import(&mut conn, rows, vec![], vec![]).unwrap_err();
+            let error = commit_import(&mut conn, rows, vec![]).unwrap_err();
             let BizError::ValidationFailed(text) = error else {
                 panic!("ValidationFailed を期待しました: {error:?}")
             };
@@ -7759,13 +7758,8 @@ pub(crate) mod tests {
         assert_eq!(allocation_state(&conn), before, "何も書かない");
 
         // 許す組（先登録品の元JAN キーと仲間の元JAN）の上書きは通る
-        let result = commit_import(
-            &mut conn,
-            allowed,
-            vec![first_key.clone(), partner.clone()],
-            vec![],
-        )
-        .unwrap();
+        let result =
+            commit_import(&mut conn, allowed, vec![first_key.clone(), partner.clone()]).unwrap();
         assert_eq!(result.updated_count, 2);
 
         // 元JAN をキーにした品の元JAN を直す上書きは、本人の旧いレジの枠（キーと同じ番号）では止めない
@@ -7828,8 +7822,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|row| row.import_row.clone())
                 .collect();
-            let result =
-                commit_import(conn, rows, vec![old_jan.clone(), partner.clone()], vec![]).unwrap();
+            let result = commit_import(conn, rows, vec![old_jan.clone(), partner.clone()]).unwrap();
             assert_eq!(result.updated_count, 2);
         };
         overwrite(&mut conn);
@@ -7864,6 +7857,13 @@ pub(crate) mod tests {
     }
 
     const IMPORT_HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード";
+    /// 確定が、上書きの要る相手の品を名指す文（番号の重なり）
+    fn unselected_row_fix(product: &str) -> String {
+        format!(
+            "このCSVに {product}の行があれば、その行の上書きも選んでから確定してください。無ければ、元の資料を確かめて直し、もう一度読み込んでください"
+        )
+    }
+
     const OVERLAP_TAIL: &str = "と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください";
 
     #[test]
@@ -7891,7 +7891,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|row| row.import_row)
             .collect();
-        commit_import(&mut conn, rows, vec![old_jan.clone()], vec![]).unwrap();
+        commit_import(&mut conn, rows, vec![old_jan.clone()]).unwrap();
         let first = stored(&conn, &old_jan);
         assert_eq!(
             (first.jan_code.as_deref(), first.instore_code.as_deref()),
@@ -8022,7 +8022,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![wire("A", &a_code, 2), wire("B", &b_code, 3)],
             vec![],
-            vec![],
         ));
         assert!(
             text.starts_with(&format!(
@@ -8034,12 +8033,104 @@ pub(crate) mod tests {
         assert_eq!(allocation_state(&conn), before, "何も書かない");
     }
 
+    /// 商品コードがレジの枠の番号と重なる行の文（30 §4.3。枠の番号、PLU を書いても残ること、直し方の順）
+    fn register_slot_message(number: &str, memory_no: i64) -> String {
+        format!(
+            "商品コード {number} は レジの PLU の {memory_no} 番の登録 と重なっています。PLU をレジへ書いても、レジの {memory_no} 番のこの登録は残ります。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
+        )
+    }
+
+    /// 登録済みの R-1 の今の元JAN がレジの 217 番に載っていて、同じ CSV が R-1 の元JAN を直す。
+    /// 3 行目は、その番号を商品コードにする新しい行（元JAN は `new_row_jan`）
+    fn csv_correcting_jan_on_register_slot(
+        conn: &DbConnection,
+        on_slot: &str,
+        new_row_jan: &str,
+    ) -> Vec<u8> {
+        seed_jan_product(conn, "R-1", Some(on_slot), false);
+        conn.execute(
+            "UPDATE plu_slots SET status='active', scanning_code=?1 WHERE memory_no=217",
+            [on_slot],
+        )
+        .unwrap();
+        make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("R-1,元JANを直す品,1,500,300,10,{}", jan(142)),
+                &format!("{on_slot},枠の番号がキーの新しい行,1,500,300,10,{new_row_jan}"),
+            ],
+        )
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_key_on_register_slot_passes_when_jan_column_has_the_same_number() {
+        // REQ-104 / 30 §4.3（許す組「キー × レジの枠: 自分の元JAN と同じ番号」）: レジの枠に残る番号を商品コードにする
+        // 新しい行は、JANコードの欄にも同じ番号を入れれば通る（文が示す 1 つ目の直し方）。
+        // 同じ CSV がその番号を元JAN に持つ登録済みの品（R-1）の元JAN を直していても、1 回の取込みで通る
+        let (_dir, mut conn) = setup_test_db();
+        let on_slot = jan(141);
+        let csv = csv_correcting_jan_on_register_slot(&conn, &on_slot, &on_slot);
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert_eq!(import_error_messages(&preview), vec![]);
+        assert!(!preview.has_number_conflict && preview.needs_number_lines.is_empty());
+
+        let result = commit_import(
+            &mut conn,
+            vec![
+                import_row_of(&preview, &on_slot),
+                import_row_of(&preview, "R-1"),
+            ],
+            vec!["R-1".to_string()],
+        )
+        .unwrap();
+        assert_eq!((result.created_count, result.updated_count), (1, 1));
+        assert_eq!(stored(&conn, "R-1").jan_code, Some(jan(142)));
+        assert_eq!(stored(&conn, &on_slot).jan_code, Some(on_slot));
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_key_on_register_slot_stays_conflict_without_same_jan() {
+        // REQ-104 / 30 §4.3（レジの枠はアプリが外さない。33 §16.6）: 上の対照。JANコードの欄が別の番号なら、同じ CSV が
+        // R-1 の元JAN を直していても、枠の番号との重なりで止まる（R-1 の今の元JAN とは当たらない。TD-1274）。
+        // 文は枠の番号と、PLU を書いても残ること・直し方の順を示す
+        let (_dir, mut conn) = setup_test_db();
+        let on_slot = jan(141);
+        let csv = csv_correcting_jan_on_register_slot(&conn, &on_slot, &jan(143));
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![(3, register_slot_message(&on_slot, 217))]
+        );
+        assert!(preview.has_number_conflict);
+
+        // 確定の TX も同じ文で、書く前に止まる
+        let mut wire = make_import_row(&on_slot, "wire の行");
+        wire.jan_code = Some(jan(143));
+        wire.line_no = 3;
+        let before = allocation_state(&conn);
+        let text = commit_refusal(commit_import(
+            &mut conn,
+            vec![wire, import_row_of(&preview, "R-1")],
+            vec!["R-1".to_string()],
+        ));
+        assert_eq!(
+            text,
+            format!(
+                "商品 {on_slot} の行（3 行目）: {}。取込みを止めました（どの行も取り込んでいません）。ファイルを選び直してもう一度読み込んでください",
+                register_slot_message(&on_slot, 217)
+            )
+        );
+        assert_eq!(allocation_state(&conn), before, "何も書かない");
+    }
+
     #[test]
     #[serial]
     fn test_allocation_req104_import_new_row_key_equal_to_register_slot_is_rejected() {
         // REQ-104 / 30 §4.3（既知の占有〈external を含む〉。許す組「本人の旧い枠」は同じキーの品の上書きだけ）:
-        // 新しい行の商品コードが、レジの枠にある番号（本人の元JAN ではない）と同じなら、preview は行・枠を示し、
-        // 確定の TX も同じ文で止める
+        // 新しい行の商品コードが、レジの枠にある番号（本人の元JAN ではない）と同じなら、preview は行・枠の番号と、
+        // PLU をレジへ書いても枠が残ること・直し方の順を示し、確定の TX も同じ文で止める
         let (_dir, mut conn) = setup_test_db();
         let (key, actual) = (jan(66), jan(67));
         conn.execute(
@@ -8047,7 +8138,7 @@ pub(crate) mod tests {
             [&key],
         )
         .unwrap();
-        let row_message = format!("商品コード {key} は レジの PLU の 217 番の登録 {OVERLAP_TAIL}");
+        let row_message = register_slot_message(&key, 217);
         let csv = make_csv(
             IMPORT_HEADER,
             &[&format!(
@@ -8063,7 +8154,7 @@ pub(crate) mod tests {
         let mut wire = make_import_row(&key, "wire の行");
         wire.jan_code = Some(actual.clone());
         let before = allocation_state(&conn);
-        let text = commit_refusal(commit_import(&mut conn, vec![wire], vec![], vec![]));
+        let text = commit_refusal(commit_import(&mut conn, vec![wire], vec![]));
         assert!(
             text.starts_with(&format!(
                 "商品 {key} の行（1 行目）: {row_message}。取込みを止めました"
@@ -8150,7 +8241,8 @@ pub(crate) mod tests {
         // REQ-104 / 30 §4.8（CSV に載らない既存品と同じ元JAN になる行）・§4.9 手順 1・§4.3 元JAN訂正:
         // 登録済みの品 P の元JAN を、CSV に載らない登録済みの品 R と同じ元JAN へ上書きする行は、相手の品名と
         // 「その行も CSV に入れて準備からやり直す」を示す行 error（番号の無い共有の元JAN を作らない）。
-        // 修正の画面では元JAN を直せないので「商品登録の画面から」とは書かない。確定の TX も同じ文で止める
+        // 修正の画面では元JAN を直せないので「商品登録の画面から」とは書かない。確定の TX は、確定に入っていない相手の品を
+        // 名指し（上書きを選ばなかった行かもしれない）、その行が無いときの直し方に同じ文を添える
         let (_dir, mut conn) = setup_test_db();
         let (j1, j2) = (jan(81), jan(82));
         seed_jan_product(&conn, "P-1", Some(&j1), false);
@@ -8170,13 +8262,10 @@ pub(crate) mod tests {
             &mut conn,
             vec![wire],
             vec!["P-1".to_string()],
-            vec![],
         ));
-        assert!(
-            text.starts_with(&format!(
-                "商品 P-1 の行（1 行目）: {row_message}。取込みを止めました"
-            )),
-            "{text}"
+        assert_eq!(
+            text,
+            "商品 P-1 の行（1 行目）: 同じ元JANの商品 R-1「商品R-1」の行も一緒に取り込む必要があります。このCSVに R-1「商品R-1」の行があれば、その行の上書きも選んでから確定してください。無ければ、その商品の行もこのCSVに入れて、番号入りCSVの準備からやり直してください。取込みを止めました（どの行も取り込んでいません）"
         );
         assert_eq!(stored(&conn, "P-1").jan_code.as_deref(), Some(j1.as_str()));
 
@@ -8246,34 +8335,20 @@ pub(crate) mod tests {
         assert_eq!(import_error_messages(&preview), vec![]);
         assert!(preview.needs_number_lines.is_empty());
 
-        // 直す行（R-1）の上書きを選ばない確定は、書く前に止まり、上書きの要る行を行番号と品で名指す。
-        // 画面に残って選び直せるので、ファイルの選び直しは求めない
+        // 直す行（R-1）の上書きを選ばない確定は、書く前に止まり、上書きの要る相手を品（キーと品名）で名指す。
+        // 確定は選ばなかった行を受け取らないので行番号は示さない。画面に残って選び直せるので、ファイルの選び直しは求めない
         let before = allocation_state(&conn);
         let text = commit_refusal(commit_import(
             &mut conn,
             vec![import_row_of(&preview, &now_jan)],
             vec![],
-            vec![import_row_of(&preview, "R-1")],
         ));
         assert_eq!(
             text,
             format!(
-                "商品 {now_jan} の行（3 行目）: 商品コード {now_jan} は R-1「商品R-1」 の元JAN と重なっています。2 行目がこの商品の元JAN を直すと重なりは無くなりますが、2 行目（R-1「商品R-1」）の上書きを選んでいません。2 行目の上書きも選んでから確定してください。取込みを止めました（どの行も取り込んでいません）"
+                "商品 {now_jan} の行（3 行目）: 商品コード {now_jan} は R-1「商品R-1」 の元JAN と重なっています。{}。取込みを止めました（どの行も取り込んでいません）",
+                unselected_row_fix("R-1「商品R-1」")
             )
-        );
-        assert_eq!(allocation_state(&conn), before, "何も書かない");
-        // 選ばなかった行を受け取らない確定（その品の行が CSV に無い）は、相手を示す文のまま
-        let text = commit_refusal(commit_import(
-            &mut conn,
-            vec![import_row_of(&preview, &now_jan)],
-            vec![],
-            vec![],
-        ));
-        assert!(
-            text.starts_with(&format!(
-                "商品 {now_jan} の行（3 行目）: 商品コード {now_jan} は R-1「商品R-1」 の元JAN {OVERLAP_TAIL}。取込みを止めました"
-            )),
-            "{text}"
         );
         assert_eq!(allocation_state(&conn), before, "何も書かない");
 
@@ -8286,7 +8361,6 @@ pub(crate) mod tests {
                 import_row_of(&preview, "R-2"),
             ],
             vec!["R-1".to_string(), "R-2".to_string()],
-            vec![],
         )
         .unwrap();
         assert_eq!((result.created_count, result.updated_count), (2, 2));
@@ -8347,7 +8421,6 @@ pub(crate) mod tests {
                 wire(&kept, jan(101), 5),
             ],
             vec!["R-1".to_string(), "S-1".to_string()],
-            vec![],
         ));
         assert!(
             text.starts_with(&format!(
@@ -8392,7 +8465,6 @@ pub(crate) mod tests {
                 .map(|key| import_row_of(&preview, key))
                 .collect(),
             keys.iter().map(|key| key.to_string()).collect(),
-            vec![],
         )
         .unwrap();
         assert_eq!((result.created_count, result.updated_count), (0, 4));
@@ -8606,13 +8678,13 @@ pub(crate) mod tests {
         assert_eq!(preview.valid_rows.len(), 2);
         seed_jan_product(&conn, "Y-LINK", Some(&jx), true);
         let before = product_count(&conn);
-        let error = commit_import(&mut conn, preview.valid_rows, vec![], vec![]).unwrap_err();
+        let error = commit_import(&mut conn, preview.valid_rows, vec![]).unwrap_err();
         let BizError::ValidationFailed(text) = error else {
             panic!("ValidationFailed を期待しました: {error:?}")
         };
         assert_eq!(
             text,
-            "商品 X-1 の行（3 行目）: 同じ元JANの商品「商品Y-LINK」がこのCSVにありません。この色は商品登録の画面から足してください（そこなら両方に番号が付きます）。取込みを止めました（どの行も取り込んでいません）。ファイルを選び直してもう一度読み込んでください"
+            "商品 X-1 の行（3 行目）: 同じ元JANの商品 Y-LINK「商品Y-LINK」の行も一緒に取り込む必要があります。このCSVに Y-LINK「商品Y-LINK」の行があれば、その行の上書きも選んでから確定してください。無ければ、この色は商品登録の画面から足してください（そこなら両方に番号が付きます）。取込みを止めました（どの行も取り込んでいません）"
         );
         assert_eq!(product_count(&conn), before);
 
@@ -8628,7 +8700,6 @@ pub(crate) mod tests {
             &mut conn,
             vec![p1, p2],
             vec!["P-1".to_string(), "P-2".to_string()],
-            vec![],
         )
         .unwrap_err();
         assert!(
@@ -8797,8 +8868,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|row| row.import_row)
             .collect();
-        let error =
-            commit_import(&mut conn, rows, vec!["G-LATER".to_string()], vec![]).unwrap_err();
+        let error = commit_import(&mut conn, rows, vec!["G-LATER".to_string()]).unwrap_err();
         assert!(
             matches!(&error, BizError::ValidationFailed(text)
                 if text.starts_with(&format!("商品 G-LATER の行: {RECOUNT_REQUIRED}。"))),

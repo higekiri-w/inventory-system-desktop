@@ -18,7 +18,7 @@
 
 **関数要求**: UI-01c は frontend page / reducer / component 群として、商品マスタ CSV の file bytes を generated CMD へ渡し、preview 結果を表示し、利用者が選んだ import target だけを commit する。
 
-**シグネチャ**: frontend の境界は §60.4の準備、`commands.previewImport(fileBytes)` と `commands.commitImport(validRows, overwriteCodes, skippedRows)` である（proposed・未実装、D-122: JAN の別名の runtime の lane で `commands.commitImport(validRows, overwriteCodes, skippedRows, oldJanAliases)` になる。UI-01c-D17）。React component の詳細 props は §60.2 で定義し、Rust command / DTO の詳細は §60.4 で定義する。
+**シグネチャ**: frontend の境界は §60.4の準備、`commands.previewImport(fileBytes)` と `commands.commitImport(validRows, overwriteCodes)` である（proposed・未実装、D-122: JAN の別名の runtime の lane で `commands.commitImport(validRows, overwriteCodes, oldJanAliases)` になる。UI-01c-D17）。React component の詳細 props は §60.2 で定義し、Rust command / DTO の詳細は §60.4 で定義する。
 
 **処理ステップ**: 画面全体の状態遷移は §60.3、利用者操作と表示分岐は §60.5、エラー復旧は §60.6 に定義する。
 
@@ -93,9 +93,6 @@ validRows = [
     .map(row => row.import_row)
 ]
 overwriteCodes = Array.from(overwriteCodeSet)
-skippedRows = preview.duplicate_rows
-  .filter(row => !overwriteCodeSet.has(row.import_row.product_code))
-  .map(row => row.import_row)        // 取り込まない行。確定を止める文がその行を名指すために渡す（30 §4.9 手順 1）
 oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §4.9.2 と同じ 1 式。配列化の前の Set で filter する）
   .filter(row => row.old_jan_question !== null
     && overwriteCodeSet.has(row.import_row.product_code)
@@ -116,7 +113,7 @@ UI-01c 実装 PR では以下を generated binding に出す。
 | `commands.previewPreparedInstoreCsv(fileName)` | 40 §5.4 | 選んだ写しの読取り専用 preview |
 | `commands.exportPreparedInstoreCsv(fileName, destinationPath)` | 40 §5.4 | 選んだ写しを、選んだ保存先へ同じ内容で書き出す |
 | `commands.previewImport(fileBytes)` | 40 §5.4 | file bytes を preview し、行分類を表示 |
-| `commands.commitImport(validRows, overwriteCodes, skippedRows)` | 40 §5.4 | 新規行 + 上書き選択済み重複行を commit。`skippedRows` は上書きを選ばなかった重複行（`duplicate_rows` のうち `overwriteCodes` に無い行の `import_row`）で、取り込まず、確定を止める文がその行を名指すために渡す（30 §4.9 手順 1）。（proposed・未実装、D-122）次の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
+| `commands.commitImport(validRows, overwriteCodes)` | 40 §5.4 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
 | `ImportRow` | Rust type は既存、`specta::Type` 未対応 | commit payload、preview table |
 | `ImportErrorRow` | Rust type は既存、`specta::Type` 未対応 | error table |
 | `ImportDuplicateRow` | Rust type は既存、`specta::Type` 未対応 | duplicate table、overwrite 選択。（proposed・未実装、D-122）`old_jan_question: string \| null` で前の JAN の問いを出す行を示す（UI-01c-D17） |
@@ -141,7 +138,7 @@ UI-01c 実装 PR では以下を generated binding に出す。
 
 ## 60.6 Error / Recovery
 
-番号衝突・付替えは処理を止め、行・相手・欄を表示する。元資料の訂正後再検査し、本物の重複なら割当を動かさずownerへ知らせる。同じCSVで元JANを直す登録済みの品の今の元JANは、相手にしない（確定の後の値で見る。CSVを分けずに1回で取り込める。30 §4.3、TD-1274）。直す行が行エラーのときは取り込まれないので、今の元JANを使う行を番号衝突として出し、直す行の行番号と「その行のエラーを直して読み込み直す」を示す。直す行（同じ元JANの色の追加では相手の行）の上書きを選ばずに確定したときは、確定を止める文が上書きの要る行を行番号と品で名指す。「戻る」で preview と上書きの選択に戻り、その行の上書きを選んで確定し直せる。
+番号衝突・付替えは処理を止め、行・相手・欄を表示する。元資料の訂正後再検査し、本物の重複なら割当を動かさずownerへ知らせる。同じCSVで元JANを直す登録済みの品の今の元JANは、相手にしない（確定の後の値で見る。CSVを分けずに1回で取り込める。30 §4.3、TD-1274）。直す行が行エラーのときは取り込まれないので、今の元JANを使う行を番号衝突として出し、直す行の行番号と「その行のエラーを直して読み込み直す」を示す。直す行（同じ元JANの色の追加では相手の行）の上書きを選ばずに確定したときは、確定を止める文が上書きの要る相手を品（キーと品名）で名指す。「戻る」で preview と上書きの選択に戻り、その行の上書きを選んで確定し直せる。新しい行の商品コードがレジの枠の番号と重なるときは、枠の番号と、PLUをレジへ書いても残ること・直し方の順を表示する（30 §4.3）。
 
 - ファイル空: CMD validation error を Alert に表示し、ファイル選択へ戻れる。
 - 文字コード判別不能 / 必須列不足: file-level error として Alert に表示し、別ファイルを選べる。

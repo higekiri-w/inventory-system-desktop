@@ -80,9 +80,8 @@ export const commands = {
 	 *  プレビュー済みの一括インポートを確定する
 	 *
 	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
-	 *  skipped_rows（上書きを選ばなかった重複行）は書かず、確定を止める文でその行を名指すためだけに使う（30 §4.9）
 	 */
-	commitImport: (validRows: ImportRow[], overwriteCodes: string[], skippedRows: ImportRow[]) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes, skippedRows })),
+	commitImport: (validRows: ImportRow[], overwriteCodes: string[]) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes })),
 	/**
 	 *  入庫記録を作成する
 	 *
