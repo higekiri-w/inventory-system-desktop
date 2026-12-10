@@ -304,6 +304,93 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_migrate_v20_req903_restore_route_inspects_restores_and_reopens_with_same_rows() {
+        // REQ-903 / REQ-901 / 22 §30、71 §71.7（Test Plan migrate_v20: 控えの検査 → 復元 → 再オープン）:
+        // 同じ内容の v20 を控えとして戻しても、版は 21、写した全行が一致し、FK 違反は 0 件。
+        // 失敗の注入では元の DB へ戻り、控えは検査の前と同じ bytes のまま
+        use crate::mnt::backup::{inspect_backup, restore_backup, RestoreError};
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("v20-backup.db");
+        write_synthetic_v20(&backup);
+        let backup_bytes = std::fs::read(&backup).unwrap();
+        // 期待: 同じ内容の v20（控えの写し。作成の時刻まで同じ）を通常起動で移した行。
+        // 復元の 6a が変える表は下で別に確かめる
+        let twin = dir.path().join("v20-twin.db");
+        std::fs::copy(&backup, &twin).unwrap();
+        let twin = Connection::open(&twin).unwrap();
+        migrate(&twin).unwrap();
+        // 6a が書く表（PLU の未反映・設定・復元の操作ログ）を除いた全表と、商品の PLU の未反映の外の列
+        let rows = |conn: &Connection| {
+            let tables: Vec<_> = table_dumps(conn)
+                .into_iter()
+                .filter(|(name, _)| {
+                    !["products", "app_settings", "operation_logs"].contains(&name.as_str())
+                })
+                .collect();
+            let products = dump(
+                conn,
+                "SELECT product_code, jan_code, name, department_id, selling_price, cost_price_centi,
+                        stock_quantity, pos_stock_sync, plu_target, is_discontinued, instore_code
+                 FROM products ORDER BY product_code",
+            );
+            (tables, products)
+        };
+        let expected = rows(&twin);
+
+        inspect_backup(&backup).unwrap();
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            backup_bytes,
+            "検査は控えを変えない"
+        );
+
+        // 失敗の注入: 復元の中の移行の確かめが失敗 → 元の DB へ戻った結果を返し、控えは同じ bytes
+        let db_path = dir.path().join("current.db");
+        let current = crate::db::init_database(db_path.to_str().unwrap()).unwrap();
+        let guard = fail_verification();
+        let failed = restore_backup(current, &backup, &db_path);
+        drop(guard);
+        assert!(
+            matches!(failed, Err(RestoreError::Recovered(_))),
+            "{:?}",
+            failed.err()
+        );
+        assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
+        let current = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+        assert_eq!(version(&current), INSTORE_CODE_VERSION);
+        assert!(
+            dump(&current, "SELECT product_code FROM products").is_empty(),
+            "元の DB のまま"
+        );
+
+        // 成功: 版 21・全行一致・FK 違反 0 件。6a は対象の商品を未反映にし、欠落品の一覧を空の配列で置く
+        let (restored, result) = restore_backup(current, &backup, &db_path).unwrap();
+        assert_eq!(version(&restored), INSTORE_CODE_VERSION);
+        assert_eq!(rows(&restored), expected);
+        assert!(dump(&restored, "SELECT * FROM pragma_foreign_key_check").is_empty());
+        assert!(dump(
+            &restored,
+            "SELECT product_code FROM products WHERE plu_target = 1 AND plu_dirty = 0"
+        )
+        .is_empty());
+        assert!(!result.used_backup_allocation && result.missing_products.is_empty());
+        assert_eq!(
+            dump(
+                &restored,
+                "SELECT value FROM app_settings WHERE key = 'restore_missing_products'"
+            ),
+            [vec![rusqlite::types::Value::Text("[]".to_string())]]
+        );
+        assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
+
+        // 再オープン
+        drop(restored);
+        let reopened = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+        assert_eq!(version(&reopened), INSTORE_CODE_VERSION);
+        assert_eq!(rows(&reopened), expected);
+    }
+
+    #[test]
     fn test_migrate_v20_req903_verification_failure_rolls_back_whole_migration() {
         // REQ-903 / 22 §30 / MNT-03-D1（AC: 失敗注入時は移行前の版と全行が一致）
         let dir = tempfile::tempdir().unwrap();
