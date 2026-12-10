@@ -3,7 +3,7 @@
 //! 30-biz-product-service.md §4 に基づく実装。
 //! IO層の関数を組み合わせ、トランザクション制御付きの業務ロジックを提供する。
 
-use crate::db::instore_code_repo::{self, NumberHolder};
+use crate::db::instore_code_repo::{self, NumberHolder, NumberUse};
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{
@@ -213,28 +213,54 @@ fn create_fingerprint(req: &ProductCreateRequest) -> String {
     )
 }
 
-/// 番号の衝突を、欄と相手を名指して拒む文にする（30 §4.3）
-fn number_conflict_error(
+/// フォームの登録が作った番号の一致を、欄と相手を名指して拒む文にする（30 §4.3）。
+/// 相手の語は書く前の DB で引くので、TX を戻した後に呼ぶ。入力した欄に写せない一致は、番号と両方の使い方を示す
+fn create_number_error(
     conn: &DbConnection,
-    field: &str,
-    label: &str,
-    number: &str,
-    occupant: &NumberOccupant,
+    violation: &instore_code::NumberViolation,
+    product_code: &str,
+    jan: Option<&str>,
 ) -> Result<BizError, BizError> {
-    Ok(BizError::ValidationFailedAt {
-        message: format!(
-            "この{label}（{number}）は、{} と同じ番号のため登録できません。元の資料の番号を確かめてください。実際に同じ番号が付いているなら、開発の担当へ連絡してください",
-            instore_code::describe_occupant(conn, occupant)?
-        ),
-        field: field.to_string(),
-    })
+    let own = |held: &NumberUse| match held {
+        NumberUse::Jan(key) if key == product_code => Some(("jan_code", "元JAN")),
+        // 単独品のキーは入力した元JAN
+        NumberUse::Key(key) if key == product_code && jan == Some(product_code) => {
+            Some(("jan_code", "元JAN"))
+        }
+        NumberUse::Instore(key) | NumberUse::Reserved(key) if key == product_code => {
+            Some(("instore_code", "店内コード"))
+        }
+        _ => None,
+    };
+    let (a, b) = (&violation.a, &violation.b);
+    let Some(((field, label), other)) = own(a).map(|own| (own, b)).or(own(b).map(|own| (own, a)))
+    else {
+        return Ok(BizError::ValidationFailed(instore_code::violation_message(
+            conn, violation,
+        )?));
+    };
+    Ok(number_conflict_error(
+        field,
+        label,
+        &violation.number,
+        &instore_code::describe_use(conn, other)?,
+    ))
 }
 
-/// 復元後の再登録の組を照合する（30 §4.2 手順 3）。新しい番号を振らず、採番位置も進めない
+fn number_conflict_error(field: &str, label: &str, number: &str, other: &str) -> BizError {
+    BizError::ValidationFailedAt {
+        message: format!(
+            "この{label}（{number}）は、{other} と同じ番号のため登録できません。元の資料の番号を確かめてください。実際に同じ番号が付いているなら、開発の担当へ連絡してください"
+        ),
+        field: field.to_string(),
+    }
+}
+
+/// 復元後の再登録の組を照合する（30 §4.2 手順 3）。新しい番号を振らず、採番位置も進めない。
+/// 予約の番号と入力した元JAN の重なりは、通常の登録と同じ関門が書いた後の状態で見る（30 §4.3）
 fn check_reregister_target(
     conn: &DbConnection,
     target: &ProductReregisterTarget,
-    jan: Option<&str>,
 ) -> Result<(), BizError> {
     if product_repo::find_by_product_code(conn, &target.product_code)?.is_some() {
         return Err(BizError::ValidationFailed(format!(
@@ -248,27 +274,6 @@ fn check_reregister_target(
         return Err(BizError::ValidationFailed(
             MSG_REREGISTER_NO_RESERVATION.to_string(),
         ));
-    }
-    // 予約の番号と、入力した元JAN を、通常の登録と同じ照合に通す（30 §4.3）
-    for (field, label, role, number) in [
-        (
-            "instore_code",
-            "店内コード",
-            NumberRole::Instore,
-            Some(target.instore_code.as_str()),
-        ),
-        ("jan_code", "元JAN", NumberRole::Jan, jan),
-    ] {
-        let Some(number) = number else { continue };
-        let claim = NumberClaim {
-            number,
-            role,
-            owner: &target.product_code,
-            jan,
-        };
-        if let Some(occupant) = instore_code::find_conflicts(conn, &claim, None)?.first() {
-            return Err(number_conflict_error(conn, field, label, number, occupant)?);
-        }
     }
     Ok(())
 }
@@ -319,12 +324,15 @@ pub fn create_product(
     // 1. バリデーション（読み取りのみ）
     validate_create_request(&req, &tx)?;
 
+    // 番号の占有の関門（30 §4.3）: 書く前の状態を読み、商品を書いた後の状態と比べる
+    let numbers_before = instore_code::read_number_uses(&tx)?;
+
     // 3. 不変キーと店内コードの決定（30 §4.2 手順 3、§4.3）
     let jan = req.jan_code.as_deref();
     let mut warnings = Vec::new();
     let mut reassigned_product_codes = Vec::new();
     let (product_code, new_instore_code) = if let Some(target) = &req.reregister {
-        check_reregister_target(&tx, target, jan)?;
+        check_reregister_target(&tx, target)?;
         (
             target.product_code.clone(),
             Some(target.instore_code.clone()),
@@ -360,19 +368,6 @@ pub fn create_product(
                     })
                     .collect(),
             });
-        }
-        // 後から来た元JAN が、ほかの品の店内コード・予約・不変キーと同じ番号なら相手を名指して止める
-        // （新しい品なので、本人として許す既存の行は無い）
-        let claim = NumberClaim {
-            number: jan,
-            role: NumberRole::Jan,
-            owner: "",
-            jan: Some(jan),
-        };
-        if let Some(occupant) = instore_code::find_conflicts(&tx, &claim, None)?.first() {
-            return Err(number_conflict_error(
-                &tx, "jan_code", "元JAN", jan, occupant,
-            )?);
         }
         if candidates.is_empty() {
             // 通常の新規の単独品は元JAN を不変キーにし、店内コードは持たない
@@ -442,10 +437,26 @@ pub fn create_product(
 
     match product_repo::insert_product(&tx, &new_product) {
         Ok(()) => {}
+        // 単独品のキーは入力した元JAN。ほかの品の商品コードと同じ番号なら、欄と相手を名指して止める
+        Err(DbError::DuplicateKey(_)) if jan == Some(product_code.as_str()) => {
+            return Err(number_conflict_error(
+                "jan_code",
+                "元JAN",
+                &product_code,
+                &instore_code::describe_use(&tx, &NumberUse::Key(product_code.clone()))?,
+            ));
+        }
         Err(DbError::DuplicateKey(_)) => {
             return Err(BizError::DuplicateProductCode(product_code));
         }
         Err(e) => return Err(BizError::DatabaseError(e)),
+    }
+    // 番号を変える書込みはここまで。新しい一致があれば、何も残さずに欄と相手を名指して止める
+    let numbers_after = instore_code::read_number_uses(&tx)?;
+    if let Some(violation) = instore_code::new_violations(&numbers_before, &numbers_after).first() {
+        tx.rollback()
+            .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+        return Err(create_number_error(conn, violation, &product_code, jan)?);
     }
 
     #[cfg(test)]
