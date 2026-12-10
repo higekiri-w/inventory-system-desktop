@@ -10,6 +10,14 @@ use super::{DbConnection, DbError};
 pub(crate) const MAX_GROUP_NO: i64 = 99_999;
 pub(crate) const MAX_BRANCH_NO: i64 = 999;
 
+/// 発番待ちの印と基準回数の key（`app_settings`。71 §71.7 手順 6a の 5、33 §16.3）
+pub(crate) const ISSUE_WAIT_KEY: &str = "instore_issue_wait";
+pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
+/// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
+pub(crate) const RESTORE_MISSING_PRODUCTS_KEY: &str = "restore_missing_products";
+/// PLU の書出し識別値（22 §30。復元で消す）
+pub(crate) const PLU_EXPORT_ID_KEY: &str = "plu_export_id";
+
 /// 予約の 1 行（組・発行先の不変キー・発行済み 13 桁）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reservation {
@@ -278,6 +286,173 @@ pub(crate) fn insert_create_request(
             (idempotency_key, request_fingerprint, result_json, created_at)
          VALUES (?1, ?2, ?3, ?4)",
         params![idempotency_key, request_fingerprint, result_json, now],
+    )?;
+    Ok(())
+}
+
+/// 採番表の一式（店の次の仲間番号・各仲間の次の枝番・予約の全行〈廃番・事前予約を含む〉。71 §71.7 手順 2a・6a）
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AllocationTables {
+    next_group_no: i64,
+    /// （仲間、次の枝番）
+    groups: Vec<(i64, i64)>,
+    /// `instore_code_reservations` の全列（列の順のまま）
+    reservations: Vec<Vec<rusqlite::types::Value>>,
+}
+
+impl AllocationTables {
+    /// `other` の予約を 1 件も落とさず、次の値も `other` より前へ戻さないか（71 §71.7 手順 6a の 5）
+    pub(crate) fn covers(&self, other: &AllocationTables) -> bool {
+        // 予約は（仲間、枝番、不変キー、店内コード）で比べる（CSV の出所・作成日時は割当ではない）
+        let identity = |row: &Vec<rusqlite::types::Value>| row[..4].to_vec();
+        let mine: Vec<_> = self.reservations.iter().map(identity).collect();
+        self.next_group_no >= other.next_group_no
+            && other
+                .reservations
+                .iter()
+                .all(|row| mine.contains(&identity(row)))
+            && other.groups.iter().all(|(group_no, next_branch_no)| {
+                self.groups
+                    .iter()
+                    .any(|(mine, next)| mine == group_no && next >= next_branch_no)
+            })
+    }
+}
+
+fn all_rows(conn: &DbConnection, sql: &str) -> Result<Vec<Vec<rusqlite::types::Value>>, DbError> {
+    let mut stmt = conn.prepare(sql)?;
+    let columns = stmt.column_count();
+    let rows = stmt
+        .query_map([], |row| (0..columns).map(|index| row.get(index)).collect())?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 採番表の一式を読む
+pub(crate) fn read_allocation(conn: &DbConnection) -> Result<AllocationTables, DbError> {
+    let mut stmt =
+        conn.prepare("SELECT group_no, next_branch_no FROM instore_code_groups ORDER BY group_no")?;
+    let groups = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AllocationTables {
+        next_group_no: next_group_no(conn)?,
+        groups,
+        reservations: all_rows(
+            conn,
+            "SELECT group_no, branch_no, product_code, instore_code, csv_content_hash, csv_line_no, created_at
+             FROM instore_code_reservations ORDER BY group_no, branch_no",
+        )?,
+    })
+}
+
+/// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）
+pub(crate) fn replace_allocation(
+    conn: &DbConnection,
+    tables: &AllocationTables,
+) -> Result<(), DbError> {
+    conn.execute("DELETE FROM instore_code_reservations", [])?;
+    conn.execute("DELETE FROM instore_code_groups", [])?;
+    conn.execute(
+        "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
+        params![tables.next_group_no],
+    )?;
+    for (group_no, next_branch_no) in &tables.groups {
+        conn.execute(
+            "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, ?2)",
+            params![group_no, next_branch_no],
+        )?;
+    }
+    for row in &tables.reservations {
+        conn.execute(
+            "INSERT INTO instore_code_reservations
+                (group_no, branch_no, product_code, instore_code, csv_content_hash, csv_line_no, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params_from_iter(row),
+        )?;
+    }
+    Ok(())
+}
+
+/// 予約の全行（発行先の不変キーと店内コード）
+pub(crate) fn list_reservations(conn: &DbConnection) -> Result<Vec<Reservation>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT group_no, branch_no, product_code, instore_code
+         FROM instore_code_reservations ORDER BY group_no, branch_no",
+    )?;
+    let rows = stmt
+        .query_map([], row_to_reservation)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 店内コードの付いた商品（不変キー・店内コード・品名・元JAN。71 §71.7 手順 2a）
+pub(crate) fn list_instore_products(
+    conn: &DbConnection,
+) -> Result<Vec<(String, String, String, Option<String>)>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT product_code, instore_code, name, jan_code FROM products
+         WHERE instore_code IS NOT NULL ORDER BY product_code",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 商品があるか
+pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM products WHERE product_code = ?1)",
+        params![product_code],
+        |row| row.get(0),
+    )?)
+}
+
+/// 予約の発行先の商品の番号が空なら、予約の番号を戻す（71 §71.7 手順 6a の 6）。
+/// 番号を別の商品が持つ（不一致）ときは書かない
+pub(crate) fn restore_empty_instore_code(
+    conn: &DbConnection,
+    reservation: &Reservation,
+) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE products SET instore_code = ?2
+         WHERE product_code = ?1 AND instore_code IS NULL
+           AND NOT EXISTS (SELECT 1 FROM products WHERE instore_code = ?2)",
+        params![reservation.product_code, reservation.instore_code],
+    )?;
+    Ok(())
+}
+
+/// 店内コードを今持っている商品の不変キー
+pub(crate) fn find_product_code_by_instore_code(
+    conn: &DbConnection,
+    instore_code: &str,
+) -> Result<Option<String>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT product_code FROM products WHERE instore_code = ?1",
+            params![instore_code],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// 復元の後の再開（33 §16.3）: 各仲間の次の枝番と店の次の仲間番号を進める（上限で止める。使い切りは発番の側が拒む）
+pub(crate) fn skip_after_restore(
+    conn: &DbConnection,
+    branch_skip: i64,
+    group_skip: i64,
+) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE instore_code_groups SET next_branch_no = MIN(next_branch_no + ?1, ?2)",
+        params![branch_skip, MAX_BRANCH_NO + 1],
+    )?;
+    conn.execute(
+        "UPDATE instore_code_sequence SET next_group_no = MIN(next_group_no + ?1, ?2) WHERE id = 1",
+        params![group_skip, MAX_GROUP_NO + 1],
     )?;
     Ok(())
 }

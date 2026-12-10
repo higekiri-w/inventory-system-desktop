@@ -2526,7 +2526,7 @@ pub(super) mod tests {
         .unwrap();
     }
 
-    fn default_create_request() -> ProductCreateRequest {
+    pub(crate) fn default_create_request() -> ProductCreateRequest {
         ProductCreateRequest {
             jan_code: None,
             name: "テスト商品".to_string(),
@@ -7323,7 +7323,8 @@ pub(super) mod tests {
         let (_dir, mut conn) = setup_test_db();
         let j = jan(35);
         seed_jan_product(&conn, &j, Some(&j), false);
-        system_repo::upsert_setting(&conn, instore_code::ISSUE_WAIT_KEY, "1").unwrap();
+        system_repo::upsert_setting(&conn, crate::db::instore_code_repo::ISSUE_WAIT_KEY, "1")
+            .unwrap();
         let before = allocation_state(&conn);
         for request in [
             default_create_request(),
@@ -7353,7 +7354,8 @@ pub(super) mod tests {
         let code = lost.product_code.clone();
         conn.execute("DELETE FROM products WHERE product_code = ?1", [&code])
             .unwrap();
-        system_repo::upsert_setting(&conn, instore_code::ISSUE_WAIT_KEY, "1").unwrap();
+        system_repo::upsert_setting(&conn, crate::db::instore_code_repo::ISSUE_WAIT_KEY, "1")
+            .unwrap();
         let reregister = |product_code: &str, instore_code: &str| ProductCreateRequest {
             name: "登録し直す品".to_string(),
             reregister: Some(ProductReregisterTarget {

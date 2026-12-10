@@ -18,7 +18,7 @@ use crate::io::plu_formatter::{self, PluExportRow, PluFileOutput};
 use crate::io::z004_parser;
 use sha2::{Digest, Sha256};
 
-use super::BizError;
+use super::{instore_code, BizError};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 // ---------------------------------------------------------------------------
@@ -204,6 +204,28 @@ pub fn refresh_plu_register_snapshot_from_sd(
             Some(previous) => Some(previous),
         },
     };
+    // 発番待ち（33 §16.3）: 基準がまだ無ければ、この読取りの N を基準に覚える（ここまで来た N は下の表の最初の 2 行。
+    // PLU の待つ印の有無に依らない）。基準を決めた読取りでは解かず、基準より後の締めの全枠照合と同じ TX で解く
+    let release_issue_wait =
+        if system_repo::has_setting(conn, crate::db::instore_code_repo::ISSUE_WAIT_KEY)? {
+            match system_repo::get_setting(conn, crate::db::instore_code_repo::ISSUE_BASELINE_KEY)?
+            {
+                None => {
+                    system_repo::upsert_setting(
+                        conn,
+                        crate::db::instore_code_repo::ISSUE_BASELINE_KEY,
+                        &settlement_no.to_string(),
+                    )?;
+                    false
+                }
+                // 読めない基準では解かない（待ちを保つ）
+                Some(baseline) => {
+                    parse_settlement_no(&baseline).is_some_and(|baseline| settlement_no > baseline)
+                }
+            }
+        } else {
+            false
+        };
     if system_repo::has_setting(conn, SNAPSHOT_WAIT_NEXT_CLOSE_KEY)? {
         // 待つ印（新しい PC に戻した後。D-176 (2)）: 戻した後に最初に読んだ SD の締めは、前の PC が
         // レジへ入れた枠より前かもしれないので照合に使わず、精算回数だけを覚える。次の締めの SD から照合する
@@ -229,7 +251,7 @@ pub fn refresh_plu_register_snapshot_from_sd(
             None => PluRegisterSnapshotRefresh::Unchanged,
         });
     }
-    import_plu_register_snapshot(conn, bytes, settlement_no)?;
+    import_plu_register_snapshot(conn, bytes, settlement_no, release_issue_wait)?;
     Ok(PluRegisterSnapshotRefresh::Refreshed(settlement))
 }
 
@@ -238,9 +260,14 @@ fn import_plu_register_snapshot(
     conn: &mut DbConnection,
     raw_bytes: &[u8],
     settlement_no: i64,
+    release_issue_wait: bool,
 ) -> Result<(), BizError> {
     let observed = z004_parser::parse_plu_register_snapshot(raw_bytes)
         .map_err(|error| BizError::ImportError(error.to_string()))?;
+    let observed_codes: Vec<String> = observed
+        .iter()
+        .filter_map(|slot| slot.raw_code.clone())
+        .collect();
     let snapshot_at = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let tx = conn.transaction().map_err(db_tx_error)?;
 
@@ -360,6 +387,9 @@ fn import_plu_register_snapshot(
             ),
         },
     )?;
+    if release_issue_wait {
+        instore_code::resume_issue_after_restore(&tx, &observed_codes)?;
+    }
     tx.commit().map_err(db_tx_error)
 }
 
@@ -1156,6 +1186,7 @@ pub(crate) mod tests {
                 ],
             ),
             42,
+            false,
         )
         .unwrap();
 
@@ -1269,6 +1300,7 @@ pub(crate) mod tests {
             &mut conn,
             &snapshot_bytes("0008", &[(217, "12345678EEEEEE".to_string())]),
             8,
+            false,
         );
 
         assert!(matches!(result, Err(BizError::DatabaseError(_))));
@@ -1523,7 +1555,9 @@ pub(crate) mod tests {
         dir: &tempfile::TempDir,
         backup: &std::path::Path,
     ) -> DbConnection {
-        crate::mnt::backup::restore_backup(conn, backup, &dir.path().join("test.db")).unwrap()
+        crate::mnt::backup::restore_backup(conn, backup, &dir.path().join("test.db"))
+            .unwrap()
+            .0
     }
 
     /// 合成の全枠の Z004 を 1 本読む
@@ -1557,6 +1591,452 @@ pub(crate) mod tests {
 
     fn slot_rows(conn: &DbConnection) -> Vec<Vec<rusqlite::types::Value>> {
         crate::db::test_support::dump(conn, "SELECT * FROM plu_slots ORDER BY memory_no")
+    }
+
+    // ===== D-188: 復元と店内コードの採番（71 §71.7 ステップ 2a・6a、33 §16.3） =====
+
+    use crate::biz::instore_code::{
+        check_instore_assignment, find_products_by_sales_number, AssignmentRefusalReason,
+        SalesNumberLookup, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP,
+    };
+    use crate::biz::product_service::tests::{
+        add_color, allocation_state, default_create_request, instore, jan, stored,
+    };
+    use crate::biz::product_service::{create_product, ProductCreateRequest};
+    use crate::db::instore_code_repo::{ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY};
+    use crate::mnt::backup::RestoreBackupResult;
+
+    fn restore_with_result(
+        conn: DbConnection,
+        dir: &tempfile::TempDir,
+        backup: &std::path::Path,
+    ) -> (DbConnection, RestoreBackupResult) {
+        crate::mnt::backup::restore_backup(conn, backup, &dir.path().join("test.db")).unwrap()
+    }
+
+    /// 元JAN の無い品を登録する（部門 2。不変キー = 店内コード）。発番待ちなら Err
+    fn create_numbered(conn: &mut DbConnection, name: &str) -> Result<String, BizError> {
+        create_product(
+            conn,
+            ProductCreateRequest {
+                name: name.to_string(),
+                ..default_create_request()
+            },
+        )
+        .map(|created| created.product_code)
+    }
+
+    fn issue_waiting(conn: &DbConnection) -> bool {
+        setting(conn, ISSUE_WAIT_KEY).is_some()
+    }
+
+    fn reservation_rows(conn: &DbConnection) -> Vec<Vec<rusqlite::types::Value>> {
+        crate::db::test_support::dump(
+            conn,
+            "SELECT group_no, branch_no, product_code, instore_code FROM instore_code_reservations
+             ORDER BY group_no, branch_no",
+        )
+    }
+
+    fn missing_json(conn: &DbConnection) -> serde_json::Value {
+        serde_json::from_str(&setting(conn, "restore_missing_products").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn test_restore_wait_req907_new_pc_resumes_issue_once_in_reconcile_tx_after_baseline() {
+        // REQ-907 / 33 §16.3、71 §71.7 ステップ 6a の 5（D-188、Test Plan restore_wait の 1 つ目の試行）:
+        // 新しい PC に戻すと控えの採番表から発番待ちで始まる。戻し直しても待ちと基準を保ち、基準より後の締めの
+        // 全枠照合と同じ TX で、予約の回復・繰上げ・待ちの解除が一度だけ起きる（失敗は全体が戻る）
+        let (old_dir, mut old_pc) = setup_test_db();
+        let key_a = create_numbered(&mut old_pc, "控えの前の品").unwrap();
+        assert_eq!(key_a, instore(2, 1, 1));
+        let backup = backup_of(&old_pc, &old_dir, "b");
+
+        let (dir, new_pc) = setup_test_db();
+        let (mut conn, result) = restore_with_result(new_pc, &dir, &backup);
+        assert!(result.used_backup_allocation);
+        assert!(issue_waiting(&conn));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY), None);
+        // 待ちの間は、新しい番号の要る登録を予約の前に拒む（理由を識別できる）
+        let before_issue = allocation_state(&conn);
+        assert!(matches!(
+            create_numbered(&mut conn, "待ちの間"),
+            Err(BizError::InstoreIssueWait(_))
+        ));
+        assert_eq!(allocation_state(&conn), before_issue);
+
+        // 同じ PC で同じ控えを戻し直す: 発番待ちのまま・基準なし
+        let (mut conn, again) = restore_with_result(conn, &dir, &backup);
+        assert!(
+            again.used_backup_allocation,
+            "待ちの間は剥がす案内を出し続ける"
+        );
+        assert!(issue_waiting(&conn));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY), None);
+
+        // 基準にできる最初の SD: 基準を覚えるだけで、解除しない
+        read_sd(&mut conn, "0050", &[]);
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("50"));
+        assert!(issue_waiting(&conn));
+        // 再び戻し直す: 待ちと基準を保つ
+        let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+        assert!(issue_waiting(&conn));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("50"));
+        // 同じ SD の再読: 基準より後ではないので解除しない
+        read_sd(&mut conn, "0050", &[]);
+        assert!(issue_waiting(&conn));
+        assert_eq!(allocation_state(&conn), before_issue);
+
+        // 合成の破損: 商品に番号があり予約だけ欠けた状態にし、レジにはその番号と、発行先の分からない番号がある
+        conn.execute("DELETE FROM instore_code_reservations", [])
+            .unwrap();
+        let unknown = instore(2, 2 + RESTORE_GROUP_SKIP as u64, 1);
+        let register = [(217, key_a.clone()), (218, unknown.clone())];
+        // 後の締めの全枠照合で、待ちの解除の最後の書込みを失敗させる
+        conn.execute_batch(
+            "CREATE TRIGGER fail_issue_resume BEFORE DELETE ON app_settings
+             WHEN OLD.key = 'instore_issue_baseline'
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+        let before_failure = (
+            reconcile_state(&conn),
+            allocation_state(&conn),
+            reservation_rows(&conn),
+        );
+        let failed =
+            refresh_plu_register_snapshot_from_sd(&mut conn, &[snapshot_bytes("0051", &register)]);
+        assert!(
+            matches!(failed, Err(BizError::DatabaseError(_))),
+            "{failed:?}"
+        );
+        assert_eq!(
+            (
+                reconcile_state(&conn),
+                allocation_state(&conn),
+                reservation_rows(&conn)
+            ),
+            before_failure,
+            "失敗した照合は枠・key・採番表・予約のどれも残さない"
+        );
+        assert!(issue_waiting(&conn));
+        assert!(matches!(
+            create_numbered(&mut conn, "失敗の後"),
+            Err(BizError::InstoreIssueWait(_))
+        ));
+
+        // 再起動・再試行: 同じ SD で確定する。予約の回復・繰上げ・発番の再開が一度だけ起きる
+        conn.execute_batch("DROP TRIGGER fail_issue_resume")
+            .unwrap();
+        assert!(matches!(
+            read_sd(&mut conn, "0051", &register),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+        assert!(!issue_waiting(&conn));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY), None);
+        assert_eq!(
+            check_instore_assignment(&conn, &key_a, &key_a).unwrap(),
+            None,
+            "発行先の分かる番号は予約に戻る"
+        );
+        let resumed = allocation_state(&conn);
+        assert_eq!(
+            resumed.0,
+            2 + RESTORE_GROUP_SKIP,
+            "店の次の仲間番号を 1,000 進める"
+        );
+        let next_branch: i64 = conn
+            .query_row(
+                "SELECT next_branch_no FROM instore_code_groups WHERE group_no = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            next_branch,
+            2 + RESTORE_BRANCH_SKIP,
+            "各仲間の次の枝番を 100 進める"
+        );
+        // 再読では二重に繰り上げない
+        read_sd(&mut conn, "0051", &register);
+        assert_eq!(allocation_state(&conn), resumed);
+        // 番号だけの枠は占有として塞がり、新しい発番はその番号を飛ばす
+        let created = create_numbered(&mut conn, "再開の後").unwrap();
+        assert_eq!(created, instore(2, 2 + RESTORE_GROUP_SKIP as u64, 2));
+        assert_ne!(created, unknown);
+
+        // 戻し直し: 直前の採番表（繰上げの後）を回収し、待ちに戻らない。控えに無い品は未登録の一覧に出る
+        // （商品と再送の表は控えの時点へ戻るので、採番表の 3 つの値と予約の行で比べる）
+        let tables = |conn: &DbConnection| {
+            let (next_group, groups, reservations, ..) = allocation_state(conn);
+            (next_group, groups, reservations, reservation_rows(conn))
+        };
+        let before_restore = tables(&conn);
+        let (conn, last) = restore_with_result(conn, &dir, &backup);
+        assert!(!last.used_backup_allocation);
+        assert!(!issue_waiting(&conn));
+        assert_eq!(tables(&conn), before_restore);
+        assert_eq!(
+            last.missing_products
+                .iter()
+                .map(|missing| (missing.product_code.as_str(), missing.has_reservation))
+                .collect::<Vec<_>>(),
+            vec![(created.as_str(), true)]
+        );
+    }
+
+    #[test]
+    fn test_restore_wait_req907_same_pc_without_allocation_keeps_plu_export_and_waits_for_issue() {
+        // REQ-907 / 33 §16.3、71 §71.7 ステップ 2a・6a（Test Plan restore_wait の 2 つ目の試行）:
+        // 照合日時のある PLU の記録は引き継げて、採番表だけ回収できない同じ PC。直後の PLU 書出しは通り、
+        // 新しい番号の要る登録は待つ。基準より後の締めの全枠照合で一度だけ再開する
+        let (dir, mut conn) = setup_test_db();
+        let key_a = create_numbered(&mut conn, "控えの前の品").unwrap();
+        assert!(matches!(
+            read_sd(&mut conn, "0040", &[]),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+        let backup = backup_of(&conn, &dir, "b");
+        // 合成の破損: 採番表を読めなくする（PLU の記録は読める）
+        conn.execute_batch("DROP TABLE instore_code_reservations")
+            .unwrap();
+
+        let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+        assert!(result.used_backup_allocation);
+        assert!(
+            setting(&conn, SNAPSHOT_AT_KEY).is_some() && !export_refused(&mut conn),
+            "PLU の記録は引き継がれ、書出しは通る"
+        );
+        assert!(matches!(
+            create_numbered(&mut conn, "待ちの間"),
+            Err(BizError::InstoreIssueWait(_))
+        ));
+        assert_eq!(
+            check_instore_assignment(&conn, &key_a, &key_a).unwrap(),
+            None
+        );
+
+        // 基準を決めた読取り（全枠照合はする）では解除しない
+        assert!(matches!(
+            read_sd(&mut conn, "0041", &[]),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+        assert_eq!(setting(&conn, ISSUE_BASELINE_KEY).as_deref(), Some("41"));
+        assert!(issue_waiting(&conn));
+        // 基準より後の締めの全枠照合で再開する
+        read_sd(&mut conn, "0042", &[]);
+        assert!(!issue_waiting(&conn));
+        let resumed = allocation_state(&conn);
+        assert_eq!(resumed.0, 2 + RESTORE_GROUP_SKIP);
+        // 次の締めでは繰り上げない（一度だけ）
+        read_sd(&mut conn, "0043", &[]);
+        assert_eq!(allocation_state(&conn), resumed);
+        assert_eq!(
+            create_numbered(&mut conn, "再開の後").unwrap(),
+            instore(2, 2 + RESTORE_GROUP_SKIP as u64, 1)
+        );
+    }
+
+    #[test]
+    fn test_restore_limit_req907_same_backup_twice_reissues_same_number_and_keeps_peel_guidance() {
+        // REQ-907 / D-188（Test Plan restore_limit「同じ控えを 2 回戻す限界」）: 控えの後に発行して刷った番号は、
+        // その後の控えが PC の外へ写る前に PC をもう一度失うと、同じ控えからの再開で同じ 13 桁がもう一度出る。
+        // 繰上げの幅では防げないので、どちらの復元も「控えより後に発行したラベルを剥がす」案内（控えの作成日時つき）を返す
+        let (old_dir, mut old_pc) = setup_test_db();
+        let shared = jan(1);
+        create_product(
+            &mut old_pc,
+            ProductCreateRequest {
+                jan_code: Some(shared.clone()),
+                ..default_create_request()
+            },
+        )
+        .unwrap();
+        add_color(&mut old_pc, &shared, 2).unwrap(); // 仲間 1 の枝 1・2。控えの次の枝番は 3
+        let backup = backup_of(&old_pc, &old_dir, "b");
+        let created_at = crate::mnt::backup::list_backups(&old_dir.path().join("b")).unwrap()[0]
+            .created_at
+            .clone();
+
+        // 失った PC ごとに: 新しい PC へ戻し、基準の SD と後の締めを読んで再開し、同じ群・同じ部門に色を足す
+        let reissue = || {
+            let (dir, fresh) = setup_test_db();
+            let (mut conn, result) = restore_with_result(fresh, &dir, &backup);
+            read_sd(&mut conn, "0050", &[]);
+            read_sd(&mut conn, "0051", &[]);
+            assert!(!issue_waiting(&conn));
+            let paper = add_color(&mut conn, &shared, 2)
+                .unwrap()
+                .instore_code
+                .unwrap();
+            (paper, result)
+        };
+        let (first_paper, first) = reissue();
+        assert_eq!(first_paper, instore(2, 1, 3 + RESTORE_BRANCH_SKIP as u64));
+        // レジに登録せず、発番の後の控えが無いまま PC を再度失う
+        let (second_paper, second) = reissue();
+
+        assert_eq!(
+            second_paper, first_paper,
+            "限界: 同じ控えからは 13 桁全体が同じ番号がもう一度出る（幅の中なら防げる、とは保証しない）"
+        );
+        for result in [first, second] {
+            assert!(result.used_backup_allocation);
+            assert_eq!(result.backup_created_at, created_at);
+        }
+    }
+
+    #[test]
+    fn test_restore_assignment_req907_gives_back_empty_number_and_keeps_reservations_on_both_paths()
+    {
+        // REQ-907 / 71 §71.7 ステップ 6a の 6（Test Plan restore_assignment）: 同じ PC の採番表の引継ぎでも、
+        // 新しい PC の控えからの回復でも、同じキーで番号が空なら予約の番号を戻し、一致なら保つ。
+        // 商品の欠落と番号の不一致は予約を保ち、②・③ の入口に商品を渡さず理由を返す
+        let (dir, mut conn) = setup_test_db();
+        let key_empty = create_numbered(&mut conn, "番号が空になる品").unwrap();
+        let key_kept = create_numbered(&mut conn, "一致の品").unwrap();
+        let key_other = create_numbered(&mut conn, "不一致の品").unwrap();
+        let wrong = instore(2, 900, 1);
+        // 合成: 控えの時点で、1 品は番号が空、1 品は予約と違う番号を持つ
+        conn.execute(
+            "UPDATE products SET instore_code = NULL WHERE product_code = ?1",
+            [&key_empty],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE products SET instore_code = ?2 WHERE product_code = ?1",
+            [&key_other, &wrong],
+        )
+        .unwrap();
+        let backup = backup_of(&conn, &dir, "b");
+        // 控えの後に登録した品（戻すと欠落する）
+        let key_missing = create_numbered(&mut conn, "控えの後の品").unwrap();
+
+        let check = |conn: &DbConnection, with_missing: bool| {
+            assert_eq!(
+                stored(conn, &key_empty).instore_code.as_deref(),
+                Some(key_empty.as_str()),
+                "同じキーで番号が空なら戻す"
+            );
+            assert_eq!(
+                check_instore_assignment(conn, &key_kept, &key_kept).unwrap(),
+                None
+            );
+            // 不一致: 番号は書き換えず、予約を残し、入口は理由・キー・番号を返して商品を渡さない
+            assert_eq!(
+                stored(conn, &key_other).instore_code.as_deref(),
+                Some(wrong.as_str())
+            );
+            let refused = |number: &str| match find_products_by_sales_number(conn, number).unwrap()
+            {
+                SalesNumberLookup::Refused(refusal) => {
+                    (refusal.reason, refusal.product_code, refusal.instore_code)
+                }
+                SalesNumberLookup::Products(products) => panic!("商品を渡した: {products:?}"),
+            };
+            assert_eq!(
+                refused(&key_other),
+                (
+                    AssignmentRefusalReason::Mismatch,
+                    key_other.clone(),
+                    key_other.clone()
+                )
+            );
+            let reserved: Vec<String> = reservation_rows(conn)
+                .into_iter()
+                .map(|row| match &row[2] {
+                    rusqlite::types::Value::Text(key) => key.clone(),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            if with_missing {
+                assert_eq!(
+                    refused(&key_missing),
+                    (
+                        AssignmentRefusalReason::ProductMissing,
+                        key_missing.clone(),
+                        key_missing.clone()
+                    )
+                );
+                assert_eq!(
+                    reserved,
+                    [key_empty.as_str(), &key_kept, &key_other, &key_missing]
+                );
+            } else {
+                assert_eq!(reserved, [key_empty.as_str(), &key_kept, &key_other]);
+            }
+        };
+
+        // 経路 1: 同じ PC（復元の前の採番表を引き継ぐ）
+        let (conn, same_pc) = restore_with_result(conn, &dir, &backup);
+        assert!(!same_pc.used_backup_allocation);
+        check(&conn, true);
+        assert_eq!(
+            missing_json(&conn),
+            serde_json::json!([{
+                "product_code": key_missing, "instore_code": key_missing, "has_reservation": true,
+                "name": "控えの後の品", "jan_code": null
+            }])
+        );
+        assert_eq!(
+            serde_json::to_value(&same_pc.missing_products).unwrap(),
+            missing_json(&conn)
+        );
+
+        // 経路 2: 新しい PC（控えの採番表から回復する）。欠落は無いので、前の一覧があっても空の配列で置き換える
+        let (new_dir, new_pc) = setup_test_db();
+        system_repo::upsert_setting(&new_pc, "restore_missing_products", "[]").unwrap();
+        let (new_conn, new_pc_result) = restore_with_result(new_pc, &new_dir, &backup);
+        assert!(new_pc_result.used_backup_allocation);
+        check(&new_conn, false);
+        assert_eq!(missing_json(&new_conn), serde_json::json!([]));
+        assert!(new_pc_result.missing_products.is_empty());
+    }
+
+    #[test]
+    fn test_restore_missing_req907_list_keeps_reservation_flag_and_details_across_re_restore() {
+        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6、43 §43.9、68 §68.4（Test Plan restore_missing の復元の側）:
+        // 欠落品の一覧は予約あり／なしを組ごとに持ち、戻し直しても保つ。準備だけの予約はキー・番号・予約ありで
+        // 品名・元JAN は取得不能。予約の無い組も一覧に残し、予約は作らない
+        let (dir, mut conn) = setup_test_db();
+        create_numbered(&mut conn, "控えの前の品").unwrap();
+        let backup = backup_of(&conn, &dir, "b");
+        let key_reserved = create_numbered(&mut conn, "予約ありの品").unwrap();
+        let prepared_only = crate::biz::instore_code::issue(&conn, 2, None, None, None)
+            .unwrap()
+            .instore_code;
+        let key_unreserved = create_numbered(&mut conn, "予約なしの品").unwrap();
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = ?1",
+            [&key_unreserved],
+        )
+        .unwrap();
+        let expected = serde_json::json!([
+            { "product_code": key_reserved, "instore_code": key_reserved, "has_reservation": true,
+              "name": "予約ありの品", "jan_code": null },
+            { "product_code": prepared_only, "instore_code": prepared_only, "has_reservation": true,
+              "name": null, "jan_code": null },
+            { "product_code": key_unreserved, "instore_code": key_unreserved, "has_reservation": false,
+              "name": "予約なしの品", "jan_code": null },
+        ]);
+
+        let (conn, first) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(
+            serde_json::to_value(&first.missing_products).unwrap(),
+            expected
+        );
+        assert_eq!(missing_json(&conn), expected);
+        let reservations = reservation_rows(&conn);
+        assert_eq!(reservations.len(), 3, "予約の無い組に予約を作らない");
+
+        // 戻し直し（復元の前の products にはもう無い品）: 前回の一覧から品名と予約の有無を保つ
+        let (conn, second) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(
+            serde_json::to_value(&second.missing_products).unwrap(),
+            expected
+        );
+        assert_eq!(missing_json(&conn), expected);
+        assert_eq!(reservation_rows(&conn), reservations);
     }
 
     #[test]
@@ -2204,7 +2684,7 @@ pub(crate) mod tests {
         let (first, second) = (line_start(b"\r\n217,") + 4, line_start(b"\r\n218,") + 4);
         bytes.swap(first, second);
 
-        import_plu_register_snapshot(&mut conn, &bytes, 1).unwrap();
+        import_plu_register_snapshot(&mut conn, &bytes, 1, false).unwrap();
 
         assert_eq!(slot(&conn, 217).status, PluSlotStatus::Active);
         assert_eq!(slot(&conn, 218).status, PluSlotStatus::External);
@@ -2297,6 +2777,7 @@ pub(crate) mod tests {
             &mut conn,
             &snapshot_bytes("0001", &[(300, "DIFFERENT-SYNTH".to_string())]),
             1,
+            false,
         )
         .unwrap();
         assert_eq!(slot(&conn, 300).status, PluSlotStatus::External);

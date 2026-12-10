@@ -496,7 +496,7 @@ pub fn restore_backup(
     state: State<AppState>,
     app_handle: tauri::AppHandle,
     request: RestoreBackupRequest,
-) -> Result<(), CmdError> {
+) -> Result<backup::RestoreBackupResult, CmdError> {
     let app_data = app_handle
         .path()
         .app_data_dir()
@@ -525,9 +525,9 @@ pub fn restore_backup(
     // ── ここ以降 ? 使用禁止 ── guard に dummy が入っている ──
 
     match backup::restore_backup(old_conn, backup_path, &db_path) {
-        Ok(new_conn) => {
+        Ok((new_conn, result)) => {
             *guard = new_conn;
-            Ok(())
+            Ok(result)
         }
         Err(error) => Err(handle_restore_failure(&mut guard, &db_path, error)),
     }

@@ -802,7 +802,8 @@ mod tests {
     fn test_csv_prepare_req101_issue_wait_refuses_before_reserving() {
         // REQ-101 / 30 §4.3・33 §16.3（Test Plan restore_wait「待ち中は CSV 準備も予約前に拒否」）
         let (dir, mut conn) = setup_test_db();
-        system_repo::upsert_setting(&conn, instore_code::ISSUE_WAIT_KEY, "1").unwrap();
+        system_repo::upsert_setting(&conn, crate::db::instore_code_repo::ISSUE_WAIT_KEY, "1")
+            .unwrap();
         let csv = make_csv(HEADER, &[",元JANなし,2,500,300,10,"]);
         let result = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "");
         assert!(

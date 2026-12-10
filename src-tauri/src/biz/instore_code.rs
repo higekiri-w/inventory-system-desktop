@@ -9,9 +9,53 @@ use crate::db::{system_repo, DbConnection};
 
 use super::{jan_code, BizError};
 
-/// 発番待ちの印と基準回数の key（`app_settings`。71 §71.7 手順 6a.5、33 §16.3）
-pub(crate) const ISSUE_WAIT_KEY: &str = "instore_issue_wait";
-pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
+use crate::db::instore_code_repo::{ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY};
+
+/// 復元の後に発番を再開するときに進める幅（33 §16.3。控えの後に発行した番号を使い直さないための間隔）
+pub(crate) const RESTORE_BRANCH_SKIP: i64 = 100;
+pub(crate) const RESTORE_GROUP_SKIP: i64 = 1_000;
+
+/// 発番待ちを解く（33 §16.3）。基準より後の締めの全枠照合と同じ TX の中で呼ぶ（失敗は照合ごと戻り、一度だけ効く）。
+/// レジに写っていた店内コードのうち発行先の商品が分かるものは予約に戻す（番号だけの枠は `plu_slots` が占有として持ち、
+/// 発番が飛ばす）。そのうえで各仲間の次の枝番と店の次の仲間番号を進め、待ちと基準を消す
+pub(crate) fn resume_issue_after_restore(
+    conn: &DbConnection,
+    observed_codes: &[String],
+) -> Result<(), BizError> {
+    for code in observed_codes {
+        let Some((group_no, branch_no)) = pair_of(code) else {
+            continue;
+        };
+        if instore_code_repo::find_reservation_by_instore_code(conn, code)?.is_some()
+            || instore_code_repo::find_reservation_by_pair(conn, group_no, branch_no)?.is_some()
+        {
+            continue;
+        }
+        let Some(product_code) = instore_code_repo::find_product_code_by_instore_code(conn, code)?
+        else {
+            continue;
+        };
+        // 同じ不変キーに別の番号の予約があれば不一致（予約を残し、入口の割当検査が拒む）
+        if instore_code_repo::find_reservation_by_product_code(conn, &product_code)?.is_some() {
+            continue;
+        }
+        instore_code_repo::accept_assignment(conn, group_no, branch_no)?;
+        instore_code_repo::insert_reservation(
+            conn,
+            &Reservation {
+                group_no,
+                branch_no,
+                product_code,
+                instore_code: code.clone(),
+            },
+            None,
+        )?;
+    }
+    instore_code_repo::skip_after_restore(conn, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP)?;
+    system_repo::delete_setting(conn, ISSUE_WAIT_KEY)?;
+    system_repo::delete_setting(conn, ISSUE_BASELINE_KEY)?;
+    Ok(())
+}
 
 /// 発番待ちの案内（商品フォームと CSV の準備で同じ文。51・60）
 pub(crate) const ISSUE_WAIT_MESSAGE: &str = "控えを戻した後、レジの登録との照合がまだ済んでいないため、新しい店内コードを発番できません。レジを締めてから SD カードを読み込み、次の締めの照合が済むと登録できます";

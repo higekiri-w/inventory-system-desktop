@@ -2964,7 +2964,8 @@ mod tests {
         let before = std::fs::read(fx.state_file()).unwrap();
         let conn =
             super::super::backup::restore_backup(conn, Path::new(&backup.file_path), &db_path)
-                .unwrap();
+                .unwrap()
+                .0;
         drop(conn);
         assert_eq!(std::fs::read(fx.state_file()).unwrap(), before);
     }

@@ -123,14 +123,14 @@ fn read_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::metadata(path)
 }
 
-pub use super::restore::RestoreError;
+pub use super::restore::{RestoreBackupResult, RestoreError};
 
 /// バックアップ snapshot へ crash-consistent に置換する（MNT-01-D1/D4/D5）。
 pub fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
-) -> Result<DbConnection, RestoreError> {
+) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     super::restore::restore_backup(current_conn, backup_path, db_path)
 }
 
@@ -1534,7 +1534,7 @@ mod tests {
 
         // リストア実行
         let backup_path = Path::new(&backup_result.file_path);
-        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap();
+        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap().0;
 
         // リストア後のデータ確認
         let count: i64 = new_conn
@@ -1586,7 +1586,9 @@ mod tests {
             )
             .unwrap();
 
-        let restored = restore_backup(current, Path::new(&backup.file_path), &path).unwrap();
+        let restored = restore_backup(current, Path::new(&backup.file_path), &path)
+            .unwrap()
+            .0;
         let value: Option<String> = restored
             .query_row("SELECT settled_at FROM csv_imports WHERE id=42", [], |r| {
                 r.get(0)
@@ -1610,7 +1612,7 @@ mod tests {
 
         // リストア実行（init_databaseが呼ばれてPRAGMA再設定 + マイグレーション実行）
         let backup_path = Path::new(&backup_result.file_path);
-        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap();
+        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap().0;
 
         // PRAGMA foreign_keys が再設定されていることを確認
         let fk_enabled: i64 = new_conn
@@ -1654,7 +1656,9 @@ mod tests {
         let before = (count(&backup_dir), count(&app_data.join("backups")));
         assert_eq!(before, (1, 0), "fixture の前提");
 
-        let restored = restore_backup(conn, Path::new(&backup.file_path), &db_path).unwrap();
+        let restored = restore_backup(conn, Path::new(&backup.file_path), &db_path)
+            .unwrap()
+            .0;
 
         let version: i64 = restored
             .query_row("SELECT MAX(version) FROM schema_versions", [], |row| {
