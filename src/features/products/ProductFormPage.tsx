@@ -195,20 +195,24 @@ export function ProductFormPage({
     onError: (error, request) => {
       // 型で分岐し message を解析しない。候補の無い duplicate は通常の error として出す（40 §5.3、UI-01b-D26）。
       // 確認の後の送り直しで候補が変わっていたら、BIZ が返した今の候補で確認し直す
+      // 候補の集合を返した拒否（空の集合を含む）は、BIZ が何も書かずに止めた答え
       const candidates =
         isInvokeError(error) &&
         error.cmdError.kind === "duplicate" &&
         error.cmdError.field === "jan_code"
-          ? (error.cmdError.jan_candidates ?? [])
-          : [];
-      if (candidates.length > 0) {
+          ? (error.cmdError.jan_candidates ?? null)
+          : null;
+      if (candidates !== null && candidates.length > 0) {
         setConfirmedRequest(null);
         setJanCandidates({ candidates, request });
         return;
       }
       setJanCandidates(null);
-      // 確認の後の失敗は、保存されたかが分からない（応答の喪失を含む）。同じ入力の再送のために残す
-      setConfirmedRequest(request.confirmed_candidate_keys !== null ? request : null);
+      // 確認の後の失敗は、保存されたかが分からない（応答の喪失を含む）。同じ入力の再送のために残す。
+      // 空の候補の集合の拒否では解く（次の登録は今の候補で送る。51 §7.5）
+      setConfirmedRequest(
+        candidates === null && request.confirmed_candidate_keys !== null ? request : null,
+      );
       setSaveError(describeError(error));
     },
   });

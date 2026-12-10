@@ -845,6 +845,36 @@ describe("ProductFormPage の同じ元JAN の商品の確認（UI-01b-D26、D-18
     expect(calls[2]).toEqual(calls[1]);
   });
 
+  it("U3 REQ-101 / UI-01b-D26 releases the confirmed request when BIZ refuses with an empty candidate set", async () => {
+    // closure round 2 の P2（51 §7.5、30 §4.2 手順 3）: 確認の後、保存の直前に候補が 0 件になった。BIZ は何も書かずに
+    // 空の候補の集合で拒む。次の「登録する」は古い確認済みのキーを送り直さず、今の候補（無し）で登録する
+    mockCreateProduct
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockResolvedValueOnce(candidatesError([]))
+      .mockResolvedValueOnce({ status: "ok", data: { ...CREATED, warnings: [] } });
+    const { onNavigateToList } = renderCreate();
+    const user = await submitWithJan();
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+
+    await waitFor(() => {
+      expect(onNavigateToList).toHaveBeenCalled();
+    });
+    const keys = mockCreateProduct.mock.calls.map(
+      ([request]) =>
+        (request as { confirmed_candidate_keys: string[] | null }).confirmed_candidate_keys,
+    );
+    expect(keys).toEqual([null, ["P-901"], null]);
+  });
+
   it("U3 REQ-101 / UI-01b-D26 asks again with the new set when the candidates changed before saving", async () => {
     // Test Plan replay: 保存直前の候補差で書込み 0 件・新集合を再確認
     mockCreateProduct

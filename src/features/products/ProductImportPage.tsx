@@ -105,7 +105,7 @@ export function ProductImportPage() {
           isCommitting={flow.isCommitting}
           blockedReason={importBlockedReason(state.preview)}
           readOnly={state.prepared !== undefined}
-          reselectDisabled={flow.isPreparing}
+          isPreparing={flow.isPreparing}
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}
           onReselect={(file) => {
