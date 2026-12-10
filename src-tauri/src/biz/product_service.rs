@@ -9,7 +9,7 @@ use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
 
 use super::instore_code::{
-    self, CsvNumbers, CsvRowNumbers, NumberClaim, NumberOccupant, NumberRole,
+    self, CsvNumbers, CsvRowNumbers, Held, NumberClaim, NumberOccupant, NumberRole,
 };
 use super::instore_csv;
 use super::inventory_service::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
@@ -1669,20 +1669,37 @@ pub(super) fn parse_import_file(
     Ok(parse_result)
 }
 
-/// 番号の重なりを、欄・番号・相手を名指す行の文にする（30 §4.3「行・相手・欄を示す」）
+/// 番号の重なりを、欄・番号・相手を名指す行の文にする（30 §4.3「行・相手・欄を示す」）。
+/// CSV にあるが確定に入らない行が入れば無くなる重なりは、その行と直し方を名指す
 fn import_overlap_message(
     conn: &DbConnection,
     role: NumberRole,
     number: &str,
     occupant: &NumberOccupant,
+    csv: &CsvNumbers<'_>,
 ) -> Result<String, BizError> {
     let column = instore_code::column_of(role);
     let recheck = "元の資料を確かめて直し、もう一度読み込んでください";
     Ok(match occupant {
-        NumberOccupant::Holder(holder) => format!(
-            "{column} {number} は {} と重なっています。{recheck}。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
-            instore_code::describe_holder(conn, holder)?
-        ),
+        NumberOccupant::Holder(holder) => {
+            let overlap = format!(
+                "{column} {number} は {} と重なっています",
+                instore_code::describe_holder(conn, holder)?
+            );
+            match csv.held_row_clearing(holder, number) {
+                Some((product_code, line_no, why)) => format!(
+                    "{overlap}。{line_no} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
+                    instore_code::describe_held_row(
+                        line_no,
+                        &instore_code::describe_product(conn, product_code)?,
+                        why
+                    )
+                ),
+                None => format!(
+                    "{overlap}。{recheck}。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
+                ),
+            }
+        }
         NumberOccupant::CsvRow { line_no, role: held } => format!(
             "{column} {number} は {line_no} 行目の「{}」と重なっています。{recheck}",
             instore_code::column_of(*held)
@@ -1778,7 +1795,10 @@ fn import_row_number_errors(
     };
     let is_holder = |occupant: &NumberOccupant| matches!(occupant, NumberOccupant::Holder(_));
     let overlap = |role: NumberRole, number: &str, occupant: &NumberOccupant| {
-        Ok::<_, BizError>((import_overlap_message(conn, role, number, occupant)?, true))
+        Ok::<_, BizError>((
+            import_overlap_message(conn, role, number, occupant, csv)?,
+            true,
+        ))
     };
     let mut errors = Vec::new();
     if !row.instore.is_empty() {
@@ -1843,13 +1863,43 @@ fn save_import_assignment(conn: &DbConnection, key: &str, code: &str) -> Result<
 /// 30-biz-product-service.md §4.7 / BIZ-01-VAL-D1
 pub fn preview_import(conn: &DbConnection, file_bytes: &[u8]) -> Result<ImportPreview, BizError> {
     let parse_result = parse_import_file(file_bytes)?;
+    // 行エラーの行は確定に入らないので、番号の照合では「元JAN を直す行」「同じ元JAN の相手の行」に数えない
+    // （30 §4.3・§4.8）。それで行エラーが増えたら、増えなくなるまで見直す
+    // ponytail: 行エラーのある CSV は全行の検査を 2 回以上流す。大きい CSV の preview が遅ければ、番号の検査だけを見直す形にする
+    let mut error_lines: std::collections::HashSet<usize> = parse_result
+        .parse_errors
+        .iter()
+        .map(|error| error.line_no)
+        .collect();
+    loop {
+        let preview = preview_rows(conn, &parse_result, &error_lines)?;
+        let known = error_lines.len();
+        error_lines.extend(preview.error_rows.iter().map(|row| row.line_no));
+        if error_lines.len() == known {
+            return Ok(preview);
+        }
+    }
+}
+
+/// preview の 1 回分。`error_lines` は、行エラーと分かっている行（確定に入らない行）
+fn preview_rows(
+    conn: &DbConnection,
+    parse_result: &crate::io::product_csv_importer::ImportParseResult,
+    error_lines: &std::collections::HashSet<usize>,
+) -> Result<ImportPreview, BizError> {
     let row_numbers: Vec<CsvRowNumbers<'_>> = parse_result
         .rows
         .iter()
         .map(instore_csv::row_numbers)
         .collect();
-    let numbering = instore_csv::classify_numbering(conn, &row_numbers)?;
-    let csv_numbers = CsvNumbers::new(row_numbers.iter().copied(), []);
+    let csv_numbers = CsvNumbers::new(row_numbers.iter().copied(), []).hold(
+        row_numbers
+            .iter()
+            .copied()
+            .filter(|row| error_lines.contains(&row.line_no)),
+        Held::RowError,
+    );
+    let numbering = instore_csv::classify_numbering(conn, &row_numbers, &csv_numbers)?;
     let mut needs_number_lines = Vec::new();
     let mut has_number_conflict = false;
 
@@ -2179,7 +2229,7 @@ fn import_commit_number_check(conn: &DbConnection, rows: &[ImportRow]) -> Result
         })
         .collect();
     let csv_numbers = CsvNumbers::new(row_numbers.iter().copied(), []);
-    let numbering = instore_csv::classify_numbering(conn, &row_numbers)?;
+    let numbering = instore_csv::classify_numbering(conn, &row_numbers, &csv_numbers)?;
     for (numbers, class) in row_numbers.iter().zip(&numbering) {
         let message = match import_row_number_errors(conn, numbers, &csv_numbers)?
             .into_iter()
@@ -8296,6 +8346,100 @@ pub(crate) mod tests {
         assert!(!preview.has_number_conflict, "{:?}", preview.error_rows);
         assert_eq!(import_error_messages(&preview), vec![]);
         assert_eq!(preview.needs_number_lines, vec![2, 3]);
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_row_error_on_correcting_row_keeps_conflict_and_names_that_row() {
+        // REQ-104 / 30 §4.3（確定に入らない行は、元JAN を直す側に数えない）・§4.8 手順 4: 元JAN を直す行が行エラーなら、
+        // その行は確定に入らず、品の元JAN は今の値のまま残る。その番号を使う行は preview で重なりとして出し、
+        // 直す行の行番号と直し方を示す。「キーが自分の元JAN になる」訂正（上の試験）の行が行エラーのときも同じ
+        let (_dir, conn) = setup_test_db();
+        let (now_jan, key, key_jan) = (jan(131), jan(132), jan(133));
+        seed_jan_product(&conn, "R-1", Some(&now_jan), false);
+        seed_jan_product(&conn, &key, Some(&key_jan), false);
+        let csv = |price: &str| {
+            make_csv(
+                IMPORT_HEADER,
+                &[
+                    &format!("R-1,元JANを直す品,1,{price},300,10,{}", jan(134)),
+                    &format!("{now_jan},直す前の番号がキーの行,1,500,300,10,{}", jan(135)),
+                    &format!("{key},元JANをキーの番号へ戻す品,1,{price},300,10,{key}"),
+                    &format!("N-1,同じ元JANの新しい品,1,500,300,10,{key}"),
+                ],
+            )
+        };
+        let held = |line: usize, product: &str| {
+            format!(
+                "{line} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{line} 行目（{product}）は行エラーのため取り込まれません。{line} 行目のエラーを直して、もう一度読み込んでください"
+            )
+        };
+
+        let preview = preview_import(&conn, &csv("高い")).unwrap();
+        let errors = import_error_messages(&preview);
+        assert_eq!(
+            errors.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+            vec![2, 3, 4, 5],
+            "{errors:?}"
+        );
+        assert_eq!(
+            errors[1].1,
+            format!(
+                "商品コード {now_jan} は R-1「商品R-1」 の元JAN と重なっています。{}",
+                held(2, "R-1「商品R-1」")
+            )
+        );
+        assert_eq!(
+            errors[3].1,
+            format!(
+                "JANコード {key} は {key}「商品{key}」 の商品コード と重なっています。{}",
+                held(4, &format!("{key}「商品{key}」"))
+            )
+        );
+        assert!(preview.has_number_conflict, "番号の衝突として確定を止める");
+        assert!(preview.valid_rows.is_empty() && preview.needs_number_lines.is_empty());
+
+        // 対照: 直す行の行エラーを直すと、同じ CSV が 1 回で通る
+        let fixed = preview_import(&conn, &csv("500")).unwrap();
+        assert_eq!(import_error_messages(&fixed), vec![]);
+        assert!(!fixed.has_number_conflict);
+    }
+
+    #[test]
+    #[serial]
+    fn test_import_req104_row_error_on_partner_row_stops_new_color_and_names_that_row() {
+        // REQ-104 / 30 §4.8（CSV に載らない既存品と同じ元JAN になる行）: 同じ元JAN の登録済みの品の行が行エラーなら、
+        // その行は確定に入らないので、相手が CSV に無いのと同じに扱う。新しい色の行は preview で止め、
+        // 相手の行の行番号と直し方を示す（準備へは進めない）
+        let (_dir, conn) = setup_test_db();
+        let shared = jan(136);
+        seed_jan_product(&conn, "A-REG", Some(&shared), false);
+        let csv = |price: &str| {
+            make_csv(
+                IMPORT_HEADER,
+                &[
+                    &format!("A-REG,登録済みの色,1,{price},300,10,{shared}"),
+                    &format!("N-1,新しい色,1,500,300,10,{shared}"),
+                ],
+            )
+        };
+
+        let preview = preview_import(&conn, &csv("高い")).unwrap();
+        let errors = import_error_messages(&preview);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(
+            errors[1],
+            (
+                3,
+                "同じ元JANの商品「商品A-REG」の行はこのCSVにありますが、2 行目（A-REG「商品A-REG」）は行エラーのため取り込まれません。2 行目のエラーを直して、もう一度読み込んでください".to_string()
+            )
+        );
+        assert!(preview.needs_number_lines.is_empty());
+
+        // 対照: 相手の行の行エラーを直すと、2 行とも要採番行
+        let fixed = preview_import(&conn, &csv("500")).unwrap();
+        assert_eq!(import_error_messages(&fixed), vec![]);
+        assert_eq!(fixed.needs_number_lines, vec![2, 3]);
     }
 
     #[test]

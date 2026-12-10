@@ -49,10 +49,12 @@ pub(super) enum Numbering {
     NotNeeded,
     /// 要採番行（準備で店内コードを入れる）
     Needed,
-    /// CSV に載らない既存品と同じ元JAN の仲間に入る行（採番しない。相手の品名と、登録済みの品の上書きか）
+    /// CSV に載らない既存品と同じ元JAN の仲間に入る行（採番しない。相手の品名と、登録済みの品の上書きか）。
+    /// 相手の行が CSV にあるが確定に入らないときは、その行を名指す文を `held` に持つ
     ColorOutsideCsv {
         partner_name: String,
         overwrite: bool,
+        held: Option<String>,
     },
 }
 
@@ -67,7 +69,15 @@ impl Numbering {
             ),
             Numbering::ColorOutsideCsv {
                 partner_name,
+                held: Some(held),
+                ..
+            } => Some(format!(
+                "同じ元JANの商品「{partner_name}」の行はこのCSVにありますが、{held}"
+            )),
+            Numbering::ColorOutsideCsv {
+                partner_name,
                 overwrite,
+                held: None,
             } => Some(color_outside_csv_message(partner_name, *overwrite)),
         }
     }
@@ -84,17 +94,13 @@ pub(super) fn color_outside_csv_message(partner_name: &str, overwrite: bool) -> 
     format!("同じ元JANの商品「{partner_name}」がこのCSVにありません。{fix}")
 }
 
-/// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ。preview・準備・確定の TX が同じ関数を呼ぶ
-/// （確定は確定の対象の行だけを渡すので、相手の行を外した確定は同じ文で止まる）
+/// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ。preview・準備・確定の TX が同じ関数を呼ぶ。
+/// 同じ元JAN の相手は、確定に入る行（`csv` の `row_of_key`）があるときだけ CSV にあるものとして数える
 pub(super) fn classify_numbering(
     conn: &DbConnection,
     rows: &[CsvRowNumbers<'_>],
+    csv: &CsvNumbers<'_>,
 ) -> Result<Vec<Numbering>, BizError> {
-    let csv_keys: HashSet<&str> = rows
-        .iter()
-        .map(|row| row.key)
-        .filter(|key| !key.is_empty())
-        .collect();
     let mut jan_rows: HashMap<&str, usize> = HashMap::new();
     for row in rows {
         if !row.jan.is_empty() {
@@ -127,12 +133,20 @@ pub(super) fn classify_numbering(
             let outside = if joins {
                 product_repo::find_by_jan_code(conn, row.jan)?
                     .into_iter()
-                    .find(|product| !csv_keys.contains(product.product_code.as_str()))
+                    .find(|product| csv.row_of_key(&product.product_code).is_none())
             } else {
                 None
             };
             match outside {
                 Some(partner) => Numbering::ColorOutsideCsv {
+                    held: match csv.held_row_of_key(&partner.product_code) {
+                        Some((line_no, why)) => Some(instore_code::describe_held_row(
+                            line_no,
+                            &instore_code::describe_product(conn, &partner.product_code)?,
+                            why,
+                        )),
+                        None => None,
+                    },
                     partner_name: partner.name,
                     overwrite: existing.is_some(),
                 },
@@ -304,18 +318,18 @@ pub(crate) fn prepare_instore_code_csv(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
     let all_numbers: Vec<CsvRowNumbers<'_>> = rows.iter().map(row_numbers).collect();
-    let needed: Vec<&ParsedRow> = rows
-        .iter()
-        .zip(classify_numbering(&tx, &all_numbers)?)
-        .filter(|(_, class)| *class == Numbering::Needed)
-        .map(|(row, _)| row)
-        .collect();
-
     // この CSV の全行の番号と、対象外の行の外部番号（発番で避け、記入済みの番号とも照合する。30 §4.3）
     let numbers = CsvNumbers::new(
         all_numbers.iter().copied(),
         external.iter().map(String::as_str),
     );
+    let needed: Vec<&ParsedRow> = rows
+        .iter()
+        .zip(classify_numbering(&tx, &all_numbers, &numbers)?)
+        .filter(|(_, class)| *class == Numbering::Needed)
+        .map(|(row, _)| row)
+        .collect();
+
     // 外部番号は写しに出ないので、記入済みの番号との重なりはここでだけ止められる
     for row in &all_numbers {
         let jan = Some(row.jan).filter(|jan| !jan.is_empty());

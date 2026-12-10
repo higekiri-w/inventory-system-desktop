@@ -169,14 +169,7 @@ pub(crate) fn describe_holder(
     conn: &DbConnection,
     holder: &NumberHolder,
 ) -> Result<String, BizError> {
-    let named = |product_code: &str| -> Result<String, BizError> {
-        Ok(
-            match product_repo::find_by_product_code(conn, product_code)? {
-                Some(found) => format!("{}「{}」", product_code, found.product.name),
-                None => format!("{product_code}（商品は未登録）"),
-            },
-        )
-    };
+    let named = |product_code: &str| describe_product(conn, product_code);
     Ok(match holder {
         NumberHolder::Jan { product_code } => format!("{} の元JAN", named(product_code)?),
         NumberHolder::ProductCode { product_code } => {
@@ -187,6 +180,28 @@ pub(crate) fn describe_holder(
         }
         NumberHolder::PluSlot { memory_no } => format!("レジの PLU の {memory_no} 番の登録"),
     })
+}
+
+/// 品を、利用者に見せる語にする（商品コードと品名）
+pub(crate) fn describe_product(
+    conn: &DbConnection,
+    product_code: &str,
+) -> Result<String, BizError> {
+    Ok(
+        match product_repo::find_by_product_code(conn, product_code)? {
+            Some(found) => format!("{}「{}」", product_code, found.product.name),
+            None => format!("{product_code}（商品は未登録）"),
+        },
+    )
+}
+
+/// CSV にあるが確定に入らない行を名指す文（その行が入らない理由と直し方。30 §4.3）
+pub(crate) fn describe_held_row(line_no: usize, product: &str, why: Held) -> String {
+    match why {
+        Held::RowError => format!(
+            "{line_no} 行目（{product}）は行エラーのため取り込まれません。{line_no} 行目のエラーを直して、もう一度読み込んでください"
+        ),
+    }
 }
 
 /// 照合で当たった相手を、利用者に見せる語にする
@@ -247,6 +262,13 @@ pub(crate) struct CsvRowNumbers<'a> {
     pub instore: &'a str,
 }
 
+/// CSV にあるが確定に入らない行の理由
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// 行エラー（preview）
+    RowError,
+}
+
 /// 同じ CSV の全行の番号（キー・元JAN・店内コードと、店内コードの（仲間、枝番））と、対象外の行の外部番号（30 §4.3・§4.8）
 #[derive(Debug, Default)]
 pub(crate) struct CsvNumbers<'a> {
@@ -254,8 +276,10 @@ pub(crate) struct CsvNumbers<'a> {
     uses: HashMap<&'a str, Vec<(CsvRowNumbers<'a>, NumberRole)>>,
     /// （仲間、枝番） → その組の店内コードを持つ行
     pairs: HashMap<(i64, i64), Vec<CsvRowNumbers<'a>>>,
-    /// キー → その行
+    /// キー → 確定に入るその行
     rows: HashMap<&'a str, CsvRowNumbers<'a>>,
+    /// キー → CSV にあるが確定に入らないその行
+    held: HashMap<&'a str, (CsvRowNumbers<'a>, Held)>,
     external: HashSet<&'a str>,
 }
 
@@ -288,9 +312,55 @@ impl<'a> CsvNumbers<'a> {
         numbers
     }
 
-    /// その不変キーの行
+    /// CSV にあるが確定に入らない行を分ける（30 §4.3）。その行の上書きは起きないので、その品の番号は DB の今の値で見て、
+    /// 同じ元JAN の相手としても CSV に無いものとして扱う。同じ CSV の行どうしの重なりは変えない
+    pub(crate) fn hold(
+        mut self,
+        rows: impl IntoIterator<Item = CsvRowNumbers<'a>>,
+        why: Held,
+    ) -> Self {
+        for row in rows {
+            // そのキーの確定に入る行が別にあれば、その行で見る
+            let kept_elsewhere = self
+                .rows
+                .get(row.key)
+                .is_some_and(|kept| kept.line_no != row.line_no);
+            if row.key.is_empty() || kept_elsewhere {
+                continue;
+            }
+            self.rows.remove(row.key);
+            self.held.entry(row.key).or_insert((row, why));
+        }
+        self
+    }
+
+    /// その不変キーの、確定に入る行
     pub(crate) fn row_of_key(&self, key: &str) -> Option<&CsvRowNumbers<'a>> {
         self.rows.get(key)
+    }
+
+    /// その不変キーの、CSV にあるが確定に入らない行（行番号と理由）
+    pub(crate) fn held_row_of_key(&self, key: &str) -> Option<(usize, Held)> {
+        self.held.get(key).map(|(row, why)| (row.line_no, *why))
+    }
+
+    /// 確定に入れば、その相手との重なりが無くなる行（`occupants` の `jan_stays` の答えを変える、確定に入らない行）。
+    /// 元JAN の相手は行が別の値へ直すとき、キーの相手は行が元JAN をそのキーの番号にするとき
+    /// 戻り値は（その品の不変キー、行番号、確定に入らない理由）
+    pub(crate) fn held_row_clearing<'h>(
+        &self,
+        holder: &'h NumberHolder,
+        number: &str,
+    ) -> Option<(&'h str, usize, Held)> {
+        let (product_code, stays_now) = match holder {
+            NumberHolder::Jan { product_code } => (product_code.as_str(), true),
+            NumberHolder::ProductCode { product_code } => (product_code.as_str(), false),
+            _ => return None,
+        };
+        self.held
+            .get(product_code)
+            .filter(|(row, _)| (row.jan == number) != stays_now)
+            .map(|(row, why)| (product_code, row.line_no, *why))
     }
 }
 
@@ -435,8 +505,8 @@ fn occupants(
             holders.push(holder);
         }
     }
-    // その品の元JAN が、確定の後もこの番号か。同じ CSV に行がある品は行の値で見る（上書きは元JAN を行の値にする。
-    // TD-1274）。行が無ければ DB の今の値
+    // その品の元JAN が、確定の後もこの番号か。同じ CSV に確定に入る行がある品は行の値で見る（上書きは元JAN を行の値にする。
+    // TD-1274）。行が無いか、確定に入らない行（`CsvNumbers::hold`）だけなら DB の今の値
     let jan_stays = |key: &str| match csv.and_then(|(numbers, _)| numbers.row_of_key(key)) {
         Some(row) => row.jan == claim.number,
         None => holders.iter().any(
