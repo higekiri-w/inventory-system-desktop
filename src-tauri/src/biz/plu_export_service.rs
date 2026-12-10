@@ -1614,7 +1614,9 @@ pub(crate) mod tests {
     use crate::biz::product_service::tests::{
         add_color, allocation_state, default_create_request, instore, jan, make_csv, stored,
     };
-    use crate::biz::product_service::{create_product, preview_import, ProductCreateRequest};
+    use crate::biz::product_service::{
+        commit_import, create_product, preview_import, ProductCreateRequest,
+    };
     use crate::db::instore_code_repo::{ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY};
     use crate::mnt::backup::RestoreBackupResult;
 
@@ -2203,6 +2205,149 @@ pub(crate) mod tests {
         check(&new_conn, false);
         assert_eq!(missing_json(&new_conn), serde_json::json!([]));
         assert!(new_pc_result.missing_products.is_empty());
+    }
+
+    #[test]
+    fn test_restore_assignment_req907_reserved_number_wins_over_stale_backup_jan_and_csv_fixes_the_jan(
+    ) {
+        // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3、68 §68.4（TD-1278）: 引き継いだ予約の番号 X が、控えの他品 A の
+        // 元JAN と重なるとき。発番は使われている番号を飛ばすので、控えの「A の元JAN は X」は古い。復元は成功し、
+        // B に X を渡し、A の元JAN を空にして一覧に残す。X の照会は B を返し、A は商品 CSV の上書きで JAN を入れ直せる
+        let (dir, mut conn) = setup_test_db();
+        let named = |name: &str, jan_code: String| ProductCreateRequest {
+            name: name.to_string(),
+            jan_code: Some(jan_code),
+            ..default_create_request()
+        };
+        let key_b = create_product(&mut conn, named("品B", jan(1)))
+            .unwrap()
+            .product_code;
+        let key_a = create_product(&mut conn, named("品A", jan(2)))
+            .unwrap()
+            .product_code;
+        let x = instore(2, 1, 1);
+        // 合成: 控えの時点の A の元JAN は X（控えの後に、店が CSV で直した）
+        let set_jan = |conn: &DbConnection, value: &str| {
+            conn.execute(
+                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
+                [key_a.as_str(), value],
+            )
+            .unwrap();
+        };
+        set_jan(&conn, &x);
+        let backup = backup_of(&conn, &dir, "b");
+        set_jan(&conn, &jan(2));
+        // 控えの後: B に色を足し、B に X を発番する（X はもう誰も使っていない）
+        let color = add_color(&mut conn, &jan(1), 2).unwrap();
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+
+        let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+        assert_eq!(stored(&conn, &key_a).jan_code, None);
+        match find_products_by_sales_number(&conn, &x).unwrap() {
+            SalesNumberLookup::Products(products) => assert_eq!(
+                products
+                    .iter()
+                    .map(|p| p.product_code.as_str())
+                    .collect::<Vec<_>>(),
+                [key_b.as_str()]
+            ),
+            SalesNumberLookup::Refused(refusal) => panic!("B を返さない: {refusal:?}"),
+        }
+        let listed = serde_json::json!([{
+            "product_code": key_a, "name": "品A", "number": x,
+            "holder_product_code": key_b, "holder_name": "品B"
+        }]);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(
+                &setting(&conn, "restore_jan_cleared_products").unwrap()
+            )
+            .unwrap(),
+            listed
+        );
+        assert_eq!(
+            serde_json::to_value(&result.jan_cleared_products).unwrap(),
+            listed
+        );
+        // 控えの後の色は欠落品として、予約つきで一覧に残る（今までどおり）
+        assert_eq!(
+            missing_json(&conn)[0]["product_code"],
+            serde_json::json!(color.product_code)
+        );
+
+        // A を商品 CSV の上書きで直す。画面の一覧は、元JAN が入った品を出さない（68 §68.4）
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
+            &[&format!("{key_a},品A,2,500,300,10,{}", jan(3))],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let rows = preview
+            .duplicate_rows
+            .into_iter()
+            .map(|row| row.import_row)
+            .collect();
+        commit_import(&mut conn, rows, vec![key_a.clone()]).unwrap();
+        assert_eq!(stored(&conn, &key_a).jan_code, Some(jan(3)));
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+
+        // 戻し直し: 同じ控えでも同じ結果（A の元JAN は空、B は X、一覧は 1 件）
+        let (conn, again) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(stored(&conn, &key_a).jan_code, None);
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+        assert_eq!(
+            serde_json::to_value(&again.jan_cleared_products).unwrap(),
+            listed
+        );
+    }
+
+    #[test]
+    fn test_restore_assignment_req907_number_held_as_another_products_key_keeps_reservation_only() {
+        // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3: 引き継いだ予約の番号 X が、控えの他品 A の商品コードのとき
+        // （キーは変えられない）。許す組に無いので何も変えない: B に渡さず、A の元JAN も外さず、予約を残し、照会は拒む
+        let (dir, mut conn) = setup_test_db();
+        let x = instore(2, 1, 1);
+        let key_b = create_product(
+            &mut conn,
+            ProductCreateRequest {
+                jan_code: Some(jan(1)),
+                ..default_create_request()
+            },
+        )
+        .unwrap()
+        .product_code;
+        let backup = backup_of(&conn, &dir, "b");
+        add_color(&mut conn, &jan(1), 2).unwrap();
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+        // 合成: 別の系統の控え。控えには X をキー・元JAN に持つ単独品 A が居る（同じ系統では、発番が X を飛ばすので起きない）
+        let backup_conn = rusqlite::Connection::open(&backup).unwrap();
+        crate::biz::product_service::tests::seed_jan_product(&backup_conn, &x, Some(&x), false);
+        drop(backup_conn);
+
+        let (conn, result) = restore_with_result(conn, &dir, &backup);
+        assert_eq!(stored(&conn, &key_b).instore_code, None);
+        assert_eq!(stored(&conn, &x).jan_code.as_deref(), Some(x.as_str()));
+        assert!(result.jan_cleared_products.is_empty());
+        assert!(matches!(
+            find_products_by_sales_number(&conn, &x).unwrap(),
+            SalesNumberLookup::Refused(refusal) if refusal.reason == AssignmentRefusalReason::Mismatch
+        ));
+        assert_eq!(reservation_rows(&conn).len(), 2);
     }
 
     #[test]

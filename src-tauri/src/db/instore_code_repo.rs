@@ -15,6 +15,8 @@ pub(crate) const ISSUE_WAIT_KEY: &str = "instore_issue_wait";
 pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
 /// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
 pub(crate) const RESTORE_MISSING_PRODUCTS_KEY: &str = "restore_missing_products";
+/// 復元が元JAN を空にした品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
+pub(crate) const RESTORE_JAN_CLEARED_PRODUCTS_KEY: &str = "restore_jan_cleared_products";
 /// PLU の書出し識別値（22 §30。復元で消す）
 pub(crate) const PLU_EXPORT_ID_KEY: &str = "plu_export_id";
 
@@ -488,18 +490,64 @@ pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<
 }
 
 /// 予約の発行先の商品の番号が空なら、予約の番号を戻す（71 §71.7 手順 6a の 6）。
-/// 番号を別の商品が持つ（不一致）ときは書かない
+/// 戻してよいかは呼出し側が先に確かめる（番号を別の品が持つ不一致では呼ばない）
 pub(crate) fn restore_empty_instore_code(
     conn: &DbConnection,
     reservation: &Reservation,
 ) -> Result<(), DbError> {
     conn.execute(
-        "UPDATE products SET instore_code = ?2
-         WHERE product_code = ?1 AND instore_code IS NULL
-           AND NOT EXISTS (SELECT 1 FROM products WHERE instore_code = ?2)",
+        "UPDATE products SET instore_code = ?2 WHERE product_code = ?1 AND instore_code IS NULL",
         params![reservation.product_code, reservation.instore_code],
     )?;
     Ok(())
+}
+
+/// その番号の、商品と予約での使い方（レジの枠を除く。復元の割当の検査が読む。71 §71.7 手順 6a の 6）
+pub(crate) fn product_uses_of(
+    conn: &DbConnection,
+    number: &str,
+) -> Result<Vec<NumberUse>, DbError> {
+    let mut uses = Vec::new();
+    let owned: [(&str, fn(String) -> NumberUse); 4] = [
+        (
+            "SELECT product_code FROM products WHERE jan_code = ?1 ORDER BY product_code",
+            NumberUse::Jan,
+        ),
+        (
+            "SELECT product_code FROM products WHERE product_code = ?1",
+            NumberUse::Key,
+        ),
+        (
+            "SELECT product_code FROM products WHERE instore_code = ?1 ORDER BY product_code",
+            NumberUse::Instore,
+        ),
+        (
+            "SELECT product_code FROM instore_code_reservations WHERE instore_code = ?1",
+            NumberUse::Reserved,
+        ),
+    ];
+    for (sql, wrap) in owned {
+        let mut stmt = conn.prepare(sql)?;
+        for product_code in stmt.query_map(params![number], |row| row.get(0))? {
+            uses.push(wrap(product_code?));
+        }
+    }
+    Ok(uses)
+}
+
+/// その番号を元JAN に持つ品の元JAN を空にし、空にした品の不変キーと品名を返す（71 §71.7 手順 6a の 6）
+pub(crate) fn clear_jan_code(
+    conn: &DbConnection,
+    number: &str,
+) -> Result<Vec<(String, String)>, DbError> {
+    let mut stmt = conn.prepare(
+        "UPDATE products SET jan_code = NULL WHERE jan_code = ?1 RETURNING product_code, name",
+    )?;
+    let mut cleared = stmt
+        .query_map(params![number], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<(String, String)>, _>>()?;
+    cleared.sort();
+    Ok(cleared)
 }
 
 /// 店内コードを今持っている商品の不変キー
