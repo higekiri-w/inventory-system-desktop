@@ -1,0 +1,937 @@
+//! 番号入りCSV の準備と、商品 CSV の行の採番の分類（30 §4.8、40 §5.4、D-188）
+//!
+//! 準備は、要採番行にだけ店内コードを予約し、原本を変えずに写しを `{app_data}/product-csv/` へ保存して
+//! 読み戻しで全行を照合してから予約を確定する。preview（30 §4.8）は同じ分類を使う。
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+
+use crate::db::instore_code_repo::{self, Reservation};
+use crate::db::product_repo;
+use crate::db::{DbConnection, DbError};
+use crate::io::product_csv_importer::{self, ParsedRow};
+use crate::io::{product_csv_store, report_csv_exporter};
+
+use super::instore_code::{self, CsvIssue};
+use super::BizError;
+
+pub(super) const COL_PRODUCT_CODE: &str = "商品コード";
+pub(super) const COL_JAN: &str = "JANコード";
+pub(super) const COL_INSTORE: &str = "店内コード";
+const COL_DEPARTMENT: &str = "部門ID";
+
+/// CSV の行の欄の値（列なしと空欄は同じ空文字。列の有無は header で見る）
+pub(super) fn field<'a>(row: &'a ParsedRow, column: &str) -> &'a str {
+    row.fields
+        .get(column)
+        .map(String::as_str)
+        .unwrap_or_default()
+}
+
+/// 行の採番の分類（30 §4.8 の冒頭）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Numbering {
+    /// 番号が要らない、または既に持っている
+    NotNeeded,
+    /// 要採番行（準備で店内コードを入れる）
+    Needed,
+    /// CSV に載らない既存品と同じ元JAN の色を足す行（採番しない。相手の品名）
+    ColorOutsideCsv { partner_name: String },
+}
+
+/// CSV に載らない既存品と同じ元JAN の色を足す行の error（preview と確定で同じ文。30 §4.8・§4.9 手順 1）
+pub(super) fn color_outside_csv_message(partner_name: &str) -> String {
+    format!(
+        "同じ元JANの商品「{partner_name}」がこのCSVにありません。この色は商品登録の画面から足してください（そこなら両方に番号が付きます）"
+    )
+}
+
+/// 全行を採番の観点で分類する（行番号 → 分類）。DB は読むだけ
+pub(super) fn classify_numbering(
+    conn: &DbConnection,
+    rows: &[ParsedRow],
+) -> Result<HashMap<usize, Numbering>, BizError> {
+    let csv_keys: HashSet<&str> = rows
+        .iter()
+        .map(|row| field(row, COL_PRODUCT_CODE))
+        .filter(|key| !key.is_empty())
+        .collect();
+    let mut jan_rows: HashMap<&str, usize> = HashMap::new();
+    for row in rows {
+        let jan = field(row, COL_JAN);
+        if !jan.is_empty() {
+            *jan_rows.entry(jan).or_default() += 1;
+        }
+    }
+    let mut classes = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let (key, jan) = (field(row, COL_PRODUCT_CODE), field(row, COL_JAN));
+        let existing = if key.is_empty() {
+            None
+        } else {
+            product_repo::find_by_product_code(conn, key)?
+        };
+        let has_code = !field(row, COL_INSTORE).is_empty()
+            || existing
+                .as_ref()
+                .is_some_and(|found| found.product.instore_code.is_some());
+        let class = if jan.is_empty() {
+            // ① 商品コードと元JAN がともに空
+            if key.is_empty() && !has_code {
+                Numbering::Needed
+            } else {
+                Numbering::NotNeeded
+            }
+        } else {
+            let outside = if existing.is_none() {
+                product_repo::find_by_jan_code(conn, jan)?
+                    .into_iter()
+                    .find(|product| !csv_keys.contains(product.product_code.as_str()))
+            } else {
+                None
+            };
+            match outside {
+                Some(partner) => Numbering::ColorOutsideCsv {
+                    partner_name: partner.name,
+                },
+                // ② 同じ空でない元JAN の別商品がこの CSV にある（商品コード記入済みの行も含む）
+                None if !has_code && jan_rows[jan] > 1 => Numbering::Needed,
+                None => Numbering::NotNeeded,
+            }
+        };
+        classes.insert(row.line_no, class);
+    }
+    Ok(classes)
+}
+
+/// 準備の結果（保存した写しの名前と、読み戻して照合した行数。40 §5.4）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PreparedInstoreCsv {
+    pub file_name: String,
+    pub row_count: u32,
+}
+
+/// 写しの一覧の 1 件（新しい順。60 §60.3）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PreparedInstoreCsvEntry {
+    pub file_name: String,
+    /// 作った日時（`YYYY-MM-DD HH:MM:SS`。名前から読めなければ空）
+    pub created_at: String,
+}
+
+#[cfg(test)]
+pub(crate) mod hook {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type AfterSave = Box<dyn Fn(&Path)>;
+    thread_local! {
+        /// 保存の直後・読み戻しの前に、保存した写しへ手を入れる（読み戻しの照合の試験）
+        pub static AFTER_SAVE: RefCell<Option<AfterSave>> = const { RefCell::new(None) };
+    }
+    pub struct HookGuard;
+    impl Drop for HookGuard {
+        fn drop(&mut self) {
+            AFTER_SAVE.with(|hook| *hook.borrow_mut() = None);
+        }
+    }
+    pub fn after_save(action: impl Fn(&Path) + 'static) -> HookGuard {
+        AFTER_SAVE.with(|hook| *hook.borrow_mut() = Some(Box::new(action)));
+        HookGuard
+    }
+}
+
+fn import_error(message: impl Into<String>) -> BizError {
+    BizError::ImportError(message.into())
+}
+
+/// 写しの中身（header と行）を作る。採番した行は店内コードの欄と、空なら商品コードの欄に番号を入れる
+fn copy_table(
+    headers: &[String],
+    rows: &[ParsedRow],
+    assigned: &HashMap<usize, Reservation>,
+) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut copy_headers = headers.to_vec();
+    if !copy_headers.iter().any(|header| header == COL_INSTORE) {
+        copy_headers.push(COL_INSTORE.to_string());
+    }
+    let copy_rows = rows
+        .iter()
+        .map(|row| {
+            copy_headers
+                .iter()
+                .map(|header| expected_cell(row, header, assigned.get(&row.line_no)).to_string())
+                .collect()
+        })
+        .collect();
+    (copy_headers, copy_rows)
+}
+
+/// 写しのその欄にあるべき値（採番した欄はその行への割当、ほかは入力のまま）
+fn expected_cell<'a>(
+    row: &'a ParsedRow,
+    header: &str,
+    assigned: Option<&'a Reservation>,
+) -> &'a str {
+    let original = field(row, header);
+    match assigned {
+        Some(reservation) if header == COL_INSTORE => &reservation.instore_code,
+        Some(reservation) if header == COL_PRODUCT_CODE && original.is_empty() => {
+            &reservation.product_code
+        }
+        _ => original,
+    }
+}
+
+/// 保存した写しを CSV として読み戻し、行数と全行の全項目を照合する。違えば行番号と欄を返す
+fn verify_copy(
+    copy_bytes: &[u8],
+    copy_headers: &[String],
+    rows: &[ParsedRow],
+    assigned: &HashMap<usize, Reservation>,
+) -> Result<(), String> {
+    let parsed = product_csv_importer::parse_product_csv(copy_bytes)?;
+    if !parsed.parse_errors.is_empty() || parsed.headers != copy_headers {
+        return Err("番号入りCSVを読み戻せません（列が元のCSVと一致しません）".to_string());
+    }
+    if parsed.rows.len() != rows.len() {
+        return Err(format!(
+            "番号入りCSVの行数（{}）が元のCSV（{}）と一致しません",
+            parsed.rows.len(),
+            rows.len()
+        ));
+    }
+    for (copy, row) in parsed.rows.iter().zip(rows) {
+        for header in copy_headers {
+            if field(copy, header) != expected_cell(row, header, assigned.get(&row.line_no)) {
+                return Err(format!(
+                    "番号入りCSVの {} 行目の「{}」が元のCSVと一致しません",
+                    row.line_no, header
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 番号入りCSV を準備する（30 §4.8）。成功したときだけ予約が確定し、写しが一覧に載る
+pub(crate) fn prepare_instore_code_csv(
+    conn: &mut DbConnection,
+    app_data_dir: &Path,
+    file_bytes: &[u8],
+) -> Result<PreparedInstoreCsv, BizError> {
+    let parsed = super::product_service::parse_import_file(file_bytes)?;
+    if !parsed.parse_errors.is_empty() {
+        let lines: Vec<String> = parsed
+            .parse_errors
+            .iter()
+            .map(|error| error.line_no.to_string())
+            .collect();
+        return Err(import_error(format!(
+            "列の数が合わない行があるため、番号入りCSVを準備できません（{} 行目）。元のCSVを直してからやり直してください",
+            lines.join("・")
+        )));
+    }
+    let rows = &parsed.rows;
+    let content_hash = format!("{:x}", Sha256::digest(file_bytes));
+
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    let needed: Vec<&ParsedRow> = {
+        let classes = classify_numbering(&tx, rows)?;
+        rows.iter()
+            .filter(|row| classes[&row.line_no] == Numbering::Needed)
+            .collect()
+    };
+
+    // CSV の中の番号（対象外の行を含む元JAN・商品コード・店内コード）は発番で避ける
+    let taken: HashSet<String> = rows
+        .iter()
+        .flat_map(|row| [COL_PRODUCT_CODE, COL_JAN, COL_INSTORE].map(|column| field(row, column)))
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect();
+    // この CSV が持ち込む番号（元JAN と（仲間、枝番））
+    let brought: Vec<(&str, (i64, i64))> = rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                field(row, COL_JAN),
+                instore_code::pair_of(field(row, COL_INSTORE))?,
+            ))
+        })
+        .collect();
+    let departments: HashSet<i64> = product_repo::list_departments(&tx)?
+        .into_iter()
+        .map(|department| department.id)
+        .collect();
+    // 再準備は内容 hash と元行で同じ予約を使う（30 §4.8）
+    let saved: HashMap<usize, Reservation> =
+        instore_code_repo::list_reservations_by_csv_hash(&tx, &content_hash)?
+            .into_iter()
+            .filter_map(|(line_no, reservation)| {
+                Some((usize::try_from(line_no).ok()?, reservation))
+            })
+            .collect();
+    let mut assigned: HashMap<usize, Reservation> = HashMap::new();
+    let mut jan_groups: HashMap<&str, i64> = HashMap::new();
+    let mut issuing = false;
+    for row in needed {
+        let (key, jan) = (field(row, COL_PRODUCT_CODE), field(row, COL_JAN));
+        // 前の準備がこの行（同じ内容の元行）か、この不変キーに予約した番号があれば、それを使う
+        let reserved = match saved.get(&row.line_no) {
+            Some(reservation) => Some(reservation.clone()),
+            None if key.is_empty() => None,
+            None => instore_code_repo::find_reservation_by_product_code(&tx, key)?,
+        };
+        let reservation = match reserved {
+            Some(reservation) => reservation,
+            None => {
+                // 部門が決まらない行には発番しない（写しの確認でその行の error が出る）
+                let Some(department_id) = field(row, COL_DEPARTMENT)
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|id| departments.contains(id))
+                else {
+                    continue;
+                };
+                if !issuing {
+                    // 新しい番号を予約する前に: 発番待ちなら拒み、持ち込まれた（仲間、枝番）より先から発番する
+                    instore_code::ensure_issue_open(&tx)?;
+                    for (_, (group_no, branch_no)) in &brought {
+                        instore_code_repo::accept_assignment(&tx, *group_no, *branch_no)?;
+                    }
+                    issuing = true;
+                }
+                // 仲間は今の元JAN の行に割り当てた最小の仲間番号（DB の予約と、この CSV が持ち込む番号）
+                let group_no = if jan.is_empty() {
+                    None
+                } else if let Some(group_no) = jan_groups.get(jan) {
+                    Some(*group_no)
+                } else {
+                    instore_code_repo::min_group_of_jan(&tx, jan)?
+                        .into_iter()
+                        .chain(
+                            brought
+                                .iter()
+                                .filter(|(brought_jan, _)| *brought_jan == jan)
+                                .map(|(_, (group_no, _))| *group_no),
+                        )
+                        .min()
+                };
+                instore_code::issue(
+                    &tx,
+                    department_id,
+                    group_no,
+                    (!key.is_empty()).then_some(key),
+                    Some(&CsvIssue {
+                        content_hash: &content_hash,
+                        line_no: row.line_no as i64,
+                        taken: &taken,
+                    }),
+                )?
+            }
+        };
+        if !jan.is_empty() {
+            jan_groups.insert(jan, reservation.group_no);
+        }
+        assigned.insert(row.line_no, reservation);
+    }
+
+    let (copy_headers, copy_rows) = copy_table(&parsed.headers, rows, &assigned);
+    let copy_bytes = report_csv_exporter::export_csv(&copy_headers, &copy_rows);
+    if copy_bytes.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT {
+        return Err(import_error(
+            "番号を入れた写しの大きさが上限（20MB）を超えるため、準備を止めました（保存も予約もしていません）。CSVを分けてからやり直してください",
+        ));
+    }
+
+    // 同じ内容の写しが既にあれば、それを使う（再準備で一覧を増やさない）
+    let suffix = format!("-{}.csv", &content_hash[..8]);
+    let reusable = product_csv_store::list_prepared_csvs(app_data_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .find(|file| {
+            file.file_name.ends_with(&suffix)
+                && product_csv_store::read_prepared_csv(app_data_dir, &file.file_name)
+                    .is_ok_and(|bytes| bytes == copy_bytes)
+        });
+    let (file_name, created) = match reusable {
+        Some(file) => (file.file_name, false),
+        None => {
+            let file_name = format!(
+                "product-csv-{}{suffix}",
+                chrono::Local::now().format("%Y%m%d-%H%M%S")
+            );
+            let path = product_csv_store::save_prepared_csv(app_data_dir, &file_name, &copy_bytes)
+                .map_err(|error| {
+                    tracing::warn!(%error, "番号入りCSVの保存に失敗");
+                    import_error(
+                        "番号入りCSVを保存できませんでした（予約はしていません）。PCの空き容量を確かめて、もう一度準備してください",
+                    )
+                })?;
+            #[cfg(test)]
+            hook::AFTER_SAVE.with(|hook| {
+                if let Some(action) = hook.borrow().as_ref() {
+                    action(&path);
+                }
+            });
+            let _ = path;
+            (file_name, true)
+        }
+    };
+    let discard = |file_name: &str| {
+        if created {
+            if let Err(error) = product_csv_store::remove_prepared_csv(app_data_dir, file_name) {
+                tracing::warn!(%error, "照合できなかった番号入りCSVを消せませんでした");
+            }
+        }
+    };
+
+    // 読み戻して全行を照合し、通ってから予約を確定する
+    let verified = product_csv_store::read_prepared_csv(app_data_dir, &file_name)
+        .map_err(|error| format!("番号入りCSVを読み戻せません: {error}"))
+        .and_then(|bytes| verify_copy(&bytes, &copy_headers, rows, &assigned));
+    if let Err(message) = verified {
+        discard(&file_name);
+        return Err(import_error(format!(
+            "{message}。一覧には載せず、番号の予約もしていません。もう一度準備してください"
+        )));
+    }
+    if let Err(error) = tx.commit() {
+        discard(&file_name);
+        return Err(BizError::DatabaseError(DbError::from(error)));
+    }
+    Ok(PreparedInstoreCsv {
+        file_name,
+        row_count: rows.len() as u32,
+    })
+}
+
+fn store_error(error: std::io::Error) -> BizError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            BizError::NotFound("番号入りCSVが見つかりません。一覧を開き直してください".to_string())
+        }
+        std::io::ErrorKind::InvalidInput => {
+            BizError::ValidationFailed("番号入りCSVの名前が不正です".to_string())
+        }
+        _ => {
+            tracing::warn!(%error, "番号入りCSVの読み書きに失敗");
+            import_error("番号入りCSVを読み書きできませんでした。もう一度お試しください")
+        }
+    }
+}
+
+/// 準備に成功した写しの一覧（新しい順。60 §60.3）
+pub(crate) fn list_prepared_instore_csvs(
+    app_data_dir: &Path,
+) -> Result<Vec<PreparedInstoreCsvEntry>, BizError> {
+    Ok(product_csv_store::list_prepared_csvs(app_data_dir)
+        .map_err(store_error)?
+        .into_iter()
+        .map(|file| PreparedInstoreCsvEntry {
+            created_at: created_at_of(&file.file_name).unwrap_or_default(),
+            file_name: file.file_name,
+        })
+        .collect())
+}
+
+/// `product-csv-YYYYMMDD-HHMMSS-xxxxxxxx.csv` の日時を表示の形にする
+fn created_at_of(file_name: &str) -> Option<String> {
+    let stamp = file_name.strip_prefix("product-csv-")?.get(..15)?;
+    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S")
+        .ok()
+        .map(|at| at.format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
+/// 写しのバイト列（選んだ写しの再確認の preview に渡す）
+pub(crate) fn read_prepared_instore_csv(
+    app_data_dir: &Path,
+    file_name: &str,
+) -> Result<Vec<u8>, BizError> {
+    product_csv_store::read_prepared_csv(app_data_dir, file_name).map_err(store_error)
+}
+
+/// 選んだ写しと同じバイト列を外の保存先へ写す（「USB などへ書き出す」）
+pub(crate) fn export_prepared_instore_csv(
+    app_data_dir: &Path,
+    file_name: &str,
+    destination: &Path,
+) -> Result<(), BizError> {
+    product_csv_store::export_prepared_csv(app_data_dir, file_name, destination)
+        .map_err(store_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::biz::product_service::tests::{
+        add_color, allocation_state, count_rows, import_error_messages, instore, jan, make_csv,
+        seed_jan_product, stored,
+    };
+    use crate::biz::product_service::{commit_import, preview_import};
+    use crate::db::system_repo;
+    use crate::db::test_support::setup_test_db;
+    use serial_test::serial;
+    use std::fs;
+
+    const HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード";
+    const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+    fn reservations(conn: &DbConnection) -> i64 {
+        count_rows(conn, "SELECT COUNT(*) FROM instore_code_reservations")
+    }
+
+    fn next_group(conn: &DbConnection) -> i64 {
+        count_rows(conn, "SELECT next_group_no FROM instore_code_sequence")
+    }
+
+    fn listed(dir: &Path) -> Vec<String> {
+        list_prepared_instore_csvs(dir)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.file_name)
+            .collect()
+    }
+
+    /// 写しを CSV として読み、行ごとの（商品コード、商品名、JANコード、店内コード）
+    fn copy_rows(dir: &Path, file_name: &str) -> Vec<(String, String, String, String)> {
+        let bytes = read_prepared_instore_csv(dir, file_name).unwrap();
+        assert_eq!(bytes[..3], BOM, "写しは BOM 付き UTF-8");
+        product_csv_importer::parse_product_csv(&bytes)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| {
+                [COL_PRODUCT_CODE, "商品名", COL_JAN, COL_INSTORE]
+                    .map(|column| field(row, column).to_string())
+                    .into()
+            })
+            .collect()
+    }
+
+    fn import_error_text(result: Result<PreparedInstoreCsv, BizError>) -> String {
+        match result {
+            Err(BizError::ImportError(message)) => message,
+            other => panic!("ImportError を期待しました: {other:?}"),
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_numbers_only_needed_rows_and_avoids_numbers_in_csv() {
+        // REQ-104 / 30 §4.8・§4.3（Test Plan csv_prepare・plu_defaults の CSV の列）: CSV の中の番号（対象外の行の
+        // 外部番号）を避け、要採番行（両コード空、店内コード空の共有行のキーあり・なし）だけに発番する。
+        // 単独 JAN のキー漏れと CSV 外の色追加は別の行 error。自動保存の失敗の後も再準備で同じ番号、原本は不変
+        let (dir, mut conn) = setup_test_db();
+        let (shared, single, lone, outside) = (jan(41), jan(42), jan(43), jan(44));
+        seed_jan_product(&conn, "D-REG", Some(&outside), false);
+        // 対象外の行が元JAN として持つ番号（避けなければ 2 行目に発番される 13 桁）
+        let external = instore(2, 1, 1);
+        let csv = make_csv(
+            HEADER,
+            &[
+                ",元JANなし,2,500,300,10,",
+                &format!("K-1,共有の先,1,500,300,10,{shared}"),
+                &format!(",共有の後,1,500,300,10,{shared}"),
+                &format!("K-9,通常,1,500,300,10,{single}"),
+                &format!(",単独JANのキー漏れ,1,500,300,10,{lone}"),
+                &format!("N-C,CSV外の色,1,500,300,10,{outside}"),
+                &format!("EXT,外部番号の品,1,500,300,10,{external}"),
+            ],
+        );
+        let original = csv.clone();
+
+        // preview だけでは DB を変えず、要採番行を準備へ戻す
+        let before = allocation_state(&conn);
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert_eq!(preview.needs_number_lines, vec![2, 3, 4]);
+        assert_eq!(allocation_state(&conn), before);
+
+        // 自動保存の失敗（置き場を作れない）: 予約は増えない
+        let store = dir.path().join("product-csv");
+        fs::write(&store, b"").unwrap();
+        let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv));
+        assert!(message.contains("保存できませんでした"), "{message}");
+        assert_eq!(allocation_state(&conn), before);
+        fs::remove_file(&store).unwrap();
+
+        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        assert_eq!(prepared.row_count, 7, "照合した行数は入力の件数");
+        assert_eq!(csv, original);
+        // 2 行目は仲間 1 の枝 1（= 外部番号）を飛ばして枝 2。飛ばした番号は使い直さない
+        let (lone_code, first, second) = (instore(2, 1, 2), instore(1, 2, 1), instore(1, 2, 2));
+        let text = |value: &str| value.to_string();
+        let expected = vec![
+            (
+                text(&lone_code),
+                text("元JANなし"),
+                text(""),
+                text(&lone_code),
+            ),
+            (text("K-1"), text("共有の先"), text(&shared), text(&first)),
+            (
+                text(&second),
+                text("共有の後"),
+                text(&shared),
+                text(&second),
+            ),
+            (text("K-9"), text("通常"), text(&single), text("")),
+            (text(""), text("単独JANのキー漏れ"), text(&lone), text("")),
+            (text("N-C"), text("CSV外の色"), text(&outside), text("")),
+            (text("EXT"), text("外部番号の品"), text(&external), text("")),
+        ];
+        assert_eq!(copy_rows(dir.path(), &prepared.file_name), expected);
+        assert_eq!(reservations(&conn), 3);
+
+        // 再準備（同じ内容）は同じ予約と同じ写しを使う
+        let again = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        assert_eq!(again, prepared);
+        assert_eq!(listed(dir.path()), vec![prepared.file_name.clone()]);
+        assert_eq!(reservations(&conn), 3);
+
+        // 写しの preview: 要採番行は残らず、キー漏れと CSV 外の色追加は別々の行 error
+        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+        let preview = preview_import(&conn, &copy).unwrap();
+        assert!(preview.needs_number_lines.is_empty());
+        assert!(!preview.has_number_conflict);
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![
+                (6, text("商品コードが空です")),
+                (7, color_outside_csv_message("商品D-REG")),
+            ]
+        );
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+        // 割当は商品と予約に入り、PLU 対象の既定は「元JAN あり＋有効な店内コード → 1、元JAN なし → 0」（D-189）
+        let numbered = stored(&conn, "K-1");
+        assert_eq!(numbered.instore_code.as_deref(), Some(first.as_str()));
+        assert!(numbered.plu_target);
+        let jan_less = stored(&conn, &lone_code);
+        assert_eq!(jan_less.instore_code.as_deref(), Some(lone_code.as_str()));
+        assert!(!jan_less.plu_target);
+        assert_eq!(
+            stored(&conn, &second).instore_code.as_deref(),
+            Some(second.as_str())
+        );
+        assert_eq!(stored(&conn, "K-9").instore_code, None);
+        assert_eq!(reservations(&conn), 3);
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_copy_matches_bom_utf8_and_cp932_inputs() {
+        // REQ-104 / 40 §5.4・60 §60.3（Test Plan csv_prepare）: BOM 付き UTF-8 と CP932 の入力で、日本語・引用符・
+        // カンマ・先頭ゼロが写しと preview に一致する。一覧の写しは読み直せ、書出しは選んだ写しと同じバイト列
+        let text = format!(
+            "{HEADER},メーカー品番\n,\"髪飾り, \"\"桜\"\" の柄\",2,500,300,10,,0012\n,リボン（赤）,2,500,300,10,,\n"
+        );
+        let utf8 = [&BOM[..], text.as_bytes()].concat();
+        let cp932 = encoding_rs::SHIFT_JIS.encode(&text).0.into_owned();
+        assert_ne!(utf8[3..], cp932[..]);
+        for bytes in [utf8, cp932] {
+            let (dir, mut conn) = setup_test_db();
+            let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &bytes).unwrap();
+            assert_eq!(prepared.row_count, 2);
+            let listed = list_prepared_instore_csvs(dir.path()).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].file_name, prepared.file_name);
+            assert_eq!(listed[0].created_at.len(), "2026-12-10 09:00:00".len());
+
+            let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+            assert_eq!(copy[..3], BOM);
+            let preview = preview_import(&conn, &copy).unwrap();
+            assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+            let rows: Vec<(&str, Option<&str>, Option<&str>)> = preview
+                .valid_rows
+                .iter()
+                .map(|row| {
+                    assert_eq!(Some(row.product_code.as_str()), row.instore_code.as_deref());
+                    (
+                        row.name.as_str(),
+                        row.maker_code.as_deref(),
+                        row.instore_code.as_deref(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                rows,
+                vec![
+                    (
+                        "髪飾り, \"桜\" の柄",
+                        Some("0012"),
+                        Some(instore(2, 1, 1).as_str())
+                    ),
+                    ("リボン（赤）", None, Some(instore(2, 2, 1).as_str())),
+                ]
+            );
+
+            let destination = dir.path().join("usb.csv");
+            export_prepared_instore_csv(dir.path(), &prepared.file_name, &destination).unwrap();
+            assert_eq!(fs::read(&destination).unwrap(), copy);
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_readback_mismatch_names_line_and_column_without_reserving() {
+        // REQ-104 / 30 §4.8・40 §5.4（Test Plan csv_prepare「表示外の不一致」）: 保存した写しの ① 51 行目の商品名だけを
+        // 別の有効な値に変える、② 51・52 行目に割り当てた番号だけを入れ替える。どちらも読み戻しで行番号と欄を返し、
+        // 一覧にも予約にも残らない
+        let rows: Vec<String> = (2..=60)
+            .map(|line_no| format!(",品{line_no},2,500,300,10,"))
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let csv = make_csv(HEADER, &rows);
+        let edit_lines = |path: &Path, edit: &dyn Fn(&mut Vec<String>)| {
+            let text = fs::read_to_string(path).unwrap();
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            edit(&mut lines);
+            fs::write(path, lines.join("\r\n")).unwrap();
+        };
+        let rename = move |path: &Path| {
+            edit_lines(path, &|lines| {
+                lines[50] = lines[50].replace("品51", "別の品")
+            });
+        };
+        let swap = move |path: &Path| {
+            edit_lines(path, &|lines| {
+                let code = |line: &str| line.rsplit(',').next().unwrap().to_string();
+                let (a, b) = (code(&lines[50]), code(&lines[51]));
+                assert_ne!(a, b);
+                lines[50] = format!("{}{b}", lines[50].strip_suffix(a.as_str()).unwrap());
+                lines[51] = format!("{}{a}", lines[51].strip_suffix(b.as_str()).unwrap());
+            });
+        };
+        let cases: [(Box<dyn Fn(&Path)>, &str); 2] = [
+            (
+                Box::new(rename),
+                "番号入りCSVの 51 行目の「商品名」が元のCSVと一致しません",
+            ),
+            (
+                Box::new(swap),
+                "番号入りCSVの 51 行目の「店内コード」が元のCSVと一致しません",
+            ),
+        ];
+        for (tamper, expected) in cases {
+            let (dir, mut conn) = setup_test_db();
+            let _guard = hook::after_save(tamper);
+            let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv));
+            assert!(message.starts_with(expected), "{message}");
+            assert!(listed(dir.path()).is_empty());
+            assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_oversized_copy_stops_before_saving_and_reserving() {
+        // REQ-104 / 30 §4.8（Test Plan csv_prepare「写しの上限超過」）: 上限内の CP932 の入力から作った写し（UTF-8）が
+        // `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさを理由に止める。保存・一覧・予約は増えない
+        let (dir, mut conn) = setup_test_db();
+        let name = "あ".repeat(100_000);
+        let mut text = format!("{HEADER}\n");
+        for _ in 0..70 {
+            text.push_str(&format!(",{name},2,500,300,10,\n"));
+        }
+        let cp932 = encoding_rs::SHIFT_JIS.encode(&text).0.into_owned();
+        assert!(cp932.len() <= crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT);
+        assert!(text.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT);
+        let message = import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &cp932));
+        assert!(message.contains("上限（20MB）を超える"), "{message}");
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req101_issue_wait_refuses_before_reserving() {
+        // REQ-101 / 30 §4.3・33 §16.3（Test Plan restore_wait「待ち中は CSV 準備も予約前に拒否」）
+        let (dir, mut conn) = setup_test_db();
+        system_repo::upsert_setting(&conn, instore_code::ISSUE_WAIT_KEY, "1").unwrap();
+        let csv = make_csv(HEADER, &[",元JANなし,2,500,300,10,"]);
+        let result = prepare_instore_code_csv(&mut conn, dir.path(), &csv);
+        assert!(
+            matches!(&result, Err(BizError::InstoreIssueWait(message)) if message == instore_code::ISSUE_WAIT_MESSAGE),
+            "{result:?}"
+        );
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
+        // 新しい番号の要らない CSV は、待ちの間も写しを作れる
+        let plain = make_csv(HEADER, &[&format!("K-1,通常,1,500,300,10,{}", jan(45))]);
+        prepare_instore_code_csv(&mut conn, dir.path(), &plain).unwrap();
+        assert_eq!(reservations(&conn), 0);
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_roundtrip_req104_new_color_needs_partner_overwrite_in_same_commit() {
+        // REQ-104 / 30 §4.9 手順 1（Test Plan csv_roundtrip「A を飛ばして B を保存」）: 登録済みの A（上書き）と
+        // 新しい色 B（新規）は一緒に確定する。A を外して B だけ確定すると書込みの前に拒み、A の品名を示す。
+        // 確定の直前に生じた衝突でも書込みは 0 件
+        let (dir, mut conn) = setup_test_db();
+        let shared = jan(51);
+        seed_jan_product(&conn, "A-REG", Some(&shared), true);
+        let csv = make_csv(
+            HEADER,
+            &[
+                &format!("A-REG,登録済みの色,1,500,300,10,{shared}"),
+                &format!(",新しい色,1,500,300,10,{shared}"),
+            ],
+        );
+        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv).unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+        let preview = preview_import(&conn, &copy).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let (a_code, b_code) = (instore(1, 1, 1), instore(1, 1, 2));
+        let a_row = preview.duplicate_rows[0].import_row.clone();
+        let b_row = preview.valid_rows[0].clone();
+        assert_eq!(a_row.instore_code.as_deref(), Some(a_code.as_str()));
+        assert_eq!(
+            (b_row.product_code.as_str(), b_row.instore_code.as_deref()),
+            (b_code.as_str(), Some(b_code.as_str()))
+        );
+        let before = allocation_state(&conn);
+        let untouched = |conn: &DbConnection| {
+            assert_eq!(allocation_state(conn).3, before.3, "商品は増えない");
+            let a = stored(conn, "A-REG");
+            assert_eq!((a.instore_code, a.name.as_str()), (None, "商品A-REG"));
+        };
+
+        // A を外して B だけ
+        let error = commit_import(&mut conn, vec![b_row.clone()], vec![]).unwrap_err();
+        assert!(
+            matches!(&error, BizError::ValidationFailed(text)
+                if text.contains(&color_outside_csv_message("商品A-REG"))),
+            "{error:?}"
+        );
+        untouched(&conn);
+
+        // 確定の直前に、B の番号を元JAN に持つ品が別の経路で登録された
+        seed_jan_product(&conn, "LATE", Some(&b_code), false);
+        let error = commit_import(
+            &mut conn,
+            vec![a_row.clone(), b_row.clone()],
+            vec!["A-REG".to_string()],
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&error, BizError::ValidationFailed(text)
+                if text.contains(&format!("店内コード {b_code} は LATE「商品LATE」 の元JAN と重なっています"))),
+            "{error:?}"
+        );
+        conn.execute("DELETE FROM products WHERE product_code = 'LATE'", [])
+            .unwrap();
+        untouched(&conn);
+
+        // A の上書きと B の新規を一緒に確定する
+        let result =
+            commit_import(&mut conn, vec![a_row, b_row], vec!["A-REG".to_string()]).unwrap();
+        assert_eq!((result.created_count, result.updated_count), (1, 1));
+        let a = stored(&conn, "A-REG");
+        assert_eq!(a.instore_code.as_deref(), Some(a_code.as_str()));
+        assert!(
+            a.pos_stock_sync && a.plu_dirty,
+            "連動は保ち、レジへは未反映"
+        );
+        let b = stored(&conn, &b_code);
+        assert_eq!(b.instore_code.as_deref(), Some(b_code.as_str()));
+        assert_eq!(reservations(&conn), 2);
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_roundtrip_req104_numbered_csv_on_another_pc_keeps_numbers_and_next_color_joins_min_group(
+    ) {
+        // REQ-104 / 30 §4.3・§4.9（Test Plan csv_roundtrip「別 PC で割当変更」）: 元JAN の訂正の後で同じ元JAN に
+        // 仲間が 2 つある番号入りCSV（並べ替え済み）を別の PC（空の DB）へ取り込む。既発行の 13 桁と不変キーは一致し、
+        // 新しい色の仲間は訂正先の最小の仲間、枝番はその仲間の次の値。8 桁の上書き・元JAN なし・列なし・空欄は対照
+        let (_dir, mut conn) = setup_test_db();
+        let (shared, eight) = (jan(61), "49123456");
+        let (first, moved, lone) = (instore(1, 5, 1), instore(3, 3, 2), instore(2, 7, 1));
+        let numbered = format!("{HEADER},店内コード");
+        let csv = make_csv(
+            &numbered,
+            &[
+                &format!("X-1,先の色,1,500,300,10,{shared},{first}"),
+                &format!("{lone},元JANなしの品,2,500,300,10,,{lone}"),
+                &format!("X-2,訂正で来た色,3,500,300,10,{shared},{moved}"),
+                &format!("E-8,8桁の品,1,500,300,10,{eight},"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        assert!(preview.needs_number_lines.is_empty());
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+        let assigned = |conn: &DbConnection| -> Vec<Option<String>> {
+            ["X-1", "X-2", lone.as_str(), "E-8"]
+                .map(|key| stored(conn, key).instore_code)
+                .into()
+        };
+        let expected = vec![
+            Some(first.clone()),
+            Some(moved.clone()),
+            Some(lone.clone()),
+            None,
+        ];
+        assert_eq!(assigned(&conn), expected);
+        assert_eq!((reservations(&conn), next_group(&conn)), (3, 8));
+
+        // 列なし（X-1）・8 桁の上書き（E-8）・空欄（元JAN なしの品）は、既存の割当を保つ
+        for (header, row, key) in [
+            (
+                HEADER,
+                format!("X-1,先の色（改）,1,500,300,10,{shared}"),
+                "X-1",
+            ),
+            (
+                HEADER,
+                format!("E-8,8桁の品（改）,1,500,300,10,{eight}"),
+                "E-8",
+            ),
+            (
+                numbered.as_str(),
+                format!("{lone},元JANなしの品（改）,2,500,300,10,,"),
+                lone.as_str(),
+            ),
+        ] {
+            let preview = preview_import(&conn, &make_csv(header, &[&row])).unwrap();
+            assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+            let rows = preview
+                .duplicate_rows
+                .into_iter()
+                .map(|row| row.import_row)
+                .collect();
+            let result = commit_import(&mut conn, rows, vec![key.to_string()]).unwrap();
+            assert_eq!(result.updated_count, 1, "{key}");
+            assert!(stored(&conn, key).name.ends_with("（改）"));
+        }
+        assert_eq!(assigned(&conn), expected);
+        assert_eq!(reservations(&conn), 3);
+
+        // 別の品への付替えは、行を示して拒む
+        let preview = preview_import(
+            &conn,
+            &make_csv(&numbered, &[&format!("X-9,別の品,1,500,300,10,,{first}")]),
+        )
+        .unwrap();
+        assert!(preview.has_number_conflict);
+        let errors = import_error_messages(&preview);
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0].1.contains(&format!(
+                "店内コード {first} は別の商品（X-1）に発行した番号です"
+            )),
+            "{errors:?}"
+        );
+
+        // 新しい色: 仲間は今の元JAN の行に割り当てた最小の仲間（3）、枝番はその仲間の次の値（3）
+        let added = add_color(&mut conn, &shared, 1).unwrap();
+        assert_eq!(added.instore_code, Some(instore(1, 3, 3)));
+    }
+}

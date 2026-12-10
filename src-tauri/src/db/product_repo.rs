@@ -104,13 +104,15 @@ pub(crate) fn parse_stock_unit(value: String) -> rusqlite::Result<ProductStockUn
     })
 }
 
-/// 商品マスタの行マッピング（products テーブル全18カラム）
+/// 商品マスタの行マッピング（products テーブルの 19 カラム）
 ///
 /// db-design/master-tables.md products
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct Product {
     pub product_code: String,
     pub jan_code: Option<String>,
+    /// 店内コード（D-188。未割当は None。販売番号は `instore_code ?? jan_code`）
+    pub instore_code: Option<String>,
     pub name: String,
     pub department_id: i64,
     pub supplier_id: Option<i64>,
@@ -161,6 +163,8 @@ pub struct ProductForPlu {
 pub struct NewProduct {
     pub product_code: String,
     pub jan_code: Option<String>,
+    /// 店内コード（未割当は None。発番と衝突検査は BIZ-01）
+    pub instore_code: Option<String>,
     pub name: String,
     pub department_id: i64,
     pub supplier_id: Option<i64>,
@@ -192,6 +196,8 @@ pub struct NewProduct {
 #[derive(Debug, Default)]
 pub struct ProductUpdates {
     pub jan_code: Option<Option<String>>,
+    /// 未割当の品に保存する番号（None は既存の割当を保持。消す経路は無い）
+    pub instore_code: Option<String>,
     pub name: Option<String>,
     pub department_id: Option<i64>,
     pub supplier_id: Option<Option<i64>>,
@@ -216,8 +222,6 @@ pub struct Department {
     pub id: i64,
     pub name: String,
     pub z005_name: Option<String>,
-    pub code_prefix: Option<String>,
-    pub next_seq: i64,
     pub created_at: String,
 }
 
@@ -278,7 +282,7 @@ pub struct PriceHistoryEntry {
 /// 20-io-product-repo.md §2.3 search_products
 #[derive(Debug, serde::Deserialize, specta::Type)]
 pub struct ProductSearchQuery {
-    /// 商品名/product_code/jan_code の部分一致
+    /// 商品名・不変キー・元JAN・店内コード・メーカー品番の部分一致
     pub keyword: Option<String>,
     pub department_id: Option<i64>,
     #[serde(default)]
@@ -315,7 +319,7 @@ pub enum SortOrder {
 // 内部ヘルパー
 // ---------------------------------------------------------------------------
 
-/// rusqlite::Row → Product の変換（18カラム、インデックス0〜17）
+/// rusqlite::Row → Product の変換（19カラム、インデックス0〜18）
 fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
     Ok(Product {
         product_code: row.get(0)?,
@@ -336,28 +340,29 @@ fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
         pos_stock_sync: row.get(15)?,
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
+        instore_code: row.get(18)?,
     })
 }
 
-/// rusqlite::Row → ProductWithRelations の変換（18カラム + dept_name + supplier_name + 写しの 3 列）
+/// rusqlite::Row → ProductWithRelations の変換（19カラム + dept_name + supplier_name + 写しの 3 列）
 fn row_to_product_with_relations(row: &rusqlite::Row) -> rusqlite::Result<ProductWithRelations> {
     let product = row_to_product(row)?;
     Ok(ProductWithRelations {
         product,
-        department_name: row.get(18)?,
-        supplier_name: row.get(19)?,
-        stock_recheck: row.get(20)?,
-        stock_range_low: row.get(21)?,
-        stock_range_high: row.get(22)?,
+        department_name: row.get(19)?,
+        supplier_name: row.get(20)?,
+        stock_recheck: row.get(21)?,
+        stock_range_low: row.get(22)?,
+        stock_range_high: row.get(23)?,
     })
 }
 
-/// rusqlite::Row → ProductForPlu の変換（18カラム + dept_name）
+/// rusqlite::Row → ProductForPlu の変換（19カラム + dept_name）
 fn row_to_product_for_plu(row: &rusqlite::Row) -> rusqlite::Result<ProductForPlu> {
     let product = row_to_product(row)?;
     Ok(ProductForPlu {
         product,
-        department_name: row.get(18)?,
+        department_name: row.get(19)?,
     })
 }
 
@@ -370,7 +375,7 @@ fn row_to_product_for_plu(row: &rusqlite::Row) -> rusqlite::Result<ProductForPlu
 /// 20-io-product-repo.md §2.4
 pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Department>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, z005_name, code_prefix, next_seq, created_at
+        "SELECT id, name, z005_name, created_at
          FROM departments WHERE id = ?1",
     )?;
     let mut rows = stmt.query(rusqlite::params![id])?;
@@ -379,9 +384,7 @@ pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Depa
             id: row.get(0)?,
             name: row.get(1)?,
             z005_name: row.get(2)?,
-            code_prefix: row.get(3)?,
-            next_seq: row.get(4)?,
-            created_at: row.get(5)?,
+            created_at: row.get(3)?,
         })),
         None => Ok(None),
     }
@@ -392,7 +395,7 @@ pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Depa
 /// 20-io-product-repo.md §2.4
 pub fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, z005_name, code_prefix, next_seq, created_at
+        "SELECT id, name, z005_name, created_at
          FROM departments ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -400,9 +403,7 @@ pub fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError>
             id: row.get(0)?,
             name: row.get(1)?,
             z005_name: row.get(2)?,
-            code_prefix: row.get(3)?,
-            next_seq: row.get(4)?,
-            created_at: row.get(5)?,
+            created_at: row.get(3)?,
         })
     })?;
     let mut depts = Vec::new();
@@ -410,67 +411,6 @@ pub fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError>
         depts.push(row?);
     }
     Ok(depts)
-}
-
-/// departments の next_seq を+1し、インクリメント前の値を返す
-///
-/// 独自コード発番用。トランザクション内で呼ばれることを前提とする。
-///
-/// 20-io-product-repo.md §2.4
-pub fn increment_next_seq(conn: &DbConnection, department_id: i64) -> Result<i64, DbError> {
-    let current_seq: i64 = conn
-        .query_row(
-            "SELECT next_seq FROM departments WHERE id = ?1",
-            rusqlite::params![department_id],
-            |row| row.get(0),
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => DbError::NotFound,
-            other => DbError::from(other),
-        })?;
-
-    conn.execute(
-        "UPDATE departments SET next_seq = next_seq + 1 WHERE id = ?1",
-        rusqlite::params![department_id],
-    )?;
-
-    Ok(current_seq)
-}
-
-/// departments の next_seq が at_least より小さいときだけ at_least へ上げる（下げない）
-///
-/// 独自コード発番用（BIZ-01-D6）。トランザクション内で呼ばれることを前提とする。
-///
-/// 20-io-product-repo.md §2.4
-pub fn raise_next_seq(
-    conn: &DbConnection,
-    department_id: i64,
-    at_least: i64,
-) -> Result<(), DbError> {
-    let changed = conn.execute(
-        "UPDATE departments SET next_seq = MAX(next_seq, ?2) WHERE id = ?1",
-        rusqlite::params![department_id, at_least],
-    )?;
-    if changed == 0 {
-        return Err(DbError::NotFound);
-    }
-    Ok(())
-}
-
-/// product_code が prefix で始まる商品の product_code を全件返す（廃番を含む）
-///
-/// `LIKE` は大文字・小文字を同一視し `%` `_` を特殊文字にするため使わない（BIZ-01-D6）。
-///
-/// 20-io-product-repo.md §2.3
-pub fn list_product_codes_by_prefix(
-    conn: &DbConnection,
-    prefix: &str,
-) -> Result<Vec<String>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT product_code FROM products WHERE substr(product_code, 1, length(?1)) = ?1",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![prefix], |row| row.get(0))?;
-    Ok(rows.collect::<Result<Vec<String>, _>>()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -725,7 +665,7 @@ pub fn find_by_product_code(
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
                 p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
                 p.stock_recheck, p.stock_range_low, p.stock_range_high
@@ -748,34 +688,48 @@ pub fn find_by_product_code(
 /// 20-io-product-repo.md §2.3
 pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    // 店内コードは割当のある品だけ列に書く（未割当は列の既定の NULL。v21 より前の版の DB に入れる migration の試験も同じ INSERT を通る）
+    let (column, placeholder) = match product.instore_code {
+        Some(_) => (", instore_code", ", ?19"),
+        None => ("", ""),
+    };
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![
+        &product.product_code,
+        &product.jan_code,
+        &product.name,
+        &product.department_id,
+        &product.supplier_id,
+        &product.selling_price,
+        &product.cost_price_centi,
+        &product.tax_rate,
+        &product.maker_code,
+        &product.stock_quantity,
+        &product.stock_unit,
+        &product.is_discontinued,
+        &product.plu_dirty,
+        &product.plu_exported_at,
+        &product.plu_target,
+        &product.pos_stock_sync,
+        &now,
+        &now,
+    ];
+    params.extend(
+        product
+            .instore_code
+            .as_ref()
+            .map(|code| code as &dyn rusqlite::types::ToSql),
+    );
     conn.execute(
-        "INSERT INTO products (
-            product_code, jan_code, name, department_id, supplier_id,
-            selling_price, cost_price_centi, tax_rate, maker_code,
-            stock_quantity, stock_unit, is_discontinued,
-            plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-            created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-        rusqlite::params![
-            product.product_code,
-            product.jan_code,
-            product.name,
-            product.department_id,
-            product.supplier_id,
-            product.selling_price,
-            product.cost_price_centi,
-            product.tax_rate,
-            product.maker_code,
-            product.stock_quantity,
-            product.stock_unit,
-            product.is_discontinued,
-            product.plu_dirty,
-            product.plu_exported_at,
-            product.plu_target,
-            product.pos_stock_sync,
-            now,
-            now,
-        ],
+        &format!(
+            "INSERT INTO products (
+                product_code, jan_code, name, department_id, supplier_id,
+                selling_price, cost_price_centi, tax_rate, maker_code,
+                stock_quantity, stock_unit, is_discontinued,
+                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
+                created_at, updated_at{column}
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18{placeholder})"
+        ),
+        params.as_slice(),
     )?;
     Ok(())
 }
@@ -805,7 +759,7 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
                 plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at
+                created_at, updated_at, instore_code
          FROM products WHERE jan_code = ?1 ORDER BY product_code ASC",
     )?;
     let rows = stmt.query_map(rusqlite::params![jan_code], row_to_product)?;
@@ -814,6 +768,26 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
         products.push(row?);
     }
     Ok(products)
+}
+
+/// 店内コードで商品を 1 件引く（値があるときだけ一意。20 §2.3）
+pub(crate) fn find_by_instore_code(
+    conn: &DbConnection,
+    instore_code: &str,
+) -> Result<Option<Product>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT product_code, jan_code, name, department_id, supplier_id,
+                selling_price, cost_price_centi, tax_rate, maker_code,
+                stock_quantity, stock_unit, is_discontinued,
+                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
+                created_at, updated_at, instore_code
+         FROM products WHERE instore_code = ?1",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![instore_code])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row_to_product(row)?)),
+        None => Ok(None),
+    }
 }
 
 /// 在庫連動の商品と同じ JAN を別の商品が持つ組（JAN の昇順、商品コードの昇順。36 の共有 JAN の違反の一覧）
@@ -850,7 +824,7 @@ pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbEr
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
                 plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at
+                created_at, updated_at, instore_code
          FROM products WHERE plu_dirty = 1 AND plu_target = 1 AND is_discontinued = 0
          ORDER BY product_code ASC",
     )?;
@@ -879,7 +853,7 @@ pub fn find_active_products(conn: &DbConnection) -> Result<Vec<Product>, DbError
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
                 plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at
+                created_at, updated_at, instore_code
          FROM products WHERE is_discontinued = 0 ORDER BY product_code ASC",
     )?;
     let rows = stmt.query_map([], row_to_product)?;
@@ -921,7 +895,7 @@ fn query_active_products_for_plu(
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
                 p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.instore_code,
                 d.name as department_name
          FROM products p
          INNER JOIN departments d ON p.department_id = d.id
@@ -962,7 +936,7 @@ pub fn search_products(
         let like = format!("%{}%", keyword);
         let idx = params.len() + 1;
         conditions.push(format!(
-            "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
+            "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
         ));
         params.push(Box::new(like));
     }
@@ -1000,10 +974,17 @@ pub fn search_products(
         SortKey::StockQuantity => "p.stock_quantity",
         SortKey::SellingPrice => "p.selling_price",
     };
-    let order_dir = match query.sort_order {
-        SortOrder::Asc => "ASC",
-        SortOrder::Desc => "DESC",
+    // 仲間（今の元JAN が同じ品。元JAN 無しは 1 品 1 群）を隣に並べる: 群を、その中の先頭の値の順に置き、
+    // 群の中は並びの鍵、最後は不変キーで順を決め切る（ページをまたいでも重複・漏れが出ない。50 §50.6）
+    let (order_dir, group_head) = match query.sort_order {
+        SortOrder::Asc => ("ASC", "MIN"),
+        SortOrder::Desc => ("DESC", "MAX"),
     };
+    const GROUP_KEY: &str =
+        "CASE WHEN p.jan_code IS NULL THEN 'k' || p.product_code ELSE 'j' || p.jan_code END";
+    let order_by = format!(
+        "{group_head}({order_column}) OVER (PARTITION BY {GROUP_KEY}) {order_dir}, {GROUP_KEY}, {order_column} {order_dir}, p.product_code"
+    );
 
     // COUNT取得
     let count_sql = format!("SELECT COUNT(*) FROM products p {}", where_clause);
@@ -1021,15 +1002,15 @@ pub fn search_products(
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
                 p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
                 p.stock_recheck, p.stock_range_low, p.stock_range_high
          FROM products p
          LEFT JOIN departments d ON p.department_id = d.id
          LEFT JOIN suppliers s ON p.supplier_id = s.id
-         {} ORDER BY {} {} LIMIT {} OFFSET {}",
-        where_clause, order_column, order_dir, per_page, offset
+         {} ORDER BY {} LIMIT {} OFFSET {}",
+        where_clause, order_by, per_page, offset
     );
     let mut stmt = conn.prepare(&data_sql)?;
     let rows = stmt.query_map(params_ref.as_slice(), |row| {
@@ -1074,6 +1055,11 @@ pub fn update_product(
     if let Some(ref jan_code) = updates.jan_code {
         set_clauses.push(format!("jan_code = ?{}", idx));
         params.push(Box::new(jan_code.clone()));
+        idx += 1;
+    }
+    if let Some(ref instore_code) = updates.instore_code {
+        set_clauses.push(format!("instore_code = ?{}", idx));
+        params.push(Box::new(instore_code.clone()));
         idx += 1;
     }
     if let Some(dept_id) = updates.department_id {
@@ -1270,7 +1256,7 @@ pub fn get_stock_detail(conn: &DbConnection, product_code: &str) -> Result<Stock
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
                 p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
                 p.stock_recheck, p.stock_range_low, p.stock_range_high,
@@ -1293,8 +1279,8 @@ pub fn get_stock_detail(conn: &DbConnection, product_code: &str) -> Result<Stock
             let product = row_to_product_with_relations(row)?;
             Ok(StockDetail {
                 product,
-                last_receiving_date: row.get(23)?,
-                last_sale_date: row.get(24)?,
+                last_receiving_date: row.get(24)?,
+                last_sale_date: row.get(25)?,
             })
         }
         None => Err(DbError::NotFound),
@@ -1337,7 +1323,7 @@ pub fn list_low_stock_products(
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
                 p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
                 p.stock_recheck, p.stock_range_low, p.stock_range_high
@@ -1383,6 +1369,7 @@ mod tests {
     /// テスト用商品を作成するヘルパー
     fn create_test_product(product_code: &str, name: &str, department_id: i64) -> NewProduct {
         NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: name.to_string(),
@@ -1413,7 +1400,9 @@ mod tests {
         assert!(dept.is_some(), "id=1 の部門が存在するべき");
         let dept = dept.unwrap();
         assert_eq!(dept.name, "その他小物");
-        assert_eq!(dept.code_prefix, Some("KM".to_string()));
+        // 部門の取得は v20 までの発番欄（code_prefix・next_seq）を公開しない（20 §2.4、D-188）
+        let wire = serde_json::to_value(&dept).unwrap();
+        assert!(wire.get("code_prefix").is_none() && wire.get("next_seq").is_none());
     }
 
     #[test]
@@ -1448,82 +1437,6 @@ mod tests {
                 depts[i].id
             );
         }
-    }
-
-    #[test]
-    fn test_increment_next_seq_req101_normal() {
-        // REQ-101: 商品登録（部門/取引先/商品INSERT/独自コード発番）
-        // FUNC-2.4: increment_next_seq — 正常な連番インクリメント
-        let (_dir, conn) = setup_test_db();
-        let seq = increment_next_seq(&conn, 2).unwrap();
-        assert_eq!(seq, 1, "最初の発番は1を返すべき");
-
-        // 2回目は2を返す
-        let seq = increment_next_seq(&conn, 2).unwrap();
-        assert_eq!(seq, 2, "2回目の発番は2を返すべき");
-
-        // DBの next_seq が 3 になっていることを確認
-        let dept = find_department_by_id(&conn, 2).unwrap().unwrap();
-        assert_eq!(dept.next_seq, 3, "next_seqは3になっているべき");
-    }
-
-    #[test]
-    fn test_increment_next_seq_req101_nonexistent_department() {
-        // REQ-101: 商品登録（部門/取引先/商品INSERT/独自コード発番）
-        // FUNC-2.4: increment_next_seq — 存在しない部門IDでNotFound
-        let (_dir, conn) = setup_test_db();
-        let result = increment_next_seq(&conn, 9999);
-        assert!(
-            matches!(result, Err(DbError::NotFound)),
-            "存在しない部門IDで NotFound エラーが返るべき: {:?}",
-            result
-        );
-    }
-
-    #[test]
-    fn test_raise_next_seq_req101_raises_only() {
-        // REQ-101: 商品登録（独自コード発番）
-        // FUNC-2.4 / BIZ-01-D6: raise_next_seq — 上げるだけで下げない。部門が無ければ NotFound
-        let (_dir, conn) = setup_test_db();
-        raise_next_seq(&conn, 2, 5).unwrap();
-        assert_eq!(
-            find_department_by_id(&conn, 2).unwrap().unwrap().next_seq,
-            5
-        );
-        raise_next_seq(&conn, 2, 3).unwrap();
-        assert_eq!(
-            find_department_by_id(&conn, 2).unwrap().unwrap().next_seq,
-            5,
-            "小さい値では下げない"
-        );
-        assert!(matches!(
-            raise_next_seq(&conn, 9999, 5),
-            Err(DbError::NotFound)
-        ));
-    }
-
-    #[test]
-    fn test_list_product_codes_by_prefix_req101_exact_prefix() {
-        // REQ-101: 商品登録（独自コード発番）
-        // FUNC-2.3 / BIZ-01-D6: list_product_codes_by_prefix — 大文字・小文字を区別し、% を wildcard にしない。廃番を含む
-        let (_dir, conn) = setup_test_db();
-        for code in ["HZ-0001", "hz-0009", "HZX-0009", "H%-0001"] {
-            insert_product(&conn, &create_test_product(code, "合成", 2)).unwrap();
-        }
-        let mut discontinued = create_test_product("HZ-0002", "合成廃番", 2);
-        discontinued.is_discontinued = true;
-        insert_product(&conn, &discontinued).unwrap();
-
-        let mut codes = list_product_codes_by_prefix(&conn, "HZ-").unwrap();
-        codes.sort();
-        assert_eq!(codes, vec!["HZ-0001", "HZ-0002"]);
-        assert_eq!(
-            list_product_codes_by_prefix(&conn, "H%-").unwrap(),
-            vec!["H%-0001"]
-        );
-        assert!(list_product_codes_by_prefix(&conn, "QQ-")
-            .unwrap()
-            .is_empty());
     }
 
     // ===== FUNC-2.5: Supplier関数テスト =====

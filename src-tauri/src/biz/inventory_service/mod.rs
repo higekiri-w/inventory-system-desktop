@@ -24,6 +24,8 @@ mod test_support;
 // 共通型（StockChangeOutcome はテスト内不変条件チェックでのみ使用）
 #[cfg(test)]
 pub(crate) use common::StockChangeOutcome;
+// 商品の登録の再送（30 §4.2）が同じ指紋の計算と鍵の長さの上限を使う
+pub(crate) use common::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
 
 // apply_stock_change は pub(crate) を維持（BIZ-03 CSV取込みから呼び出し可）
 pub(crate) use common::{check_stock_range, validate_business_date};

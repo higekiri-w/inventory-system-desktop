@@ -90,6 +90,7 @@ fn validation(message: &str) -> CmdError {
         error_id: None,
         stocktake_recovery: None,
         related_csv_import_id: None,
+        jan_candidates: None,
     }
 }
 
@@ -556,6 +557,7 @@ fn save_receipt_image_with_runtime<R: tauri::Runtime>(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         })?;
 
     // 2. app_data_dir 取得
@@ -928,7 +930,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(variants, 13);
+        // 14 個目は関門 21 ①の `instore_issue_wait`（40 §5.3）。控えの確かめ・外の控えは自分の値を足していない
+        assert_eq!(variants, 14);
     }
 
     #[test]
@@ -1059,7 +1062,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(variants, 13);
+        // 14 個目は関門 21 ①の `instore_issue_wait`（40 §5.3）。控えの確かめ・外の控えは自分の値を足していない
+        assert_eq!(variants, 14);
     }
 
     #[test]

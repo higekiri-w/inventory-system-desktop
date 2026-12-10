@@ -227,7 +227,10 @@ pub(crate) mod tests {
         assert!(dump(&conn, "SELECT * FROM pragma_foreign_key_check").is_empty());
         // 旧い共有群へ発番せず、連動と旧部門列の値を保つ（上の全行の一致が pos_stock_sync・code_prefix・next_seq を含む）
         assert_eq!(
-            dump(&conn, "SELECT COUNT(*) FROM products WHERE instore_code IS NOT NULL"),
+            dump(
+                &conn,
+                "SELECT COUNT(*) FROM products WHERE instore_code IS NOT NULL"
+            ),
             [vec![rusqlite::types::Value::Integer(0)]]
         );
         assert!(dump(&conn, "SELECT * FROM instore_code_reservations").is_empty());
@@ -246,7 +249,10 @@ pub(crate) mod tests {
         .is_empty());
         // 行エラーの採番の位置は移す前のまま（消えた行の id を使い回さない）
         assert_eq!(
-            dump(&conn, "SELECT seq FROM sqlite_sequence WHERE name = 'csv_import_errors'"),
+            dump(
+                &conn,
+                "SELECT seq FROM sqlite_sequence WHERE name = 'csv_import_errors'"
+            ),
             [vec![rusqlite::types::Value::Integer(4)]]
         );
 
@@ -264,7 +270,10 @@ pub(crate) mod tests {
         }
         assert!(insert("unknown_type").is_err());
         assert_eq!(
-            dump(&conn, "SELECT MIN(id) FROM csv_import_errors WHERE error_type = 'possible_offset'"),
+            dump(
+                &conn,
+                "SELECT MIN(id) FROM csv_import_errors WHERE error_type = 'possible_offset'"
+            ),
             [vec![rusqlite::types::Value::Integer(5)]]
         );
 
@@ -277,7 +286,13 @@ pub(crate) mod tests {
         };
         assert_eq!(set("4901234567894", "2401000010019").unwrap(), 1);
         assert!(set("KE-0001", "2401000010019").is_err(), "一意");
-        for bad in ["4901234567887", "240100001001", "24010000100190", "24010000１0016", "24010000a0016"] {
+        for bad in [
+            "4901234567887",
+            "240100001001",
+            "24010000100190",
+            "24010000１0016",
+            "24010000a0016",
+        ] {
             assert!(set("KE-0001", bad).is_err(), "{bad}");
         }
 
@@ -297,18 +312,27 @@ pub(crate) mod tests {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         let before = table_dumps(&conn);
-        let schema_before = dump(&conn, "SELECT type, name, sql FROM sqlite_master ORDER BY type, name");
+        let schema_before = dump(
+            &conn,
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name",
+        );
 
         let guard = fail_verification();
         let error = migrate(&conn).unwrap_err();
         drop(guard);
 
-        assert!(matches!(&error, DbError::MigrationFailed(message) if message.contains("csv_import_errors（4 -> 3）")), "{error}");
+        assert!(
+            matches!(&error, DbError::MigrationFailed(message) if message.contains("csv_import_errors（4 -> 3）")),
+            "{error}"
+        );
         assert!(conn.is_autocommit());
         assert_eq!(version(&conn), INSTORE_CODE_VERSION - 1);
         assert_eq!(table_dumps(&conn), before);
         assert_eq!(
-            dump(&conn, "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"),
+            dump(
+                &conn,
+                "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+            ),
             schema_before
         );
 

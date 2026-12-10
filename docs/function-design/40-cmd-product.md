@@ -310,6 +310,17 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す。発番待ちは§5.3の識別値で返す。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
 
+```rust
+fn prepare_instore_code_csv(state: State<AppState>, app: AppHandle, file_bytes: Vec<u8>) -> Result<PreparedInstoreCsv, CmdError>
+fn list_prepared_instore_csvs(app: AppHandle) -> Result<Vec<PreparedInstoreCsvEntry>, CmdError>
+fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_name: String) -> Result<ImportPreview, CmdError>
+fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_path: String) -> Result<(), CmdError>
+```
+
+- `PreparedInstoreCsv { file_name, row_count }`（`row_count` は読み戻して照合した行数）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
+- `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（DB書込みなし）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
+- 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。同じ内容の再準備は同じ写しを返し、一覧を増やさない。
+
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
 
 商品一覧の絞り込みに一致する全件の PLU 対象化（段階導入の道具）は撤去した（[30 §4.9.1](30-biz-product-service.md)。command・specta の登録・bindings・UI・test も無い）。

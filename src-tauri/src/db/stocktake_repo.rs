@@ -924,6 +924,7 @@ mod tests {
 
     fn seed_product(conn: &DbConnection, product_code: &str) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: "テスト商品".to_string(),
@@ -946,6 +947,7 @@ mod tests {
 
     fn seed_product_with_jan(conn: &DbConnection, product_code: &str, jan_code: Option<&str>) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: jan_code.map(str::to_string),
             name: format!("テスト商品{}", product_code),
@@ -1449,6 +1451,7 @@ mod tests {
         department_id: i64,
     ) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: format!("商品{}", product_code),

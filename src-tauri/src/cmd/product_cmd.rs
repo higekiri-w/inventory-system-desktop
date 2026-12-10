@@ -2,6 +2,7 @@
 //!
 //! docs/function-design/40-cmd-product.md §5.4 + 42-cmd-sales-stocktake.md §22.6 に基づく実装。
 
+use crate::biz::instore_csv;
 use crate::biz::product_service::{self, ImportRow};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
@@ -257,6 +258,7 @@ pub fn preview_import(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     let conn = state
@@ -264,6 +266,81 @@ pub fn preview_import(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
+}
+
+/// アプリのデータの保存先（番号入りCSV の置き場の親）
+fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CmdError> {
+    use tauri::Manager;
+    app.path()
+        .app_data_dir()
+        .map_err(|error| CmdError::internal("アプリデータの保存先を取得できません", error))
+}
+
+/// 番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
+///
+/// 40-cmd-product.md §5.4 / 30 §4.8。成功時はファイル名と照合した行数を返す
+#[tauri::command]
+#[specta::specta]
+pub fn prepare_instore_code_csv(
+    state: State<AppState>,
+    app: tauri::AppHandle,
+    file_bytes: Vec<u8>,
+) -> Result<instore_csv::PreparedInstoreCsv, CmdError> {
+    let app_data_dir = app_data_dir(&app)?;
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    instore_csv::prepare_instore_code_csv(&mut conn, &app_data_dir, &file_bytes)
+        .map_err(CmdError::from)
+}
+
+/// 準備に成功した番号入りCSV の一覧（新しい順）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn list_prepared_instore_csvs(
+    app: tauri::AppHandle,
+) -> Result<Vec<instore_csv::PreparedInstoreCsvEntry>, CmdError> {
+    instore_csv::list_prepared_instore_csvs(&app_data_dir(&app)?).map_err(CmdError::from)
+}
+
+/// 一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn preview_prepared_instore_csv(
+    state: State<AppState>,
+    app: tauri::AppHandle,
+    file_name: String,
+) -> Result<product_service::ImportPreview, CmdError> {
+    let file_bytes = instore_csv::read_prepared_instore_csv(&app_data_dir(&app)?, &file_name)
+        .map_err(CmdError::from)?;
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
+}
+
+/// 一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn export_prepared_instore_csv(
+    app: tauri::AppHandle,
+    file_name: String,
+    destination_path: String,
+) -> Result<(), CmdError> {
+    instore_csv::export_prepared_instore_csv(
+        &app_data_dir(&app)?,
+        &file_name,
+        std::path::Path::new(&destination_path),
+    )
+    .map_err(CmdError::from)
 }
 
 /// プレビュー済みの一括インポートを確定する

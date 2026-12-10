@@ -913,6 +913,7 @@ pub(crate) mod tests {
         plu_dirty: bool,
     ) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: jan_code.map(String::from),
             name: name.to_string(),
@@ -2469,6 +2470,7 @@ pub(crate) mod tests {
 
     fn import_row(product_code: &str, jan: &str) -> crate::biz::product_service::ImportRow {
         crate::biz::product_service::ImportRow {
+            instore_code: None,
             line_no: 2,
             product_code: product_code.to_string(),
             name: "new".to_string(),
@@ -2988,6 +2990,7 @@ pub(crate) mod tests {
         assert_eq!(confirm(&mut conn, &saved).updated_count, 4);
 
         let row = |code, jan: &str, plu_target| product_service::ImportRow {
+            instore_code: None,
             pos_stock_sync: None,
             plu_target,
             ..import_row(code, jan)

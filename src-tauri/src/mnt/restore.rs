@@ -1483,6 +1483,7 @@ mod tests {
         selling_price: i64,
     ) {
         let product = crate::db::product_repo::NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: product_code.to_string(),

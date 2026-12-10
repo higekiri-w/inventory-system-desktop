@@ -239,6 +239,7 @@ mod tests {
 
         // テストデータ投入
         let product = NewProduct {
+            instore_code: None,
             product_code: "P001".to_string(),
             jan_code: None,
             name: "テスト商品".to_string(),

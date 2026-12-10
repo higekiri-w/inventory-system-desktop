@@ -372,6 +372,10 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::list_price_history,
         cmd::product_cmd::get_product,
         cmd::product_cmd::preview_import,
+        cmd::product_cmd::prepare_instore_code_csv,
+        cmd::product_cmd::list_prepared_instore_csvs,
+        cmd::product_cmd::preview_prepared_instore_csv,
+        cmd::product_cmd::export_prepared_instore_csv,
         cmd::product_cmd::commit_import,
         // CMD-02: 入庫
         cmd::receiving_cmd::create_receiving,
@@ -2102,6 +2106,10 @@ pub fn run() {
             cmd::product_cmd::list_price_history,
             cmd::product_cmd::get_product,
             cmd::product_cmd::preview_import,
+            cmd::product_cmd::prepare_instore_code_csv,
+            cmd::product_cmd::list_prepared_instore_csvs,
+            cmd::product_cmd::preview_prepared_instore_csv,
+            cmd::product_cmd::export_prepared_instore_csv,
             cmd::product_cmd::commit_import,
             // CMD-02: 入庫
             cmd::receiving_cmd::create_receiving,

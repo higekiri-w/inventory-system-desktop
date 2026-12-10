@@ -25,6 +25,7 @@ pub fn write_newer_schema_db(path: &std::path::Path) -> i64 {
 /// テスト用に商品を1件挿入するヘルパー
 pub fn seed_product(conn: &DbConnection, product_code: &str) {
     let product = NewProduct {
+        instore_code: None,
         product_code: product_code.to_string(),
         jan_code: None,
         name: "テスト商品".to_string(),
@@ -138,7 +139,9 @@ pub(crate) fn write_synthetic_v20(path: &std::path::Path) {
 
 /// v20 の全部の表（`schema_versions` を除く）の全行を、v20 の列だけで読む。
 /// 後の版が足した列を除いて、v20 から写した行のキー・値を前後で比べるのに使う
-pub(crate) fn dump_v20_tables(conn: &DbConnection) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+pub(crate) fn dump_v20_tables(
+    conn: &DbConnection,
+) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
     let v20 = rusqlite::Connection::open_in_memory().unwrap();
     crate::db::migration::migrate_up_to(&v20, 20).unwrap();
     let tables = dump(
@@ -156,7 +159,10 @@ pub(crate) fn dump_v20_tables(conn: &DbConnection) -> Vec<(String, Vec<Vec<rusql
             else {
                 panic!("v20 の表の定義を読めません");
             };
-            let rows = dump(conn, &format!("SELECT {columns} FROM {table} ORDER BY rowid"));
+            let rows = dump(
+                conn,
+                &format!("SELECT {columns} FROM {table} ORDER BY rowid"),
+            );
             (table, rows)
         })
         .collect()
