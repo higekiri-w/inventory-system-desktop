@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
+import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingProducts";
 import type { ImportPreview } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
@@ -12,7 +13,12 @@ import { ProductImportDropzone } from "./import/ProductImportDropzone";
 import { ProductImportPreview } from "./import/ProductImportPreview";
 import { useProductImportFlow } from "./import/useProductImportFlow";
 
-export function ProductImportPage() {
+export interface ProductImportPageProps {
+  /** 「復元の後に直す品」の一覧の「商品 CSV で入れ直す」から移ったときの品（68 §68.4、UI-01c-D19） */
+  fixJan?: { productCode: string; name: string };
+}
+
+export function ProductImportPage({ fixJan }: ProductImportPageProps) {
   const flow = useProductImportFlow();
   const { state } = flow;
   const isCommitting = state.status === "committing";
@@ -33,6 +39,34 @@ export function ProductImportPage() {
           )
         }
       />
+
+      {fixJan !== undefined && state.status !== "result" ? (
+        <section className="space-y-2 rounded-md border p-4" aria-labelledby="fix-jan-guide-title">
+          <h2 id="fix-jan-guide-title" className="font-semibold">
+            {fixJan.name} の JAN を入れ直します
+          </h2>
+          <p className="text-sm">
+            商品キー <span className="font-mono">{fixJan.productCode}</span>
+          </p>
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            <li>
+              商品 CSV の {fixJan.name} の行で、「商品コード」の欄に商品キー{" "}
+              <span className="font-mono">{fixJan.productCode}</span> を書きます。
+            </li>
+            <li>同じ行の「JANコード」の欄に、箱にある JAN を書きます。</li>
+            <li>
+              商品名・売価などのほかの欄は、今の登録と同じ内容にします（CSV の内容で上書きします）。
+            </li>
+            <li>その商品 CSV を、この画面の「ファイルを選択」で読み込みます。</li>
+            <li>
+              「既存商品との重複」の表で、<span className="font-mono">{fixJan.productCode}</span>{" "}
+              の「上書き」を選びます。
+            </li>
+            <li>「インポート実行」を押し、確認の「上書きして実行」を押します。</li>
+          </ol>
+          <p className="text-sm">取り込みが済むと、「復元の後に直す品の一覧へ戻る」が出ます。</p>
+        </section>
+      ) : null}
 
       {state.status === "idle" || state.status === "previewing" ? (
         <ProductImportDropzone
@@ -144,7 +178,19 @@ export function ProductImportPage() {
               <ResultCount label="スキップ" value={state.result.skipped_count} />
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={flow.reset}>
+              {fixJan !== undefined ? (
+                <Button type="button" asChild>
+                  {/* 戻った訪問で、一覧が直し終わった結果（最後の 1 品なら 0 件）を出す */}
+                  <Link to="/settings/backup" onClick={markReturnedFromFix}>
+                    復元の後に直す品の一覧へ戻る
+                  </Link>
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant={fixJan !== undefined ? "outline" : "default"}
+                onClick={flow.reset}
+              >
                 続けてインポート
               </Button>
               <Button type="button" variant="outline" asChild>

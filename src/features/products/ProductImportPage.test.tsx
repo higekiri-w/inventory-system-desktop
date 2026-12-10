@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,22 @@ import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalid
 import { ProductImportPage } from "./ProductImportPage";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({ to, children, onClick }: { to: string; children: ReactNode; onClick?: () => void }) => (
+    <a
+      href={to}
+      onClick={(event) => {
+        event.preventDefault();
+        onClick?.();
+      }}
+    >
+      {children}
+    </a>
+  ),
+}));
+
+const mockMarkReturned = vi.hoisted(() => vi.fn());
+vi.mock("@/features/backup-restore/RestoreMissingProducts", () => ({
+  markReturnedFromFix: mockMarkReturned,
 }));
 
 vi.mock("sonner", () => ({
@@ -111,6 +126,7 @@ beforeEach(() => {
   mockPreviewPrepared.mockReset();
   mockExportPrepared.mockReset();
   mockSave.mockReset();
+  mockMarkReturned.mockReset();
 });
 
 describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4、D-188）", () => {
@@ -314,6 +330,75 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(mockPreviewPrepared).toHaveBeenCalledWith(OLDER);
     expect(screen.queryByRole("button", { name: "インポート実行" })).not.toBeInTheDocument();
     expect(mockPreviewImport).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProductImportPage の JAN の入れ直しの案内（UI-01c-D19、68 §68.4、TD-1281）", () => {
+  const FIX_JAN = { productCode: "0490000000024", name: "毛糸 白" };
+
+  it("REQ-907: 「復元の後に直す品」の一覧から移ったときは、品名・商品キーと手順を出し、取込みの後に一覧へ戻る link を出す", async () => {
+    const user = userEvent.setup();
+    const row = makeImportRow({ product_code: FIX_JAN.productCode, name: FIX_JAN.name });
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({
+        valid_rows: [],
+        duplicate_rows: [
+          { line_no: 2, import_row: row, existing_product_code: FIX_JAN.productCode },
+        ],
+      }),
+    });
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 0, updated_count: 1, skipped_count: 0 },
+    });
+    renderWithClient(<ProductImportPage fixJan={FIX_JAN} />);
+
+    const guide = screen.getByRole("region", { name: "毛糸 白 の JAN を入れ直します" });
+    expect(guide).toHaveTextContent(
+      "毛糸 白 の JAN を入れ直します商品キー 0490000000024" +
+        "商品 CSV の 毛糸 白 の行で、「商品コード」の欄に商品キー 0490000000024 を書きます。" +
+        "同じ行の「JANコード」の欄に、箱にある JAN を書きます。" +
+        "商品名・売価などのほかの欄は、今の登録と同じ内容にします（CSV の内容で上書きします）。" +
+        "その商品 CSV を、この画面の「ファイルを選択」で読み込みます。" +
+        "「既存商品との重複」の表で、0490000000024 の「上書き」を選びます。" +
+        "「インポート実行」を押し、確認の「上書きして実行」を押します。" +
+        "取り込みが済むと、「復元の後に直す品の一覧へ戻る」が出ます。",
+    );
+    expect(within(guide).getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.queryByRole("link", { name: "復元の後に直す品の一覧へ戻る" })).toBeNull();
+
+    // 案内のとおりに上書きを選んで取り込む（案内は preview の間も出ている）
+    uploadCsv();
+    await user.click(await screen.findByRole("checkbox", { name: "0490000000024 を上書き" }));
+    expect(screen.getByRole("region", { name: "毛糸 白 の JAN を入れ直します" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "インポート実行" }));
+    await user.click(await screen.findByRole("button", { name: "上書きして実行" }));
+
+    // 取込みの後: 一覧へ戻る link（戻った訪問で、一覧が直し終わった結果を出す）
+    expect(await screen.findByText("インポート完了")).toBeInTheDocument();
+    const back = screen.getByRole("link", { name: "復元の後に直す品の一覧へ戻る" });
+    expect(back).toHaveAttribute("href", "/settings/backup");
+    expect(mockMarkReturned).not.toHaveBeenCalled();
+    await user.click(back);
+    expect(mockMarkReturned).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-907: 一覧を経ずに開いた取込みの画面には、案内も一覧へ戻る link も出さない", async () => {
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: makePreview() });
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 1, updated_count: 0, skipped_count: 0 },
+    });
+    renderWithClient(<ProductImportPage />);
+
+    expect(screen.queryByText(/JAN を入れ直します/)).toBeNull();
+    uploadCsv();
+    await user.click(await screen.findByRole("button", { name: "インポート実行" }));
+    expect(await screen.findByText("インポート完了")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "復元の後に直す品の一覧へ戻る" })).toBeNull();
+    expect(screen.getByRole("link", { name: "商品一覧を確認" })).toBeInTheDocument();
   });
 });
 

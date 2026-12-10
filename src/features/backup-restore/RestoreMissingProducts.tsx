@@ -25,12 +25,12 @@ import { CMD_ERROR_KIND, isInvokeError, unwrapResult } from "@/lib/invoke";
 export const RESTORE_MISSING_PRODUCTS_KEY = "restore_missing_products";
 export const RESTORE_JAN_CLEARED_PRODUCTS_KEY = "restore_jan_cleared_products";
 
-// 商品登録から戻った訪問の印（1 回だけ。reload で消える）。最後の 1 品を登録し直した訪問で「0 件」を出す
-let returnedFromReregister = false;
+// 商品登録・商品 CSV の取込みから戻った訪問の印（1 回だけ。reload で消える）。最後の 1 品を直した訪問で「0 件」を出す
+let returnedFromFix = false;
 
-/** 再登録の保存の後、一覧へ戻る前に呼ぶ */
-export function markReturnedFromReregister(): void {
-  returnedFromReregister = true;
+/** 再登録の保存・JAN を入れ直す取込みの後、一覧へ戻る前に呼ぶ */
+export function markReturnedFromFix(): void {
+  returnedFromFix = true;
 }
 
 const isStringOrNull = (value: unknown) => value === null || typeof value === "string";
@@ -116,8 +116,8 @@ export function RestoreMissingProducts({
   const [reloadFailed, setReloadFailed] = useState(false);
   // render の中で読むと StrictMode の捨てる render が印を先に消すので、effect で 1 回だけ取り込む（UI-11b-D11 と同じ）
   useEffect(() => {
-    if (returnedFromReregister) {
-      returnedFromReregister = false;
+    if (returnedFromFix) {
+      returnedFromFix = false;
       setHandledInVisit(true);
     }
   }, []);
@@ -283,7 +283,11 @@ export function RestoreMissingProducts({
                   disabled={controlsDisabled}
                   aria-label={`商品 CSV で入れ直す: ${entry.name}`}
                   onClick={() => {
-                    void navigate({ to: "/products/import" });
+                    // 移り先がこの品の名前・商品キーと手順を出す（60 UI-01c-D19）
+                    void navigate({
+                      to: "/products/import",
+                      search: { fixJanCode: entry.product_code, fixJanName: entry.name },
+                    });
                   }}
                 >
                   商品 CSV で入れ直す

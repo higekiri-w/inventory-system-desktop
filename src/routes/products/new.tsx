@@ -3,7 +3,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { markReturnedFromReregister } from "@/features/backup-restore/RestoreMissingProducts";
+import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingProducts";
 import { ProductFormPage } from "@/features/products/ProductFormPage";
 import { parseProductListSearchFromReturnTo } from "@/features/products/lib/return-to";
 
@@ -39,7 +39,7 @@ function RouteComponent() {
       }
       onNavigateToMissingList={() => {
         // 最後の 1 品を登録し直した訪問で、一覧が「0 件」を出す（68 §68.4）
-        markReturnedFromReregister();
+        markReturnedFromFix();
         void navigate({ to: "/settings/backup" });
       }}
       onNavigateToList={(returnTo) => {

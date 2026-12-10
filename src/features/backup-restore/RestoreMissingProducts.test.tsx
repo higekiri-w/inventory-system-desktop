@@ -10,7 +10,7 @@ import {
   type RestoreMissingProduct,
 } from "@/lib/bindings";
 import {
-  markReturnedFromReregister,
+  markReturnedFromFix,
   RESTORE_JAN_CLEARED_PRODUCTS_KEY,
   RESTORE_MISSING_PRODUCTS_KEY,
   RestoreMissingProducts,
@@ -283,7 +283,11 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
       "番号 2402000010016毛糸 白（商品キー 4900000000024）の JAN から外し、毛糸 赤（商品キー K-1）の店内コードに付けました。",
     );
     await user.click(screen.getByRole("button", { name: "商品 CSV で入れ直す: 毛糸 白" }));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/products/import" });
+    // 移り先の画面が品名・商品キーと手順を出せるように、品を渡す（TD-1281）
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/products/import",
+      search: { fixJanCode: "4900000000024", fixJanName: "毛糸 白" },
+    });
     open.unmount();
 
     // 商品 CSV で JAN を入れ直した後の訪問: その品は一覧から消える
@@ -411,7 +415,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
   it("REQ-907: 最後の 1 品を登録し直して戻った訪問では 0 件と出し、次の再訪では入口を出さない", async () => {
     // Final round 1 の Codex P2-13（68 §68.4「最後の行を登録または対応済みにしたときは未登録0件と表示する」）
     mockGetProduct.mockResolvedValue(FOUND);
-    markReturnedFromReregister();
+    markReturnedFromFix();
     const returned = renderList(settingsOf([RESERVED]));
     expect(await screen.findByText("復元の後に直す品は 0 件です")).toBeInTheDocument();
     returned.unmount();
