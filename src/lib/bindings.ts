@@ -426,7 +426,7 @@ export const commands = {
 	 *  DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
 	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
 	 */
-	restoreBackup: (request: RestoreBackupRequest) => typedError<null, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
+	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
 	// レシート画像を保存する（§43.10）
 	saveReceiptImage: (request: SaveImageRequest) => typedError<SaveImageResponse, CmdError>(__TAURI_INVOKE("save_receipt_image", { request })),
 };
@@ -1988,6 +1988,27 @@ export type RegisterSdTidyFailure =
 
 export type RestoreBackupRequest = {
 	backup_path: string,
+};
+
+// 復元の成功の結果（43 §43.9）
+export type RestoreBackupResult = {
+	// 控えの採番表から発番待ちで再開したか（控えより後に発行したラベルを剥がす案内を出す）
+	used_backup_allocation: boolean,
+	// 選んだ控えの作成日時（file 名から読めなければ file 名）
+	backup_created_at: string,
+	missing_products: RestoreMissingProduct[],
+};
+
+// 復元で欠落と分かった品（43 §43.9、68 §68.4）。`app_settings` の `restore_missing_products` にも同じ形で残す
+export type RestoreMissingProduct = {
+	// 商品の不変キー
+	product_code: string,
+	instore_code: string,
+	// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
+	has_reservation: boolean,
+	// 復元の前の品名・元JAN（取得できたときだけ。準備だけの予約には無い）
+	name: string | null,
+	jan_code: string | null,
 };
 
 // 返品・交換記録リクエスト（31-biz-inventory-service.md §12.4）

@@ -74,6 +74,12 @@ const mockCheckAutoBackup = vi.mocked(commands.checkAutoBackup);
 const mockListBackups = vi.mocked(commands.listBackups);
 const mockGetEffectiveBackupDir = vi.mocked(commands.getEffectiveBackupDir);
 const mockRestoreBackup = vi.mocked(commands.restoreBackup);
+// 43 §43.9: 復元の成功の結果（控えの採番表からの再開なし・欠落品なし）
+const RESTORED = {
+  used_backup_allocation: false,
+  backup_created_at: "2026-04-13 15:00:00",
+  missing_products: [],
+};
 const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);
 const mockGetOffsiteStatus = vi.mocked(commands.getOffsiteBackupStatus);
@@ -293,7 +299,7 @@ describe("自動バックアップの確認 (REQ-901 / UI-11b-D13)", () => {
 describe("復元成功 Alert 統合テスト (UI-11b-D11, Matrix C5/C6)", () => {
   it("test_ui11b_d11_restore_success_shows_alert_exactly_once_under_strictmode", async () => {
     const user = userEvent.setup();
-    mockRestoreBackup.mockResolvedValue(ok(null));
+    mockRestoreBackup.mockResolvedValue(ok(RESTORED));
 
     renderApp("/settings/backup");
     await driveToRestoreSuccess(user);
@@ -306,7 +312,7 @@ describe("復元成功 Alert 統合テスト (UI-11b-D11, Matrix C5/C6)", () => 
 
   it("test_ui11b_d11_alert_survives_same_mount_rerender", async () => {
     const user = userEvent.setup();
-    mockRestoreBackup.mockResolvedValue(ok(null));
+    mockRestoreBackup.mockResolvedValue(ok(RESTORED));
 
     const { queryClient } = renderApp("/settings/backup");
     await driveToRestoreSuccess(user);
@@ -325,7 +331,7 @@ describe("復元成功 Alert 統合テスト (UI-11b-D11, Matrix C5/C6)", () => 
 
   it("test_ui11b_d11_alert_hidden_after_unmount_revisit", async () => {
     const user = userEvent.setup();
-    mockRestoreBackup.mockResolvedValue(ok(null));
+    mockRestoreBackup.mockResolvedValue(ok(RESTORED));
 
     const { router } = renderApp("/settings/backup");
     await driveToRestoreSuccess(user);
@@ -349,7 +355,7 @@ describe("復元成功 Alert 統合テスト (UI-11b-D11, Matrix C5/C6)", () => 
 
   it("test_ui11b_d11_alert_hidden_after_store_reset_reload_substitute", async () => {
     const user = userEvent.setup();
-    mockRestoreBackup.mockResolvedValue(ok(null));
+    mockRestoreBackup.mockResolvedValue(ok(RESTORED));
 
     const first = renderApp("/settings/backup");
     await driveToRestoreSuccess(user);
@@ -658,7 +664,7 @@ describe("共通の確認の停止と再開 (REQ-901 / UI-11b-D15・D13)", () =>
   );
 
   it.each([
-    ["成功", ok(null) as RestoreResult, true],
+    ["成功", ok(RESTORED) as RestoreResult, true],
     [
       "restore_failed_recovered",
       cmdError("synthetic recovered", "restore_failed_recovered") as RestoreResult,
@@ -697,7 +703,7 @@ describe("共通の確認の停止と再開 (REQ-901 / UI-11b-D15・D13)", () =>
           await expectNoCheckWhile(120_000);
         }
       } finally {
-        pendingRestore.resolve(ok(null));
+        pendingRestore.resolve(ok(RESTORED));
         await vi.advanceTimersByTimeAsync(0);
       }
     },
@@ -753,7 +759,7 @@ describe("共通の確認の停止と再開 (REQ-901 / UI-11b-D15・D13)", () =>
         await user.click(screen.getByRole("button", { name: "閉じる" }));
         await expectCheckResumes();
       } finally {
-        pendingRestore.resolve(ok(null));
+        pendingRestore.resolve(ok(RESTORED));
         await vi.advanceTimersByTimeAsync(0);
       }
     },
@@ -1226,7 +1232,7 @@ describe("控えを選んで確かめる (REQ-901 / UI-11b-D15 の file の入�
         }),
       ),
     );
-    mockRestoreBackup.mockResolvedValueOnce(ok(null));
+    mockRestoreBackup.mockResolvedValueOnce(ok(RESTORED));
     renderApp("/settings/backup");
 
     mockOpen.mockResolvedValueOnce(FILE_PATH);

@@ -6,8 +6,12 @@ import { z } from "zod";
 import { ProductFormPage } from "@/features/products/ProductFormPage";
 import { parseProductListSearchFromReturnTo } from "@/features/products/lib/return-to";
 
+// 再登録の 3 つは番号なので文字列だけを受ける（数値として読める手書きの URL は捨てる。先頭の 0 を落とさない）
 const searchSchema = z.object({
   returnTo: z.string().optional().catch(undefined),
+  reregisterCode: z.string().optional().catch(undefined),
+  reregisterInstore: z.string().optional().catch(undefined),
+  reregisterJan: z.string().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/products/new")({
@@ -23,6 +27,18 @@ function RouteComponent() {
     <ProductFormPage
       mode="create"
       returnTo={search.returnTo}
+      reregister={
+        search.reregisterCode !== undefined && search.reregisterInstore !== undefined
+          ? {
+              productCode: search.reregisterCode,
+              instoreCode: search.reregisterInstore,
+              janCode: search.reregisterJan ?? null,
+            }
+          : undefined
+      }
+      onNavigateToMissingList={() => {
+        void navigate({ to: "/settings/backup" });
+      }}
       onNavigateToList={(returnTo) => {
         void navigate({ to: "/products", search: parseProductListSearchFromReturnTo(returnTo) });
       }}

@@ -7,7 +7,10 @@ import { toast } from "sonner";
 
 import { commands } from "@/lib/bindings";
 import { scrollPageToTop } from "@/lib/page-scroll";
-import { consumeRestoreSuccessPending } from "@/lib/restore-success-notification";
+import {
+  consumeRestoreResult,
+  consumeRestoreSuccessPending,
+} from "@/lib/restore-success-notification";
 import type {
   CmdError,
   CsvImport,
@@ -50,6 +53,7 @@ vi.mock("@/lib/bindings", () => ({
 vi.mock("@/lib/page-scroll", () => ({ scrollPageToTop: vi.fn() }));
 vi.mock("@/lib/restore-success-notification", () => ({
   consumeRestoreSuccessPending: vi.fn(),
+  consumeRestoreResult: vi.fn(() => null),
 }));
 
 const mockGetDailySales = vi.mocked(commands.getDailySales);
@@ -214,6 +218,51 @@ describe("HomePage UI-00 orchestration wiring", () => {
 
     expect(await screen.findByText("バックアップから復元しました")).toBeInTheDocument();
     expect(mockScrollPageToTop).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-907 / 68 §68.4 手順 7: 控えの採番表から再開した復元は、控えの作成日時と剥がす案内・未登録の品の入口を出す", async () => {
+    mockConsumeRestoreSuccessPending.mockReturnValue(true);
+    vi.mocked(consumeRestoreResult).mockReturnValueOnce({
+      used_backup_allocation: true,
+      backup_created_at: "2026-12-01 09:30:00",
+      missing_products: [
+        {
+          product_code: "2402000010016",
+          instore_code: "2402000010016",
+          has_reservation: true,
+          name: "毛糸 赤",
+          jan_code: null,
+        },
+      ],
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /戻した控えは 2026-12-01 09:30:00 のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/アプリに無くなった品が 1 件あります/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "未登録の品の一覧を開く" })).toHaveAttribute(
+      "href",
+      "/settings/backup",
+    );
+  });
+
+  it("REQ-907 / 68 §68.4 手順 7: 採番表を引き継げて欠落も無い復元は、成功の知らせだけを出す", async () => {
+    mockConsumeRestoreSuccessPending.mockReturnValue(true);
+    vi.mocked(consumeRestoreResult).mockReturnValueOnce({
+      used_backup_allocation: false,
+      backup_created_at: "2026-12-01 09:30:00",
+      missing_products: [],
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("バックアップから復元しました")).toBeInTheDocument();
+    expect(screen.queryByText(/戻した控えは/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "未登録の品の一覧を開く" })).not.toBeInTheDocument();
   });
 
   it("UI-11b-D12 Matrix T5: 復元成功 flag なしの通常 mount では scroll しない", async () => {

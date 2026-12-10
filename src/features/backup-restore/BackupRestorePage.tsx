@@ -64,6 +64,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatBackupDate } from "./offsite-status-text";
 import { OffsiteBackupPanel, type OffsiteAction, type OffsiteMessage } from "./OffsiteBackupPanel";
+import { RestoreMissingProducts } from "./RestoreMissingProducts";
 import { useOffsiteBackupStatus } from "./useOffsiteBackupStatus";
 
 const BACKUP_SETTING_KEYS = new Set([
@@ -319,7 +320,9 @@ export function BackupRestorePage() {
     isRestoring ||
     isInspecting ||
     offsite.action !== null;
-  const controlsDisabled = isFatal || isBusy;
+  // 68 §68.4: 「対応したので一覧から外す」の保存中は、別の操作と復元を待たせる
+  const [isSavingMissingList, setIsSavingMissingList] = useState(false);
+  const controlsDisabled = isFatal || isBusy || isSavingMissingList;
   // §68.7: 復元の選択中（詳細・最終確認を含む）も用意・作り直し・やめるを止める（確認の本体が選んだ控えを掃除しない）
   const offsiteOperationsDisabled = offsiteOperationsLocked(
     controlsDisabled,
@@ -511,14 +514,14 @@ export function BackupRestorePage() {
     // §68.7: CMD の Ok で成功を確定する。その後の画面の更新の失敗を復元の失敗と取り違えない
     let restored = false;
     try {
-      await unwrapResult(commands.restoreBackup({ backup_path: restoreState.selected.file_path }), {
-        source: "commands",
-        cmd: "restore_backup",
-      });
+      const result = await unwrapResult(
+        commands.restoreBackup({ backup_path: restoreState.selected.file_path }),
+        { source: "commands", cmd: "restore_backup" },
+      );
       restored = true;
       queryClient.clear();
-      // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag
-      setRestoreSuccessPending();
+      // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag（43 §43.9 の結果を添える）
+      setRestoreSuccessPending(result);
       await navigate({ to: "/" });
     } catch (error) {
       if (restored) {
@@ -560,6 +563,13 @@ export function BackupRestorePage() {
       <PageHeader
         title="バックアップ・復元"
         description="アプリのデータ全体をまとめて保存し、必要なときに元に戻すためのページです。自動バックアップの時刻を設定したり、今すぐ手動でバックアップを作成したり、保存先を選んだりできます。過去のバックアップから復元すると現在の記録は元に戻せませんが、復元の前には自動で今の状態のバックアップが作られます。"
+      />
+
+      <RestoreMissingProducts
+        settings={settings}
+        locked={controlsDisabled}
+        onSavingChange={setIsSavingMissingList}
+        onSaved={() => settingsQuery.refetch()}
       />
 
       {fatalRestoreKind ? (

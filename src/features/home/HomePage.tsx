@@ -6,11 +6,16 @@
 import { CheckCircle2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Link } from "@tanstack/react-router";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
 import { scrollPageToTop } from "@/lib/page-scroll";
-import { consumeRestoreSuccessPending } from "@/lib/restore-success-notification";
+import type { RestoreBackupResult } from "@/lib/bindings";
+import {
+  consumeRestoreResult,
+  consumeRestoreSuccessPending,
+} from "@/lib/restore-success-notification";
 import { useOffsiteBackupStatus } from "@/features/backup-restore/useOffsiteBackupStatus";
 import { InventoryActionGrid } from "./components/InventoryActionGrid";
 import { MiscActionRow } from "./components/MiscActionRow";
@@ -33,6 +38,7 @@ export function HomePage() {
   const offsiteStatus = useOffsiteBackupStatus();
   const today = todayFormatter.format(new Date());
   const [showRestoreSuccessAlert, setShowRestoreSuccessAlert] = useState(false);
+  const [restoreResult, setRestoreResult] = useState<RestoreBackupResult | null>(null);
 
   // UI-11b-D11: 復元成功の in-memory one-shot flag を mount 時に一度だけ取り込む。
   // render 中の直接 read は StrictMode の discard render に先食いされ得るため
@@ -41,6 +47,7 @@ export function HomePage() {
   // 同一 mount 中は他の re-render で false に戻さないため、mount 中は表示を維持する。
   useEffect(() => {
     if (consumeRestoreSuccessPending()) {
+      setRestoreResult(consumeRestoreResult());
       setShowRestoreSuccessAlert(true);
       scrollPageToTop();
     }
@@ -77,6 +84,27 @@ export function HomePage() {
         <Alert className="border-success bg-success-soft text-success-strong">
           <CheckCircle2 />
           <AlertTitle>バックアップから復元しました</AlertTitle>
+          {/* 68 §68.4 手順 7: 43 §43.9 の結果に応じた次の案内 */}
+          {restoreResult !== null &&
+          (restoreResult.used_backup_allocation || restoreResult.missing_products.length > 0) ? (
+            <AlertDescription className="space-y-2">
+              {restoreResult.used_backup_allocation ? (
+                <p>
+                  戻した控えは {restoreResult.backup_created_at}{" "}
+                  のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください。消えた商品を登録し直し、画面に「番号を照合できました」と出た品だけラベルを刷り直してください
+                </p>
+              ) : null}
+              {restoreResult.missing_products.length > 0 ? (
+                <p>
+                  アプリに無くなった品が {restoreResult.missing_products.length.toLocaleString()}{" "}
+                  件あります。
+                  <Link to="/settings/backup" className="underline">
+                    未登録の品の一覧を開く
+                  </Link>
+                </p>
+              ) : null}
+            </AlertDescription>
+          ) : null}
         </Alert>
       ) : null}
 

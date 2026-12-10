@@ -137,6 +137,85 @@ describe("ProductFormPage (UI-01b)", () => {
     });
   });
 
+  it("REQ-101 / 51 §7.5 手順 2・4b（restore_missing）: 再登録は番号を読取専用で示し、二択を選ぶまで保存せず、選んだとおりに再登録の要求を送って未登録の一覧へ戻る", async () => {
+    const user = userEvent.setup();
+    const onNavigateToList = vi.fn();
+    const onNavigateToMissingList = vi.fn();
+    mockListDepartments.mockResolvedValue({
+      status: "ok",
+      data: [makeMockDepartment({ id: 2, name: "通常部門" })],
+    });
+    mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+    mockCreateProduct.mockResolvedValue({
+      status: "ok",
+      data: {
+        product_code: "2402000010016",
+        instore_code: "2402000010016",
+        reassigned_product_codes: [],
+        warnings: [],
+      },
+    });
+
+    renderWithClient(
+      <ProductFormPage
+        mode="create"
+        reregister={{
+          productCode: "2402000010016",
+          instoreCode: "2402000010016",
+          janCode: "01234565",
+        }}
+        onNavigateToList={onNavigateToList}
+        onNavigateToMissingList={onNavigateToMissingList}
+      />,
+    );
+
+    // 復元の前の元JAN は先頭の 0 を保って入る。二択は未選択で開く
+    expect(await screen.findByDisplayValue("01234565")).toBeInTheDocument();
+    expect(screen.getByText("前と同じ番号で登録し直します")).toBeInTheDocument();
+    expect(screen.getAllByText("2402000010016")).toHaveLength(2);
+    const toRegister = screen.getByRole("radio", {
+      name: /^レジにも登録する（前の登録があれば今の品名・売価に更新する）/,
+    });
+    const appOnly = screen.getByRole("radio", {
+      name: /^アプリにだけ登録し直す（レジは変えない）/,
+    });
+    expect(toRegister).not.toBeChecked();
+    expect(appOnly).not.toBeChecked();
+
+    await user.type(screen.getByLabelText(/^商品名/), "毛糸 赤");
+    await user.click(screen.getByLabelText(/^部門/));
+    await user.click(await screen.findByRole("option", { name: "通常部門" }));
+    await user.clear(screen.getByLabelText(/^売価/));
+    await user.type(screen.getByLabelText(/^売価/), "500");
+    await user.clear(screen.getByLabelText(/^原価/));
+    await user.type(screen.getByLabelText(/^原価/), "300");
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+
+    expect(
+      await screen.findByText(
+        "レジにも登録するか、アプリにだけ登録し直すかを選んでから保存してください",
+      ),
+    ).toBeInTheDocument();
+    expect(mockCreateProduct).not.toHaveBeenCalled();
+
+    await user.click(appOnly);
+    expect(appOnly).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateProduct.mock.calls[0][0]).toMatchObject({
+      jan_code: "01234565",
+      plu_target: false,
+      reregister: { product_code: "2402000010016", instore_code: "2402000010016" },
+    });
+    await waitFor(() => {
+      expect(onNavigateToMissingList).toHaveBeenCalledTimes(1);
+    });
+    expect(onNavigateToList).not.toHaveBeenCalled();
+  });
+
   it("allows no-supplier create when supplier options fail", async () => {
     const user = userEvent.setup();
     const onNavigateToList = vi.fn();

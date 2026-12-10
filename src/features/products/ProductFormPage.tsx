@@ -47,7 +47,27 @@ export interface ProductFormPageProps {
   onNavigateToProduct?: (productCode: string, returnTo: string) => void;
   /** 51 の D-118 の節: 在庫連動を始める拒否（`recount_required`）の「今の数を入れる」の導線（73 の入口） */
   onNavigateToStocktake?: (search: { product: string; returnTo: string }) => void;
+  /** 51 §7.5: 復元の後の再登録（68 §68.4「この番号で登録し直す」）。前の商品キー・店内コードで登録し直す */
+  reregister?: { productCode: string; instoreCode: string; janCode: string | null };
+  /** UI-01b-D2: 再登録の保存の後は「未登録の品」の一覧へ戻る */
+  onNavigateToMissingList?: () => void;
 }
+
+/** 51 §7.5 手順 4b: 再登録の二択（毎回未選択で開く。TD-1259） */
+const REREGISTER_CHOICES = [
+  {
+    pluTarget: true,
+    label: "レジにも登録する（前の登録があれば今の品名・売価に更新する）",
+    help: "PLU書出しの未反映の一覧に載ります。次の書出しの内容をレジに取り込むと反映されます。",
+  },
+  {
+    pluTarget: false,
+    label: "アプリにだけ登録し直す（レジは変えない）",
+    help: "PLU書出しの対象から外れます。以後アプリで売価を変えてもレジには届きません。",
+  },
+] as const;
+const REREGISTER_CHOICE_REQUIRED =
+  "レジにも登録するか、アプリにだけ登録し直すかを選んでから保存してください";
 
 /** 51 の D-118 の節の見出しと文（在庫連動を始める拒否）。画面の語で書き、BIZ の message は出さない */
 const RECOUNT_REQUIRED_TITLE = "「POS販売で在庫を減らす」にできません";
@@ -61,6 +81,8 @@ export function ProductFormPage({
   onNavigateToList,
   onNavigateToProduct,
   onNavigateToStocktake,
+  reregister,
+  onNavigateToMissingList,
 }: ProductFormPageProps) {
   const queryClient = useQueryClient();
   const safeReturnTo = sanitizeProductListReturnTo(returnTo);
@@ -92,6 +114,7 @@ export function ProductFormPage({
     if (recountRequired) recountNoticeRef.current?.focus();
   }, [recountRequired]);
 
+  const reregisterJanCode = reregister?.janCode ?? null;
   const productQuery = useQuery({
     queryKey: queryKeys.productForm.product(productCode ?? ""),
     queryFn: () =>
@@ -107,8 +130,10 @@ export function ProductFormPage({
 
   useEffect(() => {
     if (mode === "create") {
-      setValues(createProductFormDefaults);
-      setSavedValues(createProductFormDefaults);
+      // 再登録は復元の前の元JAN があれば入れて開く（TD-1240）。二択は未選択（pluTargetTouched が偽）で開く
+      const defaults = { ...createProductFormDefaults, janCode: reregisterJanCode ?? "" };
+      setValues(defaults);
+      setSavedValues(defaults);
       setCurrentProduct(null);
       setPluTargetTouched(false);
       return;
@@ -120,7 +145,7 @@ export function ProductFormPage({
       setSavedValues(nextValues);
       setPluTargetTouched(false);
     }
-  }, [mode, productQuery.data]);
+  }, [mode, productQuery.data, reregisterJanCode]);
 
   const createMutation = useMutation({
     mutationFn: (request: ProductCreateRequest) =>
@@ -158,6 +183,10 @@ export function ProductFormPage({
       } else {
         await invalidateByContract(queryClient, invalidationContract.productCreate());
       }
+      if (reregister !== undefined && onNavigateToMissingList !== undefined) {
+        onNavigateToMissingList();
+        return;
+      }
       onNavigateToList(safeReturnTo);
     },
     onError: (error, request) => {
@@ -179,7 +208,19 @@ export function ProductFormPage({
   });
 
   const submitCreate = () => {
-    const built = buildCreateProductRequest(values, departments, idempotencyKey);
+    // 再登録は二択を選ぶまで保存しない（選んだ値は PLU 対象の欄と同じ値）
+    if (reregister !== undefined && !pluTargetTouched) {
+      setSaveError(REREGISTER_CHOICE_REQUIRED);
+      return;
+    }
+    const built = buildCreateProductRequest(
+      values,
+      departments,
+      idempotencyKey,
+      reregister === undefined
+        ? null
+        : { product_code: reregister.productCode, instore_code: reregister.instoreCode },
+    );
     setFormErrors(built.errors);
     if (built.request !== null) createMutation.mutate(built.request);
   };
@@ -318,6 +359,41 @@ export function ProductFormPage({
         }}
       />
       <PageHeader title={title} />
+      {mode === "create" && reregister !== undefined ? (
+        <Alert>
+          <AlertTitle>前と同じ番号で登録し直します</AlertTitle>
+          <AlertDescription className="space-y-3">
+            <p>
+              商品キー <span className="font-mono">{reregister.productCode}</span> ／ 店内コード{" "}
+              <span className="font-mono">{reregister.instoreCode}</span>
+              （変えられません）
+            </p>
+            <fieldset className="space-y-2">
+              <legend className="font-medium">
+                レジへの登録（どちらかを選んでください。選ぶまで保存できません）
+              </legend>
+              {REREGISTER_CHOICES.map((choice) => (
+                <label key={choice.label} className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    name="reregister-plu-target"
+                    className="mt-1"
+                    checked={pluTargetTouched && values.pluTarget === choice.pluTarget}
+                    onChange={() => {
+                      setPluTargetTouched(true);
+                      setValues((prev) => ({ ...prev, pluTarget: choice.pluTarget }));
+                    }}
+                  />
+                  <span>
+                    {choice.label}
+                    <span className="block text-sm text-muted-foreground">{choice.help}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {departmentsQuery.isError ? (
         <Alert variant="destructive">
           <AlertTitle>部門候補を取得できませんでした</AlertTitle>

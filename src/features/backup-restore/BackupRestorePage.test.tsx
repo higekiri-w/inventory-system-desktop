@@ -11,6 +11,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   clearRestoreSuccessPending,
+  consumeRestoreResult,
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
 import { BackupRestorePage } from "./BackupRestorePage";
@@ -60,6 +61,12 @@ const mockCheckAutoBackup = vi.mocked(commands.checkAutoBackup);
 const mockListBackups = vi.mocked(commands.listBackups);
 const mockGetEffectiveBackupDir = vi.mocked(commands.getEffectiveBackupDir);
 const mockRestoreBackup = vi.mocked(commands.restoreBackup);
+// 43 §43.9: 復元の成功の結果（控えの採番表からの再開なし・欠落品なし）
+const RESTORED = {
+  used_backup_allocation: false,
+  backup_created_at: "2026-04-13 15:00:00",
+  missing_products: [],
+};
 const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);
 const mockGetOffsiteStatus = vi.mocked(commands.getOffsiteBackupStatus);
@@ -160,7 +167,7 @@ function mockDefaultCommands() {
   mockUpdateSetting.mockResolvedValue(ok(null));
   mockCheckAutoBackup.mockResolvedValue(ok(false));
   mockGetEffectiveBackupDir.mockResolvedValue(ok("/tmp/backups"));
-  mockRestoreBackup.mockResolvedValue(ok(null));
+  mockRestoreBackup.mockResolvedValue(ok(RESTORED));
   mockInspectBackup.mockResolvedValue(ok(makeInspection()));
   mockOpen.mockResolvedValue(null);
   mockCheckOffsite.mockResolvedValue(ok({ kind: "not_prepared" as const }));
@@ -416,7 +423,7 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
   );
 
   it.each([
-    ["成功", () => mockRestoreBackup.mockResolvedValueOnce(ok(null))],
+    ["成功", () => mockRestoreBackup.mockResolvedValueOnce(ok(RESTORED))],
     [
       "restore_failed_recovered",
       () =>
@@ -477,6 +484,9 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
     // producer が flag を set 済みであることを consumer 相当の consume で確認する
     // (このテストの consume 自体が flag を消費するため、本 assertion が最終確認)。
     expect(consumeRestoreSuccessPending()).toBe(true);
+    // 43 §43.9 の結果（控えの採番表からの再開・欠落品）も、ホームの案内へ同じ一回きりの形で渡す
+    expect(consumeRestoreResult()).toEqual(RESTORED);
+    expect(consumeRestoreResult()).toBeNull();
   });
 
   it("test_ui11b_d11_clears_restore_success_pending_flag_when_navigate_rejects", async () => {
