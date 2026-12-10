@@ -1296,6 +1296,7 @@ mod instore_code {
             conn,
             &backup_file(out),
             &dir.path().join("test.db"),
+            crate::biz::instore_code::allows_pair,
         )
         .unwrap();
         refresh(&mut conn, out, "instore-sd-1", day);
@@ -1448,8 +1449,13 @@ mod instore_code {
         let db_path = work.path().join("inventory.db");
         std::fs::copy(out.join("instore-current").join("inventory.db"), &db_path).unwrap();
         let current = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-        let (_restored, result) =
-            crate::mnt::backup::restore_backup(current, &backup, &db_path).unwrap();
+        let (_restored, result) = crate::mnt::backup::restore_backup(
+            current,
+            &backup,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap();
         assert!(!result.used_backup_allocation, "同じ PC の採番表を引き継ぐ");
         let missing: Vec<(Option<&str>, bool)> = result
             .missing_products
@@ -1466,9 +1472,13 @@ mod instore_code {
 
         // 発番待ち: 新しい PC へ控えを戻すと待ちで始まり、基準の SD（締め 201）では解けず、後の締め（202）の照合で再開する
         let (dir, fresh) = setup_test_db();
-        let (mut conn, result) =
-            crate::mnt::backup::restore_backup(fresh, &backup, &dir.path().join("test.db"))
-                .unwrap();
+        let (mut conn, result) = crate::mnt::backup::restore_backup(
+            fresh,
+            &backup,
+            &dir.path().join("test.db"),
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap();
         assert!(result.used_backup_allocation && result.missing_products.is_empty());
         let numbered = |conn: &mut DbConnection| {
             create_product(

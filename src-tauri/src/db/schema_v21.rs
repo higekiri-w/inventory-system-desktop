@@ -348,7 +348,12 @@ pub(crate) mod tests {
         let db_path = dir.path().join("current.db");
         let current = crate::db::init_database(db_path.to_str().unwrap()).unwrap();
         let guard = fail_verification();
-        let failed = restore_backup(current, &backup, &db_path);
+        let failed = restore_backup(
+            current,
+            &backup,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        );
         drop(guard);
         assert!(
             matches!(failed, Err(RestoreError::Recovered(_))),
@@ -364,7 +369,13 @@ pub(crate) mod tests {
         );
 
         // 成功: 版 21・全行一致・FK 違反 0 件。6a は対象の商品を未反映にし、欠落品の一覧を空の配列で置く
-        let (restored, result) = restore_backup(current, &backup, &db_path).unwrap();
+        let (restored, result) = restore_backup(
+            current,
+            &backup,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap();
         assert_eq!(version(&restored), INSTORE_CODE_VERSION);
         assert_eq!(rows(&restored), expected);
         assert!(dump(&restored, "SELECT * FROM pragma_foreign_key_check").is_empty());

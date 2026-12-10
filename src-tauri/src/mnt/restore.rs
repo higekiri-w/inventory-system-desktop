@@ -2,8 +2,8 @@
 
 use crate::constants::{PLU_EXPORT_LIMIT, SCANNING_PLU_MEMORY_START};
 use crate::db::instore_code_repo::{
-    self, AllocationTables, NumberUse, ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY, PLU_EXPORT_ID_KEY,
-    RESTORE_JAN_CLEARED_PRODUCTS_KEY, RESTORE_MISSING_PRODUCTS_KEY,
+    self, AllocationTables, NumberPairRule, NumberUse, ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY,
+    PLU_EXPORT_ID_KEY, RESTORE_JAN_CLEARED_PRODUCTS_KEY, RESTORE_MISSING_PRODUCTS_KEY,
 };
 use crate::db::plu_slot_repo::{
     self, parse_settlement_no, PluSlot, SNAPSHOT_AT_KEY, SNAPSHOT_SETTLEMENT_NO_KEY,
@@ -537,6 +537,7 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
 fn carry_instore_record(
     tx: &DbConnection,
     current: &InstoreRecord,
+    allows_pair: NumberPairRule,
 ) -> Result<InstoreCarry, DbError> {
     let set = |key: &str, value: Option<&str>| match value {
         Some(value) => db::system_repo::upsert_setting(tx, key, value),
@@ -610,9 +611,10 @@ fn carry_instore_record(
             .cloned()
             .chain([own.clone()])
             .collect();
-        if !after.iter().all(|held| {
-            *held == own || crate::biz::instore_code::allows_pair(&own, held, &before, &after)
-        }) {
+        if !after
+            .iter()
+            .all(|held| *held == own || allows_pair(&own, held, &before, &after))
+        {
             continue;
         }
         for (product_code, name) in
@@ -673,6 +675,7 @@ fn carry_plu_record(
     current_wait: Option<&str>,
     current: Option<&PluRecord>,
     instore: &InstoreRecord,
+    allows_pair: NumberPairRule,
 ) -> Result<InstoreCarry, DbError> {
     let tx = restored.transaction()?;
     // 1. 行を決める。引き継ぐのは、復元の前の DB に精算回数の key があり、backup の key がそれより大きくないとき
@@ -720,7 +723,7 @@ fn carry_plu_record(
             }
         }
     }
-    let instore_result = carry_instore_record(&tx, instore)?;
+    let instore_result = carry_instore_record(&tx, instore, allows_pair)?;
     tx.commit()?;
     Ok(instore_result)
 }
@@ -729,8 +732,15 @@ pub(super) fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
+    allows_pair: NumberPairRule,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
-    restore_backup_with_ops(current_conn, backup_path, db_path, &StdRestoreFileOps)
+    restore_backup_with_ops(
+        current_conn,
+        backup_path,
+        db_path,
+        &StdRestoreFileOps,
+        allows_pair,
+    )
 }
 
 fn restore_backup_with_ops(
@@ -738,6 +748,7 @@ fn restore_backup_with_ops(
     backup_path: &Path,
     db_path: &Path,
     ops: &dyn RestoreFileOps,
+    allows_pair: NumberPairRule,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     let paths = RestorePaths::new(db_path);
     if !exists(ops, backup_path)? {
@@ -871,6 +882,7 @@ fn restore_backup_with_ops(
             current_wait.as_deref(),
             current_record.as_ref(),
             &current_instore,
+            allows_pair,
         )
         // 採番表・割当の検査も同じ TX（文は PLU の記録のときと同じにし、原因は後ろの error が示す）
         .map_err(|error| io_message("復元DB の PLU の記録の更新に失敗", error))?;
@@ -1146,6 +1158,7 @@ pub(super) fn complete_reconciled_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biz::instore_code::allows_pair;
     use crate::db::plu_slot_repo::{self, PluSlot, PluSlotStatus, PluSlotUpdate};
     use crate::db::test_support::dump;
     use std::sync::Mutex;
@@ -1631,7 +1644,9 @@ mod tests {
         let (backup_path, backup) = backup_with_keys("backup-ok.db");
         drop(backup);
         let conn = database_with_supplier(&db_path, "old");
-        let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap().0;
+        let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+            .unwrap()
+            .0;
         assert_eq!(supplier_names(&restored), vec!["new"]);
         assert_eq!(setting(&restored, "plu_register_snapshot_at"), None);
         assert_eq!(
@@ -1661,7 +1676,7 @@ mod tests {
             )
             .unwrap();
         drop(blocked);
-        match restore_backup(restored, &blocked_path, &db_path) {
+        match restore_backup(restored, &blocked_path, &db_path, allows_pair) {
             Err(RestoreError::Recovered(message)) => {
                 assert!(message.contains("PLU の記録の更新に失敗"), "{message}")
             }
@@ -1857,7 +1872,9 @@ mod tests {
             seed_plu_product(&conn, "P-1", true, false, false, 500);
             let current = plu_record(&conn);
 
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap().0;
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
 
             assert_eq!(plu_record(&restored), current, "{label}");
             assert_eq!(setting(&restored, SNO).as_deref(), Some("45"), "{label}");
@@ -1973,7 +1990,9 @@ mod tests {
             );
             let current = plu_record(&conn);
 
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap().0;
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
 
             assert_eq!(supplier_names(&restored), vec!["new"], "{label}");
             if carried {
@@ -2024,7 +2043,9 @@ mod tests {
                 &[(218, JAN_X, PluSlotStatus::Active)],
             );
             let current = plu_record(&conn);
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap().0;
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             assert_eq!(plu_record(&restored), current, "{unreadable:?}");
             assert_eq!(setting(&restored, SNO).as_deref(), Some(unreadable));
             // 大きい精算回数の SD でも照合しない
@@ -2079,8 +2100,9 @@ mod tests {
             );
             conn.execute_batch(break_sql).unwrap();
 
-            let (restored, logs) =
-                crate::test_tracing::capture(|| restore_backup(conn, &backup_path, &db_path));
+            let (restored, logs) = crate::test_tracing::capture(|| {
+                restore_backup(conn, &backup_path, &db_path, allows_pair)
+            });
             let restored = restored
                 .unwrap_or_else(|error| panic!("{label}: {error:?}"))
                 .0;
@@ -2184,7 +2206,7 @@ mod tests {
             seed_plu_product(&conn, "P-1", true, false, false, 500);
             let before = (plu_record(&conn), dirty_by_code(&conn));
 
-            match restore_backup(conn, &backup_path, &db_path) {
+            match restore_backup(conn, &backup_path, &db_path, allows_pair) {
                 Err(RestoreError::Recovered(message)) => {
                     assert!(
                         message.contains("PLU の記録の更新に失敗"),
@@ -2231,7 +2253,9 @@ mod tests {
             let conn = plu_database(&db_path, "old", current_keys, &[]);
             // 復元の前の DB の値は使わない
             seed_plu_product(&conn, "TARGET-CLEAN", false, false, false, 900);
-            let restored = restore_backup(conn, &backup_path, &db_path).unwrap().0;
+            let restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             let dirty: Vec<(String, bool)> = restored
                 .prepare("SELECT product_code, plu_dirty FROM products ORDER BY 1")
                 .unwrap()
@@ -2253,7 +2277,9 @@ mod tests {
             assert_eq!(products_except_dirty(&restored), backup_products, "{label}");
 
             // 対象の商品が 0 件の backup でも成功する
-            let restored = restore_backup(restored, &empty_path, &db_path).unwrap().0;
+            let restored = restore_backup(restored, &empty_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             assert!(dirty_by_code(&restored).is_empty(), "{label}");
         }
     }
@@ -2271,7 +2297,7 @@ mod tests {
         let ops = InjectedOps::new(InjectedFailure::ManifestTempWriteAndCleanup);
 
         let (error, logs) = crate::test_tracing::capture(|| {
-            restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err()
+            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err()
         });
 
         match error {
@@ -2320,7 +2346,8 @@ mod tests {
                 ..InjectedOps::new(failure)
             };
             let current = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops).unwrap_err();
+            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops, allows_pair)
+                .unwrap_err();
             assert!(matches!(error, RestoreError::Recovered(_)));
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
             assert_eq!(supplier_names(&reopened), vec!["old-main", "old-wal"]);
@@ -2351,7 +2378,7 @@ mod tests {
                     > 32
             );
             drop(database_with_supplier(&backup_path, "new-only"));
-            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops)
+            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair)
                 .unwrap()
                 .0;
             assert_eq!(supplier_names(&restored), vec!["new-only"]);
@@ -2384,6 +2411,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::None),
+            allows_pair,
         )
         .unwrap_err();
 
@@ -2415,6 +2443,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CorruptInstall),
+            allows_pair,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Recovered(_)));
@@ -2438,6 +2467,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &InjectedOps::new(InjectedFailure::RollbackOfRollback),
+                allows_pair,
             )
             .unwrap_err()
         });
@@ -2485,7 +2515,8 @@ mod tests {
             ..InjectedOps::new(InjectedFailure::RollbackWalAfterMain)
         };
 
-        let error = restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err();
+        let error =
+            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err();
         let paths = RestorePaths::new(&db_path);
         assert!(matches!(error, RestoreError::Unrecoverable(_)), "{error:?}");
         assert!(paths.main.exists());
@@ -2575,8 +2606,14 @@ mod tests {
         drop(database_with_supplier(&backup_path, "new"));
         std::fs::write(&paths.manifest_temp, b"previous-attempt").unwrap();
 
-        let error =
-            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
+        let error = restore_backup_with_ops(
+            conn,
+            &backup_path,
+            &db_path,
+            &StdRestoreFileOps,
+            allows_pair,
+        )
+        .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert_eq!(
             std::fs::read(&paths.manifest_temp).unwrap(),
@@ -2601,8 +2638,14 @@ mod tests {
             "committed-with-temp",
         );
         std::fs::write(&paths.manifest_temp, b"conflicting-attempt").unwrap();
-        let error =
-            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
+        let error = restore_backup_with_ops(
+            conn,
+            &backup_path,
+            &db_path,
+            &StdRestoreFileOps,
+            allows_pair,
+        )
+        .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert!(paths.manifest.exists() && paths.manifest_temp.exists());
     }
@@ -2963,10 +3006,15 @@ mod tests {
                 .unwrap();
             }
 
-            let restored =
-                restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps)
-                    .unwrap()
-                    .0;
+            let restored = restore_backup_with_ops(
+                conn,
+                &backup_path,
+                &db_path,
+                &StdRestoreFileOps,
+                allows_pair,
+            )
+            .unwrap()
+            .0;
             assert_eq!(supplier_names(&restored), vec!["replacement"]);
             assert_no_restore_artifacts(&paths);
         }
@@ -2986,6 +3034,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &CommittedInterruptOps::new(fail_at),
+                allows_pair,
             );
             match restore_result {
                 Ok(restored) => drop(restored),
@@ -3025,6 +3074,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CommittedDirectorySync),
+            allows_pair,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::DurabilityUnknown(_)));
@@ -3061,6 +3111,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &PhaseUpdateFailureOps::new(stage),
+                allows_pair,
             )
             .unwrap_err();
             assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -3272,7 +3323,7 @@ mod tests {
         };
         let before = names_of(dir.path());
 
-        let result = restore_backup(conn, &db_path, &db_path);
+        let result = restore_backup(conn, &db_path, &db_path, allows_pair);
 
         assert!(
             matches!(result, Err(RestoreError::Recovered(_))),

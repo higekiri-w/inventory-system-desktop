@@ -32,6 +32,7 @@ const LAYER_EXCEPTIONS: &[(&str, &str)] = &[];
 /// biz/ → cmd への依存禁止（db, io は IO層なので許可）
 /// cmd/ → db, io への直接依存禁止（biz のみ許可）
 /// io/  → biz, cmd, db への依存禁止（純関数層）
+/// mnt/ → biz, cmd への依存禁止（CMD が MNT を呼ぶ。BIZ の決まりが要るときは CMD が関数を渡す。71 §71.7）
 const LAYER_RULES: &[LayerRule] = &[
     LayerRule {
         layer: "db",
@@ -48,6 +49,10 @@ const LAYER_RULES: &[LayerRule] = &[
     LayerRule {
         layer: "io",
         forbidden: &["biz", "cmd", "db"],
+    },
+    LayerRule {
+        layer: "mnt",
+        forbidden: &["biz", "cmd"],
     },
 ];
 
@@ -83,8 +88,8 @@ fn find_forbidden_imports(
     for (line_no, line) in content.lines().enumerate() {
         let trimmed = line.trim();
 
-        // #[cfg(test)] ブロックの開始を検出
-        if trimmed.contains("#[cfg(test)]") {
+        // #[cfg(test)] ブロックの開始を検出（行頭の属性だけ。文字列の中の同じ文字では切り替えない）
+        if trimmed.starts_with("#[cfg(test)]") {
             in_cfg_test = true;
             brace_depth = 0;
             continue;
@@ -106,8 +111,10 @@ fn find_forbidden_imports(
             continue;
         }
 
-        // コメント行はスキップ
-        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+        // コメント行はスキップ（block comment の続きは `* ` か `*/`。`*held` のような参照外しの行は code）
+        let comment_continuation =
+            trimmed == "*" || trimmed.starts_with("* ") || trimmed.starts_with("*/");
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || comment_continuation {
             continue;
         }
         // インラインコメント部分を除去してからチェック

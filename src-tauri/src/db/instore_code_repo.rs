@@ -225,6 +225,10 @@ pub(crate) enum NumberUse {
     External,
 }
 
+/// 許す組（30 §4.3）の判定の形（同じ番号の 2 つの使い方、その番号の書く前・書いた後の使い方の全部）。
+/// 決まりは BIZ の `instore_code::allows_pair` だけが持ち、復元（MNT）には CMD が渡す（71 §71.7）
+pub(crate) type NumberPairRule = fn(&NumberUse, &NumberUse, &[NumberUse], &[NumberUse]) -> bool;
+
 /// 番号 → その番号の使い方の全部
 pub(crate) type NumberUses = std::collections::HashMap<String, Vec<NumberUse>>;
 

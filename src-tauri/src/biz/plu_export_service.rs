@@ -1567,9 +1567,14 @@ pub(crate) mod tests {
         dir: &tempfile::TempDir,
         backup: &std::path::Path,
     ) -> DbConnection {
-        crate::mnt::backup::restore_backup(conn, backup, &dir.path().join("test.db"))
-            .unwrap()
-            .0
+        crate::mnt::backup::restore_backup(
+            conn,
+            backup,
+            &dir.path().join("test.db"),
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0
     }
 
     /// 合成の全枠の Z004 を 1 本読む
@@ -1625,7 +1630,13 @@ pub(crate) mod tests {
         dir: &tempfile::TempDir,
         backup: &std::path::Path,
     ) -> (DbConnection, RestoreBackupResult) {
-        crate::mnt::backup::restore_backup(conn, backup, &dir.path().join("test.db")).unwrap()
+        crate::mnt::backup::restore_backup(
+            conn,
+            backup,
+            &dir.path().join("test.db"),
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
     }
 
     /// 元JAN の無い品を登録する（部門 2。不変キー = 店内コード）。発番待ちなら Err

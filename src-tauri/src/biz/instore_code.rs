@@ -1122,8 +1122,13 @@ mod tests {
         let backup_conn = rusqlite::Connection::open(&backup).unwrap();
         alter(&backup_conn, &b, &x);
         drop(backup_conn);
-        let (conn, _) =
-            crate::mnt::backup::restore_backup(conn, &backup, &dir.path().join("test.db")).unwrap();
+        let (conn, _) = crate::mnt::backup::restore_backup(
+            conn,
+            &backup,
+            &dir.path().join("test.db"),
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap();
         // 予約は、渡しても渡さなくても残る（71 §71.7 手順 6a の 6）
         assert_eq!(
             instore_code_repo::find_reservation_by_instore_code(&conn, &x)

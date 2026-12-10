@@ -2962,10 +2962,14 @@ mod tests {
         let backup = super::super::backup::create_backup(&conn, &fx.local).unwrap();
         fx.prepare();
         let before = std::fs::read(fx.state_file()).unwrap();
-        let conn =
-            super::super::backup::restore_backup(conn, Path::new(&backup.file_path), &db_path)
-                .unwrap()
-                .0;
+        let conn = super::super::backup::restore_backup(
+            conn,
+            Path::new(&backup.file_path),
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0;
         drop(conn);
         assert_eq!(std::fs::read(fx.state_file()).unwrap(), before);
     }
