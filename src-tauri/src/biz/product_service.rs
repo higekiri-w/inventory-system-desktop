@@ -8623,6 +8623,132 @@ pub(crate) mod tests {
 
     #[test]
     #[serial]
+    #[ignore = "商品 1 万件・CSV 1,000 行の preview・確定・準備の時間を手元で測る（--ignored --nocapture）"]
+    fn test_import_req104_measure_trial_time_with_10k_products_and_1000_rows() {
+        // REQ-104 / 30 §4.8: preview と準備は、確定と同じ書込みを試して戻す。その時間を合成の DB と CSV で測る
+        // （値は機械で変わるので上限は置かない。測った値は PR の報告に書く）
+        let (dir, mut conn) = setup_test_db();
+        // 商品 1 万件。全部に元JAN、半分に店内コードと予約
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..10_000u64 {
+            let key = format!("S-{i}");
+            seed_jan_product(&tx, &key, Some(&jan(100_000 + i)), false);
+            if i % 2 == 1 {
+                let (group_no, code) = (i as i64 + 1, instore(1, i + 1, 1));
+                tx.execute(
+                    "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 2)",
+                    [group_no],
+                )
+                .unwrap();
+                let reservation = instore_code_repo::Reservation {
+                    group_no,
+                    branch_no: 1,
+                    product_code: key.clone(),
+                    instore_code: code.clone(),
+                };
+                instore_code_repo::insert_reservation(&tx, &reservation, None).unwrap();
+                tx.execute(
+                    "UPDATE products SET instore_code = ?2 WHERE product_code = ?1",
+                    [&key, &code],
+                )
+                .unwrap();
+            }
+        }
+        tx.execute("UPDATE instore_code_sequence SET next_group_no = 10001", [])
+            .unwrap();
+        tx.commit().unwrap();
+
+        // CSV 1,000 行: 登録済みの 500 品の上書きの候補と、新しい 500 品
+        let mut lines: Vec<String> = (0..500u64)
+            .map(|i| format!("S-{i},上書き {i},1,600,300,10,{}", jan(100_000 + i)))
+            .chain((0..500u64).map(|i| format!("N-{i},新規 {i},1,500,300,10,{}", jan(200_000 + i))))
+            .collect();
+        let csv_of = |lines: &[String]| {
+            make_csv(
+                IMPORT_HEADER,
+                &lines.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+        };
+        let timed = |label: &str, started: std::time::Instant| {
+            println!("{label}: {} ms", started.elapsed().as_millis());
+        };
+
+        let csv = csv_of(&lines);
+        let started = std::time::Instant::now();
+        let preview = preview_import(&conn, &csv).unwrap();
+        timed("preview（行エラーなし。試し 1 回）", started);
+        assert_eq!(
+            (
+                preview.valid_rows.len(),
+                preview.duplicate_rows.len(),
+                preview.error_rows.len()
+            ),
+            (500, 500, 0)
+        );
+
+        // 行エラーで見直しが 2 回起きる形: S-600 の元JAN を CSV に載らない S-700 の元JAN へ直す行（1 回目の試しで行エラー）と、
+        // S-600 の今の元JAN を商品コードにする新しい行（S-600 の行が確定に入らないので、見直しで行エラーになる）
+        let mut chained = lines.clone();
+        chained.push(format!(
+            "S-600,元JAN を直す行,1,600,300,10,{}",
+            jan(100_700)
+        ));
+        chained.push(format!(
+            "{},直す前の元JAN がキーの行,1,500,300,10,{}",
+            jan(100_600),
+            jan(300_000)
+        ));
+        let chained_csv = csv_of(&chained);
+        let started = std::time::Instant::now();
+        let chained_preview = preview_import(&conn, &chained_csv).unwrap();
+        timed("preview（行エラーで見直し 2 回。試し 3 回）", started);
+        assert_eq!(
+            chained_preview
+                .error_rows
+                .iter()
+                .map(|row| row.line_no)
+                .collect::<Vec<_>>(),
+            vec![1002, 1003]
+        );
+
+        // 準備: 新しい 500 行のうち 200 行（同じ元JAN の 2 行 × 100 組）が要採番
+        for pair in 0..100u64 {
+            for color in 0..2 {
+                lines.push(format!(
+                    ",色 {pair}-{color},1,500,300,10,{}",
+                    jan(400_000 + pair)
+                ));
+            }
+        }
+        let numbering_csv = csv_of(&lines[200..]);
+        let started = std::time::Instant::now();
+        crate::biz::instore_csv::prepare_instore_code_csv(
+            &mut conn,
+            dir.path(),
+            &numbering_csv,
+            "",
+        )
+        .unwrap();
+        timed("準備（1,000 行。うち 200 行に発番。試し 2 回）", started);
+
+        let overwrites = preview
+            .duplicate_rows
+            .iter()
+            .map(|row| row.existing_product_code.clone())
+            .collect();
+        let rows = preview
+            .valid_rows
+            .into_iter()
+            .chain(preview.duplicate_rows.into_iter().map(|row| row.import_row))
+            .collect();
+        let started = std::time::Instant::now();
+        let result = commit_import(&mut conn, rows, overwrites).unwrap();
+        timed("確定（新規 500・上書き 500）", started);
+        assert_eq!((result.created_count, result.updated_count), (500, 500));
+    }
+
+    #[test]
+    #[serial]
     fn test_allocation_req104_key_on_app_reserved_slot_says_app_reserved_the_number() {
         // REQ-104 / 30 §4.3、33 §16.3・§16.4（closure round 2 の P3）: `reserved` の枠は、アプリが確保してまだレジへ
         // 書いていないこともある。「レジのこの登録は残ります」と言わず、アプリが予約していることと、同じ直し方を示す
