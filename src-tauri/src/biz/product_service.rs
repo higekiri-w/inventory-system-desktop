@@ -1679,6 +1679,47 @@ impl<'a> CsvNumberUse<'a> {
     }
 }
 
+/// 番号の重なりを、欄・番号・相手を名指す行の文にする（30 §4.3「行・相手・欄を示す」）
+fn import_overlap_message(
+    conn: &DbConnection,
+    column: &str,
+    number: &str,
+    holder: &NumberHolder,
+) -> Result<String, BizError> {
+    Ok(format!(
+        "{column} {number} は {} と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
+        instore_code::describe_holder(conn, holder)?
+    ))
+}
+
+/// 行の商品コード・JANコードが、ほかの品の店内コード（商品の無い予約を含む）と同じ番号なら、その文
+/// （30 §4.3 の双方向の照合のうち、後から来た元JAN・キーの向き）。本人のキーと自分の店内コードは許す。
+/// preview と確定の TX が同じ関数を呼ぶ
+fn import_row_incoming_number_error(
+    conn: &DbConnection,
+    key: &str,
+    jan: Option<&str>,
+) -> Result<Option<String>, BizError> {
+    for (column, number) in [
+        (instore_csv::COL_PRODUCT_CODE, Some(key)),
+        (instore_csv::COL_JAN, jan),
+    ] {
+        let Some(number) = number.filter(|number| !number.is_empty()) else {
+            continue;
+        };
+        let taken = instore_code_repo::find_number_holders(conn, number)?
+            .into_iter()
+            .find(|holder| {
+                matches!(holder, NumberHolder::InstoreCode { product_code }
+                    if column == instore_csv::COL_JAN || product_code != key)
+            });
+        if let Some(holder) = taken {
+            return Ok(Some(import_overlap_message(conn, column, number, &holder)?));
+        }
+    }
+    Ok(None)
+}
+
 /// 行の店内コードの形・割当・衝突の検査（30 §4.3・§4.8・§4.9 手順 1）。当たれば（文、衝突か）を返す。
 /// preview と確定の TX が同じ関数を呼ぶ
 fn import_row_assignment_error(
@@ -1737,10 +1778,7 @@ fn import_row_assignment_error(
     }
     if let Some(holder) = instore_code::find_conflict(conn, code, key, jan)? {
         return Ok(Some((
-            format!(
-                "店内コード {code} は {} と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
-                instore_code::describe_holder(conn, &holder)?
-            ),
+            import_overlap_message(conn, instore_csv::COL_INSTORE, code, &holder)?,
             true,
         )));
     }
@@ -1950,6 +1988,12 @@ pub fn preview_import(conn: &DbConnection, file_bytes: &[u8]) -> Result<ImportPr
                 errors.push(message);
             }
         }
+        if let Some(message) =
+            import_row_incoming_number_error(conn, &product_code, jan_code.as_deref())?
+        {
+            has_number_conflict = true;
+            errors.push(message);
+        }
         let maker_code = row.fields.get("メーカー品番").and_then(|v| {
             if v.is_empty() {
                 None
@@ -2152,6 +2196,11 @@ fn import_commit_number_check(
             {
                 return refuse(row, message);
             }
+        }
+        if let Some(message) =
+            import_row_incoming_number_error(conn, &row.product_code, row.jan_code.as_deref())?
+        {
+            return refuse(row, message);
         }
         let Some(jan) = row.jan_code.as_deref() else {
             continue;
@@ -7426,6 +7475,92 @@ pub(crate) mod tests {
             .collect();
         rows.sort();
         rows
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_import_rows_reject_jan_or_key_equal_to_another_products_instore_code()
+    {
+        // REQ-104 / 30 §4.3（13 桁全体の双方向の照合。後着の元JAN・キーの向き）・§4.8 手順 4・§4.9 手順 1
+        // （Test Plan allocation「既存JAN・キー・廃番予約の双方向衝突」の CSV の側）: 行の JANコード・商品コードが
+        // ほかの品の店内コード（商品が無い予約を含む）と同じ番号なら、preview は行・相手・欄を示して確定不可にし、
+        // 確定の TX も書く前に止める。本人のキーと自分の店内コード、共有の元JAN は許す
+        let (_dir, mut conn) = setup_test_db();
+        let lone = create_product(&mut conn, default_create_request())
+            .unwrap()
+            .product_code;
+        let shared = jan(31);
+        seed_jan_product(&conn, "X-1", Some(&shared), false);
+        add_color(&mut conn, &shared, 1).unwrap();
+        let first = stored(&conn, "X-1").instore_code.unwrap();
+        // 商品の無い予約（CSV の準備だけ・欠落品）
+        let reserved_only = instore_code::issue(&conn, 2, None, None, None)
+            .unwrap()
+            .instore_code;
+
+        let header = "商品コード,商品名,部門ID,売価,原価,税率,JANコード";
+        let csv = make_csv(
+            header,
+            &[
+                &format!("N-1,後から来た元JAN,1,500,300,10,{first}"),
+                &format!("{first},キーが他品の番号,1,500,300,10,{}", jan(32)),
+                &format!("N-3,予約だけの番号,1,500,300,10,{reserved_only}"),
+                &format!("{lone},本人のキー（改）,2,500,300,10,"),
+                &format!("X-1,共有の元JAN（改）,1,500,300,10,{shared}"),
+            ],
+        );
+        let before = allocation_state(&conn);
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        let tail = "と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください";
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![
+                (
+                    2,
+                    format!("JANコード {first} は X-1「商品X-1」 の店内コード {tail}")
+                ),
+                (
+                    3,
+                    format!("商品コード {first} は X-1「商品X-1」 の店内コード {tail}")
+                ),
+                (
+                    4,
+                    format!(
+                        "JANコード {reserved_only} は {reserved_only}（商品は未登録） の店内コード {tail}"
+                    )
+                ),
+            ]
+        );
+        assert!(preview.valid_rows.is_empty());
+        let duplicates: Vec<&str> = preview
+            .duplicate_rows
+            .iter()
+            .map(|row| row.existing_product_code.as_str())
+            .collect();
+        assert_eq!(duplicates, vec![lone.as_str(), "X-1"]);
+
+        // 確定: preview を通らない wire の行（preview の後に相手へ番号が付いた場合も同じ）は、書く前に全体を止める
+        for (key, jan_code, column, number) in [
+            ("N-1", first.clone(), "JANコード", first.clone()),
+            (first.as_str(), jan(32), "商品コード", first.clone()),
+        ] {
+            let mut row = make_import_row(key, "wire の行");
+            row.jan_code = Some(jan_code);
+            let mut normal = make_import_row("N-9", "正常");
+            normal.line_no = 2;
+            let error = commit_import(&mut conn, vec![normal, row], vec![]).unwrap_err();
+            let BizError::ValidationFailed(text) = error else {
+                panic!("ValidationFailed を期待しました: {error:?}")
+            };
+            assert!(
+                text.starts_with(&format!(
+                    "商品 {key} の行（1 行目）: {column} {number} は X-1「商品X-1」 の店内コード {tail}。取込みを止めました"
+                )),
+                "{text}"
+            );
+        }
+        assert_eq!(allocation_state(&conn), before, "何も書かない");
     }
 
     #[test]
