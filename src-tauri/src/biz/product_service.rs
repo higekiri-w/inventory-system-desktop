@@ -8002,6 +8002,60 @@ pub(crate) mod tests {
 
     #[test]
     #[serial]
+    fn test_allocation_req101_own_reserved_number_on_register_slot_passes_overwrite_and_reregister()
+    {
+        // REQ-101・REQ-104 / 30 §4.3（許す組「本人の旧い枠」: 本人に予約済みの番号のレジ枠）、68 §68.4:
+        // レジの枠に載っている自分の店内コードは、上書きの行でも、復元の後の再登録でも衝突にしない。
+        // 別の品がその番号を持ち込む行は止める
+        let (_dir, mut conn) = setup_test_db();
+        let code = create_product(&mut conn, default_create_request())
+            .unwrap()
+            .product_code;
+        conn.execute(
+            "UPDATE plu_slots SET status='active', scanning_code=?1 WHERE memory_no=217",
+            [&code],
+        )
+        .unwrap();
+        let header = "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード";
+        let own = preview_import(
+            &conn,
+            &make_csv(
+                header,
+                &[&format!("{code},名前を直す,2,500,300,10,,{code}")],
+            ),
+        )
+        .unwrap();
+        assert!(
+            !own.has_number_conflict && own.error_rows.is_empty() && own.duplicate_rows.len() == 1,
+            "{:?}",
+            own.error_rows
+        );
+        let other = preview_import(
+            &conn,
+            &make_csv(header, &[&format!("K-2,別の品,2,500,300,10,,{code}")]),
+        )
+        .unwrap();
+        assert!(other.has_number_conflict, "{:?}", other.error_rows);
+
+        conn.execute("DELETE FROM products WHERE product_code = ?1", [&code])
+            .unwrap();
+        let restored = create_product(
+            &mut conn,
+            ProductCreateRequest {
+                name: "登録し直す品".to_string(),
+                reregister: Some(ProductReregisterTarget {
+                    product_code: code.clone(),
+                    instore_code: code.clone(),
+                }),
+                ..default_create_request()
+            },
+        )
+        .unwrap();
+        assert_eq!(restored.instore_code.as_deref(), Some(code.as_str()));
+    }
+
+    #[test]
+    #[serial]
     fn test_import_req104_overwrite_moving_jan_to_product_outside_csv_is_row_error() {
         // REQ-104 / 30 §4.8（CSV に載らない既存品と同じ元JAN になる行）・§4.9 手順 1・§4.3 元JAN訂正:
         // 登録済みの品 P の元JAN を、CSV に載らない登録済みの品 R と同じ元JAN へ上書きする行は、相手の品名と
