@@ -4,7 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type AppSetting, type RestoreMissingProduct } from "@/lib/bindings";
-import { RESTORE_MISSING_PRODUCTS_KEY, RestoreMissingProducts } from "./RestoreMissingProducts";
+import {
+  markReturnedFromReregister,
+  RESTORE_MISSING_PRODUCTS_KEY,
+  RestoreMissingProducts,
+} from "./RestoreMissingProducts";
 
 const mockNavigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mockNavigate }));
@@ -53,6 +57,9 @@ const settingsOf = (entries: RestoreMissingProduct[] | string): AppSetting[] => 
   } as AppSetting,
 ];
 
+/** 次の読み直しを失敗させる回数（親の `getSettings` の失敗の代わり） */
+let reloadFailures = 0;
+
 /** 保存に成功したら、保存した値で一覧を読み直す親（BackupRestorePage の settings の query の代わり） */
 function Harness({
   initial,
@@ -68,10 +75,14 @@ function Harness({
       locked={false}
       onSavingChange={onSavingChange}
       onSaved={() => {
+        if (reloadFailures > 0) {
+          reloadFailures -= 1;
+          return Promise.resolve({ isError: true });
+        }
         const calls = mockUpdateSetting.mock.calls;
         const saved = calls.length > 0 ? calls[calls.length - 1][0] : undefined;
         if (saved !== undefined) setSettings([saved as AppSetting]);
-        return Promise.resolve();
+        return Promise.resolve({ isError: false });
       }}
     />
   );
@@ -91,6 +102,7 @@ beforeEach(() => {
   mockGetProduct.mockReset();
   mockGetProduct.mockResolvedValue(NOT_FOUND);
   mockUpdateSetting.mockReset();
+  reloadFailures = 0;
 });
 
 describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missing）", () => {
@@ -224,8 +236,69 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(empty.container).toBeEmptyDOMElement();
     empty.unmount();
 
-    renderList(settingsOf("{broken"));
+    const broken = renderList(settingsOf("{broken"));
     expect(screen.getByText("未登録の品の一覧を読めませんでした")).toBeInTheDocument();
     expect(mockGetProduct).not.toHaveBeenCalled();
+    broken.unmount();
+
+    // Final round 1 の Codex P2-12: 配列でも、行の形が違えば読取りの失敗にする（描画で落ちない）
+    for (const value of [
+      "[null]",
+      '[{"product_code":"K-1"}]',
+      '[{"product_code":1,"instore_code":"2"}]',
+    ]) {
+      const view = renderList(settingsOf(value));
+      expect(screen.getByText("未登録の品の一覧を読めませんでした")).toBeInTheDocument();
+      view.unmount();
+    }
+    expect(mockGetProduct).not.toHaveBeenCalled();
+  });
+
+  it("REQ-907: 保存の後の読み直しに失敗したら、読み直せるまで次の変更を止める（古い一覧で書き戻さない）", async () => {
+    // Final round 1 の Codex P2-11（68 §68.4）
+    const user = userEvent.setup();
+    mockUpdateSetting.mockResolvedValue({ status: "ok", data: null });
+    reloadFailures = 1;
+    renderList(settingsOf([RESERVED, UNRESERVED]));
+
+    await user.click(
+      await screen.findByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }),
+    );
+
+    expect(await screen.findByText("最新の一覧を読めませんでした")).toBeInTheDocument();
+    // 画面の一覧は古いまま（外した行が残る）なので、どの行も操作させない
+    for (const name of [
+      "対応したので一覧から外す: 毛糸 赤",
+      "対応したので一覧から外す: ボタン 青",
+      "この番号で登録し直す: 毛糸 赤",
+    ]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "一覧を読み直す" }));
+
+    expect(await screen.findByText("未登録の品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText("最新の一覧を読めませんでした")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: ボタン 青" }));
+    // 読み直した一覧から外す（先に外した行を書き戻さない）
+    expect(mockUpdateSetting).toHaveBeenLastCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: "[]",
+    });
+  });
+
+  it("REQ-907: 最後の 1 品を登録し直して戻った訪問では 0 件と出し、次の再訪では入口を出さない", async () => {
+    // Final round 1 の Codex P2-13（68 §68.4「最後の行を登録または対応済みにしたときは未登録0件と表示する」）
+    mockGetProduct.mockResolvedValue(FOUND);
+    markReturnedFromReregister();
+    const returned = renderList(settingsOf([RESERVED]));
+    expect(await screen.findByText("未登録の品は 0 件です")).toBeInTheDocument();
+    returned.unmount();
+
+    const revisit = renderList(settingsOf([RESERVED]));
+    await waitFor(() => {
+      expect(revisit.container).toBeEmptyDOMElement();
+    });
   });
 });

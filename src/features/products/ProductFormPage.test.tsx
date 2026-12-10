@@ -817,6 +817,34 @@ describe("ProductFormPage の同じ元JAN の商品の確認（UI-01b-D26、D-18
     );
   });
 
+  it("U3 REQ-101 / UI-01b-D26 resends the confirmed keys when the answer to the confirmed request was lost", async () => {
+    // Final round 1 の Codex P2-2（51 §7.5 Create 5、30 §4.2 手順 3）: 確認の後の応答を失い、入力を変えずに
+    // 「登録する」を押したら、同じ鍵・同じ確認済みのキーで送る（保存済みの結果を受け取れる）
+    mockCreateProduct
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockRejectedValueOnce(new Error("synthetic lost response"))
+      .mockResolvedValueOnce({ status: "ok", data: { ...CREATED, warnings: [] } });
+    const { onNavigateToList } = renderCreate();
+    const user = await submitWithJan();
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+
+    await waitFor(() => {
+      expect(onNavigateToList).toHaveBeenCalled();
+    });
+    const calls = mockCreateProduct.mock.calls.map(([request]) => request);
+    expect(calls[1]).toMatchObject({ confirmed_candidate_keys: ["P-901"] });
+    expect(calls[2]).toEqual(calls[1]);
+  });
+
   it("U3 REQ-101 / UI-01b-D26 asks again with the new set when the candidates changed before saving", async () => {
     // Test Plan replay: 保存直前の候補差で書込み 0 件・新集合を再確認
     mockCreateProduct

@@ -19,7 +19,29 @@ export const RESTORE_MISSING_PRODUCTS_KEY = "restore_missing_products";
 const NO_RESERVATION_TEXT =
   "この番号の予約が見つからないため、同じ番号では登録できません。商品を新しく登録し、新しい番号のラベルに貼り替えてください";
 
-/** 保存された一覧を読む。key が無ければ空、JSON として読めなければ null（読取りの失敗） */
+// 商品登録から戻った訪問の印（1 回だけ。reload で消える）。最後の 1 品を登録し直した訪問で「0 件」を出す
+let returnedFromReregister = false;
+
+/** 再登録の保存の後、一覧へ戻る前に呼ぶ */
+export function markReturnedFromReregister(): void {
+  returnedFromReregister = true;
+}
+
+const isStringOrNull = (value: unknown) => value === null || typeof value === "string";
+
+function isRestoreMissingProduct(value: unknown): value is RestoreMissingProduct {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.product_code === "string" &&
+    typeof row.instore_code === "string" &&
+    typeof row.has_reservation === "boolean" &&
+    isStringOrNull(row.name) &&
+    isStringOrNull(row.jan_code)
+  );
+}
+
+/** 保存された一覧を読む。key が無ければ空、JSON として読めない・行の形が違えば null（読取りの失敗） */
 export function parseRestoreMissingProducts(
   settings: AppSetting[],
 ): RestoreMissingProduct[] | null {
@@ -27,7 +49,7 @@ export function parseRestoreMissingProducts(
   if (stored === undefined) return [];
   try {
     const parsed: unknown = JSON.parse(stored.value);
-    return Array.isArray(parsed) ? (parsed as RestoreMissingProduct[]) : null;
+    return Array.isArray(parsed) && parsed.every(isRestoreMissingProduct) ? parsed : null;
   } catch {
     return null;
   }
@@ -42,8 +64,8 @@ export interface RestoreMissingProductsProps {
   locked: boolean;
   /** 「対応したので一覧から外す」の保存中は、復元を待たせる */
   onSavingChange: (saving: boolean) => void;
-  /** 保存の後に設定を読み直す */
-  onSaved: () => Promise<unknown>;
+  /** 保存の後に設定を読み直す。読めなかったら `isError`（古い一覧のままなので、次の変更を止める） */
+  onSaved: () => Promise<{ isError: boolean }>;
 }
 
 export function RestoreMissingProducts({
@@ -57,6 +79,18 @@ export function RestoreMissingProducts({
   // この訪問で最後の行を外したら「0 件」を出す（再訪では入口ごと出さない）
   const [handledInVisit, setHandledInVisit] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // 保存の後の読み直しに失敗した（画面の一覧は保存の前のまま）
+  const [reloadFailed, setReloadFailed] = useState(false);
+  // render の中で読むと StrictMode の捨てる render が印を先に消すので、effect で 1 回だけ取り込む（UI-11b-D11 と同じ）
+  useEffect(() => {
+    if (returnedFromReregister) {
+      returnedFromReregister = false;
+      setHandledInVisit(true);
+    }
+  }, []);
+  const reload = async () => {
+    setReloadFailed((await onSaved()).isError);
+  };
 
   const lookups = useQueries({
     queries: (entries ?? []).map((entry) => ({
@@ -90,7 +124,7 @@ export function RestoreMissingProducts({
         commands.updateSetting({ key: RESTORE_MISSING_PRODUCTS_KEY, value: JSON.stringify(rest) }),
         { source: "commands", cmd: "update_setting" },
       );
-      await onSaved();
+      await reload();
     },
     retry: 0,
     onMutate: () => {
@@ -128,7 +162,7 @@ export function RestoreMissingProducts({
       </Alert>
     ) : null;
   }
-  const controlsDisabled = locked || isSaving;
+  const controlsDisabled = locked || isSaving || reloadFailed;
 
   return (
     <Card>
@@ -143,6 +177,19 @@ export function RestoreMissingProducts({
           <Alert variant="destructive">
             <AlertTitle>一覧を保存できませんでした</AlertTitle>
             <AlertDescription>{saveError}</AlertDescription>
+          </Alert>
+        ) : null}
+        {reloadFailed ? (
+          <Alert variant="destructive">
+            <AlertTitle>最新の一覧を読めませんでした</AlertTitle>
+            <AlertDescription className="space-y-2">
+              <p>
+                保存はできましたが、この画面の一覧は保存の前のままです。読み直すまで、一覧の操作はできません。
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
+                一覧を読み直す
+              </Button>
+            </AlertDescription>
           </Alert>
         ) : null}
         <ul className="space-y-3">

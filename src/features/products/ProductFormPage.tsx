@@ -104,6 +104,8 @@ export function ProductFormPage({
     candidates: JanCandidate[];
     request: ProductCreateRequest;
   } | null>(null);
+  // 候補を確認して送ったが、結果を受け取れていない request（入力が同じ再送は、確認済みのキーごと同じ内容で送る）
+  const [confirmedRequest, setConfirmedRequest] = useState<ProductCreateRequest | null>(null);
   // 51 §7.5 Create 5: 再送の鍵は初回の送信の前に用意し、応答を失った再送は同じ鍵で送る。成功したら次の鍵に替える
   const [idempotencyKey, setIdempotencyKey] = useState(() =>
     createPrefixedIdempotencyKey("product-create"),
@@ -156,6 +158,7 @@ export function ProductFormPage({
     onSuccess: async (result, request) => {
       setSaveError(null);
       setJanCandidates(null);
+      setConfirmedRequest(null);
       setIdempotencyKey(createPrefixedIdempotencyKey("product-create"));
       // UI-USW-D1: 保存成功後の画面遷移を離脱ガードで遮らないよう、先に基準値を同期する。
       flushSync(() => {
@@ -199,10 +202,13 @@ export function ProductFormPage({
           ? (error.cmdError.jan_candidates ?? [])
           : [];
       if (candidates.length > 0) {
+        setConfirmedRequest(null);
         setJanCandidates({ candidates, request });
         return;
       }
       setJanCandidates(null);
+      // 確認の後の失敗は、保存されたかが分からない（応答の喪失を含む）。同じ入力の再送のために残す
+      setConfirmedRequest(request.confirmed_candidate_keys !== null ? request : null);
       setSaveError(describeError(error));
     },
   });
@@ -222,7 +228,12 @@ export function ProductFormPage({
         : { product_code: reregister.productCode, instore_code: reregister.instoreCode },
     );
     setFormErrors(built.errors);
-    if (built.request !== null) createMutation.mutate(built.request);
+    if (built.request === null) return;
+    const unchanged =
+      confirmedRequest !== null &&
+      JSON.stringify({ ...confirmedRequest, confirmed_candidate_keys: null }) ===
+        JSON.stringify(built.request);
+    createMutation.mutate(unchanged ? confirmedRequest : built.request);
   };
 
   const updateMutation = useMutation({
