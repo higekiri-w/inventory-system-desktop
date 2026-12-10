@@ -1694,6 +1694,7 @@ fn import_overlap_message(
 
 /// 行の商品コード・JANコードが、ほかの品の店内コード（商品の無い予約を含む）と同じ番号なら、その文
 /// （30 §4.3 の双方向の照合のうち、後から来た元JAN・キーの向き）。本人のキーと自分の店内コードは許す。
+/// JANコードは本人の店内コードと同じでも当てる（CSV の中の検査 `CsvNumberUse::other_use` と同じ）。
 /// preview と確定の TX が同じ関数を呼ぶ
 fn import_row_incoming_number_error(
     conn: &DbConnection,
@@ -7508,6 +7509,20 @@ pub(crate) mod tests {
                 &format!("{lone},本人のキー（改）,2,500,300,10,"),
                 &format!("X-1,共有の元JAN（改）,1,500,300,10,{shared}"),
             ],
+        );
+        // 本人の店内コードを JANコードの欄に入れた行も当てる（店内コードは元JAN ではない）
+        let own = preview_import(
+            &conn,
+            &make_csv(header, &[&format!("{lone},本人の番号,2,500,300,10,{lone}")]),
+        )
+        .unwrap();
+        assert!(own.has_number_conflict);
+        assert!(
+            import_error_messages(&own)[0].1.contains(&format!(
+                "JANコード {lone} は {lone}「テスト商品」 の店内コード と重なっています"
+            )),
+            "{:?}",
+            own.error_rows
         );
         let before = allocation_state(&conn);
         let preview = preview_import(&conn, &csv).unwrap();
