@@ -500,7 +500,7 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     // 読めなくても、採用した予約の発行先は手順 6a の 6 が品名・元JAN なしで一覧に残す
     let mut known: Vec<RestoreMissingProduct> = instore_code_repo::list_instore_products(conn)
         .unwrap_or_else(|error| {
-            tracing::warn!(%error, "復元の前の商品を読めないので、未登録の品の一覧に品名・元JAN と予約の無い品を載せられません（復元は続けます）");
+            tracing::warn!(%error, "復元の前の商品を読めないので、復元の後に直す品の一覧に品名・元JAN と予約の無い品を載せられません（復元は続けます）");
             Vec::new()
         })
         .into_iter()
@@ -523,7 +523,7 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     match previous {
         Ok(previous) => known.extend(previous),
         Err(error) => {
-            tracing::warn!(%error, "前回の未登録の品の一覧を読めないので引き継ぎません（復元は続けます）")
+            tracing::warn!(%error, "前回の復元の後に直す品の一覧（控えに無い品）を読めないので引き継ぎません（復元は続けます）")
         }
     }
     InstoreRecord {

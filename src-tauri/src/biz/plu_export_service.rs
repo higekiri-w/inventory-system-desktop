@@ -1782,7 +1782,7 @@ pub(crate) mod tests {
         assert_eq!(created, instore(2, 1_002, 2));
         assert_ne!(created, unknown);
 
-        // 戻し直し: 直前の採番表（繰上げの後）を回収し、待ちに戻らない。控えに無い品は未登録の一覧に出る
+        // 戻し直し: 直前の採番表（繰上げの後）を回収し、待ちに戻らない。控えに無い品は復元の後に直す品の一覧に出る
         // （商品と再送の表は控えの時点へ戻るので、採番表の 3 つの値と予約の行で比べる）
         let tables = |conn: &DbConnection| {
             let (next_group, groups, reservations, ..) = allocation_state(conn);
@@ -2424,7 +2424,7 @@ pub(crate) mod tests {
                 "DELETE FROM products WHERE name = '予約ありの品';
                  INSERT INTO app_settings (key, value, updated_at)
                  VALUES ('restore_missing_products', X'5B5D', '2026-12-10T00:00:00')",
-                "前回の未登録の品の一覧を読めない",
+                "前回の復元の後に直す品の一覧（控えに無い品）を読めない",
             ),
         ];
         for (label, break_sql, warning) in broken {

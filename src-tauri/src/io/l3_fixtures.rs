@@ -1128,7 +1128,7 @@ mod plu_snapshot {
 ///   準備済み A＋B の元の CSV `products-ab.csv`（先にフォームで JAN `jan(6)` の単独品 A を登録し、この CSV を準備して写しを確定する。A は上書き）
 /// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）
 /// - `instore-current/inventory.db`: 復元の前の DB。これに `instore-backup` を戻すと、予約ありの品と予約なしの品の両方が
-///   未登録の品の一覧に残る。通常の操作だけで作った状態で、同じ状態は画面からも作れる（`write_current_db` の手順）
+///   復元の後に直す品の一覧に残る。通常の操作だけで作った状態で、同じ状態は画面からも作れる（`write_current_db` の手順）
 /// - `instore-sd-1`・`instore-sd-2`: 全枠の Z004 だけの合成の SD（基準になる締めと、その後の締め）
 ///
 /// 読み戻しに BIZ の準備・取込み・復元・照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
@@ -1443,7 +1443,7 @@ mod instore_code {
         assert_eq!(history, 1, "上書きの後も A の履歴が残る");
 
         let backup = backup_file(out);
-        // 復元・未登録の品: 復元の前の DB に控えを戻すと、予約ありの品（控えの後に登録）と
+        // 復元の後に直す品: 復元の前の DB に控えを戻すと、予約ありの品（控えの後に登録）と
         // 予約なしの品（前回の一覧の残り）の両方が欠落として一覧に残る
         let work = tempfile::tempdir().unwrap();
         let db_path = work.path().join("inventory.db");

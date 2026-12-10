@@ -137,7 +137,7 @@ describe("ProductFormPage (UI-01b)", () => {
     });
   });
 
-  it("REQ-101 / 51 §7.5 手順 2・4b（restore_missing）: 再登録は番号を読取専用で示し、二択を選ぶまで保存せず、選んだとおりに再登録の要求を送って未登録の一覧へ戻る", async () => {
+  it("REQ-101 / 51 §7.5 手順 2・4b（restore_missing）: 再登録は番号を読取専用で示し、二択を選ぶまで保存せず、選んだとおりに再登録の要求を送って復元の後に直す品の一覧へ戻る", async () => {
     const user = userEvent.setup();
     const onNavigateToList = vi.fn();
     const onNavigateToMissingList = vi.fn();
