@@ -2040,6 +2040,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_restore_missing_req907_unreadable_current_products_or_list_keeps_reserved_rows_and_warns(
+    ) {
+        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6、68 §68.4: 復元の前の商品・前回の一覧を読めなくても復元は続け、
+        // 記録（warn）を残す。採用した予約の発行先は、品名・元JAN を取得不能として一覧に残す（準備だけの予約と同じ形）
+        let broken = [
+            (
+                "商品を読めない",
+                "UPDATE products SET name = X'41' WHERE name = '予約ありの品'",
+                "復元の前の商品を読めない",
+            ),
+            (
+                "前回の一覧を読めない",
+                "DELETE FROM products WHERE name = '予約ありの品';
+                 INSERT INTO app_settings (key, value, updated_at)
+                 VALUES ('restore_missing_products', X'5B5D', '2026-12-10T00:00:00')",
+                "前回の未登録の品の一覧を読めない",
+            ),
+        ];
+        for (label, break_sql, warning) in broken {
+            let (dir, mut conn) = setup_test_db();
+            create_numbered(&mut conn, "控えの前の品").unwrap();
+            let backup = backup_of(&conn, &dir, "b");
+            let key_reserved = create_numbered(&mut conn, "予約ありの品").unwrap();
+            // 合成の破損（採番表は読める）
+            conn.execute_batch(break_sql).unwrap();
+
+            let ((conn, result), logs) =
+                crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
+
+            assert!(!result.used_backup_allocation, "{label}");
+            let expected = serde_json::json!([
+                { "product_code": key_reserved, "instore_code": key_reserved, "has_reservation": true,
+                  "name": null, "jan_code": null },
+            ]);
+            assert_eq!(
+                serde_json::to_value(&result.missing_products).unwrap(),
+                expected,
+                "{label}"
+            );
+            assert_eq!(missing_json(&conn), expected, "{label}");
+            assert!(
+                logs.contains("WARN") && logs.contains(warning),
+                "{label}: {logs}"
+            );
+        }
+    }
+
+    #[test]
     fn test_refresh_plu_register_snapshot_from_sd_req907_not_carried_restore_stays_stopped_on_equal_settlement_no(
     ) {
         // REQ-907 / 33 §16.3 手順 2・§16.8（owner の決定 TD-954・TD-979）: 引き継がなかった restore の後は

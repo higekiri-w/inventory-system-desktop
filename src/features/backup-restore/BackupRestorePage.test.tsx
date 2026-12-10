@@ -15,6 +15,7 @@ import {
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
 import { BackupRestorePage } from "./BackupRestorePage";
+import { RESTORE_MISSING_PRODUCTS_KEY } from "./RestoreMissingProducts";
 import {
   holdAutoBackupCheckForRestore,
   resetAutoBackupCheckForTests,
@@ -51,6 +52,7 @@ vi.mock("@/lib/bindings", () => ({
     resetOffsiteState: vi.fn(),
     stopOffsiteBackup: vi.fn(),
     checkBackupDirChoice: vi.fn(),
+    getProduct: vi.fn(),
   },
 }));
 
@@ -71,6 +73,7 @@ const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);
 const mockGetOffsiteStatus = vi.mocked(commands.getOffsiteBackupStatus);
 const mockCheckBackupDirChoice = vi.mocked(commands.checkBackupDirChoice);
+const mockGetProduct = vi.mocked(commands.getProduct);
 const mockOpen = vi.mocked(open);
 const mockToastSuccess = vi.mocked(toast.success);
 
@@ -224,6 +227,7 @@ beforeEach(() => {
   mockOpen.mockReset();
   mockToastSuccess.mockReset();
   mockInspectBackup.mockReset();
+  mockGetProduct.mockReset();
   mockDefaultCommands();
   clearRestoreSuccessPending();
   resetAutoBackupCheckForTests();
@@ -794,5 +798,91 @@ describe("控えを選んで確かめる の file 名の表示 (REQ-901 / UI-11b
       within(dialog).getByRole("button", { name: "inventory.db の控えに戻す" }),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Invalid Date|1月1日 0:00|1月1日 00:00/);
+  });
+});
+
+describe("未登録の品の対応済みの保存中 (REQ-907 / UI-11b、68 §68.4、Test Plan restore_missing)", () => {
+  const RED = {
+    product_code: "2402000010016",
+    instore_code: "2402000010016",
+    has_reservation: true,
+    name: "毛糸 赤",
+    jan_code: null,
+  };
+  const BLUE = {
+    ...RED,
+    product_code: "2402000020015",
+    instore_code: "2402000020015",
+    name: "毛糸 青",
+  };
+
+  it("REQ-907 / 68 §68.4: 対応済みの保存が保留の間は別の行の操作と復元を待たせ、保存が済むと選んだ行だけ消えて再び進める", async () => {
+    const user = userEvent.setup();
+    let stored = [RED, BLUE];
+    const baseSettings = [
+      { key: "backup_enabled", value: "1", updated_at: "2026-07-06T00:00:00" },
+      { key: "backup_path", value: "/tmp/backups", updated_at: "2026-07-06T00:00:00" },
+    ];
+    mockGetSettings.mockImplementation(() =>
+      Promise.resolve(
+        ok([
+          ...baseSettings,
+          {
+            key: RESTORE_MISSING_PRODUCTS_KEY,
+            value: JSON.stringify(stored),
+            updated_at: "2026-07-06T00:00:00",
+          },
+        ]),
+      ),
+    );
+    mockGetProduct.mockResolvedValue(cmdError("商品が見つかりません", "not_found"));
+    const save = deferred<Awaited<ReturnType<typeof commands.updateSetting>>>();
+    mockUpdateSetting.mockReturnValueOnce(save.promise);
+
+    renderWithClient(<BackupRestorePage />);
+    // 復元の card を「復元の確認へ進む」まで進めておく
+    await openRestoreDetail(user);
+    const proceed = screen.getByRole("button", { name: "復元の確認へ進む" });
+    const selectBackup = screen.getByRole("button", { name: "この控えに戻す" });
+    const reregisterOther = screen.getByRole("button", { name: "この番号で登録し直す: 毛糸 青" });
+    await waitFor(() => {
+      expect(reregisterOther).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }));
+
+    // 保存が保留の間: 復元へ進む 2 つの入口と、別の行の操作を押せない
+    await waitFor(() => {
+      expect(proceed).toBeDisabled();
+    });
+    expect(selectBackup).toBeDisabled();
+    expect(reregisterOther).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" }),
+    ).toBeDisabled();
+    mockInspectBackup.mockClear();
+    await user.click(proceed);
+    await user.click(selectBackup);
+    expect(mockCreateBackup).not.toHaveBeenCalled();
+    expect(mockInspectBackup).not.toHaveBeenCalled();
+    expect(mockRestoreBackup).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: JSON.stringify([BLUE]),
+    });
+
+    // 保存が済む: 選んだ行だけ消え、復元へ進める
+    stored = [BLUE];
+    save.resolve(ok(null));
+    expect(await screen.findByText("未登録の品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText("毛糸 赤")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(proceed).toBeEnabled();
+    });
+    await user.click(proceed);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(mockCreateBackup).toHaveBeenCalledTimes(1);
   });
 });

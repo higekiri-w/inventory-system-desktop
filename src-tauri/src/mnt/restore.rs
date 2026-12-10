@@ -471,8 +471,12 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     if let Err(error) = &allocation {
         tracing::warn!(%error, "復元の前の DB の採番表を読めないので、控えの採番表から発番待ちで始めます（復元は続けます）");
     }
+    // 読めなくても、採用した予約の発行先は手順 6a の 6 が品名・元JAN なしで一覧に残す
     let mut known: Vec<RestoreMissingProduct> = instore_code_repo::list_instore_products(conn)
-        .unwrap_or_default()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "復元の前の商品を読めないので、未登録の品の一覧に品名・元JAN と予約の無い品を載せられません（復元は続けます）");
+            Vec::new()
+        })
         .into_iter()
         .map(
             |(product_code, instore_code, name, jan_code)| RestoreMissingProduct {
@@ -484,12 +488,16 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
             },
         )
         .collect();
-    if let Ok(Some(json)) = setting(RESTORE_MISSING_PRODUCTS_KEY) {
-        match serde_json::from_str::<Vec<RestoreMissingProduct>>(&json) {
-            Ok(previous) => known.extend(previous),
-            Err(error) => {
-                tracing::warn!(%error, "前回の未登録の品の一覧を読めないので引き継ぎません")
-            }
+    let previous = setting(RESTORE_MISSING_PRODUCTS_KEY)
+        .map_err(|error| error.to_string())
+        .and_then(|json| {
+            serde_json::from_str::<Vec<RestoreMissingProduct>>(json.as_deref().unwrap_or("[]"))
+                .map_err(|error| error.to_string())
+        });
+    match previous {
+        Ok(previous) => known.extend(previous),
+        Err(error) => {
+            tracing::warn!(%error, "前回の未登録の品の一覧を読めないので引き継ぎません（復元は続けます）")
         }
     }
     InstoreRecord {

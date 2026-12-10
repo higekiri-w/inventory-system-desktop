@@ -275,10 +275,7 @@ export function BackupRestorePage() {
   const offsite = useOffsiteActions();
   // §68.4 の backup_path 変更の手順 3（path_update_error）。設定の card の中に出す
   const [pathError, setPathError] = useState<string | null>(null);
-  const [fatalRestoreKind, setFatalRestoreKind] = useState<Extract<
-    CmdErrorKind,
-    "restore_failed_unrecoverable" | "restore_durability_unknown"
-  > | null>(null);
+  const [fatalRestoreKind, setFatalRestoreKind] = useState<FatalRestoreKind | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.backupRestore.settings(),
@@ -573,22 +570,7 @@ export function BackupRestorePage() {
       />
 
       {fatalRestoreKind ? (
-        <Alert variant="destructive">
-          <AlertTitle>
-            {fatalRestoreKind === "restore_durability_unknown"
-              ? "復元結果を確認できませんでした"
-              : "再起動が必要です"}
-          </AlertTitle>
-          <AlertDescription className="space-y-2">
-            <p>
-              {fatalRestoreKind === "restore_durability_unknown"
-                ? "復元が完了したか確定できませんでした。"
-                : "バックアップの復元に失敗し、DB接続の復旧もできませんでした。"}
-            </p>
-            <p className="font-medium">アプリを閉じて、もう一度開いてください</p>
-            {restoreFailureErrorId ? <p>（エラーID: {restoreFailureErrorId}）</p> : null}
-          </AlertDescription>
-        </Alert>
+        <FatalRestoreAlert kind={fatalRestoreKind} errorId={restoreFailureErrorId} />
       ) : null}
 
       {statusMessage ? (
@@ -940,6 +922,30 @@ export function BackupRestorePage() {
         onRestore={() => void handleRestore()}
       />
     </PageShell>
+  );
+}
+
+type FatalRestoreKind = Extract<
+  CmdErrorKind,
+  "restore_failed_unrecoverable" | "restore_durability_unknown"
+>;
+
+/** §68.7: 再起動の要る 2 種の失敗（durability 不明は失敗と断定しない） */
+function FatalRestoreAlert({ kind, errorId }: { kind: FatalRestoreKind; errorId: string | null }) {
+  const unknown = kind === "restore_durability_unknown";
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>{unknown ? "復元結果を確認できませんでした" : "再起動が必要です"}</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>
+          {unknown
+            ? "復元が完了したか確定できませんでした。"
+            : "バックアップの復元に失敗し、DB接続の復旧もできませんでした。"}
+        </p>
+        <p className="font-medium">アプリを閉じて、もう一度開いてください</p>
+        {errorId ? <p>（エラーID: {errorId}）</p> : null}
+      </AlertDescription>
+    </Alert>
   );
 }
 
