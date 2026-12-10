@@ -280,7 +280,7 @@ fn restore_backup(
 ) -> Result<RestoreBackupResult, CmdError>
 ```
 
-`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元前の品名と元JAN（それぞれ取得できた場合。元JANは文字列）を持つ。欠落がなければ空の一覧を返す。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`name`・`jan_code`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`used_backup_allocation` は発番待ちの間（控えの採番表から始めて、まだ再開していない間）の戻し直しでも真を返す。
+`RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元前の品名と元JAN（それぞれ取得できた場合。元JANは文字列）を持つ。欠落がなければ空の一覧を返す。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`name`・`jan_code`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`used_backup_allocation` は発番待ちの間（控えの採番表から始めて、まだ再開していない間）の戻し直しでも真を返す。 71 §71.7 手順6a の 6 で元JANを空にした品の一覧も返す（TD-1278）: 一覧が `jan_cleared_products`、各項目が `product_code`・`name`（元JANを空にした品の不変キーと品名）・`number`（外した13桁）・`holder_product_code`・`holder_name`（番号を受け取った品の不変キーと、取得できた品名）（`RestoreJanClearedProduct`。`restore_jan_cleared_products` に保存する JSON も同じ形）。無ければ空の一覧を返す。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得

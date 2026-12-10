@@ -319,7 +319,7 @@ fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_pa
 
 - `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。照合だけに使い、写しには出さない（60 §60.4）。
 - `PreparedInstoreCsv { file_name, row_count }`（`row_count` は読み戻して照合した行数）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
-- `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（DB書込みなし）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
+- `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
 - 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。同じ内容の再準備は同じ写しを返し、一覧を増やさない。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
