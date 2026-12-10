@@ -102,7 +102,7 @@ pub(super) fn color_outside_csv_message(partner_name: &str, overwrite: bool) -> 
 }
 
 /// 相手の行が CSV に無いときの直し方
-fn color_outside_csv_fix(overwrite: bool) -> &'static str {
+pub(super) fn color_outside_csv_fix(overwrite: bool) -> &'static str {
     if overwrite {
         "その商品の行もこのCSVに入れて、番号入りCSVの準備からやり直してください"
     } else {

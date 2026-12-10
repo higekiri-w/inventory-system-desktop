@@ -709,6 +709,84 @@ fn is_occupied(
     Ok(!occupants(conn, &claim, csv.map(|numbers| (numbers, &no_row)))?.is_empty())
 }
 
+/// 「このキーにこの 13 桁を付ける」を拒む理由（30 §4.3・§4.9）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CodeRefusal {
+    /// 店内コードの形でない
+    BadShape,
+    /// 別の品に発行・予約した番号（相手の不変キー）
+    Moved { holder: String },
+    /// このキーには別の番号を発行・予約済み（その番号）
+    Reissued { other: String },
+}
+
+/// このキーにこの 13 桁を付けてよいかを、書かずに確かめる（30 §4.3）。番号での予約、（仲間、枝番）での予約、
+/// キーでの予約、その番号を持つ商品、そのキーの商品の今の番号の 5 つを引く
+pub(crate) fn assignment_refusal(
+    conn: &DbConnection,
+    key: &str,
+    code: &str,
+) -> Result<Option<CodeRefusal>, BizError> {
+    let Some((group_no, branch_no)) = pair_of(code).filter(|_| is_valid_sales_number(code)) else {
+        return Ok(Some(CodeRefusal::BadShape));
+    };
+    let moved = |holder: String| Ok(Some(CodeRefusal::Moved { holder }));
+    let reissued = |other: String| Ok(Some(CodeRefusal::Reissued { other }));
+    if let Some(reservation) = instore_code_repo::find_reservation_by_instore_code(conn, code)? {
+        if reservation.product_code != key {
+            return moved(reservation.product_code);
+        }
+    } else if let Some(reservation) =
+        instore_code_repo::find_reservation_by_pair(conn, group_no, branch_no)?
+    {
+        // （仲間、枝番）の組は部門をまたいで 1 つ
+        return if reservation.product_code == key {
+            reissued(reservation.instore_code)
+        } else {
+            moved(reservation.product_code)
+        };
+    }
+    // キーには予約も番号も 1 つ（予約だけの品・商品だけの品の両方を見る）
+    let reserved = instore_code_repo::find_reservation_by_product_code(conn, key)?
+        .map(|reservation| reservation.instore_code);
+    let assigned =
+        product_repo::find_by_product_code(conn, key)?.and_then(|found| found.product.instore_code);
+    if let Some(other) = assigned.or(reserved).filter(|other| other != code) {
+        return reissued(other);
+    }
+    match instore_code_repo::find_product_code_by_instore_code(conn, code)? {
+        Some(holder) if holder != key => moved(holder),
+        _ => Ok(None),
+    }
+}
+
+/// このキーにこの 13 桁を付ける（30 §4.3・§4.9 手順 2）。確かめてから、予約を保存し（同じ予約は保つ）、
+/// 店の次の仲間番号とその仲間の次の枝番を受入済みの最大値より先に保つ。拒むときは何も書かない
+pub(crate) fn assign(
+    conn: &DbConnection,
+    key: &str,
+    code: &str,
+) -> Result<Option<CodeRefusal>, BizError> {
+    if let Some(refusal) = assignment_refusal(conn, key, code)? {
+        return Ok(Some(refusal));
+    }
+    let (group_no, branch_no) = pair_of(code).expect("assignment_refusal が形を確かめた");
+    instore_code_repo::accept_assignment(conn, group_no, branch_no)?;
+    if instore_code_repo::find_reservation_by_instore_code(conn, code)?.is_none() {
+        instore_code_repo::insert_reservation(
+            conn,
+            &Reservation {
+                group_no,
+                branch_no,
+                product_code: key.to_string(),
+                instore_code: code.to_string(),
+            },
+            None,
+        )?;
+    }
+    Ok(None)
+}
+
 /// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
