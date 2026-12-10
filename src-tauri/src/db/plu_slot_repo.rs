@@ -27,25 +27,29 @@ pub fn replace_unrecorded_codes(
     super::system_repo::upsert_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY, &value)
 }
 
-/// その番号を、記録に無い番号として観測した memory No.（昇順）。
+/// レジで観測したが記録に無い番号の全部（memory No. → 番号）。
 /// 値を読めないときは `None`（観測なしと区別する。呼出し側は占有を無いものとして番号を通さない。次の全枠照合が置き換える）
+pub fn read_unrecorded_codes(
+    conn: &DbConnection,
+) -> Result<Option<std::collections::BTreeMap<i64, String>>, DbError> {
+    let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
+        return Ok(Some(Default::default()));
+    };
+    Ok(serde_json::from_str(&value).ok())
+}
+
+/// その番号を、記録に無い番号として観測した memory No.（昇順）。値を読めないときは `None`
 pub fn find_unrecorded_memory_nos(
     conn: &DbConnection,
     number: &str,
 ) -> Result<Option<Vec<i64>>, DbError> {
-    let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
-        return Ok(Some(Vec::new()));
-    };
-    let Ok(codes) = serde_json::from_str::<std::collections::BTreeMap<i64, String>>(&value) else {
-        return Ok(None);
-    };
-    Ok(Some(
+    Ok(read_unrecorded_codes(conn)?.map(|codes| {
         codes
             .into_iter()
             .filter(|(_, code)| code == number)
             .map(|(memory_no, _)| memory_no)
-            .collect(),
-    ))
+            .collect()
+    }))
 }
 
 /// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）

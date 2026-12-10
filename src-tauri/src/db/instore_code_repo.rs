@@ -258,6 +258,74 @@ pub(crate) fn find_number_holders(
     Ok(holders)
 }
 
+/// 番号の使い方（30 §4.3）。品の使い方は発行先の不変キーを持つ
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum NumberUse {
+    /// 品の不変キー（商品コード）
+    Key(String),
+    /// 品の元JAN
+    Jan(String),
+    /// 品の店内コード
+    Instore(String),
+    /// 品への予約（廃番・準備だけを含む）
+    Reserved(String),
+    /// レジの PLU の枠（記録と、観測したが記録に無い番号。memory No.）
+    Slot(i64),
+    /// 対象外の行の外部番号（CSV の準備のときだけ足す）
+    External,
+}
+
+/// 番号 → その番号の使い方の全部
+pub(crate) type NumberUses = std::collections::HashMap<String, Vec<NumberUse>>;
+
+/// 番号の占有の状態を、商品・予約・レジの枠・観測の記録から 1 回で読む（30 §4.3）。
+/// 観測の記録を読めないときは `None`（占有を無いものとして通さない）
+pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<Option<NumberUses>, DbError> {
+    let mut uses = NumberUses::new();
+    let mut add = |number: String, held: NumberUse| {
+        let held_by = uses.entry(number).or_default();
+        if !held_by.contains(&held) {
+            held_by.push(held);
+        }
+    };
+    let owned: [(&str, fn(String) -> NumberUse); 4] = [
+        (
+            "SELECT jan_code, product_code FROM products WHERE jan_code IS NOT NULL ORDER BY product_code",
+            NumberUse::Jan,
+        ),
+        ("SELECT product_code, product_code FROM products", NumberUse::Key),
+        (
+            "SELECT instore_code, product_code FROM products WHERE instore_code IS NOT NULL ORDER BY product_code",
+            NumberUse::Instore,
+        ),
+        (
+            "SELECT instore_code, product_code FROM instore_code_reservations ORDER BY product_code",
+            NumberUse::Reserved,
+        ),
+    ];
+    for (sql, wrap) in owned {
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            add(row.get(0)?, wrap(row.get(1)?));
+        }
+    }
+    let mut stmt = conn.prepare(
+        "SELECT scanning_code, memory_no FROM plu_slots WHERE scanning_code IS NOT NULL ORDER BY memory_no",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        add(row.get(0)?, NumberUse::Slot(row.get(1)?));
+    }
+    let Some(observed) = super::plu_slot_repo::read_unrecorded_codes(conn)? else {
+        return Ok(None);
+    };
+    for (memory_no, number) in observed {
+        add(number, NumberUse::Slot(memory_no));
+    }
+    Ok(Some(uses))
+}
+
 /// 登録の再送表を鍵で引く（fingerprint と保存した結果の JSON。30 §4.2 手順 2）
 pub(crate) fn find_create_request(
     conn: &DbConnection,

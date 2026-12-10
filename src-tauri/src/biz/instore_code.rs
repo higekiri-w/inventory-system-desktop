@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::db::instore_code_repo::{self, NumberHolder, Reservation};
+use crate::db::instore_code_repo::{self, NumberHolder, NumberUse, NumberUses, Reservation};
 use crate::db::product_repo::{self, Product};
 use crate::db::{plu_slot_repo, system_repo, DbConnection};
 
@@ -418,6 +418,111 @@ enum Other {
 /// 記録を作り直すのは全枠照合だけで、同じ締めの SD の読み直しでは照合しない（33 §16.3）
 const MSG_OBSERVED_NUMBERS_UNREADABLE: &str = "レジの登録状況の記録の一部を読めないため、番号の重なりを確かめられません。売上データ取込みでレジの SD を読むと、この記録を作り直します。読んでも直らないときは、次の締め（精算）の後にもう一度読んでください。それでも直らないときは、開発の担当へ連絡してください";
 
+/// 番号の占有の状態を読む（30 §4.3）。観測の記録を読めないときは、原因と直し方の文で止める
+pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<NumberUses, BizError> {
+    instore_code_repo::read_number_uses(conn)?
+        .ok_or_else(|| BizError::ValidationFailed(MSG_OBSERVED_NUMBERS_UNREADABLE.to_string()))
+}
+
+/// 許す組（30 §4.3）。同じ番号の 2 つの使い方 `a`・`b` の一致を許すかは、ここだけが決める。DB は読まない。
+/// `before`・`after` はその番号の、書く前と書いた後の使い方の全部。書く前の事実を見るのは 3 か所だけ:
+/// キーと他品の元JAN の第 3 条件（TD-1272・TD-1274）、キーとレジの枠、店内コード・予約とレジの枠
+pub(crate) fn allows_pair(
+    a: &NumberUse,
+    b: &NumberUse,
+    before: &[NumberUse],
+    after: &[NumberUse],
+) -> bool {
+    use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+    let had = |held: NumberUse| before.contains(&held);
+    let has = |held: NumberUse| after.contains(&held);
+    let one_way = |a: &NumberUse, b: &NumberUse| {
+        Some(match (a, b) {
+            // 元JAN どうし（レジの枠は元JAN としての登録、対象外の外部番号も元JAN として扱う）
+            (Jan(_) | External | Slot(_), Jan(_) | External | Slot(_)) => true,
+            // 元JAN と店内コード・予約は、本人でも許さない
+            (Jan(_) | External, Instore(_) | Reserved(_)) => false,
+            // 品 P のキーと他品の元JAN: 本人、P の元JAN も同じ番号（単独品）、
+            // 書く前から P がそのキーで居て、書く前にその番号を元JAN に持つ品が居た（先登録品の元JAN キー）
+            (Key(p), Jan(q)) => {
+                p == q
+                    || has(Jan(p.clone()))
+                    || (had(Key(p.clone())) && before.iter().any(|held| matches!(held, Jan(_))))
+            }
+            // 対象外の外部番号とキー: P の元JAN も同じ番号か、書く前から P が居た
+            (Key(p), External) => has(Jan(p.clone())) || had(Key(p.clone())),
+            (Key(p), Instore(q) | Reserved(q)) | (Instore(p), Reserved(q)) => p == q,
+            // 本人の旧い枠（書く前から居た品）と、本人に予約済みだった番号の枠
+            (Key(p), Slot(_)) => {
+                has(Jan(p.clone())) || had(Reserved(p.clone())) || had(Key(p.clone()))
+            }
+            (Instore(p) | Reserved(p), Slot(_)) => had(Reserved(p.clone())),
+            // 別の品どうしの同じ欄（同じ品の同じ使い方は 1 つしか無い）
+            (Key(_), Key(_)) | (Instore(_), Instore(_)) | (Reserved(_), Reserved(_)) => false,
+            _ => return None,
+        })
+    };
+    one_way(a, b).or_else(|| one_way(b, a)).unwrap_or(false)
+}
+
+/// 書込みが新しく作った、許されない一致（番号と 2 つの使い方）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NumberViolation {
+    pub number: String,
+    pub a: NumberUse,
+    pub b: NumberUse,
+}
+
+/// 書いた後の状態で、許されない一致を全部挙げる（30 §4.3 の関門）。
+/// 両方の使い方が書く前からあった組は見ない（その書込みが作った一致だけを止める）。番号の昇順
+pub(crate) fn new_violations(before: &NumberUses, after: &NumberUses) -> Vec<NumberViolation> {
+    let mut found = Vec::new();
+    for (number, held) in after {
+        let was = before.get(number).map(Vec::as_slice).unwrap_or(&[]);
+        for (index, a) in held.iter().enumerate() {
+            for b in &held[index + 1..] {
+                if (was.contains(a) && was.contains(b)) || allows_pair(a, b, was, held) {
+                    continue;
+                }
+                found.push(NumberViolation {
+                    number: number.clone(),
+                    a: a.clone(),
+                    b: b.clone(),
+                });
+            }
+        }
+    }
+    found.sort_by(|x, y| x.number.cmp(&y.number));
+    found
+}
+
+/// 番号の使い方を、利用者に見せる語にする（相手と欄。30 §4.3「行・相手・欄を示す」）
+pub(crate) fn describe_use(conn: &DbConnection, held: &NumberUse) -> Result<String, BizError> {
+    let named = |product_code: &str| describe_product(conn, product_code);
+    Ok(match held {
+        NumberUse::Jan(product_code) => format!("{} の元JAN", named(product_code)?),
+        NumberUse::Key(product_code) => format!("{} の商品コード", named(product_code)?),
+        NumberUse::Instore(product_code) | NumberUse::Reserved(product_code) => {
+            format!("{} の店内コード", named(product_code)?)
+        }
+        NumberUse::Slot(memory_no) => format!("レジの PLU の {memory_no} 番の登録"),
+        NumberUse::External => "対象外行の外部番号".to_string(),
+    })
+}
+
+/// 関門が、入口の文に写せない一致を見つけたときの文（番号・両方の使い方・連絡先）
+pub(crate) fn violation_message(
+    conn: &DbConnection,
+    violation: &NumberViolation,
+) -> Result<String, BizError> {
+    Ok(format!(
+        "番号 {} が {} と {} で重なるため保存を止めました。開発の担当へ連絡してください",
+        violation.number,
+        describe_use(conn, &violation.a)?,
+        describe_use(conn, &violation.b)?,
+    ))
+}
+
 /// 登録済みの品のキーで、店内コードとして発行・予約した番号ではないか（30 §4.3 の「先登録品の元JAN キー」。TD-1272）。
 /// 番号の形（先頭 24）では決めない。元JAN を直しても品はこのキーを保つ
 fn is_first_registered_jan_key(conn: &DbConnection, key: &str) -> Result<bool, BizError> {
@@ -725,6 +830,300 @@ mod tests {
             product_code: key.to_string(),
             instore_code: code.to_string(),
         }
+    }
+
+    #[test]
+    fn test_number_pairs_req101_table_allows_and_refuses_each_pair() {
+        // REQ-101 / 30 §4.3: 許す組の表。各行に許す例と拒む例を 1 つずつ置く（純粋関数。DB を読まない）。
+        // 番号は 1 つで、`before`・`after` はその番号の書く前・書いた後の使い方
+        use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+        let key = |p: &str| Key(p.to_string());
+        let jan = |p: &str| Jan(p.to_string());
+        let instore = |p: &str| Instore(p.to_string());
+        let reserved = |p: &str| Reserved(p.to_string());
+        // (行の名, a, b, 書く前, 書いた後, 許すか)
+        let table: Vec<(
+            &str,
+            NumberUse,
+            NumberUse,
+            Vec<NumberUse>,
+            Vec<NumberUse>,
+            bool,
+        )> = vec![
+            (
+                "元JAN と 元JAN（共有群）",
+                jan("P"),
+                jan("Q"),
+                vec![jan("Q")],
+                vec![jan("P"), jan("Q")],
+                true,
+            ),
+            (
+                "元JAN と レジの枠",
+                jan("P"),
+                Slot(7),
+                vec![Slot(7)],
+                vec![jan("P"), Slot(7)],
+                true,
+            ),
+            (
+                "元JAN と 対象外の外部番号",
+                jan("P"),
+                External,
+                vec![],
+                vec![jan("P"), External],
+                true,
+            ),
+            (
+                "元JAN と 他品の店内コード",
+                jan("P"),
+                instore("Q"),
+                vec![instore("Q")],
+                vec![jan("P"), instore("Q")],
+                false,
+            ),
+            (
+                "元JAN と 本人の店内コード",
+                jan("P"),
+                instore("P"),
+                vec![instore("P")],
+                vec![jan("P"), instore("P")],
+                false,
+            ),
+            (
+                "元JAN と 他品への予約",
+                jan("P"),
+                reserved("Q"),
+                vec![reserved("Q")],
+                vec![jan("P"), reserved("Q")],
+                false,
+            ),
+            (
+                "対象外の外部番号 と 予約",
+                External,
+                reserved("Q"),
+                vec![reserved("Q")],
+                vec![External, reserved("Q")],
+                false,
+            ),
+            (
+                "キー と 本人の元JAN（単独品）",
+                key("P"),
+                jan("P"),
+                vec![],
+                vec![key("P"), jan("P")],
+                true,
+            ),
+            (
+                "キー と 他品の元JAN: P の元JAN も同じ番号",
+                key("P"),
+                jan("Q"),
+                vec![jan("Q")],
+                vec![key("P"), jan("P"), jan("Q")],
+                true,
+            ),
+            (
+                "キー と 他品の元JAN: 新しい品のキーは拒む",
+                key("P"),
+                jan("Q"),
+                vec![jan("Q")],
+                vec![key("P"), jan("Q")],
+                false,
+            ),
+            (
+                "TD-1272: 先登録品の元JAN の訂正の後に、新しい仲間が元JAN に持つ",
+                key("P"),
+                jan("R"),
+                vec![key("P"), jan("Q")],
+                vec![key("P"), jan("Q"), jan("R")],
+                true,
+            ),
+            (
+                "TD-1274: 同じ CSV が P の元JAN を直し、別の行が今の元JAN を取る",
+                key("P"),
+                jan("Q"),
+                vec![key("P"), jan("P")],
+                vec![key("P"), jan("Q")],
+                true,
+            ),
+            (
+                "先登録品のキー: 書く前に元JAN に持つ品が居なければ拒む",
+                key("P"),
+                jan("Q"),
+                vec![key("P")],
+                vec![key("P"), jan("Q")],
+                false,
+            ),
+            (
+                "キー と 本人の店内コード（JAN 無し・共有群の新規行）",
+                key("P"),
+                instore("P"),
+                vec![],
+                vec![key("P"), instore("P"), reserved("P")],
+                true,
+            ),
+            (
+                "キー と 他品の店内コード",
+                key("P"),
+                instore("Q"),
+                vec![instore("Q")],
+                vec![key("P"), instore("Q")],
+                false,
+            ),
+            (
+                "キー と 本人への予約",
+                key("P"),
+                reserved("P"),
+                vec![reserved("P")],
+                vec![key("P"), reserved("P")],
+                true,
+            ),
+            (
+                "キー と 他品への予約",
+                key("P"),
+                reserved("Q"),
+                vec![reserved("Q")],
+                vec![key("P"), reserved("Q")],
+                false,
+            ),
+            (
+                "キー と レジの枠: P の元JAN も同じ番号",
+                key("P"),
+                Slot(7),
+                vec![Slot(7)],
+                vec![key("P"), jan("P"), Slot(7)],
+                true,
+            ),
+            (
+                "キー と レジの枠: 書く前に P への予約がその番号",
+                key("P"),
+                Slot(7),
+                vec![reserved("P"), Slot(7)],
+                vec![key("P"), reserved("P"), Slot(7)],
+                true,
+            ),
+            (
+                "キー と レジの枠: 書く前から P が居た（本人の旧い枠）",
+                key("P"),
+                Slot(7),
+                vec![key("P")],
+                vec![key("P"), Slot(7)],
+                true,
+            ),
+            (
+                "キー と レジの枠: 新しい品のキーは拒む",
+                key("P"),
+                Slot(7),
+                vec![Slot(7)],
+                vec![key("P"), Slot(7)],
+                false,
+            ),
+            (
+                "キー と 対象外の外部番号: 書く前から P が居た",
+                key("P"),
+                External,
+                vec![key("P")],
+                vec![key("P"), External],
+                true,
+            ),
+            (
+                "キー と 対象外の外部番号: 新しい品のキーは拒む",
+                key("P"),
+                External,
+                vec![],
+                vec![key("P"), External],
+                false,
+            ),
+            (
+                "店内コード と 本人への予約",
+                instore("P"),
+                reserved("P"),
+                vec![reserved("P")],
+                vec![instore("P"), reserved("P")],
+                true,
+            ),
+            (
+                "店内コード と 他品への予約",
+                instore("P"),
+                reserved("Q"),
+                vec![reserved("Q")],
+                vec![instore("P"), reserved("Q")],
+                false,
+            ),
+            (
+                "店内コード と レジの枠: 書く前に P への予約がその番号",
+                instore("P"),
+                Slot(7),
+                vec![reserved("P"), Slot(7)],
+                vec![instore("P"), reserved("P"), Slot(7)],
+                true,
+            ),
+            (
+                "店内コード と レジの枠: 新しい番号は拒む",
+                instore("P"),
+                Slot(7),
+                vec![Slot(7)],
+                vec![instore("P"), reserved("P"), Slot(7)],
+                false,
+            ),
+            (
+                "予約 と レジの枠: 書く前に P への予約がその番号",
+                reserved("P"),
+                Slot(7),
+                vec![reserved("P")],
+                vec![reserved("P"), Slot(7)],
+                true,
+            ),
+            (
+                "予約 と レジの枠: 新しい予約は拒む",
+                reserved("P"),
+                Slot(7),
+                vec![Slot(7)],
+                vec![reserved("P"), Slot(7)],
+                false,
+            ),
+            (
+                "別の品どうしの店内コード",
+                instore("P"),
+                instore("Q"),
+                vec![instore("Q")],
+                vec![instore("P"), instore("Q")],
+                false,
+            ),
+            (
+                "別の品どうしの予約",
+                reserved("P"),
+                reserved("Q"),
+                vec![reserved("Q")],
+                vec![reserved("P"), reserved("Q")],
+                false,
+            ),
+            (
+                "レジの枠どうし",
+                Slot(7),
+                Slot(8),
+                vec![Slot(7)],
+                vec![Slot(7), Slot(8)],
+                true,
+            ),
+        ];
+        for (name, a, b, before, after, expected) in &table {
+            assert_eq!(allows_pair(a, b, before, after), *expected, "{name}");
+            assert_eq!(
+                allows_pair(b, a, before, after),
+                *expected,
+                "{name}（逆順）"
+            );
+            // 関門は、書込みが作った一致だけを同じ答えで返す
+            let state = |held: &Vec<NumberUse>| NumberUses::from([("N".to_string(), held.clone())]);
+            let pair_reported = new_violations(&state(before), &state(after))
+                .iter()
+                .any(|found| (&found.a, &found.b) == (a, b) || (&found.a, &found.b) == (b, a));
+            assert_eq!(pair_reported, !*expected, "{name}（関門）");
+        }
+        // 両方が書く前からあった一致は、許さない組でも関門は返さない（その書込みが作った一致でない）
+        let old = NumberUses::from([("N".to_string(), vec![jan("P"), instore("Q")])]);
+        assert_eq!(new_violations(&old, &old), vec![]);
     }
 
     #[test]
