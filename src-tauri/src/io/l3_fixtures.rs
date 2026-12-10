@@ -1125,10 +1125,13 @@ mod plu_snapshot {
 
 /// 店内コードの①（packet `2026-12-10-instore-code-products-csv` の `## L3`）の入力物。合成の値だけ:
 /// - `instore-csv/`: 商品CSV（BOM 付き UTF-8 と CP932 の同じ内容）、対象外行の外部番号、通常エラー混在・番号衝突の CSV、
-///   準備済み A＋B の元の CSV `products-ab.csv`（先にフォームで JAN `jan(6)` の単独品 A を登録し、この CSV を準備して写しを確定する。A は上書き）
-/// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）
-/// - `instore-current/inventory.db`: 復元の前の DB。これに `instore-backup` を戻すと、予約ありの品と予約なしの品の両方が
-///   復元の後に直す品の一覧に残る。通常の操作だけで作った状態で、同じ状態は画面からも作れる（`write_current_db` の手順）
+///   準備済み A＋B の元の CSV `products-ab.csv`（先にフォームで JAN `jan(6)` の単独品 A を登録し、この CSV を準備して写しを確定する。A は上書き）、
+///   JAN を入れ直す品の行だけの CSV `products-fix-jan.csv`（復元の後の一覧の「商品 CSV で入れ直す」で使う）
+/// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）。
+///   JAN の欄に、控えの後の品へ発番される番号を入れ誤った品を 1 件持つ
+/// - `instore-current/inventory.db`: 復元の前の DB。これに `instore-backup` を戻すと、予約ありの品と予約なしの品の両方と、
+///   元JAN を空にした品（JAN を入れ直す品）が、復元の後に直す品の一覧に残る。通常の操作だけで作った状態で、同じ状態は
+///   画面からも作れる（`seeded_db`・`write_current_db` の手順）
 /// - `instore-sd-1`・`instore-sd-2`: 全枠の Z004 だけの合成の SD（基準になる締めと、その後の締め）
 ///
 /// 読み戻しに BIZ の準備・取込み・復元・照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
@@ -1158,6 +1161,8 @@ mod instore_code {
     /// 復元の前の DB にだけある品（控えを戻すと欠落する）: 予約のある品と、予約の無い品
     const AFTER_BACKUP_NAME: &str = "合成 控えの後の品";
     const UNRESERVED_NAME: &str = "合成 予約の無い品";
+    /// 控えの時点の元JAN が、控えの後の品に発番された番号と同じ品（控えを戻すと元JAN が空になる。71 §71.7 手順 6a の 6）
+    const FIX_JAN_NAME: &str = "合成 JAN を入れ直す品";
     /// 基準になる締めと、その後の締めの精算回数
     const BASELINE_SETTLEMENT: i64 = 201;
     const HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード";
@@ -1168,6 +1173,32 @@ mod instore_code {
     /// 空の DB・部門 1 で最初に発番される 13 桁（仲間 1・枝 1）。外部番号に入れて、発番が飛ばすことを確かめる
     fn first_issued() -> String {
         "2401000010019".to_string()
+    }
+
+    /// 復元の前の DB で、控えの後の品に発番される 13 桁（部門 1・仲間 1003・枝 1。控えは仲間 1・2 を使い、控えの採番表からの再開で仲間番号を `RESTORE_GROUP_SKIP` だけ繰り上げる）
+    fn after_backup_issued() -> String {
+        "2401010030014".to_string()
+    }
+
+    /// JAN を入れ直す品の行だけの CSV（商品コードは、JAN で登録した品の不変キー = 登録の時の JAN）
+    fn fix_jan_lines(jan_code: &str) -> Vec<String> {
+        vec![
+            HEADER.to_string(),
+            format!("{},{FIX_JAN_NAME},1,500,300,10,{jan_code},", jan(7)),
+        ]
+    }
+
+    /// 商品 CSV の上書きで、JAN を入れ直す品の元JAN を変える（元JAN を変える道はこれだけ。51 UI-01b-D5）
+    fn overwrite_fix_jan(conn: &mut DbConnection, csv: &[u8]) {
+        let preview = preview_import(conn, csv).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let rows = preview
+            .duplicate_rows
+            .into_iter()
+            .map(|row| row.import_row)
+            .collect();
+        let saved = commit_import(conn, rows, vec![jan(7)]).unwrap();
+        assert_eq!(saved.updated_count, 1);
     }
 
     /// 対象CSV: JAN のある通常の行、JAN の無い行（要採番）、同じ JAN の 2 行（要採番）
@@ -1208,7 +1239,7 @@ mod instore_code {
         bytes
     }
 
-    /// 店内コードの付いた品（元JAN なしの 1 品と、同じ元JAN の 2 色）を持つ合成 DB
+    /// 店内コードの付いた品（元JAN なしの 1 品と、同じ元JAN の 2 色）と、JAN を入れ誤った品を持つ合成 DB
     fn seeded_db() -> (tempfile::TempDir, DbConnection, [String; 3]) {
         let (dir, mut conn) = setup_test_db();
         let request = |name: &str, jan_code: Option<String>| ProductCreateRequest {
@@ -1221,6 +1252,9 @@ mod instore_code {
         let lone = create_product(&mut conn, request("合成 控えの品", None)).unwrap();
         let first = create_product(&mut conn, request("合成 控えの色 1", Some(jan(3)))).unwrap();
         let second = add_color(&mut conn, &jan(3), 1).unwrap();
+        // JAN `jan(7)` で登録した品の JAN の欄を、商品 CSV の上書きで、まだ誰も使っていない店内コードの形の番号にする
+        create_product(&mut conn, request(FIX_JAN_NAME, Some(jan(7)))).unwrap();
+        overwrite_fix_jan(&mut conn, &utf8_bom(&fix_jan_lines(&after_backup_issued())));
         let keys = [lone.product_code, first.product_code, second.product_code];
         (dir, conn, keys)
     }
@@ -1261,6 +1295,7 @@ mod instore_code {
             ]),
         );
         put("products-ab.csv", utf8_bom(&ab_lines()));
+        put("products-fix-jan.csv", utf8_bom(&fix_jan_lines(&jan(7))));
         let (_dir, conn, _) = seeded_db();
         crate::mnt::backup::create_backup(&conn, &out.join("instore-backup")).unwrap();
         write_sd(out, "instore-sd-1", day, 1, BASELINE_SETTLEMENT);
@@ -1280,7 +1315,8 @@ mod instore_code {
     /// 1. 空の DB に、部門 2 の元JAN なしの品を登録する（控えの品とは別のキーになる）
     /// 2. `instore-backup` を戻す（採番表は控えの予約を持たないので引き継がず、1 の品は予約なしで一覧に残る）
     /// 3. 基準の SD と後の締めの SD を読んで発番を再開する
-    /// 4. 元JAN なしの品を登録する（控えに無く、予約がある）
+    /// 4. JAN を入れ誤った品の JAN を、商品 CSV の上書きで正しい JAN に直す（入れ誤っていた番号が空く）
+    /// 5. 元JAN なしの品を登録する（控えに無く、予約がある。4 で空いた番号が発番される）
     fn write_current_db(out: &Path, day: NaiveDate) {
         let numbered = |conn: &mut DbConnection, name: &str, department_id: i64| {
             let request = ProductCreateRequest {
@@ -1288,7 +1324,7 @@ mod instore_code {
                 department_id,
                 ..default_create_request()
             };
-            create_product(conn, request).unwrap();
+            create_product(conn, request).unwrap().instore_code
         };
         let (dir, mut conn) = setup_test_db();
         numbered(&mut conn, UNRESERVED_NAME, 2);
@@ -1301,7 +1337,12 @@ mod instore_code {
         .unwrap();
         refresh(&mut conn, out, "instore-sd-1", day);
         refresh(&mut conn, out, "instore-sd-2", day);
-        numbered(&mut conn, AFTER_BACKUP_NAME, 1);
+        overwrite_fix_jan(&mut conn, &read(out, "products-fix-jan.csv"));
+        assert_eq!(
+            numbered(&mut conn, AFTER_BACKUP_NAME, 1),
+            Some(after_backup_issued()),
+            "控えの品の JAN の欄にあった番号が、控えの後の品に発番される"
+        );
         let folder = out.join("instore-current");
         std::fs::create_dir_all(&folder).unwrap();
         conn.execute(
@@ -1449,7 +1490,7 @@ mod instore_code {
         let db_path = work.path().join("inventory.db");
         std::fs::copy(out.join("instore-current").join("inventory.db"), &db_path).unwrap();
         let current = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-        let (_restored, result) = crate::mnt::backup::restore_backup(
+        let (mut restored, result) = crate::mnt::backup::restore_backup(
             current,
             &backup,
             &db_path,
@@ -1469,6 +1510,35 @@ mod instore_code {
                 (Some(UNRESERVED_NAME), false)
             ]
         );
+        // JAN を入れ直す品: 控えの元JAN は、控えの後の品に発番した番号。復元は元JAN を空にして一覧に残し、
+        // 商品 CSV（`products-fix-jan.csv`）の上書きで JAN が入る（画面の一覧は、JAN が入った品を出さない。68 §68.4）
+        let cleared: Vec<(&str, &str, Option<&str>)> = result
+            .jan_cleared_products
+            .iter()
+            .map(|entry| {
+                (
+                    entry.name.as_str(),
+                    entry.number.as_str(),
+                    entry.holder_name.as_deref(),
+                )
+            })
+            .collect();
+        let number = after_backup_issued();
+        assert_eq!(
+            cleared,
+            [(FIX_JAN_NAME, number.as_str(), Some(AFTER_BACKUP_NAME))]
+        );
+        let fix_jan = |conn: &DbConnection| -> Option<String> {
+            conn.query_row(
+                "SELECT jan_code FROM products WHERE product_code = ?1",
+                [jan(7)],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(fix_jan(&restored), None);
+        overwrite_fix_jan(&mut restored, &read(out, "products-fix-jan.csv"));
+        assert_eq!(fix_jan(&restored), Some(jan(7)));
 
         // 発番待ち: 新しい PC へ控えを戻すと待ちで始まり、基準の SD（締め 201）では解けず、後の締め（202）の照合で再開する
         let (dir, fresh) = setup_test_db();
@@ -1480,6 +1550,10 @@ mod instore_code {
         )
         .unwrap();
         assert!(result.used_backup_allocation && result.missing_products.is_empty());
+        assert!(
+            result.jan_cleared_products.is_empty(),
+            "新しい PC には、その番号の予約が無い"
+        );
         let numbered = |conn: &mut DbConnection| {
             create_product(
                 conn,
