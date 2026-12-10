@@ -228,6 +228,9 @@ pub(crate) enum NumberUse {
 /// 番号 → その番号の使い方の全部
 pub(crate) type NumberUses = std::collections::HashMap<String, Vec<NumberUse>>;
 
+/// 品の使い方を、発行先の不変キーから作る
+type UseOf = fn(String) -> NumberUse;
+
 /// 番号の占有の状態を、商品・予約・レジの枠・観測の記録から 1 回で読む（30 §4.3）。
 /// 観測の記録を読めないときは `None`（占有を無いものとして通さない）
 pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<Option<NumberUses>, DbError> {
@@ -238,7 +241,7 @@ pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<Option<NumberUses>
             held_by.push(held);
         }
     };
-    let owned: [(&str, fn(String) -> NumberUse); 4] = [
+    let owned: [(&str, UseOf); 4] = [
         (
             "SELECT jan_code, product_code FROM products WHERE jan_code IS NOT NULL ORDER BY product_code",
             NumberUse::Jan,
@@ -456,7 +459,7 @@ pub(crate) fn product_uses_of(
     number: &str,
 ) -> Result<Vec<NumberUse>, DbError> {
     let mut uses = Vec::new();
-    let owned: [(&str, fn(String) -> NumberUse); 4] = [
+    let owned: [(&str, UseOf); 4] = [
         (
             "SELECT product_code FROM products WHERE jan_code = ?1 ORDER BY product_code",
             NumberUse::Jan,

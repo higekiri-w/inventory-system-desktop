@@ -501,14 +501,15 @@ mod tests {
         let instore = |p: &str| Instore(p.to_string());
         let reserved = |p: &str| Reserved(p.to_string());
         // (行の名, a, b, 書く前, 書いた後, 許すか)
-        let table: Vec<(
-            &str,
+        type Row = (
+            &'static str,
             NumberUse,
             NumberUse,
             Vec<NumberUse>,
             Vec<NumberUse>,
             bool,
-        )> = vec![
+        );
+        let table: Vec<Row> = vec![
             (
                 "元JAN と 元JAN（共有群）",
                 jan("P"),
@@ -1142,6 +1143,7 @@ mod tests {
     use Cell::{Na, Run};
 
     type FormOp = fn(&mut DbConnection, &World) -> Result<ProductCreateResult, BizError>;
+    type PrepareInput = fn(&World) -> (Vec<Line>, String);
 
     /// 表の 1 行（組）と、入口ごとの操作
     struct Pair {
@@ -1154,7 +1156,7 @@ mod tests {
         /// CSV の preview と確定（同じ行）
         csv: Cell<fn(&World) -> Vec<Line>>,
         /// 準備（行と、対象外行の外部番号）。`None` なら CSV の行を外部番号なしで準備する
-        prepare: Option<fn(&World) -> (Vec<Line>, String)>,
+        prepare: Option<PrepareInput>,
         restore: Cell<fn() -> bool>,
         /// 発番の飛ばし: 次に発番する番号を相手に持たせてから発番し、その番号を飛ばしたかを返す
         issue: Cell<fn(&mut DbConnection, &Path) -> bool>,
