@@ -113,9 +113,12 @@ src-tauri/src/
 
 - line_no: usize（Z004の行番号。1始まり）
 - normalized_jan: String（IO-02 が正規化した JAN。形は [23](23-io-z004-parser.md) §13.5。確定の TX で今の候補を引き直す）
-- candidates: 不変キー・品名・店内番号の集合。単独・未解決・割当不一致を区別する。
-- quantity: i64（元の符号付き数量のまま保持し、帰属後に単位換算する）
+- product_code: String（preview で引き当てた先頭の商品コード）
+- shared_jan: bool（preview の時点でその JAN を持つ商品が 2 つ以上）
+- quantity: i64（在庫の数量に換えた後の値。長さの単位は × 100 の cm。正=販売、負=返品）
 - amount: i32
+
+関門 21 の ③（D-188、runtime待ち）で、`product_code`・`shared_jan` を `candidates`（不変キー・品名・店内番号の集合。単独・未解決・割当不一致を区別する）に置き換え、`quantity` を元の符号付き数量のまま保持して帰属後に単位換算する形へ変える。上の一覧は今の code の形で、`src-tauri/tests/import_internal_contract_test.rs` が code と突き合わせる。③ の実装で code・この一覧・test を同じ PR で進める。
 
 #### ErrorRow構造体
 
@@ -132,8 +135,9 @@ src-tauri/src/
 #### CommitRequest構造体
 
 - cached_data: CachedPreview（CMD層がキャッシュから復元したデータ。matched_rows, error_rows, preview_data, settlement を含む）
-- answers: Vec<RowAnswer>（§15.4の未解決行ごとの回答）
 - today: String（CMDが渡すPCの今日）
+
+③（D-188、runtime待ち）で `answers: Vec<RowAnswer>`（§15.4の未解決行ごとの回答）を `cached_data` と `today` の間に足す。上の一覧は今の code の形で、MatchedRow と同じく ③ の実装で code・一覧・test を同じ PR で進める。
 
 **BIZ-03-D1（commit最小内部契約）**:
 
