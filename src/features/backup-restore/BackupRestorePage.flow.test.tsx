@@ -79,6 +79,7 @@ const RESTORED = {
   used_backup_allocation: false,
   backup_created_at: "2026-04-13 15:00:00",
   missing_products: [],
+  jan_cleared_products: [],
 };
 const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);

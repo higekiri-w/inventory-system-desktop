@@ -422,6 +422,17 @@ mod tests {
         let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
             serde_json::from_value(missing.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), missing);
+
+        // 復元で元JAN を空にした品（71 §71.7、TD-1278）: 画面が読む JSON と同じ形で、番号は文字列、品名の null を保つ
+        let cleared = serde_json::json!([
+            { "product_code": "A-1", "name": "合成A", "number": "2402000010016",
+              "holder_product_code": "K-1", "holder_name": "合成B" },
+            { "product_code": "A-2", "name": "合成C", "number": "2402000020015",
+              "holder_product_code": "2402000020015", "holder_name": null },
+        ]);
+        let parsed: Vec<crate::mnt::backup::RestoreJanClearedProduct> =
+            serde_json::from_value(cleared.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), cleared);
     }
 
     #[test]

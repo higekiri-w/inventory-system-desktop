@@ -33,6 +33,10 @@ const todayFormatter = new Intl.DateTimeFormat("ja-JP", {
   weekday: "short",
 });
 
+/** 復元の後に直す品の数（控えに無い品と、元JAN を空にした品。68 §68.4） */
+const restoreFixCount = (result: RestoreBackupResult) =>
+  result.missing_products.length + result.jan_cleared_products.length;
+
 export function HomePage() {
   const summary = useHomeSummary();
   // UI-00-D12: useHomeSummary の 4 query とは別の独立 query（バックアップ画面と同じ key）
@@ -87,15 +91,14 @@ export function HomePage() {
           <AlertTitle>バックアップから復元しました</AlertTitle>
           {/* 68 §68.4 手順 7: 43 §43.9 の結果に応じた次の案内 */}
           {restoreResult !== null &&
-          (restoreResult.used_backup_allocation || restoreResult.missing_products.length > 0) ? (
+          (restoreResult.used_backup_allocation || restoreFixCount(restoreResult) > 0) ? (
             <AlertDescription className="space-y-2">
               <RestorePeelGuidance result={restoreResult} />
-              {restoreResult.missing_products.length > 0 ? (
+              {restoreFixCount(restoreResult) > 0 ? (
                 <p>
-                  アプリに無くなった品が {restoreResult.missing_products.length.toLocaleString()}{" "}
-                  件あります。
+                  復元の後に直す品が {restoreFixCount(restoreResult).toLocaleString()} 件あります。
                   <Link to="/settings/backup" className="underline">
-                    未登録の品の一覧を開く
+                    復元の後に直す品の一覧を開く
                   </Link>
                 </p>
               ) : null}

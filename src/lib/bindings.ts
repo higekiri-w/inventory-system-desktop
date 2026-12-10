@@ -1997,6 +1997,23 @@ export type RestoreBackupResult = {
 	// 選んだ控えの作成日時（file 名から読めなければ file 名）
 	backup_created_at: string,
 	missing_products: RestoreMissingProduct[],
+	// この復元が元JAN を空にした品
+	jan_cleared_products: RestoreJanClearedProduct[],
+};
+
+/**
+ *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6、68 §68.4）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
+ *  控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
+ */
+export type RestoreJanClearedProduct = {
+	// 元JAN を空にした品の不変キーと品名
+	product_code: string,
+	name: string,
+	// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
+	number: string,
+	// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
+	holder_product_code: string,
+	holder_name: string | null,
 };
 
 // 復元で欠落と分かった品（43 §43.9、68 §68.4）。`app_settings` の `restore_missing_products` にも同じ形で残す

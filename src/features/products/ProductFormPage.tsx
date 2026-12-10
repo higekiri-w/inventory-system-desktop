@@ -49,7 +49,7 @@ export interface ProductFormPageProps {
   onNavigateToStocktake?: (search: { product: string; returnTo: string }) => void;
   /** 51 §7.5: 復元の後の再登録（68 §68.4「この番号で登録し直す」）。前の商品キー・店内コードで登録し直す */
   reregister?: { productCode: string; instoreCode: string; janCode: string | null };
-  /** UI-01b-D2: 再登録の保存の後は「未登録の品」の一覧へ戻る */
+  /** UI-01b-D2: 再登録の保存の後は「復元の後に直す品」の一覧へ戻る */
   onNavigateToMissingList?: () => void;
 }
 

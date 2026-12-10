@@ -68,6 +68,7 @@ const RESTORED = {
   used_backup_allocation: false,
   backup_created_at: "2026-04-13 15:00:00",
   missing_products: [],
+  jan_cleared_products: [],
 };
 const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);
@@ -823,7 +824,7 @@ describe("控えを選んで確かめる の file 名の表示 (REQ-901 / UI-11b
   });
 });
 
-describe("未登録の品の対応済みの保存中 (REQ-907 / UI-11b、68 §68.4、Test Plan restore_missing)", () => {
+describe("復元の後に直す品の対応済みの保存中 (REQ-907 / UI-11b、68 §68.4、Test Plan restore_missing)", () => {
   const RED = {
     product_code: "2402000010016",
     instore_code: "2402000010016",
@@ -866,11 +867,15 @@ describe("未登録の品の対応済みの保存中 (REQ-907 / UI-11b、68 §68
     await openRestoreDetail(user);
     const proceed = screen.getByRole("button", { name: "復元の確認へ進む" });
     const selectBackup = screen.getByRole("button", { name: "この控えに戻す" });
-    const reregisterOther = screen.getByRole("button", { name: "この番号で登録し直す: 毛糸 青" });
+    const reregisterOther = screen.getByRole("button", { name: "毛糸 青 を登録し直す" });
     await waitFor(() => {
       expect(reregisterOther).toBeEnabled();
     });
 
+    // 予約ありの品の「対応したので一覧から外す」は「くわしく見る」の中（TD-1279）
+    for (const details of screen.getAllByRole("button", { name: "くわしく見る" })) {
+      await user.click(details);
+    }
     await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }));
 
     // 保存が保留の間: 復元へ進む 2 つの入口と、別の行の操作を押せない
@@ -898,8 +903,8 @@ describe("未登録の品の対応済みの保存中 (REQ-907 / UI-11b、68 §68
     // 保存が済む: 選んだ行だけ消え、復元へ進める
     stored = [BLUE];
     save.resolve(ok(null));
-    expect(await screen.findByText("未登録の品（残り 1 件）")).toBeInTheDocument();
-    expect(screen.queryByText("毛糸 赤")).not.toBeInTheDocument();
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/毛糸 赤/)).not.toBeInTheDocument();
     await waitFor(() => {
       expect(proceed).toBeEnabled();
     });

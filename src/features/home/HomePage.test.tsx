@@ -220,7 +220,7 @@ describe("HomePage UI-00 orchestration wiring", () => {
     expect(mockScrollPageToTop).toHaveBeenCalledTimes(1);
   });
 
-  it("REQ-907 / 68 §68.4 手順 7: 控えの採番表から再開した復元は、控えの作成日時と剥がす案内・未登録の品の入口を出す", async () => {
+  it("REQ-907 / 68 §68.4 手順 7: 控えの採番表から再開した復元は、控えの作成日時と剥がす案内・復元の後に直す品の入口を出す", async () => {
     mockConsumeRestoreSuccessPending.mockReturnValue(true);
     vi.mocked(consumeRestoreResult).mockReturnValueOnce({
       used_backup_allocation: true,
@@ -234,6 +234,15 @@ describe("HomePage UI-00 orchestration wiring", () => {
           jan_code: null,
         },
       ],
+      jan_cleared_products: [
+        {
+          product_code: "4900000000024",
+          name: "毛糸 白",
+          number: "2402000020015",
+          holder_product_code: "K-1",
+          holder_name: "毛糸 青",
+        },
+      ],
     });
 
     renderPage();
@@ -243,8 +252,9 @@ describe("HomePage UI-00 orchestration wiring", () => {
         /戻した控えは 2026-12-01 09:30:00 のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/アプリに無くなった品が 1 件あります/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "未登録の品の一覧を開く" })).toHaveAttribute(
+    // 控えに無い品 1 件と、元JAN を空にした品 1 件（TD-1278・TD-1279）
+    expect(screen.getByText(/復元の後に直す品が 2 件あります/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "復元の後に直す品の一覧を開く" })).toHaveAttribute(
       "href",
       "/settings/backup",
     );
@@ -256,13 +266,16 @@ describe("HomePage UI-00 orchestration wiring", () => {
       used_backup_allocation: false,
       backup_created_at: "2026-12-01 09:30:00",
       missing_products: [],
+      jan_cleared_products: [],
     });
 
     renderPage();
 
     expect(await screen.findByText("バックアップから復元しました")).toBeInTheDocument();
     expect(screen.queryByText(/戻した控えは/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "未登録の品の一覧を開く" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "復元の後に直す品の一覧を開く" }),
+    ).not.toBeInTheDocument();
   });
 
   it("UI-11b-D12 Matrix T5: 復元成功 flag なしの通常 mount では scroll しない", async () => {
