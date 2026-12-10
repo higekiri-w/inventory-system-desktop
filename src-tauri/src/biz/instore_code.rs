@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::db::instore_code_repo::{self, NumberHolder, Reservation};
 use crate::db::product_repo::{self, Product};
-use crate::db::{system_repo, DbConnection};
+use crate::db::{plu_slot_repo, system_repo, DbConnection};
 
 use super::{jan_code, BizError};
 
@@ -321,7 +321,13 @@ enum Other {
     External,
     /// 同じ（仲間、枝番）の別の店内コード
     Pair,
+    /// 同じ CSV が元JAN を別の値へ直す品の、今の元JAN（確定の後はその品の番号でない）
+    Corrected,
 }
+
+/// レジで観測した番号の記録（`plu_register_snapshot_unrecorded_codes`）を読めないときの文。原因と、店ができる直し方を示す。
+/// 記録を作り直すのは全枠照合だけで、同じ締めの SD の読み直しでは照合しない（33 §16.3）
+const MSG_OBSERVED_NUMBERS_UNREADABLE: &str = "レジの登録状況の記録の一部を読めないため、番号の重なりを確かめられません。売上データ取込みでレジの SD を読むと、この記録を作り直します。読んでも直らないときは、次の締め（精算）の後にもう一度読んでください。それでも直らないときは、開発の担当へ連絡してください";
 
 /// 登録済みの品のキーで、店内コードとして発行・予約した番号ではないか（30 §4.3 の「先登録品の元JAN キー」。TD-1272）。
 /// 番号の形（先頭 24）では決めない。元JAN を直しても品はこのキーを保つ
@@ -370,6 +376,8 @@ fn allows(
                 || product_repo::find_by_product_code(conn, claim.owner)?.is_some()
         }
         (Instore, Other::Slot) => reserved_to_owner()?,
+        // 5. 同じ CSV が直して外す元JAN（TD-1274）。その品の新しい元JAN は、CSV の行として照合する
+        (_, Other::Corrected) => true,
         _ => false,
     })
 }
@@ -417,20 +425,33 @@ fn occupants(
             }
         }
     }
-    let holders = instore_code_repo::find_number_holders(conn, claim.number)?;
-    // 自分の元JAN と同じ番号のキー（通常の単独品）は、元JAN の側で 1 回だけ見る
-    let key_is_own_jan = |key: &str| {
-        holders.iter().any(
+    let mut holders = instore_code_repo::find_number_holders(conn, claim.number)?;
+    // レジで観測したが記録に無い番号（全枠照合が残す。33 §16.3）も、レジの枠として相手にする
+    for memory_no in plu_slot_repo::find_unrecorded_memory_nos(conn, claim.number)?
+        .ok_or_else(|| BizError::ValidationFailed(MSG_OBSERVED_NUMBERS_UNREADABLE.to_string()))?
+    {
+        let holder = NumberHolder::PluSlot { memory_no };
+        if !holders.contains(&holder) {
+            holders.push(holder);
+        }
+    }
+    // その品の元JAN が、確定の後もこの番号か。同じ CSV に行がある品は行の値で見る（上書きは元JAN を行の値にする。
+    // TD-1274）。行が無ければ DB の今の値
+    let jan_stays = |key: &str| match csv.and_then(|(numbers, _)| numbers.row_of_key(key)) {
+        Some(row) => row.jan == claim.number,
+        None => holders.iter().any(
             |holder| matches!(holder, NumberHolder::Jan { product_code } if product_code == key),
-        )
+        ),
     };
     for holder in &holders {
         let other = match holder {
+            NumberHolder::Jan { product_code } if !jan_stays(product_code) => Other::Corrected,
             NumberHolder::Jan { product_code } => Other::Use {
                 role: NumberRole::Jan,
                 own: product_code == claim.owner,
             },
-            NumberHolder::ProductCode { product_code } if key_is_own_jan(product_code) => continue,
+            // 自分の元JAN と同じ番号のキー（通常の単独品）は、元JAN の側で 1 回だけ見る
+            NumberHolder::ProductCode { product_code } if jan_stays(product_code) => continue,
             NumberHolder::ProductCode { product_code } => Other::Use {
                 role: NumberRole::Key,
                 own: product_code == claim.owner,
@@ -449,6 +470,7 @@ fn occupants(
 /// 番号の占有の照合（30 §4.3）: `claim` の品がその番号をその欄で使ってよいかを、13 桁全体で確かめる。
 /// 相手は、DB の商品キー・元JAN・店内コード・予約（廃番・準備だけを含む）・レジの枠（記録と、観測したが記録に無い番号）と、
 /// `csv` を渡せば同じ CSV の全行・対象外の外部番号。フォームの登録・色追加・再登録、CSV の準備・preview・確定が呼ぶ。
+/// 同じ CSV が上書きで元JAN を変える品は、DB の今の値でなく確定の後の値（CSV の行）で相手にする（TD-1274）。
 /// 許す組（`allows`）に当たらない相手を全部返す（対象外の外部番号、同じ CSV の行、DB の順）
 pub(crate) fn find_conflicts(
     conn: &DbConnection,
@@ -456,7 +478,8 @@ pub(crate) fn find_conflicts(
     csv: Option<(&CsvNumbers<'_>, &CsvRowNumbers<'_>)>,
 ) -> Result<Vec<NumberOccupant>, BizError> {
     let found = occupants(conn, claim, csv)?;
-    // 今その番号を元JAN に持つ品（仲間）がいるか
+    // 今その番号を元JAN に持つ品（仲間）がいるか。DB の今の値で見て、同じ CSV が直して外す品も数える
+    // （確定の後の値だけで数えると、元JAN の入れ替えと、直した品の今の元JAN を新しい品が取る取込みが止まる）
     let has_jan_partner = found
         .iter()
         .any(|(occupant, _)| matches!(occupant, NumberOccupant::Holder(NumberHolder::Jan { .. })));
@@ -475,7 +498,8 @@ fn is_occupied(
     number: &str,
     csv: Option<&CsvNumbers<'_>>,
 ) -> Result<bool, BizError> {
-    // まだどの行のものでもない番号として見る（店内コードの欄は、CSV のどの欄の使用も相手にする）
+    // まだどの行のものでもない番号として見る（店内コードの欄は、CSV のどの欄の使用も相手にする）。
+    // 同じ CSV が直して外す元JAN も飛ばす（準備の時点ではまだ DB にあり、確定されるとは限らない）
     let claim = NumberClaim {
         number,
         role: NumberRole::Instore,

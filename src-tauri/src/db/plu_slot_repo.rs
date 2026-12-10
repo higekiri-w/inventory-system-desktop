@@ -28,20 +28,24 @@ pub fn replace_unrecorded_codes(
 }
 
 /// その番号を、記録に無い番号として観測した memory No.（昇順）。
-/// 読めない値は error にする（占有を無いものとして番号を通さない。次の全枠照合が置き換える）
-pub fn find_unrecorded_memory_nos(conn: &DbConnection, number: &str) -> Result<Vec<i64>, DbError> {
+/// 値を読めないときは `None`（観測なしと区別する。呼出し側は占有を無いものとして番号を通さない。次の全枠照合が置き換える）
+pub fn find_unrecorded_memory_nos(
+    conn: &DbConnection,
+    number: &str,
+) -> Result<Option<Vec<i64>>, DbError> {
     let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     };
-    let codes: std::collections::BTreeMap<i64, String> =
-        serde_json::from_str(&value).map_err(|error| {
-            DbError::QueryFailed(format!("レジで観測した番号の記録を読めません: {error}"))
-        })?;
-    Ok(codes
-        .into_iter()
-        .filter(|(_, code)| code == number)
-        .map(|(memory_no, _)| memory_no)
-        .collect())
+    let Ok(codes) = serde_json::from_str::<std::collections::BTreeMap<i64, String>>(&value) else {
+        return Ok(None);
+    };
+    Ok(Some(
+        codes
+            .into_iter()
+            .filter(|(_, code)| code == number)
+            .map(|(memory_no, _)| memory_no)
+            .collect(),
+    ))
 }
 
 /// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）
@@ -236,12 +240,12 @@ mod tests {
     }
 
     #[test]
-    fn test_unrecorded_codes_req907_replace_find_and_reject_unreadable_value() {
+    fn test_unrecorded_codes_req907_replace_find_and_report_unreadable_value() {
         // REQ-907 / 33 §16.3、30 §4.3: レジで観測したが記録に無い番号は毎回丸ごと置き換え、0 件なら行を置かない。
-        // 読めない値は観測なしとして通さず error にする
+        // 読めない値は観測なし（空）と区別して None を返す（BIZ が原因と直し方の文で止める）
         let (_dir, conn) = crate::db::test_support::setup_test_db();
         let find = |number: &str| find_unrecorded_memory_nos(&conn, number);
-        assert!(find("2402010020012").unwrap().is_empty());
+        assert_eq!(find("2402010020012").unwrap(), Some(vec![]));
         let codes = [
             (218, "2402010020012"),
             (217, "2402010020012"),
@@ -251,19 +255,23 @@ mod tests {
         .map(|(memory_no, code)| (memory_no, code.to_string()))
         .collect();
         replace_unrecorded_codes(&conn, &codes).unwrap();
-        assert_eq!(find("2402010020012").unwrap(), [217, 218]);
-        assert_eq!(find("01234565").unwrap(), [300]);
-        assert!(find("1234565").unwrap().is_empty(), "先頭の 0 を落とさない");
+        assert_eq!(find("2402010020012").unwrap(), Some(vec![217, 218]));
+        assert_eq!(find("01234565").unwrap(), Some(vec![300]));
+        assert_eq!(
+            find("1234565").unwrap(),
+            Some(vec![]),
+            "先頭の 0 を落とさない"
+        );
 
         crate::db::system_repo::upsert_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY, "{broken")
             .unwrap();
-        assert!(find("01234565").is_err());
+        assert_eq!(find("01234565").unwrap(), None);
 
         replace_unrecorded_codes(&conn, &std::collections::BTreeMap::new()).unwrap();
         assert!(
             !crate::db::system_repo::has_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY).unwrap()
         );
-        assert!(find("01234565").unwrap().is_empty());
+        assert_eq!(find("01234565").unwrap(), Some(vec![]));
     }
 
     #[test]

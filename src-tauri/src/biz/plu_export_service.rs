@@ -1863,6 +1863,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_allocation_req907_unreadable_observed_numbers_stop_with_cause_and_fix_until_next_close()
+    {
+        // REQ-907 / 30 §4.3（既知の占有）、33 §16.3: レジで観測した番号の記録を読めないとき、占有を無いものとして
+        // 番号を通さない。登録と CSV の preview は、原因と直し方（売上データ取込みでレジの SD を読む。だめなら次の締めの後）
+        // の文で止まる。文のとおり、同じ締めの SD では直らず、次の締めの SD の全枠照合が記録を作り直す
+        let (_dir, mut conn) = setup_test_db();
+        read_sd(&mut conn, "0040", &[]);
+        system_repo::upsert_setting(
+            &conn,
+            crate::db::plu_slot_repo::SNAPSHOT_UNRECORDED_CODES_KEY,
+            "{broken",
+        )
+        .unwrap();
+        let message = "レジの登録状況の記録の一部を読めないため、番号の重なりを確かめられません。売上データ取込みでレジの SD を読むと、この記録を作り直します。読んでも直らないときは、次の締め（精算）の後にもう一度読んでください。それでも直らないときは、開発の担当へ連絡してください";
+        let stopped = |result: Result<String, BizError>| match result {
+            Err(BizError::ValidationFailed(text)) => assert_eq!(text, message),
+            other => panic!("原因と直し方の文で止まるはず: {other:?}"),
+        };
+        stopped(create_numbered(&mut conn, "止まる登録"));
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
+            &[&format!("X-1,止まる行,2,500,300,10,{}", jan(78))],
+        );
+        stopped(preview_import(&conn, &csv).map(|_| String::new()));
+
+        read_sd(&mut conn, "0040", &[]);
+        stopped(create_numbered(&mut conn, "同じ締めの後"));
+
+        read_sd(&mut conn, "0041", &[]);
+        create_numbered(&mut conn, "次の締めの後").unwrap();
+        assert_eq!(preview_import(&conn, &csv).unwrap().valid_rows.len(), 1);
+    }
+
+    #[test]
     fn test_restore_wait_req907_same_pc_without_allocation_keeps_plu_export_and_waits_for_issue() {
         // REQ-907 / 33 §16.3、71 §71.7 ステップ 2a・6a（Test Plan restore_wait の 2 つ目の試行）:
         // 照合日時のある PLU の記録は引き継げて、採番表だけ回収できない同じ PC。直後の PLU 書出しは通り、

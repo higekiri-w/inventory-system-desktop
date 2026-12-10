@@ -3,7 +3,7 @@
 //! 30-biz-product-service.md §4 に基づく実装。
 //! IO層の関数を組み合わせ、トランザクション制御付きの業務ロジックを提供する。
 
-use crate::db::instore_code_repo::{self, NumberHolder};
+use crate::db::instore_code_repo;
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
@@ -1670,39 +1670,19 @@ pub(super) fn parse_import_file(
 }
 
 /// 番号の重なりを、欄・番号・相手を名指す行の文にする（30 §4.3「行・相手・欄を示す」）
-// ponytail: 相手は DB の今の値で見る。相手の元JAN も同じ CSV で直す行は当たるので、文でこの行を外して先に取り込むよう名指す。
-// その取込みを 1 回で通す必要が出たら、確定の対象の行を DB に重ねて見る
 fn import_overlap_message(
     conn: &DbConnection,
     role: NumberRole,
     number: &str,
     occupant: &NumberOccupant,
-    csv: &CsvNumbers<'_>,
 ) -> Result<String, BizError> {
     let column = instore_code::column_of(role);
     let recheck = "元の資料を確かめて直し、もう一度読み込んでください";
     Ok(match occupant {
-        NumberOccupant::Holder(holder) => {
-            let overlap = format!(
-                "{column} {number} は {} と重なっています。",
-                instore_code::describe_holder(conn, holder)?
-            );
-            let corrected_at = match holder {
-                NumberHolder::Jan { product_code } => csv
-                    .row_of_key(product_code)
-                    .filter(|row| row.jan != number)
-                    .map(|row| row.line_no),
-                _ => None,
-            };
-            match corrected_at {
-                Some(line_no) => format!(
-                    "{overlap}その商品の元JANは、このCSVの {line_no} 行目で別の番号に直します。先にこの行を外したCSVを取り込み、そのあとでこの行を取り込んでください"
-                ),
-                None => format!(
-                    "{overlap}{recheck}。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
-                ),
-            }
-        }
+        NumberOccupant::Holder(holder) => format!(
+            "{column} {number} は {} と重なっています。{recheck}。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください",
+            instore_code::describe_holder(conn, holder)?
+        ),
         NumberOccupant::CsvRow { line_no, role: held } => format!(
             "{column} {number} は {line_no} 行目の「{}」と重なっています。{recheck}",
             instore_code::column_of(*held)
@@ -1798,10 +1778,7 @@ fn import_row_number_errors(
     };
     let is_holder = |occupant: &NumberOccupant| matches!(occupant, NumberOccupant::Holder(_));
     let overlap = |role: NumberRole, number: &str, occupant: &NumberOccupant| {
-        Ok::<_, BizError>((
-            import_overlap_message(conn, role, number, occupant, csv)?,
-            true,
-        ))
+        Ok::<_, BizError>((import_overlap_message(conn, role, number, occupant)?, true))
     };
     let mut errors = Vec::new();
     if !row.instore.is_empty() {
@@ -8119,55 +8096,206 @@ pub(crate) mod tests {
         assert_eq!(unchanged.duplicate_rows.len(), 1);
     }
 
+    /// 確定に渡す行（preview が返した行をそのまま使う）
+    fn import_row_of(preview: &ImportPreview, key: &str) -> ImportRow {
+        preview
+            .valid_rows
+            .iter()
+            .chain(preview.duplicate_rows.iter().map(|row| &row.import_row))
+            .find(|row| row.product_code == key)
+            .unwrap_or_else(|| panic!("{key} の行が preview にありません"))
+            .clone()
+    }
+
     #[test]
     #[serial]
-    fn test_allocation_req104_conflict_with_jan_corrected_in_same_csv_names_the_fix() {
-        // REQ-104 / 30 §4.3（相手は DB の今の値で見る）: 行の商品コードが、同じ CSV で元JAN を直す登録済みの品の
-        // 今の元JAN と同じ番号のとき、止めた文は「開発の担当へ連絡」でなく、直し方（この行を外して先に取り込む）を名指す。
-        // preview と確定は同じ文
+    fn test_allocation_req104_number_freed_by_jan_correction_in_same_csv_passes_in_one_import() {
+        // REQ-104 / 30 §4.3（同じ CSV が元JAN を直す品は、確定の後の値で見る。TD-1274）・§4.8 手順 4・§4.9 手順 1:
+        // 登録済みの品の元JAN を直す行（別の番号へ・空欄へ）と、その品の今の元JAN を商品コードにする新しい行は、
+        // 1 回の取込みで通る。preview と確定は同じ判定で、新しい行を先に書く順でも当たらない。
+        // 直す行を外した確定は、今の元JAN と当たって書く前に止まる
         let (_dir, mut conn) = setup_test_db();
-        let (now_jan, corrected) = (jan(91), jan(92));
+        let (now_jan, corrected, cleared) = (jan(91), jan(92), jan(94));
         seed_jan_product(&conn, "R-1", Some(&now_jan), false);
-        let row_message = format!(
-            "商品コード {now_jan} は R-1「商品R-1」 の元JAN と重なっています。その商品の元JANは、このCSVの 2 行目で別の番号に直します。先にこの行を外したCSVを取り込み、そのあとでこの行を取り込んでください"
-        );
+        seed_jan_product(&conn, "R-2", Some(&cleared), false);
         let csv = make_csv(
             IMPORT_HEADER,
             &[
                 &format!("R-1,元JANを直す品,1,500,300,10,{corrected}"),
                 &format!("{now_jan},直す前の番号がキーの行,1,500,300,10,{}", jan(93)),
+                "R-2,元JANを消す品,1,500,300,10,",
+                &format!("{cleared},消す前の番号がキーの行,1,500,300,10,{}", jan(95)),
             ],
         );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(!preview.has_number_conflict);
+        assert_eq!(import_error_messages(&preview), vec![]);
+        assert!(preview.needs_number_lines.is_empty());
+
+        let before = allocation_state(&conn);
+        let text = commit_refusal(commit_import(
+            &mut conn,
+            vec![import_row_of(&preview, &now_jan)],
+            vec![],
+        ));
+        assert!(
+            text.starts_with(&format!(
+                "商品 {now_jan} の行（3 行目）: 商品コード {now_jan} は R-1「商品R-1」 の元JAN {OVERLAP_TAIL}。取込みを止めました"
+            )),
+            "{text}"
+        );
+        assert_eq!(allocation_state(&conn), before, "何も書かない");
+
+        let result = commit_import(
+            &mut conn,
+            vec![
+                import_row_of(&preview, &now_jan),
+                import_row_of(&preview, &cleared),
+                import_row_of(&preview, "R-1"),
+                import_row_of(&preview, "R-2"),
+            ],
+            vec!["R-1".to_string(), "R-2".to_string()],
+        )
+        .unwrap();
+        assert_eq!((result.created_count, result.updated_count), (2, 2));
+        assert_eq!(stored(&conn, "R-1").jan_code, Some(corrected));
+        assert_eq!(stored(&conn, "R-2").jan_code, None);
+        assert_eq!(stored(&conn, &now_jan).jan_code, Some(jan(93)));
+        assert_eq!(stored(&conn, &cleared).jan_code, Some(jan(95)));
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_number_kept_after_same_csv_stays_conflict() {
+        // REQ-104 / 30 §4.3（確定の後の値で見る。TD-1274）: 外れるのは、同じ CSV が元JAN を別の値へ直す品の今の元JAN だけ。
+        // 同じ CSV で元JAN を変えない品（S-1）と、CSV に載らない品（T-1）の元JAN とは、引き続き衝突する。
+        // preview と確定は同じ文で、確定は何も書かない
+        let (_dir, mut conn) = setup_test_db();
+        let (freed, kept, outside) = (jan(96), jan(97), jan(98));
+        seed_jan_product(&conn, "R-1", Some(&freed), false);
+        seed_jan_product(&conn, "S-1", Some(&kept), false);
+        seed_jan_product(&conn, "T-1", Some(&outside), false);
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("R-1,元JANを直す品,1,500,300,10,{}", jan(99)),
+                &format!("S-1,元JANを変えない品,1,500,300,10,{kept}"),
+                &format!("{freed},直す品の今の番号,1,500,300,10,{}", jan(100)),
+                &format!("{kept},変えない品の今の番号,1,500,300,10,{}", jan(101)),
+                &format!("{outside},CSVに無い品の今の番号,1,500,300,10,{}", jan(102)),
+            ],
+        );
+        let kept_message = format!("商品コード {kept} は S-1「商品S-1」 の元JAN {OVERLAP_TAIL}");
         let preview = preview_import(&conn, &csv).unwrap();
         assert!(preview.has_number_conflict);
         assert_eq!(
             import_error_messages(&preview),
-            vec![(3, row_message.clone())]
+            vec![
+                (5, kept_message.clone()),
+                (
+                    6,
+                    format!("商品コード {outside} は T-1「商品T-1」 の元JAN {OVERLAP_TAIL}")
+                ),
+            ]
         );
+
         let wire = |key: &str, jan_code: String, line_no: usize| {
             let mut row = make_import_row(key, "wire の行");
             row.jan_code = Some(jan_code);
             row.line_no = line_no;
             row
         };
+        let before = allocation_state(&conn);
         let text = commit_refusal(commit_import(
             &mut conn,
             vec![
-                wire("R-1", corrected.clone(), 2),
-                wire(&now_jan, jan(93), 3),
+                wire("R-1", jan(99), 2),
+                wire("S-1", kept.clone(), 3),
+                wire(&freed, jan(100), 4),
+                wire(&kept, jan(101), 5),
             ],
-            vec!["R-1".to_string()],
+            vec!["R-1".to_string(), "S-1".to_string()],
         ));
         assert!(
             text.starts_with(&format!(
-                "商品 {now_jan} の行（3 行目）: {row_message}。取込みを止めました"
+                "商品 {kept} の行（5 行目）: {kept_message}。取込みを止めました"
             )),
             "{text}"
         );
-        assert_eq!(
-            stored(&conn, "R-1").jan_code.as_deref(),
-            Some(now_jan.as_str())
+        assert_eq!(allocation_state(&conn), before);
+        assert_eq!(stored(&conn, "R-1").jan_code, Some(freed));
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_jan_swap_between_registered_products_passes_in_one_import() {
+        // REQ-104 / 30 §4.3・§4.9 手順 2（TD-1274）: 登録済みの 2 品の元JAN の入れ替え（A の今の元JAN を B が取り、
+        // B の今の元JAN を A が取る）は、1 回の取込みで通る。元JAN をキーにした単独品どうし（相手のキーと同じ番号の
+        // 元JAN になる）でも、別のキーの品どうしでも同じ。書く順で一意の制約・照合に当たらない
+        let (_dir, mut conn) = setup_test_db();
+        let (j1, j2, j3, j4) = (jan(111), jan(112), jan(113), jan(114));
+        seed_jan_product(&conn, &j1, Some(&j1), false);
+        seed_jan_product(&conn, &j2, Some(&j2), false);
+        seed_jan_product(&conn, "A-1", Some(&j3), false);
+        seed_jan_product(&conn, "B-1", Some(&j4), false);
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("{j1},単独品1,1,500,300,10,{j2}"),
+                &format!("{j2},単独品2,1,500,300,10,{j1}"),
+                &format!("A-1,別キーの品A,1,500,300,10,{j4}"),
+                &format!("B-1,別キーの品B,1,500,300,10,{j3}"),
+            ],
         );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(!preview.has_number_conflict);
+        assert_eq!(import_error_messages(&preview), vec![]);
+        assert!(preview.needs_number_lines.is_empty());
+
+        let keys = [j1.as_str(), j2.as_str(), "A-1", "B-1"];
+        let result = commit_import(
+            &mut conn,
+            keys.iter()
+                .map(|key| import_row_of(&preview, key))
+                .collect(),
+            keys.iter().map(|key| key.to_string()).collect(),
+        )
+        .unwrap();
+        assert_eq!((result.created_count, result.updated_count), (0, 4));
+        for (key, expected) in [
+            (&j1, &j2),
+            (&j2, &j1),
+            (&"A-1".to_string(), &j4),
+            (&"B-1".to_string(), &j3),
+        ] {
+            assert_eq!(
+                stored(&conn, key).jan_code.as_ref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_key_that_becomes_own_jan_in_same_csv_lets_new_row_share_that_jan() {
+        // REQ-104 / 30 §4.3（確定の後の値で見る。TD-1274 と同じ型）: 商品コードと今の元JAN が違う登録済みの品（元JAN を
+        // 直した先登録品）の元JAN を、同じ CSV で商品コードと同じ番号へ戻す。確定の後は「自分の元JAN と同じ番号のキー」
+        // なので、その番号を元JAN にする新しい行は、キーとの衝突にしない（番号の要る仲間として準備へ進む）
+        let (_dir, conn) = setup_test_db();
+        let (key, now_jan) = (jan(121), jan(122));
+        seed_jan_product(&conn, &key, Some(&now_jan), false);
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("{key},元JANをキーの番号へ戻す品,1,500,300,10,{key}"),
+                &format!("N-1,同じ元JANの新しい品,1,500,300,10,{key}"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(!preview.has_number_conflict, "{:?}", preview.error_rows);
+        assert_eq!(import_error_messages(&preview), vec![]);
+        assert_eq!(preview.needs_number_lines, vec![2, 3]);
     }
 
     #[test]
