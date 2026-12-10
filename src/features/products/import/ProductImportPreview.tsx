@@ -39,6 +39,8 @@ export interface ProductImportPreviewProps {
   blockedReason?: string | null;
   /** 番号入りCSV の写しの読取り専用 preview（確定と上書きの選択を出さない。60 §60.3） */
   readOnly?: boolean;
+  /** 番号入りCSV の準備の間は選び直しを待たせる（準備の応答が別の file の preview を上書きしない） */
+  reselectDisabled?: boolean;
 }
 
 const MAX_VISIBLE_ROWS = 50;
@@ -54,6 +56,7 @@ export function ProductImportPreview({
   onReselect,
   blockedReason = null,
   readOnly = false,
+  reselectDisabled = false,
 }: ProductImportPreviewProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const overwriteCount = overwriteCodes.length;
@@ -222,7 +225,7 @@ export function ProductImportPreview({
           buttonIcon={<RefreshCw aria-hidden="true" />}
           dialogFilterName="CSV / TXT"
           dropEnabled={false}
-          disabled={isCommitting}
+          disabled={isCommitting || reselectDisabled}
           onSelect={onReselect}
         />
       </div>

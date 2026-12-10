@@ -453,7 +453,7 @@ pub(crate) fn prepare_instore_code_csv(
     let copy_bytes = report_csv_exporter::export_csv(&copy_headers, &copy_rows);
     if copy_bytes.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT {
         return Err(import_error(
-            "番号を入れた写しの大きさが上限（20MB）を超えるため、準備を止めました（保存も予約もしていません）。CSVを分けてからやり直してください",
+            "番号を入れた写しの大きさが上限（20MB）を超えるため、準備を止めました。写しの保存は 0 件、番号の予約は 0 件です",
         ));
     }
 
@@ -468,51 +468,55 @@ pub(crate) fn prepare_instore_code_csv(
                 && product_csv_store::read_prepared_csv(app_data_dir, &file.file_name)
                     .is_ok_and(|bytes| bytes == copy_bytes)
         });
-    let (file_name, created) = match reusable {
-        Some(file) => (file.file_name, false),
+    let (file_name, pending) = match reusable {
+        Some(file) => (file.file_name, None),
         None => {
             let file_name = format!(
                 "product-csv-{}{suffix}",
                 chrono::Local::now().format("%Y%m%d-%H%M%S")
             );
-            let path = product_csv_store::save_prepared_csv(app_data_dir, &file_name, &copy_bytes)
-                .map_err(|error| {
-                    tracing::warn!(%error, "番号入りCSVの保存に失敗");
-                    import_error(
-                        "番号入りCSVを保存できませんでした（予約はしていません）。PCの空き容量を確かめて、もう一度準備してください",
-                    )
-                })?;
+            // 仮の名前で保存する。一覧に載せるのは、全行の照合と予約の確定の後（途中で止まれば drop で消える）
+            let pending =
+                product_csv_store::save_pending_csv(app_data_dir, &file_name, &copy_bytes)
+                    .map_err(|error| {
+                        tracing::warn!(%error, "番号入りCSVの保存に失敗");
+                        import_error(
+                            "番号入りCSVを保存できませんでした（予約はしていません）。PCの空き容量を確かめて、もう一度準備してください",
+                        )
+                    })?;
             #[cfg(test)]
             hook::AFTER_SAVE.with(|hook| {
                 if let Some(action) = hook.borrow().as_ref() {
-                    action(&path);
+                    action(pending.path());
                 }
             });
-            let _ = path;
-            (file_name, true)
-        }
-    };
-    let discard = |file_name: &str| {
-        if created {
-            if let Err(error) = product_csv_store::remove_prepared_csv(app_data_dir, file_name) {
-                tracing::warn!(%error, "照合できなかった番号入りCSVを消せませんでした");
-            }
+            (file_name, Some(pending))
         }
     };
 
     // 読み戻して全行を照合し、通ってから予約を確定する
-    let verified = product_csv_store::read_prepared_csv(app_data_dir, &file_name)
+    let saved_bytes = match &pending {
+        Some(pending) => pending.read(),
+        None => product_csv_store::read_prepared_csv(app_data_dir, &file_name),
+    };
+    let verified = saved_bytes
         .map_err(|error| format!("番号入りCSVを読み戻せません: {error}"))
         .and_then(|bytes| verify_copy(&bytes, &copy_headers, rows, &assigned));
     if let Err(message) = verified {
-        discard(&file_name);
         return Err(import_error(format!(
             "{message}。一覧には載せず、番号の予約もしていません。もう一度準備してください"
         )));
     }
-    if let Err(error) = tx.commit() {
-        discard(&file_name);
-        return Err(BizError::DatabaseError(DbError::from(error)));
+    tx.commit()
+        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
+    if let Some(pending) = pending {
+        // 予約は確定済み。ここで失敗しても、もう一度準備すれば同じ内容の予約（内容 hash と元行）で写しを作り直す
+        pending.publish().map_err(|error| {
+            tracing::warn!(%error, "番号入りCSVを一覧に載せられませんでした");
+            import_error(
+                "番号入りCSVを一覧に保存できませんでした。番号の予約は済んでいます。もう一度準備すると、同じ番号の写しを作り直します",
+            )
+        })?;
     }
     Ok(PreparedInstoreCsv {
         file_name,
@@ -853,6 +857,35 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_csv_prepare_req104_copy_is_listed_only_after_verification_and_reservation() {
+        // REQ-104 / 30 §4.8・60 §60.3（Final round 1 の Codex P2-9）: 一覧に載るのは、全行の照合と予約の確定を終えた写しだけ。
+        // 保存の直後（照合の前）は一覧に無く、書込みの失敗では一覧・予約とも増えない
+        let csv = make_csv(HEADER, &[",要採番,2,500,300,10,"]);
+        let (dir, mut conn) = setup_test_db();
+        {
+            let _fault = crate::io::product_csv_store::fault::fail_write_after(8);
+            let message =
+                import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, ""));
+            assert!(
+                message.starts_with("番号入りCSVを保存できませんでした"),
+                "{message}"
+            );
+        }
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
+
+        let store = dir.path().to_path_buf();
+        let listed_at_save = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let seen = listed_at_save.clone();
+        let _guard = hook::after_save(move |_| *seen.borrow_mut() = Some(listed(&store)));
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+        assert_eq!(*listed_at_save.borrow(), Some(Vec::new()));
+        assert_eq!(listed(dir.path()).len(), 1);
+        assert_eq!(reservations(&conn), 1);
+    }
+
+    #[test]
+    #[serial]
     fn test_csv_prepare_req104_oversized_copy_stops_before_saving_and_reserving() {
         // REQ-104 / 30 §4.8（Test Plan csv_prepare「写しの上限超過」）: 上限内の CP932 の入力から作った写し（UTF-8）が
         // `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさを理由に止める。保存・一覧・予約は増えない
@@ -868,6 +901,13 @@ mod tests {
         let message =
             import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &cp932, ""));
         assert!(message.contains("上限（20MB）を超える"), "{message}");
+        // Final round 1 の Codex P2-18: 分けると同じ元JAN の行が互いに見えなくなるので、分ける案内はしない。
+        // 超えたことと、保存・予約が 0 件であることを伝える
+        assert!(!message.contains("分けて"), "{message}");
+        assert!(
+            message.contains("写しの保存は 0 件、番号の予約は 0 件です"),
+            "{message}"
+        );
         assert!(listed(dir.path()).is_empty());
         assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
     }

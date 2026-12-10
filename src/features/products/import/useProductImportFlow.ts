@@ -205,6 +205,8 @@ export function useProductImportFlow(): UseProductImportFlowResult {
 
   const selectFile = useCallback(
     (file: PickedFile) => {
+      // 準備の応答は、押したときの file の写しを開く。その間に別の file を選ばせない
+      if (prepareMutation.isPending) return;
       if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
         toast.error("ファイルサイズが上限(20MB)を超えています");
         return;
@@ -215,7 +217,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       dispatch({ type: "select_file", filename: file.filename });
       previewMutation.mutate({ fileBytes });
     },
-    [previewMutation],
+    [previewMutation, prepareMutation.isPending],
   );
 
   const toggleOverwrite = useCallback((productCode: string, checked: boolean) => {

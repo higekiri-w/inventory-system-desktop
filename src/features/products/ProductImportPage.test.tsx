@@ -201,6 +201,66 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(mockPreviewPrepared).not.toHaveBeenCalled();
   });
 
+  it("REQ-104 csv_prepare: 準備の間はファイルを選び直せない（表示名・行・書出しの対象が同じ選択のものになる）", async () => {
+    // Final round 1 の Codex P2-10（60 §60.3）: 準備の応答が、後から選んだ別の file の preview を上書きしない
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ needs_number_lines: [3] }),
+    });
+    const preparing = createDeferred<Awaited<ReturnType<typeof commands.prepareInstoreCodeCsv>>>();
+    mockPrepare.mockReturnValue(preparing.promise);
+    mockPreviewPrepared.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ valid_rows: [numbered("2402000010016", 3)] }),
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByRole("button", { name: "番号入りCSVを準備" }));
+
+    const reselect = screen.getByRole("button", { name: "ファイルを選び直す（商品マスタCSV）" });
+    await waitFor(() => {
+      expect(reselect).toBeDisabled();
+    });
+    expect(mockPreviewImport).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      preparing.resolve({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+      await preparing.promise;
+    });
+    expect(await screen.findByText("全 1 行を照合しました")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "ファイルを選び直す（商品マスタCSV）" }),
+    ).toBeEnabled();
+  });
+
+  it("REQ-104 csv_prepare: 店内コード入りで要採番が 0 行の CSV も、番号を変えずに準備（照合・写しの保存・書出し）へ進める", async () => {
+    // Final round 1 の Codex P2-17（60 §60.3、initial-load-runbook 流れ 1 手順 5 の訂正版）
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ valid_rows: [numbered("2402000010016", 2)] }),
+    });
+    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPreviewPrepared.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ valid_rows: [numbered("2402000010016", 2)] }),
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+
+    expect(await screen.findByText("番号を変えずに写しを保存できます")).toBeInTheDocument();
+    expect(screen.queryByText("店内コードが要る行があります")).not.toBeInTheDocument();
+    // 要採番が無いので、そのまま取り込むこともできる
+    expect(screen.getByRole("button", { name: "インポート実行" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "番号入りCSVを準備" }));
+
+    expect(await screen.findByText("全 1 行を照合しました")).toBeInTheDocument();
+    expect(mockPrepare).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "USB などへ書き出す" })).toBeInTheDocument();
+  });
+
   it("REQ-104 / UI-01c-D8: 番号の衝突・割当の不一致がある間は、正常行があっても確定できない", async () => {
     mockPreviewImport.mockResolvedValue({
       status: "ok",

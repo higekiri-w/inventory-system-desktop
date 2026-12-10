@@ -87,7 +87,7 @@ export function ProductImportPage() {
 
       {state.status === "preview" &&
       state.prepared === undefined &&
-      state.preview.needs_number_lines.length > 0 ? (
+      (state.preview.needs_number_lines.length > 0 || hasInstoreCode(state.preview)) ? (
         <NumberedCsvPrepare
           needsNumberLines={state.preview.needs_number_lines}
           isPreparing={flow.isPreparing}
@@ -105,6 +105,7 @@ export function ProductImportPage() {
           isCommitting={flow.isCommitting}
           blockedReason={importBlockedReason(state.preview)}
           readOnly={state.prepared !== undefined}
+          reselectDisabled={flow.isPreparing}
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}
           onReselect={(file) => {
@@ -166,6 +167,13 @@ export function ProductImportPage() {
         </Alert>
       ) : null}
     </PageShell>
+  );
+}
+
+/** 店内コードが入った行があるか（番号を変えない訂正版も、準備で照合・写しの保存・書出しへ進める。60 §60.3） */
+function hasInstoreCode(preview: ImportPreview): boolean {
+  return [...preview.valid_rows, ...preview.duplicate_rows.map((row) => row.import_row)].some(
+    (row) => (row.instore_code ?? "") !== "",
   );
 }
 

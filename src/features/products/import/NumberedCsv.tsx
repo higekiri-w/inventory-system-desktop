@@ -26,14 +26,14 @@ function countNumbers(text: string): number {
 }
 
 export interface NumberedCsvPrepareProps {
-  /** 店内コードが要る行（元の CSV の行番号） */
+  /** 店内コードが要る行（元の CSV の行番号）。空なら、番号を変えずに照合と写しの保存だけを行う */
   needsNumberLines: number[];
   isPreparing: boolean;
   error: string | null;
   onPrepare: (externalNumbers: string) => void;
 }
 
-/** preview に要採番の行があるときの案内と「番号入りCSVを準備」（UI-01c-D5・D8） */
+/** preview に要採番の行か店内コード入りの行があるときの案内と「番号入りCSVを準備」（UI-01c-D5・D8） */
 export function NumberedCsvPrepare({
   needsNumberLines,
   isPreparing,
@@ -48,14 +48,25 @@ export function NumberedCsvPrepare({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>店内コードが要る行があります</CardTitle>
+        <CardTitle>
+          {needsNumberLines.length > 0
+            ? "店内コードが要る行があります"
+            : "番号を変えずに写しを保存できます"}
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <p className="text-sm">
-          {needsNumberLines.length.toLocaleString()} 行（{listed.join("、")} 行目
-          {rest > 0 ? ` ほか ${rest.toLocaleString()} 行` : ""}
-          ）は、JANコードが無いか、同じJANコードの商品がこのCSVにあるため、店内コードが要ります。「番号入りCSVを準備」を押すと、店内コードを入れた写しを作り、全部の行を元のCSVと照らし合わせます。元のファイルは変わりません。
-        </p>
+        {needsNumberLines.length > 0 ? (
+          <p className="text-sm">
+            {needsNumberLines.length.toLocaleString()} 行（{listed.join("、")} 行目
+            {rest > 0 ? ` ほか ${rest.toLocaleString()} 行` : ""}
+            ）は、JANコードが無いか、同じJANコードの商品がこのCSVにあるため、店内コードが要ります。「番号入りCSVを準備」を押すと、店内コードを入れた写しを作り、全部の行を元のCSVと照らし合わせます。元のファイルは変わりません。
+          </p>
+        ) : (
+          <p className="text-sm">
+            このCSVには店内コードが入っていて、新しく店内コードが要る行はありません。「番号入りCSVを準備」を押すと、番号を変えずに写しを作り、全部の行を元のCSVと照らし合わせます。写しは一覧に残り、「USB
+            などへ書き出す」で保存できます。元のファイルは変わりません。
+          </p>
+        )}
         <div className="space-y-1">
           <Label htmlFor={fieldId}>対象外行の外部番号（任意）</Label>
           <textarea
