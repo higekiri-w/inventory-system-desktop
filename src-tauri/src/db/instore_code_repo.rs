@@ -208,58 +208,6 @@ pub(crate) fn list_reservations_by_csv_hash(
     Ok(rows)
 }
 
-/// 13 桁の番号を今持っている相手（30 §4.3 の衝突検査の対象。欄の名と相手の不変キー）
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NumberHolder {
-    /// 商品の元JAN
-    Jan { product_code: String },
-    /// 商品の不変キー
-    ProductCode { product_code: String },
-    /// 商品の店内コード、または予約（廃番・事前予約を含む）の発行済み番号
-    InstoreCode { product_code: String },
-    /// レジの PLU の枠（アプリの外で登録された番号を含む。レジで観測したが記録に無い番号は、BIZ の照合が同じ形で足す）
-    PluSlot { memory_no: i64 },
-}
-
-/// `number` を持つ相手を全部返す（元JAN・不変キー・店内コード・予約・PLU の枠の順。30 §4.3）
-pub(crate) fn find_number_holders(
-    conn: &DbConnection,
-    number: &str,
-) -> Result<Vec<NumberHolder>, DbError> {
-    let mut holders = Vec::new();
-    let mut codes = |sql: &str, wrap: fn(String) -> NumberHolder| -> Result<(), DbError> {
-        let mut stmt = conn.prepare(sql)?;
-        for code in stmt.query_map(params![number], |row| row.get::<_, String>(0))? {
-            let holder = wrap(code?);
-            if !holders.contains(&holder) {
-                holders.push(holder);
-            }
-        }
-        Ok(())
-    };
-    codes(
-        "SELECT product_code FROM products WHERE jan_code = ?1 ORDER BY product_code",
-        |product_code| NumberHolder::Jan { product_code },
-    )?;
-    codes(
-        "SELECT product_code FROM products WHERE product_code = ?1",
-        |product_code| NumberHolder::ProductCode { product_code },
-    )?;
-    codes(
-        "SELECT product_code FROM products WHERE instore_code = ?1
-         UNION SELECT product_code FROM instore_code_reservations WHERE instore_code = ?1",
-        |product_code| NumberHolder::InstoreCode { product_code },
-    )?;
-    let mut stmt = conn
-        .prepare("SELECT memory_no FROM plu_slots WHERE scanning_code = ?1 ORDER BY memory_no")?;
-    for memory_no in stmt.query_map(params![number], |row| row.get(0))? {
-        holders.push(NumberHolder::PluSlot {
-            memory_no: memory_no?,
-        });
-    }
-    Ok(holders)
-}
-
 /// 番号の使い方（30 §4.3）。品の使い方は発行先の不変キーを持つ
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum NumberUse {

@@ -38,20 +38,6 @@ pub fn read_unrecorded_codes(
     Ok(serde_json::from_str(&value).ok())
 }
 
-/// その番号を、記録に無い番号として観測した memory No.（昇順）。値を読めないときは `None`
-pub fn find_unrecorded_memory_nos(
-    conn: &DbConnection,
-    number: &str,
-) -> Result<Option<Vec<i64>>, DbError> {
-    Ok(read_unrecorded_codes(conn)?.map(|codes| {
-        codes
-            .into_iter()
-            .filter(|(_, code)| code == number)
-            .map(|(memory_no, _)| memory_no)
-            .collect()
-    }))
-}
-
 /// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）
 pub fn parse_settlement_no(value: &str) -> Option<i64> {
     (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
@@ -248,7 +234,17 @@ mod tests {
         // REQ-907 / 33 §16.3、30 §4.3: レジで観測したが記録に無い番号は毎回丸ごと置き換え、0 件なら行を置かない。
         // 読めない値は観測なし（空）と区別して None を返す（BIZ が原因と直し方の文で止める）
         let (_dir, conn) = crate::db::test_support::setup_test_db();
-        let find = |number: &str| find_unrecorded_memory_nos(&conn, number);
+        let find = |number: &str| {
+            read_unrecorded_codes(&conn).map(|codes| {
+                codes.map(|codes| {
+                    codes
+                        .into_iter()
+                        .filter(|(_, code)| code == number)
+                        .map(|(memory_no, _)| memory_no)
+                        .collect::<Vec<i64>>()
+                })
+            })
+        };
         assert_eq!(find("2402010020012").unwrap(), Some(vec![]));
         let codes = [
             (218, "2402010020012"),

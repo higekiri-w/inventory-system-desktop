@@ -384,6 +384,7 @@ pub fn create_product(
                     group_no,
                     Some(&candidate.product_code),
                     None,
+                    &numbers_before,
                 )?;
                 group_no = Some(reservation.group_no);
                 // 販売番号が変わるので未反映にする。既存のキー・元JAN・FK・連動の設定は変えない
@@ -402,13 +403,21 @@ pub fn create_product(
                 ));
                 reassigned_product_codes.push(candidate.product_code.clone());
             }
-            let reservation = instore_code::issue(&tx, req.department_id, group_no, None, None)?;
+            let reservation = instore_code::issue(
+                &tx,
+                req.department_id,
+                group_no,
+                None,
+                None,
+                &numbers_before,
+            )?;
             (reservation.product_code, Some(reservation.instore_code))
         }
     } else {
         // 元JAN の無い品は 1 品 1 群。店内コードを不変キーにする
         instore_code::ensure_issue_open(&tx)?;
-        let reservation = instore_code::issue(&tx, req.department_id, None, None, None)?;
+        let reservation =
+            instore_code::issue(&tx, req.department_id, None, None, None, &numbers_before)?;
         (reservation.product_code, Some(reservation.instore_code))
     };
 
@@ -2085,7 +2094,7 @@ pub(crate) fn check_import_numbers(
         .collect();
 
     // 4. 新しい一致を、持ち込んだ行に帰す。両方の使い方がこの CSV の行のものなら、両方の行に相手の行を示す（TD-1277）
-    let column_of = |held: &NumberUse| match held {
+    let csv_column = |held: &NumberUse| match held {
         NumberUse::Key(_) => COLUMN_KEY,
         NumberUse::Jan(_) => COLUMN_JAN,
         _ => COLUMN_INSTORE,
@@ -2139,7 +2148,7 @@ pub(crate) fn check_import_numbers(
                         .iter()
                         .position(|c| *c == column)
                 };
-                if other_rows == [row] && rank(column_of(mine)) < rank(column_of(other)) {
+                if other_rows == [row] && rank(csv_column(mine)) < rank(csv_column(other)) {
                     blamed = true;
                     continue;
                 }
@@ -2150,13 +2159,13 @@ pub(crate) fn check_import_numbers(
                 {
                     Some(&other_row) => Opponent::Row {
                         row: other_row,
-                        column: column_of(other),
+                        column: csv_column(other),
                     },
                     None => Opponent::Use(other.clone()),
                 };
                 let finding = NumberFinding::Overlap {
                     row,
-                    column: column_of(mine),
+                    column: csv_column(mine),
                     number: number.to_string(),
                     other,
                 };
@@ -2296,7 +2305,7 @@ pub(crate) fn describe_number_findings(
                     Opponent::Use(NumberUse::External) => (
                         0,
                         conflict(format!(
-                            "{column} {number} は対象外行の外部番号と重なっています。{recheck}"
+                            "{column} {number} が、対象外行の外部番号と重なっています。元の資料を確かめて直してください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください"
                         )),
                     ),
                     Opponent::Use(held) => (2, {
@@ -2327,7 +2336,9 @@ pub(crate) fn describe_number_findings(
                             // 商品コードが、記録にあるレジの枠の番号と重なる。枠はアプリが外さない（33 §16.6）ので、
                             // PLU の書出しでは直らない。自分の元JAN と同じ番号のキーは枠と重ねてよいので、それを 1 つ目の
                             // 直し方にする。レジで観測しただけの番号（記録に無い）は、次の書出しと締めで外れうるので、この文にしない
-                            (Some(slot), _, _) => conflict(register_slot_message(number, slot.memory_no)),
+                            (Some(slot), _, _) => {
+                                conflict(register_slot_message(number, slot.memory_no))
+                            }
                             (None, Some((code, line_no)), _) => ImportNumberError {
                                 message: format!(
                                     "{overlap}。{line_no} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
@@ -2457,17 +2468,17 @@ pub fn preview_import(conn: &DbConnection, file_bytes: &[u8]) -> Result<ImportPr
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-    Ok(preview_parsed(&tx, &parse_result, &Default::default())?.0)
+    Ok(preview_parsed(&tx, &parse_result, &Default::default())?.preview)
 }
 
 /// preview の芯（30 §4.8）。読み込んだ CSV の全行を検査し、確定に入る行を試しに書いて番号を見る。
-/// 戻り値は preview と、要採番行（元行番号）ごとの、その元JAN の仲間の最小の番号（準備の発番が使う）。
+/// 準備は、要採番行ごとの仲間の番号と、番号の衝突の文も使う。
 /// `external` は対象外行の外部番号（準備だけ）
 pub(crate) fn preview_parsed(
     conn: &rusqlite::Transaction<'_>,
     parse_result: &crate::io::product_csv_importer::ImportParseResult,
     external: &std::collections::HashSet<String>,
-) -> Result<(ImportPreview, NeededGroups), BizError> {
+) -> Result<ParsedPreview, BizError> {
     // 行エラーの行は確定に入らないので、試しに書かない（元JAN を直す行・同じ元JAN の相手に数えない。30 §4.3・§4.8）。
     // それで行エラーが増えたら、増えなくなるまで見直す
     // ponytail: 行エラーのある CSV は全行の検査と試しの書込みを 2 回以上流す。大きい CSV の preview が遅ければ、番号の検査だけを見直す形にする
@@ -2477,19 +2488,25 @@ pub(crate) fn preview_parsed(
         .map(|error| (error.line_no, vec![error.error_message.clone()]))
         .collect();
     loop {
-        let (preview, needed) = preview_rows(conn, parse_result, &known, external)?;
+        let checked = preview_rows(conn, parse_result, &known, external)?;
         let before = known.len();
-        for row in &preview.error_rows {
+        for row in &checked.preview.error_rows {
             known.insert(row.line_no, row.errors.clone());
         }
         if known.len() == before {
-            return Ok((preview, needed));
+            return Ok(checked);
         }
     }
 }
 
-/// 要採番行の元行番号 → その元JAN の仲間の最小の番号（無ければ新しい仲間）
-pub(crate) type NeededGroups = std::collections::HashMap<usize, Option<i64>>;
+/// preview の芯の結果
+pub(crate) struct ParsedPreview {
+    pub preview: ImportPreview,
+    /// 要採番行の元行番号 → その元JAN の仲間の最小の番号（無ければ新しい仲間）
+    pub needed_groups: std::collections::HashMap<usize, Option<i64>>,
+    /// 番号の衝突（元行番号と文。行の順）
+    pub conflicts: Vec<(usize, String)>,
+}
 
 /// preview の検査を終えた 1 行
 struct CheckedRow<'a> {
@@ -2509,9 +2526,10 @@ fn preview_rows(
     parse_result: &crate::io::product_csv_importer::ImportParseResult,
     known: &std::collections::HashMap<usize, Vec<String>>,
     external: &std::collections::HashSet<String>,
-) -> Result<(ImportPreview, NeededGroups), BizError> {
+) -> Result<ParsedPreview, BizError> {
     let mut needs_number_lines = Vec::new();
-    let mut needed_groups = NeededGroups::new();
+    let mut needed_groups = std::collections::HashMap::new();
+    let mut conflicts = Vec::new();
     let mut has_number_conflict = false;
     let mut checked: Vec<CheckedRow<'_>> = Vec::with_capacity(parse_result.rows.len());
 
@@ -2815,7 +2833,10 @@ fn preview_rows(
         }
         errors.extend_from_slice(&checked.errors[..checked.number_at]);
         for error in found.messages {
-            has_number_conflict |= error.conflict;
+            if error.conflict {
+                has_number_conflict = true;
+                conflicts.push((line_no, error.message.clone()));
+            }
             errors.push(error.message);
         }
         errors.extend_from_slice(&checked.errors[checked.number_at..]);
@@ -2853,8 +2874,8 @@ fn preview_rows(
         }
     }
 
-    Ok((
-        ImportPreview {
+    Ok(ParsedPreview {
+        preview: ImportPreview {
             valid_rows,
             error_rows,
             duplicate_rows,
@@ -2862,7 +2883,8 @@ fn preview_rows(
             has_number_conflict,
         },
         needed_groups,
-    ))
+        conflicts,
+    })
 }
 
 /// プレビュー済みの行をDBに一括登録する（TX）
@@ -8011,7 +8033,7 @@ pub(crate) mod tests {
         add_color(&mut conn, &shared, 1).unwrap();
         let first = stored(&conn, "X-1").instore_code.unwrap();
         // 商品の無い予約（CSV の準備だけ・欠落品）
-        let reserved_only = instore_code::issue(&conn, 2, None, None, None)
+        let reserved_only = instore_code::issue(&conn, 2, None, None, None, &Default::default())
             .unwrap()
             .instore_code;
 

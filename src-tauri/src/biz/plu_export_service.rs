@@ -2359,9 +2359,10 @@ pub(crate) mod tests {
         create_numbered(&mut conn, "控えの前の品").unwrap();
         let backup = backup_of(&conn, &dir, "b");
         let key_reserved = create_numbered(&mut conn, "予約ありの品").unwrap();
-        let prepared_only = crate::biz::instore_code::issue(&conn, 2, None, None, None)
-            .unwrap()
-            .instore_code;
+        let prepared_only =
+            crate::biz::instore_code::issue(&conn, 2, None, None, None, &Default::default())
+                .unwrap()
+                .instore_code;
         let key_unreserved = create_numbered(&mut conn, "予約なしの品").unwrap();
         conn.execute(
             "DELETE FROM instore_code_reservations WHERE product_code = ?1",
