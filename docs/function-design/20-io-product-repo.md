@@ -129,7 +129,7 @@ pub fn replace_unrecorded_codes(conn: &DbConnection, codes: &BTreeMap<i64, Strin
 pub fn find_unrecorded_memory_nos(conn: &DbConnection, number: &str) -> Result<Vec<i64>, DbError>
 ```
 
-- `replace_unrecorded_codes` / `find_unrecorded_memory_nos`: レジで観測したが `plu_slots` の記録に無い番号（[plu-tables](../db-design/plu-tables.md)）を置き換える・その番号を観測した memory No. を返す。読めない値は観測なしとして扱う
+- `replace_unrecorded_codes` / `find_unrecorded_memory_nos`: レジで観測したが `plu_slots` の記録に無い番号（[plu-tables](../db-design/plu-tables.md)）を置き換える・その番号を観測した memory No. を返す。読めない値は error（占有を無いものとして番号を通さない）
 
 - `replace_all_slots`: 全行をいったん空き（`status='free'`・`scanning_code` が NULL）にしてから、渡された行を memory No. ごとに `update_slot` で書く（restore の引き継ぎ。[71 §71.7](71-mnt-backup.md) ステップ 6a）。行ごとに上書きするだけだと、同じ JAN の `reserved` / `active` が途中で 2 行になり、partial UNIQUE で落ちる。渡す行が全件であることは呼出側が確かめる。書く先に無い memory No. は `update_slot` の error
 - `parse_settlement_no`: 精算回数を 10 進の整数として読む（ASCII の数字だけ、`i64` に収まる、前の 0 を許す。読めなければ `None`）。BIZ-04 の照合（[33 §16.3](33-biz-plu-export-service.md)）と restore が同じ読み方をする

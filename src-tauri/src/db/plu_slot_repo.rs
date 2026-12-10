@@ -28,13 +28,15 @@ pub fn replace_unrecorded_codes(
 }
 
 /// その番号を、記録に無い番号として観測した memory No.（昇順）。
-/// 読めない値は観測なしとして扱う（アプリだけが書く値で、次の全枠照合が置き換える）
+/// 読めない値は error にする（占有を無いものとして番号を通さない。次の全枠照合が置き換える）
 pub fn find_unrecorded_memory_nos(conn: &DbConnection, number: &str) -> Result<Vec<i64>, DbError> {
     let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
         return Ok(Vec::new());
     };
     let codes: std::collections::BTreeMap<i64, String> =
-        serde_json::from_str(&value).unwrap_or_default();
+        serde_json::from_str(&value).map_err(|error| {
+            DbError::QueryFailed(format!("レジで観測した番号の記録を読めません: {error}"))
+        })?;
     Ok(codes
         .into_iter()
         .filter(|(_, code)| code == number)
@@ -231,6 +233,37 @@ mod tests {
         ] {
             assert_eq!(parse_settlement_no(value), expected, "{value:?}");
         }
+    }
+
+    #[test]
+    fn test_unrecorded_codes_req907_replace_find_and_reject_unreadable_value() {
+        // REQ-907 / 33 §16.3、30 §4.3: レジで観測したが記録に無い番号は毎回丸ごと置き換え、0 件なら行を置かない。
+        // 読めない値は観測なしとして通さず error にする
+        let (_dir, conn) = crate::db::test_support::setup_test_db();
+        let find = |number: &str| find_unrecorded_memory_nos(&conn, number);
+        assert!(find("2402010020012").unwrap().is_empty());
+        let codes = [
+            (218, "2402010020012"),
+            (217, "2402010020012"),
+            (300, "01234565"),
+        ]
+        .into_iter()
+        .map(|(memory_no, code)| (memory_no, code.to_string()))
+        .collect();
+        replace_unrecorded_codes(&conn, &codes).unwrap();
+        assert_eq!(find("2402010020012").unwrap(), [217, 218]);
+        assert_eq!(find("01234565").unwrap(), [300]);
+        assert!(find("1234565").unwrap().is_empty(), "先頭の 0 を落とさない");
+
+        crate::db::system_repo::upsert_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY, "{broken")
+            .unwrap();
+        assert!(find("01234565").is_err());
+
+        replace_unrecorded_codes(&conn, &std::collections::BTreeMap::new()).unwrap();
+        assert!(
+            !crate::db::system_repo::has_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY).unwrap()
+        );
+        assert!(find("01234565").unwrap().is_empty());
     }
 
     #[test]
