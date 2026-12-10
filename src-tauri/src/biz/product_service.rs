@@ -1706,7 +1706,7 @@ fn import_overlap_message(
 /// その文（30 §4.3 の双方向の照合のうち、後から来た元JAN・キーの向き）。許す組は `find_conflict` と同じ。
 /// JANコードは本人の店内コードと同じでも当てる（CSV の中の検査 `CsvNumberUse::other_use` と同じ）。
 /// preview と確定の TX が同じ関数を呼ぶ
-// ponytail: 相手は DB の今の値で見る（店内コードの検査と同じ）。相手の元JAN も同じ CSV で直す行は当たるので、
+// ponytail: 相手は DB の今の値で見る（店内コードの検査と同じ）。相手の元JAN も同じ CSV で直す新規の行は当たるので、
 // 相手の行を先に取り込む。その取込みを 1 回で通す必要が出たら、確定の対象の行を DB に重ねて見る
 fn import_row_incoming_number_error(
     conn: &DbConnection,
@@ -2008,10 +2008,16 @@ pub fn preview_import(conn: &DbConnection, file_bytes: &[u8]) -> Result<ImportPr
                 errors.push(message);
             }
         }
-        // 商品コードがほかの行の元JAN と同じ番号（本人の元JAN なら、先登録品の元JAN キーとして許す）
-        let key_as_jan_line = Some(product_code.as_str())
-            .filter(|key| jan_code.as_deref() != Some(*key))
-            .and_then(|key| number_use.jan_line(key));
+        // 商品コードがほかの行の元JAN と同じ番号（先登録品の元JAN キーは、本人の元JAN を直した後も許す）
+        let key_as_jan_line = match number_use.jan_line(&product_code) {
+            Some(line)
+                if jan_code.as_deref() != Some(product_code.as_str())
+                    && !instore_code::is_registered_jan_key(conn, &product_code)? =>
+            {
+                Some(line)
+            }
+            _ => None,
+        };
         if let Some(message) =
             import_row_incoming_number_error(conn, &product_code, jan_code.as_deref())?
         {
@@ -2231,9 +2237,10 @@ fn import_commit_number_check(
         {
             return refuse(row, message);
         }
-        // 商品コードがほかの行の元JAN と同じ番号（本人の元JAN なら、先登録品の元JAN キーとして許す）
+        // 商品コードがほかの行の元JAN と同じ番号（先登録品の元JAN キーは、本人の元JAN を直した後も許す）
         if row.jan_code.as_deref() != Some(row.product_code.as_str())
             && jan_rows.contains_key(row.product_code.as_str())
+            && !instore_code::is_registered_jan_key(conn, &row.product_code)?
         {
             return refuse(
                 row,
@@ -7747,6 +7754,69 @@ pub(crate) mod tests {
             "{:?}",
             own_slot.error_rows
         );
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_jan_correction_keeps_first_registered_jan_key_and_next_color_joins_partner_group(
+    ) {
+        // REQ-104 / 30 §4.3（許す組「仲間の元JAN と先登録品の元JAN キー」、元JAN訂正。TD-1272）・§4.9 手順 1:
+        // 元JAN をキーにした先登録品 P の元JAN だけを CSV の上書きで直す。P のキーが残る仲間 Q の元JAN と同じ番号でも
+        // preview・確定とも通り、P はキーと店内コードを保って新しい元JAN の候補に移る。その後の上書きも通り、
+        // 元の元JAN の新しい色は Q の仲間の次の枝番になる
+        let (_dir, mut conn) = setup_test_db();
+        let (old_jan, new_jan) = (jan(61), jan(62));
+        seed_jan_product(&conn, &old_jan, Some(&old_jan), false);
+        let partner = add_color(&mut conn, &old_jan, 1).unwrap().product_code;
+        let first_code = stored(&conn, &old_jan).instore_code.unwrap();
+        let partner_pair = instore_code::pair_of(&partner).unwrap();
+        assert_eq!(
+            instore_code::pair_of(&first_code).unwrap(),
+            (partner_pair.0, 1)
+        );
+        let before = allocation_state(&conn);
+
+        let header = "商品コード,商品名,部門ID,売価,原価,税率,JANコード";
+        let csv = make_csv(
+            header,
+            &[
+                &format!("{old_jan},元JANを直す先登録品,1,500,300,10,{new_jan}"),
+                &format!("{partner},残る仲間,1,500,300,10,{old_jan}"),
+            ],
+        );
+        let overwrite = |conn: &mut DbConnection| {
+            let preview = preview_import(conn, &csv).unwrap();
+            assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+            assert!(!preview.has_number_conflict && preview.needs_number_lines.is_empty());
+            let rows: Vec<ImportRow> = preview
+                .duplicate_rows
+                .iter()
+                .map(|row| row.import_row.clone())
+                .collect();
+            let result = commit_import(conn, rows, vec![old_jan.clone(), partner.clone()]).unwrap();
+            assert_eq!(result.updated_count, 2);
+        };
+        overwrite(&mut conn);
+        let first = stored(&conn, &old_jan);
+        assert_eq!(first.jan_code.as_deref(), Some(new_jan.as_str()));
+        assert_eq!(first.instore_code.as_deref(), Some(first_code.as_str()));
+        assert_eq!(group_keys(&conn, &new_jan), vec![old_jan.clone()]);
+        assert_eq!(group_keys(&conn, &old_jan), vec![partner.clone()]);
+        assert_eq!(allocation_state(&conn), before, "番号と予約は動かない");
+
+        // 元の元JAN の新しい色: 先登録品のキーでは止めず、残る仲間の仲間番号の次の枝番
+        let color = add_color(&mut conn, &old_jan, 1).unwrap().product_code;
+        assert_eq!(
+            instore_code::pair_of(&color).unwrap(),
+            (partner_pair.0, partner_pair.1 + 1)
+        );
+        assert_eq!(
+            group_keys(&conn, &old_jan),
+            vec![partner.clone(), color.clone()]
+        );
+
+        // 訂正の後の同じ CSV の上書きも通る（先登録品のキーと仲間の元JAN は同じ番号のまま）
+        overwrite(&mut conn);
     }
 
     #[test]

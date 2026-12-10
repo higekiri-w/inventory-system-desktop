@@ -183,6 +183,13 @@ pub(crate) fn describe_holder(
     })
 }
 
+/// 登録済みの品の、店内コードの形でないキーか（30 §4.3 の「先登録品の元JAN キー」。元JAN を直しても品はこのキーを保つ）
+// ponytail: 店内コードの形（先頭 24）の番号を元JAN としてキーにした品は外れ、仲間の元JAN との重なりで止まる。
+// その品の元JAN の訂正が要るようになったら、キーが店内コードとして発行・予約されていないことで見分ける
+pub(crate) fn is_registered_jan_key(conn: &DbConnection, key: &str) -> Result<bool, BizError> {
+    Ok(!is_instore_code_shape(key) && product_repo::find_by_product_code(conn, key)?.is_some())
+}
+
 /// `number` を、発行先 `owner`（不変キー）と元JAN `jan` の品が使ってよいかを 13 桁全体で確かめる（30 §4.3）。
 /// 許すのは、本人のキーと本人の店内コード、元JAN どうしの一致、仲間の元JAN と先登録品の元JAN キーの一致。
 /// それ以外の相手がいれば、最初の相手を返す
@@ -193,15 +200,23 @@ pub(crate) fn find_conflict(
     jan: Option<&str>,
 ) -> Result<Option<NumberHolder>, BizError> {
     let number_is_own_jan = jan == Some(number);
-    for holder in instore_code_repo::find_number_holders(conn, number)? {
+    let holders = instore_code_repo::find_number_holders(conn, number)?;
+    // 今その番号を元JAN に持つ品（仲間）がいるか
+    let has_jan_partner = holders
+        .iter()
+        .any(|holder| matches!(holder, NumberHolder::Jan { .. }));
+    for holder in holders {
         let allowed = match &holder {
-            NumberHolder::Jan { product_code } => number_is_own_jan || product_code == owner,
-            // 先登録品が元JAN をキーにしていて、今も同じ元JAN の仲間なら許す
+            // 元JAN を直した先登録品は、キーが元の仲間の元JAN と同じ番号のまま残る（TD-1272）
+            NumberHolder::Jan { product_code } => {
+                number_is_own_jan
+                    || product_code == owner
+                    || (number == owner && is_registered_jan_key(conn, owner)?)
+            }
+            // 相手のキーは先登録品の元JAN キーで、その番号の元JAN の仲間が今いるなら許す
+            // （相手が元JAN を直した後も。TD-1272）
             NumberHolder::ProductCode { product_code } => {
-                product_code == owner
-                    || (number_is_own_jan
-                        && product_repo::find_by_product_code(conn, product_code)?
-                            .is_some_and(|found| found.product.jan_code.as_deref() == jan))
+                product_code == owner || (number_is_own_jan && has_jan_partner)
             }
             NumberHolder::InstoreCode { product_code } => product_code == owner,
             // レジの枠は、元JAN としての登録か、本人に予約済みの番号なら本人のレジ登録
