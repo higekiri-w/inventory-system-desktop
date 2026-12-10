@@ -1124,8 +1124,11 @@ mod plu_snapshot {
 }
 
 /// 店内コードの①（packet `2026-12-10-instore-code-products-csv` の `## L3`）の入力物。合成の値だけ:
-/// - `instore-csv/`: 商品CSV（BOM 付き UTF-8 と CP932 の同じ内容）、対象外行の外部番号、通常エラー混在・番号衝突の CSV
+/// - `instore-csv/`: 商品CSV（BOM 付き UTF-8 と CP932 の同じ内容）、対象外行の外部番号、通常エラー混在・番号衝突の CSV、
+///   準備済み A＋B の元の CSV `products-ab.csv`（先にフォームで JAN `jan(6)` の単独品 A を登録し、この CSV を準備して写しを確定する。A は上書き）
 /// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）
+/// - `instore-current/inventory.db`: 復元の前の DB。これに `instore-backup` を戻すと、予約ありの品と予約なしの品の両方が
+///   未登録の品の一覧に残る。通常の操作だけで作った状態で、同じ状態は画面からも作れる（`write_current_db` の手順）
 /// - `instore-sd-1`・`instore-sd-2`: 全枠の Z004 だけの合成の SD（基準になる締めと、その後の締め）
 ///
 /// 読み戻しに BIZ の準備・取込み・復元・照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
@@ -1145,12 +1148,16 @@ mod instore_code {
     use chrono::NaiveDate;
     use std::path::{Path, PathBuf};
 
-    const OUTPUTS: [&str; 4] = [
+    const OUTPUTS: [&str; 5] = [
         "instore-csv",
         "instore-backup",
+        "instore-current",
         "instore-sd-1",
         "instore-sd-2",
     ];
+    /// 復元の前の DB にだけある品（控えを戻すと欠落する）: 予約のある品と、予約の無い品
+    const AFTER_BACKUP_NAME: &str = "合成 控えの後の品";
+    const UNRESERVED_NAME: &str = "合成 予約の無い品";
     /// 基準になる締めと、その後の締めの精算回数
     const BASELINE_SETTLEMENT: i64 = 201;
     const HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード,店内コード";
@@ -1172,6 +1179,27 @@ mod instore_code {
             format!("L3C-RED,合成 毛糸 赤,1,700,300,10,{},", jan(2)),
             format!("L3C-BLUE,合成 毛糸 青,1,700,300,10,{},", jan(2)),
         ]
+    }
+
+    /// 準備済み A＋B の元の CSV: 登録済みの単独品 A（商品コード = 元JAN）の上書きの行と、同じ元JAN で商品コードが空の B の行
+    fn ab_lines() -> Vec<String> {
+        vec![
+            HEADER.to_string(),
+            format!("{0},合成 CSVの A,1,700,300,10,{0},", jan(6)),
+            format!(",合成 CSVの B,1,700,300,10,{},", jan(6)),
+        ]
+    }
+
+    /// 元JAN のある単独品 A をフォームと同じ道で登録し、不変キーを返す（初期在庫の入庫 = 履歴 1 件）
+    fn register_a(conn: &mut DbConnection) -> String {
+        let request = ProductCreateRequest {
+            name: "合成 CSVの A".to_string(),
+            jan_code: Some(jan(6)),
+            department_id: 1,
+            initial_stock: 5,
+            ..default_create_request()
+        };
+        create_product(conn, request).unwrap().product_code
     }
 
     fn utf8_bom(lines: &[String]) -> Vec<u8> {
@@ -1232,10 +1260,54 @@ mod instore_code {
                 format!("L3C-X2,合成 衝突 2,1,500,300,10,,{}", first_issued()),
             ]),
         );
+        put("products-ab.csv", utf8_bom(&ab_lines()));
         let (_dir, conn, _) = seeded_db();
         crate::mnt::backup::create_backup(&conn, &out.join("instore-backup")).unwrap();
         write_sd(out, "instore-sd-1", day, 1, BASELINE_SETTLEMENT);
         write_sd(out, "instore-sd-2", day, 1, BASELINE_SETTLEMENT + 1);
+        write_current_db(out, day);
+    }
+
+    fn backup_file(out: &Path) -> PathBuf {
+        std::fs::read_dir(out.join("instore-backup"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .next()
+            .expect("控えがありません")
+    }
+
+    /// 復元の前の DB を、画面と同じ操作の順で作って `instore-current/inventory.db` に書く:
+    /// 1. 空の DB に、部門 2 の元JAN なしの品を登録する（控えの品とは別のキーになる）
+    /// 2. `instore-backup` を戻す（採番表は控えの予約を持たないので引き継がず、1 の品は予約なしで一覧に残る）
+    /// 3. 基準の SD と後の締めの SD を読んで発番を再開する
+    /// 4. 元JAN なしの品を登録する（控えに無く、予約がある）
+    fn write_current_db(out: &Path, day: NaiveDate) {
+        let numbered = |conn: &mut DbConnection, name: &str, department_id: i64| {
+            let request = ProductCreateRequest {
+                name: name.to_string(),
+                department_id,
+                ..default_create_request()
+            };
+            create_product(conn, request).unwrap();
+        };
+        let (dir, mut conn) = setup_test_db();
+        numbered(&mut conn, UNRESERVED_NAME, 2);
+        let (mut conn, _) = crate::mnt::backup::restore_backup(
+            conn,
+            &backup_file(out),
+            &dir.path().join("test.db"),
+        )
+        .unwrap();
+        refresh(&mut conn, out, "instore-sd-1", day);
+        refresh(&mut conn, out, "instore-sd-2", day);
+        numbered(&mut conn, AFTER_BACKUP_NAME, 1);
+        let folder = out.join("instore-current");
+        std::fs::create_dir_all(&folder).unwrap();
+        conn.execute(
+            "VACUUM INTO ?1",
+            [folder.join("inventory.db").to_str().unwrap()],
+        )
+        .unwrap();
     }
 
     fn read(out: &Path, name: &str) -> Vec<u8> {
@@ -1323,12 +1395,76 @@ mod instore_code {
         let conflict = preview_import(&conn, &read(out, "products-conflict.csv")).unwrap();
         assert!(conflict.has_number_conflict);
 
-        // 発番待ち: 新しい PC へ控えを戻すと待ちで始まり、基準の SD（締め 201）では解けず、後の締め（202）の照合で再開する
-        let backup: PathBuf = std::fs::read_dir(out.join("instore-backup"))
+        // CSVの確定（準備済み A＋B）: 登録済みの単独品 A の上書きと、同じ元JAN で商品コードが空の B。
+        // 準備した写しを確定すると、A の履歴を保ち、両品の表示の番号と保存の番号が一致する
+        let (_dir, mut conn) = setup_test_db();
+        let a = register_a(&mut conn);
+        let data = tempfile::tempdir().unwrap();
+        let prepared =
+            prepare_instore_code_csv(&mut conn, data.path(), &read(out, "products-ab.csv"), "")
+                .unwrap();
+        let copy = read_prepared_instore_csv(data.path(), &prepared.file_name).unwrap();
+        let preview = preview_import(&conn, &copy).unwrap();
+        assert!(preview.needs_number_lines.is_empty() && !preview.has_number_conflict);
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        assert_eq!(
+            (preview.duplicate_rows.len(), preview.valid_rows.len()),
+            (1, 1)
+        );
+        let a_row = preview.duplicate_rows[0].import_row.clone();
+        assert_eq!(a_row.product_code, a);
+        let b = preview.valid_rows[0].product_code.clone();
+        let shown = [
+            a_row.instore_code.clone().unwrap(),
+            preview.valid_rows[0].instore_code.clone().unwrap(),
+        ];
+        assert_ne!(shown[0], shown[1]);
+        let mut rows = preview.valid_rows;
+        rows.push(a_row);
+        let saved = commit_import(&mut conn, rows, vec![a.clone()]).unwrap();
+        assert_eq!((saved.created_count, saved.updated_count), (1, 1));
+        let saved_number = |key: &str| -> String {
+            conn.query_row(
+                "SELECT instore_code FROM products WHERE product_code = ?1",
+                [key],
+                |row| row.get(0),
+            )
             .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .next()
-            .expect("控えがありません");
+        };
+        assert_eq!([saved_number(&a), saved_number(&b)], shown);
+        let history: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM inventory_movements WHERE product_code = ?1",
+                [&a],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(history, 1, "上書きの後も A の履歴が残る");
+
+        let backup = backup_file(out);
+        // 復元・未登録の品: 復元の前の DB に控えを戻すと、予約ありの品（控えの後に登録）と
+        // 予約なしの品（前回の一覧の残り）の両方が欠落として一覧に残る
+        let work = tempfile::tempdir().unwrap();
+        let db_path = work.path().join("inventory.db");
+        std::fs::copy(out.join("instore-current").join("inventory.db"), &db_path).unwrap();
+        let current = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+        let (_restored, result) =
+            crate::mnt::backup::restore_backup(current, &backup, &db_path).unwrap();
+        assert!(!result.used_backup_allocation, "同じ PC の採番表を引き継ぐ");
+        let missing: Vec<(Option<&str>, bool)> = result
+            .missing_products
+            .iter()
+            .map(|missing| (missing.name.as_deref(), missing.has_reservation))
+            .collect();
+        assert_eq!(
+            missing,
+            [
+                (Some(AFTER_BACKUP_NAME), true),
+                (Some(UNRESERVED_NAME), false)
+            ]
+        );
+
+        // 発番待ち: 新しい PC へ控えを戻すと待ちで始まり、基準の SD（締め 201）では解けず、後の締め（202）の照合で再開する
         let (dir, fresh) = setup_test_db();
         let (mut conn, result) =
             crate::mnt::backup::restore_backup(fresh, &backup, &dir.path().join("test.db"))
@@ -1395,7 +1531,7 @@ mod instore_code {
         write_instore_files(check.path(), day);
         assert_instore_flow(check.path(), day);
         println!(
-            "店内コードの①の L3 の入力物を {} に書きました（T = {day}。instore-csv・instore-backup・instore-sd-1・instore-sd-2）",
+            "店内コードの①の L3 の入力物を {} に書きました（T = {day}。instore-csv・instore-backup・instore-current・instore-sd-1・instore-sd-2）",
             out.display()
         );
     }
