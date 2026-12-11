@@ -1131,7 +1131,8 @@ mod plu_snapshot {
 ///   JAN の欄に、控えの後の品へ発番される番号を入れ誤った品を 1 件持つ
 /// - `instore-current/inventory.db`: 復元の前の DB。これに `instore-backup` を戻すと、予約ありの品（元JAN のある色と、無い品）と
 ///   予約なしの品、元JAN を空にした品（JAN を入れ直す品）が、復元の後に直す品の一覧に残る。通常の操作だけで作った状態で、
-///   同じ状態は画面からも作れる（`seeded_db`・`write_current_db` の手順）
+///   同じ状態は画面からも作れる（`seeded_db`・`write_current_db` の手順）。控えの後の品の在庫の要再確認（範囲 0〜5 個）だけは、
+///   写しの列へ直に書く（計数と同じ日の入出庫から作ると、生成の日付に依る）
 /// - `instore-sd-1`・`instore-sd-2`: 全枠の Z004 だけの合成の SD（基準になる締めと、その後の締め）
 ///
 /// 読み戻しに BIZ の準備・取込み・復元・照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
@@ -1146,12 +1147,16 @@ mod instore_code {
     use crate::biz::plu_export_service::PluRegisterSnapshotRefresh;
     use crate::biz::product_service::tests::{add_color, default_create_request};
     use crate::biz::product_service::{
-        commit_import, create_product, preview_import, ProductCreateRequest,
-        ProductReregisterTarget,
+        commit_import, create_product, create_supplier, preview_import, toggle_discontinue,
+        ProductCreateRequest, ProductReregisterTarget,
     };
     use crate::biz::BizError;
     use crate::db::test_support::setup_test_db;
+    use crate::db::product_repo::{ProductStockUnit, ProductTaxRate};
     use crate::db::DbConnection;
+    use crate::mnt::backup::{
+        RestoreMissingProduct, RestorePreviousProduct, RestorePreviousStockRange,
+    };
     use chrono::NaiveDate;
     use std::path::{Path, PathBuf};
 
@@ -1167,6 +1172,10 @@ mod instore_code {
     const UNRESERVED_NAME: &str = "合成 予約の無い品";
     /// 控えの後に足した、控えの色と同じ元JAN の色（控えに無く、予約があり、元JAN を持つ。再登録で元JAN を引き継ぐ）
     const AFTER_BACKUP_COLOR_NAME: &str = "合成 控えの後の色";
+    /// 控えの後に足した取引先（控えの後の色が持つ。戻したデータに無いので、再登録の画面は未選択で名指す。51 §7.5 Create 2a）
+    const AFTER_BACKUP_SUPPLIER_NAME: &str = "合成 控えの後の取引先";
+    /// 復元のたびに書く、戻した控えの作成日時の key（71 §71.7 手順 6a の 7）
+    const SALES_REIMPORT_SINCE_KEY: &str = "restore_sales_reimport_since";
     /// 控えの時点の元JAN が、控えの後の品に発番された番号と同じ品（控えを戻すと元JAN が空になる。71 §71.7 手順 6a の 6）
     const FIX_JAN_NAME: &str = "合成 JAN を入れ直す品";
     /// 基準になる締めと、その後の締めの精算回数
@@ -1322,8 +1331,10 @@ mod instore_code {
     /// 2. `instore-backup` を戻す（採番表は控えの予約を持たないので引き継がず、1 の品は予約なしで一覧に残る）
     /// 3. 基準の SD と後の締めの SD を読んで発番を再開する
     /// 4. JAN を入れ誤った品の JAN を、商品 CSV の上書きで正しい JAN に直す（入れ誤っていた番号が空く）
-    /// 5. 元JAN なしの品を登録する（控えに無く、予約がある。4 で空いた番号が発番される）
-    /// 6. 控えの色と同じ元JAN の色を足す（控えに無く、予約があり、元JAN を持つ）
+    /// 5. 元JAN なしの品を登録する（控えに無く、予約がある。4 で空いた番号が発番される）。修正の画面で廃番にし、
+    ///    在庫を要再確認（範囲 0〜5 個、代表の値 0）にする（TD-1288・TD-1296。範囲は写しの列へ直に書く）
+    /// 6. 取引先を足し、控えの色と同じ元JAN の色を、既定と違う売価・原価・初期在庫・メーカー品番とその取引先で足す
+    ///    （控えに無く、予約があり、元JAN を持つ。再登録の画面に入る値。TD-1284・TD-1285）
     fn write_current_db(out: &Path, day: NaiveDate) {
         let numbered = |conn: &mut DbConnection, name: &str, department_id: i64| {
             let request = ProductCreateRequest {
@@ -1350,11 +1361,26 @@ mod instore_code {
             Some(after_backup_issued()),
             "控えの品の JAN の欄にあった番号が、控えの後の品に発番される"
         );
+        toggle_discontinue(&mut conn, &after_backup_issued()).unwrap();
+        conn.execute(
+            "UPDATE products SET stock_recheck = 1, stock_range_low = 0, stock_range_high = 5
+             WHERE product_code = ?1",
+            [after_backup_issued()],
+        )
+        .unwrap();
         // 画面と同じ 2 段: 同じ元JAN の確認が返り、表示された候補を確認して送り直す
+        let supplier_id = create_supplier(&conn, AFTER_BACKUP_SUPPLIER_NAME.to_string())
+            .unwrap()
+            .id;
         let color = |confirmed_candidate_keys| ProductCreateRequest {
             name: AFTER_BACKUP_COLOR_NAME.to_string(),
             jan_code: Some(jan(3)),
             department_id: 1,
+            selling_price: 1200,
+            cost_price_centi: 80_000,
+            initial_stock: 7,
+            maker_code: Some("L3-MK-1".to_string()),
+            supplier_id: Some(supplier_id),
             confirmed_candidate_keys,
             ..default_create_request()
         };
@@ -1521,7 +1547,7 @@ mod instore_code {
 
         let backup = backup_file(out);
         // 復元の後に直す品（`## L3` の復元の 3 行の操作の列）: 復元の前の DB で `products-utf8bom.csv` を準備してから
-        // （確定しない）控えを戻すと 7 件。控えの後の品 2（元JAN のある色と、無い品）、準備だけの予約 3（品名・元JAN なし）、
+        // （確定しない）控えを戻すと 7 件。控えの後の品 2（元JAN のある色と、無い品）、準備だけの予約 3（復元の前の値なし）、
         // 予約なしの品 1（前回の一覧の残り）と、下の JAN を入れ直す品 1
         let work = tempfile::tempdir().unwrap();
         let db_path = work.path().join("inventory.db");
@@ -1530,38 +1556,125 @@ mod instore_code {
         let data = tempfile::tempdir().unwrap();
         let csv = read(out, "products-utf8bom.csv");
         prepare_instore_code_csv(&mut current, data.path(), &csv, "").unwrap();
-        let restore = |conn: DbConnection| {
+        let restore = |conn: DbConnection, db_path: &Path| {
             crate::mnt::backup::restore_backup(
                 conn,
                 &backup,
-                &db_path,
+                db_path,
                 crate::biz::instore_code::allows_pair,
             )
             .unwrap()
         };
-        let (restored, result) = restore(current);
+        let setting = |conn: &DbConnection, key: &str| {
+            crate::db::system_repo::get_setting(conn, key).unwrap()
+        };
+        let set = |conn: &DbConnection, key: &str, value: &str| {
+            crate::db::system_repo::upsert_setting(conn, key, value).unwrap()
+        };
+        // 一覧から外す（画面の「対応したので一覧から外す」と同じ保存: 残す行だけを書く）
+        let keep = |conn: &DbConnection, rows: Vec<&RestoreMissingProduct>| {
+            set(
+                conn,
+                "restore_missing_products",
+                &serde_json::to_string(&rows).unwrap(),
+            )
+        };
+        // 戻し直しで引き継ぐ組の比べ方: 商品キー・店内コード・予約の有無（行の全体は比べない。登録し直した品は 1 組が変わる）
+        let pairs = |rows: &[RestoreMissingProduct]| -> Vec<(String, String, bool)> {
+            rows.iter()
+                .map(|row| {
+                    (
+                        row.product_code.clone(),
+                        row.instore_code.clone(),
+                        row.has_reservation,
+                    )
+                })
+                .collect()
+        };
+        let (restored, result) = restore(current, &db_path);
         assert!(!result.used_backup_allocation, "同じ PC の採番表を引き継ぐ");
-        let missing: Vec<(Option<&str>, bool, Option<String>)> = result
+        let missing: Vec<(Option<&str>, bool)> = result
             .missing_products
             .iter()
             .map(|missing| {
                 (
-                    missing.name.as_deref(),
+                    missing
+                        .previous
+                        .as_ref()
+                        .map(|previous| previous.name.as_str()),
                     missing.has_reservation,
-                    missing.jan_code.clone(),
                 )
             })
             .collect();
         assert_eq!(
             missing,
             [
-                (Some(AFTER_BACKUP_COLOR_NAME), true, Some(jan(3))),
-                (Some(AFTER_BACKUP_NAME), true, None),
-                (None, true, None),
-                (None, true, None),
-                (None, true, None),
-                (Some(UNRESERVED_NAME), false, None),
+                (Some(AFTER_BACKUP_COLOR_NAME), true),
+                (Some(AFTER_BACKUP_NAME), true),
+                (None, true),
+                (None, true),
+                (None, true),
+                (Some(UNRESERVED_NAME), false),
             ]
+        );
+        // 復元の前の値の 1 組（43 §43.9）: 再登録の画面に入る値（51 §7.5 Create 2a）と、一覧が出す値（68 §68.4）。
+        // 控えの後の品は、復元の前の DB で廃番・要再確認（範囲 0〜5 個、代表の値 0）
+        let plain = |name: &str, department_name: &str| RestorePreviousProduct {
+            name: name.to_string(),
+            jan_code: None,
+            department_name: department_name.to_string(),
+            supplier_name: None,
+            selling_price: 500,
+            cost_price_centi: 300,
+            tax_rate: ProductTaxRate::Rate10,
+            stock_unit: ProductStockUnit::Pcs,
+            stock_quantity: 0,
+            stock_range: None,
+            maker_code: None,
+            pos_stock_sync: true,
+            is_discontinued: false,
+        };
+        let color_previous = RestorePreviousProduct {
+            jan_code: Some(jan(3)),
+            supplier_name: Some(AFTER_BACKUP_SUPPLIER_NAME.to_string()),
+            selling_price: 1200,
+            cost_price_centi: 80_000,
+            stock_quantity: 7,
+            maker_code: Some("L3-MK-1".to_string()),
+            ..plain(AFTER_BACKUP_COLOR_NAME, "その他小物")
+        };
+        let after_backup_previous = RestorePreviousProduct {
+            stock_range: Some(RestorePreviousStockRange { low: 0, high: 5 }),
+            is_discontinued: true,
+            ..plain(AFTER_BACKUP_NAME, "その他小物")
+        };
+        let unreserved_previous = plain(UNRESERVED_NAME, "ヘア雑貨");
+        let previous_of = |rows: &[RestoreMissingProduct], product_code: &str| {
+            rows.iter()
+                .find(|row| row.product_code == product_code)
+                .and_then(|row| row.previous.clone())
+        };
+        let [color_key, after_backup_key, unreserved_key] =
+            [0, 1, 5].map(|index| result.missing_products[index].product_code.clone());
+        assert_eq!(
+            [&color_key, &after_backup_key, &unreserved_key]
+                .map(|key| previous_of(&result.missing_products, key)),
+            [
+                Some(color_previous.clone()),
+                Some(after_backup_previous.clone()),
+                Some(unreserved_previous.clone())
+            ]
+        );
+        // 一覧の先頭の項目（控えより後の売上の取込み）の印: 戻した控えの作成日時（規約どおりの名前の控えなので日時）
+        assert!(
+            chrono::NaiveDateTime::parse_from_str(&result.backup_created_at, "%Y-%m-%d %H:%M:%S")
+                .is_ok(),
+            "{}",
+            result.backup_created_at
+        );
+        assert_eq!(
+            setting(&restored, SALES_REIMPORT_SINCE_KEY).as_ref(),
+            Some(&result.backup_created_at)
         );
         // JAN を入れ直す品: 控えの元JAN は、控えの後の品に発番した番号。復元は元JAN を空にして一覧に残し、
         // 商品 CSV（`products-fix-jan.csv`）の上書きで JAN が入る（画面の一覧は、JAN が入った品を出さない。68 §68.4）
@@ -1588,23 +1701,25 @@ mod instore_code {
             SalesNumberLookup::Refused(refusal)
                 if refusal.reason == AssignmentRefusalReason::ProductMissing
         ));
-        // 一覧から外した項目（準備だけの 3 件と JAN を入れ直す品）は、同じ控えを戻し直すと同じ 7 件に戻る
-        // （外すのは一覧の保存だけで、予約と控えの元JAN は残る。68 §68.4）
-        let named: Vec<_> = result
-            .missing_products
-            .iter()
-            .filter(|missing| missing.name.is_some())
-            .collect();
-        let set = |key: &str, value: &str| {
-            crate::db::system_repo::upsert_setting(&restored, key, value).unwrap()
-        };
-        set(
-            "restore_missing_products",
-            &serde_json::to_string(&named).unwrap(),
+        // 一覧から外した項目（先頭の項目、準備だけの 1 件、JAN を入れ直す品）は、同じ控えを戻し直すと再び出て、同じ 7 件に戻る
+        // （外すのは一覧の保存だけで、予約と控えの元JAN は残る。先頭の項目は復元のたびに出る。68 §68.4）
+        set(&restored, SALES_REIMPORT_SINCE_KEY, "");
+        keep(
+            &restored,
+            result
+                .missing_products
+                .iter()
+                .filter(|missing| missing.product_code != "L3C-RED")
+                .collect(),
         );
-        set("restore_jan_cleared_products", "[]");
-        let (mut restored, again) = restore(restored);
+        set(&restored, "restore_jan_cleared_products", "[]");
+        let (mut restored, again) = restore(restored, &db_path);
+        // まだ登録し直していないので、復元の前の値の 1 組も前回の一覧から保つ
         assert_eq!(again, result);
+        assert_eq!(
+            setting(&restored, SALES_REIMPORT_SINCE_KEY).as_ref(),
+            Some(&again.backup_created_at)
+        );
         // 準備だけの予約は、CSV の商品コード（空の行は発番した店内コード）が商品キーになる
         let prepared_keys: Vec<(&str, bool)> = again.missing_products[2..5]
             .iter()
@@ -1620,24 +1735,64 @@ mod instore_code {
             [("L3C-RED", false), ("L3C-BLUE", false)]
         );
         assert!(prepared_keys[0].1);
+        // 準備だけの 3 件を外す（予約は残る）
+        keep(
+            &restored,
+            again
+                .missing_products
+                .iter()
+                .filter(|missing| missing.previous.is_some())
+                .collect(),
+        );
+        // 登録の要求は、復元の前の値の 1 組から作る（51 §7.5 Create 2a が欄に入れる値。部門と取引先は名前で引き、
+        // 戻したデータに無い取引先は画面と同じく足してから選ぶ。廃番の印は要求に無い）
+        let request_from = |conn: &DbConnection, previous: &RestorePreviousProduct| {
+            let department_id = conn
+                .query_row(
+                    "SELECT id FROM departments WHERE name = ?1",
+                    [&previous.department_name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let supplier_id = previous
+                .supplier_name
+                .clone()
+                .map(|name| create_supplier(conn, name).unwrap().id);
+            ProductCreateRequest {
+                name: previous.name.clone(),
+                jan_code: previous.jan_code.clone(),
+                department_id,
+                supplier_id,
+                selling_price: previous.selling_price,
+                cost_price_centi: previous.cost_price_centi,
+                tax_rate: previous.tax_rate,
+                stock_unit: previous.stock_unit,
+                initial_stock: previous.stock_quantity,
+                maker_code: previous.maker_code.clone(),
+                pos_stock_sync: previous.pos_stock_sync,
+                ..default_create_request()
+            }
+        };
+        let movement_count = |conn: &DbConnection, product_code: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM inventory_movements WHERE product_code = ?1",
+                [product_code],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
         // 予約ありの 2 品は、同じキー・番号のまま登録し直せる。元JAN のある色は元JAN を引き継ぐ（51 §7.5）。
         // 元JAN の無い品の番号は、復元が JAN を入れ直す品の元JAN から外した番号（71 §71.7 手順 6a の 6）。
-        // 今の読み戻しは品名と部門を直接渡す
-        for missing in &again.missing_products[..2] {
-            let reregistered = create_product(
-                &mut restored,
-                ProductCreateRequest {
-                    name: missing.name.clone().unwrap(),
-                    jan_code: missing.jan_code.clone(),
-                    department_id: 1,
-                    reregister: Some(ProductReregisterTarget {
-                        product_code: missing.product_code.clone(),
-                        instore_code: missing.instore_code.clone(),
-                    }),
-                    ..default_create_request()
-                },
-            )
-            .unwrap();
+        // 作られる在庫の記録は通常の登録と同じ（初期在庫が 0 より大きい品に 1 件、0 の品に 0 件。TD-1285）
+        for (missing, movements) in again.missing_products[..2].iter().zip([1, 0]) {
+            let request = ProductCreateRequest {
+                reregister: Some(ProductReregisterTarget {
+                    product_code: missing.product_code.clone(),
+                    instore_code: missing.instore_code.clone(),
+                }),
+                ..request_from(&restored, missing.previous.as_ref().unwrap())
+            };
+            let reregistered = create_product(&mut restored, request).unwrap();
             assert_eq!(
                 (reregistered.product_code, reregistered.instore_code),
                 (
@@ -1645,6 +1800,7 @@ mod instore_code {
                     Some(missing.instore_code.clone())
                 )
             );
+            assert_eq!(movement_count(&restored, &missing.product_code), movements);
         }
         let fix_jan = |conn: &DbConnection| -> Option<String> {
             conn.query_row(
@@ -1657,22 +1813,126 @@ mod instore_code {
         assert_eq!(fix_jan(&restored), None);
         overwrite_fix_jan(&mut restored, &read(out, "products-fix-jan.csv"));
         assert_eq!(fix_jan(&restored), Some(jan(7)));
-        // 予約の無い品を一覧から外した後に同じ控えを戻し直すと、その品だけが出ず 6 件（一覧にしか記録が無い。68 §68.4）。
-        // JAN を入れ直す品は再び出て、同じ CSV でもう一度 JAN が入る（L3 の「最後の 1 件を CSV で直す」試行）
-        let reserved: Vec<_> = again
-            .missing_products
-            .iter()
-            .filter(|missing| missing.has_reservation)
-            .collect();
-        crate::db::system_repo::upsert_setting(
-            &restored,
-            "restore_missing_products",
-            &serde_json::to_string(&reserved).unwrap(),
+        // ここから道を分ける（同じ状態の写しを作って、別々に戻し直す）
+        let fork = |conn: &DbConnection, name: &str| {
+            let path = work.path().join(name);
+            conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+                .unwrap();
+            let conn = crate::db::open_existing_database(path.to_str().unwrap()).unwrap();
+            (conn, path)
+        };
+        let without_old_row = |rows: &[RestoreMissingProduct]| -> Vec<RestoreMissingProduct> {
+            rows.iter()
+                .filter(|missing| missing.product_code != unreserved_key)
+                .cloned()
+                .collect()
+        };
+        // 引き継ぐ組（通常の登録で入れ直していない行）: 予約ありの元の 2 品と、準備だけの予約 3 件
+        let carried = pairs(&again.missing_products[..5]);
+        // 登録し直してから戻し直した品の 1 組は、直近の商品の値（控えの後の品は、登録し直した後は表示中で要再確認でない）
+        let reregistered_previous = RestorePreviousProduct {
+            stock_range: None,
+            is_discontinued: false,
+            ..after_backup_previous.clone()
+        };
+        let assert_reregistered = |rows: &[RestoreMissingProduct], label: &str| {
+            assert_eq!(
+                [&color_key, &after_backup_key].map(|key| previous_of(rows, key)),
+                [
+                    Some(color_previous.clone()),
+                    Some(reregistered_previous.clone())
+                ],
+                "{label}"
+            );
+        };
+
+        // 道 A（予約の無い品を登録せずに外してから戻し直す）: その品だけが出ず 6 件（一覧にしか記録が無い。68 §68.4）。
+        // JAN を入れ直す品は再び出て、同じ CSV でもう一度 JAN が入る
+        let (unregistered, unregistered_path) = fork(&restored, "unregistered.db");
+        keep(
+            &unregistered,
+            without_old_row(&again.missing_products).iter().collect(),
+        );
+        let (mut unregistered, third) = restore(unregistered, &unregistered_path);
+        assert_eq!(pairs(&third.missing_products), carried);
+        assert_reregistered(&third.missing_products, "道 A");
+        assert_eq!(third.jan_cleared_products, again.jan_cleared_products);
+        assert_eq!(fix_jan(&unregistered), None);
+        overwrite_fix_jan(&mut unregistered, &read(out, "products-fix-jan.csv"));
+        assert_eq!(fix_jan(&unregistered), Some(jan(7)));
+
+        // 試行 1: 予約の無い品を、「くわしく見る」の復元の前の値で通常の商品登録に入れる（部門「ヘア雑貨」、元JAN なし、
+        // 再登録の指定なし）。付く商品キーは前のキーと違う（採番表の次の仲間が 1006 で、前の番号の仲間は 1。68 UI-11b-D18 の限界 (a)）
+        assert_eq!(unreserved_key, "2402000010016");
+        let request = request_from(&restored, &unreserved_previous);
+        let registered = create_product(&mut restored, request).unwrap();
+        let new_key = registered.product_code.clone();
+        assert_eq!(
+            (new_key.as_str(), registered.instore_code.as_deref()),
+            ("2402010060018", Some("2402010060018"))
+        );
+        // 通常の登録は一覧の行と結び付かない: 前のキーの商品は無いままで、項目は残る（使う人が外す）
+        assert!(
+            crate::db::product_repo::find_by_product_code(&restored, &unreserved_key)
+                .unwrap()
+                .is_none()
+        );
+        let new_row = (new_key.clone(), new_key.clone(), true);
+        let old_row = (unreserved_key.clone(), unreserved_key.clone(), false);
+        let sorted = |mut rows: Vec<(String, String, bool)>| {
+            rows.sort();
+            rows
+        };
+
+        // 道 B（前の行を外さずに戻し直す。外し忘れ）: 8 件。同じ品名の 2 項目が並ぶ（新しいキーの予約あり、前のキーの予約なし。
+        // 68 UI-11b-D18 の限界 (c)）
+        let (forgot, forgot_path) = fork(&restored, "forgot.db");
+        let (_forgot, eighth) = restore(forgot, &forgot_path);
+        assert_eq!(
+            sorted(pairs(&eighth.missing_products)),
+            sorted([carried.clone(), vec![new_row.clone(), old_row]].concat())
+        );
+        assert_eq!(
+            eighth.missing_products.len() + eighth.jan_cleared_products.len(),
+            8
+        );
+        assert_eq!(
+            [&new_key, &unreserved_key].map(|key| previous_of(&eighth.missing_products, key)),
+            [
+                Some(unreserved_previous.clone()),
+                Some(unreserved_previous.clone())
+            ]
+        );
+        assert_reregistered(&eighth.missing_products, "道 B");
+
+        // 試行 1 の続き → 試行 2: 前の行と先頭の項目を外してから戻し直すと 7 件（JAN を入れ直す品 1、準備だけの予約 3、
+        // 予約ありの品 3。登録した品が新しいキーの予約ありで出て、外した前の番号の項目は出ない）。先頭の項目も再び出る
+        let listed: Vec<RestoreMissingProduct> = serde_json::from_str(
+            &setting(&restored, "restore_missing_products").unwrap(),
         )
         .unwrap();
-        let (mut restored, third) = restore(restored);
-        assert_eq!(third.missing_products, again.missing_products[..5]);
-        assert_eq!(third.jan_cleared_products, again.jan_cleared_products);
+        keep(&restored, without_old_row(&listed).iter().collect());
+        set(&restored, SALES_REIMPORT_SINCE_KEY, "");
+        let (mut restored, seventh) = restore(restored, &db_path);
+        assert_eq!(
+            sorted(pairs(&seventh.missing_products)),
+            sorted([carried, vec![new_row]].concat())
+        );
+        assert_eq!(
+            seventh.missing_products.len() + seventh.jan_cleared_products.len(),
+            7
+        );
+        assert_eq!(
+            previous_of(&seventh.missing_products, &new_key),
+            Some(unreserved_previous)
+        );
+        assert_reregistered(&seventh.missing_products, "試行 2");
+        assert_eq!(seventh.jan_cleared_products, again.jan_cleared_products);
+        assert_eq!(
+            setting(&restored, SALES_REIMPORT_SINCE_KEY).as_ref(),
+            Some(&seventh.backup_created_at)
+        );
+        // JAN を入れ直す品は再び出て（JAN は再び空）、同じ CSV でもう一度 JAN が入る（L3 の「最後の 1 件を CSV で直す」試行）
         assert_eq!(fix_jan(&restored), None);
         overwrite_fix_jan(&mut restored, &read(out, "products-fix-jan.csv"));
         assert_eq!(fix_jan(&restored), Some(jan(7)));
