@@ -17,6 +17,7 @@ import {
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
 import { RestorePeelGuidance } from "@/features/backup-restore/RestorePeelGuidance";
+import { salesReimportHeading } from "@/features/backup-restore/RestoreMissingProducts";
 import { useOffsiteBackupStatus } from "@/features/backup-restore/useOffsiteBackupStatus";
 import { InventoryActionGrid } from "./components/InventoryActionGrid";
 import { MiscActionRow } from "./components/MiscActionRow";
@@ -89,19 +90,19 @@ export function HomePage() {
         <Alert className="border-success bg-success-soft text-success-strong">
           <CheckCircle2 />
           <AlertTitle>バックアップから復元しました</AlertTitle>
-          {/* 68 §68.4 手順 7: 43 §43.9 の結果に応じた次の案内 */}
-          {restoreResult !== null &&
-          (restoreResult.used_backup_allocation || restoreFixCount(restoreResult) > 0) ? (
+          {/* 68 §68.4 手順 7: 43 §43.9 の結果に応じた次の案内。売上の取込みの文と一覧への link は毎回出す（UI-11b-D17） */}
+          {restoreResult !== null ? (
             <AlertDescription className="space-y-2">
               <RestorePeelGuidance result={restoreResult} />
-              {restoreFixCount(restoreResult) > 0 ? (
-                <p>
-                  復元の後に直す品が {restoreFixCount(restoreResult).toLocaleString()} 件あります。
-                  <Link to="/settings/backup" className="underline">
-                    復元の後に直す品の一覧を開く
-                  </Link>
-                </p>
-              ) : null}
+              <p>
+                {restoreFixCount(restoreResult) > 0
+                  ? `復元の後に直す品が ${restoreFixCount(restoreResult).toLocaleString()} 件あります。`
+                  : null}
+                {salesReimportHeading(restoreResult.backup_created_at)}。
+                <Link to="/settings/backup" className="underline">
+                  復元の後に直す品の一覧を開く
+                </Link>
+              </p>
             </AlertDescription>
           ) : null}
         </Alert>

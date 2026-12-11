@@ -8,11 +8,13 @@ import {
   type AppSetting,
   type RestoreJanClearedProduct,
   type RestoreMissingProduct,
+  type RestorePreviousProduct,
 } from "@/lib/bindings";
 import {
   markReturnedFromFix,
   RESTORE_JAN_CLEARED_PRODUCTS_KEY,
   RESTORE_MISSING_PRODUCTS_KEY,
+  RESTORE_SALES_REIMPORT_SINCE_KEY,
   RestoreMissingProducts,
 } from "./RestoreMissingProducts";
 
@@ -33,28 +35,72 @@ const cmdError = (kind: "not_found" | "internal", message: string): GetProductRe
 const NOT_FOUND = cmdError("not_found", "商品が見つかりません");
 const FOUND = { status: "ok", data: {} } as GetProductResult;
 
+// 復元の前の値の 1 組（43 §43.9）。既定の値の品
+const previousOf = (name: string): RestorePreviousProduct => ({
+  name,
+  jan_code: null,
+  department_name: "ヘア雑貨",
+  supplier_name: null,
+  selling_price: 500,
+  cost_price_centi: 300,
+  tax_rate: "10",
+  stock_unit: "pcs",
+  stock_quantity: 0,
+  stock_range: null,
+  maker_code: null,
+  pos_stock_sync: true,
+  is_discontinued: false,
+});
+// 既定と違う値を全部の欄に持つ 1 組（要再確認・廃番）
+const FULL_PREVIOUS: RestorePreviousProduct = {
+  name: "毛糸 緑",
+  jan_code: "01234565",
+  department_name: "毛糸",
+  supplier_name: "合成の取引先",
+  selling_price: 1200,
+  cost_price_centi: 8333,
+  tax_rate: "8",
+  stock_unit: "ball",
+  stock_quantity: 9,
+  stock_range: { low: 7, high: 12 },
+  maker_code: "MK-1",
+  pos_stock_sync: false,
+  is_discontinued: true,
+};
 const RESERVED: RestoreMissingProduct = {
   product_code: "2402000010016",
   instore_code: "2402000010016",
   has_reservation: true,
-  name: "毛糸 赤",
-  jan_code: "01234565",
+  previous: { ...previousOf("毛糸 赤"), jan_code: "01234565" },
 };
-// 準備だけの予約: 品名・元JAN は取得できない
+// 準備だけの予約: 復元の前の値の 1 組が無い
 const PREPARED_ONLY: RestoreMissingProduct = {
   product_code: "2402000020015",
   instore_code: "2402000020015",
   has_reservation: true,
-  name: null,
-  jan_code: null,
+  previous: null,
 };
 const UNRESERVED: RestoreMissingProduct = {
   product_code: "K-9",
   instore_code: "2402000030014",
   has_reservation: false,
-  name: "ボタン 青",
-  jan_code: null,
+  previous: previousOf("ボタン 青"),
 };
+
+/** 行から欄を 1 つずつ除いた行（入れ子の object の中の欄も）。欄の名は型から作った行から来る（43 §43.9 の行の形の決まり） */
+function rowsWithoutOneField(row: unknown): { field: string; row: unknown }[] {
+  if (typeof row !== "object" || row === null) return [];
+  return Object.entries(row).flatMap(([key, child]) => {
+    const rest = Object.fromEntries(Object.entries(row).filter(([other]) => other !== key));
+    return [
+      { field: key, row: rest },
+      ...rowsWithoutOneField(child).map((inner) => ({
+        field: `${key}.${inner.field}`,
+        row: { ...row, [key]: inner.row },
+      })),
+    ];
+  });
+}
 
 // 復元が元JAN を空にした品（TD-1278）
 const JAN_CLEARED: RestoreJanClearedProduct = {
@@ -68,6 +114,11 @@ const janSetting = (entries: RestoreJanClearedProduct[]): AppSetting =>
   ({ key: RESTORE_JAN_CLEARED_PRODUCTS_KEY, value: JSON.stringify(entries) }) as AppSetting;
 const productWithJan = (janCode: string | null) =>
   ({ status: "ok", data: { jan_code: janCode } }) as GetProductResult;
+
+const sinceSetting = (value: string): AppSetting =>
+  ({ key: RESTORE_SALES_REIMPORT_SINCE_KEY, value }) as AppSetting;
+const SINCE = sinceSetting("2026-12-01 21:00:00");
+const READ_FAILURE = "復元の後に直す品の一覧を読めませんでした";
 
 const settingsOf = (entries: RestoreMissingProduct[] | string): AppSetting[] => [
   {
@@ -131,7 +182,7 @@ beforeEach(() => {
 });
 
 describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missing）", () => {
-  it("REQ-907: 今の DB に無い行だけを出し、予約ありは番号・元JAN を渡して再登録へ、予約なしは理由を示して再登録を無効にする", async () => {
+  it("REQ-907: 今の DB に無い行だけを出し、予約ありは商品キーと店内コードの組だけを渡して再登録へ、予約なしは登録済みかを先に確かめる文を示して再登録を出さない", async () => {
     const user = userEvent.setup();
     // 登録済みの 1 件は一覧から除く
     mockGetProduct.mockImplementation((code) =>
@@ -146,10 +197,18 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(rows[0]).toHaveTextContent(
       "毛糸 赤 をもう一度登録してください毛糸 赤 は、戻したバックアップより後に登録した品です。そのため、いまは登録がありません。貼ってあるラベルは、そのまま使えます。",
     );
-    // 予約なしは、同じ番号では登録できない理由と直し方を示し、登録し直すボタンを出さない
+    // 予約なしは、登録済みかを先に確かめさせ、番号が変わる・自動では消えないと言い切らない（TD-1291、UI-11b-D18 の限界）
     expect(rows[1]).toHaveTextContent(
-      "ボタン 青 を新しく登録してくださいボタン 青 は、戻したバックアップより後に登録した品です。そのため、いまは登録がありません。この番号の予約が見つからないため、同じ番号では登録できません。商品を新しく登録し、新しい番号のラベルに貼り替えてください。",
+      "ボタン 青 が登録済みか確かめ、まだなら登録してくださいボタン 青 は、戻したバックアップより後に登録した品です。この番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧で ボタン 青 を探してください。無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。",
     );
+    for (const text of [
+      "いまは登録がありません",
+      "新しい番号のラベルに貼り替えてください",
+      "この項目は自動では消えません",
+      "前は廃番でした",
+    ]) {
+      expect(rows[1]).not.toHaveTextContent(text);
+    }
     expect(
       screen.queryByRole("button", { name: "ボタン 青 を登録し直す" }),
     ).not.toBeInTheDocument();
@@ -170,18 +229,14 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
       expect(reregister).toBeEnabled();
     });
     await user.click(reregister);
-    // 番号は文字列のまま渡す（先頭の 0 を保つ）
+    // 番号は文字列のまま渡す（先頭の 0 を保つ）。欄の値は渡さない（移り先が保存した一覧の行を読む。51 UI-01b-D27）
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/products/new",
-      search: {
-        reregisterCode: "2402000010016",
-        reregisterInstore: "2402000010016",
-        reregisterJan: "01234565",
-      },
+      search: { reregisterCode: "2402000010016", reregisterInstore: "2402000010016" },
     });
   });
 
-  it("REQ-907: 準備だけの予約は品名なしでキー・番号を出し、照会の失敗は理由を示して再試行でき、登録済みと数えない", async () => {
+  it("REQ-907 / TD-1299: 予約ありで復元の前の値の無い行（準備だけの予約を含む）は、登録していた品と断定しない見出しとわけを出し、照会の失敗は理由を示して再試行でき、登録済みと数えない", async () => {
     const user = userEvent.setup();
     mockGetProduct.mockResolvedValueOnce(cmdError("internal", "DB を読めません"));
     renderList(settingsOf([PREPARED_ONLY]));
@@ -190,9 +245,28 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
       await screen.findByText(/この品が直し終わったかを確かめられませんでした/),
     ).toBeInTheDocument();
     expect(screen.getByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    // 見出しとわけの 4 文（68 §68.4、TD-1299）。登録していた品とは限らないので、断定する文は出さない
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent(
+      "商品キー 2402000020015 の品 を登録するか確かめてくださいこの番号の予約が残っています。復元の前に登録していた品か、商品 CSV で番号を準備しただけの品です。必要な品なら登録してください。要らなければ、一覧から外せます。貼ってあるラベルは、そのまま使えます。",
+    );
+    for (const text of [
+      "をもう一度登録してください",
+      "戻したバックアップより後に登録した品です",
+      "いまは登録がありません",
+    ]) {
+      expect(row).not.toHaveTextContent(text);
+    }
+    // ボタンと「くわしく見る」の外す操作は、予約ありの品と同じ
+    await user.click(within(row).getByRole("button", { name: "くわしく見る" }));
+    expect(row).toHaveTextContent(
+      "商品キー 2402000020015 ／ 店内コード 2402000020015もう扱わない品は、一覧から外せます。対応したので一覧から外す",
+    );
     expect(
-      screen.getByText("商品キー 2402000020015 の品 をもう一度登録してください"),
-    ).toBeInTheDocument();
+      screen.getByRole("button", {
+        name: "対応したので一覧から外す: 商品キー 2402000020015 の品",
+      }),
+    ).toBeEnabled();
     // 照会が済むまで再登録へ進めない
     expect(
       screen.getByRole("button", { name: "商品キー 2402000020015 の品 を登録し直す" }),
@@ -371,10 +445,186 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
       '[{"product_code":1,"instore_code":"2"}]',
     ]) {
       const view = renderList(settingsOf(value));
-      expect(screen.getByText("復元の後に直す品の一覧を読めませんでした")).toBeInTheDocument();
+      expect(screen.getByText(READ_FAILURE)).toBeInTheDocument();
       view.unmount();
     }
     expect(mockGetProduct).not.toHaveBeenCalled();
+  });
+
+  it("REQ-907 / 43 §43.9（行の形の決まり）: 2 つの一覧のどちらも、欄が 1 つ欠けた行・広げる前の形・範囲の値の並びが違う行は読取りの失敗にし、値が null の欄と両端が等しい範囲は読める", async () => {
+    const full: RestoreMissingProduct = { ...UNRESERVED, previous: FULL_PREVIOUS };
+    const withPrevious = (change: Partial<RestorePreviousProduct>) => ({
+      ...full,
+      previous: { ...FULL_PREVIOUS, ...change },
+    });
+    // 欄は型から作った行から 1 つずつ除く（行・previous・stock_range の中。試験に欄の名を並べない）
+    const missingField = rowsWithoutOneField(full);
+    expect(missingField.length).toBeGreaterThanOrEqual(19);
+    const broken: { label: string; settings: AppSetting[] }[] = [
+      ...missingField.map(({ field, row }) => ({
+        label: `控えに無い品: ${field} の欄が欠ける`,
+        settings: settingsOf(JSON.stringify([row])),
+      })),
+      ...rowsWithoutOneField(JAN_CLEARED).map(({ field, row }) => ({
+        label: `JAN を入れ直す品: ${field} の欄が欠ける`,
+        settings: [janSetting([row as RestoreJanClearedProduct])],
+      })),
+      {
+        label: "広げる前の形（行の直下に name・jan_code、previous なし）",
+        settings: settingsOf(
+          JSON.stringify([
+            {
+              product_code: "K-9",
+              instore_code: "2402000030014",
+              has_reservation: false,
+              name: "ボタン 青",
+              jan_code: null,
+            },
+          ]),
+        ),
+      },
+      {
+        label: "範囲の low が high より大きい",
+        settings: settingsOf([withPrevious({ stock_range: { low: 12, high: 7 } })]),
+      },
+      {
+        label: "在庫数が範囲の外",
+        settings: settingsOf([withPrevious({ stock_quantity: 13 })]),
+      },
+    ];
+    for (const { label, settings } of broken) {
+      const view = renderList(settings);
+      expect(screen.getByText(READ_FAILURE), label).toBeInTheDocument();
+      // 並びの違う範囲を「12〜7 個」と出さない
+      expect(view.container, label).not.toHaveTextContent("12〜7");
+      expect(screen.queryByRole("listitem"), label).not.toBeInTheDocument();
+      view.unmount();
+    }
+    expect(mockGetProduct).not.toHaveBeenCalled();
+
+    // 対照: 値が null の欄（欄はある）と、両端が等しい範囲は読める
+    const readable = renderList([
+      ...settingsOf([
+        full,
+        { ...PREPARED_ONLY },
+        {
+          ...UNRESERVED,
+          product_code: "K-10",
+          previous: {
+            ...FULL_PREVIOUS,
+            jan_code: null,
+            supplier_name: null,
+            maker_code: null,
+            stock_quantity: 5,
+            stock_range: { low: 5, high: 5 },
+          },
+        },
+      ]),
+      janSetting([{ ...JAN_CLEARED, holder_name: null }]),
+    ]);
+    expect(await screen.findByText("復元の後に直す品（残り 4 件）")).toBeInTheDocument();
+    expect(screen.queryByText(READ_FAILURE)).not.toBeInTheDocument();
+    readable.unmount();
+  });
+
+  it("REQ-907 / TD-1300: 予約なしで復元の前の値の無い行は、わけの 1 つ目を出さず、「くわしく見る」に商品キー・店内コードだけを出す", async () => {
+    const user = userEvent.setup();
+    renderList(settingsOf([{ ...UNRESERVED, previous: null }]));
+
+    const row = await screen.findByRole("listitem");
+    // 登録していた品とは限らないので「戻したバックアップより後に登録した品です」を出さない。見出しとわけの 2 つ目からは出る
+    expect(row).toHaveTextContent(
+      "商品キー K-9 の品 が登録済みか確かめ、まだなら登録してくださいこの番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧で 商品キー K-9 の品 を探してください。無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。対応したので一覧から外すくわしく見る",
+    );
+    expect(row).not.toHaveTextContent("戻したバックアップより後に登録した品です");
+    expect(row).not.toHaveTextContent("前は廃番でした");
+    await user.click(within(row).getByRole("button", { name: "くわしく見る" }));
+    expect(row).toHaveTextContent(/くわしく見る商品キー K-9 ／ 店内コード 2402000030014$/);
+    expect(row).not.toHaveTextContent("復元の前の内容です");
+  });
+
+  it("REQ-907 / TD-1288・TD-1291・TD-1292: 予約なしで復元の前の値のある行は「くわしく見る」に値の全部を登録の画面の欄の名前で出し、前は廃番だった品は予約の有無を問わず知らせる", async () => {
+    const user = userEvent.setup();
+    renderList(
+      settingsOf([
+        { ...RESERVED, previous: { ...previousOf("毛糸 赤"), is_discontinued: true } },
+        { ...UNRESERVED, previous: FULL_PREVIOUS },
+        {
+          ...UNRESERVED,
+          product_code: "K-10",
+          // `m` の品の在庫数は cm（130 → 初期在庫 1.3）。原価は円
+          previous: { ...previousOf("合成 布"), stock_unit: "m", stock_quantity: 130 },
+        },
+      ]),
+    );
+
+    const rows = await screen.findAllByRole("listitem");
+    // 予約あり: わけの文の後に「前は廃番でした。」、「くわしく見る」の中は外す文の前に登録の後の扱い
+    expect(rows[0]).toHaveTextContent(
+      "貼ってあるラベルは、そのまま使えます。前は廃番でした。毛糸 赤 を登録し直す",
+    );
+    await user.click(within(rows[0]).getByRole("button", { name: "くわしく見る" }));
+    expect(rows[0]).toHaveTextContent(
+      "商品キー 2402000010016 ／ 店内コード 2402000010016登録すると、表示中の品（廃番でない品）になります。廃番に戻すときは、登録の後に商品の修正の画面で「廃番にする」を押してください。もう扱わない品は、一覧から外せます。対応したので一覧から外す",
+    );
+
+    // 予約なし: 登録の画面へ移るボタンは無く、ボタンは「対応したので一覧から外す」
+    expect(rows[1]).toHaveTextContent(
+      "ラベルを貼り替えてください。前は廃番でした。対応したので一覧から外すくわしく見る",
+    );
+    expect(screen.queryByRole("button", { name: "毛糸 緑 を登録し直す" })).not.toBeInTheDocument();
+    await user.click(within(rows[1]).getByRole("button", { name: "くわしく見る" }));
+    expect(rows[1]).toHaveTextContent(
+      "商品キー K-9 ／ 店内コード 2402000030014" +
+        "復元の前の内容です。商品登録の画面で入れるときに使ってください。" +
+        "商品名毛糸 緑JANコード01234565メーカー品番MK-1部門毛糸取引先合成の取引先" +
+        "売価1200原価83.33税率8%数量単位玉" +
+        "初期在庫9（復元の前も要再確認でした（7〜12 玉））" +
+        "POS販売で在庫を減らす減らさない廃番だったか前は廃番でした" +
+        "初期在庫は、復元の直前の在庫数です。棚の数と違えば、棚の数を入れてください。" +
+        "登録が済んで、この項目が残っていたら、「対応したので一覧から外す」で外してください。" +
+        "登録すると、表示中の品（廃番でない品）になります。廃番に戻すときは、登録の後に商品の修正の画面で「廃番にする」を押してください。",
+    );
+
+    // 無い値の出し方と、`m` の品・要再確認でない品・廃番でなかった品
+    expect(rows[2]).not.toHaveTextContent("前は廃番でした。");
+    await user.click(within(rows[2]).getByRole("button", { name: "くわしく見る" }));
+    expect(rows[2]).toHaveTextContent(
+      "商品名合成 布JANコードなしメーカー品番なし部門ヘア雑貨取引先取引先なし" +
+        "売価500原価3税率10%数量単位m" +
+        "初期在庫1.3POS販売で在庫を減らす減らす廃番だったか廃番ではありませんでした" +
+        "初期在庫は、復元の直前の在庫数です。",
+    );
+    expect(rows[2]).not.toHaveTextContent("要再確認");
+    expect(rows[2]).not.toHaveTextContent("登録すると、表示中の品");
+  });
+
+  it("REQ-907 / TD-1291（UI-11b-D18 の限界）: 予約なしの行は、前のキーで商品が見つかれば項目を出さず数えず、見つからなければ同じ品名の商品が別のキーに在っても残り、外すと残数が 1 減る", async () => {
+    const user = userEvent.setup();
+    mockUpdateSetting.mockResolvedValue({ status: "ok", data: null });
+    // 前のキーが見つかる（例: 元JAN の無い品に前と同じ番号が付いた）
+    mockGetProduct.mockImplementation((code) =>
+      Promise.resolve(code === UNRESERVED.product_code ? FOUND : NOT_FOUND),
+    );
+    const found = renderList(settingsOf([RESERVED, UNRESERVED]));
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/ボタン 青/)).not.toBeInTheDocument();
+    found.unmount();
+
+    // 見つからない（違う商品キーが付いた。同じ品名の商品が別のキー K-NEW に在る）
+    mockGetProduct.mockImplementation((code) =>
+      Promise.resolve(code === "K-NEW" ? FOUND : NOT_FOUND),
+    );
+    renderList(settingsOf([RESERVED, UNRESERVED]));
+    expect(await screen.findByText("復元の後に直す品（残り 2 件）")).toBeInTheDocument();
+    expect(mockGetProduct).not.toHaveBeenCalledWith("K-NEW");
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: ボタン 青" }));
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: JSON.stringify([RESERVED]),
+    });
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/ボタン 青/)).not.toBeInTheDocument();
   });
 
   it("REQ-907: 保存の後の読み直しに失敗したら、読み直せるまで次の変更を止める（古い一覧で書き戻さない）", async () => {
@@ -424,5 +674,130 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     await waitFor(() => {
       expect(revisit.container).toBeEmptyDOMElement();
     });
+  });
+
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 印が空文字でなければ品の項目より前に売上の取込みの項目を出し、残り N 件に数えず、search なしで取込みの画面へ移る", async () => {
+    const user = userEvent.setup();
+    const open = renderList([...settingsOf([RESERVED]), SINCE]);
+
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    // 見出し・わけ・ボタン・畳んだ「くわしく見る」（68 §68.4）
+    expect(rows[0]).toHaveTextContent(
+      /^控えを取った日（12月1日）より後の日の売上を取り込んでください戻したバックアップは 12月1日 21:00 のものです。それより後に取り込んだ売上は、いまは入っていません。レジの売上データを、もう一度取り込んでください。売上データ取込みを開くくわしく見る$/,
+    );
+    expect(rows[1]).toHaveTextContent("毛糸 赤 をもう一度登録してください");
+    await user.click(within(rows[0]).getByRole("button", { name: "くわしく見る" }));
+    expect(rows[0]).toHaveTextContent(
+      "取り込み終わったら、一覧から外してください。この項目は自動では消えません。対応したので一覧から外す",
+    );
+    await user.click(screen.getByRole("button", { name: "売上データ取込みを開く" }));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/csv-import" });
+    open.unmount();
+
+    // 品が 0 件でも、この項目がある間は一覧が出る
+    const only = renderList([...settingsOf([]), SINCE]);
+    expect(await screen.findByText("復元の後に直す品（残り 0 件）")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    only.unmount();
+
+    // key なし・空文字は出さない
+    for (const settings of [
+      settingsOf([RESERVED]),
+      [...settingsOf([RESERVED]), sinceSetting("")],
+    ]) {
+      const view = renderList(settings);
+      expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(1);
+      expect(screen.queryByText(/売上/)).not.toBeInTheDocument();
+      view.unmount();
+    }
+
+    // 日時として読めない値（file 名。71 MNT-01-D15）は日付を作らない
+    renderList([sinceSetting("backup 2024.db")]);
+    const row = await screen.findByRole("listitem");
+    expect(row).toHaveTextContent(
+      /^戻したバックアップより後の売上を取り込んでください戻したバックアップは backup 2024.db です。それより後に取り込んだ売上は、いまは入っていません。/,
+    );
+    expect(row).not.toHaveTextContent("控えを取った日");
+  });
+
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 売上の取込みの項目を外すと印に空文字だけを保存し、保存中はほかの項目を待たせ、失敗では残り、最後の 1 つなら 0 件と出して再訪では入口を出さない", async () => {
+    const user = userEvent.setup();
+    let finishSave: (result: Awaited<ReturnType<typeof commands.updateSetting>>) => void = () =>
+      undefined;
+    mockUpdateSetting.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = resolve;
+        }),
+    );
+    const open = renderList([...settingsOf([UNRESERVED]), janSetting([]), SINCE]);
+    const rows = await screen.findAllByRole("listitem");
+    await user.click(within(rows[0]).getByRole("button", { name: "くわしく見る" }));
+    const remove = screen.getByRole("button", { name: "対応したので一覧から外す: 売上の取込み" });
+
+    // 保存を保留: ほかの項目の操作は待つ。書くのは印の key だけ（2 つの一覧の key は書かない）
+    await user.click(remove);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "対応したので一覧から外す: ボタン 青" }),
+      ).toBeDisabled();
+    });
+    expect(mockUpdateSetting.mock.calls).toEqual([
+      [{ key: RESTORE_SALES_REIMPORT_SINCE_KEY, value: "" }],
+    ]);
+
+    // 失敗: 項目が残る
+    finishSave(cmdError("internal", "保存に失敗しました") as never);
+    expect(await screen.findByText("一覧を保存できませんでした")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+
+    // 成功: 項目だけが消え、品の残数は変わらない
+    await user.click(remove);
+    finishSave({ status: "ok", data: null });
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    });
+    expect(screen.getByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/売上/)).not.toBeInTheDocument();
+    open.unmount();
+
+    // 最後の 1 つがこの項目のとき、外すと 0 件と出す
+    mockUpdateSetting.mockReset();
+    mockUpdateSetting.mockResolvedValue({ status: "ok", data: null });
+    const last = renderList([SINCE]);
+    await user.click(await screen.findByRole("button", { name: "くわしく見る" }));
+    await user.click(
+      screen.getByRole("button", { name: "対応したので一覧から外す: 売上の取込み" }),
+    );
+    expect(await screen.findByText("復元の後に直す品は 0 件です")).toBeInTheDocument();
+    last.unmount();
+
+    // 再訪: 入口を出さない
+    const again = renderList([sinceSetting("")]);
+    expect(again.container).toBeEmptyDOMElement();
+  });
+
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 2 つの一覧の JSON が壊れていても、読取り失敗の文の下に売上の取込みの項目を出す", async () => {
+    for (const settings of [
+      [...settingsOf("{broken"), SINCE],
+      [...settingsOf('[{"product_code":"K-1"}]'), SINCE],
+      [...settingsOf([RESERVED]), { ...janSetting([]), value: "{broken" }, SINCE],
+    ]) {
+      const view = renderList(settings);
+      const failure = screen.getByText(READ_FAILURE);
+      const row = await screen.findByRole("listitem");
+      expect(row).toHaveTextContent(
+        "控えを取った日（12月1日）より後の日の売上を取り込んでください",
+      );
+      expect(failure.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByRole("button", { name: "売上データ取込みを開く" })).toBeEnabled();
+      // 品の項目は出さない（数も出さない）
+      expect(screen.queryByText(/残り/)).not.toBeInTheDocument();
+      view.unmount();
+    }
+    expect(mockGetProduct).not.toHaveBeenCalled();
   });
 });

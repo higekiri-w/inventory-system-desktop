@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 import { commands } from "@/lib/bindings";
-import type { BackupInspection, CmdErrorKind } from "@/lib/bindings";
+import type { BackupInspection, CmdErrorKind, RestoreMissingProduct } from "@/lib/bindings";
 import { queryKeys } from "@/lib/query-keys";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -15,7 +15,10 @@ import {
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
 import { BackupRestorePage } from "./BackupRestorePage";
-import { RESTORE_MISSING_PRODUCTS_KEY } from "./RestoreMissingProducts";
+import {
+  RESTORE_MISSING_PRODUCTS_KEY,
+  RESTORE_SALES_REIMPORT_SINCE_KEY,
+} from "./RestoreMissingProducts";
 import {
   holdAutoBackupCheckForRestore,
   resetAutoBackupCheckForTests,
@@ -825,18 +828,33 @@ describe("控えを選んで確かめる の file 名の表示 (REQ-901 / UI-11b
 });
 
 describe("復元の後に直す品の対応済みの保存中 (REQ-907 / UI-11b、68 §68.4、Test Plan restore_missing)", () => {
-  const RED = {
+  // 行の形は 43 §43.9（復元の前の値の 1 組 `previous` を持つ）
+  const PREVIOUS: NonNullable<RestoreMissingProduct["previous"]> = {
+    name: "毛糸 赤",
+    jan_code: null,
+    department_name: "毛糸",
+    supplier_name: null,
+    selling_price: 500,
+    cost_price_centi: 300,
+    tax_rate: "10",
+    stock_unit: "pcs",
+    stock_quantity: 0,
+    stock_range: null,
+    maker_code: null,
+    pos_stock_sync: true,
+    is_discontinued: false,
+  };
+  const RED: RestoreMissingProduct = {
     product_code: "2402000010016",
     instore_code: "2402000010016",
     has_reservation: true,
-    name: "毛糸 赤",
-    jan_code: null,
+    previous: PREVIOUS,
   };
-  const BLUE = {
+  const BLUE: RestoreMissingProduct = {
     ...RED,
     product_code: "2402000020015",
     instore_code: "2402000020015",
-    name: "毛糸 青",
+    previous: { ...PREVIOUS, name: "毛糸 青" },
   };
 
   it("REQ-907 / 68 §68.4: 対応済みの保存が保留の間は別の行の操作と復元を待たせ、保存が済むと選んだ行だけ消えて再び進める", async () => {
@@ -911,5 +929,31 @@ describe("復元の後に直す品の対応済みの保存中 (REQ-907 / UI-11b�
     await user.click(proceed);
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
     expect(mockCreateBackup).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 設定の取得全体の失敗では売上の取込みの項目を出さず、取得の失敗と再読込を出し、読めると項目が出る", async () => {
+    const user = userEvent.setup();
+    // 正常な印も届かない（68 §68.11 の初期読込失敗）
+    mockGetSettings.mockResolvedValueOnce(cmdError("設定を読めません"));
+    renderWithClient(<BackupRestorePage />);
+
+    expect(await screen.findByText("バックアップ情報を取得できませんでした")).toBeInTheDocument();
+    expect(screen.queryByText(/売上を取り込んでください/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/復元の後に直す品/)).not.toBeInTheDocument();
+
+    mockGetSettings.mockResolvedValue(
+      ok([
+        {
+          key: RESTORE_SALES_REIMPORT_SINCE_KEY,
+          value: "2026-12-01 21:00:00",
+          updated_at: "2026-12-11T00:00:00",
+        },
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "再読込" }));
+    expect(
+      await screen.findByText("控えを取った日（12月1日）より後の日の売上を取り込んでください"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("復元の後に直す品（残り 0 件）")).toBeInTheDocument();
   });
 });

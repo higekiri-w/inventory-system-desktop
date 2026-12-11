@@ -5,10 +5,12 @@
 // 元JAN を空にした品 `restore_jan_cleared_products`）で、開くたびに各不変キーを今の DB へ照会する。
 // 直し終わった品（登録し直した品、JAN を入れ直した品）は除く。直せない品は「対応したので一覧から外す」で外せる
 // （TD-1261・TD-1281）。採番表の予約はここから変えない。
+// 先頭には、品でない項目「控えより後の売上の取込み」を出す（印は `restore_sales_reimport_since`。UI-11b-D17）。
 
 import { useQueries, useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { z } from "zod";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,14 +18,23 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import {
   commands,
   type AppSetting,
+  type ProductStockUnit,
+  type ProductTaxRate,
   type RestoreJanClearedProduct,
   type RestoreMissingProduct,
+  type RestorePreviousProduct,
 } from "@/lib/bindings";
+import { STOCK_UNIT_LABELS } from "@/features/stock-inquiry/lib/format-stock-display";
+import { formatStockOrRange } from "@/features/stocktake/lib/stocktake-formatters";
 import { describeError } from "@/lib/describe-error";
 import { CMD_ERROR_KIND, isInvokeError, unwrapResult } from "@/lib/invoke";
+import { formatCostInput, formatQuantityInput } from "@/lib/unit-quantity";
+import { formatBackupDate } from "./offsite-status-text";
 
 export const RESTORE_MISSING_PRODUCTS_KEY = "restore_missing_products";
 export const RESTORE_JAN_CLEARED_PRODUCTS_KEY = "restore_jan_cleared_products";
+/** 復元のたびに書かれる、戻した控えの作成日時（71 §71.7 手順 6a の 7）。空文字は「外した」 */
+export const RESTORE_SALES_REIMPORT_SINCE_KEY = "restore_sales_reimport_since";
 
 // 商品登録・商品 CSV の取込みから戻った訪問の印（1 回だけ。reload で消える）。最後の 1 品を直した訪問で「0 件」を出す
 let returnedFromFix = false;
@@ -33,43 +44,52 @@ export function markReturnedFromFix(): void {
   returnedFromFix = true;
 }
 
-const isStringOrNull = (value: unknown) => value === null || typeof value === "string";
+const TAX_RATE_LABELS: Record<ProductTaxRate, string> = { "10": "10%", "8": "8%", "0": "0%" };
+const keysOf = <K extends string>(labels: Record<K, string>) => Object.keys(labels) as K[];
 
-function isRestoreMissingProduct(value: unknown): value is RestoreMissingProduct {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return (
-    typeof row.product_code === "string" &&
-    typeof row.instore_code === "string" &&
-    typeof row.has_reservation === "boolean" &&
-    isStringOrNull(row.name) &&
-    isStringOrNull(row.jan_code)
+// 43 §43.9 の行の形の決まり: 型が挙げる欄を入れ子まで全部持つ（欠けを null と読まない）。読む所はこの 2 つの schema だけで、
+// 欄を 1 つずつ名指しで見ない。bindings の型に欄が増えると、下の型注釈で compile が落ちる
+const previousSchema: z.ZodType<RestorePreviousProduct> = z
+  .strictObject({
+    name: z.string(),
+    jan_code: z.string().nullable(),
+    department_name: z.string(),
+    supplier_name: z.string().nullable(),
+    selling_price: z.int(),
+    cost_price_centi: z.int(),
+    tax_rate: z.enum(keysOf(TAX_RATE_LABELS)),
+    stock_unit: z.enum(keysOf<ProductStockUnit>(STOCK_UNIT_LABELS)),
+    stock_quantity: z.int(),
+    stock_range: z.strictObject({ low: z.int(), high: z.int() }).nullable(),
+    maker_code: z.string().nullable(),
+    pos_stock_sync: z.boolean(),
+    is_discontinued: z.boolean(),
+  })
+  // 範囲の値の並び（low <= stock_quantity <= high）も行の形の決まり
+  .refine(
+    ({ stock_range: range, stock_quantity: stock }) =>
+      range === null || (range.low <= stock && stock <= range.high),
   );
-}
-
-function isRestoreJanClearedProduct(value: unknown): value is RestoreJanClearedProduct {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return (
-    typeof row.product_code === "string" &&
-    typeof row.name === "string" &&
-    typeof row.number === "string" &&
-    typeof row.holder_product_code === "string" &&
-    isStringOrNull(row.holder_name)
-  );
-}
+const missingSchema: z.ZodType<RestoreMissingProduct> = z.strictObject({
+  product_code: z.string(),
+  instore_code: z.string(),
+  has_reservation: z.boolean(),
+  previous: previousSchema.nullable(),
+});
+const janClearedSchema: z.ZodType<RestoreJanClearedProduct> = z.strictObject({
+  product_code: z.string(),
+  name: z.string(),
+  number: z.string(),
+  holder_product_code: z.string(),
+  holder_name: z.string().nullable(),
+});
 
 /** 保存された一覧を読む。key が無ければ空、JSON として読めない・行の形が違えば null（読取りの失敗） */
-function parseList<T>(
-  settings: AppSetting[],
-  key: string,
-  isRow: (value: unknown) => value is T,
-): T[] | null {
+function parseList<T>(settings: AppSetting[], key: string, row: z.ZodType<T>): T[] | null {
   const stored = settings.find((setting) => setting.key === key);
   if (stored === undefined) return [];
   try {
-    const parsed: unknown = JSON.parse(stored.value);
-    return Array.isArray(parsed) && parsed.every(isRow) ? parsed : null;
+    return z.array(row).safeParse(JSON.parse(stored.value)).data ?? null;
   } catch {
     return null;
   }
@@ -78,7 +98,7 @@ function parseList<T>(
 export function parseRestoreMissingProducts(
   settings: AppSetting[],
 ): RestoreMissingProduct[] | null {
-  return parseList(settings, RESTORE_MISSING_PRODUCTS_KEY, isRestoreMissingProduct);
+  return parseList(settings, RESTORE_MISSING_PRODUCTS_KEY, missingSchema);
 }
 
 const samePair = (a: RestoreMissingProduct, b: RestoreMissingProduct) =>
@@ -86,6 +106,59 @@ const samePair = (a: RestoreMissingProduct, b: RestoreMissingProduct) =>
 
 /** 品名が分からない品の呼び方 */
 const nameOf = (name: string | null, productCode: string) => name ?? `商品キー ${productCode} の品`;
+
+/** 控えに無い品の呼び方（復元の前の品名。無ければ商品キー。再登録の画面の案内も同じ呼び方。51 §7.5 Create 2a） */
+export const restoreMissingLabel = (
+  entry: Pick<RestoreMissingProduct, "product_code"> & {
+    previous: Pick<RestorePreviousProduct, "name"> | null;
+  },
+) => nameOf(entry.previous?.name ?? null, entry.product_code);
+
+/** 要再確認だった範囲の文の中身（例「7〜12 個」。修正の画面の「現在庫」と同じ形。TD-1292） */
+export const formatPreviousStockRange = (previous: RestorePreviousProduct) =>
+  previous.stock_range === null
+    ? null
+    : formatStockOrRange({
+        stock: previous.stock_quantity,
+        stock_range_low: previous.stock_range.low,
+        stock_range_high: previous.stock_range.high,
+        stock_unit: previous.stock_unit,
+      });
+
+/**
+ * 控えの作成日時の和式（「12月1日 21:00」）。作成日時の形でない値（file 名。71 MNT-01-D15）は null で、
+ * 日付を作り出さない（`Date` の緩い解釈に通さない）
+ */
+const backupDateTime = (since: string) =>
+  /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(since) ? formatBackupDate(since) : null;
+
+/** 売上の取込みの項目の見出しの文（ホームの案内も同じ文。68 §68.4） */
+export function salesReimportHeading(since: string): string {
+  const dateTime = backupDateTime(since);
+  return dateTime === null
+    ? "戻したバックアップより後の売上を取り込んでください"
+    : `控えを取った日（${dateTime.split(" ")[0]}）より後の日の売上を取り込んでください`;
+}
+
+/** 予約の無い品の「くわしく見る」に出す、復元の前の値の全部（登録の画面の欄の名前と、欄に入れる形。UI-11b-D18） */
+function previousFields(previous: RestorePreviousProduct): [string, string][] {
+  const range = formatPreviousStockRange(previous);
+  const stock = formatQuantityInput(previous.stock_quantity, previous.stock_unit);
+  return [
+    ["商品名", previous.name],
+    ["JANコード", previous.jan_code ?? "なし"],
+    ["メーカー品番", previous.maker_code ?? "なし"],
+    ["部門", previous.department_name],
+    ["取引先", previous.supplier_name ?? "取引先なし"],
+    ["売価", String(previous.selling_price)],
+    ["原価", formatCostInput(previous.cost_price_centi)],
+    ["税率", TAX_RATE_LABELS[previous.tax_rate]],
+    ["数量単位", STOCK_UNIT_LABELS[previous.stock_unit]],
+    ["初期在庫", range === null ? stock : `${stock}（復元の前も要再確認でした（${range}））`],
+    ["POS販売で在庫を減らす", previous.pos_stock_sync ? "減らす" : "減らさない"],
+    ["廃番だったか", previous.is_discontinued ? "前は廃番でした" : "廃番ではありませんでした"],
+  ];
+}
 
 export interface RestoreMissingProductsProps {
   settings: AppSetting[] | undefined;
@@ -104,11 +177,18 @@ export function RestoreMissingProducts({
   onSaved,
 }: RestoreMissingProductsProps) {
   const navigate = useNavigate();
-  const entries = settings === undefined ? [] : parseRestoreMissingProducts(settings);
-  const janEntries =
+  const parsedEntries = settings === undefined ? [] : parseRestoreMissingProducts(settings);
+  const parsedJanEntries =
     settings === undefined
       ? []
-      : parseList(settings, RESTORE_JAN_CLEARED_PRODUCTS_KEY, isRestoreJanClearedProduct);
+      : parseList(settings, RESTORE_JAN_CLEARED_PRODUCTS_KEY, janClearedSchema);
+  // どちらかの一覧を読めなければ、品の項目は出さない（読取り失敗の文と、売上の取込みの項目だけ）
+  const listsBroken = parsedEntries === null || parsedJanEntries === null;
+  const entries = listsBroken ? [] : parsedEntries;
+  const janEntries = listsBroken ? [] : parsedJanEntries;
+  // 売上の取込みの項目の印（key なし・空文字は出さない）
+  const since =
+    settings?.find((setting) => setting.key === RESTORE_SALES_REIMPORT_SINCE_KEY)?.value ?? "";
   // この訪問で最後の行を外したら「0 件」を出す（再訪では入口ごと出さない）
   const [handledInVisit, setHandledInVisit] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -148,19 +228,19 @@ export function RestoreMissingProducts({
     retry: 0,
   });
   const lookups = useQueries({
-    queries: (entries ?? []).map((entry) => lookup(entry.product_code, "missing")),
+    queries: entries.map((entry) => lookup(entry.product_code, "missing")),
   });
   const janLookups = useQueries({
-    queries: (janEntries ?? []).map((entry) => lookup(entry.product_code, "jan")),
+    queries: janEntries.map((entry) => lookup(entry.product_code, "jan")),
   });
 
   const removeMutation = useMutation({
-    // 選んだ品だけを除いた一覧を、その一覧の key に保存する（もう 1 つの一覧と、採番表の予約は変えない）
-    mutationFn: async (target: { key: string; rest: unknown[] }) => {
-      await unwrapResult(
-        commands.updateSetting({ key: target.key, value: JSON.stringify(target.rest) }),
-        { source: "commands", cmd: "update_setting" },
-      );
+    // 選んだ品だけを除いた一覧（売上の取込みの項目は空文字）を、その key だけに保存する（ほかの key と、採番表の予約は変えない）
+    mutationFn: async (target: { key: string; value: string }) => {
+      await unwrapResult(commands.updateSetting(target), {
+        source: "commands",
+        cmd: "update_setting",
+      });
       await reload();
     },
     retry: 0,
@@ -179,16 +259,6 @@ export function RestoreMissingProducts({
     onSavingChange(isSaving);
   }, [isSaving, onSavingChange]);
 
-  if (entries === null || janEntries === null) {
-    return (
-      <Alert variant="destructive">
-        <AlertTitle>復元の後に直す品の一覧を読めませんでした</AlertTitle>
-        <AlertDescription>
-          保存されている一覧の形が読めません。開発の担当へ連絡してください。
-        </AlertDescription>
-      </Alert>
-    );
-  }
   // 直し終わったと数えるのは、照会が成功した行だけ（読取りの失敗は残す）
   const janRemaining = janEntries
     .map((entry, index) => ({ entry, lookup: janLookups[index] }))
@@ -196,13 +266,25 @@ export function RestoreMissingProducts({
   const remaining = entries
     .map((entry, index) => ({ entry, lookup: lookups[index] }))
     .filter(({ lookup }) => lookup.data !== "done");
+  // 残り N 件は品だけを数える（売上の取込みの項目は数えない。UI-11b-D17）
   const count = janRemaining.length + remaining.length;
-  if (count === 0) {
-    return handledInVisit ? (
-      <Alert>
-        <AlertTitle>復元の後に直す品は 0 件です</AlertTitle>
-      </Alert>
-    ) : null;
+  const listsError = listsBroken ? (
+    <Alert variant="destructive">
+      <AlertTitle>復元の後に直す品の一覧を読めませんでした</AlertTitle>
+      <AlertDescription>
+        保存されている一覧の形が読めません。開発の担当へ連絡してください。
+      </AlertDescription>
+    </Alert>
+  ) : null;
+  if (count === 0 && since === "") {
+    return (
+      listsError ??
+      (handledInVisit ? (
+        <Alert>
+          <AlertTitle>復元の後に直す品は 0 件です</AlertTitle>
+        </Alert>
+      ) : null)
+    );
   }
   const controlsDisabled = locked || isSaving || reloadFailed;
   const lookupError = (failed: { error: unknown; refetch: () => unknown }) => (
@@ -213,7 +295,7 @@ export function RestoreMissingProducts({
       </Button>
     </div>
   );
-  const removeButton = (label: string, key: string, rest: unknown[]) => (
+  const removeButton = (label: string, key: string, value: string) => (
     <Button
       type="button"
       variant="outline"
@@ -221,7 +303,7 @@ export function RestoreMissingProducts({
       disabled={controlsDisabled}
       aria-label={`対応したので一覧から外す: ${label}`}
       onClick={() => {
-        removeMutation.mutate({ key, rest });
+        removeMutation.mutate({ key, value });
       }}
     >
       対応したので一覧から外す
@@ -237,153 +319,248 @@ export function RestoreMissingProducts({
       <CollapsibleContent className="space-y-2 pt-2 text-sm">{children}</CollapsibleContent>
     </Collapsible>
   );
+  const sinceDateTime = backupDateTime(since);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>復元の後に直す品（残り {count.toLocaleString()} 件）</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {saveError !== null ? (
-          <Alert variant="destructive">
-            <AlertTitle>一覧を保存できませんでした</AlertTitle>
-            <AlertDescription>{saveError}</AlertDescription>
-          </Alert>
-        ) : null}
-        {reloadFailed ? (
-          <Alert variant="destructive">
-            <AlertTitle>最新の一覧を読めませんでした</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p>
-                保存はできましたが、この画面の一覧は保存の前のままです。読み直すまで、一覧の操作はできません。
-              </p>
-              <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
-                一覧を読み直す
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        <ul className="space-y-3">
-          {janRemaining.map(({ entry, lookup }) => {
-            const holder = nameOf(entry.holder_name, entry.holder_product_code);
-            return (
-              <li key={`jan-${entry.product_code}`} className="space-y-2 rounded-md border p-3">
-                <p className="font-medium">{entry.name} の JAN を入れ直してください</p>
+    <>
+      {listsError}
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            {listsBroken
+              ? "復元の後にすること"
+              : `復元の後に直す品（残り ${count.toLocaleString()} 件）`}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {saveError !== null ? (
+            <Alert variant="destructive">
+              <AlertTitle>一覧を保存できませんでした</AlertTitle>
+              <AlertDescription>{saveError}</AlertDescription>
+            </Alert>
+          ) : null}
+          {reloadFailed ? (
+            <Alert variant="destructive">
+              <AlertTitle>最新の一覧を読めませんでした</AlertTitle>
+              <AlertDescription className="space-y-2">
+                <p>
+                  保存はできましたが、この画面の一覧は保存の前のままです。読み直すまで、一覧の操作はできません。
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
+                  一覧を読み直す
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <ul className="space-y-3">
+            {since !== "" ? (
+              <li className="space-y-2 rounded-md border p-3">
+                <p className="font-medium">{salesReimportHeading(since)}</p>
                 <div className="text-sm">
-                  <p>{entry.name} の JAN が空になっています。</p>
                   <p>
-                    前の JAN の番号は、いま {holder} に貼ったラベルの店内コードとして使っています。
+                    戻したバックアップは{" "}
+                    {sinceDateTime === null ? `${since} です。` : `${sinceDateTime} のものです。`}
                   </p>
-                  <p>{entry.name} の箱にある JAN を、商品 CSV で入れてください。</p>
+                  <p>それより後に取り込んだ売上は、いまは入っていません。</p>
+                  <p>レジの売上データを、もう一度取り込んでください。</p>
                 </div>
-                {lookup.isError ? lookupError(lookup) : null}
                 <Button
                   type="button"
                   size="sm"
                   disabled={controlsDisabled}
-                  aria-label={`商品 CSV で入れ直す: ${entry.name}`}
                   onClick={() => {
-                    // 移り先がこの品の名前・商品キーと手順を出す（60 UI-01c-D19）
-                    void navigate({
-                      to: "/products/import",
-                      search: { fixJanCode: entry.product_code, fixJanName: entry.name },
-                    });
+                    void navigate({ to: "/csv-import" });
                   }}
                 >
-                  商品 CSV で入れ直す
+                  売上データ取込みを開く
                 </Button>
                 {details(
                   <>
                     <p>
-                      番号 <span className="font-mono">{entry.number}</span>
+                      取り込み終わったら、一覧から外してください。この項目は自動では消えません。
                     </p>
-                    <p>
-                      {entry.name}（商品キー <span className="font-mono">{entry.product_code}</span>
-                      ）の JAN から外し、
-                      {holder}（商品キー{" "}
-                      <span className="font-mono">{entry.holder_product_code}</span>
-                      ）の店内コードに付けました。
-                    </p>
-                    <p>JAN が無い品や、もう扱わない品は、一覧から外せます。</p>
-                    {removeButton(
-                      entry.name,
-                      RESTORE_JAN_CLEARED_PRODUCTS_KEY,
-                      janEntries.filter((other) => other.product_code !== entry.product_code),
-                    )}
+                    {removeButton("売上の取込み", RESTORE_SALES_REIMPORT_SINCE_KEY, "")}
                   </>,
                 )}
               </li>
-            );
-          })}
-          {remaining.map(({ entry, lookup }) => {
-            const label = nameOf(entry.name, entry.product_code);
-            // 選んだキーと番号の組だけを除く
-            const remove = removeButton(
-              label,
-              RESTORE_MISSING_PRODUCTS_KEY,
-              entries.filter((other) => !samePair(other, entry)),
-            );
-            return (
-              <li
-                key={`${entry.product_code}-${entry.instore_code}`}
-                className="space-y-2 rounded-md border p-3"
-              >
-                <p className="font-medium">
-                  {label} を{entry.has_reservation ? "もう一度" : "新しく"}登録してください
-                </p>
-                <div className="text-sm">
-                  <p>{label} は、戻したバックアップより後に登録した品です。</p>
-                  <p>そのため、いまは登録がありません。</p>
-                  {entry.has_reservation ? (
-                    <p>貼ってあるラベルは、そのまま使えます。</p>
-                  ) : (
-                    <>
-                      <p>この番号の予約が見つからないため、同じ番号では登録できません。</p>
-                      <p>商品を新しく登録し、新しい番号のラベルに貼り替えてください。</p>
-                    </>
-                  )}
-                </div>
-                {lookup.isError ? lookupError(lookup) : null}
-                {entry.has_reservation ? (
+            ) : null}
+            {janRemaining.map(({ entry, lookup }) => {
+              const holder = nameOf(entry.holder_name, entry.holder_product_code);
+              return (
+                <li key={`jan-${entry.product_code}`} className="space-y-2 rounded-md border p-3">
+                  <p className="font-medium">{entry.name} の JAN を入れ直してください</p>
+                  <div className="text-sm">
+                    <p>{entry.name} の JAN が空になっています。</p>
+                    <p>
+                      前の JAN の番号は、いま {holder}{" "}
+                      に貼ったラベルの店内コードとして使っています。
+                    </p>
+                    <p>{entry.name} の箱にある JAN を、商品 CSV で入れてください。</p>
+                  </div>
+                  {lookup.isError ? lookupError(lookup) : null}
                   <Button
                     type="button"
                     size="sm"
-                    disabled={controlsDisabled || lookup.data !== "open"}
+                    disabled={controlsDisabled}
+                    aria-label={`商品 CSV で入れ直す: ${entry.name}`}
                     onClick={() => {
+                      // 移り先がこの品の名前・商品キーと手順を出す（60 UI-01c-D19）
                       void navigate({
-                        to: "/products/new",
-                        search: {
-                          reregisterCode: entry.product_code,
-                          reregisterInstore: entry.instore_code,
-                          reregisterJan: entry.jan_code ?? undefined,
-                        },
+                        to: "/products/import",
+                        search: { fixJanCode: entry.product_code, fixJanName: entry.name },
                       });
                     }}
                   >
-                    {label} を登録し直す
+                    商品 CSV で入れ直す
                   </Button>
-                ) : (
-                  remove
-                )}
-                {details(
-                  <>
-                    <p>
-                      商品キー <span className="font-mono">{entry.product_code}</span> ／ 店内コード{" "}
-                      <span className="font-mono">{entry.instore_code}</span>
-                    </p>
-                    {entry.has_reservation ? (
+                  {details(
+                    <>
+                      <p>
+                        番号 <span className="font-mono">{entry.number}</span>
+                      </p>
+                      <p>
+                        {entry.name}（商品キー{" "}
+                        <span className="font-mono">{entry.product_code}</span>
+                        ）の JAN から外し、
+                        {holder}（商品キー{" "}
+                        <span className="font-mono">{entry.holder_product_code}</span>
+                        ）の店内コードに付けました。
+                      </p>
+                      <p>JAN が無い品や、もう扱わない品は、一覧から外せます。</p>
+                      {removeButton(
+                        entry.name,
+                        RESTORE_JAN_CLEARED_PRODUCTS_KEY,
+                        JSON.stringify(
+                          janEntries.filter((other) => other.product_code !== entry.product_code),
+                        ),
+                      )}
+                    </>,
+                  )}
+                </li>
+              );
+            })}
+            {remaining.map(({ entry, lookup }) => {
+              const label = restoreMissingLabel(entry);
+              const { previous } = entry;
+              // 選んだキーと番号の組だけを除く
+              const remove = removeButton(
+                label,
+                RESTORE_MISSING_PRODUCTS_KEY,
+                JSON.stringify(entries.filter((other) => !samePair(other, entry))),
+              );
+              const registeredAfterBackup = (
+                <p>{label} は、戻したバックアップより後に登録した品です。</p>
+              );
+              return (
+                <li
+                  key={`${entry.product_code}-${entry.instore_code}`}
+                  className="space-y-2 rounded-md border p-3"
+                >
+                  <p className="font-medium">
+                    {label}{" "}
+                    {!entry.has_reservation
+                      ? "が登録済みか確かめ、まだなら登録してください"
+                      : previous === null
+                        ? "を登録するか確かめてください"
+                        : "をもう一度登録してください"}
+                  </p>
+                  <div className="text-sm">
+                    {!entry.has_reservation ? (
                       <>
-                        <p>もう扱わない品は、一覧から外せます。</p>
-                        {remove}
+                        {/* 復元の前の値の無い行は、登録していた品とは限らない（TD-1300） */}
+                        {previous !== null ? registeredAfterBackup : null}
+                        <p>
+                          この番号の予約が見つからないため、同じ番号を指定しては登録できません。
+                        </p>
+                        <p>
+                          商品一覧で {label}{" "}
+                          を探してください。無ければ、商品登録の画面で登録してください。
+                        </p>
+                        <p>登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。</p>
                       </>
-                    ) : null}
-                  </>,
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </CardContent>
-    </Card>
+                    ) : previous === null ? (
+                      // 準備だけの予約を含む。登録していた品と断定しない（TD-1299）
+                      <>
+                        <p>この番号の予約が残っています。</p>
+                        <p>復元の前に登録していた品か、商品 CSV で番号を準備しただけの品です。</p>
+                        <p>必要な品なら登録してください。要らなければ、一覧から外せます。</p>
+                        <p>貼ってあるラベルは、そのまま使えます。</p>
+                      </>
+                    ) : (
+                      <>
+                        {registeredAfterBackup}
+                        <p>そのため、いまは登録がありません。</p>
+                        <p>貼ってあるラベルは、そのまま使えます。</p>
+                      </>
+                    )}
+                    {previous?.is_discontinued ? <p>前は廃番でした。</p> : null}
+                  </div>
+                  {lookup.isError ? lookupError(lookup) : null}
+                  {entry.has_reservation ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={controlsDisabled || lookup.data !== "open"}
+                      onClick={() => {
+                        // 欄の値は渡さない。移り先が、この組の行を保存した一覧から読む（51 UI-01b-D27）
+                        void navigate({
+                          to: "/products/new",
+                          search: {
+                            reregisterCode: entry.product_code,
+                            reregisterInstore: entry.instore_code,
+                          },
+                        });
+                      }}
+                    >
+                      {label} を登録し直す
+                    </Button>
+                  ) : (
+                    remove
+                  )}
+                  {details(
+                    <>
+                      <p>
+                        商品キー <span className="font-mono">{entry.product_code}</span> ／
+                        店内コード <span className="font-mono">{entry.instore_code}</span>
+                      </p>
+                      {!entry.has_reservation && previous !== null ? (
+                        <>
+                          <p>復元の前の内容です。商品登録の画面で入れるときに使ってください。</p>
+                          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                            {previousFields(previous).map(([name, value]) => (
+                              <div key={name} className="contents">
+                                <dt className="text-muted-foreground">{name}</dt>
+                                <dd>{value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                          <p>
+                            初期在庫は、復元の直前の在庫数です。棚の数と違えば、棚の数を入れてください。
+                          </p>
+                          <p>
+                            登録が済んで、この項目が残っていたら、「対応したので一覧から外す」で外してください。
+                          </p>
+                        </>
+                      ) : null}
+                      {previous?.is_discontinued ? (
+                        <p>
+                          登録すると、表示中の品（廃番でない品）になります。廃番に戻すときは、登録の後に商品の修正の画面で「廃番にする」を押してください。
+                        </p>
+                      ) : null}
+                      {entry.has_reservation ? (
+                        <>
+                          <p>もう扱わない品は、一覧から外せます。</p>
+                          {remove}
+                        </>
+                      ) : null}
+                    </>,
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </CardContent>
+      </Card>
+    </>
   );
 }
