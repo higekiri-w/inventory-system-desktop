@@ -2364,6 +2364,87 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_restore_assignment_req907_unreadable_jan_cleared_list_in_backup_rolls_restore_back() {
+        // REQ-907 / 71 §71.7 ステップ 6a（復元した DB の読み書きの失敗は巻き戻す）・8、68 §68.4: 控えに残る
+        // 「元JAN を空にした品」の一覧は、key が無いときだけ空。値を読めない・解釈できない控えを、空の一覧として
+        // 戻さない（A の JAN を直す手掛かりが消える）。復元は失敗し、再オープンした DB の元JAN・予約・2 つの一覧は
+        // 復元の直前のまま、入力の控えは同じバイト列。対照: 値が正常な同じ控えは戻せて、A は重複せず 1 件
+        let StaleJan {
+            dir,
+            conn,
+            backup,
+            key_a,
+            ..
+        } = stale_jan_backup(false);
+        let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+        // A が一覧に残ったまま（元JAN は空）取った控え
+        let listed_backup = backup_of(&conn, &dir, "listed");
+        // 控えの後に進めた状態（巻き戻しの先が、控えでなく復元の直前であることを見分ける）
+        overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
+        create_numbered(&mut conn, "控えの後の品").unwrap();
+        let state = |conn: &DbConnection| {
+            (
+                stored(conn, &key_a).jan_code,
+                reservation_rows(conn),
+                setting(conn, "restore_missing_products"),
+                setting(conn, "restore_jan_cleared_products"),
+            )
+        };
+        let db_path = dir.path().join("test.db");
+        for (index, (label, broken_value)) in [
+            ("値を文字列として読めない（BLOB）", "X'5B5D'"),
+            ("JSON として解釈できない", "'{'"),
+            ("行の形が違う", r#"'[{"product_code":"A"}]'"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let broken = dir.path().join(format!("broken-{index}.db"));
+            std::fs::copy(&listed_backup, &broken).unwrap();
+            let backup_conn = rusqlite::Connection::open(&broken).unwrap();
+            backup_conn
+                .execute(
+                    &format!(
+                        "UPDATE app_settings SET value = {broken_value}
+                         WHERE key = 'restore_jan_cleared_products'"
+                    ),
+                    [],
+                )
+                .unwrap();
+            drop(backup_conn);
+            let backup_bytes = std::fs::read(&broken).unwrap();
+            let before = state(&conn);
+
+            match crate::mnt::backup::restore_backup(
+                conn,
+                &broken,
+                &db_path,
+                crate::biz::instore_code::allows_pair,
+            ) {
+                Err(crate::mnt::backup::RestoreError::Recovered(_)) => {}
+                Err(other) => panic!("{label}: 元の DB へ戻した失敗を期待しました: {other}"),
+                Ok((_, result)) => panic!(
+                    "{label}: 復元が成功しました（一覧 {:?}）",
+                    result.jan_cleared_products
+                ),
+            }
+
+            conn = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+            assert_eq!(state(&conn), before, "{label}");
+            assert_eq!(std::fs::read(&broken).unwrap(), backup_bytes, "{label}");
+        }
+
+        let (conn, result) = restore_with_result(conn, &dir, &listed_backup);
+        let listed: Vec<&str> = result
+            .jan_cleared_products
+            .iter()
+            .map(|entry| entry.product_code.as_str())
+            .collect();
+        assert_eq!(listed, [key_a.as_str()]);
+        assert_eq!(stored(&conn, &key_a).jan_code, None);
+    }
+
+    #[test]
     fn test_restore_assignment_req907_req402_jan_cleared_product_is_excluded_from_plu_export_with_reason(
     ) {
         // REQ-907・REQ-402 / 71 §71.7 ステップ 6a の 6、33 §16.4（TD-1278）: 復元が元JAN を空にした品 A は、PLU の対象の

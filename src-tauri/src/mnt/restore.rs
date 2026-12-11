@@ -601,7 +601,7 @@ fn carry_instore_record(
     // 予約の番号は発行先のもの。発番は使われている番号を飛ばすので、控えの他品の元JAN が同じ番号なら、その元JAN は
     // 発番の時点でもう外れていた古い値（TD-1278）。元JAN を空にして一覧に残し、発行先の番号が空なら戻す。
     // 番号を別の品がキー・店内コードで持つ組は許す組（30 §4.3）に無いので、何も変えず予約を残す（入口の割当検査が拒む）
-    let mut jan_cleared = previous_jan_cleared(tx);
+    let mut jan_cleared = previous_jan_cleared(tx)?;
     for reservation in &reservations {
         let own = NumberUse::Instore(reservation.product_code.clone());
         let before = instore_code_repo::product_uses_of(tx, &reservation.instore_code)?;
@@ -654,16 +654,16 @@ fn carry_instore_record(
 }
 
 /// 控えの DB に残っていた「元JAN を空にした品」の一覧（控えの時点でまだ直していない品は、戻した後も直す対象）。
-/// 読めなければ無いものとして続ける
-fn previous_jan_cleared(tx: &DbConnection) -> Vec<RestoreJanClearedProduct> {
-    let previous = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)
-        .map_err(|error| error.to_string())
-        .and_then(|json| {
-            serde_json::from_str(json.as_deref().unwrap_or("[]")).map_err(|error| error.to_string())
-        });
-    previous.unwrap_or_else(|error| {
-        tracing::warn!(%error, "控えの「元JAN を空にした品」の一覧を読めないので引き継ぎません（復元は続けます）");
-        Vec::new()
+/// key が無いときだけ空。ある値を読めない・解釈できないときは `Err`（手順 6a: 復元先の読み書きの失敗は巻き戻す。
+/// 空として保存すると、JAN を直す手掛かりが消える）
+fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
+    let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str(&json).map_err(|error| {
+        DbError::QueryFailed(format!(
+            "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
+        ))
     })
 }
 
