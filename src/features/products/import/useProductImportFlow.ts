@@ -118,7 +118,9 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     onError: (error: unknown) => {
       setPrepareError(describeError(error));
     },
-    onSettled: () => preparedCsvsQuery.refetch(),
+    onSettled: () => {
+      void preparedCsvsQuery.refetch();
+    },
   });
 
   const exportMutation = useMutation({

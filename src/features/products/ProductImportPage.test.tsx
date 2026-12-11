@@ -167,6 +167,40 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(mockPrepare).toHaveBeenCalledTimes(1);
   });
 
+  it("REQ-104: 写しの表示に失敗しても一覧の再取得を待たずに別のCSVを確認できる", async () => {
+    const user = userEvent.setup();
+    const list = createDeferred<Awaited<ReturnType<typeof commands.listPreparedInstoreCsvs>>>();
+    mockListPrepared
+      .mockResolvedValueOnce({ status: "ok", data: [{ file_name: OLDER, created_at: "" }] })
+      .mockReturnValueOnce(list.promise);
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ needs_number_lines: [3] }),
+    });
+    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPreviewPrepared.mockRejectedValueOnce(new Error("合成の再表示失敗"));
+    renderWithClient(<ProductImportPage />);
+    await screen.findByText(OLDER);
+    uploadCsv();
+    await user.click(await screen.findByRole("button", { name: "番号入りCSVを準備" }));
+    expect(await screen.findByText(/合成の再表示失敗/)).toBeVisible();
+    expect(mockListPrepared).toHaveBeenCalledTimes(2);
+
+    const contents = "商品コード,商品名\nN-2,二品目";
+    const file = new File([contents], "別の表.csv", { type: "text/csv" });
+    fireEvent.drop(screen.getByTestId("file-picker-dropzone"), { dataTransfer: { files: [file] } });
+    await waitFor(() => {
+      expect(mockPreviewImport).toHaveBeenNthCalledWith(
+        2,
+        Array.from(new TextEncoder().encode(contents)),
+      );
+    });
+    await act(async () => {
+      list.resolve({ status: "ok", data: [] });
+      await list.promise;
+    });
+  });
+
   const numbered = (code: string, lineNo: number) =>
     makeImportRow({ line_no: lineNo, product_code: code, instore_code: code });
 
