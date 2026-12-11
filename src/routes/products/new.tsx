@@ -7,12 +7,12 @@ import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingPro
 import { ProductFormPage } from "@/features/products/ProductFormPage";
 import { parseProductListSearchFromReturnTo } from "@/features/products/lib/return-to";
 
-// 再登録の 3 つは番号なので文字列だけを受ける（数値として読める手書きの URL は捨てる。先頭の 0 を落とさない）
+// 再登録の 2 つは番号なので文字列だけを受ける（数値として読める手書きの URL は捨てる。先頭の 0 を落とさない）。
+// 欄に入れる値は search で受けない（画面が、この組の行を保存した一覧から読む。51 UI-01b-D27）
 const searchSchema = z.object({
   returnTo: z.string().optional().catch(undefined),
   reregisterCode: z.string().optional().catch(undefined),
   reregisterInstore: z.string().optional().catch(undefined),
-  reregisterJan: z.string().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/products/new")({
@@ -26,15 +26,13 @@ function RouteComponent() {
 
   return (
     <ProductFormPage
+      // 別の組で開き直したら、前の組の値を残さない
+      key={`${search.reregisterCode ?? ""}/${search.reregisterInstore ?? ""}`}
       mode="create"
       returnTo={search.returnTo}
       reregister={
         search.reregisterCode !== undefined && search.reregisterInstore !== undefined
-          ? {
-              productCode: search.reregisterCode,
-              instoreCode: search.reregisterInstore,
-              janCode: search.reregisterJan ?? null,
-            }
+          ? { productCode: search.reregisterCode, instoreCode: search.reregisterInstore }
           : undefined
       }
       onNavigateToMissingList={() => {

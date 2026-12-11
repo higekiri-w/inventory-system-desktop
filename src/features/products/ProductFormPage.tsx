@@ -2,7 +2,7 @@
 //
 // UI-01b 商品登録・修正 page。
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ClipboardCheck } from "lucide-react";
@@ -20,15 +20,21 @@ import {
   type JanCandidate,
   type ProductCreateRequest,
   type ProductWithRelations,
+  type RestorePreviousProduct,
 } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
+import {
+  formatPreviousStockRange,
+  restoreMissingLabel,
+} from "@/features/backup-restore/RestoreMissingProducts";
 import { JanCandidatesDialog } from "./components/JanCandidatesDialog";
 import { ProductForm } from "./components/ProductForm";
 import { useProductFormOptions } from "./hooks/useProductFormOptions";
+import { useRestoredPrevious } from "./hooks/useRestoredPrevious";
 import {
   buildCreateProductRequest,
   buildUpdateProductRequest,
@@ -47,8 +53,11 @@ export interface ProductFormPageProps {
   onNavigateToProduct?: (productCode: string, returnTo: string) => void;
   /** 51 の D-118 の節: 在庫連動を始める拒否（`recount_required`）の「今の数を入れる」の導線（73 の入口） */
   onNavigateToStocktake?: (search: { product: string; returnTo: string }) => void;
-  /** 51 §7.5: 復元の後の再登録（68 §68.4「この番号で登録し直す」）。前の商品キー・店内コードで登録し直す */
-  reregister?: { productCode: string; instoreCode: string; janCode: string | null };
+  /**
+   * 51 §7.5 Create 2a: 復元の後の再登録（68 §68.4「□□ を登録し直す」）。前の商品キー・店内コードで登録し直す。
+   * 欄に入れる値は受けない（この組の行を、保存した一覧から開くたびに読む。UI-01b-D27）
+   */
+  reregister?: { productCode: string; instoreCode: string };
   /** UI-01b-D2: 再登録の保存の後は「復元の後に直す品」の一覧へ戻る */
   onNavigateToMissingList?: () => void;
 }
@@ -68,11 +77,31 @@ const REREGISTER_CHOICES = [
 ] as const;
 const REREGISTER_CHOICE_REQUIRED =
   "レジにも登録するか、アプリにだけ登録し直すかを選んでから保存してください";
+/** 51 §7.5 Create 2a: 前の取引先が今の候補に無い（か、候補を取得できない）間は、利用者が選ぶまで保存しない */
+const REREGISTER_SUPPLIER_REQUIRED = "取引先を選び直してから保存してください";
 
 /** 51 の D-118 の節の見出しと文（在庫連動を始める拒否）。画面の語で書き、BIZ の message は出さない */
 const RECOUNT_REQUIRED_TITLE = "「POS販売で在庫を減らす」にできません";
 const RECOUNT_REQUIRED_TEXT =
   "「減らさない」の間の売上が在庫の数に入っているか確認できません。「今の数を入れる」で棚の数を入れてから、もう一度「減らす」にして保存してください";
+
+/** 51 §7.5 Create 2a・UI-01b-D29: 初期在庫の欄の下の文（「POS販売で在庫を減らす」のオン・オフで出し分けない） */
+function RestoredStockNotice({ previous }: { previous: RestorePreviousProduct }) {
+  return (
+    <div className="space-y-1 text-sm text-muted-foreground">
+      <p>復元の前の在庫数を入れてあります。棚の数と違えば直してください。</p>
+      {previous.stock_range !== null ? (
+        <p>復元の前も要再確認でした（{formatPreviousStockRange(previous)}）。</p>
+      ) : null}
+      <p>
+        控えを取った日より後の日の売上は、この品を登録する前に取り込んでください。上の在庫数にもう入っている売上を、登録した後に取り込むと、その分が二重に引かれることがあります。
+      </p>
+      <p>
+        復元の前にまだ取り込んでいなかった売上は、先に取り込むと、この品の在庫から引かれません。「売上データ取込み」の「商品別CSV取込み（Z004）」タブの「取り込んだ記録を見る」から、その精算の「詳細を見る」を開き、「明細」でこの品の売上が別の品に入っていないかを確かめてから、初期在庫を棚の数に合わせてください。
+      </p>
+    </div>
+  );
+}
 
 export function ProductFormPage({
   mode,
@@ -116,7 +145,25 @@ export function ProductFormPage({
     if (recountRequired) recountNoticeRef.current?.focus();
   }, [recountRequired]);
 
-  const reregisterJanCode = reregister?.janCode ?? null;
+  // 51 §7.5 Create 2a: 復元の後の再登録は、復元の前の値を読込み値として入れて開く
+  const applyRestored = useCallback((next: ProductFormValues) => {
+    // 離脱の基準も同じ値にする（開いただけでは未保存の変更にしない）
+    setValues(next);
+    setSavedValues(next);
+    // 復元した「POS販売で在庫を減らす」は利用者が選んだ値として扱う（数量単位の変更の提案で書き換えない）
+    setPosSyncTouched(true);
+  }, []);
+  const restored = useRestoredPrevious(
+    reregister,
+    {
+      departments,
+      suppliers,
+      isLoading: departmentsQuery.isLoading || suppliersQuery.isLoading,
+    },
+    applyRestored,
+  );
+  const { previous } = restored;
+
   const productQuery = useQuery({
     queryKey: queryKeys.productForm.product(productCode ?? ""),
     queryFn: () =>
@@ -132,10 +179,9 @@ export function ProductFormPage({
 
   useEffect(() => {
     if (mode === "create") {
-      // 再登録は復元の前の元JAN があれば入れて開く（TD-1240）。二択は未選択（pluTargetTouched が偽）で開く
-      const defaults = { ...createProductFormDefaults, janCode: reregisterJanCode ?? "" };
-      setValues(defaults);
-      setSavedValues(defaults);
+      // 再登録の二択は未選択（pluTargetTouched が偽）で開く。復元の前の値は上の effect が入れる
+      setValues(createProductFormDefaults);
+      setSavedValues(createProductFormDefaults);
       setCurrentProduct(null);
       setPluTargetTouched(false);
       return;
@@ -147,7 +193,7 @@ export function ProductFormPage({
       setSavedValues(nextValues);
       setPluTargetTouched(false);
     }
-  }, [mode, productQuery.data, reregisterJanCode]);
+  }, [mode, productQuery.data]);
 
   const createMutation = useMutation({
     mutationFn: (request: ProductCreateRequest) =>
@@ -221,6 +267,10 @@ export function ProductFormPage({
     // 再登録は二択を選ぶまで保存しない（選んだ値は PLU 対象の欄と同じ値）
     if (reregister !== undefined && !pluTargetTouched) {
       setSaveError(REREGISTER_CHOICE_REQUIRED);
+      return;
+    }
+    if (restored.supplierPending) {
+      setSaveError(REREGISTER_SUPPLIER_REQUIRED);
       return;
     }
     const built = buildCreateProductRequest(
@@ -306,20 +356,47 @@ export function ProductFormPage({
   });
 
   const title = mode === "create" ? "商品登録" : "商品修正";
-  const supplierWarning = suppliersQuery.isError
-    ? "取引先を指定しない登録・保存は続行できます。"
-    : null;
+  // UI-01b-D8 の「取引先未指定なら保存可能」は、前の取引先が無い品だけ（51 §7.5 Create 2a）
+  const supplierWarning = !suppliersQuery.isError
+    ? null
+    : restored.supplierPending
+      ? "復元の前の取引先を選び直せないため、この状態では保存できません。時間をおいて、この画面を開き直してください。"
+      : "取引先を指定しない登録・保存は続行できます。";
   const saveDisabled = departmentsQuery.isError || departmentsQuery.isLoading;
   const isDirty = (Object.keys(values) as (keyof ProductFormValues)[]).some(
     (field) => values[field] !== savedValues[field],
   );
   const unsavedChanges = useUnsavedChangesWarning(isDirty);
 
-  if (mode === "edit" && productQuery.isLoading) {
+  if ((mode === "edit" && productQuery.isLoading) || restored.isLoading) {
     return (
       <PageShell>
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-32 w-full" />
+      </PageShell>
+    );
+  }
+
+  if (restored.isUnreadable) {
+    return (
+      <PageShell>
+        <PageHeader title={title} />
+        <Alert variant="destructive">
+          <AlertTitle>復元の前の内容を読めませんでした</AlertTitle>
+          <AlertDescription>
+            {restored.error !== null
+              ? describeError(restored.error)
+              : "保存されている「復元の後に直す品」の一覧の形が読めません。開発の担当へ連絡してください。"}
+          </AlertDescription>
+        </Alert>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => void restored.refetch()}>
+            もう一度読む
+          </Button>
+          <Button type="button" variant="outline" onClick={onNavigateToMissingList}>
+            復元の後に直す品の一覧へ戻る
+          </Button>
+        </div>
       </PageShell>
     );
   }
@@ -376,12 +453,20 @@ export function ProductFormPage({
       <PageHeader title={title} />
       {mode === "create" && reregister !== undefined ? (
         <Alert>
-          <AlertTitle>前と同じ番号で登録し直します</AlertTitle>
+          <AlertTitle>
+            {restoreMissingLabel({ product_code: reregister.productCode, previous })}{" "}
+            を、前と同じ番号で登録し直します
+          </AlertTitle>
           <AlertDescription className="space-y-3">
             <p>
               商品キー <span className="font-mono">{reregister.productCode}</span> ／ 店内コード{" "}
               <span className="font-mono">{reregister.instoreCode}</span>
               （変えられません）
+            </p>
+            <p>
+              {previous !== null
+                ? "復元の前の内容を入れてあります。違うところは直してから保存してください。"
+                : "この品は、復元の前の内容が残っていません。商品名などを入れてください。"}
             </p>
             <fieldset className="space-y-2">
               <legend className="font-medium">
@@ -427,6 +512,21 @@ export function ProductFormPage({
         productName={currentProduct?.name}
         isDiscontinued={currentProduct?.is_discontinued ?? false}
         stockRecheck={currentProduct?.stock_recheck ?? false}
+        departmentNotice={
+          restored.missingDepartmentName !== null &&
+          values.departmentId === null &&
+          !departmentsQuery.isError
+            ? `復元の前の部門「${restored.missingDepartmentName}」は、いまの部門にありません。部門を選び直してください。`
+            : undefined
+        }
+        supplierUnselected={restored.supplierPending}
+        supplierNotice={
+          restored.supplierPending && !suppliersQuery.isError
+            ? `復元の前の取引先「${previous?.supplier_name ?? ""}」は、いまの取引先にありません。取引先を選び直してください。同じ名前は「新しい取引先を追加」で足せます。`
+            : undefined
+        }
+        onSupplierChosen={restored.markSupplierChosen}
+        initialStockNotice={previous !== null ? <RestoredStockNotice previous={previous} /> : null}
         stockSyncNotice={
           recountRequired && productCode !== undefined ? (
             <Alert

@@ -98,6 +98,8 @@ export const queryKeys = {
     root: () => ["product-form"] as const,
     product: (productCode: string) => ["product-form", "product", { productCode }] as const,
     suppliers: () => ["product-form", "suppliers"] as const,
+    // 復元の後の再登録が開くたびに読む、保存した一覧（51 §7.5 Create 2a。cache を残さない）
+    restoreMissingList: () => ["product-form", "restore-missing-list"] as const,
   },
   // UI-14 一括価格改定
   priceRevision: {
