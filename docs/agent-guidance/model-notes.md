@@ -1,6 +1,6 @@
 # モデル差分メモ
 
-公式確認日: 2026-12-12（GPT-6.3 Astra と GPT-6.2 Sol の節。Claude Code の節は 2026-09-25）。実モデルが明示された場合だけ該当する補助を使う。設定によるモデル選択や、repositoryでの性能改善の実測結果ではない。
+公式確認日: 2026-12-12（GPT-6.3 Astra の節。Claude Code の節は 2026-09-25）。実モデルが明示された場合だけ該当する補助を使う。設定によるモデル選択や、repositoryでの性能改善の実測結果ではない。
 
 ## Effort の選定
 
@@ -12,13 +12,7 @@ Claude 側・Codex 側とも、effort の値と決定日は [AGENT_OPERATING_MAN
 
 [Using GPT-6.3](https://developers.openai.com/api/docs/guides/latest-model) の助言: GPT-6.2 Astra からは、reasoning effort を含むほかの設定を保ったまま model だけ替えてよい。書式・code の作法・frontend の広い指示を 1 つずつ外して試し、使う側が頼る書式は残す（この repo では発注の Output。報告の 1 行目の `REVIEWED_HEAD=` を helper が読む）。同じ頁が名指す振舞いと例文: 理由が通るなら判断を保ち、誤りなら誤りを名指して直す。結果の確かめ方を書き、別の結果に差し替える前に確かめさせる。一部だけ阻まれたら、残りを仕上げ、できなかった所と理由を書かせる。他人に向けた文では、関係の無い背景と途中の考えを省かせる。
 
-## GPT-6.2 Sol
-
-`gpt-6.2-sol`。reasoning effort は `low`・`medium`・`high`・`xhigh`・`max`（[Models](https://developers.openai.com/api/docs/models)）。
-
-[Prompting GPT-6.2 in Codex](https://learn.chatgpt.com/guides/prompting-gpt-6-2-astra)（この頁は、助言が GPT-6.2 Astra と GPT-6.2 Sol の両方に当たると書く）: 完了の条件と、念入りにする所を書く。高い effort は、長い作業の最後の確かめまで粘るのを助ける。effort の目安は、ざっと見るなら medium、1 つの疑わしい原因を複数の system にまたいで追うなら high、複数の原因が絡みうるなら xhigh。
-
-発注の effort の値は、どの model も [座組](../AGENT_OPERATING_MANUAL.md#座組) が正本で、この節の目安で上書きしない。
+発注の effort の値は [座組](../AGENT_OPERATING_MANUAL.md#座組) が正本。
 
 ## 未知のモデル
 
