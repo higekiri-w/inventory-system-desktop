@@ -2573,38 +2573,54 @@ pub(crate) mod tests {
     #[test]
     fn test_restore_assignment_req907_number_held_as_another_products_key_keeps_reservation_only() {
         // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3: 引き継いだ予約の番号 X が、控えの他品 A の商品コードのとき
-        // （キーは変えられない）。許す組に無いので何も変えない: B に渡さず、A の元JAN も外さず、予約を残し、照会は拒む
-        let (dir, mut conn) = setup_test_db();
-        let x = instore(2, 1, 1);
-        let key_b = create_product(
-            &mut conn,
-            ProductCreateRequest {
+        // （キーは変えられない）。許す組に無いので何も変えない: B に渡さず、A の元JAN も外さず、予約を残し、照会は拒む。
+        // 拒む理由は発行先 B が控えに居るかで分かれる: 居れば不一致、居なければ（登録し直すまで）商品の欠落
+        for (b_in_backup, reason) in [
+            (true, AssignmentRefusalReason::Mismatch),
+            (false, AssignmentRefusalReason::ProductMissing),
+        ] {
+            let (dir, mut conn) = setup_test_db();
+            let x = instore(2, 1, 1);
+            let b = ProductCreateRequest {
                 jan_code: Some(jan(1)),
                 ..default_create_request()
-            },
-        )
-        .unwrap()
-        .product_code;
-        let backup = backup_of(&conn, &dir, "b");
-        add_color(&mut conn, &jan(1), 2).unwrap();
-        assert_eq!(
-            stored(&conn, &key_b).instore_code.as_deref(),
-            Some(x.as_str())
-        );
-        // 合成: 別の系統の控え。控えには X をキー・元JAN に持つ単独品 A が居る（同じ系統では、発番が X を飛ばすので起きない）
-        let backup_conn = rusqlite::Connection::open(&backup).unwrap();
-        crate::biz::product_service::tests::seed_jan_product(&backup_conn, &x, Some(&x), false);
-        drop(backup_conn);
+            };
+            let (key_b, backup) = if b_in_backup {
+                let key_b = create_product(&mut conn, b).unwrap().product_code;
+                (key_b, backup_of(&conn, &dir, "b"))
+            } else {
+                let backup = backup_of(&conn, &dir, "b");
+                (create_product(&mut conn, b).unwrap().product_code, backup)
+            };
+            add_color(&mut conn, &jan(1), 2).unwrap();
+            assert_eq!(
+                stored(&conn, &key_b).instore_code.as_deref(),
+                Some(x.as_str())
+            );
+            // 合成: 別の系統の控え。控えには X をキー・元JAN に持つ単独品 A が居る（同じ系統では、発番が X を飛ばすので起きない）
+            let backup_conn = rusqlite::Connection::open(&backup).unwrap();
+            crate::biz::product_service::tests::seed_jan_product(&backup_conn, &x, Some(&x), false);
+            drop(backup_conn);
 
-        let (conn, result) = restore_with_result(conn, &dir, &backup);
-        assert_eq!(stored(&conn, &key_b).instore_code, None);
-        assert_eq!(stored(&conn, &x).jan_code.as_deref(), Some(x.as_str()));
-        assert!(result.jan_cleared_products.is_empty());
-        assert!(matches!(
-            find_products_by_sales_number(&conn, &x).unwrap(),
-            SalesNumberLookup::Refused(refusal) if refusal.reason == AssignmentRefusalReason::Mismatch
-        ));
-        assert_eq!(reservation_rows(&conn).len(), 2);
+            let (conn, result) = restore_with_result(conn, &dir, &backup);
+            if b_in_backup {
+                assert_eq!(stored(&conn, &key_b).instore_code, None);
+            } else {
+                assert!(product_repo::find_by_product_code(&conn, &key_b)
+                    .unwrap()
+                    .is_none());
+            }
+            assert_eq!(stored(&conn, &x).jan_code.as_deref(), Some(x.as_str()));
+            assert!(result.jan_cleared_products.is_empty());
+            assert!(
+                matches!(
+                    find_products_by_sales_number(&conn, &x).unwrap(),
+                    SalesNumberLookup::Refused(refusal) if refusal.reason == reason
+                ),
+                "発行先が控えに居る: {b_in_backup}"
+            );
+            assert_eq!(reservation_rows(&conn).len(), 2);
+        }
     }
 
     #[test]

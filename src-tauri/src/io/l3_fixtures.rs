@@ -1139,6 +1139,9 @@ mod plu_snapshot {
 mod instore_code {
     use super::plu_snapshot::{refresh, write_sd};
     use super::{cp932, jan};
+    use crate::biz::instore_code::{
+        find_products_by_sales_number, AssignmentRefusalReason, SalesNumberLookup,
+    };
     use crate::biz::instore_csv::{prepare_instore_code_csv, read_prepared_instore_csv};
     use crate::biz::plu_export_service::PluRegisterSnapshotRefresh;
     use crate::biz::product_service::tests::{add_color, default_create_request};
@@ -1578,6 +1581,13 @@ mod instore_code {
             cleared,
             [(FIX_JAN_NAME, number.as_str(), Some(AFTER_BACKUP_NAME))]
         );
+        // 番号の発行先（控えの後の品）は控えに無い。登録し直すまで、その番号の照会は予約を残して商品を渡さない
+        // （発行先が控えに居る試行は restore_assignment の試験。71 §71.7 手順 6a の 6）
+        assert!(matches!(
+            find_products_by_sales_number(&restored, &number).unwrap(),
+            SalesNumberLookup::Refused(refusal)
+                if refusal.reason == AssignmentRefusalReason::ProductMissing
+        ));
         // 一覧から外した項目（準備だけの 3 件と JAN を入れ直す品）は、同じ控えを戻し直すと同じ 7 件に戻る
         // （外すのは一覧の保存だけで、予約と控えの元JAN は残る。68 §68.4）
         let named: Vec<_> = result
@@ -1611,7 +1621,8 @@ mod instore_code {
         );
         assert!(prepared_keys[0].1);
         // 予約ありの 2 品は、同じキー・番号のまま登録し直せる。元JAN のある色は元JAN を引き継ぐ（51 §7.5）。
-        // 元JAN の無い品の番号は、復元が JAN を入れ直す品の元JAN から外した番号（71 §71.7 手順 6a の 6）
+        // 元JAN の無い品の番号は、復元が JAN を入れ直す品の元JAN から外した番号（71 §71.7 手順 6a の 6）。
+        // ここは画面を通さず品名と部門 1 を渡す（再登録の画面は品名が空・部門が未選択で開くので、L3 では手で入れる）
         for missing in &again.missing_products[..2] {
             let reregistered = create_product(
                 &mut restored,
@@ -1643,6 +1654,25 @@ mod instore_code {
             )
             .unwrap()
         };
+        assert_eq!(fix_jan(&restored), None);
+        overwrite_fix_jan(&mut restored, &read(out, "products-fix-jan.csv"));
+        assert_eq!(fix_jan(&restored), Some(jan(7)));
+        // 予約の無い品を一覧から外した後に同じ控えを戻し直すと、その品だけが出ず 6 件（一覧にしか記録が無い。68 §68.4）。
+        // JAN を入れ直す品は再び出て、同じ CSV でもう一度 JAN が入る（L3 の「最後の 1 件を CSV で直す」試行）
+        let reserved: Vec<_> = again
+            .missing_products
+            .iter()
+            .filter(|missing| missing.has_reservation)
+            .collect();
+        crate::db::system_repo::upsert_setting(
+            &restored,
+            "restore_missing_products",
+            &serde_json::to_string(&reserved).unwrap(),
+        )
+        .unwrap();
+        let (mut restored, third) = restore(restored);
+        assert_eq!(third.missing_products, again.missing_products[..5]);
+        assert_eq!(third.jan_cleared_products, again.jan_cleared_products);
         assert_eq!(fix_jan(&restored), None);
         overwrite_fix_jan(&mut restored, &read(out, "products-fix-jan.csv"));
         assert_eq!(fix_jan(&restored), Some(jan(7)));
