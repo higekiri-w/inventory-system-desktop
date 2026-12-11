@@ -388,11 +388,10 @@ pub(crate) fn prepare_instore_code_csv(
     tx.commit()
         .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
     if let Some(pending) = pending {
-        // 予約は確定済み。ここで失敗しても、もう一度準備すれば同じ内容の予約（内容 hash と元行）で写しを作り直す
         pending.publish().map_err(|error| {
             tracing::warn!(%error, "番号入りCSVを一覧に載せられませんでした");
             import_error(
-                "番号入りCSVを一覧に保存できませんでした。番号の予約は済んでいます。もう一度準備すると、同じ番号の写しを作り直します",
+                "番号入りCSVを一覧に保存できませんでした。もう一度準備し、書き出す前に店内コードの欄に番号が入っているか確かめてください",
             )
         })?;
     }
@@ -674,7 +673,7 @@ mod tests {
             prepare_instore_code_csv(&mut conn, dir.path(), &unnamed, "").unwrap_err(),
             preview_import(&conn, &unnamed).unwrap_err(),
         ] {
-            assert!(error.to_string().contains("名前の空の列が 8 列目と 9 列目にあり、値が入っています。元のCSVで列の名前と内容を確かめ、値のある列に別々の名前を付けてから読み直してください"), "{error}");
+            assert!(error.to_string().contains("8 列目と 9 列目に、列の名前が無いまま値が入っています。列に名前を付けるか、要らない列を消してから読み直してください"), "{error}");
         }
         assert!(listed(dir.path()).is_empty());
         assert_eq!(reservations(&conn), 0);
@@ -682,6 +681,36 @@ mod tests {
         let trailing = make_csv(&format!("{HEADER},,"), &[",合成の品,1,1200,300,10,,,"]);
         assert!(preview_import(&conn, &trailing).is_ok());
         prepare_instore_code_csv(&mut conn, dir.path(), &trailing, "").unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_shift_into_unnamed_columns_is_field_count_error() {
+        let (dir, mut conn) = setup_test_db();
+        let csv = make_csv(
+            &format!("{HEADER},,"),
+            &[
+                &format!("N-1,正常な品,1,500,300,10,{},,", jan(9)),
+                &format!("N-2,ずれた,品,1,500,300,10,{},,", jan(10)),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert_eq!(preview.valid_rows.len(), 1);
+        assert_eq!(preview.valid_rows[0].line_no, 2);
+        assert_eq!(
+            import_error_messages(&preview),
+            vec![(
+                3,
+                "行3: フィールド数が不一致です（期待9, 実際10）".to_string()
+            )]
+        );
+        // 準備は列数の合わない行を落とした写しを作らず、直す行を示す（30 §4.8）。
+        assert_eq!(
+            import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, "")),
+            "列の数が合わない行があるため、番号入りCSVを準備できません（3 行目）。元のCSVを直してからやり直してください"
+        );
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!(reservations(&conn), 0);
     }
 
     const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
