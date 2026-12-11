@@ -676,7 +676,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     });
   });
 
-  it("REQ-907 / UI-11b-D17（sales_reimport）: 印が空文字でなければ品の項目より前に売上の取込みの項目を出し、残り N 件に数えず、search なしで取込みの画面へ移る", async () => {
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 印が空文字でなければ品の項目より前に売上の取込みの項目を出し、残り N 件に数えず、search なしで取込みの画面へ移る", async () => {
     const user = userEvent.setup();
     const open = renderList([...settingsOf([RESERVED]), SINCE]);
 
@@ -723,7 +723,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(row).not.toHaveTextContent("控えを取った日");
   });
 
-  it("REQ-907 / UI-11b-D17（sales_reimport）: 売上の取込みの項目を外すと印に空文字だけを保存し、保存中はほかの項目を待たせ、失敗では残り、最後の 1 つなら 0 件と出して再訪では入口を出さない", async () => {
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 売上の取込みの項目を外すと印に空文字だけを保存し、保存中はほかの項目を待たせ、失敗では残り、最後の 1 つなら 0 件と出して再訪では入口を出さない", async () => {
     const user = userEvent.setup();
     let finishSave: (result: Awaited<ReturnType<typeof commands.updateSetting>>) => void = () =>
       undefined;
@@ -780,7 +780,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(again.container).toBeEmptyDOMElement();
   });
 
-  it("REQ-907 / UI-11b-D17（sales_reimport）: 2 つの一覧の JSON が壊れていても、読取り失敗の文の下に売上の取込みの項目を出す", async () => {
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 2 つの一覧の JSON が壊れていても、読取り失敗の文の下に売上の取込みの項目を出す", async () => {
     for (const settings of [
       [...settingsOf("{broken"), SINCE],
       [...settingsOf('[{"product_code":"K-1"}]'), SINCE],

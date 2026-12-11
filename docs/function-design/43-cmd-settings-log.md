@@ -410,7 +410,7 @@ UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchご�
 |---|---|---|
 | `RestoreMissingProduct`・`RestorePreviousProduct` の wire（`test_wire_revisit_req101_req104_numbers_keep_leading_zero_and_null_and_reject_numeric_input`） | 番号の先頭の 0・`null`・入れ子の `previous` と `stock_range` が、保存する JSON と結果で同じ形で往復する | REQ-101 / REQ-104 |
 | 行の形の決まり（読む所: 71 §71.7 手順 2a・6a、68 §68.4 の一覧、51 §7.5 Create 2a。`test_restore_missing_req907_row_shape_rule_rejects_missing_fields_and_out_of_order_range`、`test_restore_assignment_req907_unreadable_jan_cleared_list_in_backup_rolls_restore_back`、画面は `RestoreMissingProducts.test.tsx`・`ProductFormPage.test.tsx`） | 欄が 1 つでも欠けた行と、範囲の値の並びに合わない行を、`null` と読み替えず形が違う行として扱う。欄の集合は型の定義から決まり、試験は欄の名を並べない | REQ-907 |
-| `restore_sales_reimport_since`（`test_sales_reimport_req907_restore_writes_backup_created_at_every_time_and_rolls_back_on_write_failure`） | 復元の成功のたびに `backup_created_at` と同じ文字列が入り、結果に欄を足さない | REQ-907 |
+| `restore_sales_reimport_since`（`test_sales_reimport_req901_restore_writes_backup_created_at_every_time_and_rolls_back_on_write_failure`） | 復元の成功のたびに `backup_created_at` と同じ文字列が入り、結果に欄を足さない | REQ-901 |
 
 #### 43.12.1 REQ-902/REQ-905 traceability 是正（UI-11c-D12）
 
