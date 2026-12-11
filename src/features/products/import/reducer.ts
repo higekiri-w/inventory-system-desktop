@@ -24,6 +24,7 @@ export function productImportReducer(
       return state;
 
     case "previewing":
+      if (action.type === "select_file") return { status: "previewing", filename: action.filename };
       if (action.type === "preview_succeeded") {
         return {
           status: "preview",

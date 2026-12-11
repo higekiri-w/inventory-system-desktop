@@ -132,6 +132,41 @@ beforeEach(() => {
 describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4、D-188）", () => {
   const COPY = "product-csv-20261210-090000-0a1b2c3d.csv";
   const OLDER = "product-csv-20261209-180000-9f8e7d6c.csv";
+
+  it("REQ-104: 写しの一覧を読めない理由を示し、一覧だけを読み直す", async () => {
+    const user = userEvent.setup();
+    mockListPrepared
+      .mockRejectedValueOnce(new Error("合成の一覧読取り失敗"))
+      .mockResolvedValueOnce({ status: "ok", data: [{ file_name: COPY, created_at: "" }] });
+    renderWithClient(<ProductImportPage />);
+    expect(await screen.findByText(/合成の一覧読取り失敗/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "一覧を読み直す" }));
+    expect(await screen.findByText(COPY)).toBeInTheDocument();
+    expect(mockListPrepared).toHaveBeenCalledTimes(2);
+    expect(mockPrepare).not.toHaveBeenCalled();
+  });
+
+  it("REQ-104: 保存済みの写しは準備を繰り返さずに確認だけをやり直す", async () => {
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ needs_number_lines: [3] }),
+    });
+    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPreviewPrepared
+      .mockRejectedValueOnce(new Error("合成の再表示失敗"))
+      .mockResolvedValueOnce({ status: "ok", data: makePreview() });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByRole("button", { name: "番号入りCSVを準備" }));
+    expect(await screen.findByText(/合成の再表示失敗/)).toBeInTheDocument();
+    expect(screen.getByText(/写しは保存しました/)).toHaveTextContent(COPY);
+    await user.click(screen.getByRole("button", { name: "写しの内容をもう一度確かめる" }));
+    expect(await screen.findByText("全 1 行を照合しました")).toBeInTheDocument();
+    expect(mockPreviewPrepared.mock.calls).toEqual([[COPY], [COPY]]);
+    expect(mockPrepare).toHaveBeenCalledTimes(1);
+  });
+
   const numbered = (code: string, lineNo: number) =>
     makeImportRow({ line_no: lineNo, product_code: code, instore_code: code });
 

@@ -77,13 +77,37 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
         />
       ) : null}
 
-      {state.status === "previewing" ? (
+      {state.status === "previewing" && flow.savedPreviewFailure ? (
+        <Alert variant="destructive">
+          <AlertTitle>
+            写しは保存しましたが、内容を表示できませんでした（
+            {flow.savedPreviewFailure.file.fileName}）。
+          </AlertTitle>
+          <AlertDescription>
+            <p>{flow.savedPreviewFailure.reason}</p>
+            <Button type="button" disabled={flow.isPreviewing} onClick={flow.retrySavedPreview}>
+              写しの内容をもう一度確かめる
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={flow.reset}
+              disabled={flow.isPreviewing}
+            >
+              一覧へ戻る
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : state.status === "previewing" ? (
         <p className="text-sm text-muted-foreground">CSVを確認しています...</p>
       ) : null}
 
       {state.status === "idle" ? (
         <PreparedCsvList
           entries={flow.preparedCsvs}
+          error={flow.listError}
+          onReload={flow.reloadList}
+          isLoading={flow.isLoadingList}
           disabled={flow.isPreviewing}
           onOpen={flow.openPreparedCsv}
           onExport={flow.exportPreparedCsv}

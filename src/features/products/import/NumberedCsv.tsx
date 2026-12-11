@@ -107,13 +107,36 @@ export function NumberedCsvPrepare({
 
 export interface PreparedCsvListProps {
   entries: PreparedInstoreCsvEntry[];
+  error: string | null;
+  onReload: () => void;
+  isLoading: boolean;
   disabled: boolean;
   onOpen: (fileName: string) => void;
   onExport: (fileName: string) => void;
 }
 
 /** 準備に成功した番号入りCSV の一覧（新しい順）。選んだ写しを確かめ直すか、外へ書き出す */
-export function PreparedCsvList({ entries, disabled, onOpen, onExport }: PreparedCsvListProps) {
+export function PreparedCsvList({
+  entries,
+  disabled,
+  onOpen,
+  onExport,
+  error,
+  onReload,
+  isLoading,
+}: PreparedCsvListProps) {
+  if (error !== null)
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>作成した番号入りCSVの一覧を読めませんでした</AlertTitle>
+        <AlertDescription>
+          <p>{error}</p>
+          <Button type="button" disabled={isLoading} onClick={onReload}>
+            一覧を読み直す
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
   if (entries.length === 0) return null;
   return (
     <Card>

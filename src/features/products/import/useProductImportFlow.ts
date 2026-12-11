@@ -15,7 +15,7 @@ import { invalidateByContract, invalidationContract } from "@/lib/invalidation-c
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
 import { PRODUCT_IMPORT_INITIAL_STATE, productImportReducer } from "./reducer";
-import type { ProductImportRecoverTo, ProductImportState } from "./types";
+import type { PreparedCsvView, ProductImportRecoverTo, ProductImportState } from "./types";
 
 function ensureInvokeError(error: unknown, cmd: string): InvokeError {
   if (isInvokeError(error)) return error;
@@ -59,6 +59,11 @@ export interface UseProductImportFlowResult {
   isCommitting: boolean;
   /** 準備に成功した番号入りCSV（新しい順。60 §60.3） */
   preparedCsvs: PreparedInstoreCsvEntry[];
+  listError: string | null;
+  reloadList: () => void;
+  isLoadingList: boolean;
+  savedPreviewFailure: { file: PreparedCsvView; reason: string } | null;
+  retrySavedPreview: () => void;
   /** 選んだ CSV と対象外行の外部番号から番号入りCSV を準備し、写しの読取り専用 preview を開く */
   prepareNumberedCsv: (externalNumbers: string) => void;
   isPreparing: boolean;
@@ -86,52 +91,34 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     retry: 0,
   });
 
-  const prepareMutation = useMutation({
-    mutationFn: async (args: { fileBytes: number[]; externalNumbers: string }) => {
-      const prepared = await unwrapResult(
-        commands.prepareInstoreCodeCsv(args.fileBytes, args.externalNumbers),
-        { source: "commands", cmd: "prepare_instore_code_csv" },
-      );
-      const preview = await unwrapResult(commands.previewPreparedInstoreCsv(prepared.file_name), {
-        source: "commands",
-        cmd: "preview_prepared_instore_csv",
-      });
-      return { prepared, preview };
-    },
-    retry: 0,
-    onSuccess: ({ prepared, preview }) => {
-      setPrepareError(null);
-      dispatch({ type: "select_file", filename: prepared.file_name });
-      dispatch({
-        type: "preview_succeeded",
-        preview,
-        prepared: { fileName: prepared.file_name, rowCount: prepared.row_count },
-      });
-    },
-    onError: (error: unknown) => {
-      setPrepareError(describeError(error));
-    },
-    // 成功でも失敗でも、この hook が持つ一覧を読み直す（写しは準備に成功したときだけ増える。
-    // ほかの画面の query には効かないので D-052 の contract には載せない）
-    onSettled: () => preparedCsvsQuery.refetch(),
-  });
-
   const openPreparedMutation = useMutation({
-    mutationFn: (fileName: string) =>
-      unwrapResult(commands.previewPreparedInstoreCsv(fileName), {
+    mutationFn: (file: PreparedCsvView) =>
+      unwrapResult(commands.previewPreparedInstoreCsv(file.fileName), {
         source: "commands",
         cmd: "preview_prepared_instore_csv",
       }),
     retry: 0,
-    onSuccess: (preview, fileName) => {
-      dispatch({ type: "preview_succeeded", preview, prepared: { fileName, rowCount: null } });
+    onSuccess: (preview, file) => {
+      dispatch({ type: "preview_succeeded", preview, prepared: file });
+    },
+  });
+
+  const prepareMutation = useMutation({
+    mutationFn: (args: { fileBytes: number[]; externalNumbers: string }) =>
+      unwrapResult(commands.prepareInstoreCodeCsv(args.fileBytes, args.externalNumbers), {
+        source: "commands",
+        cmd: "prepare_instore_code_csv",
+      }),
+    retry: 0,
+    onSuccess: (prepared) => {
+      setPrepareError(null);
+      dispatch({ type: "select_file", filename: prepared.file_name });
+      openPreparedMutation.mutate({ fileName: prepared.file_name, rowCount: prepared.row_count });
     },
     onError: (error: unknown) => {
-      dispatch({
-        type: "preview_failed",
-        error: ensureInvokeError(error, "preview_prepared_instore_csv"),
-      });
+      setPrepareError(describeError(error));
     },
+    onSettled: () => preparedCsvsQuery.refetch(),
   });
 
   const exportMutation = useMutation({
@@ -206,7 +193,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   const selectFile = useCallback(
     (file: PickedFile) => {
       // 準備の応答は、押したときの file の写しを開く。その間に別の file を選ばせない
-      if (prepareMutation.isPending) return;
+      if (prepareMutation.isPending || openPreparedMutation.isPending) return;
       if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
         toast.error("ファイルサイズが上限(20MB)を超えています");
         return;
@@ -214,10 +201,11 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       const fileBytes = Array.from(file.bytes);
       fileBytesRef.current = fileBytes;
       setPrepareError(null);
+      openPreparedMutation.reset();
       dispatch({ type: "select_file", filename: file.filename });
       previewMutation.mutate({ fileBytes });
     },
-    [previewMutation, prepareMutation.isPending],
+    [previewMutation, prepareMutation.isPending, openPreparedMutation],
   );
 
   const toggleOverwrite = useCallback((productCode: string, checked: boolean) => {
@@ -237,8 +225,9 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   }, []);
 
   const reset = useCallback(() => {
+    openPreparedMutation.reset();
     dispatch({ type: "reset" });
-  }, []);
+  }, [openPreparedMutation]);
 
   return {
     state,
@@ -251,6 +240,17 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     isPreviewing: previewMutation.isPending || openPreparedMutation.isPending,
     isCommitting: commitMutation.isPending,
     preparedCsvs: preparedCsvsQuery.data ?? [],
+    listError: preparedCsvsQuery.isError ? describeError(preparedCsvsQuery.error) : null,
+    isLoadingList: preparedCsvsQuery.isFetching,
+    reloadList: () => void preparedCsvsQuery.refetch(),
+    savedPreviewFailure: openPreparedMutation.isError
+      ? { file: openPreparedMutation.variables, reason: describeError(openPreparedMutation.error) }
+      : null,
+    retrySavedPreview: () => {
+      if (openPreparedMutation.isError) {
+        openPreparedMutation.mutate(openPreparedMutation.variables);
+      }
+    },
     prepareNumberedCsv: (externalNumbers) => {
       if (fileBytesRef.current === null || prepareMutation.isPending) return;
       prepareMutation.mutate({ fileBytes: fileBytesRef.current, externalNumbers });
@@ -259,7 +259,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     prepareError,
     openPreparedCsv: (fileName) => {
       dispatch({ type: "select_file", filename: fileName });
-      openPreparedMutation.mutate(fileName);
+      openPreparedMutation.mutate({ fileName, rowCount: null });
     },
     exportPreparedCsv: (fileName) => {
       if (!exportMutation.isPending) exportMutation.mutate(fileName);
