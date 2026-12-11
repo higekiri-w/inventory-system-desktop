@@ -282,7 +282,9 @@ fn restore_backup(
 
 `RestoreBackupResult` は `used_backup_allocation: bool`（控えの採番表からの再開）、`backup_created_at: String`（選んだ控えの作成日時）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元の前の値の 1 組（71 MNT-01-D14。手順 2a で読めた商品か、前回の一覧の行にあるとき。どちらにも無い品〈準備だけの予約、読めなかった品〉は `null`）を持つ。欠落がなければ空の一覧を返す。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`previous`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`previous` の形は下の表（`RestorePreviousProduct`）。`used_backup_allocation` は発番待ちの間（控えの採番表から始めて、まだ再開していない間）の戻し直しでも真を返す。 71 §71.7 手順6a の 6 で元JANを空にした品の一覧も返す（TD-1278。この復元が空にした品と、控えの一覧に残っていて復元先で今も元JANが空の品）: 一覧が `jan_cleared_products`、各項目が `product_code`・`name`（元JANを空にした品の不変キーと品名）・`number`（外した13桁）・`holder_product_code`・`holder_name`（番号を受け取った品の不変キーと、取得できた品名）（`RestoreJanClearedProduct`。`restore_jan_cleared_products` に保存する JSON も同じ形）。無ければ空の一覧を返す。
 
-`RestorePreviousProduct`（復元の前の値の 1 組。TD-1284・TD-1285、71 MNT-01-D14。51 §7.5 の再登録が登録の画面の欄に入れる）:
+復元は成功のたびに、71 §71.7 手順 6a の 7 で復元先の `app_settings` の `restore_sales_reimport_since` に、この結果の `backup_created_at` と同じ文字列を書く（71 MNT-01-D15、TD-1290）。68 §68.4 の一覧の先頭の項目（控えより後の売上を取り込む。68 UI-11b-D17）の印で、空文字か key なしは項目なし。品の 2 つの一覧とは別の key で、値は 1 つの文字列（行を持たないので、下の行の形の決まりの外）。結果には欄を足さない（ホームの案内は `backup_created_at` を使う）。
+
+`RestorePreviousProduct`（復元の前の値の 1 組。TD-1284・TD-1285・TD-1288、71 MNT-01-D14。51 §7.5 Create 2a が登録の画面の欄に入れる。`is_discontinued` だけは欄に入れず、68 §68.4 の一覧が伝える）:
 
 | 欄 | 型 | 中身（その品が欠けた復元の直前の products の値） |
 |---|---|---|
@@ -297,10 +299,11 @@ fn restore_backup(
 | `stock_quantity` | 整数 | 在庫数（DB の単位。`m` の品は cm。負もある） |
 | `maker_code` | 文字列か `null` | メーカー品番 |
 | `pos_stock_sync` | 真偽値 | 「POS販売で在庫を減らす」の値 |
+| `is_discontinued` | 真偽値 | 廃番の印（TD-1288。登録の要求に廃番の欄は無く、登録し直した品は表示中になる。68 UI-11b-D18 が一覧で「前は廃番でした」と伝える） |
 
-持たない値: `plu_target`（再登録では毎回選ぶ。TD-1259）、廃番の印、PLU の反映の状態、在庫の要再確認と範囲、作成・更新の日時。
+持たない値: `plu_target`（再登録では毎回選ぶ。TD-1259）、PLU の反映の状態、在庫の要再確認と範囲、作成・更新の日時。
 
-**2 つの一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` と `restore_jan_cleared_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestoreJanClearedProduct`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。読む所（71 §71.7 の手順 2a・6a、68 §68.4 の一覧、51 §7.5 の再登録）は、欄が 1 つでも欠けた行を「行の形が違う」として扱い、`null` と読み替えない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけた後の扱いは読む所ごとに決まっている: 復元先の DB を読む手順 6a は復元を巻き戻し、復元の前の DB を読む手順 2a は記録を残して復元を続け（71 §71.7）、画面は読取りの失敗を出す（68 §68.4、51 §7.5）。
+**2 つの一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` と `restore_jan_cleared_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestoreJanClearedProduct`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。読む所（71 §71.7 の手順 2a・6a、68 §68.4 の一覧、51 §7.5 Create 2a）は、欄が 1 つでも欠けた行を「行の形が違う」として扱い、`null` と読み替えない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけた後の扱いは読む所ごとに決まっている: 復元先の DB を読む手順 6a は復元を巻き戻し、復元の前の DB を読む手順 2a は記録を残して復元を続け（71 §71.7）、画面は読取りの失敗を出す（68 §68.4、51 §7.5）。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得
