@@ -1622,7 +1622,7 @@ mod instore_code {
         assert!(prepared_keys[0].1);
         // 予約ありの 2 品は、同じキー・番号のまま登録し直せる。元JAN のある色は元JAN を引き継ぐ（51 §7.5）。
         // 元JAN の無い品の番号は、復元が JAN を入れ直す品の元JAN から外した番号（71 §71.7 手順 6a の 6）。
-        // ここは画面を通さず品名と部門 1 を渡す（再登録の画面は品名が空・部門が未選択で開くので、L3 では手で入れる）
+        // 今の読み戻しは品名と部門を直接渡す
         for missing in &again.missing_products[..2] {
             let reregistered = create_product(
                 &mut restored,
