@@ -12,8 +12,6 @@ Claude 側・Codex 側とも、effort の値と決定日は [AGENT_OPERATING_MAN
 
 [Using GPT-6.3](https://developers.openai.com/api/docs/guides/latest-model) の助言: GPT-6.2 Astra からは、reasoning effort を含むほかの設定を保ったまま model だけ替えてよい。書式・code の作法・frontend の広い指示を 1 つずつ外して試し、使う側が頼る書式は残す（この repo では発注の Output。報告の 1 行目の `REVIEWED_HEAD=` を helper が読む）。同じ頁が名指す振舞いと例文: 理由が通るなら判断を保ち、誤りなら誤りを名指して直す。結果の確かめ方を書き、別の結果に差し替える前に確かめさせる。一部だけ阻まれたら、残りを仕上げ、できなかった所と理由を書かせる。他人に向けた文では、関係の無い背景と途中の考えを省かせる。
 
-発注の effort の値は [座組](../AGENT_OPERATING_MANUAL.md#座組) が正本。
-
 ## 未知のモデル
 
 共通契約を使う。共通の短い依頼で不足が観測された箇所にだけ補助を追加する。ある model 向けの傾向を別の model へ自動継承しない。effort の選び方を model 間で機械的に揃えない。過去の effort の比べはその model・その設定での観測に限り、通常運用への推奨や品質保証にしない。
