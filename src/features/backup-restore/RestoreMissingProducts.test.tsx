@@ -11,6 +11,8 @@ import {
   type RestorePreviousProduct,
 } from "@/lib/bindings";
 import {
+  previousSchema,
+  validPreviousStockRange,
   markReturnedFromFix,
   RESTORE_JAN_CLEARED_PRODUCTS_KEY,
   RESTORE_MISSING_PRODUCTS_KEY,
@@ -32,6 +34,14 @@ const cmdError = (kind: "not_found" | "internal", message: string): GetProductRe
   status: "error",
   error: { kind, message, field: null, error_id: null, stocktake_recovery: null },
 });
+it("REQ-907 / 43 §43.9: stock_range が欠けたときはその欄の読取りエラーを返す", () => {
+  const previous: Partial<RestorePreviousProduct> = previousOf("合成の品");
+  delete previous.stock_range;
+  expect(validPreviousStockRange(previous.stock_range, 0)).toBe(false);
+  const parsed = previousSchema.safeParse(previous);
+  expect(parsed.error?.issues.map((issue) => issue.path)).toContainEqual(["stock_range"]);
+});
+
 const NOT_FOUND = cmdError("not_found", "商品が見つかりません");
 const FOUND = { status: "ok", data: {} } as GetProductResult;
 
@@ -195,11 +205,11 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(rows).toHaveLength(2);
     // 種類 2（控えに無い品）の文（TD-1279）
     expect(rows[0]).toHaveTextContent(
-      "毛糸 赤 をもう一度登録してください毛糸 赤 は、戻したバックアップより後に登録した品です。そのため、いまは登録がありません。貼ってあるラベルは、そのまま使えます。",
+      "毛糸 赤 をもう一度登録してください毛糸 赤 は、戻したバックアップに入っていない品です。そのため、いまは登録がありません。貼ってあるラベルは、そのまま使えます。",
     );
     // 予約なしは、登録済みかを先に確かめさせ、番号が変わる・自動では消えないと言い切らない（TD-1291、UI-11b-D18 の限界）
     expect(rows[1]).toHaveTextContent(
-      "ボタン 青 が登録済みか確かめ、まだなら登録してくださいボタン 青 は、戻したバックアップより後に登録した品です。この番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧で ボタン 青 を探してください。無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。",
+      "ボタン 青 が登録済みか確かめ、まだなら登録してくださいボタン 青 は、戻したバックアップに入っていない品です。この番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧で ボタン 青 を探してください。無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。",
     );
     for (const text of [
       "いまは登録がありません",
@@ -252,7 +262,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     );
     for (const text of [
       "をもう一度登録してください",
-      "戻したバックアップより後に登録した品です",
+      "戻したバックアップに入っていない品です",
       "いまは登録がありません",
     ]) {
       expect(row).not.toHaveTextContent(text);
@@ -532,11 +542,11 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     renderList(settingsOf([{ ...UNRESERVED, previous: null }]));
 
     const row = await screen.findByRole("listitem");
-    // 登録していた品とは限らないので「戻したバックアップより後に登録した品です」を出さない。見出しとわけの 2 つ目からは出る
+    // 登録していた品とは限らないので「戻したバックアップに入っていない品です」を出さない。見出しとわけの 2 つ目からは出る
     expect(row).toHaveTextContent(
       "商品キー K-9 の品 が登録済みか確かめ、まだなら登録してくださいこの番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧で 商品キー K-9 の品 を探してください。無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください。対応したので一覧から外すくわしく見る",
     );
-    expect(row).not.toHaveTextContent("戻したバックアップより後に登録した品です");
+    expect(row).not.toHaveTextContent("戻したバックアップに入っていない品です");
     expect(row).not.toHaveTextContent("前は廃番でした");
     await user.click(within(row).getByRole("button", { name: "くわしく見る" }));
     expect(row).toHaveTextContent(/くわしく見る商品キー K-9 ／ 店内コード 2402000030014$/);
@@ -685,7 +695,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(rows).toHaveLength(2);
     // 見出し・わけ・ボタン・畳んだ「くわしく見る」（68 §68.4）
     expect(rows[0]).toHaveTextContent(
-      /^控えを取った日（12月1日）より後の日の売上を取り込んでください戻したバックアップは 12月1日 21:00 のものです。それより後に取り込んだ売上は、いまは入っていません。レジの売上データを、もう一度取り込んでください。売上データ取込みを開くくわしく見る$/,
+      /^控えを取った日（12月1日）より後の日の売上を取り込んでください戻したバックアップは 12月1日 21:00 のものです。それより後に取り込んだ売上は、戻したときに消えました。まだ取り込み直していなければ、レジの売上データをもう一度取り込んでください。売上データ取込みを開くくわしく見る$/,
     );
     expect(rows[1]).toHaveTextContent("毛糸 赤 をもう一度登録してください");
     await user.click(within(rows[0]).getByRole("button", { name: "くわしく見る" }));
@@ -718,7 +728,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     renderList([sinceSetting("backup 2024.db")]);
     const row = await screen.findByRole("listitem");
     expect(row).toHaveTextContent(
-      /^戻したバックアップより後の売上を取り込んでください戻したバックアップは backup 2024.db です。それより後に取り込んだ売上は、いまは入っていません。/,
+      /^戻したバックアップより後の売上を取り込んでください戻したバックアップは backup 2024.db です。それより後に取り込んだ売上は、戻したときに消えました。まだ取り込み直していなければ、レジの売上データをもう一度取り込んでください。/,
     );
     expect(row).not.toHaveTextContent("控えを取った日");
   });

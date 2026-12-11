@@ -47,9 +47,17 @@ export function markReturnedFromFix(): void {
 const TAX_RATE_LABELS: Record<ProductTaxRate, string> = { "10": "10%", "8": "8%", "0": "0%" };
 const keysOf = <K extends string>(labels: Record<K, string>) => Object.keys(labels) as K[];
 
+/** 43 §43.9 の在庫の範囲。null は範囲なし、欄の欠けは読取り失敗。 */
+export function validPreviousStockRange(
+  range: RestorePreviousProduct["stock_range"] | undefined,
+  stock: number,
+): boolean {
+  return range === null || (range !== undefined && range.low <= stock && stock <= range.high);
+}
+
 // 43 §43.9 の行の形の決まり: 型が挙げる欄を入れ子まで全部持つ（欠けを null と読まない）。読む所はこの 2 つの schema だけで、
 // 欄を 1 つずつ名指しで見ない。bindings の型に欄が増えると、下の型注釈で compile が落ちる
-const previousSchema: z.ZodType<RestorePreviousProduct> = z
+export const previousSchema: z.ZodType<RestorePreviousProduct> = z
   .strictObject({
     name: z.string(),
     jan_code: z.string().nullable(),
@@ -66,9 +74,8 @@ const previousSchema: z.ZodType<RestorePreviousProduct> = z
     is_discontinued: z.boolean(),
   })
   // 範囲の値の並び（low <= stock_quantity <= high）も行の形の決まり
-  .refine(
-    ({ stock_range: range, stock_quantity: stock }) =>
-      range === null || (range.low <= stock && stock <= range.high),
+  .refine(({ stock_range, stock_quantity }) =>
+    validPreviousStockRange(stock_range, stock_quantity),
   );
 const missingSchema: z.ZodType<RestoreMissingProduct> = z.strictObject({
   product_code: z.string(),
@@ -361,8 +368,10 @@ export function RestoreMissingProducts({
                     戻したバックアップは{" "}
                     {sinceDateTime === null ? `${since} です。` : `${sinceDateTime} のものです。`}
                   </p>
-                  <p>それより後に取り込んだ売上は、いまは入っていません。</p>
-                  <p>レジの売上データを、もう一度取り込んでください。</p>
+                  <p>それより後に取り込んだ売上は、戻したときに消えました。</p>
+                  <p>
+                    まだ取り込み直していなければ、レジの売上データをもう一度取り込んでください。
+                  </p>
                 </div>
                 <Button
                   type="button"
@@ -448,9 +457,7 @@ export function RestoreMissingProducts({
                 RESTORE_MISSING_PRODUCTS_KEY,
                 JSON.stringify(entries.filter((other) => !samePair(other, entry))),
               );
-              const registeredAfterBackup = (
-                <p>{label} は、戻したバックアップより後に登録した品です。</p>
-              );
+              const absentFromBackup = <p>{label} は、戻したバックアップに入っていない品です。</p>;
               return (
                 <li
                   key={`${entry.product_code}-${entry.instore_code}`}
@@ -468,7 +475,7 @@ export function RestoreMissingProducts({
                     {!entry.has_reservation ? (
                       <>
                         {/* 復元の前の値の無い行は、登録していた品とは限らない（TD-1300） */}
-                        {previous !== null ? registeredAfterBackup : null}
+                        {previous !== null ? absentFromBackup : null}
                         <p>
                           この番号の予約が見つからないため、同じ番号を指定しては登録できません。
                         </p>
@@ -488,7 +495,7 @@ export function RestoreMissingProducts({
                       </>
                     ) : (
                       <>
-                        {registeredAfterBackup}
+                        {absentFromBackup}
                         <p>そのため、いまは登録がありません。</p>
                         <p>貼ってあるラベルは、そのまま使えます。</p>
                       </>
