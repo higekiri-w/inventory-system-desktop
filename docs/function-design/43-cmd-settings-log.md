@@ -404,6 +404,14 @@ UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchご�
 | `test_list_operation_logs_req902_filter_type` | 日付両方省略時の既存operation_type filter | REQ-902 |
 | `test_find_distinct_operation_types_req902_dedup_order_unknown_and_empty` | empty、重複排除、昇順、未知値保持 | REQ-902 |
 
+§43.9 の復元の結果と、2 つの一覧の行の形の決まり（71 MNT-01-D14・D15。試験の実名は、実装の commit で入れる）:
+
+| 対象 | 検証内容 | REQ |
+|---|---|---|
+| `RestoreMissingProduct`・`RestorePreviousProduct` の wire | 番号の先頭の 0・`null`・入れ子の `previous` と `stock_range` が、保存する JSON と結果で同じ形で往復する | REQ-907 |
+| 行の形の決まり（読む所: 71 §71.7 手順 2a・6a、68 §68.4 の一覧、51 §7.5 Create 2a） | 欄が 1 つでも欠けた行と、範囲の値の並びに合わない行を、`null` と読み替えず形が違う行として扱う。欄の集合は型の定義から決まり、試験は欄の名を並べない | REQ-907 |
+| `restore_sales_reimport_since` | 復元の成功のたびに `backup_created_at` と同じ文字列が入り、結果に欄を足さない | REQ-907 |
+
 #### 43.12.1 REQ-902/REQ-905 traceability 是正（UI-11c-D12）
 
 `list_logs` のpagination / operation_type filter / invalid page変換を検証する3テストは、実体がREQ-902（ログ管理）であるため、UI-11c実装PRで関数名・コメントを`req905`から`req902`へ是正済み。現行実名は上表の`test_list_logs_req902_pagination` / `test_list_logs_req902_filter` / `test_list_logs_req902_invalid_page_to_cmderror`である。根拠は [74-ui-operation-logs.md](74-ui-operation-logs.md) §74.2 UI-11c-D12 および `docs/decision-log.md` D-036を参照。
