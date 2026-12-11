@@ -655,17 +655,27 @@ fn carry_instore_record(
 
 /// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
 /// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。68 §68.4）。
-/// key が無いときだけ空。ある値を読めない・解釈できないときは `Err`（手順 6a: 復元先の読み書きの失敗は巻き戻す。
-/// 空として保存すると、JAN を直す手掛かりが消える）
+/// key が無いときだけ空。ある値を読めない・解釈できない・行の形が返却値と違う（43 §43.9）ときは `Err`
+/// （手順 6a: 復元先の読み書きの失敗は巻き戻す。空として保存すると、JAN を直す手掛かりが消える）
 fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
     let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
         return Ok(Vec::new());
     };
-    let previous: Vec<RestoreJanClearedProduct> = serde_json::from_str(&json).map_err(|error| {
+    let unreadable = |error: String| {
         DbError::QueryFailed(format!(
             "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
         ))
-    })?;
+    };
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&json).map_err(|error| unreadable(error.to_string()))?;
+    // ponytail: serde は `Option` の欄の欠けを None と読むので、null でも要る欄をここで名指して見る。
+    // struct の欄に `deserialize_with` を付ける形は、specta が型を serialize / deserialize で分けて
+    // bindings.ts の形が変わるので採らない。`Option` の欄を足したら、ここにも足す
+    if rows.iter().any(|row| row.get("holder_name").is_none()) {
+        return Err(unreadable("holder_name の欄が無い行があります".to_string()));
+    }
+    let previous: Vec<RestoreJanClearedProduct> =
+        serde_json::from_value(rows.into()).map_err(|error| unreadable(error.to_string()))?;
     let mut open = Vec::new();
     for entry in previous {
         let jan_is_empty = db::product_repo::find_by_product_code(tx, &entry.product_code)?

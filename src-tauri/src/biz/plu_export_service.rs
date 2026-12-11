@@ -2368,12 +2368,16 @@ pub(crate) mod tests {
         // REQ-907 / 71 §71.7 ステップ 6a（復元した DB の読み書きの失敗は巻き戻す）・8、68 §68.4: 控えに残る
         // 「元JAN を空にした品」の一覧は、key が無いときだけ空。値を読めない・解釈できない控えを、空の一覧として
         // 戻さない（A の JAN を直す手掛かりが消える）。復元は失敗し、再オープンした DB の元JAN・予約・2 つの一覧は
-        // 復元の直前のまま、入力の控えは同じバイト列。対照: 値が正常な同じ控えは戻せて、A は重複せず 1 件
+        // 復元の直前のまま、入力の控えは同じバイト列。行の形は返却値と同じ（43 §43.9）で、`holder_name` の欄は
+        // null でも要る（欄の欠けを null と読まない）。対照: `holder_name` が null の行と、値が正常な同じ控えは
+        // 戻せて、A は重複せず 1 件
         let StaleJan {
             dir,
             conn,
             backup,
             key_a,
+            key_b,
+            x,
             ..
         } = stale_jan_backup(false);
         let (mut conn, _) = restore_with_result(conn, &dir, &backup);
@@ -2391,27 +2395,41 @@ pub(crate) mod tests {
             )
         };
         let db_path = dir.path().join("test.db");
-        for (index, (label, broken_value)) in [
-            ("値を文字列として読めない（BLOB）", "X'5B5D'"),
-            ("JSON として解釈できない", "'{'"),
-            ("行の形が違う", r#"'[{"product_code":"A"}]'"#),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let broken = dir.path().join(format!("broken-{index}.db"));
-            std::fs::copy(&listed_backup, &broken).unwrap();
-            let backup_conn = rusqlite::Connection::open(&broken).unwrap();
-            backup_conn
+        // 控えの写しの一覧の値を書き換える（`value` は SQL の literal）
+        let backup_with_list = |name: &str, value: &str| {
+            let copy = dir.path().join(format!("{name}.db"));
+            std::fs::copy(&listed_backup, &copy).unwrap();
+            rusqlite::Connection::open(&copy)
+                .unwrap()
                 .execute(
                     &format!(
-                        "UPDATE app_settings SET value = {broken_value}
+                        "UPDATE app_settings SET value = {value}
                          WHERE key = 'restore_jan_cleared_products'"
                     ),
                     [],
                 )
                 .unwrap();
-            drop(backup_conn);
+            copy
+        };
+        // 正しい行から `holder_name` の欄だけを除いた行と、その欄が null の行
+        let row_without_holder_name = serde_json::json!({
+            "product_code": key_a, "name": "品A", "number": x, "holder_product_code": key_b
+        });
+        let mut row_with_null_holder_name = row_without_holder_name.clone();
+        row_with_null_holder_name["holder_name"] = serde_json::Value::Null;
+        for (index, (label, broken_value)) in [
+            ("値を文字列として読めない（BLOB）", "X'5B5D'".to_string()),
+            ("JSON として解釈できない", "'{'".to_string()),
+            ("行の形が違う", r#"'[{"product_code":"A"}]'"#.to_string()),
+            (
+                "holder_name の欄だけ欠ける",
+                format!("'[{row_without_holder_name}]'"),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let broken = backup_with_list(&format!("broken-{index}"), &broken_value);
             let backup_bytes = std::fs::read(&broken).unwrap();
             let before = state(&conn);
 
@@ -2433,6 +2451,18 @@ pub(crate) mod tests {
             assert_eq!(state(&conn), before, "{label}");
             assert_eq!(std::fs::read(&broken).unwrap(), backup_bytes, "{label}");
         }
+
+        // 対照: `holder_name` が null（発行先の品名が分からない）の行は戻せて、null のまま残る
+        let null_holder_name = backup_with_list(
+            "null-holder-name",
+            &format!("'[{row_with_null_holder_name}]'"),
+        );
+        let (conn, result) = restore_with_result(conn, &dir, &null_holder_name);
+        assert_eq!(
+            serde_json::to_value(&result.jan_cleared_products).unwrap(),
+            serde_json::json!([row_with_null_holder_name])
+        );
+        assert_eq!(stored(&conn, &key_a).jan_code, None);
 
         let (conn, result) = restore_with_result(conn, &dir, &listed_backup);
         let listed: Vec<&str> = result
