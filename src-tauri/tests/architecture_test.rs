@@ -198,6 +198,7 @@ fn mnt_rejects_direct_and_grouped_biz_imports() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("restore.rs");
     for source in [
+        "fn f() { let v = vec![crate::biz::x()]; }",
         "fn f() { let _rule = crate::biz::instore_code::allows_pair; }",
         "fn f() { use crate::{db::DbError, biz::{instore_code::allows_pair as rule}}; }",
     ] {
