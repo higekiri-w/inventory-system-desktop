@@ -1667,6 +1667,77 @@ pub(crate) mod tests {
         serde_json::from_str(&setting(conn, "restore_missing_products").unwrap()).unwrap()
     }
 
+    /// TD-1278 の合成: 控えの時点の品A の元JAN が X で、控えの後に品B へ X を発番した DB と、その控え。
+    /// `color` は控えの後に足した B の色（戻すと欠落する）
+    struct StaleJan {
+        dir: tempfile::TempDir,
+        conn: DbConnection,
+        backup: std::path::PathBuf,
+        key_a: String,
+        key_b: String,
+        x: String,
+        color: String,
+    }
+
+    fn stale_jan_backup(plu_target: bool) -> StaleJan {
+        let (dir, mut conn) = setup_test_db();
+        let named = |name: &str, jan_code: String| ProductCreateRequest {
+            name: name.to_string(),
+            jan_code: Some(jan_code),
+            plu_target,
+            ..default_create_request()
+        };
+        let key_b = create_product(&mut conn, named("品B", jan(1)))
+            .unwrap()
+            .product_code;
+        let key_a = create_product(&mut conn, named("品A", jan(2)))
+            .unwrap()
+            .product_code;
+        let x = instore(2, 1, 1);
+        // 合成: 控えの時点の A の元JAN は X（控えの後に、店が CSV で直した）
+        let set_jan = |conn: &DbConnection, value: &str| {
+            conn.execute(
+                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
+                [key_a.as_str(), value],
+            )
+            .unwrap();
+        };
+        set_jan(&conn, &x);
+        let backup = backup_of(&conn, &dir, "b");
+        set_jan(&conn, &jan(2));
+        // 控えの後: B に色を足し、B に X を発番する（X はもう誰も使っていない）
+        let color = add_color(&mut conn, &jan(1), 2).unwrap().product_code;
+        assert_eq!(
+            stored(&conn, &key_b).instore_code.as_deref(),
+            Some(x.as_str())
+        );
+        StaleJan {
+            dir,
+            conn,
+            backup,
+            key_a,
+            key_b,
+            x,
+            color,
+        }
+    }
+
+    /// 商品 CSV の上書きで、品A の元JAN を入れる（元JAN を変える道はこれだけ。51 UI-01b-D5）
+    fn overwrite_jan_of_a(conn: &mut DbConnection, key_a: &str, jan_code: &str) {
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
+            &[&format!("{key_a},品A,2,500,300,10,{jan_code}")],
+        );
+        let preview = preview_import(conn, &csv).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let rows = preview
+            .duplicate_rows
+            .into_iter()
+            .map(|row| row.import_row)
+            .collect();
+        commit_import(conn, rows, vec![key_a.to_string()]).unwrap();
+    }
+
     #[test]
     fn test_restore_wait_req907_new_pc_resumes_issue_once_in_reconcile_tx_after_baseline() {
         // REQ-907 / 33 §16.3、71 §71.7 ステップ 6a の 5（D-188、Test Plan restore_wait の 1 つ目の試行）:
@@ -2224,36 +2295,15 @@ pub(crate) mod tests {
         // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3、68 §68.4（TD-1278）: 引き継いだ予約の番号 X が、控えの他品 A の
         // 元JAN と重なるとき。発番は使われている番号を飛ばすので、控えの「A の元JAN は X」は古い。復元は成功し、
         // B に X を渡し、A の元JAN を空にして一覧に残す。X の照会は B を返し、A は商品 CSV の上書きで JAN を入れ直せる
-        let (dir, mut conn) = setup_test_db();
-        let named = |name: &str, jan_code: String| ProductCreateRequest {
-            name: name.to_string(),
-            jan_code: Some(jan_code),
-            ..default_create_request()
-        };
-        let key_b = create_product(&mut conn, named("品B", jan(1)))
-            .unwrap()
-            .product_code;
-        let key_a = create_product(&mut conn, named("品A", jan(2)))
-            .unwrap()
-            .product_code;
-        let x = instore(2, 1, 1);
-        // 合成: 控えの時点の A の元JAN は X（控えの後に、店が CSV で直した）
-        let set_jan = |conn: &DbConnection, value: &str| {
-            conn.execute(
-                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
-                [key_a.as_str(), value],
-            )
-            .unwrap();
-        };
-        set_jan(&conn, &x);
-        let backup = backup_of(&conn, &dir, "b");
-        set_jan(&conn, &jan(2));
-        // 控えの後: B に色を足し、B に X を発番する（X はもう誰も使っていない）
-        let color = add_color(&mut conn, &jan(1), 2).unwrap();
-        assert_eq!(
-            stored(&conn, &key_b).instore_code.as_deref(),
-            Some(x.as_str())
-        );
+        let StaleJan {
+            dir,
+            conn,
+            backup,
+            key_a,
+            key_b,
+            x,
+            color,
+        } = stale_jan_backup(false);
 
         let (mut conn, result) = restore_with_result(conn, &dir, &backup);
         assert_eq!(
@@ -2289,22 +2339,11 @@ pub(crate) mod tests {
         // 控えの後の色は欠落品として、予約つきで一覧に残る（今までどおり）
         assert_eq!(
             missing_json(&conn)[0]["product_code"],
-            serde_json::json!(color.product_code)
+            serde_json::json!(color)
         );
 
         // A を商品 CSV の上書きで直す。画面の一覧は、元JAN が入った品を出さない（68 §68.4）
-        let csv = make_csv(
-            "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
-            &[&format!("{key_a},品A,2,500,300,10,{}", jan(3))],
-        );
-        let preview = preview_import(&conn, &csv).unwrap();
-        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
-        let rows = preview
-            .duplicate_rows
-            .into_iter()
-            .map(|row| row.import_row)
-            .collect();
-        commit_import(&mut conn, rows, vec![key_a.clone()]).unwrap();
+        overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
         assert_eq!(stored(&conn, &key_a).jan_code, Some(jan(3)));
         assert_eq!(
             stored(&conn, &key_b).instore_code.as_deref(),
@@ -2329,32 +2368,14 @@ pub(crate) mod tests {
     ) {
         // REQ-907・REQ-402 / 71 §71.7 ステップ 6a の 6、33 §16.4（TD-1278）: 復元が元JAN を空にした品 A は、PLU の対象の
         // まま JAN の無い登録済みの品になる。書出しは止まらず、A を理由（JAN未登録）つきの対象外にし、ほかの品は書き出す
-        let (dir, mut conn) = setup_test_db();
-        let named = |name: &str, jan_code: String| ProductCreateRequest {
-            name: name.to_string(),
-            jan_code: Some(jan_code),
-            plu_target: true,
-            ..default_create_request()
-        };
-        let key_b = create_product(&mut conn, named("品B", jan(1)))
-            .unwrap()
-            .product_code;
-        let key_a = create_product(&mut conn, named("品A", jan(2)))
-            .unwrap()
-            .product_code;
-        let x = instore(2, 1, 1);
-        // 合成: 控えの時点の A の元JAN は X（控えの後に、店が CSV で直した）
-        let set_jan = |conn: &DbConnection, value: &str| {
-            conn.execute(
-                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
-                [key_a.as_str(), value],
-            )
-            .unwrap();
-        };
-        set_jan(&conn, &x);
-        let backup = backup_of(&conn, &dir, "b");
-        set_jan(&conn, &jan(2));
-        add_color(&mut conn, &jan(1), 2).unwrap();
+        let StaleJan {
+            dir,
+            conn,
+            backup,
+            key_a,
+            key_b,
+            ..
+        } = stale_jan_backup(true);
         let (mut conn, result) = restore_with_result(conn, &dir, &backup);
         assert_eq!(result.jan_cleared_products.len(), 1);
         let a = stored(&conn, &key_a);
