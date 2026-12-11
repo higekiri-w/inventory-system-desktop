@@ -8041,7 +8041,7 @@ pub(crate) mod tests {
         // REQ-104 / 30 §4.3（13 桁全体の双方向の照合。後着の元JAN・キーの向き）・§4.8 手順 4・§4.9 手順 1
         // （Test Plan allocation「既存JAN・キー・廃番予約の双方向衝突」の CSV の側）: 行の JANコード・商品コードが
         // ほかの品の店内コード（商品が無い予約を含む）と同じ番号なら、preview は行・相手・欄を示して確定不可にし、
-        // 確定の TX も書く前に止める。本人のキーと自分の店内コード、共有の元JAN は許す
+        // 確定の TX も確定全体を戻し、永続変更を残さない。本人のキーと自分の店内コード、共有の元JAN は許す
         let (_dir, mut conn) = setup_test_db();
         let lone = create_product(&mut conn, default_create_request())
             .unwrap()
@@ -8111,7 +8111,7 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(duplicates, vec![lone.as_str(), "X-1"]);
 
-        // 確定: preview を通らない wire の行（preview の後に相手へ番号が付いた場合も同じ）は、書く前に全体を止める
+        // 確定: preview を通らない wire の行（preview の後に相手へ番号が付いた場合も同じ）は、確定全体を戻し、永続変更を残さない
         for (key, jan_code, column, number) in [
             ("N-1", first.clone(), "JANコード", first.clone()),
             (first.as_str(), jan(32), "商品コード", first.clone()),
@@ -8140,7 +8140,7 @@ pub(crate) mod tests {
         // REQ-104 / 30 §4.3（13 桁全体の双方向の照合）・§4.8 手順 4・§4.9 手順 1（Test Plan allocation
         // 「既存JAN・キー・廃番予約の双方向衝突」の CSV の側）: 行の JANコードがほかの品の不変キーと、行の商品コードが
         // ほかの品（か同じ CSV のほかの行）の元JAN と同じ番号なら、preview は行・相手・欄を示して確定不可にし（同じ CSV の 2 行なら両方の行に。TD-1277）、
-        // 確定の TX も書く前に止める。本人のキー、仲間の元JAN と先登録品の元JAN キー、元JAN どうしは許す
+        // 確定の TX も確定全体を戻し、永続変更を残さない。本人のキー、仲間の元JAN と先登録品の元JAN キー、元JAN どうしは許す
         let (_dir, mut conn) = setup_test_db();
         let (old_key, moved_jan, q_jan, first_key) = (jan(41), jan(42), jan(43), jan(44));
         // 元JAN をキーにした先登録品で、今の元JAN は別の番号
@@ -8205,7 +8205,7 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(allowed_keys, vec![first_key.as_str(), partner.as_str()]);
 
-        // 確定: preview を通らない wire の行は、書く前に全体を止める
+        // 確定: preview を通らない wire の行は、確定全体を戻し、永続変更を残さない
         let wire = |key: &str, jan_code: String, line_no: usize| {
             let mut row = make_import_row(key, "wire の行");
             row.jan_code = Some(jan_code);
@@ -8344,7 +8344,7 @@ pub(crate) mod tests {
         overwrite(&mut conn);
     }
 
-    /// 確定が書く前に止めた文（`商品 … の行（n 行目）: {行の文}。取込みを止めました…`）
+    /// 確定が全体を戻して止めた文（`商品 … の行（n 行目）: {行の文}。取込みを止めました…`）
     fn commit_refusal(result: Result<ProductImportResult, BizError>) -> String {
         match result {
             Err(BizError::ValidationFailed(text)) => text,
@@ -8412,7 +8412,7 @@ pub(crate) mod tests {
     #[serial]
     fn test_allocation_req101_reregister_checks_jan_like_normal_registration() {
         // REQ-101 / 30 §4.2 手順 3・§4.3: 復元後の再登録も、入力した元JAN を通常の登録と同じ照合に通す。
-        // ほかの品の店内コード（＝その品の不変キー）と同じ番号の元JAN は、相手と欄を名指して書く前に止める
+        // ほかの品の店内コード（＝その品の不変キー）と同じ番号の元JAN は、相手と欄を名指し、登録全体を戻して永続変更を残さない
         let (_dir, mut conn) = setup_test_db();
         let lost = create_product(&mut conn, default_create_request())
             .unwrap()
@@ -8482,7 +8482,7 @@ pub(crate) mod tests {
     fn test_allocation_req104_import_rows_reject_same_group_and_branch_inside_csv() {
         // REQ-104 / 30 §4.3（（仲間、枝番）の組は部門をまたいで 1 つ）・§4.8 手順 4・§4.9 手順 1:
         // 同じ CSV の 2 行が、13 桁は違うが同じ（仲間、枝番）の店内コードを持つとき、preview は両方の行と相手の行を示し、
-        // 確定の TX も同じ文で書く前に止める（DB の一意制約の error にしない）
+        // 確定の TX も同じ文で確定全体を戻し、永続変更を残さない（DB の一意制約の error にしない）
         let (_dir, mut conn) = setup_test_db();
         let (a_code, b_code) = (instore(1, 17, 1), instore(2, 17, 1));
         let csv = make_csv(
@@ -8601,7 +8601,7 @@ pub(crate) mod tests {
         );
         assert!(preview.has_number_conflict);
 
-        // 確定の TX も同じ文で、書く前に止まる
+        // 確定の TX も同じ文で、確定全体を戻し、永続変更を残さない
         let mut wire = make_import_row(&on_slot, "wire の行");
         wire.jan_code = Some(jan(143));
         wire.line_no = 3;
@@ -8991,7 +8991,7 @@ pub(crate) mod tests {
         // REQ-104 / 30 §4.3（同じ CSV が元JAN を直す品は、確定の後の値で見る。TD-1274）・§4.8 手順 4・§4.9 手順 1:
         // 登録済みの品の元JAN を直す行（別の番号へ・空欄へ）と、その品の今の元JAN を商品コードにする新しい行は、
         // 1 回の取込みで通る。preview と確定は同じ判定で、新しい行を先に書く順でも当たらない。
-        // 直す行を外した確定は、今の元JAN と当たって書く前に止まる
+        // 直す行を外した確定は、今の元JAN と当たって確定全体を戻し、永続変更を残さない
         let (_dir, mut conn) = setup_test_db();
         let (now_jan, corrected, cleared) = (jan(91), jan(92), jan(94));
         seed_jan_product(&conn, "R-1", Some(&now_jan), false);
@@ -9010,7 +9010,7 @@ pub(crate) mod tests {
         assert_eq!(import_error_messages(&preview), vec![]);
         assert!(preview.needs_number_lines.is_empty());
 
-        // 直す行（R-1）の上書きを選ばない確定は、書く前に止まり、上書きの要る相手を品（キーと品名）で名指す。
+        // 直す行（R-1）の上書きを選ばない確定は、確定全体を戻して永続変更を残さず、上書きの要る相手を品（キーと品名）で名指す。
         // 確定は選ばなかった行を受け取らないので行番号は示さない。画面に残って選び直せるので、ファイルの選び直しは求めない
         let before = allocation_state(&conn);
         let text = commit_refusal(commit_import(

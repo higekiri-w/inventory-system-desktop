@@ -1007,7 +1007,7 @@ mod tests {
     #[serial]
     fn test_csv_roundtrip_req104_new_color_needs_partner_overwrite_in_same_commit() {
         // REQ-104 / 30 §4.9 手順 1（Test Plan csv_roundtrip「A を飛ばして B を保存」）: 登録済みの A（上書き）と
-        // 新しい色 B（新規）は一緒に確定する。A を外して B だけ確定すると書込みの前に拒み、A の品名を示す。
+        // 新しい色 B（新規）は一緒に確定する。A を外して B だけ確定すると確定全体を戻し、永続変更を残さず、A の品名を示す。
         // 確定の直前に生じた衝突でも書込みは 0 件
         let (dir, mut conn) = setup_test_db();
         let shared = jan(51);
