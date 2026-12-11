@@ -3248,9 +3248,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_sales_reimport_req901_restore_writes_backup_created_at_every_time_and_rolls_back_on_write_failure(
+    fn test_sales_reimport_req907_restore_writes_backup_created_at_every_time_and_rolls_back_on_write_failure(
     ) {
-        // REQ-901 / 71 §71.7 ステップ 6a の 7・8、43 §43.9、MNT-01-D15（TD-1290）: 復元は成功のたびに、復元先の
+        // REQ-907 / 71 §71.7 ステップ 6a の 7・8、43 §43.9、MNT-01-D15（TD-1290）: 復元は成功のたびに、復元先の
         // `restore_sales_reimport_since` に結果の `backup_created_at` と同じ文字列を書く（直す品が 0 件でも。使う人が
         // 空文字にした後の戻し直しでも。控えの DB に別の値・空文字が残っていても。file 名が規約に合わない控えは file 名）。
         // 品の 2 つの一覧と結果の形は変わらない。この key の書込みの失敗は復元の失敗で、元の DB へ戻る

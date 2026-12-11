@@ -931,7 +931,7 @@ describe("復元の後に直す品の対応済みの保存中 (REQ-907 / UI-11b�
     expect(mockCreateBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("REQ-901 / UI-11b-D17（sales_reimport）: 設定の取得全体の失敗では売上の取込みの項目を出さず、取得の失敗と再読込を出し、読めると項目が出る", async () => {
+  it("REQ-907 / UI-11b-D17（sales_reimport）: 設定の取得全体の失敗では売上の取込みの項目を出さず、取得の失敗と再読込を出し、読めると項目が出る", async () => {
     const user = userEvent.setup();
     // 正常な印も届かない（68 §68.11 の初期読込失敗）
     mockGetSettings.mockResolvedValueOnce(cmdError("設定を読めません"));

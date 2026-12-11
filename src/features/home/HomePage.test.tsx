@@ -262,7 +262,7 @@ describe("HomePage UI-00 orchestration wiring", () => {
     );
   });
 
-  it("REQ-901 / 68 §68.4 手順 7・UI-11b-D17（sales_reimport）: 直す品が 0 件の復元でも、控えより後の売上の取込みの文と一覧への link を毎回出す", async () => {
+  it("REQ-907 / 68 §68.4 手順 7・UI-11b-D17（sales_reimport）: 直す品が 0 件の復元でも、控えより後の売上の取込みの文と一覧への link を毎回出す", async () => {
     mockConsumeRestoreSuccessPending.mockReturnValue(true);
     vi.mocked(consumeRestoreResult).mockReturnValueOnce({
       used_backup_allocation: false,
