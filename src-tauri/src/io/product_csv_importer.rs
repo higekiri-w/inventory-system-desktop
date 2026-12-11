@@ -77,6 +77,12 @@ pub fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String> {
 
     let headers = parse_header_line(lines[0])?;
 
+    let unnamed: Vec<usize> = headers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| name.is_empty().then_some(index))
+        .collect();
+
     // Step 5: データ行パース（2行目以降）
     let mut rows = Vec::new();
     let mut parse_errors = Vec::new();
@@ -91,6 +97,18 @@ pub fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String> {
 
         let fields = split_csv_fields(line);
 
+        if unnamed.len() > 1
+            && unnamed
+                .iter()
+                .any(|&i| fields.get(i).is_some_and(|v| !v.trim().is_empty()))
+        {
+            let positions = unnamed
+                .iter()
+                .map(|i| format!("{} 列目", i + 1))
+                .collect::<Vec<_>>()
+                .join("と ");
+            return Err(format!("名前の空の列が {positions}にあり、値が入っています。元のCSVで列の名前と内容を確かめ、値のある列に別々の名前を付けてから読み直してください"));
+        }
         if fields.len() != headers.len() {
             parse_errors.push(ImportParseError {
                 line_no,

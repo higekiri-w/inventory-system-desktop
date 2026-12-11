@@ -1677,7 +1677,7 @@ pub(super) fn parse_import_file(
     let mut positions = std::collections::HashMap::new();
     for (index, name) in parse_result.headers.iter().enumerate() {
         let column = index + 1;
-        // 名前の空の列（Excel が末尾に足す列など）は読まないので数えない
+        // 名前の空の列の重複は、値を位置で読める IO-03 で確かめる
         if name.is_empty() {
             continue;
         }
@@ -2304,10 +2304,16 @@ pub(crate) fn describe_number_findings(
             })
         };
     // 行 → （店内コードの文の候補〈優先の順位つき〉、商品コード・JANコードの文の候補）
-    // 順位の先頭の文と、相手の CSV 行を特定する文を残す。
-    type Candidate = (u8, bool, ImportNumberError);
-    type Candidates = (Vec<Candidate>, Vec<Candidate>);
-    let mut candidates: std::collections::HashMap<usize, Candidates> = Default::default();
+    // 順位の先頭の文と、相手の行や品を特定する文を残す。
+    enum Source<'a> {
+        CsvPeer,
+        // この行の欄、相手の品、相手の欄。同じ品の店内コードと予約は同じ原因。
+        DbProduct(&'a str, &'a str, &'a str),
+        Other,
+    }
+    type Candidate<'a> = (u8, Source<'a>, ImportNumberError);
+    type Candidates<'a> = (Vec<Candidate<'a>>, Vec<Candidate<'a>>);
+    let mut candidates: std::collections::HashMap<usize, Candidates<'_>> = Default::default();
     let mut described: std::collections::HashMap<usize, RowNumberErrors> = Default::default();
     for finding in findings {
         let conflict = |message: String| ImportNumberError {
@@ -2404,22 +2410,38 @@ pub(crate) fn describe_number_findings(
                         }
                     }),
                 };
-                let names_peer = matches!(other, Opponent::Row { row: peer, .. } if peer != row);
+                let source = match other {
+                    Opponent::Row { row: peer, .. } if peer != row => Source::CsvPeer,
+                    Opponent::Use(NumberUse::Key(key) | NumberUse::Jan(key))
+                        if error.names_other_row && in_commit(key) =>
+                    {
+                        Source::CsvPeer
+                    }
+                    Opponent::Use(held) => match held {
+                        NumberUse::Key(key) => Source::DbProduct(column, key, COLUMN_KEY),
+                        NumberUse::Jan(key) => Source::DbProduct(column, key, COLUMN_JAN),
+                        NumberUse::Instore(key) | NumberUse::Reserved(key) => {
+                            Source::DbProduct(column, key, COLUMN_INSTORE)
+                        }
+                        _ => Source::Other,
+                    },
+                    _ => Source::Other,
+                };
                 let entry = candidates.entry(*row).or_default();
                 if *column == COLUMN_INSTORE {
-                    entry.0.push((rank, names_peer, error));
+                    entry.0.push((rank, source, error));
                 } else {
                     // 商品コードを JANコードより先に、その中で DB の相手を先に
                     let column_rank = if *column == COLUMN_KEY { 0 } else { 2 };
                     entry
                         .1
-                        .push((column_rank + u8::from(rank == 0), names_peer, error));
+                        .push((column_rank + u8::from(rank == 0), source, error));
                 }
             }
             NumberFinding::SamePair { row, other_row } => {
                 let (code, other) = (rows[*row].instore, &rows[*other_row]);
                 candidates.entry(*row).or_default().0.push((
-                    0, true,
+                    0, Source::CsvPeer,
                     conflict(format!(
                         "店内コード {code} は {} 行目の店内コード {} と仲間番号・枝番が同じです。番号入りCSVの店内コードの欄を変えずに戻してください",
                         other.line_no, other.instore
@@ -2443,11 +2465,17 @@ pub(crate) fn describe_number_findings(
                         "この商品には店内コード {other} を発行済みです。{code} には付け替えられません。番号入りCSVの店内コードの欄を変えずに戻してください"
                     )),
                 };
+                let source = match refusal {
+                    CodeRefusal::Moved { holder } => {
+                        Source::DbProduct(COLUMN_INSTORE, holder, COLUMN_INSTORE)
+                    }
+                    _ => Source::Other,
+                };
                 candidates
                     .entry(*row)
                     .or_default()
                     .0
-                    .push((1, false, error));
+                    .push((1, source, error));
             }
             NumberFinding::ColorOutsideCsv { row, partner } => {
                 let overwrite = exists(rows[*row].key)?;
@@ -2488,10 +2516,23 @@ pub(crate) fn describe_number_findings(
     }
     for (row, (instore, others)) in candidates {
         let messages = &mut described.entry(row).or_default().messages;
+        let has_csv_peer = instore
+            .iter()
+            .chain(&others)
+            .any(|(_, source, _)| matches!(source, Source::CsvPeer));
+        let mut db_causes = std::collections::HashSet::new();
         for mut candidates in [instore, others] {
             candidates.sort_by_key(|(rank, _, _)| *rank);
-            for (index, (_, names_peer, error)) in candidates.into_iter().enumerate() {
-                if index == 0 || names_peer {
+            for (index, (_, source, error)) in candidates.into_iter().enumerate() {
+                let keep = match source {
+                    Source::CsvPeer => true,
+                    Source::DbProduct(column, key, held) => {
+                        (index == 0 || (has_csv_peer && !in_commit(key)))
+                            && db_causes.insert((column, key, held))
+                    }
+                    Source::Other => index == 0,
+                };
+                if keep {
                     messages.push(error);
                 }
             }

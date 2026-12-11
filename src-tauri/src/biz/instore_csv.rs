@@ -501,6 +501,7 @@ mod tests {
         let before = codes(&conn);
         assert!(before.iter().all(Option::is_some), "{before:?}");
         let state = allocation_state(&conn);
+        let allocation = instore_code_repo::read_allocation(&conn).unwrap();
 
         let corrected =
             prepare_instore_code_csv(&mut conn, dir.path(), &make("訂正後"), "").unwrap();
@@ -526,6 +527,10 @@ mod tests {
 
         assert_eq!(stored(&conn, "N-1").name, "訂正後");
         assert_eq!(codes(&conn), before);
+        assert_eq!(
+            instore_code_repo::read_allocation(&conn).unwrap(),
+            allocation
+        );
         assert_eq!(allocation_state(&conn), state);
     }
 
@@ -562,19 +567,54 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_shared_instore_code_names_csv_peer_and_existing_jan() {
+        let (_dir, conn) = setup_test_db();
+        let number = instore(1, 10, 1);
+        seed_jan_product(&conn, "OUT", Some(&number), false);
+        let csv = make_csv(
+            &format!("{HEADER},店内コード"),
+            &[
+                &format!("N-1,一品目,1,500,300,10,,{number}"),
+                &format!("N-2,二品目,1,500,300,10,,{number}"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        let errors = import_error_messages(&preview);
+        for (line, peer) in [(2, 3), (3, 2)] {
+            let message = &errors.iter().find(|(n, _)| *n == line).unwrap().1;
+            assert!(
+                message.contains(&format!("{peer} 行目の「店内コード」")),
+                "{message}"
+            );
+            assert_eq!(
+                message.matches("OUT「商品OUT」 の元JAN").count(),
+                1,
+                "{message}"
+            );
+        }
+    }
+
     #[test]
     #[serial]
     fn test_csv_prepare_req104_group_after_reusing_another_preparations_reservation() {
-        for reverse in [false, true] {
+        for (existing_group, reverse) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
             let (dir, mut conn) = setup_test_db();
             let j = jan(167);
             let code = instore(1, 3, 1);
-            let q = make_csv(
-                &format!("{HEADER},店内コード"),
-                &[&format!("Q,先登録,1,500,300,10,{j},{code}")],
-            );
-            let p = preview_import(&conn, &q).unwrap();
-            commit_import(&mut conn, p.valid_rows, vec![]).unwrap();
+            if existing_group {
+                let q = make_csv(
+                    &format!("{HEADER},店内コード"),
+                    &[&format!("Q,先登録,1,500,300,10,{j},{code}")],
+                );
+                let p = preview_import(&conn, &q).unwrap();
+                commit_import(&mut conn, p.valid_rows, vec![]).unwrap();
+            }
             let initial = make_csv(
                 HEADER,
                 &[
@@ -586,7 +626,10 @@ mod tests {
             let existing = format!("Q,先登録,1,500,300,10,{j},{code}");
             let reused = format!("P,訂正した品,1,500,300,10,{j},");
             let new = format!(",新色,1,500,300,10,{j},");
-            let mut lines = [existing.as_str(), reused.as_str(), new.as_str()];
+            let mut lines = vec![reused.as_str(), new.as_str()];
+            if existing_group {
+                lines.insert(0, existing.as_str());
+            }
             if reverse {
                 lines.reverse();
             }
@@ -595,7 +638,11 @@ mod tests {
             let rows = copy_rows(dir.path(), &output.file_name);
             assert_eq!(
                 rows.iter().find(|row| row.1 == "新色").unwrap().3,
-                instore(1, 3, 2)
+                if existing_group {
+                    instore(1, 3, 2)
+                } else {
+                    instore(1, 1, 3)
+                }
             );
         }
     }
@@ -619,9 +666,22 @@ mod tests {
         }
         assert!(listed(dir.path()).is_empty());
         assert_eq!(reservations(&conn), 0);
-        // 名前の空の列が 2 つあっても止めない（Excel が末尾に足す列）
+        let unnamed = make_csv(
+            &format!("{HEADER},,"),
+            &[",合成の品,1,1200,300,10,,合成メモ,"],
+        );
+        for error in [
+            prepare_instore_code_csv(&mut conn, dir.path(), &unnamed, "").unwrap_err(),
+            preview_import(&conn, &unnamed).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("名前の空の列が 8 列目と 9 列目にあり、値が入っています。元のCSVで列の名前と内容を確かめ、値のある列に別々の名前を付けてから読み直してください"), "{error}");
+        }
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!(reservations(&conn), 0);
+        // 名前も値も空の末尾の列は準備・preview とも通す
         let trailing = make_csv(&format!("{HEADER},,"), &[",合成の品,1,1200,300,10,,,"]);
         assert!(preview_import(&conn, &trailing).is_ok());
+        prepare_instore_code_csv(&mut conn, dir.path(), &trailing, "").unwrap();
     }
 
     const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
