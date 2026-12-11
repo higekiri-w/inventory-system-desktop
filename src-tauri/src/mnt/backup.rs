@@ -126,7 +126,10 @@ fn read_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
 
 pub use super::restore::{RestoreBackupResult, RestoreError};
 #[cfg(test)]
-pub(crate) use super::restore::{RestoreJanClearedProduct, RestoreMissingProduct};
+pub(crate) use super::restore::{
+    RestoreJanClearedProduct, RestoreMissingProduct, RestorePreviousProduct,
+    RestorePreviousStockRange,
+};
 
 /// バックアップ snapshot へ crash-consistent に置換する（MNT-01-D1/D4/D5）。
 /// `allows_pair` は番号の許す組（30 §4.3）。決まりは BIZ が持ち、CMD が渡す（71 §71.7 ステップ 6a の 6）

@@ -4,12 +4,15 @@ use crate::constants::{PLU_EXPORT_LIMIT, SCANNING_PLU_MEMORY_START};
 use crate::db::instore_code_repo::{
     self, AllocationTables, NumberPairRule, NumberUse, ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY,
     PLU_EXPORT_ID_KEY, RESTORE_JAN_CLEARED_PRODUCTS_KEY, RESTORE_MISSING_PRODUCTS_KEY,
+    RESTORE_SALES_REIMPORT_SINCE_KEY,
 };
 use crate::db::plu_slot_repo::{
     self, parse_settlement_no, PluSlot, SNAPSHOT_AT_KEY, SNAPSHOT_SETTLEMENT_NO_KEY,
     SNAPSHOT_UNRECORDED_CODES_KEY, SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
 };
+use crate::db::product_repo::{ProductStockUnit, ProductTaxRate, ProductWithRelations};
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -439,9 +442,103 @@ pub struct RestoreMissingProduct {
     pub instore_code: String,
     /// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
     pub has_reservation: bool,
-    /// 復元の前の品名・元JAN（取得できたときだけ。準備だけの予約には無い）
-    pub name: Option<String>,
+    /// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+    pub previous: Option<RestorePreviousProduct>,
+}
+
+/// 復元の前の値の 1 組（43 §43.9、71 MNT-01-D14）: その品が欠けた復元の直前の products の値。
+/// 商品の 1 行から作り、欄ごとに出どころを混ぜない。部門と取引先は名前で持つ（ID は戻した DB で別の物を指しうる）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestorePreviousProduct {
+    pub name: String,
     pub jan_code: Option<String>,
+    pub department_name: String,
+    pub supplier_name: Option<String>,
+    pub selling_price: i64,
+    pub cost_price_centi: i64,
+    pub tax_rate: ProductTaxRate,
+    pub stock_unit: ProductStockUnit,
+    /// DB の単位（`m` の品は cm。負もある）。要再確認だった品は代表の値
+    pub stock_quantity: i64,
+    /// 在庫が要再確認だった品の範囲（TD-1292）。要再確認でなければ None
+    pub stock_range: Option<RestorePreviousStockRange>,
+    pub maker_code: Option<String>,
+    pub pos_stock_sync: bool,
+    /// 廃番の印（TD-1288。登録の要求には入れず、一覧が「前は廃番でした」と伝える）
+    pub is_discontinued: bool,
+}
+
+/// 要再確認だった在庫の範囲（DB の単位。products の `stock_range_low`・`stock_range_high`）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestorePreviousStockRange {
+    pub low: i64,
+    pub high: i64,
+}
+
+impl RestorePreviousProduct {
+    /// 行の形の決まりのうち、範囲の値の並び（43 §43.9: `low <= stock_quantity <= high`）。書く所と読む所が同じ判定を使う
+    fn range_in_order(&self) -> bool {
+        self.stock_range.as_ref().is_none_or(|range| {
+            range.low <= self.stock_quantity && self.stock_quantity <= range.high
+        })
+    }
+
+    /// 商品の 1 行から 1 組を作る（手順 2a）。写しが範囲の値の並びに合わない品は None
+    /// （合わない 1 組を一覧に書くと、読む所が一覧の全体を読めなくなる。組は呼出し側が残す）
+    fn from_product(found: ProductWithRelations) -> Option<Self> {
+        let stock_range = match (
+            found.stock_recheck,
+            found.stock_range_low,
+            found.stock_range_high,
+        ) {
+            (false, _, _) => None,
+            (true, Some(low), Some(high)) => Some(RestorePreviousStockRange { low, high }),
+            (true, _, _) => return None,
+        };
+        let product = found.product;
+        Some(Self {
+            name: product.name,
+            jan_code: product.jan_code,
+            department_name: found.department_name,
+            supplier_name: found.supplier_name,
+            selling_price: product.selling_price,
+            cost_price_centi: product.cost_price_centi,
+            tax_rate: product.tax_rate,
+            stock_unit: product.stock_unit,
+            stock_quantity: product.stock_quantity,
+            stock_range,
+            maker_code: product.maker_code,
+            pos_stock_sync: product.pos_stock_sync,
+            is_discontinued: product.is_discontinued,
+        })
+        .filter(Self::range_in_order)
+    }
+}
+
+/// 2 つの一覧の行の形の決まり（43 §43.9）のうち、欄の集合: 型の定義が挙げる欄を、入れ子の中まで全部持つ行だけを読む。
+/// serde は `Option` の欄の欠けを None と読むので、読んだ行を書き戻した形と元の JSON を比べて欠けを見つける
+/// （欄の名をここに並べない。型に欄を足せば、この検査もその欄を見る）。広げる前の形の行も、ここで形が違う行になる
+fn parse_restore_rows<T: Serialize + DeserializeOwned>(json: &str) -> Result<Vec<T>, String> {
+    let raw: serde_json::Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let rows: Vec<T> = serde_json::from_value(raw.clone()).map_err(|error| error.to_string())?;
+    if serde_json::to_value(&rows).map_err(|error| error.to_string())? != raw {
+        return Err("型の定義と欄の集合が違う行があります".to_string());
+    }
+    Ok(rows)
+}
+
+/// `restore_missing_products` の行を読む（欄の集合と、範囲の値の並び。43 §43.9 の行の形の決まり）
+fn parse_missing_rows(json: &str) -> Result<Vec<RestoreMissingProduct>, String> {
+    let rows: Vec<RestoreMissingProduct> = parse_restore_rows(json)?;
+    let in_order = |row: &RestoreMissingProduct| {
+        row.previous
+            .as_ref()
+            .is_none_or(RestorePreviousProduct::range_in_order)
+    };
+    if !rows.iter().all(in_order) {
+        return Err("要再確認の範囲の値の並びが違う行があります".to_string());
+    }
+    Ok(rows)
 }
 
 /// 復元の成功の結果（43 §43.9）
@@ -481,7 +578,8 @@ type InstoreCarry = (
 struct InstoreRecord {
     /// 採番表・発番待ち・基準回数。読めなければ None（PLU の記録の成否と区別する）
     allocation: Option<(AllocationTables, Option<String>, Option<String>)>,
-    /// 店内コード付きの商品と、前回の一覧の残り（読めなければ無いものとして続ける）
+    /// 店内コード付きの商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
+    /// 商品が先: 1 組は、商品を読めたら商品のもの、次に有効な前回の一覧の行のもの（手順 6a の 6 の拾い方）
     known: Vec<RestoreMissingProduct>,
 }
 
@@ -497,29 +595,32 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     if let Err(error) = &allocation {
         tracing::warn!(%error, "復元の前の DB の採番表を読めないので、控えの採番表から発番待ちで始めます（復元は続けます）");
     }
-    // 読めなくても、採用した予約の発行先は手順 6a の 6 が品名・元JAN なしで一覧に残す
-    let mut known: Vec<RestoreMissingProduct> = instore_code_repo::list_instore_products(conn)
+    // 読めなくても、採用した予約の発行先は手順 6a の 6 が復元の前の値なしで一覧に残す
+    let mut known: Vec<RestoreMissingProduct> = db::product_repo::list_with_instore_code(conn)
         .unwrap_or_else(|error| {
-            tracing::warn!(%error, "復元の前の商品を読めないので、復元の後に直す品の一覧に品名・元JAN と予約の無い品を載せられません（復元は続けます）");
+            tracing::warn!(%error, "復元の前の商品を読めないので、復元の後に直す品の一覧に復元の前の値と予約の無い品を載せられません（復元は続けます）");
             Vec::new()
         })
         .into_iter()
-        .map(
-            |(product_code, instore_code, name, jan_code)| RestoreMissingProduct {
+        .filter_map(|found| {
+            let product_code = found.product.product_code.clone();
+            let instore_code = found.product.instore_code.clone()?;
+            // 範囲の値の並びに合わない写しは 1 組だけを使わず、組は残す（1 組は前回の一覧の行か、無し）
+            let previous = RestorePreviousProduct::from_product(found);
+            if previous.is_none() {
+                tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この品の復元の前の値を商品から採りません（復元は続けます）");
+            }
+            Some(RestoreMissingProduct {
                 product_code,
                 instore_code,
                 has_reservation: false,
-                name: Some(name),
-                jan_code,
-            },
-        )
+                previous,
+            })
+        })
         .collect();
     let previous = setting(RESTORE_MISSING_PRODUCTS_KEY)
         .map_err(|error| error.to_string())
-        .and_then(|json| {
-            serde_json::from_str::<Vec<RestoreMissingProduct>>(json.as_deref().unwrap_or("[]"))
-                .map_err(|error| error.to_string())
-        });
+        .and_then(|json| parse_missing_rows(json.as_deref().unwrap_or("[]")));
     match previous {
         Ok(previous) => known.extend(previous),
         Err(error) => {
@@ -532,12 +633,13 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     }
 }
 
-/// 71 §71.7 ステップ 6a の 4〜6: 書出し識別値を消し、採番の 1 組を決め、割当を検査して欠落品の一覧を残す。
-/// 戻り値は（控えの採番表からの再開の途中か〈発番待ち〉、欠落品の一覧）
+/// 71 §71.7 ステップ 6a の 4〜7: 書出し識別値を消し、採番の 1 組を決め、割当を検査して欠落品の一覧を残し、
+/// 戻した控えの作成日時を売上の取込みの印に書く。戻り値は（控えの採番表からの再開の途中か〈発番待ち〉、欠落品の一覧）
 fn carry_instore_record(
     tx: &DbConnection,
     current: &InstoreRecord,
     allows_pair: NumberPairRule,
+    backup_created_at: &str,
 ) -> Result<InstoreCarry, DbError> {
     let set = |key: &str, value: Option<&str>| match value {
         Some(value) => db::system_repo::upsert_setting(tx, key, value),
@@ -572,9 +674,9 @@ fn carry_instore_record(
             product_code: reservation.product_code.clone(),
             instore_code: reservation.instore_code.clone(),
             has_reservation: true,
-            name: None,
-            jan_code: None,
+            previous: None,
         });
+    // 照合の鍵は〈不変キー、店内コード〉の組（番号が同じでもキーが違えば別の行）
     for candidate in reserved.chain(current.known.iter().cloned()) {
         if instore_code_repo::product_exists(tx, &candidate.product_code)? {
             continue;
@@ -584,10 +686,8 @@ fn carry_instore_record(
                 && entry.instore_code == candidate.instore_code
         };
         match missing.iter_mut().find(same) {
-            Some(entry) => {
-                entry.name = entry.name.take().or(candidate.name);
-                entry.jan_code = entry.jan_code.take().or(candidate.jan_code);
-            }
+            // 1 組は先に見つけた出どころのものをそのまま使う（欄ごとに混ぜない）
+            Some(entry) => entry.previous = entry.previous.take().or(candidate.previous),
             // 予約の有無は採用した採番表で判定し直す（無い組も一覧に残し、予約は作らない）
             None => missing.push(RestoreMissingProduct {
                 has_reservation: reservations.iter().any(|reservation| {
@@ -632,8 +732,8 @@ fn carry_instore_record(
                         current
                             .known
                             .iter()
-                            .find(|known| known.product_code == reservation.product_code)
-                            .and_then(|known| known.name.clone())
+                            .filter(|known| known.product_code == reservation.product_code)
+                            .find_map(|known| Some(known.previous.as_ref()?.name.clone()))
                     }),
             });
         }
@@ -645,6 +745,8 @@ fn carry_instore_record(
     let json = serde_json::to_string(&jan_cleared)
         .map_err(|error| DbError::QueryFailed(error.to_string()))?;
     set(RESTORE_JAN_CLEARED_PRODUCTS_KEY, Some(&json))?;
+    // 7. 復元のたびに書く（控えの DB に残っていた値は読まずに置き換える。使う人が空にしていても、戻し直せば同じ値が入る）
+    set(RESTORE_SALES_REIMPORT_SINCE_KEY, Some(backup_created_at))?;
     // 待ちの間（控えの採番表から始めて、まだ再開していない）は、戻し直しでも剥がす案内を返す
     Ok((
         db::system_repo::has_setting(tx, ISSUE_WAIT_KEY)?,
@@ -661,21 +763,13 @@ fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduc
     let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
         return Ok(Vec::new());
     };
-    let unreadable = |error: String| {
+    // struct の欄に `deserialize_with` を付けて欠けを拒む形は、specta が型を serialize / deserialize で分けて
+    // bindings.ts の形が変わるので採らない。欄の欠けは `parse_restore_rows` が型の定義から見つける
+    let previous: Vec<RestoreJanClearedProduct> = parse_restore_rows(&json).map_err(|error| {
         DbError::QueryFailed(format!(
             "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
         ))
-    };
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_str(&json).map_err(|error| unreadable(error.to_string()))?;
-    // ponytail: serde は `Option` の欄の欠けを None と読むので、null でも要る欄をここで名指して見る。
-    // struct の欄に `deserialize_with` を付ける形は、specta が型を serialize / deserialize で分けて
-    // bindings.ts の形が変わるので採らない。`Option` の欄を足したら、ここにも足す
-    if rows.iter().any(|row| row.get("holder_name").is_none()) {
-        return Err(unreadable("holder_name の欄が無い行があります".to_string()));
-    }
-    let previous: Vec<RestoreJanClearedProduct> =
-        serde_json::from_value(rows.into()).map_err(|error| unreadable(error.to_string()))?;
+    })?;
     let mut open = Vec::new();
     for entry in previous {
         let jan_is_empty = db::product_repo::find_by_product_code(tx, &entry.product_code)?
@@ -696,6 +790,7 @@ fn carry_plu_record(
     current: Option<&PluRecord>,
     instore: &InstoreRecord,
     allows_pair: NumberPairRule,
+    backup_created_at: &str,
 ) -> Result<InstoreCarry, DbError> {
     let tx = restored.transaction()?;
     // 1. 行を決める。引き継ぐのは、復元の前の DB に精算回数の key があり、backup の key がそれより大きくないとき
@@ -743,7 +838,7 @@ fn carry_plu_record(
             }
         }
     }
-    let instore_result = carry_instore_record(&tx, instore, allows_pair)?;
+    let instore_result = carry_instore_record(&tx, instore, allows_pair, backup_created_at)?;
     tx.commit()?;
     Ok(instore_result)
 }
@@ -888,6 +983,14 @@ fn restore_backup_with_ops(
         }
     }
 
+    let backup_name = backup_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("不明なバックアップ");
+    // 選んだ控えの作成日時（file 名から読めなければ file 名）。結果と、売上の取込みの印（手順 6a の 7）が同じ文字列を使う
+    let backup_created_at = super::backup::extract_datetime_from_backup(backup_name)
+        .unwrap_or_else(|| backup_name.to_string());
+
     let install_result = (|| -> Result<(DbConnection, InstoreCarry), String> {
         ops.copy(backup_path, &paths.main)
             .map_err(|error| io_message("復元DB copy に失敗", error))?;
@@ -903,6 +1006,7 @@ fn restore_backup_with_ops(
             current_record.as_ref(),
             &current_instore,
             allows_pair,
+            &backup_created_at,
         )
         // 採番表・割当の検査も同じ TX（文は PLU の記録のときと同じにし、原因は後ろの error が示す）
         .map_err(|error| io_message("復元DB の PLU の記録の更新に失敗", error))?;
@@ -931,18 +1035,13 @@ fn restore_backup_with_ops(
     }
 
     // committed 後の cleanup/log 失敗は復元成功を取り消さない。次回起動で補完する。
-    let backup_name = backup_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("不明なバックアップ");
     let summary = format!("バックアップから復元しました: {backup_name}");
     if let Err(error) = cleanup_committed(&new_conn, ops, &paths, &manifest, false, &summary) {
         tracing::warn!(%error, attempt_id = %manifest.attempt_id, "復元後処理を次回起動へ持ち越し");
     }
     let result = RestoreBackupResult {
         used_backup_allocation,
-        backup_created_at: super::backup::extract_datetime_from_backup(backup_name)
-            .unwrap_or_else(|| backup_name.to_string()),
+        backup_created_at,
         missing_products,
         jan_cleared_products,
     };

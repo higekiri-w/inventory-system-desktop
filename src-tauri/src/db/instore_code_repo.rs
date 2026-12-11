@@ -17,6 +17,8 @@ pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
 pub(crate) const RESTORE_MISSING_PRODUCTS_KEY: &str = "restore_missing_products";
 /// 復元が元JAN を空にした品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
 pub(crate) const RESTORE_JAN_CLEARED_PRODUCTS_KEY: &str = "restore_jan_cleared_products";
+/// 復元のたびに書く、戻した控えの作成日時（71 §71.7 手順 6a の 7、MNT-01-D15）。「控えより後の売上を取り込む」の印で、使う人が外すと空文字
+pub(crate) const RESTORE_SALES_REIMPORT_SINCE_KEY: &str = "restore_sales_reimport_since";
 /// PLU の書出し識別値（22 §30。復元で消す）
 pub(crate) const PLU_EXPORT_ID_KEY: &str = "plu_export_id";
 
@@ -412,25 +414,6 @@ pub(crate) fn list_reservations(conn: &DbConnection) -> Result<Vec<Reservation>,
     )?;
     let rows = stmt
         .query_map([], row_to_reservation)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-/// 店内コードの付いた商品の 1 行（不変キー・店内コード・品名・元JAN）
-pub(crate) type InstoreProductRow = (String, String, String, Option<String>);
-
-/// 店内コードの付いた商品（71 §71.7 手順 2a）
-pub(crate) fn list_instore_products(
-    conn: &DbConnection,
-) -> Result<Vec<InstoreProductRow>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT product_code, instore_code, name, jan_code FROM products
-         WHERE instore_code IS NOT NULL ORDER BY product_code",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }

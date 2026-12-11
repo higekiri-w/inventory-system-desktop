@@ -412,12 +412,19 @@ mod tests {
         numeric_row["instore_code"] = 2402000010016_i64.into();
         assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
 
-        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null を保つ
+        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null、
+        // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
         let missing = serde_json::json!([
             { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
-              "name": "合成", "jan_code": "01234565" },
+              "previous": {
+                  "name": "合成", "jan_code": "01234565", "department_name": "ヘア雑貨",
+                  "supplier_name": null, "selling_price": 500, "cost_price_centi": 8333,
+                  "tax_rate": "8", "stock_unit": "m", "stock_quantity": -130,
+                  "stock_range": { "low": -200, "high": 0 }, "maker_code": null,
+                  "pos_stock_sync": false, "is_discontinued": true,
+              } },
             { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
-              "name": null, "jan_code": null },
+              "previous": null },
         ]);
         let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
             serde_json::from_value(missing.clone()).unwrap();

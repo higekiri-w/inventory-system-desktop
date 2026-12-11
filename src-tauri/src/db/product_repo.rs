@@ -660,25 +660,41 @@ pub fn find_by_product_code(
     conn: &DbConnection,
     product_code: &str,
 ) -> Result<Option<ProductWithRelations>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
-                p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
-                p.stock_quantity, p.stock_unit, p.is_discontinued,
-                p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at, p.instore_code,
-                d.name AS dept_name,
-                s.name AS supplier_name,
-                p.stock_recheck, p.stock_range_low, p.stock_range_high
-         FROM products p
-         LEFT JOIN departments d ON p.department_id = d.id
-         LEFT JOIN suppliers s ON p.supplier_id = s.id
-         WHERE p.product_code = ?1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS} WHERE p.product_code = ?1"
+    ))?;
     let mut rows = stmt.query(rusqlite::params![product_code])?;
     match rows.next()? {
         Some(row) => Ok(Some(row_to_product_with_relations(row)?)),
         None => Ok(None),
     }
+}
+
+/// `row_to_product_with_relations` が読む列の並び（商品 + 部門名 + 取引先名 + 写しの 3 列）
+const SELECT_WITH_RELATIONS: &str =
+    "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
+            p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
+            p.stock_quantity, p.stock_unit, p.is_discontinued,
+            p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
+            p.created_at, p.updated_at, p.instore_code,
+            d.name AS dept_name,
+            s.name AS supplier_name,
+            p.stock_recheck, p.stock_range_low, p.stock_range_high
+     FROM products p
+     LEFT JOIN departments d ON p.department_id = d.id
+     LEFT JOIN suppliers s ON p.supplier_id = s.id";
+
+/// 店内コードの付いた商品の全件（部門名・取引先名付き。71 §71.7 手順 2a が復元の前の値の 1 組を作る）
+pub(crate) fn list_with_instore_code(
+    conn: &DbConnection,
+) -> Result<Vec<ProductWithRelations>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS} WHERE p.instore_code IS NOT NULL ORDER BY p.product_code"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_product_with_relations)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 /// 商品を1件INSERTする

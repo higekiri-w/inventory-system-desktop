@@ -2023,9 +2023,37 @@ export type RestoreMissingProduct = {
 	instore_code: string,
 	// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
 	has_reservation: boolean,
-	// 復元の前の品名・元JAN（取得できたときだけ。準備だけの予約には無い）
-	name: string | null,
+	// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+	previous: RestorePreviousProduct | null,
+};
+
+/**
+ *  復元の前の値の 1 組（43 §43.9、71 MNT-01-D14）: その品が欠けた復元の直前の products の値。
+ *  商品の 1 行から作り、欄ごとに出どころを混ぜない。部門と取引先は名前で持つ（ID は戻した DB で別の物を指しうる）
+ */
+export type RestorePreviousProduct = {
+	name: string,
 	jan_code: string | null,
+	department_name: string,
+	supplier_name: string | null,
+	selling_price: number,
+	cost_price_centi: number,
+	tax_rate: ProductTaxRate,
+	stock_unit: ProductStockUnit,
+	// DB の単位（`m` の品は cm。負もある）。要再確認だった品は代表の値
+	stock_quantity: number,
+	// 在庫が要再確認だった品の範囲（TD-1292）。要再確認でなければ None
+	stock_range: RestorePreviousStockRange | null,
+	maker_code: string | null,
+	pos_stock_sync: boolean,
+	// 廃番の印（TD-1288。登録の要求には入れず、一覧が「前は廃番でした」と伝える）
+	is_discontinued: boolean,
+};
+
+// 要再確認だった在庫の範囲（DB の単位。products の `stock_range_low`・`stock_range_high`）
+export type RestorePreviousStockRange = {
+	low: number,
+	high: number,
 };
 
 // 返品・交換記録リクエスト（31-biz-inventory-service.md §12.4）
