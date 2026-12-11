@@ -1674,6 +1674,17 @@ pub(super) fn parse_import_file(
         .map_err(BizError::ImportError)?;
 
     // 2. ヘッダ検証
+    let mut positions = std::collections::HashMap::new();
+    for (index, name) in parse_result.headers.iter().enumerate() {
+        let column = index + 1;
+        // 名前の空の列（Excel が末尾に足す列など）は読まないので数えない
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(first) = positions.insert(name, column) {
+            return Err(BizError::ImportError(format!("「{name}」が {first} 列目と {column} 列目にあります。元のCSVで列の名前と内容を確かめ、同じ名前の列を1つにしてから読み直してください")));
+        }
+    }
     let required_headers = ["商品コード", "商品名", "部門ID", "売価", "原価", "税率"];
     let missing: Vec<&str> = required_headers
         .iter()
@@ -2140,14 +2151,10 @@ pub(crate) fn check_import_numbers(
         };
         let mut blamed = false;
         for (mine, other) in [(&violation.a, &violation.b), (&violation.b, &violation.a)] {
-            if was.contains(mine) && *other != NumberUse::External {
+            let other_rows = claimers(other);
+            if was.contains(mine) && other_rows.is_empty() && *other != NumberUse::External {
                 continue;
             }
-            let other_rows: &[usize] = if was.contains(other) {
-                &[]
-            } else {
-                claimers(other)
-            };
             for &row in claimers(mine) {
                 // 同じ行の 2 つの欄の重なりは、強い欄（店内コード、商品コード、JANコードの順）の側で 1 回だけ示す
                 let rank = |column: &str| {
@@ -2284,8 +2291,22 @@ pub(crate) fn describe_number_findings(
     let exists = |code: &str| -> Result<bool, BizError> {
         Ok(!code.is_empty() && product_repo::find_by_product_code(conn, code)?.is_some())
     };
+    let held_correction =
+        |overlap: String, row: &NumberRow<'_>| -> Result<ImportNumberError, BizError> {
+            Ok(ImportNumberError {
+                message: format!(
+                    "{overlap}。{} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
+                    row.line_no,
+                    instore_code::describe_held_row(row.line_no, &product(row.key)?)
+                ),
+                conflict: true,
+                names_other_row: true,
+            })
+        };
     // 行 → （店内コードの文の候補〈優先の順位つき〉、商品コード・JANコードの文の候補）
-    type Candidates = (Vec<(u8, ImportNumberError)>, Vec<(u8, ImportNumberError)>);
+    // 順位の先頭の文と、相手の CSV 行を特定する文を残す。
+    type Candidate = (u8, bool, ImportNumberError);
+    type Candidates = (Vec<Candidate>, Vec<Candidate>);
     let mut candidates: std::collections::HashMap<usize, Candidates> = Default::default();
     let mut described: std::collections::HashMap<usize, RowNumberErrors> = Default::default();
     for finding in findings {
@@ -2306,13 +2327,24 @@ pub(crate) fn describe_number_findings(
                     Opponent::Row {
                         row: other,
                         column: held,
-                    } => (
-                        0,
-                        conflict(format!(
-                            "{column} {number} は {} 行目の「{held}」と重なっています。{recheck}",
-                            rows[*other].line_no
-                        )),
-                    ),
+                    } => {
+                        let partner = &rows[*other];
+                        let overlap = format!(
+                            "{column} {number} は {} 行目の「{held}」と重なっています",
+                            partner.line_no
+                        );
+                        let error = if partner.held
+                            && *column == COLUMN_JAN
+                            && *held == COLUMN_KEY
+                            && partner.jan == number
+                            && exists(partner.key)?
+                        {
+                            held_correction(overlap, partner)?
+                        } else {
+                            conflict(format!("{overlap}。{recheck}"))
+                        };
+                        (0, error)
+                    }
                     Opponent::Use(NumberUse::External) => (
                         0,
                         conflict(format!(
@@ -2341,7 +2373,6 @@ pub(crate) fn describe_number_findings(
                         let held_clearing = cleared_by.and_then(|(code, stays_now)| {
                             held_row(code)
                                 .filter(|row| (row.jan == number.as_str()) != stays_now)
-                                .map(|row| (code, row.line_no))
                         });
                         match (slot, held_clearing, cleared_by) {
                             // 商品コードが、記録にあるレジの枠の番号と重なる。枠はアプリが外さない（33 §16.6）ので、
@@ -2352,14 +2383,7 @@ pub(crate) fn describe_number_findings(
                                 slot.memory_no,
                                 slot.status == crate::db::plu_slot_repo::PluSlotStatus::Reserved,
                             )),
-                            (None, Some((code, line_no)), _) => ImportNumberError {
-                                message: format!(
-                                    "{overlap}。{line_no} 行目がこの商品の元JAN を直すと重なりは無くなりますが、{}",
-                                    instore_code::describe_held_row(line_no, &product(code)?)
-                                ),
-                                conflict: true,
-                                names_other_row: true,
-                            },
+                            (None, Some(row), _) => held_correction(overlap, row)?,
                             // 確定に入っていない品の元JAN・キーとの重なり: preview を通った行なら、その品の行の上書きで無くなる
                             (None, None, Some((code, _))) if commit && !in_commit(code) => {
                                 ImportNumberError {
@@ -2380,19 +2404,22 @@ pub(crate) fn describe_number_findings(
                         }
                     }),
                 };
+                let names_peer = matches!(other, Opponent::Row { row: peer, .. } if peer != row);
                 let entry = candidates.entry(*row).or_default();
                 if *column == COLUMN_INSTORE {
-                    entry.0.push((rank, error));
+                    entry.0.push((rank, names_peer, error));
                 } else {
                     // 商品コードを JANコードより先に、その中で DB の相手を先に
                     let column_rank = if *column == COLUMN_KEY { 0 } else { 2 };
-                    entry.1.push((column_rank + u8::from(rank == 0), error));
+                    entry
+                        .1
+                        .push((column_rank + u8::from(rank == 0), names_peer, error));
                 }
             }
             NumberFinding::SamePair { row, other_row } => {
                 let (code, other) = (rows[*row].instore, &rows[*other_row]);
                 candidates.entry(*row).or_default().0.push((
-                    0,
+                    0, true,
                     conflict(format!(
                         "店内コード {code} は {} 行目の店内コード {} と仲間番号・枝番が同じです。番号入りCSVの店内コードの欄を変えずに戻してください",
                         other.line_no, other.instore
@@ -2416,7 +2443,11 @@ pub(crate) fn describe_number_findings(
                         "この商品には店内コード {other} を発行済みです。{code} には付け替えられません。番号入りCSVの店内コードの欄を変えずに戻してください"
                     )),
                 };
-                candidates.entry(*row).or_default().0.push((1, error));
+                candidates
+                    .entry(*row)
+                    .or_default()
+                    .0
+                    .push((1, false, error));
             }
             NumberFinding::ColorOutsideCsv { row, partner } => {
                 let overwrite = exists(rows[*row].key)?;
@@ -2455,12 +2486,16 @@ pub(crate) fn describe_number_findings(
             }
         }
     }
-    for (row, (mut instore, mut others)) in candidates {
-        instore.sort_by_key(|(rank, _)| *rank);
-        others.sort_by_key(|(rank, _)| *rank);
+    for (row, (instore, others)) in candidates {
         let messages = &mut described.entry(row).or_default().messages;
-        messages.extend(instore.into_iter().next().map(|(_, error)| error));
-        messages.extend(others.into_iter().next().map(|(_, error)| error));
+        for mut candidates in [instore, others] {
+            candidates.sort_by_key(|(rank, _, _)| *rank);
+            for (index, (_, names_peer, error)) in candidates.into_iter().enumerate() {
+                if index == 0 || names_peer {
+                    messages.push(error);
+                }
+            }
+        }
     }
     Ok(described)
 }
@@ -8084,16 +8119,17 @@ pub(crate) mod tests {
         let preview = preview_import(&conn, &csv).unwrap();
         assert!(preview.has_number_conflict);
         let tail = "と重なっています。元の資料を確かめて直し、もう一度読み込んでください。どちらも正しい番号なら、番号を動かさずに開発の担当へ連絡してください";
+        let row_tail = "と重なっています。元の資料を確かめて直し、もう一度読み込んでください";
         assert_eq!(
             import_error_messages(&preview),
             vec![
                 (
                     2,
-                    format!("JANコード {first} は X-1「商品X-1」 の店内コード {tail}")
+                    format!("JANコード {first} は X-1「商品X-1」 の店内コード {tail} / JANコード {first} は 3 行目の「商品コード」{row_tail}")
                 ),
                 (
                     3,
-                    format!("商品コード {first} は X-1「商品X-1」 の店内コード {tail}")
+                    format!("商品コード {first} は X-1「商品X-1」 の店内コード {tail} / 商品コード {first} は 2 行目の「JANコード」{row_tail}")
                 ),
                 (
                     4,
@@ -9066,13 +9102,18 @@ pub(crate) mod tests {
                 &format!("{outside},CSVに無い品の今の番号,1,500,300,10,{}", jan(102)),
             ],
         );
-        let kept_message = format!("商品コード {kept} は S-1「商品S-1」 の元JAN {OVERLAP_TAIL}");
+        let row_tail = "と重なっています。元の資料を確かめて直し、もう一度読み込んでください";
+        let kept_message = format!("JANコード {kept} は 5 行目の「商品コード」{row_tail}");
         let preview = preview_import(&conn, &csv).unwrap();
         assert!(preview.has_number_conflict);
         assert_eq!(
             import_error_messages(&preview),
             vec![
-                (5, kept_message.clone()),
+                (3, kept_message.clone()),
+                (
+                    5,
+                    format!("商品コード {kept} は 3 行目の「JANコード」{row_tail}")
+                ),
                 (
                     6,
                     format!("商品コード {outside} は T-1「商品T-1」 の元JAN {OVERLAP_TAIL}")
@@ -9099,7 +9140,7 @@ pub(crate) mod tests {
         ));
         assert!(
             text.starts_with(&format!(
-                "商品 {kept} の行（5 行目）: {kept_message}。取込みを止めました"
+                "商品 S-1 の行（3 行目）: {kept_message}。取込みを止めました"
             )),
             "{text}"
         );
@@ -9301,7 +9342,7 @@ pub(crate) mod tests {
         assert_eq!(
             errors[3].1,
             format!(
-                "JANコード {key} は {key}「商品{key}」 の商品コード と重なっています。{}",
+                "JANコード {key} は 4 行目の「商品コード」と重なっています。{}",
                 held(4, &format!("{key}「商品{key}」"))
             )
         );

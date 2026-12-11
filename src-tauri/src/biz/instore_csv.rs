@@ -271,16 +271,29 @@ pub(crate) fn prepare_instore_code_csv(
         occupied.entry(number.to_string()).or_default();
     }
     let mut jan_groups: HashMap<&str, i64> = HashMap::new();
+    // 発番の前に、使い直す予約も含めて元JAN ごとの最小の仲間を決める（行順に依存させない）。
+    for row in &needed {
+        let jan = field(row, COL_JAN);
+        if jan.is_empty() {
+            continue;
+        }
+        let key = field(row, COL_PRODUCT_CODE);
+        let reserved = instore_code_repo::find_reservation_by_product_code(&tx, key)?;
+        for group in checked.needed_groups[&row.line_no]
+            .into_iter()
+            .chain(reserved.map(|r| r.group_no))
+        {
+            let smallest = jan_groups.entry(jan).or_insert(group);
+            *smallest = (*smallest).min(group);
+        }
+    }
     for row in needed {
         let (key, jan) = (field(row, COL_PRODUCT_CODE), field(row, COL_JAN));
         // 行エラーの無い行なので、部門は読める
         let department_id = field(row, COL_DEPARTMENT)
             .parse::<i64>()
             .map_err(|_| import_error(format!("{} 行目の部門IDを読めません", row.line_no)))?;
-        let group_no = match jan_groups.get(jan) {
-            Some(group_no) => Some(*group_no),
-            None => checked.needed_groups[&row.line_no],
-        };
+        let group_no = jan_groups.get(jan).copied();
         // この不変キーに予約済みの番号があれば、発番はそれを返す
         let reservation = instore_code::issue(
             &tx,
@@ -291,7 +304,7 @@ pub(crate) fn prepare_instore_code_csv(
             &occupied,
         )?;
         if !jan.is_empty() {
-            jan_groups.insert(jan, reservation.group_no);
+            jan_groups.entry(jan).or_insert(reservation.group_no);
         }
         assigned.insert(row.line_no, reservation);
     }
@@ -458,6 +471,159 @@ mod tests {
     use std::fs;
 
     const HEADER: &str = "商品コード,商品名,部門ID,売価,原価,税率,JANコード";
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_blank_copy_after_commit_keeps_assigned_numbers() {
+        // REQ-104 / 30 §4.8: 原本の写しを確定した後に、直したCSVを準備すると、割当のある既存品の
+        // 店内コード欄は空の写しになる。その写しを上書きで取り込んでも、品の店内コードと採番表は変わらない。
+        // shortcut: 確定の前に直したCSVも準備していた場合も空の写しになる（v21 の表では見分けられない）。
+        // #350 の後の lane で直す（TD-1307）
+        let (dir, mut conn) = setup_test_db();
+        let j = jan(167);
+        let independent = instore(1, 7, 1);
+        let make = |name: &str| {
+            make_csv(
+                &format!("{HEADER},店内コード"),
+                &[
+                    &format!("N-1,{name},1,500,300,10,{j},"),
+                    &format!("N-2,第二色,1,500,300,10,{j},"),
+                    &format!("N-3,既に番号のある品,1,500,300,10,,{independent}"),
+                ],
+            )
+        };
+        let first = prepare_instore_code_csv(&mut conn, dir.path(), &make("訂正前"), "").unwrap();
+        let bytes = read_prepared_instore_csv(dir.path(), &first.file_name).unwrap();
+        let preview = preview_import(&conn, &bytes).unwrap();
+        commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+        let codes =
+            |conn: &DbConnection| ["N-1", "N-2", "N-3"].map(|code| stored(conn, code).instore_code);
+        let before = codes(&conn);
+        assert!(before.iter().all(Option::is_some), "{before:?}");
+        let state = allocation_state(&conn);
+
+        let corrected =
+            prepare_instore_code_csv(&mut conn, dir.path(), &make("訂正後"), "").unwrap();
+        let rows = copy_rows(dir.path(), &corrected.file_name);
+        assert_eq!(
+            (rows[0].3.as_str(), rows[1].3.as_str()),
+            ("", ""),
+            "{rows:?}"
+        );
+        let copy = read_prepared_instore_csv(dir.path(), &corrected.file_name).unwrap();
+        let preview = preview_import(&conn, &copy).unwrap();
+        assert!(preview.needs_number_lines.is_empty());
+        assert!(!preview.has_number_conflict);
+        // 3 品とも既存なので上書きの行になる
+        let rows: Vec<_> = preview
+            .duplicate_rows
+            .into_iter()
+            .map(|row| row.import_row)
+            .collect();
+        assert_eq!(rows.len(), 3);
+        let overwrite = ["N-1", "N-2", "N-3"].map(String::from).to_vec();
+        commit_import(&mut conn, rows, overwrite).unwrap();
+
+        assert_eq!(stored(&conn, "N-1").name, "訂正後");
+        assert_eq!(codes(&conn), before);
+        assert_eq!(allocation_state(&conn), state);
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_two_csv_lines_one_existing_jan() {
+        let (_dir, conn) = setup_test_db();
+        let j = jan(167);
+        seed_jan_product(&conn, "N-1", Some(&j), false);
+        let csv = make_csv(
+            HEADER,
+            &[
+                &format!("N-1,一品目,1,500,300,10,{j}"),
+                &format!("{j},二品目,1,500,300,10,{}", jan(168)),
+            ],
+        );
+        for extra_db_holder in [false, true] {
+            if extra_db_holder {
+                seed_jan_product(&conn, "N-OUT", Some(&j), false);
+            }
+            let preview = preview_import(&conn, &csv).unwrap();
+            let errors = import_error_messages(&preview);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.0 == 2 && e.1.contains("3 行目の「商品コード」")),
+                "{errors:?}"
+            );
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.0 == 3 && e.1.contains("2 行目の「JANコード」")),
+                "{errors:?}"
+            );
+        }
+    }
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_group_after_reusing_another_preparations_reservation() {
+        for reverse in [false, true] {
+            let (dir, mut conn) = setup_test_db();
+            let j = jan(167);
+            let code = instore(1, 3, 1);
+            let q = make_csv(
+                &format!("{HEADER},店内コード"),
+                &[&format!("Q,先登録,1,500,300,10,{j},{code}")],
+            );
+            let p = preview_import(&conn, &q).unwrap();
+            commit_import(&mut conn, p.valid_rows, vec![]).unwrap();
+            let initial = make_csv(
+                HEADER,
+                &[
+                    &format!("P,旧準備1,1,500,300,10,{}", jan(168)),
+                    &format!("R,旧準備2,1,500,300,10,{}", jan(168)),
+                ],
+            );
+            prepare_instore_code_csv(&mut conn, dir.path(), &initial, "").unwrap();
+            let existing = format!("Q,先登録,1,500,300,10,{j},{code}");
+            let reused = format!("P,訂正した品,1,500,300,10,{j},");
+            let new = format!(",新色,1,500,300,10,{j},");
+            let mut lines = [existing.as_str(), reused.as_str(), new.as_str()];
+            if reverse {
+                lines.reverse();
+            }
+            let csv = make_csv(&format!("{HEADER},店内コード"), &lines);
+            let output = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+            let rows = copy_rows(dir.path(), &output.file_name);
+            assert_eq!(
+                rows.iter().find(|row| row.1 == "新色").unwrap().3,
+                instore(1, 3, 2)
+            );
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_csv_prepare_req104_rejects_duplicate_column() {
+        let (dir, mut conn) = setup_test_db();
+        let csv = make_csv(&format!("{HEADER},売価"), &[",合成の品,1,1200,300,10,,500"]);
+        for error in [
+            prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap_err(),
+            preview_import(&conn, &csv).unwrap_err(),
+        ] {
+            let message = error.to_string();
+            assert!(
+                message.contains("売価")
+                    && message.contains("4 列目")
+                    && message.contains("8 列目"),
+                "{message}"
+            );
+        }
+        assert!(listed(dir.path()).is_empty());
+        assert_eq!(reservations(&conn), 0);
+        // 名前の空の列が 2 つあっても止めない（Excel が末尾に足す列）
+        let trailing = make_csv(&format!("{HEADER},,"), &[",合成の品,1,1200,300,10,,,"]);
+        assert!(preview_import(&conn, &trailing).is_ok());
+    }
+
     const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
     fn reservations(conn: &DbConnection) -> i64 {
