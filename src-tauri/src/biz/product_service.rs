@@ -2269,7 +2269,8 @@ pub(crate) fn check_import_numbers(
 pub(crate) struct RowNumberErrors {
     /// CSV に載らない既存品と同じ元JAN の仲間に入る行の文と、相手の行を名指すか
     color: Option<(String, bool)>,
-    /// 店内コードの文、次に商品コードか JANコードの最初の文
+    /// 店内コードの文、次に商品コード・JANコードの文。同じ行に CSV の相手・DB の品・PLU の枠の文を並べる。
+    /// 確定を拒むときは最初の行の先頭の文を使う。
     messages: Vec<ImportNumberError>,
     /// 要採番行なら、その元JAN の仲間の最小の番号
     pub needed: Option<Option<i64>>,
@@ -2307,8 +2308,9 @@ pub(crate) fn describe_number_findings(
     // 順位の先頭の文と、相手の行や品を特定する文を残す。
     enum Source<'a> {
         CsvPeer,
-        // この行の欄、相手の品、相手の欄。同じ品の店内コードと予約は同じ原因。
-        DbProduct(&'a str, &'a str, &'a str),
+        // この行の同じ欄で同じ品と重なるのは、相手の欄が違っても同じ原因。
+        DbProduct(&'a str, &'a str),
+        Slot(i64),
         Other,
     }
     type Candidate<'a> = (u8, Source<'a>, ImportNumberError);
@@ -2418,12 +2420,12 @@ pub(crate) fn describe_number_findings(
                         Source::CsvPeer
                     }
                     Opponent::Use(held) => match held {
-                        NumberUse::Key(key) => Source::DbProduct(column, key, COLUMN_KEY),
-                        NumberUse::Jan(key) => Source::DbProduct(column, key, COLUMN_JAN),
-                        NumberUse::Instore(key) | NumberUse::Reserved(key) => {
-                            Source::DbProduct(column, key, COLUMN_INSTORE)
-                        }
-                        _ => Source::Other,
+                        NumberUse::Key(key)
+                        | NumberUse::Jan(key)
+                        | NumberUse::Instore(key)
+                        | NumberUse::Reserved(key) => Source::DbProduct(column, key),
+                        NumberUse::Slot(memory_no) => Source::Slot(*memory_no),
+                        NumberUse::External => Source::Other,
                     },
                     _ => Source::Other,
                 };
@@ -2466,9 +2468,7 @@ pub(crate) fn describe_number_findings(
                     )),
                 };
                 let source = match refusal {
-                    CodeRefusal::Moved { holder } => {
-                        Source::DbProduct(COLUMN_INSTORE, holder, COLUMN_INSTORE)
-                    }
+                    CodeRefusal::Moved { holder } => Source::DbProduct(COLUMN_INSTORE, holder),
                     _ => Source::Other,
                 };
                 candidates
@@ -2521,14 +2521,16 @@ pub(crate) fn describe_number_findings(
             .chain(&others)
             .any(|(_, source, _)| matches!(source, Source::CsvPeer));
         let mut db_causes = std::collections::HashSet::new();
+        let mut slots = std::collections::HashSet::new();
         for mut candidates in [instore, others] {
             candidates.sort_by_key(|(rank, _, _)| *rank);
             for (index, (_, source, error)) in candidates.into_iter().enumerate() {
                 let keep = match source {
                     Source::CsvPeer => true,
-                    Source::DbProduct(column, key, held) => {
+                    Source::Slot(memory_no) => slots.insert(memory_no),
+                    Source::DbProduct(column, key) => {
                         (index == 0 || (has_csv_peer && !in_commit(key)))
-                            && db_causes.insert((column, key, held))
+                            && db_causes.insert((column, key))
                     }
                     Source::Other => index == 0,
                 };
@@ -8851,6 +8853,94 @@ pub(crate) mod tests {
                 )
             )]
         );
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_key_names_csv_peer_existing_jan_and_register_slot_once() {
+        let (_dir, conn) = setup_test_db();
+        let number = instore(1, 10, 1);
+        seed_jan_product(&conn, "OUT", Some(&number), false);
+        conn.execute(
+            "UPDATE plu_slots SET status='active', scanning_code=?1 WHERE memory_no=217",
+            [&number],
+        )
+        .unwrap();
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[
+                &format!("N-1,一品目,1,500,300,10,{number}"),
+                &format!("{number},二品目,1,500,300,10,{}", jan(112)),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        let row = preview.error_rows.iter().find(|r| r.line_no == 3).unwrap();
+        assert_eq!(row.errors.len(), 3, "{:?}", row.errors);
+        assert_eq!(
+            row.errors[0],
+            format!("商品コード {number} は OUT「商品OUT」 の元JAN {OVERLAP_TAIL}")
+        );
+        assert!(row.errors.contains(&register_slot_message(&number, 217)));
+        assert!(row
+            .errors
+            .iter()
+            .any(|m| m.contains("2 行目の「JANコード」")));
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_shared_instore_code_names_same_product_once_per_row() {
+        let (_dir, mut conn) = setup_test_db();
+        let product = create_product(&mut conn, default_create_request()).unwrap();
+        let number = product.instore_code.unwrap();
+        assert_eq!(product.product_code, number);
+        let csv = make_csv(
+            &format!("{IMPORT_HEADER},店内コード"),
+            &[
+                &format!("N-1,一品目,1,500,300,10,,{number}"),
+                &format!("N-2,二品目,1,500,300,10,,{number}"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        for (line, peer) in [(2, 3), (3, 2)] {
+            let row = preview
+                .error_rows
+                .iter()
+                .find(|r| r.line_no == line)
+                .unwrap();
+            assert_eq!(row.errors.len(), 2, "{:?}", row.errors);
+            assert!(row.errors[0].contains(&format!("{peer} 行目の「店内コード」")));
+            assert!(row.errors[1].contains(&format!("別の商品（{number}）に発行")));
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_shared_instore_code_names_held_jan_correction_after_peer() {
+        let (_dir, conn) = setup_test_db();
+        let number = instore(1, 10, 1);
+        seed_jan_product(&conn, "R-1", Some(&number), false);
+        let csv = make_csv(
+            &format!("{IMPORT_HEADER},店内コード"),
+            &[
+                &format!("R-1,元JANを直す品,1,高い,300,10,{},", jan(134)),
+                &format!("N-1,一品目,1,500,300,10,,{number}"),
+                &format!("N-2,二品目,1,500,300,10,,{number}"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        for (line, peer) in [(3, 4), (4, 3)] {
+            let row = preview
+                .error_rows
+                .iter()
+                .find(|r| r.line_no == line)
+                .unwrap();
+            assert_eq!(row.errors.len(), 2, "{:?}", row.errors);
+            assert!(row.errors[0].contains(&format!("{peer} 行目の「店内コード」")));
+            assert!(row.errors[1].contains("2 行目（R-1「商品R-1」）は行エラー"));
+            assert!(row.errors[1].contains("2 行目のエラーを直して"));
+        }
     }
 
     #[test]
