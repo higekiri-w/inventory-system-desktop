@@ -1997,7 +1997,7 @@ export type RestoreBackupResult = {
 	// 選んだ控えの作成日時（file 名から読めなければ file 名）
 	backup_created_at: string,
 	missing_products: RestoreMissingProduct[],
-	// この復元が元JAN を空にした品
+	// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
 	jan_cleared_products: RestoreJanClearedProduct[],
 };
 

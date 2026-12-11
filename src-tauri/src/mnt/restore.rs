@@ -452,7 +452,7 @@ pub struct RestoreBackupResult {
     /// 選んだ控えの作成日時（file 名から読めなければ file 名）
     pub backup_created_at: String,
     pub missing_products: Vec<RestoreMissingProduct>,
-    /// この復元が元JAN を空にした品
+    /// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
     pub jan_cleared_products: Vec<RestoreJanClearedProduct>,
 }
 
@@ -653,18 +653,28 @@ fn carry_instore_record(
     ))
 }
 
-/// 控えの DB に残っていた「元JAN を空にした品」の一覧（控えの時点でまだ直していない品は、戻した後も直す対象）。
+/// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
+/// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。68 §68.4）。
 /// key が無いときだけ空。ある値を読めない・解釈できないときは `Err`（手順 6a: 復元先の読み書きの失敗は巻き戻す。
 /// 空として保存すると、JAN を直す手掛かりが消える）
 fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
     let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
         return Ok(Vec::new());
     };
-    serde_json::from_str(&json).map_err(|error| {
+    let previous: Vec<RestoreJanClearedProduct> = serde_json::from_str(&json).map_err(|error| {
         DbError::QueryFailed(format!(
             "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
         ))
-    })
+    })?;
+    let mut open = Vec::new();
+    for entry in previous {
+        let jan_is_empty = db::product_repo::find_by_product_code(tx, &entry.product_code)?
+            .is_some_and(|found| found.product.jan_code.is_none());
+        if jan_is_empty {
+            open.push(entry);
+        }
+    }
+    Ok(open)
 }
 
 /// 71 §71.7 ステップ 6a（MNT-01-D13、D-176）: 復元した DB の PLU の記録の 1 組を、復元の前の DB のものにするか

@@ -2444,6 +2444,63 @@ pub(crate) mod tests {
         assert_eq!(stored(&conn, &key_a).jan_code, None);
     }
 
+    /// 一覧の画面が数える品（68 §68.4）: 保存した 2 つの一覧のうち、控えに無い品は商品が無い間、
+    /// 元JAN を空にした品は商品の元JAN が空の間
+    fn open_on_fix_list(conn: &DbConnection) -> usize {
+        let entries = |key: &str| -> Vec<serde_json::Value> {
+            serde_json::from_str(&setting(conn, key).unwrap()).unwrap()
+        };
+        let product = |entry: &serde_json::Value| {
+            product_repo::find_by_product_code(conn, entry["product_code"].as_str().unwrap())
+                .unwrap()
+        };
+        let missing = entries("restore_missing_products")
+            .iter()
+            .filter(|entry| product(entry).is_none())
+            .count();
+        let jan_cleared = entries("restore_jan_cleared_products")
+            .iter()
+            .filter(|entry| product(entry).is_some_and(|found| found.product.jan_code.is_none()))
+            .count();
+        missing + jan_cleared
+    }
+
+    #[test]
+    fn test_restore_assignment_req907_backup_taken_after_jan_fix_counts_same_on_home_and_list() {
+        // REQ-907 / 68 §68.4（ホームと一覧は同じ品を数える）、71 §71.7 ステップ 6a の 6: 一覧から JAN を入れ直した後に
+        // 取った新しい控えには、直し終わった A が一覧に残っている。その控えを戻しても、A の元JAN は入ったままで、
+        // 復元の結果（ホームの件数）は A を数えず、一覧の画面が数える品と同じ
+        let StaleJan {
+            dir,
+            conn,
+            backup,
+            key_a,
+            ..
+        } = stale_jan_backup(false);
+        let (mut conn, first) = restore_with_result(conn, &dir, &backup);
+        let home = |result: &RestoreBackupResult| {
+            result.missing_products.len() + result.jan_cleared_products.len()
+        };
+        // 直す前: 欠落した色と A の 2 件を、ホームと一覧が同じに数える
+        assert_eq!((home(&first), open_on_fix_list(&conn)), (2, 2));
+
+        overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
+        let fixed_backup = backup_of(&conn, &dir, "fixed");
+        let (conn, result) = restore_with_result(conn, &dir, &fixed_backup);
+
+        assert_eq!(stored(&conn, &key_a).jan_code, Some(jan(3)));
+        assert!(
+            result.jan_cleared_products.is_empty(),
+            "{:?}",
+            result.jan_cleared_products
+        );
+        assert_eq!(
+            setting(&conn, "restore_jan_cleared_products").as_deref(),
+            Some("[]")
+        );
+        assert_eq!((home(&result), open_on_fix_list(&conn)), (1, 1));
+    }
+
     #[test]
     fn test_restore_assignment_req907_req402_jan_cleared_product_is_excluded_from_plu_export_with_reason(
     ) {
