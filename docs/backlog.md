@@ -179,6 +179,8 @@
 
 #### 見た目・UX
 
+- **商品 CSV の取込みエラーを状況と直し方に分けて表示する**。現在は「インポートに失敗しました」の下に `BizError::ImportError` の文をそのまま 1 本出している。実需を見て起票する（出所は 2026-12-12 の owner の決定〈repo 外の回答台帳 TD-1311〉と PR #350 の closure round 3）。
+
 - **「フォーマット異常」badge の危険の塗り**（色と強調 lane の除外、decision-log D-094）: `ff05436f` の時点で `src/features/csv-import/lib/formatErrorRow.ts:22` が `variant: "destructive"`（危険の塗り）の badge を返す（`ErrorRowsTable.tsx` が描く）。00 は危険の塗りを dialog の実行ボタンだけに限るため、②分類か①状態（destructive tone の outline + icon）かを design で決めて移す
 - **一括価格改定の「入力中」を現在行の 3 点へ足すか**（色と強調 lane の除外、D-094）: `07302b5e` の時点で `src/features/products/components/PriceRevisionTable.tsx:104` は現在行を outline badge 1 点で示す。DSR-22 の 3 点（進行中のバー + 地 + 文言）へ足すかを design で決める
 - **入力欄のエラー時の focus**（色と強調 lane で見つけた既存の状態）: `aria-invalid` の入力欄は枠が赤のまま ring が `ring-destructive/20`（合成後 1.41:1）で、focus の目印が DSR-22 の 3:1 に届かない。枠の無い部品の不透明な ring（D-094）と同じ扱いにするかを決める
