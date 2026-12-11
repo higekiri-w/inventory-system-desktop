@@ -1151,8 +1151,8 @@ mod instore_code {
         ProductCreateRequest, ProductReregisterTarget,
     };
     use crate::biz::BizError;
-    use crate::db::test_support::setup_test_db;
     use crate::db::product_repo::{ProductStockUnit, ProductTaxRate};
+    use crate::db::test_support::setup_test_db;
     use crate::db::DbConnection;
     use crate::mnt::backup::{
         RestoreMissingProduct, RestorePreviousProduct, RestorePreviousStockRange,
@@ -1907,10 +1907,8 @@ mod instore_code {
 
         // 試行 1 の続き → 試行 2: 前の行と先頭の項目を外してから戻し直すと 7 件（JAN を入れ直す品 1、準備だけの予約 3、
         // 予約ありの品 3。登録した品が新しいキーの予約ありで出て、外した前の番号の項目は出ない）。先頭の項目も再び出る
-        let listed: Vec<RestoreMissingProduct> = serde_json::from_str(
-            &setting(&restored, "restore_missing_products").unwrap(),
-        )
-        .unwrap();
+        let listed: Vec<RestoreMissingProduct> =
+            serde_json::from_str(&setting(&restored, "restore_missing_products").unwrap()).unwrap();
         keep(&restored, without_old_row(&listed).iter().collect());
         set(&restored, SALES_REIMPORT_SINCE_KEY, "");
         let (mut restored, seventh) = restore(restored, &db_path);

@@ -1686,7 +1686,7 @@ pub(crate) mod tests {
     fn rows_without_one_field(row: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
         fn paths(value: &serde_json::Value, prefix: &[String], out: &mut Vec<Vec<String>>) {
             for (key, child) in value.as_object().into_iter().flatten() {
-                let path = [prefix, &[key.clone()]].concat();
+                let path = [prefix, std::slice::from_ref(key)].concat();
                 out.push(path.clone());
                 paths(child, &path, out);
             }
@@ -2905,7 +2905,10 @@ pub(crate) mod tests {
             row(&cloth, cloth_previous),
             row(&discontinued, discontinued_previous),
             row(&recheck, recheck_previous),
-            row(&(prepared_only.clone(), prepared_only), serde_json::Value::Null),
+            row(
+                &(prepared_only.clone(), prepared_only),
+                serde_json::Value::Null
+            ),
         ]);
         let with_color = |color_previous: serde_json::Value| {
             let mut rows = vec![row(&color, color_previous)];
@@ -2928,7 +2931,10 @@ pub(crate) mod tests {
 
         // 戻し直し（復元の前の products にはもう無い品）: 前回の一覧の 1 組を保つ
         let (mut conn, again) = restore_with_result(conn, &dir, &backup);
-        assert_eq!(serde_json::to_value(&again.missing_products).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(&again.missing_products).unwrap(),
+            expected
+        );
 
         // 値を変えて登録し直した品は、戻し直すと今の商品の 1 組だけになる（前回の取引先・品番・売価と混ざらない）
         create_product(
@@ -2952,7 +2958,10 @@ pub(crate) mod tests {
         reregistered_previous["selling_price"] = 999.into();
         reregistered_previous["stock_quantity"] = 2.into();
         let expected = with_color(reregistered_previous);
-        assert_eq!(serde_json::to_value(&third.missing_products).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(&third.missing_products).unwrap(),
+            expected
+        );
         assert_eq!(missing_json(&conn), expected);
     }
 
@@ -2992,7 +3001,12 @@ pub(crate) mod tests {
         const NONE: u8 = 2;
         let cases = [
             ("どちらも読める", false, None, PRODUCT),
-            ("前回の一覧の値を読めない（BLOB）", false, Some("X'5B5D'"), PRODUCT),
+            (
+                "前回の一覧の値を読めない（BLOB）",
+                false,
+                Some("X'5B5D'"),
+                PRODUCT,
+            ),
             ("前回の一覧が JSON でない", false, Some("'{'"), PRODUCT),
             (
                 "前回の一覧の行の形が違う",
@@ -3013,8 +3027,11 @@ pub(crate) mod tests {
             set_previous_list(&conn, broken_list.unwrap_or(&valid_list));
             if break_product {
                 // 合成の破損（採番表は読める）
-                conn.execute("UPDATE products SET name = X'41' WHERE product_code = ?1", [&key])
-                    .unwrap();
+                conn.execute(
+                    "UPDATE products SET name = X'41' WHERE product_code = ?1",
+                    [&key],
+                )
+                .unwrap();
             }
 
             let (conn, result) = restore_with_result(conn, &dir, &backup);
@@ -3194,8 +3211,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_restore_missing_req907_product_copy_with_stock_outside_range_keeps_pair_without_its_set()
-    {
+    fn test_restore_missing_req907_product_copy_with_stock_outside_range_keeps_pair_without_its_set(
+    ) {
         // REQ-907 / 43 §43.9（行の形の決まり: `low <= stock_quantity <= high`）、71 §71.7 ステップ 2a・6a の 6
         // （発注 1541 の Finding C4、発注 1544 の Finding K1）: 要再確認の写しの在庫数が範囲の外の品（products の CHECK が
         // 守るのは low ≤ high だけ）は、合わない 1 組を一覧に書かず、読めた商品キーと店内コードの組は残す。予約の無い品でも
@@ -3287,7 +3304,10 @@ pub(crate) mod tests {
 
         // 控えの DB に残っていた値（別の日時・空文字）は読まずに置き換える。file 名が規約に合わない控えは file 名が入る
         let mut conn = conn;
-        for (name, stale) in [("renamed-1.db", "2001-01-01 00:00:00"), ("renamed-2.db", "")] {
+        for (name, stale) in [
+            ("renamed-1.db", "2001-01-01 00:00:00"),
+            ("renamed-2.db", ""),
+        ] {
             let renamed = dir.path().join(name);
             std::fs::copy(&backup, &renamed).unwrap();
             system_repo::upsert_setting(&rusqlite::Connection::open(&renamed).unwrap(), KEY, stale)
