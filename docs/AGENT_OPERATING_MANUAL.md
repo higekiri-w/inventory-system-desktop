@@ -4,9 +4,7 @@
 
 ## 1. 入口
 
-セッション開始の条件付き参照ルートは [AGENTS.md](../AGENTS.md) `Session Start`。本書は役割・可用性・発注方法を判断する場合に関係する節を読み、入口のルートを複製しない。完了は git log、lane の現在地は helper の status から読む（D-145 (1)）。
-
-`$inventory-workflow-start`（[Skill doc](../.agents/skills/inventory-workflow-start/SKILL.md)）が start / resume 共通の入口。resume 時は名指しの PR の helper の status と、active な packet の `Plan Commit`（`pending` なら計画の review の前後、SHA なら実装の後）から次の一手を選ぶ。
+[Session Start](../AGENTS.md#session-start) から [inventory-workflow-start](../.agents/skills/inventory-workflow-start/SKILL.md) を使う。本書は役割・可用性・発注方法の該当節を参照する。
 
 ## 2. 役割定義（model-neutral）
 
