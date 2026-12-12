@@ -144,7 +144,7 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 - 新規と上書き候補の各行に、取り込んだ場合の販売番号（先頭0を含む全桁、番号なしは「なし」）、レジ登録対象、在庫連動を表示する。新規は店内コード、なければ元JANを販売番号とし、レジ登録対象・在庫連動は検証後の明示値を優先する。省略時はそれぞれ BIZ-01-D2（全桁0は対象外）、連動あり。上書き候補は30 §4.8 の `after_sales_number`・`after_plu_target`・`after_pos_stock_sync` を使う（TD-1386）。表示用の値で空欄を埋めず、上書きを選んだ行だけ元の `import_row` を確定に渡す。訂正後は再preview。
 - エラー行は行番号 + エラーメッセージを日本語で表示する。色だけで示さない。一覧と案内はUI-01c-D18に従う。
 - 重複行は行番号 + 商品コード + 商品名 + `スキップ / 上書き` の二択で示す。既定はスキップ。
-- 取込ボタンの label は、上書き選択がある場合 `選択した内容で取り込む`、新規のみの場合 `取り込む` とする。
+- 取込ボタンは UI-01c-D19 の案内と同じ「インポート実行」。上書きを選んだ場合は確認で「上書きして実行」を押すまで確定しない。
 - `committing` 中は取込ボタン、ファイル選択、上書き切替を disabled にする。戻る / reset は commit 完了後に出す。
 - `result` では `created_count`, `updated_count`, `skipped_count` を数値で示し、`商品と在庫へ戻る` と `別のCSVを取り込む` を出す（UI-01c-D11。今の build は `商品一覧を確認`）。
 - 「復元の後に直す品」の一覧から移ったときの案内と、`result` の「復元の後に直す品の一覧へ戻る」は UI-01c-D19。
@@ -156,7 +156,7 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 - ファイル空: CMD validation error を Alert に表示し、ファイル選択へ戻れる。
 - 文字コード判別不能 / 必須列不足: file-level error として Alert に表示し、別ファイルを選べる。
 - 行エラー: preview 内で取り込まれない行として表示する（全件。UI-01c-D18）。新規または上書き選択が1行以上あり、UI-01c-D8の停止理由がないときだけ確定できる。直した CSV は「ファイルを選び直す」でその場で読み込み直せる。
-- UI-01c-D8の停止理由がなく、取り込む対象が0件の場合: commit button は disabled。理由を「取り込める行がありません」と表示する。
+- UI-01c-D8の停止理由がなく、取り込む対象が0件の場合: commit button は disabled。理由を「登録できる行がありません」と表示する。
 - commit internal error: preview state を保持し、再度 commit できる状態へ戻す。ファイル再選択を強制しない。
 - 上書き確認 cancel: preview state と overwrite selection を保持する。
 

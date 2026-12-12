@@ -7,20 +7,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { parseRestoreMissingProducts } from "@/features/backup-restore/RestoreMissingProducts";
-import { commands, type Department, type Supplier } from "@/lib/bindings";
+import { commands } from "@/lib/bindings";
 import { unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
 import { formatCostInput, formatQuantityInput } from "@/lib/unit-quantity";
 import { createProductFormDefaults, type ProductFormValues } from "../lib/product-form-request";
+import type { UseProductFormOptionsResult } from "./useProductFormOptions";
 
 export function useRestoredPrevious(
   reregister: { productCode: string; instoreCode: string } | undefined,
-  options: {
-    departments: Department[];
-    suppliers: Supplier[];
-    /** 部門・取引先の候補の取得が済むまで（成功か失敗か）待つ */
-    isLoading: boolean;
-  },
+  options: UseProductFormOptionsResult,
   /** 復元の前の値を、読込み値として form に入れる（1 回だけ呼ぶ） */
   apply: (values: ProductFormValues) => void,
 ) {
@@ -50,12 +46,15 @@ export function useRestoredPrevious(
   // 前の名前が今の候補に無い部門と、利用者がまだ選んでいない取引先
   const [missingDepartmentName, setMissingDepartmentName] = useState<string | null>(null);
   const [supplierPending, setSupplierPending] = useState(false);
-  const { departments, suppliers, isLoading } = options;
+  const { departments, departmentsQuery, suppliersQuery } = options;
+  // 再取得が終わるまで待ち、失敗時に残る古い同名の取引先を選ばない。
+  const isLoading = departmentsQuery.isLoading || suppliersQuery.isFetching;
+  const suppliers = suppliersQuery.isSuccess ? options.suppliers : undefined;
   useEffect(() => {
     if (previous === null || applied || isLoading) return;
     // 名前で今の候補を引く（ID は戻したデータで別の物を指しうる）。無ければ未選択で開く（別の値に寄せない。D-127）
     const department = departments.find((candidate) => candidate.name === previous.department_name);
-    const supplier = suppliers.find((candidate) => candidate.name === previous.supplier_name);
+    const supplier = suppliers?.find((candidate) => candidate.name === previous.supplier_name);
     apply({
       ...createProductFormDefaults,
       janCode: previous.jan_code ?? "",

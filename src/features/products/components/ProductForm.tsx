@@ -49,6 +49,7 @@ export interface ProductFormProps {
   errors: Partial<Record<keyof ProductFormValues, string>>;
   saveError: string | null;
   supplierWarning: string | null;
+  /** 修正は現在の商品キー、再登録は予約の商品キー。通常の新規だけ未決定。 */
   productCodeLabel?: string;
   productName?: string;
   isDiscontinued?: boolean;
@@ -92,6 +93,15 @@ function FieldError({ message }: { message: string | undefined }) {
   );
 }
 
+/** 51 §7.5 Create 2・2a: 自動決定と発行の案内は予約のない通常の新規だけ。 */
+function productCodeDisplay(mode: ProductFormProps["mode"], code: string | undefined, jan: string) {
+  const automatic = mode === "create" && code === undefined;
+  return {
+    value: automatic ? "保存時に自動決定" : (code ?? ""),
+    showIssueHint: automatic && jan.trim() === "",
+  };
+}
+
 export function ProductForm({
   mode,
   values,
@@ -126,6 +136,10 @@ export function ProductForm({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [supplierOptions, setSupplierOptions] = useState(suppliers);
   const [supplierPickerOpen, setSupplierPickerOpen] = useState(false);
+  const productCode = productCodeDisplay(mode, productCodeLabel, values.janCode);
+  const isReregister = mode === "create" && productCodeLabel !== undefined;
+  // 選択欄は pointerdown で開くため、fieldset に加えて Select 自体も止める。
+  const locked = isReregister && isSaving;
 
   useEffect(() => {
     setSupplierOptions((current) => {
@@ -151,7 +165,7 @@ export function ProductForm({
   };
 
   // 未選択（undefined）と「取引先なし」（null）を分ける
-  const selectedSupplier = supplierUnselected ? undefined : (values.supplierId ?? null);
+  const selectedSupplier = supplierUnselected ? undefined : values.supplierId;
   // 長さの単位の価格は 1 m あたり（UI-01b-D22）
   const perMeter = isLengthUnit(values.stockUnit) ? "、1 m あたり" : "";
 
@@ -164,12 +178,12 @@ export function ProductForm({
     }
   };
 
-  return (
+  const form = (
     <form
       className="space-y-8"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        if (!isSaving && !saveDisabled) onSubmit();
       }}
     >
       {saveError !== null ? (
@@ -206,12 +220,7 @@ export function ProductForm({
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="product-code">商品コード</Label>
-            <Input
-              id="product-code"
-              className="bg-muted"
-              value={mode === "create" ? "保存時に自動決定" : (productCodeLabel ?? "")}
-              readOnly
-            />
+            <Input id="product-code" className="bg-muted" value={productCode.value} readOnly />
           </div>
           <div className="space-y-1">
             <Label htmlFor="jan-code">JANコード</Label>
@@ -250,7 +259,7 @@ export function ProductForm({
                 }));
               }}
             />
-            {mode === "create" && values.janCode.trim() === "" ? (
+            {productCode.showIssueHint ? (
               <p className="text-sm text-muted-foreground">
                 JANコードの無い商品は、保存時に店内コードを発行します。
               </p>
@@ -316,6 +325,7 @@ export function ProductForm({
           <div className="space-y-1">
             <Label htmlFor="department-id">部門（必須）</Label>
             <Select
+              disabled={locked}
               value={values.departmentId === null ? "" : String(values.departmentId)}
               onValueChange={(value) => {
                 update("departmentId", Number(value));
@@ -427,6 +437,7 @@ export function ProductForm({
           <div className="space-y-1">
             <Label htmlFor="tax-rate">税率</Label>
             <Select
+              disabled={locked}
               value={values.taxRate}
               onValueChange={(value) => {
                 update("taxRate", value as ProductTaxRate);
@@ -481,7 +492,7 @@ export function ProductForm({
           stockUnit={values.stockUnit}
           posStockSync={values.posStockSync}
           posSyncTouched={posSyncTouched}
-          readOnly={mode === "edit" && isLengthUnit(values.stockUnit)}
+          readOnly={locked || (mode === "edit" && isLengthUnit(values.stockUnit))}
           onStockUnitChange={(stockUnit) => {
             update("stockUnit", stockUnit);
           }}
@@ -525,6 +536,7 @@ export function ProductForm({
       />
     </form>
   );
+  return isReregister ? <fieldset disabled={isSaving}>{form}</fieldset> : form;
 }
 
 /** 原価の「袋の値段から出す」の補助（UI-01b-D24）。2 つの欄の値は保存せず、閉じると捨てる */

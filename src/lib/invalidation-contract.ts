@@ -15,7 +15,7 @@ export const invalidationContract = {
     queryKeys.stocktake.itemsRoot(),
     queryKeys.inventoryRecords.stocktakeDetailRoot(),
   ],
-  // C23（D-141）: 同じ JAN の群に加える登録は外した商品を求め直す（外した商品の商品コードを画面は持たない）
+  // C23（D-188）: 色の追加で既存品にも店内コードを割り当てるため、商品群を再取得する。
   productCreateSharedJan: () => [
     queryKeys.productList.root(),
     queryKeys.lowStock(false),

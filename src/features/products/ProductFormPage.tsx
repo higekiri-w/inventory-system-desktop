@@ -115,7 +115,8 @@ export function ProductFormPage({
 }: ProductFormPageProps) {
   const queryClient = useQueryClient();
   const safeReturnTo = sanitizeProductListReturnTo(returnTo);
-  const { departmentsQuery, suppliersQuery, departments, suppliers } = useProductFormOptions();
+  const options = useProductFormOptions();
+  const { departmentsQuery, suppliersQuery, departments, suppliers } = options;
   const [values, setValues] = useState<ProductFormValues>(createProductFormDefaults);
   const [savedValues, setSavedValues] = useState<ProductFormValues>(createProductFormDefaults);
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof ProductFormValues, string>>>(
@@ -153,15 +154,7 @@ export function ProductFormPage({
     // 復元した「POS販売で在庫を減らす」は利用者が選んだ値として扱う（数量単位の変更の提案で書き換えない）
     setPosSyncTouched(true);
   }, []);
-  const restored = useRestoredPrevious(
-    reregister,
-    {
-      departments,
-      suppliers,
-      isLoading: departmentsQuery.isLoading || suppliersQuery.isLoading,
-    },
-    applyRestored,
-  );
+  const restored = useRestoredPrevious(reregister, options, applyRestored);
   const { previous } = restored;
 
   const productQuery = useQuery({
@@ -468,7 +461,7 @@ export function ProductFormPage({
                 ? "復元の前の内容を入れてあります。違うところは直してから保存してください。"
                 : "この品は、復元の前の内容が残っていません。商品名などを入れてください。"}
             </p>
-            <fieldset className="space-y-2">
+            <fieldset className="space-y-2" disabled={createMutation.isPending}>
               <legend className="font-medium">
                 レジへの登録（どちらかを選んでください。選ぶまで保存できません）
               </legend>
@@ -508,7 +501,9 @@ export function ProductFormPage({
         errors={formErrors}
         saveError={saveError}
         supplierWarning={supplierWarning}
-        productCodeLabel={currentProduct?.product_code}
+        productCodeLabel={
+          reregister === undefined ? currentProduct?.product_code : reregister.productCode
+        }
         productName={currentProduct?.name}
         isDiscontinued={currentProduct?.is_discontinued ?? false}
         stockRecheck={currentProduct?.stock_recheck ?? false}

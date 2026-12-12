@@ -515,7 +515,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(screen.queryByText(/53 行目の番号/)).toBeNull();
     expect(screen.queryByLabelText(numbersLabel)).toBeNull();
     expect(screen.queryByText("インポート実行")).toBeNull();
-    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     reselect(ORIGINAL);
     expect(await screen.findByRole("button", { name: "インポート実行" })).toBeEnabled();
     reselect("B");
@@ -626,6 +626,23 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       expect(mockCommitImport).toHaveBeenLastCalledWith(rows, [duplicateRow.product_code], value);
     },
   );
+
+  it("REQ-104 / UI-01c-D8: 列の案内から要採番だけのCSVを選んでも、上書きや行エラーの修正を求めない", async () => {
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ valid_rows: [], duplicate_rows: [], needs_number_lines: [2] }),
+    });
+    renderWithClient(<ProductImportPage />);
+    await user.click(screen.getByText("商品CSVの列名を確認する"));
+    expect(
+      screen.getByText(/必須の列は、商品コード・商品名・部門ID・売価・原価・税率/),
+    ).toBeVisible();
+    expect(screen.getByText(/任意の列は、.*JANコード・店内コード/)).toBeVisible();
+    uploadCsv();
+    expect(await screen.findByText("店内コードが要る行があります")).toBeVisible();
+    expect(screen.queryByText("登録できる行がありません")).not.toBeInTheDocument();
+  });
 
   it("REQ-104 csv_prepare: 要採番の行があれば確定を止め、準備すると写しを読取り専用で示して書き出せる", async () => {
     const user = userEvent.setup();

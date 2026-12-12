@@ -105,11 +105,13 @@ export function ProductImportPreview({
         ) : null}
       </div>
 
-      {targetCount === 0 && !readOnly ? (
+      {targetCount === 0 && !readOnly && blockedReason === null ? (
         <Alert variant="destructive">
           <AlertTitle>登録できる行がありません</AlertTitle>
           <AlertDescription>
-            エラー行を修正するか、重複行を上書き対象に選んでから再度実行してください。
+            {preview.duplicate_rows.length > 0
+              ? "更新する行を選んでください。"
+              : "エラー行の内容を確かめ、CSVを直してファイルを選び直してください。"}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -131,17 +133,19 @@ export function ProductImportPreview({
             <CardTitle>既存商品との重複</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <Alert>
-              <FileWarning className="size-4" aria-hidden="true" />
-              <AlertTitle>初期状態では重複行をスキップします</AlertTitle>
-              <AlertDescription>
-                表は上書きした場合の内容です。更新する行だけ選択してください。選択していない重複行は登録しません。
-              </AlertDescription>
-            </Alert>
+            {!readOnly ? (
+              <Alert>
+                <FileWarning className="size-4" aria-hidden="true" />
+                <AlertTitle>初期状態では重複行をスキップします</AlertTitle>
+                <AlertDescription>
+                  表は上書きした場合の内容です。更新する行だけ選択してください。選択していない重複行は登録しません。
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-24">上書き</TableHead>
+                  {!readOnly ? <TableHead className="w-24">上書き</TableHead> : null}
                   <TableHead>行</TableHead>
                   <TableHead>商品コード</TableHead>
                   <TableHead>商品名</TableHead>
@@ -154,17 +158,19 @@ export function ProductImportPreview({
                   const productCode = row.import_row.product_code;
                   return (
                     <TableRow key={`${String(row.line_no)}-${productCode}`}>
-                      <TableCell>
-                        <Checkbox
-                          aria-label={`${productCode} を上書き`}
-                          checked={overwriteCodes.includes(productCode)}
-                          disabled={isCommitting || isPreparing || readOnly}
-                          onCheckedChange={(checked) => {
-                            setConfirmOpen(false);
-                            onToggleOverwrite(productCode, checked === true);
-                          }}
-                        />
-                      </TableCell>
+                      {!readOnly ? (
+                        <TableCell>
+                          <Checkbox
+                            aria-label={`${productCode} を上書き`}
+                            checked={overwriteCodes.includes(productCode)}
+                            disabled={isCommitting || isPreparing}
+                            onCheckedChange={(checked) => {
+                              setConfirmOpen(false);
+                              onToggleOverwrite(productCode, checked === true);
+                            }}
+                          />
+                        </TableCell>
+                      ) : null}
                       <TableCell>{row.line_no}</TableCell>
                       <TableCell className="font-mono">{productCode}</TableCell>
                       <TableCell>{row.import_row.name}</TableCell>

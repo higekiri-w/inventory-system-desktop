@@ -1,7 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   commands,
@@ -10,6 +9,7 @@ import {
   type RestoreMissingProduct,
   type RestorePreviousProduct,
 } from "@/lib/bindings";
+import { queryKeys } from "@/lib/query-keys";
 import {
   previousSchema,
   validPreviousStockRange,
@@ -148,28 +148,27 @@ function Harness({
   initial: AppSetting[];
   onSavingChange?: (saving: boolean) => void;
 }) {
-  const [settings, setSettings] = useState(initial);
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.backupRestore.settings(),
+    initialData: initial,
+    enabled: false,
+    queryFn: ({ client, queryKey }) => {
+      if (reloadFailures > 0) {
+        reloadFailures -= 1;
+        throw new Error("設定を読めません");
+      }
+      // 保存した key だけを置き換える（もう 1 つの一覧は変わらない）
+      const previous = client.getQueryData<AppSetting[]>(queryKey) ?? initial;
+      const saved = mockUpdateSetting.mock.lastCall?.[0];
+      if (!saved) return previous;
+      return [...previous.filter((setting) => setting.key !== saved.key), saved as AppSetting];
+    },
+  });
   return (
     <RestoreMissingProducts
-      settings={settings}
+      settingsQuery={settingsQuery}
       locked={false}
       onSavingChange={onSavingChange}
-      onSaved={() => {
-        if (reloadFailures > 0) {
-          reloadFailures -= 1;
-          return Promise.resolve({ isError: true });
-        }
-        const calls = mockUpdateSetting.mock.calls;
-        const saved = calls.length > 0 ? calls[calls.length - 1][0] : undefined;
-        // 保存した key だけを置き換える（もう 1 つの一覧は変わらない）
-        if (saved !== undefined) {
-          setSettings((previous) => [
-            ...previous.filter((setting) => setting.key !== saved.key),
-            saved as AppSetting,
-          ]);
-        }
-        return Promise.resolve({ isError: false });
-      }}
     />
   );
 }

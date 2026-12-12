@@ -66,6 +66,16 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
         </section>
       ) : null}
 
+      {state.status === "idle" ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium">商品CSVの列名を確認する</summary>
+          <p className="mt-2">必須の列は、商品コード・商品名・部門ID・売価・原価・税率です。</p>
+          <p>
+            任意の列は、在庫単位・初期在庫・JANコード・店内コード・メーカー品番・取引先ID・POS在庫連動・PLU対象です。
+          </p>
+        </details>
+      ) : null}
+
       {state.status === "idle" || state.status === "previewing" ? (
         <div onDropCapture={flow.startRead} onClickCapture={flow.startRead}>
           <ProductImportDropzone onFileSelect={flow.selectFile} disabled={flow.isOpeningCopy} />

@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands, type RestoreMissingProduct, type RestorePreviousProduct } from "@/lib/bindings";
+import { queryKeys } from "@/lib/query-keys";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { toast } from "sonner";
 import {
@@ -61,10 +62,12 @@ const mockCreateProduct = vi.mocked(commands.createProduct);
 const mockUpdateProduct = vi.mocked(commands.updateProduct);
 const mockToggleDiscontinue = vi.mocked(commands.toggleDiscontinue);
 
-function renderWithClient(ui: ReactNode) {
-  const qc = new QueryClient({
+function renderWithClient(
+  ui: ReactNode,
+  qc = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
-  });
+  }),
+) {
   return {
     queryClient: qc,
     ...render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>),
@@ -119,6 +122,7 @@ describe("ProductFormPage (UI-01b)", () => {
     renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
 
     await user.type(await screen.findByLabelText(/^商品名/), "テスト商品");
+    expect(screen.getByLabelText("商品コード")).toHaveValue("保存時に自動決定");
     expect(
       screen.getByText("JANコードの無い商品は、保存時に店内コードを発行します。"),
     ).toBeInTheDocument();
@@ -187,7 +191,7 @@ describe("ProductFormPage (UI-01b)", () => {
     const onNavigateToList = vi.fn();
     const onNavigateToMissingList = vi.fn();
 
-    const renderReregister = () =>
+    const renderReregister = (queryClient?: QueryClient) =>
       renderWithClient(
         <ProductFormPage
           mode="create"
@@ -195,6 +199,7 @@ describe("ProductFormPage (UI-01b)", () => {
           onNavigateToList={onNavigateToList}
           onNavigateToMissingList={onNavigateToMissingList}
         />,
+        queryClient,
       );
     const chooseRadio = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => {
       await user.click(screen.getByRole("radio", { name }));
@@ -230,6 +235,150 @@ describe("ProductFormPage (UI-01b)", () => {
           warnings: [],
         },
       });
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: 期限切れの同名の取引先は再取得に失敗しても代わりに送らない", async () => {
+      const user = userEvent.setup();
+      const client = new QueryClient();
+      client.setQueryData(
+        queryKeys.productForm.suppliers(),
+        [makeMockSupplier({ id: 77, name: "合成の取引先" })],
+        { updatedAt: 1 },
+      );
+      let fail!: (error: Error) => void;
+      mockListSuppliers.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      );
+      renderReregister(client);
+      await waitFor(() => {
+        expect(client.getQueryState(queryKeys.productForm.restoreMissingList())?.status).toBe(
+          "success",
+        );
+        expect(client.getQueryState(queryKeys.productList.departments())?.status).toBe("success");
+      });
+      expect(mockListSuppliers).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("button", { name: "登録する" })).not.toBeInTheDocument();
+      fail(new Error("取引先取得失敗"));
+      await screen.findByText("取引先候補を取得できませんでした");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      expect(screen.getByText(SUPPLIER_REQUIRED)).toBeInTheDocument();
+      expect(screen.getByLabelText("取引先")).toHaveTextContent("選択してください");
+      expect(
+        screen.queryByText("取引先を指定しない登録・保存は続行できます。"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D8: 前の取引先がない品は候補の取得に失敗しても未指定で再登録できる", async () => {
+      const user = userEvent.setup();
+      mockGetSettings.mockResolvedValue(settingsOf([rowOf({ ...PREVIOUS, supplier_name: null })]));
+      mockListSuppliers.mockRejectedValueOnce(new Error("取引先取得失敗"));
+      renderReregister();
+      await screen.findByText("取引先を指定しない登録・保存は続行できます。");
+      expect(screen.getByLabelText("取引先")).toHaveTextContent("取引先なし");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      await waitFor(() => {
+        expect(onNavigateToMissingList).toHaveBeenCalledOnce();
+      });
+      expect(mockCreateProduct.mock.calls[0][0].supplier_id).toBeNull();
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: 送信中にレジの選択も商品も変えられず、送った内容で一覧に戻る", async () => {
+      const user = userEvent.setup();
+      let finish!: (value: Awaited<ReturnType<typeof commands.createProduct>>) => void;
+      mockCreateProduct.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      renderReregister();
+      const name = await screen.findByLabelText(/^商品名/);
+      await user.type(name, "A");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "登録する" })).toBeDisabled();
+      });
+      expect(mockCreateProduct.mock.calls[0][0]).toMatchObject({
+        plu_target: false,
+        name: "毛糸 赤A",
+      });
+      expect(unsavedDirty[unsavedDirty.length - 1]).toBe(true);
+      await chooseRadio(user, TO_REGISTER);
+      await user.type(name, "青");
+      expect(screen.getByRole("radio", { name: APP_ONLY })).toBeChecked();
+      expect(name).toHaveValue("毛糸 赤A");
+      for (const select of screen.getAllByRole("combobox")) {
+        expect(select).toBeDisabled();
+        await user.click(select);
+        expect(select).toHaveAttribute("aria-expanded", "false");
+      }
+      for (const field of [
+        ...screen.getAllByRole("radio"),
+        ...screen.getAllByRole("checkbox"),
+        ...screen.getAllByRole("textbox"),
+        screen.getByLabelText("取引先"),
+        screen.getByRole("button", { name: "袋の値段から出す" }),
+      ]) {
+        expect(field).toBeDisabled();
+      }
+      finish({
+        status: "ok",
+        data: { product_code: KEY, instore_code: KEY, reassigned_product_codes: [], warnings: [] },
+      });
+      await waitFor(() => {
+        expect(onNavigateToMissingList).toHaveBeenCalledOnce();
+      });
+      expect(mockCreateProduct).toHaveBeenCalledOnce();
+      expect(unsavedDirty[unsavedDirty.length - 1]).toBe(false);
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: 保存失敗後は入力と選択を残し、直して再登録できる", async () => {
+      const user = userEvent.setup();
+      mockCreateProduct.mockRejectedValueOnce(new Error("登録失敗"));
+      renderReregister();
+      const name = await screen.findByLabelText(/^商品名/);
+      await user.type(name, "A");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      await screen.findByText("保存できませんでした");
+      expect(onNavigateToMissingList).not.toHaveBeenCalled();
+      expect(name).toHaveValue("毛糸 赤A");
+      expect(screen.getByRole("radio", { name: APP_ONLY })).toBeChecked();
+      await chooseRadio(user, TO_REGISTER);
+      await user.type(name, "B");
+      await save(user);
+      await waitFor(() => {
+        expect(onNavigateToMissingList).toHaveBeenCalledOnce();
+      });
+      expect(mockCreateProduct.mock.calls[1][0]).toMatchObject({
+        name: "毛糸 赤AB",
+        plu_target: true,
+      });
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: JANなしの再登録は予約の商品キーを表示し、新しい番号の発行を案内しない", async () => {
+      const productCode = "01234565";
+      mockGetSettings.mockResolvedValue(
+        settingsOf([{ ...rowOf({ ...PREVIOUS, jan_code: null }), product_code: productCode }]),
+      );
+      renderWithClient(
+        <ProductFormPage
+          mode="create"
+          reregister={{ productCode, instoreCode: KEY }}
+          onNavigateToList={onNavigateToList}
+        />,
+      );
+      await screen.findByText("毛糸 赤 を、前と同じ番号で登録し直します");
+      expect(screen.getByLabelText("JANコード")).toHaveValue("");
+      expect(screen.queryByText(/保存時に店内コードを発行/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText("商品コード")).toHaveValue(productCode);
+      expect(screen.getByLabelText("商品コード")).toHaveAttribute("readonly");
+      expect(screen.getByText(KEY)).toBeInTheDocument();
     });
 
     it("REQ-101 / REQ-907 UI-01b-D27（TD-1284・1285・1292）: 案内に品名が出て、復元の前の値が全部の欄に入って開き、開いただけでは未保存にならず、直した値で 1 回登録して一覧へ戻る。オフの在庫連動は単位を変えてもオフのまま", async () => {
@@ -381,6 +530,8 @@ describe("ProductFormPage (UI-01b)", () => {
           ),
         ).toBeInTheDocument();
         expect(screen.getByLabelText(/^商品名/)).toHaveValue("");
+        expect(screen.getByLabelText("商品コード")).toHaveValue(KEY);
+        expect(screen.queryByText(/保存時に店内コードを発行/)).not.toBeInTheDocument();
         expect(screen.getByLabelText("JANコード")).toHaveValue("");
         expect(screen.getByLabelText(/^初期在庫/)).toHaveValue("0");
         expect(screen.getByRole("checkbox", { name: /^POS販売で在庫を減らす/ })).toBeChecked();

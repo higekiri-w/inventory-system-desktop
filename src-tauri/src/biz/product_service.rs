@@ -371,7 +371,7 @@ pub fn create_product(
             // 通常の新規の単独品は元JAN を不変キーにし、店内コードは持たない
             (jan.to_string(), None)
         } else {
-            // 共有群の新規行: 未割当の既存品にも同じ仲間の番号を振り、新しい行は店内コードを不変キーにする
+            // 共有群の新規行は、既存品の予約を再利用した分も含めて最小の仲間に加える（30 §4.3）。
             instore_code::ensure_issue_open(&tx)?;
             let mut group_no = instore_code_repo::min_group_of_jan(&tx, jan)?;
             for candidate in candidates
@@ -386,7 +386,8 @@ pub fn create_product(
                     None,
                     &numbers_before,
                 )?;
-                group_no = Some(reservation.group_no);
+                let group = reservation.group_no;
+                group_no = Some(group_no.map_or(group, |current| current.min(group)));
                 // 販売番号が変わるので未反映にする。既存のキー・元JAN・FK・連動の設定は変えない
                 product_repo::update_product(
                     &tx,
@@ -1740,8 +1741,8 @@ pub(crate) enum NumberFinding {
         number: String,
         other: Opponent,
     },
-    /// 同じ CSV のほかの行の店内コードと、（仲間、枝番）が同じ
-    SamePair { row: usize, other_row: usize },
+    /// 同じ品に別の店内コード、または別の品に同じ（仲間、枝番）が指定された
+    ConflictingCodes { row: usize, other_row: usize },
     /// 店内コードの割当を拒んだ
     Refused { row: usize, refusal: CodeRefusal },
     /// CSV に載らない既存品（不変キー）と同じ元JAN の仲間に入る
@@ -1760,9 +1761,9 @@ impl NumberFinding {
             }
             | Self::ColorOutsideCsv { .. }
             | Self::Needed { .. } => None,
-            Self::Overlap { row, .. } | Self::SamePair { row, .. } | Self::Refused { row, .. } => {
-                Some(*row)
-            }
+            Self::Overlap { row, .. }
+            | Self::ConflictingCodes { row, .. }
+            | Self::Refused { row, .. } => Some(*row),
         }
     }
 }
@@ -1772,7 +1773,6 @@ pub(crate) struct NumberCheck {
     pub findings: Vec<NumberFinding>,
     created: usize,
     updated: usize,
-    skipped: usize,
 }
 
 const COLUMN_KEY: &str = "商品コード";
@@ -1812,7 +1812,6 @@ impl Drop for ImportTrial<'_> {
 enum RowWrite {
     Created,
     Updated,
-    Skipped,
     Refused,
 }
 
@@ -1826,10 +1825,13 @@ fn write_import_row(
 ) -> Result<RowWrite, BizError> {
     if overwrite {
         let existing = product_repo::find_by_product_code(tx, &row.product_code)?;
-        // 上書きの対象が無い行は skip する（書かない）ので、再検証は対象がある行だけ
-        let Some(existing) = existing else {
-            return Ok(RowWrite::Skipped);
+        let missing = || {
+            BizError::ValidationFailed(format!(
+                "{} 行目の上書き対象「{}」が見つかりません。取り込まずに止めました。登録内容を確かめて、ファイルを選び直してください",
+                row.line_no, row.product_code
+            ))
         };
+        let existing = existing.ok_or_else(missing)?;
         if let Some(message) = import_row_commit_error(row, Some(existing.product.stock_unit)) {
             return Err(BizError::ValidationFailed(message));
         }
@@ -1886,7 +1888,7 @@ fn write_import_row(
         // #4 (P2): 戻り値チェック。対象が存在しない場合はスキップ
         let old_jan = existing.product.jan_code.as_deref();
         if !update_product_tracking_plu_rows(tx, &row.product_code, old_jan, &updates)? {
-            return Ok(RowWrite::Skipped);
+            return Err(missing());
         }
         if toggles_link {
             // 連動の切替はその商品を求め直す（値は変わらない。30）
@@ -2003,28 +2005,42 @@ pub(crate) fn check_import_numbers(
         findings: Vec::new(),
         created: 0,
         updated: 0,
-        skipped: 0,
     };
 
     // 1. 同じ（仲間、枝番）の別品は全行を相手にする。13 桁も同じなら欄どうしの照合（4）で示す。
     let mut pairs: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut conflicting = vec![false; rows.len()];
     for (index, row) in rows.iter().enumerate() {
+        if !row.key.is_empty() && !row.instore.is_empty() {
+            let previous = by_key.entry(row.key).or_default();
+            for &peer in previous.iter() {
+                if rows[peer].instore != row.instore {
+                    for (row, other_row) in [(index, peer), (peer, index)] {
+                        conflicting[row] = true;
+                        check
+                            .findings
+                            .push(NumberFinding::ConflictingCodes { row, other_row });
+                    }
+                }
+            }
+            previous.push(index);
+        }
         if let Some(pair) = instore_code::pair_of(row.instore) {
             pairs.entry(pair).or_default().push(index);
         }
     }
-    let mut same_pair = vec![false; rows.len()];
     for members in pairs.values() {
         for &row in members {
             for &other_row in members {
                 if owners[row] == owners[other_row] {
                     continue;
                 }
-                same_pair[row] = true;
+                conflicting[row] = true;
                 if rows[row].instore != rows[other_row].instore {
                     check
                         .findings
-                        .push(NumberFinding::SamePair { row, other_row });
+                        .push(NumberFinding::ConflictingCodes { row, other_row });
                 }
             }
         }
@@ -2045,7 +2061,7 @@ pub(crate) fn check_import_numbers(
         };
         for &row in members {
             if rows[row].key != holder && rows[row].instore != code {
-                same_pair[row] = true;
+                conflicting[row] = true;
                 check.findings.push(NumberFinding::Refused {
                     row,
                     refusal: CodeRefusal::PairTaken {
@@ -2059,7 +2075,6 @@ pub(crate) fn check_import_numbers(
 
     // 2. 書かない行は試しの割当ができる前に照合する。組の重複があっても既存の予約・割当を調べる。
     let mut written = vec![false; rows.len()];
-    let mut skipped = vec![false; rows.len()];
     let refusals = |row: usize| -> Result<_, BizError> {
         Ok(
             instore_code::assignment_refusals(conn, rows[row].key, rows[row].instore)?
@@ -2068,23 +2083,18 @@ pub(crate) fn check_import_numbers(
         )
     };
     for (index, row) in rows.iter().enumerate() {
-        if (row.write.is_none() || same_pair[index]) && !row.instore.is_empty() {
+        if (row.write.is_none() || conflicting[index]) && !row.instore.is_empty() {
             check.findings.extend(refusals(index)?);
         }
     }
     let active_stocktake = stocktake_repo::find_active_stocktake(conn)?;
     for (index, row) in rows.iter().enumerate() {
-        let Some((import_row, overwrite)) = row.write.filter(|_| !same_pair[index]) else {
+        let Some((import_row, overwrite)) = row.write.filter(|_| !conflicting[index]) else {
             continue;
         };
         match write_import_row(conn, import_row, overwrite, active_stocktake.as_ref())? {
             RowWrite::Created => check.created += 1,
             RowWrite::Updated => check.updated += 1,
-            RowWrite::Skipped => {
-                skipped[index] = true;
-                check.skipped += 1;
-                continue;
-            }
             RowWrite::Refused => {
                 check.findings.extend(refusals(index)?);
                 continue;
@@ -2100,9 +2110,6 @@ pub(crate) fn check_import_numbers(
     let mut claims: HashMap<(&str, NumberUse), Vec<usize>> = HashMap::new();
     for (index, row) in rows.iter().enumerate() {
         let owner = &owners[index];
-        if skipped[index] {
-            continue;
-        }
         for (number, held) in [
             (row.key, NumberUse::Key(owner.clone())),
             (row.jan, NumberUse::Jan(owner.clone())),
@@ -2166,7 +2173,7 @@ pub(crate) fn check_import_numbers(
     // 訂正値自体の衝突も調べるため、その番号だけ訂正あり・なしの両方を見る（30 §4.3）。
     let mut without_correction = NumberUses::new();
     for (index, row) in rows.iter().enumerate() {
-        if written[index] || skipped[index] || row.key.is_empty() || row.jan != row.key {
+        if written[index] || row.key.is_empty() || row.jan != row.key {
             continue;
         }
         let jan = NumberUse::Jan(row.key.to_string());
@@ -2338,7 +2345,7 @@ pub(crate) fn describe_number_findings(
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Cause<'a> {
         Peer(usize),
-        SamePair(usize),
+        ConflictingCodes(usize),
         BadShape,
         Product(&'a str),
         PairTaken(&'a str, &'a str),
@@ -2374,11 +2381,11 @@ pub(crate) fn describe_number_findings(
                 };
                 (*row, number.as_str(), *column, cause, other_column)
             }
-            NumberFinding::SamePair { row, other_row } => (
+            NumberFinding::ConflictingCodes { row, other_row } => (
                 *row,
                 rows[*row].instore,
                 COLUMN_INSTORE,
-                Cause::SamePair(*other_row),
+                Cause::ConflictingCodes(*other_row),
                 None,
             ),
             NumberFinding::Refused { row, refusal } => {
@@ -2513,7 +2520,11 @@ pub(crate) fn describe_number_findings(
                     plain(format!("{overlap}。{recheck}"))
                 }
             }
-            Cause::SamePair(peer) => plain(format!(
+            Cause::ConflictingCodes(peer) if rows[row].key == rows[peer].key => plain(format!(
+                "商品コード {} の店内コード {number} は {} 行目の店内コード {} と違います。{restore}",
+                rows[row].key, rows[peer].line_no, rows[peer].instore
+            )),
+            Cause::ConflictingCodes(peer) => plain(format!(
                 "店内コード {number} は {} 行目の店内コード {} と仲間番号・枝番が同じです。{restore}",
                 rows[peer].line_no, rows[peer].instore
             )),
@@ -3060,6 +3071,12 @@ pub fn commit_import(
     // BIZ-01-D10: 商品コードと JANコードの形も TX の前に。最初に当たった行の最初の文。
     // F2 の割当は、行の店内コードか登録済みの割当と照合する
     for row in &valid_rows {
+        if row.product_code.trim().is_empty() {
+            return Err(BizError::ValidationFailed(format!(
+                "{} 行目の商品コードが空です",
+                row.line_no
+            )));
+        }
         let assigned = match row.instore_code.as_deref() {
             Some(code) => code == row.product_code,
             None => {
@@ -3134,8 +3151,7 @@ pub fn commit_import(
             "取込みを止めました（どの行も取り込んでいません）。ファイルを選び直してもう一度読み込んでください".to_string(),
         ));
     }
-    let (created_count, updated_count, skipped_count) =
-        (check.created, check.updated, check.skipped);
+    let (created_count, updated_count) = (check.created, check.updated);
 
     // 4. TX外: 操作ログ記録
     let detail = serde_json::json!({
@@ -3158,7 +3174,7 @@ pub fn commit_import(
     Ok(ProductImportResult {
         created_count,
         updated_count,
-        skipped_count,
+        skipped_count: 0, // 未選択の行は受け取らず、上書きの競合時は全体を戻す。
     })
 }
 
@@ -3620,8 +3636,7 @@ pub(crate) mod tests {
     #[test]
     #[serial]
     fn test_create_product_req101_duplicate_jan() {
-        // REQ-101 / BIZ-01-D11: 商品登録 — 同じ JAN の 2 つ目は JanInUse で、使っている商品を名指す
-        // （旧い期待の DuplicateProductCode は BIZ-01-D11 で置き換えた。D-141）
+        // REQ-101 / BIZ-01-D11: 同じ元JANの既存品を候補に返し、確認前に新規登録しない。
         let (_dir, mut conn) = setup_test_db();
         let mut req1 = default_create_request();
         req1.jan_code = Some("2000000000039".to_string());
@@ -4874,16 +4889,24 @@ pub(crate) mod tests {
             let number = instore(1, 44, branch);
             let jan = jan(490);
             let bit = u8::from(setting);
+            let linked = u8::from(!setting);
             let seed = make_csv(
                 &format!("{header},JANコード,店内コード,PLU対象,POS在庫連動"),
-                &[&format!("P-1,旧,1,500,300,10,{jan},{number},{bit},{bit}")],
+                &[&format!(
+                    "P-1,旧,1,500,300,10,{jan},{number},{bit},{linked}"
+                )],
             );
             let rows = preview_import(&conn, &seed).unwrap().valid_rows;
             commit_import(&mut conn, rows, vec![], "").unwrap();
-            for (columns, values, explicit) in [
-                ("", "", None),
-                (",JANコード,店内コード,PLU対象,POS在庫連動", ",,,,", None),
-                (",PLU対象,POS在庫連動", ",0,0", Some(false)),
+            for (columns, values, plu, sync) in [
+                ("", "", None, None),
+                (
+                    ",JANコード,店内コード,PLU対象,POS在庫連動",
+                    ",,,,",
+                    None,
+                    None,
+                ),
+                (",PLU対象,POS在庫連動", ",1,0", Some(true), Some(false)),
             ] {
                 conn.execute(
                     "UPDATE products SET jan_code=?1 WHERE product_code='P-1'",
@@ -4897,11 +4920,11 @@ pub(crate) mod tests {
                 let preview = preview_import(&conn, &csv).unwrap();
                 let row = &preview.duplicate_rows[0];
                 assert_eq!(row.after_sales_number.as_ref(), Some(&number));
-                assert_eq!(row.after_plu_target, explicit.unwrap_or(setting));
-                assert_eq!(row.after_pos_stock_sync, explicit.unwrap_or(setting));
+                assert_eq!(row.after_plu_target, plu.unwrap_or(setting));
+                assert_eq!(row.after_pos_stock_sync, sync.unwrap_or(!setting));
                 assert_eq!(row.import_row.instore_code, None);
-                assert_eq!(row.import_row.plu_target, explicit);
-                assert_eq!(row.import_row.pos_stock_sync, explicit);
+                assert_eq!(row.import_row.plu_target, plu);
+                assert_eq!(row.import_row.pos_stock_sync, sync);
                 assert_eq!(stored(&conn, "P-1").jan_code.as_ref(), Some(&jan));
                 commit_import(
                     &mut conn,
@@ -9033,6 +9056,80 @@ pub(crate) mod tests {
                     "商品コード {key} は レジの PLU の 217 番の登録 と重なっています。アプリがこの番号を予約しています。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
                 )
             )]
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_same_key_with_different_instore_numbers_stops_all_rows() {
+        // REQ-104 / 30 §4.3: CSV内の同じ品への別番号も、通常の重複行だけで済ませない。
+        let (dir, mut conn) = setup_test_db();
+        let a = instore(2, 1, 1);
+        let b = instore(2, 2, 1);
+        let csv = |second: &str| {
+            make_csv(
+                &format!("{IMPORT_HEADER},店内コード"),
+                &[
+                    &format!("P,赤,2,500,300,10,,{a}"),
+                    &format!("P,青,2,500,300,10,,{second}"),
+                    "Q,別,1,100,80,10,49123456,",
+                ],
+            )
+        };
+        let before = allocation_state(&conn);
+        let preview = preview_import(&conn, &csv(&b)).unwrap();
+        assert!(preview.has_number_conflict);
+        for (line, other) in [(2, 3), (3, 2)] {
+            assert!(preview.error_rows.iter().any(|r| r.line_no == line
+                && r.errors.iter().any(|message| message.contains(&a)
+                    && message.contains(&b)
+                    && message.contains(&format!("{other} 行目")))));
+        }
+        let err =
+            instore_csv::prepare_instore_code_csv(&mut conn, dir.path(), &csv(&b), "").unwrap_err();
+        assert!(
+            matches!(err,BizError::ValidationFailedAt{ref message,..} if message.contains("2 行目") && message.contains("3 行目")),
+            "{err:?}"
+        );
+        assert_eq!(allocation_state(&conn), before);
+        let duplicate = preview_import(&conn, &csv(&a)).unwrap();
+        assert!(!duplicate.has_number_conflict);
+        assert_eq!(duplicate.error_rows.len(), 1);
+    }
+
+    #[test]
+    #[serial]
+    fn test_commit_import_req104_missing_overwrite_and_empty_key_roll_back_every_row() {
+        // REQ-104 / 30 §4.9: プレビュー後に上書き対象が消えた場合と確定入力のキー欠落。
+        let (_dir, mut conn) = setup_test_db();
+        let csv = make_csv(
+            IMPORT_HEADER,
+            &[
+                "X,正常,1,500,300,10,49123456",
+                &format!("Y,対象,1,500,300,10,{}", jan(400)),
+            ],
+        );
+        let mut rows = preview_import(&conn, &csv).unwrap().valid_rows;
+        assert_eq!(rows.len(), 2);
+        let before = (allocation_state(&conn), import_side_effects(&conn));
+        let message = commit_refusal(commit_import(&mut conn, rows.clone(), vec!["Y".into()], ""));
+        assert!(
+            message.contains("Y") && message.contains("3 行目"),
+            "{message}"
+        );
+        assert_eq!(
+            (allocation_state(&conn), import_side_effects(&conn)),
+            before
+        );
+        rows[1].product_code.clear();
+        let message = commit_refusal(commit_import(&mut conn, rows, vec![], ""));
+        assert!(
+            message.contains("商品コード") && message.contains("3 行目"),
+            "{message}"
+        );
+        assert_eq!(
+            (allocation_state(&conn), import_side_effects(&conn)),
+            before
         );
     }
 

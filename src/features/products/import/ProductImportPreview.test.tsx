@@ -114,7 +114,7 @@ describe("ProductImportPreview", () => {
       after_plu_target: true,
       after_pos_stock_sync: false,
     };
-    const view = (candidate: ImportDuplicateRow, overwriteCodes: string[]) => (
+    const view = (candidate: ImportDuplicateRow, overwriteCodes: string[], readOnly = false) => (
       <ProductImportPreview
         filename="synthetic.csv"
         preview={{
@@ -125,6 +125,7 @@ describe("ProductImportPreview", () => {
           has_number_conflict: false,
         }}
         overwriteCodes={overwriteCodes}
+        readOnly={readOnly}
         targetCount={overwriteCodes.length}
         isCommitting={false}
         onToggleOverwrite={vi.fn()}
@@ -140,6 +141,9 @@ describe("ProductImportPreview", () => {
     expect(screen.getByRole("checkbox", { name: "P-DUP を上書き" })).toBeChecked();
     expect(salesCells("P-DUP")).toEqual(["2402000010016", "対象", "連動なし"]);
     expect(assigned.import_row).toEqual(duplicateRow("P-DUP").import_row);
+    rerender(view(assigned, [], true));
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByText(/更新する行だけ選択/)).not.toBeInTheDocument();
     rerender(view(blank, []));
     expect(salesCells("P-DUP")).toEqual(["なし", "対象外", "連動あり"]);
     expect(blank.import_row).toEqual(duplicateRow("P-DUP").import_row);

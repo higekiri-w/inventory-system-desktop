@@ -23,7 +23,8 @@ pub(crate) fn resume_issue_after_restore(
     observed_codes: &[String],
 ) -> Result<(), BizError> {
     for code in observed_codes {
-        let Some((group_no, branch_no)) = pair_of(code) else {
+        let Some((group_no, branch_no)) = pair_of(code).filter(|_| valid_issue_department(code))
+        else {
             continue;
         };
         if instore_code_repo::find_reservation_by_instore_code(conn, code)?.is_some()
@@ -73,9 +74,21 @@ pub(crate) fn is_valid_sales_number(number: &str) -> bool {
     jan_code::validate(number).is_ok() && number.bytes().any(|digit| digit != b'0')
 }
 
-/// 店内コードの形か（先頭 `24` の 13 桁で検査数字が合う）
-pub(crate) fn is_instore_code_shape(code: &str) -> bool {
+const ISSUE_DEPARTMENTS: std::ops::RangeInclusive<i64> = 1..=21;
+
+fn is_instore_ean13(code: &str) -> bool {
     code.len() == 13 && code.starts_with("24") && jan_code::validate(code).is_ok()
+}
+
+/// 店内コードの部門は発番時のもの。現在の所属部門とは照合しない（30 §4.3）。
+fn valid_issue_department(code: &str) -> bool {
+    code.get(2..4)
+        .and_then(|digits| digits.parse::<i64>().ok())
+        .is_some_and(|id| ISSUE_DEPARTMENTS.contains(&id))
+}
+
+pub(crate) fn is_instore_code_shape(code: &str) -> bool {
+    is_instore_ean13(code) && valid_issue_department(code)
 }
 
 /// 部門・仲間・枝番から 13 桁を組み立てる（検査数字は BIZ の JAN 検証と同じ計算）
@@ -85,9 +98,9 @@ fn compose(department_id: i64, group_no: i64, branch_no: i64) -> String {
     format!("{body}{check}")
 }
 
-/// 店内コードの 13 桁から（仲間、枝番）を読む（持込み・回復時の照合と繰上げだけに使う。30 §4.3）
+/// 部門が範囲外でも（仲間、枝番）の衝突は調べる。割当・回復には発番時の部門の検査も要る（30 §4.3）。
 pub(crate) fn pair_of(instore_code: &str) -> Option<(i64, i64)> {
-    if !is_instore_code_shape(instore_code) {
+    if !is_instore_ean13(instore_code) {
         return None;
     }
     let pair = (
@@ -113,11 +126,16 @@ pub(crate) fn issue(
 ) -> Result<Reservation, BizError> {
     if let Some(key) = product_code {
         if let Some(reserved) = instore_code_repo::find_reservation_by_product_code(conn, key)? {
+            if !is_instore_code_shape(&reserved.instore_code) {
+                return Err(BizError::ValidationFailed(format!(
+                    "商品 {key} に予約した店内コード {} が正しい番号ではありません。開発の担当へ連絡してください",
+                    reserved.instore_code
+                )));
+            }
             return Ok(reserved);
         }
     }
-    // ponytail: 部門 2 桁は部門 ID（seed は 1〜21）。部門を 100 以上に増やすときは桁の割当を設計から決め直す
-    if !(1..=99).contains(&department_id) {
+    if !ISSUE_DEPARTMENTS.contains(&department_id) {
         return Err(BizError::ValidationFailed(
             "この部門には店内コードを発番できません".to_string(),
         ));
@@ -334,7 +352,7 @@ pub(super) fn assignment_refusals(
         }
     };
     let pair = pair_of(code);
-    if pair.is_none() {
+    if pair.is_none() || !valid_issue_department(code) {
         add(BadShape);
     }
     if let Some(reservation) = instore_code_repo::find_reservation_by_instore_code(conn, code)? {
@@ -1166,6 +1184,102 @@ mod tests {
             )
             .unwrap();
         instore(department, group as u64, 1)
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_invalid_issue_department_cannot_exhaust_groups() {
+        // REQ-104 / 30 §4.3・4.9: 部門 1 の行でも、店内コードの発番時の部門は 01〜21 に限る。
+        let (dir, mut conn) = setup_test_db();
+        let before = snapshot(&conn, dir.path());
+        let zero = "2400999990012";
+        for code in [zero, &instore(22, 99_999, 1)] {
+            let lines = [line("OK", "", ""), line("BAD", "", code)];
+            let (rows, overwrites) = wire_of(&lines);
+            let result = commit_import(&mut conn, rows, overwrites, "");
+            assert_eq!(
+                instore_code_repo::next_group_no(&conn).unwrap(),
+                1,
+                "{result:?}"
+            );
+            assert!(matches!(
+                result, Err(BizError::ValidationFailed(message))
+                if message.contains("店内コードが正しい番号ではありません") && message.contains(code)
+            ));
+            let preview = preview_import(&conn, &csv_of(&lines)).unwrap();
+            assert!(!preview.has_number_conflict);
+            assert_eq!(preview.valid_rows.len(), 1);
+            assert_eq!(preview.error_rows[0].line_no, 3);
+            assert_eq!(snapshot(&conn, dir.path()), before);
+        }
+        // 同じ数字でも元JAN は有効。発番時 21 の番号は所属が 1 でも使える。
+        let code = instore(21, 1, 1);
+        let (rows, overwrites) = wire_of(&[line("A", "", &code), line("B", zero, "")]);
+        commit_import(&mut conn, rows, overwrites, "").unwrap();
+        assert_eq!(stored(&conn, "A").instore_code, Some(code));
+        assert_eq!(stored(&conn, "B").jan_code.as_deref(), Some(zero));
+        let next = create_product(&mut conn, default_create_request()).unwrap();
+        assert_eq!(next.product_code, instore(2, 2, 1));
+    }
+
+    #[test]
+    fn test_allocation_req104_invalid_issue_department_keeps_pair_conflicts() {
+        // REQ-104 / 30 §4.3: 部門の形式エラーでも、別の行と重なる仲間・枝番を見落とさない。
+        let (_dir, conn) = setup_test_db();
+        let csv = csv_of(&[
+            line("A", "", "2400999990012"),
+            line("B", "", &instore(1, 99_999, 1)),
+        ]);
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        assert_eq!(preview.error_rows.len(), 2);
+        assert_eq!(preview.error_rows[0].errors.len(), 2);
+    }
+
+    #[test]
+    fn test_allocation_req101_issue_department_bounds_before_reservation() {
+        // REQ-101 / 30 §4.3: 発番時の部門が範囲外なら採番位置を進めず、予約も使わない。
+        let (_dir, conn) = setup_test_db();
+        for department in [0, 22] {
+            assert!(matches!(
+                issue(&conn, department, None, None, None, &Default::default()),
+                Err(BizError::ValidationFailed(_))
+            ));
+        }
+        assert!(instore_code_repo::read_allocation(&conn)
+            .unwrap()
+            .is_initial());
+        let issued = issue(&conn, 21, None, None, None, &Default::default()).unwrap();
+        assert_eq!(issued.instore_code, instore(21, 1, 1));
+
+        assign(&conn, "BAD", &instore(0, 2, 1), 2);
+        assert!(matches!(
+            issue(&conn, 1, None, Some("BAD"), None, &Default::default()),
+            Err(BizError::ValidationFailed(_))
+        ));
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req101_color_keeps_min_group_when_reusing_csv_reservation() {
+        // REQ-101・REQ-104 / 30 §4.2–4.3: 仲間 1 は再登録待ちのため、単独品の CSV 準備では仲間 2 を予約する。
+        let (dir, mut conn) = setup_test_db();
+        let lost = issue(&conn, 2, None, None, None, &Default::default()).unwrap();
+        let j = jan(207);
+        create_with_jan(&mut conn, &j).unwrap();
+        let csv = csv_of(&[overwrite(&j, &j, ""), line("", &j, "")]);
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+        assert_eq!(stored(&conn, &j).instore_code, None);
+
+        let target = reregister(&lost.product_code, &lost.instore_code, Some(&j));
+        create_product(&mut conn, target).unwrap();
+        let color = add_color(&mut conn, &j, 3).unwrap();
+        assert_eq!(
+            stored(&conn, &lost.product_code).instore_code,
+            Some(instore(2, 1, 1))
+        );
+        assert_eq!(stored(&conn, &j).instore_code, Some(instore(1, 2, 1)));
+        assert_eq!(color.instore_code, Some(instore(3, 1, 2)));
     }
 
     /// 復元の入口: B（元JAN あり）を登録して控えを取り、色追加で B に店内コード X を発番してから、控えに `alter` を

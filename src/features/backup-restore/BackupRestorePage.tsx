@@ -285,6 +285,8 @@ export function BackupRestorePage() {
     queryKey: queryKeys.backupRestore.settings(),
     queryFn: () =>
       unwrapResult(commands.getSettings(), { source: "commands", cmd: "get_settings" }),
+    // §68.4: 再訪時のキャッシュには、保存で外した品が残っていることがある。
+    refetchOnMount: "always",
   });
 
   const backupsQuery = useQuery({
@@ -569,10 +571,9 @@ export function BackupRestorePage() {
       />
 
       <RestoreMissingProducts
-        settings={settings}
+        settingsQuery={settingsQuery}
         locked={controlsDisabled}
         onSavingChange={setIsSavingMissingList}
-        onSaved={() => settingsQuery.refetch()}
       />
 
       {fatalRestoreKind ? (

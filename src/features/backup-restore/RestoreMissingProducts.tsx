@@ -7,7 +7,7 @@
 // （TD-1261・TD-1281）。採番表の予約はここから変えない。
 // 先頭には、品でない項目「控えより後の売上の取込み」を出す（印は `restore_sales_reimport_since`。UI-11b-D17）。
 
-import { useQueries, useMutation } from "@tanstack/react-query";
+import { useQueries, useMutation, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
@@ -168,22 +168,20 @@ function previousFields(previous: RestorePreviousProduct): [string, string][] {
 }
 
 export interface RestoreMissingProductsProps {
-  settings: AppSetting[] | undefined;
+  settingsQuery: UseQueryResult<AppSetting[]>;
   /** 復元・事前の控えの最中は行の操作を待たせる */
   locked: boolean;
   /** 「対応したので一覧から外す」の保存中は、復元を待たせる */
   onSavingChange: (saving: boolean) => void;
-  /** 保存の後に設定を読み直す。読めなかったら `isError`（古い一覧のままなので、次の変更を止める） */
-  onSaved: () => Promise<{ isError: boolean }>;
 }
 
 export function RestoreMissingProducts({
-  settings,
+  settingsQuery,
   locked,
   onSavingChange,
-  onSaved,
 }: RestoreMissingProductsProps) {
   const navigate = useNavigate();
+  const settings = settingsQuery.data;
   const parsedEntries = settings === undefined ? [] : parseRestoreMissingProducts(settings);
   const parsedJanEntries =
     settings === undefined
@@ -199,8 +197,6 @@ export function RestoreMissingProducts({
   // この訪問で最後の行を外したら「0 件」を出す（再訪では入口ごと出さない）
   const [handledInVisit, setHandledInVisit] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // 保存の後の読み直しに失敗した（画面の一覧は保存の前のまま）
-  const [reloadFailed, setReloadFailed] = useState(false);
   // render の中で読むと StrictMode の捨てる render が印を先に消すので、effect で 1 回だけ取り込む（UI-11b-D11 と同じ）
   useEffect(() => {
     if (returnedFromFix) {
@@ -208,9 +204,6 @@ export function RestoreMissingProducts({
       setHandledInVisit(true);
     }
   }, []);
-  const reload = async () => {
-    setReloadFailed((await onSaved()).isError);
-  };
 
   // 開くたびに照会する（登録・取込みから戻ったときも）。cache を残さない。
   // 「done」は直し終わった品: 控えに無い品は登録済み、元JAN を空にした品は JAN が入った（か、品が無くなった）
@@ -248,7 +241,7 @@ export function RestoreMissingProducts({
         source: "commands",
         cmd: "update_setting",
       });
-      await reload();
+      await settingsQuery.refetch();
     },
     retry: 0,
     onMutate: () => {
@@ -293,7 +286,9 @@ export function RestoreMissingProducts({
       ) : null)
     );
   }
-  const controlsDisabled = locked || isSaving || reloadFailed;
+  // 再取得中も失敗後も、設定に残った古い一覧から書き戻さない（68 §68.4）。
+  const busy = locked || isSaving || settingsQuery.fetchStatus !== "idle";
+  const controlsDisabled = busy || !settingsQuery.isSuccess;
   const lookupError = (failed: { error: unknown; refetch: () => unknown }) => (
     <div className="space-y-2 text-sm text-destructive">
       <p>この品が直し終わったかを確かめられませんでした: {describeError(failed.error)}</p>
@@ -346,14 +341,21 @@ export function RestoreMissingProducts({
               <AlertDescription>{saveError}</AlertDescription>
             </Alert>
           ) : null}
-          {reloadFailed ? (
+          {settingsQuery.isRefetchError ? (
             <Alert variant="destructive">
               <AlertTitle>最新の一覧を読めませんでした</AlertTitle>
               <AlertDescription className="space-y-2">
                 <p>
-                  保存はできましたが、この画面の一覧は保存の前のままです。読み直すまで、一覧の操作はできません。
+                  {removeMutation.isSuccess ? "一覧は保存できました。" : null}
+                  前に読み込んだ一覧を表示しています。読み直すまで、一覧の操作はできません。
                 </p>
-                <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void settingsQuery.refetch()}
+                >
                   一覧を読み直す
                 </Button>
               </AlertDescription>
