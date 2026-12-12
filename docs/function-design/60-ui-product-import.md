@@ -18,7 +18,7 @@
 
 **関数要求**: UI-01c は frontend page / reducer / component 群として、商品マスタ CSV の file bytes を generated CMD へ渡し、preview 結果を表示し、利用者が選んだ import target だけを commit する。
 
-**シグネチャ**: frontend の境界は §60.4の準備、`commands.previewImport(fileBytes)` と `commands.commitImport(validRows, overwriteCodes)` である（proposed・未実装、D-122: JAN の別名の runtime の lane で `commands.commitImport(validRows, overwriteCodes, oldJanAliases)` になる。UI-01c-D17）。React component の詳細 props は §60.2 で定義し、Rust command / DTO の詳細は §60.4 で定義する。
+**シグネチャ**は §60.4、画面構成は §60.2 を参照する。
 
 **処理ステップ**: 画面全体の状態遷移は §60.3、利用者操作と表示分岐は §60.5、エラー復旧は §60.6 に定義する。
 
@@ -27,7 +27,7 @@
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
 | REQ-104 / UI-01c | UI-01c-D1 | route は `/products/import` とし、file route は `src/routes/products/import.tsx`、画面本体は `src/features/products/ProductImportPage.tsx` に置く。 | 商品管理エリア内の独立作業であり、商品一覧や商品フォームの query param で mode を切り替えると preview / commit state が混ざる。 |
-| REQ-104 / CMD-01 | UI-01c-D2 | UI は§60.4の準備・preview・commitを生成済みのbindingから呼ぶ。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`ImportRow` / `ImportErrorRow` / `ImportDuplicateRow` / `ImportPreview` / `ProductImportResult` を generated binding に出す。既存 `product_service::ImportResult` は `ProductImportResult` に rename して、売上 CSV 取込みの `ImportResult` と TS 名を衝突させない。 | Rust 側 command は存在するが、現状 `src/lib/bindings.ts` に商品一括インポート用 command がない。`typedInvoke` fallback は退役済みなので、ad hoc invoke は採用しない。 |
+| REQ-104 / CMD-01 | UI-01c-D2 | UI は準備・preview・commit を §60.4 の生成済み binding から呼ぶ。 | 商品の `ProductImportResult` と売上の `ImportResult` を区別し、独自の invoke を使わない。 |
 | REQ-104 / UI-01c | UI-01c-D3 | ファイル選択は UI-07 と同じ plain `<input type="file" accept=".csv,.txt">` + drag/drop で始める。`@tauri-apps/plugin-dialog` は導入しない。Windows native では HTML5 drag/drop を frontend に届かせるため、Tauri main window の `dragDropEnabled` を `false` にする。 | plugin-dialog は npm / cargo 依存、Tauri 登録、capability 追加を伴う。UI-01c 単独で導入すると scope が増える。Tauri 既定の file-drop event は Windows で HTML drop event を奪うため、今回の dropzone 実装とは相性が悪い。将来のネイティブダイアログ統合は UI_TECH_STACK §6.5.4 の再検討対象に残す。 |
 | REQ-104 / UI-01c | UI-01c-D4 | 画面状態は `idle` / `previewing` / `preview` / `committing` / `result` / `error` の discriminated union + reducer にする。preview 結果は画面 state に保持し、server cache は作らない。 | BIZ-01 設計が「プレビュー結果はフロントエンド側で保持し、commit 時に送信」としている。Zustand / XState は cancel/resume/並行状態がない初回実装では過剰。 |
 | REQ-104 / UI-01c | UI-01c-D5 | プレビューは新規登録可能行、エラー行、重複行、要採番の行番号を示す。画面上部に件数サマリを置き、新規登録可能行と重複行の詳細テーブルは先頭 50 行までを既定表示にする（エラー行の詳細テーブルは UI-01c-D18 で全件）。重複行は「次の 50 件を表示」で 51 件目以降も出して選べる（選べない行の上書きを確定できないままにしない。選んだ行は表示の件数によらず確定に入る）。 | 商品マスタは数千行規模になり得る。全行を無制限に描画すると重く、利用者の判断に必要な先頭確認と件数確認を優先する。 |
@@ -57,16 +57,15 @@ src/
     products/
       ProductImportPage.tsx
       import/
-        product-import-reducer.ts
-        product-import-types.ts
-        product-import-summary.ts
+        useProductImportFlow.ts
+        reducer.ts
+        types.ts
+        NumberedCsv.tsx
         ProductImportDropzone.tsx
         ProductImportPreview.tsx
-        ProductImportResult.tsx
-        OverwriteRowsDialog.tsx
 ```
 
-`products/import.tsx` は route と title を管理し、画面本体は `ProductImportPage` に委譲する。`ProductImportPage` は reducer、mutation、query invalidation、子コンポーネントへの props 配線を担当する。`ProductImportPreview` は preview 結果の表示だけを担い、上書き対象の選択 state は reducer に集約する。
+`products/import.tsx` が画面を開き、`ProductImportPage` は結果と各操作を表示する。`useProductImportFlow` がファイル選択・準備・確定・キャッシュ更新を扱い、上書き対象は reducer で保持する。上書き確認は `ProductImportPreview` で行う。
 
 ## 60.3 State Machine
 
@@ -109,9 +108,11 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 
 ## 60.4 Command / DTO Contract
 
-「番号入りCSVを準備」では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。照合結果の表示と成功時のpreviewは§60.3に従う。
+「番号入りCSVを準備」と確定で同じ対象外番号欄を参照する。準備では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。照合結果の表示と成功時のpreviewは§60.3に従う。
 
-UI-01c 実装 PR では以下を generated binding に出す。
+確定では、準備の押し忘れや失敗があっても、確定する行・上書き選択とその時点の入力をまとめて渡す（TD-1352）。入力がなければ空文字を渡す。上書き確認中に対象が変われば古い確認を使わない。確定の検査で書式不正や番号衝突があれば全体を戻し、入力と上書き選択を残して訂正できる。§60.3 の停止中は確定を呼ばない。照合できるのはその取込みに渡した番号だけ。写しの読取り専用表示からは確定しない。
+
+商品CSVの生成済み型は `src/lib/bindings.ts`、引数と結果は次の設計を参照する。
 
 | Command / Type | Existing backend | UI-01c usage |
 |---|---|---|
@@ -120,14 +121,9 @@ UI-01c 実装 PR では以下を generated binding に出す。
 | `commands.previewPreparedInstoreCsv(fileName)` | 40 §5.4 | 選んだ写しの読取り専用 preview |
 | `commands.exportPreparedInstoreCsv(fileName, destinationPath)` | 40 §5.4 | 選んだ写しを、選んだ保存先へ同じ内容で書き出す |
 | `commands.previewImport(fileBytes)` | 40 §5.4 | file bytes を preview し、行分類を表示 |
-| `commands.commitImport(validRows, overwriteCodes)` | 40 §5.4 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
-| `ImportRow` | Rust type は既存、`specta::Type` 未対応 | commit payload、preview table |
-| `ImportErrorRow` | Rust type は既存、`specta::Type` 未対応 | error table |
-| `ImportDuplicateRow` | Rust type は既存、`specta::Type` 未対応 | duplicate table、overwrite 選択。（proposed・未実装、D-122）`old_jan_question: string \| null` で前の JAN の問いを出す行を示す（UI-01c-D17） |
-| `ImportPreview` | Rust type は既存、`specta::Type` 未対応 | preview state |
-| `ProductImportResult` | 現 Rust 名 `ImportResult` を実装 PR で rename | generated では sales CSV import の `ImportResult` と衝突しない名前にする |
-
-`ProductImportResult` は `created_count`, `updated_count`, `skipped_count` を持つ。既存の CSV 売上取込み `ImportResult` と同じ TypeScript 名にしない。実装 PR では `src-tauri/src/biz/product_service.rs` の商品一括インポート結果型を `ImportResult` から `ProductImportResult` に rename し、`product_cmd::commit_import` の戻り値も `product_service::ProductImportResult` にする。specta export 名だけの上書き案は、Rust 内で `ImportResult` が複数意味を持ち続けるため採用しない。
+| `commands.commitImport(validRows, overwriteCodes, externalNumbers)` | [42 §22.6](42-cmd-sales-stocktake.md#commit_import) | 新規行と選択した上書き行を確定する。D-122 の前のJANの問い（UI-01c-D17）は別件・未実装。 |
+| `ImportPreview`、`ImportRow`、`ImportErrorRow`、`ImportDuplicateRow` | 30 §4.8 | preview の行分類と上書き選択 |
+| `ProductImportResult` | 30 §4.9 | 新規・更新・スキップの件数 |
 
 ## 60.5 表示 / 操作
 

@@ -317,7 +317,7 @@ fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_nam
 fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_path: String) -> Result<(), CmdError>
 ```
 
-- `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。照合だけに使い、写しには出さない（60 §60.4）。
+- 準備と確定の `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。確定時の引数と変換は [42 §22.6](42-cmd-sales-stocktake.md#commit_import) に従う。照合だけに使い、写しや商品には保存しない（60 §60.4）。
 - `PreparedInstoreCsv { file_name, row_count }`（`row_count` は読み戻して照合した行数）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
 - `prepare_instore_code_csv` の採番前・採番後の番号衝突に限り、`BizError::ValidationFailedAt` から `CmdError` の `kind=validation`、`field=file_bytes` を返す（TD-1350・1351）。対象外番号の書式不正は `validation` で `field` なし、写しの保存失敗は `import_error` のまま。30 §4.3・§4.8で検出した衝突の全件を、元の行番号を添えて改行で区切った `message` にする。確定の拒否は30 §4.9の先頭の理由を返す。
 - `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
