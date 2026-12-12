@@ -252,7 +252,7 @@ describe("ProductListPage (UI-01a)", () => {
     await screen.findByText("COST-001");
     expect(screen.getByLabelText("商品を検索")).toHaveAttribute(
       "placeholder",
-      "商品コード・商品名・JAN・メーカー品番で検索",
+      "商品コード・商品名・元JAN・店内コード・メーカー品番で検索",
     );
     expect(screen.getByRole("columnheader", { name: "原価" })).toBeInTheDocument();
   });

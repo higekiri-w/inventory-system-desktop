@@ -124,7 +124,12 @@ pub fn parse_settlement_no(value: &str) -> Option<i64>
 pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
 pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
 pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
+pub const SNAPSHOT_UNRECORDED_CODES_KEY: &str = "plu_register_snapshot_unrecorded_codes";
+pub fn replace_unrecorded_codes(conn: &DbConnection, codes: &BTreeMap<i64, String>) -> Result<(), DbError>
+pub fn read_unrecorded_codes(conn: &DbConnection) -> Result<Option<BTreeMap<i64, String>>, DbError>
 ```
+
+- `replace_unrecorded_codes` / `read_unrecorded_codes`: レジで観測したが `plu_slots` の記録に無い番号（[plu-tables](../db-design/plu-tables.md)）を置き換える・全部（memory No. → 番号）を返す。値を読めないときは `None`（観測なしと区別する。番号の占有の照合が、原因と直し方の文で止める。30 §4.3）
 
 - `replace_all_slots`: 全行をいったん空き（`status='free'`・`scanning_code` が NULL）にしてから、渡された行を memory No. ごとに `update_slot` で書く（restore の引き継ぎ。[71 §71.7](71-mnt-backup.md) ステップ 6a）。行ごとに上書きするだけだと、同じ JAN の `reserved` / `active` が途中で 2 行になり、partial UNIQUE で落ちる。渡す行が全件であることは呼出側が確かめる。書く先に無い memory No. は `update_slot` の error
 - `parse_settlement_no`: 精算回数を 10 進の整数として読む（ASCII の数字だけ、`i64` に収まる、前の 0 を許す。読めなければ `None`）。BIZ-04 の照合（[33 §16.3](33-biz-plu-export-service.md)）と restore が同じ読み方をする
@@ -317,26 +322,6 @@ fn find_active_products_for_plu_by_jan(conn: &DbConnection, jan_code: &str) -> R
 
 ---
 
-※ 次の 3 つ（`list_product_codes_by_prefix`・`increment_next_seq`・`raise_next_seq`）は D-188 の前の独自コード発番の今の code の形。関門 21 の ①（D-188、runtime待ち）で関数ごと消し、この節も消す。
-
-#### list_product_codes_by_prefix
-
-**関数要求**: product_code が指定の文字列で始まる商品の product_code を全件返す。独自コード発番で既存の番号を数えるため（30-biz §4.3、BIZ-01-D6）。番号の読み取りはしない（BIZ が持つ）
-
-**シグネチャ**:
-```
-fn list_product_codes_by_prefix(conn: &DbConnection, prefix: &str) -> Result<Vec<String>, DbError>
-```
-
-**処理ステップ**:
-1. SQL実行: SELECT product_code FROM products WHERE substr(product_code, 1, length(?1)) = ?1（`LIKE` は使わない。ASCII の大文字・小文字を同一視し、`%` `_` を特殊文字として扱うため）。廃番を含む全商品
-2. 0 行 → 空の Vec
-
-**エラーハンドリング**:
-- SQL実行失敗 → DbError::QueryFailed(詳細)
-
----
-
 ### 2.4 product_repo — 部門リポジトリ（同ファイル内）
 
 #### find_department_by_id
@@ -354,40 +339,6 @@ fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError>
 ```
 
 部門の取得は発番欄を公開しない。採番と再送の書込みは master §1 の予約を呼出元TXで扱う。
-
-#### increment_next_seq
-
-**関数要求**: departmentsのnext_seqを+1して、インクリメント前の値を返す。独自コード発番用
-
-**シグネチャ**:
-```
-fn increment_next_seq(conn: &DbConnection, department_id: i64) -> Result<i64, DbError>
-```
-
-**処理ステップ**:
-1. SELECT next_seq FROM departments WHERE id = ? でcurrent_seqを取得
-2. 該当なし → DbError::NotFound
-3. UPDATE departments SET next_seq = next_seq + 1 WHERE id = ?
-4. current_seq（インクリメント前の値）を返す
-
-**注意**: この関数はトランザクション内で呼ばれることを前提とする（BIZ-01の独自コード発番処理内）。step 3 の SQL は next_seq が i64::MAX のとき next_seq を REAL にするため、呼び出し元の BIZ が先に止める（30-biz §4.3 step 3d）
-
-#### raise_next_seq
-
-**関数要求**: departments の next_seq が指定の値より小さいときだけ、その値へ上げる。下げない。独自コード発番で既存の番号を飛ばすため（30-biz §4.3、BIZ-01-D6）
-
-**シグネチャ**:
-```
-fn raise_next_seq(conn: &DbConnection, department_id: i64, at_least: i64) -> Result<(), DbError>
-```
-
-**処理ステップ**:
-1. UPDATE departments SET next_seq = MAX(next_seq, ?2) WHERE id = ?1
-2. 変更行数 0 → DbError::NotFound
-
-**注意**: increment_next_seq と同じく、トランザクション内で呼ばれることを前提とする（BIZ-01の独自コード発番処理内）
-
----
 
 ### 2.5 product_repo — 取引先リポジトリ（同ファイル内）
 

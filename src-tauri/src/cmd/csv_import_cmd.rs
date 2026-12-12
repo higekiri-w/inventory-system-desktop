@@ -52,6 +52,7 @@ pub fn parse_and_validate_csv(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
 
@@ -128,6 +129,7 @@ pub fn commit_csv_import(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
 
@@ -148,6 +150,7 @@ pub fn commit_csv_import(
                     error_id: None,
                     stocktake_recovery: None,
                     related_csv_import_id: None,
+                    jan_candidates: None,
                 });
             }
             Some(cached) => {
@@ -169,6 +172,7 @@ pub fn commit_csv_import(
                         error_id: None,
                         stocktake_recovery: None,
                         related_csv_import_id: None,
+                        jan_candidates: None,
                     });
                 }
                 cached.clone()

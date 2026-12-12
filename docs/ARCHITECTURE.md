@@ -68,7 +68,7 @@ wire型変換の失敗と、source designが明示するresource-safetyの早期
 - UI → CMD → BIZ → IO の一方向のみ。上位層が下位層を呼ぶ
 - **UIがIOを直接呼ぶことは禁止**。一括インポートもUI→CMD→BIZ-01→IO-03の順で呼ぶ
 - **CMD が IO 層を直接呼ぶことは禁止**（BIZ 経由のみ。`src-tauri/tests/architecture_test.rs` の layer 依存 test が機械検査する。D-060）
-- **CMD → MNT の直接呼び出しは、DB 接続所有権の交換を要する保守 orchestration（MNT-01 バックアップ/復元系）に限り正規経路とする**。`AppState.db` Mutex は CMD 層の所有物であり、接続の取り出し・差し替えは CMD にしか実行できないことが根拠。復旧規則・分類の正本は `function-design/71-mnt-backup.md` §71.7 が所有し、CMD はそれを実装するだけで独自の規則を定義しない（D-060）
+- **CMD → MNT の直接呼び出しは、DB 接続所有権の交換を要する保守 orchestration（MNT-01 バックアップ/復元系）に限り正規経路とする**。`AppState.db` Mutex は CMD 層の所有物であり、接続の取り出し・差し替えは CMD にしか実行できないことが根拠。復旧規則・分類の正本は `function-design/71-mnt-backup.md` §71.7 が所有し、CMD はそれを実装するだけで独自の規則を定義しない（D-060）。MNT は BIZ・CMD を呼ばない（同じ layer 依存 test が検査する）。MNT の処理に BIZ の決まりが要るときは、CMD がその関数を引数で渡す（復元の番号の許す組。71 §71.7 ステップ 6a の 6）
 - BIZ層同士の呼び出しは許可（例: BIZ-01の商品登録がBIZ-06の棚卸しアイテム追加を呼ぶ）
 - IO層同士の呼び出しは許可（例: IO-01のリポジトリをIO-02のパーサーが使うことはないが、MNT-03がIO-01を呼ぶ）
 

@@ -30,6 +30,8 @@ const preview: ImportPreview = {
     },
   ],
   error_rows: [],
+  needs_number_lines: [],
+  has_number_conflict: false,
 };
 
 function invokeError(message = "失敗しました") {

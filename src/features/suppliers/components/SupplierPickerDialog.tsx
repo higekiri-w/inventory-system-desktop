@@ -47,7 +47,8 @@ export function SupplierPickerDialog({
   isError: boolean;
   onRetry: () => void;
   leadingLabel: string;
-  selected: number | null;
+  /** `undefined` は未選択（どの行も選択中にしない。`null` は先頭の行〈例「取引先なし」〉を選んだ状態） */
+  selected: number | null | undefined;
   onSelect: (id: number | null) => void;
   onCreated: (supplier: Supplier) => Promise<void>;
 }) {
@@ -59,7 +60,8 @@ export function SupplierPickerDialog({
   const filtered = [...suppliers]
     .sort((a, b) => a.name.localeCompare(b.name, "ja"))
     .filter((s) => s.name.includes(query.trim()));
-  const currentName = supplierCurrentLabel(suppliers, selected, leadingLabel);
+  const currentName =
+    selected === undefined ? "未選択" : supplierCurrentLabel(suppliers, selected, leadingLabel);
   const select = (id: number | null) => {
     onSelect(id);
     onOpenChange(false);

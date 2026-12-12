@@ -2,7 +2,7 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。回復型は b1、商品の結果の写しの 3 列は b2 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の拒否と回復先を、message の解析なしで伝える。下の 1〜4 つ目の項目（`stocktake_guard` と回復型）は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で generated enum / bindings と同時に入った（§5.3 の kind は 13 値）。最後の段落（商品の結果の写しの 3 列）は b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で bindings と同時に入った。旧 ADR（時点証拠）の計数 context の失効・保存先の変更・取込みの保留・取消の保留・準備照会の issue・非連動化の未調整（`sync_disabled_recovery`）の code と型は持たない（置き換えた）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の拒否と回復先を、message の解析なしで伝える。下の 1〜4 つ目の項目（`stocktake_guard` と回復型）は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で generated enum / bindings と同時に入った（kind の一覧は §5.3）。最後の段落（商品の結果の写しの 3 列）は b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で bindings と同時に入った。旧 ADR（時点証拠）の計数 context の失効・保存先の変更・取込みの保留・取消の保留・準備照会の issue・非連動化の未調整（`sync_disabled_recovery`）の code と型は持たない（置き換えた）。
 
 - CmdErrorKind へ `stocktake_guard` を加え、CmdError へ `stocktake_recovery: Option<StocktakeRecovery>` を加える。既存の kind では None、`stocktake_guard` では Some を必須とする。既存の field / error_id・internal の sanitize・restore の分類は変えない。`BizError::StocktakeGuard { message, recovery }` を CMD が変換するだけで、対象の選別や回復の可否を CMD で判定しない。
 - StocktakeRecovery は `code` と `targets` を持つ。code は generated enum: `recount_required`（在庫連動を始める拒否。[30](30-biz-product-service.md)）/ `completion_blocked`（棚卸しの完了の拒否。[35](35-biz-stocktake-service.md)）/ `next_year_changed`（完了の確認の窓で見せた翌年の仕入れの内容が、完了の TX で求め直したものと違う。`targets` は空で `settlement_pending` は None。画面は一覧を読み直す。35 の「完了」、D-178）。Z004 の取込みの拒否（同じ精算の別版・精算回数の無い file・精算の順の食い違い）は対象の商品を持たないので回復型に載せず、既存の `import_error` kind と BIZ の message で返す（[32](32-biz-csv-import-service.md)）。StocktakeRecovery は `settlement_pending: Option<SettlementPendingHint>` も持つ（b1 の Plan Review round 1 の是正、2026-10-22。D-127 の「直し方を名指す」: 画面が「精算 103 を取り込んでください」「精算日が 10-04 以降の精算を取り込んでください」と出せるように）。`completion_blocked` で `block_reason` が `settlement_pending` の target が 1 つでもあるときか、基準日に当てた条件 1 が当たったとき（商品に依らないので target を作らない。`targets` が空でも Some。D-167）だけ Some、ほかは None。SettlementPendingHint は `missing`（35 の `settlement_pending` の (ii) に当たった、取り込まれていない精算回数を連続した区間にまとめた一覧。要素は [32](32-biz-csv-import-service.md) の欠けの知らせと同じ `SettlementGap { from, to }`、昇順）、`on_or_after`（(i) に当たった明細の効く計数の日付 X と基準日の最大。精算日がこの日以降の精算を取り込めば (i) は全て解ける。当たらなければ null）、`before`（(iii) に当たった明細の X と基準日の最小。精算日がこの日より前の精算を取り込めば (iii) は全て解ける。当たらなければ null）を持つ。日付は `YYYY-MM-DD` の文字列、区間の端は 32 の順 1 の範囲の整数。
@@ -51,7 +51,9 @@ struct CmdError {
 }
 ```
 
-**kind の enum 契約（D-061）**: `CmdErrorKind` は response 専用のため `#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]` + `#[serde(rename_all = "snake_case")]` の generated enum とし、`Deserialize` は付与しない。wire 表現は従来の snake_case 文字列と 1:1 完全一致（値・分岐・error_id 相関は不変）。値は 13 個（D-118 の b1 で `stocktake_guard` を足した）: `validation` / `duplicate` / `not_found` / `internal` / `import_error` / `export_error` / `idempotency_conflict` / `stocktake_in_progress` / `stocktake_not_in_progress` / `stocktake_guard` / `restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`。frontend は bindings 由来の literal union で分岐し、`CMD_ERROR_KIND` は生成 union に対する exhaustive 検査付きの定数 map とする。独自の手動 union は持たない。
+**kind の enum 契約（D-061）**: `CmdErrorKind` は response 専用のため `#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]` + `#[serde(rename_all = "snake_case")]` の generated enum とし、`Deserialize` は付与しない。wire 表現は従来の snake_case 文字列と 1:1 完全一致（値・分岐・error_id 相関は不変）。値は 14 個（D-118 の b1 で `stocktake_guard`、D-188 の①で `instore_issue_wait` を足した）: `validation` / `duplicate` / `not_found` / `internal` / `import_error` / `export_error` / `idempotency_conflict` / `stocktake_in_progress` / `stocktake_not_in_progress` / `stocktake_guard` / `restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown` / `instore_issue_wait`。frontend は bindings 由来の literal union で分岐し、`CMD_ERROR_KIND` は生成 union に対する exhaustive 検査付きの定数 map とする。独自の手動 union は持たない。
+
+`CmdError.kind = instore_issue_wait` は30 §4.3の発番待ちを表し、登録とCSV準備で共用する。同一JAN候補の確認は `duplicate` で`field=jan_code` と候補の `{product_code, name}` の配列を渡す。利用者が見た候補のキー集合を登録要求に載せる（30 §4.2）。
 
 **エラーID契約（CMD-ERR-D1）**: raw な失敗詳細を wire に載せず診断ログ側にのみ記録する kind（`internal` と `restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は、生成時に `error_id`（形式 `E-<YYYYMMDD-HHMMSS>-<4hex>`。chrono ローカル時刻 + uuid v4 短縮、新規依存なし）を発行し、response と `tracing::error!` の両方に同一値を載せる。利用者は画面に表示された error_id と診断ログ（[70-mnt-diagnostic-log.md](70-mnt-diagnostic-log.md)）の同一 error_id で事象を突合できる。日次ローテーションのログファイル特定を助けるため時刻併記形式とする。他の kind は None。
 
@@ -304,7 +306,21 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・commit_import
 
-`prepare_instore_code_csv` は取込対象の全行と対象外行の外部番号を受ける。30 §4.8の準備処理が同 §4.3に従って全入力とDBの既知の占有を照合し、取込対象行だけの番号入りCSVを返す。発番待ちの結果は30 §4.3に従う。previewは読取り専用。任意の「店内コード」列を文字列として保ち、commitは選択した上書き・割当を再照合する。
+`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読み戻しの不一致は行番号と欄を返し、一覧・予約を増やさない。成功時はファイル名と照合した行数を返す。
+
+一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す（仮 file に全部を書いてから置き換え、失敗しても保存先に元からある file を変えない）。発番待ちは§5.3の識別値で返す。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
+
+```rust
+fn prepare_instore_code_csv(state: State<AppState>, app: AppHandle, file_bytes: Vec<u8>, external_numbers: String) -> Result<PreparedInstoreCsv, CmdError>
+fn list_prepared_instore_csvs(app: AppHandle) -> Result<Vec<PreparedInstoreCsvEntry>, CmdError>
+fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_name: String) -> Result<ImportPreview, CmdError>
+fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_path: String) -> Result<(), CmdError>
+```
+
+- `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。照合だけに使い、写しには出さない（60 §60.4）。
+- `PreparedInstoreCsv { file_name, row_count }`（`row_count` は読み戻して照合した行数）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
+- `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
+- 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。同じ内容の再準備は同じ写しを返し、一覧を増やさない。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
 

@@ -105,8 +105,6 @@ beforeEach(() => {
         id: 2,
         name: "ボタン",
         z005_name: "ボタン",
-        code_prefix: "BT",
-        next_seq: 1,
         created_at: "2026-06-27T10:00:00",
       },
     ],

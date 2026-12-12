@@ -53,6 +53,53 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 describe("ProductTable (UI-01a-D6 / UI-01a-D8)", () => {
+  it("REQ-103 / UI-01a-D1・50 §50.6（list_search）: 同じ元JAN の品を品名と販売番号で見分けられる", () => {
+    // 販売番号は店内コードがあればそれ、無ければ元JAN。先頭の 0 を落とさず文字列のまま出す
+    render(
+      <ProductTable
+        items={[
+          makeMockProductWithRelations({
+            product_code: "K-1",
+            name: "赤の布",
+            jan_code: "4901234567887",
+            instore_code: "2401000010019",
+          }),
+          makeMockProductWithRelations({
+            product_code: "K-4",
+            name: "青の布",
+            jan_code: "4901234567887",
+            instore_code: "2401000010026",
+          }),
+          makeMockProductWithRelations({
+            product_code: "2402000020015",
+            name: "元JANの無い品",
+            jan_code: null,
+            instore_code: "2402000020015",
+          }),
+          makeMockProductWithRelations({
+            product_code: "01234565",
+            name: "8桁の品",
+            jan_code: "01234565",
+            instore_code: null,
+          }),
+        ]}
+      />,
+    );
+    const numbers = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => {
+        const cells = within(row).getAllByRole("cell");
+        return cells[1].textContent;
+      });
+    expect(numbers).toEqual([
+      "赤の布店内コード 2401000010019元JAN 4901234567887",
+      "青の布店内コード 2401000010026元JAN 4901234567887",
+      "元JANの無い品店内コード 2402000020015",
+      "8桁の品元JAN 01234565",
+    ]);
+  });
+
   it("REQ-907 / UI-01a-D10〜D12（撤去）: 「PLU」列と PLU の状態の表示を持たない", () => {
     render(
       <ProductTable

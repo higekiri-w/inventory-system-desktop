@@ -56,6 +56,15 @@ export interface ProductFormProps {
   stockRecheck?: boolean;
   /** 在庫の節の「数量単位」「POS販売で在庫を減らす」の行のすぐ下に出す案内（在庫連動を始める拒否。51） */
   stockSyncNotice?: React.ReactNode;
+  /** 部門・取引先の欄の下に出す文（復元の後の再登録で、前の名前が今の候補に無いとき。51 §7.5 Create 2a） */
+  departmentNotice?: string;
+  supplierNotice?: string;
+  /** 取引先がまだ選ばれていない（「取引先なし」を選んだ状態と分ける。51 §7.5 Create 2a） */
+  supplierUnselected?: boolean;
+  /** 利用者が取引先ピッカーで選んだ（「取引先なし」を含む） */
+  onSupplierChosen?: () => void;
+  /** 初期在庫の欄の下に出す案内（復元の前の在庫数を入れて開いたとき。51 UI-01b-D29） */
+  initialStockNotice?: React.ReactNode;
   isSaving: boolean;
   isTogglePending?: boolean;
   saveDisabled?: boolean;
@@ -68,6 +77,11 @@ export interface ProductFormProps {
   onSubmit: () => void;
   onCancel: () => void;
   onToggleDiscontinue?: () => void;
+}
+
+/** 欄の下の知らせ（エラーではない。復元の後の再登録で、前の部門・取引先が今の候補に無いとき） */
+function FieldNotice({ message }: { message: string | undefined }) {
+  return message === undefined ? null : <p className="text-sm text-warning-strong">{message}</p>;
 }
 
 function FieldError({ message }: { message: string | undefined }) {
@@ -91,6 +105,11 @@ export function ProductForm({
   isDiscontinued = false,
   stockRecheck = false,
   stockSyncNotice,
+  departmentNotice,
+  supplierNotice,
+  supplierUnselected = false,
+  onSupplierChosen,
+  initialStockNotice,
   isSaving,
   isTogglePending = false,
   saveDisabled = false,
@@ -131,6 +150,8 @@ export function ProductForm({
     onValuesChange((prev) => ({ ...prev, [key]: value }));
   };
 
+  // 未選択（undefined）と「取引先なし」（null）を分ける
+  const selectedSupplier = supplierUnselected ? undefined : (values.supplierId ?? null);
   // 長さの単位の価格は 1 m あたり（UI-01b-D22）
   const perMeter = isLengthUnit(values.stockUnit) ? "、1 m あたり" : "";
 
@@ -229,6 +250,11 @@ export function ProductForm({
                 }));
               }}
             />
+            {mode === "create" && values.janCode.trim() === "" ? (
+              <p className="text-sm text-muted-foreground">
+                JANコードの無い商品は、保存時に店内コードを発行します。
+              </p>
+            ) : null}
             <FieldError message={errors.janCode} />
           </div>
         </div>
@@ -302,11 +328,11 @@ export function ProductForm({
                 {departments.map((department) => (
                   <SelectItem key={department.id} value={String(department.id)}>
                     {department.name}
-                    {department.code_prefix !== null ? "（独自コード可）" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            <FieldNotice message={departmentNotice} />
             <FieldError message={errors.departmentId} />
           </div>
           <div className="space-y-1">
@@ -326,7 +352,9 @@ export function ProductForm({
               }}
             >
               <span className="truncate">
-                {supplierCurrentLabel(supplierOptions, values.supplierId ?? null, "取引先なし")}
+                {selectedSupplier === undefined
+                  ? "選択してください"
+                  : supplierCurrentLabel(supplierOptions, selectedSupplier, "取引先なし")}
               </span>
               <ChevronDown className="size-4 text-muted-foreground opacity-50" aria-hidden="true" />
             </Button>
@@ -337,12 +365,13 @@ export function ProductForm({
               isLoading={false}
               isError={supplierWarning !== null}
               leadingLabel="取引先なし"
-              selected={values.supplierId ?? null}
+              selected={selectedSupplier}
               onRetry={() => {
                 /* 取得失敗中は host の trigger が disabled のため到達しない。 */
               }}
               onSelect={(id) => {
                 update("supplierId", id);
+                onSupplierChosen?.();
               }}
               onCreated={async () => {
                 // QueryClient を持たない form のため、既存の local 候補一覧を再取得する。
@@ -353,6 +382,7 @@ export function ProductForm({
                 setSupplierOptions(refreshed);
               }}
             />
+            <FieldNotice message={supplierNotice} />
           </div>
         </div>
       </FormSection>
@@ -444,6 +474,7 @@ export function ProductForm({
           />
           <FieldError message={errors.initialStock} />
         </div>
+        {initialStockNotice}
 
         <StockUnitField
           mode={mode}

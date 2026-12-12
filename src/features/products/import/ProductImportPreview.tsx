@@ -35,6 +35,12 @@ export interface ProductImportPreviewProps {
   onToggleOverwrite: (productCode: string, checked: boolean) => void;
   onCommit: () => void;
   onReselect: (file: PickedFile) => void;
+  /** UI-01c-D8: 要採番の行・番号の衝突がある間は確定できない。理由の文（無ければ確定できる） */
+  blockedReason?: string | null;
+  /** 番号入りCSV の写しの読取り専用 preview（確定と上書きの選択を出さない。60 §60.3） */
+  readOnly?: boolean;
+  /** 番号入りCSV の準備の間は、選び直し・確定・上書きの選択と確認を待たせる（準備の応答が写しの確認へ進む。60 §60.3） */
+  isPreparing?: boolean;
 }
 
 const MAX_VISIBLE_ROWS = 50;
@@ -48,10 +54,15 @@ export function ProductImportPreview({
   onToggleOverwrite,
   onCommit,
   onReselect,
+  blockedReason = null,
+  readOnly = false,
+  isPreparing = false,
 }: ProductImportPreviewProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const overwriteCount = overwriteCodes.length;
-  const commitDisabled = isCommitting || targetCount === 0;
+  // 既定は 50 件。名指された品が 51 件目以降でも選べるよう、次の 50 件を足して出せる（UI-01c-D5・D6）
+  const [visibleDuplicates, setVisibleDuplicates] = useState(MAX_VISIBLE_ROWS);
+  const commitDisabled = isCommitting || isPreparing || targetCount === 0 || blockedReason !== null;
 
   function handleCommitClick() {
     if (overwriteCount > 0) {
@@ -63,11 +74,15 @@ export function ProductImportPreview({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-5">
         <SummaryCard title="登録対象" value={`${targetCount.toLocaleString()} 件`} tone="success" />
         <SummaryCard title="新規候補" value={`${preview.valid_rows.length.toLocaleString()} 件`} />
         <SummaryCard title="重複" value={`${preview.duplicate_rows.length.toLocaleString()} 件`} />
         <SummaryCard title="エラー" value={`${preview.error_rows.length.toLocaleString()} 件`} />
+        <SummaryCard
+          title="店内コードが要る行"
+          value={`${preview.needs_number_lines.length.toLocaleString()} 件`}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -79,7 +94,7 @@ export function ProductImportPreview({
         ) : null}
       </div>
 
-      {targetCount === 0 ? (
+      {targetCount === 0 && !readOnly ? (
         <Alert variant="destructive">
           <AlertTitle>登録できる行がありません</AlertTitle>
           <AlertDescription>
@@ -123,7 +138,7 @@ export function ProductImportPreview({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {preview.duplicate_rows.slice(0, MAX_VISIBLE_ROWS).map((row) => {
+                {preview.duplicate_rows.slice(0, visibleDuplicates).map((row) => {
                   const productCode = row.import_row.product_code;
                   return (
                     <TableRow key={`${String(row.line_no)}-${productCode}`}>
@@ -131,7 +146,7 @@ export function ProductImportPreview({
                         <Checkbox
                           aria-label={`${productCode} を上書き`}
                           checked={overwriteCodes.includes(productCode)}
-                          disabled={isCommitting}
+                          disabled={isCommitting || isPreparing || readOnly}
                           onCheckedChange={(checked) => {
                             onToggleOverwrite(productCode, checked === true);
                           }}
@@ -148,10 +163,22 @@ export function ProductImportPreview({
                 })}
               </TableBody>
             </Table>
-            {preview.duplicate_rows.length > MAX_VISIBLE_ROWS ? (
-              <p className="text-xs text-muted-foreground">
-                他 {(preview.duplicate_rows.length - MAX_VISIBLE_ROWS).toLocaleString()} 件
-              </p>
+            {preview.duplicate_rows.length > visibleDuplicates ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-xs text-muted-foreground">
+                  他 {(preview.duplicate_rows.length - visibleDuplicates).toLocaleString()} 件
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setVisibleDuplicates((count) => count + MAX_VISIBLE_ROWS);
+                  }}
+                >
+                  次の {MAX_VISIBLE_ROWS} 件を表示
+                </Button>
+              </div>
             ) : null}
           </CardContent>
         </Card>
@@ -189,10 +216,22 @@ export function ProductImportPreview({
         </Card>
       ) : null}
 
+      {blockedReason !== null && !readOnly ? (
+        <p id="product-import-blocked-reason" className="text-sm font-medium text-destructive">
+          {blockedReason}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={handleCommitClick} disabled={commitDisabled}>
-          {isCommitting ? "インポート中..." : "インポート実行"}
-        </Button>
+        {readOnly ? null : (
+          <Button
+            type="button"
+            onClick={handleCommitClick}
+            disabled={commitDisabled}
+            aria-describedby={blockedReason !== null ? "product-import-blocked-reason" : undefined}
+          >
+            {isCommitting ? "インポート中..." : "インポート実行"}
+          </Button>
+        )}
         <FilePicker
           accept=".csv,.txt"
           ariaLabel="ファイルを選び直す（商品マスタCSV）"
@@ -200,7 +239,7 @@ export function ProductImportPreview({
           buttonIcon={<RefreshCw aria-hidden="true" />}
           dialogFilterName="CSV / TXT"
           dropEnabled={false}
-          disabled={isCommitting}
+          disabled={isCommitting || isPreparing}
           onSelect={onReselect}
         />
       </div>
@@ -218,6 +257,7 @@ export function ProductImportPreview({
             <AlertDialogCancel>キャンセル</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              disabled={isPreparing}
               onClick={() => {
                 setConfirmOpen(false);
                 onCommit();

@@ -18,6 +18,12 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
+    // レジで観測した番号の記録は、全枠照合と復元だけが書く（番号の占有の判定に使う。33 §16.3、71 §71.7）
+    if key == crate::db::plu_slot_repo::SNAPSHOT_UNRECORDED_CODES_KEY {
+        return Err(BizError::ValidationFailed(
+            "この設定は、設定の更新からは変えられません".to_string(),
+        ));
+    }
     // 掃除（mnt::backup::run_cleanup）は u32 で読み、0 なら今日より前を全部消し、数字でなければ黙って止まる
     if key == "backup_retention_days"
         && !(value.bytes().all(|byte| byte.is_ascii_digit())
@@ -154,6 +160,21 @@ mod tests {
                 Some(valid.to_string())
             );
         }
+    }
+
+    #[test]
+    fn test_upsert_setting_req907_refuses_observed_numbers_written_only_by_reconcile_and_restore() {
+        // REQ-907 / 33 §16.3、71 §71.7（closure round 2 の P3）: レジで観測した番号の記録は全枠照合と復元だけが書く
+        // （枠の記録と同じ時点の値で番号の占有を判定する）。汎用の設定の更新からは書けない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        let key = "plu_register_snapshot_unrecorded_codes";
+        let refused = upsert_setting(&conn, key, "{}").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            BizError::ValidationFailed("この設定は、設定の更新からは変えられません".to_string())
+                .to_string()
+        );
+        assert!(!db::system_repo::has_setting(&conn, key).unwrap());
     }
 
     #[test]

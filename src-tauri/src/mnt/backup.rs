@@ -5,6 +5,7 @@
 //! docs/function-design/71-mnt-backup.md に基づく実装。
 
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
+use crate::db::instore_code_repo::NumberPairRule;
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
 use crate::io::REGISTER_SD_FOLDER;
 use std::path::{Path, PathBuf};
@@ -123,15 +124,22 @@ fn read_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::metadata(path)
 }
 
-pub use super::restore::RestoreError;
+pub use super::restore::{RestoreBackupResult, RestoreError};
+#[cfg(test)]
+pub(crate) use super::restore::{
+    RestoreJanClearedProduct, RestoreMissingProduct, RestorePreviousProduct,
+    RestorePreviousStockRange,
+};
 
 /// バックアップ snapshot へ crash-consistent に置換する（MNT-01-D1/D4/D5）。
+/// `allows_pair` は番号の許す組（30 §4.3）。決まりは BIZ が持ち、CMD が渡す（71 §71.7 ステップ 6a の 6）
 pub fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
-) -> Result<DbConnection, RestoreError> {
-    super::restore::restore_backup(current_conn, backup_path, db_path)
+    allows_pair: NumberPairRule,
+) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
+    super::restore::restore_backup(current_conn, backup_path, db_path, allows_pair)
 }
 
 pub(crate) fn reconcile_restore(db_path: &Path) -> Result<(), RestoreError> {
@@ -1534,7 +1542,14 @@ mod tests {
 
         // リストア実行
         let backup_path = Path::new(&backup_result.file_path);
-        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap();
+        let new_conn = restore_backup(
+            conn,
+            backup_path,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0;
 
         // リストア後のデータ確認
         let count: i64 = new_conn
@@ -1558,7 +1573,12 @@ mod tests {
         let conn = db::init_database(db_path.to_str().unwrap()).unwrap();
 
         let nonexistent = dir.path().join("nonexistent.db");
-        let result = restore_backup(conn, &nonexistent, &db_path);
+        let result = restore_backup(
+            conn,
+            &nonexistent,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        );
 
         assert!(result.is_err(), "エラーが返されるべき");
         assert!(matches!(result.unwrap_err(), RestoreError::Recovered(_)));
@@ -1586,7 +1606,14 @@ mod tests {
             )
             .unwrap();
 
-        let restored = restore_backup(current, Path::new(&backup.file_path), &path).unwrap();
+        let restored = restore_backup(
+            current,
+            Path::new(&backup.file_path),
+            &path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0;
         let value: Option<String> = restored
             .query_row("SELECT settled_at FROM csv_imports WHERE id=42", [], |r| {
                 r.get(0)
@@ -1610,7 +1637,14 @@ mod tests {
 
         // リストア実行（init_databaseが呼ばれてPRAGMA再設定 + マイグレーション実行）
         let backup_path = Path::new(&backup_result.file_path);
-        let new_conn = restore_backup(conn, backup_path, &db_path).unwrap();
+        let new_conn = restore_backup(
+            conn,
+            backup_path,
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0;
 
         // PRAGMA foreign_keys が再設定されていることを確認
         let fk_enabled: i64 = new_conn
@@ -1654,7 +1688,14 @@ mod tests {
         let before = (count(&backup_dir), count(&app_data.join("backups")));
         assert_eq!(before, (1, 0), "fixture の前提");
 
-        let restored = restore_backup(conn, Path::new(&backup.file_path), &db_path).unwrap();
+        let restored = restore_backup(
+            conn,
+            Path::new(&backup.file_path),
+            &db_path,
+            crate::biz::instore_code::allows_pair,
+        )
+        .unwrap()
+        .0;
 
         let version: i64 = restored
             .query_row("SELECT MAX(version) FROM schema_versions", [], |row| {

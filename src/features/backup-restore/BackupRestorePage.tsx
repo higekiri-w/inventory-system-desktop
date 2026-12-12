@@ -46,6 +46,7 @@ import {
   type BackupInspection,
   type BackupResult,
   type CmdErrorKind,
+  type RestoreBackupResult,
 } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
@@ -64,6 +65,8 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatBackupDate } from "./offsite-status-text";
 import { OffsiteBackupPanel, type OffsiteAction, type OffsiteMessage } from "./OffsiteBackupPanel";
+import { RestoreMissingProducts } from "./RestoreMissingProducts";
+import { RestorePeelGuidance } from "./RestorePeelGuidance";
 import { useOffsiteBackupStatus } from "./useOffsiteBackupStatus";
 
 const BACKUP_SETTING_KEYS = new Set([
@@ -274,10 +277,9 @@ export function BackupRestorePage() {
   const offsite = useOffsiteActions();
   // §68.4 の backup_path 変更の手順 3（path_update_error）。設定の card の中に出す
   const [pathError, setPathError] = useState<string | null>(null);
-  const [fatalRestoreKind, setFatalRestoreKind] = useState<Extract<
-    CmdErrorKind,
-    "restore_failed_unrecoverable" | "restore_durability_unknown"
-  > | null>(null);
+  const [fatalRestoreKind, setFatalRestoreKind] = useState<FatalRestoreKind | null>(null);
+  // 復元は成功したがホームへ遷移できなかったときの結果（68 §68.7 `restore_succeeded`）
+  const [restoredWithoutHome, setRestoredWithoutHome] = useState<RestoreBackupResult | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.backupRestore.settings(),
@@ -319,7 +321,9 @@ export function BackupRestorePage() {
     isRestoring ||
     isInspecting ||
     offsite.action !== null;
-  const controlsDisabled = isFatal || isBusy;
+  // 68 §68.4: 「対応したので一覧から外す」の保存中は、別の操作と復元を待たせる
+  const [isSavingMissingList, setIsSavingMissingList] = useState(false);
+  const controlsDisabled = isFatal || isBusy || isSavingMissingList;
   // §68.7: 復元の選択中（詳細・最終確認を含む）も用意・作り直し・やめるを止める（確認の本体が選んだ控えを掃除しない）
   const offsiteOperationsDisabled = offsiteOperationsLocked(
     controlsDisabled,
@@ -509,16 +513,16 @@ export function BackupRestorePage() {
     holdAutoBackupCheckForRestore();
     let fatal = false;
     // §68.7: CMD の Ok で成功を確定する。その後の画面の更新の失敗を復元の失敗と取り違えない
-    let restored = false;
+    let restored: RestoreBackupResult | null = null;
     try {
-      await unwrapResult(commands.restoreBackup({ backup_path: restoreState.selected.file_path }), {
-        source: "commands",
-        cmd: "restore_backup",
-      });
-      restored = true;
+      const result = await unwrapResult(
+        commands.restoreBackup({ backup_path: restoreState.selected.file_path }),
+        { source: "commands", cmd: "restore_backup" },
+      );
+      restored = result;
       queryClient.clear();
-      // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag
-      setRestoreSuccessPending();
+      // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag（43 §43.9 の結果を添える）
+      setRestoreSuccessPending(result);
       await navigate({ to: "/" });
     } catch (error) {
       if (restored) {
@@ -528,6 +532,8 @@ export function BackupRestorePage() {
         clearRestoreSuccessPending();
         console.warn("復元成功後の画面の更新に失敗しました:", error);
         toast.success("バックアップから復元しました");
+        // ホームの案内は flag と一緒に消えるので、控えの日時と剥がす案内はこの画面で出す
+        setRestoredWithoutHome(restored);
         return;
       }
       const kind = restoreErrorKind(error);
@@ -562,21 +568,23 @@ export function BackupRestorePage() {
         description="アプリのデータ全体をまとめて保存し、必要なときに元に戻すためのページです。自動バックアップの時刻を設定したり、今すぐ手動でバックアップを作成したり、保存先を選んだりできます。過去のバックアップから復元すると現在の記録は元に戻せませんが、復元の前には自動で今の状態のバックアップが作られます。"
       />
 
+      <RestoreMissingProducts
+        settings={settings}
+        locked={controlsDisabled}
+        onSavingChange={setIsSavingMissingList}
+        onSaved={() => settingsQuery.refetch()}
+      />
+
       {fatalRestoreKind ? (
-        <Alert variant="destructive">
-          <AlertTitle>
-            {fatalRestoreKind === "restore_durability_unknown"
-              ? "復元結果を確認できませんでした"
-              : "再起動が必要です"}
-          </AlertTitle>
-          <AlertDescription className="space-y-2">
-            <p>
-              {fatalRestoreKind === "restore_durability_unknown"
-                ? "復元が完了したか確定できませんでした。"
-                : "バックアップの復元に失敗し、DB接続の復旧もできませんでした。"}
-            </p>
-            <p className="font-medium">アプリを閉じて、もう一度開いてください</p>
-            {restoreFailureErrorId ? <p>（エラーID: {restoreFailureErrorId}）</p> : null}
+        <FatalRestoreAlert kind={fatalRestoreKind} errorId={restoreFailureErrorId} />
+      ) : null}
+
+      {restoredWithoutHome?.used_backup_allocation ? (
+        <Alert className="border-success bg-success-soft text-success-strong">
+          <CheckCircle2 />
+          <AlertTitle>バックアップから復元しました</AlertTitle>
+          <AlertDescription>
+            <RestorePeelGuidance result={restoredWithoutHome} />
           </AlertDescription>
         </Alert>
       ) : null}
@@ -930,6 +938,30 @@ export function BackupRestorePage() {
         onRestore={() => void handleRestore()}
       />
     </PageShell>
+  );
+}
+
+type FatalRestoreKind = Extract<
+  CmdErrorKind,
+  "restore_failed_unrecoverable" | "restore_durability_unknown"
+>;
+
+/** §68.7: 再起動の要る 2 種の失敗（durability 不明は失敗と断定しない） */
+function FatalRestoreAlert({ kind, errorId }: { kind: FatalRestoreKind; errorId: string | null }) {
+  const unknown = kind === "restore_durability_unknown";
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>{unknown ? "復元結果を確認できませんでした" : "再起動が必要です"}</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>
+          {unknown
+            ? "復元が完了したか確定できませんでした。"
+            : "バックアップの復元に失敗し、DB接続の復旧もできませんでした。"}
+        </p>
+        <p className="font-medium">アプリを閉じて、もう一度開いてください</p>
+        {errorId ? <p>（エラーID: {errorId}）</p> : null}
+      </AlertDescription>
+    </Alert>
   );
 }
 

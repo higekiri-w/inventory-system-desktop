@@ -6,14 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 import { commands } from "@/lib/bindings";
-import type { BackupInspection, CmdErrorKind } from "@/lib/bindings";
+import type { BackupInspection, CmdErrorKind, RestoreMissingProduct } from "@/lib/bindings";
 import { queryKeys } from "@/lib/query-keys";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   clearRestoreSuccessPending,
+  consumeRestoreResult,
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
 import { BackupRestorePage } from "./BackupRestorePage";
+import {
+  RESTORE_MISSING_PRODUCTS_KEY,
+  RESTORE_SALES_REIMPORT_SINCE_KEY,
+} from "./RestoreMissingProducts";
 import {
   holdAutoBackupCheckForRestore,
   resetAutoBackupCheckForTests,
@@ -50,6 +55,7 @@ vi.mock("@/lib/bindings", () => ({
     resetOffsiteState: vi.fn(),
     stopOffsiteBackup: vi.fn(),
     checkBackupDirChoice: vi.fn(),
+    getProduct: vi.fn(),
   },
 }));
 
@@ -60,10 +66,18 @@ const mockCheckAutoBackup = vi.mocked(commands.checkAutoBackup);
 const mockListBackups = vi.mocked(commands.listBackups);
 const mockGetEffectiveBackupDir = vi.mocked(commands.getEffectiveBackupDir);
 const mockRestoreBackup = vi.mocked(commands.restoreBackup);
+// 43 §43.9: 復元の成功の結果（控えの採番表からの再開なし・欠落品なし）
+const RESTORED = {
+  used_backup_allocation: false,
+  backup_created_at: "2026-04-13 15:00:00",
+  missing_products: [],
+  jan_cleared_products: [],
+};
 const mockInspectBackup = vi.mocked(commands.inspectBackup);
 const mockCheckOffsite = vi.mocked(commands.checkOffsiteBackup);
 const mockGetOffsiteStatus = vi.mocked(commands.getOffsiteBackupStatus);
 const mockCheckBackupDirChoice = vi.mocked(commands.checkBackupDirChoice);
+const mockGetProduct = vi.mocked(commands.getProduct);
 const mockOpen = vi.mocked(open);
 const mockToastSuccess = vi.mocked(toast.success);
 
@@ -160,7 +174,7 @@ function mockDefaultCommands() {
   mockUpdateSetting.mockResolvedValue(ok(null));
   mockCheckAutoBackup.mockResolvedValue(ok(false));
   mockGetEffectiveBackupDir.mockResolvedValue(ok("/tmp/backups"));
-  mockRestoreBackup.mockResolvedValue(ok(null));
+  mockRestoreBackup.mockResolvedValue(ok(RESTORED));
   mockInspectBackup.mockResolvedValue(ok(makeInspection()));
   mockOpen.mockResolvedValue(null);
   mockCheckOffsite.mockResolvedValue(ok({ kind: "not_prepared" as const }));
@@ -217,6 +231,7 @@ beforeEach(() => {
   mockOpen.mockReset();
   mockToastSuccess.mockReset();
   mockInspectBackup.mockReset();
+  mockGetProduct.mockReset();
   mockDefaultCommands();
   clearRestoreSuccessPending();
   resetAutoBackupCheckForTests();
@@ -416,7 +431,7 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
   );
 
   it.each([
-    ["成功", () => mockRestoreBackup.mockResolvedValueOnce(ok(null))],
+    ["成功", () => mockRestoreBackup.mockResolvedValueOnce(ok(RESTORED))],
     [
       "restore_failed_recovered",
       () =>
@@ -477,6 +492,9 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
     // producer が flag を set 済みであることを consumer 相当の consume で確認する
     // (このテストの consume 自体が flag を消費するため、本 assertion が最終確認)。
     expect(consumeRestoreSuccessPending()).toBe(true);
+    // 43 §43.9 の結果（控えの採番表からの再開・欠落品）も、ホームの案内へ同じ一回きりの形で渡す
+    expect(consumeRestoreResult()).toEqual(RESTORED);
+    expect(consumeRestoreResult()).toBeNull();
   });
 
   it("test_ui11b_d11_clears_restore_success_pending_flag_when_navigate_rejects", async () => {
@@ -495,6 +513,28 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
     // home Alert を出せない reject fallback として、成功 feedback の toast が発火する
     // （無通知への劣化を防ぐ。coordinator 裁定 2026-08-03、要裁定 #2 是正）。
     expect(mockToastSuccess).toHaveBeenCalledWith("バックアップから復元しました");
+  });
+
+  it("test_ui11b_req907_shows_backup_time_and_peel_guidance_on_restore_page_when_navigate_rejects", async () => {
+    // REQ-907 / 68 §68.7 `restore_succeeded`（Final round 1 の Codex P2-15）: 控えの採番表から再開した復元で
+    // ホームへの遷移が失敗しても、控えの日時と剥がす案内を復元画面で出す（ホームの案内は 1 回だけの flag で、消すと出ない）
+    const user = userEvent.setup();
+    mockRestoreBackup.mockResolvedValueOnce(
+      ok({ ...RESTORED, used_backup_allocation: true, backup_created_at: "2026-12-01 09:30:00" }),
+    );
+    mockNavigate.mockRejectedValueOnce(new Error("synthetic navigate rejection"));
+    renderWithClient(<BackupRestorePage />);
+
+    await startRestoreConfirmation(user);
+    await user.click(screen.getByRole("button", { name: "7月3日 21:00 の控えに戻す" }));
+
+    expect(
+      await screen.findByText(
+        /戻した控えは 2026-12-01 09:30:00 のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/バックアップの復元に失敗しました/)).not.toBeInTheDocument();
+    expect(consumeRestoreSuccessPending()).toBe(false);
   });
 
   it("QR-05 REQ-901 shows created backup file path after manual backup", async () => {
@@ -784,5 +824,136 @@ describe("控えを選んで確かめる の file 名の表示 (REQ-901 / UI-11b
       within(dialog).getByRole("button", { name: "inventory.db の控えに戻す" }),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Invalid Date|1月1日 0:00|1月1日 00:00/);
+  });
+});
+
+describe("復元の後に直す品の対応済みの保存中 (REQ-907 / UI-11b、68 §68.4、Test Plan restore_missing)", () => {
+  // 行の形は 43 §43.9（復元の前の値の 1 組 `previous` を持つ）
+  const PREVIOUS: NonNullable<RestoreMissingProduct["previous"]> = {
+    name: "毛糸 赤",
+    jan_code: null,
+    department_name: "毛糸",
+    supplier_name: null,
+    selling_price: 500,
+    cost_price_centi: 300,
+    tax_rate: "10",
+    stock_unit: "pcs",
+    stock_quantity: 0,
+    stock_range: null,
+    maker_code: null,
+    pos_stock_sync: true,
+    is_discontinued: false,
+  };
+  const RED: RestoreMissingProduct = {
+    product_code: "2402000010016",
+    instore_code: "2402000010016",
+    has_reservation: true,
+    previous: PREVIOUS,
+  };
+  const BLUE: RestoreMissingProduct = {
+    ...RED,
+    product_code: "2402000020015",
+    instore_code: "2402000020015",
+    previous: { ...PREVIOUS, name: "毛糸 青" },
+  };
+
+  it("REQ-907 / 68 §68.4: 対応済みの保存が保留の間は別の行の操作と復元を待たせ、保存が済むと選んだ行だけ消えて再び進める", async () => {
+    const user = userEvent.setup();
+    let stored = [RED, BLUE];
+    const baseSettings = [
+      { key: "backup_enabled", value: "1", updated_at: "2026-07-06T00:00:00" },
+      { key: "backup_path", value: "/tmp/backups", updated_at: "2026-07-06T00:00:00" },
+    ];
+    mockGetSettings.mockImplementation(() =>
+      Promise.resolve(
+        ok([
+          ...baseSettings,
+          {
+            key: RESTORE_MISSING_PRODUCTS_KEY,
+            value: JSON.stringify(stored),
+            updated_at: "2026-07-06T00:00:00",
+          },
+        ]),
+      ),
+    );
+    mockGetProduct.mockResolvedValue(cmdError("商品が見つかりません", "not_found"));
+    const save = deferred<Awaited<ReturnType<typeof commands.updateSetting>>>();
+    mockUpdateSetting.mockReturnValueOnce(save.promise);
+
+    renderWithClient(<BackupRestorePage />);
+    // 復元の card を「復元の確認へ進む」まで進めておく
+    await openRestoreDetail(user);
+    const proceed = screen.getByRole("button", { name: "復元の確認へ進む" });
+    const selectBackup = screen.getByRole("button", { name: "この控えに戻す" });
+    const reregisterOther = screen.getByRole("button", { name: "毛糸 青 を登録し直す" });
+    await waitFor(() => {
+      expect(reregisterOther).toBeEnabled();
+    });
+
+    // 予約ありの品の「対応したので一覧から外す」は「くわしく見る」の中（TD-1279）
+    for (const details of screen.getAllByRole("button", { name: "くわしく見る" })) {
+      await user.click(details);
+    }
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }));
+
+    // 保存が保留の間: 復元へ進む 2 つの入口と、別の行の操作を押せない
+    await waitFor(() => {
+      expect(proceed).toBeDisabled();
+    });
+    expect(selectBackup).toBeDisabled();
+    expect(reregisterOther).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" }),
+    ).toBeDisabled();
+    mockInspectBackup.mockClear();
+    await user.click(proceed);
+    await user.click(selectBackup);
+    expect(mockCreateBackup).not.toHaveBeenCalled();
+    expect(mockInspectBackup).not.toHaveBeenCalled();
+    expect(mockRestoreBackup).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: JSON.stringify([BLUE]),
+    });
+
+    // 保存が済む: 選んだ行だけ消え、復元へ進める
+    stored = [BLUE];
+    save.resolve(ok(null));
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText(/毛糸 赤/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(proceed).toBeEnabled();
+    });
+    await user.click(proceed);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(mockCreateBackup).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-901 / UI-11b-D17（sales_reimport）: 設定の取得全体の失敗では売上の取込みの項目を出さず、取得の失敗と再読込を出し、読めると項目が出る", async () => {
+    const user = userEvent.setup();
+    // 正常な印も届かない（68 §68.11 の初期読込失敗）
+    mockGetSettings.mockResolvedValueOnce(cmdError("設定を読めません"));
+    renderWithClient(<BackupRestorePage />);
+
+    expect(await screen.findByText("バックアップ情報を取得できませんでした")).toBeInTheDocument();
+    expect(screen.queryByText(/売上を取り込んでください/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/復元の後に直す品/)).not.toBeInTheDocument();
+
+    mockGetSettings.mockResolvedValue(
+      ok([
+        {
+          key: RESTORE_SALES_REIMPORT_SINCE_KEY,
+          value: "2026-12-01 21:00:00",
+          updated_at: "2026-12-11T00:00:00",
+        },
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "再読込" }));
+    expect(
+      await screen.findByText("控えを取った日（12月1日）より後の日の売上を取り込んでください"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("復元の後に直す品（残り 0 件）")).toBeInTheDocument();
   });
 });

@@ -15,6 +15,7 @@ pub(super) fn create_test_product(conn: &DbConnection, code: &str, stock: i64) {
     product_repo::insert_product(
         conn,
         &product_repo::NewProduct {
+            instore_code: None,
             product_code: code.to_string(),
             jan_code: None,
             name: format!("テスト商品 {}", code),
@@ -45,6 +46,7 @@ pub(super) fn create_plu_exported_product(conn: &DbConnection, code: &str, stock
     product_repo::insert_product(
         conn,
         &product_repo::NewProduct {
+            instore_code: None,
             product_code: code.to_string(),
             jan_code: None,
             name: format!("PLU登録済み商品 {}", code),

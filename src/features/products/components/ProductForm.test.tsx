@@ -526,7 +526,8 @@ describe("ProductForm (UI-01b)", () => {
     });
   });
 
-  it("REQ-402 suggests PLU target from normalized candidates and keeps JAN-8 false", () => {
+  it("REQ-402 / UI-01b-D18 suggests PLU target when the 元JAN is a valid sales number (JAN-8 included)", () => {
+    // D-189: 有効な JAN-8 もオンを提案する（旧い「13 桁だけ」を改めた）。検査数字違い・元JAN なしはオフ
     function StatefulProductForm() {
       const [values, setValues] = React.useState<ProductFormValues>(createProductFormDefaults);
       return (
@@ -555,6 +556,12 @@ describe("ProductForm (UI-01b)", () => {
     expect(screen.getByLabelText("レジにバーコード登録する")).toBeChecked();
 
     fireEvent.change(input, { target: { value: "９６３８５０７４" } });
+    expect(screen.getByLabelText("レジにバーコード登録する")).toBeChecked();
+
+    fireEvent.change(input, { target: { value: "4901234567890" } });
+    expect(screen.getByLabelText("レジにバーコード登録する")).not.toBeChecked();
+
+    fireEvent.change(input, { target: { value: "" } });
     expect(screen.getByLabelText("レジにバーコード登録する")).not.toBeChecked();
   });
 });
@@ -874,7 +881,7 @@ describe("ProductForm SC8a/SC8b/SC8c 部門・税率 select と取引先 picker�
         <ProductForm
           mode="create"
           values={values}
-          departments={[makeMockDepartment({ id: 1, name: "毛糸", code_prefix: "Y" })]}
+          departments={[makeMockDepartment({ id: 1, name: "毛糸" })]}
           suppliers={[makeMockSupplier({ id: 1, name: "既存取引先" })]}
           errors={{}}
           saveError={null}
@@ -897,7 +904,8 @@ describe("ProductForm SC8a/SC8b/SC8c 部門・税率 select と取引先 picker�
     return { onValuesChange, setValues: externalSetValues };
   }
 
-  it("SC8a: 部門selectは未選択時にplaceholderを表示し偽optionを持たず、実在部門選択でsuffix込み表示とnumber復元がround-tripする（L8-D2, L8-D5）", async () => {
+  it("SC8a: 部門selectは未選択時にplaceholderを表示し偽optionを持たず、実在部門選択で部門名の表示とnumber復元がround-tripする（L8-D2, L8-D5）", async () => {
+    // 旧い suffix「（独自コード可）」は D-188 で外した（どの部門でも店内コードを保存時に割り当てる。51 UI-01b-D4）
     const user = userEvent.setup();
     const { onValuesChange, setValues } = renderForm(createProductFormDefaults, {
       errors: { departmentId: "部門を選択してください" },
@@ -911,9 +919,9 @@ describe("ProductForm SC8a/SC8b/SC8c 部門・税率 select と取引先 picker�
 
     await user.click(trigger);
     expect(screen.queryByRole("option", { name: "選択してください" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: "毛糸（独自コード可）" }));
+    await user.click(screen.getByRole("option", { name: "毛糸" }));
 
-    expect(trigger).toHaveTextContent("毛糸（独自コード可）");
+    expect(trigger).toHaveTextContent("毛糸");
     // onValuesChange は React.Dispatch<SetStateAction<...>> なので functional updater
     // (prev) => ({ ...prev, departmentId: Number(value) }) を受け取る。updater を解決して
     // departmentId が number（"1" でなく 1）であることを検査する
@@ -1128,7 +1136,7 @@ describe("ProductForm cost centi, label and pack helper (UI-01b-D24)", () => {
     return latest;
   }
 
-  const department = makeMockDepartment({ id: 1, code_prefix: "KM" });
+  const department = makeMockDepartment({ id: 1 });
   const createValues = {
     ...createProductFormDefaults,
     name: "合成の試験品",
@@ -1144,7 +1152,7 @@ describe("ProductForm cost centi, label and pack helper (UI-01b-D24)", () => {
     await user.type(screen.getByLabelText("入り数"), "12");
     await user.click(screen.getByRole("button", { name: "原価に入れる" }));
     expect(screen.getByLabelText("原価（税抜、必須）")).toHaveValue("83.33");
-    const request = buildCreateProductRequest(latest.values, [department]).request;
+    const request = buildCreateProductRequest(latest.values, [department], "key").request;
     expect(request?.cost_price_centi).toBe(8333);
     expect(JSON.stringify(request)).not.toMatch(/1000|"12"|pack/);
     expect(screen.getByLabelText("原価（税抜、必須）")).toHaveAttribute("inputmode", "decimal");

@@ -2,6 +2,7 @@
 //!
 //! docs/function-design/40-cmd-product.md §5.4 + 42-cmd-sales-stocktake.md §22.6 に基づく実装。
 
+use crate::biz::instore_csv;
 use crate::biz::product_service::{self, ImportRow};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
@@ -257,6 +258,7 @@ pub fn preview_import(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     let conn = state
@@ -264,6 +266,83 @@ pub fn preview_import(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
+}
+
+/// アプリのデータの保存先（番号入りCSV の置き場の親）
+fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CmdError> {
+    use tauri::Manager;
+    app.path()
+        .app_data_dir()
+        .map_err(|error| CmdError::internal("アプリデータの保存先を取得できません", error))
+}
+
+/// 番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
+///
+/// 40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
+/// 成功時はファイル名と照合した行数を返す
+#[tauri::command]
+#[specta::specta]
+pub fn prepare_instore_code_csv(
+    state: State<AppState>,
+    app: tauri::AppHandle,
+    file_bytes: Vec<u8>,
+    external_numbers: String,
+) -> Result<instore_csv::PreparedInstoreCsv, CmdError> {
+    let app_data_dir = app_data_dir(&app)?;
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    instore_csv::prepare_instore_code_csv(&mut conn, &app_data_dir, &file_bytes, &external_numbers)
+        .map_err(CmdError::from)
+}
+
+/// 準備に成功した番号入りCSV の一覧（新しい順）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn list_prepared_instore_csvs(
+    app: tauri::AppHandle,
+) -> Result<Vec<instore_csv::PreparedInstoreCsvEntry>, CmdError> {
+    instore_csv::list_prepared_instore_csvs(&app_data_dir(&app)?).map_err(CmdError::from)
+}
+
+/// 一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn preview_prepared_instore_csv(
+    state: State<AppState>,
+    app: tauri::AppHandle,
+    file_name: String,
+) -> Result<product_service::ImportPreview, CmdError> {
+    let file_bytes = instore_csv::read_prepared_instore_csv(&app_data_dir(&app)?, &file_name)
+        .map_err(CmdError::from)?;
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
+}
+
+/// 一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
+///
+/// 40-cmd-product.md §5.4
+#[tauri::command]
+#[specta::specta]
+pub fn export_prepared_instore_csv(
+    app: tauri::AppHandle,
+    file_name: String,
+    destination_path: String,
+) -> Result<(), CmdError> {
+    instore_csv::export_prepared_instore_csv(
+        &app_data_dir(&app)?,
+        &file_name,
+        std::path::Path::new(&destination_path),
+    )
+    .map_err(CmdError::from)
 }
 
 /// プレビュー済みの一括インポートを確定する
@@ -294,6 +373,74 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
+
+    #[test]
+    fn test_wire_revisit_req101_req104_numbers_keep_leading_zero_and_null_and_reject_numeric_input()
+    {
+        // REQ-101・REQ-104 / 40 §5.4、43 §43.9（Test Plan wire_revisit）: 番号は wire でも文字列。先頭の 0 と null は
+        // そのまま往復し、数値で来た番号は受けない（JS の数値にすると先頭の 0 が落ち、13 桁の比較が壊れる）
+        let create = |jan_code: serde_json::Value, reregister: serde_json::Value| {
+            serde_json::from_value::<product_service::ProductCreateRequest>(serde_json::json!({
+                "jan_code": jan_code, "name": "合成", "department_id": 1, "selling_price": 500,
+                "cost_price_centi": 300, "tax_rate": "10", "stock_unit": "pcs", "initial_stock": 0,
+                "maker_code": null, "supplier_id": null, "pos_stock_sync": true, "plu_target": false,
+                "idempotency_key": "k", "confirmed_candidate_keys": null, "reregister": reregister,
+            }))
+        };
+        let null = serde_json::Value::Null;
+        let target =
+            serde_json::json!({ "product_code": "2402000010016", "instore_code": "2402000010016" });
+        let kept = create("01234565".into(), target).unwrap();
+        assert_eq!(kept.jan_code.as_deref(), Some("01234565"));
+        assert_eq!(kept.reregister.unwrap().instore_code, "2402000010016");
+        assert_eq!(create(null.clone(), null.clone()).unwrap().jan_code, None);
+        assert!(create(1234565.into(), null.clone()).is_err());
+        let numeric =
+            serde_json::json!({ "product_code": "K-1", "instore_code": 2402000010016_i64 });
+        assert!(create(null.clone(), numeric).is_err());
+
+        // 取込みの行: preview が返した値を、確定がそのまま受ける
+        let row = serde_json::json!({
+            "line_no": 2, "product_code": "01234565", "name": "合成", "department_id": 1,
+            "selling_price": 500, "cost_price_centi": 300, "tax_rate": "10", "stock_unit": null,
+            "initial_stock": null, "jan_code": null, "maker_code": null, "supplier_id": null,
+            "pos_stock_sync": null, "plu_target": null, "instore_code": "2402000010016", "warnings": [],
+        });
+        let parsed: product_service::ImportRow = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), row);
+        let mut numeric_row = row.clone();
+        numeric_row["instore_code"] = 2402000010016_i64.into();
+        assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
+
+        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null、
+        // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
+        let missing = serde_json::json!([
+            { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
+              "previous": {
+                  "name": "合成", "jan_code": "01234565", "department_name": "ヘア雑貨",
+                  "supplier_name": null, "selling_price": 500, "cost_price_centi": 8333,
+                  "tax_rate": "8", "stock_unit": "m", "stock_quantity": -130,
+                  "stock_range": { "low": -200, "high": 0 }, "maker_code": null,
+                  "pos_stock_sync": false, "is_discontinued": true,
+              } },
+            { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
+              "previous": null },
+        ]);
+        let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
+            serde_json::from_value(missing.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), missing);
+
+        // 復元で元JAN を空にした品（71 §71.7、TD-1278）: 画面が読む JSON と同じ形で、番号は文字列、品名の null を保つ
+        let cleared = serde_json::json!([
+            { "product_code": "A-1", "name": "合成A", "number": "2402000010016",
+              "holder_product_code": "K-1", "holder_name": "合成B" },
+            { "product_code": "A-2", "name": "合成C", "number": "2402000020015",
+              "holder_product_code": "2402000020015", "holder_name": null },
+        ]);
+        let parsed: Vec<crate::mnt::backup::RestoreJanClearedProduct> =
+            serde_json::from_value(cleared.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), cleared);
+    }
 
     #[test]
     fn test_preview_import_req104_empty_file_validation() {

@@ -30,7 +30,7 @@
 | REQ-104 / CMD-01 | UI-01c-D2 | UI は§60.4の準備・preview・commitを生成済みのbindingから呼ぶ。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`ImportRow` / `ImportErrorRow` / `ImportDuplicateRow` / `ImportPreview` / `ProductImportResult` を generated binding に出す。既存 `product_service::ImportResult` は `ProductImportResult` に rename して、売上 CSV 取込みの `ImportResult` と TS 名を衝突させない。 | Rust 側 command は存在するが、現状 `src/lib/bindings.ts` に商品一括インポート用 command がない。`typedInvoke` fallback は退役済みなので、ad hoc invoke は採用しない。 |
 | REQ-104 / UI-01c | UI-01c-D3 | ファイル選択は UI-07 と同じ plain `<input type="file" accept=".csv,.txt">` + drag/drop で始める。`@tauri-apps/plugin-dialog` は導入しない。Windows native では HTML5 drag/drop を frontend に届かせるため、Tauri main window の `dragDropEnabled` を `false` にする。 | plugin-dialog は npm / cargo 依存、Tauri 登録、capability 追加を伴う。UI-01c 単独で導入すると scope が増える。Tauri 既定の file-drop event は Windows で HTML drop event を奪うため、今回の dropzone 実装とは相性が悪い。将来のネイティブダイアログ統合は UI_TECH_STACK §6.5.4 の再検討対象に残す。 |
 | REQ-104 / UI-01c | UI-01c-D4 | 画面状態は `idle` / `previewing` / `preview` / `committing` / `result` / `error` の discriminated union + reducer にする。preview 結果は画面 state に保持し、server cache は作らない。 | BIZ-01 設計が「プレビュー結果はフロントエンド側で保持し、commit 時に送信」としている。Zustand / XState は cancel/resume/並行状態がない初回実装では過剰。 |
-| REQ-104 / UI-01c | UI-01c-D5 | プレビューは新規登録可能行、エラー行、重複行、要採番の行番号を示す。画面上部に件数サマリを置き、新規登録可能行と重複行の詳細テーブルは先頭 50 行までを既定表示にする（エラー行の詳細テーブルは UI-01c-D18 で全件）。 | 商品マスタは数千行規模になり得る。全行を無制限に描画すると重く、利用者の判断に必要な先頭確認と件数確認を優先する。 |
+| REQ-104 / UI-01c | UI-01c-D5 | プレビューは新規登録可能行、エラー行、重複行、要採番の行番号を示す。画面上部に件数サマリを置き、新規登録可能行と重複行の詳細テーブルは先頭 50 行までを既定表示にする（エラー行の詳細テーブルは UI-01c-D18 で全件）。重複行は「次の 50 件を表示」で 51 件目以降も出して選べる（選べない行の上書きを確定できないままにしない。選んだ行は表示の件数によらず確定に入る）。 | 商品マスタは数千行規模になり得る。全行を無制限に描画すると重く、利用者の判断に必要な先頭確認と件数確認を優先する。 |
 | REQ-104 / duplicate | UI-01c-D6 | 重複行は既定で「スキップ」にし、行ごとに「上書き」を選べる。全重複をまとめて上書きする操作は初回実装では置かない。 | 上書きは既存商品情報を変える操作で影響が大きい。大量一括上書きは誤操作時の被害が大きいため、初回は行単位で明示選択させる。 |
 | REQ-104 / duplicate | UI-01c-D7 | `上書き` を 1 件以上選んで「取り込む」を押した場合は確認ダイアログを出す。全件新規または重複全スキップなら確認なしで commit する。 | 上書きは破壊的に近い状態変更で、DSR-07 の確認境界に該当する。新規登録だけなら通常の保存操作であり、不要な確認は挟まない。 |
 | REQ-104 / UI-01c | UI-01c-D8 | 通常の行エラーは該当行を除く。`has_number_conflict` が真、または `needs_number_lines` が空でない間は確定不可。 | 別品への予約の付替えを防ぐ。 |
@@ -44,6 +44,7 @@
 | REQ-104 | UI-01c-D16 | 新規で `PLU対象` が空欄か列がない場合、元JANなしは `0`、元JANがあり販売番号が有効なら `1` とする（共有元JANの品を含む。30 BIZ-01-D2）。明示した `1` / `0` を優先する。 | 上書きの空欄は既存設定を保持する。 |
 | REQ-104 / D-122 | UI-01c-D17 | （proposed・未実装、JAN の別名の runtime の lane）重複行の `old_jan_question` が `Some(前の JAN)` で、その行に `上書き` を選んだときだけ、同じ行に「前の番号（{前の JAN}）のバーコードが付いた現物は店にありますか」と `ある` / `ない` の二択を出す（既定 `ない`。radio と文字で示し、色だけで示さない）。送る集合は [30](30-biz-product-service.md) §4.9.2 と同じ 1 式 `{ (r.import_row.product_code, r.old_jan_question) \| r ∈ duplicate_rows, r.old_jan_question が Some, r に「上書き」を選んだ, r の答えが「ある」 }` で、`oldJanAliases`（`{ product_code, old_jan }` の配列。`old_jan` は `old_jan_question` の値をそのまま入れ、UI で書き換えない）として commit に送る。`スキップ` に戻した行の答えは送らない（選択は保持してよい）。問いを出してよい行は BIZ の `old_jan_question` だけで決め、UI が見るのはその行自身の `上書き` の選択だけで、**ほかの**重複行の上書きの選択から UI が問いの出し入れを判定し直さない（判定の規則を UI に写さない。ほかの行の選択に依る条件は commit の判定表の J6 が判定する。30 §4.9.2）。`ImportRow.warnings` は新規登録候補の行と重複行の両方で、行の中に text + icon で出す（別名の warning を含む。[30](30-biz-product-service.md) BIZ-01-D9）。あわせて warning を持つ行（新規登録候補の行と重複行）は、詳細テーブルの先頭 50 行の制限（UI-01c-D5）と別に、一覧の上に件数と、行ごとの行の番号（`line_no`）と warning の文を全件まとめて出す（warning を持つ行が無ければまとめを出さない）。commit の判定表の J5 は行の `warnings` にある別名の warning を利用者に見せた証拠として扱うので、51 件目以降の行の warning も画面に出す。UI は warning の文を解析せず種類で分けないので、warningは同行にも示す。commit の失敗は §60.6 の commit の失敗と同じく preview・答え・上書きの選択を保ったまま Alert に BIZ の message を出し、次の操作を [30](30-biz-product-service.md) §4.9.2 の判定表の「回復」の列のとおり error の field で分けて示す（message の文と回復は判定表だけが持ち、UI は message を解析しない）: field が `old_jan_aliases`（判定表の J6）→ 名指された P の答えを `ない` に直すか Q の行を `スキップ` にして、preview をやり直さずにもう一度「取り込む」（ファイルの選び直しを求めない）。field なし → ファイルを選び直して preview し直す導線。 | owner の決定（repo 外の回答台帳 TD-284・TD-286）。入力の誤りの訂正（前の番号の現物は無い）とメーカーの番号の変更（前のバーコードの在庫が残る）を分け、前の番号で売れた分を同じ商品へたどる。既定を `ない` にして黙って誤った商品へ付けない。問いを上書きを選んだ行にだけ出すのは、上書きしない行は JAN が変わらないため。答えを wire の別の一覧にするのは、`overwriteCodes` と同じ「選んだ行の product_code」の形にそろえるため（`ImportRow` に field を足すと新規行にも意味の無い欄ができる）。問いで見せた前の JAN を組で返すのは、preview の後に JAN が別の値へ変わったとき、問いで見せていない番号を別名にしないため（commit が DB の今の JAN と照らす）。 |
 | REQ-104 / D-140 | UI-01c-D18 | エラー行の詳細テーブルは UI-01c-D5 の先頭 50 行の制限に掛けず、全件を行の番号（`line_no`）と内容（`errors` を ` / ` で結んだ BIZ の文）で出す。表の上に `エラー行は取り込みません。各行の案内を確認してください。CSVを直したときは「ファイルを選び直す」で読み込み直してください` を出す。UI は文を解析せず、種類で分けず、色だけで示さない。新規登録候補と重複行の表の 50 行の制限は変えない。 | 商品 CSV の取込みは、黙って入る形の行を行の error で名指して止める（[30](30-biz-product-service.md) BIZ-01-D10、owner の決定 repo 外の回答台帳 TD-421・TD-426）。初期投入は数千行で、51 行目より後のエラー行が「他 N 件」に隠れると、どの行を直すかがその画面で分からない（D-127 の使い手に押しつけない）。エラー行は CSV を直すための一覧なので全件が要り、正常な行は件数と先頭の確認で足りる。却下: 50 行と「他 N 件」のまま（直す行を名指せない）、ページ送り（操作が増え、全体を見渡せない）、エラー行の一覧の file の書出し（新しい保存の経路と FilePicker の保存の追加が要る。画面の全件で足りる）。全行がエラーの数千行の file でも 1 つの表で描く（行は文字だけで、行ごとの操作を持たない）。 |
+| REQ-907 / TD-1281 | UI-01c-D19 | 「復元の後に直す品」の一覧（[68](68-ui-backup-restore.md) §68.4 の種類1）の「商品 CSV で入れ直す」から移ったときだけ、画面の上に、その品の JAN を入れ直す案内を出す。品は route の search（`fixJanCode` = 商品キー、`fixJanName` = 品名。どちらも文字列で受け、先頭の 0 を保つ）で受け、2 つそろったときだけ出す。見出し「{品名} の JAN を入れ直します」、「商品キー {キー}」、手順の 6 行「商品 CSV の {品名} の行で、「商品コード」の欄に商品キー {キー} を書きます。」「同じ行の「JANコード」の欄に、箱にある JAN を書きます。」「商品名・売価などのほかの欄は、今の登録と同じ内容にします（CSV の内容で上書きします）。」「その商品 CSV を、この画面の「ファイルを選択」で読み込みます。」「「既存商品との重複」の表で、{キー} の「上書き」を選びます。」「「インポート実行」を押し、確認の「上書きして実行」を押します。」、結びの「取り込みが済むと、「復元の後に直す品の一覧へ戻る」が出ます。」。案内は `result` の前まで出し続け、`result` では「復元の後に直す品の一覧へ戻る」の link（`/settings/backup`）を先頭に出す（戻った訪問で、一覧が直し終わった結果を出す。68 §68.4）。一覧を経ずに開いた画面には、案内も link も出さない。 | 元JAN を直す道は CSV の上書きだけ（51 UI-01b-D5）で、移り先がファイルを選ぶだけの画面だと、どの品の行に何を書き、どこで上書きを選ぶかが分からない（owner の決定、repo 外の回答台帳 TD-1281。D-127 の「起きたその画面で直し方を名指す」）。ほかの欄の行を置くのは、上書きが CSV の内容で品名・売価も書き換えるため。棄却: この画面で JAN だけを入れる欄を足す（JAN を直す道を 2 つにしない）／ 品を画面の間の記憶で渡す（reload で消える。再登録の search と同じ形にする）。 |
 
 ## 60.2 Component / Route 構成
 
@@ -69,11 +70,15 @@ src/
 
 ## 60.3 State Machine
 
-「番号入りCSVを準備」で原本を上書きせず写しを保存。元表へ文字列で戻し、予行と本番に同じ写しを使う。発番待ちは51と同じ案内。戻る・再準備で既発行番号を変えない。
+作成した番号入りCSVの一覧を読めなければ理由を表示し、「一覧を読み直す」で一覧だけを再取得する。写しを保存した後に内容を表示できなければ、保存したファイル名と理由を示す。「写しの内容をもう一度確かめる」は、そのファイル名で `previewPreparedInstoreCsv` を呼び、照合済みの行数を保つ。
+
+「番号入りCSVを準備」は、要採番の行があるときと、要採番が0行でも店内コード入りの行があるとき（番号を変えない訂正版）に出す。準備の間はファイルの選び直しと、確定・上書きの選択・上書きの確認の実行を待たせる（表示名・行・書出しの対象を同じ選択のものにし、準備が番号を予約している間に同じ行を確定しない）。番号の重なり（30 §4.3）があるCSVは、準備が採番・予約の前に行・欄・相手の文で止める。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら大きさの超過と、保存・予約が0件であることを表示して止める（CSVを分ける案内はしない。分けると同じ元JANの行が互いに見えない）。保存・一覧追加・予約確定は行わない。上限内なら `{app_data}/product-csv/` に自動保存し、全行を読み戻して照合する（30 §4.8）。一致したらその写しの読取り専用previewに「全 N 行を照合しました」と示す。不一致なら該当行番号と欄を示し、一覧・予約を増やさない。詳細表の表示件数はUI-01c-D5・D18に従う。
+
+一覧には準備に成功した写しを新しい順に並べる。選んだ行で再確認でき、店のPCに運ぶときは「USB などへ書き出す」を使う（TD-1262・TD-1263）。戻る・再準備でも番号を保ち、発番待ちは51と同じ案内にする。
 
 | State | 意味 | 主な表示 | 次の action |
 |---|---|---|---|
-| `idle` | ファイル未選択 | ドロップゾーン、CSV列の説明、注意文 | `file_selected` |
+| `idle` | ファイル未選択 | ドロップゾーン、CSV列の説明、注意文、作成した番号入りCSVの一覧 | `file_selected` |
 | `previewing` | CSV を backend で preview 中 | spinner + 「CSVを確認しています」 | `preview_succeeded` / `preview_failed` |
 | `preview` | preview 表示中 | 件数サマリ、エラー行、重複行、取込ボタン | `toggle_overwrite` / `commit_requested` / `reset` |
 | `committing` | commit 実行中 | 操作 disabled、spinner + 「取り込んでいます」 | `commit_succeeded` / `commit_failed` |
@@ -100,15 +105,18 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 
 ## 60.4 Command / DTO Contract
 
-「番号入りCSVを準備」では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。保存した写しを読取り専用previewで開き、キー・元JAN・店内コード・連動を照合する。
+「番号入りCSVを準備」では、選んだ取込対象CSVと、元表から「対象外行の外部番号」欄に1行1番号で貼り付けた文字列を一緒に40 §5.4へ渡す。対象外番号がなければ空欄でよい。先頭の0を保ち、入力した番号と件数を確認できる。対象外番号は照合だけに使い、写しには出さない。照合結果の表示と成功時のpreviewは§60.3に従う。
 
 UI-01c 実装 PR では以下を generated binding に出す。
 
 | Command / Type | Existing backend | UI-01c usage |
 |---|---|---|
-| `commands.prepareInstoreCodeCsv` | 40 §5.4 | 対象CSVと対象外番号から番号入りの写しを保存 |
-| `commands.previewImport(fileBytes)` | Rust command は既存、generated 未対応 | file bytes を preview し、行分類を表示 |
-| `commands.commitImport(validRows, overwriteCodes)` | Rust command は既存、generated 未対応 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
+| `commands.prepareInstoreCodeCsv(fileBytes, externalNumbers)` | 40 §5.4 | 対象CSVと対象外番号から番号入りの写しを保存 |
+| `commands.listPreparedInstoreCsvs()` | 40 §5.4 | 準備に成功した写しの一覧（新しい順） |
+| `commands.previewPreparedInstoreCsv(fileName)` | 40 §5.4 | 選んだ写しの読取り専用 preview |
+| `commands.exportPreparedInstoreCsv(fileName, destinationPath)` | 40 §5.4 | 選んだ写しを、選んだ保存先へ同じ内容で書き出す |
+| `commands.previewImport(fileBytes)` | 40 §5.4 | file bytes を preview し、行分類を表示 |
+| `commands.commitImport(validRows, overwriteCodes)` | 40 §5.4 | 新規行 + 上書き選択済み重複行を commit。（proposed・未実装、D-122）3 つ目の引数 `oldJanAliases`（`{ product_code, old_jan }` の配列）に前の JAN の問いの `ある` の行を載せる（[42](42-cmd-sales-stocktake.md) §22.6） |
 | `ImportRow` | Rust type は既存、`specta::Type` 未対応 | commit payload、preview table |
 | `ImportErrorRow` | Rust type は既存、`specta::Type` 未対応 | error table |
 | `ImportDuplicateRow` | Rust type は既存、`specta::Type` 未対応 | duplicate table、overwrite 選択。（proposed・未実装、D-122）`old_jan_question: string \| null` で前の JAN の問いを出す行を示す（UI-01c-D17） |
@@ -130,10 +138,11 @@ UI-01c 実装 PR では以下を generated binding に出す。
 - 取込ボタンの label は、上書き選択がある場合 `選択した内容で取り込む`、新規のみの場合 `取り込む` とする。
 - `committing` 中は取込ボタン、ファイル選択、上書き切替を disabled にする。戻る / reset は commit 完了後に出す。
 - `result` では `created_count`, `updated_count`, `skipped_count` を数値で示し、`商品と在庫へ戻る` と `別のCSVを取り込む` を出す（UI-01c-D11。今の build は `商品一覧を確認`）。
+- 「復元の後に直す品」の一覧から移ったときの案内と、`result` の「復元の後に直す品の一覧へ戻る」は UI-01c-D19。
 
 ## 60.6 Error / Recovery
 
-番号衝突・付替えは処理を止め、行・相手・欄を表示する。元資料の訂正後再検査し、本物の重複なら割当を動かさずownerへ知らせる。
+番号衝突・付替えは処理を止め、行・相手・欄を表示する。同じCSVの2行が同じ番号でぶつかるときは、両方の行に、相手の行番号と欄を示す（TD-1277）。元資料の訂正後再検査し、本物の重複なら割当を動かさずownerへ知らせる。同じCSVで元JANを直す登録済みの品の今の元JANは、相手にしない（確定の後の値で見る。CSVを分けずに1回で取り込める。30 §4.3、TD-1274）。直す行が行エラーのときは取り込まれないので、今の元JANを使う行を番号衝突として出し、直す行の行番号と「その行のエラーを直して読み込み直す」を示す。直す行（同じ元JANの色の追加では相手の行）の上書きを選ばずに確定したときは、確定を止める文が上書きの要る相手を品（キーと品名）で名指す。「戻る」で preview と上書きの選択に戻り、その行の上書きを選んで確定し直せる。新しい行の商品コードがレジの枠の番号と重なるときは、枠の番号と、PLUをレジへ書いても残ること・直し方の順を表示する（30 §4.3）。
 
 - ファイル空: CMD validation error を Alert に表示し、ファイル選択へ戻れる。
 - 文字コード判別不能 / 必須列不足: file-level error として Alert に表示し、別ファイルを選べる。
@@ -171,6 +180,7 @@ UI-01c 実装 PR では以下を generated binding に出す。
 - UI-01c-D12: committing 中は操作が disabled になり、cancel 可能に見せない。
 - UI-01c-D13: Windows native L3 で FilePicker（native dialog + 任意 drop）、エラー・重複の見分け、上書き確認、結果導線を確認する。
 - UI-01c-D16: 共有連動品、JAN無し連動品、明示的非連動品の販売番号・設定が取込後と一致する。
+- UI-01c-D19: search に品があるときだけ品名・商品キー・手順が出て、取込みの後に一覧へ戻る link が出る。直接開いた画面には出ない。route は商品キーの先頭の 0 を保って画面へ渡す。
 - UI-01c-D18: 51 件目以降のエラー行も行の番号と BIZ の文（原因と直し方）で出て、表の上に取り込まない旨と直し方の文が出る。
 - UI-01c-D17（proposed・未実装、D-122）: `old_jan_question` のある重複行で `上書き` を選んだときだけ問いが出て既定が `ない`、`ある` かつ `上書き` の行だけが `oldJanAliases` に入り、`old_jan` が `old_jan_question` の値と同じで、`スキップ` に戻した行は入らない。field `old_jan_aliases` の error の後は preview・答え・選択が残り、答えを `ない` に直すとファイルを選び直さずに確定し直せる。ほかの失敗の message では preview し直す導線が出る。warning が重複行にも出る。新規登録候補の 51 件目の行の warning も、一覧の上のまとめに行の番号と文で出る。
 
@@ -181,3 +191,4 @@ UI-01c 実装 PR では以下を generated binding に出す。
 | 2026-06-25 | UI-01c Design Phase | route、generated command 方針、file input 例外、reducer state、preview/duplicate/commit UX、query invalidation、Windows native L3 を整理。 |
 | 2026-10-17 | JAN の別名の design lane（D-122） | UI-01c-D17（前の JAN の問い、`oldJanAliases`、重複行の warning）を追加。実装は JAN の別名の runtime の lane。 |
 | 2026-10-27 | 商品 CSV のプレビューの検査の lane（D-140） | UI-01c-D18（エラー行の全件表示と直し方の文）を追加し、UI-01c-D16 の warning の対象を BIZ-01-D10 の後の形に合わせた。 |
+| 2026-12-11 | 店内コードの①（PR #350） | UI-01c-D19（「復元の後に直す品」の一覧から移ったときの JAN の入れ直しの案内と、一覧へ戻る link。TD-1281）を追加。 |

@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { commands } from "@/lib/bindings";
+import { commands, type RestoreMissingProduct, type RestorePreviousProduct } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { toast } from "sonner";
 import {
@@ -33,6 +33,8 @@ vi.mock("@/lib/bindings", () => ({
   commands: {
     listDepartments: vi.fn(),
     listSuppliers: vi.fn(),
+    createSupplier: vi.fn(),
+    getSettings: vi.fn(),
     getProduct: vi.fn(),
     createProduct: vi.fn(),
     updateProduct: vi.fn(),
@@ -53,6 +55,8 @@ const BIZ_RECOUNT_MESSAGE =
 const mockListDepartments = vi.mocked(commands.listDepartments);
 const mockListSuppliers = vi.mocked(commands.listSuppliers);
 const mockGetProduct = vi.mocked(commands.getProduct);
+const mockCreateSupplier = vi.mocked(commands.createSupplier);
+const mockGetSettings = vi.mocked(commands.getSettings);
 const mockCreateProduct = vi.mocked(commands.createProduct);
 const mockUpdateProduct = vi.mocked(commands.updateProduct);
 const mockToggleDiscontinue = vi.mocked(commands.toggleDiscontinue);
@@ -71,6 +75,8 @@ beforeEach(() => {
   mockListDepartments.mockReset();
   mockListSuppliers.mockReset();
   mockGetProduct.mockReset();
+  mockCreateSupplier.mockReset();
+  mockGetSettings.mockReset();
   mockCreateProduct.mockReset();
   mockUpdateProduct.mockReset();
   mockToggleDiscontinue.mockReset();
@@ -92,17 +98,30 @@ describe("ProductFormPage (UI-01b)", () => {
     expect(screen.queryByText(/メモリNo/)).not.toBeInTheDocument();
   });
 
-  it("blocks create submit when JAN is blank and department has no code_prefix", async () => {
+  it("REQ-101 / UI-01b-D4 submits a JAN-less create in any department with a retry key and shows the 店内コード hint", async () => {
+    // 旧い「JAN が空なら独自コードを振れる部門だけ」の制限は D-188 で外した（51 UI-01b-D4・§7.5 Create 2・5）
     const user = userEvent.setup();
     mockListDepartments.mockResolvedValue({
       status: "ok",
-      data: [makeMockDepartment({ id: 2, name: "通常部門", code_prefix: null })],
+      data: [makeMockDepartment({ id: 2, name: "通常部門" })],
     });
     mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+    mockCreateProduct.mockResolvedValue({
+      status: "ok",
+      data: {
+        product_code: "2402000010016",
+        instore_code: "2402000010016",
+        reassigned_product_codes: [],
+        warnings: [],
+      },
+    });
 
     renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
 
     await user.type(await screen.findByLabelText(/^商品名/), "テスト商品");
+    expect(
+      screen.getByText("JANコードの無い商品は、保存時に店内コードを発行します。"),
+    ).toBeInTheDocument();
     await user.click(screen.getByLabelText(/^部門/));
     await user.click(await screen.findByRole("option", { name: "通常部門" }));
     await user.clear(screen.getByLabelText(/^売価/));
@@ -111,8 +130,472 @@ describe("ProductFormPage (UI-01b)", () => {
     await user.type(screen.getByLabelText(/^原価/), "300");
     await user.click(screen.getByRole("button", { name: "登録する" }));
 
-    expect(await screen.findByText(/独自コード発番対象/)).toBeInTheDocument();
-    expect(mockCreateProduct).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateProduct.mock.calls[0][0]).toMatchObject({
+      jan_code: null,
+      department_id: 2,
+      plu_target: false,
+      idempotency_key: expect.stringMatching(/^product-create-/) as string,
+      confirmed_candidate_keys: null,
+      reregister: null,
+    });
+  });
+
+  describe("復元の後の再登録（51 §7.5 Create 2a、UI-01b-D27・D29、Test Plan reregister_prefill）", () => {
+    const KEY = "2402000010016";
+    // 復元の前の値の 1 組（43 §43.9）: 既定と違う値を全部の欄に持つ。要再確認（7〜12）・廃番
+    const PREVIOUS: RestorePreviousProduct = {
+      name: "毛糸 赤",
+      jan_code: "01234565",
+      department_name: "通常部門",
+      supplier_name: "合成の取引先",
+      selling_price: 1200,
+      cost_price_centi: 8333,
+      tax_rate: "8",
+      stock_unit: "ball",
+      stock_quantity: 9,
+      stock_range: { low: 7, high: 12 },
+      maker_code: "MK-1",
+      pos_stock_sync: false,
+      is_discontinued: true,
+    };
+    const rowOf = (previous: RestorePreviousProduct | null): RestoreMissingProduct => ({
+      product_code: KEY,
+      instore_code: KEY,
+      has_reservation: true,
+      previous,
+    });
+    const settingsOf = (rows: unknown) =>
+      ({
+        status: "ok",
+        data: [
+          {
+            key: "restore_missing_products",
+            value: typeof rows === "string" ? rows : JSON.stringify(rows),
+            updated_at: "2026-12-11T00:00:00",
+          },
+        ],
+      }) as Awaited<ReturnType<typeof commands.getSettings>>;
+    const ORDER_GUIDE =
+      "控えを取った日より後の日の売上は、この品を登録する前に取り込んでください。上の在庫数にもう入っている売上を、登録した後に取り込むと、その分が二重に引かれることがあります。";
+    const DETAIL_GUIDE =
+      "復元の前にまだ取り込んでいなかった売上は、先に取り込むと、この品の在庫から引かれません。「売上データ取込み」の「商品別CSV取込み（Z004）」タブの「取り込んだ記録を見る」から、その精算の「詳細を見る」を開き、「明細」でこの品の売上が別の品に入っていないかを確かめてから、初期在庫を棚の数に合わせてください。";
+    const STOCK_GUIDE = "復元の前の在庫数を入れてあります。棚の数と違えば直してください。";
+    const SUPPLIER_REQUIRED = "取引先を選び直してから保存してください";
+    const onNavigateToList = vi.fn();
+    const onNavigateToMissingList = vi.fn();
+
+    const renderReregister = () =>
+      renderWithClient(
+        <ProductFormPage
+          mode="create"
+          reregister={{ productCode: KEY, instoreCode: KEY }}
+          onNavigateToList={onNavigateToList}
+          onNavigateToMissingList={onNavigateToMissingList}
+        />,
+      );
+    const chooseRadio = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => {
+      await user.click(screen.getByRole("radio", { name }));
+    };
+    const TO_REGISTER = /^レジにも登録する（前の登録があれば今の品名・売価に更新する）/;
+    const APP_ONLY = /^アプリにだけ登録し直す（レジは変えない）/;
+    const save = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole("button", { name: "登録する" }));
+    };
+
+    beforeEach(() => {
+      onNavigateToList.mockReset();
+      onNavigateToMissingList.mockReset();
+      unsavedDirty.length = 0;
+      mockListDepartments.mockResolvedValue({
+        status: "ok",
+        data: [makeMockDepartment({ id: 2, name: "通常部門" })],
+      });
+      mockListSuppliers.mockResolvedValue({
+        status: "ok",
+        data: [
+          makeMockSupplier({ id: 5, name: "合成の取引先" }),
+          makeMockSupplier({ id: 6, name: "別の取引先" }),
+        ],
+      });
+      mockGetSettings.mockResolvedValue(settingsOf([rowOf(PREVIOUS)]));
+      mockCreateProduct.mockResolvedValue({
+        status: "ok",
+        data: {
+          product_code: KEY,
+          instore_code: KEY,
+          reassigned_product_codes: [],
+          warnings: [],
+        },
+      });
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27（TD-1284・1285・1292）: 案内に品名が出て、復元の前の値が全部の欄に入って開き、開いただけでは未保存にならず、直した値で 1 回登録して一覧へ戻る。オフの在庫連動は単位を変えてもオフのまま", async () => {
+      const user = userEvent.setup();
+      renderReregister();
+
+      // 案内: どの品か（品名）と、変えられない商品キー・店内コード
+      expect(
+        await screen.findByText("毛糸 赤 を、前と同じ番号で登録し直します"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText(KEY)).toHaveLength(2);
+      expect(
+        screen.getByText(
+          "復元の前の内容を入れてあります。違うところは直してから保存してください。",
+        ),
+      ).toBeInTheDocument();
+      // 入れる欄（先頭の 0 を保つ元JAN、原価は円、数量単位・税率・部門・取引先は名前で）
+      expect(screen.getByLabelText(/^商品名/)).toHaveValue("毛糸 赤");
+      expect(screen.getByLabelText("JANコード")).toHaveValue("01234565");
+      expect(screen.getByLabelText("メーカー品番")).toHaveValue("MK-1");
+      expect(screen.getByLabelText(/^売価/)).toHaveValue("1200");
+      expect(screen.getByLabelText(/^原価/)).toHaveValue("83.33");
+      expect(screen.getByLabelText(/^初期在庫/)).toHaveValue("9");
+      expect(screen.getByLabelText(/^部門/)).toHaveTextContent("通常部門");
+      expect(screen.getByRole("button", { name: /^取引先/ })).toHaveTextContent("合成の取引先");
+      expect(screen.getByLabelText("税率")).toHaveTextContent("8%");
+      expect(screen.getByLabelText("数量単位")).toHaveTextContent("玉");
+      const posSync = screen.getByRole("checkbox", { name: /^POS販売で在庫を減らす/ });
+      expect(posSync).not.toBeChecked();
+      // 入れない欄: レジの二択は未選択
+      expect(screen.getByRole("radio", { name: TO_REGISTER })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: APP_ONLY })).not.toBeChecked();
+      // 初期在庫の欄の下: 復元の前の在庫数の文、当時の範囲（TD-1292）、順の案内と合わせる案内（UI-01b-D29）
+      expect(screen.getByText(STOCK_GUIDE)).toBeInTheDocument();
+      expect(screen.getByText("復元の前も要再確認でした（7〜12 玉）。")).toBeInTheDocument();
+      expect(screen.getByText(ORDER_GUIDE)).toBeInTheDocument();
+      expect(screen.getByText(DETAIL_GUIDE)).toBeInTheDocument();
+      // 開いただけでは未保存の変更にしない
+      expect(unsavedDirty.every((dirty) => !dirty)).toBe(true);
+
+      // 数量単位だけを別の個数の単位に変えても、復元の値でオフの在庫連動を提案で書き換えない
+      await user.click(screen.getByLabelText("数量単位"));
+      await user.click(await screen.findByRole("option", { name: "個" }));
+      expect(posSync).not.toBeChecked();
+      // 値を直す（代表の値 9 を棚の数に）
+      await user.clear(screen.getByLabelText(/^初期在庫/));
+      await user.type(screen.getByLabelText(/^初期在庫/), "10");
+
+      // 二択を選ぶまで保存しない
+      await save(user);
+      expect(
+        await screen.findByText(
+          "レジにも登録するか、アプリにだけ登録し直すかを選んでから保存してください",
+        ),
+      ).toBeInTheDocument();
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      await chooseRadio(user, TO_REGISTER);
+      await save(user);
+
+      await waitFor(() => {
+        expect(onNavigateToMissingList).toHaveBeenCalledTimes(1);
+      });
+      expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+      const request = mockCreateProduct.mock.calls[0][0];
+      expect(request).toMatchObject({
+        jan_code: "01234565",
+        name: "毛糸 赤",
+        department_id: 2,
+        supplier_id: 5,
+        selling_price: 1200,
+        cost_price_centi: 8333,
+        tax_rate: "8",
+        stock_unit: "pcs",
+        initial_stock: 10,
+        maker_code: "MK-1",
+        pos_stock_sync: false,
+        plu_target: true,
+        reregister: { product_code: KEY, instore_code: KEY },
+      });
+      // 廃番の値は要求に入らない（登録した品は表示中。TD-1288）
+      expect(JSON.stringify(request)).not.toMatch(/discontinued/);
+      expect(onNavigateToList).not.toHaveBeenCalled();
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27・D29: `m` の品の在庫数 130 は初期在庫 1.3 で入り、要再確認でない品には範囲の文が出ず、負の在庫数はそのまま入って 0 以上に直すまで保存できない。前の取引先が無い品は「取引先なし」のまま保存できる", async () => {
+      const user = userEvent.setup();
+      mockGetSettings.mockResolvedValue(
+        settingsOf([
+          rowOf({
+            ...PREVIOUS,
+            supplier_name: null,
+            stock_unit: "m",
+            stock_quantity: 130,
+            stock_range: null,
+          }),
+        ]),
+      );
+      const length = renderReregister();
+      expect(await screen.findByLabelText(/^初期在庫/)).toHaveValue("1.3");
+      expect(screen.getByText(STOCK_GUIDE)).toBeInTheDocument();
+      expect(screen.queryByText(/要再確認/)).not.toBeInTheDocument();
+      // 「POS販売で在庫を減らす」がオフの品にも同じ案内が出る（出し分けない）
+      expect(screen.getByText(ORDER_GUIDE)).toBeInTheDocument();
+      expect(screen.getByText(DETAIL_GUIDE)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^取引先/ })).toHaveTextContent("取引先なし");
+      length.unmount();
+
+      mockGetSettings.mockResolvedValue(
+        settingsOf([
+          rowOf({ ...PREVIOUS, supplier_name: null, stock_quantity: -4, stock_range: null }),
+        ]),
+      );
+      renderReregister();
+      const stock = await screen.findByLabelText(/^初期在庫/);
+      expect(stock).toHaveValue("-4");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      expect(
+        await screen.findByText("初期在庫は0以上の整数で入力してください"),
+      ).toBeInTheDocument();
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      await user.clear(stock);
+      await user.type(stock, "3");
+      await save(user);
+      await waitFor(() => {
+        expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+      });
+      expect(mockCreateProduct.mock.calls[0][0]).toMatchObject({
+        initial_stock: 3,
+        supplier_id: null,
+        plu_target: false,
+      });
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27・D29: 復元の前の値の無い行・組に当たる行の無い search は通常の初期値で開き、案内は商品キーで呼び、順の案内を出さない。通常の新規は一覧を読まない", async () => {
+      for (const rows of [
+        [rowOf(null)],
+        [{ ...rowOf(PREVIOUS), instore_code: "2402000020015" }],
+        [],
+      ]) {
+        mockGetSettings.mockResolvedValue(settingsOf(rows));
+        const view = renderReregister();
+        expect(
+          await screen.findByText(`商品キー ${KEY} の品 を、前と同じ番号で登録し直します`),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "この品は、復元の前の内容が残っていません。商品名などを入れてください。",
+          ),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText(/^商品名/)).toHaveValue("");
+        expect(screen.getByLabelText("JANコード")).toHaveValue("");
+        expect(screen.getByLabelText(/^初期在庫/)).toHaveValue("0");
+        expect(screen.getByRole("checkbox", { name: /^POS販売で在庫を減らす/ })).toBeChecked();
+        expect(screen.getByRole("button", { name: /^取引先/ })).toHaveTextContent("取引先なし");
+        for (const text of [STOCK_GUIDE, ORDER_GUIDE, DETAIL_GUIDE]) {
+          expect(screen.queryByText(text)).not.toBeInTheDocument();
+        }
+        expect(screen.queryByText(/復元の前の内容を入れてあります/)).not.toBeInTheDocument();
+        view.unmount();
+      }
+
+      mockGetSettings.mockClear();
+      renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+      expect(await screen.findByLabelText(/^商品名/)).toHaveValue("");
+      for (const text of [STOCK_GUIDE, ORDER_GUIDE, DETAIL_GUIDE]) {
+        expect(screen.queryByText(text)).not.toBeInTheDocument();
+      }
+      expect(mockGetSettings).not.toHaveBeenCalled();
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: 一覧の読取りの失敗（取得の失敗、欄の欠けた行、範囲の値の並びが違う行）は form を出さず、再試行でき、一覧へ戻れる", async () => {
+      const user = userEvent.setup();
+      // JSON にすると `stock_range` の欄が欠ける
+      const withoutRange = { ...PREVIOUS, stock_range: undefined };
+      const failures: Awaited<ReturnType<typeof commands.getSettings>>[] = [
+        {
+          status: "error",
+          error: {
+            kind: "internal",
+            message: "設定を読めません",
+            field: null,
+            error_id: null,
+            stocktake_recovery: null,
+          },
+        } as never,
+        settingsOf("{broken"),
+        settingsOf([{ ...rowOf(null), previous: withoutRange }]),
+        settingsOf([rowOf({ ...PREVIOUS, stock_range: { low: 12, high: 7 } })]),
+        // 別の組の行でも、形が違えば一覧の全体が読取りの失敗
+        settingsOf([rowOf(PREVIOUS), { product_code: "K-1" }]),
+      ];
+      for (const failure of failures) {
+        mockGetSettings.mockReset();
+        mockGetSettings.mockResolvedValueOnce(failure);
+        const view = renderReregister();
+        expect(await screen.findByText("復元の前の内容を読めませんでした")).toBeInTheDocument();
+        // 既定の値で黙って開かない
+        expect(screen.queryByLabelText(/^商品名/)).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "登録する" })).not.toBeInTheDocument();
+
+        // 開くたびに読む（前の読取りの結果を使い回さない）: 再試行で読めれば form が出る
+        mockGetSettings.mockResolvedValue(settingsOf([rowOf(PREVIOUS)]));
+        await user.click(screen.getByRole("button", { name: "もう一度読む" }));
+        expect(await screen.findByLabelText(/^商品名/)).toHaveValue("毛糸 赤");
+        view.unmount();
+      }
+
+      mockGetSettings.mockReset();
+      mockGetSettings.mockResolvedValue(settingsOf("{broken"));
+      renderReregister();
+      await user.click(await screen.findByRole("button", { name: "復元の後に直す品の一覧へ戻る" }));
+      expect(onNavigateToMissingList).toHaveBeenCalledTimes(1);
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27（D-127）: 前の取引先の名前が今の候補に無ければ未選択で開いて前の名前を名指し、選ぶまで登録しない。今ある取引先・新しく足した同じ名前・「取引先なし」のどれを選んでも保存できる", async () => {
+      const NOTICE =
+        "復元の前の取引先「合成の取引先」は、いまの取引先にありません。取引先を選び直してください。同じ名前は「新しい取引先を追加」で足せます。";
+      const openPicker = async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(screen.getByRole("button", { name: /^取引先/ }));
+        return within(await screen.findByRole("dialog", { name: "取引先を選択" }));
+      };
+      const choices: {
+        label: string;
+        choose: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
+        supplierId: number | null;
+      }[] = [
+        {
+          label: "今ある取引先",
+          choose: async (user) => {
+            const picker = await openPicker(user);
+            // ピッカーの中でも未選択（「取引先なし」を選択中にしない）
+            expect(picker.getByText("未選択")).toBeInTheDocument();
+            expect(picker.queryByText("選択中")).not.toBeInTheDocument();
+            await user.click(picker.getByRole("button", { name: "別の取引先" }));
+          },
+          supplierId: 6,
+        },
+        {
+          label: "取引先なし",
+          choose: async (user) => {
+            await user.click((await openPicker(user)).getByRole("button", { name: "取引先なし" }));
+          },
+          supplierId: null,
+        },
+        {
+          label: "新しい取引先を追加で同じ名前を足す",
+          choose: async (user) => {
+            const created = makeMockSupplier({ id: 9, name: "合成の取引先" });
+            mockCreateSupplier.mockResolvedValue({ status: "ok", data: created });
+            mockListSuppliers.mockResolvedValue({
+              status: "ok",
+              data: [makeMockSupplier({ id: 6, name: "別の取引先" }), created],
+            });
+            await user.click(
+              (await openPicker(user)).getByRole("button", { name: "新しい取引先を追加" }),
+            );
+            await user.type(await screen.findByLabelText("取引先名"), "合成の取引先");
+            await user.click(screen.getByRole("button", { name: "追加する" }));
+          },
+          supplierId: 9,
+        },
+      ];
+      for (const { label, choose, supplierId } of choices) {
+        const user = userEvent.setup();
+        mockCreateProduct.mockClear();
+        mockListSuppliers.mockResolvedValue({
+          status: "ok",
+          data: [makeMockSupplier({ id: 6, name: "別の取引先" })],
+        });
+        const view = renderReregister();
+        expect(await screen.findByText(NOTICE), label).toBeInTheDocument();
+        // 未選択（「取引先なし」に寄せない）
+        expect(screen.getByRole("button", { name: /^取引先/ })).toHaveTextContent(
+          "選択してください",
+        );
+        await chooseRadio(user, TO_REGISTER);
+        await save(user);
+        expect(await screen.findByText(SUPPLIER_REQUIRED), label).toBeInTheDocument();
+        expect(mockCreateProduct, label).not.toHaveBeenCalled();
+
+        await choose(user);
+        await waitFor(() => {
+          expect(screen.queryByText(NOTICE), label).not.toBeInTheDocument();
+        });
+        await save(user);
+        await waitFor(() => {
+          expect(mockCreateProduct, label).toHaveBeenCalledTimes(1);
+        });
+        expect(mockCreateProduct.mock.calls[0][0].supplier_id, label).toBe(supplierId);
+        view.unmount();
+      }
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27（D-127）: 同じ名前の取引先は ID が違っても選んだ状態で開き、候補を取得できない間は選ぶまで登録せず、前の部門の名前が無ければ部門を未選択で開いて名指す", async () => {
+      const user = userEvent.setup();
+      // 同じ名前が別の ID で在る（復元で ID が変わった）
+      mockListSuppliers.mockResolvedValue({
+        status: "ok",
+        data: [makeMockSupplier({ id: 77, name: "合成の取引先" })],
+      });
+      const sameName = renderReregister();
+      await screen.findByText("毛糸 赤 を、前と同じ番号で登録し直します");
+      expect(screen.getByRole("button", { name: /^取引先/ })).toHaveTextContent("合成の取引先");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      await waitFor(() => {
+        expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+      });
+      expect(mockCreateProduct.mock.calls[0][0].supplier_id).toBe(77);
+      sameName.unmount();
+
+      // 取引先の候補を取得できない: 前の取引先がある品は、選ぶまで登録しない（「取引先なし」に寄せて保存しない）
+      mockCreateProduct.mockClear();
+      mockListSuppliers.mockResolvedValue({
+        status: "error",
+        error: {
+          kind: "internal",
+          message: "取引先取得失敗",
+          field: null,
+          error_id: null,
+          stocktake_recovery: null,
+        },
+      } as never);
+      const noCandidates = renderReregister();
+      expect(await screen.findByText("取引先候補を取得できませんでした")).toBeInTheDocument();
+      expect(
+        screen.queryByText("取引先を指定しない登録・保存は続行できます。"),
+      ).not.toBeInTheDocument();
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      expect(await screen.findByText(SUPPLIER_REQUIRED)).toBeInTheDocument();
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      noCandidates.unmount();
+
+      // 前の部門の名前が今の候補に無い
+      mockListSuppliers.mockResolvedValue({
+        status: "ok",
+        data: [makeMockSupplier({ id: 5, name: "合成の取引先" })],
+      });
+      mockListDepartments.mockResolvedValue({
+        status: "ok",
+        data: [makeMockDepartment({ id: 3, name: "別の部門" })],
+      });
+      renderReregister();
+      const NOTICE =
+        "復元の前の部門「通常部門」は、いまの部門にありません。部門を選び直してください。";
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^部門/)).toHaveTextContent("選択してください");
+      await chooseRadio(user, APP_ONLY);
+      await save(user);
+      expect(await screen.findByText("部門を選択してください")).toBeInTheDocument();
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      await user.click(screen.getByLabelText(/^部門/));
+      await user.click(await screen.findByRole("option", { name: "別の部門" }));
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+      await save(user);
+      await waitFor(() => {
+        expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+      });
+      expect(mockCreateProduct.mock.calls[0][0]).toMatchObject({
+        department_id: 3,
+        supplier_id: 5,
+      });
+    });
   });
 
   it("allows no-supplier create when supplier options fail", async () => {
@@ -120,7 +603,7 @@ describe("ProductFormPage (UI-01b)", () => {
     const onNavigateToList = vi.fn();
     mockListDepartments.mockResolvedValue({
       status: "ok",
-      data: [makeMockDepartment({ id: 1, code_prefix: "Y" })],
+      data: [makeMockDepartment({ id: 1 })],
     });
     mockListSuppliers.mockResolvedValue({
       status: "error",
@@ -134,7 +617,12 @@ describe("ProductFormPage (UI-01b)", () => {
     });
     mockCreateProduct.mockResolvedValue({
       status: "ok",
-      data: { product_code: "Y-0001", warnings: [] },
+      data: {
+        product_code: "Y-0001",
+        instore_code: null,
+        reassigned_product_codes: [],
+        warnings: [],
+      },
     });
 
     const { queryClient } = renderWithClient(
@@ -148,7 +636,7 @@ describe("ProductFormPage (UI-01b)", () => {
 
     await user.type(await screen.findByLabelText(/^商品名/), "テスト商品");
     await user.click(screen.getByLabelText(/^部門/));
-    await user.click(await screen.findByRole("option", { name: "毛糸（独自コード可）" }));
+    await user.click(await screen.findByRole("option", { name: "毛糸" }));
     await user.clear(screen.getByLabelText(/^売価/));
     await user.type(screen.getByLabelText(/^売価/), "500");
     await user.clear(screen.getByLabelText(/^原価/));
@@ -541,17 +1029,21 @@ describe("ProductFormPage の現在庫（D-118 b2、51）", () => {
   });
 });
 
-describe("ProductFormPage の JAN を他の商品が使っているときのダイアログ（UI-01b-D26、D-141）", () => {
+describe("ProductFormPage の同じ元JAN の商品の確認（UI-01b-D26、D-188）", () => {
+  // 旧い D-141 の確認（独自コードで登録し、同じ JAN の商品の在庫連動を外す）は D-188 で置き換えた:
+  // 候補を品名で示し、同じ商品なら選んで開き、別の商品なら表示した候補を添えて追加する（51 UI-01b-D26、30 §4.2）
   const JAN = "4901234567887";
   const NAME = "青の布 2 色目";
-  // BIZ の message（30 BIZ-01-D11）は mock の値をそのまま出す。画面の文は 51 の文字どおりの literal で確かめる
-  const JAN_IN_USE_MESSAGE = `この JAN（${JAN}）はほかの商品が使っています: P-901「赤」（POS販売で在庫を減らす）`;
-  const SECOND_TEXT =
-    "色やサイズの違う別の品なら、独自コードで登録できます。JAN はこの商品にも残ります。JAN が同じ商品はレジの売上でどれが売れたか見分けられないため、この商品と、JAN が同じ商品は全て「POS販売で在庫を減らす」が「減らさない」になります（在庫は棚卸しと手入力で合わせます）。「商品コードだけ同じ」の商品は変わりません。";
-  const THIRD_TEXT =
-    "同じ品なら、新しく登録せずに、商品一覧で JAN を検索してその商品を直してください（廃番なら「表示に戻す」）。";
-  const WARNING =
-    "同じ JAN の商品 P-901「赤」の「POS販売で在庫を減らす」を「減らさない」にしました";
+  const MESSAGE = "同じ元JANの商品があります";
+  const RED = { product_code: "P-901", name: "赤の布" };
+  const WHITE = { product_code: "P-902", name: "白の布" };
+  const WARNING = "同じ元JANの商品「赤の布」に店内コード 2401000010019 を付けました";
+  const CREATED = {
+    product_code: "2401000010026",
+    instore_code: "2401000010026",
+    reassigned_product_codes: ["P-901"],
+    warnings: [WARNING],
+  };
 
   function cmdError(kind: "duplicate" | "validation", message: string, field: string | null) {
     return {
@@ -560,22 +1052,24 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
     };
   }
 
+  function candidatesError(candidates: { product_code: string; name: string }[]) {
+    const base = cmdError("duplicate", MESSAGE, "jan_code");
+    return { ...base, error: { ...base.error, jan_candidates: candidates } };
+  }
+
   function mockOptions() {
     mockListDepartments.mockResolvedValue({
       status: "ok",
-      data: [
-        makeMockDepartment({ id: 1, name: "布", code_prefix: "HZ" }),
-        makeMockDepartment({ id: 2, name: "通常部門", code_prefix: null }),
-      ],
+      data: [makeMockDepartment({ id: 1, name: "布" })],
     });
     mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
   }
 
-  async function submitWithJan(departmentOption: string) {
+  async function submitWithJan() {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText(/^商品名/), NAME);
     await user.click(screen.getByLabelText(/^部門/));
-    await user.click(await screen.findByRole("option", { name: departmentOption }));
+    await user.click(await screen.findByRole("option", { name: "布" }));
     await user.type(screen.getByLabelText(/^JANコード/), JAN);
     await user.clear(screen.getByLabelText(/^売価/));
     await user.type(screen.getByLabelText(/^売価/), "500");
@@ -587,83 +1081,80 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
 
   function renderCreate(onNavigateToList = vi.fn()) {
     mockOptions();
+    const onNavigateToProduct = vi.fn();
     const rendered = renderWithClient(
-      <ProductFormPage mode="create" onNavigateToList={onNavigateToList} />,
+      <ProductFormPage
+        mode="create"
+        returnTo="/products?q=布"
+        onNavigateToList={onNavigateToList}
+        onNavigateToProduct={onNavigateToProduct}
+      />,
     );
     const invalidateSpy = vi.spyOn(rendered.queryClient, "invalidateQueries");
-    return { invalidateSpy, onNavigateToList };
+    return { invalidateSpy, onNavigateToList, onNavigateToProduct };
   }
 
-  it("U2 REQ-101 / UI-01b-D26 opens the dialog on duplicate with field jan_code and keeps the input", async () => {
-    mockCreateProduct.mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"));
+  it("U2 REQ-101 / UI-01b-D26 shows the candidates by name and key and keeps the input", async () => {
+    mockCreateProduct.mockResolvedValueOnce(candidatesError([RED, WHITE]));
     const { onNavigateToList } = renderCreate();
-    await submitWithJan("布（独自コード可）");
+    const user = await submitWithJan();
 
     const dialog = await screen.findByRole("alertdialog");
     expect(
-      within(dialog).getByRole("heading", { name: "この JAN はほかの商品が使っています" }),
+      within(dialog).getByRole("heading", { name: "同じJANコードの商品が登録されています" }),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText(JAN_IN_USE_MESSAGE)).toBeInTheDocument();
-    expect(within(dialog).getByText(SECOND_TEXT)).toBeInTheDocument();
-    expect(within(dialog).getByText(THIRD_TEXT)).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "独自コードで登録する" })).toBeEnabled();
-    expect(within(dialog).getByRole("button", { name: "戻る" })).toBeEnabled();
+    const list = within(dialog).getByRole("list", { name: "同じJANコードの商品" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "赤の布商品コード: P-901この商品を開く",
+      "白の布商品コード: P-902この商品を開く",
+    ]);
+    // 候補の一覧だけが scroll し、題と下の button は scroll の外（高さは viewport の中に収める）
+    expect(dialog).toHaveClass("flex", "max-h-[90vh]", "flex-col");
+    expect(list).toHaveClass("min-h-0", "overflow-y-auto");
+    const back = within(dialog).getByRole("button", { name: "戻る" });
+    const confirm = within(dialog).getByRole("button", { name: "別の商品として追加する" });
+    for (const button of [back, confirm]) {
+      expect(button).toBeEnabled();
+      expect(list).not.toContainElement(button);
+    }
+    // keyboard だけで候補の button と下の button を回れる
+    await waitFor(() => {
+      expect(back).toHaveFocus();
+    });
+    await user.tab();
+    expect(confirm).toHaveFocus();
+    await user.tab();
+    expect(
+      within(dialog).getByRole("button", { name: "この商品を開く: 赤の布（P-901）" }),
+    ).toHaveFocus();
     expect(onNavigateToList).not.toHaveBeenCalled();
     expect(screen.queryByText("保存できませんでした")).not.toBeInTheDocument();
     expect(screen.getByDisplayValue(NAME)).toBeInTheDocument();
   });
 
-  it("U2 REQ-101 / UI-01b-D26 keeps the buttons outside a height-capped scroll box when many products use the JAN", async () => {
-    // 合成の 20 件。happy-dom は layout を測らないので、上限と scroll の class・構造と focus の順だけを見る
-    const manyUsers = Array.from(
-      { length: 20 },
-      (_, i) =>
-        `P-${String(900 + i)}「長い名前の布 ${String(i + 1)} 色目」（POS販売で在庫を減らす）`,
-    ).join("、");
-    const manyMessage = `この JAN（${JAN}）はほかの商品が使っています: ${manyUsers}`;
-    mockCreateProduct.mockResolvedValueOnce(cmdError("duplicate", manyMessage, "jan_code"));
-    renderCreate();
-    const user = await submitWithJan("布（独自コード可）");
-
+  it("U3 REQ-101 / UI-01b-D26 same product: opens the chosen candidate without saving or asking again", async () => {
+    // Test Plan replay:「同じ商品」は該当キーへ戻る。入力は登録せず、離脱の確認を重ねない
+    mockCreateProduct.mockResolvedValueOnce(candidatesError([RED, WHITE]));
+    unsavedDirty.length = 0;
+    const { onNavigateToList, onNavigateToProduct } = renderCreate();
+    const user = await submitWithJan();
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveClass("flex", "max-h-[90vh]", "flex-col");
-    const scrollBox = within(dialog).getByText(manyMessage).parentElement;
-    expect(scrollBox).toHaveClass("min-h-0", "overflow-y-auto");
-    // 題を持つ header も縮められる（縮めないと文の箱に上限が掛からない）
-    expect(scrollBox?.parentElement).toHaveClass("flex", "min-h-0", "flex-col");
-    expect(scrollBox).toContainElement(within(dialog).getByText(THIRD_TEXT));
-    for (const name of ["戻る", "独自コードで登録する"]) {
-      expect(scrollBox).not.toContainElement(within(dialog).getByRole("button", { name }));
-    }
-    expect(scrollBox).not.toContainElement(
-      within(dialog).getByRole("heading", { name: "この JAN はほかの商品が使っています" }),
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "この商品を開く: 白の布（P-902）" }),
     );
-    // 本文の箱は名前の付いた region で、Tab と Shift+Tab で入れる（矢印の key の scroll は L3-1）
-    expect(within(dialog).getByRole("region", { name: "使っている商品と変わる所" })).toBe(
-      scrollBox,
-    );
-    const back = within(dialog).getByRole("button", { name: "戻る" });
-    const confirm = within(dialog).getByRole("button", { name: "独自コードで登録する" });
-    await waitFor(() => {
-      expect(back).toHaveFocus();
-    });
-    await user.tab({ shift: true });
-    expect(scrollBox).toHaveFocus();
-    await user.tab();
-    expect(back).toHaveFocus();
-    await user.tab();
-    expect(confirm).toHaveFocus();
-    await user.tab();
-    expect(scrollBox).toHaveFocus();
+
+    expect(onNavigateToProduct).toHaveBeenCalledWith("P-902", "/products?q=%E5%B8%83");
+    expect(unsavedDirty[unsavedDirty.length - 1]).toBe(false);
+    expect(mockCreateProduct).toHaveBeenCalledTimes(1);
+    expect(onNavigateToList).not.toHaveBeenCalled();
   });
 
-  it("U3 REQ-101 / UI-01b-D26 resends with shared_jan_custom_code and pos_stock_sync false, toasts warnings, invalidates C23", async () => {
+  it("U3 REQ-101 / UI-01b-D26 other product: resends the shown keys with the same retry key, toasts warnings, invalidates C23", async () => {
     mockCreateProduct
-      .mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"))
-      .mockResolvedValueOnce({
-        status: "ok",
-        data: { product_code: "HZ-0012", warnings: [WARNING] },
-      });
+      .mockResolvedValueOnce(candidatesError([RED, WHITE]))
+      .mockResolvedValueOnce({ status: "ok", data: CREATED });
     // UI-USW-D1: 遷移の時点で baseline が同期済み（離脱の確認に渡る dirty が false）
     unsavedDirty.length = 0;
     let dirtyAtNavigate: boolean | undefined;
@@ -672,12 +1163,12 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
         dirtyAtNavigate = unsavedDirty[unsavedDirty.length - 1];
       }),
     );
-    const user = await submitWithJan("布（独自コード可）");
+    const user = await submitWithJan();
     const dialog = await screen.findByRole("alertdialog");
-    // 在庫連動の checkbox は on のまま
+    // 在庫連動の checkbox は on のまま送る（同じ元JAN の品は各品の連動を保つ）
     expect(screen.getByLabelText("POS販売で在庫を減らす")).toBeChecked();
 
-    await user.click(within(dialog).getByRole("button", { name: "独自コードで登録する" }));
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
 
     await waitFor(() => {
       expect(onNavigateToList).toHaveBeenCalled();
@@ -688,15 +1179,15 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
     expect(first).toMatchObject({
       jan_code: JAN,
       pos_stock_sync: true,
-      shared_jan_custom_code: false,
+      plu_target: true,
+      confirmed_candidate_keys: null,
     });
     expect(mockCreateProduct.mock.calls[1][0]).toEqual({
       ...first,
-      shared_jan_custom_code: true,
-      pos_stock_sync: false,
+      confirmed_candidate_keys: ["P-901", "P-902"],
     });
     expect(mockToastSuccess).toHaveBeenCalledWith(
-      `商品「${NAME}」を登録しました（商品コード: HZ-0012）`,
+      `商品「${NAME}」を登録しました（商品コード: 2401000010026）`,
       expect.objectContaining({ id: "product-save-success" }),
     );
     const options = mockToastSuccess.mock.calls[0][1] as { description?: ReactNode };
@@ -708,27 +1199,104 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
     );
   });
 
-  it("U3 REQ-101 / UI-01b-D26 shows no toast description when warnings are empty", async () => {
+  it("U3 REQ-101 / UI-01b-D26 resends the confirmed keys when the answer to the confirmed request was lost", async () => {
+    // Final round 1 の Codex P2-2（51 §7.5 Create 5、30 §4.2 手順 3）: 確認の後の応答を失い、入力を変えずに
+    // 「登録する」を押したら、同じ鍵・同じ確認済みのキーで送る（保存済みの結果を受け取れる）
     mockCreateProduct
-      .mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"))
-      .mockResolvedValueOnce({ status: "ok", data: { product_code: "HZ-0013", warnings: [] } });
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockRejectedValueOnce(new Error("synthetic lost response"))
+      .mockResolvedValueOnce({ status: "ok", data: { ...CREATED, warnings: [] } });
     const { onNavigateToList } = renderCreate();
-    const user = await submitWithJan("布（独自コード可）");
+    const user = await submitWithJan();
     const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "独自コードで登録する" }));
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "登録する" }));
 
     await waitFor(() => {
       expect(onNavigateToList).toHaveBeenCalled();
     });
+    const calls = mockCreateProduct.mock.calls.map(([request]) => request);
+    expect(calls[1]).toMatchObject({ confirmed_candidate_keys: ["P-901"] });
+    expect(calls[2]).toEqual(calls[1]);
+  });
+
+  it("U3 REQ-101 / UI-01b-D26 releases the confirmed request when BIZ refuses with an empty candidate set", async () => {
+    // closure round 2 の P2（51 §7.5、30 §4.2 手順 3）: 確認の後、保存の直前に候補が 0 件になった。BIZ は何も書かずに
+    // 空の候補の集合で拒む。次の「登録する」は古い確認済みのキーを送り直さず、今の候補（無し）で登録する
+    mockCreateProduct
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockResolvedValueOnce(candidatesError([]))
+      .mockResolvedValueOnce({ status: "ok", data: { ...CREATED, warnings: [] } });
+    const { onNavigateToList } = renderCreate();
+    const user = await submitWithJan();
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+
+    await waitFor(() => {
+      expect(onNavigateToList).toHaveBeenCalled();
+    });
+    const keys = mockCreateProduct.mock.calls.map(
+      ([request]) =>
+        (request as { confirmed_candidate_keys: string[] | null }).confirmed_candidate_keys,
+    );
+    expect(keys).toEqual([null, ["P-901"], null]);
+  });
+
+  it("U3 REQ-101 / UI-01b-D26 asks again with the new set when the candidates changed before saving", async () => {
+    // Test Plan replay: 保存直前の候補差で書込み 0 件・新集合を再確認
+    mockCreateProduct
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockResolvedValueOnce(candidatesError([RED, WHITE]))
+      .mockResolvedValueOnce({ status: "ok", data: { ...CREATED, warnings: [] } });
+    const { onNavigateToList } = renderCreate();
+    const user = await submitWithJan();
+    const confirm = () =>
+      user.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: "別の商品として追加する",
+        }),
+      );
+    await screen.findByRole("alertdialog");
+    await confirm();
+
+    expect(
+      await screen.findByRole("button", { name: "この商品を開く: 白の布（P-902）" }),
+    ).toBeInTheDocument();
+    expect(onNavigateToList).not.toHaveBeenCalled();
+    await confirm();
+
+    await waitFor(() => {
+      expect(onNavigateToList).toHaveBeenCalled();
+    });
+    const keys = mockCreateProduct.mock.calls.map(
+      ([request]) =>
+        (request as { confirmed_candidate_keys: string[] | null }).confirmed_candidate_keys,
+    );
+    expect(keys).toEqual([null, ["P-901"], ["P-901", "P-902"]]);
     const options = mockToastSuccess.mock.calls[0][1] as { description?: ReactNode };
     expect(options.description).toBeUndefined();
   });
 
   it("U4 REQ-101 / UI-01b-D26 back closes the dialog without resending and keeps the dirty input", async () => {
-    mockCreateProduct.mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"));
+    mockCreateProduct.mockResolvedValueOnce(candidatesError([RED]));
     unsavedDirty.length = 0;
     renderCreate();
-    const user = await submitWithJan("布（独自コード可）");
+    const user = await submitWithJan();
     const dialog = await screen.findByRole("alertdialog");
 
     await user.click(within(dialog).getByRole("button", { name: "戻る" }));
@@ -742,53 +1310,46 @@ describe("ProductFormPage の JAN を他の商品が使っているときのダ�
     expect(unsavedDirty[unsavedDirty.length - 1]).toBe(true);
   });
 
-  it("U5 REQ-101 / UI-01b-D26 names the department and hides the primary button without code_prefix", async () => {
-    mockCreateProduct.mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"));
-    renderCreate();
-    await submitWithJan("通常部門");
-
-    const dialog = await screen.findByRole("alertdialog");
-    expect(
-      within(dialog).queryByRole("button", { name: "独自コードで登録する" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        "部門「通常部門」は独自コードを振れません。独自コードを振れる部門を選び直してから、もう一度「登録する」を押してください。",
-      ),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "戻る" })).toBeInTheDocument();
-  });
-
-  it("U6 REQ-101 / UI-01b-D26 keeps the form-level alert for duplicate without field", async () => {
+  it("U6 REQ-101 / UI-01b-D26 keeps the form-level alert for duplicate without candidates", async () => {
     mockCreateProduct.mockResolvedValueOnce(
       cmdError("duplicate", "この商品コードは既に使用されています: X", null),
     );
     renderCreate();
-    await submitWithJan("布（独自コード可）");
+    await submitWithJan();
 
     expect(await screen.findByText("保存できませんでした")).toBeInTheDocument();
     expect(screen.getByText("この商品コードは既に使用されています: X")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("U7 REQ-101 / UI-01b-D26 closes the dialog and shows the save error when the resend fails", async () => {
+  it("U7 REQ-101 / UI-01b-D26 closes the dialog and shows the save error when the resend fails, then retries with the same key", async () => {
+    // 51 §7.5 Create 5: 応答を失った再送・失敗の後の再送は同じ鍵で行う
+    const WAIT =
+      "控えを戻した後、レジの登録との照合がまだ済んでいないため、新しい店内コードを発番できません";
+    const wait = cmdError("validation", WAIT, null);
     mockCreateProduct
-      .mockResolvedValueOnce(cmdError("duplicate", JAN_IN_USE_MESSAGE, "jan_code"))
-      .mockResolvedValueOnce(
-        cmdError("validation", "この部門の独自コードの番号を振れません", null),
-      );
+      .mockResolvedValueOnce(candidatesError([RED]))
+      .mockResolvedValueOnce({ ...wait, error: { ...wait.error, kind: "instore_issue_wait" } })
+      .mockResolvedValueOnce(candidatesError([RED]));
     const { onNavigateToList } = renderCreate();
-    const user = await submitWithJan("布（独自コード可）");
+    const user = await submitWithJan();
     const dialog = await screen.findByRole("alertdialog");
 
-    await user.click(within(dialog).getByRole("button", { name: "独自コードで登録する" }));
+    await user.click(within(dialog).getByRole("button", { name: "別の商品として追加する" }));
 
-    expect(await screen.findByText("この部門の独自コードの番号を振れません")).toBeInTheDocument();
+    expect(await screen.findByText(WAIT)).toBeInTheDocument();
     expect(screen.getByText("保存できませんでした")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     });
     expect(onNavigateToList).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "登録する" }));
+    await screen.findByRole("alertdialog");
+    const sentKeys = mockCreateProduct.mock.calls.map(
+      ([request]) => (request as { idempotency_key: string }).idempotency_key,
+    );
+    expect(new Set(sentKeys).size).toBe(1);
   });
 });

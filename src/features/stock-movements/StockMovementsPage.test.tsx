@@ -40,6 +40,7 @@ function makeStockDetail(overrides: Partial<StockDetail> = {}): StockDetail {
     product: {
       product_code: "BT0002",
       jan_code: "4901234567890",
+      instore_code: null,
       name: "ボタン #02",
       department_id: 1,
       supplier_id: null,

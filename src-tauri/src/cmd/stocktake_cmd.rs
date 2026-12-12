@@ -538,6 +538,7 @@ mod tests {
                 "field": null,
                 "error_id": null,
                 "related_csv_import_id": null,
+                "jan_candidates": null,
                 "stocktake_recovery": {
                     "code": "completion_blocked",
                     "targets": [{

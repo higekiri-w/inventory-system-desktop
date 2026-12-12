@@ -52,6 +52,31 @@ export const commands = {
 	 */
 	previewImport: (fileBytes: number[]) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_import", { fileBytes })),
 	/**
+	 *  番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
+	 *
+	 *  40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
+	 *  成功時はファイル名と照合した行数を返す
+	 */
+	prepareInstoreCodeCsv: (fileBytes: number[], externalNumbers: string) => typedError<PreparedInstoreCsv, CmdError>(__TAURI_INVOKE("prepare_instore_code_csv", { fileBytes, externalNumbers })),
+	/**
+	 *  準備に成功した番号入りCSV の一覧（新しい順）
+	 *
+	 *  40-cmd-product.md §5.4
+	 */
+	listPreparedInstoreCsvs: () => typedError<PreparedInstoreCsvEntry[], CmdError>(__TAURI_INVOKE("list_prepared_instore_csvs")),
+	/**
+	 *  一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
+	 *
+	 *  40-cmd-product.md §5.4
+	 */
+	previewPreparedInstoreCsv: (fileName: string) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_prepared_instore_csv", { fileName })),
+	/**
+	 *  一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
+	 *
+	 *  40-cmd-product.md §5.4
+	 */
+	exportPreparedInstoreCsv: (fileName: string, destinationPath: string) => typedError<null, CmdError>(__TAURI_INVOKE("export_prepared_instore_csv", { fileName, destinationPath })),
+	/**
 	 *  プレビュー済みの一括インポートを確定する
 	 *
 	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
@@ -401,7 +426,7 @@ export const commands = {
 	 *  DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
 	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
 	 */
-	restoreBackup: (request: RestoreBackupRequest) => typedError<null, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
+	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
 	// レシート画像を保存する（§43.10）
 	saveReceiptImage: (request: SaveImageRequest) => typedError<SaveImageResponse, CmdError>(__TAURI_INVOKE("save_receipt_image", { request })),
 };
@@ -501,7 +526,7 @@ export type BackupResult = {
  *  docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
  */
 export type CmdError = {
-	// エラー分類（`CmdErrorKind` の13値）
+	// エラー分類（`CmdErrorKind` の14値）
 	kind: CmdErrorKind,
 	// 利用者向け日本語メッセージ
 	message: string,
@@ -516,6 +541,8 @@ export type CmdError = {
 	 *  TS では任意の field。40・41 §17.4）
 	 */
 	related_csv_import_id?: number | null,
+	// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+	jan_candidates?: JanCandidate[] | null,
 };
 
 /**
@@ -523,7 +550,9 @@ export type CmdError = {
  *
  *  docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
  */
-export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown";
+export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown" |
+// 控えを戻した後の発番待ち（30 §4.3。商品の登録と CSV の準備で共用）
+"instore_issue_wait";
 
 // 完了を拒む理由（35 の表）
 export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
@@ -834,8 +863,6 @@ export type Department = {
 	id: number,
 	name: string,
 	z005_name: string | null,
-	code_prefix: string | null,
-	next_seq: number,
 	created_at: string,
 };
 
@@ -1064,6 +1091,10 @@ export type ImportPreview = {
 	valid_rows: ImportRow[],
 	error_rows: ImportErrorRow[],
 	duplicate_rows: ImportDuplicateRow[],
+	// 要採番の元行番号（番号入りCSV の準備へ戻す。該当なしは空）
+	needs_number_lines: number[],
+	// §4.3 の衝突・割当不一致を含むときだけ true
+	has_number_conflict: boolean,
 };
 
 // commit_csv_import の結果
@@ -1100,6 +1131,8 @@ export type ImportRow = {
 	supplier_id: number | null,
 	pos_stock_sync: boolean | null,
 	plu_target?: boolean | null,
+	// 任意の `店内コード` 列の値（文字列のまま。列なし・空欄は None。30 §4.8）
+	instore_code?: string | null,
 	warnings?: string[],
 };
 
@@ -1170,6 +1203,12 @@ export type InventoryRecordSummary = {
 	status: string,
 	created_at: string,
 	detail_route: string,
+};
+
+// 同じ元JAN の既存品（確認の画面が不変キーと品名で示す。40 §5.3）
+export type JanCandidate = {
+	product_code: string,
+	name: string,
 };
 
 // 前回完了棚卸しサマリ（UI-10-D5）
@@ -1589,6 +1628,19 @@ export type PrepareOffsiteMediumRequest = {
 	selected_path: string,
 };
 
+// 準備の結果（保存した写しの名前と、読み戻して照合した行数。40 §5.4）
+export type PreparedInstoreCsv = {
+	file_name: string,
+	row_count: number,
+};
+
+// 写しの一覧の 1 件（新しい順。60 §60.3）
+export type PreparedInstoreCsvEntry = {
+	file_name: string,
+	// 作った日時（`YYYY-MM-DD HH:MM:SS`。名前から読めなければ空）
+	created_at: string,
+};
+
 // フロントエンドに返すプレビューデータ
 export type PreviewData = {
 	file_info: FileInfo,
@@ -1628,13 +1680,15 @@ export type PriceRevisionResult = {
 };
 
 /**
- *  商品マスタの行マッピング（products テーブル全18カラム）
+ *  商品マスタの行マッピング（products テーブルの 19 カラム）
  *
  *  db-design/master-tables.md products
  */
 export type Product = {
 	product_code: string,
 	jan_code: string | null,
+	// 店内コード（D-188。未割当は None。販売番号は `instore_code ?? jan_code`）
+	instore_code: string | null,
 	name: string,
 	department_id: number,
 	supplier_id: number | null,
@@ -1667,17 +1721,21 @@ export type ProductCreateRequest = {
 	supplier_id: number | null,
 	pos_stock_sync: boolean,
 	plu_target: boolean,
-	/**
-	 *  BIZ-01-D11: JAN を持ったまま独自コードで登録し、同じ JAN の商品の群に加える。
-	 *  商品フォームは `JanInUse` を受けた確認のダイアログからだけ true を送る（51 UI-01b-D26）。
-	 *  jan_code が None なら意味を持たない
-	 */
-	shared_jan_custom_code: boolean,
+	// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
+	idempotency_key: string,
+	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
+	confirmed_candidate_keys: string[] | null,
+	// 復元後の再登録に限り、欠落品の不変キーと予約の店内コードの組（TD-1229）
+	reregister: ProductReregisterTarget | null,
 };
 
-// 商品登録結果（FUNC-4.2）
+// 商品登録結果（FUNC-4.2。再送表に同じ形で保存する）
 export type ProductCreateResult = {
 	product_code: string,
+	// 店内コード（未割当は null）
+	instore_code: string | null,
+	// 同じ TX で店内コードが付いた、同じ元JAN の既存品の不変キー
+	reassigned_product_codes: string[],
 	warnings: string[],
 };
 
@@ -1686,6 +1744,12 @@ export type ProductImportResult = {
 	created_count: number,
 	updated_count: number,
 	skipped_count: number,
+};
+
+// 復元後の再登録の対象（30 §4.2 手順 3。番号は先頭の 0 を保つ文字列）
+export type ProductReregisterTarget = {
+	product_code: string,
+	instore_code: string,
 };
 
 // PLU dirty 商品レスポンス（フロントエンド返却用）
@@ -1709,7 +1773,7 @@ export type ProductResponse = {
  *  20-io-product-repo.md §2.3 search_products
  */
 export type ProductSearchQuery = {
-	// 商品名/product_code/jan_code の部分一致
+	// 商品名・不変キー・元JAN・店内コード・メーカー品番の部分一致
 	keyword: string | null,
 	department_id: number | null,
 	supplier_id?: number | null,
@@ -1924,6 +1988,72 @@ export type RegisterSdTidyFailure =
 
 export type RestoreBackupRequest = {
 	backup_path: string,
+};
+
+// 復元の成功の結果（43 §43.9）
+export type RestoreBackupResult = {
+	// 控えの採番表から発番待ちで再開したか（控えより後に発行したラベルを剥がす案内を出す）
+	used_backup_allocation: boolean,
+	// 選んだ控えの作成日時（file 名から読めなければ file 名）
+	backup_created_at: string,
+	missing_products: RestoreMissingProduct[],
+	// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
+	jan_cleared_products: RestoreJanClearedProduct[],
+};
+
+/**
+ *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6、68 §68.4）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
+ *  控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
+ */
+export type RestoreJanClearedProduct = {
+	// 元JAN を空にした品の不変キーと品名
+	product_code: string,
+	name: string,
+	// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
+	number: string,
+	// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
+	holder_product_code: string,
+	holder_name: string | null,
+};
+
+// 復元で欠落と分かった品（43 §43.9、68 §68.4）。`app_settings` の `restore_missing_products` にも同じ形で残す
+export type RestoreMissingProduct = {
+	// 商品の不変キー
+	product_code: string,
+	instore_code: string,
+	// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
+	has_reservation: boolean,
+	// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+	previous: RestorePreviousProduct | null,
+};
+
+/**
+ *  復元の前の値の 1 組（43 §43.9、71 MNT-01-D14）: その品が欠けた復元の直前の products の値。
+ *  商品の 1 行から作り、欄ごとに出どころを混ぜない。部門と取引先は名前で持つ（ID は戻した DB で別の物を指しうる）
+ */
+export type RestorePreviousProduct = {
+	name: string,
+	jan_code: string | null,
+	department_name: string,
+	supplier_name: string | null,
+	selling_price: number,
+	cost_price_centi: number,
+	tax_rate: ProductTaxRate,
+	stock_unit: ProductStockUnit,
+	// DB の単位（`m` の品は cm。負もある）。要再確認だった品は代表の値
+	stock_quantity: number,
+	// 在庫が要再確認だった品の範囲（TD-1292）。要再確認でなければ None
+	stock_range: RestorePreviousStockRange | null,
+	maker_code: string | null,
+	pos_stock_sync: boolean,
+	// 廃番の印（TD-1288。登録の要求には入れず、一覧が「前は廃番でした」と伝える）
+	is_discontinued: boolean,
+};
+
+// 要再確認だった在庫の範囲（DB の単位。products の `stock_range_low`・`stock_range_high`）
+export type RestorePreviousStockRange = {
+	low: number,
+	high: number,
 };
 
 // 返品・交換記録リクエスト（31-biz-inventory-service.md §12.4）
