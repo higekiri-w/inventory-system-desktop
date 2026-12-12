@@ -8,6 +8,8 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 
 ## Source Index
 
+[Session Start](../AGENTS.md#session-start) の必読範囲を起点に、下表は判断に必要な節だけを引く。作業手順は現行の規則、製品は対象版の設計・実装とその後の決定を照合する。版が違うときは関係する差だけ確かめる。店の事実は [現場の前提](project-memory.md) と後日の訂正を確認し、資料にない点は Coordinator が既存回答と照合してから未解決のものだけを owner に聞く。回答原文は公開しない。
+
 | Purpose | Source |
 |---|---|
 | Agent entry and safety | [../AGENTS.md](../AGENTS.md) |
@@ -78,7 +80,7 @@ packet なしの道（R0〜R2）の PR body の Risk の行は `Risk: R<0|1|2>�
 - 形式は機械が決める: packet を最初に足した commit（起点の後の範囲。rename は辿らない）の親の tree に `scripts/plan-approve.sh` が無ければ旧形式、あれば新形式。形式と `Phase` の行の有無が食い違う packet と、新形式で Risk R2 の packet を PK4 と helper が拒む。親が無い・shallow の境で判定できなければ ERROR。
 - Goal Invariant の優先: `Goal Invariant > Acceptance Criteria > supporting evidence`。Goal を前進させない AC と証跡は簡略化・defer・削除する。
 - 計画の commit は実装の commit と分け、実装より先に置く（plan-first）。誰が実装しても、実装する側が同じ commit で計画を書かない。
-- Plan Packet の契約や前提を直す commit の前に、旧前提の keyword で packet・Matrix（旧形式）・発注書を `rg` し、生きた指示を全部同じ commit で直す。是正で新しく書く契約文・引用・数は `rg` か実読で確かめ、確かめた所を併記する。
+- Plan Packet の契約や前提を直す commit の前に、旧前提の語で packet・Matrix（旧形式）・発注書と、影響する設計・画面の文・試験の期待値・手順書を `rg` し、生きた指示を全部同じ commit で直す。実装待ちと過去の記録は区別し、変更の要る契約は承認の順を守る。是正で新しく書く契約文・引用・数は `rg` か実読で確かめ、確かめた所を併記する。
 - 数値の主張は測定の command と出力を併記するか `未実測` と書く（D-062）。
 - 検査: `bash scripts/doc-consistency-check.sh --target plan`（引数なしは active な packet、名指しすればその file）。
 

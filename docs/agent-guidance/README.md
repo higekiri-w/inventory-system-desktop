@@ -14,4 +14,4 @@
 
 個人拡張・会話全文・実測ログはlocal-only。文字数の削減と実モデルのtoken・判断結果を区別する。
 
-出典: [OpenAI AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Using GPT-6.2](https://developers.openai.com/api/docs/guides/latest-model)、[Prompting GPT-6.2 in Codex](https://learn.chatgpt.com/guides/prompting-gpt-6-2-astra)。
+出典: [OpenAI AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Using GPT-6.3](https://developers.openai.com/api/docs/guides/latest-model)。

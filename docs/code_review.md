@@ -8,7 +8,7 @@ Use this alongside [quality/review-checklist.md](quality/review-checklist.md). T
 
 Risk / workflow が関係する場合は project-profile / DEV_WORKFLOW、R3/R4 は対象packetの Design Readiness を確認する（R0〜R2 は packet が無く PR body の 5 行。D-145）。作者の説明・validation log・AIコメントは現物で検証するclaimであり、sourceの代用にしない。durableな設計判断がPlanだけにある場合は、明示されたdesign-only scopeや具体的なfollow-upがなければdriftとして扱う。
 
-店の事実を前提にする判断は、`docs/project-memory.md` の「Store Premises Facts（現場の前提）」と照合する。載っていない事実は owner へ 1 問にして送る。
+店の事実は [Source Index](DEV_WORKFLOW.md#source-index) に従う。手元で根拠を確認できない場合は、判定に影響する点を Coordinator に返す。
 
 ## Blocking Review Focus
 
