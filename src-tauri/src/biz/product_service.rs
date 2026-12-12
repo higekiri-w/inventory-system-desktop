@@ -1885,7 +1885,6 @@ fn write_import_row(
         if overwrite_changes_unit_only(&updates, &existing.product) {
             updates.plu_dirty = None;
         }
-        // #4 (P2): 戻り値チェック。対象が存在しない場合はスキップ
         let old_jan = existing.product.jan_code.as_deref();
         if !update_product_tracking_plu_rows(tx, &row.product_code, old_jan, &updates)? {
             return Err(missing());
@@ -2007,7 +2006,7 @@ pub(crate) fn check_import_numbers(
         updated: 0,
     };
 
-    // 1. 同じ（仲間、枝番）の別品は全行を相手にする。13 桁も同じなら欄どうしの照合（4）で示す。
+    // 1. 同一キーへの別番号と、同じ（仲間、枝番）の別品を全行で調べる。13 桁も同じなら欄どうしの照合（4）で示す。
     let mut pairs: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut conflicting = vec![false; rows.len()];
@@ -2520,7 +2519,7 @@ pub(crate) fn describe_number_findings(
                     plain(format!("{overlap}。{recheck}"))
                 }
             }
-            Cause::ConflictingCodes(peer) if rows[row].key == rows[peer].key => plain(format!(
+            Cause::ConflictingCodes(peer) if !rows[row].key.is_empty() && rows[row].key == rows[peer].key => plain(format!(
                 "商品コード {} の店内コード {number} は {} 行目の店内コード {} と違います。{restore}",
                 rows[row].key, rows[peer].line_no, rows[peer].instore
             )),
@@ -9131,6 +9130,41 @@ pub(crate) mod tests {
             (allocation_state(&conn), import_side_effects(&conn)),
             before
         );
+    }
+
+    #[test]
+    #[serial]
+    fn test_allocation_req104_empty_keys_are_distinct_in_pair_conflict() {
+        // REQ-104 / 30 §4.3: 未発番の空キーは、同じ商品の識別子ではない。
+        let (dir, mut conn) = setup_test_db();
+        let first = instore(1, 1, 1);
+        let second = instore(2, 1, 1);
+        let csv = make_csv(
+            &format!("{IMPORT_HEADER},店内コード"),
+            &[
+                &format!(",赤,1,500,300,10,,{first}"),
+                &format!(",青,2,500,300,10,,{second}"),
+            ],
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.has_number_conflict);
+        assert_eq!(preview.error_rows.len(), 2);
+        for row in preview.error_rows {
+            assert!(
+                row.errors.iter().any(|m| m.contains("仲間番号・枝番")
+                    && m.contains(&first)
+                    && m.contains(&second)),
+                "{row:?}"
+            );
+        }
+        let (message, field) = rejected_at(instore_csv::prepare_instore_code_csv(
+            &mut conn,
+            dir.path(),
+            &csv,
+            "",
+        ));
+        assert_eq!(field, "file_bytes");
+        assert_eq!(message.matches("仲間番号・枝番").count(), 2);
     }
 
     fn check_numbered_csv(conn: &DbConnection, lines: &[&str], external: &[&str]) -> ParsedPreview {

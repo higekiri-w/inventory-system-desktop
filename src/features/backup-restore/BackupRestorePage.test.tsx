@@ -932,6 +932,126 @@ describe("復元の後に直す品の対応済みの保存と再訪 (REQ-907 / U
     expect(mockCreateBackup).toHaveBeenCalledTimes(1);
   });
 
+  async function leaveWhileRemovingRed() {
+    const user = userEvent.setup();
+    const save = deferred<Awaited<ReturnType<typeof commands.updateSetting>>>();
+    mockUpdateSetting.mockReturnValueOnce(save.promise);
+    mockGetProduct.mockResolvedValue(cmdError("商品が見つかりません", "not_found"));
+    mockGetSettings.mockResolvedValueOnce(settingsWith([RED, BLUE]));
+    const { queryClient, rerender } = renderWithClient(<BackupRestorePage />);
+    await user.click((await screen.findAllByRole("button", { name: "くわしく見る" }))[0]);
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }));
+    expect(mockUpdateSetting).toHaveBeenCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: JSON.stringify([BLUE]),
+    });
+    rerender(null);
+    return { queryClient, rerender, save, user };
+  }
+
+  async function removeLastBlue(user: ReturnType<typeof userEvent.setup>) {
+    expect(screen.queryByText(/毛糸 赤/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" }));
+    expect(mockUpdateSetting).toHaveBeenLastCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: "[]",
+    });
+    expect(await screen.findByText("復元の後に直す品は 0 件です")).toBeInTheDocument();
+  }
+
+  it("REQ-907 / 68 §68.4: 赤の保存中に再訪して設定が読めても、保存と読み直しが済むまで青の操作と復元を待たせる", async () => {
+    const { queryClient, rerender, save, user } = await leaveWhileRemovingRed();
+    const reload = deferred<Awaited<ReturnType<typeof commands.getSettings>>>();
+    mockGetSettings
+      .mockResolvedValueOnce(settingsWith([RED, BLUE]))
+      .mockReturnValueOnce(reload.promise)
+      .mockResolvedValueOnce(settingsWith([BLUE]))
+      .mockResolvedValueOnce(settingsWith([]));
+    rerender(<BackupRestorePage />);
+    await waitFor(() => {
+      expect(mockGetSettings).toHaveBeenCalledTimes(2);
+      expect(queryClient.isFetching({ queryKey: queryKeys.backupRestore.settings() })).toBe(0);
+    });
+    await user.click(screen.getAllByRole("button", { name: "くわしく見る" })[1]);
+    const removeBlue = screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" });
+    const restore = screen.getByRole("button", { name: "この控えに戻す" });
+    expect(removeBlue).toBeDisabled();
+    expect(screen.getByRole("button", { name: "毛糸 青 を登録し直す" })).toBeDisabled();
+    expect(restore).toBeDisabled();
+    expect(screen.getByRole("button", { name: "控えを選んで確かめる" })).toBeDisabled();
+    await user.click(removeBlue);
+    await user.click(restore);
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+    expect(mockInspectBackup).not.toHaveBeenCalled();
+
+    save.resolve(ok(null));
+    await waitFor(() => {
+      expect(mockGetSettings).toHaveBeenCalledTimes(3);
+    });
+    expect(removeBlue).toBeDisabled();
+    expect(restore).toBeDisabled();
+    reload.resolve(cmdError("設定を読めません"));
+    expect(await screen.findByText("最新の一覧を読めませんでした")).toBeInTheDocument();
+    expect(await screen.findByText(/一覧は保存できました/)).toBeInTheDocument();
+    expect(removeBlue).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "一覧を読み直す" }));
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(restore).toBeEnabled();
+    await removeLastBlue(user);
+    rerender(null);
+    rerender(<BackupRestorePage />);
+    expect(screen.queryByText("復元の後に直す品は 0 件です")).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 68 §68.4: 赤の保存中にキャッシュが消えて再訪したとき、保存前に始めた読取りの遅い応答を使わない", async () => {
+    const { queryClient, rerender, save, user } = await leaveWhileRemovingRed();
+    queryClient.removeQueries({ queryKey: queryKeys.backupRestore.settings() });
+    const beforeSave = deferred<Awaited<ReturnType<typeof commands.getSettings>>>();
+    mockGetSettings
+      .mockReturnValueOnce(beforeSave.promise)
+      .mockResolvedValueOnce(settingsWith([BLUE]))
+      .mockResolvedValueOnce(settingsWith([]));
+    rerender(<BackupRestorePage />);
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    save.resolve(ok(null));
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    beforeSave.resolve(settingsWith([RED, BLUE]));
+    await user.click(screen.getByRole("button", { name: "くわしく見る" }));
+    await removeLastBlue(user);
+  });
+
+  it("REQ-907 / 68 §68.4: 赤の保存中に再訪して保存が失敗したら、2 件を残して理由を示し再試行できる", async () => {
+    const { rerender, save, user } = await leaveWhileRemovingRed();
+    mockGetSettings
+      .mockResolvedValueOnce(settingsWith([RED, BLUE]))
+      .mockResolvedValueOnce(settingsWith([BLUE]));
+    rerender(<BackupRestorePage />);
+    await user.click(screen.getAllByRole("button", { name: "くわしく見る" })[0]);
+    save.resolve(cmdError("設定を書き込めません"));
+    expect(await screen.findByText("一覧を保存できませんでした")).toBeInTheDocument();
+    expect(screen.getByText(/設定を書き込めません/)).toBeInTheDocument();
+    expect(screen.getByText("復元の後に直す品（残り 2 件）")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "この控えに戻す" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 赤" }));
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(2);
+    expect(mockUpdateSetting).toHaveBeenLastCalledWith({
+      key: RESTORE_MISSING_PRODUCTS_KEY,
+      value: JSON.stringify([BLUE]),
+    });
+    expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
+    expect(screen.queryByText("一覧を保存できませんでした")).not.toBeInTheDocument();
+  });
+
+  it("REQ-907 / 68 §68.4: 画面を離れたまま赤の保存が済んでも設定を読み直す", async () => {
+    const { queryClient, save } = await leaveWhileRemovingRed();
+    const updated = settingsWith([BLUE]);
+    mockGetSettings.mockResolvedValueOnce(updated);
+    save.resolve(ok(null));
+    await waitFor(() => {
+      expect(queryClient.getQueryData(queryKeys.backupRestore.settings())).toEqual(updated.data);
+    });
+  });
+
   it("REQ-907 / 68 §68.4: 赤を外した後の読み直しが再訪しても失敗する間は、青を外して赤を書き戻せない", async () => {
     const user = userEvent.setup();
     mockGetProduct.mockResolvedValue(cmdError("商品が見つかりません", "not_found"));
@@ -961,13 +1081,7 @@ describe("復元の後に直す品の対応済みの保存と再訪 (REQ-907 / U
     mockGetSettings.mockResolvedValueOnce(settingsWith([BLUE])).mockResolvedValue(settingsWith([]));
     await user.click(screen.getByRole("button", { name: "一覧を読み直す" }));
     expect(await screen.findByText("復元の後に直す品（残り 1 件）")).toBeInTheDocument();
-    expect(screen.queryByText(/毛糸 赤/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" }));
-    expect(mockUpdateSetting).toHaveBeenLastCalledWith({
-      key: RESTORE_MISSING_PRODUCTS_KEY,
-      value: "[]",
-    });
-    expect(await screen.findByText("復元の後に直す品は 0 件です")).toBeInTheDocument();
+    await removeLastBlue(user);
   });
 
   it("REQ-907 / 68 §68.4: 直後の再訪でも設定を読み直し、返事を待つ間は前の一覧を保存できない", async () => {

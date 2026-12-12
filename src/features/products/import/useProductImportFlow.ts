@@ -59,7 +59,7 @@ function canPrepare(preview: ImportPreview): boolean {
 /** UI-01c-D8: 要採番の行か、番号の衝突・割当の不一致がある間は確定できない。その理由（無ければ null） */
 function importBlockedReason(preview: ImportPreview): string | null {
   if (preview.has_number_conflict) {
-    return "店内コードがほかの番号と重なっている行か、別の商品に発行した番号の行があるため、取り込めません。エラー行の内容のとおりに元の資料を確かめて直し、ファイルを選び直してください。";
+    return "番号の重なりや割当の不一致があるため、取り込めません。エラー行の案内を確認してください。";
   }
   if (preview.needs_number_lines.length > 0) {
     return "店内コードが要る行が残っているため、取り込めません。「番号入りCSVを準備」で番号を入れてから取り込んでください。";

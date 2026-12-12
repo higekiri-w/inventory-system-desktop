@@ -807,7 +807,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     const commit = await screen.findByRole("button", { name: "インポート実行" });
     expect(commit).toBeDisabled();
     expect(commit).toHaveAccessibleDescription(
-      /別の商品に発行した番号の行があるため、取り込めません/,
+      /番号の重なりや割当の不一致があるため、取り込めません/,
     );
     expect(screen.queryByRole("button", { name: "番号入りCSVを準備" })).not.toBeInTheDocument();
   });
@@ -825,7 +825,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       .mockResolvedValueOnce({ status: "ok", data: preview([format], false) });
     mockCommitImport.mockResolvedValue({
       status: "ok",
-      data: { created_count: 1, updated_count: 0, skipped_count: 1 },
+      data: { created_count: 1, updated_count: 0, skipped_count: 0 },
     });
     renderWithClient(<ProductImportPage />);
     uploadCsv();
@@ -997,11 +997,42 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
     });
   });
 
+  it("REQ-104 / UI-01c-D9: 見出しだけならデータ行が必要と案内する", async () => {
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ valid_rows: [], duplicate_rows: [], error_rows: [] }),
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    expect(await screen.findByText(/データ行のあるCSV/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "インポート実行" })).toBeDisabled();
+  });
+
+  it("REQ-104 / UI-01c-D6・D11: 未選択の重複行だけをスキップ件数に含める", async () => {
+    const preview = makePreview({
+      duplicate_rows: [duplicate(makeImportRow({ line_no: 3, product_code: "P-002" }))],
+      error_rows: [{ line_no: 4, raw_data: {}, errors: ["価格が不正です"] }],
+    });
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: preview });
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 1, updated_count: 0, skipped_count: 0 },
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    fireEvent.click(await screen.findByRole("button", { name: "インポート実行" }));
+    expect((await screen.findByText("スキップ")).parentElement).toHaveTextContent("1 件");
+    expect(mockCommitImport).toHaveBeenCalledWith(preview.valid_rows, [], "");
+  });
+
   it("UI-01c-D7: 選択した重複行だけを commit 対象と overwriteCodes に含める", async () => {
     const user = userEvent.setup();
     const duplicateRow = makeImportRow({ line_no: 3, product_code: "P-002", name: "布" });
     const preview = makePreview({
-      duplicate_rows: [duplicate(duplicateRow)],
+      duplicate_rows: [
+        duplicate(duplicateRow),
+        duplicate(makeImportRow({ line_no: 4, product_code: "P-003" })),
+      ],
     });
     mockPreviewImport.mockResolvedValue({ status: "ok", data: preview });
     mockCommitImport.mockResolvedValue({
@@ -1023,6 +1054,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
         "",
       );
     });
+    expect((await screen.findByText("スキップ")).parentElement).toHaveTextContent("1 件");
   });
 
   it("J3 commit rejection shows the named row and keeps the preview", async () => {

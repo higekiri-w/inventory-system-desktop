@@ -111,7 +111,9 @@ export function ProductImportPreview({
           <AlertDescription>
             {preview.duplicate_rows.length > 0
               ? "更新する行を選んでください。"
-              : "エラー行の内容を確かめ、CSVを直してファイルを選び直してください。"}
+              : preview.error_rows.length > 0
+                ? "エラー行の内容を確かめ、CSVを直してファイルを選び直してください。"
+                : "見出しだけで商品がありません。データ行のあるCSVを選んでください。"}
           </AlertDescription>
         </Alert>
       ) : null}

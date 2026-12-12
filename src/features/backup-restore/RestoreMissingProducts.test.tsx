@@ -18,6 +18,7 @@ import {
   RESTORE_MISSING_PRODUCTS_KEY,
   RESTORE_SALES_REIMPORT_SINCE_KEY,
   RestoreMissingProducts,
+  useRestoreListRemoval,
 } from "./RestoreMissingProducts";
 
 const mockNavigate = vi.hoisted(() => vi.fn());
@@ -141,17 +142,12 @@ const settingsOf = (entries: RestoreMissingProduct[] | string): AppSetting[] => 
 let reloadFailures = 0;
 
 /** 保存に成功したら、保存した値で一覧を読み直す親（BackupRestorePage の settings の query の代わり） */
-function Harness({
-  initial,
-  onSavingChange = () => undefined,
-}: {
-  initial: AppSetting[];
-  onSavingChange?: (saving: boolean) => void;
-}) {
+function Harness({ initial }: { initial: AppSetting[] }) {
+  const removal = useRestoreListRemoval();
   const settingsQuery = useQuery({
     queryKey: queryKeys.backupRestore.settings(),
     initialData: initial,
-    enabled: false,
+    refetchOnMount: false,
     queryFn: ({ client, queryKey }) => {
       if (reloadFailures > 0) {
         reloadFailures -= 1;
@@ -167,17 +163,17 @@ function Harness({
   return (
     <RestoreMissingProducts
       settingsQuery={settingsQuery}
-      locked={false}
-      onSavingChange={onSavingChange}
+      removal={removal}
+      locked={removal.isPending}
     />
   );
 }
 
-function renderList(initial: AppSetting[], onSavingChange?: (saving: boolean) => void) {
+function renderList(initial: AppSetting[]) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <Harness initial={initial} onSavingChange={onSavingChange} />
+      <Harness initial={initial} />
     </QueryClientProvider>,
   );
 }
@@ -293,7 +289,6 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
 
   it("REQ-907: 対応済みの保存中は別の行と復元を待たせ、成功で選んだ組だけ消え、失敗は行を残し、最後の成功の後は 0 件と出す", async () => {
     const user = userEvent.setup();
-    const onSavingChange = vi.fn();
     let finishSave: (result: Awaited<ReturnType<typeof commands.updateSetting>>) => void = () =>
       undefined;
     mockUpdateSetting.mockImplementation(
@@ -302,17 +297,17 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
           finishSave = resolve;
         }),
     );
-    renderList(settingsOf([RESERVED, UNRESERVED]), onSavingChange);
+    renderList(settingsOf([RESERVED, UNRESERVED]));
     // 予約ありの品の「対応したので一覧から外す」は「くわしく見る」の中
     await user.click((await screen.findAllByRole("button", { name: "くわしく見る" }))[0]);
     const removeFirst = await screen.findByRole("button", {
       name: "対応したので一覧から外す: 毛糸 赤",
     });
 
-    // 保存を保留: 別の行の操作は待ち、親には保存中を伝える（親が復元を待たせる）
+    // 保存を保留: 親が保存中と判定し、別の行と二重の保存を止める
     await user.click(removeFirst);
     await waitFor(() => {
-      expect(onSavingChange).toHaveBeenLastCalledWith(true);
+      expect(removeFirst).toBeDisabled();
     });
     expect(
       screen.getByRole("button", { name: "対応したので一覧から外す: ボタン 青" }),
@@ -328,7 +323,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(await screen.findByText("一覧を保存できませんでした")).toBeInTheDocument();
     expect(screen.getByText("復元の後に直す品（残り 2 件）")).toBeInTheDocument();
     await waitFor(() => {
-      expect(onSavingChange).toHaveBeenLastCalledWith(false);
+      expect(removeFirst).toBeEnabled();
     });
 
     // 成功: 選んだ組だけ消える

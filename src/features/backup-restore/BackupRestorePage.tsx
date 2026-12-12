@@ -65,7 +65,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatBackupDate } from "./offsite-status-text";
 import { OffsiteBackupPanel, type OffsiteAction, type OffsiteMessage } from "./OffsiteBackupPanel";
-import { RestoreMissingProducts } from "./RestoreMissingProducts";
+import { RestoreMissingProducts, useRestoreListRemoval } from "./RestoreMissingProducts";
 import { RestorePeelGuidance } from "./RestorePeelGuidance";
 import { useOffsiteBackupStatus } from "./useOffsiteBackupStatus";
 
@@ -324,8 +324,8 @@ export function BackupRestorePage() {
     isInspecting ||
     offsite.action !== null;
   // 68 §68.4: 「対応したので一覧から外す」の保存中は、別の操作と復元を待たせる
-  const [isSavingMissingList, setIsSavingMissingList] = useState(false);
-  const controlsDisabled = isFatal || isBusy || isSavingMissingList;
+  const removal = useRestoreListRemoval();
+  const controlsDisabled = isFatal || isBusy || removal.isPending;
   // §68.7: 復元の選択中（詳細・最終確認を含む）も用意・作り直し・やめるを止める（確認の本体が選んだ控えを掃除しない）
   const offsiteOperationsDisabled = offsiteOperationsLocked(
     controlsDisabled,
@@ -572,8 +572,8 @@ export function BackupRestorePage() {
 
       <RestoreMissingProducts
         settingsQuery={settingsQuery}
+        removal={removal}
         locked={controlsDisabled}
-        onSavingChange={setIsSavingMissingList}
       />
 
       {fatalRestoreKind ? (

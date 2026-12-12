@@ -71,7 +71,14 @@ export function productImportReducer(
 
     case "committing":
       if (action.type === "commit_succeeded") {
-        return { status: "result", result: action.result };
+        // UI-01c-D6/D11: 選ばなかった重複行は確定要求に含めないので、画面の選択から数える。
+        return {
+          status: "result",
+          result: {
+            ...action.result,
+            skipped_count: state.preview.duplicate_rows.length - state.overwriteCodes.length,
+          },
+        };
       }
       if (action.type === "commit_failed") {
         return {

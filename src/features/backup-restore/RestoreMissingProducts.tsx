@@ -7,7 +7,12 @@
 // （TD-1261・TD-1281）。採番表の予約はここから変えない。
 // 先頭には、品でない項目「控えより後の売上の取込み」を出す（印は `restore_sales_reimport_since`。UI-11b-D17）。
 
-import { useQueries, useMutation, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQueries,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
@@ -28,6 +33,7 @@ import { STOCK_UNIT_LABELS } from "@/features/stock-inquiry/lib/format-stock-dis
 import { formatStockOrRange } from "@/features/stocktake/lib/stocktake-formatters";
 import { describeError } from "@/lib/describe-error";
 import { CMD_ERROR_KIND, isInvokeError, unwrapResult } from "@/lib/invoke";
+import { queryKeys } from "@/lib/query-keys";
 import { formatCostInput, formatQuantityInput } from "@/lib/unit-quantity";
 import { formatBackupDate } from "./offsite-status-text";
 
@@ -167,18 +173,55 @@ function previousFields(previous: RestorePreviousProduct): [string, string][] {
   ];
 }
 
+const removeItemKey = ["backup-restore", "remove-item"] as const;
+
+/** 68 §68.4: 離れる前に始めた保存も、一覧の読み直しが終わるまで待つ。 */
+export function useRestoreListRemoval() {
+  const removal = useMutation({
+    mutationKey: removeItemKey,
+    mutationFn: async (target: { key: string; value: string }, { client }) => {
+      await unwrapResult(commands.updateSetting(target), {
+        source: "commands",
+        cmd: "update_setting",
+      });
+      // 保存前に始まった初回取得を取り消し、画面を離れていても保存後の値を読み直す。
+      const settings = { queryKey: queryKeys.backupRestore.settings() };
+      await client.cancelQueries(settings);
+      await client.refetchQueries(settings);
+    },
+    retry: 0,
+  });
+  const saves = useMutationState({
+    filters: { mutationKey: removeItemKey },
+    select: ({ mutationId, state }) => ({
+      id: mutationId,
+      status: state.status,
+      error: state.error,
+    }),
+  });
+  const pending = saves.find((save) => save.status === "pending");
+  // この訪問で保存を始めるまでは、再訪時にまだ終わっていなかった保存の結果だけを示す。
+  const [pendingIdOnMount] = useState(pending?.id);
+  const current = removal.isIdle ? saves.find((save) => save.id === pendingIdOnMount) : removal;
+  return {
+    mutate: removal.mutate,
+    isPending: pending !== undefined,
+    isSuccess: current?.status === "success",
+    error: current?.status === "error" ? describeError(current.error) : null,
+  };
+}
+
 export interface RestoreMissingProductsProps {
   settingsQuery: UseQueryResult<AppSetting[]>;
-  /** 復元・事前の控えの最中は行の操作を待たせる */
+  removal: ReturnType<typeof useRestoreListRemoval>;
+  /** 復元・事前の控え・一覧の保存中は行の操作を待たせる */
   locked: boolean;
-  /** 「対応したので一覧から外す」の保存中は、復元を待たせる */
-  onSavingChange: (saving: boolean) => void;
 }
 
 export function RestoreMissingProducts({
   settingsQuery,
+  removal,
   locked,
-  onSavingChange,
 }: RestoreMissingProductsProps) {
   const navigate = useNavigate();
   const settings = settingsQuery.data;
@@ -194,9 +237,8 @@ export function RestoreMissingProducts({
   // 売上の取込みの項目の印（key なし・空文字は出さない）
   const since =
     settings?.find((setting) => setting.key === RESTORE_SALES_REIMPORT_SINCE_KEY)?.value ?? "";
-  // この訪問で最後の行を外したら「0 件」を出す（再訪では入口ごと出さない）
+  // 登録・取込みから戻った訪問で最後の行が消えたら「0 件」を出す
   const [handledInVisit, setHandledInVisit] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   // render の中で読むと StrictMode の捨てる render が印を先に消すので、effect で 1 回だけ取り込む（UI-11b-D11 と同じ）
   useEffect(() => {
     if (returnedFromFix) {
@@ -234,31 +276,6 @@ export function RestoreMissingProducts({
     queries: janEntries.map((entry) => lookup(entry.product_code, "jan")),
   });
 
-  const removeMutation = useMutation({
-    // 選んだ品だけを除いた一覧（売上の取込みの項目は空文字）を、その key だけに保存する（ほかの key と、採番表の予約は変えない）
-    mutationFn: async (target: { key: string; value: string }) => {
-      await unwrapResult(commands.updateSetting(target), {
-        source: "commands",
-        cmd: "update_setting",
-      });
-      await settingsQuery.refetch();
-    },
-    retry: 0,
-    onMutate: () => {
-      setSaveError(null);
-    },
-    onSuccess: () => {
-      setHandledInVisit(true);
-    },
-    onError: (error: unknown) => {
-      setSaveError(describeError(error));
-    },
-  });
-  const isSaving = removeMutation.isPending;
-  useEffect(() => {
-    onSavingChange(isSaving);
-  }, [isSaving, onSavingChange]);
-
   // 直し終わったと数えるのは、照会が成功した行だけ（読取りの失敗は残す）
   const janRemaining = janEntries
     .map((entry, index) => ({ entry, lookup: janLookups[index] }))
@@ -279,7 +296,7 @@ export function RestoreMissingProducts({
   if (count === 0 && since === "") {
     return (
       listsError ??
-      (handledInVisit ? (
+      (settingsQuery.isSuccess && (handledInVisit || removal.isSuccess) ? (
         <Alert>
           <AlertTitle>復元の後に直す品は 0 件です</AlertTitle>
         </Alert>
@@ -287,7 +304,7 @@ export function RestoreMissingProducts({
     );
   }
   // 再取得中も失敗後も、設定に残った古い一覧から書き戻さない（68 §68.4）。
-  const busy = locked || isSaving || settingsQuery.fetchStatus !== "idle";
+  const busy = locked || settingsQuery.fetchStatus !== "idle";
   const controlsDisabled = busy || !settingsQuery.isSuccess;
   const lookupError = (failed: { error: unknown; refetch: () => unknown }) => (
     <div className="space-y-2 text-sm text-destructive">
@@ -305,7 +322,7 @@ export function RestoreMissingProducts({
       disabled={controlsDisabled}
       aria-label={`対応したので一覧から外す: ${label}`}
       onClick={() => {
-        removeMutation.mutate({ key, value });
+        removal.mutate({ key, value });
       }}
     >
       対応したので一覧から外す
@@ -335,10 +352,10 @@ export function RestoreMissingProducts({
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          {saveError !== null ? (
+          {removal.error !== null ? (
             <Alert variant="destructive">
               <AlertTitle>一覧を保存できませんでした</AlertTitle>
-              <AlertDescription>{saveError}</AlertDescription>
+              <AlertDescription>{removal.error}</AlertDescription>
             </Alert>
           ) : null}
           {settingsQuery.isRefetchError ? (
@@ -346,7 +363,7 @@ export function RestoreMissingProducts({
               <AlertTitle>最新の一覧を読めませんでした</AlertTitle>
               <AlertDescription className="space-y-2">
                 <p>
-                  {removeMutation.isSuccess ? "一覧は保存できました。" : null}
+                  {removal.isSuccess ? "一覧は保存できました。" : null}
                   前に読み込んだ一覧を表示しています。読み直すまで、一覧の操作はできません。
                 </p>
                 <Button

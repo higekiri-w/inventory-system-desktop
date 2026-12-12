@@ -1223,6 +1223,27 @@ mod tests {
     }
 
     #[test]
+    fn test_restore_assignment_req907_observed_invalid_department_only_applies_restore_skip() {
+        // REQ-907 / 33 §16.3: 復元後に観測した部門00の店内コードで仲間番号を使い切らない。
+        let (_dir, conn) = setup_test_db();
+        let code = "2400999990012";
+        seed_jan_product(&conn, "P", None, false);
+        conn.execute(
+            "UPDATE products SET instore_code=?1 WHERE product_code='P'",
+            [code],
+        )
+        .unwrap();
+        resume_issue_after_restore(&conn, &[code.to_string()]).unwrap();
+        // 33 §16.3 の復元用の繰上げだけが残る。観測値の仲間 99999 には進めない。
+        assert_eq!(instore_code_repo::next_group_no(&conn).unwrap(), 1_001);
+        assert!(
+            instore_code_repo::find_reservation_by_product_code(&conn, "P")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn test_allocation_req104_invalid_issue_department_keeps_pair_conflicts() {
         // REQ-104 / 30 §4.3: 部門の形式エラーでも、別の行と重なる仲間・枝番を見落とさない。
         let (_dir, conn) = setup_test_db();
