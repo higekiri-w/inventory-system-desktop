@@ -103,7 +103,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
    - is_discontinuedがSome → `p.is_discontinued = ?`
    - plu_target が Some → `p.plu_target = ?`。COUNT とページ取得に同じ条件を使う。
 2. COUNT(*) でtotal_countを取得
-3. ORDER BY句の構築（sort_key + sort_order）
+3. `search_products` は絞り込み後の各商品を `sort_key` と `sort_order` で並べる。同値なら不変の `product_code` の昇順で順を確定し、ページを切る前に全件に適用する。元JANの一致は順序に使わない（REQ-103、TD-1380）。
 4. LIMIT clamped_per_page OFFSET (page - 1) * clamped_per_page で取得
 5. PaginatedResult { items, total_count, page, per_page: clamped_per_page } を返す
 
