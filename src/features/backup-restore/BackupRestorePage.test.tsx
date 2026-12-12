@@ -949,6 +949,45 @@ describe("復元の後に直す品の対応済みの保存と再訪 (REQ-907 / U
     return { queryClient, rerender, save, user };
   }
 
+  it.each(["保存中", "読直し失敗後"])(
+    "REQ-907 / 68 §68.4: 赤を外す%sは青の再照会も止め、一覧の読直し成功で再開する",
+    async (phase) => {
+      const { rerender, save, user } = await leaveWhileRemovingRed();
+      const lookupFailed = cmdError("青の照会に失敗しました");
+      const notFound = cmdError("商品が見つかりません", "not_found");
+      mockGetProduct.mockImplementation((code) =>
+        Promise.resolve(code === BLUE.product_code ? lookupFailed : notFound),
+      );
+      mockGetSettings
+        .mockResolvedValueOnce(settingsWith([RED, BLUE]))
+        .mockResolvedValueOnce(cmdError("一覧を取得できません"))
+        .mockResolvedValueOnce(settingsWith([BLUE]));
+      rerender(<BackupRestorePage />);
+      const retry = await screen.findByRole("button", { name: "もう一度確かめる" });
+      if (phase === "読直し失敗後") {
+        save.resolve(ok(null));
+        await screen.findByText("最新の一覧を読めませんでした");
+      }
+      expect(retry).toBeDisabled();
+      const calls = mockGetProduct.mock.calls.length;
+      await user.click(retry);
+      expect(mockGetProduct).toHaveBeenCalledTimes(calls);
+      expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+      if (phase === "保存中") {
+        save.resolve(ok(null));
+        await screen.findByText("最新の一覧を読めませんでした");
+      }
+      await user.click(screen.getByRole("button", { name: "一覧を読み直す" }));
+      await screen.findByText("復元の後に直す品（残り 1 件）");
+      const enabled = screen.getByRole("button", { name: "もう一度確かめる" });
+      expect(enabled).toBeEnabled();
+      mockGetProduct.mockResolvedValue(notFound);
+      await user.click(enabled);
+      expect(await screen.findByRole("button", { name: "毛糸 青 を登録し直す" })).toBeEnabled();
+      expect(mockGetProduct).toHaveBeenLastCalledWith(BLUE.product_code);
+    },
+  );
+
   async function removeLastBlue(user: ReturnType<typeof userEvent.setup>) {
     expect(screen.queryByText(/毛糸 赤/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "対応したので一覧から外す: 毛糸 青" }));

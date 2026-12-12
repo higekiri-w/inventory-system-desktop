@@ -309,7 +309,13 @@ export function RestoreMissingProducts({
   const lookupError = (failed: { error: unknown; refetch: () => unknown }) => (
     <div className="space-y-2 text-sm text-destructive">
       <p>この品が直し終わったかを確かめられませんでした: {describeError(failed.error)}</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => void failed.refetch()}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={controlsDisabled}
+        onClick={() => void failed.refetch()}
+      >
         もう一度確かめる
       </Button>
     </div>
