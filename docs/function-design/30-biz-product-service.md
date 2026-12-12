@@ -497,6 +497,9 @@ struct ImportDuplicateRow {
     line_no: usize,
     import_row: ImportRow,
     existing_product_code: String,
+    after_sales_number: Option<String>, // 以下3項目は上書きした場合の確認用（TD-1386）
+    after_plu_target: bool,
+    after_pos_stock_sync: bool,
     old_jan_question: Option<String>, // proposed・未実装（JAN の別名の runtime の lane、D-122）。前の JAN の問いを出す行だけ Some(前の JAN)。§4.9.2
 }
 ```
@@ -537,7 +540,7 @@ struct OldJanAliasAnswer {
 
 5. **重複チェック**
    - product_code で product_repo::find_by_product_code(conn, code) を検索
-   - 既存あり → duplicate_rows に追加
+   - 既存あり → duplicate_rows に追加。プレビュー時点の登録値と検証済みの入力から、§4.9 の上書きと同じ規則で結果を求める（TD-1386）。販売番号は上書き後の店内コード（列省略なら既存の割当）、なければ上書き後の元JAN、どちらもなければ null。商品キーで代用しない。レジ登録対象と在庫連動はそれぞれ明示値を反映し、空欄・列なしなら既存値を保つ。確認用の3項目は `import_row` に混ぜず、確定では受け取らない。
    - 既存なし → valid_rows に追加
    - （proposed・未実装、JAN の別名の runtime の lane、D-122）全行の分類の後に、duplicate_rows の各行の `old_jan_question` を §4.9.2 の preview の判定で決め、JAN が別の商品の別名に当たる行（valid_rows と duplicate_rows）に §4.9.2 の warning を足す
 
