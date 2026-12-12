@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, FileWarning, RefreshCw } from "lucide-react";
 import { FilePicker, type PickedFile } from "@/components/FilePicker";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -25,16 +25,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { ImportPreview } from "@/lib/bindings";
+import { suggestPluTarget } from "../lib/jan-code";
 
 export interface ProductImportPreviewProps {
   filename: string;
   preview: ImportPreview;
   overwriteCodes: string[];
+  externalNumbers?: string;
   targetCount: number;
   isCommitting: boolean;
   onToggleOverwrite: (productCode: string, checked: boolean) => void;
   onCommit: () => void;
+  onReadStart?: () => void;
   onReselect: (file: PickedFile) => void;
+  onReset?: () => void;
   /** UI-01c-D8: 要採番の行・番号の衝突がある間は確定できない。理由の文（無ければ確定できる） */
   blockedReason?: string | null;
   /** 番号入りCSV の写しの読取り専用 preview（確定と上書きの選択を出さない。60 §60.3） */
@@ -49,16 +53,23 @@ export function ProductImportPreview({
   filename,
   preview,
   overwriteCodes,
+  externalNumbers = "",
   targetCount,
   isCommitting,
   onToggleOverwrite,
   onCommit,
+  onReadStart,
   onReselect,
+  onReset,
   blockedReason = null,
   readOnly = false,
   isPreparing = false,
 }: ProductImportPreviewProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // 確認の対象が変わったら、重複行の表示件数を保ったまま確認だけをやり直す。
+  useLayoutEffect(() => {
+    setConfirmOpen(false);
+  }, [preview, externalNumbers, blockedReason, readOnly]);
   const overwriteCount = overwriteCodes.length;
   // 既定は 50 件。名指された品が 51 件目以降でも選べるよう、次の 50 件を足して出せる（UI-01c-D5・D6）
   const [visibleDuplicates, setVisibleDuplicates] = useState(MAX_VISIBLE_ROWS);
@@ -124,7 +135,7 @@ export function ProductImportPreview({
               <FileWarning className="size-4" aria-hidden="true" />
               <AlertTitle>初期状態では重複行をスキップします</AlertTitle>
               <AlertDescription>
-                上書きする行だけ選択してください。選択していない重複行は登録しません。
+                表は上書きした場合の内容です。更新する行だけ選択してください。選択していない重複行は登録しません。
               </AlertDescription>
             </Alert>
             <Table>
@@ -135,6 +146,7 @@ export function ProductImportPreview({
                   <TableHead>商品コード</TableHead>
                   <TableHead>商品名</TableHead>
                   <TableHead className="text-right">売価</TableHead>
+                  <SalesHeaders />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -148,6 +160,7 @@ export function ProductImportPreview({
                           checked={overwriteCodes.includes(productCode)}
                           disabled={isCommitting || isPreparing || readOnly}
                           onCheckedChange={(checked) => {
+                            setConfirmOpen(false);
                             onToggleOverwrite(productCode, checked === true);
                           }}
                         />
@@ -158,6 +171,12 @@ export function ProductImportPreview({
                       <TableCell className="text-right">
                         ¥{row.import_row.selling_price.toLocaleString()}
                       </TableCell>
+                      <SalesCells
+                        salesNumber={row.after_sales_number}
+                        pluTarget={row.after_plu_target}
+                        posStockSync={row.after_pos_stock_sync}
+                        warnings={row.import_row.warnings}
+                      />
                     </TableRow>
                   );
                 })}
@@ -193,7 +212,7 @@ export function ProductImportPreview({
             {/* UI-01c-D18: エラー行は直すための一覧なので 50 行の制限に掛けず全件を出す */}
             <p className="text-sm">
               {
-                "エラー行は取り込みません。内容の文のとおりに CSV を直し、「ファイルを選び直す」で読み込み直してください"
+                "エラー行は取り込みません。各行の案内を確認してください。CSVを直したときは「ファイルを選び直す」で読み込み直してください"
               }
             </p>
             <Table>
@@ -232,16 +251,28 @@ export function ProductImportPreview({
             {isCommitting ? "インポート中..." : "インポート実行"}
           </Button>
         )}
-        <FilePicker
-          accept=".csv,.txt"
-          ariaLabel="ファイルを選び直す（商品マスタCSV）"
-          buttonLabel="ファイルを選び直す"
-          buttonIcon={<RefreshCw aria-hidden="true" />}
-          dialogFilterName="CSV / TXT"
-          dropEnabled={false}
-          disabled={isCommitting || isPreparing}
-          onSelect={onReselect}
-        />
+        <div onClickCapture={onReadStart}>
+          <FilePicker
+            accept=".csv,.txt"
+            ariaLabel="ファイルを選び直す（商品マスタCSV）"
+            buttonLabel="ファイルを選び直す"
+            buttonIcon={<RefreshCw aria-hidden="true" />}
+            dialogFilterName="CSV / TXT"
+            dropEnabled={false}
+            disabled={isCommitting || isPreparing}
+            onSelect={onReselect}
+          />
+        </div>
+        {onReset ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onReset}
+            disabled={isCommitting || isPreparing}
+          >
+            ファイルの選択へ戻る
+          </Button>
+        ) : null}
       </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -257,7 +288,7 @@ export function ProductImportPreview({
             <AlertDialogCancel>キャンセル</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={isPreparing}
+              disabled={commitDisabled || readOnly}
               onClick={() => {
                 setConfirmOpen(false);
                 onCommit();
@@ -290,53 +321,79 @@ function SummaryCard({ title, value, tone }: { title: string; value: string; ton
 
 function ImportRowsTable({ rows }: { rows: ImportPreview["valid_rows"] }) {
   return (
-    <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        PLU対象が空欄の場合は、13桁JANの商品を対象とする既定ルールを適用します。
-      </p>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>行</TableHead>
-            <TableHead>商品コード</TableHead>
-            <TableHead>商品名</TableHead>
-            <TableHead>部門ID</TableHead>
-            <TableHead className="text-right">売価</TableHead>
-            <TableHead>PLU対象</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.slice(0, MAX_VISIBLE_ROWS).map((row) => (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>行</TableHead>
+          <TableHead>商品コード</TableHead>
+          <TableHead>商品名</TableHead>
+          <TableHead>部門ID</TableHead>
+          <TableHead className="text-right">売価</TableHead>
+          <SalesHeaders />
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.slice(0, MAX_VISIBLE_ROWS).map((row) => {
+          const salesNumber = row.instore_code ?? row.jan_code;
+          return (
             <TableRow key={`${String(row.line_no)}-${row.product_code}`}>
               <TableCell>{row.line_no}</TableCell>
               <TableCell className="font-mono">{row.product_code}</TableCell>
               <TableCell>{row.name}</TableCell>
               <TableCell>{row.department_id}</TableCell>
               <TableCell className="text-right">¥{row.selling_price.toLocaleString()}</TableCell>
-              <TableCell>
-                <div className="space-y-1">
-                  <span>
-                    {row.plu_target === true
-                      ? "対象"
-                      : row.plu_target === false
-                        ? "対象外"
-                        : "既定（13桁JANなら対象）"}
-                  </span>
-                  {(row.warnings ?? []).map((warning) => (
-                    <span
-                      key={warning}
-                      className="flex items-start gap-1 text-xs text-warning-emphasis"
-                    >
-                      <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                      {warning}
-                    </span>
-                  ))}
-                </div>
-              </TableCell>
+              <SalesCells
+                salesNumber={salesNumber}
+                pluTarget={
+                  row.plu_target ?? (row.jan_code !== null && suggestPluTarget(salesNumber))
+                }
+                posStockSync={row.pos_stock_sync ?? true}
+                warnings={row.warnings}
+              />
             </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
+}
+
+function SalesHeaders() {
+  return (
+    <>
+      <TableHead>販売番号</TableHead>
+      <TableHead>レジ登録対象</TableHead>
+      <TableHead>在庫連動</TableHead>
+    </>
+  );
+}
+
+function SalesCells({
+  salesNumber,
+  pluTarget,
+  posStockSync,
+  warnings = [],
+}: {
+  salesNumber: string | null;
+  pluTarget: boolean;
+  posStockSync: boolean;
+  warnings?: string[];
+}) {
+  return (
+    <>
+      <TableCell className="font-mono">{salesNumber ?? "なし"}</TableCell>
+      <TableCell>
+        <div className="space-y-1">
+          <span>{pluTarget ? "対象" : "対象外"}</span>
+          {warnings.map((warning) => (
+            <span key={warning} className="flex items-start gap-1 text-xs text-warning-emphasis">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+              {warning}
+            </span>
           ))}
-        </TableBody>
-      </Table>
-    </div>
+        </div>
+      </TableCell>
+      <TableCell>{posStockSync ? "連動あり" : "連動なし"}</TableCell>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useMemo, useReducer, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { PickedFile } from "@/components/FilePicker";
 import {
@@ -12,28 +12,59 @@ import {
 } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
-import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
+import { CMD_ERROR_KIND, InvokeError, isInvokeError, toCmdError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
 import { PRODUCT_IMPORT_INITIAL_STATE, productImportReducer } from "./reducer";
-import type { PreparedCsvView, ProductImportRecoverTo, ProductImportState } from "./types";
+import type { PreparedCsvView, ProductImportState } from "./types";
 
 function ensureInvokeError(error: unknown, cmd: string): InvokeError {
   if (isInvokeError(error)) return error;
-  return new InvokeError(
-    {
-      kind: CMD_ERROR_KIND.INTERNAL,
-      message: error instanceof Error ? error.message : String(error),
-      field: null,
-      error_id: null,
-      stocktake_recovery: null,
-    },
-    { source: "commands", cmd },
+  return new InvokeError(toCmdError(error), { source: "commands", cmd });
+}
+
+interface CsvInput {
+  digest: string;
+  filename: string;
+  externalNumbers: string;
+  conflict: string | null;
+}
+
+async function contentDigest(bytes: Uint8Array): Promise<string> {
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    throw new InvokeError(
+      {
+        kind: CMD_ERROR_KIND.VALIDATION,
+        message: "CSVの内容を照合できませんでした。ファイルを選び直してください。",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+      { source: "commands", cmd: "preview_import" },
+    );
+  }
+}
+
+/** 要採番のほか、番号を変えない訂正版も準備できる（60 §60.3）。 */
+function canPrepare(preview: ImportPreview): boolean {
+  return (
+    preview.needs_number_lines.length > 0 ||
+    preview.valid_rows.some((row) => row.instore_code) ||
+    preview.duplicate_rows.some((row) => row.import_row.instore_code)
   );
 }
 
-function decideRecoverTo(error: InvokeError): ProductImportRecoverTo {
-  if (error.cmdError.kind === CMD_ERROR_KIND.IMPORT_ERROR) return "idle";
-  return "preview";
+/** UI-01c-D8: 要採番の行か、番号の衝突・割当の不一致がある間は確定できない。その理由（無ければ null） */
+function importBlockedReason(preview: ImportPreview): string | null {
+  if (preview.has_number_conflict) {
+    return "店内コードがほかの番号と重なっている行か、別の商品に発行した番号の行があるため、取り込めません。エラー行の内容のとおりに元の資料を確かめて直し、ファイルを選び直してください。";
+  }
+  if (preview.needs_number_lines.length > 0) {
+    return "店内コードが要る行が残っているため、取り込めません。「番号入りCSVを準備」で番号を入れてから取り込んでください。";
+  }
+  return null;
 }
 
 export function buildProductImportTargetRows(
@@ -50,13 +81,13 @@ export function buildProductImportTargetRows(
 export interface UseProductImportFlowResult {
   state: ProductImportState;
   targetRows: ImportRow[];
+  startRead: () => void;
   selectFile: (file: PickedFile) => void;
   toggleOverwrite: (productCode: string, checked: boolean) => void;
   confirmImport: () => void;
   dismissError: () => void;
   reset: () => void;
-  isPreviewing: boolean;
-  isCommitting: boolean;
+  isOpeningCopy: boolean;
   /** 準備に成功した番号入りCSV（新しい順。60 §60.3） */
   preparedCsvs: PreparedInstoreCsvEntry[];
   listError: string | null;
@@ -65,7 +96,13 @@ export interface UseProductImportFlowResult {
   savedPreviewFailure: { file: PreparedCsvView; reason: string } | null;
   retrySavedPreview: () => void;
   /** 選んだ CSV と対象外行の外部番号から番号入りCSV を準備し、写しの読取り専用 preview を開く */
-  prepareNumberedCsv: (externalNumbers: string) => void;
+  prepareNumberedCsv: () => void;
+  canPrepare: boolean;
+  externalNumbers: string;
+  changeNumbers: (value: string) => void;
+  previousInput: { filename: string; externalNumbers: string } | null;
+  chooseNumbers: (inherit: boolean) => void;
+  blockedReason: string | null;
   isPreparing: boolean;
   prepareError: string | null;
   /** 一覧で選んだ写しを読取り専用 preview で確かめ直す */
@@ -77,9 +114,21 @@ export interface UseProductImportFlowResult {
 export function useProductImportFlow(): UseProductImportFlowResult {
   const [state, dispatch] = useReducer(productImportReducer, PRODUCT_IMPORT_INITIAL_STATE);
   const queryClient = useQueryClient();
-  // 準備は preview と同じ file を BIZ へ渡す（原本は変えない）
-  const fileBytesRef = useRef<number[] | null>(null);
+  // UI-01c-D8: 未選択・リセット・写しの閲覧では直前の入力を置き換えない。
+  const [source, setSource] = useState<{ digest: string; fileBytes: number[] } | null>(null);
+  const [input, setInput] = useState<CsvInput | null>(null);
+  const stopped = useRef(new Map<string, CsvInput>());
   const [prepareError, setPrepareError] = useState<string | null>(null);
+
+  function remember(next: CsvInput) {
+    if (next.conflict !== null) stopped.current.set(next.digest, next);
+    else stopped.current.delete(next.digest);
+    setInput(next);
+  }
+
+  // FilePicker は読取りが終わってから通知する。開始時の描画ごとに callback を区別する。
+  const [readId, nextRead] = useReducer((id: number) => id + 1, 0);
+  const latestRead = useRef<number | null>(null);
 
   const preparedCsvsQuery = useQuery({
     queryKey: queryKeys.productImport.preparedCsvs(),
@@ -104,19 +153,26 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   });
 
   const prepareMutation = useMutation({
-    mutationFn: (args: { fileBytes: number[]; externalNumbers: string }) =>
-      unwrapResult(commands.prepareInstoreCodeCsv(args.fileBytes, args.externalNumbers), {
+    gcTime: 0,
+    mutationFn: ({ fileBytes, input }: { fileBytes: number[]; input: CsvInput }) =>
+      unwrapResult(commands.prepareInstoreCodeCsv(fileBytes, input.externalNumbers), {
         source: "commands",
         cmd: "prepare_instore_code_csv",
       }),
     retry: 0,
-    onSuccess: (prepared) => {
+    onSuccess: (prepared, { input }) => {
+      remember({ ...input, conflict: null });
+      setSource(null);
       setPrepareError(null);
       dispatch({ type: "select_file", filename: prepared.file_name });
       openPreparedMutation.mutate({ fileName: prepared.file_name, rowCount: prepared.row_count });
     },
-    onError: (error: unknown) => {
-      setPrepareError(describeError(error));
+    onError: (error: unknown, { input }) => {
+      const { kind, field } = toCmdError(error);
+      const message = describeError(error);
+      const conflict = kind === CMD_ERROR_KIND.VALIDATION && field === "file_bytes";
+      remember({ ...input, conflict: conflict ? message : input.conflict });
+      setPrepareError(message);
     },
     onSettled: () => {
       void preparedCsvsQuery.refetch();
@@ -151,26 +207,35 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   });
 
   const previewMutation = useMutation({
-    mutationFn: (args: { fileBytes: number[] }) =>
-      unwrapResult(commands.previewImport(args.fileBytes), {
-        source: "commands",
-        cmd: "preview_import",
-      }),
+    gcTime: 0,
+    mutationFn: async (file: PickedFile) => {
+      const fileBytes = Array.from(file.bytes);
+      const [preview, digest] = await Promise.all([
+        unwrapResult(commands.previewImport(fileBytes), {
+          source: "commands",
+          cmd: "preview_import",
+        }),
+        contentDigest(file.bytes),
+      ]);
+      return { preview, digest, fileBytes };
+    },
     retry: 0,
-    onSuccess: (preview) => {
-      dispatch({ type: "preview_succeeded", preview });
-    },
-    onError: (error: unknown) => {
-      dispatch({ type: "preview_failed", error: ensureInvokeError(error, "preview_import") });
-    },
   });
 
   const commitMutation = useMutation({
-    mutationFn: (args: { targetRows: ImportRow[]; overwriteCodes: string[] }) =>
-      unwrapResult(commands.commitImport(args.targetRows, args.overwriteCodes), {
-        source: "commands",
-        cmd: "commit_import",
-      }),
+    gcTime: 0,
+    mutationFn: (args: {
+      targetRows: ImportRow[];
+      overwriteCodes: string[];
+      externalNumbers: string;
+    }) =>
+      unwrapResult(
+        commands.commitImport(args.targetRows, args.overwriteCodes, args.externalNumbers),
+        {
+          source: "commands",
+          cmd: "commit_import",
+        },
+      ),
     retry: 0,
     onSuccess: async (result) => {
       dispatch({ type: "commit_succeeded", result });
@@ -178,12 +243,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       await invalidateByContract(queryClient, invalidationContract.productImport());
     },
     onError: (error: unknown) => {
-      const invokeError = ensureInvokeError(error, "commit_import");
-      dispatch({
-        type: "commit_failed",
-        error: invokeError,
-        recoverTo: decideRecoverTo(invokeError),
-      });
+      dispatch({ type: "commit_failed", error: ensureInvokeError(error, "commit_import") });
     },
   });
 
@@ -192,55 +252,110 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     return buildProductImportTargetRows(state.preview, state.overwriteCodes);
   }, [state]);
 
-  const selectFile = useCallback(
-    (file: PickedFile) => {
-      // 準備の応答は、押したときの file の写しを開く。その間に別の file を選ばせない
-      if (prepareMutation.isPending || openPreparedMutation.isPending) return;
-      if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
-        toast.error("ファイルサイズが上限(20MB)を超えています");
-        return;
-      }
-      const fileBytes = Array.from(file.bytes);
-      fileBytesRef.current = fileBytes;
-      setPrepareError(null);
-      openPreparedMutation.reset();
-      dispatch({ type: "select_file", filename: file.filename });
-      previewMutation.mutate({ fileBytes });
-    },
-    [previewMutation, prepareMutation.isPending, openPreparedMutation],
-  );
+  const original = state.status === "preview" && !state.prepared ? state : null;
+  const previousInput = original && source && input?.digest !== source.digest ? input : null;
+  const editable = original && source && input && !previousInput && !prepareMutation.isPending;
+  const mayPrepare = original !== null && canPrepare(original.preview);
+  const blockedReason = previousInput
+    ? "対象外行の外部番号を引き継ぐか選んでください。"
+    : original && input?.conflict != null
+      ? "番号が重なっていたため、取り込めません。入力を直して「番号入りCSVを準備」でもう一度準備してください。"
+      : original && importBlockedReason(original.preview);
 
-  const toggleOverwrite = useCallback((productCode: string, checked: boolean) => {
-    dispatch({ type: "toggle_overwrite", productCode, checked });
-  }, []);
+  // 読込みや確認の間に表示が変わった場合と、書込みを開始済みの場合は、古い操作を受けない。
+  const active = useRef<{ state: ProductImportState; input: CsvInput | null } | null>(null);
+  useLayoutEffect(() => {
+    if (!prepareMutation.isPending && state.status !== "committing") {
+      active.current = { state, input };
+    }
+    return () => {
+      active.current = null;
+    };
+  }, [state, input, prepareMutation.isPending]);
 
-  const confirmImport = useCallback(() => {
-    if (state.status !== "preview") return;
-    const rows = buildProductImportTargetRows(state.preview, state.overwriteCodes);
-    if (rows.length === 0) return;
-    dispatch({ type: "commit_requested", targetRows: rows });
-    commitMutation.mutate({ targetRows: rows, overwriteCodes: state.overwriteCodes });
-  }, [state, commitMutation]);
+  function isCurrent() {
+    return active.current?.state === state && active.current.input === input;
+  }
 
-  const dismissError = useCallback(() => {
-    dispatch({ type: "dismiss_error" });
-  }, []);
+  function startRead() {
+    if (!isCurrent() || openPreparedMutation.isPending) return;
+    latestRead.current = readId;
+    nextRead();
+    if (state.status === "previewing" && !openPreparedMutation.isError) {
+      previewMutation.reset();
+      dispatch({ type: "reset" });
+    }
+  }
 
-  const reset = useCallback(() => {
+  function selectFile(file: PickedFile) {
+    if (latestRead.current !== readId || !active.current) return;
+    latestRead.current = null;
+    const previous = active.current.input;
+    if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
+      toast.error("ファイルサイズが上限(20MB)を超えています");
+      return;
+    }
+    setSource(null);
+    setPrepareError(null);
     openPreparedMutation.reset();
+    dispatch({ type: "select_file", filename: file.filename });
+    // mutate ごとの callback は同じ画面の最後の選択にだけ届く。
+    previewMutation.mutate(file, {
+      onSuccess: ({ preview, digest, fileBytes }) => {
+        setSource({ digest, fileBytes });
+        const restored =
+          stopped.current.get(digest) ?? (previous?.digest === digest ? previous : null);
+        if (restored || !previous?.externalNumbers.trim()) {
+          remember({
+            digest,
+            filename: file.filename,
+            externalNumbers: restored?.externalNumbers ?? "",
+            conflict: restored?.conflict ?? null,
+          });
+        }
+        dispatch({ type: "preview_succeeded", preview });
+      },
+      onError: (error: unknown) => {
+        dispatch({ type: "preview_failed", error: ensureInvokeError(error, "preview_import") });
+      },
+    });
+  }
+
+  function confirmImport() {
+    if (!isCurrent() || !editable || blockedReason !== null || targetRows.length === 0) return;
+    active.current = null;
+    latestRead.current = null;
+    dispatch({ type: "commit_requested", targetRows });
+    commitMutation.mutate({
+      targetRows,
+      overwriteCodes: original.overwriteCodes,
+      externalNumbers: input.externalNumbers,
+    });
+  }
+
+  function reset() {
+    if (!isCurrent()) return;
+    latestRead.current = null;
+    openPreparedMutation.reset();
+    previewMutation.reset();
+    setSource(null);
     dispatch({ type: "reset" });
-  }, [openPreparedMutation]);
+  }
 
   return {
     state,
     targetRows,
+    startRead,
     selectFile,
-    toggleOverwrite,
+    toggleOverwrite: (productCode, checked) => {
+      if (isCurrent() && original) dispatch({ type: "toggle_overwrite", productCode, checked });
+    },
     confirmImport,
-    dismissError,
+    dismissError: () => {
+      dispatch({ type: "dismiss_error" });
+    },
     reset,
-    isPreviewing: previewMutation.isPending || openPreparedMutation.isPending,
-    isCommitting: commitMutation.isPending,
+    isOpeningCopy: openPreparedMutation.isPending,
     preparedCsvs: preparedCsvsQuery.data ?? [],
     listError: preparedCsvsQuery.isError ? describeError(preparedCsvsQuery.error) : null,
     isLoadingList: preparedCsvsQuery.isFetching,
@@ -249,17 +364,38 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       ? { file: openPreparedMutation.variables, reason: describeError(openPreparedMutation.error) }
       : null,
     retrySavedPreview: () => {
-      if (openPreparedMutation.isError) {
+      if (isCurrent() && openPreparedMutation.isError) {
+        latestRead.current = null;
         openPreparedMutation.mutate(openPreparedMutation.variables);
       }
     },
-    prepareNumberedCsv: (externalNumbers) => {
-      if (fileBytesRef.current === null || prepareMutation.isPending) return;
-      prepareMutation.mutate({ fileBytes: fileBytesRef.current, externalNumbers });
+    previousInput,
+    blockedReason,
+    canPrepare: mayPrepare,
+    externalNumbers: input?.externalNumbers ?? "",
+    changeNumbers: (externalNumbers) => {
+      if (isCurrent() && editable) remember({ ...input, externalNumbers });
+    },
+    chooseNumbers: (inherit) => {
+      if (!isCurrent() || !previousInput || !source || !original) return;
+      remember({
+        digest: source.digest,
+        filename: original.filename,
+        externalNumbers: inherit ? previousInput.externalNumbers : "",
+        conflict: null,
+      });
+    },
+    prepareNumberedCsv: () => {
+      if (!isCurrent() || !editable || !mayPrepare) return;
+      active.current = null;
+      latestRead.current = null;
+      prepareMutation.mutate({ fileBytes: source.fileBytes, input });
     },
     isPreparing: prepareMutation.isPending,
-    prepareError,
+    prepareError: previousInput ? null : (prepareError ?? input?.conflict ?? null),
     openPreparedCsv: (fileName) => {
+      if (!isCurrent() || state.status !== "idle") return;
+      latestRead.current = null;
       dispatch({ type: "select_file", filename: fileName });
       openPreparedMutation.mutate({ fileName, rowCount: null });
     },

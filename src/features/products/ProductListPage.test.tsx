@@ -53,6 +53,11 @@ function renderWithClient(ui: ReactNode) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
+function Harness({ initial = {} }: { initial?: ProductListSearch }) {
+  const [search, setSearch] = useState<ProductListSearch>(initial);
+  return <ProductListPage search={search} onSearchChange={setSearch} />;
+}
+
 beforeEach(() => {
   mockSearchProducts.mockReset();
   mockListDepartments.mockReset();
@@ -153,6 +158,82 @@ describe("ProductListPage (UI-01a)", () => {
     await waitFor(() => {
       expect(mockListDepartments).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("REQ-103 / TD-1380（list_search）在庫数の昇降順と元JAN・店内コードの検索結果を商品ごとに表示する", async () => {
+    const jan = "01234565";
+    const red = makeMockProductWithRelations({
+      product_code: "B",
+      name: "赤の布",
+      jan_code: jan,
+      instore_code: "2401000010019",
+      stock_quantity: 1,
+    });
+    const other = makeMockProductWithRelations({
+      product_code: "A",
+      name: "別の布",
+      jan_code: null,
+      stock_quantity: 2,
+    });
+    const blue = makeMockProductWithRelations({
+      product_code: "D",
+      name: "青の布",
+      jan_code: jan,
+      instore_code: "2401000010026",
+      stock_quantity: 20,
+    });
+    const cases = [
+      { keyword: null, order: "Asc", items: [red, other, blue] },
+      { keyword: null, order: "Desc", items: [blue, other, red] },
+      { keyword: jan, order: "Desc", items: [blue, red] },
+      { keyword: red.instore_code, order: "Desc", items: [red] },
+      { keyword: blue.instore_code, order: "Desc", items: [blue] },
+    ];
+    mockListDepartments.mockResolvedValue({ status: "ok", data: [] });
+    for (const { items } of cases) {
+      mockSearchProducts.mockResolvedValueOnce({
+        status: "ok",
+        data: { items: [...items], total_count: items.length, page: 1, per_page: 100 },
+      });
+    }
+
+    renderWithClient(<Harness initial={{ sort: "stock_quantity" }} />);
+    const input = screen.getByLabelText("商品を検索");
+    for (const { keyword, order, items } of cases) {
+      if (keyword !== null) {
+        fireEvent.change(input, { target: { value: keyword } });
+        fireEvent.keyDown(input, { key: "Enter" });
+      } else if (order === "Desc") {
+        await userEvent.setup().click(screen.getByRole("button", { name: "降順" }));
+      }
+      await waitFor(() => {
+        expect(mockSearchProducts).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            keyword,
+            sort_key: "StockQuantity",
+            sort_order: order,
+            page: 1,
+          }),
+        );
+        const rows = screen.getAllByRole("row").slice(1);
+        expect(rows).toHaveLength(items.length);
+        expect(
+          screen.getByText(`全 ${String(items.length)} 件のうち`, { exact: false }),
+        ).toBeVisible();
+        items.forEach((item, index) => {
+          const row = within(rows[index]);
+          expect(row.getByText(item.product_code)).toBeVisible();
+          expect(row.getByText(item.name)).toBeVisible();
+          expect(row.getByText(`${String(item.stock_quantity)} 個`)).toBeVisible();
+          if (item.jan_code !== null) {
+            expect(row.getByText(`元JAN ${item.jan_code}`)).toBeVisible();
+          }
+          if (item.instore_code !== null) {
+            expect(row.getByText(`店内コード ${item.instore_code}`)).toBeVisible();
+          }
+        });
+      });
+    }
   });
 
   it("keeps controls visible when product query fails", async () => {
@@ -456,18 +537,6 @@ describe("ProductListPage SPEC-UIBB-10/11（live 型検索 + 複数ボタン中�
   });
 
   it("SPEC-UIBB-10 空白込み入力が表示保持されCMDのkeywordだけがtrimされる", async () => {
-    // controlled harness: updater の結果を search prop に反映して再描画する
-    function Harness() {
-      const [search, setSearch] = useState<ProductListSearch>({});
-      return (
-        <ProductListPage
-          search={search}
-          onSearchChange={(updater) => {
-            setSearch((prev) => updater(prev));
-          }}
-        />
-      );
-    }
     renderWithClient(<Harness />);
     const input = screen.getByLabelText("商品を検索");
     fireEvent.change(input, { target: { value: "  はさみ  " } });

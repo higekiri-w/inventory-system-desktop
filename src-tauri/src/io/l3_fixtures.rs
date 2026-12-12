@@ -1125,6 +1125,7 @@ mod plu_snapshot {
 
 /// 店内コードの①（packet `2026-12-10-instore-code-products-csv` の `## L3`）の入力物。合成の値だけ:
 /// - `instore-csv/`: 商品CSV（BOM 付き UTF-8 と CP932 の同じ内容）、対象外行の外部番号、通常エラー混在・番号衝突の CSV、
+///   準備で外部番号と重なる 2 品と選び直し用の同名・別名の CSV、
 ///   準備済み A＋B の元の CSV `products-ab.csv`（先にフォームで JAN `jan(6)` の単独品 A を登録し、この CSV を準備して写しを確定する。A は上書き）、
 ///   JAN を入れ直す品の行だけの CSV `products-fix-jan.csv`（復元の後の一覧の「商品 CSV で入れ直す」で使う）
 /// - `instore-backup/`: 店内コードの付いた商品と予約を持つ合成 DB の控え（新しい PC への復元 = 発番待ちの入口）。
@@ -1141,11 +1142,13 @@ mod instore_code {
     use super::plu_snapshot::{refresh, write_sd};
     use super::{cp932, jan};
     use crate::biz::instore_code::{
-        find_products_by_sales_number, AssignmentRefusalReason, SalesNumberLookup,
+        find_products_by_sales_number, pair_of, AssignmentRefusalReason, SalesNumberLookup,
     };
-    use crate::biz::instore_csv::{prepare_instore_code_csv, read_prepared_instore_csv};
+    use crate::biz::instore_csv::{
+        list_prepared_instore_csvs, prepare_instore_code_csv, read_prepared_instore_csv,
+    };
     use crate::biz::plu_export_service::PluRegisterSnapshotRefresh;
-    use crate::biz::product_service::tests::{add_color, default_create_request};
+    use crate::biz::product_service::tests::{add_color, default_create_request, instore};
     use crate::biz::product_service::{
         commit_import, create_product, create_supplier, preview_import, toggle_discontinue,
         ProductCreateRequest, ProductReregisterTarget,
@@ -1212,7 +1215,7 @@ mod instore_code {
             .into_iter()
             .map(|row| row.import_row)
             .collect();
-        let saved = commit_import(conn, rows, vec![jan(7)]).unwrap();
+        let saved = commit_import(conn, rows, vec![jan(7)], "").unwrap();
         assert_eq!(saved.updated_count, 1);
     }
 
@@ -1286,9 +1289,10 @@ mod instore_code {
             existing.join("・")
         );
         let csv = out.join("instore-csv");
-        std::fs::create_dir_all(&csv).unwrap();
+        std::fs::create_dir_all(csv.join("changed")).unwrap();
         let put = |name: &str, bytes: Vec<u8>| std::fs::write(csv.join(name), bytes).unwrap();
-        put("products-utf8bom.csv", utf8_bom(&target_lines()));
+        let target = utf8_bom(&target_lines());
+        put("products-utf8bom.csv", target.clone());
         put("products-cp932.csv", cp932(&target_lines()));
         put("external-numbers.txt", external_numbers().into_bytes());
         // 通常エラー混在: 売価が数でない 1 行と、正常な 1 行
@@ -1309,6 +1313,20 @@ mod instore_code {
                 format!("L3C-X2,合成 衝突 2,1,500,300,10,,{}", first_issued()),
             ]),
         );
+        // 準備で初めて 2 行とも重なる。選び直しではファイル名と内容を別々に変える。
+        let (a, b) = (first_issued(), instore(1, 2, 1));
+        let numbered = utf8_bom(&[
+            HEADER.to_string(),
+            format!("L3C-P1,合成 準備 1,1,500,300,10,,{a}"),
+            format!("L3C-P2,合成 準備 2,1,500,300,10,,{b}"),
+        ]);
+        put("products-prepare-conflict.csv", numbered.clone());
+        put(
+            "prepare-conflict-external.txt",
+            format!("{a}\r\n{b}\r\n").into_bytes(),
+        );
+        put("reselect.csv", numbered);
+        put("changed/reselect.csv", target);
         put("products-ab.csv", utf8_bom(&ab_lines()));
         put("products-fix-jan.csv", utf8_bom(&fix_jan_lines(&jan(7))));
         let (_dir, conn, _) = seeded_db();
@@ -1405,6 +1423,50 @@ mod instore_code {
         std::fs::read(out.join("instore-csv").join(name)).unwrap()
     }
 
+    // REQ-104 / TD-1337・1385: 元の 2 行は確定可能。対象外番号を渡すと両行の理由を返して止まる。
+    fn assert_prepare_conflicts(out: &Path) {
+        let (dir, mut conn) = setup_test_db();
+        let csv = read(out, "products-prepare-conflict.csv");
+        assert_eq!(read(out, "reselect.csv"), csv);
+        assert_eq!(
+            read(out, "changed/reselect.csv"),
+            read(out, "products-utf8bom.csv")
+        );
+        let preview = preview_import(&conn, &csv).unwrap();
+        assert!(preview.needs_number_lines.is_empty() && !preview.has_number_conflict);
+        assert!(preview.error_rows.is_empty() && preview.duplicate_rows.is_empty());
+        let [a, b] = &preview.valid_rows[..] else {
+            panic!("正常な 2 行を期待しました");
+        };
+        assert_ne!(a.product_code, b.product_code);
+        assert!(a.jan_code.is_none() && b.jan_code.is_none());
+        let codes = [a, b].map(|row| row.instore_code.as_deref().unwrap());
+        assert_ne!(pair_of(codes[0]).unwrap().0, pair_of(codes[1]).unwrap().0);
+        let external = String::from_utf8(read(out, "prepare-conflict-external.txt")).unwrap();
+        assert_eq!(external.lines().collect::<Vec<_>>(), codes);
+        let Err(BizError::ValidationFailedAt { field, message }) =
+            prepare_instore_code_csv(&mut conn, dir.path(), &csv, &external)
+        else {
+            panic!("対象外行の外部番号との衝突を期待しました");
+        };
+        assert_eq!(field, "file_bytes");
+        let lines: Vec<_> = message.lines().collect();
+        assert_eq!(lines.len(), 2, "{message}");
+        for (i, code) in codes.iter().enumerate() {
+            assert!(
+                lines[i].starts_with(&format!(
+                    "{} 行目の店内コード {code} が、対象外行の外部番号",
+                    i + 2
+                )),
+                "{message}"
+            );
+        }
+        assert!(crate::db::instore_code_repo::read_allocation(&conn)
+            .unwrap()
+            .is_initial());
+        assert!(list_prepared_instore_csvs(dir.path()).unwrap().is_empty());
+    }
+
     /// `## L3` の行の順に読み戻す（番号・履歴・予約・SD の締め回数）
     fn assert_instore_flow(out: &Path, day: NaiveDate) {
         let external = String::from_utf8(read(out, "external-numbers.txt")).unwrap();
@@ -1459,7 +1521,7 @@ mod instore_code {
                 "{name}: 外部番号を飛ばす"
             );
             // CSVの確定: 準備済みの写しは、表示の番号のまま保存される（予約も同じ数）
-            let saved = commit_import(&mut conn, preview.valid_rows, vec![]).unwrap();
+            let saved = commit_import(&mut conn, preview.valid_rows, vec![], "").unwrap();
             assert_eq!(saved.created_count, 4, "{name}");
             let reservations: i64 = conn
                 .query_row(
@@ -1525,7 +1587,7 @@ mod instore_code {
         assert_ne!(shown[0], shown[1]);
         let mut rows = preview.valid_rows;
         rows.push(a_row);
-        let saved = commit_import(&mut conn, rows, vec![a.clone()]).unwrap();
+        let saved = commit_import(&mut conn, rows, vec![a.clone()], "").unwrap();
         assert_eq!((saved.created_count, saved.updated_count), (1, 1));
         let saved_number = |key: &str| -> String {
             conn.query_row(
@@ -1544,6 +1606,8 @@ mod instore_code {
             )
             .unwrap();
         assert_eq!(history, 1, "上書きの後も A の履歴が残る");
+
+        assert_prepare_conflicts(out);
 
         let backup = backup_file(out);
         // 復元の後に直す品（`## L3` の復元の 3 行の操作の列）: 復元の前の DB で `products-utf8bom.csv` を準備してから

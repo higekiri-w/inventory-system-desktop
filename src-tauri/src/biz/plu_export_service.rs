@@ -1799,7 +1799,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|row| row.import_row)
             .collect();
-        commit_import(conn, rows, vec![key_a.to_string()]).unwrap();
+        commit_import(conn, rows, vec![key_a.to_string()], "").unwrap();
     }
 
     #[test]
@@ -4336,6 +4336,7 @@ pub(crate) mod tests {
             &mut conn,
             vec![import_row("JAN-CHANGE", &new_jan)],
             vec!["JAN-CHANGE".to_string()],
+            "",
         )
         .unwrap();
 
@@ -4810,6 +4811,7 @@ pub(crate) mod tests {
                 row("CSV-C", &off_group, Some(false)),
             ],
             vec!["CSV-A".to_string(), "CSV-C".to_string()],
+            "",
         )
         .unwrap();
 

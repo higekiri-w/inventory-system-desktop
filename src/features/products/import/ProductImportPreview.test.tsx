@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ImportRow } from "@/lib/bindings";
+import type { ImportDuplicateRow, ImportRow } from "@/lib/bindings";
 import { ProductImportPreview } from "./ProductImportPreview";
 
 function row(code: string, pluTarget: boolean | null, warnings: string[] = []): ImportRow {
@@ -19,9 +19,20 @@ function row(code: string, pluTarget: boolean | null, warnings: string[] = []): 
     jan_code: null,
     maker_code: null,
     supplier_id: null,
-    pos_stock_sync: true,
+    pos_stock_sync: null,
     plu_target: pluTarget,
     warnings,
+  };
+}
+
+function duplicateRow(code: string, lineNo = 2): ImportDuplicateRow {
+  return {
+    line_no: lineNo,
+    import_row: { ...row(code, null), line_no: lineNo, instore_code: null },
+    existing_product_code: code,
+    after_sales_number: null,
+    after_plu_target: false,
+    after_pos_stock_sync: true,
   };
 }
 
@@ -31,45 +42,116 @@ function tableRowFor(code: string): HTMLElement {
   return tableRow;
 }
 
+function salesCells(code: string) {
+  return within(tableRowFor(code))
+    .getAllByRole("cell")
+    .slice(-3)
+    .map((cell) => cell.textContent);
+}
+
 describe("ProductImportPreview", () => {
-  it("REQ-907 B-P1: shows all PLU target preview states and warning with an icon", () => {
+  it("REQ-104 / REQ-907 UI-01c-D16 plu_defaults: 新規の販売番号・両設定と警告を表示する", () => {
+    const rows = [
+      { ...row("P-JAN8", true), jan_code: "49123456" },
+      { ...row("P-DEFAULT", null), jan_code: "01234565" },
+      { ...row("P-OFF", false), jan_code: "4901234567887", pos_stock_sync: false },
+      { ...row("P-SHARED", null), jan_code: "96385074", instore_code: "2402000010016" },
+      { ...row("P-STORE", null), instore_code: "2402000020015" },
+      { ...row("P-ON", true), instore_code: "2402000030014", pos_stock_sync: true },
+      { ...row("P-ZERO8", null), jan_code: "00000000" },
+      { ...row("P-ZERO13", null), jan_code: "0000000000000" },
+      row("P-NONE", null),
+      row("P-EXCLUDED", false, [
+        "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます",
+      ]),
+    ];
     render(
       <ProductImportPreview
         filename="synthetic.csv"
         preview={{
-          valid_rows: [
-            row("P-TARGET", true),
-            row("P-EXCLUDED", false, [
-              "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます",
-            ]),
-            row("P-DEFAULT", null),
-          ],
+          valid_rows: rows.map((item, index) => ({ ...item, line_no: index + 2 })),
           duplicate_rows: [],
           error_rows: [],
           needs_number_lines: [],
           has_number_conflict: false,
         }}
         overwriteCodes={[]}
-        targetCount={3}
+        targetCount={rows.length}
         isCommitting={false}
         onToggleOverwrite={vi.fn()}
         onCommit={vi.fn()}
         onReselect={vi.fn()}
       />,
     );
-    expect(screen.getByRole("columnheader", { name: "PLU対象" })).toBeInTheDocument();
-    expect(within(tableRowFor("P-TARGET")).getByText("対象")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("columnheader")
+        .slice(-3)
+        .map((cell) => cell.textContent),
+    ).toEqual(["販売番号", "レジ登録対象", "在庫連動"]);
+    expect(salesCells("P-JAN8")).toEqual(["49123456", "対象", "連動あり"]);
+    expect(salesCells("P-DEFAULT")).toEqual(["01234565", "対象", "連動あり"]);
+    expect(salesCells("P-OFF")).toEqual(["4901234567887", "対象外", "連動なし"]);
+    expect(salesCells("P-SHARED")).toEqual(["2402000010016", "対象", "連動あり"]);
+    expect(salesCells("P-STORE")).toEqual(["2402000020015", "対象外", "連動あり"]);
+    expect(salesCells("P-ON")).toEqual(["2402000030014", "対象", "連動あり"]);
+    expect(salesCells("P-ZERO8")).toEqual(["00000000", "対象外", "連動あり"]);
+    expect(salesCells("P-ZERO13")).toEqual(["0000000000000", "対象外", "連動あり"]);
+    expect(salesCells("P-NONE")).toEqual(["なし", "対象外", "連動あり"]);
+    expect(screen.queryByText(/13桁/)).not.toBeInTheDocument();
     expect(within(tableRowFor("P-EXCLUDED")).getByText("対象外")).toBeInTheDocument();
-    expect(
-      within(tableRowFor("P-DEFAULT")).getByText("既定（13桁JANなら対象）"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("PLU対象が空欄の場合は、13桁JANの商品を対象とする既定ルールを適用します。"),
-    ).toBeInTheDocument();
     const warning = screen.getByText(
       "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます",
     );
     expect(warning.parentElement?.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("REQ-104 UI-01c-D16 plu_defaults: スキップ中も上書き後の値を示し、元の空欄を保つ", () => {
+    const blank = duplicateRow("P-DUP");
+    const assigned = {
+      ...blank,
+      after_sales_number: "2402000010016",
+      after_plu_target: true,
+      after_pos_stock_sync: false,
+    };
+    const view = (candidate: ImportDuplicateRow, overwriteCodes: string[]) => (
+      <ProductImportPreview
+        filename="synthetic.csv"
+        preview={{
+          valid_rows: [],
+          duplicate_rows: [candidate],
+          error_rows: [],
+          needs_number_lines: [],
+          has_number_conflict: false,
+        }}
+        overwriteCodes={overwriteCodes}
+        targetCount={overwriteCodes.length}
+        isCommitting={false}
+        onToggleOverwrite={vi.fn()}
+        onCommit={vi.fn()}
+        onReselect={vi.fn()}
+      />
+    );
+    const { rerender } = render(view(assigned, []));
+    expect(screen.getByRole("checkbox", { name: "P-DUP を上書き" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "インポート実行" })).toBeDisabled();
+    expect(salesCells("P-DUP")).toEqual(["2402000010016", "対象", "連動なし"]);
+    rerender(view(assigned, ["P-DUP"]));
+    expect(screen.getByRole("checkbox", { name: "P-DUP を上書き" })).toBeChecked();
+    expect(salesCells("P-DUP")).toEqual(["2402000010016", "対象", "連動なし"]);
+    expect(assigned.import_row).toEqual(duplicateRow("P-DUP").import_row);
+    rerender(view(blank, []));
+    expect(salesCells("P-DUP")).toEqual(["なし", "対象外", "連動あり"]);
+    expect(blank.import_row).toEqual(duplicateRow("P-DUP").import_row);
+
+    const explicit = {
+      ...blank,
+      import_row: { ...row("P-DUP", false), jan_code: "01234565", pos_stock_sync: false },
+      after_sales_number: "01234565",
+      after_pos_stock_sync: false,
+    };
+    rerender(view(explicit, []));
+    expect(salesCells("P-DUP")).toEqual(["01234565", "対象外", "連動なし"]);
   });
 
   it("DSR-20 D-C/D-D T7/T9: 上書き確認は destructive Action とキャンセル文言を使う", async () => {
@@ -79,13 +161,7 @@ describe("ProductImportPreview", () => {
         filename="synthetic.csv"
         preview={{
           valid_rows: [],
-          duplicate_rows: [
-            {
-              line_no: 2,
-              import_row: row("P-DUP", true),
-              existing_product_code: "P-DUP",
-            },
-          ],
+          duplicate_rows: [duplicateRow("P-DUP")],
           error_rows: [],
           needs_number_lines: [],
           has_number_conflict: false,
@@ -130,11 +206,7 @@ describe("ProductImportPreview", () => {
         filename="synthetic.csv"
         preview={{
           valid_rows: [],
-          duplicate_rows: codes.map((code, index) => ({
-            line_no: index + 2,
-            import_row: row(code, true),
-            existing_product_code: code,
-          })),
+          duplicate_rows: codes.map((code, index) => duplicateRow(code, index + 2)),
           error_rows: [],
           needs_number_lines: [],
           has_number_conflict: false,
@@ -164,9 +236,7 @@ describe("ProductImportPreview", () => {
     const onCommit = vi.fn();
     const preview = {
       valid_rows: [],
-      duplicate_rows: [
-        { line_no: 2, import_row: row("P-DUP", true), existing_product_code: "P-DUP" },
-      ],
+      duplicate_rows: [duplicateRow("P-DUP")],
       error_rows: [],
       needs_number_lines: [],
       has_number_conflict: false,
@@ -231,7 +301,7 @@ describe("ProductImportPreview", () => {
     if (errorCard === null) throw new Error("error card not found");
     expect(
       within(errorCard).getByText(
-        "エラー行は取り込みません。内容の文のとおりに CSV を直し、「ファイルを選び直す」で読み込み直してください",
+        "エラー行は取り込みません。各行の案内を確認してください。CSVを直したときは「ファイルを選び直す」で読み込み直してください",
       ),
     ).toBeInTheDocument();
     expect(within(errorCard).getByText("合成の誤り 61 行目")).toBeInTheDocument();

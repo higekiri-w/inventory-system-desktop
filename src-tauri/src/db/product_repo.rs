@@ -990,17 +990,10 @@ pub fn search_products(
         SortKey::StockQuantity => "p.stock_quantity",
         SortKey::SellingPrice => "p.selling_price",
     };
-    // 仲間（今の元JAN が同じ品。元JAN 無しは 1 品 1 群）を隣に並べる: 群を、その中の先頭の値の順に置き、
-    // 群の中は並びの鍵、最後は不変キーで順を決め切る（ページをまたいでも重複・漏れが出ない。50 §50.6）
-    let (order_dir, group_head) = match query.sort_order {
-        SortOrder::Asc => ("ASC", "MIN"),
-        SortOrder::Desc => ("DESC", "MAX"),
+    let order_dir = match query.sort_order {
+        SortOrder::Asc => "ASC",
+        SortOrder::Desc => "DESC",
     };
-    const GROUP_KEY: &str =
-        "CASE WHEN p.jan_code IS NULL THEN 'k' || p.product_code ELSE 'j' || p.jan_code END";
-    let order_by = format!(
-        "{group_head}({order_column}) OVER (PARTITION BY {GROUP_KEY}) {order_dir}, {GROUP_KEY}, {order_column} {order_dir}, p.product_code"
-    );
 
     // COUNT取得
     let count_sql = format!("SELECT COUNT(*) FROM products p {}", where_clause);
@@ -1025,8 +1018,9 @@ pub fn search_products(
          FROM products p
          LEFT JOIN departments d ON p.department_id = d.id
          LEFT JOIN suppliers s ON p.supplier_id = s.id
-         {} ORDER BY {} LIMIT {} OFFSET {}",
-        where_clause, order_by, per_page, offset
+         {where_clause}
+         ORDER BY {order_column} {order_dir}, p.product_code ASC
+         LIMIT {per_page} OFFSET {offset}"
     );
     let mut stmt = conn.prepare(&data_sql)?;
     let rows = stmt.query_map(params_ref.as_slice(), |row| {
@@ -2055,8 +2049,9 @@ mod tests {
     }
 
     #[test]
-    fn test_search_products_req103_list_search_groups_same_jan_and_pages_without_gap_or_overlap() {
-        // REQ-103 / 20 §2.3・50 §50.5–6（Test Plan list_search、D-188）: 同じ元JAN の品は隣り合い、元JAN の無い品は単独。
+    fn test_search_products_req103_list_search_pages_in_product_code_order_without_gap_or_overlap()
+    {
+        // REQ-103 / TD-1380（20 §2.3・50 §50.5–6）: 元JAN の共有・有無にかかわらず商品コード順。
         // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
         // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
         let (_dir, conn) = setup_test_db();
@@ -2087,30 +2082,22 @@ mod tests {
             assert_eq!(result.total_count, 7, "総件数はページによらない");
             listed.extend(result.items.into_iter().map(|item| item.product));
         }
-        let codes: Vec<&str> = listed.iter().map(|p| p.product_code.as_str()).collect();
-        // 仲間は先頭の品（あ 赤）の位置に寄せて並ぶ。ページをまたいでも重複・漏れが無い
-        assert_eq!(codes, ["K-1", "K-4", "K-6", "K-2", "K-3", "K-5", "K-7"]);
-        for (product, (code, name, jan, instore)) in listed.iter().zip(
-            ["K-1", "K-4", "K-6", "K-2", "K-3", "K-5", "K-7"]
-                .map(|code| rows.into_iter().find(|row| row.0 == code).unwrap()),
-        ) {
+        assert_eq!(listed.len(), rows.len());
+        for (product, (code, name, jan, instore)) in listed.iter().zip(rows) {
             assert_eq!(product.product_code, code);
             assert_eq!(product.name, name);
             assert_eq!(product.jan_code.as_deref(), jan);
             assert_eq!(product.instore_code.as_deref(), instore);
         }
 
-        // 降順でも仲間は隣り合う
         query.per_page = 50;
         query.page = 1;
         query.sort_order = SortOrder::Desc;
-        let desc: Vec<String> = search_products(&conn, &query)
-            .unwrap()
-            .items
-            .into_iter()
-            .map(|item| item.product.product_code)
-            .collect();
-        assert_eq!(desc, ["K-7", "K-6", "K-4", "K-1", "K-5", "K-3", "K-2"]);
+        let desc = search_products(&conn, &query).unwrap();
+        assert_eq!(
+            result_codes(&desc),
+            ["K-7", "K-6", "K-5", "K-4", "K-3", "K-2", "K-1"]
+        );
 
         // 店内コードの完全一致は該当の 1 品
         query.sort_order = SortOrder::Asc;
@@ -2118,6 +2105,77 @@ mod tests {
         let result = search_products(&conn, &query).unwrap();
         assert_eq!(result.total_count, 1);
         assert_eq!(result.items[0].product.product_code, "K-4");
+    }
+
+    #[test]
+    fn test_search_products_req103_list_search_sorts_each_product_before_paging() {
+        use SortKey::{Name, ProductCode, SellingPrice, StockQuantity};
+        use SortOrder::{Asc, Desc};
+
+        // REQ-103 / TD-1380: 赤と青は元JANを共有。同値の E と A は商品キーの逆順で登録する。
+        let (_dir, conn) = setup_test_db();
+        let jan = "01234565";
+        let red = "2401000010019";
+        let blue = "2401000010026";
+        for (code, name, stock, price, instore) in [
+            ("D", "お 青の布", 20, 200, Some(blue)),
+            ("C", "い 別の布", 2, 300, None),
+            ("B", "あ 赤の布", 1, 500, Some(red)),
+            ("E", "う 同名", 0, 400, None),
+            ("A", "う 同名", 0, 400, None),
+        ] {
+            let mut product = create_test_product(code, name, 1);
+            product.jan_code = instore.map(|_| jan.to_string());
+            product.instore_code = instore.map(str::to_string);
+            product.stock_quantity = stock;
+            product.selling_price = price;
+            insert_product(&conn, &product).unwrap();
+        }
+
+        let mut query = default_search_query();
+        query.per_page = 2;
+        for (key, order, expected) in [
+            (StockQuantity, Asc, ["A", "E", "B", "C", "D"]),
+            (StockQuantity, Desc, ["D", "C", "B", "A", "E"]),
+            (Name, Asc, ["B", "C", "A", "E", "D"]),
+            (Name, Desc, ["D", "A", "E", "C", "B"]),
+            (SellingPrice, Asc, ["D", "C", "A", "E", "B"]),
+            (SellingPrice, Desc, ["B", "A", "E", "C", "D"]),
+            (ProductCode, Asc, ["A", "B", "C", "D", "E"]),
+            (ProductCode, Desc, ["E", "D", "C", "B", "A"]),
+        ] {
+            query.sort_key = key;
+            query.sort_order = order;
+            for (page, codes) in (1..).zip(expected.chunks(query.per_page as usize)) {
+                query.page = page;
+                let result = search_products(&conn, &query).unwrap();
+                assert_eq!(result.total_count, 5);
+                assert_eq!(result_codes(&result), codes, "{query:?}");
+            }
+        }
+
+        let mut query = default_search_query();
+        query.sort_key = StockQuantity;
+        query.sort_order = Desc;
+        query.keyword = Some("布".to_string());
+        let cloth = search_products(&conn, &query).unwrap();
+        assert_eq!(cloth.total_count, 3);
+        assert_eq!(result_codes(&cloth), ["D", "C", "B"]);
+
+        query.keyword = Some(jan.to_string());
+        let colors = search_products(&conn, &query).unwrap();
+        assert_eq!(colors.total_count, 2);
+        assert_eq!(result_codes(&colors), ["D", "B"]);
+        let expected = [("お 青の布", blue, "D"), ("あ 赤の布", red, "B")];
+        for (item, (name, number, code)) in colors.items.iter().zip(expected) {
+            assert_eq!(item.product.name, name);
+            assert_eq!(item.product.jan_code.as_deref(), Some(jan));
+            assert_eq!(item.product.instore_code.as_deref(), Some(number));
+            query.keyword = Some(number.to_string());
+            let result = search_products(&conn, &query).unwrap();
+            assert_eq!(result.total_count, 1);
+            assert_eq!(result_codes(&result), [code]);
+        }
     }
 
     #[test]

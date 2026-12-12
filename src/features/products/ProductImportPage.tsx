@@ -6,7 +6,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
 import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingProducts";
-import type { ImportPreview } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
 import { ProductImportDropzone } from "./import/ProductImportDropzone";
@@ -22,7 +21,6 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
   const flow = useProductImportFlow();
   const { state } = flow;
   const isCommitting = state.status === "committing";
-
   return (
     <PageShell>
       <PageHeader
@@ -69,12 +67,9 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
       ) : null}
 
       {state.status === "idle" || state.status === "previewing" ? (
-        <ProductImportDropzone
-          onFileSelect={(file) => {
-            flow.selectFile(file);
-          }}
-          disabled={flow.isPreviewing}
-        />
+        <div onDropCapture={flow.startRead} onClickCapture={flow.startRead}>
+          <ProductImportDropzone onFileSelect={flow.selectFile} disabled={flow.isOpeningCopy} />
+        </div>
       ) : null}
 
       {state.status === "previewing" && flow.savedPreviewFailure ? (
@@ -85,14 +80,14 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           </AlertTitle>
           <AlertDescription>
             <p>{flow.savedPreviewFailure.reason}</p>
-            <Button type="button" disabled={flow.isPreviewing} onClick={flow.retrySavedPreview}>
+            <Button type="button" disabled={flow.isOpeningCopy} onClick={flow.retrySavedPreview}>
               写しの内容をもう一度確かめる
             </Button>
             <Button
               type="button"
               variant="outline"
               onClick={flow.reset}
-              disabled={flow.isPreviewing}
+              disabled={flow.isOpeningCopy}
             >
               一覧へ戻る
             </Button>
@@ -108,7 +103,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           error={flow.listError}
           onReload={flow.reloadList}
           isLoading={flow.isLoadingList}
-          disabled={flow.isPreviewing}
+          disabled={flow.isOpeningCopy}
           onOpen={flow.openPreparedCsv}
           onExport={flow.exportPreparedCsv}
         />
@@ -143,47 +138,38 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
         </Alert>
       ) : null}
 
-      {state.status === "preview" &&
-      state.prepared === undefined &&
-      (state.preview.needs_number_lines.length > 0 || hasInstoreCode(state.preview)) ? (
+      {state.status === "preview" && state.prepared === undefined ? (
         <NumberedCsvPrepare
+          filename={state.filename}
+          previousInput={flow.previousInput}
+          onChoose={flow.chooseNumbers}
+          externalNumbers={flow.externalNumbers}
+          onChange={flow.changeNumbers}
           needsNumberLines={state.preview.needs_number_lines}
           isPreparing={flow.isPreparing}
           error={flow.prepareError}
-          onPrepare={flow.prepareNumberedCsv}
+          onPrepare={flow.canPrepare ? flow.prepareNumberedCsv : undefined}
         />
       ) : null}
 
-      {state.status === "preview" ? (
+      {state.status === "preview" || state.status === "committing" ? (
         <ProductImportPreview
           filename={state.filename}
           preview={state.preview}
           overwriteCodes={state.overwriteCodes}
-          targetCount={flow.targetRows.length}
-          isCommitting={flow.isCommitting}
-          blockedReason={importBlockedReason(state.preview)}
-          readOnly={state.prepared !== undefined}
+          externalNumbers={flow.externalNumbers}
+          targetCount={
+            state.status === "committing" ? state.targetRows.length : flow.targetRows.length
+          }
+          isCommitting={isCommitting}
+          blockedReason={flow.blockedReason}
+          readOnly={state.status === "preview" && state.prepared !== undefined}
           isPreparing={flow.isPreparing}
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}
-          onReselect={(file) => {
-            flow.selectFile(file);
-          }}
-        />
-      ) : null}
-
-      {state.status === "committing" ? (
-        <ProductImportPreview
-          filename={state.filename}
-          preview={state.preview}
-          overwriteCodes={state.overwriteCodes}
-          targetCount={state.targetRows.length}
-          isCommitting
-          onToggleOverwrite={flow.toggleOverwrite}
-          onCommit={flow.confirmImport}
-          onReselect={(file) => {
-            flow.selectFile(file);
-          }}
+          onReadStart={flow.startRead}
+          onReselect={flow.selectFile}
+          onReset={state.status === "preview" && !state.prepared ? flow.reset : undefined}
         />
       ) : null}
 
@@ -238,24 +224,6 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
       ) : null}
     </PageShell>
   );
-}
-
-/** 店内コードが入った行があるか（番号を変えない訂正版も、準備で照合・写しの保存・書出しへ進める。60 §60.3） */
-function hasInstoreCode(preview: ImportPreview): boolean {
-  return [...preview.valid_rows, ...preview.duplicate_rows.map((row) => row.import_row)].some(
-    (row) => (row.instore_code ?? "") !== "",
-  );
-}
-
-/** UI-01c-D8: 要採番の行か、番号の衝突・割当の不一致がある間は確定できない。その理由（無ければ null） */
-function importBlockedReason(preview: ImportPreview): string | null {
-  if (preview.has_number_conflict) {
-    return "店内コードがほかの番号と重なっている行か、別の商品に発行した番号の行があるため、取り込めません。エラー行の内容のとおりに元の資料を確かめて直し、ファイルを選び直してください。";
-  }
-  if (preview.needs_number_lines.length > 0) {
-    return "店内コードが要る行が残っているため、取り込めません。「番号入りCSVを準備」で番号を入れてから取り込んでください。";
-  }
-  return null;
 }
 
 function ResultCount({ label, value }: { label: string; value: number }) {

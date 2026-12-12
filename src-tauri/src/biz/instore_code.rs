@@ -297,6 +297,8 @@ pub(crate) enum CodeRefusal {
     BadShape,
     /// 別の品に発行・予約した番号（相手の不変キー）
     Moved { holder: String },
+    /// 部門の違う別の番号が同じ（仲間、枝番）を使っている
+    PairTaken { holder: String, other: String },
     /// このキーには別の番号を発行・予約済み（その番号）
     Reissued { other: String },
 }
@@ -308,37 +310,74 @@ pub(crate) fn assignment_refusal(
     key: &str,
     code: &str,
 ) -> Result<Option<CodeRefusal>, BizError> {
-    let Some((group_no, branch_no)) = pair_of(code).filter(|_| is_valid_sales_number(code)) else {
-        return Ok(Some(CodeRefusal::BadShape));
+    // 単独の拒否では、同じ組の別番号も従来どおり付替えとして返す。
+    Ok(assignment_refusals(conn, key, code)?
+        .into_iter()
+        .next()
+        .map(|reason| match reason {
+            CodeRefusal::PairTaken { holder, .. } => CodeRefusal::Moved { holder },
+            reason => reason,
+        }))
+}
+
+/// CSV は持込み先と持込み元の両方を示す。同じ品の同じ割当と予約は 1 件（30 §4.3）。
+pub(super) fn assignment_refusals(
+    conn: &DbConnection,
+    key: &str,
+    code: &str,
+) -> Result<Vec<CodeRefusal>, BizError> {
+    use CodeRefusal::{BadShape, Moved, PairTaken, Reissued};
+    let mut reasons = Vec::new();
+    let mut add = |reason| {
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
     };
-    let moved = |holder: String| Ok(Some(CodeRefusal::Moved { holder }));
-    let reissued = |other: String| Ok(Some(CodeRefusal::Reissued { other }));
+    let pair = pair_of(code);
+    if pair.is_none() {
+        add(BadShape);
+    }
     if let Some(reservation) = instore_code_repo::find_reservation_by_instore_code(conn, code)? {
         if reservation.product_code != key {
-            return moved(reservation.product_code);
+            add(Moved {
+                holder: reservation.product_code,
+            });
         }
-    } else if let Some(reservation) =
-        instore_code_repo::find_reservation_by_pair(conn, group_no, branch_no)?
-    {
-        // （仲間、枝番）の組は部門をまたいで 1 つ
-        return if reservation.product_code == key {
-            reissued(reservation.instore_code)
-        } else {
-            moved(reservation.product_code)
-        };
     }
-    // キーには予約も番号も 1 つ（予約だけの品・商品だけの品の両方を見る）
-    let reserved = instore_code_repo::find_reservation_by_product_code(conn, key)?
-        .map(|reservation| reservation.instore_code);
+    if let Some((group_no, branch_no)) = pair {
+        if let Some(reservation) =
+            instore_code_repo::find_reservation_by_pair(conn, group_no, branch_no)?
+        {
+            let Reservation {
+                product_code: holder,
+                instore_code: other,
+                ..
+            } = reservation;
+            if other != code {
+                add(if holder == key {
+                    Reissued { other }
+                } else {
+                    PairTaken { holder, other }
+                });
+            }
+        }
+    }
+    // 商品と予約が食い違う場合も、片方で他方を隠さない。
     let assigned =
         product_repo::find_by_product_code(conn, key)?.and_then(|found| found.product.instore_code);
-    if let Some(other) = assigned.or(reserved).filter(|other| other != code) {
-        return reissued(other);
+    let reserved = instore_code_repo::find_reservation_by_product_code(conn, key)?
+        .map(|reservation| reservation.instore_code);
+    for other in [assigned, reserved].into_iter().flatten() {
+        if other != code {
+            add(Reissued { other });
+        }
     }
-    match instore_code_repo::find_product_code_by_instore_code(conn, code)? {
-        Some(holder) if holder != key => moved(holder),
-        _ => Ok(None),
+    if let Some(holder) = instore_code_repo::find_product_code_by_instore_code(conn, code)? {
+        if holder != key {
+            add(Moved { holder });
+        }
     }
+    Ok(reasons)
 }
 
 /// このキーにこの 13 桁を付ける（30 §4.3・§4.9 手順 2）。確かめてから、予約を保存し（同じ予約は保つ）、
@@ -489,6 +528,31 @@ mod tests {
             product_code: key.to_string(),
             instore_code: code.to_string(),
         }
+    }
+
+    #[test]
+    fn test_allocation_req104_assignment_checks_both_records_and_keeps_single_reason() {
+        // REQ-104 / 30 §4.3: 商品と予約の一方が持込み値と同じでも、他方の違いは拒む。
+        let (_dir, conn) = setup_test_db();
+        assign(&conn, "A", CODE, 1);
+        let assigned = compose(1, 2, 1);
+        conn.execute(
+            "UPDATE products SET instore_code=?1 WHERE product_code='A'",
+            [&assigned],
+        )
+        .unwrap();
+        for (input, other) in [(&assigned[..], CODE), (CODE, &assigned[..])] {
+            assert_eq!(
+                assignment_refusals(&conn, "A", input).unwrap(),
+                [CodeRefusal::Reissued {
+                    other: other.into()
+                }]
+            );
+        }
+        assert_eq!(
+            assignment_refusal(&conn, "B", &compose(2, 1, 1)).unwrap(),
+            Some(CodeRefusal::Moved { holder: "A".into() })
+        );
     }
 
     #[test]
@@ -1160,7 +1224,7 @@ mod tests {
         reregister: Cell<FormOp>,
         /// CSV の preview と確定（同じ行）
         csv: Cell<fn(&World) -> Vec<Line>>,
-        /// 準備（行と、対象外行の外部番号）。`None` なら CSV の行を外部番号なしで準備する
+        /// 準備と確定で共用する行と対象外番号。`None` なら CSV の行を外部番号なしで準備する
         prepare: Option<PrepareInput>,
         restore: Cell<fn() -> bool>,
         /// 発番の飛ばし: 次に発番する番号を相手に持たせてから発番し、その番号を飛ばしたかを返す
@@ -1180,7 +1244,7 @@ mod tests {
             register: Na("登録のキーは入力した元JAN か発番した番号で、この組の新しい側にならない"),
             add_color: Na("色追加は既にある元JAN を足し、番号は発番する"),
             reregister: Na("再登録は、予約の発行先と番号の組しか受けない"),
-            csv: Na("CSV の行は対象外行の外部番号を持たない（準備だけが受ける）"),
+            csv: Na("通常の preview では対象外番号を受け取らない"),
             prepare: None,
             restore: Na("復元が戻すのは、引き継いだ予約の番号の店内コードだけ"),
             issue: Na("発番が作るのは店内コードと予約だけで、この組の新しい側にならない"),
@@ -1361,7 +1425,7 @@ mod tests {
                 )
             },
             Pair {
-                prepare: Some(|w| (vec![line("N-1", &jan(216), "")], w.knum.clone())),
+                prepare: Some(|w| (vec![overwrite(&w.knum, &jan(205), ""), line("N-1", &jan(216), "")], w.knum.clone())),
                 ..pair(
                     "キー と 対象外行の外部番号（書く前から居る品）",
                     key("P"),
@@ -1563,7 +1627,7 @@ mod tests {
     fn test_number_entries_req101_req104_req907_every_entry_answers_as_the_pair_table() {
         // REQ-101・REQ-104・REQ-907 / 30 §4.3・§4.8・§4.9、71 §71.7: 入口 × 組の表。入口は、フォームの登録・色追加・再登録、
         // CSV の preview・確定、準備、復元、発番の飛ばし。各マスで、(1) 許す組の表（`allows_pair`）と同じ答え、
-        // (2) 拒んだ後は DB・採番位置・番号入りCSV の一覧が前と同じ、(3) preview と確定が同じ答え、を確かめる。
+        // (2) 拒んだ後は DB・採番位置・番号入りCSV の一覧が前と同じ、(3) 同じ入力の preview と確定、外部番号ありなら準備と確定が同じ答え、を確かめる。
         // その入口が組を作れないマスは「当たらない」と理由を書く。preview は許す組でも DB を変えない
         const ENTRIES: [&str; 8] = [
             "登録",
@@ -1621,48 +1685,44 @@ mod tests {
                 form("色追加", &pair.add_color),
                 form("再登録", &pair.reregister),
             ];
-            match &pair.csv {
-                Na(reason) => cells.extend([
-                    format!("当たらない（{reason}）"),
-                    format!("当たらない（{reason}）"),
-                ]),
-                Run(lines) => {
-                    cells.push(attempt(name, "preview", expected, &|conn, world, _| {
-                        let preview = preview_import(conn, &csv_of(&lines(world))).unwrap();
-                        if preview.has_number_conflict {
-                            return Err(format!("{:?}", preview.error_rows));
+            cells.push(match &pair.csv {
+                Na(reason) => format!("当たらない（{reason}）"),
+                Run(lines) => attempt(name, "preview", expected, &|conn, world, _| {
+                    let preview = preview_import(conn, &csv_of(&lines(world))).unwrap();
+                    if preview.has_number_conflict {
+                        return Err(format!("{:?}", preview.error_rows));
+                    }
+                    assert!(
+                        preview.error_rows.is_empty() && preview.needs_number_lines.is_empty(),
+                        "{name}: 許す例は、どの行もそのまま確定に入る（{:?}）",
+                        preview.error_rows
+                    );
+                    Ok(())
+                }),
+            });
+            for entry in ["確定", "準備"] {
+                cells.push(match (pair.prepare, &pair.csv) {
+                    (None, Na(reason)) => format!("当たらない（{reason}）"),
+                    (input, csv) => attempt(name, entry, expected, &|conn, world, dir| {
+                        let (lines, external) = match (input, csv) {
+                            (Some(input), _) => input(world),
+                            (None, Run(lines)) => (lines(world), String::new()),
+                            (None, Na(_)) => unreachable!(),
+                        };
+                        if entry == "準備" {
+                            return prepare_instore_code_csv(conn, dir, &csv_of(&lines), &external)
+                                .map(|_| ())
+                                .map_err(|error| error.to_string());
                         }
-                        assert!(
-                            preview.error_rows.is_empty() && preview.needs_number_lines.is_empty(),
-                            "{name}: 許す例は、どの行もそのまま確定に入る（{:?}）",
-                            preview.error_rows
-                        );
-                        Ok(())
-                    }));
-                    cells.push(attempt(name, "確定", expected, &|conn, world, _| {
-                        let (rows, overwrites) = wire_of(&lines(world));
-                        match commit_import(conn, rows, overwrites) {
+                        let (rows, overwrites) = wire_of(&lines);
+                        match commit_import(conn, rows, overwrites, &external) {
                             Ok(_) => Ok(()),
-                            // 拒むときは文で止める（DB の一意制約の生の error にしない）
                             Err(BizError::ValidationFailed(message)) => Err(message),
                             Err(other) => panic!("{name} × 確定: 文の無い error: {other:?}"),
                         }
-                    }));
-                }
+                    }),
+                });
             }
-            cells.push(match (pair.prepare, &pair.csv) {
-                (None, Na(reason)) => format!("当たらない（{reason}）"),
-                (prepare, csv) => attempt(name, "準備", expected, &|conn, world, dir| {
-                    let (lines, external) = match (prepare, csv) {
-                        (Some(prepare), _) => prepare(world),
-                        (None, Run(lines)) => (lines(world), String::new()),
-                        (None, Na(_)) => unreachable!(),
-                    };
-                    prepare_instore_code_csv(conn, dir, &csv_of(&lines), &external)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                }),
-            });
             cells.push(match &pair.restore {
                 Na(reason) => format!("当たらない（{reason}）"),
                 Run(restore) => {
@@ -1830,7 +1890,7 @@ mod tests {
             );
             let (wire, overwrites) = wire_of(&lines);
             if preview.has_number_conflict {
-                match commit_import(&mut conn, wire, overwrites) {
+                match commit_import(&mut conn, wire, overwrites, "") {
                     Err(BizError::ValidationFailed(_)) => {}
                     other => {
                         panic!("preview が衝突を示した CSV を確定が拒まない: {lines:?}: {other:?}")
@@ -1847,7 +1907,7 @@ mod tests {
                 std::fs::copy(&seed_path, &case_path).unwrap();
                 let mut case =
                     crate::db::open_existing_database(case_path.to_str().unwrap()).unwrap();
-                if let Err(error) = commit_import(&mut case, wire, overwrites) {
+                if let Err(error) = commit_import(&mut case, wire, overwrites, "") {
                     panic!("preview が通した CSV を確定が拒んだ: {lines:?}: {error}");
                 }
                 let uses_after = read_number_uses(&case).unwrap();

@@ -38,13 +38,16 @@ export function productImportReducer(
         return {
           status: "error",
           error: action.error,
-          recoverTo: "idle",
           previousState: state,
         };
       }
       return state;
 
     case "preview":
+      if (action.type === "select_file") {
+        return { status: "previewing", filename: action.filename };
+      }
+      if (state.prepared) return state;
       if (action.type === "toggle_overwrite") {
         return {
           ...state,
@@ -64,9 +67,6 @@ export function productImportReducer(
           targetRows: action.targetRows,
         };
       }
-      if (action.type === "select_file") {
-        return { status: "previewing", filename: action.filename };
-      }
       return state;
 
     case "committing":
@@ -77,16 +77,12 @@ export function productImportReducer(
         return {
           status: "error",
           error: action.error,
-          recoverTo: action.recoverTo,
-          previousState:
-            action.recoverTo === "preview"
-              ? {
-                  status: "preview",
-                  filename: state.filename,
-                  preview: state.preview,
-                  overwriteCodes: state.overwriteCodes,
-                }
-              : state,
+          previousState: {
+            status: "preview",
+            filename: state.filename,
+            preview: state.preview,
+            overwriteCodes: state.overwriteCodes,
+          },
         };
       }
       return state;
@@ -96,7 +92,7 @@ export function productImportReducer(
 
     case "error":
       if (action.type === "dismiss_error") {
-        if (state.recoverTo === "preview" && state.previousState.status === "preview") {
+        if (state.previousState.status === "preview") {
           return state.previousState;
         }
         return { status: "idle" };

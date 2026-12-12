@@ -354,12 +354,14 @@ pub fn commit_import(
     state: State<AppState>,
     valid_rows: Vec<ImportRow>,
     overwrite_codes: Vec<String>,
+    external_numbers: String,
 ) -> Result<product_service::ProductImportResult, CmdError> {
     let mut conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::commit_import(&mut conn, valid_rows, overwrite_codes).map_err(CmdError::from)
+    product_service::commit_import(&mut conn, valid_rows, overwrite_codes, &external_numbers)
+        .map_err(CmdError::from)
 }
 
 // ---------------------------------------------------------------------------

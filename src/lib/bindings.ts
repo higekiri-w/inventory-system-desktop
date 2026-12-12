@@ -81,7 +81,7 @@ export const commands = {
 	 *
 	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
 	 */
-	commitImport: (validRows: ImportRow[], overwriteCodes: string[]) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes })),
+	commitImport: (validRows: ImportRow[], overwriteCodes: string[], externalNumbers: string) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes, externalNumbers })),
 	/**
 	 *  入庫記録を作成する
 	 *
@@ -1077,6 +1077,10 @@ export type ImportDuplicateRow = {
 	line_no: number,
 	import_row: ImportRow,
 	existing_product_code: string,
+	// 上書き後の表示用。確定に渡す import_row は列の省略や空欄を維持する。
+	after_sales_number: string | null,
+	after_plu_target: boolean,
+	after_pos_stock_sync: boolean,
 };
 
 // バリデーションエラー行

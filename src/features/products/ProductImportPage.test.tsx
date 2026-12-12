@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type ImportPreview, type ImportRow } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { ProductImportPage } from "./ProductImportPage";
+import { useProductImportFlow } from "./import/useProductImportFlow";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children, onClick }: { to: string; children: ReactNode; onClick?: () => void }) => (
@@ -49,7 +58,10 @@ vi.mock("@/lib/bindings", async (importOriginal) => {
 });
 
 const mockSave = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: mockSave }));
+const mockOpen = vi.hoisted(() => vi.fn());
+const mockReadFile = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: mockSave, open: mockOpen }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mockReadFile }));
 
 const mockPreviewImport = vi.mocked(commands.previewImport);
 const mockCommitImport = vi.mocked(commands.commitImport);
@@ -87,6 +99,17 @@ function makeImportRow(overrides: Partial<ImportRow> = {}): ImportRow {
   };
 }
 
+function duplicate(row: ImportRow) {
+  return {
+    line_no: row.line_no,
+    import_row: row,
+    existing_product_code: row.product_code,
+    after_sales_number: row.instore_code ?? row.jan_code,
+    after_plu_target: false,
+    after_pos_stock_sync: true,
+  };
+}
+
 function makePreview(overrides: Partial<ImportPreview> = {}): ImportPreview {
   return {
     valid_rows: [makeImportRow()],
@@ -108,16 +131,34 @@ function createDeferred<T>() {
   return { promise, resolve };
 }
 
-function uploadCsv() {
-  const file = new File(["商品コード,商品名\nP-001,はさみ"], "products.csv", {
-    type: "text/csv",
-  });
+const ORIGINAL = "商品コード,商品名\nP-001,はさみ";
+
+function uploadCsv(file = new File([ORIGINAL], "products.csv", { type: "text/csv" })) {
   fireEvent.drop(screen.getByTestId("file-picker-dropzone"), {
     dataTransfer: { files: [file] },
   });
 }
 
+function reselect(contents: string, filename = "products.csv") {
+  mockOpen.mockResolvedValueOnce(filename);
+  mockReadFile.mockResolvedValueOnce(new TextEncoder().encode(contents));
+  fireEvent.click(screen.getByRole("button", { name: /ファイルを選び直す/ }));
+}
+
+function failure(
+  message: string,
+  field: string | null = null,
+  kind: "validation" | "import_error" = "validation",
+) {
+  return {
+    status: "error" as const,
+    error: { kind, message, field, error_id: null, stocktake_recovery: null },
+  };
+}
+
 beforeEach(() => {
+  mockOpen.mockReset();
+  mockReadFile.mockReset();
   mockPreviewImport.mockReset();
   mockCommitImport.mockReset();
   mockPrepare.mockReset();
@@ -204,6 +245,388 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
   const numbered = (code: string, lineNo: number) =>
     makeImportRow({ line_no: lineNo, product_code: code, instore_code: code });
 
+  const duplicateRow = numbered("2402000010016", 3);
+  const mixed = makePreview({ duplicate_rows: [duplicate(duplicateRow)] });
+  const numbersLabel = "対象外行の外部番号（任意）";
+  const prepare = () => screen.getByRole("button", { name: "番号入りCSVを準備" });
+  const commit = () => screen.getByRole("button", { name: "インポート実行" });
+  const inherit = "前の番号を引き継ぐ";
+  const startEmpty = "別の取込みとして空で始める";
+  const changeNumbers = (value: string) =>
+    fireEvent.change(screen.getByLabelText(numbersLabel), { target: { value } });
+
+  it("REQ-104 csv_prepare UI-01c-D8: 操作を直接呼んでも古い確認・衝突中・引継ぎ待ち・読取り専用の書込みを拒む", async () => {
+    const client = new QueryClient();
+    const { result } = renderHook(useProductImportFlow, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    async function select(filename: string) {
+      const { startRead, selectFile } = result.current;
+      act(startRead);
+      act(() => {
+        selectFile({ filename, bytes: new TextEncoder().encode(filename), size: 1 });
+      });
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({ status: "preview", filename });
+      });
+    }
+    mockPreviewImport
+      .mockResolvedValueOnce({ status: "ok", data: makePreview({ needs_number_lines: [3] }) })
+      .mockResolvedValueOnce({ status: "ok", data: makePreview({ has_number_conflict: true }) })
+      .mockResolvedValue({ status: "ok", data: mixed });
+    mockPrepare
+      .mockResolvedValueOnce(failure("衝突", "file_bytes"))
+      .mockResolvedValueOnce({ status: "ok", data: { file_name: COPY, row_count: 2 } });
+    mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
+    await select("X");
+    act(result.current.confirmImport);
+    await select("Y");
+    act(result.current.confirmImport);
+    await select("A");
+    const beforeEdit = result.current.confirmImport;
+    act(() => {
+      result.current.changeNumbers("0001");
+    });
+    act(beforeEdit);
+    const beforePrepare = result.current.confirmImport;
+    act(result.current.prepareNumberedCsv);
+    await waitFor(() => {
+      expect(result.current.prepareError).toBe("衝突");
+    });
+    act(beforePrepare);
+    act(result.current.confirmImport);
+    await select("B");
+    const { chooseNumbers } = result.current;
+    act(result.current.prepareNumberedCsv);
+    act(result.current.confirmImport);
+    expect(mockPrepare).toHaveBeenCalledTimes(1);
+    await select("A");
+    act(() => {
+      chooseNumbers(false);
+    });
+    expect(result.current.externalNumbers).toBe("0001");
+    act(result.current.confirmImport);
+    act(result.current.prepareNumberedCsv);
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ status: "preview", filename: COPY });
+    });
+    act(result.current.prepareNumberedCsv);
+    act(result.current.confirmImport);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockPrepare).toHaveBeenCalledTimes(2);
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  it("REQ-104 csv_prepare TD-1385: 選び直しの読取り中に訂正した入力を引き継ぎ、古い選択は反映しない", async () => {
+    const earlier = createDeferred<Uint8Array>();
+    const later = createDeferred<Uint8Array>();
+    mockOpen.mockResolvedValueOnce("先.csv").mockResolvedValueOnce("後.csv");
+    mockReadFile.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(later.promise);
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    const pick = await screen.findByRole("button", { name: /ファイルを選び直す/ });
+    fireEvent.click(pick);
+    fireEvent.click(pick);
+    changeNumbers("0123");
+    later.resolve(new Uint8Array([2]));
+    await screen.findByText(/ファイル: 後.csv/);
+    await act(async () => {
+      earlier.resolve(new Uint8Array([1]));
+      await earlier.promise;
+    });
+    fireEvent.click(screen.getByText(inherit));
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("0123");
+    expect(mockPreviewImport).toHaveBeenCalledTimes(2);
+  });
+
+  it("REQ-104 csv_prepare TD-1352: 51件目で入力を変えると、表示と上書き選択を残して確認だけ閉じる", async () => {
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 51 }, (_, index) =>
+      duplicate(makeImportRow({ line_no: index + 3, product_code: `上書き${String(index + 1)}` })),
+    );
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ duplicate_rows: rows }),
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByText("次の 50 件を表示"));
+    await user.click(screen.getByLabelText("上書き51 を上書き"));
+    const field = screen.getByLabelText(numbersLabel);
+    await user.click(commit());
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    fireEvent.change(field, { target: { value: "01234565" } });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByLabelText("上書き51 を上書き")).toBeChecked();
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  it("REQ-104 csv_prepare TD-1385: 未選択で戻る・写しの閲覧・照合失敗・プレビュー失敗では直前の入力が残り、画面を離れると消える", async () => {
+    const user = userEvent.setup();
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+    mockListPrepared.mockResolvedValue({
+      status: "ok",
+      data: [{ file_name: COPY, created_at: "" }],
+    });
+    mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
+    const page = renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await screen.findByLabelText(numbersLabel);
+    changeNumbers("01234565");
+    reselect("B");
+    await screen.findByText(inherit);
+    await user.click(screen.getByText("ファイルの選択へ戻る"));
+    await user.click(await screen.findByRole("button", { name: `内容を確かめる: ${COPY}` }));
+    await screen.findByText("作成した番号入りCSVの内容です");
+    expect(screen.queryByText(inherit)).toBeNull();
+    expect(screen.queryByLabelText(numbersLabel)).toBeNull();
+    vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(new Error("照合失敗"));
+    reselect("C");
+    expect(await screen.findByText(/内容を照合できませんでした/)).toBeVisible();
+    expect(screen.queryByText("インポート実行")).toBeNull();
+    await user.click(screen.getByText("戻る"));
+    mockPreviewImport.mockResolvedValueOnce(failure("合成のプレビュー失敗"));
+    uploadCsv();
+    await user.click(await screen.findByText("戻る"));
+    uploadCsv();
+    expect(await screen.findByLabelText(numbersLabel)).toHaveValue("01234565");
+    expect(screen.queryByText(inherit)).toBeNull();
+    mockPrepare.mockResolvedValue(failure("元CSVの衝突", "file_bytes"));
+    await user.click(prepare());
+    expect(await screen.findByText("元CSVの衝突")).toBeVisible();
+    page.unmount();
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    expect(await screen.findByLabelText(numbersLabel)).toHaveValue("");
+    expect(commit()).toBeEnabled();
+  });
+
+  it("REQ-104 csv_prepare TD-1350・1385: 読取り・照合・プレビューが逆順でも最後に選んだ元CSVだけを準備する", async () => {
+    const lateRead = createDeferred<ArrayBuffer>();
+    const slowFile = new File(["A"], "same.csv");
+    slowFile.arrayBuffer = () => lateRead.promise;
+    const lateDigest = createDeferred<ArrayBuffer>();
+    const digest = vi.spyOn(crypto.subtle, "digest").mockReturnValueOnce(lateDigest.promise);
+    const latePreview = createDeferred<Awaited<ReturnType<typeof commands.previewImport>>>();
+    mockPreviewImport
+      .mockResolvedValueOnce({ status: "ok", data: makePreview() })
+      .mockReturnValueOnce(latePreview.promise)
+      .mockResolvedValue({ status: "ok", data: mixed });
+    mockPrepare.mockResolvedValue(failure("選択中のCSV", "file_bytes"));
+    renderWithClient(<ProductImportPage />);
+    uploadCsv(slowFile);
+    uploadCsv(new File(["B"], "same.csv"));
+    await waitFor(() => {
+      expect(digest).toHaveBeenCalledTimes(1);
+    });
+    uploadCsv(new File(["C"], "same.csv"));
+    await waitFor(() => {
+      expect(mockPreviewImport).toHaveBeenCalledTimes(2);
+    });
+    const finalRead = createDeferred<ArrayBuffer>();
+    const last = new File(["D"], "最後.csv");
+    last.arrayBuffer = () => finalRead.promise;
+    uploadCsv(last);
+    await act(async () => {
+      latePreview.resolve(failure("古いプレビューの失敗"));
+      await latePreview.promise;
+    });
+    finalRead.resolve(new Uint8Array([68]).buffer);
+    expect(await screen.findByText(/ファイル: 最後.csv/)).toBeVisible();
+    changeNumbers("001");
+    await act(async () => {
+      lateRead.resolve(new Uint8Array([65]).buffer);
+      lateDigest.resolve(new ArrayBuffer(32));
+      await Promise.all([lateRead.promise, lateDigest.promise]);
+    });
+    fireEvent.click(prepare());
+    expect(await screen.findByText("選択中のCSV")).toBeVisible();
+    expect(mockPreviewImport.mock.calls).toEqual([[[66]], [[67]], [[68]]]);
+    expect(mockPrepare).toHaveBeenCalledWith([68], "001");
+    expect(digest).toHaveBeenLastCalledWith("SHA-256", new Uint8Array([68]));
+    expect(screen.getByText(/ファイル: 最後.csv/)).toBeVisible();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("001");
+    expect(commit()).toBeDisabled();
+  });
+
+  it("REQ-104 csv_prepare TD-1337・1350・1351: 衝突の全行と最新入力を内容別に保ち、空にしても再準備成功まで止める", async () => {
+    const user = userEvent.setup();
+    const conflict = Array.from(
+      { length: 52 },
+      (_, i) => `${String(i + 2)} 行目の番号が重なっています`,
+    ).join("\n");
+    const saveError = "番号入りCSVを一覧に保存できませんでした。もう一度準備してください";
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+    mockPrepare
+      .mockResolvedValueOnce(failure(conflict, "file_bytes"))
+      .mockResolvedValueOnce(failure(saveError, null, "import_error"))
+      .mockResolvedValueOnce(failure("B の衝突", "file_bytes"))
+      .mockResolvedValueOnce({ status: "ok", data: { file_name: COPY, row_count: 2 } });
+    mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByRole("checkbox"));
+    changeNumbers("01234565\n2402000010016");
+    const start = prepare();
+    await user.click(commit());
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    fireEvent.click(start);
+    const message = await screen.findByText(/53 行目の番号/);
+    expect(message.textContent).toBe(conflict);
+    expect(message).toHaveClass("whitespace-pre-wrap", "break-all");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("01234565\n2402000010016");
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(commit()).toBeDisabled();
+    expect(commit()).toHaveAccessibleDescription(/もう一度準備/);
+    changeNumbers("00123");
+    expect(commit()).toBeDisabled();
+    reselect(ORIGINAL, "別名.csv");
+    expect(await screen.findByText(/ファイル: 別名.csv/)).toBeVisible();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("00123");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(commit()).toBeDisabled();
+    changeNumbers("");
+    await user.click(prepare());
+    expect(await screen.findByText(saveError)).toBeVisible();
+    expect(commit()).toBeDisabled();
+
+    reselect("B", "別名.csv");
+    await waitFor(() => {
+      expect(commit()).toBeEnabled();
+    });
+    expect(await screen.findByLabelText(numbersLabel)).toHaveValue("");
+    changeNumbers("0001");
+    await user.click(prepare());
+    expect(await screen.findByText("B の衝突")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "ファイルの選択へ戻る" }));
+    uploadCsv();
+    expect((await screen.findByText(/53 行目の番号/)).textContent).toBe(conflict);
+    expect(screen.queryByText(inherit)).toBeNull();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("");
+    expect(commit()).toBeDisabled();
+    await user.click(prepare());
+    expect(await screen.findByText("全 2 行を照合しました")).toBeVisible();
+    expect(screen.queryByText(/53 行目の番号/)).toBeNull();
+    expect(screen.queryByLabelText(numbersLabel)).toBeNull();
+    expect(screen.queryByText("インポート実行")).toBeNull();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    reselect(ORIGINAL);
+    expect(await screen.findByRole("button", { name: "インポート実行" })).toBeEnabled();
+    reselect("B");
+    expect(await screen.findByText("B の衝突")).toBeVisible();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("0001");
+    expect(commit()).toBeDisabled();
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  it("REQ-104 csv_prepare TD-1385・1352: 引継ぎを選ぶまで準備と確定を止め、準備欄のない訂正版でも入力を直せる", async () => {
+    const user = userEvent.setup();
+    mockPreviewImport
+      .mockResolvedValueOnce({ status: "ok", data: mixed })
+      .mockResolvedValueOnce({ status: "ok", data: mixed })
+      .mockResolvedValue({ status: "ok", data: makePreview() });
+    mockCommitImport
+      .mockResolvedValueOnce(failure("対象外行の外部番号の 2 行目を直してください"))
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: { created_count: 1, updated_count: 0, skipped_count: 0 },
+      });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByRole("checkbox"));
+    changeNumbers("01234565\n誤り");
+    reselect("訂正版");
+    expect(await screen.findByText(inherit)).toBeVisible();
+    expect(screen.getByText(/前の.*products.csv.*2 件/)).toBeVisible();
+    expect(screen.getByText(/今回.*products.csv/)).toBeVisible();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(prepare()).toBeDisabled();
+    expect(commit()).toBeDisabled();
+    await user.click(prepare());
+    await user.click(commit());
+    expect(mockPrepare).not.toHaveBeenCalled();
+    expect(mockCommitImport).not.toHaveBeenCalled();
+    reselect("訂正版2", "訂正.csv");
+    await screen.findByText(/今回.*訂正.csv/);
+    await user.click(screen.getByText(inherit));
+    expect(screen.queryByText("番号入りCSVを準備")).toBeNull();
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("01234565\n誤り");
+    await user.click(commit());
+    expect(await screen.findByText(/2 行目を直してください/)).toBeVisible();
+    expect(mockCommitImport).toHaveBeenCalledWith(makePreview().valid_rows, [], "01234565\n誤り");
+    await user.click(screen.getByRole("button", { name: "戻る" }));
+    expect(screen.getByLabelText(numbersLabel)).toHaveValue("01234565\n誤り");
+    changeNumbers("01234565");
+    await user.click(commit());
+    expect(await screen.findByText("インポート完了")).toBeVisible();
+    expect(mockCommitImport).toHaveBeenLastCalledWith(makePreview().valid_rows, [], "01234565");
+  });
+
+  it.each([
+    [inherit, "00123"],
+    [startEmpty, ""],
+  ])(
+    "REQ-104 csv_prepare TD-1351・1352・1385: %s を選び、保存だけの失敗なら上書きの確定に最新入力を渡す",
+    async (choice, value) => {
+      const user = userEvent.setup();
+      const reason = "合成の拒否";
+      mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+      mockPrepare
+        .mockResolvedValueOnce(failure(reason))
+        .mockResolvedValueOnce(failure(reason, "file_bytes", "import_error"));
+      mockCommitImport
+        .mockResolvedValueOnce(failure("3 行目の店内コードが重なっています", null, "import_error"))
+        .mockResolvedValueOnce({
+          status: "ok",
+          data: { created_count: 1, updated_count: 1, skipped_count: 0 },
+        });
+      renderWithClient(<ProductImportPage />);
+      uploadCsv();
+      await screen.findByLabelText(numbersLabel);
+      changeNumbers("00123");
+      reselect("B");
+      await user.click(await screen.findByText(choice));
+      expect(screen.getByLabelText(numbersLabel)).toHaveValue(value);
+      await user.click(prepare());
+      expect(await screen.findByText(reason)).toBeVisible();
+      expect(commit()).toBeEnabled();
+      await user.click(prepare());
+      await waitFor(() => {
+        expect(mockPrepare).toHaveBeenCalledTimes(2);
+      });
+      expect(mockPrepare.mock.calls).toEqual([
+        [[66], value],
+        [[66], value],
+      ]);
+      await user.click(screen.getByRole("checkbox"));
+      const field = screen.getByLabelText(numbersLabel);
+      await user.click(commit());
+      expect(await screen.findByRole("alertdialog")).toBeVisible();
+      fireEvent.change(field, { target: { value: "00234" } });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(mockCommitImport).not.toHaveBeenCalled();
+      await user.click(commit());
+      await user.click(await screen.findByText("上書きして実行"));
+      expect(await screen.findByText(/3 行目の店内コード/)).toBeVisible();
+      const rows = [...mixed.valid_rows, duplicateRow];
+      expect(mockCommitImport).toHaveBeenCalledWith(rows, [duplicateRow.product_code], "00234");
+      await user.click(screen.getByRole("button", { name: "戻る" }));
+      expect(screen.getByRole("checkbox")).toBeChecked();
+      expect(screen.getByLabelText(numbersLabel)).toHaveValue("00234");
+      changeNumbers(value);
+      await user.click(commit());
+      await user.click(await screen.findByText("上書きして実行"));
+      expect(await screen.findByText("インポート完了")).toBeVisible();
+      expect(mockCommitImport).toHaveBeenLastCalledWith(rows, [duplicateRow.product_code], value);
+    },
+  );
+
   it("REQ-104 csv_prepare: 要採番の行があれば確定を止め、準備すると写しを読取り専用で示して書き出せる", async () => {
     const user = userEvent.setup();
     mockPreviewImport.mockResolvedValue({
@@ -247,7 +670,8 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     // 写しは読取り専用: 確定の button も準備の panel も出さず、番号は文字のまま見える
     expect(screen.queryByRole("button", { name: "インポート実行" })).not.toBeInTheDocument();
     expect(screen.queryByText("店内コードが要る行があります")).not.toBeInTheDocument();
-    expect(screen.getByText("2402000010016")).toBeInTheDocument();
+    const numberedRow = screen.getByRole("row", { name: /2402000010016/ });
+    expect(within(numberedRow).getAllByRole("cell", { name: "2402000010016" })).toHaveLength(2);
     expect(mockCommitImport).not.toHaveBeenCalled();
 
     // 書出しは選んだ写しと同じ名前の file を BIZ が写す
@@ -260,7 +684,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
   it("REQ-104 csv_prepare: 準備の失敗は行番号と欄の文を出し、panel と入力を残す（写しの preview へ進まない）", async () => {
     const user = userEvent.setup();
     const MISMATCH =
-      "番号入りCSVの 51 行目の「商品名」が元のCSVと一致しません。一覧には載せず、番号の予約もしていません。もう一度準備してください";
+      "番号入りCSVの 51 行目の「商品名」が元のCSVと一致しません。今回は新たに番号を予約していません。もう一度準備してください";
     mockPreviewImport.mockResolvedValue({
       status: "ok",
       data: makePreview({ needs_number_lines: [51] }),
@@ -371,6 +795,32 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(screen.queryByRole("button", { name: "番号入りCSVを準備" })).not.toBeInTheDocument();
   });
 
+  it("REQ-104 csv_prepare TD-1338: 同じ欄の形式と衝突を両方示し、形式だけなら正常行を取り込める", async () => {
+    const format = "店内コードの先頭が24ではありません";
+    const conflict = "店内コードが別の商品の元JANと重なっています";
+    const preview = (errors: string[], has_number_conflict: boolean) =>
+      makePreview({
+        error_rows: [{ line_no: 3, raw_data: {}, errors }],
+        has_number_conflict,
+      });
+    mockPreviewImport
+      .mockResolvedValueOnce({ status: "ok", data: preview([format, conflict], true) })
+      .mockResolvedValueOnce({ status: "ok", data: preview([format], false) });
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 1, updated_count: 0, skipped_count: 1 },
+    });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    expect(await screen.findByText(`${format} / ${conflict}`)).toBeVisible();
+    expect(commit()).toBeDisabled();
+    reselect("形式だけ");
+    await screen.findByText(format);
+    fireEvent.click(commit());
+    await screen.findByText("インポート完了");
+    expect(mockCommitImport).toHaveBeenCalledWith(makePreview().valid_rows, [], "");
+  });
+
   it("REQ-104 csv_prepare: 作成した番号入りCSV を新しい順に並べ、選んだ写しを確かめ直せる", async () => {
     const user = userEvent.setup();
     mockListPrepared.mockResolvedValue({
@@ -412,9 +862,7 @@ describe("ProductImportPage の JAN の入れ直しの案内（UI-01c-D19、68 �
       status: "ok",
       data: makePreview({
         valid_rows: [],
-        duplicate_rows: [
-          { line_no: 2, import_row: row, existing_product_code: FIX_JAN.productCode },
-        ],
+        duplicate_rows: [duplicate(row)],
       }),
     });
     mockCommitImport.mockResolvedValue({
@@ -489,7 +937,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
     await user.click(screen.getByRole("button", { name: "インポート実行" }));
 
     await waitFor(() => {
-      expect(mockCommitImport).toHaveBeenCalledWith(preview.valid_rows, []);
+      expect(mockCommitImport).toHaveBeenCalledWith(preview.valid_rows, [], "");
     });
     expect(await screen.findByText("インポート完了")).toBeInTheDocument();
     expect(screen.getByText("新規登録")).toBeInTheDocument();
@@ -536,13 +984,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
     const user = userEvent.setup();
     const duplicateRow = makeImportRow({ line_no: 3, product_code: "P-002", name: "布" });
     const preview = makePreview({
-      duplicate_rows: [
-        {
-          line_no: 3,
-          import_row: duplicateRow,
-          existing_product_code: "P-002",
-        },
-      ],
+      duplicate_rows: [duplicate(duplicateRow)],
     });
     mockPreviewImport.mockResolvedValue({ status: "ok", data: preview });
     mockCommitImport.mockResolvedValue({
@@ -561,17 +1003,18 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
       expect(mockCommitImport).toHaveBeenCalledWith(
         [...preview.valid_rows, duplicateRow],
         ["P-002"],
+        "",
       );
     });
   });
 
   it("J3 commit rejection shows the named row and keeps the preview", async () => {
     // 60 の D-118 の節: 確定の TX で行が拒まれたら Alert に BIZ の文をそのまま出し、
-    // 「戻る」で preview と上書きの選択に戻る（kind validation は preview へ戻る今の分岐）
+    // 「戻る」で preview と上書きの選択に戻る
     const user = userEvent.setup();
     const duplicateRow = makeImportRow({ line_no: 3, product_code: "P-002", name: "布" });
     const preview = makePreview({
-      duplicate_rows: [{ line_no: 3, import_row: duplicateRow, existing_product_code: "P-002" }],
+      duplicate_rows: [duplicate(duplicateRow)],
     });
     const message =
       "商品 P-002 の行: 同じ JAN の商品（P-009）があるため、在庫連動にできません。読み込みの後に登録か売上が変わったか、上書きを選んだほかの行と重なったため、取込みを止めました（どの行も取り込んでいません）。その行をスキップにするか、ファイルを選び直してもう一度読み込んでください";

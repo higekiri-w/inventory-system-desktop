@@ -27,6 +27,9 @@ const preview: ImportPreview = {
       line_no: 3,
       import_row: { ...importRow, product_code: "P-002", name: "布" },
       existing_product_code: "P-002",
+      after_sales_number: null,
+      after_plu_target: false,
+      after_pos_stock_sync: true,
     },
   ],
   error_rows: [],
@@ -98,7 +101,6 @@ describe("productImportReducer (UI-01c / REQ-104)", () => {
     const errorState = productImportReducer(committing, {
       type: "commit_failed",
       error: invokeError(),
-      recoverTo: "preview",
     });
     const recovered = productImportReducer(errorState, { type: "dismiss_error" });
 
@@ -108,5 +110,28 @@ describe("productImportReducer (UI-01c / REQ-104)", () => {
       filename: "products.csv",
       overwriteCodes: ["P-002"],
     });
+  });
+
+  it("UI-01c-D8: 読取り専用の写しでは上書きも確定も受け付けない", () => {
+    const state: ProductImportState = {
+      status: "preview",
+      filename: "copy.csv",
+      prepared: { fileName: "copy.csv", rowCount: 2 },
+      preview,
+      overwriteCodes: [],
+    };
+    expect(
+      productImportReducer(state, {
+        type: "toggle_overwrite",
+        productCode: "P-002",
+        checked: true,
+      }),
+    ).toBe(state);
+    expect(
+      productImportReducer(state, { type: "commit_requested", targetRows: preview.valid_rows }),
+    ).toBe(state);
+    expect(productImportReducer(state, { type: "select_file", filename: "new.csv" })).toMatchObject(
+      { status: "previewing", filename: "new.csv" },
+    );
   });
 });

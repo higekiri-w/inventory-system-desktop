@@ -3,7 +3,7 @@
 // UI-01c: 番号入りCSV（店内コードを入れた写し）の準備と一覧（60 §60.3・§60.4、D-188）。
 // 準備は BIZ が写しを保存し、読み戻して全行を照合する（30 §4.8）。画面は結果を出すだけで、番号を作らない。
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,17 +30,26 @@ export interface NumberedCsvPrepareProps {
   needsNumberLines: number[];
   isPreparing: boolean;
   error: string | null;
-  onPrepare: (externalNumbers: string) => void;
+  onPrepare?: () => void;
+  filename: string;
+  previousInput: { filename: string; externalNumbers: string } | null;
+  onChoose: (inherit: boolean) => void;
+  externalNumbers: string;
+  onChange: (value: string) => void;
 }
 
-/** preview に要採番の行か店内コード入りの行があるときの案内と「番号入りCSVを準備」（UI-01c-D5・D8） */
+/** 元CSVの対象外番号は準備せずに取り込むときも照合する（UI-01c-D8）。 */
 export function NumberedCsvPrepare({
   needsNumberLines,
   isPreparing,
   error,
   onPrepare,
+  filename,
+  previousInput,
+  onChoose,
+  externalNumbers,
+  onChange,
 }: NumberedCsvPrepareProps) {
-  const [externalNumbers, setExternalNumbers] = useState("");
   const fieldId = useId();
   const listed = needsNumberLines.slice(0, MAX_LISTED_LINES);
   const rest = needsNumberLines.length - listed.length;
@@ -51,7 +60,9 @@ export function NumberedCsvPrepare({
         <CardTitle>
           {needsNumberLines.length > 0
             ? "店内コードが要る行があります"
-            : "番号を変えずに写しを保存できます"}
+            : onPrepare
+              ? "番号を変えずに写しを保存できます"
+              : "取り込む番号の確認"}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -61,45 +72,79 @@ export function NumberedCsvPrepare({
             {rest > 0 ? ` ほか ${rest.toLocaleString()} 行` : ""}
             ）は、JANコードが無いか、同じJANコードの商品がこのCSVにあるため、店内コードが要ります。「番号入りCSVを準備」を押すと、店内コードを入れた写しを作り、全部の行を元のCSVと照らし合わせます。元のファイルは変わりません。
           </p>
-        ) : (
+        ) : onPrepare ? (
           <p className="text-sm">
             このCSVには店内コードが入っていて、新しく店内コードが要る行はありません。「番号入りCSVを準備」を押すと、番号を変えずに写しを作り、全部の行を元のCSVと照らし合わせます。写しは一覧に残り、「USB
             などへ書き出す」で保存できます。元のファイルは変わりません。
           </p>
+        ) : null}
+        {previousInput ? (
+          <Alert>
+            <AlertTitle>前のCSVと内容が違います</AlertTitle>
+            <AlertDescription className="gap-2 break-all">
+              <p>
+                前のCSV {previousInput.filename}（対象外行の外部番号{" "}
+                {countNumbers(previousInput.externalNumbers).toLocaleString()} 件）
+              </p>
+              <p>今回のCSV {filename}</p>
+              <p>同じ元の表を直した場合は、前の番号を引き継いで内容を確かめてください。</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onChoose(true);
+                  }}
+                >
+                  前の番号を引き継ぐ
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onChoose(false);
+                  }}
+                >
+                  別の取込みとして空で始める
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div className="space-y-1">
+            <Label htmlFor={fieldId}>対象外行の外部番号（任意）</Label>
+            <textarea
+              id={fieldId}
+              className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+              value={externalNumbers}
+              disabled={isPreparing}
+              aria-describedby={`${fieldId}-help`}
+              onChange={(event) => {
+                onChange(event.target.value);
+              }}
+            />
+            <p id={`${fieldId}-help`} className="text-sm text-muted-foreground">
+              このCSVに入れなかった行の番号（JANコードなど）が元の表にあれば、1 行に 1
+              つずつ貼り付けてください。準備や取り込みのときに番号の重なりを確かめます（写しには出ません）。入力した番号:{" "}
+              {countNumbers(externalNumbers).toLocaleString()} 件
+            </p>
+          </div>
         )}
-        <div className="space-y-1">
-          <Label htmlFor={fieldId}>対象外行の外部番号（任意）</Label>
-          <textarea
-            id={fieldId}
-            className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
-            value={externalNumbers}
-            disabled={isPreparing}
-            aria-describedby={`${fieldId}-help`}
-            onChange={(event) => {
-              setExternalNumbers(event.target.value);
-            }}
-          />
-          <p id={`${fieldId}-help`} className="text-sm text-muted-foreground">
-            このCSVに入れなかった行の番号（JANコードなど）が元の表にあれば、1 行に 1
-            つずつ貼り付けてください。新しい店内コードがその番号と重ならないようにします（写しには出ません）。入力した番号:{" "}
-            {countNumbers(externalNumbers).toLocaleString()} 件
-          </p>
-        </div>
         {error !== null ? (
           <Alert variant="destructive">
             <AlertTitle>番号入りCSVを準備できませんでした</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription className="break-all whitespace-pre-wrap">{error}</AlertDescription>
           </Alert>
         ) : null}
-        <Button
-          type="button"
-          disabled={isPreparing}
-          onClick={() => {
-            onPrepare(externalNumbers);
-          }}
-        >
-          {isPreparing ? "準備しています..." : "番号入りCSVを準備"}
-        </Button>
+        {onPrepare ? (
+          <Button
+            type="button"
+            disabled={isPreparing || previousInput !== null}
+            onClick={onPrepare}
+          >
+            {isPreparing ? "準備しています..." : "番号入りCSVを準備"}
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

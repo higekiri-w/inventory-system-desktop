@@ -1,8 +1,6 @@
 import type { ImportPreview, ImportRow, ProductImportResult } from "@/lib/bindings";
 import type { InvokeError } from "@/lib/invoke";
 
-export type ProductImportRecoverTo = "idle" | "preview";
-
 /** 番号入りCSV の写しの読取り専用 preview（60 §60.3）。`rowCount` は準備の直後だけ（読み戻して照合した行数） */
 export interface PreparedCsvView {
   fileName: string;
@@ -31,7 +29,6 @@ export type ProductImportState =
   | {
       status: "error";
       error: InvokeError;
-      recoverTo: ProductImportRecoverTo;
       previousState: ProductImportState;
     };
 
@@ -42,6 +39,6 @@ export type ProductImportAction =
   | { type: "toggle_overwrite"; productCode: string; checked: boolean }
   | { type: "commit_requested"; targetRows: ImportRow[] }
   | { type: "commit_succeeded"; result: ProductImportResult }
-  | { type: "commit_failed"; error: InvokeError; recoverTo: ProductImportRecoverTo }
+  | { type: "commit_failed"; error: InvokeError }
   | { type: "dismiss_error" }
   | { type: "reset" };
