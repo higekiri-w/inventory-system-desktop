@@ -24,6 +24,8 @@
 
 ## 製品の未決判断
 
+- 関門21の [JAN誤登録の訂正](project-memory.md#商品のjanの誤登録)（TD-1356）。決めるのは、訂正前の番号が別商品の不変キーとして残る場合の新規登録・読取り・上書きの区別と、訂正をまたぐ未取込の精算・誤って別商品に付けた記録の直し方。既存のキーの扱いは [30 §4.2–3](function-design/30-biz-product-service.md)、売上の照合は [32 §15](function-design/32-biz-csv-import-service.md)。
+
 L8-2/L8-5は旧⑩laneからの記録・実機観測の申し送りで、判断待ちではない。いずれもハーネス整備を止めるgateではなく、採用や新規backlog起票を行わずに元の状態を保持する。
 
 - L8-2（badge 無色、⑦ 待ち）・L8-5（記録日時 font 差。[backlog](backlog.md) の L8-5 の項目）は対象外（参照のみ）
