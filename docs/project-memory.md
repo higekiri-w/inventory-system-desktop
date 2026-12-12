@@ -97,7 +97,7 @@ Keep it factual and stable.
 | 導入前の在庫 | 紙から Excel を経て、商品一覧はスプレッドシートに移行した。アプリの本番DB・取込履歴はまだない。 | TD-882・1227・1260 |
 | 初期投入 | 一覧の控えから作業用の写しを作る。商品コード欄は店が振ったキーではなく現物の番号。先頭が2の13桁もあり、空欄はJANなし。 | TD-884・1340、[初期投入手順](initial-load-runbook.md) 流れ1、J1〜J5 |
 | 運用開始後の在庫 | アプリで管理し、Excel やスプレッドシートの更新を日課にしない。商品CSVの機能は残し、主な用途は初期投入となる見込み。 | TD-1224・1260・1353（2026-12-13）。[商品登録・修正](function-design/51-ui-product-form.md) と [商品CSV](function-design/60-ui-product-import.md) の制約を区別する |
-| 入荷・訂正・復元 | [品の区別](#品の区別)は伝票と現物で確認し、[過不足](#入荷時の過不足)は商品ごとに扱う。復元後のJAN再入力には現設計で商品CSVを使う。[誤登録の訂正](#商品のjanの誤登録)は別途設計する。 | [入庫](function-design/61-ui-receiving.md)、[復元](function-design/68-ui-backup-restore.md) §68.4 |
+| 入荷・訂正・復元 | [仕入れと品出し](#仕入れと品出し)では[品の区別](#品の区別)と[過不足](#入荷時の過不足)を確認する。復元後のJAN再入力には現設計で商品CSVを使う。[誤登録の訂正](#商品のjanの誤登録)は別途設計する。 | [入庫](function-design/61-ui-receiving.md)、[復元](function-design/68-ui-backup-restore.md) §68.4 |
 | 締め・印刷 | 締め後に販売して同日再精算することがある。在庫管理の移行と日報の紙の切替日は別に決める。 | TD-279・1101・560、[日報](function-design/56-ui-daily-sales.md) UI-09a-D19、[月次](function-design/57-ui-monthly-sales.md) UI-09b-D9 |
 
 過去の聞き取りは確認時点の記録。設計・レビュー・移行の前に、この節の該当する場面と後日の訂正を照合する。既存回答にも判断に必要な事実がなければ owner に1問で確認し、答えを確認日つきで同じ commit に反映する。本番開始後に変わる前提は開始日を添えて更新する。
@@ -195,7 +195,7 @@ Keep it factual and stable.
   - 問屋の締め（repo 外の回答台帳 TD-916・917・926・963・1013 の要旨）: 締め日は 20 日と月末で、12 月も変わらない。現金・前払いは締め日なし。20 日締めの問屋は伝票の日付が 12/21 以降の分が翌年の請求。発注の月の分を翌月に請求する問屋が 1 つあり、12 月の発注分が翌年。月末締めの問屋は伝票と品が 12/31 までに届けば年内。見分けはどの問屋も伝票の日付。1 つのメーカーの品はふだん同じ問屋から仕入れ、別の問屋になるのは廃業・権利譲渡・急ぎのときで年に 1 回あるかないか。翌年請求の品は箱のままか種類ごとにまとめて置き、棚に出すかは場合による
 - 扱いたい商品を、仕入れる前にリストへ書き足しておくことがある（2026-11-17 の「品物が届く前にアプリへ先に入れることがたまにある」〈TD-762〉の中身。届く前に入庫を打つことではない）。手芸用品は品がそろった時点で出荷されるので、届く日は通常は前もって分からない（問屋への入荷が遅れて電話があり、その品を後日に回したときは分かる）。入荷の作業は、基本は値付け替えが先 — 店主回答（owner 経由）2026-11-25（repo 外の回答台帳 TD-888）
 - 入荷時は伝票と発注書の数を照合する。不足は電話して赤伝票か先方負担の追送、多過ぎれば売る分は追加の仕入伝票、不要な分は着払いの返送と返品伝票で整える。検品後に値付けして品出しする — 店主回答 2026-03（repo 外の回答台帳 L-131）
-- Price revision: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
+- Price revision before app deployment: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Price-revision notices: lists up to ~400 lines are worked through over several days, prioritizing high-volume items, without waiting for any listed effective date — 2026-08-21/22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - A heavy stocktake year took about 1 week to transcribe onto the paper list, then 2-3 more days to transcribe into the PC — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
   - この転記期間の記録は、アプリを使えていなかった頃の原始的な運用（Word や手書き）のもので、前提としては正確とは言いにくい — owner 2026-09-23（疑問形の留保つき）
@@ -236,6 +236,12 @@ Keep it factual and stable.
 #### 商品のJANの誤登録
 
 赤に青のJANを誤って登録した場合、訂正前の売上を確認し、赤の履歴を保って赤のJANを訂正する。その後、青を本来のJANで登録し、それぞれの品に正しい履歴を残せるようにする（2026-12-13、TD-1356、製品要求。未実装）。メーカーによる番号変更で旧いバーコードの現物も残る場合は [D-122](decision-log.md) の別件。訂正方法の未決点は [Plans](Plans.md#製品の未決判断) を参照。
+
+#### 仕入れと品出し
+
+仕入れごとに下書き・入庫済みの記録・未完了の明細を一緒に確認できるようにする。発注時の控えは任意で、入荷から始めてもよい。アプリへの入力と値付けの順は固定しない（2026-12-13、TD-1358。TD-1342〜1345 を受けた方針、未実装）。発注書1枚と注文先1社、納品書1枚とメーカー1社がそれぞれ対応するとは限らない（L-129、TD-057・361）。
+
+店では検品の後に値付けして品出しし、以前はその後で手書きの価格を更新していた（FC-022〜026、L-131）。値付け替えが先という回答があり、導入後に入庫が先になるかは店主の質問だった（TD-888・889）。棚に出したかどうかだけでは在庫に入れるか決まらない。取り寄せの客注は[入庫の対象外](function-design/61-ui-receiving.md)（UI-02-D17、TD-350）。受取済みで翌年請求の品は棚に出さない場合も[棚卸しで数える](function-design/73-ui-stocktake.md)（TD-1013・1014）。
 
 #### 入荷時の過不足
 
