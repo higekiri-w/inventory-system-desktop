@@ -25,7 +25,7 @@
 ## 製品の未決判断
 
 - 関門21の [JAN誤登録の訂正](project-memory.md#商品のjanの誤登録)（TD-1356）。[商品登録](function-design/30-biz-product-service.md)で履歴用のキーと現物の番号をどう分けるか。訂正した番号での新規登録・検索・CSV上書きと、[復元](function-design/71-mnt-backup.md)で消えた品や訂正の拾い方を決める。
-- [訂正をまたぐ精算](function-design/32-biz-csv-import-service.md)の対象をどう絞り、訂正前後のどの品に付けるかを決める。現在の候補が1品でも、過去にその品が売れたとは限らない。
+- [訂正をまたぐ精算](function-design/32-biz-csv-import-service.md)（TD-1367）。当時の候補を復元する方法、同じ番号を再度訂正したときの範囲、確認した締めを取り消したり控えに戻したりした場合の再判定を決める。やることリストからの内訳の入力・訂正と中断時の保存範囲も未決。
 - [仕入れと品出し](project-memory.md#仕入れと品出し)（TD-1358・1359）。仕入れをまとめる単位と、必要な作業の判定・完了を何で確かめるか。[入荷時の過不足](project-memory.md#入荷時の過不足)（TD-1357）では、余分に届いた品を後日引き取る場合の在庫への反映日と追加伝票の日付、未完了分の解決・取消・棚卸しをどう扱うか。現行は [61 UI-02-D20](function-design/61-ui-receiving.md) で伝票日が届いた日より後なら拒む。[73](function-design/73-ui-stocktake.md) の受取済みの翌年請求分と、引取未定の別置き分を区別する。
 - [箱の売上と返品の相殺](function-design/55-ui-csv-import.md#箱の売上と返品交換の確認)（D-188、TD-1360）。[取込時の1品の選択](function-design/32-biz-csv-import-service.md)では販売と返品の両方を表せない。後から内訳を確認した精算と元行を特定する方法、訂正の手順、返品の記録・取込取消・再取込・棚卸しとの整合を決める。
 - [棚卸しの完了](function-design/35-biz-stocktake-service.md#完了spec-stk-cnt-d6)（TD-1361）。未解決の相殺が影響しうる商品の範囲と、締め後の実数を確認済みと判断する根拠を決める。同日の追加精算、取消・再取込、復元、棚卸しの基準日をまたぐ場合も区別する。

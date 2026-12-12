@@ -481,7 +481,7 @@ struct DailyReportSdScanSnapshot {
 
 ### 37.10 SD の締めの一括取込み（BIZ-08-D7・D8・D10、D-121）
 
-回答をscan token・file hash・物理行の組に結ぶ。対象の増減・候補の変化は再読取り、疑いだけなら各Z004の確定TXで32 §15.4を適用し読み直さない。日報→Z004→EJ、fileごとの原本の写し→確定の順。決められない行等の部分取込みも後続へ進む。手順3の業務拒否はSkipped、確定失敗はFailedで残りはNotAttempted。先に成功した結果は保持する。
+回答をscan token・file hash・物理行の組に結ぶ。対象の増減・候補の変化・JAN訂正に伴う確認対象の変化（[32 §15](32-biz-csv-import-service.md)、TD-1367、未実装）は再読取り、疑いだけなら各Z004の確定TXで32 §15.4を適用し読み直さない。日報→Z004→EJ、fileごとの原本の写し→確定の順。決められない行等の部分取込みも後続へ進む。手順3の業務拒否はSkipped、確定失敗はFailedで残りはNotAttempted。先に成功した結果は保持する。
 
 本節と §37.11 は D-121 の設計。日報と EJ の分（(A)）は (A-1) の runtime（Plan Packet `docs/plans/2026-11-20-sd-bulk-ej-runtime-a1.md`。`src-tauri/src/biz/daily_report_import_service/bulk.rs`・`ej.rs`・`scan.rs`）で実装した。Z004 の分（(B)。下の (B) の印の field・variant と手順 1 (b)・手順 3）は (B) の runtime（Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`。同じ 3 file）で実装した。§37.3〜§37.9 の D-111 の契約は書き換えない。§37.9 の snapshot と CMD-12 の scan に足すものは下の「§37.9 に足すもの」に置く。
 
