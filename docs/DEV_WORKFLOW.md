@@ -76,7 +76,7 @@ packet なしの道（R0〜R2）の PR body の Risk の行は `Risk: R<0|1|2>�
 - Plan Packet は計画の成果物で、設計の正本ではない。設計の判断は設計正本・decision-log・ADR に置き、packet は ID で引く。
 - R3/R4 の packet の最小形（新形式）: Workflow State は `Risk`・`Plan Commit`・`Amendments` の `- Key: value` の 3 行。節は `Risk`・`Goal`（Goal Invariant: 最小完了条件・失敗定義・非目的）・`Scope`・`Acceptance Criteria`・`Design Readiness`・`Contract Ledger`・`Test Plan`（表: Contract / Failure Mode / Test Type / Test Name / Would fail if...。runtime の R3 は状態の遷移・negative・mutation の注入を含む）。manual があるときだけ `## L3`（節があること = manual）、R4 は `## Recovery` と `## Data Safety`。PK1 と helper がこの形を確かめる。
 - Ordinary Operation・登録と生成の義務・Impact Review Lenses・Boundary / Wire Contract・Contract Probe・R3 の Data Safety は packet の節にせず、[計画の review の発注の固定の問い](#review-rules)で確かめる。review の結果と裁定は packet でなく PR の comment に置く（新形式の packet に Review Response・Implementation Results を書かない）。
-- 旧形式の packet（Workflow State に `Phase` の行があるもの。本書の D-145 の版より前に起票した走っている lane）は書き換えず、今までの必須の節（owner の介入の予算の節・Contract Probe・Data Safety・Test Design Matrix の link を含む）のまま受ける。`Phase` の値と担当 4 行・`Branch` は評価しない（非遡及、D-145 (15)）。
+- 旧形式の packet（Workflow State に `Phase` の行があるもの。本書の D-145 の版より前に起票した走っている lane）は書き換えず、今までの必須の節（owner の介入の予算の節・Contract Probe・Data Safety・Test Design Matrix の link を含む）のまま受ける。担当 4 行・`Branch` は評価しない。`Phase` が承認前のときは [Workflow State](#workflow-state) に従う（D-145 (15)）。
 - 形式は機械が決める: packet を最初に足した commit（起点の後の範囲。rename は辿らない）の親の tree に `scripts/plan-approve.sh` が無ければ旧形式、あれば新形式。形式と `Phase` の行の有無が食い違う packet と、新形式で Risk R2 の packet を PK4 と helper が拒む。親が無い・shallow の境で判定できなければ ERROR。
 - Goal Invariant の優先: `Goal Invariant > Acceptance Criteria > supporting evidence`。Goal を前進させない AC と証跡は簡略化・defer・削除する。
 - 計画の commit は実装の commit と分け、実装より先に置く（plan-first）。誰が実装しても、実装する側が同じ commit で計画を書かない。
@@ -92,7 +92,7 @@ R3/R4 の packet は `## Workflow State` 節を 1 つ持つ（YAML frontmatter �
 
 新形式の行:
 
-- `Risk`: R3 | R4（`## Risk` 節の `Risk: Rn` と同じ値。食い違えば PK1・helper が止める）
+- `Risk`: R3 | R4（`## Risk` 節の `Risk: Rn` と同じ値。食い違えば PK4・helper が止める）
 - `Plan Commit`: `pending`、または計画を承認した版の 40 桁の小文字 hex の SHA。`scripts/plan-approve.sh` が書き、人は写さない
 - `Amendments`: `none`、または Gated Amendment の SHA の列（`plan-approve.sh --amend` が後ろに足す）
 - 任意: `Human Gate`（`r4`・`manual` を書けば導いた値に足す。落とさない）。新形式の Final Review Minimum は導く値（2）だけで、書く行は要らない（書いても 2 を下げない）
