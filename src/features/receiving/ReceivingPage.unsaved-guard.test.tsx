@@ -9,6 +9,7 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
+import { installDraftFixtures } from "./lib/draft-test-fixtures";
 import { ReceivingPage } from "./ReceivingPage";
 
 interface TestBlockerOptions {
@@ -38,6 +39,13 @@ vi.mock("@/lib/bindings", () => ({
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
     createReceiving: vi.fn(),
+    listDepartments: vi.fn(),
+    listReceivingDrafts: vi.fn(),
+    lookupProductNumber: vi.fn(),
+    saveReceivingDraft: vi.fn(),
+    commitReceivingDraft: vi.fn(),
+    setReceivingDraftDeleted: vi.fn(),
+    getReceivingDraft: vi.fn(),
   },
 }));
 
@@ -71,6 +79,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  installDraftFixtures();
   blockerStatus = "idle";
   mockUseBlocker.mockImplementation(() =>
     blockerStatus === "blocked"

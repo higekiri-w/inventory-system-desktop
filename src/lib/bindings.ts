@@ -6,6 +6,8 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	// 商品を新規登録する
 	createProduct: (req: ProductCreateRequest) => typedError<ProductCreateResult, CmdError>(__TAURI_INVOKE("create_product", { req })),
+	lookupProductNumber: (number: string) => typedError<ProductWithRelations[], CmdError>(__TAURI_INVOKE("lookup_product_number", { number })),
+	createProductBatch: (req: ProductBatchRequest) => typedError<ProductBatchResult, CmdError>(__TAURI_INVOKE("create_product_batch", { req })),
 	// 商品情報を更新する
 	updateProduct: (productCode: string, req: ProductUpdateRequest_Deserialize) => typedError<ProductUpdateResult, CmdError>(__TAURI_INVOKE("update_product", { productCode, req })),
 	// 商品価格を改定する。
@@ -88,6 +90,11 @@ export const commands = {
 	 *  44-cmd-inventory.md §23.1 create_receiving
 	 */
 	createReceiving: (req: ReceivingCreateRequest) => typedError<ReceivingCreateResult, CmdError>(__TAURI_INVOKE("create_receiving", { req })),
+	listReceivingDrafts: (view: string, page: number) => typedError<DraftSummary[], CmdError>(__TAURI_INVOKE("list_receiving_drafts", { view, page })),
+	getReceivingDraft: (id: string) => typedError<ReceivingDraft, CmdError>(__TAURI_INVOKE("get_receiving_draft", { id })),
+	saveReceivingDraft: (req: DraftSave) => typedError<number, CmdError>(__TAURI_INVOKE("save_receiving_draft", { req })),
+	setReceivingDraftDeleted: (id: string, revision: number, deleted: boolean) => typedError<number, CmdError>(__TAURI_INVOKE("set_receiving_draft_deleted", { id, revision, deleted })),
+	commitReceivingDraft: (req: DraftCommit) => typedError<CommittedReceipt, CmdError>(__TAURI_INVOKE("commit_receiving_draft", { req })),
 	/**
 	 *  入庫記録一覧を返す
 	 *
@@ -520,6 +527,35 @@ export type BackupResult = {
 	size_bytes: number,
 };
 
+export type BatchAssignment = {
+	row_id: string,
+	product_code: string,
+	instore_code: string | null,
+};
+
+export type BatchConfirmation = {
+	jan_code: string,
+	existing: string[],
+	rows: string[],
+};
+
+export type BatchProduct = {
+	row_id: string,
+	jan_code: string | null,
+	no_jan: boolean,
+	name: string,
+	department_id: number,
+	selling_price: number,
+	cost_price_centi: number,
+	tax_rate: ProductTaxRate,
+	stock_unit: ProductStockUnit,
+	initial_stock: number | null,
+	maker_code: string | null,
+	supplier_id: number | null,
+	pos_stock_sync: boolean,
+	plu_target: boolean,
+};
+
 /**
  *  UI向け構造化エラー
  *
@@ -553,6 +589,11 @@ export type CmdError = {
 export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown" |
 // 控えを戻した後の発番待ち（30 §4.3。商品の登録と CSV の準備で共用）
 "instore_issue_wait";
+
+export type CommittedReceipt = {
+	receipt: ReceivingCreateResult,
+	products: ProductBatchResult,
+};
 
 // 完了を拒む理由（35 の表）
 export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
@@ -941,6 +982,64 @@ export type DisposalRecordSummary = {
 };
 
 export type DisposalType = "disposal" | "damage" | "other";
+
+export type DraftCommit = {
+	draft_id: string,
+	revision: number,
+	idempotency_key: string,
+	confirmations: BatchConfirmation[],
+};
+
+export type DraftInput = {
+	receiving_date: string,
+	slip_date: string | null,
+	wholesaler_id: number | null,
+	supplier_id: number | null,
+	note: string,
+	rows: DraftLine[],
+};
+
+export type DraftLine = {
+	row_id: string,
+	product_code: string | null,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	quantity: string,
+	cost_price: string,
+	new_product: DraftNewProduct | null,
+};
+
+export type DraftNewProduct = {
+	jan_code: string,
+	no_jan: boolean,
+	department_id: number | null,
+	selling_price: string,
+	normal_cost: string,
+	manual_cost: boolean,
+	maker_code: string,
+	supplier_id: number | null,
+	tax_rate: ProductTaxRate,
+	pos_stock_sync: boolean,
+	plu_target: boolean,
+	editing: boolean,
+};
+
+export type DraftSave = {
+	draft_id: string,
+	revision: number,
+	input: DraftInput,
+};
+
+export type DraftSummary = {
+	draft_id: string,
+	revision: number,
+	state: string,
+	updated_at: string,
+	receiving_date: string,
+	wholesaler_id: number | null,
+	names: string[],
+	count: number,
+};
 
 export type EjConflict = {
 	machine_prefix: string,
@@ -1712,6 +1811,18 @@ export type Product = {
 	updated_at: string,
 };
 
+export type ProductBatchRequest = {
+	idempotency_key: string,
+	rows: BatchProduct[],
+	confirmations: BatchConfirmation[],
+};
+
+export type ProductBatchResult = {
+	rows: BatchAssignment[],
+	reassigned: BatchAssignment[],
+	warnings: string[],
+};
+
 // 商品登録リクエスト（FUNC-4.2）
 export type ProductCreateRequest = {
 	jan_code: string | null,
@@ -1869,6 +1980,16 @@ export type ReceivingCreateResult = {
 	idempotent_replay: boolean,
 	stock_warnings: string[],
 	cost_diffs: CostDiff[],
+};
+
+export type ReceivingDraft = {
+	draft_id: string,
+	revision: number,
+	state: string,
+	updated_at: string,
+	input: DraftInput,
+	pending: DraftCommit | null,
+	result: CommittedReceipt | null,
 };
 
 export type ReceivingItemInput = {

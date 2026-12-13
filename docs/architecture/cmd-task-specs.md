@@ -25,7 +25,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | update_wholesaler | wholesaler_id, name, year_end_cutoff? | BIZ-01 問屋の改名・年内の境の変更 | Wholesaler |
 | list_price_history | product_code, limit | BIZ-01 価格履歴参照 | PriceHistoryEntry[]（DESC、既定10・上限100） |
 
-D-190（実装待ち）。[CMD-01](../function-design/40-cmd-product.md) は lookup_product_number と create_product_batch を BIZ-01 へ、[CMD-02](../function-design/44-cmd-inventory.md) は下書きの一覧・取得・保存・削除状態変更・確定を BIZ-02 へ渡す。
+D-190。[CMD-01](../function-design/40-cmd-product.md) は lookup_product_number と create_product_batch を BIZ-01 へ、[CMD-02](../function-design/44-cmd-inventory.md) は下書きの一覧・取得・保存・削除状態変更・確定を BIZ-02 へ渡す。
 
 ### CMD-02: 入庫コマンド群
 

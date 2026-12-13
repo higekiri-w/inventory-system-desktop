@@ -198,7 +198,7 @@ SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの 
 
 ---
 
-D-190（実装待ち）。[表だけの確定](../function-design/30-biz-product-service.md) は BIZ-01、[下書き・入庫全体の確定](../function-design/31-biz-inventory-service.md) は BIZ-02 が担当する。新規行があれば BIZ-01 に同じトランザクションを渡す。
+D-190。[表だけの確定](../function-design/30-biz-product-service.md) は BIZ-01、[下書き・入庫全体の確定](../function-design/31-biz-inventory-service.md) は BIZ-02 が担当する。新規行があれば BIZ-01 に同じトランザクションを渡す。
 
 ### BIZ-03: Z004商品別CSV取込みパイプライン
 

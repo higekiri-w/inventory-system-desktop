@@ -670,6 +670,19 @@ pub fn find_by_product_code(
     }
 }
 
+/// REQ-103: 部分一致の先頭ページでバーコードを一意と判定しない。
+pub(crate) fn lookup_product_number(
+    conn: &DbConnection,
+    number: &str,
+) -> Result<Vec<ProductWithRelations>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS}
+        WHERE p.product_code=?1 OR p.jan_code=?1 OR p.instore_code=?1 ORDER BY p.product_code"
+    ))?;
+    let rows = stmt.query_map([number], row_to_product_with_relations)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// `row_to_product_with_relations` が読む列の並び（商品 + 部門名 + 取引先名 + 写しの 3 列）
 const SELECT_WITH_RELATIONS: &str =
     "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,

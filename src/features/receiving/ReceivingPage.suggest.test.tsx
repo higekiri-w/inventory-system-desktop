@@ -11,6 +11,7 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
+import { installDraftFixtures } from "./lib/draft-test-fixtures";
 import { ReceivingPage } from "./ReceivingPage";
 
 vi.mock("@/hooks/useUnsavedChangesWarning", () => ({
@@ -35,6 +36,13 @@ vi.mock("@/lib/bindings", () => ({
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
     createReceiving: vi.fn(),
+    listDepartments: vi.fn(),
+    listReceivingDrafts: vi.fn(),
+    lookupProductNumber: vi.fn(),
+    saveReceivingDraft: vi.fn(),
+    commitReceivingDraft: vi.fn(),
+    setReceivingDraftDeleted: vi.fn(),
+    getReceivingDraft: vi.fn(),
   },
 }));
 
@@ -77,6 +85,7 @@ function searchResult(items: ReturnType<typeof makeMockProductWithRelations>[], 
 }
 
 beforeEach(() => {
+  installDraftFixtures();
   vi.mocked(commands.listSuppliers).mockResolvedValue({
     status: "ok",
     data: [makeMockSupplier({ id: 1, name: "テスト取引先" })],

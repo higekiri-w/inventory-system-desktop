@@ -11,6 +11,7 @@ import {
 } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
+import { installDraftFixtures } from "./lib/draft-test-fixtures";
 import { ReceivingPage } from "./ReceivingPage";
 
 vi.mock("@/hooks/useUnsavedChangesWarning", () => ({
@@ -59,6 +60,13 @@ vi.mock("@/lib/bindings", () => ({
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
     createReceiving: vi.fn(),
+    listDepartments: vi.fn(),
+    listReceivingDrafts: vi.fn(),
+    lookupProductNumber: vi.fn(),
+    saveReceivingDraft: vi.fn(),
+    commitReceivingDraft: vi.fn(),
+    setReceivingDraftDeleted: vi.fn(),
+    getReceivingDraft: vi.fn(),
     getProduct: vi.fn(),
     reviseProductPrice: vi.fn(),
   },
@@ -124,6 +132,7 @@ async function addSingleProduct(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
+  installDraftFixtures();
   mockScrollTo.mockReset();
   vi.stubGlobal("scrollTo", mockScrollTo);
   mockListSuppliers.mockReset();
@@ -196,16 +205,12 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
     await user.type(await screen.findByLabelText("入庫商品検索"), "missing{enter}");
 
     expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
-    expect(
-      screen.getByText("未登録商品の場合は、商品マスタに登録してから入庫記録に戻って追加します。"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "商品登録へ進む" })).toHaveAttribute(
-      "href",
-      "/products/new",
-    );
+    await user.click(screen.getByRole("button", { name: "＋ 新商品・別の色を追加" }));
+    expect(await screen.findByLabelText("1行目の商品名")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
   });
 
-  it("shows unsaved warning before product registration recovery when rows exist", async () => {
+  it("UI-02-D21: 未登録商品の入力でも以前の入庫行を残す", async () => {
     const user = userEvent.setup();
     renderWithClient(<ReceivingPage />);
     await addSingleProduct(user);
@@ -216,12 +221,10 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
 
     await user.type(screen.getByLabelText("入庫商品検索"), "missing{enter}");
 
-    const unsaved = await screen.findByText(
-      "未保存の入庫内容があります。商品登録へ進むとこの画面の入力は残りません。",
-    );
-    // D-CE10: 失敗ではない知らせは注意・確認の文字（危険の赤にしない）。
-    expect(unsaved).toHaveClass("text-warning-emphasis");
-    expect(unsaved).not.toHaveClass("text-destructive");
+    await user.click(screen.getByRole("button", { name: "＋ 新商品・別の色を追加" }));
+    expect(screen.getByLabelText("P-001 の数量")).toHaveValue(1);
+    expect(screen.getByLabelText("1行目の商品名")).toBeInTheDocument();
+    expect(mockCreateReceiving).not.toHaveBeenCalled();
   });
 
   it("allows no-supplier save when supplier options fail", async () => {
@@ -1456,4 +1459,134 @@ it.each([
   expect(input.getAttribute("inputmode")).toBe(expected.inputmode);
   expect(input.getAttribute("min")).toBe(expected.min);
   expect(input.getAttribute("step")).toBe(expected.step);
+});
+
+it("REQ-201 / UI-02-D21: 赤3→4→別の色だった→3、青は確定時だけ新規登録", async () => {
+  const user = userEvent.setup();
+  const red = makeMockProductWithRelations({
+    product_code: "RED",
+    jan_code: "01234565",
+    name: "赤",
+    stock_unit: "ball",
+  });
+  vi.mocked(commands.lookupProductNumber).mockResolvedValue({ status: "ok", data: [red] });
+  vi.mocked(commands.commitReceivingDraft).mockResolvedValueOnce({
+    status: "ok",
+    data: {
+      receipt: {
+        record_id: 45,
+        created: true,
+        idempotent_replay: false,
+        cost_diffs: [],
+        stock_warnings: [],
+      },
+      products: {
+        rows: [{ row_id: "B", product_code: "BLUE", instore_code: "2401000010026" }],
+        reassigned: [],
+        warnings: [],
+      },
+    },
+  });
+  renderWithClient(<ReceivingPage />);
+  const search = await screen.findByLabelText("入庫商品検索");
+  await user.type(search, "01234565{enter}");
+  const redQty = await screen.findByLabelText("RED の数量");
+  fireEvent.change(redQty, { target: { value: "3" } });
+  await user.type(search, "01234565{enter}");
+  await waitFor(() => {
+    expect(redQty).toHaveValue(4);
+  });
+  await user.click(screen.getByRole("button", { name: "別の色だった" }));
+  expect(redQty).toHaveValue(3);
+  expect(screen.getByLabelText("1行目の元JAN")).toHaveValue("01234565");
+  await user.type(screen.getByLabelText("1行目の商品名"), "青");
+  await user.type(screen.getByLabelText("1行目の売価（税込）"), "500");
+  await user.type(screen.getByLabelText("1行目の実原価（税抜）"), "300");
+  await user.type(screen.getByLabelText("1行目の今回入庫"), "3");
+  expect(screen.queryByText("棚にある分を入力")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "明細に追加" }));
+  expect(commands.commitReceivingDraft).not.toHaveBeenCalled();
+  await user.type(search, "01234565{enter}");
+  expect(await screen.findByText(/入力中.*青.*を開く/)).toBeInTheDocument();
+  expect(redQty).toHaveValue(3);
+  await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+  await user.click(await screen.findByRole("button", { name: "別の商品として登録して入庫" }));
+  expect(await screen.findByText("入庫を保存しました")).toBeInTheDocument();
+  const saved = vi.mocked(commands.saveReceivingDraft).mock.calls;
+  expect(saved[saved.length - 1][0].input.rows).toMatchObject([
+    { product_code: "RED", quantity: "3" },
+    {
+      product_code: null,
+      product_name: "青",
+      quantity: "3",
+      new_product: { jan_code: "01234565", editing: false },
+    },
+  ]);
+  expect(commands.commitReceivingDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ confirmations: [expect.objectContaining({ existing: ["RED"] })] }),
+  );
+  expect(mockCreateReceiving).not.toHaveBeenCalled();
+});
+
+it("REQ-103 / D-190: 部分一致や廃番だけでは入庫に加算しない", async () => {
+  const user = userEvent.setup();
+  const item = makeMockProductWithRelations({
+    name: "部分一致",
+    product_code: "ABC",
+    maker_code: "X01234565Z",
+  });
+  mockSearchProducts.mockResolvedValue({
+    status: "ok",
+    data: { items: [item], total_count: 1, page: 1, per_page: 10 },
+  });
+  renderWithClient(<ReceivingPage />);
+  const search = await screen.findByLabelText("入庫商品検索");
+  await user.type(search, "01234565{enter}");
+  expect(await screen.findByRole("button", { name: "入庫に追加" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("ABC の数量")).toBeNull();
+  vi.mocked(commands.lookupProductNumber).mockResolvedValue({
+    status: "ok",
+    data: [{ ...item, is_discontinued: true, jan_code: "01234565" }],
+  });
+  await user.clear(search);
+  await user.type(search, "01234565{enter}");
+  expect(await screen.findByText(/廃番のため/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("ABC の数量")).toBeNull();
+});
+
+it("REQ-201 / UI-02-D21: 確定応答を失ったら同じ伝票を照合し、確定済みなら送り直さない", async () => {
+  const user = userEvent.setup();
+  vi.mocked(commands.commitReceivingDraft).mockRejectedValueOnce(new Error("応答がありません"));
+  vi.mocked(commands.getReceivingDraft).mockImplementationOnce((id) => {
+    const calls = vi.mocked(commands.saveReceivingDraft).mock.calls;
+    const original = calls[calls.length - 1][0];
+    expect(id).toBe(original.draft_id);
+    return Promise.resolve({
+      status: "ok",
+      data: {
+        ...original,
+        revision: 3,
+        state: "committed",
+        updated_at: "2026-12-13T17:30:30",
+        pending: null,
+        result: {
+          receipt: {
+            record_id: 30,
+            created: true,
+            idempotent_replay: false,
+            stock_warnings: [],
+            cost_diffs: [],
+          },
+          products: { rows: [], reassigned: [], warnings: [] },
+        },
+      },
+    });
+  });
+  renderWithClient(<ReceivingPage />);
+  await addSingleProduct(user);
+  await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+  expect(await screen.findByText("入庫を保存しました")).toBeInTheDocument();
+  expect(screen.getByText("再送結果")).toBeInTheDocument();
+  expect(commands.commitReceivingDraft).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "入庫を保存" })).toBeDisabled();
 });

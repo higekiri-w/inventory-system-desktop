@@ -156,6 +156,11 @@ fn migrations() -> Vec<Migration> {
             description: "店内コードの列・採番表・登録の再送表と行エラーの種別（D-188）",
             kind: MigrationKind::Custom(schema_v21::apply_instore_code_schema),
         },
+        Migration {
+            version: 22,
+            description: "入庫の下書きと確定結果（D-190）",
+            kind: MigrationKind::Sql(super::schema_v22::RECEIVING_DRAFTS),
+        },
     ]
 }
 
@@ -2273,5 +2278,36 @@ mod tests {
                 .unwrap();
             assert!(exists, "インデックス '{}' が存在しません", index_name);
         }
+    }
+}
+
+#[cfg(test)]
+mod draft_migration_tests {
+    use super::*;
+    #[test]
+    fn receiving_draft_req903_upgrade_and_reopen() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_up_to(&conn, 21).unwrap();
+        conn.execute_batch("INSERT INTO receiving_records(receiving_date,idempotency_key,request_fingerprint,created_at) VALUES ('2026-12-12','old','old','2026-12-13')").unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM receiving_records WHERE idempotency_key='old'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name='receiving_drafts'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
     }
 }

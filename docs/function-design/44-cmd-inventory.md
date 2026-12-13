@@ -61,10 +61,20 @@ CMD-06で発生しうるBizError:
 
 ### 23.4 CMD-02: 入庫コマンド群
 
-#### 下書きと確定（CMD-02、D-190、実装待ち）
+#### 下書きと確定（CMD-02、D-190）
 
-- `list_receiving_drafts`（入力中または削除済み）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みはIDで元の結果を確認できる。読込み不能を0件にしない。
-- `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は [61 §61.5](61-ui-receiving.md) のヘッダ（伝票日の追従を含む）、行ID、既存の商品キーと表示単位または新規商品欄・JAN確認状態、数量・実原価の文字列、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
+```rust
+fn list_receiving_drafts(state: State<AppState>, view: String, page: u32) -> Result<Vec<DraftSummary>, CmdError>
+fn get_receiving_draft(state: State<AppState>, id: String) -> Result<ReceivingDraft, CmdError>
+fn save_receiving_draft(state: State<AppState>, req: DraftSave) -> Result<i64, CmdError>
+fn set_receiving_draft_deleted(state: State<AppState>, id: String, revision: i64, deleted: bool) -> Result<i64, CmdError>
+fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<CommittedReceipt, CmdError>
+```
+
+一覧の view は active（入力中と確定待ち）・deleted・committed。page は1から、件数の上限は PAGINATION_MAX_PER_PAGE。変更時は保存後の版を返す。
+
+- `list_receiving_drafts`（入力中と確定待ち・削除済み・確定済みの結果を区分し、最終更新の新しい順、同時刻はID順でページ分割する）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みはIDで元の結果を確認できる。読込み不能を0件にしない。
+- `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は [61 §61.5](61-ui-receiving.md) のヘッダ（伝票日の追従を含む）、行ID、既存の商品キーと表示単位または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価の手動変更の印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
 - `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合を受ける。未完成の入力や別の版の確定を拒否する。商品の割当は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、確定待ちと確定済みの照合は [31](31-biz-inventory-service.md) に従う。
 - §23.13 の両登録と bindings の再生成を行う。UI の文字列を途中で浮動小数に変えず、確定時に個数・cm、売価は円・原価は1/100円の整数へ変換する。型・範囲・往復は Rust と生成型の両側で検査する。
 
@@ -1282,7 +1292,7 @@ list_low_stock の処理:
 
 ### 23.13 lib.rs へのコマンド登録
 
-D-190 の実装時は §23.4 と [40](40-cmd-product.md) の追加分を collect_commands! と generate_handler! の両方に登録し、bindings と 90-traceability を再生成・検査する。
+D-190 では §23.4 と [40](40-cmd-product.md) の追加分を collect_commands! と generate_handler! の両方に登録し、bindings と 90-traceability を再生成・検査する。
 
 ```
 // lib.rs の invoke_handler に追加

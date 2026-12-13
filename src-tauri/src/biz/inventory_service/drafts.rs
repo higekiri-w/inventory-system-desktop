@@ -1,0 +1,510 @@
+//! REQ-201 / D-190。下書きの入力と確定を分け、確定待ちの同じ要求から再開する。
+use super::common::{validate_business_date, IDEMPOTENCY_KEY_MAX_LEN};
+use super::receiving::{self, ReceivingCreateRequest, ReceivingCreateResult, ReceivingItemInput};
+use crate::biz::{
+    product_service::{
+        self,
+        batch::{self, BatchConfirmation, BatchProduct, ProductBatchResult},
+    },
+    BizError,
+};
+use crate::db::{
+    product_repo::{ProductStockUnit, ProductTaxRate},
+    receiving_draft_repo as repo, receiving_repo, system_repo, DbConnection, DbError,
+};
+use rusqlite::{Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Deserialize, Serialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct DraftNewProduct {
+    pub jan_code: String,
+    pub no_jan: bool,
+    pub department_id: Option<i64>,
+    pub selling_price: String,
+    pub normal_cost: String,
+    pub manual_cost: bool,
+    pub maker_code: String,
+    pub supplier_id: Option<i64>,
+    pub tax_rate: ProductTaxRate,
+    pub pos_stock_sync: bool,
+    pub plu_target: bool,
+    pub editing: bool,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct DraftLine {
+    pub row_id: String,
+    pub product_code: Option<String>,
+    pub product_name: String,
+    pub stock_unit: ProductStockUnit,
+    pub quantity: String,
+    pub cost_price: String,
+    pub new_product: Option<DraftNewProduct>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct DraftInput {
+    pub receiving_date: String,
+    pub slip_date: Option<String>,
+    pub wholesaler_id: Option<i64>,
+    pub supplier_id: Option<i64>,
+    pub note: String,
+    pub rows: Vec<DraftLine>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct DraftSave {
+    pub draft_id: String,
+    pub revision: i64,
+    pub input: DraftInput,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct DraftCommit {
+    pub draft_id: String,
+    pub revision: i64,
+    pub idempotency_key: String,
+    pub confirmations: Vec<BatchConfirmation>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Pending {
+    request: DraftCommit,
+    fingerprint: String,
+}
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CommittedReceipt {
+    pub receipt: ReceivingCreateResult,
+    pub products: ProductBatchResult,
+}
+#[derive(Debug, Serialize, Type)]
+pub struct ReceivingDraft {
+    pub draft_id: String,
+    pub revision: i64,
+    pub state: String,
+    pub updated_at: String,
+    pub input: DraftInput,
+    pub pending: Option<DraftCommit>,
+    pub result: Option<CommittedReceipt>,
+}
+#[derive(Debug, Serialize, Type)]
+pub struct DraftSummary {
+    pub draft_id: String,
+    pub revision: i64,
+    pub state: String,
+    pub updated_at: String,
+    pub receiving_date: String,
+    pub wholesaler_id: Option<i64>,
+    pub names: Vec<String>,
+    pub count: usize,
+}
+fn error(msg: &str) -> BizError {
+    BizError::ValidationFailed(msg.into())
+}
+fn conflict() -> BizError {
+    BizError::IdempotencyConflict("入庫の状態が変わりました。保存結果を確認してください".into())
+}
+fn changed(ok: bool) -> Result<(), BizError> {
+    if ok {
+        Ok(())
+    } else {
+        Err(conflict())
+    }
+}
+fn encode<T: Serialize>(input: &T) -> Result<String, BizError> {
+    serde_json::to_string(input).map_err(|_| error("入庫の入力を保存できません"))
+}
+fn decode<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, BizError> {
+    serde_json::from_str(json)
+        .map_err(|_| DbError::QueryFailed("入庫の保存形式を読み取れません".into()).into())
+}
+fn begin(conn: &mut DbConnection) -> Result<Transaction<'_>, BizError> {
+    Ok(conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(DbError::from)?)
+}
+fn load(conn: &DbConnection, id: &str) -> Result<repo::Saved, BizError> {
+    let row = repo::load(conn, id)?
+        .ok_or_else(|| BizError::NotFound("入庫の下書きが見つかりません".into()))?;
+    if row.format != 1 {
+        return Err(error("この下書きの形式に対応したアプリで開いてください"));
+    }
+    Ok(row)
+}
+pub(crate) fn get_receiving_draft(
+    conn: &DbConnection,
+    id: &str,
+) -> Result<ReceivingDraft, BizError> {
+    let row = load(conn, id)?;
+    let result = row.result.as_deref().map(decode).transpose()?;
+    let pending = if row.state == "pending" {
+        Some(decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.request)
+    } else {
+        None
+    };
+    Ok(ReceivingDraft {
+        draft_id: id.into(),
+        state: row.state,
+        revision: row.revision,
+        updated_at: row.updated_at,
+        input: decode(&row.payload)?,
+        pending,
+        result,
+    })
+}
+
+pub(crate) fn list_receiving_drafts(
+    conn: &DbConnection,
+    view: &str,
+    page: u32,
+) -> Result<Vec<DraftSummary>, BizError> {
+    let states = match view {
+        "active" => ["editing", "pending"],
+        "deleted" => ["deleted", "deleted"],
+        "committed" => ["committed", "committed"],
+        _ => return Err(error("下書き一覧の種類が違います")),
+    };
+    let limit = i64::from(crate::constants::PAGINATION_MAX_PER_PAGE);
+    let offset = i64::from(
+        page.checked_sub(1)
+            .ok_or_else(|| error("ページ番号を確認してください"))?,
+    ) * limit;
+    repo::list_ids(conn, states, offset, limit)?
+        .into_iter()
+        .map(|id| {
+            let d = get_receiving_draft(conn, &id)?;
+            let names = d
+                .input
+                .rows
+                .iter()
+                .take(3)
+                .map(|l| format!("{} {}", l.product_name, l.quantity))
+                .collect();
+            Ok(DraftSummary {
+                draft_id: id,
+                revision: d.revision,
+                state: d.state,
+                updated_at: d.updated_at,
+                receiving_date: d.input.receiving_date,
+                wholesaler_id: d.input.wholesaler_id,
+                names,
+                count: d.input.rows.len(),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn save_receiving_draft(
+    conn: &mut DbConnection,
+    req: DraftSave,
+) -> Result<i64, BizError> {
+    let mut ids = BTreeSet::new();
+    if req.draft_id.trim().is_empty()
+        || req.draft_id.len() > 128
+        || req.input.rows.iter().any(|l| {
+            l.row_id.trim().is_empty()
+                || l.row_id.len() > 128
+                || !ids.insert(&l.row_id)
+                || l.product_code.is_some() == l.new_product.is_some()
+        })
+    {
+        return Err(error("下書きの行を確認してください"));
+    }
+    let payload = encode(&req.input)?;
+    if payload.len() > 4 * 1024 * 1024 {
+        return Err(error("下書きが大きすぎます。明細を分けてください"));
+    }
+    let tx = begin(conn)?;
+    if !repo::save(&tx, &req.draft_id, req.revision, &payload)? {
+        let row = load(&tx, &req.draft_id)?;
+        if row.state != "editing"
+            || row.revision.checked_sub(1) != Some(req.revision)
+            || row.payload != payload
+        {
+            return Err(conflict());
+        }
+    }
+    tx.commit().map_err(DbError::from)?;
+    Ok(req.revision + 1)
+}
+
+pub(crate) fn set_receiving_draft_deleted(
+    conn: &mut DbConnection,
+    id: &str,
+    revision: i64,
+    deleted: bool,
+) -> Result<i64, BizError> {
+    let (from, to, kind, label) = if deleted {
+        (
+            "editing",
+            "deleted",
+            "receiving_draft_delete",
+            "入庫下書きを削除しました",
+        )
+    } else {
+        (
+            "deleted",
+            "editing",
+            "receiving_draft_restore",
+            "入庫下書きを復帰しました",
+        )
+    };
+    let tx = begin(conn)?;
+    changed(repo::transition(&tx, id, revision, from, to, None)?)?;
+    system_repo::insert_operation_log(
+        &tx,
+        &system_repo::NewOperationLog {
+            operation_type: kind.into(),
+            summary: label.into(),
+            detail_json: Some(serde_json::json!({"draft_id":id}).to_string()),
+        },
+    )?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(revision + 1)
+}
+
+fn integer(text: &str) -> Option<i64> {
+    let s = text.trim();
+    s.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| s.parse().ok())
+        .flatten()
+}
+fn hundredths(text: &str) -> Option<i64> {
+    product_service::parse_hundredths(text.trim()).flatten()
+}
+
+fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>, BizError> {
+    validate_business_date(&input.receiving_date)?;
+    if let Some(slip) = &input.slip_date {
+        validate_business_date(slip)?;
+        if slip > &input.receiving_date {
+            return Err(error("伝票の日付は届いた日より後にできません"));
+        }
+    }
+    if input.rows.is_empty() {
+        return Err(error("入庫する明細を追加してください"));
+    }
+    let mut new = Vec::new();
+    let mut codes = BTreeSet::new();
+    for (i, row) in input.rows.iter().enumerate() {
+        let bad = |msg: &str| error(&format!("{}行目: {msg}", i + 1));
+        match (&row.product_code, &row.new_product) {
+            (Some(code), None) => {
+                if !codes.insert(code) {
+                    return Err(bad("同じ商品が複数の行にあります"));
+                }
+                let product = product_service::get_product(tx, code)?.product;
+                if product.is_discontinued
+                    || row.stock_unit != product.stock_unit
+                    || product.name != row.product_name
+                {
+                    return Err(bad("商品の内容が変わりました。選び直してください"));
+                }
+            }
+            (None, Some(p)) => {
+                if p.editing {
+                    return Err(bad("新商品の入力を終えて明細に追加してください"));
+                }
+                let jan = p.jan_code.trim();
+                new.push(BatchProduct {
+                    row_id: row.row_id.clone(),
+                    name: row.product_name.trim().into(),
+                    jan_code: (!jan.is_empty()).then(|| jan.into()),
+                    no_jan: p.no_jan,
+                    stock_unit: row.stock_unit,
+                    department_id: p.department_id.ok_or_else(|| bad("部門を選んでください"))?,
+                    selling_price: integer(&p.selling_price)
+                        .ok_or_else(|| bad("売価を確認してください"))?,
+                    cost_price_centi: hundredths(&p.normal_cost)
+                        .ok_or_else(|| bad("通常原価を確認してください"))?,
+                    initial_stock: None,
+                    maker_code: (!p.maker_code.trim().is_empty())
+                        .then(|| p.maker_code.trim().into()),
+                    supplier_id: p.supplier_id,
+                    tax_rate: p.tax_rate,
+                    pos_stock_sync: p.pos_stock_sync,
+                    plu_target: p.plu_target,
+                });
+            }
+            _ => return Err(bad("商品の指定に誤りがあります")),
+        }
+    }
+    Ok(new)
+}
+
+fn receipt(
+    input: &DraftInput,
+    products: &ProductBatchResult,
+    key: &str,
+) -> Result<ReceivingCreateRequest, BizError> {
+    let codes: BTreeMap<_, _> = products
+        .rows
+        .iter()
+        .map(|a| (&a.row_id, &a.product_code))
+        .collect();
+    let mut items = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (i, l) in input.rows.iter().enumerate() {
+        let code = l
+            .product_code
+            .as_ref()
+            .or_else(|| codes.get(&l.row_id).copied())
+            .ok_or_else(conflict)?;
+        if !seen.insert(code) {
+            return Err(error("同じ商品の行をまとめてください"));
+        }
+        let quantity = if l.stock_unit == ProductStockUnit::M {
+            hundredths(&l.quantity)
+        } else {
+            integer(&l.quantity)
+        };
+        items.push(ReceivingItemInput {
+            product_code: code.clone(),
+            quantity: quantity
+                .ok_or_else(|| error(&format!("{}行目の数量を確認してください", i + 1)))?,
+            cost_price_centi: hundredths(&l.cost_price)
+                .ok_or_else(|| error(&format!("{}行目の実原価を確認してください", i + 1)))?,
+        });
+    }
+    Ok(ReceivingCreateRequest {
+        idempotency_key: key.into(),
+        supplier_id: input.supplier_id,
+        receiving_date: input.receiving_date.clone(),
+        slip_date: input.slip_date.clone(),
+        wholesaler_id: input.wholesaler_id,
+        note: (!input.note.trim().is_empty()).then(|| input.note.trim().into()),
+        items,
+    })
+}
+
+// 確定待ちを先に残す。応答を失っても同じ版・同じ要求以外では確定できない。
+fn reserve(
+    conn: &mut DbConnection,
+    req: &DraftCommit,
+) -> Result<Option<CommittedReceipt>, BizError> {
+    let key = &req.idempotency_key;
+    if key.trim().is_empty() || key.trim() != key || key.len() > IDEMPOTENCY_KEY_MAX_LEN {
+        return Err(error("入庫の再送キーを確認してください"));
+    }
+    let tx = begin(conn)?;
+    let row = load(&tx, &req.draft_id)?;
+    let fingerprint = batch::fingerprint(&(req, &row.payload))?;
+    if matches!(row.state.as_str(), "pending" | "committed") {
+        let saved: Pending = decode(row.request.as_deref().ok_or_else(conflict)?)?;
+        if fingerprint != saved.fingerprint {
+            return Err(conflict());
+        }
+        if let Some(json) = row.result {
+            let mut result: CommittedReceipt = decode(&json)?;
+            result.receipt.created = false;
+            result.receipt.idempotent_replay = true;
+            result.receipt.cost_diffs.clear();
+            return Ok(Some(result));
+        }
+        return Ok(None);
+    }
+    if row.state != "editing"
+        || req.revision != row.revision
+        || repo::has_request(&tx, key)?
+        || receiving_repo::find_receiving_by_idempotency_key(&tx, key)?.is_some()
+    {
+        return Err(conflict());
+    }
+    let pending = encode(&Pending {
+        request: req.clone(),
+        fingerprint,
+    })?;
+    changed(repo::transition(
+        &tx,
+        &req.draft_id,
+        req.revision,
+        "editing",
+        "pending",
+        Some((key, &pending)),
+    )?)?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(None)
+}
+
+fn apply(conn: &mut DbConnection, req: &DraftCommit) -> Result<CommittedReceipt, BizError> {
+    let tx = begin(conn)?;
+    let row = load(&tx, &req.draft_id)?;
+    let fp = batch::fingerprint(&(req, &row.payload))?;
+    if row.state != "pending"
+        || decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.fingerprint != fp
+    {
+        return Err(conflict());
+    }
+    let input: DraftInput = decode(&row.payload)?;
+    let lines = prepare(&tx, &input)?;
+    let products = match batch::register_rows(&tx, &lines, &req.confirmations)? {
+        Ok(result) => result,
+        Err(violation) => {
+            tx.rollback().map_err(DbError::from)?;
+            return Err(violation.describe(conn)?);
+        }
+    };
+    let req_data = receipt(&input, &products, &req.idempotency_key)?;
+    receiving::validate_receipt(&tx, &req_data)?;
+    let receipt = receiving::write_receipt(
+        &tx,
+        &req_data,
+        req.idempotency_key.clone(),
+        format!("draft-v1:{fp}"),
+    )?;
+    if !receipt.created {
+        return Err(conflict());
+    }
+    let mut result = CommittedReceipt { receipt, products };
+    let id = result.receipt.record_id;
+    changed(repo::finish(
+        &tx,
+        &req.draft_id,
+        row.revision,
+        &req.idempotency_key,
+        id,
+        &encode(&result)?,
+    )?)?;
+    tx.commit().map_err(DbError::from)?;
+    result.receipt.cost_diffs = receiving::detect_cost_diffs(conn, &req_data, id);
+    Ok(result)
+}
+
+pub(crate) fn commit_receiving_draft(
+    conn: &mut DbConnection,
+    mut req: DraftCommit,
+) -> Result<CommittedReceipt, BizError> {
+    batch::normalize_confirmations(&mut req.confirmations);
+    if let Some(previous) = reserve(conn, &req)? {
+        return Ok(previous);
+    }
+    match apply(conn, &req) {
+        Ok(result) => Ok(result),
+        Err(e) => {
+            // 失敗が返っても、別の実行が確定済みなら入力中に戻してはならない。
+            let tx = begin(conn)?;
+            let row = load(&tx, &req.draft_id)?;
+            if row.state == "pending"
+                && row.revision == req.revision + 1
+                && decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.fingerprint
+                    == batch::fingerprint(&(&req, &row.payload))?
+            {
+                changed(repo::transition(
+                    &tx,
+                    &req.draft_id,
+                    row.revision,
+                    "pending",
+                    "editing",
+                    None,
+                )?)?;
+                tx.commit().map_err(DbError::from)?;
+            }
+            Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

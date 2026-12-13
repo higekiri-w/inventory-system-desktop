@@ -38,6 +38,8 @@ vi.mock("@/lib/bindings", () => ({
     getSettings: vi.fn(),
     getProduct: vi.fn(),
     createProduct: vi.fn(),
+    createProductBatch: vi.fn(),
+    lookupProductNumber: vi.fn(),
     updateProduct: vi.fn(),
     toggleDiscontinue: vi.fn(),
   },
@@ -1557,4 +1559,56 @@ describe("ProductFormPage の同じ元JAN の商品の確認（UI-01b-D26、D-18
     );
     expect(new Set(sentKeys).size).toBe(1);
   });
+});
+
+it("REQ-101 / UI-01b-D30: まとめて登録の新規行は番号を自動で複製しない", async () => {
+  const user = userEvent.setup();
+  mockListDepartments.mockResolvedValue({ status: "ok", data: [makeMockDepartment()] });
+  mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+  renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+  await user.type(screen.getByLabelText("1行目の元JAN"), "01234565");
+  await user.click(screen.getByRole("button", { name: "＋ 行を追加" }));
+  expect(screen.getByLabelText("2行目の商品名")).toHaveFocus();
+  expect(screen.getByLabelText("2行目の元JAN")).toHaveValue("");
+  expect(mockCreateProduct).not.toHaveBeenCalled();
+});
+
+it("REQ-101 / UI-01b-D30: 未確認のJANでは送信せず、棚の数量は明示した行だけ", async () => {
+  const user = userEvent.setup();
+  mockListDepartments.mockResolvedValue({ status: "ok", data: [makeMockDepartment()] });
+  mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+  vi.mocked(commands.createProductBatch).mockResolvedValue({
+    status: "ok",
+    data: {
+      rows: [
+        { row_id: "1", product_code: "P1", instore_code: "2401000010019" },
+        { row_id: "2", product_code: "P2", instore_code: "2401000010026" },
+      ],
+      warnings: [],
+      reassigned: [],
+    },
+  });
+  renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+  await user.selectOptions(screen.getByLabelText("1行目の部門"), "1");
+  await user.click(screen.getByRole("button", { name: "内容を確認" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("番号なし");
+  expect(commands.createProductBatch).not.toHaveBeenCalled();
+  for (const i of [1, 2]) {
+    if (i === 2) await user.click(screen.getByRole("button", { name: "＋ 行を追加" }));
+    await user.type(screen.getByLabelText(`${String(i)}行目の商品名`), "見本" + String(i));
+    await user.type(screen.getByLabelText(`${String(i)}行目の売価（税込）`), "150");
+    await user.type(screen.getByLabelText(`${String(i)}行目の原価（税抜）`), "83.33");
+    await user.click(screen.getAllByLabelText("番号なし")[i - 1]);
+  }
+  await user.click(screen.getAllByLabelText("棚にある分を入力")[0]);
+  await user.type(screen.getByLabelText("1行目の初期在庫"), "4");
+  await user.click(screen.getByRole("button", { name: "内容を確認" }));
+  await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+  expect(await screen.findByText("2件を登録しました")).toBeInTheDocument();
+  expect(vi.mocked(commands.createProductBatch).mock.calls[0][0].rows).toMatchObject([
+    { initial_stock: 4, cost_price_centi: 8333, no_jan: true },
+    { initial_stock: null, cost_price_centi: 8333, no_jan: true },
+  ]);
 });

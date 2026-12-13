@@ -72,7 +72,12 @@ BizError → CmdError の変換ルール:
 - BizError::StocktakeGuard { message, recovery } → CmdError { kind: CmdErrorKind::StocktakeGuard, message, stocktake_recovery: Some(recovery) }（冒頭の D-118 の節、b1）
 - POS連携追加分（ImportError / SettlementConflict / IdempotencyConflict / ExportError）は 41-cmd-pos.md 17.4 を参照
 
-#### 商品の表（CMD-01、REQ-101・103、D-190、実装待ち）
+#### 商品の表（CMD-01、REQ-101・103、D-190）
+
+```rust
+fn lookup_product_number(state: State<AppState>, number: String) -> Result<Vec<ProductWithRelations>, CmdError>
+fn create_product_batch(state: State<AppState>, req: ProductBatchRequest) -> Result<ProductBatchResult, CmdError>
+```
 
 - `lookup_product_number(number)` は文字列を受け、[20](20-io-product-repo.md) の完全一致を返す。商品コード・元JAN・店内コードと一致種別を保ち、廃番を示す。UI は入庫候補と登録確認を分ける。検索失敗は空配列に置き換えない。
 - `create_product_batch(req)` は `idempotency_key` と順序付き `rows`、別品と確認した群 `confirmations` を受ける。行は `row_id`（表内で一意の文字列）、単品の新規商品項目、任意の `initial_stock`。単品の再送キー・再登録指定・候補キーは行に持たない。確認は元JANごとの既存商品キーと今回の行IDの集合。未確認のJANを番号なしの null に置き換えない。番号は文字列、数量・価格は単品と同じ整数。検証は BIZ に委ねる。

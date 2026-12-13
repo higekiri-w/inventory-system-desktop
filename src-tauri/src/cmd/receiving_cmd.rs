@@ -2,12 +2,95 @@
 //!
 //! 44-cmd-inventory.md §23.1〜§23.2 に基づく実装。
 
+use crate::biz::inventory_service::drafts;
 use crate::biz::{
     inventory_service, ListQuery, PaginatedResult, ReceivingRecordDetail,
     ReceivingRecordWithSupplier,
 };
 use crate::cmd::{AppState, CmdError};
 use tauri::State;
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_receiving_drafts(
+    state: State<AppState>,
+    view: String,
+    page: u32,
+) -> Result<Vec<drafts::DraftSummary>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    drafts::list_receiving_drafts(&conn, &view, page).map_err(CmdError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_receiving_draft(
+    state: State<AppState>,
+    id: String,
+) -> Result<drafts::ReceivingDraft, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    drafts::get_receiving_draft(&conn, &id).map_err(CmdError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn save_receiving_draft(
+    state: State<AppState>,
+    req: drafts::DraftSave,
+) -> Result<i64, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    drafts::save_receiving_draft(&mut conn, req).map_err(CmdError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn set_receiving_draft_deleted(
+    state: State<AppState>,
+    id: String,
+    revision: i64,
+    deleted: bool,
+) -> Result<i64, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    drafts::set_receiving_draft_deleted(&mut conn, &id, revision, deleted).map_err(CmdError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commit_receiving_draft(
+    state: State<AppState>,
+    req: drafts::DraftCommit,
+) -> Result<drafts::CommittedReceipt, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    drafts::commit_receiving_draft(&mut conn, req).map_err(CmdError::from)
+}
+
+#[test]
+fn batch_req201_draft_commands_are_async() {
+    crate::cmd::assert_commands_run_off_main_thread(
+        include_str!("receiving_cmd.rs"),
+        &[
+            "list_receiving_drafts",
+            "get_receiving_draft",
+            "save_receiving_draft",
+            "set_receiving_draft_deleted",
+            "commit_receiving_draft",
+        ],
+    );
+}
 
 /// 入庫記録を作成する
 ///

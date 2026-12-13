@@ -27,6 +27,8 @@ use crate::db::stocktake_repo::NewStocktakeItem;
 
 pub use crate::db::product_repo::PriceHistoryEntry;
 
+pub(crate) mod batch;
+
 // ---------------------------------------------------------------------------
 // 型定義
 // ---------------------------------------------------------------------------
@@ -325,18 +327,48 @@ pub fn create_product(
     // 番号の占有の関門（30 §4.3）: 書く前の状態を読み、商品を書いた後の状態と比べる
     let numbers_before = instore_code::read_number_uses(&tx)?;
 
+    let result = insert_valid_product(&tx, &req, &numbers_before)?;
+    let numbers_after = instore_code::read_number_uses(&tx)?;
+    if let Some(violation) = instore_code::new_violations(&numbers_before, &numbers_after).first() {
+        tx.rollback().map_err(DbError::from)?;
+        return Err(create_number_error(
+            conn,
+            violation,
+            &result.product_code,
+            req.jan_code.as_deref(),
+        )?);
+    }
+    // 8. 再送の鍵・fingerprint・結果を同じ TX で保存して COMMIT
+    let result_json = serde_json::to_string(&result).map_err(|error| {
+        BizError::DatabaseError(DbError::QueryFailed(format!(
+            "登録の結果を保存できません: {error}"
+        )))
+    })?;
+    instore_code_repo::insert_create_request(&tx, &idempotency_key, &fingerprint, &result_json)?;
+    tx.commit()
+        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+
+    Ok(result)
+}
+
+/// 入力検査と確定・再送はトランザクションの所有者が行う（BIZ-01-D12）。
+fn insert_valid_product(
+    tx: &rusqlite::Transaction<'_>,
+    req: &ProductCreateRequest,
+    occupied: &NumberUses,
+) -> Result<ProductCreateResult, BizError> {
     // 3. 不変キーと店内コードの決定（30 §4.2 手順 3、§4.3）
     let jan = req.jan_code.as_deref();
     let mut warnings = Vec::new();
     let mut reassigned_product_codes = Vec::new();
     let (product_code, new_instore_code) = if let Some(target) = &req.reregister {
-        check_reregister_target(&tx, target)?;
+        check_reregister_target(tx, target)?;
         (
             target.product_code.clone(),
             Some(target.instore_code.clone()),
         )
     } else if let Some(jan) = jan {
-        let candidates = product_repo::find_by_jan_code(&tx, jan)?;
+        let candidates = product_repo::find_by_jan_code(tx, jan)?;
         let current: std::collections::BTreeSet<&str> = candidates
             .iter()
             .map(|candidate| candidate.product_code.as_str())
@@ -372,25 +404,25 @@ pub fn create_product(
             (jan.to_string(), None)
         } else {
             // 共有群の新規行は、既存品の予約を再利用した分も含めて最小の仲間に加える（30 §4.3）。
-            instore_code::ensure_issue_open(&tx)?;
-            let mut group_no = instore_code_repo::min_group_of_jan(&tx, jan)?;
+            instore_code::ensure_issue_open(tx)?;
+            let mut group_no = instore_code_repo::min_group_of_jan(tx, jan)?;
             for candidate in candidates
                 .iter()
                 .filter(|candidate| candidate.instore_code.is_none())
             {
                 let reservation = instore_code::issue(
-                    &tx,
+                    tx,
                     candidate.department_id,
                     group_no,
                     Some(&candidate.product_code),
                     None,
-                    &numbers_before,
+                    occupied,
                 )?;
                 let group = reservation.group_no;
                 group_no = Some(group_no.map_or(group, |current| current.min(group)));
                 // 販売番号が変わるので未反映にする。既存のキー・元JAN・FK・連動の設定は変えない
                 product_repo::update_product(
-                    &tx,
+                    tx,
                     &candidate.product_code,
                     &ProductUpdates {
                         instore_code: Some(reservation.instore_code.clone()),
@@ -404,21 +436,14 @@ pub fn create_product(
                 ));
                 reassigned_product_codes.push(candidate.product_code.clone());
             }
-            let reservation = instore_code::issue(
-                &tx,
-                req.department_id,
-                group_no,
-                None,
-                None,
-                &numbers_before,
-            )?;
+            let reservation =
+                instore_code::issue(tx, req.department_id, group_no, None, None, occupied)?;
             (reservation.product_code, Some(reservation.instore_code))
         }
     } else {
         // 元JAN の無い品は 1 品 1 群。店内コードを不変キーにする
-        instore_code::ensure_issue_open(&tx)?;
-        let reservation =
-            instore_code::issue(&tx, req.department_id, None, None, None, &numbers_before)?;
+        instore_code::ensure_issue_open(tx)?;
+        let reservation = instore_code::issue(tx, req.department_id, None, None, None, occupied)?;
         (reservation.product_code, Some(reservation.instore_code))
     };
 
@@ -443,7 +468,7 @@ pub fn create_product(
         pos_stock_sync: req.pos_stock_sync,
     };
 
-    match product_repo::insert_product(&tx, &new_product) {
+    match product_repo::insert_product(tx, &new_product) {
         Ok(()) => {}
         // 単独品のキーは入力した元JAN。ほかの品の商品コードと同じ番号なら、欄と相手を名指して止める
         Err(DbError::DuplicateKey(_)) if jan == Some(product_code.as_str()) => {
@@ -451,7 +476,7 @@ pub fn create_product(
                 "jan_code",
                 "元JAN",
                 &product_code,
-                &instore_code::describe_use(&tx, &NumberUse::Key(product_code.clone()))?,
+                &instore_code::describe_use(tx, &NumberUse::Key(product_code.clone()))?,
             ));
         }
         Err(DbError::DuplicateKey(_)) => {
@@ -459,14 +484,6 @@ pub fn create_product(
         }
         Err(e) => return Err(BizError::DatabaseError(e)),
     }
-    // 番号を変える書込みはここまで。新しい一致があれば、何も残さずに欄と相手を名指して止める
-    let numbers_after = instore_code::read_number_uses(&tx)?;
-    if let Some(violation) = instore_code::new_violations(&numbers_before, &numbers_after).first() {
-        tx.rollback()
-            .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-        return Err(create_number_error(conn, violation, &product_code, jan)?);
-    }
-
     #[cfg(test)]
     if failpoint::CREATE_PRODUCT_AFTER_INSERT.with(|f| f.get()) {
         return Err(BizError::DatabaseError(DbError::QueryFailed(
@@ -487,10 +504,10 @@ pub fn create_product(
             business_date: chrono::Local::now().format("%Y-%m-%d").to_string(),
             settlement_no: None,
         };
-        inventory_repo::insert_movement(&tx, &movement)?;
+        inventory_repo::insert_movement(tx, &movement)?;
     }
     // 写しは初期在庫の movement から求め直す（初期在庫 0 は movement を作らず、求めた値 0 が INSERT の値と同じ。30）
-    recompute_stock(&tx, &product_code)?;
+    recompute_stock(tx, &product_code)?;
 
     #[cfg(test)]
     if failpoint::CREATE_PRODUCT_AFTER_MOVEMENT.with(|f| f.get()) {
@@ -500,14 +517,14 @@ pub fn create_product(
     }
 
     // 6. 棚卸し中チェック＋自動追加
-    if let Some(stocktake) = stocktake_repo::find_active_stocktake(&tx)? {
+    if let Some(stocktake) = stocktake_repo::find_active_stocktake(tx)? {
         let item = NewStocktakeItem {
             stocktake_id: stocktake.id,
             product_code: product_code.clone(),
             system_stock: req.initial_stock,
             actual_count: None,
         };
-        stocktake_repo::insert_stocktake_item(&tx, &item)?;
+        stocktake_repo::insert_stocktake_item(tx, &item)?;
     }
 
     // 7. 操作ログ
@@ -516,25 +533,14 @@ pub fn create_product(
         summary: format!("商品を登録しました: {} ({})", req.name, product_code),
         detail_json: None,
     };
-    system_repo::insert_operation_log(&tx, &log)?;
+    system_repo::insert_operation_log(tx, &log)?;
 
-    // 8. 再送の鍵・fingerprint・結果を同じ TX で保存して COMMIT
-    let result = ProductCreateResult {
+    Ok(ProductCreateResult {
         product_code,
         instore_code: new_instore_code,
         reassigned_product_codes,
         warnings,
-    };
-    let result_json = serde_json::to_string(&result).map_err(|error| {
-        BizError::DatabaseError(DbError::QueryFailed(format!(
-            "登録の結果を保存できません: {error}"
-        )))
-    })?;
-    instore_code_repo::insert_create_request(&tx, &idempotency_key, &fingerprint, &result_json)?;
-    tx.commit()
-        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-
-    Ok(result)
+    })
 }
 
 /// 商品を更新し、その商品の JAN（更新の前と後）の群がレジへ出す行が変わっていれば、今の代表を未反映にする。
@@ -1317,7 +1323,7 @@ fn overwrite_changes_unit_only(updates: &ProductUpdates, existing: &product_repo
 /// m の数 → cm（SPEC-UNIT-D3）と、原価の円 → 1/100 円（SPEC-UNIT-D5）が使う。
 ///
 /// 規則に合わなければ `None`、i64 に収まらなければ `Some(None)`。
-fn parse_hundredths(value: &str) -> Option<Option<i64>> {
+pub(crate) fn parse_hundredths(value: &str) -> Option<Option<i64>> {
     let (whole, fraction) = match value.split_once('.') {
         Some((whole, fraction)) if (1..=2).contains(&fraction.len()) => (whole, fraction),
         Some(_) => return None,
@@ -3298,6 +3304,31 @@ pub(crate) mod tests {
             idempotency_key: uuid::Uuid::new_v4().to_string(),
             confirmed_candidate_keys: None,
             reregister: None,
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn batch_req101_second_row_failure_leaves_no_stock_or_reservation() {
+        let (_dir, mut conn) = setup_test_db();
+        conn.execute_batch("CREATE TRIGGER fail_blue BEFORE INSERT ON products WHEN NEW.name = '青' BEGIN SELECT RAISE(ABORT, 'blocked'); END;").unwrap();
+        let req = batch::tests::example(None);
+        let result = batch::create_product_batch(&mut conn, req);
+        assert!(result.is_err());
+        for table in [
+            "products",
+            "inventory_movements",
+            "instore_code_reservations",
+            "product_create_requests",
+            "operation_logs",
+        ] {
+            assert_eq!(
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0,
+                "{table}"
+            );
         }
     }
 

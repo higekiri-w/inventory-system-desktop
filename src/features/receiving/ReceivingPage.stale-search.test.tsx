@@ -10,6 +10,7 @@ import {
 } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
 import type { ProductWithRelations } from "@/lib/bindings";
+import { installDraftFixtures } from "./lib/draft-test-fixtures";
 import { ReceivingPage } from "./ReceivingPage";
 
 // 関門 13 の lane（UI-02-D19）: 保存の開始・リセット・「続けて」の前に始めた直接検索の応答は捨て、
@@ -40,6 +41,13 @@ vi.mock("@/lib/bindings", () => ({
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
     createReceiving: vi.fn(),
+    listDepartments: vi.fn(),
+    listReceivingDrafts: vi.fn(),
+    lookupProductNumber: vi.fn(),
+    saveReceivingDraft: vi.fn(),
+    commitReceivingDraft: vi.fn(),
+    setReceivingDraftDeleted: vi.fn(),
+    getReceivingDraft: vi.fn(),
     getProduct: vi.fn(),
     reviseProductPrice: vi.fn(),
   },
@@ -155,6 +163,7 @@ function saveButton() {
 }
 
 beforeEach(() => {
+  installDraftFixtures();
   vi.stubGlobal("scrollTo", vi.fn());
   heldSearches.clear();
   mockSearchProducts.mockReset();

@@ -29,6 +29,7 @@ pub(crate) use schema_v10::VB_VERSION;
 // 外から使うのは debug build だけの test module（lib.rs の bindings_generation_tests）
 #[cfg(all(test, debug_assertions))]
 pub(crate) use schema_v10::insert_pre_vb_product;
+pub(crate) mod receiving_draft_repo;
 mod schema_v11;
 mod schema_v12;
 mod schema_v13;
@@ -41,6 +42,7 @@ mod schema_v19;
 mod schema_v2;
 mod schema_v20;
 pub(crate) mod schema_v21;
+mod schema_v22;
 mod schema_v3;
 mod schema_v4;
 mod schema_v5;

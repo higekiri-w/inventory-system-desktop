@@ -27,16 +27,22 @@ export function UnsavedChangesDialog({ warning }: { warning: UnsavedChangesWarni
           <AlertDialogMedia>
             <TriangleAlert aria-hidden="true" />
           </AlertDialogMedia>
-          <AlertDialogTitle>編集内容が保存されていません</AlertDialogTitle>
+          <AlertDialogTitle>
+            {warning.waiting ? "保存処理の途中です" : "編集内容が保存されていません"}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            このまま移動すると、入力した内容は破棄されます。
+            {warning.description ?? "このまま移動すると、入力した内容は破棄されます。"}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={warning.continueEditing}>編集を続ける</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={warning.discardAndProceed}>
-            破棄して移動
-          </AlertDialogAction>
+          <AlertDialogCancel onClick={warning.continueEditing}>
+            {warning.waiting ? "待つ" : "編集を続ける"}
+          </AlertDialogCancel>
+          {!warning.waiting && (
+            <AlertDialogAction variant="destructive" onClick={warning.discardAndProceed}>
+              破棄して移動
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

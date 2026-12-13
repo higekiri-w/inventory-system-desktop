@@ -139,6 +139,8 @@ UI-11c は JST 暦日の inclusive/exclusive 境界と逆転範囲エラーを�
 
 #### 74.5.2 Frontend ラベル registry（既存コード実測ベース）
 
+D-190。入出庫に `receiving_draft_delete`（入庫下書きの削除）、`receiving_draft_restore`（入庫下書きの復帰）を表示する。対象IDは記録し、入力本文は残さない。
+
 `src/features/operation-logs/operation-type-labels.ts`（新規）に、現行コードベースで実際に使われている operation_type 値（`rg 'operation_type: "[a-z_]+"' src-tauri/src` で実測、`test_op` を除く29種）を初期 entries とする。
 
 | カテゴリ | operation_type | 日本語ラベル |
