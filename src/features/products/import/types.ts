@@ -1,11 +1,16 @@
 import type { ImportPreview, ImportRow, ProductImportResult } from "@/lib/bindings";
 import type { InvokeError } from "@/lib/invoke";
 
-/** 番号入りCSV の写しの読取り専用 preview（60 §60.3）。`rowCount` は準備の直後だけ（読み戻して照合した行数） */
-export interface PreparedCsvView {
-  fileName: string;
-  rowCount: number | null;
-}
+/** UI-01c-D20: 一覧の写しには準備時の照合情報がない。 */
+export type PreparedCsvView =
+  | { origin: "list"; fileName: string }
+  | {
+      origin: "current";
+      fileName: string;
+      rowCount: number;
+      sha256: string;
+      externalNumbers: string;
+    };
 
 export type ProductImportState =
   | { status: "idle" }
@@ -15,7 +20,6 @@ export type ProductImportState =
       filename: string;
       preview: ImportPreview;
       overwriteCodes: string[];
-      /** あれば番号入りCSV の写しの読取り専用 preview（確定はしない） */
       prepared?: PreparedCsvView;
     }
   | {
@@ -23,6 +27,7 @@ export type ProductImportState =
       filename: string;
       preview: ImportPreview;
       overwriteCodes: string[];
+      prepared?: PreparedCsvView;
       targetRows: ImportRow[];
     }
   | { status: "result"; result: ProductImportResult }

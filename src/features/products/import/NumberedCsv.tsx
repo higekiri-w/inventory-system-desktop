@@ -21,13 +21,14 @@ import type { PreparedInstoreCsvEntry } from "@/lib/bindings";
 const MAX_LISTED_LINES = 20;
 
 /** 貼り付けた外部番号の件数（空の行は数えない。確かめは BIZ が行う） */
-function countNumbers(text: string): number {
+export function countNumbers(text: string): number {
   return text.split("\n").filter((line) => line.trim() !== "").length;
 }
 
 export interface NumberedCsvPrepareProps {
   /** 店内コードが要る行（元の CSV の行番号）。空なら、番号を変えずに照合と写しの保存だけを行う */
   needsNumberLines: number[];
+  hasOverwrite: boolean;
   isPreparing: boolean;
   error: string | null;
   onPrepare?: () => void;
@@ -41,6 +42,7 @@ export interface NumberedCsvPrepareProps {
 /** 元CSVの対象外番号は準備せずに取り込むときも照合する（UI-01c-D8）。 */
 export function NumberedCsvPrepare({
   needsNumberLines,
+  hasOverwrite,
   isPreparing,
   error,
   onPrepare,
@@ -136,6 +138,7 @@ export function NumberedCsvPrepare({
             <AlertDescription className="break-all whitespace-pre-wrap">{error}</AlertDescription>
           </Alert>
         ) : null}
+        {onPrepare && hasOverwrite ? <p>準備後に、上書きする商品を選び直してください。</p> : null}
         {onPrepare ? (
           <Button
             type="button"

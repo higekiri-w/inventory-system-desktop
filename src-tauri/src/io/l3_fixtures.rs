@@ -1503,7 +1503,7 @@ mod instore_code {
                 prepare_instore_code_csv(&mut conn, data.path(), &read(out, name), &external)
                     .unwrap();
             assert_eq!(prepared.row_count, 4, "{name}");
-            let copy = read_prepared_instore_csv(data.path(), &prepared.file_name).unwrap();
+            let copy = read_prepared_instore_csv(data.path(), &prepared.file_name, None).unwrap();
             let preview = preview_import(&conn, &copy).unwrap();
             assert!(preview.needs_number_lines.is_empty() && !preview.has_number_conflict);
             let rows: Vec<(String, Option<String>)> = preview
@@ -1569,7 +1569,7 @@ mod instore_code {
         let prepared =
             prepare_instore_code_csv(&mut conn, data.path(), &read(out, "products-ab.csv"), "")
                 .unwrap();
-        let copy = read_prepared_instore_csv(data.path(), &prepared.file_name).unwrap();
+        let copy = read_prepared_instore_csv(data.path(), &prepared.file_name, None).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.needs_number_lines.is_empty() && !preview.has_number_conflict);
         assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);

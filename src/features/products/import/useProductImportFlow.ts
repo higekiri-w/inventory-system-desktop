@@ -17,6 +17,37 @@ import { queryKeys } from "@/lib/query-keys";
 import { PRODUCT_IMPORT_INITIAL_STATE, productImportReducer } from "./reducer";
 import type { PreparedCsvView, ProductImportState } from "./types";
 
+function previewCopy(file: PreparedCsvView) {
+  // 一覧だけがハッシュなしで読める。準備結果の欠落を一覧の読取りに変えない。
+  if (
+    file.origin === "current" &&
+    (typeof file.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(file.sha256) ||
+      !Number.isSafeInteger(file.rowCount) ||
+      file.rowCount < 0 ||
+      typeof file.externalNumbers !== "string" ||
+      !file.fileName)
+  ) {
+    throw new InvokeError(
+      {
+        kind: CMD_ERROR_KIND.VALIDATION,
+        field: "expected_sha256",
+        message: "照合に必要な情報がありません。元のCSVを選び直して、もう一度準備してください。",
+        error_id: null,
+        stocktake_recovery: null,
+      },
+      { source: "commands", cmd: "preview_prepared_instore_csv" },
+    );
+  }
+  return unwrapResult(
+    commands.previewPreparedInstoreCsv(
+      file.fileName,
+      file.origin === "current" ? file.sha256 : null,
+    ),
+    { source: "commands", cmd: "preview_prepared_instore_csv" },
+  );
+}
+
 function ensureInvokeError(error: unknown, cmd: string): InvokeError {
   if (isInvokeError(error)) return error;
   return new InvokeError(toCmdError(error), { source: "commands", cmd });
@@ -93,9 +124,9 @@ export interface UseProductImportFlowResult {
   listError: string | null;
   reloadList: () => void;
   isLoadingList: boolean;
-  savedPreviewFailure: { file: PreparedCsvView; reason: string } | null;
+  savedPreviewFailure: { file: PreparedCsvView; reason: string; canRetry: boolean } | null;
   retrySavedPreview: () => void;
-  /** 選んだ CSV と対象外行の外部番号から番号入りCSV を準備し、写しの読取り専用 preview を開く */
+  /** 選んだ CSV と対象外行の外部番号から番号入りCSV を準備し、写しから確定できる preview を開く */
   prepareNumberedCsv: () => void;
   canPrepare: boolean;
   externalNumbers: string;
@@ -141,16 +172,24 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   });
 
   const openPreparedMutation = useMutation({
-    mutationFn: (file: PreparedCsvView) =>
-      unwrapResult(commands.previewPreparedInstoreCsv(file.fileName), {
-        source: "commands",
-        cmd: "preview_prepared_instore_csv",
-      }),
+    mutationFn: previewCopy,
+    gcTime: 0,
     retry: 0,
-    onSuccess: (preview, file) => {
-      dispatch({ type: "preview_succeeded", preview, prepared: file });
-    },
   });
+  const copyError = openPreparedMutation.isError ? toCmdError(openPreparedMutation.error) : null;
+  const canRetryCopy = !(
+    copyError?.kind === CMD_ERROR_KIND.VALIDATION && copyError.field === "expected_sha256"
+  );
+
+  function openCopy(file: PreparedCsvView) {
+    // 選び直しやリセットで古い読取りの成功を採用しない。
+    latestRead.current = null;
+    openPreparedMutation.mutate(file, {
+      onSuccess: (preview) => {
+        dispatch({ type: "preview_succeeded", preview, prepared: file });
+      },
+    });
+  }
 
   const prepareMutation = useMutation({
     gcTime: 0,
@@ -165,7 +204,13 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       setSource(null);
       setPrepareError(null);
       dispatch({ type: "select_file", filename: prepared.file_name });
-      openPreparedMutation.mutate({ fileName: prepared.file_name, rowCount: prepared.row_count });
+      openCopy({
+        origin: "current",
+        fileName: prepared.file_name,
+        rowCount: prepared.row_count,
+        sha256: prepared.copy_sha256,
+        externalNumbers: input.externalNumbers,
+      });
     },
     onError: (error: unknown, { input }) => {
       const { kind, field } = toCmdError(error);
@@ -252,15 +297,20 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     return buildProductImportTargetRows(state.preview, state.overwriteCodes);
   }, [state]);
 
+  const current =
+    state.status === "preview" && state.prepared?.origin === "current" ? state.prepared : null;
   const original = state.status === "preview" && !state.prepared ? state : null;
   const previousInput = original && source && input?.digest !== source.digest ? input : null;
   const editable = original && source && input && !previousInput && !prepareMutation.isPending;
   const mayPrepare = original !== null && canPrepare(original.preview);
+  const commitInput = current ?? (editable ? input : null);
   const blockedReason = previousInput
     ? "対象外行の外部番号を引き継ぐか選んでください。"
     : original && input?.conflict != null
       ? "番号が重なっていたため、取り込めません。入力を直して「番号入りCSVを準備」でもう一度準備してください。"
-      : original && importBlockedReason(original.preview);
+      : state.status === "preview" && state.prepared?.origin !== "list"
+        ? importBlockedReason(state.preview)
+        : null;
 
   // 読込みや確認の間に表示が変わった場合と、書込みを開始済みの場合は、古い操作を受けない。
   const active = useRef<{ state: ProductImportState; input: CsvInput | null } | null>(null);
@@ -322,14 +372,22 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   }
 
   function confirmImport() {
-    if (!isCurrent() || !editable || blockedReason !== null || targetRows.length === 0) return;
+    if (
+      !isCurrent() ||
+      state.status !== "preview" ||
+      !commitInput ||
+      blockedReason !== null ||
+      targetRows.length === 0
+    ) {
+      return;
+    }
     active.current = null;
     latestRead.current = null;
     dispatch({ type: "commit_requested", targetRows });
     commitMutation.mutate({
       targetRows,
-      overwriteCodes: original.overwriteCodes,
-      externalNumbers: input.externalNumbers,
+      overwriteCodes: state.overwriteCodes,
+      externalNumbers: commitInput.externalNumbers,
     });
   }
 
@@ -348,7 +406,9 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     startRead,
     selectFile,
     toggleOverwrite: (productCode, checked) => {
-      if (isCurrent() && original) dispatch({ type: "toggle_overwrite", productCode, checked });
+      if (isCurrent() && (original || current)) {
+        dispatch({ type: "toggle_overwrite", productCode, checked });
+      }
     },
     confirmImport,
     dismissError: () => {
@@ -361,12 +421,20 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     isLoadingList: preparedCsvsQuery.isFetching,
     reloadList: () => void preparedCsvsQuery.refetch(),
     savedPreviewFailure: openPreparedMutation.isError
-      ? { file: openPreparedMutation.variables, reason: describeError(openPreparedMutation.error) }
+      ? {
+          file: openPreparedMutation.variables,
+          reason: describeError(openPreparedMutation.error),
+          canRetry: canRetryCopy,
+        }
       : null,
     retrySavedPreview: () => {
-      if (isCurrent() && openPreparedMutation.isError) {
-        latestRead.current = null;
-        openPreparedMutation.mutate(openPreparedMutation.variables);
+      if (
+        isCurrent() &&
+        state.status === "previewing" &&
+        openPreparedMutation.isError &&
+        canRetryCopy
+      ) {
+        openCopy(openPreparedMutation.variables);
       }
     },
     previousInput,
@@ -395,12 +463,17 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     prepareError: previousInput ? null : (prepareError ?? input?.conflict ?? null),
     openPreparedCsv: (fileName) => {
       if (!isCurrent() || state.status !== "idle") return;
-      latestRead.current = null;
       dispatch({ type: "select_file", filename: fileName });
-      openPreparedMutation.mutate({ fileName, rowCount: null });
+      openCopy({ origin: "list", fileName });
     },
     exportPreparedCsv: (fileName) => {
-      if (!exportMutation.isPending) exportMutation.mutate(fileName);
+      if (
+        isCurrent() &&
+        !exportMutation.isPending &&
+        (state.status === "idle" ||
+          (state.status === "preview" && state.prepared?.fileName === fileName))
+      )
+        exportMutation.mutate(fileName);
     },
   };
 }

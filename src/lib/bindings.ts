@@ -65,11 +65,11 @@ export const commands = {
 	 */
 	listPreparedInstoreCsvs: () => typedError<PreparedInstoreCsvEntry[], CmdError>(__TAURI_INVOKE("list_prepared_instore_csvs")),
 	/**
-	 *  一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
+	 *  準備直後または一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
 	 *
 	 *  40-cmd-product.md §5.4
 	 */
-	previewPreparedInstoreCsv: (fileName: string) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_prepared_instore_csv", { fileName })),
+	previewPreparedInstoreCsv: (fileName: string, expectedSha256: string | null) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_prepared_instore_csv", { fileName, expectedSha256 })),
 	/**
 	 *  一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
 	 *
@@ -1632,10 +1632,11 @@ export type PrepareOffsiteMediumRequest = {
 	selected_path: string,
 };
 
-// 準備の結果（保存した写しの名前と、読み戻して照合した行数。40 §5.4）
+// 準備の結果（保存した写しの名前と、読み戻して照合した行数・バイト列の SHA-256。40 §5.4）
 export type PreparedInstoreCsv = {
 	file_name: string,
 	row_count: number,
+	copy_sha256: string,
 };
 
 // 写しの一覧の 1 件（新しい順。60 §60.3）

@@ -308,7 +308,7 @@ pub fn list_prepared_instore_csvs(
     instore_csv::list_prepared_instore_csvs(&app_data_dir(&app)?).map_err(CmdError::from)
 }
 
-/// 一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
+/// 準備直後または一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
 ///
 /// 40-cmd-product.md §5.4
 #[tauri::command]
@@ -317,9 +317,14 @@ pub fn preview_prepared_instore_csv(
     state: State<AppState>,
     app: tauri::AppHandle,
     file_name: String,
+    expected_sha256: Option<String>,
 ) -> Result<product_service::ImportPreview, CmdError> {
-    let file_bytes = instore_csv::read_prepared_instore_csv(&app_data_dir(&app)?, &file_name)
-        .map_err(CmdError::from)?;
+    let file_bytes = instore_csv::read_prepared_instore_csv(
+        &app_data_dir(&app)?,
+        &file_name,
+        expected_sha256.as_deref(),
+    )
+    .map_err(CmdError::from)?;
     let conn = state
         .db
         .lock()

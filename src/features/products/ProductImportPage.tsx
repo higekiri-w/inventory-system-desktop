@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
 import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingProducts";
 import { describeError } from "@/lib/describe-error";
-import { NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
+import { countNumbers, NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
 import { ProductImportDropzone } from "./import/ProductImportDropzone";
 import { ProductImportPreview } from "./import/ProductImportPreview";
 import { useProductImportFlow } from "./import/useProductImportFlow";
@@ -92,9 +92,11 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           </AlertTitle>
           <AlertDescription>
             <p>{flow.savedPreviewFailure.reason}</p>
-            <Button type="button" disabled={flow.isOpeningCopy} onClick={flow.retrySavedPreview}>
-              写しの内容をもう一度確かめる
-            </Button>
+            {flow.savedPreviewFailure.canRetry ? (
+              <Button type="button" disabled={flow.isOpeningCopy} onClick={flow.retrySavedPreview}>
+                写しの内容をもう一度確かめる
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -124,15 +126,39 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
       {state.status === "preview" && state.prepared !== undefined ? (
         <Alert>
           <AlertTitle>
-            {state.prepared.rowCount !== null
+            {state.prepared.origin === "current"
               ? `全 ${state.prepared.rowCount.toLocaleString()} 行を照合しました`
               : "作成した番号入りCSVの内容です"}
           </AlertTitle>
           <AlertDescription className="space-y-3">
-            <p>
-              店内コードを入れた写しです（この画面からは取り込みません）。番号の列を元の表へ文字のまま戻すか、「USB
-              などへ書き出す」で保存したファイルを、この画面で選んで取り込んでください。
-            </p>
+            {state.prepared.origin === "current" ? (
+              <>
+                <p>
+                  まだ取り込んでいません。
+                  {flow.targetRows.length > 0 && flow.blockedReason === null
+                    ? "このPCに登録する場合は、内容を確認して「インポート実行」を押してください。"
+                    : null}
+                </p>
+                {state.prepared.externalNumbers.trim() ? (
+                  <details>
+                    <summary className="cursor-pointer">
+                      対象外行の外部番号（{countNumbers(state.prepared.externalNumbers)} 件）
+                    </summary>
+                    <p className="break-all whitespace-pre-wrap">
+                      {state.prepared.externalNumbers}
+                    </p>
+                  </details>
+                ) : null}
+              </>
+            ) : (
+              <p>確認用です。取り込むには元のCSVを選んで準備してください。</p>
+            )}
+            <details>
+              <summary className="cursor-pointer">CSVの内容を直すとき</summary>
+              <p>
+                元のCSVを変更して準備し直すと、新しい番号が付くことがあります。このPCで予約した番号はそのまま残ります。番号を保つには、番号入りの写しを書き出し、番号を文字のまま残して直してください。
+              </p>
+            </details>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
@@ -152,6 +178,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
 
       {state.status === "preview" && state.prepared === undefined ? (
         <NumberedCsvPrepare
+          hasOverwrite={state.overwriteCodes.length > 0}
           filename={state.filename}
           previousInput={flow.previousInput}
           onChoose={flow.chooseNumbers}
@@ -175,7 +202,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           }
           isCommitting={isCommitting}
           blockedReason={flow.blockedReason}
-          readOnly={state.status === "preview" && state.prepared !== undefined}
+          readOnly={state.prepared?.origin === "list"}
           isPreparing={flow.isPreparing}
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}

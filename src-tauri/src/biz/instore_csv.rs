@@ -46,11 +46,12 @@ pub(super) fn color_outside_csv_fix(overwrite: bool) -> &'static str {
     }
 }
 
-/// 準備の結果（保存した写しの名前と、読み戻して照合した行数。40 §5.4）
+/// 準備の結果（保存した写しの名前と、読み戻して照合した行数・バイト列の SHA-256。40 §5.4）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PreparedInstoreCsv {
     pub file_name: String,
     pub row_count: u32,
+    pub copy_sha256: String,
 }
 
 /// 写しの一覧の 1 件（新しい順。60 §60.3）
@@ -381,14 +382,17 @@ pub(crate) fn prepare_instore_code_csv(
         Some(pending) => pending.read(),
         None => product_csv_store::read_prepared_csv(app_data_dir, &file_name),
     };
-    let verified = saved_bytes
+    let copy_sha256 = saved_bytes
         .map_err(|error| format!("番号入りCSVを読み戻せません: {error}"))
-        .and_then(|bytes| verify_copy(&bytes, &copy_headers, rows, &assigned));
-    if let Err(message) = verified {
-        return Err(import_error(format!(
-            "{message}。今回は新たに番号を予約していません。もう一度準備してください"
-        )));
-    }
+        .and_then(|bytes| {
+            verify_copy(&bytes, &copy_headers, rows, &assigned)?;
+            Ok(format!("{:x}", Sha256::digest(&bytes)))
+        })
+        .map_err(|message| {
+            import_error(format!(
+                "{message}。今回は新たに番号を予約していません。もう一度準備してください"
+            ))
+        })?;
     // 6. 番号を入れた行をもう一度 preview の芯に通す。要採番行と番号の重なりが 0 件のときだけ予約を確定する
     // （準備した写しは、そのまま確定へ進める）
     let numbered_rows = numbered(&parsed, &assigned);
@@ -410,6 +414,7 @@ pub(crate) fn prepare_instore_code_csv(
     Ok(PreparedInstoreCsv {
         file_name,
         row_count: rows.len() as u32,
+        copy_sha256,
     })
 }
 
@@ -454,8 +459,18 @@ fn created_at_of(file_name: &str) -> Option<String> {
 pub(crate) fn read_prepared_instore_csv(
     app_data_dir: &Path,
     file_name: &str,
+    expected_sha256: Option<&str>,
 ) -> Result<Vec<u8>, BizError> {
-    product_csv_store::read_prepared_csv(app_data_dir, file_name).map_err(store_error)
+    let bytes =
+        product_csv_store::read_prepared_csv(app_data_dir, file_name).map_err(store_error)?;
+    // UI-01c-D20: 準備直後の確認では、照合したバイト列をそのまま preview に渡す。
+    if expected_sha256.is_some_and(|hash| hash != format!("{:x}", Sha256::digest(&bytes))) {
+        return Err(BizError::ValidationFailedAt {
+            field: "expected_sha256".to_string(),
+            message: "準備したときとファイルの内容が違います。元のCSVを選び直して、もう一度準備してください。".to_string(),
+        });
+    }
+    Ok(bytes)
 }
 
 /// 選んだ写しと同じバイト列を外の保存先へ写す（「USB などへ書き出す」）
@@ -486,6 +501,92 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_prepared_import_req104_copy_identity_and_recovery() {
+        // UI-01c-D20: 準備と自動表示の間に、同名・同じ行数でも別の写しなら拒む。
+        let (dir, mut conn) = setup_test_db();
+        let root = dir.path();
+        let csv = make_csv(HEADER, &[",RED,1,500,300,10,"]);
+        let first = prepare_instore_code_csv(&mut conn, root, &csv, "").unwrap();
+        let expected = Some(first.copy_sha256.as_str());
+        let bytes = read_prepared_instore_csv(root, &first.file_name, expected).unwrap();
+        assert_eq!(first.copy_sha256, format!("{:x}", Sha256::digest(&bytes)));
+        let state = allocation_state(&conn);
+        let folder = root.join("product-csv");
+        let path = folder.join(&first.file_name);
+        let changed = String::from_utf8(bytes).unwrap().replace("RED", "BLUE");
+        fs::write(&path, &changed).unwrap();
+        for hash in [expected, Some("bad"), expected] {
+            assert!(matches!(
+                read_prepared_instore_csv(root, &first.file_name, hash),
+                Err(BizError::ValidationFailedAt {field, ..}) if field == "expected_sha256"
+            ));
+        }
+        assert_eq!(
+            read_prepared_instore_csv(root, &first.file_name, None).unwrap(),
+            changed.as_bytes()
+        );
+        // 時刻は固定せず、差し替えた写しの日時を過去にして同秒の名前衝突だけを避ける。
+        let old = folder.join(format!(
+            "product-csv-20000101-000000-{}",
+            first.file_name.rsplit('-').next().unwrap()
+        ));
+        fs::rename(path, &old).unwrap();
+        let again = prepare_instore_code_csv(&mut conn, root, &csv, "").unwrap();
+        assert_eq!(again.copy_sha256, first.copy_sha256);
+        read_prepared_instore_csv(root, &again.file_name, expected).unwrap();
+        assert_eq!(fs::read(old).unwrap(), changed.as_bytes());
+        assert_eq!(allocation_state(&conn), state);
+        assert_eq!(listed(root).len(), 2);
+    }
+
+    #[test]
+    #[serial]
+    fn test_prepared_import_req104_direct_commit_numberless_correction() {
+        // UI-01c-D20: 番号なしと共有 JAN のキーなし行。予約は元の内容と行に結び付く。
+        let (dir, mut conn) = setup_test_db();
+        let root = dir.path();
+        let shared = jan(51);
+        let input = |price| {
+            make_csv(
+                HEADER,
+                &[
+                    &format!(",番号なし,1,{price},300,10,"),
+                    &format!(",赤,1,500,300,10,{shared}"),
+                    &format!(",青,1,500,300,10,{shared}"),
+                ],
+            )
+        };
+        let first = prepare_instore_code_csv(&mut conn, root, &input(500), "").unwrap();
+        assert_eq!(reservations(&conn), 3);
+        assert_eq!(
+            first,
+            prepare_instore_code_csv(&mut conn, root, &input(500), "").unwrap()
+        );
+        let other = prepare_instore_code_csv(&mut conn, root, &input(600), "").unwrap();
+        assert_eq!(reservations(&conn), 6);
+        let previous = copy_rows(root, &first.file_name);
+        for (a, b) in previous.iter().zip(copy_rows(root, &other.file_name)) {
+            assert_ne!(a.3, b.3);
+        }
+        let original =
+            read_prepared_instore_csv(root, &first.file_name, Some(&first.copy_sha256)).unwrap();
+        let corrected = String::from_utf8(original)
+            .unwrap()
+            .replace("番号なし,1,500", "番号なし,1,600");
+        assert!(corrected.contains("番号なし,1,600"));
+        let copy = prepare_instore_code_csv(&mut conn, root, corrected.as_bytes(), "").unwrap();
+        assert_eq!(copy_rows(root, &copy.file_name), previous);
+        assert_eq!(reservations(&conn), 6);
+        let (new_dir, mut other_db) = setup_test_db();
+        let imported =
+            prepare_instore_code_csv(&mut other_db, new_dir.path(), corrected.as_bytes(), "")
+                .unwrap();
+        assert_eq!(reservations(&other_db), 0);
+        assert_eq!(copy_rows(new_dir.path(), &imported.file_name), previous);
+    }
+
+    #[test]
+    #[serial]
     fn test_csv_prepare_req104_blank_copy_after_commit_keeps_assigned_numbers() {
         // REQ-104 / 30 §4.8: 原本の写しを確定した後に、直したCSVを準備すると、割当のある既存品の
         // 店内コード欄は空の写しになる。その写しを上書きで取り込んでも、品の店内コードと採番表は変わらない。
@@ -505,7 +606,7 @@ mod tests {
             )
         };
         let first = prepare_instore_code_csv(&mut conn, dir.path(), &make("訂正前"), "").unwrap();
-        let bytes = read_prepared_instore_csv(dir.path(), &first.file_name).unwrap();
+        let bytes = read_prepared_instore_csv(dir.path(), &first.file_name, None).unwrap();
         let preview = preview_import(&conn, &bytes).unwrap();
         commit_import(&mut conn, preview.valid_rows, vec![], "").unwrap();
         let codes =
@@ -523,7 +624,7 @@ mod tests {
             ("", ""),
             "{rows:?}"
         );
-        let copy = read_prepared_instore_csv(dir.path(), &corrected.file_name).unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &corrected.file_name, None).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.needs_number_lines.is_empty());
         assert!(!preview.has_number_conflict);
@@ -763,7 +864,7 @@ mod tests {
 
     /// 写しを CSV として読み、行ごとの（商品コード、商品名、JANコード、店内コード）
     fn copy_rows(dir: &Path, file_name: &str) -> Vec<(String, String, String, String)> {
-        let bytes = read_prepared_instore_csv(dir, file_name).unwrap();
+        let bytes = read_prepared_instore_csv(dir, file_name, None).unwrap();
         assert_eq!(bytes[..3], BOM, "写しは BOM 付き UTF-8");
         product_csv_importer::parse_product_csv(&bytes)
             .unwrap()
@@ -886,7 +987,7 @@ mod tests {
         assert_eq!(reservations(&conn), 3);
 
         // 写しの preview: 要採番行は残らず、キー漏れと CSV 外の色追加は別々の行 error
-        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name, None).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.needs_number_lines.is_empty());
         assert!(!preview.has_number_conflict);
@@ -933,7 +1034,7 @@ mod tests {
             assert_eq!(listed[0].file_name, prepared.file_name);
             assert_eq!(listed[0].created_at.len(), "2026-12-10 09:00:00".len());
 
-            let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+            let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name, None).unwrap();
             assert_eq!(copy[..3], BOM);
             let preview = preview_import(&conn, &copy).unwrap();
             assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
@@ -1394,7 +1495,7 @@ mod tests {
             ],
         );
         let first = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
-        let copy = read_prepared_instore_csv(dir.path(), &first.file_name).unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &first.file_name, None).unwrap();
         let rows = copy_rows(dir.path(), &first.file_name);
         assert_eq!(
             (rows[0].3.as_str(), rows[1].3.as_str()),
@@ -1408,7 +1509,7 @@ mod tests {
         let again = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
         assert_eq!(again.file_name, first.file_name);
         assert_eq!(
-            read_prepared_instore_csv(dir.path(), &again.file_name).unwrap(),
+            read_prepared_instore_csv(dir.path(), &again.file_name, None).unwrap(),
             copy
         );
         assert_eq!(listed(dir.path()).len(), 1);
@@ -1432,7 +1533,7 @@ mod tests {
             ],
         );
         let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
-        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name).unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name, None).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
         let (a_code, b_code) = (instore(1, 1, 1), instore(1, 1, 2));

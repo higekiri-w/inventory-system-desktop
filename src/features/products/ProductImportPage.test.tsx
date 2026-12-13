@@ -212,6 +212,7 @@ it.each(["初回選択", "選び直し", "ドロップ"])(
 
 describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4、D-188）", () => {
   const COPY = "product-csv-20261210-090000-0a1b2c3d.csv";
+  const HASH = "a0".repeat(32);
   const OLDER = "product-csv-20261209-180000-9f8e7d6c.csv";
 
   it("REQ-104: 写しの一覧を読めない理由を示し、一覧だけを読み直す", async () => {
@@ -233,7 +234,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       status: "ok",
       data: makePreview({ needs_number_lines: [3] }),
     });
-    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 1 },
+    });
     mockPreviewPrepared
       .mockRejectedValueOnce(new Error("合成の再表示失敗"))
       .mockResolvedValueOnce({ status: "ok", data: makePreview() });
@@ -244,7 +248,17 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(screen.getByText(/写しは保存しました/)).toHaveTextContent(COPY);
     await user.click(screen.getByRole("button", { name: "写しの内容をもう一度確かめる" }));
     expect(await screen.findByText("全 1 行を照合しました")).toBeInTheDocument();
-    expect(mockPreviewPrepared.mock.calls).toEqual([[COPY], [COPY]]);
+    expect(mockPreviewPrepared.mock.calls).toEqual([
+      [COPY, HASH],
+      [COPY, HASH],
+    ]);
+    mockCommitImport.mockResolvedValue({
+      status: "ok",
+      data: { created_count: 1, updated_count: 0, skipped_count: 0 },
+    });
+    await user.click(commit());
+    expect(await screen.findByText("インポート完了")).toBeVisible();
+    expect(mockCommitImport).toHaveBeenCalledWith(makePreview().valid_rows, [], "");
     expect(mockPrepare).toHaveBeenCalledTimes(1);
   });
 
@@ -258,7 +272,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       status: "ok",
       data: makePreview({ needs_number_lines: [3] }),
     });
-    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 1 },
+    });
     mockPreviewPrepared.mockRejectedValueOnce(new Error("合成の再表示失敗"));
     renderWithClient(<ProductImportPage />);
     await screen.findByText(OLDER);
@@ -316,9 +333,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       .mockResolvedValueOnce({ status: "ok", data: makePreview({ needs_number_lines: [3] }) })
       .mockResolvedValueOnce({ status: "ok", data: makePreview({ has_number_conflict: true }) })
       .mockResolvedValue({ status: "ok", data: mixed });
-    mockPrepare
-      .mockResolvedValueOnce(failure("衝突", "file_bytes"))
-      .mockResolvedValueOnce({ status: "ok", data: { file_name: COPY, row_count: 2 } });
+    mockPrepare.mockResolvedValueOnce(failure("衝突", "file_bytes")).mockResolvedValueOnce({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 2 },
+    });
     mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
     await select("X");
     act(result.current.confirmImport);
@@ -351,6 +369,15 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     act(result.current.prepareNumberedCsv);
     await waitFor(() => {
       expect(result.current.state).toMatchObject({ status: "preview", filename: COPY });
+    });
+    const stale = result.current.confirmImport;
+    act(result.current.reset);
+    act(stale);
+    act(() => {
+      result.current.openPreparedCsv(COPY);
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("preview");
     });
     act(result.current.prepareNumberedCsv);
     act(result.current.confirmImport);
@@ -506,7 +533,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       .mockResolvedValueOnce(failure(conflict, "file_bytes"))
       .mockResolvedValueOnce(failure(saveError, null, "import_error"))
       .mockResolvedValueOnce(failure("B の衝突", "file_bytes"))
-      .mockResolvedValueOnce({ status: "ok", data: { file_name: COPY, row_count: 2 } });
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: { file_name: COPY, copy_sha256: HASH, row_count: 2 },
+      });
     mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
     renderWithClient(<ProductImportPage />);
     uploadCsv();
@@ -554,10 +584,11 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(await screen.findByText("全 2 行を照合しました")).toBeVisible();
     expect(screen.queryByText(/53 行目の番号/)).toBeNull();
     expect(screen.queryByLabelText(numbersLabel)).toBeNull();
-    expect(screen.queryByText("インポート実行")).toBeNull();
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(commit()).toBeEnabled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
     reselect(ORIGINAL);
-    expect(await screen.findByRole("button", { name: "インポート実行" })).toBeEnabled();
+    expect(await screen.findByLabelText(numbersLabel)).toHaveValue("");
+    expect(commit()).toBeEnabled();
     reselect("B");
     expect(await screen.findByText("B の衝突")).toBeVisible();
     expect(screen.getByLabelText(numbersLabel)).toHaveValue("0001");
@@ -684,13 +715,16 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(screen.queryByText("登録できる行がありません")).not.toBeInTheDocument();
   });
 
-  it("REQ-104 csv_prepare: 要採番の行があれば確定を止め、準備すると写しを読取り専用で示して書き出せる", async () => {
+  it("REQ-104 csv_prepare: 要採番の行があれば確定を止め、準備の直後に確認して書出しだけでも終われる", async () => {
     const user = userEvent.setup();
     mockPreviewImport.mockResolvedValue({
       status: "ok",
       data: makePreview({ needs_number_lines: [3, 4] }),
     });
-    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 3 } });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 3 },
+    });
     mockPreviewPrepared.mockResolvedValue({
       status: "ok",
       data: makePreview({
@@ -705,9 +739,8 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     // 行番号と理由を示し、確定は押せない
     expect(await screen.findByText("店内コードが要る行があります")).toBeInTheDocument();
     expect(screen.getByText(/2 行（3、4 行目）は、JANコードが無いか/)).toBeInTheDocument();
-    const commit = screen.getByRole("button", { name: "インポート実行" });
-    expect(commit).toBeDisabled();
-    expect(commit).toHaveAccessibleDescription(
+    expect(commit()).toBeDisabled();
+    expect(commit()).toHaveAccessibleDescription(
       "店内コードが要る行が残っているため、取り込めません。「番号入りCSVを準備」で番号を入れてから取り込んでください。",
     );
 
@@ -723,9 +756,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     const [bytes, external] = mockPrepare.mock.calls[0];
     expect(new TextDecoder().decode(new Uint8Array(bytes))).toBe("商品コード,商品名\nP-001,はさみ");
     expect(external).toBe("01234565\n\n4901234567887");
-    expect(mockPreviewPrepared).toHaveBeenCalledWith(COPY);
-    // 写しは読取り専用: 確定の button も準備の panel も出さず、番号は文字のまま見える
-    expect(screen.queryByRole("button", { name: "インポート実行" })).not.toBeInTheDocument();
+    expect(mockPreviewPrepared).toHaveBeenCalledWith(COPY, HASH);
+    // UI-01c-D20: 準備だけで登録しない。番号の表示と持出しの動作は保つ。
+    expect(commit()).toBeEnabled();
+    expect(screen.getByText(/まだ取り込んでいません/)).toBeVisible();
     expect(screen.queryByText("店内コードが要る行があります")).not.toBeInTheDocument();
     const numberedRow = screen.getByRole("row", { name: /2402000010016/ });
     expect(within(numberedRow).getAllByRole("cell", { name: "2402000010016" })).toHaveLength(2);
@@ -737,6 +771,114 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       expect(mockExportPrepared).toHaveBeenCalledWith(COPY, "E:\\numbered.csv");
     });
   });
+
+  it("REQ-104 prepared_import direct_commit: 写しの行と準備時の入力で確定し、拒否・確認取消から戻れる", async () => {
+    const user = userEvent.setup();
+    const external = "00123\n\n00456";
+    const newRow = numbered("2402000020015", 4);
+    const save = createDeferred<Awaited<ReturnType<typeof commands.commitImport>>>();
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ ...mixed, needs_number_lines: [4] }),
+    });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 2 },
+    });
+    mockPreviewPrepared.mockResolvedValue({
+      status: "ok",
+      data: { ...mixed, valid_rows: [newRow] },
+    });
+    mockCommitImport
+      .mockResolvedValueOnce(failure("相手の行も選んでください"))
+      .mockReturnValueOnce(save.promise);
+    const { queryClient } = renderWithClient(<ProductImportPage />);
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    uploadCsv();
+    await user.click(await screen.findByRole("checkbox"));
+    expect(screen.getByText(/準備後に.*上書き/)).toBeVisible();
+    changeNumbers(external);
+    await user.click(prepare());
+    expect(await screen.findByText("全 2 行を照合しました")).toBeVisible();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByText(/このPCで予約した番号/)).toBeInTheDocument();
+    expect(screen.getByText(/00123/)).toHaveTextContent("00456");
+    await user.click(commit());
+    await user.click(await screen.findByRole("button", { name: "戻る" }));
+    expect(mockCommitImport).toHaveBeenCalledWith([newRow], [], external);
+    expect(screen.getByText("全 2 行を照合しました")).toBeVisible();
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(commit());
+    await user.click(screen.getByRole("button", { name: "キャンセル" }));
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(mockCommitImport).toHaveBeenCalledTimes(1);
+    await user.click(commit());
+    await user.dblClick(screen.getByRole("button", { name: "上書きして実行" }));
+    expect(await screen.findByText("インポート中...")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "USB などへ書き出す" })).toBeNull();
+    expect(screen.getByRole("button", { name: /ファイルを選び直す/ })).toBeDisabled();
+    expect(mockCommitImport).toHaveBeenCalledTimes(2);
+    expect(mockCommitImport).toHaveBeenLastCalledWith(
+      [newRow, duplicateRow],
+      [duplicateRow.product_code],
+      external,
+    );
+    save.resolve({ status: "ok", data: { created_count: 1, updated_count: 1, skipped_count: 0 } });
+    expect(await screen.findByText("インポート完了")).toBeVisible();
+    expect(mockExportPrepared).not.toHaveBeenCalled();
+    expect(mockOpen).not.toHaveBeenCalled();
+    expect(mockPreviewImport).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expectExactInvalidations(spy.mock.calls, d052InvalidationOracle.productImport());
+    });
+  });
+
+  it("REQ-104 prepared_import direct_commit: 更新だけなら上書きを選んでから実行を案内する", async () => {
+    const user = userEvent.setup();
+    const preview = { ...mixed, valid_rows: [] };
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: preview });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 1 },
+    });
+    mockPreviewPrepared.mockResolvedValue({ status: "ok", data: preview });
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    await user.click(await screen.findByText("番号入りCSVを準備"));
+    expect(await screen.findByText("全 1 行を照合しました")).toBeVisible();
+    expect(commit()).toBeDisabled();
+    expect(screen.queryByText(/このPCに登録する場合/)).toBeNull();
+    expect(screen.getByText(/更新する商品の/)).toBeVisible();
+    await user.click(screen.getByRole("checkbox"));
+    expect(screen.getByText(/このPCに登録する場合/)).toBeVisible();
+    await user.click(commit());
+    await user.click(screen.getByRole("button", { name: "キャンセル" }));
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  it.each(["bad", HASH])(
+    "REQ-104 prepared_import copy_identity: 照合できない写しを確定しない %s",
+    async (hash) => {
+      const user = userEvent.setup();
+      mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+      mockPrepare.mockResolvedValue({
+        status: "ok",
+        data: { file_name: COPY, copy_sha256: hash, row_count: 2 },
+      });
+      mockPreviewPrepared.mockResolvedValue(
+        failure("元のCSVを選び直してください", "expected_sha256"),
+      );
+      renderWithClient(<ProductImportPage />);
+      uploadCsv();
+      await user.click(await screen.findByText("番号入りCSVを準備"));
+      expect(await screen.findByText(/元のCSVを選び直し/)).toBeVisible();
+      expect(screen.queryByText("写しの内容をもう一度確かめる")).toBeNull();
+      expect(screen.queryByText("インポート実行")).toBeNull();
+      expect(mockCommitImport).not.toHaveBeenCalled();
+      expect(mockPreviewPrepared).toHaveBeenCalledTimes(hash === HASH ? 1 : 0);
+    },
+  );
 
   it("REQ-104 csv_prepare: 準備の失敗は行番号と欄の文を出し、panel と入力を残す（写しの preview へ進まない）", async () => {
     const user = userEvent.setup();
@@ -791,7 +933,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(mockPreviewImport).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      preparing.resolve({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+      preparing.resolve({
+        status: "ok",
+        data: { file_name: COPY, copy_sha256: HASH, row_count: 1 },
+      });
       await preparing.promise;
     });
     expect(await screen.findByText("全 1 行を照合しました")).toBeInTheDocument();
@@ -807,7 +952,10 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
       status: "ok",
       data: makePreview({ valid_rows: [numbered("2402000010016", 2)] }),
     });
-    mockPrepare.mockResolvedValue({ status: "ok", data: { file_name: COPY, row_count: 1 } });
+    mockPrepare.mockResolvedValue({
+      status: "ok",
+      data: { file_name: COPY, copy_sha256: HASH, row_count: 1 },
+    });
     mockPreviewPrepared.mockResolvedValue({
       status: "ok",
       data: makePreview({ valid_rows: [numbered("2402000010016", 2)] }),
@@ -903,7 +1051,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     await user.click(screen.getByRole("button", { name: `内容を確かめる: ${OLDER}` }));
 
     expect(await screen.findByText("作成した番号入りCSVの内容です")).toBeInTheDocument();
-    expect(mockPreviewPrepared).toHaveBeenCalledWith(OLDER);
+    expect(mockPreviewPrepared).toHaveBeenCalledWith(OLDER, null);
     expect(screen.queryByRole("button", { name: "インポート実行" })).not.toBeInTheDocument();
     expect(mockPreviewImport).not.toHaveBeenCalled();
   });

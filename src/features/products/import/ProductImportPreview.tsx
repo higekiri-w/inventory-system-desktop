@@ -41,7 +41,7 @@ export interface ProductImportPreviewProps {
   onReset?: () => void;
   /** UI-01c-D8: 要採番の行・番号の衝突がある間は確定できない。理由の文（無ければ確定できる） */
   blockedReason?: string | null;
-  /** 番号入りCSV の写しの読取り専用 preview（確定と上書きの選択を出さない。60 §60.3） */
+  /** 一覧で開いた写しの読取り専用 preview（確定と上書きの選択を出さない。60 §60.3） */
   readOnly?: boolean;
   /** 番号入りCSV の準備の間は、選び直し・確定・上書きの選択と確認を待たせる（準備の応答が写しの確認へ進む。60 §60.3） */
   isPreparing?: boolean;
@@ -107,10 +107,12 @@ export function ProductImportPreview({
 
       {targetCount === 0 && !readOnly && blockedReason === null ? (
         <Alert variant="destructive">
-          <AlertTitle>登録できる行がありません</AlertTitle>
+          <AlertTitle>
+            {preview.duplicate_rows.length > 0 ? "登録対象は0件です" : "登録できる行がありません"}
+          </AlertTitle>
           <AlertDescription>
             {preview.duplicate_rows.length > 0
-              ? "更新する行を選んでください。"
+              ? "更新する商品の「上書き」を選んでください。"
               : preview.error_rows.length > 0
                 ? "エラー行の内容を確かめ、CSVを直してファイルを選び直してください。"
                 : "見出しだけで商品がありません。データ行のあるCSVを選んでください。"}

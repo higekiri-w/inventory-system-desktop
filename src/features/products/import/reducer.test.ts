@@ -116,7 +116,7 @@ describe("productImportReducer (UI-01c / REQ-104)", () => {
     const state: ProductImportState = {
       status: "preview",
       filename: "copy.csv",
-      prepared: { fileName: "copy.csv", rowCount: 2 },
+      prepared: { origin: "list", fileName: "copy.csv" },
       preview,
       overwriteCodes: [],
     };

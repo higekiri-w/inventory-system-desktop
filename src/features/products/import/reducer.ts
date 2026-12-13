@@ -47,7 +47,7 @@ export function productImportReducer(
       if (action.type === "select_file") {
         return { status: "previewing", filename: action.filename };
       }
-      if (state.prepared) return state;
+      if (state.prepared?.origin === "list") return state;
       if (action.type === "toggle_overwrite") {
         return {
           ...state,
@@ -64,6 +64,7 @@ export function productImportReducer(
           filename: state.filename,
           preview: state.preview,
           overwriteCodes: state.overwriteCodes,
+          prepared: state.prepared,
           targetRows: action.targetRows,
         };
       }
@@ -89,6 +90,7 @@ export function productImportReducer(
             filename: state.filename,
             preview: state.preview,
             overwriteCodes: state.overwriteCodes,
+            prepared: state.prepared,
           },
         };
       }
