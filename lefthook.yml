@@ -1,6 +1,5 @@
 # Frontend 限定の pre-commit hook
 # 導入と更新は docs/DEV_SETUP_CHECKLIST.md の lefthook を参照
-# 緊急 bypass: git commit --no-verify
 # Rust / 設計書の品質ゲートは scripts/pre-push.sh が pre-push で担当する
 #
 # glob_matcher: doublestar を使う理由

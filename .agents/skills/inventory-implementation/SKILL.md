@@ -17,4 +17,4 @@ description: Implement inventory-system code or documentation changes against it
 
 ## 検証と引き渡し
 
-対象テストと `bash scripts/local-ci.sh changed` の扱いは [Verification Gates](../../../docs/DEV_WORKFLOW.md#verification-gates) と [CI](../../../docs/ci.md) を確認する。[Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) と [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) に従い、Draft の対象版を capture してから独立審査を依頼する。報告には変更範囲、確認した版・結果、残る判断と未確認事項を含める。
+対象テストと `bash scripts/local-ci.sh changed` の扱いは [Verification Gates](../../../docs/DEV_WORKFLOW.md#verification-gates) と [CI](../../../docs/ci.md) を確認する。[Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) と [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) に従い、独立審査が必要な場合は Draft の対象版を capture してから依頼する。報告には変更範囲、確認した版・結果、残る判断と未確認事項を含める。

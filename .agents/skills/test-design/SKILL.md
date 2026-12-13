@@ -39,4 +39,4 @@ description: "Design effective tests before implementation. Use for behavior cha
 - Prefer tests that cite spec IDs, design decision IDs, or source doc sections when the touched area has traceability.
 - Every important test should state what broken implementation it catches.
 - Accepted P1/P2 fixes are pinned per `docs/code_review.md` `## Same PR vs Follow-up` (a test that fails on the pre-fix code).
-- Test Design Matrix の数値クレーム（duration / count / percentage / threshold）は測定コマンドと出力を併記するか、明示的に `未実測` とタグ付けする（D-062、AGENTS.md の数値主張規則と同一趣旨）。
+- Test Plan・Test Design Matrix の数値の主張（duration / count / percentage / threshold）は測定コマンドと出力を併記するか、明示的に `未実測` とタグ付けする（D-062、AGENTS.md の数値主張規則と同一趣旨）。

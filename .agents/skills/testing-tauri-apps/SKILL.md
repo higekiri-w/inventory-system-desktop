@@ -7,87 +7,11 @@ description: Guides developers through testing Tauri applications including unit
 
 導入済みの Vitest と `@tauri-apps/api/mocks` を使う。実際の設定は `vitest.config.ts` と `src/test/setup.ts` を参照する。対象を絞るときは `npm test -- <テストファイル>` を使う。
 
-### Mock IPC Commands
+## テストで代替する範囲
 
-```javascript
-import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
-import { invoke } from '@tauri-apps/api/core';
-import { vi, describe, it, expect, afterEach } from 'vitest';
+画面では呼び出すコマンドと引数、返す値と失敗時の表示を確かめる。IPC のモックを使った場合はテストごとに `clearMocks()` で解除する。モックで確認できるのは代替した境界までで、Rust の実処理や実際のウィンドウの挙動は別に確認する。
 
-afterEach(() => {
-  clearMocks();
-});
-
-describe('Tauri Commands', () => {
-  it('should mock the add command', async () => {
-    mockIPC((cmd, args) => {
-      if (cmd === 'add') {
-        return (args.a as number) + (args.b as number);
-      }
-    });
-
-    const result = await invoke('add', { a: 12, b: 15 });
-    expect(result).toBe(27);
-  });
-
-  it('should verify invoke was called', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'greet') return 'Hello!';
-    });
-
-    const spy = vi.spyOn(window.__TAURI_INTERNALS__, 'invoke');
-    await invoke('greet', { name: 'World' });
-    expect(spy).toHaveBeenCalled();
-  });
-});
-```
-
-### Mock Sidecar and Shell Commands
-
-```javascript
-import { mockIPC } from '@tauri-apps/api/mocks';
-
-mockIPC(async (cmd, args) => {
-  if (args.message.cmd === 'execute') {
-    const eventCallbackId = `_${args.message.onEventFn}`;
-    const eventEmitter = window[eventCallbackId];
-    eventEmitter({ event: 'Stdout', payload: 'process output data' });
-    eventEmitter({ event: 'Terminated', payload: { code: 0 } });
-  }
-});
-```
-
-### Mock Events (v2.7.0+)
-
-```javascript
-import { mockIPC } from '@tauri-apps/api/mocks';
-import { emit, listen } from '@tauri-apps/api/event';
-
-mockIPC(() => {}, { shouldMockEvents: true });
-
-const eventHandler = vi.fn();
-await listen('test-event', eventHandler);
-await emit('test-event', { foo: 'bar' });
-expect(eventHandler).toHaveBeenCalled();
-```
-
-### Mock Windows
-
-```javascript
-import { mockWindows } from '@tauri-apps/api/mocks';
-import { getCurrent, getAll } from '@tauri-apps/api/webviewWindow';
-
-mockWindows('main', 'second', 'third');
-
-// First parameter is the "current" window
-expect(getCurrent()).toHaveProperty('label', 'main');
-expect(getAll().map((w) => w.label)).toEqual(['main', 'second', 'third']);
-```
-
-### Mock Testing
-- Always call `clearMocks()` in `afterEach` to prevent state leakage
-- Use spies to verify IPC calls were made correctly
-- Mock at the right level: IPC for commands, windows for multi-window logic
+窓を閉じる処理は [リスナーのテスト](../../../src/lib/window-close-listener.test.ts) で登録と失敗時の扱いを、[ダイアログのテスト](../../../src/components/layout/WindowCloseDialog.test.tsx) で画面側の操作を確認できる。
 
 ## Windows の起動確認
 
@@ -96,5 +20,3 @@ expect(getAll().map((w) => w.label)).toEqual(['main', 'second', 'third']);
 ## References
 
 - [Tauri Testing Documentation](https://v2.tauri.app/develop/tests/)
-- [tauri-driver on crates.io](https://crates.io/crates/tauri-driver)
-- [WebDriver Example Repository](https://github.com/tauri-apps/webdriver-example)
