@@ -366,11 +366,12 @@ check_db_schema_references() {
         return
     fi
 
-    local table_count
-    table_count=$(wc -l < "$DB_TABLES_FILE")
-    local column_count
-    column_count=$(wc -l < "$DB_COLUMNS_FILE")
-    info "DB_DESIGN.md: ${table_count}テーブル, ${column_count}カラムを検出"
+    # 参照ごとに rg を起動せず、今回抽出した表名と表名.列名を一度ずつ読む。
+    local -A tables=() columns=()
+    local key
+    while IFS= read -r key; do tables[$key]=1; done < "$DB_TABLES_FILE"
+    while IFS= read -r key; do columns[$key]=1; done < "$DB_COLUMNS_FILE"
+    info "DB_DESIGN.md: ${#tables[@]}テーブル, ${#columns[@]}カラムを検出"
 
     # 対象ファイル: 引数があればそれを使用、なければ function-design/*.md
     local -a target_files
@@ -388,11 +389,8 @@ check_db_schema_references() {
         matches=$(rg -on '[a-z_]+\.[a-z_]+' "$file" 2>/dev/null || true)
         [ -z "$matches" ] && continue
 
-        while IFS= read -r match_line; do
-            local lineno ref
-            lineno=$(echo "$match_line" | cut -d: -f1)
-            ref=$(echo "$match_line" | cut -d: -f2-)
-
+        local lineno ref
+        while IFS=: read -r lineno ref; do
             # Rust モジュールパス等を除外
             local table_part="${ref%%.*}"
             case "$table_part" in
@@ -403,10 +401,10 @@ check_db_schema_references() {
             case "$col_part" in tsx|ts|rs|md|sh|json|css|html|js|toml|yml|yaml|py|lock) continue ;; esac
 
             # テーブル名がDBに存在するか
-            if rg -q "^${table_part}$" "$DB_TABLES_FILE" 2>/dev/null; then
+            if [[ ${tables[$table_part]+present} ]]; then
                 found_any=true
                 # カラム名がそのテーブルに存在するか
-                if ! rg -q "^${table_part}\.${col_part}$" "$DB_COLUMNS_FILE" 2>/dev/null; then
+                if [[ ! ${columns[$ref]+present} ]]; then
                     if [ "$table_part" != "schema_versions" ]; then
                         warn "${basename}:${lineno}: ${table_part}.${col_part} — カラムがDB_DESIGN.mdに未定義"
                     fi
@@ -1714,8 +1712,7 @@ check_markdown_link_targets() {
 
     # docs/ 配下の全 .md ファイルを走査
     while IFS= read -r md_file; do
-        local dir_of_file
-        dir_of_file=$(dirname "$md_file")
+        local dir_of_file="${md_file%/*}"
 
         # コードブロック（```...```）内を空行に置換（行番号を保持）
         local stripped
@@ -1729,19 +1726,12 @@ check_markdown_link_targets() {
         [ -z "$links" ] && continue
 
         while IFS= read -r link_line; do
-            local lineno link_path
-            lineno=$(echo "$link_line" | cut -d: -f1)
-            link_path=$(echo "$link_line" | cut -d: -f2-)
-
-            # HTTP URL はスキップ
-            echo "$link_path" | rg -q '^https?://' 2>/dev/null && continue
-            # アンカーリンク (#...) はスキップ
-            echo "$link_path" | rg -q '^#' 2>/dev/null && continue
-            # 空リンクはスキップ
-            [ -z "$link_path" ] && continue
-
-            # アンカー部分を除去（path#anchor → path）
-            link_path=$(echo "$link_path" | sed 's/#.*//')
+            # 最初の : だけで区切る。-n・-e も相対パスなので echo に渡さない。
+            local lineno="${link_line%%:*}" link_path="${link_line#*:}"
+            case "$link_path" in
+                http://*|https://*) continue ;;
+            esac
+            link_path=${link_path%%#*}
             [ -z "$link_path" ] && continue
 
             checked=$((checked + 1))
