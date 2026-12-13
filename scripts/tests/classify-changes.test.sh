@@ -219,4 +219,22 @@ assert_value "$output" docs true
 assert_value "$output" frontend true
 assert_value "$output" unknown false
 
+# MG-D4: 権限を含む改名の旧側・新側と削除。改名は複数パスの合成も兼ねる。
+capability=src-tauri/capabilities/default.json
+mkdir -p "$tmp/src-tauri/capabilities"
+git -C "$tmp" mv README.md "$capability"
+git -C "$tmp" commit -qm rename-to-capability
+assert_capability_diff() {
+    output="$(cd "$tmp" && "$CLASSIFIER" --base "$1" --head "$2")"
+    assert_value "$output" frontend true
+    assert_value "$output" rust true
+    assert_value "$output" docs "$3"
+    assert_value "$output" unknown false
+}
+assert_capability_diff HEAD^ HEAD true
+assert_capability_diff HEAD HEAD^ true
+git -C "$tmp" rm -q "$capability"
+git -C "$tmp" commit -qm delete-capability
+assert_capability_diff HEAD^ HEAD false
+
 echo "PASS: classify-changes"
