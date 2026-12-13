@@ -85,11 +85,10 @@ export function useRestoredPrevious(
     /** 一覧を読んでいる・値を入れ終えていない（form を出さない） */
     isLoading:
       reregister !== undefined &&
-      ((!query.isFetchedAfterMount && !query.isError) ||
-        query.isPending ||
-        (previous !== null && !applied)),
+      (!query.isFetchedAfterMount || query.isPending || (previous !== null && !applied)),
     /** 読取りの失敗（`getSettings` の失敗、形が違う一覧）。form を出さない */
-    isUnreadable: reregister !== undefined && (query.isError || rows === null),
+    isUnreadable:
+      reregister !== undefined && ((query.isFetchedAfterMount && query.isError) || rows === null),
     error: query.isError ? query.error : null,
     refetch: query.refetch,
     missingDepartmentName,

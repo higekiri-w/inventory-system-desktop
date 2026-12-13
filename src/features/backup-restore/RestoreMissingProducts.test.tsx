@@ -806,7 +806,7 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
   });
 });
 
-it("REQ-907: 一覧表示で行ごとの削除用JSONを作らない", () => {
+it("REQ-907: 一覧表示で行ごとの削除用JSONを作らない", async () => {
   const entries = Array.from({ length: 20 }, (_, i) => ({
     ...RESERVED,
     product_code: String(2402000010016 + i * 10),
@@ -816,6 +816,7 @@ it("REQ-907: 一覧表示で行ごとの削除用JSONを作らない", () => {
   const spy = vi.spyOn(JSON, "stringify");
   try {
     const page = renderList(settings);
+    expect(await screen.findByText("復元の後に直す品（残り 20 件）")).toBeInTheDocument();
     expect(
       spy.mock.calls.some(([arg]) => {
         if (!Array.isArray(arg) || arg.length !== entries.length - 1) return false;

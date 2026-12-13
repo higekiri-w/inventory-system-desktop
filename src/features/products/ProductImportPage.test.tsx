@@ -343,6 +343,13 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     await select("Y");
     act(result.current.confirmImport);
     await select("A");
+    const active = result.current;
+    act(active.startRead);
+    act(active.confirmImport);
+    act(active.prepareNumberedCsv);
+    expect(mockCommitImport).not.toHaveBeenCalled();
+    expect(mockPrepare).not.toHaveBeenCalled();
+    act(active.endRead);
     const beforeEdit = result.current.confirmImport;
     act(() => {
       result.current.changeNumbers("0001");

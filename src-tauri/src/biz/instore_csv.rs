@@ -1271,6 +1271,41 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_allocation_req104_explicit_key_cannot_take_an_earlier_reservations_key() {
+        // REQ-104 / 30 §4.3: 別のCSVにキーがあっても、先の写しを確定できること。
+        let (dir, mut conn) = setup_test_db();
+        let key = instore(2, 2, 1);
+        let first = make_csv(
+            HEADER,
+            &[
+                &format!("{key},赤,1,500,300,10,{}", jan(252)),
+                &format!("B,青,1,500,300,10,{}", jan(252)),
+            ],
+        );
+        let initial = prepare_instore_code_csv(&mut conn, dir.path(), &first, "").unwrap();
+        let second = make_csv(
+            HEADER,
+            &[
+                &format!("C,別の赤,2,600,300,10,{}", jan(253)),
+                &format!("D,別の青,2,600,300,10,{}", jan(253)),
+            ],
+        );
+        let later = prepare_instore_code_csv(&mut conn, dir.path(), &second, "").unwrap();
+        let codes = copy_rows(dir.path(), &later.file_name);
+        let bytes =
+            read_prepared_instore_csv(dir.path(), &initial.file_name, Some(&initial.copy_sha256))
+                .unwrap();
+        let preview = preview_import(&conn, &bytes).unwrap();
+        assert!(!preview.has_number_conflict, "{:?}", preview.error_rows);
+        assert_eq!(codes[0].3, instore(2, 2, 2));
+        assert_eq!(codes[1].3, instore(2, 2, 3));
+        let saved = commit_import(&mut conn, preview.valid_rows, vec![], "").unwrap();
+        assert_eq!(saved.created_count, 2);
+        assert_eq!(reservations(&conn), 4);
+    }
+
+    #[test]
+    #[serial]
     fn test_allocation_req101_issue_skips_key_of_unregistered_csv_reservation() {
         // REQ-101 / REQ-104 / 30 §4.3: 準備だけの品のキーはまだ products に無い。
         let (dir, mut conn) = setup_test_db();

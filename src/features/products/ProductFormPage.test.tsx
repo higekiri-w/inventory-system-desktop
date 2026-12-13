@@ -237,6 +237,28 @@ describe("ProductFormPage (UI-01b)", () => {
       });
     });
 
+    it("REQ-101 / REQ-907 UI-01b-D27: 前回の失敗を再訪後の取得結果にしない", async () => {
+      const client = new QueryClient();
+      mockGetSettings.mockRejectedValueOnce(new Error("読取り失敗"));
+      const first = renderReregister(client);
+      await screen.findByText("復元の前の内容を読めませんでした");
+      first.unmount();
+      let resolve!: (settings: Awaited<ReturnType<typeof commands.getSettings>>) => void;
+      mockGetSettings.mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done;
+        }),
+      );
+      renderReregister(client);
+      await waitFor(() => {
+        expect(mockGetSettings).toHaveBeenCalledTimes(2);
+      });
+      expect(screen.queryByText("復元の前の内容を読めませんでした")).toBeNull();
+      expect(screen.queryByLabelText(/^商品名/)).toBeNull();
+      resolve(settingsOf([rowOf(PREVIOUS)]));
+      expect(await screen.findByLabelText(/^商品名/)).toHaveValue(PREVIOUS.name);
+    });
+
     it("REQ-101 / REQ-907 UI-01b-D27: すぐに再訪しても最新の品名と数量を一緒に入れる", async () => {
       const client = new QueryClient();
       const view = renderReregister(client);
