@@ -154,6 +154,7 @@ mod tests {
 
     fn seed_product_with_stock(conn: &db::DbConnection, code: &str, stock: i64, unit: &str) {
         let product = crate::db::product_repo::NewProduct {
+            instore_code: None,
             product_code: code.to_string(),
             jan_code: None,
             name: format!("テスト商品_{}", code),

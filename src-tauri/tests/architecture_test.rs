@@ -4,7 +4,7 @@
 //! UI → CMD → BIZ → IO の一方向のみ。各層が禁止された層に依存していないことを保証する。
 //!
 //! rust_arkitect は target/ 内の自動生成ファイルで panic するため不採用。
-//! 代わりに `use crate::` 文を直接パースして依存関係を検査する。
+//! syn で use の各参照先と完全修飾パスを読み、依存関係を検査する。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ const LAYER_EXCEPTIONS: &[(&str, &str)] = &[];
 /// biz/ → cmd への依存禁止（db, io は IO層なので許可）
 /// cmd/ → db, io への直接依存禁止（biz のみ許可）
 /// io/  → biz, cmd, db への依存禁止（純関数層）
+/// mnt/ → biz, cmd への依存禁止（CMD が MNT を呼ぶ。BIZ の決まりが要るときは CMD が関数を渡す。71 §71.7）
 const LAYER_RULES: &[LayerRule] = &[
     LayerRule {
         layer: "db",
@@ -48,6 +49,10 @@ const LAYER_RULES: &[LayerRule] = &[
     LayerRule {
         layer: "io",
         forbidden: &["biz", "cmd", "db"],
+    },
+    LayerRule {
+        layer: "mnt",
+        forbidden: &["biz", "cmd"],
     },
 ];
 
@@ -69,66 +74,137 @@ fn collect_rs_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// ソースファイル内の `use crate::{module}` パターンを検出
-/// `#[cfg(test)]` ブロック内は除外（テスト専用の cross-layer import を許容）
-fn find_forbidden_imports(
-    file_path: &Path,
-    forbidden_modules: &[&str],
-) -> Vec<(usize, String, String)> {
-    let content = fs::read_to_string(file_path).expect("ファイル読み込み失敗");
-    let mut violations = Vec::new();
-    let mut in_cfg_test = false;
-    let mut brace_depth: i32 = 0;
-
-    for (line_no, line) in content.lines().enumerate() {
-        let trimmed = line.trim();
-
-        // #[cfg(test)] ブロックの開始を検出
-        if trimmed.contains("#[cfg(test)]") {
-            in_cfg_test = true;
-            brace_depth = 0;
-            continue;
-        }
-
-        // #[cfg(test)] ブロック内のブレース追跡
-        if in_cfg_test {
-            for ch in trimmed.chars() {
-                if ch == '{' {
-                    brace_depth += 1;
-                } else if ch == '}' {
-                    brace_depth -= 1;
-                    if brace_depth <= 0 {
-                        in_cfg_test = false;
-                        break;
-                    }
-                }
+/// グループの各末端を（公開名、参照先）に展開する。層の検査と直接再公開の検査で共用する。
+fn use_paths(tree: &syn::UseTree, prefix: &str, paths: &mut Vec<(String, String)>) {
+    use syn::UseTree;
+    match tree {
+        UseTree::Group(group) => {
+            for item in &group.items {
+                use_paths(item, prefix, paths);
             }
-            continue;
         }
+        UseTree::Path(path) => use_paths(&path.tree, &format!("{prefix}{}::", path.ident), paths),
+        UseTree::Name(name) => {
+            paths.push((name.ident.to_string(), format!("{prefix}{}", name.ident)))
+        }
+        UseTree::Rename(rename) => paths.push((
+            rename.rename.to_string(),
+            format!("{prefix}{}", rename.ident),
+        )),
+        UseTree::Glob(_) => paths.push(("*".into(), format!("{prefix}*"))),
+    }
+}
 
-        // コメント行はスキップ
-        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
-            continue;
-        }
-        // インラインコメント部分を除去してからチェック
-        let code_part = trimmed.split("//").next().unwrap_or(trimmed);
-        for forbidden in forbidden_modules {
-            // use crate::forbidden_module パターンを検出
-            let patterns = [
-                format!("use crate::{}", forbidden),
-                format!("crate::{}::", forbidden),
-                format!("crate::{} ", forbidden),
-                format!("crate::{};", forbidden),
-                format!("crate::{},", forbidden),
-                format!("crate::{}}}", forbidden),
-            ];
-            if patterns.iter().any(|pat| code_part.contains(pat.as_str())) {
-                violations.push((line_no + 1, forbidden.to_string(), trimmed.to_string()));
-                break;
+fn find_forbidden_imports(file_path: &Path, forbidden: &[&str]) -> Vec<(String, String)> {
+    use syn::visit::{self, Visit};
+    struct Imports<'a> {
+        forbidden: &'a [&'a str],
+        violations: Vec<(String, String)>,
+    }
+    impl Imports<'_> {
+        fn record(&mut self, path: String) {
+            if let Some(module) = path
+                .strip_prefix("crate::")
+                .and_then(|p| p.split("::").next())
+            {
+                if self.forbidden.contains(&module) {
+                    self.violations.push((module.to_string(), path));
+                }
             }
         }
     }
-    violations
+    fn test_only(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| {
+            a.path().is_ident("cfg") && a.parse_args::<syn::Ident>().is_ok_and(|arg| arg == "test")
+        })
+    }
+    impl<'ast> Visit<'ast> for Imports<'_> {
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            if !test_only(&item.attrs) {
+                visit::visit_item_mod(self, item);
+            }
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if !test_only(&item.attrs) {
+                visit::visit_item_fn(self, item);
+            }
+        }
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            if test_only(&item.attrs) {
+                return;
+            }
+            let mut paths = Vec::new();
+            use_paths(&item.tree, "", &mut paths);
+            for (_, path) in paths {
+                self.record(path);
+            }
+        }
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            if path.segments.first().is_some_and(|s| s.ident == "crate") {
+                self.record(
+                    path.segments
+                        .iter()
+                        .map(|s| s.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                );
+            }
+            visit::visit_path(self, path);
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            // マクロの引数は syn の Path にならない。入れ子の引数の直接参照も拾う。
+            fn scan(imports: &mut Imports<'_>, mut cursor: syn::buffer::Cursor<'_>) {
+                while let Some((_, next)) = cursor.token_tree() {
+                    if let Some((inside, _, _, _)) = cursor.any_group() {
+                        scan(imports, inside);
+                    }
+                    if let Some((ident, rest)) = cursor.ident() {
+                        if ident == "crate" {
+                            if let Some((module, _)) = rest
+                                .punct()
+                                .filter(|(p, _)| p.as_char() == ':')
+                                .and_then(|(_, r)| r.punct())
+                                .filter(|(p, _)| p.as_char() == ':')
+                                .and_then(|(_, r)| r.ident())
+                            {
+                                imports.record(format!("crate::{module}"));
+                            }
+                        }
+                    }
+                    cursor = next;
+                }
+            }
+            scan(
+                self,
+                syn::buffer::TokenBuffer::new2(mac.tokens.clone()).begin(),
+            );
+            visit::visit_macro(self, mac);
+        }
+    }
+    let source = fs::read_to_string(file_path).expect("read Rust source");
+    let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", file_path.display()));
+    let mut imports = Imports {
+        forbidden,
+        violations: Vec::new(),
+    };
+    if !test_only(&file.attrs) {
+        imports.visit_file(&file);
+    }
+    imports.violations
+}
+
+#[test]
+fn mnt_rejects_direct_and_grouped_biz_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("restore.rs");
+    for source in [
+        "fn f() { let v = vec![crate::biz::x()]; }",
+        "fn f() { let _rule = crate::biz::instore_code::allows_pair; }",
+        "fn f() { use crate::{db::DbError, biz::{instore_code::allows_pair as rule}}; }",
+    ] {
+        fs::write(&file, source).unwrap();
+        assert_eq!(find_forbidden_imports(&file, &["biz"]).len(), 1, "{source}");
+    }
 }
 
 #[test]
@@ -142,7 +218,7 @@ fn layer_dependency_rules() {
 
         for file_path in &rs_files {
             let violations = find_forbidden_imports(file_path, rule.forbidden);
-            for (line_no, forbidden_mod, line_content) in &violations {
+            for (forbidden_mod, reference) in &violations {
                 let relative = file_path.strip_prefix(&src_dir).unwrap_or(file_path);
                 let relative_str = relative.display().to_string().replace('\\', "/");
 
@@ -155,8 +231,8 @@ fn layer_dependency_rules() {
                 }
 
                 all_violations.push(format!(
-                    "  {}:{} — {}/が{}に依存: {}",
-                    relative_str, line_no, rule.layer, forbidden_mod, line_content
+                    "  {} — {}/が{}に依存: {}",
+                    relative_str, rule.layer, forbidden_mod, reference
                 ));
             }
         }
@@ -447,76 +523,27 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :10
 ];
 
-/// 既存の brace 深度追跡と同様、複数行の公開文を閉じ括弧まで束ねる。
-/// ponytail: Rust の構文解析器ではない。直接 crate::db/io パスのみが D-083 の対象。
+/// 公開された db / io の参照先を列挙する（D-083）。
 fn direct_db_io_reexports(file: &Path) -> Vec<(String, String)> {
-    let content = fs::read_to_string(file).expect("re-export source");
-    let mut statement = String::new();
-    let mut depth = 0_i32;
-    let mut exports = Vec::new();
-    for line in content.lines() {
-        let mut code = line.split("//").next().unwrap_or("").trim();
-        if code.starts_with("/*") {
-            let Some((_, rest)) = code.split_once("*/") else {
-                continue;
-            };
-            // D-083: 同一行の block comment で後続の直接再公開を隠させない。
-            code = rest.trim();
-        }
-        if code.starts_with('*') {
-            continue;
-        }
-        if statement.is_empty() {
-            let Some(path) = code
-                .strip_prefix("pub use ")
-                .or_else(|| code.strip_prefix("pub(crate) use "))
-            else {
-                continue;
-            };
-            if !path.starts_with("crate::") && !path.starts_with('{') {
-                continue;
+    use syn::visit::{self, Visit};
+    #[derive(Default)]
+    struct Exports(Vec<(String, String)>);
+    impl<'ast> Visit<'ast> for Exports {
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            if !matches!(item.vis, syn::Visibility::Inherited) {
+                use_paths(&item.tree, "", &mut self.0);
             }
-            statement.push_str(path);
-        } else {
-            statement.push_str(code);
+            visit::visit_item_use(self, item);
         }
-        depth += code.chars().filter(|&c| c == '{').count() as i32;
-        depth -= code.chars().filter(|&c| c == '}').count() as i32;
-        if depth != 0 || !code.ends_with(';') {
-            continue;
-        }
-        let path = statement.trim_end_matches(';');
-        let mut paths = Vec::new();
-        if let Some((prefix, group)) = path.split_once('{') {
-            let group = group
-                .strip_suffix('}')
-                .expect("D-083: unsupported re-export group");
-            for symbol in group.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                assert!(
-                    !symbol.contains(['{', '}']),
-                    "D-083: unsupported nested group"
-                );
-                paths.push(format!("{}{symbol}", prefix.trim()));
-            }
-        } else {
-            paths.push(path.to_string());
-        }
-        // crate 直下 / outer group も展開してから各 leaf の full path で判定する。
-        for path in paths {
-            if !path.starts_with("crate::db::") && !path.starts_with("crate::io::") {
-                continue;
-            }
-            let symbol = path.rsplit("::").next().unwrap();
-            exports.push((symbol.to_string(), path));
-        }
-        statement.clear();
     }
-    assert!(
-        statement.is_empty(),
-        "D-083: unterminated re-export in {}",
-        file.display()
-    );
+    let source = fs::read_to_string(file).expect("re-export source");
+    let syntax = syn::parse_file(&source).expect("Rust re-export source");
+    let mut exports = Exports::default();
+    exports.visit_file(&syntax);
     exports
+        .0
+        .retain(|(_, p)| p.starts_with("crate::db::") || p.starts_with("crate::io::"));
+    exports.0
 }
 
 /// 両方向の差分にすることで、例外表だけが残る削除も検出する。

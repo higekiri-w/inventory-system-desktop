@@ -1029,6 +1029,7 @@ mod tests {
 
     fn seed_product(conn: &DbConnection, code: &str, dept_id: i64) {
         let product = NewProduct {
+            instore_code: None,
             product_code: code.to_string(),
             jan_code: None,
             name: format!("商品{}", code),

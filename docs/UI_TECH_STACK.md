@@ -576,6 +576,8 @@ CMD層の `CmdError` は `kind: string` / `message: string` / `field?` / `error_
 | `accept` | `string` | 必須 | dialog filter の拡張子リストへ変換（`.csv` 等のカンマ区切り、`image/*` は jpg/jpeg/png/gif/webp 展開）。`button` の `data-accept` にもそのまま反映 |
 | `ariaLabel` | `string` | 必須 | 選択ボタンの `aria-label` |
 | `buttonLabel` | `string` | 必須 | 選択ボタンの表示文言 |
+| `onReadStart` | `() => void` | 省略可 | 商品CSVの選択と選び直しで使用。ボタンはダイアログを開く直前、ドロップはファイルがあるときの読取り直前に 1 回通知する。無効時は通知しない。キャンセル時も開始を通知する。 |
+| `onReadEnd` | `() => void` | 省略可 | 開始した操作の終了時に同じ描画の関数を1回呼ぶ。選択の取消と失敗を含む。無効時・空のドロップでは呼ばない。 |
 | `onSelect` | `(file: PickedFile) => void` | 必須 | native dialog 経路・drag&drop 経路とも成功時に同一契約 `{ bytes, filename, size }` で呼ばれる |
 | `onError` | `(message: string) => void` | 省略可 | 読取り失敗時に呼ばれる。**未指定時は `toast.error("ファイルの選択または読み取りに失敗しました")` にフォールバック**（behavior 正典はこの表、visual 側は catalog ⑭） |
 | `disabled` | `boolean` | `false` | ボタン・dropzone とも操作不能にする（`chooseFile` / `handleDrop` とも disabled 時は early return） |

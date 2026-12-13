@@ -1754,6 +1754,7 @@ mod tests {
 
     fn seed_product(conn: &DbConnection, product_code: &str, stock_quantity: i64) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: format!("商品{}", product_code),
@@ -1826,6 +1827,7 @@ mod tests {
         stock_quantity: i64,
     ) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: jan_code.map(str::to_string),
             name: format!("商品{}", product_code),
@@ -1971,6 +1973,7 @@ mod tests {
         cost_price_centi: i64,
     ) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: format!("商品{}", product_code),

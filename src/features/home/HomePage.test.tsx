@@ -7,7 +7,10 @@ import { toast } from "sonner";
 
 import { commands } from "@/lib/bindings";
 import { scrollPageToTop } from "@/lib/page-scroll";
-import { consumeRestoreSuccessPending } from "@/lib/restore-success-notification";
+import {
+  consumeRestoreResult,
+  consumeRestoreSuccessPending,
+} from "@/lib/restore-success-notification";
 import type {
   CmdError,
   CsvImport,
@@ -50,6 +53,7 @@ vi.mock("@/lib/bindings", () => ({
 vi.mock("@/lib/page-scroll", () => ({ scrollPageToTop: vi.fn() }));
 vi.mock("@/lib/restore-success-notification", () => ({
   consumeRestoreSuccessPending: vi.fn(),
+  consumeRestoreResult: vi.fn(() => null),
 }));
 
 const mockGetDailySales = vi.mocked(commands.getDailySales);
@@ -85,6 +89,7 @@ function makeProduct(productCode: string, stockQuantity: number): ProductWithRel
   return {
     product_code: productCode,
     jan_code: null,
+    instore_code: null,
     name: `synthetic-${productCode}`,
     department_id: 1,
     supplier_id: null,
@@ -213,6 +218,86 @@ describe("HomePage UI-00 orchestration wiring", () => {
 
     expect(await screen.findByText("バックアップから復元しました")).toBeInTheDocument();
     expect(mockScrollPageToTop).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-907 / 68 §68.4 手順 7: 控えの採番表から再開した復元は、控えの作成日時と剥がす案内・復元の後に直す品の入口を出す", async () => {
+    mockConsumeRestoreSuccessPending.mockReturnValue(true);
+    vi.mocked(consumeRestoreResult).mockReturnValueOnce({
+      used_backup_allocation: true,
+      backup_created_at: "2026-12-01 09:30:00",
+      missing_products: [
+        {
+          product_code: "2402000010016",
+          instore_code: "2402000010016",
+          has_reservation: true,
+          previous: null,
+        },
+      ],
+      jan_cleared_products: [
+        {
+          product_code: "4900000000024",
+          name: "毛糸 白",
+          number: "2402000020015",
+          holder_product_code: "K-1",
+          holder_name: "毛糸 青",
+        },
+      ],
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /戻した控えは 2026-12-01 09:30:00 のものです。それより後に発行したラベルは以前からある商品も含めて剥がしてください/,
+      ),
+    ).toBeInTheDocument();
+    // 控えに無い品 1 件と、元JAN を空にした品 1 件（TD-1278・TD-1279）。N は結果の 2 つの一覧の合計で、売上の取込みの項目は数えない
+    expect(screen.getByText(/復元の後に直す品が 2 件あります。/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/控えを取った日（12月1日）より後の日の売上を取り込んでください。/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "復元の後に直す品の一覧を開く" })).toHaveAttribute(
+      "href",
+      "/settings/backup",
+    );
+  });
+
+  it("REQ-901 / 68 §68.4 手順 7・UI-11b-D17（sales_reimport）: 直す品が 0 件の復元でも、控えより後の売上の取込みの文と一覧への link を毎回出す", async () => {
+    mockConsumeRestoreSuccessPending.mockReturnValue(true);
+    vi.mocked(consumeRestoreResult).mockReturnValueOnce({
+      used_backup_allocation: false,
+      backup_created_at: "2026-12-01 09:30:00",
+      missing_products: [],
+      jan_cleared_products: [],
+    });
+
+    const view = renderPage();
+
+    expect(await screen.findByText("バックアップから復元しました")).toBeInTheDocument();
+    expect(screen.queryByText(/戻した控えは/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/復元の後に直す品が/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/控えを取った日（12月1日）より後の日の売上を取り込んでください。/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "復元の後に直す品の一覧を開く" })).toHaveAttribute(
+      "href",
+      "/settings/backup",
+    );
+    view.unmount();
+
+    // 作成日時が日時として読めない控え（file 名。71 MNT-01-D15）は、日付を作らない文にする
+    mockConsumeRestoreSuccessPending.mockReturnValue(true);
+    vi.mocked(consumeRestoreResult).mockReturnValueOnce({
+      used_backup_allocation: false,
+      backup_created_at: "backup 2024.db",
+      missing_products: [],
+      jan_cleared_products: [],
+    });
+    renderPage();
+    expect(
+      await screen.findByText(/戻したバックアップより後の売上を取り込んでください。/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/控えを取った日/)).not.toBeInTheDocument();
   });
 
   it("UI-11b-D12 Matrix T5: 復元成功 flag なしの通常 mount では scroll しない", async () => {

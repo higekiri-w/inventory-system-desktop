@@ -6,11 +6,18 @@
 import { CheckCircle2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Link } from "@tanstack/react-router";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
 import { scrollPageToTop } from "@/lib/page-scroll";
-import { consumeRestoreSuccessPending } from "@/lib/restore-success-notification";
+import type { RestoreBackupResult } from "@/lib/bindings";
+import {
+  consumeRestoreResult,
+  consumeRestoreSuccessPending,
+} from "@/lib/restore-success-notification";
+import { RestorePeelGuidance } from "@/features/backup-restore/RestorePeelGuidance";
+import { salesReimportHeading } from "@/features/backup-restore/RestoreMissingProducts";
 import { useOffsiteBackupStatus } from "@/features/backup-restore/useOffsiteBackupStatus";
 import { InventoryActionGrid } from "./components/InventoryActionGrid";
 import { MiscActionRow } from "./components/MiscActionRow";
@@ -27,12 +34,17 @@ const todayFormatter = new Intl.DateTimeFormat("ja-JP", {
   weekday: "short",
 });
 
+/** 復元の後に直す品の数（控えに無い品と、元JAN を空にした品。68 §68.4） */
+const restoreFixCount = (result: RestoreBackupResult) =>
+  result.missing_products.length + result.jan_cleared_products.length;
+
 export function HomePage() {
   const summary = useHomeSummary();
   // UI-00-D12: useHomeSummary の 4 query とは別の独立 query（バックアップ画面と同じ key）
   const offsiteStatus = useOffsiteBackupStatus();
   const today = todayFormatter.format(new Date());
   const [showRestoreSuccessAlert, setShowRestoreSuccessAlert] = useState(false);
+  const [restoreResult, setRestoreResult] = useState<RestoreBackupResult | null>(null);
 
   // UI-11b-D11: 復元成功の in-memory one-shot flag を mount 時に一度だけ取り込む。
   // render 中の直接 read は StrictMode の discard render に先食いされ得るため
@@ -41,6 +53,7 @@ export function HomePage() {
   // 同一 mount 中は他の re-render で false に戻さないため、mount 中は表示を維持する。
   useEffect(() => {
     if (consumeRestoreSuccessPending()) {
+      setRestoreResult(consumeRestoreResult());
       setShowRestoreSuccessAlert(true);
       scrollPageToTop();
     }
@@ -77,6 +90,21 @@ export function HomePage() {
         <Alert className="border-success bg-success-soft text-success-strong">
           <CheckCircle2 />
           <AlertTitle>バックアップから復元しました</AlertTitle>
+          {/* 68 §68.4 手順 7: 43 §43.9 の結果に応じた次の案内。売上の取込みの文と一覧への link は毎回出す（UI-11b-D17） */}
+          {restoreResult !== null ? (
+            <AlertDescription className="space-y-2">
+              <RestorePeelGuidance result={restoreResult} />
+              <p>
+                {restoreFixCount(restoreResult) > 0
+                  ? `復元の後に直す品が ${restoreFixCount(restoreResult).toLocaleString()} 件あります。`
+                  : null}
+                {salesReimportHeading(restoreResult.backup_created_at)}。
+                <Link to="/settings/backup" className="underline">
+                  復元の後に直す品の一覧を開く
+                </Link>
+              </p>
+            </AlertDescription>
+          ) : null}
         </Alert>
       ) : null}
 

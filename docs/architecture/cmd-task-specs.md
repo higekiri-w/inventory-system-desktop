@@ -12,7 +12,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-01: 商品コマンド群
 
-`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`preview_import`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
+`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`list_prepared_instore_csvs`・`preview_prepared_instore_csv`・`export_prepared_instore_csv`・`preview_import`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|

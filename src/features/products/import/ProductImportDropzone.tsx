@@ -1,11 +1,13 @@
 import { FilePicker, type PickedFile } from "@/components/FilePicker";
 
 export interface ProductImportDropzoneProps {
+  onReadStart: () => void;
   onFileSelect: (file: PickedFile) => void;
   disabled?: boolean;
 }
 
 export function ProductImportDropzone({
+  onReadStart,
   onFileSelect,
   disabled = false,
 }: ProductImportDropzoneProps) {
@@ -19,6 +21,7 @@ export function ProductImportDropzone({
       maxSizeLabel="上限 20MB"
       className="min-h-72"
       disabled={disabled}
+      onReadStart={onReadStart}
       onSelect={onFileSelect}
     />
   );

@@ -77,6 +77,12 @@ pub fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String> {
 
     let headers = parse_header_line(lines[0])?;
 
+    let unnamed: Vec<usize> = headers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| name.is_empty().then_some(index))
+        .collect();
+
     // Step 5: データ行パース（2行目以降）
     let mut rows = Vec::new();
     let mut parse_errors = Vec::new();
@@ -103,6 +109,19 @@ pub fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String> {
                 ),
             });
             continue;
+        }
+
+        if unnamed.len() > 1
+            && unnamed
+                .iter()
+                .any(|&i| fields.get(i).is_some_and(|v| !v.trim().is_empty()))
+        {
+            let positions = unnamed
+                .iter()
+                .map(|i| format!("{} 列目", i + 1))
+                .collect::<Vec<_>>()
+                .join("と ");
+            return Err(format!("{positions}に、列の名前が無いまま値が入っています。列に名前を付けるか、要らない列を消してから読み直してください"));
         }
 
         // 全フィールドが空の行はスキップ

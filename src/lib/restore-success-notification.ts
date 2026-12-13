@@ -8,11 +8,23 @@
 // module scope の変数のみで状態を持つため reload / アプリ再起動で自動的に消滅する
 // (one-shot 性の構造的な保証)。
 
+import type { RestoreBackupResult } from "@/lib/bindings";
+
 let restoreSuccessPending = false;
+// 43 §43.9 の結果（控えの採番表からの再開・欠落品）。flag と同じ寿命で、ホームの案内だけが読む
+let restoreResult: RestoreBackupResult | null = null;
 
 /** 復元成功時に producer (BackupRestorePage) が navigate 前に呼ぶ。 */
-export function setRestoreSuccessPending(): void {
+export function setRestoreSuccessPending(result: RestoreBackupResult | null = null): void {
   restoreSuccessPending = true;
+  restoreResult = result;
+}
+
+/** `consumeRestoreSuccessPending` が真を返した直後に、同じ effect の中で一度だけ読む（読むと消える） */
+export function consumeRestoreResult(): RestoreBackupResult | null {
+  const result = restoreResult;
+  restoreResult = null;
+  return result;
 }
 
 /**
@@ -21,6 +33,7 @@ export function setRestoreSuccessPending(): void {
  */
 export function clearRestoreSuccessPending(): void {
   restoreSuccessPending = false;
+  restoreResult = null;
 }
 
 /**

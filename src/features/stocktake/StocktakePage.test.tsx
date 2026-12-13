@@ -221,8 +221,6 @@ beforeEach(() => {
       id: 1,
       name: "毛糸",
       z005_name: null,
-      code_prefix: null,
-      next_seq: 1,
       created_at: "2026-01-01T00:00:00",
     },
   ];

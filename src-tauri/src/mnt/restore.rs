@@ -1,11 +1,18 @@
 //! MNT-01-D1/D4/D5: crash-consistent restore transaction and startup reconciliation.
 
 use crate::constants::{PLU_EXPORT_LIMIT, SCANNING_PLU_MEMORY_START};
+use crate::db::instore_code_repo::{
+    self, AllocationTables, NumberPairRule, NumberUse, ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY,
+    PLU_EXPORT_ID_KEY, RESTORE_JAN_CLEARED_PRODUCTS_KEY, RESTORE_MISSING_PRODUCTS_KEY,
+    RESTORE_SALES_REIMPORT_SINCE_KEY,
+};
 use crate::db::plu_slot_repo::{
     self, parse_settlement_no, PluSlot, SNAPSHOT_AT_KEY, SNAPSHOT_SETTLEMENT_NO_KEY,
-    SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
+    SNAPSHOT_UNRECORDED_CODES_KEY, SNAPSHOT_WAIT_NEXT_CLOSE_KEY,
 };
+use crate::db::product_repo::{ProductStockUnit, ProductTaxRate, ProductWithRelations};
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -386,6 +393,8 @@ fn rollback_after_failure(
 struct PluRecord {
     settlement_no: Option<String>,
     snapshot_at: Option<String>,
+    /// 観測したが枠の記録に無い番号（枠と同じ照合の結果なので、枠と一緒に引き継ぐ）
+    unrecorded_codes: Option<String>,
     slots: Vec<PluSlot>,
 }
 
@@ -400,6 +409,7 @@ fn read_current_plu_record(conn: &DbConnection) -> (Option<String>, Option<PluRe
         let record = PluRecord {
             settlement_no: setting(SNAPSHOT_SETTLEMENT_NO_KEY)?,
             snapshot_at: setting(SNAPSHOT_AT_KEY)?,
+            unrecorded_codes: setting(SNAPSHOT_UNRECORDED_CODES_KEY)?,
             slots: plu_slot_repo::list_slots(conn)?,
         };
         // 引き継ぎは先に全行を空きにするので、行が欠けたまま引き継ぐと、欠けた番号の backup の枠が空きになる
@@ -424,6 +434,353 @@ fn read_current_plu_record(conn: &DbConnection) -> (Option<String>, Option<PluRe
     }
 }
 
+/// 復元で欠落と分かった品（43 §43.9、68 §68.4）。`app_settings` の `restore_missing_products` にも同じ形で残す
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestoreMissingProduct {
+    /// 商品の不変キー
+    pub product_code: String,
+    pub instore_code: String,
+    /// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
+    pub has_reservation: bool,
+    /// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+    pub previous: Option<RestorePreviousProduct>,
+}
+
+/// 復元の前の値の 1 組（43 §43.9、71 MNT-01-D14）: その品が欠けた復元の直前の products の値。
+/// 商品の 1 行から作り、欄ごとに出どころを混ぜない。部門と取引先は名前で持つ（ID は戻した DB で別の物を指しうる）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestorePreviousProduct {
+    pub name: String,
+    pub jan_code: Option<String>,
+    pub department_name: String,
+    pub supplier_name: Option<String>,
+    pub selling_price: i64,
+    pub cost_price_centi: i64,
+    pub tax_rate: ProductTaxRate,
+    pub stock_unit: ProductStockUnit,
+    /// DB の単位（`m` の品は cm。負もある）。要再確認だった品は代表の値
+    pub stock_quantity: i64,
+    /// 在庫が要再確認だった品の範囲（TD-1292）。要再確認でなければ None
+    pub stock_range: Option<RestorePreviousStockRange>,
+    pub maker_code: Option<String>,
+    pub pos_stock_sync: bool,
+    /// 廃番の印（TD-1288。登録の要求には入れず、一覧が「前は廃番でした」と伝える）
+    pub is_discontinued: bool,
+}
+
+/// 要再確認だった在庫の範囲（DB の単位。products の `stock_range_low`・`stock_range_high`）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestorePreviousStockRange {
+    pub low: i64,
+    pub high: i64,
+}
+
+impl RestorePreviousProduct {
+    /// 行の形の決まりのうち、範囲の値の並び（43 §43.9: `low <= stock_quantity <= high`）。書く所と読む所が同じ判定を使う
+    fn range_in_order(&self) -> bool {
+        self.stock_range.as_ref().is_none_or(|range| {
+            range.low <= self.stock_quantity && self.stock_quantity <= range.high
+        })
+    }
+
+    /// 商品の 1 行から 1 組を作る（手順 2a）。写しが範囲の値の並びに合わない品は None
+    /// （合わない 1 組を一覧に書くと、読む所が一覧の全体を読めなくなる。組は呼出し側が残す）
+    fn from_product(found: ProductWithRelations) -> Option<Self> {
+        let stock_range = match (
+            found.stock_recheck,
+            found.stock_range_low,
+            found.stock_range_high,
+        ) {
+            (false, _, _) => None,
+            (true, Some(low), Some(high)) => Some(RestorePreviousStockRange { low, high }),
+            (true, _, _) => return None,
+        };
+        let product = found.product;
+        Some(Self {
+            name: product.name,
+            jan_code: product.jan_code,
+            department_name: found.department_name,
+            supplier_name: found.supplier_name,
+            selling_price: product.selling_price,
+            cost_price_centi: product.cost_price_centi,
+            tax_rate: product.tax_rate,
+            stock_unit: product.stock_unit,
+            stock_quantity: product.stock_quantity,
+            stock_range,
+            maker_code: product.maker_code,
+            pos_stock_sync: product.pos_stock_sync,
+            is_discontinued: product.is_discontinued,
+        })
+        .filter(Self::range_in_order)
+    }
+}
+
+/// 2 つの一覧の行の形の決まり（43 §43.9）のうち、欄の集合: 型の定義が挙げる欄を、入れ子の中まで全部持つ行だけを読む。
+/// serde は `Option` の欄の欠けを None と読むので、読んだ行を書き戻した形と元の JSON を比べて欠けを見つける
+/// （欄の名をここに並べない。型に欄を足せば、この検査もその欄を見る）。広げる前の形の行も、ここで形が違う行になる
+fn parse_restore_rows<T: Serialize + DeserializeOwned>(json: &str) -> Result<Vec<T>, String> {
+    let raw: serde_json::Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let rows: Vec<T> = serde_json::from_value(raw.clone()).map_err(|error| error.to_string())?;
+    if serde_json::to_value(&rows).map_err(|error| error.to_string())? != raw {
+        return Err("型の定義と欄の集合が違う行があります".to_string());
+    }
+    Ok(rows)
+}
+
+/// `restore_missing_products` の行を読む（欄の集合と、範囲の値の並び。43 §43.9 の行の形の決まり）
+fn parse_missing_rows(json: &str) -> Result<Vec<RestoreMissingProduct>, String> {
+    let rows: Vec<RestoreMissingProduct> = parse_restore_rows(json)?;
+    let in_order = |row: &RestoreMissingProduct| {
+        row.previous
+            .as_ref()
+            .is_none_or(RestorePreviousProduct::range_in_order)
+    };
+    if !rows.iter().all(in_order) {
+        return Err("要再確認の範囲の値の並びが違う行があります".to_string());
+    }
+    Ok(rows)
+}
+
+/// 復元の成功の結果（43 §43.9）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct RestoreBackupResult {
+    /// 控えの採番表から発番待ちで再開したか（控えより後に発行したラベルを剥がす案内を出す）
+    pub used_backup_allocation: bool,
+    /// 選んだ控えの作成日時（file 名から読めなければ file 名）
+    pub backup_created_at: String,
+    pub missing_products: Vec<RestoreMissingProduct>,
+    /// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
+    pub jan_cleared_products: Vec<RestoreJanClearedProduct>,
+}
+
+/// 復元が元JAN を空にした品（71 §71.7 手順 6a の 6、68 §68.4）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
+/// 控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct RestoreJanClearedProduct {
+    /// 元JAN を空にした品の不変キーと品名
+    pub product_code: String,
+    pub name: String,
+    /// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
+    pub number: String,
+    /// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
+    pub holder_product_code: String,
+    pub holder_name: Option<String>,
+}
+
+/// 手順 6a の 4〜6 の結果（控えの採番表から発番待ちで始めたか、欠落品、元JAN を空にした品）
+type InstoreCarry = (
+    bool,
+    Vec<RestoreMissingProduct>,
+    Vec<RestoreJanClearedProduct>,
+);
+
+/// 復元の前の DB の採番の 1 組と、欠落品の照合に渡す品（71 §71.7 ステップ 2a）
+struct InstoreRecord {
+    /// 採番表・発番待ち・基準回数。読めなければ None（PLU の記録の成否と区別する）
+    allocation: Option<(AllocationTables, Option<String>, Option<String>)>,
+    /// 店内コード付きの商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
+    /// 商品が先: 1 組は、商品を読めたら商品のもの、次に有効な前回の一覧の行のもの（手順 6a の 6 の拾い方）
+    known: Vec<RestoreMissingProduct>,
+}
+
+fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
+    let setting = |key| db::system_repo::get_setting(conn, key);
+    let allocation = (|| {
+        Ok::<_, DbError>((
+            instore_code_repo::read_allocation(conn)?,
+            setting(ISSUE_WAIT_KEY)?,
+            setting(ISSUE_BASELINE_KEY)?,
+        ))
+    })();
+    if let Err(error) = &allocation {
+        tracing::warn!(%error, "復元の前の DB の採番表を読めないので、控えの採番表から発番待ちで始めます（復元は続けます）");
+    }
+    // 読めなくても、採用した予約の発行先は手順 6a の 6 が復元の前の値なしで一覧に残す
+    let mut known: Vec<RestoreMissingProduct> = db::product_repo::list_with_instore_code(conn)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "復元の前の商品を読めないので、復元の後に直す品の一覧に復元の前の値と予約の無い品を載せられません（復元は続けます）");
+            Vec::new()
+        })
+        .into_iter()
+        .filter_map(|found| {
+            let product_code = found.product.product_code.clone();
+            let instore_code = found.product.instore_code.clone()?;
+            // 範囲の値の並びに合わない写しは 1 組だけを使わず、組は残す（1 組は前回の一覧の行か、無し）
+            let previous = RestorePreviousProduct::from_product(found);
+            if previous.is_none() {
+                tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この品の復元の前の値を商品から採りません（復元は続けます）");
+            }
+            Some(RestoreMissingProduct {
+                product_code,
+                instore_code,
+                has_reservation: false,
+                previous,
+            })
+        })
+        .collect();
+    let previous = setting(RESTORE_MISSING_PRODUCTS_KEY)
+        .map_err(|error| error.to_string())
+        .and_then(|json| parse_missing_rows(json.as_deref().unwrap_or("[]")));
+    match previous {
+        Ok(previous) => known.extend(previous),
+        Err(error) => {
+            tracing::warn!(%error, "前回の復元の後に直す品の一覧（控えに無い品）を読めないので引き継ぎません（復元は続けます）")
+        }
+    }
+    InstoreRecord {
+        allocation: allocation.ok(),
+        known,
+    }
+}
+
+/// 71 §71.7 ステップ 6a の 4〜7: 書出し識別値を消し、採番の 1 組を決め、割当を検査して欠落品の一覧を残し、
+/// 戻した控えの作成日時を売上の取込みの印に書く。戻り値は（控えの採番表からの再開の途中か〈発番待ち〉、欠落品の一覧）
+fn carry_instore_record(
+    tx: &DbConnection,
+    current: &InstoreRecord,
+    allows_pair: NumberPairRule,
+    backup_created_at: &str,
+) -> Result<InstoreCarry, DbError> {
+    let set = |key: &str, value: Option<&str>| match value {
+        Some(value) => db::system_repo::upsert_setting(tx, key, value),
+        None => db::system_repo::delete_setting(tx, key),
+    };
+    // 4. 全対象を未反映に戻すので、復元直前・控えのどちらの書出しの確認も使わない
+    set(PLU_EXPORT_ID_KEY, None)?;
+    // 5. 復元の前の DB の採番の 1 組を引き継ぐ。回収できない・控えの予約を落とす表は採らず、控えの表から発番待ちで始める。
+    // 初期のままの表（新しい PC・未発番の店）も採らない。待ちの間の戻し直しは、初期のままでも待ち・基準ごと引き継ぐ
+    let backup_tables = instore_code_repo::read_allocation(tx)?;
+    let adopted = current.allocation.as_ref().filter(|(tables, wait, _)| {
+        (wait.is_some() || !tables.is_initial()) && tables.covers(&backup_tables)
+    });
+    match adopted {
+        Some((tables, wait, baseline)) => {
+            instore_code_repo::replace_allocation(tx, tables)?;
+            set(ISSUE_WAIT_KEY, wait.as_deref())?;
+            set(ISSUE_BASELINE_KEY, baseline.as_deref())?;
+        }
+        None => {
+            set(ISSUE_WAIT_KEY, Some("1"))?;
+            // 控えの時点の基準では解かない（戻した後に読む SD で決め直す）
+            set(ISSUE_BASELINE_KEY, None)?;
+        }
+    }
+    // 6. 割当の検査: 同じキーで番号が空なら戻す。一致は保つ。不一致・欠落は予約を残す（入口の割当検査が拒む）
+    let reservations = instore_code_repo::list_reservations(tx)?;
+    let mut missing: Vec<RestoreMissingProduct> = Vec::new();
+    let reserved = reservations
+        .iter()
+        .map(|reservation| RestoreMissingProduct {
+            product_code: reservation.product_code.clone(),
+            instore_code: reservation.instore_code.clone(),
+            has_reservation: true,
+            previous: None,
+        });
+    // 照合の鍵は〈不変キー、店内コード〉の組（番号が同じでもキーが違えば別の行）
+    for candidate in reserved.chain(current.known.iter().cloned()) {
+        if instore_code_repo::product_exists(tx, &candidate.product_code)? {
+            continue;
+        }
+        let same = |entry: &&mut RestoreMissingProduct| {
+            entry.product_code == candidate.product_code
+                && entry.instore_code == candidate.instore_code
+        };
+        match missing.iter_mut().find(same) {
+            // 1 組は先に見つけた出どころのものをそのまま使う（欄ごとに混ぜない）
+            Some(entry) => entry.previous = entry.previous.take().or(candidate.previous),
+            // 予約の有無は採用した採番表で判定し直す（無い組も一覧に残し、予約は作らない）
+            None => missing.push(RestoreMissingProduct {
+                has_reservation: reservations.iter().any(|reservation| {
+                    reservation.product_code == candidate.product_code
+                        && reservation.instore_code == candidate.instore_code
+                }),
+                ..candidate
+            }),
+        }
+    }
+    // 予約の番号は発行先のもの。発番は使われている番号を飛ばすので、控えの他品の元JAN が同じ番号なら、その元JAN は
+    // 発番の時点でもう外れていた古い値（TD-1278）。元JAN を空にして一覧に残し、発行先の番号が空なら戻す。
+    // 番号を別の品がキー・店内コードで持つ組は許す組（30 §4.3）に無いので、何も変えず予約を残す（入口の割当検査が拒む）
+    let mut jan_cleared = previous_jan_cleared(tx)?;
+    for reservation in &reservations {
+        let own = NumberUse::Instore(reservation.product_code.clone());
+        let before = instore_code_repo::product_uses_of(tx, &reservation.instore_code)?;
+        let after: Vec<NumberUse> = before
+            .iter()
+            .filter(|held| !matches!(held, NumberUse::Jan(_)))
+            .cloned()
+            .chain([own.clone()])
+            .collect();
+        if !after
+            .iter()
+            .all(|held| *held == own || allows_pair(&own, held, &before, &after))
+        {
+            continue;
+        }
+        for (product_code, name) in
+            instore_code_repo::clear_jan_code(tx, &reservation.instore_code)?
+        {
+            jan_cleared.retain(|entry| entry.product_code != product_code);
+            jan_cleared.push(RestoreJanClearedProduct {
+                product_code,
+                name,
+                number: reservation.instore_code.clone(),
+                holder_product_code: reservation.product_code.clone(),
+                holder_name: db::product_repo::find_by_product_code(tx, &reservation.product_code)?
+                    .map(|found| found.product.name)
+                    .or_else(|| {
+                        current
+                            .known
+                            .iter()
+                            .filter(|known| known.product_code == reservation.product_code)
+                            .find_map(|known| Some(known.previous.as_ref()?.name.clone()))
+                    }),
+            });
+        }
+        instore_code_repo::restore_empty_instore_code(tx, reservation)?;
+    }
+    let json =
+        serde_json::to_string(&missing).map_err(|error| DbError::QueryFailed(error.to_string()))?;
+    set(RESTORE_MISSING_PRODUCTS_KEY, Some(&json))?;
+    let json = serde_json::to_string(&jan_cleared)
+        .map_err(|error| DbError::QueryFailed(error.to_string()))?;
+    set(RESTORE_JAN_CLEARED_PRODUCTS_KEY, Some(&json))?;
+    // 7. 復元のたびに書く（控えの DB に残っていた値は読まずに置き換える。使う人が空にしていても、戻し直せば同じ値が入る）
+    set(RESTORE_SALES_REIMPORT_SINCE_KEY, Some(backup_created_at))?;
+    // 待ちの間（控えの採番表から始めて、まだ再開していない）は、戻し直しでも剥がす案内を返す
+    Ok((
+        db::system_repo::has_setting(tx, ISSUE_WAIT_KEY)?,
+        missing,
+        jan_cleared,
+    ))
+}
+
+/// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
+/// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。68 §68.4）。
+/// key が無いときだけ空。ある値を読めない・解釈できない・行の形が返却値と違う（43 §43.9）ときは `Err`
+/// （手順 6a: 復元先の読み書きの失敗は巻き戻す。空として保存すると、JAN を直す手掛かりが消える）
+fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
+    let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
+        return Ok(Vec::new());
+    };
+    // struct の欄に `deserialize_with` を付けて欠けを拒む形は、specta が型を serialize / deserialize で分けて
+    // bindings.ts の形が変わるので採らない。欄の欠けは `parse_restore_rows` が型の定義から見つける
+    let previous: Vec<RestoreJanClearedProduct> = parse_restore_rows(&json).map_err(|error| {
+        DbError::QueryFailed(format!(
+            "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
+        ))
+    })?;
+    let mut open = Vec::new();
+    for entry in previous {
+        let jan_is_empty = db::product_repo::find_by_product_code(tx, &entry.product_code)?
+            .is_some_and(|found| found.product.jan_code.is_none());
+        if jan_is_empty {
+            open.push(entry);
+        }
+    }
+    Ok(open)
+}
+
 /// 71 §71.7 ステップ 6a（MNT-01-D13、D-176）: 復元した DB の PLU の記録の 1 組を、復元の前の DB のものにするか
 /// backup のまま止めるかを決めて書き、PLU の対象の商品を全部未反映に戻す。`committed` の後には元の DB へ戻す
 /// 経路が無いので、その前に行う。どの読み書きの失敗も `Err`（呼出し側が接続を閉じて巻き戻す）
@@ -431,7 +788,10 @@ fn carry_plu_record(
     restored: &mut DbConnection,
     current_wait: Option<&str>,
     current: Option<&PluRecord>,
-) -> Result<(), DbError> {
+    instore: &InstoreRecord,
+    allows_pair: NumberPairRule,
+    backup_created_at: &str,
+) -> Result<InstoreCarry, DbError> {
     let tx = restored.transaction()?;
     // 1. 行を決める。引き継ぐのは、復元の前の DB に精算回数の key があり、backup の key がそれより大きくないとき
     // （整数で比べる。どちらかが整数として読めなければ引き継ぐ: 読めない key で止まっていた照合を restore で解かない）
@@ -459,6 +819,10 @@ fn carry_plu_record(
             plu_slot_repo::replace_all_slots(&tx, &record.slots)?;
             set(SNAPSHOT_SETTLEMENT_NO_KEY, record.settlement_no.as_deref())?;
             set(SNAPSHOT_AT_KEY, record.snapshot_at.as_deref())?;
+            set(
+                SNAPSHOT_UNRECORDED_CODES_KEY,
+                record.unrecorded_codes.as_deref(),
+            )?;
             set(SNAPSHOT_WAIT_NEXT_CLOSE_KEY, current_wait)?;
         }
         // backup のまま。backup の時点の照合日時で書出しの gate を通さない
@@ -474,16 +838,24 @@ fn carry_plu_record(
             }
         }
     }
+    let instore_result = carry_instore_record(&tx, instore, allows_pair, backup_created_at)?;
     tx.commit()?;
-    Ok(())
+    Ok(instore_result)
 }
 
 pub(super) fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
-) -> Result<DbConnection, RestoreError> {
-    restore_backup_with_ops(current_conn, backup_path, db_path, &StdRestoreFileOps)
+    allows_pair: NumberPairRule,
+) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
+    restore_backup_with_ops(
+        current_conn,
+        backup_path,
+        db_path,
+        &StdRestoreFileOps,
+        allows_pair,
+    )
 }
 
 fn restore_backup_with_ops(
@@ -491,7 +863,8 @@ fn restore_backup_with_ops(
     backup_path: &Path,
     db_path: &Path,
     ops: &dyn RestoreFileOps,
-) -> Result<DbConnection, RestoreError> {
+    allows_pair: NumberPairRule,
+) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     let paths = RestorePaths::new(db_path);
     if !exists(ops, backup_path)? {
         return Err(RestoreError::Recovered(
@@ -559,6 +932,7 @@ fn restore_backup_with_ops(
     }
 
     let (current_wait, current_record) = read_current_plu_record(&current_conn);
+    let current_instore = read_current_instore_record(&current_conn);
 
     // 接続 close により空 WAL/SHM が消える場合があるため、記録集合は close 後に確定する。
     drop(current_conn);
@@ -609,7 +983,15 @@ fn restore_backup_with_ops(
         }
     }
 
-    let install_result = (|| -> Result<DbConnection, String> {
+    let backup_name = backup_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("不明なバックアップ");
+    // 選んだ控えの作成日時（file 名から読めなければ file 名）。結果と、売上の取込みの印（手順 6a の 7）が同じ文字列を使う
+    let backup_created_at = super::backup::extract_datetime_from_backup(backup_name)
+        .unwrap_or_else(|| backup_name.to_string());
+
+    let install_result = (|| -> Result<(DbConnection, InstoreCarry), String> {
         ops.copy(backup_path, &paths.main)
             .map_err(|error| io_message("復元DB copy に失敗", error))?;
         ops.sync_file(&paths.main)
@@ -618,19 +1000,28 @@ fn restore_backup_with_ops(
             .map_err(|error| io_message("復元DB directory sync に失敗", error))?;
         let mut conn = db::open_existing_database(paths.main.to_str().unwrap_or(""))
             .map_err(|error| io_message("復元DB open に失敗", error))?;
-        carry_plu_record(&mut conn, current_wait.as_deref(), current_record.as_ref())
-            .map_err(|error| io_message("復元DB の PLU の記録の更新に失敗", error))?;
-        Ok(conn)
+        let instore = carry_plu_record(
+            &mut conn,
+            current_wait.as_deref(),
+            current_record.as_ref(),
+            &current_instore,
+            allows_pair,
+            &backup_created_at,
+        )
+        // 採番表・割当の検査も同じ TX（文は PLU の記録のときと同じにし、原因は後ろの error が示す）
+        .map_err(|error| io_message("復元DB の PLU の記録の更新に失敗", error))?;
+        Ok((conn, instore))
     })();
 
-    let new_conn = match install_result {
-        Ok(conn) => conn,
-        Err(reason) => {
-            return Err(rollback_after_failure(
-                ops, &paths, &evacuated, reason, true,
-            ))
-        }
-    };
+    let (new_conn, (used_backup_allocation, missing_products, jan_cleared_products)) =
+        match install_result {
+            Ok(installed) => installed,
+            Err(reason) => {
+                return Err(rollback_after_failure(
+                    ops, &paths, &evacuated, reason, true,
+                ))
+            }
+        };
 
     manifest.phase = ManifestPhase::Committed;
     if let Err((message, renamed)) = write_manifest(ops, &paths, &manifest, true) {
@@ -644,15 +1035,17 @@ fn restore_backup_with_ops(
     }
 
     // committed 後の cleanup/log 失敗は復元成功を取り消さない。次回起動で補完する。
-    let backup_name = backup_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("不明なバックアップ");
     let summary = format!("バックアップから復元しました: {backup_name}");
     if let Err(error) = cleanup_committed(&new_conn, ops, &paths, &manifest, false, &summary) {
         tracing::warn!(%error, attempt_id = %manifest.attempt_id, "復元後処理を次回起動へ持ち越し");
     }
-    Ok(new_conn)
+    let result = RestoreBackupResult {
+        used_backup_allocation,
+        backup_created_at,
+        missing_products,
+        jan_cleared_products,
+    };
+    Ok((new_conn, result))
 }
 
 fn classify_restore_log(
@@ -884,6 +1277,7 @@ pub(super) fn complete_reconciled_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biz::instore_code::allows_pair;
     use crate::db::plu_slot_repo::{self, PluSlot, PluSlotStatus, PluSlotUpdate};
     use crate::db::test_support::dump;
     use std::sync::Mutex;
@@ -1369,7 +1763,9 @@ mod tests {
         let (backup_path, backup) = backup_with_keys("backup-ok.db");
         drop(backup);
         let conn = database_with_supplier(&db_path, "old");
-        let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+        let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+            .unwrap()
+            .0;
         assert_eq!(supplier_names(&restored), vec!["new"]);
         assert_eq!(setting(&restored, "plu_register_snapshot_at"), None);
         assert_eq!(
@@ -1399,7 +1795,7 @@ mod tests {
             )
             .unwrap();
         drop(blocked);
-        match restore_backup(restored, &blocked_path, &db_path) {
+        match restore_backup(restored, &blocked_path, &db_path, allows_pair) {
             Err(RestoreError::Recovered(message)) => {
                 assert!(message.contains("PLU の記録の更新に失敗"), "{message}")
             }
@@ -1424,6 +1820,7 @@ mod tests {
     const SNO: &str = "plu_register_snapshot_settlement_no";
     const AT: &str = "plu_register_snapshot_at";
     const WAIT: &str = "plu_register_snapshot_wait_next_close";
+    const UNRECORDED: &str = "plu_register_snapshot_unrecorded_codes";
     /// 合成の JAN（枠の `scanning_code` に置くだけで、書出しはしない）
     const JAN_X: &str = "4900000000017";
     /// 復元の前の DB の照合日時（整形し直さず、文字列のまま引き継ぐ）
@@ -1465,11 +1862,11 @@ mod tests {
         db::system_repo::get_setting(conn, key).unwrap()
     }
 
-    /// PLU の記録の 1 組: 全行・全列の枠と、精算回数・照合日時・待つ印の値
-    fn plu_record(conn: &DbConnection) -> (Vec<PluSlot>, [Option<String>; 3]) {
+    /// PLU の記録の 1 組: 全行・全列の枠と、精算回数・照合日時・待つ印・観測したが記録に無い番号の値
+    fn plu_record(conn: &DbConnection) -> (Vec<PluSlot>, [Option<String>; 4]) {
         (
             plu_slot_repo::list_slots(conn).unwrap(),
-            [SNO, AT, WAIT].map(|key| setting(conn, key)),
+            [SNO, AT, WAIT, UNRECORDED].map(|key| setting(conn, key)),
         )
     }
 
@@ -1483,6 +1880,7 @@ mod tests {
         selling_price: i64,
     ) {
         let product = crate::db::product_repo::NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: product_code.to_string(),
@@ -1546,14 +1944,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cases: [(&str, Keys, Keys); 2] = [
             (
-                "照合日時がある（backup の待つ印は消える）",
-                &[(SNO, "45"), (AT, T)],
-                &[(SNO, "40"), (AT, BACKUP_AT), (WAIT, "1")],
+                "照合日時がある（backup の待つ印は消える。観測したが記録に無い番号も復元の前の DB のもの）",
+                &[(SNO, "45"), (AT, T), (UNRECORDED, r#"{"217":"OBS-CURRENT"}"#)],
+                &[
+                    (SNO, "40"),
+                    (AT, BACKUP_AT),
+                    (WAIT, "1"),
+                    (UNRECORDED, r#"{"218":"OBS-BACKUP"}"#),
+                ],
             ),
             (
-                "照合日時が無く待つ印がある（backup の照合日時は残らない）",
+                "照合日時が無く待つ印がある（backup の照合日時・観測の番号は残らない）",
                 &[(SNO, "45"), (WAIT, "1")],
-                &[(SNO, "40"), (AT, BACKUP_AT)],
+                &[
+                    (SNO, "40"),
+                    (AT, BACKUP_AT),
+                    (UNRECORDED, r#"{"218":"OBS-BACKUP"}"#),
+                ],
             ),
         ];
         for (index, (label, current_keys, backup_keys)) in cases.into_iter().enumerate() {
@@ -1584,7 +1991,9 @@ mod tests {
             seed_plu_product(&conn, "P-1", true, false, false, 500);
             let current = plu_record(&conn);
 
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
 
             assert_eq!(plu_record(&restored), current, "{label}");
             assert_eq!(setting(&restored, SNO).as_deref(), Some("45"), "{label}");
@@ -1690,7 +2099,7 @@ mod tests {
                 backup_keys,
                 &[(218, JAN_X, PluSlotStatus::Active)],
             );
-            let (backup_slots, [backup_sno, _, _]) = plu_record(&backup);
+            let (backup_slots, [backup_sno, _, _, _]) = plu_record(&backup);
             drop(backup);
             let conn = plu_database(
                 &db_path,
@@ -1700,14 +2109,16 @@ mod tests {
             );
             let current = plu_record(&conn);
 
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
 
             assert_eq!(supplier_names(&restored), vec!["new"], "{label}");
             if carried {
                 assert_eq!(plu_record(&restored), current, "{label}");
                 continue;
             }
-            let (slots, [sno, at, wait]) = plu_record(&restored);
+            let (slots, [sno, at, wait, _]) = plu_record(&restored);
             assert_eq!(slots, backup_slots, "{label}");
             assert_eq!(
                 sno, backup_sno,
@@ -1751,7 +2162,9 @@ mod tests {
                 &[(218, JAN_X, PluSlotStatus::Active)],
             );
             let current = plu_record(&conn);
-            let mut restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            let mut restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             assert_eq!(plu_record(&restored), current, "{unreadable:?}");
             assert_eq!(setting(&restored, SNO).as_deref(), Some(unreadable));
             // 大きい精算回数の SD でも照合しない
@@ -1806,15 +2219,18 @@ mod tests {
             );
             conn.execute_batch(break_sql).unwrap();
 
-            let (restored, logs) =
-                crate::test_tracing::capture(|| restore_backup(conn, &backup_path, &db_path));
-            let restored = restored.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            let (restored, logs) = crate::test_tracing::capture(|| {
+                restore_backup(conn, &backup_path, &db_path, allows_pair)
+            });
+            let restored = restored
+                .unwrap_or_else(|error| panic!("{label}: {error:?}"))
+                .0;
 
             assert!(
                 logs.contains("WARN") && logs.contains("PLU の記録を引き継ぎません"),
                 "{label}: {logs}"
             );
-            let (slots, [sno, at, wait_flag]) = plu_record(&restored);
+            let (slots, [sno, at, wait_flag, _]) = plu_record(&restored);
             assert_eq!(
                 slots, backup_slots,
                 "{label}: 217 番は backup の active のまま"
@@ -1909,7 +2325,7 @@ mod tests {
             seed_plu_product(&conn, "P-1", true, false, false, 500);
             let before = (plu_record(&conn), dirty_by_code(&conn));
 
-            match restore_backup(conn, &backup_path, &db_path) {
+            match restore_backup(conn, &backup_path, &db_path, allows_pair) {
                 Err(RestoreError::Recovered(message)) => {
                     assert!(
                         message.contains("PLU の記録の更新に失敗"),
@@ -1956,7 +2372,9 @@ mod tests {
             let conn = plu_database(&db_path, "old", current_keys, &[]);
             // 復元の前の DB の値は使わない
             seed_plu_product(&conn, "TARGET-CLEAN", false, false, false, 900);
-            let restored = restore_backup(conn, &backup_path, &db_path).unwrap();
+            let restored = restore_backup(conn, &backup_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             let dirty: Vec<(String, bool)> = restored
                 .prepare("SELECT product_code, plu_dirty FROM products ORDER BY 1")
                 .unwrap()
@@ -1978,7 +2396,9 @@ mod tests {
             assert_eq!(products_except_dirty(&restored), backup_products, "{label}");
 
             // 対象の商品が 0 件の backup でも成功する
-            let restored = restore_backup(restored, &empty_path, &db_path).unwrap();
+            let restored = restore_backup(restored, &empty_path, &db_path, allows_pair)
+                .unwrap()
+                .0;
             assert!(dirty_by_code(&restored).is_empty(), "{label}");
         }
     }
@@ -1996,7 +2416,7 @@ mod tests {
         let ops = InjectedOps::new(InjectedFailure::ManifestTempWriteAndCleanup);
 
         let (error, logs) = crate::test_tracing::capture(|| {
-            restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err()
+            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err()
         });
 
         match error {
@@ -2045,7 +2465,8 @@ mod tests {
                 ..InjectedOps::new(failure)
             };
             let current = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops).unwrap_err();
+            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops, allows_pair)
+                .unwrap_err();
             assert!(matches!(error, RestoreError::Recovered(_)));
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
             assert_eq!(supplier_names(&reopened), vec!["old-main", "old-wal"]);
@@ -2076,7 +2497,9 @@ mod tests {
                     > 32
             );
             drop(database_with_supplier(&backup_path, "new-only"));
-            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap();
+            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair)
+                .unwrap()
+                .0;
             assert_eq!(supplier_names(&restored), vec!["new-only"]);
             drop(restored);
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
@@ -2107,6 +2530,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::None),
+            allows_pair,
         )
         .unwrap_err();
 
@@ -2138,6 +2562,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CorruptInstall),
+            allows_pair,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Recovered(_)));
@@ -2161,6 +2586,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &InjectedOps::new(InjectedFailure::RollbackOfRollback),
+                allows_pair,
             )
             .unwrap_err()
         });
@@ -2208,7 +2634,8 @@ mod tests {
             ..InjectedOps::new(InjectedFailure::RollbackWalAfterMain)
         };
 
-        let error = restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err();
+        let error =
+            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err();
         let paths = RestorePaths::new(&db_path);
         assert!(matches!(error, RestoreError::Unrecoverable(_)), "{error:?}");
         assert!(paths.main.exists());
@@ -2298,8 +2725,14 @@ mod tests {
         drop(database_with_supplier(&backup_path, "new"));
         std::fs::write(&paths.manifest_temp, b"previous-attempt").unwrap();
 
-        let error =
-            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
+        let error = restore_backup_with_ops(
+            conn,
+            &backup_path,
+            &db_path,
+            &StdRestoreFileOps,
+            allows_pair,
+        )
+        .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert_eq!(
             std::fs::read(&paths.manifest_temp).unwrap(),
@@ -2324,8 +2757,14 @@ mod tests {
             "committed-with-temp",
         );
         std::fs::write(&paths.manifest_temp, b"conflicting-attempt").unwrap();
-        let error =
-            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
+        let error = restore_backup_with_ops(
+            conn,
+            &backup_path,
+            &db_path,
+            &StdRestoreFileOps,
+            allows_pair,
+        )
+        .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert!(paths.manifest.exists() && paths.manifest_temp.exists());
     }
@@ -2686,8 +3125,15 @@ mod tests {
                 .unwrap();
             }
 
-            let restored =
-                restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap();
+            let restored = restore_backup_with_ops(
+                conn,
+                &backup_path,
+                &db_path,
+                &StdRestoreFileOps,
+                allows_pair,
+            )
+            .unwrap()
+            .0;
             assert_eq!(supplier_names(&restored), vec!["replacement"]);
             assert_no_restore_artifacts(&paths);
         }
@@ -2707,6 +3153,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &CommittedInterruptOps::new(fail_at),
+                allows_pair,
             );
             match restore_result {
                 Ok(restored) => drop(restored),
@@ -2746,6 +3193,7 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CommittedDirectorySync),
+            allows_pair,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::DurabilityUnknown(_)));
@@ -2782,6 +3230,7 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &PhaseUpdateFailureOps::new(stage),
+                allows_pair,
             )
             .unwrap_err();
             assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -2993,7 +3442,7 @@ mod tests {
         };
         let before = names_of(dir.path());
 
-        let result = restore_backup(conn, &db_path, &db_path);
+        let result = restore_backup(conn, &db_path, &db_path, allows_pair);
 
         assert!(
             matches!(result, Err(RestoreError::Recovered(_))),

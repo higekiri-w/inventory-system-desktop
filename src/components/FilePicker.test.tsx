@@ -188,3 +188,60 @@ describe("FilePicker (D-054)", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+it("REQ-104 D-054: 開始した選択だけを成功・取消・失敗とも1回だけ終了する", async () => {
+  const user = userEvent.setup();
+  const events: string[] = [];
+  const picker = (disabled: boolean) => (
+    <FilePicker
+      accept=".csv"
+      ariaLabel="選択"
+      buttonLabel="選択"
+      disabled={disabled}
+      onReadStart={() => {
+        events.push("start");
+      }}
+      onReadEnd={() => {
+        events.push("end");
+      }}
+      onSelect={() => {
+        events.push("select");
+      }}
+      onError={() => {
+        events.push("error");
+      }}
+    />
+  );
+  const page = render(picker(true));
+  const button = screen.getByRole("button", { name: "選択" });
+  const drop = (files: File[]) =>
+    fireEvent.drop(screen.getByTestId("file-picker-dropzone"), { dataTransfer: { files } });
+  const good = new File(["x"], "ok.csv");
+  const bad = new File(["x"], "bad.csv");
+  vi.spyOn(bad, "arrayBuffer").mockRejectedValueOnce(new Error("read"));
+  await user.click(button);
+  drop([good]);
+  page.rerender(picker(false));
+  drop([]);
+  expect(events).toEqual([]);
+  mockOpen
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("bad.csv")
+    .mockResolvedValueOnce("ok.csv");
+  mockReadFile.mockRejectedValueOnce(new Error("read")).mockResolvedValueOnce(new Uint8Array([1]));
+  await user.click(button);
+  expect(events.splice(0)).toEqual(["start", "end"]);
+  await user.click(button);
+  expect(events.splice(0)).toEqual(["start", "error", "end"]);
+  await user.click(button);
+  expect(events.splice(0)).toEqual(["start", "select", "end"]);
+  drop([bad]);
+  await waitFor(() => {
+    expect(events).toEqual(["start", "error", "end"]);
+  });
+  events.length = 0;
+  drop([good]);
+  await waitFor(() => {
+    expect(events).toEqual(["start", "select", "end"]);
+  });
+});

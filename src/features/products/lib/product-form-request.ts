@@ -5,6 +5,7 @@
 import type {
   Department,
   ProductCreateRequest,
+  ProductReregisterTarget,
   ProductStockUnit,
   ProductTaxRate,
   ProductUpdateRequest_Deserialize,
@@ -116,9 +117,12 @@ export function productToFormValues(product: ProductWithRelations): ProductFormV
   };
 }
 
+/** 再送の鍵は初回の送信の前に画面が用意する（51 §7.5 Create 5）。`reregister` は復元後の再登録だけ */
 export function buildCreateProductRequest(
   values: ProductFormValues,
   departments: Department[],
+  idempotencyKey: string,
+  reregister: ProductReregisterTarget | null = null,
 ): ProductFormBuildResult<ProductCreateRequest> {
   const errors: ProductFormBuildResult<ProductCreateRequest>["errors"] = {};
   const sellingPrice = readSellingPrice(values.sellingPrice);
@@ -140,9 +144,6 @@ export function buildCreateProductRequest(
   if (sellingPrice.error !== null) errors.sellingPrice = sellingPrice.error;
   if (costPrice.error !== null) errors.costPrice = costPrice.error;
   if (initialStock.error !== null) errors.initialStock = initialStock.error;
-  if (janCode === null && selectedDepartment?.code_prefix === null) {
-    errors.janCode = "JANコードを入力するか、独自コード発番対象の部門を選択してください";
-  }
   if (janCode !== null) {
     const janCodeError = validateJanCode(janCode);
     if (janCodeError !== null) errors.janCode = janCodeError;
@@ -173,8 +174,10 @@ export function buildCreateProductRequest(
       supplier_id: values.supplierId,
       pos_stock_sync: values.posStockSync,
       plu_target: values.pluTarget,
-      // UI-01b-D26: true は JAN を他の商品が使っているときのダイアログからの送り直しだけ
-      shared_jan_custom_code: false,
+      idempotency_key: idempotencyKey,
+      // UI-01b-D26: 同じ元JAN の商品の確認の画面からの送り直しだけ、表示した商品コードを入れる
+      confirmed_candidate_keys: null,
+      reregister,
     },
     errors,
   };

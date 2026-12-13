@@ -1791,6 +1791,7 @@ mod tests {
 
     fn seed_product(conn: &DbConnection, product_code: &str) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: "テスト商品".to_string(),
@@ -3142,6 +3143,7 @@ mod tests {
     /// テスト用: 商品を指定部門で登録
     fn seed_product_with_dept(conn: &DbConnection, product_code: &str, department_id: i64) {
         let product = NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: None,
             name: format!("商品{}", product_code),

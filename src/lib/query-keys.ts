@@ -98,6 +98,8 @@ export const queryKeys = {
     root: () => ["product-form"] as const,
     product: (productCode: string) => ["product-form", "product", { productCode }] as const,
     suppliers: () => ["product-form", "suppliers"] as const,
+    // 復元の後の再登録が開くたびに読む、保存した一覧（51 §7.5 Create 2a。cache を残さない）
+    restoreMissingList: () => ["product-form", "restore-missing-list"] as const,
   },
   // UI-14 一括価格改定
   priceRevision: {
@@ -131,6 +133,10 @@ export const queryKeys = {
   disposals: {
     root: () => ["disposals"] as const,
     recent: () => ["disposals", "recent", { page: 1, perPage: 10 }] as const,
+  },
+  // UI-01c 商品一括インポート: 準備に成功した番号入りCSV の一覧（60 §60.3）
+  productImport: {
+    preparedCsvs: () => ["product-import", "prepared-csvs"] as const,
   },
   // UI-11b バックアップ・復元
   backupRestore: {

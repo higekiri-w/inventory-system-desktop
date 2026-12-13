@@ -68,6 +68,8 @@ pub enum CmdErrorKind {
     RestoreFailedRecovered,
     RestoreFailedUnrecoverable,
     RestoreDurabilityUnknown,
+    /// 控えを戻した後の発番待ち（30 §4.3。商品の登録と CSV の準備で共用）
+    InstoreIssueWait,
 }
 
 /// UI向け構造化エラー
@@ -75,7 +77,7 @@ pub enum CmdErrorKind {
 /// docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct CmdError {
-    /// エラー分類（`CmdErrorKind` の13値）
+    /// エラー分類（`CmdErrorKind` の14値）
     pub kind: CmdErrorKind,
     /// 利用者向け日本語メッセージ
     pub message: String,
@@ -90,6 +92,10 @@ pub struct CmdError {
     /// TS では任意の field。40・41 §17.4）
     #[serde(default)]
     pub related_csv_import_id: Option<i64>,
+    /// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+    // Box の slice: `Vec` のままだと `Result<_, CmdError>` の Err が 128 bytes に届く（clippy の result_large_err。wire は同じ配列）
+    #[serde(default)]
+    pub jan_candidates: Option<Box<[crate::biz::product_service::JanCandidate]>>,
 }
 
 impl CmdError {
@@ -134,6 +140,7 @@ impl CmdError {
             error_id: Some(error_id),
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         }
     }
 }
@@ -166,6 +173,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::ValidationFailedAt { message, field } => CmdError {
                 kind: CmdErrorKind::Validation,
@@ -174,6 +182,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::NotFound(msg) => CmdError {
                 kind: CmdErrorKind::NotFound,
@@ -182,6 +191,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::DuplicateProductCode(code) => CmdError {
                 kind: CmdErrorKind::Duplicate,
@@ -190,15 +200,29 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
-            // BIZ-01-D11: 商品フォームは kind と field で分け、message を解析しない（40）
-            BizError::JanInUse(message) => CmdError {
+            // BIZ-01-D11: 商品フォームは kind と field で分け、候補は構造で受ける（message を解析しない。40 §5.3）
+            BizError::JanCandidates {
+                message,
+                candidates,
+            } => CmdError {
                 kind: CmdErrorKind::Duplicate,
                 message,
                 field: Some("jan_code".to_string()),
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: Some(candidates.into_boxed_slice()),
+            },
+            BizError::InstoreIssueWait(message) => CmdError {
+                kind: CmdErrorKind::InstoreIssueWait,
+                message,
+                field: None,
+                error_id: None,
+                stocktake_recovery: None,
+                related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::DatabaseError(_) | BizError::SourceCopyFailed(_) => {
                 unreachable!("handled before generic logging")
@@ -210,6 +234,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::SettlementConflict {
                 message,
@@ -221,6 +246,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: Some(csv_import_id),
+                jan_candidates: None,
             },
             BizError::ExportError(msg) => CmdError {
                 kind: CmdErrorKind::ExportError,
@@ -229,6 +255,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::IdempotencyConflict(msg) => CmdError {
                 kind: CmdErrorKind::IdempotencyConflict,
@@ -237,6 +264,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::StocktakeInProgress(msg) => CmdError {
                 kind: CmdErrorKind::StocktakeInProgress,
@@ -245,6 +273,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::StocktakeNotInProgress(msg) => CmdError {
                 kind: CmdErrorKind::StocktakeNotInProgress,
@@ -253,6 +282,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
             BizError::StocktakeGuard { message, recovery } => CmdError {
                 kind: CmdErrorKind::StocktakeGuard,
@@ -261,6 +291,7 @@ impl From<BizError> for CmdError {
                 error_id: None,
                 stocktake_recovery: Some(recovery),
                 related_csv_import_id: None,
+                jan_candidates: None,
             },
         }
     }
@@ -372,18 +403,48 @@ mod tests {
         let cmd_err: CmdError = biz_err.into();
         assert_eq!(cmd_err.kind, CmdErrorKind::Duplicate);
         assert!(cmd_err.message.contains("TEST-001"));
-        // 商品フォームは field jan_code の有無で JanInUse と分ける（40、UI-01b-D26）
+        // 商品フォームは field jan_code の有無で同じ元JAN の候補の確認と分ける（40、UI-01b-D26）
         assert!(cmd_err.field.is_none());
     }
 
     #[test]
-    fn test_cmd_error_req905_from_jan_in_use() {
-        // REQ-905 / BIZ-01-D11（40）: JanInUse は kind duplicate・field jan_code、message は BIZ の文のまま
-        let message = "この JAN（4901234567887）はほかの商品が使っています: P-901「赤」";
-        let cmd_err: CmdError = BizError::JanInUse(message.to_string()).into();
+    fn test_cmd_error_req905_from_jan_candidates() {
+        // REQ-905 / REQ-101 / BIZ-01-D11（40 §5.3）: 同じ元JAN の候補の確認は kind duplicate・field jan_code、
+        // 候補は不変キーと品名の配列（先頭の 0 を保つ文字列）、message は BIZ の文のまま
+        let message = "この元JAN（4901234567887）の商品が既に登録されています";
+        let candidates = vec![crate::biz::product_service::JanCandidate {
+            product_code: "0401234567887".to_string(),
+            name: "赤".to_string(),
+        }];
+        let cmd_err: CmdError = BizError::JanCandidates {
+            message: message.to_string(),
+            candidates: candidates.clone(),
+        }
+        .into();
         assert_eq!(cmd_err.kind, CmdErrorKind::Duplicate);
         assert_eq!(cmd_err.field.as_deref(), Some("jan_code"));
         assert_eq!(cmd_err.message, message);
+        assert_eq!(
+            cmd_err.jan_candidates.as_deref(),
+            Some(candidates.as_slice())
+        );
+        let wire = serde_json::to_value(&cmd_err).unwrap();
+        assert_eq!(
+            wire["jan_candidates"],
+            serde_json::json!([{ "product_code": "0401234567887", "name": "赤" }])
+        );
+    }
+
+    #[test]
+    fn test_cmd_error_req101_instore_issue_wait_has_its_own_kind() {
+        // REQ-101（40 §5.3、30 §4.3）: 発番待ちは理由を識別できる kind で返し、文は BIZ のまま
+        let cmd_err: CmdError = BizError::InstoreIssueWait("待ち".to_string()).into();
+        assert_eq!(cmd_err.kind, CmdErrorKind::InstoreIssueWait);
+        assert_eq!(cmd_err.message, "待ち");
+        assert_eq!(
+            serde_json::to_value(&cmd_err).unwrap()["kind"],
+            serde_json::json!("instore_issue_wait")
+        );
     }
 
     #[test]
@@ -499,7 +560,11 @@ mod tests {
             },
             BizError::NotFound("n".to_string()),
             BizError::DuplicateProductCode("d".to_string()),
-            BizError::JanInUse("j".to_string()),
+            BizError::JanCandidates {
+                message: "j".to_string(),
+                candidates: Vec::new(),
+            },
+            BizError::InstoreIssueWait("w".to_string()),
             BizError::DatabaseError(DbError::NotFound),
             BizError::ImportError("i".to_string()),
             BizError::ExportError("e".to_string()),

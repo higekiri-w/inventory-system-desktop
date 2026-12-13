@@ -9,6 +9,34 @@ pub const SNAPSHOT_AT_KEY: &str = "plu_register_snapshot_at";
 pub const SNAPSHOT_SETTLEMENT_NO_KEY: &str = "plu_register_snapshot_settlement_no";
 /// 次の締めを待つ印（D-176 (2)）。値は見ず、行があるかだけを見る
 pub const SNAPSHOT_WAIT_NEXT_CLOSE_KEY: &str = "plu_register_snapshot_wait_next_close";
+/// レジで観測したが `plu_slots` の記録に無い番号（memory No. → 番号の JSON object。33 §16.3）。
+/// 全枠照合が毎回丸ごと置き換え、番号の占有の照合（30 §4.3）が読む。無い番号が 0 件なら行を置かない
+pub const SNAPSHOT_UNRECORDED_CODES_KEY: &str = "plu_register_snapshot_unrecorded_codes";
+
+/// 観測したが記録に無い番号を置き換える（TX は呼出し側が持つ）
+pub fn replace_unrecorded_codes(
+    conn: &DbConnection,
+    codes: &std::collections::BTreeMap<i64, String>,
+) -> Result<(), DbError> {
+    if codes.is_empty() {
+        return super::system_repo::delete_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY);
+    }
+    let value = serde_json::to_string(codes).map_err(|error| {
+        DbError::QueryFailed(format!("観測した番号の一覧を保存できません: {error}"))
+    })?;
+    super::system_repo::upsert_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY, &value)
+}
+
+/// レジで観測したが記録に無い番号の全部（memory No. → 番号）。
+/// 値を読めないときは `None`（観測なしと区別する。呼出し側は占有を無いものとして番号を通さない。次の全枠照合が置き換える）
+pub fn read_unrecorded_codes(
+    conn: &DbConnection,
+) -> Result<Option<std::collections::BTreeMap<i64, String>>, DbError> {
+    let Some(value) = super::system_repo::get_setting(conn, SNAPSHOT_UNRECORDED_CODES_KEY)? else {
+        return Ok(Some(Default::default()));
+    };
+    Ok(serde_json::from_str(&value).ok())
+}
 
 /// 精算回数の読み方（BIZ-04 の照合と restore が同じ読み方をする）: 10 進の整数（ASCII の数字だけ。前の 0 は許す）
 pub fn parse_settlement_no(value: &str) -> Option<i64> {
@@ -199,6 +227,51 @@ mod tests {
         ] {
             assert_eq!(parse_settlement_no(value), expected, "{value:?}");
         }
+    }
+
+    #[test]
+    fn test_unrecorded_codes_req907_replace_find_and_report_unreadable_value() {
+        // REQ-907 / 33 §16.3、30 §4.3: レジで観測したが記録に無い番号は毎回丸ごと置き換え、0 件なら行を置かない。
+        // 読めない値は観測なし（空）と区別して None を返す（BIZ が原因と直し方の文で止める）
+        let (_dir, conn) = crate::db::test_support::setup_test_db();
+        let find = |number: &str| {
+            read_unrecorded_codes(&conn).map(|codes| {
+                codes.map(|codes| {
+                    codes
+                        .into_iter()
+                        .filter(|(_, code)| code == number)
+                        .map(|(memory_no, _)| memory_no)
+                        .collect::<Vec<i64>>()
+                })
+            })
+        };
+        assert_eq!(find("2402010020012").unwrap(), Some(vec![]));
+        let codes = [
+            (218, "2402010020012"),
+            (217, "2402010020012"),
+            (300, "01234565"),
+        ]
+        .into_iter()
+        .map(|(memory_no, code)| (memory_no, code.to_string()))
+        .collect();
+        replace_unrecorded_codes(&conn, &codes).unwrap();
+        assert_eq!(find("2402010020012").unwrap(), Some(vec![217, 218]));
+        assert_eq!(find("01234565").unwrap(), Some(vec![300]));
+        assert_eq!(
+            find("1234565").unwrap(),
+            Some(vec![]),
+            "先頭の 0 を落とさない"
+        );
+
+        crate::db::system_repo::upsert_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY, "{broken")
+            .unwrap();
+        assert_eq!(find("01234565").unwrap(), None);
+
+        replace_unrecorded_codes(&conn, &std::collections::BTreeMap::new()).unwrap();
+        assert!(
+            !crate::db::system_repo::has_setting(&conn, SNAPSHOT_UNRECORDED_CODES_KEY).unwrap()
+        );
+        assert_eq!(find("01234565").unwrap(), Some(vec![]));
     }
 
     #[test]

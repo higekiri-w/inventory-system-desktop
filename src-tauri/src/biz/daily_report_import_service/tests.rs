@@ -122,6 +122,7 @@ fn seed_product_with_stock(conn: &crate::db::DbConnection, product_code: &str, s
     product_repo::insert_product(
         conn,
         &NewProduct {
+            instore_code: None,
             product_code: product_code.to_string(),
             jan_code: Some(format!(
                 "4900000000{}",

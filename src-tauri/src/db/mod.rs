@@ -6,6 +6,7 @@
 // モジュール宣言（アルファベット順）
 pub mod disposal_repo;
 pub mod ej_repo;
+pub(crate) mod instore_code_repo;
 pub mod inventory_common;
 pub mod inventory_repo;
 pub mod manual_sale_repo;
@@ -39,6 +40,7 @@ mod schema_v18;
 mod schema_v19;
 mod schema_v2;
 mod schema_v20;
+pub(crate) mod schema_v21;
 mod schema_v3;
 mod schema_v4;
 mod schema_v5;

@@ -101,13 +101,14 @@ export function parseQuantityInput(
   return { value, error: null };
 }
 
-/** 在庫の数量の整数を入力欄の文字列にする（`m` は 130 → `1.3`。3 桁区切りなし） */
+/** 在庫の数量の整数を入力欄の文字列にする（`m` は 130 → `1.3`、負は -130 → `-1.3`。3 桁区切りなし） */
 export function formatQuantityInput(quantity: number, unit: ProductStockUnit): string {
   if (unit !== "m") return String(quantity);
-  const whole = Math.floor(quantity / 100);
-  const fraction = quantity % 100;
-  if (fraction === 0) return String(whole);
-  return `${String(whole)}.${fraction % 10 === 0 ? String(fraction / 10) : String(fraction).padStart(2, "0")}`;
+  const sign = quantity < 0 ? "-" : "";
+  const whole = Math.floor(Math.abs(quantity) / 100);
+  const fraction = Math.abs(quantity) % 100;
+  if (fraction === 0) return `${sign}${String(whole)}`;
+  return `${sign}${String(whole)}.${fraction % 10 === 0 ? String(fraction / 10) : String(fraction).padStart(2, "0")}`;
 }
 
 /**

@@ -508,9 +508,13 @@ mod tests {
                 ],
             ]
         );
-        let products = columns("products");
+        // 後の版が products に列を足しても位置がずれないよう、写しの 3 列を名前で選ぶ（v21 の instore_code）
+        let products: Vec<_> = columns("products")
+            .into_iter()
+            .filter(|column| matches!(&column[0], Value::Text(name) if name.starts_with("stock_r")))
+            .collect();
         assert_eq!(
-            products[products.len() - 3..].to_vec(),
+            products,
             vec![
                 vec![
                     Value::Text("stock_recheck".into()),

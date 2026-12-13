@@ -10,6 +10,7 @@ export function makeMockProductWithRelations(
   return {
     product_code: "P-0001",
     jan_code: "4901234567890",
+    instore_code: null,
     name: "テスト商品",
     department_id: 1,
     supplier_id: null,
@@ -40,8 +41,6 @@ export function makeMockDepartment(overrides: Partial<Department> = {}): Departm
     id: 1,
     name: "毛糸",
     z005_name: null,
-    code_prefix: "Y",
-    next_seq: 1,
     created_at: "2026-01-01T10:00:00",
     ...overrides,
   };

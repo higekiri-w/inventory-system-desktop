@@ -84,6 +84,8 @@ migration v5 は table と partial UNIQUE index を作り、memory No. 217〜500
 | plu_register_snapshot_settlement_no | 10 進の整数の文字列 | 最後に照合した Z004 の精算回数。これより小さい精算回数の Z004 は照合しない（古い SD。33 §16.3 手順 2）。照合の TX で更新する。待つ印があるときは、最初に読んだ SD の精算回数を照合せずに覚える。restore は 1 組で引き継ぐ |
 | plu_register_snapshot_wait_next_close | 見ない（行があるかだけを見る） | 次の締めを待つ印。一度も照合していない DB（新しい PC）に戻した restore が置き、戻した後に最初に読んだ SD では照合しない。その SD の精算回数を覚えたときに消す（33 §16.3 手順 2、D-176 (2)） |
 
+`plu_register_snapshot_unrecorded_codes`（JSON の object。memory No. → 番号）は 3 つのキーとは別の 1 行で、全枠照合が観測したが `plu_slots` の記録に無い番号（アプリの記録を保った枠でレジが持っていた番号）を持つ。枠の観測の一部として扱い、全枠照合が毎回置き換え（0 件なら行を置かない）、restore は `plu_slots` の全行と一緒に引き継ぐ。書くのはこの2つだけで、汎用の設定の更新（43 §43.4 `update_setting`）からは書けない。番号の占有の状態の読取り（30 §4.3）が読み、新しい発番はこの番号を飛ばす。
+
 一度も照合していない状態では prepare を `register_snapshot_required` で拒否する。照合は毎日の締めの SD の読取りで行い、店主が別に読む操作は無い（**BIZ-04-D3 / SPEC-PLS-D2、D-117 (3)**）。占有の件数は app_settings に置かず、照合の operation_logs にだけ残す。
 
 ## 集計境界

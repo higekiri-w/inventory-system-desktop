@@ -176,6 +176,11 @@ describe("入力の行の数量の加算（REQ-201 / SPEC-UNIT-D3）", () => {
     expect(formatQuantityInput(5, "m")).toBe("0.05");
     expect(formatQuantityInput(123456, "m")).toBe("1234.56");
     expect(formatQuantityInput(3, "pcs")).toBe("3");
+    // 負の在庫数もそのまま入力の形にする（復元の前の在庫数を入れる欄。51 §7.5 Create 2a）
+    expect(formatQuantityInput(-130, "m")).toBe("-1.3");
+    expect(formatQuantityInput(-5, "m")).toBe("-0.05");
+    expect(formatQuantityInput(-200, "m")).toBe("-2");
+    expect(formatQuantityInput(-4, "pcs")).toBe("-4");
   });
 
   it("REQ-201: 再追加は m が 1.3 → 2.3、1.27 → 2.27、個数が 3 → 4", () => {

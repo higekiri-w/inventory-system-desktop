@@ -25,8 +25,9 @@ const ALLOWED_NON_ROOT_HITS = [
 // PageShell 全置換の機械抽出値（AC2 と突合、機械抽出表は Implementation Results に貼る）。
 // 振替（D-143）で StockTransferPage（1 箇所）と TransferRecordDetailPage（3 箇所）を足した。
 // レシートの控え（UI-09c）で EjReceiptsPage（1 箇所）を足した。
+// 復元の後の再登録（51 §7.5 Create 2a）で ProductFormPage の「復元の前の内容を読めませんでした」の root（1 箇所）を足した。
 const EXPECTED_PAGESHELL_FILE_COUNT = 32;
-const EXPECTED_PAGESHELL_OCCURRENCE_COUNT = 49;
+const EXPECTED_PAGESHELL_OCCURRENCE_COUNT = 50;
 
 function collectPageFiles(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
@@ -66,7 +67,7 @@ describe("SC2b: no feature page file declares a p-6 root className outside PageS
     expect(hits.sort()).toEqual([...ALLOWED_NON_ROOT_HITS].sort());
   });
 
-  it("32 file / 49 箇所が PageShell を import して page root に使う", () => {
+  it("32 file / 50 箇所が PageShell を import して page root に使う", () => {
     const pageFiles = collectPageFiles(FEATURES_ROOT);
     const pageShellOccurrencePattern = /<PageShell\b/g;
     let totalOccurrences = 0;

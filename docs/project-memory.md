@@ -8,10 +8,11 @@ Keep it factual and stable.
 
 ## Stable Facts
 
+- 導入前のため、保全すべき既存の本番DB・試験DB・控えはない。試験は新しいDBで始め、導入前の旧版DB・控えとの互換は保たない（TD-1161・TD-1162・TD-1258）。
 - Product: inventory management system for a single physical handicraft store
 - Users:
   - developer: family member with software background
-  - operator: non-IT store owner using Excel and CASIO ECR+ daily
+  - operator: non-IT store owner. See [the inventory workflow](#在庫管理の時期と作業) for the transition to the app.
 - Method: USDM-driven requirements and design process
 - Stack: `Tauri 2.x + React + TypeScript + SQLite`
 - Architecture layers: `UI / CMD / BIZ / IO / MNT`
@@ -89,7 +90,17 @@ Keep it factual and stable.
 
 ## Store Premises Facts（現場の前提、owner確認 2026-09-19）
 
-店の実態を前提にする設計・レビュー・移行の判断をする前に、まずここを引く。載っていない事実が判断に要るときは owner に 1 問だけ尋ね、答えを確認日つきで同じ commit へ足す（backlog の該当 entry を参照）。本番開始後に変わる前提（レジで売る商品の範囲、印刷要否など）は、変わった時点で開始日とともに更新する。
+### 在庫管理の時期と作業
+
+| 調べる場面 | 適用する前提 | 詳細 |
+|---|---|---|
+| 導入前の在庫 | 紙から Excel を経て、商品一覧はスプレッドシートに移行した。アプリの本番DB・取込履歴はまだない。 | TD-882・1227・1260 |
+| 初期投入 | 一覧の控えから作業用の写しを作る。商品コード欄は店が振ったキーではなく現物の番号。先頭が2の13桁もあり、空欄はJANなし。年末の計数後に動いた品を漏れなく追える場合は、その品と未確認品だけ導入時に数を確かめる。 | TD-884・1340・1362（2026-12-13）、[初期投入手順](initial-load-runbook.md) 流れ1、J1〜J5 |
+| 運用開始後の在庫 | アプリで管理し、Excel やスプレッドシートの更新を日課にしない。商品CSVを普段の一括登録・更新にも使えるようにし、同じPCでの採番と取込みをアプリ内で終える。初期投入で別のPCへ番号を渡す手順は分ける。表に直接入力する一括登録は後続。 | TD-1224・1260・1353・1399・1402（2026-12-13）。[商品登録・修正](function-design/51-ui-product-form.md) と [商品CSV](function-design/60-ui-product-import.md) の制約を区別する |
+| 入荷・訂正・復元 | [仕入れと品出し](#仕入れと品出し)では[品の区別](#品の区別)と[過不足](#入荷時の過不足)を確認する。復元後のJAN再入力には現設計で商品CSVを使う。[誤登録の訂正](#商品のjanの誤登録)は別途設計する。 | [入庫](function-design/61-ui-receiving.md)、[復元](function-design/68-ui-backup-restore.md) §68.4 |
+| 締め・印刷 | 締め後に販売して同日再精算することがある。在庫管理の移行と日報の紙の切替日は別に決める。 | TD-279・1101・560、[日報](function-design/56-ui-daily-sales.md) UI-09a-D19、[月次](function-design/57-ui-monthly-sales.md) UI-09b-D9 |
+
+過去の聞き取りは確認時点の記録。設計・レビュー・移行の前に、この節の該当する場面と後日の訂正を照合する。既存回答にも判断に必要な事実がなければ owner に1問で確認し、答えを確認日つきで同じ commit に反映する。本番開始後に変わる前提は開始日を添えて更新する。
 
 起票の背景: 2026-09-19、Plan Review round 3 で「実店舗に本番データが在る」という誤った前提のまま移行設計を議論し、owner へ escalation する事態が発生した。本節はその再発防止として、散らばった記録から拾った事実と owner の 2026-09-19 回答を 1 枚に統合したもの。種類 1・3〜7（下記）は owner の直接確認欄が未記入のため、出典を現物確認できたものだけを「記録済み（出典つき）」として収載している。種類 2「無いもの」と 15 問の owner 回答は 2026-09-19 に直接確認済み。
 
@@ -125,12 +136,22 @@ Keep it factual and stable.
 - Maker package renewals can change the maker's product code — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Color numbers are commonly used to find/order color-variant products — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
   - 毛糸の染めのロットは仕入れ・在庫で分けない — 店主回答（owner 経由）2026-10-21（repo 外の回答台帳 TD-357）
-- 布・ファスナー以外にも、色やサイズの違う商品が同じ JAN を共有する例がある — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-163）
-- 在庫の Excel では、同じバーコードの色違い・サイズ違いを色別・サイズ別に分けて入れている — 店主回答（owner 経由）2026-10-16（repo 外の回答台帳 TD-279）
-- 問屋から個々の商品の JAN が知らされず、商品群を表す番号だけが届くことがある — owner 伝聞 2026-11-17（repo 外の回答台帳 TD-784）
+
+#### 品の区別
+
+- 同じJANでも色・サイズなどを別々に数える品がある。商品名・規格・現物を照らし、同じ品の二重記入と区別する（TD-163・164・279・334・363）。
+- 伝票に1色のJANと全色の合計数だけが載り、現物には色別のJANがあることもある。現物の番号、発注した色、伝票の価格を照合する。伝票の空欄だけでJANなしとは決めない（TD-1325・1341）。
+- 問屋から商品群の番号しか届かず、店では個別のJANを調べるのが難しい場合もある（2026-11-17、TD-784）。
+- まとめ仕入れの生地には束の番号しかない例、番号自体がない例がある。柄指定できず同条件でまとめて数える例を全品に広げない。同じ生地が単品でも届いた場合の貼替えはあり得るが、在庫を自動で合算する決定はない（TD-1328・1331〜1335）。
+
+#### 価格と取引の記録
+
 - Price-revision notices always carry barcode / product name / maker code / old & new price; one maker's notices lack catalog page references and renewals can confuse identification — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 「約定」: the owner can negotiate a lower cost directly with a sales rep on bulk orders, below the standard reference cost — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 参考上代のないヘア雑貨では、仕入原価を基に店が売価を決める — 2026-08-22 聞き取り（repo 外の回答台帳 L-187）、`docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
+
+#### 機器と環境
+
 - 店にネットワーク（Wi-Fi・LAN）がある — owner回答2026-09-19
 - 店での運用を想定した市販の USB HID バーコードリーダーを owner が用意し（owner 2026-08-09）、店の PC で Excel シートの JAN 入力に使っている — owner回答2026-09-23
 - 店の PC は Windows 11 Pro 64-bit、画面は 1366×768・表示倍率 100%、BIZ UDPゴシックが入っている — owner確認 2026-09-29
@@ -139,46 +160,44 @@ Keep it factual and stable.
 
 ### 無いもの（owner回答 2026-09-19、種類2 全13件）
 
-- No production DB / production import history exists yet in the real store; only dev/demo/test DBs exist — owner回答2026-09-19
-- 在庫の管理に紙はもう使っていない。店は owner が作った在庫管理のシート（Excel）を使い、穴埋め・追記しながら更新している。アプリの本番の DB は無いので、アプリとしては一からの導入に近い — owner 2026-11-24（repo 外の回答台帳 TD-882）。シートの商品コードは商品に付いているコード（JAN）をそのまま書いたもので、店が付けた独自のものではなく、JAN の無い商品は空欄（先頭 2 の 13 桁の行も商品に付いている番号）— owner 2026-11-24（TD-884）。前の答え（2026-09-19）は「レジの外は紙の運用、Excel シートの定着は未確認」だった
-  - Excel シートの定着について、owner は運用できる見込みは薄く、店主をどう導けばよいかも分からないと述べた — owner回答2026-09-19。その後、シートは店で使われ更新されている（上の行、TD-882）
-- No prior electronic stock record exists; the Excel sheet the owner just handed the store is still being filled in — owner回答2026-09-19。その後、シートが在庫の記録として使われ更新されている（上の在庫の管理の行、TD-882）
-  - 日々の在庫の増減の電子記録は無いが、前年の棚卸しリスト（Word 等）は店の PC に残っている。今の棚卸しは、owner が新しく作って渡した Excel シートで行っている — owner回答2026-09-23
+- 導入前の記録の変遷は[在庫管理の時期と作業](#在庫管理の時期と作業)を参照。2026-09-19・23 の時点では在庫表の定着は未確認で、日々の在庫増減の電子記録はなく、前年の棚卸しリスト（Word 等）が店の PC に残っていた。11月には店で在庫表を更新していた（TD-882）。
 - No electronic purchasing/ordering record; paper slips/lists are the base, though some vendor documents arrive as PDF/email — owner回答2026-09-19
 - No sales-record system other than the register; daily reports are register → Excel transcription → print only — owner回答2026-09-19
 - Single store, not multiple locations — owner回答2026-09-19
-- No multi-user/employee-account concept; effectively single-operator, low concurrency — owner回答2026-09-19
+- 個別の従業員アカウントは設けず、PC の同時利用は少ない（2026-09-19）。返品・交換の設計は、レジ担当とアプリへの記録者が異なる場合も想定する（TD-1021、[返品・交換](function-design/63-ui-return-exchange.md) UI-03-D25）。
 - No off-PC or network backup destination is in use now — owner回答2026-09-19。導入では、アプリが USB メモリへ自動で写す PC の外の控えを型 C（2 本の入れ替え。1 本を差しっぱなし、1 本を owner が持ち帰る）で使い、「外部に保存するなら置き場所は店」（owner回答2026-09-23）はこれで見直した。USB は用意済みで、USB の控えは任意。クラウドは範囲外（外部のサービスに頼らない）— owner決定2026-10-08・2026-10-20・2026-10-22（repo 外の回答台帳 TD-196・TD-346・TD-381）— `docs/decision-log.md`（D-114）
-- No accounting/bookkeeping software; the Excel sheet above is the closest thing — owner回答2026-09-19。シートは店で使われ更新されている — owner 2026-11-24（TD-882）
+- No accounting/bookkeeping software — owner回答2026-09-19。当時は在庫表が最も近いものだった。
 - No barcode label printer in the store; rejected earlier as impractical for a non-IT elderly-adjacent operator and because some items have no JAN — owner回答2026-09-19
 - 9 月 23 日の回答では、棚卸しは机の PC と棚を往復して入力していた。9 月 28 日の訪店時には、店主は台に PC を置き、キャスター付きの椅子に座って移動していた。キャスター付きの作業台は、owner は「わからん、ないと思う」と答えた（2026-09-19）— owner 回答・観察 2026-09（repo 外の回答台帳 L-076・L-162・TD-032）
 - Only a single PC is in use; more than one PC would only happen if the PC itself is replaced — owner回答2026-09-19
 
 ### いまの手作業
 
-- Daily: SD card recovery → CV17 import to PC → paste Z001/Z002/Z005 into Excel → overwrite → print → file in a binder — 2026-06-30 field-check — `docs/project-memory.md`
+- 導入前の日報は SD → CV17 → Z001・Z002・Z005 を Excel に貼付けて上書き → 印刷・綴じ込み（2026-06-30 訪店）。
 - 締めで印刷している Excel は 1 シート（売上日報）で、A4 縦・1 ページに縮小して収める。上に年月日、その下に 4 つの枠（売上明細 Z001・取引キー Z002・部門 Z005・PLU Z004）を横に並べ、各枠の列は CSV と同じ（レコード / キャラクター / 個数(件数) / 金額）。行数は Z001 が 28、Z002 が 38、Z005 が 21。PLU の枠は見出しだけで中身は空。1 日 1 枚 — owner確認 2026-09-29
 - 締めで印刷する紙は A4 縦。見返すのは日付と印刷のずれの確認だけ。導入後も紙で要るもの = 日報・月の売上・棚卸しの一覧・入荷や廃棄の記録。申告の前に紙で作る集計の用紙の項目 = ページ番号、メーカー、JAN コード（メーカー型番と兼用）、売価、仕入れ価格、数量、金額 — 店主回答（owner 経由の質問票）2026-09-29
 - 「月の売上」の紙に部門ごとの月の合計がある — 2026-11-24 訪店（repo 外の回答台帳 TD-877）
 - PLU をレジに書いた後の値下げ品の売り方: バーコードのある商品は読んでから値引きキー、バーコードの無い商品は部門キー（今は PLU を使っておらず、全部の商品を部門キーで売る。PLU-24、2026-07-23。2026-09-17 の確かめも同じ） — 店主回答（owner 経由の質問票）2026-09-29
   - 導入の後、1 回の締めの間にアプリからの PLU の反映を 2 回以上することは「ありうる」 — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-148）
   - 毎日の日計明細の精算とは別に PLU だけの精算をする運用にはしない見込み。Z004 は毎回の精算で日報と一緒に出ている — owner 回答 2026-10-07（repo 外の回答台帳 TD-135）。取扱説明書では、日計明細に PLU を含めるかは CV17 の設定（「PLU を含める」）で決まる。店のこの欄は「はい」 — CV17 の取扱説明書（`ECRCV17.pdf` 5.7.4）/ 2026-11-24 訪店で店の PC の CV17 の画面を見た（repo 外の回答台帳 TD-877）
-- Daily register closing happens same-day, with the store kept open; during closing the SD card is imported through CV17, the reports are pasted into Excel and printed, and only then is the store closed — owner回答2026-09-22
+- 2026-09-22 の聞き取りでは締めの間も開店し、日報を印刷してから閉店。締め後の販売は次の追記を参照。
 - 1 日の終わりに精算して営業終了が普通で、締めとその後の作業（SD の取込み・印刷）と閉店の間はほぼ無い。締めの後に売ることがあれば、その日にもう一度精算する（月に数回。店主回答 2026-10-16、TD-279）。アプリのために精算後の file を採るときも 1 日に 2 回以上になる — owner 回答 2026-12-07（repo 外の回答台帳 TD-1098・TD-1099・TD-1101）
 - 締め（精算）はふだん 17:30 ごろ — owner 回答 2026-12-02（repo 外の回答台帳 TD-1012）
 - PC work such as product edits can also happen after the day's register closing — owner回答2026-09-22
 - 精算の後にレジを売らずに止めておける時間は場合による（決まった分数は無い）。店を閉めた後に管理者が 1 人で残ってレジの作業をしてよい — 店主回答（owner 経由）2026-12-02（repo 外の回答台帳 TD-1012）
 - Product lookup: check name on the shelf first; if absent, search the name on PC to find the maker, check the catalog, or call the supplier; product code is the final tie-breaker — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
-- Year-end stocktake: use a paper list in shelf order; blank entries mean not-yet-counted; newly added items are hand-written onto the paper list — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
-  - 紙のリストは前回の年末棚卸しで使った。2026 年末は在庫 Excel を埋めれば棚卸しが済むという owner の見込みで、11 月には店で入力・追記を続けていた。年末の実施結果は未確認 — owner 回答 2026-10-20・11-24（repo 外の回答台帳 TD-347・TD-882）。アプリの計数は入力場所に依らず、数えたら保存し、前日分は日付を選ぶ（D-118）。
+- 前回の年末棚卸しは棚順の紙リストを使い、空欄は未計数を表し、新しい品を手書きで追記した — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
+  - 10〜11 月時点の見込みでは、2026 年末は商品一覧への記入で棚卸しを終える。年末の実施結果は未確認 — owner 回答 2026-10-20・11-24（repo 外の回答台帳 TD-347・TD-882）。アプリの計数は入力場所に依らず、数えたら保存し、前日分は日付を選ぶ（D-118）。
+  - 紙の頃は、数えた品が売れるとその場で数量を直していた（L-063・069、FC-038、CX-054）。年末の棚卸し中に直すのは1日に数品。同じバーコードでも色・サイズ別に数を記入していた（店主回答 2026-10-16、TD-279、Q-078・083）。これは全販売件数を表さない。別の人もレジに立つ（TD-1013）。年末の集計後も導入まで動いた品を漏れなく追えるかは未確認（TD-1363、2026-12-13）。[初期投入の J3](initial-load-runbook.md#入れる前に決めること) の条件と区別する。
   - 新規品の書き足しは、途中に手書きしたり最後にまとめたりで統一されていない（紙のリストに行を挿入できない前提での試行錯誤）。商品の場所はすべて把握している — 店主回答・owner 伝聞 2026-08-20
-- During stocktake, items received but not yet billed are excluded from the count; discarded items are subtracted from the count — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
+- 紙で棚卸しをしていた頃は、翌年請求の入荷分を数から外し、廃棄した分を減らして数えた（2026-08-15、FC-081、`docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`）。アプリでの翌年請求分の扱いは下記の TD-1014 に従う。
   - 未会計の取り置きは数に入れる（取り置きは会計の前が多い）。取り寄せは先払いで、先払いの取り寄せ品がお渡し待ちの間に棚卸しになっても数えない。先払いの取り寄せは、受注の時点で JAN が分からないことがあるため、レジで部門キーで金額を打つ — 店主回答（owner 経由の質問票）2026-09-29
   - 棚卸しの途中の入荷のうち、問屋の締め・請求・支払いの周期で請求と支払いが翌年になるものは、12 月末の在庫（評価）に入れない。見分けは問屋の締め日 — 店主回答（owner 経由の質問票）2026-09-29。アプリの棚卸しでは、この品も別に置いた箱を含めて数え、アプリが評価額から外す（紙の棚卸しは数えなかった。D-178、owner の決定 TD-1014）
   - 問屋の締め（repo 外の回答台帳 TD-916・917・926・963・1013 の要旨）: 締め日は 20 日と月末で、12 月も変わらない。現金・前払いは締め日なし。20 日締めの問屋は伝票の日付が 12/21 以降の分が翌年の請求。発注の月の分を翌月に請求する問屋が 1 つあり、12 月の発注分が翌年。月末締めの問屋は伝票と品が 12/31 までに届けば年内。見分けはどの問屋も伝票の日付。1 つのメーカーの品はふだん同じ問屋から仕入れ、別の問屋になるのは廃業・権利譲渡・急ぎのときで年に 1 回あるかないか。翌年請求の品は箱のままか種類ごとにまとめて置き、棚に出すかは場合による
 - 扱いたい商品を、仕入れる前にリストへ書き足しておくことがある（2026-11-17 の「品物が届く前にアプリへ先に入れることがたまにある」〈TD-762〉の中身。届く前に入庫を打つことではない）。手芸用品は品がそろった時点で出荷されるので、届く日は通常は前もって分からない（問屋への入荷が遅れて電話があり、その品を後日に回したときは分かる）。入荷の作業は、基本は値付け替えが先 — 店主回答（owner 経由）2026-11-25（repo 外の回答台帳 TD-888）
 - 入荷時は伝票と発注書の数を照合する。不足は電話して赤伝票か先方負担の追送、多過ぎれば売る分は追加の仕入伝票、不要な分は着払いの返送と返品伝票で整える。検品後に値付けして品出しする — 店主回答 2026-03（repo 外の回答台帳 L-131）
-- Price revision: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
+- 定番の糸に単品コードがあっても、セール仕入れの伝票にはグループコードが記載された例がある。店は色番と数量を把握し、対象の単品だけ原価を下げた。売価は変えず、その色の仕入れ分が売れたら通常の原価に戻す予定（店主回答、2026-12-13、TD-1370。L-179・TD-1333・1335 の補足）。伝票の表記だけで現物の単品コードの有無や、色別に数えるかは決まらない。通常原価に戻す時点は[仕入れと品出し](#仕入れと品出し)を参照。
+- Price revision before app deployment: hand-correct the paper prior-year list's cost/price, re-tag the shelf price, then correct the PC copy of the prior-year list afterward — 2026-08-15 owner原文 — `docs/evidence/issue-76/form-response-2026-08-15.sanitized.md`
 - Price-revision notices: lists up to ~400 lines are worked through over several days, prioritizing high-volume items, without waiting for any listed effective date — 2026-08-21/22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - A heavy stocktake year took about 1 week to transcribe onto the paper list, then 2-3 more days to transcribe into the PC — 2026-08-22 owner原文 — `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
   - この転記期間の記録は、アプリを使えていなかった頃の原始的な運用（Word や手書き）のもので、前提としては正確とは言いにくい — owner 2026-09-23（疑問形の留保つき）
@@ -190,7 +209,7 @@ Keep it factual and stable.
 - 棚卸しで数える時間帯は決まっていない — owner 伝聞 2026-09-16
 - 10 月からの棚卸しの準備の中身は、値上げ品の原価・売価の確認と訂正、新商品のリストへの追加、原価が分からない品の仕入先への問い合わせ（店主は FAX で確認する — repo 外の回答台帳 L-151） — owner 伝聞 2026-07-07
 - 棚卸しの途中でノート PC の蓋を閉じ（家へ持ち帰る場合を含む）、続きを後で入力することはたまにやる。アプリの完成後も続く見込み（今の頻度は Excel の棚卸しシートを埋める作業も込み）— owner回答2026-09-29
-- 値上げの PDF は画面では作業しにくいので、印刷して書き込み、後で PC の棚卸しリストの売価・原価をまとめて直す（紙と PC の二重管理）— owner 伝聞 2026-08-21
+- 導入前は値上げの PDF は画面では作業しにくいので、印刷して書き込み、後で PC の棚卸しリストの売価・原価をまとめて直していた（owner 伝聞 2026-08-21）。[運用開始後](#在庫管理の時期と作業)の価格変更は[一括価格改定](function-design/77-ui-bulk-price-revision.md)等を参照。
 - 期限切れ・破損品は記録しておらず、棚卸しのときに在庫数を変えてロスとして計上してきた — 店主回答（2026-03）
 - 客の返品より交換のほうが多い。無料配布やサンプル提供で在庫が減ることはない — 店主回答 2026-03（repo 外の回答台帳 L-132）
 - 客が返品したとき、店はレジで戻すほかに手書きの記録を残さない — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-171）
@@ -215,6 +234,28 @@ Keep it factual and stable.
 - 店は SD を抜く前に PC で安全な取り外しを行う（owner 回答 2026-11-19、repo 外の回答台帳 TD-812）。店の PC の SD 読取り機は全スロットで既定のクイック削除に設定されていた（2026-11-24 訪店、TD-877）。
 
 ### 決めた運用（このアプリの使い方について owner が決めたこと）
+
+#### 商品のJANの誤登録
+
+赤に青のJANを誤って登録した場合、赤の履歴を保ってJANを訂正し、青を本来のJANで登録できるようにする。訂正前の売上の確認は後からでもよい。[締めの画面](function-design/55-ui-csv-import.md#jan訂正後の締めの確認)で、その締めの後から新しい対応でよいかを一度確認する。不明なら後に回し、過去の該当行は別に確認する（2026-12-13、TD-1356・1367、未実装）。メーカーによる番号変更で旧いバーコードの現物も残る場合は [D-122](decision-log.md) の別件。訂正方法の未決点は [Plans](Plans.md#製品の未決判断) を参照。
+
+#### 仕入れと品出し
+
+仕入れごとに下書き・入庫済みの記録・未完了の明細を一緒に確認できるようにする。発注時の控えは任意で、入荷から始めてもよい。アプリへの入力と値付けの順は固定しない（2026-12-13、TD-1358。TD-1342〜1345 を受けた方針、未実装）。検品・入庫・価格変更・値札の貼替え・品出し・レジへの反映を分け、必要な作業だけを残す。アプリが完了を確かめられる作業は自動で片付ける。価格を保存しただけで値札の貼替えやレジへの反映を済みとしない（2026-12-13、TD-1359。未実装）。
+
+発注書1枚と注文先1社、納品書1枚とメーカー1社がそれぞれ対応するとは限らない（L-129、TD-057・361）。
+
+セールで一時的に仕入原価を下げた定番品は、色ごとに仕入れ後の販売数が今回の仕入れ数に達したら「やること」に「通常原価に戻す」を出す。元から2個ある色に3個追加したら、仕入れ後にその色が3個売れた時点で対象になる。2個残っていてよい。金額を確認して1回の操作で戻す。数量などに曖昧さがあれば先に確認する（2026-12-13、TD-1370・1372・1373、未実装）。[入庫後の操作](function-design/61-ui-receiving.md)と[未決点](Plans.md#製品の未決判断)を参照。
+
+店では検品の後に値付けして品出しし、以前はその後で手書きの価格を更新していた（FC-022〜026、L-131）。値付け替えが先という回答があり、導入後に入庫が先になるかは店主の質問だった（TD-888・889）。棚に出したかどうかだけでは在庫に入れるか決まらない。取り寄せの客注は[入庫の対象外](function-design/61-ui-receiving.md)（UI-02-D17、TD-350）。受取済みで翌年請求の品は棚に出さない場合も[棚卸しで数える](function-design/73-ui-stocktake.md)（TD-1013・1014）。
+
+#### 入荷時の過不足
+
+発注合計と納品合計が一致しても、別商品の不足と超過を相殺しない。受取りが決まった分だけ先に入庫する。引取りが未定の超過分は別に置き、在庫に含めない。不足と超過はそれぞれ解決するまで未完了に残す（2026-12-13、TD-1357、REQ-201。未完了の管理は未実装）。
+
+例として5色を各3個発注し、赤2個・青4個・ほか3色が各3個なら、赤2個・青3個・ほか9個の計14個を入庫する。赤1個の不足と青1個の超過が残る。赤の追送を受け取れば赤だけ1個増え、伝票訂正だけなら増えない。青を引き取れば青だけ1個増え、別置きのまま返送すれば在庫からは引かない（L-131）。[未決点](Plans.md#製品の未決判断)を参照。
+
+#### レジと在庫の運用
 
 - （2026-10-16 に置き換え）2026-08-01 の「PLU へ段階的に移す」は D-117（owner 決定 TD-274）で置き換えた。段階導入の道具は持たず、レジで売る商品は商品ごとの欄で決める（商品一覧の一括の PLU 対象化・「PLU」列・絞り込みは PLU の書出しの見直しの runtime〈2026-11-26、D-168〉で外した。D-189 で対象の列と絞り込みを戻す。元JANのない品は既定で載せない） — owner判断2026-10-16 — `docs/decision-log.md`（D-117）
 - 毎日の締めでは、アプリの「SD から読む」でレジの SD を直接読み、「まとめて取り込む」で日報（Z001/Z002/Z005）・対象の Z004・EJ の順に取り込む。Z004 の対象は D-172、画面の手順は [売上データ取込み](function-design/55-ui-csv-import.md) UI-07-D17。SD を自動で見つけられなければ場所を選び、予備の手順では file を選ぶ。取り込んだ原本の写しは PC に残す（D-111、D-121、repo 外の回答台帳 TD-265・TD-813）。

@@ -22,6 +22,7 @@ use super::schema_v18;
 use super::schema_v19;
 use super::schema_v2;
 use super::schema_v20;
+use super::schema_v21;
 use super::schema_v3;
 use super::schema_v4;
 use super::schema_v5;
@@ -149,6 +150,11 @@ fn migrations() -> Vec<Migration> {
             version: 20,
             description: "Z004 の精算日時",
             kind: MigrationKind::Sql(schema_v20::SETTLED_AT),
+        },
+        Migration {
+            version: 21,
+            description: "店内コードの列・採番表・登録の再送表と行エラーの種別（D-188）",
+            kind: MigrationKind::Custom(schema_v21::apply_instore_code_schema),
         },
     ]
 }

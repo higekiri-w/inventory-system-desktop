@@ -63,8 +63,12 @@ export function ProductTable({ items, returnTo = "/products" }: ProductTableProp
                 <span className="font-medium">{item.name}</span>
                 {item.is_discontinued && <Badge variant="secondary">廃番</Badge>}
               </div>
+              {/* 50 §50.6: 販売番号（店内コードがあればそれ、無ければ元JAN）で同じ元JAN の品を見分ける */}
+              {item.instore_code !== null && (
+                <div className="text-xs text-muted-foreground">店内コード {item.instore_code}</div>
+              )}
               {item.jan_code !== null && (
-                <div className="text-xs text-muted-foreground">JAN {item.jan_code}</div>
+                <div className="text-xs text-muted-foreground">元JAN {item.jan_code}</div>
               )}
             </TableCell>
             <TableCell>{item.department_name}</TableCell>

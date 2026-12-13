@@ -9,7 +9,7 @@ use crate::db::product_repo::{self, ProductStockUnit};
 use sha2::{Digest, Sha256};
 
 /// 冪等性キーの最大長（UUID v4 = 36文字だが、余裕を持って255）
-pub(super) const IDEMPOTENCY_KEY_MAX_LEN: usize = 255;
+pub(crate) const IDEMPOTENCY_KEY_MAX_LEN: usize = 255;
 
 /// 共通在庫変動の結果（31-biz-inventory-service.md §12.2）
 #[derive(Debug)]
@@ -31,11 +31,11 @@ pub(super) fn negative_stock_warning_message(
     format!("{product_code}: 在庫がマイナスになりました（{stock}）")
 }
 
-/// request_fingerprint を計算する（31-biz-inventory-service.md §12.8）
+/// request_fingerprint を計算する（31-biz-inventory-service.md §12.8。商品の登録の再送も同じ計算を使う。30 §4.2）
 ///
 /// ヘッダ行 + ソート済みアイテム行を "\n" で結合し、SHA-256 hex digest を返す。
 /// アイテム行は辞書順 ASC でソートする。
-pub(super) fn compute_fingerprint(header: &str, items: &[String]) -> String {
+pub(crate) fn compute_fingerprint(header: &str, items: &[String]) -> String {
     let mut sorted_items = items.to_vec();
     sorted_items.sort();
     let mut hasher = Sha256::new();

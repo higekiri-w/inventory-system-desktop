@@ -49,6 +49,7 @@ export interface ProductFormProps {
   errors: Partial<Record<keyof ProductFormValues, string>>;
   saveError: string | null;
   supplierWarning: string | null;
+  /** 修正は現在の商品キー、再登録は予約の商品キー。通常の新規だけ未決定。 */
   productCodeLabel?: string;
   productName?: string;
   isDiscontinued?: boolean;
@@ -56,6 +57,15 @@ export interface ProductFormProps {
   stockRecheck?: boolean;
   /** 在庫の節の「数量単位」「POS販売で在庫を減らす」の行のすぐ下に出す案内（在庫連動を始める拒否。51） */
   stockSyncNotice?: React.ReactNode;
+  /** 部門・取引先の欄の下に出す文（復元の後の再登録で、前の名前が今の候補に無いとき。51 §7.5 Create 2a） */
+  departmentNotice?: string;
+  supplierNotice?: string;
+  /** 取引先がまだ選ばれていない（「取引先なし」を選んだ状態と分ける。51 §7.5 Create 2a） */
+  supplierUnselected?: boolean;
+  /** 利用者が取引先ピッカーで選んだ（「取引先なし」を含む） */
+  onSupplierChosen?: () => void;
+  /** 初期在庫の欄の下に出す案内（復元の前の在庫数を入れて開いたとき。51 UI-01b-D29） */
+  initialStockNotice?: React.ReactNode;
   isSaving: boolean;
   isTogglePending?: boolean;
   saveDisabled?: boolean;
@@ -70,12 +80,28 @@ export interface ProductFormProps {
   onToggleDiscontinue?: () => void;
 }
 
+/** 欄の下の知らせ（エラーではない。復元の後の再登録で、前の部門・取引先が今の候補に無いとき） */
+function FieldNotice({ message }: { message: string | undefined }) {
+  return message === undefined ? null : <p className="text-sm text-warning-strong">{message}</p>;
+}
+
 function FieldError({ message }: { message: string | undefined }) {
   return message === undefined ? null : (
     <p className="text-sm text-destructive" role="alert">
       {message}
     </p>
   );
+}
+
+/** 51 §7.5 Create 2・2a: 自動決定と発行の案内は予約のない通常の新規だけ。 */
+function productCodeDisplay(mode: ProductFormProps["mode"], code: string | undefined, jan: string) {
+  const automatic = mode === "create" && code === undefined;
+  return {
+    automatic,
+    isReregister: mode === "create" && code !== undefined,
+    value: automatic ? "保存時に自動決定" : (code ?? ""),
+    showIssueHint: automatic && jan.trim() === "",
+  };
 }
 
 export function ProductForm({
@@ -91,6 +117,11 @@ export function ProductForm({
   isDiscontinued = false,
   stockRecheck = false,
   stockSyncNotice,
+  departmentNotice,
+  supplierNotice,
+  supplierUnselected = false,
+  onSupplierChosen,
+  initialStockNotice,
   isSaving,
   isTogglePending = false,
   saveDisabled = false,
@@ -107,6 +138,19 @@ export function ProductForm({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [supplierOptions, setSupplierOptions] = useState(suppliers);
   const [supplierPickerOpen, setSupplierPickerOpen] = useState(false);
+  const productCode = productCodeDisplay(mode, productCodeLabel, values.janCode);
+  const { isReregister } = productCode;
+  // 選択欄は pointerdown で開くため、fieldset に加えて Select 自体も止める。
+  const locked = isReregister && isSaving;
+
+  function updateJanCode(janCode: string) {
+    onValuesChange((prev) => ({
+      ...prev,
+      janCode,
+      pluTarget:
+        productCode.automatic && !pluTargetTouched ? suggestPluTarget(janCode) : prev.pluTarget,
+    }));
+  }
 
   useEffect(() => {
     setSupplierOptions((current) => {
@@ -131,6 +175,8 @@ export function ProductForm({
     onValuesChange((prev) => ({ ...prev, [key]: value }));
   };
 
+  // 未選択（undefined）と「取引先なし」（null）を分ける
+  const selectedSupplier = supplierUnselected ? undefined : values.supplierId;
   // 長さの単位の価格は 1 m あたり（UI-01b-D22）
   const perMeter = isLengthUnit(values.stockUnit) ? "、1 m あたり" : "";
 
@@ -143,12 +189,12 @@ export function ProductForm({
     }
   };
 
-  return (
+  const form = (
     <form
       className="space-y-8"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        if (!isSaving && !saveDisabled) onSubmit();
       }}
     >
       {saveError !== null ? (
@@ -185,12 +231,7 @@ export function ProductForm({
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="product-code">商品コード</Label>
-            <Input
-              id="product-code"
-              className="bg-muted"
-              value={mode === "create" ? "保存時に自動決定" : (productCodeLabel ?? "")}
-              readOnly
-            />
+            <Input id="product-code" className="bg-muted" value={productCode.value} readOnly />
           </div>
           <div className="space-y-1">
             <Label htmlFor="jan-code">JANコード</Label>
@@ -205,57 +246,50 @@ export function ProductForm({
                   !(event.nativeEvent as InputEvent).isComposing && isComposedDigitsOnly(inputValue)
                     ? normalizeComposedDigits(inputValue)
                     : inputValue;
-                onValuesChange((prev) => ({
-                  ...prev,
-                  janCode: nextJanCode,
-                  pluTarget:
-                    mode === "create" && !pluTargetTouched
-                      ? suggestPluTarget(nextJanCode)
-                      : prev.pluTarget,
-                }));
+                updateJanCode(nextJanCode);
               }}
               onCompositionEnd={(event) => {
                 const inputValue = event.currentTarget.value;
                 const nextJanCode = isComposedDigitsOnly(inputValue)
                   ? normalizeComposedDigits(inputValue)
                   : inputValue;
-                onValuesChange((prev) => ({
-                  ...prev,
-                  janCode: nextJanCode,
-                  pluTarget:
-                    mode === "create" && !pluTargetTouched
-                      ? suggestPluTarget(nextJanCode)
-                      : prev.pluTarget,
-                }));
+                updateJanCode(nextJanCode);
               }}
             />
+            {productCode.showIssueHint ? (
+              <p className="text-sm text-muted-foreground">
+                JANコードの無い商品は、保存時に店内コードを発行します。
+              </p>
+            ) : null}
             <FieldError message={errors.janCode} />
           </div>
         </div>
 
-        <div className="space-y-2 rounded-md border border-input p-3">
-          <div className="flex items-start gap-3">
-            <Checkbox
-              id="plu-target"
-              checked={values.pluTarget}
-              onCheckedChange={(checked) => {
-                onPluTargetTouchedChange?.(true);
-                update("pluTarget", checked === true);
-              }}
-            />
-            <div className="grid gap-1 leading-none">
-              <Label htmlFor="plu-target">レジにバーコード登録する</Label>
-              <p className="text-sm text-muted-foreground">
-                スキャニングPLUに書き出す商品だけオンにします。
-              </p>
+        {!isReregister ? (
+          <div className="space-y-2 rounded-md border border-input p-3">
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id="plu-target"
+                checked={values.pluTarget}
+                onCheckedChange={(checked) => {
+                  onPluTargetTouchedChange?.(true);
+                  update("pluTarget", checked === true);
+                }}
+              />
+              <div className="grid gap-1 leading-none">
+                <Label htmlFor="plu-target">レジにバーコード登録する</Label>
+                <p className="text-sm text-muted-foreground">
+                  スキャニングPLUに書き出す商品だけオンにします。
+                </p>
+              </div>
             </div>
+            {showPluTargetEnableNote ? (
+              <p className="text-sm text-warning-strong">
+                オンにして保存すると、この商品はPLU未反映として差分書出しに表示されます。
+              </p>
+            ) : null}
           </div>
-          {showPluTargetEnableNote ? (
-            <p className="text-sm text-warning-strong">
-              オンにして保存すると、この商品はPLU未反映として差分書出しに表示されます。
-            </p>
-          ) : null}
-        </div>
+        ) : null}
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1">
@@ -290,6 +324,7 @@ export function ProductForm({
           <div className="space-y-1">
             <Label htmlFor="department-id">部門（必須）</Label>
             <Select
+              disabled={locked}
               value={values.departmentId === null ? "" : String(values.departmentId)}
               onValueChange={(value) => {
                 update("departmentId", Number(value));
@@ -302,11 +337,11 @@ export function ProductForm({
                 {departments.map((department) => (
                   <SelectItem key={department.id} value={String(department.id)}>
                     {department.name}
-                    {department.code_prefix !== null ? "（独自コード可）" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            <FieldNotice message={departmentNotice} />
             <FieldError message={errors.departmentId} />
           </div>
           <div className="space-y-1">
@@ -326,7 +361,9 @@ export function ProductForm({
               }}
             >
               <span className="truncate">
-                {supplierCurrentLabel(supplierOptions, values.supplierId ?? null, "取引先なし")}
+                {selectedSupplier === undefined
+                  ? "選択してください"
+                  : supplierCurrentLabel(supplierOptions, selectedSupplier, "取引先なし")}
               </span>
               <ChevronDown className="size-4 text-muted-foreground opacity-50" aria-hidden="true" />
             </Button>
@@ -337,12 +374,13 @@ export function ProductForm({
               isLoading={false}
               isError={supplierWarning !== null}
               leadingLabel="取引先なし"
-              selected={values.supplierId ?? null}
+              selected={selectedSupplier}
               onRetry={() => {
                 /* 取得失敗中は host の trigger が disabled のため到達しない。 */
               }}
               onSelect={(id) => {
                 update("supplierId", id);
+                onSupplierChosen?.();
               }}
               onCreated={async () => {
                 // QueryClient を持たない form のため、既存の local 候補一覧を再取得する。
@@ -353,6 +391,7 @@ export function ProductForm({
                 setSupplierOptions(refreshed);
               }}
             />
+            <FieldNotice message={supplierNotice} />
           </div>
         </div>
       </FormSection>
@@ -397,6 +436,7 @@ export function ProductForm({
           <div className="space-y-1">
             <Label htmlFor="tax-rate">税率</Label>
             <Select
+              disabled={locked}
               value={values.taxRate}
               onValueChange={(value) => {
                 update("taxRate", value as ProductTaxRate);
@@ -444,13 +484,14 @@ export function ProductForm({
           />
           <FieldError message={errors.initialStock} />
         </div>
+        {initialStockNotice}
 
         <StockUnitField
           mode={mode}
           stockUnit={values.stockUnit}
           posStockSync={values.posStockSync}
           posSyncTouched={posSyncTouched}
-          readOnly={mode === "edit" && isLengthUnit(values.stockUnit)}
+          readOnly={locked || (mode === "edit" && isLengthUnit(values.stockUnit))}
           onStockUnitChange={(stockUnit) => {
             update("stockUnit", stockUnit);
           }}
@@ -494,6 +535,7 @@ export function ProductForm({
       />
     </form>
   );
+  return isReregister ? <fieldset disabled={isSaving}>{form}</fieldset> : form;
 }
 
 /** 原価の「袋の値段から出す」の補助（UI-01b-D24）。2 つの欄の値は保存せず、閉じると捨てる */

@@ -24,25 +24,30 @@ export function productImportReducer(
       return state;
 
     case "previewing":
+      if (action.type === "select_file") return { status: "previewing", filename: action.filename };
       if (action.type === "preview_succeeded") {
         return {
           status: "preview",
           filename: state.filename,
           preview: action.preview,
           overwriteCodes: [],
+          prepared: action.prepared,
         };
       }
       if (action.type === "preview_failed") {
         return {
           status: "error",
           error: action.error,
-          recoverTo: "idle",
           previousState: state,
         };
       }
       return state;
 
     case "preview":
+      if (action.type === "select_file") {
+        return { status: "previewing", filename: action.filename };
+      }
+      if (state.prepared?.origin === "list") return state;
       if (action.type === "toggle_overwrite") {
         return {
           ...state,
@@ -59,32 +64,34 @@ export function productImportReducer(
           filename: state.filename,
           preview: state.preview,
           overwriteCodes: state.overwriteCodes,
+          prepared: state.prepared,
           targetRows: action.targetRows,
         };
-      }
-      if (action.type === "select_file") {
-        return { status: "previewing", filename: action.filename };
       }
       return state;
 
     case "committing":
       if (action.type === "commit_succeeded") {
-        return { status: "result", result: action.result };
+        // UI-01c-D6/D11: 選ばなかった重複行は確定要求に含めないので、画面の選択から数える。
+        return {
+          status: "result",
+          result: {
+            ...action.result,
+            skipped_count: state.preview.duplicate_rows.length - state.overwriteCodes.length,
+          },
+        };
       }
       if (action.type === "commit_failed") {
         return {
           status: "error",
           error: action.error,
-          recoverTo: action.recoverTo,
-          previousState:
-            action.recoverTo === "preview"
-              ? {
-                  status: "preview",
-                  filename: state.filename,
-                  preview: state.preview,
-                  overwriteCodes: state.overwriteCodes,
-                }
-              : state,
+          previousState: {
+            status: "preview",
+            filename: state.filename,
+            preview: state.preview,
+            overwriteCodes: state.overwriteCodes,
+            prepared: state.prepared,
+          },
         };
       }
       return state;
@@ -94,7 +101,7 @@ export function productImportReducer(
 
     case "error":
       if (action.type === "dismiss_error") {
-        if (state.recoverTo === "preview" && state.previousState.status === "preview") {
+        if (state.previousState.status === "preview") {
           return state.previousState;
         }
         return { status: "idle" };

@@ -11,6 +11,7 @@ mod l3_fixtures;
 pub mod plu_formatter;
 pub mod pos_source_copy;
 pub mod product_csv_importer;
+pub(crate) mod product_csv_store;
 pub mod register_sd;
 pub mod register_sd_move;
 pub mod report_csv_exporter;

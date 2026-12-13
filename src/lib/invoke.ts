@@ -23,6 +23,7 @@ export const CMD_ERROR_KIND = {
   RESTORE_FAILED_RECOVERED: "restore_failed_recovered",
   RESTORE_FAILED_UNRECOVERABLE: "restore_failed_unrecoverable",
   RESTORE_DURABILITY_UNKNOWN: "restore_durability_unknown",
+  INSTORE_ISSUE_WAIT: "instore_issue_wait",
 } as const satisfies CmdErrorKindMap;
 
 export type { CmdErrorKind } from "./bindings";

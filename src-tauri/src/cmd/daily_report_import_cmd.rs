@@ -137,6 +137,7 @@ fn scan_register_sd_with_state(
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             })
         }
         Some(path) => DailyReportSdSelection::Selected(PathBuf::from(path)),
@@ -208,6 +209,7 @@ fn parse_from_sd_with_state(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     let files = {
@@ -227,6 +229,7 @@ fn parse_from_sd_with_state(
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             })?;
         snapshot
             .files_by_candidate
@@ -239,6 +242,7 @@ fn parse_from_sd_with_state(
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             })?
     };
     preview_and_cache(state, files)
@@ -287,6 +291,7 @@ fn commit_daily_report_import_with_state(
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             });
         };
         if cached.created_at.elapsed().as_secs() > constants::PREVIEW_CACHE_TTL_SECS {
@@ -299,6 +304,7 @@ fn commit_daily_report_import_with_state(
                 error_id: None,
                 stocktake_recovery: None,
                 related_csv_import_id: None,
+                jan_candidates: None,
             });
         }
         cached.clone()
@@ -415,6 +421,7 @@ fn scan_snapshot(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     let cache = state
@@ -434,6 +441,7 @@ fn scan_snapshot(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         })
 }
 
@@ -526,6 +534,7 @@ fn import_ej_files_with_state(
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     let files = files
@@ -652,6 +661,7 @@ fn validate_daily_report_files(files: &[DailyReportSourceFileRequest]) -> Result
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     if files
@@ -665,6 +675,7 @@ fn validate_daily_report_files(files: &[DailyReportSourceFileRequest]) -> Result
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     Ok(())
@@ -679,6 +690,7 @@ fn validate_preview_token(preview_token: &str) -> Result<(), CmdError> {
             error_id: None,
             stocktake_recovery: None,
             related_csv_import_id: None,
+            jan_candidates: None,
         });
     }
     Ok(())
