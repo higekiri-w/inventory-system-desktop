@@ -307,21 +307,22 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・commit_import
 
-`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読戻しの不一致は30 §4.8の理由と位置（値なら行と欄、列数違いなら該当行）を返し、一覧・予約を増やさない。成功時はファイル名と照合した行数を返す。
+`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読戻しの不一致は30 §4.8の理由と位置（値なら行と欄、列数違いなら該当行）を返し、一覧・予約を増やさない。成功時はファイル名、照合した行数と写しの SHA-256 を返す。
 
 一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す（仮 file に全部を書いてから置き換え、失敗しても保存先に元からある file を変えない）。発番待ちは§5.3の識別値で返す。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
 
 ```rust
 fn prepare_instore_code_csv(state: State<AppState>, app: AppHandle, file_bytes: Vec<u8>, external_numbers: String) -> Result<PreparedInstoreCsv, CmdError>
 fn list_prepared_instore_csvs(app: AppHandle) -> Result<Vec<PreparedInstoreCsvEntry>, CmdError>
-fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_name: String) -> Result<ImportPreview, CmdError>
+fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_name: String, expected_sha256: Option<String>) -> Result<ImportPreview, CmdError>
 fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_path: String) -> Result<(), CmdError>
 ```
 
 - 準備と確定の `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。確定時の引数と変換は [42 §22.6](42-cmd-sales-stocktake.md#commit_import) に従う。照合だけに使い、写しや商品には保存しない（60 §60.4）。
-- `PreparedInstoreCsv { file_name, row_count }`（`row_count` は読み戻して照合した行数）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
+- `PreparedInstoreCsv { file_name, row_count, copy_sha256 }`（`row_count` は読み戻して照合した行数、`copy_sha256` はそのときの写しの SHA-256 を小文字の16進文字列で表した全64桁）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
 - `prepare_instore_code_csv` の採番前・採番後の番号衝突に限り、`BizError::ValidationFailedAt` から `CmdError` の `kind=validation`、`field=file_bytes` を返す（TD-1350・1351）。対象外番号の書式不正は `validation` で `field` なし、写しの保存失敗は `import_error` のまま。30 §4.3・§4.8で検出した衝突の全件を、元の行番号を添えて改行で区切った `message` にする。確定の拒否は30 §4.9の先頭の理由を返す。
-- `preview_prepared_instore_csv` は一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
+- `preview_prepared_instore_csv` は準備直後または一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
+- 準備直後とその再試行は `expected_sha256` に準備結果の `copy_sha256` を渡す。一覧の閲覧だけは null。検査は BIZ（30 §4.8）の `read_prepared_instore_csv` で、読み込んだ写しの SHA-256 と文字列で完全一致するかを確かめる。値が不正または不一致なら `validation` で「準備したときとファイルの内容が違います。元のCSVを選び直して、もう一度準備してください。」を返し、preview しない。予約や写しは変更しない。これは読取り間の取り違えを防ぐ照合で、確定時は引き続き §4.9（30）の検査を通す。
 - 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。同じ内容の再準備は同じ写しを返し、一覧を増やさない。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
