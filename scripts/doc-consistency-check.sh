@@ -1742,8 +1742,8 @@ check_markdown_link_targets() {
                     warn "$(basename "$md_file"):${lineno}: merge 済みの packet のリンク先 '${link_path}' が存在しません（直すのは任意）"
                 else
                     error "$(basename "$md_file"):${lineno}: リンク先 '${link_path}' が存在しません"
-                    broken=$((broken + 1))
                 fi
+                broken=$((broken + 1))
             fi
         done <<< "$links"
     done < <(find "$ALL_DOCS" -name "*.md" -type f 2>/dev/null)

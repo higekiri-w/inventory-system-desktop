@@ -1583,6 +1583,7 @@ write_packet "$repo/docs/plans/2026-03-13-active.md"
 if ! run_check ""; then cat "$out" >&2; fail "AR2: a merged packet outside the active set was checked"; fi
 assert_not_contains "$out" "2026-01-01-merged.md"
 # AR6: merge 済みの file の link 切れは WARN、active な packet の link 切れは ERROR。
+assert_not_contains "$out" "すべて実在確認OK"
 assert_contains "$out" "merge 済みの packet のリンク先 'missing-file.md' が存在しません"
 assert_contains "$out" "[WARN]  test-matrices-merged.md:3: merge 済みの packet のリンク先 '-n' が存在しません"
 printf '\n[gone](also-missing.md) [n](-n) [e](-e) [colon](a:b#one:two)\n' >> "$repo/docs/plans/2026-03-13-active.md"
