@@ -33,7 +33,7 @@ Goal Invariant:
 - `.agents/skills/` の各 SKILL.md 本文。varlock は秘密を開かずに扱える範囲へ、setting-up-tauri-projects・listening-to-tauri-events・testing-tauri-apps は導入例と CI の手順を現行の環境構築と npm 規則に合わせる。出典を保ち、既存の開発に不要な節は削除を優先する。
 - docs/DEV_SETUP_CHECKLIST.md の lefthook 導入と lefthook.yml の実行例・呼出しを、既存の npm ガードと導入済みのローカル実行ファイルに合わせる。設定の対象、順序、再ステージ、merge・rebase の扱いは維持。
 - .claude/commands/plan-rally.md の発注は座組と AGENT_OPERATING_MANUAL §5.4 に合わせる。初回は他者の結果を渡さず、修正確認は前回の指摘と影響範囲を扱う。
-- 同じ場所の inventory-workflow-start・inventory-implementation・inventory-code-review・inventory-operator-ui・systematic-debugging・test-design の各 SKILL.md 本文。重複する作業手順・旧い停止条件・承認を伴う投稿・計画の要否と様式を正本参照へ寄せる。docs/TOOLING_SKILL_COMMANDS.md は旧い入口・検査の複製を整理し、出典と利用条件を区別する。docs/templates/windows-l3.md は配布前に合成入力への応答と表示条件を照らす。
+- `.agents/skills/` の inventory-workflow-start・inventory-implementation・inventory-code-review・inventory-operator-ui・systematic-debugging・test-design の各 SKILL.md 本文。重複する作業手順・旧い停止条件・承認を伴う投稿・計画の要否と様式を正本参照へ寄せる。docs/TOOLING_SKILL_COMMANDS.md は旧い入口・検査の複製を整理し、出典と利用条件を区別する。docs/templates/windows-l3.md は配布前に合成入力への応答と表示条件を照らす。
 - .claude/agents/reviewer.md と writer.md の effort の既定を座組の通常値に合わせる。明示指定と実効値の確認は引き続き必要。権限・ツール・他の役割・本文は変えない。
 - 照合のみ。Claude 側のリンク、Skill の冒頭設定、skills-lock.json、scripts/pr-gate.py、scripts/tests/claude-hooks.test.sh、scripts/tests/reading-order-drift.test.sh、package.json、.npmrc の既存ガード、.github/workflows/ci.yml。新規の検査・生成物は不要。
 
