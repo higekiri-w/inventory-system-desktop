@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type ImportPreview, type ImportRow } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
@@ -169,6 +170,45 @@ beforeEach(() => {
   mockSave.mockReset();
   mockMarkReturned.mockReset();
 });
+
+it.each(["初回選択", "選び直し", "ドロップ"])(
+  "REQ-104 UI-01c-D14: %s のイベントの途中で再描画しても選んだCSVを表示する",
+  async (operation) => {
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: makePreview() });
+    renderWithClient(<ProductImportPage />);
+    const name = "今回選んだ商品.csv";
+    const contents = ORIGINAL.replace("はさみ", "赤いはさみ");
+    const bytes = new TextEncoder().encode(contents);
+    const reselecting = operation === "選び直し";
+    if (reselecting) {
+      uploadCsv();
+      await screen.findByText(/ファイル: products.csv/);
+      mockPreviewImport.mockClear();
+    }
+    const drop = operation === "ドロップ";
+    const target = drop
+      ? screen.getByTestId("file-picker-dropzone")
+      : screen.getByRole("button", { name: reselecting ? /ファイルを選び直す/ : /ファイルを選択/ });
+    // capture と bubble の間に React の更新を反映する。
+    target.addEventListener(
+      drop ? "drop" : "click",
+      () => {
+        flushSync(() => undefined);
+      },
+      { once: true },
+    );
+    if (drop) {
+      uploadCsv(new File([contents], name, { type: "text/csv" }));
+    } else {
+      mockOpen.mockResolvedValueOnce(name);
+      mockReadFile.mockResolvedValueOnce(bytes);
+      fireEvent.click(target);
+    }
+    expect(await screen.findByText("ファイル: " + name)).toBeVisible();
+    expect(mockPreviewImport).toHaveBeenCalledTimes(1);
+    expect(mockPreviewImport).toHaveBeenCalledWith(Array.from(bytes));
+  },
+);
 
 describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4、D-188）", () => {
   const COPY = "product-csv-20261210-090000-0a1b2c3d.csv";

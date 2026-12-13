@@ -77,9 +77,11 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
       ) : null}
 
       {state.status === "idle" || state.status === "previewing" ? (
-        <div onDropCapture={flow.startRead} onClickCapture={flow.startRead}>
-          <ProductImportDropzone onFileSelect={flow.selectFile} disabled={flow.isOpeningCopy} />
-        </div>
+        <ProductImportDropzone
+          onReadStart={flow.startRead}
+          onFileSelect={flow.selectFile}
+          disabled={flow.isOpeningCopy}
+        />
       ) : null}
 
       {state.status === "previewing" && flow.savedPreviewFailure ? (

@@ -259,18 +259,17 @@ export function ProductImportPreview({
             {isCommitting ? "インポート中..." : "インポート実行"}
           </Button>
         )}
-        <div onClickCapture={onReadStart}>
-          <FilePicker
-            accept=".csv,.txt"
-            ariaLabel="ファイルを選び直す（商品マスタCSV）"
-            buttonLabel="ファイルを選び直す"
-            buttonIcon={<RefreshCw aria-hidden="true" />}
-            dialogFilterName="CSV / TXT"
-            dropEnabled={false}
-            disabled={isCommitting || isPreparing}
-            onSelect={onReselect}
-          />
-        </div>
+        <FilePicker
+          onReadStart={onReadStart}
+          accept=".csv,.txt"
+          ariaLabel="ファイルを選び直す（商品マスタCSV）"
+          buttonLabel="ファイルを選び直す"
+          buttonIcon={<RefreshCw aria-hidden="true" />}
+          dialogFilterName="CSV / TXT"
+          dropEnabled={false}
+          disabled={isCommitting || isPreparing}
+          onSelect={onReselect}
+        />
         {onReset ? (
           <Button
             type="button"
