@@ -74,12 +74,22 @@ for path in src/features/example/view.tsx public/favicon.ico index.html package.
     assert_value "$output" unknown false
 done
 
-output="$(classify_paths src-tauri/src/lib.rs)"
-assert_contract "$output"
-assert_value "$output" rust true
-assert_value "$output" generated true
-assert_value "$output" traceability true
-assert_value "$output" rust_drift true
+# MG-D4 / UI-USW-D5 の 6: T10 が窓の権限ファイルを直接読む。
+for path in src-tauri/src/lib.rs src-tauri/capabilities/secondary.json src-tauri/capabilities/default.json; do
+    output="$(classify_paths "$path")"
+    assert_contract "$output"
+    for key in rust generated traceability rust_drift; do
+        assert_value "$output" "$key" true
+    done
+    for key in docs env workflow unknown; do
+        assert_value "$output" "$key" false
+    done
+    if [[ "$path" == src-tauri/capabilities/default.json ]]; then
+        assert_value "$output" frontend true
+    else
+        assert_value "$output" frontend false
+    fi
+done
 
 output="$(classify_paths src/features/example/view.test.tsx)"
 assert_contract "$output"
