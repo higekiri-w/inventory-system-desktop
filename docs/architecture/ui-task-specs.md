@@ -139,6 +139,8 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 6. edit は memory No. を表示しない（D-117）。廃番解除で plu_target を自動復帰しない
 7. edit は第 5 セクション「価格履歴」で直近 10 件を表示し、「すべて表示」で 100 件を取得する。create では表示しない
 
+D-190（実装待ち）。通常の新規登録に [表の入口](../function-design/51-ui-product-form.md) を置く。UI-02 の [新規行と下書き](../function-design/61-ui-receiving.md) と入力表を共用し、確定の操作は分ける。
+
 ### UI-14: 一括価格改定
 
 **タスク要求**: REQ-105 / REQ-106。値上げリストを見ながら商品を絞り込み、売価・原価を行単位で改定する

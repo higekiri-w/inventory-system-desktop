@@ -55,6 +55,8 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 ---
 
+追加予定（D-190、REQ-201）。[下書きと確定結果](db-design/transaction-tables.md) は入庫記録から独立して保存する。[商品登録の表](db-design/master-tables.md) は単独の確定に既存の再送表を用いる。
+
 ## テーブル定義（詳細）
 
 各テーブルのカラム定義・設計意図・業務シナリオは以下のサブドキュメントに記述:

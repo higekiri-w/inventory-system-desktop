@@ -73,6 +73,10 @@ fn find_by_product_code(conn: &DbConnection, product_code: &str) -> Result<Optio
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
 
+#### 番号の完全一致（D-190、実装待ち）
+
+`lookup_product_number` は商品コード・元JAN・店内コードの等価検索の和を不変キーで一意にし、キー順で全件を返す。1品の複数列が一致しても1件。商品キーが共有元JANに一致しても後の色を隠さない。登録時の元JAN照合は廃番を含む `find_by_jan_code` を維持。名前などの部分一致は従来の検索を使う。
+
 #### search_products
 
 **関数要求**: 検索条件に基づいて商品一覧をページング取得する

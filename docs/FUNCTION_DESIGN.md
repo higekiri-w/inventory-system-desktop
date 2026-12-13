@@ -103,6 +103,10 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 
 ---
 
+### 商品の表入力と入庫の下書き（D-190、実装待ち）
+
+[商品登録](function-design/51-ui-product-form.md)・[入庫](function-design/61-ui-receiving.md) → [商品のコマンド](function-design/40-cmd-product.md)・[入庫のコマンド](function-design/44-cmd-inventory.md) → [採番・登録](function-design/30-biz-product-service.md)・[入庫確定](function-design/31-biz-inventory-service.md) → [下書き](db-design/transaction-tables.md)。設計と実装の差は各節の実装待ちの記述を参照。
+
 ## 目次
 
 ### 共通ルール
