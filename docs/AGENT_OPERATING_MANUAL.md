@@ -91,6 +91,7 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 | Design Phase | [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Design Phase Rules」+ [review packet](templates/subagent-review-packet.md) の計画の review の固定の問い |
 | 実装 | [.agents/skills/inventory-implementation](../.agents/skills/inventory-implementation/SKILL.md) + [docs/templates/plan-packet.md](templates/plan-packet.md) |
 | Contract Audit / Final Review | [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Contract Audit (R3/R4)」+ [docs/templates/subagent-review-packet.md](templates/subagent-review-packet.md) |
+| 開発用 Windows での L3 | [対象と合否の扱い](DEV_WORKFLOW.md#l3)・[担当者が準備して渡す手順](templates/windows-l3.md) |
 | PR review 依頼 | [docs/code_review.md](code_review.md) |
 | 設計書レビュー観点 | [docs/quality/review-checklist.md](quality/review-checklist.md) |
 | PR handoff | [.github/pull_request_template.md](../.github/pull_request_template.md) + [DEV_WORKFLOW.md](DEV_WORKFLOW.md)「Draft・Ready・merge」 |
