@@ -3,49 +3,16 @@ name: inventory-operator-ui
 description: "Use instead of generic frontend-design/web-design-guidelines when designing, implementing, or reviewing operator-facing UI in inventory-system, especially stock status, tables, badges, filters, summary cards, active states, Japanese labels, readability, accessibility, or Windows native L3 for a non-IT older store operator. Read SCREEN_DESIGN, UI_TECH_STACK, quality/review-checklist, and the relevant function design; prioritize business readability over visual novelty; forbid color-only state encoding."
 ---
 
-# Inventory Operator UI
+# 在庫管理画面の操作性
 
-## Purpose
+[Session Start](../../../AGENTS.md#session-start) と [Risk Tiers](../../../docs/DEV_WORKFLOW.md#risk-tiers) に従い、対象画面の仕様と [デザインシステム](../../../docs/design-system/README.md) を優先する。次の観点は仕様の代わりにしない。
 
-Use this skill for inventory-system UI work where the store operator must read, distinguish, or act on business state.
+## 操作を確かめる
 
-This is not a general frontend-design skill. The goal is a calm Windows desktop business app for a non-IT older operator, not a landing page, SaaS marketing surface, or visually striking demo.
+- 店で繰り返す作業について、説明を読まずに入口と次の操作を見つけられるか、キーボードで進めるかを確かめる。状態を変えた後も、解除・訂正・別の候補への切替に手が届くことを確認する。
+- 絞り込み候補がマスタ全体から来るか、現在の結果から来るかを確認する。選ぶとその候補だけになり、直接切り替えられなくなる例を試す。
+- 状態は色だけに頼らず、日本語の文言や形、位置、アイコンを用途に応じて組み合わせる。文言・役割・値をテストし、色のクラス名だけで合格にしない。
+- 共通の表示倍率や幅で、隣の列と見分けられるか、重要な値を確認できるかを確かめる。[商品一覧](../../../docs/function-design/50-ui-product-list.md) の JAN は先頭の 0 を含む全桁を保つ。
+- 見やすさを目的とする変更は該当の DSR を確かめ、なければ先に設計する。近くの画面と既存の共通部品を基準にし、差が必要な理由を示す。装飾のために依存を増やさない。
 
-Use this skill as the main guidance for inventory-system operator UI work even if generic `frontend-design` or `web-design-guidelines` skills are available in the machine/global registry. Those generic skills may be reference material only after this skill and the inventory source docs.
-
-## Required Reading
-
-Follow the single canonical reading order in `AGENTS.md` `Session Start`, loading only the task-specific UI/design documents it routes to; do not restate or reorder that list here.
-
-If the task changes operator workflow, status meaning, route/search behavior, or shared UI contracts, use `$inventory-workflow-start` and treat the work as R3 unless the Plan Packet proves a lower risk.
-
-## Rules
-
-- 見やすさ・見た目を目的にする change は、`docs/design-system/01-decision-rules.md` の該当 DSR を先に確かめ、無ければ DSR を先に起こす。
-- Design for the actual operator: non-IT, daily store work, Japanese labels, possible presbyopia, and limited tolerance for ambiguous UI.
-- Preserve the existing inventory-system visual language before changing a screen: inspect nearby implemented screens, shared layout, table/card/chip patterns, spacing, typography, color tokens, and component variants. A new page should feel like the same Windows business app unless a Plan Packet explicitly changes the shared UI direction.
-- Do not encode business status by hue alone. Pair semantic color with Japanese text and at least one non-color signal such as icon, shape, position, badge, or column.
-- Keep business labels literal: use terms like `在庫切れ`, `在庫少`, `商品コード`, and `売上明細数` when those are the domain meaning.
-- Prefer existing shadcn/Radix components and `lucide-react` icons already in the project. Do not add packages for basic status labels, badges, icons, tables, or tooltips without an explicit plan.
-- Keep high-density tables readable: stable column widths, `min-w-0` where truncation is intended, no accidental overflow, and no critical value hidden without a recovery path.
-- For state-changing controls, test the full loop: apply the state, return to the previous state, and move directly to another state. The control must remain reachable after its own state change.
-- For Select/filter controls, explicitly decide whether options come from all eligible data or the currently filtered result. If options are derived from the filtered result, prove the selection will not collapse to only the current value and block direct switching.
-- Do not answer small text complaints with local font-size increases as the default fix. Display scale or webview zoom is a separate cross-screen design involving capability, persistence, and L3 verification.
-- Avoid decorative cards, hero treatments, gradient spectacle, novelty layouts, and marketing copy. This app is a repeated-use operations tool.
-- Test non-color meaning with text, role, label, and value assertions. Do not rely only on Tailwind color class snapshots.
-- For operator-facing UI flow/status changes, plan Windows native L3. A real operator failing to distinguish or read the state is a functional defect, not polish.
-
-## Output Checklist
-
-For implementation or review, report:
-
-- operator task and affected screen
-- existing screens/components used as the visual baseline, and any intentional divergence
-- status meanings and non-color signals
-- Japanese labels that carry the business meaning
-- table/card overflow and truncation behavior
-- keyboard/focus/active-state behavior
-- recovery paths after state changes, including reset and direct switching to other options
-- Select/filter option source and whether options remain available after filtering
-- tests that assert text/role/value, not only classes
-- Windows native L3 requirement and evidence status
+報告は変更に関係する画面・操作、検証結果、残る [目視・実機確認](../../../docs/DEV_WORKFLOW.md#l3) を示す。状態を読めない、区別できないという実機の問題は機能上の指摘として扱う。

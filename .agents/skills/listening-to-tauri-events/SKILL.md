@@ -16,17 +16,7 @@ Tauri provides two event scopes:
 
 **Important:** Webview-specific events are NOT received by global listeners. Use the appropriate listener type based on how events are emitted from Rust.
 
-## Installation
-
-The event API is part of the core Tauri API package:
-
-```bash
-npm install @tauri-apps/api
-# or
-pnpm add @tauri-apps/api
-# or
-yarn add @tauri-apps/api
-```
+このリポジトリでは導入済みの `@tauri-apps/api/event` を使う。
 
 ## Global Event Listening
 
