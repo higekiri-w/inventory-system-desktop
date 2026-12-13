@@ -320,7 +320,7 @@ export function RestoreMissingProducts({
       </Button>
     </div>
   );
-  const removeButton = (label: string, key: string, value: string) => (
+  const removeButton = (label: string, key: string, getValue: () => string) => (
     <Button
       type="button"
       variant="outline"
@@ -328,7 +328,7 @@ export function RestoreMissingProducts({
       disabled={controlsDisabled}
       aria-label={`対応したので一覧から外す: ${label}`}
       onClick={() => {
-        removal.mutate({ key, value });
+        removal.mutate({ key, value: getValue() });
       }}
     >
       対応したので一覧から外す
@@ -413,7 +413,7 @@ export function RestoreMissingProducts({
                     <p>
                       取り込み終わったら、一覧から外してください。この項目は自動では消えません。
                     </p>
-                    {removeButton("売上の取込み", RESTORE_SALES_REIMPORT_SINCE_KEY, "")}
+                    {removeButton("売上の取込み", RESTORE_SALES_REIMPORT_SINCE_KEY, () => "")}
                   </>,
                 )}
               </li>
@@ -461,9 +461,7 @@ export function RestoreMissingProducts({
                         ）の店内コードに付けました。
                       </p>
                       <p>JAN が無い品や、もう扱わない品は、一覧から外せます。</p>
-                      {removeButton(
-                        entry.name,
-                        RESTORE_JAN_CLEARED_PRODUCTS_KEY,
+                      {removeButton(entry.name, RESTORE_JAN_CLEARED_PRODUCTS_KEY, () =>
                         JSON.stringify(
                           janEntries.filter((other) => other.product_code !== entry.product_code),
                         ),
@@ -477,9 +475,7 @@ export function RestoreMissingProducts({
               const label = restoreMissingLabel(entry);
               const { previous } = entry;
               // 選んだキーと番号の組だけを除く
-              const remove = removeButton(
-                label,
-                RESTORE_MISSING_PRODUCTS_KEY,
+              const remove = removeButton(label, RESTORE_MISSING_PRODUCTS_KEY, () =>
                 JSON.stringify(entries.filter((other) => !samePair(other, entry))),
               );
               const absentFromBackup = <p>{label} は、戻したバックアップに入っていない品です。</p>;

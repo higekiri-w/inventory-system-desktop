@@ -37,6 +37,7 @@ export interface ProductImportPreviewProps {
   onToggleOverwrite: (productCode: string, checked: boolean) => void;
   onCommit: () => void;
   onReadStart?: () => void;
+  onReadEnd?: () => void;
   onReselect: (file: PickedFile) => void;
   onReset?: () => void;
   /** UI-01c-D8: 要採番の行・番号の衝突がある間は確定できない。理由の文（無ければ確定できる） */
@@ -59,6 +60,7 @@ export function ProductImportPreview({
   onToggleOverwrite,
   onCommit,
   onReadStart,
+  onReadEnd,
   onReselect,
   onReset,
   blockedReason = null,
@@ -263,6 +265,7 @@ export function ProductImportPreview({
         )}
         <FilePicker
           onReadStart={onReadStart}
+          onReadEnd={onReadEnd}
           accept=".csv,.txt"
           ariaLabel="ファイルを選び直す（商品マスタCSV）"
           buttonLabel="ファイルを選び直す"

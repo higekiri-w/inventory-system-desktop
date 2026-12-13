@@ -805,3 +805,26 @@ describe("RestoreMissingProducts（UI-11b、68 §68.4、Test Plan restore_missin
     expect(mockGetProduct).not.toHaveBeenCalled();
   });
 });
+
+it("REQ-907: 一覧表示で行ごとの削除用JSONを作らない", () => {
+  const entries = Array.from({ length: 20 }, (_, i) => ({
+    ...RESERVED,
+    product_code: String(2402000010016 + i * 10),
+    instore_code: String(2402000010016 + i * 10),
+  }));
+  const settings = settingsOf(entries);
+  const spy = vi.spyOn(JSON, "stringify");
+  try {
+    const page = renderList(settings);
+    expect(
+      spy.mock.calls.some(([arg]) => {
+        if (!Array.isArray(arg) || arg.length !== entries.length - 1) return false;
+        const first: unknown = arg[0];
+        return typeof first === "object" && first !== null && "has_reservation" in first;
+      }),
+    ).toBe(false);
+    page.unmount();
+  } finally {
+    spy.mockRestore();
+  }
+});

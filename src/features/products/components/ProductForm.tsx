@@ -97,6 +97,8 @@ function FieldError({ message }: { message: string | undefined }) {
 function productCodeDisplay(mode: ProductFormProps["mode"], code: string | undefined, jan: string) {
   const automatic = mode === "create" && code === undefined;
   return {
+    automatic,
+    isReregister: mode === "create" && code !== undefined,
     value: automatic ? "保存時に自動決定" : (code ?? ""),
     showIssueHint: automatic && jan.trim() === "",
   };
@@ -137,9 +139,18 @@ export function ProductForm({
   const [supplierOptions, setSupplierOptions] = useState(suppliers);
   const [supplierPickerOpen, setSupplierPickerOpen] = useState(false);
   const productCode = productCodeDisplay(mode, productCodeLabel, values.janCode);
-  const isReregister = mode === "create" && productCodeLabel !== undefined;
+  const { isReregister } = productCode;
   // 選択欄は pointerdown で開くため、fieldset に加えて Select 自体も止める。
   const locked = isReregister && isSaving;
+
+  function updateJanCode(janCode: string) {
+    onValuesChange((prev) => ({
+      ...prev,
+      janCode,
+      pluTarget:
+        productCode.automatic && !pluTargetTouched ? suggestPluTarget(janCode) : prev.pluTarget,
+    }));
+  }
 
   useEffect(() => {
     setSupplierOptions((current) => {
@@ -235,28 +246,14 @@ export function ProductForm({
                   !(event.nativeEvent as InputEvent).isComposing && isComposedDigitsOnly(inputValue)
                     ? normalizeComposedDigits(inputValue)
                     : inputValue;
-                onValuesChange((prev) => ({
-                  ...prev,
-                  janCode: nextJanCode,
-                  pluTarget:
-                    mode === "create" && !pluTargetTouched
-                      ? suggestPluTarget(nextJanCode)
-                      : prev.pluTarget,
-                }));
+                updateJanCode(nextJanCode);
               }}
               onCompositionEnd={(event) => {
                 const inputValue = event.currentTarget.value;
                 const nextJanCode = isComposedDigitsOnly(inputValue)
                   ? normalizeComposedDigits(inputValue)
                   : inputValue;
-                onValuesChange((prev) => ({
-                  ...prev,
-                  janCode: nextJanCode,
-                  pluTarget:
-                    mode === "create" && !pluTargetTouched
-                      ? suggestPluTarget(nextJanCode)
-                      : prev.pluTarget,
-                }));
+                updateJanCode(nextJanCode);
               }}
             />
             {productCode.showIssueHint ? (
@@ -268,29 +265,31 @@ export function ProductForm({
           </div>
         </div>
 
-        <div className="space-y-2 rounded-md border border-input p-3">
-          <div className="flex items-start gap-3">
-            <Checkbox
-              id="plu-target"
-              checked={values.pluTarget}
-              onCheckedChange={(checked) => {
-                onPluTargetTouchedChange?.(true);
-                update("pluTarget", checked === true);
-              }}
-            />
-            <div className="grid gap-1 leading-none">
-              <Label htmlFor="plu-target">レジにバーコード登録する</Label>
-              <p className="text-sm text-muted-foreground">
-                スキャニングPLUに書き出す商品だけオンにします。
-              </p>
+        {!isReregister ? (
+          <div className="space-y-2 rounded-md border border-input p-3">
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id="plu-target"
+                checked={values.pluTarget}
+                onCheckedChange={(checked) => {
+                  onPluTargetTouchedChange?.(true);
+                  update("pluTarget", checked === true);
+                }}
+              />
+              <div className="grid gap-1 leading-none">
+                <Label htmlFor="plu-target">レジにバーコード登録する</Label>
+                <p className="text-sm text-muted-foreground">
+                  スキャニングPLUに書き出す商品だけオンにします。
+                </p>
+              </div>
             </div>
+            {showPluTargetEnableNote ? (
+              <p className="text-sm text-warning-strong">
+                オンにして保存すると、この商品はPLU未反映として差分書出しに表示されます。
+              </p>
+            ) : null}
           </div>
-          {showPluTargetEnableNote ? (
-            <p className="text-sm text-warning-strong">
-              オンにして保存すると、この商品はPLU未反映として差分書出しに表示されます。
-            </p>
-          ) : null}
-        </div>
+        ) : null}
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1">

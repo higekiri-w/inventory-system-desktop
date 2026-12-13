@@ -162,6 +162,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
+                disabled={flow.isReselecting}
                 onClick={() => {
                   flow.exportPreparedCsv(state.filename);
                 }}
@@ -178,6 +179,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
 
       {state.status === "preview" && state.prepared === undefined ? (
         <NumberedCsvPrepare
+          isReselecting={flow.isReselecting}
           hasOverwrite={state.overwriteCodes.length > 0}
           filename={state.filename}
           previousInput={flow.previousInput}
@@ -207,6 +209,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           onToggleOverwrite={flow.toggleOverwrite}
           onCommit={flow.confirmImport}
           onReadStart={flow.startRead}
+          onReadEnd={flow.endRead}
           onReselect={flow.selectFile}
           onReset={state.status === "preview" && !state.prepared ? flow.reset : undefined}
         />

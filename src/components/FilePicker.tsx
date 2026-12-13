@@ -21,6 +21,8 @@ export interface FilePickerProps {
   buttonLabel: string;
   /** 読取り開始と完了を同じ描画のコールバックで通知する。 */
   onReadStart?: () => void;
+  /** 同じ操作の終了。選択をやめたとき・読取り失敗も含む。 */
+  onReadEnd?: () => void;
   onSelect: (file: PickedFile) => void;
   onError?: (message: string) => void;
   disabled?: boolean;
@@ -51,6 +53,7 @@ export function FilePicker({
   ariaLabel,
   buttonLabel,
   onReadStart,
+  onReadEnd,
   onSelect,
   onError,
   disabled = false,
@@ -87,6 +90,8 @@ export function FilePicker({
       });
     } catch {
       reportReadError();
+    } finally {
+      onReadEnd?.();
     }
   }
 
@@ -102,6 +107,8 @@ export function FilePicker({
       onSelect({ bytes, filename: extractFilename(file.name), size: file.size });
     } catch {
       reportReadError();
+    } finally {
+      onReadEnd?.();
     }
   }
 

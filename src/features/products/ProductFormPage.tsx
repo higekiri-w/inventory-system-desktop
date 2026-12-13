@@ -172,7 +172,8 @@ export function ProductFormPage({
 
   useEffect(() => {
     if (mode === "create") {
-      // 再登録の二択は未選択（pluTargetTouched が偽）で開く。復元の前の値は上の effect が入れる
+      // 再登録は組ごとにマウントし、useRestoredPrevious が初期化する。
+      if (reregister !== undefined) return;
       setValues(createProductFormDefaults);
       setSavedValues(createProductFormDefaults);
       setCurrentProduct(null);
@@ -186,7 +187,7 @@ export function ProductFormPage({
       setSavedValues(nextValues);
       setPluTargetTouched(false);
     }
-  }, [mode, productQuery.data]);
+  }, [mode, productQuery.data, reregister]);
 
   const createMutation = useMutation({
     mutationFn: (request: ProductCreateRequest) =>

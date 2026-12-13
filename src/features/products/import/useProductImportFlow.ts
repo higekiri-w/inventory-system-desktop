@@ -113,6 +113,8 @@ export interface UseProductImportFlowResult {
   state: ProductImportState;
   targetRows: ImportRow[];
   startRead: () => void;
+  endRead: () => void;
+  isReselecting: boolean;
   selectFile: (file: PickedFile) => void;
   toggleOverwrite: (productCode: string, checked: boolean) => void;
   confirmImport: () => void;
@@ -160,6 +162,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   // FilePicker は読取りが終わってから通知する。開始時の描画ごとに callback を区別する。
   const [readId, nextRead] = useReducer((id: number) => id + 1, 0);
   const latestRead = useRef<number | null>(null);
+  const [isReselecting, setReselecting] = useState(false);
 
   const preparedCsvsQuery = useQuery({
     queryKey: queryKeys.productImport.preparedCsvs(),
@@ -304,13 +307,15 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   const editable = original && source && input && !previousInput && !prepareMutation.isPending;
   const mayPrepare = original !== null && canPrepare(original.preview);
   const commitInput = current ?? (editable ? input : null);
-  const blockedReason = previousInput
-    ? "対象外行の外部番号を引き継ぐか選んでください。"
-    : original && input?.conflict != null
-      ? "番号が重なっていたため、取り込めません。入力を直して「番号入りCSVを準備」でもう一度準備してください。"
-      : state.status === "preview" && state.prepared?.origin !== "list"
-        ? importBlockedReason(state.preview)
-        : null;
+  const blockedReason = isReselecting
+    ? "選んだファイルを読み込んでいます。"
+    : previousInput
+      ? "対象外行の外部番号を引き継ぐか選んでください。"
+      : original && input?.conflict != null
+        ? "番号が重なっていたため、取り込めません。入力を直して「番号入りCSVを準備」でもう一度準備してください。"
+        : state.status === "preview" && state.prepared?.origin !== "list"
+          ? importBlockedReason(state.preview)
+          : null;
 
   // 読込みや確認の間に表示が変わった場合と、書込みを開始済みの場合は、古い操作を受けない。
   const active = useRef<{ state: ProductImportState; input: CsvInput | null } | null>(null);
@@ -330,6 +335,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   function startRead() {
     if (!isCurrent() || openPreparedMutation.isPending) return;
     latestRead.current = readId;
+    setReselecting(state.status === "preview");
     nextRead();
     if (state.status === "previewing" && !openPreparedMutation.isError) {
       previewMutation.reset();
@@ -337,9 +343,16 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     }
   }
 
+  // 取消・失敗は以前の表示に戻る。先の選択の終了で、後の読取りを解除しない。
+  function endRead() {
+    if (latestRead.current !== readId) return;
+    latestRead.current = null;
+    setReselecting(false);
+  }
+
   function selectFile(file: PickedFile) {
     if (latestRead.current !== readId || !active.current) return;
-    latestRead.current = null;
+    endRead();
     const previous = active.current.input;
     if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
       toast.error("ファイルサイズが上限(20MB)を超えています");
@@ -375,6 +388,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     if (
       !isCurrent() ||
       state.status !== "preview" ||
+      latestRead.current !== null ||
       !commitInput ||
       blockedReason !== null ||
       targetRows.length === 0
@@ -394,6 +408,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
   function reset() {
     if (!isCurrent()) return;
     latestRead.current = null;
+    setReselecting(false);
     openPreparedMutation.reset();
     previewMutation.reset();
     setSource(null);
@@ -404,6 +419,8 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     state,
     targetRows,
     startRead,
+    endRead,
+    isReselecting,
     selectFile,
     toggleOverwrite: (productCode, checked) => {
       if (isCurrent() && (original || current)) {
@@ -454,7 +471,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
       });
     },
     prepareNumberedCsv: () => {
-      if (!isCurrent() || !editable || !mayPrepare) return;
+      if (!isCurrent() || latestRead.current !== null || !editable || !mayPrepare) return;
       active.current = null;
       latestRead.current = null;
       prepareMutation.mutate({ fileBytes: source.fileBytes, input });
@@ -469,6 +486,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     exportPreparedCsv: (fileName) => {
       if (
         isCurrent() &&
+        !(state.status === "preview" && latestRead.current !== null) &&
         !exportMutation.isPending &&
         (state.status === "idle" ||
           (state.status === "preview" && state.prepared?.fileName === fileName))

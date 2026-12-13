@@ -29,6 +29,7 @@ export interface NumberedCsvPrepareProps {
   /** 店内コードが要る行（元の CSV の行番号）。空なら、番号を変えずに照合と写しの保存だけを行う */
   needsNumberLines: number[];
   hasOverwrite: boolean;
+  isReselecting: boolean;
   isPreparing: boolean;
   error: string | null;
   onPrepare?: () => void;
@@ -43,6 +44,7 @@ export interface NumberedCsvPrepareProps {
 export function NumberedCsvPrepare({
   needsNumberLines,
   hasOverwrite,
+  isReselecting,
   isPreparing,
   error,
   onPrepare,
@@ -142,7 +144,7 @@ export function NumberedCsvPrepare({
         {onPrepare ? (
           <Button
             type="button"
-            disabled={isPreparing || previousInput !== null}
+            disabled={isPreparing || isReselecting || previousInput !== null}
             onClick={onPrepare}
           >
             {isPreparing ? "準備しています..." : "番号入りCSVを準備"}

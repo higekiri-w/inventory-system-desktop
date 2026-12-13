@@ -237,6 +237,38 @@ describe("ProductFormPage (UI-01b)", () => {
       });
     });
 
+    it("REQ-101 / REQ-907 UI-01b-D27: すぐに再訪しても最新の品名と数量を一緒に入れる", async () => {
+      const client = new QueryClient();
+      const view = renderReregister(client);
+      expect(await screen.findByLabelText(/^商品名/)).toHaveValue(PREVIOUS.name);
+      view.unmount();
+      mockGetSettings.mockResolvedValueOnce(
+        settingsOf([rowOf({ ...PREVIOUS, name: "毛糸 青", stock_quantity: 7 })]),
+      );
+      renderReregister(client);
+      await screen.findByText("毛糸 青 を、前と同じ番号で登録し直します");
+      expect(screen.getByLabelText(/^商品名/)).toHaveValue("毛糸 青");
+      expect(screen.getByLabelText(/^初期在庫/)).toHaveValue("7");
+      expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    });
+
+    it("REQ-101 / REQ-907 UI-01b-D27: JANの入力だけではレジへの登録を選ばない", async () => {
+      const user = userEvent.setup();
+      renderReregister();
+      const jan = await screen.findByLabelText("JANコード");
+      await user.clear(jan);
+      await user.type(jan, "49123456");
+      expect(screen.getByRole("radio", { name: TO_REGISTER })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: APP_ONLY })).not.toBeChecked();
+      expect(screen.queryByLabelText("レジにバーコード登録する")).toBeNull();
+      await save(user);
+      expect(mockCreateProduct).not.toHaveBeenCalled();
+      await chooseRadio(user, APP_ONLY);
+      await user.clear(jan);
+      await user.type(jan, "49123456");
+      expect(screen.getByRole("radio", { name: APP_ONLY })).toBeChecked();
+    });
+
     it("REQ-101 / REQ-907 UI-01b-D27: 期限切れの同名の取引先は再取得に失敗しても代わりに送らない", async () => {
       const user = userEvent.setup();
       const client = new QueryClient();

@@ -279,7 +279,7 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CmdError> 
 /// 番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
 ///
 /// 40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
-/// 成功時はファイル名と照合した行数を返す
+/// 成功時はファイル名・照合した行数・写しの SHA-256（copy_sha256）を返す
 #[tauri::command]
 #[specta::specta]
 pub fn prepare_instore_code_csv(

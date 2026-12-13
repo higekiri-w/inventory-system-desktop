@@ -4792,7 +4792,7 @@ pub(crate) mod tests {
         seed_product_for_plu_with_jan(&conn, "CSV-B", Some(&jan_group), "NameB", 1, false, true);
         seed_product_for_plu_with_jan(&conn, "CSV-C", Some(&off_group), "NameC", 1, false, true);
         seed_product_for_plu_with_jan(&conn, "CSV-D", Some(&off_group), "NameD", 1, false, true);
-        // 共有 JAN の群は在庫連動にできない（30）ので、連動なしの商品にして、行も連動を変えない
+        // この試験は在庫連動なしの群で、CSV の行も連動を変えない
         conn.execute("UPDATE products SET pos_stock_sync=0", [])
             .unwrap();
         let saved = prepare(&mut conn, ExportMode::Full);

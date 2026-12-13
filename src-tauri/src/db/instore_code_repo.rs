@@ -223,7 +223,7 @@ pub(crate) enum NumberUse {
     Reserved(String),
     /// レジの PLU の枠（記録と、観測したが記録に無い番号。memory No.）
     Slot(i64),
-    /// 対象外の行の外部番号（CSV の準備のときだけ足す）
+    /// 対象外の行の外部番号（CSV の準備と確定で照合する）
     External,
 }
 

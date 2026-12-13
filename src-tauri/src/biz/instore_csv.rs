@@ -1271,6 +1271,45 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_allocation_req101_issue_skips_key_of_unregistered_csv_reservation() {
+        // REQ-101 / REQ-104 / 30 §4.3: 準備だけの品のキーはまだ products に無い。
+        let (dir, mut conn) = setup_test_db();
+        let key = instore(2, 2, 1);
+        let shared = jan(252);
+        let csv = make_csv(
+            HEADER,
+            &[
+                &format!("{key},赤,1,500,300,10,{shared}"),
+                &format!("B,青,1,500,300,10,{shared}"),
+            ],
+        );
+        prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+        let prior = instore_code_repo::find_reservation_by_product_code(&conn, &key)
+            .unwrap()
+            .unwrap();
+        assert_ne!(prior.instore_code, key);
+        assert_eq!(next_group(&conn), 2);
+        let req = product_service::tests::default_create_request();
+        let mut retry = product_service::tests::default_create_request();
+        retry.idempotency_key.clone_from(&req.idempotency_key);
+        let created = product_service::create_product(&mut conn, req).unwrap();
+        assert_eq!(created.product_code, instore(2, 2, 2));
+        assert_eq!(
+            instore_code_repo::find_reservation_by_product_code(&conn, &key).unwrap(),
+            Some(prior)
+        );
+        let state = allocation_state(&conn);
+        assert_eq!(
+            product_service::create_product(&mut conn, retry)
+                .unwrap()
+                .product_code,
+            created.product_code
+        );
+        assert_eq!(allocation_state(&conn), state);
+    }
+
+    #[test]
+    #[serial]
     fn test_allocation_req101_form_color_after_csv_prepare_uses_number_reserved_for_candidate() {
         // REQ-101 / 30 §4.2 手順 3・§4.3（予約は発行先のキーに 1 つ）: CSV の準備が登録済みの品 P に予約した番号を、
         // 確定の前にフォームから色を足すときも使う（P へ二重に予約して DB の一意制約で落ちない）。足す色だけが次の枝番

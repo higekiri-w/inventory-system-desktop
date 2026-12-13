@@ -157,7 +157,13 @@ pub(crate) fn issue(
             )
         })?;
         let instore_code = compose(department_id, group_no, branch_no);
-        if occupied.contains_key(&instore_code) {
+        // 準備だけの品は products にまだ無い。発行番号をキーにも使うなら
+        // 予約済みの別番号の発行先と重なる候補を飛ばす（30 §4.3）。
+        if occupied.contains_key(&instore_code)
+            || (product_code.is_none()
+                && instore_code_repo::find_reservation_by_product_code(conn, &instore_code)?
+                    .is_some())
+        {
             continue;
         }
         let reservation = Reservation {

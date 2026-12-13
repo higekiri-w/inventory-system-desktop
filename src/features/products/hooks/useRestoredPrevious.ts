@@ -27,13 +27,18 @@ export function useRestoredPrevious(
       unwrapResult(commands.getSettings(), { source: "commands", cmd: "get_settings" }),
     enabled: reregister !== undefined,
     staleTime: 0,
+    refetchOnMount: "always",
     gcTime: 0,
     retry: 0,
   });
   // 43 §43.9 の行の形の決まりに合わない一覧は null（読取りの失敗。既定の値で黙って開かない）
   const rows = useMemo(
-    () => (query.data === undefined ? undefined : parseRestoreMissingProducts(query.data)),
-    [query.data],
+    // 直前の画面のキャッシュを初期値にしない。再取得失敗時も古い値を入れない。
+    () =>
+      query.isFetchedAfterMount && query.isSuccess
+        ? parseRestoreMissingProducts(query.data)
+        : undefined,
+    [query.isFetchedAfterMount, query.isSuccess, query.data],
   );
   // search の組に当たる行の 1 組（行が無い・値が無ければ通常の新規と同じ初期値で開く）
   const previous =
@@ -78,7 +83,11 @@ export function useRestoredPrevious(
   return {
     previous,
     /** 一覧を読んでいる・値を入れ終えていない（form を出さない） */
-    isLoading: reregister !== undefined && (query.isPending || (previous !== null && !applied)),
+    isLoading:
+      reregister !== undefined &&
+      ((!query.isFetchedAfterMount && !query.isError) ||
+        query.isPending ||
+        (previous !== null && !applied)),
     /** 読取りの失敗（`getSettings` の失敗、形が違う一覧）。form を出さない */
     isUnreadable: reregister !== undefined && (query.isError || rows === null),
     error: query.isError ? query.error : null,

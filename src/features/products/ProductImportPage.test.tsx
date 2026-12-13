@@ -770,6 +770,77 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     await waitFor(() => {
       expect(mockExportPrepared).toHaveBeenCalledWith(COPY, "E:\\numbered.csv");
     });
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "REQ-104 UI-01c-D20: 選び直し中に前のCSVを準備・確定しない（準備済み %s）",
+    async (prepared) => {
+      const user = userEvent.setup();
+      const reading = createDeferred<Uint8Array>();
+      mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+      mockPrepare.mockResolvedValue({
+        status: "ok",
+        data: { file_name: COPY, copy_sha256: HASH, row_count: 2 },
+      });
+      mockPreviewPrepared.mockResolvedValue({ status: "ok", data: mixed });
+      mockOpen.mockResolvedValueOnce(null).mockResolvedValueOnce("B.csv");
+      mockReadFile.mockReturnValueOnce(reading.promise);
+      renderWithClient(<ProductImportPage />);
+      uploadCsv();
+      await screen.findByText("番号入りCSVを準備");
+      if (prepared) {
+        await user.click(prepare());
+        await screen.findByText("全 2 行を照合しました");
+      }
+      const pick = screen.getByRole("button", { name: /ファイルを選び直す/ });
+      await user.click(pick);
+      expect(mockReadFile).not.toHaveBeenCalled();
+      expect(commit()).toBeEnabled();
+      await user.click(pick);
+      await waitFor(() => {
+        expect(mockReadFile).toHaveBeenCalledWith("B.csv");
+      });
+      await user.click(commit());
+      expect(mockCommitImport).not.toHaveBeenCalled();
+      expect(commit()).toBeDisabled();
+      if (!prepared) expect(prepare()).toBeDisabled();
+      reading.resolve(new Uint8Array([1]));
+      expect(await screen.findByText(/ファイル: B.csv/)).toBeVisible();
+      expect(commit()).toBeEnabled();
+      expect(mockPrepare).toHaveBeenCalledTimes(prepared ? 1 : 0);
+    },
+  );
+
+  it("REQ-104 UI-01c-D20: 前の選択の終了で待機を解かず、最新の読取り失敗で選び直せる", async () => {
+    const user = userEvent.setup();
+    const pending = createDeferred<Uint8Array>();
+    mockPreviewImport.mockResolvedValue({ status: "ok", data: mixed });
+    mockOpen
+      .mockResolvedValueOnce("先.csv")
+      .mockResolvedValueOnce("後.csv")
+      .mockResolvedValueOnce("失敗.csv");
+    const second = createDeferred<Uint8Array>();
+    mockReadFile
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockRejectedValueOnce(new Error("unreadable"));
+    renderWithClient(<ProductImportPage />);
+    uploadCsv();
+    const pick = await screen.findByRole("button", { name: /ファイルを選び直す/ });
+    await user.click(pick);
+    await user.click(pick);
+    await act(async () => {
+      pending.resolve(new Uint8Array([1]));
+      await pending.promise;
+    });
+    expect(commit()).toBeDisabled();
+    second.resolve(new Uint8Array([2]));
+    await screen.findByText(/ファイル: 後.csv/);
+    await user.click(screen.getByRole("button", { name: /ファイルを選び直す/ }));
+    expect(screen.getByText(/ファイル: 後.csv/)).toBeVisible();
+    expect(commit()).toBeEnabled();
+    expect(mockCommitImport).not.toHaveBeenCalled();
   });
 
   it("REQ-104 prepared_import direct_commit: 写しの行と準備時の入力で確定し、拒否・確認取消から戻れる", async () => {
@@ -802,6 +873,7 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     expect(await screen.findByText("全 2 行を照合しました")).toBeVisible();
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.getByText(/このPCで予約した番号/)).toBeInTheDocument();
+    expect(screen.getByText(/対象外行の外部番号（2 件）/)).toBeVisible();
     expect(screen.getByText(/00123/)).toHaveTextContent("00456");
     await user.click(commit());
     await user.click(await screen.findByRole("button", { name: "戻る" }));
@@ -815,6 +887,8 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
     await user.click(commit());
     await user.dblClick(screen.getByRole("button", { name: "上書きして実行" }));
     expect(await screen.findByText("インポート中...")).toBeDisabled();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "ファイルの選択へ戻る" })).toBeNull();
     expect(screen.queryByRole("button", { name: "USB などへ書き出す" })).toBeNull();
     expect(screen.getByRole("button", { name: /ファイルを選び直す/ })).toBeDisabled();
     expect(mockCommitImport).toHaveBeenCalledTimes(2);
@@ -1052,6 +1126,8 @@ describe("ProductImportPage の番号入りCSV（UI-01c-D5・D8、60 §60.3–4�
 
     expect(await screen.findByText("作成した番号入りCSVの内容です")).toBeInTheDocument();
     expect(mockPreviewPrepared).toHaveBeenCalledWith(OLDER, null);
+    expect(screen.getByText(/確認用です。取り込むには元のCSV/)).toBeVisible();
+    expect(screen.getByText(/このPCで予約した番号/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "インポート実行" })).not.toBeInTheDocument();
     expect(mockPreviewImport).not.toHaveBeenCalled();
   });
