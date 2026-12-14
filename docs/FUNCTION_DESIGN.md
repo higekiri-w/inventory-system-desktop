@@ -77,6 +77,7 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start_stocktake, save_stock_count, zero_uncounted_items, complete_stocktake
 - [BIZ-07: 整合性チェックロジック](function-design/36-biz-integrity-check.md) — run_integrity_check, fix_integrity
 - [BIZ-08: 日報取込みロジック](function-design/37-biz-daily-report-import-service.md) — scan_register_sd_daily_reports, parse_and_validate_daily_report, commit_daily_report_import, rollback_daily_report_import
+- [BIZ-09: システム設定・操作ログ](function-design/38-biz-system-service.md) — 設定の取得と更新、操作ログの日付検証と検索（D-060）。
 
 ### CMD層（Tauriコマンド）
 - [CMD-01: 商品コマンド群](function-design/40-cmd-product.md) + 一括インポート
@@ -102,6 +103,7 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 - [UI-01b: 商品登録・編集](function-design/51-ui-product-form.md) — ProductFormPage / ProductForm / StockUnitField / DiscontinueConfirmDialog（routes/ 系に更新済み、generated command、supplier 候補、廃番確認、保存 toast）
 - [UI-01c: 商品一括インポート](function-design/60-ui-product-import.md) — ProductImportPage, product-import reducer, preview / duplicate / commit flow（REQ-104、generated `previewImport` / `commitImport` 契約、共通 FilePicker（D-054、§6.5.4）、上書き確認、Windows native L3）
 - [UI-14: 一括価格改定](function-design/77-ui-bulk-price-revision.md) — PriceRevisionPage, PriceRevisionFilters, PriceRevisionTable（REQ-105/106、行単位確定、取引先の漸進補完、price_history 導出の「最近改定」、Windows native L3 は後続実装 PR B）
+- [UI-15: 取引先管理](function-design/78-ui-supplier-management.md) — 取引先の追加・改名・統合、問屋と年内の境の設定（REQ-106〜108）。
 - [UI-02: 入庫記録](function-design/61-ui-receiving.md) — ReceivingPage, header/item form, product search add, recent receiving list（REQ-201、generated `createReceiving` / `listReceivings` 契約、HID scanner 前提の Enter 追加、冪等キー、query invalidation、Windows native L3）
 - [UI-03: 返品・交換](function-design/63-ui-return-exchange.md) — ReturnExchangePage, header/item/image form, product search add, recent return list（REQ-202、generated `createReturn` / `listReturns` / `saveReceiptImage` 契約、明細ごとの「レジで読んだか」の問いと在庫の反映（D-148、D-182）、HID scanner 前提の Enter 追加、画像添付、冪等キー、query invalidation、Windows native L3）
 - [UI-04: 手動販売出庫](function-design/62-ui-manual-sale.md) — ManualSalePage, header/item form, product search add, PLU確認, result links（REQ-203、generated `createManualSale` 契約、HID scanner 前提の Enter 追加、PLU登録済み確認、冪等キー、query invalidation、日次売上「手動」Badge L3）
