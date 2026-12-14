@@ -2,31 +2,13 @@
 
 ### 3.1 モジュール構成
 
-```
-src-tauri/src/
-  db/
-    migration.rs  -- マイグレーション管理
-    schema_v1.rs  -- 初期スキーマ
-    schema_v2.rs  -- 冪等性カラム追加（4テーブル再作成）
-    schema_v3.rs  -- PLU対象フラグ追加
-    schema_v4.rs  -- 日報取込みテーブル追加
-    schema_v5.rs  -- PLU slot 永続割当テーブル追加
-    schema_v6.rs  -- suppliers.updated_at 追加
-    schema_v7.rs  -- 日報の個数を100倍の整数へ（quantity → quantity_hundredths）
-    schema_v8.rs  -- 単位を12種へ（§16 の vU）
-    schema_v9.rs  -- 在庫の並びの鍵・計数の表・写しの列（§19 の vL）
-    schema_v10.rs -- 原価を1/100円の列へ（§16 の vB）
-    schema_v11.rs -- Z004の精算の鍵・売上の連動・棚卸しの完了の列（§20 の vZ）
-    schema_v12.rs -- 日報の束の精算回数の列（§17 の vS）
-    schema_v13.rs -- 振替の種類と振替の記録の表（§21 の vT。先に merge する側が小さい番号を取る、§21）
-    schema_v14.rs -- EJ の記録の文の表（§22 の vE）
-    schema_v15.rs -- 入出庫の記録の取消の列と手動販売の売上の結び（§23 の vC）
-    schema_v16.rs -- PLU の枠の表の作り直し（§24 の vP）
-    schema_v17.rs -- 棚卸しの基準日と初期在庫の選択の列（§26 の vK）
-    schema_v18.rs -- 返品・交換の「レジで読んだか」を明細へ移す（§27 の vR）
-    schema_v19.rs -- 問屋の表・入庫の伝票の日付と問屋・棚卸しの翌年の分（§28 の vW）
-    schema_v20.rs -- Z004 の精算日時（§29）
-```
+[マイグレーション管理](../../src-tauri/src/db/migration.rs) の `migrations()` が適用順を定める。各登録の `kind` から `src-tauri/src/db/schema_vN.rs` の SQL または専用処理を辿る。アプリが扱える最大の版は `app_max_version()` が登録から求める。設計の節番号や最後に書かれた案からは決めない。
+
+過去の計画で使った仮称と確定した版の対応は次のとおり。各節には移行理由と制約を残す。
+
+- 単位・原価は vU → v8、vB → v10（§16）。日報は vS → v12（§17）。在庫と計数は vL → v9、vZ → v11（§19・§20）。
+- 振替・EJ・取消・PLU は vT → v13、vE → v14、vC → v15、vP → v16（§21〜§24）。
+- 棚卸し・返品・翌年の仕入れは vK → v17、vR → v18、vW → v19（§26〜§28）。
 
 ### 3.2 migrate
 
@@ -41,7 +23,7 @@ fn migrate(conn: &DbConnection) -> Result<(), DbError>
 1. 渡された同じ接続で、DDL を発行せずに版を読む（MNT-03-D11）: schema_versionsテーブルの存在チェック（SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions')）。存在しない → current_version = 0。存在する → SELECT MAX(version) FROM schema_versions → current_version（NULLなら0）。存在確認・読取りのその他の失敗 → DbError::MigrationFailed（版 0 に倒さない）
 2. current_version をコード内のマイグレーションリストの最大 version（app_max。リストから導き、数値を別に書かない）と比べ、current_version > app_max → DbError::SchemaNewerThanApp { db_version: current_version, app_max } を返す。DDL もどの migration も始めない（MNT-03-D11）
 3. schema_versionsテーブルを確保（CREATE TABLE IF NOT EXISTS）
-4. `migrations()` の登録（v20 は §29 の SQL）からcurrent_versionより大きいものを取得
+4. `migrations()` の登録から current_version より大きいものを取得
 5. 各マイグレーションについて順番に:
    a. BEGIN
    b. SQLを実行
