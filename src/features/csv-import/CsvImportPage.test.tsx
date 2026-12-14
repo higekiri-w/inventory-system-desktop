@@ -127,6 +127,7 @@ describe("CsvImportPage_req401", () => {
     expect(
       screen.getByRole("link", { name: "取り込んだ記録を見る（取り消すときはここから）" }),
     ).toHaveAttribute("href", "/inventory/records?recordType=csv_import");
+    expect(screen.getByText("上限 20MB")).toBeVisible();
     unmount();
 
     renderRoute("/csv-import?tab=zzz");
