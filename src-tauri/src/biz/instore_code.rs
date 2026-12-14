@@ -432,6 +432,7 @@ pub(crate) fn assign(
 /// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(test), expect(dead_code))]
 pub enum AssignmentRefusalReason {
     /// 予約はあるが、発行先の商品が無い
     ProductMissing,
@@ -443,6 +444,7 @@ pub enum AssignmentRefusalReason {
 
 /// 割当の拒否（理由・不変キー・番号。予約は残す）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub struct AssignmentRefusal {
     pub reason: AssignmentRefusalReason,
     pub product_code: String,
@@ -451,6 +453,7 @@ pub struct AssignmentRefusal {
 
 /// 発行先 `product_code` と店内コード `instore_code` の組を、商品と予約の両方で照合する（30 §4.3）。
 /// `Ok(None)` は利用可、`Ok(Some(_))` は予約を残した拒否
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn check_instore_assignment(
     conn: &DbConnection,
     product_code: &str,
@@ -481,6 +484,7 @@ pub(crate) fn check_instore_assignment(
 
 /// 販売番号の照会の結果（30 §4.3）
 #[derive(Debug)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum SalesNumberLookup {
     /// 固有番号は照合済みの 1 品、共有元JAN は候補の集合、該当なしは空
     Products(Vec<Product>),
@@ -489,6 +493,7 @@ pub(crate) enum SalesNumberLookup {
 }
 
 /// 販売番号から商品を引く。店内コードの予約・割当を先に照合し、どちらにも無いときだけ元JAN で候補を引く（30 §4.3）
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn find_products_by_sales_number(
     conn: &DbConnection,
     number: &str,

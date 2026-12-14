@@ -1,25 +1,18 @@
-// crate 内の未使用シンボルは個別精査を将来判断とし、モジュール単位の許可を維持する
-#[allow(dead_code)]
 mod biz;
 mod cmd;
-#[allow(dead_code)]
 mod constants;
 mod context_menu;
 // pub: dev bin (src-tauri/dev-tools/src/bin/seed_demo_data.rs、D-137) から init_database / DbError を使用する
-#[allow(dead_code)]
 pub mod db;
 #[cfg(test)]
 mod finite_enum_contract_tests;
-#[allow(dead_code)]
 mod io;
-#[allow(dead_code)]
 mod mnt;
 #[cfg(test)]
 mod test_tracing;
 
 // pub: dev tooling 専用のデモデータ seed ロジック。dev-tools の crate の seed_demo_data（D-137）と
 // tests/seed_test.rs から参照される
-#[allow(dead_code)]
 pub mod seed_demo;
 
 use cmd::AppState;

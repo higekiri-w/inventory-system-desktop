@@ -40,6 +40,7 @@ pub struct ImportParseError {
     /// 行番号（1始まり、ヘッダ行=1）
     pub line_no: usize,
     /// エラー種別（"field_count_mismatch"）
+    #[cfg_attr(not(test), expect(dead_code))]
     pub error_type: String,
     /// 利用者向け日本語メッセージ
     pub error_message: String,

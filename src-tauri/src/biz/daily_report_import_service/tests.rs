@@ -2762,6 +2762,7 @@ const MOVED_21: [&str; 4] = [
 
 /// 2 月（27 日。Z004 なし）と 3 月（`imported_group_on_sd`）の 2 組の tree で、1 組目が 1 本も移らずに止まったときに
 /// まだ移っていない片付けの対象の全部（組の順、組の中は Z004 を先）の元の相対 path
+#[cfg(unix)]
 const NOT_MOVED_FEB_MAR: [&str; 7] = [
     "XZ\\2026\\02\\Z001_27 .CSV",
     "XZ\\2026\\02\\Z002_27 .CSV",
