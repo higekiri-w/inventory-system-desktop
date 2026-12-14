@@ -10,6 +10,8 @@ generated=false
 traceability=false
 workflow=false
 unknown=false
+with_doc_trace=false
+docs_only=true
 
 set_full_areas() {
     rust=true
@@ -41,6 +43,16 @@ print_result() {
     printf 'traceability=%s\n' "$traceability"
     printf 'workflow=%s\n' "$workflow"
     printf 'unknown=%s\n' "$unknown"
+    # D-190: keep the nine-key contract for existing callers (including pr-gate).
+    if [[ "$with_doc_trace" == true || ( "$mode" == refs && "${INVENTORY_DOC_TRACE_REFS:-}" == 1 ) ]]; then
+        local doc_trace=false
+        if [[ "$docs_only" == true && "$docs" == true && "$traceability" == true &&
+              "$rust" == false && "$generated" == false && "$frontend" == false &&
+              "$env" == false && "$unknown" == false ]]; then
+            doc_trace=true
+        fi
+        printf 'doc_trace=%s\n' "$doc_trace"
+    fi
 }
 
 classify_files() {
@@ -49,6 +61,7 @@ classify_files() {
 
     while IFS= read -r file; do
         [[ -z "$file" ]] && continue
+        [[ "$file" == docs/*.md ]] || docs_only=false
         local matched=false
 
         case "$file" in
@@ -94,7 +107,7 @@ classify_files() {
         esac
 
         case "$file" in
-            src/*|public/*|index.html|package.json|package-lock.json|.npmrc|tsconfig*.json|vite.config.*|vitest.config.*|eslint.config.*|prettier.config.*|.prettierrc|.prettierrc.*|.prettierignore|components.json|tailwind.config.*|postcss.config.*|.gitignore|.env|.env.*|*/.env|*/.env.*)
+            src-tauri/capabilities/default.json|src/*|public/*|index.html|package.json|package-lock.json|.npmrc|tsconfig*.json|vite.config.*|vitest.config.*|eslint.config.*|prettier.config.*|.prettierrc|.prettierrc.*|.prettierignore|components.json|tailwind.config.*|postcss.config.*|.gitignore|.env|.env.*|*/.env|*/.env.*)
                 frontend=true
                 matched=true
                 ;;
@@ -158,13 +171,14 @@ diff_paths() {
     fi
 
     while IFS= read -r -d '' status; do
-        if ! IFS= read -r -d '' first_path; then
+        # Never split a single Git path into apparently independent documents.
+        if ! IFS= read -r -d '' first_path || [[ "$first_path" == *$'\n'* ]]; then
             rm -f "$diff_file"
             return 1
         fi
         case "$status" in
             R*|C*)
-                if ! IFS= read -r -d '' second_path; then
+                if ! IFS= read -r -d '' second_path || [[ "$second_path" == *$'\n'* ]]; then
                     rm -f "$diff_file"
                     return 1
                 fi
@@ -185,6 +199,10 @@ head=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --with-doc-trace)
+            with_doc_trace=true
+            shift
+            ;;
         --all)
             mode="all"
             shift
@@ -194,19 +212,19 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --base)
-            [[ $# -ge 2 ]] || { echo "usage: $0 [--all|--files-from-stdin|--base REF --head REF]" >&2; exit 2; }
+            [[ $# -ge 2 ]] || { echo "usage: $0 [--with-doc-trace] [--all|--files-from-stdin|--base REF --head REF]" >&2; exit 2; }
             mode="refs"
             base="$2"
             shift 2
             ;;
         --head)
-            [[ $# -ge 2 ]] || { echo "usage: $0 [--all|--files-from-stdin|--base REF --head REF]" >&2; exit 2; }
+            [[ $# -ge 2 ]] || { echo "usage: $0 [--with-doc-trace] [--all|--files-from-stdin|--base REF --head REF]" >&2; exit 2; }
             mode="refs"
             head="$2"
             shift 2
             ;;
         *)
-            echo "usage: $0 [--all|--files-from-stdin|--base REF --head REF]" >&2
+            echo "usage: $0 [--with-doc-trace] [--all|--files-from-stdin|--base REF --head REF]" >&2
             exit 2
             ;;
     esac

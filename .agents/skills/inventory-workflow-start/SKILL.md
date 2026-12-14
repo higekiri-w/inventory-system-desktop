@@ -3,13 +3,11 @@ name: inventory-workflow-start
 description: Route inventory-system development starts and resumes to the applicable workflow. Use when choosing the next development step; standalone questions and reviews use their own route.
 ---
 
-# Inventory Workflow Start
+# 作業の開始と再開
 
-[AGENTS.md の Session Start](../../../AGENTS.md#session-start) に従い、依頼に合う入口と次の行動を選ぶ。ここに読書順序・phase 表・gate を複製しない。
+[Session Start](../../../AGENTS.md#session-start) の該当する行を使う。[Risk Tiers](../../../docs/DEV_WORKFLOW.md#risk-tiers) と [Source Index](../../../docs/DEV_WORKFLOW.md#source-index) から対象の規則・設計を選ぶ。
 
-- [Risk Tiers](../../../docs/DEV_WORKFLOW.md#risk-tiers) で影響を分類し、[Source Index](../../../docs/DEV_WORKFLOW.md#source-index) で判断に必要な正本を選ぶ。R0〜R2 に無関係な packet を適用しない。
-- R3/R4 の再開は [Workflow State](../../../docs/DEV_WORKFLOW.md#workflow-state) と対象 PR の status を照合する。Plan Commit の SHA だけで実装済みとは判断しない。最新の承認版と変更案の差、未解決の設計・承認、既に通った工程を分ける。
-- 設計不足は [Design Phase](../../../docs/DEV_WORKFLOW.md#design-phase-rules) で解消し、計画の固定前は実装へ渡さない。役割と利用不能時の対応は [Agent Operating Manual](../../../docs/AGENT_OPERATING_MANUAL.md#3-role-assignment役割割当の制約とavailability) を参照する。
+再開時は承認された計画と変更案、実装された範囲、未解決の判断を区別する。Plan Commit の SHA だけで実装済みとは判断しない。設計不足は [Design Phase](../../../docs/DEV_WORKFLOW.md#design-phase-rules)、役割と可用性は [運用マニュアル](../../../docs/AGENT_OPERATING_MANUAL.md#座組) を参照する。
 
 ## Handoff
 

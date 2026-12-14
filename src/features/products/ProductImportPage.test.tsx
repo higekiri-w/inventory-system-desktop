@@ -1389,6 +1389,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
 
 it("⑮ SC4: 確定済みの操作説明を全文表示する", () => {
   renderWithClient(<ProductImportPage />);
+  expect(screen.getByText("上限 20MB")).toBeVisible();
   expect(
     screen.getByText(
       "CSVファイルから複数の商品をまとめて登録・更新するページです。ファイルを選ぶと新規登録候補・既存商品との重複・エラー・要採番を確認でき、重複行は初期状態でスキップされるので上書きする行だけ個別に選んで取り込みます。取り込みを実行すると、新規登録・上書き更新・スキップの件数が画面に表示されます。",

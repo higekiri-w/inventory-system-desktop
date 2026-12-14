@@ -1416,11 +1416,39 @@ echo "PASS: workflow state schema"
 # 衛生 batch 4 S1b / AC6: full checker の route 正例と未定義カラム負例。
 # ponytail: 拡張子と同名の不正カラムは除外される。区別が必要なら別途抽出方式を設計する。
 hygiene_repo="$tmp/hygiene"
-mkdir -p "$hygiene_repo/docs/function-design" "$hygiene_repo/scripts" \
+mkdir -p "$hygiene_repo/docs/function-design" "$hygiene_repo/scripts/ci" \
     "$hygiene_repo/src-tauri/src" "$hygiene_repo/src/lib"
 git init -q "$hygiene_repo"
 cp "$SOURCE_ROOT/scripts/doc-consistency-check.sh" "$hygiene_repo/scripts/"
 cp "$SOURCE_ROOT/scripts/check-command-drift.sh" "$hygiene_repo/scripts/"
+cp "$SOURCE_ROOT/scripts/ci/check-ui-docs.py" "$hygiene_repo/scripts/ci/"
+# UI-FORM-D1 の空白・空行・CRLF が違う正常例。実際の文書の空白に変異試験を依存させない。
+sed 's/$/\r/' > "$hygiene_repo/docs/UI_TECH_STACK.md" <<'MD'
+|フォーム| feature-local controlled state+Zod | 19+4 | 小さな業務フォームの状態を局所化し、必要な箇所だけschema検証 | §2.7 |
+**主要な共通コンポーネント例**（実体正本 = `src/components/ui/`）:
+
+`Button` `Input` `Label` `Dialog` `AlertDialog` `Select` `Checkbox` `Tabs` `Card` `Table`（TanStack Table ラップ）`Toast`（Sonner）`Badge` `Skeleton` `Separator` `ScrollArea`
+**UI-FORM-D1（現行採用境界）**:
+- 業務フォームは各 feature 内の `useState` と field   error record で状態・表示を局所管理する。
+- 複数fieldの相関、数値範囲、設定値などschema検証が有効な箇所では Zod 4 を併用する。schemaは利用するfeature配下に置き、CMD DTOとの概念整合を保つ。
+- React Hook Form と shadcn/ui `Form` wrapper は現行repoでは採用しない。DropdownMenu / RadioGroup wrapperもproduction consumerがないため標準部品として残さない。
+- 複雑な動的反復fieldや再レンダ問題が実測された場合だけ、対象画面のDesign Phaseでフォームlibrary導入を再評価する。将来候補を先にdependency/wrapperとして常設しない。
+MD
+echo '技術スタック導入（Tailwind CSS 4 + shadcn/ui + TanStack + Zustand + feature-local controlled state+Zod）' > "$hygiene_repo/docs/ARCHITECTURE.md"
+product_doc="function-design/51-ui-product-form.md"
+ui_commands='生成済みの `commands.createProduct` / `commands.updateProduct` / `commands.toggleDiscontinue` / `commands.listSuppliers`'
+printf '%s\n' '### 商品登録・修正画面' "$ui_commands" '### 商品一括インポート画面' > "$hygiene_repo/docs/SCREEN_DESIGN.md"
+{
+    printf '%s\n' '## 7.1 設計判断' "| CMD-01 | UI-01b-D3 | $ui_commands | 理由 |" \
+        '## 7.2 Component / Route 構成' '## 7.3 Route / State' '## 7.4 Command / DTO Contract'
+    # 用途の制限や別のコマンドの状態は対象4件の生成状況と区別する。
+    echo '| `commands.getProduct(productCode)` | generated 済み | `commands.updateProduct` の一括処理は未対応 |'
+    echo '| `commands.createSupplier(name)` | 未対応 | 新しい取引先 |'
+    for cmd in createProduct updateProduct toggleDiscontinue listSuppliers; do
+        printf '| `commands.%s()` | generated  済み | 一括は未対応 |\n' "$cmd"
+    done
+    echo '## 7.5 Form Behavior'
+} > "$hygiene_repo/docs/$product_doc"
 cat > "$hygiene_repo/docs/DB_DESIGN.md" <<'DB'
 ## 1. suppliers
 ### suppliers カラム定義
@@ -1435,9 +1463,15 @@ generate_handler![cmd::fixture::fixture_command]
 collect_commands![cmd::fixture::fixture_command]
 RS
 printf '__TAURI_INVOKE("fixture_command")\n' > "$hygiene_repo/src/lib/bindings.ts"
+# R3: -n・-e も通常の相対パス。URL・アンカーだけのリンク・コードブロックは数えない。
+touch "$hygiene_repo/docs/-n" "$hygiene_repo/docs/-e"
+printf '%s\n' '[n](-n) [e](-e) [db](DB_DESIGN.md#table:1) [here](#local)' \
+    '```' '[ignored](missing.md)' '```' > "$hygiene_repo/docs/links.md"
+printf '[url](http://example.org) [long](https://example.org:8080/%020000d)\n' 1 >> "$hygiene_repo/docs/links.md"
 for hygiene_case in route missing_column; do
     if [ "$hygiene_case" = route ]; then
         printf 'src/routes/settings/%s.%s\n' suppliers tsx
+        printf 'suppliers.id unknown_table.id\n'
     else
         printf '%s.%s\n' suppliers hygiene_missing_column
     fi > "$hygiene_repo/docs/function-design/01-reference.md"
@@ -1448,16 +1482,66 @@ for hygiene_case in route missing_column; do
     assert_not_contains "$out" '[ERROR]'
     assert_contains "$out" 'ERROR なし'
     assert_contains "$out" 'DB_DESIGN.md: 1テーブル, 1カラムを検出'
+    assert_contains "$out" 'Markdownリンク: 3件すべて実在確認OK'
     if [ "$hygiene_case" = route ]; then
+        assert_contains "$out" 'DBスキーマ参照チェック完了'
         if grep -Fq 'カラムがDB_DESIGN.mdに未定義' "$out"; then
             grep -E 'カラムがDB_DESIGN|結果:' "$out" >&2
             fail 'S1b route path was misread as an undefined column (exit 0, ERRORなし)'
         fi
     else
-        assert_contains "$out" 'suppliers.hygiene_missing_column — カラムがDB_DESIGN.mdに未定義'
+        assert_contains "$out" '[WARN]  01-reference.md:1: suppliers.hygiene_missing_column — カラムがDB_DESIGN.mdに未定義'
     fi
     echo "PASS: S1b $hygiene_case (exit 0, ERRORなし)"
 done
+
+# 各文書の代表例は通常経路で、残りは UI の検査だけを回す。
+reject_ui_doc() {
+    local doc="$1" mutation="$2" file="$hygiene_repo/docs/$1" prefix=""
+    local -a check=(python3 scripts/ci/check-ui-docs.py)
+    if [ "${3:-}" = full ]; then
+        check=(bash scripts/doc-consistency-check.sh)
+        prefix='[ERROR] '
+    fi
+    cp "$file" "$tmp/ui-original"
+    sed "$mutation" "$tmp/ui-original" > "$file"
+    if (cd "$hygiene_repo" && "${check[@]}") > "$out" 2>&1; then
+        fail "docs/$doc の変更を見逃した: $mutation"
+    fi
+    assert_contains "$out" "${prefix}docs/$doc:"
+    cp "$tmp/ui-original" "$file"
+}
+# UI-FORM-D1（C4 / X8〜X11）: 採用表、共通部品、判断の反転・識別子・行境界、旧表現の併記、重複。
+reject_ui_doc UI_TECH_STACK.md '/フォーム.*controlled/s/controlled state/React Hook Form/'
+reject_ui_doc UI_TECH_STACK.md 's/`Button`/`Button` `DropdownMenu`/'
+reject_ui_doc UI_TECH_STACK.md 's/採用しない/採用する/' full
+reject_ui_doc UI_TECH_STACK.md 's/useState/use State/'
+reject_ui_doc UI_TECH_STACK.md 's/局所管理/局所\n管理/'
+reject_ui_doc UI_TECH_STACK.md '$a### 2.7 Forms — React  Hook Form + Zod 4'
+reject_ui_doc UI_TECH_STACK.md '/フォーム.*controlled/p'
+reject_ui_doc UI_TECH_STACK.md '$a**UI-FORM-D1（現行採用境界）**:\n- React Hook Form を採用する。'
+reject_ui_doc UI_TECH_STACK.md 's/`Button` `Input`/`Button``Input`/'
+reject_ui_doc ARCHITECTURE.md 's|feature-local.*Zod|RHF/Zod|' full
+# UI-01b（PRODUCT-PATCH-D1 C7 / X8）: 節外・別コマンド・別行の「生成済み」では満たさない。
+reject_ui_doc "$product_doc" '/updateProduct()/s/済み/未対応/' full
+reject_ui_doc "$product_doc" '/updateProduct()/s/済み/済みではありません/'
+reject_ui_doc "$product_doc" '/updateProduct()/s/generated  済み | 一括は未対応/追加予定 | 生成済み/'
+reject_ui_doc "$product_doc" '/UI-01b-D3/{h;s/updateProduct/wrongName/;}; /^## 7.3/G'
+reject_ui_doc "$product_doc" '/UI-01b-D3/s/updateProduct/updateProduct新版/'
+reject_ui_doc "$product_doc" '/updateProduct()/s/updateProduct/updateProduct.v2/'
+reject_ui_doc "$product_doc" '/^## 7.5/i実装 PR で binding に追加'
+reject_ui_doc "$product_doc" '/^## 7.2/i`commands.updateProduct` は追加予定。'
+reject_ui_doc "$product_doc" '/^## 7.5/i`commands.listSuppliers` は未対応。'
+reject_ui_doc "$product_doc" 's/commands.listSuppliers/commands.listSuppliersExtra/g'
+reject_ui_doc SCREEN_DESIGN.md 's/生成済みの/生成済みの\n/' full
+reject_ui_doc SCREEN_DESIGN.md 's/生成済みの/生成済みではない/'
+reject_ui_doc SCREEN_DESIGN.md 's/`commands.updateProduct`/&（追加予定）/'
+reject_ui_doc SCREEN_DESIGN.md '/^### 商品一括インポート画面/i`commands.updateProduct` は追加予定。'
+reject_ui_doc SCREEN_DESIGN.md 's/updateProduct/updateProduct.v2/'
+reject_ui_doc SCREEN_DESIGN.md 's/updateProduct/updateProduct新版/'
+reject_ui_doc SCREEN_DESIGN.md 's/commands.toggleDiscontinue/commands.toggleDiscontinueOther/; $a生成済みの commands.toggleDiscontinue'
+reject_ui_doc SCREEN_DESIGN.md '/^### 商品一括インポート画面/i実装PRで追加'
+echo "PASS: UI-FORM-D1 / UI-01b"
 
 # T11 / D-137 (2): R0 (check_stale_parent_doc_references) と R1 (check_code_doc_references) は
 # src-tauri/src と、開発用の bin の置き場 src-tauri/dev-tools/src の両方を走査する。
@@ -1568,18 +1652,24 @@ echo "PASS: PH7 / PH10"
 # AR2: 引数なしの対象は active な packet だけ。起点の tree にある壊れた packet は見ない。起点が無ければ ERROR。
 setup_repo_dirs; reset_packet_defaults
 printf '# merged, broken\n\nno Risk line\n' > "$repo/docs/plans/2026-01-01-merged.md"
-printf '# Merged\n\n[gone](missing-file.md)\n' > "$repo/docs/plans/test-matrices-merged.md"
+printf '# Merged\n\n[gone](missing-file.md) [n](-n)\n' > "$repo/docs/plans/test-matrices-merged.md"
 lane_commit
 PKT_BASE="$(git -C "$repo" rev-parse HEAD)"
 write_packet "$repo/docs/plans/2026-03-13-active.md"
 if ! run_check ""; then cat "$out" >&2; fail "AR2: a merged packet outside the active set was checked"; fi
 assert_not_contains "$out" "2026-01-01-merged.md"
 # AR6: merge 済みの file の link 切れは WARN、active な packet の link 切れは ERROR。
+assert_not_contains "$out" "すべて実在確認OK"
 assert_contains "$out" "merge 済みの packet のリンク先 'missing-file.md' が存在しません"
-printf '\n[gone](also-missing.md)\n' >> "$repo/docs/plans/2026-03-13-active.md"
+assert_contains "$out" "[WARN]  test-matrices-merged.md:3: merge 済みの packet のリンク先 '-n' が存在しません"
+printf '\n[gone](also-missing.md) [n](-n) [e](-e) [colon](a:b#one:two)\n' >> "$repo/docs/plans/2026-03-13-active.md"
 if run_check ""; then fail "AR6: a broken link in the active packet passed"; fi
+assert_contains "$out" "結果: ERROR 4 件,"
 assert_contains "$out" "リンク先 'also-missing.md' が存在しません"
 assert_not_contains "$out" "merge 済みの packet のリンク先 'also-missing.md'"
+for path in -n -e a:b; do
+    assert_contains "$out" ": リンク先 '$path' が存在しません"
+done
 # AR2 / PH6: 起点が取れなければ ERROR（全 packet の検査に落とさない）。
 lane_commit
 printf '\n' >> "$repo/docs/plans/2026-03-13-active.md"

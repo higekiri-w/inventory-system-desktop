@@ -6,6 +6,7 @@ import { commands, CSV_IMPORT_FILE_SIZE_LIMIT } from "@/lib/bindings";
 import type { DailyReportPreviewResponse, DailyReportSourceFileRequest } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { extractFilename } from "@/lib/extractFilename";
+import { importFileSizeText } from "@/lib/import-file-size";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
 import { useWindowCloseGuard } from "@/lib/window-close-guard";
@@ -40,7 +41,6 @@ const UNKNOWN_SERIES_MESSAGE = "Z001・Z002・Z005 のどれかの名前のフ�
 const DUPLICATE_SERIES_MESSAGE =
   "Z001・Z002・Z005 は 1 つずつ選んでください（同じ種類のファイルが 2 つ以上あります）。";
 const READ_FAILED_MESSAGE = "日報ファイルの選択または読み取りに失敗しました";
-const TOO_LARGE_MESSAGE = "ファイルサイズが上限(20MB)を超えています";
 
 function ensureInvokeError(error: unknown, cmd: string): InvokeError {
   if (isInvokeError(error)) return error;
@@ -348,10 +348,11 @@ export function useDailyReportImportFlow() {
       for (const item of named) {
         if (!item.series) continue;
         const bytes = await readFile(item.path);
-        // (f) 20MB を超える file は足さない
+        // (f) 上限を超える file は足さない
         if (bytes.byteLength > CSV_IMPORT_FILE_SIZE_LIMIT) {
-          setLastSelectionError(TOO_LARGE_MESSAGE);
-          toast.error(TOO_LARGE_MESSAGE);
+          const { tooLarge } = importFileSizeText();
+          setLastSelectionError(tooLarge);
+          toast.error(tooLarge);
           return;
         }
         files.push({ series: item.series, filename: item.filename, path: item.path, bytes });

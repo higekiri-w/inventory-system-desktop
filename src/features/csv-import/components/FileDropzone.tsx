@@ -1,4 +1,5 @@
 import { FilePicker, type PickedFile } from "@/components/FilePicker";
+import { importFileSizeText } from "@/lib/import-file-size";
 
 export interface FileDropzoneProps {
   onFileSelect: (file: PickedFile) => void;
@@ -14,7 +15,7 @@ export function FileDropzone({ onFileSelect, disabled = false }: FileDropzonePro
       dialogFilterName="CSV / TXT"
       dropLabel="CSV / TXT ファイルをドラッグ&ドロップ"
       helperText="または"
-      maxSizeLabel="上限 20MB"
+      maxSizeLabel={importFileSizeText().label}
       className="p-12"
       disabled={disabled}
       onSelect={onFileSelect}

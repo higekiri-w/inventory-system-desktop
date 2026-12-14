@@ -1,6 +1,7 @@
 //! BIZ-08-D9: EJ の記録の取込み（37 §37.11 手順 1〜5）と閲覧（同「処理ステップ（閲覧）」、UI-09c）
 
 use crate::biz::BizError;
+use crate::constants::MAX_SAFE_INTEGER;
 use crate::db::ej_repo::{
     self, EjNumberGap, EjRecordDetail, EjRecordKindCode, EjRecordModeCode, EjRecordRef,
     EjRecordSummary, NewEjRecord,
@@ -27,8 +28,6 @@ const CONFLICT_LIMIT: usize = 100;
 const DAY_LIMIT: usize = 1000;
 const DATE_MESSAGE: &str = "日付の形が正しくありません";
 const RECORD_NO_MESSAGE: &str = "記録の番号は 6 桁までの数字で入れてください";
-/// 安全な整数の範囲（2^53 − 1。37 §37.11 手順 2 の total_amount）
-const MAX_SAFE_AMOUNT: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone)]
 pub struct EjSourceFile {
@@ -386,7 +385,8 @@ fn new_record(record: &EjRecord, lines: &[&[u8]]) -> NewEjRecord {
             .map(|item| item.amount)
             .chain(adjustments.iter().map(|adjustment| adjustment.amount))
             .try_fold(0_i64, i64::checked_add)
-            .filter(|sum| sum.unsigned_abs() <= MAX_SAFE_AMOUNT as u64),
+            // 37 §37.11 手順 2: 調整後の和が範囲外でも、記録自体は残す。
+            .filter(|sum| sum.unsigned_abs() <= MAX_SAFE_INTEGER as u64),
         _ => None,
     };
     NewEjRecord {
@@ -522,5 +522,51 @@ pub(crate) mod hook {
         if let Some(hook) = BEFORE_TX_RECHECK.with(Cell::get) {
             hook(conn);
         }
+    }
+}
+
+#[test]
+fn ej_total_safe_integer() {
+    // BIZ-08-D9 / IO-08-D6c: 上限は実装から引かず、調整後の合計で境界を確かめる。
+    use crate::io::ej_parser::{EjAdjustment, EjAdjustmentKind, EjItem};
+    let max = (1_i64 << 53) - 1;
+    let sale = |amount| EjRestoration::Restored {
+        items: vec![EjItem {
+            line_no: 3,
+            name: "sample".into(),
+            quantity: 1,
+            unit_price: None,
+            amount,
+        }],
+        item_count: 1,
+        adjustments: vec![EjAdjustment {
+            line_no: 4,
+            kind: EjAdjustmentKind::MinusKey,
+            amount: -1,
+        }],
+    };
+    for (kind, restoration, expected) in [
+        (EjRecordKind::Sale, sale(max + 1), Some(max)),
+        (EjRecordKind::Sale, sale(max + 2), None),
+        (EjRecordKind::Sale, sale(1 - max), Some(-max)),
+        (EjRecordKind::Sale, sale(-max), None),
+        (EjRecordKind::Sale, sale(i64::MIN + 1), None),
+        (EjRecordKind::Sale, sale(i64::MIN), None),
+        (EjRecordKind::Receipt, sale(2), None),
+        (EjRecordKind::Sale, EjRestoration::NoItems, None),
+    ] {
+        let record = EjRecord {
+            header_line_no: 1,
+            mode: EjMode::Normal,
+            kind,
+            printed_at: "2026-01-01 10:00".into(),
+            number_prefix: "0000".into(),
+            number: "000001".into(),
+            body: vec![],
+            restoration,
+        };
+        let stored = new_record(&record, &[b"header", b"number"]);
+        assert_eq!(stored.total_amount, expected, "{record:?}");
+        assert_eq!(stored.body_text, "header\nnumber");
     }
 }

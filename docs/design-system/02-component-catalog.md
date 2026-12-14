@@ -977,7 +977,7 @@ tone family は感情で分ける: 緑 = 終わったことを伝えるプラス
 
 **採用の背景（variant B）**: 純 autocomplete 型（Enter 追加廃止）は、スキャナ Enter が候補 async 読込み前に届くため退行となり不採用（owner 方針 2026-08-04）。`cmdk` 等の新規 npm 依存は供給網防御（D-030）下の設計判断として不採用。安全性は下記 D2/D4 の software contract により supported sequence「バーコード文字列 + Enter」の範囲で timing 非依存に成立し、スキャナ物理挙動（方向キー有無・keystroke 間隔）への無条件保証は主張しない。
 
-D-190（入庫だけ、実装待ち）。候補表示と Enter の番号照合は別。番号の完全一致と入力中の新色を [61](../function-design/61-ui-receiving.md) で扱う。貼付け・IME・廃番除外は維持する。
+D-191（入庫だけ、実装待ち）。候補表示と Enter の番号照合は別。番号の完全一致と入力中の新色を [61](../function-design/61-ui-receiving.md) で扱う。貼付け・IME・廃番除外は維持する。
 
 **契約（SPEC-SUGGEST-D1〜D13、凍結正本。D11 は 2026-08-09 gated Amendment 3〈PR #65 初回 L3 の IME blocker〉で追加、D12 は 2026-08-11 JAN 専用欄正規化 change で追加。D1〜D10 本文不変。ただし D4・D10 は 2026-11-03 に導入の前の関門 13〈PR #237、`docs/plans/2026-11-03-stale-direct-search-guard.md`〉で、lock source の記述を取引 4 画面の form lock ref に改め、D4 に直接検索の世代の所掌の 1 文を足した）**:
 

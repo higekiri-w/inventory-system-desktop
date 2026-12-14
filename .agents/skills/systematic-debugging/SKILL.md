@@ -12,7 +12,7 @@ description: Use when encountering any bug, test failure, or unexpected behavior
 
 仮説は一つずつ、条件を一つ変えて確かめる。修正前に元の失敗を再現するテストを実行し、原因を直した後に同じテストが通ることを確かめる。
 
-同じ箇所を3回直しても失敗が続くときは、設計の前提を疑う。Claude の Coordinator が `fable-escalation` の subagent に相談する。Claude 以外の Writer は、試した修正と残った症状を報告して止まる。
+同じ失敗が再発したら、試した修正・残る症状・設計の前提を照合する。担当交代と相談は [座組](../../../docs/AGENT_OPERATING_MANUAL.md#座組)、審査の終了は [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) に従う。
 
 - 呼び出し元を辿って値の出所を調べるときは [root-cause-tracing.md](root-cause-tracing.md) を参照する。
 - 不正な値が複数の層を通り抜けたときは [defense-in-depth.md](defense-in-depth.md) を参照する。

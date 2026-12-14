@@ -74,12 +74,22 @@ for path in src/features/example/view.tsx public/favicon.ico index.html package.
     assert_value "$output" unknown false
 done
 
-output="$(classify_paths src-tauri/src/lib.rs)"
-assert_contract "$output"
-assert_value "$output" rust true
-assert_value "$output" generated true
-assert_value "$output" traceability true
-assert_value "$output" rust_drift true
+# MG-D4 / UI-USW-D5 の 6: T10 が窓の権限ファイルを直接読む。
+for path in src-tauri/src/lib.rs src-tauri/capabilities/secondary.json src-tauri/capabilities/default.json; do
+    output="$(classify_paths "$path")"
+    assert_contract "$output"
+    for key in rust generated traceability rust_drift; do
+        assert_value "$output" "$key" true
+    done
+    for key in docs env workflow unknown; do
+        assert_value "$output" "$key" false
+    done
+    if [[ "$path" == src-tauri/capabilities/default.json ]]; then
+        assert_value "$output" frontend true
+    else
+        assert_value "$output" frontend false
+    fi
+done
 
 output="$(classify_paths src/features/example/view.test.tsx)"
 assert_contract "$output"
@@ -208,5 +218,60 @@ assert_contract "$output"
 assert_value "$output" docs true
 assert_value "$output" frontend true
 assert_value "$output" unknown false
+
+# MG-D4: 権限を含む改名の旧側・新側と削除。改名は複数パスの合成も兼ねる。
+capability=src-tauri/capabilities/default.json
+mkdir -p "$tmp/src-tauri/capabilities"
+git -C "$tmp" mv README.md "$capability"
+git -C "$tmp" commit -qm rename-to-capability
+assert_capability_diff() {
+    output="$(cd "$tmp" && "$CLASSIFIER" --base "$1" --head "$2")"
+    assert_value "$output" frontend true
+    assert_value "$output" rust true
+    assert_value "$output" docs "$3"
+    assert_value "$output" unknown false
+}
+assert_capability_diff HEAD^ HEAD true
+assert_capability_diff HEAD HEAD^ true
+git -C "$tmp" rm -q "$capability"
+git -C "$tmp" commit -qm delete-capability
+assert_capability_diff HEAD^ HEAD false
+
+# D-190: opt in without changing the classifier used by the approval helper.
+doc_trace() {
+    printf '%s\n' "${@:2}" | "$CLASSIFIER" --with-doc-trace --files-from-stdin |
+        grep -qx "doc_trace=$1" || fail "doc_trace: $*"
+}
+req=docs/spec/requirements.md
+doc_trace true "$req"
+output="$(printf '%s\n' docs/function-design/example.md docs/ci.md docs/FUNCTION_DESIGN.md | "$CLASSIFIER" --with-doc-trace --files-from-stdin)"
+assert_value "$output" doc_trace true
+assert_value "$output" workflow true
+doc_trace false docs/ci.md
+for other in README.md docs/example.txt docs/function-design/90-traceability.md src/lib/bindings.ts src/example.test.ts src-tauri/build.rs scripts/ci/check-doc-trace.sh unclassified; do
+    doc_trace false "$req" "$other"
+done
+assert_value "$("$CLASSIFIER" --with-doc-trace --all)" doc_trace false
+assert_value "$("$CLASSIFIER" --with-doc-trace --base missing --head HEAD)" doc_trace false
+git -C "$tmp" switch -q main
+mkdir -p "$tmp/docs/spec"
+cp "$tmp/README.md" "$tmp/$req"
+git -C "$tmp" add "$req"
+git -C "$tmp" commit -qm copy-from-root
+doc_diff() {
+    output="$(cd "$tmp" && "$CLASSIFIER" --with-doc-trace --base "$1" --head "$2")"
+    assert_value "$output" doc_trace "$3"
+}
+doc_diff HEAD^ HEAD false
+doc_diff HEAD HEAD^ true
+git -C "$tmp" mv "$req" "$tmp/other.md"
+git -C "$tmp" commit -qm move-to-root
+doc_diff HEAD^ HEAD false
+doc_diff HEAD HEAD^ false
+printf 'ambiguous\n' > "$tmp/docs/spec/"$'requirements.md\ndocs.md'
+git -C "$tmp" add docs/spec
+git -C "$tmp" commit -qm newline
+doc_diff HEAD^ HEAD false
+assert_value "$output" unknown true
 
 echo "PASS: classify-changes"

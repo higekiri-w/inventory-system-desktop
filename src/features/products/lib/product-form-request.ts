@@ -13,6 +13,7 @@ import type {
 } from "@/lib/bindings";
 import { formatStockOrRange } from "@/features/stocktake/lib/stocktake-formatters";
 import {
+  COST_FORMAT_ERROR,
   formatCostInput,
   isLengthUnit,
   MAX_SELLING_PRICE,
@@ -82,8 +83,7 @@ function readSellingPrice(text: string): FieldResult {
 // 原価の欄（税抜の円の小数 2 桁まで → 1/100 円。SPEC-UNIT-D5・X6）
 function readCost(text: string): FieldResult {
   const parsed = parseCostInput(text);
-  if (parsed === null)
-    return { value: null, error: "原価は0以上で、小数は2桁までで入力してください" };
+  if (parsed === null) return { value: null, error: COST_FORMAT_ERROR };
   if (parsed === "too_large") return { value: null, error: "原価が大きすぎます" };
   return { value: parsed, error: null };
 }

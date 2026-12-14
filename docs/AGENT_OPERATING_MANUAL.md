@@ -14,7 +14,7 @@
 |---|---|
 | Coordinator | thread を薄く保ち、委譲・統合・計画の固定（`scripts/plan-approve.sh`）・裁定を管理する。実作業は原則しない。承認依頼と `goal-drift signal` の扱いは [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「承認依頼」 |
 | Plan Reviewer | 計画を独立レビューし、見つけたものを全部報告する（段の終わり方は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」）。読んだ版を `REVIEWED_HEAD=` の 1 行で報告する。Writer と兼任不可 |
-| Writer | 実装・docs 編集の書き手。one-writer rule（DEV_WORKFLOW `Subagent Budget`）に従う |
+| Writer | 実装・docs 編集の書き手。[Wave Operation](DEV_WORKFLOW.md#wave-operation) の one-writer に従う |
 | Final Reviewer | 実装後の Final Review（broad audit）の担当。R3/R4 は Contract Audit（DEV_WORKFLOW）を source docs 直読みで実施 |
 | Explorer / Evidence | read-only の広域探索・証跡収集・docs 同期。file:line 付き summary だけ返す |
 | Human Gate | owner のみ。L3 実機確認、R4 承認、Ready 化、merge |
@@ -48,10 +48,9 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 
 - 利用できない役割だけを pending にし、理由を 1 行残す
 - pending の役割を要する段（計画の固定、Final Review の record、Ready）を進めない。それ以外の作業は続ける。別 vendor の reviewer が使えない間は、使える reviewer で進められる review を進め、別 vendor を要する review だけを待つ
-- owner が代替担当を指名するか、同 vendor の fresh context で再開する。§2 の独立性（Coordinator の自己承認禁止）は代替時も維持する
+- owner が代替担当を指名するか、同 vendor の fresh context で再開する。§3 の独立性（Coordinator の自己承認禁止）は代替時も維持する
 - 代替が決まらない場合は [Plans.md](../Plans.md) のブロッカーへ記録し、pending の役割を要する段を進めない
-- Plan Review の Codex 分は上の 2 つ目の項目（pending の役割を要する遷移を進めない）の例外とし、`## 座組` の表の Codex 停止中の列に従う。Final Review の Codex の枠は 2 つ目の項目のとおり pending にする
-- Codex が使えない間の Final Review（TD-499、D-145 (13)）: R3 は Claude 側の 2 本（Fable 5.2 と fresh Opus 5.5。fork でない別 context）で進めてよい。ただし Fable 5.2 が Writer をした lane（`## 座組` の Writer 行の記録がある lane）はこの代わりを使わず、Codex の枠を pending にする。R4 と保護の範囲に触れる変更（Double Audit の条件は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」）は Codex を待ち、Codex の枠は Codex の別 model（`## 座組` の Final Reviewer 行の Codex の候補）でのみ代替できる
+- Codex が使えない間の Plan Review と Final Review は [座組](#座組) の「Codex 停止中」に従う。表に代替のない枠は pending のままにする。R4 と保護の範囲に触れる変更では、Final Review の Codex の枠を代替できるのは同じ表の Final Reviewer に挙がる別の Codex モデルだけ（TD-499・TD-632、D-145 (13)）。
 
 ### 3.5 Task Shape: one-shot irreversible
 

@@ -15,7 +15,12 @@ import {
 } from "@/components/ui/table";
 import type { PriceRevisionInput } from "@/lib/bindings";
 import { formatCostYen } from "@/features/stock-inquiry/lib/format-stock-display";
-import { formatCostInput, MAX_SELLING_PRICE, parseCostInput } from "@/lib/unit-quantity";
+import {
+  COST_FORMAT_ERROR,
+  formatCostInput,
+  MAX_SELLING_PRICE,
+  parseCostInput,
+} from "@/lib/unit-quantity";
 import type { PriceRevisionRow } from "../hooks/usePriceRevisionList";
 import { useReviseProductPrice } from "../hooks/useReviseProductPrice";
 import { deriveProposedCost, formatMarkupRate, isRevisedToday } from "../lib/price-revision-math";
@@ -168,11 +173,7 @@ function PriceRevisionRowView({
             setError(null);
           }}
         />
-        {costInvalid ? (
-          <p className="mt-1 text-xs text-destructive">
-            原価は0以上で、小数は2桁までで入力してください
-          </p>
-        ) : null}
+        {costInvalid ? <p className="mt-1 text-xs text-destructive">{COST_FORMAT_ERROR}</p> : null}
         {costTooLarge ? <p className="mt-1 text-xs text-destructive">原価が大きすぎます</p> : null}
       </TableCell>
       <TableCell className="min-w-44 align-top">

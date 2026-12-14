@@ -61,7 +61,7 @@ CMD-06で発生しうるBizError:
 
 ### 23.4 CMD-02: 入庫コマンド群
 
-#### 下書きと確定（CMD-02、D-190、実装待ち）
+#### 下書きと確定（CMD-02、D-191、実装待ち）
 
 - `list_receiving_drafts`（入力中または削除済み）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みはIDで元の結果を確認できる。読込み不能を0件にしない。
 - `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は [61 §61.5](61-ui-receiving.md) のヘッダ（伝票日の追従を含む）、行ID、既存の商品キーと表示単位または新規商品欄・JAN確認状態、数量・実原価の文字列、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
@@ -1282,7 +1282,7 @@ list_low_stock の処理:
 
 ### 23.13 lib.rs へのコマンド登録
 
-D-190 の実装時は §23.4 と [40](40-cmd-product.md) の追加分を collect_commands! と generate_handler! の両方に登録し、bindings と 90-traceability を再生成・検査する。
+D-191 の実装時は §23.4 と [40](40-cmd-product.md) の追加分を collect_commands! と generate_handler! の両方に登録し、bindings と 90-traceability を再生成・検査する。
 
 ```
 // lib.rs の invoke_handler に追加

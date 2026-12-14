@@ -543,6 +543,11 @@ describe("PriceRevisionPage UI-14 / REQ-105", () => {
     expect(mockReviseProductPrice).not.toHaveBeenCalled();
 
     await user.clear(cost);
+    await user.type(cost, "1.234");
+    expect(within(row).getByText("原価は0以上で、小数は2桁までで入力してください")).toBeVisible();
+    expect(confirm).toBeDisabled();
+
+    await user.clear(cost);
     await user.type(cost, "999999.99");
     expect(within(row).queryByText("原価が大きすぎます")).toBeNull();
     await user.click(confirm);
