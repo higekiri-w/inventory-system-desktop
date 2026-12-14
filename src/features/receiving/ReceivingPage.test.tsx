@@ -166,7 +166,7 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
     await addSingleProduct(user);
 
     expect(screen.getByRole("columnheader", { name: "原価（税抜）" })).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: "P-001 の原価（税抜）" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "P-001 の原価（税抜）" })).toBeInTheDocument();
   });
 
   it("requires selection when product search returns multiple candidates", async () => {
@@ -989,9 +989,9 @@ describe("ReceivingPage (UI-02 / REQ-201)", () => {
     renderWithClient(<ReceivingPage />);
     await user.type(await screen.findByLabelText("入庫商品検索"), "C16-A{enter}");
     const cost = await screen.findByLabelText("C16-A の原価（税抜）");
-    expect(cost).toHaveValue(83.33);
+    expect(cost).toHaveValue("83.33");
     expect(cost).toHaveAttribute("inputmode", "decimal");
-    expect(cost).toHaveAttribute("step", "0.01");
+    expect(cost).toHaveAccessibleDescription("0円以上、小数は2桁まで");
     await user.click(screen.getByRole("button", { name: "入庫を保存" }));
     await waitFor(() => {
       expect(mockCreateReceiving).toHaveBeenCalledTimes(1);
@@ -1671,6 +1671,19 @@ describe("REQ-201 / UI-02-D21: 数量と自動選択の再確認", () => {
     vi.clearAllMocks();
     lookup.mockResolvedValue({ status: "ok", data: [red] });
   });
+  it("REQ-201 / D-191: 入力途中の実原価を再開しても丸めず、直すまで確定しない", async () => {
+    const d = draft([]);
+    d.input.rows[0] = { ...line, cost_price: "83." };
+    const user = await resume(d);
+    const cost = screen.getByLabelText("RED の原価（税抜）");
+    expect(cost).toHaveValue("83.");
+    await user.click(confirm());
+    expect(await screen.findByText(/原価は0以上で、小数は2桁まで/)).toBeVisible();
+    expect(commit).not.toHaveBeenCalled();
+    await user.type(cost, "33");
+    expect(cost).toHaveValue("83.33");
+  });
+
   it.each(["", "1.", "abc", "99999.99"])(
     "TD-1451: 数量「%s」を再開し再読取りしても変えず、直した後は加算する",
     async (text) => {

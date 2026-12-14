@@ -1604,10 +1604,9 @@ export function ReceivingPage() {
                     </TableCell>
                     <TableCell>
                       <Input
-                        type="number"
+                        type="text"
                         inputMode="decimal"
-                        min="0"
-                        step="0.01"
+                        aria-description="0円以上、小数は2桁まで"
                         value={row.costPrice}
                         disabled={isFormLocked}
                         aria-label={`${row.productCode} の原価（税抜）`}
