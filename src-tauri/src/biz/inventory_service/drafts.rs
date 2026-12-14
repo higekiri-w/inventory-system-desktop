@@ -89,6 +89,9 @@ pub struct ReceivingDraft {
     pub updated_at: String,
     pub input: DraftInput,
     pub pending: Option<DraftCommit>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub committed_request: Option<DraftCommit>,
     pub result: Option<CommittedReceipt>,
     /// None は候補の読取り失敗。照合した結果の空配列と区別する。
     pub review_row_ids: Option<Vec<String>>,
@@ -163,16 +166,56 @@ fn review_rows(conn: &DbConnection, input: &DraftInput) -> Result<Vec<String>, B
     Ok(ids)
 }
 
+fn saved_request(id: &str, row: &repo::Saved) -> Result<Pending, BizError> {
+    // 保存した版から確定待ち、確定済みへ進むたびに版が一つ増える。
+    let steps = match row.state.as_str() {
+        "pending" => 1,
+        "committed" => 2,
+        _ => return Err(conflict()),
+    };
+    let saved: Pending = decode(row.request.as_deref().ok_or_else(conflict)?)?;
+    let req = &saved.request;
+    if req.draft_id != id
+        || req.revision < 1
+        || req.revision != row.revision - steps
+        || row.request_key.as_ref() != Some(&req.idempotency_key)
+        // v22 の入力に今の既定値を補う前の、保存当時の JSON を使う。
+        || saved.fingerprint != batch::fingerprint(&(req, &row.payload))?
+    {
+        return Err(conflict());
+    }
+    Ok(saved)
+}
+
+fn matching_request(row: &repo::Saved, req: &DraftCommit) -> Result<Pending, BizError> {
+    let saved = saved_request(&req.draft_id, row)?;
+    if encode(&saved.request)? != encode(req)? {
+        return Err(conflict());
+    }
+    Ok(saved)
+}
+
+fn saved_receipt(row: &repo::Saved) -> Result<CommittedReceipt, BizError> {
+    let result: CommittedReceipt = decode(row.result.as_deref().ok_or_else(conflict)?)?;
+    if row.record_id != Some(result.receipt.record_id) {
+        return Err(conflict());
+    }
+    Ok(result)
+}
+
 pub(crate) fn get_receiving_draft(
     conn: &DbConnection,
     id: &str,
 ) -> Result<ReceivingDraft, BizError> {
     let row = load(conn, id)?;
-    let result = row.result.as_deref().map(decode).transpose()?;
-    let pending = if row.state == "pending" {
-        Some(decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.request)
-    } else {
-        None
+    let (pending, committed_request, result) = match row.state.as_str() {
+        "pending" => (Some(saved_request(id, &row)?.request), None, None),
+        "committed" => {
+            let saved = saved_request(id, &row)?;
+            let result = saved_receipt(&row)?;
+            (None, Some(saved.request), Some(result))
+        }
+        _ => (None, None, None),
     };
     let input = decode(&row.payload)?;
     // 照合の失敗で保存済みの入力まで隠さない。確定時には書込みロック下で改めて調べる。
@@ -189,6 +232,7 @@ pub(crate) fn get_receiving_draft(
         updated_at: row.updated_at,
         input,
         pending,
+        committed_request,
         result,
     })
 }
@@ -486,14 +530,10 @@ fn reserve(
     }
     let tx = begin(conn)?;
     let row = load(&tx, &req.draft_id)?;
-    let fingerprint = batch::fingerprint(&(req, &row.payload))?;
     if matches!(row.state.as_str(), "pending" | "committed") {
-        let saved: Pending = decode(row.request.as_deref().ok_or_else(conflict)?)?;
-        if fingerprint != saved.fingerprint {
-            return Err(conflict());
-        }
-        if let Some(json) = row.result {
-            let mut result: CommittedReceipt = decode(&json)?;
+        matching_request(&row, req)?;
+        if row.state == "committed" {
+            let mut result = saved_receipt(&row)?;
             result.receipt.created = false;
             result.receipt.idempotent_replay = true;
             result.receipt.cost_diffs.clear();
@@ -510,7 +550,7 @@ fn reserve(
     }
     let pending = encode(&Pending {
         request: req.clone(),
-        fingerprint,
+        fingerprint: batch::fingerprint(&(req, &row.payload))?,
     })?;
     changed(repo::transition(
         &tx,
@@ -527,12 +567,10 @@ fn reserve(
 fn apply(conn: &mut DbConnection, req: &DraftCommit) -> Result<CommittedReceipt, BizError> {
     let tx = begin(conn)?;
     let row = load(&tx, &req.draft_id)?;
-    let fp = batch::fingerprint(&(req, &row.payload))?;
-    if row.state != "pending"
-        || decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.fingerprint != fp
-    {
+    if row.state != "pending" {
         return Err(conflict());
     }
+    let fp = matching_request(&row, req)?.fingerprint;
     let input: DraftInput = decode(&row.payload)?;
     let lines = prepare(&tx, &input)?;
     let products = match batch::register_rows(&tx, &lines, &req.confirmations)? {
@@ -582,11 +620,8 @@ pub(crate) fn commit_receiving_draft(
             // 失敗が返っても、別の実行が確定済みなら入力中に戻してはならない。
             let tx = begin(conn)?;
             let row = load(&tx, &req.draft_id)?;
-            if row.state == "pending"
-                && row.revision == req.revision + 1
-                && decode::<Pending>(row.request.as_deref().ok_or_else(conflict)?)?.fingerprint
-                    == batch::fingerprint(&(&req, &row.payload))?
-            {
+            if row.state == "pending" {
+                matching_request(&row, &req)?;
                 changed(repo::transition(
                     &tx,
                     &req.draft_id,

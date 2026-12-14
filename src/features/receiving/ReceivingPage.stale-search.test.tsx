@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -165,6 +166,7 @@ function saveButton() {
 
 beforeEach(() => {
   installDraftFixtures();
+  vi.mocked(toast.error).mockClear();
   lookup.mockClear();
   vi.stubGlobal("scrollTo", vi.fn());
   heldSearches.clear();
@@ -273,7 +275,7 @@ describe("入庫商品の連続読取り (REQ-201 / UI-02-D5・D14・D21)", () =
     ["候補", searchResult([red, blue])],
     ["0件", searchResult([])],
     ["失敗", lateFailure],
-  ] as const)("次の入力中に先の%sを表示しない", async (_, response) => {
+  ] as const)("次の入力中に先の%sは通知し、欄と候補は書き換えない", async (_, response) => {
     const user = userEvent.setup();
     const first = holdSearch("先");
     renderPage();
@@ -282,9 +284,29 @@ describe("入庫商品の連続読取り (REQ-201 / UI-02-D5・D14・D21)", () =
     await user.keyboard("1234");
     first.resolve(response);
     await settle();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("先"));
     expect(screen.queryByText(/候補から|該当する商品|遅れた検索の失敗/)).toBeNull();
     expect(screen.queryByRole("button", { name: "入庫に追加" })).toBeNull();
     expect(screen.getByLabelText(SEARCH_LABEL)).toHaveValue("1234");
+  });
+
+  it.each([
+    ["候補", [red, blue]],
+    ["廃番", [{ ...red, is_discontinued: true }]],
+    ["見つかりません", []],
+  ] as const)("連続読取りで先の番号が%sなら番号を通知し次の入力を残す", async (reason, items) => {
+    const user = userEvent.setup();
+    const first = createDeferred<Awaited<ReturnType<typeof commands.lookupProductNumber>>>();
+    lookup.mockReturnValueOnce(first.promise);
+    renderPage();
+    const input = await screen.findByLabelText(SEARCH_LABEL);
+    await user.type(input, jan + "{enter}12");
+    first.resolve({ status: "ok", data: [...items] });
+    await settle();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(jan));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(reason));
+    expect(input).toHaveValue("12");
+    expect(screen.queryByLabelText("P-001 の数量")).toBeNull();
   });
 
   it("照会失敗後は同じ番号を Enter で再検索できる", async () => {

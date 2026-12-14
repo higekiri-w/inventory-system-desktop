@@ -178,22 +178,11 @@ impl CmdError {
 
     fn from_biz(err: BizError, omit_input: bool) -> Self {
         if let BizError::DatabaseError(detail) = &err {
-            use crate::biz::DbError;
             let message = "データベースエラーが発生しました。もう一度お試しください";
             if !omit_input {
                 return Self::internal(message, detail);
             }
-            let category = match detail {
-                DbError::ConnectionFailed(_) => "ConnectionFailed",
-                DbError::PragmaFailed(_) => "PragmaFailed",
-                DbError::MigrationFailed(_) => "MigrationFailed",
-                DbError::QueryFailed(_) => "QueryFailed",
-                DbError::DuplicateKey(_) => "DuplicateKey",
-                DbError::ForeignKeyViolation(_) => "ForeignKeyViolation",
-                DbError::NotFound => "NotFound",
-                DbError::SchemaNewerThanApp { .. } => "SchemaNewerThanApp",
-            };
-            return Self::internal(message, category);
+            return Self::internal(message, detail.category());
         }
         // 45 §45.7: 写しの失敗は internal（UI が preview に戻り、同じ token で再試行できる）
         if let BizError::SourceCopyFailed(kind) = &err {

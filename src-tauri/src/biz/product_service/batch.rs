@@ -586,6 +586,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_batch_req103_lookup_keeps_all_matches_beyond_first_page() {
+        let mut db = init_database(":memory:").unwrap();
+        for i in 0..=10 {
+            let key = format!("P{i:02}");
+            seed_jan_product(&db, &key, Some("01234565"), false);
+            if (1..10).contains(&i) {
+                toggle_discontinue(&mut db, &key).unwrap();
+            }
+        }
+        let found = lookup_product_number(&db, "01234565").unwrap();
+        assert_eq!(found.len(), 11);
+        let active: Vec<_> = found
+            .iter()
+            .filter(|row| !row.product.is_discontinued)
+            .map(|row| row.product.product_code.as_str())
+            .collect();
+        assert_eq!(active, ["P00", "P10"]);
+    }
+
+    #[test]
     fn test_batch_req101_confirmed_set_includes_discontinued_and_ignores_order() {
         let mut db = init_database(":memory:").unwrap();
         let jan = "01234565";

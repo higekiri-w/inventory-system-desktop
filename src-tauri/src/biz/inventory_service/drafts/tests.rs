@@ -65,6 +65,33 @@ fn count(conn: &DbConnection, name: &str) -> i64 {
 }
 
 #[test]
+fn test_draft_req201_save_replay_matches_exact_previous_revision_and_input() {
+    let (_dir, mut db) = setup_test_db();
+    let mut req = save("A");
+    for revision in 0..=1 {
+        req.revision = revision;
+        req.input.note = format!("保存 {revision}");
+        for _ in 0..2 {
+            assert_eq!(
+                save_receiving_draft(&mut db, req.clone()).unwrap(),
+                revision + 1
+            );
+        }
+        let mut other = req.clone();
+        other.input.rows[0].quantity = "9".into();
+        assert!(matches!(
+            save_receiving_draft(&mut db, other),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+        let saved = get_receiving_draft(&db, "A").unwrap();
+        assert_eq!(saved.revision, revision + 1);
+        assert_eq!(saved.input.rows[0].quantity, "3");
+        assert_eq!(saved.input.note, req.input.note);
+        assert_eq!(count(&db, "receiving_drafts"), 1);
+    }
+}
+
+#[test]
 fn test_draft_req201_req902_revision_delete_and_restore() {
     let (_dir, mut db) = setup_test_db();
     let mut a = save("A");
@@ -238,6 +265,10 @@ fn test_draft_req201_restart_before_and_after_commit() {
     let list = list_receiving_drafts(&db, "active", 1).unwrap();
     assert_eq!(list[0].state, "pending");
     let d = get_receiving_draft(&db, &list[0].draft_id).unwrap();
+    assert_eq!(d.revision, req.revision + 1);
+    let waiting = serde_json::to_value(&d).unwrap();
+    assert_eq!(waiting["pending"], serde_json::to_value(&req).unwrap());
+    assert!(waiting["committed_request"].is_null());
     assert!(set_receiving_draft_deleted(&mut db, &d.draft_id, d.revision, true).is_err());
     assert!(set_receiving_draft_deleted(&mut db, &d.draft_id, d.revision, false).is_err());
     let mut edit = save("A");
@@ -259,6 +290,12 @@ fn test_draft_req201_restart_before_and_after_commit() {
     let committed = list_receiving_drafts(&db, "committed", 1).unwrap();
     assert_eq!(committed.len(), 1);
     let saved = get_receiving_draft(&db, &committed[0].draft_id).unwrap();
+    assert_eq!(saved.revision, req.revision + 2);
+    assert!(saved.pending.is_none());
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap()["committed_request"],
+        serde_json::to_value(&req).unwrap()
+    );
     assert_eq!(
         result.receipt.record_id,
         saved.result.unwrap().receipt.record_id
@@ -285,6 +322,47 @@ fn test_draft_req201_restart_before_and_after_commit() {
     }
     req.idempotency_key = "other".into();
     assert!(commit_receiving_draft(&mut db, req).is_err());
+}
+
+#[test]
+fn test_draft_req201_inconsistent_saved_request_never_identifies_a_commit() {
+    let mut db = init_database(":memory:").unwrap();
+    save_receiving_draft(&mut db, save("A")).unwrap();
+    reserve(&mut db, &request()).unwrap();
+    for state in ["pending", "committed"] {
+        if state == "committed" {
+            commit_receiving_draft(&mut db, request()).unwrap();
+        }
+        for (id, change) in [
+            ("B", "draft_id = 'B'"),
+            ("A", "revision = revision + 1"),
+            ("A", "request_key = 'other'"),
+            ("A", "payload = json_set(payload, '$.note', '変更')"),
+            (
+                "A",
+                "request_json = json_set(request_json, '$.request.confirmations', json('[]'))",
+            ),
+            (
+                "A",
+                "request_json = json_set(request_json, '$.fingerprint', 'other')",
+            ),
+        ] {
+            db.execute_batch(&format!(
+                "SAVEPOINT bad; UPDATE receiving_drafts SET {change};"
+            ))
+            .unwrap();
+            assert!(get_receiving_draft(&db, id).is_err(), "{state}: {change}");
+            db.execute_batch("ROLLBACK TO bad; RELEASE bad;").unwrap();
+        }
+        assert_eq!(get_receiving_draft(&db, "A").unwrap().state, state);
+    }
+    db.execute(
+        "UPDATE receiving_drafts SET result_json = json_set(result_json, '$.receipt.record_id', 999)",
+        [],
+    ).unwrap();
+    assert!(get_receiving_draft(&db, "A").is_err());
+    assert!(commit_receiving_draft(&mut db, request()).is_err());
+    assert_eq!(count(&db, "receiving_records"), 1);
 }
 
 fn receipt_state(db: &DbConnection) -> Vec<i64> {
@@ -505,6 +583,12 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
     let id = result.receipt.record_id;
     cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "数量の訂正").unwrap();
     let before = receipt_state(&db);
+    let canceled = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!(canceled.result.unwrap().receipt.record_id, id);
+    assert_eq!(
+        encode(&canceled.committed_request.unwrap()).unwrap(),
+        encode(&request()).unwrap()
+    );
     let replay = commit_receiving_draft(&mut db, request()).unwrap();
     assert!(replay.receipt.idempotent_replay);
     assert!(!replay.receipt.created);
@@ -577,6 +661,9 @@ fn test_draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
             assert!(commit_receiving_draft(&mut db, req).is_err());
         } else {
             commit_receiving_draft(&mut db, req).unwrap();
+            let saved = get_receiving_draft(&db, "A").unwrap();
+            assert_eq!(saved.committed_request.unwrap().revision, 2);
+            assert!(commit_receiving_draft(&mut db, existing_request()).is_err());
             assert!(receiving::create_receiving(&mut db, old).is_err());
         }
         assert_eq!(count(&db, "receiving_records"), 1);

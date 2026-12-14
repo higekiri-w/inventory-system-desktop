@@ -8,14 +8,17 @@ pub(crate) struct Saved {
     pub updated_at: String,
     pub format: i64,
     pub payload: String,
+    pub request_key: Option<String>,
     pub request: Option<String>,
+    pub record_id: Option<i64>,
     pub result: Option<String>,
 }
 
 pub(crate) fn load(conn: &DbConnection, id: &str) -> Result<Option<Saved>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT state, revision, updated_at, format_version, payload, request_json, result_json
+            "SELECT state, revision, updated_at, format_version, payload,
+                    request_key, request_json, record_id, result_json
              FROM receiving_drafts
              WHERE draft_id = ?1",
             [id],
@@ -26,8 +29,10 @@ pub(crate) fn load(conn: &DbConnection, id: &str) -> Result<Option<Saved>, DbErr
                     updated_at: r.get(2)?,
                     format: r.get(3)?,
                     payload: r.get(4)?,
-                    request: r.get(5)?,
-                    result: r.get(6)?,
+                    request_key: r.get(5)?,
+                    request: r.get(6)?,
+                    record_id: r.get(7)?,
+                    result: r.get(8)?,
                 })
             },
         )

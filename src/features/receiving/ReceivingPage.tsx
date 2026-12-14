@@ -5,7 +5,7 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, Eye, PackagePlus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -54,6 +54,7 @@ import {
   commands,
   type ProductWithRelations,
   type ReceivingCreateResult,
+  type DraftInput,
   type Wholesaler,
 } from "@/lib/bindings";
 import { formatDateTime } from "@/lib/date-time";
@@ -242,14 +243,112 @@ function SlipDateAndWholesalerFields({
   );
 }
 
+// Rust は番号ごとに確認した商品と行を集合として比較する。
+function commitIdentity(req: DraftCommit) {
+  const confirmations = req.confirmations
+    .map(({ jan_code, existing, rows }) => ({
+      jan_code,
+      existing: [...existing].sort(),
+      rows: [...rows].sort(),
+    }))
+    .sort((a, b) => a.jan_code.localeCompare(b.jan_code));
+  return hashKey([{ ...req, confirmations }]);
+}
+function matchesAttempt(d: ReceivingDraft, req: DraftCommit, input: DraftInput) {
+  if (d.draft_id !== req.draft_id || hashKey([d.input]) !== hashKey([input])) return false;
+  if (d.state === "editing")
+    return (
+      !d.pending && !d.result && (d.revision === req.revision || d.revision === req.revision + 2)
+    );
+  const stored = d.state === "pending" ? d.pending : d.committed_request;
+  const expected = d.state === "pending" ? 1 : 2;
+  return (
+    !!stored &&
+    d.revision === req.revision + expected &&
+    (d.state === "pending" || (d.state === "committed" && !!d.result)) &&
+    commitIdentity(stored) === commitIdentity(req)
+  );
+}
+
+function hasReceiptInput(
+  entries: EntryRow[],
+  values: ReceivingFormValues,
+  initialValues: ReceivingFormValues,
+) {
+  const hasEntries = entries.some(
+    (r) =>
+      !r.new_product.editing ||
+      r.product_name ||
+      r.new_product.jan_code ||
+      r.new_product.no_jan ||
+      r.new_product.selling_price ||
+      r.new_product.normal_cost ||
+      r.quantity ||
+      r.cost_price ||
+      r.new_product.maker_code ||
+      r.new_product.department_id !== null ||
+      r.new_product.supplier_id !== null ||
+      r.stock_unit !== "pcs" ||
+      r.new_product.tax_rate !== "10" ||
+      !r.new_product.pos_stock_sync ||
+      r.new_product.plu_target,
+  );
+  return (
+    values.rows.length > 0 ||
+    hasEntries ||
+    values.supplierId !== initialValues.supplierId ||
+    values.receivingDate !== initialValues.receivingDate ||
+    values.slipDate !== null ||
+    values.wholesalerId !== null ||
+    values.note !== initialValues.note
+  );
+}
+
+// 同じ伝票の読取りは順に処理する。世代が変わったら古い列は終わらせ、次の入力を待たせない。
+function useScanQueue() {
+  const pending = useRef<{ text: string } | null>(null);
+  const queue = useRef({ tail: Promise.resolve(), count: 0 });
+  function cancel() {
+    const text = pending.current?.text;
+    pending.current = null;
+    queue.current = { tail: Promise.resolve(), count: 0 };
+    return text;
+  }
+  function enqueue(
+    text: string,
+    run: (current: () => boolean, stale: () => boolean) => Promise<void>,
+  ) {
+    const generation = queue.current;
+    const scan = { text };
+    pending.current = scan;
+    const stale = () => generation !== queue.current;
+    // 後続入力があっても加算は行う。候補や検索欄を更新するのは最後の読取りだけ。
+    const current = () => pending.current === scan;
+    generation.count++;
+    generation.tail = generation.tail
+      .then(async () => {
+        if (!stale()) await run(current, stale);
+      })
+      .finally(() => {
+        generation.count--;
+      });
+    return generation.tail;
+  }
+  return { pending, cancel, enqueue, busy: () => queue.current.count > 0 };
+}
+
+function notifySkipped(keyword: string, reason: string) {
+  toast.error(`「${keyword}」は追加されていません。${reason}。もう一度読み取ってください。`);
+}
+
 function useReceivingEditor() {
   const queryClient = useQueryClient();
   const returnTo = useRouterState({ select: (state) => state.location.href });
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isFormLockedRef = useRef(false);
-  // ponytail: 直接検索の lock と世代は画面ごとに持つ（UI-02-D19・catalog ⑮ D9）。同じ gate を持つ画面が
-  // 6 つ（振替を入れて）を超えるか、gate の条件が増えたら共有 hook を検討する。
-  const searchGenerationRef = useRef(0);
+  const scans = useScanQueue();
+  const submitting = useRef(false);
+  const [fromHistory, setFromHistory] = useState(false);
   const [initialValues, setInitialValues] = useState<ReceivingFormValues>(createEmptyForm);
   const [values, setValues] = useState<ReceivingFormValues>(initialValues);
   const [errors, setErrors] = useState<ReceivingFormErrors>({});
@@ -264,7 +363,9 @@ function useReceivingEditor() {
   const [reviewRowIds, setReviewRowIds] = useState<string[] | null>([]);
   const needsNumberReview = reviewRowIds === null || reviewRowIds.length > 0;
   const [pending, setPending] = useState<DraftCommit | null>(null);
-  const [unknown, setUnknown] = useState(false);
+  const [attempt, setAttempt] = useState<DraftCommit | null>(null);
+  const unknown = attempt !== null;
+  const [conflict, setConflict] = useState(false);
   const [assignments, setAssignments] = useState<ProductBatchResult | null>(null);
   const [draftMatches, setDraftMatches] = useState<EntryRow[]>([]);
   const [last, setLast] = useState<{
@@ -272,13 +373,10 @@ function useReceivingEditor() {
     before: ReceivingFormValues["rows"][number] | undefined;
     after: string;
   } | null>(null);
-  const [changing, setChanging] = useState(false);
-  const [discard, setDiscard] = useState(false);
+  const [updatingDraft, setUpdatingDraft] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [undo, setUndo] = useState<DraftVersion | null>(null);
   const [resumed, setResumed] = useState(false);
-  const scansInFlight = useRef(0);
-  const scanQueue = useRef(Promise.resolve());
-  const pendingScan = useRef<{ text: string } | null>(null);
   const [result, setResult] = useState<ReceivingCreateResult | null>(null);
   const [supplierPickerOpen, setSupplierPickerOpen] = useState(false);
   const [isCostDiffDialogOpen, setIsCostDiffDialogOpen] = useState(false);
@@ -314,42 +412,16 @@ function useReceivingEditor() {
     [supplierQuery.data],
   );
 
-  const hasEntries = entries.some(
-    (r) =>
-      !r.new_product.editing ||
-      r.product_name ||
-      r.new_product.jan_code ||
-      r.new_product.no_jan ||
-      r.new_product.selling_price ||
-      r.new_product.normal_cost ||
-      r.quantity ||
-      r.cost_price ||
-      r.new_product.maker_code ||
-      r.new_product.department_id !== null ||
-      r.new_product.supplier_id !== null ||
-      r.stock_unit !== "pcs" ||
-      r.new_product.tax_rate !== "10" ||
-      r.syncTouched === true ||
-      r.pluTouched === true,
-  );
-  const changed =
-    values.rows.length > 0 ||
-    hasEntries ||
-    values.supplierId !== initialValues.supplierId ||
-    values.receivingDate !== initialValues.receivingDate ||
-    values.slipDate !== null ||
-    values.wholesalerId !== null ||
-    values.note !== initialValues.note;
+  const changed = hasReceiptInput(entries, values, initialValues);
   const [committing, setCommitting] = useState(false);
-  const draft = useReceiptDraft(draftInput(values, entries), changed);
+  const input = draftInput(values, entries);
+  const draft = useReceiptDraft(input, changed);
+  const hasConflict = conflict || draft.failure?.conflict === true;
   const unsaved = draft.dirty || draft.empty;
   const { departments } = useProductFormOptions();
   function cancelPendingSearch(keepLast = false) {
-    scansInFlight.current = 0;
-    searchGenerationRef.current += 1;
-    scanQueue.current = Promise.resolve();
-    if (pendingScan.current) setSearchText(pendingScan.current.text);
-    pendingScan.current = null;
+    const pendingText = scans.cancel();
+    if (pendingText) setSearchText(pendingText);
     productSuggest.invalidateAndClose();
     if (!keepLast) setLast(null);
   }
@@ -369,15 +441,17 @@ function useReceivingEditor() {
     setReview(null);
     setReviewRowIds(d.state === "editing" ? d.review_row_ids : []);
     setPending(d.pending);
-    setUnknown(false);
+    setAttempt(null);
+    setConflict(false);
     setResult(d.result?.receipt ?? null);
     setAssignments(d.result?.products ?? null);
     if (!retainKey) setIdempotencyKey(createReceivingIdempotencyKey());
     setErrors({});
     setSaveError(null);
-    setDiscard(false);
+    setConfirmDelete(false);
   }
-  function openDraft(d: ReceivingDraft, retainKey = false) {
+  function openDraft(d: ReceivingDraft, retainKey = false, history = false) {
+    setFromHistory(history && !!d.result);
     setResumed(d.state === "editing");
     setUndo(null);
     applyDraft(d, retainKey);
@@ -389,19 +463,23 @@ function useReceivingEditor() {
       cmd: "get_receiving_draft",
     });
     if (d.draft_id !== id) throw new Error("別の下書きです。一覧で確認してください");
-    if (d.state === "deleted")
-      throw new Error("削除済みの下書きです。入庫の一覧で確認してください");
+
     return d;
   }
-  async function reconcile(id: string, revision = draft.revision) {
-    const d = await readDraft(id);
+  async function reconcile(req: DraftCommit | null) {
+    const d = await readDraft(draft.id);
+    const revision = req?.revision ?? draft.revision;
     if (d.revision < revision || d.revision < draft.revision)
       throw new Error("下書きの版が古いため、最新の内容を確認してください。");
+    if (d.state === "deleted" || (req && !matchesAttempt(d, req, input))) {
+      setConflict(true);
+      throw new Error("送信した入庫と保存先の状態が一致しません。");
+    }
     return d;
   }
   async function reloadDraft(revert = false) {
     const reviewOnly = !revert && reviewRowIds === null && !draft.empty;
-    setChanging(true);
+    setUpdatingDraft(true);
     isFormLockedRef.current = true;
     invalidateSearch();
     try {
@@ -411,9 +489,11 @@ function useReceivingEditor() {
           throw new Error("下書きの版が違います。一覧で最新の内容を確認してください。");
         setReviewRowIds(d.review_row_ids);
       } else {
-        const d = await reconcile(draft.id);
-        if (revert && (d.revision !== draft.revision || d.state !== "editing"))
-          throw new Error("下書きが更新されました。入力を確認してから一覧で開き直してください。");
+        const d = await reconcile(attempt);
+        if (revert && (d.revision !== draft.revision || d.state !== "editing")) {
+          setConflict(true);
+          return;
+        }
         openDraft(d, !revert && d.revision === draft.revision);
         if (revert) setSearchText("");
       }
@@ -421,7 +501,7 @@ function useReceivingEditor() {
       if (reviewOnly) toast.error(describeError(e));
       else setSaveError(describeError(e));
     } finally {
-      setChanging(false);
+      setUpdatingDraft(false);
     }
   }
   async function refreshReceipt(products: ProductBatchResult) {
@@ -451,7 +531,7 @@ function useReceivingEditor() {
         });
       } catch (error) {
         try {
-          const current = await reconcile(req.draft_id, req.revision);
+          const current = await reconcile(req);
           applyDraft(current, current.revision === req.revision);
           if (current.result)
             return {
@@ -465,7 +545,7 @@ function useReceivingEditor() {
             };
           if (current.pending) return null;
         } catch {
-          setUnknown(true);
+          setAttempt(req);
           throw new Error("入庫の確定結果を照合してください");
         }
         throw error;
@@ -479,7 +559,8 @@ function useReceivingEditor() {
       setAssignments(products);
       setReview(null);
       setPending(null);
-      setUnknown(false);
+      setAttempt(null);
+      setConflict(false);
       setIsCostDiffDialogOpen(
         data.created && !data.idempotent_replay && data.cost_diffs.length > 0,
       );
@@ -488,17 +569,22 @@ function useReceivingEditor() {
       await refreshReceipt(products);
     },
     onError: (error) => {
-      if (error instanceof Error && error.message === "validation") return;
+      if (error instanceof Error && error.message === "validation") {
+        setReview(null);
+        return;
+      }
       scrollPageToTop();
       setSaveError(describeBatchError(error));
       setReview(null);
     },
     onSettled: () => {
+      submitting.current = false;
       setCommitting(false);
     },
   });
-  const isSaving = committing || createMutation.isPending || checking || changing;
-  const isFormLocked = isSaving || draft.writing || !!result || !!pending || unknown || !!review;
+  const isSaving = committing || createMutation.isPending || checking || updatingDraft;
+  const isFormLocked =
+    hasConflict || isSaving || draft.writing || !!result || !!pending || unknown || !!review;
   // 操作開始時は即座に検索を止め、以降は描画した操作可否に揃える（UI-02-D19）。
   useLayoutEffect(() => {
     isFormLockedRef.current = isFormLocked;
@@ -521,7 +607,7 @@ function useReceivingEditor() {
     !needsNumberReview &&
     !entries.some((r) => r.new_product.editing);
   async function saveDraft() {
-    if (scansInFlight.current > 0) {
+    if (scans.busy()) {
       const message = "商品の読み取りが終わってから、もう一度保存してください。";
       setSearchMessage(message);
       toast.error(message);
@@ -533,25 +619,27 @@ function useReceivingEditor() {
     isFormLockedRef.current = true;
     cancelPendingSearch(true);
     setSaveError(null);
-    setDiscard(false);
+    setConfirmDelete(false);
     await draft.flush();
   }
   const unsavedChanges = useUnsavedChangesWarning(
-    !result && (committing || checking || draft.writing || unsaved || changing),
+    !result && (committing || checking || draft.writing || unsaved || updatingDraft || hasConflict),
     committing
       ? "receipt-committing"
-      : draft.writing || checking || changing
+      : draft.writing || checking || updatingDraft
         ? "draft-saving"
         : draft.failure?.unknown
           ? "draft-unknown"
-          : draft.revision > 0
+          : draft.revision > 0 && !hasConflict
             ? "draft-dirty"
             : "dirty",
-    { save: draft.empty ? null : saveDraft },
+    { save: draft.empty || hasConflict ? null : saveDraft },
   );
   async function submit() {
-    if (needsNumberReview) return;
+    if (needsNumberReview || submitting.current || isSaving || hasConflict) return;
     if (isFormLockedRef.current && !review && !pending) return;
+    // 確認・再試行ボタンはフォームのロック中でも使う。次の描画より先に重複を止める。
+    submitting.current = true;
     isFormLockedRef.current = true;
     cancelPendingSearch();
     setSaveError(null);
@@ -561,10 +649,12 @@ function useReceivingEditor() {
         buildProducts(entries, departments, supplierQuery, true);
         const groups = review ? [] : await checkGroups(entries);
         if (groups.length) {
+          submitting.current = false;
           setReview(groups);
           return;
         }
       } catch (e) {
+        submitting.current = false;
         setSaveError(describeError(e));
         setReview(null);
         return;
@@ -577,7 +667,7 @@ function useReceivingEditor() {
   }
   async function deleteDraft() {
     if (unsaved || !draft.revision || draft.failure?.unknown || isFormLockedRef.current) return;
-    setChanging(true);
+    setUpdatingDraft(true);
     invalidateSearch();
     isFormLockedRef.current = true;
     try {
@@ -586,7 +676,7 @@ function useReceivingEditor() {
     } catch (e) {
       setSaveError(describeError(e));
     } finally {
-      setChanging(false);
+      setUpdatingDraft(false);
     }
   }
 
@@ -629,7 +719,7 @@ function useReceivingEditor() {
     if (isFormLockedRef.current) return;
     const rows = addProductToRows(values.rows, product, autoNumber);
     if (current) {
-      pendingScan.current = null;
+      scans.pending.current = null;
       window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
     if (rows === values.rows) {
@@ -708,7 +798,17 @@ function useReceivingEditor() {
       addProduct(active[0], current, keyword);
       return true;
     }
-    if (!current) return true;
+    if (!current) {
+      notifySkipped(
+        keyword,
+        active.length || pendingRows.length
+          ? "候補を選ぶ必要があります"
+          : matches.length
+            ? "廃番です"
+            : "商品が見つかりません",
+      );
+      return true;
+    }
     if (active.length || pendingRows.length) {
       setCandidates(active);
       setDraftMatches(pendingRows);
@@ -729,7 +829,7 @@ function useReceivingEditor() {
     latestScan.current = { applyNumberMatches, addProduct };
   });
   function changeSearchText(text: string) {
-    pendingScan.current = null;
+    scans.pending.current = null;
     setSearchText(text);
     setSearchMessage(null);
     setCandidates([]);
@@ -742,33 +842,20 @@ function useReceivingEditor() {
     const text = keywordOverride ?? searchText;
     const keyword = normalizeJanCodeCandidate(text);
     if ((!keyword && !selected) || isFormLockedRef.current) return;
-    // UI-02-D21: 読取りは順に加算し、欄と候補は次の入力が始まるまでだけ更新する。
-    const scan = { text };
     changeSearchText("");
-    pendingScan.current = scan;
     setLast(null);
-    const generation = searchGenerationRef.current;
-    const current = () => pendingScan.current === scan;
-    scansInFlight.current++;
-    scanQueue.current = scanQueue.current
-      .then(async () => {
-        if (generation === searchGenerationRef.current && !isFormLockedRef.current) {
-          if (selected) latestScan.current.addProduct(selected, current());
-          else await search(keyword, current);
-          if (current()) {
-            pendingScan.current = null;
-            setSearchText(text);
-          }
-        }
-      })
-      .finally(() => {
-        if (generation === searchGenerationRef.current) scansInFlight.current--;
-      });
-    return scanQueue.current;
+    return scans.enqueue(text, async (current, expired) => {
+      const stale = () => expired() || isFormLockedRef.current;
+      if (stale()) return;
+      if (selected) latestScan.current.addProduct(selected, current());
+      else await search(keyword, current, stale);
+      if (current()) {
+        scans.pending.current = null;
+        setSearchText(text);
+      }
+    });
   }
-  async function search(keyword: string, current: () => boolean) {
-    const generation = searchGenerationRef.current;
-    const stale = () => generation !== searchGenerationRef.current || isFormLockedRef.current;
+  async function search(keyword: string, current: () => boolean, stale: () => boolean) {
     try {
       const number = /^[0-9]+$/.test(keyword);
       if (number) {
@@ -786,16 +873,25 @@ function useReceivingEditor() {
       if (stale()) return;
       if (!number && products.items.length === 1) {
         const item = products.items[0];
-        // 英字を含む商品コードの部分一致も、番号の候補として選ばせる。
+        const term = keyword.toLowerCase();
+        const partialCode = [item.product_code, item.maker_code].some((code) =>
+          code?.toLowerCase().includes(term),
+        );
         if (
           item.product_code === keyword ||
-          !item.product_code.toLowerCase().includes(keyword.toLowerCase())
+          (!partialCode && item.name.toLowerCase().includes(term))
         ) {
           latestScan.current.addProduct(item, current());
           return;
         }
       }
-      if (!current()) return;
+      if (!current()) {
+        notifySkipped(
+          keyword,
+          products.items.length ? "候補を選ぶ必要があります" : "商品が見つかりません",
+        );
+        return;
+      }
       if (!products.items.length) {
         setSearchMessage("該当する商品がありません");
         return;
@@ -803,11 +899,14 @@ function useReceivingEditor() {
       setCandidates(products.items);
       setSearchMessage("候補から入庫する商品を選んでください");
     } catch (error) {
-      if (!stale() && current()) setSearchMessage(describeError(error));
+      if (stale()) return;
+      if (current()) setSearchMessage(describeError(error));
+      else notifySkipped(keyword, "検索に失敗しました");
     }
   }
   function resetForm(deleted: DraftVersion | null = null) {
     setUndo(deleted);
+    setFromHistory(false);
     invalidateSearch();
     const emptyValues = createEmptyForm();
     setInitialValues(emptyValues);
@@ -821,8 +920,9 @@ function useReceivingEditor() {
     setReview(null);
     setReviewRowIds([]);
     setPending(null);
-    setUnknown(false);
-    setDiscard(false);
+    setAttempt(null);
+    setConflict(false);
+    setConfirmDelete(false);
     setResumed(false);
     setResult(null);
     setIdempotencyKey(createReceivingIdempotencyKey());
@@ -832,6 +932,7 @@ function useReceivingEditor() {
 
   return {
     returnTo,
+    fromHistory,
     searchInputRef,
     values,
     errors,
@@ -849,12 +950,13 @@ function useReceivingEditor() {
     setReview,
     pending,
     unknown,
+    hasConflict,
     assignments,
     draftMatches,
     setDraftMatches,
     last,
-    discard,
-    setDiscard,
+    confirmDelete,
+    setConfirmDelete,
     undo,
     setUndo,
     resumed,
@@ -901,9 +1003,9 @@ type ReceivingEditor = ReturnType<typeof useReceivingEditor>;
 function DraftRemoval({
   draft,
   wholesalersQuery,
-  setDiscard,
+  setConfirmDelete,
   deleteDraft,
-}: Pick<ReceivingEditor, "draft" | "wholesalersQuery" | "setDiscard" | "deleteDraft">) {
+}: Pick<ReceivingEditor, "draft" | "wholesalersQuery" | "setConfirmDelete" | "deleteDraft">) {
   const target = useQuery({
     queryKey: queryKeys.receivings.draft(draft.id, draft.revision),
     enabled: !!draft.saved && !draft.writing,
@@ -933,7 +1035,7 @@ function DraftRemoval({
         variant="outline"
         disabled={draft.writing}
         onClick={() => {
-          setDiscard(false);
+          setConfirmDelete(false);
         }}
       >
         やめる
@@ -951,11 +1053,96 @@ function DraftRemoval({
   );
 }
 
+function DraftConflict({ draft, resetForm, wholesalersQuery }: ReceivingEditor) {
+  const [open, setOpen] = useState(false);
+  const latest = useQuery({
+    queryKey: queryKeys.receivings.draft(draft.id, draft.revision),
+    queryFn: async () => {
+      const d = await unwrapResult(commands.getReceivingDraft(draft.id), {
+        source: "commands",
+        cmd: "get_receiving_draft",
+      });
+      if (d.draft_id !== draft.id || d.revision < draft.revision)
+        throw new Error("下書きの版を確認できません。");
+      return d;
+    },
+    enabled: open,
+    retry: false,
+    gcTime: 0,
+  });
+  const current = latest.data;
+  return (
+    <div role="alert" className="space-y-2">
+      <p>保存先が更新されています。この入力では上書きも確定もできません。</p>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        保存先を確認
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>保存先を確認</DialogTitle>
+            <DialogDescription>
+              一覧に戻ると、この画面の入力は破棄されて元に戻せません。保存先の内容は変更しません。
+            </DialogDescription>
+          </DialogHeader>
+          {latest.isFetching ? (
+            "読込中…"
+          ) : latest.isError ? (
+            <div>
+              {describeError(latest.error)}
+              <Button onClick={() => void latest.refetch()}>再読込</Button>
+            </div>
+          ) : (
+            current && (
+              <>
+                <strong>
+                  {current.state === "committed"
+                    ? "入庫済み"
+                    : current.state === "pending"
+                      ? "確定待ち"
+                      : current.state === "deleted"
+                        ? "削除済み"
+                        : "入力中"}
+                </strong>
+                <DraftDetails row={current} wholesalers={wholesalersQuery.data ?? []} />
+              </>
+            )
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              入力に戻る
+            </Button>
+            <Button
+              disabled={!latest.isSuccess || latest.isFetching}
+              variant="destructive"
+              onClick={() => {
+                resetForm();
+              }}
+            >
+              入力を破棄して一覧へ
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 function ReceiptDraftActions({
   pending,
   unknown,
-  discard,
-  setDiscard,
+  confirmDelete,
+  setConfirmDelete,
   resumed,
   wholesalersQuery,
   result,
@@ -974,7 +1161,7 @@ function ReceiptDraftActions({
   resetForm,
 }: ReceivingEditor) {
   const [leaving, setLeaving] = useState(false);
-  const confirming = discard && !unsaved;
+  const confirming = confirmDelete && !unsaved;
   async function saveAndLeave() {
     try {
       await saveDraft();
@@ -1075,14 +1262,14 @@ function ReceiptDraftActions({
                   <DraftRemoval
                     draft={draft}
                     wholesalersQuery={wholesalersQuery}
-                    setDiscard={setDiscard}
+                    setConfirmDelete={setConfirmDelete}
                     deleteDraft={deleteDraft}
                   />
                 ) : (
                   <Button
                     variant="outline"
                     onClick={() => {
-                      setDiscard(true);
+                      setConfirmDelete(true);
                     }}
                   >
                     下書きを削除
@@ -1540,14 +1727,16 @@ export function ReceivingPage() {
 
       {!changed && !draft.saved && !draft.writing && !draft.failure?.unknown && !isFormLocked && (
         <DraftList
-          onOpen={openDraft}
+          onOpen={(d) => {
+            openDraft(d, false, true);
+          }}
           onStart={invalidateSearch}
           undo={editor.undo}
           setUndo={editor.setUndo}
           wholesalers={wholesalersQuery.data ?? []}
         />
       )}
-      <ReceiptDraftActions {...editor} />
+      {editor.hasConflict ? <DraftConflict {...editor} /> : <ReceiptDraftActions {...editor} />}
       {supplierQuery.isError ? (
         <Alert>
           <AlertTitle>取引先候補を取得できませんでした</AlertTitle>
@@ -1572,7 +1761,10 @@ export function ReceivingPage() {
       {result !== null ? (
         <section className="space-y-3 rounded-md border bg-muted/30 p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold">入庫を保存しました</h2>
+            <h2 className="text-xl font-semibold">
+              {editor.fromHistory ? "確定時点の入庫内容" : "入庫を保存しました"}
+            </h2>
+            {editor.fromHistory && <p>取消の有無は「詳細を見る」で確認してください。</p>}
             {result.idempotent_replay ? <Badge variant="outline">再送結果</Badge> : null}
           </div>
           <div className="grid gap-3 text-sm sm:grid-cols-3">

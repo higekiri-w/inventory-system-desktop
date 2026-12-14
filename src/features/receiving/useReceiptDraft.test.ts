@@ -7,6 +7,16 @@ vi.mock("@/lib/bindings", () => ({
   commands: { saveReceivingDraft: vi.fn(), getReceivingDraft: vi.fn() },
 }));
 const save = vi.mocked(commands.saveReceivingDraft);
+const conflict = {
+  status: "error",
+  error: {
+    kind: "idempotency_conflict",
+    message: "入庫の状態が変わりました。保存結果を確認してください",
+    field: null,
+    error_id: null,
+    stocktake_recovery: null,
+  },
+} as const;
 const input = (quantity: string): DraftInput => ({
   receiving_date: "2026-12-12",
   slip_date: null,
@@ -225,7 +235,7 @@ it("REQ-201 / TD-1460: 入力エラーを直したら、失敗した入力を再
     saved: "",
     dirty: true,
     writing: false,
-    failure: { unknown: false },
+    failure: { unknown: false, conflict: false },
   });
   hook.rerender("item-R");
   await act(async () => {
@@ -258,4 +268,93 @@ it("REQ-201 / TD-1460: 切替前の保存操作が遅れても別の伝票に書
     writing: false,
     failure: null,
   });
+});
+
+it("REQ-201 / TD-1460: 版競合で保存待ちと再送を止め、保存版を開くまで競合を残す", async () => {
+  save
+    .mockResolvedValueOnce({ status: "ok", data: 1 })
+    .mockResolvedValueOnce(conflict)
+    .mockResolvedValue({ status: "ok", data: 3 });
+  const hook = renderHook(
+    (qty: string) => useReceiptDraft(draftInput(toForm(input(qty)), []), true),
+    { initialProps: "9" },
+  );
+  await act(async () => {
+    await hook.result.current.flush();
+  });
+  hook.rerender("8");
+  const previous = hook.result.current;
+  await act(async () => {
+    const attempts = await Promise.allSettled([previous.flush(), previous.flush()]);
+    expect(attempts.map((attempt) => attempt.status)).toEqual(["rejected", "rejected"]);
+  });
+  expect(save).toHaveBeenCalledTimes(2);
+  hook.rerender("9");
+  expect(hook.result.current).toMatchObject({
+    revision: 1,
+    saved: previous.saved,
+    dirty: true,
+    writing: false,
+    failure: { conflict: true, unknown: false, message: conflict.error.message },
+  });
+  hook.rerender("7");
+  await act(async () => {
+    await expect(hook.result.current.flush()).rejects.toThrow(conflict.error.message);
+  });
+  expect(save).toHaveBeenCalledTimes(2);
+  act(() => {
+    hook.result.current.reset({
+      draft_id: previous.id,
+      revision: 2,
+      state: "editing",
+      updated_at: "2026-12-15T14:00:00",
+      input: input("7"),
+      pending: null,
+      result: null,
+      review_row_ids: [],
+    });
+  });
+  expect(hook.result.current).toMatchObject({ revision: 2, dirty: false, failure: null });
+  await act(async () => {
+    await expect(previous.flush()).rejects.toThrow("下書きの版が変わりました");
+  });
+  expect(save).toHaveBeenCalledTimes(2);
+  hook.rerender("6");
+  await act(async () => {
+    await hook.result.current.flush();
+  });
+  expect(save.mock.calls[2][0]).toMatchObject({
+    draft_id: previous.id,
+    revision: 2,
+    input: input("6"),
+  });
+});
+
+it("REQ-201 / TD-1460: 通信断の後に元版の競合が判明したら、新しい入力を送らない", async () => {
+  save.mockRejectedValueOnce(new Error("応答なし")).mockResolvedValueOnce(conflict);
+  const hook = renderHook(
+    (qty: string) => useReceiptDraft(qty ? input(qty) : { ...input(""), rows: [] }, !!qty),
+    { initialProps: "9" },
+  );
+  await act(async () => {
+    await expect(hook.result.current.flush()).rejects.toThrow("応答なし");
+  });
+  expect(hook.result.current.failure).toMatchObject({ conflict: false, unknown: true });
+  hook.rerender("8");
+  await act(async () => {
+    await expect(hook.result.current.flush()).rejects.toThrow(conflict.error.message);
+  });
+  expect(save.mock.calls[1][0]).toEqual(save.mock.calls[0][0]);
+  expect(hook.result.current).toMatchObject({
+    revision: 0,
+    saved: "",
+    dirty: true,
+    failure: { conflict: true, unknown: false },
+  });
+  hook.rerender("");
+  expect(hook.result.current).toMatchObject({ empty: true, failure: { conflict: true } });
+  await act(async () => {
+    await expect(hook.result.current.flush()).rejects.toThrow(conflict.error.message);
+  });
+  expect(save).toHaveBeenCalledTimes(2);
 });

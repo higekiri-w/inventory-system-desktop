@@ -146,6 +146,7 @@ export function DraftList({
           </Button>
         ))}
       </div>
+      {view === "committed" && <p>確定時点の履歴です。取り消した入庫も含みます。</p>}
       {(list.isError || error) && (
         <p role="alert">
           一覧を確認できませんでした。{error || describeError(list.error)}{" "}

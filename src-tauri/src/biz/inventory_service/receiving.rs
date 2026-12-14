@@ -347,8 +347,9 @@ pub(super) fn detect_cost_diffs(
                 detection_failed = true;
                 break;
             }
-            Err(_) => {
+            Err(error) => {
                 tracing::warn!(
+                    kind = error.category(),
                     line = index + 1,
                     record_id,
                     "入庫保存後の原価差分検出に失敗しました"
@@ -782,6 +783,10 @@ mod tests {
         let (diffs, log) = crate::test_tracing::capture(|| detect_cost_diffs(&conn, &req, 73));
         assert!(diffs.is_empty());
         assert!(log.contains("record_id=73") && !log.contains("PRIVATE-MISSING"));
+        let empty_db = rusqlite::Connection::open_in_memory().unwrap();
+        let (diffs, log) = crate::test_tracing::capture(|| detect_cost_diffs(&empty_db, &req, 74));
+        assert!(diffs.is_empty());
+        assert!(log.contains("QueryFailed") && !log.contains("PRIVATE-MISSING"));
     }
 
     #[test]

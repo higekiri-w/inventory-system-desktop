@@ -2341,6 +2341,21 @@ mod draft_migration_tests {
     }
 
     #[test]
+    fn test_receiving_draft_req903_index_failure_rolls_back_table_and_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_up_to(&conn, 21).unwrap();
+        conn.execute_batch("CREATE INDEX receiving_drafts_by_state ON products(name)")
+            .unwrap();
+        assert!(matches!(migrate(&conn), Err(DbError::MigrationFailed(_))));
+        assert_eq!(get_current_version(&conn).unwrap(), 21);
+        assert!(dump(
+            &conn,
+            "SELECT 1 FROM sqlite_schema WHERE name='receiving_drafts'"
+        )
+        .is_empty());
+    }
+
+    #[test]
     fn test_receiving_draft_req903_upgrade_and_reopen() {
         let conn = Connection::open_in_memory().unwrap();
         migrate_up_to(&conn, 21).unwrap();

@@ -130,6 +130,22 @@ pub enum DbError {
     SchemaNewerThanApp { db_version: i64, app_max: i64 },
 }
 
+impl DbError {
+    /// 入力やパスを含む詳細を診断ログに残さず、失敗の種類だけを伝える。
+    pub(crate) fn category(&self) -> &'static str {
+        match self {
+            Self::ConnectionFailed(_) => "ConnectionFailed",
+            Self::PragmaFailed(_) => "PragmaFailed",
+            Self::MigrationFailed(_) => "MigrationFailed",
+            Self::QueryFailed(_) => "QueryFailed",
+            Self::DuplicateKey(_) => "DuplicateKey",
+            Self::ForeignKeyViolation(_) => "ForeignKeyViolation",
+            Self::NotFound => "NotFound",
+            Self::SchemaNewerThanApp { .. } => "SchemaNewerThanApp",
+        }
+    }
+}
+
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

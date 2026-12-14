@@ -1999,6 +1999,7 @@ export type ReceivingDraft = {
 	updated_at: string,
 	input: DraftInput,
 	pending: DraftCommit | null,
+	committed_request?: DraftCommit | null,
 	result: CommittedReceipt | null,
 	// None は候補の読取り失敗。照合した結果の空配列と区別する。
 	review_row_ids: string[] | null,
