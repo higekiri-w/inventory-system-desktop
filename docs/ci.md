@@ -60,6 +60,8 @@ changedはorigin/main（なければmain）とのmerge-baseからPR全差分を�
 
 local fullとhosted workflow jobは同じ`run-workflow-tests.sh`を呼び、検証一覧を複製しない。hosted docs jobは全経路でfetch-depth: 0、実PR head/baseを用いてPK5・先走りの検査を実行し、doc check にも `WORKFLOW_BASE_SHA`（PR の base）を渡す（active な packet と新しい path:行 の起点、D-145 (5)(10)）。workflow job も fetch-depth: 0（suite の実 repo の self-pass が起点を要る）。浅い履歴や解決不能baseは成功にしない。Node pinとRuby/ripgrep/Pythonを用意する。
 
+`bash scripts/doc-consistency-check.sh` の通常の設計書チェックで、UI-FORM-D1 の採用表・部品例・決定・技術スタックと、UI-01b の4コマンドの生成状況を検査する。文書だけの変更でも Python 標準ライブラリで確認し、依存関係・実装・生成した型とコマンドの実在は frontend の Vitest で確かめる。
+
 local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD更新・CLEANからDIRTYへの変更を失敗にする。DIRTYは診断用。localでの失敗を無視しない。
 
 ## Classifier Contract
