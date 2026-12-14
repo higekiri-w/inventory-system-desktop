@@ -1,19 +1,21 @@
 // src/lib/unit-quantity.ts
 //
 // 単位・数量の共通規則の TS 側（SPEC-UNIT-D3・D9、「入力の上限と安全な整数の範囲」）。
-// 上限の 4 つの値はここだけに置く（Rust は src-tauri/src/constants.rs）。
+// 上限は Rust の constants.rs から生成したリテラル型と照合する。
 // 設計: docs/function-design/10-common-rules.md 「単位・数量・金額の共通規則」
 
 import type { ProductStockUnit } from "@/lib/bindings";
 
+type Limits = typeof import("@/lib/bindings");
+
 /** 1 明細の数量の上限（在庫の数量の単位。長さは cm = 99999.99 m） */
-export const MAX_ITEM_QUANTITY = 9_999_999;
+export const MAX_ITEM_QUANTITY: Limits["MAX_LINE_QUANTITY"] = 9_999_999;
 /** 在庫の絶対値の上限（長さは cm = 9999999.99 m） */
-export const MAX_STOCK_QUANTITY = 999_999_999;
+export const MAX_STOCK_QUANTITY: Limits["MAX_STOCK_QUANTITY"] = 999_999_999;
 /** 売価（円）の上限 */
-export const MAX_SELLING_PRICE = 999_999;
+export const MAX_SELLING_PRICE: Limits["MAX_SELLING_PRICE"] = 999_999;
 /** 原価（1/100 円）の上限（`999999.99` 円。SPEC-UNIT-D5） */
-export const MAX_COST_PRICE_CENTI = 99_999_999;
+export const MAX_COST_PRICE_CENTI: Limits["MAX_COST_PRICE_CENTI"] = 99_999_999;
 
 /** 価格の基準数量（個数は 1、長さは 100 = 1 m あたり。SPEC-UNIT-D4） */
 export function priceBasisQuantity(unit: ProductStockUnit): 1 | 100 {
