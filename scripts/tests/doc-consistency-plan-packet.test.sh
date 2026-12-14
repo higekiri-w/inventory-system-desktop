@@ -1435,9 +1435,15 @@ generate_handler![cmd::fixture::fixture_command]
 collect_commands![cmd::fixture::fixture_command]
 RS
 printf '__TAURI_INVOKE("fixture_command")\n' > "$hygiene_repo/src/lib/bindings.ts"
+# R3: -n・-e も通常の相対パス。URL・アンカーだけのリンク・コードブロックは数えない。
+touch "$hygiene_repo/docs/-n" "$hygiene_repo/docs/-e"
+printf '%s\n' '[n](-n) [e](-e) [db](DB_DESIGN.md#table:1) [here](#local)' \
+    '```' '[ignored](missing.md)' '```' > "$hygiene_repo/docs/links.md"
+printf '[url](http://example.org) [long](https://example.org:8080/%020000d)\n' 1 >> "$hygiene_repo/docs/links.md"
 for hygiene_case in route missing_column; do
     if [ "$hygiene_case" = route ]; then
         printf 'src/routes/settings/%s.%s\n' suppliers tsx
+        printf 'suppliers.id unknown_table.id\n'
     else
         printf '%s.%s\n' suppliers hygiene_missing_column
     fi > "$hygiene_repo/docs/function-design/01-reference.md"
@@ -1448,13 +1454,15 @@ for hygiene_case in route missing_column; do
     assert_not_contains "$out" '[ERROR]'
     assert_contains "$out" 'ERROR なし'
     assert_contains "$out" 'DB_DESIGN.md: 1テーブル, 1カラムを検出'
+    assert_contains "$out" 'Markdownリンク: 3件すべて実在確認OK'
     if [ "$hygiene_case" = route ]; then
+        assert_contains "$out" 'DBスキーマ参照チェック完了'
         if grep -Fq 'カラムがDB_DESIGN.mdに未定義' "$out"; then
             grep -E 'カラムがDB_DESIGN|結果:' "$out" >&2
             fail 'S1b route path was misread as an undefined column (exit 0, ERRORなし)'
         fi
     else
-        assert_contains "$out" 'suppliers.hygiene_missing_column — カラムがDB_DESIGN.mdに未定義'
+        assert_contains "$out" '[WARN]  01-reference.md:1: suppliers.hygiene_missing_column — カラムがDB_DESIGN.mdに未定義'
     fi
     echo "PASS: S1b $hygiene_case (exit 0, ERRORなし)"
 done
@@ -1568,18 +1576,24 @@ echo "PASS: PH7 / PH10"
 # AR2: 引数なしの対象は active な packet だけ。起点の tree にある壊れた packet は見ない。起点が無ければ ERROR。
 setup_repo_dirs; reset_packet_defaults
 printf '# merged, broken\n\nno Risk line\n' > "$repo/docs/plans/2026-01-01-merged.md"
-printf '# Merged\n\n[gone](missing-file.md)\n' > "$repo/docs/plans/test-matrices-merged.md"
+printf '# Merged\n\n[gone](missing-file.md) [n](-n)\n' > "$repo/docs/plans/test-matrices-merged.md"
 lane_commit
 PKT_BASE="$(git -C "$repo" rev-parse HEAD)"
 write_packet "$repo/docs/plans/2026-03-13-active.md"
 if ! run_check ""; then cat "$out" >&2; fail "AR2: a merged packet outside the active set was checked"; fi
 assert_not_contains "$out" "2026-01-01-merged.md"
 # AR6: merge 済みの file の link 切れは WARN、active な packet の link 切れは ERROR。
+assert_not_contains "$out" "すべて実在確認OK"
 assert_contains "$out" "merge 済みの packet のリンク先 'missing-file.md' が存在しません"
-printf '\n[gone](also-missing.md)\n' >> "$repo/docs/plans/2026-03-13-active.md"
+assert_contains "$out" "[WARN]  test-matrices-merged.md:3: merge 済みの packet のリンク先 '-n' が存在しません"
+printf '\n[gone](also-missing.md) [n](-n) [e](-e) [colon](a:b#one:two)\n' >> "$repo/docs/plans/2026-03-13-active.md"
 if run_check ""; then fail "AR6: a broken link in the active packet passed"; fi
+assert_contains "$out" "結果: ERROR 4 件,"
 assert_contains "$out" "リンク先 'also-missing.md' が存在しません"
 assert_not_contains "$out" "merge 済みの packet のリンク先 'also-missing.md'"
+for path in -n -e a:b; do
+    assert_contains "$out" ": リンク先 '$path' が存在しません"
+done
 # AR2 / PH6: 起点が取れなければ ERROR（全 packet の検査に落とさない）。
 lane_commit
 printf '\n' >> "$repo/docs/plans/2026-03-13-active.md"
