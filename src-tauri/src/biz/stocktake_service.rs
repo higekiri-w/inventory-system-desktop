@@ -286,6 +286,7 @@ pub struct StocktakeItemDetail {
 
 /// 棚卸し進捗（BIZ版）
 #[derive(Debug, serde::Serialize, specta::Type)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub struct StocktakeProgressBiz {
     pub stocktake_id: i64,
     pub status: String,
@@ -1089,6 +1090,7 @@ pub fn get_stocktake_record(
 /// 棚卸し進捗を取得する（読み取り専用、TX不要。計数済み = 明細を参照する計数がある）
 ///
 /// 35-biz-stocktake-service.md §20.6
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn get_stocktake_progress(
     conn: &DbConnection,
     stocktake_id: i64,

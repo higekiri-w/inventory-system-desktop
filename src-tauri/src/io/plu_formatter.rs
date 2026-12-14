@@ -45,22 +45,28 @@ pub struct PluFileOutput {
 pub enum PluFormatError {
     /// CP932エンコード不能文字
     EncodingError {
+        #[cfg_attr(not(test), expect(dead_code))]
         product_code: String,
+        #[cfg_attr(not(test), expect(dead_code))]
         char: char,
         message: String,
     },
     /// スキャニングコード（JAN）の不正
     InvalidScanningCode {
+        #[cfg_attr(not(test), expect(dead_code))]
         product_code: String,
         message: String,
     },
     /// 税区分マッピング不正
     TaxMappingError {
+        #[cfg_attr(not(test), expect(dead_code))]
         product_code: String,
+        #[cfg_attr(not(test), expect(dead_code))]
         tax_rate: String,
         message: String,
     },
     InvalidMemoryNo {
+        #[cfg_attr(not(test), expect(dead_code))]
         memory_no: i64,
         message: String,
     },
@@ -863,7 +869,7 @@ mod tests {
             invalid.memory_no = memory_no;
             assert!(matches!(
                 generate_plu_tsv_with_date(&[invalid], "20260818"),
-                Err(PluFormatError::InvalidMemoryNo { .. })
+                Err(PluFormatError::InvalidMemoryNo { memory_no: actual, .. }) if actual == memory_no
             ));
         }
     }
