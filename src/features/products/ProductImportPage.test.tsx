@@ -196,6 +196,7 @@ it("REQ-104: 容量超過なら画面と同じ上限を案内し、プレビュ�
   expect(toast.error).toHaveBeenCalledWith(
     `ファイルサイズが上限(${String(CSV_IMPORT_FILE_SIZE_LIMIT / (1024 * 1024))}MB)を超えています`,
   );
+  expect(result.current.state.status).toBe("idle");
   expect(mockPreviewImport).not.toHaveBeenCalled();
 });
 
