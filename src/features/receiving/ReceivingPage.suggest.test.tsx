@@ -119,7 +119,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
     fireEvent.click(within(listbox).getByRole("option", { name: /RC-L1.*入庫候補A/ }));
 
     expect(await screen.findByText("入庫候補A")).toBeInTheDocument();
-    expect(screen.getByLabelText("RC-L1 の数量")).toHaveValue(1);
+    expect(screen.getByLabelText("RC-L1 の数量")).toHaveValue("1");
   });
 
   it("W8: activeなしEnterは既存commit検索を実行する", async () => {

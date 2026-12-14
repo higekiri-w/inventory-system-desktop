@@ -38,6 +38,31 @@ pub fn create_product_batch(
     batch::create_product_batch(&mut conn, req).map_err(CmdError::from)
 }
 
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_unconfirmed_product_batch(
+    state: State<AppState>,
+) -> Result<Option<batch::UnconfirmedProductBatch>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::get_unconfirmed_product_batch(&conn).map_err(CmdError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn acknowledge_product_batch(
+    state: State<AppState>,
+    idempotency_key: String,
+) -> Result<(), CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::acknowledge_product_batch(&conn, &idempotency_key).map_err(CmdError::from)
+}
+
 #[test]
 fn batch_req201_draft_commands_are_async() {
     crate::cmd::assert_commands_run_off_main_thread(
@@ -45,6 +70,8 @@ fn batch_req201_draft_commands_are_async() {
         &[
             "lookup_product_number",
             "create_product_batch",
+            "get_unconfirmed_product_batch",
+            "acknowledge_product_batch",
             "search_products",
         ],
     );

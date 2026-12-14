@@ -8,6 +8,12 @@ export const commands = {
 	createProduct: (req: ProductCreateRequest) => typedError<ProductCreateResult, CmdError>(__TAURI_INVOKE("create_product", { req })),
 	lookupProductNumber: (number: string) => typedError<ProductWithRelations[], CmdError>(__TAURI_INVOKE("lookup_product_number", { number })),
 	createProductBatch: (req: ProductBatchRequest) => typedError<ProductBatchResult, CmdError>(__TAURI_INVOKE("create_product_batch", { req })),
+	getUnconfirmedProductBatch: () => typedError<{
+	idempotency_key: string,
+	created_at: string,
+	result: ProductBatchResult,
+} | null, CmdError>(__TAURI_INVOKE("get_unconfirmed_product_batch")),
+	acknowledgeProductBatch: (idempotencyKey: string) => typedError<null, CmdError>(__TAURI_INVOKE("acknowledge_product_batch", { idempotencyKey })),
 	// 商品情報を更新する
 	updateProduct: (productCode: string, req: ProductUpdateRequest_Deserialize) => typedError<ProductUpdateResult, CmdError>(__TAURI_INVOKE("update_product", { productCode, req })),
 	// 商品価格を改定する。
@@ -530,6 +536,7 @@ export type BackupResult = {
 export type BatchAssignment = {
 	row_id: string,
 	product_code: string,
+	product_name?: string,
 	instore_code: string | null,
 };
 
@@ -1007,6 +1014,7 @@ export type DraftLine = {
 	quantity: string,
 	cost_price: string,
 	new_product: DraftNewProduct | null,
+	auto_numbers?: string[],
 };
 
 export type DraftNewProduct = {
@@ -1990,6 +1998,8 @@ export type ReceivingDraft = {
 	input: DraftInput,
 	pending: DraftCommit | null,
 	result: CommittedReceipt | null,
+	// None は候補の読取り失敗。照合した結果の空配列と区別する。
+	review_row_ids: string[] | null,
 };
 
 export type ReceivingItemInput = {
@@ -2651,6 +2661,12 @@ export type TransferRecordDetailItem = {
 	stock_unit: ProductStockUnit,
 	direction: TransferDirection,
 	quantity: number,
+};
+
+export type UnconfirmedProductBatch = {
+	idempotency_key: string,
+	created_at: string,
+	result: ProductBatchResult,
 };
 
 export type UpdateSettingRequest = {

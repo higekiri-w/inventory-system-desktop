@@ -1,6 +1,8 @@
 import type { ProductStockUnit, ProductWithRelations } from "@/lib/bindings";
 
 export interface ReceivingRow {
+  rowId: string;
+  autoNumbers: string[];
   productCode: string;
   productName: string;
   stockUnit: ProductStockUnit;

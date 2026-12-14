@@ -114,16 +114,15 @@ function supplierMessage(failed: boolean, pending: boolean) {
 }
 
 function useBatchEntry(
-  mode: ProductFormPageProps["mode"],
-  reregister: ProductFormPageProps["reregister"],
+  canBatch: boolean,
   isDirty: boolean,
   saving: boolean,
+  onReturnToList: () => void,
 ) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDirty, setBatchDirty] = useState(false);
   const [discardBatch, setDiscardBatch] = useState(false);
   const unsavedChanges = useUnsavedChangesWarning(isDirty || batchDirty);
-  const canBatch = mode === "create" && reregister === undefined;
   const panel =
     canBatch && batchOpen ? (
       <PageShell>
@@ -143,6 +142,11 @@ function useBatchEntry(
         />
         <StandaloneBatch
           onDirty={setBatchDirty}
+          onReturnToList={() => {
+            // 離脱を取り消したら、未保存の単品をそのまま編集できるようにする。
+            if (isDirty) setBatchOpen(false);
+            onReturnToList();
+          }}
           onBack={() => {
             if (batchDirty) setDiscardBatch(true);
             else setBatchOpen(false);
@@ -417,10 +421,12 @@ export function ProductFormPage({
     (field) => values[field] !== savedValues[field],
   );
   const { panel, action, unsavedChanges } = useBatchEntry(
-    mode,
-    reregister,
+    mode === "create" && reregister === undefined,
     isDirty,
     createMutation.isPending,
+    () => {
+      onNavigateToList(safeReturnTo);
+    },
   );
   if (panel) return panel;
 

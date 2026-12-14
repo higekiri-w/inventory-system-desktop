@@ -24,6 +24,7 @@ export function newEntry(previous?: EntryRow, jan = "", from?: ProductWithRelati
   const unit = from?.stock_unit ?? previous?.stock_unit ?? "pcs";
   return {
     row_id: createPrefixedIdempotencyKey("line"),
+    auto_numbers: [],
     product_code: null,
     product_name: "",
     stock_unit: unit,

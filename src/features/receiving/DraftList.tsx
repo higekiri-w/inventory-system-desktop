@@ -9,9 +9,11 @@ import { queryKeys } from "@/lib/query-keys";
 
 export function DraftList({
   onOpen,
+  onStart,
   wholesalers,
 }: {
   onOpen: (draft: ReceivingDraft) => void;
+  onStart: () => void;
   wholesalers: Wholesaler[];
 }) {
   const active = useRef(true);
@@ -50,11 +52,12 @@ export function DraftList({
     setBusy(true);
     try {
       if (action === "open") {
+        onStart();
         const d = await unwrapResult(commands.getReceivingDraft(row.draft_id), {
           source: "commands",
           cmd: "get_receiving_draft",
         });
-        if (d.revision !== row.revision || d.state !== row.state)
+        if (d.draft_id !== row.draft_id || d.revision !== row.revision || d.state !== row.state)
           throw new Error("下書きが更新されています。一覧を更新してください");
         if (active.current) onOpen(d);
       } else {
@@ -192,6 +195,7 @@ export function DraftList({
         <Button
           variant="outline"
           onClick={() => {
+            onStart();
             switchView("active");
             setNewReceipt(true);
           }}

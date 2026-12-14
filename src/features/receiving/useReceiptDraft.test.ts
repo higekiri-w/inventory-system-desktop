@@ -18,6 +18,7 @@ const input = (quantity: string): DraftInput => ({
       product_name: "赤",
       product_code: "R",
       row_id: "item-R",
+      auto_numbers: [],
       quantity,
       stock_unit: "ball",
       cost_price: "300",
@@ -87,7 +88,7 @@ it("UI-USW-D5 / REQ-201: 8玉が失敗しても9玉が残る。再開と再試�
   expect(hook.result.current.failure).toBeNull();
 });
 
-it("REQ-201 / D-190: 9玉の保存応答を失い8玉に変更しても、旧版を照合してから次を保存する", async () => {
+it("REQ-201 / D-191: 9玉の保存応答を失い8玉に変更しても、旧版を照合してから次を保存する", async () => {
   save
     .mockRejectedValueOnce(new Error("応答なし"))
     .mockResolvedValueOnce({ status: "ok", data: 1 })

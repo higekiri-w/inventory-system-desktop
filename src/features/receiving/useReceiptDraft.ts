@@ -22,7 +22,8 @@ export function draftInput(values: ReceivingFormValues, entries: EntryRow[]): Dr
     note,
     rows: [
       ...values.rows.map((row) => ({
-        row_id: "item-" + row.productCode,
+        row_id: row.rowId,
+        auto_numbers: row.autoNumbers,
         product_code: row.productCode,
         product_name: row.productName,
         quantity: row.quantity,
@@ -32,6 +33,7 @@ export function draftInput(values: ReceivingFormValues, entries: EntryRow[]): Dr
       })),
       ...entries.map(({ row_id, product_name, stock_unit, quantity, cost_price, new_product }) => ({
         row_id,
+        auto_numbers: [],
         product_name,
         stock_unit,
         quantity,
@@ -54,6 +56,8 @@ export function toForm(input: DraftInput): ReceivingFormValues {
         ? []
         : [
             {
+              rowId: l.row_id,
+              autoNumbers: l.auto_numbers ?? [],
               productCode: l.product_code,
               productName: l.product_name,
               stockUnit: l.stock_unit,

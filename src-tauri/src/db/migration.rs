@@ -158,8 +158,13 @@ fn migrations() -> Vec<Migration> {
         },
         Migration {
             version: 22,
-            description: "入庫の下書きと確定結果（D-190）",
+            description: "入庫の下書きと確定結果（D-191）",
             kind: MigrationKind::Sql(super::schema_v22::RECEIVING_DRAFTS),
+        },
+        Migration {
+            version: 23,
+            description: "単独の表で登録した商品の未確認結果（D-191）",
+            kind: MigrationKind::Sql(super::schema_v23::UNCONFIRMED_PRODUCT_BATCH),
         },
     ]
 }
@@ -2284,6 +2289,57 @@ mod tests {
 #[cfg(test)]
 mod draft_migration_tests {
     use super::*;
+    use crate::db::test_support::dump;
+
+    #[test]
+    fn batch_req903_existing_requests_are_confirmed_and_only_one_can_be_pending() {
+        // REQ-903 / D-191: v21・v22 の再送データを保存し、従来の行に印を付けない。
+        for version in [21, 22] {
+            let conn = Connection::open_in_memory().unwrap();
+            migrate_up_to(&conn, version).unwrap();
+            conn.execute_batch(
+                "INSERT INTO product_create_requests VALUES
+                    ('single','old','{}','2026-12-12'),
+                    ('table','batch-v1:old','{}','2026-12-13');",
+            )
+            .unwrap();
+            let old_rows = "SELECT idempotency_key, request_fingerprint, result_json, created_at
+                            FROM product_create_requests ORDER BY idempotency_key";
+            let before = dump(&conn, old_rows);
+            migrate(&conn).unwrap();
+            migrate(&conn).unwrap();
+            assert_eq!(dump(&conn, old_rows), before);
+            assert!(dump(
+                &conn,
+                "SELECT 1 FROM product_create_requests WHERE batch_unconfirmed IS NOT NULL"
+            )
+            .is_empty());
+            let insert = "INSERT INTO product_create_requests
+                          (idempotency_key,request_fingerprint,result_json,created_at,batch_unconfirmed)
+                          VALUES (?1,'batch-v1:new','{}','2026-12-15',?2)";
+            assert!(conn.execute(insert, ("bogus", 0)).is_err());
+            conn.execute(insert, ("A", 1)).unwrap();
+            assert!(conn.execute(insert, ("B", 1)).is_err());
+        }
+    }
+
+    #[test]
+    fn batch_req903_index_failure_rolls_back_column_and_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_up_to(&conn, 22).unwrap();
+        conn.execute_batch(
+            "CREATE INDEX idx_product_create_requests_unconfirmed
+             ON product_create_requests(created_at)",
+        )
+        .unwrap();
+        assert!(matches!(migrate(&conn), Err(DbError::MigrationFailed(_))));
+        assert_eq!(get_current_version(&conn).unwrap(), 22);
+        assert!(dump(
+            &conn,
+            "SELECT 1 FROM pragma_table_info('product_create_requests') WHERE name='batch_unconfirmed'"
+        ).is_empty());
+    }
+
     #[test]
     fn receiving_draft_req903_upgrade_and_reopen() {
         let conn = Connection::open_in_memory().unwrap();

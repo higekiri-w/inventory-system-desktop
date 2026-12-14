@@ -1,4 +1,4 @@
-//! REQ-201 / D-190。下書きの入力と確定を分け、確定待ちの同じ要求から再開する。
+//! REQ-201 / D-191。下書きの入力と確定を分け、確定待ちの同じ要求から再開する。
 use super::common::{validate_business_date, IDEMPOTENCY_KEY_MAX_LEN};
 use super::receiving::{self, ReceivingCreateRequest, ReceivingCreateResult, ReceivingItemInput};
 use crate::biz::{
@@ -43,6 +43,9 @@ pub struct DraftLine {
     pub quantity: String,
     pub cost_price: String,
     pub new_product: Option<DraftNewProduct>,
+    // v22 の下書きには自動追加の記録がない。保存済みの明細からは推測しない。
+    #[serde(default)]
+    pub auto_numbers: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +90,8 @@ pub struct ReceivingDraft {
     pub input: DraftInput,
     pub pending: Option<DraftCommit>,
     pub result: Option<CommittedReceipt>,
+    /// None は候補の読取り失敗。照合した結果の空配列と区別する。
+    pub review_row_ids: Option<Vec<String>>,
 }
 #[derive(Debug, Serialize, Type)]
 pub struct DraftSummary {
@@ -132,6 +137,32 @@ fn load(conn: &DbConnection, id: &str) -> Result<repo::Saved, BizError> {
     }
     Ok(row)
 }
+fn changed_selection(conn: &DbConnection, line: &DraftLine) -> Result<bool, BizError> {
+    for number in &line.auto_numbers {
+        let matches = batch::lookup_product_number(conn, number)?;
+        let mut active = matches
+            .iter()
+            .map(|p| &p.product)
+            .filter(|p| !p.is_discontinued);
+        if active.next().map(|p| &p.product_code) != line.product_code.as_ref()
+            || active.next().is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn review_rows(conn: &DbConnection, input: &DraftInput) -> Result<Vec<String>, BizError> {
+    let mut ids = Vec::new();
+    for line in &input.rows {
+        if changed_selection(conn, line)? {
+            ids.push(line.row_id.clone());
+        }
+    }
+    Ok(ids)
+}
+
 pub(crate) fn get_receiving_draft(
     conn: &DbConnection,
     id: &str,
@@ -143,12 +174,20 @@ pub(crate) fn get_receiving_draft(
     } else {
         None
     };
+    let input = decode(&row.payload)?;
+    // 照合の失敗で保存済みの入力まで隠さない。確定時には書込みロック下で改めて調べる。
+    let review_row_ids = if row.state == "editing" {
+        review_rows(conn, &input).ok()
+    } else {
+        Some(Vec::new())
+    };
     Ok(ReceivingDraft {
+        review_row_ids,
         draft_id: id.into(),
         state: row.state,
         revision: row.revision,
         updated_at: row.updated_at,
-        input: decode(&row.payload)?,
+        input,
         pending,
         result,
     })
@@ -173,9 +212,9 @@ pub(crate) fn list_receiving_drafts(
     repo::list_ids(conn, states, offset, limit)?
         .into_iter()
         .map(|id| {
-            let d = get_receiving_draft(conn, &id)?;
-            let names = d
-                .input
+            let d = load(conn, &id)?;
+            let input: DraftInput = decode(&d.payload)?;
+            let names = input
                 .rows
                 .iter()
                 .take(3)
@@ -186,10 +225,10 @@ pub(crate) fn list_receiving_drafts(
                 revision: d.revision,
                 state: d.state,
                 updated_at: d.updated_at,
-                receiving_date: d.input.receiving_date,
-                wholesaler_id: d.input.wholesaler_id,
+                receiving_date: input.receiving_date,
+                wholesaler_id: input.wholesaler_id,
                 names,
-                count: d.input.rows.len(),
+                count: input.rows.len(),
             })
         })
         .collect()
@@ -207,6 +246,13 @@ pub(crate) fn save_receiving_draft(
                 || l.row_id.len() > 128
                 || !ids.insert(&l.row_id)
                 || l.product_code.is_some() == l.new_product.is_some()
+                || (!l.auto_numbers.is_empty() && l.product_code.is_none())
+                || l.auto_numbers.iter().any(|n| {
+                    n.is_empty()
+                        || n.len() > crate::constants::PRODUCT_CODE_MAX_LEN
+                        || !n.bytes().all(|b| b.is_ascii_digit())
+                })
+                || l.auto_numbers.iter().collect::<BTreeSet<_>>().len() != l.auto_numbers.len()
         })
     {
         return Err(error("下書きの行を確認してください"));
@@ -294,6 +340,11 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
             (Some(code), None) => {
                 if !codes.insert(code) {
                     return Err(bad("同じ商品が複数の行にあります"));
+                }
+                if changed_selection(tx, row)? {
+                    return Err(bad(
+                        "番号に一致する商品が変わりました。商品を確認してください",
+                    ));
                 }
                 let product = product_service::get_product(tx, code)?.product;
                 if product.is_discontinued

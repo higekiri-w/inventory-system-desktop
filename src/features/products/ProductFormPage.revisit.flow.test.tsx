@@ -25,6 +25,8 @@ vi.mock("@/lib/bindings", () => ({
     listSuppliers: vi.fn(),
     getProduct: vi.fn(),
     createProduct: vi.fn(),
+    getUnconfirmedProductBatch: vi.fn(),
+    acknowledgeProductBatch: vi.fn(),
     listPriceHistory: vi.fn(),
     getStockDetail: vi.fn(),
     listMovements: vi.fn(),
@@ -135,6 +137,50 @@ afterEach(() => {
   cleanup();
   document.body.replaceChildren();
 });
+
+it.each(["編集を続ける", "破棄して移動"])(
+  "REQ-101 / UI-01b-D2・D30 / UI-USW-D1: 表の結果を確認した後も単品の入力を保護し、一覧の条件を保つ（%s）",
+  async (choice) => {
+    const user = userEvent.setup();
+    const { router } = await renderAppAt("/products?q=red&dept=1&sort=name&dir=desc");
+    vi.mocked(commands.getUnconfirmedProductBatch).mockResolvedValue(
+      ok({
+        idempotency_key: "batch-old",
+        created_at: "2026-12-15T10:20:30",
+        result: {
+          rows: [
+            { row_id: "1", product_name: "青の布", product_code: NEW_CODE, instore_code: NEW_CODE },
+          ],
+          reassigned: [],
+          warnings: [],
+        },
+      }),
+    );
+    vi.mocked(commands.acknowledgeProductBatch).mockResolvedValue(ok(null));
+    await user.click(
+      await within(screen.getByRole("main")).findByRole("link", { name: "商品登録" }),
+    );
+    await user.type(await screen.findByLabelText(/^商品名/), "入力途中の品");
+    await user.click(screen.getByRole("button", { name: "まとめて登録" }));
+    await user.click(await screen.findByRole("button", { name: "結果を確認して一覧へ戻る" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("編集内容が保存されていません");
+    await user.click(within(dialog).getByRole("button", { name: choice }));
+    if (choice === "編集を続ける") {
+      expect(await screen.findByLabelText(/^商品名/)).toHaveValue("入力途中の品");
+      expect(router.stores.resolvedLocation.get()?.pathname).toBe("/products/new");
+    } else {
+      await waitFor(() => {
+        expect(router.stores.resolvedLocation.get()).toMatchObject({
+          pathname: "/products",
+          search: { q: "red", dept: 1, sort: "name", dir: "desc" },
+        });
+      });
+    }
+    expect(commands.acknowledgeProductBatch).toHaveBeenCalledWith("batch-old");
+    expect(createProduct).not.toHaveBeenCalled();
+  },
+);
 
 describe("同じ元JAN の色を足した後の再訪（Test Plan wire_revisit、D-052 C23）", () => {
   it("REQ-101 / UI-01b-D26 / D-052 C23: 保存直後の一覧と、先登録品の修正・履歴への直リンクが、変わった店内コードを読み直した値で持つ", async () => {

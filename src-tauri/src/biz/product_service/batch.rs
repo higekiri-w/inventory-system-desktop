@@ -1,4 +1,4 @@
-//! D-190: 単独表と入庫で共用する商品登録。行ごとの再送や確定は行わない。
+//! D-191: 単独表と入庫で共用する商品登録。行ごとの再送や確定は行わない。
 use super::*;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -43,6 +43,9 @@ pub struct ProductBatchRequest {
 pub struct BatchAssignment {
     pub row_id: String,
     pub product_code: String,
+    // v22 で確定した表と入庫には登録時の品名がない。
+    #[serde(default)]
+    pub product_name: String,
     pub instore_code: Option<String>,
 }
 
@@ -51,6 +54,13 @@ pub struct ProductBatchResult {
     pub rows: Vec<BatchAssignment>,
     pub reassigned: Vec<BatchAssignment>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct UnconfirmedProductBatch {
+    pub idempotency_key: String,
+    pub created_at: String,
+    pub result: ProductBatchResult,
 }
 
 pub(crate) fn lookup_product_number(
@@ -118,6 +128,38 @@ pub(crate) fn fingerprint<T: Serialize>(value: &T) -> Result<String, BizError> {
     Ok(compute_fingerprint(&json, &[]))
 }
 
+fn read_batch_result(json: &str) -> Result<ProductBatchResult, BizError> {
+    serde_json::from_str(json)
+        .map_err(|_| DbError::QueryFailed("表の登録結果を読めません".into()).into())
+}
+
+pub(crate) fn get_unconfirmed_product_batch(
+    conn: &DbConnection,
+) -> Result<Option<UnconfirmedProductBatch>, BizError> {
+    let Some((idempotency_key, created_at, json)) =
+        instore_code_repo::find_unconfirmed_batch(conn)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(UnconfirmedProductBatch {
+        idempotency_key,
+        created_at,
+        result: read_batch_result(&json)?,
+    }))
+}
+
+pub(crate) fn acknowledge_product_batch(conn: &DbConnection, key: &str) -> Result<(), BizError> {
+    if key.trim().is_empty()
+        || key.len() > IDEMPOTENCY_KEY_MAX_LEN
+        || !instore_code_repo::acknowledge_batch(conn, key)?
+    {
+        return Err(BizError::ValidationFailed(
+            "対象の登録結果が見つかりません。まとめて登録の結果を読み直してください".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn create_product_batch(
     conn: &mut DbConnection,
     mut req: ProductBatchRequest,
@@ -130,7 +172,8 @@ pub(crate) fn create_product_batch(
     }
     normalize_confirmations(&mut req.confirmations);
     let fp = format!(
-        "batch-v1:{}",
+        "{}{}",
+        instore_code_repo::BATCH_FINGERPRINT_PREFIX,
         fingerprint(&(&req.rows, &req.confirmations))?
     );
     let tx = conn
@@ -142,8 +185,12 @@ pub(crate) fn create_product_batch(
                 "登録内容が前回と異なります".into(),
             ));
         }
-        return serde_json::from_str(&json)
-            .map_err(|_| DbError::QueryFailed("表の登録結果を読めません".into()).into());
+        return read_batch_result(&json);
+    }
+    if instore_code_repo::find_unconfirmed_batch(&tx)?.is_some() {
+        return Err(BizError::ValidationFailed(
+            "前回のまとめて登録の結果が未確認です。結果を確認してから登録してください".into(),
+        ));
     }
     let result = match register_rows(&tx, &req.rows, &req.confirmations)? {
         Ok(result) => result,
@@ -268,6 +315,7 @@ pub(crate) fn register_rows(
         result.rows.push(BatchAssignment {
             row_id: row.row_id.clone(),
             product_code: saved.product_code,
+            product_name: req.name,
             instore_code: saved.instore_code,
         });
     }
@@ -299,6 +347,7 @@ pub(crate) fn register_rows(
         result.reassigned.push(BatchAssignment {
             row_id: key.clone(),
             product_code: key,
+            product_name: p.name,
             instore_code: p.instore_code,
         });
     }
@@ -306,8 +355,11 @@ pub(crate) fn register_rows(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::biz::product_service::tests::{allocation_state, default_create_request, instore};
+    use crate::db::{init_database, test_support::setup_test_db};
+
     pub(crate) fn example(jan: Option<&str>) -> ProductBatchRequest {
         let rows = ["赤", "青"]
             .into_iter()
@@ -340,6 +392,133 @@ pub(super) mod tests {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    #[test]
+    fn batch_req101_restart_after_lost_registration_and_acknowledgement() {
+        // REQ-101 / TD-1453: 登録直後と確認直後の応答を失い、どちらも再起動する。
+        let (dir, mut db) = setup_test_db();
+        let reopen = || init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
+        let req = example(None);
+        let saved = create_product_batch(&mut db, req.clone()).unwrap();
+        db.execute("UPDATE products SET name='変更後'", []).unwrap();
+        drop(db);
+        let db = reopen();
+        let pending = get_unconfirmed_product_batch(&db).unwrap().unwrap();
+        assert_eq!(pending.idempotency_key, req.idempotency_key);
+        assert!(!pending.created_at.is_empty());
+        assert_eq!(pending.result.rows.len(), 2);
+        for (row, name, group) in [
+            (&pending.result.rows[0], "赤", 1),
+            (&pending.result.rows[1], "青", 2),
+        ] {
+            assert_eq!(row.product_name, name);
+            assert_eq!(row.instore_code, Some(instore(1, group, 1)));
+        }
+        assert_eq!(
+            serde_json::to_value(pending.result).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+        assert!(get_unconfirmed_product_batch(&db).unwrap().is_some());
+        acknowledge_product_batch(&db, &req.idempotency_key).unwrap();
+        drop(db);
+        let mut db = reopen();
+        acknowledge_product_batch(&db, &req.idempotency_key).unwrap();
+        assert!(get_unconfirmed_product_batch(&db).unwrap().is_none());
+        let mut next = req.clone();
+        next.idempotency_key = "next".into();
+        create_product_batch(&mut db, next).unwrap();
+        let replay = create_product_batch(&mut db, req).unwrap();
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(saved).unwrap()
+        );
+        acknowledge_product_batch(&db, &pending.idempotency_key).unwrap();
+        assert_eq!(
+            get_unconfirmed_product_batch(&db)
+                .unwrap()
+                .unwrap()
+                .idempotency_key,
+            "next"
+        );
+        assert_eq!(allocation_state(&db), (5, 4, 4, 4, 2));
+    }
+
+    #[test]
+    fn batch_req101_wrong_key_failed_ack_or_unreadable_result_does_not_clear_pending() {
+        let mut db = init_database(":memory:").unwrap();
+        let single = default_create_request();
+        let key = single.idempotency_key.clone();
+        create_product(&mut db, single).unwrap();
+        assert!(get_unconfirmed_product_batch(&db).unwrap().is_none());
+        let req = example(None);
+        create_product_batch(&mut db, req.clone()).unwrap();
+        for wrong in [key.as_str(), "unknown", ""] {
+            assert!(acknowledge_product_batch(&db, wrong).is_err());
+        }
+        db.execute_batch(
+            "CREATE TRIGGER fail_ack BEFORE UPDATE OF batch_unconfirmed ON product_create_requests
+             BEGIN SELECT RAISE(ABORT,'blocked'); END;",
+        )
+        .unwrap();
+        assert!(acknowledge_product_batch(&db, &req.idempotency_key).is_err());
+        assert_eq!(
+            get_unconfirmed_product_batch(&db)
+                .unwrap()
+                .unwrap()
+                .idempotency_key,
+            req.idempotency_key
+        );
+        db.execute(
+            "UPDATE product_create_requests SET result_json='{' WHERE batch_unconfirmed=1",
+            [],
+        )
+        .unwrap();
+        assert!(get_unconfirmed_product_batch(&db).is_err());
+        assert!(create_product_batch(&mut db, req).is_err());
+    }
+
+    #[test]
+    fn batch_req101_failed_result_write_rolls_back_products_and_numbers() {
+        let mut db = init_database(":memory:").unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail_save AFTER INSERT ON product_create_requests
+             WHEN NEW.batch_unconfirmed = 1 BEGIN SELECT RAISE(ABORT,'blocked'); END;",
+        )
+        .unwrap();
+        assert!(matches!(
+            create_product_batch(&mut db, example(None)),
+            Err(BizError::DatabaseError(_))
+        ));
+        assert!(get_unconfirmed_product_batch(&db).unwrap().is_none());
+        assert_eq!(allocation_state(&db), (1, 0, 0, 0, 0));
+    }
+
+    #[test]
+    fn batch_req101_legacy_v22_replay_does_not_become_pending() {
+        // REQ-101・903: v22 の表の結果には登録時の品名がない。
+        let mut db = DbConnection::open_in_memory().unwrap();
+        crate::db::migration::migrate_up_to(&db, 22).unwrap();
+        let req = example(None);
+        let fp = format!(
+            "batch-v1:{}",
+            fingerprint(&(&req.rows, &req.confirmations)).unwrap()
+        );
+        let legacy = r#"{"rows":[
+            {"row_id":"赤","product_code":"2401000010019","instore_code":"2401000010019"},
+            {"row_id":"青","product_code":"2401000020018","instore_code":"2401000020018"}
+        ],"reassigned":[],"warnings":[]}"#;
+        db.execute(
+            "INSERT INTO product_create_requests VALUES (?1,?2,?3,'2026-12-14')",
+            [&req.idempotency_key, &fp, legacy],
+        )
+        .unwrap();
+        crate::db::migration::migrate(&db).unwrap();
+        let replay = create_product_batch(&mut db, req).unwrap();
+        assert_eq!(replay.rows[0].product_code, instore(1, 1, 1));
+        assert!(replay.rows[0].product_name.is_empty());
+        assert!(get_unconfirmed_product_batch(&db).unwrap().is_none());
+        assert_eq!(allocation_state(&db), (1, 0, 0, 0, 1));
     }
 
     #[test]

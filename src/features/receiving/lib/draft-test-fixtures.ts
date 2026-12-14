@@ -17,6 +17,7 @@ export function installDraftFixtures() {
     saved.set(req.draft_id, {
       ...req,
       state: "editing",
+      review_row_ids: [],
       revision,
       updated_at: "2026-12-13T12:00:00",
       pending: null,

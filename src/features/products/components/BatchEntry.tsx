@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { STOCK_UNIT_LABELS } from "@/features/stock-inquiry/lib/format-stock-display";
@@ -10,8 +10,10 @@ import {
   type ProductStockUnit,
   type ProductTaxRate,
   type ProductWithRelations,
+  type UnconfirmedProductBatch,
 } from "@/lib/bindings";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { formatDateTime } from "@/lib/date-time";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
 import { unwrapResult, isInvokeError } from "@/lib/invoke";
 import { describeError } from "@/lib/describe-error";
@@ -69,22 +71,24 @@ export function GroupReview({
 
 export function AssignmentResult({
   result,
-  entries,
+  entries = [],
 }: {
   result: ProductBatchResult;
-  entries: EntryRow[];
+  entries?: EntryRow[];
 }) {
   return (
-    <div className="space-y-1" role="status">
+    <div className="space-y-1 wrap-anywhere" role="status">
       {result.rows.map((r) => (
         <div key={r.row_id}>
-          {entries.find((entry) => entry.row_id === r.row_id)?.product_name} 商品コード{" "}
-          {r.product_code} 販売番号 {r.instore_code ?? r.product_code}
+          {r.product_name?.length
+            ? r.product_name
+            : entries.find((entry) => entry.row_id === r.row_id)?.product_name}{" "}
+          商品コード {r.product_code} 販売番号 {r.instore_code ?? r.product_code}
         </div>
       ))}
       {result.reassigned.map((r) => (
         <div key={r.product_code}>
-          登録済みの {r.product_code} に店内コード {r.instore_code} が付きました。
+          登録済みの {r.product_name} {r.product_code} に店内コード {r.instore_code} が付きました。
         </div>
       ))}
       {result.warnings.map((w) => (
@@ -425,10 +429,135 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
 
 export function StandaloneBatch({
   onBack,
+  onReturnToList,
   onDirty,
 }: {
   onBack: () => void;
+  onReturnToList: () => void;
   onDirty: (value: boolean) => void;
+}) {
+  // 未読・読取り失敗は undefined。未確認の結果がないと判明したときだけ null。
+  const [batch, setBatch] = useState<UnconfirmedProductBatch | null>();
+  const [attempt, setAttempt] = useState(0);
+  const [readError, setReadError] = useState("");
+  const [refreshFailedFor, setRefreshFailedFor] = useState<string>();
+  const queryClient = useQueryClient();
+  const showBatch = useCallback(
+    (saved: UnconfirmedProductBatch | null) => {
+      setBatch(saved);
+      if (saved) {
+        void invalidateByContract(queryClient, invalidationContract.productCreateSharedJan()).catch(
+          () => {
+            setRefreshFailedFor(saved.idempotency_key);
+          },
+        );
+      }
+    },
+    [queryClient],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void unwrapResult(commands.getUnconfirmedProductBatch(), {
+      source: "commands",
+      cmd: "get_unconfirmed_product_batch",
+    })
+      .then((saved) => {
+        if (active) showBatch(saved);
+      })
+      .catch((e: unknown) => {
+        if (active) setReadError(describeError(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt, showBatch]);
+  const acknowledge = useMutation({
+    mutationFn: (key: string) =>
+      unwrapResult(commands.acknowledgeProductBatch(key), {
+        source: "commands",
+        cmd: "acknowledge_product_batch",
+      }),
+    retry: false,
+  });
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold">商品をまとめて登録</h2>
+      {batch === undefined ? (
+        <>
+          {readError ? (
+            <p role="alert">
+              前回の登録結果を読み込めませんでした。{readError}{" "}
+              <Button
+                onClick={() => {
+                  setReadError("");
+                  setAttempt(attempt + 1);
+                }}
+              >
+                再試行
+              </Button>
+            </p>
+          ) : (
+            <p role="status">前回の登録結果を確認しています。</p>
+          )}
+          <Button variant="outline" onClick={onBack}>
+            単品登録へ戻る
+          </Button>
+        </>
+      ) : batch ? (
+        <>
+          {batch.created_at && (
+            <p>前回の未確認の登録結果（登録日時 {formatDateTime(batch.created_at)}）</p>
+          )}
+          <p>{batch.result.rows.length}件を登録しました</p>
+          <AssignmentResult result={batch.result} />
+          {refreshFailedFor === batch.idempotency_key && (
+            <p role="alert">登録済みです。一覧を開き直してください。</p>
+          )}
+          {acknowledge.isError && (
+            <p role="alert">
+              確認できませんでした。もう一度お試しください。{describeError(acknowledge.error)}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-3">
+            <Button
+              disabled={acknowledge.isPending}
+              onClick={() => {
+                acknowledge.mutate(batch.idempotency_key, {
+                  onSuccess: () => {
+                    setBatch(null);
+                  },
+                });
+              }}
+            >
+              結果を確認して続ける
+            </Button>
+            <Button
+              variant="outline"
+              disabled={acknowledge.isPending}
+              onClick={() => {
+                acknowledge.mutate(batch.idempotency_key, { onSuccess: onReturnToList });
+              }}
+            >
+              結果を確認して一覧へ戻る
+            </Button>
+          </div>
+        </>
+      ) : (
+        <StandaloneBatchForm onBack={onBack} onDirty={onDirty} onSaved={showBatch} />
+      )}
+    </div>
+  );
+}
+
+function StandaloneBatchForm({
+  onBack,
+  onDirty,
+  onSaved,
+}: {
+  onBack: () => void;
+  onDirty: (value: boolean) => void;
+  onSaved: (result: UnconfirmedProductBatch) => void;
 }) {
   const [rows, setRows] = useState<EntryRow[]>(() => [newEntry()]);
   const [checked, setChecked] = useState<{ groups: GroupCheck[]; req: ProductBatchRequest } | null>(
@@ -437,9 +566,7 @@ export function StandaloneBatch({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<ProductBatchResult | null>(null);
   const { departments } = useProductFormOptions();
-  const queryClient = useQueryClient();
   async function review() {
     setBusy(true);
     setError("");
@@ -469,14 +596,8 @@ export function StandaloneBatch({
         source: "commands",
         cmd: "create_product_batch",
       });
-      setResult(saved);
       onDirty(false);
-      setUncertain(false);
-      void invalidateByContract(queryClient, invalidationContract.productCreateSharedJan()).catch(
-        () => {
-          setError("登録済みです。一覧を開き直してください。");
-        },
-      );
+      onSaved({ idempotency_key: checked.req.idempotency_key, created_at: "", result: saved });
     } catch (e) {
       const unknown = !isInvokeError(e) || e.cmdError.kind === "internal";
       setUncertain(unknown);
@@ -487,88 +608,65 @@ export function StandaloneBatch({
     }
   }
   return (
-    <div className="space-y-4">
-      <h2 className="text-xl font-semibold">商品をまとめて登録</h2>
+    <>
       {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
-      {result ? (
-        <>
-          <p>{result.rows.length}件を登録しました</p>
-          <AssignmentResult result={result} entries={rows} />
-          <Button
-            onClick={() => {
-              setRows([newEntry()]);
-              setResult(null);
-              setChecked(null);
-              setError("");
-            }}
-          >
-            続けて登録
-          </Button>
-          <Button onClick={onBack} variant="outline">
-            単品登録へ戻る
-          </Button>
-        </>
-      ) : (
-        <>
-          <BatchEntry
-            rows={rows}
-            onChange={(next) => {
-              setRows(next);
-              onDirty(true);
-              setError("");
-            }}
-            disabled={busy || checked !== null}
-          />
-          {checked && (
-            <GroupReview
-              groups={checked.groups}
-              disabled={busy || uncertain}
-              onExisting={(product, id) => {
-                const rest = rows.filter((row) => row.row_id !== id);
-                setRows(rest.length ? rest : [newEntry()]);
-                setChecked(null);
-                onDirty(rest.length > 0);
-                setError(product.name + " は登録済みなので、新規登録する行から外しました。");
-              }}
-            />
-          )}
-          <div className="flex flex-wrap gap-3">
-            {checked ? (
-              <>
-                <Button disabled={busy} onClick={() => void submit()}>
-                  {uncertain
-                    ? "同じ登録の結果を確認"
-                    : checked.groups.length
-                      ? "別の商品としてまとめて登録"
-                      : "まとめて登録"}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={busy || uncertain}
-                  onClick={() => {
-                    setChecked(null);
-                  }}
-                >
-                  入力に戻る
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button disabled={busy || !rows.length} onClick={() => void review()}>
-                  内容を確認
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={onBack}>
-                  単品登録へ戻る
-                </Button>
-              </>
-            )}
-          </div>
-        </>
+      <BatchEntry
+        rows={rows}
+        onChange={(next) => {
+          setRows(next);
+          onDirty(true);
+          setError("");
+        }}
+        disabled={busy || checked !== null}
+      />
+      {checked && (
+        <GroupReview
+          groups={checked.groups}
+          disabled={busy || uncertain}
+          onExisting={(product, id) => {
+            const rest = rows.filter((row) => row.row_id !== id);
+            setRows(rest.length ? rest : [newEntry()]);
+            setChecked(null);
+            onDirty(rest.length > 0);
+            setError(product.name + " は登録済みなので、新規登録する行から外しました。");
+          }}
+        />
       )}
-    </div>
+      <div className="flex flex-wrap gap-3">
+        {checked ? (
+          <>
+            <Button disabled={busy} onClick={() => void submit()}>
+              {uncertain
+                ? "同じ登録の結果を確認"
+                : checked.groups.length
+                  ? "別の商品としてまとめて登録"
+                  : "まとめて登録"}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || uncertain}
+              onClick={() => {
+                setChecked(null);
+              }}
+            >
+              入力に戻る
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button disabled={busy || !rows.length} onClick={() => void review()}>
+              内容を確認
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={onBack}>
+              単品登録へ戻る
+            </Button>
+          </>
+        )}
+      </div>
+    </>
   );
 }

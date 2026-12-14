@@ -1,4 +1,4 @@
-//! REQ-101・201 / D-190。画面を閉じた後は一覧からだけ対象を探す。
+//! REQ-101・201 / D-191。画面を閉じた後は一覧からだけ対象を探す。
 use super::*;
 use crate::biz::inventory_service::test_support::setup_test_db;
 use crate::db::init_database;
@@ -16,6 +16,7 @@ fn save(id: &str) -> DraftSave {
             rows: ["赤", "青"]
                 .into_iter()
                 .map(|name| DraftLine {
+                    auto_numbers: vec![],
                     row_id: name.into(),
                     product_code: None,
                     product_name: name.into(),
@@ -89,6 +90,8 @@ fn draft_req201_revision_delete_and_restore() {
 fn draft_req201_restart_before_and_after_commit() {
     let (dir, mut db) = setup_test_db();
     save_receiving_draft(&mut db, save("A")).unwrap();
+    // v22 の入力は番号の根拠を持たない。照合値は保存した当時の JSON に対して作る。
+    db.execute("UPDATE receiving_drafts SET payload=json_remove(payload, '$.rows[0].auto_numbers', '$.rows[1].auto_numbers')", []).unwrap();
     let mut req = request();
     batch::normalize_confirmations(&mut req.confirmations);
     assert!(reserve(&mut db, &req).unwrap().is_none());
@@ -100,7 +103,9 @@ fn draft_req201_restart_before_and_after_commit() {
     let d = get_receiving_draft(&db, &list[0].draft_id).unwrap();
     assert!(set_receiving_draft_deleted(&mut db, &d.draft_id, d.revision, true).is_err());
     assert_eq!(count(&db, "receiving_records"), 0);
+    assert!(d.input.rows[0].auto_numbers.is_empty());
     let result = commit_receiving_draft(&mut db, d.pending.unwrap()).unwrap();
+    db.execute("UPDATE receiving_drafts SET result_json=json_remove(result_json, '$.products.rows[0].product_name', '$.products.rows[1].product_name')", []).unwrap();
     drop(db);
     let mut db = reopen();
     assert!(list_receiving_drafts(&db, "active", 1).unwrap().is_empty());
@@ -160,6 +165,7 @@ fn draft_req201_last_item_failure_undoes_everything() {
 fn existing_save() -> DraftSave {
     let mut a = save("A");
     a.input.rows = vec![DraftLine {
+        auto_numbers: vec![],
         row_id: "R".into(),
         product_code: Some("R".into()),
         product_name: "テスト商品 R".into(),
@@ -313,4 +319,132 @@ fn draft_req201_mixed_existing_red_new_blue_green_once() {
         .unwrap();
     assert_eq!(totals, (3, 9, 270000));
     assert_eq!(count(&db, "instore_code_reservations"), 3);
+}
+
+#[test]
+fn draft_req201_rechecks_automatic_numbers_after_resume_and_inside_commit() {
+    let (dir, mut db) = setup_test_db();
+    for code in ["R", "B"] {
+        super::super::test_support::create_test_product(&db, code, 0);
+    }
+    db.execute(
+        "UPDATE products SET jan_code='01234565' WHERE product_code='R'",
+        [],
+    )
+    .unwrap();
+    let mut a = existing_save();
+    a.input.rows[0].auto_numbers.push("01234565".into());
+    save_receiving_draft(&mut db, a.clone()).unwrap();
+    drop(db);
+    let mut db = init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
+    let review = |db: &DbConnection| {
+        get_receiving_draft(db, "A")
+            .unwrap()
+            .review_row_ids
+            .unwrap()
+    };
+    assert!(review(&db).is_empty());
+
+    // いったん確定待ちになった後に同じ番号の別色が登録された場合も、登録直前の照合で止める。
+    let mut req = existing_request();
+    reserve(&mut db, &req).unwrap();
+    db.execute(
+        "UPDATE products SET jan_code='01234565' WHERE product_code='B'",
+        [],
+    )
+    .unwrap();
+    assert!(commit_receiving_draft(&mut db, req.clone()).is_err());
+    assert_eq!(count(&db, "receiving_records"), 0);
+    assert_eq!(review(&db), ["R"]);
+    db.execute("UPDATE products SET jan_code=NULL", []).unwrap();
+    assert_eq!(review(&db), ["R"]);
+    db.execute("UPDATE products SET jan_code='01234565'", [])
+        .unwrap();
+    db.execute(
+        "UPDATE products SET is_discontinued=1 WHERE product_code='B'",
+        [],
+    )
+    .unwrap();
+    assert!(review(&db).is_empty());
+
+    // 明示選択に戻した後は候補の増減で止めず、同じ品を一度だけ受け取る。
+    a.input.rows[0].auto_numbers.clear();
+    a.revision = get_receiving_draft(&db, "A").unwrap().revision;
+    req.revision = save_receiving_draft(&mut db, a).unwrap();
+    req.idempotency_key = "manual".into();
+    db.execute(
+        "UPDATE products SET is_discontinued=0 WHERE product_code='B'",
+        [],
+    )
+    .unwrap();
+    assert!(review(&db).is_empty());
+    commit_receiving_draft(&mut db, req).unwrap();
+    assert_eq!(
+        product_service::get_product(&db, "R")
+            .unwrap()
+            .product
+            .stock_quantity,
+        3
+    );
+}
+
+#[test]
+fn draft_req201_lookup_failure_keeps_input_and_does_not_commit() {
+    let (_dir, mut db) = setup_test_db();
+    super::super::test_support::create_test_product(&db, "R", 1);
+    let mut a = existing_save();
+    a.input.rows[0].auto_numbers.push("01234565".into());
+    save_receiving_draft(&mut db, a).unwrap();
+    // 合成DBの接続内だけ、候補検索の JOIN 先を読めなくする。
+    db.execute_batch("CREATE TEMP TABLE departments(dummy INTEGER);")
+        .unwrap();
+    let saved = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!(saved.input.rows[0].quantity, "3");
+    assert!(saved.review_row_ids.is_none());
+    assert!(commit_receiving_draft(&mut db, existing_request()).is_err());
+    assert_eq!(count(&db, "receiving_records"), 0);
+}
+
+#[test]
+fn draft_req201_unconfirmed_batch_does_not_block_new_products_in_receiving() {
+    let (_dir, mut db) = setup_test_db();
+    batch::create_product_batch(&mut db, batch::tests::example(None)).unwrap();
+    save_receiving_draft(&mut db, save("A")).unwrap();
+    let result = commit_receiving_draft(&mut db, request()).unwrap();
+    assert_eq!(result.products.rows.len(), 2);
+    assert_eq!(count(&db, "products"), 4);
+    assert_eq!(count(&db, "receiving_records"), 1);
+}
+
+#[test]
+fn draft_req201_invalid_auto_numbers_never_replace_saved_input() {
+    let (_dir, mut db) = setup_test_db();
+    save_receiving_draft(&mut db, existing_save()).unwrap();
+    for numbers in [vec![""], vec!["a"], vec!["01234565", "01234565"]] {
+        let mut a = existing_save();
+        a.revision = 1;
+        a.input.rows[0].auto_numbers = numbers.into_iter().map(String::from).collect();
+        assert!(save_receiving_draft(&mut db, a).is_err());
+    }
+    let mut a = save("A");
+    a.revision = 1;
+    a.input.rows[0].auto_numbers.push("01234565".into());
+    assert!(save_receiving_draft(&mut db, a).is_err());
+    assert_eq!(get_receiving_draft(&db, "A").unwrap().revision, 1);
+}
+
+#[test]
+fn draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
+    let (_dir, mut db) = setup_test_db();
+    super::super::test_support::create_test_product(&db, "0012", 0);
+    let mut a = existing_save();
+    let line = &mut a.input.rows[0];
+    line.product_code = Some("0012".into());
+    line.product_name = "テスト商品 0012".into();
+    line.auto_numbers = vec!["0012".into()];
+    save_receiving_draft(&mut db, a).unwrap();
+    let d = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!(d.input.rows[0].auto_numbers, ["0012"]);
+    assert!(d.review_row_ids.unwrap().is_empty());
+    commit_receiving_draft(&mut db, existing_request()).unwrap();
 }

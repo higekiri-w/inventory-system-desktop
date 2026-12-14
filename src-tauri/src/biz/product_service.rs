@@ -3309,6 +3309,48 @@ pub(crate) mod tests {
 
     #[test]
     #[serial]
+    fn batch_req101_unconfirmed_blocks_only_another_batch() {
+        // REQ-101・104 / TD-1453: 再送は照合し、単品と CSV の登録は通す。
+        let (_dir, mut db) = setup_test_db();
+        let req = batch::tests::example(None);
+        let first = batch::create_product_batch(&mut db, req.clone()).unwrap();
+        let mut next = req.clone();
+        next.idempotency_key = "other".into();
+        assert!(matches!(
+            batch::create_product_batch(&mut db, next),
+            Err(BizError::ValidationFailed(_))
+        ));
+        assert_eq!(allocation_state(&db), (3, 2, 2, 2, 1));
+        let mut single = default_create_request();
+        single.idempotency_key = req.idempotency_key.clone();
+        assert!(matches!(
+            create_product(&mut db, single),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+        let single = default_create_request();
+        let single_key = single.idempotency_key.clone();
+        create_product(&mut db, single).unwrap();
+        let mut collision = req.clone();
+        collision.idempotency_key = single_key;
+        assert!(matches!(
+            batch::create_product_batch(&mut db, collision),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+        let csv = commit_import(
+            &mut db,
+            vec![make_import_row("CI-001", "商品A")],
+            vec![],
+            "",
+        )
+        .unwrap();
+        assert_eq!(csv.created_count, 1);
+        let replay = batch::create_product_batch(&mut db, req).unwrap();
+        assert_eq!(first.rows[0].product_code, replay.rows[0].product_code);
+        assert_eq!(product_count(&db), 4);
+    }
+
+    #[test]
+    #[serial]
     fn batch_req101_second_row_failure_leaves_no_stock_or_reservation() {
         let (_dir, mut conn) = setup_test_db();
         conn.execute_batch("CREATE TRIGGER fail_blue BEFORE INSERT ON products WHEN NEW.name = '青' BEGIN SELECT RAISE(ABORT, 'blocked'); END;").unwrap();

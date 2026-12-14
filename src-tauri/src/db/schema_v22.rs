@@ -1,4 +1,4 @@
-//! REQ-903 / D-190: 既存の入庫伝票や商品には仮の行を作らない。
+//! REQ-903 / D-191: 既存の入庫伝票や商品には仮の行を作らない。
 pub(crate) const RECEIVING_DRAFTS: &str = "
 CREATE TABLE receiving_drafts (
     draft_id TEXT PRIMARY KEY NOT NULL CHECK(length(draft_id) BETWEEN 1 AND 128),

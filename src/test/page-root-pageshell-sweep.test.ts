@@ -26,7 +26,7 @@ const ALLOWED_NON_ROOT_HITS = [
 // 振替（D-143）で StockTransferPage（1 箇所）と TransferRecordDetailPage（3 箇所）を足した。
 // レシートの控え（UI-09c）で EjReceiptsPage（1 箇所）を足した。
 // 復元の後の再登録（51 §7.5 Create 2a）で ProductFormPage の「復元の前の内容を読めませんでした」の root（1 箇所）を足した。
-// D-190 の商品登録で、表を開いたときの root を1か所追加。
+// D-191 の商品登録で、表を開いたときの root を1か所追加。
 const EXPECTED_PAGESHELL_FILE_COUNT = 32;
 const EXPECTED_PAGESHELL_OCCURRENCE_COUNT = 51;
 
