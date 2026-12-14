@@ -14,6 +14,8 @@ try:
         raise ValueError('invalid classification')
     if flags['unknown'] == 'true' and any(flags[k] != 'true' for k in keys):
         raise ValueError('unknown path requires full fallback')
+    if (flags['rust_drift'] == 'true') != any(flags[k] == 'true' for k in ('generated','traceability')):
+        raise ValueError('inconsistent drift classification')
     light = flags['doc_trace'] == 'true'
     if light and {k for k in keys - {'workflow'} if flags[k] == 'true'} != {'docs', 'rust_drift', 'traceability'}:
         raise ValueError('inconsistent document-only classification')

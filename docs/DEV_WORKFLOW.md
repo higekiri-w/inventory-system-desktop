@@ -222,7 +222,7 @@ CI と merge の証拠は 3 段:
 | PR-wide changed gate | `bash scripts/local-ci.sh changed` |
 | Local full (optional) | `bash scripts/local-ci.sh full` |
 
-Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-traceability.md` drift (ERROR, regenerate with `cd src-tauri && cargo run --bin generate_traceability`), T2 = REQ ID used by tests but missing from `docs/spec/requirements.md` (ERROR), T3 = REQ with zero tests and `coverage=required` (WARN only; `coverage=deferred` is excluded until implementation starts), T4 = count of FE test files without `REQ-NNN` / `UI-NN` references vs baseline, both directions (ERROR). CI rust job and the pre-push hook run the same command.
+Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-traceability.md` drift (ERROR, regenerate with `cd src-tauri && cargo run --bin generate_traceability`), T2 = REQ ID used by tests but missing from `docs/spec/requirements.md` (ERROR), T3 = REQ with zero tests and `coverage=required` (WARN only; `coverage=deferred` is excluded until implementation starts), T4 = count of FE test files without `REQ-NNN` / `UI-NN` references vs baseline, both directions (ERROR).
 
 - review のための copy は `git archive` でなく `git worktree add` で作る（起点が無いと PK1・PK4・PK5 が active な packet を決められず「起点を解決できない」の ERROR になる）。
 - 生きた docs（`docs/**`・`AGENTS.md`・`CLAUDE.md`）に `path:行` の引用を新しく足すと doc check の FL が ERROR にする（D-125 の目的。archive・plans・research・dated の記録・decision-log と、commit を添えた backlog の行は除く。起点が取れなければ WARN）。節名・symbol・決定 ID で引く（[DOC_STYLE_GUIDE](DOC_STYLE_GUIDE.md) §1）。

@@ -132,7 +132,7 @@ abort "drift system install routing" unless apt.size == 1 && apt.first["if"] == 
   if id == "bindings"
     abort "missing bindings comparison" unless step["working-directory"] == "." && step["run"].include?("git diff --exit-code src/lib/bindings.ts")
   else
-    abort "wrong command directory" if step.key?("working-directory")
+    abort "wrong invocation for #{id}" if step.key?("working-directory") || step["run"].strip != command
   end
 end
 
@@ -492,7 +492,10 @@ assert_mutated() {
     fi
 }
 
-for edit in '/if: needs.changes.outputs.doc_trace/d' 's/outputs.doc_trace !=/outputs.doc_trace ==/'; do
+for edit in 's/check-doc-trace.sh$/check-doc-trace.sh || true/' \
+    '0,/if: needs.changes.outputs.doc_trace/{/if: needs.changes.outputs.doc_trace/d;}' \
+    '/id: bindings$/{n;s/!=/==/;}' '/id: trace$/{n;s/!=/==/;}' '/id: doc_trace$/{n;s/==/!=/;}' \
+    's/steps.doc_trace.outcome/steps.trace.outcome/'; do
     mutant="$mutation_dir/drift.yml"
     sed "$edit" "$WORKFLOW" > "$mutant"
     assert_mutated "$WORKFLOW" "$mutant" "$edit"

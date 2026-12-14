@@ -216,11 +216,8 @@ for index in "${!PUSH_LOCAL_OIDS[@]}"; do
     if [[ -z "$base" ]]; then
         classify_and_merge --all
     else
-        if [[ "${#PUSH_LOCAL_OIDS[@]}" == 1 ]]; then
-            classify_and_merge --with-doc-trace --base "$base" --head "$local_oid"
-        else
-            classify_and_merge --base "$base" --head "$local_oid"
-        fi
+        # A shared hook may call an older worktree's classifier. Keep its CLI intact.
+        INVENTORY_DOC_TRACE_REFS=${#PUSH_LOCAL_OIDS[@]} classify_and_merge --base "$base" --head "$local_oid"
     fi
 done
 

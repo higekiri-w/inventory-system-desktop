@@ -412,6 +412,17 @@ run_hook true "" traceability-only "" "" "$base_sha" "$(git -C "$repo" rev-parse
 assert_contains "$tmp/calls.log" "cargo run --bin generate_traceability -- --check"
 assert_not_contains "$tmp/calls.log" "doc_design"
 
+# D-190: a shared hook also serves worktrees with the previous nine-key CLI.
+cat > "$repo/scripts/ci/classify-changes.sh" <<'OLD'
+#!/bin/bash
+[[ $# == 4 && "$1" == --base && "$3" == --head ]] || exit 2
+printf '%s\n' rust=false rust_drift=true frontend=false docs=true env=false generated=false traceability=true workflow=false unknown=false
+OLD
+run_hook true "" traceability-only
+assert_contains "$tmp/calls.log" "cargo run --bin generate_traceability -- --check"
+assert_not_contains "$tmp/calls.log" "doc_design"
+cp "$SOURCE_ROOT/scripts/ci/classify-changes.sh" "$repo/scripts/ci/classify-changes.sh"
+
 git -C "$repo" switch -q main
 git -C "$repo" switch -qc docs-only
 mkdir -p "$repo/docs"

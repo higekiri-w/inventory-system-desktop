@@ -173,9 +173,11 @@ git -C "$repo" commit -qm design
 (cd "$repo" && PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed)
 flags="--locked -p inventory-system-dev-tools --no-default-features"
 diff -u <(printf '%s\n' "cargo run $flags --bin generate_traceability -- --check" "cargo test $flags --test doc_design --test doc_import") "$STUB_LOG"
-echo 'exit 7' >> "$tmp/bin/cargo"
-if (cd "$repo" && PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed); then
-    fail "changed swallowed a document check failure"
-fi
+echo 'if [[ "$1" == "$FAIL_AT" ]]; then exit 7; fi' >> "$tmp/bin/cargo"
+for failed in run test; do
+    if (cd "$repo" && FAIL_AT="$failed" PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed); then
+        fail "changed swallowed a cargo $failed failure"
+    fi
+done
 
 echo "PASS: local-ci"

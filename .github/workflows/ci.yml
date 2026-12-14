@@ -169,6 +169,19 @@ jobs:
           df -h .
           du -sh target 2>/dev/null || true
 
+      # D-190: inspect Cargo's resolved targets without running the same tests twice.
+      - name: Check dev-tools targets
+        shell: bash
+        run: |
+          cargo metadata --locked --no-deps --format-version 1 | jq -e '
+            .packages[] | select(.name == "inventory-system-dev-tools") |
+            .features.default == ["app"] and
+            .features.app == ["dep:inventory-system-tauri-scaffold"] and
+            any(.dependencies[]; .name == "inventory-system-tauri-scaffold" and .optional) and
+            ([.targets[] | select(.kind == ["test"] and (.test | not)) | .name] | sort) == ["doc_design","doc_import"] and
+            all(.targets[] | select(.kind == ["bin"]);
+              .["required-features"] == (if .name == "generate_traceability" then null else ["app"] end))'
+
       - name: cargo test
         run: cargo test
 

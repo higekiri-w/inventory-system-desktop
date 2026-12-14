@@ -244,7 +244,9 @@ doc_trace() {
 }
 req=docs/spec/requirements.md
 doc_trace true "$req"
-doc_trace true docs/function-design/example.md docs/ci.md docs/FUNCTION_DESIGN.md
+output="$(printf '%s\n' docs/function-design/example.md docs/ci.md docs/FUNCTION_DESIGN.md | "$CLASSIFIER" --with-doc-trace --files-from-stdin)"
+assert_value "$output" doc_trace true
+assert_value "$output" workflow true
 doc_trace false docs/ci.md
 for other in README.md docs/example.txt docs/function-design/90-traceability.md src/lib/bindings.ts src/example.test.ts src-tauri/build.rs scripts/ci/check-doc-trace.sh unclassified; do
     doc_trace false "$req" "$other"

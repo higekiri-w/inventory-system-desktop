@@ -44,7 +44,7 @@ print_result() {
     printf 'workflow=%s\n' "$workflow"
     printf 'unknown=%s\n' "$unknown"
     # D-190: keep the nine-key contract for existing callers (including pr-gate).
-    if [[ "$with_doc_trace" == true ]]; then
+    if [[ "$with_doc_trace" == true || ( "$mode" == refs && "${INVENTORY_DOC_TRACE_REFS:-}" == 1 ) ]]; then
         local doc_trace=false
         if [[ "$docs_only" == true && "$docs" == true && "$traceability" == true &&
               "$rust" == false && "$generated" == false && "$frontend" == false &&

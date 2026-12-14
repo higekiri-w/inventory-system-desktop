@@ -39,6 +39,16 @@ full['rust_drift']['outputs']={'bindings':'success','trace':'success','doc_trace
 light=copy.deepcopy(needs)
 light['changes']['outputs'].update(doc_trace='true',rust_drift='true',traceability='true')
 light['rust_drift'].update(result='success',outputs={'bindings':'skipped','trace':'skipped','doc_trace':'success'})
+normal=copy.deepcopy(full)
+normal['changes']['outputs']['unknown']='false'
+run(normal,True)
+normal['changes']['outputs']['rust_drift']='false'
+run(normal,False)
+policy=copy.deepcopy(light)
+policy['changes']['outputs']['workflow']='true'
+run(policy,False)
+policy['workflow']['result']='success'
+run(policy,True)
 for route in (full,light):
     run(route,True)
     data=copy.deepcopy(route); del data['rust_drift']['outputs']; run(data,False)
@@ -48,6 +58,9 @@ for route in (full,light):
         if result=='success':
             data=copy.deepcopy(route); del data['rust_drift']['outputs'][step]; run(data,False)
 for key in ('generated','rust','frontend','env','unknown','traceability','docs','rust_drift'):
-    data=copy.deepcopy(light); f=data['changes']['outputs']; f[key]='true' if f[key]=='false' else 'false'; run(data,False)
+    data=copy.deepcopy(light)
+    for job in data: data[job]['result']='success'
+    f=data['changes']['outputs']; f[key]='true' if f[key]=='false' else 'false'
+    run(data,False)
 print('PASS: merge-gate')
 PY

@@ -66,7 +66,7 @@ local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD�
 
 `classify-changes.sh`の既存9key（rust/rust_drift/frontend/docs/env/generated/traceability/workflow/unknown）を共有する。workflow=trueはworkflow回帰の意味だけで、consumerがRust/frontendへ再昇格させない。詳細path表はMG-D4。rename/copyの両pathと削除を分類し、未知path/比較不能はfull fallback。
 
-D-190 の対象を選ぶときだけ `--with-doc-trace` で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、取込契約の既存試験を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
+D-190 の対象を選ぶときだけ `--with-doc-trace`（共有フックは旧版の分類器と互換にするため単一 ref を `INVENTORY_DOC_TRACE_REFS=1` で通知）で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、取込契約の既存試験を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
 
 ## Pre-push Contract
 
