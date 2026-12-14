@@ -56,6 +56,8 @@ export function useStockMovements(args: {
 - movement の `source` と計数の `count.source` が null の場合は行を落とさず、「元記録なし」を表示する。
 - 未知の `movement_type` はエラーにせず、元文字列を outline Badge で表示する。
 
+実装待ち。D-191 の確定した行は従来の入庫記録を参照する。下書きの編集・削除・復帰は在庫変動を作らない。
+
 ### 66.2 Design Decisions
 
 | ID | 決定 | 理由 / 棄却案 |
