@@ -53,6 +53,7 @@ const mockListSuppliers = vi.mocked(commands.listSuppliers);
 const mockListReceivings = vi.mocked(commands.listReceivings);
 const mockSearchProducts = vi.mocked(commands.searchProducts);
 const mockCreateReceiving = vi.mocked(commands.createReceiving);
+const proceed = vi.fn();
 let blockerStatus: "idle" | "blocked" = "idle";
 
 function shouldBlockCurrentNavigation(): boolean {
@@ -81,6 +82,7 @@ function renderPage() {
 beforeEach(() => {
   installDraftFixtures();
   blockerStatus = "idle";
+  proceed.mockClear();
   mockUseBlocker.mockImplementation(() =>
     blockerStatus === "blocked"
       ? {
@@ -88,7 +90,7 @@ beforeEach(() => {
           reset: vi.fn(() => {
             blockerStatus = "idle";
           }),
-          proceed: vi.fn(),
+          proceed,
         }
       : { status: "idle" as const },
   );
@@ -153,4 +155,59 @@ describe("ReceivingPage unsaved guard (UI-USW-D1/D3 / SPEC-UISN-2)", () => {
     });
     expect(shouldBlockCurrentNavigation()).toBe(false);
   });
+});
+
+it("TD-1462: 競合時は別画面への移動でも、更新された入力を読み直すまで破棄しない", async () => {
+  const user = userEvent.setup();
+  const { rerenderPage } = renderPage();
+  const note = screen.getByLabelText("備考");
+  await user.type(note, "手元");
+  const save = vi.mocked(commands.saveReceivingDraft);
+  save.mockClear().mockResolvedValueOnce({
+    status: "error",
+    error: {
+      kind: "idempotency_conflict",
+      field: null,
+      error_id: null,
+      stocktake_recovery: null,
+      message: "版が違います",
+    },
+  });
+  let revision = 1;
+  const read = vi.mocked(commands.getReceivingDraft);
+  read.mockClear().mockImplementation((id) =>
+    Promise.resolve({
+      status: "ok",
+      data: {
+        draft_id: id,
+        revision,
+        state: "editing",
+        updated_at: "2026-12-15T10:20:00",
+        input: { ...save.mock.calls[0][0].input, note: "保存分" + String(revision) },
+        pending: null,
+        result: null,
+        review_row_ids: [],
+      },
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+  expect(await screen.findByText(/保存分1/)).toBeVisible();
+  function navigate() {
+    expect(shouldBlockCurrentNavigation()).toBe(true);
+    blockerStatus = "blocked";
+    rerenderPage();
+  }
+  navigate();
+  revision = 2;
+  await user.click(await screen.findByRole("button", { name: "入力を破棄" }));
+  expect(await screen.findByText(/保存分2/)).toBeVisible();
+  expect(proceed).not.toHaveBeenCalled();
+  expect(note).toHaveValue("手元");
+  navigate();
+  await user.click(await screen.findByRole("button", { name: "入力を破棄" }));
+  await waitFor(() => {
+    expect(proceed).toHaveBeenCalledTimes(1);
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(save).toHaveBeenCalledTimes(1);
 });

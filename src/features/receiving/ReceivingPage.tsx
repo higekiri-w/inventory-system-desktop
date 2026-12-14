@@ -474,7 +474,7 @@ function useReceivingEditor() {
       throw new Error("下書きの版が古いため、最新の内容を確認してください。");
     if (d.state === "deleted" || (req && !matchesAttempt(d, req, input))) {
       setConflict(true);
-      throw new Error("送信した入庫と保存先の状態が一致しません。");
+      throw new Error("送信した入庫と保存済みの内容が一致しません。");
     }
     return d;
   }
@@ -1058,89 +1058,155 @@ function DraftRemoval({
   );
 }
 
-function DraftConflict({ draft, resetForm, wholesalersQuery }: ReceivingEditor) {
+function DraftConflict({
+  draft,
+  resetForm,
+  wholesalersQuery,
+  supplierOptions,
+  unsavedChanges,
+}: ReceivingEditor) {
   const [open, setOpen] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  const checking = useRef<symbol | null>(null);
   const latest = useQuery({
-    queryKey: queryKeys.receivings.draft(draft.id, draft.revision),
+    queryKey: [...queryKeys.receivings.draft(draft.id, draft.revision), "conflict"],
     queryFn: async () => {
       const d = await unwrapResult(commands.getReceivingDraft(draft.id), {
         source: "commands",
         cmd: "get_receiving_draft",
       });
       if (d.draft_id !== draft.id || d.revision < draft.revision)
-        throw new Error("下書きの版を確認できません。");
+        throw new Error("同じ下書きの最新の内容を確認できません。");
       return d;
     },
-    enabled: open,
     staleTime: 0,
     retry: false,
     gcTime: 0,
   });
+  const navigating = unsavedChanges.isBlocked;
   const current = latest.data;
+  const ready = latest.isSuccess && !latest.isFetching;
+  function cancel() {
+    checking.current = null;
+    setOpen(false);
+    if (navigating) unsavedChanges.continueEditing();
+  }
+  async function discard() {
+    if (!ready || !current || checking.current) return;
+    const request = Symbol();
+    checking.current = request;
+    // 一覧への復帰と他画面への移動で同じ確認を使う。取消後の応答では破棄しない。
+    const next = await latest.refetch();
+    if (checking.current !== request) return;
+    if (
+      !next.isSuccess ||
+      next.data.revision !== current.revision ||
+      next.data.state !== current.state
+    ) {
+      setUpdated(next.isSuccess);
+      cancel();
+      return;
+    }
+    if (navigating) unsavedChanges.discardAndProceed();
+    else resetForm();
+  }
   return (
-    <div role="alert" className="space-y-2">
-      <p>保存先が更新されています。この入力では上書きも確定もできません。</p>
+    <section className="space-y-2 rounded-md border p-4" aria-label="保存済みの内容">
+      <p role="alert" className="font-medium">
+        この下書きは更新されました。手元の入力は残っています。上書きせず、保存済みの内容と見比べてください。
+      </p>
+      {updated && ready && (
+        <p role="alert">下書きが再び更新されました。もう一度確認してください。</p>
+      )}
+      {latest.isFetching ? (
+        <p role="status">保存済みの内容を確認しています…</p>
+      ) : latest.isError ? (
+        <div role="alert">
+          {describeError(latest.error)}
+          <Button variant="outline" onClick={() => void latest.refetch()}>
+            再読込
+          </Button>
+        </div>
+      ) : (
+        current && (
+          <>
+            <strong>
+              保存済みの内容（
+              {current.state === "committed"
+                ? "確定時点"
+                : current.state === "pending"
+                  ? "確定待ち"
+                  : current.state === "deleted"
+                    ? "削除済み"
+                    : "入力中"}
+              ）
+            </strong>
+            <DraftDetails row={current} wholesalers={wholesalersQuery.data ?? []} />
+            <p>
+              伝票の日付 {current.input.slip_date ?? "届いた日と同じ"} / 取引先{" "}
+              {current.input.supplier_id === null
+                ? "未指定"
+                : (supplierOptions.find((s) => s.id === current.input.supplier_id)?.name ??
+                  "未確認")}
+            </p>
+            {current.input.note && <p className="wrap-anywhere">備考 {current.input.note}</p>}
+            {current.input.rows.length > 0 && (
+              <details>
+                <summary className="cursor-pointer">保存済みの明細をすべて見る</summary>
+                <ul className="max-h-64 overflow-auto">
+                  {current.input.rows.map((row) => (
+                    <li className="wrap-anywhere" key={row.row_id}>
+                      {row.product_name || "商品名未入力"} /{row.product_code ?? "新商品"}
+                      {row.new_product?.jan_code ? "（" + row.new_product.jan_code + "）" : null}/
+                      {row.quantity
+                        ? row.quantity + formatStockUnitLabel(row.stock_unit)
+                        : "数量未入力"}
+                      / {row.cost_price ? "実原価 " + row.cost_price + "円" : "実原価未入力"}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )
+      )}
       <Button
         variant="outline"
+        disabled={!ready}
         onClick={() => {
           setOpen(true);
         }}
       >
-        保存先を確認
+        入力を破棄して一覧へ
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open || navigating}
+        onOpenChange={(next) => {
+          if (!next) cancel();
+        }}
+      >
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>保存先を確認</DialogTitle>
+            <DialogTitle>手元の入力を破棄しますか？</DialogTitle>
             <DialogDescription>
-              一覧に戻ると、この画面の入力は破棄されて元に戻せません。保存先の内容は変更しません。
+              {latest.isFetching
+                ? "保存済みの内容を確認しています。"
+                : latest.isError
+                  ? "内容を確認できません。入力に戻って再読込してください。"
+                  : "この画面の入力は元に戻せません。保存済みの内容は変わりません。"}
             </DialogDescription>
           </DialogHeader>
-          {latest.isFetching ? (
-            "読込中…"
-          ) : latest.isError ? (
-            <div>
-              {describeError(latest.error)}
-              <Button onClick={() => void latest.refetch()}>再読込</Button>
-            </div>
-          ) : (
-            current && (
-              <>
-                <strong>
-                  {current.state === "committed"
-                    ? "入庫済み"
-                    : current.state === "pending"
-                      ? "確定待ち"
-                      : current.state === "deleted"
-                        ? "削除済み"
-                        : "入力中"}
-                </strong>
-                <DraftDetails row={current} wholesalers={wholesalersQuery.data ?? []} />
-              </>
-            )
-          )}
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setOpen(false);
-              }}
-            >
+            <Button variant="outline" onClick={cancel}>
               入力に戻る
             </Button>
-            <Button
-              disabled={!latest.isSuccess || latest.isFetching}
-              variant="destructive"
-              onClick={() => {
-                resetForm();
-              }}
-            >
-              入力を破棄して一覧へ
+            <Button variant="destructive" disabled={!ready} onClick={() => void discard()}>
+              入力を破棄
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }
 
@@ -1707,7 +1773,7 @@ export function ReceivingPage() {
   } = editor;
   return (
     <PageShell>
-      <UnsavedChangesDialog warning={unsavedChanges} />
+      {!editor.hasConflict && <UnsavedChangesDialog warning={unsavedChanges} />}
       {result !== null ? (
         <CostDiffDialog
           key={result.record_id}
