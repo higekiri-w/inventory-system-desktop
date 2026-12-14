@@ -1,4 +1,4 @@
-# 商品の表入力と入庫の下書き・新規行の一括確定（D-190）
+# 商品の表入力と入庫の下書き・新規行の一括確定（D-191）
 
 ## Workflow State
 
@@ -30,7 +30,7 @@ JAN の一部や別色を誤加算する。採番だけ、または伝票の一�
 
 ## Scope
 
-2026-12-13 の TD-1399・1402・1404〜1409 と [D-190](../decision-log.md) による設計の後続。設計の履歴を引き継ぎ、設計文書のうち実装する節だけを実装済みに同期する。一つの表を両入口で使い、入庫から新商品だけを保存する途中の経路を作らない。
+2026-12-13 の TD-1399・1402・1404〜1409 と [D-191](../decision-log.md) による設計の後続。設計の履歴を引き継ぎ、設計文書のうち実装する節だけを実装済みに同期する。一つの表を両入口で使い、入庫から新商品だけを保存する途中の経路を作らない。
 
 1. 商品。[20](../function-design/20-io-product-repo.md) §2.3、[30](../function-design/30-biz-product-service.md) §4.2〜3、[40](../function-design/40-cmd-product.md)。src-tauri/src の db/product_repo.rs、biz/product_service.rs とその子、biz/instore_code.rs、cmd/product_cmd.rs。既存の検証、予約・占有と発番、棚卸し、ログの処理をトランザクションを借りる内部処理に切り出す。単品の公開契約と再登録は維持。表は全行の入力を先に検証し、他行の元JANを発番候補から除く。既存群と表内を区別して照合し、最後に行別の番号を読み直す。単独表は既存の再送表で結果を照合する。
 2. 入庫。[31](../function-design/31-biz-inventory-service.md) §12.2〜3・12.8、[44](../function-design/44-cmd-inventory.md) §23.4。db/{mod,migration,receiving_repo}.rs と追加版、biz/inventory_service の receiving と下書き、cmd/receiving_cmd.rs。新しい版は [22](../function-design/22-mnt-migration.md) §31 と [下書き](../db-design/transaction-tables.md) に従い空の表を追加する。入力の保存・削除・復帰の版競合を検出する。確定待ちを保存してから、書込みロック内で同じ版の要求・状態を照合し、商品・採番・明細・履歴・ログ・確定結果を一緒に確定する。既存品のみの入庫にも下書きを使う。従来の create_receiving は備考除外などを維持し、内部の書込みを共用。原価差の提示は初回成功後のみ。
@@ -39,7 +39,7 @@ JAN の一部や別色を誤加算する。採番だけ、または伝票の一�
 5. [61](../function-design/61-ui-receiving.md) §61.1〜9。src/features/receiving の ReceivingPage、types、lib、同画面のテスト。行IDを追加し、既存商品と作成中の行を区別。商品追加欄と候補は [catalog ⑮](../design-system/02-component-catalog.md) を保ち、直接読取りは完全一致を用いる。0件時に単品画面へ移る案内・テストを置き換える。直前の読取りだけを戻す。入庫1件の保存は直列化し、古い結果を採用しない。復帰・削除・確認・Windows の閉じると画面遷移は [UI 技術](../UI_TECH_STACK.md) §6.11。既存の src/lib/window-close-guard.ts と hooks/useUnsavedChangesWarning.ts、再読込みは src/lib/invalidation-contract.ts・query-keys.ts と src/test/invalidation-oracle.ts を照合する。新規 route・依存追加はしない。
 6. 変更した契約の実装待ち表記と [対応表](../FUNCTION_DESIGN.md)、画面・DB設計と architecture の対応、生成物・試験を同期する。docs/function-design/90-traceability.md は generate_traceability で生成。設計から変更があれば旧記述を検索し、同じ変更で使用者、試験、手順、正本を直す。
 
-### D-190 の具体化と正本への同期
+### D-191 の具体化と正本への同期
 
 - [44 §23.4](../function-design/44-cmd-inventory.md) の一覧は [下書きの状態](../db-design/transaction-tables.md) と 61 §61.6 に従い、入力中に加え確定待ちを必ず返す。確定済みの応答を失ったときのため、同じ一覧コマンドに確定済みの結果を更新日時・ID順に辿れる区分を持たせる。入庫済み側の「確定結果を見る」から対象IDを得て結果を照合する。入力中の一覧には出さない。最近の入庫の件数、URL、アプリの記憶だけに頼らない。再開で自動確定せず、伝票・入庫履歴との照合を案内する。控えを戻す動作は扱わない。
 - [31 §12.3](../function-design/31-biz-inventory-service.md) の業務失敗が確実なら同じ待ち状態の版だけを条件に入力中へ戻し版を進め、前の要求を拒否する。入力に戻す前に get_receiving_draft で戻した後の版と内容を読み、次の自動保存でその版を使う。状態更新の失敗や結果不明では照合まで変更禁止。待ちを再試行する場合も同じ識別子・版・確認内容に限る。61 §61.3〜9 の従来の一律の編集・別キー発行と C4 だけの試験を分ける。旧コマンドの契約試験は保つ。
@@ -48,7 +48,7 @@ JAN の一部や別色を誤加算する。採番だけ、または伝票の一�
 - [UI 技術](../UI_TECH_STACK.md) §6.11 UI-USW-D1〜5 を先に同期する（2026-12-14、TD-1413）。UI-USW-D3 (a) は同じ画面の進行中と未保存を一つの hook で排他的に扱う。T16〜T18 を照合する。自動保存・入庫確定の処理中はアプリ内の画面遷移を止める。Windows の ×・Alt+F4 は UI-USW-D5 に沿い「待つ」が既定で、警告を読んで「閉じる」も選べる。下書き保存中は直近の変更が残らない可能性と入庫の続きを、確定中は次回の入庫記録で確定待ちと入庫済みの「確定結果を見る」を確認する手順を案内。既存の取込み・取消の文と操作を保つ。
 - 未送信・保存失敗で画面遷移や × を選んだときは、最初の保存前なら入力全体を失う、保存済みの版があれば最後の保存後の変更だけを失うと表示する。編集続行を既定にして明示破棄と分ける。保存応答を失い成否が分からない時は残る量を断定せず、再読込みで確認する。
 - 入庫用の追加コマンドと表の確定・番号照合、同じ画面で保存と並行する search_products など DB ロックを待つ呼出しは main thread を塞がないよう `#[tauri::command(async)]` とし、assert_commands_run_off_main_thread で検査する。既存の create_receiving は旧要求の再送を検証できる互換入口として保ち、新画面からは呼ばない。design_compliance_test.rs に合わせて公開関数の署名を正本のコードブロックに記す。例外一覧を広げない。
-- 61 §61.3〜9 と ReceivingPage.test.tsx、ReceivingPage.unsaved-guard.test.tsx、ReceivingPage.stale-search.test.tsx、ReceivingPage.suggest.test.tsx は旧案内・失敗後の無条件編集・再取得先を D-190 に合わせる。[74](../function-design/74-ui-operation-logs.md) §74.5.2 と src/features/operation-logs/operation-type-labels.ts は receiving_draft_delete・receiving_draft_restore を「入庫下書きの削除」「入庫下書きの復帰」とする。src-tauri/src/seed_demo.rs の既存のデモ用処理だけは参照元の下書きを入庫記録より前に扱い、別の消去操作を加えない。
+- 61 §61.3〜9 と ReceivingPage.test.tsx、ReceivingPage.unsaved-guard.test.tsx、ReceivingPage.stale-search.test.tsx、ReceivingPage.suggest.test.tsx は旧案内・失敗後の無条件編集・再取得先を D-191 に合わせる。[74](../function-design/74-ui-operation-logs.md) §74.5.2 と src/features/operation-logs/operation-type-labels.ts は receiving_draft_delete・receiving_draft_restore を「入庫下書きの削除」「入庫下書きの復帰」とする。src-tauri/src/seed_demo.rs の既存のデモ用処理だけは参照元の下書きを入庫記録より前に扱い、別の消去操作を加えない。
 - 番号衝突の説明は競合情報を保持し、トランザクションの所有者がロールバック後に書込み前のデータで組み立てる。下書き一覧は要約のみ、同じ最終更新時刻はID順、既存のページ上限で分割。保存する入力と行IDはサイズを検査し、超過時は対象と直し方を示して保存内容を保つ。設計の親は #356、その親は #350。先行の差分を合格済みの実機証拠とみなさない。
 
 ## Acceptance Criteria
@@ -60,7 +60,7 @@ JAN の一部や別色を誤加算する。採番だけ、または伝票の一�
 
 ## Design Readiness
 
-- 設計済み。[D-190](../decision-log.md)、[画面](../SCREEN_DESIGN.md)、[DB](../DB_DESIGN.md) と下表の設計で表からの登録、入庫中の未登録品、同じJANの別色の訂正、入庫途中の中断・再開を実装する。元JANなしは D-189、原価と長さは D-113、伝票日は D-178。設計は #350 を含む先行ブランチに依存するため、先行の変更時は再照合する。
+- 設計済み。[D-191](../decision-log.md)、[画面](../SCREEN_DESIGN.md)、[DB](../DB_DESIGN.md) と下表の設計で表からの登録、入庫中の未登録品、同じJANの別色の訂正、入庫途中の中断・再開を実装する。元JANなしは D-189、原価と長さは D-113、伝票日は D-178。設計は #350 を含む先行ブランチに依存するため、先行の変更時は再照合する。
 - 実装対象外の判断。過不足の精算と追加入庫日、セール終了後の扱いは [未決判断](../Plans.md)。入力する受取分だけを今回の入庫とし、過不足の管理を済ませたことにしない。
 - 以下は合成例、実測値ではない。破壊的な試験は隔離した合成DBだけで行い、実データ、バックアップ、ログを追跡対象に入れない。
 
