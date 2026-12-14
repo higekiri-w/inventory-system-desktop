@@ -105,6 +105,12 @@ async function addSingleProduct(user: ReturnType<typeof userEvent.setup>) {
   expect(await screen.findByText("MS-001")).toBeInTheDocument();
 }
 
+function expectNoRegistrationGuidance() {
+  expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/未登録商品の場合は/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+}
+
 beforeEach(() => {
   mockScrollTo.mockReset();
   vi.stubGlobal("scrollTo", mockScrollTo);
@@ -121,6 +127,11 @@ beforeEach(() => {
     },
   });
 });
+
+const noMatches = {
+  status: "ok" as const,
+  data: { items: [], total_count: 0, page: 1, per_page: 10 },
+};
 
 describe("ManualSalePage (UI-04 / REQ-203)", () => {
   it("REQ-208 / 65 §65.5b（T12）: 直近の一覧は取り消した手動販売を「取消済み」で出す", async () => {
@@ -368,6 +379,7 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
     await user.type(await screen.findByLabelText("手動販売商品検索"), "布{enter}");
 
     expect(await screen.findByText("候補から手動販売する商品を選んでください")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
     expect(screen.queryByLabelText("MS-001 の数量")).not.toBeInTheDocument();
 
     await user.click(screen.getAllByRole("button", { name: "手動販売に追加" })[1]);
@@ -375,16 +387,35 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
     expect(await screen.findByLabelText("MS-002 の数量")).toBeInTheDocument();
   });
 
-  it("REQ-203 shows product registration guidance for no match and unsaved rows", async () => {
+  it("UI-04-D4: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithClient(<ManualSalePage />);
+    expectNoRegistrationGuidance();
+    const input = screen.getByLabelText("手動販売商品検索");
+    mockSearchProducts.mockResolvedValue(noMatches);
+    await user.type(input, "X{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("販売日"), { target: { value: "2024-01-01" } });
+    await user.type(input, "{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+
+    unmount();
+    renderWithClient(<ManualSalePage />);
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+  });
+
+  it("REQ-203 shows product registration guidance for no match and unsaved rows（UI-04-D4 同文の検索失敗と再試行）", async () => {
     const user = userEvent.setup();
     renderWithClient(<ManualSalePage />);
     await addSingleProduct(user);
-    mockSearchProducts.mockResolvedValue({
-      status: "ok",
-      data: { items: [], total_count: 0, page: 1, per_page: 10 },
-    });
+    mockSearchProducts.mockResolvedValueOnce(noMatches);
 
-    await user.type(screen.getByLabelText("手動販売商品検索"), "missing{enter}");
+    const input = screen.getByLabelText("手動販売商品検索");
+    await user.type(input, "missing{enter}");
 
     expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
     expect(
@@ -400,6 +431,31 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
       "href",
       "/products/new",
     );
+
+    const pending = createDeferred<Awaited<ReturnType<typeof commands.searchProducts>>>();
+    mockSearchProducts.mockReturnValueOnce(pending.promise);
+    await user.type(input, "{enter}");
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+    pending.resolve({
+      status: "error",
+      error: {
+        kind: "validation",
+        message: "該当する商品がありません",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+    expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
+    expect(screen.getByLabelText("MS-001 の数量")).toBeInTheDocument();
+
+    await user.type(input, "{enter}");
+    await waitFor(() => {
+      expect(screen.getByLabelText("MS-001 の数量")).toHaveValue(2);
+    });
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
   });
 
   it("REQ-203 merges duplicate product codes into one row", async () => {
@@ -693,10 +749,7 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
 
     renderWithClient(<ManualSalePage />);
     await addSingleProduct(user);
-    mockSearchProducts.mockResolvedValue({
-      status: "ok",
-      data: { items: [], total_count: 0, page: 1, per_page: 10 },
-    });
+    mockSearchProducts.mockResolvedValue(noMatches);
     await user.type(screen.getByLabelText("手動販売商品検索"), "missing{enter}");
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
 

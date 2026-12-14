@@ -181,6 +181,12 @@ function dropReceipt(file: File) {
   });
 }
 
+function expectNoRegistrationGuidance() {
+  expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/未登録商品の場合は/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+}
+
 beforeEach(() => {
   mockScrollTo.mockReset();
   vi.stubGlobal("scrollTo", mockScrollTo);
@@ -191,6 +197,11 @@ beforeEach(() => {
   mockSaveReceiptImage.mockReset();
   mockDefaultQueries();
 });
+
+const noMatches = {
+  status: "ok" as const,
+  data: { items: [], total_count: 0, page: 1, per_page: 10 },
+};
 
 describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
   it("UI-03-D25 (U8): 明細表の上に 2 つの答えの説明と確かめ方の案内を文で出し、案内に link・ボタンは無い。新しい行は未選択", async () => {
@@ -811,6 +822,67 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
     );
   });
 
+  it("UI-03-D9: 該当なしと同文の検索失敗では商品登録を案内せず再試行できる", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<ReturnExchangePage />);
+    await addSingleProduct(user);
+    const input = screen.getByLabelText("返品・交換商品検索");
+    mockSearchProducts.mockResolvedValueOnce(noMatches);
+    await user.type(input, "X{enter}");
+    expect(await screen.findByText(/この画面の入力は残りません/)).toBeInTheDocument();
+    expect(screen.getByText(/未登録商品の場合は/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "商品登録へ進む" })).toHaveAttribute(
+      "href",
+      "/products/new",
+    );
+
+    const pending = createDeferred<Awaited<ReturnType<typeof commands.searchProducts>>>();
+    mockSearchProducts.mockReturnValueOnce(pending.promise);
+    await user.type(input, "{enter}");
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+    pending.resolve({
+      status: "error",
+      error: {
+        kind: "validation",
+        message: "該当する商品がありません",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+    expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
+    expect(screen.getByLabelText("RT-001 の数量")).toBeInTheDocument();
+
+    await user.type(input, "{enter}");
+    await waitFor(() => {
+      expect(screen.getByLabelText("RT-001 の数量")).toHaveValue(2);
+    });
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+  });
+
+  it("UI-03-D9: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithClient(<ReturnExchangePage />);
+    expectNoRegistrationGuidance();
+    const input = screen.getByLabelText("返品・交換商品検索");
+    mockSearchProducts.mockResolvedValue(noMatches);
+    await user.type(input, "X{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("返品日"), { target: { value: "2024-01-01" } });
+    await user.type(input, "{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+
+    unmount();
+    renderWithClient(<ReturnExchangePage />);
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+  });
+
   it("hides product registration recovery link while a save is pending", async () => {
     const user = userEvent.setup();
     const deferred = createDeferred<Awaited<ReturnType<typeof commands.createReturn>>>();
@@ -818,10 +890,7 @@ describe("ReturnExchangePage (UI-03 / REQ-202)", () => {
 
     renderWithClient(<ReturnExchangePage />);
     await addSingleProduct(user);
-    mockSearchProducts.mockResolvedValueOnce({
-      status: "ok",
-      data: { items: [], total_count: 0, page: 1, per_page: 10 },
-    });
+    mockSearchProducts.mockResolvedValueOnce(noMatches);
     await user.type(screen.getByLabelText("返品・交換商品検索"), "NO-HIT{enter}");
 
     expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
@@ -1222,6 +1291,7 @@ it.each([
     renderWithClient(<ReturnExchangePage />);
     await user.type(await screen.findByLabelText("返品・交換商品検索"), "単位{enter}");
     const candidate = (await screen.findByText("UNIT-001")).closest("tr");
+    expectNoRegistrationGuidance();
     if (candidate === null) throw new Error("expected table structure");
     expect(within(candidate).getByText(display)).toBeInTheDocument();
     await user.click(within(candidate).getByRole("button", { name: "戻りに追加" }));

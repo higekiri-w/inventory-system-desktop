@@ -132,6 +132,11 @@ const internalError = {
   },
 };
 
+const sameTextFailure = {
+  status: "error",
+  error: { ...internalError.error, kind: "validation", message: "該当する商品がありません" },
+} as const;
+
 async function addTo(
   user: ReturnType<typeof userEvent.setup>,
   label: string,
@@ -146,6 +151,12 @@ async function fillBothSides(user: ReturnType<typeof userEvent.setup>) {
   expect(await screen.findByLabelText("TR-M1 の数量")).toBeInTheDocument();
   await addTo(user, IN_SEARCH, scrap);
   expect(await screen.findByLabelText("TR-01 の数量")).toBeInTheDocument();
+}
+
+function expectNoRegistrationGuidance() {
+  expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/未登録商品の場合は/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 }
 
 beforeEach(() => {
@@ -201,6 +212,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     expect(screen.getAllByLabelText("TR-M1 の数量")).toHaveLength(1);
     await addTo(user, OUT_SEARCH, scrap);
     expect(await screen.findByText("この商品は「増やす商品」に入っています")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
     expect(screen.getAllByLabelText("TR-01 の数量")).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("TR-M1 の数量"), { target: { value: "1.5" } });
@@ -222,6 +234,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     mockSearchProducts.mockResolvedValueOnce(searchResult([fabric, scrap]));
     await user.type(screen.getByLabelText(IN_SEARCH), "合成{enter}");
     expect(await screen.findByText("候補から増やす商品を選んでください")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
     await user.click(screen.getAllByRole("button", { name: "増やす商品に追加" })[1]);
     const inTable = await screen.findByRole("table", { name: "増やす商品（先）" });
     expect(within(inTable).getByText("TR-01")).toBeInTheDocument();
@@ -308,6 +321,9 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     mockCreateTransfer.mockReturnValue(deferred.promise);
     renderWithClient(<StockTransferPage />);
     await fillBothSides(user);
+    mockSearchProducts.mockResolvedValueOnce(searchResult([]));
+    await user.type(screen.getByLabelText(IN_SEARCH), "X{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: SAVE }));
     expect(
@@ -320,8 +336,10 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     expect(screen.getByLabelText("TR-01 の数量")).toBeDisabled();
     expect(screen.getByRole("button", { name: "リセット" })).toBeDisabled();
 
+    expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
     deferred.resolve(okResult(42));
     expect(await screen.findByText(/詰め替え・切り分けを記録しました/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -615,14 +633,56 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     },
   );
 
-  it("U18 / §79.6: 検索 0 件はその欄の近くに案内・商品登録への導線・未保存の入力が残らない警告を出し、既存の行を保つ", async () => {
+  it("UI-16-D3: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithClient(<StockTransferPage />);
+    expectNoRegistrationGuidance();
+    const input = screen.getByLabelText(IN_SEARCH);
+    mockSearchProducts.mockResolvedValue(searchResult([]));
+    await user.type(input, "X{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("詰め替え・切り分けた日"), {
+      target: { value: "2024-01-01" },
+    });
+    await user.type(input, "{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+    expect(screen.queryByText(/この画面の入力は残りません/)).toBeInTheDocument();
+
+    unmount();
+    renderWithClient(<StockTransferPage />);
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+  });
+
+  it("UI-16-D3: 反対側の検索では該当なしの案内を消さない", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<StockTransferPage />);
+    mockSearchProducts.mockResolvedValueOnce(searchResult([]));
+    const out = screen.getByLabelText(OUT_SEARCH);
+    await user.type(out, "X{enter}");
+    expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
+
+    mockSearchProducts.mockResolvedValueOnce(sameTextFailure);
+    await user.type(screen.getByLabelText(IN_SEARCH), "Y{enter}");
+    await waitFor(() => {
+      expect(screen.getAllByText("該当する商品がありません")).toHaveLength(2);
+    });
+    expect(out.closest("section")).toContainElement(
+      screen.getByRole("link", { name: "商品登録へ進む" }),
+    );
+  });
+
+  it("U18 / §79.6: 検索 0 件はその欄の近くに案内・商品登録への導線・未保存の入力が残らない警告を出し、既存の行を保つ（UI-16-D3 同文の検索失敗と再試行）", async () => {
     const user = userEvent.setup();
     renderWithClient(<StockTransferPage />);
     await addTo(user, OUT_SEARCH, fabric);
     expect(await screen.findByLabelText("TR-M1 の数量")).toBeInTheDocument();
 
     mockSearchProducts.mockResolvedValueOnce(searchResult([]));
-    await user.type(screen.getByLabelText(IN_SEARCH), "missing{enter}");
+    const input = screen.getByLabelText(IN_SEARCH);
+    await user.type(input, "missing{enter}");
 
     expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
     expect(
@@ -640,6 +700,21 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
       "/products/new",
     );
     expect(screen.getByLabelText("TR-M1 の数量")).toBeInTheDocument();
+
+    const pending = createDeferred<Awaited<ReturnType<typeof commands.searchProducts>>>();
+    mockSearchProducts.mockReturnValueOnce(pending.promise);
+    await user.type(input, "{enter}");
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+    pending.resolve(sameTextFailure);
+    expect(await screen.findByText("該当する商品がありません")).toBeInTheDocument();
+    expectNoRegistrationGuidance();
+    expect(screen.getByLabelText("TR-M1 の数量")).toBeInTheDocument();
+
+    mockSearchProducts.mockResolvedValueOnce(searchResult([scrap]));
+    await user.type(input, "{enter}");
+    expect(await screen.findByLabelText("TR-01 の数量")).toBeInTheDocument();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
   });
 
   it("U18 / §79.6: 検索の失敗は describeError の文をその欄の近くに出し、既存の行を保つ", async () => {

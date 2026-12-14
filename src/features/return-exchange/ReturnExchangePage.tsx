@@ -49,6 +49,7 @@ import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { unwrapResult } from "@/lib/invoke";
 import { scrollPageToTop } from "@/lib/page-scroll";
+import { NO_PRODUCT_MATCH, type ProductSearchNotice } from "@/lib/product-search-notice";
 import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { buildSaveImageRequest, getAllowedReceiptExtension } from "./lib/receipt-image";
@@ -240,7 +241,7 @@ export function ReturnExchangePage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
   const [addDirection, setAddDirection] = useState<ReturnDirection>("in");
-  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [searchNotice, setSearchNotice] = useState<ProductSearchNotice | null>(null);
   const [candidates, setCandidates] = useState<ProductCandidate[]>([]);
   const [receipt, setReceipt] = useState<ReceiptImageState | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(createReturnExchangeIdempotencyKey);
@@ -375,7 +376,7 @@ export function ReturnExchangePage() {
     }));
     setSearchText("");
     setCandidates([]);
-    setSearchMessage(null);
+    setSearchNotice(null);
     window.setTimeout(() => searchInputRef.current?.focus(), 0);
   }
 
@@ -384,7 +385,7 @@ export function ReturnExchangePage() {
     if (keyword === "" || isFormLockedRef.current) return;
     const generation = searchGenerationRef.current;
     const isStale = () => generation !== searchGenerationRef.current || isFormLockedRef.current;
-    setSearchMessage(null);
+    setSearchNotice(null);
     setCandidates([]);
     try {
       const products = await unwrapResult(
@@ -396,7 +397,7 @@ export function ReturnExchangePage() {
       );
       if (isStale()) return;
       if (products.items.length === 0) {
-        setSearchMessage("該当する商品がありません");
+        setSearchNotice(NO_PRODUCT_MATCH);
         return;
       }
       if (products.items.length === 1) {
@@ -404,10 +405,10 @@ export function ReturnExchangePage() {
         return;
       }
       setCandidates(products.items);
-      setSearchMessage("候補から返品・交換する商品を選んでください");
+      setSearchNotice({ kind: "message", text: "候補から返品・交換する商品を選んでください" });
     } catch (error) {
       if (isStale()) return;
-      setSearchMessage(describeError(error));
+      setSearchNotice({ kind: "message", text: describeError(error) });
     }
   }
 
@@ -421,7 +422,7 @@ export function ReturnExchangePage() {
     setSaveError(null);
     setSearchText("");
     setAddDirection("in");
-    setSearchMessage(null);
+    setSearchNotice(null);
     setCandidates([]);
     setReceipt(null);
     setFailedSignature(null);
@@ -761,10 +762,10 @@ export function ReturnExchangePage() {
           </Button>
         </div>
 
-        {searchMessage !== null ? (
+        {searchNotice !== null ? (
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>{searchMessage}</span>
-            {searchMessage === "該当する商品がありません" ? (
+            <span>{searchNotice.text}</span>
+            {searchNotice.kind === "no-match" ? (
               <>
                 <span>
                   未登録商品の場合は、商品マスタに登録してから返品・交換へ戻って追加します。
