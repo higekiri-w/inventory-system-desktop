@@ -24,6 +24,36 @@ rm -f /tmp/local-ci-invalid.out
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+# MG-D4: exercise the shared runner with just the test payloads replaced.
+fixture="$tmp/suite/scripts/tests"
+mkdir -p "$fixture" "$tmp/suite/.codex/bin"
+ln -s "$SOURCE_ROOT/.github" "$tmp/suite/.github"
+cp "$SUITE" "$fixture/"
+for test in "$SOURCE_ROOT"/scripts/tests/*.test.sh; do
+    : > "$fixture/${test##*/}"
+done
+# Opening opposite ends succeeds only if both groups are running.
+mkfifo "$tmp/suite/barrier"
+printf 'echo shell; : > barrier; exit "$SHELL_RC"\n' > "$fixture/classify-changes.test.sh"
+echo 'echo last' > "$fixture/merge-gate.test.sh"
+cat > "$fixture/pr-gate.test.py" <<'PY'
+import os, sys
+with open("barrier"):
+    print("python", file=sys.stderr)
+sys.exit(int(os.environ["PYTHON_RC"]))
+PY
+check_suite() {
+    local rc=0
+    SHELL_RC="$1" PYTHON_RC="$2" timeout 10 bash "$fixture/run-workflow-tests.sh" > "$tmp/suite.log" 2>&1 || rc=$?
+    [[ "$rc" == "$3" ]] || fail "suite ($1, $2) returned $rc, expected $3"
+    diff -u <(printf '%s\n' shell "${@:4}" python) "$tmp/suite.log"
+}
+check_suite 0 0 0 last
+check_suite 0 7 7 last
+check_suite 9 0 9
+check_suite 9 7 9
+
 repo="$tmp/repo"
 mkdir -p "$repo/scripts/ci" "$repo/scripts/tests" "$repo/docs"
 cp "$SOURCE_ROOT/scripts/local-ci.sh" "$repo/scripts/local-ci.sh"
