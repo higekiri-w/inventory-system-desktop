@@ -335,9 +335,10 @@ pub(crate) fn prepare_instore_code_csv(
     let (copy_headers, copy_rows) = copy_table(&parsed.headers, rows, &assigned);
     let copy_bytes = report_csv_exporter::export_csv(&copy_headers, &copy_rows);
     if copy_bytes.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(import_error(
-            "番号を入れた写しの大きさが上限（20MB）を超えるため、準備を止めました。今回の写しの保存は 0 件、新規予約は 0 件です",
-        ));
+        return Err(import_error(format!(
+            "番号を入れた写しの大きさが上限（{}MB）を超えるため、準備を止めました。今回の写しの保存は 0 件、新規予約は 0 件です",
+            crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT_MB
+        )));
     }
 
     // 同じ内容の写しが既にあれば、それを使う（再準備で一覧を増やさない）

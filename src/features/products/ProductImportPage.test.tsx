@@ -11,8 +11,14 @@ import {
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, type ImportPreview, type ImportRow } from "@/lib/bindings";
+import {
+  commands,
+  CSV_IMPORT_FILE_SIZE_LIMIT,
+  type ImportPreview,
+  type ImportRow,
+} from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { ProductImportPage } from "./ProductImportPage";
 import { useProductImportFlow } from "./import/useProductImportFlow";
@@ -169,6 +175,29 @@ beforeEach(() => {
   mockExportPrepared.mockReset();
   mockSave.mockReset();
   mockMarkReturned.mockReset();
+});
+
+it("REQ-104: 容量超過なら画面と同じ上限を案内し、プレビューを開始しない", () => {
+  const client = new QueryClient();
+  const { result } = renderHook(useProductImportFlow, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const { startRead, selectFile } = result.current;
+  act(startRead);
+  act(() => {
+    selectFile({
+      filename: "products.csv",
+      bytes: new Uint8Array(),
+      size: CSV_IMPORT_FILE_SIZE_LIMIT + 1,
+    });
+  });
+  expect(toast.error).toHaveBeenCalledWith(
+    `ファイルサイズが上限(${String(CSV_IMPORT_FILE_SIZE_LIMIT / (1024 * 1024))}MB)を超えています`,
+  );
+  expect(result.current.state.status).toBe("idle");
+  expect(mockPreviewImport).not.toHaveBeenCalled();
 });
 
 it.each(["初回選択", "選び直し", "ドロップ"])(

@@ -61,6 +61,15 @@ CMD-06で発生しうるBizError:
 
 ### 23.4 CMD-02: 入庫コマンド群
 
+#### 下書きと確定（CMD-02、D-191、実装待ち）
+
+- `list_receiving_drafts`（入力中と確定待ち、削除済み、確定済みを区分し、最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みはIDで元の結果を確認できる。読込み不能を0件にしない。
+- `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は [61 §61.5](61-ui-receiving.md) のヘッダ（伝票日の追従を含む）、行ID、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
+- `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合を受ける。未完成の入力や別の版の確定を拒否する。商品の割当は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、確定待ちと確定済みの照合は [31](31-biz-inventory-service.md) に従う。
+- 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定待ちなら元の `DraftCommit`（ID・版・キー・確認集合）、確定済みなら `CommittedReceipt`（入庫結果・割当）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
+- [40](40-cmd-product.md) と共通で不正入力は validation、異なる版や再送の不一致は idempotency_conflict、DB 障害は internal に変換する。既存の業務エラーの区別を保つ。読取不能や想定外の応答を確定失敗と断定しない。
+- §23.13 の両登録と bindings の再生成を行う。UI の文字列を途中で浮動小数に変えず、確定時に個数・cm、売価は円・原価は1/100円の整数へ変換する。型・範囲・往復は Rust と生成型の両側で検査する。
+
 #### create_receiving
 
 **関数要求**: 入庫記録を作成し、在庫を更新する
@@ -1274,6 +1283,8 @@ list_low_stock の処理:
 ---
 
 ### 23.13 lib.rs へのコマンド登録
+
+D-191 の実装時は §23.4 と [40](40-cmd-product.md) の追加分を collect_commands! と generate_handler! の両方に登録し、bindings と 90-traceability を再生成・検査する。
 
 ```
 // lib.rs の invoke_handler に追加

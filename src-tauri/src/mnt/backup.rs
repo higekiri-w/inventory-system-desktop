@@ -84,10 +84,6 @@ fn fail_metadata(path: &Path) -> MetadataFailureGuard {
         METADATA_FAILURE.with(|f| f.replace(Some(path.to_string_lossy().into_owned()))),
     )
 }
-#[cfg(test)]
-fn fail_any_metadata() -> MetadataFailureGuard {
-    MetadataFailureGuard(METADATA_FAILURE.with(|f| f.replace(Some(String::new()))))
-}
 
 fn get_backup_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbError> {
     #[cfg(test)]
