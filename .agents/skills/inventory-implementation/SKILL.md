@@ -10,6 +10,7 @@ description: Implement inventory-system code or documentation changes against it
 ## Work
 
 - `git status --short --branch` で既存変更を確認し、必要な設計正本と対象のコード・テストを読む。UI / command / DB / workflow のうち関係する境界だけを辿る。
+- 値や判定を足す前に、同じ仕様を使う側から定義元を探す。仕様変更で一緒に変わるものは既存の定数・関数・生成経路を使う。値が偶然同じだけのものや、過去の DB 形式を再現する値は分ける。
 - 設計が不足していれば [Design Phase](../../../docs/DEV_WORKFLOW.md#design-phase-rules) へ戻る。業務規則は BIZ、CMD は薄く保つ。
 - 振舞いの変更は可能な範囲で失敗再現 → 最小修正 → 対象テストの順に進め、意味のある REQ / spec ID を付ける。既存テストを通すために仕様を弱めず、テストの保護はAGENTSのWorking Rulesに従う。
 - DTO / command の変更は bindings、route の変更は route tree、REQ の変更は traceability の生成義務を確認する。該当する正本を同じ変更で同期する。
