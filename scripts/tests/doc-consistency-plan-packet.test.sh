@@ -1439,9 +1439,13 @@ product_doc="function-design/51-ui-product-form.md"
 ui_commands='生成済みの `commands.createProduct` / `commands.updateProduct` / `commands.toggleDiscontinue` / `commands.listSuppliers`'
 printf '%s\n' '### 商品登録・修正画面' "$ui_commands" '### 商品一括インポート画面' > "$hygiene_repo/docs/SCREEN_DESIGN.md"
 {
-    printf '%s\n' '## 7.1 設計判断' "$ui_commands" '## 7.4 Command / DTO Contract'
+    printf '%s\n' '## 7.1 設計判断' "| CMD-01 | UI-01b-D3 | $ui_commands | 理由 |" \
+        '## 7.2 Component / Route 構成' '## 7.3 Route / State' '## 7.4 Command / DTO Contract'
+    # 用途の制限や別のコマンドの状態は対象4件の生成状況と区別する。
+    echo '| `commands.getProduct(productCode)` | generated 済み | `commands.updateProduct` の一括処理は未対応 |'
+    echo '| `commands.createSupplier(name)` | 未対応 | 新しい取引先 |'
     for cmd in createProduct updateProduct toggleDiscontinue listSuppliers; do
-        printf '| `commands.%s()` | generated  済み |\n' "$cmd"
+        printf '| `commands.%s()` | generated  済み | 一括は未対応 |\n' "$cmd"
     done
     echo '## 7.5 Form Behavior'
 } > "$hygiene_repo/docs/$product_doc"
@@ -1515,13 +1519,26 @@ reject_ui_doc UI_TECH_STACK.md 's/useState/use State/'
 reject_ui_doc UI_TECH_STACK.md 's/局所管理/局所\n管理/'
 reject_ui_doc UI_TECH_STACK.md '$a### 2.7 Forms — React  Hook Form + Zod 4'
 reject_ui_doc UI_TECH_STACK.md '/フォーム.*controlled/p'
+reject_ui_doc UI_TECH_STACK.md '$a**UI-FORM-D1（現行採用境界）**:\n- React Hook Form を採用する。'
+reject_ui_doc UI_TECH_STACK.md 's/`Button` `Input`/`Button``Input`/'
 reject_ui_doc ARCHITECTURE.md 's|feature-local.*Zod|RHF/Zod|' full
 # UI-01b（PRODUCT-PATCH-D1 C7 / X8）: 節外・別コマンド・別行の「生成済み」では満たさない。
 reject_ui_doc "$product_doc" '/updateProduct()/s/済み/未対応/' full
+reject_ui_doc "$product_doc" '/updateProduct()/s/済み/済みではありません/'
+reject_ui_doc "$product_doc" '/updateProduct()/s/generated  済み | 一括は未対応/追加予定 | 生成済み/'
+reject_ui_doc "$product_doc" '/UI-01b-D3/{h;s/updateProduct/wrongName/;}; /^## 7.3/G'
+reject_ui_doc "$product_doc" '/UI-01b-D3/s/updateProduct/updateProduct新版/'
+reject_ui_doc "$product_doc" '/updateProduct()/s/updateProduct/updateProduct.v2/'
 reject_ui_doc "$product_doc" '/^## 7.5/i実装 PR で binding に追加'
+reject_ui_doc "$product_doc" '/^## 7.2/i`commands.updateProduct` は追加予定。'
+reject_ui_doc "$product_doc" '/^## 7.5/i`commands.listSuppliers` は未対応。'
 reject_ui_doc "$product_doc" 's/commands.listSuppliers/commands.listSuppliersExtra/g'
 reject_ui_doc SCREEN_DESIGN.md 's/生成済みの/生成済みの\n/' full
 reject_ui_doc SCREEN_DESIGN.md 's/生成済みの/生成済みではない/'
+reject_ui_doc SCREEN_DESIGN.md 's/`commands.updateProduct`/&（追加予定）/'
+reject_ui_doc SCREEN_DESIGN.md '/^### 商品一括インポート画面/i`commands.updateProduct` は追加予定。'
+reject_ui_doc SCREEN_DESIGN.md 's/updateProduct/updateProduct.v2/'
+reject_ui_doc SCREEN_DESIGN.md 's/updateProduct/updateProduct新版/'
 reject_ui_doc SCREEN_DESIGN.md 's/commands.toggleDiscontinue/commands.toggleDiscontinueOther/; $a生成済みの commands.toggleDiscontinue'
 reject_ui_doc SCREEN_DESIGN.md '/^### 商品一括インポート画面/i実装PRで追加'
 echo "PASS: UI-FORM-D1 / UI-01b"
