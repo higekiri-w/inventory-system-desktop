@@ -7,7 +7,7 @@ use crate::biz::product_service::{self, ImportRow};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
 };
-use crate::cmd::{AppState, CmdError, CmdErrorKind};
+use crate::cmd::{AppState, CmdError};
 use crate::constants;
 use tauri::State;
 
@@ -251,15 +251,7 @@ pub fn preview_import(
     file_bytes: Vec<u8>,
 ) -> Result<product_service::ImportPreview, CmdError> {
     if file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(CmdError {
-            kind: CmdErrorKind::Validation,
-            message: "ファイルサイズが上限(20MB)を超えています".to_string(),
-            field: None,
-            error_id: None,
-            stocktake_recovery: None,
-            related_csv_import_id: None,
-            jan_candidates: None,
-        });
+        return Err(CmdError::import_file_too_large());
     }
     let conn = state
         .db
@@ -376,6 +368,7 @@ pub fn commit_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::CmdErrorKind;
     use crate::db::test_support::setup_test_db;
     use std::collections::HashMap;
     use std::sync::Mutex;

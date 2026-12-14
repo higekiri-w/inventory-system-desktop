@@ -1,6 +1,11 @@
 import type { ReceivingCreateRequest } from "@/lib/bindings";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
-import { ITEM_QUANTITY_FIELD, parseCostInput, parseQuantityInput } from "@/lib/unit-quantity";
+import {
+  COST_FORMAT_ERROR,
+  ITEM_QUANTITY_FIELD,
+  parseCostInput,
+  parseQuantityInput,
+} from "@/lib/unit-quantity";
 import type { ReceivingFormErrors, ReceivingFormValues, ReceivingRow } from "../types";
 
 export { getLocalDateString } from "@/lib/request-helpers";
@@ -60,7 +65,7 @@ export function buildReceivingRequest(
     const costPrice = parseCostInput(row.costPrice);
     const messages = [];
     if (quantity.error !== null) messages.push(quantity.error);
-    if (costPrice === null) messages.push("原価は0以上で、小数は2桁までで入力してください");
+    if (costPrice === null) messages.push(COST_FORMAT_ERROR);
     else if (costPrice === "too_large") messages.push("原価が大きすぎます");
     if (messages.length > 0) rowErrors[row.productCode] = messages.join(" / ");
 
