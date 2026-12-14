@@ -1,0 +1,61 @@
+# Plan Packet: 売上取込みで安全な整数の上限を共有する
+
+## Workflow State
+
+- Risk: R3
+- Plan Commit: pending
+- Amendments: none
+
+## Risk
+
+Risk: R3
+
+Reason: 取込処理のうち POS の商品別売上の精算回数と電子ジャーナルの記録の合計を扱う。判定の仕様と取込み形式は維持する。
+
+## Goal
+
+Goal Invariant:
+
+### 最小完了条件
+
+精算回数と電子ジャーナルの合計の判定が既存の MAX_SAFE_INTEGER を参照し、値の定義は一つになる。精算回数の非負と金額の正負の違いを維持する。
+
+### 失敗定義
+
+上限値の転記が残る、精算回数の範囲外を受ける、合計が範囲外なのに値を返す、範囲外の合計だけを理由に記録を落とす、または境界で正しい値が変わる。
+
+### 非目的
+
+#357 と重なる生成器・型定義、過去の DB 移行時の値、画面、精算順、CSV 解析、計算順、保存形式、手順と出力の変更。
+
+## Scope
+
+- src-tauri/src/biz/csv_import_service/parse.rs の MAX_SETTLEMENT_NO と daily_report_import_service/ej.rs の MAX_SAFE_AMOUNT を取り除く。既存の src-tauri/src/constants.rs の MAX_SAFE_INTEGER を両方で直接参照する。二つの判定関数は統合しない。
+- 後者の同じファイル内で new_record の合計の試験を追加。前者の既存試験は独立した期待値を維持する。試験は合成入力だけを使う。
+
+## Acceptance Criteria
+
+- 商品別の精算の識別は 0 から 2^53 − 1 までを許す。メタの欠落と範囲外はプレビューと確定で従来どおり拒否する。
+- 電子ジャーナルは復元済みの売上だけ明細と調整の金額を足す。和の絶対値が 2^53 − 1 以下なら金額を保ち、範囲外や加算不能なら記録の合計だけを空にする。
+- 両箇所の上限の直接記述をなくし、試験の境界値を実装に従属させない。対象の Rust 試験、fmt と clippy、文書・対応表の検査で新たな失敗や生成差分なし。
+
+## Design Readiness
+
+docs/function-design/32-biz-csv-import-service.md 冒頭の表の順 1、37-biz-daily-report-import-service.md §37.11 手順 2、10-common-rules.md の安全な整数の範囲を維持。新しい契約なし。実機でだけ観測できる変更なし。
+
+## Contract Ledger
+
+| 契約 ID | 正本 | 実装 | 自動試験 | 非対象 |
+|---|---|---|---|---|
+| REQ-401 / BIZ-03 の精算識別 | 32 の表の順 1 | check_settlement_identity | 下表の精算回数の試験 | 入力の読み方、確定の再検証の呼出しは維持 |
+| BIZ-08-D9 / IO-08-D6c | 37 §37.11 | new_record | 下表の合計の試験 | DB・復元の判定・画面は維持 |
+
+## Test Plan
+
+| Contract | Failure Mode | Test Type | Test Name | Would fail if... |
+|---|---|---|---|---|
+| REQ-401 | 精算回数の取り違え | 既存の取込・negative | test_parse_req401_rejects_missing_or_out_of_range_settlement_no | 上限の受理・超過の拒否・キャッシュの再確認が崩れる |
+| BIZ-08-D9 | 合計で不正確な整数を返す、境界を落とす | 合成の売上記録・negative | ej_total_safe_integer | 正負の上限とその外側で Some と None を取り違える。加算不能で誤った結果を出す |
+| 共通上限 | 片側に旧値を残す | 一時変異 | 上記2件 | 手元で定数だけを一時的に 1 下げ、上記の試験が両方失敗することを確かめる。元に戻して両方再実行する |
+
+通常は取込み前の照合から確定での再検証へ進み、電子ジャーナルは保存用の記録へ変換する。再起動・再試行に使う情報は変えない。既存の精算の試験と電子ジャーナルの保存・閲覧の試験を合わせて確認する。
