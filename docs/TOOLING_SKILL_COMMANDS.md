@@ -1,114 +1,21 @@
-# ツール・プラグイン・Skill コマンド一覧（在庫管理システム）
+# 開発ツールとスキルの参照先
 
-対象: `/home/kosei/projects/inventory-system-public` 配下で確認できる設定・README相当（`CLAUDE.md`, `SKILL.md`, 各設定ファイル）
+対象の作業は [Session Start](../AGENTS.md#session-start) から選ぶ。
 
----
+| 用途 | 参照先 |
+|---|---|
+| 初期構築と再構築 | [環境構築](DEV_SETUP_CHECKLIST.md)、[npm 供給網ガード](../AGENTS.md#npm-供給網ガードd-030) |
+| 起動・ビルドと検査 | [npm scripts](../package.json)、[Verification Gates](DEV_WORKFLOW.md#verification-gates)、[CI](ci.md)。WSL の cargo は [Workspace Access](../AGENTS.md#workspace-access) に従う |
+| 依頼の範囲で品質を確認 | [`/check`](../.claude/commands/check.md)。検査だけの依頼で書き換えない |
+| 独立した計画審査を発注 | [`/plan-rally`](../.claude/commands/plan-rally.md)、[座組](AGENT_OPERATING_MANUAL.md#座組) |
 
-## 1. まずこれだけ（普段使いコマンド）
+## スキルの選択
 
-### 品質ゲート（バックエンド）
-```bash
-cd src-tauri
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
-```
+`.agents/skills/<名前>/SKILL.md` が手順の実体。一部は `.claude/skills/` からも同じファイルを参照する。開始・実装・審査の使い分けは [既存資産 router 表](AGENT_OPERATING_MANUAL.md#4-既存資産-router-表) を参照する。作業者向け画面は inventory-operator-ui、テストの設計は test-design、原因の調査は systematic-debugging を必要なときに使う。製品仕様と安全・承認条件はリポジトリの正本に従う。
 
-### フロントエンド
-```bash
-npm run dev
-npm run build
-```
+## 外部スキルの出典
 
-### Tauri 実行
-```bash
-npm run tauri
-```
-
----
-
-## 2. プロジェクト標準コマンド
-
-参照元:
-- `package.json`
-- `CLAUDE.md`
-- `docs/DEV_SETUP_CHECKLIST.md`
-
-### npm scripts（`package.json`）
-- `npm run dev`: Vite開発サーバー起動
-- `npm run build`: `tsc && vite build`
-- `npm run preview`: build成果物をローカルプレビュー
-- `npm run tauri`: Tauri CLI 実行
-
-### Rust / DB（必須の組み合わせは [DEV_WORKFLOW.md](DEV_WORKFLOW.md#verification-gates) の Verification Gates の Rust/backend の行）
-- `cargo check`: コンパイル確認
-- `cargo test`: テスト実行
-- `cargo clippy --all-targets --all-features -- -D warnings`: 警告ゼロチェック
-- `cargo fmt` / `cargo fmt --check`: フォーマット整形/検査
-
-> Docker は退役済み（2026-04-03、[DEV_SETUP_CHECKLIST.md §A.1](DEV_SETUP_CHECKLIST.md) 退役記録参照、WSL2 直接運用に切替済）。
-
----
-
-## 3. Claude カスタムコマンド（`.claude/commands`）
-
-参照元:
-- `.claude/commands/check.md`
-- `.claude/commands/plan-rally.md`
-
-使い方（例）:
-- `/check`
-- `/plan-rally <対象Plan>`
-
-### `/check`
-- 実行内容:
-  1. `cargo fmt`
-  2. `cargo clippy --all-targets --all-features -- -D warnings`
-  3. `cargo test`
-- 目的: 一連の品質チェックをまとめて回す
-
----
-
-## 4. Claude Skills（導入済み）
-
-実体:
-- `.agents/skills/*/SKILL.md`
-- `.claude/skills` は上記へのシンボリックリンク
-- 外部Skillの出典管理: `skills-lock.json`
-- repo-local Skill: `.agents/skills/` に実体を置き、必要に応じて `.claude/skills` から symlink する
-
-### 4.1 Tauri 開発系
-- `setting-up-tauri-projects`: Tauri初期構築手順
-- `understanding-tauri-architecture`: Tauriアーキテクチャ理解
-- `configuring-tauri-apps`: `tauri.conf.json`/`Cargo.toml`設定
-- `configuring-tauri-capabilities`: capability設計
-- `configuring-tauri-permissions`: permission設計
-- `calling-rust-from-tauri-frontend`: frontend -> Rust invoke
-- `calling-frontend-from-tauri-rust`: Rust -> frontend events/channels
-- `listening-to-tauri-events`: frontend側イベント購読
-- `testing-tauri-apps`: Tauriテスト戦略
-- `debugging-tauri-apps`: Tauriデバッグ
-- `distributing-tauri-for-windows`: Windows配布
-
-### 4.2 開発プロセス系
-- `test-driven-development`: TDD運用（先に失敗テスト）
-- `systematic-debugging`: 根本原因分析を先に行う
-
-### 4.3 UI/デザイン系
-- `inventory-operator-ui`: 在庫管理向けの業務UI視認性、非色シグナル、実利用者L3観点
-
-### 4.4 セキュリティ系
-- `varlock`: 秘密情報/環境変数の安全運用
-
-### Skill の呼び出し方（実用）
-明示的に依頼文へ含めると使われやすい:
-- `TDD skillを使って実装して`
-- `systematic-debuggingで根本原因から見て`
-- `configuring-tauri-permissionsに沿って見直して`
-
----
-
-## 5. Skill の出典一覧（`skills-lock.json`）
+[skills-lock.json](../skills-lock.json) は導入元の記録。対象の本文にはこのリポジトリ向けの修正がある。更新時は導入例や秘密の取扱いが [Safety](../AGENTS.md#safety) と npm 供給網ガードに合うか確認する。
 
 - `dchuk/claude-code-tauri-skills`
   - calling-frontend-from-tauri-rust
@@ -129,87 +36,3 @@ npm run tauri
 
 - `wrsmith108/varlock-claude-skill`
   - varlock
-
----
-
-## 6. 「使えてない」を防ぐ運用ルール（最小）
-
-1. 実装開始前に使うSkillを1つ決めて宣言する
-- 例: `今回は test-driven-development で進める`
-
-2. PR前は固定で品質チェックを回す（下記6.1参照）
-
-3. レビュー時は `/check` を使う
-
-### 6.1 PR提出前チェックフロー
-
-設計書PRとコードPRでチェック対象が異なる。**両方通してからpush**。
-
-```bash
-# ① 設計書の横断整合チェック（設計書を含むPRで必須）
-./scripts/doc-consistency-check.sh
-# → ERROR 0 を確認。WARN は内容を確認して許容判断
-
-# ② プランの整合チェック（実装計画の承認前に推奨）
-./scripts/doc-consistency-check.sh --target plan [file_or_dir]
-# → ERROR 0 を確認。先決事項に TBD/未決が残っていたら解決してから実装開始
-
-# ③ 設計-コード突合チェック（コードPRで必須）
-cd src-tauri
-cargo test --test architecture_test       # L1: レイヤー依存ルール
-
-# ④ コード品質チェック（コードを含むPRで必須）
-cd src-tauri
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
-```
-
-| チェック対象 | ツール | タイミング |
-|------------|--------|-----------|
-| 設計書の横断整合（16項目: 用語/型/責務/TX/DB参照/関数整合/REQ/INV/エラー/曖昧/テンプレート/マーカー等） | `./scripts/doc-consistency-check.sh` | 設計書PRの提出前 |
-| プランの整合（6項目: DB参照/関数名/曖昧表現/マーカー/設計矛盾/先決事項） | `./scripts/doc-consistency-check.sh --target plan` | 実装計画の承認前 |
-| レイヤー依存ルール（db→biz禁止等の4層制約） | `cargo test --test architecture_test` | コードPRの提出前 |
-| **設計書追加時のマッピング登録** | `design_compliance_test.rs` の `build_doc_to_modules_map()` に追記 | **設計書PRの提出前**（忘れるとCIが落ちる） |
-| Rustコードの品質（型/lint/テスト） | `cargo fmt + clippy + test` | コードPRの提出前 |
-| Rustコードの深いレビュー（セキュリティ/パフォーマンス） | `/harness-review` | 実装コードが多いPR |
-
-### 6.2 設計書レビューの運用
-
-レビュー往復の無限ループを防ぐため、以下の仕組みを導入済み。
-
-**機械チェック**: `scripts/doc-consistency-check.sh`（16項目）
-- 用語整合（CSV/TSV混在検出）
-- エラー型整合（レイヤー違反検出）
-- preview_cache責務（BIZ層にcache残存チェック）
-- 手順番号欠番検出
-- SQLパターン（LIMIT without ORDER BY、ページング上限未定義）
-- レイヤー境界チェック（IO→BizError、CMD→DbError の違反検出）
-- TX境界方針（operation_log がTX内で呼ばれていないか）
-- 定数リテラル直書き検出
-- C1: DBスキーマ参照検証（テーブル名/カラム名の実在チェック）
-- C2: 関数シグネチャ呼び出し元−先整合
-- H1: REQトレーサビリティ（タスクID経由）
-- H2: INV不変条件の参照漏れ
-- H3: エラーバリアント網羅（定義 vs 使用）
-- M1: 曖昧表現検出（「適切に」「TBD」等）
-- M2: ドキュメントテンプレート準拠
-- M3: TODO/未確定マーカー残存
-
-**プランチェック**: `scripts/doc-consistency-check.sh --target plan`（6項目）
-- C1: DBスキーマ参照検証（プラン内のテーブル.カラム参照）
-- C2: 関数名実在チェック（設計書に定義された関数との整合）
-- M1: 曖昧表現検出
-- M3: TODO/未確定マーカー残存
-- P1: 設計書との矛盾検出（SQL操作対象テーブルの実在）
-- P2: 先決事項の未解決検出（決定事項テーブル内のTBD/未決→ERROR）
-
-**人手チェック**: `docs/quality/review-checklist.md`
-- 7カテゴリ固定（型/責務/TX/エラー/用語/手順/防御）
-- カテゴリ外の指摘は「次回の観点候補」として蓄積（後出し防止）
-- 再レビューは前回指摘の修正確認のみ（新規観点追加禁止）
-
-**`/harness-review` との使い分け**:
-- `/harness-review` はコードレビュー専用（セキュリティ/パフォーマンス/品質/アクセシビリティ）
-- 設計書（マークダウン）の横断整合チェックはスコープ外
-- 実装コードが多いPR（PR #11以降）で `/harness-review` を併用すると二重監視になる

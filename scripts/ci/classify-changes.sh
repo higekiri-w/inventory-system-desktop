@@ -94,7 +94,7 @@ classify_files() {
         esac
 
         case "$file" in
-            src/*|public/*|index.html|package.json|package-lock.json|.npmrc|tsconfig*.json|vite.config.*|vitest.config.*|eslint.config.*|prettier.config.*|.prettierrc|.prettierrc.*|.prettierignore|components.json|tailwind.config.*|postcss.config.*|.gitignore|.env|.env.*|*/.env|*/.env.*)
+            src-tauri/capabilities/default.json|src/*|public/*|index.html|package.json|package-lock.json|.npmrc|tsconfig*.json|vite.config.*|vitest.config.*|eslint.config.*|prettier.config.*|.prettierrc|.prettierrc.*|.prettierignore|components.json|tailwind.config.*|postcss.config.*|.gitignore|.env|.env.*|*/.env|*/.env.*)
                 frontend=true
                 matched=true
                 ;;

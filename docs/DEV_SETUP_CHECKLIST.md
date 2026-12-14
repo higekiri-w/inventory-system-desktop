@@ -128,11 +128,11 @@ ln -s ../../scripts/pre-push.sh .git/hooks/pre-push
 commit 時に staged された `*.{ts,tsx,js,jsx}` へ `eslint --fix`、`*.{ts,tsx,js,jsx,json,md,yml,yaml}` へ `prettier --write` を適用する。Rust / 設計書は pre-push が担当するため lefthook は frontend 限定。
 
 ```bash
-npm install                   # lefthook を含む devDep をインストール
-npx lefthook install          # .git/hooks/pre-commit を書き込む（初回のみ）
+npm ci --ignore-scripts
+./node_modules/.bin/lefthook install pre-commit
 ```
 
-緊急時は `git commit --no-verify` で bypass 可能。`merge` / `rebase` 中は自動 skip される。
+初回と lefthook の起動先の変更後はリポジトリのルートで実行する。導入済みなら依存の再構築は不要。独自の hook がある場合は上書きせずに確認する。通常の起動先はこの checkout の `node_modules/.bin/`。生成された hook では `LEFTHOOK_BIN` が優先されるため、別の実行ファイルを指定しない。欠落時は依存を復旧する。`merge` / `rebase` 中は自動 skip される。
 
 ### 3.3 Claude Code auto-memory sandbox 設定（オプション）
 
