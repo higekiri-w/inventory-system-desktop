@@ -11,7 +11,6 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands, type ReceivingDraft } from "@/lib/bindings";
-import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { createAppQueryClient } from "@/lib/query-client";
 import { getLocalDateString } from "@/lib/request-helpers";
 import { queryKeys } from "@/lib/query-keys";
@@ -2403,7 +2402,11 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     await user.click(button("入力を破棄して一覧へ"));
     revision = 3;
     await act(async () => {
-      await invalidateByContract(client, invalidationContract.supplierRename());
+      await Promise.all(
+        d052InvalidationOracle
+          .supplierRename()
+          .map((queryKey) => client.invalidateQueries({ queryKey })),
+      );
     });
     expect(read).toHaveBeenCalledTimes(1);
     await user.click(button("入力を破棄"));
