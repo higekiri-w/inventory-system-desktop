@@ -2083,6 +2083,11 @@ else
     check_active_plan_goal_invariant
 
     check_command_registry_drift
+
+    header "UI-FORM-D1 / UI-01b の設計"
+    if ! ui_error=$(python3 scripts/ci/check-ui-docs.py 2>&1); then
+        error "$ui_error"
+    fi
 fi
 
 echo ""
