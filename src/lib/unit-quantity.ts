@@ -145,7 +145,7 @@ export function parsePriceInput(text: string, max: number): number | "too_large"
 }
 
 /** 原価の欄の形式の error の文（SPEC-UNIT-D5。補助の袋の値段の欄も同じ文） */
-const COST_FORMAT_ERROR = "原価は0以上で、小数は2桁までで入力してください";
+export const COST_FORMAT_ERROR = "原価は0以上で、小数は2桁までで入力してください";
 
 /**
  * 原価の欄（小数 2 桁までの円）を 1/100 円の整数にする（SPEC-UNIT-D5、Y2）。

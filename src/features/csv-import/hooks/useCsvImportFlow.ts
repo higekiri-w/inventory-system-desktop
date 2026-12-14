@@ -9,6 +9,7 @@ import { useCallback, useReducer, useState } from "react";
 import { toast } from "sonner";
 import type { PickedFile } from "@/components/FilePicker";
 import { commands, CSV_IMPORT_FILE_SIZE_LIMIT, type RollbackResult } from "@/lib/bindings";
+import { importFileSizeText } from "@/lib/import-file-size";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
 import { useWindowCloseGuard } from "@/lib/window-close-guard";
@@ -18,8 +19,6 @@ import { useRollbackCsvImport } from "./useRollbackCsvImport";
 
 const INITIAL_STATE: CsvImportState = { status: "idle" };
 
-/// CMD-07 と同じ防御的サイズ上限 (20MB)。
-/// IPC ラウンドトリップ前に UI 側で早期 reject する (§55.2 File → Vec<u8> 変換)。
 /// import_error 系は preview cache が消失している前提で idle に戻し、
 /// それ以外 (validation / internal) は呼び元 state の文脈で preview に戻る。
 /// 設計: 55-ui-csv-import.md §55.9 decideRecoverTo
@@ -46,7 +45,7 @@ function ensureInvokeError(error: unknown, cmd: string): InvokeError {
 
 export interface UseCsvImportFlowResult {
   state: CsvImportState;
-  /// ファイル選択 / drag&drop からの取込み開始。20MB 超過時は Sonner トーストで reject。
+  /// ファイル選択 / drag&drop からの取込み開始。CMD-07 と同じサイズ上限の超過時は Sonner トーストで reject。
   selectFile: (file: PickedFile) => void;
   /// プレビュー確認後の commit 実行。state.status === "preview" 前提（Z004 は同じ日の追加の確認を持たない。ADR D4）。
   confirmImport: () => void;
@@ -134,7 +133,7 @@ export function useCsvImportFlow(): UseCsvImportFlowResult {
   const selectFile = useCallback(
     (file: PickedFile) => {
       if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
-        toast.error("ファイルサイズが上限(20MB)を超えています");
+        toast.error(importFileSizeText().tooLarge);
         return;
       }
       const fileBytes = Array.from(file.bytes);
