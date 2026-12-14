@@ -55,7 +55,7 @@ docs-onlyを含むhostedの全正規経路には実PR headに対するPK5（Plan
 | 実行制御/full | `.github/workflows/**`、`.github/actions/**`、`.github/merge-gate-ruleset.json`、`scripts/ci/**`、`scripts/tests/**`、`scripts/{local-ci,pre-push,doc-consistency-check,check-env-safety,check-workflow-git,check-command-drift}.sh`、`scripts/pr-gate.py`、`.codex/bin/**`、`.claude/settings.json`、`.claude/hooks/**`、`.claude/agents/**`、`**/.claude-plugin/**`（skill folderをpluginにするmanifest。中身のpathはfullにせず、manifestが無いことをhook testが求める） |
 | policy/docs＋workflow回帰 | `AGENTS.md`、`CLAUDE.md`、`docs/{DEV_WORKFLOW,ci,AGENT_OPERATING_MANUAL,code_review,project-profile}.md`、`docs/quality/review-checklist.md`、`docs/agent-guidance/**`、`docs/templates/**`、`.agents/**`、`.claude/{rules,commands,skills}/**`、`.github/pull_request_template.md` |
 | 一般docs | `docs/Plans.md`、`docs/backlog.md`、`docs/archive/**`等。既存のfunction-design/REQ/bindings/drift分類が重なる場合はそのflagも保持 |
-| その他 | 既存のRust/frontend/env/generated/traceability分類を維持。未登録pathは全gateへfallback |
+| その他 | `src-tauri/capabilities/default.json` は Rust 側の分類に加えて frontend も選ぶ。窓を閉じる権限を画面テスト T10（UI-USW-D5 の 6）が直接読むため。ほかは既存の分類を維持。未登録pathは全gateへfallback |
 
 helperのRisk/review要件確認ではcurrent main側の分類を使い、PRがclassifier/evaluatorを変更して自分の必要reviewを減らせないようにする。helperは自分のfileがPRのbaseの`scripts/pr-gate.py`と同じときだけ動き、違えば`helper differs from base …`でbaseの版を使うcommandを示して止まる（D-099。この照合を載せた版以降のhelperに効く）。示すcommandは、baseの版を取り出して元の引数のまま実行する完全なcommandで、末尾を省かない（D-107）。CI判定自体を二重実装せず、helperは正しいworkflow/app/対象版の実行済みMerge gateを確認する。
 
