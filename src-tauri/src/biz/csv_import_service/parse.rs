@@ -15,9 +15,6 @@ use crate::db::DbConnection;
 use crate::io::z004_parser::{self, ParseErrorType, SettlementMetadata, Z004ParseError};
 use uuid::Uuid;
 
-/// 精算回数の上限（JavaScript の安全な整数。32 の表の順 1）
-const MAX_SETTLEMENT_NO: i64 = 9_007_199_254_740_991;
-
 fn invalid_settlement() -> BizError {
     BizError::ImportError(
         "精算回数の無い file は取り込めません。レジの SD の商品別の売上（Z004）を選んでください"
@@ -28,7 +25,7 @@ fn invalid_settlement() -> BizError {
 /// 順 1（32 の表）。preview と確定の TX の両方が呼ぶ
 pub(super) fn check_settlement_identity(settlement: &CachedSettlement) -> Result<(), BizError> {
     if settlement.machine_no.is_empty()
-        || !(0..=MAX_SETTLEMENT_NO).contains(&settlement.settlement_no)
+        || !(0..=constants::MAX_SAFE_INTEGER).contains(&settlement.settlement_no)
     {
         return Err(invalid_settlement());
     }
@@ -159,9 +156,7 @@ pub fn parse_and_validate(
 ) -> Result<ParseValidateResult, BizError> {
     // 1. サイズガード
     if req.file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(BizError::ImportError(
-            "ファイルサイズが上限（20MB）を超えています".to_string(),
-        ));
+        return Err(BizError::import_file_too_large());
     }
 
     // 2. Stage 1: Parse（IO-02 委譲）

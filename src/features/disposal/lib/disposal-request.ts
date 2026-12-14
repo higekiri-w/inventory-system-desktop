@@ -1,6 +1,7 @@
 import type { DisposalCreateRequest } from "@/lib/bindings";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
 import {
+  COST_FORMAT_ERROR,
   ITEM_QUANTITY_FIELD,
   parseCostInput,
   parseQuantityInput,
@@ -84,7 +85,7 @@ export function buildDisposalRequest(
       messages.push("種別を選択してください");
     }
     if (quantity.error !== null) messages.push(quantity.error);
-    if (costPrice === null) messages.push("原価は0以上で、小数は2桁までで入力してください");
+    if (costPrice === null) messages.push(COST_FORMAT_ERROR);
     else if (costPrice === "too_large") messages.push("原価が大きすぎます");
     if (reason === "") messages.push("理由は必須です");
     if (messages.length > 0) rowErrors[row.rowId] = messages.join(" / ");

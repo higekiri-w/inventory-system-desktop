@@ -36,8 +36,9 @@ pub const SCANNING_PLU_EXPORT_LIMIT: usize =
     scanning_plu_export_limit(DEFAULT_STANDARD_PLU_MEMORY_COUNT);
 
 // --- CSV取込み ---
-/// Z004ファイルのサイズ上限（バイト数）
-pub const CSV_IMPORT_FILE_SIZE_LIMIT: usize = 20 * 1024 * 1024; // 20MB
+/// 商品・売上・日報・EJ の取込み上限。画面の MB 表記は 1024 × 1024 バイト。
+pub(crate) const CSV_IMPORT_FILE_SIZE_LIMIT_MB: usize = 20;
+pub const CSV_IMPORT_FILE_SIZE_LIMIT: usize = CSV_IMPORT_FILE_SIZE_LIMIT_MB * 1024 * 1024;
 
 /// Z004ファイルのデータ行数上限
 pub const CSV_IMPORT_LINE_LIMIT: usize = 10_000;

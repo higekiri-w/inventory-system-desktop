@@ -43,9 +43,7 @@ pub fn parse_and_validate_daily_report_with_sd_lookup(
         .iter()
         .any(|file| file.bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT)
     {
-        return Err(BizError::ImportError(
-            "ファイルサイズが上限（20MB）を超えています".to_string(),
-        ));
+        return Err(BizError::import_file_too_large());
     }
 
     resolve_selected_file_origins(&mut files, find_sd_roots)?;

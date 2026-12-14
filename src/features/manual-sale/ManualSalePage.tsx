@@ -49,6 +49,7 @@ import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { unwrapResult } from "@/lib/invoke";
 import { scrollPageToTop } from "@/lib/page-scroll";
+import { NO_PRODUCT_MATCH, type ProductSearchNotice } from "@/lib/product-search-notice";
 import { queryKeys } from "@/lib/query-keys";
 import {
   addProductToManualSaleRows,
@@ -152,7 +153,7 @@ export function ManualSalePage() {
   const [errors, setErrors] = useState<ManualSaleFormErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
-  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [searchNotice, setSearchNotice] = useState<ProductSearchNotice | null>(null);
   const [candidates, setCandidates] = useState<ProductCandidate[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(createManualSaleIdempotencyKey);
   const [failedSignature, setFailedSignature] = useState<string | null>(null);
@@ -258,7 +259,7 @@ export function ManualSalePage() {
     updateValues((prev) => ({ ...prev, rows: addProductToManualSaleRows(prev.rows, product) }));
     setSearchText("");
     setCandidates([]);
-    setSearchMessage(null);
+    setSearchNotice(null);
     window.setTimeout(() => searchInputRef.current?.focus(), 0);
   }
 
@@ -267,7 +268,7 @@ export function ManualSalePage() {
     if (keyword === "" || isFormLockedRef.current) return;
     const generation = searchGenerationRef.current;
     const isStale = () => generation !== searchGenerationRef.current || isFormLockedRef.current;
-    setSearchMessage(null);
+    setSearchNotice(null);
     setCandidates([]);
     try {
       const products = await unwrapResult(
@@ -279,7 +280,7 @@ export function ManualSalePage() {
       );
       if (isStale()) return;
       if (products.items.length === 0) {
-        setSearchMessage("該当する商品がありません");
+        setSearchNotice(NO_PRODUCT_MATCH);
         return;
       }
       if (products.items.length === 1) {
@@ -287,10 +288,10 @@ export function ManualSalePage() {
         return;
       }
       setCandidates(products.items);
-      setSearchMessage("候補から手動販売する商品を選んでください");
+      setSearchNotice({ kind: "message", text: "候補から手動販売する商品を選んでください" });
     } catch (error) {
       if (isStale()) return;
-      setSearchMessage(describeError(error));
+      setSearchNotice({ kind: "message", text: describeError(error) });
     }
   }
 
@@ -303,7 +304,7 @@ export function ManualSalePage() {
     setErrors({});
     setSaveError(null);
     setSearchText("");
-    setSearchMessage(null);
+    setSearchNotice(null);
     setCandidates([]);
     setConfirmation(null);
     setFailedSignature(null);
@@ -527,10 +528,10 @@ export function ManualSalePage() {
           </Button>
         </div>
 
-        {searchMessage !== null ? (
+        {searchNotice !== null ? (
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>{searchMessage}</span>
-            {searchMessage === "該当する商品がありません" ? (
+            <span>{searchNotice.text}</span>
+            {searchNotice.kind === "no-match" ? (
               <>
                 <span>
                   未登録商品の場合は、商品マスタに登録してから手動販売へ戻って追加します。

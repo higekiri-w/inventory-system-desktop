@@ -800,6 +800,7 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
 }
 
 /// 店内コードで商品を 1 件引く（値があるときだけ一意。20 §2.3）
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn find_by_instore_code(
     conn: &DbConnection,
     instore_code: &str,

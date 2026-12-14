@@ -527,15 +527,7 @@ fn import_ej_files_with_state(
         .iter()
         .any(|file| file.file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT)
     {
-        return Err(CmdError {
-            kind: CmdErrorKind::Validation,
-            message: "ファイルサイズが上限(20MB)を超えています".to_string(),
-            field: None,
-            error_id: None,
-            stocktake_recovery: None,
-            related_csv_import_id: None,
-            jan_candidates: None,
-        });
+        return Err(CmdError::import_file_too_large());
     }
     let files = files
         .into_iter()
@@ -668,15 +660,7 @@ fn validate_daily_report_files(files: &[DailyReportSourceFileRequest]) -> Result
         .iter()
         .any(|file| file.file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT)
     {
-        return Err(CmdError {
-            kind: CmdErrorKind::Validation,
-            message: "ファイルサイズが上限(20MB)を超えています".to_string(),
-            field: None,
-            error_id: None,
-            stocktake_recovery: None,
-            related_csv_import_id: None,
-            jan_candidates: None,
-        });
+        return Err(CmdError::import_file_too_large());
     }
     Ok(())
 }

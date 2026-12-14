@@ -1,9 +1,17 @@
 use std::fs;
 use std::path::Path;
 
+// D-190: 本体と dev-tools の両方で同じ入力を読む。
+fn repo_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|dir| dir.ends_with("src-tauri"))
+        .and_then(Path::parent)
+        .expect("リポジトリのルートが見つからない")
+}
+
 fn read_repo_file(relative_path: &str) -> String {
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    fs::read_to_string(repo_root.join(relative_path))
+    fs::read_to_string(repo_root().join(relative_path))
         .unwrap_or_else(|error| panic!("failed to read {relative_path}: {error}"))
 }
 
@@ -311,7 +319,7 @@ fn sweep_dir_for_tokens(dir: &Path, tokens: &[String], hits: &mut Vec<String>) {
 #[test]
 fn test_active_sales_import_vocabulary_sweep_i_g1() {
     // REQ-401 / I-G1 / SPEC-SDI-D8: active Rust/TS/generated surfaceに旧取込み契約を残さない。
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let repo_root = repo_root();
     let removed = [
         ["Overwrite", "Required"].concat(),
         ["overwrite", "_confirmed"].concat(),

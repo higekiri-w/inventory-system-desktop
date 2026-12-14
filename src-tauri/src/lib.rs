@@ -1,25 +1,18 @@
-// crate 内の未使用シンボルは個別精査を将来判断とし、モジュール単位の許可を維持する
-#[allow(dead_code)]
 mod biz;
 mod cmd;
-#[allow(dead_code)]
 mod constants;
 mod context_menu;
 // pub: dev bin (src-tauri/dev-tools/src/bin/seed_demo_data.rs、D-137) から init_database / DbError を使用する
-#[allow(dead_code)]
 pub mod db;
 #[cfg(test)]
 mod finite_enum_contract_tests;
-#[allow(dead_code)]
 mod io;
-#[allow(dead_code)]
 mod mnt;
 #[cfg(test)]
 mod test_tracing;
 
 // pub: dev tooling 専用のデモデータ seed ロジック。dev-tools の crate の seed_demo_data（D-137）と
 // tests/seed_test.rs から参照される
-#[allow(dead_code)]
 pub mod seed_demo;
 
 use cmd::AppState;
@@ -593,30 +586,63 @@ fn normalize_generated_bindings(path: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(debug_assertions)]
 fn append_generated_constants(path: &std::path::Path) -> std::io::Result<()> {
-    const EXPORT_PREFIX: &str = "export const CSV_IMPORT_FILE_SIZE_LIMIT";
+    // SPEC-UNIT-D11(a): 数量と金額の 4 つは TS 側で上限を型検査するためリテラル型のまま出す。
+    let exports = [
+        (
+            "MAX_LINE_QUANTITY",
+            constants::MAX_LINE_QUANTITY.to_string(),
+        ),
+        (
+            "MAX_STOCK_QUANTITY",
+            constants::MAX_STOCK_QUANTITY.to_string(),
+        ),
+        (
+            "MAX_SELLING_PRICE",
+            constants::MAX_SELLING_PRICE.to_string(),
+        ),
+        (
+            "MAX_COST_PRICE_CENTI",
+            constants::MAX_COST_PRICE_CENTI.to_string(),
+        ),
+        (
+            "CSV_IMPORT_FILE_SIZE_LIMIT: number",
+            constants::CSV_IMPORT_FILE_SIZE_LIMIT.to_string(),
+        ),
+    ];
     let original = std::fs::read_to_string(path)?;
     let mut lines = original
         .lines()
-        .filter(|line| !line.trim_start().starts_with(EXPORT_PREFIX))
+        .filter(|line| {
+            let Some((name, _)) = line
+                .trim_start()
+                .strip_prefix("export const ")
+                .and_then(|s| s.split_once('='))
+            else {
+                return true;
+            };
+            !exports.iter().any(|(key, _)| name.trim_end() == *key)
+        })
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
     while matches!(lines.last(), Some(line) if line.is_empty()) {
         lines.pop();
     }
     lines.push(String::new());
-    lines.push(format!(
-        "{EXPORT_PREFIX}: number = {};",
-        format_typescript_integer(constants::CSV_IMPORT_FILE_SIZE_LIMIT)
-    ));
+    for (name, value) in exports {
+        lines.push(format!(
+            "export const {name} = {};",
+            format_typescript_integer(&value)
+        ));
+    }
     let mut generated = lines.join("\n");
     generated.push('\n');
     std::fs::write(path, generated)
 }
 
 #[cfg(debug_assertions)]
-fn format_typescript_integer(value: usize) -> String {
+fn format_typescript_integer(value: &str) -> String {
     let mut reversed = String::new();
-    for (index, character) in value.to_string().chars().rev().enumerate() {
+    for (index, character) in value.chars().rev().enumerate() {
         if index > 0 && index % 3 == 0 {
             reversed.push('_');
         }
@@ -665,14 +691,17 @@ mod bindings_generation_tests {
         append_generated_constants(&path).unwrap();
 
         let generated = std::fs::read_to_string(path).unwrap();
+        // SPEC-UNIT-D11(a): 数量と金額の上限を同じ経路で 1 回だけ書き出す。
         assert_eq!(
-            generated
-                .matches("export const CSV_IMPORT_FILE_SIZE_LIMIT")
-                .count(),
-            1
-        );
-        assert!(
-            generated.ends_with("export const CSV_IMPORT_FILE_SIZE_LIMIT: number = 20_971_520;\n")
+            generated,
+            concat!(
+                "export type Existing = string;\n\n",
+                "export const MAX_LINE_QUANTITY = 9_999_999;\n",
+                "export const MAX_STOCK_QUANTITY = 999_999_999;\n",
+                "export const MAX_SELLING_PRICE = 999_999;\n",
+                "export const MAX_COST_PRICE_CENTI = 99_999_999;\n",
+                "export const CSV_IMPORT_FILE_SIZE_LIMIT: number = 20_971_520;\n",
+            )
         );
     }
 

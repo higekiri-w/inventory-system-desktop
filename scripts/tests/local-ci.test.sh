@@ -16,18 +16,47 @@ grep -Fq 'bash scripts/tests/run-workflow-tests.sh' "$LOCAL_CI" || fail "local d
 grep -Fq 'bash scripts/tests/claude-hooks.test.sh' "$SUITE" || fail "shared hook audit missing"
 grep -Fq 'bash -n "$shell_file"' "$SUITE" || fail "per-file shell syntax missing"
 
-if "$LOCAL_CI" invalid > /tmp/local-ci-invalid.out 2>&1; then
-    fail "invalid mode exited zero"
-fi
-grep -Fq "usage:" /tmp/local-ci-invalid.out || fail "invalid mode did not print usage"
-rm -f /tmp/local-ci-invalid.out
-
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+if "$LOCAL_CI" invalid > "$tmp/invalid.out" 2>&1; then
+    fail "invalid mode exited zero"
+fi
+grep -Fq "usage:" "$tmp/invalid.out" || fail "invalid mode did not print usage"
+
+# MG-D4: exercise the shared runner with just the test payloads replaced.
+fixture="$tmp/suite/scripts/tests"
+mkdir -p "$fixture" "$tmp/suite/.codex/bin"
+ln -s "$SOURCE_ROOT/.github" "$tmp/suite/.github"
+cp "$SUITE" "$fixture/"
+for test in "$SOURCE_ROOT"/scripts/tests/*.test.sh; do
+    : > "$fixture/${test##*/}"
+done
+# Opening opposite ends succeeds only if both groups are running.
+mkfifo "$tmp/suite/barrier"
+printf 'echo shell; : > barrier; exit "$SHELL_RC"\n' > "$fixture/classify-changes.test.sh"
+echo 'echo last' > "$fixture/merge-gate.test.sh"
+cat > "$fixture/pr-gate.test.py" <<'PY'
+import os, sys
+with open("barrier"):
+    print("python", file=sys.stderr)
+sys.exit(int(os.environ["PYTHON_RC"]))
+PY
+check_suite() {
+    local rc=0
+    SHELL_RC="$1" PYTHON_RC="$2" timeout 10 bash "$fixture/run-workflow-tests.sh" > "$tmp/suite.log" 2>&1 || rc=$?
+    [[ "$rc" == "$3" ]] || fail "suite ($1, $2) returned $rc, expected $3"
+    diff -u <(printf '%s\n' shell "${@:4}" python) "$tmp/suite.log"
+}
+check_suite 0 0 0 last
+check_suite 0 7 7 last
+check_suite 9 0 9
+check_suite 9 7 9
+
 repo="$tmp/repo"
 mkdir -p "$repo/scripts/ci" "$repo/scripts/tests" "$repo/docs"
 cp "$SOURCE_ROOT/scripts/local-ci.sh" "$repo/scripts/local-ci.sh"
 cp "$SOURCE_ROOT/scripts/ci/classify-changes.sh" "$repo/scripts/ci/classify-changes.sh"
+cp "$SOURCE_ROOT/scripts/ci/check-doc-trace.sh" "$repo/scripts/ci/"
 cat > "$repo/scripts/doc-consistency-check.sh" <<'EOF'
 #!/bin/bash
 echo "doc-check"
@@ -163,5 +192,20 @@ if grep -Fq "ERROR=" "$real_log"; then
 fi
 grep -Fq "GATE=frontend-install" "$real_log" || fail "full with a real node_modules did not reach frontend-install"
 grep -Fxq "npm ci" "$STUB_LOG" || fail "npm ci was not called with a real node_modules"
+
+# D-190: changed uses the lightweight tools only for traceable documents.
+printf 'design\n' > "$repo/docs/FUNCTION_DESIGN.md"
+git -C "$repo" add docs/FUNCTION_DESIGN.md
+git -C "$repo" commit -qm design
+: > "$STUB_LOG"
+(cd "$repo" && PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed)
+flags="--locked -p inventory-system-dev-tools --no-default-features"
+diff -u <(printf '%s\n' "cargo run $flags --bin generate_traceability -- --check" "cargo test $flags --test doc_design --test doc_import") "$STUB_LOG"
+echo 'if [[ "$1" == "$FAIL_AT" ]]; then exit 7; fi' >> "$tmp/bin/cargo"
+for failed in run test; do
+    if (cd "$repo" && FAIL_AT="$failed" PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed); then
+        fail "changed swallowed a cargo $failed failure"
+    fi
+done
 
 echo "PASS: local-ci"

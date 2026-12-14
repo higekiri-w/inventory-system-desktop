@@ -2696,4 +2696,8 @@ async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; dat
     }
 }
 
+export const MAX_LINE_QUANTITY = 9_999_999;
+export const MAX_STOCK_QUANTITY = 999_999_999;
+export const MAX_SELLING_PRICE = 999_999;
+export const MAX_COST_PRICE_CENTI = 99_999_999;
 export const CSV_IMPORT_FILE_SIZE_LIMIT: number = 20_971_520;

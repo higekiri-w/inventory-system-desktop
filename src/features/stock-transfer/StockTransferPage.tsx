@@ -47,6 +47,7 @@ import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { unwrapResult } from "@/lib/invoke";
 import { scrollPageToTop } from "@/lib/page-scroll";
+import { NO_PRODUCT_MATCH, type ProductSearchNotice } from "@/lib/product-search-notice";
 import { queryKeys } from "@/lib/query-keys";
 import {
   ITEM_QUANTITY_FIELD,
@@ -106,11 +107,11 @@ const RESULT_HEADINGS: Record<TransferDirection, string> = {
 
 interface SideSearchState {
   text: string;
-  message: string | null;
+  notice: ProductSearchNotice | null;
   candidates: ProductWithRelations[];
 }
 
-const EMPTY_SEARCH: SideSearchState = { text: "", message: null, candidates: [] };
+const EMPTY_SEARCH: SideSearchState = { text: "", notice: null, candidates: [] };
 
 function createEmptyForm(): TransferFormValues {
   return { transferDate: getLocalDateString(), outRows: [], inRows: [] };
@@ -261,11 +262,13 @@ export function StockTransferPage() {
 
   function addProduct(direction: TransferDirection, product: ProductWithRelations) {
     if (isFormLockedRef.current) return;
-    updateSearch(direction, { text: "", candidates: [], message: null });
+    updateSearch(direction, EMPTY_SEARCH);
     updateValues((prev) => {
       const added = addProductToTransfer(prev, direction, product);
       // UI-16-D3: もう片方の表にある商品は足さず、この欄の近くに案内を出す
-      if (added.values === null) updateSearch(direction, { message: added.blockedMessage });
+      if (added.values === null) {
+        updateSearch(direction, { notice: { kind: "message", text: added.blockedMessage } });
+      }
       return added.values ?? prev;
     });
     window.setTimeout(() => searchInputRefs[direction].current?.focus(), 0);
@@ -277,7 +280,7 @@ export function StockTransferPage() {
     if (keyword === "" || isFormLockedRef.current) return;
     const generation = searchGenerationRef.current;
     const isStale = () => generation !== searchGenerationRef.current || isFormLockedRef.current;
-    updateSearch(direction, { message: null, candidates: [] });
+    updateSearch(direction, { notice: null, candidates: [] });
     try {
       const products = await unwrapResult(
         commands.searchProducts({ ...PRODUCT_SEARCH_QUERY, keyword }),
@@ -285,7 +288,7 @@ export function StockTransferPage() {
       );
       if (isStale()) return;
       if (products.items.length === 0) {
-        updateSearch(direction, { message: "該当する商品がありません" });
+        updateSearch(direction, { notice: NO_PRODUCT_MATCH });
         return;
       }
       if (products.items.length === 1) {
@@ -294,11 +297,14 @@ export function StockTransferPage() {
       }
       updateSearch(direction, {
         candidates: products.items,
-        message: `候補から${TRANSFER_SIDE_LABELS[direction]}を選んでください`,
+        notice: {
+          kind: "message",
+          text: `候補から${TRANSFER_SIDE_LABELS[direction]}を選んでください`,
+        },
       });
     } catch (error) {
       if (isStale()) return;
-      updateSearch(direction, { message: describeError(error) });
+      updateSearch(direction, { notice: { kind: "message", text: describeError(error) } });
     }
   }
 
@@ -367,10 +373,10 @@ export function StockTransferPage() {
           </Button>
         </div>
 
-        {sideSearch.message !== null ? (
+        {sideSearch.notice !== null ? (
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>{sideSearch.message}</span>
-            {sideSearch.message === "該当する商品がありません" ? (
+            <span>{sideSearch.notice.text}</span>
+            {sideSearch.notice.kind === "no-match" ? (
               <>
                 <span>
                   未登録商品の場合は、商品マスタに登録してから詰め替え・切り分けへ戻って追加します。

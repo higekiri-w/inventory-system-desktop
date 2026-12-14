@@ -11,8 +11,14 @@ import {
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, type ImportPreview, type ImportRow } from "@/lib/bindings";
+import {
+  commands,
+  CSV_IMPORT_FILE_SIZE_LIMIT,
+  type ImportPreview,
+  type ImportRow,
+} from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { ProductImportPage } from "./ProductImportPage";
 import { useProductImportFlow } from "./import/useProductImportFlow";
@@ -169,6 +175,29 @@ beforeEach(() => {
   mockExportPrepared.mockReset();
   mockSave.mockReset();
   mockMarkReturned.mockReset();
+});
+
+it("REQ-104: 容量超過なら画面と同じ上限を案内し、プレビューを開始しない", () => {
+  const client = new QueryClient();
+  const { result } = renderHook(useProductImportFlow, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const { startRead, selectFile } = result.current;
+  act(startRead);
+  act(() => {
+    selectFile({
+      filename: "products.csv",
+      bytes: new Uint8Array(),
+      size: CSV_IMPORT_FILE_SIZE_LIMIT + 1,
+    });
+  });
+  expect(toast.error).toHaveBeenCalledWith(
+    `ファイルサイズが上限(${String(CSV_IMPORT_FILE_SIZE_LIMIT / (1024 * 1024))}MB)を超えています`,
+  );
+  expect(result.current.state.status).toBe("idle");
+  expect(mockPreviewImport).not.toHaveBeenCalled();
 });
 
 it.each(["初回選択", "選び直し", "ドロップ"])(
@@ -1389,6 +1418,7 @@ describe("ProductImportPage (UI-01c / REQ-104)", () => {
 
 it("⑮ SC4: 確定済みの操作説明を全文表示する", () => {
   renderWithClient(<ProductImportPage />);
+  expect(screen.getByText("上限 20MB")).toBeVisible();
   expect(
     screen.getByText(
       "CSVファイルから複数の商品をまとめて登録・更新するページです。ファイルを選ぶと新規登録候補・既存商品との重複・エラー・要採番を確認でき、重複行は初期状態でスキップされるので上書きする行だけ個別に選んで取り込みます。取り込みを実行すると、新規登録・上書き更新・スキップの件数が画面に表示されます。",

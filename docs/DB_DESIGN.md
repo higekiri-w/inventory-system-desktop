@@ -56,7 +56,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 ---
 
-D-190（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md) は入庫記録から独立して保存する。[商品登録の表](db-design/master-tables.md) は単独の確定に既存の再送表を用いる。
+D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md) は入庫記録から独立して保存する。[商品登録の表](db-design/master-tables.md) は単独の確定に既存の再送表を用い、v23 で未確認の結果を識別する。
 
 ## テーブル定義（詳細）
 

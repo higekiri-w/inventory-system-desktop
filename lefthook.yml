@@ -1,6 +1,5 @@
 # Frontend 限定の pre-commit hook
-# 初回セットアップ: npx lefthook install
-# 緊急 bypass: git commit --no-verify
+# 導入と更新は docs/DEV_SETUP_CHECKLIST.md の lefthook を参照
 # Rust / 設計書の品質ゲートは scripts/pre-push.sh が pre-push で担当する
 #
 # glob_matcher: doublestar を使う理由
@@ -9,6 +8,7 @@
 # - doublestar は Bash-like で `**/*.ts` が root + subdir 両方マッチ
 # - 参考: https://github.com/evilmartians/lefthook/blob/master/docs/configuration/glob_matcher.md
 
+lefthook: ./node_modules/.bin/lefthook
 glob_matcher: doublestar
 
 pre-commit:
@@ -16,14 +16,14 @@ pre-commit:
   commands:
     eslint:
       glob: "**/*.{ts,tsx,js,jsx}"
-      run: npx eslint --fix {staged_files}
+      run: ./node_modules/.bin/eslint --fix {staged_files}
       stage_fixed: true
       skip:
         - merge
         - rebase
     prettier:
       glob: "**/*.{ts,tsx,js,jsx,json,md,yml,yaml}"
-      run: npx prettier --write {staged_files}
+      run: ./node_modules/.bin/prettier --write {staged_files}
       stage_fixed: true
       skip:
         - merge

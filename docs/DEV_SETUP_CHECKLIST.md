@@ -98,13 +98,13 @@ cd /home/alice/projects/inventory-system-desktop
 
 #### pre-push hook（push 増分の fast gate + Ready push guard）
 
-push 前に以下を `scripts/pre-push.sh` の順に実行し、いずれか失敗で push をブロックする（Rust の test の実行は Draft の hosted の rust_test が担う）:
+push 前に以下を `scripts/pre-push.sh` の順に実行し、いずれか失敗で push をブロックする（通常の Rust の全試験は Draft の hosted の rust_test が担う）:
 
 - ① workflow git checks（PK5）
 - ② Rust 変更時の `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings`
 - ③ `./scripts/doc-consistency-check.sh`（設計書整合 19 項目）
-- ④ `./scripts/check-env-safety.sh`（.env / `src/lib/env.ts` 安全性、UI_TECH_STACK §6.9 準拠）
-- ⑤ Rust / frontend test / function design / requirements 変更時の traceability check
+- ④ `./scripts/check-env-safety.sh`（環境変数の名前・本番の禁止設定・個人用ファイルの除外、UI_TECH_STACK §6.9 準拠）
+- ⑤ Rust / frontend test / function design / requirements 変更時の traceability check（[文書差分では設計との突合も実行](ci.md#classifier-contract)）
 - ⑥ frontend 変更時の `npm run generate:routes` / `npm run typecheck` / `npm run lint`
 
 pre-push は push 増分の L0 gate であり、PR 全差分の merge evidence ではない。push ごとに走る Draft の hosted の run が `Merge gate` を出し、Ready で回し直さず同じ head の run を merge の CI 根拠にする（D-145 (9)）。手元で全 gate を回したいときだけ `bash scripts/local-ci.sh full`（任意）を使う。
@@ -128,11 +128,11 @@ ln -s ../../scripts/pre-push.sh .git/hooks/pre-push
 commit 時に staged された `*.{ts,tsx,js,jsx}` へ `eslint --fix`、`*.{ts,tsx,js,jsx,json,md,yml,yaml}` へ `prettier --write` を適用する。Rust / 設計書は pre-push が担当するため lefthook は frontend 限定。
 
 ```bash
-npm install                   # lefthook を含む devDep をインストール
-npx lefthook install          # .git/hooks/pre-commit を書き込む（初回のみ）
+npm ci --ignore-scripts
+./node_modules/.bin/lefthook install pre-commit
 ```
 
-緊急時は `git commit --no-verify` で bypass 可能。`merge` / `rebase` 中は自動 skip される。
+初回と lefthook の起動先の変更後はリポジトリのルートで実行する。導入済みなら依存の再構築は不要。独自の hook がある場合は上書きせずに確認する。通常の起動先はこの checkout の `node_modules/.bin/`。生成された hook では `LEFTHOOK_BIN` が優先されるため、別の実行ファイルを指定しない。欠落時は依存を復旧する。`merge` / `rebase` 中は自動 skip される。
 
 ### 3.3 Claude Code auto-memory sandbox 設定（オプション）
 
