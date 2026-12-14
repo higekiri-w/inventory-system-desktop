@@ -9,17 +9,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import pageSource from "./StockTransferPage.tsx?raw";
 
 import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
+import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
 import { commands } from "@/lib/bindings";
 import type { ProductWithRelations } from "@/lib/bindings";
 import { d052InvalidationOracle, expectExactInvalidations } from "@/test/invalidation-oracle";
 import { StockTransferPage } from "./StockTransferPage";
 
 vi.mock("@/hooks/useUnsavedChangesWarning", () => ({
-  useUnsavedChangesWarning: () => ({
+  useUnsavedChangesWarning: vi.fn(() => ({
     isBlocked: false,
     continueEditing: vi.fn(),
     discardAndProceed: vi.fn(),
-  }),
+  })),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -160,6 +161,7 @@ function expectNoRegistrationGuidance() {
 }
 
 beforeEach(() => {
+  vi.mocked(useUnsavedChangesWarning).mockClear();
   mockScrollTo.mockReset();
   vi.stubGlobal("scrollTo", mockScrollTo);
   mockListInventoryRecords.mockReset();
@@ -325,6 +327,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     await user.type(screen.getByLabelText(IN_SEARCH), "X{enter}");
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
 
+    expect(useUnsavedChangesWarning).toHaveBeenLastCalledWith(true);
     await user.click(screen.getByRole("button", { name: SAVE }));
     expect(
       await screen.findByRole("button", { name: "詰め替え・切り分けを記録しています" }),
@@ -336,9 +339,11 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     expect(screen.getByLabelText("TR-01 の数量")).toBeDisabled();
     expect(screen.getByRole("button", { name: "リセット" })).toBeDisabled();
 
+    expect(useUnsavedChangesWarning).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
     deferred.resolve(okResult(42));
     expect(await screen.findByText(/詰め替え・切り分けを記録しました/)).toBeInTheDocument();
+    expect(useUnsavedChangesWarning).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole("link", { name: "商品登録へ進む" })).not.toBeInTheDocument();
   });
 
@@ -633,7 +638,7 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     },
   );
 
-  it("UI-16-D3: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+  it("UI-16-D3: 未編集・日付のみの該当なしと、リセット・再マウントでの案内の解除", async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithClient(<StockTransferPage />);
     expectNoRegistrationGuidance();
@@ -643,12 +648,19 @@ describe("StockTransferPage（REQ-210 / UI-16）", () => {
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 
+    expect(useUnsavedChangesWarning).toHaveBeenLastCalledWith(false);
+
+    await user.click(screen.getByRole("button", { name: "リセット" }));
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("詰め替え・切り分けた日"), {
       target: { value: "2024-01-01" },
     });
-    await user.type(input, "{enter}");
+    await user.type(input, "X{enter}");
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).toBeInTheDocument();
+    expect(useUnsavedChangesWarning).toHaveBeenLastCalledWith(true);
 
     unmount();
     renderWithClient(<StockTransferPage />);

@@ -387,7 +387,7 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
     expect(await screen.findByLabelText("MS-002 の数量")).toBeInTheDocument();
   });
 
-  it("UI-04-D4: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+  it("UI-04-D4: 未編集・日付のみの該当なしと、リセット・再マウントでの案内の解除", async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithClient(<ManualSalePage />);
     expectNoRegistrationGuidance();
@@ -397,8 +397,12 @@ describe("ManualSalePage (UI-04 / REQ-203)", () => {
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "リセット" }));
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("販売日"), { target: { value: "2024-01-01" } });
-    await user.type(input, "{enter}");
+    await user.type(input, "X{enter}");
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 

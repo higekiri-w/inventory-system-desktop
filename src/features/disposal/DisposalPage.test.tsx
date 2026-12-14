@@ -253,7 +253,7 @@ describe("DisposalPage (UI-05 / REQ-204)", () => {
     expect(await screen.findByLabelText("DP-002 の数量")).toBeInTheDocument();
   });
 
-  it("UI-05-D5: 未編集・日付のみの該当なしと、再マウントでの案内の解除", async () => {
+  it("UI-05-D5: 未編集・日付のみの該当なしと、リセット・再マウントでの案内の解除", async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithClient(<DisposalPage />);
     expectNoRegistrationGuidance();
@@ -263,8 +263,12 @@ describe("DisposalPage (UI-05 / REQ-204)", () => {
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "リセット" }));
+    expectNoRegistrationGuidance();
+    expect(screen.queryByText("該当する商品がありません")).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("廃棄日"), { target: { value: "2024-01-01" } });
-    await user.type(input, "{enter}");
+    await user.type(input, "X{enter}");
     expect(await screen.findByRole("link", { name: "商品登録へ進む" })).toBeInTheDocument();
     expect(screen.queryByText(/この画面の入力は残りません/)).not.toBeInTheDocument();
 
