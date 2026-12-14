@@ -7,9 +7,34 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# D-190: 文書の検査だけが本体を外す。通常の開発用 bin の呼び方は D-137 のまま。
+[features]
+default = ["app"]
+app = ["dep:inventory-system-tauri-scaffold"]
+
+[[bin]]
+name = "generate_bindings"
+required-features = ["app"]
+
+[[bin]]
+name = "seed_demo_data"
+required-features = ["app"]
+
+# 通常の cargo test では本体側が実行する。別名は --test で明示した場合のみ。
+[[test]]
+name = "doc_design"
+path = "../tests/design_compliance_test.rs"
+test = false
+
+[[test]]
+name = "doc_import"
+path = "../tests/import_internal_contract_test.rs"
+test = false
+
 [dependencies]
-inventory-system-tauri-scaffold = { path = ".." }
+inventory-system-tauri-scaffold = { path = "..", optional = true }
 regex = "1"
 
 [dev-dependencies]
+syn = { version = "2", features = ["full"] }
 tempfile = "3"

@@ -28,6 +28,7 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       env: ${{ steps.filter.outputs.env }}
       generated: ${{ steps.filter.outputs.generated }}
+      doc_trace: ${{ steps.filter.outputs.doc_trace }}
       traceability: ${{ steps.filter.outputs.traceability }}
       workflow: ${{ steps.filter.outputs.workflow }}
       unknown: ${{ steps.filter.outputs.unknown }}
@@ -45,9 +46,9 @@ jobs:
 
           output="$RUNNER_TEMP/changed-areas.txt"
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            scripts/ci/classify-changes.sh --all > "$output"
+            scripts/ci/classify-changes.sh --with-doc-trace --all > "$output"
           else
-            scripts/ci/classify-changes.sh \
+            scripts/ci/classify-changes.sh --with-doc-trace \
               --base "${{ github.event.pull_request.base.sha }}" \
               --head "${{ github.event.pull_request.head.sha }}" > "$output"
           fi
@@ -183,6 +184,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_drift == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      bindings: ${{ steps.bindings.outcome }}
+      trace: ${{ steps.trace.outcome }}
+      doc_trace: ${{ steps.doc_trace.outcome }}
     defaults:
       run:
         working-directory: src-tauri
@@ -192,6 +197,7 @@ jobs:
 
       # Tauri Linux ビルド依存
       - name: Install system dependencies
+        if: needs.changes.outputs.doc_trace != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -228,6 +234,8 @@ jobs:
       # tauri-specta が生成する src/lib/bindings.ts を vendor-in 運用に切り替えたため、
       # Rust 側の型変更後に bindings.ts の commit を忘れるドリフトを機械検知する。
       - name: bindings.ts drift check (regenerate and diff)
+        id: bindings
+        if: needs.changes.outputs.doc_trace != 'true'
         working-directory: .
         run: |
           cd src-tauri
@@ -244,7 +252,14 @@ jobs:
       # T1 drift / T2 phantom REQ / T4 FE baseline は ERROR、T3 テスト 0 本 REQ は WARN（無書込 --check）。
       # 失敗時の修正手順はコマンド出力が日本語で案内する（再生成 / インベントリ追記 / baseline 更新）。
       - name: traceability check (generate_traceability --check)
+        id: trace
+        if: needs.changes.outputs.doc_trace != 'true'
         run: cargo run --bin generate_traceability -- --check
+
+      - name: Check traceability and design contracts without the app
+        id: doc_trace
+        if: needs.changes.outputs.doc_trace == 'true'
+        run: bash ../scripts/ci/check-doc-trace.sh
 
       - name: Disk usage after Rust drift
         if: always()

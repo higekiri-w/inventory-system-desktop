@@ -61,7 +61,7 @@
 
 - [ ] 関数シグネチャを変更した場合、対応する設計書も更新したか
 - [ ] 新規 pub 関数を追加した場合、設計書に記載があるか（なければ allowlist に追加理由を明記）
-- [ ] テスト・設計書・REQ インベントリを変更した場合、`cd src-tauri && cargo run --bin generate_traceability -- --check` が green か（drift 時は再生成して commit）
+- [ ] テスト・設計書・REQ インベントリを変更した場合、[該当する経路](../ci.md#classifier-contract)で対応表の `--check` が通ったか（drift 時は再生成して commit）
 - [ ] 設計書・code の comment が code と文書の箇所を行番号で引いていないか（引き方は [DOC_STYLE_GUIDE.md](../DOC_STYLE_GUIDE.md) §1 の箇所の引き方。D-125）
 
 ### 9. Operator UI visibility

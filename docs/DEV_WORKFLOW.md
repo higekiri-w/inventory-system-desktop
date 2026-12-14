@@ -217,7 +217,7 @@ CI と merge の証拠は 3 段:
 | Tauri command DTOs | `cd src-tauri && cargo run --bin generate_bindings`, then inspect `src/lib/bindings.ts` diff |
 | Frontend | `npm run typecheck && npm run lint && npm run format:check && npm test && npm run build` |
 | env or gitignore | `bash scripts/check-env-safety.sh` |
-| Traceability (REQ / design docs / tests) | `cd src-tauri && cargo run --bin generate_traceability -- --check` |
+| Traceability (REQ / design docs / tests、[文書差分の経路](ci.md#classifier-contract)) | `cd src-tauri && cargo run --bin generate_traceability -- --check` |
 | Workflow（helper・検査・CI） | `bash scripts/tests/run-workflow-tests.sh`、`bash scripts/check-workflow-git.sh` |
 | PR-wide changed gate | `bash scripts/local-ci.sh changed` |
 | Local full (optional) | `bash scripts/local-ci.sh full` |

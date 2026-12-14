@@ -10,10 +10,13 @@ try:
     needs = json.loads(os.environ['NEEDS_JSON'])
     flags = needs['changes']['outputs']
     keys = {'rust', 'rust_drift', 'frontend', 'docs', 'env', 'generated', 'traceability', 'workflow', 'unknown'}
-    if set(flags) != keys or any(value not in ('true', 'false') for value in flags.values()):
+    if set(flags) != keys | {'doc_trace'} or any(value not in ('true', 'false') for value in flags.values()):
         raise ValueError('invalid classification')
-    if flags['unknown'] == 'true' and any(v != 'true' for v in flags.values()):
+    if flags['unknown'] == 'true' and any(flags[k] != 'true' for k in keys):
         raise ValueError('unknown path requires full fallback')
+    light = flags['doc_trace'] == 'true'
+    if light and {k for k in keys - {'workflow'} if flags[k] == 'true'} != {'docs', 'rust_drift', 'traceability'}:
+        raise ValueError('inconsistent document-only classification')
     required = {
         'changes': True, 'docs': True,
         'rust_lint': flags['rust'] == 'true',
@@ -29,6 +32,13 @@ try:
         result = needs[job]['result']
         if result != 'success' and not (not selected and result == 'skipped'):
             raise ValueError(f'{job}: {result} (required={selected})')
+    # D-190: a successful job alone does not prove its conditional steps ran.
+    if required['rust_drift']:
+        outcomes = needs['rust_drift']['outputs']
+        for step in ('bindings', 'trace', 'doc_trace'):
+            expected = 'success' if (step == 'doc_trace') == light else 'skipped'
+            if outcomes[step] != expected:
+                raise ValueError(f'rust_drift: expected {step}={expected}')
 except (KeyError, TypeError, ValueError) as error:
     print(f'Merge gate blocked: {error}', file=sys.stderr)
     sys.exit(1)

@@ -28,6 +28,7 @@ repo="$tmp/repo"
 mkdir -p "$repo/scripts/ci" "$repo/scripts/tests" "$repo/docs"
 cp "$SOURCE_ROOT/scripts/local-ci.sh" "$repo/scripts/local-ci.sh"
 cp "$SOURCE_ROOT/scripts/ci/classify-changes.sh" "$repo/scripts/ci/classify-changes.sh"
+cp "$SOURCE_ROOT/scripts/ci/check-doc-trace.sh" "$repo/scripts/ci/"
 cat > "$repo/scripts/doc-consistency-check.sh" <<'EOF'
 #!/bin/bash
 echo "doc-check"
@@ -163,5 +164,18 @@ if grep -Fq "ERROR=" "$real_log"; then
 fi
 grep -Fq "GATE=frontend-install" "$real_log" || fail "full with a real node_modules did not reach frontend-install"
 grep -Fxq "npm ci" "$STUB_LOG" || fail "npm ci was not called with a real node_modules"
+
+# D-190: changed uses the lightweight tools only for traceable documents.
+printf 'design\n' > "$repo/docs/FUNCTION_DESIGN.md"
+git -C "$repo" add docs/FUNCTION_DESIGN.md
+git -C "$repo" commit -qm design
+: > "$STUB_LOG"
+(cd "$repo" && PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed)
+flags="--locked -p inventory-system-dev-tools --no-default-features"
+diff -u <(printf '%s\n' "cargo run $flags --bin generate_traceability -- --check" "cargo test $flags --test doc_design --test doc_import") "$STUB_LOG"
+echo 'exit 7' >> "$tmp/bin/cargo"
+if (cd "$repo" && PATH="$tmp/bin:$PATH" bash scripts/local-ci.sh changed); then
+    fail "changed swallowed a document check failure"
+fi
 
 echo "PASS: local-ci"

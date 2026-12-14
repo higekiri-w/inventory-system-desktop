@@ -174,7 +174,7 @@ if [[ "$MODE" == "full" ]]; then
         finish FAIL 1
     fi
 else
-    if ! CLASSIFICATION="$(cd "$REPO_ROOT" && "$CLASSIFIER")"; then
+    if ! CLASSIFICATION="$(cd "$REPO_ROOT" && "$CLASSIFIER" --with-doc-trace)"; then
         finish FAIL 1
     fi
 fi
@@ -216,7 +216,9 @@ if [[ "$(classification_value generated)" == "true" ]]; then
     run_required generated-bindings-diff "$REPO_ROOT" git diff --exit-code -- src/lib/bindings.ts
 fi
 
-if [[ "$(classification_value traceability)" == "true" ]]; then
+if [[ "$(classification_value doc_trace)" == "true" ]]; then
+    run_required traceability "$REPO_ROOT" bash scripts/ci/check-doc-trace.sh
+elif [[ "$(classification_value traceability)" == "true" ]]; then
     run_required traceability "$REPO_ROOT/src-tauri" cargo run --bin generate_traceability -- --check
 fi
 

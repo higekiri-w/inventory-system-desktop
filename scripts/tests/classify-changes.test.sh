@@ -237,4 +237,39 @@ git -C "$tmp" rm -q "$capability"
 git -C "$tmp" commit -qm delete-capability
 assert_capability_diff HEAD^ HEAD false
 
+# D-190: opt in without changing the classifier used by the approval helper.
+doc_trace() {
+    printf '%s\n' "${@:2}" | "$CLASSIFIER" --with-doc-trace --files-from-stdin |
+        grep -qx "doc_trace=$1" || fail "doc_trace: $*"
+}
+req=docs/spec/requirements.md
+doc_trace true "$req"
+doc_trace true docs/function-design/example.md docs/ci.md docs/FUNCTION_DESIGN.md
+doc_trace false docs/ci.md
+for other in README.md docs/example.txt docs/function-design/90-traceability.md src/lib/bindings.ts src/example.test.ts src-tauri/build.rs scripts/ci/check-doc-trace.sh unclassified; do
+    doc_trace false "$req" "$other"
+done
+assert_value "$("$CLASSIFIER" --with-doc-trace --all)" doc_trace false
+assert_value "$("$CLASSIFIER" --with-doc-trace --base missing --head HEAD)" doc_trace false
+git -C "$tmp" switch -q main
+mkdir -p "$tmp/docs/spec"
+cp "$tmp/README.md" "$tmp/$req"
+git -C "$tmp" add "$req"
+git -C "$tmp" commit -qm copy-from-root
+doc_diff() {
+    output="$(cd "$tmp" && "$CLASSIFIER" --with-doc-trace --base "$1" --head "$2")"
+    assert_value "$output" doc_trace "$3"
+}
+doc_diff HEAD^ HEAD false
+doc_diff HEAD HEAD^ true
+git -C "$tmp" mv "$req" "$tmp/other.md"
+git -C "$tmp" commit -qm move-to-root
+doc_diff HEAD^ HEAD false
+doc_diff HEAD HEAD^ false
+printf 'ambiguous\n' > "$tmp/docs/spec/"$'requirements.md\ndocs.md'
+git -C "$tmp" add docs/spec
+git -C "$tmp" commit -qm newline
+doc_diff HEAD^ HEAD false
+assert_value "$output" unknown true
+
 echo "PASS: classify-changes"

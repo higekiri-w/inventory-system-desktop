@@ -179,6 +179,7 @@ declare -A CLASSIFIED=(
     [env]=false
     [generated]=false
     [traceability]=false
+    [doc_trace]=false
     [workflow]=false
     [unknown]=false
 )
@@ -215,12 +216,16 @@ for index in "${!PUSH_LOCAL_OIDS[@]}"; do
     if [[ -z "$base" ]]; then
         classify_and_merge --all
     else
-        classify_and_merge --base "$base" --head "$local_oid"
+        if [[ "${#PUSH_LOCAL_OIDS[@]}" == 1 ]]; then
+            classify_and_merge --with-doc-trace --base "$base" --head "$local_oid"
+        else
+            classify_and_merge --base "$base" --head "$local_oid"
+        fi
     fi
 done
 
 CLASSIFICATION=""
-for key in rust rust_drift frontend docs env generated traceability workflow unknown; do
+for key in rust rust_drift frontend docs env generated traceability workflow unknown doc_trace; do
     CLASSIFICATION+="${key}=${CLASSIFIED[$key]}"$'\n'
 done
 
@@ -262,7 +267,11 @@ if [[ "$(classification_value rust)" == "true" || "$(classification_value tracea
     append_check traceability
     (
         cd "$REPO_ROOT/src-tauri" || exit "$?"
-        cargo run --bin generate_traceability -- --check || exit "$?"
+        if [[ "$(classification_value doc_trace)" == true ]]; then
+            bash "$REPO_ROOT/scripts/ci/check-doc-trace.sh" || exit "$?"
+        else
+            cargo run --bin generate_traceability -- --check || exit "$?"
+        fi
     ) || fail_gate traceability
 fi
 

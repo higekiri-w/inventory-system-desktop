@@ -49,6 +49,7 @@ bin="$tmp/bin"
 mkdir -p "$repo/scripts/ci" "$repo/scripts/tests" "$repo/src-tauri/src" "$bin"
 cp "$SOURCE_ROOT/scripts/pre-push.sh" "$repo/scripts/pre-push.sh"
 cp "$SOURCE_ROOT/scripts/ci/classify-changes.sh" "$repo/scripts/ci/classify-changes.sh"
+cp "$SOURCE_ROOT/scripts/ci/check-doc-trace.sh" "$repo/scripts/ci/"
 cp "$SOURCE_ROOT/scripts/pr-gate.py" "$repo/scripts/pr-gate.py"
 printf '#!/bin/bash\nexit 0\n' > "$repo/scripts/doc-consistency-check.sh"
 printf '#!/bin/bash\nexit 0\n' > "$repo/scripts/check-env-safety.sh"
@@ -178,7 +179,12 @@ run_hook() {
     : > "$log"
     (
         cd "$repo"
-        printf 'refs/heads/feature %s refs/heads/%s %s\n' "$head_sha" "$remote_branch" "$remote_oid" |
+        {
+            printf 'refs/heads/feature %s refs/heads/%s %s\n' "$head_sha" "$remote_branch" "$remote_oid"
+            if [[ -n "${7:-}" ]]; then
+                printf 'refs/heads/other %s refs/heads/other %s\n' "$7" "$remote_oid"
+            fi
+        } |
             PATH="$command_path" CALL_LOG="$log" FAKE_GH_DRAFT="$draft" \
             FAKE_GH_EXIT="${FAKE_GH_EXIT:-0}" \
             FAKE_MERGED_HEAD="${FAKE_MERGED_HEAD:-}" \
@@ -387,14 +393,24 @@ git -C "$repo" add docs/spec/requirements.md
 git -C "$repo" commit -qm traceability-source
 head_sha="$(git -C "$repo" rev-parse HEAD)"
 run_hook true "" traceability-only
-assert_contains "$tmp/calls.log" "cargo run --bin generate_traceability -- --check"
+doc_flags="--locked -p inventory-system-dev-tools --no-default-features"
+doc_run="run $doc_flags --bin generate_traceability -- --check"
+doc_test="test $doc_flags --test doc_design --test doc_import"
 assert_not_contains "$tmp/calls.log" "cargo fmt"
-FAKE_CARGO_FAIL_ON="run --bin generate_traceability -- --check"
-if run_hook true "" traceability-only; then
-    fail "non-Rust traceability failure was swallowed"
-fi
-assert_last_contains "$repo/.local/quality-check.log" "FAIL traceability"
+for command in "$doc_run" "$doc_test"; do
+    [[ "$(grep -Fxc "cargo $command" "$tmp/calls.log")" == 1 ]] || fail "missing or duplicate $command"
+done
+for FAKE_CARGO_FAIL_ON in "$doc_run" "$doc_test"; do
+    if run_hook true "" traceability-only; then
+        fail "document gate swallowed $FAKE_CARGO_FAIL_ON failure"
+    fi
+    assert_last_contains "$repo/.local/quality-check.log" "FAIL traceability"
+done
 unset FAKE_CARGO_FAIL_ON
+
+run_hook true "" traceability-only "" "" "$base_sha" "$(git -C "$repo" rev-parse feature)"
+assert_contains "$tmp/calls.log" "cargo run --bin generate_traceability -- --check"
+assert_not_contains "$tmp/calls.log" "doc_design"
 
 git -C "$repo" switch -q main
 git -C "$repo" switch -qc docs-only
