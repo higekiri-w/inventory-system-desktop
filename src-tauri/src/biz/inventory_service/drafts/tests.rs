@@ -1,7 +1,12 @@
 //! REQ-101・201 / D-191。画面を閉じた後は一覧からだけ対象を探す。
 use super::*;
-use crate::biz::inventory_service::test_support::setup_test_db;
-use crate::db::init_database;
+use crate::biz::inventory_service::{
+    cancel_inventory_record,
+    test_support::{create_test_product, setup_test_db, stock_of, write_surface},
+    ReferenceType,
+};
+use crate::biz::stocktake_service::{find_stocktake_item, start_stocktake};
+use crate::db::{init_database, instore_code_repo};
 
 fn save(id: &str) -> DraftSave {
     DraftSave {
@@ -58,8 +63,9 @@ fn count(conn: &DbConnection, name: &str) -> i64 {
     conn.query_row(&format!("SELECT COUNT(*) FROM {name}"), [], |r| r.get(0))
         .unwrap()
 }
+
 #[test]
-fn draft_req201_revision_delete_and_restore() {
+fn test_draft_req201_req902_revision_delete_and_restore() {
     let (_dir, mut db) = setup_test_db();
     let mut a = save("A");
     a.input.rows[1].quantity = "1.".into();
@@ -71,6 +77,10 @@ fn draft_req201_revision_delete_and_restore() {
     assert_eq!(count(&db, "products"), 0);
     assert_eq!(count(&db, "instore_code_reservations"), 0);
     let rev = set_receiving_draft_deleted(&mut db, "A", 1, true).unwrap();
+    let deleted = list_receiving_drafts(&db, "deleted", 1).unwrap();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].draft_id, "A");
+    assert_eq!(deleted[0].revision, rev);
     assert_eq!(
         list_receiving_drafts(&db, "active", 1).unwrap()[0].draft_id,
         "B"
@@ -84,14 +94,141 @@ fn draft_req201_revision_delete_and_restore() {
     );
     assert!(save_receiving_draft(&mut db, a).is_err());
     assert_eq!(list_receiving_drafts(&db, "active", 1).unwrap().len(), 2);
+    assert!(list_receiving_drafts(&db, "deleted", 1).unwrap().is_empty());
     assert_eq!(count(&db, "operation_logs"), 2);
+    for (kind, summary) in [
+        ("receiving_draft_delete", "入庫下書きを削除しました"),
+        ("receiving_draft_restore", "入庫下書きを復帰しました"),
+    ] {
+        let logs = system_repo::list_operation_logs(&db, 1, 2, Some(kind), None, None).unwrap();
+        assert_eq!(logs.items.len(), 1);
+        let log = &logs.items[0];
+        assert!(!log.created_at.is_empty());
+        assert_eq!(log.summary, summary);
+        assert_eq!(log.detail_json.as_deref(), Some(r#"{"draft_id":"A"}"#));
+    }
 }
+
 #[test]
-fn draft_req201_restart_before_and_after_commit() {
+fn test_draft_req201_req902_log_failure_rolls_back_delete_and_restore() {
+    for (delete, revision, state) in [(true, 1, "editing"), (false, 2, "deleted")] {
+        let (_dir, mut db) = setup_test_db();
+        save_receiving_draft(&mut db, save("A")).unwrap();
+        if !delete {
+            set_receiving_draft_deleted(&mut db, "A", 1, true).unwrap();
+        }
+        db.execute_batch(
+            "CREATE TRIGGER fail_log BEFORE INSERT ON operation_logs
+             BEGIN SELECT RAISE(ABORT, 'fail'); END;",
+        )
+        .unwrap();
+        assert!(matches!(
+            set_receiving_draft_deleted(&mut db, "A", revision, delete),
+            Err(BizError::DatabaseError(_))
+        ));
+        let saved = get_receiving_draft(&db, "A").unwrap();
+        assert_eq!(saved.state, state);
+        assert_eq!(saved.revision, revision);
+        assert_eq!(saved.input.note, "検品中");
+        assert_eq!(count(&db, "operation_logs"), revision - 1);
+    }
+}
+
+#[test]
+fn test_draft_req201_saved_input_survives_oversized_or_duplicate_ids_and_payload() {
+    let (_dir, mut db) = setup_test_db();
+    let mut form = save(&"あ".repeat(43));
+    assert!(matches!(
+        save_receiving_draft(&mut db, form.clone()),
+        Err(BizError::ValidationFailed(_))
+    ));
+    form.draft_id = "A".into();
+    form.input.rows[0].row_id = "x".repeat(128);
+    form.revision = save_receiving_draft(&mut db, form.clone()).unwrap();
+    for id in ["あ".repeat(43), "青".into(), String::new()] {
+        let mut bad = form.clone();
+        bad.input.rows[0].row_id = id;
+        assert!(matches!(
+            save_receiving_draft(&mut db, bad),
+            Err(BizError::ValidationFailed(_))
+        ));
+    }
+    let mut oversized = form.clone();
+    oversized.input.note = "あ".repeat(4 * 1024 * 1024 / 3);
+    assert!(
+        matches!(save_receiving_draft(&mut db, oversized), Err(BizError::ValidationFailed(msg)) if msg.contains("明細を分けて"))
+    );
+    let saved = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(encode(&saved.input).unwrap(), encode(&form.input).unwrap());
+    assert_eq!(count(&db, "receiving_drafts"), 1);
+}
+
+#[test]
+fn test_draft_req201_req903_unreadable_input_is_not_replaced_on_save() {
+    for update in [
+        "UPDATE receiving_drafts SET format_version = 2",
+        "UPDATE receiving_drafts SET payload = json_set(payload, '$.unknown', 'new')",
+    ] {
+        let mut db = init_database(":memory:").unwrap();
+        let mut form = save("A");
+        form.revision = save_receiving_draft(&mut db, form.clone()).unwrap();
+        db.execute(update, []).unwrap();
+        let before = repo::load(&db, "A").unwrap().unwrap();
+        assert!(get_receiving_draft(&db, "A").is_err());
+        assert!(list_receiving_drafts(&db, "active", 1).is_err());
+        form.input.rows.clear();
+        form.input.note.clear();
+        assert!(save_receiving_draft(&mut db, form).is_err(), "{update}");
+        let after = repo::load(&db, "A").unwrap().unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.format, before.format);
+        assert_eq!(after.payload, before.payload);
+    }
+}
+
+#[test]
+fn test_draft_req201_equal_timestamps_across_pages_include_pending_once() {
+    let mut db = init_database(":memory:").unwrap();
+    let limit = crate::constants::PAGINATION_MAX_PER_PAGE as usize;
+    let ids: Vec<_> = (0..=limit).map(|n| format!("D{n:04}")).collect();
+    for id in ids.iter().rev() {
+        save_receiving_draft(&mut db, save(id)).unwrap();
+    }
+    let mut req = request();
+    req.draft_id = ids[limit - 1].clone();
+    reserve(&mut db, &req).unwrap();
+    db.execute(
+        "UPDATE receiving_drafts SET updated_at='2026-12-12T12:00:00.000'",
+        [],
+    )
+    .unwrap();
+    let first = list_receiving_drafts(&db, "active", 1).unwrap();
+    let second = list_receiving_drafts(&db, "active", 2).unwrap();
+    assert_eq!(first.len(), limit);
+    assert_eq!(first[limit - 1].state, "pending");
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        first
+            .into_iter()
+            .chain(second)
+            .map(|d| d.draft_id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+}
+
+#[test]
+fn test_draft_req201_restart_before_and_after_commit() {
     let (dir, mut db) = setup_test_db();
     save_receiving_draft(&mut db, save("A")).unwrap();
     // v22 の入力は番号の根拠を持たない。照合値は保存した当時の JSON に対して作る。
-    db.execute("UPDATE receiving_drafts SET payload=json_remove(payload, '$.rows[0].auto_numbers', '$.rows[1].auto_numbers')", []).unwrap();
+    db.execute(
+        "UPDATE receiving_drafts
+         SET payload = json_remove(payload, '$.rows[0].auto_numbers', '$.rows[1].auto_numbers')",
+        [],
+    )
+    .unwrap();
     let mut req = request();
     batch::normalize_confirmations(&mut req.confirmations);
     assert!(reserve(&mut db, &req).unwrap().is_none());
@@ -102,10 +239,20 @@ fn draft_req201_restart_before_and_after_commit() {
     assert_eq!(list[0].state, "pending");
     let d = get_receiving_draft(&db, &list[0].draft_id).unwrap();
     assert!(set_receiving_draft_deleted(&mut db, &d.draft_id, d.revision, true).is_err());
+    assert!(set_receiving_draft_deleted(&mut db, &d.draft_id, d.revision, false).is_err());
+    let mut edit = save("A");
+    edit.revision = d.revision;
+    assert!(save_receiving_draft(&mut db, edit.clone()).is_err());
     assert_eq!(count(&db, "receiving_records"), 0);
     assert!(d.input.rows[0].auto_numbers.is_empty());
     let result = commit_receiving_draft(&mut db, d.pending.unwrap()).unwrap();
-    db.execute("UPDATE receiving_drafts SET result_json=json_remove(result_json, '$.products.rows[0].product_name', '$.products.rows[1].product_name')", []).unwrap();
+    db.execute(
+        "UPDATE receiving_drafts
+         SET result_json = json_remove(result_json,
+             '$.products.rows[0].product_name', '$.products.rows[1].product_name')",
+        [],
+    )
+    .unwrap();
     drop(db);
     let mut db = reopen();
     assert!(list_receiving_drafts(&db, "active", 1).unwrap().is_empty());
@@ -117,6 +264,9 @@ fn draft_req201_restart_before_and_after_commit() {
         saved.result.unwrap().receipt.record_id
     );
     assert!(set_receiving_draft_deleted(&mut db, "A", saved.revision, true).is_err());
+    assert!(set_receiving_draft_deleted(&mut db, "A", saved.revision, false).is_err());
+    edit.revision = saved.revision;
+    assert!(save_receiving_draft(&mut db, edit).is_err());
     let replay = commit_receiving_draft(&mut db, req.clone()).unwrap();
     assert!(replay.receipt.idempotent_replay);
     assert_eq!(replay.receipt.record_id, result.receipt.record_id);
@@ -136,30 +286,56 @@ fn draft_req201_restart_before_and_after_commit() {
     req.idempotency_key = "other".into();
     assert!(commit_receiving_draft(&mut db, req).is_err());
 }
+
+fn receipt_state(db: &DbConnection) -> Vec<i64> {
+    let mut state = write_surface(
+        db,
+        &[
+            "receiving_records",
+            "receiving_items",
+            "products",
+            "inventory_movements",
+            "instore_code_reservations",
+            "instore_code_groups",
+            "stocktake_items",
+            "operation_logs",
+        ],
+    );
+    state.push(instore_code_repo::next_group_no(db).unwrap());
+    state
+}
+
 #[test]
-fn draft_req201_last_item_failure_undoes_everything() {
-    let (_dir, mut db) = setup_test_db();
-    save_receiving_draft(&mut db, save("A")).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_last BEFORE INSERT ON receiving_items WHEN (SELECT COUNT(*) FROM receiving_items)=1 BEGIN SELECT RAISE(ABORT, 'fail'); END;").unwrap();
-    assert!(commit_receiving_draft(&mut db, request()).is_err());
-    for table in [
-        "receiving_records",
-        "receiving_items",
-        "products",
-        "inventory_movements",
-        "instore_code_reservations",
-        "operation_logs",
+fn test_draft_req201_last_item_or_log_failure_undoes_everything() {
+    for trigger in [
+        "receiving_items WHEN (SELECT COUNT(*) FROM receiving_items)=1",
+        "operation_logs WHEN NEW.operation_type='receiving_create'",
     ] {
-        assert_eq!(count(&db, table), 0, "{table}");
+        let (_dir, mut db) = setup_test_db();
+        create_test_product(&db, "R", 0);
+        start_stocktake(&mut db).unwrap();
+        save_receiving_draft(&mut db, save("A")).unwrap();
+        let before = receipt_state(&db);
+        db.execute_batch(&format!(
+            "CREATE TRIGGER fail_last BEFORE INSERT ON {trigger}
+                 BEGIN SELECT RAISE(ABORT, 'fail'); END;"
+        ))
+        .unwrap();
+        assert!(matches!(
+            commit_receiving_draft(&mut db, request()),
+            Err(BizError::DatabaseError(_))
+        ));
+        assert_eq!(receipt_state(&db), before, "{trigger}");
+        let d = get_receiving_draft(&db, "A").unwrap();
+        assert_eq!(d.state, "editing");
+        assert_eq!(d.revision, 3);
+        assert!(d.result.is_none());
+        assert!(commit_receiving_draft(&mut db, request()).is_err());
+        let mut a = save("A");
+        a.revision = d.revision;
+        a.input.note = "訂正".into();
+        assert_eq!(save_receiving_draft(&mut db, a).unwrap(), 4);
     }
-    let d = get_receiving_draft(&db, "A").unwrap();
-    assert_eq!(d.state, "editing");
-    assert_eq!(d.revision, 3);
-    assert!(commit_receiving_draft(&mut db, request()).is_err());
-    let mut a = save("A");
-    a.revision = d.revision;
-    a.input.note = "訂正".into();
-    assert_eq!(save_receiving_draft(&mut db, a).unwrap(), 4);
 }
 
 fn existing_save() -> DraftSave {
@@ -184,10 +360,181 @@ fn existing_request() -> DraftCommit {
 }
 
 #[test]
-fn draft_req201_counts_follow_arrival_day_not_submission_day() {
+fn test_draft_req201_req209_metres_and_cost_are_exact_only_on_commit() {
+    let (_dir, mut db) = setup_test_db();
+    let mut form = save("A");
+    form.input.rows.truncate(1);
+    form.input.rows[0].stock_unit = ProductStockUnit::M;
+    let before = receipt_state(&db);
+    let mut req = existing_request();
+    for (quantity, cost) in [
+        ("1.", "83.33"),
+        ("1.234", "83.33"),
+        ("1.23", "83.333"),
+        ("100000", "83.33"),
+        ("1.23", "1000000"),
+    ] {
+        form.input.rows[0].quantity = quantity.into();
+        form.input.rows[0].cost_price = cost.into();
+        req.revision = save_receiving_draft(&mut db, form.clone()).unwrap();
+        assert!(
+            matches!(
+                commit_receiving_draft(&mut db, req.clone()),
+                Err(BizError::ValidationFailed(_))
+            ),
+            "{quantity}, {cost}"
+        );
+        let saved = get_receiving_draft(&db, "A").unwrap();
+        assert_eq!(saved.state, "editing");
+        assert_eq!(saved.input.rows[0].quantity, quantity);
+        assert_eq!(saved.input.rows[0].cost_price, cost);
+        form.revision = saved.revision;
+        assert_eq!(receipt_state(&db), before);
+    }
+    form.input.rows[0].quantity = "1.23".into();
+    form.input.rows[0].cost_price = "83.33".into();
+    req.revision = save_receiving_draft(&mut db, form).unwrap();
+    let result = commit_receiving_draft(&mut db, req).unwrap();
+    let code = &result.products.rows[0].product_code;
+    let (cm, cost): (i64, i64) = db
+        .query_row(
+            "SELECT quantity, cost_price_centi FROM receiving_items WHERE product_code=?1",
+            [code],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((cm, cost), (123, 8333));
+    let product = product_service::get_product(&db, code).unwrap().product;
+    assert_eq!(
+        (product.stock_quantity, product.cost_price_centi),
+        (123, 30000)
+    );
+    assert_eq!(result.receipt.cost_diffs[0].received_cost_price_centi, 8333);
+}
+
+#[test]
+fn test_draft_req101_req201_issue_wait_or_exhaustion_only_blocks_new_numbers() {
+    for waiting in [true, false] {
+        let (_dir, mut db) = setup_test_db();
+        create_test_product(&db, "R", 0);
+        start_stocktake(&mut db).unwrap();
+        let mut form = existing_save();
+        let mut new = save("A").input.rows;
+        new[1].row_id = "new-blue".into();
+        if waiting {
+            system_repo::upsert_setting(&db, instore_code_repo::ISSUE_WAIT_KEY, "1").unwrap();
+        } else {
+            // 赤に最後の番号を割り当てた後、青で使い切りになる。
+            db.execute(
+                "UPDATE instore_code_sequence SET next_group_no=?1",
+                [instore_code_repo::MAX_GROUP_NO],
+            )
+            .unwrap();
+        }
+        for line in &mut new {
+            if waiting && line.row_id == "赤" {
+                continue; // 発番待ちでも単独の元JANは使える。青だけが発番対象。
+            }
+            let product = line.new_product.as_mut().unwrap();
+            product.jan_code.clear();
+            product.no_jan = true;
+        }
+        form.input.rows.extend(new);
+        save_receiving_draft(&mut db, form.clone()).unwrap();
+        let before = receipt_state(&db);
+        let error = commit_receiving_draft(&mut db, existing_request()).unwrap_err();
+        let message = match &error {
+            BizError::InstoreIssueWait(message) if waiting => message,
+            BizError::ValidationFailedAt { message, .. } if !waiting => {
+                assert!(message.contains("使い切った"), "{message}");
+                message
+            }
+            _ => panic!("{error:?}"),
+        };
+        assert!(message.contains("新商品2行目「青」"), "{message}");
+        assert_eq!(receipt_state(&db), before);
+        let saved = get_receiving_draft(&db, "A").unwrap();
+        assert_eq!((saved.state.as_str(), saved.revision), ("editing", 3));
+        assert!(saved.result.is_none());
+        assert_eq!(encode(&saved.input).unwrap(), encode(&form.input).unwrap());
+        assert!(commit_receiving_draft(&mut db, existing_request()).is_err());
+
+        // 失敗で最後の番号も戻っている。残りが無い状態で既存品だけの入庫を試す。
+        if !waiting {
+            db.execute(
+                "UPDATE instore_code_sequence SET next_group_no=?1",
+                [instore_code_repo::MAX_GROUP_NO + 1],
+            )
+            .unwrap();
+        }
+        let mut other = existing_save();
+        other.draft_id = "B".into();
+        let mut req = existing_request();
+        req.draft_id = other.draft_id.clone();
+        req.idempotency_key = "receipt-2".into();
+        save_receiving_draft(&mut db, other).unwrap();
+        assert!(
+            commit_receiving_draft(&mut db, req)
+                .unwrap()
+                .receipt
+                .created
+        );
+        assert_eq!(stock_of(&db, "R"), 3);
+    }
+}
+
+#[test]
+fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_cancellation() {
+    let (_dir, mut db) = setup_test_db();
+    create_test_product(&db, "R", 0);
+    let stocktake = start_stocktake(&mut db).unwrap().stocktake_id;
+    save_receiving_draft(&mut db, save("A")).unwrap();
+    assert_eq!(count(&db, "stocktake_items"), 1);
+    let result = commit_receiving_draft(&mut db, request()).unwrap();
+    assert_eq!(count(&db, "stocktake_items"), 3);
+    for entry in &result.products.rows {
+        let item = find_stocktake_item(&db, stocktake, &entry.product_code)
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.product_code, entry.product_code);
+        assert_eq!(
+            (item.system_stock, item.actual_count, item.current_stock),
+            (0, None, 3)
+        );
+    }
+    let id = result.receipt.record_id;
+    cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "数量の訂正").unwrap();
+    let before = receipt_state(&db);
+    let replay = commit_receiving_draft(&mut db, request()).unwrap();
+    assert!(replay.receipt.idempotent_replay);
+    assert!(!replay.receipt.created);
+    assert_eq!(replay.receipt.record_id, id);
+    assert_eq!(
+        encode(&replay.products).unwrap(),
+        encode(&result.products).unwrap()
+    );
+    assert_eq!(receipt_state(&db), before);
+    assert_eq!(
+        count(&db, "receiving_records WHERE canceled_at IS NOT NULL"),
+        1
+    );
+    assert_eq!(count(&db, "receiving_items"), 2);
+    assert_eq!(count(&db, "inventory_movements WHERE is_voided=1"), 2);
+    assert_eq!(count(&db, "instore_code_reservations"), 2);
+    for entry in &result.products.rows {
+        let product = product_service::get_product(&db, &entry.product_code)
+            .unwrap()
+            .product;
+        assert_eq!(product.stock_quantity, 0);
+        assert_eq!(product.instore_code, entry.instore_code);
+    }
+}
+
+#[test]
+fn test_draft_req201_counts_follow_arrival_day_not_submission_day() {
     for (date, expected_recheck) in [("2026-12-13", false), ("2026-12-12", true)] {
         let (_dir, mut db) = setup_test_db();
-        super::super::test_support::create_test_product(&db, "R", 2);
+        create_test_product(&db, "R", 2);
         save_receiving_draft(&mut db, existing_save()).unwrap();
         crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, date, None);
         let result = commit_receiving_draft(&mut db, existing_request()).unwrap();
@@ -208,10 +555,10 @@ fn draft_req201_counts_follow_arrival_day_not_submission_day() {
 }
 
 #[test]
-fn draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
+fn test_draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
     for first_legacy in [false, true] {
         let (_dir, mut db) = setup_test_db();
-        super::super::test_support::create_test_product(&db, "R", 2);
+        create_test_product(&db, "R", 2);
         let a = existing_save();
         let old = receipt(&a.input, &ProductBatchResult::default(), "receipt-1").unwrap();
         save_receiving_draft(&mut db, a.clone()).unwrap();
@@ -237,12 +584,12 @@ fn draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
 }
 
 #[test]
-fn draft_req201_revalidates_missing_duplicate_changed_unit_and_discontinued() {
+fn test_draft_req201_revalidates_missing_duplicate_changed_unit_and_discontinued() {
     for example in ["missing", "duplicate", "unit", "discontinued"] {
         let (_dir, mut db) = setup_test_db();
         let mut a = existing_save();
         if example != "missing" {
-            super::super::test_support::create_test_product(&db, "R", 2)
+            create_test_product(&db, "R", 2)
         }
         if example == "duplicate" {
             let mut other = a.input.rows[0].clone();
@@ -271,10 +618,29 @@ fn draft_req201_revalidates_missing_duplicate_changed_unit_and_discontinued() {
 }
 
 #[test]
-fn draft_req201_mixed_existing_red_new_blue_green_once() {
+fn test_draft_req201_new_line_number_excludes_existing_items() {
     let (_dir, mut db) = setup_test_db();
-    super::super::test_support::create_test_product(&db, "R", 2);
-    db.execute("UPDATE products SET jan_code='01234565',stock_unit='ball',name='赤' WHERE product_code='R'",[]).unwrap();
+    create_test_product(&db, "R", 2);
+    let mut form = existing_save();
+    let mut blue = save("A").input.rows.pop().unwrap();
+    blue.new_product.as_mut().unwrap().department_id = None;
+    form.input.rows.push(blue);
+    save_receiving_draft(&mut db, form).unwrap();
+    let err = commit_receiving_draft(&mut db, existing_request()).unwrap_err();
+    assert!(err.to_string().contains("新商品1行目「青」"), "{err}");
+    assert_eq!(count(&db, "receiving_records"), 0);
+}
+
+#[test]
+fn test_draft_req201_mixed_existing_red_new_blue_green_once() {
+    let (_dir, mut db) = setup_test_db();
+    create_test_product(&db, "R", 2);
+    db.execute(
+        "UPDATE products SET jan_code = '01234565', stock_unit = 'ball', name = '赤'
+         WHERE product_code = 'R'",
+        [],
+    )
+    .unwrap();
     let mut form = save("A");
     form.input.rows[0].product_code = Some("R".into());
     form.input.rows[0].new_product = None;
@@ -322,10 +688,10 @@ fn draft_req201_mixed_existing_red_new_blue_green_once() {
 }
 
 #[test]
-fn draft_req201_rechecks_automatic_numbers_after_resume_and_inside_commit() {
+fn test_draft_req201_rechecks_automatic_numbers_after_resume_and_inside_commit() {
     let (dir, mut db) = setup_test_db();
     for code in ["R", "B"] {
-        super::super::test_support::create_test_product(&db, code, 0);
+        create_test_product(&db, code, 0);
     }
     db.execute(
         "UPDATE products SET jan_code='01234565' WHERE product_code='R'",
@@ -389,9 +755,9 @@ fn draft_req201_rechecks_automatic_numbers_after_resume_and_inside_commit() {
 }
 
 #[test]
-fn draft_req201_lookup_failure_keeps_input_and_does_not_commit() {
+fn test_draft_req201_lookup_failure_keeps_input_and_does_not_commit() {
     let (_dir, mut db) = setup_test_db();
-    super::super::test_support::create_test_product(&db, "R", 1);
+    create_test_product(&db, "R", 1);
     let mut a = existing_save();
     a.input.rows[0].auto_numbers.push("01234565".into());
     save_receiving_draft(&mut db, a).unwrap();
@@ -406,7 +772,7 @@ fn draft_req201_lookup_failure_keeps_input_and_does_not_commit() {
 }
 
 #[test]
-fn draft_req201_unconfirmed_batch_does_not_block_new_products_in_receiving() {
+fn test_draft_req201_unconfirmed_batch_does_not_block_new_products_in_receiving() {
     let (_dir, mut db) = setup_test_db();
     batch::create_product_batch(&mut db, batch::tests::example(None)).unwrap();
     save_receiving_draft(&mut db, save("A")).unwrap();
@@ -417,7 +783,7 @@ fn draft_req201_unconfirmed_batch_does_not_block_new_products_in_receiving() {
 }
 
 #[test]
-fn draft_req201_invalid_auto_numbers_never_replace_saved_input() {
+fn test_draft_req201_invalid_auto_numbers_never_replace_saved_input() {
     let (_dir, mut db) = setup_test_db();
     save_receiving_draft(&mut db, existing_save()).unwrap();
     for numbers in [vec![""], vec!["a"], vec!["01234565", "01234565"]] {
@@ -434,9 +800,9 @@ fn draft_req201_invalid_auto_numbers_never_replace_saved_input() {
 }
 
 #[test]
-fn draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
+fn test_draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
     let (_dir, mut db) = setup_test_db();
-    super::super::test_support::create_test_product(&db, "0012", 0);
+    create_test_product(&db, "0012", 0);
     let mut a = existing_save();
     let line = &mut a.input.rows[0];
     line.product_code = Some("0012".into());

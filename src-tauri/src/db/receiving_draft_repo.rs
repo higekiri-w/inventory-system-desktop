@@ -15,8 +15,9 @@ pub(crate) struct Saved {
 pub(crate) fn load(conn: &DbConnection, id: &str) -> Result<Option<Saved>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT state,revision,updated_at,format_version,payload,request_json,result_json
-         FROM receiving_drafts WHERE draft_id=?1",
+            "SELECT state, revision, updated_at, format_version, payload, request_json, result_json
+             FROM receiving_drafts
+             WHERE draft_id = ?1",
             [id],
             |r| {
                 Ok(Saved {
@@ -35,19 +36,23 @@ pub(crate) fn load(conn: &DbConnection, id: &str) -> Result<Option<Saved>, DbErr
 
 pub(crate) fn list_ids(
     conn: &DbConnection,
-    states: [&str; 2],
+    state: &str,
+    additional: Option<&str>,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<String>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT draft_id FROM receiving_drafts WHERE state IN (?1,?2)
-        ORDER BY updated_at DESC, draft_id LIMIT ?3 OFFSET ?4",
+        "SELECT draft_id FROM receiving_drafts
+         WHERE state IN (?1, ?2)
+         ORDER BY updated_at DESC, draft_id
+         LIMIT ?3 OFFSET ?4",
     )?;
-    let ids = stmt.query_map(params![states[0], states[1], limit, offset], |r| r.get(0))?;
+    let ids = stmt.query_map(params![state, additional, limit, offset], |r| r.get(0))?;
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
 const NOW: &str = "%Y-%m-%dT%H:%M:%S%.3f";
+
 pub(crate) fn save(
     tx: &Transaction<'_>,
     id: &str,
@@ -56,12 +61,18 @@ pub(crate) fn save(
 ) -> Result<bool, DbError> {
     let now = chrono::Local::now().format(NOW).to_string();
     let n = if revision == 0 {
-        tx.execute("INSERT INTO receiving_drafts(draft_id,revision,updated_at,state,format_version,payload)
-            VALUES(?1,1,?2,'editing',1,?3) ON CONFLICT(draft_id) DO NOTHING",params![id,now,payload])?
+        tx.execute(
+            "INSERT INTO receiving_drafts
+                 (draft_id, revision, updated_at, state, format_version, payload)
+             VALUES (?1, 1, ?2, 'editing', 1, ?3)
+             ON CONFLICT(draft_id) DO NOTHING",
+            params![id, now, payload],
+        )?
     } else {
         tx.execute(
-            "UPDATE receiving_drafts SET payload=?1,revision=revision+1,updated_at=?2
-            WHERE draft_id=?3 AND revision=?4 AND state='editing' AND format_version=1",
+            "UPDATE receiving_drafts
+             SET payload = ?1, revision = revision + 1, updated_at = ?2
+             WHERE draft_id = ?3 AND revision = ?4 AND state = 'editing' AND format_version = 1",
             params![payload, now, id, revision],
         )?
     };
@@ -77,9 +88,15 @@ pub(crate) fn transition(
     request: Option<(&str, &str)>,
 ) -> Result<bool, DbError> {
     let (key, json) = request.unzip();
-    Ok(tx.execute("UPDATE receiving_drafts SET state=?1,revision=revision+1,updated_at=?2,request_key=?3,request_json=?4
-        WHERE draft_id=?5 AND revision=?6 AND state=?7 AND format_version=1",
-        params![to,chrono::Local::now().format(NOW).to_string(),key,json,id,revision,from])?==1)
+    let now = chrono::Local::now().format(NOW).to_string();
+    let n = tx.execute(
+        "UPDATE receiving_drafts
+         SET state = ?1, revision = revision + 1, updated_at = ?2,
+             request_key = ?3, request_json = ?4
+         WHERE draft_id = ?5 AND revision = ?6 AND state = ?7 AND format_version = 1",
+        params![to, now, key, json, id, revision, from],
+    )?;
+    Ok(n == 1)
 }
 
 pub(crate) fn finish(
@@ -90,9 +107,16 @@ pub(crate) fn finish(
     record_id: i64,
     result: &str,
 ) -> Result<bool, DbError> {
-    Ok(tx.execute("UPDATE receiving_drafts SET state='committed',revision=revision+1,updated_at=?1,record_id=?2,result_json=?3
-        WHERE draft_id=?4 AND revision=?5 AND state='pending' AND request_key=?6 AND format_version=1",
-        params![chrono::Local::now().format(NOW).to_string(),record_id,result,id,revision,key])?==1)
+    let now = chrono::Local::now().format(NOW).to_string();
+    let n = tx.execute(
+        "UPDATE receiving_drafts
+         SET state = 'committed', revision = revision + 1, updated_at = ?1,
+             record_id = ?2, result_json = ?3
+         WHERE draft_id = ?4 AND revision = ?5 AND state = 'pending'
+           AND request_key = ?6 AND format_version = 1",
+        params![now, record_id, result, id, revision, key],
+    )?;
+    Ok(n == 1)
 }
 
 pub(crate) fn has_request(conn: &DbConnection, key: &str) -> Result<bool, DbError> {

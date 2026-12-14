@@ -3273,7 +3273,7 @@ pub(crate) mod tests {
 
     #[test]
     #[serial]
-    fn batch_req101_unconfirmed_blocks_only_another_batch() {
+    fn test_batch_req101_unconfirmed_blocks_only_another_batch() {
         // REQ-101・104 / TD-1453: 再送は照合し、単品と CSV の登録は通す。
         let (_dir, mut db) = setup_test_db();
         let req = batch::tests::example(None);
@@ -3315,7 +3315,7 @@ pub(crate) mod tests {
 
     #[test]
     #[serial]
-    fn batch_req101_second_row_failure_leaves_no_stock_or_reservation() {
+    fn test_batch_req101_second_row_failure_leaves_no_stock_or_reservation() {
         let (_dir, mut conn) = setup_test_db();
         conn.execute_batch("CREATE TRIGGER fail_blue BEFORE INSERT ON products WHEN NEW.name = '青' BEGIN SELECT RAISE(ABORT, 'blocked'); END;").unwrap();
         let req = batch::tests::example(None);

@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { STOCK_UNIT_LABELS } from "@/features/stock-inquiry/lib/format-stock-display";
+import {
+  SupplierPickerDialog,
+  supplierCurrentLabel,
+} from "@/features/suppliers/components/SupplierPickerDialog";
 import {
   commands,
   type DraftNewProduct,
@@ -17,11 +30,14 @@ import { formatDateTime } from "@/lib/date-time";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
 import { unwrapResult, isInvokeError } from "@/lib/invoke";
 import { describeError } from "@/lib/describe-error";
-import { invalidationContract, invalidateByContract } from "@/lib/invalidation-contract";
+import { isLengthUnit } from "@/lib/unit-quantity";
+import { refreshAfterBatch } from "@/lib/invalidation-contract";
 import { useProductFormOptions } from "../hooks/useProductFormOptions";
 import {
   newEntry,
+  batchSupplierError,
   buildProducts,
+  describeBatchError,
   checkGroups,
   type EntryRow,
   type GroupCheck,
@@ -69,6 +85,26 @@ export function GroupReview({
   );
 }
 
+function registrationAdvice(row: ProductBatchResult["rows"][number]): string {
+  // 旧結果は店内コードだけを利用する。商品キーは販売番号とは限らない。
+  const number = row.sales_number ?? row.instore_code;
+  const valid = number && isValidSalesNumber(number);
+  const sale = valid
+    ? `販売番号 ${number}`
+    : row.plu_target == null
+      ? "登録時の販売番号は記録なし"
+      : "販売番号なし";
+  const register =
+    row.plu_target == null
+      ? "レジ対象は商品情報で確認"
+      : row.plu_target
+        ? "レジに反映"
+        : "レジ登録対象外";
+  return [sale, valid && row.instore_code ? "値札に店内コードを使用" : "", register]
+    .filter(Boolean)
+    .join(" ／ ");
+}
+
 export function AssignmentResult({
   result,
   entries = [],
@@ -83,18 +119,18 @@ export function AssignmentResult({
           {r.product_name?.length
             ? r.product_name
             : entries.find((entry) => entry.row_id === r.row_id)?.product_name}{" "}
-          商品コード {r.product_code} 販売番号 {r.instore_code ?? r.product_code}
+          商品コード {r.product_code} {registrationAdvice(r)}
         </div>
       ))}
       {result.reassigned.map((r) => (
         <div key={r.product_code}>
           登録済みの {r.product_name} {r.product_code} に店内コード {r.instore_code} が付きました。
+          {registrationAdvice(r)}
         </div>
       ))}
       {result.warnings.map((w) => (
         <p key={w}>{w}</p>
       ))}
-      {result.rows.length > 0 && <p>値札の貼替えとレジへの反映が必要な商品を確認してください。</p>}
     </div>
   );
 }
@@ -105,9 +141,10 @@ interface Props {
   receiving?: boolean;
   disabled?: boolean;
 }
-const selectClass = "rounded-md border border-input px-2 py-2 bg-background min-w-24";
 export function BatchEntry({ rows, onChange, receiving = false, disabled = false }: Props) {
   const { departments, suppliers, departmentsQuery, suppliersQuery } = useProductFormOptions();
+  const [supplierRow, setSupplierRow] = useState<string | null>(null);
+  const supplierOptions = suppliersQuery.isError ? [] : suppliers;
   function focus(id?: string) {
     requestAnimationFrame(() =>
       document.getElementById(id ? "entry-name-" + id : "entry-add")?.focus(),
@@ -135,6 +172,15 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
       {rows.map((r, i) => {
         const p = r.new_product;
         const label = (field: string) => `${String(i + 1)}行目の${field}`;
+        const perMeter = isLengthUnit(r.stock_unit) ? "、1 m あたり" : "";
+        const supplierName =
+          p.supplier_id !== null && suppliersQuery.isPending
+            ? "取引先を読み込んでいます"
+            : supplierCurrentLabel(supplierOptions, p.supplier_id, "指定なし");
+        const detailsLabel =
+          p.supplier_id === null
+            ? "メーカー品番・取引先"
+            : `メーカー品番・取引先（${supplierName}）`;
         const change = (row: Partial<EntryRow>, product: Partial<DraftNewProduct> = {}) => {
           onChange(
             rows.map((current) =>
@@ -148,21 +194,45 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
           title: string,
           value: string,
           set: (text: string) => void,
-          mode?: "numeric" | "decimal",
+          input?: { id?: string; inputMode?: "numeric" | "decimal" },
         ) => (
-          <label className="grid gap-1">
+          <label className="grid content-start gap-1">
             {title}
             <Input
               aria-label={label(title)}
-              id={title === "商品名" ? "entry-name-" + r.row_id : undefined}
+              {...input}
               value={value}
-              inputMode={mode}
               onChange={(e) => {
                 set(e.target.value);
               }}
             />
           </label>
         );
+        const select = (
+          title: string,
+          value: string,
+          options: [string, string][],
+          set: (text: string) => void,
+        ) => {
+          const id = `entry-${r.row_id}-${title}`;
+          return (
+            <div className="grid content-start gap-1">
+              <Label htmlFor={id}>{title}</Label>
+              <Select value={value} onValueChange={set} disabled={disabled}>
+                <SelectTrigger id={id} aria-label={label(title)} className="w-full min-w-24">
+                  <SelectValue placeholder="選択してください" />
+                </SelectTrigger>
+                <SelectContent>
+                  {options.map(([code, name]) => (
+                    <SelectItem key={code} value={code}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          );
+        };
         const jan = (text: string) => {
           change(
             {},
@@ -182,6 +252,7 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                 variant="outline"
                 size="sm"
                 disabled={!isValidSalesNumber(p.jan_code)}
+                aria-label={label("＋ 同じJANの色違いを追加")}
                 onClick={() => {
                   append(r, p.jan_code);
                 }}
@@ -203,9 +274,14 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
               </Button>
             </div>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1.5fr_1.2fr_1fr_1fr_1fr]">
-              {field("商品名", r.product_name, (text) => {
-                change({ product_name: text });
-              })}
+              {field(
+                "商品名（必須）",
+                r.product_name,
+                (text) => {
+                  change({ product_name: text });
+                },
+                { id: "entry-name-" + r.row_id },
+              )}
               <div className="space-y-1">
                 <label className="grid gap-1" htmlFor={"jan-" + r.row_id}>
                   元JAN
@@ -230,6 +306,7 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                 <label>
                   <input
                     type="checkbox"
+                    aria-label={label("番号なし")}
                     checked={p.no_jan}
                     onChange={(e) => {
                       change(
@@ -245,34 +322,24 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                   番号なし
                 </label>
               </div>
-              <label className="grid content-start gap-1">
-                部門
-                <select
-                  className={selectClass}
-                  aria-label={label("部門")}
-                  value={p.department_id ?? ""}
-                  onChange={(e) => {
-                    change({}, { department_id: Number(e.target.value) || null });
-                  }}
-                >
-                  <option value="">選択</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {select(
+                "部門（必須）",
+                p.department_id?.toString() ?? "",
+                departments.map((d) => [String(d.id), d.name]),
+                (value) => {
+                  change({}, { department_id: Number(value) });
+                },
+              )}
               {field(
-                "売価（税込）",
+                `売価（税込、必須${perMeter}）`,
                 p.selling_price,
                 (text) => {
                   change({}, { selling_price: text });
                 },
-                "numeric",
+                { inputMode: "numeric" },
               )}
               {field(
-                receiving ? "実原価（税抜）" : "原価（税抜）",
+                `${receiving ? "実原価" : "原価"}（税抜、必須${perMeter}）`,
                 receiving ? r.cost_price : p.normal_cost,
                 (text) => {
                   change(
@@ -280,64 +347,42 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                     receiving && p.manual_cost ? {} : { normal_cost: text },
                   );
                 },
-                "decimal",
+                { inputMode: "decimal" },
               )}
             </div>
             <div className="flex flex-wrap items-center gap-4">
-              <label>
-                単位
-                <select
-                  className={selectClass}
-                  value={r.stock_unit}
-                  aria-label={label("単位")}
-                  onChange={(e) => {
-                    change(
-                      { stock_unit: e.target.value as ProductStockUnit },
-                      r.syncTouched ? {} : { pos_stock_sync: e.target.value !== "m" },
-                    );
-                  }}
-                >
-                  {Object.entries(STOCK_UNIT_LABELS).map(([value, name]) => (
-                    <option value={value} key={value}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                税率
-                <select
-                  className={selectClass}
-                  value={p.tax_rate}
-                  aria-label={label("税率")}
-                  onChange={(e) => {
-                    change({}, { tax_rate: e.target.value as ProductTaxRate });
-                  }}
-                >
-                  {["10", "8", "0"].map((v) => (
-                    <option key={v} value={v}>
-                      {v}％
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {select("単位", r.stock_unit, Object.entries(STOCK_UNIT_LABELS), (value) => {
+                const unit = value as ProductStockUnit;
+                change(
+                  { stock_unit: unit },
+                  r.syncTouched ? {} : { pos_stock_sync: !isLengthUnit(unit) },
+                );
+              })}
+              {select(
+                "税率",
+                p.tax_rate,
+                ["10", "8", "0"].map((value) => [value, value + "%"]),
+                (value) => {
+                  change({}, { tax_rate: value as ProductTaxRate });
+                },
+              )}
               {receiving ? (
                 <>
                   {field(
-                    "今回入庫",
+                    "今回入庫（必須）",
                     r.quantity,
                     (text) => {
                       change({ quantity: text });
                     },
-                    "decimal",
+                    { inputMode: "decimal" },
                   )}
                   {field(
-                    "通常原価（税抜）",
+                    `通常原価（税抜、必須${perMeter}）`,
                     p.normal_cost,
                     (text) => {
                       change({}, { normal_cost: text, manual_cost: true });
                     },
-                    "decimal",
+                    { inputMode: "decimal" },
                   )}
                 </>
               ) : (
@@ -345,6 +390,7 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                   <label>
                     <input
                       type="checkbox"
+                      aria-label={label("棚にある分を入力")}
                       checked={r.shelf != null}
                       onChange={(e) => {
                         change({ shelf: e.target.checked ? "" : null });
@@ -354,18 +400,19 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                   </label>
                   {r.shelf != null &&
                     field(
-                      "初期在庫",
+                      "初期在庫（必須）",
                       r.shelf,
                       (text) => {
                         change({ shelf: text });
                       },
-                      "decimal",
+                      { inputMode: "decimal" },
                     )}
                 </>
               )}
               <label>
                 <input
                   type="checkbox"
+                  aria-label={label("レジ登録対象")}
                   checked={p.plu_target}
                   onChange={(e) => {
                     change({ pluTouched: true }, { plu_target: e.target.checked });
@@ -376,6 +423,7 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
               <label>
                 <input
                   type="checkbox"
+                  aria-label={label("POS販売で在庫を減らす")}
                   checked={p.pos_stock_sync}
                   onChange={(e) => {
                     change({ syncTouched: true }, { pos_stock_sync: e.target.checked });
@@ -385,29 +433,54 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
               </label>
             </div>
             <details>
-              <summary className="cursor-pointer">メーカー品番・取引先</summary>
+              <summary className="cursor-pointer wrap-anywhere" aria-label={label(detailsLabel)}>
+                {detailsLabel}
+              </summary>
               <div className="mt-2 flex flex-wrap gap-4">
                 {field("メーカー品番", p.maker_code, (text) => {
                   change({}, { maker_code: text });
                 })}
-                <label className="grid gap-1">
-                  取引先
-                  <select
-                    className={selectClass}
-                    aria-label={label("取引先")}
-                    value={p.supplier_id ?? ""}
-                    onChange={(e) => {
-                      change({}, { supplier_id: Number(e.target.value) || null });
+                <div className="grid min-w-0 gap-1">
+                  <Label htmlFor={"entry-supplier-" + r.row_id}>取引先</Label>
+                  <Button
+                    type="button"
+                    id={"entry-supplier-" + r.row_id}
+                    aria-label={label("取引先 " + supplierName)}
+                    aria-haspopup="dialog"
+                    variant="outline"
+                    className="w-full justify-between bg-control-surface"
+                    disabled={disabled || suppliersQuery.isPending}
+                    onClick={() => {
+                      setSupplierRow(r.row_id);
                     }}
                   >
-                    <option value="">指定なし</option>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <span className="truncate">{supplierName}</span>
+                    <ChevronDown
+                      className="size-4 text-muted-foreground opacity-50"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                  {supplierRow === r.row_id && (
+                    <SupplierPickerDialog
+                      open
+                      onOpenChange={() => {
+                        setSupplierRow(null);
+                      }}
+                      suppliers={supplierOptions}
+                      isLoading={suppliersQuery.isLoading}
+                      isError={suppliersQuery.isError}
+                      onRetry={() => void suppliersQuery.refetch()}
+                      leadingLabel="指定なし"
+                      selected={p.supplier_id}
+                      onSelect={(id) => {
+                        change({}, { supplier_id: id });
+                      }}
+                      onCreated={async () => {
+                        await suppliersQuery.refetch({ throwOnError: true });
+                      }}
+                    />
+                  )}
+                </div>
               </div>
             </details>
           </div>
@@ -446,11 +519,9 @@ export function StandaloneBatch({
     (saved: UnconfirmedProductBatch | null) => {
       setBatch(saved);
       if (saved) {
-        void invalidateByContract(queryClient, invalidationContract.productCreateSharedJan()).catch(
-          () => {
-            setRefreshFailedFor(saved.idempotency_key);
-          },
-        );
+        void refreshAfterBatch(queryClient, "products").catch(() => {
+          setRefreshFailedFor(saved.idempotency_key);
+        });
       }
     },
     [queryClient],
@@ -566,12 +637,12 @@ function StandaloneBatchForm({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
-  const { departments } = useProductFormOptions();
+  const { departments, suppliersQuery } = useProductFormOptions();
   async function review() {
     setBusy(true);
     setError("");
     try {
-      const products = buildProducts(rows, departments, false);
+      const products = buildProducts(rows, departments, suppliersQuery, false);
       const groups = await checkGroups(rows);
       setChecked({
         groups,
@@ -589,6 +660,12 @@ function StandaloneBatchForm({
   }
   async function submit() {
     if (!checked || busy) return;
+    const supplierError = !uncertain && batchSupplierError(rows, suppliersQuery);
+    if (supplierError) {
+      setChecked(null);
+      setError(supplierError);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -602,7 +679,7 @@ function StandaloneBatchForm({
       const unknown = !isInvokeError(e) || e.cmdError.kind === "internal";
       setUncertain(unknown);
       if (!unknown) setChecked(null);
-      setError(describeError(e));
+      setError(describeBatchError(e));
     } finally {
       setBusy(false);
     }

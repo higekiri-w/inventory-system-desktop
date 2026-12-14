@@ -21,7 +21,7 @@ pub fn list_receiving_drafts(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    drafts::list_receiving_drafts(&conn, &view, page).map_err(CmdError::from)
+    drafts::list_receiving_drafts(&conn, &view, page).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -34,7 +34,7 @@ pub fn get_receiving_draft(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    drafts::get_receiving_draft(&conn, &id).map_err(CmdError::from)
+    drafts::get_receiving_draft(&conn, &id).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -47,7 +47,7 @@ pub fn save_receiving_draft(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    drafts::save_receiving_draft(&mut conn, req).map_err(CmdError::from)
+    drafts::save_receiving_draft(&mut conn, req).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -62,7 +62,8 @@ pub fn set_receiving_draft_deleted(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    drafts::set_receiving_draft_deleted(&mut conn, &id, revision, deleted).map_err(CmdError::from)
+    drafts::set_receiving_draft_deleted(&mut conn, &id, revision, deleted)
+        .map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -75,11 +76,11 @@ pub fn commit_receiving_draft(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    drafts::commit_receiving_draft(&mut conn, req).map_err(CmdError::from)
+    drafts::commit_receiving_draft(&mut conn, req).map_err(CmdError::from_batch)
 }
 
 #[test]
-fn batch_req201_draft_commands_are_async() {
+fn test_batch_req201_draft_commands_are_async() {
     crate::cmd::assert_commands_run_off_main_thread(
         include_str!("receiving_cmd.rs"),
         &[

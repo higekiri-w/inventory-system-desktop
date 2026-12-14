@@ -538,6 +538,8 @@ export type BatchAssignment = {
 	product_code: string,
 	product_name?: string,
 	instore_code: string | null,
+	sales_number?: string | null,
+	plu_target?: boolean | null,
 };
 
 export type BatchConfirmation = {

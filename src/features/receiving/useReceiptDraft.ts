@@ -94,7 +94,7 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<{ message: string; unknown: boolean } | null>(null);
   const serialized = JSON.stringify(input);
-  const empty = !!saved && !changed;
+  const empty = !changed && (!!saved || !!failure?.unknown);
   const dirty = changed && (serialized !== saved || !!failure?.unknown);
   const reset = useCallback((draft?: ReceivingDraft) => {
     const next = session(draft);
@@ -113,8 +113,10 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
     const run = s.tail.then(async () => {
       if (s !== current.current) throw new Error("別の入庫に切り替わりました");
       // 応答を受け取れなかった保存は同じ版・内容で再照合し、次の編集で上書きしない。
-      const attempts =
-        s.uncertain && s.uncertain !== serialized ? [s.uncertain, serialized] : [serialized];
+      // 入力をすべて消した場合も、応答を失った直前の版だけ照合し、空の伝票では上書きしない。
+      const attempts = new Set<string>();
+      if (s.uncertain) attempts.add(s.uncertain);
+      if (changed) attempts.add(serialized);
       for (const snapshot of attempts) {
         if (snapshot === s.saved) continue;
         const data = JSON.parse(snapshot) as DraftInput;
@@ -151,7 +153,7 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
       s.waiting--;
       if (s === current.current && s.waiting === 0) setWriting(false);
     }
-  }, [serialized]);
+  }, [changed, serialized]);
   useEffect(() => {
     if (!dirty || paused || failure || writing) return;
     const timer = window.setTimeout(() => {

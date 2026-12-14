@@ -326,7 +326,7 @@ pub(super) fn detect_cost_diffs(
     // 1 件でも読取りに失敗した場合は部分結果を返さず、警告を記録して空配列にする。
     let mut detected_cost_diffs = Vec::new();
     let mut detection_failed = false;
-    for item in &req.items {
+    for (index, item) in req.items.iter().enumerate() {
         match product_repo::find_by_product_code(conn, &item.product_code) {
             Ok(Some(product)) => {
                 if item.cost_price_centi != product.product.cost_price_centi {
@@ -340,17 +340,16 @@ pub(super) fn detect_cost_diffs(
             }
             Ok(None) => {
                 tracing::warn!(
-                    product_code = %item.product_code,
+                    line = index + 1,
                     record_id,
                     "入庫保存後の原価差分検出で商品が見つかりませんでした"
                 );
                 detection_failed = true;
                 break;
             }
-            Err(error) => {
+            Err(_) => {
                 tracing::warn!(
-                    ?error,
-                    product_code = %item.product_code,
+                    line = index + 1,
                     record_id,
                     "入庫保存後の原価差分検出に失敗しました"
                 );
@@ -774,6 +773,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(pb.product.stock_quantity, 10);
+    }
+
+    #[test]
+    fn test_receiving_req209_req700_cost_warning_omits_input() {
+        let (_dir, conn) = setup_test_db();
+        let req = make_receiving_req("warn", vec![receiving_item("PRIVATE-MISSING", 1, 500)]);
+        let (diffs, log) = crate::test_tracing::capture(|| detect_cost_diffs(&conn, &req, 73));
+        assert!(diffs.is_empty());
+        assert!(log.contains("record_id=73") && !log.contains("PRIVATE-MISSING"));
     }
 
     #[test]

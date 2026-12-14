@@ -166,11 +166,34 @@ impl CmdError {
 /// §70.7.1: エラー境界での1回記録。全variantで tracing::error! を出力する。
 impl From<BizError> for CmdError {
     fn from(err: BizError) -> Self {
+        Self::from_biz(err, false)
+    }
+}
+
+impl CmdError {
+    // D-191: 商品の表と入庫下書きには品名・番号・行IDが含まれる。画面だけに詳細を返す。
+    fn from_batch(err: BizError) -> Self {
+        Self::from_biz(err, true)
+    }
+
+    fn from_biz(err: BizError, omit_input: bool) -> Self {
         if let BizError::DatabaseError(detail) = &err {
-            return CmdError::internal(
-                "データベースエラーが発生しました。もう一度お試しください",
-                detail,
-            );
+            use crate::biz::DbError;
+            let message = "データベースエラーが発生しました。もう一度お試しください";
+            if !omit_input {
+                return Self::internal(message, detail);
+            }
+            let category = match detail {
+                DbError::ConnectionFailed(_) => "ConnectionFailed",
+                DbError::PragmaFailed(_) => "PragmaFailed",
+                DbError::MigrationFailed(_) => "MigrationFailed",
+                DbError::QueryFailed(_) => "QueryFailed",
+                DbError::DuplicateKey(_) => "DuplicateKey",
+                DbError::ForeignKeyViolation(_) => "ForeignKeyViolation",
+                DbError::NotFound => "NotFound",
+                DbError::SchemaNewerThanApp { .. } => "SchemaNewerThanApp",
+            };
+            return Self::internal(message, category);
         }
         // 45 §45.7: 写しの失敗は internal（UI が preview に戻り、同じ token で再試行できる）
         if let BizError::SourceCopyFailed(kind) = &err {
@@ -179,8 +202,10 @@ impl From<BizError> for CmdError {
                 format!("{kind:?}"),
             );
         }
-        tracing::error!(error = %err, "CMD層エラー");
-        match err {
+        if !omit_input {
+            tracing::error!(error = %err, "CMD層エラー");
+        }
+        let response = match err {
             BizError::ValidationFailed(msg) => CmdError {
                 kind: CmdErrorKind::Validation,
                 message: msg,
@@ -308,7 +333,11 @@ impl From<BizError> for CmdError {
                 related_csv_import_id: None,
                 jan_candidates: None,
             },
+        };
+        if omit_input {
+            tracing::error!(kind = ?response.kind, "商品一括登録・入庫下書きのCMD層エラー");
         }
+        response
     }
 }
 
@@ -358,6 +387,93 @@ mod tests {
     use super::*;
     use crate::db::DbError;
     use regex::Regex;
+    use tauri::Manager;
+
+    fn batch_app() -> tauri::App<tauri::test::MockRuntime> {
+        tauri::test::mock_builder()
+            .manage(AppState {
+                db: Mutex::new(crate::db::init_database(":memory:").unwrap()),
+                preview_cache: Mutex::default(),
+                daily_report_preview_cache: Mutex::default(),
+                register_sd_scan_cache: Mutex::default(),
+            })
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap()
+    }
+
+    #[test]
+    fn test_batch_log_req101_req700_keeps_jan_and_name_only_in_response() {
+        let app = batch_app();
+        let mut req = crate::biz::product_service::batch::tests::example(Some("01234565"));
+        req.rows[0].name = "合成品名".into();
+        req.confirmations.clear();
+        let (err, logs) = crate::test_tracing::capture(|| {
+            product_cmd::create_product_batch(app.state(), req).unwrap_err()
+        });
+        assert_eq!(err.kind, CmdErrorKind::Duplicate);
+        assert_eq!(err.field.as_deref(), Some("jan_code"));
+        assert!(err.jan_candidates.is_some());
+        assert!(err.message.contains("合成品名") && err.message.contains("01234565"));
+        assert_eq!(logs.matches("ERROR").count(), 1);
+        assert!(!logs.contains("合成品名") && !logs.contains("01234565"));
+    }
+
+    #[test]
+    fn test_batch_log_req201_req700_keeps_missing_product_only_in_response() {
+        let app = batch_app();
+        let draft = serde_json::from_value(serde_json::json!({
+            "draft_id": "draft", "revision": 0,
+            "input": { "receiving_date": "2026-12-12", "note": "合成備考", "rows": [{
+                "row_id": "line", "product_code": "MISSING", "product_name": "合成品名",
+                "stock_unit": "pcs", "quantity": "1", "cost_price": "10"
+            }]}
+        }))
+        .unwrap();
+        let revision = receiving_cmd::save_receiving_draft(app.state(), draft).unwrap();
+        let req = crate::biz::inventory_service::drafts::DraftCommit {
+            draft_id: "draft".into(),
+            revision,
+            idempotency_key: "request".into(),
+            confirmations: vec![],
+        };
+        let (err, logs) = crate::test_tracing::capture(|| {
+            receiving_cmd::commit_receiving_draft(app.state(), req).unwrap_err()
+        });
+        assert_eq!(err.kind, CmdErrorKind::NotFound);
+        assert!(err.message.contains("合成品名") && err.message.contains("MISSING"));
+        assert_eq!(logs.matches("ERROR").count(), 1);
+        assert!(!logs.contains("合成") && !logs.contains("MISSING"));
+    }
+
+    #[test]
+    fn test_batch_log_req700_internal_preserves_correlation_but_not_input() {
+        let app = batch_app();
+        app.state::<AppState>()
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_batch BEFORE INSERT ON products
+             BEGIN SELECT RAISE(ABORT, '合成品名'); END;",
+            )
+            .unwrap();
+        let mut req = crate::biz::product_service::batch::tests::example(None);
+        req.rows[0].name = "合成品名".into();
+        let (err, logs) = crate::test_tracing::capture(|| {
+            product_cmd::create_product_batch(app.state(), req).unwrap_err()
+        });
+        assert_eq!(err.kind, CmdErrorKind::Internal);
+        assert_eq!(logs.matches("ERROR").count(), 1);
+        assert!(logs.contains(err.error_id.as_deref().unwrap()));
+        assert!(!err.message.contains("合成品名") && !logs.contains("合成品名"));
+
+        let (_, legacy) = crate::test_tracing::capture(|| {
+            CmdError::from(BizError::DatabaseError(DbError::QueryFailed(
+                "従来の詳細".into(),
+            )))
+        });
+        assert!(legacy.contains("従来の詳細"));
+    }
 
     #[test]
     fn test_cmd_error_req905_from_import_error() {

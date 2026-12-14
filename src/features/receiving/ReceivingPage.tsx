@@ -3,6 +3,7 @@
 // UI-02 入庫記録 page。設計: docs/function-design/61-ui-receiving.md
 
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, Eye, PackagePlus, RotateCcw, Search, Trash2 } from "lucide-react";
@@ -46,7 +47,7 @@ import {
 } from "@/lib/bindings";
 import { formatDateTime } from "@/lib/date-time";
 import { describeError } from "@/lib/describe-error";
-import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
+import { refreshAfterBatch } from "@/lib/invalidation-contract";
 import { unwrapResult } from "@/lib/invoke";
 import { scrollPageToTop } from "@/lib/page-scroll";
 import { queryKeys } from "@/lib/query-keys";
@@ -73,14 +74,21 @@ import { useProductFormOptions } from "../products/hooks/useProductFormOptions";
 import {
   newEntry,
   buildProducts,
+  describeBatchError,
   checkGroups,
   type EntryRow,
   type GroupCheck,
 } from "../products/lib/batch-entry";
-import { normalizeJanCodeCandidate, isValidSalesNumber } from "../products/lib/jan-code";
+import { normalizeJanCodeCandidate } from "../products/lib/jan-code";
 import type { ProductBatchResult, DraftCommit, ReceivingDraft } from "@/lib/bindings";
 import { useReceiptDraft, draftInput, toForm, toEntries } from "./useReceiptDraft";
-import { DraftList } from "./DraftList";
+import {
+  DraftDetails,
+  DraftList,
+  readCurrentDraft,
+  setDraftDeleted,
+  type DraftVersion,
+} from "./DraftList";
 import { NumberReview } from "./NumberReview";
 import { CostDiffDialog } from "./CostDiffDialog";
 
@@ -243,7 +251,7 @@ function useReceivingEditor() {
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<GroupCheck[] | null>(null);
   const [reviewRowIds, setReviewRowIds] = useState<string[] | null>([]);
-  const needsNumberReview = reviewRowIds?.length !== 0;
+  const needsNumberReview = reviewRowIds === null || reviewRowIds.length > 0;
   const [pending, setPending] = useState<DraftCommit | null>(null);
   const [unknown, setUnknown] = useState(false);
   const [assignments, setAssignments] = useState<ProductBatchResult | null>(null);
@@ -255,7 +263,10 @@ function useReceivingEditor() {
   } | null>(null);
   const [changing, setChanging] = useState(false);
   const [discard, setDiscard] = useState(false);
+  const [undo, setUndo] = useState<DraftVersion | null>(null);
+  const [resumed, setResumed] = useState(false);
   const scanQueue = useRef(Promise.resolve());
+  const pendingScan = useRef<{ text: string } | null>(null);
   const [result, setResult] = useState<ReceivingCreateResult | null>(null);
   const [supplierPickerOpen, setSupplierPickerOpen] = useState(false);
   const [isCostDiffDialogOpen, setIsCostDiffDialogOpen] = useState(false);
@@ -327,6 +338,8 @@ function useReceivingEditor() {
   function cancelPendingSearch() {
     searchGenerationRef.current += 1;
     scanQueue.current = Promise.resolve();
+    if (pendingScan.current) setSearchText(pendingScan.current.text);
+    pendingScan.current = null;
     productSuggest.invalidateAndClose();
     setLast(null);
   }
@@ -336,9 +349,9 @@ function useReceivingEditor() {
     setDraftMatches([]);
     setSearchMessage(null);
   }
-  function openDraft(d: ReceivingDraft, retainKey = false) {
+  function applyDraft(d: ReceivingDraft, retainKey: boolean) {
     invalidateSearch();
-    setSearchText("");
+    if (d.draft_id !== draft.id || d.state !== "editing") setSearchText("");
     draft.reset(d);
     setInitialValues(createEmptyForm());
     setValues(toForm(d.input));
@@ -353,7 +366,12 @@ function useReceivingEditor() {
     setErrors({});
     setSaveError(null);
     setDiscard(false);
-    isFormLockedRef.current = !!d.pending || !!d.result;
+  }
+  function openDraft(d: ReceivingDraft, retainKey = false) {
+    setResumed(d.state === "editing");
+    setUndo(null);
+    applyDraft(d, retainKey);
+    if (d.result) void refreshReceipt(d.result.products);
   }
   async function readDraft(id: string) {
     const d = await unwrapResult(commands.getReceivingDraft(id), {
@@ -369,8 +387,6 @@ function useReceivingEditor() {
     const d = await readDraft(id);
     if (d.revision < revision || d.revision < draft.revision)
       throw new Error("下書きの版が古いため、最新の内容を確認してください。");
-    openDraft(d, d.revision === revision);
-    if (d.result && !committing) void refreshReceipt(d.result.products);
     return d;
   }
   async function reloadDraft() {
@@ -384,10 +400,11 @@ function useReceivingEditor() {
         if (d.revision !== draft.revision || d.state !== "editing")
           throw new Error("下書きの版が違います。一覧で最新の内容を確認してください。");
         setReviewRowIds(d.review_row_ids);
-        isFormLockedRef.current = false;
-      } else await reconcile(draft.id);
+      } else {
+        const d = await reconcile(draft.id);
+        openDraft(d, d.revision === draft.revision);
+      }
     } catch (e) {
-      isFormLockedRef.current = unknown;
       if (reviewOnly) toast.error(describeError(e));
       else setSaveError(describeError(e));
     } finally {
@@ -396,16 +413,16 @@ function useReceivingEditor() {
   }
   async function refreshReceipt(products: ProductBatchResult) {
     try {
-      await invalidateByContract(queryClient, invalidationContract.receiving());
-      if (products.rows.length)
-        await invalidateByContract(queryClient, invalidationContract.productCreateSharedJan());
+      await refreshAfterBatch(
+        queryClient,
+        products.rows.length ? "receivingWithProducts" : "receiving",
+      );
     } catch {
       toast.error("入庫済みです。一覧を開き直してください。");
     }
   }
   const createMutation = useMutation({
     mutationFn: async () => {
-      setCommitting(true);
       const built = buildReceivingRequest(values, idempotencyKey, entries.length > 0);
       setErrors(built.errors);
       if (!pending && !built.request) throw new Error("validation");
@@ -422,6 +439,7 @@ function useReceivingEditor() {
       } catch (error) {
         try {
           const current = await reconcile(req.draft_id, req.revision);
+          applyDraft(current, current.revision === req.revision);
           if (current.result)
             return {
               ...current.result,
@@ -435,10 +453,7 @@ function useReceivingEditor() {
           if (current.pending) return null;
         } catch {
           setUnknown(true);
-          isFormLockedRef.current = true;
-          const unresolved = new Error("入庫の確定結果を照合してください");
-          unresolved.name = "DraftOutcomeUnknown";
-          throw unresolved;
+          throw new Error("入庫の確定結果を照合してください");
         }
         throw error;
       }
@@ -460,24 +475,31 @@ function useReceivingEditor() {
       await refreshReceipt(products);
     },
     onError: (error) => {
-      if (!unknown && !pending && !(error instanceof Error && error.name === "DraftOutcomeUnknown"))
-        isFormLockedRef.current = false;
       if (error instanceof Error && error.message === "validation") return;
       scrollPageToTop();
-      setSaveError(describeError(error));
+      setSaveError(describeBatchError(error));
       setReview(null);
     },
     onSettled: () => {
       setCommitting(false);
     },
   });
-  const isSaving = createMutation.isPending || checking || changing;
+  const isSaving = committing || createMutation.isPending || checking || changing;
   const isFormLocked = isSaving || !!result || !!pending || unknown || !!review;
+  // 操作開始時は即座に検索を止め、以降は描画した操作可否に揃える（UI-02-D19）。
+  useLayoutEffect(() => {
+    isFormLockedRef.current = isFormLocked;
+  });
   const productSuggest = useProductAddSuggest({
     value: searchText,
     isLocked: () => isFormLockedRef.current,
-    onSelect: addProduct,
+    onSelect: selectProduct,
   });
+  useLayoutEffect(() => {
+    // Enter なら再試行、次の読取りなら検索語を置換する。
+    if (searchMessage && searchText && searchInputRef.current === document.activeElement)
+      searchInputRef.current?.select();
+  }, [searchMessage, searchText]);
   const canSubmit =
     (values.rows.length > 0 || entries.length > 0) &&
     values.receivingDate.trim() !== "" &&
@@ -502,43 +524,40 @@ function useReceivingEditor() {
     isFormLockedRef.current = true;
     cancelPendingSearch();
     setSaveError(null);
-    if (!pending && entries.length && !review) {
+    if (!pending && entries.length) {
       setChecking(true);
       try {
-        buildProducts(entries, departments, true);
-        const groups = await checkGroups(entries);
+        buildProducts(entries, departments, supplierQuery, true);
+        const groups = review ? [] : await checkGroups(entries);
         if (groups.length) {
           setReview(groups);
           return;
         }
       } catch (e) {
         setSaveError(describeError(e));
-        isFormLockedRef.current = false;
+        setReview(null);
         return;
       } finally {
         setChecking(false);
       }
     }
+    setCommitting(true);
     createMutation.mutate();
   }
   async function leaveInput(remove: boolean) {
+    if (remove && draft.failure?.unknown) return;
     setChanging(true);
     invalidateSearch();
     isFormLockedRef.current = true;
     try {
-      if (remove) {
-        if (draft.revision)
-          await unwrapResult(commands.setReceivingDraftDeleted(draft.id, draft.revision, true), {
-            source: "commands",
-            cmd: "set_receiving_draft_deleted",
-          });
-      } else if (draft.dirty) await draft.flush();
-      resetForm();
+      if (!remove && draft.dirty) await draft.flush();
+      const deleted =
+        remove && draft.revision ? await setDraftDeleted(draft.id, draft.revision, true) : null;
+      resetForm(deleted);
     } catch (e) {
       setSaveError(describeError(e));
     } finally {
       setChanging(false);
-      isFormLockedRef.current = false;
     }
   }
 
@@ -577,27 +596,28 @@ function useReceivingEditor() {
     releaseReview(rowId);
     setSaveError(null);
   }
-  function addProduct(product: ProductWithRelations, autoNumber?: string) {
+  function addProduct(product: ProductWithRelations, current: boolean, autoNumber?: string) {
     if (isFormLockedRef.current) return;
-    setLast(null);
-    setDraftMatches([]);
     const rows = addProductToRows(values.rows, product, autoNumber);
-    setSearchText("");
-    setCandidates([]);
-    window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    if (current) {
+      pendingScan.current = null;
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
     if (rows === values.rows) {
-      setSearchMessage(
-        `${product.name}（${product.product_code}）の数量を増やせません。明細の数量を直してください。`,
-      );
+      const message = `${product.name}（${product.product_code}）の数量を増やせません。明細の数量を直してください。`;
+      if (current) setSearchMessage(message);
+      else toast.error(message);
       return;
     }
-    updateValues((prev) => ({ ...prev, rows }));
-    if (autoNumber && product.jan_code === autoNumber) {
-      const before = values.rows.find((r) => r.productCode === product.product_code);
-      const updated = rows.find((r) => r.productCode === product.product_code);
-      if (updated) setLast({ product, before, after: updated.quantity });
-    }
-    setSearchMessage(null);
+    // 次の照会の応答を処理する前に、加算後の明細と訂正対象を反映する。
+    flushSync(() => {
+      updateValues((prev) => ({ ...prev, rows }));
+      if (current && autoNumber && product.jan_code === autoNumber) {
+        const before = values.rows.find((r) => r.productCode === product.product_code);
+        const updated = rows.find((r) => r.productCode === product.product_code);
+        if (updated) setLast({ product, before, after: updated.quantity });
+      }
+    });
   }
 
   function startNew(jan = "", source?: ProductWithRelations) {
@@ -611,7 +631,6 @@ function useReceivingEditor() {
     const line = entries.find((e) => e.row_id === id);
     if (!line) return;
     setReview(null);
-    isFormLockedRef.current = false;
     if (values.rows.some((row) => row.productCode === product.product_code)) {
       setSaveError(
         "この商品はすでに明細にあります。受取数と実原価を確認し、重複する新商品を外してください。",
@@ -651,15 +670,16 @@ function useReceivingEditor() {
     }));
     startNew(last.product.jan_code ?? "", last.product);
   }
-  function applyNumberMatches(keyword: string, matches: ProductWithRelations[]) {
+  function applyNumberMatches(keyword: string, matches: ProductWithRelations[], current: boolean) {
     const active = matches.filter((p) => !p.is_discontinued);
     const pendingRows = entries.filter(
       (r) => normalizeJanCodeCandidate(r.new_product.jan_code) === keyword,
     );
     if (active.length === 1 && !pendingRows.length) {
-      addProduct(active[0], keyword);
+      addProduct(active[0], current, keyword);
       return true;
     }
+    if (!current) return true;
     if (active.length || pendingRows.length) {
       setCandidates(active);
       setDraftMatches(pendingRows);
@@ -679,26 +699,42 @@ function useReceivingEditor() {
   useLayoutEffect(() => {
     latestScan.current = { applyNumberMatches, addProduct };
   });
-  function handleProductSearch(keywordOverride?: string) {
+  function changeSearchText(text: string) {
+    pendingScan.current = null;
+    setSearchText(text);
+    setSearchMessage(null);
+    setCandidates([]);
+    setDraftMatches([]);
+  }
+  function selectProduct(product: ProductWithRelations) {
+    void handleProductSearch(undefined, product);
+  }
+  function handleProductSearch(keywordOverride?: string, selected?: ProductWithRelations) {
     const text = keywordOverride ?? searchText;
+    const keyword = normalizeJanCodeCandidate(text);
+    if ((!keyword && !selected) || isFormLockedRef.current) return;
+    // UI-02-D21: 読取りは順に加算し、欄と候補は次の入力が始まるまでだけ更新する。
+    const scan = { text };
+    changeSearchText("");
+    pendingScan.current = scan;
+    setLast(null);
     const generation = searchGenerationRef.current;
+    const current = () => pendingScan.current === scan;
     scanQueue.current = scanQueue.current.then(async () => {
       if (generation === searchGenerationRef.current && !isFormLockedRef.current) {
-        await search(text);
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        if (selected) latestScan.current.addProduct(selected, current());
+        else await search(keyword, current);
+        if (current()) {
+          pendingScan.current = null;
+          setSearchText(text);
+        }
       }
     });
     return scanQueue.current;
   }
-  async function search(keywordOverride: string) {
-    const keyword = normalizeJanCodeCandidate(keywordOverride.trim());
-    if (!keyword || isFormLockedRef.current) return;
+  async function search(keyword: string, current: () => boolean) {
     const generation = searchGenerationRef.current;
     const stale = () => generation !== searchGenerationRef.current || isFormLockedRef.current;
-    setLast(null);
-    setSearchMessage(null);
-    setCandidates([]);
-    setDraftMatches([]);
     try {
       const number = /^[0-9]+$/.test(keyword);
       if (number) {
@@ -707,29 +743,37 @@ function useReceivingEditor() {
           cmd: "lookup_product_number",
         });
         if (stale()) return;
-        if (latestScan.current.applyNumberMatches(keyword, matches)) return;
+        if (latestScan.current.applyNumberMatches(keyword, matches, current())) return;
       }
       const products = await unwrapResult(
         commands.searchProducts({ ...PRODUCT_SEARCH_QUERY, keyword }),
         { source: "commands", cmd: "search_products" },
       );
       if (stale()) return;
+      if (!number && products.items.length === 1) {
+        const item = products.items[0];
+        // 英字を含む商品コードの部分一致も、番号の候補として選ばせる。
+        if (
+          item.product_code === keyword ||
+          !item.product_code.toLowerCase().includes(keyword.toLowerCase())
+        ) {
+          latestScan.current.addProduct(item, current());
+          return;
+        }
+      }
+      if (!current()) return;
       if (!products.items.length) {
         setSearchMessage("該当する商品がありません");
-        return;
-      }
-      if (!number && products.items.length === 1) {
-        latestScan.current.addProduct(products.items[0]);
         return;
       }
       setCandidates(products.items);
       setSearchMessage("候補から入庫する商品を選んでください");
     } catch (error) {
-      if (!stale()) setSearchMessage(describeError(error));
+      if (!stale() && current()) setSearchMessage(describeError(error));
     }
   }
-  function resetForm() {
-    isFormLockedRef.current = false;
+  function resetForm(deleted: DraftVersion | null = null) {
+    setUndo(deleted);
     invalidateSearch();
     const emptyValues = createEmptyForm();
     setInitialValues(emptyValues);
@@ -745,25 +789,25 @@ function useReceivingEditor() {
     setPending(null);
     setUnknown(false);
     setDiscard(false);
+    setResumed(false);
     setResult(null);
     setIdempotencyKey(createReceivingIdempotencyKey());
-    window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    if (deleted) scrollPageToTop();
+    else window.setTimeout(() => searchInputRef.current?.focus(), 0);
   }
 
   return {
     returnTo,
     searchInputRef,
-    isFormLockedRef,
     values,
     errors,
     saveError,
     setSaveError,
     searchText,
-    setSearchText,
+    changeSearchText,
     searchMessage,
     setSearchMessage,
     candidates,
-    setCandidates,
     setIdempotencyKey,
     entries,
     setEntries,
@@ -777,6 +821,9 @@ function useReceivingEditor() {
     last,
     discard,
     setDiscard,
+    undo,
+    setUndo,
+    resumed,
     result,
     supplierPickerOpen,
     setSupplierPickerOpen,
@@ -805,7 +852,7 @@ function useReceivingEditor() {
     submit,
     leaveInput,
     updateValues,
-    addProduct,
+    selectProduct,
     startNew,
     selectRegistered,
     correctColor,
@@ -815,11 +862,71 @@ function useReceivingEditor() {
 }
 type ReceivingEditor = ReturnType<typeof useReceivingEditor>;
 
+function DraftRemoval({
+  draft,
+  wholesalersQuery,
+  setDiscard,
+  reloadDraft,
+  leaveInput,
+}: Pick<
+  ReceivingEditor,
+  "draft" | "wholesalersQuery" | "setDiscard" | "reloadDraft" | "leaveInput"
+>) {
+  const target = useQuery({
+    queryKey: queryKeys.receivings.draft(draft.id, draft.revision),
+    enabled: !!draft.saved && !draft.writing,
+    queryFn: () =>
+      readCurrentDraft({ draft_id: draft.id, revision: draft.revision, state: "editing" }),
+    retry: false,
+    gcTime: 0,
+  });
+  const ready = !draft.saved || target.isSuccess;
+  return (
+    <>
+      {draft.saved &&
+        (target.isError ? (
+          <span role="alert">
+            削除対象を確認できませんでした。{describeError(target.error)}
+            <Button variant="outline" onClick={() => void target.refetch()}>
+              削除対象を再確認
+            </Button>
+          </span>
+        ) : target.data ? (
+          <DraftDetails row={target.data} wholesalers={wholesalersQuery.data ?? []} />
+        ) : (
+          <span>削除対象を確認しています。</span>
+        ))}
+      {ready && <span>この下書きだけを削除しますか？</span>}
+      <Button
+        variant="outline"
+        disabled={draft.writing}
+        onClick={() => {
+          setDiscard(false);
+          if (draft.empty) void reloadDraft();
+        }}
+      >
+        やめる
+      </Button>
+      {ready && (
+        <Button
+          variant="destructive"
+          disabled={draft.writing || target.isFetching}
+          onClick={() => void leaveInput(true)}
+        >
+          この下書きを削除
+        </Button>
+      )}
+    </>
+  );
+}
+
 function ReceiptDraftActions({
   pending,
   unknown,
   discard,
   setDiscard,
+  resumed,
+  wholesalersQuery,
   result,
   changed,
   committing,
@@ -830,7 +937,9 @@ function ReceiptDraftActions({
   isFormLocked,
   submit,
   leaveInput,
+  resetForm,
 }: ReceivingEditor) {
+  const confirming = discard || draft.empty;
   return (
     <>
       {!result && (
@@ -844,15 +953,27 @@ function ReceiptDraftActions({
                   結果を再確認
                 </Button>
               ) : (
-                <Button disabled={isSaving} onClick={() => void submit()}>
-                  同じ入庫の確定を再試行
-                </Button>
+                <>
+                  <Button disabled={isSaving} onClick={() => void submit()}>
+                    同じ入庫の確定を再試行
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={isSaving}
+                    onClick={() => {
+                      resetForm();
+                    }}
+                  >
+                    確定待ちのまま一覧へ戻る
+                  </Button>
+                </>
               )}
             </>
           ) : draft.failure ? (
             <>
               <strong>保存できませんでした</strong>
               {draft.failure.message}
+              {draft.failure.unknown && "保存結果を確認するまで削除できません。"}
               <Button
                 disabled={draft.writing}
                 onClick={() => void draft.flush().catch(() => undefined)}
@@ -869,7 +990,10 @@ function ReceiptDraftActions({
           ) : draft.saved ? (
             "下書き保存済み"
           ) : null}
-          {(draft.saved || changed) && !isFormLocked && (
+          {resumed && !pending && !unknown && !confirming && (
+            <span>伝票と入庫履歴を確かめてください。</span>
+          )}
+          {(draft.saved || changed) && !draft.failure?.unknown && !isFormLocked && (
             <>
               {!draft.empty && (
                 <Button
@@ -880,27 +1004,14 @@ function ReceiptDraftActions({
                   保存して一覧へ
                 </Button>
               )}
-              {discard || draft.empty ? (
-                <>
-                  <span>この下書きだけを削除しますか？</span>
-                  <Button
-                    variant="outline"
-                    disabled={draft.writing}
-                    onClick={() => {
-                      setDiscard(false);
-                      if (draft.empty) void reloadDraft();
-                    }}
-                  >
-                    やめる
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    disabled={draft.writing}
-                    onClick={() => void leaveInput(true)}
-                  >
-                    この下書きを削除
-                  </Button>
-                </>
+              {confirming ? (
+                <DraftRemoval
+                  draft={draft}
+                  wholesalersQuery={wholesalersQuery}
+                  setDiscard={setDiscard}
+                  reloadDraft={reloadDraft}
+                  leaveInput={leaveInput}
+                />
               ) : (
                 <Button
                   variant="outline"
@@ -934,21 +1045,19 @@ function ReceiptDraftActions({
 function ReceiptSearch({
   searchInputRef,
   searchText,
-  setSearchText,
+  changeSearchText,
   searchMessage,
   setSearchMessage,
   candidates,
-  setCandidates,
   entries,
   setEntries,
   draftMatches,
-  setDraftMatches,
   last,
   result,
   isFormLocked,
   productSuggest,
   invalidateSearch,
-  addProduct,
+  selectProduct,
   startNew,
   correctColor,
   handleProductSearch,
@@ -972,10 +1081,7 @@ function ReceiptSearch({
               placeholder="商品コード・JAN・商品名を入力"
               aria-label="入庫商品検索"
               onChange={(event) => {
-                setSearchText(event.target.value);
-                setCandidates([]);
-                setDraftMatches([]);
-                setSearchMessage(null);
+                changeSearchText(event.target.value);
               }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
@@ -1025,7 +1131,7 @@ function ReceiptSearch({
             disabled={isFormLocked}
             variant="outline"
             onClick={() => {
-              startNew(isValidSalesNumber(searchText) ? normalizeJanCodeCandidate(searchText) : "");
+              startNew();
             }}
           >
             ＋ 新商品・別の色を追加
@@ -1050,8 +1156,8 @@ function ReceiptSearch({
                           : r,
                       ),
                     );
+                    changeSearchText("");
                     setSearchMessage(message);
-                    setSearchText("");
                     requestAnimationFrame(() =>
                       document.getElementById("entry-name-" + row.row_id)?.focus(),
                     );
@@ -1087,7 +1193,7 @@ function ReceiptSearch({
                       size="sm"
                       disabled={isFormLocked}
                       onClick={() => {
-                        addProduct(candidate);
+                        selectProduct(candidate);
                       }}
                     >
                       <PackagePlus aria-hidden="true" />
@@ -1106,8 +1212,8 @@ function ReceiptSearch({
 
 function ReceiptNewProducts({
   departments,
+  supplierQuery,
   searchInputRef,
-  isFormLockedRef,
   setSaveError,
   setSearchMessage,
   setIdempotencyKey,
@@ -1148,7 +1254,7 @@ function ReceiptNewProducts({
                 disabled={isFormLocked}
                 onClick={() => {
                   try {
-                    buildProducts(entries, departments, true);
+                    buildProducts(entries, departments, supplierQuery, true);
                     invalidateSearch();
                     setEntries(
                       entries.map((r) => ({
@@ -1205,7 +1311,6 @@ function ReceiptNewProducts({
               disabled={isSaving}
               onClick={() => {
                 setReview(null);
-                isFormLockedRef.current = false;
               }}
             >
               入力に戻る
@@ -1361,10 +1466,12 @@ export function ReceivingPage() {
         }
       />
 
-      {!changed && !draft.saved && !isFormLocked && (
+      {!changed && !draft.saved && !draft.writing && !draft.failure?.unknown && !isFormLocked && (
         <DraftList
           onOpen={openDraft}
           onStart={invalidateSearch}
+          undo={editor.undo}
+          setUndo={editor.setUndo}
           wholesalers={wholesalersQuery.data ?? []}
         />
       )}
@@ -1422,7 +1529,12 @@ export function ReceivingPage() {
             </ul>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={resetForm}>
+            <Button
+              type="button"
+              onClick={() => {
+                resetForm();
+              }}
+            >
               <RotateCcw aria-hidden="true" />
               続けて入庫
             </Button>
@@ -1660,7 +1772,7 @@ export function ReceivingPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={isFormLocked || draft.writing}
+            disabled={isFormLocked || draft.writing || draft.failure?.unknown}
             onClick={() => {
               if (draft.empty) setDiscard(true);
               else if (changed || draft.saved) void leaveInput(false);

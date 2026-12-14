@@ -119,6 +119,7 @@ export const queryKeys = {
   // UI-02 入庫記録
   // 設計: docs/function-design/61-ui-receiving.md §61.7
   receivings: {
+    draft: (id: string, revision: number) => ["receivings", "draft", { id, revision }] as const,
     drafts: (view: string, page: number) => ["receivings", "drafts", view, page] as const,
     root: () => ["receivings"] as const,
     recent: () => ["receivings", "recent", { page: 1, perPage: 10 }] as const,

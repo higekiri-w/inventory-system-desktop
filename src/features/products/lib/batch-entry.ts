@@ -7,11 +7,21 @@ import {
   type DraftNewProduct,
   type ProductWithRelations,
 } from "@/lib/bindings";
-import { unwrapResult } from "@/lib/invoke";
+import { isInvokeError, unwrapResult } from "@/lib/invoke";
+import { describeError } from "@/lib/describe-error";
 import { createPrefixedIdempotencyKey } from "@/lib/request-helpers";
 import { ITEM_QUANTITY_FIELD, parseQuantityInput, parseCostInput } from "@/lib/unit-quantity";
 import { suggestPluTarget } from "./jan-code";
 import { buildCreateProductRequest } from "./product-form-request";
+import type { UseProductFormOptionsResult } from "../hooks/useProductFormOptions";
+
+export function describeBatchError(error: unknown): string {
+  const message = describeError(error);
+  const candidates = isInvokeError(error) && error.cmdError.jan_candidates;
+  if (!candidates) return message;
+  const names = candidates.map((p) => p.name + "（" + p.product_code + "）").join("、");
+  return message + "。現在の候補は" + (names || "ありません") + "。";
+}
 
 export type EntryRow = DraftLine & {
   new_product: DraftNewProduct;
@@ -48,11 +58,32 @@ export function newEntry(previous?: EntryRow, jan = "", from?: ProductWithRelati
   };
 }
 
+export function batchSupplierError(
+  rows: EntryRow[],
+  query: UseProductFormOptionsResult["suppliersQuery"],
+): string | null {
+  for (const [index, row] of rows.entries()) {
+    const id = row.new_product.supplier_id;
+    if (id === null) continue;
+    const label = `${String(index + 1)}行目の取引先`;
+    if (query.isPending)
+      return label + "を読み込んでいます。少し待ってからもう一度お試しください。";
+    if (query.isError) return label + "を確認できません。取引先の読み込みを再試行してください。";
+    if (!query.data.some((s) => s.id === id)) {
+      return label + "が一覧にありません。「メーカー品番・取引先」で選び直してください。";
+    }
+  }
+  return null;
+}
+
 export function buildProducts(
   rows: EntryRow[],
   departments: Department[],
+  suppliersQuery: UseProductFormOptionsResult["suppliersQuery"],
   receiving: boolean,
 ): BatchProduct[] {
+  const supplierError = batchSupplierError(rows, suppliersQuery);
+  if (supplierError) throw new Error(supplierError);
   return rows.map((row, i) => {
     const p = row.new_product;
     const reason = (message: string) => new Error(`${String(i + 1)}行目 ${message}`);

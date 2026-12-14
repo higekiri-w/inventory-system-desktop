@@ -1,6 +1,6 @@
 // src/features/products/ProductFormPage.test.tsx
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -1577,9 +1577,64 @@ it("REQ-101 / UI-01b-D30: まとめて登録の新規行は番号を自動で複
   await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
   await user.type(await screen.findByLabelText("1行目の元JAN"), "01234565");
   await user.click(screen.getByRole("button", { name: "＋ 行を追加" }));
-  expect(screen.getByLabelText("2行目の商品名")).toHaveFocus();
+  expect(screen.getByLabelText("2行目の商品名（必須）")).toHaveFocus();
   expect(screen.getByLabelText("2行目の元JAN")).toHaveValue("");
   expect(mockCreateProduct).not.toHaveBeenCalled();
+});
+
+it("UI-01b-D7・D21・D30: 表で追加した取引先を次の行にも提案し、行ごとに選び直せる", async () => {
+  const user = userEvent.setup();
+  const added = makeMockSupplier({ id: 8, name: "新しい織物店" });
+  mockListDepartments.mockResolvedValue({ status: "ok", data: [makeMockDepartment()] });
+  mockListSuppliers
+    .mockResolvedValueOnce({ status: "ok", data: [makeMockSupplier()] })
+    .mockResolvedValue({ status: "ok", data: [makeMockSupplier(), added] });
+  mockCreateSupplier.mockResolvedValue({ status: "ok", data: added });
+  renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+  await user.click(await screen.findByText("メーカー品番・取引先"));
+  const trigger = screen.getByRole("button", { name: "1行目の取引先 指定なし" });
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "新しい取引先を追加" }));
+  await user.type(screen.getByLabelText("取引先名"), "  新しい織物店  ");
+  await user.click(screen.getByRole("button", { name: "追加する" }));
+  expect(mockCreateSupplier).toHaveBeenCalledWith(added.name);
+  expect(mockListSuppliers).toHaveBeenCalledTimes(2);
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent(added.name);
+    expect(trigger).toHaveFocus();
+  });
+  await user.click(screen.getByRole("button", { name: "＋ 行を追加" }));
+  await user.click(screen.getByLabelText("2行目のメーカー品番・取引先（新しい織物店）"));
+  await user.click(screen.getByRole("button", { name: "2行目の取引先 新しい織物店" }));
+  await user.click(screen.getByRole("button", { name: "テスト取引先" }));
+  expect(screen.getByRole("button", { name: "2行目の取引先 テスト取引先" })).toBeVisible();
+  expect(trigger).toHaveTextContent(added.name);
+});
+
+it("UI-01b-D12・D22・D30: 行ごとの必須欄と選択を識別し、長さの価格に単価の基準を示す", async () => {
+  const user = userEvent.setup();
+  mockListDepartments.mockResolvedValue({ status: "ok", data: [makeMockDepartment()] });
+  mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+  renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+  await user.click(await screen.findByRole("button", { name: "＋ 行を追加" }));
+  for (const title of ["番号なし", "棚にある分を入力", "レジ登録対象", "POS販売で在庫を減らす"]) {
+    expect(screen.getByRole("checkbox", { name: "1行目の" + title })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "2行目の" + title })).toBeVisible();
+  }
+  await user.click(screen.getByRole("combobox", { name: "2行目の単位" }));
+  await user.click(screen.getByRole("option", { name: "m" }));
+  expect(screen.getByLabelText("2行目のPOS販売で在庫を減らす")).not.toBeChecked();
+  expect(screen.getByLabelText("1行目のPOS販売で在庫を減らす")).toBeChecked();
+  expect(screen.getByText("売価（税込、必須、1 m あたり）")).toBeVisible();
+  expect(screen.getByText("原価（税抜、必須、1 m あたり）")).toBeVisible();
+  expect(screen.getByText("売価（税込、必須）")).toBeVisible();
+  expect(screen.getByText("原価（税抜、必須）")).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "2行目の税率" }));
+  await user.click(screen.getByRole("option", { name: "8%" }));
+  expect(screen.getByLabelText("2行目の税率")).toHaveTextContent("8%");
+  expect(screen.getByLabelText("1行目の税率")).toHaveTextContent("10%");
 });
 
 it("REQ-101 / UI-01b-D30: 未確認のJANでは送信せず、棚の数量は明示した行だけ", async () => {
@@ -1599,19 +1654,23 @@ it("REQ-101 / UI-01b-D30: 未確認のJANでは送信せず、棚の数量は明
   });
   renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
   await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
-  await user.selectOptions(await screen.findByLabelText("1行目の部門"), "1");
+  await user.click(await screen.findByRole("combobox", { name: "1行目の部門（必須）" }));
+  await user.click(await screen.findByRole("option", { name: "毛糸" }));
   await user.click(screen.getByRole("button", { name: "内容を確認" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("番号なし");
   expect(commands.createProductBatch).not.toHaveBeenCalled();
   for (const i of [1, 2]) {
     if (i === 2) await user.click(screen.getByRole("button", { name: "＋ 行を追加" }));
-    await user.type(screen.getByLabelText(`${String(i)}行目の商品名`), "見本" + String(i));
-    await user.type(screen.getByLabelText(`${String(i)}行目の売価（税込）`), "150");
-    await user.type(screen.getByLabelText(`${String(i)}行目の原価（税抜）`), "83.33");
-    await user.click(screen.getAllByLabelText("番号なし")[i - 1]);
+    await user.type(screen.getByLabelText(`${String(i)}行目の商品名（必須）`), "見本" + String(i));
+    await user.type(screen.getByLabelText(`${String(i)}行目の売価（税込、必須）`), "150");
+    await user.type(screen.getByLabelText(`${String(i)}行目の原価（税抜、必須）`), "83.33");
+    await user.click(screen.getByLabelText(`${String(i)}行目の番号なし`));
   }
-  await user.click(screen.getAllByLabelText("棚にある分を入力")[0]);
-  await user.type(screen.getByLabelText("1行目の初期在庫"), "4");
+  await user.click(screen.getByLabelText("1行目の棚にある分を入力"));
+  await user.click(screen.getByRole("button", { name: "内容を確認" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/1行目.*初期在庫/);
+  expect(createBatch).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("1行目の初期在庫（必須）"), "4");
   await user.click(screen.getByRole("button", { name: "内容を確認" }));
   await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
   expect(await screen.findByText("2件を登録しました")).toBeInTheDocument();
@@ -1627,9 +1686,9 @@ it("REQ-101 / UI-01b-D30: 未確認のJANでは送信せず、棚の数量は明
   expect(screen.queryByRole("button", { name: "単品登録へ戻る" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "結果を確認して続ける" }));
   expect(acknowledgeBatch).toHaveBeenCalledWith(request.idempotency_key);
-  expect(await screen.findByLabelText("1行目の商品名")).toHaveValue("");
-  expect(screen.queryByLabelText("2行目の商品名")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("番号なし")).not.toBeChecked();
+  expect(await screen.findByLabelText("1行目の商品名（必須）")).toHaveValue("");
+  expect(screen.queryByLabelText("2行目の商品名（必須）")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("1行目の番号なし")).not.toBeChecked();
 });
 
 describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
@@ -1649,17 +1708,95 @@ describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
     mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
   });
 
-  async function submit(user: ReturnType<typeof userEvent.setup>) {
+  async function fillBatch(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
-    await user.type(await screen.findByLabelText("1行目の商品名"), "青の布");
-    await user.selectOptions(screen.getByLabelText("1行目の部門"), "1");
-    await user.type(screen.getByLabelText("1行目の売価（税込）"), "150");
-    await user.type(screen.getByLabelText("1行目の原価（税抜）"), "80");
-    await user.click(screen.getByLabelText("番号なし"));
+    await user.type(await screen.findByLabelText("1行目の商品名（必須）"), "青の布");
+    await user.click(screen.getByRole("combobox", { name: "1行目の部門（必須）" }));
+    await user.click(await screen.findByRole("option", { name: "毛糸" }));
+    await user.type(screen.getByLabelText("1行目の売価（税込、必須）"), "150");
+    await user.type(screen.getByLabelText("1行目の原価（税抜、必須）"), "80");
+    await user.click(screen.getByLabelText("1行目の番号なし"));
+  }
+
+  async function submit(user: ReturnType<typeof userEvent.setup>) {
+    await fillBatch(user);
     await user.click(screen.getByRole("button", { name: "内容を確認" }));
     await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
     return createBatch.mock.calls[0][0];
   }
+
+  it("UI-01b-D30: 確定時に候補が変わると現在の商品を示して編集に戻す", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+    createBatch.mockResolvedValueOnce({
+      status: "error",
+      error: {
+        kind: "duplicate",
+        message: "元JAN 01234565（青の布）の商品をもう一度確認してください",
+        field: "jan_code",
+        error_id: null,
+        stocktake_recovery: null,
+        jan_candidates: [{ product_code: "P-901", name: "赤の布" }],
+      },
+    });
+    await submit(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/01234565.*青の布.*赤の布.*P-901/);
+    expect(screen.getByLabelText("1行目の商品名（必須）")).toBeEnabled();
+  });
+
+  it("UI-01b-D8: 確認中に一覧から消えた取引先のまま登録せず、指定なしを選び直せる", async () => {
+    const user = userEvent.setup();
+    mockListSuppliers.mockResolvedValue({ status: "ok", data: [makeMockSupplier()] });
+    const { queryClient } = renderWithClient(
+      <ProductFormPage mode="create" onNavigateToList={vi.fn()} />,
+    );
+    await fillBatch(user);
+    await user.click(screen.getByLabelText("1行目のメーカー品番・取引先"));
+    await user.click(screen.getByRole("button", { name: "1行目の取引先 指定なし" }));
+    await user.click(screen.getByRole("button", { name: "テスト取引先" }));
+    await user.click(screen.getByRole("button", { name: "内容を確認" }));
+    queryClient.setQueryData(queryKeys.productForm.suppliers(), []);
+    const trigger = await screen.findByRole("button", {
+      name: "1行目の取引先 取引先を確認できません",
+    });
+    expect(trigger).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "まとめて登録" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/1行目.*取引先.*選び直し/);
+    expect(createBatch).not.toHaveBeenCalled();
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "指定なし" }));
+    createBatch.mockResolvedValue({ status: "ok", data: result });
+    await user.click(screen.getByRole("button", { name: "内容を確認" }));
+    await user.click(screen.getByRole("button", { name: "まとめて登録" }));
+    expect(createBatch.mock.calls[0][0].rows[0].supplier_id).toBeNull();
+  });
+
+  it("UI-01b-D30: 一覧の再取得に失敗しても登録結果を保ち、再登録させない", async ({
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup();
+    createBatch.mockResolvedValueOnce({ status: "ok", data: result });
+    const { queryClient } = renderWithClient(
+      <ProductFormPage mode="create" onNavigateToList={vi.fn()} />,
+    );
+    const refetch = vi.fn().mockRejectedValue(new Error("一覧取得失敗"));
+    const observer = new QueryObserver(queryClient, {
+      queryKey: queryKeys.productList.search({}),
+      initialData: [],
+      staleTime: Infinity,
+      queryFn: refetch,
+    });
+    onTestFinished(observer.subscribe(vi.fn()));
+
+    const request = await submit(user);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("登録済みです。一覧を開き直してください。")).toBeVisible();
+    expect(screen.getByText(/青の布.*販売番号 2401000010019/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "まとめて登録" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "結果を確認して続ける" }));
+    expect(acknowledgeBatch).toHaveBeenCalledWith(request.idempotency_key);
+    expect(createBatch).toHaveBeenCalledTimes(1);
+  });
 
   it.each(["通常成功", "登録応答を失って再開"])(
     "%s後に元の一覧へ戻る。確認の応答を失ったら同じキーで再試行する",
@@ -1682,7 +1819,7 @@ describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
         );
       } else {
         expect(await screen.findByRole("button", { name: "同じ登録の結果を確認" })).toBeEnabled();
-        expect(screen.getByLabelText("1行目の商品名")).toBeDisabled();
+        expect(screen.getByLabelText("1行目の商品名（必須）")).toBeDisabled();
         first.unmount();
         readBatch.mockResolvedValueOnce({
           status: "ok",
@@ -1699,7 +1836,7 @@ describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
       expect(await screen.findByText(/青の布.*販売番号 2401000010019/)).toBeInTheDocument();
       expect(screen.getByText(/登録済みの.*赤の布.*2401000010026/)).toBeInTheDocument();
       expect(screen.getByText(result.warnings[0])).toBeInTheDocument();
-      expect(screen.queryByLabelText("1行目の商品名")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("1行目の商品名（必須）")).not.toBeInTheDocument();
       expect(acknowledgeBatch).not.toHaveBeenCalled();
       acknowledgeBatch.mockRejectedValueOnce(new Error("確認応答なし"));
       const back = screen.getByRole("button", { name: "結果を確認して一覧へ戻る" });
@@ -1749,7 +1886,7 @@ describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
     const first = renderWithClient(page);
     await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("読取り失敗");
-    expect(screen.queryByLabelText("1行目の商品名")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("1行目の商品名（必須）")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "再試行" }));
     expect(await screen.findByText(/青の布.*販売番号 2401000010019/)).toBeInTheDocument();
     first.unmount();
@@ -1768,9 +1905,9 @@ describe("REQ-101・903 / UI-01b-D30 / TD-1453: 単独表の再起動", () => {
     await user.click(next);
     expect(next).toBeDisabled();
     expect(screen.getByRole("button", { name: "結果を確認して一覧へ戻る" })).toBeDisabled();
-    expect(screen.queryByLabelText("1行目の商品名")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("1行目の商品名（必須）")).not.toBeInTheDocument();
     finish();
-    expect(await screen.findByLabelText("1行目の商品名")).toHaveValue("");
+    expect(await screen.findByLabelText("1行目の商品名（必須）")).toHaveValue("");
     expect(acknowledgeBatch.mock.calls).toEqual([["batch-old"]]);
     expect(createBatch).not.toHaveBeenCalled();
   });

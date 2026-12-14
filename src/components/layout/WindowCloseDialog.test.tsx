@@ -513,6 +513,20 @@ describe("UI-USW-D5 / TD-1413 入庫の中断", () => {
       expect(tauriWindow.destroy).toHaveBeenCalledTimes(1);
     },
   );
+  it("保存の成否が不明なときは閉じる前に警告し、編集を続けられる", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Guard kind="draft-unknown" />
+        <WindowCloseDialog />
+      </>,
+    );
+    expect(pressClose().preventDefault).toHaveBeenCalled();
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("最新の変更が残らない可能性");
+    await user.click(screen.getByRole("button", { name: "編集を続ける" }));
+    expect(tauriWindow.destroy).not.toHaveBeenCalled();
+  });
+
   it("保存済みがある場合だけ変更分を案内し、Escでは破棄しない", async () => {
     const user = userEvent.setup();
     render(

@@ -47,6 +47,11 @@ pub struct BatchAssignment {
     #[serde(default)]
     pub product_name: String,
     pub instore_code: Option<String>,
+    // 以前の確定結果の表示で、現在のマスタや商品キーから当時の販売番号を推測しない。
+    #[serde(default)]
+    pub sales_number: Option<String>,
+    #[serde(default)]
+    pub plu_target: Option<bool>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Type)]
@@ -81,6 +86,26 @@ fn invalid(row: &str, field: &str, message: &str) -> BizError {
 }
 
 impl BatchProduct {
+    fn row_error(&self, index: usize, err: BizError) -> BizError {
+        let prefix =
+            |message: String| format!("新商品{}行目「{}」: {message}", index + 1, self.name);
+        match err {
+            BizError::ValidationFailed(message) => {
+                invalid(&self.row_id, "product", &prefix(message))
+            }
+            BizError::ValidationFailedAt { message, field } => BizError::ValidationFailedAt {
+                message: prefix(message),
+                field,
+            },
+            BizError::InstoreIssueWait(message) => BizError::InstoreIssueWait(prefix(message)),
+            BizError::NotFound(message) => BizError::NotFound(prefix(message)),
+            BizError::DuplicateProductCode(message) => {
+                BizError::DuplicateProductCode(prefix(message))
+            }
+            other => other,
+        }
+    }
+
     fn as_create(&self) -> Result<ProductCreateRequest, BizError> {
         if self.row_id.trim().is_empty() || self.row_id.len() > 128 {
             return Err(BizError::ValidationFailed(
@@ -246,7 +271,14 @@ fn group_candidates(
         if !existing.is_empty() || ids.len() > 1 || shown.is_some() {
             if !shown.is_some_and(|c| c.existing == existing && c.rows == *ids) {
                 return Err(BizError::JanCandidates {
-                    message: format!("元JAN {jan} の商品をもう一度確認してください"),
+                    message: format!(
+                        "元JAN {jan}（{}）の商品をもう一度確認してください",
+                        rows.iter()
+                            .filter(|row| row.jan_code.as_ref() == Some(jan))
+                            .map(|row| row.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    ),
                     candidates: found
                         .into_iter()
                         .map(|p| JanCandidate {
@@ -279,13 +311,8 @@ pub(crate) fn register_rows(
         if !ids.insert(&row.row_id) {
             return Err(invalid(&row.row_id, "row_id", "行が重複しています"));
         }
-        let req = row.as_create()?;
-        validate_create_request(&req, tx).map_err(|e| match e {
-            BizError::ValidationFailed(message) => {
-                invalid(&row.row_id, "product", &format!("{}行目: {message}", i + 1))
-            }
-            other => other,
-        })?;
+        let req = row.as_create().map_err(|e| row.row_error(i, e))?;
+        validate_create_request(&req, tx).map_err(|e| row.row_error(i, e))?;
         inputs.push(req);
     }
     let mut candidates = group_candidates(tx, rows, groups)?;
@@ -299,11 +326,11 @@ pub(crate) fn register_rows(
         occupied.entry(jan.clone()).or_default();
     }
     let mut changed = BTreeSet::new();
-    for (row, mut req) in rows.iter().zip(inputs) {
+    for (i, (row, mut req)) in rows.iter().zip(inputs).enumerate() {
         if let Some(jan) = &req.jan_code {
             req.confirmed_candidate_keys = candidates.get(jan).cloned();
         }
-        let saved = insert_valid_product(tx, &req, &occupied)?;
+        let saved = insert_valid_product(tx, &req, &occupied).map_err(|e| row.row_error(i, e))?;
         if let Some(jan) = &req.jan_code {
             candidates
                 .entry(jan.clone())
@@ -317,6 +344,8 @@ pub(crate) fn register_rows(
             product_code: saved.product_code,
             product_name: req.name,
             instore_code: saved.instore_code,
+            sales_number: None,
+            plu_target: Some(req.plu_target),
         });
     }
     let after = instore_code::read_number_uses(tx)?;
@@ -337,10 +366,16 @@ pub(crate) fn register_rows(
             jan,
         }));
     }
-    for row in &mut result.rows {
+    for (row, source) in result.rows.iter_mut().zip(rows) {
         if changed.remove(&row.product_code) {
             row.instore_code = get_product(tx, &row.product_code)?.product.instore_code;
         }
+        row.sales_number = row
+            .instore_code
+            .as_ref()
+            .or(source.jan_code.as_ref())
+            .filter(|number| instore_code::is_valid_sales_number(number))
+            .cloned();
     }
     for key in changed {
         let p = get_product(tx, &key)?.product;
@@ -348,6 +383,13 @@ pub(crate) fn register_rows(
             row_id: key.clone(),
             product_code: key,
             product_name: p.name,
+            sales_number: p
+                .instore_code
+                .as_ref()
+                .or(p.jan_code.as_ref())
+                .filter(|number| instore_code::is_valid_sales_number(number))
+                .cloned(),
+            plu_target: Some(p.plu_target),
             instore_code: p.instore_code,
         });
     }
@@ -357,7 +399,9 @@ pub(crate) fn register_rows(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::biz::product_service::tests::{allocation_state, default_create_request, instore};
+    use crate::biz::product_service::tests::{
+        allocation_state, default_create_request, instore, seed_jan_product,
+    };
     use crate::db::{init_database, test_support::setup_test_db};
 
     pub(crate) fn example(jan: Option<&str>) -> ProductBatchRequest {
@@ -395,7 +439,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn batch_req101_restart_after_lost_registration_and_acknowledgement() {
+    fn test_batch_req101_restart_after_lost_registration_and_acknowledgement() {
         // REQ-101 / TD-1453: 登録直後と確認直後の応答を失い、どちらも再起動する。
         let (dir, mut db) = setup_test_db();
         let reopen = || init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
@@ -445,7 +489,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn batch_req101_wrong_key_failed_ack_or_unreadable_result_does_not_clear_pending() {
+    fn test_batch_req101_wrong_key_failed_ack_or_unreadable_result_does_not_clear_pending() {
         let mut db = init_database(":memory:").unwrap();
         let single = default_create_request();
         let key = single.idempotency_key.clone();
@@ -479,7 +523,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn batch_req101_failed_result_write_rolls_back_products_and_numbers() {
+    fn test_batch_req101_failed_result_write_rolls_back_products_and_numbers() {
         let mut db = init_database(":memory:").unwrap();
         db.execute_batch(
             "CREATE TRIGGER fail_save AFTER INSERT ON product_create_requests
@@ -495,7 +539,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn batch_req101_legacy_v22_replay_does_not_become_pending() {
+    fn test_batch_req101_legacy_v22_replay_does_not_become_pending() {
         // REQ-101・903: v22 の表の結果には登録時の品名がない。
         let mut db = DbConnection::open_in_memory().unwrap();
         crate::db::migration::migrate_up_to(&db, 22).unwrap();
@@ -522,7 +566,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn batch_req101_shared_jan_final_numbers_and_replay() {
+    fn test_batch_req101_issue_skips_later_rows_external_jan() {
+        // BIZ-01-D12: 先頭行の発番候補を、まだ書いていない次の行が元JANとして使う。
+        let mut db = init_database(":memory:").unwrap();
+        let mut req = example(None);
+        let external = instore(1, 1, 1);
+        req.rows[1].jan_code = Some(external.clone());
+        req.rows[1].no_jan = false;
+
+        let result = create_product_batch(&mut db, req).unwrap();
+        let issued = &result.rows[0];
+        let scanned = &result.rows[1];
+        assert_eq!(issued.instore_code, Some(instore(1, 1, 2)));
+        assert_eq!(issued.sales_number, issued.instore_code);
+        assert_eq!(scanned.product_code, external);
+        assert_eq!(scanned.instore_code, None);
+        assert_eq!(scanned.sales_number, Some(external));
+        assert_eq!(allocation_state(&db), (2, 1, 1, 2, 1));
+    }
+
+    #[test]
+    fn test_batch_req101_confirmed_set_includes_discontinued_and_ignores_order() {
+        let mut db = init_database(":memory:").unwrap();
+        let jan = "01234565";
+        for key in ["B", "OLD", "A"] {
+            seed_jan_product(&db, key, Some(jan), false);
+        }
+        toggle_discontinue(&mut db, "OLD").unwrap();
+        let mut req = example(Some(jan));
+        req.confirmations[0].existing = vec!["B".into(), "A".into()];
+        let before = allocation_state(&db);
+        assert!(matches!(
+            create_product_batch(&mut db, req.clone()),
+            Err(BizError::JanCandidates { candidates, .. })
+                if candidates.iter().any(|p| p.product_code == "OLD")
+        ));
+        assert_eq!(allocation_state(&db), before);
+
+        req.confirmations[0].existing.insert(0, "OLD".into());
+        let result = create_product_batch(&mut db, req.clone()).unwrap();
+        assert_eq!(result.rows.len(), 2);
+        assert_eq!(result.reassigned.len(), 3);
+        assert!(get_product(&db, "OLD").unwrap().product.is_discontinued);
+        req.confirmations[0].existing.reverse();
+        let replay = create_product_batch(&mut db, req).unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::to_value(replay).unwrap()
+        );
+    }
+
+    #[test]
+    fn test_batch_req101_shared_jan_final_numbers_and_replay() {
         let mut conn = crate::db::init_database(":memory:").unwrap();
         let req = example(Some("01234565"));
         let mut stale = req.clone();
@@ -539,6 +634,8 @@ pub(crate) mod tests {
             let p = get_product(&conn, &row.product_code).unwrap().product;
             assert!(row.instore_code.is_some());
             assert_eq!(row.instore_code, p.instore_code);
+            assert_eq!(row.sales_number, p.instore_code);
+            assert_eq!(row.plu_target, Some(true));
             assert_eq!(p.name, ["赤", "青"][i]);
             assert_eq!(p.stock_quantity, [4, 0][i]);
         }
@@ -556,7 +653,23 @@ pub(crate) mod tests {
         ));
     }
     #[test]
-    fn batch_req101_no_jan_requires_explicit_choice() {
+    fn test_batch_req101_zero_jan_is_not_a_sales_number_even_after_reopening() {
+        let mut db = crate::db::init_database(":memory:").unwrap();
+        let mut req = example(Some("00000000"));
+        req.rows.truncate(1);
+        req.confirmations.clear();
+        req.rows[0].plu_target = false;
+        let result = create_product_batch(&mut db, req).unwrap();
+        let restored = get_unconfirmed_product_batch(&db).unwrap().unwrap().result;
+        for row in [&result.rows[0], &restored.rows[0]] {
+            assert_eq!(row.product_code, "00000000");
+            assert_eq!(row.sales_number, None);
+            assert_eq!(row.plu_target, Some(false));
+        }
+    }
+
+    #[test]
+    fn test_batch_req101_no_jan_requires_explicit_choice() {
         let mut conn = crate::db::init_database(":memory:").unwrap();
         let mut req = example(None);
         req.rows[0].no_jan = false;

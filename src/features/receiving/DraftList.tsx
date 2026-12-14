@@ -7,13 +7,68 @@ import { unwrapResult } from "@/lib/invoke";
 import { formatDateTime } from "@/lib/date-time";
 import { queryKeys } from "@/lib/query-keys";
 
+export type DraftVersion = Pick<DraftSummary, "draft_id" | "revision" | "state">;
+
+export async function setDraftDeleted(id: string, revision: number, deleted: boolean) {
+  const version = await unwrapResult(commands.setReceivingDraftDeleted(id, revision, deleted), {
+    source: "commands",
+    cmd: "set_receiving_draft_deleted",
+  });
+  return deleted ? { draft_id: id, revision: version, state: "deleted" } : null;
+}
+
+export async function readCurrentDraft(row: DraftVersion) {
+  const d = await unwrapResult(commands.getReceivingDraft(row.draft_id), {
+    source: "commands",
+    cmd: "get_receiving_draft",
+  });
+  if (d.draft_id !== row.draft_id || d.revision !== row.revision || d.state !== row.state)
+    throw new Error("下書きが更新されています。一覧を更新してください");
+  return d;
+}
+
+export function DraftDetails({
+  row,
+  wholesalers,
+}: {
+  row: DraftSummary | ReceivingDraft;
+  wholesalers: Wholesaler[];
+}) {
+  const { wholesaler_id, receiving_date } = "input" in row ? row.input : row;
+  const names =
+    "input" in row
+      ? row.input.rows.slice(0, 3).map((item) => `${item.product_name} ${item.quantity}`)
+      : row.names;
+  const count = "input" in row ? row.input.rows.length : row.count;
+  const wholesaler =
+    wholesaler_id === null
+      ? "問屋未指定"
+      : (wholesalers.find((w) => w.id === wholesaler_id)?.name ??
+        `問屋名未確認（ID ${String(wholesaler_id)}）`);
+  return (
+    <div className="mr-auto">
+      <strong>
+        {wholesaler} {receiving_date}着
+      </strong>
+      <p>
+        {names.join(" ／ ")} {count}行
+      </p>
+      <p>最終保存 {formatDateTime(row.updated_at)}</p>
+    </div>
+  );
+}
+
 export function DraftList({
   onOpen,
   onStart,
+  undo,
+  setUndo,
   wholesalers,
 }: {
   onOpen: (draft: ReceivingDraft) => void;
   onStart: () => void;
+  undo: DraftVersion | null;
+  setUndo: (target: DraftVersion | null) => void;
   wholesalers: Wholesaler[];
 }) {
   const active = useRef(true);
@@ -28,7 +83,6 @@ export function DraftList({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [remove, setRemove] = useState<DraftSummary | null>(null);
-  const [undo, setUndo] = useState<DraftSummary | null>(null);
   const [newReceipt, setNewReceipt] = useState(false);
   const list = useQuery({
     queryKey: queryKeys.receivings.drafts(view, page),
@@ -47,26 +101,17 @@ export function DraftList({
     setRemove(null);
     setError("");
   }
-  async function act(row: DraftSummary, action: "open" | "remove" | "restore") {
+  async function act(row: DraftVersion, action: "open" | "remove" | "restore") {
     setError("");
     setBusy(true);
     try {
       if (action === "open") {
         onStart();
-        const d = await unwrapResult(commands.getReceivingDraft(row.draft_id), {
-          source: "commands",
-          cmd: "get_receiving_draft",
-        });
-        if (d.draft_id !== row.draft_id || d.revision !== row.revision || d.state !== row.state)
-          throw new Error("下書きが更新されています。一覧を更新してください");
+        const d = await readCurrentDraft(row);
         if (active.current) onOpen(d);
       } else {
         const deleted = action === "remove";
-        const version = await unwrapResult(
-          commands.setReceivingDraftDeleted(row.draft_id, row.revision, deleted),
-          { source: "commands", cmd: "set_receiving_draft_deleted" },
-        );
-        setUndo(deleted ? { ...row, revision: version, state: "deleted" } : null);
+        setUndo(await setDraftDeleted(row.draft_id, row.revision, deleted));
         setRemove(null);
         setNewReceipt(false);
         if (!deleted) switchView("active");
@@ -121,16 +166,7 @@ export function DraftList({
             key={row.draft_id}
             className="flex flex-wrap items-center gap-3 rounded-md border p-3"
           >
-            <div className="mr-auto">
-              <strong>
-                {wholesalers.find((w) => w.id === row.wholesaler_id)?.name ?? "問屋未指定"}
-                {row.receiving_date}着
-              </strong>
-              <p>
-                {row.names.join(" ／ ")} {row.count}行
-              </p>
-              <p>最終保存 {formatDateTime(row.updated_at)}</p>
-            </div>
+            <DraftDetails row={row} wholesalers={wholesalers} />
             {row.state === "deleted" ? (
               <Button onClick={() => void act(row, "restore")}>下書きを復帰</Button>
             ) : (
@@ -143,7 +179,7 @@ export function DraftList({
               </Button>
             )}
             {row.state === "editing" &&
-              (remove?.draft_id === row.draft_id ? (
+              (remove?.draft_id === row.draft_id && remove.revision === row.revision ? (
                 <div>
                   この下書きだけを削除しますか？
                   <Button

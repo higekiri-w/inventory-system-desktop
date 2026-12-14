@@ -22,7 +22,7 @@ pub fn lookup_product_number(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    batch::lookup_product_number(&conn, &number).map_err(CmdError::from)
+    batch::lookup_product_number(&conn, &number).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -35,7 +35,7 @@ pub fn create_product_batch(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    batch::create_product_batch(&mut conn, req).map_err(CmdError::from)
+    batch::create_product_batch(&mut conn, req).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -47,7 +47,7 @@ pub fn get_unconfirmed_product_batch(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    batch::get_unconfirmed_product_batch(&conn).map_err(CmdError::from)
+    batch::get_unconfirmed_product_batch(&conn).map_err(CmdError::from_batch)
 }
 
 #[tauri::command(async)]
@@ -60,11 +60,11 @@ pub fn acknowledge_product_batch(
         .db
         .lock()
         .map_err(|e| CmdError::internal("DB接続エラー", e))?;
-    batch::acknowledge_product_batch(&conn, &idempotency_key).map_err(CmdError::from)
+    batch::acknowledge_product_batch(&conn, &idempotency_key).map_err(CmdError::from_batch)
 }
 
 #[test]
-fn batch_req201_draft_commands_are_async() {
+fn test_batch_req201_draft_commands_are_async() {
     crate::cmd::assert_commands_run_off_main_thread(
         include_str!("product_cmd.rs"),
         &[

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,6 +57,7 @@ type SearchResponse = Awaited<ReturnType<typeof commands.searchProducts>>;
 type CreateResponse = Awaited<ReturnType<typeof commands.createReceiving>>;
 
 const mockSearchProducts = vi.mocked(commands.searchProducts);
+const lookup = vi.mocked(commands.lookupProductNumber);
 const mockCreate = vi.mocked(commands.createReceiving);
 const mockListSuppliers = vi.mocked(commands.listSuppliers);
 const mockListReceivings = vi.mocked(commands.listReceivings);
@@ -164,6 +165,7 @@ function saveButton() {
 
 beforeEach(() => {
   installDraftFixtures();
+  lookup.mockClear();
   vi.stubGlobal("scrollTo", vi.fn());
   heldSearches.clear();
   mockSearchProducts.mockReset();
@@ -180,6 +182,126 @@ beforeEach(() => {
   mockListReceivings.mockResolvedValue({
     status: "ok",
     data: { items: [], total_count: 0, page: 1, per_page: 10 },
+  });
+});
+
+describe("入庫商品の連続読取り (REQ-201 / UI-02-D5・D14・D21)", () => {
+  const jan = "01234565";
+  const red = { ...firstProduct, jan_code: jan };
+  const blue = { ...red, product_code: "P-002", name: "布", jan_code: "12345678" };
+
+  it.each(["1234", "12345678{enter}"])(
+    "先の照会中に %s まで読んでも、二つの番号を順に一度ずつ追加する",
+    async (next) => {
+      const user = userEvent.setup();
+      const first = createDeferred<Awaited<ReturnType<typeof commands.lookupProductNumber>>>();
+      lookup.mockReturnValueOnce(first.promise).mockResolvedValue({ status: "ok", data: [blue] });
+      renderPage();
+      const input = await screen.findByLabelText(SEARCH_LABEL);
+      await user.type(input, jan + "{enter}");
+      await user.keyboard(next);
+      first.resolve({ status: "ok", data: [red] });
+      expect(await screen.findByLabelText("P-001 の数量")).toHaveValue("1");
+      if (next === "1234") await user.keyboard("5678{enter}");
+      expect(await screen.findByLabelText("P-002 の数量")).toHaveValue("1");
+      expect(lookup.mock.calls).toEqual([[jan], ["12345678"]]);
+      expect(input).toHaveValue("");
+    },
+  );
+
+  it("IME の数字確定直後の Enter を重ねず、同じ番号の次の読取りだけ加算する", async () => {
+    const user = userEvent.setup();
+    const first = createDeferred<Awaited<ReturnType<typeof commands.lookupProductNumber>>>();
+    lookup.mockReturnValueOnce(first.promise).mockResolvedValue({ status: "ok", data: [red] });
+    renderPage();
+    const input = await screen.findByLabelText(SEARCH_LABEL);
+    await user.click(input);
+    fireEvent.compositionEnd(input, { target: { value: "０１２３４５６５" } });
+    await user.keyboard("{enter}" + jan + "{enter}");
+    first.resolve({ status: "ok", data: [red] });
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByLabelText("P-001 の数量")).toHaveValue("2");
+    });
+    expect(lookup.mock.calls).toEqual([[jan], [jan]]);
+  });
+
+  it("番号の照会中に選んだ候補を読取り順に一度だけ追加する", async () => {
+    const user = userEvent.setup();
+    const first = createDeferred<Awaited<ReturnType<typeof commands.lookupProductNumber>>>();
+    lookup.mockReturnValueOnce(first.promise);
+    mockSearchProducts.mockResolvedValue(searchResult([blue]));
+    renderPage();
+    await user.type(await screen.findByLabelText(SEARCH_LABEL), jan + "{enter}布");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{enter}");
+    first.resolve({ status: "ok", data: [red] });
+    await screen.findByLabelText("P-001 の数量");
+    await screen.findByLabelText("P-002 の数量");
+    expect(screen.getAllByLabelText(/P-00[12] の数量/)).toEqual([
+      screen.getByLabelText("P-001 の数量"),
+      screen.getByLabelText("P-002 の数量"),
+    ]);
+    expect(lookup.mock.calls).toEqual([[jan]]);
+    expect(mockSearchProducts).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["候補", searchResult([red, blue])],
+    ["0件", searchResult([])],
+    ["失敗", lateFailure],
+  ] as const)("次の入力中に先の%sを表示しない", async (_, response) => {
+    const user = userEvent.setup();
+    const first = holdSearch("先");
+    renderPage();
+    await searchFor(user, "先");
+    await user.clear(screen.getByLabelText(SEARCH_LABEL));
+    await user.keyboard("1234");
+    first.resolve(response);
+    await settle();
+    expect(screen.queryByText(/候補から|該当する商品|遅れた検索の失敗/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "入庫に追加" })).toBeNull();
+    expect(screen.getByLabelText(SEARCH_LABEL)).toHaveValue("1234");
+  });
+
+  it("照会失敗後は同じ番号を Enter で再検索できる", async () => {
+    const user = userEvent.setup();
+    lookup
+      .mockRejectedValueOnce(new Error("番号取得失敗"))
+      .mockResolvedValue({ status: "ok", data: [red] });
+    renderPage();
+    const input = await screen.findByLabelText(SEARCH_LABEL);
+    await user.type(input, jan + "{enter}");
+    expect(await screen.findByText(/番号取得失敗/)).toBeVisible();
+    expect(input).toHaveValue(jan);
+    await user.keyboard("{enter}");
+    expect(await screen.findByLabelText("P-001 の数量")).toHaveValue("1");
+    expect(lookup.mock.calls).toEqual([[jan], [jan]]);
+  });
+
+  it("照会失敗直後に次の番号を読んでも前の番号とつなげない", async () => {
+    const user = userEvent.setup();
+    lookup
+      .mockRejectedValueOnce(new Error("番号取得失敗"))
+      .mockResolvedValue({ status: "ok", data: [blue] });
+    renderPage();
+    await user.type(await screen.findByLabelText(SEARCH_LABEL), jan + "{enter}");
+    await screen.findByText(/番号取得失敗/);
+    await user.keyboard("12345678{enter}");
+    await screen.findByLabelText("P-002 の数量");
+    expect(lookup.mock.calls).toEqual([[jan], ["12345678"]]);
+  });
+
+  it("0件から新商品を追加するときも有効な検索番号を元JANにしない", async () => {
+    const user = userEvent.setup();
+    mockSearchProducts.mockResolvedValue(searchResult([]));
+    renderPage();
+    const input = await screen.findByLabelText(SEARCH_LABEL);
+    await user.type(input, jan + "{enter}");
+    await screen.findByText("該当する商品がありません");
+    expect(input).toHaveValue(jan);
+    await user.click(screen.getByRole("button", { name: "＋ 新商品・別の色を追加" }));
+    expect(screen.getByLabelText("1行目の元JAN")).toHaveValue("");
   });
 });
 
@@ -291,6 +413,7 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
 
     await user.click(saveButton());
     expect(await screen.findByText("保存に失敗しました")).toBeInTheDocument();
+    expect(screen.getByLabelText(SEARCH_LABEL)).toHaveValue("LATE-001");
     late.resolve(lateOk);
     await settle();
     expect(screen.queryByText(LATE_NAME)).toBeNull();

@@ -2292,7 +2292,7 @@ mod draft_migration_tests {
     use crate::db::test_support::dump;
 
     #[test]
-    fn batch_req903_existing_requests_are_confirmed_and_only_one_can_be_pending() {
+    fn test_batch_req903_existing_requests_are_confirmed_and_only_one_can_be_pending() {
         // REQ-903 / D-191: v21・v22 の再送データを保存し、従来の行に印を付けない。
         for version in [21, 22] {
             let conn = Connection::open_in_memory().unwrap();
@@ -2324,7 +2324,7 @@ mod draft_migration_tests {
     }
 
     #[test]
-    fn batch_req903_index_failure_rolls_back_column_and_version() {
+    fn test_batch_req903_index_failure_rolls_back_column_and_version() {
         let conn = Connection::open_in_memory().unwrap();
         migrate_up_to(&conn, 22).unwrap();
         conn.execute_batch(
@@ -2341,7 +2341,7 @@ mod draft_migration_tests {
     }
 
     #[test]
-    fn receiving_draft_req903_upgrade_and_reopen() {
+    fn test_receiving_draft_req903_upgrade_and_reopen() {
         let conn = Connection::open_in_memory().unwrap();
         migrate_up_to(&conn, 21).unwrap();
         conn.execute_batch("INSERT INTO receiving_records(receiving_date,idempotency_key,request_fingerprint,created_at) VALUES ('2026-12-12','old','old','2026-12-13')").unwrap();

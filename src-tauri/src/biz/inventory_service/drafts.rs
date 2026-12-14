@@ -198,10 +198,9 @@ pub(crate) fn list_receiving_drafts(
     view: &str,
     page: u32,
 ) -> Result<Vec<DraftSummary>, BizError> {
-    let states = match view {
-        "active" => ["editing", "pending"],
-        "deleted" => ["deleted", "deleted"],
-        "committed" => ["committed", "committed"],
+    let (state, additional) = match view {
+        "active" => ("editing", Some("pending")),
+        "deleted" | "committed" => (view, None),
         _ => return Err(error("下書き一覧の種類が違います")),
     };
     let limit = i64::from(crate::constants::PAGINATION_MAX_PER_PAGE);
@@ -209,7 +208,7 @@ pub(crate) fn list_receiving_drafts(
         page.checked_sub(1)
             .ok_or_else(|| error("ページ番号を確認してください"))?,
     ) * limit;
-    repo::list_ids(conn, states, offset, limit)?
+    repo::list_ids(conn, state, additional, offset, limit)?
         .into_iter()
         .map(|id| {
             let d = load(conn, &id)?;
@@ -234,34 +233,59 @@ pub(crate) fn list_receiving_drafts(
         .collect()
 }
 
+fn valid_draft_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 128
+}
+
+fn valid_draft_product(line: &DraftLine) -> bool {
+    match (&line.product_code, &line.new_product) {
+        (None, Some(_)) => line.auto_numbers.is_empty(),
+        (Some(_), None) => {
+            let numbers = &line.auto_numbers;
+            numbers.iter().all(|n| {
+                !n.is_empty()
+                    && n.len() <= crate::constants::PRODUCT_CODE_MAX_LEN
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            }) && numbers.iter().collect::<BTreeSet<_>>().len() == numbers.len()
+        }
+        _ => false,
+    }
+}
+
+fn validate_draft_save(req: &DraftSave) -> Result<(), BizError> {
+    let invalid = || error("下書きの行を確認してください");
+    if !valid_draft_id(&req.draft_id) {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    for line in &req.input.rows {
+        if !valid_draft_id(&line.row_id) || !valid_draft_product(line) {
+            return Err(invalid());
+        }
+        if !ids.insert(&line.row_id) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn save_receiving_draft(
     conn: &mut DbConnection,
     req: DraftSave,
 ) -> Result<i64, BizError> {
-    let mut ids = BTreeSet::new();
-    if req.draft_id.trim().is_empty()
-        || req.draft_id.len() > 128
-        || req.input.rows.iter().any(|l| {
-            l.row_id.trim().is_empty()
-                || l.row_id.len() > 128
-                || !ids.insert(&l.row_id)
-                || l.product_code.is_some() == l.new_product.is_some()
-                || (!l.auto_numbers.is_empty() && l.product_code.is_none())
-                || l.auto_numbers.iter().any(|n| {
-                    n.is_empty()
-                        || n.len() > crate::constants::PRODUCT_CODE_MAX_LEN
-                        || !n.bytes().all(|b| b.is_ascii_digit())
-                })
-                || l.auto_numbers.iter().collect::<BTreeSet<_>>().len() != l.auto_numbers.len()
-        })
-    {
-        return Err(error("下書きの行を確認してください"));
-    }
+    validate_draft_save(&req)?;
     let payload = encode(&req.input)?;
     if payload.len() > 4 * 1024 * 1024 {
         return Err(error("下書きが大きすぎます。明細を分けてください"));
     }
     let tx = begin(conn)?;
+    if req.revision > 0 {
+        let saved = load(&tx, &req.draft_id)?;
+        // 同じ形式番号でも、未知の項目を含む入力を上書きしない。
+        if saved.state == "editing" && saved.revision == req.revision {
+            decode::<DraftInput>(&saved.payload)?;
+        }
+    }
     if !repo::save(&tx, &req.draft_id, req.revision, &payload)? {
         let row = load(&tx, &req.draft_id)?;
         if row.state != "editing"
@@ -321,6 +345,14 @@ fn hundredths(text: &str) -> Option<i64> {
     product_service::parse_hundredths(text.trim()).flatten()
 }
 
+fn line_error(row: &DraftLine, new_index: usize, message: &str) -> BizError {
+    let label = match &row.product_code {
+        Some(code) => format!("商品 {code}"),
+        None => format!("新商品{new_index}行目"),
+    };
+    error(&format!("{label}「{}」: {message}", row.product_name))
+}
+
 fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>, BizError> {
     validate_business_date(&input.receiving_date)?;
     if let Some(slip) = &input.slip_date {
@@ -335,7 +367,8 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
     let mut new = Vec::new();
     let mut codes = BTreeSet::new();
     for (i, row) in input.rows.iter().enumerate() {
-        let bad = |msg: &str| error(&format!("{}行目: {msg}", i + 1));
+        let next = new.len() + 1;
+        let bad = |msg: &str| line_error(row, next, msg);
         match (&row.product_code, &row.new_product) {
             (Some(code), None) => {
                 if !codes.insert(code) {
@@ -346,7 +379,16 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
                         "番号に一致する商品が変わりました。商品を確認してください",
                     ));
                 }
-                let product = product_service::get_product(tx, code)?.product;
+                let product = product_service::get_product(tx, code)
+                    .map_err(|e| match e {
+                        BizError::NotFound(msg) => BizError::NotFound(format!(
+                            "{}行目「{}」: {msg}",
+                            i + 1,
+                            row.product_name
+                        )),
+                        other => other,
+                    })?
+                    .product;
                 if product.is_discontinued
                     || row.stock_unit != product.stock_unit
                     || product.name != row.product_name
@@ -397,7 +439,11 @@ fn receipt(
         .collect();
     let mut items = Vec::new();
     let mut seen = BTreeSet::new();
-    for (i, l) in input.rows.iter().enumerate() {
+    let mut new_index = 0;
+    for l in &input.rows {
+        if l.product_code.is_none() {
+            new_index += 1;
+        }
         let code = l
             .product_code
             .as_ref()
@@ -413,10 +459,9 @@ fn receipt(
         };
         items.push(ReceivingItemInput {
             product_code: code.clone(),
-            quantity: quantity
-                .ok_or_else(|| error(&format!("{}行目の数量を確認してください", i + 1)))?,
+            quantity: quantity.ok_or_else(|| line_error(l, new_index, "数量を確認してください"))?,
             cost_price_centi: hundredths(&l.cost_price)
-                .ok_or_else(|| error(&format!("{}行目の実原価を確認してください", i + 1)))?,
+                .ok_or_else(|| line_error(l, new_index, "実原価を確認してください"))?,
         });
     }
     Ok(ReceivingCreateRequest {
