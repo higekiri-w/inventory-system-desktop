@@ -95,14 +95,14 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 - [UI-shortcuts: ショートカット一覧ダイアログ](function-design/54-ui-shortcuts.md) — キーボード操作と IME・文字入力中の除外。
 - [UI-07: 売上データ取込み画面](function-design/55-ui-csv-import.md) — CsvImportPage, DailyReportImportPage, CsvImportFlowPanel（業務ロジックあり版テンプレ、日報の主動線 + Z004 の商品別のタブ）
 - [UI-09a: 日次売上レポート画面](function-design/56-ui-daily-sales.md) — 単価と部門小計、表示順、日付移動、部分的な読取り失敗、CSV 出力。
-- [UI-09b: 月次売上レポート画面](function-design/57-ui-monthly-sales.md) — 前月比較・構成比・ランキング、月の移動、CSV 出力。日次との共通処理は `src/lib/hooks/useExportFile.ts`。
+- [UI-09b: 月次売上レポート画面](function-design/57-ui-monthly-sales.md) — 前月比較（Q-5）・構成比・ランキング、月の移動、CSV 出力。日次との共通処理は `src/lib/hooks/useExportFile.ts`。
 - [UI-09c: レシートの控え](function-design/80-ui-ej-receipts.md) — EjReceiptsPage, EjDateNavigator, useEjRecordDay / useEjRecordsByNo / useEjRecordDetail, receipt-format（D-121、REQ-908。日付と番号で探す、控えの文を記録のまま等幅で、欠けの Alert と共有の `useImportEjFiles`、D-052-C26・C27、Windows native L3）
-- [UI-06a: 在庫照会画面](function-design/58-ui-stock-inquiry.md) — 検索、在庫少の絞り込み、色分け、選択行の詳細と部分的な読取り失敗。UI-01a との統合は D-138 の提案（未実装）。
+- [UI-06a: 在庫照会画面](function-design/58-ui-stock-inquiry.md) — 検索、在庫少の絞り込み、色分け、選択行の詳細と部分的な読取り失敗。UI-01a との統合は D-138 で決定（未実装）。
 - [UI-06c: 商品別在庫変動履歴](function-design/66-ui-stock-movements.md) — 業務日と種類の絞り込み、計数と変動の並び・要再確認の範囲（D-118）、元記録へのリンクと部分的な読取り失敗。
 - [UI-01a: 商品検索・一覧](function-design/50-ui-product-list.md) — ProductListPage, patterns/SearchBar（旧 ProductSearchBar、PR-B で統合）, ProductTable, patterns/Pagination（REQ-103、URL state、既存 `commands.searchProducts` 契約、`list_departments` CMD 設計、pagination、廃番表示、HID scanner 前提）
 - [UI-01b: 商品登録・編集](function-design/51-ui-product-form.md) — ProductFormPage / ProductForm / StockUnitField / DiscontinueConfirmDialog（routes/ 系に更新済み、generated command、supplier 候補、廃番確認、保存 toast）
 - [UI-01c: 商品一括インポート](function-design/60-ui-product-import.md) — ProductImportPage, product-import reducer, preview / duplicate / commit flow（REQ-104、generated `previewImport` / `commitImport` 契約、共通 FilePicker（D-054、§6.5.4）、上書き確認、Windows native L3）
-- [UI-14: 一括価格改定](function-design/77-ui-bulk-price-revision.md) — PriceRevisionPage, PriceRevisionFilters, PriceRevisionTable（REQ-105/106、行単位確定、取引先の漸進補完、price_history 導出の「最近改定」、Windows native L3 は後続実装 PR B）
+- [UI-14: 一括価格改定](function-design/77-ui-bulk-price-revision.md) — PriceRevisionPage, PriceRevisionFilters, PriceRevisionTable（REQ-105/106、行単位確定、取引先の漸進補完、price_history 導出の「最近改定」）
 - [UI-15: 取引先管理](function-design/78-ui-supplier-management.md) — 取引先の追加・改名・統合、問屋と年内の境の設定（REQ-106〜108）。
 - [UI-02: 入庫記録](function-design/61-ui-receiving.md) — ReceivingPage, header/item form, product search add, recent receiving list（REQ-201、generated `createReceiving` / `listReceivings` 契約、HID scanner 前提の Enter 追加、冪等キー、query invalidation、Windows native L3）
 - [UI-03: 返品・交換](function-design/63-ui-return-exchange.md) — ReturnExchangePage, header/item/image form, product search add, recent return list（REQ-202、generated `createReturn` / `listReturns` / `saveReceiptImage` 契約、明細ごとの「レジで読んだか」の問いと在庫の反映（D-148、D-182）、HID scanner 前提の Enter 追加、画像添付、冪等キー、query invalidation、Windows native L3）
