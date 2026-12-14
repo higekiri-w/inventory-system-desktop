@@ -254,6 +254,10 @@ it("TD-1462: 競合時は別画面への移動でも、更新された入力を�
   expect(await screen.findByText(/保存した内容の読み取りに失敗/)).toBeVisible();
   expect(blockerStatus).toBe("idle");
   rerenderPage();
+  navigate();
+  expect(blockerStatus).toBe("idle");
+  expect(proceed).not.toHaveBeenCalled();
+  rerenderPage();
   await user.click(screen.getByRole("button", { name: "再読込" }));
   expect(await screen.findByText(/保存分3/)).toBeVisible();
   expect(proceed).not.toHaveBeenCalled();

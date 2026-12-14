@@ -1108,7 +1108,8 @@ function DraftConflict({
         throw new Error("同じ下書きの最新の内容を確認できません。");
       return d;
     },
-    staleTime: 0,
+    // 比較中は他画面の一覧更新で差し替えず、再読込と破棄直前の refetch だけで更新する。
+    staleTime: "static",
     retry: false,
     gcTime: 0,
   });
@@ -1132,13 +1133,12 @@ function DraftConflict({
     checking.current = request;
     // 一覧への復帰と他画面への移動で同じ確認を使う。取消後の応答では破棄しない。
     const next = await latest.refetch();
+    const changed =
+      next.isSuccess &&
+      (next.data.revision !== current.revision || next.data.state !== current.state);
+    if (changed) setUpdated(true);
     if (checking.current !== request) return;
-    if (
-      !next.isSuccess ||
-      next.data.revision !== current.revision ||
-      next.data.state !== current.state
-    ) {
-      setUpdated(next.isSuccess);
+    if (!next.isSuccess || changed) {
       cancel();
       return;
     }
@@ -1158,7 +1158,7 @@ function DraftConflict({
         <p role="status">保存済みの内容を確認しています…</p>
       ) : latest.isError ? (
         <div role="alert">
-          {describeError(latest.error)}
+          {describeError(latest.error)} 読み直すまで移動や入力の破棄はできません。
           <Button variant="outline" onClick={() => void latest.refetch()}>
             再読込
           </Button>
@@ -1230,9 +1230,7 @@ function DraftConflict({
             <DialogDescription>
               {latest.isFetching
                 ? "保存済みの内容を確認しています。"
-                : latest.isError
-                  ? "内容を確認できません。入力に戻って再読込してください。"
-                  : "この画面の入力は元に戻せません。保存済みの内容は変わりません。"}
+                : "この画面の入力は元に戻せません。保存済みの内容は変わりません。"}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

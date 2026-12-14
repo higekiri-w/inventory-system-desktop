@@ -11,6 +11,7 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands, type ReceivingDraft } from "@/lib/bindings";
+import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { createAppQueryClient } from "@/lib/query-client";
 import { getLocalDateString } from "@/lib/request-helpers";
 import { queryKeys } from "@/lib/query-keys";
@@ -2360,6 +2361,57 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("TD-1462: 取引先の更新通知が遅れても破棄確認の背後で下書きを差し替えない", async () => {
+    const user = userEvent.setup();
+    const client = createAppQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ReceivingPage />
+      </QueryClientProvider>,
+    );
+    const note = screen.getByLabelText("備考");
+    await user.type(note, "手元");
+    save.mockResolvedValueOnce({
+      status: "error",
+      error: {
+        kind: "idempotency_conflict",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+        message: "版が違います",
+      },
+    });
+    let revision = 2;
+    const read = vi.mocked(commands.getReceivingDraft);
+    read.mockClear().mockImplementation((id) =>
+      Promise.resolve({
+        status: "ok",
+        data: {
+          draft_id: id,
+          revision,
+          state: "editing",
+          updated_at: "2026-12-15T10:20:00",
+          input: { ...save.mock.calls[0][0].input, note: "保存分" + String(revision) },
+          pending: null,
+          result: null,
+          review_row_ids: [],
+        },
+      }),
+    );
+    await user.click(button("下書きを保存"));
+    expect(await screen.findByText(/保存分2/)).toBeVisible();
+    await user.click(button("入力を破棄して一覧へ"));
+    revision = 3;
+    await act(async () => {
+      await invalidateByContract(client, invalidationContract.supplierRename());
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await user.click(button("入力を破棄"));
+    expect(await screen.findByText(/保存分3/)).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(note).toHaveValue("手元");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("TD-1462: 書きかけの新商品の売価も手元と別に比較できる", async () => {
     const user = userEvent.setup();
     renderWithClient(<ReceivingPage />);
@@ -2495,6 +2547,7 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(leave).toBeDisabled();
     delayed.resolve({ status: "ok", data: newer });
     expect(await screen.findByText(/はさみ 8/)).toBeVisible();
+    expect(screen.getByText(/もう一度確認/)).toBeVisible();
     expect(qty).toHaveValue("5");
     read.mockResolvedValueOnce({ status: "ok", data: { ...newer, revision: 4 } });
     await user.click(leave);
@@ -2512,6 +2565,13 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(await screen.findByText(/同じ下書きの最新/)).toBeVisible();
     expect(leave).toBeDisabled();
     expect(qty).toHaveValue("5");
+    read.mockResolvedValueOnce({ status: "ok", data: { ...newer, revision: 0 } });
+    await user.click(button("再読込"));
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(7);
+    });
+    expect(await screen.findByText(/同じ下書きの最新/)).toBeVisible();
+    expect(leave).toBeDisabled();
     read.mockResolvedValue({ status: "ok", data: { ...newer, revision: 4 } });
     await user.click(button("再読込"));
     await screen.findByText(/はさみ 8/);
@@ -2520,7 +2580,7 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     await waitFor(() => {
       expect(screen.queryByLabelText("P-001 の数量")).toBeNull();
     });
-    expect(read).toHaveBeenCalledTimes(8);
+    expect(read).toHaveBeenCalledTimes(9);
     expect(read.mock.calls.every(([id]) => id === original.draft_id)).toBe(true);
     expect(save).toHaveBeenCalledTimes(2);
   });
