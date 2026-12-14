@@ -11,7 +11,6 @@ import {
   type PreparedInstoreCsvEntry,
 } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
-import { importFileSizeText } from "@/lib/import-file-size";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, toCmdError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
@@ -356,7 +355,7 @@ export function useProductImportFlow(): UseProductImportFlowResult {
     endRead();
     const previous = active.current.input;
     if (file.size > CSV_IMPORT_FILE_SIZE_LIMIT) {
-      toast.error(importFileSizeText().tooLarge);
+      toast.error("ファイルサイズが上限(20MB)を超えています");
       return;
     }
     setSource(null);
