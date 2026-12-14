@@ -3246,40 +3246,6 @@ pub(crate) mod tests {
         format!("{}{}", body, (10 - sum % 10) % 10)
     }
 
-    fn insert_bulk_product_req907(
-        conn: &DbConnection,
-        code: &str,
-        name: &str,
-        jan_code: Option<&str>,
-        department_id: i64,
-        state: (bool, bool, bool),
-    ) {
-        let (is_discontinued, plu_target, plu_dirty) = state;
-        product_repo::insert_product(
-            conn,
-            &NewProduct {
-                instore_code: None,
-                product_code: code.to_string(),
-                jan_code: jan_code.map(str::to_string),
-                name: name.to_string(),
-                department_id,
-                supplier_id: None,
-                selling_price: 100,
-                cost_price_centi: 50,
-                tax_rate: "10".to_string(),
-                maker_code: None,
-                stock_quantity: 0,
-                stock_unit: "pcs".to_string(),
-                is_discontinued,
-                plu_dirty,
-                plu_exported_at: None,
-                plu_target,
-                pos_stock_sync: true,
-            },
-        )
-        .unwrap();
-    }
-
     pub(crate) fn default_create_request() -> ProductCreateRequest {
         ProductCreateRequest {
             jan_code: None,

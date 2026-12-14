@@ -43,6 +43,7 @@ pub(crate) struct PendingCsv {
 }
 
 impl PendingCsv {
+    #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.temp
     }
