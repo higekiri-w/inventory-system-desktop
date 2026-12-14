@@ -99,6 +99,21 @@ pub struct CmdError {
 }
 
 impl CmdError {
+    fn import_file_too_large() -> Self {
+        Self {
+            kind: CmdErrorKind::Validation,
+            message: format!(
+                "ファイルサイズが上限({}MB)を超えています",
+                crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT_MB
+            ),
+            field: None,
+            error_id: None,
+            stocktake_recovery: None,
+            related_csv_import_id: None,
+            jan_candidates: None,
+        }
+    }
+
     /// 内部エラー（DB接続取得失敗等）
     ///
     /// §70.7.1: CmdError::internal で直接生成するケースも ERROR ログを出力する。

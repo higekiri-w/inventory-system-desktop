@@ -105,6 +105,15 @@ pub enum BizError {
     },
 }
 
+impl BizError {
+    fn import_file_too_large() -> Self {
+        Self::ImportError(format!(
+            "ファイルサイズが上限（{}MB）を超えています",
+            crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT_MB
+        ))
+    }
+}
+
 impl fmt::Display for BizError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

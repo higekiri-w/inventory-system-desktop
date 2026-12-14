@@ -1666,9 +1666,7 @@ pub(super) fn parse_import_file(
     file_bytes: &[u8],
 ) -> Result<crate::io::product_csv_importer::ImportParseResult, BizError> {
     if file_bytes.len() > crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(BizError::ImportError(
-            "ファイルサイズが上限（20MB）を超えています".to_string(),
-        ));
+        return Err(BizError::import_file_too_large());
     }
     if file_bytes.is_empty() {
         return Err(BizError::ValidationFailed("ファイルが空です".to_string()));
