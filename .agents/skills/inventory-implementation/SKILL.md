@@ -3,9 +3,9 @@ name: inventory-implementation
 description: Implement inventory-system code or documentation changes against its approved scope and source contracts. Reviews alone use the review skills.
 ---
 
-# Inventory Implementation
+# 実装と検証
 
-[AGENTS.md の Session Start](../../../AGENTS.md#session-start) で対象と現在地を確認する。R0〜R2 は packet なしの道（PR body の 5 行）。R3/R4 は対象 packet の完全な Workflow State と Scope / AC / Contract Ledger / Test Plan を読み、`Plan Commit` が SHA（計画を固定済み）であることを確認する（[Workflow State](../../../docs/DEV_WORKFLOW.md#workflow-state)。`pending` のまま実装を push すると先走りの検査が止める）。不正・曖昧・未承認の状態を自分で承認済みにしない。
+[Session Start](../../../AGENTS.md#session-start) で現在地を確認する。R3/R4 は [Workflow State](../../../docs/DEV_WORKFLOW.md#workflow-state) の承認済み計画と対象版を照合し、計画を固定する前に実装しない。
 
 ## Work
 
@@ -15,10 +15,6 @@ description: Implement inventory-system code or documentation changes against it
 - DTO / command の変更は bindings、route の変更は route tree、REQ の変更は traceability の生成義務を確認する。該当する正本を同じ変更で同期する。
 - scope 内で判明した失敗を解消し、許可された完了条件まで進める。追加の仕様判断・破壊的操作・未解決 Human Gate は owner へ返す。
 
-## Verify and hand off
+## 検証と引き渡し
 
-検証の種類とタイミングは [Verification Gates](../../../docs/DEV_WORKFLOW.md#verification-gates) と [CI](../../../docs/ci.md) が所有する。実装中は対象テストと `local-ci.sh changed`。merge 前の feedback は push ごとの Draft の hosted の run で、手元で全 gate を回したいときだけ `local-ci.sh full`（任意）。
-
-Verify の後に [Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) で Draft PR を開き、helper の capture の後に [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) の Final Review（本数は helper が導く。Double Audit の条件は同じ Review Rules）を Draft で受ける。指摘は現物で確認し、成果物と検証、残る owner 確認を引き渡す。Ready / merge は明示承認に従う。
-
-最終報告には結果、必要な検証根拠、未完了事項を含める。正本にない工程や、無関係な清掃を完了条件に増やさない。
+対象テストと `bash scripts/local-ci.sh changed` の扱いは [Verification Gates](../../../docs/DEV_WORKFLOW.md#verification-gates) と [CI](../../../docs/ci.md) を確認する。[Draft・Ready・merge](../../../docs/DEV_WORKFLOW.md#draftreadymerge) と [Review Rules](../../../docs/DEV_WORKFLOW.md#review-rules) に従い、独立審査が必要な場合は Draft の対象版を capture してから依頼する。報告には変更範囲、確認した版・結果、残る判断と未確認事項を含める。

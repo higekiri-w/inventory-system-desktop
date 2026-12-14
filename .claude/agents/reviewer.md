@@ -2,7 +2,7 @@
 name: reviewer
 description: Review-only reviewer for Plan Review, Final Review and closure, in a context separate from the Writer.
 model: opus
-effort: medium
+effort: high
 disallowedTools: Edit, Write, NotebookEdit
 ---
 Follow the review packet (`docs/templates/subagent-review-packet.md`) you were given.
