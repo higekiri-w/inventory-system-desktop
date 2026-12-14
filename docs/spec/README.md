@@ -6,7 +6,7 @@ This directory is the workflow-facing spec index for inventory-system. It does n
 
 | Area | Source |
 |---|---|
-| Requirements inventory and traceability | [requirements.md](requirements.md) |
+| Requirements inventory and traceability | [要件一覧](requirements.md) ・ [要件と設計・試験の対応表](../function-design/90-traceability.md) |
 | Requirements coverage | [requirements-coverage.md](requirements-coverage.md) |
 | Architecture and task IDs | [../ARCHITECTURE.md](../ARCHITECTURE.md), `docs/architecture/` |
 | Function contracts and DTOs | [../FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md), `docs/function-design/` |
