@@ -1,6 +1,6 @@
 # Plans.md
 
-導入の前の関門・ブロッカー・製品の決まっていない判断と参照だけを置く（D-145 (12)、TD-487）。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗と次の見通しは handoff、長い候補一覧は [Backlog](backlog.md)。それまでの完了の記録は [archive](archive/harness-context/2026-09-14-Plans.md) と [完了履歴](archive/harness-context/2026-09-30-Plans-completed.md) に残る。正本 repository は `kosei-w90607/inventory-system-desktop`（D-077）。
+導入の前の関門・ブロッカー・製品の決まっていない判断と参照だけを置く（D-145 (12)、TD-487）。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗と次の見通しは handoff、長い候補一覧は [Backlog](backlog.md)。それまでの完了の記録は [archive](archive/harness-context/2026-09-14-Plans.md) と [完了履歴](archive/harness-context/2026-09-30-Plans-completed.md) に残る。正本リポジトリの現在名は [専用ツール](../scripts/pr-gate.py) の `REPO` を参照（D-077・D-150）。
 
 ## ブロッカー
 

@@ -111,7 +111,7 @@ Closure = {head: SHA, base: SHA, audit: Audit} | {head: SHA, base: SHA, sync_fro
 
 `sync_from`の形のclosureは、helperが同期だけの条件とcodeに触れない条件で記録したもの（後述の「base同期だけでheadが変わる場合」）で、独立監査を表さない。
 
-`repo`は`scripts/pr-gate.py`の`REPO`（GitHubの今の名前）。2026-11-09のGitHubのuser名の変更より前に書いたrecordの旧名`kosei-w90607/inventory-system-desktop`は、recordを読むときだけ受け、helperが次にそのrecordを書くときに今の名前で書き直す。origin・PRのbase/headのrepo・CIの`head_repository`の照合では旧名を受けない（D-150）。
+`repo` は `scripts/pr-gate.py` の `REPO` と完全に一致すること。D-150 の Revisit に従い、改名前の名前を読む移行措置を終了する。旧名の専用記録は別のリポジトリの記録として停止し、記録なしとして作り直したり書き換えたりしない。過去の PR を再開する場合は、記録の所属と扱いを owner に確認する。origin・PR・CI の照合も引き続き現在名だけを受ける。
 
 初回のbroad監査はpacketのFinal Review Minimum以上の独立auditを必要とする。auditsは監査の実施記録で、各監査でfindingが出たことを隠さない。review.outcomeをpassにする条件は[DEV_WORKFLOW](../DEV_WORKFLOW.md#review-rules)のReview Rulesの終わり方の規則。run_refは重複不可の公開可能な識別子であり、モデルのsession識別子ではない。packet の review を not-required にはできず、Broad.plan_commitは承認されたPlan Commitと一致するfull SHAを必須としnullを拒否する。schemaのplan_commit=nullは packet なしの道（R0〜R2）だけに許す。R0/R1の不要reviewはbroad/closureともnull、R2 は差分の review 1 本の broad を持つ。
 

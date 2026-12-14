@@ -25,7 +25,7 @@ REQ=dict(risk='R3',plan_commit=P,amendments=[],minimum=2,manual=True,r4=True)
 APPROVAL='https://example.invalid/owner'
 # D-107 (3): literals from the packet's Boundary / Wire Contract, not from the helper.
 FRESH_BROAD='broad Plan contract changed; fresh broad required: record --review-stage broad at the current head (a closure cannot carry this broad)'
-# D-150: the name before the GitHub rename, from the packet, not from the helper.
+# D-150: keep the pre-rename name independent of the helper for rejection tests.
 LEGACY='kosei-w90607/inventory-system-desktop';LEGACY_LOGIN='kosei-w90607'
 BROAD_REQUIRED='broad required: record --review-stage broad at the current head until it has Final Review Minimum audits (no usable broad on the server; a closure cannot replace it)'
 
@@ -111,20 +111,18 @@ class Records(unittest.TestCase):
         with patch.object(g,'api',return_value=[[item]]):self.assertEqual(self.gate.server_record()['record'],self.record)
         for items in ([item,item],[item|dict(user=dict(login='attacker'))],[item|dict(body=g.MARKER+'bad')]):
             with patch.object(g,'api',return_value=[items]),self.assertRaises(g.GateError):self.gate.server_record()
-    def test_record_repo_accepts_legacy_name_on_read(self):
-        # AC2 / D-150 (2): a record written under the old name is read; any other repo stays another repo's record.
-        data=copy.deepcopy(self.record);data['repo']=LEGACY
-        self.assertEqual(g.validate_record(data,7),data)
-        for repo in ('someone/inventory-system-desktop','kosei-w90607/other'):
+    def test_record_repo_requires_current_name(self):
+        self.assertEqual(g.validate_record(self.record,7),self.record)
+        for repo in (LEGACY,'someone/inventory-system-desktop','kosei-w90607/other'):
             data=copy.deepcopy(self.record);data['repo']=repo
             with self.subTest(repo=repo),self.assertRaisesRegex(g.GateError,'^record belongs to another repo/PR$'):g.validate_record(data,7)
     def test_record_author_legacy_login_rejected(self):
-        # AC5 / D-150 (1): the old login is not the owner; its MARKER comment is not a record.
+        # D-150 (1): the old login is not the owner; its MARKER comment is not a record.
         item=dict(id=1,user=dict(login=LEGACY_LOGIN),body=g.MARKER+'\n```json\n'+json.dumps(self.record)+'\n```',updated_at='today')
         with patch.object(g,'api',return_value=[[item]]),self.assertRaisesRegex(g.GateError,'^invalid workflow record author$'):
             self.gate.server_record()
     def test_pr_legacy_full_name_rejected(self):
-        # AC4 / D-150 (1): a PR whose base or head repo is the old name is not this repo's PR.
+        # D-150 (1): a PR whose base or head repo is the old name is not this repo's PR.
         def pr(base=g.REPO,head=g.REPO):
             return dict(number=7,state='open',base=dict(ref='main',sha=B,repo=dict(full_name=base)),head=dict(ref='feature',sha=H,repo=dict(full_name=head)))
         with patch.object(g,'api',return_value=pr()):self.assertEqual(self.gate.pr(),pr())
@@ -132,7 +130,7 @@ class Records(unittest.TestCase):
             with self.subTest(side=side),patch.object(g,'api',return_value=pr(**{side:LEGACY})):
                 with self.assertRaisesRegex(g.GateError,'^PR repo/base mismatch$'):self.gate.pr()
     def test_ci_legacy_head_repository_rejected(self):
-        # AC5 / D-150 (1): a run from the old-name repo is not Merge gate evidence.
+        # D-150 (1): a run from the old-name repo is not Merge gate evidence.
         def transport(repo):
             run=dict(id=10,head_sha=H,created_at='2026-11-09',event='pull_request',path='.github/workflows/ci.yml',head_repository=dict(full_name=repo),
                      head_branch='feature',status='completed',conclusion='success',check_suite_id=2,html_url='https://example.invalid/run')
@@ -258,7 +256,7 @@ class RecordLifecycle(unittest.TestCase):
         old=self.previous();old['review']['broad']['plan_commit']=P.replace('c','f')
         with self.assertRaises(g.GateError):self.exercise(old,kind='review',source=None)
     def test_record_writer_legacy_login_rejected(self):
-        # AC5 / D-150 (1): only the current owner login writes a record; the old login writes nothing.
+        # D-150 (1): only the current owner login writes a record; the old login writes nothing.
         with self.assertRaisesRegex(g.GateError,'^record writer must be repository owner$'):self.exercise(self.previous(),login=LEGACY_LOGIN)
         self.assertEqual(self.writes,[])
 
@@ -612,22 +610,16 @@ class SyncRecords(SyncCase):
     def test_sync_stage_carries_manual_and_closure(self):
         # MG-D13 A + sync closure: one --review-stage sync record carries the manual and records the machine closure.
         self.docs_sync()
-        record=self.rec(self.old(),kind='review',stage='sync',**SYNC)
-        self.assertEqual(record['manual'],self.carried|dict(source_head=self.repo.source))
-        self.assertEqual(record['review']['closure'],dict(head=self.head(),base=self.repo.base,sync_from=self.repo.source))
-        self.assertEqual(record['review']['outcome'],'pass')
-        self.assertEqual(record['r4'],dict(outcome='pending',evidence=[]))
-    def test_record_rewrites_legacy_repo_on_sync(self):
-        # AC3 / D-150 (2): the first record after a sync writes the current name and keeps the broad and manual.
-        self.docs_sync()
-        old=self.old();old['repo']=LEGACY
+        old=self.old()
         record=self.rec(old,kind='review',stage='sync',**SYNC)
         self.assertEqual(record['repo'],g.REPO)
         self.assertEqual(record['review']['broad'],old['review']['broad'])
         self.assertEqual(record['manual'],self.carried|dict(source_head=self.repo.source))
         self.assertEqual(record['review']['closure'],dict(head=self.head(),base=self.repo.base,sync_from=self.repo.source))
+        self.assertEqual(record['review']['outcome'],'pass')
+        self.assertEqual(record['r4'],dict(outcome='pending',evidence=[]))
     def test_origin_legacy_url_rejected(self):
-        # AC4 / D-150 (1): an origin still at the old name is refused in every accepted URL form.
+        # D-150 (1): an origin still at the old name is refused in every accepted URL form.
         self.repo.git('remote','add','origin','https://github.com/'+g.REPO)
         g.Gate(args())
         for url in (f'git@github.com:{LEGACY}.git',f'git@github.com:{LEGACY}',f'https://github.com/{LEGACY}.git',f'https://github.com/{LEGACY}'):
@@ -1073,6 +1065,18 @@ class CLI(unittest.TestCase):
         branch=f'feature;touch {marker}'
         self.state['pr']['head']['ref']=branch;self.state['runs'][0]['head_branch']=branch;self.save()
         self.run_cli('status');self.assertFalse(marker.exists())
+    def test_legacy_record_stops_before_write(self):
+        # D-150 Revisit: exercise the real reader, not a stubbed snapshot.
+        self.state['pr']['body']='Risk: R0（目視: 要）';self.save()
+        capture=self.run_cli('capture','--manual','required')['capture']
+        body=g.MARKER+'\n```json\n'+json.dumps(good_record()|dict(repo=LEGACY))+'\n```'
+        comments=[dict(id=1,user=dict(login=g.OWNER),body=body,updated_at='today')]
+        self.state.update(calls=[],comments=comments);self.save()
+        error=self.run_cli('record','--manual','required','--capture',capture,'--kind','manual',
+                           '--outcome','pass','--evidence','https://example.invalid/manual',expected=2)
+        self.assertIn('record belongs to another repo/PR',error)
+        self.assertEqual(self.load()['comments'],comments)
+        self.assertTrue(all(c[0]=='api' and 'GET' in c for c in self.state['calls']))
     def test_required_manual_record_and_comment_only_write(self):
         self.state['pr']['body']='Risk: R0（目視: 要）';self.save()
         capture=self.run_cli('capture','--manual','required')['capture']
