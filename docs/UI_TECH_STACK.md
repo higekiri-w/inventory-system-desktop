@@ -660,19 +660,17 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 
 #### 命名規約
 
-- `VITE_DEBUG` (boolean, default false): devtools 有効化、TanStack Query devtools、詳細 console ログ
-- `VITE_MOCK_MODE` (boolean, default false): backend IPC を mock 実装に差し替え（将来の UI-09a/b 等で実測値なしの開発用）
+- `VITE_DEBUG` と `VITE_MOCK_MODE` は本番で有効化を禁止する予約名。現在のアプリはどちらも読まない。TanStack Query と Router の開発ツールは `import.meta.env.DEV` のときだけ表示し、環境変数による IPC のモック切替は行わない。
 - `VITE_APP_VERSION`: `package.json` の version を `vite.config.ts` の `define` で注入（env ファイルには書かない、ビルド時固定）
 
 **禁止命名**:
 
 - `VITE_*_SECRET` / `VITE_*_KEY` / `VITE_*_TOKEN` / `VITE_*_PASSWORD` — バンドル公開されるため原理的にアウト
 
-#### 型定義と accessor
+#### 型定義と値の判定
 
 - 型定義: `src/vite-env.d.ts` に `ImportMetaEnv` interface を拡張
-- boolean 変換 helper: `src/lib/env.ts` に `isDebug` / `isMockMode` const をエクスポート
-- **厳格 equality**（`=== 'true'`）で評価し、`'1'` / `'yes'` / 空文字等での意図しない true 判定を防ぐ
+- `VITE_*` の文字列を真偽値として使う場合は **厳格 equality**（`=== 'true'`）で評価し、`'1'` / `'yes'` / 空文字等での意図しない true 判定を防ぐ
 
 #### CI 静的検査
 
@@ -683,7 +681,7 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 3. `.gitignore` に `.env` / `.env.local` / `.env.*.local` が記載されているか
 4. `git ls-files` で `.env` / `.env.local` / `.env.*.local` が tracked になっていないか（subfolder 配下 `src-tauri/.env` 等や大文字含む `.env.Development.local` も対象）
 
-失敗時は事故前提で block（CI red、pre-push reject）。pre-push トリガーは env file か `.gitignore` 変更時のみ（CI 側で最終 gate、pre-push は予防層）。
+失敗時は事故前提で block（CI red、pre-push reject）。pre-push では `scripts/ci/classify-changes.sh` の `env=true` で実行する。
 
 **この検査の限界**:
 

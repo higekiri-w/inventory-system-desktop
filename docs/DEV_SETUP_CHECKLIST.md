@@ -103,7 +103,7 @@ push 前に以下を `scripts/pre-push.sh` の順に実行し、いずれか失�
 - ① workflow git checks（PK5）
 - ② Rust 変更時の `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings`
 - ③ `./scripts/doc-consistency-check.sh`（設計書整合 19 項目）
-- ④ `./scripts/check-env-safety.sh`（.env / `src/lib/env.ts` 安全性、UI_TECH_STACK §6.9 準拠）
+- ④ `./scripts/check-env-safety.sh`（環境変数の名前・本番の禁止設定・個人用ファイルの除外、UI_TECH_STACK §6.9 準拠）
 - ⑤ Rust / frontend test / function design / requirements 変更時の traceability check（[文書差分では設計との突合も実行](ci.md#classifier-contract)）
 - ⑥ frontend 変更時の `npm run generate:routes` / `npm run typecheck` / `npm run lint`
 
