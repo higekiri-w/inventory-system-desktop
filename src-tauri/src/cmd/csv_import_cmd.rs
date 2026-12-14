@@ -45,15 +45,7 @@ pub fn parse_and_validate_csv(
 ) -> Result<ParseAndValidateResponse, CmdError> {
     // 1. サイズチェック（防御的。BIZ層にも同じチェックあり）
     if file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(CmdError {
-            kind: CmdErrorKind::Validation,
-            message: "ファイルサイズが上限(20MB)を超えています".to_string(),
-            field: None,
-            error_id: None,
-            stocktake_recovery: None,
-            related_csv_import_id: None,
-            jan_candidates: None,
-        });
+        return Err(CmdError::import_file_too_large());
     }
 
     // 2. DB接続取得 → BIZ呼び出し → DB解放

@@ -156,9 +156,7 @@ pub fn parse_and_validate(
 ) -> Result<ParseValidateResult, BizError> {
     // 1. サイズガード
     if req.file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(BizError::ImportError(
-            "ファイルサイズが上限（20MB）を超えています".to_string(),
-        ));
+        return Err(BizError::import_file_too_large());
     }
 
     // 2. Stage 1: Parse（IO-02 委譲）
