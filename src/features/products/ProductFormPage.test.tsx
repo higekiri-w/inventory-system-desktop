@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands, type RestoreMissingProduct, type RestorePreviousProduct } from "@/lib/bindings";
@@ -16,6 +16,8 @@ import {
   makeMockSupplier,
 } from "./lib/test-fixtures";
 import { ProductFormPage } from "./ProductFormPage";
+import { BatchEntry } from "./components/BatchEntry";
+import { newEntry } from "./lib/batch-entry";
 
 // U4: 離脱の確認に渡した dirty を記録する（何も変えないと false のまま）
 const unsavedDirty = vi.hoisted(() => [] as boolean[]);
@@ -1581,6 +1583,65 @@ it("REQ-101 / UI-01b-D30: まとめて登録の新規行は番号を自動で複
   expect(screen.getByLabelText("2行目の元JAN")).toHaveValue("");
   expect(mockCreateProduct).not.toHaveBeenCalled();
 });
+
+it.each(["商品登録", "入庫"])(
+  "UI-01b-D30 / UI-02-D21 / TD-1461: %sのゴミ箱は指定行だけを外し、次行・前行・追加へ移る",
+  async (mode) => {
+    function ReceivingEntries() {
+      const [rows, setRows] = useState(() => [newEntry()]);
+      return <BatchEntry receiving rows={rows} onChange={setRows} />;
+    }
+    const user = userEvent.setup();
+    mockListDepartments.mockResolvedValue({ status: "ok", data: [makeMockDepartment()] });
+    mockListSuppliers.mockResolvedValue({ status: "ok", data: [] });
+    if (mode === "商品登録") {
+      renderWithClient(<ProductFormPage mode="create" onNavigateToList={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: "まとめて登録" }));
+    } else {
+      renderWithClient(<ReceivingEntries />);
+    }
+    const add = await screen.findByRole("button", { name: "＋ 行を追加" });
+    const names = () => screen.getAllByLabelText(/行目の商品名（必須）$/);
+    const values = () =>
+      screen.getAllByLabelText(mode === "商品登録" ? /行目の売価（/ : /行目の今回入庫（/);
+    const remove = (row: number) =>
+      screen.getByRole("button", { name: `${String(row)}行目の削除` });
+    for (const [i, name] of ["赤", "青", "緑"].entries()) {
+      if (i > 0) await user.click(add);
+      await user.type(names()[i], name);
+      await user.type(values()[i], String(i + 1));
+      expect(remove(i + 1).querySelector("svg.lucide-trash-2")).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+    }
+
+    await user.click(remove(2));
+    expect(names()).toHaveLength(2);
+    expect(names()[0]).toHaveValue("赤");
+    expect(values()[0]).toHaveValue("1");
+    expect(names()[1]).toHaveValue("緑");
+    expect(values()[1]).toHaveValue("3");
+    await waitFor(() => {
+      expect(names()[1]).toHaveFocus();
+    });
+    await user.click(remove(2));
+    expect(names()).toHaveLength(1);
+    expect(names()[0]).toHaveValue("赤");
+    expect(values()[0]).toHaveValue("1");
+    await waitFor(() => {
+      expect(names()[0]).toHaveFocus();
+    });
+    await user.click(remove(1));
+    expect(screen.queryByLabelText(/行目の商品名（必須）$/)).toBeNull();
+    await waitFor(() => {
+      expect(add).toHaveFocus();
+    });
+    if (mode === "商品登録")
+      expect(screen.getByRole("button", { name: "内容を確認" })).toBeDisabled();
+    expect(createBatch).not.toHaveBeenCalled();
+  },
+);
 
 it("UI-01b-D7・D21・D30: 表で追加した取引先を次の行にも提案し、行ごとに選び直せる", async () => {
   const user = userEvent.setup();

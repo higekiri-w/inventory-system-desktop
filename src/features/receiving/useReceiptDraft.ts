@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { commands, type DraftInput, type ReceivingDraft } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
@@ -86,7 +86,7 @@ function session(d?: ReceivingDraft) {
     waiting: 0,
   };
 }
-export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boolean) {
+export function useReceiptDraft(input: DraftInput, changed: boolean) {
   const [first] = useState(() => session());
   const current = useRef(first);
   const [version, setVersion] = useState({ id: first.id, revision: 0 });
@@ -94,8 +94,9 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<{ message: string; unknown: boolean } | null>(null);
   const serialized = JSON.stringify(input);
-  const empty = !changed && (!!saved || !!failure?.unknown);
-  const dirty = changed && (serialized !== saved || !!failure?.unknown);
+  const differs = serialized !== saved;
+  const empty = !changed && ((!!saved && differs) || !!failure?.unknown);
+  const dirty = changed && (differs || !!failure?.unknown);
   const reset = useCallback((draft?: ReceivingDraft) => {
     const next = session(draft);
     current.current = next;
@@ -107,6 +108,7 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
   // 伝票をまたいで完了通知を使わない。先行する保存の版で次の変更を送る。
   const flush = useCallback(async () => {
     const s = current.current;
+    if (s.id !== version.id) throw new Error("別の入庫に切り替わりました");
 
     s.waiting++;
     setWriting(true);
@@ -153,16 +155,7 @@ export function useReceiptDraft(input: DraftInput, changed: boolean, paused: boo
       s.waiting--;
       if (s === current.current && s.waiting === 0) setWriting(false);
     }
-  }, [changed, serialized]);
-  useEffect(() => {
-    if (!dirty || paused || failure || writing) return;
-    const timer = window.setTimeout(() => {
-      void flush().catch(() => undefined);
-    }, 200);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [dirty, paused, flush, failure, writing]);
+  }, [changed, serialized, version.id]);
   return {
     ...version,
     dirty,

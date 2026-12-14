@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -270,6 +270,7 @@ export function BatchEntry({ rows, onChange, receiving = false, disabled = false
                   focus(next[Math.min(i, next.length - 1)]?.row_id);
                 }}
               >
+                <Trash2 aria-hidden="true" />
                 行を削除
               </Button>
             </div>

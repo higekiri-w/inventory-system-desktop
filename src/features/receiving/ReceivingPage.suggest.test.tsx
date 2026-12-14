@@ -166,7 +166,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "入庫を保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "入庫を確定" }));
 
     expect(mockInvalidateAndClose).toHaveBeenCalledOnce();
     await waitFor(() => {
@@ -216,7 +216,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
         // lock 中の compositionend を観測するため、意図的に未解決のままにする。
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "入庫を保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "入庫を確定" }));
     await waitFor(() => {
       expect(mockCreateReceiving).toHaveBeenCalledOnce();
     });

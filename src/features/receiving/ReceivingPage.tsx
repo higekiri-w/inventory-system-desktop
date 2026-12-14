@@ -33,7 +33,18 @@ import {
 import { EmptyState } from "@/components/patterns/EmptyState";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { ProductAddSuggest } from "@/components/patterns/ProductAddSuggest";
-import { UnsavedChangesDialog } from "@/components/patterns/UnsavedChangesDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  ReceivingLeaveDialog,
+  UnsavedChangesDialog,
+} from "@/components/patterns/UnsavedChangesDialog";
 import { useProductAddSuggest } from "@/components/patterns/useProductAddSuggest";
 import { PageShell } from "@/components/patterns/PageShell";
 import { formatStockUnitLabel } from "@/features/stock-inquiry/lib/format-stock-display";
@@ -265,6 +276,7 @@ function useReceivingEditor() {
   const [discard, setDiscard] = useState(false);
   const [undo, setUndo] = useState<DraftVersion | null>(null);
   const [resumed, setResumed] = useState(false);
+  const scansInFlight = useRef(0);
   const scanQueue = useRef(Promise.resolve());
   const pendingScan = useRef<{ text: string } | null>(null);
   const [result, setResult] = useState<ReceivingCreateResult | null>(null);
@@ -329,19 +341,17 @@ function useReceivingEditor() {
     values.wholesalerId !== null ||
     values.note !== initialValues.note;
   const [committing, setCommitting] = useState(false);
-  const draft = useReceiptDraft(
-    draftInput(values, entries),
-    changed,
-    committing || !!pending || unknown || !!result || changing,
-  );
+  const draft = useReceiptDraft(draftInput(values, entries), changed);
+  const unsaved = draft.dirty || draft.empty;
   const { departments } = useProductFormOptions();
-  function cancelPendingSearch() {
+  function cancelPendingSearch(keepLast = false) {
+    scansInFlight.current = 0;
     searchGenerationRef.current += 1;
     scanQueue.current = Promise.resolve();
     if (pendingScan.current) setSearchText(pendingScan.current.text);
     pendingScan.current = null;
     productSuggest.invalidateAndClose();
-    setLast(null);
+    if (!keepLast) setLast(null);
   }
   function invalidateSearch() {
     cancelPendingSearch();
@@ -389,8 +399,8 @@ function useReceivingEditor() {
       throw new Error("下書きの版が古いため、最新の内容を確認してください。");
     return d;
   }
-  async function reloadDraft() {
-    const reviewOnly = reviewRowIds === null && !draft.empty;
+  async function reloadDraft(revert = false) {
+    const reviewOnly = !revert && reviewRowIds === null && !draft.empty;
     setChanging(true);
     isFormLockedRef.current = true;
     invalidateSearch();
@@ -402,7 +412,10 @@ function useReceivingEditor() {
         setReviewRowIds(d.review_row_ids);
       } else {
         const d = await reconcile(draft.id);
-        openDraft(d, d.revision === draft.revision);
+        if (revert && (d.revision !== draft.revision || d.state !== "editing"))
+          throw new Error("下書きが更新されました。入力を確認してから一覧で開き直してください。");
+        openDraft(d, !revert && d.revision === draft.revision);
+        if (revert) setSearchText("");
       }
     } catch (e) {
       if (reviewOnly) toast.error(describeError(e));
@@ -485,7 +498,7 @@ function useReceivingEditor() {
     },
   });
   const isSaving = committing || createMutation.isPending || checking || changing;
-  const isFormLocked = isSaving || !!result || !!pending || unknown || !!review;
+  const isFormLocked = isSaving || draft.writing || !!result || !!pending || unknown || !!review;
   // 操作開始時は即座に検索を止め、以降は描画した操作可否に揃える（UI-02-D19）。
   useLayoutEffect(() => {
     isFormLockedRef.current = isFormLocked;
@@ -504,19 +517,37 @@ function useReceivingEditor() {
     (values.rows.length > 0 || entries.length > 0) &&
     values.receivingDate.trim() !== "" &&
     !isFormLocked &&
+    !draft.failure?.unknown &&
     !needsNumberReview &&
     !entries.some((r) => r.new_product.editing);
+  async function saveDraft() {
+    if (scansInFlight.current > 0) {
+      const message = "商品の読み取りが終わってから、もう一度保存してください。";
+      setSearchMessage(message);
+      toast.error(message);
+      throw new Error(message);
+    }
+    if (isFormLockedRef.current && (!review || isSaving || draft.writing))
+      throw new Error("処理中です");
+    setReview(null);
+    isFormLockedRef.current = true;
+    cancelPendingSearch(true);
+    setSaveError(null);
+    setDiscard(false);
+    await draft.flush();
+  }
   const unsavedChanges = useUnsavedChangesWarning(
-    !result && (committing || draft.writing || draft.dirty || draft.empty || changing),
+    !result && (committing || checking || draft.writing || unsaved || changing),
     committing
       ? "receipt-committing"
-      : draft.writing || changing
+      : draft.writing || checking || changing
         ? "draft-saving"
         : draft.failure?.unknown
           ? "draft-unknown"
           : draft.revision > 0
             ? "draft-dirty"
             : "dirty",
+    { save: draft.empty ? null : saveDraft },
   );
   async function submit() {
     if (needsNumberReview) return;
@@ -544,15 +575,13 @@ function useReceivingEditor() {
     setCommitting(true);
     createMutation.mutate();
   }
-  async function leaveInput(remove: boolean) {
-    if (remove && draft.failure?.unknown) return;
+  async function deleteDraft() {
+    if (unsaved || !draft.revision || draft.failure?.unknown || isFormLockedRef.current) return;
     setChanging(true);
     invalidateSearch();
     isFormLockedRef.current = true;
     try {
-      if (!remove && draft.dirty) await draft.flush();
-      const deleted =
-        remove && draft.revision ? await setDraftDeleted(draft.id, draft.revision, true) : null;
+      const deleted = await setDraftDeleted(draft.id, draft.revision, true);
       resetForm(deleted);
     } catch (e) {
       setSaveError(describeError(e));
@@ -720,16 +749,21 @@ function useReceivingEditor() {
     setLast(null);
     const generation = searchGenerationRef.current;
     const current = () => pendingScan.current === scan;
-    scanQueue.current = scanQueue.current.then(async () => {
-      if (generation === searchGenerationRef.current && !isFormLockedRef.current) {
-        if (selected) latestScan.current.addProduct(selected, current());
-        else await search(keyword, current);
-        if (current()) {
-          pendingScan.current = null;
-          setSearchText(text);
+    scansInFlight.current++;
+    scanQueue.current = scanQueue.current
+      .then(async () => {
+        if (generation === searchGenerationRef.current && !isFormLockedRef.current) {
+          if (selected) latestScan.current.addProduct(selected, current());
+          else await search(keyword, current);
+          if (current()) {
+            pendingScan.current = null;
+            setSearchText(text);
+          }
         }
-      }
-    });
+      })
+      .finally(() => {
+        if (generation === searchGenerationRef.current) scansInFlight.current--;
+      });
     return scanQueue.current;
   }
   async function search(keyword: string, current: () => boolean) {
@@ -850,7 +884,9 @@ function useReceivingEditor() {
     canSubmit,
     unsavedChanges,
     submit,
-    leaveInput,
+    deleteDraft,
+    saveDraft,
+    unsaved,
     updateValues,
     selectProduct,
     startNew,
@@ -866,12 +902,8 @@ function DraftRemoval({
   draft,
   wholesalersQuery,
   setDiscard,
-  reloadDraft,
-  leaveInput,
-}: Pick<
-  ReceivingEditor,
-  "draft" | "wholesalersQuery" | "setDiscard" | "reloadDraft" | "leaveInput"
->) {
+  deleteDraft,
+}: Pick<ReceivingEditor, "draft" | "wholesalersQuery" | "setDiscard" | "deleteDraft">) {
   const target = useQuery({
     queryKey: queryKeys.receivings.draft(draft.id, draft.revision),
     enabled: !!draft.saved && !draft.writing,
@@ -880,7 +912,7 @@ function DraftRemoval({
     retry: false,
     gcTime: 0,
   });
-  const ready = !draft.saved || target.isSuccess;
+  const ready = target.isSuccess;
   return (
     <>
       {draft.saved &&
@@ -896,13 +928,12 @@ function DraftRemoval({
         ) : (
           <span>削除対象を確認しています。</span>
         ))}
-      {ready && <span>この下書きだけを削除しますか？</span>}
+      {ready && <span>この下書きだけを削除しますか？ 削除済みの一覧から保存内容を戻せます。</span>}
       <Button
         variant="outline"
         disabled={draft.writing}
         onClick={() => {
           setDiscard(false);
-          if (draft.empty) void reloadDraft();
         }}
       >
         やめる
@@ -911,7 +942,7 @@ function DraftRemoval({
         <Button
           variant="destructive"
           disabled={draft.writing || target.isFetching}
-          onClick={() => void leaveInput(true)}
+          onClick={() => void deleteDraft()}
         >
           この下書きを削除
         </Button>
@@ -936,12 +967,39 @@ function ReceiptDraftActions({
   isSaving,
   isFormLocked,
   submit,
-  leaveInput,
+  deleteDraft,
+  saveDraft,
+  unsaved,
+  unsavedChanges,
   resetForm,
 }: ReceivingEditor) {
-  const confirming = discard || draft.empty;
+  const [leaving, setLeaving] = useState(false);
+  const confirming = discard && !unsaved;
+  async function saveAndLeave() {
+    try {
+      await saveDraft();
+      resetForm();
+    } catch {
+      // 保存エラーは元の入力と並べて表示する。
+    } finally {
+      setLeaving(false);
+    }
+  }
   return (
     <>
+      <ReceivingLeaveDialog
+        open={leaving}
+        saving={draft.writing}
+        description={unsavedChanges.description}
+        onContinue={() => {
+          setLeaving(false);
+        }}
+        onDiscard={() => {
+          setLeaving(false);
+          resetForm();
+        }}
+        onSave={draft.empty ? null : () => void saveAndLeave()}
+      />
       {!result && (
         <div className="flex flex-wrap items-center gap-3" role="status">
           {pending || unknown ? (
@@ -969,22 +1027,24 @@ function ReceiptDraftActions({
                 </>
               )}
             </>
-          ) : draft.failure ? (
+          ) : draft.writing && !committing ? (
+            "保存中…"
+          ) : draft.failure && unsaved ? (
             <>
               <strong>保存できませんでした</strong>
               {draft.failure.message}
               {draft.failure.unknown && "保存結果を確認するまで削除できません。"}
               <Button
                 disabled={draft.writing}
-                onClick={() => void draft.flush().catch(() => undefined)}
+                onClick={() => void saveDraft().catch(() => undefined)}
               >
                 下書きの保存を再試行
               </Button>
             </>
           ) : committing ? (
             "入庫を確定しています"
-          ) : draft.writing || draft.dirty ? (
-            "保存中…"
+          ) : draft.dirty ? (
+            "未保存"
           ) : draft.empty ? (
             "入力をすべて消しました"
           ) : draft.saved ? (
@@ -995,34 +1055,39 @@ function ReceiptDraftActions({
           )}
           {(draft.saved || changed) && !draft.failure?.unknown && !isFormLocked && (
             <>
-              {!draft.empty && (
-                <Button
-                  variant="outline"
-                  disabled={draft.writing}
-                  onClick={() => void leaveInput(false)}
-                >
-                  保存して一覧へ
+              {draft.dirty && !draft.failure && (
+                <Button variant="outline" onClick={() => void saveDraft().catch(() => undefined)}>
+                  下書きを保存
                 </Button>
               )}
-              {confirming ? (
-                <DraftRemoval
-                  draft={draft}
-                  wholesalersQuery={wholesalersQuery}
-                  setDiscard={setDiscard}
-                  reloadDraft={reloadDraft}
-                  leaveInput={leaveInput}
-                />
-              ) : (
-                <Button
-                  variant="outline"
-                  disabled={draft.writing}
-                  onClick={() => {
-                    setDiscard(true);
-                  }}
-                >
-                  下書きを削除
-                </Button>
-              )}
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (unsaved) setLeaving(true);
+                  else resetForm();
+                }}
+              >
+                入庫一覧に戻る
+              </Button>
+              {draft.saved &&
+                !unsaved &&
+                (confirming ? (
+                  <DraftRemoval
+                    draft={draft}
+                    wholesalersQuery={wholesalersQuery}
+                    setDiscard={setDiscard}
+                    deleteDraft={deleteDraft}
+                  />
+                ) : (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setDiscard(true);
+                    }}
+                  >
+                    下書きを削除
+                  </Button>
+                ))}
             </>
           )}
         </div>
@@ -1128,6 +1193,7 @@ function ReceiptSearch({
             </>
           )}
           <Button
+            id="receiving-new-entry"
             disabled={isFormLocked}
             variant="outline"
             onClick={() => {
@@ -1243,6 +1309,10 @@ function ReceiptNewProducts({
                 disabled={isFormLocked}
                 onChange={(rows) => {
                   if (rows.length !== entries.length) invalidateSearch();
+                  if (rows.length < entries.length && !rows.some((r) => r.new_product.editing)) {
+                    const target = rows.length ? "receiving-edit-entries" : "receiving-new-entry";
+                    requestAnimationFrame(() => document.getElementById(target)?.focus());
+                  }
                   setEntries(rows);
                   setDraftMatches([]);
                   setSearchMessage(null);
@@ -1281,6 +1351,7 @@ function ReceiptNewProducts({
                 </p>
               ))}
               <Button
+                id="receiving-edit-entries"
                 disabled={isFormLocked}
                 variant="outline"
                 onClick={() => {
@@ -1407,6 +1478,7 @@ function RecentReceipts({ returnTo, recentQuery }: ReceivingEditor) {
 
 export function ReceivingPage() {
   const editor = useReceivingEditor();
+  const [reverting, setReverting] = useState(false);
   const {
     returnTo,
     values,
@@ -1414,7 +1486,6 @@ export function ReceivingPage() {
     saveError,
     entries,
     assignments,
-    setDiscard,
     result,
     supplierPickerOpen,
     setSupplierPickerOpen,
@@ -1435,7 +1506,8 @@ export function ReceivingPage() {
     canSubmit,
     unsavedChanges,
     submit,
-    leaveInput,
+    unsaved,
+    reloadDraft,
     updateValues,
     setSearchMessage,
     resetForm,
@@ -1772,19 +1844,50 @@ export function ReceivingPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={isFormLocked || draft.writing || draft.failure?.unknown}
+            disabled={isFormLocked || draft.failure?.unknown === true || !unsaved}
             onClick={() => {
-              if (draft.empty) setDiscard(true);
-              else if (changed || draft.saved) void leaveInput(false);
-              else resetForm();
+              setReverting(true);
             }}
           >
             <RotateCcw aria-hidden="true" />
-            リセット
+            未保存の変更を戻す
           </Button>
+          <Dialog open={reverting} onOpenChange={setReverting}>
+            <DialogContent showCloseButton={false}>
+              <DialogHeader>
+                <DialogTitle>今回の入庫の未保存の変更を戻しますか？</DialogTitle>
+                <DialogDescription>
+                  {draft.saved
+                    ? "最後に保存した下書きに戻ります。"
+                    : "今回の入庫の入力をすべて空にします。"}
+                  未保存の内容は元に戻せません。
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setReverting(false);
+                  }}
+                >
+                  編集を続ける
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    setReverting(false);
+                    if (draft.saved) void reloadDraft(true);
+                    else resetForm();
+                  }}
+                >
+                  変更を戻す
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
           <Button type="button" disabled={!canSubmit} onClick={() => void submit()}>
             <PackagePlus aria-hidden="true" />
-            {isSaving ? "保存中..." : "入庫を保存"}
+            {isSaving ? "保存中..." : "入庫を確定"}
           </Button>
         </div>
       </section>

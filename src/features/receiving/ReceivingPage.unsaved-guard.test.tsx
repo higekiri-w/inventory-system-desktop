@@ -143,7 +143,7 @@ describe("ReceivingPage unsaved guard (UI-USW-D1/D3 / SPEC-UISN-2)", () => {
     expect(await screen.findByText("編集内容が保存されていません")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "編集を続ける" }));
     rerenderPage();
-    await user.click(screen.getByRole("button", { name: "入庫を保存" }));
+    await user.click(screen.getByRole("button", { name: "入庫を確定" }));
 
     await waitFor(() => {
       expect(mockCreateReceiving).toHaveBeenCalledTimes(1);

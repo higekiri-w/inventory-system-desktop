@@ -63,7 +63,7 @@ const mockListSuppliers = vi.mocked(commands.listSuppliers);
 const mockListReceivings = vi.mocked(commands.listReceivings);
 
 const SEARCH_LABEL = "入庫商品検索";
-const SAVE_LABEL = "入庫を保存";
+const SAVE_LABEL = "入庫を確定";
 const RESULT_TITLE = "入庫を保存しました";
 const CONTINUE_LABEL = "続けて入庫";
 const FIRST_CODE = "P-001";
@@ -208,6 +208,29 @@ describe("入庫商品の連続読取り (REQ-201 / UI-02-D5・D14・D21)", () =
       expect(input).toHaveValue("");
     },
   );
+
+  it("TD-1460: 読取り中は途中保存も保存して移動もせず、読取り完了後に両行を保存する", async () => {
+    const user = userEvent.setup();
+    const save = vi.mocked(commands.saveReceivingDraft);
+    save.mockClear();
+    renderPage();
+    await addFirstProduct(user);
+    const late = holdSearch("LATE-001");
+    await searchFor(user, "LATE-001");
+    await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+    expect(screen.getByText(/読み取りが終わってから/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "入庫一覧に戻る" }));
+    await user.click(screen.getByRole("button", { name: "保存して移動" }));
+    expect(save).not.toHaveBeenCalled();
+    late.resolve(lateOk);
+    await screen.findByText(LATE_NAME);
+    await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+    await screen.findByText("下書き保存済み");
+    expect(save.mock.calls[0][0].input.rows.map((row) => row.product_code)).toEqual([
+      FIRST_CODE,
+      "LATE-001",
+    ]);
+  });
 
   it("IME の数字確定直後の Enter を重ねず、同じ番号の次の読取りだけ加算する", async () => {
     const user = userEvent.setup();
@@ -381,7 +404,8 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await user.click(screen.getByRole("button", { name: "リセット" }));
+    await user.click(screen.getByRole("button", { name: "未保存の変更を戻す" }));
+    await user.click(screen.getByRole("button", { name: "変更を戻す" }));
     expect(screen.queryByText(FIRST_CODE)).toBeNull();
     late.resolve(lateOk);
     await settle();
@@ -396,7 +420,8 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await user.click(screen.getByRole("button", { name: "リセット" }));
+    await user.click(screen.getByRole("button", { name: "未保存の変更を戻す" }));
+    await user.click(screen.getByRole("button", { name: "変更を戻す" }));
     late.resolve(lateFailure);
     await settle();
 
@@ -434,7 +459,8 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await user.click(screen.getByRole("button", { name: "リセット" }));
+    await user.click(screen.getByRole("button", { name: "未保存の変更を戻す" }));
+    await user.click(screen.getByRole("button", { name: "変更を戻す" }));
     late.resolve(
       searchResult([
         makeMockProductWithRelations({ product_code: "LATE-001", name: LATE_NAME }),
@@ -455,7 +481,8 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await user.click(screen.getByRole("button", { name: "リセット" }));
+    await user.click(screen.getByRole("button", { name: "未保存の変更を戻す" }));
+    await user.click(screen.getByRole("button", { name: "変更を戻す" }));
     late.resolve(searchResult([]));
     await settle();
 
@@ -469,7 +496,8 @@ describe("ReceivingPage stale direct search (UI-02-D19 / REQ-201)", () => {
     const late = holdSearch("LATE-001");
     await searchFor(user, "LATE-001");
 
-    await user.click(screen.getByRole("button", { name: "リセット" }));
+    await user.click(screen.getByRole("button", { name: "未保存の変更を戻す" }));
+    await user.click(screen.getByRole("button", { name: "変更を戻す" }));
     const fresh = holdSearch("NEW-001");
     await searchFor(user, "NEW-001");
     fresh.resolve(
