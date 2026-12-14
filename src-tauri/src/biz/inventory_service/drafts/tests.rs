@@ -89,6 +89,13 @@ fn test_draft_req201_save_replay_matches_exact_previous_revision_and_input() {
         assert_eq!(saved.input.note, req.input.note);
         assert_eq!(count(&db, "receiving_drafts"), 1);
     }
+    // 内容が一致しても直前より古い版の要求で成功を返さない。
+    req.revision = 0;
+    assert!(matches!(
+        save_receiving_draft(&mut db, req),
+        Err(BizError::IdempotencyConflict(_))
+    ));
+    assert_eq!(get_receiving_draft(&db, "A").unwrap().revision, 2);
 }
 
 #[test]

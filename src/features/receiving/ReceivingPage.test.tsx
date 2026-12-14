@@ -11,6 +11,7 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands, type ReceivingDraft } from "@/lib/bindings";
+import { createAppQueryClient } from "@/lib/query-client";
 import { getLocalDateString } from "@/lib/request-helpers";
 import { queryKeys } from "@/lib/query-keys";
 import { newEntry } from "../products/lib/batch-entry";
@@ -1516,7 +1517,14 @@ it("REQ-201 / UI-02-D21: 赤3→4→別の色だった→3、青は確定時だ�
   expect(await screen.findByText(/入力中.*青.*を開く/)).toBeInTheDocument();
   expect(redQty).toHaveValue("3");
   await user.click(screen.getByRole("button", { name: "入庫を確定" }));
-  await user.click(await screen.findByRole("button", { name: "別の商品として登録して入庫" }));
+  const confirm = await screen.findByRole("button", { name: "別の商品として登録して入庫" });
+  act(() => {
+    confirm.click();
+    confirm.click();
+  });
+  await waitFor(() => {
+    expect(commands.commitReceivingDraft).toHaveBeenCalledTimes(1);
+  });
   expect(await screen.findByText("入庫を保存しました")).toBeInTheDocument();
   const saved = vi.mocked(commands.saveReceivingDraft).mock.calls;
   expect(saved[saved.length - 1][0].input.rows).toMatchObject([
@@ -1647,7 +1655,11 @@ it.each(["通常の確定", "確定直後の照合", "結果を再確認", "確�
     ]);
     expect(detail).toHaveBeenCalledTimes(1);
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith("入庫済みです。一覧を開き直してください。");
+      expect(toast.error).toHaveBeenCalledWith(
+        route === "確定結果を見る"
+          ? "確定時点の履歴です。一覧を開き直してください。"
+          : "入庫済みです。一覧を開き直してください。",
+      );
     });
     if (route === "確定結果を見る") {
       expect(screen.getByText("確定時点の入庫内容")).toBeVisible();
@@ -2069,17 +2081,31 @@ describe("REQ-201 / UI-02-D21: 数量と自動選択の再確認", () => {
     expect(confirm()).toBeDisabled();
     expect(save).not.toHaveBeenCalled();
   });
-  it("TD-1460: 再開した青の名前だけを消した空行で上書きしない", async () => {
-    const d = draft([]);
-    d.input.receiving_date = getLocalDateString();
-    d.input.rows = [{ ...newEntry(), product_name: "青" }];
-    const user = await resume(d);
-    await user.clear(screen.getByLabelText("1行目の商品名（必須）"));
-    expect(screen.queryByRole("button", { name: "下書きを保存" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "入庫一覧に戻る" }));
-    expect(screen.queryByRole("button", { name: "保存して移動" })).toBeNull();
-    expect(save).not.toHaveBeenCalled();
-  });
+  it.each([0, 1])(
+    "TD-1460: %i日前の下書きを再開した青の名前だけを消した空行で上書きしない",
+    async (daysAgo) => {
+      const d = draft([]);
+      const day = new Date();
+      day.setDate(day.getDate() - daysAgo);
+      d.input.receiving_date = getLocalDateString(day);
+      d.input.rows = [{ ...newEntry(), product_name: "青" }];
+      const user = await resume(d);
+      await user.clear(screen.getByLabelText("1行目の商品名（必須）"));
+      expect(screen.queryByRole("button", { name: "下書きを保存" })).toBeNull();
+      const arrival = screen.getByLabelText("届いた日");
+      fireEvent.change(arrival, { target: { value: "" } });
+      expect(screen.queryByRole("button", { name: "下書きを保存" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("備考"), { target: { value: "　 " } });
+      expect(screen.queryByRole("button", { name: "下書きを保存" })).toBeNull();
+      fireEvent.change(arrival, { target: { value: "2020-01-01" } });
+      expect(screen.getByRole("button", { name: "下書きを保存" })).toBeEnabled();
+      fireEvent.change(arrival, { target: { value: "" } });
+
+      await user.click(screen.getByRole("button", { name: "入庫一覧に戻る" }));
+      expect(screen.queryByRole("button", { name: "保存して移動" })).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
 
   it("TD-1452: 照合失敗でも下書きを表示し、再取得後も候補を読めるまで選び直しや確定を止める", async () => {
     const user = await resume(draft(null));
@@ -2164,7 +2190,7 @@ describe("REQ-201 / UI-02-D21: 数量と自動選択の再確認", () => {
     const d = draft(null);
     d.state = "pending";
     d.pending = { draft_id: d.draft_id, revision: 4, idempotency_key: "same", confirmations: [] };
-    const user = await resume(d);
+    await resume(d);
     expect(confirm()).toBeDisabled();
     expect(quantity()).toBeDisabled();
     expect(screen.queryByText("番号の照合を再試行")).toBeNull();
@@ -2182,7 +2208,11 @@ describe("REQ-201 / UI-02-D21: 数量と自動選択の再確認", () => {
         products: { rows: [], reassigned: [], warnings: [] },
       },
     });
-    await user.click(screen.getByRole("button", { name: "同じ入庫の確定を再試行" }));
+    const retry = screen.getByRole("button", { name: "同じ入庫の確定を再試行" });
+    act(() => {
+      retry.click();
+      retry.click();
+    });
     expect(await screen.findByText("入庫を保存しました")).toBeInTheDocument();
     expect(commit).toHaveBeenCalledExactlyOnceWith(d.pending);
     expect(save).not.toHaveBeenCalled();
@@ -2332,7 +2362,11 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
 
   it("REQ-201: 保存の競合時は入力を保ち、最新版を確認してから明示的に一覧に戻れる", async () => {
     const user = userEvent.setup();
-    renderWithClient(<ReceivingPage />);
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <ReceivingPage />
+      </QueryClientProvider>,
+    );
     await addSingleProduct(user);
     await user.click(button("下書きを保存"));
     await screen.findByText("下書き保存済み");
@@ -2349,22 +2383,21 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
         stocktake_recovery: null,
       },
     });
-    vi.mocked(commands.getReceivingDraft).mockResolvedValue({
-      status: "ok",
-      data: {
-        ...original,
-        revision: 2,
-        state: "editing",
-        pending: null,
-        result: null,
-        review_row_ids: [],
-        updated_at: "2026-12-15T07:01:01",
-        input: {
-          ...original.input,
-          rows: original.input.rows.map((r) => ({ ...r, quantity: "9" })),
-        },
+    const latest: ReceivingDraft = {
+      ...original,
+      revision: 2,
+      state: "editing",
+      pending: null,
+      result: null,
+      review_row_ids: [],
+      updated_at: "2026-12-15T07:01:01",
+      input: {
+        ...original.input,
+        rows: original.input.rows.map((r) => ({ ...r, quantity: "9" })),
       },
-    });
+    };
+    const read = vi.mocked(commands.getReceivingDraft);
+    read.mockClear().mockResolvedValueOnce({ status: "ok", data: latest });
     await user.click(button("下書きを保存"));
     expect(await screen.findByText(/保存先.*更新/)).toBeVisible();
     expect(qty).toHaveValue("5");
@@ -2374,8 +2407,20 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(await screen.findByText(/はさみ 9/)).toBeVisible();
     await user.click(button("入力に戻る"));
     expect(qty).toHaveValue("5");
+    read.mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        ...latest,
+        revision: 3,
+        input: {
+          ...latest.input,
+          rows: latest.input.rows.map((row) => ({ ...row, quantity: "8" })),
+        },
+      },
+    });
     await user.click(button("保存先を確認"));
-    await screen.findByText(/はさみ 9/);
+    await screen.findByText(/はさみ 8/);
+    expect(read).toHaveBeenCalledTimes(2);
     await user.click(await screen.findByRole("button", { name: "入力を破棄して一覧へ" }));
     expect(screen.queryByLabelText("P-001 の数量")).toBeNull();
     expect(save).toHaveBeenCalledTimes(2);

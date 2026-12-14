@@ -278,14 +278,14 @@ function hasReceiptInput(
   const hasEntries = entries.some(
     (r) =>
       !r.new_product.editing ||
-      r.product_name ||
-      r.new_product.jan_code ||
+      r.product_name.trim() ||
+      r.new_product.jan_code.trim() ||
       r.new_product.no_jan ||
-      r.new_product.selling_price ||
-      r.new_product.normal_cost ||
-      r.quantity ||
-      r.cost_price ||
-      r.new_product.maker_code ||
+      r.new_product.selling_price.trim() ||
+      r.new_product.normal_cost.trim() ||
+      r.quantity.trim() ||
+      r.cost_price.trim() ||
+      r.new_product.maker_code.trim() ||
       r.new_product.department_id !== null ||
       r.new_product.supplier_id !== null ||
       r.stock_unit !== "pcs" ||
@@ -297,10 +297,10 @@ function hasReceiptInput(
     values.rows.length > 0 ||
     hasEntries ||
     values.supplierId !== initialValues.supplierId ||
-    values.receivingDate !== initialValues.receivingDate ||
-    values.slipDate !== null ||
+    (values.receivingDate !== "" && values.receivingDate !== initialValues.receivingDate) ||
+    !!values.slipDate ||
     values.wholesalerId !== null ||
-    values.note !== initialValues.note
+    values.note.trim() !== ""
   );
 }
 
@@ -435,7 +435,8 @@ function useReceivingEditor() {
     invalidateSearch();
     if (d.draft_id !== draft.id || d.state !== "editing") setSearchText("");
     draft.reset(d);
-    setInitialValues(createEmptyForm());
+    // 再開日の違いだけで空の伝票を保存可能にしない。
+    setInitialValues({ ...createEmptyForm(), receivingDate: d.input.receiving_date });
     setValues(toForm(d.input));
     setEntries(toEntries(d.input));
     setReview(null);
@@ -455,7 +456,7 @@ function useReceivingEditor() {
     setResumed(d.state === "editing");
     setUndo(null);
     applyDraft(d, retainKey);
-    if (d.result) void refreshReceipt(d.result.products);
+    if (d.result) void refreshReceipt(d.result.products, history);
   }
   async function readDraft(id: string) {
     const d = await unwrapResult(commands.getReceivingDraft(id), {
@@ -504,14 +505,18 @@ function useReceivingEditor() {
       setUpdatingDraft(false);
     }
   }
-  async function refreshReceipt(products: ProductBatchResult) {
+  async function refreshReceipt(products: ProductBatchResult, history = false) {
     try {
       await refreshAfterBatch(
         queryClient,
         products.rows.length ? "receivingWithProducts" : "receiving",
       );
     } catch {
-      toast.error("入庫済みです。一覧を開き直してください。");
+      toast.error(
+        history
+          ? "確定時点の履歴です。一覧を開き直してください。"
+          : "入庫済みです。一覧を開き直してください。",
+      );
     }
   }
   const createMutation = useMutation({
@@ -1067,6 +1072,7 @@ function DraftConflict({ draft, resetForm, wholesalersQuery }: ReceivingEditor) 
       return d;
     },
     enabled: open,
+    staleTime: 0,
     retry: false,
     gcTime: 0,
   });
