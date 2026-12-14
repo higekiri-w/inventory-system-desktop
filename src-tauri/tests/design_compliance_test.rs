@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 // 設定
 // ---------------------------------------------------------------------------
 
-/// 設計書ディレクトリ（CARGO_MANIFEST_DIR からの相対パス）
+/// 設計書ディレクトリ（src-tauri からの相対パス）
 const DESIGN_DOCS_DIR: &str = "../docs/function-design";
 
-/// ソースディレクトリ（CARGO_MANIFEST_DIR からの相対パス）
+/// ソースディレクトリ（src-tauri からの相対パス）
 const RUST_SRC_DIR: &str = "src";
 
 /// 除外する設計書ファイル（型定義のみ / UI 層）
@@ -545,9 +545,14 @@ struct ComplianceReport {
 
 #[test]
 fn design_code_compliance_phase_a() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // D-190: dev-tools のテストとして実行しても本体のソースを読む。
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|dir| dir.ends_with("src-tauri"))
+        .expect("src-tauri が見つからない");
     let design_dir = manifest_dir.join(DESIGN_DOCS_DIR);
     let src_dir = manifest_dir.join(RUST_SRC_DIR);
+    assert!(src_dir.is_dir() && design_dir.is_dir());
 
     let doc_to_modules = build_doc_to_modules_map();
     let module_to_docs = build_module_to_docs_map(&doc_to_modules);

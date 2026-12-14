@@ -105,12 +105,35 @@ fi_index = else_index && run_lines.each_index.find { |index| index > else_index 
 abort "classifier PR branch is missing" unless else_index && fi_index
 actual_pr_branch = run_lines[(else_index + 1)...fi_index]
 expected_pr_branch = [
-  "scripts/ci/classify-changes.sh \\",
+  "scripts/ci/classify-changes.sh --with-doc-trace \\",
   "--base \"${{ github.event.pull_request.base.sha }}\" \\",
   "--head \"${{ github.event.pull_request.head.sha }}\" > \"$output\"",
 ]
 unless actual_pr_branch == expected_pr_branch
   abort "classifier PR base/head routing drifted: #{actual_pr_branch.inspect}"
+end
+
+# MG-D2 / D-190: this PR runs full CI, so check the other branch of the real workflow too.
+abort "doc_trace is not exported" unless changes.dig("outputs","doc_trace") == "${{ steps.filter.outputs.doc_trace }}"
+abort "dispatch must classify all" unless run_lines.include?('scripts/ci/classify-changes.sh --with-doc-trace --all > "$output"')
+drift = jobs.fetch("rust_drift")
+abort "wrong drift directory" unless drift.dig("defaults","run","working-directory") == "src-tauri"
+steps = drift.fetch("steps")
+full = "needs.changes.outputs.doc_trace != 'true'"
+light = "needs.changes.outputs.doc_trace == 'true'"
+apt = steps.select { |step| step["run"].to_s.include?("apt-get install") }
+abort "drift system install routing" unless apt.size == 1 && apt.first["if"] == full
+{"bindings" => [full,"cargo run --bin generate_bindings"],
+ "trace" => [full,"cargo run --bin generate_traceability -- --check"],
+ "doc_trace" => [light,"bash ../scripts/ci/check-doc-trace.sh"]}.each do |id,(condition,command)|
+  step = steps.find { |item| item["id"] == id } || abort("missing #{id}")
+  abort "wrong route for #{id}" unless step["if"] == condition && step.fetch("run").include?(command)
+  abort "missing step result for #{id}" unless drift.dig("outputs",id) == "${{ steps.#{id}.outcome }}"
+  if id == "bindings"
+    abort "missing bindings comparison" unless step["working-directory"] == "." && step["run"].include?("git diff --exit-code src/lib/bindings.ts")
+  else
+    abort "wrong invocation for #{id}" if step.key?("working-directory") || step["run"].strip != command
+  end
 end
 
 expected_job_names = {
@@ -469,6 +492,18 @@ assert_mutated() {
     fi
 }
 
+for edit in 's/check-doc-trace.sh$/check-doc-trace.sh || true/' \
+    '0,/if: needs.changes.outputs.doc_trace/{/if: needs.changes.outputs.doc_trace/d;}' \
+    '/id: bindings$/{n;s/!=/==/;}' '/id: trace$/{n;s/!=/==/;}' '/id: doc_trace$/{n;s/==/!=/;}' \
+    's/steps.doc_trace.outcome/steps.trace.outcome/'; do
+    mutant="$mutation_dir/drift.yml"
+    sed "$edit" "$WORKFLOW" > "$mutant"
+    assert_mutated "$WORKFLOW" "$mutant" "$edit"
+    if validate_workflow_contract "$mutant" >/dev/null 2>&1; then
+        fail "drift branch mutation accepted: $edit"
+    fi
+done
+
 parity_mutation="$mutation_dir/missing-suite-check.sh"
 sed '\|bash scripts/tests/pre-push.test.sh|d' "$REPO_ROOT/scripts/tests/run-workflow-tests.sh" > "$parity_mutation"
 if validate_parity "$WORKFLOW" "$REPO_ROOT/scripts/local-ci.sh" "$parity_mutation" >/dev/null 2>&1; then
@@ -824,7 +859,6 @@ reject_fixed "Hosted CI: skip"
 
 # CI-TRIGGER-D1: dispatch still classifies everything (the name expression that also read event_name is gone, D-145 (9)).
 require_fixed '"${{ github.event_name }}" == "workflow_dispatch"'
-require_fixed "scripts/ci/classify-changes.sh --all"
 require_fixed "scripts/ci/classify-changes.sh"
 require_fixed '--base "${{ github.event.pull_request.base.sha }}"'
 require_fixed '--head "${{ github.event.pull_request.head.sha }}"'

@@ -48,6 +48,8 @@ docs-onlyを含むhostedの全正規経路には実PR headに対するPK5（Plan
 
 分類は既存の出力keyを保つ。CI/ゲート実行コード、tests、未知pathは全gate。AGENTS/CLAUDE、agent-guidance、workflow/CI/review正本、workflow templates、Skills、Claude rules/commandsはdocs＋workflow回帰を要求する。一般のPlans/backlog/archive/説明文書はdocs経路。function-design/REQ/bindings等の既存traceability/drift分類は維持する。consumerは明示されたarea flagを使い、`workflow=true`だけで無条件にRust/frontendへ再昇格させない。rename/copyの両pathと削除も分類する。
 
+D-190 の `doc_trace` は、全パスが `docs/` 配下の Markdown で、docs・traceability・rust_drift が true、rust・generated・frontend・env・unknown が false の場合だけ true。規則文書の workflow 回帰は別に実行する。Git のパスが改行を含む場合は未知扱い。未知の場合は既存項目が全て true で doc_trace は false。集約時に Rust generated drift の必須処理の成功結果も選択と照合する。
+
 `workflow`出力は「workflow回帰が必要」の意味へ限定し、旧の自動full昇格を次の表へ置換する。consumerとfixtureを同時に更新する。
 
 | 分類 | 具体pathと扱い |
@@ -145,7 +147,7 @@ strictによりmainの取込みが必要な場合、merge 済みの packet は a
 
 - 手で解いた path: 同期の merge の commit が自動の merge の結果と違う path と、自動の merge が衝突と出した path。生成物と、結果が union と一致する `docs/decision-log.md` は数えない（union と一致しない `docs/decision-log.md` は、ほかの path と同じに数える）。衝突の解消と、衝突していない path の編集を分けない（TD-715・TD-723）。
 - lane の commit: first parent の列の 1 親の commit で、生成物の外の path を変えるもの。下の「L3 の使い回し C」に当たる commit は機械が受け、当たらない commit をここで扱う（TD-724）。merge の無い列は、C と同じく起点の版が今の base を含むことを求める。
-- 集合: path ごとに current main 側の classifier へ渡し、`rust`・`env`・`generated`・`workflow`・`unknown` が全部 false で、次のどちらかに当たるもの。(1) docs: `docs` が true で `frontend` が false（`traceability`・`rust_drift` は true でよく、function-design の docs を含む。hosted の drift の検査が新しい head で走る）。(2) frontend の test の file: helper の定数の pattern（`src/test/**`・`src/**/*.test.ts`・`src/**/*.test.tsx`。`**` は 0 段以上の dir。`src/routes/**` の中は basename が `-` で始まるものだけ。classifier から解析して得ない）に当たる path。pattern は `frontend`・`traceability`・`rust_drift` を外すためだけに使い、ほかの flag の検査を飛ばさない（`src/test/.env.test` は `env` で外れる）。rename は `--no-renames` で両側の path を見て、片側でも外なら集合の外。app の code・Rust の test（TD-709）・gate の文書（`workflow=true`。TD-712）・`env`・未知の path は集合の外（TD-706）。
+- 集合: path ごとに current main 側の classifier へ渡し、`rust`・`env`・`generated`・`workflow`・`unknown` が全部 false で、次のどちらかに当たるもの。(1) docs: `docs` が true で `frontend` が false（`traceability`・`rust_drift` は true でよく、function-design の docs を含む。新しい head で対応表を検査し、型生成の要否は MG-D4 に従う）。(2) frontend の test の file: helper の定数の pattern（`src/test/**`・`src/**/*.test.ts`・`src/**/*.test.tsx`。`**` は 0 段以上の dir。`src/routes/**` の中は basename が `-` で始まるものだけ。classifier から解析して得ない）に当たる path。pattern は `frontend`・`traceability`・`rust_drift` を外すためだけに使い、ほかの flag の検査を飛ばさない（`src/test/.env.test` は `env` で外れる）。rename は `--no-renames` で両側の path を見て、片側でも外なら集合の外。app の code・Rust の test（TD-709）・gate の文書（`workflow=true`。TD-712）・`env`・未知の path は集合の外（TD-706）。
 - frontend の test の file を集合に入れる根拠は、app の JS の runtime module に入らないこと（`vite build` は entry から import を辿り、app の code は test の file を import しない。route の生成器は既定で `-` で始まる file だけを route tree から外すので、`src/routes/**` の中は `-` で始まるものに限る。TD-714）。Tailwind の scanner は test の file と docs の class 名の literal も拾うので、生成 CSS への影響は機械で見ず、B の closure が見る。
 - 手で解いた path と lane の commit の path が全部集合の中なら B（下の「manualの使い回し」）へ回し、1 つでも集合の外なら使い回さない。
 
