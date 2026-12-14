@@ -156,7 +156,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 - R3/R4 は `Plan Commit` が SHA になるまで実装を書かない（先走りの検査が止める）。未解決の設計の問いがある packet から実装を始めない。
 - 店の実 POS CSV・PLU の書出し・DB・backup・log・receipt・secret・local の app data を commit しない。
 - `## L3` 節（旧形式は Human Gate の manual）がある lane の Writer は、owner の native build の前に `cargo check --release` を回す（Writer の完了条件で、CI の関門ではない）。
-- 開発用 Windows の [L3](#l3) は、Coordinator が [実機確認の準備と渡し方](templates/windows-l3.md) に沿って、手順と試験用の入力を一緒に用意する。
+- 開発用 Windows の [L3](#l3) は、Coordinator が [実機確認の準備と渡し方](templates/windows-l3.md) に沿って試験用の入力を準備し、owner が一つの手順書だけを見て操作と判定を進められるようにする。
 
 ## Wave Operation
 
