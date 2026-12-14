@@ -3,7 +3,7 @@
 ## Workflow State
 
 - Risk: R3
-- Plan Commit: pending
+- Plan Commit: c01a9abdf2c9c6580878e8790dbc2590b4f3d47d
 - Amendments: none
 
 ## Risk
