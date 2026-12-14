@@ -2360,6 +2360,59 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("TD-1462: 書きかけの新商品の売価も手元と別に比較できる", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<ReceivingPage />);
+    await user.click(button("＋ 新商品・別の色を追加"));
+    const price = screen.getByLabelText("1行目の売価（税込、必須）");
+    await user.type(price, "500");
+    await user.click(button("下書きを保存"));
+    await screen.findByText("下書き保存済み");
+    await user.clear(price);
+    await user.type(price, "600");
+    const original = save.mock.calls[0][0];
+    save.mockResolvedValueOnce({
+      status: "error",
+      error: {
+        kind: "idempotency_conflict",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+        message: "版が違います",
+      },
+    });
+    const input = structuredClone(original.input);
+    const product = input.rows[0].new_product;
+    if (!product) throw new Error("新商品がありません");
+    Object.assign(product, {
+      selling_price: "700",
+      normal_cost: "350",
+      maker_code: "AB-01",
+      department_id: 1,
+    });
+    vi.mocked(commands.getReceivingDraft).mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        ...original,
+        input,
+        revision: 2,
+        state: "editing",
+        updated_at: "2026-12-15T10:20:00",
+        pending: null,
+        result: null,
+        review_row_ids: [],
+      },
+    });
+    await user.click(button("下書きを保存"));
+    await user.click(await screen.findByText("保存済みの明細をすべて見る"));
+    const saved = screen.getByRole("region", { name: "保存済みの内容" });
+    expect(saved).toHaveTextContent(/売価.*700円/);
+    expect(saved).toHaveTextContent(/通常原価.*350円/);
+    expect(saved).toHaveTextContent(/AB-01/);
+    expect(saved).toHaveTextContent(/毛糸/);
+    expect(price).toHaveValue("600");
+  });
+
   it("REQ-201: TD-1462 保存の競合時は自動表示し、破棄直前の照合・再更新・読取失敗・取消で入力を守る", async () => {
     const user = userEvent.setup();
     render(
@@ -2421,11 +2474,22 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
         rows: latest.input.rows.map((row) => ({ ...row, quantity: "8" })),
       },
     };
+    const unchanged = createDeferred<Awaited<ReturnType<typeof commands.getReceivingDraft>>>();
+    read.mockReturnValueOnce(unchanged.promise);
+    await user.click(leave);
+    await user.click(button("入力を破棄"));
+    await user.keyboard("{Escape}");
+    unchanged.resolve({ status: "ok", data: latest });
+    await waitFor(() => {
+      expect(leave).toBeEnabled();
+    });
+    expect(screen.getByLabelText("P-001 の数量")).toHaveValue("5");
+    expect(screen.queryByText(/もう一度確認/)).toBeNull();
     const delayed = createDeferred<Awaited<ReturnType<typeof commands.getReceivingDraft>>>();
     read.mockReturnValueOnce(delayed.promise);
     await user.click(leave);
     await user.click(button("入力を破棄"));
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(3);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(leave).toBeDisabled();
@@ -2443,6 +2507,11 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     expect(await screen.findByText(/読取失敗/)).toBeVisible();
     expect(leave).toBeDisabled();
     expect(qty).toHaveValue("5");
+    read.mockResolvedValueOnce({ status: "ok", data: { ...newer, draft_id: "different" } });
+    await user.click(button("再読込"));
+    expect(await screen.findByText(/同じ下書きの最新/)).toBeVisible();
+    expect(leave).toBeDisabled();
+    expect(qty).toHaveValue("5");
     read.mockResolvedValue({ status: "ok", data: { ...newer, revision: 4 } });
     await user.click(button("再読込"));
     await screen.findByText(/はさみ 8/);
@@ -2451,7 +2520,7 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
     await waitFor(() => {
       expect(screen.queryByLabelText("P-001 の数量")).toBeNull();
     });
-    expect(read).toHaveBeenCalledTimes(6);
+    expect(read).toHaveBeenCalledTimes(8);
     expect(read.mock.calls.every(([id]) => id === original.draft_id)).toBe(true);
     expect(save).toHaveBeenCalledTimes(2);
   });

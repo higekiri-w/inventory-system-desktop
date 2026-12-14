@@ -1058,7 +1058,36 @@ function DraftRemoval({
   );
 }
 
+function savedProductOptions(
+  product: EntryRow["new_product"],
+  departments: ReceivingEditor["departments"],
+  suppliers: ReceivingEditor["supplierOptions"],
+) {
+  const { department_id, supplier_id } = product;
+  return [
+    product.editing ? "入力中" : "明細追加済み",
+    product.no_jan ? "番号なし" : product.jan_code ? "元JAN " + product.jan_code : "元JAN未確認",
+    department_id === null
+      ? "部門未指定"
+      : "部門 " +
+        (departments.find((d) => d.id === department_id)?.name ?? "ID " + String(department_id)),
+    product.selling_price ? "売価（税込） " + product.selling_price + "円" : "売価未入力",
+    product.normal_cost
+      ? "通常原価（税抜） " + product.normal_cost + "円" + (product.manual_cost ? "（手入力）" : "")
+      : "通常原価未入力",
+    product.maker_code && "メーカー品番 " + product.maker_code,
+    supplier_id !== null &&
+      "取引先 " +
+        (suppliers.find((s) => s.id === supplier_id)?.name ?? "ID " + String(supplier_id)),
+    "税率 " + product.tax_rate + "%",
+    product.plu_target ? "レジ登録対象" : "レジ登録対象外",
+    product.pos_stock_sync ? "在庫連動あり" : "在庫連動なし",
+  ]
+    .filter(Boolean)
+    .join(" / ");
+}
 function DraftConflict({
+  departments,
   draft,
   resetForm,
   wholesalersQuery,
@@ -1086,6 +1115,12 @@ function DraftConflict({
   const navigating = unsavedChanges.isBlocked;
   const current = latest.data;
   const ready = latest.isSuccess && !latest.isFetching;
+  // 読み直し中に別の移動が来ても、確認の背後で比較対象を差し替えない。
+  useLayoutEffect(() => {
+    if (navigating && (open || unsavedChanges.waiting || (!ready && !checking.current))) {
+      unsavedChanges.continueEditing();
+    }
+  }, [navigating, open, ready, unsavedChanges]);
   function cancel() {
     checking.current = null;
     setOpen(false);
@@ -1107,6 +1142,7 @@ function DraftConflict({
       cancel();
       return;
     }
+    checking.current = null;
     if (navigating) unsavedChanges.discardAndProceed();
     else resetForm();
   }
@@ -1156,12 +1192,15 @@ function DraftConflict({
                 <ul className="max-h-64 overflow-auto">
                   {current.input.rows.map((row) => (
                     <li className="wrap-anywhere" key={row.row_id}>
-                      {row.product_name || "商品名未入力"} /{row.product_code ?? "新商品"}
-                      {row.new_product?.jan_code ? "（" + row.new_product.jan_code + "）" : null}/
+                      {row.product_name || "商品名未入力"} /{row.product_code ?? "新商品"}/ 単位{" "}
+                      {formatStockUnitLabel(row.stock_unit)} /
                       {row.quantity
                         ? row.quantity + formatStockUnitLabel(row.stock_unit)
                         : "数量未入力"}
                       / {row.cost_price ? "実原価 " + row.cost_price + "円" : "実原価未入力"}
+                      {row.new_product && (
+                        <p>{savedProductOptions(row.new_product, departments, supplierOptions)}</p>
+                      )}
                     </li>
                   ))}
                 </ul>
