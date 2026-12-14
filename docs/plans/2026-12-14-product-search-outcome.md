@@ -18,7 +18,7 @@ Goal Invariant:
 
 ### 最小完了条件
 
-直接検索が成功して該当なしと判明した時だけ、従来の条件で商品登録の説明・リンク・未保存警告を出す。表示文を変えても判定が変わらない。
+表示文の変更で警告や導線まで消える依存を解消する（TD-1441）。直接検索が成功して該当なしと判明した時だけ、従来の条件で商品登録の説明・リンク・未保存警告を出す。表示文を変えても判定が変わらない。
 
 ### 失敗定義
 
@@ -39,7 +39,7 @@ Goal Invariant:
 - `handleProductSearch` が採用した成功応答の `items.length === 0` の場合だけ、該当なしの通知にする。登録の説明・リンク・警告は通知の種類で判定する。文の一致、候補配列が空、表示定数との参照一致には頼らない。
 - 該当なしなら `該当する商品がありません` と戻り方を表示し、`!isFormLocked` の時だけ `商品登録へ進む` が `/products/new` を指す。警告は廃棄・手動販売・返品交換で `values.rows.length > 0`、詰め替えで `hasInputChanges` の時に出す。実際の離脱確認は全画面で `hasInputChanges && !isFormLocked` を維持する。
 - 失敗時は `describeError` の文と既存明細を残す。失敗・複数候補・反対側への重複追加の案内には登録の説明・リンク・警告を付けない。検索開始・追加・リセットで従来どおり通知を消し、詰め替えの片側の検索で反対側の通知を消さない。
-- `npm test -- src/features/disposal src/features/manual-sale src/features/return-exchange src/features/stock-transfer` は全件 PASS。テストは既存の REQ の組に UI 判断 ID を付ける。`bash scripts/doc-consistency-check.sh --target plan`、`docs/DEV_WORKFLOW.md` Verification Gates の Docs・Frontend・Traceability が exit 0、新規 WARN・ERROR なし。生成差分なし。
+- `npm test -- src/features/disposal src/features/manual-sale src/features/return-exchange src/features/stock-transfer` は全件 PASS。テストは既存の REQ の組に UI 判断 ID を付ける。対応表は実装後に検査する。`bash scripts/doc-consistency-check.sh --target plan`、`docs/DEV_WORKFLOW.md` Verification Gates の Docs・Frontend・Traceability が exit 0、新規 WARN・ERROR なし。生成差分なし。
 
 ## Design Readiness
 
@@ -67,7 +67,9 @@ Goal Invariant:
 | 同上 | 以前の通知が残る、必要な警告が消える | component | 各画面「該当なしから再検索すると案内が消え再試行できる」 | 初期・未編集の該当なし・明細ありの該当なしでリンクや警告の条件が崩れる。再検索の応答を保留中に案内が残る。失敗後の再試行で商品を追加できない |
 | UI-16-D3 | 方向の混同 | component | 「反対側の検索では該当なしの案内を消さない」、既存 U3・U18 | 一方が該当なし、他方が同文の失敗でもリンクが該当なし側だけに残らない。反対側重複を該当なし扱いする |
 | 各画面の保存・世代・離脱 | 保存中の離脱、古い応答の混入 | component | 既存の保存中のリンク検査、stale-search、U7・U17・U19、unsaved-guard | 保存・リセット・「続けて」の後に古い結果が入り、保存結果や次の入力に干渉する |
+| UI-16-D3 | 保存中に離脱できる | component | U7 に両側入力後の該当なしを追加 | 保存前の登録リンクが応答保留中・成功後にも残る。!isFormLocked を一時的に外してこの失敗を確認する |
+| 4 画面の通知 | 警告と離脱の条件の混同 | component | 日付だけ変更して該当なし、複数候補、U3、再マウント | 日付のみの該当なしで文中の警告が詰め替え以外にも出る、詰め替えに出ない、複数候補や U3 の重複で登録を案内する、再マウントで通知が残る |
 
 再検索は直接の command 呼出しで、Query の invalidate / refetch はない。リセット・「続けて」で前の通知を残さず、再訪・再起動時は初期表示に戻る（画面内だけの状態。再マウントで確かめる）。
 
-実装後、表示の判定を一時的に元の文の一致に戻し、同文の失敗の試験が red になることを確認する。変更を戻して対象を再実行する。L3 は設けない。通常の見た目・操作は変わらず、差は同文の失敗を注入して自動試験で観測できる（`docs/DEV_WORKFLOW.md` L3 Eligibility）。
+実装後、表示の判定を一時的に元の文の一致に戻し、同文の失敗の試験が red になることを確認する。変異前後を照合し、元の版に戻して対象を再実行する。L3 は設けない。通常の見た目・操作は変わらず、差は同文の失敗を注入して自動試験で観測できる（`docs/DEV_WORKFLOW.md` L3 Eligibility）。
