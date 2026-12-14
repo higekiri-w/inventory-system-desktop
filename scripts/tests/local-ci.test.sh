@@ -16,14 +16,12 @@ grep -Fq 'bash scripts/tests/run-workflow-tests.sh' "$LOCAL_CI" || fail "local d
 grep -Fq 'bash scripts/tests/claude-hooks.test.sh' "$SUITE" || fail "shared hook audit missing"
 grep -Fq 'bash -n "$shell_file"' "$SUITE" || fail "per-file shell syntax missing"
 
-if "$LOCAL_CI" invalid > /tmp/local-ci-invalid.out 2>&1; then
-    fail "invalid mode exited zero"
-fi
-grep -Fq "usage:" /tmp/local-ci-invalid.out || fail "invalid mode did not print usage"
-rm -f /tmp/local-ci-invalid.out
-
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+if "$LOCAL_CI" invalid > "$tmp/invalid.out" 2>&1; then
+    fail "invalid mode exited zero"
+fi
+grep -Fq "usage:" "$tmp/invalid.out" || fail "invalid mode did not print usage"
 
 # MG-D4: exercise the shared runner with just the test payloads replaced.
 fixture="$tmp/suite/scripts/tests"
