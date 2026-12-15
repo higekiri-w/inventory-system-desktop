@@ -4,7 +4,7 @@
 
 ## ブロッカー
 
-次の lane を止める製品側の blocker は無い。単位の拡張の続きは、次の置き場にある。
+次の lane を止める製品側の blocker は無い。単位の拡張の続きは、次のとおり。
 
 - Z004 と EJ の数量（P）: backlog の「単位の拡張の残りの申し送り」の項目。
 - 棚卸しと Z004 の確定: D-118 の (b) の b1（PR #188、2026-10-24）で、新しい経路として再開した。
@@ -13,20 +13,20 @@
 
 ## 導入の前の関門
 
-ここに並ぶ関門は、初回の導入の前に決め切るものだ。店の PC に入れて本物のデータが溜まり始めると、直しにくくなるからだ（owner の決定、repo 外の回答台帳 TD-345）。導入の日付は決めていない。関門が全部済んだら、その後の月の初めに入れる（owner の決定 2026-10-27、repo 外の回答台帳 TD-464）。ただし、日報の紙を切り替える日は導入の日とは別で、[56](function-design/56-ui-daily-sales.md) UI-09a-D19 が決める。各関門の中身は、[backlog](backlog.md) の、名前を挙げた項目にある。
+ここに並ぶ関門は、初回の導入の前に決め切るものだ。店の PC に入れて本物のデータが溜まり始めると、直しにくくなるからだ（owner の決定、repo 外の回答台帳 TD-345）。導入の日付は、前もって決めない。関門が全部済んだら、その後の月の初めに入れる（owner の決定 2026-10-27、repo 外の回答台帳 TD-464）。ただし、日報の紙を切り替える日は導入の日とは別で、[56](function-design/56-ui-daily-sales.md) UI-09a-D19 が決める。各関門の中身は、[backlog](backlog.md) の、名前を挙げた項目にある。
 
 - 関門（confirmed）: 番号は他の文書から引くので変えない。済んだ関門はここから外し、済んだことは git log と PR が持つ（D-145 (12)）。
   - 関門 3: backup を PC の外にも控え、復元を予行する（[PR #155](https://github.com/higekiri-w/inventory-system-desktop/pull/155)、D-114）。
     - 残り: backlog の「backup に、PC の外のコピーと復元の実証が運用として設計されていない」の項目の、「導入の前の関門」の段にある「残り:」が挙げるもの。まだ起票していない lane と手順書も含み、一覧はその段が持つ。
     - 時期: 他の機能の前提ではないので、導入の直前（店でアプリに本物のデータが溜まり始める前）まででよい。
-    - USB: 外の控えの USB は用意してある（TD-346）。ただし、USB の控えは任意だ。USB が無くてもアプリは動くので、繋ぐことを必須にしない（TD-381）。
+    - USB: 外の控えの USB は用意してある（TD-346）。ただし、USB の控えは任意で、繋ぐことを必須にしない。USB が無くてもアプリは動く（TD-381）。
     - 決めたこと: PC の中の保持日数と、PC の日付での掃除（71 MNT-01-D3）は今のままにする（TD-673）。
     - 済んだこと: 設計は PR #155（2026-10-23、D-114、[packet](archive/plans/2026-10-07-backup-offsite.md)）で済んだ。runtime も (a)（[PR #190](https://github.com/higekiri-w/inventory-system-desktop/pull/190)）と (b)（[PR #194](https://github.com/higekiri-w/inventory-system-desktop/pull/194)）で済んだ。
   - 関門 12: 日報・月次の画面を、導入の前に受け入れる（[56](function-design/56-ui-daily-sales.md) UI-09a-D13・[57](function-design/57-ui-monthly-sales.md) UI-09b-D9）。owner が candidate から足した（owner の決定 2026-11-02、repo 外の回答台帳 TD-570）。backlog の「日報画面の Excel 印刷・バインダー代替受入判定」。
     - 手順: [受入の手順書](daily-monthly-acceptance-runbook.md) のとおりに行う（[packet](plans/2026-11-02-daily-monthly-acceptance.md)、owner の答え TD-578）。
-    - 場所: 開発用の Windows で行い、店の PC では行わない（O1）。店へ入れる版の MSI を、開発の data folder を退避した後の空の DB に入れる。そこで店の SD の写しを読み、綴りの紙と並べる。
+    - 場所と進め方: 開発用の Windows で行い、店の PC では行わない（O1）。店へ入れる版の MSI を、開発の data folder を退避した後の空の DB に入れる。そこで店の SD の写しを読み、綴りの紙と並べる。
     - 順番: 初期投入の流れ 3 の前に終え、全部が合ったときだけ流れ 3 へ進む。下の precondition-dependent の go-live の検証の流れ（受入台本の第 2 版）には束ねない（O6）。
-    - 行わないこと: 月の帳票との突き合わせ（57 UI-09b-D9）は、この受入では行わない（owner の決定 2026-12-07、repo 外の回答台帳 TD-1086）。
+    - 行わないこと: 月の帳票と比べること（57 UI-09b-D9 の「今の月の帳票との照合」）は、この受入では行わない（owner の決定 2026-12-07、repo 外の回答台帳 TD-1086）。
   - 関門 14: PLU をレジへ書いてから導入する（owner の決定 2026-11-17、repo 外の回答台帳 TD-772。TD-462 の A）。backlog の「PLU をレジへ書く時期と D-070 の自動在庫連動」。
     - 残り: PLU を書く夜の日取りと、その夜に書けなかったときの扱い。どちらも予行の後に owner が決める（TD-1010 の O1・O2）。
     - 書き方: PLU の枠は DB に残る（D-117 (1)）。だから、PLU は店の PC の DB から書く。書く前に、SD の設定 file（`AUTOPGM\FILE092P.092`）を PC へ写す（D-160 (2)）。
@@ -43,7 +43,7 @@
     - 実装の順番は [backlog](backlog.md) にあり、実在品の紙の登録・再読・取消は [初期投入の予行](initial-load-runbook.md) にある。
     - 関門 20 は、21 を含む UI の変更の後に行う。そして、その版で受入の第 1 部 → 関門 12 → 予行の順に行う。
 - 関門（candidate、owner が選んで足す）:
-  - 初期投入の手順（backlog の「初期投入の手順」）: 残りは、初回の導入の版の後の予行演習と、店の PC での投入（手順書の流れ 2・流れ 3）だ。CSV を作って突き合わせるには、Excel のある Windows と店の値札が要る（手順書の流れ 1、流れ 2 の手順 6。TD-437）。手順書は [initial-load-runbook.md](initial-load-runbook.md)（[PR #196](https://github.com/higekiri-w/inventory-system-desktop/pull/196)、[packet](archive/plans/2026-10-23-initial-load-procedure.md)）。
+  - 初期投入の手順（backlog の「初期投入の手順」）: 残りは、初回の導入の版の後の予行演習と、店の PC での投入（手順書の流れ 2・流れ 3）だ。CSV を作り（手順書の流れ 1）、流れ 2 の手順 6 で照合するには、Excel のある Windows と店の値札が要る（TD-437）。手順書は [initial-load-runbook.md](initial-load-runbook.md)（[PR #196](https://github.com/higekiri-w/inventory-system-desktop/pull/196)、[packet](archive/plans/2026-10-23-initial-load-procedure.md)）。
 - 関門（precondition-dependent）:
   - go-live の検証の流れ（D-070 の配布判定の入口条件）: [受入台本](ACCEPTANCE_SCENARIO.md) の第 2 版で走らせる（[D-180](decision-log.md)）。backlog の「go-live の検証の流れ（受入台本の第 2 版）」。
     1. 同じ MSI で、第 1 部 → 関門 12 の受入 → 初期投入の予行演習（流れ 2）の順に行う。第 1 部は開発用の Windows の合成のデータで行い、Z004 の経路と棚卸しの完了を含む。第 1 部の PASS は、実走記録の MSI の SHA-256 にだけ効く。
@@ -69,8 +69,8 @@
   - 後から内訳を確かめた精算と、その元の行を特定する方法
   - 訂正の手順
   - 返品の記録・取込の取消・再取込・棚卸しとの整合
-- [棚卸しの完了](function-design/35-biz-stocktake-service.md#完了spec-stk-cnt-d6)（TD-1361）。まだ解決していない相殺が影響しうる商品の範囲を決める。また、締めの後の実数を確かめ済みと判断する根拠を決める。そのとき、同じ日の追加の精算、取消・再取込、復元、棚卸しの基準日をまたぐ場合も区別する。
-- [初期投入の J3](initial-load-runbook.md#入れる前に決めること)（TD-1362）。年末から導入までに動いた品を漏れなく把握する方法と、絞れないときの扱いを決める。ただし、予行の後に数量が変わると、本番用の CSV の SHA-256 も変わる。だから、流れ 3 の同一 CSV の条件を満たす手順を詰める。
+- [棚卸しの完了](function-design/35-biz-stocktake-service.md#完了spec-stk-cnt-d6)（TD-1361）。まだ解決していない相殺が影響しうる商品の範囲を決める。また、締めの後の実数を確かめ済みと判断する根拠を決める。どちらを決めるときも、同じ日の追加の精算、取消・再取込、復元、棚卸しの基準日をまたぐ場合を区別する。
+- [初期投入の J3](initial-load-runbook.md#入れる前に決めること)（TD-1362）。年末から導入までに動いた品を漏れなく把握する方法と、絞れないときの扱いを決める。なお、予行の後に数量が変わると、本番用の CSV の SHA-256 も変わる。だから、流れ 3 の同一 CSV の条件を満たす手順を詰める。
 
 L8-2 と L8-5 は、判断を待っているものではない。旧 ⑩ lane から申し送った、記録と実機で見たことだ。どちらもハーネス整備を止める gate ではない。採用も backlog への新しい起票もせず、元の状態のまま置いておく。
 
