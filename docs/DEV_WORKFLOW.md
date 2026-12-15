@@ -291,15 +291,15 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 
 ## Commit / PR Messages
 
-PR body は squash merge の後に残る変更の履歴。commit message は branch の review を助け、PR body は何を・なぜ・検証・follow-up を説明する。
+PR body は、squash merge の後に残る変更の履歴になる。commit message は branch の review を助け、PR body は何を・なぜ・検証・follow-up を説明する。
 
 - Commit subject format: `<type>(<scope>): <outcome>`.
-- Allowed types: `feat`, `fix`, `test`, `docs`, `refactor`, `chore`.
-- 具体の結果を書く（`update docs` のような曖昧な動作でなく）。
-- subject で範囲を言えないときだけ 1〜3 行の本文を足す。
+- type は `feat`・`fix`・`test`・`docs`・`refactor`・`chore` のどれか。
+- 件名には、`update docs` のような曖昧な動作でなく、具体の結果を書く。
+- 件名で範囲を言えないときだけ、1〜3 行の本文を足す。
 - `Co-Authored-By` を付けない。
 - PR body は [.github/pull_request_template.md](../.github/pull_request_template.md) を使う。
-- PR body と repo の文書は owner が直接読めるよう原則日本語。command・function・type・branch・commit の type・ID など英語が標準の識別子は英語のまま。
+- PR body と repo の文書は、owner が直接読めるように原則として日本語で書く。ただし、command・function・type・branch・commit の type・ID など、英語が標準の識別子は英語のまま書く。
 - review comment は [code_review.md](code_review.md) の `P1/P2/P3 - path:line - issue / impact / smallest safe fix`。
 
 ## Done Definition
