@@ -249,7 +249,12 @@ Tauri 2 on Linux の IME 制約（§1.4）のため、日本語入力を伴う L
 
 #### クリーンインストールの後の道具の入れ方（L3 の build を始めるまで）
 
-Windows をクリーンインストールした直後の PowerShell では、`git --version` が `git version 2.56.0.windows.4` を返し、`node`・`npm`・`cargo`・`rustc` は「用語 '…' は … 認識されません」になった（2026-11-14 の観測）。入れる物と版の決め方:
+Windows をクリーンインストールした直後の PowerShell では、次のようになった（2026-11-14 の観測）。
+
+- `git --version` は `git version 2.56.0.windows.4` を返した。
+- `node`・`npm`・`cargo`・`rustc` は「用語 '…' は … 認識されません」になった。
+
+入れる物と版の決め方は次のとおり。
 
 | 入れる物 | 版の決め方 | 確かめた出どころ |
 |---|---|---|
@@ -258,7 +263,7 @@ Windows をクリーンインストールした直後の PowerShell では、`gi
 | Visual Studio 2022 Build Tools | workload の「Desktop development with C++」（ID `Microsoft.VisualStudio.Workload.VCTools`） | [Tauri の Prerequisites](https://v2.tauri.app/start/prerequisites/)・[Build Tools の workload と component の ID](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022)（どちらも 2026-11-14 に WebFetch で確かめた） |
 | WebView2 Runtime | 入れない（Windows 11 に同梱。無ければ Evergreen Bootstrapper で入れる） | [WebView2 の配布](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)の「The Evergreen WebView2 Runtime will be included as part of the Windows 11 operating system.」（2026-11-14 に WebFetch で確かめた） |
 
-Build Tools の installer は入れ終わりに「Restart your PC to finish installation.」を出す。Windows の再起動で WSL と WSL の中の session も止まるので、WSL 側の作業を区切ってから再起動する（2026-11-14 の観測）。
+Build Tools の installer は、入れ終わりに「Restart your PC to finish installation.」を出す。Windows を再起動すると、WSL と WSL の中の session も止まる。そのため、WSL 側の作業を区切ってから再起動する（2026-11-14 の観測）。
 
 入れ終わったら、新しい PowerShell の窓で次の 5 行がすべて版を返すことを確かめる:
 
@@ -270,14 +275,22 @@ clone と feature ブランチの取り込みは下の「L3 利用者デモの�
 
 #### クリーンインストールの後に初めて build するときの落とし穴（2026-11-14 の L3 で踏んだ）
 
-- **Windows PowerShell 5.1 で npm が動かない**: 別の窓に開く Windows PowerShell 5.1 で `npm` を打つと「このシステムではスクリプトの実行が無効になっているため、ファイル C:\Program Files\nodejs\npm.ps1 を読み込むことができません」。→ ExecutionPolicy は変えず、`npm.cmd run tauri dev` のように `npm.cmd` で呼ぶ。PowerShell 7 の窓では `npm` のままで通った。ExecutionPolicy を変えるかは開発用の PC の持ち主の判断。
-- **`tauri dev` の後に `src-tauri/Cargo.toml`・`src/lib/bindings.ts` が「変更あり」になる**: `tauri dev` が LF で書き直した file が、git の autocrlf のため `git status --short` で ` M` に出る（warning は「LF will be replaced by CRLF」だけ）。→ `git diff --ignore-cr-at-eol --stat` の出力が空（「LF will be replaced by CRLF」の warning の行を除いて。改行の差だけ）なら `git restore .` で戻す。空でなければ戻さず、差の中身を WSL 側で確かめる。
-- **Smart App Control が `cargo` を止める**: 2026-11-14 の観測: `tauri dev` の `cargo metadata` が「アプリケーション制御ポリシーによってこのファイルがブロックされました。 (os error 4551)」で止まった（同じ夜の早い時刻の `cargo check --release` は通っていた。その間に Smart App Control の扱いが変わったと推定、未確認）。公式の FAQ（[What is Smart App Control?](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003)、2026-11-14 に WebFetch で確かめた）は、cloud の判断が付かず署名が無いか不正な app を止めると書き、「There is currently no way to bypass Smart App Control protection for individual apps.」とする。`cargo` がこの理由で止まったかは確かめていない。→ 切るかは開発用の PC の持ち主の判断（この開発用の Windows では owner が切った、repo 外の回答台帳 TD-682）。店の PC は 2026-11-24 にオフだった（[project-memory](project-memory.md) の Store Premises Facts、repo 外の回答台帳 TD-877）。
-- **合成の物（L3 の fixture）を folder の選択で選ぶ**: `\\wsl.localhost\...` の path を native の folder の picker で選べるかは未試行。→ `C:\Users\<user>\` の下へ写してから選ぶ（2026-11-14 はこれで選べた）。
+- **Windows PowerShell 5.1 で npm が動かない**: 別の窓に開く Windows PowerShell 5.1 で `npm` を打つと、「このシステムではスクリプトの実行が無効になっているため、ファイル C:\Program Files\nodejs\npm.ps1 を読み込むことができません」と出る。
+  - → ExecutionPolicy は変えず、`npm.cmd run tauri dev` のように `npm.cmd` で呼ぶ。PowerShell 7 の窓では、`npm` のままで通った。
+  - ExecutionPolicy を変えるかは、開発用の PC の持ち主の判断。
+- **`tauri dev` の後に `src-tauri/Cargo.toml`・`src/lib/bindings.ts` が「変更あり」になる**: `tauri dev` が LF で書き直した file が、git の autocrlf のため `git status --short` で ` M` に出る（warning は「LF will be replaced by CRLF」だけ）。
+  - → `git diff --ignore-cr-at-eol --stat` の出力が空（「LF will be replaced by CRLF」の warning の行を除いて。改行の差だけ）なら、`git restore .` で戻す。
+  - 空でなければ戻さず、差の中身を WSL 側で確かめる。
+- **Smart App Control が `cargo` を止める**:
+  - 2026-11-14 の観測: `tauri dev` の `cargo metadata` が「アプリケーション制御ポリシーによってこのファイルがブロックされました。 (os error 4551)」で止まった（同じ夜の早い時刻の `cargo check --release` は通っていた。その間に Smart App Control の扱いが変わったと推定、未確認）。
+  - 公式の FAQ（[What is Smart App Control?](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003)、2026-11-14 に WebFetch で確かめた）は、cloud の判断が付かず署名が無いか不正な app を止めると書き、「There is currently no way to bypass Smart App Control protection for individual apps.」とする。`cargo` がこの理由で止まったかは確かめていない。
+  - → 切るかは、開発用の PC の持ち主の判断（この開発用の Windows では owner が切った、repo 外の回答台帳 TD-682）。店の PC は 2026-11-24 にオフだった（[project-memory](project-memory.md) の Store Premises Facts、repo 外の回答台帳 TD-877）。
+- **合成の物（L3 の fixture）を folder の選択で選ぶ**: `\\wsl.localhost\...` の path を、native の folder の picker で選べるかは未試行。
+  - → `C:\Users\<user>\` の下へ写してから選ぶ（2026-11-14 はこれで選べた）。
 
 #### L3 利用者デモのコード同期手順（merge 前の feature ブランチを Windows native clone へ取り込む）
 
-Phase 2 以降の L3 利用者デモ（8-0 gate）は WSL2 とは別の Windows 側 clone `C:\Users\Alice\projects\inventory-system-desktop` で実施する（IME インライン入力のため）。clone がまだ無ければ、初回だけ PowerShell で今の repo から作る:
+Phase 2 以降の L3 利用者デモ（8-0 gate）は、WSL2 とは別の Windows 側の clone `C:\Users\Alice\projects\inventory-system-desktop` で実施する（IME インライン入力のため）。clone がまだ無ければ、初回だけ PowerShell で今の repo から作る:
 
 ```powershell
 git clone https://github.com/higekiri-w/inventory-system-desktop.git C:\Users\Alice\projects\inventory-system-desktop
@@ -299,7 +312,7 @@ npm run tauri dev                        # ウィンドウ起動 = 取り込み�
 **毎回ハマる落とし穴（判断は固定）**:
 
 1. `package-lock.json` がローカル変更扱いで checkout をブロックする → `git restore package-lock.json` で破棄（どのみち reset --hard で origin 版に揃うので保持価値ゼロ）
-2. `npm ci --ignore-scripts` 後の `npm audit` 警告 → **無視して進む**（テスト系 devDep 由来が大半）。**`npm audit fix` は走らせない**（一括更新は D-030 でも禁止のまま。更新は WSL 側で名指し package の意図的更新のみ）。読み取り専用 `npm audit` までは可
+2. `npm ci --ignore-scripts` 後の `npm audit` 警告 → **無視して進む**（テスト系 devDep 由来が大半）。**`npm audit fix` は走らせない**（一括更新は D-030 でも禁止のまま。更新は WSL 側で名指し package の意図的更新のみ）。読み取り専用の `npm audit` までは可
 3. **再 migration は schema 変更がなければ不要**（既存 Windows DB の seed 流用）。デモデータが古い/空なら `cargo run --bin seed_demo_data -- --reset`（決定的 seed）
 
 取り込み前に WSL 側で `git diff --stat <前回tag>..HEAD -- package.json package-lock.json` で依存変更（`npm ci` 要否）、migration / schema 差分（再 migration 要否）を裏取りする（「git pull だけで動かない」事故防止）。
