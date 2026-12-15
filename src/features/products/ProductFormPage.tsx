@@ -32,6 +32,7 @@ import {
   restoreMissingLabel,
 } from "@/features/backup-restore/RestoreMissingProducts";
 import { JanCandidatesDialog } from "./components/JanCandidatesDialog";
+import { StandaloneBatch } from "./components/BatchEntry";
 import { ProductForm } from "./components/ProductForm";
 import { useProductFormOptions } from "./hooks/useProductFormOptions";
 import { useRestoredPrevious } from "./hooks/useRestoredPrevious";
@@ -101,6 +102,70 @@ function RestoredStockNotice({ previous }: { previous: RestorePreviousProduct })
       </p>
     </div>
   );
+}
+
+function supplierMessage(failed: boolean, pending: boolean) {
+  // UI-01b-D8 の「取引先未指定なら保存可能」は、前の取引先が無い品だけ（51 §7.5 Create 2a）
+  return !failed
+    ? null
+    : pending
+      ? "復元の前の取引先を選び直せないため、この状態では保存できません。時間をおいて、この画面を開き直してください。"
+      : "取引先を指定しない登録・保存は続行できます。";
+}
+
+function useBatchEntry(
+  canBatch: boolean,
+  isDirty: boolean,
+  saving: boolean,
+  onReturnToList: () => void,
+) {
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchDirty, setBatchDirty] = useState(false);
+  const [discardBatch, setDiscardBatch] = useState(false);
+  const unsavedChanges = useUnsavedChangesWarning(isDirty || batchDirty);
+  const panel =
+    canBatch && batchOpen ? (
+      <PageShell>
+        <UnsavedChangesDialog warning={unsavedChanges} />
+        <UnsavedChangesDialog
+          warning={{
+            isBlocked: discardBatch,
+            continueEditing: () => {
+              setDiscardBatch(false);
+            },
+            discardAndProceed: () => {
+              setDiscardBatch(false);
+              setBatchDirty(false);
+              setBatchOpen(false);
+            },
+          }}
+        />
+        <StandaloneBatch
+          onDirty={setBatchDirty}
+          onReturnToList={() => {
+            // 離脱を取り消したら、未保存の単品をそのまま編集できるようにする。
+            if (isDirty) setBatchOpen(false);
+            onReturnToList();
+          }}
+          onBack={() => {
+            if (batchDirty) setDiscardBatch(true);
+            else setBatchOpen(false);
+          }}
+        />
+      </PageShell>
+    ) : null;
+  const action = canBatch ? (
+    <Button
+      variant="outline"
+      disabled={saving}
+      onClick={() => {
+        setBatchOpen(true);
+      }}
+    >
+      まとめて登録
+    </Button>
+  ) : undefined;
+  return { panel, action, unsavedChanges };
 }
 
 export function ProductFormPage({
@@ -350,17 +415,20 @@ export function ProductFormPage({
   });
 
   const title = mode === "create" ? "商品登録" : "商品修正";
-  // UI-01b-D8 の「取引先未指定なら保存可能」は、前の取引先が無い品だけ（51 §7.5 Create 2a）
-  const supplierWarning = !suppliersQuery.isError
-    ? null
-    : restored.supplierPending
-      ? "復元の前の取引先を選び直せないため、この状態では保存できません。時間をおいて、この画面を開き直してください。"
-      : "取引先を指定しない登録・保存は続行できます。";
+  const supplierWarning = supplierMessage(suppliersQuery.isError, restored.supplierPending);
   const saveDisabled = departmentsQuery.isError || departmentsQuery.isLoading;
   const isDirty = (Object.keys(values) as (keyof ProductFormValues)[]).some(
     (field) => values[field] !== savedValues[field],
   );
-  const unsavedChanges = useUnsavedChangesWarning(isDirty);
+  const { panel, action, unsavedChanges } = useBatchEntry(
+    mode === "create" && reregister === undefined,
+    isDirty,
+    createMutation.isPending,
+    () => {
+      onNavigateToList(safeReturnTo);
+    },
+  );
+  if (panel) return panel;
 
   if ((mode === "edit" && productQuery.isLoading) || restored.isLoading) {
     return (
@@ -444,7 +512,7 @@ export function ProductFormPage({
           setJanCandidates(null);
         }}
       />
-      <PageHeader title={title} />
+      <PageHeader title={title} actions={action} />
       {mode === "create" && reregister !== undefined ? (
         <Alert>
           <AlertTitle>

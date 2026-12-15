@@ -29,6 +29,7 @@ pub(crate) use schema_v10::VB_VERSION;
 // 外から使うのは debug build だけの test module（lib.rs の bindings_generation_tests）
 #[cfg(all(test, debug_assertions))]
 pub(crate) use schema_v10::insert_pre_vb_product;
+pub(crate) mod receiving_draft_repo;
 mod schema_v11;
 mod schema_v12;
 mod schema_v13;
@@ -41,6 +42,8 @@ mod schema_v19;
 mod schema_v2;
 mod schema_v20;
 pub(crate) mod schema_v21;
+mod schema_v22;
+mod schema_v23;
 mod schema_v3;
 mod schema_v4;
 mod schema_v5;
@@ -125,6 +128,22 @@ pub enum DbError {
     NotFound,
     /// DB の schema 版がアプリの扱える最大より新しい（MNT-03-D11）
     SchemaNewerThanApp { db_version: i64, app_max: i64 },
+}
+
+impl DbError {
+    /// 入力やパスを含む詳細を診断ログに残さず、失敗の種類だけを伝える。
+    pub(crate) fn category(&self) -> &'static str {
+        match self {
+            Self::ConnectionFailed(_) => "ConnectionFailed",
+            Self::PragmaFailed(_) => "PragmaFailed",
+            Self::MigrationFailed(_) => "MigrationFailed",
+            Self::QueryFailed(_) => "QueryFailed",
+            Self::DuplicateKey(_) => "DuplicateKey",
+            Self::ForeignKeyViolation(_) => "ForeignKeyViolation",
+            Self::NotFound => "NotFound",
+            Self::SchemaNewerThanApp { .. } => "SchemaNewerThanApp",
+        }
+    }
 }
 
 impl fmt::Display for DbError {

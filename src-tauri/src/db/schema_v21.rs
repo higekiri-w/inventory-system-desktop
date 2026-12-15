@@ -220,7 +220,7 @@ pub(crate) mod tests {
         let before = table_dumps(&conn);
 
         // 旧部門形式のキー（`KE-0001`）があっても止まらない（TD-1258）
-        migrate(&conn).unwrap();
+        migrate_up_to(&conn, INSTORE_CODE_VERSION).unwrap();
 
         assert_eq!(version(&conn), INSTORE_CODE_VERSION);
         assert_eq!(table_dumps(&conn), before, "写した全行のキー・値");
@@ -300,13 +300,21 @@ pub(crate) mod tests {
         drop(conn);
         let reopened = Connection::open(&path).unwrap();
         migrate(&reopened).unwrap();
-        assert_eq!(version(&reopened), INSTORE_CODE_VERSION);
+        assert_eq!(version(&reopened), crate::db::migration::app_max_version());
+        assert_eq!(
+            dump(
+                &reopened,
+                "SELECT version FROM schema_versions WHERE version IN (21,22) ORDER BY version"
+            )
+            .len(),
+            2
+        );
     }
 
     #[test]
     fn test_migrate_v20_req903_restore_route_inspects_restores_and_reopens_with_same_rows() {
         // REQ-903 / REQ-901 / 22 §30、71 §71.7（Test Plan migrate_v20: 控えの検査 → 復元 → 再オープン）:
-        // 同じ内容の v20 を控えとして戻しても、版は 21、写した全行が一致し、FK 違反は 0 件。
+        // 同じ内容の v20 を控えとして戻しても、版は 21 を経て最新版、写した全行が一致し、FK 違反は 0 件。
         // 失敗の注入では元の DB へ戻り、控えは検査の前と同じ bytes のまま
         use crate::mnt::backup::{inspect_backup, restore_backup, RestoreError};
         let dir = tempfile::tempdir().unwrap();
@@ -362,13 +370,21 @@ pub(crate) mod tests {
         );
         assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
         let current = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-        assert_eq!(version(&current), INSTORE_CODE_VERSION);
+        assert_eq!(version(&current), crate::db::migration::app_max_version());
+        assert_eq!(
+            dump(
+                &current,
+                "SELECT version FROM schema_versions WHERE version IN (21,22) ORDER BY version"
+            )
+            .len(),
+            2
+        );
         assert!(
             dump(&current, "SELECT product_code FROM products").is_empty(),
             "元の DB のまま"
         );
 
-        // 成功: 版 21・全行一致・FK 違反 0 件。6a は対象の商品を未反映にし、欠落品の一覧を空の配列で置く
+        // 成功: 版 21 を経て最新版・全行一致・FK 違反 0 件。6a は対象の商品を未反映にし、欠落品の一覧を空の配列で置く
         let (restored, result) = restore_backup(
             current,
             &backup,
@@ -376,7 +392,15 @@ pub(crate) mod tests {
             crate::biz::instore_code::allows_pair,
         )
         .unwrap();
-        assert_eq!(version(&restored), INSTORE_CODE_VERSION);
+        assert_eq!(version(&restored), crate::db::migration::app_max_version());
+        assert_eq!(
+            dump(
+                &restored,
+                "SELECT version FROM schema_versions WHERE version IN (21,22) ORDER BY version"
+            )
+            .len(),
+            2
+        );
         assert_eq!(rows(&restored), expected);
         assert!(dump(&restored, "SELECT * FROM pragma_foreign_key_check").is_empty());
         assert!(dump(
@@ -398,7 +422,15 @@ pub(crate) mod tests {
         // 再オープン
         drop(restored);
         let reopened = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-        assert_eq!(version(&reopened), INSTORE_CODE_VERSION);
+        assert_eq!(version(&reopened), crate::db::migration::app_max_version());
+        assert_eq!(
+            dump(
+                &reopened,
+                "SELECT version FROM schema_versions WHERE version IN (21,22) ORDER BY version"
+            )
+            .len(),
+            2
+        );
         assert_eq!(rows(&reopened), expected);
     }
 
@@ -436,7 +468,7 @@ pub(crate) mod tests {
         );
 
         // 失敗の後の起動で当たる
-        migrate(&conn).unwrap();
+        migrate_up_to(&conn, INSTORE_CODE_VERSION).unwrap();
         assert_eq!(version(&conn), INSTORE_CODE_VERSION);
         assert_eq!(table_dumps(&conn), before);
     }

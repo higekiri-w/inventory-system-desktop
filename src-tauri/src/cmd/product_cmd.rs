@@ -3,6 +3,7 @@
 //! docs/function-design/40-cmd-product.md §5.4 + 42-cmd-sales-stocktake.md §22.6 に基づく実装。
 
 use crate::biz::instore_csv;
+use crate::biz::product_service::batch;
 use crate::biz::product_service::{self, ImportRow};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
@@ -10,6 +11,71 @@ use crate::biz::{
 use crate::cmd::{AppState, CmdError};
 use crate::constants;
 use tauri::State;
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn lookup_product_number(
+    state: State<AppState>,
+    number: String,
+) -> Result<Vec<ProductWithRelations>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::lookup_product_number(&conn, &number).map_err(CmdError::from_batch)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_product_batch(
+    state: State<AppState>,
+    req: batch::ProductBatchRequest,
+) -> Result<batch::ProductBatchResult, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::create_product_batch(&mut conn, req).map_err(CmdError::from_batch)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_unconfirmed_product_batch(
+    state: State<AppState>,
+) -> Result<Option<batch::UnconfirmedProductBatch>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::get_unconfirmed_product_batch(&conn).map_err(CmdError::from_batch)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn acknowledge_product_batch(
+    state: State<AppState>,
+    idempotency_key: String,
+) -> Result<(), CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CmdError::internal("DB接続エラー", e))?;
+    batch::acknowledge_product_batch(&conn, &idempotency_key).map_err(CmdError::from_batch)
+}
+
+#[test]
+fn test_batch_req201_draft_commands_are_async() {
+    crate::cmd::assert_commands_run_off_main_thread(
+        include_str!("product_cmd.rs"),
+        &[
+            "lookup_product_number",
+            "create_product_batch",
+            "get_unconfirmed_product_batch",
+            "acknowledge_product_batch",
+            "search_products",
+        ],
+    );
+}
 
 // ---------------------------------------------------------------------------
 // 商品CRUD（§5.4）
@@ -72,7 +138,7 @@ pub fn toggle_discontinue(state: State<AppState>, product_code: String) -> Resul
 }
 
 /// 商品を検索する（ページング対応）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn search_products(
     state: State<AppState>,

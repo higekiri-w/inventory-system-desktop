@@ -128,6 +128,8 @@ describe("request builder shared primitives", () => {
         note: "",
         rows: [
           {
+            rowId: "item-RC-001",
+            autoNumbers: [],
             productCode: "RC-001",
             productName: "商品",
             stockUnit: "pcs",
@@ -231,6 +233,8 @@ describe("request builder shared primitives", () => {
         note: "",
         rows: [
           {
+            rowId: "item-RC-001",
+            autoNumbers: [],
             productCode: "RC-001",
             productName: "商品",
             stockUnit: "pcs",
