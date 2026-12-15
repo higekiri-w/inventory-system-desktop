@@ -293,7 +293,7 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 
 PR body は、squash merge の後に残る変更の履歴になる。commit message は branch の review を助け、PR body は何を・なぜ・検証・follow-up を説明する。
 
-- commit の件名（subject）の形は `<type>(<scope>): <outcome>`。
+- Commit subject format: `<type>(<scope>): <outcome>`.
 - type は `feat`・`fix`・`test`・`docs`・`refactor`・`chore` のどれか。
 - 件名には、`update docs` のような曖昧な動作でなく、具体の結果を書く。
 - 件名で範囲を言えないときだけ、1〜3 行の本文を足す。
