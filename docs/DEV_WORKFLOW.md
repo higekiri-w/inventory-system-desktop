@@ -156,7 +156,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 - R3/R4 は `Plan Commit` が SHA になるまで実装を書かない（先走りの検査が止める）。未解決の設計の問いがある packet から実装を始めない。
 - 店の実 POS CSV・PLU の書出し・DB・backup・log・receipt・secret・local の app data を commit しない。
 - `## L3` 節（旧形式は Human Gate の manual）がある lane の Writer は、owner の native build の前に `cargo check --release` を回す（Writer の完了条件で、CI の関門ではない）。
-- 開発用 Windows の [L3](#l3) は、Coordinator が [実機確認の準備と渡し方](templates/windows-l3.md) に沿って、手順と試験用の入力を一緒に用意する。
+- 開発用 Windows の [L3](#l3) は、Coordinator が [実機確認の準備と渡し方](templates/windows-l3.md) に沿って試験用の入力を準備し、owner が一つの手順書だけを見て操作と判定を進められるようにする。
 
 ## Wave Operation
 
@@ -291,15 +291,15 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 
 ## Commit / PR Messages
 
-PR body は squash merge の後に残る変更の履歴。commit message は branch の review を助け、PR body は何を・なぜ・検証・follow-up を説明する。
+PR body は、squash merge の後に残る変更の履歴になる。commit message は branch の review を助け、PR body は何を・なぜ・検証・follow-up を説明する。
 
 - Commit subject format: `<type>(<scope>): <outcome>`.
-- Allowed types: `feat`, `fix`, `test`, `docs`, `refactor`, `chore`.
-- 具体の結果を書く（`update docs` のような曖昧な動作でなく）。
-- subject で範囲を言えないときだけ 1〜3 行の本文を足す。
+- type は `feat`・`fix`・`test`・`docs`・`refactor`・`chore` のどれか。
+- 件名には、`update docs` のような曖昧な動作でなく、具体の結果を書く。
+- 件名で範囲を言えないときだけ、1〜3 行の本文を足す。
 - `Co-Authored-By` を付けない。
 - PR body は [.github/pull_request_template.md](../.github/pull_request_template.md) を使う。
-- PR body と repo の文書は owner が直接読めるよう原則日本語。command・function・type・branch・commit の type・ID など英語が標準の識別子は英語のまま。
+- PR body と repo の文書は、owner が直接読めるように原則として日本語で書く。ただし、command・function・type・branch・commit の type・ID など、英語が標準の識別子は英語のまま書く。
 - review comment は [code_review.md](code_review.md) の `P1/P2/P3 - path:line - issue / impact / smallest safe fix`。
 
 ## Done Definition

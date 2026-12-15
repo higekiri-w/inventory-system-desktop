@@ -34,6 +34,7 @@ merge は helper 経由で、専用 record と手順は [merge-evidence](docs/ag
 - docs は `bash scripts/doc-consistency-check.sh`、active plan は `--target plan`。Rust / frontend / bindings / traceability のコマンドは workflow の Verification を参照する。
 - 完了は merged の PR と git log、lane の現在地は helper の status、session の進捗と次の見通しは handoff が持つ。`Plans.md` には導入の前の関門・ブロッカー・製品の未決判断だけを書き、完了の行を足さない（D-145 (12)）。参照先が変われば `docs/PROJECT_HANDOFF.md` を同期する。
 - commit / PR 文面は `docs/DEV_WORKFLOW.md` の Commit / PR Messages、review は `docs/code_review.md` に従う。
+- repo に残す日本語の文（docs・手順書・PR body・owner への問い）は `docs/DOC_STYLE_GUIDE.md` の §7 に従う。
 - Plan Packet の数値主張は測定コマンドと出力を併記するか `未実測` とする（D-062）。
 - 継ぎ足さない（D-127）: 既存の実装・文書・規則は出発点であって制約ではない。新しい事実や owner の決定と合わなければ、条件や例外を継ぎ足して合わせる前に、置き換え・削除で全体を素直な形に戻せないかを見る。既存を残す理由は「今も正しいから」で、「既にあるから」ではない。旧い環境で作った規則が owner の今の決定と衝突したら、止めずに改訂の対象として扱い、packet・PR に owner の決定の日付を書く。発注と review の問いに「この変更で不要になる記述・条件は無いか」を入れる。
 <!-- protected:no-patching-boundaries -->
