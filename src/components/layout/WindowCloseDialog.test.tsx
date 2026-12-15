@@ -489,3 +489,55 @@ describe("WindowCloseDialog (UI-12/UI-USW-D5)", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 });
+
+describe("UI-USW-D5 / TD-1413 入庫の中断", () => {
+  it.each(["draft-saving", "receipt-committing"] as const)(
+    "%s: 待つを既定に、警告から閉じることもできる",
+    async (kind) => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <Guard kind={kind} />
+          <WindowCloseDialog />
+        </>,
+      );
+      expect(pressClose().preventDefault).toHaveBeenCalled();
+      expect(await screen.findByRole("button", { name: "待つ" })).toHaveFocus();
+      expect(screen.getByRole("alertdialog")).toHaveTextContent(
+        kind === "draft-saving" ? "直近の変更" : "確定結果を見る",
+      );
+      await user.click(screen.getByRole("button", { name: "待つ" }));
+      expect(tauriWindow.destroy).not.toHaveBeenCalled();
+      pressClose();
+      await user.click(screen.getByRole("button", { name: "閉じる" }));
+      expect(tauriWindow.destroy).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("保存の成否が不明なときは閉じる前に警告し、編集を続けられる", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Guard kind="draft-unknown" />
+        <WindowCloseDialog />
+      </>,
+    );
+    expect(pressClose().preventDefault).toHaveBeenCalled();
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("最新の変更が残らない可能性");
+    await user.click(screen.getByRole("button", { name: "編集を続ける" }));
+    expect(tauriWindow.destroy).not.toHaveBeenCalled();
+  });
+
+  it("保存済みがある場合だけ変更分を案内し、Escでは破棄しない", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Guard kind="draft-dirty" />
+        <WindowCloseDialog />
+      </>,
+    );
+    pressClose();
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("最後に保存した後の変更だけ");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+});

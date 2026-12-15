@@ -1,7 +1,14 @@
 # アプリの配布・更新・前の版へ戻す手順（管理者向け）
 
 > **対象**: アプリを管理する人。店の利用者の操作にしない。
-> **引く正本**: 起動の拒否は [22-mnt-migration.md](function-design/22-mnt-migration.md) §3.2 の MNT-03-D11、前の版へ戻す DB の手順は [22](function-design/22-mnt-migration.md) §16 の「回復」とその写しの [migration-recovery-runbook.md](migration-recovery-runbook.md)（以下 runbook）、backup と復元は [71-mnt-backup.md](function-design/71-mnt-backup.md) と [68-ui-backup-restore.md](function-design/68-ui-backup-restore.md)。本書は正本の契約を引いて手順を並べ、正本に無い所は安全側に倒した管理者の判断を足す（初回の導入の条件、保管の規則、更新を始めない条件、起動の後の照合、前へ進むか戻すかの場面の分け方、起動しないときの保全、予行演習の退避と復帰、PC の入れ替え）。食い違えば正本が正しい。
+> **引く正本**: 食い違えば正本が正しい。正本は次のとおり。
+>
+> - 起動の拒否: [22-mnt-migration.md](function-design/22-mnt-migration.md) §3.2 の MNT-03-D11
+> - 前の版へ戻す DB の手順: [22](function-design/22-mnt-migration.md) §16 の「回復」と、その写しの [migration-recovery-runbook.md](migration-recovery-runbook.md)（以下 runbook）
+> - backup と復元: [71-mnt-backup.md](function-design/71-mnt-backup.md) と [68-ui-backup-restore.md](function-design/68-ui-backup-restore.md)
+>
+> 本書は、正本の契約を引いて手順を並べる。正本に無い所は、安全側に倒した管理者の判断を足す（初回の導入の条件、保管の規則、更新を始めない条件、起動の後の照合、前へ進むか戻すかの場面の分け方、起動しないときの保全、予行演習の退避と復帰、PC の入れ替え）。
+>
 > **未確認の点**: 実機で確かめていない振舞いは「未確認（M*n*）」と書き、確かめ方を末尾の [確かめる項目](#確かめる項目) に載せる。M1〜M8 は 2026-10-24 に開発用の Windows で一度にまとめて確かめ（予行演習）、結果で本書を書き換えた。M9 は 2026-11-24 に店の PC で確かめた。
 
 ## 今の事実
@@ -54,7 +61,10 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 
 開発用の Windows の clone（[DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) §4.6 の `C:\Users\Alice\projects\inventory-system-desktop`）で、PowerShell から行う。
 
-1. 配布する commit を checkout し、`git status` に変更が無いことと、`git log -1` が配布する commit であることを確かめる。変更が `package-lock.json` だけなら、[DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) §4.6 の「毎回ハマる落とし穴」の 1 のとおり `git restore package-lock.json` で捨てて確かめ直す。`tauri dev` の後の改行だけの変更（§4.6 の「クリーンインストールの後に初めて build するときの落とし穴」の autocrlf の項）なら、その項のとおり `git diff --ignore-cr-at-eol --stat` の出力が空（「LF will be replaced by CRLF」の warning の行を除いて）のときだけ `git restore .` で戻して確かめ直す。それ以外の変更があれば、その clone の MSI を配布しない。
+1. 配布する commit を checkout し、`git status` に変更が無いことと、`git log -1` が配布する commit であることを確かめる。変更があったときは、中身で分かれる。
+   - 変更が `package-lock.json` だけ: [DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) §4.6 の「毎回ハマる落とし穴」の 1 のとおり、`git restore package-lock.json` で捨てて確かめ直す。
+   - `tauri dev` の後の改行だけの変更（§4.6 の「クリーンインストールの後に初めて build するときの落とし穴」の autocrlf の項）: その項のとおり、`git diff --ignore-cr-at-eol --stat` の出力が空（「LF will be replaced by CRLF」の warning の行を除いて）のときだけ、`git restore .` で戻して確かめ直す。
+   - それ以外の変更がある: その clone の MSI を配布しない。
 2. `npm ci --ignore-scripts`（[AGENTS.md](../AGENTS.md) の npm 供給網ガード、D-030）。
 3. `npm run tauri build`。route の生成は build の中の Vite の plugin が行う。`failed to run light.exe` で止まったら、Windows の「設定 → アプリ → オプション機能 → Windows のその他の機能」で VBSCRIPT を有効にしてやり直す（[Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/)、2026-10-17 に確かめた）。それ以外で止まったら、その commit の MSI を配布しない。
 4. 出来た MSI を `src-tauri\target\release\bundle\msi\` で探す。file の名前は `在庫管理システム_{version}_x64_ja-JP.msi` の形で、`bundle\` の下にできる installer は MSI だけ（M1、2026-10-24）。
@@ -90,7 +100,14 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 2. 新しい版の MSI を店の PC へ写し、SHA-256 を配布の記録と照らす。違えば入れない。
 3. アプリが動いていないことを確かめてから MSI を開く。前の版が新しい版に差し替わり（「設定 → アプリ」は 1 つのまま）、データの folder の DB と中身は残る（M4）。アプリが動いたまま MSI を開くと、Windows の「使用中のファイル」の画面が出て、既定の「アプリケーションを終了してから再起動する」のまま OK を押すと、アプリが閉じられ、更新の後に立ち上がり直す（M8。どちらも 2026-10-24 に開発用の Windows で確かめた）。
 4. アプリを起動する。これが新しい版の最初の起動で、このときに新しい版の migration が 1 つずつ DB に当たる。
-5. 起動の後に確かめる: 代表の商品が出る、その在庫の数が流れ 3 の手順 2 で控えた数と同じ、過去の日報が出る、取込みの履歴が出る、「バックアップ・復元」の一覧が出る。**全部が合ったときだけ業務の入力を始める。** 1 つでも合わなければ入力を始めず、合わなかった項目と見えた値を控え、アプリを閉じて止める。前へ進むか戻すかは、流れ 5 の場面 1 で決める。
+5. 起動の後に、次を確かめる。
+   - 代表の商品が出る
+   - その在庫の数が、流れ 3 の手順 2 で控えた数と同じ
+   - 過去の日報が出る
+   - 取込みの履歴が出る
+   - 「バックアップ・復元」の一覧が出る
+
+   **全部が合ったときだけ業務の入力を始める。** 1 つでも合わなければ入力を始めず、合わなかった項目と見えた値を控え、アプリを閉じて止める。前へ進むか戻すかは、流れ 5 の場面 1 で決める。
 6. 配布の記録の確認の結果を書く。流れ 3 の写しは、[配布の記録](#配布の記録) の保管のとおり、前の版の MSI と一緒に保つ。
 
 起動が止まったときは、入力を始めず、画面に出た文言を末尾の詳細まで全文控える（診断ログに残るとは限らない。[今の事実](#今の事実) の「起動を止めた文言の控え」）。
@@ -205,7 +222,12 @@ M1〜M8 は開発用の Windows（店の PC ではない）で、試験用のデ
 - 始める前に: MSI のアプリと開発中のアプリ（`npm run tauri dev`）を全部止め、タスク マネージャーでプロセスが残っていないことを確かめてから、開発用の Windows の `%APPDATA%\com.inventory-system.desktop` と `%LOCALAPPDATA%\com.inventory-system.desktop` のそれぞれについて、あったか無かったかを配布の記録と同じ場所に控え、あった物は丸ごと別名（日付の付いた名）へ退避して、その名も控える。
 - 版 A の MSI を入れた後、**最初の起動の前に**、アプリを起動するショートカットの作業フォルダーに `inventory.db` が無いことを確かめる。あれば起動しない（データの folder に DB が無い起動は、作業フォルダーの `inventory.db` を取り込み〈22 §12〉、試験用のデータに混ざる）。M7 の後など、データの folder に `inventory.db` が無い状態で起動する前も毎回同じ。
 - 試験用のデータは、版 A の MSI を一度起動してアプリを止めた後、`src-tauri` で版 A と同じ commit を checkout して `cargo run --bin seed_demo_data -- --db "$env:APPDATA\com.inventory-system.desktop\inventory.db"` で投入する。版 B の commit で投入すると DB が版 B の版になり、版 A が起動を止める（MNT-03-D11）。
-- 終わった後は次の順で戻す: (1) MSI のアプリと開発中のアプリを全部止め、プロセスが残っていないことを確かめる。(2) 予行演習で出来た `%APPDATA%\com.inventory-system.desktop` と `%LOCALAPPDATA%\com.inventory-system.desktop`（試験用の folder）があれば、それぞれ消さずに別の名へ変えて保全する。(3) `%APPDATA%` と `%LOCALAPPDATA%` のどちらにも `com.inventory-system.desktop` の名の folder が無いことを確かめる。あれば (1) からやり直し、無いと確かめるまで次へ進まない。(4) 始める前に「あった」と控えた folder だけ、退避した名を `com.inventory-system.desktop` に戻す。「無かった」と控えた folder は戻す物が無いので、(3) で確かめた無い状態のままにする。(5) `%APPDATA%` 側を戻したときは、中に `inventory.db` があることと、開発中のアプリを起動して開発のデータが出ることを確かめる。`%APPDATA%` 側が始める前に無かったときは、開発中のアプリの次の起動は空の DB を作る（片付けの不合格でない。起動の前に、その作業フォルダーに `inventory.db` が無いことを上の 2 つ目の段と同じく確かめる）。
+- 終わった後は次の順で戻す:
+  - (1) MSI のアプリと開発中のアプリを全部止め、プロセスが残っていないことを確かめる。
+  - (2) 予行演習で出来た `%APPDATA%\com.inventory-system.desktop` と `%LOCALAPPDATA%\com.inventory-system.desktop`（試験用の folder）があれば、それぞれ消さずに別の名へ変えて保全する。
+  - (3) `%APPDATA%` と `%LOCALAPPDATA%` のどちらにも `com.inventory-system.desktop` の名の folder が無いことを確かめる。あれば (1) からやり直し、無いと確かめるまで次へ進まない。
+  - (4) 始める前に「あった」と控えた folder だけ、退避した名を `com.inventory-system.desktop` に戻す。「無かった」と控えた folder は戻す物が無いので、(3) で確かめた無い状態のままにする。
+  - (5) `%APPDATA%` 側を戻したときは、中に `inventory.db` があることと、開発中のアプリを起動して開発のデータが出ることを確かめる。`%APPDATA%` 側が始める前に無かったときは、開発中のアプリの次の起動は空の DB を作る（片付けの不合格でない。起動の前に、その作業フォルダーに `inventory.db` が無いことを上の 2 つ目の段と同じく確かめる）。
 
 | ID | 確かめること | 確かめ方 | 結果で変わる所 | 結果（2026-10-24、開発用の Windows） |
 |---|---|---|---|---|

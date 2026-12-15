@@ -11,6 +11,7 @@ import {
   makeMockSupplier,
 } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
+import { installDraftFixtures } from "./lib/draft-test-fixtures";
 import { ReceivingPage } from "./ReceivingPage";
 
 vi.mock("@/hooks/useUnsavedChangesWarning", () => ({
@@ -35,6 +36,13 @@ vi.mock("@/lib/bindings", () => ({
     listReceivings: vi.fn(),
     searchProducts: vi.fn(),
     createReceiving: vi.fn(),
+    listDepartments: vi.fn(),
+    listReceivingDrafts: vi.fn(),
+    lookupProductNumber: vi.fn(),
+    saveReceivingDraft: vi.fn(),
+    commitReceivingDraft: vi.fn(),
+    setReceivingDraftDeleted: vi.fn(),
+    getReceivingDraft: vi.fn(),
   },
 }));
 
@@ -77,6 +85,7 @@ function searchResult(items: ReturnType<typeof makeMockProductWithRelations>[], 
 }
 
 beforeEach(() => {
+  installDraftFixtures();
   vi.mocked(commands.listSuppliers).mockResolvedValue({
     status: "ok",
     data: [makeMockSupplier({ id: 1, name: "テスト取引先" })],
@@ -110,7 +119,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
     fireEvent.click(within(listbox).getByRole("option", { name: /RC-L1.*入庫候補A/ }));
 
     expect(await screen.findByText("入庫候補A")).toBeInTheDocument();
-    expect(screen.getByLabelText("RC-L1 の数量")).toHaveValue(1);
+    expect(screen.getByLabelText("RC-L1 の数量")).toHaveValue("1");
   });
 
   it("W8: activeなしEnterは既存commit検索を実行する", async () => {
@@ -157,7 +166,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "入庫を保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "入庫を確定" }));
 
     expect(mockInvalidateAndClose).toHaveBeenCalledOnce();
     await waitFor(() => {
@@ -207,7 +216,7 @@ describe("ReceivingPage ProductAddSuggest (UI-02-D14)", () => {
         // lock 中の compositionend を観測するため、意図的に未解決のままにする。
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "入庫を保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "入庫を確定" }));
     await waitFor(() => {
       expect(mockCreateReceiving).toHaveBeenCalledOnce();
     });

@@ -355,7 +355,7 @@ filter 候補はどこから作るか？
 
 - **variant**: destructive Action は必ず `variant="destructive"` とし、title / description で対象・影響・復帰可否を示し、Action label に実行内容を明記する。色だけを危険性のシグナルにしない。
 - **2 ボタン**: DOM 順は Cancel → Action。`sm` 以上では Cancel を左、Action を右に置く。narrow 幅では footer の `flex-col-reverse` により視覚上 Action が上、Cancel が下になるが、これは action の到達性と既存 primitive の一貫性を保つ意図された挙動であり、DOM 順を反転しない。
-- **3 ボタン**: 取引先統合 stage 2 を先例とし、DOM 順を「前段階へ戻る secondary」→ Cancel → destructive Action とする。`sm` 以上は同じ左から右、narrow 幅は `flex-col-reverse` により Action → Cancel → secondary の上から下になる。
+- **3 ボタン**: 入庫の未保存分の移動確認は「保存して移動」secondary →「編集を続ける」Cancel（初期フォーカス）→「破棄して移動」destructive とし、dismiss は本則に従う（TD-1460）。他は取引先統合 stage 2 を先例とし、DOM 順を「前段階へ戻る secondary」→ Cancel → destructive Action とする。`sm` 以上は同じ左から右、narrow 幅は `flex-col-reverse` により Action → Cancel → secondary の上から下になる。
 - **dismiss 本則**: Esc・外側クリック・close control は `onOpenChange` を通じて Cancel と同じ処理へブリッジし、明示 Cancel button と同じ後状態を作る。
 - **硬化条件**: (a) 選択を確定せず閉じると保存結果が曖昧になり、再実行による在庫二重計上等の実害へ直結する場合（`CostDiffDialog` 先例）、または (b) 未保存内容を破棄するか継続するかを明示選択させる必要がある場合（`UnsavedChangesDialog` 先例）に限り、Esc・外側クリックを無効化する。単に重要そう、誤操作が心配という理由だけでは硬化しない。
 - **硬化手段**: content primitive の `onEscapeKeyDown` / `onPointerDownOutside` で `preventDefault()` し、close button を持つ Dialog では `showCloseButton={false}` を明示する 1 系統を正とする。`onOpenChange` を配線しないことで偶然閉じなくする暗黙硬化は禁止する。確定・Cancel button など許可した close 経路は parent state へ明示的に接続する。

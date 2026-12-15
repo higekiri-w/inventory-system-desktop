@@ -8,7 +8,7 @@
 
 import { useEffect } from "react";
 
-/** 進行中（取込み・取消の応答を待つ間）の 7 つと、未保存の入力の `dirty` */
+/** 進行中の操作と、編集内容の状態に応じた未保存の警告 */
 export type WindowCloseGuardKind =
   | "z004-import"
   | "z004-rollback"
@@ -17,6 +17,10 @@ export type WindowCloseGuardKind =
   | "sd-bulk-import"
   | "ej-import"
   | "inventory-record-cancel"
+  | "draft-saving"
+  | "receipt-committing"
+  | "draft-dirty"
+  | "draft-unknown"
   | "dirty";
 
 // ponytail: 窓は 1 つ（tauri.conf.json の windows が 1 件）なので、module の 1 つの store で持つ。
@@ -29,8 +33,8 @@ let dialogKind: WindowCloseGuardKind | null = null;
 let presenters = 0;
 const listeners = new Set<() => void>();
 
-function isBusyKind(kind: WindowCloseGuardKind): boolean {
-  return kind !== "dirty";
+export function isBusyKind(kind: WindowCloseGuardKind): boolean {
+  return kind !== "dirty" && kind !== "draft-dirty" && kind !== "draft-unknown";
 }
 
 function setDialogKind(next: WindowCloseGuardKind | null): void {
@@ -77,7 +81,7 @@ export function requestWindowClose(): boolean {
   // (3) 既に開いていれば止めるだけで何も変えない（2 回目の ×）
   if (dialogKind !== null) return true;
   // (4) 進行中が 1 つでもあれば進行中（複数あれば先に入った方）、無ければ未保存の窓を開く
-  setDialogKind(getWindowCloseGuardKinds().find(isBusyKind) ?? "dirty");
+  setDialogKind(getWindowCloseGuardKinds().find(isBusyKind) ?? getWindowCloseGuardKinds()[0]);
   return true;
 }
 

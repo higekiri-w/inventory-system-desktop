@@ -300,6 +300,8 @@ pub(crate) fn find_create_request(
         .optional()?)
 }
 
+pub(crate) const BATCH_FINGERPRINT_PREFIX: &str = "batch-v1:";
+
 /// 登録の再送表へ結果を保存する（商品の登録と同じ TX。30 §4.2 手順 8）
 pub(crate) fn insert_create_request(
     conn: &DbConnection,
@@ -308,13 +310,44 @@ pub(crate) fn insert_create_request(
     result_json: &str,
 ) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let unconfirmed = request_fingerprint
+        .starts_with(BATCH_FINGERPRINT_PREFIX)
+        .then_some(1);
     conn.execute(
         "INSERT INTO product_create_requests
-            (idempotency_key, request_fingerprint, result_json, created_at)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![idempotency_key, request_fingerprint, result_json, now],
+            (idempotency_key, request_fingerprint, result_json, created_at, batch_unconfirmed)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            idempotency_key,
+            request_fingerprint,
+            result_json,
+            now,
+            unconfirmed
+        ],
     )?;
     Ok(())
+}
+
+pub(crate) fn find_unconfirmed_batch(
+    conn: &DbConnection,
+) -> Result<Option<(String, String, String)>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT idempotency_key, created_at, result_json FROM product_create_requests
+             WHERE batch_unconfirmed = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+/// 確認済みの同じ表への再送も一致とし、単品や別の表には触れない。
+pub(crate) fn acknowledge_batch(conn: &DbConnection, key: &str) -> Result<bool, DbError> {
+    Ok(conn.execute(
+        "UPDATE product_create_requests SET batch_unconfirmed = NULL
+         WHERE idempotency_key = ?1 AND request_fingerprint GLOB ?2",
+        params![key, format!("{BATCH_FINGERPRINT_PREFIX}*")],
+    )? == 1)
 }
 
 /// 採番表の一式（店の次の仲間番号・各仲間の次の枝番・予約の全行〈廃番・事前予約を含む〉。71 §71.7 手順 2a・6a）
