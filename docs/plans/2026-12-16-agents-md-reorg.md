@@ -1,6 +1,6 @@
 # Plan Packet: AGENTS.md を入口の要点に絞り、承認の境界を保護つきの別の文書へ移す
 
-lane 1581。owner の決定（2026-12-15、repo 外の回答台帳 TD-1502・TD-1503・TD-1508）による。TD-1503 は、良いとされる AGENTS.md の形を手本に AGENTS.md を組み直すことを決めた。TD-1502 は、この repo の PR への comment を Coordinator が承認なしで書いてよいことを決め、TD-1508 は、helper の record もその comment に入ることを決めた。
+lane 1581。owner の決定（2026-12-15・2026-12-16、repo 外の回答台帳 TD-1502・TD-1503・TD-1508・TD-1510）による。TD-1503 は、良いとされる AGENTS.md の形を手本に AGENTS.md を組み直すことを決めた。TD-1502 は、この repo の PR への comment を Coordinator が承認なしで書いてよいことを決め、TD-1508 は、helper の record もその comment に入ることを決めた。TD-1510 は、承認の境界の新しい文書を、入口の file と同じく常設の委任の外に置くことを決めた。
 
 この計画の第 1 版（`0d8ea7ec`）は、保護の範囲を全部 AGENTS.md に残す形で、入口が短くならなかった。そこで Coordinator の裁定（2026-12-15）に従い、承認の境界の本文を新しい文書へ移し、helper の保護に入れる形に直した。この packet は計画だけで、AGENTS.md ほかの本体は計画を固定した後の実装で変える。
 
@@ -30,7 +30,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 ### 失敗定義
 
 - 今の規則のどれかが、対応表に無いまま消えるか、意味が変わる。
-- 移した承認の境界が、今より軽い道で変えられるようになる。つまり、packet なしの道で印の中を変えられる、または（Q2 を入れたとき）常設の委任でこの文書を変えられる。
+- 移した承認の境界が、今より軽い道で変えられるようになる。つまり、packet なしの道で印の中を変えられる、または常設の委任でこの文書を owner の承認なしに変えられる（TD-1510）。
 - helper の record の形・gate の判定・`PROTECTED_PATH` が変わる。
 - 既存の試験を弱める・消すことで合わせる。
 - 同じ規則が 2 つの file に残り、食い違える余地が増える。
@@ -74,7 +74,7 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 - 破壊的な操作、外部への書込み、高い費用、大きな範囲の拡張
 - 目的・製品の振舞い・受け入れるリスク・予算・優先順位・範囲の変更
 - 店の事実と、実機でしか確かめられない挙動（Windows の L3 を含む）
-- 入口の file（`AGENTS.md`・`CLAUDE.md`）を変える PR（Q2 を入れたときは承認の境界の文書も）
+- 入口の file（`AGENTS.md`・`CLAUDE.md`）と承認の境界の文書を変える PR（TD-1510）
 - PR への外部の書込み・委任・Human Gate・owner への問いに当たるときは、先に本文（新しい文書）を読む。ここに無い操作も、本文が owner に送るとするものは owner が決める。
 
 ### 新しい文書 `docs/agent-guidance/approval-boundaries.md`
@@ -82,7 +82,7 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 - 見出し 1 は `# 承認の境界` の 1 つで、最初の見出し 2 より前に置く（D-185 の `regions` の決まり）。
 - その下に、いつ読むかを書いた案内の 1 行を置く（印の外）。
 - 見出し 2 は `## 承認と委任` の 1 つだけにし、その本文全体を `<!-- protected:approval-boundaries -->`〜`<!-- /protected -->` で囲む（`section`）。印の外の行は、見出し 1 と案内の行だけになる。
-- 印の中には、今の承認の境界の本文（対応表の A1〜A9）を、まとまりごとに太字の見出し語つきの箇条書きで置く。まとまりは、依頼と承認（A1〜A5）、GitHub への書込み（A6）、owner へ送る問い（A7a・A7l）、代行できる範囲（A7b）、Ready と merge の承認（A7c〜A7g）、常設の委任（A7h〜A7k）、店主への問い（A8）、agent 側で解く問い（A9）。意味を変えるのは A6・A7a（TD-1502・TD-1508）と、Q2 を入れたときの A7i・A7j だけ。
+- 印の中には、今の承認の境界の本文（対応表の A1〜A9）を、まとまりごとに太字の見出し語つきの箇条書きで置く。まとまりは、依頼と承認（A1〜A5）、GitHub への書込み（A6）、owner へ送る問い（A7a・A7l）、代行できる範囲（A7b）、Ready と merge の承認（A7c〜A7g）、常設の委任（A7h〜A7k）、店主への問い（A8）、agent 側で解く問い（A9）。意味を変えるのは A6・A7a（TD-1502・TD-1508）と A7i・A7j（TD-1510）だけ。A7i・A7j の文は Design Readiness の「決まったこと」の Q2 のとおり。
 - 全部の行を D-186 の単純な形に保つ。行頭は字・数字・`|`・`[`・`(`・backtick・`**` のどれかにし、全角の括弧やかぎ括弧で始まる行を作らない。生 HTML の始まりは印の行と `<SHA>` だけで、`<SHA>` は helper の `PLACEHOLDERS` の 13 種に入っている（今の本文の生 HTML の始まりは `<SHA>` の 1 つだけ。印の間を `grep -oE '<[A-Za-z/!?][^>]*>?'` で数えた、2026-12-15）。
 - 大きさの目安は約 7,000 byte（未実測）。
 
@@ -111,14 +111,14 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 - 出力: `rust=false rust_drift=false frontend=false docs=true env=false generated=false traceability=false workflow=true unknown=false`（2026-12-15。`docs/agent-guidance/*` の行に当たる）
 - `PROTECTED_PATH` には当たらない（`python3 -I` で `scripts/pr-gate.py` を読み、`PROTECTED_PATH.fullmatch` が `False`）。
 
-だから、この文書は D-185 の常設の委任の条件（全部がハーネスの文書、入口の file でない）に入る。そのうえで、変える場所ごとに次のようになる。どれも、`python3 -I` で `scripts/pr-gate.py` を読み、`PROTECTED` を手元の値だけ付け替えて、合成の文書で `plain_change` と `protected_change` を呼んで確かめた（2026-12-15、file は書いていない）。
+だから、委任の条件の文で名指して外さなければ、この文書は D-185 の常設の委任の条件（全部がハーネスの文書、入口の file でない）に入る。helper の側では、変える場所ごとに次のようになる。どれも、`python3 -I` で `scripts/pr-gate.py` を読み、`PROTECTED` を手元の値だけ付け替えて、合成の文書で `plain_change` と `protected_change` を呼んで確かめた（2026-12-15、file は書いていない）。
 
 - 印の中を変える: `印の範囲の本文が違う（approval-boundaries）` で止まり、R3 に回る。R3 は常設の委任の外なので、今の決まりで止まる。
 - 印の終わりの後ろ（同じ節）に行を足す: `印の対が節の本文全体を囲んでいない（approval-boundaries）` で止まる。
 - 見出しを足す: D-186 の普通の行の決まりで止まる（見出しの行は普通の行でない）。
-- 見出し 1 と最初の見出し 2 の間（案内の行のあたり）に普通の行を足す: helper は止めない（どちらの関数も `None` を返した）。ここだけが、R1 の常設の委任で owner の承認も review も無しに merge できる。
+- 見出し 1 と最初の見出し 2 の間（案内の行のあたり）に普通の行を足す: helper は止めない（どちらの関数も `None` を返した）。委任の条件の文が無ければ、ここだけが、R1 の常設の委任で owner の承認も review も無しに merge できる所になる。
 
-最後の 1 か所は、今の DEV_WORKFLOW・MANUAL・merge-evidence と同じ残り方で、D-185 の Guarantee range は Safety の F6（保護の範囲と食い違う指示は無効）で扱うとしている。ただし、承認の境界の文は今は入口の file にあり、どこを変えるにも owner の承認が要る。その強さを保つかを Q2 で owner に諮る。
+この最後の 1 か所は、委任の側で塞ぐ（TD-1510）。承認の境界の文書を、常設の委任が含まない file（入口の file と同じ列）と、owner の Ready・merge の承認を待つ PR の列の両方に名指すので、この文書を変える PR は、どの行を変えても owner の承認を待つ。その 2 文は文書の印の中にあるので、2 文から文書を外す PR は helper が止めて R3 に回す。これで、移した後も今（入口の file にあった時）と同じ強さになる。
 
 ### 触る file
 
@@ -141,7 +141,7 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 17. `docs/templates/windows-l3.md`: 所感の原文の扱いの参照（`AGENTS.md#working-rules`）を、DEV_WORKFLOW の承認依頼に付け替える。
 18. `docs/agent-guidance/README.md`: この directory の file の一覧に新しい文書の行を足す。`docs/agent-guidance/shared.md`: 「AGENTS.md が共通の権限…を所有する」を、権限の本文は新しい文書にあると分かる文に直す。
 19. `docs/agent-guidance/rule-map.md`: 常設の委任の行の正本を新しい文書にする。「エージェントへの指示の置き場」の行を 1 つ足す（正本は AGENTS.md の Session Start の 1 行、強制は文のみ）。
-20. `docs/decision-log.md`: 新しい D を足す。番号は、起票の時点の次の D-192 を予約する。並走の lane が先に同じ番号で merge したら、この lane が merge の前に採り直す。中身は、組み直しの理由、置き場の決まり（共通の規則は AGENTS.md とそこからの link、Claude だけの補助は CLAUDE.md、Codex だけの補助は `docs/agent-guidance/` と `.codex/README.md`、承認の境界の本文は保護つきの別の文書、入口には印つきの一覧）、owner の決定（TD-1502・TD-1503・TD-1508、2026-12-15）、第 1 版からの直し（Coordinator の裁定）、手本の出所、棄却した案、Q2 の答え。D-093 の entry に `Superseded in part by: D-192` の行（(2) の行き先の列のうち issue comment と、行き先の置き場）を足す。
+20. `docs/decision-log.md`: 新しい D を足す。番号は、起票の時点の次の D-192 を予約する。並走の lane が先に同じ番号で merge したら、この lane が merge の前に採り直す。中身は、組み直しの理由、置き場の決まり（共通の規則は AGENTS.md とそこからの link、Claude だけの補助は CLAUDE.md、Codex だけの補助は `docs/agent-guidance/` と `.codex/README.md`、承認の境界の本文は保護つきの別の文書、入口には印つきの一覧）、owner の決定（TD-1502・TD-1503・TD-1508・TD-1510、2026-12-15・2026-12-16）、第 1 版からの直し（Coordinator の裁定）、手本の出所、棄却した案。D-093 の entry に `Superseded in part by: D-192` の行（(2) の行き先の列のうち issue comment と、行き先の置き場）を足す。
 21. `docs/backlog.md`: 「ハーネスの文書の軽い道で進める follow-up」の (1) に、AGENTS.md と CLAUDE.md の中の Memory Model の重複は D-192 で 1 つにした、と書き足す（残りの重複は (1) に残す）。
 
 ### 照らすだけで変えない file
@@ -198,8 +198,8 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 | A7f | R4 の `r4` の承認は別に要る | approval-boundaries | 同上、AGENTS.md の一覧の 1 行 | 移す |
 | A7g | lane の中で分かっている docs の直しは Ready の前に同じ PR へ、名指しの follow-up の docs の PR は承認に含む（内容が外れたら切れる、review は省かない） | approval-boundaries | 新しい文書の「Ready と merge の承認」 | 移して開く |
 | A7h | 常設の委任の 1: lane の外の目視の要らない R0 で `workflow=true` の path に触れないもの。すぐ PR を作り、`Merge gate` の後に ready と merge まで進め、次の返答と handoff で報告し、main へ直接 push しない（D-145 (14)・D-152） | approval-boundaries | 新しい文書の「常設の委任」 | 移して開く。進め方・報告・直接 push の禁止は今も 2 つの委任の両方に掛かるので、親の項目の文に置く |
-| A7i | 常設の委任の 2: 規則の文書に触れる目視の要らない R0 と目視の要らない R1 で、全部がハーネスの文書で保護の範囲に触れないもの（D-185）。path ごとの classifier の確かめ、入口の file を含まないこと、PR body の委任の行 | approval-boundaries | 同上 | 移して開く。Q2 を入れたときは、含まない file に承認の境界の文書を足す |
-| A7j | 入口の file を変える PR と検査の code の R2 は owner の Ready・merge の承認を待つ | approval-boundaries | 同上、AGENTS.md の一覧の 1 行 | 移す。Q2 を入れたときは、承認の境界の文書を変える PR も足す |
+| A7i | 常設の委任の 2: 規則の文書に触れる目視の要らない R0 と目視の要らない R1 で、全部がハーネスの文書で保護の範囲に触れないもの（D-185）。path ごとの classifier の確かめ、入口の file を含まないこと、PR body の委任の行 | approval-boundaries | 同上 | 意味を変える（TD-1510）。移して開き、含まない file の列に承認の境界の文書（`docs/agent-guidance/approval-boundaries.md`）を足す。文は Design Readiness の「決まったこと」の Q2 |
+| A7j | 入口の file を変える PR と検査の code の R2 は owner の Ready・merge の承認を待つ | approval-boundaries | 同上、AGENTS.md の一覧の 1 行 | 意味を変える（TD-1510）。承認の境界の文書を変える PR も、owner の承認を待つ列に足す。文は同じく Q2 |
 | A7k | 委任の範囲の正本はこの項目 | approval-boundaries | 新しい文書の「常設の委任」 | 移す。親の項目の文に置く |
 | A7l | 複数に当たって owner 側を含むときと、裁定権の所在が争点のときは owner へ送る | approval-boundaries | 新しい文書の「owner へ送る問い」 | 移して、子の箇条書きの 1 つにする |
 | A8 | 店主への問いは Issue に書かず owner への問い合わせで送り、答えは台帳へ、Issue は現場の手順書（D-127）、§5.1 の issue の形 | approval-boundaries | 新しい文書の「店主への問い」 | 移す |
@@ -228,12 +228,13 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 - AC10 classifier: `printf '%s\n' docs/agent-guidance/approval-boundaries.md | bash scripts/ci/classify-changes.sh --files-from-stdin` が `docs=true` と `workflow=true` を出し、ほかの flag が false。`bash scripts/tests/classify-changes.test.sh` が新しい path を含めて exit 0。
 - AC11 検査: `bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan docs/plans/2026-12-16-agents-md-reorg.md` が ERROR なし。`bash scripts/tests/run-workflow-tests.sh` と `bash scripts/check-workflow-git.sh` が exit 0。既存の試験の file の差分は、Scope の 4・5 に書いた所だけ。
 - AC12 mutation: `test_moved_approval_boundaries_stay_protected` と `test_approval_entry_stays_protected` が実装の版で通り、Test Plan の anti-tautology の行の 2 つの版で red になる（出力を PR の comment に置く）。
+- AC13 委任の外（TD-1510）: 新しい文書の「常設の委任」の印の中に、Design Readiness の「決まったこと」の Q2 の 2 文がそのまま入る（`rg -c 'docs/agent-guidance/approval-boundaries\.md' docs/agent-guidance/approval-boundaries.md` が 1 以上で、その当たりが印の中）。AGENTS.md の一覧の入口の file の行にも承認の境界の文書がある。`test_moved_approval_boundaries_stay_protected` が、その 2 文から path を外した R0・R1 の PR が止まることを確かめる。
 
 ## Design Readiness
 
 - 引用する設計正本: D-034（入口）、D-093（入口文書の単一所有、問い合わせの行き先、review の規範を code_review に統合）、D-179（owner への問いの置き場）、D-185・D-186（保護の範囲・委任・単純な形）、D-098（DEV_WORKFLOW の Workflow State の `stop-cases` が挙げる安全の境界）、D-145、D-059（project hook 0 本）、`scripts/pr-gate.py` の保護の定義、[DEV_WORKFLOW](../DEV_WORKFLOW.md) の Risk Tiers・Workflow State・Implementation Rules・Review Rules・承認依頼、[merge-evidence](../agent-guidance/merge-evidence.md) の状態と非CI記録・実行手順。
 - 必要な設計成果物: decision-log の D-192 を同じ PR で足す（updated in this PR）。置き場の決まりの正本は AGENTS.md の Session Start の 1 行（S7）で、rule-map から引く。ほかの正本は existing sufficient。
-- plan にしかない durable な判断の昇格先: 下の「決めたこと」の 1〜7、TD-1508 の決定、Q2 の答えを D-192 に書く。
+- plan にしかない durable な判断の昇格先: 下の「決めたこと」の 1〜7 と、「決まったこと」の Q1（TD-1508）・Q2（TD-1510）を D-192 に書く。
 
 手本から採った考えと採らなかった考え（2026-12-15 に読んだ）:
 
@@ -247,7 +248,7 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 
 決めたこと:
 
-1. 承認の境界の本文を新しい文書へ移し、helper の保護（`DEFINED` の file と、節の本文全体を囲む印）に入れる。AGENTS.md には、owner に聞くことの一覧を印つきで残し、2 か所を守る（理由は Scope の「`scripts/pr-gate.py` の変える所」）。第 1 版は保護の範囲を全部入口に残したが、入口が短くならなかった。保護を移した先にも掛ければ、第 1 版で挙げた懸念（入口でない file の印の外に食い違う文を足せる）は、案内の行のあたりの 1 か所を除いて塞がる。残る 1 か所は Q2 で諮る。
+1. 承認の境界の本文を新しい文書へ移し、helper の保護（`DEFINED` の file と、節の本文全体を囲む印）に入れる。AGENTS.md には、owner に聞くことの一覧を印つきで残し、2 か所を守る（理由は Scope の「`scripts/pr-gate.py` の変える所」）。第 1 版は保護の範囲を全部入口に残したが、入口が短くならなかった。保護を移した先にも掛ければ、第 1 版で挙げた懸念（入口でない file の印の外に食い違う文を足せる）は、案内の行のあたりの 1 か所を除いて塞がる。残る 1 か所は、委任の側で塞ぐ（「決まったこと」の Q2）。
 2. Safety と npm 供給網ガードは、AGENTS.md に丸ごと残す（理由は Scope）。
 3. 毎回の入口の線でない細部は、今ある正本へ寄せる。D-147 の全文は DEV_WORKFLOW の Implementation Rules（実装と docs を書く前に読む所）、W14 は DEV_WORKFLOW の承認依頼、review の読む範囲の決まりは code_review.md（D-093 (3) で review の規範をまとめた所）、K4 は `.codex/README.md`。Session Start は唯一の入口のまま残し、移した先へ送る行を持つ（D-034）。移した文は、DEV_WORKFLOW・code_review の中の印の外に入るので、直すときは今のその文書と同じ道（ハーネスの文書の R1 と常設の委任）になる。
 4. DEV_WORKFLOW の Verification Gates の command の表は、AGENTS.md へ動かさない。表を 2 か所に持つのは手本（aaif）が避けるとする形で、AGENTS.md の Commands は、今 AGENTS.md にある command の事実を 1 か所に集め、ほかは表への link といつ読むかの 1 行で済ます。
@@ -261,14 +262,12 @@ Owner に聞くことの一覧（印の中）に置くのは、次の 6 行と�
 
 - Q1（helper の record を承認なしで書いてよいか）: 案 A に決まった（2026-12-15、repo 外の回答台帳 TD-1508）。helper の record も、Coordinator が承認なしで書く。Ready・merge には、今のまま owner の承認が要る。merge-evidence の 2 文は Scope の 11 のとおりにし、上の 6 の文の括弧は「helper の record」とする。
 
-owner に諮る所（今の文・変えた後の文・理由）: 組み直しの中で、TD-1502・TD-1508 のほかに意味を変えたほうがよいと思った所は 1 つある。
-
-- Q2: 承認の境界の文書を、入口の file と同じく常設の委任の外に置くか。
+- Q2（承認の境界の文書を、入口の file と同じく常設の委任の外に置くか）: 推奨の案に決まった（2026-12-16、repo 外の回答台帳 TD-1510）。新しい文書の「常設の委任」の印の中の 2 文を、次のとおりにする。
   - 今の文（A7i・A7j）: 「…入口の file（file 名が大文字小文字を問わず `AGENTS.md`・`CLAUDE.md` のもの）を含まないことを確かめ…」と「入口の file を変える PR と検査の code の R2 は owner の Ready・merge の承認を待つ。」
-  - 変えた後の文（推奨）: 「…入口の file（file 名が大文字小文字を問わず `AGENTS.md`・`CLAUDE.md` のもの）と承認の境界の文書（`docs/agent-guidance/approval-boundaries.md`）を含まないことを確かめ…」と「入口の file・承認の境界の文書を変える PR と検査の code の R2 は owner の Ready・merge の承認を待つ。」
-  - 理由: 今は承認の境界の文が入口の file にあるので、どこを直すにも owner の Ready・merge の承認が要る。移した後も、印の中を変える PR は helper が止めて R3 に回す。しかし、見出し 1 と最初の見出し 2 の間に普通の行を足す PR は helper が止めず（Scope の「classifier と常設の委任の確かめ」で helper の関数を呼んで確かめた）、R1 の常設の委任で owner の承認も review も無しに merge できる。この 1 文を足せば、移した後も今と同じ強さになる。足さなければ、残り方は DEV_WORKFLOW ほかの定義の file と同じで、D-185 の Guarantee range のとおり Safety の F6 で扱う。
-  - 推奨の確かさ: helper が止めないことは code で確かめた。owner がこの強さを保ちたいかは、まだ確かめていない。
-  - 聞く時: 計画の review の後、計画を固定する前に Coordinator が owner に聞く。答えと日付をこの項目に書いてから `scripts/plan-approve.sh` を回す。足さないと決まったら、Scope の A7i・A7j の行と AGENTS.md の一覧の該当の行から、承認の境界の文書の語を外す。
+  - 変えた後の文: 「…入口の file（file 名が大文字小文字を問わず `AGENTS.md`・`CLAUDE.md` のもの）と承認の境界の文書（`docs/agent-guidance/approval-boundaries.md`）を含まないことを確かめ…」と「入口の file・承認の境界の文書を変える PR と検査の code の R2 は owner の Ready・merge の承認を待つ。」
+  - 理由: 移した後も、印の中を変える PR は helper が止めて R3 に回す。しかし、見出し 1 と最初の見出し 2 の間に普通の行を足す PR は helper が止めない（Scope の「classifier と常設の委任の確かめ」で helper の関数を呼んで確かめた）。この 2 文で、そうした PR も owner の Ready・merge の承認を待つので、今（入口の file にあった時）と同じ強さになる。AGENTS.md の一覧の入口の file の行にも、承認の境界の文書を書く。
+
+owner に諮る所: 組み直しの中で、ほかに意味を変えたほうがよいと思った所は無い。D-147・所感の扱い・review の読む範囲の文が印の外の正本へ移る点（「決めたこと」の 3）は、Coordinator が owner に伝えて異論が無かった（2026-12-16）。
 
 前提・制約と延期した design gap:
 
@@ -282,12 +281,12 @@ owner に諮る所（今の文・変えた後の文・理由）: 組み直しの
 絶対保証（cannot happen / always happens）の例外と抜け道:
 
 - helper の印の検査は packet なしの道でだけ動き、この PR（R3 の packet の道）では動かない。移すときに規則が印の外へ漏れても helper は止めないので、新しい試験（Test Plan の 1・2 行目）と、Final Review の対応表の照らしで止める。
-- 新しい文書の見出し 1 と最初の見出し 2 の間の普通の行は、helper が止めない。Q2 を入れればこの文書を変える PR は owner の承認を待つが、それは文の決まりで、helper は確かめない（常設の委任の確かめは今も Coordinator の手順）。
+- 新しい文書の見出し 1 と最初の見出し 2 の間の普通の行は、helper が止めない。この文書を変える PR は、委任の条件の 2 文（印の中、TD-1510）で owner の Ready・merge の承認を待つ。ただし、PR を作る前の委任の確かめは今も Coordinator の手順で、helper は確かめない。これは入口の file（AGENTS.md・CLAUDE.md）の印の外と同じ残り方で、D-185 の Guarantee range のとおりだ。
 - 一覧と本文の言い方が食い違う道は残る。どちらも印の中なので、変えるには R3 の計画と Double Audit が要る。
 - 新しい試験が見るのは、規則ごとに選んだ短い文が印の中に 1 回だけあることまでで、文の意味は見ない。意味は Final Review が対応表で照らす。
 - 項目ごとの印の外に食い違う文を足す道と、CLAUDE.md の import 先を替える道は、D-185 の Guarantee range のまま残る。
 
-判定: ready。ただし Q2 の答えが出るまで計画を固定しない。
+判定: ready。owner に聞く所（Q1・Q2）は、どちらも決まった。
 
 ## Contract Ledger
 
@@ -295,7 +294,7 @@ owner に諮る所（今の文・変えた後の文・理由）: 組み直しの
 |---|---|---|---|---|
 | D-034 | AGENTS.md の Session Start（唯一の入口、R3〜R4 の行、fail-closed） | AGENTS.md の Session Start（S1〜S8）、移した先へ送る行 | `reading-order-drift.test.sh` の entry contract と、その mutation の fixture | 非対象 |
 | D-185 (1) | `scripts/pr-gate.py` の保護の定義（`PROTECTED`・`DEFINED`） | `APPROVAL_DOC` の定数、`approval-boundaries` の付け替え、`approval-entry` の追加、新しい文書と AGENTS.md の印 | `pr-gate.test.py` の Protected の class（既存）と、足す 2 つの試験 | 非対象 |
-| D-185 (3) | 常設の委任（新しい文書の「常設の委任」） | A7h〜A7k を移して開く。Q2 を入れたときは A7i・A7j に承認の境界の文書を足す | 足す試験（委任の文が印の中）、classifier の結果（AC10） | 非対象 |
+| D-185 (3)・TD-1510 | 常設の委任（新しい文書の「常設の委任」）、AGENTS.md の一覧 | A7h〜A7k を移して開き、A7i・A7j に承認の境界の文書を足す | 足す試験（委任の条件の 2 文が印の中にあり、文書の path を名指す）、classifier の結果（AC10）、AC13 | 非対象 |
 | D-186 (1) | 定義の file の単純な形と普通の行 | 新しい文書・AGENTS.md・DEV_WORKFLOW・merge-evidence の全部の行 | `pr-gate.test.py` の Protected の単純な形の試験（DEFINED の全 file を読む。既存） | 非対象 |
 | D-098 | DEV_WORKFLOW の Workflow State の `stop-cases`（Decision and Approval Boundaries の承認境界を含む安全の境界） | 変えない。AGENTS.md の Decision and Approval Boundaries の節を残し、本文へ link する | 既存の Protected の class（`stop-cases` の本文） | 非対象 |
 | D-093 (2)・TD-1502・TD-1508 | 新しい文書の GitHub への書込み・owner へ送る問い、AGENTS.md の一覧、merge-evidence の状態と非CI記録・実行手順 | A6・A7a、AGENTS.md の一覧、merge-evidence.md の 2 文、inventory-code-review の SKILL、decision-log の D-093 の行 | 足す 2 つの試験（PR への comment の文が印の中）と AC4・AC5 の `rg` | 非対象 |
@@ -308,7 +307,7 @@ owner に諮る所（今の文・変えた後の文・理由）: 組み直しの
 | D-030 | AGENTS.md の npm 供給網ガード | そのまま | 既存の Protected の class | 非対象 |
 | MG-D5・MG-D8 | AGENTS.md と DEV_WORKFLOW の直接 UI merge の禁止と残存リスク | W1 をそのまま | `reading-order-drift.test.sh` の merge evidence entry routing | 非対象 |
 | HC-D8 | `.codex/README.md` の必要な範囲だけ読む | K4 の 3 点を足す | `codex-safe-wrappers.test.sh`（既存。T12 の生きた file） | 非対象 |
-| D-192（新） | decision-log | 置き場の決まり、TD-1502・TD-1503・TD-1508、棄却した案、Q2 の答え | `doc-consistency-check.sh` | 非対象 |
+| D-192（新） | decision-log | 置き場の決まり、TD-1502・TD-1503・TD-1508・TD-1510、棄却した案 | `doc-consistency-check.sh` | 非対象 |
 
 ## Test Plan
 
@@ -319,7 +318,8 @@ owner に諮る所（今の文・変えた後の文・理由）: 組み直しの
 | 同上（印を外へ移す mutation） | 印の置き場を変えても気づかない | CLI（試験の中で文を作る。既存の `self.later` の形） | `test_moved_approval_boundaries_stay_protected` | 新しい文書で、(a) 規則の 1 行を印の終わりの後ろへ移した版が `印の対が節の本文全体を囲んでいない（approval-boundaries）` で止まらない、(b) 印の対を AGENTS.md の Working Rules へ移した版が `印が定義の file・節の外（approval-boundaries）` で止まらない、(c) 印の対を消した版が `印が欠ける（approval-boundaries）` で止まらない |
 | 同上（anti-tautology） | 試験が飾りで、規則が漏れても通る | mutation（手元の写しに注入し、commit しない） | 上の 2 つの新しい試験 | 手元の写しで、新しい文書の TD-1502 の項目を見出し 1 の下の案内の行の隣へ移した版と、AGENTS.md の `approval-entry` の始まりの印を消した版で、試験が red にならない |
 | D-185: 新しい文書を消す・rename する | 印を持つ file を軽い道で外せる | CLI（negative） | `test_moved_approval_boundaries_stay_protected` | 新しい文書の削除と rename の R0〜R2 の PR が `印を持つ file の削除・rename・追加` で止まらない |
-| D-185: 残る 1 か所を見える形にする | helper が止めない所が知られないまま残る | CLI（control） | `test_moved_approval_boundaries_stay_protected` | 新しい文書の見出し 1 の下に普通の行を 1 つ足した R1 の PR が、helper を通らない（通ることを control として固定し、Q2 の文の決まりが要る理由を残す。helper がここを止めるようになったら、この行を直す） |
+| TD-1510: helper が止めない案内の行のあたりも、委任の側で owner の承認を待つ | 見出し 1 の下に普通の行を足す PR を、R1 の常設の委任で owner の承認なしに merge できる | unit と CLI（negative） | `test_moved_approval_boundaries_stay_protected` | 委任の条件の 2 文（常設の委任が含まない file の列と、owner の Ready・merge の承認を待つ PR の列）が新しい文書の `approval-boundaries` の印の中に無いか、どちらかが `docs/agent-guidance/approval-boundaries.md` を名指さないか、その path を 2 文から外した R0・R1 の PR が `印の範囲の本文が違う（approval-boundaries）` で止まらない。あわせて、見出し 1 の下に普通の行を足した R1 の PR を helper が通すことを control として確かめ、そこを止める役が helper でなく委任の条件の 2 文であることを試験の comment に書く（helper がここも止めるようになったら、control の行を直す） |
+| TD-1510: 委任の前の path の確かめで当たる | 新しい文書がハーネスの文書と分類されず、委任の前の確かめの手順から外れる | lint | `classify-changes.test.sh`（列に新しい path を足す。AC10） | 新しい path で `docs` か `workflow` が true でない |
 | D-185: 名・置き場・見出し | 名が欠ける、見出しの列が定義と違う | unit | `test_defined_files_hold_every_protected_name`（既存。`g.DEFINED` の期待に新しい文書を足す） | 5 つの定義の file のどれかで、`PROTECTED` の名の印が欠けるか、見出しの列が違う |
 | D-186: 単純な形 | 全角の括弧で始まる行や HTML や fence が入り、packet なしの道の直しが全部 R3 に回る | unit | `test_defined_files_on_main_are_simple`（既存。`DEFINED` から新しい文書を読む） | 新しい文書・AGENTS.md・DEV_WORKFLOW・merge-evidence に単純な形でない行がある |
 | D-185 (3): classifier | 新しい文書がハーネスの文書と分類されず、委任と R1 の道の扱いが変わる | lint | `classify-changes.test.sh`（列に新しい path を足す） | 新しい path で `docs` か `workflow` が true でないか、ほかの flag が true |
