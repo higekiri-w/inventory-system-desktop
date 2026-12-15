@@ -299,7 +299,7 @@ PR body は、squash merge の後に残る変更の履歴になる。commit mess
 - 件名で範囲を言えないときだけ、1〜3 行の本文を足す。
 - `Co-Authored-By` を付けない。
 - PR body は [.github/pull_request_template.md](../.github/pull_request_template.md) を使う。
-- PR body と repo の文書は、owner が直接読めるように原則として日本語で書く。書き方は [書き方ガイド §7](DOC_STYLE_GUIDE.md#7-日本語の文) に従う。ただし、command・function・type・branch・commit の type・ID など、英語が標準の識別子は英語のまま書く。
+- PR body と repo の文書は、owner が直接読めるように原則として日本語で書く。ただし、command・function・type・branch・commit の type・ID など、英語が標準の識別子は英語のまま書く。
 - review comment は [code_review.md](code_review.md) の `P1/P2/P3 - path:line - issue / impact / smallest safe fix`。
 
 ## Done Definition
