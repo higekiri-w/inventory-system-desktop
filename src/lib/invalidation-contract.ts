@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { hashKey, partialMatchKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { queryKeys } from "./query-keys";
 
@@ -268,4 +268,28 @@ export async function invalidateByContract(
   keys: readonly InvalidationKey[],
 ): Promise<void> {
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
+// D-191: C23 は C1 を含む。新商品の入庫では C4 と重なる対象も一度だけ再取得する。
+export async function refreshAfterBatch(
+  queryClient: QueryClient,
+  source: "products" | "receiving" | "receivingWithProducts",
+): Promise<void> {
+  const keys = [
+    ...(source === "products" ? [] : invalidationContract.receiving()),
+    ...(source === "receiving" ? [] : invalidationContract.productCreateSharedJan()),
+  ];
+  const unique = new Map(keys.map((key) => [hashKey(key), key]));
+  await Promise.all(
+    [...unique.values()].map((queryKey) => {
+      // 棚卸しの詳細は C4 の入出庫記録全体でも取得するため、子のキーでは再取得を始めない。
+      const covered = keys.some(
+        (key) => key.length < queryKey.length && partialMatchKey(queryKey, key),
+      );
+      return queryClient.invalidateQueries(
+        { queryKey, refetchType: covered ? "none" : "active" },
+        { throwOnError: true },
+      );
+    }),
+  );
 }

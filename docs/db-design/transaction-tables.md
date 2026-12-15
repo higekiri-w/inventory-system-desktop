@@ -18,15 +18,15 @@
 
 ---
 
-### receiving_drafts（入庫1件の下書き、D-191、実装待ち）
+### receiving_drafts（入庫1件の下書き、D-191）
 
 同じ SQLite に追加。確定済みの伝票と明細の必須列・外部キーは変えない。伝票や仮の商品を作って入力を保存する方式では、未入庫の行が在庫や履歴に紛れる。
 
 | 項目 | 契約 |
 |---|---|
-| draft_id、revision、updated_at | 最初の編集で生成する一意な文字列、正の整数の版、最終保存日時。版は操作成功ごとに進める。 |
+| draft_id、revision、updated_at | 最初の保存に使う一意な文字列（IDは128バイト以内、入力JSONは4 MiB以内）、正の整数の版、最終保存日時。版は操作成功ごとに進める。 |
 | state、format_version、payload | 入力中・削除済み・確定待ち・確定済み。入力形式の版と [44](../function-design/44-cmd-inventory.md) の入力。参照先は確定時に再検査する。 |
-| 要求・結果 | 確定待ちからは送信キー（一意）、対象版、確認集合、照合形式の版と全入力の fingerprint。確定済みは入庫記録のID（一意・外部キー）と行別の確定結果を持つ。 |
+| request_key、request_json、record_id、result_json | 確定待ちからは送信キー（一意）、対象版、確認集合、照合形式の版と全入力の fingerprint。確定済みは入庫記録のID（一意・外部キー）と行別の確定結果を持つ。 |
 
 D-191 の追加移行の制約。DDL は実装時の schema_v22.rs を参照する。ID は空でない文字列主キー、上限128バイト。版は1以上の安全な整数。状態は editing・deleted・pending・committed に限る。状態・更新日時の降順・IDの昇順で探せる索引を持つ。キーと要求は pending と committed のときだけ、入庫IDと結果は committed のときだけ非 NULL とし、DB の CHECK でも組を検査する。形式の版は整数、入力（4 MiB以内）・要求・結果は JSON 文字列。入庫記録は同じキーと `draft-v1:` に続く照合値を既存の再送列に保存し、旧方式と区別する。操作ログは既存の operation_logs に削除・復帰をそれぞれ receiving_draft_delete・receiving_draft_restore として記録する。
 

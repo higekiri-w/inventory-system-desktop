@@ -60,7 +60,7 @@ struct CmdError {
 
 **internal の sanitize 契約（CMD-ERR-D2）**: `CmdError::internal(user_message, detail)` は
 - `message` には操作文脈の日本語定型文言のみを載せる。raw な error Display（SQLite メッセージ、OS error、ファイルパス等）を `message` に混ぜてはならない（`format!("...: {}", e)` パターンの禁止）
-- `detail`（raw な失敗詳細）は error_id とともに `tracing::error!` で診断ログへ記録する
+- `detail`（raw な失敗詳細）は error_id とともに `tracing::error!` で診断ログへ記録する。商品登録の表と入庫の下書き（D-191）では入力を含み得るため、業務エラーの本文や DB の詳細に代えてエラーの種類を記録する。内部エラーの error_id は残す。
 - 旧記載の「操作ログID（operation_logs）」による相関は実装と乖離していたため、相関キーは error_id × 診断ログに確定した（D-053）
 
 BizError → CmdError の変換ルール:
@@ -72,12 +72,19 @@ BizError → CmdError の変換ルール:
 - BizError::StocktakeGuard { message, recovery } → CmdError { kind: CmdErrorKind::StocktakeGuard, message, stocktake_recovery: Some(recovery) }（冒頭の D-118 の節、b1）
 - POS連携追加分（ImportError / SettlementConflict / IdempotencyConflict / ExportError）は 41-cmd-pos.md 17.4 を参照
 
-#### 商品の表（CMD-01、REQ-101・103、D-191、実装待ち）
+#### 商品の表（CMD-01、REQ-101・103、D-191）
+
+```rust
+fn lookup_product_number(state: State<AppState>, number: String) -> Result<Vec<ProductWithRelations>, CmdError>
+fn create_product_batch(state: State<AppState>, req: ProductBatchRequest) -> Result<ProductBatchResult, CmdError>
+fn get_unconfirmed_product_batch(state: State<AppState>) -> Result<Option<batch::UnconfirmedProductBatch>, CmdError>
+fn acknowledge_product_batch(state: State<AppState>, idempotency_key: String) -> Result<(), CmdError>
+```
 
 - `lookup_product_number(number)` は文字列を受け、[20](20-io-product-repo.md) の完全一致を返す。商品コード・元JAN・店内コードと一致種別を保ち、廃番を示す。UI は入庫候補と登録確認を分ける。検索失敗は空配列に置き換えない。
 - `create_product_batch(req)` は `ProductBatchRequest` として `idempotency_key` と順序付き `rows`、別品と確認した群 `confirmations` を受ける。行は `row_id`（表内で一意の文字列）、単品の新規商品項目、任意の `initial_stock`。単品の再送キー・再登録指定・候補キーは行に持たない。確認は元JANごとの既存商品キーと今回の行IDの集合。未確認のJANを番号なしの null に置き換えない。番号は文字列、数量・価格は単品と同じ整数。検証は BIZ に委ねる。
 - `get_unconfirmed_product_batch` は未確認の単独表だけをキー・登録時刻・保存した結果とともに返す。正常に読み終えて該当なしの場合だけ空とする。`acknowledge_product_batch` は表示したキーが一致する単独表だけを確認済みにする。同じ確認の再送は安全に受け、古いキーで次の結果を消さない。どちらも登録や再発番を行わない。JAN なしでの確定直後に終了し、次回の表で同じ番号に辿れること、再送・古い確認・連打・読取り失敗・単品との混同を検査する。
-- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（未割当は null）、新たに番号が付いた既存品と警告。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
+- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（未割当は null）、確定時の販売番号 `sales_number` とレジ登録対象の印 `plu_target`、新たに番号が付いた既存品と警告。旧結果で値が欠けても商品コードを販売番号とみなさず、レジ登録の要否を推測しない。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
 
 ### 5.4 各コマンドの関数仕様
 

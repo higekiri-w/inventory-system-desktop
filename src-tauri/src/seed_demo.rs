@@ -129,6 +129,7 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
         "stocktake_items",
         "stocktakes",
         "receiving_items",
+        "receiving_drafts",
         "receiving_records",
         // wholesalers は receiving_records から参照される（D-178）
         "wholesalers",
