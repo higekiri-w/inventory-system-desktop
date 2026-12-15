@@ -41,7 +41,7 @@ Goal Invariant:
 
 ## Scope
 
-起点は main の e7088a90。Rust の相対パスは `src-tauri/src/` 基準。
+起点は main の 1126f6e1（起票は e7088a90。#392 の merge の後に取り込んだ）。Rust の相対パスは `src-tauri/src/` 基準。
 
 - S1 移行（22 の新しい §32、MNT-03-D31）。`db/schema_v24.rs` を足し、`db/migration.rs` と `db/mod.rs` に登録する。版は、今の最新の 23 の次にする（`rg -n "version: 2[0-9]," src-tauri/src/db/migration.rs` の出力は 150・155・160・165 行で、版 20〜23）。並走する lane が先に 24 を使ったら、後に merge する側が次の空き番を取る。移行は 1 つの TX で、次の順に行う（形は 22 §30 の v21 と同じ）。
   1. 新しい表 `instore_code_csv_lines` を作る。列は、内容hash の全桁・元行・使った予約の店内コードで、主キーは内容hash と元行。店内コードは `instore_code_reservations(instore_code)` を外部キーで指す。
@@ -59,9 +59,9 @@ Goal Invariant:
   - 71 §71.7 の手順 2a と 6a の 5: 一組で引き継ぐ採番表に、準備の対応を含める。
   - 60 §60.3「準備した画面で取り込む」の 5: 「このPCで元行に予約した番号」を、使い直した予約を含む言い方にする。
   - `docs/function-design/90-traceability.md` を `cd src-tauri && cargo slot run --bin generate_traceability` で作り直す（試験を足すと件数が変わる）。
-- S7 片付け（TD-765 の B、同じ PR）。`docs/backlog.md` の `instore-csv-corrected-reprepare` の項目を外す。merge 済みの `docs/plans/2026-12-10-instore-code-products-csv.md` には、その anchor への link が 2 つある（Scope の REQ-104 の行と、L3 の観点の表の TD-1307 の行。`rg -c "instore-csv-corrected-reprepare"` で 2）。どちらもこの packet へ付け替える。変えるのは link だけで、Workflow State の節には触れない（DEV_WORKFLOW の Workflow State 節は、merge 済みの packet の link の直しを許し、Workflow State の節の変更を ERROR にする）。
-- 変えないもの: CMD・DTO・生成 bindings・frontend、30 §4.3 の許す組と `assign`、復元で採番表を採るかどうかの判定（`covers`）、`docs/initial-load-runbook.md`、`docs/Plans.md`。
-- 並走する lane との重なり（起票の時点で `git diff --name-only` で確かめた）。PR #392（`docs/plans-gate22`）は、この lane が外す backlog の項目の行を書き換える。後に merge する側が、その行を外す形で解く。PR #391（②）は、今の差分が packet だけで、その packet の Scope が `biz/product_service.rs` を挙げる。この lane がその file で変えるのは、試験の `insert_reservation` の呼び出し 1 行だけだ。#391 は migration を足さない（同じ packet の Risk の節）。
+- S7 片付け（TD-765 の B、同じ PR）。`docs/backlog.md` の `instore-csv-corrected-reprepare` の項目を外す。merge 済みの `docs/plans/2026-12-10-instore-code-products-csv.md` には、その anchor への link が 2 つある（Scope の REQ-104 の行と、L3 の観点の表の TD-1307 の行。`rg -c "instore-csv-corrected-reprepare"` で 2）。どちらもこの packet へ付け替える。変えるのは link だけで、Workflow State の節には触れない（DEV_WORKFLOW の Workflow State 節は、merge 済みの packet の link の直しを許し、Workflow State の節の変更を ERROR にする）。`docs/Plans.md` の関門 21 の行からは、「直した CSV の準備し直しの修正（backlog の…の項目）も④に含め、②と並行して先に直す（owner の決定 2026-12-15、repo 外の回答台帳 TD-1495）。」の 1 文を外す（#392 で入った文で、この lane の merge で済む。外さないと AC6 の `rg` が当たる）。
+- 変えないもの: CMD・DTO・生成 bindings・frontend、30 §4.3 の許す組と `assign`、復元で採番表を採るかどうかの判定（`covers`）、`docs/initial-load-runbook.md`、`docs/Plans.md` の S7 の 1 文の外。
+- 並走する lane との重なり（起票の時点で `git diff --name-only` で確かめた）。PR #392 は merge 済みで、取り込んだ（backlog の項目の行は書き換わったが、外すことは変わらない）。PR #391（②）は、今の差分が packet だけで、その packet の Scope が `biz/product_service.rs` を挙げる。この lane がその file で変えるのは、試験の `insert_reservation` の呼び出し 1 行だけだ。#391 は migration を足さない（同じ packet の Risk の節）。
 
 ## Acceptance Criteria
 
