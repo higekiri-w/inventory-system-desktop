@@ -285,7 +285,7 @@ pub fn run() {
 
 #### 70.7.1 CMD層: ERRORログの追加
 
-**対象**: `From<BizError> for CmdError` の変換処理（`cmd/mod.rs`）
+**対象**: `cmd/mod.rs` の業務エラー変換。商品登録の表と入庫の下書きは、入力本文が診断ログに残らないよう [CMD-ERR-D2](40-cmd-product.md) に従って記録する。
 
 **方針**: BizError → CmdError 変換時に、全variantで `tracing::error!` を出力する。これによりCMD層を通る全エラーが自動的に1回だけ記録される。
 

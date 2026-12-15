@@ -42,6 +42,7 @@ export function buildReceivingSignature(values: ReceivingFormValues): string {
 export function buildReceivingRequest(
   values: ReceivingFormValues,
   idempotencyKey: string,
+  hasNewRows = false,
 ): BuildReceivingRequestResult {
   const errors: ReceivingFormErrors = {};
   const rowErrors: Record<string, string> = {};
@@ -55,7 +56,7 @@ export function buildReceivingRequest(
   if (values.slipDate !== null && values.slipDate > receivingDate) {
     errors.slipDate = "伝票の日付は届いた日より後にできません";
   }
-  if (values.rows.length === 0) {
+  if (values.rows.length === 0 && !hasNewRows) {
     errors.items = "明細が1件以上必要です";
   }
 

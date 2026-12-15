@@ -12,6 +12,8 @@ function makeValues(overrides: Partial<ReceivingFormValues> = {}): ReceivingForm
     note: "",
     rows: [
       {
+        rowId: "item-P-001",
+        autoNumbers: [],
         productCode: "P-001",
         productName: "はさみ",
         stockUnit: "pcs",
@@ -65,6 +67,8 @@ describe("receiving-request (UI-02-D7/D8 / REQ-201)", () => {
         receivingDate: "",
         rows: [
           {
+            rowId: "item-P-001",
+            autoNumbers: [],
             productCode: "P-001",
             productName: "はさみ",
             stockUnit: "pcs",
@@ -102,7 +106,17 @@ describe("receiving-request の単位と上限（REQ-201 / UI-02-D7 / SPEC-UNIT-
   const build = (stockUnit: "m" | "pcs", quantity: string, costPrice = "333") =>
     buildReceivingRequest(
       makeValues({
-        rows: [{ productCode: "P-U", productName: "合成", stockUnit, quantity, costPrice }],
+        rows: [
+          {
+            rowId: "item-P-U",
+            autoNumbers: [],
+            productCode: "P-U",
+            productName: "合成",
+            stockUnit,
+            quantity,
+            costPrice,
+          },
+        ],
       }),
       "key-u",
     );

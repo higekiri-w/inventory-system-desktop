@@ -40,7 +40,7 @@ pub struct ReceivingItemInput {
 }
 
 /// 入庫記録の結果
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ReceivingCreateResult {
     pub record_id: i64,
     pub created: bool,
@@ -50,7 +50,7 @@ pub struct ReceivingCreateResult {
 }
 
 /// 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CostDiff {
     pub product_code: String,
     pub product_name: String,
@@ -133,6 +133,27 @@ pub fn create_receiving(
         }
     }
 
+    validate_receipt(conn, &req)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(DbError::from)?;
+    if crate::db::receiving_draft_repo::has_request(&tx, &normalized_key)? {
+        return Err(BizError::IdempotencyConflict(
+            "下書きの確定に使用した鍵です".into(),
+        ));
+    }
+    let mut result = write_receipt(&tx, &req, normalized_key, fingerprint)?;
+    tx.commit().map_err(DbError::from)?;
+    if result.created {
+        result.cost_diffs = detect_cost_diffs(conn, &req, result.record_id);
+    }
+    Ok(result)
+}
+
+pub(super) fn validate_receipt(
+    conn: &DbConnection,
+    req: &ReceivingCreateRequest,
+) -> Result<(), BizError> {
     // バリデーション（DB参照あり）
     let mut line_centis = Vec::with_capacity(req.items.len());
     for (i, item) in req.items.iter().enumerate() {
@@ -187,14 +208,18 @@ pub fn create_receiving(
         }
     }
 
-    // トランザクション
-    let tx = conn
-        .transaction()
-        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    Ok(())
+}
 
+pub(super) fn write_receipt(
+    tx: &rusqlite::Transaction<'_>,
+    req: &ReceivingCreateRequest,
+    normalized_key: String,
+    fingerprint: String,
+) -> Result<ReceivingCreateResult, BizError> {
     // ヘッダ INSERT（race condition 対策: DuplicateKey ハンドリング）
     let record_id = match receiving_repo::insert_receiving_record(
-        &tx,
+        tx,
         &crate::db::receiving_repo::NewReceivingRecord {
             supplier_id: req.supplier_id,
             receiving_date: req.receiving_date.clone(),
@@ -209,7 +234,7 @@ pub fn create_receiving(
         Err(DbError::DuplicateKey(_)) => {
             // Race condition: 別スレッドが先に INSERT した
             let (existing_id, existing_fp) =
-                receiving_repo::find_receiving_by_idempotency_key(&tx, &normalized_key)?
+                receiving_repo::find_receiving_by_idempotency_key(tx, &normalized_key)?
                     .ok_or_else(|| {
                         BizError::DatabaseError(DbError::QueryFailed(
                             "DuplicateKey後にレコードが見つかりません".to_string(),
@@ -237,7 +262,7 @@ pub fn create_receiving(
     let mut stock_warnings_map: BTreeMap<String, String> = BTreeMap::new();
     for item in &req.items {
         receiving_repo::insert_receiving_item(
-            &tx,
+            tx,
             &crate::db::receiving_repo::NewReceivingItem {
                 receiving_record_id: record_id,
                 product_code: item.product_code.clone(),
@@ -246,7 +271,7 @@ pub fn create_receiving(
             },
         )?;
         let outcome = apply_stock_change(
-            &tx,
+            tx,
             &item.product_code,
             &req.receiving_date,
             item.quantity,
@@ -275,7 +300,7 @@ pub fn create_receiving(
         "idempotency_key": normalized_key,
     });
     system_repo::insert_operation_log(
-        &tx,
+        tx,
         &crate::db::system_repo::NewOperationLog {
             operation_type: "receiving_create".to_string(),
             summary: format!("入庫記録作成（{}明細）", req.items.len()),
@@ -283,14 +308,25 @@ pub fn create_receiving(
         },
     )?;
 
-    tx.commit()
-        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    Ok(ReceivingCreateResult {
+        record_id,
+        created: true,
+        idempotent_replay: false,
+        stock_warnings,
+        cost_diffs: vec![],
+    })
+}
 
+pub(super) fn detect_cost_diffs(
+    conn: &DbConnection,
+    req: &ReceivingCreateRequest,
+    record_id: i64,
+) -> Vec<CostDiff> {
     // SPEC-PRV-D8 / REQ-209: 保存済み入庫に影響させない COMMIT 後の差分検出。
     // 1 件でも読取りに失敗した場合は部分結果を返さず、警告を記録して空配列にする。
     let mut detected_cost_diffs = Vec::new();
     let mut detection_failed = false;
-    for item in &req.items {
+    for (index, item) in req.items.iter().enumerate() {
         match product_repo::find_by_product_code(conn, &item.product_code) {
             Ok(Some(product)) => {
                 if item.cost_price_centi != product.product.cost_price_centi {
@@ -304,7 +340,7 @@ pub fn create_receiving(
             }
             Ok(None) => {
                 tracing::warn!(
-                    product_code = %item.product_code,
+                    line = index + 1,
                     record_id,
                     "入庫保存後の原価差分検出で商品が見つかりませんでした"
                 );
@@ -313,8 +349,8 @@ pub fn create_receiving(
             }
             Err(error) => {
                 tracing::warn!(
-                    ?error,
-                    product_code = %item.product_code,
+                    kind = error.category(),
+                    line = index + 1,
                     record_id,
                     "入庫保存後の原価差分検出に失敗しました"
                 );
@@ -323,19 +359,11 @@ pub fn create_receiving(
             }
         }
     }
-    let cost_diffs = if detection_failed {
+    if detection_failed {
         vec![]
     } else {
         detected_cost_diffs
-    };
-
-    Ok(ReceivingCreateResult {
-        record_id,
-        created: true,
-        idempotent_replay: false,
-        stock_warnings,
-        cost_diffs,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -746,6 +774,19 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(pb.product.stock_quantity, 10);
+    }
+
+    #[test]
+    fn test_receiving_req209_req700_cost_warning_omits_input() {
+        let (_dir, conn) = setup_test_db();
+        let req = make_receiving_req("warn", vec![receiving_item("PRIVATE-MISSING", 1, 500)]);
+        let (diffs, log) = crate::test_tracing::capture(|| detect_cost_diffs(&conn, &req, 73));
+        assert!(diffs.is_empty());
+        assert!(log.contains("record_id=73") && !log.contains("PRIVATE-MISSING"));
+        let empty_db = rusqlite::Connection::open_in_memory().unwrap();
+        let (diffs, log) = crate::test_tracing::capture(|| detect_cost_diffs(&empty_db, &req, 74));
+        assert!(diffs.is_empty());
+        assert!(log.contains("QueryFailed") && !log.contains("PRIVATE-MISSING"));
     }
 
     #[test]

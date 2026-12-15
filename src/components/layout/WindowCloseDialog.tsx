@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   closeWindowCloseDialog,
+  isBusyKind,
   getWindowCloseDialogKind,
   registerWindowCloseDialog,
   subscribeWindowCloseDialog,
@@ -47,6 +48,32 @@ const ROLLBACK_CHECK =
   "、取消済みかを確かめてください。取消済みでなければ、もう一度取り消してください。";
 
 const COPY: Record<WindowCloseGuardKind, WindowCloseDialogCopy> = {
+  "draft-saving": {
+    title: "下書きを保存しています",
+    description:
+      "いま閉じると、直近の変更が残らないことがあります。次回は入庫記録で下書きを確認してください。",
+    stay: "待つ",
+    close: "閉じる",
+  },
+  "receipt-committing": {
+    title: "入庫を確定しています",
+    description:
+      "次回は入庫記録で「確定待ち」と「確定結果を見る」を確認してください。どちらにもない場合は入力中の下書きを確認してください。",
+    stay: "待つ",
+    close: "閉じる",
+  },
+  "draft-dirty": {
+    title: "下書きに保存していない変更があります",
+    description: "閉じると、最後に保存した後の変更だけが失われます。",
+    stay: "編集を続ける",
+    close: "変更を破棄して閉じる",
+  },
+  "draft-unknown": {
+    title: "下書きの保存結果を確認できません",
+    description: "最新の変更が残らない可能性があります。次回は入庫記録で下書きを確認してください。",
+    stay: "編集を続ける",
+    close: "閉じる",
+  },
   dirty: {
     title: "編集内容が保存されていません",
     description: "このまま閉じると、入力した内容は破棄されます。",
@@ -137,7 +164,7 @@ export function WindowCloseDialog() {
         onEscapeKeyDown={(event) => {
           // DSR-20 硬化条件 (b): 未保存内容を破棄するか継続するかを明示選択させる（UI-USW-D2 と同じ）。
           // 進行中の窓の Esc は「待つ」と同じなので止めない。
-          if (kind === "dirty") event.preventDefault();
+          if (!isBusyKind(kind)) event.preventDefault();
         }}
       >
         <AlertDialogHeader>

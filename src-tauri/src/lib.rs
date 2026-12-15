@@ -349,6 +349,10 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
     let builder = Builder::<tauri::Wry>::new().commands(collect_commands![
         // CMD-01: 商品管理
         cmd::product_cmd::create_product,
+        cmd::product_cmd::lookup_product_number,
+        cmd::product_cmd::create_product_batch,
+        cmd::product_cmd::get_unconfirmed_product_batch,
+        cmd::product_cmd::acknowledge_product_batch,
         cmd::product_cmd::update_product,
         cmd::product_cmd::revise_product_price,
         cmd::product_cmd::toggle_discontinue,
@@ -372,6 +376,11 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::commit_import,
         // CMD-02: 入庫
         cmd::receiving_cmd::create_receiving,
+        cmd::receiving_cmd::list_receiving_drafts,
+        cmd::receiving_cmd::get_receiving_draft,
+        cmd::receiving_cmd::save_receiving_draft,
+        cmd::receiving_cmd::set_receiving_draft_deleted,
+        cmd::receiving_cmd::commit_receiving_draft,
         cmd::receiving_cmd::list_receivings,
         cmd::receiving_cmd::get_receiving_record,
         // CMD-03: 返品・交換
@@ -2119,6 +2128,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // CMD-01: 商品管理
             cmd::product_cmd::create_product,
+            cmd::product_cmd::lookup_product_number,
+            cmd::product_cmd::create_product_batch,
+            cmd::product_cmd::get_unconfirmed_product_batch,
+            cmd::product_cmd::acknowledge_product_batch,
             cmd::product_cmd::update_product,
             cmd::product_cmd::revise_product_price,
             cmd::product_cmd::toggle_discontinue,
@@ -2142,6 +2155,11 @@ pub fn run() {
             cmd::product_cmd::commit_import,
             // CMD-02: 入庫
             cmd::receiving_cmd::create_receiving,
+            cmd::receiving_cmd::list_receiving_drafts,
+            cmd::receiving_cmd::get_receiving_draft,
+            cmd::receiving_cmd::save_receiving_draft,
+            cmd::receiving_cmd::set_receiving_draft_deleted,
+            cmd::receiving_cmd::commit_receiving_draft,
             cmd::receiving_cmd::list_receivings,
             cmd::receiving_cmd::get_receiving_record,
             // CMD-03: 返品・交換

@@ -12,6 +12,8 @@ export const OPERATION_TYPE_LABELS: Partial<Record<string, OperationTypeLabel>> 
   product_bulk_plu_target: { category: "商品管理", label: "PLU 対象一括切替" },
   supplier_rename: { category: "取引先管理", label: "取引先の改名" },
   supplier_merge: { category: "取引先管理", label: "取引先の統合" },
+  receiving_draft_delete: { category: "入出庫", label: "入庫下書きの削除" },
+  receiving_draft_restore: { category: "入出庫", label: "入庫下書きの復帰" },
   receiving_create: { category: "入出庫", label: "入庫記録" },
   return_create: { category: "入出庫", label: "返品・交換記録" },
   manual_sale_create: { category: "入出庫", label: "手動販売出庫記録" },

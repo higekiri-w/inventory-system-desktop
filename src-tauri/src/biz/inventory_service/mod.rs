@@ -8,6 +8,7 @@
 mod cancel;
 mod common;
 mod disposal;
+pub(crate) mod drafts;
 mod list;
 mod manual_sale;
 mod receiving;

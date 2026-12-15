@@ -28,6 +28,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178、migration v19） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
 | 5 | receiving_items | トランザクション | REQ-201 | 入庫記録明細（商品ごと） |
+| 5a | receiving_drafts | トランザクション | REQ-201 | 入庫下書き・確定待ち・再送結果（v22） |
 | 6 | return_records | トランザクション | REQ-202 | 返品・交換記録ヘッダ |
 | 7 | return_items | トランザクション | REQ-202 | 返品・交換記録明細（商品ごと） |
 | 8 | manual_sales | トランザクション | REQ-203 | 手動販売出庫ヘッダ |
@@ -55,7 +56,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 
 ---
 
-追加予定（D-191、REQ-201）。[下書きと確定結果](db-design/transaction-tables.md) は入庫記録から独立して保存する。[商品登録の表](db-design/master-tables.md) は単独の確定に既存の再送表を用いる。
+D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md) は入庫記録から独立して保存する。[商品登録の表](db-design/master-tables.md) は単独の確定に既存の再送表を用い、v23 で未確認の結果を識別する。
 
 ## テーブル定義（詳細）
 
@@ -65,7 +66,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 |---------|---------|---------|
 | マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | PLU slot | [db-design/plu-tables.md](db-design/plu-tables.md) | plu_slots、PLU snapshot 用 app_settings key |
-| トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, return_records/items, manual_sales/items, disposal_records/items, transfer_records/items |
+| トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, return_records/items, manual_sales/items, disposal_records/items, transfer_records/items |
 | POS連携 | [db-design/pos-tables.md](db-design/pos-tables.md) | csv_imports, csv_import_errors, daily_report_imports, daily_report_summary_lines, daily_report_payment_lines, daily_report_department_lines, B-1/B-2パース仕様, sale_records, ej_records |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stocktake_in_year_receivings, stock_counts, operation_logs, app_settings |
 
