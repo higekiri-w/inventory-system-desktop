@@ -5,15 +5,15 @@
 
 ### 本書のテンプレ判定（業務ロジックあり版、共通 6 項目）
 
-UI 層関数設計書の 2 段階テンプレ（業務ロジック有無で使い分け、`memory/frontend-function-design-granularity.md`）に従い、UI-00 は**業務ロジックあり版**と判定する。
+UI 層の関数設計書には、業務ロジックの有無で使い分ける 2 段階のテンプレがある（`memory/frontend-function-design-granularity.md`）。これに従い、UI-00 は**業務ロジックあり版**と判定する。
 
 **判定根拠**:
 
-- CMD 呼び出し: `commands.getDailySales` / `commands.listLowStock` / `commands.listPluDirty` / `commands.listCsvImports` の 4 件（4 useQuery 並列）
-- 入力バリデーション: なし（純表示画面、入力フォーム無し）
-- 画面内部 state 駆動のフロー分岐: PLU 通知バー条件表示 + 前日未取込み警告 + 部分障害許容時のカード単位 fallback
+- CMD 呼び出し: `commands.getDailySales` / `commands.listLowStock` / `commands.listPluDirty` / `commands.listCsvImports` の 4 件。4 つの useQuery を並列に呼ぶ。
+- 入力バリデーション: なし。表示だけの画面で、入力フォームが無い。
+- 画面内部 state 駆動のフロー分岐: PLU 通知バーの条件つきの表示、前日未取込みの警告、部分障害を許すときのカード単位の fallback がある。
 
-→ **業務ロジックあり版**。共通 6 項目（コンポーネント構成 / React State / CMD 呼び出し / 利用者操作フロー / エラー表示 / ローディング表示）+ ショートカット / 備考 / 非目的 + 更新履歴の 10 章構成。
+以上から、**業務ロジックあり版**とする。本書は 10 章で構成する。共通 6 項目（コンポーネント構成 / React State / CMD 呼び出し / 利用者操作フロー / エラー表示 / ローディング表示）に、ショートカット・備考・非目的と、更新履歴を足した構成だ。
 
 | 種別 | 該当 UI |
 |---|---|
@@ -44,14 +44,14 @@ UI 層関数設計書の 2 段階テンプレ（業務ロジック有無で使�
 
 **接続点**:
 
-- `src/routes/index.tsx` の現行 search_products demo は本 PR commit 5 で `<HomePage />` mount に差し替え
-- TanStack Query は既に `<App />` 直下で QueryClientProvider 接続済（PR #48 commit `c5f3786`）。新規プロバイダ追加なし
+- `src/routes/index.tsx` にある現行の search_products demo は、本 PR の commit 5 で `<HomePage />` の mount に差し替える。
+- TanStack Query は、既に `<App />` の直下で QueryClientProvider に接続済みだ（PR #48 の commit `c5f3786`）。そのため、プロバイダは新しく足さない。
 
 ---
 
 ### 53.2 React State
 
-UI-00 は 4 useQuery（D-3「独立 useQuery × 4」採用）+ 派生値で構成。`useState` ベースの内部 state は持たない。
+UI-00 は、4 つの useQuery と、そこから計算する派生値で構成する（D-3 の「独立 useQuery × 4」を採用）。`useState` ベースの内部 state は持たない。
 
 #### 4 useQuery のデータ
 
@@ -86,19 +86,19 @@ export function countStockStatus(items: ProductWithRelations[]): StockStatusCoun
 }
 ```
 
-純関数化の根拠: テスト容易性（Phase 1 7-7 Vitest 着手後に unit test 追加可能）+ `useHomeSummary` の業務ロジック濃度を下げる（P2-B 反映、レビュー指摘 11 件中の責務整理）。
+純関数にした根拠は 2 つある。1 つは、テストしやすくなることだ（Phase 1 の 7-7 で Vitest に着手した後に、unit test を追加できる）。もう 1 つは、`useHomeSummary` の業務ロジックの濃さを下げられることだ（P2-B の反映。レビュー指摘 11 件のうちの、責務の整理）。
 
 #### bindings.ts の field 命名と直接アクセス方針
 
-specta 自動生成の `src/lib/bindings.ts` では **struct field は snake_case のまま** で出力される（commit 1 `2c1ac37` で確認済、tauri-specta は serde rename を見て決める仕様）。`commands.*` 経由で取得した値を hook 内で派生計算する際、`product.stock_quantity` / `report.department_subtotals` / `csvImport.settlement_date` の **snake_case 直接アクセスを採用**する。変換層は噛まさない（オーバーヘッドゼロ + bindings.ts と TypeScript 型が完全一致 + 命名 1 箇所で済む）。
+`src/lib/bindings.ts` は specta が自動で生成する。このとき、**struct field は snake_case のまま** で出力される（commit 1 `2c1ac37` で確認済み。tauri-specta は serde rename を見て決める仕様だ）。そこで、`commands.*` 経由で取得した値から hook 内で派生値を計算するときは、`product.stock_quantity` / `report.department_subtotals` / `csvImport.settlement_date` のような **snake_case 直接アクセスを採用**する。間に変換層は噛まさない。こうすると、オーバーヘッドがゼロになり、bindings.ts と TypeScript の型が完全に一致し、命名も 1 箇所で済む。
 
-camelCase 変換は **command 引数のみ** に適用される（D-7: `commands.listLowStock(false)` で `includeDiscontinued: boolean` 引数として展開、tauri-specta の自動 rename）。
+camelCase への変換が適用されるのは、**command 引数のみ** だ（D-7。たとえば `commands.listLowStock(false)` は、`includeDiscontinued: boolean` 引数として展開される。tauri-specta の自動 rename による）。
 
 ---
 
 ### 53.3 CMD 呼び出しパターン
 
-D-4 採用 → `src/lib/query-keys.ts` に queryKeys helper を新設し、第 3 要素オブジェクト形式で命名（[UI_TECH_STACK.md §2.5](../UI_TECH_STACK.md) 補強 1 準拠）。直書きはタイポで cache miss が起きるため禁止。
+D-4 を採用し、`src/lib/query-keys.ts` に queryKeys helper を新設する。命名は、第 3 要素をオブジェクトにする形式とする（[UI_TECH_STACK.md §2.5](../UI_TECH_STACK.md) の補強 1 に準拠）。直書きは禁止する。タイポで cache miss が起きるからだ。
 
 #### 4 useQuery の queryKey / queryFn / staleTime / enabled
 
@@ -109,25 +109,25 @@ D-4 採用 → `src/lib/query-keys.ts` に queryKeys helper を新設し、第 3
 | pluDirty | `["plu-dirty"]` | `() => unwrapResult(commands.listPluDirty())` | `30_000`（D-5: PLU は商品編集直後の反映を早める）| `5 * 60_000` | `true` |
 | csvImports | `["csv-imports", "list", { page: 1, perPage: 1 }]` | `() => unwrapResult(commands.listCsvImports(1, 1))` | `60_000`（default）| `10 * 60_000` | `true` |
 
-**`per_page` 上限の責務分離**: `listCsvImports` の `per_page` 上限は IO/CMD 層で保証される（既定上限 100、超過時は `BizError::ValidationFailed` で `CmdError { kind: "validation" }` に変換）。本画面では固定値 `1` のみ使用するため frontend で上限チェック不要。他 useQuery（`listLowStock` / `getDailySales` / `listPluDirty`）はページング非対象のため上限の議論なし。
+**`per_page` 上限の責務分離**: `listCsvImports` の `per_page` の上限は、IO/CMD 層で保証される。既定の上限は 100 で、超えたときは `BizError::ValidationFailed` になり、`CmdError { kind: "validation" }` に変換される。本画面は固定値 `1` だけを使うので、frontend で上限をチェックする必要は無い。他の useQuery（`listLowStock` / `getDailySales` / `listPluDirty`）はページングの対象でないので、上限の議論は無い。
 
-**enabled 一律 true の根拠**（P2-C 反映）: `useYesterdayDate` は常に `string` を返す純関数のため、enabled 条件分岐は実装意図上不要。誤解を防ぐため `enabled: true` を明示。null 経路が必要になる将来拡張（手動日付指定機能等）では enabled 条件を再導入する。
+**enabled 一律 true の根拠**（P2-C 反映）: `useYesterdayDate` は常に `string` を返す純関数だ。そのため、enabled で条件を分けることは、実装の意図の上で不要だ。それでも、誤解を防ぐために `enabled: true` を明示する。将来、null の経路が必要になる拡張（手動で日付を指定する機能等）をするときは、enabled の条件を再導入する。
 
-`unwrapResult` は PR #48 の `src/lib/invoke.ts` で導入済 helper。Result 型 `{ status: "ok"; data } | { status: "error"; error }` を解いて、エラー時は `InvokeError` を throw、成功時は data を返す。TanStack Query の通常 error handling に乗る。
+`unwrapResult` は、PR #48 の `src/lib/invoke.ts` で導入済みの helper だ。Result 型 `{ status: "ok"; data } | { status: "error"; error }` を解いて、エラーなら `InvokeError` を throw し、成功なら data を返す。そのため、エラーは TanStack Query の通常の error handling に乗る。
 
 #### 日付タイムゾーン subsection（D-9 frontend 責務）
 
-`get_daily_sales` の「昨日」計算は **frontend 責務**。`useYesterdayDate` hook で JST ローカル日付を `YYYY-MM-DD` で生成し、`commands.getDailySales(date)` 引数として渡す。
+`get_daily_sales` の「昨日」の計算は、**frontend 責務** だ。`useYesterdayDate` hook で JST のローカル日付を `YYYY-MM-DD` の形で生成し、`commands.getDailySales(date)` の引数として渡す。
 
 **根拠**:
 
-- `src-tauri/src/biz/sales_service.rs::get_daily_sales(conn, date: &str)` は日付文字列を受け取り集計するのみ、タイムゾーン変換はしない（commit 1 で確認済）
-- frontend で JST ローカル日付を生成することで Tauri ローカル環境のタイムゾーン依存になる。手芸店は単一店舗 + JST 固定運用前提なのでこれで十分
-- 24:00 またぎでホーム画面再フォーカスした場合、`useYesterdayDate` の Visibility API listener が `visible` 検知時に `computeYesterday` を再評価 → setState → queryKey 変化で TanStack Query が自動再 fetch される設計
+- `src-tauri/src/biz/sales_service.rs::get_daily_sales(conn, date: &str)` は、日付文字列を受け取って集計するだけで、タイムゾーンの変換はしない（commit 1 で確認済み）。
+- frontend で JST のローカル日付を生成すると、Tauri のローカル環境のタイムゾーンに依存することになる。それでも、手芸店は単一店舗で、JST に固定して運用する前提なので、これで十分だ。
+- 24:00 をまたいでからホーム画面に再びフォーカスした場合は、次のように動く設計だ。`useYesterdayDate` の Visibility API listener が `visible` を検知すると、`computeYesterday` を再評価して setState する。すると queryKey が変わり、TanStack Query が自動で再 fetch する。
 
 **24:00 またぎの再 fetch メカニズム**（P2-A 反映）:
 
-`useYesterdayDate` の再評価トリガーとして Visibility API listener を採用:
+`useYesterdayDate` を再評価するトリガーには、Visibility API listener を採用する。
 
 ```ts
 function useYesterdayDate(): string {
@@ -155,44 +155,44 @@ function computeYesterday(): string {
 
 **設計判断の根拠**:
 
-- `useMemo` は依存配列が変わらない限り再計算しない → 24:00 またぎ検知不可
-- 単純な毎レンダー再評価（`function useYesterdayDate(): string { return computeYesterday(); }`）は React レンダリングの不安定性（StrictMode の double render 等）で意図しない fetch 多発の可能性
-- Visibility API は最も軽量。ユーザーがアプリにフォーカスを戻したタイミングで再計算 + queryKey 変化で fetch
-- `Intl.DateTimeFormat("ja-JP")` ではなく `toLocaleDateString("sv-SE")` を使う理由: Swedish locale が ISO 8601 互換 `YYYY-MM-DD` を返す。`ja-JP` は `2026/3/21` 形式で `padStart` 必要
+- `useMemo` は、依存配列が変わらない限り再計算しない。そのため、24:00 をまたいだことを検知できない。
+- レンダーのたびに単純に再評価する方法（`function useYesterdayDate(): string { return computeYesterday(); }`）は、React のレンダリングの不安定さ（StrictMode の double render 等）のために、意図しない fetch が多発する可能性がある。
+- Visibility API は最も軽量だ。ユーザーがアプリにフォーカスを戻したタイミングで再計算し、queryKey が変わったら fetch する。
+- `Intl.DateTimeFormat("ja-JP")` ではなく `toLocaleDateString("sv-SE")` を使う理由: Swedish locale は、ISO 8601 互換の `YYYY-MM-DD` を返すからだ。`ja-JP` は `2026/3/21` の形式になり、`padStart` が必要になる。
 
 #### 引数 camelCase 変換（D-7 確認済み）
 
-`commands.listLowStock(false)` 等は specta が自動 camelCase 化（`include_discontinued` → `includeDiscontinued`、`per_page` → `perPage`）。bindings.ts の wrapper は positional 引数受けで、関数名も `list_low_stock` → `listLowStock` に自動変換される（commit 1 git diff で確認済）。
+`commands.listLowStock(false)` などの引数は、specta が自動で camelCase にする（`include_discontinued` → `includeDiscontinued`、`per_page` → `perPage`）。bindings.ts の wrapper は、引数を positional で受ける。関数名も、`list_low_stock` → `listLowStock` のように自動で変換される（commit 1 の git diff で確認済み）。
 
 ---
 
 ### 53.4 利用者操作フロー
 
-ui-task-specs.md §UI-00 の業務的概要は **重複させない**（`memory/frontend-function-design-granularity.md` 規定）。本書は実装詳細寄りに限定する。
+ui-task-specs.md §UI-00 にある業務的な概要は、ここに **重複させない**（`memory/frontend-function-design-granularity.md` の規定）。本書は、実装の詳細寄りの内容に限定する。
 
 **起動 / ホーム復帰時**:
 
-1. `<HomePage />` mount → `useHomeSummary()` で 4 useQuery 同時発火
-2. 4 useQuery は **独立**（D-3）。1 件失敗しても他 3 件は継続 fetch
-3. 各カードは `isLoading` 中 Skeleton、成功時 data 表示、失敗時「取得失敗」+ 再試行ボタン
+1. `<HomePage />` が mount されると、`useHomeSummary()` で 4 つの useQuery を同時に発火する。
+2. 4 つの useQuery は **独立** している（D-3）。そのため、1 件が失敗しても、他の 3 件は fetch を続ける。
+3. 各カードは、`isLoading` の間は Skeleton を出す。成功したら data を表示し、失敗したら「取得失敗」と再試行ボタンを出す。
 
 **PLU 通知バー条件**:
 
-- `pluDirty.isLoading` 中はバー非表示（誤判定防止）
-- `pluDirty.isSuccess && pluDirtyCount >= 1` でバー表示
-- `pluDirty.isError` 時はバー非表示 + トーストで失敗通知（§53.5）
+- `pluDirty.isLoading` の間は、バーを表示しない（誤判定を防ぐため）。
+- `pluDirty.isSuccess && pluDirtyCount >= 1` のとき、バーを表示する。
+- `pluDirty.isError` のときは、バーを表示せず、トーストで失敗を通知する（§53.5）。
 
 **前日未取込み警告**（D-8 / SCREEN_DESIGN.md §ホーム画面の情報量バランス）:
 
-- `csvImports.isSuccess && needsImportWarning === true` で「前日分が未取込みです」警告 UI 表示
-- 判定式は `lastImportSettlementDate < yesterday`。`imported_at`（取込み実行時刻）ではなく `settlement_date`（精算日）で判定する点が重要
+- `csvImports.isSuccess && needsImportWarning === true` のとき、「前日分が未取込みです」の警告 UI を表示する。
+- 判定式は `lastImportSettlementDate < yesterday` だ。ここで重要なのは、`imported_at`（取込みを実行した時刻）ではなく、`settlement_date`（精算日）で判定することだ。
 
 **大ボタンクリック**:
 
-- active route ボタン: 本 PR スコープ内では該当なし（UI-00 ホームのみ active = navigation.ts SSOT、大ボタン群 = CSV取込み / 日次売上 / 在庫照会 / 月次売上 / 商品管理 / 入出庫 4 / 棚卸し / バックアップ / 閾値設定は全部 pending、Phase 2 後続 PR で順次 active 化予定）
-- pending route ボタン: 大ボタン全部 — Tooltip + `aria-disabled` + `onClick preventDefault` + `cursor-not-allowed`（D-2、HTML disabled は不採用、Tooltip 文言 generic「後続フェーズで着手予定」= Phase 2/3/4 の各画面着手 phase に依存しない汎用表現）
+- active route ボタン: 本 PR のスコープ内では該当なし。navigation.ts（SSOT）で active なのは UI-00 ホームだけで、大ボタン群（CSV取込み / 日次売上 / 在庫照会 / 月次売上 / 商品管理 / 入出庫 4 / 棚卸し / バックアップ / 閾値設定）は全部 pending だ。これらは Phase 2 の後続 PR で、順次 active にする予定。
+- pending route ボタン: 大ボタンの全部が当たる。Tooltip + `aria-disabled` + `onClick preventDefault` + `cursor-not-allowed` の組み合わせにする（D-2。HTML disabled は不採用）。Tooltip の文言は generic な「後続フェーズで着手予定」にする。Phase 2/3/4 のうち、各画面に着手する phase に依存しない汎用の表現だ。
 
-**2026-08-26 時点**: 大ボタン群の全 route は active 化済みで pending 該当なしとなった。pending route ボタンの表示挙動（Tooltip + `aria-disabled`）は将来 route 追加時の予備機構として維持する。
+**2026-08-26 時点**: 大ボタン群の route は全部 active 化済みになり、pending に該当するものは無くなった。ただし、pending route ボタンの表示の挙動（Tooltip + `aria-disabled`）は、将来 route を追加するときの予備の機構として維持する。
 
 ---
 
@@ -200,7 +200,7 @@ ui-task-specs.md §UI-00 の業務的概要は **重複させない**（`memory/
 
 #### 部分障害許容パターン subsection
 
-D-3「独立 useQuery × 4」の直接の含意。1 クエリの失敗が他 3 クエリの表示・再 fetch に**伝搬しない**設計。
+これは、D-3 の「独立 useQuery × 4」の直接の含意だ。1 つのクエリが失敗しても、その失敗が他の 3 クエリの表示・再 fetch に**伝搬しない**設計にする。
 
 | 障害位置 | 表示 |
 |---|---|
@@ -212,25 +212,32 @@ D-3「独立 useQuery × 4」の直接の含意。1 クエリの失敗が他 3 �
 
 #### PC の外の控えの知らせ（UI-00-D12、D-114）
 
-- 決定: ホームは `getOffsiteBackupStatus`（71 §71.11.5）を独立の query で読み、`stale = true` のときだけ、前日未取込み警告と同じ段に warning の Alert を出す。文は原因で選ぶ（68 UI-11b-D14 と同じ順と文で、button の名前の前に「バックアップ画面の」を付ける。N = `days_since_last_success`）: (1) 記録の file が読めない（`last_failure_kind = state_unreadable`、71 §71.11.5）→「PC の外の控えの記録を読めません。USB メモリを差してバックアップ画面の「記録を作り直す」を押すか、使わないならバックアップ画面の「PC の外の控えをやめる」を押してください。」、(2) PC の中の backup が古い（`local_backup_old`、71 §71.11.5）→「PC の外の控えが {N} 日前のままです。PC の中の新しいバックアップが作られていません。バックアップ画面の「今すぐバックアップを作成」を押すか、自動バックアップと保存先の設定を確かめてください。」（一度も写せていなければ前半が「PC の外の控えがまだ写せていません。PC の中に新しいバックアップがありません。」）、(3) 写す元を確かめられない（`last_failure_kind = source_unverified`）→「PC の中の最新のバックアップを確かめられないため、PC の外へ写していません。バックアップ画面の「今すぐバックアップを作成」を押してください。」、(4) 媒体の空き・読み戻しの不一致・PC の中の保存先が媒体の InventoryBackup と同じ folder（`last_failure_kind` が `storage_full` / `verify_mismatch` / `backup_dir_is_medium_folder`）→「PC の外の控えが {N} 日写せていません。」（一度も写せていなければ「PC の外の控えがまだ写せていません。」）に、その種類の 43 の固定の文（43 §43.8.2〜§43.8.7 の表。例「USB メモリの空きが足りません」）を続ける（`backup_dir_is_medium_folder` は button の名前の前に「バックアップ画面の」を付けて「PC の中の保存先が、USB メモリの InventoryBackup フォルダと同じです。バックアップ画面の「保存先を選ぶ」で PC の中の別のフォルダを選び直してください」。71 MNT-01-D11、2026-10-23）、(5) それ以外（`io` を含む）→ 用意済みの媒体が見えていない（`attached` が空）なら「PC の外の控えが {N} 日写せていません。USB メモリが差してあるか確かめてください。」（一度も写せていなければ「PC の外の控えがまだ写せていません。USB メモリが差してあるか確かめてください。」）、見えている（`attached` が空でない）なら「PC の外の控えが {N} 日写せていません。USB メモリは差してありますが、写せません。いったん抜いて差し直し、直らなければ別の USB メモリをバックアップ画面の「この USB メモリを控えの保存先にする」で用意してください。」（一度も写せていなければ前半が「PC の外の控えがまだ写せていません。」。68 UI-11b-D14 の (5) と同じ分け方、2026-10-23）。USB を差し直しても直らない原因（記録・PC の中の backup・媒体の空き・読み戻しの不一致・保存先の folder）に USB の文を出さない（D-127）。Alert の中に `/settings/backup` への link「バックアップ画面へ」。`stale = false`・用意の前（`prepared = false`。用意していない店・「PC の外の控えをやめる」の後を含む。USB の控えは任意、owner 決定 2026-10-22、repo 外の回答台帳 TD-381）は何も出さない。古さの判定（3 日）は MNT-01 が持ち、ホームは計算しない
-- Why: owner 決定（2026-10-07、repo 外の回答台帳 TD-190 の Q4）「確かめて画面に出す」。店主はバックアップ画面を普段開かないので、写せない日が続いたことを毎日開くホームで知らせる。toast は見落とす（UI-11b-D11 の L3 所感）。用意の前に出さないのは、用意が導入時の owner の作業で、店主に向けた知らせにならないため
+- 決定: ホームは `getOffsiteBackupStatus`（71 §71.11.5）を独立の query で読み、`stale = true` のときだけ、前日未取込み警告と同じ段に warning の Alert を出す。Alert の中には、`/settings/backup` への link「バックアップ画面へ」を置く。`stale = false` のときと、用意の前（`prepared = false`。用意していない店・「PC の外の控えをやめる」の後を含む。USB の控えは任意、owner 決定 2026-10-22、repo 外の回答台帳 TD-381）は、何も出さない。古さの判定（3 日）は MNT-01 が持ち、ホームは計算しない。Alert の文は原因で選ぶ。順と文は 68 UI-11b-D14 と同じにし、button の名前の前に「バックアップ画面の」を付ける（N = `days_since_last_success`）。ただし、USB を差し直しても直らない原因（記録・PC の中の backup・媒体の空き・読み戻しの不一致・保存先の folder）には、USB の文を出さない（D-127）。原因ごとの文は次のとおり。
+  - (1) 記録の file が読めない（`last_failure_kind = state_unreadable`、71 §71.11.5）→「PC の外の控えの記録を読めません。USB メモリを差してバックアップ画面の「記録を作り直す」を押すか、使わないならバックアップ画面の「PC の外の控えをやめる」を押してください。」
+  - (2) PC の中の backup が古い（`local_backup_old`、71 §71.11.5）→「PC の外の控えが {N} 日前のままです。PC の中の新しいバックアップが作られていません。バックアップ画面の「今すぐバックアップを作成」を押すか、自動バックアップと保存先の設定を確かめてください。」（一度も写せていなければ前半が「PC の外の控えがまだ写せていません。PC の中に新しいバックアップがありません。」）
+  - (3) 写す元を確かめられない（`last_failure_kind = source_unverified`）→「PC の中の最新のバックアップを確かめられないため、PC の外へ写していません。バックアップ画面の「今すぐバックアップを作成」を押してください。」
+  - (4) 媒体の空き・読み戻しの不一致・PC の中の保存先が媒体の InventoryBackup と同じ folder（`last_failure_kind` が `storage_full` / `verify_mismatch` / `backup_dir_is_medium_folder`）→「PC の外の控えが {N} 日写せていません。」（一度も写せていなければ「PC の外の控えがまだ写せていません。」）に、その種類の 43 の固定の文（43 §43.8.2〜§43.8.7 の表。例「USB メモリの空きが足りません」）を続ける。`backup_dir_is_medium_folder` では、button の名前の前に「バックアップ画面の」を付けて「PC の中の保存先が、USB メモリの InventoryBackup フォルダと同じです。バックアップ画面の「保存先を選ぶ」で PC の中の別のフォルダを選び直してください」とする（71 MNT-01-D11、2026-10-23）。
+  - (5) それ以外（`io` を含む）→ 用意済みの媒体が見えているかどうかで、文を 2 つに分ける（68 UI-11b-D14 の (5) と同じ分け方、2026-10-23）。
+    - 見えていない（`attached` が空）→「PC の外の控えが {N} 日写せていません。USB メモリが差してあるか確かめてください。」（一度も写せていなければ「PC の外の控えがまだ写せていません。USB メモリが差してあるか確かめてください。」）
+    - 見えている（`attached` が空でない）→「PC の外の控えが {N} 日写せていません。USB メモリは差してありますが、写せません。いったん抜いて差し直し、直らなければ別の USB メモリをバックアップ画面の「この USB メモリを控えの保存先にする」で用意してください。」（一度も写せていなければ前半が「PC の外の控えがまだ写せていません。」）
+- Why: owner 決定（2026-10-07、repo 外の回答台帳 TD-190 の Q4）「確かめて画面に出す」。店主はバックアップ画面を普段開かないので、写せない日が続いたことは、毎日開くホームで知らせる。toast では見落とす（UI-11b-D11 の L3 所感）。用意の前に出さないのは、用意が導入時の owner の作業で、店主に向けた知らせにならないためだ。
 - Rejected alternatives: 共通レイアウトの全画面に帯を出す（営業中の入力の画面にも出続ける）／ toast で毎日知らせる（見落とす・営業中に出る）／ ホームで日数を計算する（業務の規則を UI に置く）
 - 見直し契機: 「3 日」を owner が変えるとき（MNT-01-D8 の `OFFSITE_STALE_DAYS`）。ホームのデザインを刷新するとき
 
 **retry 戦略**:
 
-- TanStack Query の default retry 3 回を `retry: 1` にダウン（PR #48 commit `c5f3786` の Provider 設定）
-- カード内「再試行」ボタンは `useQuery({ refetch })` を呼ぶ
-- pending route ボタン誤認防止: Tooltip 文言「後続フェーズで着手予定」+ `aria-disabled` でスクリーンリーダーに伝達 (Phase 2/3/4 の各画面着手 phase に依存しない汎用表現、Codex PR #56 P2-1 反映)
+- TanStack Query の default の retry 3 回を、`retry: 1` に下げる（PR #48 の commit `c5f3786` の Provider 設定）。
+- カード内の「再試行」ボタンは、`useQuery({ refetch })` を呼ぶ。
+- pending route ボタンの誤認を防ぐため、Tooltip の文言「後続フェーズで着手予定」と `aria-disabled` で、スクリーンリーダーに伝える（Phase 2/3/4 のうち、各画面に着手する phase に依存しない汎用の表現。Codex PR #56 P2-1 の反映）。
 
-**Exit 条件**（本パターン再検討トリガー）: 1 ホームロード当たりの fetch 件数が >500 件に膨れたら（例: lowStock 件数増大）、`get_low_stock_count` 専用集約 CMD 新設を検討。Phase 2 完了時の利用者デモ（Plans.md §第8段階 8-0 ゲート）でフィードバック取って判定。
+**Exit 条件**（本パターン再検討トリガー）: ホームを 1 回ロードするときの fetch 件数が >500 件に膨れたら（例: lowStock の件数が増大したとき）、`get_low_stock_count` という専用の集約 CMD の新設を検討する。判定は、Phase 2 完了時の利用者デモ（Plans.md §第8段階 8-0 ゲート）でフィードバックを取って行う。
 
 #### shadcn/ui コンポーネント採用
 
-- カード内エラー: shadcn `<Alert variant="destructive">` でアイコン + テキスト + 「再試行」ボタン
-- トースト（pluDirty / csvImports 失敗時）: Sonner（PR #50 で `<Toaster />` mount 済）
+- カード内のエラー: shadcn の `<Alert variant="destructive">` で、アイコンとテキストと「再試行」ボタンを出す。
+- トースト（pluDirty / csvImports の失敗時）: Sonner を使う（PR #50 で `<Toaster />` を mount 済み）。
 
-横断 UI 規約の正典は [../design-system/02-component-catalog.md](../design-system/02-component-catalog.md) ⑥〜⑧（旧 UI_TECH_STACK §6.1〜6.3 から移設）。共通 component テンプレート実装はタスク 7-8b（Phase 1 残）で、本書は component 化までの暫定として上記 shadcn 採用。
+横断 UI 規約の正典は、[../design-system/02-component-catalog.md](../design-system/02-component-catalog.md) の ⑥〜⑧ だ（旧 UI_TECH_STACK §6.1〜6.3 から移設）。共通 component のテンプレートを実装するのはタスク 7-8b（Phase 1 の残り）なので、本書は component 化までの暫定として、上記の shadcn を採用する。
 
 ---
 
@@ -238,7 +245,7 @@ D-3「独立 useQuery × 4」の直接の含意。1 クエリの失敗が他 3 �
 
 #### Skeleton 戦略（カード単位）
 
-各 useQuery の `isLoading === true` 中、対応 UI 要素を shadcn `<Skeleton>` で置換:
+各 useQuery が `isLoading === true` の間は、対応する UI 要素を shadcn の `<Skeleton>` で置き換える。
 
 | UI 要素 | Skeleton |
 |---|---|
@@ -250,17 +257,17 @@ D-3「独立 useQuery × 4」の直接の含意。1 クエリの失敗が他 3 �
 
 **根拠**:
 
-- カード単位の Skeleton で「何が読み込まれるか」を視覚的に予告
-- バー系は条件分岐が判定不可な間は非表示が安全（バーが出てから消えるとちらつきが酷い）
-- `pluDirty` / `csvImports` の最初の loading は数百 ms 程度（`limit=1` + 件数集計）。ちらつき問題は実機で判定
+- カード単位の Skeleton で、「何が読み込まれるか」を視覚的に予告する。
+- バー系は、条件分岐を判定できない間は、表示しないほうが安全だ。バーが出てから消えると、ちらつきが酷いからだ。
+- `pluDirty` / `csvImports` の最初の loading は、数百 ms 程度だ（`limit=1` + 件数集計）。ちらつきが問題になるかは、実機で判定する。
 
 #### Tooltip ライブラリ
 
-shadcn `Tooltip` を本 PR commit 0 で導入済（`src/components/ui/tooltip.tsx`、commit `c619c06`）。pending route 大ボタンに `<TooltipTrigger asChild>` + `<TooltipContent>` 「後続フェーズで着手予定」で適用 (Codex PR #56 P2-1 反映、各画面着手 phase に依存しない汎用文言)。
+shadcn の `Tooltip` は、本 PR の commit 0 で導入済みだ（`src/components/ui/tooltip.tsx`、commit `c619c06`）。pending route の大ボタンには、`<TooltipTrigger asChild>` + `<TooltipContent>` で「後続フェーズで着手予定」を出す（Codex PR #56 P2-1 の反映。各画面に着手する phase に依存しない汎用の文言）。
 
 #### 初回起動時の判定タイミング
 
-`useHomeSummary` が 4 useQuery を並列発火 → 各々の `isLoading` は個別。最初に成功したクエリから順に Skeleton → data 遷移。「全部揃ってから一気に出す」は採らない（同時待ちは UX 悪化）。
+`useHomeSummary` は 4 つの useQuery を並列に発火するが、それぞれの `isLoading` は個別に変わる。そのため、最初に成功したクエリから順に、Skeleton から data の表示へ移る。「全部揃ってから一気に出す」方法は採らない。全部を同時に待つと、UX が悪化するからだ。
 
 ---
 
@@ -268,19 +275,19 @@ shadcn `Tooltip` を本 PR commit 0 で導入済（`src/components/ui/tooltip.ts
 
 **UI-00 自身は画面固有ショートカットを持たない**（UI-00 は表示専用ダッシュボードで、入力フォームがないため）。
 
-グローバル Ctrl+/ ショートカット一覧ダイアログは Phase 2 8-6 別 PR で実装され、`<RootLayout />` (UI-12) 層にマウントされる。詳細は [54-ui-shortcuts.md](54-ui-shortcuts.md)。UI-00 のページ内で Ctrl+/ を押すと、ダイアログの「このページ」セクションには「現在のページに固有のショートカットはありません」と表示される（[54-ui-shortcuts.md §54.1 / §54.4](54-ui-shortcuts.md)）。
+グローバルの Ctrl+/ のショートカット一覧ダイアログは、Phase 2 の 8-6 として別 PR で実装され、`<RootLayout />` (UI-12) の層にマウントされる。詳細は [54-ui-shortcuts.md](54-ui-shortcuts.md)。UI-00 のページ内で Ctrl+/ を押すと、ダイアログの「このページ」セクションには「現在のページに固有のショートカットはありません」と表示される（[54-ui-shortcuts.md §54.1 / §54.4](54-ui-shortcuts.md)）。
 
-各画面 PR で固有のキー組合せが必要になった場合、`src/features/shortcuts/data.ts` の `SHORTCUTS` 配列に `category: "screen"` 行を追記することで一覧に出る拡張点が確立済み。
+各画面の PR で固有のキーの組合せが必要になった場合は、`src/features/shortcuts/data.ts` の `SHORTCUTS` 配列に `category: "screen"` の行を追記すれば、一覧に出る。この拡張点は確立済みだ。
 
 ---
 
 ### 53.8 備考
 
-- **大ボタンの 3・4 つ目**: D-138 の後は「商品と在庫」と「在庫切れ・在庫少」（下の UI-00-D13）。今の build は 3 つ目が在庫照会、4 つ目が商品管理（Q-1 採用、モックアップ準拠）。月次売上はサイドバー「毎日の業務」エリア経由で遷移（[ui-task-specs.md §UI-12](../architecture/ui-task-specs.md) サイドバー定義既済）
-- **UI-00-D13（D-138、2026-10-24、proposed・未実装）**: 在庫照会と商品検索・一覧が 1 つの画面「商品と在庫」になる（[50](50-ui-product-list.md) UI-01a-D14）ので、「毎日の作業」の 3 枚目を「商品と在庫」（`/products`）、4 枚目を「在庫切れ・在庫少」（`/products?status=low_stock`、サイドバーの同名の項目と同じ先）にする。Why: 2 つの入口が同じ画面を指すと選ぶ手間だけが残る（Hick の法則）。空いた枠に発注の準備の一覧を置くと、ホームの在庫切れ・在庫少の件数のすぐ近くから 1 回でその一覧を開ける（今は在庫照会を開いてチップを押す 2 回）。件数の card は今のまま導線にしない（D-089）。Rejected: 月次売上を置く（日次売上の画面のタブから 1 回で開ける）、3 枚にする（2×2 の格子が欠ける）。見え方は runtime の Windows native L3 で owner が確かめる
-- **pending route UX**: Tooltip + `aria-disabled` + cursor-not-allowed の 3 層で誤クリック防止（D-2）。サイドバー pending と一貫
-- **specta 化済み 4 コマンド**: `get_daily_sales` / `list_low_stock` / `list_plu_dirty` / `list_csv_imports`（commit 1 `2c1ac37` 完了）。本書 §53.3 はこれら specta 化前提で記述
-- **struct field snake_case**: bindings.ts は struct field を snake_case のまま出力（specta default、commit 1 で確認済）。本書 §53.2 で snake_case 直接アクセス採用と明記
+- **大ボタンの 3・4 つ目**: D-138 の後は、「商品と在庫」と「在庫切れ・在庫少」になる（下の UI-00-D13）。今の build では、3 つ目が在庫照会、4 つ目が商品管理だ（Q-1 採用、モックアップ準拠）。月次売上へは、サイドバーの「毎日の業務」エリアを経由して遷移する（[ui-task-specs.md §UI-12](../architecture/ui-task-specs.md) のサイドバー定義で既済）。
+- **UI-00-D13（D-138、2026-10-24、proposed・未実装）**: 在庫照会と商品検索・一覧が 1 つの画面「商品と在庫」になる（[50](50-ui-product-list.md) UI-01a-D14）ので、「毎日の作業」の 3 枚目を「商品と在庫」（`/products`）、4 枚目を「在庫切れ・在庫少」（`/products?status=low_stock`、サイドバーの同名の項目と同じ先）にする。Why: 2 つの入口が同じ画面を指すと選ぶ手間だけが残る（Hick の法則）。空いた枠に発注の準備の一覧を置くと、ホームの在庫切れ・在庫少の件数のすぐ近くから 1 回でその一覧を開ける（今は在庫照会を開いてチップを押す 2 回）。件数の card は今のまま導線にしない（D-089）。Rejected: 月次売上を置く（日次売上の画面のタブから 1 回で開ける）、3 枚にする（2×2 の格子が欠ける）。見え方は runtime の Windows native L3 で owner が確かめる。
+- **pending route UX**: Tooltip + `aria-disabled` + cursor-not-allowed の 3 層で、誤クリックを防止する（D-2）。サイドバーの pending と一貫させる。
+- **specta 化済み 4 コマンド**: `get_daily_sales` / `list_low_stock` / `list_plu_dirty` / `list_csv_imports`（commit 1 `2c1ac37` で完了）。本書の §53.3 は、これらが specta 化されている前提で記述している。
+- **struct field snake_case**: bindings.ts は、struct field を snake_case のまま出力する（specta の default、commit 1 で確認済み）。本書の §53.2 に、snake_case 直接アクセスを採用すると明記した。
 - **デザイン哲学**: stone 系パレット + アイコン + 区切り線。出典 [../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」
 - **デスクトップ前提**: `memory/desktop-app-ui-constraints.md` 準拠（レスポンシブ非対象、hover 許容、URL 内部識別子、ウィンドウタイトル動的更新）
 
@@ -309,7 +316,7 @@ UI-00 の回帰 test は、表示 component 用の手組み `UseQueryResult` fix
 | `hooks/useYesterdayDate.test.tsx` | fake local Dateによる初期値、hidden中不変、翌日visible復帰時の再計算、listener cleanup |
 | `HomePage.test.tsx` | 実hookから前日未取込み警告、PLU / 取込み履歴error toast、部分障害時の他表示継続までのmain wiring |
 
-各test fileは `UI-00` tokenでWF-TRACE-04へ接続し、新規REQ coverageや `90-traceability.md` の生成差分を作らない。`SummaryCards.test.tsx` の手組みfixtureはDOM characterizationとして維持するが、本contractの代替にはしない。
+各 test file は、`UI-00` の token で WF-TRACE-04 へ接続する。新規の REQ coverage や、`90-traceability.md` の生成差分は作らない。`SummaryCards.test.tsx` の手組みの fixture は、DOM characterization として維持する。ただし、本 contract の代替にはしない。
 
 ---
 
