@@ -1,8 +1,8 @@
 # Plan Packet: AGENTS.md を入口の要点に絞り、承認の境界を保護つきの別の文書へ移す
 
-lane 1581。owner の決定（2026-12-15・2026-12-16、repo 外の回答台帳 TD-1502・TD-1503・TD-1508・TD-1510・TD-1513・TD-1518）による。TD-1503 は、良いとされる AGENTS.md の形を手本に AGENTS.md を組み直すことを決めた。TD-1502 は、この repo の PR への comment を Coordinator が承認なしで書いてよいことを決め、TD-1508 は、helper の record もその comment に入ることを決めた。TD-1510 は、承認の境界の新しい文書を、入口の file と同じく常設の委任の外に置くことを決めた。TD-1513 は、review の読む範囲の細部を `docs/code_review.md` へ移してよいこと、owner の所感を原文で扱う決まりと最小の実装の 1 行を AGENTS.md に残すこと、Codex が review で実測せずに判定することへの対処を入れることを決めた。TD-1518 は、D-147 の全文を DEV_WORKFLOW の Implementation Rules へ移してよいこと、ただし D-147 の削らないものの句は AGENTS.md の最小の実装の 1 行に入れることを決めた。
+lane 1581。owner の決定（2026-12-15・2026-12-16、repo 外の回答台帳 TD-1502・TD-1503・TD-1508・TD-1510・TD-1513・TD-1518・TD-1530）による。TD-1503 は、良いとされる AGENTS.md の形を手本に AGENTS.md を組み直すことを決めた。TD-1502 は、この repo の PR への comment を Coordinator が承認なしで書いてよいことを決め、TD-1508 は、helper の record もその comment に入ることを決めた。TD-1510 は、承認の境界の新しい文書を、入口の file と同じく常設の委任の外に置くことを決めた。TD-1513 は、review の読む範囲の細部を `docs/code_review.md` へ移してよいこと、owner の所感を原文で扱う決まりと最小の実装の 1 行を AGENTS.md に残すこと、Codex が review で実測せずに判定することへの対処を入れることを決めた。TD-1518 は、D-147 の全文を DEV_WORKFLOW の Implementation Rules へ移してよいこと、ただし D-147 の削らないものの句は AGENTS.md の最小の実装の 1 行に入れることを決めた。TD-1530 は、Windows の Codex Desktop から動かすときの読み方（対応表の K4）を AGENTS.md に残すことを決めた。
 
-この計画の第 1 版（`0d8ea7ec`）は、保護の範囲を全部 AGENTS.md に残す形で、入口が短くならなかった。そこで Coordinator の裁定（2026-12-15）に従い、承認の境界の本文を新しい文書へ移し、helper の保護に入れる形に直した。さらに、計画の review round 1（`97888aab` の監査。Codex と Opus の 2 本）と closure round 2（`771881d3` の監査）の指摘、TD-1513・TD-1518 を入れて、この版にした。この packet は計画だけで、AGENTS.md ほかの本体は計画を固定した後の実装で変える。
+この計画の第 1 版（`0d8ea7ec`）は、保護の範囲を全部 AGENTS.md に残す形で、入口が短くならなかった。そこで Coordinator の裁定（2026-12-15）に従い、承認の境界の本文を新しい文書へ移し、helper の保護に入れる形に直した。さらに、計画の review round 1（`97888aab` の監査。Codex と Opus の 2 本）と closure round 2・3（`771881d3`・`656c0570` の監査）の指摘、TD-1513・TD-1518・TD-1530 を入れて、この版にした。この packet は計画だけで、AGENTS.md ほかの本体は計画を固定した後の実装で変える。
 
 ## Workflow State
 
@@ -18,7 +18,7 @@ Reason: [DEV_WORKFLOW](../DEV_WORKFLOW.md#risk-tiers) の R3「保護の範囲�
 
 ## Goal
 
-Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・作業の規則と、入口で知らないと事故になる線だけにする。承認の境界の本文は新しい文書へ移し、helper の保護で今と同じ強さに守る。規則の意味を変えるのは、Scope の「決めた文」の 1〜5（TD-1502・TD-1508・TD-1510・TD-1513）だけにする。規則を直す道が今より軽くなるのは、入口の file から印の外の正本へ移す D-147 の全文（TD-1518）と、review の読む範囲の細部（TD-1513）の 2 つだけにする。ほかの規則は、入口に残すか、移した先でも今より軽い道で変えられない所に置く（行ごとの確かめは Design Readiness の「決めたこと」の 3）。
+Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・作業の規則と、入口で知らないと事故になる線だけにする。承認の境界の本文は新しい文書へ移し、helper の保護で今と同じ強さに守る。規則の意味を変えるのは、Scope の「決めた文」の 1〜5（TD-1502・TD-1508・TD-1510・TD-1513）だけにする。規則を直す道（owner の承認の要否と、helper が求める Risk）が今より軽くなるのは、入口の file から印の外の正本へ移す D-147 の全文（TD-1518）と、review の読む範囲の細部（TD-1513）の 2 つだけにする。ほかの規則は、入口に残すか、移した先でも今より軽い道で変えられない所に置く（行ごとの確かめは Design Readiness の「決めたこと」の 3）。
 
 ### 最小完了条件
 
@@ -76,16 +76,16 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 |---|---|---|---|---|
 | 0 | 見出しと冒頭 | 何の repo か、製品の正本は `docs/` | 3 | 約 150 |
 | 1 | Session Start | 唯一の入口（D-034）。状態を正本から読む手順、作業ごとに読む表（review の行は Contract Audit の句を残し、ほかの細部は code_review.md へ送る）、要るときに読む正本、repo の外の Skill の読み方、指示の置き場の決まり、R3/R4 の fail-closed | 約 20 | 約 3,300 |
-| 2 | Commands（新） | WSL の checkout と cwd、`cargo slot`、docs の検査、gate の選び方と hosted の run の使い方、Windows の Codex Desktop の案内 1 行 | 約 7 | 約 1,000 |
+| 2 | Commands（新） | WSL の checkout と cwd、`cargo slot`、docs の検査、gate の選び方と hosted の run の使い方、Windows の Codex Desktop から動かすときの読み方（K4。今の 1 行を文を変えずに置く） | 約 7 | 約 1,600 |
 | 3 | Working Rules | 層、merge は helper 経由（保護）、振舞いとテスト（保護）、文の決まりの参照 1 行、Plan Packet の数値の主張（W9）、継ぎ足さない、安全の境界を緩めない（保護）、最小の実装の 1 行（全文の置き場、削らないものの句、D-156 の 2 句目）、使い手に押しつけない、owner の所感は原文で扱う | 約 18 | 約 3,500 |
 | 4 | Decision and Approval Boundaries | 保護（`approval-entry`、節の本文全体）。依頼の範囲、owner に聞くことの一覧、本文を先に読む場面と本文への link | 約 12 | 約 1,500 |
 | 5 | Memory Model | 完了・現在地・進捗・事実・決定・関門の置き場を 1 か所に | 約 5 | 約 500 |
 | 6 | Safety | そのまま（保護） | 11 | 1,068 |
 | 7 | npm 供給網ガード（D-030） | そのまま（保護） | 8 | 698 |
 
-合計の目安は約 86 行・約 11,700 byte で、今の約 6 割になる（未実測）。今は 91 行・19,505 byte ある（`wc -l -c AGENTS.md` の出力 `91 19505 AGENTS.md`、2026-12-15）。節ごとの byte は `LC_ALL=C awk '/^## /{if(name)printf "%d %s\n", n, name; name=$0; n=0} name{n+=length($0)+1} END{printf "%d %s\n", n, name}' AGENTS.md` で測り、Session Start 3508・Working Rules 5709・Decision and Approval Boundaries 6734・Workspace Access 1259・Memory Model 384・Safety 1068・npm 供給網ガード 698 だった。承認の境界の印の範囲の本文は 6637 byte ある（`awk` で印の間を切り出して `LC_ALL=C wc -c`）。
+合計の目安は約 86 行・約 12,300 byte で、今の約 6 割になる（未実測）。Commands の目安のうち約 700 byte は K4 の 1 行だ（`rg -F -- '--lines START:END <path>' AGENTS.md | LC_ALL=C wc -c` の出力 `707`、2026-12-16）。今は 91 行・19,505 byte ある（`wc -l -c AGENTS.md` の出力 `91 19505 AGENTS.md`、2026-12-15）。節ごとの byte は `LC_ALL=C awk '/^## /{if(name)printf "%d %s\n", n, name; name=$0; n=0} name{n+=length($0)+1} END{printf "%d %s\n", n, name}' AGENTS.md` で測り、Session Start 3508・Working Rules 5709・Decision and Approval Boundaries 6734・Workspace Access 1259・Memory Model 384・Safety 1068・npm 供給網ガード 698 だった。承認の境界の印の範囲の本文は 6637 byte ある（`awk` で印の間を切り出して `LC_ALL=C wc -c`）。
 
-半分より多く残るのは、毎回読む必要がある規則を残すからだ。Session Start は唯一の入口（D-034）で、R3〜R4 の行と fail-closed は試験も引く。Safety と npm 供給網ガードは、command を流す前に知らないと事故になる線だ。Working Rules の保護の 3 項目は、変えずに残す。owner の所感を原文で扱う決まりと最小の実装の 1 行は、TD-1513・TD-1518 で残す。W9 は、入口から消すと直す道が軽くなるので残す（「決めたこと」の 3）。
+半分より多く残るのは、毎回読む必要がある規則を残すからだ。Session Start は唯一の入口（D-034）で、R3〜R4 の行と fail-closed は試験も引く。Safety と npm 供給網ガードは、command を流す前に知らないと事故になる線だ。Working Rules の保護の 3 項目は、変えずに残す。owner の所感を原文で扱う決まりと最小の実装の 1 行は、TD-1513・TD-1518 で残す。W9 と K4 は、入口から出すと直す道が軽くなるので残す（「決めたこと」の 3）。
 
 入口の一覧（`approval-entry` の印の中）には、次の 8 行を置く。文は実装の版で決めるが、どの行も本文（新しい文書）の規則の言い換えで、本文より緩い言い方にしない。
 
@@ -156,7 +156,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 7. `docs/code_review.md`: Verification Rules に 2 つの直しを入れる。1 つ目に、Review entry の段落を、Session Start の review の行から移す細部（発注が範囲を決めた review はその範囲から始め、Session Start の全体の読書経路を踏まない、具体的な欠陥の根拠があれば範囲の外も読み理由を書く、修正の確認は前回の findings・修正差分・影響する契約から始める、重大度と出力の形は範囲に関わらずこの文書）で書き直す。今の段落の「Review entry follows `AGENTS.md` `Session Start`.」は Session Start の review の行と互いを指し合うので消し、重なる文（closure の始め方ほか）は 1 つにする。2 つ目に、「決めた文」の 5 を最初の項目に置く。
 8. `.claude/agents/writer.md`・`.claude/agents/writer-fable.md`: 「intended copy of the D-147 item in `AGENTS.md` Working Rules; change it in `AGENTS.md`, …」の 1 文の `AGENTS.md` の 2 か所を、`docs/DEV_WORKFLOW.md` の Implementation Rules に付け替える（写しの本文は変えない）。
 9. `CLAUDE.md`: AGENTS.md と重なる 2 文を消す（対応表の C1・C2）。`## owner への問い` の節は、確かさの区別の参照「AGENTS.md の confirmed / candidate / precondition-dependent」の参照先を承認の境界の文書に付け替えるだけで、文の中身は変えない（D-179）。
-10. `.codex/README.md`: Windows の Codex Desktop の 3 点（wrapper がこの repo の物かを確かめる、repo-relative の wrapper に repo の外の path を渡さない、PowerShell の相対 path に頼らない）を、Working Directory か Policy Principles に英語で足す。古い root の path を書かない。PR evidence helper の承認の文を「決めた文」の 4 にする。
+10. `.codex/README.md`: PR evidence helper の承認の文を「決めた文」の 4 にする。
 11. `docs/agent-guidance/merge-evidence.md`: 「決めた文」の 4 の 2 か所を直す。Helperの境界の「常設の委任は AGENTS.md の Decision and Approval Boundaries の委任の項目」（AGENTS.md への link つき）を、新しい文書の常設の委任への link に付け替える。どれも `stale-evidence` の印の外。
 12. `docs/AGENT_OPERATING_MANUAL.md`: AGENTS.md の Decision and Approval Boundaries を引く印の外の 2 か所（座組の表の Human Gate の行、§5.6 の 4）を、新しい文書への link に付け替える。
 13. `docs/quality/review-checklist.md`: PR 操作の承認の行の参照先を新しい文書にする。
@@ -164,7 +164,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 15. `docs/TOOLING_SKILL_COMMANDS.md`: `../AGENTS.md#workspace-access` を `../AGENTS.md#commands` に付け替える。
 16. `docs/agent-guidance/README.md`: 「仕事の入口と権限は AGENTS.md」を、入口は AGENTS.md の Session Start、承認と委任の本文は新しい文書、と分かる文に直し、この directory の file の一覧に新しい文書の行を足す。`docs/agent-guidance/shared.md`: 「AGENTS.md が共通の権限…を所有する」を、権限の本文は新しい文書にあると分かる文に直す。
 17. `docs/agent-guidance/rule-map.md`: 常設の委任の行の正本を新しい文書にする。「エージェントへの指示の置き場」の行を 1 つ足す（正本は AGENTS.md の Session Start の 1 行、強制は文のみ）。
-18. `docs/decision-log.md`: 新しい D を足す。番号は、起票の時点の次の D-192 を予約する。並走の lane が先に同じ番号で merge したら、この lane が merge の前に採り直す。D-192 に書く中身の一覧はこの項目だけが持つ。組み直しの理由、置き場の決まり（共通の規則は AGENTS.md とそこからの link、Claude だけの補助は CLAUDE.md、Codex だけの補助は `docs/agent-guidance/` と `.codex/README.md`、承認の境界の本文は保護つきの別の文書、入口には印つきの一覧）、owner の決定（TD-1502・TD-1503・TD-1508・TD-1510・TD-1513・TD-1518、2026-12-15・2026-12-16）、「決めた文」の決定、Design Readiness の「決めたこと」の 1〜8、第 1 版と計画の review からの直し（Coordinator の裁定）、手本の出所、棄却した案。過去の entry に `Superseded in part by: D-192` の行を足す: D-093（(2) の行き先の列のうち issue comment と、行き先の置き場）、D-147（規則の正本を AGENTS.md の 1 項目とした所）、D-156（(2) の 1 句目の置き場）、D-185（(3) の委任の外の file と、範囲の正本の置き場）。
+18. `docs/decision-log.md`: 新しい D を足す。番号は、起票の時点の次の D-192 を予約する。並走の lane が先に同じ番号で merge したら、この lane が merge の前に採り直す。D-192 に書く中身の一覧はこの項目だけが持つ。組み直しの理由、置き場の決まり（共通の規則は AGENTS.md とそこからの link、Claude だけの補助は CLAUDE.md、Codex だけの補助は `docs/agent-guidance/` と `.codex/README.md`、承認の境界の本文は保護つきの別の文書、入口には印つきの一覧）、owner の決定（TD-1502・TD-1503・TD-1508・TD-1510・TD-1513・TD-1518・TD-1530、2026-12-15・2026-12-16）、「決めた文」の決定、Design Readiness の「決めたこと」の 1〜8、第 1 版と計画の review からの直し（Coordinator の裁定）、手本の出所、棄却した案。過去の entry に `Superseded in part by: D-192` の行を足す: D-093（(2) の行き先の列のうち issue comment と、行き先の置き場）、D-147（規則の正本を AGENTS.md の 1 項目とした所）、D-156（(2) の 1 句目の置き場）、D-185（(3) の委任の外の file と、範囲の正本の置き場）。
 19. `docs/backlog.md`: 「ハーネスの文書の軽い道で進める follow-up」の (1) に、AGENTS.md と CLAUDE.md の中の Memory Model の重複は D-192 で 1 つにした、と書き足す（残りの重複は (1) に残す）。
 
 ### 照らすだけで変えない file
@@ -218,7 +218,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 | A7a | owner へ送り中継を省かない問い合わせの列（店の事実と実機の挙動、目的・製品の振舞いほか、Windows L3・R4・Ready・merge、PR の label・thread の状態・close・issue comment の外部への書込み）、判断は owner | approval-boundaries | 新しい文書の「owner へ送る問い」、AGENTS.md の一覧の 4 行 | 意味を変える（TD-1502）。文は「決めた文」の 2 |
 | A7b | 今の明示の承認と有効な委任（push・Draft PR・Codex の起動〈TD-500。Codex の sandbox の設定の変更は owner〉・承認の後の helper の ready と merge・常設の委任）の範囲で Coordinator が代行できる | approval-boundaries | 新しい文書の「代行できる範囲」、AGENTS.md の一覧の 1 行 | 移す。sandbox の設定の変更が owner の判断であることは、一覧の破壊的な操作の行にも置く |
 | A7c | 名指しの複数の PR（R0〜R4）の Ready と merge を 1 回の承認で任せられる、helper の merge は省かない | approval-boundaries | 新しい文書の「Ready と merge の承認」 | 移して分ける |
-| A7d | Ready の承認が及ぶ head（承認した head か、helper が同期だけと判定した同期を経た head）と判定の出どころ（R2〜R4 は sync の record、目視の要る R0/R1 は `--reuse-approval` なしの manual の `--reuse-from`、目視の要らない R0/R1 は取り直す） | approval-boundaries | 同上 | 移して分ける。`<SHA>` の表記は D-186 の置き換えの表記のまま使う |
+| A7d | Ready の承認が及ぶ head（承認した head か、helper が同期だけと判定した同期を経た head）と判定の出どころ（R2〜R4 は sync の record、目視の要る R0/R1 は `--reuse-approval` なしの manual の `--reuse-from`、目視の要らない R0/R1 は取り直す） | approval-boundaries | 同上 | 移して分ける。承認が及ぶ head の子の行と、`<SHA>` を持つ判定の出どころの子の行を分ける（試験の文は前者から選ぶ。Test Plan の後の段）。`<SHA>` の表記は D-186 の置き換えの表記のまま使う |
 | A7e | merge の後は Coordinator が handoff まで続ける | approval-boundaries | 同上 | 移す |
 | A7f | R4 の `r4` の承認は別に要る | approval-boundaries | 同上、AGENTS.md の一覧の 1 行 | 移す |
 | A7g | lane の中で分かっている docs の直しは Ready の前に同じ PR へ、名指しの follow-up の docs の PR は承認に含む（内容が外れたら切れる、review は省かない） | approval-boundaries | 新しい文書の「Ready と merge の承認」 | 移して分ける |
@@ -232,7 +232,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 | K1 | WSL の作業 checkout を使う、Codex の起動設定は `.codex/README.md`、別 worktree では cwd を確かめる | — | Commands | 移す |
 | K2 | repo の外の Skill は、指定の SKILL.md と要る参照だけを読む | — | Session Start | 移す。読む範囲の規則なので |
 | K3 | WSL の cargo は `cargo slot`、無ければ素の cargo | — | Commands | 移す |
-| K4 | Windows の Codex Desktop から動かすときの読み方と許可（wrapper で読む、`--lines`、raw の command を広く allow しない、UNC に頼らない） | — | `.codex/README.md` と、Commands の案内 1 行 | 移す。Codex だけの手順で、大半が `.codex/README.md` に既にある |
+| K4 | Windows の Codex Desktop から動かすときの読み方と許可（wrapper で読む、`--lines`、raw の command を広く allow しない、UNC に頼らない） | — | Commands | そのまま（TD-1530）。今の 1 行を文を変えずに動かす。`.codex/README.md` へ移すと直す道が軽くなる（「決めたこと」の 3） |
 | M1 | 安定した事実・決定・Plans・完了・現在地・handoff の置き場、個人 memory は補助 | — | Memory Model | W6 と 1 つにする |
 | F1〜F6 | Safety の 6 項目 | safety | Safety | そのまま |
 | N1〜N4 | npm 供給網ガードの 4 項目 | npm-supply-chain | npm 供給網ガード（D-030） | そのまま |
@@ -241,12 +241,12 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 
 ## Acceptance Criteria
 
-- AC1 骨組み: `grep -n '^## ' AGENTS.md` が、上から `Session Start`・`Commands`・`Working Rules`・`Decision and Approval Boundaries`・`Memory Model`・`Safety`・`npm 供給網ガード（D-030）` の 7 行を出し、`Workspace Access` は出ない。`wc -l AGENTS.md` が 200 未満。`wc -c AGENTS.md` の値を PR に書く（目安は約 11,700 byte で、合否には使わない）。
-- AC2 対応表: Scope の対応表の行ごとに、再編の後の置き場に文がある。意味を変える行（A6・A7a・A7i・A7j）は「決めた文」の 1〜3 と同じ意味で、ほかの行は今と同じ意味。Final Review が行ごとに照らし、結果を PR の comment に置く。消す行（C1・C2）は、同じ規則が AGENTS.md の 1 か所に残ることを `rg` で示す（例: `rg -n '^## Memory Model' AGENTS.md CLAUDE.md` が AGENTS.md の 1 行だけを出す）。W9 は今の文のまま AGENTS.md の Working Rules に残り、DEV_WORKFLOW の Plan Packet Rules は規則の文を持たずに W9 を指す（`rg -c 'Plan Packet の数値主張' AGENTS.md` が 1、`rg -c '未実測' docs/DEV_WORKFLOW.md` が 0）。
+- AC1 骨組み: `grep -n '^## ' AGENTS.md` が、上から `Session Start`・`Commands`・`Working Rules`・`Decision and Approval Boundaries`・`Memory Model`・`Safety`・`npm 供給網ガード（D-030）` の 7 行を出し、`Workspace Access` は出ない。`wc -l AGENTS.md` が 200 未満。`wc -c AGENTS.md` の値を PR に書く（目安は約 12,300 byte で、合否には使わない）。
+- AC2 対応表: Scope の対応表の行ごとに、再編の後の置き場に文がある。意味を変える行（A6・A7a・A7i・A7j）は「決めた文」の 1〜3 と同じ意味で、ほかの行は今と同じ意味。Final Review が行ごとに照らし、結果を PR の comment に置く。消す行（C1・C2）は、同じ規則が AGENTS.md の 1 か所に残ることを `rg` で示す（例: `rg -n '^## Memory Model' AGENTS.md CLAUDE.md` が AGENTS.md の 1 行だけを出す）。W9 は今の文のまま AGENTS.md の Working Rules に残り、DEV_WORKFLOW の Plan Packet Rules は規則の文を持たずに W9 を指す（`rg -c 'Plan Packet の数値主張' AGENTS.md` が 1、`rg -c '未実測' docs/DEV_WORKFLOW.md` が該当なし〈出力なし、終了 code 1〉）。K4 も今の文のまま AGENTS.md の Commands に残る（`rg -F -- '--lines START:END <path>' AGENTS.md` の出力の行が、`git show origin/main:AGENTS.md` の同じ検索の出力の行と同じ）。
 - AC3 保護の付け替え: `git diff origin/main -- scripts/pr-gate.py` の追加と削除の行が、Scope の「変える所」の 4 つ（`APPROVAL_DOC` の定数、`approval-boundaries` の値、`approval-entry` の行、D-186 の comment の数）だけ。AGENTS.md の `safety`・`npm-supply-chain`・`merge-via-helper`・`no-weakening-tests`・`no-patching-boundaries` の印の範囲と、DEV_WORKFLOW・MANUAL・merge-evidence の全部の印の範囲の本文が、base と byte で同じ（helper の `regions` で base と head を比べる一回の確かめ。出力を PR の comment に置く）。新しい文書の `approval-boundaries` の本文と base の AGENTS.md のそれとの差は、対応表の A の行の並べ替えと、子の箇条書きへの分け方と、同じ先を指し続けるための相対 path の変更（A9 の 1 つ）と、「決めた文」の 1〜3 だけ。
 - AC4 PR への comment と record（TD-1502・TD-1508）: 新しい文書に「決めた文」の 1 と 2 がそのまま入り、AGENTS.md の一覧に、PR への comment と、owner の承認や PASS を表す record の例外の行がある。`rg -n --hidden --glob '!.git' --glob '!docs/archive/**' --glob '!docs/plans/**' --glob '!docs/decision-log.md' 'issue comment などは別の明示承認|close・issue comment といった外部書込み|別の明示承認が必要な issue comment|既存の明示承認範囲だけで実行' .` が 0 件（今は 4 件。AGENTS.md の 2 行、inventory-code-review の SKILL、`.codex/README.md`）。label・thread の状態・close・Ready・merge・`r4` の承認の文は残る（`rg -n 'thread の状態' AGENTS.md docs/agent-guidance/approval-boundaries.md` が両方の file で当たる）。承認の文を持つ案内（merge-evidence・`.codex/README.md`・inventory-code-review の SKILL・review-checklist）が「決めた文」の 1 と食い違わないことを、Final Review が file ごとに照らす。
-- AC5 merge-evidence と `.codex/README.md`: `rg -n 'owner指示を得てから|記録更新の明示承認' docs/agent-guidance/merge-evidence.md` が 0 件。「決めた文」の 4 の 2 つの置き換えの文が、それぞれの file にそのまま 1 回ずつある。文の中身は Final Review が「決めた文」の 4 と本文で照らし、`rg` は所在だけを示す（`rg -c 'その承認か PASS があるときだけ' docs/agent-guidance/merge-evidence.md` が 1、`rg -c 'approval-boundaries\.md' .codex/README.md` が 1 以上）。
-- AC6 移した先と review の文: `.codex/README.md` に K4 の 3 点が英語で入り、AGENTS.md の Windows の Codex Desktop の記述は Commands の 1 行だけ（`rg -c 'Codex Desktop' AGENTS.md` が 1）。D-147 の全文が DEV_WORKFLOW の Implementation Rules にあり、`rg -n 'intended copy of the D-147 item' .claude/agents` の 2 行がどちらも `docs/DEV_WORKFLOW.md` を指す。AGENTS.md に W12 の 1 行と W14 があり（`rg -c '調べる範囲・判定・必須の確かめは縮めない' AGENTS.md` が 1、`rg -c 'アクセシビリティの基本・明示の要求は削らない' AGENTS.md` が 1、`rg -n '所感' AGENTS.md` が Working Rules の行を出す）、DEV_WORKFLOW に D-156 の 2 句目の写しが無い（`rg -c '調べる範囲・判定・必須の確かめは縮めない' docs/DEV_WORKFLOW.md` が 0）。Session Start の review の行に Contract Audit の句があり、ほかの細部は code_review.md の Review entry にある。`docs/code_review.md` の Verification Rules の最初の項目が「決めた文」の 5 で（`rg -c '実測していない主張は' docs/code_review.md` が 1）、「Review entry follows `AGENTS.md`」の文が無い。この AC の `rg` は所在だけを示す。文の中身は、AGENTS.md の W12 の 1 行を対応表の W12 の文と、W14 を base の文と、code_review.md の最初の項目を「決めた文」の 5 と、Final Review が本文で照らす（AC2 の行ごとの照らしと同じ回でよい）。
+- AC5 merge-evidence と `.codex/README.md`: `rg -n 'owner指示を得てから|記録更新の明示承認' docs/agent-guidance/merge-evidence.md` が 0 件。「決めた文」の 4 の 2 つの置き換えの文が、それぞれの file にそのまま 1 回ずつある。文の中身は Final Review が「決めた文」の 4 と本文で照らし、`rg` は所在だけを示す（`rg -c 'その承認か PASS があるときだけ' docs/agent-guidance/merge-evidence.md` が 1、`rg -c 'approval-boundaries\.md' .codex/README.md` が 1 以上）。`git diff origin/main -- .codex/README.md` の変わる行は、PR evidence helper の承認の文を持つ 1 行だけ。
+- AC6 移した先と review の文: D-147 の全文が DEV_WORKFLOW の Implementation Rules にあり、`rg -n 'intended copy of the D-147 item' .claude/agents` の 2 行がどちらも `docs/DEV_WORKFLOW.md` を指す。AGENTS.md に W12 の 1 行と W14 があり（`rg -c '調べる範囲・判定・必須の確かめは縮めない' AGENTS.md` が 1、`rg -c 'アクセシビリティの基本・明示の要求は削らない' AGENTS.md` が 1、`rg -n '所感' AGENTS.md` が Working Rules の行を出す）、DEV_WORKFLOW に D-156 の 2 句目の写しが無い（`rg -c '調べる範囲・判定・必須の確かめは縮めない' docs/DEV_WORKFLOW.md` が該当なし〈出力なし、終了 code 1〉）。Session Start の review の行に Contract Audit の句があり、ほかの細部は code_review.md の Review entry にある。`docs/code_review.md` の Verification Rules の最初の項目が「決めた文」の 5 で（`rg -c '実測していない主張は' docs/code_review.md` が 1）、「Review entry follows `AGENTS.md`」の文が無い。この AC の `rg` は所在だけを示す。文の中身は、AGENTS.md の W12 の 1 行を対応表の W12 の文と、W14 を base の文と、code_review.md の最初の項目を「決めた文」の 5 と、Final Review が本文で照らす（AC2 の行ごとの照らしと同じ回でよい）。
 - AC7 CLAUDE.md: C1 と C2 の 2 文が消え、`rg -n 'Memory Model' CLAUDE.md` が 0 件。`git diff origin/main -- CLAUDE.md` の `## owner への問い` の節の差分は、確かさの区別の参照先を承認の境界の文書に付け替える 1 行だけ。
 - AC8 参照: `rg -n --hidden --glob '!.git' --glob '!docs/archive/**' --glob '!docs/plans/**' --glob '!docs/decision-log.md' 'AGENTS\.md#workspace-access|AGENTS\.md の confirmed|decision-and-approval-boundaries\) ?の委任の項目|仕事の入口と権限は' .` が 0 件（今は 6 件。2026-12-16）。Scope の 6・9・10・11・12・13・14・16・17 の付け替えの先を `rg -n --hidden --glob '!.git' 'approval-boundaries\.md' --glob '!docs/plans/**' --glob '!docs/archive/**' .` の出力で示す（PR の comment に置く）。
 - AC9 決定: `docs/decision-log.md` に D-192 の entry（Status・Context・Decision・Why・Alternatives・Guarantee range・Compatibility・Revisit）があり、D-093・D-147・D-156・D-185 の entry に `Superseded in part by: D-192` の行がある。`docs/agent-guidance/rule-map.md` の常設の委任の行が新しい文書を指し、置き場の行が 1 つ増える。
@@ -275,12 +275,12 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 
 1. 承認の境界の本文を新しい文書へ移し、helper の保護（`DEFINED` の file と、節の本文全体を囲む印）に入れる。AGENTS.md には、owner に聞くことの一覧を印つきで残し、2 か所を守る（理由は Scope の「`scripts/pr-gate.py` の変える所」）。第 1 版は保護の範囲を全部入口に残したが、入口が短くならなかった。保護を移した先にも掛ければ、第 1 版で挙げた懸念（入口でない file の印の外に食い違う文を足せる）は、最初の見出し 2 より前の行を除いて塞がる。その行を変える PR も、Coordinator は owner の Ready・merge の承認を待つ（「決めた文」の 3）。
 2. Safety と npm 供給網ガードは、AGENTS.md に丸ごと残す（理由は Scope）。
-3. 毎回の入口の線でない細部は、今ある正本へ移す。移すのは、D-147 の全文（DEV_WORKFLOW の Implementation Rules。実装と docs を書く前に読む所。TD-1518）、review の読む範囲の細部（code_review.md の Review entry。D-093 (3) で review の規範をまとめた所。TD-1513）、K4（`.codex/README.md`）の 3 つだ。一方、W14、削らないものの句と D-156 の 2 句目を持つ最小の実装の 1 行、review の行の Contract Audit の句は、入口に残す（TD-1513・TD-1518）。両方の agent が、実装でない作業（review・相談）でも入口だけで読む規則だからだ。Session Start は唯一の入口のまま残し、移した先へ送る行を持つ（D-034）。
+3. 毎回の入口の線でない細部は、今ある正本へ移す。移すのは、D-147 の全文（DEV_WORKFLOW の Implementation Rules。実装と docs を書く前に読む所。TD-1518）、review の読む範囲の細部（code_review.md の Review entry。D-093 (3) で review の規範をまとめた所。TD-1513）の 2 つだ。一方、W14、削らないものの句と D-156 の 2 句目を持つ最小の実装の 1 行、review の行の Contract Audit の句は、入口に残す（TD-1513・TD-1518）。両方の agent が、実装でない作業（review・相談）でも入口だけで読む規則だからだ。W9 と K4 も、入口から出すと直す道が軽くなるので残す（下の確かめ）。Session Start は唯一の入口のまま残し、移した先へ送る行を持つ（D-034）。
 
-   規則を直す道の確かめは、この項目に 1 つにまとめる。入口の file（AGENTS.md・CLAUDE.md）を変える PR は、再編の前も後も owner の Ready・merge の承認を待つ（A7j）。だから、対応表のうち入口の file から出る行（S5 の細部・W9・W12・A1〜A9・K4・C1・C2）を 1 つずつ見た（2026-12-16。classifier の出力は `printf '%s\n' <path> | bash scripts/ci/classify-changes.sh --files-from-stdin`）。
+   規則を直す道の確かめは、この項目に 1 つにまとめる。直す道は、owner の承認の要否と、packet なしの PR に helper が求める Risk の 2 つで見る。入口の file（AGENTS.md・CLAUDE.md）を変える PR は、再編の前も後も owner の Ready・merge の承認を待つ（A7j）。また AGENTS.md は `DEFINED` の file なので、印の外でも、生 HTML の始まり（helper の `RAW_HTML`。`<` と英字の並び）を持つ行を変える packet なしの PR は、D-186 の普通の行の決まり（`plain_change`）で R3 に回る。だから、対応表のうち入口の file から出る行（S5 の細部・W9・W12・A1〜A9・K4・C1・C2）を 1 つずつ、classifier の出力（`printf '%s\n' <path> | bash scripts/ci/classify-changes.sh --files-from-stdin`）と、`rg -n '<[A-Za-z/!?]' AGENTS.md` の当たりで見た（2026-12-16）。当たりは印の行のほかに 3 行で、A7d（`<SHA>`）・K4（`<path>`）・入口に残る N3（`<package>`）だった。
    - S5 の細部と W12 の全文: code_review・DEV_WORKFLOW の印の外に入り（どちらも `workflow=true`）、ハーネスの文書の R1 の常設の委任で変えられるようになる。今より軽くなるのはこの 2 つで、owner が TD-1513・TD-1518 で認めた。削らないものの句は入口の 1 行にも残るので、DEV_WORKFLOW の側だけを緩めても入口の句は変わらない。D-147 の写しは `.claude/agents/` の 2 file（保護の path）にもあり、写しと一緒に直す道は今も R3 になる。
-   - A1〜A9: 新しい文書の印の中（R3）にあり、文書全体が常設の委任の外（TD-1510）なので、今と同じ強さになる。
-   - K4: `.codex/README.md` は `workflow=false` で、意味を変える R1 は常設の委任に入らず、今と同じく owner の承認を待つ。意味を変えない R0 は常設の委任の 1 に入るが、規則を直す道ではない。
+   - A1〜A9: 新しい文書の印の中（R3）にあり、文書全体が常設の委任の外（TD-1510）なので、今と同じ強さになる。A7d の `<SHA>` の行も、新しい文書が `DEFINED` に入るので、変えれば今と同じく R3 になる。
+   - K4: 今の行は `<path>` を持つので、packet なしでこの行を変える PR は R3 になる。`DEFINED` の外で `workflow=false` の `.codex/README.md` へ移すと、意味を変える直しが R2（差分の review 1 本）で通るようになる（closure round 3 の P2-1。helper に変更の前後の本文を渡した実測は同じ round の報告にある）。だから、今の 1 行を文を変えずに Commands に残す（TD-1530）。
    - C1・C2: 同じ規則が AGENTS.md に残る。
    - W9: 消すと、規則は DEV_WORKFLOW の印の外の写し（`workflow=true`）だけになり、R1 の常設の委任で変えられるようになる。owner の決定が無いので入口に残し、DEV_WORKFLOW の写しを W9 への link にする。
 
@@ -297,6 +297,7 @@ Goal Invariant: AGENTS.md を、毎回の session で要る入口・command・�
 - Q2（承認の境界の文書を、入口の file と同じく常設の委任の外に置くか）: TD-1510（2026-12-16）。文は「決めた文」の 3。
 - Q3（review の読む範囲の細部を入口から移すか、所感と最小の実装の扱い、Codex が実測せずに判定することへの対処）: TD-1513（2026-12-16）。対応表の S5・W12・W14。owner が決めたのは対処を入れることまでで、対処の文と置き場（「決めた文」の 5、「決めたこと」の 8）は、それを受けて Coordinator が選んだ。
 - Q4（D-147 の全文を入口から移すか）: TD-1518（2026-12-16）。対応表の W12。
+- Q5（K4 を入口に残すか）: TD-1530（2026-12-16）。対応表の K4。
 
 owner に諮る所は無い。
 
@@ -318,7 +319,7 @@ owner に諮る所は無い。
 - 移した D-147 の全文・review の読む範囲の細部と、足した判定の前の実測の文は、印の外にあり、helper は守らない。直す道とその根拠は「決めたこと」の 3 にある。review が実測を書いたかは文の決まりで、helper は確かめない。
 - 項目ごとの印の外に食い違う文を足す道と、CLAUDE.md の import 先を替える道は、D-185 の Guarantee range のまま残る。
 
-判定: ready。owner に聞く所（Q1〜Q4）は、どれも決まった。
+判定: ready。owner に聞く所（Q1〜Q5）は、どれも決まった。
 
 ## Contract Ledger
 
@@ -338,7 +339,7 @@ owner に諮る所は無い。
 | D-179 | CLAUDE.md の owner への問い、新しい文書の A3 | CLAUDE.md は確かさの区別の参照先だけを付け替える。A3 は移すだけ | AC7 の差分の確かめ（文のみ） | 非対象 |
 | D-030 | AGENTS.md の npm 供給網ガード | そのまま | 既存の Protected の class | 非対象 |
 | MG-D5・MG-D8 | AGENTS.md と DEV_WORKFLOW の直接 UI merge の禁止と残存リスク | W1 をそのまま | `reading-order-drift.test.sh` の merge evidence entry routing | 非対象 |
-| HC-D8 | `.codex/README.md` の必要な範囲だけ読む | K4 の 3 点を足す | `codex-safe-wrappers.test.sh`（既存。T12 の生きた file） | 非対象 |
+| HC-D8・TD-1530 | AGENTS.md の K4（Windows の Codex Desktop では wrapper で必要な範囲だけ読む）と `.codex/README.md` | K4 の 1 行を文を変えずに Commands へ動かす | `codex-safe-wrappers.test.sh`（既存。T12 の生きた file）と AC2 の K4 の行の照合 | 非対象 |
 | D-192（新） | decision-log | Scope の触る file の 18 のとおり | `doc-consistency-check.sh` | 非対象 |
 
 ## Test Plan
@@ -359,6 +360,6 @@ owner に諮る所は無い。
 | MG-D5・MG-D8 | 直接 UI merge の禁止と残存リスクが AGENTS.md から消える | lint | `reading-order-drift.test.sh` の merge evidence entry routing | AGENTS.md に `直接UI merge` か `残存リスク` が無い |
 | 既存の試験が引く所 | 見出しや文を変えて既存の試験が落ち、試験を書き換えて合わせる | 回帰 | `bash scripts/tests/run-workflow-tests.sh` | 既存の試験の file に、Scope の 4・5 のほかの差分が要る |
 | TD-1502・TD-1508 | 古い「issue comment は別の承認」「record は owner の指示」「record は明示承認の範囲だけ」の文が生きた文書に残るか、record の例外の文が欠ける | grep（所在）と本文の照らし（意味） | AC4・AC5 の `rg` と、AC2・AC4・AC5 の Final Review の照らし | AC4 の否定の `rg` の当たりが 1 件以上あるか、AC5 の例外の文の数が 1 でないか、照らしで、置いた文が「決めた文」の 1・2・4 と食い違う（検索語を残したまま例外や pointer の句を消した版もここで止まる） |
-| 付け替えた link と移した先 | link が切れるか、移した文と足した文が消える | grep（所在）と本文の照らし（意味） | AC6・AC8 の `rg` と、AC2・AC6 の Final Review の照らし | `#workspace-access` が残るか、D-147 の写しの元が DEV_WORKFLOW を指さないか、`.codex/README.md` に K4 の 3 点が無いか、AGENTS.md に W9・D-156 の 2 句目・削らないものの句・W14 のどれかが無いか、code_review.md に「決めた文」の 5 が無いか、照らしで、W9・W12 の 1 行・W14・「決めた文」の 5 の文が対応表や「決めた文」と食い違う |
+| 付け替えた link と移した先 | link が切れるか、移した文と足した文が消える | grep（所在）と本文の照らし（意味） | AC2・AC6・AC8 の `rg` と、AC2・AC6 の Final Review の照らし | `#workspace-access` が残るか、D-147 の写しの元が DEV_WORKFLOW を指さないか、AGENTS.md の K4 の行が base と違うか、AGENTS.md に W9・D-156 の 2 句目・削らないものの句・W14 のどれかが無いか、code_review.md に「決めた文」の 5 が無いか、照らしで、W9・W12 の 1 行・W14・「決めた文」の 5 の文が対応表や「決めた文」と食い違う |
 
-足す試験の形（実装の目安）: どちらも Protected の class に置き、既存の `region`・`self.stops`・`self.later`・`self.entry` を使う。新しい文書の本文は `ROOT/'docs/agent-guidance/approval-boundaries.md'` から読む。対応表の A の行と一覧の行ごとに、その規則に固有で、その file に 1 回だけ出る短い文を 1 つ選ぶ（A6 は 2 つ、A7i・A7j は「決めた文」の 3 の path と句）。そして、印の中にあること、file の中で 1 回だけ出ること、その文を変えた PR が R0 と R1 で止まることを確かめる。選ぶ文は実装の版の本文から取る。anti-tautology の mutation の版は手元の写しだけに作り、red の出力を PR の comment に置く。手元で python を流すときは `python3 -I -B` にし、`scripts/__pycache__/` を作らない。
+足す試験の形（実装の目安）: どちらも Protected の class に置き、既存の `region`・`self.stops`・`self.later`・`self.entry` を使う。新しい文書の本文は `ROOT/'docs/agent-guidance/approval-boundaries.md'` から読む。対応表の A の行と一覧の行ごとに、その規則に固有で、その file に 1 回だけ出る短い文を 1 つ選ぶ（A6 は 2 つ、A7i・A7j は「決めた文」の 3 の path と句）。そして、印の中にあること、file の中で 1 回だけ出ること、その文を変えた PR が R0 と R1 で止まることを確かめる。選ぶ文は実装の版の本文の、生 HTML の始まり（helper の `RAW_HTML`。例は `<SHA>`）を含まない行から取る（A7d は承認が及ぶ head の子の行から取る）。含む行を変えると、D-186 の普通の行の決まりの `変えてよい行でない` が先に出て、期待の `印の範囲の本文が違う` を確かめられないからだ（closure round 3 の P3-1）。anti-tautology の mutation の版は手元の写しだけに作り、red の出力を PR の comment に置く。手元で python を流すときは `python3 -I -B` にし、`scripts/__pycache__/` を作らない。
