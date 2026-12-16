@@ -56,7 +56,7 @@ src/
       types.ts
 ```
 
-初回実装では、UI-02 と同じく、form state、queries、mutation、query invalidation、表示を `ManualSalePage` に集約する。DTO の組み立てと validation は、`lib/` の純関数へ分ける。子 component への分割は、重複が増えた時点で別 PR とする。
+初回実装では、UI-02 と同じく、form state、queries、mutation、query invalidation、表示を `ManualSalePage` に集約する。このとき、DTO の組み立てと validation は、`lib/` の純関数へ分ける。子 component への分割は、重複が増えた時点で別 PR とする。
 
 ## 62.3 State Model
 
@@ -174,7 +174,7 @@ UI-04 の実装 PR では、以下を generated binding に出す。
 - UI-04-D8/D9: `needs_confirmation=true` では、DB変更済みの result に進まず、token 付きの再送だけで保存する。編集したときは、token を破棄する。
 - UI-04-D10: 同じ内容で retry するときは `idempotency_key` を再利用し、成功/リセット/編集再送の後は新規 key になる。
 - UI-04-D11: submitting 中は、戻る/リセット/入力/商品追加が disabled になる。
-- UI-04-D12: result で、sale_id、明細数、warning、idempotent replay が読める。業務記録詳細と日次売上へ遷移でき、保存成功時にはページ先頭へスクロールする。
+- UI-04-D12: result で、sale_id、明細数、warning、idempotent replay が読める。result から、業務記録詳細と日次売上へ遷移でき、保存成功時にはページ先頭へスクロールする。
 - UI-04-D13: 保存成功時の実呼出し集合が D-052-C6 の独立 test oracle と完全一致する。
 - UI-04-D14: Windows native L3 で連続入力、フォーカス戻し、日本語表示、PLU警告確認、保存結果、日次売上の「手動」Badge を確認する。
 - UI-04-D15: recent list に `すべての履歴を見る` と `詳細を見る` が表示され、保存成功後に recent list が更新される。取得に失敗したときも、入力フォームは継続できる。
