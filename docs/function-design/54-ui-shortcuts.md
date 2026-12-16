@@ -156,7 +156,7 @@ useEffect(() => {
 #### Modifier キー検出
 
 - `event.ctrlKey === true && event.key === "/"` で Ctrl+/ を検知する。
-- Mac の Cmd+/（`event.metaKey`）には、本 PR では対応しない（Windows 専用で配布する方針。CLAUDE.md / [DEV_SETUP_CHECKLIST §1.4](../DEV_SETUP_CHECKLIST.md)）。将来、Mac 配布の要件が確定したときは、`data.ts` への `macKeys?: readonly string[]` の追加と、`ShortcutKeys` の描画の分岐の、2 箇所を拡張すれば導入できる。
+- Mac の Cmd+/（`event.metaKey`）には、本 PR では対応しない（Windows 専用で配布する方針。CLAUDE.md / [DEV_SETUP_CHECKLIST §1.4](../DEV_SETUP_CHECKLIST.md)）。将来、Mac 配布の要件が確定したときは、次の 2 箇所を広げれば導入できる。`data.ts` に `macKeys?: readonly string[]` を足すことと、`ShortcutKeys` の描画の分岐を広げることだ。
 
 #### 除外条件（優先順位）
 
@@ -186,8 +186,8 @@ handler の中で次を順に評価し、どれかが true なら、何もせず
 ### 54.8 備考
 
 - **拡張点**: 各画面 PR で `data.ts` の `SHORTCUTS` 配列に追記するだけで、一覧に出る。`Shortcut` 型は、本 PR では `category: "global" | "screen"` だけを持つ。画面固有の shortcut の絞り込みが必要になった時点で、`screenScope?: readonly string[]` の追加（routes のパスの一致で出し分ける）により、1 行で拡張できる。
-- **Ctrl+K / Alt+←/→ は本 PR スコープ外** — `data.ts` には追加しない。Backlog として、`8-6b`（Ctrl+K コマンドパレット、Phase 3 UI-01a と同時、cmdk 採用判定）と `8-6c`（Alt+←/→ ブラウザ的戻る / 進む、`router.history.back/forward` 1 commit）に切り出す。
-- **a11y は Radix 標準で大半カバー** — Focus trap / Esc 閉じる / `aria-modal` / 最初の focusable へ focus / オーバーレイクリック閉じる、は Radix の標準でそろう。追加で実装するのは、`<DialogTitle>` `<DialogDescription>` の必須の描画（aria-labelledby / aria-describedby 用。未設定だと console warning が出る）、`<kbd>` のスタイル、IME の除外、input の除外、`preventDefault` の 6 点だ（プラン §設計判断 E）。
+- **Ctrl+K / Alt+←/→ は本 PR スコープ外** — `data.ts` には追加しない。Backlog として、`8-6b`（Ctrl+K コマンドパレット、Phase 3 UI-01a と同時、cmdk 採用判定）と `8-6c`（Alt+←/→ ブラウザ的戻る / 進む、`router.history.back/forward` 1 commit）に切り出した。
+- **a11y は Radix 標準で大半カバー** — Radix の標準で、Focus trap / Esc 閉じる / `aria-modal` / 最初の focusable へ focus / オーバーレイクリック閉じる、がそろう。追加で実装するのは、`<DialogTitle>` の必須の描画、`<DialogDescription>` の必須の描画（どちらも aria-labelledby / aria-describedby 用。未設定だと console warning が出る）、`<kbd>` のスタイル、IME の除外、input の除外、`preventDefault` の 6 点だ（プラン §設計判断 E）。
 - **`<kbd>` 要素の a11y** — スクリーンリーダは、キー組合せそのものを読み上げないことが多い。そこで、行全体の description のテキスト（例: "ショートカット一覧を表示 / 閉じる"）で意味が伝わる構造にし、kbd 要素は visual hint と割り切る。
 - **UI_TECH_STACK §5.2 との整合性** — ショートカット仕様の SSOT は UI_TECH_STACK §5.2 で、本書はその実装側の SSOT だ。仕様を変えるとき（新しいグローバルキーの追加等）は、§5.2 を先に更新し、本書と `data.ts` で実装に落とす。
 - **デスクトップ前提** — `memory/desktop-app-ui-constraints.md` に準拠する（レスポンシブ非対象、hover 許容、URL 内部識別子）。
