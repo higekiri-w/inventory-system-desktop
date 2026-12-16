@@ -6,15 +6,15 @@
 >
 > 入力ドキュメント: `docs/architecture/ui-task-specs.md` UI-05、`docs/architecture/cmd-task-specs.md` CMD-05、`docs/architecture/biz-task-specs.md` BIZ-02、`docs/function-design/21-io-inventory-repo.md`、`docs/function-design/31-biz-inventory-service.md`、`docs/function-design/44-cmd-inventory.md`、`docs/SCREEN_DESIGN.md`、`docs/UI_TECH_STACK.md` §5.3
 
-廃棄・破損は、販売や返品ではない理由で商品在庫を減らし、ロス原価と理由を帳面に残す operator-facing flow である。UI は廃棄日、商品明細、種別、数量、原価、理由を扱い、在庫減算、廃棄記録、在庫変動履歴、操作ログの永続化は BIZ-02 / CMD-05 に委譲する。
+廃棄・破損は operator-facing flow で、販売や返品ではない理由で商品在庫を減らし、ロス原価と理由を帳面に残す。UI が扱うのは、廃棄日、商品明細、種別、数量、原価、理由である。在庫減算と、廃棄記録・在庫変動履歴・操作ログの永続化は、BIZ-02 / CMD-05 に委譲する。
 
 ## 64.0 関数要求 / シグネチャ / 処理ステップの扱い
 
-**関数要求**: UI-05 は frontend page / hooks / component 群として、廃棄日と明細行を `commands.createDisposal(req)` に渡し、成功時に廃棄一覧と在庫系 query を無効化して保存結果を表示する。
+**関数要求**: UI-05 は frontend page / hooks / component 群として、廃棄日と明細行を `commands.createDisposal(req)` に渡す。それが成功したら、廃棄一覧と在庫系 query を無効化し、保存結果を表示する。
 
-**シグネチャ**: frontend の境界は `commands.createDisposal(req)`、`commands.listDisposals(page, perPage, dateFrom, dateTo)`、商品追加用の `commands.searchProducts(query)` である。React component の詳細 props は §64.2、command / DTO の詳細は §64.4 に定義する。
+**シグネチャ**: frontend の境界は、`commands.createDisposal(req)`、`commands.listDisposals(page, perPage, dateFrom, dateTo)`、商品追加用の `commands.searchProducts(query)` である。React component の詳細な props は §64.2 に、command / DTO の詳細は §64.4 に定義する。
 
-**処理ステップ**: 画面全体の状態遷移は §64.3、表示・操作は §64.5、エラー復旧は §64.6 に定義する。
+**処理ステップ**: 画面全体の状態遷移は §64.3 に、表示・操作は §64.5 に、エラー復旧は §64.6 に定義する。
 
 ## 64.1 設計判断
 
@@ -54,7 +54,7 @@ src/
       types.ts
 ```
 
-初回実装では UI-03 / UI-04 と同じく `DisposalPage` に form state、queries、mutation、query invalidation、表示を集約し、DTO 組み立てと validation は `lib/` の純関数へ分ける。子 component 分割は重複が増えた時点で別 PR とする。
+初回実装では、UI-03 / UI-04 と同じく、form state、queries、mutation、query invalidation、表示を `DisposalPage` に集約し、DTO の組み立てと validation は `lib/` の純関数へ分ける。子 component への分割は、重複が増えた時点で別 PR とする。
 
 ## 64.3 State Model
 
@@ -66,20 +66,15 @@ src/
 | `result` | 保存完了 | result panel（保存した商品の一覧と行ごとの在庫を見る）、続けて廃棄・破損、詳細を見る | `reset_for_next` / navigation |
 | `submit_error` | 保存失敗 | Alert + 入力保持 + 再実行 | `submit_same_request` / `edit_as_new_attempt` |
 
-フォーム state は `disposalDate`, `rows`, `idempotencyKey` を持つ。`rows` は `productCode`, `productName`, `departmentName`, `stockUnit`, `currentStockQuantity`, `disposalType`, `quantity`, `costPrice`, `reason` を持つ UI 内部型とし、command payload には `product_code`, `disposal_type`, `quantity`, `cost_price_centi`, `reason` を送る。
+フォーム state は、`disposalDate`, `rows`, `idempotencyKey` を持つ。`rows` は UI 内部型とし、`productCode`, `productName`, `departmentName`, `stockUnit`, `currentStockQuantity`, `disposalType`, `quantity`, `costPrice`, `reason` を持つ。command payload には、`product_code`, `disposal_type`, `quantity`, `cost_price_centi`, `reason` を送る。
 
-`submit_error` 後に同内容を再送する場合は `idempotencyKey` を保持し、入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
+`submit_error` の後に再送するとき、同内容なら `idempotencyKey` を保持し、入力を編集したなら新しい `idempotencyKey` を採番する。
 
-商品検索結果の async gate は UI-05-D15 に従う。`submit` event は mutation 呼出しより先に
-gate を lock し、validation / command failure では入力を保持したまま unlock する。
-success は result state と同じく lock を維持し、`reset_for_next` で unlock する。
-`submit` event とリセット・`reset_for_next` は検索の世代も進め、それより前に始めた
-`searching_product` の応答（`product_found` / `product_candidates` / `product_not_found` /
-`search_failed` のどれも）を捨てる（UI-05-D15）。
+商品検索結果の async gate は、UI-05-D15 に従う。`submit` event は、mutation の呼出しより先に gate を lock する。validation / command failure のときは、入力を保持したまま unlock する。success のときは、result state と同じく lock を維持し、`reset_for_next` で unlock する。`submit` event とリセット・`reset_for_next` は、検索の世代も進め、それより前に始めた `searching_product` の応答（`product_found` / `product_candidates` / `product_not_found` / `search_failed` のどれも）を捨てる（UI-05-D15）。
 
 ## 64.4 Command / DTO Contract
 
-UI-05 実装 PR では以下を generated binding に出す。
+UI-05 の実装 PR では、以下を generated binding に出す。
 
 | Command / Type | Existing backend | UI-05 usage |
 |---|---|---|
@@ -108,40 +103,40 @@ UI-05 実装 PR では以下を generated binding に出す。
 }
 ```
 
-`listDisposals` は `perPage=10` を初期値とし、CMD/BIZ の上限200を UI から超えない。
+`listDisposals` は、`perPage=10` を初期値とする。UI からは、CMD/BIZ の上限200を超えない。
 
 ## 64.5 表示 / 操作
 
-- PageHeader title は `廃棄・破損`、subtitle は販売ではない理由で在庫を減らし、ロス理由と原価を残す作業であることを短く示す。
-- ヘッダは `廃棄日`（既定は今日）のみを置く。理由は明細単位に置く。
-- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、原価（見出しは `原価（税抜）`。UI-05-D8）を見せる。
-- 商品追加欄は入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-05-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は ↓/↑ または click で選択でき、候補未選択の Enter は従来どおり検索を実行する。入力値が変わると候補は即座に閉じる。
-- 商品が見つからない場合は `商品登録へ` 導線を出す。未登録商品は商品マスタに登録してから廃棄・破損へ戻ることを日本語で示す。既存明細・入力がある状態での離脱（`商品登録へ` 導線を含む）は未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄確認を出す。
-- 明細表は商品コード、商品名、部門、現在庫、種別、数量（単位を同じ cell に添える）、原価（見出しは `原価（税抜）`、同じ cell に「円」を添える。UI-05-D8）、理由、行削除を表示する。数量と単位を一つの値として読めるよう独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。
-- 種別は日本語ラベルで `廃棄` / `破損` / `その他` と表示する。wire value の英語は画面に出さない。
-- 理由欄は明細ごとに入力し、空白なら保存前 validation で止める。
-- 明細が 0 件の場合、保存ボタンは disabled にし、理由を「商品が追加されていません」と表示する。
-- 保存ボタンは `廃棄・破損を保存`。保存成功後は result panel へ移り、フォーム本文は操作不可にする。保存結果や保存系エラーの Alert はページ先頭側に出るため、保存成功または command 失敗時はページ先頭へスクロールする。保存結果の「詳細を見る」は UI-05-D17 に従って現在の廃棄・破損画面 URL を `returnTo` として送る。
-- 最近の廃棄・破損一覧は日付、記録ID、記録日時を表示する。「詳細を見る」は UI-05-D17 に従って現在の廃棄・破損画面 URL を `returnTo` として送る。作成画面内に詳細本文、編集、取消は出さない。
+- PageHeader title は `廃棄・破損` とする。subtitle では、販売ではない理由で在庫を減らし、ロス理由と原価を残す作業であることを短く示す。
+- ヘッダには、`廃棄日`（既定は今日）だけを置く。理由は明細単位に置く。
+- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は、商品コード、商品名、部門、現在庫、原価（見出しは `原価（税抜）`。UI-05-D8）を見せる。
+- 商品追加欄は、入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-05-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は、↓/↑ または click で選択できる。候補未選択の Enter は、従来どおり検索を実行する。入力値が変わると、候補は即座に閉じる。
+- 商品が見つからない場合は、`商品登録へ` 導線を出す。未登録の商品は商品マスタに登録してから廃棄・破損へ戻ることを、日本語で示す。既存の明細・入力がある状態で離脱するとき（`商品登録へ` 導線を含む）は、未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄の確認を出す。
+- 明細表は、商品コード、商品名、部門、現在庫、種別、数量（単位を同じ cell に添える）、原価（見出しは `原価（税抜）`、同じ cell に「円」を添える。UI-05-D8）、理由、行削除を表示する。数量と単位を一つの値として読めるよう、独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。
+- 種別は、日本語ラベルで `廃棄` / `破損` / `その他` と表示する。wire value の英語は、画面に出さない。
+- 理由欄は、明細ごとに入力する。空白なら、保存前の validation で止める。
+- 明細が 0 件の場合は、保存ボタンを disabled にし、理由として「商品が追加されていません」と表示する。
+- 保存ボタンは `廃棄・破損を保存` とする。保存に成功した後は result panel へ移り、フォーム本文を操作不可にする。保存結果や保存系エラーの Alert は、ページの先頭側に出る。そのため、保存に成功したときや command が失敗したときは、ページ先頭へスクロールする。保存結果の「詳細を見る」は、UI-05-D17 に従って、現在の廃棄・破損画面 URL を `returnTo` として送る。
+- 最近の廃棄・破損一覧は、日付、記録ID、記録日時を表示する。「詳細を見る」は、UI-05-D17 に従って、現在の廃棄・破損画面 URL を `returnTo` として送る。作成画面の中には、詳細本文、編集、取消を出さない。
 
 ## 64.6 Error / Recovery
 
 - 商品検索失敗: 商品追加欄の近くに Alert を出し、既存明細は保持する。
 - 商品 0 件: `商品が見つかりません` と表示し、`商品登録へ` 導線を出す。
 - 日付不正、明細 0 件、数量 0 以下、原価負数、種別不正、理由空白: command 呼び出し前に日本語 field error を出す。
-- frontend validation error: エラー箇所が明細表や入力欄の近くに出るため、ページ先頭へはスクロールしない。
-- BIZ validation error: form state を保持する。入力を修正して再送する場合は新しい `idempotencyKey` を採番し、同じ key で異なる fingerprint を送らない。
-- internal error: 入力と `idempotencyKey` を保持し、同内容のまま同じ伝票として再試行できるようにする。入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
+- frontend validation error: エラーの箇所は、明細表や入力欄の近くに出る。そのため、ページ先頭へはスクロールしない。
+- BIZ validation error: form state を保持する。入力を修正して再送する場合は、新しい `idempotencyKey` を採番し、同じ key で異なる fingerprint を送らない。
+- internal error: 入力と `idempotencyKey` を保持し、同内容のまま同じ伝票として再試行できるようにする。入力を編集して再送する場合は、新しい `idempotencyKey` を採番する。
 - idempotent replay: result panel に「同じ内容の再送として処理済み」と表示し、二重登録ではないことを示す。
-- 保存eventと競合して完了した商品検索: 保存event先頭で同期したlockを確認して候補・message・行を反映しない。保存失敗後はunlockし、operatorが同じ検索を再実行できる。保存を押す前に始めた検索の応答が保存の失敗の後に届いても、世代が進んでいるので反映しない（UI-05-D15）。
+- 保存eventと競合して完了した商品検索: 保存 event の先頭で同期した lock を確認し、候補・message・行を反映しない。保存の失敗の後は unlock し、operator が同じ検索を再実行できる。保存を押す前に始めた検索の応答は、保存の失敗の後に届いても、世代が進んでいるので反映しない（UI-05-D15）。
 - リセット・「続けて廃棄・破損」の前に始めた商品検索の応答: 成功・失敗と件数によらず、新しいフォームに行・候補・案内の文を出さない（UI-05-D15 の世代）。
 
 ## 64.7 Cache / Navigation
 
-- 保存成功時は D-052-C7 の SSOT helper を適用する。具体的な query key 集合は `src/lib/invalidation-contract.ts` だけに置く。
-- `navigation.ts` の UI-05 は `to: "/inventory/disposal"`, `status: "active"` に切り替える。
-- 商品と在庫の画面（D-138。旧 在庫照会）の行の詳細から廃棄・破損へ遷移する場合、将来 `?productCode=...` で初期商品追加する余地を残す。ただし初回実装では query 初期追加は非 scope とし、route だけ active にする。
-- 明細または廃棄日の初期値との差分がある間だけ共通 `useUnsavedChangesWarning` を有効にし、保存中 / result panel 表示中は `!isFormLocked` により解除する（画像条件は持たない）。
+- 保存に成功したときは、D-052-C7 の SSOT helper を適用する。具体的な query key の集合は、`src/lib/invalidation-contract.ts` だけに置く。
+- `navigation.ts` の UI-05 は、`to: "/inventory/disposal"`, `status: "active"` に切り替える。
+- 商品と在庫の画面（D-138。旧 在庫照会）の行の詳細から廃棄・破損へ遷移する場合について、将来 `?productCode=...` で商品を初期追加する余地を残す。ただし、初回実装では query による初期追加は非 scope とし、route だけを active にする。
+- 共通の `useUnsavedChangesWarning` は、明細または廃棄日に初期値との差分がある間だけ有効にする。保存中 / result panel 表示中は、`!isFormLocked` により解除する（画像条件は持たない）。
 
 ## 64.8 Non-scope / Follow-up
 
