@@ -22,14 +22,14 @@
 
 - **対応 REQ**: REQ-502（SP-502-01〜06）
 - **対応 task**: UI-09b（[ARCHITECTURE.md §UI-09b](../architecture/ui-task-specs.md#ui-09a09b-売上レポート画面群)）
-- **呼び出す CMD**: `get_monthly_sales(month, mode)` + `export_sales_csv(reportType, target)`（8-7 共通化先 `useExportFile` 経由）
-- **route**: `/reports/monthly`（TabsHeader 共通化で `/reports/daily` ⇄ `/reports/monthly` を `<Link>` 切替、router-driven）
-- **主動線**: TabsHeader「日次」←→「月次」切替、UI-00 ホームの「月次売上」ボタンから遷移
+- **呼び出す CMD**: `get_monthly_sales(month, mode)` と `export_sales_csv(reportType, target)`。後者は、8-7 の共通化先の `useExportFile` を経由して呼ぶ。
+- **route**: `/reports/monthly`。TabsHeader を共通にして、`/reports/daily` ⇄ `/reports/monthly` を `<Link>` で切り替える（router-driven）。
+- **主動線**: TabsHeader の「日次」←→「月次」で切り替える。UI-00 ホームの「月次売上」ボタンからも遷移する。
 - **失敗 4 状態**（Q-5）:
-  1. API fail → 画面全体 Alert（Skeleton 撤去）
-  2. items 空配列 → 「当月データなし」EmptyState
-  3. `prev_month_comparison === null` または `[]` 空配列 → サマリ「比較不可」+ 各行「—」。**BIZ contract**: 通常 BIZ-05 は前月データなしも `Some(空Vec)` を返す（[`34-biz-sales-service.md` §1](34-biz-sales-service.md) + `src-tauri/src/biz/sales_service.rs` の `get_monthly_sales` 実装、`prev_month_comparison = Some(prev_items)` 常時セット）、`null` は specta `Option<Vec<T>>` 境界の defensive guard。UI 側 (`compute-comparison.ts`) は `null` / `[]` 両ケースを safely 扱う
-  4. 前月だけ fail → 構造的不可能（1 useQuery 設計、Q-5）
+  1. API が fail したら、画面全体に Alert を出す（Skeleton は外す）。
+  2. items が空配列なら、「当月データなし」の EmptyState を出す。
+  3. `prev_month_comparison === null` または `[]`（空配列）なら、サマリに「比較不可」を出し、各行を「—」にする。**BIZ contract**: BIZ-05 は通常、前月のデータが無いときも `Some(空Vec)` を返す（[`34-biz-sales-service.md` §1](34-biz-sales-service.md) と、`src-tauri/src/biz/sales_service.rs` の `get_monthly_sales` の実装。`prev_month_comparison = Some(prev_items)` を常にセットしている）。`null` は、specta の `Option<Vec<T>>` の境界の defensive guard だ。UI 側（`compute-comparison.ts`）は、`null` と `[]` の両方を safely 扱う。
+  4. 前月だけが fail することは、構造上起きない（1 useQuery の設計、Q-5）。
 
 **REQ-401再設計後の表示領域**:
 
@@ -39,39 +39,70 @@
 | 商品ランキング | `MonthlySalesReport.items` when mode=by_product（sale_records） | Z004商品別CSVまたは手動販売出庫から得た商品別ランキング |
 | 商品別由来の部門集計 | `MonthlySalesReport.items` when mode=by_department（sale_records） | 商品別明細が存在する範囲の部門集計 |
 
-`UI-09b-D8`: 公式部門集計と商品ランキングを同一の正本として混ぜない。Z005は部門別売上を持つが商品別JANを持たず、商品ランキングはZ004/手動販売出庫が根拠になるため。
+`UI-09b-D8`: 公式部門集計と商品ランキングを、同一の正本として混ぜない。理由は、Z005 は部門別売上を持つが商品別の JAN を持たず、商品ランキングは Z004/手動販売出庫を根拠にするからだ。
 
-`UI-09b-D10`: 同一営業日の複数active importは月次公式部門集計と商品別集計の各series内で加算する。日次追加分が月次合計へ反映され、per-import rollback後は対象分だけが除かれることを回帰契約とする。公式日報seriesと商品別seriesは互いに加算しない。月の中の取り込んだ日とその日数（UI-09b-D11）は、BIZ-05 の `official_report_dates`（[34 §19.4](34-biz-sales-service.md)。completed の取込みのある日の distinct report date）から作り、import の件数を使わない。同じ日の複数回の取込みは 1 日と数える。
+`UI-09b-D10`: 同一営業日に複数の active な import があるときは、月次の公式部門集計と商品別集計の、それぞれの series の中で加算する。回帰契約は、日次で追加した分が月次の合計へ反映され、per-import の rollback の後は対象の分だけが除かれることだ。公式日報の series と商品別の series は、互いに加算しない。月の中の取り込んだ日と、その日数（UI-09b-D11）は、BIZ-05 の `official_report_dates`（[34 §19.4](34-biz-sales-service.md)。completed の取込みのある日の distinct report date）から作る。import の件数は使わない。同じ日に複数回取り込んでも、1 日と数える。
 
-`UI-09b-D11`（取り込んだ日と取り込んでいない日。2026-11-03 の起票、導入の前の関門 12 の前提 B、owner の決定 TD-578 の O3、[packet](../plans/2026-11-03-monthly-imported-days.md)）: 公式部門集計の節で、月の中のどの日を取り込んだか（取り込んでいない日はどれか）と、公式部門集計にどの日が入っているかを、使い手が文字で確かめられるようにする。
+`UI-09b-D11`（取り込んだ日と取り込んでいない日。2026-11-03 の起票、導入の前の関門 12 の前提 B、owner の決定 TD-578 の O3、[packet](../plans/2026-11-03-monthly-imported-days.md)）: 公式部門集計の節で、使い手が次の 2 つを文字で確かめられるようにする。一つは、月の中のどの日を取り込んだか（取り込んでいない日はどれか）だ。もう一つは、公式部門集計にどの日が入っているかだ。
 
-- 置き場所: 公式部門集計の節の説明の下、部門の表（か `公式部門集計の行はありません。`）の上。`official_department_totals === null` の月は今の note（`この月のレジ日報は未取込みです。`）だけで、日の一覧を出さない。空配列の月は日の一覧と `公式部門集計の行はありません。` の両方を出す。取得の失敗（§57.8 の #1）では日の一覧を出さない。
-- 取り込んだ日: 見出し `取り込んだ日（{N}日分）` の後に、`official_report_dates` の日を `{D}日（{曜}）`（曜は `日`〜`土` の 1 字）の形で `、` でつないで日付の順に並べる。各日は日次売上のその日（`/reports/daily` の search `date` に `YYYY-MM-DD`）への link。`{N}` は `official_report_dates` の数。
-- 取り込んでいない日: 見出し `取り込んでいない日（{M}日分）` の後に、その月の 1 日から月末までの日のうち `official_report_dates` に無い日を同じ形で並べる（link にしない）。0 日なら `なし`。この行に `店を開けなかった日も含みます。` を添える（アプリは休業日を知らない。§57.10 Q-1）。1 日以上あるときは、その行の後に link `売上データ取込みを開く`（`/csv-import` の search `tab` に `daily-report`。[56](56-ui-daily-sales.md) UI-09a-D17 と同じ語）を置く。
-- 今日と今日より後の日: 「取り込んでいない日」には PC の今日（日次売上と同じ `useTodayDate`、local の `YYYY-MM-DD`）より前の日（前日まで）だけを並べ、今日と今日より後の日は入れない（ホームの `前日分が未取込みです` と同じ基準）。理由: 日報は営業の終わりの締めで取り込む運用で、今日を数えると締めの前は毎日今日が並び、直し方の link も出る。今日を取り込めば、今日は「取り込んだ日」に並ぶ（「取り込んだ日」は `official_report_dates` のとおりで、今日で切らない）。今月（表示中の月が今日の月と同じとき）だけ `今日と、今日より後の日は数えていません。` を添える。来月より先の月の「取り込んでいない日」は空で、この文も出さない（`compute-report-days` の `isCurrentMonth`、§57.6）。
-- 日次から月次への戻り: 取り込んだ日の link で日次売上へ進んだ後、日次の画面の `TabsHeader`（Q-3 の共通部品）の `月次` の link は、日次で表示中の日（`search.date`、無ければ今日）の月を search `month` で渡し、その月の月次売上を開く。日次で日付の入力・前日・翌日で日を動かした後は、動かした後の日の月を渡す。月次から日次へ（`日次` の link）は今のまま（search を渡さない）。月次の `mode`・並べ替えは渡さず、月次の既定に戻る。理由: search の無い `月次` の link は今月を開き（§57.4 の `month` の fallback）、使い手が月を選び直すことになる（D-127）。棄却: 戻る操作をブラウザの履歴（Alt+←）に任せる（WebView2 での動きが未確認で、画面に戻り方が見えない）、月次の月を保存して覚える（状態の置き場が増える）。
-- 説明文: 見出しの下の説明を `「取り込んだ日」に並ぶ日の Z005 部門別売上の合計です。` にする（前の `日報取込み済み日の Z005 部門別売上合計です。` を置き換える。同じものを 2 つの語で呼ばない）。
-- 書き方: 状態は見出しの文字で示し、色・アイコンだけで分けない。一覧は表の行にしない（`<ul>`、名前は `取り込んだ日`・`取り込んでいない日`）。数は `{N}日分` と書く（`12日` は 12 日目と読める）。「営業日」「日平均」の語を使わない（§57.10 Q-1）。曜日は `new Date(year, month - 1, day)` の local で引き、`YYYY-MM-DD` を UTC として parse しない。
-- 層の境: completed・distinct・月の範囲は IO/BIZ（[24 §14.22a](24-io-csv-import-repo.md)・34 §19.4）が持つ。UI は BIZ が返した日と暦から「取り込んでいない日」を作り、今日と今日より後の日を除くだけ（純関数 `compute-report-days`、§57.6）。UI で取込みの行を絞って日を作らない（`list_daily_report_imports` を使わない理由は 34 §19.4 の設計判断）。
-- owner の答えの扱い: 表示の形・今日と今日より後の日・休業日の文・直し方の link・説明文の 5 点は packet の O1〜O5。owner の答え（2026-11-03、repo 外の回答台帳 TD-588）: O1〜O5 とも a。O2 は同じ日に owner が改めた（repo 外の回答台帳 TD-593: 今日も数えない、前日まで。AI の推奨〈今日までの日を並べる〉を計画の review の closure round 2 の指摘で改めた）。出所（選択肢と推奨）: 5 点とも packet の起票の AI の推奨で、O4（直し方の link）は AGENTS.md の「使い手に押しつけない」（D-127）の当てはめ。owner の観点（TD-578 の O3）は「どの日を取り込んだか（取り込んでいない日はどれか）が分かり、どの日が入っているかを画面で確かめられる」までで、形は決めていない。
-- 棄却: 月の暦の表（曜日の並びは見やすいが、表の部品と code が増え、日の文字の一覧で観点を満たせる）、日数だけ（どの日かが分からない）、全部の日を数える（今月のまだ来ていない日を取込み忘れと並べる）。
+- 置き場所: 公式部門集計の節の、説明の下で、部門の表（か `公式部門集計の行はありません。`）の上に置く。月によって、次のように出し分ける。
+  - `official_department_totals === null` の月は、今の note（`この月のレジ日報は未取込みです。`）だけを出し、日の一覧は出さない。
+  - 空配列の月は、日の一覧と `公式部門集計の行はありません。` の両方を出す。
+  - 取得に失敗したとき（§57.8 の #1）は、日の一覧を出さない。
+- 取り込んだ日: 見出し `取り込んだ日（{N}日分）` の後に、`official_report_dates` の日を日付の順に並べる。各日は `{D}日（{曜}）`（曜は `日`〜`土` の 1 字）の形にし、`、` でつなぐ。各日は、日次売上のその日（`/reports/daily` の search `date` に `YYYY-MM-DD`）への link にする。`{N}` は `official_report_dates` の数だ。
+- 取り込んでいない日: 見出し `取り込んでいない日（{M}日分）` の後に、その月の 1 日から月末までの日のうち、`official_report_dates` に無い日を同じ形で並べる（link にはしない）。0 日なら `なし` と出す。この行には `店を開けなかった日も含みます。` を添える。アプリは休業日を知らないからだ（§57.10 Q-1）。1 日以上あるときは、その行の後に link `売上データ取込みを開く`（`/csv-import` の search `tab` に `daily-report`。[56](56-ui-daily-sales.md) UI-09a-D17 と同じ語）を置く。
+- 今日と今日より後の日: 「取り込んでいない日」には、PC の今日（日次売上と同じ `useTodayDate`、local の `YYYY-MM-DD`）より前の日（前日まで）だけを並べる。今日と今日より後の日は入れない（ホームの `前日分が未取込みです` と同じ基準）。
+  - 理由: 日報は、営業の終わりの締めで取り込む運用だ。今日を数えると、締めの前は毎日、今日が並び、直し方の link も出てしまう。
+  - 今日を取り込めば、今日は「取り込んだ日」に並ぶ。「取り込んだ日」は `official_report_dates` のとおりに並べ、今日で切らないからだ。
+  - 今月（表示中の月が今日の月と同じとき）だけ、`今日と、今日より後の日は数えていません。` を添える。来月より先の月は、「取り込んでいない日」が空で、この文も出さない（`compute-report-days` の `isCurrentMonth`、§57.6）。
+- 日次から月次への戻り: 取り込んだ日の link で日次売上へ進んだ後の、日次の画面の `TabsHeader`（Q-3 の共通部品）の `月次` の link を決める。この link は、日次で表示中の日（`search.date`、無ければ今日）の月を search `month` で渡し、その月の月次売上を開く。日次で、日付の入力・前日・翌日で日を動かした後は、動かした後の日の月を渡す。月次の `mode`・並べ替えは渡さず、月次の既定に戻る。
+  - 月次から日次へ（`日次` の link）は、今のまま search を渡さない。
+  - 理由: search の無い `月次` の link は今月を開く（§57.4 の `month` の fallback）ので、使い手が月を選び直すことになる（D-127）。
+  - 棄却: 戻る操作をブラウザの履歴（Alt+←）に任せる案は、WebView2 での動きが未確認で、画面に戻り方が見えない。月次の月を保存して覚える案は、状態の置き場が増える。
+- 説明文: 見出しの下の説明を、`「取り込んだ日」に並ぶ日の Z005 部門別売上の合計です。` にする。前の `日報取込み済み日の Z005 部門別売上合計です。` を置き換えて、同じものを 2 つの語で呼ばないようにする。
+- 書き方:
+  - 状態は見出しの文字で示し、色・アイコンだけで分けない。
+  - 一覧は表の行にしない（`<ul>`、名前は `取り込んだ日`・`取り込んでいない日`）。
+  - 数は `{N}日分` と書く。`12日` だと、12 日目と読めるからだ。
+  - 「営業日」「日平均」の語を使わない（§57.10 Q-1）。
+  - 曜日は `new Date(year, month - 1, day)` の local で引き、`YYYY-MM-DD` を UTC として parse しない。
+- 層の境: completed・distinct・月の範囲は、IO/BIZ（[24 §14.22a](24-io-csv-import-repo.md)・34 §19.4）が持つ。UI がするのは、BIZ が返した日と暦から「取り込んでいない日」を作り、今日と今日より後の日を除くことだけだ（純関数 `compute-report-days`、§57.6）。UI で取込みの行を絞って日を作ることはしない。`list_daily_report_imports` を使わない理由は、34 §19.4 の設計判断にある。
+- owner の答えの扱い: 表示の形・今日と今日より後の日・休業日の文・直し方の link・説明文の 5 点は、packet の O1〜O5 だ。
+  - owner の答え（2026-11-03、repo 外の回答台帳 TD-588）は、O1〜O5 とも a だった。そのうち O2 は、同じ日に owner が改めた（repo 外の回答台帳 TD-593: 今日も数えない、前日まで。AI の推奨〈今日までの日を並べる〉を計画の review の closure round 2 の指摘で改めた）。
+  - 出所（選択肢と推奨）: 5 点とも、packet の起票での AI の推奨だ。O4（直し方の link）の推奨は、AGENTS.md の「使い手に押しつけない」（D-127）を当てはめたものだ。
+  - owner の観点（TD-578 の O3）は、「どの日を取り込んだか（取り込んでいない日はどれか）が分かり、どの日が入っているかを画面で確かめられる」までで、形は決めていない。
+- 棄却:
+  - 月の暦の表。曜日の並びは見やすいが、表の部品と code が増える。また、日の文字の一覧で観点を満たせる。
+  - 日数だけ。どの日かが分からない。
+  - 全部の日を数える。今月のまだ来ていない日を、取込み忘れと並べてしまう。
 
-`UI-09b-D9`（導入前受入）: 月次画面は日次履歴を束ねて参照する経路であり、紙バインダーの見え方をそのまま再現することを目的にしない。operatorが過去月・対象日へ迷わず到達でき、取込み済み日の範囲と修正後の値を信頼できるかをgo-live前に確認する。この受入は紙を置き換えない: 日報の紙を今の Excel の紙からアプリの紙（UI-09a-D17）へ切り替えるのは運用開始の後の照合（UI-09a-D19 の (2)、repo 外の回答台帳 TD-560）の後で、月の売上の紙は今の作り方を続ける（下の「今の月の帳票との照合」、TD-578 の O2 (ii)）。
+`UI-09b-D9`（導入前受入）: 月次画面は、日次の履歴を束ねて参照する経路だ。紙バインダーの見え方をそのまま再現することは、目的にしない。go-live の前に確認するのは、operator が過去月・対象日へ迷わず到達でき、取込み済み日の範囲と修正後の値を信頼できるかだ。この受入は、紙を置き換えない。日報の紙を、今の Excel の紙からアプリの紙（UI-09a-D17）へ切り替えるのは、運用開始の後の照合（UI-09a-D19 の (2)、repo 外の回答台帳 TD-560）の後だ。月の売上の紙は、今の作り方を続ける（下の「今の月の帳票との照合」、TD-578 の O2 (ii)）。
 
 受入の合格基準（2026-11-02 の起票。UI-09a-D13 の受入と同じ回に、同じ開発用の Windows と店の SD の写しで行う。[packet](../plans/2026-11-02-daily-monthly-acceptance.md) の owner の答え、repo 外の回答台帳 TD-578。手順は [受入の手順書](../daily-monthly-acceptance-runbook.md)）:
 
-- 過去月・対象日への到達: 月の入力と前月・翌月で取り込んだ日のある月へ着き、`日次` の tab から対象日へ着く。
-- 取込み済み日の範囲: 月の公式部門集計にどの日が入っているか（取り込んでいない日はどれか）を、月次の画面の取り込んだ日と取り込んでいない日の一覧（UI-09b-D11）で見分けられることを確かめる（TD-578 の O3）。UI-09a-D13 の backup/restore 後の再現の復元の後に、比べる月の `取り込んだ日` にその月に取り込んだ日（比べる日と、修正・再取込み後の表示で取り込み直した日）だけが並ぶ。後で取り込んだ日は、今日より前なら `取り込んでいない日` に並び、今日なら並ばない（UI-09b-D11 は今日を数えない）。`取り込んだ日` の日の link から日次売上のその日へ着く。取り込んだ日の無い月には `この月のレジ日報は未取込みです。` が出て、`取り込んだ日`・`取り込んでいない日` の見出しと日の一覧は出ない（`公式部門集計（レジ日報由来）` の見出しの下の説明の文は出る）。
-- 修正後の値: 公式部門集計の部門ごとの額が、その月に取り込んだ日（比べる日と、UI-09a-D13 の修正・再取込み後の表示で取り込み直した日。どちらも紙を借りた 1 回精算の日）の借りた綴りの紙の部門別集計の額の和と同じ（紙から電卓で出す。電卓の結果は紙に控えず、その場で画面の行と比べる）。製品の契約は「月次の公式部門集計 = その月に取り込んだ日の日次の `部門別集計（Z005）` の和」（UI-09b-D10）のままで、受入では日次を借りた紙と比べている（UI-09a-D13）ので、月次も同じ紙の和と比べて確かめる。比べるのは、UI-09a-D13 の backup/restore 後の再現の順（取込みの後に作った backup → 比べる月の、まだ取り込んでいない日の束を 1 つ取り込む → その backup を復元）の復元の後の 1 回だけで、この 1 回でこの項目と UI-09a-D13 の backup/restore 後の再現の月次の両方を判定する（復元の後の値は backup を作った時の値で、取り消して取り込み直した日の分が入り、後で取り込んだ日の分が入らない）。この判定は、2 回以上精算した日を取り込む前に済ませる（UI-09a-D13 の公式集計の順）。同じ日の 2 回の加算と、取消の後に対象分だけが除かれること（どちらも UI-09b-D10）は、この受入の月次では見ず、既存の自動 test（rolled_back の取込みを和から除くことも見る）が持つ。完了の画面を離れた後の取消で月次の値が取込みの前へ戻ることは、受入では見ず（owner の決定 TD-667）、既存の自動 test（取消の後の再取得の対象に月次を含むこと、月次の公式部門集計が rolled_back の取込みを和から除くこと）と、取消の入口の lane（55 UI-07-D19、`docs/plans/2026-11-03-daily-report-import-rollback-entry.md`）の L3-3 が持つ。
-- 今の月の帳票との照合: 店が今使う月の売上の紙（[project-memory](../project-memory.md) の「導入後も紙で要るもの」の「月の売上」）は部門ごとの月の合計を持つ（2026-11-24 の訪店、repo 外の回答台帳 TD-877。問いは TD-578）。店の事実は決まったが、照合を行うか、比べる月と取込みの範囲と並べ方は、関門 12 の受入の写しを取る訪店の前に owner が決め、受入の手順書の行に書く（受入の月次は取り込んだ日だけの値なので、1 か月の紙の合計とそのままでは合わない）。決まるまでは受入の手順書の行に「行わない（照合の形が未決）」、owner が当たらないと決めたら「行わない（当たらない）」と書き、どちらも全体の合否に数えない（全体の合格は、前提の行が残らず、行う行が全部合ったときだけ。UI-09a-D13 の判定の段と同じ）。月次の画面は印刷を持たないので、月の売上の紙は今の作り方を続け、この受入で置き換えない。
+- 過去月・対象日への到達: 月の入力と前月・翌月で、取り込んだ日のある月へ着く。そこから `日次` の tab で、対象日へ着く。
+- 取込み済み日の範囲: 月の公式部門集計にどの日が入っているか（取り込んでいない日はどれか）を、月次の画面の、取り込んだ日と取り込んでいない日の一覧（UI-09b-D11）で見分けられることを確かめる（TD-578 の O3）。
+  - UI-09a-D13 の backup/restore 後の再現の、復元の後に、比べる月の `取り込んだ日` には、その月に取り込んだ日（比べる日と、修正・再取込み後の表示で取り込み直した日）だけが並ぶ。そのとき、後で取り込んだ日は、今日より前なら `取り込んでいない日` に並び、今日なら並ばない（UI-09b-D11 は今日を数えない）。
+  - `取り込んだ日` の日の link から、日次売上のその日へ着く。
+  - 取り込んだ日の無い月には、`この月のレジ日報は未取込みです。` が出る。`取り込んだ日`・`取り込んでいない日` の見出しと日の一覧は出ない（`公式部門集計（レジ日報由来）` の見出しの下の説明の文は出る）。
+- 修正後の値: 公式部門集計の部門ごとの額が、借りた綴りの紙の部門別集計の額の和と同じになる。和をとるのは、その月に取り込んだ日（比べる日と、UI-09a-D13 の修正・再取込み後の表示で取り込み直した日。どちらも紙を借りた 1 回精算の日）の紙だ。和は紙から電卓で出す。電卓の結果は紙に控えず、その場で画面の行と比べる。
+  - 製品の契約は、「月次の公式部門集計 = その月に取り込んだ日の日次の `部門別集計（Z005）` の和」（UI-09b-D10）のままだ。受入では日次を借りた紙と比べている（UI-09a-D13）ので、月次も同じ紙の和と比べて確かめる。
+  - 比べるのは、UI-09a-D13 の backup/restore 後の再現の順（取込みの後に作った backup → 比べる月の、まだ取り込んでいない日の束を 1 つ取り込む → その backup を復元）の、復元の後の 1 回だけだ。この 1 回で、この項目と、UI-09a-D13 の backup/restore 後の再現の月次の、両方を判定する。復元の後の値は backup を作った時の値なので、取り消して取り込み直した日の分が入り、後で取り込んだ日の分が入らない。
+  - この判定は、2 回以上精算した日を取り込む前に済ませる（UI-09a-D13 の公式集計の順）。
+  - 同じ日の 2 回の加算と、取消の後に対象分だけが除かれること（どちらも UI-09b-D10）は、この受入の月次では見ない。これらは、既存の自動 test（rolled_back の取込みを和から除くことも見る）が持つ。
+  - 完了の画面を離れた後の取消で、月次の値が取込みの前へ戻ることも、受入では見ない（owner の決定 TD-667）。これは、既存の自動 test（取消の後の再取得の対象に月次を含むこと、月次の公式部門集計が rolled_back の取込みを和から除くこと）と、取消の入口の lane（55 UI-07-D19、`docs/plans/2026-11-03-daily-report-import-rollback-entry.md`）の L3-3 が持つ。
+- 今の月の帳票との照合: 店が今使う月の売上の紙（[project-memory](../project-memory.md) の「導入後も紙で要るもの」の「月の売上」）は、部門ごとの月の合計を持つ（2026-11-24 の訪店、repo 外の回答台帳 TD-877。問いは TD-578）。
+  - 店の事実は決まったが、照合を行うかと、比べる月と取込みの範囲と並べ方は、関門 12 の受入の写しを取る訪店の前に owner が決め、受入の手順書の行に書く（受入の月次は取り込んだ日だけの値なので、1 か月の紙の合計とそのままでは合わない）。
+  - 決まるまでは、受入の手順書の行に「行わない（照合の形が未決）」と書く。owner が当たらないと決めたら、「行わない（当たらない）」と書く。どちらも、全体の合否に数えない。全体の合格は、前提の行が残らず、行う行が全部合ったときだけだ（UI-09a-D13 の判定の段と同じ）。
+  - 月次の画面は印刷を持たないので、月の売上の紙は今の作り方を続け、この受入で置き換えない。
 
 #### REQ-401 第2スライス表示詳細
 
 - `MonthlySalesPage` は既存の商品ランキング / 商品別由来の部門集計の前に「公式部門集計（レジ日報由来）」セクションを表示する。
 - `official_department_totals === null` の場合は「この月のレジ日報は未取込みです。」の軽量 note を表示する。
-- `official_department_totals` が空配列の場合は「公式部門集計の行はありません。」を表示し、対象月に日報親はあるが部門行がない状態と未取込み状態を分ける。
-- `official_department_totals` が null でない月は、説明の下に取り込んだ日と取り込んでいない日の一覧を出す（UI-09b-D11）。
-- 公式部門集計は `daily_report_department_lines` 由来、商品ランキング / 部門別構成比は `sale_records` 由来として、見出し・説明文・表を分ける。日報のみの月でも `items` は水増しせず、既存ランキング側は空のまま扱う。
+- `official_department_totals` が空配列の場合は、「公式部門集計の行はありません。」を表示する。これで、対象月に日報親はあるが部門行がない状態を、未取込みの状態と分ける。
+- `official_department_totals` が null でない月は、説明の下に、取り込んだ日と取り込んでいない日の一覧を出す（UI-09b-D11）。
+- 公式部門集計は `daily_report_department_lines` から、商品ランキング / 部門別構成比は `sale_records` から作るものとして、見出し・説明文・表を分ける。日報のみの月でも `items` は水増しせず、既存のランキング側は空のまま扱う。
 
 ### 57.2 ファイル構成（命名規約 + 型 export）
 
@@ -106,7 +137,7 @@ export type MonthlySalesReport = {
 };
 ```
 
-**重要**: `prev_month_comparison` は `MonthlySaleItem[] | null`（TypeScript で `null`、`undefined` ではない）。Rust 側 `Option<Vec<T>>` の specta 出力規約。UI 派生で `null` ガード必須（失敗 4 状態 #3）。
+**重要**: `prev_month_comparison` の型は `MonthlySaleItem[] | null` だ（TypeScript では `null` で、`undefined` ではない）。これは、Rust 側の `Option<Vec<T>>` を specta が出力するときの規約による。そのため、UI の派生では `null` のガードが必須だ（失敗 4 状態 #3）。
 
 #### features/monthly-sales/
 
@@ -197,7 +228,7 @@ SummaryCardsBar + ModeTabs + DepartmentTable | ProductRankingTable + ExportBar
 3. `compute-comparison` → `Map<key, { prevAmount, diff, ratio | null, isComparable: boolean }>`（key 突合 + `prev_amount <= 0` 比較不可ガード）
 4. `compute-composition` → `{ key, label, count_points, length_cm, amount, ratio }[]`（部門別構成比、`grand_total === 0` ガード）
 5. `pick-top-ranking` → `MonthlySaleItem[]` 上位 10（BIZ-05 row_number 順、同順位なし前提）
-6. `sort-items` → 列ソート + null 末尾配置（4 列 + `item.ranking === 1` バッジ追従）。**sort 適用先: `ranking` + `composition` 双方** (raw `items` 非適用)。理由は (a) `ranking` 順位列の `ranking` field 保持で badge 追従 (G-3、`src/features/monthly-sales/lib/sort-items.test.ts` の「G-3: ranking field 残存確認」で検証済)、(b) `composition` 部門別 sort 軸は ranking と独立 (利用者は順位 sort と部門集計 sort を別操作)。UI-09a (フラット → グルーピング) vs UI-09b (multi-derived) の派生木差異に対応する非対称設計
+6. `sort-items` → 列ソート + null 末尾配置（4 列 + `item.ranking === 1` バッジ追従）。**sort 適用先: `ranking` + `composition` 双方** (raw `items` 非適用)。理由は 2 つある。(a) `ranking` は順位列の `ranking` field を保つので、badge が追従する（G-3。`src/features/monthly-sales/lib/sort-items.test.ts` の「G-3: ranking field 残存確認」で検証済）。(b) `composition` の部門別の sort 軸は、ranking と独立している（利用者は、順位の sort と部門集計の sort を別に操作する）。この非対称な設計は、UI-09a（フラット → グルーピング）と UI-09b（multi-derived）の、派生木の違いに対応している。
 
 ### 57.4 URL state 設計（zod 4 直接渡し）
 
@@ -223,13 +254,13 @@ const searchSchema = z.object({
 });
 ```
 
-**enum 契約化（D-061）**: `mode` は bindings 由来の `SalesMode` generated union を利用する。値・fallback 挙動は不変。
+**enum 契約化（D-061）**: `mode` には、bindings 由来の `SalesMode` generated union を使う。値と fallback の挙動は変えない。
 
-- `month` undefined → 当月 fallback（`useCurrentMonth` hook）
-- `mode` undefined → `"by_product"` fallback
-- 不正値（例: `?month=2026-13`、`?mode=invalid`）→ zod `.catch(undefined)` で吸収、ユーザに通知せず黙って fallback（UI-09a 同方針）
-- BIZ-05 `validate_month` が月番号 1-12 + 年範囲を保証（G-9）
-- `sortBy` enum 4 値のうち `"quantity"` は ProductRankingTable と DepartmentTable の両方で UI 露出する（数量の列。構成比列はソート対象外）。数量の並べ替えは両 mode とも `(count_points, length_cm)` の辞書順（共通規則 SPEC-UNIT-D3 の集計の規則）で、`?sortBy=quantity&mode=by_department` もこの順で並ぶ
+- `month` が undefined なら、当月に fallback する（`useCurrentMonth` hook）。
+- `mode` が undefined なら、`"by_product"` に fallback する。
+- 不正値（例: `?month=2026-13`、`?mode=invalid`）は、zod の `.catch(undefined)` で吸収する。ユーザには通知せず、黙って fallback する（UI-09a と同じ方針）。
+- BIZ-05 の `validate_month` が、月番号 1-12 と年の範囲を保証する（G-9）。
+- `sortBy` の enum の 4 値のうち、`"quantity"` は ProductRankingTable と DepartmentTable の両方で UI に出る（数量の列。構成比の列はソートの対象外）。数量の並べ替えは、両 mode とも `(count_points, length_cm)` の辞書順だ（共通規則 SPEC-UNIT-D3 の集計の規則）。`?sortBy=quantity&mode=by_department` も、この順で並ぶ。
 
 ### 57.5 hook 設計
 
@@ -273,9 +304,9 @@ export function useMonthlySalesReport(params: {
 }
 ```
 
-本 query を stale 化する mutation 集合は [D-052](../decision-log.md) と `src/lib/invalidation-contract.ts` を正本とし、本書へ producer 一覧を複製しない。`monthlySalesRoot()` は月・mode 別 key の prefix factory とする。
+本 query を stale 化する mutation の集合は、[D-052](../decision-log.md) と `src/lib/invalidation-contract.ts` を正本とする。本書へは producer の一覧を複製しない。`monthlySalesRoot()` は、月・mode 別の key の prefix factory とする。
 
-`official_report_dates`（UI-09b-D11）は同じ query の data に乗り、公式部門集計と同じ invalidate・refetch で変わる（別の query を足さない）。hook の `derived` には入れず、page が `computeReportDays` を呼ぶ（今日の日付を hook の memo の依存に足さないため）。
+`official_report_dates`（UI-09b-D11）は同じ query の data に乗り、公式部門集計と同じ invalidate・refetch で変わる（別の query は足さない）。hook の `derived` には入れず、page が `computeReportDays` を呼ぶ。今日の日付を、hook の memo の依存に足さないためだ。
 
 #### useExportFile（8-7 共通化、`SalesReportType` 引数化）
 
@@ -322,18 +353,22 @@ export function useExportFile() {
 }
 ```
 
-- `downloadBlobFromBase64` は private 関数（hook 内閉鎖）、UI-09a `useExportDailySalesCsv` から移送
-- Sonner id `export-${reportType}-success/error` で reportType ごとに dedup（連続クリック時の重複 toast 0）
+- `downloadBlobFromBase64` は private 関数で、hook の中に閉じる。UI-09a の `useExportDailySalesCsv` から移した。
+- Sonner の id `export-${reportType}-success/error` で、reportType ごとに dedup する（連続クリックしても、重複した toast は 0）。
 
 #### useCurrentMonth（monthly-sales 内閉鎖）
 
-`useMemo(() => formatYearMonth(new Date()), [])`。JST 当月の `"YYYY-MM"` を返す（UI-00 `useYesterdayDate` 同型）。
+`useMemo(() => formatYearMonth(new Date()), [])` で、JST の当月の `"YYYY-MM"` を返す（UI-00 の `useYesterdayDate` と同じ形）。
 
 ### 57.6 純関数（テスト対象 6 + factory 2 + format-month-label 1 = 9 個）
 
 #### compute-summary（[items] → { totalAmount, totalCountPoints, totalLengthCm }）
 
-- 単位と数量（D-113、owner の決定 TD-203。[共通規則](10-common-rules.md) SPEC-UNIT-D3）: `MonthlySaleItem` の数量は `count_points`（個数の種類の和）と `length_cm`（長さの種類の和、cm）の 2 つ。月間販売点数（`compute-summary` は 2 本それぞれに足す）・部門別は `5 点・1.8 m` の形で出す（`N 点` の `N` は 3 桁区切りで `1,234 点`。owner の決定 TD-206・TD-207）。商品別の行はどちらか一方だけが値を持ち、表示は行の `stock_unit` で決める（長さの商品〈`m`〉は `1.3 m`、相殺して 0 なら `0 m`。個数の商品は `3 点`）。`compute-summary` の和が `Number.isSafeInteger` を外れたら `—`。数量の並べ替えは SPEC-UNIT-D3 の集計の規則の `(count_points, length_cm)` の順。
+- 単位と数量（D-113、owner の決定 TD-203。[共通規則](10-common-rules.md) SPEC-UNIT-D3）: `MonthlySaleItem` の数量は、`count_points`（個数の種類の和）と `length_cm`（長さの種類の和、cm）の 2 つだ。
+  - 月間販売点数（`compute-summary` は 2 本それぞれに足す）と部門別は、`5 点・1.8 m` の形で出す（`N 点` の `N` は 3 桁区切りで `1,234 点`。owner の決定 TD-206・TD-207）。
+  - 商品別の行は、どちらか一方だけが値を持つ。表示は、行の `stock_unit` で決める（長さの商品〈`m`〉は `1.3 m`、相殺して 0 なら `0 m`。個数の商品は `3 点`）。
+  - `compute-summary` の和が `Number.isSafeInteger` を外れたら、`—` にする。
+  - 数量の並べ替えは、SPEC-UNIT-D3 の集計の規則の `(count_points, length_cm)` の順だ。
 
 - 空配列 → `{ totalAmount: 0, totalCountPoints: 0, totalLengthCm: 0 }`
 - 負数 amount（返品超過月）→ そのまま合計（純関数、業務判断は呼出側）
@@ -380,13 +415,13 @@ export function useExportFile() {
 - DRY 原則: DTO 5 field + UI 派生 row（`prev_month_diff?: number | null` 含む）
 
 #### compute-report-days（[month, importedDates, today] → { imported, notImported, isCurrentMonth }。UI-09b-D11）
-- 月の日を 1 日から月末まで作る（月末は compute-period-label と同じ `new Date(year, month, 0).getDate()`）。`importedDates` のうちその月の日を `imported`、残りを `notImported` にする。月の外の日は数えない
-- `notImported` は `today`（`YYYY-MM-DD`）より前の日（`date < today`、前日まで）だけ。今日と今日より後の日は入れない（UI-09b-D11 の「今日と今日より後の日」、owner の決定 TD-593）。来月より先の月は `notImported` が空
-- `imported` は今日・今日より後の日でも `importedDates` のとおり入れる（今日を取り込めば今日が並ぶ。今日での切り捨ては `notImported` だけに当てる）
-- `isCurrentMonth` は `month` が `today` の月（`today` の先頭 7 字）と同じときだけ true。`今日と、今日より後の日は数えていません。` はこれが true のときだけ出す（日を除いたかどうかで決めない。来月より先の月は全部の日を除くが、文は出さない）
-- 各日は `{ date: "YYYY-MM-DD", label: "{D}日（{曜}）" }`。曜は `new Date(year, month - 1, day).getDay()` の local（UTC の parse をしない）
-- completed・distinct は BIZ-05 が保証するので、ここで status や重複の規則を写さない
-- G-9 不正月: 空の結果を返し、throw しない
+- 月の日を、1 日から月末まで作る（月末は、compute-period-label と同じ `new Date(year, month, 0).getDate()`）。`importedDates` のうちその月の日を `imported` に、残りを `notImported` にする。月の外の日は数えない。
+- `notImported` に入れるのは、`today`（`YYYY-MM-DD`）より前の日（`date < today`、前日まで）だけだ。今日と今日より後の日は入れない（UI-09b-D11 の「今日と今日より後の日」、owner の決定 TD-593）。来月より先の月は、`notImported` が空になる。
+- `imported` には、今日・今日より後の日でも、`importedDates` のとおりに入れる。今日を取り込めば、今日が並ぶ。今日での切り捨ては、`notImported` だけに当てる。
+- `isCurrentMonth` は、`month` が `today` の月（`today` の先頭 7 字）と同じときだけ true になる。`今日と、今日より後の日は数えていません。` は、これが true のときだけ出す。日を除いたかどうかでは決めない。来月より先の月は全部の日を除くが、文は出さない。
+- 各日は `{ date: "YYYY-MM-DD", label: "{D}日（{曜}）" }` の形にする。曜は、`new Date(year, month - 1, day).getDay()` の local で引く（UTC の parse をしない）。
+- completed・distinct は BIZ-05 が保証するので、ここで status や重複の規則を写さない。
+- G-9 不正月: 空の結果を返し、throw しない。
 
 ### 57.7 UI コンポーネント
 
@@ -428,23 +463,23 @@ function MonthlySalesPage() {
 #### MonthNavigator
 - 前月 button → `prevMonth(month)` 戻り値で `navigate({ search: { month: prevMonth(month) } })`
 - `<input type="month" value={month} onChange={...}>` → HTML5 native picker（F-11 Windows native 標準動作）
-- 翌月 button → 同様。**未来月もガードなし**（business: 当月以後を選択可能、月途中状態を見たい場合あり）
+- 翌月 button も同様だ。**未来月もガードなし**とする（業務上、当月以後も選べるようにする。月の途中の状態を見たい場合がある）。
 
 #### ModeTabs
-- `SegmentedControl` 2 値（商品別ランキング / 部門別構成比）、`?mode` URL state に反映
-- active tone は日次/月次 TabsHeader と同じ shared segmented control tone を使い、同一画面内の「今見ている view」を一貫して示す。二択切替の list / item / active / inactive visual は `src/components/ui/segmented-control.tsx` を参照し、active border は押しボタン状に見えない `border-stone-300` とする
-- 選択状態は色だけに依存せず、`aria-pressed` と `data-state=active|inactive` を出す。商品別から部門別、部門別から商品別へ直接切り替えられることを `ModeTabs.test.tsx` で検証する
+- `SegmentedControl` の 2 値（商品別ランキング / 部門別構成比）で切り替え、`?mode` の URL state に反映する。
+- active tone には、日次/月次 TabsHeader と同じ shared segmented control tone を使う。これで、同一画面内の「今見ている view」を一貫して示す。二択切替の list / item / active / inactive の visual は、`src/components/ui/segmented-control.tsx` を参照する。active の border は、押しボタン状に見えない `border-stone-300` とする。
+- 選択状態は色だけに依存せず、`aria-pressed` と `data-state=active|inactive` を出す。商品別から部門別へ、部門別から商品別へ直接切り替えられることを、`ModeTabs.test.tsx` で検証する。
 
 #### SummaryCardsBar（4 カード）
 - カード 1: 月間売上合計（`summary.totalAmount` 円表記）
 - カード 2: 月間販売点数（`summary.totalCountPoints`・`summary.totalLengthCm` を `5 点・1.8 m` の形で。範囲外は `—`）
 - カード 3: 期間表示「YYYY/MM/DD-MM/DD」固定文言（Q-1 B 案、`periodLabel`）
-- カード 4: 前月比（`prev_month_comparison === null` または `[]` 空配列 → 「比較不可」灰、通常 BIZ contract は `Some(空Vec)` で空配列ケース、`null` は specta `Option<Vec<T>>` 境界の defensive guard）
-- **カード溢れ対策（PR-3 (f)）**: `Card` は `flex flex-col` のため grid item の `min-width:auto` で縮まず、長い金額・期間ラベル（「2026/05/01-05/31」等）で `lg:grid-cols-4` のカードが溢れる（B2/B3、CSS 起因で論理バグでない）。`Card` + `CardContent` 両方に `min-w-0` を付与し（CardContent は flex child なので min-w-0 が確定で必須）、value div を `truncate` する。日次版 `daily-sales/components/SummaryCardsBar.tsx`（SimpleCard + CardWithTooltip）も同方針
+- カード 4: 前月比。`prev_month_comparison === null` または `[]`（空配列）なら、「比較不可」を灰で出す。通常の BIZ contract は `Some(空Vec)` なので、空配列のケースになる。`null` は、specta の `Option<Vec<T>>` の境界の defensive guard だ。
+- **カード溢れ対策（PR-3 (f)）**: `Card` は `flex flex-col` なので、grid item の `min-width:auto` のために縮まない。そのため、長い金額・期間ラベル（「2026/05/01-05/31」等）で、`lg:grid-cols-4` のカードが溢れる（B2/B3。CSS が起因で、論理のバグではない）。そこで、`Card` + `CardContent` の両方に `min-w-0` を付与し（CardContent は flex child なので、min-w-0 が確定で必須）、value div を `truncate` する。日次版の `daily-sales/components/SummaryCardsBar.tsx`（SimpleCard + CardWithTooltip）も、同じ方針だ。
 
 #### DepartmentTable（5 列 + Progress バー、Q-4 商品数非対応）
-- 列: 部門 / 数量（`5 点・1.8 m`）/ 売上 / 構成比（数値 + `<Progress>` バー）/ 前月比（商品数列は `MonthlySaleItem` DTO に `product_count` field 不在のため非対応、Plans.md Backlog 参照）
-- **SortableHeader 適用列 (4 列、構成比列はソート対象外)**: 共通owner `src/components/sales/SortableHeader.tsx`（UI-TABLE-D1）を使い、部門名 (`name`) / 数量 (`quantity`) / 売上 (`amount`) / 前月比 (`prev_month_diff`)を結線する。click で `onSortChange(column)` 発火 → MonthlySalesPage の `handleSortChange` が `sortBy/sortDir` 切替 (同列再 click → desc toggle / 別列 → asc) を `onSearchChange` 経由で URL state 更新
+- 列: 部門 / 数量（`5 点・1.8 m`）/ 売上 / 構成比（数値 + `<Progress>` バー）/ 前月比。商品数の列は、`MonthlySaleItem` DTO に `product_count` field が無いので、非対応だ（Plans.md Backlog 参照）。
+- **SortableHeader 適用列 (4 列、構成比列はソート対象外)**: 共通 owner の `src/components/sales/SortableHeader.tsx`（UI-TABLE-D1）を使い、部門名 (`name`) / 数量 (`quantity`) / 売上 (`amount`) / 前月比 (`prev_month_diff`) を結線する。click すると、`onSortChange(column)` が発火する。それを受けて、MonthlySalesPage の `handleSortChange` が `sortBy/sortDir` を切り替え（同じ列を再び click → desc に toggle / 別の列 → asc）、`onSearchChange` を経由して URL state を更新する。
 - 前月比色分け（F-15 ±1.0% 閾値 + Q-7 prev <= 0 ガード。地の chip を持たない役割色の文字 + 記号、`text-sm font-medium`。design-system 00「役割色の文字だけの表示」、decision-log D-094）:
   - 緑（`text-success-strong`）: `ratio >= 0.01`
   - 灰（`text-muted-foreground`）: `-0.01 < ratio < 0.01`
@@ -453,12 +488,12 @@ function MonthlySalesPage() {
 
 #### ProductRankingTable（上位 10 + 1 位の琥珀の pill）
 - 列: 順位（`ranking`）/ 商品名 / 数量 / 金額 / 前月比 / -
-- `item.ranking === 1` → 「1 位」を `<Badge className="border-warning bg-rank-top-badge-bg text-rank-top-badge-text hover:bg-rank-top-badge-bg">` の琥珀の pill で示し、行に `bg-rank-top-bg/40` の地を付ける（2 位以下は `text-sm text-muted-foreground` の文字。sort で順序変わっても `ranking === 1` 追従、G-3。design-system 00 の迷いやすい場面「ランキング 1 位」、decision-log D-094。順位と太字だけにする試しは L3 で採らなかった）
-- **SortableHeader 適用列 (4 列、順位列はソート対象外)**: 共通owner `src/components/sales/SortableHeader.tsx`（UI-TABLE-D1）を使い、商品名 (`name`) / 数量 (`quantity`) / 金額 (`amount`) / 前月比 (`prev_month_diff`)を結線する。click で `onSortChange(column)` 発火 → MonthlySalesPage の `handleSortChange` が `sortBy/sortDir` 切替 (同列再 click → desc toggle / 別列 → asc) を `onSearchChange` 経由で URL state 更新
+- `item.ranking === 1` → 「1 位」を `<Badge className="border-warning bg-rank-top-badge-bg text-rank-top-badge-text hover:bg-rank-top-badge-bg">` の琥珀の pill で示し、行に `bg-rank-top-bg/40` の地を付ける（design-system 00 の迷いやすい場面「ランキング 1 位」、decision-log D-094）。2 位以下は、`text-sm text-muted-foreground` の文字にする。sort で順序が変わっても、`ranking === 1` に追従する（G-3）。順位と太字だけにする試しは、L3 で採らなかった。
+- **SortableHeader 適用列 (4 列、順位列はソート対象外)**: 共通 owner の `src/components/sales/SortableHeader.tsx`（UI-TABLE-D1）を使い、商品名 (`name`) / 数量 (`quantity`) / 金額 (`amount`) / 前月比 (`prev_month_diff`) を結線する。click すると、`onSortChange(column)` が発火する。それを受けて、MonthlySalesPage の `handleSortChange` が `sortBy/sortDir` を切り替え（同じ列を再び click → desc に toggle / 別の列 → asc）、`onSearchChange` を経由して URL state を更新する。
 
 #### ExportBar
-- CSV 出力 button: `exportFile({ reportType: "monthly_by_product" | "monthly_by_department", target: month })`、`isExporting === true` で button disabled + spinner
-- 印刷 button: aria-disabled + Tooltip「準備中」 + onClick `preventDefault` + `cursor-not-allowed opacity-60`（memory `feedback-radix-tooltip-aria-disabled.md` 3 層パターン）
+- CSV 出力 button: `exportFile({ reportType: "monthly_by_product" | "monthly_by_department", target: month })` を呼ぶ。`isExporting === true` のときは、button を disabled にして spinner を出す。
+- 印刷 button: aria-disabled にし、Tooltip で「準備中」を出す。onClick では `preventDefault` し、`cursor-not-allowed opacity-60` を付ける（memory `feedback-radix-tooltip-aria-disabled.md` の 3 層パターン）。
 
 ### 57.8 エラー処理（失敗 4 状態の網羅）
 
@@ -469,8 +504,8 @@ function MonthlySalesPage() {
 | **#3 prev_month_comparison === null または `[]`** | サマリ前月比カード「比較不可」灰、テーブル前月比列「—」 | 業務上正常（BIZ-05 は前月データなしも `Some(空Vec)` を返す = `src-tauri/src/biz/sales_service.rs` の `get_monthly_sales` で常時セット、`null` は specta `Option<Vec<T>>` 境界の defensive guard）、復旧不要 |
 | **#4 前月だけ fail** | 構造的不可能（1 useQuery 設計、BIZ-05 が 1 call で両方返す、Q-5） | N/A |
 
-- CSV 出力 fail（`useExportFile` `onError`）: Sonner toast.error、画面状態は維持
-- 印刷 button click: aria-disabled でクリック不可、Tooltip で「準備中」案内のみ
+- CSV 出力の fail（`useExportFile` の `onError`）: Sonner の toast.error を出し、画面の状態は維持する。
+- 印刷 button の click: aria-disabled なのでクリックできず、Tooltip で「準備中」と案内するだけだ。
 
 ### 57.9 テスト戦略（Vitest 純関数 42-55 ケース、7 file）
 
@@ -486,26 +521,32 @@ function MonthlySalesPage() {
 
 合計テストケース **44-57 ケース**（plan §7 表 42-55 に整合）。
 
-UI-09b-D11 で足した test（ケースの正本は [packet](../plans/2026-11-03-monthly-imported-days.md) の Test Plan）: `compute-report-days.test.ts`（過去の月・今月の今日と今日より後の除外〈前日まで〉・今日を取り込んだ日が「取り込んだ日」に並ぶ・来月より先の月〈`isCurrentMonth` が false〉・閏年と月の長さ・曜日の local・不正月と月の外の日）、`OfficialReportDays.test.tsx`（見出しの数・日の link・`なし`・直し方の link・今月だけの文〈過去の月と来月より先の月では出ない〉）、`MonthlySalesPage.test.tsx`（null の月に一覧が無い、空配列の月に一覧が在る、invalidate の後の refetch、取得の失敗と再試行、月の切替え）、`src/components/sales/TabsHeader.test.tsx`（`month` を渡すと `月次` の link に search `month`、渡さないと今の href）、`src/features/daily-sales/DailySalesPage.test.tsx`（表示中の日の月を `TabsHeader` に渡す。前日・翌日・日付の入力で月が変わった後も追う）。
+UI-09b-D11 で足した test は、次のとおりだ（ケースの正本は [packet](../plans/2026-11-03-monthly-imported-days.md) の Test Plan）。
+
+- `compute-report-days.test.ts`（過去の月・今月の今日と今日より後の除外〈前日まで〉・今日を取り込んだ日が「取り込んだ日」に並ぶ・来月より先の月〈`isCurrentMonth` が false〉・閏年と月の長さ・曜日の local・不正月と月の外の日）
+- `OfficialReportDays.test.tsx`（見出しの数・日の link・`なし`・直し方の link・今月だけの文〈過去の月と来月より先の月では出ない〉）
+- `MonthlySalesPage.test.tsx`（null の月に一覧が無い、空配列の月に一覧が在る、invalidate の後の refetch、取得の失敗と再試行、月の切替え）
+- `src/components/sales/TabsHeader.test.tsx`（`month` を渡すと `月次` の link に search `month`、渡さないと今の href）
+- `src/features/daily-sales/DailySalesPage.test.tsx`（表示中の日の月を `TabsHeader` に渡す。前日・翌日・日付の入力で月が変わった後も追う）
 
 ### 57.10 業務ルール
 
 #### Q-1 営業日数の扱い（B 案採用）
-- BIZ-05 が営業日数 / 日平均を返さないため、サマリカード #3 は「期間: YYYY/MM/DD-MM/DD」**固定文言**で代替（Q-1 B 案、user 確定）
-- 「営業日数」「日平均」の語は本画面で**使わない**（誤解防止）
-- 公式部門集計の `取り込んだ日（{N}日分）`（UI-09b-D11）は日報を取り込んだ日の数で、営業日数ではない（店を開けた日をアプリは知らない）。この規則のまま「営業日」の語を使わない
-- 将来 BIZ-05 拡張で営業日数追加する場合は別 PR（Plans.md Backlog）
+- BIZ-05 が営業日数 / 日平均を返さないため、サマリカード #3 は「期間: YYYY/MM/DD-MM/DD」の**固定文言**で代替する（Q-1 B 案、user 確定）。
+- 「営業日数」「日平均」の語は、本画面で**使わない**（誤解を防ぐため）。
+- 公式部門集計の `取り込んだ日（{N}日分）`（UI-09b-D11）は、日報を取り込んだ日の数で、営業日数ではない（店を開けた日を、アプリは知らない）。この規則のまま、「営業日」の語を使わない。
+- 将来、BIZ-05 を拡張して営業日数を追加する場合は、別 PR にする（Plans.md Backlog）。
 
 #### Q-4 部門情報の非対応
-- `MonthlySaleItem` DTO に部門情報（`department_id` / `department_name`）が**含まれない**（BIZ-05 設計）
-- → 部門フィルタ Select **非対応**（UI で派生不可能、UI → CMD → BIZ → IO 境界違反回避）
-- → 商品ランキングテーブルに「部門」列**なし**（同上）
-- 将来 BIZ-05 拡張で部門情報追加する場合は別 PR（Plans.md Backlog）
+- `MonthlySaleItem` DTO には、部門情報（`department_id` / `department_name`）が**含まれない**（BIZ-05 の設計）。
+- そのため、部門フィルタの Select は**非対応**とする（UI では派生できない。UI → CMD → BIZ → IO の境界違反を避ける）。
+- 同じ理由で、商品ランキングテーブルに「部門」列は**なし**とする。
+- 将来、BIZ-05 を拡張して部門情報を追加する場合は、別 PR にする（Plans.md Backlog）。
 
 #### Q-7 prev_amount <= 0 ガード（Z004 返品超過月対策）
-- Z004 売上 CSV は返品超過月で `amount < 0` になりうる（部門合計が月またぎ返品でマイナス）
-- `(current - prev) / prev` で色分けすると、prev < 0 の場合に符号が逆転して誤誘導
-- → `prev_amount <= 0`（0 含む）で「比較不可」灰「—」表示、業務上の異常値を symbolic に示唆
+- Z004 の売上 CSV は、返品超過月に `amount < 0` になりうる（月またぎの返品で、部門合計がマイナスになる）。
+- `(current - prev) / prev` で色分けすると、prev < 0 の場合に符号が逆転して、誤った方へ誘導する。
+- そのため、`prev_amount <= 0`（0 を含む）のときは「比較不可」として、灰の「—」を表示する。業務上の異常値であることを、symbolic に示唆する。
 
 #### 前月比色分け閾値 ±1.0%（F-15）
 - 緑: `ratio >= 0.01`（+1.0% 以上）
@@ -515,8 +556,8 @@ UI-09b-D11 で足した test（ケースの正本は [packet](../plans/2026-11-0
 
 ### 57.11 ショートカット
 
-- グローバル `Ctrl+/`: ShortcutsDialog（UI-shortcuts で実装済、本画面では追加 hook 不要）
-- 画面固有ショートカット: 本 Phase では未定義（次フェーズで判定）
+- グローバル `Ctrl+/`: ShortcutsDialog（UI-shortcuts で実装済なので、本画面で追加する hook は不要）。
+- 画面固有ショートカット: 本 Phase では未定義で、次フェーズで判定する。
 
 ### 57.12 表記揺れ + UI 表示フォーマット（H-3 + G-9）
 
@@ -533,7 +574,7 @@ UI-09b-D11 で足した test（ケースの正本は [packet](../plans/2026-11-0
 | 数量 | 「12 点」 | integer |
 | 構成比 | 「45.2%」 | `Math.round(ratio * 1000) / 10` |
 
-**page h1**: 「月次売上」（PR-1 で mockup の「売上レポート」から分離、§56.12 と同方針）。日次/月次は TabsHeader で同居するため、h1 が「売上レポート」だと L3 デモで判別不能だった（U4）。サイドバー label・navigation.title とも「月次売上」で一致。
+**page h1**: 「月次売上」（PR-1 で mockup の「売上レポート」から分離した。§56.12 と同じ方針）。日次/月次は TabsHeader で同居するので、h1 が「売上レポート」だと、L3 デモでどちらの画面かを判別できなかった（U4）。サイドバーの label と navigation.title も、「月次売上」で一致している。
 
 ### 57.13 非目的（IO/BIZ 同型表）
 
