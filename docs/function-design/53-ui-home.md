@@ -13,7 +13,7 @@ UI 層の関数設計書には、業務ロジックの有無で使い分ける 2
 - 入力バリデーション: なし。表示だけの画面で、入力フォームが無い。
 - 画面内部 state 駆動のフロー分岐: PLU 通知バーの条件つきの表示、前日未取込みの警告、部分障害を許すときのカード単位の fallback がある。
 
-以上から、**業務ロジックあり版**とする。本書は 10 章で構成する。共通 6 項目（コンポーネント構成 / React State / CMD 呼び出し / 利用者操作フロー / エラー表示 / ローディング表示）に、ショートカット・備考・非目的と、更新履歴を足した構成だ。
+以上から、**業務ロジックあり版**とする。業務ロジックあり版は、共通 6 項目（コンポーネント構成 / React State / CMD 呼び出し / 利用者操作フロー / エラー表示 / ローディング表示）に、ショートカット・備考・非目的と、更新履歴を足した 10 章の構成だ。
 
 | 種別 | 該当 UI |
 |---|---|
@@ -44,7 +44,7 @@ UI 層の関数設計書には、業務ロジックの有無で使い分ける 2
 
 **接続点**:
 
-- `src/routes/index.tsx` にある現行の search_products demo は、本 PR の commit 5 で `<HomePage />` の mount に差し替える。
+- `src/routes/index.tsx` にあった search_products demo は、本 PR の commit 5 で `<HomePage />` の mount に差し替えた。
 - TanStack Query は、既に `<App />` の直下で QueryClientProvider に接続済みだ（PR #48 の commit `c5f3786`）。そのため、プロバイダは新しく足さない。
 
 ---
@@ -162,7 +162,7 @@ function computeYesterday(): string {
 
 #### 引数 camelCase 変換（D-7 確認済み）
 
-`commands.listLowStock(false)` などの引数は、specta が自動で camelCase にする（`include_discontinued` → `includeDiscontinued`、`per_page` → `perPage`）。bindings.ts の wrapper は、引数を positional で受ける。関数名も、`list_low_stock` → `listLowStock` のように自動で変換される（commit 1 の git diff で確認済み）。
+`commands.listLowStock(false)` などの引数は、specta が自動で camelCase にする（`include_discontinued` → `includeDiscontinued`、`per_page` → `perPage`）。bindings.ts の wrapper は引数を positional で受け、関数名も `list_low_stock` → `listLowStock` のように自動で変換される（どちらも commit 1 の git diff で確認済み）。
 
 ---
 
@@ -189,8 +189,8 @@ ui-task-specs.md §UI-00 にある業務的な概要は、ここに **重複さ�
 
 **大ボタンクリック**:
 
-- active route ボタン: 本 PR のスコープ内では該当なし。navigation.ts（SSOT）で active なのは UI-00 ホームだけで、大ボタン群（CSV取込み / 日次売上 / 在庫照会 / 月次売上 / 商品管理 / 入出庫 4 / 棚卸し / バックアップ / 閾値設定）は全部 pending だ。これらは Phase 2 の後続 PR で、順次 active にする予定。
-- pending route ボタン: 大ボタンの全部が当たる。Tooltip + `aria-disabled` + `onClick preventDefault` + `cursor-not-allowed` の組み合わせにする（D-2。HTML disabled は不採用）。Tooltip の文言は generic な「後続フェーズで着手予定」にする。Phase 2/3/4 のうち、各画面に着手する phase に依存しない汎用の表現だ。
+- active route ボタン: 本 PR のスコープ内では該当なし。本 PR の時点の navigation.ts（SSOT）では、active なのは UI-00 ホームだけで、大ボタン群（CSV取込み / 日次売上 / 在庫照会 / 月次売上 / 商品管理 / 入出庫 4 / 棚卸し / バックアップ / 閾値設定）は全部 pending だ。これらは Phase 2 の後続 PR で、順次 active にする予定。
+- pending route ボタン: 大ボタンの全部が当たる。Tooltip + `aria-disabled` + `onClick preventDefault` + `cursor-not-allowed` の組み合わせにする（D-2。HTML disabled は不採用）。Tooltip の文言は generic な「後続フェーズで着手予定」にする。各画面を Phase 2/3/4 のどれで始めても使える、汎用の表現だ。
 
 **2026-08-26 時点**: 大ボタン群の route は全部 active 化済みになり、pending に該当するものは無くなった。ただし、pending route ボタンの表示の挙動（Tooltip + `aria-disabled`）は、将来 route を追加するときの予備の機構として維持する。
 
@@ -212,7 +212,7 @@ ui-task-specs.md §UI-00 にある業務的な概要は、ここに **重複さ�
 
 #### PC の外の控えの知らせ（UI-00-D12、D-114）
 
-- 決定: ホームは `getOffsiteBackupStatus`（71 §71.11.5）を独立の query で読み、`stale = true` のときだけ、前日未取込み警告と同じ段に warning の Alert を出す。Alert の中には、`/settings/backup` への link「バックアップ画面へ」を置く。`stale = false` のときと、用意の前（`prepared = false`。用意していない店・「PC の外の控えをやめる」の後を含む。USB の控えは任意、owner 決定 2026-10-22、repo 外の回答台帳 TD-381）は、何も出さない。古さの判定（3 日）は MNT-01 が持ち、ホームは計算しない。Alert の文は原因で選ぶ。順と文は 68 UI-11b-D14 と同じにし、button の名前の前に「バックアップ画面の」を付ける（N = `days_since_last_success`）。ただし、USB を差し直しても直らない原因（記録・PC の中の backup・媒体の空き・読み戻しの不一致・保存先の folder）には、USB の文を出さない（D-127）。原因ごとの文は次のとおり。
+- 決定: ホームは `getOffsiteBackupStatus`（71 §71.11.5）を独立の query で読み、`stale = true` のときだけ、前日未取込み警告と同じ段に warning の Alert を出す。Alert の中には、`/settings/backup` への link「バックアップ画面へ」を置く。`stale = false` のときと、用意の前（`prepared = false`。用意していない店・「PC の外の控えをやめる」の後を含む。USB の控えは任意、owner 決定 2026-10-22、repo 外の回答台帳 TD-381）は、何も出さない。古さの判定（3 日）は MNT-01 が持ち、ホームは計算しない。Alert の文は原因で選ぶ。順と文は 68 UI-11b-D14 と同じにし、button の名前の前に「バックアップ画面の」を付ける（N = `days_since_last_success`）。どちらの画面も、USB を差し直しても直らない原因（記録・PC の中の backup・媒体の空き・読み戻しの不一致・保存先の folder）には、USB メモリが差してあるか確かめる文を出さない（D-127）。原因ごとの文は次のとおり。
   - (1) 記録の file が読めない（`last_failure_kind = state_unreadable`、71 §71.11.5）→「PC の外の控えの記録を読めません。USB メモリを差してバックアップ画面の「記録を作り直す」を押すか、使わないならバックアップ画面の「PC の外の控えをやめる」を押してください。」
   - (2) PC の中の backup が古い（`local_backup_old`、71 §71.11.5）→「PC の外の控えが {N} 日前のままです。PC の中の新しいバックアップが作られていません。バックアップ画面の「今すぐバックアップを作成」を押すか、自動バックアップと保存先の設定を確かめてください。」（一度も写せていなければ前半が「PC の外の控えがまだ写せていません。PC の中に新しいバックアップがありません。」）
   - (3) 写す元を確かめられない（`last_failure_kind = source_unverified`）→「PC の中の最新のバックアップを確かめられないため、PC の外へ写していません。バックアップ画面の「今すぐバックアップを作成」を押してください。」
@@ -228,7 +228,7 @@ ui-task-specs.md §UI-00 にある業務的な概要は、ここに **重複さ�
 
 - TanStack Query の default の retry 3 回を、`retry: 1` に下げる（PR #48 の commit `c5f3786` の Provider 設定）。
 - カード内の「再試行」ボタンは、`useQuery({ refetch })` を呼ぶ。
-- pending route ボタンの誤認を防ぐため、Tooltip の文言「後続フェーズで着手予定」と `aria-disabled` で、スクリーンリーダーに伝える（Phase 2/3/4 のうち、各画面に着手する phase に依存しない汎用の表現。Codex PR #56 P2-1 の反映）。
+- pending route ボタンの誤認を防ぐため、Tooltip の文言「後続フェーズで着手予定」と `aria-disabled` で、スクリーンリーダーに伝える（各画面を Phase 2/3/4 のどれで始めても使える、汎用の表現。Codex PR #56 P2-1 の反映）。
 
 **Exit 条件**（本パターン再検討トリガー）: ホームを 1 回ロードするときの fetch 件数が >500 件に膨れたら（例: lowStock の件数が増大したとき）、`get_low_stock_count` という専用の集約 CMD の新設を検討する。判定は、Phase 2 完了時の利用者デモ（Plans.md §第8段階 8-0 ゲート）でフィードバックを取って行う。
 
