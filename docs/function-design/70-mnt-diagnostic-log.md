@@ -101,7 +101,7 @@ fn cleanup_old_log_files(config: &DiagnosticLogConfig) -> Result<u32, std::io::E
 **処理ステップ**:
 1. `config.log_dir` のディレクトリにあるファイルの一覧を、`std::fs::read_dir` で取る
    - ディレクトリが存在しなければ、Ok(0) を返す。初回の起動時は、ログディレクトリがまだ無い可能性があるからだ
-   - NotFound 以外で失敗したら、`std::io::Error` を返す。`Path::exists()` の catch-all を使って、permission / metadata の error を不存在へ変換することはしない
+   - NotFound 以外で失敗したら、`std::io::Error` を返す。`Path::exists()` の catch-all で、permission / metadata の error を不存在へ変換することはしない
 2. 各ファイルについて、次を行う:
    a. directory entry の取得に失敗したら、entry の error と directory の context を `tracing::warn!` で記録し、次の entry へ進む
    b. ファイル名を Unicode の文字列へ変換できなければ、path と変換の失敗を `tracing::warn!` で記録し、その entry をスキップする
