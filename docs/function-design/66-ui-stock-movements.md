@@ -15,11 +15,11 @@
 - **主動線**:
   1. 商品と在庫の画面（`/products`、D-138。今の build は `/stock`）の行の詳細から「在庫変動履歴」を開く
   2. 商品別に、movement と計数の行を並びの鍵の新しい順（業務日の順）に確認する
-  3. movement の行の元記録ラベルから業務記録詳細へ、計数の行の元記録ラベルから棚卸しの記録の詳細へ遷移する
-  4. 「商品と在庫へ戻る」で `returnTo`（遷移元の URL）へ戻る。欠落・不正時は `/products?q=$code&selected=$code&discontinued=all`（UI-06c-D9。D-138 の後の値。今の build は label「在庫照会へ戻る」・先 `/stock`）
+  3. 元記録ラベルから、movement の行は業務記録詳細へ、計数の行は棚卸しの記録の詳細へ遷移する
+  4. 「商品と在庫へ戻る」で `returnTo`（遷移元の URL）へ戻る。欠落・不正なときは `/products?q=$code&selected=$code&discontinued=all` へ戻る（UI-06c-D9。D-138 の後の値。今の build は label が「在庫照会へ戻る」、戻り先が `/stock`）
 - **初回実装の非対象**: CSV出力、印刷、取消/訂正、元 movement 関係表示、横断 `/inventory/records`、業務記録詳細画面そのもの。
 
-**関数要求**: 商品コードごとの在庫変動履歴を URL search state 付きで表示し、movement と計数の各行の業務日と保存の日時、種別、増減、変動後在庫、元業務記録リンク、備考を operator-facing な日本語 UI として確認できるようにする。
+**関数要求**: 商品コードごとの在庫変動履歴を、URL search state 付きで表示する。movement と計数の各行について、業務日と保存の日時、種別、増減、変動後在庫、元業務記録リンク、備考を、operator-facing な日本語 UI として確認できるようにする。
 
 **シグネチャ**:
 
@@ -44,15 +44,15 @@ export function useStockMovements(args: {
 1. Route が path param `code` と search params `dateFrom/dateTo/type/page/returnTo` を zod で検証し、不正値を fallback する。
 2. `StockMovementsPage` が search params を `NormalizedStockMovementsSearch` に正規化する。
 3. `useStockMovements` が `getStockDetail(code)` と `listMovements(MovementQuery)` を独立 query として呼ぶ。
-4. 商品 query 成功時は商品名、商品コード、部門、現在庫（要再確認なら範囲と badge、その下に要再確認の案内）を表示する。失敗時は商品情報だけ inline warning にする。
-5. 履歴 query 成功時は `StockHistoryTable` に渡し、「日付」（業務日・Z004 の精算回数・保存の日時）、種別、増減、変動後在庫、元記録、備考を BIZ の順のまま表示する。
-6. filter 変更時は `onSearchChange` で該当 search param を更新し、`page` を 1 に戻す。
-7. pagination 操作時は `page` だけを更新する。
+4. 商品 query が成功したら、商品名、商品コード、部門、現在庫（要再確認なら範囲と badge、その下に要再確認の案内）を表示する。失敗したら、商品情報だけを inline warning にする。
+5. 履歴 query が成功したら結果を `StockHistoryTable` に渡し、「日付」（業務日・Z004 の精算回数・保存の日時）、種別、増減、変動後在庫、元記録、備考を、BIZ の順のまま表示する。
+6. filter を変えたら、`onSearchChange` で該当する search param を更新し、`page` を 1 に戻す。
+7. pagination を操作したら、`page` だけを更新する。
 
 **エラーハンドリング**:
 
-- `getStockDetail` 失敗時は商品サマリ欄に「商品情報の取得に失敗しました」を表示し、movement list は表示継続する。
-- `listMovements` 失敗時は destructive Alert「在庫変動履歴の取得に失敗しました」を表示する。
+- `getStockDetail` が失敗したら、商品サマリ欄に「商品情報の取得に失敗しました」を表示する。movement list は表示を続ける。
+- `listMovements` が失敗したら、destructive Alert「在庫変動履歴の取得に失敗しました」を表示する。
 - movement の `source` と計数の `count.source` が null の場合は行を落とさず、「元記録なし」を表示する。
 - 未知の `movement_type` はエラーにせず、元文字列を outline Badge で表示する。
 
@@ -84,17 +84,17 @@ type StockMovementsSearch = {
 };
 ```
 
-- 欠落・不正な `returnTo`（`/` 始まりでない、解析不能、base origin 不一致、解決後の pathname が `//` 始まり、pin する pathname と不一致、500 字超）は fallback する。500 字超は正しい一覧の URL でも起こる（長い検索語）。そのときは来た一覧の条件を失い既定の戻り先で同じ商品に着く限定として扱い、上限は変えない（UI-06c-D9）。この `returnTo` を入れ子に持って業務記録詳細へ渡す `detailReturnTo` が 500 字を超えたときは別の受け口の話で、詳細の「前の画面へ戻る」は詳細の既定 `/inventory/records` に着き、在庫変動履歴と商品は失う（UI-06c-D9）。D-138 の後は `/products` へ `search={{ q: code, selected: code, discontinued: "all" }}`（UI-06c-D9。今の build は `/stock` へ `search={{ q: code, selected: code }}`）。着地先は `/products?q=$code&selected=$code&discontinued=all` と同じ意味だが、`Link` の `search` props で組み、文字列 URL では組まない。非 string / 500 字超は schema で `undefined` とし、URL は `returnToLinkProps` で DSR-15 の origin / pathname 検証を通し、解決した pathname を exact pin する（UI-06c-D9。D-138 の後は `/products`、今の build は `/stock`）。
+- 欠落・不正な `returnTo`（`/` 始まりでない、解析不能、base origin 不一致、解決後の pathname が `//` 始まり、pin する pathname と不一致、500 字超）は fallback する。非 string / 500 字超は、schema で `undefined` とする。URL は `returnToLinkProps` で DSR-15 の origin / pathname 検証を通し、解決した pathname を exact pin する（UI-06c-D9。D-138 の後は `/products`、今の build は `/stock`）。fallback の先は、D-138 の後は `/products` へ `search={{ q: code, selected: code, discontinued: "all" }}`（UI-06c-D9。今の build は `/stock` へ `search={{ q: code, selected: code }}`）。着地先は `/products?q=$code&selected=$code&discontinued=all` と同じ意味になる。ただし、`Link` の `search` props で組み、文字列 URL では組まない。500 字超は、正しい一覧の URL でも起こる（長い検索語）。そのときは来た一覧の条件を失うが、既定の戻り先で同じ商品に着く。これを限定として扱い、上限は変えない（UI-06c-D9）。この `returnTo` を入れ子に持って業務記録詳細へ渡す `detailReturnTo` が 500 字を超えたときは、別の受け口の話になる。詳細の「前の画面へ戻る」は詳細の既定 `/inventory/records` に着き、在庫変動履歴と商品は失う（UI-06c-D9）。
 - filter 変更・page 送り・reset でも `returnTo` は保持する。
 - 不正な `dateFrom` / `dateTo` は `undefined` に fallback する。
 - 不正な `type` は `"all"` に fallback する。
 - `page < 1` または数値化できない page は `1` に fallback する。
 - `dateFrom` / `dateTo` / `type` を変更したら `page=1` に戻す。
-- `per_page` は既定 50、`Select` で 50 / 100 / 200。CMD/BIZ の上限 200 を超える選択肢は置かない。
+- `per_page` は既定が 50 で、`Select` で 50 / 100 / 200 を選ぶ。CMD/BIZ の上限 200 を超える選択肢は置かない。
 
 ### 66.4 Data Flow
 
-本 query を stale 化する mutation 集合は [D-052](../decision-log.md) と `src/lib/invalidation-contract.ts` を正本とし、本書へ producer 一覧を複製しない。`queryKeys.stockMovements.root()` は product / list key の共通 prefix とする。
+本 query を stale 化する mutation の集合は、[D-052](../decision-log.md) と `src/lib/invalidation-contract.ts` を正本とする。だから、本書へは producer の一覧を複製しない。`queryKeys.stockMovements.root()` は、product と list の key に共通する prefix とする。
 
 ```
 Route params: code
@@ -130,17 +130,17 @@ MovementSummary（StockWithRecheck + StockRecheckNotice）+ StockHistoryTable + 
 - 商品名
 - 商品コード
 - 部門
-- 現在庫（`StockWithRecheck`。写しが要再確認（`stock_recheck`）なら、範囲（棚卸しの画面の要再確認の一覧と同じ部品の形「{low}〜{high} {単位}」。単位の語は後ろに 1 回で、例「8〜9 個」「4〜4.5 m」）と、「要再確認」の状態の badge（[02](../design-system/02-component-catalog.md) の①状態。warning の tone と icon と文字で、色だけで示さない）を出す。要再確認でなければ今の `formatStockDisplay`。[50](50-ui-product-list.md)・[58](58-ui-stock-inquiry.md)・[51](51-ui-product-form.md) の在庫の欄と同じ部品）
-- 要再確認なら見出しの下に、[58](58-ui-stock-inquiry.md) の詳細と同じ要再確認の案内（`StockRecheckNotice`。理由と棚卸しの画面への link）
+- 現在庫（`StockWithRecheck`。写しが要再確認（`stock_recheck`）なら、範囲（棚卸しの画面の要再確認の一覧と同じ部品の形「{low}〜{high} {単位}」。単位の語は後ろに 1 回で、例「8〜9 個」「4〜4.5 m」）と、「要再確認」の状態の badge（[02](../design-system/02-component-catalog.md) の①状態。warning の tone と icon と文字で、色だけで示さない）を出す。要再確認でなければ、今の `formatStockDisplay` の形で出す。[50](50-ui-product-list.md)・[58](58-ui-stock-inquiry.md)・[51](51-ui-product-form.md) の在庫の欄と同じ部品）
+- 要再確認なら、見出しの下に [58](58-ui-stock-inquiry.md) の詳細と同じ要再確認の案内（`StockRecheckNotice`。理由と棚卸しの画面への link）を出す
 
 商品詳細 query 失敗時:
 
-- destructive Alert ではなく inline warning として「商品情報の取得に失敗しました」を表示する。
+- 「商品情報の取得に失敗しました」を、destructive Alert ではなく inline warning として表示する。
 - movement list は表示を継続する。
 
 #### Filters
 
-種別の絞り込みの選択肢と label は b2 で変えていない。振替（D-143）の `transfer`: 詰め替え・切り分け は「廃棄・破損」の次にある（ほかの選択肢と順は変えていない）。「すべて」は movement と計数、「棚卸し」は棚卸しの movement と計数、ほかはその種類の movement だけ（振替もほかの種類と同じ）。日付の絞り込みは業務日の両端を含む（[44](44-cmd-inventory.md)）。
+種別の絞り込みの選択肢と label は、b2 で変えていない。振替（D-143）の `transfer`: 詰め替え・切り分け は、「廃棄・破損」の次にある（ほかの選択肢と順は変えていない）。種別ごとに出る行は、「すべて」が movement と計数、「棚卸し」が棚卸しの movement と計数、ほかがその種類の movement だけ（振替もほかの種類と同じ）。日付の絞り込みは、業務日の両端を含む（[44](44-cmd-inventory.md)）。
 
 - 日付範囲: `dateFrom` / `dateTo` の date input
 - 種別: Select
@@ -155,7 +155,7 @@ MovementSummary（StockWithRecheck + StockRecheckNotice）+ StockHistoryTable + 
 
 #### Table
 
-表は履歴の行（`StockHistoryItem`）を描く在庫変動の画面だけの表（`StockHistoryTable`）。業務記録の詳細（入庫・返品交換・手動販売・廃棄・CSV 取込み）の「関連する在庫変動」の表（`MovementTable`、`MovementRecord` の一覧、日時は `created_at`）は変えず、種別の label・増減・元記録の書き方を共有する。行は BIZ の順のまま出す（画面で並べ替えない）。
+この表（`StockHistoryTable`）は在庫変動の画面だけの表で、履歴の行（`StockHistoryItem`）を描く。業務記録の詳細（入庫・返品交換・手動販売・廃棄・CSV 取込み）にある「関連する在庫変動」の表（`MovementTable`、`MovementRecord` の一覧、日時は `created_at`）は変えない。二つの表は、種別の label・増減・元記録の書き方を共有する。行は BIZ の順のまま出す（画面で並べ替えない）。
 
 列:
 
@@ -170,7 +170,7 @@ MovementSummary（StockWithRecheck + StockRecheckNotice）+ StockHistoryTable + 
 
 - 「日付」は行の `business_date`（`YYYY-MM-DD`）で、Z004 の行（`settlement_no` を持つ movement）は後ろに「（精算 {n}）」、下の行に小さく「保存 {`saved_at` の YYYY-MM-DD HH:mm}」を出す（後から入れた記録が、保存の時刻でなく日付の位置に並ぶことを読めるように）。fresh な計数の `settlement_no` は並びの鍵にだけ使い、精算の番号を付けない（44）。変換できない保存の日時は元文字列を表示する。
 - 種別は日本語 Badge。未知値は outline Badge で元文字列を表示する。
-- 計数の行: 「種別」に 65 の文「数を確認（{数}、{日付}）」（既定の計数）・「数を入れ直し（{数}、{日付}）」（fresh な計数）を出す。{数} は `count.count_value` を `count.stock_unit` で在庫の欄と同じ `formatStockDisplay` の形にしたもの（例「8 個」「4.5 m」。単位は行が持つので、`getStockDetail` が失敗した部分障害〈UI-06c-D3〉でも長さの商品の計数 450 は「4.5 m」と出す。movement の行は UI-06c-D5 のとおり `product_code → stock_unit` の対応で描き、対応が無ければ語を付けない整数。[共通規則](10-common-rules.md) SPEC-UNIT-D3。計数は在庫の数そのものなので、movement の行の増減・変動後在庫の形〈表の 6。個数は単位の語を付けない数〉でなく、在庫の欄に合わせる）、{日付} は `business_date`。「増減」と「変動後在庫」は「—」（計数は差分で在庫を動かさず、保存の時点の写しを持たない）。「元記録」は `count.source` があれば label の link、無ければ「元記録なし」。「備考」は「—」。
+- 計数の行: 「種別」に、65 の文「数を確認（{数}、{日付}）」（既定の計数）・「数を入れ直し（{数}、{日付}）」（fresh な計数）を出す。{日付} は `business_date`。{数} は、`count.count_value` を `count.stock_unit` で、在庫の欄と同じ `formatStockDisplay` の形にしたもの（例「8 個」「4.5 m」）。単位は行が持つので、`getStockDetail` が失敗した部分障害（UI-06c-D3）でも、長さの商品の計数 450 は「4.5 m」と出す。在庫の欄に合わせるのは、計数が在庫の数そのものだからだ。そのため、movement の行の増減・変動後在庫の形（表の 6。個数は単位の語を付けない数）は使わない。movement の行は UI-06c-D5 のとおり `product_code → stock_unit` の対応で描き、対応が無ければ語を付けない整数にする（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。「増減」と「変動後在庫」は「—」（計数は差分で在庫を動かさず、保存の時点の写しを持たない）。「元記録」は `count.source` があれば label の link、無ければ「元記録なし」。「備考」は「—」。
 - 増減は `+N` / `-N` の tabular 表示と `増加` / `減少` / `変動なし` ラベルを併記する。
 - 元記録は movement の `source`（計数の行は `count.source`）があれば `label` のリンク、なければ muted text `元記録なし`。
 - 備考が null/blank の場合は `—`。
@@ -179,7 +179,7 @@ MovementSummary（StockWithRecheck + StockRecheckNotice）+ StockHistoryTable + 
 
 - movement loading: table 領域に Skeleton 3 行。
 - movement error: destructive Alert「在庫変動履歴の取得に失敗しました」。条件変更か再試行を促す。
-- movement empty: EmptyState「在庫変動履歴がありません」。商品に movement がない、または検索条件に該当しないことを説明する。**filter-empty reset action**（2026-08-03 batch B、[02-component-catalog.md](../design-system/02-component-catalog.md) ⑥）: `dateFrom` / `dateTo` / `type` のいずれかが既定値以外、かつ結果 0 件のときは EmptyState に「絞り込みを解除」ボタンを表示する。押下で `dateFrom` / `dateTo` / `type` と `page`（§66.3）をすべて既定値へ戻す。商品自体に movement がない（既定値のまま 0 件）ときは表示しない。
+- movement empty: EmptyState「在庫変動履歴がありません」。商品に movement がない、または検索条件に該当しないことを説明する。**filter-empty reset action**（2026-08-03 batch B、[02-component-catalog.md](../design-system/02-component-catalog.md) ⑥）: `dateFrom` / `dateTo` / `type` のいずれかが既定値以外で、かつ結果が 0 件のときは、EmptyState に「絞り込みを解除」ボタンを表示する。押すと、`dateFrom` / `dateTo` / `type` と `page`（§66.3）をすべて既定値へ戻す。商品自体に movement がない（既定値のまま 0 件）ときは、このボタンを表示しない。
 - product detail error: 商品サマリだけ inline warning。movement error と独立させる。
 
 ### 66.7 Tests
