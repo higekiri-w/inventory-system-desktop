@@ -61,7 +61,7 @@ SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で�
 
 ### 52.3 ルーティング定義
 
-次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、「商品検索・一覧」のナビ表示が外れて 23 になる。そのときは、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
+次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、「商品検索・一覧」のナビ表示が外れて 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
 
 表は設計合意書 §2.1 を転記したもので、D-047 を反映済みだ。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）は、この表の集計の対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。
 
@@ -227,7 +227,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 ### 52.6 備考
 
 - **notFoundComponent の min-h-screen 削除**: `__root.tsx` の現行の `min-h-screen` を削除し、RootLayout の `h-screen` の枠の中で 404 を描画する。これで、サイドバーから戻れる 404 になる（Nielsen ヒューリスティック #3）。
-- **SidebarLink の a11y**: pending のリンクは、`<span role="link" aria-disabled="true" tabIndex={-1}>` + `<span className="sr-only">（未実装）</span>` にし、スクリーンリーダと Tab の巡回から除外する。Phase 1 ではコード上で実装、可能なら NVDA / VoiceOver で目視確認
+- **SidebarLink の a11y**: pending のリンクは、`<span role="link" aria-disabled="true" tabIndex={-1}>` + `<span className="sr-only">（未実装）</span>` にし、スクリーンリーダと Tab の巡回から除外する。Phase 1 では、これをコードで実装する。できれば、NVDA / VoiceOver でも目で確かめる。
 - **SidebarLink active 時の hover**: active の状態は shared stone selection tone (`bg-stone-300` + `border-stone-400` + `font-semibold`) で表現し、hover のときも同じ tone を維持する。その上に DSR-21 の現在地アクセント（`border-l-primary` 系）を重ね、active と inactive のどちらでも寸法が変わらないよう、base 側に同じ幅の transparent な左 border を持たせる。inactive の hover の上書き (`hover:bg-stone-200/60`) で、active の状態が灰色になる事故を防ぐ。共通の外枠の寸法は、`border border-transparent` として base に持たせる。TanStack は base class と `activeProps.className` を連結するだけで、merge はしない。そのため、同じ CSS property（`border-l-*` の色）で衝突する class を base に置かない（2026-09-02 の L3 で発見した。`border-l-transparent` が共存して、Primary バーが見えなくなった）。
 - **SidebarLink の TanStack Router props 分離**: `<Link>` の `activeProps` は、base の `className` に**追加**されるだけで、上書きはしない。そのため、`className` に `hover:bg-stone-200/60` を含めると、active のときも stone の hover が残って灰色になる。これを防ぐため、`className` には共通の `baseClass` だけを置き、active と inactive それぞれの背景色 + hover は、`activeProps.className` / `inactiveProps.className` に完全に分離する (2026-04-21 の実機確認で確定)。
 - **デスクトップ前提**: サイドバーは固定幅 240px にする（レスポンシブは対象外）。hover の状態を主要な導線に使ってよい（タッチには対応しない）。URL は内部の識別子として扱う（ブックマークは想定しない）。詳細は `memory/desktop-app-ui-constraints.md` を参照。
