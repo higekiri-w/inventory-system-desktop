@@ -52,6 +52,16 @@ for path in AGENTS.md CLAUDE.md docs/ci.md docs/DEV_WORKFLOW.md docs/agent-guida
     assert_value "$output" frontend false
 done
 
+# D-192 / D-185 (3): the approval boundaries document is a harness doc (docs and workflow only); the standing
+# delegation leaves it out by name, not by flag.
+output="$(classify_paths docs/agent-guidance/approval-boundaries.md)"
+assert_contract "$output"
+assert_value "$output" docs true
+assert_value "$output" workflow true
+for key in rust rust_drift frontend env generated traceability unknown; do
+    assert_value "$output" "$key" false
+done
+
 # SPEC-WF-HARNESS5-D1: unrelated docs stay out of workflow.
 for path in docs/backlog.md docs/quality/other.md; do
     output="$(classify_paths "$path")"
