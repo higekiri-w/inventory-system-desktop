@@ -248,6 +248,19 @@ fn test_response_only_enum_wire_serialize_req303_req501() {
         }
         assert_serialize(crate::cmd::CmdErrorKind::StocktakeGuard, "stocktake_guard");
     }
+    // 41 §17.6 get_instore_barcodes の除く理由（S1 の判定が付ける値の全部）
+    {
+        use crate::biz::instore_code::InstoreBarcodeExcludedReason as R;
+        for (value, wire) in [
+            (R::NoInstoreCode, "no_instore_code"),
+            (R::Standalone, "standalone"),
+            (R::ProductMissing, "product_missing"),
+            (R::AssignmentMismatch, "assignment_mismatch"),
+            (R::InvalidNumber, "invalid_number"),
+        ] {
+            assert_serialize(value, wire);
+        }
+    }
 }
 
 #[test]

@@ -272,6 +272,12 @@ export const commands = {
 	 *  docs/function-design/41-cmd-pos.md §17.6 list_plu_dirty
 	 */
 	listPluDirty: () => typedError<ProductResponse[], CmdError>(__TAURI_INVOKE("list_plu_dirty")),
+	/**
+	 *  選んだ品の店内コードを照合し、表とラベルに刷る品と除く品を返す。読むだけで、番号を振らない
+	 *
+	 *  docs/function-design/41-cmd-pos.md §17.6 get_instore_barcodes
+	 */
+	getInstoreBarcodes: (productCodes: string[]) => typedError<InstoreBarcodes, CmdError>(__TAURI_INVOKE("get_instore_barcodes", { productCodes })),
 	// 指定日の売上レポートを取得する
 	getDailySales: (date: string) => typedError<DailySalesReport, CmdError>(__TAURI_INVOKE("get_daily_sales", { date })),
 	// 指定日の日報の紙の内容を取得する（42 §22.4、34 §19.3a）
@@ -487,6 +493,22 @@ export type AppSetting = {
 	value: string,
 	updated_at: string,
 };
+
+// 割当の拒否（理由・不変キー・番号。予約は残す）
+export type AssignmentRefusal = {
+	reason: AssignmentRefusalReason,
+	product_code: string,
+	instore_code: string,
+};
+
+// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）
+export type AssignmentRefusalReason =
+// 予約はあるが、発行先の商品が無い
+"product_missing" |
+// 商品に番号はあるが、予約が無い
+"reservation_missing" |
+// 予約の発行先・番号と商品の割当が違う
+"mismatch";
 
 // §43.8.8
 export type BackupDirChoiceRequest = {
@@ -1253,6 +1275,46 @@ export type InspectBackupRequest = {
 	backup_path: string,
 };
 
+// 除く品。品名が無いのは商品の無いキーだけ。`assignment` は `AssignmentMismatch` だけが持つ
+export type InstoreBarcodeExcluded = {
+	product_code: string,
+	name: string | null,
+	original_jan: string | null,
+	instore_code: string | null,
+	reason: InstoreBarcodeExcludedReason,
+	assignment: AssignmentRefusal | null,
+};
+
+// 店内コードの表とラベルから除く理由（30 §4.3、41 §17.6）
+export type InstoreBarcodeExcludedReason =
+// 店内コードが無く、有効な元JAN を別の品と共有する（番号入りCSV の準備で番号が付く）
+"no_instore_code" |
+// 店内コードが無く、有効な元JAN を共有しない（元JAN で売る品）
+"standalone" |
+// 商品も同じキーの予約も無い
+"product_missing" |
+// 番号とキーの割当を照合できない（`assignment` に原因）
+"assignment_mismatch" |
+// 店内コードの形が正しくないか、店内コードが無く元JAN が販売番号に使えない
+"invalid_number";
+
+// 照合できた品（表とラベルに刷る）
+export type InstoreBarcodeVerified = {
+	product_code: string,
+	name: string,
+	original_jan: string | null,
+	instore_code: string,
+};
+
+/**
+ *  表とラベルの読取りの結果（41 §17.6）。`verified` は元JAN の仲間ごと（元JAN の順、仲間の中は商品コードの順）、
+ *  その後に元JAN の無い品を商品コードの順。`excluded` は入力の順
+ */
+export type InstoreBarcodes = {
+	verified: InstoreBarcodeVerified[],
+	excluded: InstoreBarcodeExcluded[],
+};
+
 // 写しと求めた値で違う項目（重複なし、この順。36）
 export type IntegrityField = "quantity" | "recheck" | "range";
 
@@ -1906,6 +1968,8 @@ export type ProductSearchQuery = {
 	include_unassigned?: boolean,
 	// None=全件、Some(false)=現行品のみ、Some(true)=廃番のみ
 	is_discontinued: boolean | null,
+	// レジに載せるか（D-189）。None=全件、Some(true)=載せる品、Some(false)=載せない品
+	plu_target?: boolean | null,
 	sort_key: SortKey,
 	sort_order: SortOrder,
 	// 1始まり。0以下は DbError::QueryFailed
