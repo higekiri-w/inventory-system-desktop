@@ -355,7 +355,7 @@ export function useStockInquiry(params: {
 - **正規化の契約**: 自動展開と Pagination は、常に `listQuery.data.items` / `.totalCount` を参照する。生の `data.total_count` / `data.items` を直接参照してはならない。こうして type narrowing を維持する。
 - list query が失敗しても、detail query は独立して動く（部分障害許容）。逆も同じだ。`departmentOptionsQuery` も同じく独立していて、list query の成否に関わらず、候補の取得を続ける。
 - 部門の選択肢は、`listDepartments()` の master 全件から作る（UI-06a-D2、DSR-10）。§58.4 の条件の key（50 §50.4）と `page` のどれを変えても、候補の集合は変わらない。だから、選択中の部門から別の部門へ直接切り替えられる。旧実装（filtered result からの派生）には、Windows native L3 feedback で「個別部門選択後に他部門へ切り替えられない」functional defect として修正済みだった経緯がある。pagination の導入で、この縮退が再発・増幅するリスクがあるため、本 change で master 全件由来へ是正する。
-- **候補取得失敗時の挙動**（round 2 P1-1 対応、catalog ⑨「部門候補の取得失敗は呼び出し側で別途文言表示」の具体化）: hook が `departmentOptionsQuery.isError` を公開し、`StockInquiryPage` が `DepartmentFilter` の直下に「部門候補の取得に失敗しました」を表示する（`role="alert"`。products 画面 `ProductListPage.tsx` の既存の文言と同型）。この表示は `listQuery`（一覧表示）とは完全に独立していて、候補の取得が失敗しても、一覧の表示は続ける。
+- **候補取得失敗時の挙動**（round 2 P1-1 対応、catalog ⑨「部門候補の取得失敗は呼び出し側で別途文言表示」の具体化）: hook が `departmentOptionsQuery.isError` を公開し、`StockInquiryPage` が `DepartmentFilter` の直下に「部門候補の取得に失敗しました」を表示する（`role="alert"`。products 画面 `ProductListPage.tsx` の既存の文言と同型）。候補の取得は `listQuery`（一覧表示）とは完全に独立していて、候補の取得が失敗しても、一覧の表示は続ける。
 
 #### CSV 取込み後の invalidation（`useCsvImportFlow.ts` への追加）
 
@@ -518,7 +518,7 @@ function StockInquiryPage() {
 
 - 共通 `src/components/patterns/DepartmentFilter.tsx`（shadcn `Select` で、「すべての部門」と `commands` 由来の部門一覧を出す）を使う。`DepartmentOption` 型は `patterns/DepartmentFilter.tsx` だけが定義し、stock-inquiry 側は re-export を import する（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.3、PR-B で 3 feature 統合済み）。
 - 候補は `listDepartments()` の master 全件で（UI-06a-D2、DSR-10）、§58.4 の条件の key（50 §50.4）と `page` に関わらず変わらない（今の build の key は `page` / `q` / `dept` / `status`）。だから、個別の部門を選んでいる間も、他の部門の候補が縮退しない。`DepartmentFilter` 自体は pure component とし、候補の取得は `useStockInquiry` の `departmentOptionsQuery` が担う。
-- **canonical props 結線**（round 2 P1-1 対応、59 §59.1 の `{options, selected, onChange, disabled?}` 準拠）: `StockInquiryPage` は、`options={departmentOptions}`（hook が `Department[] → DepartmentOption[]` へ変換済みの配列）/ `selected={deptValue}`/ `onChange`（URL state の `dept` を更新する）/ `disabled={departmentOptionsQuery.isLoading}` を渡す。候補の取得が失敗したときは、`departmentOptionsQuery.isError` を見て、`DepartmentFilter` の直下に「部門候補の取得に失敗しました」を別に表示する。この表示は `listQuery`（一覧表示）とは独立していて、一覧の表示は続ける（§58.5）。
+- **canonical props 結線**（round 2 P1-1 対応、59 §59.1 の `{options, selected, onChange, disabled?}` 準拠）: `StockInquiryPage` は、`options={departmentOptions}`（hook が `Department[] → DepartmentOption[]` へ変換済みの配列）/ `selected={deptValue}`/ `onChange`（URL state の `dept` を更新する）/ `disabled={departmentOptionsQuery.isLoading}` を渡す。候補の取得が失敗したときは、`departmentOptionsQuery.isError` を見て、`DepartmentFilter` の直下に「部門候補の取得に失敗しました」を別に表示する。候補の取得は `listQuery`（一覧表示）とは独立していて、一覧の表示は続ける（§58.5）。
 
 #### ProductListTable（高視認性状態表示契約 H、選択行直下インライン展開）
 
@@ -580,7 +580,7 @@ function StockInquiryPage() {
 | `ProductListTable.test.tsx` | 状態列の「在庫切れ」「在庫少」「在庫あり」text / 商品コード cell `text-sm` readability guard / 選択行直下インライン展開 / nextElementSibling colSpan=7 guard（旧下部固定・旧 5/6 列混入検出）/ 非選択時展開なし / detail 失敗 inline（C-P2-3） / 展開行 whitespace-normal guard（Round 1 P2-1） / 取引先列ヘッダ・null 表示・両 view 共通表示（UI-06a-D4） / 選択中行の再クリックで `onSelect(null)` 発火（展開行トグルクローズ、UI-06a-D5） |
 | `StatusChips.test.tsx` | selected chip の `data-state="on"` / chip click の filter value 発火 / deselect 空文字無視（常に 1 つ選択維持） |
 
-test は、`vi.mock("@/lib/bindings")` で commands を mock し、TanStack Router の test wrapper を使う（memory `feedback-vitest-react19-setup-pattern.md` を踏襲）。状態表示のテストは、 Tailwind color class ではなく text / DOM state / table structure を assert する。
+test は、`vi.mock("@/lib/bindings")` で commands を mock し、TanStack Router の test wrapper を使う（memory `feedback-vitest-react19-setup-pattern.md` を踏襲）。状態表示のテストは、Tailwind color class ではなく text / DOM state / table structure を assert する。
 
 ### 58.10 業務ルール
 
