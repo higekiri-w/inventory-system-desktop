@@ -6,15 +6,15 @@
 >
 > 入力ドキュメント: `docs/architecture/ui-task-specs.md` UI-04、`docs/architecture/cmd-task-specs.md` CMD-04、`docs/architecture/biz-task-specs.md` BIZ-02、`docs/function-design/31-biz-inventory-service.md`、`docs/function-design/44-cmd-inventory.md`、`docs/SCREEN_DESIGN.md`、`docs/UI_TECH_STACK.md` §5.3
 
-手動販売出庫は、CSV取込みで記録されない販売を手入力し、売上記録と在庫減算を同時に残す operator-facing flow である。主用途は PLU 書出し前の新商品販売の補完であり、PLU 登録済み商品を手動販売に入れる場合は、レジで打てる商品を二重記録しないよう確認を挟む。
+手動販売出庫は operator-facing flow で、CSV取込みで記録されない販売を手入力し、売上記録と在庫減算を同時に残す。主な用途は、PLU 書出し前の新商品の販売を補うことである。PLU 登録済み商品を手動販売に入れる場合は、レジで打てる商品を二重に記録しないよう、確認を挟む。
 
 ## 62.0 関数要求 / シグネチャ / 処理ステップの扱い
 
-**関数要求**: UI-04 は frontend page / hooks / component 群として、販売日、理由、備考、明細行を `commands.createManualSale(req)` に渡し、PLU 登録済み警告がある場合は確認 token 付きで再送し、成功時に在庫系・売上系 query を無効化して保存結果を表示する。画面下部には保存直後確認用の recent list を置き、既存の `commands.listInventoryRecords(query)` を `record_type="manual_sale"` で呼び出して直近の手動販売出庫を表示する。
+**関数要求**: UI-04 は frontend page / hooks / component 群として、販売日、理由、備考、明細行を `commands.createManualSale(req)` に渡す。PLU 登録済み警告がある場合は、確認 token を付けて再送する。成功したら、在庫系・売上系 query を無効化し、保存結果を表示する。画面下部には、保存の直後に確かめるための recent list を置く。recent list では、既存の `commands.listInventoryRecords(query)` を `record_type="manual_sale"` で呼び出して、直近の手動販売出庫を表示する。
 
-**シグネチャ**: frontend の境界は `commands.createManualSale(req)`、商品追加用の `commands.searchProducts(query)` である。React component の詳細 props は §62.2、command / DTO の詳細は §62.4 に定義する。
+**シグネチャ**: frontend の境界は、`commands.createManualSale(req)` と、商品追加用の `commands.searchProducts(query)` である。React component の詳細な props は §62.2 に、command / DTO の詳細は §62.4 に定義する。
 
-**処理ステップ**: 画面全体の状態遷移は §62.3、表示・操作は §62.5、エラー復旧は §62.6 に定義する。
+**処理ステップ**: 画面全体の状態遷移は §62.3 に、表示・操作は §62.5 に、エラー復旧は §62.6 に定義する。
 
 ## 62.1 設計判断
 
@@ -56,7 +56,7 @@ src/
       types.ts
 ```
 
-初回実装では UI-02 と同じく `ManualSalePage` に form state、queries、mutation、query invalidation、表示を集約し、DTO 組み立てと validation は `lib/` の純関数へ分ける。子 component 分割は重複が増えた時点で別 PR とする。
+初回実装では、UI-02 と同じく、form state、queries、mutation、query invalidation、表示を `ManualSalePage` に集約する。DTO の組み立てと validation は、`lib/` の純関数へ分ける。子 component への分割は、重複が増えた時点で別 PR とする。
 
 ## 62.3 State Model
 
@@ -69,13 +69,13 @@ src/
 | `result` | 保存完了 | result panel（保存した商品の一覧と行ごとの在庫を見る）、続けて手動販売、日次売上へ | `reset_for_next` / navigation |
 | `submit_error` | 保存失敗 | Alert + 入力保持 + 再実行 | `submit_same_request` / `edit_as_new_attempt` |
 
-商品検索の応答の採否は UI-04-D19 に従う。`submit` / `confirm_submit` の event は mutation 呼出しより先に form lock ref を lock して検索の世代を進め、validation・command の失敗と `needs_confirmation` では unlock する（世代は戻さない）。success は `result` と同じく lock を維持し、リセットと `reset_for_next` で unlock して世代を進める。世代が変わる前に始めた `searching_product` の応答（`product_found` / `product_candidates` / `product_not_found` / `search_failed` のどれも）は捨てる。
+商品検索の応答を採るか捨てるかは、UI-04-D19 に従う。`submit` / `confirm_submit` の event は、mutation の呼出しより先に form lock ref を lock し、検索の世代を進める。validation・command の失敗と `needs_confirmation` では、unlock する（世代は戻さない）。success は `result` と同じく lock を維持し、リセットと `reset_for_next` で unlock して世代を進める。世代が変わる前に始めた `searching_product` の応答（`product_found` / `product_candidates` / `product_not_found` / `search_failed` のどれも）は捨てる。
 
-フォーム state は `saleDate`, `reason`, `note`, `rows`, `idempotencyKey`, `confirmationToken` を持つ。`rows` は `productCode`, `productName`, `departmentName`, `stockUnit`, `currentStockQuantity`, `unitPrice`, `quantity`, `amount` を持つ UI 内部型とし、command payload には `product_code`, `quantity`, `amount` だけを送る。
+フォーム state は `saleDate`, `reason`, `note`, `rows`, `idempotencyKey`, `confirmationToken` を持つ。`rows` は UI 内部型とし、`productCode`, `productName`, `departmentName`, `stockUnit`, `currentStockQuantity`, `unitPrice`, `quantity`, `amount` を持たせる。command payload には、`product_code`, `quantity`, `amount` だけを送る。
 
 ## 62.4 Command / DTO Contract
 
-UI-04 実装 PR では以下を generated binding に出す。
+UI-04 の実装 PR では、以下を generated binding に出す。
 
 | Command / Type | Existing backend | UI-04 usage |
 |---|---|---|
@@ -98,7 +98,7 @@ UI-04 実装 PR では以下を generated binding に出す。
 }
 ```
 
-**enum 契約化（D-061）**: `reason` は bindings 由来の `ManualSaleReason` generated union を利用する。値・表示文言は不変。
+**enum 契約化（D-061）**: `reason` は、bindings 由来の `ManualSaleReason` generated union を利用する。値・表示文言は変えない。
 
 `createManualSale` result:
 
@@ -114,48 +114,48 @@ UI-04 実装 PR では以下を generated binding に出す。
 }
 ```
 
-`needs_confirmation=true` の場合、`sale_id=null`、`created=false`、`confirmation_token` は non-null とみなす。UI はこの状態を保存完了として扱わず、確認待ちとして表示する。
+`needs_confirmation=true` の場合、`sale_id=null`、`created=false`、`confirmation_token` は non-null とみなす。UI は、この状態を保存完了として扱わず、確認待ちとして表示する。
 
 ## 62.5 表示 / 操作
 
 - PageHeader title は `手動販売出庫`、subtitle はレジCSVに入らない販売を手入力し、在庫と売上へ反映する作業であることを短く示す。
 - ヘッダは `販売日`（既定は今日）、`理由`（既定「PLU未登録商品の販売」）、`備考`（任意）を置く。
-- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は商品コード、商品名、部門、現在庫、売価を見せる。
-- 商品追加欄は入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-04-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は ↓/↑ または click で選択でき、候補未選択の Enter は従来どおり検索を実行する。入力値が変わると候補は即座に閉じる。
-- 商品が見つからない場合は `商品登録へ` 導線を出す。未登録商品は商品マスタに登録してから手動販売へ戻ることを日本語で示す。既存明細・入力がある状態での離脱（`商品登録へ` 導線を含む）は未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄確認を出す。
-- 明細表は商品コード、商品名、部門、現在庫、数量（単位を同じ cell に添える）、販売金額（同じ cell に「円」を添える）、行削除を表示する。数量と単位を一つの値として読めるよう独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。
+- 商品追加欄は `商品コード・元JAN・店内コード・商品名で追加` とし、Enter で検索する。候補が複数ある場合は、商品コード、商品名、部門、現在庫、売価を見せる。
+- 商品追加欄は、入力中に live 候補プレビュー（商品コード・商品名・部門、最大 5 件 + 超過 footer）を表示する（UI-04-D16、挙動契約は catalog ⑮ SPEC-SUGGEST-D1〜D11）。候補は、↓/↑ または click で選択できる。候補を選んでいないときの Enter は、従来どおり検索を実行する。入力値が変わると、候補はすぐに閉じる。
+- 商品が見つからない場合は、`商品登録へ` 導線を出す。未登録商品は商品マスタに登録してから手動販売へ戻ることを、日本語で示す。既存の明細・入力がある状態で離脱するとき（`商品登録へ` 導線を含む）は、未保存編集の離脱ガード（UI_TECH_STACK §6.11 `useUnsavedChangesWarning`）が破棄の確認を出す。
+- 明細表は、商品コード、商品名、部門、現在庫、数量（単位を同じ cell に添える）、販売金額（同じ cell に「円」を添える）、行削除を表示する。数量と単位を一つの値として読めるよう、独立した単位列は置かず、現在庫も単位付き（例: `4 個` / `3 m`、桁区切り付き）にする。長さの商品の現在庫は m で出し、`m` の商品の数量は m で入力する（[共通規則](10-common-rules.md) SPEC-UNIT-D3）。
 - 明細が 0 件の場合、保存ボタンは disabled にし、理由を「商品が追加されていません」と表示する。
 - 保存ボタンは通常 `手動販売を保存`、PLU確認待ちでは `確認して保存` とする。
-- PLU確認待ちでは warning Alert を表示し、BIZ が返した `plu_warnings` を行ごとに見せる。利用者は「確認して保存」または明細修正を選べる。
-- 保存成功後は result panel へ移り、フォーム本文は操作不可にする。保存結果の「詳細を見る」は UI-04-D17 に従って現在の手動販売画面 URL を `returnTo` として送る。保存結果、PLU確認待ち、保存系エラーの Alert はページ先頭側に出るため、`createManualSale` の成功応答または command 失敗時はページ先頭へスクロールする。
-- 画面下部に `直近の手動販売出庫` セクションを置く。見出し右側に `すべての履歴を見る` を置き、`/inventory/records?recordType=manual_sale` へ遷移する。
-- recent list は保存直後確認 UI として、直近数件の業務日付、記録ID、代表商品、明細数、状態、記録日時、`詳細を見る` を表示する。`詳細を見る` は `/inventory/manual-sale/records/$recordId` へ遷移し、UI-04-D17 に従って現在の手動販売画面 URL を `returnTo` として送る。
-- recent list が空の場合は `直近の手動販売出庫はありません` と表示する。取得失敗時は入力フォームを壊さず、recent セクション内に再試行可能なエラー表示を置く。
+- PLU確認待ちでは、warning Alert を表示し、BIZ が返した `plu_warnings` を行ごとに見せる。利用者は、「確認して保存」か明細の修正かを選べる。
+- 保存に成功したら、result panel へ移り、フォーム本文は操作不可にする。保存結果の「詳細を見る」は、UI-04-D17 に従って、現在の手動販売画面の URL を `returnTo` として送る。保存結果、PLU確認待ち、保存系エラーの Alert は、ページの先頭側に出る。そのため、`createManualSale` の成功応答を受けたときと、command が失敗したときは、ページ先頭へスクロールする。
+- 画面下部に、`直近の手動販売出庫` セクションを置く。見出しの右側には `すべての履歴を見る` を置き、これは `/inventory/records?recordType=manual_sale` へ遷移する。
+- recent list は、保存の直後に確かめるための UI である。直近数件について、業務日付、記録ID、代表商品、明細数、状態、記録日時、`詳細を見る` を表示する。`詳細を見る` は `/inventory/manual-sale/records/$recordId` へ遷移し、UI-04-D17 に従って、現在の手動販売画面の URL を `returnTo` として送る。
+- recent list が空の場合は、`直近の手動販売出庫はありません` と表示する。取得に失敗したときは、入力フォームを壊さず、recent セクションの中に再試行できるエラー表示を置く。
 
 ## 62.6 Error / Recovery
 
 - 商品検索失敗: 商品追加欄の近くに Alert を出し、既存明細は保持する。
 - 商品 0 件: `商品が見つかりません` と表示し、`商品登録へ` 導線を出す。
 - 日付不正、明細 0 件、数量 0 以下、販売金額負数: command 呼び出し前に日本語 field error を出す。
-- frontend validation error: エラー箇所が明細表や入力欄の近くに出るため、ページ先頭へはスクロールしない。
-- `needs_confirmation=true`: 保存完了ではなく PLU確認待ちとして表示する。DB は未変更。確認して保存する場合は同じ `idempotency_key` と `confirmation_token` を送る。
-- BIZ validation error: form state を保持する。入力を修正して再送する場合は新しい `idempotencyKey` を採番し、同じ key で異なる fingerprint を送らない。
-- internal error: 入力と `idempotencyKey` を保持し、同内容のまま同じ伝票として再試行できるようにする。入力を編集して再送する場合は新しい `idempotencyKey` を採番する。
+- frontend validation error: エラー箇所は、明細表や入力欄の近くに出る。そのため、ページ先頭へはスクロールしない。
+- `needs_confirmation=true`: 保存完了ではなく、PLU確認待ちとして表示する。DB は未変更。確認して保存する場合は、同じ `idempotency_key` と `confirmation_token` を送る。
+- BIZ validation error: form state を保持する。入力を修正して再送する場合は、新しい `idempotencyKey` を採番し、同じ key で異なる fingerprint を送らない。
+- internal error: 入力と `idempotencyKey` を保持し、同じ内容のまま、同じ伝票として再試行できるようにする。入力を編集して再送する場合は、新しい `idempotencyKey` を採番する。
 - idempotent replay: result panel に「同じ内容の再送として処理済み」と表示し、二重登録ではないことを示す。
-- 保存の開始（「確認して保存」を含む）・リセット・「続けて手動販売」の前に始めた商品検索の応答: 成功・失敗と件数によらず、明細・候補・案内の文に出さない。result panel と PLU 確認待ちの表示を変えず、次の保存の payload に載せない（UI-04-D19）。保存の失敗・確認待ちの後は検索欄の文字が残り、operator は同じ検索をし直せる。
+- 保存の開始（「確認して保存」を含む）・リセット・「続けて手動販売」の前に始めた商品検索の応答: 成功・失敗と件数によらず、明細・候補・案内の文に出さない。result panel と PLU 確認待ちの表示を変えず、次の保存の payload に載せない（UI-04-D19）。保存の失敗・確認待ちの後は、検索欄の文字が残り、operator は同じ検索をし直せる。
 
 ## 62.7 Cache / Navigation
 
-- 保存成功時は D-052-C6 の SSOT helper を適用する。具体的な query key 集合は `src/lib/invalidation-contract.ts` だけに置く。
-- recent list は `queryKeys.inventoryRecords.list({ recordType: "manual_sale", page: 1, perPage: 5 })` 相当の stable key を使う。`per_page` は 5 固定で、既存 `listInventoryRecords` の上限 200 内に収める。保存成功後の追随は D-052-C6 が担う。
-- `navigation.ts` の UI-04 は `to: "/inventory/manual-sale"`, `status: "active"` に切り替える。
-- result panel の `詳細を見る` は `/inventory/manual-sale/records/{sale_id}` へ遷移する。`sale_id=null` の PLU確認待ちでは表示しない。
-- result panel の `日次売上へ` は `/reports/daily?date={saleDate}` へ遷移する。
-- 明細または header 入力が初期値と異なる間だけ共通 `useUnsavedChangesWarning` を有効にし、保存中 / result panel 表示中は `!isFormLocked` により解除する。
+- 保存成功時は、D-052-C6 の SSOT helper を適用する。具体的な query key の集合は、`src/lib/invalidation-contract.ts` だけに置く。
+- recent list は、`queryKeys.inventoryRecords.list({ recordType: "manual_sale", page: 1, perPage: 5 })` 相当の stable key を使う。`per_page` は 5 に固定し、既存の `listInventoryRecords` の上限 200 の内に収める。保存成功後の追随は、D-052-C6 が担う。
+- `navigation.ts` の UI-04 は、`to: "/inventory/manual-sale"`, `status: "active"` に切り替える。
+- result panel の `詳細を見る` は、`/inventory/manual-sale/records/{sale_id}` へ遷移する。`sale_id=null` の PLU確認待ちでは、表示しない。
+- result panel の `日次売上へ` は、`/reports/daily?date={saleDate}` へ遷移する。
+- 共通の `useUnsavedChangesWarning` は、明細または header の入力が初期値と異なる間だけ有効にする。保存中 / result panel の表示中は、`!isFormLocked` によって解除する。
 
 ## 62.8 Non-scope / Follow-up
 
-- 手動販売作成画面内での検索、詳細本文表示、編集、取消、訂正。recent list は保存直後確認に限定し、履歴調査用の検索と詳細本文は `入出庫履歴` / `/inventory/manual-sale/records/$recordId` へ逃がす。
+- 手動販売作成画面の中での検索、詳細本文の表示、編集、取消、訂正。recent list は保存直後の確認に限り、履歴を調べるための検索と詳細本文は `入出庫履歴` / `/inventory/manual-sale/records/$recordId` へ逃がす。
 - 手動販売明細の CSV import。
 - inline 商品登録。
 - グローバル barcode scan detection。
@@ -169,18 +169,18 @@ UI-04 実装 PR では以下を generated binding に出す。
 - UI-04-D2: `createManualSale` が generated binding に存在し、ad hoc invoke を使わない。
 - UI-04-D3: 理由 enum を日本語表示し、payload では `"plu_unregistered"` / `"other"` を送る。
 - UI-04-D4/D5: 商品追加欄 Enter で検索し、1件なら行追加、複数件なら候補選択、0件なら商品登録導線を出す。
-- UI-04-D6: 同一 `product_code` の再追加で数量が +1 され、販売金額が売価分加算され、重複行を増やさない。
-- UI-04-D7: 数量/販売金額 validation と長さの商品の m の入力と表示。
-- UI-04-D8/D9: `needs_confirmation=true` で DB変更済みの result に進まず、token 付き再送だけで保存する。編集時は token を破棄する。
-- UI-04-D10: 同内容 retry 時に `idempotency_key` を再利用し、成功/リセット/編集再送後は新規 key になる。
-- UI-04-D11: submitting 中は戻る/リセット/入力/商品追加が disabled になる。
-- UI-04-D12: result で sale_id、明細数、warning、idempotent replay が読め、業務記録詳細と日次売上へ遷移でき、保存成功時にページ先頭へスクロールする。
+- UI-04-D6: 同一 `product_code` を再追加すると、数量が +1 され、販売金額に売価分が加算され、重複行を増やさない。
+- UI-04-D7: 数量/販売金額の validation と、長さの商品の m の入力と表示。
+- UI-04-D8/D9: `needs_confirmation=true` では、DB変更済みの result に進まず、token 付きの再送だけで保存する。編集したときは、token を破棄する。
+- UI-04-D10: 同じ内容で retry するときは `idempotency_key` を再利用し、成功/リセット/編集再送の後は新規 key になる。
+- UI-04-D11: submitting 中は、戻る/リセット/入力/商品追加が disabled になる。
+- UI-04-D12: result で、sale_id、明細数、warning、idempotent replay が読める。業務記録詳細と日次売上へ遷移でき、保存成功時にはページ先頭へスクロールする。
 - UI-04-D13: 保存成功時の実呼出し集合が D-052-C6 の独立 test oracle と完全一致する。
 - UI-04-D14: Windows native L3 で連続入力、フォーカス戻し、日本語表示、PLU警告確認、保存結果、日次売上の「手動」Badge を確認する。
-- UI-04-D15: recent list に `すべての履歴を見る` と `詳細を見る` が表示され、保存成功後に recent list が更新される。取得失敗時も入力フォームは継続できる。
-- UI-04-D17: 保存結果と recent list の「詳細を見る」が、現在の手動販売画面 URL を `returnTo` として送る。
-- UI-04-D18: m の商品を追加すると数量 `1`・金額 = 売価、数量を `1.3` にすると金額が `売価 × 130 ÷ 100` の丸め、金額を編集した後は数量を変えても金額が変わらない。個数の商品の再追加は UI-04-D6 のまま。payload の数量は cm の整数。
-- UI-04-D19: 保存中・保存成功の後（「続けて手動販売」の前）・「続けて手動販売」の後・リセットの後・保存の失敗の後・PLU 確認待ちの間に届いた、それより前に始めた検索の応答（成功の 1 件・複数件・0 件、失敗）を反映しない。保存成功の後に届いても result panel が残り、create は 1 回だけ。確認待ちの間に届いても警告と token が残り、「確認して保存」が同じ明細・同じ key・同じ token を送る。確認待ちの間に始めた検索は反映し、token を破棄する（UI-04-D9）。保存 event の先頭で lock ref と世代を `mutate` より前に更新する（jsdom の test で観測できないので、code の順の構造の検査で見る）。
+- UI-04-D15: recent list に `すべての履歴を見る` と `詳細を見る` が表示され、保存成功後に recent list が更新される。取得に失敗したときも、入力フォームは継続できる。
+- UI-04-D17: 保存結果と recent list の「詳細を見る」が、現在の手動販売画面の URL を `returnTo` として送る。
+- UI-04-D18: m の商品を追加すると、数量 `1`・金額 = 売価になる。その商品の数量を `1.3` にすると、金額は `売価 × 130 ÷ 100` の丸めになる。金額を編集した後は、数量を変えても金額が変わらない。個数の商品の再追加は UI-04-D6 のまま。payload の数量は cm の整数。
+- UI-04-D19: 保存中・保存成功の後（「続けて手動販売」の前）・「続けて手動販売」の後・リセットの後・保存の失敗の後・PLU 確認待ちの間に届いた、それより前に始めた検索の応答（成功の 1 件・複数件・0 件、失敗）を反映しない。保存成功の後に届いても、result panel が残り、create は 1 回だけ。確認待ちの間に届いても、警告と token が残り、「確認して保存」が同じ明細・同じ key・同じ token を送る。確認待ちの間に始めた検索は反映し、token を破棄する（UI-04-D9）。保存 event の先頭では、lock ref と世代を `mutate` より前に更新する（jsdom の test では観測できないので、code の順の構造の検査で見る）。
 
 ## 62.10 変更履歴
 
