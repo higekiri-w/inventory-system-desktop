@@ -5,7 +5,7 @@
 
 ### 本書のテンプレ判定（UI 層関数設計書の 2 段階）
 
-UI 層の関数設計書は業務ロジック有無で 2 段階のテンプレを使い分ける:
+UI 層の関数設計書は、業務ロジックがあるかどうかで、次の 2 段階のテンプレを使い分ける。
 
 | 種別 | 判定基準 | 該当 UI | テンプレ |
 |---|---|---|---|
@@ -15,11 +15,11 @@ UI 層の関数設計書は業務ロジック有無で 2 段階のテンプレ�
 **UI-12 の判定根拠**:
 
 - CMD 呼び出し: なし
-- 入力バリデーション: なし（入力受付なし）
-- 画面内部 state 駆動のフロー分岐: なし（例外: 2026-06-07 follow-up で追加した表示サイズ state は UI 表示設定であり、業務データや CMD 呼び出しとは結合しない）
-- ウィンドウタイトル動的更新機構（§52.5）はルーター主導の副作用 = 業務ロジック判定外。表示サイズ機構は WebView 表示設定の副作用として §52.6 備考に記録する
+- 入力バリデーション: なし（入力を受け付けない）
+- 画面内部 state 駆動のフロー分岐: なし（例外: 2026-06-07 の follow-up で追加した表示サイズの state は、UI の表示設定であり、業務データや CMD 呼び出しとは結合しない）
+- ウィンドウタイトルの動的更新機構（§52.5）は、ルーター主導の副作用なので、業務ロジックの判定の外に置く。表示サイズ機構は、WebView の表示設定の副作用として、§52.6 の備考に記録する。
 
-→ **業務ロジックなし** と判定。主要 3 項目で記述し、ウィンドウタイトル機構だけ §52.5 で業務ロジックあり形式の独立節として詳細化する。
+以上から、**業務ロジックなし** と判定する。そのため、主要 3 項目で記述し、ウィンドウタイトル機構だけを、§52.5 で業務ロジックあり形式の独立節として詳しく書く。
 
 ---
 
@@ -39,29 +39,31 @@ UI 層の関数設計書は業務ロジック有無で 2 段階のテンプレ�
 
 **接続点**:
 
-- `src/routes/__root.tsx` で `<RootLayout>` を mount。既存の暫定レイアウトを差し替え
+- `src/routes/__root.tsx` で `<RootLayout>` を mount する。これで、既存の暫定レイアウトを差し替えた。
 - `src/main.tsx` が render の前に native の window の close の listener を 1 回だけ登録する（`installWindowCloseGuard()`、`src/lib/window-close-listener.ts`。UI-USW-D5）
-- `notFoundComponent` から `min-h-screen` を削除（RootLayout の `h-screen` 枠内で 404 描画、サイドバーから戻れる 404 = Nielsen #3 整合）
+- `notFoundComponent` から `min-h-screen` を削除した。404 は RootLayout の `h-screen` の枠の中で描画し、サイドバーから戻れる 404 にする（Nielsen #3 に整合）。
 
 ---
 
 ### 52.2 React State
 
-UI-12 は業務データの内部 state を持たない（純構造コンポーネント）。
+UI-12 は純構造のコンポーネントで、業務データの内部 state を持たない。
 
-唯一の例外として、ウィンドウタイトル機構（§52.5）が `useRouterState({ select: (s) => s.location.pathname })` で取得する pathname を派生値として読むが、これは TanStack Router 由来の参照値であり UI-12 内部 state ではない（Phase 2 で route `head()` 機能を導入する際は `useMatches()` 経由の最深 `match.head?.title` 参照に切り替える、詳細は §52.5）。
+唯一の例外として、ウィンドウタイトル機構（§52.5）は、`useRouterState({ select: (s) => s.location.pathname })` で取得する pathname を派生値として読む。この pathname は TanStack Router 由来の参照値で、UI-12 の内部 state ではない。Phase 2 で route の `head()` 機能を導入するときは、`useMatches()` 経由で最深の `match.head?.title` を参照する形に切り替える（詳細は §52.5）。
 
-SidebarLink の active 判定も TanStack Router の `<Link activeProps>` で表現する（router 内部 state を読むのみ、UI-12 で state 管理しない）。
+SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で表現する。router の内部 state を読むだけで、UI-12 では state を管理しない。
 
 同じく例外として、RootLayout は自動バックアップの確認 hook `useAutoBackupCheck`（UI-11b-D13）を 1 回呼ぶ。interval・実行中の guard・連続失敗・復元の間の停止の state は hook と backup-restore feature が持ち、UI-12 は呼出しの置き場所だけを提供する。
 
-2026-06-07 follow-up で追加した表示サイズ機構だけは UI 表示設定として `DisplayScaleValue = "standard" | "large" | "extra_large"` を React state で保持する。初期値は `localStorage["inventory.displayScale.v1"]` から読み、未知値は `"standard"` に fallback する。state 変更時に同 key へ保存し、`getCurrentWebview().setZoom(1 | 1.15 | 1.3)` で WebView zoom に反映する。Tauri 呼び出し失敗は `console.warn` のみで握り、画面描画は継続する。
+2026-06-07 の follow-up で追加した表示サイズ機構だけは、UI の表示設定として、`DisplayScaleValue = "standard" | "large" | "extra_large"` を React state で保持する。初期値は `localStorage["inventory.displayScale.v1"]` から読み、知らない値なら `"standard"` に fallback する。state が変わったときは同じ key へ保存し、`getCurrentWebview().setZoom(1 | 1.15 | 1.3)` で WebView の zoom に反映する。Tauri の呼び出しが失敗したときは、`console.warn` だけで握り、画面の描画は続ける。
 
 ---
 
 ### 52.3 ルーティング定義
 
-全画面対応表（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は今の build の値で、D-138 の後（proposed・未実装）は「商品検索・一覧」のナビ表示が外れて 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。設計合意書 §2.1 を転記（D-047 反映済み）。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）はこの表の集計対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。
+次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、「商品検索・一覧」のナビ表示が外れて 23 になる。そのときは、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
+
+表は設計合意書 §2.1 を転記したもので、D-047 を反映済みだ。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）は、この表の集計の対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。
 
 | UI-ID | 画面名 | URL パス | route ファイル | サイドバー4エリア | ナビ表示 | 備考 |
 |---|---|---|---|---|---|---|
@@ -97,7 +99,7 @@ SidebarLink の active 判定も TanStack Router の `<Link activeProps>` で表
 - `/products/$code/edit` ← `/products`（D-138 の後は行の詳細の「商品修正」。今の build は一覧の「修正」or `/stock` の詳細カード）から
 - `/stock/$code/movements` ← `/products`（D-138 の後）の行の詳細。今の build は `/stock` 詳細カードから
 
-**URL 設計の根拠**: 機能ドメインベース階層（`/products/*`、`/inventory/*`、`/reports/*`、`/stock/*`、`/csv-import/*`、`/settings/*`）。4 エリア分類（使用頻度）と機能ドメインが 1:1 でないため、**URL = 機能ドメイン** + **サイドバー = 使用頻度 4 エリア** で分離している。詳細は設計合意書 §2.3。
+**URL 設計の根拠**: URL は、機能ドメインをもとにした階層にしている（`/products/*`、`/inventory/*`、`/reports/*`、`/stock/*`、`/csv-import/*`、`/settings/*`）。サイドバーの 4 エリアの分類（使用頻度）と機能ドメインは、1:1 にならない。そこで、**URL = 機能ドメイン** + **サイドバー = 使用頻度 4 エリア** で分離している。詳細は設計合意書 §2.3 にある。
 
 **Phase 1 (UI-12) で作るのは `__root.tsx` の差し替えのみ**。上記 route ファイルはすべて Phase 2 以降で各画面着手時に追加する。
 
@@ -136,7 +138,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 
 #### 4 エリア × 24 項目
 
-下の表は今の build の項目。D-138 の後（proposed・未実装）は、毎日の業務の「在庫照会」が「商品と在庫」に、入出庫の「在庫少一覧」が「在庫切れ・在庫少」になり、商品管理から「商品検索・一覧」が外れて 4 項目（計 23 項目）になる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14）。
+下の表は、今の build の項目だ。D-138 の後（proposed・未実装）は、毎日の業務の「在庫照会」が「商品と在庫」に、入出庫の「在庫少一覧」が「在庫切れ・在庫少」になり、商品管理から「商品検索・一覧」が外れて 4 項目（計 23 項目）になる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14）。
 
 | エリア | エリアアイコン | 項目数 | 項目（順序固定） |
 |---|---|---|---|
@@ -147,7 +149,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 
 #### 各項目アイコン（lucide-react ^1.8.0）
 
-項目名は今の build の名（D-138 の後の名は上の「4 エリア × 24 項目」の表の前の注記）。
+項目名は、今の build の名だ。D-138 の後の名は、上の「4 エリア × 24 項目」の表の前の注記にある。
 
 | 項目 | アイコン | 項目 | アイコン |
 |---|---|---|---|
@@ -164,50 +166,50 @@ export const navigation: readonly NavArea[] = [...] as const;
 | 取引先管理 | `Building2` | 整合性検証 | `ShieldCheck` |
 | レシートの控え | `Receipt` | 詰め替え・切り分け | `Scissors` |
 
-**アイコンスタイル**: `className="size-4 stroke-[1.5]"`（16px、線細め）。active 時は stone-700、inactive 時は stone-500（[../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」準拠）。
+**アイコンスタイル**: `className="size-4 stroke-[1.5]"`（16px、線は細め）を使う。色は、active のときは stone-700、inactive のときは stone-500 にする（[../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」に準拠）。
 
 **Phase 1 の status 配分**（2026-04-21 時点の初期状態、以降のフェーズで順次 active 化）:
 
 - `to: "/"` + `status: "active"` = ホームのみ 1 項目
 - `to: null` + `status: "pending"` = 残り 18 項目（route 未実装、Phase 2 以降で順次 active 化）
 
-**2026-08-25 時点**: 現行実装のサイドバーは 22 項目で pending は 0 件。UI-15 は `navigation.ts` のシステム管理末尾へ active entry として登録済み。UI-06b は独立画面ではなく UI-06a への deep-link（D-047、詳細は §52.6）。
+**2026-08-25 時点**: 現行実装のサイドバーは 22 項目で、pending は 0 件。UI-15 は、`navigation.ts` のシステム管理の末尾へ、active な entry として登録済み。UI-06b は独立画面ではなく、UI-06a への deep-link だ（D-047、詳細は §52.6）。
 
 ---
 
 ### 52.5 ウィンドウタイトル動的更新機構（特殊振る舞い、業務ロジックあり形式の独立節）
 
-UI-12 内で唯一「処理 + エラーハンドリング + 書式規約」を持つ機構。業務ロジックあり形式で詳細化する。
+この機構は、UI-12 の中で唯一「処理 + エラーハンドリング + 書式規約」を持つ。そのため、業務ロジックあり形式で詳しく書く。
 
-**関数要求**: ルート遷移に応じて `document.title` を `在庫管理システム - <画面名>` 形式で更新し、OS タスクバー / Alt+Tab で画面把握性を高める
+**関数要求**: ルートの遷移に合わせて、`document.title` を `在庫管理システム - <画面名>` の形式で更新する。これで、OS のタスクバーや Alt+Tab で、今どの画面かを把握しやすくする。
 
 **React State**:
 
-- `useRouterState({ select: (s) => s.location.pathname })` の戻り値（TanStack Router 提供、現在 pathname 文字列）
-- 派生値: navigation 配列から `to === pathname` の項目を引いた `title`、該当なし or ホーム (`/`) は空文字
+- `useRouterState({ select: (s) => s.location.pathname })` の戻り値（TanStack Router が提供する、現在の pathname の文字列）
+- 派生値: navigation 配列から `to === pathname` の項目を引いた `title`。該当する項目が無いときと、ホーム (`/`) のときは空文字。
 
 **処理ステップ**:
 
-1. RootLayout 内で `const pathname = useRouterState({ select: (s) => s.location.pathname })` で現在 pathname を取得（`useMatches()` を直接使うと TanStack Router の generic 推論が壊れて型 unsafe になるため、`select` プロジェクションで pathname だけ取り出す）
-2. `deriveTitle(pathname)` で navigation 配列から title 抽出（純関数、別途 export して unit test 可能に）
-3. `useEffect(() => { document.title = formatted }, [formatted])` で副作用反映
-4. ホーム (`pathname === "/"`) は "在庫管理システム" 単独表記、それ以外は "在庫管理システム - <title>"
-5. 動的 title（`$code` 等）は Phase 2 以降の各 route `head()` で loader data 由来として実装。その段階で `useRouterState` から `useMatches()` + 最深 `match.head?.title` 参照に切り替える
+1. RootLayout の中で、`const pathname = useRouterState({ select: (s) => s.location.pathname })` で現在の pathname を取得する。`useMatches()` を直接使うと、TanStack Router の generic 推論が壊れて型が unsafe になる。そのため、`select` プロジェクションで pathname だけを取り出す。
+2. `deriveTitle(pathname)` で、navigation 配列から title を取り出す。この関数は純関数にし、別に export して unit test できるようにする。
+3. `useEffect(() => { document.title = formatted }, [formatted])` で、副作用として反映する。
+4. ホーム (`pathname === "/"`) は "在庫管理システム" だけを表記する。それ以外は "在庫管理システム - <title>" にする。
+5. 動的 title（`$code` 等）は、Phase 2 以降に、各 route の `head()` で loader data 由来として実装する。その段階で、`useRouterState` から、`useMatches()` + 最深の `match.head?.title` の参照に切り替える。
 
 **エラーハンドリング**:
 
-- `useRouterState({ select })` が初期 mount 前に呼ばれるケース: TanStack Router 側で初期 location が `/` を返すため null safety 不要
-- Tauri ネイティブ API 併用 (2026-04-21 実機確認で確定):
-  - **WSL2 (Ubuntu) WebKitGTK では `document.title` が OS ウィンドウタイトルに rebind されない**ことを実機確認 (Phase 1 GUI 疎通時、タスクバーに `inventory-system-tauri-scaffold` の Tauri 既定タイトルが残っていた)
-  - 対応: `@tauri-apps/api/window` の `getCurrentWindow().setTitle(formatted)` を useEffect 内で `document.title` 更新と併用する
-  - **Tauri 2 capability 必須**: `src-tauri/capabilities/default.json` の `permissions` に `core:window:allow-set-title` を明示追加する。`core:default` には含まれず、未追加の場合 `setTitle()` 呼び出しは permission denied で失敗する
-  - Tauri API 呼び出し失敗時: `.catch((e: unknown) => console.warn(...))` で握って `document.title` のみ更新を保証 (ブラウザ tab 表示には影響なし)
-  - Phase 2 Windows native 移行後: Windows は `document.title` の OS ウィンドウタイトル反映が確実だが、Tauri `setTitle()` 併用は害がないため維持
+- `useRouterState({ select })` が初期 mount の前に呼ばれるケース: TanStack Router 側が初期 location として `/` を返すので、null safety は要らない。
+- Tauri のネイティブ API を併用する (2026-04-21 の実機確認で確定):
+  - **WSL2 (Ubuntu) WebKitGTK では `document.title` が OS ウィンドウタイトルに rebind されない**ことを、実機で確認した (Phase 1 の GUI 疎通のとき、タスクバーに `inventory-system-tauri-scaffold` の Tauri 既定タイトルが残っていた)。
+  - 対応: `@tauri-apps/api/window` の `getCurrentWindow().setTitle(formatted)` を、useEffect の中で `document.title` の更新と併用する。
+  - **Tauri 2 capability 必須**: `src-tauri/capabilities/default.json` の `permissions` に、`core:window:allow-set-title` を明示して追加する。この permission は `core:default` には含まれないので、追加していないと、`setTitle()` の呼び出しが permission denied で失敗する。
+  - Tauri API の呼び出しに失敗したとき: `.catch((e: unknown) => console.warn(...))` で握り、`document.title` の更新だけは保証する (ブラウザの tab の表示には影響しない)。
+  - Phase 2 で Windows native に移った後: Windows では、`document.title` が OS のウィンドウタイトルに確実に反映される。それでも、Tauri の `setTitle()` の併用は害がないので、維持する。
 
 **バリデーション**:
 
-- title 文字列は trim 後の長さチェック（空文字なら "在庫管理システム" にフォールバック）
-- 区切り文字: 半角ハイフン + 前後半角スペースで統一
+- title の文字列は、trim した後の長さを確かめる。空文字なら "在庫管理システム" にフォールバックする。
+- 区切り文字は、半角ハイフンとその前後の半角スペースで統一する。
 
 **書式規約**:
 
@@ -224,24 +226,24 @@ UI-12 内で唯一「処理 + エラーハンドリング + 書式規約」を�
 
 ### 52.6 備考
 
-- **notFoundComponent の min-h-screen 削除**: `__root.tsx` の現行 `min-h-screen` を削除し、RootLayout の `h-screen` 枠内で 404 描画する。サイドバーから戻れる 404 になる（Nielsen ヒューリスティック #3）
-- **SidebarLink の a11y**: pending リンクは `<span role="link" aria-disabled="true" tabIndex={-1}>` + `<span className="sr-only">（未実装）</span>`。スクリーンリーダ・Tab 巡回から除外。Phase 1 ではコード上で実装、可能なら NVDA / VoiceOver で目視確認
-- **SidebarLink active 時の hover**: active 状態は shared stone selection tone (`bg-stone-300` + `border-stone-400` + `font-semibold`) で表現し、hover 時も同 tone を維持する。DSR-21 の現在地アクセント（`border-l-primary` 系）を重ね、active / inactive 双方の寸法が変わらないよう base 側に同幅の transparent 左 border を持たせる。inactive の hover 上書き (`hover:bg-stone-200/60`) で active 状態が灰色化する事故を防ぐ。共通の外枠寸法は `border border-transparent` を base に持たせる。base class と `activeProps.className` は TanStack が連結するだけで merge しないため、同一 CSS property（`border-l-*` の色）で衝突する class を base に置かない（2026-09-02 L3 で発見、`border-l-transparent` の共存で Primary バーが不可視になった）
-- **SidebarLink の TanStack Router props 分離**: `<Link>` の `activeProps` は base `className` に**追加**されるだけで上書きしないため、`className` に `hover:bg-stone-200/60` を含めると active 時も stone hover が残って灰色化する。これを防ぐため `className` には共通 `baseClass` のみ、active/inactive それぞれの背景色 + hover は `activeProps.className` / `inactiveProps.className` に完全分離する (2026-04-21 実機確認で確定)
-- **デスクトップ前提**: 固定幅 240px サイドバー（レスポンシブ非対象）、hover 状態を主要導線に使って良い（タッチ非対応）、URL は内部識別子（ブックマーク非想定）。詳細は `memory/desktop-app-ui-constraints.md` 参照
-- **invoke 境界**: Phase 2 closeout で `invoke-fallback.ts` は撤去済み。`components/layout/**` と `config/**` は引き続き invoke 層に触らず、画面側は `commands.*` + `unwrapResult` を使う
-- **Sonner Toaster の theme**: `next-themes` Provider 未マウントでも default `"system"` で動作。`theme` prop を渡さない運用を維持（`src/components/ui/sonner.tsx` 既存定義）
-- **デザイン哲学**: stone 系パレット + アイコン + 区切り線でグループ表現（色分け廃止）。出典は [../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」（ドクトリン文書）
-- **表示サイズ option**: H-6 の商品コード readability follow-up として Sidebar footer に `表示サイズ` Select を追加する。選択肢は `標準` / `大きめ` / `特大`、保存は frontend-only `localStorage`、WebView 反映は `@tauri-apps/api/webview` の `setZoom`。Tauri capability は `core:webview:allow-set-webview-zoom`。UI-11a/b/c の設定画面や `app_settings` には本 PR では接続しない
-- **表示サイズ control の到達性**: WebView zoom 後に Sidebar 全体が実質大きくなるため、`Sidebar` root と navigation `ScrollArea` は `min-h-0` を持ち、navigation 側を縮小・スクロール可能にする。`DisplayScaleControl` は `shrink-0` として Sidebar footer に残し、`大きめ` / `特大` にした後でも表示サイズを戻せることを L3 で確認する
-- **UI-12-D1（2026-07-16、同じ route を指す 2 項目の排他 active 判定の機構規定）**: `/stock` を指す nav 項目が「在庫照会」（ui-06a）と「在庫少一覧」（ui-06b、D-047 で `/stock` への deep-link に統合）の 2 つになったため、active 表示は排他にする。D-138 の後は 2 つの項目が「商品と在庫」（ui-06a、`to: "/products"`）と「在庫切れ・在庫少」（ui-06b、`to: "/products"` + `search: { status: "low_stock" }`）になり、下の機構をそのまま使う（`item.to` が `/products` に変わるだけ。proposed・未実装）。下の bullet の項目名（在庫照会・在庫少一覧）と `/stock` の例は今の build の値。
+- **notFoundComponent の min-h-screen 削除**: `__root.tsx` の現行の `min-h-screen` を削除し、RootLayout の `h-screen` の枠の中で 404 を描画する。これで、サイドバーから戻れる 404 になる（Nielsen ヒューリスティック #3）。
+- **SidebarLink の a11y**: pending のリンクは、`<span role="link" aria-disabled="true" tabIndex={-1}>` + `<span className="sr-only">（未実装）</span>` にし、スクリーンリーダと Tab の巡回から除外する。Phase 1 ではコード上で実装、可能なら NVDA / VoiceOver で目視確認
+- **SidebarLink active 時の hover**: active の状態は shared stone selection tone (`bg-stone-300` + `border-stone-400` + `font-semibold`) で表現し、hover のときも同じ tone を維持する。その上に DSR-21 の現在地アクセント（`border-l-primary` 系）を重ね、active と inactive のどちらでも寸法が変わらないよう、base 側に同じ幅の transparent な左 border を持たせる。inactive の hover の上書き (`hover:bg-stone-200/60`) で、active の状態が灰色になる事故を防ぐ。共通の外枠の寸法は、`border border-transparent` として base に持たせる。TanStack は base class と `activeProps.className` を連結するだけで、merge はしない。そのため、同じ CSS property（`border-l-*` の色）で衝突する class を base に置かない（2026-09-02 の L3 で発見した。`border-l-transparent` が共存して、Primary バーが見えなくなった）。
+- **SidebarLink の TanStack Router props 分離**: `<Link>` の `activeProps` は、base の `className` に**追加**されるだけで、上書きはしない。そのため、`className` に `hover:bg-stone-200/60` を含めると、active のときも stone の hover が残って灰色になる。これを防ぐため、`className` には共通の `baseClass` だけを置き、active と inactive それぞれの背景色 + hover は、`activeProps.className` / `inactiveProps.className` に完全に分離する (2026-04-21 の実機確認で確定)。
+- **デスクトップ前提**: サイドバーは固定幅 240px にする（レスポンシブは対象外）。hover の状態を主要な導線に使ってよい（タッチには対応しない）。URL は内部の識別子として扱う（ブックマークは想定しない）。詳細は `memory/desktop-app-ui-constraints.md` を参照。
+- **invoke 境界**: Phase 2 の closeout で、`invoke-fallback.ts` は撤去済み。`components/layout/**` と `config/**` は引き続き invoke 層に触らず、画面側は `commands.*` + `unwrapResult` を使う。
+- **Sonner Toaster の theme**: `next-themes` の Provider をマウントしていなくても、default の `"system"` で動作する。`theme` prop を渡さない運用を維持する（`src/components/ui/sonner.tsx` の既存の定義）。
+- **デザイン哲学**: stone 系のパレット + アイコン + 区切り線で、グループを表現する（色分けは廃止）。出典は [../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」（ドクトリン文書）だ。
+- **表示サイズ option**: H-6 の商品コードの readability の follow-up として、Sidebar footer に `表示サイズ` Select を追加する。選択肢は `標準` / `大きめ` / `特大` だ。保存は frontend-only の `localStorage` で、WebView への反映は `@tauri-apps/api/webview` の `setZoom` で行う。Tauri capability は `core:webview:allow-set-webview-zoom` だ。本 PR では、UI-11a/b/c の設定画面や `app_settings` には接続しない。
+- **表示サイズ control の到達性**: WebView を zoom すると、Sidebar 全体が実質大きくなる。そのため、`Sidebar` の root と navigation の `ScrollArea` は `min-h-0` を持ち、navigation 側を縮小・スクロールできるようにする。`DisplayScaleControl` は `shrink-0` として Sidebar footer に残す。そして、`大きめ` / `特大` にした後でも表示サイズを戻せることを、L3 で確認する。
+- **UI-12-D1（2026-07-16、同じ route を指す 2 項目の排他 active 判定の機構規定）**: `/stock` を指す nav 項目が「在庫照会」（ui-06a）と「在庫少一覧」（ui-06b、D-047 で `/stock` への deep-link に統合）の 2 つになったため、active 表示は排他にする。D-138 の後は 2 つの項目が「商品と在庫」（ui-06a、`to: "/products"`）と「在庫切れ・在庫少」（ui-06b、`to: "/products"` + `search: { status: "low_stock" }`）になり、下の機構をそのまま使う（`item.to` が `/products` に変わるだけ。proposed・未実装）。下の bullet の項目名（在庫照会・在庫少一覧）と `/stock` の例は、今の build の値だ。
   - **型**: `NavItem` に optional `activeMatch?: { searchKey: string; is?: string; isNot?: string }` を追加する。
   - **宣言**（`navigation.ts` 側）: ui-06b（在庫少一覧）は `activeMatch: { searchKey: "status", is: "low_stock" }`、ui-06a（在庫照会）は `activeMatch: { searchKey: "status", isNot: "low_stock" }` を宣言する。
-  - **判定**（`SidebarLink.tsx` 側）: `activeMatch` を持つ項目のみ、`useRouterState` selector（§52.5 ウィンドウタイトル機構の pathname 取得と同じ selector パターン）で現在 pathname + search を読み、「`pathname === item.to` かつ predicate 成立」で active と判定する。predicate は `is` 指定時は `currentSearch[searchKey] === is`（等値）、`isNot` 指定時は `currentSearch[searchKey] !== isNot`（非等値。`currentSearch[searchKey]` が `undefined`（= URL に該当 key がない）の場合も `isNot` は成立扱い、`undefined !== "low_stock"` は真のため「在庫照会」は `status` 未指定時も active になる）。`activeMatch` を持たない残りの項目は既存 `<Link activeOptions={{ exact: true, includeSearch: false }}>` 経路を無変更で維持する。
-  - **contract**: `SidebarLink` コンポーネント内に特定 route 文字列（`"/stock"` 等）をハードコードしない。比較対象の pathname は常に `item.to` から取得する。これにより将来同種の nav ペア（同一 `to` を search で書き分ける組）が増えても component 側の変更は不要になる。
+  - **判定**（`SidebarLink.tsx` 側）: `activeMatch` を持つ項目のみ、`useRouterState` selector（§52.5 ウィンドウタイトル機構の pathname 取得と同じ selector パターン）で現在の pathname + search を読み、「`pathname === item.to` かつ predicate 成立」で active と判定する。predicate は、`is` を指定したときは `currentSearch[searchKey] === is`（等値）、`isNot` を指定したときは `currentSearch[searchKey] !== isNot`（非等値）だ。`currentSearch[searchKey]` が `undefined`（= URL に該当 key がない）の場合も、`isNot` は成立として扱う。`undefined !== "low_stock"` は真なので、「在庫照会」は `status` を指定していないときも active になる。`activeMatch` を持たない残りの項目は、既存の `<Link activeOptions={{ exact: true, includeSearch: false }}>` の経路を無変更で維持する。
+  - **contract**: `SidebarLink` コンポーネントの中に、特定の route 文字列（`"/stock"` 等）をハードコードしない。比較対象の pathname は、常に `item.to` から取得する。これにより、同じ種類の nav のペア（同一 `to` を search で書き分ける組）が将来増えても、component 側の変更は要らない。
   - **有限値の所有**: `status=low_stock` は在庫照会 feature の URL search contract であり、`src/features/stock-inquiry/types.ts` の `LOW_STOCK_FILTER` を `navigation.ts` の `search.status` と `activeMatch.is/isNot` が共有する。layout 側に同じ literal の第2正本を置かない。
-  - TanStack `<Link>` の `activeOptions.includeSearch` には依存しない — その意味論は search 完全一致要求（exact）であり、`/stock?status=low_stock&q=foo` のような追加 search key が付いた場合の挙動がバージョン依存で曖昧なため。
-  - 理由・棄却代替案は decision-log D-047 参照
+  - TanStack `<Link>` の `activeOptions.includeSearch` には依存しない。その意味論は search の完全一致の要求（exact）で、`/stock?status=low_stock&q=foo` のように追加の search key が付いた場合の挙動が、バージョンに依存していて曖昧だからだ。
+  - 理由と棄却した代替案は、decision-log の D-047 を参照。
 
 ---
 
