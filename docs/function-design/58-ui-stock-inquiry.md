@@ -9,7 +9,7 @@
 
 ### 本書のテンプレ判定（業務ロジックあり版・簡潔版、共通 6 項目。今の build）
 
-今の build（`/stock`）の判定。統合の後の query は一覧（`search_products`）・在庫少の集合（`list_low_stock(true)`、契約 H）・詳細・部門候補の 4 つで、URL state は [50](50-ui-product-list.md) §50.4 の key（D-138）。
+下の表は、今の build（`/stock`）の判定だ。統合の後は、query が一覧（`search_products`）・在庫少の集合（`list_low_stock(true)`、契約 H）・詳細・部門候補の 4 つになり、URL state は [50](50-ui-product-list.md) §50.4 の key になる（D-138）。
 
 | 観点 | 本画面の選択 | 根拠 |
 |---|---|---|
@@ -24,19 +24,19 @@
 
 ### 58.1 概要
 
-- **対応 REQ**: REQ-301（SP-301-01〜03、商品別在庫照会）+ REQ-302（SP-302-01〜04、在庫切れ/少一覧）。REQ-303（在庫変動履歴）は UI-06c `/stock/$code/movements` への active link で接続する
-- **サイドバー「在庫切れ・在庫少」との関係（D-047 の先を D-138 で置換え）**: UI-06b は独立画面を作らず、サイドバーの「在庫切れ・在庫少」から統合の画面 `/products` への `search: { status: "low_stock" }` deep-link として提供する（今の build は項目名「在庫少一覧」で `/stock` への deep-link）。`status` の状態のチップ（§58.10 UI-06a-D8）をそのまま使い、REQ-302 の常設到達導線を担う。同じ route を指すサイドバー 2 項目（商品と在庫・在庫切れ・在庫少）の排他 active 判定は `docs/function-design/52-ui-shared-layout.md` §52.6 UI-12-D1 を参照
+- **対応 REQ**: REQ-301（SP-301-01〜03、商品別在庫照会）と REQ-302（SP-302-01〜04、在庫切れ/少一覧）に対応する。REQ-303（在庫変動履歴）とは、UI-06c `/stock/$code/movements` への active link で接続する。
+- **サイドバー「在庫切れ・在庫少」との関係（D-047 の先を D-138 で置換え）**: UI-06b は独立画面を作らない。代わりに、サイドバーの「在庫切れ・在庫少」から統合の画面 `/products` への `search: { status: "low_stock" }` の deep-link として提供する（今の build は、項目名が「在庫少一覧」で、`/stock` への deep-link）。この deep-link は `status` の状態のチップ（§58.10 UI-06a-D8）をそのまま使い、REQ-302 の常設の到達導線を担う。同じ route を指すサイドバーの 2 項目（商品と在庫・在庫切れ・在庫少）の排他の active 判定は、`docs/function-design/52-ui-shared-layout.md` §52.6 UI-12-D1 を参照する。
 - **対応 task**: UI-06a（[ARCHITECTURE.md §UI-06a](../architecture/ui-task-specs.md)）
 - **呼び出す CMD**:
-  - 一覧: `search_products(query: ProductSearchQuery)`（status === "all"）。在庫少の集合: `list_low_stock(true)`（status === "all" の状態の欄、§58.10 契約 H）。「在庫切れ・在庫少」の一覧: `list_low_stock` の結果から廃番を除く（status === "low_stock"、§58.6 `filterAndSortLowStockList`）。今の build は status === "stockout" | "low_stock" で `list_low_stock(false)` を読み、「すべて」では読まない
-  - detail query: `get_stock_detail(productCode: string)`（commit 1 で specta 化）
-- **route**: `/products`（[50](50-ui-product-list.md) UI-01a-D14。`/stock` は寄せる、UI-01a-D19）。今の build は `/stock`（`src/routes/stock/index.tsx`、[52-ui-shared-layout.md](52-ui-shared-layout.md) UI-12 合意書）
-- **主動線**: ホームの「商品と在庫」・「在庫切れ・在庫少」の card / サイドバーの同じ 2 項目から開き、一覧 → 行の直下の詳細 → 発注判断・入庫記録・商品修正・在庫変動履歴（D-138）。今の build はホーム・サイドバーの「在庫照会」から開き、検索欄 → 結果一覧 → 詳細の展開
+  - 一覧は、status === "all" のとき `search_products(query: ProductSearchQuery)` で読む。在庫少の集合は、status === "all" の状態の欄のために `list_low_stock(true)` で読む（§58.10 契約 H）。「在庫切れ・在庫少」の一覧（status === "low_stock"）は、`list_low_stock` の結果から廃番を除いて作る（§58.6 `filterAndSortLowStockList`）。今の build は、status === "stockout" | "low_stock" のときに `list_low_stock(false)` を読み、「すべて」では読まない。
+  - detail query は `get_stock_detail(productCode: string)` を呼ぶ（commit 1 で specta 化）。
+- **route**: `/products`（[50](50-ui-product-list.md) UI-01a-D14）。`/stock` はここへ寄せる（UI-01a-D19）。今の build は `/stock`（`src/routes/stock/index.tsx`、[52-ui-shared-layout.md](52-ui-shared-layout.md) UI-12 合意書）。
+- **主動線**: ホームの「商品と在庫」・「在庫切れ・在庫少」の card か、サイドバーの同じ 2 項目から開く。開いた後は、一覧 → 行の直下の詳細 → 発注判断・入庫記録・商品修正・在庫変動履歴と進む（D-138）。今の build は、ホーム・サイドバーの「在庫照会」から開き、検索欄 → 結果一覧 → 詳細の展開と進む。
 - **失敗 4 状態**:
-  1. list query API fail → ProductListTable 領域 Alert + toast（`stock-inquiry-list-error`）
-  2. list query items 空配列 → 0 件の空状態。見出し・説明・action は [50](50-ui-product-list.md) §50.7 の Empty の順（UI-01a-D18。範囲外 page は UI-06a-D3 が先）。今の build は一律に「該当する商品がありません」
-  3. detail query fail → 詳細カード内 inline エラー（部分障害許容、一覧表示は維持） + toast（`stock-inquiry-detail-error`）
-  4. （旧契約 I の検索前の案内は D-138 で撤去した。初めて開いたら一覧を出す〈50 UI-01a-D1〉。今の build は status === "all" かつ `q` 空文字で search_products を呼ばず EmptySearchPlaceholder を出す）
+  1. list query の API が失敗したら、ProductListTable の領域に Alert を出し、toast（`stock-inquiry-list-error`）も出す。
+  2. list query の items が空配列なら、0 件の空状態を出す。見出し・説明・action は、[50](50-ui-product-list.md) §50.7 の Empty の順に従う（UI-01a-D18。範囲外 page は UI-06a-D3 が先）。今の build は、一律に「該当する商品がありません」を出す。
+  3. detail query が失敗したら、詳細カードの中に inline エラーを出し、toast（`stock-inquiry-detail-error`）も出す（部分障害許容で、一覧の表示は維持する）。
+  4. （旧契約 I の検索前の案内は、D-138 で撤去した。初めて開いたら一覧を出す〈50 UI-01a-D1〉。今の build は、status === "all" かつ `q` が空文字なら、search_products を呼ばずに EmptySearchPlaceholder を出す）
 
 ### 58.2 ファイル構成（命名規約 + 型 export）
 
@@ -95,10 +95,10 @@ export type PaginatedResult<T> = {
 ```
 
 **型アクセスの重要差異**（bindings 実出力で確認、`feedback-design-doc-tech-premise-verify-from-output.md`）:
-- `list_low_stock` 戻り値 = `ProductWithRelations[]`（配列、`PaginatedResult` ではない）。flatten で `item.stock_quantity` / `item.product_code` を直接参照
-- `search_products` 戻り値 = `PaginatedResult<ProductWithRelations>`（`data.items` / `data.total_count`）
-- `StockDetail.product` は named field のため `detail.product.stock_quantity` / `detail.product.department_name`（flatten される Product フィールドは `detail.product.*` 下に展開）
-- `commands.searchProducts(query)` の callsite は `ProductSearchQuery` を**直接渡す**（`{ query: {...} }` で wrap しない。Tauri invoke 引数 `{ query }` は binding 内部で wrap 済）
+- `list_low_stock` の戻り値は `ProductWithRelations[]`（配列で、`PaginatedResult` ではない）だ。flatten されているので、`item.stock_quantity` / `item.product_code` を直接参照する。
+- `search_products` の戻り値は `PaginatedResult<ProductWithRelations>` で、`data.items` / `data.total_count` を参照する。
+- `StockDetail.product` は named field なので、`detail.product.stock_quantity` / `detail.product.department_name` のように参照する。flatten される Product フィールドは、`detail.product.*` の下に展開される。
+- `commands.searchProducts(query)` の callsite は、`ProductSearchQuery` を**直接渡す**。`{ query: {...} }` で wrap しない。Tauri invoke の引数 `{ query }` は、binding の内部で wrap 済みだからだ。
 
 #### features/stock-inquiry/
 
@@ -123,7 +123,7 @@ export type PaginatedResult<T> = {
 | 新規 | `src/features/stock-inquiry/components/StockDetailContent.tsx` | 詳細の内側描画（在庫数/売価/原価/最終入庫日/最終販売日 + 商品修正/入庫記録/在庫変動履歴 active link、isLoading/isError/data 全状態内包）。行インライン展開とフォールバックカードで共用。2026-08-26 に商品修正/入庫記録を active link 化 | 90-130 |
 | 新規 | `src/features/stock-inquiry/components/StockDetailCard.tsx` | list 失敗時フォールバックカード（`StockDetailContent` を Card で包み独立描画 = 部分障害許容）、collapsible 不使用（条件描画） | 20-30 |
 
-**2026-08-03 batch B 追加（UI-06a-D1）**: pagination は新規 file を作らず、既存 canonical `src/components/patterns/Pagination.tsx`（旧 `src/features/products/components/ProductPagination.tsx`、UI 一覧の背骨 D Lane 2 で移設）（[02-component-catalog.md](../design-system/02-component-catalog.md) ⑩）を結線する。`StockInquiryPage` が `total_count` から最終ページを計算して渡す。
+**2026-08-03 batch B 追加（UI-06a-D1）**: pagination のために新規 file は作らない。既存の canonical `src/components/patterns/Pagination.tsx`（[02-component-catalog.md](../design-system/02-component-catalog.md) ⑩）を結線する。この file は、旧 `src/features/products/components/ProductPagination.tsx` を UI 一覧の背骨 D Lane 2 で移設したものだ。`StockInquiryPage` が、`total_count` から最終ページを計算して渡す。
 
 #### components/ui（shadcn primitives 新規 add、shadcn CLI 不使用 = npm install 凍結遵守）
 
@@ -193,18 +193,19 @@ const searchSchema = z.object({
 - `status` undefined → `"all"` fallback
 - `page` undefined または invalid（0 / 負数 / 小数 / 非数値）→ `1` fallback（zod `.catch(undefined)` で吸収後、page 内で `page ?? 1`。50 §50.4 と同型、UI-06a-D1）
 - `selected` undefined → `null` fallback（詳細カード閉）
-- 不正値（例: `?status=invalid`、`?dept=abc`）→ zod `.catch(undefined)` で吸収、ユーザに通知せず黙って fallback（UI-09a/b 同方針）
-- `selected` URL 化で詳細カード展開状態の F5 耐性を担保（detail query のみ再 fetch）
-- 条件の変更（[50](50-ui-product-list.md) §50.4 の条件の key: `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`）で `page=1` に戻す。page 移動だけは条件を維持する。pagination は「すべて」（`search_products` 経路）だけで、「在庫切れ・在庫少」（`list_low_stock` の client filter 経路）には当てない（UI-01a-D15、UI-06a-D1）。今の build は条件の key が `q`・`dept`・`status` だけ
-- **範囲外 page**（UI-06a-D3、round 1 P1-2 対応）: `items` 空 かつ `total_count > 0` かつ `page > 1` のとき、通常の EmptyState（filter-empty reset action を含む）ではなく専用メッセージ「このページには表示する商品がありません」+「先頭ページに戻る」ボタン（`page=1` へ navigate、50 §50.4 の条件の key は維持）を表示する。74 §74.10（UI-11c-D8）と同型。この判定は EmptyState 系より優先する（§58.10 参照）
+- 不正値（例: `?status=invalid`、`?dept=abc`）は、zod の `.catch(undefined)` で吸収し、ユーザに通知せずに黙って fallback する（UI-09a/b と同じ方針）。
+- `selected` を URL に置くので、詳細カードを展開した状態が F5 の後も残る（再 fetch するのは detail query だけ）。
+- 条件を変えたら（[50](50-ui-product-list.md) §50.4 の条件の key: `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`）、`page=1` に戻す。page の移動だけは、条件を維持する。pagination は「すべて」（`search_products` の経路）だけに当て、「在庫切れ・在庫少」（`list_low_stock` の client filter の経路）には当てない（UI-01a-D15、UI-06a-D1）。今の build は、条件の key が `q`・`dept`・`status` だけだ。
+- **範囲外 page**（UI-06a-D3、round 1 P1-2 対応）: `items` が空で、かつ `total_count > 0` で、かつ `page > 1` のときは、通常の EmptyState（filter-empty reset action を含む）を出さない。代わりに、専用のメッセージ「このページには表示する商品がありません」と「先頭ページに戻る」ボタンを表示する。このボタンは `page=1` へ navigate し、50 §50.4 の条件の key は維持する。この形は 74 §74.10（UI-11c-D8）と同型だ。この判定は、EmptyState 系より優先する（§58.10 参照）。
 
 #### `selected` ライフサイクル（race condition 回避。統合の画面の規則、D-138、proposed・未実装）
 
-- **条件の変更**（`q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`、[50](50-ui-product-list.md) §50.4）= `page=1` に戻し、`selected` を URL から clear する（`navigate` で `selected: undefined`）。新しい一覧の非同期な含有判定を避けて race を回避する。選択は「今の一覧の条件に対する状態」として扱い、stale な詳細を残さない。結果 1 件なら自動展開が再発火するので、絞り込みの動線は崩れない。page の移動は条件を変えず、`selected` は下の「今の一覧に無ければ clear」に従う
-- 自動展開 useEffect の発火条件は `selected == null` ガードに加え、条件（上の key）と `page` の組ごとに 1 度だけ（UI-06a-D5、`useRef` に自動展開済みの条件 key を保持）。選択中行の再クリックで `onSelect(null)` が呼ばれ展開が閉じた（R2-3）後も、同じ条件のままでは自動展開が再発火しない。条件が変わった場合は新しい条件 key として改めて 1 度だけ自動展開する
-- **list 成功時に `selected` が今の一覧の items に不在**（stale/手打ち URL、CSV 取込み invalidation 後の該当外化）= `selected` を clear（`navigate` で `selected: undefined`、C-P2-1）。行インライン展開（§58.8）の描画先消失を防ぎ「選択は今の一覧の条件に対する状態」を一貫させる。`listQuery.isSuccess` ガードで loading 中の誤判定を回避。同一条件で自動展開済みの場合は再展開せず収束しない（UI-06a-D5 の設計上の帰結、"selected 不在 = 詳細が必ず消える" ではないが自動での再表示も保証しない）。限定: `q` は部分一致なので、外から `q=<商品コード>&selected=<商品コード>` で開いたとき（入出庫 4 画面の「在庫を見る」〈[61](61-ui-receiving.md) UI-02-D10〉、在庫変動履歴の fallback〈[66](66-ui-stock-movements.md) UI-06c-D9〉）、その商品コードを含む商品が表示件数を超えて該当の商品が 1 ページ目に無いと、`selected` は外れる。一覧は `q` で絞られたまま残り、pager で届く（データは失わない）
-- **検索語なしの `selected`**（例 `/products?selected=<商品コード>`、検索語なしの一覧から在庫変動履歴へ行って戻ったとき）= clear しない。D-138 で検索前の案内（旧契約 I）がなくなり、引数なしでも一覧が出るので、統合の前の検索前ガード（status=all かつ `q` 空で `selected` を clear し、detail query の `enabled` も止める）は要らない。その商品が今の一覧に無ければ上の規則で clear する
-- 今の build（`/stock`）との違い: 条件の key は `q`・`dept`・`status` だけで、検索前ガード（`isAllEmpty`、Codex 実装レビュー Round 1 P2-2）がある（§58.5 の疑似コード）
+- **条件の変更**（`q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`、[50](50-ui-product-list.md) §50.4）: 条件を変えたら、`page=1` に戻し、`selected` を URL から clear する（`navigate` で `selected: undefined`）。こうすると、新しい一覧に含まれるかを非同期に判定せずに済むので、race を避けられる。選択は「今の一覧の条件に対する状態」として扱い、stale な詳細を残さない。結果が 1 件なら自動展開が再発火するので、絞り込みの動線は崩れない。page の移動は条件を変えないので、`selected` は下の「今の一覧に無ければ clear」に従う。
+- 自動展開の useEffect は、`selected == null` のガードに加えて、条件（上の key）と `page` の組ごとに 1 度だけ発火する（UI-06a-D5。自動展開した条件 key を `useRef` に保持する）。だから、選択中の行を再クリックして `onSelect(null)` が呼ばれ、展開が閉じた（R2-3）後も、同じ条件のままなら自動展開は再発火しない。条件が変わったときは、新しい条件 key として、改めて 1 度だけ自動展開する。
+- **list 成功時に `selected` が今の一覧の items に不在**（stale/手打ち URL、CSV 取込み invalidation 後の該当外化）: このときは `selected` を clear する（`navigate` で `selected: undefined`、C-P2-1）。こうして、行インライン展開（§58.8）の描画先が消えるのを防ぎ、「選択は今の一覧の条件に対する状態」を一貫させる。`listQuery.isSuccess` のガードで、loading 中に誤って判定するのを避ける。同一条件で自動展開済みの場合は再展開せず収束しない（UI-06a-D5 の設計上の帰結、"selected 不在 = 詳細が必ず消える" ではないが自動での再表示も保証しない）。
+  限定: `q` は部分一致だ。そのため、外から `q=<商品コード>&selected=<商品コード>` で開いたとき（入出庫 4 画面の「在庫を見る」〈[61](61-ui-receiving.md) UI-02-D10〉、在庫変動履歴の fallback〈[66](66-ui-stock-movements.md) UI-06c-D9〉）に、その商品コードを含む商品が表示件数を超えて、該当の商品が 1 ページ目に無いと、`selected` は外れる。そのときも、一覧は `q` で絞られたまま残り、pager で届く（データは失わない）。
+- **検索語なしの `selected`**（例 `/products?selected=<商品コード>`、検索語なしの一覧から在庫変動履歴へ行って戻ったとき）: clear しない。D-138 で検索前の案内（旧契約 I）がなくなり、引数なしでも一覧が出るからだ。そのため、統合の前の検索前ガード（status=all かつ `q` 空で `selected` を clear し、detail query の `enabled` も止める）は要らない。その商品が今の一覧に無いときは、上の規則で clear する。
+- 今の build（`/stock`）との違い: 今の build は、条件の key が `q`・`dept`・`status` だけで、検索前ガード（`isAllEmpty`、Codex 実装レビュー Round 1 P2-2）がある（§58.5 の疑似コード）。
 
 ### 58.5 hook 設計
 
@@ -351,25 +352,25 @@ export function useStockInquiry(params: {
 }
 ```
 
-- **正規化の契約**: 自動展開 / Pagination は常に `listQuery.data.items` / `.totalCount` を参照（生 `data.total_count` / `data.items` 直接参照禁止、type narrowing 維持）
-- list query 失敗時も detail query は独立動作（部分障害許容）、逆も同様。`departmentOptionsQuery` も同じく独立: list query の成否に関わらず候補取得は継続する
-- 部門選択肢は `listDepartments()` の master 全件から作る（UI-06a-D2、DSR-10）。§58.4 の条件の key（50 §50.4）と `page` のいずれを変更しても候補集合は不変で、選択中部門から別部門へ直接切り替えられる。旧実装（filtered result からの派生）は Windows native L3 feedback で「個別部門選択後に他部門へ切り替えられない」functional defect として修正済みだった経緯があり、pagination 導入でこの縮退が再発・増幅するリスクがあるため、本 change で master 全件由来へ是正する
-- **候補取得失敗時の挙動**（round 2 P1-1 対応、catalog ⑨「部門候補の取得失敗は呼び出し側で別途文言表示」の具体化）: `departmentOptionsQuery.isError` を hook が公開し、`StockInquiryPage` が `DepartmentFilter` 直下に「部門候補の取得に失敗しました」（`role="alert"`、products 画面 `ProductListPage.tsx` の既存文言と同型）を表示する。`listQuery`（一覧表示）とは完全に独立し、候補取得が失敗しても一覧表示は継続する
+- **正規化の契約**: 自動展開と Pagination は、常に `listQuery.data.items` / `.totalCount` を参照する。生の `data.total_count` / `data.items` を直接参照してはならない。こうして type narrowing を維持する。
+- list query が失敗しても、detail query は独立して動く（部分障害許容）。逆も同じだ。`departmentOptionsQuery` も同じく独立していて、list query の成否に関わらず、候補の取得を続ける。
+- 部門の選択肢は、`listDepartments()` の master 全件から作る（UI-06a-D2、DSR-10）。§58.4 の条件の key（50 §50.4）と `page` のどれを変えても、候補の集合は変わらない。だから、選択中の部門から別の部門へ直接切り替えられる。旧実装（filtered result からの派生）には、Windows native L3 feedback で「個別部門選択後に他部門へ切り替えられない」functional defect として修正済みだった経緯がある。pagination の導入で、この縮退が再発・増幅するリスクがあるため、本 change で master 全件由来へ是正する。
+- **候補取得失敗時の挙動**（round 2 P1-1 対応、catalog ⑨「部門候補の取得失敗は呼び出し側で別途文言表示」の具体化）: hook が `departmentOptionsQuery.isError` を公開し、`StockInquiryPage` が `DepartmentFilter` の直下に「部門候補の取得に失敗しました」を表示する（`role="alert"`。products 画面 `ProductListPage.tsx` の既存の文言と同型）。この表示は `listQuery`（一覧表示）とは完全に独立していて、候補の取得が失敗しても、一覧の表示は続ける。
 
 #### CSV 取込み後の invalidation（`useCsvImportFlow.ts` への追加）
 
-`commands.commitCsvImport` / `rollbackCsvImport` 成功時は D-052-C8/C9 の SSOT helper を適用する。`stockInquiryRoot()` は list / detail を一括無効化する prefix factory だが、mutation 集合の具体列挙は `src/lib/invalidation-contract.ts` だけに置く。
+`commands.commitCsvImport` / `rollbackCsvImport` が成功したときは、D-052-C8/C9 の SSOT helper を適用する。`stockInquiryRoot()` は、list / detail をまとめて無効化する prefix factory だ。ただし、mutation の集合の具体的な列挙は、`src/lib/invalidation-contract.ts` だけに置く。
 
 ### 58.6 純関数（テスト対象 4 + factory 1）
 
 #### derive-stock-state（[item, source] → StockStatus）
 
-色分け契約 H（§58.10）準拠（D-138 の後の形。今の build は `source === "search" && item.stock_quantity > 0` を `"ok"` にする）:
+色分け契約 H（§58.10）に従い、次のように決める（D-138 の後の形。今の build は `source === "search" && item.stock_quantity > 0` を `"ok"` にする）:
 - `item.stock_quantity <= 0` → `"stockout"`（赤）
 - `item.stock_quantity > 0` かつ在庫少の集合（`listLowStock(true)` の商品コード）に入る → `"low"`（黄）
 - それ以外 → `"ok"`（default 表示、色なし。基準を上回る）
-- 在庫少の集合が読めないとき（「すべて」で `listLowStock` だけが失敗）、`stock_quantity > 0` の行は `"unknown"`（状態の欄に「—」、契約 H）
-- frontend に閾値定数を持たない（Q-1 + Round 4 P2-3 で 2 重確定、drift 源排除）
+- 在庫少の集合が読めないとき（「すべて」で `listLowStock` だけが失敗したとき）は、`stock_quantity > 0` の行を `"unknown"` にする（状態の欄に「—」を出す。契約 H）
+- frontend には閾値の定数を持たない。drift の源をなくすためで、Q-1 と Round 4 P2-3 で 2 重に確定している。
 
 #### format-stock-display（[quantity, unit] → string）
 
@@ -384,7 +385,7 @@ export function useStockInquiry(params: {
 
 #### 数量を出すほかの画面と formatter（D-113）
 
-- 数量を出す画面の全部（売上・在庫変動・整合性チェック・PLU 書出しを含む）と、単位を持たない wire に単位を渡す方法は SPEC-UNIT-D3 の「表示する所」の表（owner の決定 TD-203）。
+- 数量を出す画面の全部（売上・在庫変動・整合性チェック・PLU 書出しを含む）と、単位を持たない wire に単位を渡す方法は、SPEC-UNIT-D3 の「表示する所」の表に書いてある（owner の決定 TD-203）。
 - 同じ file の `formatQuantityTotal`（集計の `5 点・1.8 m`）・`formatUnitQuantityTotal`（月次の商品別の行）・`formatUnitPrice`（`¥700/m`）・`formatCentiYen`（行の金額 `832.50 円`）・`formatLengthOrPlain`（長さの商品だけ m、個数の商品と単位の分からない行は語を付けない数）は、SPEC-UNIT-D3・D6 の形を 1 か所で持つ。
 
 #### format-last-date（[value: string | null] → string）
@@ -395,10 +396,10 @@ export function useStockInquiry(params: {
 #### filterAndSortLowStockList（[items, q, dept, status] → ProductWithRelations[]、旧 filterLowStockList、UI-06a-D4 でリネーム）
 
 - `status === "low_stock"` → 在庫少の集合から廃番を除いた全件（在庫切れと在庫少を 1 つの一覧に。UI-06a-D8。今の build は `stockout` → `stock_quantity <= 0`、`low_stock` → `stock_quantity > 0` に分ける）
-- 加えて `q` あり → `product_code` / `name` / `jan_code` / `instore_code` / `maker_code` の部分一致で絞り込み（「すべて」の `search_products` の keyword と同じ列。UI-06a-D8。今の build は `maker_code` を見ない） 選択・詳細へのリンクは不変キー。
-- 加えて `dept` あり → `department_id === dept` で絞り込み
+- `q` があれば、加えて `product_code` / `name` / `jan_code` / `instore_code` / `maker_code` の部分一致で絞り込む（「すべて」の `search_products` の keyword と同じ列。UI-06a-D8。今の build は `maker_code` を見ない）。選択・詳細へのリンクは不変キー。
+- `dept` があれば、加えて `department_id === dept` で絞り込む
 - フィルタ後、`supplier_name` 昇順（`localeCompare`、`null` は最後）→ `stock_quantity` 昇順 → `name` 昇順（`localeCompare`）で安定ソートする（UI-06a-D4、`status === "all"` の `search_products` 経路には適用しない）
-- `list_low_stock` 返り値は 100 件以下想定で frontend filter/sort で高速（Q-1 user 確定の frontend 派生範囲内）
+- `list_low_stock` の返り値は 100 件以下を想定しているので、frontend で filter/sort しても速い。これは、Q-1 で user が確定した frontend の派生の範囲内だ。
 
 #### makeMockProductWithRelations / makeMockStockDetail（factory、test-fixtures.ts）
 
@@ -409,8 +410,8 @@ export function useStockInquiry(params: {
 
 #### StockInquiryPage（最上位、失敗 4 状態出し分け）
 
-- PageHeader: title「在庫照会」+ subtitle「商品ごとの在庫数と状態を確認し、その場で入出庫へ進みます」。
-- 在庫少 / 在庫切れで `items.length > 0` のとき、一覧の直前（PaginationSummary の上）に「全 N 件」を `text-base font-semibold tabular-nums` で表示し、0 件では件数行を出さず EmptyState を表示する。
+- PageHeader は、title「在庫照会」と subtitle「商品ごとの在庫数と状態を確認し、その場で入出庫へ進みます」を出す。
+- 在庫少 / 在庫切れで `items.length > 0` のときは、一覧の直前（PaginationSummary の上）に「全 N 件」を `text-base font-semibold tabular-nums` で表示する。0 件のときは、件数の行を出さずに EmptyState を表示する。
 
 ```tsx
 function StockInquiryPage() {
@@ -502,58 +503,58 @@ function StockInquiryPage() {
 
 #### SearchBar（HID スキャナ前提、Q-3 補強）
 
-- placeholder「商品コード・商品名・JANで検索」
-- `autoFocus`（初期表示時に検索 input へ focus、HID スキャナがそのまま入力可能）
-- `onChange` debounce 200ms で URL state `q` 更新、Enter 押下時は debounce flush して即時更新
+- placeholder は「商品コード・商品名・JANで検索」。
+- `autoFocus` で、初期表示のときに検索 input へ focus する。こうすると、HID スキャナでそのまま入力できる。
+- `onChange` は、debounce 200ms で URL state の `q` を更新する。Enter を押したときは、debounce を flush して即時に更新する。
 - 専用「スキャン」ボタンは入れない（§58.13 非目的）
 
 #### StatusChips（2 チップ、件数バッジなし、Q-5）
 
-- shadcn `ToggleGroup`（`type="single"`）、「すべて」/「在庫切れ・在庫少」のラベルのみ（UI-06a-D8。今の build は「すべて」/「在庫切れ」/「在庫少」の 3 つ）
-- 件数バッジは表示しない（検索条件・部門フィルタとの結合で意味論が壊れる、§58.13）
-- 選択中 tone は shared stone selection tone（solid stone-700 ではない）+ 太字。stockout / low の rose / amber は在庫状態の補助色として残し、filter selection の背景色と意味色を衝突させない
+- shadcn の `ToggleGroup`（`type="single"`）を使い、ラベルは「すべて」/「在庫切れ・在庫少」だけにする（UI-06a-D8。今の build は「すべて」/「在庫切れ」/「在庫少」の 3 つ）。
+- 件数バッジは表示しない。検索条件・部門フィルタと結合して、意味論が壊れるからだ（§58.13）。
+- 選択中の tone は、shared stone selection tone（solid stone-700 ではない）と太字にする。stockout / low の rose / amber は、在庫状態の補助色として残す。こうして、filter selection の背景色と意味色を衝突させない。
 
 #### DepartmentFilter（共通 `patterns/DepartmentFilter`、2026-08-03 batch B で sync）
 
-- 共通 `src/components/patterns/DepartmentFilter.tsx`（shadcn `Select`、「すべての部門」+ `commands` 由来の部門一覧）を使う。`DepartmentOption` 型は `patterns/DepartmentFilter.tsx` が単一定義し、stock-inquiry 側は re-export を import する（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.3、PR-B で 3 feature 統合済み）
-- 候補は `listDepartments()` master 全件（UI-06a-D2、DSR-10）で、§58.4 の条件の key（50 §50.4）と `page` に関わらず不変（今の build の key は `page` / `q` / `dept` / `status`）。個別部門選択中も他部門候補が縮退しない。`DepartmentFilter` 自体は pure component とし、候補取得は `useStockInquiry` の `departmentOptionsQuery` が担う
-- **canonical props 結線**（round 2 P1-1 対応、59 §59.1 の `{options, selected, onChange, disabled?}` 準拠）: `StockInquiryPage` は `options={departmentOptions}`（hook が `Department[] → DepartmentOption[]` へ変換済みの配列）/ `selected={deptValue}`/ `onChange`（URL state `dept` 更新）/ `disabled={departmentOptionsQuery.isLoading}` を渡す。候補取得失敗時は `departmentOptionsQuery.isError` を見て `DepartmentFilter` 直下に「部門候補の取得に失敗しました」を別途表示し、`listQuery`（一覧表示）とは独立に一覧表示は継続する（§58.5）
+- 共通 `src/components/patterns/DepartmentFilter.tsx`（shadcn `Select` で、「すべての部門」と `commands` 由来の部門一覧を出す）を使う。`DepartmentOption` 型は `patterns/DepartmentFilter.tsx` だけが定義し、stock-inquiry 側は re-export を import する（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.3、PR-B で 3 feature 統合済み）。
+- 候補は `listDepartments()` の master 全件で（UI-06a-D2、DSR-10）、§58.4 の条件の key（50 §50.4）と `page` に関わらず変わらない（今の build の key は `page` / `q` / `dept` / `status`）。だから、個別の部門を選んでいる間も、他の部門の候補が縮退しない。`DepartmentFilter` 自体は pure component とし、候補の取得は `useStockInquiry` の `departmentOptionsQuery` が担う。
+- **canonical props 結線**（round 2 P1-1 対応、59 §59.1 の `{options, selected, onChange, disabled?}` 準拠）: `StockInquiryPage` は、`options={departmentOptions}`（hook が `Department[] → DepartmentOption[]` へ変換済みの配列）/ `selected={deptValue}`/ `onChange`（URL state の `dept` を更新する）/ `disabled={departmentOptionsQuery.isLoading}` を渡す。候補の取得が失敗したときは、`departmentOptionsQuery.isError` を見て、`DepartmentFilter` の直下に「部門候補の取得に失敗しました」を別に表示する。この表示は `listQuery`（一覧表示）とは独立していて、一覧の表示は続ける（§58.5）。
 
 #### ProductListTable（高視認性状態表示契約 H、選択行直下インライン展開）
 
 - 列: 商品コード / 商品名 / 部門 / 取引先 / 状態 / 在庫数（`format-stock-display`、生地は単位付き）/ 売価（UI-06a-D4、7 列。今の build。統合の後の列は状態で分ける〈50 UI-01a-D16〉）
-- 取引先列（`supplier_name`）は「すべて」と「在庫切れ・在庫少」のどちらの列の組にも出す（列の組は状態で分ける、50 UI-01a-D16）。値が `null` の場合は `—` を表示する。今の build は `source` で列構成を条件分岐しない単一 component で、3 つの view に同じ 7 列を出す
+- 取引先列（`supplier_name`）は「すべて」と「在庫切れ・在庫少」のどちらの列の組にも出す（列の組は状態で分ける、50 UI-01a-D16）。値が `null` の場合は `—` を表示する。今の build は、`source` で列構成を条件分岐しない単一の component で、3 つの view に同じ 7 列を出す。
 - `source` prop を `derive-stock-state(item, source)` に引き渡し、状態列で `StockStatusBadge` を表示する
   - `stockout` = `CircleAlertIcon` + 「在庫切れ」Badge
   - `low` = `TriangleAlertIcon` + 「在庫少」Badge
   - `ok` = muted 「在庫あり」Badge
 - 在庫数セルの stockout red / low yellow / ok default は二次シグナルとして残す。意味そのものは状態列の日本語ラベルで伝える
-- H-6 feedback 対応として、商品コードセルと詳細 header の商品コードは `font-mono text-sm font-medium` とする。旧 `text-xs` は最小級で、全体 WebView 表示スケール導入後も読みづらさが残るため使わない
-- 行クリックで `onSelect(isSelected ? null : product_code)` 発火（UI-06a-D5、R2-3 展開行トグルクローズ） → `selected` URL state 更新（`code ?? undefined`） → **選択行の直下**に colSpan 展開行で `StockDetailContent` をインライン描画（`detailQuery` props を受け取る、collapsible 不使用 = 条件描画）。選択中行を再クリックすると `onSelect(null)` が呼ばれ展開が閉じる。展開行は `bg-muted` を明示固定し選択行と視覚的に一体化（New-1）。list 失敗時の独立描画はフォールバック `StockDetailCard` が担う（§58.8）
-- インライン展開の `colSpan` は表の列数と同じにする（統合の後は「すべて」8・「在庫切れ・在庫少」7、50 UI-01a-D16。今の build は 7）。列数と違う `colSpan`（旧 6・5 を含む）は regression test で防ぐ
+- H-6 feedback 対応として、商品コードセルと詳細 header の商品コードは `font-mono text-sm font-medium` とする。旧 `text-xs` は使わない。最小級の大きさで、全体の WebView の表示スケールを導入した後も、読みづらさが残るからだ。
+- 行をクリックすると、`onSelect(isSelected ? null : product_code)` が発火する（UI-06a-D5、R2-3 展開行トグルクローズ）。すると `selected` の URL state が更新され（`code ?? undefined`）、**選択行の直下**の colSpan の展開行に、`StockDetailContent` をインラインで描画する（`detailQuery` を props で受け取る。collapsible は使わず、条件描画にする）。選択中の行を再クリックすると、`onSelect(null)` が呼ばれて展開が閉じる。展開行は `bg-muted` に明示して固定し、選択行と見た目で一体にする（New-1）。list が失敗したときの独立した描画は、フォールバックの `StockDetailCard` が担う（§58.8）。
+- インライン展開の `colSpan` は、表の列数と同じにする（統合の後は「すべて」8・「在庫切れ・在庫少」7、50 UI-01a-D16。今の build は 7）。列数と違う `colSpan`（旧 6・5 を含む）は、regression test で防ぐ。
 
 #### EmptySearchPlaceholder（契約 I）/ Pagination（UI-06a-D1）
 
-- EmptySearchPlaceholder: 今の build だけの部品（status=all + q 空文字時、centered muted text「商品コード、商品名、または JAN コードで検索してください」）。D-138 で旧契約 I とともに撤去する（50 UI-01a-D1）
-- ~~TruncatedResultsAlert~~: **2026-08-03 batch B（UI-06a-D1）で撤去**。pagination 導入により全件へページ送りで到達できるため、「他にも検索結果があります」の打ち切り告知は不要になった（打ち切り告知とページ送りの二重表現を避ける）
-- Pagination: `status === "all"` のときだけ表示（在庫切れ・在庫少〈`status=low_stock`〉は `list_low_stock` の client filter 経路のため対象外、既存挙動）。02-component-catalog.md ⑩ の canonical をそのまま結線し、`totalCount` から最終ページを計算する
+- EmptySearchPlaceholder: 今の build だけの部品で、status=all で q が空文字のときに、centered muted text「商品コード、商品名、または JAN コードで検索してください」を出す。D-138 で、旧契約 I とともに撤去する（50 UI-01a-D1）。
+- ~~TruncatedResultsAlert~~: **2026-08-03 batch B（UI-06a-D1）で撤去**。pagination を導入して、全件へページ送りで到達できるようになったので、「他にも検索結果があります」の打ち切り告知は不要になった（打ち切り告知とページ送りの二重表現を避ける）。
+- Pagination: `status === "all"` のときだけ表示する。在庫切れ・在庫少（`status=low_stock`）は `list_low_stock` の client filter の経路なので、対象外だ（既存の挙動）。02-component-catalog.md ⑩ の canonical をそのまま結線し、`totalCount` から最終ページを計算する。
 
 #### StockDetailContent / StockDetailCard（インライン展開 + フォールバック共用、在庫変動履歴 link）
 
-- `StockDetailContent`: 詳細の内側描画（在庫数 / 売価 / 原価 / 最終入庫日（`format-last-date`）/ 最終販売日（`format-last-date`））+ isLoading/isError/data 全状態を内包。行インライン展開（list 成功時、`ProductListTable` の colSpan 展開行内、Card なし）と フォールバックカード（list 失敗時、`StockDetailCard` が Card で包む）で**共用**
-- `StockDetailCard`: `StockDetailContent` を Card で包む薄いラッパ（list 失敗 + selected != null のフォールバック専用、collapsible 不使用）
-- `detailQuery.isError` → `StockDetailContent` 内 inline エラー表示（部分障害許容、一覧は維持。両描画経路で共通）
+- `StockDetailContent`: 詳細の内側を描画する（在庫数 / 売価 / 原価 / 最終入庫日（`format-last-date`）/ 最終販売日（`format-last-date`））。isLoading/isError/data の全状態を内包する。行のインライン展開（list 成功時、`ProductListTable` の colSpan 展開行の中、Card なし）とフォールバックカード（list 失敗時、`StockDetailCard` が Card で包む）で**共用**する。
+- `StockDetailCard`: `StockDetailContent` を Card で包む薄いラッパ。list が失敗して selected != null のときのフォールバック専用で、collapsible は使わない。
+- `detailQuery.isError` のときは、`StockDetailContent` の中に inline エラーを表示する（部分障害許容で、一覧は維持する。両方の描画経路で共通）。
 - 「商品修正」は `/products/$code/edit` への active link とし、`params.code` に対象商品コードを、`returnTo` に統合の画面の search state を `buildProductListReturnTo` で組んだ値（`status`・`selected`・`plu` を含む）を渡す（50 UI-01a-D17、[51](51-ui-product-form.md) UI-01b-D2。保存・戻るで来た一覧とその行へ戻る）。今の build は `returnTo` を渡さず、保存の後は商品一覧へ着く。
 - 「入庫記録」は `/inventory/receiving` への active link とし、search の `productCode` に対象商品コードを渡す（61 UI-02-D18。新規だけに 1 行入れ、D-191 の既存下書きへは自動追加しない）。廃番の商品の詳細にはこの導線を出さない（入庫の商品追加欄は廃番を出さない）。今の build は事前入力しない。
-- 「在庫変動履歴」は UI-06c で active link 化し、`/stock/$productCode/movements` へ遷移する。現在の画面の URL（`location.href`、search state 込み）を `returnTo` として送る（UI-06a-D7）。2 つの導線で作る側の規約が違う: 在庫変動履歴の `returnTo` は受け側（66 UI-06c-D9）が `returnToLinkProps` で解いて router の search object で戻すので、router の直列化のままの `location.href` でよい。商品修正の `returnTo` は受け口が router の parseSearch を通らない typed parse-back（51 UI-01b-D2）なので、手組みの `buildProductListReturnTo` で組む（router の直列化は数字だけの値を引用符つきで出し、受け口が引用符ごと受ける）。UI-06c の画面本体、filter、pagination、`MovementRecord.source` 元記録リンクは [66-ui-stock-movements.md](66-ui-stock-movements.md) を正とする。
+- 「在庫変動履歴」は UI-06c で active link 化し、`/stock/$productCode/movements` へ遷移する。現在の画面の URL（`location.href`、search state 込み）を `returnTo` として送る（UI-06a-D7）。在庫変動履歴と商品修正の 2 つの導線では、作る側の規約が違う。在庫変動履歴の `returnTo` は、受け側（66 UI-06c-D9）が `returnToLinkProps` で解いて、router の search object で戻す。だから、router の直列化のままの `location.href` でよい。一方、商品修正の `returnTo` は、受け口が router の parseSearch を通らない typed parse-back（51 UI-01b-D2）なので、手組みの `buildProductListReturnTo` で組む（router の直列化は数字だけの値を引用符つきで出し、受け口が引用符ごと受ける）。UI-06c の画面本体、filter、pagination、`MovementRecord.source` 元記録リンクは [66-ui-stock-movements.md](66-ui-stock-movements.md) を正とする。
 
 ### 58.8 エラー処理（失敗 4 状態の網羅）
 
 **詳細（StockDetailContent）の描画経路（行インライン展開 + フォールバック + clear）**:
-- **list 成功 + selected が items に含まれる** → `ProductListTable` が選択行直下に colSpan 展開行でインライン描画（`StockDetailContent` 直接、Card なし）
-- **list 成功 + selected が items に不在** → `useStockInquiry` が `selected` を clear（§58.4、C-P2-1）。展開先・detail query とも自然消滅
-- **list 失敗 + selected != null** → Alert 下のフォールバック `StockDetailCard`（`StockDetailContent` を Card で包み独立描画 = 部分障害許容、Codex Round 1 P2-1 の契約を構造変更後も維持）
-- 3 経路とも `StockDetailContent`（isLoading/isError/data 全状態を内包）が描画を担い、detail 失敗時の inline エラーも各経路内で表示する
+- **list 成功 + selected が items に含まれる** → `ProductListTable` が、選択行の直下の colSpan 展開行に、インラインで描画する（`StockDetailContent` を直接、Card なし）。
+- **list 成功 + selected が items に不在** → `useStockInquiry` が `selected` を clear する（§58.4、C-P2-1）。すると、展開先も detail query も自然に消える。
+- **list 失敗 + selected != null** → Alert の下のフォールバック `StockDetailCard` が描画する（`StockDetailContent` を Card で包み独立描画 = 部分障害許容。Codex Round 1 P2-1 の契約を、構造の変更の後も維持する）。
+- 3 経路とも、`StockDetailContent`（isLoading/isError/data 全状態を内包）が描画を担う。detail が失敗したときの inline エラーも、それぞれの経路の中で表示する。
 
 | 状態 | 描画 | 復旧手段 |
 |---|---|---|
@@ -564,7 +565,7 @@ function StockInquiryPage() {
 | **#4（D-138 で撤去）** | 今の build だけ: status=all + q 空文字で `<EmptySearchPlaceholder />`（search_products 呼ばない、旧契約 I）。統合の後は初めて開いたら一覧（50 UI-01a-D1・D18） | — |
 | **在庫少の集合の取得失敗**（統合の後の「すべて」） | 一覧は出し、`stock_quantity > 0` の行の状態の欄に「—」、一覧の上に「在庫少かどうかを読めませんでした。状態の欄は在庫切れだけを示しています」と「もう一度読む」（契約 H） | 「もう一度読む」で `listLowStock` を再取得 |
 
-- `commands.getStockDetail` の `BizError::NotFound`（商品コード不正）は CmdError `kind: "not_found"` で frontend に伝播、`InvokeError` で型安全に処理（`src/lib/invoke.ts`）
+- `commands.getStockDetail` の `BizError::NotFound`（商品コード不正）は、CmdError の `kind: "not_found"` として frontend に伝わる。frontend は、それを `InvokeError` で型安全に処理する（`src/lib/invoke.ts`）。
 
 ### 58.9 テスト戦略（Vitest 純関数 + hook + RTL。ケース実数は D-038 Evidence Ownership により PR body / CI 出力を正とし本表に転記しない）
 
@@ -579,14 +580,14 @@ function StockInquiryPage() {
 | `ProductListTable.test.tsx` | 状態列の「在庫切れ」「在庫少」「在庫あり」text / 商品コード cell `text-sm` readability guard / 選択行直下インライン展開 / nextElementSibling colSpan=7 guard（旧下部固定・旧 5/6 列混入検出）/ 非選択時展開なし / detail 失敗 inline（C-P2-3） / 展開行 whitespace-normal guard（Round 1 P2-1） / 取引先列ヘッダ・null 表示・両 view 共通表示（UI-06a-D4） / 選択中行の再クリックで `onSelect(null)` 発火（展開行トグルクローズ、UI-06a-D5） |
 | `StatusChips.test.tsx` | selected chip の `data-state="on"` / chip click の filter value 発火 / deselect 空文字無視（常に 1 つ選択維持） |
 
-`vi.mock("@/lib/bindings")` で commands mock + TanStack Router test wrapper（memory `feedback-vitest-react19-setup-pattern.md` 踏襲）。状態表示のテストは Tailwind color class ではなく text / DOM state / table structure を assert する。
+test は、`vi.mock("@/lib/bindings")` で commands を mock し、TanStack Router の test wrapper を使う（memory `feedback-vitest-react19-setup-pattern.md` を踏襲）。状態表示のテストは、 Tailwind color class ではなく text / DOM state / table structure を assert する。
 
 ### 58.10 業務ルール
 
 #### Q-1 在庫少判定（frontend は閾値を持たない）
 
-- frontend 責務: BIZ が返した集合を表示・分類
-- BIZ 責務: 何が「在庫少」かを判定（app_settings の `stock_low_threshold` / `stock_low_threshold_fabric` を読み `list_low_stock` で適用）
+- frontend の責務: BIZ が返した集合を表示・分類する。
+- BIZ の責務: 何が「在庫少」かを判定する（app_settings の `stock_low_threshold` / `stock_low_threshold_fabric` を読み、`list_low_stock` で適用する）。
 - frontend に持ってよい派生: `list_low_stock` 結果内で `stock_quantity <= 0` なら「在庫切れ」、`> 0` なら「在庫少」
 - frontend に持ってはいけない派生: `stock_unit === "m" ? 500 : 3` のような閾値判定（drift 源）
 
@@ -609,43 +610,45 @@ function StockInquiryPage() {
 
 - **決定**: 在庫照会「すべて」（`status === "all"`）に `page` search param と `Pagination`（既存 canonical、02-component-catalog.md ⑩、旧 `ProductPagination`）を導入し、`total_count` から全ページへ到達できるようにする。これに伴い `TruncatedResultsAlert` component と `StockInquiryListResult.truncated` flag を撤去する。
 - **Why**: pagination により全件へページ送りで到達できるようになるため、「他にも検索結果があります」という打ち切り告知（旧 契約 I）はページ送りと二重表現になる。50 §50.4（商品一覧）の既存 page 慣行をそのまま踏襲し、在庫照会だけの新しい UX を発明しない。
-- **Rejected**: truncated alert を pagination と併存させる案（「打ち切り告知」+「ページ送り」が同じ問題を二重に説明することになり、利用者が両方を読む必要が生じる）。在庫少 / 在庫切れ（`list_low_stock` 経路）への pagination 拡張（既存 100 件以下想定の client filter で十分、対象外のまま据え置き）。
+- **Rejected**:
+  - truncated alert を pagination と併存させる案。「打ち切り告知」+「ページ送り」が同じ問題を二重に説明することになり、利用者が両方を読む必要が生じる。
+  - 在庫少 / 在庫切れ（`list_low_stock` 経路）への pagination 拡張。既存の 100 件以下想定の client filter で十分なので、対象外のまま据え置く。
 - **Revisit trigger**: `list_low_stock` の返却件数が 100 件を恒常的に超える運用が確認された場合、client filter 経路への pagination 適用を再検討する。
 
 #### UI-06a-D6: 絞り込み時の件数表示（2026-09-15、SPEC-DISP-B2-1 / D-B5）
 
-- 在庫切れ・在庫少の絞り込み時は検索・部門・状態の client filter 後の `items.length` を N とする「全 N 件」のみを表示し、pagination は追加しない（0 件は EmptyState のみ）。
+- 在庫切れ・在庫少で絞り込んだときは、「全 N 件」のみを表示し、pagination は追加しない（0 件は EmptyState のみ）。N は、検索・部門・状態の client filter の後の `items.length` だ。
 
 #### UI-06a-D7: 在庫変動履歴への `returnTo` 送信（2026-09-16、NAV-1）
 
 - **決定**: 「在庫変動履歴」link は現在の画面の URL（search state 込み。統合の後は `/products`、D-138。今の build は `/stock`）を `returnTo` として送る。`StockDetailContent` の `ActiveCta` に `useRouterState({ select: (state) => state.location.href })` の現在 href を `search={{ returnTo }}` で渡す（`src/features/disposal/DisposalPage.tsx` の `DisposalPage` の `returnTo` と同型、新しい state を作らない）。
-- **Why**: 元の検索条件と開いていた行へ戻す。起点の監査 NAV-1 は、`/stock?selected=<code>` だけでは受け側の検索前ガード（統合の前の §58.4）が `selected` を解除し、利用者が検索と選択をやり直すことだった。DSR-18 の判定フロー「業務記録詳細へ遷移する link か？ No → その導線固有の契約」に該当するため、DSR-18 本文は変えずに 58 / 66 の局所契約として置く。
+- **Why**: 元の検索条件と開いていた行へ戻す。起点の監査 NAV-1 は、`/stock?selected=<code>` だけでは受け側の検索前ガード（統合の前の §58.4）が `selected` を解除し、利用者が検索と選択をやり直すことだった。この link は、DSR-18 の判定フロー「業務記録詳細へ遷移する link か？ No → その導線固有の契約」に該当する。そのため、DSR-18 の本文は変えずに、58 / 66 の局所契約として置く。
 - **Rejected**: `/products?q=<code>&selected=<code>` を常に送る（元の検索条件を捨てる）。統合の前の Rejected「受け側の検索前ガードを撤去」は、D-138 でガードそのものが要らなくなった（引数なしでも一覧が出る、§58.4）ので外した。
 
 #### UI-06a-D2: 部門候補を listDepartments master 全件へ是正（DSR-10、round 1 P1-3、2026-08-03 batch B）
 
 - **決定**: 部門候補 query を検索結果由来（`searchProducts` 先頭 page からの派生）から `commands.listDepartments()` の master 全件へ切り替える。§58.4 の条件の key（50 §50.4）と `page` のいずれを変更しても候補集合は不変にする（今の build の key は `page` / `q` / `dept` / `status`）。
-- **Why**: filtered result 由来の候補縮退は DSR-10 / 02-component-catalog.md ⑨「フィルタ候補のソース」で禁止されている。pagination 導入により「現在 page の商品に含まれる部門」への縮退リスクが増幅するため、同一 change で正本準拠に是正する。wire 変更なし（`listDepartments` は既存 command）。
-- **Rejected**: 現状維持（dept 選択時だけ同じ q/status で dept を外した候補用 query を使う案）。個別部門選択後に他部門へ切り替えられない機能不全を過去 L3 で一度是正した実績があり、pagination 追加でさらに再発しやすくなるため据え置かない。
+- **Why**: filtered result 由来の候補縮退は DSR-10 / 02-component-catalog.md ⑨「フィルタ候補のソース」で禁止されている。pagination 導入により「現在 page の商品に含まれる部門」への縮退リスクが増幅するため、同一 change で正本準拠に是正する。wire の変更は無い（`listDepartments` は既存の command）。
+- **Rejected**: 現状維持（dept 選択時だけ同じ q/status で dept を外した候補用 query を使う案）。過去の L3 で、個別の部門を選んだ後に他の部門へ切り替えられない機能不全を、一度是正した実績がある。pagination を追加すると、さらに再発しやすくなるため、据え置かない。
 
 #### UI-06a-D3: 範囲外 page 回復（round 1 P1-2、2026-08-03 batch B）
 
-- **決定**: `items` 空 かつ `total_count > 0` かつ `page > 1` のとき、通常の EmptyState / filter-empty reset action ではなく専用メッセージ「このページには表示する商品がありません」+「先頭ページに戻る」ボタン（`page=1` へ navigate、他条件維持）を表示する。判定は EmptyState 系より優先する。
+- **決定**: `items` が空で、かつ `total_count > 0` で、かつ `page > 1` のときは、通常の EmptyState / filter-empty reset action を出さない。代わりに、専用メッセージ「このページには表示する商品がありません」と「先頭ページに戻る」ボタンを表示する（このボタンは `page=1` へ navigate し、他の条件は維持する）。この判定は、EmptyState 系より優先する。
 - **Why**: 74 §74.10（UI-11c-D8）と同型の契約を踏襲し、在庫照会だけの新しい UX を発明しない。50 §50.4 / `Pagination.tsx`（旧 `ProductPagination.tsx`）に clamp 契約は存在しないため、範囲外 page を無言で先頭ページへ丸める（clamp）案は既存 canonical の慣行から逸脱する。
-- **Rejected**: 範囲外 page を `page=1` へ自動 clamp する案（既存 50 / 旧 ProductPagination（現 Pagination）に clamp 契約が実在しないため新規発明になり、利用者に無断で条件を書き換える点でも UI-11c-D8 の明示回復導線パターンと不整合）。
+- **Rejected**: 範囲外 page を `page=1` へ自動で clamp する案。既存の 50 / 旧 ProductPagination（現 Pagination）に clamp 契約が実在しないので、新規の発明になる。また、利用者に無断で条件を書き換える点でも、UI-11c-D8 の明示の回復導線のパターンと不整合だ。
 
 #### UI-06a-D4: 在庫少・在庫切れ一覧の取引先列 + 取引先名優先ソート（2026-09-06）
 
-- **決定**: `ProductListTable` に取引先列（`supplier_name`、null は `—`）を追加する。取引先列は「すべて」と「在庫切れ・在庫少」のどちらの列の組にも出る（D-138 で列の組を状態で分けた、50 UI-01a-D16。D-138 の前は単一 component で 3 つの view に無条件で出していた）。並び順は `status === "low_stock"`（`list_low_stock` 経路）でのみ `filterAndSortLowStockList` が取引先名昇順（null 最後）→ 在庫数昇順 → 商品名昇順にクライアント側でソートする。「すべて」（`search_products` 経路）の並び順とページは [50](50-ui-product-list.md) §50.4 に従う。
-- **Why**: `list_low_stock` は既に pagination なしの全件クライアント保持（§58.5）のため、フィルタ後配列を並べ替えるだけで済むクライアント側ソートが SQL `ORDER BY` 変更より変更面積が小さい（新規 Rust test・IO 層契約変更・design doc 改訂が不要）。
-- **Rejected**: `list_low_stock_products`（`product_repo.rs`）の SQL `ORDER BY` を変更する案（IO 層契約変更・新規 Rust test・`20-io-product-repo.md` 改訂を伴い変更面積が大きい上、「すべて」に影響させない制御が別途必要になる）。
+- **決定**: `ProductListTable` に取引先列（`supplier_name`、null は `—`）を追加する。取引先列は「すべて」と「在庫切れ・在庫少」のどちらの列の組にも出る（D-138 で列の組を状態で分けた、50 UI-01a-D16。D-138 の前は単一 component で 3 つの view に無条件で出していた）。並び順は、`status === "low_stock"`（`list_low_stock` 経路）のときだけ、`filterAndSortLowStockList` がクライアント側でソートする。順は、取引先名昇順（null 最後）→ 在庫数昇順 → 商品名昇順だ。「すべて」（`search_products` 経路）の並び順とページは [50](50-ui-product-list.md) §50.4 に従う。
+- **Why**: `list_low_stock` は、既に pagination なしで全件をクライアントに保持している（§58.5）。そのため、フィルタ後の配列を並べ替えるだけで済むクライアント側のソートのほうが、SQL の `ORDER BY` を変えるより変更面積が小さい（新規の Rust test・IO 層の契約の変更・design doc の改訂が要らない）。
+- **Rejected**: `list_low_stock_products`（`product_repo.rs`）の SQL `ORDER BY` を変更する案。IO 層の契約の変更・新規の Rust test・`20-io-product-repo.md` の改訂を伴うので、変更面積が大きい。そのうえ、「すべて」に影響させない制御が別途必要になる。
 
 #### UI-06a-D5: 展開行トグルクローズ + 自動展開の検索条件単位制限（R2-3、2026-09-06）
 
-- **決定**: `ProductListTable` の行クリックを、選択中行の再クリックで `onSelect(null)` を呼ぶよう変更する（`selected` URL state が `undefined` になり展開が閉じる）。自動展開 `useEffect`（§58.4）に、§58.4 の条件の key（50 §50.4）と `page` から導出した key を `useRef` で保持するガードを追加し、同じ条件で一度自動展開したら再展開しない。条件が変われば新しい key として改めて 1 度だけ自動展開する。
-- **Why**: 既存の自動展開は `selected === null` ガードのみのため、再クリックで `selected` を `null` に戻しても同じ検索条件で結果がまだ 1 件なら即座に再展開し、「閉じる」操作を打ち消してしまう。`useRef` は URL 一本化の既存方針（§58.4）に追加の state を持ち込まずに済む。
-- **境界（意図的、defect ではない）**: `useRef` はコンポーネントインスタンスのメモリ上のため、full remount（サイドバー遷移で商品と在庫の画面を離れて戻る等。今の build は `/stock`）が起きると ref は初期化され、同じ検索条件でも自動展開が再度発火する。1 セッション内で条件を変えずに何度も開閉する操作を対象にした guard であり、画面を離れて戻る操作まで記憶する要件ではない。
-- **conditionKey の構成要素**: §58.4 の条件の key（50 §50.4 の `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`。統合の画面では `perPage` も URL の key）と `page`（D-138）。`q` は `trim()` せず生値をそのまま key に使う。今の build は URL 由来の `status`/`q`/`dept`/`page` の 4 項目（`useStockInquiry.ts` の `conditionKey`）で、`perPage` は page ローカルの state で対象外。
+- **決定**: `ProductListTable` の行クリックを、選択中行の再クリックで `onSelect(null)` を呼ぶよう変更する（`selected` URL state が `undefined` になり展開が閉じる）。自動展開の `useEffect`（§58.4）には、ガードを追加する。このガードは、§58.4 の条件の key（50 §50.4）と `page` から導出した key を `useRef` で保持し、同じ条件で一度自動展開したら再展開しない。条件が変われば、新しい key として改めて 1 度だけ自動展開する。
+- **Why**: 既存の自動展開は `selected === null` のガードのみなので、再クリックで `selected` を `null` に戻しても、同じ検索条件で結果がまだ 1 件なら即座に再展開し、「閉じる」操作を打ち消してしまう。`useRef` を使えば、URL 一本化の既存方針（§58.4）に追加の state を持ち込まずに済む。
+- **境界（意図的、defect ではない）**: `useRef` は、コンポーネントインスタンスのメモリの上にある。そのため、full remount（サイドバー遷移で商品と在庫の画面を離れて戻る等。今の build は `/stock`）が起きると、ref は初期化され、同じ検索条件でも自動展開が再度発火する。この guard は、1 セッション内で条件を変えずに何度も開閉する操作を対象にしたもので、画面を離れて戻る操作まで記憶する要件ではない。
+- **conditionKey の構成要素**: §58.4 の条件の key（50 §50.4 の `q`・`dept`・`status`・`plu`・`discontinued`・`sort`・`dir`・`perPage`。統合の画面では `perPage` も URL の key）と `page`（D-138）。`q` は `trim()` せずに、生の値をそのまま key に使う。今の build は、URL 由来の `status`/`q`/`dept`/`page` の 4 項目（`useStockInquiry.ts` の `conditionKey`）で、`perPage` は page ローカルの state なので対象外だ。
 - **Rejected**: `selected` の変化元（ユーザー操作 vs 自動展開）を別 state で追跡する案（state 数が増え、URL 一本化の既存方針に反する）。
 
 #### UI-06a-D8: 状態のチップを 2 つにし、在庫切れ・在庫少を 1 つの一覧にする（D-138、2026-10-24）
@@ -657,12 +660,12 @@ function StockInquiryPage() {
 
 #### 廃番除外（D-138 で置換え）
 
-- 「在庫切れ・在庫少」の一覧は廃番を除く（SP-302-04、`list_low_stock` の結果から `is_discontinued` を除く）。「すべて」は 50 の廃番の表示（表示中 / すべて / 廃番のみ、既定は表示中）に従う。在庫少の集合は廃番を含めて読む（契約 H）。今の build は `include_discontinued = false` 固定で UI トグルなし。
+- 「在庫切れ・在庫少」の一覧は廃番を除く（SP-302-04、`list_low_stock` の結果から `is_discontinued` を除く）。「すべて」は 50 の廃番の表示（表示中 / すべて / 廃番のみ、既定は表示中）に従う。在庫少の集合は廃番を含めて読む（契約 H）。今の build は `include_discontinued = false` に固定で、UI のトグルは無い。
 
 ### 58.11 ショートカット
 
-- グローバル `Ctrl+/`: ShortcutsDialog（UI-shortcuts で実装済、本画面では追加 hook 不要）
-- 画面固有ショートカット: 検索欄 `autoFocus` + Enter 検索（Q-3 補強）。それ以外は本 Phase では未定義
+- グローバル `Ctrl+/`: ShortcutsDialog（UI-shortcuts で実装済み。本画面で追加する hook は要らない）。
+- 画面固有のショートカット: 検索欄の `autoFocus` と Enter での検索（Q-3 補強）。それ以外は、本 Phase では未定義。
 
 ### 58.12 表記揺れ + UI 表示フォーマット
 
