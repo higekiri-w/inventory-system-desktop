@@ -5,22 +5,22 @@
 
 ### 本書のテンプレ判定（業務ロジックあり版、共通 6 項目）
 
-UI 層関数設計書の 2 段階テンプレ（業務ロジック有無で使い分け、`memory/frontend-function-design-granularity.md`）に従い、UI-shortcuts は**業務ロジックあり版**と判定する。
+UI 層の関数設計書には、業務ロジックの有無で使い分ける 2 段階のテンプレがある（`memory/frontend-function-design-granularity.md`）。これに従い、UI-shortcuts は**業務ロジックあり版**と判定する。
 
 **判定根拠**:
 
-- CMD 呼び出し: 0 件（純フロントエンド、IO / CMD / BIZ 層触らない、Tauri ネイティブ API も使わない）
-- 入力バリデーション: なし（キー入力検知のみ、フォーム無し）
-- 画面内部 state 駆動のフロー分岐: あり（open state トグル + Ctrl+/ keydown 判定 + input/textarea/contenteditable focus 除外 + IME composition 除外 + Esc 閉じる Radix 委譲）
+- CMD 呼び出し: 0 件。純フロントエンドで、IO / CMD / BIZ 層に触らず、Tauri ネイティブ API も使わない。
+- 入力バリデーション: なし。キー入力を検知するだけで、フォームが無い。
+- 画面内部 state 駆動のフロー分岐: あり。open state のトグル、Ctrl+/ の keydown の判定、input/textarea/contenteditable に focus があるときの除外、IME composition 中の除外、Esc で閉じる動作の Radix への委譲がある。
 
-→ **業務ロジックあり版**（state 駆動分岐が判定要因）。共通 6 項目（コンポーネント構成 / React State / 外部依存 / 利用者操作フロー / エラー表示 / ローディング表示）+ キーボード処理仕様 / 備考 / 非目的 + 更新履歴の 10 章構成。
+以上から、**業務ロジックあり版**とする。判定の決め手は、state 駆動の分岐だ。章の構成は、共通 6 項目（コンポーネント構成 / React State / 外部依存 / 利用者操作フロー / エラー表示 / ローディング表示）に、キーボード処理仕様・備考・非目的と、更新履歴を足した 10 章だ。
 
 | 種別 | 該当 UI |
 |---|---|
 | 業務ロジックあり版 | UI-00 / UI-shortcuts（本書）/ UI-01a/b/c / UI-02〜10 / UI-13 |
 | 業務ロジックなし版 | UI-12（[52-ui-shared-layout.md](52-ui-shared-layout.md)） |
 
-UI-00 ([53-ui-home.md](53-ui-home.md)) が「業務ロジックあり版 + CMD 呼び出しあり (4 useQuery)」の初適用例だったのに対し、本書は「業務ロジックあり版 + CMD 呼び出し 0 件 (state 駆動分岐のみ)」のパターン初適用例。§54.3 を 1 行で済ませる代わりに §54.7 キーボード処理仕様で純フロントエンドの細部を詰める。
+UI-00 ([53-ui-home.md](53-ui-home.md)) は、「業務ロジックあり版 + CMD 呼び出しあり (4 useQuery)」を初めて適用した例だった。これに対し、本書は「業務ロジックあり版 + CMD 呼び出し 0 件 (state 駆動分岐のみ)」のパターンを初めて適用した例だ。本書では §54.3 を 1 行で済ませ、その代わりに §54.7 のキーボード処理仕様で、純フロントエンドの細部を詰める。
 
 ---
 
@@ -38,16 +38,16 @@ UI-00 ([53-ui-home.md](53-ui-home.md)) が「業務ロジックあり版 + CMD �
 
 **接続点**:
 
-- `src/components/layout/RootLayout.tsx` 内で `useShortcutsDialog()` を呼び、戻り値の `open` / `setOpen` を `<ShortcutsDialog open={open} onOpenChange={setOpen} />` に渡す
-- マウント位置は `<TooltipProvider>` 直下、`<Toaster />` と並列（Provider 層に共在）
-- Provider 層に置く理由: global keydown listener が React.StrictMode の double mount でも 1 度だけ cleanup 動作することを確認できる + Radix Dialog は Portal で DOM 末尾に注入されるため Sidebar / Main の grid layout に影響しない
-- hook と Dialog コンポーネントの呼び分け分離: hook は state + listener、Dialog は純表示。テスト容易性のため (Phase 1 7-7 Vitest 着手後、Dialog 単独の rendering test と hook 単独の state transition test を分離可能)
+- `src/components/layout/RootLayout.tsx` の中で `useShortcutsDialog()` を呼び、戻り値の `open` / `setOpen` を `<ShortcutsDialog open={open} onOpenChange={setOpen} />` に渡す。
+- マウントする位置は `<TooltipProvider>` の直下で、`<Toaster />` と並べる（どちらも Provider 層に置く）。
+- Provider 層に置く理由は 2 つある。1 つは、React.StrictMode の double mount でも、global keydown listener の cleanup が 1 度だけ動くことを確認できることだ。もう 1 つは、Radix Dialog は Portal で DOM の末尾に注入されるので、Sidebar / Main の grid layout に影響しないことだ。
+- hook と Dialog コンポーネントは、分けて呼び分ける。hook は state と listener を受け持ち、Dialog は表示だけを受け持つ。分けるのは、テストしやすくするためだ (Phase 1 の 7-7 で Vitest に着手した後は、Dialog だけの rendering test と、hook だけの state transition test を分けて書ける)。
 
 ---
 
 ### 54.2 React State
 
-UI-shortcuts は `useShortcutsDialog` 内部の `useState<boolean>(false)` のみ。Zustand 等のグローバル state は使わない（UI_TECH_STACK §2.6 維持）。
+UI-shortcuts が持つ state は、`useShortcutsDialog` の内部の `useState<boolean>(false)` だけだ。Zustand 等のグローバル state は使わない（UI_TECH_STACK §2.6 を維持する）。
 
 #### `useShortcutsDialog` の戻り値
 
@@ -67,70 +67,70 @@ function useShortcutsDialog(): { open: boolean; setOpen: (v: boolean) => void }
 | `globalShortcuts` | `SHORTCUTS.filter(s => s.category === "global")` | `ShortcutsDialog.tsx` 内、render 時に直接計算（純配列フィルタ、`useMemo` 不要） |
 | `screenShortcuts` | `SHORTCUTS.filter(s => s.category === "screen")` | 同上 |
 
-`SHORTCUTS` は本 PR では 1 件のみ、各画面 PR で追記しても 20-30 件規模に収束する想定。`useMemo` のオーバーヘッドが派生コストを上回るため、`filter` 直書きで足りる。
+`SHORTCUTS` は、本 PR では 1 件だけだ。各画面 PR で追記しても、20-30 件の規模に収まる想定だ。`useMemo` のオーバーヘッドが派生の計算のコストを上回るので、`filter` を直に書けば足りる。
 
 #### state を `useShortcutsDialog` 内に閉じ込める根拠
 
-global keydown listener と open state を同じ hook 内で管理することで、RootLayout 側の責務を「Provider mount + hook 呼び出し + Dialog mount」の 3 行に留めることができる。Dialog の `open` / `onOpenChange` props 経路は Radix 標準パターンを踏襲する。
+global keydown listener と open state を、同じ hook の中で管理する。こうすると、RootLayout 側の責務を「Provider mount + hook 呼び出し + Dialog mount」の 3 行に留められる。Dialog の `open` / `onOpenChange` の props の経路は、Radix の標準パターンを踏襲する。
 
 ---
 
 ### 54.3 外部依存（CMD / Tauri API）
 
-該当なし。本機能は純フロントエンドで、IO / CMD / BIZ 層に触らない。Tauri ネイティブ API も使わない（`getCurrentWindow().setTitle()` 等の併用は不要、Dialog の DOM 操作のみで完結する）。
+該当なし。本機能は純フロントエンドで、IO / CMD / BIZ 層に触らない。Tauri ネイティブ API も使わない（`getCurrentWindow().setTitle()` 等を併用する必要は無く、Dialog の DOM 操作だけで完結する）。
 
-本書の §54.5 / §54.6 が「該当なし」で済む根拠もここに帰着する。CMD 呼び出しがないため CMD エラー経路は存在せず、非同期ロードがないため Skeleton も不要。
+本書の §54.5 / §54.6 が「該当なし」で済む根拠も、ここにある。CMD 呼び出しが無いので、CMD エラーの経路は存在しない。また、非同期のロードが無いので、Skeleton も要らない。
 
 ---
 
 ### 54.4 利用者操作フロー
 
-[ui-task-specs.md §UI-shortcuts](../architecture/ui-task-specs.md) の業務的概要は本書で重複させず、実装詳細寄りに限定する（`memory/frontend-function-design-granularity.md` 規定）。
+[ui-task-specs.md §UI-shortcuts](../architecture/ui-task-specs.md) にある業務的な概要は、本書では重複させない。本書は、実装の詳細に寄せた内容に限る（`memory/frontend-function-design-granularity.md` の規定）。
 
 **起動 / ホーム復帰時**:
 
-1. `<RootLayout />` mount → `useShortcutsDialog()` で `open=false` 初期 state + global keydown listener 登録
-2. Dialog は `open=false` で DOM 上は Portal 内に未挿入
+1. `<RootLayout />` が mount されると、`useShortcutsDialog()` が `open=false` の初期 state を作り、global keydown listener を登録する。
+2. Dialog は `open=false` なので、DOM 上では Portal の中に挿入されていない。
 
 **Ctrl+/ 押下（Dialog 閉時）**:
 
-3. listener が keydown を受け取る → IME 除外 → input 除外 → Modifier 判定（`ctrlKey && key === "/"`）が true なら `event.preventDefault()` + `setOpen(true)`
-4. Radix Dialog が Portal に DialogOverlay + DialogContent をマウント、最初の focusable 要素（× ボタン or DialogTitle 自身、Radix の自動判定）に focus 移動
-5. `<DialogTitle>` "ショートカット一覧" + `<DialogDescription>` "押せるキー組合せの一覧" 表示
-6. 「グローバル」section に Ctrl+/ 行 1 件 + 「このページ」section に「現在のページに固有のショートカットはありません」メッセージ表示
+3. listener が keydown を受け取り、IME の除外、input の除外、Modifier の判定（`ctrlKey && key === "/"`）の順に進む。Modifier の判定が true なら、`event.preventDefault()` を呼び、`setOpen(true)` にする。
+4. Radix Dialog が、Portal に DialogOverlay と DialogContent をマウントし、最初の focusable 要素に focus を移す。最初の focusable 要素は、× ボタンか DialogTitle 自身のどちらかで、Radix が自動で判定する。
+5. `<DialogTitle>` の "ショートカット一覧" と、`<DialogDescription>` の "押せるキー組合せの一覧" を表示する。
+6. 「グローバル」section に Ctrl+/ の行を 1 件表示し、「このページ」section に「現在のページに固有のショートカットはありません」のメッセージを表示する。
 
 **Dialog 開時の追加操作**:
 
-7. **Ctrl+/ 再押下** → listener が同じ判定経路を通り `setOpen(false)` → Radix Dialog が Portal から unmount（トグル動作）
-8. **Esc 押下** → Radix Dialog 標準で `onOpenChange(false)` → `setOpen(false)` → 閉じる
-9. **オーバーレイクリック** → 同上経路で閉じる
-10. **右上 × ボタンクリック** → `<DialogContent showCloseButton={true}>` 既定で挿入される閉じるボタン（`src/components/ui/dialog.tsx` の `DialogContent` の `showCloseButton` の `DialogPrimitive.Close`）→ 閉じる
-11. **Tab / Shift+Tab** → Radix focus trap で Dialog 内を順次 / 逆順移動、Dialog 外には脱出しない
+7. **Ctrl+/ 再押下** → listener が同じ判定の経路を通って `setOpen(false)` にし、Radix Dialog が Portal から unmount する（トグル動作）。
+8. **Esc 押下** → Radix Dialog の標準の動作で `onOpenChange(false)` が呼ばれ、`setOpen(false)` になって閉じる。
+9. **オーバーレイクリック** → Esc と同じ経路で閉じる。
+10. **右上 × ボタンクリック** → `<DialogContent showCloseButton={true}>` の既定で挿入される閉じるボタン（`src/components/ui/dialog.tsx` の `DialogContent` の `showCloseButton` の `DialogPrimitive.Close`）で閉じる。
+11. **Tab / Shift+Tab** → Radix の focus trap により、Dialog の中を順に / 逆順に移動する。Dialog の外には出ない。
 
 **除外パターン（§54.7 詳細）**:
 
-12. input / textarea / contenteditable focus 中の Ctrl+/ → handler 内で `event.target` 判定して無視（フォーム入力中の誤発火防止、Phase 3 検索画面で被弾予防）
-13. IME composition 中の Ctrl+/ → `event.isComposing === true || event.keyCode === 229` で除外（日本語入力中の誤発火防止）
+12. input / textarea / contenteditable に focus がある間の Ctrl+/ → handler の中で `event.target` を判定して無視する（フォームへの入力中の誤発火を防ぎ、Phase 3 の検索画面で被弾するのを予防する）。
+13. IME composition 中の Ctrl+/ → `event.isComposing === true || event.keyCode === 229` で除外する（日本語の入力中の誤発火を防ぐ）。
 
 ---
 
 ### 54.5 エラー表示
 
-該当なし。本機能はネットワーク / DB アクセスを行わないため、CMD エラー経由のエラー表示は発生しない。Sonner Toast の発火経路もない。
+該当なし。本機能はネットワーク / DB アクセスを行わないので、CMD エラーを経由するエラー表示は発生しない。Sonner Toast を発火させる経路も無い。
 
-`SHORTCUTS.length === 0` のエッジケースは本 PR では発生しない（global.show-shortcuts の 1 件常時存在）が、`ShortcutsTable` の空配列分岐で「現在のページに固有のショートカットはありません」を返す設計を入れて将来の各画面追加時に備える（§54.1 / §54.4 ステップ 6）。
+`SHORTCUTS.length === 0` のエッジケースは、本 PR では発生しない（global.show-shortcuts の 1 件が常に存在する）。それでも、`ShortcutsTable` には、空配列のときに「現在のページに固有のショートカットはありません」を返す分岐を設計として入れ、将来の各画面の追加に備える（§54.1 / §54.4 ステップ 6）。
 
 ---
 
 ### 54.6 ローディング表示
 
-該当なし。`SHORTCUTS` は静的 const 配列で、非同期ロードを伴わない。shadcn `<Skeleton>` も `<Spinner>` も使わない。
+該当なし。`SHORTCUTS` は静的な const 配列で、非同期のロードを伴わない。shadcn の `<Skeleton>` も `<Spinner>` も使わない。
 
 ---
 
 ### 54.7 キーボード処理仕様
 
-`useShortcutsDialog` の `useEffect` 内で `window.addEventListener("keydown", handler)` を登録し、cleanup で `removeEventListener` する。React.StrictMode の double mount でも cleanup が機能する標準パターン（`src/features/home/hooks/useYesterdayDate.ts` の Visibility listener 規範に沿う）。
+`useShortcutsDialog` の `useEffect` の中で `window.addEventListener("keydown", handler)` を登録し、cleanup で `removeEventListener` する。これは、React.StrictMode の double mount でも cleanup が機能する標準パターンだ（`src/features/home/hooks/useYesterdayDate.ts` の Visibility listener の規範に沿う）。
 
 ```ts
 useEffect(() => {
@@ -155,42 +155,42 @@ useEffect(() => {
 
 #### Modifier キー検出
 
-- `event.ctrlKey === true && event.key === "/"` で Ctrl+/ を検知
-- Mac の Cmd+/（`event.metaKey`）は本 PR では非対応（Windows 専用配布方針、CLAUDE.md / [DEV_SETUP_CHECKLIST §1.4](../DEV_SETUP_CHECKLIST.md)）。将来 Mac 配布要件確定時に `data.ts` に `macKeys?: readonly string[]` 追加 + `ShortcutKeys` 描画分岐の 2 箇所拡張で導入可能
+- `event.ctrlKey === true && event.key === "/"` で Ctrl+/ を検知する。
+- Mac の Cmd+/（`event.metaKey`）には、本 PR では対応しない（Windows 専用で配布する方針。CLAUDE.md / [DEV_SETUP_CHECKLIST §1.4](../DEV_SETUP_CHECKLIST.md)）。将来、Mac 配布の要件が確定したときは、次の 2 箇所を広げれば導入できる。`data.ts` に `macKeys?: readonly string[]` を足すことと、`ShortcutKeys` の描画の分岐を広げることだ。
 
 #### 除外条件（優先順位）
 
-handler 内で以下を順に評価し、いずれかが true の場合は何もせず return する:
+handler の中で次を順に評価し、どれかが true なら、何もせずに return する。
 
-1. **IME composition 中** — `event.isComposing === true || event.keyCode === 229`。日本語入力中（商品名 / 取引先名 / 検索ボックス等）の Ctrl+/ 誤発火を防止。`memory/feedback-ime-composition-keydown-exclusion.md` で「日本語業務アプリの global keydown は本条件を最優先除外」と規定されており、Phase 3 検索画面（UI-01a / UI-06a）以降で確実に被弾するため本 PR で先回り対応。`memory/tauri2-linux-ime-limitation.md` の IME 制約教訓と整合
-2. **input / textarea / contenteditable focus 中** — `event.target instanceof HTMLInputElement` / `HTMLTextAreaElement` / `[contenteditable="true"]` のいずれかなら除外。Phase 3 以降の検索フォーム / 数量入力フォームで問題化する想定、本 PR で先回り。判定は純関数 `isEditableTarget(target: EventTarget | null): boolean` に切り出し可（Phase 1 7-7 Vitest 着手後に unit test 追加可能）
-3. **Ctrl+/ 以外** — `event.ctrlKey !== true || event.key !== "/"` ならスキップ
+1. **IME composition 中** — `event.isComposing === true || event.keyCode === 229`。日本語の入力中（商品名 / 取引先名 / 検索ボックス等）に、Ctrl+/ で誤って発火するのを防ぐ。`memory/feedback-ime-composition-keydown-exclusion.md` は、「日本語業務アプリの global keydown は本条件を最優先除外」と規定している。Phase 3 の検索画面（UI-01a / UI-06a）以降では確実に被弾するので、本 PR で先回りして対応する。`memory/tauri2-linux-ime-limitation.md` の IME の制約の教訓とも整合する。
+2. **input / textarea / contenteditable focus 中** — `event.target instanceof HTMLInputElement` / `HTMLTextAreaElement` / `[contenteditable="true"]` のどれかなら除外する。Phase 3 以降の検索フォーム / 数量入力フォームで問題になる想定なので、本 PR で先回りする。判定は、純関数 `isEditableTarget(target: EventTarget | null): boolean` に切り出せる（Phase 1 の 7-7 で Vitest に着手した後に、unit test を追加できる）。
+3. **Ctrl+/ 以外** — `event.ctrlKey !== true || event.key !== "/"` ならスキップする。
 
 #### preventDefault / stopPropagation の方針
 
-- `event.preventDefault()` を呼ぶ — ブラウザ既定キーバインド（Firefox の Quick Find 等）との衝突抑止
-- `event.stopPropagation()` は呼ばない — Phase 3 で UI-02 入庫記録画面のバーコードスキャナが keypress listen する予定で、他 listener との衝突を起こさない方針（バーコードは数字 + Enter 入力で Ctrl+/ と衝突しないため実害なし、念のため propagation は止めない）
+- `event.preventDefault()` を呼ぶ — ブラウザの既定のキーバインド（Firefox の Quick Find 等）との衝突を抑えるためだ。
+- `event.stopPropagation()` は呼ばない — Phase 3 では、UI-02 入庫記録画面のバーコードスキャナが keypress を listen する予定だ。そこで、他の listener との衝突を起こさない方針をとる。バーコードは数字と Enter の入力なので、Ctrl+/ とは衝突せず、実害は無い。それでも、念のため propagation は止めない。
 
 #### 長押し連続発火の抑止（`event.repeat`）
 
-- `event.preventDefault()` を呼んだ**後**に `event.repeat === true` なら早期 return する。順序は `preventDefault()` → `if (event.repeat) return;` → `setOpen(...)` で固定
-- 根拠: `Ctrl+/` を長押しすると OS の key repeat により listener が秒間数十回発火し、`setOpen((prev) => !prev)` の連続呼び出しでダイアログ開閉が暴れて最終状態が不定になる。`preventDefault()` は毎回呼ぶことで既定キーバインド抑止を長押し中も継続させつつ、toggle 自体は 1 keypress 1 回に限定する
-- 除外条件 3 (Ctrl+/ 以外) の判定を通り抜けた後に置く理由: Ctrl+/ 以外のキー repeat には preventDefault を効かせたくないため、Ctrl+/ 判定後の preventDefault と組み合わせる
+- `event.preventDefault()` を呼んだ**後**に、`event.repeat === true` なら早期に return する。順序は `preventDefault()` → `if (event.repeat) return;` → `setOpen(...)` で固定する。
+- 根拠: `Ctrl+/` を長押しすると、OS の key repeat により、listener が秒間数十回発火する。すると `setOpen((prev) => !prev)` が続けて呼ばれ、ダイアログの開閉が暴れて、最終状態が不定になる。そこで、`preventDefault()` は毎回呼び、長押しの間も既定のキーバインドを抑え続ける。そのうえで、toggle 自体は 1 keypress につき 1 回に限る。
+- 除外条件 3 (Ctrl+/ 以外) の判定を通り抜けた後に置く理由: Ctrl+/ 以外のキーの repeat には、preventDefault を効かせたくない。そのため、Ctrl+/ と判定した後の preventDefault と組み合わせる。
 
 #### Listener の登録階層
 
-- `window` レベルで listen（document でも capture phase でもない）。bubble phase の default behavior で十分。capture phase を使うと Radix 内部の Dialog 自身の focus trap や Esc handler との順序関係が複雑化するため避ける
+- `window` レベルで listen する（document でも capture phase でもない）。bubble phase の default behavior で十分だ。capture phase を使うと、Radix 内部の Dialog 自身の focus trap や Esc handler との順序の関係が複雑になるので、避ける。
 
 ---
 
 ### 54.8 備考
 
-- **拡張点**: 各画面 PR で `data.ts` の `SHORTCUTS` 配列に追記するだけで一覧に出る。`Shortcut` 型は本 PR では `category: "global" | "screen"` のみ持つが、画面固有 shortcut の絞り込みが必要になった時点で `screenScope?: readonly string[]` 追加（routes のパス一致で出し分け）を 1 行で拡張可能
-- **Ctrl+K / Alt+←/→ は本 PR スコープ外** — `data.ts` に追加しない。Backlog として `8-6b`（Ctrl+K コマンドパレット、Phase 3 UI-01a と同時、cmdk 採用判定）/ `8-6c`（Alt+←/→ ブラウザ的戻る / 進む、`router.history.back/forward` 1 commit）に切り出し
-- **a11y は Radix 標準で大半カバー** — Focus trap / Esc 閉じる / `aria-modal` / 最初の focusable へ focus / オーバーレイクリック閉じる。追加実装は `<DialogTitle>` `<DialogDescription>` 必須描画（aria-labelledby / aria-describedby 用、未設定で console warning）+ `<kbd>` スタイル + IME 除外 + input 除外 + `preventDefault` の 6 点（プラン §設計判断 E）
-- **`<kbd>` 要素の a11y** — スクリーンリーダはキー組合せそのものを読み上げないことが多い。行全体の description テキスト（例: "ショートカット一覧を表示 / 閉じる"）で意味が伝わる構造を確保し、kbd 要素は visual hint と割り切る
-- **UI_TECH_STACK §5.2 との整合性** — ショートカット仕様の SSOT は UI_TECH_STACK §5.2、本書はその実装側 SSOT。仕様変更（新規グローバルキー追加等）は §5.2 を先に更新し、本書および `data.ts` で実装に落とす
-- **デスクトップ前提** — `memory/desktop-app-ui-constraints.md` 準拠（レスポンシブ非対象、hover 許容、URL 内部識別子）
+- **拡張点**: 各画面 PR で `data.ts` の `SHORTCUTS` 配列に追記するだけで、一覧に出る。`Shortcut` 型は、本 PR では `category: "global" | "screen"` だけを持つ。画面固有の shortcut の絞り込みが必要になった時点で、`screenScope?: readonly string[]` の追加（routes のパスの一致で出し分ける）により、1 行で拡張できる。
+- **Ctrl+K / Alt+←/→ は本 PR スコープ外** — `data.ts` には追加しない。Backlog として、`8-6b`（Ctrl+K コマンドパレット、Phase 3 UI-01a と同時、cmdk 採用判定）と `8-6c`（Alt+←/→ ブラウザ的戻る / 進む、`router.history.back/forward` 1 commit）に切り出した。
+- **a11y は Radix 標準で大半カバー** — Radix の標準で、Focus trap / Esc 閉じる / `aria-modal` / 最初の focusable へ focus / オーバーレイクリック閉じる、がそろう。追加で実装するのは、`<DialogTitle>` の必須の描画、`<DialogDescription>` の必須の描画（どちらも aria-labelledby / aria-describedby 用。未設定だと console warning が出る）、`<kbd>` のスタイル、IME の除外、input の除外、`preventDefault` の 6 点だ（プラン §設計判断 E）。
+- **`<kbd>` 要素の a11y** — スクリーンリーダは、キー組合せそのものを読み上げないことが多い。そこで、行全体の description のテキスト（例: "ショートカット一覧を表示 / 閉じる"）で意味が伝わる構造にし、kbd 要素は visual hint と割り切る。
+- **UI_TECH_STACK §5.2 との整合性** — ショートカット仕様の SSOT は UI_TECH_STACK §5.2 で、本書はその実装側の SSOT だ。仕様を変えるとき（新しいグローバルキーの追加等）は、§5.2 を先に更新し、本書と `data.ts` で実装に落とす。
+- **デスクトップ前提** — `memory/desktop-app-ui-constraints.md` に準拠する（レスポンシブ非対象、hover 許容、URL 内部識別子）。
 
 ---
 
