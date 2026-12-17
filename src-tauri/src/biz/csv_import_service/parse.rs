@@ -1,14 +1,13 @@
 //! parse_and_validate — Stage 1+2+3（Parse + Validate + Preview）
 
 use crate::biz::csv_import_service::{
-    missing_ranges, CachedSettlement, CsvParseAndValidateRequest, ErrorRow, ErrorSummary, FileInfo,
-    MatchedRow, MatchedSummary, ParseValidateResult, PreviewData, SettlementGap,
+    classify_rows, lookup_rows, missing_ranges, offset_window, unresolved_rows, CachedSettlement,
+    CsvImportErrorType, CsvParseAndValidateRequest, ErrorRow, ErrorSummary, FileInfo, MatchedRow,
+    MatchedSummary, ParseValidateResult, PreviewData, RowClass, SettlementGap,
 };
-use crate::biz::unit_amount::{stock_unit_kind, StockUnitKind};
 use crate::biz::BizError;
 use crate::constants;
 use crate::db::plu_slot_repo::parse_settlement_no;
-use crate::db::product_repo;
 use crate::db::sales_repo::{self, CsvImportStatus};
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::DbConnection;
@@ -210,112 +209,48 @@ pub fn parse_and_validate(
         ));
     }
 
-    // 4. Stage 2: Validate
-    let mut matched_rows: Vec<MatchedRow> = Vec::new();
-    let mut error_rows: Vec<ErrorRow> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    // 4. Stage 2: Validate。読んだ全部の行の番号を引く（0 個 0 円の行も確定の確かめ直しのために cache に残す）
+    let matched_rows = lookup_rows(conn, &parse_result.parsed_rows)?;
 
-    // 4a-b. 実データ行のマスタ照合
-    for row in &parse_result.parsed_rows {
-        // 空レコード除外（エラーにもカウントしない）
-        if row.quantity == 0 && row.amount == 0 {
-            continue;
-        }
-
-        // 数量は商品を引いた後に在庫の数量へ換える（長さの単位は × 100 の cm。SPEC-UNIT-D4・D8）
-        let products = product_repo::find_by_jan_code(conn, &row.normalized_jan)?;
-        let per_register_unit = match products.first().map(|p| stock_unit_kind(p.stock_unit)) {
-            Some(StockUnitKind::Length) => 100,
-            _ => 1,
-        };
-        let quantity = i64::from(row.quantity) * per_register_unit;
-        // POS 由来の数量は換えた後の絶対値の上限まで（共通規則 (a)、X2）。在庫を動かさない行も同じ検査を通る
-        if quantity.abs() > constants::MAX_LINE_QUANTITY {
-            error_rows.push(ErrorRow {
-                line_no: row.line_no,
-                normalized_jan: Some(row.normalized_jan.clone()),
-                name: row.name.clone(),
-                raw_quantity: row.quantity.to_string(),
-                raw_amount: row.amount.to_string(),
-                error_type: super::CsvImportErrorType::InvalidNumber,
-                error_message: "数量が大きすぎます".to_string(),
-            });
-            continue;
-        }
-
-        match products.len() {
-            0 => {
-                error_rows.push(ErrorRow {
-                    line_no: row.line_no,
-                    normalized_jan: Some(row.normalized_jan.clone()),
-                    name: row.name.clone(),
-                    raw_quantity: row.quantity.to_string(),
-                    raw_amount: row.amount.to_string(),
-                    error_type: super::CsvImportErrorType::UnmatchedProduct,
-                    error_message: format!("JAN {} に該当する商品がありません", row.normalized_jan),
-                });
-            }
-            count => {
-                // 複数ヒット → 先頭を採用 + warning（売上だけ、在庫連動の外。ADR D4）
-                if count > 1 {
-                    warnings.push(format!(
-                        "JAN {} は複数商品に紐付いています（{} を使用）",
-                        row.normalized_jan, products[0].product_code
-                    ));
-                }
-                matched_rows.push(MatchedRow {
-                    line_no: row.line_no,
-                    normalized_jan: row.normalized_jan.clone(),
-                    product_code: products[0].product_code.clone(),
-                    shared_jan: count > 1,
-                    quantity,
-                    amount: row.amount,
-                });
-            }
-        }
-    }
-
-    // 4c. parse_errors を ErrorRow にマージ
-    for pe in &parse_result.parse_errors {
-        let error_type = match pe.error_type {
-            ParseErrorType::InvalidFormat => super::CsvImportErrorType::InvalidFormat,
-            ParseErrorType::InvalidJan => super::CsvImportErrorType::InvalidJan,
-            ParseErrorType::InvalidNumber => super::CsvImportErrorType::InvalidNumber,
-        };
-        error_rows.push(ErrorRow {
+    // 4d. parse_errors を ErrorRow にする（cache に残し、確定がそのまま書く）
+    let error_rows: Vec<ErrorRow> = parse_result
+        .parse_errors
+        .iter()
+        .map(|pe| ErrorRow {
             line_no: pe.line_no,
             normalized_jan: None,
             name: pe.raw_name.clone().unwrap_or_default(),
             raw_quantity: pe.raw_quantity.clone().unwrap_or_default(),
             raw_amount: pe.raw_amount.clone().unwrap_or_default(),
-            error_type,
+            error_type: match pe.error_type {
+                ParseErrorType::InvalidFormat => CsvImportErrorType::InvalidFormat,
+                ParseErrorType::InvalidJan => CsvImportErrorType::InvalidJan,
+                ParseErrorType::InvalidNumber => CsvImportErrorType::InvalidNumber,
+            },
             error_message: pe.error_message.clone(),
-        });
-    }
+        })
+        .collect();
 
     // 正常な行が全て 0 の file も明細のない取込みとして受ける（ADR D4。空の拒否はしない）
 
     // 5. Stage 3: Preview
     // 5a. 順 2〜5（順 3 は file_hash の重複）。同じ精算日の別の精算は確認なしに進む（ADR D4）
     check_settlement_rules(conn, &settlement, &parse_result.file_hash, false)?;
+    // 4a-c. 行を分ける（確定の TX と SD の読取りと同じ関数。32 §15.3 手順 4）
+    let window = offset_window(
+        conn,
+        settlement.settlement_no,
+        &settlement.settlement_date,
+        &[],
+    )?;
+    let classes = classify_rows(conn, &matched_rows, &window, None)?;
     // 5b. 知らせ
     let settlement_gaps = settlement_gaps(conn, settlement.settlement_no)?;
     let settlement_date_after_today = parse_result.settlement_date.as_str() > req.today.as_str();
 
     // 5c. PreviewData 構築
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-
-    // items は最大100件。invalid_jan の行を line_no の昇順で先に選び、残りの枠を
-    // 他の行から line_no の昇順で埋め、選んだ items を line_no の昇順で並べる（§15.2 / §15.3 5c）
-    let mut error_summary_items = error_rows.clone();
-    error_summary_items.sort_by_key(|r| {
-        (
-            r.error_type != super::CsvImportErrorType::InvalidJan,
-            r.line_no,
-        )
-    });
-    error_summary_items.truncate(100);
-    error_summary_items.sort_by_key(|r| r.line_no);
+    let (matched_summary, error_summary) = summarize(&matched_rows, &classes, &error_rows);
 
     let preview_data = PreviewData {
         file_info: FileInfo {
@@ -323,15 +258,9 @@ pub fn parse_and_validate(
             settlement_date: parse_result.settlement_date,
             file_hash: parse_result.file_hash,
         },
-        matched_summary: MatchedSummary {
-            count: matched_rows.len(),
-            total_amount: matched_rows.iter().map(|r| r.amount as i64).sum(),
-            warnings,
-        },
-        error_summary: ErrorSummary {
-            count: error_rows.len(),
-            items: error_summary_items,
-        },
+        matched_summary,
+        unresolved_rows: unresolved_rows(&matched_rows, &classes),
+        error_summary,
         settlement_gaps,
         settlement_date_after_today,
         preview_created_at: now,
@@ -347,6 +276,55 @@ pub fn parse_and_validate(
         error_rows,
         settlement,
     })
+}
+
+/// 分けた行から、紐付け成功の件数と金額（品に付いた行だけ）とエラーの要約を作る（32 §15.3 手順 5c）。
+/// items は最大100件で、invalid_jan の行を line_no の昇順で先に選び、残りの枠を他の行から line_no の昇順で埋め、
+/// 選んだ items を line_no の昇順で並べる。相殺の疑いの件数は全件から数え、items から外れた割当の不一致の行は
+/// 件数の枠を掛けずに全部渡す（55 §55.5 の入口）
+pub(crate) fn summarize(
+    rows: &[MatchedRow],
+    classes: &[RowClass],
+    parse_errors: &[ErrorRow],
+) -> (MatchedSummary, ErrorSummary) {
+    let mut matched = MatchedSummary {
+        count: 0,
+        total_amount: 0,
+    };
+    let mut errors: Vec<ErrorRow> = Vec::new();
+    for (row, class) in rows.iter().zip(classes) {
+        match class {
+            RowClass::Attached { .. } => {
+                matched.count += 1;
+                matched.total_amount += i64::from(row.amount);
+            }
+            RowClass::Error(error) => errors.push(error.clone()),
+            RowClass::Unresolved(_) | RowClass::Excluded => {}
+        }
+    }
+    errors.extend(parse_errors.iter().cloned());
+    let mut items = errors.clone();
+    items.sort_by_key(|r| (r.error_type != CsvImportErrorType::InvalidJan, r.line_no));
+    items.truncate(100);
+    items.sort_by_key(|r| r.line_no);
+    let unlisted_assignment_mismatches = errors
+        .iter()
+        .filter(|r| {
+            r.error_type == CsvImportErrorType::AssignmentMismatch
+                && !items.iter().any(|item| item.line_no == r.line_no)
+        })
+        .cloned()
+        .collect();
+    let summary = ErrorSummary {
+        count: errors.len(),
+        possible_offset_count: errors
+            .iter()
+            .filter(|r| r.error_type == CsvImportErrorType::PossibleOffset)
+            .count(),
+        items,
+        unlisted_assignment_mismatches,
+    };
+    (matched, summary)
 }
 
 /// parse失敗時の操作ログ記録（best-effort）

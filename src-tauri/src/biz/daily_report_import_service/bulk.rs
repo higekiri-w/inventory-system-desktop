@@ -1,14 +1,16 @@
 //! BIZ-08-D7: SD の締めの一括取込み（37 §37.10 手順 1〜6）。順は日報 → Z004 → EJ
 
 use crate::biz::csv_import_service::{
-    self, CachedPreview, CommitRequest, CsvParseAndValidateRequest,
+    self, classify_rows, lookup_rows, offset_window, unresolved_rows, CachedPreview, CommitRequest,
+    CsvParseAndValidateRequest, MatchedRow, RowAnswer,
 };
 use crate::biz::daily_report_import_service::ej::import_ej_records_after_scan;
 use crate::biz::daily_report_import_service::scan::last_element;
 use crate::biz::daily_report_import_service::{
-    commit_daily_report_import, parse_and_validate_daily_report, DailyReportDuplicateStatus,
-    DailyReportInputFile, DailyReportSdScanSnapshot, EjSourceFile, RegisterSdBulkItem,
-    RegisterSdBulkOutcome, RegisterSdBulkResult, RegisterSdBulkSource, SdSourceFile,
+    commit_daily_report_import, parse_and_validate_daily_report, retry_of,
+    DailyReportDuplicateStatus, DailyReportInputFile, DailyReportSdScanSnapshot, EjSourceFile,
+    FileAnswers, RegisterSdBulkItem, RegisterSdBulkOutcome, RegisterSdBulkResult,
+    RegisterSdBulkSource, RetryKind, SdSourceFile, SdUnresolvedFile,
 };
 use crate::biz::BizError;
 use crate::db::plu_slot_repo::parse_settlement_no;
@@ -17,6 +19,7 @@ use crate::io::daily_report_parser::{self, DailyReportSourceFile};
 use crate::io::{pos_source_copy, z004_parser};
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Instant;
 
@@ -25,10 +28,11 @@ const ALREADY_IMPORTED_MESSAGE: &str = "取込み済みです";
 const UNREADABLE_Z004_MESSAGE: &str = "読めないファイルでした。SD を差し直してもう一度読むか、「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください";
 
 /// 37 §37.10 `commit_register_sd_bulk_import`。項目の失敗は `Ok` の中の outcome で返す。
-/// `today` は CMD が渡す PC の今日（32 の preview と確定の知らせ）
+/// `answers_by_file` は file の hash ごとの選ぶ行への回答。`today` は CMD が渡す PC の今日（32 の preview と確定の知らせ）
 pub fn commit_register_sd_bulk_import(
     conn: &mut DbConnection,
     snapshot: &DailyReportSdScanSnapshot,
+    answers_by_file: &[FileAnswers],
     app_data_dir: &Path,
     today: NaiveDate,
 ) -> Result<RegisterSdBulkResult, BizError> {
@@ -37,6 +41,29 @@ pub fn commit_register_sd_bulk_import(
     // 手順 1 (b) の一括の対象は、何も確定する前に今の DB で決める（scan の後に入った取込みも拾う）。
     let z004_items = ordered_z004s(conn, snapshot)?;
     let today = today.format("%Y-%m-%d").to_string();
+
+    // TD-1247 (3): 読取りの時の対象から、この読取りで確定した hash を引き、残りを今の対象と比べる。回答は残りの
+    // file の選ぶ行とちょうど合うものだけを受ける。どちらかが違えば、何も確定せずに「SD を読み直す」で全体を拒む
+    let current: BTreeSet<String> = z004_items
+        .iter()
+        .filter_map(|item| item.file.map(|file| file_hash(&file.bytes)))
+        .collect();
+    let remaining: BTreeSet<String> = snapshot
+        .z004_target_hashes
+        .difference(&snapshot.committed_z004_hashes)
+        .cloned()
+        .collect();
+    let Some(answers) =
+        answers_for(snapshot, &remaining, answers_by_file).filter(|_| current == remaining)
+    else {
+        return Ok(RegisterSdBulkResult {
+            items: Vec::new(),
+            z004_new_count: current.len() as i64,
+            retry: Some(RetryKind::Reread),
+            committed_z004_hashes: Vec::new(),
+        });
+    };
+    let mut committed_z004_hashes = Vec::new();
 
     // 手順 1 (a)・2: 日報を精算の順に 1 束ずつ
     for (candidate_key, files, report_date) in ordered_bundles(snapshot) {
@@ -61,7 +88,21 @@ pub fn commit_register_sd_bulk_import(
             (false, None) => RegisterSdBulkOutcome::Skipped {
                 message: UNREADABLE_Z004_MESSAGE.to_string(),
             },
-            (false, Some(file)) => import_z004(conn, file, app_data_dir, &today),
+            (false, Some(file)) => {
+                let hash = file_hash(&file.bytes);
+                let outcome = import_z004(
+                    conn,
+                    file,
+                    snapshot.z004_rows_by_hash.get(&hash),
+                    answers.get(&hash).cloned().unwrap_or_default(),
+                    app_data_dir,
+                    &today,
+                );
+                if matches!(outcome, RegisterSdBulkOutcome::ImportedZ004(_)) {
+                    committed_z004_hashes.push(hash);
+                }
+                outcome
+            }
         };
         stopped |= matches!(outcome, RegisterSdBulkOutcome::Failed(_));
         items.push(RegisterSdBulkItem {
@@ -106,10 +147,109 @@ pub fn commit_register_sd_bulk_import(
         tracing::warn!(error = %error, "一括の後の Z004 の数を数え直せませんでした");
         z004_before
     });
+    let retry = items.iter().find_map(|item| match &item.outcome {
+        RegisterSdBulkOutcome::Failed(error) => Some(retry_of(error)),
+        _ => None,
+    });
     Ok(RegisterSdBulkResult {
         items,
         z004_new_count,
+        retry,
+        committed_z004_hashes,
     })
+}
+
+fn file_hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// 回答を file の hash ごとにまとめる。残りの file のどれにも当たらない hash、同じ hash の重複、
+/// 残りの file の読取りの時の選ぶ行と行番号の集合が合わない file があれば None（全体を拒む）
+fn answers_for(
+    snapshot: &DailyReportSdScanSnapshot,
+    remaining: &BTreeSet<String>,
+    answers_by_file: &[FileAnswers],
+) -> Option<HashMap<String, Vec<RowAnswer>>> {
+    let mut by_hash: HashMap<String, Vec<RowAnswer>> = HashMap::new();
+    for file in answers_by_file {
+        if !remaining.contains(&file.file_hash)
+            || by_hash
+                .insert(file.file_hash.clone(), file.answers.clone())
+                .is_some()
+        {
+            return None;
+        }
+    }
+    for hash in remaining {
+        let expected: Vec<usize> = snapshot
+            .z004_unresolved
+            .iter()
+            .filter(|unresolved| &unresolved.file_hash == hash)
+            .flat_map(|unresolved| unresolved.rows.iter().map(|row| row.line_no))
+            .collect();
+        let mut answered: Vec<usize> = by_hash
+            .get(hash)
+            .map(|answers| answers.iter().map(RowAnswer::line_no).collect())
+            .unwrap_or_default();
+        answered.sort_unstable();
+        if answered != expected {
+            return None;
+        }
+    }
+    Some(by_hash)
+}
+
+/// 読取りの時の一括の対象と、その行・選ぶ行（37 §37.9 手順 10、TD-1247 (1)）。画面へ返す選ぶ行と、確定で比べる
+/// 候補（`z004_rows_by_hash`）を、行を分ける関数を 1 回呼んだ同じ結果から作る
+#[derive(Debug, Default)]
+pub(crate) struct ScannedZ004 {
+    pub target_hashes: BTreeSet<String>,
+    pub rows_by_hash: HashMap<String, Vec<MatchedRow>>,
+    pub unresolved: Vec<SdUnresolvedFile>,
+}
+
+/// 共有の 0 個 0 円の行の相殺の疑いは、同じ SD で先に確定する予定の精算も前の締めに数える（37 §37.9）
+pub(super) fn planned_settlements(targets: &[Z004Target<'_>]) -> Vec<(i64, String)> {
+    targets
+        .iter()
+        .filter_map(|target| Some((target.settlement_no?, target.settlement_date.clone()?)))
+        .collect()
+}
+
+pub(crate) fn scan_z004(
+    conn: &DbConnection,
+    files: &[SdSourceFile],
+) -> Result<ScannedZ004, BizError> {
+    let targets = z004_targets(conn, files)?;
+    let planned = planned_settlements(&targets);
+    let mut scanned = ScannedZ004::default();
+    let mut unresolved = BTreeMap::new();
+    for target in &targets {
+        let hash = file_hash(&target.file.bytes);
+        scanned.target_hashes.insert(hash.clone());
+        // 精算回数・精算日の無い file は、確定の前の 32 の preview が拒む（行を持たない）
+        let (Some(parsed), Some(settlement_no)) = (&target.parsed, target.settlement_no) else {
+            continue;
+        };
+        let rows = lookup_rows(conn, &parsed.parsed_rows)?;
+        let window = offset_window(conn, settlement_no, &parsed.settlement_date, &planned)?;
+        let classes = classify_rows(conn, &rows, &window, None)?;
+        let file_rows = unresolved_rows(&rows, &classes);
+        if !file_rows.is_empty() {
+            unresolved.insert(
+                (settlement_no, target.file.sd_relative_path.clone()),
+                SdUnresolvedFile {
+                    file_hash: hash.clone(),
+                    sd_relative_path: target.file.sd_relative_path.clone(),
+                    settlement_date: parsed.settlement_date.clone(),
+                    rows: file_rows,
+                },
+            );
+        }
+        scanned.rows_by_hash.insert(hash, rows);
+    }
+    scanned.unresolved = unresolved.into_values().collect();
+    Ok(scanned)
 }
 
 /// 手順 1 (b) の 1 項目。file が None は scan で読めなかった Z004
@@ -119,8 +259,9 @@ struct Z004Item<'a> {
 }
 
 /// 一括の対象の Z004（37 §37.10 手順 1 (b)、TD-922・924・925、D-172）と、並べる鍵の精算回数
-struct Z004Target<'a> {
+pub(super) struct Z004Target<'a> {
     file: &'a SdSourceFile,
+    parsed: Option<z004_parser::ParseResult>,
     settlement_date: Option<String>,
     settlement_no: Option<i64>,
 }
@@ -157,7 +298,8 @@ fn z004_targets<'a>(
             .and_then(parse_settlement_no);
         targets.push(Z004Target {
             file,
-            settlement_date: parsed.map(|parsed| parsed.settlement_date),
+            settlement_date: parsed.as_ref().map(|parsed| parsed.settlement_date.clone()),
+            parsed,
             settlement_no,
         });
     }
@@ -210,10 +352,13 @@ fn ordered_z004s<'a>(
     Ok(items.into_iter().map(|(_, item)| item).collect())
 }
 
-/// 手順 3: 32 の preview → IO-10 の写し → 32 の確定。業務の拒否は Skipped で続け、DB と確定の段の失敗は Failed で止める
+/// 手順 3: 32 の preview → IO-10 の写し → 32 の確定。業務の拒否は Skipped で続け、DB と確定の段の失敗は Failed で止める。
+/// 確定には読取りの時の行と候補（`scanned_rows`）と、この file の回答を渡す（確定の TX が今の候補と比べる）
 fn import_z004(
     conn: &mut DbConnection,
     file: &SdSourceFile,
+    scanned_rows: Option<&Vec<MatchedRow>>,
+    answers: Vec<RowAnswer>,
     app_data_dir: &Path,
     today: &str,
 ) -> RegisterSdBulkOutcome {
@@ -238,14 +383,20 @@ fn import_z004(
         tracing::warn!(kind = ?error.kind(), error = %error, "Z004 の写しを保存できませんでした");
         return RegisterSdBulkOutcome::Failed(BizError::SourceCopyFailed(error.kind()));
     }
+    let Some(scanned_rows) = scanned_rows else {
+        return RegisterSdBulkOutcome::Failed(BizError::PreviewChanged(
+            "SD を読んだ時の行がありません。もう一度 SD を読んでください".to_string(),
+        ));
+    };
     let request = CommitRequest {
         cached_data: CachedPreview {
             created_at: Instant::now(),
-            matched_rows: parsed.matched_rows,
+            matched_rows: scanned_rows.clone(),
             error_rows: parsed.error_rows,
             preview_data: parsed.preview_data,
             settlement: parsed.settlement,
         },
+        answers,
         today: today.to_string(),
     };
     match csv_import_service::commit_csv_import(conn, request) {

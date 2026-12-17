@@ -140,8 +140,10 @@ fn test_parse_and_validate_req401_empty_records_excluded() {
     )
     .unwrap();
     // 空スロットは除外され、正常行1件のみマッチ
-    assert_eq!(result.matched_rows.len(), 1);
-    assert_eq!(result.matched_rows[0].product_code, "TEST-001");
+    let attached = attached(&conn, &result);
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].0, "TEST-001");
+    assert_eq!(result.preview_data.error_summary.count, 0);
     // 空スロットはエラーにもカウントされない（unmatchedにもならない）
     // 4912345678902 はDB未登録だが qty=0,amt=0 なので除外される
 }
@@ -169,10 +171,11 @@ fn test_parse_and_validate_req401_normal_matching() {
         },
     )
     .unwrap();
-    assert_eq!(result.matched_rows.len(), 2);
-    assert_eq!(result.matched_rows[0].product_code, "TEST-001");
-    assert_eq!(result.matched_rows[0].quantity, 3);
-    assert_eq!(result.matched_rows[1].product_code, "TEST-002");
+    let attached = attached(&conn, &result);
+    assert_eq!(attached.len(), 2);
+    assert_eq!(attached[0].0, "TEST-001");
+    assert_eq!(attached[0].1, 3);
+    assert_eq!(attached[1].0, "TEST-002");
     assert_eq!(result.preview_data.matched_summary.count, 2);
     assert_eq!(result.preview_data.matched_summary.total_amount, 1100);
     assert_eq!(result.preview_data.error_summary.count, 0);
@@ -194,13 +197,12 @@ fn test_parse_and_validate_req401_unmatched_product() {
         },
     )
     .unwrap();
-    assert_eq!(result.matched_rows.len(), 0);
-    assert_eq!(result.error_rows.len(), 1);
-    assert_eq!(
-        result.error_rows[0].error_type,
-        CsvImportErrorType::UnmatchedProduct
-    );
-    assert!(result.error_rows[0].error_message.contains("4912345678901"));
+    assert!(attached(&conn, &result).is_empty());
+    let errors = all_errors(&conn, &result);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].error_type, CsvImportErrorType::UnmatchedProduct);
+    assert!(errors[0].error_message.contains("4912345678901"));
+    assert_eq!(result.preview_data.error_summary.items, errors);
 }
 
 #[test]
@@ -224,12 +226,39 @@ fn test_parse_and_validate_req401_multiple_jan_hits() {
         },
     )
     .unwrap();
-    // ORDER BY product_code ASC で先頭を採用
-    assert_eq!(result.matched_rows.len(), 1);
-    assert_eq!(result.matched_rows[0].product_code, "FS-0001");
-    // 警告がwarningsに追加される
-    assert_eq!(result.preview_data.matched_summary.warnings.len(), 1);
-    assert!(result.preview_data.matched_summary.warnings[0].contains("複数商品"));
+    // D-188（期待を直した。32 §15.3 手順 4c）: 先頭の品に付けず、選ぶ行にする。候補は全部の品
+    // （不変キー・品名・店内コード）。選ぶ前の行は紐付け成功の件数と金額に数えない
+    assert!(attached(&conn, &result).is_empty());
+    assert_eq!(result.preview_data.matched_summary.count, 0);
+    assert_eq!(result.preview_data.matched_summary.total_amount, 0);
+    let unresolved = &result.preview_data.unresolved_rows;
+    assert_eq!(unresolved.len(), 1);
+    assert_eq!(
+        (
+            unresolved[0].normalized_jan.as_str(),
+            unresolved[0].quantity,
+            unresolved[0].amount
+        ),
+        ("4912345678901", 1, 300)
+    );
+    let candidates: Vec<(&str, &str, Option<&str>)> = unresolved[0]
+        .candidates
+        .iter()
+        .map(|c| {
+            (
+                c.product_code.as_str(),
+                c.name.as_str(),
+                c.instore_code.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        candidates,
+        [
+            ("FS-0001", "テスト商品 FS-0001", None),
+            ("FS-0002", "テスト商品 FS-0002", None)
+        ]
+    );
 }
 
 #[test]
@@ -251,12 +280,11 @@ fn test_parse_and_validate_req401_parse_errors_merged() {
         },
     )
     .unwrap();
-    assert_eq!(result.matched_rows.len(), 1);
+    assert_eq!(attached(&conn, &result).len(), 1);
     // parse_errors がマージされてerror_rowsに含まれる
     assert!(!result.error_rows.is_empty());
-    let format_error = result
-        .error_rows
-        .iter()
+    let format_error = all_errors(&conn, &result)
+        .into_iter()
         .find(|e| e.error_type == CsvImportErrorType::InvalidFormat);
     assert!(format_error.is_some());
 }
@@ -284,8 +312,8 @@ fn test_parse_and_validate_req401_no_valid_data() {
         },
     );
     let result = result.expect("全て 0 の file は拒まない");
-    assert!(result.matched_rows.is_empty());
-    assert!(result.error_rows.is_empty());
+    assert!(attached(&conn, &result).is_empty());
+    assert!(all_errors(&conn, &result).is_empty());
     assert_eq!(result.preview_data.matched_summary.count, 0);
     assert_eq!(result.preview_data.matched_summary.total_amount, 0);
     assert_eq!(result.preview_data.error_summary.count, 0);
@@ -361,9 +389,10 @@ fn test_parse_and_validate_req401_negative_quantity_return() {
         },
     )
     .unwrap();
-    assert_eq!(result.matched_rows.len(), 1);
-    assert_eq!(result.matched_rows[0].quantity, -1);
-    assert_eq!(result.matched_rows[0].amount, -500);
+    let attached = attached(&conn, &result);
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].1, -1);
+    assert_eq!(attached[0].2, -500);
     assert_eq!(result.preview_data.matched_summary.total_amount, -500);
 }
 
@@ -393,7 +422,7 @@ fn test_parse_and_validate_req401_error_summary_truncation() {
     )
     .unwrap();
     // 全行がunmatched → error_rows = 110件
-    assert_eq!(result.error_rows.len(), 110);
+    assert_eq!(all_errors(&conn, &result).len(), 110);
     // error_summary.count は全件数
     assert_eq!(result.preview_data.error_summary.count, 110);
     // error_summary.items は先頭100件に截断
@@ -429,9 +458,9 @@ fn test_parse_and_validate_req401_zero_code_sales_reported() {
     ]);
     let result = parse_bytes(&conn, bytes);
 
-    assert_eq!(result.matched_rows.len(), 1);
+    assert_eq!(attached(&conn, &result).len(), 1);
     assert_eq!(result.error_rows.len(), 2);
-    for e in &result.error_rows {
+    for e in &all_errors(&conn, &result) {
         assert_eq!(e.error_type, CsvImportErrorType::InvalidJan);
         assert_eq!(e.normalized_jan, None);
         assert!(e.error_message.contains("商品コードの無い枠"));
@@ -452,9 +481,10 @@ fn test_parse_and_validate_req401_comma_amount_matched() {
     let bytes = z004_text_bytes(&["\"1\",\"4912345678901\",\"商品A\",\"1\",\"1,234\"".to_string()]);
     let result = parse_bytes(&conn, bytes);
 
-    assert!(result.error_rows.is_empty());
-    assert_eq!(result.matched_rows.len(), 1);
-    assert_eq!(result.matched_rows[0].amount, 1234);
+    assert!(all_errors(&conn, &result).is_empty());
+    let attached = attached(&conn, &result);
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].2, 1234);
     assert_eq!(result.preview_data.matched_summary.total_amount, 1234);
 }
 
@@ -474,8 +504,8 @@ fn test_parse_and_validate_req401_non_jan_zero_rows_no_error() {
     );
     let result = parse_bytes(&conn, bytes);
 
-    assert_eq!(result.matched_rows.len(), 1);
-    assert!(result.error_rows.is_empty());
+    assert_eq!(attached(&conn, &result).len(), 1);
+    assert!(all_errors(&conn, &result).is_empty());
 }
 
 #[test]
@@ -647,6 +677,7 @@ fn test_parse_req401_rejects_missing_or_out_of_range_settlement_no() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     );
@@ -790,12 +821,14 @@ fn test_parse_req401_length_unit_quantity_converted_to_cm() {
             ("4912345678911", "生地", -100_000, -100),
         ],
     );
+    // 単位を換えるのは品に付いた後（行を分ける関数。D-188）。換えた後の数量で上限を見る
     let result = preview(&conn, bytes, TEST_TODAY).unwrap();
-    assert_eq!(result.matched_rows.len(), 1);
-    assert_eq!(result.matched_rows[0].quantity, 9_999_900);
-    assert_eq!(result.error_rows.len(), 2);
-    assert!(result
-        .error_rows
+    let attached_rows = attached(&conn, &result);
+    assert_eq!(attached_rows.len(), 1);
+    assert_eq!(attached_rows[0].1, 9_999_900);
+    let errors = all_errors(&conn, &result);
+    assert_eq!(errors.len(), 2);
+    assert!(errors
         .iter()
         .all(|e| e.error_type == CsvImportErrorType::InvalidNumber));
 
@@ -804,9 +837,10 @@ fn test_parse_req401_length_unit_quantity_converted_to_cm() {
         "\"2\",\"4912345678911\",\"生地\",\"2\",\"200\"".to_string(),
     ]);
     let decimal = preview(&conn, decimal, TEST_TODAY).unwrap();
-    assert_eq!(decimal.matched_rows.len(), 1);
-    assert_eq!(decimal.matched_rows[0].quantity, 200);
-    assert_eq!(decimal.error_rows.len(), 1);
+    let decimal_rows = attached(&conn, &decimal);
+    assert_eq!(decimal_rows.len(), 1);
+    assert_eq!(decimal_rows[0].1, 200);
+    assert_eq!(all_errors(&conn, &decimal).len(), 1);
 
     commit_bytes(
         &mut conn,
@@ -883,6 +917,7 @@ fn test_parse_req401_rejects_other_machine_after_all_imports_rolled_back() {
         &mut conn,
         CommitRequest {
             cached_data: other_register,
+            answers: Vec::new(),
             today: today.to_string(),
         },
     );

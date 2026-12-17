@@ -2,7 +2,8 @@
 
 use crate::biz::csv_import_service::parse::parse_and_validate;
 use crate::biz::csv_import_service::{
-    CachedPreview, CsvParseAndValidateRequest, ParseValidateResult,
+    classify_rows, offset_window, CachedPreview, CsvParseAndValidateRequest, ErrorRow,
+    ParseValidateResult, RowClass,
 };
 use crate::db::DbConnection;
 use encoding_rs::SHIFT_JIS;
@@ -171,6 +172,51 @@ pub(crate) fn parse_and_build_cache(
     .expect("parse_and_validate がテスト中に失敗しました")
 }
 
+/// preview の行を、preview と同じ行を分ける関数で分けた結果（32 §15.3 手順 4）
+fn classified(conn: &DbConnection, result: &ParseValidateResult) -> Vec<RowClass> {
+    let settlement = &result.settlement;
+    let window = offset_window(
+        conn,
+        settlement.settlement_no,
+        &settlement.settlement_date,
+        &[],
+    )
+    .unwrap();
+    classify_rows(conn, &result.matched_rows, &window, None).unwrap()
+}
+
+/// preview で品に付いた行（商品コード・その品の単位で換えた数量・金額。行番号の昇順）
+pub(crate) fn attached(
+    conn: &DbConnection,
+    result: &ParseValidateResult,
+) -> Vec<(String, i64, i32)> {
+    result
+        .matched_rows
+        .iter()
+        .zip(classified(conn, result))
+        .filter_map(|(row, class)| match class {
+            RowClass::Attached { product, quantity } => {
+                Some((product.product_code, quantity, row.amount))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// preview のエラーの全件（分けた行のエラーと解析の行エラー。行番号の昇順）
+pub(crate) fn all_errors(conn: &DbConnection, result: &ParseValidateResult) -> Vec<ErrorRow> {
+    let mut errors: Vec<ErrorRow> = classified(conn, result)
+        .into_iter()
+        .filter_map(|class| match class {
+            RowClass::Error(error) => Some(error),
+            _ => None,
+        })
+        .collect();
+    errors.extend(result.error_rows.iter().cloned());
+    errors.sort_by_key(|error| error.line_no);
+    errors
+}
+
 /// CachedPreview を構築するヘルパー
 pub(crate) fn build_cached(result: ParseValidateResult) -> CachedPreview {
     CachedPreview {
@@ -180,6 +226,47 @@ pub(crate) fn build_cached(result: ParseValidateResult) -> CachedPreview {
         preview_data: result.preview_data,
         settlement: result.settlement,
     }
+}
+
+/// preview から確定までを、選ぶ行への回答つきで通す（既定の今日）
+pub(crate) fn commit_bytes_with_answers(
+    conn: &mut DbConnection,
+    file_bytes: Vec<u8>,
+    filename: &str,
+    answers: Vec<crate::biz::csv_import_service::RowAnswer>,
+) -> Result<crate::biz::csv_import_service::ImportResult, crate::biz::BizError> {
+    let cached = build_cached(parse_and_build_cache(conn, file_bytes, filename));
+    crate::biz::csv_import_service::commit_csv_import(
+        conn,
+        crate::biz::csv_import_service::CommitRequest {
+            cached_data: cached,
+            answers,
+            today: TEST_TODAY.to_string(),
+        },
+    )
+}
+
+/// 品を選ぶ回答
+pub(crate) fn choose(
+    line_no: usize,
+    product_code: &str,
+) -> crate::biz::csv_import_service::RowAnswer {
+    crate::biz::csv_import_service::RowAnswer::Product(
+        crate::biz::csv_import_service::ProductAnswer {
+            line_no,
+            product_code: product_code.to_string(),
+        },
+    )
+}
+
+/// 「この行は決められない」の回答
+pub(crate) fn undecidable(line_no: usize) -> crate::biz::csv_import_service::RowAnswer {
+    crate::biz::csv_import_service::RowAnswer::Undecidable(
+        crate::biz::csv_import_service::UndecidableAnswer {
+            line_no,
+            undecidable: true,
+        },
+    )
 }
 
 /// preview から確定までを通す（既定の今日）
@@ -193,6 +280,7 @@ pub(crate) fn commit_bytes(
         conn,
         crate::biz::csv_import_service::CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )

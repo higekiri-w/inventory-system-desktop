@@ -432,7 +432,6 @@ pub(crate) fn assign(
 /// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), expect(dead_code))]
 pub enum AssignmentRefusalReason {
     /// 予約はあるが、発行先の商品が無い
     ProductMissing,
@@ -444,7 +443,6 @@ pub enum AssignmentRefusalReason {
 
 /// 割当の拒否（理由・不変キー・番号。予約は残す）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct AssignmentRefusal {
     pub reason: AssignmentRefusalReason,
     pub product_code: String,
@@ -453,7 +451,6 @@ pub struct AssignmentRefusal {
 
 /// 発行先 `product_code` と店内コード `instore_code` の組を、商品と予約の両方で照合する（30 §4.3）。
 /// `Ok(None)` は利用可、`Ok(Some(_))` は予約を残した拒否
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn check_instore_assignment(
     conn: &DbConnection,
     product_code: &str,
@@ -484,7 +481,6 @@ pub(crate) fn check_instore_assignment(
 
 /// 販売番号の照会の結果（30 §4.3）
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum SalesNumberLookup {
     /// 固有番号は照合済みの 1 品、共有元JAN は候補の集合、該当なしは空
     Products(Vec<Product>),
@@ -493,7 +489,6 @@ pub(crate) enum SalesNumberLookup {
 }
 
 /// 販売番号から商品を引く。店内コードの予約・割当を先に照合し、どちらにも無いときだけ元JAN で候補を引く（30 §4.3）
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn find_products_by_sales_number(
     conn: &DbConnection,
     number: &str,
@@ -514,6 +509,138 @@ pub(crate) fn find_products_by_sales_number(
         Some(refusal) => SalesNumberLookup::Refused(refusal),
         None => SalesNumberLookup::Products(assigned.into_iter().collect()),
     })
+}
+
+/// 販売番号の候補の 1 品（不変キー・品名・店内コード。32 §15.2、35 §20.4）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NumberCandidate {
+    pub product_code: String,
+    pub name: String,
+    pub instore_code: Option<String>,
+}
+
+impl From<&Product> for NumberCandidate {
+    fn from(product: &Product) -> Self {
+        Self {
+            product_code: product.product_code.clone(),
+            name: product.name.clone(),
+            instore_code: product.instore_code.clone(),
+        }
+    }
+}
+
+/// 割当の問題の原因（36 §21.2。前の 3 つは `check_instore_assignment` の理由と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AllocationCause {
+    /// 予約はあるが、発行先の商品が無い
+    ProductMissing,
+    /// 商品に番号はあるが、予約が無い
+    ReservationMissing,
+    /// 予約の発行先・番号と商品の割当が違う
+    AssignmentMismatch,
+    /// 同じ元JAN の仲間がいるのに、店内コードが無い（要割当）
+    InstoreCodeMissing,
+    /// 元JAN も店内コードも無い（要割当）
+    SalesNumberMissing,
+    /// ほかの品の番号と同じ番号
+    NumberConflict,
+    /// 部門に依らず、同じ組（仲間番号・枝番）の別の店内コードがある
+    PairConflict,
+}
+
+impl From<AssignmentRefusalReason> for AllocationCause {
+    fn from(reason: AssignmentRefusalReason) -> Self {
+        match reason {
+            AssignmentRefusalReason::ProductMissing => Self::ProductMissing,
+            AssignmentRefusalReason::ReservationMissing => Self::ReservationMissing,
+            AssignmentRefusalReason::Mismatch => Self::AssignmentMismatch,
+        }
+    }
+}
+
+/// 割当の問題（品名〈無ければ None で、画面は商品キー〉・番号・相手・原因。36 §21、35 §20.4、32 §15.3 手順 4a）
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, specta::Type)]
+pub struct AllocationIssue {
+    pub product_code: String,
+    pub product_name: Option<String>,
+    /// 問題の番号（欠落なら None）
+    pub number: Option<String>,
+    /// 相手（衝突のときだけ。番号の使い方を示す文）
+    pub counterpart: Option<String>,
+    pub cause: AllocationCause,
+}
+
+/// 割当の拒否を、品名つきの問題にする（品名はその時点の商品から読む）
+pub(crate) fn refusal_issue(
+    conn: &DbConnection,
+    refusal: &AssignmentRefusal,
+) -> Result<AllocationIssue, BizError> {
+    Ok(AllocationIssue {
+        product_code: refusal.product_code.clone(),
+        product_name: product_repo::find_by_product_code(conn, &refusal.product_code)?
+            .map(|found| found.product.name),
+        number: Some(refusal.instore_code.clone()),
+        counterpart: None,
+        cause: refusal.reason.into(),
+    })
+}
+
+/// 割当の問題を、利用者に見せる 1 文にする（品名〈無ければ商品キー〉・番号・原因・直す所）
+pub(crate) fn describe_issue(issue: &AllocationIssue) -> String {
+    let product = issue
+        .product_name
+        .as_deref()
+        .unwrap_or(issue.product_code.as_str());
+    let cause = match issue.cause {
+        AllocationCause::ProductMissing => "予約はありますが、発行先の商品がありません",
+        AllocationCause::ReservationMissing => "商品に番号はありますが、予約がありません",
+        AllocationCause::AssignmentMismatch => "予約の発行先と商品の割当が合いません",
+        AllocationCause::InstoreCodeMissing => "同じ元JAN の仲間がいますが、店内コードがありません",
+        AllocationCause::SalesNumberMissing => "元JAN も店内コードもありません",
+        AllocationCause::NumberConflict => "ほかの品の番号と同じです",
+        AllocationCause::PairConflict => "ほかの店内コードと仲間番号・枝番が同じです",
+    };
+    let number = issue.number.as_deref().unwrap_or("（番号なし）");
+    match &issue.counterpart {
+        Some(counterpart) => format!("{product}（番号 {number}）: {cause}（相手: {counterpart}）"),
+        None => format!("{product}（番号 {number}）: {cause}"),
+    }
+}
+
+/// 試験用: 既にある品に、部門 `department`・仲間 `group_no`・枝番 `branch_no` の店内コードを、商品と予約の両方に付ける
+/// （割当の合う形）。`product_code` に品が無ければ予約だけを作る（復元で品が欠けた形）。付けた 13 桁を返す
+#[cfg(test)]
+pub(crate) fn reserve_for_test(
+    conn: &DbConnection,
+    product_code: &str,
+    department: i64,
+    group_no: i64,
+    branch_no: i64,
+) -> String {
+    let code = compose(department, group_no, branch_no);
+    conn.execute(
+        "UPDATE products SET instore_code = ?1 WHERE product_code = ?2",
+        [&code, product_code],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT OR IGNORE INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1000)",
+        [group_no],
+    )
+    .unwrap();
+    instore_code_repo::insert_reservation(
+        conn,
+        &Reservation {
+            group_no,
+            branch_no,
+            product_code: product_code.to_string(),
+            instore_code: code.clone(),
+        },
+        None,
+    )
+    .unwrap();
+    code
 }
 
 #[cfg(test)]
@@ -939,6 +1066,81 @@ mod tests {
             )
             .unwrap();
         assert_eq!(reservations, 1);
+    }
+
+    #[test]
+    fn test_sales_lookup_req101_refused_numbers_are_not_rescued_by_jan() {
+        // REQ-101 / 30 §4.3 / D-188（Test Plan sales_lookup）: 品が欠けた番号・発行先の違う番号は、同じ数字を元JAN に
+        // 持つ品が居ても元JAN で救わず、理由・キー・番号を返す
+        let (_dir, conn) = setup_test_db();
+        let gone = reserve_for_test(&conn, "SL-GONE", 1, 5, 1);
+        seed_product(&conn, "SL-JAN");
+        conn.execute(
+            "UPDATE products SET jan_code = ?1 WHERE product_code = 'SL-JAN'",
+            [&gone],
+        )
+        .unwrap();
+        match find_products_by_sales_number(&conn, &gone).unwrap() {
+            SalesNumberLookup::Refused(refused) => assert_eq!(
+                refused,
+                refusal(AssignmentRefusalReason::ProductMissing, "SL-GONE", &gone)
+            ),
+            SalesNumberLookup::Products(products) => panic!("商品を渡した: {products:?}"),
+        }
+        seed_product(&conn, "SL-P");
+        seed_product(&conn, "SL-Q");
+        let moved = reserve_for_test(&conn, "SL-P", 1, 6, 1);
+        conn.execute(
+            "UPDATE instore_code_reservations SET product_code = 'SL-Q' WHERE product_code = 'SL-P'",
+            [],
+        )
+        .unwrap();
+        match find_products_by_sales_number(&conn, &moved).unwrap() {
+            SalesNumberLookup::Refused(refused) => assert_eq!(
+                refused,
+                refusal(AssignmentRefusalReason::Mismatch, "SL-Q", &moved)
+            ),
+            SalesNumberLookup::Products(products) => panic!("商品を渡した: {products:?}"),
+        }
+    }
+
+    #[test]
+    fn test_entry_routing_req401_number_lookup_by_jan_stays_in_named_files() {
+        // REQ-401 / AC9 の片付け（Test Plan entry_routing）: 元JAN で品を直接引く `find_by_jan_code(` は、試験の file を
+        // 除くと product_repo・instore_code・product_service・product_service/batch の 4 file にだけある。売上・返品・
+        // 棚卸しの入口は番号から品を引く 1 つの関数を通る
+        fn walk(dir: &std::path::Path, root: &std::path::Path, hits: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if name.starts_with("tests") {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(&path, root, hits);
+                } else if name.ends_with(".rs")
+                    && std::fs::read_to_string(&path)
+                        .unwrap()
+                        .contains(&["find_by_jan_code", "("].concat())
+                {
+                    let relative = path.strip_prefix(root).unwrap();
+                    hits.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut hits = Vec::new();
+        walk(&root, &root, &mut hits);
+        hits.sort();
+        assert_eq!(
+            hits,
+            [
+                "biz/instore_code.rs",
+                "biz/product_service.rs",
+                "biz/product_service/batch.rs",
+                "db/product_repo.rs",
+            ]
+        );
     }
 
     #[test]

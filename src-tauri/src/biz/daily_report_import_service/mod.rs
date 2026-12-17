@@ -14,6 +14,8 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use bulk::commit_register_sd_bulk_import;
+#[cfg(test)]
+pub(crate) use bulk::scan_z004;
 #[allow(unused_imports)]
 pub use commit::commit_daily_report_import;
 #[allow(unused_imports)]
@@ -32,11 +34,11 @@ pub use rollback::rollback_daily_report_import;
 #[allow(unused_imports)]
 pub use scan::scan_register_sd_daily_reports;
 
-use crate::biz::csv_import_service::ImportResult;
+use crate::biz::csv_import_service::{ImportResult, MatchedRow, RowAnswer, UnresolvedRow};
 use crate::biz::BizError;
 use crate::io::daily_report_parser::DailyReportSourceKind;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -197,6 +199,45 @@ pub struct DailyReportSdScan {
     pub z004_new_count: i64,
     /// snapshot の z004_unreadable_files の数
     pub z004_unreadable_count: i64,
+    /// 一括の対象の Z004 のうち、選ぶ行のある file ごとの選ぶ行（37 §37.9 手順 10。精算回数の昇順）
+    pub z004_unresolved: Vec<SdUnresolvedFile>,
+}
+
+/// SD の 1 本の Z004 の選ぶ行（45 §45.6a。回答は file の hash ごとに効く）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SdUnresolvedFile {
+    pub file_hash: String,
+    pub sd_relative_path: String,
+    /// 精算日（YYYY-MM-DD）
+    pub settlement_date: String,
+    pub rows: Vec<UnresolvedRow>,
+}
+
+/// 1 本の Z004 への回答（45 §45.6c。回答の形は 41 §17.5 と同じ）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
+#[serde(deny_unknown_fields)]
+pub struct FileAnswers {
+    pub file_hash: String,
+    pub answers: Vec<RowAnswer>,
+}
+
+/// 止まったときのやり直し方（37 §37.10、TD-1247 (2)）。画面は値で案内を選ぶ（message の文字列で分けない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryKind {
+    /// SD を読み直す（対象の増減・候補の変化）
+    Reread,
+    /// 同じ読取りのまま、もう一度押す（写しの失敗・DB の失敗ほか）
+    PressAgain,
+}
+
+/// 確定の失敗のやり直し方。読み込みの後に状況が変わった（`PreviewChanged`）なら読み直し、ほかは同じ読み込みで押し直す。
+/// 日報の 1 件ずつの確定（CMD-12）も、この値で preview の cache を消すかを決める（45 §45.4 手順 7）
+pub(crate) fn retry_of(error: &BizError) -> RetryKind {
+    match error {
+        BizError::PreviewChanged(_) => RetryKind::Reread,
+        _ => RetryKind::PressAgain,
+    }
 }
 
 /// scan の EJ の数（37 §37.10）。55 UI-07-D17 のボタンの条件と一覧の文
@@ -225,6 +266,10 @@ pub struct RegisterSdBulkResult {
     pub items: Vec<RegisterSdBulkItem>,
     /// 処理の後に、scan と同じ判定で数え直した snapshot の z004_files の一括の対象の残りの数（UI-07-D17 の表示を合わせる）
     pub z004_new_count: i64,
+    /// 止まったとき（確定の前に全体を拒んだ・項目が Failed で止まった）のやり直し方。止まらなければ None
+    pub retry: Option<RetryKind>,
+    /// この押下で確定した Z004 の file の hash（CMD-12 が同じ読取りの cache に足し、画面は答える対象から外す）
+    pub committed_z004_hashes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -318,6 +363,14 @@ pub struct DailyReportSdScanSnapshot {
     pub z004_files: Vec<SdSourceFile>,
     /// 手順 10 で bytes を得られなかった・形の外れた Z004 の相対 path（まとめずに 1 本ずつ）
     pub z004_unreadable_files: Vec<String>,
+    /// 読取りの時の一括の対象の Z004 の file の hash（37 §37.10 手順 1 (b)。TD-1247 (3)）
+    pub z004_target_hashes: BTreeSet<String>,
+    /// 対象の Z004 の file の hash ごとに、読取りの時の全部の行と候補（32 §15.2 と同じ形。候補が 0 件の行も残す）
+    pub z004_rows_by_hash: HashMap<String, Vec<MatchedRow>>,
+    /// 読取りの時の選ぶ行（wire の `z004_unresolved` と同じ。一括の回答を照らす）
+    pub z004_unresolved: Vec<SdUnresolvedFile>,
+    /// この読取りの押下で確定した Z004 の hash（CMD-12 が一括の結果から足す。BIZ は読むだけ）
+    pub committed_z004_hashes: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]

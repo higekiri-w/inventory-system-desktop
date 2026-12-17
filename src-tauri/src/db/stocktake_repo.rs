@@ -523,9 +523,10 @@ pub fn find_stocktake_item_with_parent_status(
     }
 }
 
-/// 商品コードまたはJANコードで棚卸し明細を1件取得する
+/// 商品キー（不変キー）の完全一致で棚卸し明細を1件取得する
 ///
-/// UI-10-D2 / 73 §73.8: 同一JANで複数候補がある場合は si.id ASC の先頭を返す。
+/// 20 §2.11 / 35 §20.4: 番号（元JAN・店内コード）では引かない。番号から品を引くのは BIZ の
+/// `instore_code::find_products_by_sales_number` だけ（指定済みのキーはバーコードの解決を通さない）。
 pub fn find_stocktake_item_by_code(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -538,8 +539,7 @@ pub fn find_stocktake_item_by_code(
          FROM stocktake_items si
          JOIN products p ON si.product_code = p.product_code
          JOIN departments d ON p.department_id = d.id
-         WHERE si.stocktake_id = ?1
-           AND (si.product_code = ?2 OR p.jan_code = ?2)
+         WHERE si.stocktake_id = ?1 AND si.product_code = ?2
          ORDER BY si.id ASC
          LIMIT 1",
     )?;
@@ -1164,15 +1164,20 @@ mod tests {
 
     #[test]
     fn test_find_stocktake_item_by_code_req205_jan_code_match() {
-        // REQ-205: 棚卸し（JANコード完全一致で棚卸し明細を取得）
+        // REQ-205 / 20 §2.11（期待を直した。Test Plan の最初の表）: repo は商品キーの完全一致だけで明細を返し、
+        // 元JAN では引かない（番号から品を引くのは BIZ の find_products_by_sales_number。固有の JAN の品の明細が
+        // 見つかることは BIZ の stocktake_lookup が確かめる）
         let (_dir, conn) = setup_test_db();
         seed_product_with_jan(&conn, "FJ-001", Some("4900000000002"));
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
         let item_id = seed_stocktake_item(&conn, st_id, "FJ-001", 7, Some(6));
 
-        let result = find_stocktake_item_by_code(&conn, st_id, "4900000000002").unwrap();
-
-        let item = result.expect("JAN一致の棚卸し明細が返るべき");
+        assert!(find_stocktake_item_by_code(&conn, st_id, "4900000000002")
+            .unwrap()
+            .is_none());
+        let item = find_stocktake_item_by_code(&conn, st_id, "FJ-001")
+            .unwrap()
+            .expect("商品キーの完全一致の明細が返るべき");
         assert_eq!(item.id, item_id);
         assert_eq!(item.product_code, "FJ-001");
         assert_eq!(item.actual_count, Some(6));
@@ -1193,7 +1198,8 @@ mod tests {
 
     #[test]
     fn test_find_stocktake_item_by_code_req205_same_jan_returns_lowest_item_id() {
-        // REQ-205: 棚卸し（同一JAN複数候補は ORDER BY si.id ASC LIMIT 1 で決定的に返す）
+        // REQ-205 / 35 §20.4（期待を直した。Contract Ledger の stocktake_lookup）: 共有の元JAN では先頭の明細を
+        // 返さない（候補の集合は BIZ が返す）。指定済みの商品キーは、同じ元JAN の仲間が居てもその品の明細を返す
         let (_dir, conn) = setup_test_db();
         seed_product_with_jan(&conn, "FD-001", Some("4900000000004"));
         seed_product_with_jan(&conn, "FD-002", Some("4900000000004"));
@@ -1202,11 +1208,14 @@ mod tests {
         let second_item_id = seed_stocktake_item(&conn, st_id, "FD-001", 7, None);
         assert!(first_item_id < second_item_id);
 
-        let result = find_stocktake_item_by_code(&conn, st_id, "4900000000004").unwrap();
-
-        let item = result.expect("同一JAN候補のうち最小 si.id の明細が返るべき");
-        assert_eq!(item.id, first_item_id);
-        assert_eq!(item.product_code, "FD-002");
+        assert!(find_stocktake_item_by_code(&conn, st_id, "4900000000004")
+            .unwrap()
+            .is_none());
+        let item = find_stocktake_item_by_code(&conn, st_id, "FD-001")
+            .unwrap()
+            .expect("指定済みの商品キーの明細が返るべき");
+        assert_eq!(item.id, second_item_id);
+        assert_eq!(item.product_code, "FD-001");
     }
 
     #[test]

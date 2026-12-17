@@ -195,6 +195,12 @@ fn test_response_only_enum_wire_serialize_req303_req501() {
         (CsvImportErrorType::InvalidFormat, "invalid_format"),
         (CsvImportErrorType::InvalidJan, "invalid_jan"),
         (CsvImportErrorType::InvalidNumber, "invalid_number"),
+        (CsvImportErrorType::PossibleOffset, "possible_offset"),
+        (CsvImportErrorType::Undecidable, "undecidable"),
+        (
+            CsvImportErrorType::AssignmentMismatch,
+            "assignment_mismatch",
+        ),
     ] {
         assert_serialize(value, wire);
     }
@@ -315,6 +321,9 @@ fn test_canonical_wire_matches_serde_req202_req203_req204_req303_req401() {
     parity!(CsvImportErrorType::InvalidFormat);
     parity!(CsvImportErrorType::InvalidJan);
     parity!(CsvImportErrorType::InvalidNumber);
+    parity!(CsvImportErrorType::PossibleOffset);
+    parity!(CsvImportErrorType::Undecidable);
+    parity!(CsvImportErrorType::AssignmentMismatch);
     parity!(ProductTaxRate::Rate10);
     parity!(ProductTaxRate::Rate8);
     parity!(ProductTaxRate::Rate0);
