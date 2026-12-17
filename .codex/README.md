@@ -243,4 +243,4 @@ If Codex Desktop does not auto-load project rules in a given version, copy or im
 
 ## PR evidence helper
 
-[merge-evidence](../docs/agent-guidance/merge-evidence.md)の手順でhelperを使う: `python3 scripts/pr-gate.py status|capture|record|ready|merge --pr NUMBER`。statusはread-only、captureはignored `.local/pr-gate/`、record/Ready/mergeは既存の明示承認範囲だけで実行する。helperは設定・権限を変更しない。
+[merge-evidence](../docs/agent-guidance/merge-evidence.md)の手順でhelperを使う: `python3 scripts/pr-gate.py status|capture|record|ready|merge --pr NUMBER`。statusはread-only、captureはignored `.local/pr-gate/`、record・Ready・merge の承認の要否は、[承認の境界](../docs/agent-guidance/approval-boundaries.md) と merge-evidence の実行手順に従う。helperは設定・権限を変更しない。

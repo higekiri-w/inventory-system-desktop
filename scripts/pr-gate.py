@@ -58,11 +58,13 @@ DEPENDENCIES = frozenset({'package.json', 'package-lock.json', '.npmrc'})
 # nothing and is never read.
 AGENTS, WORKFLOW_DOC = 'AGENTS.md', 'docs/DEV_WORKFLOW.md'
 MANUAL_DOC, MERGE_DOC = 'docs/AGENT_OPERATING_MANUAL.md', 'docs/agent-guidance/merge-evidence.md'
+APPROVAL_DOC = 'docs/agent-guidance/approval-boundaries.md'
 PROTECTED = {
     'merge-via-helper': (AGENTS, ('## Working Rules',), 'item'),
     'no-weakening-tests': (AGENTS, ('## Working Rules',), 'item'),
     'no-patching-boundaries': (AGENTS, ('## Working Rules',), 'item'),
-    'approval-boundaries': (AGENTS, ('## Decision and Approval Boundaries',), 'section'),
+    'approval-entry': (AGENTS, ('## Decision and Approval Boundaries',), 'section'),
+    'approval-boundaries': (APPROVAL_DOC, ('## 承認と委任',), 'section'),
     'safety': (AGENTS, ('## Safety',), 'section'),
     'npm-supply-chain': (AGENTS, ('## npm 供給網ガード（D-030）',), 'section'),
     'r2-boundary-question': (WORKFLOW_DOC, ('## Risk Tiers', '### Risk ごとの最小の流れ'), 'item'),
@@ -91,7 +93,7 @@ PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-sa
                             r'|(?:.+/)?\.claude(?:/(?:rules|agents|hooks)(?:/.+)?|/settings(?:\.local)?\.json)?|.+/\.codex(?:/.+)?)')
 RETRY = '再実行し、続くなら取得の原因を直す'
 HEADING = re.compile(r'(#{1,6}) (?!(?:.*[ \t])?#+$)\S.*')  # D-185 (S2): the one heading form a defined file takes
-# D-186 (S1): the raw HTML starts the 4 defined files hold outside their marker lines (`git grep -ohE
+# D-186 (S1): the raw HTML starts the 5 defined files hold outside their marker lines (`git grep -ohE
 # '<[A-Za-z/!?][^>]*>?'` over them, 2026-12-08); none names an HTML element. Adding one is R3: a changed line never
 # holds a raw HTML start, so the no-packet route cannot.
 PLACEHOLDERS = ('<P3 だけと裁定した pointer>', '<REVIEWED_HEAD>', '<SHA>', '<active な packet>', '<candidate>', '<outcome>',

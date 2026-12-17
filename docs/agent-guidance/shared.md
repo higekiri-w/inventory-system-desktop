@@ -1,6 +1,6 @@
 # Codex / OpenAI Shared Contract
 
-[AGENTS.md](../../AGENTS.md) が共通の権限・安全・読書ルート、[DEV_WORKFLOW.md](../DEV_WORKFLOW.md) がRisk・phase・gate、対象Plan Packetが現在の変更範囲を所有する。ここに別の契約を複製しない。
+[AGENTS.md](../../AGENTS.md) が共通の安全・読書ルートと権限の一覧、[承認の境界](approval-boundaries.md) が権限の本文、[DEV_WORKFLOW.md](../DEV_WORKFLOW.md) がRisk・phase・gate、対象Plan Packetが現在の変更範囲を所有する。ここに別の契約を複製しない。
 
 モデル補助を適用するときは、許可済み作業の完遂と必要な検証を支えるものか確認する。Skillが依頼を止めたり逸らしたりする場合は、実際に読んだ指示を示し、規定と解釈を区別する。ユーザーの明示指示を優先し、解消済みの承認を再度求めない。
 
