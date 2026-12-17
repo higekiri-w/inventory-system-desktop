@@ -2141,16 +2141,17 @@ mod instore_paper {
     fn seeded_db() -> (tempfile::TempDir, DbConnection, Keys) {
         let (dir, mut conn) = setup_test_db();
         let jan_ab = synthetic_jan("20", 1);
+        // A・B の品名は全角 11 字より長く、色は末尾だけで違える（60265 の 1 行で切れたときの見え方を L3 で owner が見る）
         let a = create(
             &mut conn,
-            request("合成 毛糸 赤", Some(jan_ab.clone()), true),
+            request("合成 並太毛糸 メリノウール 赤", Some(jan_ab.clone()), true),
         );
         // 同じ元JAN の色: 画面と同じく、表示された候補（A）を確認して送る。A にも店内コードが付く
         let b = create(
             &mut conn,
             ProductCreateRequest {
                 confirmed_candidate_keys: Some(vec![a.clone()]),
-                ..request("合成 毛糸 青", Some(jan_ab), true)
+                ..request("合成 並太毛糸 メリノウール 青", Some(jan_ab), true)
             },
         );
         let c = create(&mut conn, request("合成 ボタン", None, true));

@@ -1126,6 +1126,13 @@ mod tests {
         .unwrap();
     }
 
+    /// 割当は合うが検査数字だけが違う番号（S-CHECK に入れ、期待にもこの値を使う）
+    fn bad_check_code() -> String {
+        let mut code = compose(1, 9, 1);
+        code.replace_range(12..13, if code.ends_with('0') { "1" } else { "0" });
+        code
+    }
+
     /// 表とラベルの試験の DB（Test Plan instore_barcodes の (a)(b)）
     fn seed_barcode_world(conn: &DbConnection) {
         const JAN_SHARED: &str = "4901234567887";
@@ -1149,6 +1156,10 @@ mod tests {
         set_product(conn, "A003", "jan_code", Some(JAN_SHARED));
         set_product(conn, "A004", "is_discontinued", Some("1"));
         set_product(conn, "A005", "plu_target", Some("0"));
+        // 別の元JAN の品。商品コードは A001 より前で、元JAN は後（元JAN の順と商品コードの順が逆）
+        assign(conn, "A000", &compose(1, 20, 1), 20);
+        set_product(conn, "A000", "name", Some("毛糸 緑"));
+        set_product(conn, "A000", "jan_code", Some("4912345678904"));
 
         // (b) 予約だけが残るキー（商品が無い）
         conn.execute(
@@ -1209,8 +1220,7 @@ mod tests {
         )
         .unwrap();
         // 割当は合うが形の正しくない番号: 検査数字の違い・部門 22・仲間番号 0・枝番 0
-        let mut bad_check = compose(1, 9, 1);
-        bad_check.replace_range(12..13, if bad_check.ends_with('0') { "1" } else { "0" });
+        let bad_check = bad_check_code();
         for (index, (key, code)) in [
             ("S-CHECK", bad_check.as_str()),
             ("S-DEPT22", "2422000010014"),
@@ -1249,8 +1259,8 @@ mod tests {
     /// (a)(b) の期待を照らす（(d) は書込みを拒む接続で同じものを呼ぶ）
     fn assert_barcode_world(conn: &DbConnection) {
         use InstoreBarcodeExcludedReason as R;
-        // (a) キーの逆の順で渡しても、元JAN の仲間ごと（仲間の中は商品コードの順）、その後に元JAN の無い品
-        let result = get_instore_barcodes(conn, &keys(&["A003", "A002", "A001"])).unwrap();
+        // (a) キーの逆の順で渡しても、元JAN の仲間ごと（元JAN の順、仲間の中は商品コードの順）、その後に元JAN の無い品
+        let result = get_instore_barcodes(conn, &keys(&["A003", "A002", "A001", "A000"])).unwrap();
         let verified =
             |key: &str, name: &str, jan: Option<&str>, code: String| InstoreBarcodeVerified {
                 product_code: key.to_string(),
@@ -1263,6 +1273,7 @@ mod tests {
             [
                 verified("A001", "毛糸 赤", Some("4901234567887"), compose(1, 1, 1)),
                 verified("A003", "毛糸 青", Some("4901234567887"), compose(1, 2, 1)),
+                verified("A000", "毛糸 緑", Some("4912345678904"), compose(1, 20, 1)),
                 verified("A002", "ボタン", None, compose(1, 3, 1)),
             ]
         );
@@ -1297,7 +1308,7 @@ mod tests {
         let result = get_instore_barcodes(conn, &keys(&input)).unwrap();
         assert!(result.verified.is_empty(), "{:?}", result.verified);
         let name = Some("テスト商品");
-        let bad_check = &result.excluded[10].instore_code;
+        let bad_check = bad_check_code();
         assert_eq!(
             result.excluded,
             [
@@ -1376,7 +1387,7 @@ mod tests {
                     "S-CHECK",
                     name,
                     None,
-                    bad_check.as_deref(),
+                    Some(&bad_check),
                     R::InvalidNumber,
                     None
                 ),

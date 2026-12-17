@@ -8,8 +8,16 @@ import { render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import type { ProductWithRelations } from "@/lib/bindings";
 import { makeMockProductWithRelations } from "../lib/test-fixtures";
+import { useRowSelection } from "../paper/useRowSelection";
 import { ProductTable } from "./ProductTable";
+
+/** 商品一覧と同じく、選び方の部品を渡した表（店で使う行の構造） */
+function SelectableTable({ items }: { items: ProductWithRelations[] }) {
+  const selection = useRowSelection(items.map((item) => item.product_code));
+  return <ProductTable items={items} selection={selection} />;
+}
 
 const REPO_ROOT = join(__dirname, "../../../..");
 const PRODUCT_TABLE_SOURCE = readFileSync(
@@ -172,14 +180,16 @@ describe("ProductTable (UI-01a-D6 / UI-01a-D8)", () => {
   });
 
   it("GA3a-1: product code td's inner div carries w-32/whitespace-normal/break-all; outer td carries min-w-36 (belt), no w-28", () => {
-    render(<ProductTable items={[makeMockProductWithRelations({ product_code: "P-090" })]} />);
+    render(<SelectableTable items={[makeMockProductWithRelations({ product_code: "P-090" })]} />);
     const cell = screen.getByText("P-090").closest("td");
     if (cell === null) throw new Error("cell not found");
     const cellTokens = cell.className.split(/\s+/);
     expect(cellTokens).toContain("min-w-36");
     expect(cellTokens).not.toContain("w-28");
     expect(cellTokens).not.toContain("max-w-36");
-    const wrapper = screen.getByText("P-090");
+    // 選択の印と商品コードを包む、td の直下の要素
+    const wrapper = cell.firstElementChild;
+    if (wrapper === null) throw new Error("wrapper not found");
     const wrapperTokens = wrapper.className.split(/\s+/);
     expect(wrapperTokens).toContain("w-32");
     expect(wrapperTokens).toContain("whitespace-normal");

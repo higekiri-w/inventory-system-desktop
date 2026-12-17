@@ -4,6 +4,8 @@
 // module の並びと番号の文字を使う（同じ品の表とラベルで番号を違えない）。
 // 符号表は GS1 General Specifications の EAN-13 の L・G・R の組と、先頭の数字ごとの左の組の選び方。
 
+import { validateJanCode } from "../lib/jan-code";
+
 /** 左の組（奇数のパリティ） */
 const L_CODES = [
   "0001101",
@@ -65,14 +67,9 @@ function digitsOf(code: string): number[] {
   return Array.from(code, Number);
 }
 
-/** 13 桁で検査数字が合うか */
+/** 13 桁で検査数字が合うか（検査数字の計算は JAN の入力の検査と同じ validateJanCode） */
 export function isEan13(code: string): boolean {
-  if (!/^\d{13}$/.test(code)) return false;
-  const digits = digitsOf(code);
-  const sum = digits
-    .slice(0, 12)
-    .reduce((total, digit, index) => total + digit * (index % 2 === 0 ? 1 : 3), 0);
-  return (10 - (sum % 10)) % 10 === digits[12];
+  return code.length === 13 && validateJanCode(code) === null;
 }
 
 /** 13 桁の番号から、バーの module の並びと番号の文字を作る。形の正しくない番号は描かない */
