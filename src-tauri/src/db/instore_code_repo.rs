@@ -168,11 +168,17 @@ pub(crate) fn insert_csv_line(
     line_no: i64,
     instore_code: &str,
 ) -> Result<(), DbError> {
-    conn.execute(
+    let written = conn.execute(
         "INSERT INTO instore_code_csv_lines (csv_content_hash, csv_line_no, instore_code)
          VALUES (?1, ?2, ?3)",
         params![content_hash, line_no, instore_code],
     )?;
+    // trigger の RAISE(IGNORE) などで error なしに 0 行で終わっても、対応を書けたことにしない（準備も復元も全体を戻す）
+    if written != 1 {
+        return Err(DbError::QueryFailed(format!(
+            "準備の対応を書けませんでした（書いた行: {written}）"
+        )));
+    }
     Ok(())
 }
 

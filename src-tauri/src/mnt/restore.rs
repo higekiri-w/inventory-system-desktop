@@ -664,6 +664,12 @@ fn carry_instore_record(
         None => (backup_tables.carry_csv_lines(None), Some("1"), None),
     };
     instore_code_repo::replace_allocation(tx, &tables)?;
+    // trigger の RAISE(IGNORE) などで書込みが error なしに 0 行で終わっても、予約や対応の欠けた採番表を公開しない（手順 8 へ）
+    if instore_code_repo::read_allocation(tx)? != tables {
+        return Err(DbError::QueryFailed(
+            "採番表を書き戻した結果が、採った一式と違います".to_string(),
+        ));
+    }
     set(ISSUE_WAIT_KEY, wait)?;
     set(ISSUE_BASELINE_KEY, baseline)?;
     // 6. 割当の検査: 同じキーで番号が空なら戻す。一致は保つ。不一致・欠落は予約を残す（入口の割当検査が拒む）
@@ -3958,6 +3964,87 @@ mod tests {
             instore_code_repo::read_allocation(&reopened).unwrap(),
             before
         );
+    }
+
+    /// 控えに、`table` への INSERT を error なしに 0 行で終わらせる trigger を入れてから戻す。復元は `Recovered` で
+    /// 止まり、その理由に `reason` がある。戻り値は、開き直した元の DB
+    fn restore_ignoring_inserts(
+        conn: DbConnection,
+        backup: &Path,
+        db_path: &Path,
+        table: &str,
+        reason: &str,
+    ) -> DbConnection {
+        rusqlite::Connection::open(backup)
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TRIGGER ignore_inserts BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
+            ))
+            .unwrap();
+        match restore_backup(conn, backup, db_path, allows_pair) {
+            Err(RestoreError::Recovered(message)) => {
+                assert!(message.contains(reason), "{message}")
+            }
+            other => panic!("Recovered が期待されるが {other:?}"),
+        }
+        assert_no_restore_artifacts(&RestorePaths::new(db_path));
+        db::open_existing_database(db_path.to_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn test_restore_csv_lines_req901_ignored_line_write_recovers_current_db() {
+        // REQ-901 / REQ-104 / 71 §71.7 手順 6a の 5・8（MNT-01-D5）: 対応の書込みが error なしに 0 行で終わっても
+        // 復元を成功にせず、元の DB へ戻す（AC4 の f と同じ控え。予約と対応の全行は復元の前と同じ）
+        let (dir, db_path, mut conn) = csv_store();
+        let j = jan(167);
+        seed_jan_product(&conn, "N-1", Some(&j), false);
+        let backup = take_backup(&conn, &dir.path().join("backup"));
+        prepare_copy(&mut conn, &two_colors(&j, "訂正前")).unwrap();
+        let before = instore_code_repo::read_allocation(&conn).unwrap();
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM instore_code_csv_lines"),
+            2
+        );
+
+        let reopened = restore_ignoring_inserts(
+            conn,
+            &backup,
+            &db_path,
+            "instore_code_csv_lines",
+            "準備の対応を書けませんでした",
+        );
+
+        assert_eq!(
+            instore_code_repo::read_allocation(&reopened).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn test_restore_csv_lines_req901_ignored_reservation_write_recovers_current_db() {
+        // REQ-901 / REQ-104 / 71 §71.7 手順 6a の 5・8（MNT-01-D5）: 控えの採番表を採る復元で、予約の書込みが error なしに
+        // 0 行で終わっても復元を成功にせず、元の DB（初期のまま）へ戻す。控えは、商品 1 品と番号＝商品キーの予約 1 件
+        let (backup_dir, _, mut source) = csv_store();
+        let (red, _, _) = red_blue();
+        register(&mut source, &red);
+        let backup = take_backup(&source, &backup_dir.path().join("backup"));
+        let (_dir, db_path, conn) = csv_store();
+        let before = instore_code_repo::read_allocation(&conn).unwrap();
+        assert!(before.is_initial());
+
+        let reopened = restore_ignoring_inserts(
+            conn,
+            &backup,
+            &db_path,
+            "instore_code_reservations",
+            "採番表を書き戻した結果が、採った一式と違います",
+        );
+
+        assert_eq!(
+            instore_code_repo::read_allocation(&reopened).unwrap(),
+            before
+        );
+        assert_eq!(count(&reopened, "SELECT COUNT(*) FROM products"), 0);
     }
 
     /// 赤（商品コードも元JAN も空の 1 品）を準備・確定した DB の控えを、同じ DB に戻す。戻り値は赤の商品コード
