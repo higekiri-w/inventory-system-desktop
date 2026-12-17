@@ -2091,7 +2091,8 @@ mod instore_code {
 
 /// ③ 売上・返品・棚卸しの店内コード対応の L3 の入力物（Plan Packet instore-code-sales（docs/plans、2026-12-16） の
 /// `## L3` と S11。合成の値だけ）。品と番号と精算回数は固定で、日付だけを T から作る。元JAN と店内コードは検査数字が合う。
-/// 在庫は、L3 の行ごとに `sales-db/inventory.db` の新しい写しから始めたときの値（下の読み戻しの試験が確かめる）。
+/// 在庫は、最初の 3 行（選ぶ行・結果と記録・取り消して選び直す）を `sales-db/inventory.db` の 1 つの新しい写しで続けて行い、
+/// ほかの行はそれぞれ新しい写しから始めたときの値（下の読み戻しの試験が確かめる）。
 ///
 /// | 品 | 品名 | 元JAN | 店内コード | 在庫連動 | 操作の前 | 単独の Z004 の後 | SD の一括の後 | 返品の保存の後 → 精算 304 の後 |
 /// |---|---|---|---|---|---|---|---|---|
@@ -2284,7 +2285,7 @@ mod instore_sales {
         .unwrap();
     }
 
-    /// 作った DB の写しを開く（L3 の行ごとに、まだ使っていない写しを使う）
+    /// 作った DB の新しい写しを開く（L3 の最初の 3 行は 1 つの写しで続け、ほかの行はそれぞれ新しい写し）
     fn open_copy(out: &Path, work: &Path, name: &str) -> DbConnection {
         let path = work.join(format!("{name}.db"));
         std::fs::copy(out.join("sales-db/inventory.db"), &path).unwrap();
