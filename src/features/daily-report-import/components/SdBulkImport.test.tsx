@@ -417,7 +417,7 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
     },
   );
 
-  it("U2 REQ-401: Z004 の行は精算日（無ければ file 名）で名指し、部分成功は label を分けて取り込まなかった行を出す", () => {
+  it("U2 REQ-401: Z004 の行は精算日と SD の中の相対パス（精算日が無ければ相対パスだけ）で名指し、部分成功は label を分けて取り込まなかった行を出す", () => {
     const response: RegisterSdBulkResponse = {
       z004_new_count: 0,
       retry: null,
@@ -445,7 +445,7 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
     const rows = within(screen.getByRole("list", { name: "まとめて取り込んだ結果" })).getAllByRole(
       "listitem",
     );
-    expect(rows[0]).toHaveTextContent("商品別の売上（Z004） Z004_22 .CSV");
+    expect(rows[0]).toHaveTextContent("商品別の売上（Z004） XZ\\2026\\03\\Z004_22 .CSV");
     expect(rows[0]).toHaveTextContent("取り込みませんでした");
     expect(rows[0]).toHaveTextContent(
       "「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください",
@@ -598,42 +598,53 @@ describe("sd_unresolved REQ-401 SdBulkImport", () => {
     expect(button).toBeDisabled();
   });
 
-  it("sd_unresolved REQ-401 / SPEC-STK-CNT-D4: two settlements on the same day get different headings and result rows by file name", () => {
-    const sameDay = (hash: string, name: string) => ({
-      ...unresolvedFile(hash, "2026-03-10"),
-      sd_relative_path: `XZ\\2026\\03\\${name}`,
-    });
-    const scan: DailyReportSdScan = {
-      ...scanWithFiles,
-      z004_unresolved: [sameDay("h10", "Z004_10 .CSV"), sameDay("h11", "Z004_10A.CSV")],
-    };
-    const failedAt = (name: string) => ({
-      source: {
-        type: "Z004" as const,
-        sd_relative_path: `XZ\\2026\\03\\${name}`,
-        settlement_date: "2026-03-10",
-      },
-      outcome: { type: "Skipped" as const, message: "同じ文" },
-    });
-    renderSd(
-      scan,
-      {},
-      {
-        z004_new_count: 2,
-        retry: null,
-        committed_z004_hashes: [],
-        items: [failedAt("Z004_10 .CSV"), failedAt("Z004_10A.CSV")],
-      },
-    );
-    const first = screen.getByRole("region", { name: /2026-03-10（Z004_10 \.CSV）/ });
-    const second = screen.getByRole("region", { name: /2026-03-10（Z004_10A\.CSV）/ });
-    expect(first).not.toBe(second);
-    const rows = within(screen.getByRole("list", { name: "まとめて取り込んだ結果" })).getAllByRole(
-      "listitem",
-    );
-    expect(rows[0]).toHaveTextContent("商品別の売上（Z004） 2026-03-10（Z004_10 .CSV）");
-    expect(rows[1]).toHaveTextContent("商品別の売上（Z004） 2026-03-10（Z004_10A.CSV）");
-  });
+  it.each([
+    ["different suffixes", "XZ\\2026\\03\\Z004_20 .CSV", "XZ\\2026\\03\\Z004_20A.CSV"],
+    [
+      "the same name in different month folders",
+      "XZ\\2026\\03\\Z004_20 .CSV",
+      "XZ\\2026\\02\\Z004_20 .CSV",
+    ],
+  ])(
+    "sd_unresolved REQ-401 / SPEC-STK-CNT-D4: two settlements on the same day with %s get different headings and result rows by SD relative path",
+    (_label, firstPath, secondPath) => {
+      const sameDay = (hash: string, path: string) => ({
+        ...unresolvedFile(hash, "2026-03-20"),
+        sd_relative_path: path,
+      });
+      const scan: DailyReportSdScan = {
+        ...scanWithFiles,
+        z004_unresolved: [sameDay("h10", firstPath), sameDay("h11", secondPath)],
+      };
+      const failedAt = (path: string) => ({
+        source: { type: "Z004" as const, sd_relative_path: path, settlement_date: "2026-03-20" },
+        outcome: { type: "Skipped" as const, message: "同じ文" },
+      });
+      renderSd(
+        scan,
+        {},
+        {
+          z004_new_count: 2,
+          retry: null,
+          committed_z004_hashes: [],
+          items: [failedAt(firstPath), failedAt(secondPath)],
+        },
+      );
+      const headings = screen
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label") ?? "")
+        .filter((label) => label.startsWith("商品別の売上（Z004）"));
+      expect(headings).toEqual([
+        `商品別の売上（Z004） 2026-03-20（${firstPath}）: どの品の売上かを選んでください`,
+        `商品別の売上（Z004） 2026-03-20（${secondPath}）: どの品の売上かを選んでください`,
+      ]);
+      const rows = within(
+        screen.getByRole("list", { name: "まとめて取り込んだ結果" }),
+      ).getAllByRole("listitem");
+      expect(rows[0]).toHaveTextContent(`商品別の売上（Z004） 2026-03-20（${firstPath}）`);
+      expect(rows[1]).toHaveTextContent(`商品別の売上（Z004） 2026-03-20（${secondPath}）`);
+    },
+  );
 
   it("sd_unresolved REQ-401: the bulk button waits until every file is answered", () => {
     const { button } = renderSd(scanWithFiles, { h10: { 8: { kind: "undecidable" } } });

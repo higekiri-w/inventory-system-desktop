@@ -50,13 +50,11 @@ export function allSdAnswered(
 }
 
 /**
- * Z004 の file の名指し: 精算日と file 名（`sd_relative_path` の最後の要素）。同じ日の別の精算（SPEC-STK-CNT-D4）を
- * 選ぶ行の表の見出しと結果の行で見分ける（55 UI-07-D17）。精算日が無ければ file 名だけ。
- * ponytail: 別の folder（`XZ` と `XZ_BKUP`）に同じ名前で中身の違う file があると見分けられない。起きたら相対 path を出す
+ * Z004 の file の名指し: 精算日と SD の中の相対パス（`sd_relative_path`）。同じ日の別の精算（SPEC-STK-CNT-D4）を、
+ * 別の folder の同じ名前の file でも、選ぶ行の表の見出しと結果の行で見分ける（55 UI-07-D17）。精算日が無ければ相対パスだけ。
  */
 function z004Name(settlementDate: string | null, sdRelativePath: string): string {
-  const fileName = sdRelativePath.split("\\").pop() ?? sdRelativePath;
-  return settlementDate === null ? fileName : `${settlementDate}（${fileName}）`;
+  return settlementDate === null ? sdRelativePath : `${settlementDate}（${sdRelativePath}）`;
 }
 
 /** 一覧の下の Z004 の行（EJ の行と同じ形。TD-997）と読めない Z004 の文（0 は出さない） */
