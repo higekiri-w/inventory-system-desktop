@@ -181,3 +181,21 @@
     display: none;
   }
 }
+
+/* 67 §67.12a（店内コードのラベル）: ラベルの紙は名前つきの @page（余白 0）で、日報と表の A4 の @page と分ける。
+   紙 1 枚を A4 の実寸の箱にし、片を紙の左上からの mm で置く（1 片を 2 枚の紙にまたがせない）。 */
+@page label-sheet {
+  size: A4 portrait;
+  margin: 0;
+}
+.label-sheet {
+  page: label-sheet;
+}
+.label-page {
+  width: 210mm;
+  height: 297mm;
+  break-after: page;
+}
+.label-page:last-child {
+  break-after: auto;
+}

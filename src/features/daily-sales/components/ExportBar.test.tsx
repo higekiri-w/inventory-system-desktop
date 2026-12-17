@@ -26,7 +26,7 @@ const mockGetSheet = vi.mocked(commands.getDailyReportSheet);
 const NOT_IMPORTED = "この日のレジ日報は未取込みのため、印刷できません。";
 // 56 UI-09a-D18 の Ctrl+P の案内
 const PRINT_NOTICE =
-  "この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から印刷してください。";
+  "この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から、店内コードの表とラベルは商品検索・一覧の画面から印刷してください。";
 const LABEL_CHANGED_LINE =
   "支払集計（Z002）：この日の精算の間で、帳票の行の名称か並びが変わっています。同じ名称の行が 2 行あれば、別々に足しています。";
 const UNSUMMED_LINE =

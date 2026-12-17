@@ -12,6 +12,12 @@ export const PRODUCT_DISCONTINUED_OPTIONS = [
   { value: "all", label: "すべて", payload: null },
   { value: "discontinued", label: "廃番のみ", payload: true },
 ] as const;
+/** 50 §50.4: レジに載せるか（D-189）。旧い `pending` と知らない値は「すべて」 */
+export const PRODUCT_PLU_OPTIONS = [
+  { value: "all", label: "すべて", payload: null },
+  { value: "on", label: "載せる", payload: true },
+  { value: "off", label: "載せない", payload: false },
+] as const;
 export const PRODUCT_SORT_OPTIONS = [
   { value: "product_code", label: "商品コード", payload: "ProductCode" },
   { value: "name", label: "商品名", payload: "Name" },
@@ -23,6 +29,7 @@ export const PRODUCT_SORT_DIRECTION_OPTIONS = [
   { value: "desc", label: "降順", payload: "Desc" },
 ] as const satisfies readonly { value: string; label: string; payload: SortOrder }[];
 export type ProductDiscontinuedMode = (typeof PRODUCT_DISCONTINUED_OPTIONS)[number]["value"];
+export type ProductPluMode = (typeof PRODUCT_PLU_OPTIONS)[number]["value"];
 export type ProductSortParam = (typeof PRODUCT_SORT_OPTIONS)[number]["value"];
 export type ProductSortDirParam = (typeof PRODUCT_SORT_DIRECTION_OPTIONS)[number]["value"];
 export type ProductPerPage = (typeof LIST_PER_PAGE_OPTIONS)[number];
@@ -34,6 +41,7 @@ function descriptorValues<
 }
 
 const PRODUCT_DISCONTINUED_VALUES = descriptorValues(PRODUCT_DISCONTINUED_OPTIONS);
+const PRODUCT_PLU_VALUES = descriptorValues(PRODUCT_PLU_OPTIONS);
 const PRODUCT_SORT_VALUES = descriptorValues(PRODUCT_SORT_OPTIONS);
 const PRODUCT_SORT_DIRECTION_VALUES = descriptorValues(PRODUCT_SORT_DIRECTION_OPTIONS);
 
@@ -41,6 +49,7 @@ export const productListSearchSchema = z.object({
   q: utf16String({ max: 100 }).optional().catch(undefined),
   dept: z.coerce.number().int().positive().optional().catch(undefined),
   discontinued: z.enum(PRODUCT_DISCONTINUED_VALUES).optional().catch(undefined),
+  plu: z.enum(PRODUCT_PLU_VALUES).optional().catch(undefined),
   sort: z.enum(PRODUCT_SORT_VALUES).optional().catch(undefined),
   dir: z.enum(PRODUCT_SORT_DIRECTION_VALUES).optional().catch(undefined),
   page: z.coerce.number().int().positive().optional().catch(undefined),
@@ -59,6 +68,7 @@ export interface ProductListSearchInput {
   q?: unknown;
   dept?: unknown;
   discontinued?: unknown;
+  plu?: unknown;
   sort?: unknown;
   dir?: unknown;
   page?: unknown;
@@ -73,6 +83,7 @@ export interface NormalizedProductListSearch {
   q: string | undefined;
   dept: number | undefined;
   discontinued: ProductDiscontinuedMode;
+  plu: ProductPluMode;
   sort: ProductSortParam;
   dir: ProductSortDirParam;
   page: number;
@@ -89,6 +100,9 @@ const sortOrderMap = Object.fromEntries(
 const discontinuedMap = Object.fromEntries(
   PRODUCT_DISCONTINUED_OPTIONS.map(({ value, payload }) => [value, payload]),
 ) as Record<ProductDiscontinuedMode, boolean | null>;
+const pluMap = Object.fromEntries(
+  PRODUCT_PLU_OPTIONS.map(({ value, payload }) => [value, payload]),
+) as Record<ProductPluMode, boolean | null>;
 
 function normalizeString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -124,6 +138,7 @@ export function normalizeProductListSearch(
     q: normalizeString(input.q),
     dept: normalizeDepartment(input.dept),
     discontinued: normalizeEnum(input.discontinued, PRODUCT_DISCONTINUED_VALUES, "active"),
+    plu: normalizeEnum(input.plu, PRODUCT_PLU_VALUES, "all"),
     sort: normalizeEnum(input.sort, PRODUCT_SORT_VALUES, "product_code"),
     dir: normalizeEnum(input.dir, PRODUCT_SORT_DIRECTION_VALUES, "asc"),
     page: normalizePositiveInt(input.page, 1),
@@ -138,6 +153,7 @@ export function buildProductSearchQuery(search: ProductListSearchInput): Product
     keyword: normalized.q ?? null,
     department_id: normalized.dept ?? null,
     is_discontinued: discontinuedMap[normalized.discontinued],
+    plu_target: pluMap[normalized.plu],
     sort_key: sortKeyMap[normalized.sort],
     sort_order: sortOrderMap[normalized.dir],
     page: normalized.page,
@@ -153,6 +169,7 @@ export function updateProductListSearch(
   if ("q" in patch) next.q = patch.q;
   if ("dept" in patch) next.dept = patch.dept ?? undefined;
   if ("discontinued" in patch) next.discontinued = patch.discontinued;
+  if ("plu" in patch) next.plu = patch.plu;
   if ("sort" in patch) next.sort = patch.sort;
   if ("dir" in patch) next.dir = patch.dir;
   if ("page" in patch) next.page = patch.page;

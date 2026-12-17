@@ -109,7 +109,7 @@ describe("UI-12 / UI-09a-D18 RootLayout print notice", () => {
     await screen.findByText("test outlet");
 
     const notice = screen.getByText(
-      "この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から印刷してください。",
+      "この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から、店内コードの表とラベルは商品検索・一覧の画面から印刷してください。",
     );
     // #root の外（body の直下）に置き、画面には出さず印刷のときだけ出す
     expect(container).not.toContainElement(notice);

@@ -1,6 +1,7 @@
 // src/features/products/ProductListPage.tsx
 //
 // UI-01a 商品検索・一覧 page。
+// 50 §50.6・67 §67.12a: 行を押して印刷する品を選び、表の上の入口から店内コードの表とラベルを刷る。
 
 import { PackagePlus, PackageSearch } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -23,16 +24,22 @@ import { ListShell } from "@/components/patterns/ListShell";
 import { PageShell } from "@/components/patterns/PageShell";
 import { LIST_PER_PAGE_OPTIONS } from "@/components/patterns/list-per-page";
 import { ProductTable } from "./components/ProductTable";
+import { InstoreBarcodePrintBar } from "./paper/InstoreBarcodePrintBar";
+import { createSelectionStore, useRowSelection } from "./paper/useRowSelection";
 import { useProductList } from "./hooks/useProductList";
 import { buildProductListReturnTo } from "./lib/return-to";
 import {
   PRODUCT_DISCONTINUED_OPTIONS,
+  PRODUCT_PLU_OPTIONS,
   PRODUCT_SORT_DIRECTION_OPTIONS,
   PRODUCT_SORT_OPTIONS,
   updateProductListSearch,
   type ProductListSearch,
 } from "./search";
 import { scrollPageToTop } from "@/lib/page-scroll";
+
+/** 印刷する品の選択。ページ・検索の条件を変えても、商品修正から戻っても残す（TD-1502、50 §50.6） */
+export const productListSelection = createSelectionStore();
 
 export interface ProductListPageProps {
   search: ProductListSearch;
@@ -48,11 +55,16 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
     onSearchChange((prev) => updateProductListSearch(prev, patch));
   };
   const returnTo = buildProductListReturnTo(normalizedSearch);
-  // filter-empty reset action（catalog ⑥、SPEC-UIBB-1/2）: q / dept / discontinued が既定値以外か。
+  const selection = useRowSelection(
+    productsQuery.data?.items.map((item) => item.product_code),
+    { store: productListSelection },
+  );
+  // filter-empty reset action（catalog ⑥、SPEC-UIBB-1/2、50 §50.7）: q / dept / plu / discontinued が既定値以外か。
   // sort / dir / perPage は結果集合を狭めないため対象外（分類軸どおり）。
   const isFilterDefault =
     normalizedSearch.q === undefined &&
     normalizedSearch.dept === undefined &&
+    normalizedSearch.plu === "all" &&
     normalizedSearch.discontinued === "active";
   const totalCount = productsQuery.data?.total_count ?? 0;
   // items-end で上置き Label の検索欄と隣接 control の下辺を揃える。
@@ -85,6 +97,15 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
           部門一覧の取得に失敗しました
         </p>
       ) : null}
+      <SegmentedControl
+        showLabel
+        ariaLabel="レジ"
+        value={normalizedSearch.plu}
+        options={PRODUCT_PLU_OPTIONS}
+        onValueChange={(value) => {
+          updateSearch({ plu: value });
+        }}
+      />
       <SegmentedControl
         showLabel
         ariaLabel="廃番表示"
@@ -182,7 +203,16 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
 
       <ListShell
         toolbar={toolbar}
-        toolbarSecondary={toolbarSecondary}
+        toolbarSecondary={
+          <div className="grid gap-3">
+            {toolbarSecondary}
+            {/* 67 §67.12a: 表の上に、選択中の数と並べて印刷の入口を置く */}
+            <InstoreBarcodePrintBar
+              selectedKeys={selection.selectedKeys}
+              onClearSelection={selection.clear}
+            />
+          </div>
+        }
         pagination={{
           page: productsQuery.data?.page ?? normalizedSearch.page,
           perPage: productsQuery.data?.per_page ?? normalizedSearch.perPage,
@@ -206,7 +236,7 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
         ) : productsQuery.data?.items.length === 0 ? (
           // 意図的差分③: bare div → EmptyState 標準 UI（catalog ⑥）
           // filter-empty reset action（catalog ⑥、SPEC-UIBB-1/2）: 既存「商品を登録する」action は
-          // 常設のまま維持し、絞り込みが非既定（q / dept / discontinued のいずれか）のときだけ
+          // 常設のまま維持し、絞り込みが非既定（q / dept / plu / discontinued のいずれか）のときだけ
           // reset ボタンを横並びで併置する（既存 action が先、reset ボタンが後）。
           // sort / dir / perPage は結果集合を狭めないため reset 対象外（変更しない）。
           <EmptyState
@@ -229,6 +259,7 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
                       updateSearch({
                         q: undefined,
                         dept: undefined,
+                        plu: undefined,
                         discontinued: undefined,
                         page: undefined,
                       });
@@ -241,7 +272,11 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
             }
           />
         ) : productsQuery.data ? (
-          <ProductTable items={productsQuery.data.items} returnTo={returnTo} />
+          <ProductTable
+            items={productsQuery.data.items}
+            returnTo={returnTo}
+            selection={selection}
+          />
         ) : null}
       </ListShell>
     </PageShell>

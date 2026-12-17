@@ -71,7 +71,16 @@ describe("sanitizeProductListReturnTo (UI-01b-D2)", () => {
     });
   });
 
-  it("REQ-907 / UI-01a-D10〜D12（撤去）: 戻り先に残った plu を無視し、運ばない", () => {
+  it("REQ-103 / UI-01b-D2（plu_filter）: plu=on と plu=off は戻り先を往復し、既定の all は書かない", () => {
+    for (const plu of ["on", "off"] as const) {
+      const returnTo = buildProductListReturnTo({ q: "布", plu, page: 2 });
+      expect(returnTo).toBe(`/products?q=%E5%B8%83&plu=${plu}&page=2`);
+      expect(parseProductListSearchFromReturnTo(returnTo).plu).toBe(plu);
+    }
+    expect(buildProductListReturnTo({ q: "布", plu: "all" })).toBe("/products?q=%E5%B8%83");
+  });
+
+  it("REQ-907 / UI-01a-D10〜D12: 戻り先に残った旧い移行の plu=pending を運ばない", () => {
     const parsed = parseProductListSearchFromReturnTo("/products?q=%E5%B8%83&plu=pending&page=2");
     expect(parsed).toEqual({
       q: "布",

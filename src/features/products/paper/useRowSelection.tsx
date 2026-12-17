@@ -1,0 +1,229 @@
+// src/features/products/paper/useRowSelection.tsx
+//
+// 50 §50.6（TD-1499・TD-1501・TD-1502）: 印刷する品を行で選ぶ部品。商品一覧の表と PLU書出しの未反映の一覧が使い、
+// 選択は画面ごとに別々に持つ。選択は URL に持たない。商品一覧は商品修正へ移って戻っても残すので、画面の外の store に持つ。
+// - 行を押すとその 1 品だけ、Ctrl を押しながらで 1 品ずつ足し外し、Shift を押しながらで起点の行から押した行までを足す
+// - 押したまま引っ張ると、なぞった行を選ぶ
+// - キーボードは行で Space が足し外し、Shift と上下の矢印で範囲を広げる
+// 起点は最後に普通に押した行・Ctrl で押した行・Space の行、起点の無いときに Shift で押した行。範囲は今の行の中だけで、
+// 起点の行が今の行に無くなったら（ページの移動、条件や並びの変更）起点を消す。起点の無い Shift は押した行を足して起点にする。
+// 選んだ行は aria-selected と、色に頼らない印（SelectionMark）で示す（EjReceiptsPage の行の選択の形）。
+
+import { Check } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+
+/** 行の中の操作の部品（「修正」など）を押しても選択を変えない */
+const INTERACTIVE = "a, button, input, select, textarea";
+
+export interface RowSelectionProps {
+  "aria-selected": boolean;
+  "data-state": "selected" | undefined;
+  tabIndex: number;
+  className: string;
+  onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => void;
+  onMouseEnter: (event: MouseEvent<HTMLTableRowElement>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => void;
+  onFocus: () => void;
+}
+
+/** 選んだキーの置き場。画面を離れても選択を残す画面は、module に 1 つ作って渡す */
+export interface SelectionStore {
+  get: () => readonly string[];
+  set: (next: readonly string[]) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createSelectionStore(): SelectionStore {
+  let keys: readonly string[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    get: () => keys,
+    set: (next) => {
+      if (next === keys) return;
+      keys = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export interface RowSelection {
+  selectedKeys: readonly string[];
+  isSelected: (key: string) => boolean;
+  clear: () => void;
+  rowProps: (key: string) => RowSelectionProps;
+}
+
+/**
+ * `visibleKeys` は今見えている行のキー（並びのとおり）。読込み中で行が無いときは undefined にする。
+ * `keepOnlyVisible` は全件を出す一覧（PLU書出しの未反映）で、一覧に無くなった品を選択から外す。
+ * `store` を渡さなければ、選択は画面にいる間だけ持つ
+ */
+export function useRowSelection(
+  visibleKeys: readonly string[] | undefined,
+  { keepOnlyVisible = false, store }: { keepOnlyVisible?: boolean; store?: SelectionStore } = {},
+): RowSelection {
+  const [ownStore] = useState(() => store ?? createSelectionStore());
+  const selected = useSyncExternalStore(ownStore.subscribe, ownStore.get);
+  const setSelected = (update: (current: readonly string[]) => readonly string[]) => {
+    ownStore.set(update(ownStore.get()));
+  };
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const dragFrom = useRef<string | null>(null);
+  const rows = visibleKeys ?? [];
+  const rowsKey = visibleKeys?.join("\n");
+
+  // 行の並びが変わったときだけ見直す（visibleKeys の配列は描くたびに作り直されるので、つないだ文字列で比べる）
+  useEffect(() => {
+    if (rowsKey === undefined) return;
+    const keys = rowsKey.split("\n");
+    setAnchor((current) => (current !== null && !keys.includes(current) ? null : current));
+    if (keepOnlyVisible) {
+      const current = ownStore.get();
+      const kept = current.filter((key) => keys.includes(key));
+      if (kept.length !== current.length) ownStore.set(kept);
+    }
+  }, [rowsKey, keepOnlyVisible, ownStore]);
+
+  useEffect(() => {
+    const end = () => {
+      dragFrom.current = null;
+    };
+    window.addEventListener("mouseup", end);
+    return () => {
+      window.removeEventListener("mouseup", end);
+    };
+  }, []);
+
+  const shown = keepOnlyVisible ? selected.filter((key) => rows.includes(key)) : selected;
+  const liveAnchor = anchor !== null && rows.includes(anchor) ? anchor : null;
+  const focusable = focusKey !== null && rows.includes(focusKey) ? focusKey : rows[0];
+
+  const rangeOf = (from: string, to: string): string[] => {
+    const a = rows.indexOf(from);
+    const b = rows.indexOf(to);
+    if (a < 0 || b < 0) return [to];
+    return rows.slice(Math.min(a, b), Math.max(a, b) + 1);
+  };
+  const add = (keys: readonly string[]) => {
+    setSelected((current) => [...current, ...keys.filter((key) => !current.includes(key))]);
+  };
+  const toggle = (key: string) => {
+    setSelected((current) =>
+      current.includes(key) ? current.filter((held) => held !== key) : [...current, key],
+    );
+  };
+  /** 起点から `key` までを足す。起点の無いときは `key` を足して起点にする */
+  const extendTo = (key: string, from: string | null) => {
+    if (from === null) {
+      add([key]);
+      setAnchor(key);
+    } else {
+      add(rangeOf(from, key));
+    }
+  };
+
+  const rowProps = (key: string): RowSelectionProps => {
+    const isSelected = shown.includes(key);
+    return {
+      "aria-selected": isSelected,
+      "data-state": isSelected ? "selected" : undefined,
+      tabIndex: key === focusable ? 0 : -1,
+      className:
+        "cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+      onMouseDown: (event) => {
+        if (event.button !== 0) return;
+        if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
+        // 引っ張る間に文字を選ばない。フォーカスはここで行に置く
+        event.preventDefault();
+        event.currentTarget.focus();
+        setFocusKey(key);
+        if (event.ctrlKey || event.metaKey) {
+          toggle(key);
+          setAnchor(key);
+        } else if (event.shiftKey) {
+          extendTo(key, liveAnchor);
+        } else {
+          setSelected(() => [key]);
+          setAnchor(key);
+          dragFrom.current = key;
+        }
+      },
+      onMouseEnter: (event) => {
+        if (dragFrom.current === null) return;
+        if ((event.buttons & 1) === 0) {
+          dragFrom.current = null;
+          return;
+        }
+        const from = dragFrom.current;
+        setSelected(() => rangeOf(from, key));
+      },
+      onKeyDown: (event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === " ") {
+          event.preventDefault();
+          toggle(key);
+          setAnchor(key);
+          return;
+        }
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (step === 0) return;
+        const nextIndex = rows.indexOf(key) + step;
+        if (nextIndex < 0 || nextIndex >= rows.length) return;
+        const next = rows[nextIndex];
+        event.preventDefault();
+        const sibling =
+          step === 1
+            ? event.currentTarget.nextElementSibling
+            : event.currentTarget.previousElementSibling;
+        if (sibling instanceof HTMLElement) sibling.focus();
+        setFocusKey(next);
+        if (event.shiftKey) {
+          // 起点の無いときは、フォーカスのあった行を起点にする
+          const from = liveAnchor ?? key;
+          setAnchor(from);
+          add(rangeOf(from, next));
+        }
+      },
+      onFocus: () => {
+        setFocusKey(key);
+      },
+    };
+  };
+
+  return {
+    selectedKeys: shown,
+    isSelected: (key) => shown.includes(key),
+    clear: () => {
+      setSelected(() => []);
+      setAnchor(null);
+    },
+    rowProps,
+  };
+}
+
+/** 選んだ行の、色に頼らない印（読み上げは行の aria-selected が担う） */
+export function SelectionMark({ selected, children }: { selected: boolean; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
+        {selected && <Check data-testid="row-selected-mark" className="size-4" strokeWidth={3} />}
+      </span>
+      {children}
+    </span>
+  );
+}

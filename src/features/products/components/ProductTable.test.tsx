@@ -100,7 +100,7 @@ describe("ProductTable (UI-01a-D6 / UI-01a-D8)", () => {
     ]);
   });
 
-  it("REQ-907 / UI-01a-D10〜D12（撤去）: 「PLU」列と PLU の状態の表示を持たない", () => {
+  it("REQ-907 / UI-01a-D10〜D12: 旧い移行の「PLU」列と PLU の状態の表示を持たない", () => {
     render(
       <ProductTable
         items={[
@@ -218,7 +218,16 @@ describe("ProductTable (UI-01a-D6 / UI-01a-D8)", () => {
       />,
     );
     const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
-    expect(headers).toEqual(["商品コード", "商品名", "部門", "売価", "原価", "在庫数", "操作"]);
+    expect(headers).toEqual([
+      "商品コード",
+      "商品名",
+      "部門",
+      "売価",
+      "原価",
+      "在庫数",
+      "レジ",
+      "操作",
+    ]);
     const row = screen.getByText("PRICE-001").closest("tr");
     if (row === null) throw new Error("row not found");
     expect(within(row).getByText("¥567")).toBeInTheDocument();
