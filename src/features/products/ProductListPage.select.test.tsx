@@ -74,10 +74,14 @@ function searchResult(query: ProductSearchQuery) {
 }
 
 let lastSearch: ProductListSearch = {};
+/** 表示件数の Select の代わりに、試験から検索の状態を変える */
+let setHarnessSearch: (updater: (prev: ProductListSearch) => ProductListSearch) => void = () =>
+  undefined;
 
 function Harness({ initial }: { initial: ProductListSearch }) {
   const [search, setSearch] = useState<ProductListSearch>(initial);
   lastSearch = search;
+  setHarnessSearch = setSearch;
   return <ProductListPage search={search} onSearchChange={setSearch} />;
 }
 
@@ -221,6 +225,26 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     await expectSelection(2, ["P50"]);
     click("P48", { shiftKey: true });
     await expectSelection(4, ["P50", "P49", "P48"]);
+  });
+
+  it("REQ-103 / UI-01a: ページが変わると、起点の行が新しいページに見えていても起点を消し、選択は残す", async () => {
+    renderWithClient(<Harness initial={{ perPage: 50 }} />);
+    await screen.findByText("P01", { selector: "span" });
+    await goToPage("次のページ", "P51");
+    click("P51");
+    await expectSelection(1, ["P51"]);
+    // 表示件数を 100 にして 1 ページ目へ（P51 は新しいページにも見える）
+    act(() => {
+      setHarnessSearch((prev) => ({ ...prev, perPage: 100, page: undefined }));
+    });
+    await screen.findByText("P01", { selector: "span" });
+    // 起点が消えているので、Shift の押下は P01 だけを足す
+    click("P01", { shiftKey: true });
+    await expectSelection(2, ["P01", "P51"]);
+    fireEvent.click(screen.getByRole("button", { name: "ラベルを印刷" }));
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith(["P51", "P01"]);
+    });
   });
 
   it("REQ-103 / UI-01a: 「修正」を押しても選択は変わらず、商品修正から戻っても残る", async () => {

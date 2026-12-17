@@ -6,7 +6,8 @@
 // - 押したまま引っ張ると、なぞった行を選ぶ
 // - キーボードは行で Space が足し外し、Shift と上下の矢印で範囲を広げる
 // 起点は最後に普通に押した行・Ctrl で押した行・Space の行、起点の無いときに Shift で押した行。範囲は今の行の中だけで、
-// 起点の行が今の行に無くなったら（ページの移動、条件や並びの変更）起点を消す。起点の無い Shift は押した行を足して起点にする。
+// ページ（番号・表示件数）が変わったら起点を消し（起点の行が新しいページに見えていても）、条件や並びの変更では
+// 起点の行が今の行に無くなったら起点を消す。起点の無い Shift は押した行を足して起点にする。
 // 選んだ行は aria-selected と、色に頼らない印（SelectionMark）で示す（EjReceiptsPage の行の選択の形）。
 
 import { Check } from "lucide-react";
@@ -70,11 +71,16 @@ export interface RowSelection {
 /**
  * `visibleKeys` は今見えている行のキー（並びのとおり）。読込み中で行が無いときは undefined にする。
  * `keepOnlyVisible` は全件を出す一覧（PLU書出しの未反映）で、一覧に無くなった品を選択から外す。
- * `store` を渡さなければ、選択は画面にいる間だけ持つ
+ * `store` を渡さなければ、選択は画面にいる間だけ持つ。`page` はページを分ける一覧の今のページ（番号と表示件数）で、
+ * 変わったら起点を消す
  */
 export function useRowSelection(
   visibleKeys: readonly string[] | undefined,
-  { keepOnlyVisible = false, store }: { keepOnlyVisible?: boolean; store?: SelectionStore } = {},
+  {
+    keepOnlyVisible = false,
+    store,
+    page,
+  }: { keepOnlyVisible?: boolean; store?: SelectionStore; page?: string } = {},
 ): RowSelection {
   const [ownStore] = useState(() => store ?? createSelectionStore());
   const selected = useSyncExternalStore(ownStore.subscribe, ownStore.get);
@@ -98,6 +104,11 @@ export function useRowSelection(
       if (kept.length !== current.length) ownStore.set(kept);
     }
   }, [rowsKey, keepOnlyVisible, ownStore]);
+
+  // 50 §50.6: ページを移ったら、起点の行が新しいページにあっても起点を消す（選択は残す）
+  useEffect(() => {
+    setAnchor(null);
+  }, [page]);
 
   useEffect(() => {
     const end = () => {

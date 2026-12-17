@@ -57,7 +57,10 @@ export function ProductListPage({ search, onSearchChange }: ProductListPageProps
   const returnTo = buildProductListReturnTo(normalizedSearch);
   const selection = useRowSelection(
     productsQuery.data?.items.map((item) => item.product_code),
-    { store: productListSelection },
+    {
+      store: productListSelection,
+      page: `${String(normalizedSearch.page)}/${String(normalizedSearch.perPage)}`,
+    },
   );
   // filter-empty reset action（catalog ⑥、SPEC-UIBB-1/2、50 §50.7）: q / dept / plu / discontinued が既定値以外か。
   // sort / dir / perPage は結果集合を狭めないため対象外（分類軸どおり）。
