@@ -320,6 +320,37 @@ fn test_parse_and_validate_req401_no_valid_data() {
 }
 
 #[test]
+fn test_parse_and_validate_req401_all_parse_errors_refused_and_logged() {
+    // REQ-401 / 32 §15.3 手順 2: 全行が解析エラーの file は拒み、解析の失敗を操作ログに 1 件残す。
+    // 同じ検査の関数で拒む暦に無い精算日（手順 2a）は操作ログに残さない
+    let (_dir, conn) = setup_test_db();
+    let parse_failed_logs = || -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT summary FROM operation_logs WHERE operation_type = 'csv_import_parse_failed'")
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    for (date, rows) in [
+        ("2026-03-21", [("0000000000000", "無効", 1, 100)]),
+        ("2026-02-30", [("4912345678901", "商品", 1, 100)]),
+    ] {
+        let result = parse::parse_and_validate(
+            &conn,
+            CsvParseAndValidateRequest {
+                file_bytes: make_z004_bytes(1, date, &rows),
+                filename: "Z004".to_string(),
+                today: TEST_TODAY.to_string(),
+            },
+        );
+        assert!(matches!(result, Err(BizError::ImportError(_))), "{date}");
+    }
+    assert_eq!(parse_failed_logs(), ["有効なデータがありません"]);
+}
+
+#[test]
 fn test_parse_and_validate_req401_file_hash_blocking() {
     // REQ-401 / I-B1 / SPEC-SDI-D1: active同一hashはblockし、rolled_back後は再取込み可能。
     let (_dir, conn) = setup_test_db();

@@ -128,11 +128,23 @@ pub(super) fn check_settlement_rules(
     Ok(())
 }
 
-/// 32 §15.3 手順 2a・2b・3: DB に依らない file の検査（精算日の暦・精算の識別メタ・行数）。単独の preview と
-/// SD の読取り（37 §37.9 手順 10a）が同じ関数を通り、ここで拒まれる file は SD で回答を求めない
+/// 32 §15.3 手順 2: 全行が解析エラー（parsed_rows が 0 件かつ parse_errors が非空）
+fn no_valid_rows(parse_result: &z004_parser::ParseResult) -> bool {
+    parse_result.parsed_rows.is_empty() && !parse_result.parse_errors.is_empty()
+}
+
+/// 32 §15.3 手順 2・2a・2b・3: DB に依らない file の検査（全行の解析エラー・精算日の暦・精算の識別メタ・行数）。
+/// 単独の preview と SD の読取り（37 §37.9 手順 10a）が同じ関数を通り、ここで拒まれる file は SD で回答を求めず、
+/// 予定の精算にも数えない
 pub(crate) fn check_parsed_file(
     parse_result: &z004_parser::ParseResult,
 ) -> Result<CachedSettlement, BizError> {
+    // 2. 全行が解析エラー
+    if no_valid_rows(parse_result) {
+        return Err(BizError::ImportError(
+            "有効なデータがありません".to_string(),
+        ));
+    }
     // 2a. 精算日の暦（今日より後は拒まず知らせる。32 の知らせ (b)）
     chrono::NaiveDate::parse_from_str(&parse_result.settlement_date, "%Y-%m-%d").map_err(|_| {
         BizError::ImportError(format!(
@@ -207,15 +219,12 @@ pub fn parse_and_validate(
         }
     };
 
-    // parsed_rows が 0件かつ parse_errors が非空
-    if parse_result.parsed_rows.is_empty() && !parse_result.parse_errors.is_empty() {
-        let msg = "有効なデータがありません";
-        log_parse_failure(conn, msg);
-        return Err(BizError::ImportError(msg.to_string()));
-    }
-
-    // 2a・2b・3. 精算日・識別メタ・行数（SD の読取りと同じ関数）
-    let settlement = check_parsed_file(&parse_result)?;
+    // 全行の解析エラー・精算日・識別メタ・行数（SD の読取りと同じ関数）。全行の解析エラーだけを解析の失敗として記録する
+    let settlement = check_parsed_file(&parse_result).inspect_err(|error| {
+        if let (true, BizError::ImportError(message)) = (no_valid_rows(&parse_result), error) {
+            log_parse_failure(conn, message);
+        }
+    })?;
 
     // 4. Stage 2: Validate。読んだ全部の行の番号を引く（0 個 0 円の行も確定の確かめ直しのために cache に残す）
     let matched_rows = lookup_rows(conn, &parse_result.parsed_rows)?;

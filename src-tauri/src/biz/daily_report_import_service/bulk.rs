@@ -235,7 +235,7 @@ pub(crate) fn scan_z004(
     for target in &targets {
         let hash = file_hash(&target.file.bytes);
         scanned.target_hashes.insert(hash.clone());
-        // 確定の前の 32 の preview が必ず拒む file（精算日・識別メタ・行数。37 §37.9 手順 10a）は行を持たず、
+        // 確定の前の 32 の preview が必ず拒む file（全行の解析エラー・精算日・識別メタ・行数。37 §37.9 手順 10a）は行を持たず、
         // 回答を求めない。対象には残し、一括の結果で拒否の文を名指す
         let (Some(parsed), Some(settlement)) = (&target.parsed, &target.checked) else {
             continue;

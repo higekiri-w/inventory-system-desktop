@@ -6035,8 +6035,14 @@ mod instore_sd {
         // planned: 11 を予定に入れて読み、12 に疑いは無い。1 回の押下で 11・12 と後の EJ が確定し、履歴にも疑いは無い。
         // skipped_at_commit: 読取りは planned と同じだが、確定の前の検査で 11 が飛ばされ、12 の履歴に疑いが出て、
         // SD を読み直さずに 12 の正常な行と後の EJ が確定する。
-        // refused_at_scan: 11 は確定の前に必ず拒まれる（10,001 行）ので予定に入れず、読取りの時から 12 に疑いが出る
-        for case in ["planned", "skipped_at_commit", "refused_at_scan"] {
+        // refused_at_scan: 11 は確定の前に必ず拒まれる（10,001 行）ので予定に入れず、読取りの時から 12 に疑いが出る。
+        // all_errors_at_scan: 11 の全行が解析エラー（売上のある全桁 0 の番号）で、refused_at_scan と同じに扱う
+        for case in [
+            "planned",
+            "skipped_at_commit",
+            "refused_at_scan",
+            "all_errors_at_scan",
+        ] {
             let skip_eleven = case == "skipped_at_commit";
             let (dir, mut conn) = shared_db();
             crate::biz::csv_import_service::test_support::commit_bytes(
@@ -6062,10 +6068,10 @@ mod instore_sd {
                 },
             )
             .unwrap();
-            let eleven_rows = if case == "refused_at_scan" {
-                vec![(NORMAL, "単独", 1, 100); 10_001]
-            } else {
-                vec![(NORMAL, "単独", 1, 100)]
+            let eleven_rows = match case {
+                "refused_at_scan" => vec![(NORMAL, "単独", 1, 100); 10_001],
+                "all_errors_at_scan" => vec![("0000000000000", "無効", 1, 100)],
+                _ => vec![(NORMAL, "単独", 1, 100)],
             };
             let eleven = file("XZ\\2026\\03\\Z004_11 .CSV", 11, "2026-03-11", &eleven_rows);
             let twelve = file(
@@ -6080,7 +6086,7 @@ mod instore_sd {
                 crate::biz::daily_report_import_service::scan_z004(&conn, &snapshot.z004_files)
                     .unwrap();
             let at_scan = &scanned.classes_by_hash[&hash(&twelve.bytes)][0];
-            if case == "refused_at_scan" {
+            if case.ends_with("_at_scan") {
                 assert!(
                     matches!(at_scan, RowClass::Error(row) if row.error_type == CsvImportErrorType::PossibleOffset),
                     "{case}: {at_scan:?}"
