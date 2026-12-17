@@ -133,9 +133,19 @@
 
 ---
 
-### 店内コードの予約（D-188、v21）
+### 店内コードの予約（D-188、v21・v24）
 
-在庫DBの採番表には店全体の次の仲間番号、仲間ごとの次の枝番、予約した（仲間番号、枝番）と発行先の不変キー・発行済み13桁を持つ。組と13桁はそれぞれ一意。廃番・事前予約を含めて残す。登録の再送表は idempotency_key を主キーに要求の fingerprint と確定結果を保持する。CSV準備の予約は内容hash・元行に結ぶ。書込みと衝突検査は30 §4.2–3、受入は§4.9。控えにはこれらの表も入る。復元後に使える割当は71 §71.7で照合する。表の名前は、店全体の次の仲間番号が `instore_code_sequence`（1 行）、仲間ごとの次の枝番が `instore_code_groups`、予約が `instore_code_reservations`、登録の再送表が `product_create_requests`（`src-tauri/src/db/schema_v21.rs`）。
+在庫DBの採番表には店全体の次の仲間番号、仲間ごとの次の枝番、予約した（仲間番号、枝番）と発行先の不変キー・発行済み13桁を持つ。組と13桁はそれぞれ一意。廃番・事前予約を含めて残す。登録の再送表は idempotency_key を主キーに要求の fingerprint と確定結果を保持する。書込みと衝突検査は30 §4.2–3、受入は§4.9。控えにはこれらの表も入る。復元後に使える割当は71 §71.7で照合する。表の名前は、店全体の次の仲間番号が `instore_code_sequence`（1 行）、仲間ごとの次の枝番が `instore_code_groups`、予約が `instore_code_reservations`、登録の再送表が `product_create_requests`（`src-tauri/src/db/schema_v21.rs`）。
+
+番号入りCSV の準備の対応は、`instore_code_csv_lines` に持つ（v24、`src-tauri/src/db/schema_v24.rs`。22 §32）。CSV の内容と元行から、その行の準備が使った予約への結び付きで、列は次の 3 つだ。
+
+| 列 | 型 | 制約 | 意味 |
+|---|---|---|---|
+| `csv_content_hash` | TEXT | NOT NULL、主キーの 1 つ目 | 元の CSV の内容hash（SHA-256）の全桁 |
+| `csv_line_no` | INTEGER | NOT NULL、主キーの 2 つ目 | 元の CSV の行番号（元行） |
+| `instore_code` | TEXT | NOT NULL、`instore_code_reservations(instore_code)` を外部キーで指す | その行の準備が使った予約の店内コード |
+
+1 つの予約には、対応が何行も付く。内容の違う CSV（訂正版）や別の元行が、同じ予約を使い直すからだ。同じ内容の同じ元行には 1 行だけで、対応が指している予約は消せない。読み書きは 30 §4.8 の BIZ-01-D13、復元が引き継ぐ対応は 71 §71.7 手順 6a の 5。v23 までは、新しく作った予約だけが、予約の行の 2 列（`csv_content_hash`・`csv_line_no`）に対応を持っていた。v24 がこの表へ移して、2 列を外した。
 
 ## 1a. product_jan_aliases（前の JAN の別名、proposed・未実装、D-122）
 

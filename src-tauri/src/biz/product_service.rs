@@ -8965,7 +8965,7 @@ pub(crate) mod tests {
                     product_code: key.clone(),
                     instore_code: code.clone(),
                 };
-                instore_code_repo::insert_reservation(&tx, &reservation, None).unwrap();
+                instore_code_repo::insert_reservation(&tx, &reservation).unwrap();
                 tx.execute(
                     "UPDATE products SET instore_code = ?2 WHERE product_code = ?1",
                     [&key, &code],
