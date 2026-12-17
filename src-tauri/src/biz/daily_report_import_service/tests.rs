@@ -5501,8 +5501,7 @@ mod instore_sd {
         choose, create_test_product_with_jan, undecidable, LAYOUT_A_FIRST_DATA_LINE as L,
     };
     use crate::biz::csv_import_service::{
-        classify_rows, get_csv_import_record, offset_window, CsvImportErrorType, RowAnswer,
-        RowCandidates, RowClass,
+        get_csv_import_record, CsvImportErrorType, RowAnswer, RowCandidates, RowClass,
     };
     use crate::biz::instore_code::{reserve_for_test, AssignmentRefusalReason, NumberCandidate};
     use crate::db::return_repo::{ReturnDirection, ReturnExchangeType};
@@ -6031,11 +6030,14 @@ mod instore_sd {
 
     #[test]
     fn test_z004_offset_req401_sd_counts_planned_settlements_then_recomputes() {
-        // REQ-401 / 37 §37.9 / 32 §15.4 手順 3 / AC3: 精算 10 が有効、11・12 が SD に別の日、対象の返品は 10 の日だけ、
-        // 12 に共有の 0/0。試行 1: 1 回の押下で 11・12 と後の EJ が確定し、12 の疑いは読取りにも履歴にも出ない。
-        // 試行 2: 11 を予定に入れて読んだ 12 に疑いは無いが、確定の前の検査で 11 が飛ばされると、12 の履歴に疑いが出て、
-        // SD を読み直さずに 12 の正常な行と後の EJ が確定する
-        for skip_eleven in [false, true] {
+        // REQ-401 / 37 §37.9 手順 10a / 32 §15.4 手順 3 / AC3: 精算 10 が有効、11・12 が SD に別の日、対象の返品は 10 の日だけ、
+        // 12 に共有の 0/0。読取りの分け方は `scan_z004` が求めたものを見る。
+        // planned: 11 を予定に入れて読み、12 に疑いは無い。1 回の押下で 11・12 と後の EJ が確定し、履歴にも疑いは無い。
+        // skipped_at_commit: 読取りは planned と同じだが、確定の前の検査で 11 が飛ばされ、12 の履歴に疑いが出て、
+        // SD を読み直さずに 12 の正常な行と後の EJ が確定する。
+        // refused_at_scan: 11 は確定の前に必ず拒まれる（10,001 行）ので予定に入れず、読取りの時から 12 に疑いが出る
+        for case in ["planned", "skipped_at_commit", "refused_at_scan"] {
+            let skip_eleven = case == "skipped_at_commit";
             let (dir, mut conn) = shared_db();
             crate::biz::csv_import_service::test_support::commit_bytes(
                 &mut conn,
@@ -6060,12 +6062,12 @@ mod instore_sd {
                 },
             )
             .unwrap();
-            let eleven = file(
-                "XZ\\2026\\03\\Z004_11 .CSV",
-                11,
-                "2026-03-11",
-                &[(NORMAL, "単独", 1, 100)],
-            );
+            let eleven_rows = if case == "refused_at_scan" {
+                vec![(NORMAL, "単独", 1, 100); 10_001]
+            } else {
+                vec![(NORMAL, "単独", 1, 100)]
+            };
+            let eleven = file("XZ\\2026\\03\\Z004_11 .CSV", 11, "2026-03-11", &eleven_rows);
             let twelve = file(
                 "XZ\\2026\\03\\Z004_12 .CSV",
                 12,
@@ -6074,19 +6076,19 @@ mod instore_sd {
             );
             let mut snapshot = z004_snapshot(vec![eleven, twelve.clone()], &[]);
             snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260313_0001.TXT", &["000101"])];
+            let scanned =
+                crate::biz::daily_report_import_service::scan_z004(&conn, &snapshot.z004_files)
+                    .unwrap();
+            let at_scan = &scanned.classes_by_hash[&hash(&twelve.bytes)][0];
+            if case == "refused_at_scan" {
+                assert!(
+                    matches!(at_scan, RowClass::Error(row) if row.error_type == CsvImportErrorType::PossibleOffset),
+                    "{case}: {at_scan:?}"
+                );
+            } else {
+                assert!(matches!(at_scan, RowClass::Excluded), "{case}: {at_scan:?}");
+            }
             let snapshot = as_scanned(&conn, snapshot);
-            // 読取りの時の 12 の分け方（11 を前の締めに数える。読取りと同じ関数と範囲）
-            let window =
-                offset_window(&conn, 12, "2026-03-12", &[(11, "2026-03-11".into())]).unwrap();
-            assert_eq!(window.from.as_deref(), Some("2026-03-11"));
-            let classes = classify_rows(
-                &conn,
-                &snapshot.z004_rows_by_hash[&hash(&twelve.bytes)],
-                &window,
-                None,
-            )
-            .unwrap();
-            assert!(matches!(classes[0], RowClass::Excluded));
             if skip_eleven {
                 // 精算回数が小さいのに精算日が 11 より後の有効な取込み（32 の表の順 5 で 11 を拒む。12 は拒まない）
                 crate::db::sales_repo::insert_csv_import(
@@ -6112,10 +6114,10 @@ mod instore_sd {
                 [
                     (
                         "2026-03-11".to_string(),
-                        if skip_eleven {
-                            "skipped"
-                        } else {
+                        if case == "planned" {
                             "imported_z004"
+                        } else {
+                            "skipped"
                         }
                     ),
                     ("2026-03-12".to_string(), "imported_z004"),
@@ -6131,12 +6133,12 @@ mod instore_sd {
                 .collect();
             assert_eq!(
                 types,
-                if skip_eleven {
-                    vec![CsvImportErrorType::PossibleOffset]
-                } else {
+                if case == "planned" {
                     Vec::new()
+                } else {
+                    vec![CsvImportErrorType::PossibleOffset]
                 },
-                "skip_eleven={skip_eleven}"
+                "{case}"
             );
         }
     }

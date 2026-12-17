@@ -207,6 +207,9 @@ pub(crate) struct ScannedZ004 {
     pub target_hashes: BTreeSet<String>,
     pub rows_by_hash: HashMap<String, Vec<MatchedRow>>,
     pub unresolved: Vec<SdUnresolvedFile>,
+    /// 読取りで求めた行の分け方（相殺の疑いを含む。画面へは返さず、試験が予定の精算の数え方を確かめる）
+    #[cfg(test)]
+    pub classes_by_hash: HashMap<String, Vec<crate::biz::csv_import_service::RowClass>>,
 }
 
 /// 共有の 0 個 0 円の行の相殺の疑いは、同じ SD で先に確定する予定の精算も前の締めに数える（37 §37.9）。
@@ -246,6 +249,8 @@ pub(crate) fn scan_z004(
         )?;
         let classes = classify_rows(conn, &rows, &window, None)?;
         let file_rows = unresolved_rows(&rows, &classes);
+        #[cfg(test)]
+        scanned.classes_by_hash.insert(hash.clone(), classes);
         if !file_rows.is_empty() {
             unresolved.insert(
                 (
