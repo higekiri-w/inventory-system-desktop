@@ -190,7 +190,7 @@ flowchart TB
 
 - 写し（`products.stock_quantity` と要再確認の印・範囲）と、記録から求め直した値（計数の無い商品では無効でない movement の quantity の和と同じ）の一致を検証する（D-118 の (a)）。計数の置き場の表 `stock_counts`（migration v9）は (a) で入ったが、計数を保存する経路は (b) で、今の build では計数が無い（求め直しの値は movement の和と同じ）。`stock_after` は各記録時点の値であり、過去importのvoid後に全履歴を再計算する値ではない。
 - 日報は商品別売上へ擬似展開しない。商品別売上と公式日報の総額も足し合わせない。
-- 共有JANは `product_code ASC` の先頭商品へ売上を割り当て、warningを表示する。JANから色・サイズの個別SKUは復元できない。[DATA-2](../research/2026-09-16-diagram-audit.md#data-2-共有janの売上は個別skuを識別できない)
+- 同じ元JANを持つ商品が複数あるときは、売上を付ける商品を選ぶ。決められない行は、商品別の売上にも在庫にも入れない（D-188）。JANから色・サイズの個別SKUは復元できない（店内コードの付いた品は店内コードで引く）。[DATA-2](../research/2026-09-16-diagram-audit.md#data-2-共有janの売上は個別skuを識別できない)
 - `reference_type + reference_id` は業務記録への論理参照。初期在庫のような元記録を持たないmovementもある。
 - 入庫・返品交換・手動販売・廃棄・振替の記録の取消は、その記録の movement（手動販売は結んだ売上の行も）を無効にして写しを求め直す（D-163。CSV rollback と同じ形で、補償の movement は作らない。図には取消の線を足していない）。訂正の操作は持たない（取り消してから入れ直す）。
 - 商品別CSV（Z004）の取込みの確定（図の `Z4`）と取消（図の `ROLLBACK`）は、D-118 の b1 で精算の鍵と求め直しの新しい経路に置き換えた（取消は補償の movement を作らず、記録から写しを求め直す。[停止 ADR](../adr/2026-09-23-legacy-stocktake-z004-write-stop.md) は superseded）。

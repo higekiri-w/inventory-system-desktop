@@ -36,6 +36,7 @@ import {
 import { RollbackConfirmDialog } from "@/features/csv-import/components/RollbackConfirmDialog";
 import { RollbackResultCard } from "@/features/csv-import/components/ResultStep";
 import { useRollbackCsvImport } from "@/features/csv-import/hooks/useRollbackCsvImport";
+import { ALLOCATION_ERROR_LABELS } from "@/features/csv-import/lib/formatErrorRow";
 // 数量の桁区切りと単位名は共通formatterに揃える。
 import { formatStockDisplay } from "@/features/stock-inquiry/lib/format-stock-display";
 import { MovementTable, stockUnitMap } from "@/features/stock-movements/components/MovementTable";
@@ -76,9 +77,7 @@ const ERROR_TYPE_LABELS = {
   invalid_format: "形式エラー",
   invalid_jan: "JANエラー",
   invalid_number: "数値エラー",
-  possible_offset: "相殺の疑い",
-  undecidable: "この行は決められない",
-  assignment_mismatch: "復元後の割当不一致",
+  ...ALLOCATION_ERROR_LABELS,
 } as const;
 
 export function CsvImportRecordDetailPage({ importId, returnTo }: CsvImportRecordDetailPageProps) {

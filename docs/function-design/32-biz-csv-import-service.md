@@ -110,7 +110,7 @@ src-tauri/src/
 #### ErrorSummary構造体
 
 - count: usize（エラー行の総数）
-- items: Vec\<ErrorRow\>（最大100件。UI表示の上限。選び方は§15.3 手順 5c: error_type が invalid_jan の行を先に選び、残りの枠を他の行で埋め、line_no の昇順で並べる。100件を超えた分は count にだけ数える）
+- items: Vec\<ErrorRow\>（最大100件。UI表示の上限。選び方は§15.3 手順 5c: error_type が invalid_jan の行を先に選び、残りの枠を他の行で埋め、line_no の昇順で並べる。100件を超えた分は count に数える。相殺の疑いは possible_offset_count に全件を数え、items から外れた「復元後の割当不一致」の行は unlisted_assignment_mismatches に全部渡す）
 - possible_offset_count: usize（相殺の疑いの行の件数。items に依らず全件から数える。[55](55-ui-csv-import.md) §55.5 の確認の入口）
 - unlisted_assignment_mismatches: Vec\<ErrorRow\>（items から外れた「復元後の割当不一致」の行。件数の枠を掛けない。55 §55.5 の復元の画面への入口と一緒に出す）
 
@@ -218,14 +218,14 @@ fn parse_and_validate(
    d. parse_result.parse_errors を ErrorRow にマージ
       - ParseErrorType → error_type 文字列変換: InvalidFormat → "invalid_format", InvalidJan → "invalid_jan", InvalidNumber → "invalid_number"。商品コードの無い枠の売上（PLU の登録を消した枠、コードを持たない通常 PLU。SPEC-Z4A-D8）も IO-02 の InvalidJan として届き、"invalid_jan" の ErrorRow になる。取込みは completed_partial になり、文言で見分ける（新しい種別を足さない理由は 23 §13.4.2）
       - Option→String 変換規約: ParseError.raw_name/raw_quantity/raw_amount が None の場合、空文字列に変換する。None は error_type が invalid_format の場合にのみ発生する（フィールド分割前のエラーで値が取得できなかった）。Z004のフィールドは実運用で空文字にならないため、空文字はパース前エラーと判別可能。DB保存（csv_import_errors）は空文字のまま、UI表示時に error_type が invalid_format なら「(不明)」等に置換する
-   e. 正常な行が全て 0 の file（matched_rows も error_rows も空）は、精算の識別メタと表示用の精算日時を保持し、明細のない取込みとして preview へ進む（保存するヘッダは §15.4）。
+   e. 売上の付く行が 0 件の file（売上の無い精算。数量と金額がともに 0 の行も、確定の確かめ直しのために matched_rows に残す）も、精算の識別メタと表示用の精算日時を保持し、明細のない取込みとして preview へ進む（保存するヘッダは §15.4）。
 5. **Stage 3: Preview**
    a. 上の表の順 2〜5 を順に検査する（順 3 は file_hash の重複: sales_repo::find_blocking_import_by_file_hash → Some → BizError::ImportError("このファイルは取込み済みです（取込みID: {id}、取込み日: {imported_at}）")）。確定の TX と同じ 1 つの関数を使う
    b. 知らせ（欠けの区間、精算日が今日より後）。今日は CMD が渡す PC の今日。精算の識別メタを `ParseValidateResult.settlement` で返す（CMD 層が `CachedPreview.settlement` に保持する）
    c. PreviewData 構築
       - matched_summary: 品に付いた行（単独の候補の行）だけを数える。count = その行の数, total_amount = その行の amount の合計。選ぶ前の行・行エラーの行・除いた 0/0 の行は数えない
       - unresolved_rows: 選ぶ行（手順 4c）を行番号の昇順で返す
-      - error_summary: count = error_rows.len()（全件）。items は最大100件で、error_rows のうち error_type が invalid_jan の行を line_no の昇順で先に選び、残りの枠を他の行から line_no の昇順で埋める。選んだ items は line_no の昇順で並べる。error_rows 自体（commit・csv_import_errors へ渡す全件）の内容と順は変えない。possible_offset_count は相殺の疑いの行を全件から数え、unlisted_assignment_mismatches は items に入らなかった「復元後の割当不一致」の行を全部入れる（件数の枠を掛けない。100 件の枠で落ちても、確定の前に復元の画面への入口と品名・番号・原因を出せる）
+      - error_summary: count は、行を分けた結果の行エラー（相殺の疑い・割当の不一致・未登録 等）と解析の行エラー（error_rows）を合わせた全件。items は最大100件で、error_rows のうち error_type が invalid_jan の行を line_no の昇順で先に選び、残りの枠を他の行から line_no の昇順で埋める。選んだ items は line_no の昇順で並べる。error_rows 自体（commit・csv_import_errors へ渡す全件）の内容と順は変えない。possible_offset_count は相殺の疑いの行を全件から数え、unlisted_assignment_mismatches は items に入らなかった「復元後の割当不一致」の行を全部入れる（件数の枠を掛けない。100 件の枠で落ちても、確定の前に復元の画面への入口と品名・番号・原因を出せる）
       - 理由: 商品コードの無い枠の売上（SPEC-Z4A-D8、D-103）と売上のある非JANの行は、商品を登録しても在庫に入らないため、取り込む前に気づける知らせ先はプレビューのエラー詳細になる。error_rows は 4b の unmatched_product の行が先に並ぶため、先頭から切ると未登録 JAN の行が100件を超えたときにこれらの行が items から落ちる。種別だけで選び、文言では判別しない
 6. **preview_token 生成**: UUID v4
 7. ParseValidateResult { preview_data, preview_token, matched_rows, error_rows, settlement } を返す
@@ -327,7 +327,7 @@ fn commit_csv_import(
 ```
 req: CommitRequest {
     cached_data: CachedPreview { matched_rows: [...], error_rows: [...], preview_data: PreviewData { ... }, settlement: CachedSettlement { ... }, .. },
-    answers: [RowAnswer::Product { line_no: 20, product_code: "2401091010011" }],
+    answers: [RowAnswer::Product(ProductAnswer { line_no: 20, product_code: "2401091010011" })],
     today: "2026-03-21",
 }
 ```

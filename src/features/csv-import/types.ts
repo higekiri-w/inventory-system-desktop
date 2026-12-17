@@ -1,6 +1,6 @@
 // src/features/csv-import/types.ts
 //
-// UI-07 CSV取込み画面の state machine 型定義 (6 variant discriminated union + 9 action)。
+// UI-07 CSV取込み画面の state machine 型定義 (6 variant discriminated union + 10 action)。
 // 設計: docs/function-design/55-ui-csv-import.md §55.2
 
 import { z } from "zod";
