@@ -3644,7 +3644,7 @@ mod tests {
     }
 
     /// AC4 の c の、最後の復元の後の確かめ: 番号＝商品キーの予約を指す対応は 0 行。赤を準備し直すと新しい番号を取り
-    /// （`waits` なら、復元が置いた発番待ちで止まるので、待ちを解いてから）、上書きの候補は 0 件で、確定しても
+    /// （`waits` なら、復元が置いた発番待ちで止まり、写しができないので、待ちを解いてから）、上書きの候補は 0 件で、確定しても
     /// 青の品名は変わらない
     fn assert_red_takes_new_number(conn: &mut DbConnection, red: &[u8], waits: bool, label: &str) {
         assert_eq!(keyless_lines(conn), 0, "{label}");
@@ -3656,10 +3656,17 @@ mod tests {
             )
             .unwrap();
         if waits {
-            let stopped = prepare_copy(conn, red);
+            // 保存先を試験の側に残し、発番待ちで止まったことと、写しを 1 件も保存していないことを一緒に見る
+            let store = tempfile::tempdir().unwrap();
+            let stopped = prepare_instore_code_csv(conn, store.path(), red, "");
             assert!(
                 matches!(stopped, Err(BizError::InstoreIssueWait(_))),
                 "{label}: {stopped:?}"
+            );
+            assert_eq!(
+                std::fs::read_dir(store.path()).unwrap().count(),
+                0,
+                "{label}: 発番待ちで止まった準備は、写しを保存しない"
             );
             crate::biz::instore_code::resume_issue_after_restore(conn, &[]).unwrap();
         } else {
