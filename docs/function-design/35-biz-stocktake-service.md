@@ -192,6 +192,8 @@ per_page の上限は既存どおりIO層が D-031
 
 読取りは同じ棚卸しID内で店内番号→単独元JANまたは共有候補を返す。既に指定した商品キーは完全一致で解決する。割当不一致・未選択・取消では計数保存に進まない。
 
+**find_stocktake_item（③、D-188。CMD-10、[42](42-cmd-sales-stocktake.md#find_stocktake_item)）**: `find_stocktake_item(conn, stocktake_id, query: &StocktakeItemQuery) -> Result<StocktakeItemLookup, BizError>`（読取りだけ、TX 不要）。`query` が `ProductCode { product_code }`（指定済みの商品キー）なら番号として引かず、`stocktake_repo::find_stocktake_item_by_code`（商品キーの完全一致だけ。20 §2.11）で明細を返す（無ければ `NotFound`）。`Number { number }` なら 30 §4.3 の `instore_code::find_products_by_sales_number` で引き、割当が合わなければ `Refused { issue }`（`refusal_issue` で品名をその時点の商品から読んだ `AllocationIssue`。[36](36-biz-integrity-check.md) §21.2）、候補が 1 品ならその品の明細を `Item { item }`（この棚卸しに明細が無ければ `NotFound`）、2 品以上なら、同じ棚卸しの中に明細のある品だけを `Candidates { candidates }`（`NumberCandidate` の不変キー・品名・店内コード）にする（1 つも無ければ `NotFound`。明細のある品が 1 つだけでも、選ばせるために `Candidates` で返す）。候補を返した読取りでは計数を書かない（選ぶまで数えない。73 UI-10-D11）。
+
 契約は本書冒頭の「計数の保存」「完了」（未計数を片付ける操作）「読取り」、シグネチャは同じ節の code block。
 
 **処理ステップ**（`save_stock_count`。検査の順は b1 の packet の S4）:
@@ -450,3 +452,4 @@ CMD層では `kind="validation"` と BIZ の message / field をそのまま保�
 | 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§20.0 の停止の節を外し、§20.2〜§20.5・§20.6a・§20.8〜§20.10 を計数の保存・0 にする・完了の拒否と評価額の固定・記録の詳細の新しい経路に置き換えた（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
 | 2026-10-25 | z004-rollback-entry（PR #197） | §20.6a に、完了の後の比較の範囲の判定を BIZ-03 の取消の前の読取りと共有する関数 `completed_stocktakes_comparing_settlement` を足した（規則は変えない。[Plan Packet](../plans/2026-10-23-z004-rollback-entry.md)） |
 | 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 冒頭の「完了」に翌年の分・完了の確認との一致（`next_year_changed`）・完了の後の差の翌年の分を足し、§20.4a（翌年の分の読取り）を新設。§20.2・§20.5・§20.6a に要求と明細の field を足し、§20.5a D3・§20.8 INV-3 の評価数量の式を ADR D6 への参照に替えた（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)） |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | §20.4 に `find_stocktake_item` の入力（`StocktakeItemQuery`）と結果（`StocktakeItemLookup`）と引き方（30 §4.3 の番号から品を引く関数、指定済みの商品キーは完全一致、候補は同じ棚卸しに明細のある品だけ）を書いた |

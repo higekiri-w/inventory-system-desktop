@@ -6,7 +6,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4、D-118）からの用途: BIZ-03 は machine_no と settlement_no（10 進の整数にした値）と精算日で、Z004 を識別し、並べ、欠けを知らせる。machine_no か settlement_no を読めない file（従来の形）は BIZ-03 が取り込まない（[32](32-biz-csv-import-service.md) の新契約。parser は今どおり受理して None を返し、拒否は BIZ の責務）。順の食い違いは精算日と精算回数で検知する。精算日時は取込み詳細に表示する。
 
-- 数量・金額とも 0 の正常 JAN の行を BIZ の判定まで保持する旧 ADR（時点証拠）の要求は外した（売上と返品の相殺の判定を持たない。SPEC-STK-CNT-D11）。parser の出力の形は変えない。
+- 数量・金額とも 0 の正常 JAN の行は、BIZ の判定まで保持する（parser の出力の形は変えない）。BIZ は、共有の元JAN の 0/0 の行だけ、同じ群のレジで読んだ戻りの明細から相殺の疑いを判定し（32 §15.3 手順 4b、D-188）、ほかの 0/0 の行は売上も movement も作らずに除く。
 - 処理は既存のサイズ外ガード・strict decode・改行の正規化・layout / header の検出・日付 / JAN / 符号の規則を維持する。PLU の占有の読取り mode も用途を維持する（D-117）。
 
 ### 13.1 モジュール構成
@@ -360,7 +360,7 @@ fn normalize_jan(raw: &str, line_no: usize) -> Result<Option<String>, String>
 | マスタ照合（JAN→product_code紐付け） | 業務ロジック | BIZ-03 Stage 2 Validate |
 | 重複チェック（file_hash照合） | 業務ロジック | BIZ-03 Stage 3 Preview |
 | 符号変換（売上帳票視点→在庫視点） | INV-1の在庫視点変換 | BIZ-03 Stage 4 Commit |
-| 正常JANの空レコード除外（quantity=0 and amount=0） | 業務ルール判定（売上も movement も作らない行を決めるのは BIZ。D-118 で相殺の判定は持たない） | BIZ-03 Stage 2 Validate |
+| 正常JANの空レコード除外（quantity=0 and amount=0） | 業務ルール判定（売上も movement も作らない行と、共有の元JAN の相殺の疑い〈32 §15.3 手順 4b〉を決めるのは BIZ） | BIZ-03 Stage 2 Validate |
 | 入力サイズ上限チェック（10,000行/20MB） | 上流のガードチェック | BIZ-03（parse_z004呼び出し前） |
 
 ---

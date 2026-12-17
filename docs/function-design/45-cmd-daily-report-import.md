@@ -102,7 +102,7 @@ fn commit_daily_report_import(
 4. DB接続を取得する。
 5. `additional_import_confirmed` と手順 3a の `app_data_dir` をBIZ-08 `commit_daily_report_import` へ渡す（写しを書くかは BIZ-08-D5 が決め、CMD は書く規則を持たない）。Rust wire名はこのsnake_case、TypeScript生成名は `additionalImportConfirmed` とする。
 6. 成功時、cacheからtokenを削除する。
-7. 通常の失敗時はcacheを残して再試行可能にする。ただしBIZが `同日の取込み状況が変わりました。再度プレビューしてください` を返した場合はtokenを削除し、新しいpreview/tokenを要求する。
+7. 通常の失敗時はcacheを残して再試行可能にする。ただし読み込み直しが要る拒否（BIZ-08 の `retry_of` が `Reread` を返す `BizError::PreviewChanged`。37 §37.4 手順 5 の同日の取込みの変化）はtokenを削除し、新しいpreview/tokenを要求する。message の文字列（`.contains`）で決めない（37 §37.10 の一括のやり直し方と同じ値で決める）。
 
 ### 45.5 rollback_daily_report_import
 
@@ -140,7 +140,7 @@ status filter は第1スライスでは公開しない。BIZ-08のquery型には
 
 ### 45.6a scan_register_sd（CMD-12-D1、D-111）
 
-scan_register_sd は対象fileのhash別に未解決行と候補を返す。共有0/0の疑いは37 §37.9に従う。
+scan_register_sd は対象fileのhash別に未解決行と候補を返す（`scan.z004_unresolved`。37 §37.9 手順 10a の `SdUnresolvedFile` の列。CMD は写さず素通しにする）。共有0/0の疑いは37 §37.9に従う。
 
 **関数要求**: レジの SD を BIZ-08 §37.9 で読み、候補の一覧と scan_token を返す。
 
@@ -153,9 +153,8 @@ fn scan_register_sd(
 ) -> Result<RegisterSdScanResponse, CmdError>
 
 struct RegisterSdScanResponse {
-    scan: DailyReportSdScan, // 37 §37.9
+    scan: DailyReportSdScan, // 37 §37.9（選ぶ行は scan.z004_unresolved。hash・物理行・候補）
     scan_token: String,
-    unresolved_by_file: Vec<FileRows>, // hash・物理行・候補
     plu_snapshot: PluRegisterSnapshotRefresh, // 手順 2a（33 §16.3。D-160 (4)・D-183）
 }
 ```
@@ -201,12 +200,14 @@ fn commit_register_sd_bulk_import(
     app: tauri::AppHandle,
     state: State<AppState>,
     scan_token: String,
-    answers_by_file: Vec<FileAnswers>, // 空回答互換、scan_token 内のhashに限定
+    answers_by_file: Vec<FileAnswers>, // 残りの file のうち選ぶ行のある file ごとの { file_hash, answers }。選ぶ行が無ければ空の配列（引数は省かない）。照らすのは BIZ（37 §37.10 手順 0）
 ) -> Result<RegisterSdBulkResponse, CmdError> // 下の wire の型。37 §37.10 の内部の型から CMD が変える
 
 struct RegisterSdBulkResponse {
     items: Vec<RegisterSdBulkItemDto>,
     z004_new_count: i64, // (B) 37 の RegisterSdBulkResult.z004_new_count（処理の後に数え直した一括の対象の Z004 の残り。55 UI-07-D17 が表示を合わせる）
+    retry: Option<RetryKind>, // （③）37 の RegisterSdBulkResult.retry をそのまま（`"reread"`・`"press_again"`・null）。55 UI-07-D17 は値で案内を選ぶ
+    committed_z004_hashes: Vec<String>, // （③）37 の RegisterSdBulkResult.committed_z004_hashes をそのまま（手順 3a で cache にも足した）
 }
 struct RegisterSdBulkItemDto { source: RegisterSdBulkSource, outcome: RegisterSdBulkOutcomeDto } // source は 37 の enum をそのまま公開
 // RegisterSdBulkSource と RegisterSdBulkOutcomeDto の wire は `type` で分ける tagged enum（`#[serde(tag = "type")]`。
@@ -243,6 +244,7 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 1. scan_token の UUID の形を検証し、`register_sd_scan_cache` から snapshot を取る。無い・30 分超は §45.6b 手順 2 と同じ kind・文。
 2. `app_data_dir` を §45.4 手順 3a と同じく取る。
 3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, answers_by_file, app_data_dir, PC の今日の日付)` を呼ぶ（今日は 32 の知らせに使う。37 §37.10）。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
+3a. （③、TD-1247 (3)）BIZ の結果の `committed_z004_hashes` が空でなければ、`register_sd_scan_cache` の同じ scan_token の entry の `committed_z004_hashes` に足す（hash を計算し直さない。別の scan_token の entry と、読み直して入れ替わった entry には足さない）。押し直しでは BIZ がこの値を引いて対象を比べる（37 §37.10 手順 0）。
 4. 成功の後、UI が D-052 の C26（`src/lib/invalidation-contract.ts` の `sdBulkImport`。日報の取込みの C10 の 3 key と、控えの query の prefix `queryKeys.ejRecords.root()`〈`["ej-records"]`。UI-09c の日の一覧・番号で探す・控えの文の query をこの下に置く〉）を無効にする（UI-07-D17。今の契約は [UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。(B) で Z004 の確定（D-052 の C8 `csvImportCommit`）の key のうち C10 と重ならないものを C26 に足した（hook からの無効化は C26 の 1 回のまま）。snapshot は消さない。37 §37.10 が再読取りを求めた場合は「SD から読む」で新しい token を得る。それ以外のやり直しは同じ token を使える（BIZ-08-D7）。
 
 **処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。成功の後に UI が無効にするのは D-052 の C27（`invalidationContract.ejImport`。控えの prefix `queryKeys.ejRecords.root()` だけで、日報・在庫・売上を変えない。[UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。
@@ -257,6 +259,7 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 | IdempotencyConflict(msg) | idempotency_conflict | msgをそのまま使用 |
 | ValidationFailed(msg) | validation | msgをそのまま使用 |
 | NotFound(msg) | not_found | msgをそのまま使用 |
+| PreviewChanged(msg)（③。37 §37.4 手順 5 の同日の取込みの変化、32 §15.4 手順 3 の確定の確かめ直しの拒否） | import_error | msgをそのまま使用（token を消すかと一括のやり直し方は variant で決める。§45.4 手順 7、37 §37.10） |
 | DatabaseError(_) | internal | データベースエラーが発生しました。もう一度お試しください |
 | SourceCopyFailed(kind)（D-111、BIZ-08-D5） | internal（`CmdError::internal`、`error_id` つき。io error の kind は診断にだけ出す） | SD から読んだファイルの写しを PC に保存できなかったため、取り込みませんでした。PC の空き容量を確かめて、もう一度取り込んでください。 |
 
@@ -299,3 +302,4 @@ SPEC-SDI-D3を実装する同一commitでは `#[specta::specta]` と `specta::Ty
 | 2026-11-25 | ej-receipts-a2（実装、PR #305） | §45.6c の閲覧の 3 command を `#[tauri::command(async)]` で実装し（§45.4 の「実行の thread」に理由を書いた）、(A-2) の未実装の印を外した。手順 4 と `import_ej_files` の成功の後の invalidation を、UI_TECH_STACK §2.5 の D-052 の C26・C27 を指す文に置き換えた（[Plan Packet](../plans/2026-11-24-ej-receipts-a2.md)）。 |
 | 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | §45.6a 手順 2a を、照合に `z004_files` の bytes を渡し、照合の後も Z004 を cache に残す形にした。§45.6c の (B) の未実装の印を外し、`z004_new_count` の数え方を 37 §37.10 手順 1 (b) の一括の対象（D-172）に、`RegisterSdBulkResponse` に `z004_new_count`、手順 3 に PC の今日、手順 4 に C26 へ足した C8 の key を書いた（[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |
 | 2026-12-03 | plu-snapshot-settlement-no（実装、PR #328） | §45.6a の `RegisterSdScanResponse` の `plu_snapshot_skipped_older` を、照合の結果を照合した締めつきで表す `plu_snapshot` に置き換え、手順 2a を合わせた（D-183、[Plan Packet](../plans/2026-12-03-plu-snapshot-settlement-no.md)）。 |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | §45.6a の選ぶ行を `scan.z004_unresolved` の素通しにし、§45.6c の `RegisterSdBulkResponse` に `retry`・`committed_z004_hashes`、手順 3a（確定した hash を同じ scan_token の cache に足す）を足した。§45.4 手順 7 を、message の文字列でなく `PreviewChanged`（`retry_of`）で token を消す形にし、§45.7 に `PreviewChanged` を足した（TD-1247）。 |

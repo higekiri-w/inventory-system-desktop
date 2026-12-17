@@ -264,6 +264,30 @@ struct StocktakeItemListResponse {
 
 **読取り契約（CMD-10）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
 
+**シグネチャ（Tauriコマンド。③で `code: String` → `query`、戻り値を `Option<StocktakeItemDetail>` → `StocktakeItemLookup` にした）**:
+```
+#[tauri::command]
+fn find_stocktake_item(
+    state: State<AppState>,
+    stocktake_id: i64,
+    query: StocktakeItemQuery,
+) -> Result<StocktakeItemLookup, CmdError>
+
+// wire は `kind` で分ける tagged enum（snake_case）。型の正本は src-tauri/src/biz/stocktake_service.rs
+enum StocktakeItemQuery {
+    Number { number: String },             // バーコードの読取り・番号の入力（30 §4.3 の番号から品を引く関数で引く）
+    ProductCode { product_code: String },  // 指定済みの商品キー（番号として引かず、商品キーの完全一致）
+}
+enum StocktakeItemLookup {
+    Item { item: StocktakeItemDetail },               // 明細 1 件（固有の番号・単独の元JAN・指定済みの商品キー）
+    Candidates { candidates: Vec<NumberCandidate> },  // 共有の元JAN。同じ棚卸しの中に明細のある品だけ（不変キー・品名・店内コード。32 §15.2）
+    NotFound,                                         // この棚卸しに無い（候補のどれにも明細が無いときも）
+    Refused { issue: AllocationIssue },               // 割当の合わない番号（36 §21.2 の型。品名〈無ければ None〉・番号・原因）
+}
+```
+
+CMD は state.db.lock() で接続を取り、`biz::stocktake_service::find_stocktake_item(conn, stocktake_id, &query)` を呼んで結果をそのまま返す（読取りだけで、計数を書かない）。
+
 #### save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
 シグネチャと入出力は本書冒頭の D-118 の節の表と code block。CMD は state.db.lock() で接続を取り、PC の今日（`chrono::Local`）を読んで BIZ（[35](35-biz-stocktake-service.md) §20.4）へ渡し、BizError を §22.3 で変換するだけ（業務条件を置かない）。
@@ -435,7 +459,7 @@ fn run_integrity_check(
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
 2. biz::integrity_service::run_integrity_check(&conn) を呼ぶ
-3. Ok → IntegrityResult を返す
+3. Ok → IntegrityResult を返す（③で共有 JAN の違反の一覧を外し、店内コードの割当の診断 `allocation_issues: Vec<AllocationIssue>` を足した。型は [36](36-biz-integrity-check.md) §21.2。CMD は写さず素通しにする）
 4. Err(BizError) → CmdError に変換
 
 #### fix_integrity

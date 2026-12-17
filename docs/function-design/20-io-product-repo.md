@@ -769,7 +769,7 @@ fn get_monthly_sales_by_department(conn: &DbConnection, date_from: &str, date_to
 
 ### 2.11 stocktake_repo — 棚卸しリポジトリ拡張（BIZ-06 用）
 
-棚卸しでは対象ID内で固有番号または元JANの全候補を検索する。選択済みキーの完全一致はバーコード解決を通さない。
+棚卸しでは対象ID内で固有番号または元JANの全候補を検索する。選択済みキーの完全一致はバーコード解決を通さない。番号の引き方は BIZ（[30](30-biz-product-service.md) §4.3 の `find_products_by_sales_number`、[35](35-biz-stocktake-service.md) の `find_stocktake_item`）が持ち、`find_stocktake_item_by_code(conn, stocktake_id, product_code)` は商品キーの完全一致だけで明細を返す（③で `p.jan_code` の一致を外した）。
 
 #### insert_stocktake
 

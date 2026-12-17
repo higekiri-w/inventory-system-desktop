@@ -214,7 +214,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 段階間受け渡しデータ:
 - ParseResult: settlement_date, parsed_rows[]{line_no, normalized_jan, name, quantity, amount}, parse_errors[]{line_no, error_type, error_message}
 - 未解決行と候補、確定への回答とエラーの型は32 §15.2。
-- PreviewData: file_info{filename, settlement_date, file_hash}, matched_summary{count, total_amount, warnings}, error_summary{count, items[]}, settlement_gaps, settlement_date_after_today
+- PreviewData: file_info{filename, settlement_date, file_hash}, matched_summary{count, total_amount}, unresolved_rows[]{line_no, normalized_jan, quantity, amount, candidates[]}, error_summary{count, items[], possible_offset_count, unlisted_assignment_mismatches[]}, settlement_gaps, settlement_date_after_today（型の正本は [32](../function-design/32-biz-csv-import-service.md) §15.2）
 
 出力データ:
 - 取込み結果: csv_import_id, status('completed'/'completed_partial'), total_items, total_amount, skipped_count, settlement_gaps, settlement_date_after_today, recheck_targets
@@ -246,7 +246,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 **Stage 4: Commit と ロールバック**: 手順の正本は [32](../function-design/32-biz-csv-import-service.md) の冒頭の「確定（commit）」「取消（rollback）」と §15.4・§15.5。確定は 1 TX で精算の検査と JAN の候補を取り直し、csv_imports（精算の鍵つき）・sale_records（`stock_linked` つき）・在庫連動の行の inventory_movements（`sale_auto`）・csv_import_errors を書き、影響する商品を `recompute_stock` で求め直す。取消は対象の取込みID の sale_records・inventory_movements を void し、同じく求め直して status を 'rolled_back' にする（補償の movement は作らない。他の取込みは変えない）。
 
 **【制御構造】**
-- Stage 3→4の間に利用者の操作待ちがある。Preview結果はサーバ側キャッシュに保持し、フロントエンドはpreview_tokenのみを保持してcommit時に送り返す（有効期限30分）
+- Stage 3→4の間に利用者の操作待ちがある。Preview結果はサーバ側キャッシュに保持し、フロントエンドはpreview_tokenと、選ぶ行への回答（行番号と品か「この行は決められない」だけ。数量・金額・候補は送らない）を commit時に送る（有効期限30分。32 §15.4 手順 3 が回答を token の元行と候補に照らす）
 - Commit中はUIロック（D-3排他制御: Preview開始〜Commit完了/キャンセルまでdisabled）
 - ロールバックは物理削除ではなく論理無効化（is_voided=1）
 
@@ -341,6 +341,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 | 2026-08-16 | PR #79 | SPEC-SDI-D1〜D8: Z004/日報の追加取込み、TX内snapshot再検証、per-import rollback、additive readを正本化。 |
 | 2026-11-11 | PR #236 | 集計契約の「将来のcoverage日数」を、月の取り込んだ日を返す今の契約（`official_report_dates`、34 §19.4 手順 6）を引く文に置き換えた。 |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | BIZ-03 の型・Stage 3・Stage 4・ロールバックの旧い手順（同じ日の追加の確認・停止中の旧本体）を 32 の今の契約への参照に置き換え、BIZ-06 の旧本体を 35 への参照に置き換えた。BIZ-08 の parse の誤りの文に `invalid_number`（D-158）を入れた。 |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | BIZ-03 の `PreviewData` を今の形（`unresolved_rows`、`ErrorSummary` の 2 つの値。`warnings` は外した）にし、確定で preview_token と一緒に回答を送る文にした |
 
 ---
 
