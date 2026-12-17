@@ -4136,9 +4136,13 @@ describe("stocktake_select REQ-205", () => {
     expect(screen.queryByLabelText("同じ元JAN の候補")).toBeNull();
   });
 
-  it("stocktake_select REQ-205: cancelling the candidates returns to the search field without saving", async () => {
+  it("stocktake_select REQ-205: cancelling the candidates returns to an empty search field without saving, and the next scan looks up only the new number", async () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
-    mockFindItem.mockResolvedValueOnce(ok(sharedCandidates));
+    mockFindItem
+      .mockResolvedValueOnce(ok(sharedCandidates))
+      .mockResolvedValueOnce(
+        found(stocktakeItem({ product_code: "L3S-OWN", name: "合成 固有の紙" })),
+      );
     await renderPage();
     const user = userEvent.setup();
     const search = await screen.findByLabelText("商品を検索・スキャン");
@@ -4151,7 +4155,13 @@ describe("stocktake_select REQ-205", () => {
     await waitFor(() => {
       expect(search).toHaveFocus();
     });
+    expect(search).toHaveValue("");
     expect(mockSave).not.toHaveBeenCalled();
+
+    // 続けて固有の店内コードを読む（手で欄を消さずに次の品を数えられる）
+    await user.keyboard("2401091020010{Enter}");
+    expect(mockFindItem).toHaveBeenLastCalledWith(77, { kind: "number", number: "2401091020010" });
+    expect(await screen.findByLabelText(/^実際の数/)).toBeInTheDocument();
   });
 
   it("stocktake_select REQ-205: a refused number shows the reason and the restore entry without a quantity field", async () => {

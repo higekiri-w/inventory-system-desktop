@@ -1205,9 +1205,10 @@ export function StocktakeCountEntry({
             variant="outline"
             size="sm"
             onClick={() => {
-              // 取消では保存せず、検索欄へ戻る（73 UI-10-D11・D12）
+              // 取消では保存せず、空にした検索欄へ戻る（保存の成功と同じ。次に読む番号を前の番号につなげない。73 UI-10-D11・D12）
               lookupSeqRef.current += 1;
               clearLookup();
+              setCode("");
               window.setTimeout(() => codeInputRef.current?.focus(), 0);
             }}
           >
