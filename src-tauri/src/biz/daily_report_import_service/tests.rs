@@ -5659,6 +5659,61 @@ mod instore_sd {
         assert!(snapshot.committed_z004_hashes.is_empty());
     }
 
+    #[test]
+    fn test_sd_scan_rows_req401_files_refused_before_commit_ask_no_answers() {
+        // REQ-401 / 37 §37.9 手順 10a / 32 §15.3 手順 2a・3: 確定の前の検査で必ず拒まれる file（10,001 行、精算日が暦に無い）は、
+        // 共有の元JAN の行があっても選ぶ行を返さない。回答なしで押すと、ほかの file は取り込まれ、拒まれる file は
+        // 一括の結果に拒否の文で残る
+        let many = vec![(J1, "共有", 1, 100); 10_001];
+        for (label, refused, message) in [
+            (
+                "10,001 行",
+                file("XZ\\2026\\03\\Z004_21 .CSV", 11, "2026-03-21", &many),
+                "データ行数が上限（10,000行）を超えています",
+            ),
+            (
+                "暦に無い精算日",
+                file(
+                    "XZ\\2026\\03\\Z004_21 .CSV",
+                    11,
+                    "2026-02-30",
+                    &[(J1, "共有", 1, 100)],
+                ),
+                "精算日が不正な日付です: 2026-02-30",
+            ),
+        ] {
+            let (dir, mut conn) = shared_db();
+            let good = file(
+                "XZ\\2026\\03\\Z004_20 .CSV",
+                10,
+                "2026-03-20",
+                &[(NORMAL, "単独", 1, 100)],
+            );
+            let snapshot = as_scanned(&conn, z004_snapshot(vec![good, refused.clone()], &[]));
+            assert!(snapshot.z004_unresolved.is_empty(), "{label}");
+            assert!(
+                snapshot.z004_target_hashes.contains(&hash(&refused.bytes)),
+                "{label}"
+            );
+            let result = press(&mut conn, &snapshot, &[], &dir.path().join("app"));
+            assert_eq!(result.retry, None, "{label}");
+            assert_eq!(
+                result
+                    .items
+                    .iter()
+                    .map(|item| match &item.outcome {
+                        RegisterSdBulkOutcome::Skipped { message } => message.as_str(),
+                        RegisterSdBulkOutcome::ImportedZ004(_) => "imported_z004",
+                        other => panic!("{label}: {other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+                ["imported_z004", message],
+                "{label}"
+            );
+            assert_eq!(count_rows(&conn, "csv_imports"), 1, "{label}");
+        }
+    }
+
     /// 2 本の Z004（精算 10・11。どちらも行番号 L に共有の行）と EJ 1 本。11 には決められない・相殺の疑い・割当の不一致の行
     fn two_with_shared(
         conn: &mut crate::db::DbConnection,

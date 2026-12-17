@@ -60,6 +60,7 @@ pub(crate) fn z004_moves_stock(product: &Product) -> bool {
 pub use commit::commit_csv_import;
 #[allow(unused_imports)]
 pub use list::{get_csv_import_record, list_csv_imports};
+pub(crate) use parse::check_parsed_file;
 #[allow(unused_imports)]
 pub use parse::parse_and_validate;
 #[allow(unused_imports)]

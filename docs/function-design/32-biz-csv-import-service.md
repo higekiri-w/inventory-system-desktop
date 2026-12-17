@@ -210,6 +210,7 @@ fn parse_and_validate(
    - （2b）回数の原文が ASCII 数字だけであることを確かめて整数にし、cache の機械番号と回数に上の表の順 1 を当てる。当たれば順 1 の文で BizError::ImportError
 3. **行数ガード**
    - parse_result.total_data_lines > constants::CSV_IMPORT_LINE_LIMIT → BizError::ImportError("データ行数が上限（10,000行）を超えています")
+   - 2a・2b・3 は DB に依らない file の検査で、1 つの関数（`parse.rs` の `check_parsed_file`）にまとめる。SD の読取り（37 §37.9 手順 10a）も同じ関数を通し、通らない file には回答を求めない
 4. **Stage 2: Validate**
    a. 販売番号は照合済み店内コード→現在の元JANの全候補（両方0件の場合だけ、別件D-122の実装後に旧JAN）で解決する。元JANと同じキーを優先しない。復元後の不一致・欠落は該当行だけ assignment_mismatch。
    b. 数量・金額がともに0なら回答・売上・movementは不要。共有元JANの場合だけ、同群のいずれかの品に取消なし・レジ読取済み・戻り方向の明細があるか21 §10.3で調べる。返品日の範囲は前の締めの日から今回の精算日まで両端込み（TD-1194、2026-12-09）。前の締めは、有効な取込みのうち今回より精算回数が小さくて最も大きいもので、該当なしなら今回以前の全日（`rows.rs` の `offset_window`。確定の TX はその時点の有効な取込みで求め直す）。前の精算日の締め前の返品も含み、該当しなければそのまま進める。該当返品があれば possible_offset、なければ除外。SDでの予定を含むpreviewは37 §37.9。

@@ -1,8 +1,9 @@
 //! BIZ-08-D7: SD の締めの一括取込み（37 §37.10 手順 1〜6）。順は日報 → Z004 → EJ
 
 use crate::biz::csv_import_service::{
-    self, classify_rows, lookup_rows, offset_window, unresolved_rows, CachedPreview, CommitRequest,
-    CsvParseAndValidateRequest, MatchedRow, RowAnswer,
+    self, check_parsed_file, classify_rows, lookup_rows, offset_window, unresolved_rows,
+    CachedPreview, CachedSettlement, CommitRequest, CsvParseAndValidateRequest, MatchedRow,
+    RowAnswer,
 };
 use crate::biz::daily_report_import_service::ej::import_ej_records_after_scan;
 use crate::biz::daily_report_import_service::scan::last_element;
@@ -208,11 +209,15 @@ pub(crate) struct ScannedZ004 {
     pub unresolved: Vec<SdUnresolvedFile>,
 }
 
-/// 共有の 0 個 0 円の行の相殺の疑いは、同じ SD で先に確定する予定の精算も前の締めに数える（37 §37.9）
-pub(super) fn planned_settlements(targets: &[Z004Target<'_>]) -> Vec<(i64, String)> {
+/// 共有の 0 個 0 円の行の相殺の疑いは、同じ SD で先に確定する予定の精算も前の締めに数える（37 §37.9）。
+/// 確定の前の検査（`check_parsed_file`）で必ず除かれる file は予定に入れない
+fn planned_settlements(targets: &[Z004Target<'_>]) -> Vec<(i64, String)> {
     targets
         .iter()
-        .filter_map(|target| Some((target.settlement_no?, target.settlement_date.clone()?)))
+        .filter_map(|target| {
+            let settlement = target.checked.as_ref()?;
+            Some((settlement.settlement_no, settlement.settlement_date.clone()))
+        })
         .collect()
 }
 
@@ -227,17 +232,26 @@ pub(crate) fn scan_z004(
     for target in &targets {
         let hash = file_hash(&target.file.bytes);
         scanned.target_hashes.insert(hash.clone());
-        // 精算回数・精算日の無い file は、確定の前の 32 の preview が拒む（行を持たない）
-        let (Some(parsed), Some(settlement_no)) = (&target.parsed, target.settlement_no) else {
+        // 確定の前の 32 の preview が必ず拒む file（精算日・識別メタ・行数。37 §37.9 手順 10a）は行を持たず、
+        // 回答を求めない。対象には残し、一括の結果で拒否の文を名指す
+        let (Some(parsed), Some(settlement)) = (&target.parsed, &target.checked) else {
             continue;
         };
         let rows = lookup_rows(conn, &parsed.parsed_rows)?;
-        let window = offset_window(conn, settlement_no, &parsed.settlement_date, &planned)?;
+        let window = offset_window(
+            conn,
+            settlement.settlement_no,
+            &settlement.settlement_date,
+            &planned,
+        )?;
         let classes = classify_rows(conn, &rows, &window, None)?;
         let file_rows = unresolved_rows(&rows, &classes);
         if !file_rows.is_empty() {
             unresolved.insert(
-                (settlement_no, target.file.sd_relative_path.clone()),
+                (
+                    settlement.settlement_no,
+                    target.file.sd_relative_path.clone(),
+                ),
                 SdUnresolvedFile {
                     file_hash: hash.clone(),
                     sd_relative_path: target.file.sd_relative_path.clone(),
@@ -258,10 +272,12 @@ struct Z004Item<'a> {
     file: Option<&'a SdSourceFile>,
 }
 
-/// 一括の対象の Z004（37 §37.10 手順 1 (b)、TD-922・924・925、D-172）と、並べる鍵の精算回数
+/// 一括の対象の Z004（37 §37.10 手順 1 (b)、TD-922・924・925、D-172）と、並べる鍵の精算回数。
+/// `checked` は DB に依らない検査（`check_parsed_file`）を通った精算（通らなければ None）
 pub(super) struct Z004Target<'a> {
     file: &'a SdSourceFile,
     parsed: Option<z004_parser::ParseResult>,
+    checked: Option<CachedSettlement>,
     settlement_date: Option<String>,
     settlement_no: Option<i64>,
 }
@@ -298,6 +314,9 @@ fn z004_targets<'a>(
             .and_then(parse_settlement_no);
         targets.push(Z004Target {
             file,
+            checked: parsed
+                .as_ref()
+                .and_then(|parsed| check_parsed_file(parsed).ok()),
             settlement_date: parsed.as_ref().map(|parsed| parsed.settlement_date.clone()),
             parsed,
             settlement_no,
