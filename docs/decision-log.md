@@ -1870,3 +1870,18 @@ Use concise ADR-style entries.
 - Guarantee range: helper は PR の base の版で動き（D-099）、新しい保護はこの決定の merge の後の PR から効く。印の検査は packet なしの道でだけ動く。新しい文書の最初の見出し 2 より前の普通の行は helper が止めず、PR を作る前の委任の確かめは Coordinator の手順に依る（入口の file の印の外と同じ残り方で、D-185 の Guarantee range のとおり）。一覧と本文の言い方が食い違う道は残るが、どちらも印の中なので、変えるには R3 が要る。移した D-147 の全文・review の読む範囲の細部・判定の前の実測の文は印の外にあり、review が実測を書いたかを helper は確かめない。
 - Compatibility: helper の record の形・gate の判定・`PROTECTED_PATH`・classifier は変えない。helper で変えたのは保護の定義の付け替え（`APPROVAL_DOC`、`approval-boundaries` の置き場、`approval-entry` の追加）だけ。DEV_WORKFLOW の `stop-cases` と AGENTS.md の `no-patching-boundaries` は「AGENTS.md の Decision and Approval Boundaries」を名で引き、その節は AGENTS.md に残って本文へ link するので、どちらの印の範囲の本文も変えない。既存の試験で変えたのは、`DEFINED` の期待に新しい文書を足す行と、普通の文を挿す所を Commands の末尾へ移す行だけ。
 - Revisit: AGENTS.md が 200 行に近づいたとき。一覧と本文の言い方が食い違うという指摘が出たとき。owner の承認や PASS を表す record を、その承認か PASS の無いまま書いた事例が出たとき（helper で pointer の中身を確かめるかを見直す）。
+
+## D-193: レジを Square に替える日を見込み、作業を「ずっと使うもの」と「SR-S4000 とともに捨てるもの」に分けて重みを変える（2026-12-17）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1551・TD-1552・TD-1553、2026-12-17）
+- Context: owner は、レジを替えるなら Square にすると決めている。一方で、SR-S4000 は丈夫で、壊れるまで替える理由を店に説明しにくい（2026-12-17 の owner の所感）。今の開発の重い所は、SR-S4000 が外とつながらないことの肩代わり（PLU の書出しと未反映、締めの照合、Z004・EJ・SD の取込み）と、バックアップと復元だ。main の製品の code（試験を除く 150,461 行、2026-12-17 の `origin/main` dd316842 で file 名から数えた）のうち、レジに関わる file は約 20%、バックアップと復元は約 8% だった。round の多い lane（PR #391 は計画の closure が 8 回）も、この部分に集まっている。Square には公開された API があり、PLU の file と SD の受け渡しは要らなくなる（`.local` の sandbox の試し 2026-10-07、owner の Square のアプリでの試し TD-1556）。
+- Decision:
+  1. 作業を 2 つに分ける。**ずっと使うもの**: 在庫・入庫・棚卸し・廃棄・商品の登録・日報と月次の画面・デザイン。Square に替えても画面と記録が残る。**SR-S4000 とともに捨てるもの**: PLU の書出しとレジへの書込み、締めの枠の照合、Z004・EJ・SD の取込み、それらの照合。
+  2. ずっと使うものは、今の review の厳しさのまま手間をかける。
+  3. 捨てるものは、「店で安全に使える」所まで作る。review の P2 が round を重ねても出続けるときは、次の round を出す前に、残りを packet の Residual Risks に書いて止めるかを owner に諮る。止めてよいのは、データを誤らない P2（知らせの文の言い方、余分な書き出し直し）だけだ。
+  4. 例外: どちらの側でも、データを失う・壊す所（移行・復元・削除）と、安全の境界（AGENTS.md の Safety、承認の境界、Workflow State の fail-closed）は緩めない。
+  5. バックアップと復元は中間に置く。在庫の記録がアプリに残る限り要るので、データの安全の厳しさは保つ。Square に在庫をどこまで持たせるかが決まったら見直す。
+- Why: 同じ手間を、替えた日に捨てる所より、ずっと使う所にかけたほうが店に残る。捨てる所でも、店で誤った値が出る・データが消える所は、替えるまでの何年かの間に害になるので緩めない。
+- Alternatives: 今のまま全部を同じ厳しさで作る（捨てる所に手間が偏り続ける）; 今すぐ Square に替える（店の納得が無く、SR-S4000 は使える）; 捨てる所の review を一律に軽くする（データを誤る穴も通ってしまう）
+- Guarantee range: どの lane が捨てる側かは [Plans.md](Plans.md) の関門の「重み」で示す。止める判断は owner が lane ごとに行い、この決定は止めることを自動では許さない。
+- Revisit: Square へ替える日取りが決まったとき。Square に在庫を持たせるかが決まったとき。
