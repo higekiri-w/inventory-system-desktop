@@ -459,6 +459,49 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("UI-08 / REQ-101 (c): 選び直すと前の照合の結果を消し、読取りを待つ間に選び直したときも届いた結果を出さない", async () => {
+    mockGet.mockResolvedValueOnce(
+      ok({ verified: [verified("A", "毛糸 赤", CODE_A)], excluded: [] }),
+    );
+    renderBar(["A"]);
+    await press("表を印刷");
+    expect(await screen.findByText(/番号を照合できました/)).toBeInTheDocument();
+    // TD-1545: 選び直したら、前の品の結果を今の選択の結果に見せない
+    fireEvent.click(screen.getByRole("button", { name: "選び直す" }));
+    expect(screen.getByText("選択中 1 品")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "照合の結果" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "選択を解除" }));
+    expect(screen.getByText("印刷する品を選んでください")).toBeInTheDocument();
+    expect(screen.queryByText(/番号を照合できました/)).not.toBeInTheDocument();
+
+    // 読取りの失敗も、選び直したら消す
+    fireEvent.click(screen.getByRole("button", { name: "選び直す" }));
+    mockGet.mockResolvedValueOnce(failure);
+    await press("表を印刷");
+    expect(await screen.findByRole("alert")).toHaveTextContent("店内コードを読み取れませんでした");
+    fireEvent.click(screen.getByRole("button", { name: "選択を解除" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // 待つ間に選び直すと、紙は押した時点の品で刷るが、結果は今の選択に出さない
+    let resolve: (value: ReturnType<typeof ok>) => void = () => undefined;
+    mockGet.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "選び直す" }));
+    await press("表を印刷");
+    fireEvent.click(screen.getByRole("button", { name: "選択を解除" }));
+    await act(async () => {
+      resolve(ok({ verified: [verified("C", "ボタン", "2401000030017")], excluded: [] }));
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    await waitFor(() => {
+      expect(printSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByText(/番号を照合できました/)).not.toBeInTheDocument();
+  });
+
   it("UI-08 / UI-09a-D18 (e): window.print() が throw すると紙の印が外れ、Ctrl+P の案内が戻る", async () => {
     mockGet.mockResolvedValue(ok({ verified: [verified("A", "毛糸 赤", CODE_A)], excluded: [] }));
     printSpy.mockImplementation(() => {

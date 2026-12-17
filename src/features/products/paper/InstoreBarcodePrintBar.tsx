@@ -5,6 +5,7 @@
 // 押した時点の選択・用紙・刷り始める面を 1 組で持ち、その組で紙を描く。手順は日報と同じ usePrintFlow。
 // 照合できた品には「番号を照合できました」、除く品には品名（無ければ商品コード）・番号と理由ごとの文と直し方を出す。
 // 全部を除いたときは印刷へ進まない。読むだけなので、取消と刷り直しでも番号は変わらない。
+// 照合の結果と読取りの失敗は押した時点の選択のもので、選択が変わったら消す（TD-1545）。
 
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactNode } from "react";
@@ -139,8 +140,12 @@ export function InstoreBarcodePrintBar({
   onClearSelection,
 }: InstoreBarcodePrintBarProps) {
   const { printing, isLoading, print } = usePrintFlow<Printing>();
-  const [result, setResult] = useState<InstoreBarcodes | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
+  /** 押した時点の選択（つないだキー）と、その照合の結果か読取りの失敗 */
+  const [answer, setAnswer] = useState<{
+    keys: string;
+    result: InstoreBarcodes | null;
+    error: unknown;
+  } | null>(null);
   const [paperId, setPaperId] = useState<LabelPaperId>("60265");
   const [startFaceInput, setStartFaceInput] = useState("1");
   const faceId = useId();
@@ -150,6 +155,9 @@ export function InstoreBarcodePrintBar({
   const startFace = parseStartFace(startFaceInput, paper);
   const count = selectedKeys.length;
   const unavailable = count === 0 || isLoading;
+  const selectionKey = selectedKeys.join("\n");
+  // TD-1545: 選択が変わったら前の照合の結果を消す（読取りを待つ間に選び直したときに届いた結果も出さない）
+  if (answer !== null && answer.keys !== selectionKey) setAnswer(null);
 
   const press = (kind: Printing["kind"]) => {
     if (unavailable) return;
@@ -158,8 +166,7 @@ export function InstoreBarcodePrintBar({
     const keys = [...selectedKeys];
     const pressedPaper = paper;
     const pressedFace = startFace ?? 1;
-    setResult(null);
-    setLoadError(null);
+    setAnswer(null);
     void print(async () => {
       let barcodes: InstoreBarcodes;
       try {
@@ -168,10 +175,10 @@ export function InstoreBarcodePrintBar({
           cmd: "get_instore_barcodes",
         });
       } catch (error) {
-        setLoadError(error);
+        setAnswer({ keys: selectionKey, result: null, error });
         return null;
       }
-      setResult(barcodes);
+      setAnswer({ keys: selectionKey, result: barcodes, error: null });
       if (barcodes.verified.length === 0) return null;
       return kind === "table"
         ? { kind, items: barcodes.verified }
@@ -238,12 +245,12 @@ export function InstoreBarcodePrintBar({
         </p>
       )}
       {count === 0 && <p className="text-sm">印刷する品を選んでください</p>}
-      {loadError !== null && (
+      {answer?.error != null && (
         <p className="text-sm text-destructive" role="alert">
-          {describeError(loadError)}
+          {describeError(answer.error)}
         </p>
       )}
-      {result !== null && <BarcodeResult result={result} />}
+      {answer?.result != null && <BarcodeResult result={answer.result} />}
       {printing?.kind === "table" && <InstoreCodeTableSheet items={printing.items} />}
       {printing?.kind === "label" && (
         <InstoreLabelSheet
