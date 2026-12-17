@@ -2,7 +2,8 @@
 //
 // 50 §50.6（TD-1499・TD-1501・TD-1502）: 印刷する品を行で選ぶ部品。商品一覧の表と PLU書出しの未反映の一覧が使い、
 // 選択は画面ごとに別々に持つ。選択は URL に持たない。商品一覧は商品修正へ移って戻っても残すので、画面の外の store に持つ。
-// - 行を押すとその 1 品だけ、Ctrl を押しながらで 1 品ずつ足し外し、Shift を押しながらで起点の行から押した行までを足す
+// - 行を押すとその 1 品だけ、Ctrl を押しながらで 1 品ずつ足し外し、Shift を押しながらで起点の行から押した行までの範囲を、
+//   同じ起点から前に Shift で作った範囲と置き換える（TD-1546。Ctrl で足した品・ほかのページの品・起点を作る前の品は残す）
 // - 押したまま引っ張ると、なぞった行を選ぶ
 // - キーボードは行で Space が足し外し、Shift と上下の矢印で範囲を広げる
 // 起点は最後に普通に押した行・Ctrl で押した行・Space の行、起点の無いときに Shift で押した行。範囲は今の行の中だけで、
@@ -90,6 +91,8 @@ export function useRowSelection(
   const [anchor, setAnchor] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const dragFrom = useRef<string | null>(null);
+  /** 今の起点から最初に Shift で範囲を作る前の選択。Shift の範囲はこれに足して作り直す（起点を置き直したら空にする） */
+  const shiftBase = useRef<readonly string[] | null>(null);
   const rows = visibleKeys ?? [];
   const rowsKey = visibleKeys?.join("\n");
 
@@ -138,14 +141,18 @@ export function useRowSelection(
       current.includes(key) ? current.filter((held) => held !== key) : [...current, key],
     );
   };
-  /** 起点から `key` までを足す。起点の無いときは `key` を足して起点にする */
-  const extendTo = (key: string, from: string | null) => {
-    if (from === null) {
-      add([key]);
-      setAnchor(key);
-    } else {
-      add(rangeOf(from, key));
-    }
+  const startAt = (key: string) => {
+    shiftBase.current = null;
+    setAnchor(key);
+  };
+  /** 起点 `from` から `key` までの範囲を、同じ起点から前に Shift で作った範囲と置き換える。ほかの選択は残す */
+  const extendFrom = (from: string, key: string) => {
+    setSelected((current) => {
+      shiftBase.current ??= current;
+      // 一覧の読み直しで外れた品は戻さない
+      const kept = shiftBase.current.filter((held) => current.includes(held));
+      return [...kept, ...rangeOf(from, key).filter((held) => !kept.includes(held))];
+    });
   };
 
   const rowProps = (key: string): RowSelectionProps => {
@@ -165,12 +172,18 @@ export function useRowSelection(
         setFocusKey(key);
         if (event.ctrlKey || event.metaKey) {
           toggle(key);
-          setAnchor(key);
+          startAt(key);
         } else if (event.shiftKey) {
-          extendTo(key, liveAnchor);
+          if (liveAnchor === null) {
+            // 起点の無いときは、押した行を足して起点にする
+            add([key]);
+            startAt(key);
+          } else {
+            extendFrom(liveAnchor, key);
+          }
         } else {
           setSelected(() => [key]);
-          setAnchor(key);
+          startAt(key);
           dragFrom.current = key;
         }
       },
@@ -188,7 +201,7 @@ export function useRowSelection(
         if (event.key === " ") {
           event.preventDefault();
           toggle(key);
-          setAnchor(key);
+          startAt(key);
           return;
         }
         const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -205,9 +218,8 @@ export function useRowSelection(
         setFocusKey(next);
         if (event.shiftKey) {
           // 起点の無いときは、フォーカスのあった行を起点にする
-          const from = liveAnchor ?? key;
-          setAnchor(from);
-          add(rangeOf(from, next));
+          if (liveAnchor === null) startAt(key);
+          extendFrom(liveAnchor ?? key, next);
         }
       },
       onFocus: () => {

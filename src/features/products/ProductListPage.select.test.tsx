@@ -161,6 +161,9 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     // (2) Shift を押しながら 6 行目（起点 3 行目から 6 行目までを足す）
     click("P06", { shiftKey: true });
     await expectSelection(5, ["P01", "P03", "P04", "P05", "P06"]);
+    // 続けて Shift を押しながら 4 行目: 範囲は 3〜4 に縮み、Ctrl で足した 1 行目は残る（TD-1546）
+    click("P04", { shiftKey: true });
+    await expectSelection(3, ["P01", "P03", "P04"]);
     // (3) 選択を解除し、10 行目から 12 行目まで引っ張る
     fireEvent.click(screen.getByRole("button", { name: "選択を解除" }));
     await expectSelection(0, []);
@@ -174,6 +177,11 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     fireEvent.keyDown(row("P20"), { key: "ArrowDown", shiftKey: true });
     await expectSelection(5, ["P10", "P11", "P12", "P20", "P21"]);
     expect(document.activeElement).toBe(row("P21"));
+    // キーボードも同じ規則: 2 行下まで広げてから 1 行戻すと、範囲は 20〜21 に縮み、引っ張った 3 行は残る
+    fireEvent.keyDown(row("P21"), { key: "ArrowDown", shiftKey: true });
+    await expectSelection(6, ["P10", "P11", "P12", "P20", "P21", "P22"]);
+    fireEvent.keyDown(row("P22"), { key: "ArrowUp", shiftKey: true });
+    await expectSelection(5, ["P10", "P11", "P12", "P20", "P21"]);
     // (5) 次のページで Ctrl を押しながら 1 品、前のページへ戻ると 5 行に印が残る
     await goToPage("次のページ", "P51");
     await expectSelection(5, []);
@@ -188,6 +196,12 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     // 続く Shift はそこから今のページの中を足す
     click("P55", { shiftKey: true });
     await expectSelection(9, ["P51", "P53", "P54", "P55"]);
+    // もう一度 Shift で範囲を縮めても、前のページの 5 品と Ctrl で足した P51 は残る
+    click("P54", { shiftKey: true });
+    await expectSelection(8, ["P51", "P53", "P54"]);
+    await goToPage("前のページ", "P01");
+    await expectSelection(8, ["P10", "P11", "P12", "P20", "P21"]);
+    await goToPage("次のページ", "P51");
     // (7) 同じページで普通に押すと、その 1 品だけ（ほかのページの選択も外れる）
     click("P54");
     await expectSelection(1, ["P54"]);
