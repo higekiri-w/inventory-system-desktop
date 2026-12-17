@@ -253,7 +253,8 @@ pub(crate) fn prepare_instore_code_csv(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-    // 1. 前の準備がこの内容の元行に予約した番号を、先に行へ入れる（再準備と、確定の後の再準備は同じ写しになる。30 §4.8）
+    // 1. 前の準備がこの内容の元行に使った予約（新しく発番したものも、キーの予約を使い直したものも）の番号を、
+    // 先に行へ入れる（再準備と、確定の後の再準備は同じ写しになる。30 §4.8）
     let mut assigned: HashMap<usize, Reservation> =
         instore_code_repo::list_reservations_by_csv_hash(&tx, &content_hash)?
             .into_iter()
@@ -588,11 +589,104 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_csv_prepare_req104_corrected_csv_prepared_before_commit_keeps_numbers_after_commit() {
+        // REQ-104 / 30 §4.8 の①（BIZ-01-D13、TD-1307）: 確定の前にも準備した訂正版は、キーの予約を使い直した行の
+        // 対応も残す。写しを確定した後に訂正版と元の CSV を準備し直すと、どちらも最初と同じ番号の同じ写しを返す
+        let (dir, mut conn) = setup_test_db();
+        let j = jan(167);
+        let independent = instore(1, 7, 1);
+        let make = |name: &str| {
+            make_csv(
+                &format!("{HEADER},店内コード"),
+                &[
+                    &format!("N-1,{name},1,500,300,10,{j},"),
+                    &format!("N-2,第二色,1,500,300,10,{j},"),
+                    &format!("N-3,既に番号のある品,1,500,300,10,,{independent}"),
+                ],
+            )
+        };
+        let (a, b) = (make("訂正前"), make("訂正後"));
+        let first_a = prepare_instore_code_csv(&mut conn, dir.path(), &a, "").unwrap();
+        let first_b = prepare_instore_code_csv(&mut conn, dir.path(), &b, "").unwrap();
+        let bytes_of = |file_name: &str| read_prepared_instore_csv(dir.path(), file_name, None);
+        let (copy_a, copy_b) = (
+            bytes_of(&first_a.file_name).unwrap(),
+            bytes_of(&first_b.file_name).unwrap(),
+        );
+        // A の準備は、N-3 が持ち込む（仲間 7、枝番 1）より先の仲間から N-1・N-2 に発番する（30 §4.8 の④）。
+        // B の写しには、その予約の番号が入る（予約は増えない）
+        let numbers: Vec<String> = copy_rows(dir.path(), &first_a.file_name)
+            .into_iter()
+            .map(|row| row.3)
+            .collect();
+        assert_eq!(
+            numbers,
+            [instore(1, 8, 1), instore(1, 8, 2), independent.clone()]
+        );
+        assert_eq!(
+            copy_rows(dir.path(), &first_b.file_name)
+                .into_iter()
+                .map(|row| row.3)
+                .collect::<Vec<_>>(),
+            numbers
+        );
+        assert_eq!(reservations(&conn), 2);
+
+        // B の写しを確定する: 3 品の店内コードが写しの番号になり、N-3 の予約が足される（30 §4.9 手順 2）
+        let preview = preview_import(&conn, &copy_b).unwrap();
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let created = commit_import(&mut conn, preview.valid_rows, vec![], "").unwrap();
+        assert_eq!(created.created_count, 3);
+        let codes: Vec<Option<String>> = ["N-1", "N-2", "N-3"]
+            .map(|code| stored(&conn, code).instore_code)
+            .into();
+        assert_eq!(codes, numbers.iter().cloned().map(Some).collect::<Vec<_>>());
+        assert_eq!(reservations(&conn), 3);
+        let state = (
+            listed(dir.path()).len(),
+            reservations(&conn),
+            next_group(&conn),
+        );
+        assert_eq!(state.0, 2);
+
+        // 確定の後に B を準備し直すと、N-1・N-2 の欄に同じ番号が入る。まず別の保存先で番号だけを見る
+        // （番号が違うと、同じ保存先では同じ秒の同じ名前になり、番号を比べる前に掲載の失敗で落ちる）
+        let other_store = tempfile::tempdir().unwrap();
+        let elsewhere = prepare_instore_code_csv(&mut conn, other_store.path(), &b, "").unwrap();
+        assert_eq!(
+            copy_rows(other_store.path(), &elsewhere.file_name)
+                .into_iter()
+                .map(|row| row.3)
+                .collect::<Vec<_>>(),
+            numbers
+        );
+        // 同じ保存先に B、続けて A を準備し直す。返る写しは、ファイル名も全 byte も最初の写しと同じ
+        let again_b = prepare_instore_code_csv(&mut conn, dir.path(), &b, "").unwrap();
+        assert_eq!(bytes_of(&again_b.file_name).unwrap(), copy_b);
+        assert_eq!(again_b, first_b);
+        let again_a = prepare_instore_code_csv(&mut conn, dir.path(), &a, "").unwrap();
+        assert_eq!(bytes_of(&again_a.file_name).unwrap(), copy_a);
+        assert_eq!(again_a, first_a);
+        // N-1・N-2 の予約には、A の内容からの対応と B の内容からの対応が、どちらも残る（N-3 は番号を持ち込んだ行）
+        let expected = vec![(2, numbers[0].clone()), (3, numbers[1].clone())];
+        assert_eq!(csv_lines(&conn, &a), expected);
+        assert_eq!(csv_lines(&conn, &b), expected);
+        assert_eq!(
+            (
+                listed(dir.path()).len(),
+                reservations(&conn),
+                next_group(&conn)
+            ),
+            state
+        );
+    }
+
+    #[test]
+    #[serial]
     fn test_csv_prepare_req104_blank_copy_after_commit_keeps_assigned_numbers() {
-        // REQ-104 / 30 §4.8: 原本の写しを確定した後に、直したCSVを準備すると、割当のある既存品の
-        // 店内コード欄は空の写しになる。その写しを上書きで取り込んでも、品の店内コードと採番表は変わらない。
-        // shortcut: 確定の前に直したCSVも準備していた場合も空の写しになる（v21 の表では見分けられない）。
-        // #350 の後の lane で直す（TD-1307）
+        // REQ-104 / 30 §4.8: 原本の写しを確定した後に、直したCSVを初めて準備すると、割当のある既存品の
+        // 店内コード欄は空の写しになる。もう一度準備しても空で、直した内容の対応は 1 行もできない。
+        // その写しを上書きで取り込んでも、品の店内コードと採番表は変わらない
         let (dir, mut conn) = setup_test_db();
         let j = jan(167);
         let independent = instore(1, 7, 1);
@@ -625,6 +719,13 @@ mod tests {
             ("", ""),
             "{rows:?}"
         );
+        // 確定の前に準備していない内容なので、準備し直しても番号を入れない（今の割当で空欄を埋めない）
+        assert_eq!(
+            prepare_instore_code_csv(&mut conn, dir.path(), &make("訂正後"), "").unwrap(),
+            corrected
+        );
+        assert_eq!(copy_rows(dir.path(), &corrected.file_name), rows);
+        assert!(csv_lines(&conn, &make("訂正後")).is_empty());
         let copy = read_prepared_instore_csv(dir.path(), &corrected.file_name, None).unwrap();
         let preview = preview_import(&conn, &copy).unwrap();
         assert!(preview.needs_number_lines.is_empty());
@@ -853,6 +954,22 @@ mod tests {
 
     fn next_group(conn: &DbConnection) -> i64 {
         count_rows(conn, "SELECT next_group_no FROM instore_code_sequence")
+    }
+
+    /// その内容（元の CSV のバイト列）の準備の対応（元行、使った予約の店内コード）
+    fn csv_lines(conn: &DbConnection, csv: &[u8]) -> Vec<(i64, String)> {
+        let hash = format!("{:x}", Sha256::digest(csv));
+        let mut statement = conn
+            .prepare(
+                "SELECT csv_line_no, instore_code FROM instore_code_csv_lines
+                 WHERE csv_content_hash = ?1 ORDER BY csv_line_no",
+            )
+            .unwrap();
+        statement
+            .query_map([hash], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     fn listed(dir: &Path) -> Vec<String> {
@@ -1117,6 +1234,7 @@ mod tests {
         ];
         for (tamper, expected) in cases {
             let (dir, mut conn) = setup_test_db();
+            let before = instore_code_repo::read_allocation(&conn).unwrap();
             let _guard = hook::after_save(tamper);
             let message =
                 import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, ""));
@@ -1127,6 +1245,8 @@ mod tests {
             );
             assert!(listed(dir.path()).is_empty());
             assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
+            // 予約・採番位置・準備の対応のどれも、準備の前と同じ（30 §4.8 の⑤⑥）
+            assert_eq!(instore_code_repo::read_allocation(&conn).unwrap(), before);
         }
     }
 

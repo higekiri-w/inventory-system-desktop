@@ -49,7 +49,6 @@ pub(crate) fn resume_issue_after_restore(
                 product_code,
                 instore_code: code.clone(),
             },
-            None,
         )?;
     }
     instore_code_repo::skip_after_restore(conn, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP)?;
@@ -115,13 +114,30 @@ pub(crate) fn pair_of(instore_code: &str) -> Option<(i64, i64)> {
 /// `product_code` が None なら発番した番号そのものを発行先の不変キーにする（JAN 無し・共有群の新規行）。
 /// 発行先のキーに予約済みの番号があれば、新しく振らずにそれを返す（予約はキーに 1 つ。CSV の準備の後のフォーム登録など）。
 /// 既に使われている 13 桁（`occupied` にある番号。呼出し側が書く前に読んだ占有の状態で、CSV の準備は CSV の中の番号と
-/// 対象外の外部番号も足す）は飛ばす。`csv` は CSV の準備の予約を結ぶ内容 hash と元行（30 §4.8）。使い切りは原因と対処の文で止める
+/// 対象外の外部番号も足す）は飛ばす。`csv` は CSV の準備の内容 hash と元行で、使った予約への対応を同じ TX に残す
+/// （30 §4.8 の①が読む）。使い切りは原因と対処の文で止める
 pub(crate) fn issue(
     conn: &DbConnection,
     department_id: i64,
     group_no: Option<i64>,
     product_code: Option<&str>,
     csv: Option<(&str, i64)>,
+    occupied: &NumberUses,
+) -> Result<Reservation, BizError> {
+    let reservation = reserve(conn, department_id, group_no, product_code, occupied)?;
+    // 対応は、使い直した予約にも新しい予約にも要る。道ごとに書かず、予約が 1 つに決まったここで書く
+    if let Some((content_hash, line_no)) = csv {
+        instore_code_repo::insert_csv_line(conn, content_hash, line_no, &reservation.instore_code)?;
+    }
+    Ok(reservation)
+}
+
+/// 発行先のキーの予約を使い直すか、新しく発番して予約する（`issue` の中身）
+fn reserve(
+    conn: &DbConnection,
+    department_id: i64,
+    group_no: Option<i64>,
+    product_code: Option<&str>,
     occupied: &NumberUses,
 ) -> Result<Reservation, BizError> {
     if let Some(key) = product_code {
@@ -170,7 +186,7 @@ pub(crate) fn issue(
             product_code: product_code.unwrap_or(&instore_code).to_string(),
             instore_code,
         };
-        instore_code_repo::insert_reservation(conn, &reservation, csv)?;
+        instore_code_repo::insert_reservation(conn, &reservation)?;
         return Ok(reservation);
     }
 }
@@ -423,7 +439,6 @@ pub(crate) fn assign(
                 product_code: key.to_string(),
                 instore_code: code.to_string(),
             },
-            None,
         )?;
     }
     Ok(None)
@@ -544,7 +559,6 @@ mod tests {
                 product_code: key.to_string(),
                 instore_code: instore_code.to_string(),
             },
-            None,
         )
         .unwrap();
     }
@@ -1690,7 +1704,7 @@ mod tests {
                         product_code: "OTHER".to_string(),
                         instore_code: x.clone(),
                     };
-                    instore_code_repo::insert_reservation(conn, &reservation, None).unwrap();
+                    instore_code_repo::insert_reservation(conn, &reservation).unwrap();
                     add_color(conn, &s, 2).unwrap().product_code != x
                 }),
                 ..pair(
