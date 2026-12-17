@@ -42,6 +42,24 @@ fn row_to_reservation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reservation> 
     })
 }
 
+/// 1 行を書く書込みを流し、書けた行が 1 行であることを確かめる（30 §4.3）。trigger の RAISE(IGNORE) などで
+/// error なしに 0 行で終わっても、書けたことにしない（呼出し側の TX ごと戻す）。0 行でも正しい書込みと、
+/// 複数の行を書く書込みは通さない
+fn write_one_row(
+    conn: &DbConnection,
+    what: &str,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<(), DbError> {
+    let written = conn.execute(sql, params)?;
+    if written != 1 {
+        return Err(DbError::QueryFailed(format!(
+            "{what}を書けませんでした（書いた行: {written}）"
+        )));
+    }
+    Ok(())
+}
+
 /// 店全体の次の仲間番号（使い切りは `MAX_GROUP_NO + 1`）
 pub(crate) fn next_group_no(conn: &DbConnection) -> Result<i64, DbError> {
     Ok(conn.query_row(
@@ -57,11 +75,15 @@ pub(crate) fn take_new_group(conn: &DbConnection) -> Result<Option<i64>, DbError
     if group_no > MAX_GROUP_NO {
         return Ok(None);
     }
-    conn.execute(
+    write_one_row(
+        conn,
+        "仲間",
         "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1)",
         params![group_no],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の仲間番号",
         "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
         params![group_no + 1],
     )?;
@@ -78,7 +100,9 @@ pub(crate) fn take_branch(conn: &DbConnection, group_no: i64) -> Result<Option<i
     if branch_no > MAX_BRANCH_NO {
         return Ok(None);
     }
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の枝番",
         "UPDATE instore_code_groups SET next_branch_no = ?1 WHERE group_no = ?2",
         params![branch_no + 1, group_no],
     )?;
@@ -92,19 +116,23 @@ pub(crate) fn accept_assignment(
     group_no: i64,
     branch_no: i64,
 ) -> Result<(), DbError> {
+    // もうある仲間は 0 行で正しい。足せなかった仲間は、次の UPDATE が 1 行でないことで分かる
     conn.execute(
         "INSERT OR IGNORE INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1)",
         params![group_no],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の枝番",
         "UPDATE instore_code_groups SET next_branch_no = MAX(next_branch_no, ?2) WHERE group_no = ?1",
         params![group_no, branch_no + 1],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の仲間番号",
         "UPDATE instore_code_sequence SET next_group_no = MAX(next_group_no, ?1) WHERE id = 1",
         params![group_no + 1],
-    )?;
-    Ok(())
+    )
 }
 
 /// （仲間、枝番）の組を持つ予約（組は部門をまたいで一意。30 §4.3）
@@ -145,7 +173,9 @@ pub(crate) fn insert_reservation(
     reservation: &Reservation,
 ) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    conn.execute(
+    write_one_row(
+        conn,
+        "予約",
         "INSERT INTO instore_code_reservations
             (group_no, branch_no, product_code, instore_code, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -156,8 +186,7 @@ pub(crate) fn insert_reservation(
             reservation.instore_code,
             now
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// 準備の対応を 1 行足す: この内容（内容 hash の全桁）の元行の準備が、この店内コードの予約を使った（30 §4.8）。
@@ -168,18 +197,13 @@ pub(crate) fn insert_csv_line(
     line_no: i64,
     instore_code: &str,
 ) -> Result<(), DbError> {
-    let written = conn.execute(
+    write_one_row(
+        conn,
+        "準備の対応",
         "INSERT INTO instore_code_csv_lines (csv_content_hash, csv_line_no, instore_code)
          VALUES (?1, ?2, ?3)",
         params![content_hash, line_no, instore_code],
-    )?;
-    // trigger の RAISE(IGNORE) などで error なしに 0 行で終わっても、対応を書けたことにしない（準備も復元も全体を戻す）
-    if written != 1 {
-        return Err(DbError::QueryFailed(format!(
-            "準備の対応を書けませんでした（書いた行: {written}）"
-        )));
-    }
-    Ok(())
+    )
 }
 
 pub(crate) fn find_reservation_by_instore_code(
@@ -333,7 +357,9 @@ pub(crate) fn insert_create_request(
     let unconfirmed = request_fingerprint
         .starts_with(BATCH_FINGERPRINT_PREFIX)
         .then_some(1);
-    conn.execute(
+    write_one_row(
+        conn,
+        "登録の再送表の行",
         "INSERT INTO product_create_requests
             (idempotency_key, request_fingerprint, result_json, created_at, batch_unconfirmed)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -344,8 +370,7 @@ pub(crate) fn insert_create_request(
             now,
             unconfirmed
         ],
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn find_unconfirmed_batch(
@@ -488,7 +513,8 @@ pub(crate) fn read_allocation(conn: &DbConnection) -> Result<AllocationTables, D
     })
 }
 
-/// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）
+/// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）。予約・仲間・次の値の書込みは行数を確かめない。
+/// 呼出し側が、書いた後に一式を読み直して確かめる（71 §71.7 手順 6a の 5）
 pub(crate) fn replace_allocation(
     conn: &DbConnection,
     tables: &AllocationTables,
@@ -627,9 +653,10 @@ pub(crate) fn skip_after_restore(
         "UPDATE instore_code_groups SET next_branch_no = MIN(next_branch_no + ?1, ?2)",
         params![branch_skip, MAX_BRANCH_NO + 1],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の仲間番号",
         "UPDATE instore_code_sequence SET next_group_no = MIN(next_group_no + ?1, ?2) WHERE id = 1",
         params![group_skip, MAX_GROUP_NO + 1],
-    )?;
-    Ok(())
+    )
 }

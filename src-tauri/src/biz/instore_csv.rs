@@ -683,6 +683,57 @@ mod tests {
 
     #[test]
     #[serial]
+    fn test_prepared_import_req104_ignored_reservation_write_rolls_back_commit() {
+        // REQ-104 / 30 §4.3・§4.9 手順 2: 持ち込んだ番号の予約の書込みが error なしに 0 行で終わると
+        // （trigger の RAISE(IGNORE)）、確定は失敗し、商品も採番表も確定の前のまま（予約の無い商品を登録しない）
+        let (dir, mut conn) = setup_test_db();
+        let j = jan(167);
+        let independent = instore(1, 7, 1);
+        let csv = make_csv(
+            &format!("{HEADER},店内コード"),
+            &[
+                &format!("N-1,赤,1,500,300,10,{j},"),
+                &format!("N-2,青,1,500,300,10,{j},"),
+                &format!("N-3,既に番号のある品,1,500,300,10,,{independent}"),
+            ],
+        );
+        let prepared = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "").unwrap();
+        let copy = read_prepared_instore_csv(dir.path(), &prepared.file_name, None).unwrap();
+        let preview = preview_import(&conn, &copy).unwrap();
+        assert_eq!(preview.valid_rows.len(), 3);
+        // 準備が作った N-1・N-2 の予約だけがあり、N-3 の予約は確定が足す
+        assert_eq!(reservations(&conn), 2);
+        let before = (
+            allocation_state(&conn),
+            instore_code_repo::read_allocation(&conn).unwrap(),
+        );
+        conn.execute_batch(
+            "CREATE TRIGGER ignore_n3 BEFORE INSERT ON instore_code_reservations
+             WHEN NEW.product_code = 'N-3' BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+
+        let result = commit_import(&mut conn, preview.valid_rows, vec![], "");
+
+        assert!(
+            matches!(
+                result,
+                Err(BizError::DatabaseError(DbError::QueryFailed(_)))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(count_rows(&conn, "SELECT COUNT(*) FROM products"), 0);
+        assert_eq!(
+            (
+                allocation_state(&conn),
+                instore_code_repo::read_allocation(&conn).unwrap()
+            ),
+            before
+        );
+    }
+
+    #[test]
+    #[serial]
     fn test_csv_prepare_req104_blank_copy_after_commit_keeps_assigned_numbers() {
         // REQ-104 / 30 §4.8: 原本の写しを確定した後に、直したCSVを初めて準備すると、割当のある既存品の
         // 店内コード欄は空の写しになる。もう一度準備しても空で、直した内容の対応は 1 行もできない。
