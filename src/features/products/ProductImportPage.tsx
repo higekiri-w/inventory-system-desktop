@@ -38,10 +38,12 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
     gcTime: 0,
     retry: 0,
   });
-  // key があれば戻したことがある（値が空文字でも）。読めないことを、戻していないことにしない
+  // key があれば戻したことがある（値が空文字でも）。今回の設定をまだ取得できていない間と、読めなかったときは、
+  // 戻していないことにしない（取得できて key が無いと分かるまで、案内を出す）
+  const fetchedSettings =
+    settings.isFetchedAfterMount && settings.isSuccess ? settings.data : undefined;
   const restoredBefore =
-    settings.isError ||
-    (settings.data?.some((setting) => setting.key === RESTORE_SALES_REIMPORT_SINCE_KEY) ?? false);
+    fetchedSettings?.some((setting) => setting.key === RESTORE_SALES_REIMPORT_SINCE_KEY) ?? true;
   return (
     <PageShell>
       <PageHeader

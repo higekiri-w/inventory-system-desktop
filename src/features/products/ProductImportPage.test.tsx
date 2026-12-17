@@ -1325,6 +1325,29 @@ describe("ProductImportPage の控えを戻した後の案内（UI-01c-D21、TD-
     expect(await within(card).findByRole("region", { name: HEADING })).toBeVisible();
   });
 
+  it("REQ-104: 今回の設定をまだ取得できていない間は、要採番の行があれば出し、取得できて key が無いと分かれば外す", async () => {
+    // 設定の返事が CSV の確認より遅いと、案内を一度も読めないまま「番号入りCSVを準備」「インポート実行」へ進めた
+    const late = createDeferred<Awaited<ReturnType<typeof commands.getSettings>>>();
+    mockGetSettings.mockReturnValue(late.promise);
+    renderWithClient(<ProductImportPage />);
+    await selectCsv([2]);
+
+    // 設定の返事はまだ無い。準備へ進める時点で、枠の中に案内が出ている
+    const card = needsNumberCard();
+    if (card === null) throw new Error("店内コードが要る行の枠が無い");
+    expect(within(card).getByRole("region", { name: HEADING })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "番号入りCSVを準備" })).toBeEnabled();
+
+    await act(async () => {
+      late.resolve(notRestored);
+      await late.promise;
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(HEADING)).not.toBeInTheDocument();
+    });
+    expect(needsNumberCard()).not.toBeNull();
+  });
+
   it("REQ-104: 画面を開くたびに設定を読み直す（前に開いたときの結果を使い回さない）", async () => {
     mockGetSettings.mockResolvedValue(notRestored);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
