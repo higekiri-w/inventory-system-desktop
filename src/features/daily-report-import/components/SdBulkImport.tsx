@@ -48,6 +48,16 @@ export function allSdAnswered(
   );
 }
 
+/**
+ * Z004 の file の名指し: 精算日と file 名（`sd_relative_path` の最後の要素）。同じ日の別の精算（SPEC-STK-CNT-D4）を
+ * 選ぶ行の表の見出しと結果の行で見分ける（55 UI-07-D17）。精算日が無ければ file 名だけ。
+ * ponytail: 別の folder（`XZ` と `XZ_BKUP`）に同じ名前で中身の違う file があると見分けられない。起きたら相対 path を出す
+ */
+function z004Name(settlementDate: string | null, sdRelativePath: string): string {
+  const fileName = sdRelativePath.split("\\").pop() ?? sdRelativePath;
+  return settlementDate === null ? fileName : `${settlementDate}（${fileName}）`;
+}
+
 /** 一覧の下の Z004 の行（EJ の行と同じ形。TD-997）と読めない Z004 の文（0 は出さない） */
 export function SdZ004SummaryLine({
   newCount,
@@ -249,7 +259,7 @@ function ItemRow({
     source.type === "DailyReport"
       ? `日報 ${source.report_date ?? "日付の読めない日報"}`
       : source.type === "Z004"
-        ? `商品別の売上（Z004） ${source.settlement_date ?? source.sd_relative_path.split("\\").pop() ?? ""}`
+        ? `商品別の売上（Z004） ${z004Name(source.settlement_date, source.sd_relative_path)}`
         : "";
   return (
     <li className="space-y-1 p-3 text-sm">
@@ -357,7 +367,7 @@ export function SdBulkImport({
           }}
           disabled={busy}
           groupKey={file.file_hash}
-          title={`商品別の売上（Z004） ${file.settlement_date}: どの品の売上かを選んでください`}
+          title={`商品別の売上（Z004） ${z004Name(file.settlement_date, file.sd_relative_path)}: どの品の売上かを選んでください`}
         />
       ))}
       <Button

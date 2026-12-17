@@ -595,6 +595,43 @@ describe("sd_unresolved REQ-401 SdBulkImport", () => {
     expect(button).toBeDisabled();
   });
 
+  it("sd_unresolved REQ-401 / SPEC-STK-CNT-D4: two settlements on the same day get different headings and result rows by file name", () => {
+    const sameDay = (hash: string, name: string) => ({
+      ...unresolvedFile(hash, "2026-03-10"),
+      sd_relative_path: `XZ\\2026\\03\\${name}`,
+    });
+    const scan: DailyReportSdScan = {
+      ...scanWithFiles,
+      z004_unresolved: [sameDay("h10", "Z004_10 .CSV"), sameDay("h11", "Z004_10A.CSV")],
+    };
+    const failedAt = (name: string) => ({
+      source: {
+        type: "Z004" as const,
+        sd_relative_path: `XZ\\2026\\03\\${name}`,
+        settlement_date: "2026-03-10",
+      },
+      outcome: { type: "Skipped" as const, message: "同じ文" },
+    });
+    renderSd(
+      scan,
+      {},
+      {
+        z004_new_count: 2,
+        retry: null,
+        committed_z004_hashes: [],
+        items: [failedAt("Z004_10 .CSV"), failedAt("Z004_10A.CSV")],
+      },
+    );
+    const first = screen.getByRole("region", { name: /2026-03-10（Z004_10 \.CSV）/ });
+    const second = screen.getByRole("region", { name: /2026-03-10（Z004_10A\.CSV）/ });
+    expect(first).not.toBe(second);
+    const rows = within(screen.getByRole("list", { name: "まとめて取り込んだ結果" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]).toHaveTextContent("商品別の売上（Z004） 2026-03-10（Z004_10 .CSV）");
+    expect(rows[1]).toHaveTextContent("商品別の売上（Z004） 2026-03-10（Z004_10A.CSV）");
+  });
+
   it("sd_unresolved REQ-401: the bulk button waits until every file is answered", () => {
     const { button } = renderSd(scanWithFiles, { h10: { 8: { kind: "undecidable" } } });
     expect(button).toBeDisabled();
