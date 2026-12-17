@@ -44,6 +44,7 @@ mod schema_v20;
 pub(crate) mod schema_v21;
 mod schema_v22;
 mod schema_v23;
+mod schema_v24;
 mod schema_v3;
 mod schema_v4;
 mod schema_v5;
