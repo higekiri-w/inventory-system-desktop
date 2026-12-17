@@ -178,11 +178,6 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     fireEvent.keyDown(row("P20"), { key: "ArrowDown", shiftKey: true });
     await expectSelection(5, ["P10", "P11", "P12", "P20", "P21"]);
     expect(document.activeElement).toBe(row("P21"));
-    // キーボードも同じ規則: 2 行下まで広げてから 1 行戻すと、範囲は 20〜21 に縮み、引っ張った 3 行は残る
-    fireEvent.keyDown(row("P21"), { key: "ArrowDown", shiftKey: true });
-    await expectSelection(6, ["P10", "P11", "P12", "P20", "P21", "P22"]);
-    fireEvent.keyDown(row("P22"), { key: "ArrowUp", shiftKey: true });
-    await expectSelection(5, ["P10", "P11", "P12", "P20", "P21"]);
     // (5) 次のページで Ctrl を押しながら 1 品、前のページへ戻ると 5 行に印が残る
     await goToPage("次のページ", "P51");
     await expectSelection(5, []);
@@ -197,12 +192,6 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     // 続く Shift はそこから今のページの中を足す
     click("P55", { shiftKey: true });
     await expectSelection(9, ["P51", "P53", "P54", "P55"]);
-    // もう一度 Shift で範囲を縮めても、前のページの 5 品と Ctrl で足した P51 は残る
-    click("P54", { shiftKey: true });
-    await expectSelection(8, ["P51", "P53", "P54"]);
-    await goToPage("前のページ", "P01");
-    await expectSelection(8, ["P10", "P11", "P12", "P20", "P21"]);
-    await goToPage("次のページ", "P51");
     // (7) 同じページで普通に押すと、その 1 品だけ（ほかのページの選択も外れる）
     click("P54");
     await expectSelection(1, ["P54"]);
@@ -226,6 +215,37 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     expect(Object.keys(lastSearch).every((key) => ["q", "page", "perPage"].includes(key))).toBe(
       true,
     );
+  });
+
+  it("REQ-103 / UI-01a: Shift は同じ起点から前に作った範囲と置き換えて縮み、Ctrl で足した品とほかのページの品は残す（TD-1546）", async () => {
+    renderWithClient(<Harness initial={{ perPage: 50 }} />);
+    await screen.findByText("P01", { selector: "span" });
+    // 1 行目を Ctrl で足し、3 行目を起点に Shift で 6 行目、続けて Shift で 4 行目: 3〜6 が 3〜4 に縮む
+    click("P01", { ctrlKey: true });
+    click("P03", { ctrlKey: true });
+    click("P06", { shiftKey: true });
+    await expectSelection(5, ["P01", "P03", "P04", "P05", "P06"]);
+    click("P04", { shiftKey: true });
+    await expectSelection(3, ["P01", "P03", "P04"]);
+    // キーボードも同じ規則: 20 行目で Space、Shift と下の矢印で 22 行目まで広げ、上の矢印で 21 行目に縮める
+    act(() => {
+      row("P20").focus();
+    });
+    fireEvent.keyDown(row("P20"), { key: " " });
+    fireEvent.keyDown(row("P20"), { key: "ArrowDown", shiftKey: true });
+    fireEvent.keyDown(row("P21"), { key: "ArrowDown", shiftKey: true });
+    await expectSelection(6, ["P01", "P03", "P04", "P20", "P21", "P22"]);
+    fireEvent.keyDown(row("P22"), { key: "ArrowUp", shiftKey: true });
+    await expectSelection(5, ["P01", "P03", "P04", "P20", "P21"]);
+    // 次のページで起点の無い Shift は足して起点にし、続く Shift で広げてから縮めても、前のページの 5 品は残る
+    await goToPage("次のページ", "P51");
+    click("P53", { shiftKey: true });
+    click("P55", { shiftKey: true });
+    await expectSelection(8, ["P53", "P54", "P55"]);
+    click("P54", { shiftKey: true });
+    await expectSelection(7, ["P53", "P54"]);
+    await goToPage("前のページ", "P01");
+    await expectSelection(7, ["P01", "P03", "P04", "P20", "P21"]);
   });
 
   it("REQ-103 / UI-01a: 並びを変えて起点の行がページから無くなると、起点が消える", async () => {
