@@ -74,6 +74,8 @@ function found(detail: StocktakeItemDetail) {
   return ok<StocktakeItemLookup>({ kind: "item", item: detail });
 }
 
+/// 番号で見つからないとき、棚卸しは商品コードの完全一致を 1 回引いてから品名の検索へ回る（35 §20.4、TD-1548）。
+/// 品名の検索を確かめる試験は、番号と商品コードの 2 回分の notFound を並べる
 function notFound() {
   return ok<StocktakeItemLookup>({ kind: "not_found" });
 }
@@ -407,7 +409,7 @@ describe("StocktakePage (UI-10)", () => {
   it("T5 target none shows recovery text and does not update count", async () => {
     const user = userEvent.setup();
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
-    mockFindItem.mockResolvedValueOnce(notFound());
+    mockFindItem.mockResolvedValueOnce(notFound()).mockResolvedValueOnce(notFound());
     await renderPage();
     await screen.findByText("棚卸し中（開始日: 2026-10-01 09:00:00）");
 
@@ -763,6 +765,7 @@ describe("StocktakePage (UI-10)", () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
     mockFindItem
       .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(notFound())
       .mockResolvedValueOnce(found(baseStocktakeItem()));
     mockSearchProducts.mockResolvedValueOnce(
       ok({
@@ -781,6 +784,10 @@ describe("StocktakePage (UI-10)", () => {
     expect(mockFindItem).toHaveBeenNthCalledWith(1, 77, { kind: "number", number: "新商品テスト" });
     expect(mockFindItem).toHaveBeenNthCalledWith(2, 77, {
       kind: "product_code",
+      product_code: "新商品テスト",
+    });
+    expect(mockFindItem).toHaveBeenNthCalledWith(3, 77, {
+      kind: "product_code",
       product_code: "P-001",
     });
     await waitFor(() => {
@@ -792,6 +799,7 @@ describe("StocktakePage (UI-10)", () => {
     const user = userEvent.setup();
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
     mockFindItem
+      .mockResolvedValueOnce(notFound())
       .mockResolvedValueOnce(notFound())
       .mockResolvedValueOnce(found(baseStocktakeItem()));
     mockSearchProducts.mockResolvedValueOnce(
@@ -819,6 +827,10 @@ describe("StocktakePage (UI-10)", () => {
     await user.click(within(targetRow).getByRole("button", { name: "選択" }));
 
     expect(mockFindItem).toHaveBeenNthCalledWith(2, 77, {
+      kind: "product_code",
+      product_code: "糸セット",
+    });
+    expect(mockFindItem).toHaveBeenNthCalledWith(3, 77, {
       kind: "product_code",
       product_code: "P-001",
     });
@@ -928,7 +940,7 @@ describe("StocktakePage (UI-10)", () => {
       is_discontinued: true,
     });
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
-    mockFindItem.mockResolvedValueOnce(notFound());
+    mockFindItem.mockResolvedValueOnce(notFound()).mockResolvedValueOnce(notFound());
     mockSearchProducts.mockResolvedValueOnce(
       ok({
         items: [discontinued, makeMockProductWithRelations({ product_code: "P-202" })],
@@ -954,7 +966,9 @@ describe("StocktakePage (UI-10)", () => {
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
     mockFindItem
       .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(notFound())
       .mockResolvedValueOnce(found(stocktakeItem({ product_code: "P-101", name: "候補の糸A" })))
+      .mockResolvedValueOnce(notFound())
       .mockResolvedValueOnce(notFound());
     mockSearchProducts
       .mockResolvedValueOnce(ok({ items: candidates, total_count: 2, page: 1, per_page: 10 }))
@@ -1069,7 +1083,7 @@ describe("StocktakePage (UI-10)", () => {
   it("SC4: target-not-found message renders as status info, not an alert", async () => {
     const user = userEvent.setup();
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
-    mockFindItem.mockResolvedValueOnce(notFound());
+    mockFindItem.mockResolvedValueOnce(notFound()).mockResolvedValueOnce(notFound());
     await renderPage();
     await user.type(await screen.findByLabelText("商品を検索・スキャン"), "NOPE{Enter}");
 
@@ -1125,7 +1139,7 @@ describe("StocktakePage (UI-10)", () => {
       is_discontinued: true,
     });
     mockGetActive.mockResolvedValue(ok(activeStocktake()));
-    mockFindItem.mockResolvedValueOnce(notFound());
+    mockFindItem.mockResolvedValueOnce(notFound()).mockResolvedValueOnce(notFound());
     mockSearchProducts.mockResolvedValueOnce(
       ok({
         items: [discontinued, makeMockProductWithRelations({ product_code: "P-002" })],
@@ -4108,6 +4122,42 @@ describe("stocktake_select REQ-205", () => {
     await user.type(await screen.findByLabelText("商品を検索・スキャン"), "0200910200017{Enter}");
     expect(await screen.findByLabelText(/^実際の数/)).toBeInTheDocument();
     expect(mockFindItem).toHaveBeenCalledWith(77, { kind: "number", number: "0200910200017" });
+    // 番号で当たれば、商品コードも品名も引かない（TD-1548 の後も今までどおり）
+    expect(mockFindItem).toHaveBeenCalledTimes(1);
+    expect(mockSearchProducts).not.toHaveBeenCalled();
+  });
+
+  it("stocktake_select REQ-205 (TD-1548): a product code that is neither a JAN nor an in-store code goes straight to the quantity field, without the candidate table", async () => {
+    mockGetActive.mockResolvedValue(ok(activeStocktake()));
+    mockFindItem
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(
+        found(stocktakeItem({ product_code: "S-0001", name: "合成 商品コードの品" })),
+      );
+    // 同じ文字を含む別の品がある（品名の検索へ回れば候補の表になる）
+    mockSearchProducts.mockResolvedValue(
+      ok({
+        items: [
+          makeMockProductWithRelations({ product_code: "S-0001", name: "合成 商品コードの品" }),
+          makeMockProductWithRelations({ product_code: "S-00011", name: "合成 S-0001 の仲間" }),
+        ],
+        total_count: 2,
+        page: 1,
+        per_page: 10,
+      }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("商品を検索・スキャン"), "S-0001{Enter}");
+
+    expect(await screen.findByLabelText(/^実際の数/)).toBeInTheDocument();
+    expect(mockFindItem).toHaveBeenNthCalledWith(1, 77, { kind: "number", number: "S-0001" });
+    expect(mockFindItem).toHaveBeenNthCalledWith(2, 77, {
+      kind: "product_code",
+      product_code: "S-0001",
+    });
+    expect(mockSearchProducts).not.toHaveBeenCalled();
+    expect(screen.queryByText("候補から商品を選んでください")).toBeNull();
   });
 
   it("stocktake_select REQ-205: a shared JAN lists candidates and counts only after choosing by product key", async () => {

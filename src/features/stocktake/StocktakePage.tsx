@@ -1062,7 +1062,17 @@ export function StocktakeCountEntry({
         setRefusal(found.issue);
         return;
       }
-      // 商品コード/JAN の完全一致で見つからない場合、商品名検索にフォールバックする（UI-10-D2/§73.5）
+      // 番号で見つからなければ、商品コードの完全一致を 1 回引く（JAN とも店内コードとも違う商品コード。35 §20.4、TD-1548）
+      const byProductCode = await findMutation.mutateAsync({
+        stocktakeId,
+        query: { kind: "product_code", product_code: trimmed },
+      });
+      if (isStale()) return;
+      if (byProductCode.kind === "item") {
+        selectItem(byProductCode.item);
+        return;
+      }
+      // 番号でも商品コードでも見つからない場合、商品名検索にフォールバックする（UI-10-D2/§73.5）
       const products = await unwrapResult(
         commands.searchProducts({ ...PRODUCT_NAME_SEARCH_QUERY, keyword: trimmed }),
         { source: "commands", cmd: "search_products" },
