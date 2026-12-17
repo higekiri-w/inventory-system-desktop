@@ -137,6 +137,18 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 
 ②・③は `check_instore_assignment(conn, product_code, instore_code)` で発行先と予約を照合する。照合できれば利用可、できなければ予約を残して理由とキー・番号を返す（71 §71.7 手順6a）。`find_products_by_sales_number(conn, number)` は店内コードの予約・割当を先に照合し、該当する予約・割当がなければ元JANで候補を引く。割当不一致を元JANの検索で救済しない。
 
+**表とラベルの読取り（`get_instore_barcodes`、67 §67.12a）**。`instore_code::get_instore_barcodes(conn, product_codes: &[String]) -> Result<InstoreBarcodes, BizError>` は、選んだ品を、表とラベルに刷る品と除く品に分ける。読むだけで、採番も予約も商品の更新もしない。そのため、取消と刷り直しでも番号は変わらない。空の入力と、同じキーが 2 回ある入力は、何も読まずに `ValidationFailed` で拒む。
+
+キーごとに、次の順で最初に当たった所で決める。
+
+1. 商品があり、店内コードが無い。この品の今の販売番号は元JAN だ。元JAN が無いか、販売番号の検査（`is_valid_sales_number`）を通らなければ `invalid_number` にする。この検査は、共有の判定より先に行う。通れば、同じ元JAN の別の品（廃番の品も数える）があるときは `no_instore_code`、無いときは `standalone`（元JAN で売る品）にする。どれも番号は空だ。
+2. 商品が無く、同じキーの予約も無い。`product_missing` にし、番号は空だ。
+3. 番号（商品の店内コード。商品が無ければ予約の番号）とキーを `check_instore_assignment` に渡し、拒まれたら `assignment_mismatch` にする。拒否の `AssignmentRefusal` を、そのまま `assignment` に入れる。
+4. 割当は合うが、番号の形が正しくない。`is_instore_code_shape`（13 桁・先頭 `24`・検査数字・発番の部門 01〜21）と `pair_of`（仲間番号と枝番が 1 以上）の両方で見て、外れたら `invalid_number` にする。今の所属部門とは照らさない。DB の CHECK は検査数字・部門・仲間番号・枝番を見ないので、ここで見る。
+5. ほかは照合できた品にする。廃番の品とレジの対象外の品も除かない（ラベルを貼ってから「載せる」にする流れがある。D-189）。
+
+`InstoreBarcodes` は、照合できた品の一覧 `verified`（`product_code`・`name`・`original_jan: Option<String>`・`instore_code`）と、除く品の一覧 `excluded`（`product_code`・`name: Option<String>`・`original_jan: Option<String>`・`instore_code: Option<String>`・`reason: InstoreBarcodeExcludedReason`・`assignment: Option<AssignmentRefusal>`）を持つ。品名と元JAN は商品の値で、品名が空なのは商品の無い品だけだ。番号は商品の店内コードで、商品が無ければ予約の番号を入れ、どちらも無ければ空だ。`assignment` があるのは `assignment_mismatch` だけだ。`verified` の並びは、元JAN のある品を元JAN ごとにまとめ（元JAN の順、仲間の中は商品コードの順）、その後に元JAN の無い品を商品コードの順に置く。表とラベルはこの並びをそのまま使う。`excluded` は入力の順で返す。`InstoreBarcodeExcludedReason` の値は `no_instore_code`・`standalone`・`product_missing`・`assignment_mismatch`・`invalid_number` だ。
+
 発番待ちの間は、新しい番号を要する商品登録とCSV準備を、理由を識別できる結果で予約前に拒否する。再開条件は33 §16.3。
 
 発番・持込み・元JAN訂正とも、番号の占有は「書いた後の状態」の1か所で守る。番号の使い方は、品の不変キー・元JAN・店内コード、予約（廃番・準備だけを含む）、レジの枠（`plu_slots` の記録と、SDで観測したが記録に無い番号。33 §16.3）、商品CSVの準備・確定で入力された対象外行の外部番号で、`instore_code::read_number_uses` が商品・予約・枠・観測の記録から1回で読む。書込みの入口（フォームの登録・色追加・再登録、CSVのpreview・確定・準備、D-191 の表登録と新商品を含む入庫確定）は、TXの頭で状態を読み、書き、書いた後にもう一度読んで、`instore_code::new_violations` が返す新しい一致があれば何も残さずに止める（採番位置も戻る）。13桁全体を双方向に見る。両方の使い方が書く前からあった組は見ない（その書込みが作った一致だけを止める）。新しい発番（`instore_code::issue`）は、書く前に読んだ状態にある番号を飛ばす（準備は同じCSVの全行の番号と対象外行の外部番号も飛ばす）。発行番号を商品キーにするかによらず、準備だけの品も含め、別番号の予約の発行先キーになっている候補も飛ばす。後から発番した品が先に準備した写しの確定を妨げないようにする。既存のキーを指定したときの予約の再利用は変えない。同じ番号の2つの使い方の一致を許すかは、純粋関数 `instore_code::allows_pair` の1か所が決める（DBを読まない。引数は2つの使い方と、その番号の書く前・書いた後の使い方の全部）:

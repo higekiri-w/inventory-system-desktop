@@ -700,7 +700,40 @@ Vec<ProductResponse>
 
 #### get_instore_barcodes(product_codes)
 
-指定キーを読取り、照合済みの品名・元JAN・店内コードと印刷対象外の品・理由を返す。採番や書込みをしない。
+選んだ品の店内コードを照合し、表とラベルに刷る品と除く品を返す（67 §67.12a）。BIZ-01 の `instore_code::get_instore_barcodes` を呼ぶだけで、採番も書込みもしない。判定の順と並びは [30 §4.3](30-biz-product-service.md) の「表とラベルの読取り」。
+
+```rust
+#[tauri::command]
+#[specta::specta]
+pub fn get_instore_barcodes(
+    state: State<AppState>,
+    product_codes: Vec<String>,
+) -> Result<InstoreBarcodes, CmdError>
+```
+
+要求の `product_codes` は文字列の配列だ。数字だけのキーも先頭の 0 も文字列のまま運び、文字列でない要素は受けない。空の配列と、同じキーが 2 回ある配列は `ValidationFailed` で拒む。応答は BIZ の型をそのまま wire に出す。
+
+```typescript
+type InstoreBarcodes = {
+  verified: { product_code: string; name: string; original_jan: string | null; instore_code: string }[];
+  excluded: {
+    product_code: string;
+    name: string | null;
+    original_jan: string | null;
+    instore_code: string | null;
+    reason: InstoreBarcodeExcludedReason;
+    assignment: AssignmentRefusal | null;
+  }[];
+};
+type InstoreBarcodeExcludedReason =
+  | "no_instore_code"
+  | "standalone"
+  | "product_missing"
+  | "assignment_mismatch"
+  | "invalid_number";
+```
+
+`assignment`（`reason`・`product_code`・`instore_code`）は `assignment_mismatch` の品だけが持つ。空の欄は JSON の null で出る。
 
 ### 17.7 非目的
 
@@ -752,6 +785,7 @@ CMD-07/CMD-08が**やらないこと**を明示する。
     cmd::plu_export_cmd::confirm_plu_export_saved,
     cmd::plu_export_cmd::get_plu_slot_summary,
     cmd::plu_export_cmd::list_plu_dirty,
+    cmd::plu_export_cmd::get_instore_barcodes,
 ])
 ```
 
