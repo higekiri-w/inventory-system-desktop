@@ -93,6 +93,7 @@ function makeScan(
     skipped_unknown_count: skipped,
     z004_new_count: 0,
     z004_unreadable_count: 0,
+    z004_unresolved: [],
     tidy_failure: tidyFailure,
     ej: null,
   };
@@ -621,7 +622,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
     expect(onBlockingChange).toHaveBeenLastCalledWith(false);
 
     await user.click(bulk);
-    expect(mockBulk).toHaveBeenCalledWith("scan-token");
+    expect(mockBulk).toHaveBeenCalledWith("scan-token", []);
     expect(await screen.findByRole("button", { name: "取り込んでいます…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "SD から読む" })).toBeDisabled();
     expect(onBlockingChange).toHaveBeenLastCalledWith(true);
@@ -631,6 +632,8 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
       status: "ok",
       data: {
         z004_new_count: 0,
+        retry: "press_again",
+        committed_z004_hashes: [],
         items: [
           {
             source: { type: "DailyReport", candidate_key: "A", report_date: "2026-03-21" },
@@ -697,7 +700,12 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
   it("REQ-401 / UI-07-D17（Final round 1 #2）: 「1 件ずつ確かめてください」の「確認する」は、SD を読み直さずに保持中の scan_token とその行の candidate_key で個別の preview へ進む", async () => {
     mockBulk.mockResolvedValueOnce({
       status: "ok",
-      data: { z004_new_count: 0, items: [IMPORTED_A, NEEDS_B, ejItem(3)] },
+      data: {
+        z004_new_count: 0,
+        retry: null,
+        committed_z004_hashes: [],
+        items: [IMPORTED_A, NEEDS_B, ejItem(3)],
+      },
     });
     const user = await scanWith({
       ...makeScan([candidate("A", "NotImported"), candidate("B", "NotImported", "21", null)]),
@@ -725,12 +733,19 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
     mockBulk
       .mockResolvedValueOnce({
         status: "ok",
-        data: { z004_new_count: 0, items: [IMPORTED_A, NEEDS_B, ejItem(3)] },
+        data: {
+          z004_new_count: 0,
+          retry: null,
+          committed_z004_hashes: [],
+          items: [IMPORTED_A, NEEDS_B, ejItem(3)],
+        },
       })
       .mockResolvedValueOnce({
         status: "ok",
         data: {
           z004_new_count: 0,
+          retry: null,
+          committed_z004_hashes: [],
           items: [
             { source: IMPORTED_A.source, outcome: { type: "Skipped", message: "取込み済みです" } },
             NEEDS_B,
@@ -749,7 +764,7 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
     const results = await screen.findByRole("list", { name: "まとめて取り込んだ結果" });
     await within(results).findByText("取込み済みです");
     expect(mockBulk).toHaveBeenCalledTimes(2);
-    expect(mockBulk).toHaveBeenLastCalledWith("scan-token");
+    expect(mockBulk).toHaveBeenLastCalledWith("scan-token", []);
 
     await user.click(within(results).getByRole("button", { name: "確認する" }));
     await screen.findByText("取込み内容");
@@ -765,7 +780,12 @@ describe("DailyReportImportPage SD UI-07-D15 REQ-401", () => {
   it("U1 REQ-401 / UI-07-D17（closure round 2 #1）: 日報も控えも全部入った後は、同じ scan の「まとめて取り込む」を押せない", async () => {
     mockBulk.mockResolvedValueOnce({
       status: "ok",
-      data: { z004_new_count: 0, items: [IMPORTED_A, ejItem(3)] },
+      data: {
+        z004_new_count: 0,
+        retry: null,
+        committed_z004_hashes: [],
+        items: [IMPORTED_A, ejItem(3)],
+      },
     });
     const user = await scanWith({ ...makeScan([candidate("A", "NotImported")]), ej: EJ_NEW_3 });
     const bulk = screen.getByRole("button", { name: "まとめて取り込む" });

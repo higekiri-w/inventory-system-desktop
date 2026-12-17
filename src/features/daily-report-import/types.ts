@@ -6,6 +6,7 @@ import type {
   RegisterSdBulkResponse,
 } from "@/lib/bindings";
 import { z } from "zod";
+import type { RowChoice, RowChoices } from "@/features/csv-import/types";
 import type { InvokeError } from "@/lib/invoke";
 
 /// `/csv-import/daily-reports`（日報の取込みの記録）の search。`page` は 1 以上の整数で、欠落・不正は 1 ページ目。
@@ -24,6 +25,11 @@ export type DailyReportErrorRecoverTo = "idle" | "preview" | "sd_list";
  */
 export type DailyReportSdScanView = DailyReportSdScan & {
   plu_snapshot: PluRegisterSnapshotRefresh;
+  /**
+   * Z004 の選ぶ行への答え（file の hash ごと。55 UI-07-D17）。画面の中だけに持ち、同じ scan の一覧・個別の preview から
+   * 戻る一覧が引き継ぐ。読み直すと新しい scan の空の答えになる
+   */
+  z004_answers: Readonly<Record<string, RowChoices>>;
 };
 
 /** SD から来たこと（UI-07-D15 (5)）。手で選んだ経路の状態は持たない */
@@ -82,6 +88,7 @@ export type DailyReportImportAction =
   | { type: "scan_succeeded"; scan: DailyReportSdScanView; scanToken: string }
   | { type: "scan_failed" }
   | { type: "sd_candidate_selected"; candidateKey: string; filenames: string[] }
+  | { type: "sd_answer"; fileHash: string; lineNo: number; choice: RowChoice }
   | { type: "bulk_started" }
   | { type: "bulk_succeeded"; response: RegisterSdBulkResponse }
   | { type: "bulk_failed"; error: InvokeError }

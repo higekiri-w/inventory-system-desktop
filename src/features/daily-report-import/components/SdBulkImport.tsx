@@ -13,6 +13,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SettlementNoticeList } from "@/features/csv-import/components/PreviewStep";
 import { RecheckTargets } from "@/features/csv-import/components/ResultStep";
+import { UnresolvedRowsTable } from "@/features/csv-import/components/UnresolvedRowsTable";
+import { allAnswered, type RowChoice, type RowChoices } from "@/features/csv-import/types";
 import type {
   DailyReportSdScan,
   EjImportResult,
@@ -33,6 +35,16 @@ export function canBulkImport(scan: DailyReportSdScan): boolean {
     (ej !== null &&
       ej.new_count + ej.held_count + ej.conflict_count + ej.unreadable_file_count > 0) ||
     scan.z004_new_count + scan.z004_unreadable_count > 0
+  );
+}
+
+/** 残りの Z004 の全部の選ぶ行に答えたか（答えていない file がある間は押せない。55 UI-07-D17） */
+export function allSdAnswered(
+  scan: DailyReportSdScan,
+  answers: Readonly<Record<string, RowChoices>>,
+): boolean {
+  return scan.z004_unresolved.every((file) =>
+    allAnswered(file.rows, answers[file.file_hash] ?? {}),
   );
 }
 
@@ -298,15 +310,20 @@ function ItemRow({
 
 export function SdBulkImport({
   scan,
+  answers,
   busy,
   importing,
   response,
   ejManual,
+  onAnswer,
   onBulkImport,
   onChooseEjFiles,
   onConfirmCandidate,
 }: {
   scan: DailyReportSdScan;
+  /** Z004 の選ぶ行への答え（file の hash ごと） */
+  answers: Readonly<Record<string, RowChoices>>;
+  onAnswer: (fileHash: string, lineNo: number, choice: RowChoice) => void;
   /** 応答を待つ間（ボタンを押せない） */
   busy: boolean;
   /** 一括の応答を待つ間 */
@@ -319,6 +336,9 @@ export function SdBulkImport({
   onConfirmCandidate: (candidateKey: string) => void;
 }) {
   const stopped = response?.items.some((item) => item.outcome.type === "Failed") ?? false;
+  // やり直し方は BIZ の値で選ぶ（message の文字列で分けない。TD-1247 (2)）。読み直しが要るときは押し直させない
+  const retry = response?.retry ?? null;
+  const rejectedWhole = retry !== null && response?.items.length === 0;
   const importedDates =
     response?.items.flatMap((item) =>
       item.outcome.type === "ImportedDailyReport" ? [item.outcome.report_date] : [],
@@ -327,17 +347,48 @@ export function SdBulkImport({
   return (
     <div className="space-y-3" aria-label="まとめて取り込む">
       {/* 止まったときは上の文が押し直しを指すので、畳んだ scan に残りが見えなくても押せる（EJ だけの失敗等） */}
-      <Button onClick={onBulkImport} disabled={busy || !(stopped || canBulkImport(scan))}>
+      {scan.z004_unresolved.map((file) => (
+        <UnresolvedRowsTable
+          key={file.file_hash}
+          rows={file.rows}
+          choices={answers[file.file_hash] ?? {}}
+          onChoose={(lineNo, choice) => {
+            onAnswer(file.file_hash, lineNo, choice);
+          }}
+          disabled={busy}
+          groupKey={file.file_hash}
+          title={`商品別の売上（Z004） ${file.settlement_date}: どの品の売上かを選んでください`}
+        />
+      ))}
+      <Button
+        onClick={onBulkImport}
+        disabled={
+          busy ||
+          retry === "reread" ||
+          !allSdAnswered(scan, answers) ||
+          !((stopped && retry === "press_again") || canBulkImport(scan))
+        }
+      >
         {importing && <Loader2 className="animate-spin text-ongoing" aria-hidden="true" />}
         {importing ? "取り込んでいます…" : "まとめて取り込む"}
       </Button>
       {response && (
         <div className="space-y-3" role="status">
-          {stopped && (
+          {retry === "press_again" && (
             <Alert variant="destructive">
               <AlertCircle aria-hidden="true" />
               <AlertDescription>
                 途中で止まりました。取り込めた分は残っています。原因を直してから、もう一度「まとめて取り込む」を押してください。
+              </AlertDescription>
+            </Alert>
+          )}
+          {retry === "reread" && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>
+                {rejectedWhole
+                  ? "SD を読んだ後に、取り込む売上か商品の登録が変わったため、何も取り込んでいません。「SD から読む」でもう一度読んでください。"
+                  : "取り込めた分は残っています。「SD から読む」でもう一度読んでください。"}
               </AlertDescription>
             </Alert>
           )}

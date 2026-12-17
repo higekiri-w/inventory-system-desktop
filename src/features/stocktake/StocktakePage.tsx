@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   CalendarDays,
@@ -62,11 +63,13 @@ import {
   formatStockDisplay,
 } from "@/features/stock-inquiry/lib/format-stock-display";
 import {
+  type AllocationIssue,
   commands,
   type CompletionBlockReason,
   type CountRecoveryTarget,
   type LastStocktakeSummary,
   type NextYearPreview,
+  type NumberCandidate,
   type ProductStockUnit,
   type ProductWithRelations,
   type RecountReason,
@@ -77,6 +80,7 @@ import {
   type StocktakeRecovery,
   type StocktakeResult,
 } from "@/lib/bindings";
+import { describeAllocationIssue } from "@/lib/allocation-cause";
 import { describeError } from "@/lib/describe-error";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
@@ -396,14 +400,21 @@ export function StocktakePage({
     const isStale = () => seq !== standaloneSeqRef.current;
     void (async () => {
       try {
-        const item =
+        // 直リンクの品は指定済みの商品キー（番号として引かない。42 CMD-10）
+        const found =
           activeStocktakeId === null
             ? null
-            : await unwrapResult(commands.findStocktakeItem(activeStocktakeId, searchProduct), {
-                source: "commands",
-                cmd: "find_stocktake_item",
-              });
-        const itemId = item !== null && item.product_code === searchProduct ? item.id : null;
+            : await unwrapResult(
+                commands.findStocktakeItem(activeStocktakeId, {
+                  kind: "product_code",
+                  product_code: searchProduct,
+                }),
+                { source: "commands", cmd: "find_stocktake_item" },
+              );
+        const itemId =
+          found?.kind === "item" && found.item.product_code === searchProduct
+            ? found.item.id
+            : null;
         const target = await loadStandaloneTarget(searchProduct, itemId);
         if (!isStale()) setStandaloneTarget(target);
       } catch (error) {
@@ -975,6 +986,9 @@ export function StocktakeCountEntry({
   const [targetMessage, setTargetMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<ProductWithRelations[]>([]);
+  // 共有の元JAN を読んだときの候補（品名で選ぶまで数えない。73 UI-10-D2）と、割当の合わない番号の理由
+  const [sharedCandidates, setSharedCandidates] = useState<NumberCandidate[]>([]);
+  const [refusal, setRefusal] = useState<AllocationIssue | null>(null);
   // 遅い保存の応答が別の商品の欄を消さないよう、応答の商品と今の欄の商品を照合する（73）
   const selectedCodeRef = useRef<string | null>(null);
   // 検索・候補の選択は最後の操作の応答だけを当てる（遅い応答が後の欄を置き換えない。73）
@@ -1003,10 +1017,16 @@ export function StocktakeCountEntry({
     selectedCodeRef.current = selectedItem?.product_code ?? null;
   }, [selectedItem]);
 
+  function clearLookup() {
+    setCandidates([]);
+    setSharedCandidates([]);
+    setRefusal(null);
+  }
+
   function selectItem(item: StocktakeItemDetail) {
     setSelectedItem(item);
     setSelection((prev) => prev + 1);
-    setCandidates([]);
+    clearLookup();
     setTargetMessage(null);
     setSavedMessage(null);
     window.setTimeout(() => quantityInputRef.current?.focus(), 0);
@@ -1017,15 +1037,29 @@ export function StocktakeCountEntry({
     if (trimmed.length === 0 || disabled) return;
     setTargetMessage(null);
     setSavedMessage(null);
-    setCandidates([]);
+    clearLookup();
     onError(null);
     const seq = ++lookupSeqRef.current;
     const isStale = () => seq !== lookupSeqRef.current;
     try {
-      const item = await findMutation.mutateAsync({ stocktakeId, code: trimmed });
+      // 読んだ・入れた値は番号として引く（固有の番号は明細、共有の元JAN は候補、割当の不一致は理由。35 §20.4）
+      const found = await findMutation.mutateAsync({
+        stocktakeId,
+        query: { kind: "number", number: trimmed },
+      });
       if (isStale()) return;
-      if (item !== null) {
-        selectItem(item);
+      if (found.kind === "item") {
+        selectItem(found.item);
+        return;
+      }
+      if (found.kind === "candidates") {
+        setSelectedItem(null);
+        setSharedCandidates(found.candidates);
+        return;
+      }
+      if (found.kind === "refused") {
+        setSelectedItem(null);
+        setRefusal(found.issue);
         return;
       }
       // 商品コード/JAN の完全一致で見つからない場合、商品名検索にフォールバックする（UI-10-D2/§73.5）
@@ -1044,9 +1078,9 @@ export function StocktakeCountEntry({
       if (products.items.length === 1) {
         const resolved = await findMutation.mutateAsync({
           stocktakeId,
-          code: products.items[0].product_code,
+          query: { kind: "product_code", product_code: products.items[0].product_code },
         });
-        if (resolved !== null && !isStale()) selectItem(resolved);
+        if (resolved.kind === "item" && !isStale()) selectItem(resolved.item);
         return;
       }
       setCandidates(products.items);
@@ -1060,8 +1094,12 @@ export function StocktakeCountEntry({
     onError(null);
     const seq = ++lookupSeqRef.current;
     try {
-      const resolved = await findMutation.mutateAsync({ stocktakeId, code: productCode });
-      if (resolved !== null && seq === lookupSeqRef.current) selectItem(resolved);
+      // 候補の click・品名の候補は指定済みの商品キー（番号として引かない）
+      const resolved = await findMutation.mutateAsync({
+        stocktakeId,
+        query: { kind: "product_code", product_code: productCode },
+      });
+      if (resolved.kind === "item" && seq === lookupSeqRef.current) selectItem(resolved.item);
     } catch (error) {
       if (seq === lookupSeqRef.current) onError(describeError(error));
     }
@@ -1122,6 +1160,73 @@ export function StocktakeCountEntry({
           <CheckCircle2 aria-hidden="true" className="size-4" />
           {savedMessage}
         </p>
+      ) : null}
+
+      {sharedCandidates.length > 0 ? (
+        <div className="mt-2 space-y-2" aria-label="同じ元JAN の候補">
+          <p className="text-sm">
+            同じ元JAN
+            の品が複数あります。数える品を品名で選んでください（選ぶまで数は保存しません）。
+          </p>
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>商品コード</TableHead>
+                  <TableHead>商品名</TableHead>
+                  <TableHead>店内コード</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sharedCandidates.map((candidate) => (
+                  <TableRow key={candidate.product_code}>
+                    <TableCell className="font-medium">{candidate.product_code}</TableCell>
+                    <TableCell>{candidate.name}</TableCell>
+                    <TableCell className="font-mono">{candidate.instore_code ?? "—"}</TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => void selectCandidate(candidate.product_code)}
+                      >
+                        選択
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              // 取消では保存せず、検索欄へ戻る（73 UI-10-D11・D12）
+              lookupSeqRef.current += 1;
+              clearLookup();
+              window.setTimeout(() => codeInputRef.current?.focus(), 0);
+            }}
+          >
+            取り消す
+          </Button>
+        </div>
+      ) : null}
+
+      {refusal !== null ? (
+        <Alert variant="warning" className="mt-2" aria-label="割当の合わない番号">
+          <AlertTriangle aria-hidden="true" />
+          <AlertTitle>この番号は数えられません</AlertTitle>
+          <AlertDescription className="space-y-1">
+            <p>{`控えを戻した後の店内コードの割当が合いません。${describeAllocationIssue(refusal)}`}</p>
+            <Link to="/settings/backup" className="text-primary underline underline-offset-4">
+              復元の画面を開く
+            </Link>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {candidates.length > 0 ? (

@@ -45,8 +45,14 @@ function makePreview(): PreviewData {
       settlement_date: "2026-07-23",
       file_hash: "a".repeat(64),
     },
-    matched_summary: { count: 1, total_amount: 500, warnings: [] },
-    error_summary: { count: 0, items: [] },
+    matched_summary: { count: 1, total_amount: 500 },
+    unresolved_rows: [],
+    error_summary: {
+      count: 0,
+      items: [],
+      possible_offset_count: 0,
+      unlisted_assignment_mismatches: [],
+    },
     settlement_gaps: [],
     settlement_date_after_today: false,
     preview_created_at: "2026-07-23T10:00:00",
@@ -306,7 +312,7 @@ describe("useCsvImportFlow UI-07 D-052-C8/C9", () => {
 
     await reachResult(result);
 
-    expect(mockCommit).toHaveBeenCalledWith("preview-token");
+    expect(mockCommit).toHaveBeenCalledWith("preview-token", []);
     expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.csvImportCommit());
   });
 
@@ -562,5 +568,197 @@ describe("useCsvImportFlow UI-07 D-052-C8/C9", () => {
     });
     expect(getWindowCloseGuardKinds()).toEqual([]);
     unmount();
+  });
+});
+
+// csv_unresolved（55 §55.2〜§55.4、32 §15.2、41 §17.5）: 選ぶ行への答えは画面の中だけに持ち、確定の要求の回答は
+// 行番号と品か「この行は決められない」だけ
+describe("csv_unresolved REQ-401 useCsvImportFlow", () => {
+  const candidate = (code: string) => ({
+    product_code: code,
+    name: `合成 ${code}`,
+    instore_code: null,
+  });
+  function previewWithRows(): PreviewData {
+    return {
+      ...makePreview(),
+      unresolved_rows: [8, 9].map((line_no) => ({
+        line_no,
+        normalized_jan: "4900000091011",
+        quantity: 1,
+        amount: 500,
+        candidates: [candidate("RED"), candidate("BLUE")],
+      })),
+    };
+  }
+  function internalError(message: string) {
+    return {
+      status: "error" as const,
+      error: {
+        kind: "internal" as const,
+        message,
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    };
+  }
+  async function reachPreview(result: { current: ReturnType<typeof useCsvImportFlow> }) {
+    act(() => {
+      result.current.selectFile({ bytes: new Uint8Array([1]), filename: "sales.csv", size: 1 });
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("preview");
+    });
+  }
+
+  it("csv_unresolved REQ-401: answers stay in the screen, the request carries only line and answer, and survive a failed commit", async () => {
+    mockParse.mockResolvedValue({
+      status: "ok",
+      data: { preview_data: previewWithRows(), preview_token: "preview-token" },
+    });
+    mockCommit.mockResolvedValueOnce(internalError("合成の DB ロック競合"));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderFlow(queryClient);
+    await reachPreview(result);
+
+    // 選ぶ・選び直す（command を呼ばない）
+    act(() => {
+      result.current.answerRow(8, { kind: "product", productCode: "RED" });
+    });
+    act(() => {
+      result.current.answerRow(8, { kind: "product", productCode: "BLUE" });
+    });
+    act(() => {
+      result.current.answerRow(9, { kind: "undecidable" });
+    });
+    expect(mockParse).toHaveBeenCalledTimes(1);
+    expect(mockCommit).not.toHaveBeenCalled();
+    expect(mockRollback).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.confirmImport();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("error");
+    });
+    // 数量・金額・候補を送らない（toEqual は余計な欄でも落ちる）
+    expect(mockCommit).toHaveBeenLastCalledWith("preview-token", [
+      { line_no: 8, product_code: "BLUE" },
+      { line_no: 9, undecidable: true },
+    ]);
+
+    // 確定の失敗で preview に戻っても選択は残る
+    act(() => {
+      result.current.dismissError();
+    });
+    expect(result.current.state).toMatchObject({
+      status: "preview",
+      answers: { 8: { kind: "product", productCode: "BLUE" }, 9: { kind: "undecidable" } },
+    });
+
+    // ファイルを選び直すと前の選択は残らない
+    await reachPreview(result);
+    expect(result.current.state).toMatchObject({ status: "preview", answers: {} });
+  });
+
+  it("csv_unresolved REQ-401: a missing preview after restart returns to choosing the file", async () => {
+    // preview の cache は memory にあるので、再起動の後は token が無い（import_error）。ファイルの選び直しへ戻る
+    mockParse.mockResolvedValue({
+      status: "ok",
+      data: { preview_data: previewWithRows(), preview_token: "preview-token" },
+    });
+    mockCommit.mockResolvedValueOnce({
+      status: "error",
+      error: {
+        kind: "import_error",
+        message: "プレビューの有効期限が切れました。ファイルを選び直してください",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderFlow(queryClient);
+    await reachPreview(result);
+    act(() => {
+      result.current.answerRow(8, { kind: "undecidable" });
+      result.current.answerRow(9, { kind: "undecidable" });
+    });
+    act(() => {
+      result.current.confirmImport();
+    });
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ status: "error", recoverTo: "idle" });
+    });
+    act(() => {
+      result.current.dismissError();
+    });
+    expect(result.current.state.status).toBe("idle");
+  });
+});
+
+// wire_roundtrip（D-052、41 §17.5）: 回答つきの確定と、その取消の後も C8・C9 の query を古くしない
+describe("wire_roundtrip REQ-401 useCsvImportFlow", () => {
+  it("wire_roundtrip REQ-401: a commit with answers and its rollback keep the C8 and C9 sets", async () => {
+    mockParse.mockResolvedValue({
+      status: "ok",
+      data: {
+        preview_data: {
+          ...makePreview(),
+          unresolved_rows: [
+            {
+              line_no: 8,
+              normalized_jan: "4900000091011",
+              quantity: 1,
+              amount: 500,
+              candidates: [
+                { product_code: "0012", name: "合成 赤", instore_code: "0200910100018" },
+                { product_code: "0013", name: "合成 青", instore_code: null },
+              ],
+            },
+          ],
+        },
+        preview_token: "preview-token",
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderFlow(queryClient);
+    act(() => {
+      result.current.selectFile({ bytes: new Uint8Array([1]), filename: "sales.csv", size: 1 });
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("preview");
+    });
+    act(() => {
+      result.current.answerRow(8, { kind: "product", productCode: "0012" });
+    });
+    act(() => {
+      result.current.confirmImport();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("result");
+    });
+    // 商品キーの先頭の 0 を保ったまま送る
+    expect(mockCommit).toHaveBeenCalledWith("preview-token", [
+      { line_no: 8, product_code: "0012" },
+    ]);
+    expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.csvImportCommit());
+
+    invalidateSpy.mockClear();
+    act(() => {
+      result.current.rollback(401);
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("idle");
+    });
+    expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.csvImportRollback());
   });
 });

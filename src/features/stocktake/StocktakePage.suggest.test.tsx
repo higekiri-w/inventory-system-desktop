@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
-import { commands, type StocktakeItemDetail } from "@/lib/bindings";
+import { commands, type StocktakeItemDetail, type StocktakeItemLookup } from "@/lib/bindings";
 import { StocktakePage } from "./StocktakePage";
 
 vi.mock("@/lib/bindings", () => ({
@@ -50,6 +50,11 @@ vi.mock("@/components/patterns/useProductAddSuggest", async (importOriginal) => 
 
 function ok<T>(data: T) {
   return { status: "ok" as const, data };
+}
+
+// 42 CMD-10 の読取りの応答（明細 1 件）
+function found(detail: StocktakeItemDetail) {
+  return ok<StocktakeItemLookup>({ kind: "item", item: detail });
 }
 function item(overrides: Partial<StocktakeItemDetail> = {}): StocktakeItemDetail {
   return {
@@ -138,7 +143,7 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
         per_page: 5,
       }),
     );
-    mockFindItem.mockResolvedValue(ok(item({ product_code: "ST-L1", name: "棚卸し候補A" })));
+    mockFindItem.mockResolvedValue(found(item({ product_code: "ST-L1", name: "棚卸し候補A" })));
     renderPage();
     fireEvent.change(await screen.findByLabelText("商品を検索・スキャン"), {
       target: { value: "棚卸し候補" },
@@ -147,7 +152,10 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
     fireEvent.click(within(listbox).getByRole("option", { name: /ST-L1.*棚卸し候補A/ }));
 
     await waitFor(() => {
-      expect(mockFindItem).toHaveBeenCalledWith(77, "ST-L1");
+      expect(mockFindItem).toHaveBeenCalledWith(77, {
+        kind: "product_code",
+        product_code: "ST-L1",
+      });
     });
     await waitFor(() => {
       expect(screen.getByLabelText("実際の数")).toHaveFocus();
@@ -156,12 +164,12 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
 
   it("W8: activeなしEnterは既存resolveItem経路を実行する", async () => {
     const user = userEvent.setup();
-    mockFindItem.mockResolvedValue(ok(item({ product_code: "ST-E1", name: "Enter棚卸し商品" })));
+    mockFindItem.mockResolvedValue(found(item({ product_code: "ST-E1", name: "Enter棚卸し商品" })));
     mockSearchProducts.mockResolvedValue(ok({ items: [], total_count: 0, page: 1, per_page: 5 }));
     renderPage();
     await user.type(await screen.findByLabelText("商品を検索・スキャン"), "ST-E1{Enter}");
     await waitFor(() => {
-      expect(mockFindItem).toHaveBeenCalledWith(77, "ST-E1");
+      expect(mockFindItem).toHaveBeenCalledWith(77, { kind: "number", number: "ST-E1" });
     });
     expect(await screen.findByText("Enter棚卸し商品")).toBeInTheDocument();
   });
@@ -210,7 +218,9 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
   });
 
   it("W17: compositionendの正規化済み引数を既存resolveItem経路へ渡す", async () => {
-    mockFindItem.mockResolvedValue(ok(item({ product_code: "ST-C1", name: "合成入力棚卸し商品" })));
+    mockFindItem.mockResolvedValue(
+      found(item({ product_code: "ST-C1", name: "合成入力棚卸し商品" })),
+    );
     renderPage();
 
     fireEvent.compositionEnd(await screen.findByLabelText("商品を検索・スキャン"), {
@@ -218,8 +228,8 @@ describe("StocktakePage ProductAddSuggest (UI-10-D12)", () => {
     });
 
     await waitFor(() => {
-      expect(mockFindItem).toHaveBeenCalledWith(77, "67890");
+      expect(mockFindItem).toHaveBeenCalledWith(77, { kind: "number", number: "67890" });
     });
-    expect(mockFindItem).not.toHaveBeenCalledWith(77, "６７８９０");
+    expect(mockFindItem).not.toHaveBeenCalledWith(77, { kind: "number", number: "６７８９０" });
   });
 });

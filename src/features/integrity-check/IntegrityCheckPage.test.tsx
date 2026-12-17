@@ -5,9 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import dateTimeSource from "./IntegrityCheckPage.tsx?raw";
 
 import {
+  type AllocationIssue,
   commands,
   type IntegrityMismatch,
-  type SharedJanConflict,
   type StockCopy,
 } from "@/lib/bindings";
 import { scrollPageToTop } from "@/lib/page-scroll";
@@ -46,14 +46,14 @@ function mismatch(code: string, stock = 10, derived = 7): IntegrityMismatch {
   };
 }
 
-function checkResult(items: IntegrityMismatch[], sharedJanConflicts: SharedJanConflict[] = []) {
+function checkResult(items: IntegrityMismatch[], allocationIssues: AllocationIssue[] = []) {
   return {
     status: "ok" as const,
     data: {
       mismatches: items,
       mismatch_count: items.length,
       checked_count: Math.max(items.length, 5),
-      shared_jan_conflicts: sharedJanConflicts,
+      allocation_issues: allocationIssues,
     },
   };
 }
@@ -136,47 +136,67 @@ describe("UI-13 REQ-904 在庫整合性検証", () => {
     expect(screen.queryByRole("button", { name: "補正を確定" })).toBeNull();
   });
 
-  it("U14 shared jan conflicts are listed separately", async () => {
-    // 75 の D-118 の節（ADR D10）: 共有 JAN の組は差異の一覧と別の欄。補正の操作を持たない
+  it("integrity_allocation REQ-904 / 75 / 36 §21: allocation issues are listed separately with name, number, cause and counterpart", async () => {
+    // 36 §21: 割当の診断は差異の一覧と別の欄。補正の操作を持たず（自動で付け替えない）、復元の画面への入口を出す
     runIntegrityCheck.mockResolvedValue(
       checkResult(
         [],
         [
-          { jan_code: "4901234567894", product_codes: ["SYN-A01", "SYN-A02"] },
-          { jan_code: "4909876543212", product_codes: ["SYN-B01", "SYN-B02", "SYN-B03"] },
+          {
+            product_code: "SYN-A01",
+            product_name: "合成 仲間",
+            number: null,
+            counterpart: null,
+            cause: "instore_code_missing",
+          },
+          {
+            product_code: "SYN-B01",
+            product_name: null,
+            number: "0200100010017",
+            counterpart: "SYN-B02 の店内コード",
+            cause: "pair_conflict",
+          },
         ],
       ),
     );
-    renderPage();
+    // 復元の画面への link があるので router の中で描く
+    renderWithRouter(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <IntegrityCheckPage />
+      </QueryClientProvider>,
+      "/settings/integrity",
+    );
+    await screen.findByRole("button", { name: "整合性チェック実行" });
     await runCheck();
 
-    const conflicts = await screen.findByRole("alert", { name: "共有 JAN の商品" });
-    expect(conflicts).toHaveAttribute("data-variant", "warning");
-    expect(
-      within(conflicts).getByText(
-        "在庫連動の商品と同じ JAN の商品があります。レジの売上で在庫が減りません。どちらかの商品の JAN を直すか、在庫連動を外してください。",
-      ),
-    ).toBeInTheDocument();
-    const rows = within(conflicts).getAllByRole("listitem");
+    const issues = await screen.findByRole("alert", { name: "店内コードの割当" });
+    expect(issues).toHaveAttribute("data-variant", "warning");
+    const rows = within(issues).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "JAN 4901234567894: SYN-A01、SYN-A02",
-      "JAN 4909876543212: SYN-B01、SYN-B02、SYN-B03",
+      "合成 仲間（商品コード SYN-A01）: 同じ元JAN の仲間がいますが、店内コードがありません",
+      "SYN-B01（商品コード SYN-B01・番号 0200100010017）: ほかの店内コードと仲間番号・枝番が同じです（相手: SYN-B02 の店内コード）",
     ]);
-    expect(conflicts.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-    expect(within(conflicts).queryByRole("button")).toBeNull();
-    // 写しの差異が無い表示は組の欄と別に出る
+    expect(within(issues).getByRole("link", { name: "復元の画面を開く" })).toHaveAttribute(
+      "href",
+      "/settings/backup",
+    );
+    expect(issues.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(within(issues).queryByRole("button")).toBeNull();
+    // 写しの差異が無い表示は割当の欄と別に出る
     const noDiff = screen.getByText("差異はありません").closest('[data-slot="alert"]');
     expect(noDiff).not.toBeNull();
-    expect(conflicts.contains(noDiff)).toBe(false);
+    expect(issues.contains(noDiff)).toBe(false);
     expect(screen.queryByRole("button", { name: "補正を確定" })).toBeNull();
   });
 
-  it("U14 no shared jan block when there are no conflicts", async () => {
+  it("integrity_allocation REQ-904: no allocation block when there are no issues (correct shared groups are not shown)", async () => {
     runIntegrityCheck.mockResolvedValue(checkResult([]));
     renderPage();
     await runCheck();
     expect(await screen.findByText("差異はありません")).toBeInTheDocument();
-    expect(screen.queryByText("在庫連動の商品と同じ JAN の商品があります")).toBeNull();
+    expect(screen.queryByRole("alert", { name: "店内コードの割当" })).toBeNull();
   });
 
   it("test_integrity_page_req904_remount_resets_to_idle", async () => {

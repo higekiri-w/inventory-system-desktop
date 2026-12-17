@@ -36,6 +36,7 @@ function makeScan(
     skipped_unknown_count: 0,
     z004_new_count: 0,
     z004_unreadable_count: 0,
+    z004_unresolved: [],
     tidy_failure: null,
     ej,
   };
@@ -71,6 +72,8 @@ function renderBulk(
   const view = render(
     <SdBulkImport
       scan={scan}
+      answers={{}}
+      onAnswer={vi.fn()}
       busy={false}
       importing={false}
       response={response}
@@ -86,6 +89,8 @@ function renderBulk(
 function ejResponse(result: EjImportResult): RegisterSdBulkResponse {
   return {
     z004_new_count: 0,
+    retry: null,
+    committed_z004_hashes: [],
     items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } }],
   };
 }
@@ -118,6 +123,8 @@ describe("SdBulkImport (UI-07-D17)", () => {
     // 日報は全部入り、EJ だけが止まった（scan の EJ の数は 0 のまま）
     const failedEj: RegisterSdBulkResponse = {
       z004_new_count: 0,
+      retry: "press_again",
+      committed_z004_hashes: [],
       items: [
         {
           source: { type: "Ej" },
@@ -142,6 +149,8 @@ describe("SdBulkImport (UI-07-D17)", () => {
     });
     renderBulk(makeScan(["NotImported"], null), {
       z004_new_count: 0,
+      retry: "press_again",
+      committed_z004_hashes: [],
       items: [
         {
           source: daily("a"),
@@ -301,6 +310,8 @@ describe("SdBulkImport (UI-07-D17)", () => {
   it("REQ-401 / UI-07-D17（Final round 1 #2）: 「1 件ずつ確かめてください」の行の「確認する」で、その束の個別の確認へ進む", async () => {
     const { onConfirmCandidate } = renderBulk(makeScan(["NotImported"], null), {
       z004_new_count: 0,
+      retry: null,
+      committed_z004_hashes: [],
       items: [
         {
           source: { type: "DailyReport", candidate_key: "k-confirm", report_date: "2026-03-21" },
@@ -399,6 +410,7 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
         ...makeScan(["Imported"], null),
         z004_new_count: fresh,
         z004_unreadable_count: unreadable,
+        z004_unresolved: [],
       };
       expect(canBulkImport(scan)).toBe(enabled);
     },
@@ -407,6 +419,8 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
   it("U2 REQ-401: Z004 の行は精算日（無ければ file 名）で名指し、部分成功は label を分けて取り込まなかった行を出す", () => {
     const response: RegisterSdBulkResponse = {
       z004_new_count: 0,
+      retry: null,
+      committed_z004_hashes: [],
       items: [
         {
           source: z004Source(null, "XZ\\2026\\03\\Z004_22 .CSV"),
@@ -450,6 +464,8 @@ describe("SdBulkImport の Z004 (UI-07-D17 (B))", () => {
   it("U3 REQ-401: Z004 の結果に 32 の知らせと要再確認の一覧を出し、無ければ出さない", () => {
     const response: RegisterSdBulkResponse = {
       z004_new_count: 0,
+      retry: null,
+      committed_z004_hashes: [],
       items: [
         {
           source: z004Source("2026-03-21"),
@@ -495,6 +511,130 @@ describe("SdZ004SummaryLine (UI-07-D17 (B))", () => {
     render(<SdZ004SummaryLine newCount={0} unreadableCount={2} />);
     expect(
       screen.getByText("読めない商品別の売上（Z004）のファイルが 2 本あります"),
+    ).toBeInTheDocument();
+  });
+});
+
+// sd_unresolved（55 UI-07-D17、45 §45.6c）: 選ぶ行は file ごとに分け、やり直し方は BIZ の値で選ぶ（文字列で分けない）
+describe("sd_unresolved REQ-401 SdBulkImport", () => {
+  const candidate = (code: string) => ({
+    product_code: code,
+    name: `合成 ${code}`,
+    instore_code: null,
+  });
+  const unresolvedFile = (hash: string, date: string) => ({
+    file_hash: hash,
+    sd_relative_path: `XZ\\2026\\03\\Z004_${date.slice(8)} .CSV`,
+    settlement_date: date,
+    rows: [
+      {
+        line_no: 8,
+        normalized_jan: "4900000091011",
+        quantity: 1,
+        amount: 500,
+        candidates: [candidate("RED"), candidate("BLUE")],
+      },
+    ],
+  });
+  const scanWithFiles: DailyReportSdScan = {
+    ...makeScan(["Imported"], null),
+    z004_new_count: 2,
+    z004_unresolved: [unresolvedFile("h10", "2026-03-10"), unresolvedFile("h11", "2026-03-11")],
+  };
+  function renderSd(
+    scan: DailyReportSdScan,
+    answers: Record<string, Record<number, { kind: "undecidable" }>>,
+    response: RegisterSdBulkResponse | null = null,
+  ) {
+    const onAnswer = vi.fn();
+    render(
+      <SdBulkImport
+        scan={scan}
+        answers={answers}
+        onAnswer={onAnswer}
+        busy={false}
+        importing={false}
+        response={response}
+        ejManual={NO_MANUAL}
+        onBulkImport={vi.fn()}
+        onChooseEjFiles={vi.fn()}
+        onConfirmCandidate={vi.fn()}
+      />,
+    );
+    return { onAnswer, button: screen.getByRole("button", { name: "まとめて取り込む" }) };
+  }
+  const failed = (retry: RegisterSdBulkResponse["retry"]): RegisterSdBulkResponse => ({
+    z004_new_count: 1,
+    retry,
+    committed_z004_hashes: ["h10"],
+    items: [
+      {
+        source: {
+          type: "Z004",
+          sd_relative_path: "XZ\\2026\\03\\Z004_11 .CSV",
+          settlement_date: "2026-03-11",
+        },
+        outcome: { type: "Failed", kind: "import_error", message: "同じ文" },
+      },
+    ],
+  });
+  const PRESS_AGAIN = /途中で止まりました。/;
+  const REREAD = /「SD から読む」でもう一度読んでください/;
+
+  it("sd_unresolved REQ-401: rows are grouped per file and answers name the file hash", async () => {
+    const { onAnswer, button } = renderSd(scanWithFiles, {});
+    const first = screen.getByRole("region", { name: /2026-03-10/ });
+    const second = screen.getByRole("region", { name: /2026-03-11/ });
+    await userEvent.click(within(second).getByRole("radio", { name: /合成 BLUE/ }));
+    expect(onAnswer).toHaveBeenCalledWith("h11", 8, { kind: "product", productCode: "BLUE" });
+    expect(
+      within(first)
+        .getAllByRole("radio")
+        .every((radio) => !(radio as HTMLInputElement).checked),
+    ).toBe(true);
+    expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401: the bulk button waits until every file is answered", () => {
+    const { button } = renderSd(scanWithFiles, { h10: { 8: { kind: "undecidable" } } });
+    expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401: answering every file enables the bulk button", () => {
+    const { button } = renderSd(scanWithFiles, {
+      h10: { 8: { kind: "undecidable" } },
+      h11: { 8: { kind: "undecidable" } },
+    });
+    expect(button).toBeEnabled();
+  });
+
+  it("sd_unresolved REQ-401: the same message with reread asks for reading the SD again and blocks pressing again", () => {
+    const { button } = renderSd(makeScan(["Imported"], null), {}, failed("reread"));
+    expect(screen.getByText(REREAD)).toBeInTheDocument();
+    expect(screen.queryByText(PRESS_AGAIN)).toBeNull();
+    expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401: the same message with press_again asks for pressing again", () => {
+    const { button } = renderSd(makeScan(["Imported"], null), {}, failed("press_again"));
+    expect(screen.getByText(PRESS_AGAIN)).toBeInTheDocument();
+    expect(screen.queryByText(REREAD)).toBeNull();
+    expect(button).toBeEnabled();
+  });
+
+  it("sd_unresolved REQ-401: a whole rejection says nothing was imported and asks for reading the SD again", () => {
+    renderSd(
+      makeScan(["Imported"], null),
+      {},
+      {
+        z004_new_count: 1,
+        retry: "reread",
+        committed_z004_hashes: [],
+        items: [],
+      },
+    );
+    expect(
+      screen.getByText(/何も取り込んでいません。「SD から読む」でもう一度読んでください/),
     ).toBeInTheDocument();
   });
 });

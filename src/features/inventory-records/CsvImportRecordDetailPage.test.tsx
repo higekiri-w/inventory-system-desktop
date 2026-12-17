@@ -663,3 +663,83 @@ describe("CsvImportRecordDetailPage の取消と回線の状態（UI-USW-D5 の 
     expect(mockGetCsvImportRecord).toHaveBeenCalledTimes(1);
   });
 });
+
+// record_detail_types（65 §65.3・§65.5、55 §55.5）: 3 つの新しい種別を見分け、確認の入口はエラー行の有無に依らず出す
+describe("record_detail_types REQ-206 CsvImportRecordDetailPage", () => {
+  const row = (
+    lineNo: number,
+    name: string,
+    errorType: "possible_offset" | "undecidable" | "assignment_mismatch",
+    message: string,
+  ) => ({
+    line_no: lineNo,
+    normalized_jan: "4900000091011",
+    name,
+    raw_quantity: "0",
+    raw_amount: "0",
+    error_type: errorType,
+    error_message: message,
+  });
+  const MISMATCH =
+    "控えを戻した後の店内コードの割当が合わないため、取り込みません。合成 割当の合わない品（番号 0200910300014）: 商品に番号はありますが、予約がありません。復元の画面で確かめてください";
+
+  it("record_detail_types REQ-206: the three new types read differently and mismatches carry name, number, cause and the restore entry", async () => {
+    const user = userEvent.setup();
+    mockGetCsvImportRecord.mockResolvedValue({
+      status: "ok",
+      data: makeDetail({
+        status: "completed_partial",
+        skipped_count: 3,
+        error_rows: [
+          row(
+            8,
+            "合成 相殺",
+            "possible_offset",
+            "相殺の疑いがあるため、売上にも在庫にも入れていません",
+          ),
+          row(
+            9,
+            "合成 決められない",
+            "undecidable",
+            "この行は決められないと答えたため、どの品の売上にも在庫にも入れていません",
+          ),
+          row(10, "合成 割当", "assignment_mismatch", MISMATCH),
+        ],
+      }),
+    });
+    renderWithClient(<CsvImportRecordDetailPage importId={41} />);
+
+    // 種別は表の列に文で出す（同じ表示にしない）
+    for (const [name, label] of [
+      [/合成 相殺/, "相殺の疑い"],
+      [/合成 決められない/, "この行は決められない"],
+      [/合成 割当/, "復元後の割当不一致"],
+    ] as const) {
+      expect(
+        within(await screen.findByRole("row", { name })).getByRole("cell", { name: label }),
+      ).toBeInTheDocument();
+    }
+    const restore = screen.getByRole("region", { name: "復元後の割当不一致" });
+    expect(within(restore).getByText(`10 行目: ${MISMATCH}`)).toBeInTheDocument();
+    expect(within(restore).getByRole("link", { name: "復元の画面を開く" })).toHaveAttribute(
+      "href",
+      "/settings/backup",
+    );
+    const guide = screen.getByRole("region", { name: "箱の売上と返品・交換の確認" });
+    await user.click(within(guide).getByRole("button", { name: "箱の売上と返品・交換の確認" }));
+    expect(within(guide).getByRole("link", { name: "返品・交換の記録を見る" })).toHaveAttribute(
+      "href",
+      "/inventory/records?recordType=return_record",
+    );
+  });
+
+  it("record_detail_types REQ-206: an import without error rows still reaches the check (returns entered after the close)", async () => {
+    const user = userEvent.setup();
+    mockGetCsvImportRecord.mockResolvedValue({ status: "ok", data: makeDetail() });
+    renderWithClient(<CsvImportRecordDetailPage importId={41} />);
+    const guide = await screen.findByRole("region", { name: "箱の売上と返品・交換の確認" });
+    await user.click(within(guide).getByRole("button", { name: "箱の売上と返品・交換の確認" }));
+    expect(within(guide).getByRole("link", { name: "返品・交換の記録を見る" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "復元後の割当不一致" })).toBeNull();
+  });
+});

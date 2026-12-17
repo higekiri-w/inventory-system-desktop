@@ -29,6 +29,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  OffsetCheckGuide,
+  RestoreMismatchEntry,
+} from "@/features/csv-import/components/ErrorRowEntries";
 import { RollbackConfirmDialog } from "@/features/csv-import/components/RollbackConfirmDialog";
 import { RollbackResultCard } from "@/features/csv-import/components/ResultStep";
 import { useRollbackCsvImport } from "@/features/csv-import/hooks/useRollbackCsvImport";
@@ -72,6 +76,9 @@ const ERROR_TYPE_LABELS = {
   invalid_format: "形式エラー",
   invalid_jan: "JANエラー",
   invalid_number: "数値エラー",
+  possible_offset: "相殺の疑い",
+  undecidable: "この行は決められない",
+  assignment_mismatch: "復元後の割当不一致",
 } as const;
 
 export function CsvImportRecordDetailPage({ importId, returnTo }: CsvImportRecordDetailPageProps) {
@@ -277,6 +284,14 @@ function CsvImportRecordDetailBody({ importId, returnTo }: CsvImportRecordDetail
           </TableBody>
         </Table>
       </section>
+
+      {/* 65 §65.5: 確認の入口はエラー行の有無に依らず常に出す（締めの確定の後に返品を入れた場合も） */}
+      <OffsetCheckGuide />
+      {detail.error_rows.some((row) => row.error_type === "assignment_mismatch") && (
+        <RestoreMismatchEntry
+          rows={detail.error_rows.filter((row) => row.error_type === "assignment_mismatch")}
+        />
+      )}
 
       <section className="space-y-3 rounded-md border p-4">
         <h2 className="text-xl font-semibold">取込みエラー行</h2>

@@ -523,6 +523,7 @@ describe("useDailyReportImportFlow_req401", () => {
           skipped_unknown_count: 0,
           z004_new_count: 0,
           z004_unreadable_count: 0,
+          z004_unresolved: [],
           tidy_failure: null,
           ej: null,
         },
@@ -591,6 +592,7 @@ describe("useDailyReportImportFlow_req401", () => {
             skipped_unknown_count: 0,
             z004_new_count: 0,
             z004_unreadable_count: 0,
+            z004_unresolved: [],
             tidy_failure: null,
             ej: null,
           },
@@ -654,6 +656,7 @@ describe("useDailyReportImportFlow_req401", () => {
             skipped_unknown_count: 0,
             z004_new_count: 1,
             z004_unreadable_count: 0,
+            z004_unresolved: [],
             tidy_failure: null,
             ej: null,
           },
@@ -669,7 +672,7 @@ describe("useDailyReportImportFlow_req401", () => {
       });
       vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
         status: "ok",
-        data: { z004_new_count: 0, items: [] },
+        data: { z004_new_count: 0, retry: null, committed_z004_hashes: [], items: [] },
       });
       act(() => {
         result.current.bulkImport();
@@ -1012,6 +1015,7 @@ describe("useDailyReportImportFlow_req401", () => {
           skipped_unknown_count: 0,
           z004_new_count: 0,
           z004_unreadable_count: 0,
+          z004_unresolved: [],
           tidy_failure: null,
           ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
         },
@@ -1080,6 +1084,8 @@ describe("useDailyReportImportFlow_req401", () => {
       status: "ok",
       data: {
         z004_new_count: 0,
+        retry: null,
+        committed_z004_hashes: [],
         items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...ejResult } }],
       },
     });
@@ -1156,6 +1162,7 @@ describe("useDailyReportImportFlow_req401", () => {
           skipped_unknown_count: 0,
           z004_new_count: 0,
           z004_unreadable_count: 0,
+          z004_unresolved: [],
           tidy_failure: null,
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
@@ -1189,7 +1196,7 @@ describe("useDailyReportImportFlow_req401", () => {
     // closure round 2 #6: 一括のやり直しは、手で選んだ結果と error を消す（前の一括の結果に付いた値を次の結果に出さない）
     vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
       status: "ok",
-      data: { z004_new_count: 0, items: [] },
+      data: { z004_new_count: 0, retry: null, committed_z004_hashes: [], items: [] },
     });
     act(() => {
       result.current.bulkImport();
@@ -1285,5 +1292,161 @@ describe("useDailyReportImportFlow_req401", () => {
     expect(result.current.ejImport.result).toEqual(ejResult);
     expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.ejImport());
     expect(mockToast.success).not.toHaveBeenCalled();
+  });
+});
+
+// sd_unresolved（55 UI-07-D17、45 §45.6c）: 回答は file の hash ごとに送り、読み直すと前の読取りの選択を残さない
+describe("sd_unresolved REQ-401 useDailyReportImportFlow", () => {
+  const candidate = (code: string) => ({ product_code: code, name: code, instore_code: null });
+  const rows = [
+    {
+      line_no: 8,
+      normalized_jan: "4900000091011",
+      quantity: 1,
+      amount: 500,
+      candidates: [candidate("RED"), candidate("BLUE")],
+    },
+  ];
+  function scanResponse(token: string) {
+    return {
+      status: "ok" as const,
+      data: {
+        scan: {
+          volume_label: "E:",
+          scanned_from: "2026-02-20",
+          candidates: [],
+          skipped_unknown_count: 0,
+          z004_new_count: 2,
+          z004_unreadable_count: 0,
+          z004_unresolved: [
+            { file_hash: "h10", sd_relative_path: "a", settlement_date: "2026-03-10", rows },
+            { file_hash: "h11", sd_relative_path: "b", settlement_date: "2026-03-11", rows },
+          ],
+          tidy_failure: null,
+          ej: null,
+        },
+        scan_token: token,
+        plu_snapshot: { kind: "unchanged" as const },
+      },
+    };
+  }
+
+  it("sd_unresolved REQ-401: bulk sends the answers per file hash and a new reading starts without the old choices", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderHook(() => useDailyReportImportFlow(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    vi.mocked(commands.scanRegisterSd).mockResolvedValueOnce(scanResponse("scan-1"));
+    act(() => {
+      result.current.scanSd();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("sd_list");
+    });
+    act(() => {
+      result.current.answerSdRow("h10", 8, { kind: "product", productCode: "BLUE" });
+      result.current.answerSdRow("h11", 8, { kind: "undecidable" });
+    });
+    vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
+      status: "ok",
+      data: { z004_new_count: 0, retry: null, committed_z004_hashes: ["h10", "h11"], items: [] },
+    });
+    act(() => {
+      result.current.bulkImport();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("bulk_result");
+    });
+    expect(commands.commitRegisterSdBulkImport).toHaveBeenCalledWith("scan-1", [
+      { file_hash: "h10", answers: [{ line_no: 8, product_code: "BLUE" }] },
+      { file_hash: "h11", answers: [{ line_no: 8, undecidable: true }] },
+    ]);
+
+    vi.mocked(commands.scanRegisterSd).mockResolvedValueOnce(scanResponse("scan-2"));
+    act(() => {
+      result.current.scanSd();
+    });
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ status: "sd_list", scanToken: "scan-2" });
+    });
+    const state = result.current.state;
+    if (state.status !== "sd_list") throw new Error("not sd_list");
+    expect(state.scan.z004_answers).toEqual({});
+    expect(state.scan.z004_unresolved.map((file) => file.file_hash)).toEqual(["h10", "h11"]);
+  });
+});
+
+// wire_roundtrip（D-052）: 回答つきの一括取込みの後も C26 の query を古くしない
+describe("wire_roundtrip REQ-401 useDailyReportImportFlow", () => {
+  it("wire_roundtrip REQ-401: a bulk import with answers keeps the C26 set", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useDailyReportImportFlow(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    vi.mocked(commands.scanRegisterSd).mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        scan: {
+          volume_label: "E:",
+          scanned_from: "2026-02-20",
+          candidates: [],
+          skipped_unknown_count: 0,
+          z004_new_count: 1,
+          z004_unreadable_count: 0,
+          z004_unresolved: [
+            {
+              file_hash: "h10",
+              sd_relative_path: "a",
+              settlement_date: "2026-03-10",
+              rows: [
+                {
+                  line_no: 8,
+                  normalized_jan: "4900000091011",
+                  quantity: 1,
+                  amount: 500,
+                  candidates: [
+                    { product_code: "0012", name: "合成 赤", instore_code: null },
+                    { product_code: "0013", name: "合成 青", instore_code: null },
+                  ],
+                },
+              ],
+            },
+          ],
+          tidy_failure: null,
+          ej: null,
+        },
+        scan_token: "scan-token",
+        plu_snapshot: { kind: "unchanged" },
+      },
+    });
+    act(() => {
+      result.current.scanSd();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("sd_list");
+    });
+    act(() => {
+      result.current.answerSdRow("h10", 8, { kind: "product", productCode: "0012" });
+    });
+    invalidateSpy.mockClear();
+    vi.mocked(commands.commitRegisterSdBulkImport).mockResolvedValueOnce({
+      status: "ok",
+      data: { z004_new_count: 0, retry: null, committed_z004_hashes: ["h10"], items: [] },
+    });
+    act(() => {
+      result.current.bulkImport();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("bulk_result");
+    });
+    expect(commands.commitRegisterSdBulkImport).toHaveBeenCalledWith("scan-token", [
+      { file_hash: "h10", answers: [{ line_no: 8, product_code: "0012" }] },
+    ]);
+    expectExactInvalidations(invalidateSpy.mock.calls, d052InvalidationOracle.sdBulkImport());
   });
 });

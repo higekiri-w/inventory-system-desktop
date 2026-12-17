@@ -1,6 +1,6 @@
 // src/features/csv-import/reducer.ts
 //
-// 6 variant × 9 action の純関数 reducer。副作用ゼロ。unit test 実装済み。
+// 6 variant × 10 action の純関数 reducer。副作用ゼロ。unit test 実装済み。
 // 設計: docs/function-design/55-ui-csv-import.md §55.2 reducer 遷移表 + §55.8 状態遷移図
 
 import type { CsvImportAction, CsvImportState } from "./types";
@@ -27,6 +27,7 @@ export function csvImportReducer(state: CsvImportState, action: CsvImportAction)
           preview: action.preview,
           previewToken: action.previewToken,
           filename: state.filename,
+          answers: {},
         };
       }
       if (action.type === "parse_failed") {
@@ -41,6 +42,10 @@ export function csvImportReducer(state: CsvImportState, action: CsvImportAction)
       return state;
 
     case "preview":
+      if (action.type === "answer_row") {
+        // 選び直しは画面の中だけ（command を呼ばない。55 §55.2）
+        return { ...state, answers: { ...state.answers, [action.lineNo]: action.choice } };
+      }
       if (action.type === "confirm_import") {
         // preview snapshot を importing state に持ち越す。import_failed(recoverTo="preview")
         // 時の復帰経路で preview variant を再構築するために必要 (§55.2 previousState 保持の根拠)
@@ -49,6 +54,7 @@ export function csvImportReducer(state: CsvImportState, action: CsvImportAction)
           preview: state.preview,
           previewToken: state.previewToken,
           filename: state.filename,
+          answers: state.answers,
         };
       }
       if (action.type === "select_file") {
@@ -81,6 +87,7 @@ export function csvImportReducer(state: CsvImportState, action: CsvImportAction)
                   preview: state.preview,
                   previewToken: state.previewToken,
                   filename: state.filename,
+                  answers: state.answers,
                 }
               : state,
         };

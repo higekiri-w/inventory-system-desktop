@@ -8,13 +8,18 @@ import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useReducer, useState } from "react";
 import { toast } from "sonner";
 import type { PickedFile } from "@/components/FilePicker";
-import { commands, CSV_IMPORT_FILE_SIZE_LIMIT, type RollbackResult } from "@/lib/bindings";
+import {
+  commands,
+  CSV_IMPORT_FILE_SIZE_LIMIT,
+  type RollbackResult,
+  type RowAnswer,
+} from "@/lib/bindings";
 import { importFileSizeText } from "@/lib/import-file-size";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
 import { CMD_ERROR_KIND, InvokeError, isInvokeError, unwrapResult } from "@/lib/invoke";
 import { useWindowCloseGuard } from "@/lib/window-close-guard";
 import { csvImportReducer } from "../reducer";
-import type { CsvImportState, ErrorRecoverTo } from "../types";
+import { toRowAnswers, type CsvImportState, type ErrorRecoverTo, type RowChoice } from "../types";
 import { useRollbackCsvImport } from "./useRollbackCsvImport";
 
 const INITIAL_STATE: CsvImportState = { status: "idle" };
@@ -47,6 +52,8 @@ export interface UseCsvImportFlowResult {
   state: CsvImportState;
   /// ファイル選択 / drag&drop からの取込み開始。CMD-07 と同じサイズ上限の超過時は Sonner トーストで reject。
   selectFile: (file: PickedFile) => void;
+  /// 選ぶ行に答える・選び直す（画面の中だけ。command を呼ばない。55 §55.2）
+  answerRow: (lineNo: number, choice: RowChoice) => void;
   /// プレビュー確認後の commit 実行。state.status === "preview" 前提（Z004 は同じ日の追加の確認を持たない。ADR D4）。
   confirmImport: () => void;
   /// 完了後の rollback 実行。state.status === "result" 前提。
@@ -102,8 +109,9 @@ export function useCsvImportFlow(): UseCsvImportFlowResult {
       previewToken: string;
       // settlementDate は preview から拾って onSuccess の invalidation に渡す (§55.3)
       settlementDate: string;
+      answers: RowAnswer[];
     }) =>
-      unwrapResult(commands.commitCsvImport(args.previewToken), {
+      unwrapResult(commands.commitCsvImport(args.previewToken, args.answers), {
         source: "commands",
         cmd: "commit_csv_import",
       }),
@@ -148,9 +156,14 @@ export function useCsvImportFlow(): UseCsvImportFlowResult {
     // §55.2 設計: confirm_import は preview state からのみ valid
     if (state.status !== "preview") return;
     const settlementDate = state.preview.file_info.settlement_date;
+    const answers = toRowAnswers(state.preview.unresolved_rows, state.answers);
     dispatch({ type: "confirm_import" });
-    commitImport.mutate({ previewToken: state.previewToken, settlementDate });
+    commitImport.mutate({ previewToken: state.previewToken, settlementDate, answers });
   }, [state, commitImport]);
+
+  const answerRow = useCallback((lineNo: number, choice: RowChoice) => {
+    dispatch({ type: "answer_row", lineNo, choice });
+  }, []);
 
   const rollback = useCallback(
     (csvImportId: number) => {
@@ -172,6 +185,7 @@ export function useCsvImportFlow(): UseCsvImportFlowResult {
   return {
     state,
     selectFile,
+    answerRow,
     confirmImport,
     rollback,
     rollbackResult,

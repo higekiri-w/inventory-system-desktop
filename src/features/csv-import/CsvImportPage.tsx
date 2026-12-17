@@ -133,6 +133,7 @@ function renderBody(flow: ReturnType<typeof useCsvImportFlow>) {
   const {
     state,
     selectFile,
+    answerRow,
     confirmImport,
     rollback,
     rollbackResult,
@@ -166,6 +167,8 @@ function renderBody(flow: ReturnType<typeof useCsvImportFlow>) {
         <PreviewStep
           preview={state.preview}
           filename={state.filename}
+          answers={state.answers}
+          onAnswer={answerRow}
           onConfirm={confirmImport}
           onReselect={handleFileSelect}
           isImporting={isImporting}
