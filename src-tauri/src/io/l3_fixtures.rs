@@ -2090,23 +2090,28 @@ mod instore_code {
 }
 
 /// ③ 売上・返品・棚卸しの店内コード対応の L3 の入力物（Plan Packet instore-code-sales（docs/plans、2026-12-16） の
-/// `## L3` と S11。合成の値だけ）。品と番号と精算回数は固定で、日付だけを T から作る。
+/// `## L3` と S11。合成の値だけ）。品と番号と精算回数は固定で、日付だけを T から作る。元JAN と店内コードは検査数字が合う。
+/// 在庫は、L3 の行ごとに `sales-db/inventory.db` の新しい写しから始めたときの値（下の読み戻しの試験が確かめる）。
 ///
-/// | 品 | 品名 | 元JAN | 店内コード | 在庫連動 | 在庫 |
-/// |---|---|---|---|---|---|
-/// | L3S-RED | 合成 赤 | 4900000091011 | 仲間 9101・枝番 1 | する | 10 |
-/// | L3S-BLUE | 合成 青 | 4900000091011 | 仲間 9101・枝番 2 | する | 10 |
-/// | L3S-OWN | 合成 固有の紙 | なし | 仲間 9102・枝番 1 | する | 10 |
-/// | L3S-SOLO | 合成 単独JAN | 4900000091028 | なし | する | 10 |
-/// | L3S-MIS | 合成 割当の合わない品 | なし | 仲間 9103・枝番 1（予約を消した） | する | 10 |
-/// | L3S-NOSYNC | 合成 連動しない品 | 4900000091035 | なし | しない | 10 |
-/// | L3S-MEM-A | 合成 仲間A | 4900000091042 | 仲間 9104・枝番 1 | する | 10 |
-/// | L3S-MEM-B | 合成 仲間B | 4900000091042 | なし | する | 10 |
-/// | L3S-STOCK | 合成 写しのずれ | 4900000091059 | なし | する | 写し 12（記録は 10） |
+/// | 品 | 品名 | 元JAN | 店内コード | 在庫連動 | 操作の前 | 単独の Z004 の後 | SD の一括の後 | 返品の保存の後 → 精算 304 の後 |
+/// |---|---|---|---|---|---|---|---|---|
+/// | L3S-RED | 合成 赤 | 4900000091014 | 2401091010011 | する | 10 | 9 | 8 | 10 → 11 |
+/// | L3S-BLUE | 合成 青 | 4900000091014 | 2401091010028 | する | 10 | 9 | 10 | 10 → 10 |
+/// | L3S-OWN | 合成 固有の紙 | なし | 2401091020010 | する | 10 | 9 | 10 | 10 → 10 |
+/// | L3S-SOLO | 合成 単独JAN | 4900000091021 | なし | する | 10 | 9 | 8 | 10 → 10 |
+/// | L3S-MIS | 合成 割当の合わない品 | なし | 2401091030019（予約を消した） | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-NOSYNC | 合成 連動しない品 | 4900000091038 | なし | しない | 10 | 10 | 10 | 11 → 11 |
+/// | L3S-MEM-A | 合成 仲間A | 4900000091045 | 2401091040018 | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-MEM-B | 合成 仲間B | 4900000091045 | なし | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-STOCK | 合成 写しのずれ | 4900000091052 | なし | する | 写し 12（記録は 10） | 12 | 12 | 12 → 12 |
 ///
-/// 出力: `sales-db/inventory.db`（上の品。登録日は T−30）、`sales-z004/Z004_L3S_0301.CSV`（精算 301、T。固有・単独・
-/// 共有 2 行・割当の合わない番号）、`sales-sd/`（SD の写し。日報の束〈T−1、精算 0299〉、Z004 精算 298〈T−2〉と 299〈T−1〉、
-/// どちらにも共有の行、EJ 1 本）、`sales-returns-z004/Z004_L3S_0304.CSV`（精算 304、T。赤の店内コードの負の行）
+/// 単独の Z004 は精算 301（T）の `sales-z004/Z004_L3S_0301.CSV`。行は固有の店内コード・単独JAN・共有の元JAN 2 行・
+/// 割当の合わない番号の順。1 回目（共有の 1 行目に青、2 行目に「この行は決められない」）の後は青 9・赤 10・固有 9・
+/// 単独 9 で、取り消すと全部 10 に戻る。表の値は取り消して選び直した（1 行目に青、2 行目に赤）後。
+/// SD の一括は `sales-sd/`（日報の束〈T−1、精算 0299〉、Z004 の精算 298〈T−2〉と 299〈T−1〉。どちらも共有の元JAN 1 行と
+/// 単独JAN 1 行、EJ 1 本）で、どちらの Z004 も共有の行に赤を選ぶ。返品は赤と連動しない品の戻りを 1 件ずつ「読んだ」で
+/// 保存し、続けて `sales-returns-z004/Z004_L3S_0304.CSV`（精算 304、T。赤の店内コードの負の行）を取り込む。
+/// 棚卸しと整合性チェックは在庫を動かさない
 ///
 /// 読み戻しに BIZ の取込み・返品・棚卸し・整合性を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
 #[cfg(test)]
@@ -2140,8 +2145,8 @@ mod instore_sales {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
-    const SHARED: &str = "4900000091011";
-    const SOLO: &str = "4900000091028";
+    const SHARED: &str = "4900000091014";
+    const SOLO: &str = "4900000091021";
     const OUTPUTS: [&str; 4] = ["sales-db", "sales-z004", "sales-sd", "sales-returns-z004"];
 
     struct Codes {
@@ -2197,12 +2202,12 @@ mod instore_sales {
         product(
             "L3S-NOSYNC",
             "合成 連動しない品",
-            Some("4900000091035"),
+            Some("4900000091038"),
             false,
         );
-        product("L3S-MEM-A", "合成 仲間A", Some("4900000091042"), true);
-        product("L3S-MEM-B", "合成 仲間B", Some("4900000091042"), true);
-        product("L3S-STOCK", "合成 写しのずれ", Some("4900000091059"), true);
+        product("L3S-MEM-A", "合成 仲間A", Some("4900000091045"), true);
+        product("L3S-MEM-B", "合成 仲間B", Some("4900000091045"), true);
+        product("L3S-STOCK", "合成 写しのずれ", Some("4900000091052"), true);
         let red = reserve_for_test(conn, "L3S-RED", 1, 9101, 1);
         reserve_for_test(conn, "L3S-BLUE", 1, 9101, 2);
         let own = reserve_for_test(conn, "L3S-OWN", 1, 9102, 1);
@@ -2290,6 +2295,28 @@ mod instore_sales {
         stock_copy(conn, code).0
     }
 
+    fn stocks<const N: usize>(conn: &DbConnection, codes: [&str; N]) -> [i64; N] {
+        codes.map(|code| stock(conn, code))
+    }
+
+    /// 上の doc comment の表の順の在庫（表の列の値を試験が確かめる）
+    fn table_stocks(conn: &DbConnection) -> [i64; 9] {
+        stocks(
+            conn,
+            [
+                "L3S-RED",
+                "L3S-BLUE",
+                "L3S-OWN",
+                "L3S-SOLO",
+                "L3S-MIS",
+                "L3S-NOSYNC",
+                "L3S-MEM-A",
+                "L3S-MEM-B",
+                "L3S-STOCK",
+            ],
+        )
+    }
+
     fn commit_file(
         conn: &mut DbConnection,
         bytes: Vec<u8>,
@@ -2368,7 +2395,10 @@ mod instore_sales {
             &today,
         );
         assert_eq!(first.status, CsvImportStatus::CompletedPartial);
-        assert_eq!((stock(&conn, "L3S-BLUE"), stock(&conn, "L3S-RED")), (9, 10));
+        assert_eq!(
+            stocks(&conn, ["L3S-BLUE", "L3S-RED", "L3S-OWN", "L3S-SOLO"]),
+            [9, 10, 9, 9]
+        );
         let errors: Vec<(CsvImportErrorType, String)> =
             get_csv_import_record(&conn, first.csv_import_id)
                 .unwrap()
@@ -2384,14 +2414,17 @@ mod instore_sales {
             errors[1].1
         );
         rollback_csv_import(&mut conn, first.csv_import_id).unwrap();
-        assert_eq!(stock(&conn, "L3S-BLUE"), 10);
+        assert_eq!(
+            stocks(&conn, ["L3S-BLUE", "L3S-RED", "L3S-OWN", "L3S-SOLO"]),
+            [10; 4]
+        );
         commit_file(
             &mut conn,
             sales,
             vec![choose(L + 2, "L3S-BLUE"), choose(L + 3, "L3S-RED")],
             &today,
         );
-        assert_eq!((stock(&conn, "L3S-BLUE"), stock(&conn, "L3S-RED")), (9, 9));
+        assert_eq!(table_stocks(&conn), [9, 9, 9, 9, 10, 10, 10, 10, 12]);
 
         // SD の一括取込み: 選ぶ行は精算日ごと、日報 → Z004 → EJ の順で入る
         let mut conn = open_copy(out, work.path(), "sd");
@@ -2438,24 +2471,33 @@ mod instore_sales {
             })
             .collect();
         assert_eq!(kinds, ["daily", "z004", "z004", "ej"]);
-        assert_eq!(stock(&conn, "L3S-RED"), 8);
+        assert_eq!(table_stocks(&conn), [8, 10, 10, 8, 10, 10, 10, 10, 12]);
 
         // 棚卸し: 固有の番号は明細、共有の元JAN は赤と青の候補、割当の合わない番号は理由
         let mut conn = open_copy(out, work.path(), "stocktake");
+        let instore = |code: &str| {
+            crate::db::product_repo::find_by_product_code(&conn, code)
+                .unwrap()
+                .unwrap()
+                .product
+                .instore_code
+                .unwrap_or_default()
+        };
+        // 上の doc comment の表の店内コード（L3 で検索欄へ入れる 13 桁）
+        assert_eq!(
+            ["L3S-RED", "L3S-BLUE", "L3S-OWN", "L3S-MIS", "L3S-MEM-A"].map(instore),
+            [
+                "2401091010011",
+                "2401091010028",
+                "2401091020010",
+                "2401091030019",
+                "2401091040018"
+            ]
+        );
         let codes = Codes {
             red: String::new(),
-            own: crate::db::product_repo::find_by_product_code(&conn, "L3S-OWN")
-                .unwrap()
-                .unwrap()
-                .product
-                .instore_code
-                .unwrap(),
-            mis: crate::db::product_repo::find_by_product_code(&conn, "L3S-MIS")
-                .unwrap()
-                .unwrap()
-                .product
-                .instore_code
-                .unwrap(),
+            own: instore("L3S-OWN"),
+            mis: instore("L3S-MIS"),
         };
         let st = start_stocktake(&mut conn).unwrap().stocktake_id;
         let find = |number: &str| {
@@ -2500,13 +2542,10 @@ mod instore_sales {
         )
         .unwrap();
         assert_eq!(result.stock_applied_lines.len(), 1);
-        assert_eq!(
-            (stock(&conn, "L3S-RED"), stock(&conn, "L3S-NOSYNC")),
-            (10, 11)
-        );
+        assert_eq!(table_stocks(&conn), [10, 10, 10, 10, 10, 11, 10, 10, 12]);
         let returned = std::fs::read(out.join("sales-returns-z004/Z004_L3S_0304.CSV")).unwrap();
         commit_file(&mut conn, returned, Vec::new(), &today);
-        assert_eq!(stock(&conn, "L3S-RED"), 11);
+        assert_eq!(table_stocks(&conn), [11, 10, 10, 10, 10, 11, 10, 10, 12]);
 
         // 整合性チェック: 正しい共有の群は出さず、店内コードの無い仲間と割当の合わない品を出す。写しのずれは差異の一覧
         let conn = open_copy(out, work.path(), "integrity");
@@ -2536,6 +2575,19 @@ mod instore_sales {
         // REQ-401・REQ-202・REQ-205・REQ-904 / packet 2026-12-16-instore-code-sales の `## L3` と S11: 固定の T で作り、
         // 選ぶ行・付く品・在庫の数の前後・行エラーの種別が L3 の表の期待と合うことを読み戻して確かめる
         let day = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+        // 合成の元JAN は検査数字が合う（L3 で手で入れても JAN の検証を通る）
+        for jan in [
+            SHARED,
+            SOLO,
+            "4900000091038",
+            "4900000091045",
+            "4900000091052",
+        ] {
+            assert!(
+                crate::biz::instore_code::is_valid_sales_number(jan),
+                "{jan}"
+            );
+        }
         let dir = tempfile::tempdir().unwrap();
         write_sales_files(dir.path(), day);
         assert_sales_flow(dir.path(), day);
