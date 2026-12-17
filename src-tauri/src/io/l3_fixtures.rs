@@ -2109,8 +2109,9 @@ mod instore_code {
 /// 単独の Z004 は精算 301（T）の `sales-z004/Z004_L3S_0301.CSV`。行は固有の店内コード・単独JAN・共有の元JAN 2 行・
 /// 割当の合わない番号の順。1 回目（共有の 1 行目に青、2 行目に「この行は決められない」）の後は青 9・赤 10・固有 9・
 /// 単独 9 で、取り消すと全部 10 に戻る。表の値は取り消して選び直した（1 行目に青、2 行目に赤）後。
-/// SD の一括は `sales-sd/`（日報の束〈T−1、精算 0299〉、Z004 の精算 298〈T−2〉と 299〈T−1〉。どちらも共有の元JAN 1 行と
-/// 単独JAN 1 行、EJ 1 本）で、どちらの Z004 も共有の行に赤を選ぶ。返品は赤と連動しない品の戻りを 1 件ずつ「読んだ」で
+/// SD の一括は `sales-sd/`（日報の束〈T−1、精算 0299〉、Z004 の精算 298 と 299〈どちらも T−1 の同じ精算日で、file 名の
+/// 接尾字が空白の `Z004_{日} .CSV` と `A` の `Z004_{日}A.CSV`〉。どちらも共有の元JAN 1 行と単独JAN 1 行、EJ 1 本）で、
+/// どちらの Z004 も共有の行に赤を選ぶ。返品は赤と連動しない品の戻りを 1 件ずつ「読んだ」で
 /// 保存し、続けて `sales-returns-z004/Z004_L3S_0304.CSV`（精算 304、T。赤の店内コードの負の行）を取り込む。
 /// 棚卸しと整合性チェックは在庫を動かさない
 ///
@@ -2259,11 +2260,16 @@ mod instore_sales {
         .unwrap();
         let root = sd_root(&out.join("sales-sd"));
         put_bundle(&root, day, (-1, "0299", ' '));
-        for (back, settlement) in [(2, 298), (1, 299)] {
-            let on = date(day, back);
+        // 同じ精算日の別の精算（SPEC-STK-CNT-D4）を、L3 で見出しと結果の行から見分ける
+        let on = date(day, 1);
+        for (suffix, settlement) in [(' ', 298), ('A', 299)] {
             put(
                 &root,
-                &format!("XZ\\{}\\Z004_{} .CSV", on.format("%Y\\%m"), on.format("%d")),
+                &format!(
+                    "XZ\\{}\\Z004_{}{suffix}.CSV",
+                    on.format("%Y\\%m"),
+                    on.format("%d")
+                ),
                 &z004(
                     settlement,
                     on,
@@ -2427,7 +2433,7 @@ mod instore_sales {
         );
         assert_eq!(table_stocks(&conn), [9, 9, 9, 9, 10, 10, 10, 10, 12]);
 
-        // SD の一括取込み: 選ぶ行は精算日ごと、日報 → Z004 → EJ の順で入る
+        // SD の一括取込み: 同じ精算日の 2 本の選ぶ行が SD の中の相対パスで分かれ、日報 → Z004 → EJ の順で入る
         let mut conn = open_copy(out, work.path(), "sd");
         let scan = scan_register_sd_daily_reports(
             &conn,
@@ -2436,14 +2442,31 @@ mod instore_sales {
             None,
         )
         .unwrap();
-        let dates: Vec<&str> = scan
+        let files: Vec<(&str, &str)> = scan
             .scan
             .z004_unresolved
             .iter()
-            .map(|f| f.settlement_date.as_str())
+            .map(|f| (f.settlement_date.as_str(), f.sd_relative_path.as_str()))
             .collect();
-        let expected_dates = [date(day, 2), date(day, 1)].map(|d| d.format("%Y-%m-%d").to_string());
-        assert_eq!(dates, expected_dates);
+        let on = date(day, 1);
+        let (sd_date, folder, dd) = (
+            on.format("%Y-%m-%d").to_string(),
+            on.format("XZ\\%Y\\%m").to_string(),
+            on.format("%d").to_string(),
+        );
+        assert_eq!(
+            files,
+            [
+                (
+                    sd_date.as_str(),
+                    format!("{folder}\\Z004_{dd} .CSV").as_str()
+                ),
+                (
+                    sd_date.as_str(),
+                    format!("{folder}\\Z004_{dd}A.CSV").as_str()
+                ),
+            ]
+        );
         let answers: Vec<FileAnswers> = scan
             .scan
             .z004_unresolved
