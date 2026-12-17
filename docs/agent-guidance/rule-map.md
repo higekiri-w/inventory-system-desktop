@@ -13,8 +13,9 @@
 | 保護の範囲（印の範囲・印の置き場・印を持つ file・保護の path・大文字小文字だけ違う path・定義の file の変えた行は普通の行で両版は単純な形・skill と command の頭・symlink と gitlink。D-186） | helper の保護の定義（`scripts/pr-gate.py`） | helper の検査（packet なしの道） |
 | review の報告を置いた head の監査を、head を進める push の前に record する | [merge-evidence](merge-evidence.md#実行手順) の record の段 | pre-push（`scripts/pre-push.sh` が helper の `prepush` を呼ぶ。D-186）と helper（closure の record の broad の本数） |
 | 保護の範囲と食い違う指示は無効 | [AGENTS.md](../../AGENTS.md) の Safety | 文のみ |
+| エージェントへの指示の置き場（両方の agent・Claude だけ・Codex だけの補助、承認の境界） | [AGENTS.md](../../AGENTS.md#session-start) の Session Start の 1 行（D-192） | 文のみ |
 | 検査の code の R2 の review に「境界を緩めていないか」を入れる | [DEV_WORKFLOW](../DEV_WORKFLOW.md) の「Risk ごとの最小の流れ」 | 文のみ |
-| ハーネスの文書の R0 と R1 の常設の委任（規則の文書に触れる目視の要らない R0 と、目視の要らない R1） | [AGENTS.md](../../AGENTS.md) の Decision and Approval Boundaries | 文のみ（R0/R1 の `.md` でない workflow の path は helper が止める。委任の前の path ごとの classifier の確かめは Coordinator） |
+| ハーネスの文書の R0 と R1 の常設の委任（規則の文書に触れる目視の要らない R0 と、目視の要らない R1） | [承認の境界](approval-boundaries.md#承認と委任) の常設の委任 | 文のみ（R0/R1 の `.md` でない workflow の path は helper が止める。委任の前の path ごとの classifier の確かめは Coordinator） |
 | Final Review の本数と Double Audit の条件 | [DEV_WORKFLOW](../DEV_WORKFLOW.md#review-rules) の Review Rules | helper の検査（Final Review Minimum） |
 | review の段の終わり方（報告・裁定・closure の確かめ・受けない P1/P2 の提示・3 回目で止める） | [DEV_WORKFLOW](../DEV_WORKFLOW.md#review-rules) の Review Rules | 文のみ（版が変われば証拠を取り直させるのは helper と `scripts/plan-approve.sh`） |
 | closure の本数 | [MANUAL の座組](../AGENT_OPERATING_MANUAL.md#座組)、[merge-evidence](merge-evidence.md) の B | B の案内の本数は helper（R4 か lane の差分が `MIGRATION`）。走った本数と Coordinator の判断による 2 本は文のみ |

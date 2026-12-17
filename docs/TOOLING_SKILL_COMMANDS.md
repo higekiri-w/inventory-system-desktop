@@ -5,7 +5,7 @@
 | 用途 | 参照先 |
 |---|---|
 | 初期構築と再構築 | [環境構築](DEV_SETUP_CHECKLIST.md)、[npm 供給網ガード](../AGENTS.md#npm-供給網ガードd-030) |
-| 起動・ビルドと検査 | [npm scripts](../package.json)、[Verification Gates](DEV_WORKFLOW.md#verification-gates)、[CI](ci.md)。WSL の cargo は [Workspace Access](../AGENTS.md#workspace-access) に従う |
+| 起動・ビルドと検査 | [npm scripts](../package.json)、[Verification Gates](DEV_WORKFLOW.md#verification-gates)、[CI](ci.md)。WSL の cargo は [Commands](../AGENTS.md#commands) に従う |
 | 依頼の範囲で品質を確認 | [`/check`](../.claude/commands/check.md)。検査だけの依頼で書き換えない |
 | 独立した計画審査を発注 | [`/plan-rally`](../.claude/commands/plan-rally.md)、[座組](AGENT_OPERATING_MANUAL.md#座組) |
 

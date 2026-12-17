@@ -58,7 +58,7 @@ R2 と R3 で迷えば R3 にする（安定した契約・出力の schema・�
 
 | Risk | packet | 計画の review | Final Review | L3・目視 | owner |
 |---|---|---|---|---|---|
-| R0・R1 | なし。PR body の 5 行（目的・範囲・非目的・AC・Risk） | なし | なし | 画面に触れれば目視（helper の manual） | Ready・merge の承認（常設の委任は [AGENTS.md](../AGENTS.md#decision-and-approval-boundaries) の委任の項目） |
+| R0・R1 | なし。PR body の 5 行（目的・範囲・非目的・AC・Risk） | なし | なし | 画面に触れれば目視（helper の manual） | Ready・merge の承認（常設の委任は [承認の境界](agent-guidance/approval-boundaries.md#承認と委任) の常設の委任） |
 | R2 | なし。PR body の 5 行 | なし | 差分の review 1 本 | operator 向けの画面に触れれば目視（helper の manual） | Ready・merge の承認 |
 | R3 | 最小形（[Plan Packet Rules](#plan-packet-rules)） | [Review Rules](#review-rules) の計画の review の本数 | [Review Rules](#review-rules) の Final Review の本数 | `## L3` 節があれば L3 | Ready・merge の承認、L3 の PASS/FAIL |
 | R4 | 最小形と Recovery・Data Safety | [Review Rules](#review-rules) の計画の review の本数 | [Review Rules](#review-rules) の Final Review の本数 | 当たれば L3 | 上に加えて `r4` の明示の承認 |
@@ -81,7 +81,7 @@ packet なしの道（R0〜R2）の PR body の Risk の行は `Risk: R<0|1|2>�
 - Goal Invariant の優先: `Goal Invariant > Acceptance Criteria > supporting evidence`。Goal を前進させない AC と証跡は簡略化・defer・削除する。
 - 計画の commit は実装の commit と分け、実装より先に置く（plan-first）。誰が実装しても、実装する側が同じ commit で計画を書かない。
 - Plan Packet の契約や前提を直す commit の前に、旧前提の語で packet・Matrix（旧形式）・発注書と、影響する設計・画面の文・試験の期待値・手順書を `rg` し、生きた指示を全部同じ commit で直す。実装待ちと過去の記録は区別し、変更の要る契約は承認の順を守る。是正で新しく書く契約文・引用・数は `rg` か実読で確かめ、確かめた所を併記する。
-- 数値の主張は測定の command と出力を併記するか `未実測` と書く（D-062）。
+- 数値の主張の書き方は [AGENTS.md](../AGENTS.md#working-rules) の Working Rules（D-062）。
 - 検査: `bash scripts/doc-consistency-check.sh --target plan`（引数なしは active な packet、名指しすればその file）。
 
 **Evidence Ownership** (D-038・D-050): exact-HEAD の SHA と test の本数は写さない。helper の record・PR・CI の出力が正本。設計文書へ他の正本から導ける可変の数を写さず、正本を指す。archive と WER は遡らない。
@@ -153,6 +153,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 - `$inventory-workflow-start` と `$inventory-implementation` は Codex/OpenAI harness の入口。Claude Code は `.agents/skills/` の SKILL.md を手順書として読む。
 - `UI -> CMD -> BIZ -> IO/MNT` を保ち、UI は IO を呼ばず、CMD を薄くする。業務規則は BIZ か設計正本に置く。
 - traceability のある所の test に REQ・SP・UI・BIZ・CMD・IO・MNT・設計の節の ID を付ける。振舞いの変更は同じ change で正本を直す。
+- 最小の実装（D-147）: 実装では、触る code と呼出し側を読み切ってから、承認済みの要件と品質・安全の規則を満たす最初の手段を、要るか → 既にある helper・pattern → 標準ライブラリ・標準機能 → 入れてある依存 → 新しい code、の順で採る。既にある手段で満たせるなら、依存・抽象・設定・後のための足場を足さない（小ささは [AGENTS.md](../AGENTS.md#safety) の Safety のとおり確かめやすさで測る）。入力の検証・データを守る error 処理・安全の境界・アクセシビリティの基本・明示の要求は削らない。意図した簡略化の限界と広げる条件は `ponytail:` comment に書く。docs・規則の文も同じで、言葉を足す前に置き換え・削除で足りないかを見る（D-156）。
 - R3/R4 は `Plan Commit` が SHA になるまで実装を書かない（先走りの検査が止める）。未解決の設計の問いがある packet から実装を始めない。
 - 店の実 POS CSV・PLU の書出し・DB・backup・log・receipt・secret・local の app data を commit しない。
 - `## L3` 節（旧形式は Human Gate の manual）がある lane の Writer は、owner の native build の前に `cargo check --release` を回す（Writer の完了条件で、CI の関門ではない）。
@@ -167,7 +168,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 - Plan Reviewer と Final Reviewer は lane ごとに独立の fresh context。一次 review は並列でよく、裁定は Coordinator が直列に行う。
 - 同期は `origin/main` の単段の merge（`git -c merge.directoryRenames=false merge origin/main`、[Stacked train](#stacked-train)）で、`Plan Commit`・`Amendments` を変えない。衝突の解消が内容を変えたら通常の再検証と現在版の closure を行う。
 - 旧形式の packet の lane は、packet を rename せず、新しい main へ cherry-pick で切り直さず、単段の同期で進める（rename・切り直しをすると新形式と判定され `Phase` の行で拒まれる）。
-- owner は名指しの複数の PR の Ready と merge を 1 回の承認で Coordinator に任せられる（委任の範囲は [AGENTS.md](../AGENTS.md) の Decision and Approval Boundaries）。各 PR の helper の `merge` は省かない。
+- owner は名指しの複数の PR の Ready と merge を 1 回の承認で Coordinator に任せられる（委任の範囲は [承認の境界](agent-guidance/approval-boundaries.md#承認と委任)）。各 PR の helper の `merge` は省かない。
 
 ### Stacked train
 
@@ -276,7 +277,7 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 - reviewer は読んだ SHA を報告の `REVIEWED_HEAD=<40hex>` の 1 行で返し、Coordinator は `record --report <報告の file>` で記録する（helper が capture の head と照合する。発注書に監査の SHA を写さない）。
 - L3 の後の P3 だけの docs の是正は、lane の docs だけの commit → push → capture → `record --kind review --review-stage docs --evidence <P3 だけと裁定した pointer>` で、L3 も review も取り直さない（C。gate の文書・計画の節・R4 は除く。[merge-evidence](agent-guidance/merge-evidence.md)）。
 - 要る L3・目視・owner の確かめが残る間は Draft のまま。Ready の前に PR body を最終の状態に照らして古い節を直す。
-- owner の承認（名指しの PR の束でよい。常設の委任は [AGENTS.md](../AGENTS.md#decision-and-approval-boundaries) の委任の項目）の後、Coordinator が helper `ready` → helper `merge` を実行する。Ready で CI を回し直さず、同じ head の Draft の run の `Merge gate` を merge の証拠に使う。
+- owner の承認（名指しの PR の束でよい。常設の委任は [承認の境界](agent-guidance/approval-boundaries.md#承認と委任) の常設の委任）の後、Coordinator が helper `ready` → helper `merge` を実行する。Ready で CI を回し直さず、同じ head の Draft の run の `Merge gate` を merge の証拠に使う。
 - Ready の後に push が要れば Draft へ戻す（pre-push が Ready への push を止める）。
 - merge の後に closeout の PR を作らない。packet を archive へ移さず、Plans に完了の行を足さない（D-145 (5)(12)）。完了は merged の PR と git log、次の見通しは handoff が持つ。
 - GitHub Actions が使えない間は merge を止める（[ci.md](ci.md)）。オフラインの cache を merge の根拠にしない。
@@ -287,7 +288,7 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 - owner への承認依頼は「承認すると利用者から見て何が完了するか」を 1 文で書く。Ready・merge の承認では、merge すると入るもの（アプリの動き・画面・データ・build・手元の道具に何が変わるか）と入らないものを添える（TD-616）。L3 と束ねた Ready・merge の承認を除き、owner の手を増やす承認を足さない。
 - owner の質的な不満（「時間がかかりすぎ」「何を作っているか分からない」）は `goal-drift signal`。すぐ止まり、今の結果を Goal Invariant と比べ、最小完了の道と補助の証跡を比べ、次の一手が最小完了条件を目に見えて進めるまで再開しない。
 - 一回きり × 不可逆 × owner の関門の task shape は、[AGENT_OPERATING_MANUAL.md](AGENT_OPERATING_MANUAL.md) §3.5 の `one-shot irreversible` の owner 同席の time-box の session を使え、その停止が優先する。
-- 問い合わせの行き先と委任の範囲は [AGENTS.md](../AGENTS.md) の Decision and Approval Boundaries が持つ。
+- 問い合わせの行き先と委任の範囲は [承認の境界](agent-guidance/approval-boundaries.md#承認と委任) が持つ。
 
 ## Commit / PR Messages
 

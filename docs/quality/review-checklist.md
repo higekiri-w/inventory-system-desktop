@@ -7,7 +7,7 @@
 1. **レビュー前**: PR が無い段階（Plan Review）では `./scripts/doc-consistency-check.sh` の既定 mode を手元で回し、機械検出可能な不整合をゼロにする。PR の後（Final Review・closure）は hosted の docs job（`Design doc consistency`）の結果を読み、手元で回すのは hosted の赤の再現と `--target plan` の plan 固有の検査だけ
 2. **レビュー時**: 下記9カテゴリと設計判断レンズ、および `docs/code_review.md` の Blocking Review Focus を観点とし、カテゴリ外の指摘も severity を付けて返す
 3. **返却時**: 見つけた指摘は件数で落とさない。カテゴリ外の指摘はカテゴリ外と明示して返す
-4. **PR 操作**: PR への指摘投稿と、それ以外の PR 操作の承認は `AGENTS.md` Decision and Approval Boundaries に従う
+4. **PR 操作**: PR への指摘投稿と、それ以外の PR 操作の承認は [承認の境界](../agent-guidance/approval-boundaries.md) に従う
 5. **再レビュー**: 再レビュー（closure）は `docs/DEV_WORKFLOW.md` Review Rules の終わり方の規則に従う
 
 ## 9カテゴリ

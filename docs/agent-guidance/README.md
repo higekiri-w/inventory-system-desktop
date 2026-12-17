@@ -1,10 +1,11 @@
 # Codex / OpenAI Agent Guidance
 
-仕事の入口と権限は [AGENTS.md](../../AGENTS.md#session-start)。このディレクトリはモデル補助を確認・調整するときに読む。通常の質問や既知の作業で毎回全ファイルを読み直す必要はない。
+仕事の入口は [AGENTS.md](../../AGENTS.md#session-start) の Session Start、承認と委任の本文は [承認の境界](approval-boundaries.md)。このディレクトリはモデル補助を確認・調整するときに読む。通常の質問や既知の作業で毎回全ファイルを読み直す必要はない。
 
 - [Shared Contract](shared.md): 共通契約との接続と指示競合の扱い。
 - [モデル差分メモ](model-notes.md): 明示された実モデルに合う補助だけを使う。未知モデルへ別世代の性質を転記しない。
 - [マージ検証とhelper](merge-evidence.md): SHA手作業、実装後の状態保存、GitHub保護とdocs経路。
+- [承認の境界](approval-boundaries.md): 承認と委任の本文（両方の agent が読む。AGENTS.md の Decision and Approval Boundaries の一覧から読む）。
 
 ## Model updates
 
