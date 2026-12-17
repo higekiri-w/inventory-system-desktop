@@ -119,8 +119,37 @@ function modulesOf(svg: Element): string {
   return cells.join("");
 }
 
-function moduleMmOf(svg: Element): number {
-  return Number.parseFloat(svg.getAttribute("width") ?? "") / 113;
+/** 紙に描く大きさ。単位まで照らす（mm を px に替えると落ちる） */
+function sizeOf(svg: Element): { width: string; height: string } {
+  return { width: svg.getAttribute("width") ?? "", height: svg.getAttribute("height") ?? "" };
+}
+
+/** 各バーの色と高さ（viewBox の高さ 1 を満たす黒）。白や短いバーは読めない */
+function barPaintOf(svg: Element): string[] {
+  return Array.from(
+    new Set(
+      Array.from(
+        svg.querySelectorAll("rect"),
+        (rect) =>
+          `${rect.getAttribute("fill") ?? ""} y=${rect.getAttribute("y") ?? ""} h=${rect.getAttribute("height") ?? ""}`,
+      ),
+    ),
+  );
+}
+
+/** 片の位置と大きさ（mm の単位つきの style を数にする） */
+function boxOf(piece: HTMLElement): number[] {
+  return [piece.style.left, piece.style.top, piece.style.width, piece.style.height].map((value) => {
+    expect(value).toMatch(/^\d+(\.\d+)?mm$/);
+    return Number.parseFloat(value);
+  });
+}
+
+function expectBox(actual: number[], expected: number[]) {
+  expect(actual).toHaveLength(4);
+  expected.forEach((value, index) => {
+    expect(actual[index]).toBeCloseTo(value, 6);
+  });
 }
 
 async function press(name: "表を印刷" | "ラベルを印刷") {
@@ -145,7 +174,12 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
     mockGet.mockResolvedValue(
       ok({ verified: [verified("A", "毛糸 赤", CODE_A, "4901234567887")], excluded: [] }),
     );
-    const seen: { modules: string; moduleMm: number; text: string }[] = [];
+    const seen: {
+      modules: string;
+      size: { width: string; height: string };
+      paint: string[];
+      text: string;
+    }[] = [];
     printSpy.mockImplementation(() => {
       const sheet =
         screen.queryByTestId("instore-code-table-sheet") ??
@@ -153,7 +187,8 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
       const svg = within(sheet).getByTestId("ean13-barcode");
       seen.push({
         modules: modulesOf(svg),
-        moduleMm: moduleMmOf(svg),
+        size: sizeOf(svg),
+        paint: barPaintOf(svg),
         text: sheet.textContent ?? "",
       });
     });
@@ -168,13 +203,19 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
     });
     expect(mockGet).toHaveBeenNthCalledWith(1, ["A"]);
     expect(mockGet).toHaveBeenNthCalledWith(2, ["A"]);
-    for (const { modules, moduleMm, text } of seen) {
+    // 113 module の幅を mm で描く。表は 0.33 mm（37.29 mm）・高さ 12 mm、60265 は 0.3 mm（33.9 mm）・高さ 9 mm。
+    // どちらも GS1 の最小 0.264 mm 以上
+    expect(seen.map(({ size }) => size)).toEqual([
+      { width: "37.290mm", height: "12mm" },
+      { width: "33.900mm", height: "9mm" },
+    ]);
+    for (const { modules, paint, text } of seen) {
       // 左 11・右 7 module の空き、間の 95 module は規格の表から組んだ期待
       expect(modules.slice(0, 11)).toBe("0".repeat(11));
       expect(modules.slice(106)).toBe("0".repeat(7));
       expect(modules.slice(11, 106)).toBe(MODULES_A);
-      // 表と 60265 の module の幅は GS1 の最小 0.264 mm 以上
-      expect(moduleMm).toBeGreaterThanOrEqual(0.264);
+      // どのバーも黒で、上から下まで描く
+      expect(paint).toEqual(["#000 y=0 h=1"]);
       expect(text).toContain(CODE_A);
       expect(text).toContain("毛糸 赤");
       expect(text).not.toContain("4901234567887");
@@ -299,6 +340,7 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
     ];
     mockGet.mockResolvedValue(ok({ verified: items, excluded: [] }));
     const pages: string[][] = [];
+    const boxes: number[][][] = [];
     let labelSheetClass = "";
     let tableSheetIsNamed = true;
     printSpy.mockImplementation(() => {
@@ -309,6 +351,7 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
       }
       const sheet = screen.getByTestId("instore-label-sheet");
       labelSheetClass = sheet.className;
+      boxes.push(within(sheet).getAllByTestId("label-piece").map(boxOf));
       pages.push(
         within(sheet)
           .getAllByTestId("label-paper-page")
@@ -340,6 +383,11 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
       `64:毛糸 赤${CODE_A},65:毛糸 青2401000020018`,
       "1:ボタン2401000030017",
     ]);
+    // 片の左上（紙の左上からの mm）と大きさ。メーカーの書式図の値から手で数えた期待（S4 の 4）:
+    // 64 面は 13 段目の 4 列目（左 4.75＋3×(38.1＋2.5)、上 10.92＋12×21.2）、65 面は 5 列目、次の紙の 1 面は左上
+    expectBox(boxes[0][0], [126.55, 265.32, 38.1, 21.2]);
+    expectBox(boxes[0][1], [167.15, 265.32, 38.1, 21.2]);
+    expectBox(boxes[0][2], [4.75, 10.92, 38.1, 21.2]);
 
     fireEvent.click(screen.getByRole("button", { name: "31297（200 面）" }));
     fireEvent.change(face, { target: { value: "200" } });
@@ -349,6 +397,10 @@ describe("InstoreBarcodePrintBar barcode_print（67 §67.12a）", () => {
     });
     // 31297 は品名を描かない試し刷りの候補。1 枚目の 200 面と 2 枚目の 1・2 面
     expect(pages[1]).toEqual([`200:${CODE_A}`, "1:2401000020018,2:2401000030017"]);
+    // 200 面は 25 段目の 8 列目（左 14.5＋7×(20＋3)、上 12.5＋24×(8＋3)）、次の紙の 1・2 面は 1 段目の 1・2 列目
+    expectBox(boxes[1][0], [175.5, 276.5, 20, 8]);
+    expectBox(boxes[1][1], [14.5, 12.5, 20, 8]);
+    expectBox(boxes[1][2], [37.5, 12.5, 20, 8]);
 
     // 名前つきの @page は余白 0、日報と表は今の A4 縦・余白 10 mm のまま
     const css = readFileSync(join(process.cwd(), "src/styles/globals.css"), "utf8");
