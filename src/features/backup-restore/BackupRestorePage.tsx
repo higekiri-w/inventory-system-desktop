@@ -48,6 +48,7 @@ import {
   type CmdErrorKind,
   type RestoreBackupResult,
 } from "@/lib/bindings";
+import { productListSelection } from "@/features/products/paper/useRowSelection";
 import { describeError } from "@/lib/describe-error";
 import { isInvokeError, unwrapResult } from "@/lib/invoke";
 import { queryKeys } from "@/lib/query-keys";
@@ -523,6 +524,8 @@ export function BackupRestorePage() {
       );
       restored = result;
       queryClient.clear();
+      // 68 UI-11b-D4・50 §50.6: DB 全体が入れ替わるので、商品一覧の印刷する品の選択も消す（失敗のときは消さない）
+      productListSelection.set([]);
       // UI-11b-D11: 遷移先ホームで success Alert を表示する in-memory one-shot flag（43 §43.9 の結果を添える）
       setRestoreSuccessPending(result);
       await navigate({ to: "/" });

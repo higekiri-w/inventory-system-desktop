@@ -12,7 +12,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PluExportPage } from "@/features/plu-export/PluExportPage";
 import { commands, type ProductSearchQuery, type ProductResponse } from "@/lib/bindings";
 import { makeMockProductWithRelations } from "./lib/test-fixtures";
-import { ProductListPage, productListSelection } from "./ProductListPage";
+import { productListSelection } from "./paper/useRowSelection";
+import { ProductListPage } from "./ProductListPage";
 import type { ProductListSearch } from "./search";
 
 vi.mock("@tanstack/react-router", () => ({

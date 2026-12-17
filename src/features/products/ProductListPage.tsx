@@ -25,7 +25,7 @@ import { PageShell } from "@/components/patterns/PageShell";
 import { LIST_PER_PAGE_OPTIONS } from "@/components/patterns/list-per-page";
 import { ProductTable } from "./components/ProductTable";
 import { InstoreBarcodePrintBar } from "./paper/InstoreBarcodePrintBar";
-import { createSelectionStore, useRowSelection } from "./paper/useRowSelection";
+import { productListSelection, useRowSelection } from "./paper/useRowSelection";
 import { useProductList } from "./hooks/useProductList";
 import { buildProductListReturnTo } from "./lib/return-to";
 import {
@@ -37,9 +37,6 @@ import {
   type ProductListSearch,
 } from "./search";
 import { scrollPageToTop } from "@/lib/page-scroll";
-
-/** 印刷する品の選択。ページ・検索の条件を変えても、商品修正から戻っても残す（TD-1502、50 §50.6） */
-export const productListSelection = createSelectionStore();
 
 export interface ProductListPageProps {
   search: ProductListSearch;

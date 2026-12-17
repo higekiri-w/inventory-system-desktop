@@ -9,7 +9,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { productListSelection } from "@/features/products/ProductListPage";
+import { productListSelection } from "@/features/products/paper/useRowSelection";
 import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 import { commands, type InstoreBarcodes, type ProductResponse } from "@/lib/bindings";
 import { routeTree } from "@/routeTree.gen";

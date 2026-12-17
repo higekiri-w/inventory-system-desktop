@@ -14,6 +14,7 @@ import {
   consumeRestoreResult,
   consumeRestoreSuccessPending,
 } from "@/lib/restore-success-notification";
+import { productListSelection } from "@/features/products/paper/useRowSelection";
 import { BackupRestorePage } from "./BackupRestorePage";
 import {
   RESTORE_MISSING_PRODUCTS_KEY,
@@ -285,6 +286,7 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
   it("QR-05 REQ-901 treats recovered restore failure as retryable", async () => {
     const user = userEvent.setup();
     mockRestoreBackup.mockResolvedValueOnce(cmdError("復元対象のファイルを読み込めませんでした"));
+    productListSelection.set(["P51"]);
 
     renderWithClient(<BackupRestorePage />);
     await startRestoreConfirmation(user);
@@ -295,6 +297,9 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
         "バックアップの復元に失敗しました。現在のデータには戻しています。もう一度お試しください。",
       ),
     ).toBeInTheDocument();
+    // 50 §50.6: DB を戻していないので、商品一覧の印刷する品の選択は消さない
+    expect(productListSelection.get()).toEqual(["P51"]);
+    productListSelection.set([]);
     expect(screen.getByRole("button", { name: "今すぐバックアップを作成" })).toBeEnabled();
     expect(screen.queryByText("アプリを閉じて、もう一度開いてください")).not.toBeInTheDocument();
   });
@@ -471,6 +476,7 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
   it("QR-05 REQ-901 clears query cache and navigates home after restore success", async () => {
     const user = userEvent.setup();
     const { clearSpy } = renderWithClient(<BackupRestorePage />);
+    productListSelection.set(["P51"]);
 
     await startRestoreConfirmation(user);
     await user.click(screen.getByRole("button", { name: "7月3日 21:00 の控えに戻す" }));
@@ -479,6 +485,8 @@ describe("BackupRestorePage (UI-11b / QR-05 / REQ-901)", () => {
       expect(clearSpy).toHaveBeenCalled();
     });
     expect(mockNavigate).toHaveBeenCalledWith({ to: "/" });
+    // 68 UI-11b-D4・50 §50.6: DB 全体が入れ替わるので、商品一覧の印刷する品の選択も消す
+    expect(productListSelection.get()).toEqual([]);
     // primary path (navigate 成功) は home Alert に一本化し、toast との二重通知にしない。
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });

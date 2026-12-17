@@ -62,6 +62,12 @@ export function createSelectionStore(): SelectionStore {
   };
 }
 
+/**
+ * 商品一覧の印刷する品の選択。ページ・検索の条件を変えても、商品修正から戻っても残し、
+ * DB を入れ替える復元が成功したら消す（TD-1502、50 §50.6、68 UI-11b-D4）
+ */
+export const productListSelection = createSelectionStore();
+
 export interface RowSelection {
   selectedKeys: readonly string[];
   isSelected: (key: string) => boolean;
