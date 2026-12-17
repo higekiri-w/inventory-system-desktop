@@ -226,7 +226,7 @@ fn parse_and_validate(
       - matched_summary: 品に付いた行（単独の候補の行）だけを数える。count = その行の数, total_amount = その行の amount の合計。選ぶ前の行・行エラーの行・除いた 0/0 の行は数えない
       - unresolved_rows: 選ぶ行（手順 4c）を行番号の昇順で返す
       - error_summary: count は、行を分けた結果の行エラー（相殺の疑い・割当の不一致・未登録 等）と解析の行エラー（error_rows）を合わせた全件。items は最大100件で、error_rows のうち error_type が invalid_jan の行を line_no の昇順で先に選び、残りの枠を他の行から line_no の昇順で埋める。選んだ items は line_no の昇順で並べる。error_rows 自体（commit・csv_import_errors へ渡す全件）の内容と順は変えない。possible_offset_count は相殺の疑いの行を全件から数え、unlisted_assignment_mismatches は items に入らなかった「復元後の割当不一致」の行を全部入れる（件数の枠を掛けない。100 件の枠で落ちても、確定の前に復元の画面への入口と品名・番号・原因を出せる）
-      - 理由: 商品コードの無い枠の売上（SPEC-Z4A-D8、D-103）と売上のある非JANの行は、商品を登録しても在庫に入らないため、取り込む前に気づける知らせ先はプレビューのエラー詳細になる。error_rows は 4b の unmatched_product の行が先に並ぶため、先頭から切ると未登録 JAN の行が100件を超えたときにこれらの行が items から落ちる。種別だけで選び、文言では判別しない
+      - 理由: 商品コードの無い枠の売上（SPEC-Z4A-D8、D-103）と売上のある非JANの行は、商品を登録しても在庫に入らないため、取り込む前に気づける知らせ先はプレビューのエラー詳細になる。未登録 JAN などほかの行エラーが100件を超えても、invalid_jan の行を items に残すために先に選ぶ。種別だけで選び、文言では判別しない
 6. **preview_token 生成**: UUID v4
 7. ParseValidateResult { preview_data, preview_token, matched_rows, error_rows, settlement } を返す
    - CMD層がこの戻り値を受け取り、preview_tokenをキーとしてAppState.preview_cacheに保存する（17.5節参照）
