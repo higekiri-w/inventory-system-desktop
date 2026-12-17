@@ -233,7 +233,7 @@ function useCompleteStocktake(): UseMutationResult<StocktakeResult, InvokeError,
 function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null, InvokeError>
 ```
 
-`useFindStocktakeItem` の引数と結果には、[42 CMD-10 の `find_stocktake_item`](42-cmd-sales-stocktake.md#find_stocktake_item) の生成型を使う。バーコード読取りと指定済みキーを区別し、単一明細・共有候補・該当なし・割当不一致を同じ契約で受ける。引数は `{ stocktakeId, query }` で、`query` は検索欄の Enter（読取り・入力）なら `{ kind: "number", number }`、候補の click・品名で 1 件に絞った結果・直リンク（search の `product`）なら `{ kind: "product_code", product_code }`（番号として引かない）。結果の `kind` は `item`（`item` の明細へ進み、数量欄へ移る）・`candidates`（`candidates` の `NumberCandidate` を下の候補の表に出す）・`not_found`（今の「対象にありません」と品名の検索へのフォールバック）・`refused`（`issue` の `AllocationIssue` を理由の欄に出す）。
+`useFindStocktakeItem` の引数と結果には、[42 CMD-10 の `find_stocktake_item`](42-cmd-sales-stocktake.md#find_stocktake_item) の生成型を使う。バーコード読取りと指定済みキーを区別し、単一明細・共有候補・該当なし・割当不一致を同じ契約で受ける。引数は `{ stocktakeId, query }` で、`query` は検索欄の Enter（読取り・入力）なら `{ kind: "number", number }`、候補の click・品名で 1 件に絞った結果・直リンク（search の `product`）なら `{ kind: "product_code", product_code }`（番号として引かない）。結果の `kind` は `item`（`item` の明細へ進み、数量欄へ移る）・`candidates`（`candidates` の `NumberCandidate` を下の候補の表に出す）・`not_found`（番号で見つからない。§73.5 の 3 の順で商品コードの完全一致、続けて品名を引き、どれにも当たらなければ「対象にありません」）・`refused`（`issue` の `AllocationIssue` を理由の欄に出す）。
 
 ### 状態遷移（ローカル UI 状態）
 
@@ -413,7 +413,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - 検索欄・数量入力欄とも、IME 変換確定の Enter（`isComposing: true`）では `find_stocktake_item` / `save_stock_count` が呼ばれない（UI-10-D2 契約監査追記2、Codex レビュー P2 是正）
 - 画面表示時は検索/スキャン欄に自動フォーカスし、数の保存の成功後は検索/スキャン欄へフォーカスが戻る（連続 HID スキャン運用の検証、UI-10-D11、実装漏れ是正）
 - 共有の元JAN（`candidates`）では候補の表が出て数量欄へ進まず、「選択」で指定済みの商品キー（`product_code`）として引き直して数量欄へ進み、「取り消す」で検索欄へ戻って `save_stock_count` が呼ばれない。割当の合わない番号（`refused`）では理由と復元の画面への link が出て数量欄へ進まない。候補の click・品名で 1 件・直リンクは `{ kind: "product_code" }` を渡す（③、stocktake_select）
-- `find_stocktake_item` が `not_found` → `searchProducts` で商品名検索にフォールバックする。0 件は「棚卸しの対象にありません」文言が表示され `save_stock_count` は呼ばれない、1 件は自動的にその `product_code` で再解決して選択（数量欄へフォーカス移動）、複数件は候補テーブルが表示され選択操作で解決する（UI-10-D2 契約監査追記）
+- 番号と商品コードの両方で `find_stocktake_item` が `not_found` → `searchProducts` で商品名検索にフォールバックする（引く順は §73.5 の 3）。0 件は「棚卸しの対象にありません」文言が表示され `save_stock_count` は呼ばれない、1 件は自動的にその `product_code` で再解決して選択（数量欄へフォーカス移動）、複数件は候補テーブルが表示され選択操作で解決する（UI-10-D2 契約監査追記）
 - counted 済み商品を再度指定 → 入力 → 確認ダイアログなしで `save_stock_count` が呼ばれる（UI-10-D2）
 - 進捗表示が `progress.counted_items` / `total_items` の値と一致し、`Progress` の value が同じ比率で表示される（UI-10-D10）
 - 一覧の在庫列は `current_stock` を表示し（`system_stock` ではない）、差異列は BIZ の `difference` を出す（画面で計算しない）。未入力行の最終カウントの列は「—」（前の計数を持ち業務日のある未入力行も「—」）。差異の列は BIZ の `difference` で、効く計数が無ければ「—」になる（BIZ は業務日と差異を同じ効く計数から作るので、前の計数を持つ未入力行の差異は数。35「読取り」）。最終カウントは保存の時刻でなく効く計数の業務日を出す（画面の小口の lane）。`system_stock !== current_stock` のケースで在庫列と差異列の数値が矛盾しないことを検証する（UI-10-D10、実装レビュー P2 是正）
