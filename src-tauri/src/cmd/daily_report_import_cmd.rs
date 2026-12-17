@@ -11,7 +11,7 @@ use crate::biz::daily_report_import_service::{
     RetryKind,
 };
 use crate::biz::plu_export_service::{self, PluRegisterSnapshotRefresh};
-use crate::biz::{EjRecordDetail, EjRecordRef, PaginatedResult};
+use crate::biz::{BizError, EjRecordDetail, EjRecordRef, PaginatedResult};
 use crate::cmd::{AppState, CmdError, CmdErrorKind};
 use crate::constants;
 use std::collections::HashMap;
@@ -506,6 +506,13 @@ fn commit_bulk_with_state(
                 }
                 RegisterSdBulkOutcome::NeedsIndividualConfirmation => {
                     RegisterSdBulkOutcomeDto::NeedsIndividualConfirmation
+                }
+                // 候補・取込みの変化は原因だけを行に出す（直し方は `retry` の案内 1 つ。55 UI-07-D17）
+                RegisterSdBulkOutcome::Failed(BizError::PreviewChanged { cause, .. }) => {
+                    RegisterSdBulkOutcomeDto::Failed {
+                        kind: CmdErrorKind::ImportError,
+                        message: cause.to_string(),
+                    }
                 }
                 RegisterSdBulkOutcome::Failed(error) => {
                     let error = CmdError::from(error);
@@ -1307,6 +1314,67 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sales, 1);
+    }
+
+    #[test]
+    fn test_sd_bulk_retry_req401_cmd_names_only_the_cause_of_a_changed_candidate() {
+        // REQ-401 / CMD-12-D2 §45.6c、55 UI-07-D17（Final P2-4）: 読取りの後に候補が変わって止まった Z004 の行は、原因の文だけを
+        // 出し、1 件ずつの取込みの直し方（「ファイルを選び直してください」）を出さない。直し方は retry の reread だけが持つ
+        use crate::biz::csv_import_service::test_support::{
+            create_test_product_with_jan, make_z004_bytes,
+        };
+        let (dir, state) = app_state();
+        {
+            let conn = state.db.lock().unwrap();
+            create_test_product_with_jan(&conn, "CMD-RED", "4900000091028", 10, true);
+            conn.execute(
+                "UPDATE products SET created_at = '2026-03-01T10:00:00' WHERE product_code = 'CMD-RED'",
+                [],
+            )
+            .unwrap();
+        }
+        let root = sd_tree(&dir.path().join("sd"), "2026-03-21", "0005");
+        let mut z004 = make_z004_bytes(6, "2026-03-21", &[("4900000091028", "赤", 1, 200)]);
+        z004.extend_from_slice(b"\r\n");
+        std::fs::write(
+            root.join("XZ").join("2026").join("03").join("Z004_21 .CSV"),
+            z004,
+        )
+        .unwrap();
+        let scan =
+            scan_register_sd_with_state(&state, Some(root.display().to_string()), today(), None)
+                .unwrap();
+        // 読取りの後に同じ元JAN の品を登録する（候補が 1 品から 2 品に変わる）
+        create_test_product_with_jan(
+            &state.db.lock().unwrap(),
+            "CMD-BLUE",
+            "4900000091028",
+            10,
+            true,
+        );
+        let snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
+        let response = commit_bulk_with_state(
+            &state,
+            &scan.scan_token,
+            &snapshot,
+            &[],
+            &dir.path().join("app"),
+            today(),
+        )
+        .unwrap();
+        assert_eq!(response.retry, Some(RetryKind::Reread));
+        let messages: Vec<&str> = response
+            .items
+            .iter()
+            .filter_map(|item| match &item.outcome {
+                RegisterSdBulkOutcomeDto::Failed { kind, message } => {
+                    assert_eq!(*kind, CmdErrorKind::ImportError);
+                    Some(message.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, ["商品の登録が読み込みの後に変わりました。"]);
     }
 
     #[test]

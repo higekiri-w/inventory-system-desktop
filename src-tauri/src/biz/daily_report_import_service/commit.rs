@@ -129,9 +129,10 @@ fn execute_commit(
     let same_date = sales_repo::find_daily_report_imports_by_report_date(&tx, report_date)?;
     let current_ids: Vec<_> = same_date.iter().map(|item| item.id).collect();
     if current_ids != cached_preview.active_same_date_import_ids {
-        return Err(BizError::PreviewChanged(
-            "同日の取込み状況が変わりました。再度プレビューしてください".to_string(),
-        ));
+        return Err(BizError::PreviewChanged {
+            cause: "同日の取込み状況が変わりました。",
+            fix: "再度プレビューしてください",
+        });
     }
 
     // 手順 6: SD の file には sd_relative_path と copy_path を足す（PC 上の file は持たない）

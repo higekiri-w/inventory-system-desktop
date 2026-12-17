@@ -107,9 +107,10 @@ fn error_row(row: &MatchedRow, error_type: CsvImportErrorType, message: String) 
 }
 
 fn answers_changed() -> BizError {
-    BizError::PreviewChanged(
-        "選ぶ行の答えが、読み込んだ時の行と合いません。ファイルを選び直してください".to_string(),
-    )
+    BizError::PreviewChanged {
+        cause: "選ぶ行の答えが、読み込んだ時の行と合いません。",
+        fix: "ファイルを選び直してください",
+    }
 }
 
 /// 品に付ける。数量はその品の単位で換え（長さの単位は × 100 の cm。SPEC-UNIT-D4・D8）、上限を越えれば行エラー

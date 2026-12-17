@@ -113,6 +113,7 @@ const scan: DailyReportSdScanView = {
   z004_unreadable_count: 0,
   z004_unresolved: [],
   z004_answers: {},
+  bulk_retry: null,
   tidy_failure: null,
   ej: null,
   candidates: [
@@ -382,6 +383,66 @@ describe("sd_unresolved REQ-401 reducer", () => {
     expect(folded.scan.z004_answers).toEqual({
       h11: { 8: { kind: "product", productCode: "RED" } },
     });
+  });
+
+  it("sd_unresolved REQ-401 (Final P2-3): reread stays after a daily report's own confirmation until a new scan succeeds", () => {
+    // 日報が 1 件ずつの確認になり、続く Z004 が候補の変化で止まった（reread）
+    const response = {
+      items: [
+        {
+          source: {
+            type: "DailyReport" as const,
+            candidate_key: "key-a",
+            report_date: "2026-03-21",
+          },
+          outcome: { type: "NeedsIndividualConfirmation" as const },
+        },
+        {
+          source: {
+            type: "Z004" as const,
+            sd_relative_path: "b",
+            settlement_date: "2026-03-11",
+          },
+          outcome: {
+            type: "Failed" as const,
+            kind: "import_error" as const,
+            message: "商品の登録が読み込みの後に変わりました。",
+          },
+        },
+      ],
+      z004_new_count: 2,
+      retry: "reread" as const,
+      committed_z004_hashes: [],
+    };
+    let state: DailyReportImportState = dailyReportImportReducer(
+      { status: "bulk_importing", scan: withFiles, scanToken: "scan-token" },
+      { type: "bulk_succeeded", response },
+    );
+    // 日報の「確認する」→ preview → 一覧へ戻る
+    state = dailyReportImportReducer(state, {
+      type: "sd_candidate_selected",
+      candidateKey: "key-a",
+      filenames: [],
+    });
+    state = dailyReportImportReducer(state, {
+      type: "parse_succeeded",
+      preview: {} as never,
+      previewToken: "preview-token",
+    });
+    state = dailyReportImportReducer(state, { type: "back_to_sd_list" });
+    if (state.status !== "sd_list") throw new Error(state.status);
+    expect(state.scanToken).toBe("scan-token");
+    expect(state.scan.bulk_retry).toBe("reread");
+
+    // 新しい読取りが成功すると消える
+    state = dailyReportImportReducer(state, { type: "scan_started" });
+    state = dailyReportImportReducer(state, {
+      type: "scan_succeeded",
+      scan: { ...scan, bulk_retry: null },
+      scanToken: "new-token",
+    });
+    if (state.status !== "sd_list") throw new Error(state.status);
+    expect(state.scan.bulk_retry).toBeNull();
   });
 
   it("sd_unresolved REQ-401: choosing in one file does not touch the other file", () => {

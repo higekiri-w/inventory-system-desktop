@@ -540,7 +540,7 @@ enum BizError {
     DatabaseError(DbError),     // 既存
     ImportError(String),        // 既存 — parse失敗、同一hashブロック、精算の識別と並びの拒否（順 4 を除く）等
     SettlementConflict { message: String, csv_import_id: i64 }, // 順 4 の拒否（文が名指す取込みID を構造でも持つ。CMD は kind import_error）
-    PreviewChanged(String),     // preview の後に状況が変わり読み込み直しが要る（§15.4 手順 3 の拒否。何も書かない。CMD は kind import_error。SD の一括のやり直し方は 37 §37.10 の `retry_of` が決める）
+    PreviewChanged { cause: &'static str, fix: &'static str }, // preview の後に状況が変わり読み込み直しが要る（§15.4 手順 3 の拒否。何も書かない。CMD は kind import_error で cause と fix〈1 件ずつの取込みの直し方〉をつなぐ。SD の一括は cause だけを出し、やり直し方は 37 §37.10 の `retry_of` が決める）
     IdempotencyConflict(String), // 既存（本モジュールでは不使用。INV-6方式）
 }
 ```

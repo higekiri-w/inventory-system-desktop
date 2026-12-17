@@ -98,7 +98,7 @@ let result = biz::some_function(&mut conn, ...);
 |----------|--------------|------------------|
 | ImportError(msg) | "import_error" | msg をそのまま使用 |
 | SettlementConflict { message, csv_import_id } | "import_error" | message をそのまま使用。`related_csv_import_id: Some(csv_import_id)`（[32](32-biz-csv-import-service.md) の表の順 4 の拒否だけ。ほかの変換と CMD が作る error は None で、wire は null。TS では任意の field） |
-| PreviewChanged(msg) | "import_error" | msg をそのまま使用（32 §15.4 手順 3 の確定の確かめ直しの拒否。日報の同じ日の取込みの変化〈37 §37.4 手順 5〉も同じ variant） |
+| PreviewChanged { cause, fix } | "import_error" | `cause` と `fix` をつないだ文（32 §15.4 手順 3 の確定の確かめ直しの拒否。日報の同じ日の取込みの変化〈37 §37.4 手順 5〉も同じ variant） |
 | ExportError(msg) | "export_error" | msg をそのまま使用 |
 | IdempotencyConflict(msg) | "idempotency_conflict" | msg をそのまま使用 |
 | ValidationFailed(msg) | "validation" | msg をそのまま使用（既存） |

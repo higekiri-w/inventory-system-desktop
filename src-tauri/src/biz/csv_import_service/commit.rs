@@ -44,9 +44,10 @@ pub fn commit_csv_import(
 }
 
 fn registration_changed() -> BizError {
-    BizError::PreviewChanged(
-        "商品の登録が読み込みの後に変わりました。ファイルを選び直してください".to_string(),
-    )
+    BizError::PreviewChanged {
+        cause: "商品の登録が読み込みの後に変わりました。",
+        fix: "ファイルを選び直してください",
+    }
 }
 
 /// 確定の TX の確かめ直し（32 §15.4 手順 3）。全部の行の番号を引き直し、preview の時と違えば書く前に拒む

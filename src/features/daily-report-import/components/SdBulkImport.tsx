@@ -21,6 +21,7 @@ import type {
   RegisterSdBulkItemDto,
   RegisterSdBulkResponse,
   RegisterSdEjSummary,
+  RetryKind,
 } from "@/lib/bindings";
 import { formatMoney } from "./DailyReportRollbackConfirmDialog";
 
@@ -324,6 +325,7 @@ export function SdBulkImport({
   busy,
   importing,
   response,
+  retry,
   ejManual,
   onAnswer,
   onBulkImport,
@@ -339,15 +341,16 @@ export function SdBulkImport({
   /** 一括の応答を待つ間 */
   importing: boolean;
   response: RegisterSdBulkResponse | null;
+  /** 最後の一括のやり直し方（scan の表示の `bulk_retry`。応答の無い一覧でも保つ） */
+  retry: RetryKind | null;
   ejManual: { result: EjImportResult | null; error: string | null; pending: boolean };
   onBulkImport: () => void;
   onChooseEjFiles: () => void;
   /** 「1 件ずつ確かめてください」の行の「確認する」（保持中の scan_token で個別の preview へ） */
   onConfirmCandidate: (candidateKey: string) => void;
 }) {
-  const stopped = response?.items.some((item) => item.outcome.type === "Failed") ?? false;
-  // やり直し方は BIZ の値で選ぶ（message の文字列で分けない。TD-1247 (2)）。読み直しが要るときは押し直させない
-  const retry = response?.retry ?? null;
+  // やり直し方は BIZ の値 1 つで選ぶ（message の文字列で分けない。TD-1247 (2)）。押し直せるのは press_again だけで、
+  // reread（と知らない値）は新しい読取りまで押せない。press_again は止まったときだけ返るので、残りが無くても押せる
   const rejectedWhole = retry !== null && response?.items.length === 0;
   const importedDates =
     response?.items.flatMap((item) =>
@@ -374,15 +377,15 @@ export function SdBulkImport({
         onClick={onBulkImport}
         disabled={
           busy ||
-          retry === "reread" ||
+          (retry !== null && retry !== "press_again") ||
           !allSdAnswered(scan, answers) ||
-          !((stopped && retry === "press_again") || canBulkImport(scan))
+          !(retry === "press_again" || canBulkImport(scan))
         }
       >
         {importing && <Loader2 className="animate-spin text-ongoing" aria-hidden="true" />}
         {importing ? "取り込んでいます…" : "まとめて取り込む"}
       </Button>
-      {response && (
+      {(response !== null || retry !== null) && (
         <div className="space-y-3" role="status">
           {retry === "press_again" && (
             <Alert variant="destructive">
@@ -402,50 +405,57 @@ export function SdBulkImport({
               </AlertDescription>
             </Alert>
           )}
-          <ul className="divide-y rounded-md border" aria-label="まとめて取り込んだ結果">
-            {response.items.map((item) =>
-              item.outcome.type === "ImportedEj" ? (
-                <EjRow
-                  key="ej"
-                  result={item.outcome}
-                  manual={ejManual}
-                  onChooseEjFiles={onChooseEjFiles}
-                />
-              ) : item.source.type === "Ej" ? (
-                <li key="ej" className="space-y-1 p-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-medium">レシートの控え（EJ）</span>
-                    <Label
-                      icon={OUTCOME_LABEL[item.outcome.type].icon}
-                      label={OUTCOME_LABEL[item.outcome.type].label}
+          {response && (
+            <>
+              <ul className="divide-y rounded-md border" aria-label="まとめて取り込んだ結果">
+                {response.items.map((item) =>
+                  item.outcome.type === "ImportedEj" ? (
+                    <EjRow
+                      key="ej"
+                      result={item.outcome}
+                      manual={ejManual}
+                      onChooseEjFiles={onChooseEjFiles}
                     />
-                  </div>
-                  {item.outcome.type === "Failed" && <p>{item.outcome.message}</p>}
-                </li>
-              ) : (
-                <ItemRow
-                  key={
-                    item.source.type === "DailyReport"
-                      ? item.source.candidate_key
-                      : item.source.sd_relative_path
-                  }
-                  item={item}
-                  busy={busy}
-                  onConfirmCandidate={onConfirmCandidate}
-                />
-              ),
-            )}
-          </ul>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline">
-              <Link to="/reports/daily" search={lastImportedDate ? { date: lastImportedDate } : {}}>
-                日次売上を見る
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link to="/reports/receipts">レシートの控えを見る</Link>
-            </Button>
-          </div>
+                  ) : item.source.type === "Ej" ? (
+                    <li key="ej" className="space-y-1 p-3 text-sm">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-medium">レシートの控え（EJ）</span>
+                        <Label
+                          icon={OUTCOME_LABEL[item.outcome.type].icon}
+                          label={OUTCOME_LABEL[item.outcome.type].label}
+                        />
+                      </div>
+                      {item.outcome.type === "Failed" && <p>{item.outcome.message}</p>}
+                    </li>
+                  ) : (
+                    <ItemRow
+                      key={
+                        item.source.type === "DailyReport"
+                          ? item.source.candidate_key
+                          : item.source.sd_relative_path
+                      }
+                      item={item}
+                      busy={busy}
+                      onConfirmCandidate={onConfirmCandidate}
+                    />
+                  ),
+                )}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline">
+                  <Link
+                    to="/reports/daily"
+                    search={lastImportedDate ? { date: lastImportedDate } : {}}
+                  >
+                    日次売上を見る
+                  </Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/reports/receipts">レシートの控えを見る</Link>
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

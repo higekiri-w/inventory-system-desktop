@@ -51,6 +51,7 @@ function foldBulkResponse(
         }
       : scan.ej,
     z004_new_count: response.z004_new_count,
+    bulk_retry: response.retry,
   };
 }
 

@@ -77,6 +77,7 @@ function renderBulk(
       busy={false}
       importing={false}
       response={response}
+      retry={response?.retry ?? null}
       ejManual={options.manual ?? NO_MANUAL}
       onBulkImport={onBulkImport}
       onChooseEjFiles={onChooseEjFiles}
@@ -545,6 +546,7 @@ describe("sd_unresolved REQ-401 SdBulkImport", () => {
     scan: DailyReportSdScan,
     answers: Record<string, Record<number, { kind: "undecidable" }>>,
     response: RegisterSdBulkResponse | null = null,
+    retry: RegisterSdBulkResponse["retry"] = response?.retry ?? null,
   ) {
     const onAnswer = vi.fn();
     render(
@@ -555,6 +557,7 @@ describe("sd_unresolved REQ-401 SdBulkImport", () => {
         busy={false}
         importing={false}
         response={response}
+        retry={retry}
         ejManual={NO_MANUAL}
         onBulkImport={vi.fn()}
         onChooseEjFiles={vi.fn()}
@@ -646,10 +649,55 @@ describe("sd_unresolved REQ-401 SdBulkImport", () => {
   });
 
   it("sd_unresolved REQ-401: the same message with reread asks for reading the SD again and blocks pressing again", () => {
-    const { button } = renderSd(makeScan(["Imported"], null), {}, failed("reread"));
+    // 残りのある scan（reread でなければ押せる）で、reread だけが押せなくする
+    const { button } = renderSd(makeScan(["NotImported"], null), {}, failed("reread"));
     expect(screen.getByText(REREAD)).toBeInTheDocument();
     expect(screen.queryByText(PRESS_AGAIN)).toBeNull();
     expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401: after coming back from a daily report's own confirmation, reread still asks for reading the SD again", () => {
+    // 結果の応答は無いが、scan の表示が reread を保つ（日報の「確認する」から一覧へ戻った）
+    const { button } = renderSd(makeScan(["NotImported"], null), {}, null, "reread");
+    expect(screen.getByText(REREAD)).toBeInTheDocument();
+    expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401: an unknown way to retry does not allow pressing again", () => {
+    const { button } = renderSd(
+      makeScan(["NotImported"], null),
+      {},
+      failed("later" as RegisterSdBulkResponse["retry"]),
+    );
+    expect(button).toBeDisabled();
+  });
+
+  it("sd_unresolved REQ-401 (Final P2-4): a changed candidate shows its cause on the row and only the reread guidance", () => {
+    renderSd(
+      makeScan(["Imported"], null),
+      {},
+      {
+        ...failed("reread"),
+        items: [
+          {
+            source: {
+              type: "Z004",
+              sd_relative_path: "XZ\\2026\\03\\Z004_11 .CSV",
+              settlement_date: "2026-03-11",
+            },
+            // CMD が PreviewChanged の原因だけを渡す（1 件ずつの取込みの直し方を付けない）
+            outcome: {
+              type: "Failed",
+              kind: "import_error",
+              message: "商品の登録が読み込みの後に変わりました。",
+            },
+          },
+        ],
+      },
+    );
+    expect(screen.getByText("商品の登録が読み込みの後に変わりました。")).toBeInTheDocument();
+    expect(screen.getByText(REREAD)).toBeInTheDocument();
+    expect(screen.queryByText(/ファイルを選び直してください/)).toBeNull();
   });
 
   it("sd_unresolved REQ-401: the same message with press_again asks for pressing again", () => {

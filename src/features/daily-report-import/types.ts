@@ -4,6 +4,7 @@ import type {
   DailyReportSdScan,
   PluRegisterSnapshotRefresh,
   RegisterSdBulkResponse,
+  RetryKind,
 } from "@/lib/bindings";
 import { z } from "zod";
 import type { RowChoice, RowChoices } from "@/features/csv-import/types";
@@ -30,6 +31,12 @@ export type DailyReportSdScanView = DailyReportSdScan & {
    * 戻る一覧が引き継ぐ。読み直すと新しい scan の空の答えになる
    */
   z004_answers: Readonly<Record<string, RowChoices>>;
+  /**
+   * 最後の一括のやり直し方（応答の `retry`。55 UI-07-D17）。SD の一括の「まとめて取り込む」の押せる・押せないと案内は
+   * この値 1 つで決める。同じ scan の一覧・個別の preview から戻る一覧が引き継ぎ（`reread` は日報の個別の確認から戻っても
+   * 押せないまま）、新しい読取りが成功すると null になる
+   */
+  bulk_retry: RetryKind | null;
 };
 
 /** SD から来たこと（UI-07-D15 (5)）。手で選んだ経路の状態は持たない */

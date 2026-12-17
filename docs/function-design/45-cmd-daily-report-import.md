@@ -249,7 +249,7 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 
 **処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。成功の後に UI が無効にするのは D-052 の C27（`invalidationContract.ejImport`。控えの prefix `queryKeys.ejRecords.root()` だけで、日報・在庫・売上を変えない。[UI_TECH_STACK](../UI_TECH_STACK.md) §2.5）。
 
-**CMD-12-D2**: 一括取込みと EJ の控えの command も CMD-12 に置く（同じ scan cache と SD の経路を使うため。閲覧の 3 command は読むだけ）。CMD は項目の順・飛ばす規則・EJ の比べ方を持たない（BIZ-08-D7・D9）。BIZ の `RegisterSdBulkOutcome::Failed(BizError)` は、CMD が §45.7 の `impl From<BizError> for CmdError` を 1 か所で当てて `Failed { kind, message }` にする（`SourceCopyFailed` は §45.7 の固定の文、`DatabaseError` は固定の文、`ImportError` などは BIZ の文のまま。io error の kind は診断にだけ出す。文字列の照合で種類を決めない）。有限の値は wire でも生成 enum にする（D-061・D-064）: `Failed` の `kind` は `CmdErrorKind`、`EjRecordSummary` の `kind`・`mode` は 37 §37.11 の `EjRecordKindCode`・`EjRecordModeCode`（response だけ）。`String` に戻さない。登録は §45.8 と同じく `collect_commands!` と `generate_handler!` の両方。
+**CMD-12-D2**: 一括取込みと EJ の控えの command も CMD-12 に置く（同じ scan cache と SD の経路を使うため。閲覧の 3 command は読むだけ）。CMD は項目の順・飛ばす規則・EJ の比べ方を持たない（BIZ-08-D7・D9）。BIZ の `RegisterSdBulkOutcome::Failed(BizError)` は、CMD が §45.7 の `impl From<BizError> for CmdError` を 1 か所で当てて `Failed { kind, message }` にする（`SourceCopyFailed` は §45.7 の固定の文、`DatabaseError` は固定の文、`ImportError` などは BIZ の文のまま。io error の kind は診断にだけ出す。文字列の照合で種類を決めない）。ただし `PreviewChanged { cause, fix }` は kind `import_error` と `cause` だけにする（1 件ずつの取込みの直し方 `fix` を SD の行に出さない。直し方は応答の `retry` の案内 1 つ、55 UI-07-D17）。有限の値は wire でも生成 enum にする（D-061・D-064）: `Failed` の `kind` は `CmdErrorKind`、`EjRecordSummary` の `kind`・`mode` は 37 §37.11 の `EjRecordKindCode`・`EjRecordModeCode`（response だけ）。`String` に戻さない。登録は §45.8 と同じく `collect_commands!` と `generate_handler!` の両方。
 
 ### 45.7 CmdError変換
 
@@ -259,7 +259,7 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 | IdempotencyConflict(msg) | idempotency_conflict | msgをそのまま使用 |
 | ValidationFailed(msg) | validation | msgをそのまま使用 |
 | NotFound(msg) | not_found | msgをそのまま使用 |
-| PreviewChanged(msg)（③。37 §37.4 手順 5 の同日の取込みの変化、32 §15.4 手順 3 の確定の確かめ直しの拒否） | import_error | msgをそのまま使用（token を消すかと一括のやり直し方は variant で決める。§45.4 手順 7、37 §37.10） |
+| PreviewChanged { cause, fix }（③。37 §37.4 手順 5 の同日の取込みの変化、32 §15.4 手順 3 の確定の確かめ直しの拒否） | import_error | `cause` と `fix` をつないだ文（SD の一括の項目は `cause` だけ。CMD-12-D2）。token を消すかと一括のやり直し方は variant で決める（§45.4 手順 7、37 §37.10） |
 | DatabaseError(_) | internal | データベースエラーが発生しました。もう一度お試しください |
 | SourceCopyFailed(kind)（D-111、BIZ-08-D5） | internal（`CmdError::internal`、`error_id` つき。io error の kind は診断にだけ出す） | SD から読んだファイルの写しを PC に保存できなかったため、取り込みませんでした。PC の空き容量を確かめて、もう一度取り込んでください。 |
 

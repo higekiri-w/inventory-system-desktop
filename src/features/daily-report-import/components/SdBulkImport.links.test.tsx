@@ -66,6 +66,7 @@ function renderInRouter(
         busy={false}
         importing={false}
         response={response}
+        retry={response.retry}
         ejManual={{ result: null, error: null, pending: false }}
         onBulkImport={() => undefined}
         onChooseEjFiles={() => undefined}

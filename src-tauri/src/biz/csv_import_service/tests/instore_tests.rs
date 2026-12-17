@@ -308,7 +308,7 @@ fn test_z004_commit_answers_req401_rejects_answer_and_lookup_changes_before_writ
         let before = surface(conn);
         let result = commit(conn, pv, answers);
         assert!(
-            matches!(result, Err(BizError::PreviewChanged(_))),
+            matches!(result, Err(BizError::PreviewChanged { .. })),
             "{result:?}"
         );
         assert_eq!(surface(conn), before);
@@ -332,7 +332,7 @@ fn test_z004_commit_answers_req401_rejects_answer_and_lookup_changes_before_writ
         let before = surface(conn);
         let result = commit(conn, pv, vec![choose(L, "A-RED")]);
         assert!(
-            matches!(result, Err(BizError::PreviewChanged(_))),
+            matches!(result, Err(BizError::PreviewChanged { .. })),
             "{result:?}"
         );
         assert_eq!(surface(conn), before);

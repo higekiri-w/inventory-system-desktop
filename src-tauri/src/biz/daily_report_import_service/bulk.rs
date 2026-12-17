@@ -408,9 +408,10 @@ fn import_z004(
         return RegisterSdBulkOutcome::Failed(BizError::SourceCopyFailed(error.kind()));
     }
     let Some(scanned_rows) = scanned_rows else {
-        return RegisterSdBulkOutcome::Failed(BizError::PreviewChanged(
-            "SD を読んだ時の行がありません。もう一度 SD を読んでください".to_string(),
-        ));
+        return RegisterSdBulkOutcome::Failed(BizError::PreviewChanged {
+            cause: "SD を読んだ時の行がありません。",
+            fix: "もう一度 SD を読んでください",
+        });
     };
     let request = CommitRequest {
         cached_data: CachedPreview {

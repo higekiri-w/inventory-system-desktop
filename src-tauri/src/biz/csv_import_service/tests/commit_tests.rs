@@ -602,7 +602,9 @@ fn test_commit_req401_rejects_when_original_jan_now_matches_other_product() {
     .unwrap();
     let before = write_surface(&conn);
     let result = commit_cached(&mut conn, cached, TEST_TODAY);
-    assert!(matches!(result, Err(BizError::PreviewChanged(ref m)) if m == REGISTRATION_CHANGED));
+    assert!(
+        matches!(result, Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED)
+    );
     assert_eq!(write_surface(&conn), before);
 
     // 引き当てた商品が無くなった（JAN の候補が無い）行も拒否
@@ -616,7 +618,9 @@ fn test_commit_req401_rejects_when_original_jan_now_matches_other_product() {
     )
     .unwrap();
     let result = commit_cached(&mut conn, cached, TEST_TODAY);
-    assert!(matches!(result, Err(BizError::PreviewChanged(ref m)) if m == REGISTRATION_CHANGED));
+    assert!(
+        matches!(result, Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED)
+    );
     assert_eq!(write_surface(&conn), before);
 }
 
@@ -673,7 +677,7 @@ fn test_commit_req401_rejects_shared_or_newly_matched_jan_and_rechecks_settlemen
     create_test_product_with_jan(&conn, "A-002", "4912345678901", 0, false);
     let before = write_surface(&conn);
     assert!(matches!(commit_cached(&mut conn, cached, TEST_TODAY),
-        Err(BizError::PreviewChanged(ref m)) if m == REGISTRATION_CHANGED));
+        Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED));
     assert_eq!(write_surface(&conn), before);
     conn.execute("DELETE FROM products WHERE product_code = 'A-002'", [])
         .unwrap();
@@ -686,7 +690,7 @@ fn test_commit_req401_rejects_shared_or_newly_matched_jan_and_rechecks_settlemen
     create_test_product_with_jan(&conn, "N-001", "4912345678909", 0, false);
     let before = write_surface(&conn);
     assert!(matches!(commit_cached(&mut conn, cached, TEST_TODAY),
-        Err(BizError::PreviewChanged(ref m)) if m == REGISTRATION_CHANGED));
+        Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED));
     assert_eq!(write_surface(&conn), before);
     // (c) 順 1〜5 は cache の settlement で取り直す（preview の後に同じ精算の別の版が確定していれば順 4）。
     // 名指す取込みの ID を 1 以外にする（Matrix RB7。取消済みの取込みは比べる先にならない）
@@ -922,7 +926,7 @@ fn test_commit_csv_import_req401_jan8_shared_or_unsynced_stays() {
     );
     assert!(matches!(
         commit_bytes(&mut conn, bytes.clone(), "Z004.CSV"),
-        Err(BizError::PreviewChanged(_))
+        Err(BizError::PreviewChanged { .. })
     ));
     assert_eq!(csv_movement_count(&conn), 0);
     let result = commit_bytes_with_answers(

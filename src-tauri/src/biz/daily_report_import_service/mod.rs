@@ -235,7 +235,7 @@ pub enum RetryKind {
 /// 日報の 1 件ずつの確定（CMD-12）も、この値で preview の cache を消すかを決める（45 §45.4 手順 7）
 pub(crate) fn retry_of(error: &BizError) -> RetryKind {
     match error {
-        BizError::PreviewChanged(_) => RetryKind::Reread,
+        BizError::PreviewChanged { .. } => RetryKind::Reread,
         _ => RetryKind::PressAgain,
     }
 }

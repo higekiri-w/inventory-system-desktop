@@ -676,7 +676,7 @@ fn test_daily_report_req401_snapshot_change_requires_repreview_without_side_effe
     let error = commit_daily_report_import(&mut conn, stale.cached_preview, false, _dir.path())
         .unwrap_err();
     assert!(
-        matches!(error, BizError::PreviewChanged(ref message) if message == "同日の取込み状況が変わりました。再度プレビューしてください")
+        matches!(error, BizError::PreviewChanged { cause, fix } if format!("{cause}{fix}") == "同日の取込み状況が変わりました。再度プレビューしてください")
     );
     let after: i64 = conn
         .query_row("SELECT COUNT(*) FROM daily_report_imports", [], |row| {
@@ -739,7 +739,7 @@ fn test_daily_report_req401_snapshot_replace_requires_repreview_without_side_eff
         .unwrap_err();
 
     assert!(
-        matches!(error, BizError::PreviewChanged(ref message) if message == "同日の取込み状況が変わりました。再度プレビューしてください")
+        matches!(error, BizError::PreviewChanged { cause, fix } if format!("{cause}{fix}") == "同日の取込み状況が変わりました。再度プレビューしてください")
     );
     assert_eq!(write_surface(&conn), before);
 }
@@ -5977,7 +5977,7 @@ mod instore_sd {
         );
         assert!(matches!(
             result.items[0].outcome,
-            RegisterSdBulkOutcome::Failed(BizError::PreviewChanged(_))
+            RegisterSdBulkOutcome::Failed(BizError::PreviewChanged { .. })
         ));
         assert_eq!(result.retry, Some(RetryKind::Reread));
         assert_eq!(count_rows(&conn, "csv_imports"), 0);
