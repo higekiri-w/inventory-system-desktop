@@ -1163,8 +1163,9 @@ mod tests {
     }
 
     #[test]
-    fn test_find_stocktake_item_by_code_req205_jan_code_match() {
-        // REQ-205 / 20 §2.11（期待を直した。Test Plan の最初の表）: repo は商品キーの完全一致だけで明細を返し、
+    fn test_find_stocktake_item_by_code_req205_product_code_only_not_jan() {
+        // REQ-205 / 20 §2.11（期待を直した。Test Plan の最初の表が旧名 test_find_stocktake_item_by_code_req205_jan_code_match
+        // で名指す試験。名を中身に合わせた）: repo は商品キーの完全一致だけで明細を返し、
         // 元JAN では引かない（番号から品を引くのは BIZ の find_products_by_sales_number。固有の JAN の品の明細が
         // 見つかることは BIZ の stocktake_lookup が確かめる）
         let (_dir, conn) = setup_test_db();

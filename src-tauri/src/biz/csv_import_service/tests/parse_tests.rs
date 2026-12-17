@@ -207,9 +207,9 @@ fn test_parse_and_validate_req401_unmatched_product() {
 
 #[test]
 fn test_parse_and_validate_req401_multiple_jan_hits() {
-    // REQ-401: CSV取込み
+    // REQ-401 / D-188: 同じ元JAN の 2 品の行は、選ぶ行になる
     let (_dir, conn) = setup_test_db();
-    // 同じJANで2商品（グループコード）
+    // 同じ元JAN の 2 品（どちらに付けるかは選ぶまで決めない）
     create_test_product_with_jan(&conn, "FS-0001", "4912345678901", 10, true);
     create_test_product_with_jan(&conn, "FS-0002", "4912345678901", 5, true);
     let bytes = make_z004_bytes(

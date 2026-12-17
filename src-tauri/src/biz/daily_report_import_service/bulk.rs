@@ -299,8 +299,7 @@ fn z004_targets<'a>(
         .and_then(|date| NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok());
     let mut targets = Vec::new();
     for file in files {
-        let file_hash = format!("{:x}", Sha256::digest(&file.bytes));
-        if sales_repo::exists_csv_import_by_file_hash(conn, &file_hash)? {
+        if sales_repo::exists_csv_import_by_file_hash(conn, &file_hash(&file.bytes))? {
             continue;
         }
         let parsed = z004_parser::parse_z004(&file.bytes).ok();

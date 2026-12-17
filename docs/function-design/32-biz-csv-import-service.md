@@ -263,7 +263,7 @@ Ok(ParseValidateResult {
             total_amount: 28500,
         },
         unresolved_rows: [
-            UnresolvedRow { line_no: 20, normalized_jan: "4900000091011", quantity: 1, amount: 500, candidates: [NumberCandidate { product_code: "0200910100018", name: "赤", instore_code: Some("0200910100018") }, ...] },
+            UnresolvedRow { line_no: 20, normalized_jan: "4900000091011", quantity: 1, amount: 500, candidates: [NumberCandidate { product_code: "2401091010011", name: "赤", instore_code: Some("2401091010011") }, ...] },
         ],
         error_summary: ErrorSummary {
             count: 3,
@@ -327,7 +327,7 @@ fn commit_csv_import(
 ```
 req: CommitRequest {
     cached_data: CachedPreview { matched_rows: [...], error_rows: [...], preview_data: PreviewData { ... }, settlement: CachedSettlement { ... }, .. },
-    answers: [RowAnswer::Product { line_no: 20, product_code: "0200910100018" }],
+    answers: [RowAnswer::Product { line_no: 20, product_code: "2401091010011" }],
     today: "2026-03-21",
 }
 ```

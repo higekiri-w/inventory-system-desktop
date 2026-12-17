@@ -187,8 +187,8 @@ struct ParseAndValidateResponse {
         "quantity": 1,
         "amount": 500,
         "candidates": [
-          { "product_code": "0200910100018", "name": "赤", "instore_code": "0200910100018" },
-          { "product_code": "0200910100025", "name": "青", "instore_code": "0200910100025" }
+          { "product_code": "2401091010011", "name": "赤", "instore_code": "2401091010011" },
+          { "product_code": "2401091010028", "name": "青", "instore_code": "2401091010028" }
         ]
       }
     ],
@@ -273,7 +273,7 @@ struct ImportResult {
 {
   "preview_token": "550e8400-e29b-41d4-a716-446655440000",
   "answers": [
-    { "line_no": 20, "product_code": "0200910100025" },
+    { "line_no": 20, "product_code": "2401091010028" },
     { "line_no": 21, "undecidable": true }
   ]
 }
