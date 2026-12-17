@@ -40,6 +40,7 @@ vi.mock("@tanstack/react-router", () => ({
 const mockMarkReturned = vi.hoisted(() => vi.fn());
 vi.mock("@/features/backup-restore/RestoreMissingProducts", () => ({
   markReturnedFromFix: mockMarkReturned,
+  RESTORE_SALES_REIMPORT_SINCE_KEY: "restore_sales_reimport_since",
 }));
 
 vi.mock("sonner", () => ({
@@ -60,6 +61,7 @@ vi.mock("@/lib/bindings", async (importOriginal) => {
       listPreparedInstoreCsvs: vi.fn(),
       previewPreparedInstoreCsv: vi.fn(),
       exportPreparedInstoreCsv: vi.fn(),
+      getSettings: vi.fn(),
     },
   };
 });
@@ -76,6 +78,7 @@ const mockPrepare = vi.mocked(commands.prepareInstoreCodeCsv);
 const mockListPrepared = vi.mocked(commands.listPreparedInstoreCsvs);
 const mockPreviewPrepared = vi.mocked(commands.previewPreparedInstoreCsv);
 const mockExportPrepared = vi.mocked(commands.exportPreparedInstoreCsv);
+const mockGetSettings = vi.mocked(commands.getSettings);
 
 function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient({
@@ -173,6 +176,9 @@ beforeEach(() => {
   mockListPrepared.mockResolvedValue({ status: "ok", data: [] });
   mockPreviewPrepared.mockReset();
   mockExportPrepared.mockReset();
+  mockGetSettings.mockReset();
+  // 既定は、控えを戻したことのない DB（`restore_sales_reimport_since` の key が無い）
+  mockGetSettings.mockResolvedValue({ status: "ok", data: [] });
   mockSave.mockReset();
   mockMarkReturned.mockReset();
 });
@@ -1233,6 +1239,112 @@ describe("ProductImportPage の JAN の入れ直しの案内（UI-01c-D19、68 �
     expect(await screen.findByText("インポート完了")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "復元の後に直す品の一覧へ戻る" })).toBeNull();
     expect(screen.getByRole("link", { name: "商品一覧を確認" })).toBeInTheDocument();
+  });
+});
+
+describe("ProductImportPage の控えを戻した後の案内（UI-01c-D21、TD-1519）", () => {
+  const HEADING = "控え（バックアップ）を戻した後に、前にも準備したCSVを選んだとき";
+  const PARAGRAPHS = [
+    "控えを戻すと、前に準備したCSVと番号の対応が失われることがあります。商品コードもJANコードも空の行は、同じCSVでも新しい番号が付くことがあります。その行の品がもう登録されているときは、そのまま取り込むと、同じ品がもう 1 つ登録されることがあります。",
+    "商品コードもJANコードも空の行で、品がもう登録されているものは、「商品検索・一覧」でその品の商品コードを確かめて、元のCSVの「商品コード」の欄に書いてください。「一括インポート」に戻り、「ファイルを選択」で直したCSVを読み込んでください。その行が「既存商品との重複」に出るか確かめてください。「エラー行」に出たときは、その行の案内に従ってください。対象外行の外部番号を入力していた場合は、もう一度入力してください。まだ登録していない品の行は、そのままで構いません。「インポート実行」を押す前に、画面上部の「新規候補」の件数が、今回新しく登録する品の数と合うか確かめてください。",
+  ];
+  const setting = (key: string, value: string) => ({
+    key,
+    value,
+    updated_at: "2026-12-16T09:00:00",
+  });
+  const restored = {
+    status: "ok" as const,
+    // 一覧から売上の取込みの項目を外した後の値（空文字）でも、key があれば戻したことがある
+    data: [setting("restore_sales_reimport_since", "")],
+  };
+  const notRestored = { status: "ok" as const, data: [setting("backup_dir", "E:\\backup")] };
+
+  async function selectCsv(needsNumberLines: number[]) {
+    mockPreviewImport.mockResolvedValue({
+      status: "ok",
+      data: makePreview({ needs_number_lines: needsNumberLines }),
+    });
+    uploadCsv();
+    await screen.findByText(/ファイル: products.csv/);
+    await waitFor(() => {
+      expect(mockGetSettings).toHaveBeenCalled();
+    });
+  }
+
+  /** 「店内コードが要る行があります」の枠（無ければ null） */
+  function needsNumberCard() {
+    return (
+      screen
+        .queryByText("店内コードが要る行があります")
+        ?.closest<HTMLElement>('[data-slot="card"]') ?? null
+    );
+  }
+
+  it("REQ-104: 控えを戻したことのある DB で要採番の行のある CSV を選ぶと、枠の中に見出しと 2 つの段の全文を畳まずに出す", async () => {
+    mockGetSettings.mockResolvedValue(restored);
+    renderWithClient(<ProductImportPage />);
+    await selectCsv([2]);
+
+    const card = needsNumberCard();
+    if (card === null) throw new Error("店内コードが要る行の枠が無い");
+    const guide = await within(card).findByRole("region", { name: HEADING });
+    expect(within(guide).getByRole("heading", { name: HEADING })).toBeVisible();
+    for (const paragraph of PARAGRAPHS) {
+      expect(within(guide).getByText(paragraph)).toBeVisible();
+    }
+    expect(guide.closest("details")).toBeNull();
+  });
+
+  it("REQ-104: 設定を読めて key が無いときと、要採番の行が無いときは出さない", async () => {
+    mockGetSettings.mockResolvedValue(notRestored);
+    const first = renderWithClient(<ProductImportPage />);
+    await selectCsv([2]);
+    expect(needsNumberCard()).not.toBeNull();
+    expect(screen.queryByText(HEADING)).not.toBeInTheDocument();
+    first.unmount();
+
+    for (const settings of [restored, failure("設定を読めません")]) {
+      mockGetSettings.mockReset();
+      mockGetSettings.mockResolvedValue(settings);
+      const page = renderWithClient(<ProductImportPage />);
+      await selectCsv([]);
+      expect(await screen.findByText("取り込む番号の確認")).toBeVisible();
+      expect(screen.queryByText(HEADING)).not.toBeInTheDocument();
+      page.unmount();
+    }
+  });
+
+  it("REQ-104: 設定を読めなかったときは、要採番の行があれば出す（読めないことを、戻していないことにしない）", async () => {
+    mockGetSettings.mockResolvedValue(failure("設定を読めません"));
+    renderWithClient(<ProductImportPage />);
+    await selectCsv([2, 3]);
+
+    const card = needsNumberCard();
+    if (card === null) throw new Error("店内コードが要る行の枠が無い");
+    expect(await within(card).findByRole("region", { name: HEADING })).toBeVisible();
+  });
+
+  it("REQ-104: 画面を開くたびに設定を読み直す（前に開いたときの結果を使い回さない）", async () => {
+    mockGetSettings.mockResolvedValue(notRestored);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = () =>
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ProductImportPage />
+        </QueryClientProvider>,
+      );
+    const first = open();
+    await selectCsv([2]);
+    expect(screen.queryByText(HEADING)).not.toBeInTheDocument();
+    first.unmount();
+
+    // 控えを戻してから、同じ画面を開き直す
+    mockGetSettings.mockResolvedValue(restored);
+    open();
+    await selectCsv([2]);
+    expect(await screen.findByRole("region", { name: HEADING })).toBeVisible();
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
   });
 });
 
