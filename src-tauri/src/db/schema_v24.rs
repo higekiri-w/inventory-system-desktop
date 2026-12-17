@@ -111,10 +111,17 @@ pub(crate) fn apply_instore_csv_lines(conn: &Connection, version: i64) -> Result
             )));
         }
 
-        conn.execute(
+        // 6. 版を記録する。trigger の RAISE(IGNORE) などで error なしに 0 行で終わったら、移した表だけを残さない
+        // （版が進まないまま残ると、次の起動が、外した列を読んで止まる）
+        let recorded = conn.execute(
             "INSERT INTO schema_versions (version, applied_at) VALUES (?1, ?2)",
             params![version, now],
         )?;
+        if recorded != 1 {
+            return Err(DbError::MigrationFailed(format!(
+                "{VERIFY_FAILED}: 版の記録: {recorded} 行"
+            )));
+        }
         Ok(())
     })();
 
@@ -394,6 +401,31 @@ pub(crate) mod tests {
                 "{half}"
             );
         }
+    }
+
+    #[test]
+    fn test_migrate_v23_req903_ignored_version_record_rolls_back_whole_migration() {
+        // REQ-903 / 22 §32 / MNT-03-D1: 版の記録が error なしに 0 行で終わると（trigger の RAISE(IGNORE)）、
+        // 移行は止まり、版は 23 のまま、sqlite_master の全行と全表の全行が前と同じ（移した表だけを残さない）
+        let dir = tempfile::tempdir().unwrap();
+        let conn = write_synthetic_v23(&dir.path().join("v23.db"));
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER skip_version BEFORE INSERT ON schema_versions WHEN NEW.version = {VERSION}
+             BEGIN SELECT RAISE(IGNORE); END;"
+        ))
+        .unwrap();
+        let before = (dump(&conn, SCHEMA_DUMP), all_tables(&conn));
+
+        let error = migrate(&conn).unwrap_err();
+
+        assert!(
+            matches!(&error, DbError::MigrationFailed(message)
+                if message.starts_with(VERIFY_FAILED) && message.contains("版の記録: 0 行")),
+            "{error}"
+        );
+        assert!(conn.is_autocommit());
+        assert_eq!(version(&conn), VERSION - 1);
+        assert_eq!((dump(&conn, SCHEMA_DUMP), all_tables(&conn)), before);
     }
 
     #[test]
