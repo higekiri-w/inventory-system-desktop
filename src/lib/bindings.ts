@@ -215,7 +215,7 @@ export const commands = {
 	 *
 	 *  docs/function-design/41-cmd-pos.md §17.5 commit_csv_import
 	 */
-	commitCsvImport: (previewToken: string) => typedError<ImportResult, CmdError>(__TAURI_INVOKE("commit_csv_import", { previewToken })),
+	commitCsvImport: (previewToken: string, answers: RowAnswer[]) => typedError<ImportResult, CmdError>(__TAURI_INVOKE("commit_csv_import", { previewToken, answers })),
 	/**
 	 *  CSV取込みをロールバック（論理無効化）する
 	 *
@@ -248,7 +248,7 @@ export const commands = {
 	scanRegisterSd: (selectedPath: string | null) => typedError<RegisterSdScanResponse, CmdError>(__TAURI_INVOKE("scan_register_sd", { selectedPath })),
 	// §45.6b（CMD-12-D1）: scan の snapshot の 1 候補から preview を作る。snapshot は消さない
 	parseAndValidateDailyReportFromSd: (scanToken: string, candidateKey: string) => typedError<DailyReportPreviewResponse, CmdError>(__TAURI_INVOKE("parse_and_validate_daily_report_from_sd", { scanToken, candidateKey })),
-	commitRegisterSdBulkImport: (scanToken: string) => typedError<RegisterSdBulkResponse, CmdError>(__TAURI_INVOKE("commit_register_sd_bulk_import", { scanToken })),
+	commitRegisterSdBulkImport: (scanToken: string, answersByFile: FileAnswers[]) => typedError<RegisterSdBulkResponse, CmdError>(__TAURI_INVOKE("commit_register_sd_bulk_import", { scanToken, answersByFile })),
 	importEjFiles: (files: EjFileRequest[]) => typedError<EjImportResult, CmdError>(__TAURI_INVOKE("import_ej_files", { files })),
 	listEjRecords: (date: string | null) => typedError<EjRecordDay, CmdError>(__TAURI_INVOKE("list_ej_records", { date })),
 	findEjRecordsByNo: (recordNo: string) => typedError<EjRecordRef[], CmdError>(__TAURI_INVOKE("find_ej_records_by_no", { recordNo })),
@@ -318,33 +318,11 @@ export const commands = {
 	 */
 	getStocktakeItems: (stocktakeId: number, departmentId: number | null, countedOnly: boolean | null, page: number, perPage: number) => typedError<StocktakeItemListResponse, CmdError>(__TAURI_INVOKE("get_stocktake_items", { stocktakeId, departmentId, countedOnly, page, perPage })),
 	/**
-	 *  商品コードまたはJANコードで棚卸しアイテムを取得する
+	 *  読んだ番号か指定済みの商品キーで棚卸しアイテムを引く（42 CMD-10。単一・候補・なし・割当の不一致を分ける）
 	 *
 	 *  BIZ層（stocktake_service）経由で呼び出す。読み取り専用。
 	 */
-	findStocktakeItem: (stocktakeId: number, code: string) => typedError<{
-	id: number,
-	stocktake_id: number,
-	product_code: string,
-	name: string,
-	department_name: string,
-	system_stock: number,
-	actual_count: number | null,
-	counted_at: string | null,
-	// 写しの在庫
-	current_stock: number,
-	is_discontinued: boolean,
-	stock_unit: ProductStockUnit,
-	// 効く計数（衝突のときは写しの土台の計数）
-	count_value: number | null,
-	count_kind: StockCountKind | null,
-	count_business_date: string | null,
-	stock_range_low: number | null,
-	stock_range_high: number | null,
-	recount_reasons: RecountReason[],
-	// 効く計数の値 − その計数に入っている記録だけから求めた帳簿。計数が無ければ null
-	difference: number | null,
-} | null, CmdError>(__TAURI_INVOKE("find_stocktake_item", { stocktakeId, code })),
+	findStocktakeItem: (stocktakeId: number, query: StocktakeItemQuery) => typedError<StocktakeItemLookup, CmdError>(__TAURI_INVOKE("find_stocktake_item", { stocktakeId, query })),
 	/**
 	 *  最後に完了した棚卸しを取得する
 	 *
@@ -475,6 +453,34 @@ export type AfterCompletionDiffItem = {
 	valuation_diff_yen: string,
 	valuation_diff_low_yen: string | null,
 	valuation_diff_high_yen: string | null,
+};
+
+// 割当の問題の原因（36 §21.2。前の 3 つは `check_instore_assignment` の理由と同じ）
+export type AllocationCause =
+// 予約はあるが、発行先の商品が無い
+"product_missing" |
+// 商品に番号はあるが、予約が無い
+"reservation_missing" |
+// 予約の発行先・番号と商品の割当が違う
+"assignment_mismatch" |
+// 同じ元JAN の仲間がいるのに、店内コードが無い（要割当）
+"instore_code_missing" |
+// 元JAN も店内コードも無い（要割当）
+"sales_number_missing" |
+// ほかの品の番号と同じ番号
+"number_conflict" |
+// 部門に依らず、同じ組（仲間番号・枝番）の別の店内コードがある
+"pair_conflict";
+
+// 割当の問題（品名〈無ければ None で、画面は商品キー〉・番号・相手・原因。36 §21、35 §20.4、32 §15.3 手順 4a）
+export type AllocationIssue = {
+	product_code: string,
+	product_name: string | null,
+	// 問題の番号（欠落なら None）
+	number: string | null,
+	// 相手（衝突のときだけ。番号の使い方を示す文）
+	counterpart: string | null,
+	cause: AllocationCause,
 };
 
 /**
@@ -668,7 +674,13 @@ export type CsvImport = {
 	imported_at: string,
 };
 
-export type CsvImportErrorType = "unmatched_product" | "invalid_format" | "invalid_jan" | "invalid_number";
+export type CsvImportErrorType = "unmatched_product" | "invalid_format" | "invalid_jan" | "invalid_number" |
+// 相殺の疑い（共有の元JAN の 0 個 0 円の行。32 §15.3 手順 4b）
+"possible_offset" |
+// この行は決められない（選ぶ行への回答）
+"undecidable" |
+// 復元後の割当不一致（32 §15.3 手順 4a）
+"assignment_mismatch";
 
 /**
  *  CSV取込み記録詳細の wire DTO。
@@ -815,6 +827,8 @@ export type DailyReportSdScan = {
 	z004_new_count: number,
 	// snapshot の z004_unreadable_files の数
 	z004_unreadable_count: number,
+	// 一括の対象の Z004 のうち、選ぶ行のある file ごとの選ぶ行（37 §37.9 手順 10。精算回数の昇順）
+	z004_unresolved: SdUnresolvedFile[],
 };
 
 // 日報の紙の内容（34 §19.3a、SALES-SHEET-D1〜D6）
@@ -1142,7 +1156,7 @@ export type ErrorRow = {
 	name: string,
 	raw_quantity: string,
 	raw_amount: string,
-	// "unmatched_product" / "invalid_format" / "invalid_jan" / "invalid_number"
+	// pos-tables §12a の種別
 	error_type: CsvImportErrorType,
 	// 利用者向け日本語メッセージ
 	error_message: string,
@@ -1154,6 +1168,10 @@ export type ErrorSummary = {
 	count: number,
 	// 最大100件（UI表示の上限）
 	items: ErrorRow[],
+	// 相殺の疑いの行の件数（items に依らず全件から数える。55 §55.5 の確認の入口）
+	possible_offset_count: number,
+	// items から外れた割当の不一致の行（件数の枠を掛けない。55 §55.5 の復元の画面の入口と一緒に出す）
+	unlisted_assignment_mismatches: ErrorRow[],
 };
 
 // 書出しモード
@@ -1162,6 +1180,12 @@ export type ExportMode =
 "full" |
 // 差分（plu_dirty=1）
 "diff";
+
+// 1 本の Z004 への回答（45 §45.6c。回答の形は 41 §17.5 と同じ）
+export type FileAnswers = {
+	file_hash: string,
+	answers: RowAnswer[],
+};
 
 // ファイル情報
 export type FileInfo = {
@@ -1281,8 +1305,11 @@ export type IntegrityResult = {
 	mismatches: IntegrityMismatch[],
 	mismatch_count: number,
 	checked_count: number,
-	// 在庫連動の商品と同じ JAN を別の商品が持つ組（移行の前からの違反。補正の対象にしない。36、ADR D10）
-	shared_jan_conflicts: SharedJanConflict[],
+	/**
+	 *  店内コードの割当の診断（要割当の欠落・番号と組の衝突・復元の後の割当の不一致。正しい共有の群は出さない。
+	 *  自動では付け替えない。36 §21）
+	 */
+	allocation_issues: AllocationIssue[],
 };
 
 /**
@@ -1396,14 +1423,12 @@ export type ManualSaleRecordDetailItem = {
 	amount: number,
 };
 
-// マッチ成功サマリ
+// マッチ成功サマリ（品に付いた行だけ。選ぶ前の行は数えない。32 §15.3 手順 5c）
 export type MatchedSummary = {
 	// 紐付け成功件数
 	count: number,
-	// matched_rows の amount 合計
+	// 品に付いた行の amount 合計
 	total_amount: number,
-	// グループコード商品の紐付け警告等
-	warnings: string[],
 };
 
 // 月次売上集計アイテム（ランキング付き）
@@ -1531,6 +1556,13 @@ export type NextYearUnassignedReceiving = {
 	receiving_record_id: number,
 	receiving_date: string,
 	items: NextYearUnassignedItem[],
+};
+
+// 販売番号の候補の 1 品（不変キー・品名・店内コード。32 §15.2、35 §20.4）
+export type NumberCandidate = {
+	product_code: string,
+	name: string,
+	instore_code: string | null,
 };
 
 // レジ日報由来の部門別集計行
@@ -1759,6 +1791,8 @@ export type PreparedInstoreCsvEntry = {
 export type PreviewData = {
 	file_info: FileInfo,
 	matched_summary: MatchedSummary,
+	// 選ぶ行（候補が 2 品以上で、数量か金額が 0 でない行。行番号の昇順）
+	unresolved_rows: UnresolvedRow[],
 	error_summary: ErrorSummary,
 	// 知らせ (a): 取り込まれていない精算回数の区間（昇順。取込みを止めない）
 	settlement_gaps: SettlementGap[],
@@ -1819,6 +1853,12 @@ export type Product = {
 	pos_stock_sync: boolean,
 	created_at: string,
 	updated_at: string,
+};
+
+// その行の全量を 1 品に付ける
+export type ProductAnswer = {
+	line_no: number,
+	product_code: string,
 };
 
 export type ProductBatchRequest = {
@@ -2089,6 +2129,10 @@ export type RegisterSdBulkResponse = {
 	items: RegisterSdBulkItemDto[],
 	// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
 	z004_new_count: number,
+	// 止まったときのやり直し方（全体を拒んだ・項目が Failed で止まった）。止まらなければ null
+	retry: RetryKind | null,
+	// この押下で確定した Z004 の file の hash（同じ scan_token の cache にも足した。画面は答える対象から外す）
+	committed_z004_hashes: string[],
 };
 
 // 項目の出所（45 §45.6c は wire にそのまま出す）
@@ -2195,6 +2239,13 @@ export type RestorePreviousStockRange = {
 	high: number,
 };
 
+// 止まったときのやり直し方（37 §37.10、TD-1247 (2)）。画面は値で案内を選ぶ（message の文字列で分けない）
+export type RetryKind =
+// SD を読み直す（対象の増減・候補の変化）
+"reread" |
+// 同じ読取りのまま、もう一度押す（写しの失敗・DB の失敗ほか）
+"press_again";
+
 // 返品・交換記録リクエスト（31-biz-inventory-service.md §12.4）
 export type ReturnCreateRequest = {
 	idempotency_key: string,
@@ -2297,6 +2348,9 @@ export type RollbackResult = {
 	recheck_targets: CountRecoveryTarget[],
 };
 
+// 選ぶ行への回答（41 §17.5。`{line_no, product_code}` か `{line_no, undecidable: true}` のどちらかだけ）
+export type RowAnswer = ProductAnswer | UndecidableAnswer;
+
 /**
  *  売上CSVエクスポートレスポンス（フロントエンド返却用）
  *
@@ -2365,6 +2419,15 @@ export type SaveStockCountRequest = {
 	stocktake_item_id: number | null,
 };
 
+// SD の 1 本の Z004 の選ぶ行（45 §45.6a。回答は file の hash ごとに効く）
+export type SdUnresolvedFile = {
+	file_hash: string,
+	sd_relative_path: string,
+	// 精算日（YYYY-MM-DD）
+	settlement_date: string,
+	rows: UnresolvedRow[],
+};
+
 // 欠けた精算回数の区間（32 の知らせ、40 の `SettlementPendingHint.missing`。1 つの番号なら from = to）
 export type SettlementGap = {
 	from: number,
@@ -2379,12 +2442,6 @@ export type SettlementPendingHint = {
 	on_or_after: string | null,
 	// (iii) に当たった明細の効く計数の日付と基準日の最小
 	before: string | null,
-};
-
-// 共有 JAN の違反の組（JAN と、その JAN を持つ全ての商品コード〈昇順〉。36）
-export type SharedJanConflict = {
-	jan_code: string,
-	product_codes: string[],
 };
 
 // 検索ソートキー
@@ -2519,6 +2576,24 @@ export type StocktakeItemListResponse = {
 	page: number,
 	per_page: number,
 };
+
+// 棚卸しの読取りの結果（単一の明細・共有の元JAN の候補・なし・割当の不一致を分ける。35 §20.4）
+export type StocktakeItemLookup =
+// 明細 1 件（固有の番号・指定済みの商品キー）
+{ kind: "item"; item: StocktakeItemDetail } |
+// 共有の元JAN の候補（同じ棚卸しの中に明細のある品だけ。選ぶまで数えない）
+{ kind: "candidates"; candidates: NumberCandidate[] } |
+// この棚卸しに無い
+{ kind: "not_found" } |
+// 割当の合わない番号（品名〈無ければ商品キー〉・番号・原因。数えない）
+{ kind: "refused"; issue: AllocationIssue };
+
+// 棚卸しの読取りの入力（35 §20.4、42 CMD-10）。読んだ番号と、指定済みの商品キーを分ける
+export type StocktakeItemQuery =
+// バーコードの読取り・番号の入力（番号から品を引く。30 §4.3）
+{ kind: "number"; number: string } |
+// 指定済みの商品キー（候補の click・品名で 1 件に絞った結果・直リンク）。番号として引かず、完全一致
+{ kind: "product_code"; product_code: string };
 
 // 棚卸し進捗
 export type StocktakeProgress = {
@@ -2670,6 +2745,22 @@ export type UnconfirmedProductBatch = {
 	idempotency_key: string,
 	created_at: string,
 	result: ProductBatchResult,
+};
+
+// この行は決められない（`undecidable` は true だけを受ける。false は確定が拒む）
+export type UndecidableAnswer = {
+	line_no: number,
+	undecidable: boolean,
+};
+
+// 選ぶ行（55 §55.2。元JAN・行番号・数量・金額と、候補の不変キー・品名・店内コード）
+export type UnresolvedRow = {
+	line_no: number,
+	normalized_jan: string,
+	// レジの数量（符号つき）
+	quantity: number,
+	amount: number,
+	candidates: NumberCandidate[],
 };
 
 export type UpdateSettingRequest = {

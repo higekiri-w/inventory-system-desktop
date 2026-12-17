@@ -4,7 +4,7 @@
 //! CMD層は薄いラッパー。キャッシュ管理とBizError→CmdError変換のみ。
 
 use crate::biz::csv_import_service::{
-    self, CachedPreview, CommitRequest, CsvParseAndValidateRequest, PreviewData,
+    self, CachedPreview, CommitRequest, CsvParseAndValidateRequest, PreviewData, RowAnswer,
 };
 use crate::cmd::{AppState, CmdError, CmdErrorKind};
 use crate::constants;
@@ -111,6 +111,7 @@ pub fn parse_and_validate_csv(
 pub fn commit_csv_import(
     state: State<AppState>,
     preview_token: String,
+    answers: Vec<RowAnswer>,
 ) -> Result<csv_import_service::ImportResult, CmdError> {
     // 1. UUID形式バリデーション
     if uuid::Uuid::parse_str(&preview_token).is_err() {
@@ -178,8 +179,10 @@ pub fn commit_csv_import(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
 
+    // 回答は行番号と品か「この行は決められない」だけ。数量・金額・候補は cache から取る（BIZ-03-D1）
     let req = CommitRequest {
         cached_data,
+        answers,
         today: today(),
     };
 
@@ -299,8 +302,8 @@ mod tests {
             create_test_product_with_jan, layout_a_bytes_with_time, stock_copy,
         };
         use crate::biz::daily_report_import_service::{
-            commit_register_sd_bulk_import, DailyReportSdScanSnapshot, RegisterSdBulkOutcome,
-            SdSourceFile,
+            commit_register_sd_bulk_import, scan_z004, DailyReportSdScanSnapshot,
+            RegisterSdBulkOutcome, SdSourceFile,
         };
 
         for (date, time, expected) in [
@@ -332,20 +335,27 @@ mod tests {
                 let app = app_with(conn);
                 let state = app.state::<AppState>();
                 let id = if from_sd {
+                    let z004_files = vec![SdSourceFile {
+                        sd_relative_path: r"XZ\2026\03\Z004_21 .CSV".into(),
+                        bytes: bytes.clone(),
+                    }];
+                    let scanned = scan_z004(&state.db.lock().unwrap(), &z004_files).unwrap();
                     let snapshot = DailyReportSdScanSnapshot {
                         created_at: std::time::Instant::now(),
                         files_by_candidate: HashMap::new(),
                         ej_files: vec![],
                         ej_unreadable_files: vec![],
-                        z004_files: vec![SdSourceFile {
-                            sd_relative_path: r"XZ\2026\03\Z004_21 .CSV".into(),
-                            bytes: bytes.clone(),
-                        }],
+                        z004_files,
                         z004_unreadable_files: vec![],
+                        z004_target_hashes: scanned.target_hashes,
+                        z004_rows_by_hash: scanned.rows_by_hash,
+                        z004_unresolved: scanned.unresolved,
+                        committed_z004_hashes: Default::default(),
                     };
                     let result = commit_register_sd_bulk_import(
                         &mut state.db.lock().unwrap(),
                         &snapshot,
+                        &[],
                         dir.path(),
                         chrono::NaiveDate::from_ymd_opt(2026, 3, 23).unwrap(),
                     )
@@ -359,7 +369,7 @@ mod tests {
                     let preview =
                         parse_and_validate_csv(app.state(), bytes.clone(), "Z004.CSV".into())
                             .unwrap();
-                    commit_csv_import(app.state(), preview.preview_token)
+                    commit_csv_import(app.state(), preview.preview_token, vec![])
                         .unwrap()
                         .csv_import_id
                 };
@@ -482,7 +492,8 @@ mod tests {
             other
         };
         for _ in 0..2 {
-            let error = commit_csv_import(app.state::<AppState>(), token.clone()).unwrap_err();
+            let error =
+                commit_csv_import(app.state::<AppState>(), token.clone(), vec![]).unwrap_err();
             assert_eq!(error.kind, CmdErrorKind::ImportError);
             assert_eq!(
                 error.message,
@@ -496,7 +507,7 @@ mod tests {
 
         // 別の版を取り消すと同じ token で確定でき、token が消える
         rollback_csv_import(app.state::<AppState>(), other).unwrap();
-        let result = commit_csv_import(app.state::<AppState>(), token.clone()).unwrap();
+        let result = commit_csv_import(app.state::<AppState>(), token.clone(), vec![]).unwrap();
         assert_eq!(result.total_items, 1);
         assert!(!has_token(&app));
     }

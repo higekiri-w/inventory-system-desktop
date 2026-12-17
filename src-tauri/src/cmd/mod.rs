@@ -256,7 +256,7 @@ impl CmdError {
             BizError::DatabaseError(_) | BizError::SourceCopyFailed(_) => {
                 unreachable!("handled before generic logging")
             }
-            BizError::ImportError(msg) => CmdError {
+            BizError::ImportError(msg) | BizError::PreviewChanged(msg) => CmdError {
                 kind: CmdErrorKind::ImportError,
                 message: msg,
                 field: None,
