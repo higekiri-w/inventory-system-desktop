@@ -794,17 +794,83 @@ pub fn get_stocktake_items(
     ))
 }
 
-/// 商品コードまたはJANコードで棚卸し明細を取得する（読み取り専用、TX不要）
-///
-/// UI-10-D2 / CMD-10 find_stocktake_item 用。
+/// 棚卸しの読取りの入力（35 §20.4、42 CMD-10）。読んだ番号と、指定済みの商品キーを分ける
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StocktakeItemQuery {
+    /// バーコードの読取り・番号の入力（番号から品を引く。30 §4.3）
+    Number { number: String },
+    /// 指定済みの商品キー（候補の click・品名で 1 件に絞った結果・直リンク）。番号として引かず、完全一致
+    ProductCode { product_code: String },
+}
+
+/// 棚卸しの読取りの結果（単一の明細・共有の元JAN の候補・なし・割当の不一致を分ける。35 §20.4）
+#[derive(Debug, serde::Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StocktakeItemLookup {
+    /// 明細 1 件（固有の番号・指定済みの商品キー）
+    Item { item: StocktakeItemDetail },
+    /// 共有の元JAN の候補（同じ棚卸しの中に明細のある品だけ。選ぶまで数えない）
+    Candidates {
+        candidates: Vec<crate::biz::instore_code::NumberCandidate>,
+    },
+    /// この棚卸しに無い
+    NotFound,
+    /// 割当の合わない番号（品名〈無ければ商品キー〉・番号・原因。数えない）
+    Refused {
+        issue: crate::biz::instore_code::AllocationIssue,
+    },
+}
+
+/// 棚卸しの明細を引く（読み取り専用、TX不要。UI-10-D2 / CMD-10 find_stocktake_item 用）
 pub fn find_stocktake_item(
     conn: &DbConnection,
     stocktake_id: i64,
-    code: &str,
-) -> Result<Option<StocktakeItemDetail>, BizError> {
-    stocktake_repo::find_stocktake_item_by_code(conn, stocktake_id, code)?
-        .map(|row| item_detail(conn, row))
-        .transpose()
+    query: &StocktakeItemQuery,
+) -> Result<StocktakeItemLookup, BizError> {
+    use crate::biz::instore_code::{self, NumberCandidate, SalesNumberLookup};
+    let in_stocktake = |product_code: &str| {
+        stocktake_repo::find_stocktake_item_by_code(conn, stocktake_id, product_code)
+    };
+    let products = match query {
+        StocktakeItemQuery::ProductCode { product_code } => {
+            return Ok(match in_stocktake(product_code)? {
+                Some(row) => StocktakeItemLookup::Item {
+                    item: item_detail(conn, row)?,
+                },
+                None => StocktakeItemLookup::NotFound,
+            })
+        }
+        StocktakeItemQuery::Number { number } => {
+            match instore_code::find_products_by_sales_number(conn, number)? {
+                SalesNumberLookup::Refused(refusal) => {
+                    return Ok(StocktakeItemLookup::Refused {
+                        issue: instore_code::refusal_issue(conn, &refusal)?,
+                    })
+                }
+                SalesNumberLookup::Products(products) => products,
+            }
+        }
+    };
+    if let [only] = products.as_slice() {
+        return Ok(match in_stocktake(&only.product_code)? {
+            Some(row) => StocktakeItemLookup::Item {
+                item: item_detail(conn, row)?,
+            },
+            None => StocktakeItemLookup::NotFound,
+        });
+    }
+    let mut candidates = Vec::new();
+    for product in &products {
+        if in_stocktake(&product.product_code)?.is_some() {
+            candidates.push(NumberCandidate::from(product));
+        }
+    }
+    Ok(if candidates.is_empty() {
+        StocktakeItemLookup::NotFound
+    } else {
+        StocktakeItemLookup::Candidates { candidates }
+    })
 }
 
 /// 最後に完了した棚卸しを取得する（読み取り専用、TX不要）
@@ -1893,11 +1959,123 @@ mod tests {
         let st_id = create_stocktake(&conn, "in_progress");
         let item_id = seed_stocktake_item(&conn, st_id, "BF-001", 12, Some(11));
 
-        let result = find_stocktake_item(&conn, st_id, "4900000000101").unwrap();
+        let result = find_stocktake_item(
+            &conn,
+            st_id,
+            &StocktakeItemQuery::Number {
+                number: "4900000000101".to_string(),
+            },
+        )
+        .unwrap();
 
-        let item = result.expect("JAN一致の明細が返るべき");
+        let StocktakeItemLookup::Item { item } = result else {
+            panic!("固有の元JAN の明細が返るべき: {result:?}");
+        };
         assert_eq!(item.id, item_id);
         assert_eq!(item.actual_count, Some(11));
+    }
+
+    #[test]
+    fn test_stocktake_lookup_req205_number_query_separates_item_candidates_and_refusal() {
+        // REQ-205 / 35 §20.4 / 42 CMD-10 / AC7 / AC9 の 3: 固有の店内コードと単独の JAN は明細 1 件、共有の元JAN は
+        // 同じ棚卸しに明細のある仲間だけの候補、割当の合わない番号は品名（無ければ商品キー）・番号・原因（元JAN で救わない）。
+        // 指定済みの商品キーは、同じ数字を元JAN に持つ別の品が居てもその商品キーの明細。読取りで計数は増えない
+        use crate::biz::instore_code::{
+            reserve_for_test, AllocationCause, AllocationIssue, NumberCandidate,
+        };
+        let (_dir, conn) = setup_test_db();
+        seed_product_with_jan(&conn, "SL-SOLO", Some("4900000000011"), 5);
+        for code in ["SL-BLUE", "SL-GREEN", "SL-RED"] {
+            seed_product_with_jan(&conn, code, Some("4900000000028"), 5);
+        }
+        let blue = reserve_for_test(&conn, "SL-BLUE", 1, 1, 1);
+        let red = reserve_for_test(&conn, "SL-RED", 1, 1, 2);
+        seed_product_with_jan(&conn, "SL-OWN", None, 5);
+        let own = reserve_for_test(&conn, "SL-OWN", 1, 2, 1);
+        let gone = reserve_for_test(&conn, "SL-GONE", 1, 3, 1);
+        seed_product_with_jan(&conn, "SL-RESCUE", Some(&gone), 5);
+        seed_product_with_jan(&conn, "4900000000035", Some("4900000000042"), 5);
+        seed_product_with_jan(&conn, "SL-KEYDUP", Some("4900000000035"), 5);
+        let st_id = create_stocktake(&conn, "in_progress");
+        // SL-GREEN は仲間だが、この棚卸しに明細が無い
+        for code in [
+            "SL-SOLO",
+            "SL-BLUE",
+            "SL-RED",
+            "SL-OWN",
+            "SL-RESCUE",
+            "4900000000035",
+            "SL-KEYDUP",
+        ] {
+            seed_stocktake_item(&conn, st_id, code, 5, None);
+        }
+        let counts = |conn: &DbConnection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM stock_counts", [], |row| row.get(0))
+                .unwrap()
+        };
+        let before = counts(&conn);
+        let number = |value: &str| {
+            find_stocktake_item(
+                &conn,
+                st_id,
+                &StocktakeItemQuery::Number {
+                    number: value.to_string(),
+                },
+            )
+            .unwrap()
+        };
+        let item_code = |lookup: StocktakeItemLookup| match lookup {
+            StocktakeItemLookup::Item { item } => item.product_code,
+            other => panic!("明細 1 件でない: {other:?}"),
+        };
+        assert_eq!(item_code(number(&own)), "SL-OWN");
+        assert_eq!(item_code(number("4900000000011")), "SL-SOLO");
+        assert_eq!(item_code(number("4900000000035")), "SL-KEYDUP");
+        match number("4900000000028") {
+            StocktakeItemLookup::Candidates { candidates } => assert_eq!(
+                candidates,
+                [
+                    NumberCandidate {
+                        product_code: "SL-BLUE".into(),
+                        name: "商品SL-BLUE".into(),
+                        instore_code: Some(blue),
+                    },
+                    NumberCandidate {
+                        product_code: "SL-RED".into(),
+                        name: "商品SL-RED".into(),
+                        instore_code: Some(red),
+                    },
+                ]
+            ),
+            other => panic!("候補でない: {other:?}"),
+        }
+        match number(&gone) {
+            StocktakeItemLookup::Refused { issue } => assert_eq!(
+                issue,
+                AllocationIssue {
+                    product_code: "SL-GONE".into(),
+                    product_name: None,
+                    number: Some(gone.clone()),
+                    counterpart: None,
+                    cause: AllocationCause::ProductMissing,
+                }
+            ),
+            other => panic!("割当の不一致でない: {other:?}"),
+        }
+        assert!(matches!(
+            number("4900000000097"),
+            StocktakeItemLookup::NotFound
+        ));
+        let by_key = find_stocktake_item(
+            &conn,
+            st_id,
+            &StocktakeItemQuery::ProductCode {
+                product_code: "4900000000035".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(item_code(by_key), "4900000000035");
+        assert_eq!(counts(&conn), before);
     }
 
     #[test]
@@ -1906,7 +2084,13 @@ mod tests {
         let (_dir, conn) = setup_test_db();
         conn.execute("DROP TABLE products", []).unwrap();
 
-        let result = find_stocktake_item(&conn, 1, "BROKEN");
+        let result = find_stocktake_item(
+            &conn,
+            1,
+            &StocktakeItemQuery::Number {
+                number: "BROKEN".to_string(),
+            },
+        );
 
         assert!(matches!(result, Err(BizError::DatabaseError(_))));
     }
@@ -2869,7 +3053,14 @@ mod tests {
         let b = &page.items[1];
         assert_eq!((b.count_value, b.difference), (None, None));
         assert_eq!((progress.counted_items, progress.uncounted_items), (1, 1));
-        let found = find_stocktake_item(&conn, st_id, "C10-A").unwrap().unwrap();
+        let query = StocktakeItemQuery::ProductCode {
+            product_code: "C10-A".to_string(),
+        };
+        let StocktakeItemLookup::Item { item: found } =
+            find_stocktake_item(&conn, st_id, &query).unwrap()
+        else {
+            panic!("指定済みの商品キーの明細が返るべき");
+        };
         assert_eq!(found.difference, Some(-1));
     }
 

@@ -273,7 +273,7 @@ fn commit_daily_report_import(
 3. トランザクション開始。
 4. TX内で `bundle_hash` のactive一致を最初に再検査する。一致があれば `BizError::IdempotencyConflict` として副作用なしで止める。
 4a. TX内で BIZ-08-D4 の照合（同じ `report_date`・同じ `settlement_no`・別 `bundle_hash` の `completed`、24 §14.18a `find_same_settlement_daily_report_import`）を再検査する。`settlement_no` が `None` なら照合しない。一致があれば副作用なしで §37.3 手順 8 と同じ文の `BizError::ImportError` を返す。
-5. TX内で同一report_dateのactive import IDを `imported_at DESC, id DESC` で再取得し、cached snapshotと完全一致することを確認する。不一致なら副作用なしで止め、`BizError::ImportError("同日の取込み状況が変わりました。再度プレビューしてください")` を返す。
+5. TX内で同一report_dateのactive import IDを `imported_at DESC, id DESC` で再取得し、cached snapshotと完全一致することを確認する。不一致なら副作用なしで止め、`BizError::PreviewChanged { cause: "同日の取込み状況が変わりました。", fix: "再度プレビューしてください" }` を返す（CMD は 2 つをつないだ文にする。SD の一括の項目は `cause` だけ、45 CMD-12-D2）（CMD は kind `import_error`。読み込み直しが要る拒否を文でなく variant で示す。§37.10 の `retry_of` と 45 §45.4 手順 7 が使う）。
 6. 既存importを変更せず、`daily_report_imports` にINSERTする（`settlement_no` を含む。`None` は NULL。24 §14.14 の `NewDailyReportImport.settlement_no`）。`source_files_json` の各要素に、SD の file（`sd_relative_path` が `Some`。SD の候補からの束と、手で選んだ SD 上の file〈§37.3 手順 1a〉の両方）なら `sd_relative_path` と `copy_path`（IO-10 の app_data_dir からの相対 path）を足す（PC 上の file は持たない。読む側〈`parse.rs` の `source_filenames`〉は `filename` だけを読み、無い field を許す）。`source_files_json` は BIZ-08 の内部の serialize 用の型（`source`・`filename`・`file_hash`・`size_bytes` と、省略可の `sd_relative_path`・`copy_path`。既存の 4 つの key の名前と値の形は変えない）で書き、wire 型 `DailyReportSourceFileInfo`（`specta::Type`、`src/lib/bindings.ts`）に field を足さない（`src-tauri/src/biz/daily_report_import_service/commit.rs` の内部の型 `StoredSourceFile`。§45.8 の wire を変えない契約と同じ）。
 7. `daily_report_summary_lines` にZ001由来行をINSERTする。
 8. `daily_report_payment_lines` にZ002由来行をINSERTする。
@@ -408,6 +408,14 @@ struct DailyReportSdScan {
     ej: Option<RegisterSdEjSummary>,       // §37.10 の「§37.9 に足すもの」(A)
     z004_new_count: i64,                   // §37.10 の「§37.9 に足すもの」(B)
     z004_unreadable_count: i64,            // 同上
+    z004_unresolved: Vec<SdUnresolvedFile>, // 手順 10（③、TD-1247 (1)）。一括の対象の Z004 のうち選ぶ行のある file ごとの選ぶ行（精算回数の昇順）
+}
+
+struct SdUnresolvedFile {                  // 回答は file の hash ごとに効く（45 §45.6c）
+    file_hash: String,
+    sd_relative_path: String,
+    settlement_date: String,               // YYYY-MM-DD
+    rows: Vec<UnresolvedRow>,              // 32 §15.2 の選ぶ行（行番号の昇順）
 }
 
 struct DailyReportSdCandidate {
@@ -435,7 +443,10 @@ struct DailyReportSdScanSnapshot {
     ej_unreadable_files: Vec<String>,     // 同上
     z004_files: Vec<SdSourceFile>,        // 手順 10。§37.10 の「§37.9 に足すもの」(B)（PLU の占有の照合と一括取込みの両方が使う）
     z004_unreadable_files: Vec<String>,   // 同上
+    z004_target_hashes: BTreeSet<String>, // 読取りの時の一括の対象の Z004 の file_hash（§37.10 手順 1 (b)。TD-1247 (3) の比べの元）
     z004_rows_by_hash: HashMap<String, Vec<MatchedRow>>, // 対象 Z004 の file_hash ごとに、読取り時の各物理行（line_no）と candidates（空集合を含む）を 32 §15.2 と同じ形で持つ
+    z004_unresolved: Vec<SdUnresolvedFile>, // wire の z004_unresolved と同じ（一括の回答を照らす）
+    committed_z004_hashes: BTreeSet<String>, // この読取りの押下で確定した Z004 の file_hash。scan は空で作り、CMD-12 が一括の結果から足す（45 §45.6c 手順 3a）。BIZ は読むだけ
 }
 ```
 
@@ -452,6 +463,7 @@ struct DailyReportSdScanSnapshot {
 8. 候補を `path_date` の新しい順、同じ日は精算回数の大きい順（読めない束は後ろ、その中は相対 path の順）に並べる。
 9. `NotImported` の束の 3 本の bytes を `snapshot.files_by_candidate` に入れる。
 10. 窓の中の Z004（`XZ` と `XZ_BKUP`。名前の規則に合うもの）を IO-09 `read_register_sd_file` で読み（上限は手順 5 と同じ）、`Io`・`TooLarge` の file と、手順 5 と同じ形の検査（IO-09-D4）で外れた file は相対 path を `snapshot.z004_unreadable_files` に入れて続け、残りを相対 path つきで `snapshot.z004_files` に入れる（同じ bytes は §37.10 の「§37.9 に足すもの」(B) の規則で 1 つにまとめる）。wire の `z004_new_count` は `z004_files` のうち §37.10 手順 1 (b) の一括の対象の数（一括が項目を決めるのと同じ関数で数える）、`z004_unreadable_count` は `z004_unreadable_files` の数。行数と中身の検査は BIZ-04 が IO-02 `parse_plu_register_snapshot` で行い、`ImportError` なら照合しない（前回を保つ。33 §16.3）。PLU の占有の照合での Z004 の中身の解釈と選択は BIZ-04（[33 §16.3](33-biz-plu-export-service.md)）が行う。CMD-12 は scan の成功の後に `z004_files` の bytes を BIZ-04 `refresh_plu_register_snapshot_from_sd` へ渡し、snapshot には残す（[45 §45.6a](45-cmd-daily-report-import.md)）。DB への書込みはその BIZ-04 の TX で、本関数は DB へ書かない（D-117 (3)。Z004 の業務の取込みは §37.10 の一括と BIZ-03）。読む本数は窓の中の全部で、読む段では絞らない（D-168。形の検査は手順 5 と同じ関数。一括の対象を絞るのは §37.10 手順 1 (b)）。
+10a. （③、TD-1247 (1)）一括の対象の Z004（§37.10 手順 1 (b) と同じ関数 `z004_targets` で決める）ごとに、32 の番号を引く関数と行を分ける関数（`csv_import_service` の `lookup_rows`・`classify_rows`）を 1 回だけ呼ぶ（`bulk.rs` の `scan_z004`）。その同じ結果から、`z004_target_hashes`（対象の hash の集合）、`z004_rows_by_hash`（全部の行と候補。候補が 0 件の行も残すので、読取りの後に品が登録されて候補が 0 件から 1 件になった行も確定の確かめ直しが拾う）、選ぶ行（wire と snapshot の `z004_unresolved`）を作る。`z004_new_count` は `z004_target_hashes` の数。共有の 0 個 0 円の行の相殺の疑い（32 §15.3 手順 4b）の期間の下の端は、有効な取込みに、同じ SD で先に確定する予定の精算（対象の Z004 の精算回数と精算日）を足して決める（本節の冒頭。確定は、その時点の有効な取込みで求め直す）。確定の前の 32 の preview が必ず拒む file（DB に依らない検査〈精算日の暦・精算の識別メタ・行数。32 §15.3 手順 2a・2b・3〉を、preview と同じ関数 `check_parsed_file` で通らない file）は行を持たず、選ぶ行を返さない（回答を求めない）。対象には残し、一括の結果でその拒否の文を名指す。予定の精算にも入れない。
 
 **preview への接続**: 利用者が `NotImported` の候補を選ぶと、CMD-12 が snapshot の 3 本を §37.3 `parse_and_validate_daily_report` に渡す。preview・commit・同日追加の確認・BIZ-08-D4 は手でファイルを選んだ経路と同じで、SD の経路だけに足す規則は BIZ-08-D6（精算回数のある束だけ）と BIZ-08-D5（写し）の 2 つ。同じ scan の中で同じ精算の別の bytes の束が 2 つ `NotImported` になる場合（原本と取込み後の file が同じ bytes であること〈SD-23。2026-10-31 に日報の 3 系列の 2 つの束で確かめた〉が外れ、CV17 の取込みも使った場合）、先に取り込んだ方の後のもう一方は §37.3 手順 8 の BIZ-08-D4 で止まる。
 
@@ -493,6 +505,7 @@ struct DailyReportSdScanSnapshot {
 fn commit_register_sd_bulk_import(
     conn: &mut DbConnection,
     snapshot: &DailyReportSdScanSnapshot, // §37.9 の snapshot（下の「§37.9 に足すもの」を含む）
+    answers_by_file: &[FileAnswers],      // （③）file の hash ごとの選ぶ行への回答。FileAnswers { file_hash, answers: Vec<RowAnswer> }（回答の形は 32 §15.2）
     app_data_dir: &Path,                  // 写しの置き場所（BIZ-08-D5、IO-10）
     today: NaiveDate,                     // CMD が渡す PC の今日（(B)。32 の preview と確定の `today`〈知らせ〉に YYYY-MM-DD で渡す）
 ) -> Result<RegisterSdBulkResult, BizError>
@@ -535,6 +548,13 @@ struct SdSourceFile {
 struct RegisterSdBulkResult {     // BIZ の内部の型。wire は 45 §45.6c の RegisterSdBulkResponse（CMD が変える）
     items: Vec<RegisterSdBulkItem>, // 処理の順（日報 → Z004〈(B)〉 → EJ）。止まったかは Failed の item の有無で決まる
     z004_new_count: i64,            // (B) 処理の後に、手順 1 (b) と同じ判定で snapshot の z004_files を数え直した残りの数（55 UI-07-D17 が表示を合わせる）
+    retry: Option<RetryKind>,       // （③、TD-1247 (2)）止まったときのやり直し方。確定の前に全体を拒んだ（手順 0）か、項目が Failed で止まったときだけ Some
+    committed_z004_hashes: Vec<String>, // （③、TD-1247 (3)）この押下で ImportedZ004 になった Z004 の file_hash。CMD-12 が同じ読取りの cache に足す
+}
+
+enum RetryKind {                    // wire は snake_case の文字列（`reread`・`press_again`）。55 UI-07-D17 は値で案内を選ぶ
+    Reread,                         // SD を読み直す: 対象の増減・回答が読取りの選ぶ行と合わない・候補の変化（`BizError::PreviewChanged`）
+    PressAgain,                     // 同じ読取りのまま、もう一度押す: 写しの失敗・DB の失敗ほか（`retry_of` が PreviewChanged 以外をこの値にする）
 }
 
 struct RegisterSdBulkItem {
@@ -561,15 +581,16 @@ enum RegisterSdBulkOutcome {
 
 **処理ステップ**:
 
+0. （③、TD-1247 (3)）何も確定する前に、手順 1 (b) の今の対象の hash の集合を、読取りの時の対象（`snapshot.z004_target_hashes`）から、その読取りで確定した hash（`snapshot.committed_z004_hashes`）を引いた残りと比べる。あわせて回答（`answers_by_file`）を残りの file ごとにまとめ、各 file の回答の行番号の集合が、読取りの時のその file の選ぶ行（`snapshot.z004_unresolved`）の行番号の集合とちょうど同じかを見る。残りに無い hash（確定した file・読取りに無い file）への回答、同じ hash の重複、回答の欠けか余りがあるか、対象の集合が違えば、何も確定せずに `items` を空、`retry` を `Reread` にして返す（項目の結果は作らない）。確定した hash を引くのは、1 本目が確定した後の押し直しが、対象が減ったという理由で拒まれないため。BIZ は状態を持たず、確定した hash は引数の snapshot で受ける。
 1. 項目を並べる。順は (a) → (b) → (c)。(a) と (b) の中は、下の鍵の昇順に並べ、鍵の等しい項目どうしは「同じ鍵の順」で決める。
    - (a) 日報: `snapshot.files_by_candidate` の束（§37.9 の `NotImported`）。鍵は IO-07 `parse_daily_report_bundle`（純関数、DB を見ない）で取った中身の (`report_date`, 精算回数)（SD の束は精算回数を持つ。BIZ-08-D6）。parse の失敗した束は先頭に置き（その束どうしは鍵が等しいとみなす）、手順 2 の §37.3 で Skipped になる。§37.3 は並べるために先に呼ばない（同じ日の 2 つ目の束の cache が 1 つ目の確定の前の同日の一覧を持ち、§37.4 手順 5 で止まるため）。
    - (b) Z004（runtime B）: `snapshot.z004_unreadable_files` の各 file を先頭に置き（その file どうしは鍵が等しいとみなす。手順 3 で Skipped）、続けて `snapshot.z004_files` のうち一括の対象の file。一括の対象は、何も確定する前に今の DB で決める（scan の後に入った取込みも拾う）。次のどれかに当たる file は項目にせず、結果にも数にも出さない（D-172。owner の決定 TD-922・TD-924・TD-925）: (i) 同じ hash の取込みが状態に依らず 1 件でもある（24 §14.6a `exists_csv_import_by_file_hash`。取り消した取込みを含む。入れ直しは Z004 タブ）、(ii) IO-02 `parse_z004` が `Ok` で、精算日が 32 §15.3 手順 2a と同じ暦の検査（`NaiveDate::parse_from_str(.., "%Y-%m-%d")`）を通り、最初の商品の登録日（20 §2.3 `find_first_product_created_date`）以前（登録日の精算も飛ばす）、(iii) 商品が 0 件（`None`）で、`parse_z004` が `Ok` で精算日が暦の検査を通る。`parse_z004` の `Err` の file と暦に無い精算日の file は境と比べず今どおり項目にし、32 の拒否の文で名指しする（読めなかった file は上の先頭の項目）。Z004 タブ（32 の `parse_and_validate`）にはこの規則を当てない。対象の判定の DB の読取りが失敗したら、何も確定せずに関数の `Err` にする（手順 5）。鍵は IO-02 `parse_z004`（純関数、DB を見ない。[23](23-io-z004-parser.md)）の `settlement_metadata.settlement_no` を [33 §16.3](33-biz-plu-export-service.md) 手順 1 と同じく 10 進の整数（ASCII の数字だけで `i64` に収まる値）として読んだ値。file 名からは取らない（名前は列挙と組分けの手がかりにだけ使い、精算回数を名前から推測しない。IO-09-D2）。`parse_z004` の `Err` の file と、`settlement_no` が無いか整数として読めない file は読めなかった file の後に置き（その file どうしは鍵が等しいとみなす）、手順 3 の 32 の preview で Skipped になる。 scan時の対象とこの時点の対象をhash・fileごとに照合し、増減なら書込み前に再読取りへ戻す。
    - (c) EJ: `snapshot.ej_files` か `snapshot.ej_unreadable_files` が空でなければ、その全部を 1 項目（`RegisterSdBulkSource::Ej`）。どちらも空なら EJ の項目を作らない。
    - 同じ鍵の順（(a) と (b) の共通）: `XZ` にある項目（日報は束の file の、Z004 はその file の `sd_relative_path` の最初の要素が `XZ`）を先にし、最後に日報は `candidate_key` の辞書順、Z004 は `sd_relative_path` の辞書順にする。鍵の等しい 2 つは、SD-23 が外れて同じ精算の別 bytes が `XZ` と `XZ_BKUP` にある場合で、先の項目が入り、後の項目は日報は BIZ-08-D4、Z004 は 32 の新契約の表の 4 で Skipped になる。`files_by_candidate` は HashMap で、`z004_files` は SD の列挙の順なので、この順を決めないとどちらが入るかが実行ごとに変わる。`XZ` を先にするのは §37.9 手順 6 と同じ理由（レジが書いた原本の置き場所）。
 2. 日報の各束（並べた順に 1 束ずつ、前の束の確定の後に）: §37.3 `parse_and_validate_daily_report`（3 本を `sd_relative_path` つき・`source_path` 無しで渡す）を呼ぶ。`Err(BizError::DatabaseError)` は `Failed(err)` にして止める。ほかの `Err`（`ImportError`・`IdempotencyConflict`・`ValidationFailed`）は Skipped（message は BIZ の文のまま）にして次へ進む。`Ok` で `AlreadyImported` は Skipped（`取込み済みです`）、`AdditionalImportConfirmationRequired` は NeedsIndividualConfirmation にして次へ進む。`NoDuplicate` はすぐに §37.4 `commit_daily_report_import(conn, cached_preview, false, app_data_dir)` を呼び、`Ok` は ImportedDailyReport、`Err`（`SourceCopyFailed`・`DatabaseError`・TX の中の再検査の `ImportError`・`IdempotencyConflict` を含む全て）は `Failed(err)` にして止める。
-3. Z004 の各 file（runtime B、1 file ずつ。source は `Z004 { sd_relative_path, settlement_date }`）: `z004_unreadable_files` の file は呼ばずに Skipped（`読めないファイルでした。SD を差し直してもう一度読むか、「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください`）にして次へ進む（scan で bytes を得られなかった file も、EJ と同じく一括取込みの結果で名指しする。TD-310）。手順 1 (b) で並べた一括の対象の file は [32](32-biz-csv-import-service.md) の `parse_and_validate`（`CsvParseAndValidateRequest { file_bytes, filename: 相対 path の最後の要素, today }`）を呼ぶ。業務の拒否の `Err`（32 の新契約の表の拒否と重複の拒否の `ImportError`・順 4 の `SettlementConflict`）は Skipped（message は BIZ の文のまま。`SettlementConflict` は `message`）にして次へ進む。`DatabaseError` とそれ以外の `Err` は `Failed(err)` にして止める（手順 2 と同じ形）。通れば IO-10 `save_pos_source_copy(app_data_dir, sd_relative_path, bytes)` で写しを書き（BIZ-08-D5 の引継ぎ。失敗は `Failed(BizError::SourceCopyFailed(kind))` で止め、DB を変えない）、この file hash の回答、`snapshot.z004_rows_by_hash` の元行と候補集合、個別取込みと同じ `CachedSettlement`（[32 §15.2](32-biz-csv-import-service.md)）を 32 §15.4 に渡す。各 Z004 の確定 TX で書込み前に物理行ごとに現在の候補集合と照合し、違えばその file は書き込まず `Failed` で止め、SD の再読取りに戻す。一致すれば §15.4 に従って確定し、対象IDにレジの精算日時を保存する。`Ok` は ImportedZ004、`Err` は `Failed(err)` にして止める。
+3. Z004 の各 file（runtime B、1 file ずつ。source は `Z004 { sd_relative_path, settlement_date }`）: `z004_unreadable_files` の file は呼ばずに Skipped（`読めないファイルでした。SD を差し直してもう一度読むか、「商品別CSV取込み（Z004）」のタブで PC の写しを選んでください`）にして次へ進む（scan で bytes を得られなかった file も、EJ と同じく一括取込みの結果で名指しする。TD-310）。手順 1 (b) で並べた一括の対象の file は [32](32-biz-csv-import-service.md) の `parse_and_validate`（`CsvParseAndValidateRequest { file_bytes, filename: 相対 path の最後の要素, today }`）を呼ぶ。業務の拒否の `Err`（32 の新契約の表の拒否と重複の拒否の `ImportError`・順 4 の `SettlementConflict`）は Skipped（message は BIZ の文のまま。`SettlementConflict` は `message`）にして次へ進む。`DatabaseError` とそれ以外の `Err` は `Failed(err)` にして止める（手順 2 と同じ形）。通れば IO-10 `save_pos_source_copy(app_data_dir, sd_relative_path, bytes)` で写しを書き（BIZ-08-D5 の引継ぎ。失敗は `Failed(BizError::SourceCopyFailed(kind))` で止め、DB を変えない）、この file hash の回答、`snapshot.z004_rows_by_hash` の元行と候補集合、個別取込みと同じ `CachedSettlement`（[32 §15.2](32-biz-csv-import-service.md)）を 32 §15.4 に渡す。各 Z004 の確定 TX で書込み前に物理行ごとに現在の候補集合と照合し、違えばその file は書き込まず `Failed(BizError::PreviewChanged)` で止め、SD の再読取りに戻す（`z004_rows_by_hash` にその hash が無いときも同じ）。一致すれば §15.4 に従って確定し、対象IDにレジの精算日時を保存する。`Ok` は ImportedZ004（その file の hash を `committed_z004_hashes` に足す）、`Err` は `Failed(err)` にして止める。
 4. EJ の項目があれば: §37.11 `import_ej_records(conn, files, app_data_dir)`（`snapshot.ej_files` の各 file を `EjSourceFile { filename: 相対 path の最後の要素, sd_relative_path: Some(..), bytes }` にする。空でも呼ぶ）。`snapshot.ej_unreadable_files` を手順 1 の `unreadable_files` の前に足してから操作ログ（§37.11 手順 5）と結果を作り、`Ok` を ImportedEj にする（scan で読めなかった file も一括取込みの結果で名指しし、操作ログの `unreadable_file_count` も画面と同じ数にする）。`Err`（`SourceCopyFailed`・`DatabaseError`）は `Failed(err)`。
-5. 止まったら、残りの項目（EJ の項目を含む）を NotAttempted にして返す。関数の `Err` は snapshot の形の内部の誤りと、手順 1 (b) の一括の対象の判定の DB の読取りの失敗（何も確定する前）だけで、項目の失敗は `Ok` の中の outcome で返す。結果の `z004_new_count` は全項目の後に手順 1 (b) と同じ判定で数え直す（数え直しの読取りが失敗したら、確定した項目の結果を返すために処理の前の対象の数を入れる。多めに出ても押せて何も入らない側に倒れるだけ。45 §45.6c）。
+5. 止まったら、残りの項目（EJ の項目を含む）を NotAttempted にして返す。`retry` は最初の `Failed` の `BizError` に `retry_of` を当てた値（`PreviewChanged` は `Reread`、ほかは `PressAgain`。message の文字列で分けない。日報の 1 件ずつの確定で CMD-12 が preview の cache を消すかも同じ関数で決める、45 §45.4 手順 7）で、止まらなければ None。関数の `Err` は snapshot の形の内部の誤りと、手順 1 (b) の一括の対象の判定の DB の読取りの失敗（何も確定する前）だけで、項目の失敗は `Ok` の中の outcome で返す。結果の `z004_new_count` は全項目の後に手順 1 (b) と同じ判定で数え直す（数え直しの読取りが失敗したら、確定した項目の結果を返すために処理の前の対象の数を入れる。多めに出ても押せて何も入らない側に倒れるだけ。45 §45.6c）。
 6. 各項目の操作ログは呼んだ関数が今どおり書く（日報の `daily_report_import`、Z004 の取込みのログ、EJ の `ej_import`）。一括の操作そのもののログは足さない。
 
 **BIZ-08-D7（締めの一括取込みの順・TX・失敗）**:
@@ -813,3 +834,4 @@ enum RegisterSdTidyFailure { // 画面の固定の文を選ぶだけ（55 UI-07-
 | 2026-11-20 | sd-bulk-ej-runtime-a1（実装、PR #294） | §37.10 の日報と EJ の分（(A)）と §37.11 の取込みを実装し、proposed の注記を外した（Z004 の分〈(B)〉と §37.11 の閲覧〈(A-2)〉は未実装の印を残した）。§37.3 手順 8 の同日追加の確認を BIZ-08-D8 への参照にし、BIZ-08-D8 の NULL の判定を取得済みの同じ日の一覧の行で決める形に直した（24 §14.18b を消した）。BIZ-08-D8 の「後続の runtime が直す所」を消した。scan の EJ は手順 10 が未実装なので手順 9 の後に読むと書いた。§37.9 手順 4・末尾の EJ の申し送りを §37.10・§37.11 への参照に、snapshot と wire の型に EJ の field を足した。 |
 | 2026-11-25 | ej-receipts-a2（実装、PR #305） | §37.11 の閲覧（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record` と `EjRecordDay`）を実装し、(A-2) の未実装の印を外した。日付の検査に使う既存の関数と、`NotFound` の文を書いた（[Plan Packet](../plans/2026-11-24-ej-receipts-a2.md)）。 |
 | 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | §37.9 の型・手順 4・手順 10・末尾の引継ぎを、snapshot の `z004_files`・`z004_unreadable_files` と wire の `z004_new_count`・`z004_unreadable_count` にした（PR #307 の bytes だけの field を外し、同じ Z004 の集合を 1 つにした）。§37.10 の (B) の未実装の印を外し、シグネチャに `today`、手順 1 (b) に一括の対象（D-172。TD-922・TD-924・TD-925）、手順 3 に 32 の `today` と Skipped にする `Err` の名指し、手順 5 に対象の判定の失敗と結果の `z004_new_count` を書いた。BIZ-08-D7 の保証の範囲の Z004 を「項目を作らない」に、BIZ-08-D10 の (b) の lane の答えを D-172 への参照にした（[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | §37.9 の wire に `z004_unresolved`（`SdUnresolvedFile`）、snapshot に `z004_target_hashes`・`z004_unresolved`・`committed_z004_hashes` を足し、手順 10a（行を分ける関数を 1 回呼んだ同じ結果から選ぶ行と確定で比べる候補を作る）を書いた。§37.10 のシグネチャに `answers_by_file`、結果に `retry`（`RetryKind`）・`committed_z004_hashes`、手順 0（済んだ hash を引いて対象と回答を比べ、違えば何も確定せずに読み直し）、手順 3・5 のやり直し方を書いた（TD-1247 の 3 件）。§37.4 手順 5 の拒否を `PreviewChanged` にした。 |

@@ -85,9 +85,12 @@ export function DailyReportImportPage({
               listed ? (
                 <SdBulkImport
                   scan={state.scan}
+                  answers={state.scan.z004_answers}
+                  onAnswer={flow.answerSdRow}
                   busy={isBlocking}
                   importing={state.status === "bulk_importing"}
                   response={state.status === "bulk_result" ? state.response : null}
+                  retry={state.scan.bulk_retry}
                   ejManual={flow.ejImport}
                   onBulkImport={flow.bulkImport}
                   onChooseEjFiles={() => void flow.chooseEjFiles()}

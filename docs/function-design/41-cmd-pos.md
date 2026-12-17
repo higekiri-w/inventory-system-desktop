@@ -98,6 +98,7 @@ let result = biz::some_function(&mut conn, ...);
 |----------|--------------|------------------|
 | ImportError(msg) | "import_error" | msg をそのまま使用 |
 | SettlementConflict { message, csv_import_id } | "import_error" | message をそのまま使用。`related_csv_import_id: Some(csv_import_id)`（[32](32-biz-csv-import-service.md) の表の順 4 の拒否だけ。ほかの変換と CMD が作る error は None で、wire は null。TS では任意の field） |
+| PreviewChanged { cause, fix } | "import_error" | `cause` と `fix` をつないだ文（32 §15.4 手順 3 の確定の確かめ直しの拒否。日報の同じ日の取込みの変化〈37 §37.4 手順 5〉も同じ variant） |
 | ExportError(msg) | "export_error" | msg をそのまま使用 |
 | IdempotencyConflict(msg) | "idempotency_conflict" | msg をそのまま使用 |
 | ValidationFailed(msg) | "validation" | msg をそのまま使用（既存） |
@@ -177,9 +178,20 @@ struct ParseAndValidateResponse {
     },
     "matched_summary": {
       "count": 45,
-      "total_amount": 28500,
-      "warnings": []
+      "total_amount": 28500
     },
+    "unresolved_rows": [
+      {
+        "line_no": 20,
+        "normalized_jan": "4900000091011",
+        "quantity": 1,
+        "amount": 500,
+        "candidates": [
+          { "product_code": "2401091010011", "name": "赤", "instore_code": "2401091010011" },
+          { "product_code": "2401091010028", "name": "青", "instore_code": "2401091010028" }
+        ]
+      }
+    ],
     "error_summary": {
       "count": 3,
       "items": [
@@ -192,7 +204,9 @@ struct ParseAndValidateResponse {
           "error_type": "unmatched_product",
           "error_message": "JAN 4973167064078 に該当する商品がありません"
         }
-      ]
+      ],
+      "possible_offset_count": 0,
+      "unlisted_assignment_mismatches": []
     },
     "settlement_gaps": [],
     "settlement_date_after_today": false,
@@ -216,7 +230,7 @@ tokenと行別回答の配列を受け、個々に `{line_no, product_code}` ま
 fn commit_csv_import(
     state: State<AppState>,
     preview_token: String,
-    answers: Vec<RowAnswer>, // 省略時は空
+    answers: Vec<RowAnswer>, // 選ぶ行が無ければ空の配列（引数は省かない。生成 bindings で必須）
 ) -> Result<ImportResult, CmdError>
 ```
 
@@ -224,6 +238,8 @@ fn commit_csv_import(
 ```
 preview_token: String       // parse_and_validate_csvが返したトークン
 answers: Vec<RowAnswer>     // 未解決の物理行ごとに1回答
+// RowAnswer は untagged で、ProductAnswer { line_no, product_code } か UndecidableAnswer { line_no, undecidable } の
+// どちらかだけ（どちらも知らない欄を拒む。両方の欄・どちらの欄も無い形は deserialize の誤り）。undecidable が false は BIZ が拒む
 ```
 
 **出力型**:
@@ -255,7 +271,11 @@ struct ImportResult {
 **入力例**:
 ```json
 {
-  "preview_token": "550e8400-e29b-41d4-a716-446655440000"
+  "preview_token": "550e8400-e29b-41d4-a716-446655440000",
+  "answers": [
+    { "line_no": 20, "product_code": "2401091010028" },
+    { "line_no": 21, "undecidable": true }
+  ]
 }
 ```
 
@@ -769,3 +789,4 @@ wire の型を変えたら `src/lib/bindings.ts` を generator で再生成す�
 | 2026-11-14 | window-close-guard（計画の review round 1 の是正、PR #250） | §17.2 に「実行の thread」を足した（`commit_csv_import`・`rollback_csv_import` を `#[tauri::command(async)]` にする。UI_TECH_STACK UI-USW-D5 の 8、D-153）。未実装の注は実装の PR で外し、§17.5 の 2 つのシグネチャの属性も同じ PR で直す（[Plan Packet](../plans/2026-11-13-window-close-guard.md)） |
 | 2026-11-15 | window-close-guard（実装、PR #250） | §17.2 の「実行の thread」の「未実装」の注を外し、§17.5 の `commit_csv_import`・`rollback_csv_import` のシグネチャの属性を `#[tauri::command(async)]` に直した。source の検査の判定の本体は `src-tauri/src/cmd/mod.rs` の test 用の関数に置いた（wire と生成 bindings は変わらない。[Plan Packet](../plans/2026-11-13-window-close-guard.md)） |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | §17.3 の AppState を実装の 4 つの field に、§17.9 の登録先を lib.rs にし、CMD-08 の登録に `import_plu_register_snapshot`・`get_plu_slot_summary` を足した。2026-06-30 の注記を外した。 |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | §17.4 に `PreviewChanged` の変換を足した。§17.5 の `parse_and_validate_csv` の出力例を今の `PreviewData`（`unresolved_rows`、`ErrorSummary` の 2 つの値。`MatchedSummary.warnings` は外した）に、`commit_csv_import` の `answers` を省かない引数にし、入力例に回答を足した。 |

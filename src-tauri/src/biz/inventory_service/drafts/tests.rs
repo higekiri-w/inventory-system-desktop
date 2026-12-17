@@ -578,9 +578,14 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
     let result = commit_receiving_draft(&mut db, request()).unwrap();
     assert_eq!(count(&db, "stocktake_items"), 3);
     for entry in &result.products.rows {
-        let item = find_stocktake_item(&db, stocktake, &entry.product_code)
-            .unwrap()
-            .unwrap();
+        let query = crate::biz::stocktake_service::StocktakeItemQuery::ProductCode {
+            product_code: entry.product_code.clone(),
+        };
+        let crate::biz::stocktake_service::StocktakeItemLookup::Item { item } =
+            find_stocktake_item(&db, stocktake, &query).unwrap()
+        else {
+            panic!("新しい品の明細が返るべき");
+        };
         assert_eq!(item.product_code, entry.product_code);
         assert_eq!(
             (item.system_stock, item.actual_count, item.current_stock),

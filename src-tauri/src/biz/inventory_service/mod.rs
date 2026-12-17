@@ -39,6 +39,9 @@ pub use receiving::{create_receiving, ReceivingCreateRequest, ReceivingCreateRes
 
 // 返品
 pub use returns::{create_return, save_receipt_image, ReturnCreateRequest, ReturnCreateResult};
+// 返品の明細を直に組むのは、返品と Z004 の確定を組で見る試験だけ
+#[cfg(test)]
+pub(crate) use returns::ReturnItemInput;
 
 // 手動販売
 pub use manual_sale::{create_manual_sale, ManualSaleCreateRequest, ManualSaleCreateResult};

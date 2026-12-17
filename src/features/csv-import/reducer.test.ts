@@ -1,9 +1,9 @@
 // src/features/csv-import/reducer.test.ts
 //
 // csvImportReducer 純関数の unit test。
-// 6 state variant × 9 action = 54 組合せ網羅 (describe.each table-driven)。
+// 6 state variant × 10 action = 60 組合せ網羅 (describe.each table-driven)。
 // 設計: docs/function-design/55-ui-csv-import.md §55.2 reducer 遷移表 + §55.8 状態遷移図
-// Phase 1 7-7a Vitest 初期化、option A 純関数 only test の 1 file (54 ケース)
+// Phase 1 7-7a Vitest 初期化、option A 純関数 only test の 1 file (60 ケース)
 
 import { describe, it, expect } from "vitest";
 import type { ImportResult, PreviewData } from "@/lib/bindings";
@@ -26,12 +26,14 @@ const initialStates: Record<CsvImportState["status"], CsvImportState> = {
     preview: mockPreview,
     previewToken: "tok-init",
     filename: "test.csv",
+    answers: {},
   },
   importing: {
     status: "importing",
     preview: mockPreview,
     previewToken: "tok-init",
     filename: "test.csv",
+    answers: {},
   },
   result: {
     status: "result",
@@ -48,15 +50,17 @@ const initialStates: Record<CsvImportState["status"], CsvImportState> = {
       preview: mockPreview,
       previewToken: "tok-prev",
       filename: "test.csv",
+      answers: {},
     },
   },
 };
 
-/// 9 action variant の代表 mock action。
+/// 10 action variant の代表 mock action。
 const actions: Record<CsvImportAction["type"], CsvImportAction> = {
   select_file: { type: "select_file", filename: "new.csv" },
   parse_succeeded: { type: "parse_succeeded", preview: mockPreview, previewToken: "tok-new" },
   parse_failed: { type: "parse_failed", error: mockError },
+  answer_row: { type: "answer_row", lineNo: 8, choice: { kind: "undecidable" } },
   confirm_import: { type: "confirm_import" },
   import_succeeded: { type: "import_succeeded", result: mockResult, settlementDate: "2026-05-17" },
   import_failed: { type: "import_failed", error: mockError, recoverTo: "preview" },
@@ -65,7 +69,7 @@ const actions: Record<CsvImportAction["type"], CsvImportAction> = {
   reset: { type: "reset" },
 };
 
-/// 6 state × 9 action = 54 組合せの期待 state.status 表。
+/// 6 state × 10 action = 60 組合せの期待 state.status 表。
 /// 設計: 55-ui-csv-import.md §55.2 reducer 遷移表
 /// invalid 遷移は state 据え置き (期待 = 初期 state.status)。
 /// reset は全 state から idle (action.type === "reset" を最優先処理)。
@@ -141,9 +145,17 @@ const transitionTable: [
   ["error", "dismiss_error", "preview"],
   ["error", "rollback_succeeded", "error"],
   ["error", "reset", "idle"],
+
+  // answer_row（55 §55.2）— preview だけで受け、選択を持つ。ほかの state は据え置き
+  ["idle", "answer_row", "idle"],
+  ["parsing", "answer_row", "parsing"],
+  ["preview", "answer_row", "preview"],
+  ["importing", "answer_row", "importing"],
+  ["result", "answer_row", "result"],
+  ["error", "answer_row", "error"],
 ];
 
-describe("csvImportReducer (6 state × 9 action = 54 組合せ網羅)", () => {
+describe("csvImportReducer (6 state × 10 action = 60 組合せ網羅)", () => {
   describe.each(transitionTable)("%s + %s", (initialStatus, actionType, expectedStatus) => {
     it(`transitions to ${expectedStatus}`, () => {
       const state = initialStates[initialStatus];
@@ -188,6 +200,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
       preview: mockPreview,
       previewToken: "tok-new",
       filename: "test.csv",
+      answers: {},
     });
     if (next.status === "preview") {
       expect(next.preview).toBe(mockPreview); // identity 保持の念押し
@@ -200,6 +213,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
       preview: mockPreview,
       previewToken: "tok-init",
       filename: "test.csv",
+      answers: {},
     };
     const action: CsvImportAction = { type: "confirm_import" };
     const next = csvImportReducer(state, action);
@@ -208,6 +222,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
       preview: mockPreview,
       previewToken: "tok-init",
       filename: "test.csv",
+      answers: {},
     });
     if (next.status === "importing") {
       expect(next.preview).toBe(mockPreview); // identity 保持
@@ -220,6 +235,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
       preview: mockPreview,
       previewToken: "tok-init",
       filename: "test.csv",
+      answers: {},
     };
     const action: CsvImportAction = {
       type: "import_failed",
@@ -236,6 +252,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
         preview: mockPreview,
         previewToken: "tok-init",
         filename: "test.csv",
+        answers: {},
       },
     });
     // importing → error 遷移時に previousState が importing 自体ではなく preview に再構築されている
@@ -250,6 +267,7 @@ describe("csvImportReducer focused payload carry (Round 1 回帰点)", () => {
       preview: mockPreview,
       previewToken: "tok-prev",
       filename: "test.csv",
+      answers: {},
     };
     const state: CsvImportState = {
       status: "error",

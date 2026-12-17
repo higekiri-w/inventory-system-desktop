@@ -79,7 +79,8 @@ type IntegrityPhase = "idle" | "running" | "completed";
       └ fixIntegrity(selected codes)        → IntegrityFixResult
 ```
 
-- `IntegrityResult`: `mismatches`, `mismatch_count`, `checked_count`
+- `IntegrityResult`: `mismatches`, `mismatch_count`, `checked_count`, `allocation_issues`
+- `AllocationIssue`（③、[36](36-biz-integrity-check.md) §21.2）: `product_code`, `product_name`（無ければ null で、画面は商品キー）, `number`, `counterpart`（衝突の相手。それ以外は null）, `cause`（`product_missing` / `reservation_missing` / `assignment_mismatch` / `instore_code_missing` / `sales_number_missing` / `number_conflict` / `pair_conflict`）。原因の文は `src/lib/allocation-cause.ts` の `ALLOCATION_CAUSE_LABELS`（棚卸しの読取り〈[73](73-ui-stocktake.md)〉と共用）
 - `StockCopy`: `stock_quantity`, `stock_recheck`, `stock_range_low`, `stock_range_high`（[36](36-biz-integrity-check.md)）
 - `IntegrityMismatch`: `product_code`, `name`, `stock_unit`, `copy`（保存している値）, `derived`（記録から求め直した値）, `differing_fields`（`quantity` / `recheck` / `range`）
 - `IntegrityFixResult`: `fixed_count`, `skipped_count`, `adjustments`
@@ -98,6 +99,7 @@ type IntegrityPhase = "idle" | "running" | "completed";
 | 差異あり | 「差異が見つかりました」 | AlertTriangle icon + warning Alert + mismatch件数 |
 | 違う項目 | 「在庫数」「要再確認」「範囲」（「・」でつなぐ） | 行の outline Badge の語（tone なし） |
 | 移行の知らせ | 「更新のときに在庫数を記録から求め直し、{N}商品の在庫数を直しました（{日時}）。直した前後は操作ログで見られます。」 | Info icon + 既定の Alert（`role="status"`）+ 「操作ログを開く」 |
+| 店内コードの割当（③。`allocation_issues` が 1 件以上の completed のときだけ。差異の一覧とは別の欄） | 題「店内コードの割当を確かめてください」、本文「次の品の店内コードの割当が欠けているか、ほかの番号と重なっているか、控えを戻した後に合っていません。アプリは番号を付け替えません。商品の登録を直すか、控えを戻した後のものは復元の画面で確かめてください。」、品ごとに「{品名（無ければ商品キー）}（商品コード {キー}・番号 {番号}）: {原因の文}（相手: {相手}）」（番号・相手の無い問題はその部分を出さない）と、「復元の画面を開く」（`/settings/backup`） | AlertTriangle icon + warning Alert（`aria-label="店内コードの割当"`）+ 原因を文字で出す |
 | 補正済み | 「補正済み」 | row Badge + fix summary |
 | skippedあり | 「一部の商品は補正されませんでした」 | warning Alert + skipped件数 |
 
@@ -225,3 +227,4 @@ navigation（`src/config/navigation.ts`）の ui-13 entry は `/settings/integri
 |---|---|---|
 | 2026-07-15 | UI-13 implementation | UI-13-D1〜D8、lifecycle、wire、paging、確認、部分失敗、retry、非色表示、L3境界を正本化 |
 | 2026-10-18 | stocktake-count-runtime-a（PR #176、D-118 の (a)） | 比べる相手を記録から求め直した値と写しの 4 項目にし、一覧の列・違う項目の語・dialog と結果の前後・移行の知らせ（§75.8a）を現行に直した |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | §75.4 に `allocation_issues`（`AllocationIssue` の欄と原因の値）、§75.5 に店内コードの割当の欄の文を書いた（共有 JAN の違反の一覧を置き換えた。文の最後の形は L3 で owner が見て決める） |

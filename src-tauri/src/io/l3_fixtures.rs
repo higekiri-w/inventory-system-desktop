@@ -353,7 +353,10 @@ mod sd_bulk {
     }
 
     /// 合成の取引の記録（番号は 6 桁、時刻は day の 10:00 + 分）
-    fn ej_records(day: NaiveDate, numbers: std::ops::RangeInclusive<u32>) -> Vec<String> {
+    pub(super) fn ej_records(
+        day: NaiveDate,
+        numbers: std::ops::RangeInclusive<u32>,
+    ) -> Vec<String> {
         numbers
             .map(|number| {
                 let at = format!("{} 10:{:02}", day.format("%Y-%m-%d"), number % 60);
@@ -368,14 +371,14 @@ mod sd_bulk {
             .concat()
     }
 
-    fn ej_name(day: NaiveDate, seq: Option<u16>) -> String {
+    pub(super) fn ej_name(day: NaiveDate, seq: Option<u16>) -> String {
         match seq {
             Some(seq) => format!("EJ{}_{seq:04}.TXT", day.format("%y%m%d")),
             None => format!("EJ{}.TXT", day.format("%y%m%d")),
         }
     }
 
-    fn put(root: &Path, relative: &str, bytes: &[u8]) {
+    pub(super) fn put(root: &Path, relative: &str, bytes: &[u8]) {
         let path = relative
             .split('\\')
             .fold(root.to_path_buf(), |path, part| path.join(part));
@@ -383,7 +386,11 @@ mod sd_bulk {
         std::fs::write(path, bytes).unwrap();
     }
 
-    fn put_bundle(root: &Path, day: NaiveDate, (offset, settlement, suffix): (i64, &str, char)) {
+    pub(super) fn put_bundle(
+        root: &Path,
+        day: NaiveDate,
+        (offset, settlement, suffix): (i64, &str, char),
+    ) {
         let date = day_at(day, offset);
         for (kind, bytes) in bundle(date, settlement) {
             let relative = format!(
@@ -395,7 +402,7 @@ mod sd_bulk {
         }
     }
 
-    fn sd_root(base: &Path) -> PathBuf {
+    pub(super) fn sd_root(base: &Path) -> PathBuf {
         REGISTER_SD_FOLDER
             .iter()
             .fold(base.to_path_buf(), |path, part| path.join(part))
@@ -604,7 +611,8 @@ mod sd_bulk {
         let text = |offset| day_at(day, offset).format("%Y-%m-%d").to_string();
         assert_eq!(report_dates(&a), [text(-1), text(0), text(0)]);
         assert_eq!(a.scan.ej, summary(5, 1, 1));
-        let bulk = commit_register_sd_bulk_import(&mut conn, &a.snapshot, &app, today).unwrap();
+        let bulk =
+            commit_register_sd_bulk_import(&mut conn, &a.snapshot, &[], &app, today).unwrap();
         assert_eq!(bulk.items.len(), 4);
         assert!(bulk.items[..3]
             .iter()
@@ -637,7 +645,8 @@ mod sd_bulk {
         assert_eq!(statuses(&c), [NotImported]);
         assert_eq!(report_dates(&c), [text(1)]);
         assert_eq!(c.scan.ej, summary(2, 1, 0));
-        let bulk = commit_register_sd_bulk_import(&mut conn, &c.snapshot, &app, today).unwrap();
+        let bulk =
+            commit_register_sd_bulk_import(&mut conn, &c.snapshot, &[], &app, today).unwrap();
         assert!(matches!(
             bulk.items[0].outcome,
             RegisterSdBulkOutcome::ImportedDailyReport(_)
@@ -717,7 +726,7 @@ mod sd_bulk {
             (z.scan.z004_new_count, z.scan.z004_unreadable_count),
             (2, 1)
         );
-        let bulk = commit_register_sd_bulk_import(&mut conn, &z.snapshot, &app, day).unwrap();
+        let bulk = commit_register_sd_bulk_import(&mut conn, &z.snapshot, &[], &app, day).unwrap();
         let z004 = z004_outcomes(&bulk.items);
         let t = Some(day.format("%Y-%m-%d").to_string());
         assert_eq!(
@@ -778,7 +787,7 @@ mod sd_bulk {
             (4, 1)
         );
         let bulk =
-            commit_register_sd_bulk_import(&mut conn, &z.snapshot, &out.join("app-ac9"), day)
+            commit_register_sd_bulk_import(&mut conn, &z.snapshot, &[], &out.join("app-ac9"), day)
                 .unwrap();
         assert_eq!(
             z004_outcomes(&bulk.items),
@@ -2075,6 +2084,532 @@ mod instore_code {
         assert_instore_flow(check.path(), day);
         println!(
             "店内コードの①の L3 の入力物を {} に書きました（T = {day}。instore-csv・instore-backup・instore-current・instore-sd-1・instore-sd-2）",
+            out.display()
+        );
+    }
+}
+
+/// ③ 売上・返品・棚卸しの店内コード対応の L3 の入力物（Plan Packet instore-code-sales（docs/plans、2026-12-16） の
+/// `## L3` と S11。合成の値だけ）。品と番号と精算回数は固定で、日付だけを T から作る。元JAN と店内コードは検査数字が合う。
+/// 在庫は、L3 の行ごとに `sales-db/inventory.db` の新しい写しから始めたときの値（下の読み戻しの試験が確かめる）。
+///
+/// | 品 | 品名 | 元JAN | 店内コード | 在庫連動 | 操作の前 | 単独の Z004 の後 | SD の一括の後 | 返品の保存の後 → 精算 304 の後 |
+/// |---|---|---|---|---|---|---|---|---|
+/// | L3S-RED | 合成 赤 | 4900000091014 | 2401091010011 | する | 10 | 9 | 8 | 10 → 11 |
+/// | L3S-BLUE | 合成 青 | 4900000091014 | 2401091010028 | する | 10 | 9 | 10 | 10 → 10 |
+/// | L3S-OWN | 合成 固有の紙 | なし | 2401091020010 | する | 10 | 9 | 10 | 10 → 10 |
+/// | L3S-SOLO | 合成 単独JAN | 4900000091021 | なし | する | 10 | 9 | 8 | 10 → 10 |
+/// | L3S-MIS | 合成 割当の合わない品 | なし | 2401091030019（予約を消した） | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-NOSYNC | 合成 連動しない品 | 4900000091038 | なし | しない | 10 | 10 | 10 | 11 → 11 |
+/// | L3S-MEM-A | 合成 仲間A | 4900000091045 | 2401091040018 | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-MEM-B | 合成 仲間B | 4900000091045 | なし | する | 10 | 10 | 10 | 10 → 10 |
+/// | L3S-STOCK | 合成 写しのずれ | 4900000091052 | なし | する | 写し 12（記録は 10） | 12 | 12 | 12 → 12 |
+///
+/// 単独の Z004 は精算 301（T）の `sales-z004/Z004_L3S_0301.CSV`。行は固有の店内コード・単独JAN・共有の元JAN 2 行・
+/// 割当の合わない番号の順。1 回目（共有の 1 行目に青、2 行目に「この行は決められない」）の後は青 9・赤 10・固有 9・
+/// 単独 9 で、取り消すと全部 10 に戻る。表の値は取り消して選び直した（1 行目に青、2 行目に赤）後。
+/// SD の一括は `sales-sd/`（日報の束〈T−1、精算 0299〉、Z004 の精算 298〈T−2〉と 299〈T−1〉。どちらも共有の元JAN 1 行と
+/// 単独JAN 1 行、EJ 1 本）で、どちらの Z004 も共有の行に赤を選ぶ。返品は赤と連動しない品の戻りを 1 件ずつ「読んだ」で
+/// 保存し、続けて `sales-returns-z004/Z004_L3S_0304.CSV`（精算 304、T。赤の店内コードの負の行）を取り込む。
+/// 棚卸しと整合性チェックは在庫を動かさない
+///
+/// 読み戻しに BIZ の取込み・返品・棚卸し・整合性を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
+#[cfg(test)]
+mod instore_sales {
+    use super::cp932;
+    use super::sd_bulk::{ej_name, ej_records, put, put_bundle, sd_root};
+    use crate::biz::csv_import_service::test_support::{
+        choose, create_test_product_with_jan, stock_copy, undecidable,
+        LAYOUT_A_FIRST_DATA_LINE as L,
+    };
+    use crate::biz::csv_import_service::{
+        commit_csv_import, get_csv_import_record, parse_and_validate, rollback_csv_import,
+        CachedPreview, CommitRequest, CsvImportErrorType, CsvParseAndValidateRequest, RowAnswer,
+    };
+    use crate::biz::daily_report_import_service::{
+        commit_register_sd_bulk_import, scan_register_sd_daily_reports, DailyReportSdSelection,
+        FileAnswers, RegisterSdBulkOutcome,
+    };
+    use crate::biz::instore_code::{reserve_for_test, AllocationCause};
+    use crate::biz::integrity_service::run_integrity_check;
+    use crate::biz::inventory_service::{create_return, ReturnCreateRequest, ReturnItemInput};
+    use crate::biz::stocktake_service::{
+        find_stocktake_item, start_stocktake, StocktakeItemLookup, StocktakeItemQuery,
+    };
+    use crate::db::return_repo::{ReturnDirection, ReturnExchangeType};
+    use crate::db::sales_repo::CsvImportStatus;
+    use crate::db::test_support::setup_test_db;
+    use crate::db::DbConnection;
+    use crate::io::ej_parser::synthetic::file as ej_bytes;
+    use chrono::{Days, NaiveDate};
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+
+    const SHARED: &str = "4900000091014";
+    const SOLO: &str = "4900000091021";
+    const OUTPUTS: [&str; 4] = ["sales-db", "sales-z004", "sales-sd", "sales-returns-z004"];
+
+    struct Codes {
+        red: String,
+        own: String,
+        mis: String,
+    }
+
+    fn date(day: NaiveDate, back: u64) -> NaiveDate {
+        day - Days::new(back)
+    }
+
+    fn z004(settlement_no: i64, on: NaiveDate, rows: &[(&str, &str, i32, i32)]) -> Vec<u8> {
+        let mut lines = vec![
+            "\"マシンNo.   \",\"0001\"".to_string(),
+            "\"ファイル    \",\"Z004\"".to_string(),
+            format!("\"精算回数    \",\"{settlement_no:04}\""),
+            format!("\"日付        \",\"{}\"", on.format("%Y-%m-%d")),
+            "\"時刻        \",\"20:00\"".to_string(),
+            String::new(),
+            "\"レコード    \",\"ｽｷｬﾆﾝｸﾞｺｰﾄﾞ \",\"キャラクター\",\"個数        \",\"金額        \""
+                .to_string(),
+        ];
+        for (index, (number, name, quantity, amount)) in rows.iter().enumerate() {
+            lines.push(format!(
+                "\"{}\",\"{number}\",\"{name}\",\"{quantity}\",\"{amount}\"",
+                index + 1
+            ));
+        }
+        cp932(&lines)
+    }
+
+    /// 上の表の品の DB を作る
+    fn seeded(conn: &DbConnection, day: NaiveDate) -> Codes {
+        let product = |code: &str, name: &str, jan: Option<&str>, linked: bool| {
+            create_test_product_with_jan(conn, code, jan.unwrap_or("4999999999999"), 10, linked);
+            conn.execute(
+                "UPDATE products SET name = ?2, jan_code = ?3, created_at = ?4 WHERE product_code = ?1",
+                rusqlite::params![
+                    code,
+                    name,
+                    jan,
+                    format!("{}T09:00:00", date(day, 30).format("%Y-%m-%d"))
+                ],
+            )
+            .unwrap();
+        };
+        product("L3S-RED", "合成 赤", Some(SHARED), true);
+        product("L3S-BLUE", "合成 青", Some(SHARED), true);
+        product("L3S-OWN", "合成 固有の紙", None, true);
+        product("L3S-SOLO", "合成 単独JAN", Some(SOLO), true);
+        product("L3S-MIS", "合成 割当の合わない品", None, true);
+        product(
+            "L3S-NOSYNC",
+            "合成 連動しない品",
+            Some("4900000091038"),
+            false,
+        );
+        product("L3S-MEM-A", "合成 仲間A", Some("4900000091045"), true);
+        product("L3S-MEM-B", "合成 仲間B", Some("4900000091045"), true);
+        product("L3S-STOCK", "合成 写しのずれ", Some("4900000091052"), true);
+        let red = reserve_for_test(conn, "L3S-RED", 1, 9101, 1);
+        reserve_for_test(conn, "L3S-BLUE", 1, 9101, 2);
+        let own = reserve_for_test(conn, "L3S-OWN", 1, 9102, 1);
+        let mis = reserve_for_test(conn, "L3S-MIS", 1, 9103, 1);
+        reserve_for_test(conn, "L3S-MEM-A", 1, 9104, 1);
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = 'L3S-MIS'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE products SET stock_quantity = 12 WHERE product_code = 'L3S-STOCK'",
+            [],
+        )
+        .unwrap();
+        Codes { red, own, mis }
+    }
+
+    fn sales_rows(codes: &Codes) -> Vec<(&str, &str, i32, i32)> {
+        vec![
+            (codes.own.as_str(), "固有", 1, 300),
+            (SOLO, "単独", 1, 200),
+            (SHARED, "共有1", 1, 500),
+            (SHARED, "共有2", 1, 500),
+            (codes.mis.as_str(), "割当不一致", 1, 100),
+        ]
+    }
+
+    fn write_sales_files(out: &Path, day: NaiveDate) {
+        for folder in OUTPUTS {
+            assert!(!out.join(folder).exists(), "{folder} が既にあります");
+        }
+        let (_dir, conn) = setup_test_db();
+        let codes = seeded(&conn, day);
+        let db = out.join("sales-db");
+        std::fs::create_dir_all(&db).unwrap();
+        conn.execute(
+            "VACUUM INTO ?1",
+            [db.join("inventory.db").to_str().unwrap()],
+        )
+        .unwrap();
+        let z = out.join("sales-z004");
+        std::fs::create_dir_all(&z).unwrap();
+        std::fs::write(
+            z.join("Z004_L3S_0301.CSV"),
+            z004(301, day, &sales_rows(&codes)),
+        )
+        .unwrap();
+        let root = sd_root(&out.join("sales-sd"));
+        put_bundle(&root, day, (-1, "0299", ' '));
+        for (back, settlement) in [(2, 298), (1, 299)] {
+            let on = date(day, back);
+            put(
+                &root,
+                &format!("XZ\\{}\\Z004_{} .CSV", on.format("%Y\\%m"), on.format("%d")),
+                &z004(
+                    settlement,
+                    on,
+                    &[(SHARED, "共有", 1, 500), (SOLO, "単独", 1, 200)],
+                ),
+            );
+        }
+        put(
+            &root,
+            &format!("XZ_BKUP\\{}", ej_name(date(day, 1), Some(1))),
+            &ej_bytes(&ej_records(date(day, 1), 101..=102)),
+        );
+        let returns = out.join("sales-returns-z004");
+        std::fs::create_dir_all(&returns).unwrap();
+        std::fs::write(
+            returns.join("Z004_L3S_0304.CSV"),
+            z004(304, day, &[(codes.red.as_str(), "赤の返品", -1, -500)]),
+        )
+        .unwrap();
+    }
+
+    /// 作った DB の写しを開く（L3 の行ごとに、まだ使っていない写しを使う）
+    fn open_copy(out: &Path, work: &Path, name: &str) -> DbConnection {
+        let path = work.join(format!("{name}.db"));
+        std::fs::copy(out.join("sales-db/inventory.db"), &path).unwrap();
+        crate::db::init_database(path.to_str().unwrap()).unwrap()
+    }
+
+    fn stock(conn: &DbConnection, code: &str) -> i64 {
+        stock_copy(conn, code).0
+    }
+
+    fn stocks<const N: usize>(conn: &DbConnection, codes: [&str; N]) -> [i64; N] {
+        codes.map(|code| stock(conn, code))
+    }
+
+    /// 上の doc comment の表の順の在庫（表の列の値を試験が確かめる）
+    fn table_stocks(conn: &DbConnection) -> [i64; 9] {
+        stocks(
+            conn,
+            [
+                "L3S-RED",
+                "L3S-BLUE",
+                "L3S-OWN",
+                "L3S-SOLO",
+                "L3S-MIS",
+                "L3S-NOSYNC",
+                "L3S-MEM-A",
+                "L3S-MEM-B",
+                "L3S-STOCK",
+            ],
+        )
+    }
+
+    fn commit_file(
+        conn: &mut DbConnection,
+        bytes: Vec<u8>,
+        answers: Vec<RowAnswer>,
+        today: &str,
+    ) -> crate::biz::csv_import_service::ImportResult {
+        let parsed = parse_and_validate(
+            conn,
+            CsvParseAndValidateRequest {
+                file_bytes: bytes,
+                filename: "Z004.CSV".into(),
+                today: today.into(),
+            },
+        )
+        .unwrap();
+        commit_csv_import(
+            conn,
+            CommitRequest {
+                cached_data: CachedPreview {
+                    created_at: Instant::now(),
+                    matched_rows: parsed.matched_rows,
+                    error_rows: parsed.error_rows,
+                    preview_data: parsed.preview_data,
+                    settlement: parsed.settlement,
+                },
+                answers,
+                today: today.into(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn assert_sales_flow(out: &Path, day: NaiveDate) {
+        let work = tempfile::tempdir().unwrap();
+        let today = day.format("%Y-%m-%d").to_string();
+        // Z004 は CP932・CRLF で、精算回数とマシンNo. を持つ
+        let sales = std::fs::read(out.join("sales-z004/Z004_L3S_0301.CSV")).unwrap();
+        assert!(!encoding_rs::SHIFT_JIS.decode(&sales).2 && sales.windows(2).any(|w| w == b"\r\n"));
+        let meta = crate::io::z004_parser::parse_z004(&sales)
+            .unwrap()
+            .settlement_metadata
+            .unwrap();
+        assert_eq!(
+            (meta.machine_no.as_deref(), meta.settlement_no.as_deref()),
+            (Some("0001"), Some("0301"))
+        );
+
+        // 選ぶ行 → 取込みの結果と記録 → 取り消して選び直す
+        let mut conn = open_copy(out, work.path(), "sales");
+        let preview = parse_and_validate(
+            &conn,
+            CsvParseAndValidateRequest {
+                file_bytes: sales.clone(),
+                filename: "Z004.CSV".into(),
+                today: today.clone(),
+            },
+        )
+        .unwrap();
+        let unresolved: Vec<(usize, Vec<String>)> = preview
+            .preview_data
+            .unresolved_rows
+            .iter()
+            .map(|row| {
+                (
+                    row.line_no,
+                    row.candidates.iter().map(|c| c.name.clone()).collect(),
+                )
+            })
+            .collect();
+        let pair = vec!["合成 青".to_string(), "合成 赤".to_string()];
+        assert_eq!(unresolved, [(L + 2, pair.clone()), (L + 3, pair)]);
+        let first = commit_file(
+            &mut conn,
+            sales.clone(),
+            vec![choose(L + 2, "L3S-BLUE"), undecidable(L + 3)],
+            &today,
+        );
+        assert_eq!(first.status, CsvImportStatus::CompletedPartial);
+        assert_eq!(
+            stocks(&conn, ["L3S-BLUE", "L3S-RED", "L3S-OWN", "L3S-SOLO"]),
+            [9, 10, 9, 9]
+        );
+        let errors: Vec<(CsvImportErrorType, String)> =
+            get_csv_import_record(&conn, first.csv_import_id)
+                .unwrap()
+                .error_rows
+                .into_iter()
+                .map(|row| (row.error_type, row.error_message))
+                .collect();
+        assert_eq!(errors[0].0, CsvImportErrorType::Undecidable);
+        assert_eq!(errors[1].0, CsvImportErrorType::AssignmentMismatch);
+        assert!(
+            errors[1].1.contains("合成 割当の合わない品"),
+            "{}",
+            errors[1].1
+        );
+        rollback_csv_import(&mut conn, first.csv_import_id).unwrap();
+        assert_eq!(
+            stocks(&conn, ["L3S-BLUE", "L3S-RED", "L3S-OWN", "L3S-SOLO"]),
+            [10; 4]
+        );
+        commit_file(
+            &mut conn,
+            sales,
+            vec![choose(L + 2, "L3S-BLUE"), choose(L + 3, "L3S-RED")],
+            &today,
+        );
+        assert_eq!(table_stocks(&conn), [9, 9, 9, 9, 10, 10, 10, 10, 12]);
+
+        // SD の一括取込み: 選ぶ行は精算日ごと、日報 → Z004 → EJ の順で入る
+        let mut conn = open_copy(out, work.path(), "sd");
+        let scan = scan_register_sd_daily_reports(
+            &conn,
+            DailyReportSdSelection::Selected(out.join("sales-sd")),
+            day,
+            None,
+        )
+        .unwrap();
+        let dates: Vec<&str> = scan
+            .scan
+            .z004_unresolved
+            .iter()
+            .map(|f| f.settlement_date.as_str())
+            .collect();
+        let expected_dates = [date(day, 2), date(day, 1)].map(|d| d.format("%Y-%m-%d").to_string());
+        assert_eq!(dates, expected_dates);
+        let answers: Vec<FileAnswers> = scan
+            .scan
+            .z004_unresolved
+            .iter()
+            .map(|file| FileAnswers {
+                file_hash: file.file_hash.clone(),
+                answers: vec![choose(L, "L3S-RED")],
+            })
+            .collect();
+        let bulk = commit_register_sd_bulk_import(
+            &mut conn,
+            &scan.snapshot,
+            &answers,
+            &work.path().join("app"),
+            day,
+        )
+        .unwrap();
+        let kinds: Vec<&str> = bulk
+            .items
+            .iter()
+            .map(|item| match item.outcome {
+                RegisterSdBulkOutcome::ImportedDailyReport(_) => "daily",
+                RegisterSdBulkOutcome::ImportedZ004(_) => "z004",
+                RegisterSdBulkOutcome::ImportedEj(_) => "ej",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["daily", "z004", "z004", "ej"]);
+        assert_eq!(table_stocks(&conn), [8, 10, 10, 8, 10, 10, 10, 10, 12]);
+
+        // 棚卸し: 固有の番号は明細、共有の元JAN は赤と青の候補、割当の合わない番号は理由
+        let mut conn = open_copy(out, work.path(), "stocktake");
+        let instore = |code: &str| {
+            crate::db::product_repo::find_by_product_code(&conn, code)
+                .unwrap()
+                .unwrap()
+                .product
+                .instore_code
+                .unwrap_or_default()
+        };
+        // 上の doc comment の表の店内コード（L3 で検索欄へ入れる 13 桁）
+        assert_eq!(
+            ["L3S-RED", "L3S-BLUE", "L3S-OWN", "L3S-MIS", "L3S-MEM-A"].map(instore),
+            [
+                "2401091010011",
+                "2401091010028",
+                "2401091020010",
+                "2401091030019",
+                "2401091040018"
+            ]
+        );
+        let codes = Codes {
+            red: String::new(),
+            own: instore("L3S-OWN"),
+            mis: instore("L3S-MIS"),
+        };
+        let st = start_stocktake(&mut conn).unwrap().stocktake_id;
+        let find = |number: &str| {
+            find_stocktake_item(
+                &conn,
+                st,
+                &StocktakeItemQuery::Number {
+                    number: number.into(),
+                },
+            )
+            .unwrap()
+        };
+        assert!(
+            matches!(find(&codes.own), StocktakeItemLookup::Item { item } if item.product_code == "L3S-OWN")
+        );
+        assert!(
+            matches!(find(SHARED), StocktakeItemLookup::Candidates { candidates } if candidates.len() == 2)
+        );
+        assert!(
+            matches!(find(&codes.mis), StocktakeItemLookup::Refused { issue } if issue.cause == AllocationCause::ReservationMissing)
+        );
+
+        // 返品・交換: 赤は保存では 10 個のまま、Z004 の取込みで 11 個。連動しない品は保存で動く
+        let mut conn = open_copy(out, work.path(), "returns");
+        let result = create_return(
+            &mut conn,
+            ReturnCreateRequest {
+                idempotency_key: "l3s-return".into(),
+                return_type: ReturnExchangeType::Return,
+                return_date: today.clone(),
+                receipt_image_path: None,
+                note: None,
+                items: ["L3S-RED", "L3S-NOSYNC"]
+                    .map(|code| ReturnItemInput {
+                        product_code: code.into(),
+                        direction: ReturnDirection::In,
+                        quantity: 1,
+                        register_processed: true,
+                    })
+                    .to_vec(),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.stock_applied_lines.len(), 1);
+        assert_eq!(table_stocks(&conn), [10, 10, 10, 10, 10, 11, 10, 10, 12]);
+        let returned = std::fs::read(out.join("sales-returns-z004/Z004_L3S_0304.CSV")).unwrap();
+        commit_file(&mut conn, returned, Vec::new(), &today);
+        assert_eq!(table_stocks(&conn), [11, 10, 10, 10, 10, 11, 10, 10, 12]);
+
+        // 整合性チェック: 正しい共有の群は出さず、店内コードの無い仲間と割当の合わない品を出す。写しのずれは差異の一覧
+        let conn = open_copy(out, work.path(), "integrity");
+        let result = run_integrity_check(&conn).unwrap();
+        let issues: Vec<(&str, AllocationCause)> = result
+            .allocation_issues
+            .iter()
+            .map(|issue| (issue.product_code.as_str(), issue.cause))
+            .collect();
+        assert!(issues.contains(&("L3S-MEM-B", AllocationCause::InstoreCodeMissing)));
+        assert!(issues.contains(&("L3S-MIS", AllocationCause::ReservationMissing)));
+        assert!(!issues
+            .iter()
+            .any(|(code, _)| ["L3S-RED", "L3S-BLUE", "L3S-SOLO"].contains(code)));
+        assert_eq!(
+            result
+                .mismatches
+                .iter()
+                .map(|m| m.product_code.as_str())
+                .collect::<Vec<_>>(),
+            ["L3S-STOCK"]
+        );
+    }
+
+    #[test]
+    fn test_l3_fixtures_req401_instore_sales_inputs_read_back() {
+        // REQ-401・REQ-202・REQ-205・REQ-904 / packet 2026-12-16-instore-code-sales の `## L3` と S11: 固定の T で作り、
+        // 選ぶ行・付く品・在庫の数の前後・行エラーの種別が L3 の表の期待と合うことを読み戻して確かめる
+        let day = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+        // 合成の元JAN は検査数字が合う（L3 で手で入れても JAN の検証を通る）
+        for jan in [
+            SHARED,
+            SOLO,
+            "4900000091038",
+            "4900000091045",
+            "4900000091052",
+        ] {
+            assert!(
+                crate::biz::instore_code::is_valid_sales_number(jan),
+                "{jan}"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        write_sales_files(dir.path(), day);
+        assert_sales_flow(dir.path(), day);
+    }
+
+    #[test]
+    #[ignore = "INVENTORY_L3_DAY（YYYY-MM-DD）と INVENTORY_L3_OUT（出力の folder）を与えて手元で実行する"]
+    fn write_instore_sales_l3_fixtures() {
+        let day = std::env::var("INVENTORY_L3_DAY").expect("INVENTORY_L3_DAY が未設定です");
+        let day = NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+            .ok()
+            .filter(|parsed| parsed.format("%Y-%m-%d").to_string() == day)
+            .expect("INVENTORY_L3_DAY は YYYY-MM-DD で与えてください");
+        let out = PathBuf::from(
+            std::env::var_os("INVENTORY_L3_OUT").expect("INVENTORY_L3_OUT が未設定です"),
+        );
+        write_sales_files(&out, day);
+        let check = tempfile::tempdir().unwrap();
+        write_sales_files(check.path(), day);
+        assert_sales_flow(check.path(), day);
+        println!(
+            "③ の L3 の入力物を {} に書きました（T = {day}。sales-db・sales-z004・sales-sd・sales-returns-z004）",
             out.display()
         );
     }

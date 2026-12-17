@@ -207,13 +207,15 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 5. insert_return_record → record_id
 6. 各item:
    - insert_return_item（行の `register_processed` を書く）
-   - 棚卸し等と同様に選択済みの不変キーを使う。未読行または非連動品の明細だけ、この保存で在庫を動かす:
+   - 棚卸し等と同様に選択済みの不変キーを使い、番号を引かない。レジで読んでいない行と、`z004_moves_stock(選んだ品)` が偽の行（下の「在庫を動かす行」）だけ、この保存で在庫を動かす:
      - direction == "in" → apply_stock_change(return_date, None, +quantity, Return, ReturnRecord, record_id)
      - direction == "out" → apply_stock_change(return_date, None, -quantity, Return, ReturnRecord, record_id)
      - 動かした明細の鍵（product_code と direction）を `stock_applied_lines` に入れる
    - それ以外（レジでバーコードを読んで戻し、Z004 の取込みの確定がその商品の在庫を動かす明細）は在庫を動かさない（Z004 と二重に戻さない）
 7. **操作ログ**（`detail_json` は record_type・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
 8. **COMMIT**
+
+**在庫を動かす行（`csv_import_service::z004_moves_stock`、D-166・D-188）**: Z004 の確定の在庫の動き（32 §15.4 手順 5）と返品の保存は、同じ関数で決める。引数は付いた品 1 つで、品が在庫連動（`pos_stock_sync`）で、その販売番号（店内コード、無ければ元JAN）が Z004 に現れうる形のときに真を返す。形は 23 §13.5 の `normalize_jan` が返す形（8 桁か 13 桁の数字で、全桁 0 でない）で、検査数字は見ない（Z004 の取込みは検査数字の合わない番号も受けて品に付ける。D-166）。共有の元JAN の連動の品も、店内コードだけを持つ連動の品も真になる（締めで選んだ品に戻す）。偽は、連動しない品・店内コードも元JAN も無い品・店内コードが無く元JAN の形が違う品で、レジで読んだ行でもこの保存で動かす（Z004 で戻らないため）。
 
 **明細ごとの反映元（D-182・D-188）**: 紙・ラベルか箱のバーコードをレジで読んだ連動品は、この保存でmovementを作らず、当日の締めで帰属できた負の行だけ在庫を戻す。交換の片側だけ読んだ場合も行別。boolから番号を推定しない。共有元JANの0/0・混在は32 §15.3–4。保存後にJAN・連動を変更した場合の保証外はD-148。履歴検索の販売番号は65 §65.4。
 - 行の鍵と一意性（D-182 (3)・(4)）: 結果を商品コードだけで返すと、同じ商品を戻りと渡しの両方に持つ交換で 2 行を見分けられないので、`product_code + direction` の鍵で返す。鍵が要求の中で一意であることは手順 2 の検査で保つ。冪等の再送は記録の movement の符号から同じ列を作るので、新規と再送の 2 経路で内容が同じになる。

@@ -13,12 +13,15 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SettlementNoticeList } from "@/features/csv-import/components/PreviewStep";
 import { RecheckTargets } from "@/features/csv-import/components/ResultStep";
+import { UnresolvedRowsTable } from "@/features/csv-import/components/UnresolvedRowsTable";
+import { allAnswered, type RowChoice, type RowChoices } from "@/features/csv-import/types";
 import type {
   DailyReportSdScan,
   EjImportResult,
   RegisterSdBulkItemDto,
   RegisterSdBulkResponse,
   RegisterSdEjSummary,
+  RetryKind,
 } from "@/lib/bindings";
 import { formatMoney } from "./DailyReportRollbackConfirmDialog";
 
@@ -34,6 +37,26 @@ export function canBulkImport(scan: DailyReportSdScan): boolean {
       ej.new_count + ej.held_count + ej.conflict_count + ej.unreadable_file_count > 0) ||
     scan.z004_new_count + scan.z004_unreadable_count > 0
   );
+}
+
+/** 残りの Z004 の全部の選ぶ行に答えたか（答えていない file がある間は押せない。55 UI-07-D17） */
+export function allSdAnswered(
+  scan: DailyReportSdScan,
+  answers: Readonly<Record<string, RowChoices>>,
+): boolean {
+  return scan.z004_unresolved.every((file) =>
+    allAnswered(file.rows, answers[file.file_hash] ?? {}),
+  );
+}
+
+/**
+ * Z004 の file の名指し: 精算日と file 名（`sd_relative_path` の最後の要素）。同じ日の別の精算（SPEC-STK-CNT-D4）を
+ * 選ぶ行の表の見出しと結果の行で見分ける（55 UI-07-D17）。精算日が無ければ file 名だけ。
+ * ponytail: 別の folder（`XZ` と `XZ_BKUP`）に同じ名前で中身の違う file があると見分けられない。起きたら相対 path を出す
+ */
+function z004Name(settlementDate: string | null, sdRelativePath: string): string {
+  const fileName = sdRelativePath.split("\\").pop() ?? sdRelativePath;
+  return settlementDate === null ? fileName : `${settlementDate}（${fileName}）`;
 }
 
 /** 一覧の下の Z004 の行（EJ の行と同じ形。TD-997）と読めない Z004 の文（0 は出さない） */
@@ -237,7 +260,7 @@ function ItemRow({
     source.type === "DailyReport"
       ? `日報 ${source.report_date ?? "日付の読めない日報"}`
       : source.type === "Z004"
-        ? `商品別の売上（Z004） ${source.settlement_date ?? source.sd_relative_path.split("\\").pop() ?? ""}`
+        ? `商品別の売上（Z004） ${z004Name(source.settlement_date, source.sd_relative_path)}`
         : "";
   return (
     <li className="space-y-1 p-3 text-sm">
@@ -298,27 +321,37 @@ function ItemRow({
 
 export function SdBulkImport({
   scan,
+  answers,
   busy,
   importing,
   response,
+  retry,
   ejManual,
+  onAnswer,
   onBulkImport,
   onChooseEjFiles,
   onConfirmCandidate,
 }: {
   scan: DailyReportSdScan;
+  /** Z004 の選ぶ行への答え（file の hash ごと） */
+  answers: Readonly<Record<string, RowChoices>>;
+  onAnswer: (fileHash: string, lineNo: number, choice: RowChoice) => void;
   /** 応答を待つ間（ボタンを押せない） */
   busy: boolean;
   /** 一括の応答を待つ間 */
   importing: boolean;
   response: RegisterSdBulkResponse | null;
+  /** 最後の一括のやり直し方（scan の表示の `bulk_retry`。応答の無い一覧でも保つ） */
+  retry: RetryKind | null;
   ejManual: { result: EjImportResult | null; error: string | null; pending: boolean };
   onBulkImport: () => void;
   onChooseEjFiles: () => void;
   /** 「1 件ずつ確かめてください」の行の「確認する」（保持中の scan_token で個別の preview へ） */
   onConfirmCandidate: (candidateKey: string) => void;
 }) {
-  const stopped = response?.items.some((item) => item.outcome.type === "Failed") ?? false;
+  // やり直し方は BIZ の値 1 つで選ぶ（message の文字列で分けない。TD-1247 (2)）。押し直せるのは press_again だけで、
+  // reread（と知らない値）は新しい読取りまで押せない。press_again は止まったときだけ返るので、残りが無くても押せる
+  const rejectedWhole = retry !== null && response?.items.length === 0;
   const importedDates =
     response?.items.flatMap((item) =>
       item.outcome.type === "ImportedDailyReport" ? [item.outcome.report_date] : [],
@@ -327,13 +360,34 @@ export function SdBulkImport({
   return (
     <div className="space-y-3" aria-label="まとめて取り込む">
       {/* 止まったときは上の文が押し直しを指すので、畳んだ scan に残りが見えなくても押せる（EJ だけの失敗等） */}
-      <Button onClick={onBulkImport} disabled={busy || !(stopped || canBulkImport(scan))}>
+      {scan.z004_unresolved.map((file) => (
+        <UnresolvedRowsTable
+          key={file.file_hash}
+          rows={file.rows}
+          choices={answers[file.file_hash] ?? {}}
+          onChoose={(lineNo, choice) => {
+            onAnswer(file.file_hash, lineNo, choice);
+          }}
+          disabled={busy}
+          groupKey={file.file_hash}
+          title={`商品別の売上（Z004） ${z004Name(file.settlement_date, file.sd_relative_path)}: どの品の売上かを選んでください`}
+        />
+      ))}
+      <Button
+        onClick={onBulkImport}
+        disabled={
+          busy ||
+          (retry !== null && retry !== "press_again") ||
+          !allSdAnswered(scan, answers) ||
+          !(retry === "press_again" || canBulkImport(scan))
+        }
+      >
         {importing && <Loader2 className="animate-spin text-ongoing" aria-hidden="true" />}
         {importing ? "取り込んでいます…" : "まとめて取り込む"}
       </Button>
-      {response && (
+      {(response !== null || retry !== null) && (
         <div className="space-y-3" role="status">
-          {stopped && (
+          {retry === "press_again" && (
             <Alert variant="destructive">
               <AlertCircle aria-hidden="true" />
               <AlertDescription>
@@ -341,50 +395,67 @@ export function SdBulkImport({
               </AlertDescription>
             </Alert>
           )}
-          <ul className="divide-y rounded-md border" aria-label="まとめて取り込んだ結果">
-            {response.items.map((item) =>
-              item.outcome.type === "ImportedEj" ? (
-                <EjRow
-                  key="ej"
-                  result={item.outcome}
-                  manual={ejManual}
-                  onChooseEjFiles={onChooseEjFiles}
-                />
-              ) : item.source.type === "Ej" ? (
-                <li key="ej" className="space-y-1 p-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-medium">レシートの控え（EJ）</span>
-                    <Label
-                      icon={OUTCOME_LABEL[item.outcome.type].icon}
-                      label={OUTCOME_LABEL[item.outcome.type].label}
+          {retry === "reread" && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>
+                {rejectedWhole
+                  ? "SD を読んだ後に、取り込む売上か商品の登録が変わったため、何も取り込んでいません。「SD から読む」でもう一度読んでください。"
+                  : "取り込めた分は残っています。「SD から読む」でもう一度読んでください。"}
+              </AlertDescription>
+            </Alert>
+          )}
+          {response && (
+            <>
+              <ul className="divide-y rounded-md border" aria-label="まとめて取り込んだ結果">
+                {response.items.map((item) =>
+                  item.outcome.type === "ImportedEj" ? (
+                    <EjRow
+                      key="ej"
+                      result={item.outcome}
+                      manual={ejManual}
+                      onChooseEjFiles={onChooseEjFiles}
                     />
-                  </div>
-                  {item.outcome.type === "Failed" && <p>{item.outcome.message}</p>}
-                </li>
-              ) : (
-                <ItemRow
-                  key={
-                    item.source.type === "DailyReport"
-                      ? item.source.candidate_key
-                      : item.source.sd_relative_path
-                  }
-                  item={item}
-                  busy={busy}
-                  onConfirmCandidate={onConfirmCandidate}
-                />
-              ),
-            )}
-          </ul>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline">
-              <Link to="/reports/daily" search={lastImportedDate ? { date: lastImportedDate } : {}}>
-                日次売上を見る
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link to="/reports/receipts">レシートの控えを見る</Link>
-            </Button>
-          </div>
+                  ) : item.source.type === "Ej" ? (
+                    <li key="ej" className="space-y-1 p-3 text-sm">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-medium">レシートの控え（EJ）</span>
+                        <Label
+                          icon={OUTCOME_LABEL[item.outcome.type].icon}
+                          label={OUTCOME_LABEL[item.outcome.type].label}
+                        />
+                      </div>
+                      {item.outcome.type === "Failed" && <p>{item.outcome.message}</p>}
+                    </li>
+                  ) : (
+                    <ItemRow
+                      key={
+                        item.source.type === "DailyReport"
+                          ? item.source.candidate_key
+                          : item.source.sd_relative_path
+                      }
+                      item={item}
+                      busy={busy}
+                      onConfirmCandidate={onConfirmCandidate}
+                    />
+                  ),
+                )}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline">
+                  <Link
+                    to="/reports/daily"
+                    search={lastImportedDate ? { date: lastImportedDate } : {}}
+                  >
+                    日次売上を見る
+                  </Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/reports/receipts">レシートの控えを見る</Link>
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

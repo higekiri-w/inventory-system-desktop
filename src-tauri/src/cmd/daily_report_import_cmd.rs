@@ -7,10 +7,11 @@ use crate::biz::daily_report_import_service::{
     self, CachedDailyReportPreview, DailyReportImportResult, DailyReportImportRow,
     DailyReportInputFile, DailyReportPreviewData, DailyReportRollbackResult, DailyReportSdScan,
     DailyReportSdScanSnapshot, DailyReportSdSelection, EjImportResult, EjRecordDay, EjSourceFile,
-    ListDailyReportImportsQuery, RegisterSdBulkOutcome, RegisterSdBulkSource,
+    FileAnswers, ListDailyReportImportsQuery, RegisterSdBulkOutcome, RegisterSdBulkSource,
+    RetryKind,
 };
 use crate::biz::plu_export_service::{self, PluRegisterSnapshotRefresh};
-use crate::biz::{EjRecordDetail, EjRecordRef, PaginatedResult};
+use crate::biz::{BizError, EjRecordDetail, EjRecordRef, PaginatedResult};
 use crate::cmd::{AppState, CmdError, CmdErrorKind};
 use crate::constants;
 use std::collections::HashMap;
@@ -330,10 +331,8 @@ fn commit_daily_report_import_with_state(
             Ok(result)
         }
         Err(err) => {
-            if err
-                .to_string()
-                .contains("同日の取込み状況が変わりました。再度プレビューしてください")
-            {
+            // 読み込み直しが要る拒否（同じ日の取込みの変化。37 §37.4 手順 5）だけ token を消す。文の文字列で分けない
+            if daily_report_import_service::retry_of(&err) == RetryKind::Reread {
                 drop(conn);
                 let mut cache = state
                     .daily_report_preview_cache
@@ -352,6 +351,10 @@ pub struct RegisterSdBulkResponse {
     pub items: Vec<RegisterSdBulkItemDto>,
     /// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
     pub z004_new_count: i64,
+    /// 止まったときのやり直し方（全体を拒んだ・項目が Failed で止まった）。止まらなければ null
+    pub retry: Option<RetryKind>,
+    /// この押下で確定した Z004 の file の hash（同じ scan_token の cache にも足した。画面は答える対象から外す）
+    pub committed_z004_hashes: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize, specta::Type)]
@@ -393,6 +396,7 @@ pub fn commit_register_sd_bulk_import(
     app: tauri::AppHandle,
     state: State<AppState>,
     scan_token: String,
+    answers_by_file: Vec<FileAnswers>,
 ) -> Result<RegisterSdBulkResponse, CmdError> {
     let snapshot = scan_snapshot(&state, &scan_token)?;
     // §45.6c 手順 2: 写しの置き場所（§45.4 手順 3a と同じ）
@@ -402,7 +406,9 @@ pub fn commit_register_sd_bulk_import(
         .map_err(|e| CmdError::internal("アプリデータの保存先を取得できませんでした", e))?;
     commit_bulk_with_state(
         &state,
+        &scan_token,
         &snapshot,
+        &answers_by_file,
         &app_data_dir,
         chrono::Local::now().date_naive(),
     )
@@ -445,24 +451,41 @@ fn scan_snapshot(
         })
 }
 
-/// §45.6c 手順 3: BIZ-08 を呼び、項目の `Failed` だけに §45.7 の変換を 1 か所で当てる
+/// §45.6c 手順 3: BIZ-08 を呼び、項目の `Failed` だけに §45.7 の変換を 1 か所で当てる。
+/// BIZ が返した確定済みの Z004 の hash を、同じ scan_token の cache の entry に足す（hash を計算し直さない）
 fn commit_bulk_with_state(
     state: &AppState,
+    scan_token: &str,
     snapshot: &DailyReportSdScanSnapshot,
+    answers_by_file: &[FileAnswers],
     app_data_dir: &Path,
     today: chrono::NaiveDate,
 ) -> Result<RegisterSdBulkResponse, CmdError> {
-    let mut conn = state
-        .db
-        .lock()
-        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    let result = daily_report_import_service::commit_register_sd_bulk_import(
-        &mut conn,
-        snapshot,
-        app_data_dir,
-        today,
-    )
-    .map_err(CmdError::from)?;
+    let result = {
+        let mut conn = state
+            .db
+            .lock()
+            .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+        daily_report_import_service::commit_register_sd_bulk_import(
+            &mut conn,
+            snapshot,
+            answers_by_file,
+            app_data_dir,
+            today,
+        )
+        .map_err(CmdError::from)?
+    };
+    if !result.committed_z004_hashes.is_empty() {
+        let mut cache = state
+            .register_sd_scan_cache
+            .lock()
+            .map_err(|error| CmdError::internal("キャッシュ取得エラー", error))?;
+        if let Some(entry) = cache.get_mut(scan_token) {
+            entry
+                .committed_z004_hashes
+                .extend(result.committed_z004_hashes.iter().cloned());
+        }
+    }
     let items = result
         .items
         .into_iter()
@@ -484,6 +507,13 @@ fn commit_bulk_with_state(
                 RegisterSdBulkOutcome::NeedsIndividualConfirmation => {
                     RegisterSdBulkOutcomeDto::NeedsIndividualConfirmation
                 }
+                // 候補・取込みの変化は原因だけを行に出す（直し方は `retry` の案内 1 つ。55 UI-07-D17）
+                RegisterSdBulkOutcome::Failed(BizError::PreviewChanged { cause, .. }) => {
+                    RegisterSdBulkOutcomeDto::Failed {
+                        kind: CmdErrorKind::ImportError,
+                        message: cause.to_string(),
+                    }
+                }
                 RegisterSdBulkOutcome::Failed(error) => {
                     let error = CmdError::from(error);
                     RegisterSdBulkOutcomeDto::Failed {
@@ -498,6 +528,8 @@ fn commit_bulk_with_state(
     Ok(RegisterSdBulkResponse {
         items,
         z004_new_count: result.z004_new_count,
+        retry: result.retry,
+        committed_z004_hashes: result.committed_z004_hashes,
     })
 }
 
@@ -1018,6 +1050,10 @@ mod tests {
             ej_unreadable_files: Vec::new(),
             z004_files: Vec::new(),
             z004_unreadable_files: Vec::new(),
+            z004_target_hashes: Default::default(),
+            z004_rows_by_hash: Default::default(),
+            z004_unresolved: Vec::new(),
+            committed_z004_hashes: Default::default(),
         }
     }
 
@@ -1188,7 +1224,9 @@ mod tests {
         let snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
         let app = dir.path().join("app-as-file");
         std::fs::write(&app, b"x").unwrap();
-        let response = commit_bulk_with_state(&state, &snapshot, &app, today()).unwrap();
+        let response =
+            commit_bulk_with_state(&state, &scan.scan_token, &snapshot, &[], &app, today())
+                .unwrap();
         match &response.items[0].outcome {
             RegisterSdBulkOutcomeDto::Failed { kind, message } => {
                 assert_eq!(*kind, CmdErrorKind::Internal);
@@ -1201,6 +1239,142 @@ mod tests {
         }
         // snapshot は消さない（同じ token でやり直せる）
         assert!(scan_snapshot(&state, &scan.scan_token).is_ok());
+    }
+
+    #[test]
+    fn test_sd_bulk_retry_req401_cmd_adds_committed_hashes_to_the_same_scan_entry() {
+        // REQ-401 / CMD-12-D2 §45.6c 手順 3、37 §37.10、TD-1247 (3)（Test Plan sd_bulk_retry の CMD の分）: BIZ が返した
+        // 確定済みの Z004 の hash を、同じ scan_token の cache の entry にだけ足す。押し直すと飛ばし、二度入れない。
+        // 別の読取りの entry は確定済みに数えない
+        use crate::biz::csv_import_service::test_support::{
+            create_test_product_with_jan, make_z004_bytes,
+        };
+        let (dir, state) = app_state();
+        {
+            let conn = state.db.lock().unwrap();
+            create_test_product_with_jan(&conn, "CMD-SOLO", "4900000091028", 10, true);
+            // 一括は、最初の商品の登録日より後の精算日の Z004 だけを対象にする（`bulk.rs` の `z004_targets`）
+            conn.execute(
+                "UPDATE products SET created_at = '2026-03-01T10:00:00' WHERE product_code = 'CMD-SOLO'",
+                [],
+            )
+            .unwrap();
+        }
+        let root = sd_tree(&dir.path().join("sd"), "2026-03-21", "0005");
+        // SD の file は CRLF で終わる形でないと読めない file に分かれる（`shape_ok`）
+        let mut z004 = make_z004_bytes(6, "2026-03-21", &[("4900000091028", "単独", 1, 200)]);
+        z004.extend_from_slice(b"\r\n");
+        std::fs::write(
+            root.join("XZ").join("2026").join("03").join("Z004_21 .CSV"),
+            z004,
+        )
+        .unwrap();
+        let scan =
+            scan_register_sd_with_state(&state, Some(root.display().to_string()), today(), None)
+                .unwrap();
+        let other = uuid::Uuid::new_v4().to_string();
+        let mut other_snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
+        other_snapshot.created_at = Instant::now();
+        state
+            .register_sd_scan_cache
+            .lock()
+            .unwrap()
+            .insert(other.clone(), other_snapshot);
+        let app = dir.path().join("app");
+
+        let snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
+        let first = commit_bulk_with_state(&state, &scan.scan_token, &snapshot, &[], &app, today())
+            .unwrap();
+        assert_eq!(first.committed_z004_hashes.len(), 1);
+        assert_eq!(first.retry, None);
+        let cached = |token: &str| {
+            state.register_sd_scan_cache.lock().unwrap()[token]
+                .committed_z004_hashes
+                .clone()
+        };
+        assert_eq!(
+            cached(&scan.scan_token).into_iter().collect::<Vec<_>>(),
+            first.committed_z004_hashes
+        );
+        assert!(cached(&other).is_empty());
+
+        let again = scan_snapshot(&state, &scan.scan_token).unwrap();
+        let second =
+            commit_bulk_with_state(&state, &scan.scan_token, &again, &[], &app, today()).unwrap();
+        assert_eq!(second.retry, None);
+        assert!(second.committed_z004_hashes.is_empty());
+        let sales: i64 = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM sale_records WHERE product_code = 'CMD-SOLO'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(sales, 1);
+    }
+
+    #[test]
+    fn test_sd_bulk_retry_req401_cmd_names_only_the_cause_of_a_changed_candidate() {
+        // REQ-401 / CMD-12-D2 §45.6c、55 UI-07-D17（Final P2-4）: 読取りの後に候補が変わって止まった Z004 の行は、原因の文だけを
+        // 出し、1 件ずつの取込みの直し方（「ファイルを選び直してください」）を出さない。直し方は retry の reread だけが持つ
+        use crate::biz::csv_import_service::test_support::{
+            create_test_product_with_jan, make_z004_bytes,
+        };
+        let (dir, state) = app_state();
+        {
+            let conn = state.db.lock().unwrap();
+            create_test_product_with_jan(&conn, "CMD-RED", "4900000091028", 10, true);
+            conn.execute(
+                "UPDATE products SET created_at = '2026-03-01T10:00:00' WHERE product_code = 'CMD-RED'",
+                [],
+            )
+            .unwrap();
+        }
+        let root = sd_tree(&dir.path().join("sd"), "2026-03-21", "0005");
+        let mut z004 = make_z004_bytes(6, "2026-03-21", &[("4900000091028", "赤", 1, 200)]);
+        z004.extend_from_slice(b"\r\n");
+        std::fs::write(
+            root.join("XZ").join("2026").join("03").join("Z004_21 .CSV"),
+            z004,
+        )
+        .unwrap();
+        let scan =
+            scan_register_sd_with_state(&state, Some(root.display().to_string()), today(), None)
+                .unwrap();
+        // 読取りの後に同じ元JAN の品を登録する（候補が 1 品から 2 品に変わる）
+        create_test_product_with_jan(
+            &state.db.lock().unwrap(),
+            "CMD-BLUE",
+            "4900000091028",
+            10,
+            true,
+        );
+        let snapshot = scan_snapshot(&state, &scan.scan_token).unwrap();
+        let response = commit_bulk_with_state(
+            &state,
+            &scan.scan_token,
+            &snapshot,
+            &[],
+            &dir.path().join("app"),
+            today(),
+        )
+        .unwrap();
+        assert_eq!(response.retry, Some(RetryKind::Reread));
+        let messages: Vec<&str> = response
+            .items
+            .iter()
+            .filter_map(|item| match &item.outcome {
+                RegisterSdBulkOutcomeDto::Failed { kind, message } => {
+                    assert_eq!(*kind, CmdErrorKind::ImportError);
+                    Some(message.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, ["商品の登録が読み込みの後に変わりました。"]);
     }
 
     #[test]
@@ -1225,6 +1399,8 @@ mod tests {
                 }),
             }],
             z004_new_count: 3,
+            retry: None,
+            committed_z004_hashes: Vec::new(),
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(

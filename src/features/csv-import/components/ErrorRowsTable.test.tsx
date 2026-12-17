@@ -12,6 +12,8 @@ import { ErrorRowsTable } from "./ErrorRowsTable";
 
 const errorSummary: ErrorSummary = {
   count: 1,
+  possible_offset_count: 0,
+  unlisted_assignment_mismatches: [],
   items: [
     {
       line_no: 4,

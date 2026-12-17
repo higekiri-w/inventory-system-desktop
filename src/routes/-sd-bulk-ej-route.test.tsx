@@ -89,6 +89,7 @@ beforeEach(() => {
         skipped_unknown_count: 0,
         z004_new_count: 0,
         z004_unreadable_count: 0,
+        z004_unresolved: [],
         tidy_failure: null,
         ej: { new_count: 1, held_count: 0, conflict_count: 0, unreadable_file_count: 0 },
       },
@@ -161,6 +162,8 @@ describe("UI-09c-D3 番号で探す × 55 UI-07-D17 の一括（C26） REQ-908",
           ok({
             items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...imported } }],
             z004_new_count: 0,
+            retry: null,
+            committed_z004_hashes: [],
           }),
         );
       });

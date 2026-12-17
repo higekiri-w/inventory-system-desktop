@@ -38,7 +38,12 @@ function renderInRouter(
     { source: { type: "Ej" }, outcome: { type: "ImportedEj", ...result } },
   ],
 ) {
-  const response: RegisterSdBulkResponse = { z004_new_count: 0, items };
+  const response: RegisterSdBulkResponse = {
+    z004_new_count: 0,
+    retry: null,
+    committed_z004_hashes: [],
+    items,
+  };
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -52,12 +57,16 @@ function renderInRouter(
           skipped_unknown_count: 0,
           z004_new_count: 0,
           z004_unreadable_count: 0,
+          z004_unresolved: [],
           tidy_failure: null,
           ej: null,
         }}
+        answers={{}}
+        onAnswer={() => undefined}
         busy={false}
         importing={false}
         response={response}
+        retry={response.retry}
         ejManual={{ result: null, error: null, pending: false }}
         onBulkImport={() => undefined}
         onChooseEjFiles={() => undefined}

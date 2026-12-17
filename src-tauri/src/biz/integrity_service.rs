@@ -6,11 +6,13 @@
 //!
 //! docs/function-design/36-biz-integrity-check.md と「計数の置き場と在庫の求め直しの契約」に基づく実装。
 
+use crate::biz::instore_code::{self, AllocationCause, AllocationIssue};
 use crate::biz::stock_ledger::{derive_stock, recompute_stock, DerivedStock};
 use crate::biz::BizError;
+use crate::db::instore_code_repo::{self, NumberUse};
 use crate::db::product_repo::{ProductStockUnit, StockCopyRow};
 use crate::db::{product_repo, system_repo, DbConnection, NewOperationLog};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -22,15 +24,9 @@ pub struct IntegrityResult {
     pub mismatches: Vec<IntegrityMismatch>,
     pub mismatch_count: usize,
     pub checked_count: usize,
-    /// 在庫連動の商品と同じ JAN を別の商品が持つ組（移行の前からの違反。補正の対象にしない。36、ADR D10）
-    pub shared_jan_conflicts: Vec<SharedJanConflict>,
-}
-
-/// 共有 JAN の違反の組（JAN と、その JAN を持つ全ての商品コード〈昇順〉。36）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct SharedJanConflict {
-    pub jan_code: String,
-    pub product_codes: Vec<String>,
+    /// 店内コードの割当の診断（要割当の欠落・番号と組の衝突・復元の後の割当の不一致。正しい共有の群は出さない。
+    /// 自動では付け替えない。36 §21）
+    pub allocation_issues: Vec<AllocationIssue>,
 }
 
 /// 写しの 4 項目（保存している値、または記録から求め直した値。36）
@@ -183,21 +179,140 @@ pub fn run_integrity_check(conn: &DbConnection) -> Result<IntegrityResult, BizEr
         tracing::warn!(error = %e, "操作ログ記録に失敗");
     }
 
-    // 共有 JAN の違反の一覧（写しの比較の結果とは別。操作ログには記録しない。36）
-    let shared_jan_conflicts = product_repo::list_shared_jan_conflicts(conn)?
-        .into_iter()
-        .map(|(jan_code, product_codes)| SharedJanConflict {
-            jan_code,
-            product_codes,
-        })
-        .collect();
+    // 割当の診断（写しの比較の結果とは別。操作ログには記録しない。36 §21）
+    let allocation_issues = allocation_issues(conn)?;
 
     Ok(IntegrityResult {
         mismatches,
         mismatch_count,
         checked_count,
-        shared_jan_conflicts,
+        allocation_issues,
     })
+}
+
+/// 店内コードの割当の診断（36 §21）。読むだけで、商品と予約を書き換えない。
+/// 番号の衝突は `instore_code::read_number_uses` の使い方と `allows_pair` の許す組で決め（判定を写さない）、
+/// 復元の後の割当の不一致は `check_instore_assignment` の理由をそのまま使う。品・番号・相手・原因の昇順
+fn allocation_issues(conn: &DbConnection) -> Result<Vec<AllocationIssue>, BizError> {
+    let products = product_repo::find_all_products(conn)?;
+    let names: HashMap<&str, &str> = products
+        .iter()
+        .map(|p| (p.product_code.as_str(), p.name.as_str()))
+        .collect();
+    let named = |product_code: &str| names.get(product_code).map(|name| name.to_string());
+    let mut issues = BTreeSet::new();
+
+    // 要割当の欠落: 元JAN も店内コードも無い品と、店内コードの無い共有の仲間（廃番の品は売らないので数えない。
+    // 群は廃番の仲間も含めて現在の元JAN で決める。30 §4.3）
+    let mut jan_members: HashMap<&str, usize> = HashMap::new();
+    for jan in products.iter().filter_map(|p| p.jan_code.as_deref()) {
+        *jan_members.entry(jan).or_default() += 1;
+    }
+    for product in products
+        .iter()
+        .filter(|p| !p.is_discontinued && p.instore_code.is_none())
+    {
+        let cause = match product.jan_code.as_deref() {
+            None => AllocationCause::SalesNumberMissing,
+            Some(jan) if jan_members[jan] > 1 => AllocationCause::InstoreCodeMissing,
+            Some(_) => continue,
+        };
+        issues.insert(AllocationIssue {
+            product_code: product.product_code.clone(),
+            product_name: Some(product.name.clone()),
+            number: product.jan_code.clone(),
+            counterpart: None,
+            cause,
+        });
+    }
+
+    // 番号の衝突: 同じ番号の 2 つの使い方のうち、許す組に無いもの。品の側ごとに、相手の使い方を示す
+    let uses = instore_code::read_number_uses(conn)?;
+    for (number, held) in &uses {
+        for (index, a) in held.iter().enumerate() {
+            for b in &held[index + 1..] {
+                if instore_code::allows_pair(a, b, held, held) {
+                    continue;
+                }
+                for (mine, other) in [(a, b), (b, a)] {
+                    if let Some(product_code) = product_of(mine) {
+                        issues.insert(AllocationIssue {
+                            product_code: product_code.to_string(),
+                            product_name: named(product_code),
+                            number: Some(number.clone()),
+                            counterpart: Some(instore_code::describe_use(conn, other)?),
+                            cause: AllocationCause::NumberConflict,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 組の衝突: 部門に依らず、同じ（仲間番号、枝番）の別の店内コード（商品の割当と予約の両方。30 §4.3）
+    let reservations = instore_code_repo::list_reservations(conn)?;
+    let holders = products
+        .iter()
+        .filter_map(|p| Some((p.instore_code.clone()?, p.product_code.clone())))
+        .chain(
+            reservations
+                .iter()
+                .map(|r| (r.instore_code.clone(), r.product_code.clone())),
+        );
+    let mut by_pair: HashMap<(i64, i64), BTreeSet<(String, String)>> = HashMap::new();
+    for (code, holder) in holders {
+        if let Some(pair) = instore_code::pair_of(&code) {
+            by_pair.entry(pair).or_default().insert((code, holder));
+        }
+    }
+    for held in by_pair.values() {
+        for (code, holder) in held {
+            for (other_code, other_holder) in held.iter().filter(|(other, _)| other != code) {
+                issues.insert(AllocationIssue {
+                    product_code: holder.clone(),
+                    product_name: named(holder),
+                    number: Some(code.clone()),
+                    counterpart: Some(format!(
+                        "{} {other_code}",
+                        instore_code::describe_use(
+                            conn,
+                            &NumberUse::Instore(other_holder.clone())
+                        )?
+                    )),
+                    cause: AllocationCause::PairConflict,
+                });
+            }
+        }
+    }
+
+    // 復元の後の割当の不一致: 商品の割当と予約の両方から、発行先と番号の組を照合する
+    let pairs = products
+        .iter()
+        .filter_map(|p| Some((p.product_code.clone(), p.instore_code.clone()?)))
+        .chain(
+            reservations
+                .into_iter()
+                .map(|r| (r.product_code, r.instore_code)),
+        );
+    for (product_code, instore_code) in pairs {
+        if let Some(refusal) =
+            instore_code::check_instore_assignment(conn, &product_code, &instore_code)?
+        {
+            issues.insert(instore_code::refusal_issue(conn, &refusal)?);
+        }
+    }
+    Ok(issues.into_iter().collect())
+}
+
+/// 番号の使い方の持ち主の品（レジの枠・外部番号は品を持たない）
+fn product_of(held: &NumberUse) -> Option<&str> {
+    match held {
+        NumberUse::Key(code)
+        | NumberUse::Jan(code)
+        | NumberUse::Instore(code)
+        | NumberUse::Reserved(code) => Some(code),
+        NumberUse::Slot(_) | NumberUse::External => None,
+    }
 }
 
 /// 指定商品の写しを記録から求め直した値へ補正する（TX。movement は作らない）
@@ -1231,52 +1346,190 @@ mod tests {
     }
 
     #[test]
-    fn test_run_integrity_check_req904_lists_shared_jan_conflicts() {
-        // REQ-904 / ADR SPEC-STK-CNT-D10・D4 / 36（b1 Matrix I1）: 在庫連動の商品と同じ JAN の別の商品の組を
-        // JAN の昇順・商品コードの昇順で返す。補正の対象にせず、写しの比較の結果を変えない
-        let (_dir, conn) = setup_test_db();
-        let seed = |code: &str, jan: &str, linked: bool| {
+    fn test_integrity_allocation_req904_lists_missing_conflicts_and_restore_mismatches() {
+        // REQ-904 / 36 §21・30 §4.3（AC8、Test Plan integrity_allocation）: 正しい共有の群と単独の JAN の品は出さず、
+        // 要割当の欠落・番号と組の衝突・復元の後の割当の不一致を、品・番号・相手・原因まで返す。診断は商品と予約を
+        // 書き換えず、在庫の差異の一覧と補正は今までと同じ
+        use crate::biz::instore_code::reserve_for_test;
+        let (_dir, mut conn) = setup_test_db();
+        let product = |code: &str, jan: Option<&str>| {
             seed_product(&conn, code, 0);
             conn.execute(
-                "UPDATE products SET jan_code = ?2, pos_stock_sync = ?3 WHERE product_code = ?1",
-                rusqlite::params![code, jan, linked],
+                "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
+                rusqlite::params![code, jan],
             )
             .unwrap();
         };
-        seed("SJ-B", "4900000000002", false);
-        seed("SJ-A", "4900000000002", true);
-        seed("SJ-C", "4900000000003", false);
-        seed("SJ-D", "4900000000003", false);
-        seed("SJ-E", "4900000000004", true);
-        seed("SJ-H", "4900000000001", false);
-        seed("SJ-G", "4900000000001", true);
-        seed("SJ-F", "4900000000001", true);
+        // 正しい共有の群（赤・青）と、単独のふつうの JAN の品
+        product("IA-RED", Some("4900000000011"));
+        product("IA-BLUE", Some("4900000000011"));
+        reserve_for_test(&conn, "IA-RED", 1, 1, 1);
+        reserve_for_test(&conn, "IA-BLUE", 1, 1, 2);
+        product("IA-SOLO", Some("4900000000028"));
+        // 店内コードの無い共有の仲間、元JAN も店内コードも無い品
+        product("IA-MEM-A", Some("4900000000035"));
+        product("IA-MEM-B", Some("4900000000035"));
+        reserve_for_test(&conn, "IA-MEM-A", 1, 2, 1);
+        product("IA-BARE", None);
+        // 部門が違って同じ組（仲間 3・枝番 1）を持つ 2 品（予約は表の鍵で 1 つだけ。B は予約が欠ける）
+        product("IA-PAIR-A", Some("4900000000042"));
+        product("IA-PAIR-B", Some("4900000000059"));
+        let pair_b = reserve_for_test(&conn, "IA-PAIR-B", 2, 3, 1);
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = 'IA-PAIR-B'",
+            [],
+        )
+        .unwrap();
+        let pair_a = reserve_for_test(&conn, "IA-PAIR-A", 1, 3, 1);
+        // ほかの品の番号と同じ番号（元JAN が別の品の店内コード）
+        product("IA-OWN", Some("4900000000066"));
+        let own = reserve_for_test(&conn, "IA-OWN", 1, 4, 1);
+        product("IA-DUP", Some(&own));
+        // 復元の後の割当の不一致: 品の欠け・予約の欠け・発行先の違い
+        let gone = reserve_for_test(&conn, "IA-GONE", 1, 5, 1);
+        product("IA-NORES", Some("4900000000073"));
+        let nores = reserve_for_test(&conn, "IA-NORES", 1, 6, 1);
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = 'IA-NORES'",
+            [],
+        )
+        .unwrap();
+        product("IA-MIS-P", Some("4900000000080"));
+        product("IA-MIS-Q", Some("4900000000097"));
+        let mis = reserve_for_test(&conn, "IA-MIS-P", 1, 7, 1);
+        conn.execute(
+            "UPDATE instore_code_reservations SET product_code = 'IA-MIS-Q'
+             WHERE product_code = 'IA-MIS-P'",
+            [],
+        )
+        .unwrap();
+        // 在庫の写しをずらした品（差異の一覧と補正は今までどおり）
+        product("IA-STOCK", Some("4900000000103"));
+        conn.execute(
+            "UPDATE products SET stock_quantity = 5 WHERE product_code = 'IA-STOCK'",
+            [],
+        )
+        .unwrap();
+
+        let dump = |conn: &DbConnection| -> Vec<String> {
+            let mut rows = Vec::new();
+            for sql in [
+                "SELECT product_code || '|' || IFNULL(jan_code,'') || '|' || IFNULL(instore_code,'') FROM products ORDER BY product_code",
+                "SELECT product_code || '|' || instore_code || '|' || group_no || '|' || branch_no FROM instore_code_reservations ORDER BY product_code",
+            ] {
+                let mut stmt = conn.prepare(sql).unwrap();
+                rows.extend(
+                    stmt.query_map([], |row| row.get::<_, String>(0))
+                        .unwrap()
+                        .map(Result::unwrap),
+                );
+            }
+            rows
+        };
+        let before = dump(&conn);
         let result = run_integrity_check(&conn).unwrap();
+        assert_eq!(dump(&conn), before, "診断は商品と予約を書き換えない");
+
+        let issue =
+            |code: &str, number: Option<&str>, counterpart: Option<&str>, cause| AllocationIssue {
+                product_code: code.to_string(),
+                product_name: (code != "IA-GONE").then(|| format!("商品{code}")),
+                number: number.map(str::to_string),
+                counterpart: counterpart.map(str::to_string),
+                cause,
+            };
+        let mut expected = vec![
+            issue(
+                "IA-MEM-B",
+                Some("4900000000035"),
+                None,
+                AllocationCause::InstoreCodeMissing,
+            ),
+            issue("IA-BARE", None, None, AllocationCause::SalesNumberMissing),
+            issue(
+                "IA-PAIR-A",
+                Some(&pair_a),
+                Some(&format!("IA-PAIR-B「商品IA-PAIR-B」 の店内コード {pair_b}")),
+                AllocationCause::PairConflict,
+            ),
+            issue(
+                "IA-PAIR-B",
+                Some(&pair_b),
+                Some(&format!("IA-PAIR-A「商品IA-PAIR-A」 の店内コード {pair_a}")),
+                AllocationCause::PairConflict,
+            ),
+            issue(
+                "IA-PAIR-B",
+                Some(&pair_b),
+                None,
+                AllocationCause::ReservationMissing,
+            ),
+            issue(
+                "IA-OWN",
+                Some(&own),
+                Some("IA-DUP「商品IA-DUP」 の元JAN"),
+                AllocationCause::NumberConflict,
+            ),
+            issue(
+                "IA-DUP",
+                Some(&own),
+                Some("IA-OWN「商品IA-OWN」 の店内コード"),
+                AllocationCause::NumberConflict,
+            ),
+            issue(
+                "IA-GONE",
+                Some(&gone),
+                None,
+                AllocationCause::ProductMissing,
+            ),
+            issue(
+                "IA-NORES",
+                Some(&nores),
+                None,
+                AllocationCause::ReservationMissing,
+            ),
+            issue(
+                "IA-MIS-P",
+                Some(&mis),
+                None,
+                AllocationCause::AssignmentMismatch,
+            ),
+            issue(
+                "IA-MIS-Q",
+                Some(&mis),
+                None,
+                AllocationCause::AssignmentMismatch,
+            ),
+            issue(
+                "IA-MIS-P",
+                Some(&mis),
+                Some("IA-MIS-Q「商品IA-MIS-Q」 の店内コード"),
+                AllocationCause::NumberConflict,
+            ),
+            issue(
+                "IA-MIS-Q",
+                Some(&mis),
+                Some("IA-MIS-P「商品IA-MIS-P」 の店内コード"),
+                AllocationCause::NumberConflict,
+            ),
+        ];
+        expected.sort();
+        assert_eq!(result.allocation_issues, expected);
+
+        // 在庫の差異の一覧と補正は今までどおり（割当の診断は補正の対象にしない）
         assert_eq!(
-            result.shared_jan_conflicts,
-            vec![
-                SharedJanConflict {
-                    jan_code: "4900000000001".to_string(),
-                    product_codes: vec!["SJ-F".into(), "SJ-G".into(), "SJ-H".into()],
-                },
-                SharedJanConflict {
-                    jan_code: "4900000000002".to_string(),
-                    product_codes: vec!["SJ-A".into(), "SJ-B".into()],
-                },
-            ]
+            result
+                .mismatches
+                .iter()
+                .map(|m| m.product_code.as_str())
+                .collect::<Vec<_>>(),
+            ["IA-STOCK"]
         );
-        assert_eq!(result.mismatch_count, 0);
-        let pos_stock_sync: Vec<bool> = conn
-            .prepare("SELECT pos_stock_sync FROM products ORDER BY product_code")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(
-            pos_stock_sync,
-            vec![true, false, false, false, true, true, true, false]
-        );
+        let fixed = fix_integrity(&mut conn, &["IA-STOCK".to_string()]).unwrap();
+        assert_eq!(fixed.fixed_count, 1);
+        let after = run_integrity_check(&conn).unwrap();
+        assert_eq!(after.mismatch_count, 0);
+        assert_eq!(after.allocation_issues, expected);
     }
 
     #[test]

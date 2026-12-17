@@ -64,7 +64,7 @@ D-191 の新商品は登録確定時だけ棚卸し対象に加える。受取�
 
 ### UI-10-D2: カウント主動線は検索/スキャン→数量入力→即保存、数を直すのは「入れ直す」
 
-- **決定**: 主動線は「検索/HID スキャンで商品を特定 → 数量入力 → 1 件即保存」で、保存は `save_stock_count`（1 商品 1 TX）。商品の特定は§73.5で行い、明示選択の前には保存しない。
+- **決定**: 主動線は「検索/HID スキャンで商品を特定 → 数量入力 → 1 件即保存」で、保存は `save_stock_count`（1 商品 1 TX）。商品の特定は§73.5で行い（番号 → 商品コードの完全一致 → 品名の順。TD-1548）、明示選択の前には保存しない。
 - **Why**: 数えた後に売れた・入れた分は、Z004 と入出庫の記録から窓で決まる（ADR D3）。決まらないときと数え違えたときは、棚を今見た数を「入れ直す」で入れる（保存の前の記録を全て含む数になる）。直す導線に確認ダイアログを挟むと、一番要る訂正に摩擦を課す。
 - **Rejected**: 入れ直す時だけ確認ダイアログを挟む（都度訂正が前提の運用で毎回ダイアログを出すのは実質妨害になる。DSR-07 も可逆操作には確認なしを原則としており、数の保存は何度でも入れ直せる）。プレカウント専用モード（入れ直しで用が足りる）。クライアント側で全明細ページを順次取得して `product_code → stocktake_item_id` マップを構築する解決方式（数の保存の成功ごとに一覧 invalidation（§73.11）が走るため 1 件保存のたびに数千件・複数ページの再取得とマップ再構築が反復する。部門を跨いでスキャンする使い方にも弱い。薄い解決 CMD 1 本（BIZ wrapper 込み）の追加コストの方が明確に小さい）。
 - **Revisit trigger**: 入れ直しの件数が運用で負担になったとき（ADR の Revisit Trigger の PLU の販売の行）。
@@ -155,7 +155,7 @@ D-191 の新商品は登録確定時だけ棚卸し対象に加える。受取�
 
 - **決定**: 2026-07-08、owner からの確認質問（「他画面のようにカーソルを置いたまま連続スキャンできるのか」）を受けて実装を確認した結果、§73.5 が既に定めていた「解決できたら数量入力欄にフォーカスを移す」という契約が実装（PR #159）に反映されておらず、初期フォーカス・保存後のフォーカス復帰も未実装だったことが判明。`StocktakeCountEntry` に次の 3 つのフォーカス遷移を追加する。
   1. 画面表示時（コンポーネント mount 時）、検索/スキャン欄（`stocktake-code`）に自動フォーカスする。
-  2. 固有番号または選択済みの1品だけ数量欄へ進む。共有候補は品名で選ぶまで計数しない。取消で検索欄に戻す。
+  2. 固有番号または選択済みの1品だけ数量欄へ進む。共有候補は品名で選ぶまで計数しない。取消で空にした検索欄に戻す。
   3. 数の保存が成功したら、検索/スキャン欄に自動フォーカスを戻す（次のスキャンに備える）。
   1（mount 時）は `useEffect(() => { codeInputRef.current?.focus(); }, [])` で直接 `.focus()` を呼ぶ。mount 後の `useEffect` は DOM コミット後に実行されるため、`window.setTimeout` による遅延は不要。2・3（`find_stocktake_item` 解決成功後 / 数の保存の成功後）は、状態更新に伴い DOM 構造が切り替わる箇所であり、`ReceivingPage.tsx`（UI-02）の `addProduct` / `resetForm` と同じ理由で `useRef` + `window.setTimeout(() => ref.current?.focus(), 0)` パターンを踏襲する（state 更新後のレンダリング完了を待ってから focus する）。合わせて、数量入力欄に `onKeyDown` の Enter ハンドラを追加し、キーボードで数量を入力した場合も Enter で保存できるようにする（HID スキャナは数量欄では使わない想定だが、キーボード操作の対称性のため）。
 - **Why**: HID スキャナ運用（`docs/UI_TECH_STACK.md` §5.3、memory `barcode_scanner_ux.md`）は「フォーカスが正しい入力欄にある」ことが前提条件。フォーカス管理が欠けていると、1 件目はスキャンできても 2 件目以降は毎回マウスでクリックし直す必要があり、「検索欄にカーソルを置いたまま連続スキャンする」という運用が成立しない。UI-02/UI-03（入庫記録・返品交換）では同じ課題に対して確立済みのパターンがあるのに、UI-10 だけそれが実装されていなかった。Codex の複数回のレビューでも検出されず、owner の実運用視点の質問で発覚した。
@@ -233,7 +233,7 @@ function useCompleteStocktake(): UseMutationResult<StocktakeResult, InvokeError,
 function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null, InvokeError>
 ```
 
-`useFindStocktakeItem` の引数と結果には、[42 CMD-10 の `find_stocktake_item`](42-cmd-sales-stocktake.md#find_stocktake_item) の生成型を使う。バーコード読取りと指定済みキーを区別し、単一明細・共有候補・該当なし・割当不一致を同じ契約で受ける。
+`useFindStocktakeItem` の引数と結果には、[42 CMD-10 の `find_stocktake_item`](42-cmd-sales-stocktake.md#find_stocktake_item) の生成型を使う。バーコード読取りと指定済みキーを区別し、単一明細・共有候補・該当なし・割当不一致を同じ契約で受ける。引数は `{ stocktakeId, query }` で、`query` は検索欄の Enter（読取り・入力）なら `{ kind: "number", number }`、候補の click・品名で 1 件に絞った結果・直リンク（search の `product`）なら `{ kind: "product_code", product_code }`（番号として引かない）。結果の `kind` は `item`（`item` の明細へ進み、数量欄へ移る）・`candidates`（`candidates` の `NumberCandidate` を下の候補の表に出す）・`not_found`（今の「対象にありません」と品名の検索へのフォールバック）・`refused`（`issue` の `AllocationIssue` を理由の欄に出す）。
 
 ### 状態遷移（ローカル UI 状態）
 
@@ -252,7 +252,7 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 
 1. `counting` 状態で、部門フィルタ・未入力のみ toggle を指定して `get_stocktake_items` を呼び、明細一覧（`StocktakeItemDetail[]` + `progress`）を取得する。
 2. 検索/スキャン欄（対象確認欄。素の `Input` 直接実装で、catalog ⑮ ProductAddSuggest の live 候補プレビューを結線する — ⑨ SearchBar は一覧 filter 用のため本欄には用いない）に商品コードまたは JAN を入力する。HID スキャナは Enter キー入力として扱う既存パターンを踏襲する。商品名で探したい場合は既存の商品検索（`commands.searchProducts`、入出庫系画面の商品追加と同じ経路）で候補から選び、その `product_code` を使う。
-3. 読んだ番号を棚卸しID内で解決し、共有元JANなら全候補を出す。候補クリック、品名検索1件、直リンク `search.product` はすべて指定キー完全一致で同じ棚卸しの明細へ進む。未選択・取消は書込みなし。割当不一致は品名（欠落時はキー）・番号・原因を示し、復元画面へ案内する。
+3. 読んだ・入れた値を、番号 → 商品コードの完全一致 → 品名の順に引く（owner の決定 TD-1548、2026-12-17）。まず番号として棚卸しID内で解決し、共有元JANなら全候補を出す。番号で見つからなければ、同じ値を商品コード（指定済みのキー）の完全一致で 1 回引き、当たればそのまま数量欄へ進む（JAN とも店内コードとも違う商品コードを打った時。同じ文字を含む別の品があっても候補の表を出さない）。それでも無ければ品名の検索へ回る（0 件は「対象にありません」、1 件はそのキー、複数は候補表）。候補クリック、品名検索1件、直リンク `search.product` はすべて指定キー完全一致で同じ棚卸しの明細へ進む。未選択・取消は書込みなし。割当不一致は品名（欠落時はキー）・番号・原因を示し、復元画面へ案内する。
 4. 数量入力後 Enter または「数を保存」で `save_stock_count({ product_code, count_value, fresh: false, business_date, stocktake_item_id })` を呼ぶ（「入れ直す」は `fresh: true`、日付は今日）。空欄・空白のみは送信前に FieldError「数量を入力してください」で止める（ST-C5-D1、DSR-05）。数量は 0 以上 `999999999`（m の商品は m の小数 2 桁を cm に直す）で、外れれば送信前に FieldError（BIZ 側も同じ検証を持つ防御的二重チェック）。保存の前に、前の保存から PC の日付が変わっていれば確認を挟む（冒頭の D-118 の節の「日付の変わり目」）。
 5. 保存成功で「{商品名} を {数}（{日付}）で保存しました」（要再確認になれば理由を添える）を role="status" で出し、検索欄へ focus を戻す。1 件保存ごとの toast は出さない（4000 件規模の反復操作で toast が積み重なるとかえって妨げになるため）。
 6. D-052 の SSOT の `stocktakeCountUpdate`（明細の一覧・写しの consumer・要再確認の一覧）を invalidate して次の入力に備える。
@@ -307,7 +307,7 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 | 呼び出し | 入力 | 戻り |
 |---|---|---|
 | `get_active_stocktake()` | なし | `Option<Stocktake { id: i64, started_at: String, completed_at: Option<String>, status: String, total_cost: Option<i64> }>` |
-| `find_stocktake_item` | 棚卸しID、読取番号／指定済みキーの区別と値 | 42の単一／候補／なし／割当不一致 |
+| `find_stocktake_item` | 棚卸しID、`query: StocktakeItemQuery`（`{ kind: "number", number }` か `{ kind: "product_code", product_code }`） | `StocktakeItemLookup`（`item`・`candidates`・`not_found`・`refused`。42 CMD-10） |
 | `get_last_completed_stocktake()` | なし | `Option<LastStocktakeSummary { stocktake_id: i64, completed_at: String, total_cost: i64 }>` |
 
 - `get_active_stocktake` BIZ 側: `stocktake_service::get_active_stocktake(conn) -> Result<Option<db::stocktake_repo::Stocktake>, BizError>`。`stocktake_repo::find_active_stocktake` を呼ぶだけの薄い wrapper で業務ルールを持たない。
@@ -323,7 +323,9 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 |---|---|
 | `stocktake_in_progress`（開始時、他経路で既に開始済み） | 開始操作を止め、`get_active_stocktake` query を invalidate/再取得して `counting` 表示へ切り替える。エラーメッセージそのものは表示せず、パースもしない（状況が解決した形で見せる。UI-10-D1）。 |
 | `stocktake_not_in_progress`（カウント/確定時、完了済み棚卸しに対する操作） | UI 固定文言「この棚卸しは既に完了しています」を表示する（バックエンドのエラーメッセージ文字列をそのまま出さない）。`get_active_stocktake` / `get_stocktake_items` query を invalidate/再取得して `not_started` 表示へ切り替える。数の保存・0 にする・`complete_stocktake` のどの呼び出しで発生した場合も同じ回復を行う。**結果表示への自動切り替えはしない**: 他端末で完了した棚卸しの `total_cost` はこのクライアントの `complete_stocktake` レスポンスとしてしか得られず、技術的に再現できないため（実装レビュー起因、2026-07-08 契約監査）。 |
-| `find_stocktake_item` が `None`（棚卸し対象に存在しないコード/JAN） | 検索欄直下に「この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます」を表示する。エラー扱いにせず次の入力を受け付ける。 |
+| `find_stocktake_item` が `candidates`（共有の元JAN。③） | 検索欄の下に「同じ元JAN の品が複数あります。数える品を品名で選んでください（選ぶまで数は保存しません）。」と、商品コード・商品名・店内コード（無ければ「—」）と「選択」の表、その下に「取り消す」を出す。「選択」はその商品キーを指定済みのキー（`product_code`）で引き直して数量欄へ進む。「取り消す」は候補を消し、保存の成功の時と同じく検索欄を空にしてからフォーカスを戻し（次に読む番号を前の番号につなげない）、`save_stock_count` を呼ばない（UI-10-D11・D12）。数量欄は選ぶまで出さない |
+| `find_stocktake_item` が `refused`（割当の合わない番号。③） | 検索欄の下に warning の Alert（icon と文字。`aria-label="割当の合わない番号"`）で、題「この番号は数えられません」、本文「控えを戻した後の店内コードの割当が合いません。」と品名（無ければ商品キー）・商品コード・番号・原因の文（`src/lib/allocation-cause.ts` の `describeAllocationIssue`。整合性チェック〈75〉と同じ文）、復元の画面への link「復元の画面を開く」（`/settings/backup`）を出す。数量欄へ進まず、`save_stock_count` を呼ばない |
+| `find_stocktake_item` が `not_found`（棚卸し対象に存在しないコード/JAN） | 検索欄直下に「この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます」を表示する。エラー扱いにせず次の入力を受け付ける。 |
 | UI 送信前（`actual_count` が空欄または空白のみ） | FieldError「数量を入力してください」。backend には到達しない（wire は `i64` で空欄の概念を持たない）。 |
 | UI 送信前（数量の形・範囲、未来の日付） | 発生源直近の FieldError（「0以上の数値を入力してください」、m は「数量は0以上で、小数は2桁までの m で入力してください」、「数が大きすぎます」、「未来の日付には保存できません」。DSR-03）。送信しない。 |
 | `stocktake_guard`（`complete_stocktake` の `completion_blocked`） | §73.7 の 4。確認の窓を経て理由ごとの一覧を出し、一覧 query（`itemsRoot`）を invalidate/再取得する。未知の code は窓を閉じて message を上部 Alert に出し、完了として扱わない（40）。 |
@@ -369,7 +371,7 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 | 確定確認ダイアログ `next_year_changed` の後（D-178） | 翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください（BIZ の文） |
 | 結果画面 基準日（D-167） | 基準日: {YYYY-MM-DD} |
 | 確定確認ダイアログ sr-only description（UI-10-D10、実装レビュー P2 是正） | 「確定すると取り消せません。」+ warning Alert 本文（`aria-describedby` に不可逆性 title を含める） |
-| 対象なし（find_stocktake_item None） | この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます |
+| 対象なし（find_stocktake_item `not_found`） | この商品は棚卸しの対象にありません。商品コードまたはJANを確認してください。新しく登録した商品は自動で追加されます |
 | 結果画面 見出し | 棚卸し結果 |
 | 結果画面 total_cost ラベル | 仕入原価総額 |
 | 結果画面 前回比較カード ラベル（UI-10-D10） | 前回の棚卸し（`formatCountedAt(completed_at)`、`T`→スペース変換） |
@@ -410,7 +412,8 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - 検索/スキャン入力で `find_stocktake_item` が呼ばれ、解決成功で数量入力へフォーカス移動 → `save_stock_count` が該当の商品と `stocktake_item_id` で 1 回呼ばれる（UI-10-D2）
 - 検索欄・数量入力欄とも、IME 変換確定の Enter（`isComposing: true`）では `find_stocktake_item` / `save_stock_count` が呼ばれない（UI-10-D2 契約監査追記2、Codex レビュー P2 是正）
 - 画面表示時は検索/スキャン欄に自動フォーカスし、数の保存の成功後は検索/スキャン欄へフォーカスが戻る（連続 HID スキャン運用の検証、UI-10-D11、実装漏れ是正）
-- `find_stocktake_item` が `None` → `searchProducts` で商品名検索にフォールバックする。0 件は「棚卸しの対象にありません」文言が表示され `save_stock_count` は呼ばれない、1 件は自動的にその `product_code` で再解決して選択（数量欄へフォーカス移動）、複数件は候補テーブルが表示され選択操作で解決する（UI-10-D2 契約監査追記）
+- 共有の元JAN（`candidates`）では候補の表が出て数量欄へ進まず、「選択」で指定済みの商品キー（`product_code`）として引き直して数量欄へ進み、「取り消す」で検索欄へ戻って `save_stock_count` が呼ばれない。割当の合わない番号（`refused`）では理由と復元の画面への link が出て数量欄へ進まない。候補の click・品名で 1 件・直リンクは `{ kind: "product_code" }` を渡す（③、stocktake_select）
+- `find_stocktake_item` が `not_found` → `searchProducts` で商品名検索にフォールバックする。0 件は「棚卸しの対象にありません」文言が表示され `save_stock_count` は呼ばれない、1 件は自動的にその `product_code` で再解決して選択（数量欄へフォーカス移動）、複数件は候補テーブルが表示され選択操作で解決する（UI-10-D2 契約監査追記）
 - counted 済み商品を再度指定 → 入力 → 確認ダイアログなしで `save_stock_count` が呼ばれる（UI-10-D2）
 - 進捗表示が `progress.counted_items` / `total_items` の値と一致し、`Progress` の value が同じ比率で表示される（UI-10-D10）
 - 一覧の在庫列は `current_stock` を表示し（`system_stock` ではない）、差異列は BIZ の `difference` を出す（画面で計算しない）。未入力行の最終カウントの列は「—」（前の計数を持ち業務日のある未入力行も「—」）。差異の列は BIZ の `difference` で、効く計数が無ければ「—」になる（BIZ は業務日と差異を同じ効く計数から作るので、前の計数を持つ未入力行の差異は数。35「読取り」）。最終カウントは保存の時刻でなく効く計数の業務日を出す（画面の小口の lane）。`system_stock !== current_stock` のケースで在庫列と差異列の数値が矛盾しないことを検証する（UI-10-D10、実装レビュー P2 是正）
@@ -486,3 +489,4 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | 2026-12-02 | 「確定できません」の窓の Final Review round 1 の是正（PR #326） | §73.7 の 3 に押したその場からの送信の lock と自動で閉じる動きの間の表示、§73.7 の 4・§73.10 に「取り込んでいない精算がある」の件数を添えないこと（TD-1007）、§73.10 の warning Alert を確認の窓の中身を出している間に限ることを書いた |
 | 2026-12-02 | 「確定できません」の窓の Final の closure round 2 の是正（PR #326） | UI-10-D10 の「`AlertDialogContent` 直下に常時 warning Alert」を §73.7 の 2 への参照に置き換えた |
 | 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 冒頭の節に翌年請求の品の案内と完了の確認の翌年の分の行を足し、UI-10-D4 に翌年の分の読取り・「年内の仕入れ」の選択・名指し・`next_year_changed` を置いた。§73.7・§73.8・§73.9・§73.10・§73.12 を合わせた。#326 の「応答は確認の窓で受ける」と合わせ、`next_year_changed` では窓を開いたまま読み直す（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)） |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | `find_stocktake_item` の引数と結果を `StocktakeItemQuery`・`StocktakeItemLookup` の欄の名で書き、§73.9 に共有の元JAN の候補の表（選ぶまで数えない・取り消すと検索欄へ戻る）と割当の合わない番号の理由と復元の画面への入口の文を足した（文の最後の形は L3 で owner が見て決める） |

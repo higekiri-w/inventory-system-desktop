@@ -676,7 +676,7 @@ fn test_daily_report_req401_snapshot_change_requires_repreview_without_side_effe
     let error = commit_daily_report_import(&mut conn, stale.cached_preview, false, _dir.path())
         .unwrap_err();
     assert!(
-        matches!(error, BizError::ImportError(ref message) if message == "同日の取込み状況が変わりました。再度プレビューしてください")
+        matches!(error, BizError::PreviewChanged { cause, fix } if format!("{cause}{fix}") == "同日の取込み状況が変わりました。再度プレビューしてください")
     );
     let after: i64 = conn
         .query_row("SELECT COUNT(*) FROM daily_report_imports", [], |row| {
@@ -739,7 +739,7 @@ fn test_daily_report_req401_snapshot_replace_requires_repreview_without_side_eff
         .unwrap_err();
 
     assert!(
-        matches!(error, BizError::ImportError(ref message) if message == "同日の取込み状況が変わりました。再度プレビューしてください")
+        matches!(error, BizError::PreviewChanged { cause, fix } if format!("{cause}{fix}") == "同日の取込み状況が変わりました。再度プレビューしてください")
     );
     assert_eq!(write_surface(&conn), before);
 }
@@ -4191,7 +4191,36 @@ fn snapshot_of(
         ej_unreadable_files: Vec::new(),
         z004_files: Vec::new(),
         z004_unreadable_files: Vec::new(),
+        z004_target_hashes: Default::default(),
+        z004_rows_by_hash: Default::default(),
+        z004_unresolved: Vec::new(),
+        committed_z004_hashes: Default::default(),
     }
+}
+
+/// 手で組んだ snapshot の、読取りの時の Z004 の対象・行・選ぶ行を、今の DB で scan と同じ `scan_z004` から埋める
+/// （読取りの直後に押したのと同じ。DB を読めないときはそのまま返し、一括の DB の失敗を確かめられるようにする）
+fn as_scanned(
+    conn: &crate::db::DbConnection,
+    mut snapshot: DailyReportSdScanSnapshot,
+) -> DailyReportSdScanSnapshot {
+    if let Ok(scanned) = super::bulk::scan_z004(conn, &snapshot.z004_files) {
+        snapshot.z004_target_hashes = scanned.target_hashes;
+        snapshot.z004_rows_by_hash = scanned.rows_by_hash;
+        snapshot.z004_unresolved = scanned.unresolved;
+    }
+    snapshot
+}
+
+/// 読取りの直後に、回答なしで「まとめて取り込む」を押す
+fn bulk(
+    conn: &mut crate::db::DbConnection,
+    snapshot: &DailyReportSdScanSnapshot,
+    app_data_dir: &std::path::Path,
+    today: chrono::NaiveDate,
+) -> Result<RegisterSdBulkResult, BizError> {
+    let snapshot = as_scanned(conn, snapshot.clone());
+    commit_register_sd_bulk_import(conn, &snapshot, &[], app_data_dir, today)
 }
 
 /// 一括の今日（32 の知らせ。どの fixture の精算日より後）
@@ -4283,8 +4312,7 @@ fn test_req401_bulk_imports_bundles_oldest_settlement_first() {
         ],
         Vec::new(),
     );
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -4331,8 +4359,7 @@ fn test_req401_bulk_same_settlement_prefers_xz_every_time() {
             ],
             Vec::new(),
         );
-        let result =
-            commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+        let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
         let keys: Vec<&str> = result
             .items
             .iter()
@@ -4375,8 +4402,7 @@ fn test_req401_bulk_lowercase_xz_is_the_sales_folder() {
         ],
         Vec::new(),
     );
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
     let RegisterSdBulkSource::DailyReport { candidate_key, .. } = &result.items[0].source else {
         panic!("{:?}", result.items[0].source);
     };
@@ -4423,7 +4449,7 @@ fn test_req401_bulk_business_rejection_continues() {
         vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])],
     );
     let app = dir.path().join("app");
-    let result = commit_register_sd_bulk_import(&mut conn, &snapshot, &app, bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, &app, bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -4474,7 +4500,7 @@ fn test_req401_bulk_stops_at_commit_stage_failure() {
         ],
         vec![sd_ej("XZ_BKUP\\EJ260402_0001.TXT", &["000101"])],
     );
-    let result = commit_register_sd_bulk_import(&mut conn, &snapshot, &app, bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, &app, bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -4513,8 +4539,7 @@ fn test_req401_bulk_needs_individual_confirmation_for_null_settlement_day() {
         )],
         Vec::new(),
     );
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [("2026-03-21".to_string(), "confirm")]
@@ -4532,9 +4557,7 @@ fn test_req401_bulk_ej_log_counts_scan_unreadable_files() {
         vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])],
     );
     snapshot.ej_unreadable_files = vec!["EJ260320_0001.TXT".to_string()];
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
-            .unwrap();
+    let result = bulk(&mut conn, &snapshot, &dir.path().join("app"), bulk_today()).unwrap();
     let RegisterSdBulkOutcome::ImportedEj(ej) = &result.items[0].outcome else {
         panic!("{:?}", result.items[0].outcome);
     };
@@ -4602,7 +4625,7 @@ fn test_req401_scan_without_ej_has_no_ej_item() {
     );
     let result = scan_selected(&conn, &root, day("2026-03-25")).unwrap();
     assert_eq!(result.scan.ej, None);
-    let bulk = commit_register_sd_bulk_import(
+    let bulk = bulk(
         &mut conn,
         &result.snapshot,
         &dir.path().join("app"),
@@ -4969,8 +4992,7 @@ fn test_bulk_req401_z004_order_by_settlement_no() {
         ],
         &["XZ\\2026\\03\\Z004_23 .CSV"],
     );
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5004,8 +5026,7 @@ fn test_bulk_req401_z004_same_key_xz_first() {
             ],
             &[],
         );
-        let result =
-            commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+        let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
         let paths: Vec<&str> = result
             .items
             .iter()
@@ -5052,9 +5073,7 @@ fn test_bulk_req401_z004_rejection_skips_and_continues() {
         &[],
     );
     snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])];
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
-            .unwrap();
+    let result = bulk(&mut conn, &snapshot, &dir.path().join("app"), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5084,7 +5103,7 @@ fn test_bulk_req401_z004_copy_failure_stops() {
         &[],
     );
     snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])];
-    let result = commit_register_sd_bulk_import(&mut conn, &snapshot, &app, bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, &app, bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5125,9 +5144,7 @@ fn test_bulk_req401_z004_commit_db_failure_stops() {
     )
     .unwrap();
     let snapshot = z004_two_and_ej();
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
-            .unwrap();
+    let result = bulk(&mut conn, &snapshot, &dir.path().join("app"), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5154,12 +5171,18 @@ fn test_bulk_req401_z004_preview_db_failure_stops() {
     // REQ-401 / BIZ-08-D7 §37.10 手順 3・5: preview の段の DB の失敗（JAN の引き当ての読取り）は Failed で止まり、
     // 後の Z004 と EJ は NotAttempted
     let (dir, mut conn) = z004_db(&["2026-03-10"]);
+    // SD を読んだ後（読取りの時の対象と行がそろった後）に、番号の引き当ての読取りが壊れる
+    let snapshot = as_scanned(&conn, z004_two_and_ej());
     conn.execute_batch("ALTER TABLE products RENAME COLUMN jan_code TO jan_code_renamed;")
         .unwrap();
-    let snapshot = z004_two_and_ej();
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
-            .unwrap();
+    let result = commit_register_sd_bulk_import(
+        &mut conn,
+        &snapshot,
+        &[],
+        &dir.path().join("app"),
+        bulk_today(),
+    )
+    .unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5191,9 +5214,7 @@ fn test_bulk_req401_z004_target_read_failure_commits_nothing() {
         Vec::new(),
     );
     snapshot.z004_files = vec![sd_z004("XZ\\2026\\03\\Z004_21 .CSV", 10, "2026-03-21")];
-    let error =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, &dir.path().join("app"), bulk_today())
-            .unwrap_err();
+    let error = bulk(&mut conn, &snapshot, &dir.path().join("app"), bulk_today()).unwrap_err();
     assert!(matches!(error, BizError::DatabaseError(_)), "{error:?}");
     assert_eq!(count_rows(&conn, "daily_report_imports"), 0);
     assert_eq!(count_rows(&conn, "csv_imports"), 0);
@@ -5213,7 +5234,7 @@ fn test_bulk_req401_z004_partial_carries_skipped_count() {
             ("4999999999993", "未登録", 1, 100),
         ],
     );
-    let result = commit_register_sd_bulk_import(
+    let result = bulk(
         &mut conn,
         &z004_snapshot(vec![file], &[]),
         dir.path(),
@@ -5255,7 +5276,7 @@ fn test_bulk_req401_daily_failure_marks_z004_not_attempted() {
         10,
         "2026-03-21",
     )];
-    let result = commit_register_sd_bulk_import(&mut conn, &snapshot, &app, bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, &app, bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5278,9 +5299,7 @@ fn test_bulk_req401_z004_already_imported_no_item() {
     let scanned = scan_selected(&conn, &root, day("2026-03-25")).unwrap();
     assert_eq!(scanned.scan.z004_new_count, 1);
     commit_bytes(&mut conn, bytes, "Z004_20 .CSV").unwrap();
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &scanned.snapshot, dir.path(), bulk_today())
-            .unwrap();
+    let result = bulk(&mut conn, &scanned.snapshot, dir.path(), bulk_today()).unwrap();
     assert!(result.items.is_empty(), "{:?}", bulk_outline(&result));
     assert_eq!(result.z004_new_count, 0);
     assert_eq!(count_rows(&conn, "csv_imports"), 1);
@@ -5298,9 +5317,7 @@ fn test_bulk_req401_z004_rolled_back_not_reimported() {
         &z004_on_sd(10, "2026-03-20", &SALE),
     );
     let first = scan_selected(&conn, &root, day("2026-03-25")).unwrap();
-    let imported =
-        commit_register_sd_bulk_import(&mut conn, &first.snapshot, dir.path(), bulk_today())
-            .unwrap();
+    let imported = bulk(&mut conn, &first.snapshot, dir.path(), bulk_today()).unwrap();
     let RegisterSdBulkOutcome::ImportedZ004(result) = &imported.items[0].outcome else {
         panic!("{:?}", imported.items[0].outcome);
     };
@@ -5308,8 +5325,7 @@ fn test_bulk_req401_z004_rolled_back_not_reimported() {
 
     let again = scan_selected(&conn, &root, day("2026-03-25")).unwrap();
     assert_eq!(again.scan.z004_new_count, 0);
-    let bulk = commit_register_sd_bulk_import(&mut conn, &again.snapshot, dir.path(), bulk_today())
-        .unwrap();
+    let bulk = bulk(&mut conn, &again.snapshot, dir.path(), bulk_today()).unwrap();
     assert!(bulk.items.is_empty(), "{:?}", bulk_outline(&bulk));
     assert_eq!(bulk.z004_new_count, 0);
     assert_eq!(count_rows(&conn, "csv_imports"), 1);
@@ -5334,7 +5350,7 @@ fn test_bulk_req401_z004_moves_stock_and_recheck() {
     .unwrap();
     let mut file = sd_z004("XZ\\2026\\03\\Z004_20 .CSV", 10, "2026-03-20");
     file.bytes = z004_on_sd(10, "2026-03-20", &[(Z004_JAN, "商品A", 2, 200)]);
-    let result = commit_register_sd_bulk_import(
+    let result = bulk(
         &mut conn,
         &z004_snapshot(vec![file], &[]),
         dir.path(),
@@ -5360,7 +5376,7 @@ fn test_bulk_req401_z004_moves_stock_and_recheck() {
 /// G1〜G3 の DB（商品を D と D+2 に登録。境の日は D）の一括で、精算日 `date` の Z004 1 本の結果
 fn bulk_one_z004_around_first_product(date: &str) -> (RegisterSdBulkResult, i64) {
     let (dir, mut conn) = z004_db(&["2026-03-10", "2026-03-12"]);
-    let result = commit_register_sd_bulk_import(
+    let result = bulk(
         &mut conn,
         &z004_snapshot(vec![sd_z004("XZ\\2026\\03\\Z004_20 .CSV", 10, date)], &[]),
         dir.path(),
@@ -5414,8 +5430,7 @@ fn test_bulk_req401_z004_no_products_skips_dated_files() {
         ],
         &["XZ\\2026\\03\\Z004_22 .CSV"],
     );
-    let result =
-        commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+    let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
     assert_eq!(
         bulk_outline(&result),
         [
@@ -5460,8 +5475,7 @@ fn test_bulk_req401_z004_invalid_calendar_date_named() {
             vec![sd_z004("XZ\\2026\\03\\Z004_20 .CSV", 10, "2026-02-30")],
             &[],
         );
-        let result =
-            commit_register_sd_bulk_import(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
+        let result = bulk(&mut conn, &snapshot, dir.path(), bulk_today()).unwrap();
         assert_eq!(
             bulk_outline(&result),
             [("2026-02-30".to_string(), "skipped")],
@@ -5473,5 +5487,659 @@ fn test_bulk_req401_z004_invalid_calendar_date_named() {
             "{label}"
         );
         assert_eq!(result.z004_new_count, 1, "{label}");
+    }
+}
+
+// -----------------------------------------------------------------------
+// ③ SD の一括取込みの選ぶ行と回答とやり直し（37 §37.9 手順 10・§37.10、45 §45.6a・§45.6c、TD-1247。
+// Plan Packet instore-code-sales（docs/plans、2026-12-16） の sd_scan_rows・sd_bulk_answers・sd_bulk_retry ほか）
+// -----------------------------------------------------------------------
+
+mod instore_sd {
+    use super::*;
+    use crate::biz::csv_import_service::test_support::{
+        choose, create_test_product_with_jan, undecidable, LAYOUT_A_FIRST_DATA_LINE as L,
+    };
+    use crate::biz::csv_import_service::{
+        get_csv_import_record, CsvImportErrorType, RowAnswer, RowCandidates, RowClass,
+    };
+    use crate::biz::instore_code::{reserve_for_test, AssignmentRefusalReason, NumberCandidate};
+    use crate::db::return_repo::{ReturnDirection, ReturnExchangeType};
+
+    const J1: &str = "4900000000028";
+    const NORMAL: &str = "4912345678901";
+
+    fn hash(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    /// 最初の商品の登録日が 2026-03-01 の DB に、同じ元JAN の在庫連動の 2 品（赤・青）を足す
+    fn shared_db() -> (tempfile::TempDir, crate::db::DbConnection) {
+        let (dir, conn) = z004_db(&["2026-03-01"]);
+        create_test_product_with_jan(&conn, "S-RED", J1, 10, true);
+        create_test_product_with_jan(&conn, "S-BLUE", J1, 10, true);
+        (dir, conn)
+    }
+
+    fn stock(conn: &crate::db::DbConnection, code: &str) -> i64 {
+        conn.query_row(
+            "SELECT stock_quantity FROM products WHERE product_code = ?1",
+            [code],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn file(
+        relative: &str,
+        settlement_no: i64,
+        date: &str,
+        rows: &[(&str, &str, i32, i32)],
+    ) -> SdSourceFile {
+        SdSourceFile {
+            sd_relative_path: relative.to_string(),
+            bytes: z004_on_sd(settlement_no, date, rows),
+        }
+    }
+
+    fn answers(file: &SdSourceFile, answers: Vec<RowAnswer>) -> FileAnswers {
+        FileAnswers {
+            file_hash: hash(&file.bytes),
+            answers,
+        }
+    }
+
+    fn press(
+        conn: &mut crate::db::DbConnection,
+        snapshot: &DailyReportSdScanSnapshot,
+        answers: &[FileAnswers],
+        app: &Path,
+    ) -> RegisterSdBulkResult {
+        commit_register_sd_bulk_import(conn, snapshot, answers, app, bulk_today()).unwrap()
+    }
+
+    fn import_id_of(result: &RegisterSdBulkResult, index: usize) -> i64 {
+        match &result.items[index].outcome {
+            RegisterSdBulkOutcome::ImportedZ004(import) => import.csv_import_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn table_counts(conn: &crate::db::DbConnection) -> Vec<(String, i64)> {
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        tables
+            .into_iter()
+            .map(|table| {
+                let count = count_rows(conn, &format!("\"{table}\""));
+                (table, count)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_sd_scan_rows_req401_unresolved_and_snapshot_rows_come_from_one_result() {
+        // REQ-401 / 37 §37.9 手順 10 / TD-1247 (1) / AC9 の 1・3: 共有の元JAN の行は選ぶ行として file の hash ごとに返り、
+        // 画面の候補と z004_rows_by_hash の同じ行の候補は同じ。候補が 0 件の行も rows_by_hash に残り、割当の合わない
+        // 番号の行は割当の拒否（元JAN で救わない）。一括の対象でない file の行は無い。読取りは DB のどの表も変えない
+        let (dir, conn) = shared_db();
+        let gone = reserve_for_test(&conn, "S-GONE", 1, 1, 1);
+        create_test_product_with_jan(&conn, "S-RESCUE", &gone, 10, true);
+        let root = sd_root_at(&dir.path().join("sd"));
+        let ten = z004_on_sd(
+            10,
+            "2026-03-20",
+            &[
+                (J1, "共有", 1, 100),
+                ("4900000000066", "未登録", 1, 100),
+                (&gone, "欠け", 1, 100),
+                (NORMAL, "単独", 1, 100),
+            ],
+        );
+        let eleven = z004_on_sd(11, "2026-03-21", &[(NORMAL, "単独", 1, 100)]);
+        // 最初の商品の登録日以前の精算は一括の対象でない
+        let early = z004_on_sd(5, "2026-03-01", &[(J1, "共有", 1, 100)]);
+        put_sd(&root, "XZ\\2026\\03\\Z004_20 .CSV", &ten);
+        put_sd(&root, "XZ\\2026\\03\\Z004_21 .CSV", &eleven);
+        put_sd(&root, "XZ\\2026\\03\\Z004_01 .CSV", &early);
+        let before = table_counts(&conn);
+
+        let result = scan_selected(&conn, &root, day("2026-03-25")).unwrap();
+
+        assert_eq!(table_counts(&conn), before);
+        let candidates = vec![
+            NumberCandidate {
+                product_code: "S-BLUE".into(),
+                name: "テスト商品 S-BLUE".into(),
+                instore_code: None,
+            },
+            NumberCandidate {
+                product_code: "S-RED".into(),
+                name: "テスト商品 S-RED".into(),
+                instore_code: None,
+            },
+        ];
+        assert_eq!(
+            result.scan.z004_unresolved,
+            [SdUnresolvedFile {
+                file_hash: hash(&ten),
+                sd_relative_path: "XZ\\2026\\03\\Z004_20 .CSV".into(),
+                settlement_date: "2026-03-20".into(),
+                rows: vec![crate::biz::csv_import_service::UnresolvedRow {
+                    line_no: L,
+                    normalized_jan: J1.into(),
+                    quantity: 1,
+                    amount: 100,
+                    candidates: candidates.clone(),
+                }],
+            }]
+        );
+        assert_eq!(result.scan.z004_new_count, 2);
+        let snapshot = &result.snapshot;
+        assert_eq!(
+            snapshot.z004_target_hashes,
+            [hash(&ten), hash(&eleven)].into_iter().collect()
+        );
+        assert_eq!(snapshot.z004_rows_by_hash.len(), 2);
+        let rows = &snapshot.z004_rows_by_hash[&hash(&ten)];
+        assert_eq!(rows[0].candidates, RowCandidates::Products(candidates));
+        assert_eq!(rows[1].candidates, RowCandidates::Products(Vec::new()));
+        assert!(matches!(
+            &rows[2].candidates,
+            RowCandidates::Refused(refusal) if refusal.reason == AssignmentRefusalReason::ProductMissing
+        ));
+        assert_eq!(snapshot.z004_unresolved, result.scan.z004_unresolved);
+        assert!(snapshot.committed_z004_hashes.is_empty());
+    }
+
+    #[test]
+    fn test_sd_scan_rows_req401_files_refused_before_commit_ask_no_answers() {
+        // REQ-401 / 37 §37.9 手順 10a / 32 §15.3 手順 2a・3: 確定の前の検査で必ず拒まれる file（10,001 行、精算日が暦に無い）は、
+        // 共有の元JAN の行があっても選ぶ行を返さない。回答なしで押すと、ほかの file は取り込まれ、拒まれる file は
+        // 一括の結果に拒否の文で残る
+        let many = vec![(J1, "共有", 1, 100); 10_001];
+        for (label, refused, message) in [
+            (
+                "10,001 行",
+                file("XZ\\2026\\03\\Z004_21 .CSV", 11, "2026-03-21", &many),
+                "データ行数が上限（10,000行）を超えています",
+            ),
+            (
+                "暦に無い精算日",
+                file(
+                    "XZ\\2026\\03\\Z004_21 .CSV",
+                    11,
+                    "2026-02-30",
+                    &[(J1, "共有", 1, 100)],
+                ),
+                "精算日が不正な日付です: 2026-02-30",
+            ),
+        ] {
+            let (dir, mut conn) = shared_db();
+            let good = file(
+                "XZ\\2026\\03\\Z004_20 .CSV",
+                10,
+                "2026-03-20",
+                &[(NORMAL, "単独", 1, 100)],
+            );
+            let snapshot = as_scanned(&conn, z004_snapshot(vec![good, refused.clone()], &[]));
+            assert!(snapshot.z004_unresolved.is_empty(), "{label}");
+            assert!(
+                snapshot.z004_target_hashes.contains(&hash(&refused.bytes)),
+                "{label}"
+            );
+            let result = press(&mut conn, &snapshot, &[], &dir.path().join("app"));
+            assert_eq!(result.retry, None, "{label}");
+            assert_eq!(
+                result
+                    .items
+                    .iter()
+                    .map(|item| match &item.outcome {
+                        RegisterSdBulkOutcome::Skipped { message } => message.as_str(),
+                        RegisterSdBulkOutcome::ImportedZ004(_) => "imported_z004",
+                        other => panic!("{label}: {other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+                ["imported_z004", message],
+                "{label}"
+            );
+            assert_eq!(count_rows(&conn, "csv_imports"), 1, "{label}");
+        }
+    }
+
+    /// 2 本の Z004（精算 10・11。どちらも行番号 L に共有の行）と EJ 1 本。11 には決められない・相殺の疑い・割当の不一致の行
+    fn two_with_shared(
+        conn: &mut crate::db::DbConnection,
+    ) -> (DailyReportSdScanSnapshot, SdSourceFile, SdSourceFile) {
+        create_test_product_with_jan(conn, "S-OFF-A", "4900000000059", 10, true);
+        create_test_product_with_jan(conn, "S-OFF-B", "4900000000059", 10, true);
+        crate::biz::inventory_service::create_return(
+            conn,
+            crate::biz::inventory_service::ReturnCreateRequest {
+                idempotency_key: "s-off".into(),
+                return_type: ReturnExchangeType::Return,
+                return_date: "2026-03-21".into(),
+                receipt_image_path: None,
+                note: None,
+                items: vec![crate::biz::inventory_service::ReturnItemInput {
+                    product_code: "S-OFF-A".into(),
+                    direction: ReturnDirection::In,
+                    quantity: 1,
+                    register_processed: true,
+                }],
+            },
+        )
+        .unwrap();
+        let gone = reserve_for_test(conn, "S-GONE2", 1, 2, 1);
+        let ten = file(
+            "XZ\\2026\\03\\Z004_20 .CSV",
+            10,
+            "2026-03-20",
+            &[(J1, "共有", 1, 100), (NORMAL, "単独", 1, 100)],
+        );
+        let eleven = file(
+            "XZ\\2026\\03\\Z004_21 .CSV",
+            11,
+            "2026-03-21",
+            &[
+                (J1, "共有", 1, 100),
+                ("4900000000059", "相殺", 0, 0),
+                (&gone, "欠け", 1, 100),
+                (NORMAL, "単独", 1, 100),
+            ],
+        );
+        let mut snapshot = z004_snapshot(vec![ten.clone(), eleven.clone()], &[]);
+        snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260322_0001.TXT", &["000101"])];
+        (as_scanned(conn, snapshot), ten, eleven)
+    }
+
+    #[test]
+    fn test_sd_bulk_answers_req401_answers_work_per_file_hash() {
+        // REQ-401 / 37 §37.10 / 45 §45.6c / AC5 / AC9 の 2: 回答は file の hash ごとに効く。片方の file への回答だけでは
+        // 何も確定しない。読取りに無い hash への回答は受けない。両方に答えると日報 → Z004 → EJ の順で確定し、
+        // 決められない行には売上も在庫の動きも無い。新しい 3 種の行エラーは記録の詳細で見分けられる
+        let (dir, mut conn) = shared_db();
+        let (snapshot, ten, eleven) = two_with_shared(&mut conn);
+        let app = dir.path().join("app");
+
+        let only_ten = press(
+            &mut conn,
+            &snapshot,
+            &[answers(&ten, vec![choose(L, "S-RED")])],
+            &app,
+        );
+        assert!(only_ten.items.is_empty());
+        assert_eq!(only_ten.retry, Some(RetryKind::Reread));
+        let unknown = FileAnswers {
+            file_hash: "f".repeat(64),
+            answers: vec![choose(L, "S-RED")],
+        };
+        let with_unknown = press(
+            &mut conn,
+            &snapshot,
+            &[
+                answers(&ten, vec![choose(L, "S-RED")]),
+                answers(&eleven, vec![undecidable(L)]),
+                unknown,
+            ],
+            &app,
+        );
+        assert!(with_unknown.items.is_empty());
+        assert_eq!(count_rows(&conn, "csv_imports"), 0);
+
+        let result = press(
+            &mut conn,
+            &snapshot,
+            &[
+                answers(&ten, vec![choose(L, "S-RED")]),
+                answers(&eleven, vec![undecidable(L)]),
+            ],
+            &app,
+        );
+        assert_eq!(
+            bulk_outline(&result),
+            [
+                ("2026-03-20".to_string(), "imported_z004"),
+                ("2026-03-21".to_string(), "imported_z004"),
+                ("EJ".to_string(), "imported_ej"),
+            ]
+        );
+        assert_eq!(result.retry, None);
+        assert_eq!(
+            result.committed_z004_hashes,
+            [hash(&ten.bytes), hash(&eleven.bytes)]
+        );
+        assert_eq!((stock(&conn, "S-RED"), stock(&conn, "S-BLUE")), (9, 10));
+        let id = import_id_of(&result, 1);
+        let sold_lines: Vec<i64> = conn
+            .prepare("SELECT source_line_no FROM sale_records WHERE csv_import_id = ?1 ORDER BY source_line_no")
+            .unwrap()
+            .query_map([id], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(sold_lines, [(L + 3) as i64]);
+        let types: Vec<(usize, CsvImportErrorType)> = get_csv_import_record(&conn, id)
+            .unwrap()
+            .error_rows
+            .into_iter()
+            .map(|row| (row.line_no, row.error_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                (L, CsvImportErrorType::Undecidable),
+                (L + 1, CsvImportErrorType::PossibleOffset),
+                (L + 2, CsvImportErrorType::AssignmentMismatch),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_sd_bulk_answers_req401_files_without_unresolved_rows_import_with_empty_answers() {
+        // REQ-401 / 45 §45.6c: 選ぶ行の無い file は、回答が空でも今までどおり取り込む
+        let (dir, mut conn) = z004_db(&["2026-03-10"]);
+        let snapshot = as_scanned(
+            &conn,
+            z004_snapshot(
+                vec![sd_z004("XZ\\2026\\03\\Z004_20 .CSV", 10, "2026-03-20")],
+                &[],
+            ),
+        );
+        let result = press(&mut conn, &snapshot, &[], &dir.path().join("app"));
+        assert_eq!(
+            bulk_outline(&result),
+            [("2026-03-20".to_string(), "imported_z004")]
+        );
+        assert_eq!(result.retry, None);
+    }
+
+    #[test]
+    fn test_sd_bulk_retry_req401_press_again_skips_committed_and_reread_on_change() {
+        // REQ-401 / 37 §37.10 手順 1 (b)・3 / TD-1247 (2)・(3) / AC5 / AC9 の 4・5: 1 本目が確定し 2 本目が写しの失敗で
+        // 止まると「もう一度押す」で、結果に 1 本目の hash がある（失敗・飛ばした項目は数えない）。済んだ hash を引いて
+        // 比べるので、同じ読取りの押し直しは 1 本目を飛ばして続きを入れ、1 本目への回答は余りとして拒む。
+        // 別の経路（Z004 のタブ）で確定した file は、この読取りの確定済みに数えず「SD を読み直す」で全体を拒む
+        let (dir, mut conn) = shared_db();
+        let gone = reserve_for_test(&conn, "S-GONE3", 1, 3, 1);
+        let ten = file(
+            "XZ\\2026\\03\\Z004_20 .CSV",
+            10,
+            "2026-03-20",
+            &[(J1, "共有", 1, 100), (&gone, "欠け", 1, 100)],
+        );
+        let eleven = file(
+            "XZ\\2026\\04\\Z004_01 .CSV",
+            11,
+            "2026-04-01",
+            &[(J1, "共有", 1, 100)],
+        );
+        let legacy = SdSourceFile {
+            sd_relative_path: "XZ\\2026\\03\\Z004_19 .CSV".into(),
+            bytes: crate::biz::csv_import_service::test_support::make_conventional_z004_bytes(
+                "2026-03-19",
+                &[(NORMAL, "従来", 1, 100)],
+            ),
+        };
+        let mut snapshot = as_scanned(
+            &conn,
+            z004_snapshot(vec![legacy, ten.clone(), eleven.clone()], &[]),
+        );
+        let app = dir.path().join("app");
+        // 2 本目の写しの置き場所の folder の代わりに file を置き、写しを失敗させる
+        let blocker = app.join("pos-sources/casio-sr-s4000/sd/XZ/2026/04");
+        std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        std::fs::write(&blocker, b"x").unwrap();
+        let both = [
+            answers(&ten, vec![choose(L, "S-BLUE")]),
+            answers(&eleven, vec![choose(L, "S-RED")]),
+        ];
+
+        let first = press(&mut conn, &snapshot, &both, &app);
+        assert_eq!(
+            bulk_outline(&first),
+            [
+                ("2026-03-19".to_string(), "skipped"),
+                ("2026-03-20".to_string(), "imported_z004"),
+                ("2026-04-01".to_string(), "failed"),
+            ]
+        );
+        assert!(matches!(
+            first.items[2].outcome,
+            RegisterSdBulkOutcome::Failed(BizError::SourceCopyFailed(_))
+        ));
+        assert_eq!(first.retry, Some(RetryKind::PressAgain));
+        assert_eq!(first.committed_z004_hashes, [hash(&ten.bytes)]);
+        let RegisterSdBulkOutcome::ImportedZ004(partial) = &first.items[1].outcome else {
+            panic!();
+        };
+        assert_eq!(
+            partial.status,
+            crate::db::sales_repo::CsvImportStatus::CompletedPartial
+        );
+        // CMD-12 が同じ読取りの cache に足す
+        snapshot
+            .committed_z004_hashes
+            .extend(first.committed_z004_hashes.iter().cloned());
+        std::fs::remove_file(&blocker).unwrap();
+
+        let surplus = press(&mut conn, &snapshot, &both, &app);
+        assert!(surplus.items.is_empty() && surplus.retry == Some(RetryKind::Reread));
+        let again = press(
+            &mut conn,
+            &snapshot,
+            &[answers(&eleven, vec![choose(L, "S-RED")])],
+            &app,
+        );
+        assert_eq!(
+            bulk_outline(&again),
+            [
+                ("2026-03-19".to_string(), "skipped"),
+                ("2026-04-01".to_string(), "imported_z004"),
+            ]
+        );
+        assert_eq!(again.retry, None);
+        assert_eq!((stock(&conn, "S-RED"), stock(&conn, "S-BLUE")), (9, 9));
+        assert_eq!(count_rows(&conn, "csv_imports"), 2);
+    }
+
+    #[test]
+    fn test_sd_bulk_retry_req401_changes_after_scan_need_reread() {
+        // REQ-401 / TD-1247 (2) / AC5: 読取りの後に品を登録して候補が変わった file と、予約だけを変えた file は書かれず、
+        // やり直し方は「SD を読み直す」。読取りの後に対象が増減したら、日報も含めて何も書かずに全体を拒む
+        let (dir, mut conn) = shared_db();
+        create_test_product_with_jan(&conn, "S-OWN", "4999999999999", 10, true);
+        let own = reserve_for_test(&conn, "S-OWN", 1, 4, 1);
+        let app = dir.path().join("app");
+        let shared = file(
+            "XZ\\2026\\03\\Z004_20 .CSV",
+            10,
+            "2026-03-20",
+            &[(J1, "共有", 1, 100)],
+        );
+        let snapshot = as_scanned(&conn, z004_snapshot(vec![shared.clone()], &[]));
+        create_test_product_with_jan(&conn, "S-GREEN", J1, 10, true);
+        let result = press(
+            &mut conn,
+            &snapshot,
+            &[answers(&shared, vec![choose(L, "S-RED")])],
+            &app,
+        );
+        assert_eq!(
+            bulk_outline(&result),
+            [("2026-03-20".to_string(), "failed")]
+        );
+        assert!(matches!(
+            result.items[0].outcome,
+            RegisterSdBulkOutcome::Failed(BizError::PreviewChanged { .. })
+        ));
+        assert_eq!(result.retry, Some(RetryKind::Reread));
+        assert_eq!(count_rows(&conn, "csv_imports"), 0);
+
+        let instore = file(
+            "XZ\\2026\\03\\Z004_21 .CSV",
+            11,
+            "2026-03-21",
+            &[(&own, "固有", 1, 100)],
+        );
+        let snapshot = as_scanned(&conn, z004_snapshot(vec![instore], &[]));
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = 'S-OWN'",
+            [],
+        )
+        .unwrap();
+        let result = press(&mut conn, &snapshot, &[], &app);
+        assert_eq!(result.retry, Some(RetryKind::Reread));
+        assert_eq!(count_rows(&conn, "csv_imports"), 0);
+
+        // 読取りの後に、同じ file を Z004 のタブで確定した（対象が減った）
+        let tab = file(
+            "XZ\\2026\\03\\Z004_22 .CSV",
+            12,
+            "2026-03-22",
+            &[(NORMAL, "単独", 1, 100)],
+        );
+        let mut snapshot = z004_snapshot(vec![tab.clone()], &[]);
+        snapshot.files_by_candidate.insert(
+            "k".into(),
+            as_sd_files(
+                bundle("2026-03-22", "0005", "12000"),
+                "XZ\\2026\\03",
+                "22 .CSV",
+            ),
+        );
+        let snapshot = as_scanned(&conn, snapshot);
+        crate::biz::csv_import_service::test_support::commit_bytes(
+            &mut conn,
+            tab.bytes.clone(),
+            "tab",
+        )
+        .unwrap();
+        let daily_before = count_rows(&conn, "daily_report_imports");
+        let result = press(&mut conn, &snapshot, &[], &app);
+        assert!(result.items.is_empty());
+        assert_eq!(result.retry, Some(RetryKind::Reread));
+        assert_eq!(count_rows(&conn, "daily_report_imports"), daily_before);
+    }
+
+    #[test]
+    fn test_z004_offset_req401_sd_counts_planned_settlements_then_recomputes() {
+        // REQ-401 / 37 §37.9 手順 10a / 32 §15.4 手順 3 / AC3: 精算 10 が有効、11・12 が SD に別の日、対象の返品は 10 の日だけ、
+        // 12 に共有の 0/0。読取りの分け方は `scan_z004` が求めたものを見る。
+        // planned: 11 を予定に入れて読み、12 に疑いは無い。1 回の押下で 11・12 と後の EJ が確定し、履歴にも疑いは無い。
+        // skipped_at_commit: 読取りは planned と同じだが、確定の前の検査で 11 が飛ばされ、12 の履歴に疑いが出て、
+        // SD を読み直さずに 12 の正常な行と後の EJ が確定する。
+        // refused_at_scan: 11 は確定の前に必ず拒まれる（10,001 行）ので予定に入れず、読取りの時から 12 に疑いが出る
+        for case in ["planned", "skipped_at_commit", "refused_at_scan"] {
+            let skip_eleven = case == "skipped_at_commit";
+            let (dir, mut conn) = shared_db();
+            crate::biz::csv_import_service::test_support::commit_bytes(
+                &mut conn,
+                make_z004_bytes(10, "2026-03-10", &[(NORMAL, "単独", 1, 100)]),
+                "ten",
+            )
+            .unwrap();
+            crate::biz::inventory_service::create_return(
+                &mut conn,
+                crate::biz::inventory_service::ReturnCreateRequest {
+                    idempotency_key: "on-ten".into(),
+                    return_type: ReturnExchangeType::Return,
+                    return_date: "2026-03-10".into(),
+                    receipt_image_path: None,
+                    note: None,
+                    items: vec![crate::biz::inventory_service::ReturnItemInput {
+                        product_code: "S-RED".into(),
+                        direction: ReturnDirection::In,
+                        quantity: 1,
+                        register_processed: true,
+                    }],
+                },
+            )
+            .unwrap();
+            let eleven_rows = if case == "refused_at_scan" {
+                vec![(NORMAL, "単独", 1, 100); 10_001]
+            } else {
+                vec![(NORMAL, "単独", 1, 100)]
+            };
+            let eleven = file("XZ\\2026\\03\\Z004_11 .CSV", 11, "2026-03-11", &eleven_rows);
+            let twelve = file(
+                "XZ\\2026\\03\\Z004_12 .CSV",
+                12,
+                "2026-03-12",
+                &[(J1, "共有0", 0, 0), (NORMAL, "単独", 1, 100)],
+            );
+            let mut snapshot = z004_snapshot(vec![eleven, twelve.clone()], &[]);
+            snapshot.ej_files = vec![sd_ej("XZ_BKUP\\EJ260313_0001.TXT", &["000101"])];
+            let scanned =
+                crate::biz::daily_report_import_service::scan_z004(&conn, &snapshot.z004_files)
+                    .unwrap();
+            let at_scan = &scanned.classes_by_hash[&hash(&twelve.bytes)][0];
+            if case == "refused_at_scan" {
+                assert!(
+                    matches!(at_scan, RowClass::Error(row) if row.error_type == CsvImportErrorType::PossibleOffset),
+                    "{case}: {at_scan:?}"
+                );
+            } else {
+                assert!(matches!(at_scan, RowClass::Excluded), "{case}: {at_scan:?}");
+            }
+            let snapshot = as_scanned(&conn, snapshot);
+            if skip_eleven {
+                // 精算回数が小さいのに精算日が 11 より後の有効な取込み（32 の表の順 5 で 11 を拒む。12 は拒まない）
+                crate::db::sales_repo::insert_csv_import(
+                    &conn,
+                    &crate::db::sales_repo::NewCsvImport {
+                        settled_at: None,
+                        filename: "nine".into(),
+                        settlement_date: "2026-03-12".into(),
+                        file_hash: "nine".into(),
+                        total_items: 0,
+                        total_amount: 0,
+                        skipped_count: 0,
+                        status: "completed".into(),
+                        machine_no: "0001".into(),
+                        settlement_no: 9,
+                    },
+                )
+                .unwrap();
+            }
+            let result = press(&mut conn, &snapshot, &[], &dir.path().join("app"));
+            assert_eq!(
+                bulk_outline(&result),
+                [
+                    (
+                        "2026-03-11".to_string(),
+                        if case == "planned" {
+                            "imported_z004"
+                        } else {
+                            "skipped"
+                        }
+                    ),
+                    ("2026-03-12".to_string(), "imported_z004"),
+                    ("EJ".to_string(), "imported_ej"),
+                ]
+            );
+            let id = import_id_of(&result, 1);
+            let types: Vec<CsvImportErrorType> = get_csv_import_record(&conn, id)
+                .unwrap()
+                .error_rows
+                .into_iter()
+                .map(|row| row.error_type)
+                .collect();
+            assert_eq!(
+                types,
+                if case == "planned" {
+                    Vec::new()
+                } else {
+                    vec![CsvImportErrorType::PossibleOffset]
+                },
+                "{case}"
+            );
+        }
     }
 }

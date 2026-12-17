@@ -111,6 +111,9 @@ const scan: DailyReportSdScanView = {
   skipped_unknown_count: 0,
   z004_new_count: 0,
   z004_unreadable_count: 0,
+  z004_unresolved: [],
+  z004_answers: {},
+  bulk_retry: null,
   tidy_failure: null,
   ej: null,
   candidates: [
@@ -256,7 +259,10 @@ describe("dailyReportImportReducer UI-07-D15 REQ-401", () => {
         { status: "sd_list", scan: z004Only, scanToken: "scan-token" },
         { type: "bulk_started" },
       ),
-      { type: "bulk_succeeded", response: { items: [], z004_new_count: 0 } },
+      {
+        type: "bulk_succeeded",
+        response: { items: [], z004_new_count: 0, retry: null, committed_z004_hashes: [] },
+      },
     );
     if (folded.status !== "bulk_result") throw new Error("not bulk_result");
     expect(folded.scan.z004_new_count).toBe(0);
@@ -271,7 +277,7 @@ describe("dailyReportImportReducer UI-07-D15 REQ-401", () => {
     const bulk = (from: DailyReportImportState, items: RegisterSdBulkResponse["items"]) =>
       dailyReportImportReducer(dailyReportImportReducer(from, { type: "bulk_started" }), {
         type: "bulk_succeeded",
-        response: { items, z004_new_count: 0 },
+        response: { items, z004_new_count: 0, retry: null, committed_z004_hashes: [] },
       });
     const daily = (key: string): RegisterSdBulkResponse["items"][number]["source"] => ({
       type: "DailyReport",
@@ -332,5 +338,137 @@ describe("dailyReportImportReducer UI-07-D15 REQ-401", () => {
         filenames: [],
       }),
     ).toMatchObject({ status: "parsing", sdOrigin: { scan: second.scan } });
+  });
+});
+
+// sd_unresolved（55 UI-07-D17、37 §37.10）: 確定した Z004 は答える対象から外し、読取りが見つからない応答は一覧（読み直し）へ戻す
+describe("sd_unresolved REQ-401 reducer", () => {
+  const candidate = (code: string) => ({ product_code: code, name: code, instore_code: null });
+  const rows = [
+    {
+      line_no: 8,
+      normalized_jan: "4900000091011",
+      quantity: 1,
+      amount: 500,
+      candidates: [candidate("RED"), candidate("BLUE")],
+    },
+  ];
+  const withFiles: DailyReportSdScanView = {
+    ...scan,
+    z004_unresolved: [
+      { file_hash: "h10", sd_relative_path: "a", settlement_date: "2026-03-10", rows },
+      { file_hash: "h11", sd_relative_path: "b", settlement_date: "2026-03-11", rows },
+    ],
+    z004_answers: {
+      h10: { 8: { kind: "undecidable" } },
+      h11: { 8: { kind: "product", productCode: "RED" } },
+    },
+  };
+
+  it("sd_unresolved REQ-401: pressing again does not ask again for the committed file", () => {
+    const folded = dailyReportImportReducer(
+      { status: "bulk_importing", scan: withFiles, scanToken: "scan-token" },
+      {
+        type: "bulk_succeeded",
+        response: {
+          items: [],
+          z004_new_count: 1,
+          retry: "press_again",
+          committed_z004_hashes: ["h10"],
+        },
+      },
+    );
+    if (folded.status !== "bulk_result") throw new Error("not bulk_result");
+    expect(folded.scan.z004_unresolved.map((file) => file.file_hash)).toEqual(["h11"]);
+    expect(folded.scan.z004_answers).toEqual({
+      h11: { 8: { kind: "product", productCode: "RED" } },
+    });
+  });
+
+  it("sd_unresolved REQ-401 (Final P2-3): reread stays after a daily report's own confirmation until a new scan succeeds", () => {
+    // 日報が 1 件ずつの確認になり、続く Z004 が候補の変化で止まった（reread）
+    const response = {
+      items: [
+        {
+          source: {
+            type: "DailyReport" as const,
+            candidate_key: "key-a",
+            report_date: "2026-03-21",
+          },
+          outcome: { type: "NeedsIndividualConfirmation" as const },
+        },
+        {
+          source: {
+            type: "Z004" as const,
+            sd_relative_path: "b",
+            settlement_date: "2026-03-11",
+          },
+          outcome: {
+            type: "Failed" as const,
+            kind: "import_error" as const,
+            message: "商品の登録が読み込みの後に変わりました。",
+          },
+        },
+      ],
+      z004_new_count: 2,
+      retry: "reread" as const,
+      committed_z004_hashes: [],
+    };
+    let state: DailyReportImportState = dailyReportImportReducer(
+      { status: "bulk_importing", scan: withFiles, scanToken: "scan-token" },
+      { type: "bulk_succeeded", response },
+    );
+    // 日報の「確認する」→ preview → 一覧へ戻る
+    state = dailyReportImportReducer(state, {
+      type: "sd_candidate_selected",
+      candidateKey: "key-a",
+      filenames: [],
+    });
+    state = dailyReportImportReducer(state, {
+      type: "parse_succeeded",
+      preview: {} as never,
+      previewToken: "preview-token",
+    });
+    state = dailyReportImportReducer(state, { type: "back_to_sd_list" });
+    if (state.status !== "sd_list") throw new Error(state.status);
+    expect(state.scanToken).toBe("scan-token");
+    expect(state.scan.bulk_retry).toBe("reread");
+
+    // 新しい読取りが成功すると消える
+    state = dailyReportImportReducer(state, { type: "scan_started" });
+    state = dailyReportImportReducer(state, {
+      type: "scan_succeeded",
+      scan: { ...scan, bulk_retry: null },
+      scanToken: "new-token",
+    });
+    if (state.status !== "sd_list") throw new Error(state.status);
+    expect(state.scan.bulk_retry).toBeNull();
+  });
+
+  it("sd_unresolved REQ-401: choosing in one file does not touch the other file", () => {
+    const next = dailyReportImportReducer(
+      { status: "sd_list", scan: { ...withFiles, z004_answers: {} }, scanToken: "scan-token" },
+      { type: "sd_answer", fileHash: "h11", lineNo: 8, choice: { kind: "undecidable" } },
+    );
+    if (next.status !== "sd_list") throw new Error("not sd_list");
+    expect(next.scan.z004_answers).toEqual({ h11: { 8: { kind: "undecidable" } } });
+  });
+
+  it("sd_unresolved REQ-401: a missing scan after restart goes back to the list where the SD is read again", () => {
+    const error = new InvokeError(
+      {
+        kind: "import_error",
+        message: "SD を読んでから時間がたちました。もう一度 SD を読んでください。",
+        field: null,
+        error_id: null,
+        stocktake_recovery: null,
+      },
+      { source: "commands", cmd: "commit_register_sd_bulk_import" },
+    );
+    const next = dailyReportImportReducer(
+      { status: "bulk_importing", scan: withFiles, scanToken: "scan-token" },
+      { type: "bulk_failed", error },
+    );
+    expect(next).toMatchObject({ status: "error", recoverTo: "sd_list" });
   });
 });

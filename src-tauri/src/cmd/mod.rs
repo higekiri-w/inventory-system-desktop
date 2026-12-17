@@ -265,6 +265,15 @@ impl CmdError {
                 related_csv_import_id: None,
                 jan_candidates: None,
             },
+            BizError::PreviewChanged { cause, fix } => CmdError {
+                kind: CmdErrorKind::ImportError,
+                message: format!("{cause}{fix}"),
+                field: None,
+                error_id: None,
+                stocktake_recovery: None,
+                related_csv_import_id: None,
+                jan_candidates: None,
+            },
             BizError::SettlementConflict {
                 message,
                 csv_import_id,

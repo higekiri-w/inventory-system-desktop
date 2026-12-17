@@ -47,6 +47,7 @@ fn test_commit_req401_normal_flow() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -101,6 +102,7 @@ fn test_commit_req401_toctou_check() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     );
@@ -125,6 +127,7 @@ fn test_commit_req401_pos_stock_sync_false() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -158,6 +161,7 @@ fn test_commit_req401_negative_stock_warning() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -193,6 +197,7 @@ fn test_commit_req401_partial_with_errors() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -216,6 +221,7 @@ fn test_commit_req401_sign_flip_inv1() {
         &mut conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -250,8 +256,8 @@ fn test_preview_req401_pos_quantity_limit_is_row_error() {
         ],
     );
     let pv = parse_and_build_cache(&conn, bytes, "Z004_260321");
-    let errors: Vec<(usize, CsvImportErrorType, &str)> = pv
-        .error_rows
+    let all = all_errors(&conn, &pv);
+    let errors: Vec<(usize, CsvImportErrorType, &str)> = all
         .iter()
         .map(|row| (row.line_no, row.error_type, row.error_message.as_str()))
         .collect();
@@ -260,12 +266,13 @@ fn test_preview_req401_pos_quantity_limit_is_row_error() {
         assert_eq!(*error_type, CsvImportErrorType::InvalidNumber);
         assert_eq!(*message, "数量が大きすぎます");
     }
-    assert_eq!(pv.matched_rows.len(), 2);
+    assert_eq!(attached(&conn, &pv).len(), 2);
 
     commit_csv_import(
         &mut conn,
         CommitRequest {
             cached_data: build_cached(pv),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -314,6 +321,7 @@ fn test_commit_req401_stock_limit_rolls_back_whole_tx() {
         &mut conn,
         CommitRequest {
             cached_data: build_cached(pv),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     );
@@ -336,6 +344,7 @@ fn test_commit_req401_stock_limit_rolls_back_whole_tx() {
         &mut conn,
         CommitRequest {
             cached_data: build_cached(pv),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -387,6 +396,7 @@ fn commit_cached(
         conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: today.to_string(),
         },
     )
@@ -540,15 +550,17 @@ fn test_commit_req401_zero_rows_file_is_imported_as_settlement() {
 
 #[test]
 fn test_commit_req401_shared_jan_row_records_sale_only() {
-    // REQ-401 / ADR D4（Matrix Z10。legacy F5 の入力）: 共有 JAN の行は先頭の商品の売上だけ、
-    // どの候補の movement も作らず stock_linked = 0、行の error にしない
+    // REQ-401 / D-188 / 32 §15.4 手順 5（期待を直した。Contract Ledger の z004_write_rows）: 共有の元JAN の行は
+    // 先頭の品に付かない。選んだ品に売上 1 件（stock_linked は選んだ品の pos_stock_sync）と、在庫連動なら movement 1 件。
+    // 選ばなかった仲間は動かず、行の error にしない
     let (_dir, mut conn) = setup_test_db();
     create_test_product_with_jan(&conn, "FS-0001", "4912345678901", 10, true);
     create_test_product_with_jan(&conn, "FS-0002", "4912345678901", 10, true);
-    let result = commit_bytes(
+    let result = commit_bytes_with_answers(
         &mut conn,
         make_z004_bytes(1, "2026-03-21", &[("4912345678901", "グループ", 2, 600)]),
         "shared",
+        vec![choose(LAYOUT_A_FIRST_DATA_LINE, "FS-0002")],
     )
     .unwrap();
     assert_eq!(result.skipped_count, 0);
@@ -559,7 +571,7 @@ fn test_commit_req401_shared_jan_row_records_sale_only() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(sale, ("FS-0001".to_string(), false));
+    assert_eq!(sale, ("FS-0002".to_string(), true));
     let movements: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM inventory_movements WHERE reference_type = 'csv_import'",
@@ -567,9 +579,9 @@ fn test_commit_req401_shared_jan_row_records_sale_only() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(movements, 0);
+    assert_eq!(movements, 1);
     assert_eq!(stock_copy(&conn, "FS-0001"), (10, false, None));
-    assert_eq!(stock_copy(&conn, "FS-0002"), (10, false, None));
+    assert_eq!(stock_copy(&conn, "FS-0002"), (8, false, None));
 }
 
 #[test]
@@ -590,7 +602,9 @@ fn test_commit_req401_rejects_when_original_jan_now_matches_other_product() {
     .unwrap();
     let before = write_surface(&conn);
     let result = commit_cached(&mut conn, cached, TEST_TODAY);
-    assert!(matches!(result, Err(BizError::ImportError(ref m)) if m == REGISTRATION_CHANGED));
+    assert!(
+        matches!(result, Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED)
+    );
     assert_eq!(write_surface(&conn), before);
 
     // 引き当てた商品が無くなった（JAN の候補が無い）行も拒否
@@ -604,7 +618,9 @@ fn test_commit_req401_rejects_when_original_jan_now_matches_other_product() {
     )
     .unwrap();
     let result = commit_cached(&mut conn, cached, TEST_TODAY);
-    assert!(matches!(result, Err(BizError::ImportError(ref m)) if m == REGISTRATION_CHANGED));
+    assert!(
+        matches!(result, Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED)
+    );
     assert_eq!(write_surface(&conn), before);
 }
 
@@ -661,17 +677,20 @@ fn test_commit_req401_rejects_shared_or_newly_matched_jan_and_rechecks_settlemen
     create_test_product_with_jan(&conn, "A-002", "4912345678901", 0, false);
     let before = write_surface(&conn);
     assert!(matches!(commit_cached(&mut conn, cached, TEST_TODAY),
-        Err(BizError::ImportError(ref m)) if m == REGISTRATION_CHANGED));
+        Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED));
     assert_eq!(write_surface(&conn), before);
     conn.execute("DELETE FROM products WHERE product_code = 'A-002'", [])
         .unwrap();
     // (b) preview で未登録だった行の JAN に確定の前に商品ができた
     let cached = preview_cached(&conn, make_z004_bytes(1, "2026-03-21", &rows));
-    assert_eq!(cached.error_rows.len(), 1);
+    assert!(cached
+        .matched_rows
+        .iter()
+        .any(|row| row.candidates == RowCandidates::Products(Vec::new())));
     create_test_product_with_jan(&conn, "N-001", "4912345678909", 0, false);
     let before = write_surface(&conn);
     assert!(matches!(commit_cached(&mut conn, cached, TEST_TODAY),
-        Err(BizError::ImportError(ref m)) if m == REGISTRATION_CHANGED));
+        Err(BizError::PreviewChanged { cause, fix }) if format!("{cause}{fix}") == REGISTRATION_CHANGED));
     assert_eq!(write_surface(&conn), before);
     // (c) 順 1〜5 は cache の settlement で取り直す（preview の後に同じ精算の別の版が確定していれば順 4）。
     // 名指す取込みの ID を 1 以外にする（Matrix RB7。取消済みの取込みは比べる先にならない）
@@ -865,7 +884,7 @@ fn test_commit_csv_import_req401_jan8_moves_stock() {
         make_z004_bytes(1, "2026-11-24", &[("49123456EEEEEE", "合成JAN8", 3, 300)]),
         "Z004.CSV",
     );
-    assert!(pv.error_rows.is_empty(), "{:?}", pv.error_rows);
+    assert!(all_errors(&conn, &pv).is_empty());
     let result = commit_cached(&mut conn, build_cached(pv), TEST_TODAY).unwrap();
 
     assert_eq!(result.status, sales_repo::CsvImportStatus::Completed);
@@ -891,66 +910,100 @@ fn test_commit_csv_import_req401_jan8_negative_row_restores_stock() {
 
 #[test]
 fn test_commit_csv_import_req401_jan8_shared_or_unsynced_stays() {
-    // REQ-401 / D-148 (2) / D-166: 共有の JAN-8（候補 2）と在庫連動でない JAN-8 の行は在庫を動かさない
+    // REQ-401 / D-148 (2) / D-166 / D-188（期待を直した。Test Plan の最初の表）: 在庫連動でない JAN-8 の行は
+    // 在庫を動かさない。共有の JAN-8（候補 2）の行は先頭の品に付かず、答えるまで確定できない。選んだ連動の品だけが動く
     let (_dir, mut conn) = setup_test_db();
     create_test_product_with_jan(&conn, "J8-SHARE-A", "49123456", 10, true);
     create_test_product_with_jan(&conn, "J8-SHARE-B", "49123456", 10, true);
     create_test_product_with_jan(&conn, "J8-NOSYNC", "49123457", 10, false);
-    let result = commit_bytes(
+    let bytes = make_z004_bytes(
+        1,
+        "2026-11-24",
+        &[
+            ("49123456EEEEEE", "合成共有", 1, 100),
+            ("49123457EEEEEE", "合成非連動", 1, 100),
+        ],
+    );
+    assert!(matches!(
+        commit_bytes(&mut conn, bytes.clone(), "Z004.CSV"),
+        Err(BizError::PreviewChanged { .. })
+    ));
+    assert_eq!(csv_movement_count(&conn), 0);
+    let result = commit_bytes_with_answers(
         &mut conn,
-        make_z004_bytes(
-            1,
-            "2026-11-24",
-            &[
-                ("49123456EEEEEE", "合成共有", 1, 100),
-                ("49123457EEEEEE", "合成非連動", 1, 100),
-            ],
-        ),
+        bytes,
         "Z004.CSV",
+        vec![choose(LAYOUT_A_FIRST_DATA_LINE, "J8-SHARE-B")],
     )
     .unwrap();
 
     assert_eq!(result.status, sales_repo::CsvImportStatus::Completed);
     assert_eq!(result.total_items, 2);
     assert_eq!(stock_copy(&conn, "J8-SHARE-A").0, 10);
-    assert_eq!(stock_copy(&conn, "J8-SHARE-B").0, 10);
+    assert_eq!(stock_copy(&conn, "J8-SHARE-B").0, 9);
     assert_eq!(stock_copy(&conn, "J8-NOSYNC").0, 10);
-    assert_eq!(csv_movement_count(&conn), 0);
+    assert_eq!(csv_movement_count(&conn), 1);
 }
 
-// --- z004_moves_stock（D-148 (2)、31 §12.4 の置き換えの段）---
+// --- z004_moves_stock（D-148 (2)・D-188、31 §12.4 の置き換えの段）---
+
+fn product_of(conn: &crate::db::DbConnection, code: &str) -> crate::db::product_repo::Product {
+    product_repo::find_by_product_code(conn, code)
+        .unwrap()
+        .unwrap()
+        .product
+}
 
 #[test]
 fn test_z004_moves_stock_req401_single_linked_only() {
-    // REQ-401 / D-148 (2) / B7: 13 桁の JAN で、候補 0・1 連動・1 非連動・2 の 4 例。
-    // recheck_matches の旧い式（候補が 1 つ、かつ pos_stock_sync）と同じ値を返す
+    // REQ-401 / D-148 (2) / D-188（期待を直した。Test Plan の最初の表）: 品を 1 つ受け、品が在庫連動で販売番号
+    // （店内コード、無ければ元JAN）が Z004 に現れうる形なら真。共有の元JAN の連動の品と、店内コードだけの連動の品も真。
+    // 連動しない品と、番号の無い品は偽
     let (_dir, conn) = setup_test_db();
     create_test_product_with_jan(&conn, "B7-LINK", "4912345678901", 0, true);
     create_test_product_with_jan(&conn, "B7-NOSYNC", "4912345678902", 0, false);
     create_test_product_with_jan(&conn, "B7-SHARE-A", "4912345678903", 0, true);
     create_test_product_with_jan(&conn, "B7-SHARE-B", "4912345678903", 0, true);
+    create_test_product_with_jan(&conn, "B7-INSTORE", "4912345678904", 0, true);
+    conn.execute(
+        "UPDATE products SET jan_code = NULL WHERE product_code = 'B7-INSTORE'",
+        [],
+    )
+    .unwrap();
+    crate::biz::instore_code::reserve_for_test(&conn, "B7-INSTORE", 1, 1, 1);
+    create_test_product_with_jan(&conn, "B7-NONE", "4912345678905", 0, true);
+    conn.execute(
+        "UPDATE products SET jan_code = NULL WHERE product_code = 'B7-NONE'",
+        [],
+    )
+    .unwrap();
 
-    for (jan, expected) in [
-        ("4912345678900", false), // 候補 0
-        ("4912345678901", true),  // 1 商品・在庫連動
-        ("4912345678902", false), // 1 商品・在庫連動でない
-        ("4912345678903", false), // 共有 JAN（候補 2）
+    for (code, expected) in [
+        ("B7-LINK", true),
+        ("B7-NOSYNC", false),
+        ("B7-SHARE-A", true),
+        ("B7-SHARE-B", true),
+        ("B7-INSTORE", true),
+        ("B7-NONE", false),
     ] {
-        let candidates = product_repo::find_by_jan_code(&conn, jan).unwrap();
-        assert_eq!(z004_moves_stock(jan, &candidates), expected, "jan={jan}");
+        assert_eq!(
+            z004_moves_stock(&product_of(&conn, code)),
+            expected,
+            "code={code}"
+        );
     }
 }
 
 #[test]
 fn test_z004_moves_stock_req401_rejects_non_z004_jan_forms() {
-    // REQ-401 / D-148 (2) / D-166 / B7b: 候補を 1 つの在庫連動に固定し、Z004 の行に当たらない JAN の形は false。
-    // 形の条件が受ける ⇔ normalize_jan(s, 1) == Ok(Some(s))（Z004 の照合に現れる値の形と同じ）
+    // REQ-401 / D-148 (2) / D-166 / B7b: 在庫連動の品の販売番号を変え、Z004 の行に当たらない番号の形は false。
+    // 形の条件が受ける ⇔ normalize_jan(s, 1) == Ok(Some(s))（Z004 の照合に現れる値の形と同じ）。
+    // 販売番号は店内コード、無ければ元JAN（同じ形の検査を、元JAN の欄と店内コードの欄の両方に置く）
     let (_dir, conn) = setup_test_db();
     create_test_product_with_jan(&conn, "B7B-LINK", "4901234567887", 0, true);
-    let candidates = product_repo::find_by_jan_code(&conn, "4901234567887").unwrap();
-    assert_eq!(candidates.len(), 1);
+    let linked = product_of(&conn, "B7B-LINK");
 
-    for (jan, expected) in [
+    for (number, expected) in [
         ("49123456", true),        // JAN-8（D-166）
         ("12345678EEEEEE", false), // 正規化の前の Z004 の 8 桁の形
         ("00000000", false),       // 8 桁の全桁ゼロ
@@ -965,11 +1018,31 @@ fn test_z004_moves_stock_req401_rejects_non_z004_jan_forms() {
         ("", false),               // 空
         ("4901234567887", true),
     ] {
-        assert_eq!(z004_moves_stock(jan, &candidates), expected, "jan={jan:?}");
+        let by_jan = crate::db::product_repo::Product {
+            jan_code: Some(number.to_string()),
+            instore_code: None,
+            ..linked.clone()
+        };
+        let by_instore = crate::db::product_repo::Product {
+            jan_code: Some("4901234567887".to_string()),
+            instore_code: Some(number.to_string()),
+            ..linked.clone()
+        };
+        assert_eq!(z004_moves_stock(&by_jan), expected, "jan={number:?}");
         assert_eq!(
-            normalize_jan(jan, 1) == Ok(Some(jan.to_string())),
+            z004_moves_stock(&by_instore),
             expected,
-            "形の条件と normalize_jan の Ok(Some) の値が食い違う: jan={jan:?}"
+            "instore={number:?}"
+        );
+        assert_eq!(
+            normalize_jan(number, 1) == Ok(Some(number.to_string())),
+            expected,
+            "形の条件と normalize_jan の Ok(Some) の値が食い違う: number={number:?}"
         );
     }
+    let unlinked = crate::db::product_repo::Product {
+        pos_stock_sync: false,
+        ..linked
+    };
+    assert!(!z004_moves_stock(&unlinked));
 }

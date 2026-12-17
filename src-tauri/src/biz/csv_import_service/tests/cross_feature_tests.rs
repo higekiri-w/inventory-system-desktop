@@ -208,6 +208,7 @@ impl World {
             self.conn_mut(),
             CommitRequest {
                 cached_data: build_cached(preview),
+                answers: Vec::new(),
                 today: DATE.to_string(),
             },
         )

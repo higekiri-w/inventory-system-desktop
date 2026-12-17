@@ -2,7 +2,7 @@
 //! 手順 2a で、自動で見つけた SD の取り込んだ精算の Z を `XZ_BKUP` へ移す（BIZ-08-D11、§37.12）。
 //! 手順 9 の後に EJ を読んで数え（37 §37.10 の「§37.9 に足すもの」(A)）、手順 10 で窓の中の Z004 を読んで数える（同 (B)）
 
-use crate::biz::daily_report_import_service::bulk::count_z004_targets;
+use crate::biz::daily_report_import_service::bulk::scan_z004;
 use crate::biz::daily_report_import_service::parse::{
     build_bundle_hash, log_parse_diagnostics, number_column_message,
 };
@@ -293,7 +293,9 @@ pub(super) fn scan_with_roots(
             Err(error) => return Err(sd_error(error)),
         }
     }
-    let z004_new_count = count_z004_targets(conn, &z004_files)?;
+    // 一括の対象の数・選ぶ行・確定で比べる候補を、行を分ける関数を 1 回呼んだ同じ結果から作る（TD-1247 (1)）
+    let scanned = scan_z004(conn, &z004_files)?;
+    let z004_new_count = scanned.target_hashes.len() as i64;
     let z004_unreadable_count = z004_unreadable_files.len() as i64;
 
     Ok(DailyReportSdScanResult {
@@ -306,6 +308,7 @@ pub(super) fn scan_with_roots(
             ej,
             z004_new_count,
             z004_unreadable_count,
+            z004_unresolved: scanned.unresolved.clone(),
         },
         snapshot: DailyReportSdScanSnapshot {
             created_at: Instant::now(),
@@ -314,6 +317,10 @@ pub(super) fn scan_with_roots(
             ej_unreadable_files,
             z004_files,
             z004_unreadable_files,
+            z004_target_hashes: scanned.target_hashes,
+            z004_rows_by_hash: scanned.rows_by_hash,
+            z004_unresolved: scanned.unresolved,
+            committed_z004_hashes: Default::default(),
         },
     })
 }

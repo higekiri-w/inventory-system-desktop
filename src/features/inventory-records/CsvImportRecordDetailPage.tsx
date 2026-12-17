@@ -29,9 +29,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  OffsetCheckGuide,
+  RestoreMismatchEntry,
+} from "@/features/csv-import/components/ErrorRowEntries";
 import { RollbackConfirmDialog } from "@/features/csv-import/components/RollbackConfirmDialog";
 import { RollbackResultCard } from "@/features/csv-import/components/ResultStep";
 import { useRollbackCsvImport } from "@/features/csv-import/hooks/useRollbackCsvImport";
+import { ALLOCATION_ERROR_LABELS } from "@/features/csv-import/lib/formatErrorRow";
 // 数量の桁区切りと単位名は共通formatterに揃える。
 import { formatStockDisplay } from "@/features/stock-inquiry/lib/format-stock-display";
 import { MovementTable, stockUnitMap } from "@/features/stock-movements/components/MovementTable";
@@ -72,6 +77,7 @@ const ERROR_TYPE_LABELS = {
   invalid_format: "形式エラー",
   invalid_jan: "JANエラー",
   invalid_number: "数値エラー",
+  ...ALLOCATION_ERROR_LABELS,
 } as const;
 
 export function CsvImportRecordDetailPage({ importId, returnTo }: CsvImportRecordDetailPageProps) {
@@ -277,6 +283,14 @@ function CsvImportRecordDetailBody({ importId, returnTo }: CsvImportRecordDetail
           </TableBody>
         </Table>
       </section>
+
+      {/* 65 §65.5: 確認の入口はエラー行の有無に依らず常に出す（締めの確定の後に返品を入れた場合も） */}
+      <OffsetCheckGuide />
+      {detail.error_rows.some((row) => row.error_type === "assignment_mismatch") && (
+        <RestoreMismatchEntry
+          rows={detail.error_rows.filter((row) => row.error_type === "assignment_mismatch")}
+        />
+      )}
 
       <section className="space-y-3 rounded-md border p-4">
         <h2 className="text-xl font-semibold">取込みエラー行</h2>

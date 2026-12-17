@@ -10,7 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatSettlementGap } from "@/features/stocktake/lib/stocktake-formatters";
 import type { PreviewData, SettlementGap } from "@/lib/bindings";
+import { allAnswered, type RowChoice, type RowChoices } from "../types";
+import { OffsetCheckGuide, RestoreMismatchEntry } from "./ErrorRowEntries";
 import { ErrorRowsTable } from "./ErrorRowsTable";
+import { UnresolvedRowsTable } from "./UnresolvedRowsTable";
 
 /** 32 の知らせ（欠けた精算・日付のずれ）の list。preview と SD の一括取込みの Z004 の結果（55 UI-07-D17）が使う */
 export function SettlementNoticeList({
@@ -35,6 +38,8 @@ export function SettlementNoticeList({
 export interface PreviewStepProps {
   preview: PreviewData;
   filename: string;
+  answers: RowChoices;
+  onAnswer: (lineNo: number, choice: RowChoice) => void;
   onConfirm: () => void;
   onReselect: (file: PickedFile) => void;
   isImporting: boolean;
@@ -43,12 +48,20 @@ export interface PreviewStepProps {
 export function PreviewStep({
   preview,
   filename,
+  answers,
+  onAnswer,
   onConfirm,
   onReselect,
   isImporting,
 }: PreviewStepProps) {
-  const { file_info, matched_summary, error_summary } = preview;
+  const { file_info, matched_summary, error_summary, unresolved_rows } = preview;
   const hasNotice = preview.settlement_gaps.length > 0 || preview.settlement_date_after_today;
+  // 55 §55.5: 割当の不一致は表の中の行と、表から外れた行の両方を、復元の画面への入口と一緒に出す
+  const mismatches = [
+    ...error_summary.items.filter((row) => row.error_type === "assignment_mismatch"),
+    ...error_summary.unlisted_assignment_mismatches,
+  ];
+  const canImport = allAnswered(unresolved_rows, answers);
 
   return (
     <div className="space-y-4">
@@ -99,20 +112,24 @@ export function PreviewStep({
             合計金額:{" "}
             <span className="font-medium">¥{matched_summary.total_amount.toLocaleString()}</span>
           </div>
-          {matched_summary.warnings.length > 0 && (
-            <Alert>
-              <AlertTitle>警告 {matched_summary.warnings.length} 件</AlertTitle>
-              <AlertDescription>
-                <ul className="ml-4 list-disc">
-                  {matched_summary.warnings.map((w, i) => (
-                    <li key={i}>{w}</li>
-                  ))}
-                </ul>
-              </AlertDescription>
-            </Alert>
-          )}
         </CardContent>
       </Card>
+
+      {unresolved_rows.length > 0 && (
+        <UnresolvedRowsTable
+          rows={unresolved_rows}
+          choices={answers}
+          onChoose={onAnswer}
+          disabled={isImporting}
+        />
+      )}
+
+      {error_summary.possible_offset_count > 0 && (
+        <OffsetCheckGuide
+          lead={`相殺の疑いの行が ${error_summary.possible_offset_count.toLocaleString()} 行あります（取り込んでも、この行は売上にも在庫にも入りません）。`}
+        />
+      )}
+      {mismatches.length > 0 && <RestoreMismatchEntry rows={mismatches} />}
 
       {error_summary.count > 0 && <ErrorRowsTable errorSummary={error_summary} />}
 
@@ -121,7 +138,7 @@ export function PreviewStep({
           onClick={() => {
             onConfirm();
           }}
-          disabled={isImporting}
+          disabled={isImporting || !canImport}
         >
           取り込む
         </Button>

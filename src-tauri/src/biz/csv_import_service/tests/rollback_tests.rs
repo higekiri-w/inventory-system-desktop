@@ -16,6 +16,7 @@ fn commit_import(
         conn,
         CommitRequest {
             cached_data: cached,
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -108,6 +109,7 @@ fn test_rollback_req401_same_day_is_per_import_with_negative_return() {
         &mut conn,
         CommitRequest {
             cached_data: build_cached(second_preview),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -149,6 +151,7 @@ fn test_rollback_req401_selected_negative_return_reverses_only_return_contributi
         &mut conn,
         CommitRequest {
             cached_data: build_cached(return_preview),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )
@@ -204,6 +207,7 @@ fn test_import_rollback_req401_logs_exact_selected_id_and_preserves_commit_on_lo
         &mut conn,
         CommitRequest {
             cached_data: build_cached(second_preview),
+            answers: Vec::new(),
             today: TEST_TODAY.to_string(),
         },
     )

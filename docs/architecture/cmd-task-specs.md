@@ -65,7 +65,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 ### CMD-07: Z004商品別CSV取込みコマンド群
 
-`parse_and_validate_csv`・`commit_csv_import`・`get_csv_import_record` は [41 §17.5](../function-design/41-cmd-pos.md#175-cmd-07-コマンド)。
+`parse_and_validate_csv`・`commit_csv_import`・`get_csv_import_record` は [41 §17.5](../function-design/41-cmd-pos.md#175-cmd-07-コマンド)（③で `commit_csv_import` に選ぶ行への回答 `answers` を足した）。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -90,6 +90,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 - preview_token のUUID形式チェックとファイルサイズ上限の早期チェックだけを防御的入力チェックとして許可する。
 - BIZ-08の error は `CmdError.kind = "import_error"` または既存 `validation` / `not_found` / `internal` に変換する。
 - CMD-07（Z004商品別CSV）とCMD-12（日報）はpreview cacheの保管場所を共有してよいが、cache valueの型は分ける。
+- （③）`commit_register_sd_bulk_import` は file の hash ごとの回答（`answers_by_file`）を BIZ-08 へ渡し、BIZ が返した確定済みの Z004 の hash を同じ scan_token の scan cache の entry に足す（hash を計算し直さない）。やり直し方（`retry`）と、日報の 1 件ずつの確定で preview の token を消すかは BIZ の値で決め、message の文字列で分けない（45 §45.4 手順 7・§45.6c）。
 
 ### CMD-08: PLU書出しコマンド群
 
@@ -105,7 +106,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 ### CMD-10: 棚卸しコマンド群
 
-`find_stocktake_item` は [42 §22.5](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)。
+`find_stocktake_item` は [42 §22.5](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)（③で入力を `StocktakeItemQuery`、出力を `StocktakeItemLookup` にした）。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -150,3 +151,4 @@ biz/mnt からの直接 `pub use` / `pub(crate) use crate::db::*` / `crate::io::
 |---|---|---|
 | 2026-08-16 | PR #79 | SPEC-SDI-D3: 両取込みcommandの確認flagを `additional_import_confirmed` に統一。 |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | CMD-07 の commit の入力から `additional_import_confirmed` を外し（D-118 の b1）、ImportResult・RollbackResult・DailyReportRollbackResult の field を実装に合わせた。 |
+| 2026-12-17 | instore-code-sales（③の実装、[Plan Packet](../plans/2026-12-16-instore-code-sales.md)） | CMD-07 の `commit_csv_import` の回答、CMD-10 の `find_stocktake_item` の入出力、CMD-12 の責務境界（file の hash ごとの回答・確定した hash を scan cache に足す・やり直し方の値）を書いた。CMD-11 の `run_integrity_check` の出力は 42 §22.7 と 36 §21.2（`allocation_issues`）への参照のまま |

@@ -31,8 +31,14 @@ function foldBulkResponse(
   const ej = response.items
     .map((item) => item.outcome)
     .find((outcome) => outcome.type === "ImportedEj");
+  // 確定した Z004 は答える対象から外す（BIZ の結果の hash で決める。37 §37.10、TD-1247 (3)）
+  const committed = new Set(response.committed_z004_hashes);
   return {
     ...scan,
+    z004_unresolved: scan.z004_unresolved.filter((file) => !committed.has(file.file_hash)),
+    z004_answers: Object.fromEntries(
+      Object.entries(scan.z004_answers).filter(([fileHash]) => !committed.has(fileHash)),
+    ),
     candidates: scan.candidates.map((candidate) =>
       imported.has(candidate.candidate_key) ? { ...candidate, status: "Imported" } : candidate,
     ),
@@ -45,6 +51,7 @@ function foldBulkResponse(
         }
       : scan.ej,
     z004_new_count: response.z004_new_count,
+    bulk_retry: response.retry,
   };
 }
 
@@ -70,6 +77,20 @@ export function dailyReportImportReducer(
     case "sd_list":
     case "bulk_result":
       if (action.type === "scan_started") return { status: "scanning" };
+      if (action.type === "sd_answer") {
+        // 答え・選び直しは画面の中だけ（command を呼ばない。55 §55.2）
+        const file = state.scan.z004_answers[action.fileHash] ?? {};
+        return {
+          ...state,
+          scan: {
+            ...state.scan,
+            z004_answers: {
+              ...state.scan.z004_answers,
+              [action.fileHash]: { ...file, [action.lineNo]: action.choice },
+            },
+          },
+        };
+      }
       if (action.type === "bulk_started") {
         return { status: "bulk_importing", scan: state.scan, scanToken: state.scanToken };
       }

@@ -55,6 +55,7 @@ import {
   type ProductStockUnit,
   type StockCopy,
 } from "@/lib/bindings";
+import { describeAllocationIssue } from "@/lib/allocation-cause";
 import { formatDateTime } from "@/lib/date-time";
 import { describeError } from "@/lib/describe-error";
 import { invalidateByContract, invalidationContract } from "@/lib/invalidation-contract";
@@ -356,24 +357,28 @@ export function IntegrityCheckPage() {
         </div>
       ) : null}
 
-      {phase === "completed" && result !== null && result.shared_jan_conflicts.length > 0 ? (
-        <Alert variant="warning" aria-label="共有 JAN の商品">
+      {phase === "completed" && result !== null && result.allocation_issues.length > 0 ? (
+        <Alert variant="warning" aria-label="店内コードの割当">
           <AlertTriangle aria-hidden="true" />
-          <AlertTitle>在庫連動の商品と同じ JAN の商品があります</AlertTitle>
+          <AlertTitle>店内コードの割当を確かめてください</AlertTitle>
           <AlertDescription className="space-y-2">
             <p>
-              在庫連動の商品と同じ JAN
-              の商品があります。レジの売上で在庫が減りません。どちらかの商品の JAN
-              を直すか、在庫連動を外してください。
+              次の品の店内コードの割当が欠けているか、ほかの番号と重なっているか、控えを戻した後に合っていません。アプリは番号を付け替えません。商品の登録を直すか、控えを戻した後のものは復元の画面で確かめてください。
             </p>
             <ul className="list-disc pl-5">
-              {result.shared_jan_conflicts.map((conflict) => (
-                <li key={conflict.jan_code}>
-                  JAN <span className="font-mono">{conflict.jan_code}</span>:{" "}
-                  <span className="font-mono">{conflict.product_codes.join("、")}</span>
+              {result.allocation_issues.map((issue) => (
+                <li
+                  key={`${issue.product_code}-${issue.cause}-${issue.number ?? ""}-${issue.counterpart ?? ""}`}
+                >
+                  {describeAllocationIssue(issue)}
                 </li>
               ))}
             </ul>
+            <p>
+              <Link to="/settings/backup" className="text-primary underline underline-offset-4">
+                復元の画面を開く
+              </Link>
+            </p>
           </AlertDescription>
         </Alert>
       ) : null}

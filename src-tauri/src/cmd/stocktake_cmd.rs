@@ -5,7 +5,8 @@
 use crate::biz::stocktake_service::StocktakeRecordDetail;
 use crate::biz::stocktake_service::{
     self, CompleteStocktakeRequest, CountPlacementPreview, CountRecoveryTarget, NextYearChoice,
-    NextYearPreview, SaveStockCountRequest, StockCountSaveResult,
+    NextYearPreview, SaveStockCountRequest, StockCountSaveResult, StocktakeItemLookup,
+    StocktakeItemQuery,
 };
 use crate::biz::{LastStocktakeSummary, Stocktake, StocktakeItemDetail, StocktakeProgress};
 use crate::cmd::{AppState, CmdError};
@@ -102,7 +103,7 @@ pub fn get_stocktake_items(
     })
 }
 
-/// 商品コードまたはJANコードで棚卸しアイテムを取得する
+/// 読んだ番号か指定済みの商品キーで棚卸しアイテムを引く（42 CMD-10。単一・候補・なし・割当の不一致を分ける）
 ///
 /// BIZ層（stocktake_service）経由で呼び出す。読み取り専用。
 #[tauri::command]
@@ -110,13 +111,13 @@ pub fn get_stocktake_items(
 pub fn find_stocktake_item(
     state: State<AppState>,
     stocktake_id: i64,
-    code: String,
-) -> Result<Option<StocktakeItemDetail>, CmdError> {
+    query: StocktakeItemQuery,
+) -> Result<StocktakeItemLookup, CmdError> {
     let conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    stocktake_service::find_stocktake_item(&conn, stocktake_id, &code).map_err(CmdError::from)
+    stocktake_service::find_stocktake_item(&conn, stocktake_id, &query).map_err(CmdError::from)
 }
 
 /// 最後に完了した棚卸しを取得する
@@ -379,11 +380,15 @@ mod tests {
         let result = find_stocktake_item(
             app.state::<AppState>(),
             stocktake_id,
-            "4900000001001".to_string(),
+            StocktakeItemQuery::Number {
+                number: "4900000001001".to_string(),
+            },
         )
         .unwrap();
 
-        let item = result.expect("JAN一致の棚卸し明細が返るべき");
+        let StocktakeItemLookup::Item { item } = result else {
+            panic!("固有の元JAN の棚卸し明細が返るべき: {result:?}");
+        };
         assert_eq!(item.id, item_id);
         assert_eq!(item.stocktake_id, stocktake_id);
         assert_eq!(item.product_code, "FI-001");
@@ -418,11 +423,13 @@ mod tests {
         let result = find_stocktake_item(
             app.state::<AppState>(),
             stocktake_id,
-            "NO-MATCH".to_string(),
+            StocktakeItemQuery::Number {
+                number: "NO-MATCH".to_string(),
+            },
         )
         .unwrap();
 
-        assert!(result.is_none());
+        assert!(matches!(result, StocktakeItemLookup::NotFound));
     }
 
     #[test]

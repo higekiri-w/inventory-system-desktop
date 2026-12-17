@@ -3,7 +3,12 @@ import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useReducer, useState } from "react";
 import { toast } from "sonner";
 import { commands, CSV_IMPORT_FILE_SIZE_LIMIT } from "@/lib/bindings";
-import type { DailyReportPreviewResponse, DailyReportSourceFileRequest } from "@/lib/bindings";
+import type {
+  DailyReportPreviewResponse,
+  DailyReportSourceFileRequest,
+  FileAnswers,
+} from "@/lib/bindings";
+import { toRowAnswers, type RowChoice } from "@/features/csv-import/types";
 import { describeError } from "@/lib/describe-error";
 import { extractFilename } from "@/lib/extractFilename";
 import { importFileSizeText } from "@/lib/import-file-size";
@@ -154,7 +159,12 @@ export function useDailyReportImportFlow() {
     onSuccess: async (data) => {
       dispatch({
         type: "scan_succeeded",
-        scan: { ...data.scan, plu_snapshot: data.plu_snapshot },
+        scan: {
+          ...data.scan,
+          plu_snapshot: data.plu_snapshot,
+          z004_answers: {},
+          bulk_retry: null,
+        },
         scanToken: data.scan_token,
       });
       // D-052-C17: SD の読取りの中の PLU の占有の照合で、最終照合日時と未反映が変わりうる
@@ -199,8 +209,8 @@ export function useDailyReportImportFlow() {
 
   // 55 UI-07-D17: 「まとめて取り込む」（CMD-12 §45.6c）。項目の成否は応答の中、command の失敗だけ onError
   const bulkMutation = useMutation({
-    mutationFn: (scanToken: string) =>
-      unwrapResult(commands.commitRegisterSdBulkImport(scanToken), {
+    mutationFn: (args: { scanToken: string; answersByFile: FileAnswers[] }) =>
+      unwrapResult(commands.commitRegisterSdBulkImport(args.scanToken, args.answersByFile), {
         source: "commands",
         cmd: "commit_register_sd_bulk_import",
       }),
@@ -266,9 +276,19 @@ export function useDailyReportImportFlow() {
   const bulkImport = useCallback(() => {
     if (state.status !== "sd_list" && state.status !== "bulk_result") return;
     resetEjImport();
+    // 回答は残りの file の選ぶ行の分だけ（選ぶ行の無い file は送らない。45 §45.6c）
+    const answersByFile = state.scan.z004_unresolved.map((file) => ({
+      file_hash: file.file_hash,
+      answers: toRowAnswers(file.rows, state.scan.z004_answers[file.file_hash] ?? {}),
+    }));
     dispatch({ type: "bulk_started" });
-    bulkMutation.mutate(state.scanToken);
+    bulkMutation.mutate({ scanToken: state.scanToken, answersByFile });
   }, [state, bulkMutation, resetEjImport]);
+
+  /** 55 UI-07-D17: Z004 の選ぶ行に答える（file の hash ごと） */
+  const answerSdRow = useCallback((fileHash: string, lineNo: number, choice: RowChoice) => {
+    dispatch({ type: "sd_answer", fileHash, lineNo, choice });
+  }, []);
 
   /** UI-07-D15 (1): 自動で見つからないときに folder を選んで読む */
   const chooseSdLocation = useCallback(async () => {
@@ -442,6 +462,7 @@ export function useDailyReportImportFlow() {
     confirmSdCandidate,
     backToSdList,
     bulkImport,
+    answerSdRow,
     /** 55 UI-07-D17: 欠け・読めない file を埋める EJ を native の file dialog で選ぶ（手で選んだ file は写さない） */
     chooseEjFiles: ejImport.choose,
     ejImport: { result: ejImport.result, error: ejImport.error, pending: ejImport.pending },

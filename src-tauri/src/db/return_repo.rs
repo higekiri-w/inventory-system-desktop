@@ -187,6 +187,30 @@ pub fn insert_return_item(conn: &DbConnection, item: &NewReturnItem) -> Result<(
     Ok(())
 }
 
+/// 返品日の範囲（両端を含む。`from` が None なら下の端なし）と群の不変キーで、取消なし・戻り・レジで読んだ
+/// 明細があるか（21 §10.3。32 §15.3 手順 4b の相殺の疑い）
+pub(crate) fn exists_register_read_return(
+    conn: &DbConnection,
+    product_codes: &[String],
+    from: Option<&str>,
+    to: &str,
+) -> Result<bool, DbError> {
+    let placeholders = vec!["?"; product_codes.len()].join(",");
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM return_items i JOIN return_records r ON r.id = i.return_record_id
+         WHERE r.canceled_at IS NULL AND i.direction = 'in' AND i.register_processed = 1
+           AND (? IS NULL OR r.return_date >= ?) AND r.return_date <= ?
+           AND i.product_code IN ({placeholders}))"
+    );
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![&from, &from, &to];
+    params.extend(
+        product_codes
+            .iter()
+            .map(|code| code as &dyn rusqlite::types::ToSql),
+    );
+    Ok(conn.query_row(&sql, params.as_slice(), |row| row.get(0))?)
+}
+
 /// 返品記録一覧をページング取得
 pub fn list_return_records(
     conn: &DbConnection,

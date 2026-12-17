@@ -87,6 +87,14 @@ pub enum BizError {
     ImportError(String),
     /// 同じ精算の別の版が active（BIZ-03 の順 4 の拒否。文が名指す取込みID を構造でも持つ。32）
     SettlementConflict { message: String, csv_import_id: i64 },
+    /// 読み込み（preview・SD の読取り）の後に状況が変わり、読み込み直しが要る（何も書いていない。CMD は import_error）。
+    /// 32 §15.4 手順 3 の候補の変化と、37 §37.4 手順 5 の同じ日の取込みの変化。やり直し方は 37 §37.10 の `retry_of` が決める。
+    /// `cause` は何が変わったか、`fix` は 1 件ずつの取込みでの直し方（CMD は 2 つをつないだ文にする）。SD の一括は
+    /// `cause` だけを行に出し、直し方は `retry` の案内 1 つにする（45 §45.6c、55 UI-07-D17）
+    PreviewChanged {
+        cause: &'static str,
+        fix: &'static str,
+    },
     /// エクスポートエラー（BIZ-04 PLU書出し）
     ExportError(String),
     /// 同じ冪等キーで異なる内容のリクエスト
@@ -132,6 +140,7 @@ impl fmt::Display for BizError {
             BizError::SettlementConflict { message, .. } => {
                 write!(f, "インポートエラー: {}", message)
             }
+            BizError::PreviewChanged { cause, fix } => write!(f, "インポートエラー: {cause}{fix}"),
             BizError::ExportError(msg) => write!(f, "エクスポートエラー: {}", msg),
             BizError::IdempotencyConflict(msg) => write!(f, "冪等性キー競合: {}", msg),
             BizError::StocktakeInProgress(msg) => write!(f, "棚卸し進行中: {}", msg),

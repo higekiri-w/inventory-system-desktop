@@ -183,11 +183,11 @@ fn replay_result(conn: &DbConnection, record_id: i64) -> Result<ReturnCreateResu
     })
 }
 
-/// 明細の商品の在庫をこの保存で動かすか（D-148 (2)・D-182 (2)、31 §12.4）。`register_processed` はその行の答え。
+/// 明細の商品の在庫をこの保存で動かすか（D-148 (2)・D-182 (2)・D-188、31 §12.4）。`register_processed` はその行の答え。
 ///
 /// register_processed=false（レジでバーコードを読んでいない）→ 動かす。
-/// register_processed=true（レジで読んだ）→ Z004 の取込みの確定がその商品の在庫を動かすときだけ動かさない
-/// （判定は Z004 の確定と同じ `z004_moves_stock`。JAN は保存された値をそのまま渡し、ここで正規化しない）。
+/// register_processed=true（レジで読んだ）→ Z004 の取込みの確定がその品の在庫を動かすときだけ動かさない
+/// （判定は Z004 の確定と同じ `z004_moves_stock` を、選んだ品で呼ぶ。番号は引かず、行の答えから番号を推定しない）。
 fn applies_stock_on_save(
     conn: &DbConnection,
     register_processed: bool,
@@ -196,15 +196,9 @@ fn applies_stock_on_save(
     if !register_processed {
         return Ok(true);
     }
-    let product = product_repo::find_by_product_code(conn, product_code)?
+    let found = product_repo::find_by_product_code(conn, product_code)?
         .ok_or_else(|| BizError::NotFound(format!("商品が見つかりません: {product_code}")))?;
-    match product.product.jan_code.as_deref() {
-        Some(jan) => Ok(!z004_moves_stock(
-            jan,
-            &product_repo::find_by_jan_code(conn, jan)?,
-        )),
-        None => Ok(true),
-    }
+    Ok(!z004_moves_stock(&found.product))
 }
 
 /// 返品・交換記録を登録する
@@ -521,7 +515,7 @@ mod tests {
         assert_eq!(detail["idempotency_key"], "ret-log-key");
     }
 
-    /// Z004 の取込みが在庫を動かす商品（`jan` は 31 §12.4 の `z004_moves_stock` が受ける形で、その JAN の商品はこれだけ・在庫連動）
+    /// Z004 の取込みが在庫を動かす商品（在庫連動で、`jan` は 31 §12.4 の `z004_moves_stock` が受ける番号の形）
     fn create_linked_jan_product(conn: &DbConnection, code: &str, jan: &str, stock: i64) {
         create_test_product_with_jan(conn, code, jan, stock, true);
     }
@@ -585,8 +579,9 @@ mod tests {
     }
 
     #[test]
-    fn test_create_return_req202_register_processed_shared_jan_moves_stock() {
-        // REQ-202 / D-148 (2) / B4: 共有 JAN（候補 2）の商品は Z004 が在庫を動かさないので、この保存で動かす
+    fn test_create_return_req202_register_processed_shared_jan_left_to_z004() {
+        // REQ-202 / D-148 (2) / D-188 / B4（期待を直した。名前も「動かす」から変えた）: 共有の元JAN（候補 2）の
+        // 在庫連動の品でも、レジで読んだ行は締めで品を選んだ負の行が在庫を戻すので、この保存では動かさない
         let (_dir, mut conn) = setup_test_db();
         create_linked_jan_product(&conn, "RTN-SHARE-A", "4901234567887", 10);
         create_linked_jan_product(&conn, "RTN-SHARE-B", "4901234567887", 10);
@@ -595,10 +590,10 @@ mod tests {
             register_processed_return("ret-shared", vec![return_item("RTN-SHARE-A", "in", 1)]);
         let result = create_return(&mut conn, req).unwrap();
 
-        assert_eq!(stock_of(&conn, "RTN-SHARE-A"), 11);
+        assert_eq!(stock_of(&conn, "RTN-SHARE-A"), 10);
         assert_eq!(stock_of(&conn, "RTN-SHARE-B"), 10);
-        assert_eq!(return_movement_count(&conn, "RTN-SHARE-A"), 1);
-        assert_eq!(result.stock_applied_lines, vec![line("RTN-SHARE-A", "in")]);
+        assert_eq!(return_movement_count(&conn, "RTN-SHARE-A"), 0);
+        assert!(result.stock_applied_lines.is_empty());
     }
 
     #[test]
@@ -724,7 +719,9 @@ mod tests {
 
     #[test]
     fn test_create_return_req202_per_line_read_non_z004_moves_stock() {
-        // REQ-202 / D-182 (2) / B2: 読んだ行でも、Z004 の取込みが在庫を動かさない商品の行はこの保存で動かす
+        // REQ-202 / D-182 (2) / D-188 / B2（期待を直した）: 読んだ行でも、Z004 の取込みが在庫を動かさない品
+        // （店内コードも元JAN も無い品・連動しない品・店内コードが無く元JAN の形が違う品）の行はこの保存で動かす。
+        // 共有の元JAN の連動の品は、締めの選んだ行が戻すので保存では動かさない
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "NZ-NOJAN", 10);
         create_test_product_with_jan(&conn, "NZ-NOSYNC", "4901234567887", 10, false);
@@ -734,11 +731,12 @@ mod tests {
         create_linked_jan_product(&conn, "NZ-SHAPE", "490123456789", 10);
 
         // 結果の列と比べるので商品コードの昇順に並べる
-        let codes = ["NZ-NOJAN", "NZ-NOSYNC", "NZ-SHAPE", "NZ-SHARE-A"];
+        let codes = ["NZ-NOJAN", "NZ-NOSYNC", "NZ-SHAPE"];
         let req = make_return_req(
             "ret-non-z004",
             codes
                 .iter()
+                .chain(["NZ-SHARE-A"].iter())
                 .map(|code| read(return_item(code, "in", 1)))
                 .collect(),
         );
@@ -748,6 +746,8 @@ mod tests {
             assert_eq!(stock_of(&conn, code), 11, "{code}");
             assert_eq!(return_movement_count(&conn, code), 1, "{code}");
         }
+        assert_eq!(stock_of(&conn, "NZ-SHARE-A"), 10);
+        assert_eq!(return_movement_count(&conn, "NZ-SHARE-A"), 0);
         assert_eq!(stock_of(&conn, "NZ-SHARE-B"), 10);
         assert_eq!(
             result.stock_applied_lines,

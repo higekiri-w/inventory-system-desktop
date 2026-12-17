@@ -103,6 +103,7 @@ function setFlow(state: DailyReportImportState, isImporting = false) {
     confirmSdCandidate: vi.fn(),
     backToSdList,
     bulkImport: vi.fn(),
+    answerSdRow: vi.fn(),
     chooseEjFiles: vi.fn(),
     ejImport: { result: null, error: null, pending: false },
     chooseFiles,

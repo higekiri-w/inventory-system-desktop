@@ -2,7 +2,7 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。(a) で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2）と D-051 の Superseded in part（D-118）。この節の全部が (a)（ADR SPEC-STK-CNT-D12）で入り、§21.2〜§21.7 を同じ契約に直した（b1 で、`derive_stock` が精算の窓を持つことと、最後の項目の共有 JAN の違反の一覧を足した。ほかの項目の形は変わらない）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2）と D-051 の Superseded in part（D-118）。この節の全部が (a)（ADR SPEC-STK-CNT-D12）で入り、§21.2〜§21.7 を同じ契約に直した（b1 で、`derive_stock` が精算の窓を持つことを足した。b1 が足した共有 JAN の違反の一覧は、③〈D-188〉で下の最後の項目の割当の診断 `allocation_issues` に置き換えた。ほかの項目の形は変わらない）。
 
 - `run_integrity_check` は、各商品の写し（`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`）と、[31](31-biz-inventory-service.md) の `derive_stock`（`recompute_stock` と同じ規則で、写しを書かない読取りの関数）が求める値を比べ、違う商品を返す。写しは在庫を動かす全ての TX で求め直すので、違いは不具合か DB の外からの編集でだけ起きる。
 - 比べる項目は 4 つ（数 `stock_quantity`、印 `stock_recheck`、範囲 `stock_range_low`・`stock_range_high`）で、どれか 1 つでも違えば不一致とする。`IntegrityMismatch` は、写しの 4 項目（`copy`）と求めた 4 項目（`derived`）と、違う項目の一覧（`differing_fields`: `quantity` / `recheck` / `range` の generated enum）を持つ。数が同じで印や範囲だけ違う商品も一覧に出る（「差異なし」と出さない）。
@@ -11,7 +11,7 @@
 - 整合性の補正を計数の証拠にしない（計数を作らない）。
 - 型の形（D-118 の runtime の (a)）: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（前の `old_stock`・`new_stock`・`adjustment` を置き換えた。差は持たず、画面は `before` → `after` を並べる。[75](75-ui-integrity-check.md) §75.6）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。key の無い記録済みの log（`old_stock`・`new_stock`・`adjustment` の形）は読み手がそのまま読む（[74](74-ui-operation-logs.md)）。
 - 移行の知らせ（ADR SPEC-STK-CNT-D10）: (a) の migration（[22 §19](22-mnt-migration.md)）が写しを直したときは、`integrity_fix` の操作ログの detail_json に `"trigger": "migration"` を足す（`fix_integrity` が書く行には `trigger` を書かない）。整合性の画面がこの行を読んで知らせる（[75](75-ui-integrity-check.md)）。
-- 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す。自動付替えをしない。
+- 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す（`allocation_issues`、§21.2 の `AllocationIssue`）。自動付替えをしない（診断は商品と予約の表を読むだけで書かない）。単独のふつうの JAN の品も出さない。
 
 ### 21.1 モジュール構成
 
@@ -32,9 +32,33 @@ struct IntegrityResult {
     mismatches: Vec<IntegrityMismatch>,  // 不整合商品リスト
     mismatch_count: usize,              // 不整合件数
     checked_count: usize,               // チェック対象商品数
-    allocation_issues: Vec<AllocationIssue>, // 割当の欠落・衝突と原因
+    allocation_issues: Vec<AllocationIssue>, // 割当の欠落・衝突と原因（下。正しい共有の群と単独の品は出さない）
 }
 ```
+
+**AllocationIssue構造体と AllocationCause列挙**（③、D-188。型の正本は `src-tauri/src/biz/instore_code.rs`。棚卸しの読取りの割当の不一致〈[35](35-biz-stocktake-service.md) §20.4〉も同じ型を返す）:
+
+```
+struct AllocationIssue {
+    product_code: String,          // 品の商品キー（復元で品が欠けた予約は、予約の発行先のキー）
+    product_name: Option<String>,  // 品名。品が無ければ None で、画面は商品キーを出す
+    number: Option<String>,        // 問題の番号（店内コードか元JAN。元JAN も店内コードも無い品は None）
+    counterpart: Option<String>,   // 相手（衝突のときだけ。相手の番号の使い方を示す文。`instore_code::describe_use`）
+    cause: AllocationCause,
+}
+
+enum AllocationCause {             // generated enum は snake_case
+    ProductMissing,      // 予約はあるが、発行先の商品が無い（`check_instore_assignment` の理由）
+    ReservationMissing,  // 商品に番号はあるが、予約が無い（同上）
+    AssignmentMismatch,  // 予約の発行先・番号と商品の割当が違う（同上）
+    InstoreCodeMissing,  // 同じ元JAN の仲間がいるのに、店内コードが無い（要割当）
+    SalesNumberMissing,  // 元JAN も店内コードも無い（要割当）
+    NumberConflict,      // ほかの品の番号と同じ番号（`read_number_uses` の使い方のうち `allows_pair` が許さない組）
+    PairConflict,        // 部門に依らず、同じ組（仲間番号・枝番）の別の店内コードがある（商品の割当と予約の両方。30 §4.3）
+}
+```
+
+- 作り方（`integrity_service.rs` の `allocation_issues`）: 要割当の欠落は廃番でない品だけを見る（群は廃番の仲間も含めて今の元JAN で決める）。番号の衝突は、同じ番号の 2 つの使い方のうち `instore_code::allows_pair` が許さないものを、品の側ごとに相手つきで出す（判定を写さない。レジの枠・外部番号は品を持たないので、その側の行は作らない）。組の衝突は、商品の割当と予約の店内コードを（仲間番号、枝番）でまとめ、同じ組の別の番号を相手にする。復元の後の割当の不一致は、商品の割当と予約の両方の（発行先、番号）を `check_instore_assignment` に通し、理由をそのまま原因にする。重複を除き、品・品名・番号・相手・原因の昇順で返す。
 
 **StockCopy構造体**（写しの 4 項目。保存している値にも、記録から求め直した値にも使う）:
 
@@ -112,7 +136,7 @@ fn run_integrity_check(conn: &DbConnection) -> Result<IntegrityResult, BizError>
    - 各商品について `derive_stock(conn, product_code)` を求め、`StockCopy` の形にして写しと比べる
    - 違う項目（`differing_fields`）が 1 つ以上 → mismatches に追加（数が同じで印か範囲だけが違う商品も出す）
 3. **結果返却**
-   - IntegrityResult { mismatches, mismatch_count: mismatches.len(), checked_count: 全商品数 }
+   - IntegrityResult { mismatches, mismatch_count: mismatches.len(), checked_count: 全商品数, allocation_issues }（`allocation_issues` は §21.2 の作り方。商品と予約を読むだけ）
 4. **TX外: 操作ログ記録**
    - system_repo::insert_operation_log(conn, &NewOperationLog { operation_type: "integrity_check", summary: "整合性チェック実行: {checked_count}件中{mismatch_count}件の不整合", detail_json: Some(`{"checked_count","mismatch_count","mismatches":[{"product_code","stock_unit","copy","derived","differing_fields"}]}`) })。失敗は `tracing::warn!` で記録し、結果は返す
 
@@ -211,4 +235,5 @@ fn fix_integrity(
 - **失敗系（BIZ-07-D3）**: `integrity_fix` 操作ログの INSERT を注入失敗させ（SQLite trigger 等）、`BizError::DatabaseError` の返却、全対象商品の写し不変、inventory_movements 行数増 0 を assert する
 - **成功系（BIZ-07-D3 / D2、I4・I5）**: detail_json.adjustments[] の product_code / stock_unit / before / after（それぞれ 4 項目）を具体値で検証し、`trigger` が無いことを確かめる。あわせて**補正前後で inventory_movements の総行数と各対象商品の行数が不変**（新規 movement row 不存在）を assert する — D-051 rejected ②（quantity=0 marker 行）の実装を green のまま通さないため（Contract Audit 2 pass P1-2）
 - **check のログの形（I6）**: `integrity_check` の detail の各 mismatch が `copy`・`derived`・`differing_fields` を持つ
+- **割当の診断（③、REQ-904、`integrity_allocation`）**: 正しい共有の群・単独のふつうの JAN の品・店内コードの無い共有の仲間・元JAN も店内コードも無い品・部門の違う同じ組の 2 品・ほかの品の番号と同じ番号の品・予約と割当の合わない品を置いた DB で、`allocation_issues` の品・番号・相手・原因の集合が期待と一致し（正しい共有の群と単独の品は出ない）、診断の前と後で商品と予約の表が同じで、在庫の差異の一覧と補正が今までと同じ結果になる
 - **収束系（BIZ-07-D4）**: 補正成功直後（介在 write なし）に run_integrity_check を実行し、adjustments[].product_code が result.mismatches に存在しないことを assert する。補助 oracle として同一 committed state で写しと `derive_stock` の値が同じことを対象商品ごとに検査する（計数の無い商品では `stock_quantity = SUM(quantity WHERE is_voided = 0)` と同じ）

@@ -145,6 +145,7 @@ beforeEach(() => {
   vi.mocked(useCsvImportFlow).mockImplementation(() => ({
     state: { status: "idle" },
     selectFile: vi.fn(),
+    answerRow: vi.fn(),
     confirmImport: vi.fn(),
     rollback: vi.fn(),
     rollbackResult: null,
@@ -303,6 +304,7 @@ describe("CsvImportPage daily report tabs_req401", () => {
           skipped_unknown_count: 0,
           z004_new_count: 0,
           z004_unreadable_count: 0,
+          z004_unresolved: [],
           tidy_failure: null,
           ej: { new_count: 0, held_count: 0, conflict_count: 0, unreadable_file_count: 1 },
         },
@@ -314,6 +316,8 @@ describe("CsvImportPage daily report tabs_req401", () => {
       status: "ok",
       data: {
         z004_new_count: 0,
+        retry: null,
+        committed_z004_hashes: [],
         items: [{ source: { type: "Ej" }, outcome: { type: "ImportedEj", ...EJ_RESULT } }],
       },
     });
