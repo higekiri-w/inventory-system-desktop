@@ -432,7 +432,6 @@ pub(crate) fn assign(
 /// 割当を渡せない理由（71 §71.7 手順 6a。②・③は理由とキー・番号を示して商品を渡さない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), expect(dead_code))]
 pub enum AssignmentRefusalReason {
     /// 予約はあるが、発行先の商品が無い
     ProductMissing,
@@ -444,7 +443,6 @@ pub enum AssignmentRefusalReason {
 
 /// 割当の拒否（理由・不変キー・番号。予約は残す）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct AssignmentRefusal {
     pub reason: AssignmentRefusalReason,
     pub product_code: String,
@@ -453,7 +451,6 @@ pub struct AssignmentRefusal {
 
 /// 発行先 `product_code` と店内コード `instore_code` の組を、商品と予約の両方で照合する（30 §4.3）。
 /// `Ok(None)` は利用可、`Ok(Some(_))` は予約を残した拒否
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn check_instore_assignment(
     conn: &DbConnection,
     product_code: &str,
@@ -514,6 +511,142 @@ pub(crate) fn find_products_by_sales_number(
         Some(refusal) => SalesNumberLookup::Refused(refusal),
         None => SalesNumberLookup::Products(assigned.into_iter().collect()),
     })
+}
+
+/// 店内コードの表とラベルから除く理由（30 §4.3、41 §17.6）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InstoreBarcodeExcludedReason {
+    /// 店内コードが無く、有効な元JAN を別の品と共有する（番号入りCSV の準備で番号が付く）
+    NoInstoreCode,
+    /// 店内コードが無く、有効な元JAN を共有しない（元JAN で売る品）
+    Standalone,
+    /// 商品も同じキーの予約も無い
+    ProductMissing,
+    /// 番号とキーの割当を照合できない（`assignment` に原因）
+    AssignmentMismatch,
+    /// 店内コードの形が正しくないか、店内コードが無く元JAN が販売番号に使えない
+    InvalidNumber,
+}
+
+/// 照合できた品（表とラベルに刷る）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct InstoreBarcodeVerified {
+    pub product_code: String,
+    pub name: String,
+    pub original_jan: Option<String>,
+    pub instore_code: String,
+}
+
+/// 除く品。品名が無いのは商品の無いキーだけ。`assignment` は `AssignmentMismatch` だけが持つ
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct InstoreBarcodeExcluded {
+    pub product_code: String,
+    pub name: Option<String>,
+    pub original_jan: Option<String>,
+    pub instore_code: Option<String>,
+    pub reason: InstoreBarcodeExcludedReason,
+    pub assignment: Option<AssignmentRefusal>,
+}
+
+/// 表とラベルの読取りの結果（41 §17.6）。`verified` は元JAN の仲間ごと（元JAN の順、仲間の中は商品コードの順）、
+/// その後に元JAN の無い品を商品コードの順。`excluded` は入力の順
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct InstoreBarcodes {
+    pub verified: Vec<InstoreBarcodeVerified>,
+    pub excluded: Vec<InstoreBarcodeExcluded>,
+}
+
+/// 選んだ品の店内コードを照合して、表とラベルに刷る品と除く品に分ける（30 §4.3）。読むだけで、採番も予約もしない
+pub(crate) fn get_instore_barcodes(
+    conn: &DbConnection,
+    product_codes: &[String],
+) -> Result<InstoreBarcodes, BizError> {
+    if product_codes.is_empty() {
+        return Err(BizError::ValidationFailed(
+            "印刷する品を選んでください".to_string(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(twice) = product_codes.iter().find(|key| !seen.insert(key.as_str())) {
+        return Err(BizError::ValidationFailed(format!(
+            "同じ品（{twice}）が 2 回選ばれています。選び直してください"
+        )));
+    }
+    let mut verified = Vec::new();
+    let mut excluded = Vec::new();
+    use InstoreBarcodeExcludedReason as R;
+    for key in product_codes {
+        let product = product_repo::find_by_product_code(conn, key)?.map(|found| found.product);
+        let name = product.as_ref().map(|p| p.name.clone());
+        let original_jan = product.as_ref().and_then(|p| p.jan_code.clone());
+        let mut exclude = |reason, instore_code, assignment| {
+            excluded.push(InstoreBarcodeExcluded {
+                product_code: key.clone(),
+                name: name.clone(),
+                original_jan: original_jan.clone(),
+                instore_code,
+                reason,
+                assignment,
+            })
+        };
+        let number = match product.map(|p| p.instore_code) {
+            // 店内コードが無ければ今の販売番号は元JAN。番号として使えるかを、共有の判定より先に見る
+            Some(None) => {
+                let reason = match original_jan.as_deref() {
+                    Some(jan) if is_valid_sales_number(jan) => {
+                        let shared = product_repo::find_by_jan_code(conn, jan)?
+                            .iter()
+                            .any(|other| &other.product_code != key);
+                        if shared {
+                            R::NoInstoreCode
+                        } else {
+                            R::Standalone
+                        }
+                    }
+                    _ => R::InvalidNumber,
+                };
+                exclude(reason, None, None);
+                continue;
+            }
+            Some(Some(number)) => number,
+            None => match instore_code_repo::find_reservation_by_product_code(conn, key)? {
+                Some(reservation) => reservation.instore_code,
+                None => {
+                    exclude(R::ProductMissing, None, None);
+                    continue;
+                }
+            },
+        };
+        if let Some(refusal) = check_instore_assignment(conn, key, &number)? {
+            exclude(R::AssignmentMismatch, Some(number), Some(refusal));
+            continue;
+        }
+        // DB の CHECK は検査数字・部門・仲間番号・枝番を見ない。今の所属部門とは照らさない
+        if !is_instore_code_shape(&number) || pair_of(&number).is_none() {
+            exclude(R::InvalidNumber, Some(number), None);
+            continue;
+        }
+        // 割当の照合は商品の欠落を拒むので、ここでは品名がある
+        let Some(name) = name.clone() else {
+            exclude(R::ProductMissing, Some(number), None);
+            continue;
+        };
+        verified.push(InstoreBarcodeVerified {
+            product_code: key.clone(),
+            name,
+            original_jan,
+            instore_code: number,
+        });
+    }
+    verified.sort_by(|a, b| {
+        (a.original_jan.is_none(), &a.original_jan, &a.product_code).cmp(&(
+            b.original_jan.is_none(),
+            &b.original_jan,
+            &b.product_code,
+        ))
+    });
+    Ok(InstoreBarcodes { verified, excluded })
 }
 
 #[cfg(test)]
@@ -982,6 +1115,336 @@ mod tests {
             ),
             SalesNumberLookup::Products(products) => panic!("商品を渡した: {products:?}"),
         }
+    }
+
+    /// 商品の欄を直に書く（表とラベルの試験。通常の操作で作れない保存値も作る）
+    fn set_product(conn: &DbConnection, key: &str, column: &str, value: Option<&str>) {
+        conn.execute(
+            &format!("UPDATE products SET {column} = ?1 WHERE product_code = ?2"),
+            rusqlite::params![value, key],
+        )
+        .unwrap();
+    }
+
+    /// 表とラベルの試験の DB（Test Plan instore_barcodes の (a)(b)）
+    fn seed_barcode_world(conn: &DbConnection) {
+        const JAN_SHARED: &str = "4901234567887";
+        const JAN_ALONE: &str = "49123456";
+        // (a) 同じ元JAN の 2 品と元JAN の無い品。廃番の品とレジの対象外の品
+        assign(conn, "A001", &compose(1, 1, 1), 1);
+        assign(conn, "A003", &compose(1, 2, 1), 2);
+        assign(conn, "A002", &compose(1, 3, 1), 3);
+        assign(conn, "A004", &compose(1, 4, 1), 4);
+        assign(conn, "A005", &compose(1, 5, 1), 5);
+        for (key, name) in [
+            ("A001", "毛糸 赤"),
+            ("A003", "毛糸 青"),
+            ("A002", "ボタン"),
+            ("A004", "廃番の品"),
+            ("A005", "レジに載せない品"),
+        ] {
+            set_product(conn, key, "name", Some(name));
+        }
+        set_product(conn, "A001", "jan_code", Some(JAN_SHARED));
+        set_product(conn, "A003", "jan_code", Some(JAN_SHARED));
+        set_product(conn, "A004", "is_discontinued", Some("1"));
+        set_product(conn, "A005", "plu_target", Some("0"));
+
+        // (b) 予約だけが残るキー（商品が無い）
+        conn.execute(
+            "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (6, 2)",
+            [],
+        )
+        .unwrap();
+        instore_code_repo::insert_reservation(
+            conn,
+            &Reservation {
+                group_no: 6,
+                branch_no: 1,
+                product_code: "K-RES".to_string(),
+                instore_code: compose(1, 6, 1),
+            },
+            None,
+        )
+        .unwrap();
+        // 店内コードの無い品: 共有する有効な元JAN（相手は廃番）、共有しない有効な元JAN、
+        // 8 桁の全桁 0（共有しない）、13 桁の全桁 0（2 品で共有）、元JAN 無し
+        for (key, jan_code) in [
+            ("N-SHARE", Some("4512345678906")),
+            ("N-PARTNER", Some("4512345678906")),
+            ("N-ALONE", Some(JAN_ALONE)),
+            ("N-ZERO8", Some("00000000")),
+            ("N-ZERO13A", Some("0000000000000")),
+            ("N-ZERO13B", Some("0000000000000")),
+            ("N-NOJAN", None),
+        ] {
+            seed_product(conn, key);
+            set_product(conn, key, "jan_code", jan_code);
+        }
+        set_product(conn, "N-PARTNER", "is_discontinued", Some("1"));
+        // 予約を消した品
+        assign(conn, "R-DEL", &compose(1, 7, 1), 7);
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = 'R-DEL'",
+            [],
+        )
+        .unwrap();
+        // 別の品に予約した番号を持つ品
+        seed_product(conn, "R-OTHER");
+        set_product(conn, "R-OTHER", "instore_code", Some(&compose(1, 8, 1)));
+        conn.execute(
+            "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (8, 2)",
+            [],
+        )
+        .unwrap();
+        instore_code_repo::insert_reservation(
+            conn,
+            &Reservation {
+                group_no: 8,
+                branch_no: 1,
+                product_code: "R-OWNER".to_string(),
+                instore_code: compose(1, 8, 1),
+            },
+            None,
+        )
+        .unwrap();
+        // 割当は合うが形の正しくない番号: 検査数字の違い・部門 22・仲間番号 0・枝番 0
+        let mut bad_check = compose(1, 9, 1);
+        bad_check.replace_range(12..13, if bad_check.ends_with('0') { "1" } else { "0" });
+        for (index, (key, code)) in [
+            ("S-CHECK", bad_check.as_str()),
+            ("S-DEPT22", "2422000010014"),
+            ("S-GROUP0", "2401000000010"),
+            ("S-BRANCH0", "2401000010002"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assign(conn, key, code, 10 + index as i64);
+        }
+    }
+
+    fn excluded_of(
+        key: &str,
+        name: Option<&str>,
+        original_jan: Option<&str>,
+        instore_code: Option<&str>,
+        reason: InstoreBarcodeExcludedReason,
+        assignment: Option<AssignmentRefusal>,
+    ) -> InstoreBarcodeExcluded {
+        InstoreBarcodeExcluded {
+            product_code: key.to_string(),
+            name: name.map(str::to_string),
+            original_jan: original_jan.map(str::to_string),
+            instore_code: instore_code.map(str::to_string),
+            reason,
+            assignment,
+        }
+    }
+
+    fn keys(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| key.to_string()).collect()
+    }
+
+    /// (a)(b) の期待を照らす（(d) は書込みを拒む接続で同じものを呼ぶ）
+    fn assert_barcode_world(conn: &DbConnection) {
+        use InstoreBarcodeExcludedReason as R;
+        // (a) キーの逆の順で渡しても、元JAN の仲間ごと（仲間の中は商品コードの順）、その後に元JAN の無い品
+        let result = get_instore_barcodes(conn, &keys(&["A003", "A002", "A001"])).unwrap();
+        let verified =
+            |key: &str, name: &str, jan: Option<&str>, code: String| InstoreBarcodeVerified {
+                product_code: key.to_string(),
+                name: name.to_string(),
+                original_jan: jan.map(str::to_string),
+                instore_code: code,
+            };
+        assert_eq!(
+            result.verified,
+            [
+                verified("A001", "毛糸 赤", Some("4901234567887"), compose(1, 1, 1)),
+                verified("A003", "毛糸 青", Some("4901234567887"), compose(1, 2, 1)),
+                verified("A002", "ボタン", None, compose(1, 3, 1)),
+            ]
+        );
+        assert!(result.excluded.is_empty());
+        // 廃番の品とレジの対象外の品も照合できた側に出る
+        let result = get_instore_barcodes(conn, &keys(&["A005", "A004", "A003", "A001"])).unwrap();
+        let codes: Vec<&str> = result
+            .verified
+            .iter()
+            .map(|item| item.product_code.as_str())
+            .collect();
+        assert_eq!(codes, ["A001", "A003", "A004", "A005"]);
+        assert!(result.excluded.is_empty());
+
+        // (b) 理由ごとに別の品。除く品は入力の順で、番号と元JAN を落とさない
+        let input = [
+            "K-RES",
+            "K-NONE",
+            "N-SHARE",
+            "N-ALONE",
+            "N-ZERO8",
+            "N-ZERO13A",
+            "N-ZERO13B",
+            "N-NOJAN",
+            "R-DEL",
+            "R-OTHER",
+            "S-CHECK",
+            "S-DEPT22",
+            "S-GROUP0",
+            "S-BRANCH0",
+        ];
+        let result = get_instore_barcodes(conn, &keys(&input)).unwrap();
+        assert!(result.verified.is_empty(), "{:?}", result.verified);
+        let name = Some("テスト商品");
+        let bad_check = &result.excluded[10].instore_code;
+        assert_eq!(
+            result.excluded,
+            [
+                excluded_of(
+                    "K-RES",
+                    None,
+                    None,
+                    Some(&compose(1, 6, 1)),
+                    R::AssignmentMismatch,
+                    Some(refusal(
+                        AssignmentRefusalReason::ProductMissing,
+                        "K-RES",
+                        &compose(1, 6, 1)
+                    )),
+                ),
+                excluded_of("K-NONE", None, None, None, R::ProductMissing, None),
+                excluded_of(
+                    "N-SHARE",
+                    name,
+                    Some("4512345678906"),
+                    None,
+                    R::NoInstoreCode,
+                    None
+                ),
+                excluded_of("N-ALONE", name, Some("49123456"), None, R::Standalone, None),
+                excluded_of(
+                    "N-ZERO8",
+                    name,
+                    Some("00000000"),
+                    None,
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of(
+                    "N-ZERO13A",
+                    name,
+                    Some("0000000000000"),
+                    None,
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of(
+                    "N-ZERO13B",
+                    name,
+                    Some("0000000000000"),
+                    None,
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of("N-NOJAN", name, None, None, R::InvalidNumber, None),
+                excluded_of(
+                    "R-DEL",
+                    name,
+                    None,
+                    Some(&compose(1, 7, 1)),
+                    R::AssignmentMismatch,
+                    Some(refusal(
+                        AssignmentRefusalReason::ReservationMissing,
+                        "R-DEL",
+                        &compose(1, 7, 1)
+                    )),
+                ),
+                excluded_of(
+                    "R-OTHER",
+                    name,
+                    None,
+                    Some(&compose(1, 8, 1)),
+                    R::AssignmentMismatch,
+                    Some(refusal(
+                        AssignmentRefusalReason::Mismatch,
+                        "R-OTHER",
+                        &compose(1, 8, 1)
+                    )),
+                ),
+                excluded_of(
+                    "S-CHECK",
+                    name,
+                    None,
+                    bad_check.as_deref(),
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of(
+                    "S-DEPT22",
+                    name,
+                    None,
+                    Some("2422000010014"),
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of(
+                    "S-GROUP0",
+                    name,
+                    None,
+                    Some("2401000000010"),
+                    R::InvalidNumber,
+                    None
+                ),
+                excluded_of(
+                    "S-BRANCH0",
+                    name,
+                    None,
+                    Some("2401000010002"),
+                    R::InvalidNumber,
+                    None
+                ),
+            ]
+        );
+        // 品名が空なのは商品の無いキーの 2 つだけ
+        let unnamed: Vec<&str> = result
+            .excluded
+            .iter()
+            .filter(|item| item.name.is_none())
+            .map(|item| item.product_code.as_str())
+            .collect();
+        assert_eq!(unnamed, ["K-RES", "K-NONE"]);
+    }
+
+    #[test]
+    fn test_instore_barcodes_req101_verifies_assignment_and_shape_and_orders_by_original_jan() {
+        // REQ-101 / 30 §4.3、41 §17.6（Test Plan instore_barcodes）: 割当と形を照合できた品だけを刷る側に出し、
+        // 除く品は理由・番号・元JAN つきで入力の順に返す。元JAN の検査は共有の判定より先（closure r4 の P3-2）
+        let (_dir, conn) = setup_test_db();
+        seed_barcode_world(&conn);
+        // 形の試験の 3 つは検査数字が合う（検査数字だけの検査では通ってしまう番号）
+        for code in ["2422000010014", "2401000000010", "2401000010002"] {
+            assert!(jan_code::validate(code).is_ok(), "{code}");
+        }
+        assert_barcode_world(&conn);
+
+        // (c) 空の入力と、同じキーが 2 回ある入力は何も読まずに拒む
+        for input in [keys(&[]), keys(&["A001", "A002", "A001"])] {
+            assert!(
+                matches!(
+                    get_instore_barcodes(&conn, &input),
+                    Err(BizError::ValidationFailed(_))
+                ),
+                "{input:?}"
+            );
+        }
+
+        // (d) 書込みを拒む接続でも同じ結果を得る（刷るたびに番号を振らない。AC4）
+        conn.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(conn
+            .execute("DELETE FROM instore_code_reservations", [])
+            .is_err());
+        assert_barcode_world(&conn);
     }
 
     // ===== 入口 × 組の表（30 §4.3）=====

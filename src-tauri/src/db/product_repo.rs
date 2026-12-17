@@ -291,6 +291,9 @@ pub struct ProductSearchQuery {
     pub include_unassigned: bool,
     /// None=全件、Some(false)=現行品のみ、Some(true)=廃番のみ
     pub is_discontinued: Option<bool>,
+    /// レジに載せるか（D-189）。None=全件、Some(true)=載せる品、Some(false)=載せない品
+    #[serde(default)]
+    pub plu_target: Option<bool>,
     pub sort_key: SortKey,
     pub sort_order: SortOrder,
     /// 1始まり。0以下は DbError::QueryFailed
@@ -989,6 +992,11 @@ pub fn search_products(
     if let Some(discontinued) = query.is_discontinued {
         conditions.push(format!("p.is_discontinued = ?{}", params.len() + 1));
         params.push(Box::new(discontinued));
+    }
+
+    if let Some(plu_target) = query.plu_target {
+        conditions.push(format!("p.plu_target = ?{}", params.len() + 1));
+        params.push(Box::new(plu_target));
     }
 
     let where_clause = if conditions.is_empty() {
@@ -1721,6 +1729,7 @@ mod tests {
             supplier_id: None,
             include_unassigned: false,
             is_discontinued: None,
+            plu_target: None,
             sort_key: SortKey::ProductCode,
             sort_order: SortOrder::Asc,
             page: 1,
@@ -1745,6 +1754,62 @@ mod tests {
             .unwrap();
             assert_eq!(query.page, 1);
         }
+    }
+
+    #[test]
+    fn test_plu_filter_req103_plu_target_narrows_count_and_page_alike() {
+        // REQ-103 / 20 §2.3、50 §50.4（Test Plan plu_filter の DB の側）: `plu_target` が無い・null は絞り込まず、
+        // false と true は COUNT とページの取得の両方を同じ条件で絞る
+        let (_dir, conn) = setup_test_db();
+        for (code, plu_target) in [
+            ("PT-1", true),
+            ("PT-2", false),
+            ("PT-3", true),
+            ("PT-4", false),
+            ("PT-5", true),
+        ] {
+            let mut product = create_test_product(code, code, 1);
+            product.plu_target = plu_target;
+            insert_product(&conn, &product).unwrap();
+        }
+        let base = serde_json::json!({
+            "keyword": null, "department_id": null, "is_discontinued": null,
+            "sort_key": "ProductCode", "sort_order": "Asc", "page": 2, "per_page": 2
+        });
+        let search = |plu_target: Option<serde_json::Value>| {
+            let mut wire = base.clone();
+            if let Some(value) = plu_target {
+                wire["plu_target"] = value;
+            }
+            let query: ProductSearchQuery = serde_json::from_value(wire).unwrap();
+            let result = search_products(&conn, &query).unwrap();
+            let codes: Vec<String> = result
+                .items
+                .iter()
+                .map(|item| item.product.product_code.clone())
+                .collect();
+            (result.total_count, codes)
+        };
+        for unfiltered in [None, Some(serde_json::Value::Null)] {
+            assert_eq!(search(unfiltered), (5, vec!["PT-3".into(), "PT-4".into()]));
+        }
+        assert_eq!(search(Some(true.into())), (3, vec!["PT-5".into()]));
+        assert_eq!(search(Some(false.into())), (2, vec![]));
+    }
+
+    #[test]
+    fn test_wire_roundtrip_req103_plu_target_rejects_non_boolean() {
+        // REQ-103 / 40 §5.4（Test Plan wire_roundtrip）: `plu_target` は真偽値か null だけを受ける
+        let query = |value: serde_json::Value| {
+            serde_json::from_value::<ProductSearchQuery>(serde_json::json!({
+                "keyword": null, "department_id": null, "is_discontinued": null,
+                "plu_target": value, "sort_key": "ProductCode", "sort_order": "Asc",
+                "page": 1, "per_page": 50
+            }))
+        };
+        assert_eq!(query(true.into()).unwrap().plu_target, Some(true));
+        assert!(query("true".into()).is_err());
+        assert!(query("on".into()).is_err());
     }
 
     /// テストデータ（複数商品）を投入するヘルパー

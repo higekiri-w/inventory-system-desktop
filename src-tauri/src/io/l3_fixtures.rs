@@ -2079,3 +2079,268 @@ mod instore_code {
         );
     }
 }
+
+/// 店内コードの②-2 紙（packet `2026-12-16-instore-code-paper` の S7 と `## L3`）の入力物。合成の値だけ:
+/// `instore-paper/inventory.db` に、記号 A〜G の品と埋め草 49 品を持つ DB を書く。品は商品登録と同じ道で作り、
+/// 通常の操作で作れない 2 つだけを直に書く: D の予約を消す（①の組が要再確認の範囲を直に書くのと同じ扱い）と、
+/// 反映済みの品の未反映の印を外す（書出しの確定には SD とレジスターツールが要るため）。
+/// 読み戻しに BIZ の登録と照合を使うので cfg(test) の module に置く（`sd_bulk` と同じ理由）
+#[cfg(test)]
+mod instore_paper {
+    use crate::biz::instore_code::{
+        get_instore_barcodes, AssignmentRefusalReason, InstoreBarcodeExcludedReason,
+    };
+    use crate::biz::plu_export_service::list_plu_dirty;
+    use crate::biz::product_service::tests::default_create_request;
+    use crate::biz::product_service::{create_product, toggle_discontinue, ProductCreateRequest};
+    use crate::db::product_repo::{search_products, ProductSearchQuery, SortKey, SortOrder};
+    use crate::db::test_support::setup_test_db;
+    use crate::db::DbConnection;
+    use std::path::Path;
+
+    const OUTPUT: &str = "instore-paper";
+    const FILLERS: usize = 49;
+
+    /// 合成の 13 桁の JAN（先頭 2 桁と通し番号。検査数字が合う）。A〜G の元JAN は埋め草より前に並ぶ
+    fn synthetic_jan(prefix: &str, index: usize) -> String {
+        let body = format!("{prefix}{index:010}");
+        let sum: u32 = body
+            .bytes()
+            .enumerate()
+            .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 })
+            .sum();
+        format!("{body}{}", (10 - sum % 10) % 10)
+    }
+
+    /// 記号 A〜G の品の不変キー
+    struct Keys {
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        e: String,
+        f: String,
+        g: String,
+        fillers: Vec<String>,
+    }
+
+    fn request(name: &str, jan_code: Option<String>, plu_target: bool) -> ProductCreateRequest {
+        ProductCreateRequest {
+            name: name.to_string(),
+            jan_code,
+            department_id: 1,
+            plu_target,
+            ..default_create_request()
+        }
+    }
+
+    fn create(conn: &mut DbConnection, req: ProductCreateRequest) -> String {
+        create_product(conn, req).unwrap().product_code
+    }
+
+    fn seeded_db() -> (tempfile::TempDir, DbConnection, Keys) {
+        let (dir, mut conn) = setup_test_db();
+        let jan_ab = synthetic_jan("20", 1);
+        let a = create(
+            &mut conn,
+            request("合成 毛糸 赤", Some(jan_ab.clone()), true),
+        );
+        // 同じ元JAN の色: 画面と同じく、表示された候補（A）を確認して送る。A にも店内コードが付く
+        let b = create(
+            &mut conn,
+            ProductCreateRequest {
+                confirmed_candidate_keys: Some(vec![a.clone()]),
+                ..request("合成 毛糸 青", Some(jan_ab), true)
+            },
+        );
+        let c = create(&mut conn, request("合成 ボタン", None, true));
+        let d = create(&mut conn, request("合成 予約を消した品", None, true));
+        let e = create(&mut conn, request("合成 廃番の品", None, true));
+        toggle_discontinue(&mut conn, &e).unwrap();
+        let f = create(&mut conn, request("合成 レジに載せない品", None, false));
+        let g = create(
+            &mut conn,
+            request("合成 元JAN だけの品", Some(synthetic_jan("21", 1)), true),
+        );
+        let fillers = (1..=FILLERS)
+            .map(|index| {
+                create(
+                    &mut conn,
+                    request(
+                        &format!("合成 埋め草 {index:02}"),
+                        Some(synthetic_jan("29", index)),
+                        true,
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
+        conn.execute(
+            "DELETE FROM instore_code_reservations WHERE product_code = ?1",
+            [&d],
+        )
+        .unwrap();
+        // 反映済み: D・G・埋め草（未反映は A・B・C。E は廃番、F はレジの対象外）
+        let mut reflected = vec![d.clone(), g.clone()];
+        reflected.extend(fillers.iter().cloned());
+        for key in &reflected {
+            conn.execute(
+                "UPDATE products SET plu_dirty = 0 WHERE product_code = ?1",
+                [key],
+            )
+            .unwrap();
+        }
+        let keys = Keys {
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            fillers,
+        };
+        (dir, conn, keys)
+    }
+
+    fn write_paper_db(out: &Path) -> Keys {
+        let folder = out.join(OUTPUT);
+        assert!(
+            !folder.exists(),
+            "{} に前の入力物 {OUTPUT} があるので作りませんでした。空の folder を INVENTORY_L3_OUT に指定してください",
+            out.display()
+        );
+        let (_dir, conn, keys) = seeded_db();
+        std::fs::create_dir_all(&folder).unwrap();
+        conn.execute(
+            "VACUUM INTO ?1",
+            [folder.join("inventory.db").to_str().unwrap()],
+        )
+        .unwrap();
+        keys
+    }
+
+    fn query(page: u32, plu_target: Option<bool>) -> ProductSearchQuery {
+        ProductSearchQuery {
+            keyword: None,
+            department_id: None,
+            supplier_id: None,
+            include_unassigned: false,
+            // 画面の既定（「表示中」）
+            is_discontinued: Some(false),
+            plu_target,
+            sort_key: SortKey::ProductCode,
+            sort_order: SortOrder::Asc,
+            page,
+            per_page: 50,
+        }
+    }
+
+    /// 書いた DB を読み戻し、`## L3` の数と照合の結果を確かめる（S7 の 2・4）
+    fn assert_paper_db(path: &Path, keys: &Keys) {
+        let conn = DbConnection::open(path).unwrap();
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(total, 56);
+        let first = search_products(&conn, &query(1, None)).unwrap();
+        assert_eq!(first.total_count, 55);
+        // A〜G（廃番の E を除く）は既定の並びの 1 ページ目に出る
+        let on_first: Vec<&str> = first
+            .items
+            .iter()
+            .map(|item| item.product.product_code.as_str())
+            .collect();
+        for key in [&keys.a, &keys.b, &keys.c, &keys.d, &keys.f, &keys.g] {
+            assert!(on_first.contains(&key.as_str()), "{key}");
+        }
+        assert_eq!(
+            search_products(&conn, &query(2, None)).unwrap().items.len(),
+            5
+        );
+        assert_eq!(
+            search_products(&conn, &query(1, Some(true)))
+                .unwrap()
+                .total_count,
+            54
+        );
+        let off = search_products(&conn, &query(1, Some(false))).unwrap();
+        assert_eq!(off.total_count, 1);
+        assert_eq!(off.items[0].product.product_code, keys.f);
+        let dirty: Vec<String> = list_plu_dirty(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|product| product.product_code)
+            .collect();
+        let mut abc = vec![keys.a.clone(), keys.b.clone(), keys.c.clone()];
+        abc.sort();
+        let mut dirty_sorted = dirty.clone();
+        dirty_sorted.sort();
+        assert_eq!(dirty_sorted, abc);
+
+        // 全部のキーを渡す: 照合できるのは A・B・C・E・F、D は予約の欠落、G と埋め草は元JAN で売る品
+        let mut all = vec![
+            keys.a.clone(),
+            keys.b.clone(),
+            keys.c.clone(),
+            keys.d.clone(),
+            keys.e.clone(),
+            keys.f.clone(),
+            keys.g.clone(),
+        ];
+        all.extend(keys.fillers.iter().cloned());
+        let result = get_instore_barcodes(&conn, &all).unwrap();
+        let verified: Vec<&str> = result
+            .verified
+            .iter()
+            .map(|item| item.product_code.as_str())
+            .collect();
+        // 同じ元JAN の A・B が隣り合い（仲間の中は商品コードの順）、元JAN の無い品が後に続く
+        let mut rest = vec![keys.c.as_str(), keys.e.as_str(), keys.f.as_str()];
+        rest.sort();
+        let mut expected = vec![keys.a.as_str(), keys.b.as_str()];
+        expected.extend(rest);
+        assert_eq!(verified, expected);
+        assert_eq!(result.excluded.len(), 2 + FILLERS);
+        let d = &result.excluded[0];
+        assert_eq!(
+            (&d.product_code, d.reason),
+            (&keys.d, InstoreBarcodeExcludedReason::AssignmentMismatch)
+        );
+        assert_eq!(
+            d.assignment.as_ref().map(|refusal| refusal.reason),
+            Some(AssignmentRefusalReason::ReservationMissing)
+        );
+        for item in &result.excluded[1..] {
+            assert_eq!(
+                item.reason,
+                InstoreBarcodeExcludedReason::Standalone,
+                "{}",
+                item.product_code
+            );
+        }
+        assert_eq!(result.excluded[1].product_code, keys.g);
+    }
+
+    #[test]
+    fn test_l3_fixtures_req101_req103_instore_paper_db_reads_back() {
+        // REQ-101・REQ-103 / packet 2026-12-16-instore-code-paper の S7（Test Plan l3_fixtures の②-2 の組）:
+        // 書いた DB を読み戻すと、品の数・既定の検索・2 ページ目・レジの 3 択・未反映の品と、照合の結果が L3 の期待と合う
+        let dir = tempfile::tempdir().unwrap();
+        let keys = write_paper_db(dir.path());
+        assert_paper_db(&dir.path().join(OUTPUT).join("inventory.db"), &keys);
+    }
+
+    #[test]
+    #[ignore = "INVENTORY_L3_OUT（出力の folder）を与えて手元で実行する"]
+    fn write_instore_paper_l3_fixtures() {
+        // ②-2 の L3 の前に Coordinator が走らせる。日付に依らない
+        let out = std::env::var_os("INVENTORY_L3_OUT").expect("INVENTORY_L3_OUT が未設定です");
+        let out = Path::new(&out);
+        let keys = write_paper_db(out);
+        assert_paper_db(&out.join(OUTPUT).join("inventory.db"), &keys);
+        println!(
+            "②-2 紙の L3 の DB を {} に書きました",
+            out.join(OUTPUT).join("inventory.db").display()
+        );
+    }
+}

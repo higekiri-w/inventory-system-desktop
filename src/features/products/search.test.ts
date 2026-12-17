@@ -43,6 +43,7 @@ describe("product list search mapping (UI-01a)", () => {
       keyword: null,
       department_id: null,
       is_discontinued: false,
+      plu_target: null,
       sort_key: "ProductCode",
       sort_order: "Asc",
       page: 1,
@@ -65,6 +66,7 @@ describe("product list search mapping (UI-01a)", () => {
       keyword: "HZ-0047",
       department_id: 3,
       is_discontinued: true,
+      plu_target: null,
       sort_key: "SellingPrice",
       sort_order: "Desc",
       page: 4,
@@ -77,6 +79,7 @@ describe("product list search mapping (UI-01a)", () => {
       q: "",
       dept: -1,
       discontinued: "unknown",
+      plu: "unknown",
       sort: "bad_sort",
       dir: "sideways",
       page: 0,
@@ -87,6 +90,7 @@ describe("product list search mapping (UI-01a)", () => {
       q: undefined,
       dept: undefined,
       discontinued: "active",
+      plu: "all",
       sort: "product_code",
       dir: "asc",
       page: 1,
@@ -95,12 +99,13 @@ describe("product list search mapping (UI-01a)", () => {
     expect(buildProductSearchQuery(normalized).per_page).toBe(100);
   });
 
-  it("REQ-907 / UI-01a-D10〜D12（撤去）: URL に残った plu を無視し、検索の payload に運ばない", () => {
+  it("REQ-907 / UI-01a-D10〜D12: URL に残った旧い移行の plu=pending は「すべて」として読み、絞り込まない", () => {
     const stale: Record<string, unknown> = { q: "糸", plu: "pending", page: 3 };
     expect(productListSearchSchema.parse(stale)).toEqual({ q: "糸", page: 3 });
-    expect(normalizeProductListSearch(stale)).not.toHaveProperty("plu");
+    expect(normalizeProductListSearch(stale).plu).toBe("all");
     const query = buildProductSearchQuery(stale);
     expect(query).not.toHaveProperty("plu");
+    expect(query.plu_target).toBeNull();
     expect(query).toMatchObject({ keyword: "糸", is_discontinued: false, page: 3 });
   });
 

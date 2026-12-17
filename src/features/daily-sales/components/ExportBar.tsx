@@ -3,19 +3,17 @@
 // CSV 出力 button + 日報の印刷ボタン（UI-09a-D17）。押せない理由はボタンの下に文で出す（Tooltip だけにしない）。
 // 押したときは (1) 紙の内容を読み直し、(2) 失敗か 0 件なら印刷せず、(3) 読み直した値と押した時刻で
 // 紙を描き直し、(4) DOM に反映された後に window.print() を呼ぶ（SALES-SHEET-D6）。押した時刻は (1) の前に取る。
-// 紙を描く間は Ctrl+P の案内（PrintUnsupportedNotice）を消す（UI-09a-D18）。読み直しを待つ間に画面を離れたら
-// 読み直しの結果を採らず、案内を消さない（案内を戻す者がいなくなり、どの画面の Ctrl+P も白紙になるため）。
+// 待ち・離脱・Ctrl+P の案内の扱いは usePrintFlow（店内コードの表とラベルと同じ手順。UI-09a-D18）。
 // 設計: docs/function-design/56-ui-daily-sales.md UI-09a-D17・D18、§56.7
 
 import { Link } from "@tanstack/react-router";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { DailyReportSheet as Sheet, DailyReportSourceKind } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
+import { usePrintFlow } from "../hooks/usePrintFlow";
 import { DailyReportSheet, SOURCE_TITLES, sourceNotice } from "./DailyReportSheet";
-import { setDailyReportSheetPrinting } from "./PrintUnsupportedNotice";
 
 export interface ExportBarProps {
   onExportCsv: () => void;
@@ -25,46 +23,31 @@ export interface ExportBarProps {
 }
 
 export function ExportBar({ onExportCsv, isExporting, date, sheetQuery }: ExportBarProps) {
-  // 読み直した紙の内容と押した時刻。印刷する間だけ紙を描き、描いた後の effect で印刷する。
+  // 読み直した紙の内容と押した時刻。印刷する間だけ紙を描く。
   // 親の query の再描画を待たず、refetch の結果そのものを描く（古い内容で印刷しない、SALES-SHEET-D6）
-  const [printing, setPrinting] = useState<{ sheet: Sheet; printedAt: Date } | null>(null);
-  const [isRefetching, setIsRefetching] = useState(false);
-
-  useEffect(() => {
-    if (printing === null) return;
-    window.print();
-    setPrinting(null);
-    setDailyReportSheetPrinting(false);
-  }, [printing]);
-
-  // 画面を離れた後は読み直しの結果を採らない（handlePrint が await の後に見る）。
-  // 紙を描いた後に離れても、案内を消したままにしない。window.print() が throw したときも
-  // error の境界が ExportBar を外すので、ここで戻る
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      setDailyReportSheetPrinting(false);
-    };
-  }, []);
+  const {
+    printing,
+    isLoading: isRefetching,
+    print,
+  } = usePrintFlow<{
+    sheet: Sheet;
+    printedAt: Date;
+  }>();
 
   const sheet = sheetQuery.data;
   const canPrint =
     !sheetQuery.isPending && !sheetQuery.isError && sheet !== undefined && sheet.import_count >= 1;
 
-  const handlePrint = async () => {
-    // 押した時刻は読み直しの前に取る（読み直しの間に分をまたいでも押した時刻を出す、UI-09a-D17）
-    const printedAt = new Date();
-    setIsRefetching(true);
-    const result = await sheetQuery.refetch();
-    if (!mounted.current) return;
-    setIsRefetching(false);
-    if (result.isError || result.data === undefined || result.data.import_count === 0) return;
-    // 紙を描く前に Ctrl+P の案内を消す（紙と案内を同じ印刷に出さない、UI-09a-D18）
-    setDailyReportSheetPrinting(true);
-    setPrinting({ sheet: result.data, printedAt });
-  };
+  const handlePrint = () =>
+    print(async () => {
+      // 押した時刻は読み直しの前に取る（読み直しの間に分をまたいでも押した時刻を出す、UI-09a-D17）
+      const printedAt = new Date();
+      const result = await sheetQuery.refetch();
+      if (result.isError || result.data === undefined || result.data.import_count === 0) {
+        return null;
+      }
+      return { sheet: result.data, printedAt };
+    });
 
   return (
     <div className="flex flex-col items-end gap-2">

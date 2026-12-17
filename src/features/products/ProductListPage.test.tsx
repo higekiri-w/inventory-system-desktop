@@ -65,7 +65,7 @@ beforeEach(() => {
 });
 
 describe("ProductListPage (UI-01a)", () => {
-  it("REQ-907 / UI-01a-D10〜D12（撤去）: PLU表示・PLU 一括操作を持たず、URL に残った plu を検索の payload に運ばない", async () => {
+  it("REQ-907 / UI-01a-D10〜D12: 旧い移行の PLU表示・PLU 一括操作を持たず、URL に残った plu=pending では絞り込まない", async () => {
     mockSearchProducts.mockResolvedValue({
       status: "ok",
       data: {
@@ -77,8 +77,8 @@ describe("ProductListPage (UI-01a)", () => {
     });
     mockListDepartments.mockResolvedValue({ status: "ok", data: [] });
 
-    // 古い URL・戻り先に残った plu（route の schema が落とす前の形）を渡しても使わない
-    const staleSearch = { discontinued: "all", plu: "pending" } as ProductListSearch;
+    // 古い URL・戻り先に残った plu=pending（route の schema が落とす前の形）は「すべて」として読む
+    const staleSearch = { discontinued: "all", plu: "pending" } as unknown as ProductListSearch;
     renderWithClient(<ProductListPage search={staleSearch} onSearchChange={vi.fn()} />);
 
     await screen.findByText("PLU-FILTER");
@@ -104,6 +104,7 @@ describe("ProductListPage (UI-01a)", () => {
       keyword: null,
       department_id: null,
       is_discontinued: null,
+      plu_target: null,
       sort_key: "ProductCode",
       sort_order: "Asc",
       page: 1,

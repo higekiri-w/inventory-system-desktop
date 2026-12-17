@@ -4713,6 +4713,7 @@ pub(crate) mod tests {
             supplier_id: None,
             include_unassigned: false,
             is_discontinued: None,
+            plu_target: None,
             sort_key: product_repo::SortKey::ProductCode,
             sort_order: product_repo::SortOrder::Asc,
             page: 1,

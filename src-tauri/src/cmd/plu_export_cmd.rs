@@ -2,6 +2,7 @@
 //!
 //! docs/function-design/41-cmd-pos.md §17.6 に基づく実装。
 
+use crate::biz::instore_code::{self, InstoreBarcodes};
 use crate::biz::plu_export_service::{
     self, ExportMode, PluExcludedReason, PluExportConfirmRequest, PluExportPrepareRequest,
     PluPreparedRow, PluRegisterSnapshotSummary, PluRemainingProduct,
@@ -186,6 +187,22 @@ pub fn list_plu_dirty(state: State<AppState>) -> Result<Vec<ProductResponse>, Cm
     Ok(responses)
 }
 
+/// 選んだ品の店内コードを照合し、表とラベルに刷る品と除く品を返す。読むだけで、番号を振らない
+///
+/// docs/function-design/41-cmd-pos.md §17.6 get_instore_barcodes
+#[tauri::command]
+#[specta::specta]
+pub fn get_instore_barcodes(
+    state: State<AppState>,
+    product_codes: Vec<String>,
+) -> Result<InstoreBarcodes, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    instore_code::get_instore_barcodes(&conn, &product_codes).map_err(CmdError::from)
+}
+
 fn excluded_reason_to_snake_case(reason: &PluExcludedReason) -> &'static str {
     match reason {
         PluExcludedReason::MissingJan => "missing_jan",
@@ -193,5 +210,68 @@ fn excluded_reason_to_snake_case(reason: &PluExcludedReason) -> &'static str {
         PluExcludedReason::InvalidCheckDigit => "invalid_check_digit",
         PluExcludedReason::GroupPriceMismatch => "group_price_mismatch",
         PluExcludedReason::NoFreeSlot => "no_free_slot",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::biz::instore_code::{
+        AssignmentRefusal, AssignmentRefusalReason, InstoreBarcodeExcluded,
+        InstoreBarcodeExcludedReason, InstoreBarcodeVerified, InstoreBarcodes,
+    };
+
+    #[test]
+    fn test_wire_roundtrip_req101_instore_barcodes_keys_stay_strings_and_empty_fields_are_null() {
+        // REQ-101 / 41 §17.6（Test Plan wire_roundtrip）: 要求のキーは文字列の配列で、先頭の 0 を落とさない。
+        // 数の要素は受けない。応答の空の欄は JSON の null で出る
+        let keys: Vec<String> = serde_json::from_value(serde_json::json!(["0012", "A-1"])).unwrap();
+        assert_eq!(keys, ["0012", "A-1"]);
+        assert!(serde_json::from_value::<Vec<String>>(serde_json::json!(["A-1", 12])).is_err());
+
+        let response = InstoreBarcodes {
+            verified: vec![InstoreBarcodeVerified {
+                product_code: "0012".to_string(),
+                name: "合成".to_string(),
+                original_jan: None,
+                instore_code: "2401000010019".to_string(),
+            }],
+            excluded: vec![
+                InstoreBarcodeExcluded {
+                    product_code: "K-1".to_string(),
+                    name: None,
+                    original_jan: None,
+                    instore_code: None,
+                    reason: InstoreBarcodeExcludedReason::ProductMissing,
+                    assignment: None,
+                },
+                InstoreBarcodeExcluded {
+                    product_code: "K-2".to_string(),
+                    name: Some("合成".to_string()),
+                    original_jan: Some("01234565".to_string()),
+                    instore_code: Some("2401000020018".to_string()),
+                    reason: InstoreBarcodeExcludedReason::AssignmentMismatch,
+                    assignment: Some(AssignmentRefusal {
+                        reason: AssignmentRefusalReason::ReservationMissing,
+                        product_code: "K-2".to_string(),
+                        instore_code: "2401000020018".to_string(),
+                    }),
+                },
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&response).unwrap(),
+            serde_json::json!({
+                "verified": [{ "product_code": "0012", "name": "合成", "original_jan": null,
+                               "instore_code": "2401000010019" }],
+                "excluded": [
+                    { "product_code": "K-1", "name": null, "original_jan": null, "instore_code": null,
+                      "reason": "product_missing", "assignment": null },
+                    { "product_code": "K-2", "name": "合成", "original_jan": "01234565",
+                      "instore_code": "2401000020018", "reason": "assignment_mismatch",
+                      "assignment": { "reason": "reservation_missing", "product_code": "K-2",
+                                      "instore_code": "2401000020018" } },
+                ],
+            })
+        );
     }
 }

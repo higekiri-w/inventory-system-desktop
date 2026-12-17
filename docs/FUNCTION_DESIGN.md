@@ -4,7 +4,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D12）の詳細を、各文書の同名の節へ展開した。(a) で入ったのは、写しを記録から求め直す関数と並びの鍵付きの movement（21・31〈`biz/stock_ledger.rs`〉）、整合性の突合と補正（36・75）、計数の表と写しの列の migration v9（22 §19、`db/schema_v9.rs`）。b1（[Plan Packet](archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で、計数の保存と完了（35・42・73）、Z004 の識別・確定・取消（24・32・41・55）、共有 JAN と在庫連動を始める検査（30・51・60）、整合性の共有 JAN の一覧（36・75）、migration v11（22 §20）が入った。b2（[Plan Packet](plans/2026-10-23-stocktake-count-runtime-b2.md)）で、商品の結果の写しの 3 列（20・40）、商品の画面の範囲の表示と要再確認の案内（50・51・58・66）、在庫変動の履歴の計数の行（44・65・66）が入った。旧 ADR（時点証拠、superseded）の節は置き換えた。
 
-D-188（商品登録・CSV・復元は実装済み。PLU・紙と売上・返品・棚卸しは runtime待ち）では群の連動を商品別とし、共有元JANは売上32・棚卸し73で品を選ぶ。商品登録30、PLU・全枠照合33、表とラベル67、復元71を参照。
+D-188（商品登録・CSV・復元と表とラベルは実装済み。PLU と売上・返品・棚卸しは runtime待ち）では群の連動を商品別とし、共有元JANは売上32・棚卸し73で品を選ぶ。商品登録30、PLU・全枠照合33、表とラベル67、復元71を参照。
 
 | 境界 | 詳細の source |
 |---|---|
@@ -85,7 +85,7 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 
 ### CMD層（Tauriコマンド）
 - [CMD-01: 商品コマンド群](function-design/40-cmd-product.md) + 一括インポート
-- [CMD-07/08: POS連携コマンド群](function-design/41-cmd-pos.md) — CMD-07 は Z004 の取込みと取消、CMD-08 は PLU の準備・保存確認と未反映一覧。販売番号別の出力・群別の確定と紙のための読取りは関門21②の設計（D-188）。
+- [CMD-07/08: POS連携コマンド群](function-design/41-cmd-pos.md) — CMD-07 は Z004 の取込みと取消、CMD-08 は PLU の準備・保存確認と未反映一覧と `get_instore_barcodes`。販売番号別の出力・群別の確定は関門21②の設計（D-188）。
 - [CMD-09/10/11部分: 売上集計・棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md) — CMD-09 は日次・月次売上、CMD-10 は棚卸し、CMD-11 は整合性の検査と修正。
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md) — 入庫/返品/手動販売/廃棄(create/list), 在庫照会(detail/low_stock/movements)
 - [CMD-11残り: 設定・ログ・バックアップ・画像コマンド群](function-design/43-cmd-settings-log.md) — settings CRUD, list_logs（UI-11c-D2/D3 期間拡張）, list_log_operation_types（新規、UI-11c-D4）, backup/restore, save_receipt_image

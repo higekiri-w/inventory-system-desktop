@@ -18,6 +18,8 @@ import {
   type PluPreparedRow,
   type PluRemainingReason,
 } from "@/lib/bindings";
+import { InstoreBarcodePrintBar } from "@/features/products/paper/InstoreBarcodePrintBar";
+import { SelectionMark, useRowSelection } from "@/features/products/paper/useRowSelection";
 import { formatLengthOrPlain } from "@/features/stock-inquiry/lib/format-stock-display";
 import { formatDateTime } from "@/lib/date-time";
 import { describeError } from "@/lib/describe-error";
@@ -238,6 +240,11 @@ export function PluExportPage() {
 
   const isBusy = status === "preparing";
   const dirtyCount = dirtyQuery.data?.length ?? 0;
+  // 67 §67.12a・50 §50.6: 未反映の一覧で印刷する品を選ぶ。一覧は全件なので、読み直して無くなった品は選択から外す
+  const selection = useRowSelection(
+    dirtyQuery.data?.map((product) => product.product_code),
+    { keepOnlyVisible: true },
+  );
   const snapshotAt = slotSummaryQuery.data?.snapshot_at ?? null;
   // D-183: 照合した締めの精算回数（照合日時があるときだけ来る）。SD を読み終えた画面の「精算 {n}」と同じ数
   const settlementNo = slotSummaryQuery.data?.settlement_no ?? null;
@@ -639,8 +646,19 @@ export function PluExportPage() {
               <p className="text-sm text-muted-foreground">PLU書出しが必要な商品はありません。</p>
             ) : null}
             {dirtyQuery.isSuccess && dirtyCount > 0 ? (
+              <InstoreBarcodePrintBar
+                selectedKeys={selection.selectedKeys}
+                onClearSelection={selection.clear}
+              />
+            ) : null}
+            {dirtyQuery.isSuccess && dirtyCount > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px] text-sm">
+                <table
+                  role="grid"
+                  aria-multiselectable
+                  aria-label="未反映商品の一覧"
+                  className="w-full min-w-[680px] text-sm"
+                >
                   <thead className="border-b text-left text-muted-foreground">
                     <tr>
                       <th className="py-2 pr-4 font-medium">商品コード</th>
@@ -652,9 +670,11 @@ export function PluExportPage() {
                   </thead>
                   <tbody className="divide-y">
                     {dirtyQuery.data.map((product) => (
-                      <tr key={product.product_code}>
+                      <tr key={product.product_code} {...selection.rowProps(product.product_code)}>
                         <td className="py-2 pr-4 font-mono text-[0.95rem]">
-                          {product.product_code}
+                          <SelectionMark selected={selection.isSelected(product.product_code)}>
+                            <span>{product.product_code}</span>
+                          </SelectionMark>
                         </td>
                         <td className="py-2 pr-4 font-mono text-[0.95rem]">
                           {product.jan_code ?? (
