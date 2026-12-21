@@ -4135,6 +4135,34 @@ mod tests {
     }
 
     #[test]
+    fn test_restore_wait_req901_ignored_setting_write_recovers_current_db() {
+        // REQ-901 / 71 §71.7 手順 6a の 4・5・8（MNT-01-D5）。控えの採番表を採るとき、
+        // 発番待ちの追加か書出し識別値の削除が無視されたら、元の DB に戻す。
+        let (dir, _, mut source) = csv_store();
+        prepare_copy(&mut source, &two_colors(&jan(167), "赤")).unwrap();
+        db::system_repo::upsert_setting(&source, PLU_EXPORT_ID_KEY, "backup").unwrap();
+        let state = |conn: &DbConnection| {
+            (
+                dump(conn, "SELECT * FROM app_settings ORDER BY key"),
+                instore_code_repo::read_allocation(conn).unwrap(),
+            )
+        };
+        for (key, event) in [
+            (ISSUE_WAIT_KEY, "INSERT ON app_settings WHEN NEW.key"),
+            (PLU_EXPORT_ID_KEY, "DELETE ON app_settings WHEN OLD.key"),
+        ] {
+            let backup = take_backup(&source, &dir.path().join(key));
+            let (_current, db_path, mut conn) = csv_store();
+            prepare_copy(&mut conn, &red_blue().0).unwrap();
+            db::system_repo::upsert_setting(&conn, PLU_EXPORT_ID_KEY, "current").unwrap();
+            let before = state(&conn);
+            let trigger = format!("BEFORE {event} = '{key}' BEGIN SELECT RAISE(IGNORE);");
+            let reopened = restore_with_trigger(conn, &backup, &db_path, &trigger, key);
+            assert_eq!(state(&reopened), before, "{key}");
+        }
+    }
+
+    #[test]
     fn test_restore_wait_req907_ignored_write_rolls_back_reconcile_and_retries_once() {
         // REQ-907 / 33 §16.3。枝番の一部、次の仲間番号、待ち、基準のどれが残っても照合ごと戻す。
         use crate::biz::plu_export_service::{
