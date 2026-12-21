@@ -1698,6 +1698,7 @@ Use concise ADR-style entries.
 - Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
 - Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
 - Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-970）。おすすめの確かさの言い表しの「確定」を「確かめ済み」に替えた（AGENTS.md の「確定扱いしない」の「確定」と同じ語で、「おすすめは A（確定）」が「A に決まった」と読まれうる。PR #317 の Final の Claude 側の P3）。
+- Superseded in part by: D-195（2026-12-22）。5 項目の置き場を CLAUDE.md から AGENTS.md に移し、Codex にも当てた。5 項目の文は変えていない。
 - Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-973・TD-974）。おすすめの確かさをラベル（「確かめ済み」「候補」「前提しだい」）で言い表す項目を、何を確かめていて何がまだかを文で言う形に替えた（ラベルだけでは owner に意味が伝わらなかった）。
 
 ## D-167: 棚卸しに基準日を持たせ、評価額と完了の後の差を基準日の終わりの時点の在庫で求める（導入の前の関門 17）（2026-12-01）
@@ -1935,3 +1936,12 @@ Use concise ADR-style entries.
 - Why: 売上を打ち直すと、同じ代金や返品を二度数えうる。販売を一つに特定できても、単位や計数との先後が分からなければ、正しい在庫は決まらない。結果が変わる未解決の分だけ示す。
 - Alternatives: 旧帳票の再現、二つのレジの常用、両側からの無条件な上書きを採らない。商品と会計のどちらを直したか分からなくなるためだ。過去の決定に付けた置換の印は新設計に適用する。入口を切り替えるまでは現在の版の契約を守る。
 - Revisit: 端末の試し、店の確認、残る危険への判断で前提が変わるとき。未確認の方式や残る危険の受入れはこの決定に含めない。
+
+## D-195: owner への問いの書き方を AGENTS.md に移し、Codex にも当てる（2026-12-22）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1636。きっかけは TD-1635）
+- Context: D-179 は、owner への問いの書き方の 5 項目を Claude だけが読む CLAUDE.md に置き、Codex の書き方は観測してから決めるとした（Revisit は「Codex の問いにも同じ書き方を求めるとき」）。2026-12-22、owner は PR #413 の判断の資料（repo の外の `.local/` に置いたもの）を読みにくいと言い、以前入れた日本語の書き方の改善が Codex に効かない形なのかを問うた（TD-1635）。調べると、`docs/DOC_STYLE_GUIDE.md` §7 の文の書き方は AGENTS.md と Codex の発注書の雛形から引かれていた。一方、何を決めてほしいかを先に言うといった問いの組み立ては CLAUDE.md にしかなかった。また、AGENTS.md から §7 への参照は「repo に残す文」に限っていた。
+- Decision: CLAUDE.md の「owner への問い」の 5 項目を、文を変えずに [AGENTS.md の Working Rules](../AGENTS.md#working-rules) に移す。判断を求める返答・PR body・Human Gate と、repo の外に置く判断の資料にも、5 項目と [書き方ガイド §7](DOC_STYLE_GUIDE.md#7-日本語の文) を適用する。CLAUDE.md には移した先を指す 1 行を残す。これで承認の境界にある「Claude の書き方は CLAUDE.md」からも共通の規則にたどれる。
+- Why: 両方の agent に効く規則は AGENTS.md とその link に置く（D-192）。AGENTS.md は両方の agent が毎回の session で読むので、問いを書くたびに当たる。
+- Alternatives: §7 に節を足す（§7 は書く場面で読みに行く文書で、毎回の返答には当たりにくい）; 承認の境界の文書の印の中の参照も同じ PR で直す（保護の範囲に触れて R3 の packet になる。CLAUDE.md の 1 行で参照を正しいまま保てるので、印の中の文は、次に承認の境界を改める R3 の変更で直す）。
+- Revisit: Codex の問いが 5 項目に沿わないのを観測したとき。承認の境界の文書を R3 で改めるとき（印の中の「Claude の書き方は CLAUDE.md」を AGENTS.md へ付け替える）。

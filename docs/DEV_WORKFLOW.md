@@ -256,7 +256,7 @@ Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-trac
 - **連番の registry の採番は後続の lane が確定する**: 並走する lane が同じ連番（decision-log の D-n、REQ-n 等）へ足すとき、merge 済みの正本の番号は変えない。後続は正本の merge の後に採番し直すか、起票の時点で番号の予約を宣言する。
 - broad の review の lane は change ごとに 1 つ（層をまたぐ契約の Risk → Contract Audit、UI の見た目の Risk → review-checklist §9 と operator-ui の skill）。
 - reviewer の scope の追加・除外の提案は owner の記録（台帳の原文・前の lane の PR の comment）と照らしてから採否を決め、照らした先を PR の comment に 1 行残す。
-- **計画の review の発注の固定の問い**（packet の節の代わり。[review packet](templates/subagent-review-packet.md)）: (1) 普通の一日 — 計画の通常の操作列（初期状態 → 操作 → 利用者が得る結果、翌日の起動・再試行を含む）が目的を達するかを、冒頭 1 行で `成立 / 具体的な反例あり / 外部前提が未確認` と答え、不成立なら最短の入力と状態遷移と期待との差を示す。「危険な結果を出さないか」と「正常な条件で目的を達するか」を別に問う。(2) 登録と生成 — Tauri command の登録と bindings、function-design の新設、REQ の traceability、route、operator 画面の到達導線などの義務が Scope に漏れていないか。(3) 外の前提 — 外の library・OS・機器・CSV の形などの確かめていない前提と、それを確かめる最小の実験（wire の producer・consumer・型・精度・往復・不正な入力・互換を含む）。(4) データの安全 — 店の実データ・secret を commit しない、local だけ・合成だけの置き場が分かれているか。(5) 前提の出所 — 計画の事実と数が実測か出所付きか、owner の要望を AI の要約で裁定していないか。この確認は Plan Review の同じ run に含め、新しい phase・本数・常設の関門を足さない。
+- **計画の review の発注の固定の問い**。packet に節を足さず、[審査の依頼文にある固定の問い](templates/subagent-review-packet.md#計画の-review-の固定の問い)の 1〜5（普通の一日・登録と生成・外の前提・データの安全・前提の出所）をそのまま発注に含める。同じ Plan Review で確かめ、段階・審査の本数・常設の関門を増やさない。
 - **closure の発注の固定の問い**: 受けた指摘ごとに、今の版で直ったかと、その直しの響く先（上の終わり方の規則の 2 回目からの範囲。[code_review.md](code_review.md)）。
 
 ## Contract Audit (R3/R4)
