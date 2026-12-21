@@ -172,7 +172,10 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
 
     map.insert("10-common-rules.md", vec!["biz::unit_amount"]);
 
-    map.insert("30-biz-product-service.md", vec!["biz::product_service"]);
+    map.insert(
+        "30-biz-product-service.md",
+        vec!["biz::product_service", "biz::product_service::supplier"],
+    );
 
     map.insert(
         "31-biz-inventory-service.md",
