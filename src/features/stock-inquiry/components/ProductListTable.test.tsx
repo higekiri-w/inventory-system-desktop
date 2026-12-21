@@ -12,7 +12,8 @@ import userEvent from "@testing-library/user-event";
 import type { StockDetail } from "@/lib/bindings";
 import { renderWithRouter } from "@/test/render-with-router";
 import { ProductListTable } from "./ProductListTable";
-import { makeMockProductWithRelations, makeMockStockDetail } from "../lib/test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
+import { makeMockStockDetail } from "../lib/test-fixtures";
 
 function makeDetailQuery(
   overrides: Partial<UseQueryResult<StockDetail>> = {},
