@@ -6,7 +6,8 @@ import type { StockDetail } from "@/lib/bindings";
 import { renderWithRouter } from "@/test/render-with-router";
 import { StockDetailContent } from "./StockDetailContent";
 import { StockDetailCard } from "./StockDetailCard";
-import { makeMockProductWithRelations, makeMockStockDetail } from "../lib/test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
+import { makeMockStockDetail } from "../lib/test-fixtures";
 
 // U3: 要再確認の一覧は hook ごと差し替える（一覧の読み方は StockRecheckNotice.test.tsx の U10）
 vi.mock("@/features/stocktake/hooks/useRecheckProducts", () => ({

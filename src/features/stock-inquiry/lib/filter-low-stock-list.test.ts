@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from "vitest";
 import { filterAndSortLowStockList } from "./filter-low-stock-list";
-import { makeMockProductWithRelations } from "./test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 
 const items = [
   makeMockProductWithRelations({
