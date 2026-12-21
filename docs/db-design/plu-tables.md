@@ -1,5 +1,7 @@
 # テーブル定義（PLU スロット永続割当）
 
+> [D-194](../adr/2026-12-18-square-register.md)。旧レジの枠は L12 で撤去する対象。アプリが持つ商品キーと予約を一緒に消さない。
+
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 > **設計判断**: [decision-log.md D-072](../decision-log.md#d-072-plu-slot-永続割当と段階導入2026-08-18)、[D-117](../decision-log.md)
 

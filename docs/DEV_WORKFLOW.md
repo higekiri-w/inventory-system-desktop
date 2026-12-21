@@ -1,5 +1,7 @@
 # Development Workflow
 
+レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。旧レジのファイルを例にした箇所は、連携の入出力と合成の応答も対象にする。Risk、検査、承認と非公開情報の保護は変えない。
+
 inventory-system の開発の手続きの正本。製品の正本は下の Source Index の文書が持ち、本書は依頼から merge までの進め方だけを持つ。人（owner・Coordinator・Writer）が書くのは判断（設計・計画・finding・裁定・PASS/FAIL・承認）だけで、状態（計画の前後・本数・Human Gate・完了の一覧・lane の現在地）は git・gh・helper から読む（D-145）。
 
 ## Flow

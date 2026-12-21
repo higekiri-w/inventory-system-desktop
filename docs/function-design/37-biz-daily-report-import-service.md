@@ -1,4 +1,6 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
 > **入力ドキュメント**: [ARCHITECTURE.md](../ARCHITECTURE.md), [architecture/biz-task-specs.md §BIZ-08](../architecture/biz-task-specs.md), [DB_DESIGN.md](../DB_DESIGN.md), [db-design/pos-tables.md §12b-12e/B-2](../db-design/pos-tables.md), [29-io-daily-report-parser.md](29-io-daily-report-parser.md)
 
 ## 37. BIZ-08: 日報取込みロジック

@@ -1,5 +1,7 @@
 # タスク仕様（BIZ層）
 
+> [D-194](../adr/2026-12-18-square-register.md)。会計の識別、金額と実物の別判定、実測と販売の先後を BIZ で決める。BIZ-05 は会計明細から商品・部門・支払別を集計し、未分類も含める。REQ-403 の旧帳票照合は移行後に廃止し、REQ-904 の在庫整合性は残す。
+
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
 SPEC-STK-CNT-D1〜D12（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。詳細な契約は下記の source の同名の節を正とする。(a)（ADR SPEC-STK-CNT-D12）で入ったのは BIZ-01 の初期在庫の movement と求め直し、BIZ-02 / BIZ-07 の全部（精算の窓を除く）。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で、精算の窓、BIZ-01 の共有 JAN と在庫連動を始める検査、BIZ-03 の Z004 の識別・確定・取消、BIZ-06 の計数の保存と完了、BIZ-07 の共有 JAN の一覧が入った（旧本体は撤去した）。旧 ADR（時点証拠）の契約は置き換えた。

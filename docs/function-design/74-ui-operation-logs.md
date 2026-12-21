@@ -247,6 +247,8 @@ OperationLogFilters + OperationLogTable（展開行1件） + Pagination
 
 ### 74.9 関連業務記録リンク契約（UI-11c-D7 / UI-11c-D16）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジの取込み操作を会計の再取得と訂正の履歴に替える。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 - `detail_json` を JSON オブジェクトとしてパースできた場合のみ評価する。
 - 次の**両方**を満たす場合だけ「関連記録を見る」ボタンを表示する:
   1. `record_type` が次の許可リストのいずれかである: `receiving_record` | `return_record` | `manual_sale` | `disposal_record` | `transfer_record`（振替。producer の `create_transfer` が detail_json に同じ 2 field を書く。D-143）

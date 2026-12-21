@@ -6,6 +6,8 @@
 
 #### 計数の保存（SPEC-STK-CNT-D5）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 `save_stock_count(tx, SaveStockCountRequest) -> Result<StockCountSaveResult, BizError>`。
 
 - 入力: `product_code`、`count_value`（0 以上の整数。長さの商品は cm。上限は [共通規則](10-common-rules.md) の在庫の上限 `999999999`）、`fresh: bool`（「入れ直す」なら true、「数を保存」なら false）、`business_date`（YYYY-MM-DD。`fresh=false` のとき使う。UI の既定は PC の今日、「前の日の分を入れる」で選んだ日。`fresh=true` では today を使い、入力の値と違えば `ValidationFailed`）、`stocktake_item_id: Option<i64>`（棚卸しの画面から保存したとき）、`today`（CMD が渡す PC の今日。BIZ は時計を読まない）。
@@ -22,7 +24,9 @@
 
 #### 完了（SPEC-STK-CNT-D6）
 
-**追加要件（D-188、TD-1361。下の検査には未反映）**　計数後の販売と返品が共有元JANで相殺され、内訳が分からない場合は、影響しうる品に限り、該当の締め後に確認した実数を完了の条件にする。確認済みの品には再度求めない。精算自体は取込済みでも、[32 §15.4](32-biz-csv-import-service.md) では疑いのある行に売上も在庫の動きも記録しないため、精算の欠けや在庫の動きだけでは確認の要否を判定できない。[判定方法は未決](../Plans.md#製品の未決判断)。
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
+**販売と返品が相殺された場合（D-188、TD-1361）**　旧レジでは [32 §15.4](32-biz-csv-import-service.md) で内訳が分からない品に限り、締め後の実数を一度確かめる案があった。切替後は [D-194](../adr/2026-12-18-square-register.md) の D6・D7 に従い、相殺前の明細ごとに計数との前後を調べる。年末の評価が変わり得るかは保留を組み合わせて判定する。
 
 `complete_stocktake(tx, CompleteStocktakeRequest { stocktake_id, today, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })` は、TX の前に基準日を検査し（形と暦〈`validate_business_date`〉、`today` より後、棚卸しの開始日の前年の 12/31 より前は `ValidationFailed`。開始日から求めるので年 2 回目の棚卸しも通る。D-167・owner TD-935）、TX の中で次を検査し、1 つでも当たれば何も書かずに `StocktakeGuard`（[40](40-cmd-product.md) の code `completion_blocked`、明細ごとの target と `block_reason`。`settlement_pending` があれば、取り込めば解ける精算を 40 の `SettlementPendingHint`〈欠けた精算回数の区間、(i) の日付の最大、(iii) の日付の最小〉で添える。b1 の Plan Review round 1 の是正）を返す。基準日は「日付が基準日の既定の計数」として (i)〜(iii) を当て、当たれば明細の target を作らずに hint だけを積む（商品に依らない。`targets` が空でも hint があれば拒む。D-167）。
 
@@ -241,6 +245,8 @@ fn preview_next_year_purchases(
 
 ### 20.5 complete_stocktake
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: 棚卸しを完了する。基準日を検査し、完了を拒む理由（本書冒頭の「完了」の表と基準日の条件 1）を全部調べてから拒み、通れば、翌年の分の確認内容が今と同じかを確かめてから（違えば `next_year_changed` で拒む）、評価数量・翌年の分・評価原価・総額・カーソル・基準日・初期在庫の選択・「年内の仕入れ」の明細を固定する。在庫を動かさず、movement を作らない
 
 **シグネチャ**:
@@ -330,6 +336,8 @@ fn get_stocktake_progress(
 ---
 
 ### 20.6a get_stocktake_record
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 完了は補正の movement を作らない（D-118、b1）。明細の差異は本書冒頭の新契約の「読取り」の定義（効く計数の値 − その計数に入っている記録だけから求めた帳簿）で、完了した棚卸しは完了の時点のカーソルで求める。
 

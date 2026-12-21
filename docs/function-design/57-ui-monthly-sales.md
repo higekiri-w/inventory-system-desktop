@@ -3,6 +3,8 @@
 
 ## 57. UI-09b: 月次売上レポート画面
 
+> [D-194](../adr/2026-12-18-square-register.md)。以下の旧帳票と商品別売上を別々に読む設計は切替前に限る。切替後は同じ会計明細を集計する。
+
 > **2026-06-30 REQ-401 redesign note**: 月次売上画面は、Z001/Z002/Z005日報由来の公式部門集計と、Z004/手動販売由来の商品ランキングを分けて表示する。日報取込み済みでも商品ランキングが空の場合があるため、ランキング空を月間売上ゼロとして扱わない。
 
 ### 本書のテンプレ判定（業務ロジックあり版・簡潔版、共通 6 項目）
@@ -38,6 +40,8 @@
 | 公式部門集計 | `MonthlySalesReport.official_department_totals`（daily_report_department_lines） | 「取り込んだ日」（`official_report_dates`、UI-09b-D11）に並ぶ日の Z005 部門別売上の合計 |
 | 商品ランキング | `MonthlySalesReport.items` when mode=by_product（sale_records） | Z004商品別CSVまたは手動販売出庫から得た商品別ランキング |
 | 商品別由来の部門集計 | `MonthlySalesReport.items` when mode=by_department（sale_records） | 商品別明細が存在する範囲の部門集計 |
+
+> [D-194](../adr/2026-12-18-square-register.md)。ここから D10・D11 までの二つの集計と、日報を読んだ日で判定する条件は切替前に限る。切替後は会計明細と確認できた期間を使う。
 
 `UI-09b-D8`: 公式部門集計と商品ランキングを、同一の正本として混ぜない。理由は、Z005 は部門別売上を持つが商品別の JAN を持たず、商品ランキングは Z004/手動販売出庫を根拠にするからだ。
 
@@ -76,6 +80,8 @@
   - 日数だけ。どの日かが分からない。
   - 全部の日を数える。今月のまだ来ていない日を、取込み忘れと並べてしまう。
 
+> [D-194](../adr/2026-12-18-square-register.md)。旧レジと Excel の照合は切替後の紙の条件に使わない。過去月の表示と訂正の確認は関門 12 に引き継ぐ。月の紙を今の方法で作るのも切替前に限る。切替後の作り方は O2 で店主に確かめる。
+
 `UI-09b-D9`（導入前受入）: 月次画面は、日次の履歴を束ねて参照する経路だ。紙バインダーの見え方をそのまま再現することは、目的にしない。go-live の前に確認するのは、operator が過去月・対象日へ迷わず到達でき、取込み済み日の範囲と修正後の値を信頼できるかだ。この受入は、紙を置き換えない。日報の紙を、今の Excel の紙からアプリの紙（UI-09a-D17）へ切り替えるのは、運用開始の後の照合（UI-09a-D19 の (2)、repo 外の回答台帳 TD-560）の後だ。月の売上の紙は、今の作り方を続ける（下の「今の月の帳票との照合」、TD-578 の O2 (ii)）。
 
 受入の合格基準（2026-11-02 の起票。UI-09a-D13 の受入と同じ回に、同じ開発用の Windows と店の SD の写しで行う。[packet](../plans/2026-11-02-daily-monthly-acceptance.md) の owner の答え、repo 外の回答台帳 TD-578。手順は [受入の手順書](../daily-monthly-acceptance-runbook.md)）:
@@ -97,6 +103,8 @@
   - 月次の画面は印刷を持たないので、月の売上の紙は今の作り方を続け、この受入で置き換えない。
 
 #### REQ-401 第2スライス表示詳細
+
+> D-194 の切替後は日報の有無に依る条件を使わない。読み取れなかった範囲と売上のない日を区別する。
 
 - `MonthlySalesPage` は既存の商品ランキング / 商品別由来の部門集計の前に「公式部門集計（レジ日報由来）」セクションを表示する。
 - `official_department_totals === null` の場合は「この月のレジ日報は未取込みです。」の軽量 note を表示する。
@@ -208,6 +216,8 @@ export type MonthlySalesReport = {
 
 ### 57.3 データフロー
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 ```
 URL search params (month, mode, sortBy, sortDir)
   ↓ validateSearch + zod 4 fallback
@@ -265,6 +275,8 @@ const searchSchema = z.object({
 ### 57.5 hook 設計
 
 #### useMonthlySalesReport（1 useQuery + 派生 6 純関数）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 ```ts
 export function useMonthlySalesReport(params: {
@@ -415,6 +427,8 @@ export function useExportFile() {
 - DRY 原則: DTO 5 field + UI 派生 row（`prev_month_diff?: number | null` 含む）
 
 #### compute-report-days（[month, importedDates, today] → { imported, notImported, isCurrentMonth }。UI-09b-D11）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 - 月の日を、1 日から月末まで作る（月末は、compute-period-label と同じ `new Date(year, month, 0).getDate()`）。`importedDates` のうちその月の日を `imported` に、残りを `notImported` にする。月の外の日は数えない。
 - `notImported` に入れるのは、`today`（`YYYY-MM-DD`）より前の日（`date < today`、前日まで）だけだ。今日と今日より後の日は入れない（UI-09b-D11 の「今日と今日より後の日」、owner の決定 TD-593）。来月より先の月は、`notImported` が空になる。
 - `imported` には、今日・今日より後の日でも、`importedDates` のとおりに入れる。今日を取り込めば、今日が並ぶ。今日での切り捨ては、`notImported` だけに当てる。
@@ -560,6 +574,8 @@ UI-09b-D11 で足した test は、次のとおりだ（ケースの正本は [p
 - 画面固有ショートカット: 本 Phase では未定義で、次フェーズで判定する。
 
 ### 57.12 表記揺れ + UI 表示フォーマット（H-3 + G-9）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 | 系統 | 表示 | 内部 |
 |---|---|---|

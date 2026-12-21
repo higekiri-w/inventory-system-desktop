@@ -22,11 +22,13 @@ Keep it factual and stable.
 
 - Single-store local desktop application
 - Low concurrency, mostly one operator
-- File-based POS integration, not API-based
+- [D-194](adr/2026-12-18-square-register.md)。会計の原本は Square、商品・原価・在庫と評価の原本はアプリが持つ。店の仕事を先に定め、旧機種の制約だけで生じた手順を引き継がない。確かな明細は自動で反映し、金額や数に影響する不明分だけを尋ねる。
 - CSV workflows are first-class product behavior
 - POS integration should preserve a replaceable adapter boundary: register-specific formats/procedures stay in the adapter, while app-internal sales, report, inventory, import lifecycle, and operator concepts stay in the core model.
 
 ## POS Facts
+
+[D-194](adr/2026-12-18-square-register.md) の「Square の挙動」が新しいレジの確認先。以下の CASIO の事実と、それに依る店の手順は当時の観測で、切替前の版にだけ適用する。試験用の端末で分かったことと、店で使う端末で未確認のことを分ける。
 
 - Register family: `CASIO SR-S4000`
 - Known CSV families: `Z001`, `Z002`, `Z004`, `Z005`
@@ -48,27 +50,27 @@ Keep it factual and stable.
 
 ## Settled Design Facts
 
+[D-194](adr/2026-12-18-square-register.md) で、旧レジの売上 CSV・日報・PLU の仕様を置き換える。以下のファイル単位の取込み・取消と旧レジの設定は切替前の保守に限る。商品の CSV は引き続き使う。
+
 - DB design is materially complete for the implemented backend. The daily report tables (`daily_report_imports`, `daily_report_*_lines`) for the REQ-401 redesign were implemented in migration v4 (`src-tauri/src/db/schema_v4.rs`). The current table list is in `docs/DB_DESIGN.md` (counts are not copied here).
 - Import rollback uses logical invalidation, not physical delete
 - CSV import pipeline is `Parse -> Validate -> Preview -> Commit`
 - Parse failures are logged to `operation_logs`, not persisted in `csv_imports`
-- Multiple `jan_code` matches resolve by `ORDER BY product_code ASC`
+- 同じ JAN の先頭の品を自動で選ばない。販売当時の店舗と販売単位の対応を使う。対応が不明なら金額は残し、品の特定を待つ（D-194）。
 - `pos_stock_sync` is an explicit business flag
 - `plu_dirty` and `plu_exported_at` track app-side PLU sync state; `plu_exported_at` is not proof of PC-tool acceptance or register reflection
 - D-072 / D-117 / REQ-907: free-slot authority is the Z004 full-slot snapshot, read automatically when the daily closing reads the register SD; allocation is sticky by JAN with a persistent memory No.; the app never clears a slot or reuses one for another JAN (a discontinued product's slot stays); both Diff and Full are importable (D-117; implemented by the PLU export redesign runtime on 2026-11-26, D-168). For PLU, CV17 is opened only when PLU data changes (new products, price changes), writing the accumulated unreflected products at once; the app itself moves imported settlement Z files to `XZ_BKUP` (D-149); the store keeps the daily CV17 Z import for the first few days after that version is installed and stops it once settlements are confirmed normal, and keeps the month-end CV17 EJ import until the EJ import (D-121 (A)) lands (D-149 (7)).
 - PLU export real-device confirmation and Z004 field-layout enablement belong to one go-live verification flow, while `Z001`/`Z002`/`Z005` remain the official daily-report aggregate track; checklist source: `docs/plu-export-and-real-csv-verification.md`
 - POS adapter boundary is a settled architecture constraint (`D-023`): CASIO `Z001`/`Z002`/`Z004`/`Z005`, CV17, SD-card, and PC tool details are adapter facts unless a source design doc explicitly promotes a concept to the app core.
-- REQ-401 daily report redesign is a settled design direction (`D-025`): `Z001`/`Z002`/`Z005` create app-internal daily report aggregates, while `Z004` remains item-level product-sales/inventory track after PLU verification. Daily reports must not be expanded into fake `sale_records` or `inventory_movements`.
+- 切替前は D-025 に従い、Z001・Z002・Z005 の日報集計と Z004 の商品別売上を分ける。切替後は同じ会計明細で商品・部門・支払別を照らし、別の売上として加算しない（D-194）。
 - `stocktake_items.valuation_cost_price_centi` freezes stocktake valuation
 - Stocktake may proceed while CSV import remains allowed (design fact, kept by D-118. The stop ADR `docs/adr/2026-09-23-legacy-stocktake-z004-write-stop.md` was lifted and superseded by the D-118 runtime b1 on 2026-10-23: counts are saved to `stock_counts`, the stock is recomputed from records, and completion does not move stock)
 
 ## Key Domain Rules
 
-- Products can use JAN-based codes or department-prefix custom codes
+- 商品の不変キーを守る。JAN のない品や共有する元 JAN に追加する品は D-188 に従って採番し、旧部門ごとの採番に戻さない。ラベルの対象とキーを分ける（D-194）。
 - Length products (fabric etc.) are entered and shown in `m` (D-113); `roll` and `cm` were removed from the unit list at the rebuild starting point of the development and test DB (vB, [22 §16](function-design/22-mnt-migration.md), D-119/D-128). Cost is held in 1/100 yen (`*_centi`, tax-exclusive, D-128)
-- Some products must not auto-decrement stock from POS sales import
-- Register-processed returns are reflected through CSV import
-- Manual return/exchange exists for non-register cases
+- 店の在庫から販売した分（会計済みの預かり品を含む。TD-1645）と、実際に戻った分を一度だけ反映する。先払いと金額だけの返金では在庫を動かさない。レジで読んだかを聞き CSV で返品を反映するのは切替前だけ。切替後は元の会計と品目行を照合し、レジを通らない返品の扱いは実例を確認して決める（D-194）。
 - Price-revision notices for handicraft goods arrive via one main wholesaler, one notice per maker, as printed/PDF lists carrying barcode / product name / maker code / old & new price
 - Non-handicraft categories (hair accessories, aprons, bags, etc.) learn price changes only from receiving slips at reorder, not from wholesaler notices
 - Markup ratio (掛率) varies per product and is a derived value (current cost ÷ current selling price), not persisted in a dedicated column
@@ -76,7 +78,7 @@ Keep it factual and stable.
 - Selling price is the tax-inclusive reference list price (`selling_price` is tax-inclusive); some categories have no reference list price and the store sets price from cost instead
 - `suppliers` means maker/brand (the price-revision notice originator), not the wholesaler order channel
 - Stock-take valuation population = products registered in the product master only
-- A small number of very old items per year (about 1-5) are kept outside the product master (no product code), sold via department key with no item-level sales tracking, and re-registered with a new code/price if reordered
+- A small number of very old items per year (about 1-5) are kept outside the product master (no product code), sold via the old register’s department key without item-level tracking (before cutover only, see D-194 for sales without an identified item), and re-registered with a new code/price if reordered
 - The operator PC screen is not customer-visible during normal operation
 - Price revisions are applied promptly without waiting for any notice-listed effective date; large lists (up to ~400 lines, including non-stocked items) can take several days to work through
 
@@ -98,7 +100,7 @@ Keep it factual and stable.
 | 初期投入 | 一覧の控えから作業用の写しを作る。商品コード欄は店が振ったキーではなく現物の番号。先頭が2の13桁もあり、空欄はJANなし。年末の計数後に動いた品を漏れなく追える場合は、その品と未確認品だけ導入時に数を確かめる。 | TD-884・1340・1362（2026-12-13）、[初期投入手順](initial-load-runbook.md) 流れ1、J1〜J5 |
 | 運用開始後の在庫 | アプリで管理し、Excel やスプレッドシートの更新を日課にしない。商品CSVを普段の一括登録・更新にも使えるようにし、同じPCでの採番と取込みをアプリ内で終える。初期投入で別のPCへ番号を渡す手順は分ける。表の直接入力と入庫中の新商品追加は [D-191](decision-log.md) を参照。 | TD-1224・1260・1353・1399・1402（2026-12-13）。[商品登録・修正](function-design/51-ui-product-form.md) と [商品CSV](function-design/60-ui-product-import.md) の制約を区別する |
 | 入荷・訂正・復元 | [仕入れと品出し](#仕入れと品出し)では[品の区別](#品の区別)と[過不足](#入荷時の過不足)を確認する。復元後のJAN再入力には現設計で商品CSVを使う。[誤登録の訂正](#商品のjanの誤登録)は別途設計する。 | [入庫](function-design/61-ui-receiving.md)、[復元](function-design/68-ui-backup-restore.md) §68.4 |
-| 締め・印刷 | 締め後に販売して同日再精算することがある。在庫管理の移行と日報の紙の切替日は別に決める。 | TD-279・1101・560、[日報](function-design/56-ui-daily-sales.md) UI-09a-D19、[月次](function-design/57-ui-monthly-sales.md) UI-09b-D9 |
+| 締め・印刷 | 日報は毎日刷る。旧レジでは締め後にも販売した。新しい紙の内容、切替日とそれまでの紙の扱いを店主に確かめる。 | TD-279・1101・560・1597、[D-194](adr/2026-12-18-square-register.md) の D9・関門 12 |
 
 過去の聞き取りは、確認した時点の記録だ。設計・レビュー・移行の前に、この節の該当する場面と後日の訂正を照合する。既存の回答にも判断に必要な事実がなければ、owner に1問で確認する。答えは、確認日をつけて同じ commit に反映する。本番開始後に変わる前提は、開始日を添えて更新する。
 
@@ -264,6 +266,8 @@ Keep it factual and stable.
 
 #### レジと在庫の運用
 
+以下の PLU、毎日の SD、CV17 と Z004 を導入の条件にした決定は旧レジ用。[D-194](adr/2026-12-18-square-register.md) の切替後は同じ会計明細から日報と在庫を求める。
+
 - （2026-10-16 に置き換え）2026-08-01 の「PLU へ段階的に移す」は D-117（owner 決定 TD-274）で置き換えた。段階導入の道具は持たず、レジで売る商品は商品ごとの欄で決める（商品一覧の一括の PLU 対象化・「PLU」列・絞り込みは PLU の書出しの見直しの runtime〈2026-11-26、D-168〉で外した。D-189 で対象の列と絞り込みを戻す。元JANのない品は既定で載せない） — owner判断2026-10-16 — `docs/decision-log.md`（D-117）
 - 毎日の締めでは、アプリの「SD から読む」でレジの SD を直接読み、「まとめて取り込む」で日報（Z001/Z002/Z005）・対象の Z004・EJ の順に取り込む。Z004 の対象は D-172、画面の手順は [売上データ取込み](function-design/55-ui-csv-import.md) UI-07-D17。SD を自動で見つけられなければ場所を選び、予備の手順では file を選ぶ。取り込んだ原本の写しは PC に残す（D-111、D-121、repo 外の回答台帳 TD-265・TD-813）。
 - 導入直後の数日は店で CV17 の取込みを先に行い、精算が普段どおり終わるのを確かめてから CV17 の Z 取込みをやめる（D-149 (7)）。EJ の一括取込みを備えた版では、移行後に CV17 を使うのは PLU をレジへ書き込むときだけ。アプリが SD 内の `XZ_BKUP` へ移すのは取込み済みの精算の Z で、EJ は移さない（D-111・D-149）。
@@ -344,7 +348,7 @@ Keep it factual and stable.
 
 ### 未確認
 
-- 日報・月次の画面の導入前受入（導入の前の関門の 12。実際の日での公式集計・過去日到達・未取込み日の識別・修正と再取込み・backup/restore 後の再現の横並びの確認）は未実施。この受入は日報の紙と月の売上の紙のどちらも置き換えない（日報の紙の切替えは運用開始の後の照合の後で、月の売上の紙は今の作り方を続ける）— `docs/daily-monthly-acceptance-runbook.md` / `docs/function-design/56-ui-daily-sales.md` UI-09a-D13・UI-09a-D19 の (2) / `docs/function-design/57-ui-monthly-sales.md` UI-09b-D9
+- 日報と月次の画面は[関門 12](Plans.md#導入の前の関門)で確認する。過去日への移動、未取得と売上のない日の区別、訂正・再取得・復元後の内訳と印刷した版との差は実機で未確認。日報の用紙を替える日と移行中の紙は店主と決める。月の売上の紙は別に扱う（D-194）。
 - CSV export and print behavior have not been end-to-end verified in real use; owner's own characterization is "まともにテストしたことがない" / "印刷は中身を作っていない" — `docs/backlog.md`（CSV出力・印刷の実挙動確認 項）
 - Whether the store will want a network (UNC/NAS) backup destination is still open; current handling is low priority pending an explicit need — `docs/backlog.md`（バックアップ保存先のUNC/ネットワークパス対応 項）
 - 導入後、値上げのときに紙の前年リストを手で直す作業をやめるかは未確認。owner は、このアプリを渡すことがその作業の代わりになるはずと考えている — owner回答2026-09-23

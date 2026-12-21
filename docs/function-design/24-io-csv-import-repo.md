@@ -1,5 +1,7 @@
 ## 14. IO-01 追加: POS取込みリポジトリ（BIZ-03 / BIZ-08 用）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
+
 ### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D7・D9）の IO の側。以下を b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で csv_imports の API に足した。旧 ADR（時点証拠）の受領（`pos_import_sources`）・受領済みの上限・同一性の拒否の記録・取消の事前読取りの操作は持たない（置き換えた）。

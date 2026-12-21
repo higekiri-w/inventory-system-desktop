@@ -140,6 +140,8 @@ MovementSummary（StockWithRecheck + StockRecheckNotice）+ StockHistoryTable + 
 
 #### Filters
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算行に代えて元の会計、販売と戻り、訂正をたどる。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 種別の絞り込みの選択肢と label は、b2 で変えていない。振替（D-143）の `transfer`: 詰め替え・切り分け は、「廃棄・破損」の次にある（ほかの選択肢と順は変えていない）。種別ごとに出る行は、「すべて」が movement と計数、「棚卸し」が棚卸しの movement と計数、ほかがその種類の movement だけ（振替もほかの種類と同じ）。日付の絞り込みは、業務日の両端を含む（[44](44-cmd-inventory.md)）。
 
 - 日付範囲: `dateFrom` / `dateTo` の date input
