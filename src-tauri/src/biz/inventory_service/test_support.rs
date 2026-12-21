@@ -4,7 +4,9 @@ use crate::db::product_repo;
 use crate::db::test_support::new_product;
 use crate::db::DbConnection;
 
-pub(super) use crate::db::test_support::setup_test_db;
+pub(super) fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
+    crate::db::test_support::setup_test_db()
+}
 
 pub(super) fn create_test_product(conn: &DbConnection, code: &str, stock: i64) {
     product_repo::insert_product(
