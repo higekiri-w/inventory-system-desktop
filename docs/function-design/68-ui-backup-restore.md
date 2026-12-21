@@ -95,7 +95,7 @@ UI は PR #141 で生成済みの `commands.*` だけを使う。
 
 ### 復元
 
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。復元後の締め待ちを外し、失った訂正と番号の衝突を確認する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。復元後の締め待ちを外す。失った訂正を示し、正しい店舗への再接続と占有・予約の照合が済んでから発番を再開する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 1. 一覧行から復元対象を選ぶ。または「控えを選んで確かめる」で native file picker（`.db`）から file を選ぶ（USB メモリの上の控え、新しい PC での復元。UI-11b-D15）。
 1a. 選んだ控えに `inspectBackup` を行う（`restore_inspecting`）。`newer_than_app`・`quick_check_ok = false`・`Err` なら `restore_blocked` で固有の文言を出し、復元へ進む button を出さない（UI-11b-D15）。

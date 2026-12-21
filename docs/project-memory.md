@@ -78,7 +78,7 @@ Keep it factual and stable.
 - Selling price is the tax-inclusive reference list price (`selling_price` is tax-inclusive); some categories have no reference list price and the store sets price from cost instead
 - `suppliers` means maker/brand (the price-revision notice originator), not the wholesaler order channel
 - Stock-take valuation population = products registered in the product master only
-- A small number of very old items per year (about 1-5) are kept outside the product master (no product code), sold via department key with no item-level sales tracking, and re-registered with a new code/price if reordered
+- A small number of very old items per year (about 1-5) are kept outside the product master (no product code), sold via the old register’s department key without item-level tracking (before cutover only, see D-194 for sales without an identified item), and re-registered with a new code/price if reordered
 - The operator PC screen is not customer-visible during normal operation
 - Price revisions are applied promptly without waiting for any notice-listed effective date; large lists (up to ~400 lines, including non-stocked items) can take several days to work through
 
@@ -266,6 +266,8 @@ Keep it factual and stable.
 
 #### レジと在庫の運用
 
+以下の PLU、毎日の SD、CV17 と Z004 を導入の条件にした決定は旧レジ用。[D-194](adr/2026-12-18-square-register.md) の切替後は同じ会計明細から日報と在庫を求める。
+
 - （2026-10-16 に置き換え）2026-08-01 の「PLU へ段階的に移す」は D-117（owner 決定 TD-274）で置き換えた。段階導入の道具は持たず、レジで売る商品は商品ごとの欄で決める（商品一覧の一括の PLU 対象化・「PLU」列・絞り込みは PLU の書出しの見直しの runtime〈2026-11-26、D-168〉で外した。D-189 で対象の列と絞り込みを戻す。元JANのない品は既定で載せない） — owner判断2026-10-16 — `docs/decision-log.md`（D-117）
 - 毎日の締めでは、アプリの「SD から読む」でレジの SD を直接読み、「まとめて取り込む」で日報（Z001/Z002/Z005）・対象の Z004・EJ の順に取り込む。Z004 の対象は D-172、画面の手順は [売上データ取込み](function-design/55-ui-csv-import.md) UI-07-D17。SD を自動で見つけられなければ場所を選び、予備の手順では file を選ぶ。取り込んだ原本の写しは PC に残す（D-111、D-121、repo 外の回答台帳 TD-265・TD-813）。
 - 導入直後の数日は店で CV17 の取込みを先に行い、精算が普段どおり終わるのを確かめてから CV17 の Z 取込みをやめる（D-149 (7)）。EJ の一括取込みを備えた版では、移行後に CV17 を使うのは PLU をレジへ書き込むときだけ。アプリが SD 内の `XZ_BKUP` へ移すのは取込み済みの精算の Z で、EJ は移さない（D-111・D-149）。
@@ -346,7 +348,7 @@ Keep it factual and stable.
 
 ### 未確認
 
-- 日報・月次の画面の導入前受入（導入の前の関門の 12。実際の日での公式集計・過去日到達・未取込み日の識別・修正と再取込み・backup/restore 後の再現の横並びの確認）は未実施。この受入は日報の紙と月の売上の紙のどちらも置き換えない（日報の紙の切替えは運用開始の後の照合の後で、月の売上の紙は今の作り方を続ける）— `docs/daily-monthly-acceptance-runbook.md` / `docs/function-design/56-ui-daily-sales.md` UI-09a-D13・UI-09a-D19 の (2) / `docs/function-design/57-ui-monthly-sales.md` UI-09b-D9
+- 日報と月次の画面は[関門 12](Plans.md#導入の前の関門)で確認する。過去日への移動、未取得と売上のない日の区別、訂正・再取得・復元後の内訳と印刷した版との差は実機で未確認。日報の用紙を替える日と移行中の紙は店主と決める。月の売上の紙は別に扱う（D-194）。
 - CSV export and print behavior have not been end-to-end verified in real use; owner's own characterization is "まともにテストしたことがない" / "印刷は中身を作っていない" — `docs/backlog.md`（CSV出力・印刷の実挙動確認 項）
 - Whether the store will want a network (UNC/NAS) backup destination is still open; current handling is low priority pending an explicit need — `docs/backlog.md`（バックアップ保存先のUNC/ネットワークパス対応 項）
 - 導入後、値上げのときに紙の前年リストを手で直す作業をやめるかは未確認。owner は、このアプリを渡すことがその作業の代わりになるはずと考えている — owner回答2026-09-23
