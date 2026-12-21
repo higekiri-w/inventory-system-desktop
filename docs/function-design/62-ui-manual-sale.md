@@ -18,6 +18,8 @@
 
 ## 62.1 設計判断
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。記録済みの会計は元の行で直す。レジ外で記録する必要があるかは実例で判断する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
 | REQ-203 / UI-04 | UI-04-D1 | route は `/inventory/manual-sale` とし、file route は `src/routes/inventory/manual-sale.tsx`、画面本体は `src/features/manual-sale/ManualSalePage.tsx` に置く。 | 入出庫エリアの独立作業であり、UI-02/03/05 と route prefix をそろえる。 |
@@ -117,6 +119,8 @@ UI-04 の実装 PR では、以下を generated binding に出す。
 `needs_confirmation=true` の場合、`sale_id=null`、`created=false`、`confirmation_token` は non-null とみなす。UI は、この状態を保存完了として扱わず、確認待ちとして表示する。
 
 ## 62.5 表示 / 操作
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。記録済みの会計は元の行で直す。レジ外で記録する必要があるかは実例で判断する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 - PageHeader title は `手動販売出庫`、subtitle はレジCSVに入らない販売を手入力し、在庫と売上へ反映する作業であることを短く示す。
 - ヘッダは `販売日`（既定は今日）、`理由`（既定「PLU未登録商品の販売」）、`備考`（任意）を置く。

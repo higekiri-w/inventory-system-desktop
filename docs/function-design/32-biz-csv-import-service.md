@@ -1,5 +1,7 @@
 ## 15. BIZ-03: Z004商品別CSV取込みパイプライン
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
+
 ### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D4・D7・D11）の BIZ-03 の側。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で §15.3〜§15.5 の parse / commit / rollback を本節の契約に置き換えた。日報の束・売上の集計日・既存の active hash の拒否は変えない。旧 ADR（時点証拠）の資料の受領（`pos_import_sources`）・前後の分類（Before / After / Unknown）・全数読取り・要再確認 flag の表と 5 つの理由・売上と返品の相殺の判定・EJ の証拠の interface・準備照会（`get_pos_stock_readiness` と issue）・共有 JAN の file 全体の保留・取消の補償と保留・外部 probe 表は持たない（置き換えた。D-109 で `#[cfg(test)]` に置いた時点証拠の code は b1 で外した）。

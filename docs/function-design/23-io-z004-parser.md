@@ -1,5 +1,7 @@
 ## 13. IO-02: Z004パーサー
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
+
 ### 精算の識別メタ（D-109 で実装、D-118 で用途を改めた）
 
 `parse_z004` は純関数・DB 非依存のまま、`ParseResult` に `settlement_metadata: Option<SettlementMetadata>`（machine_no / report_kind / settlement_no / settled_at、各 Option、番号は文字列）を返す（D-109 の ② で実装済み）。settled_at は §13.3 で組み立てる Z004 の精算日時。精算票との照合は [project-memory](../project-memory.md) の D-183 に従い、精算票に合わせた時刻の補正はしない。parser は精算の系列・同一性・時計の信用を認定しない。

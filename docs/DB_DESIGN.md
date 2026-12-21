@@ -1,5 +1,7 @@
 # 在庫管理システム テーブル定義書
 
+> [D-194](adr/2026-12-18-square-register.md)。会計・支払い・返金、書込み済みの範囲、店の訂正、実測に含む明細を区別する。旧表を読む経路をなくしてから L12 の別の移行で扱う。ここでは DB を変更しない。
+
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D9・D10）の保存の契約を詳細化した。(a)（ADR SPEC-STK-CNT-D12）の並びの鍵・計数の表・写しの列は migration v9（[22 §19](function-design/22-mnt-migration.md)）で入った。b1 の列（`csv_imports.machine_no`・`settlement_no`、`sale_records.stock_linked`、`stock_counts.seen_import_id`、`stocktake_items.valuation_quantity`、`stocktakes.cutoff_import_id`・`cutoff_count_id`・`cutoff_movement_id`）と Z004 と phase を結ぶ CHECK は migration v11（[22 §20](function-design/22-mnt-migration.md)）で入った。以下のテーブル一覧・インデックス方針と ER 図はその表と列を載せている（列と制約の正本は下の各 db-design の同名の節）。

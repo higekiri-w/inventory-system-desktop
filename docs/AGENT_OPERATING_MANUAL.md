@@ -1,5 +1,7 @@
 # Agent Operating Manual
 
+レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。実機調査で旧レジを例にした箇所は、対象端末での会計、再接続と反映の確認に読み替える。発注と承認の条件は同じ。
+
 この文書は、どのモデル・ハーネスの組み合わせでもこの repository の workflow が停止しないための **役割・独立性・座組・役割担当の一時不能（§3.3）・task-shape（§3.5）・追加 prompt の正本**。workflow の中身（Risk、計画の固定、CI、review）は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) が正本であり、本書は「誰がどの役割を担うか」を扱う（D-034 / D-046）。
 
 ## 1. 入口

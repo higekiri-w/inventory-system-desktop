@@ -18,6 +18,8 @@
 
 ## 63.1 設計判断
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで読んだかの問いを外し、元の会計と実際に戻った分を照合する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
 | REQ-202 / UI-03 | UI-03-D1 | route は `/inventory/return` とし、file route は `src/routes/inventory/return.tsx`、画面本体は `src/features/return-exchange/ReturnExchangePage.tsx` に置く。 | 2026-04-21 の UI route 合意で UI-03 は `/inventory/return` と決めている。画面名は日本語で「返品・交換」だが、URL は短く安定した `return` を使う。 |
@@ -124,6 +126,8 @@ UI-03 実装 PR では以下を generated binding に出す。
 `listReturns` は `perPage=10` を初期値とし、CMD/BIZ の上限200を UI から超えない。
 
 ## 63.5 表示 / 操作
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで読んだかの問いを外し、元の会計と実際に戻った分を照合する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 - PageHeader title は `返品・交換`、subtitle は明細ごとにレジで読んだかを選んで保存し、売上データの取込みで在庫に反映しない明細はこの保存で反映する作業であることを短く示す（UI-03-D25）。
 - ヘッダは `返品日`（既定は今日）、`種別`（返品 / 交換）、`備考`（任意）を置く。備考は単一行 input ではなく複数行欄にし、返品理由・交換理由・顧客対応メモを 200 文字以内で読めるようにする。

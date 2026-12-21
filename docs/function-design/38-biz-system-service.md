@@ -21,6 +21,8 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 ## 38.3 upsert_setting
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジ固有の設定だけを外す。設定の検証と再読込みを保つ。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: 指定キーの設定値を追加または更新する。`backup_retention_days`（バックアップの保存日数）だけは値を検査し、1 以上の整数でなければ保存しない（店の決定 TD-841。掃除 [71](71-mnt-backup.md) MNT-01-D3 は `0` で今日より前の控えを全部消し、数字でない値で黙って止まるため）。`plu_register_snapshot_unrecorded_codes`（レジで観測した番号の記録）は保存しない: 全枠照合と復元だけが書く（[plu-tables](../db-design/plu-tables.md)。番号の占有の判定に使うので、枠の記録と別の時点の値にしない）。ほかの key は検査しない。
 
 **シグネチャ**:

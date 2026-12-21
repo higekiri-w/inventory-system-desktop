@@ -1,5 +1,7 @@
 ## 17. CMD-07: Z004商品別CSV取込みコマンド群 / CMD-08: PLU書出しコマンド群
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
+
 ### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D7）の CMD-07 の側。公開の parse_and_validate_csv の bytes / filename、commit_csv_import の previewToken、rollback_csv_import の import ID は変えない。旧 ADR（時点証拠）の準備照会（`get_pos_stock_readiness`）・stock_review・保留と取消の保留の回復型・source の cache は持たない（置き換えた）。

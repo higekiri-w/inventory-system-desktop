@@ -79,6 +79,8 @@ fn find_by_product_code(conn: &DbConnection, product_code: &str) -> Result<Optio
 
 #### search_products
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: 検索条件に基づいて商品一覧をページング取得する
 
 **シグネチャ**:
@@ -114,6 +116,8 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 PLU の移行 filter（検索条件の `plu` と WHERE の PLU 条件）、`ProductWithRelations` の memory No. の列（IO-01-D4 / SPEC-PLS-D7）、一括 PLU 対象更新の抽出（SPEC-PLS-D6）は D-117 (2)・(5) で撤去した。古い payload に残った `plu` は無視する。
 
 #### db::plu_slot_repo（IO-01-D4 / SPEC-PLS-D1）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 `plu_slots` の ordered lookup と状態遷移、PLU の記録の読み方（精算回数と `app_settings` の 3 つの key 名）を担当し、transaction は呼出側（BIZ-04、restore では MNT-01）が所有する。
 
@@ -232,6 +236,8 @@ fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>,
 
 #### 前の JAN の別名（IO-01-D5、proposed・未実装、D-122）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 `product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の商品 CSV の上書き、BIZ-03 の引き当て）が所有する。
 
 ```rust
@@ -250,6 +256,8 @@ fn insert_jan_alias(conn: &DbConnection, old_jan: &str, product_code: &str) -> R
 - PRIMARY KEY 重複（1555）→ DbError::DuplicateKey(SQLite の message)（不変条件により、その JAN を持つ商品が直前まであった別名は無いので、通常は起きない）
 
 #### find_plu_dirty_products
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: plu_target=1・plu_dirty=1・未廃番の商品一覧を返す（UI-08 差分プレビューと UI-00 PLU未反映通知の共通ソース。D-028 により plu_target 条件を追加。未廃番は find_active_products_for_plu の「対象」と同じ範囲にする条件で、廃番の商品だけで差分の対象を数えない）
 
@@ -270,6 +278,8 @@ fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError>
 - SQL実行失敗 → DbError::QueryFailed(詳細)
 
 #### mark_all_plu_targets_dirty（D-176）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。restore が復元した DB に行う（[71 §71.7](71-mnt-backup.md) ステップ 6a）。条件は BIZ-04 の照合の missing・conflict と同じ plu_target=1（廃番の商品は廃番化で対象から外れている。[33 §16.6](33-biz-plu-export-service.md)）
 

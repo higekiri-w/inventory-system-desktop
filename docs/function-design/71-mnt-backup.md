@@ -205,6 +205,10 @@ fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error>
 
 ### 71.7 restore_backup
 
+> [D-194](../adr/2026-12-18-square-register.md) の L8 では、復元前に読めた 7 年の保存期間内の会計原本を手順 6a で復元先に保存し、店舗、注文・行・支払い・返金の ID、版、内容と参照関係を読み直す。照合後に限り `phase=committed` へ進み、その後に一時退避を片付ける。保存か照合に失敗したら巻き戻す。事前バックアップの失敗後に明示して続行するときも同じ。破損などで読めない分は欠落の恐れを示し、読める分を保って復元する。日報の印刷履歴も D11 に従って引き継ぎ、比較に使える版と結果を手順 6a で読み直す。履歴が読めないときは紙との一致を未確認とする。店の訂正は自動で戻さず、日計と在庫には D11 の差だけを反映する。
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締め待ちを外し、再接続と番号の照合後に発番を再開する。消えた訂正、未反映分、USB の保護を検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: バックアップファイルからDBを復元する。DB接続を新しいものに切り替える
 
 **シグネチャ**:
@@ -701,6 +705,8 @@ struct OffsiteMediumView { label: String, drive_root: String, newest_copy: Optio
 
 #### 71.11.3 媒体を探す（内部）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締め待ちを外し、再接続と番号の照合後に発番を再開する。消えた訂正、未反映分、USB の保護を検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 - `GetLogicalDrives` で drive 文字を並べ、`GetDriveTypeW` が `DRIVE_REMOVABLE` の root だけを見る。root に `CASIO\SR500_550_4000` があれば見ない（MNT-01-D10。§71.11.2 手順 3 と同じく、drive 文字の root と固定した実体の root の両方で見る）。目印が `format` 1 で読めて、その `medium_id` が PC 側の状態の `media` にある root だけを「用意済みの媒体」とする（目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体には書かない）
 - 媒体の入っていない読取り機・読めない root は黙って飛ばす（探すたびに error にしない）
 - **reparse point を追わない**（媒体の上の規則）: 媒体の `InventoryBackup` が reparse point なら、その媒体を「用意済みの媒体」としない（目印を読まず、何も書かない）。`InventoryBackup` の中の entry（目印・目印の作業名〈`offsite-medium.json.tmp`〉・正式名・写しの作業名〈`.partial`〉）が reparse point なら、その entry を目印・写し・作業名として数えず、開かず、消さない（目印の作業名を書くのは用意だけなので、その判定は §71.11.2 手順 3b が持つ）。判定は Windows では `GetFileAttributesW` の `FILE_ATTRIBUTE_REPARSE_POINT`。Microsoft の資料: directory が reparse point かは `GetFileAttributes` の戻り値の `FILE_ATTRIBUTE_REPARSE_POINT` で見る。symbolic link を指す path には link 自身の属性を返す。junction は同じ PC の別の local volume の directory も指せる（https://learn.microsoft.com/en-us/windows/win32/fileio/determining-whether-a-directory-is-a-volume-mount-point 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileattributesw 、https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions ）。volume GUID path への固定は root を固定するだけで、その下の junction の転送先を制限しないので、別に要る。Windows 以外（test）は `std::fs::symlink_metadata` の `file_type().is_symlink()`。`GetFileAttributesW` は既存の feature `Win32_Storage_FileSystem`。判定は目印の読み直しと同じ時点（作業名へ写す直前・公開の直前・掃除の直前）にも行う
@@ -975,7 +981,7 @@ struct BackupInspection {
 
 ### 71.13 復元の予行演習（D-114）
 
-新PCの採番回復は§71.7手順6aと同じ割当検査を通り、33 §16.3の基準より後の締めの全枠照合まで新規発番を待つ。
+> [D-194](../adr/2026-12-18-square-register.md) の D11・X81。新しい PC でも §71.7 手順 6a の割当検査を通す。切替前は 33 §16.3 の基準より後の締めで全枠を照合する。切替後は旧レジの締めを待たず、正しい店舗に再接続し、占有と予約を照合してから新しい番号を出す。
 
 PC の外の控えが「ある」だけでなく「戻せる」ことを、店の今のデータを変えずに確かめる手順。実施者と頻度は下の各段のとおり（owner 決定 2026-10-08、repo 外の回答台帳 TD-197、D-114）。
 

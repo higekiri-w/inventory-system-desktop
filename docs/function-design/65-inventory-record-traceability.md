@@ -138,6 +138,8 @@ CSV取込み詳細のヘッダには「レジの精算日時」「アプリの�
 
 ## 65.5a CSV取込み詳細からの取消（TRACE-D13）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 §65.5 の取消 CTA の表示条件を CSV取込み（Z004）の詳細 `/csv-import/records/$importId` に当てる。取消の command は既存の `rollback_csv_import`（[32](32-biz-csv-import-service.md) の取消、ADR SPEC-STK-CNT-D7）で、新しい取消の種類は作らない。
 
 - 表示: 状態が成功・部分成功（`completed`・`completed_partial`。§65.4.1 の正規化で「有効」）の詳細の header の操作に「この取込みを取り消す」を出す。取消済み（`rolled_back`）には出さず、今の「この取込みは取消済みです」の表示のまま。一覧（§65.8.1）の行には置かない。
@@ -167,6 +169,8 @@ D-191 の確定前は記録一覧・詳細・取消の対象外。確定後は�
 ## 65.6 DB 完成形
 
 ### 65.6.1 業務記録ヘッダ共通フィールド
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 `receiving_records`、`return_records`、`manual_sales`、`disposal_records`、`transfer_records` は次の共通フィールドを持つ完成形にする。`csv_imports.status` と `stocktakes.status` は既存 status を尊重し、同じ意味へ正規化して UI 表示する。
 
@@ -227,6 +231,8 @@ UI-03 の既存 `return_records.receipt_image_path` は互換維持し、共通�
 | `resolveMovementReference(referenceType, referenceId)` | movement の参照先がどの route / label へ行くかを返す |
 
 ### 65.7.2 取消 / 訂正
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 取消の command は 1 つ（`cancelInventoryRecord(recordType, recordId, reason)`、[44](44-cmd-inventory.md) §23.7b、BIZ は [31](31-biz-inventory-service.md) §12.6c）。`recordType` は `receiving_record`・`return_record`・`manual_sale`・`disposal_record`・`transfer_record` のどれか。BIZ 層が 1 つの TX で、header の取消の列、記録の movement の無効化と求め直し、操作ログ `inventory_record_cancel` を書く（D-163）。
 

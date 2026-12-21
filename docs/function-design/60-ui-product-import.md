@@ -24,6 +24,8 @@
 
 ## 60.1 設計判断
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。商品 CSV を残し、枠の確認と送信用の設定を分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
 | REQ-104 / UI-01c | UI-01c-D1 | route は `/products/import` とし、file route は `src/routes/products/import.tsx`、画面本体は `src/features/products/ProductImportPage.tsx` に置く。 | 商品管理エリア内の独立作業であり、商品一覧や商品フォームの query param で mode を切り替えると preview / commit state が混ざる。 |
@@ -148,6 +150,8 @@ oldJanAliases = preview.duplicate_rows   // proposed・未実装、D-122（30 §
 | `ProductImportResult` | 30 §4.9 | 新規・更新・スキップの件数 |
 
 ## 60.5 表示 / 操作
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。商品 CSV を残し、枠の確認と送信用の設定を分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 - PageHeader title は `商品一括インポート`。普段の登録・更新にも使う。
 - ページ説明（① 説明セクション使用パターン、[02-component-catalog.md](../design-system/02-component-catalog.md) ①）: CSVファイルから複数の商品をまとめて登録・更新するページです。ファイルを選ぶと新規登録候補・既存商品との重複・エラー・要採番を確認でき、重複行は初期状態でスキップされるので上書きする行だけ個別に選んで取り込みます。取り込みを実行すると、新規登録・上書き更新・スキップの件数が画面に表示されます。

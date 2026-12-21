@@ -1,5 +1,7 @@
 # タスク仕様（MNT層）
 
+> [D-194](../adr/2026-12-18-square-register.md)。復元前に消える訂正を確かめ、復元後に自動適用しない。別 PC では接続を再設定する。控えと診断に鍵を含めない。
+
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 の migration は実装済み）
 
 SPEC-STK-CNT-D9・D10（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。新しい業務判断を MNT へ移さない。(a)（ADR SPEC-STK-CNT-D12）の migration は v9 で実装済み（`src-tauri/src/db/schema_v9.rs`）。b1 の列（`csv_imports`・`sale_records`・`stock_counts.seen_import_id`・棚卸しの完了）を足す migration は v11 で実装済み（`src-tauri/src/db/schema_v11.rs`、[22 §20](../function-design/22-mnt-migration.md)）。

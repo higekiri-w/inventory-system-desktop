@@ -19,6 +19,8 @@
 
 ## 7.1 設計判断
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。登録と値札交換を分ける。表の未確認結果を商品の送信済みと取り違えない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
 | REQ-101 / UI-01b | UI-01b-D1 | route は `/products/new` と `/products/$code/edit` に分ける。file route は `src/routes/products/new.tsx` と `src/routes/products/$code.edit.tsx`。 | create / edit の状態差が大きいため path で mode を明示する。query param だけで mode を切り替える案は、直接 URL 共有時に意図が読み取りにくいため不採用。 |
@@ -148,6 +150,8 @@ UI-01b は以下の generated binding を使用する。
 6. 成功時は保存された `product_code` を含む成功 toast（`toast.success`、`id: "product-save-success"`、`duration: 5000`）を navigate より前に発火し、UI-01b-D2の戻り先へ遷移する。通常の登録では許可された `returnTo` または `/products` へ戻る（UI-01b-D14）。
 
 ### まとめて登録（UI-01b-D30、REQ-101、D-191）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。登録と値札交換を分ける。表の未確認結果を商品の送信済みと取り違えない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 商品一覧 → 商品登録 → 「まとめて登録」。通常の新規登録だけに置く。既存の編集・復元再登録・CSV は別の操作。単品の入力を黙って捨てず、表から戻る際も未保存の変更には §6.11 の確認を使う。入力途中の手動保存は入庫だけ。両方の表で各行のゴミ箱は行番号を読み上げ、該当行だけを外す（TD-1461）。入力表は [入庫](61-ui-receiving.md) と共用する。
 

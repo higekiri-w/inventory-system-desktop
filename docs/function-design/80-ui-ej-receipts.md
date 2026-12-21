@@ -1,5 +1,7 @@
 # 80. UI-09c: レシートの控え
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
+
 > **状態**: D-121、実装済み（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、backlog の「SD の一括取込みと EJ の控えの runtime（A）」の (A-2)）。決定（UI-09c-D1〜D5）の正本は [SCREEN_DESIGN](../SCREEN_DESIGN.md) の「レシートの控え画面」で、本書は画面の状態・search と選んだ行の持ち方・query の key・字形の指定を持つ。
 
 > 対応仕様: REQ-908 / UI-09c（D-121、BIZ-08-D9）

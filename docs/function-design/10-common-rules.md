@@ -38,6 +38,8 @@
   - request_fingerprint不一致 → BizError::IdempotencyConflict
 - 予約プレフィックス `__legacy__:` はマイグレーション時のバックフィル用。UUIDと衝突しない
 
+> [D-194](../adr/2026-12-18-square-register.md)。INV-6 と INV-7 は旧売上 CSV の検査だけに使う。切替後は D4 の店舗・会計・行・版で重複を防ぎ、取消と訂正は D5・D8 の元の行に結ぶ。商品の CSV は別に扱う。
+
 **INV-6: CSV取込みの自然冪等性（file_hash方式）**
 - csv_importsテーブルはINV-5のidempotency_key/request_fingerprintパターンを使わない
 - file_hash（SHA-256、生バイト列＝デコード前のrawバイトから算出、hex小文字64文字）が自然な重複検知キー
@@ -62,6 +64,8 @@
 ---
 
 ## 単位・数量・金額の共通規則
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧帳票の換算だけを替え、個数と cm の整数、原価と丸めの規則を残す。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 契約 ID: SPEC-UNIT-D1〜D11（2026-10-07、[decision-log](../decision-log.md) D-113）。単位と原価の分（D1〜D7・D9〜D11 と「入力の上限と安全な整数の範囲」）は現行の契約である（migration は [22](22-mnt-migration.md) §16 の v8 と vB〈v10〉）。次の 2 つは未実装で、項目ごとに lane の名前を書く（D-113）: D8 と `stock_quantity_from_pos`（Z004・EJ の lane）、（棚卸しの分〈D3 の表の 7・D11 の `StocktakeItemDetail`・棚卸しの実数の上限と確定の検査〉は D-118 の b1 で入った）。owner の判断 J1〜J4 は 2026-10-08 にすべて推奨の案に決まり（repo 外の回答台帳 TD-195）、該当の項目に `決定（owner、D-113 Jn）` と書いた。
 
