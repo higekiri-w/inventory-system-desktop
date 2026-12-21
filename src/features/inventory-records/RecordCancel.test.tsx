@@ -9,10 +9,8 @@ import { useState, type ReactElement } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  makeMockProductWithRelations,
-  makeMockStockDetail,
-} from "@/features/stock-inquiry/lib/test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
+import { makeMockStockDetail } from "@/features/stock-inquiry/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
 import type {
   CmdError,

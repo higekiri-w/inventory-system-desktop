@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from "vitest";
 import { deriveStockState } from "./derive-stock-state";
-import { makeMockProductWithRelations } from "./test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 
 describe("deriveStockState (REQ-302 色分け契約 H)", () => {
   it("REQ-302: source=search + stock>0 は ok（default 表示、色なし）", () => {
