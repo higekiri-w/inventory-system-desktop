@@ -49,15 +49,23 @@ merge は helper 経由で、専用 record と手順は [merge-evidence](docs/ag
 <!-- protected:no-weakening-tests -->
 - 振舞いの変更には意味のあるテストを同時に用意し、使用している REQ / spec ID を付ける。source design も同期する。既存テストを不都合だから削除・skip・弱体化しない。誤ったテストは設計正本との不一致と理由を示して修正する。
 <!-- /protected -->
-- commit・PR の文は `docs/DEV_WORKFLOW.md` の Commit / PR Messages、review は `docs/code_review.md`、repo に残す日本語の文（docs・手順書・PR body・owner への問い）は `docs/DOC_STYLE_GUIDE.md` の §7 に従う。
+- commit・PR の文は `docs/DEV_WORKFLOW.md` の Commit / PR Messages、review は `docs/code_review.md`、repo に残す日本語の文（docs・手順書・PR body）と owner への問いは `docs/DOC_STYLE_GUIDE.md` の §7 に従う。
 - Plan Packet の数値主張は測定コマンドと出力を併記するか `未実測` とする（D-062）。
-- 継ぎ足さない（D-127）: 既存の実装・文書・規則は出発点であって制約ではない。新しい事実や owner の決定と合わなければ、条件や例外を継ぎ足して合わせる前に、置き換え・削除で全体を素直な形に戻せないかを見る。既存を残す理由は「今も正しいから」で、「既にあるから」ではない。旧い環境で作った規則が owner の今の決定と衝突したら、止めずに改訂の対象として扱い、packet・PR に owner の決定の日付を書く。発注と review の問いに「この変更で不要になる記述・条件は無いか」を入れる。
+- 継ぎ足さない（D-127）: 目的に立ち返り、もっと簡単に同じ結果を得られないか考える。実装・文書・規則は今も必要なものだけ残し、条件や例外を足す前に置き換えや削除を検討する。古い規則が owner の今の決定と衝突したら、作業を止めずに規則を見直し、packet・PR に決定日を書く。発注と review の問いに「この変更で不要になる記述・条件は無いか」を入れる。
 <!-- protected:no-patching-boundaries -->
 - 安全の境界（Decision and Approval Boundaries・Safety・npm 供給網ガード、[DEV_WORKFLOW](docs/DEV_WORKFLOW.md#workflow-state) の Workflow State が D-098 で挙げる安全の境界〈古い証拠の拒否・独立 review・Plan Commit の固定・不可逆 finding の 4 項目・fail-closed ほか〉、既存テストを不都合だから削除・skip・弱体化しない規則）はこの考え方で緩めず、それらの改訂は通常の packet・PR の経路で行う。
 <!-- /protected -->
 - 最小の実装（D-147・D-156）: 全文は [DEV_WORKFLOW](docs/DEV_WORKFLOW.md#implementation-rules) の Implementation Rules にある。入力の検証・データを守る error 処理・安全の境界・アクセシビリティの基本・明示の要求は削らない。実装以外（review・相談・探索）では、注入される最小の指示は修正案を小さく保つことに当て、調べる範囲・判定・必須の確かめは縮めない。
-- 使い手に押しつけない（D-127・D-175）: 例外の回避を店・owner の手作業（別の file を作る等）に回さない。問題は黙って通さず、起きたその画面で原因と直し方を名指しし、その場で直せるようにする。画面の振舞いは、使い手がした操作から自然に期待する結果が出るものを正とする（ボタンは名のとおりに動き、番号を打って Enter を押せばその番号を探す）。review の指摘で使い手に見える振舞いが変わるときは、設計で決めた振舞いに戻す直しはそのまま入れ、設計を変える直しは、操作・今の結果・直した後の結果を並べて owner が選ぶ。
+- 使い手に押しつけない（D-127・D-175）: 例外の回避を店・owner の手作業に回さない。普段の手間を増やす前に、間違いにくい操作と、問題が起きたときだけの対応で足りるか考える。問題は起きた画面で原因と直し方を示し、その場で直せるようにする。操作から自然に期待する結果を返す（番号を打って Enter を押せばその番号を探す）。使い手に見える動作への review 指摘は、設計どおりに戻すならそのまま直す。設計を変えるなら、操作・今の結果・修正後の結果を並べて owner が選ぶ。
 - owner の所感は原文で扱う（D-127）: L3 の所感・要望は原文を repo の外の回答台帳に残し（公開 repo には ID で引く）、Codex・subagent の要約を「owner の意図」として裁定しない。AI の review から出た要件（製品の要件。Contract Audit が L3 の項目にする検証は除く）は出所を書き、owner の確認の前に Human Gate の必須にしない。
+
+**owner への問い**（D-179・D-195）。返答・PR body・Human Gate で判断を求めるときは、次の 5 項目に従う。`.local/` など repo の外に置く判断の資料にも適用する。Human Gate に添える中身は [承認の境界](docs/agent-guidance/approval-boundaries.md) が決める。
+
+- 判断を聞くときは、今どうなっているか・何を決めてほしいか・おすすめと理由を、自然な日本語の文章としてつなげて書く。項目名を見出しにして帳票のように並べない。
+- 軽い確認は、最初の 1 行で何を決めてほしいかを出し（おすすめがあれば添える）、背景と理由を 2〜3 文にまとめる。
+- 判断のもとになる一次情報（原文・実測・出所）は、省いたり AI の言い換えだけに丸めたりせず、そのまま添える。要約だけだと owner が別の観点から判断できなくなる。repo に残す文では、owner の所感の原文は回答台帳の ID で引く。
+- 費用・時間・取り返しのつかないリスクなど、選択肢で大事な違いがあるときだけ「選ぶと起きること」を箇条書きで比べる。選択肢に共通する事項は、比べる箇条書きから省く（「追加費用はかかりません」など）。
+- おすすめがどこまで確かか（[承認の境界](docs/agent-guidance/approval-boundaries.md) の confirmed / candidate / precondition-dependent）は、ラベルでなく、何を確かめていて何がまだかを文で言う（例:「まだ code で確かめていないので、変わるかもしれません」）。
 
 ## Decision and Approval Boundaries
 

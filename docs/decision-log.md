@@ -1650,6 +1650,7 @@ Use concise ADR-style entries.
 - Alternatives: 4 項目を AGENTS.md に入れて Codex にも当てる（owner は CLAUDE.md に入れると決めた。Codex の書き方は別に観測してから決める）; CLAUDE.md だけに足して AGENTS.md をそのままにする（Claude は AGENTS.md を import して読むので、同じ問いに 2 つの並べ方を求める矛盾が残る）。
 - Revisit: 順を外した後に、owner が判断事項や選べる道を見落とす問いが出たとき、または Codex の問いにも同じ書き方を求めるとき。
 - Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-970）。おすすめの確かさの言い表しの「確定」を「確かめ済み」に替えた（AGENTS.md の「確定扱いしない」の「確定」と同じ語で、「おすすめは A（確定）」が「A に決まった」と読まれうる。PR #317 の Final の Claude 側の P3）。
+- Superseded in part by: D-195（2026-12-22）。5 項目の置き場を CLAUDE.md から AGENTS.md に移し、Codex にも当てた。5 項目の文は変えていない。
 - Superseded in part by: owner の判断 2026-11-30（repo 外の回答台帳 TD-973・TD-974）。おすすめの確かさをラベル（「確かめ済み」「候補」「前提しだい」）で言い表す項目を、何を確かめていて何がまだかを文で言う形に替えた（ラベルだけでは owner に意味が伝わらなかった）。
 
 ## D-167: 棚卸しに基準日を持たせ、評価額と完了の後の差を基準日の終わりの時点の在庫で求める（導入の前の関門 17）（2026-12-01）
@@ -1870,3 +1871,12 @@ Use concise ADR-style entries.
 - Guarantee range: helper は PR の base の版で動き（D-099）、新しい保護はこの決定の merge の後の PR から効く。印の検査は packet なしの道でだけ動く。新しい文書の最初の見出し 2 より前の普通の行は helper が止めず、PR を作る前の委任の確かめは Coordinator の手順に依る（入口の file の印の外と同じ残り方で、D-185 の Guarantee range のとおり）。一覧と本文の言い方が食い違う道は残るが、どちらも印の中なので、変えるには R3 が要る。移した D-147 の全文・review の読む範囲の細部・判定の前の実測の文は印の外にあり、review が実測を書いたかを helper は確かめない。
 - Compatibility: helper の record の形・gate の判定・`PROTECTED_PATH`・classifier は変えない。helper で変えたのは保護の定義の付け替え（`APPROVAL_DOC`、`approval-boundaries` の置き場、`approval-entry` の追加）だけ。DEV_WORKFLOW の `stop-cases` と AGENTS.md の `no-patching-boundaries` は「AGENTS.md の Decision and Approval Boundaries」を名で引き、その節は AGENTS.md に残って本文へ link するので、どちらの印の範囲の本文も変えない。既存の試験で変えたのは、`DEFINED` の期待に新しい文書を足す行と、普通の文を挿す所を Commands の末尾へ移す行だけ。
 - Revisit: AGENTS.md が 200 行に近づいたとき。一覧と本文の言い方が食い違うという指摘が出たとき。owner の承認や PASS を表す record を、その承認か PASS の無いまま書いた事例が出たとき（helper で pointer の中身を確かめるかを見直す）。
+
+## D-195: owner への問いの書き方を AGENTS.md に移し、Codex にも当てる（2026-12-22）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1636。きっかけは TD-1635）
+- Context: D-179 は、owner への問いの書き方の 5 項目を Claude だけが読む CLAUDE.md に置き、Codex の書き方は観測してから決めるとした（Revisit は「Codex の問いにも同じ書き方を求めるとき」）。2026-12-22、owner は PR #413 の判断の資料（repo の外の `.local/` に置いたもの）を読みにくいと言い、以前入れた日本語の書き方の改善が Codex に効かない形なのかを問うた（TD-1635）。調べると、`docs/DOC_STYLE_GUIDE.md` §7 の文の書き方は AGENTS.md と Codex の発注書の雛形から引かれていた。一方、何を決めてほしいかを先に言うといった問いの組み立ては CLAUDE.md にしかなかった。また、AGENTS.md から §7 への参照は「repo に残す文」に限っていた。
+- Decision: CLAUDE.md の「owner への問い」の 5 項目を、文を変えずに [AGENTS.md の Working Rules](../AGENTS.md#working-rules) に移す。判断を求める返答・PR body・Human Gate と、repo の外に置く判断の資料にも、5 項目と [書き方ガイド §7](DOC_STYLE_GUIDE.md#7-日本語の文) を適用する。CLAUDE.md には移した先を指す 1 行を残す。これで承認の境界にある「Claude の書き方は CLAUDE.md」からも共通の規則にたどれる。
+- Why: 両方の agent に効く規則は AGENTS.md とその link に置く（D-192）。AGENTS.md は両方の agent が毎回の session で読むので、問いを書くたびに当たる。
+- Alternatives: §7 に節を足す（§7 は書く場面で読みに行く文書で、毎回の返答には当たりにくい）; 承認の境界の文書の印の中の参照も同じ PR で直す（保護の範囲に触れて R3 の packet になる。CLAUDE.md の 1 行で参照を正しいまま保てるので、印の中の文は、次に承認の境界を改める R3 の変更で直す）。
+- Revisit: Codex の問いが 5 項目に沿わないのを観測したとき。承認の境界の文書を R3 で改めるとき（印の中の「Claude の書き方は CLAUDE.md」を AGENTS.md へ付け替える）。
