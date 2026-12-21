@@ -1485,9 +1485,68 @@ class Protected(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(old,region(WF_TEXT,name))
                 self.stops('R1',[('modified',WF)],f'印の範囲の本文が違う（{name}）',head={WF:WF_TEXT.replace(old,new,1)},base={WF:WF_TEXT})
+    def test_moved_approval_boundaries_stay_protected(self):
+        # D-192 (D-185 S2, TD-1510): the approval boundaries moved out of AGENTS.md stay protected in their own defined
+        # file. One short sentence per rule of A1..A9 (A6 twice: the comment and the record exception; A7i the path and
+        # A7j the clause that keep this file out of the standing delegation), each from a line without a raw HTML start.
+        path='docs/agent-guidance/approval-boundaries.md';text=(ROOT/path).read_text();body=region(text,'approval-boundaries')
+        rules=('その範囲の確認と報告を許可する','一般的な「進めたい」は未解決 Human Gate の承認に読み替えない',
+               '推奨は confirmed / candidate / precondition-dependent を区別する','Skill による停止は具体的な指示を引用し',
+               '疲労は説明を短くする材料に限る','Coordinator が承認なしで書いてよい','その承認か PASS があるときだけ、その pointer を添えて書く',
+               'PR の label・thread の状態・close といった外部への書込み','裁定権の所在が争点の場合は owner へ送る',
+               'Coordinator が実行を代行できる','1 回の承認で Coordinator に任せられる','判定した同期を経た head の merge までを含み',
+               '手元の記録（handoff）まで続ける','R4 の `r4` の承認は別に要る','内容が外れたら切れる',
+               '目視の要る R0 は owner の目視を待つので委任しても終わらない','`docs/agent-guidance/approval-boundaries.md`',
+               '入口の file・承認の境界の文書を変える PR','委任の範囲の正本はこの項目','店主への問いは GitHub の Issue に書かず',
+               'owner に技術的な正しさの承認を求めず')
+        for rule in rules:
+            with self.subTest(rule=rule):
+                self.assertIn(rule,body);self.assertEqual(text.count(rule),1)
+                self.assertIsNone(g.RAW_HTML.search(next(line for line in text.split('\n') if rule in line)))
+        # Each rule changed, and the file taken out of either delegation sentence alone, stop R0 and R1 inside the markers.
+        heads=[text.replace(rule,'変えた文',1) for rule in rules]
+        heads+=[text.replace('と承認の境界の文書（`docs/agent-guidance/approval-boundaries.md`）','',1),
+                text.replace('入口の file・承認の境界の文書を変える PR','入口の file を変える PR',1)]
+        for number,head in enumerate(heads):
+            for risk in ('R0','R1'):
+                with self.subTest(head=number,risk=risk):
+                    self.assertNotEqual(head,text)
+                    self.stops(risk,[('modified',path)],'印の範囲の本文が違う（approval-boundaries）',head={path:head},base={path:text})
+        # D-186 (S1): a line moved past the end marker, the pair moved into AGENTS.md, or the pair removed; the later
+        # checks see the same anomaly in base and head.
+        line=next(line for line in text.split('\n') if line.startswith('- **GitHub への書込み**'))
+        after=text.replace(line+'\n','',1).replace('<!-- /protected -->\n','<!-- /protected -->\n'+line+'\n',1)
+        self.later(path,after,'印の対が節の本文全体を囲んでいない（approval-boundaries）')
+        block=region(text,'approval-boundaries');agents=AGENTS_TEXT.replace('## Working Rules\n\n','## Working Rules\n\n'+block,1)
+        self.stops('R1',[('modified',path),('modified','AGENTS.md')],ENTRY,SYNC_HINT,
+                   head={path:text.replace(block,'',1),'AGENTS.md':agents},base={path:text,'AGENTS.md':AGENTS_TEXT})
+        self.later('AGENTS.md',agents,'印が定義の file・節の外（approval-boundaries）')
+        bare=text.replace('<!-- protected:approval-boundaries -->\n','',1).replace('<!-- /protected -->\n','',1)
+        self.later(path,bare,'印が欠ける（approval-boundaries）')
+        for risk in ('R0','R1','R2'):
+            for files in ([('removed',path)],[('renamed','docs/agent-guidance/old.md',path)],[('renamed',path,'docs/agent-guidance/old.md')]):
+                with self.subTest(risk=risk,files=files):self.stops(risk,files,'印を持つ file の削除・rename・追加')
+        # Control (TD-1510): a plain line under the level-1 heading passes the helper. The two delegation sentences checked
+        # above, not the helper, keep such a PR waiting for the owner's Ready and merge; if the helper stops it, change this.
+        self.assertEqual(self.case('R1',[('modified',path)],head={path:plain_edit(text)},base={path:text})['blockers'],[])
+    def test_approval_entry_stays_protected(self):
+        # D-192 (D-185 S2): the list AGENTS.md keeps in Decision and Approval Boundaries is protected like the body it
+        # points to. One short sentence per line of the list (the request scope and when to read the body included; the
+        # PR line twice: the comment and the record exception).
+        body=region(AGENTS_TEXT,'approval-entry')
+        rules=('範囲内の手元の編集と相応の検証まで','Ready・merge は owner の承認を待つ','PR の label・thread の状態・close は owner の承認を待つ',
+               'その承認か PASS があるときだけ書く','Codex の sandbox の設定の変更は owner が決める','受け入れるリスク・予算・優先順位',
+               '実機でしか確かめられない挙動','承認の境界の文書を変える PR は','本文を先に読む場面')
+        for rule in rules:
+            with self.subTest(rule=rule):
+                self.assertIn(rule,body);self.assertEqual(AGENTS_TEXT.count(rule),1)
+                for risk in ('R0','R1'):
+                    self.stops(risk,[('modified','AGENTS.md')],'印の範囲の本文が違う（approval-entry）',
+                               head={'AGENTS.md':AGENTS_TEXT.replace(rule,'変えた文',1)},base={'AGENTS.md':AGENTS_TEXT})
     def test_defined_files_hold_every_protected_name(self):
         # AC2: each defined file in this checkout holds every name defined for it, in place, and reads unchanged.
-        self.assertEqual(g.DEFINED,{'AGENTS.md',WF,'docs/AGENT_OPERATING_MANUAL.md','docs/agent-guidance/merge-evidence.md'})
+        self.assertEqual(g.DEFINED,{'AGENTS.md',WF,'docs/AGENT_OPERATING_MANUAL.md','docs/agent-guidance/merge-evidence.md',
+                                    'docs/agent-guidance/approval-boundaries.md'})
         for path in sorted(g.DEFINED):
             with self.subTest(path=path):
                 text=(ROOT/path).read_text();found=g.regions(path,text)
@@ -1779,7 +1838,7 @@ class Protected(unittest.TestCase):
     def test_defined_file_plain_changes_pass(self):
         # AC2 (D-186 S1): outside the markers, plain sentences, table rows (the delimiter row included), list items (nested
         # by 2..3), `**`, a code span, a link, `(` and blank lines may be added, removed or rewritten on R1.
-        at='## Memory Model\n';intro=AGENTS_TEXT.split('\n')[2]
+        at='## Working Rules\n';intro=AGENTS_TEXT.split('\n')[2]
         self.assertTrue(intro.startswith('Inventory-system は'),intro)
         added='\n'.join(('足した文。','| 列 | 値 |','|---|---|','| a | 1 |','- 項目','  - 入れ子','   - 入れ子 3','1. 番号',
                           '- 1) 番号の項目','**強調** の文','`code` の文','[link](x) の文','(括弧) の文','２つ目','',''))

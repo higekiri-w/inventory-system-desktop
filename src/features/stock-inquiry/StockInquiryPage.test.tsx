@@ -20,8 +20,8 @@ import { scrollPageToTop } from "@/lib/page-scroll";
 import {
   makeMockDepartment,
   makeMockProductWithRelations,
-  makeMockStockDetail,
-} from "./lib/test-fixtures";
+} from "@/features/products/lib/test-fixtures";
+import { makeMockStockDetail } from "./lib/test-fixtures";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {

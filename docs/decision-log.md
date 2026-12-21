@@ -807,6 +807,7 @@ Use concise ADR-style entries.
 - Decision: (1) npm 供給網ガード（D-030）の行動規則の所在を `CLAUDE.md` から [AGENTS.md](../AGENTS.md) の `## npm 供給網ガード（D-030）` へ移す（D-030 の Impact の「CLAUDE.md の節」を部分的に置き換える。規則の中身は変えない）。`CLAUDE.md` は冒頭の `@AGENTS.md` の import で `AGENTS.md` を Claude の session に読み込ませる（`CLAUDE.md` があると Claude Code は `AGENTS.md` を既定では読まないため）。(2) 問い合わせの行き先（PR の label・thread 状態・close・issue comment と、判断は owner・現行の明示承認と有効な委任の範囲では Coordinator が実行を代行できることを含む）の所有を `AGENTS.md` Decision and Approval Boundaries にする（D-090 の SPEC-WF-LIGHT1A-D4 を部分的に置き換える。`docs/DEV_WORKFLOW.md` の表は PR4 が link に置き換える）。(3) review の依頼・出力の規範（依頼形式・重大度・出力形式・確信度）を [code_review.md](code_review.md) に統合し、`pr-review` / `review-only-subagent` Skill と `pr-review-prompt` template を廃止する。併用する review Skill（`inventory-code-review`・`engineering-review`）は重大度・出力形式を code_review に従わせ、`engineering-review` の SSOT の主張は review 哲学に限る。subagent 発注の入力欄は `docs/templates/subagent-review-packet.md`（D-092）が持ち、規範を複製しない。`pr-review-prompt` は本 change で code_review へ統合済みで、PR4 での移入は要らない。(4) Final Review の固定観点「保守者として読めるか」（読めない変更は P2、owner 2026-09-07）と、店の事実を `docs/project-memory.md` の「Store Premises Facts（現場の前提）」と照合する観点を code_review へ置く。
 - Why: Codex は `CLAUDE.md` を読まないため、安全境界と承認の行き先を Claude 用の文書だけに置くと片方の agent に届かない。同じ規則を両方に置くと重複が drift する。review の規範が code_review・Skill・template に分かれ、指摘なしの返し方（`重大な findings なし` と `No blocking findings.`）や重大度の label（`Blocking / P1 / nit`）が割れていた。Evidence Mode の退役後、「新旧を混ぜない」ための定型文は意味を失った。
 - Compatibility: 直接 UI merge 禁止と残存リスクの文は `AGENTS.md` と `docs/DEV_WORKFLOW.md` に残し、drift test はこの 2 file に要求する。Session Start の R2+ 経路と fail-closed、history-view の旧 path・旧 namespace の拒否（T12）、hook inventory 0 本（D-059）は変えない。helper・checker・classifier・CI 定義は変えない。
+- Superseded in part by: D-192（(2) の行き先の列のうち issue comment と、行き先の置き場）
 
 ## D-094: 色と強調の役割を token・部品・画面へ反映する（2026-09-28）
 
@@ -1342,6 +1343,7 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳、要旨）: TD-526〜530（plugin をこの project で切る・強度と効果は保つ・AGENTS.md の 1 行は手続きの lane に束ねる・置き換えと切る操作を同じ merge に入れ、#222 に束ねて切る）。
 - Revisit: 切った後の数本の lane の Final で作り込みすぎの指摘を見る。比べる基準として、切る前の lane（#220 など）の差分を同じ観点で数えておく。
 - Superseded in part by: D-156（plugin を project で切った部分と Guarantee range）
+- Superseded in part by: D-192（規則の正本を AGENTS.md の 1 項目とした所）
 
 ## D-148: 返品・交換の在庫の反映は、レジで商品を読んで戻したかを既定なしで問い、レジの資料（Z004）が在庫を戻せない商品の行はこの保存で必ず動かす（2026-11-02）
 
@@ -1443,6 +1445,7 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳、要旨）: TD-753（長くすることは品質の改善と同じではない。D-147 は code にしか当たっていなかった）。TD-754（(c) 裁定の規則と「最小」を docs・規則の文に当てることを正本に書き、(a) ponytail をこの project で戻し、reviewer・相談役に当て先の 1 行を置く）。
 - Revisit: 戻した後の lane の review で、調べる範囲や必須の確かめが縮んだ指摘が出たとき。plugin の版が上がり注入の範囲が変わったとき。
 - Superseded in part by: D-155（2026-11-17。(4) が merge-evidence に置く B の基準のうち (ii) の Scope の照らし）
+- Superseded in part by: D-192（(2) の 1 句目の置き場）
 
 ## D-155: 同期の手と L3 の後の lane の commit のうち、L3 の版の lane の変更と main 側の変更を重ねる直しと、main 側の test・docs を L3 の版の lane に合わせる直しは B の (ii) で Scope と照らさない（2026-11-17）
 
@@ -1774,6 +1777,7 @@ Use concise ADR-style entries.
   - `.claude/rules/` を触った PR の数（TD-1124。重ければ保護の path から外すかを見直す）: 0（上の 192 本。変えた file の一覧が欠ける PR が 4 本あり、少なく出うる）。
   - TD-1114・TD-1115 で R3 に残した保護の path（helper 丸ごとを含む）を触った PR の数: 13（#136・142・203・217・218・220・222・238・243・257・266・273・300。変えた file の一覧が欠ける PR が 4 本あり、少なく出うる）。
   - 数え方: `gh pr list --state merged --search 'merged:>=<この lane の merge の日>' --limit 1000` の範囲（取得数が上限に当たれば期間を分けて取り直す）。round は上の Why の規則（段と読んだ版で 1 round）、P1/P2/P3 は同じ正規表現（各報告の先頭 2,500 字に `P1[^0-9P\n]{0,8}(\d+)[^0-9P\n]{0,8}P2[^0-9P\n]{0,8}(\d+)[^0-9P\n]{0,8}P3[^0-9P\n]{0,8}(\d+)` と `P1\s*/\s*P2\s*/\s*P3\s*=\s*\**(\d+)\s*/\s*(\d+)\s*/\s*(\d+)` を当てる）。委任の R1 は PR body に `委任: ハーネスの文書（D-185）` の行と `Risk: R1（目視: 不要）` の行の両方がある PR で数える（R0 の委任も同じ委任の行を置く）。
+- Superseded in part by: D-192（(3) の委任の外の file と、範囲の正本の置き場）
 
 ## D-186: 定義の file の変えた行を普通の行に限り、skill・command の頭と symlink を R3 に回し、review の報告を record せずに head を進める push を止める（2026-12-08）
 
@@ -1843,3 +1847,26 @@ Use concise ADR-style entries.
 - 2026-12-15（TD-1451〜1453）。再読取りで途中の数量を失わない。単独候補から自動追加した根拠を保存し、候補が変わった行だけ再確認する。商品登録の表は送信分だけ、再起動後も入庫とは別に結果を照合する。未送信の入力や全検索結果は保存しない。
 - 2026-12-15（TD-1460・1461）。途中は残すと決めた分だけ手動保存する。異常終了で未保存分を失うことを許容し、確定時は二重入庫を防ぐため送信直前の記録を維持する。移動・リセットと行単位の削除は [61 §61.5](function-design/61-ui-receiving.md) を参照。
 - 参照。[表](function-design/51-ui-product-form.md)、[入庫](function-design/61-ui-receiving.md)、[商品](function-design/30-biz-product-service.md)、[確定](function-design/31-biz-inventory-service.md)、[下書き](db-design/transaction-tables.md)。未完了の過不足やセール終了後の原価は [別判断](Plans.md)。復元処理や消去の方式を変える際にはデータへの影響を再評価する。
+
+## D-192: AGENTS.md を入口の要点に絞り、承認の境界を保護つきの別の文書へ移し、PR への comment を承認なしで書けるようにする（2026-12-16）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1502・TD-1503・TD-1508・TD-1510・TD-1513・TD-1518・TD-1530、2026-12-15・2026-12-16。Plan Packet `docs/plans/2026-12-16-agents-md-reorg.md`、PR #396）
+- Context: AGENTS.md は 91 行・19,505 byte あった（2026-12-15 の `wc -l -c AGENTS.md`）。そのうち承認の境界の印の範囲が 6637 byte を占めていた。毎回の session で読む入口に、場面を選んで読めば足りる細部（review の読む範囲、D-147 の全文）と、同じ置き場を書いた文の重複（Working Rules と Memory Model、CLAUDE.md の製品の 1 文と置き場の 1 文）があった。owner は、良いとされる AGENTS.md の形を手本に組み直すことを決めた（TD-1503）。
+- Decision:
+  1. 置き場の決まり: 両方の agent に効く規則は AGENTS.md と、そこからの link に置く。Claude だけの補助は CLAUDE.md、Codex だけの補助は `docs/agent-guidance/` と `.codex/README.md` に置く。承認の境界の本文は保護つきの別の文書（[承認の境界](agent-guidance/approval-boundaries.md)）に置き、AGENTS.md の Decision and Approval Boundaries には印つきの一覧（helper の `approval-entry`）を残す。この決まりの正本は AGENTS.md の Session Start の 1 行。
+  2. AGENTS.md の節は Session Start・Commands（新）・Working Rules・Decision and Approval Boundaries・Memory Model・Safety・npm 供給網ガードの順にする。Workspace Access は Commands と Session Start に分けて移す。Safety と npm 供給網ガードは、command を流す前に知らないと事故になる線なので丸ごと残す。DEV_WORKFLOW の Verification Gates の command の表は動かさず、Commands から link する。
+  3. 承認の境界の本文を、新しい文書の `## 承認と委任` の節の本文全体を囲む印（helper の `approval-boundaries`）の中へ移し、文書を helper の保護の定義（`APPROVAL_DOC`）に入れる。入口の一覧にも印を付け、一覧だけを packet なしの道で緩められないようにする。
+  4. PR への comment（TD-1502・TD-1508）: この repo の PR への comment（issue comment。review の報告・helper の record・Writer の記録を含む）は、Coordinator が承認なしで書いてよい。ただし、owner の承認や PASS を表す record（`--kind r4` と `--kind manual` の pass、`--reuse-approval`）は、その承認か PASS があるときだけ、その pointer を添えて書く。この例外は Coordinator の裁定で足した。helper はそうした record の pointer が空でない 1 行であることしか確かめないので、例外が無いと、承認や PASS の無いまま、それを表す record を書けるからだ。GitHub の正式な PR review・label・thread の状態・Ready・merge・close・Issue への書込み・comment の削除と他人の comment の編集の扱いは変えない。merge-evidence と `.codex/README.md` の案内の文もこれに合わせた。
+  5. 承認の境界の文書は、入口の file と同じく常設の委任に入れず、変える PR は owner の Ready・merge の承認を待つ（TD-1510）。helper は、この文書の最初の見出し 2 より前の普通の行を止めないので、その行を変える PR は委任の条件の文で owner の承認を待たせる。
+  6. review の読む範囲の細部を `docs/code_review.md` の Verification Rules の Review entry へ移す。Session Start の review の行には、読む資料の列と、R3/R4 の Contract Audit が求める設計正本は発注の範囲に関わらず読む、の句を残す（TD-1513）。同じ節の最初の項目に、判定の前に主張ごとに実測（command と出力）か反例の操作列を示し、実測していない主張は `未実測` と書く規則を置く（TD-1513。形は D-062 と同じで、実測していない主張を禁じない）。
+  7. D-147 の全文（D-156 の 1 句目を含む）を `docs/DEV_WORKFLOW.md` の Implementation Rules へ移し、Writer の定義の写しの元をそこにする（TD-1518）。AGENTS.md の Working Rules には、削らないものの句と D-156 の 2 句目を持つ 1 行を残す（TD-1513・TD-1518）。owner の所感を原文で扱う決まりも、両方の agent が入口で読むよう残す（TD-1513）。
+  8. Plan Packet の数値の主張（D-062）と、Windows の Codex Desktop から動かすときの読み方（TD-1530）は、入口から出すと直す道が軽くなるので AGENTS.md に残す。DEV_WORKFLOW の Plan Packet Rules の写しは AGENTS.md への link にする。
+  9. CLAUDE.md から、AGENTS.md と重なる製品の 1 文と置き場の 1 文を消す。owner への問いの書き方は CLAUDE.md に置いたまま（D-179）にし、確かさの区別の参照先だけを承認の境界の文書に付け替える。Human Gate に添える中身（判断事項・確かめた事実・選べる道の全部・推奨とその確かさ）は両方の agent に効く安全の境界なので、承認の境界の文書の印の中に置く。
+- Why: AGENTS.md は Claude と Codex が毎回の session で読む。入口には、推測できない事実・command・入口で知らないと事故になる線だけを置き、細部は link といつ読むかの 1 行にする。そうすると、読む量が減り、食い違える置き場も減る。ただし、承認の境界は安全の境界なので、入口から外しても同じ強さで守る必要がある。そこで、helper の保護を移した先にも掛け、入口の一覧にも印を付けた。
+  - 手本（2026-12-15 に読んだ）: [How Claude remembers your project](https://code.claude.com/docs/en/claude-md)（1 file 200 行未満、確かめられるほど具体に書く、食い違う指示を残さない）、[Best practices](https://code.claude.com/docs/en/best-practices)（推測できないことだけを書く、例外の無い規則は強制の仕組みに任せる）、[AGENTS.md](https://agents.md/)（build・test の command・PR の決まり・安全の注意を置く）、[Writing an effective AGENTS.md](https://aaif.io/blog/writing-an-effective-agents-md)（今ある文書を写さず link する、人の承認が要る操作を書く）。
+  - 直す道の確かめ: 置き場を移した規則のうち、今より軽い道（ハーネスの文書の R1 の常設の委任）で変えられるようになるのは、D-147 の全文と review の読む範囲の細部の 2 つだけで、owner が TD-1513・TD-1518 で認めた。承認の境界は新しい文書の印の中（R3）にあり、文書全体が常設の委任の外なので、今と同じ強さになる。
+- 第 1 版と計画の review からの直し（Coordinator の裁定）: 計画の第 1 版（`0d8ea7ec`）は保護の範囲を全部 AGENTS.md に残し、入口が短くならなかった。そこで、本文を新しい文書へ移して helper の保護に入れる形に直した（2026-12-15）。計画の review round 1 と closure round 2・3 の指摘で、入口の一覧の印、委任の条件の 2 文（TD-1510）、PASS を表す record の例外、K4 と W9 を入口に残すことを足した。
+- Alternatives: 保護の範囲を全部 AGENTS.md に残す（第 1 版。入口が短くならない）; 承認の境界を skill や `.claude/rules/` に置く（読まれない session が出て、`.claude/rules/` は Codex に届かない）; 入口の一覧に印を付けない（本文が保護されたままでも、packet なしの道で一覧だけを緩められる）; Safety と npm 供給網ガードも移す（Codex は AGENTS.md だけを読み、command を流す前に知らないと事故になる線が入口から消える）; Windows の Codex Desktop の読み方を `.codex/README.md` へ移す（印を持つ file の外で `workflow=false` になり、意味を変える直しが R2 で通る）; 数値の主張の規則を消して DEV_WORKFLOW の写しだけにする（印の外の R1 で変えられる）; Verification Gates の command の表を AGENTS.md へ動かす（表が 2 か所になる）; 行数・byte の検査を足す（手本も強制を勧めていない）; 常設の委任の前の classifier の確かめを helper へ移す（helper の判定を変える別の lane になる）。
+- Guarantee range: helper は PR の base の版で動き（D-099）、新しい保護はこの決定の merge の後の PR から効く。印の検査は packet なしの道でだけ動く。新しい文書の最初の見出し 2 より前の普通の行は helper が止めず、PR を作る前の委任の確かめは Coordinator の手順に依る（入口の file の印の外と同じ残り方で、D-185 の Guarantee range のとおり）。一覧と本文の言い方が食い違う道は残るが、どちらも印の中なので、変えるには R3 が要る。移した D-147 の全文・review の読む範囲の細部・判定の前の実測の文は印の外にあり、review が実測を書いたかを helper は確かめない。
+- Compatibility: helper の record の形・gate の判定・`PROTECTED_PATH`・classifier は変えない。helper で変えたのは保護の定義の付け替え（`APPROVAL_DOC`、`approval-boundaries` の置き場、`approval-entry` の追加）だけ。DEV_WORKFLOW の `stop-cases` と AGENTS.md の `no-patching-boundaries` は「AGENTS.md の Decision and Approval Boundaries」を名で引き、その節は AGENTS.md に残って本文へ link するので、どちらの印の範囲の本文も変えない。既存の試験で変えたのは、`DEFINED` の期待に新しい文書を足す行と、普通の文を挿す所を Commands の末尾へ移す行だけ。
+- Revisit: AGENTS.md が 200 行に近づいたとき。一覧と本文の言い方が食い違うという指摘が出たとき。owner の承認や PASS を表す record を、その承認か PASS の無いまま書いた事例が出たとき（helper で pointer の中身を確かめるかを見直す）。

@@ -1380,36 +1380,14 @@ pub fn list_low_stock_products(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::init_database;
-
-    /// テスト用DB接続を作成するヘルパー
-    fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
+    use crate::db::test_support::{new_product, setup_test_db};
 
     /// テスト用商品を作成するヘルパー
     fn create_test_product(product_code: &str, name: &str, department_id: i64) -> NewProduct {
         NewProduct {
-            instore_code: None,
-            product_code: product_code.to_string(),
-            jan_code: None,
             name: name.to_string(),
             department_id,
-            supplier_id: None,
-            selling_price: 500,
-            cost_price_centi: 300,
-            tax_rate: "10".to_string(),
-            maker_code: None,
-            stock_quantity: 0,
-            stock_unit: "pcs".to_string(),
-            is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
+            ..new_product(product_code)
         }
     }
 

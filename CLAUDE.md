@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-Tauri / React / SQLite の単店舗向けアプリ。日本語で応答し、識別子は英語、commit/PR本文は原則日本語にする。
+日本語で応答し、識別子は英語、commit/PR本文は原則日本語にする。
 
 ## 共通の入口
 
@@ -24,7 +24,7 @@ owner に渡すコピペ物（command・URL の一覧・checklist）は返答の
 - 軽い確認は、最初の 1 行で何を決めてほしいかを出し（おすすめがあれば添える）、背景と理由を 2〜3 文にまとめる。
 - 判断のもとになる一次情報（原文・実測・出所）は、省いたり AI の言い換えだけに丸めたりせず、そのまま添える。要約だけだと owner が別の観点から判断できなくなる。repo に残す文では、owner の所感の原文は回答台帳の ID で引く。
 - 費用・時間・取り返しのつかないリスクなど、選択肢で大事な違いがあるときだけ「選ぶと起きること」を箇条書きで比べる。選択肢に共通する事項は、比べる箇条書きから省く（「追加費用はかかりません」など）。
-- おすすめがどこまで確かか（AGENTS.md の confirmed / candidate / precondition-dependent）は、ラベルでなく、何を確かめていて何がまだかを文で言う（例:「まだ code で確かめていないので、変わるかもしれません」）。
+- おすすめがどこまで確かか（[承認の境界](docs/agent-guidance/approval-boundaries.md) の confirmed / candidate / precondition-dependent）は、ラベルでなく、何を確かめていて何がまだかを文で言う（例:「まだ code で確かめていないので、変わるかもしれません」）。
 
 ## 座組と effort
 
@@ -36,4 +36,4 @@ owner に渡すコピペ物（command・URL の一覧・checklist）は返答の
 
 停止時は `Ctrl+C`、別terminalから `claude --resume <session-id>`、再発時は `--fork-session` を検討する。transcript破損が疑われるAPI 400等では新規sessionでAGENTSの該当ルート、対象の現物、直近の引継ぎから再開する。
 
-完了は git log、lane の現在地は helper の status、関門・ブロッカーは `Plans.md`、安定した事実は `docs/project-memory.md`、判断は `docs/decision-log.md` とdesign doc（AGENTS の Memory Model）。個人auto-memoryは補助であり、書込みや読取りをgateにしない。repo固有の成果物は作業checkoutに保持し、`~/.claude/`等の個人領域へ移さない。
+個人auto-memoryは補助であり、書込みや読取りをgateにしない。repo固有の成果物は作業checkoutに保持し、`~/.claude/`等の個人領域へ移さない。

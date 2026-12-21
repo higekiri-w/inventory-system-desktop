@@ -260,14 +260,7 @@ pub fn delete_old_logs(conn: &DbConnection, retention_days: u32) -> Result<usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::init_database;
-
-    fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
+    use crate::db::test_support::setup_test_db;
 
     #[test]
     fn test_insert_operation_log_req902_with_detail() {

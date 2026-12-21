@@ -81,13 +81,7 @@ pub fn cleanup_old_logs(conn: &DbConnection) -> Result<(), DbError> {
 mod tests {
     use super::*;
     use crate::db;
-
-    fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = db::init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
+    use crate::db::test_support::setup_test_db;
 
     /// 古いログを手動INSERTするヘルパー
     fn insert_log_with_date(conn: &DbConnection, created_at: &str) {

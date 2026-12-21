@@ -39,8 +39,9 @@ Risk tier describes the change. Severity describes each finding.
 
 実装後の状態は helper status と [MG-D5〜D8](agent-guidance/merge-evidence.md) の server record・CI で確認し、record の対象 head/base、broad/closure、manual/R4、実効 rules を検査する。reviewer は専用 record を編集しない。
 
-Review entry follows `AGENTS.md` `Session Start`. Initial review reads the touched source contracts directly. Closure starts from prior findings, correction diff, and affected contracts/tests; expand for newly affected behavior or concrete defect evidence. Do not impose a second full startup reading route. Contract Audit and gate evidence remain required; the Double Audit count and when a review stage ends are in [DEV_WORKFLOW Review Rules](DEV_WORKFLOW.md#review-rules).
+Review entry（読む範囲）: 初回の review は、触れた設計正本の契約を直接読む。発注書が読む範囲を指定した review（例: Codex の review-only 発注）は、その範囲から始め、Session Start の全体の読書経路は踏まない。具体的な欠陥の根拠があれば範囲の外も読み、理由を報告に書く。修正の確認（closure）は、前回の findings・修正差分・影響する契約と test から始め、新しく影響する振舞いか具体的な欠陥の根拠があるときだけ広げる。重大度と出力形式は、読む範囲に関わらずこの文書に従う。Contract Audit と gate の証拠は省かない。Double Audit の本数と review の段の終わり方は [DEV_WORKFLOW Review Rules](DEV_WORKFLOW.md#review-rules)。
 
+- 判定（finding と、問題が無いという判定の両方）の前に、主張ごとに実測（command と出力）か反例の操作列を示す。実測していない主張は `未実測` と書く。
 - P1 must include direct evidence: file/line, command output, schema contract, or reproducible path.
 - Split the problem claim from the suggested fix. A weak fix idea does not weaken a real finding.
 - Search for drift before final review when renaming or changing a contract:

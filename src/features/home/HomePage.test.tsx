@@ -5,6 +5,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
 import { scrollPageToTop } from "@/lib/page-scroll";
 import {
@@ -18,7 +19,6 @@ import type {
   OffsiteBackupStatus,
   PaginatedResult,
   ProductResponse,
-  ProductWithRelations,
 } from "@/lib/bindings";
 import {
   useAutoBackupCheck,
@@ -85,35 +85,6 @@ function makeDailySales(): DailySalesReport {
   };
 }
 
-function makeProduct(productCode: string, stockQuantity: number): ProductWithRelations {
-  return {
-    product_code: productCode,
-    jan_code: null,
-    instore_code: null,
-    name: `synthetic-${productCode}`,
-    department_id: 1,
-    supplier_id: null,
-    selling_price: 100,
-    cost_price_centi: 50,
-    tax_rate: "10",
-    maker_code: null,
-    stock_quantity: stockQuantity,
-    stock_unit: "pcs",
-    is_discontinued: false,
-    plu_dirty: false,
-    plu_exported_at: null,
-    plu_target: false,
-    pos_stock_sync: true,
-    created_at: "2026-01-01T00:00:00",
-    updated_at: "2026-01-01T00:00:00",
-    department_name: "synthetic-department",
-    supplier_name: null,
-    stock_recheck: false,
-    stock_range_low: null,
-    stock_range_high: null,
-  };
-}
-
 function makePluDirty(): ProductResponse {
   return {
     product_code: "PLU-1",
@@ -151,7 +122,10 @@ function installSuccessfulCommands() {
   mockGetDailySales.mockResolvedValue({ status: "ok", data: makeDailySales() });
   mockListLowStock.mockResolvedValue({
     status: "ok",
-    data: [makeProduct("OUT", 0), makeProduct("LOW", 3)],
+    data: [
+      makeMockProductWithRelations({ product_code: "OUT", stock_quantity: 0 }),
+      makeMockProductWithRelations({ product_code: "LOW", stock_quantity: 3 }),
+    ],
   });
   mockListPluDirty.mockResolvedValue({ status: "ok", data: [makePluDirty()] });
   mockListCsvImports.mockResolvedValue({
