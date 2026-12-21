@@ -593,18 +593,12 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::db::system_repo;
+    use crate::db::test_support::setup_test_db;
     use crate::mnt;
     use crate::mnt::backup as mnt_backup;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
-
-    fn setup_test_db() -> (tempfile::TempDir, db::DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = db::init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
 
     fn app_state_for_test(conn: db::DbConnection) -> AppState {
         AppState {

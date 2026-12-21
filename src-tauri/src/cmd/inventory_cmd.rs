@@ -84,6 +84,7 @@ mod tests {
     use crate::biz::BizError;
     use crate::cmd::{CmdError, CmdErrorKind};
     use crate::db;
+    use crate::db::test_support::new_product;
 
     fn setup_db() -> db::DbConnection {
         let conn = db::init_database(":memory:").unwrap();
@@ -154,23 +155,10 @@ mod tests {
 
     fn seed_product_with_stock(conn: &db::DbConnection, code: &str, stock: i64, unit: &str) {
         let product = crate::db::product_repo::NewProduct {
-            instore_code: None,
-            product_code: code.to_string(),
-            jan_code: None,
             name: format!("テスト商品_{}", code),
-            department_id: 1,
-            supplier_id: None,
-            selling_price: 500,
-            cost_price_centi: 300,
-            tax_rate: "10".to_string(),
-            maker_code: None,
             stock_quantity: stock,
             stock_unit: unit.to_string(),
-            is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
+            ..new_product(code)
         };
         crate::db::product_repo::insert_product(conn, &product).unwrap();
     }
