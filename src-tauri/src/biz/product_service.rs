@@ -3188,15 +3188,8 @@ pub fn commit_import(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::db::init_database;
+    use crate::db::test_support::{new_product, setup_test_db};
     use serial_test::serial;
-
-    fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
 
     fn seed_named_supplier(conn: &DbConnection, name: &str) -> i64 {
         product_repo::find_or_create_supplier(conn, name)
@@ -3208,23 +3201,9 @@ pub(crate) mod tests {
         product_repo::insert_product(
             conn,
             &NewProduct {
-                instore_code: None,
-                product_code: code.to_string(),
-                jan_code: None,
                 name: format!("テスト商品{code}"),
-                department_id: 1,
                 supplier_id: Some(supplier_id),
-                selling_price: 500,
-                cost_price_centi: 300,
-                tax_rate: "10".to_string(),
-                maker_code: None,
-                stock_quantity: 0,
-                stock_unit: "pcs".to_string(),
-                is_discontinued: false,
-                plu_dirty: true,
-                plu_exported_at: None,
-                plu_target: true,
-                pos_stock_sync: true,
+                ..new_product(code)
             },
         )
         .unwrap();
@@ -7795,23 +7774,11 @@ pub(crate) mod tests {
         product_repo::insert_product(
             conn,
             &NewProduct {
-                instore_code: None,
-                product_code: code.to_string(),
                 jan_code: jan.map(str::to_string),
                 name: format!("商品{code}"),
-                department_id: 1,
-                supplier_id: None,
-                selling_price: 500,
-                cost_price_centi: 300,
-                tax_rate: "10".to_string(),
-                maker_code: None,
-                stock_quantity: 0,
-                stock_unit: "pcs".to_string(),
-                is_discontinued: false,
-                plu_dirty: true,
-                plu_exported_at: None,
                 plu_target: false,
                 pos_stock_sync: linked,
+                ..new_product(code)
             },
         )
         .unwrap();
