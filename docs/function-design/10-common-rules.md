@@ -38,6 +38,8 @@
   - request_fingerprint不一致 → BizError::IdempotencyConflict
 - 予約プレフィックス `__legacy__:` はマイグレーション時のバックフィル用。UUIDと衝突しない
 
+> [D-194](../adr/2026-12-18-square-register.md)。INV-6 と INV-7 は旧売上 CSV の検査だけに使う。切替後は D4 の店舗・会計・行・版で重複を防ぎ、取消と訂正は D5・D8 の元の行に結ぶ。商品の CSV は別に扱う。
+
 **INV-6: CSV取込みの自然冪等性（file_hash方式）**
 - csv_importsテーブルはINV-5のidempotency_key/request_fingerprintパターンを使わない
 - file_hash（SHA-256、生バイト列＝デコード前のrawバイトから算出、hex小文字64文字）が自然な重複検知キー
