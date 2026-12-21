@@ -49,7 +49,7 @@ merge は helper 経由で、専用 record と手順は [merge-evidence](docs/ag
 <!-- protected:no-weakening-tests -->
 - 振舞いの変更には意味のあるテストを同時に用意し、使用している REQ / spec ID を付ける。source design も同期する。既存テストを不都合だから削除・skip・弱体化しない。誤ったテストは設計正本との不一致と理由を示して修正する。
 <!-- /protected -->
-- commit・PR の文は `docs/DEV_WORKFLOW.md` の Commit / PR Messages、review は `docs/code_review.md`、repo に残す日本語の文（docs・手順書・PR body）と、下の節の owner への問いは `docs/DOC_STYLE_GUIDE.md` の §7 に従う。
+- commit・PR の文は `docs/DEV_WORKFLOW.md` の Commit / PR Messages、review は `docs/code_review.md`、repo に残す日本語の文（docs・手順書・PR body）と owner への問いは `docs/DOC_STYLE_GUIDE.md` の §7 に従う。
 - Plan Packet の数値主張は測定コマンドと出力を併記するか `未実測` とする（D-062）。
 - 継ぎ足さない（D-127）: 既存の実装・文書・規則は出発点であって制約ではない。新しい事実や owner の決定と合わなければ、条件や例外を継ぎ足して合わせる前に、置き換え・削除で全体を素直な形に戻せないかを見る。既存を残す理由は「今も正しいから」で、「既にあるから」ではない。旧い環境で作った規則が owner の今の決定と衝突したら、止めずに改訂の対象として扱い、packet・PR に owner の決定の日付を書く。発注と review の問いに「この変更で不要になる記述・条件は無いか」を入れる。
 <!-- protected:no-patching-boundaries -->
@@ -59,9 +59,7 @@ merge は helper 経由で、専用 record と手順は [merge-evidence](docs/ag
 - 使い手に押しつけない（D-127・D-175）: 例外の回避を店・owner の手作業（別の file を作る等）に回さない。問題は黙って通さず、起きたその画面で原因と直し方を名指しし、その場で直せるようにする。画面の振舞いは、使い手がした操作から自然に期待する結果が出るものを正とする（ボタンは名のとおりに動き、番号を打って Enter を押せばその番号を探す）。review の指摘で使い手に見える振舞いが変わるときは、設計で決めた振舞いに戻す直しはそのまま入れ、設計を変える直しは、操作・今の結果・直した後の結果を並べて owner が選ぶ。
 - owner の所感は原文で扱う（D-127）: L3 の所感・要望は原文を repo の外の回答台帳に残し（公開 repo には ID で引く）、Codex・subagent の要約を「owner の意図」として裁定しない。AI の review から出た要件（製品の要件。Contract Audit が L3 の項目にする検証は除く）は出所を書き、owner の確認の前に Human Gate の必須にしない。
 
-## owner への問い
-
-owner に判断を聞く文（返答・PR body・Human Gate と、`.local/` など repo の外に置く判断の資料を含む）は、文を `docs/DOC_STYLE_GUIDE.md` の §7 で書き、次のように組み立てる（D-179・D-195）。Human Gate に添える中身は [承認の境界](docs/agent-guidance/approval-boundaries.md) が決める。
+**owner への問い**（D-179・D-195）。返答・PR body・Human Gate で判断を求めるときは、次の 5 項目に従う。`.local/` など repo の外に置く判断の資料にも適用する。Human Gate に添える中身は [承認の境界](docs/agent-guidance/approval-boundaries.md) が決める。
 
 - 判断を聞くときは、今どうなっているか・何を決めてほしいか・おすすめと理由を、自然な日本語の文章としてつなげて書く。項目名を見出しにして帳票のように並べない。
 - 軽い確認は、最初の 1 行で何を決めてほしいかを出し（おすすめがあれば添える）、背景と理由を 2〜3 文にまとめる。
