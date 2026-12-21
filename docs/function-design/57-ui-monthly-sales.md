@@ -208,6 +208,8 @@ export type MonthlySalesReport = {
 
 ### 57.3 データフロー
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 ```
 URL search params (month, mode, sortBy, sortDir)
   ↓ validateSearch + zod 4 fallback
@@ -265,6 +267,8 @@ const searchSchema = z.object({
 ### 57.5 hook 設計
 
 #### useMonthlySalesReport（1 useQuery + 派生 6 純関数）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 ```ts
 export function useMonthlySalesReport(params: {
@@ -415,6 +419,8 @@ export function useExportFile() {
 - DRY 原則: DTO 5 field + UI 派生 row（`prev_month_diff?: number | null` 含む）
 
 #### compute-report-days（[month, importedDates, today] → { imported, notImported, isCurrentMonth }。UI-09b-D11）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 - 月の日を、1 日から月末まで作る（月末は、compute-period-label と同じ `new Date(year, month, 0).getDate()`）。`importedDates` のうちその月の日を `imported` に、残りを `notImported` にする。月の外の日は数えない。
 - `notImported` に入れるのは、`today`（`YYYY-MM-DD`）より前の日（`date < today`、前日まで）だけだ。今日と今日より後の日は入れない（UI-09b-D11 の「今日と今日より後の日」、owner の決定 TD-593）。来月より先の月は、`notImported` が空になる。
 - `imported` には、今日・今日より後の日でも、`importedDates` のとおりに入れる。今日を取り込めば、今日が並ぶ。今日での切り捨ては、`notImported` だけに当てる。
@@ -560,6 +566,8 @@ UI-09b-D11 で足した test は、次のとおりだ（ケースの正本は [p
 - 画面固有ショートカット: 本 Phase では未定義で、次フェーズで判定する。
 
 ### 57.12 表記揺れ + UI 表示フォーマット（H-3 + G-9）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。日報取込日の列に代えて読み終えた範囲を使う。未取得の日を売上ゼロとしない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 | 系統 | 表示 | 内部 |
 |---|---|---|

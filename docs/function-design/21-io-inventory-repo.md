@@ -2,6 +2,8 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。(a)・b1・b2 は実装済み）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D9）の IO の側。保存の意味は [tracking](../db-design/tracking-system-tables.md) の同名の契約。旧 ADR（時点証拠）の版の強制（D-109 で `#[cfg(test)]` に置いたもの）は置き換え、b1 で外した。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、`NewMovement` の並びの鍵、`update_movement_stock_after`、求め直しの 2 つの読取り、写しの書込み（下の 1〜4 つ目の項目）。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で入ったのは、精算の読取り、計数の保存（`insert_stock_count`）とカーソルの読取り、初期在庫の印（ADR D9）。b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入ったのは、在庫変動の履歴の 2 つの読取りと、初期在庫の印の式の共有（下の「在庫変動の履歴の読取り」）。
 
 - `NewMovement` に並びの鍵（`business_date: String`〈YYYY-MM-DD〉、`settlement_no: Option<i64>`）を足し、`insert_movement` が保存する。`phase` は field に持たず、`insert_movement` が `settlement_no` から決めて書く（`Some` なら 1、`None` なら 0。phase と settlement_no の食い違いを型で作れないようにする。2026-10-18、D-118 の runtime の (a) の起票で決めた。DB の CHECK も同じ対を縛る）。`MovementRecord` は並びの鍵の列を持たない（業務記録の詳細の `movements` と同じ形のまま）。鍵は在庫変動の履歴の行が持つ（下の「在庫変動の履歴の読取り」）。
@@ -170,6 +172,8 @@ fn insert_return_record(conn: &DbConnection, record: &NewReturnRecord) -> Result
 
 #### insert_return_item
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **シグネチャ**:
 ```
 fn insert_return_item(conn: &DbConnection, item: &NewReturnItem) -> Result<(), DbError>
@@ -193,6 +197,8 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 - id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 #### get_return_record_detail
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: 返品・交換記録詳細として、ヘッダ、明細、レシート画像パス、関連 `inventory_movements` を取得する。作成時に在庫を動かした明細が無い記録（全部の明細が、レジで読んだ行で Z004 の取込みが在庫を動かす商品。D-148、D-182）は movements が 0 件でも正常とする。movement の商品コードと数量の符号は `create_return` の冪等の再送が `stock_applied_lines` を作るのにも使う（[31](31-biz-inventory-service.md) §12.4）。
 
@@ -311,6 +317,8 @@ fn list_disposal_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagin
 - id: i64, disposal_date: String, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 #### list_inventory_records
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: `/inventory/records` 用に、入庫・返品/交換・手動販売・廃棄/破損・CSV取込み・棚卸し記録を業務記録ヘッダ単位で検索・ページング取得する。明細 JOIN 条件に一致する場合でも返却行は各ヘッダ 1 件に集約する。
 

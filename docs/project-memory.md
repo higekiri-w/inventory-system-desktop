@@ -22,11 +22,13 @@ Keep it factual and stable.
 
 - Single-store local desktop application
 - Low concurrency, mostly one operator
-- File-based POS integration, not API-based
+- [D-194](adr/2026-12-18-square-register.md)。会計の原本は Square、商品・原価・在庫と評価の原本はアプリが持つ。店の仕事を先に定め、旧機種の制約だけで生じた手順を引き継がない。確かな明細は自動で反映し、金額や数に影響する不明分だけを尋ねる。
 - CSV workflows are first-class product behavior
 - POS integration should preserve a replaceable adapter boundary: register-specific formats/procedures stay in the adapter, while app-internal sales, report, inventory, import lifecycle, and operator concepts stay in the core model.
 
 ## POS Facts
+
+[D-194](adr/2026-12-18-square-register.md) の「Square の挙動」が新しいレジの確認先。以下の CASIO の事実と、それに依る店の手順は当時の観測で、切替前の版にだけ適用する。試験用の端末で分かったことと、店で使う端末で未確認のことを分ける。
 
 - Register family: `CASIO SR-S4000`
 - Known CSV families: `Z001`, `Z002`, `Z004`, `Z005`

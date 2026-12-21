@@ -100,6 +100,8 @@ fn get_daily_sales(
 
 #### get_daily_report_sheet（D-120）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: 指定日の日報の紙の内容（1 日 1 枚）を取得する。内容と規則は BIZ-05 の [34 §19.3a](34-biz-sales-service.md) の SALES-SHEET-D1〜D6 が持ち、CMD は変換だけを行う。
 
 **シグネチャ（Tauriコマンド）**:
@@ -331,6 +333,8 @@ fn get_last_completed_stocktake(
 3. 完了済み棚卸しがなければ None を返す
 
 #### get_stocktake_record
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 （2026-08-27 追加、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.10 slice 4c）
 

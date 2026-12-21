@@ -292,6 +292,8 @@ impl From<BizError> for CmdError {
 
 #### 70.7.2 BIZ層: eprintln! の tracing::warn! 置換
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧連携の診断に代えて再接続の結果を残す。鍵や応答の全文は出さない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **対象**: 既存の `eprintln!("警告: 操作ログ記録に失敗しました: {}", e)` を、`tracing::warn!` に置き換える
 
 **置換箇所**（12箇所）:

@@ -61,6 +61,8 @@ SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で�
 
 ### 52.3 ルーティング定義
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧取込みへの経路を切り替え、古い URL から二度書き込ませない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、「商品検索・一覧」のナビ表示が外れて 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
 
 表は設計合意書 §2.1 を転記したもので、D-047 を反映済みだ。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）は、この表の集計の対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。

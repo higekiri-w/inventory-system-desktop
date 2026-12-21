@@ -1,4 +1,6 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
 > **入力ドキュメント**: [ARCHITECTURE.md](../ARCHITECTURE.md), [architecture/io-task-specs.md §IO-07](../architecture/io-task-specs.md), [db-design/pos-tables.md §B-2](../db-design/pos-tables.md), [plu-export-and-real-csv-verification.md](../plu-export-and-real-csv-verification.md)
 
 ## 29. IO-07: POS日報bundleパーサー

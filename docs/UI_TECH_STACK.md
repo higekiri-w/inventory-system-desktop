@@ -145,6 +145,8 @@
 
 ### 2.5 Data Fetching — TanStack Query v5 + @tauri-apps/api invoke ラッパ
 
+D-194 でも D-052 に従う。定期取得、手動の再取得、訂正、接続の回復が書込みを終えたときは、変化した品・日・月・履歴・未解決一覧・棚卸しと確認中の評価を読み直す。再開時にも最新の保存結果を読む。遅い応答で新しい結果や編集中の値を上書きしない。端末の未送信は PC の取得成功と区別する。
+
 **D-052 の適用先追加（D-191）**
 
 再取得の集合は既存の invalidationContract を共用する。商品の表は C1 と C23、既存品のみの入庫は C4、新商品を含む入庫は C1・C23・C4 の和。これにより番号が付いた既存品、レジ未反映、在庫・履歴・棚卸しを再取得する。下書きの保存・削除・復帰・確定時は対象の下書きと一覧を更新する。下書きだけで在庫は無効化しない。確定成功後の再取得の失敗は表示の再試行に限る。
@@ -547,6 +549,8 @@ CMD層の `CmdError` は `kind: string` / `message: string` / `field?` / `error_
 
 #### 6.5.2 CSP (Content Security Policy)
 
+[D-194](adr/2026-12-18-square-register.md) でも WebView から直接 Square を呼ばない。Rust が通信する。接続先を理由に画面の CSP を広げず、認証の戻り先は P5 と方式の決定を待つ。
+
 - `tauri.conf.json` の `app.security.csp` に以下を設定予定:
   - `default-src 'self'`
   - `script-src 'self'`（`unsafe-inline` 禁止）
@@ -648,7 +652,7 @@ CMD層の `CmdError` は `kind: string` / `message: string` / `field?` / `error_
 - **Vite `VITE_` prefix 変数はクライアントサイド JS バンドルに平文で埋め込まれる**。bundled output を開けば誰でも読める = **公開情報扱い必須**
 - **Tauri デスクトップ配布 binary は逆アセンブル可能**。frontend 側に真の秘密は原理的に置けない
 - **秘密情報が必要になった場合**（将来のバックアップ暗号化鍵 / クラウド同期等）は Rust 側 OS keychain (keyring crate) 経由が原則。frontend env には絶対に置かない
-- 現状 Phase 1-2 では真の秘密は発生しない（ローカル SQLite のみ、外部 API 連携なし）が、設計原則は今確立する
+- D-194 の認証情報は Rust から OS の資格情報保管機能を使う。設定・DB・控え・ログ・例外文に残さない。店舗が違うときは送受信を止める。認証が切れてもローカルの入庫・計数・照会を止めない。
 
 #### ファイル構成
 

@@ -53,6 +53,8 @@ src/components/patterns/Pagination.tsx                  # 旧 features/products/
 
 ## 50.4 URL State
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。レジの枠の列と絞り込みを送信状態に替える。行の選択とラベルは別の操作にする。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | URL param | 型 / 値 | 既定値 | CMD への変換 |
 |---|---|---|---|
 | `q` | string | `""` | trim 後に空なら `keyword = null`、非空なら `keyword = q` |
@@ -98,6 +100,8 @@ per_page: number  // 上限 200。UI は 50 / 100 / 200 のみ送信し、200 �
 部門フィルタ候補は `commands.listDepartments()` で取得する。実装 PR では [30-biz-product-service.md §4.7](30-biz-product-service.md#47-list_departmentsbiz) と [40-cmd-product.md §5.4](40-cmd-product.md#54-各コマンドの関数仕様) に従って thin BIZ/CMD を追加し、generated binding を更新してから UI を配線する。
 
 ## 50.6 表示と操作
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。レジの枠の列と絞り込みを送信状態に替える。行の選択とラベルは別の操作にする。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 - 検索欄は商品名 / 商品コード / 元JAN / 店内コード / メーカー品番（`maker_code`）を同じ入力で扱う（SPEC-PRV-D2）。placeholder は「商品コード・商品名・元JAN・店内コード・メーカー品番で検索」とする。live 型（[59-ui-shared-patterns.md](59-ui-shared-patterns.md) §59.1、`debounceMs=200`）で入力から 200ms 後に search params を更新し、Enter は debounce を待たず即時反映する（IME 変換確定中の Enter は無視）。`type="search"` のネイティブ clear を使い、検索ボタンは持たない。可視 `Label htmlFor`「商品を検索」のみを accessible name とし、`aria-label` は持たない（UI-01a-D9、[component catalog ⑨](../design-system/02-component-catalog.md)）。
 - 品名と販売番号を商品ごとに表示する。JANを表示する場合は先頭の0を含む全桁を示す（TD-1376）。同じ元JANを検索すると、検索条件に合う各品が個別の候補になる。通常の一覧でも検索後でも同じ元JANを優先して並べない（[20 §2.3](20-io-product-repo.md)、TD-1380）。元JAN訂正後の表示は30 §4.3の元JAN訂正（Coordinator案）を参照。1品または選択した複数品から67の表・タグ印刷へ進む。

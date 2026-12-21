@@ -39,13 +39,15 @@ Use concise ADR-style entries.
 - Why: preserves auditability and avoids destructive rollback behavior
 - Impact: `sale_records` and `inventory_movements` use `is_voided`
 - Alternatives considered: physical delete on rollback
+- Superseded in part by: D-194（2026-12-22）。取消は物理削除せず履歴を保つ。18 表固定と取込み単位の巻戻しは新しい明細・版の差分に合わない。D4・D11。手動販売の無効化は D-163。
 
 ## D-005
 - Decision: CSV sales import uses `Parse -> Validate -> Preview -> Commit`
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: separates irreversible writes from parsing and operator review
 - Impact: BIZ/UI/CMD import design depends on this structure
 - Alternatives considered: one-shot import
+- Superseded by: D-194（2026-12-22）。自動取得に毎回プレビューと確定は置けない。書込み前の検証と失敗からの再開は D4 で扱う。
 
 ## D-006
 - Decision: Parse failures are logged to `operation_logs`, not stored as failed `csv_imports`
@@ -53,13 +55,15 @@ Use concise ADR-style entries.
 - Why: a parse failure can happen before a meaningful import record exists
 - Impact: `csv_imports` only represents committed import attempts
 - Alternatives considered: persisting failed imports early
+- Superseded in part by: D-194（2026-12-22）。解析失敗を確定済みにせず、原因を記録する。csv_imports 前提を外す。失敗時も読む位置を進めず、鍵をログに残さない（D4・10）。
 
 ## D-007
 - Decision: Multiple `jan_code` matches resolve deterministically by `ORDER BY product_code ASC`
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: keeps import behavior stable even if group-JAN products remain
 - Impact: validation and re-run behavior stay deterministic
 - Alternatives considered: arbitrary first match, new group mapping table now
+- Superseded by: D-194（2026-12-22）。順序が一定でも別色を誤る。店舗・販売単位 ID と過去の対応で決め、決まらないものは知らせる（D2・5）。
 
 ## D-008
 - Decision: `pos_stock_sync` is an explicit business flag
@@ -67,6 +71,7 @@ Use concise ADR-style entries.
 - Why: auto-decrement behavior is a business rule, not just a unit-of-measure rule
 - Impact: product create/edit flows must preserve operator intent
 - Alternatives considered: deriving solely from `stock_unit='cm'`
+- Superseded in part by: D-194（2026-12-22）。単位だけから連動の意図を推定しない。売れた品と実際の出入りで判断する。旧設定をそのまま送信しない。長さで売る場合は 1.5 m を 150 cm とする（X21）。
 
 ## D-009
 - Decision: Register-processed returns are reflected by CSV import
@@ -74,6 +79,7 @@ Use concise ADR-style entries.
 - Why: avoids double-adjusting stock in both manual screens and import
 - Impact: return logic distinguishes `register_processed`
 - Alternatives considered: always adjusting inventory directly in return UI
+- Superseded in part by: D-194（2026-12-22）。レジで扱った返品の在庫を手で重ねて戻さない。CSV と register_processed で分岐せず、品目と返金を分離する（D8）。
 
 ## D-010
 - Decision: Stocktake can proceed while CSV import remains allowed
@@ -81,14 +87,16 @@ Use concise ADR-style entries.
 - Why: store operation cannot freeze for a long stocktake window
 - Impact: stocktake compares dynamically and adjusts at completion
 - Alternatives considered: blocking CSV import during stocktake
+- Superseded in part by: D-194（2026-12-22）。棚卸し中も売上を取り込む。CSV から会計へ。完了時だけの調整に頼れず、変更の都度、先後と完了条件を見直す（D6・7）。
 
 ## D-011
 - Decision: PLU reflection on the register is operational, not system-detectable
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: there is no reliable feedback channel from the register
 - Impact: `plu_exported_at` and `plu_dirty` track only app-side state
 - Alternatives considered: pseudo-confirmation without real evidence
 - 前提の訂正（2026-10-16、D-117 (7)）: 「レジから反映を知る道が無い」は事実と合わない。精算ごとの Z004 に 5,000 枠のコードと名称が出るので、レジに入ったコードと名称は次の締めの SD の読取りでの照合（BIZ-04、`reserved → active`）で分かる。分からないのは単価・課税方式・部門リンクの反映（Z004 に無い）と、精算の前の反映である。`plu_dirty` / `plu_exported_at` をアプリ側の状態にする決定と、書出しと「未反映から外す」の 2 段は、D-027 の理由（CV17 の取込みに失敗しても同じ商品が差分に残る）で残す。
+- Superseded by: D-194（2026-12-22）。PLU の印・時刻と次の Z004 の照合を外す。Square の受付と端末の反映を分ける（X7）。
 
 ## D-012
 - Decision: Tests and traceability are grown alongside implementation
@@ -162,10 +170,11 @@ Use concise ADR-style entries.
 
 ## D-022
 - Decision: Split the POS field-check outcome into a SALES track and a PLU track before UI-08 implementation.
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: The 2026-06-30 field-check showed that current store daily report work uses CASIO PC tool / SD-card `Z001`, `Z002`, and `Z005`, while `Z004` is the PLU/product track and is not the current daily-report primary input. UI-08 also depends on installed CV17 1.1.1 behavior, while existing PLU docs were based on CV17 Ver.2.0.1.
 - Impact: REQ-401 must be redesigned around `Z001`/`Z002`/`Z005` before changing sales import/report behavior. REQ-402 UI-08 must verify PLU TSV header/version acceptance and operator recovery before implementation. Existing Z004 parser docs remain implemented-current, not the whole current store workflow.
 - Alternatives considered: continue directly to UI-08 using the old Z004-only premise; replace the existing Z004 parser immediately without a SALES design PR; make ECR+ the primary integration despite service-end risk.
+- Superseded by: D-194（2026-12-22）。Z 系列・CV17 版別の作業順は終了。送信と取込みの責務は D1〜4 で分ける。
 
 ## D-023
 - Decision: Define POS integration as a replaceable adapter boundary between register-specific file/procedure details and app-internal sales/inventory models.
@@ -187,6 +196,7 @@ Use concise ADR-style entries.
 - Why: Z001/Z002/Z005 are aggregate daily report sources: daily summary, payment/key summary, and department totals. They do not contain product_code/JAN item rows and cannot safely drive item-level `sale_records` or inventory movements. The 2026-07-06 field-check subsequently confirmed that Z004 is already a CV17 PLU-by-product sales report with quantity and amount columns, and that a controlled PLU sale appears in it; Z004 availability is therefore not the deferred question. BIZ-03 already creates sale_records and applies/rolls back `pos_stock_sync` inventory movements for the supported shape. The deferred work is layout compatibility, phased PLU onboarding, and end-to-end validation of the existing lifecycle against the store-observed shape.
 - Impact: REQ-401 implementation adds `daily_report_imports` and `daily_report_*_lines`, plus IO-07/BIZ-08/CMD-12 contracts. UI-07 becomes "売上データ取込み" with daily report import as the current operation default and Z004 product-sales import as a separate PLU-after track. CV17 may expose and export Z001/Z002/Z004/Z005 together as one operator-visible report family, but BIZ-05 must still distinguish official daily report aggregates from product-level sales details and must not add the two sources together as independent sales totals.
 - Alternatives considered: force Z001/Z002/Z005 into `sale_records`; replace the existing Z004 pipeline immediately; keep a single generic CSV import UI that hides whether inventory changes.
+- Superseded in part by: D-194（2026-12-22）。集計を明細と二重に加算せず、集計から品別在庫を動かさない。日報と Z004 の別取込みをやめる。会計明細だけから日計と在庫を求める（D4）。
 
 ## D-026
 - Decision: Split CI merge gates by changed area and separate Rust lint, test, and generated drift checks.
@@ -198,20 +208,22 @@ Use concise ADR-style entries.
 
 ## D-027
 - Decision: Split PLU TSV generation from app-side PLU export confirmation.
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: The app can prove that it generated a CP932 TSV and saved it locally, but it cannot prove that CV17 accepted the file or that SR-S4000 reflected it. Clearing `plu_dirty` at byte generation time weakens the operator recovery path when PC-tool import fails, because Diff mode no longer includes the same changed products.
 - Impact: REQ-402 uses a two-step command and UI contract: `prepare_plu_export` generates TSV bytes and leaves `plu_dirty` unchanged; `confirm_plu_export_saved` is called only after the operator confirms that the saved file should be treated as app-side exported, and updates the exact generated product set to `plu_dirty=0` / `plu_exported_at=now`. Register reflection remains manual and non-detectable.
 - Alternatives considered: keep the old single `export_plu` command that updates dirty on generation; add a dedicated PLU export history table now; clear dirty only after real register confirmation.
+- Superseded by: D-194（2026-12-22）。TSV の生成と保存確認の二段階を外す。結果不明は品ごとに照合する（X4）。
 
 ## D-028
 
 - Superseded in part by: D-188（集約・タグへの貼付け）
 - Decision: Introduce an explicit `products.plu_target` flag and a three-bucket PLU export model (target / out-of-scope / needs-fix), with same-JAN dedup and a Full-only CV17 import guard.
-- Status: accepted
+- Status: superseded（by D-194）
 - Why: The store has products without JAN codes (4 field-confirmed categories: pre-JAN-era stock, group-code variants without individual codes, spot sale items, made-to-order staples), and "has a valid JAN" does not equal "sold by scanning" (group-code products have JANs the store does not scan; spot items should not consume PLU slots). Under the previous design, one JAN-less product made Full export permanently fail, left `plu_dirty=1` unrecoverable (Diff deadlock), and permanently polluted the UI-00 PLU notification. Pure derivation from JAN validity cannot express the operator's per-product decision, matching the precedent of `pos_stock_sync` (指摘#9: explicit flag over automatic derivation).
 - Impact: `products.plu_target BOOLEAN NOT NULL DEFAULT 0` is added by migration v3 (ALTER TABLE + same-transaction backfill: `is_discontinued=0` and 13-digit-numeric `jan_code` → 1). `prepare_plu_export` extracts only `plu_target=1` products, returns JAN-defective and same-JAN price-mismatched products as an `excluded` needs-fix list without blocking generation, dedups same-JAN groups to one representative row (lowest product_code) while `target_product_codes` carries all group members so `confirm_plu_export_saved` clears the whole group, and drops the confirm-side count-limit check. `find_plu_dirty_products` / both `_for_plu` queries gain `plu_target=1`, which also scopes the UI-00 notification. UI-01b proposes the initial flag value from the JAN field and lets the operator change it. Because CV17 import is a memory-No.-keyed partial update (`ECRCV17.pdf` p.71-73) and the formatter renumbers from 217 every export, only Full export files may be imported into CV17 until persistent slot allocation is designed (Plans.md backlog).
 - Alternatives considered: keep the all-or-nothing validation failure (Full export can never succeed with real store data); derive PLU eligibility purely from JAN validity with an operational rule "leave jan_code empty for non-scanned products" (destroys jan_code's reference value for invoice matching and Z004 lookup); in-store EAN-13 issuance with printed labels for JAN-less products (label printer plus per-item labeling is unrealistic for the elderly non-IT operator); per-JAN slot persistence in this same change (deferred to its own design to avoid scope creep).
 - Superseded in part by: D-165（Alternatives considered の店内コード〈in-store EAN-13〉の不採用。JAN の形の店内コードを、JAN だけで分けられない商品と JAN の無い商品に当てる方向にした。JAN の無い品をレジで読む方法は D-165 の lane で決める）
+- Superseded by: D-194（2026-12-22）。対象フラグ、同じ JAN の集約、CV17 の制限は販売単位の個別対応と両立しない（D2）。
 
 ## D-029
 - Decision: Keep npm and adopt its native supply-chain hardening: enable `min-release-age=7` in `.npmrc` now, plan `allowScripts` adoption at npm 11.16+ / v12, and decline pnpm migration.
@@ -419,6 +431,7 @@ Use concise ADR-style entries.
 - Superseded in part by: D-141（件数と C23 = productCreateSharedJan）
 - Superseded in part by: D-148（C5 の条件）
 - Superseded in part by: D-168（件数、C17 = SD の読取りの成功〈`registerSdScan`〉への置換え、C19 の撤去）
+- Superseded in part by: D-194（2026-12-22）。書いた列を読む画面を漏れなく更新し、独立の期待値で検査する。C5（D-182）、C8〜10、C14、C17・18 と PLU 参照を見直し、定期取込みにも適用。C19 は既に撤去済み。
 
 ## D-053
 - Decision: 利用者向け error と診断相関の共通境界を確定する（監査是正 順8 / P3-4・P7b-3）。①internal 系（`internal` + `restore_*` 3 kind）の `CmdError` は生成時に `error_id`（`E-<YYYYMMDD-HHMMSS>-<4hex>`、chrono + uuid の既存依存のみ）を発行し、同一値を wire response と `tracing::error!`（診断ログ）の両方に載せる。②`CmdError::internal` は `internal(user_message, detail)` 契約に改め、`message` は操作文脈の日本語定型文言のみ、raw な技術詳細（SQLite / OS error / パス）は診断ログ側にのみ記録する。③UI 側の kind→文言変換は共通 `describeError`（`src/lib/describe-error.ts`）へ一元化する。④PLU 書出し失敗は取込み専用 `import_error` から分離し `BizError::ExportError` → `kind="export_error"` とし、内部型 `PluCsvOutput` / field `csv_output` は実体語彙 `PluFileOutput` / `plu_output` へ改名する。
@@ -427,6 +440,7 @@ Use concise ADR-style entries.
 - Impact: `docs/function-design/40-cmd-product.md` §5.3（CMD-ERR-D1/D2）、`docs/function-design/41-cmd-pos.md` §17.4（export_error / BIZ-04-D2）、`docs/function-design/25-io-plu-formatter.md`（IO-04-D1）、`docs/function-design/33-biz-plu-export-service.md`、`docs/UI_TECH_STACK.md` §6.4（UI-ERR-D1）、`docs/ARCHITECTURE.md`。実装は監査是正 順8 packet。
 - Alternatives considered: operation_logs へ error 行を挿入して操作ログIDで相関（error 発生は業務操作の完了ではなく、DB 障害時にログ挿入自体が失敗する自己矛盾があるため却下）; internal message の完全固定一文化（操作文脈が消え operator が状況を伝えられなくなるため、操作文脈定型 + raw 詳細禁止の中間を採用）; kind 全体の enum 化を同時実施（scope が膨らむため順14 に分離）。
 - Revisit: 診断ログ閲覧画面を実装するとき（誘導文言の更新）、または順14 の kind enum 化のとき。
+- Superseded in part by: D-194（2026-12-22）。相関 ID と定型文、内部情報を画面へ出さない境界。④の PLU 専用型と失敗の経路を外す。他の書出しは別。鍵は診断にも出さない（D10）。
 
 ## D-054
 - Decision: file 選択・file サイズ上限の契約を一元化する（監査是正 順9 / P1-2・P4b-2・P8b-1）。①cross-language validation 定数は `src-tauri/src/constants.rs` を SSOT とし、bindings 生成（`generate_bindings`）が `bindings.ts` へ定数を export、frontend は生成値を import する（local 複製は禁止・静的 sweep test で検出。L1 の bindings clean diff 検査が cross-language 同期の機械検査を兼ねる）。②ファイル選択は共通 `FilePicker` component（`@tauri-apps/plugin-dialog.open()` + `@tauri-apps/plugin-fs.readFile()` の path-based 方式 + 任意の drag&drop 経路、出力 `{ bytes, filename, size }` 単一契約、cancel null は state 据え置き）へ一元化し、UI-01c-D3（plain input 継続）と UI-03-D4（画像は Web input）を supersede する。③商品 import CMD に `CSV_IMPORT_FILE_SIZE_LIMIT` 超過の validation 拒否を追加し、UI だけが拒否していた未仕様上限を backend 正本へ昇格する。
@@ -591,6 +605,7 @@ Use concise ADR-style entries.
 - Alternatives considered: gate 外 + 配布直後 fast-follow（配布は数週間早まるが、主要機能欠落のまま v1.0 を名乗ることを owner が否認）; 項5 まで裁定保留（着手が最も遅れるため否認）。
 - Revisit: Z004 R3 群の実装中に規模見積りが大幅超過し配布時期と衝突した場合（wave 運用の実測で判断）。
 - Superseded in part by: D-117（④ bulk onboarding。D-117 (2) で段階導入の道具を外した）
+- Superseded in part by: D-194（2026-12-22）。初日から商品別売上と在庫連動を使え、配布前に確かめる。Z004 の形式・PLU と台本の前提を替える。個別の連動条件は D-008 と合わせる（X21）。
 
 ## D-071
 
@@ -603,26 +618,29 @@ Use concise ADR-style entries.
 
 - Superseded in part by: D-118（2026-10-16）。Z004 の側は、同じ精算日の別 hash を利用者確認で追加する形から、machine_no と精算回数の照合（同じ精算の別 hash は拒否、別の精算は確認なしに追加、精算回数の無い file は取り込まない）に置き換える。日報の側（同日別 hash の追加確認）と「営業日は uniqueness key ではない」は変えない。
 - Superseded in part by: D-121（2026-10-17）。日報の側は、取り込む束と同じ日の active な取込みが全て精算回数を持つとき、追加確認なしに入る（同じ精算の別 bytes は D-111 の BIZ-08-D4 が拒む）。同じ日に精算回数の無い取込みがあるか、束が精算回数を持たないときは追加確認を残す。「営業日は uniqueness key ではない」は変えない。
+- Superseded in part by: D-194（2026-12-22）。営業日は集計用。同日でも異なる会計を失わない。ファイルのハッシュ・精算回数・取込み単位の取消を、同じ会計の明細と版の差分に替える（D4）。
 
 ## D-072: PLU slot 永続割当と段階導入（2026-08-18）
 
 - Decision: (1) スキャニング PLU 領域の authority を分割し、app 管理 slot は app、既存登録はレジ、空き判定は Z004 全スロットダンプ（owner 裁定 Q2=A）を必須 source とする。(2) 割当は JAN 単位の永続予約・最小空き memory No.・sticky allocation とし、解放は clear 行の書出し + confirm で確定する。(3) 廃番化は `plu_target=0` を伴い、廃番解除では自動復帰しない。(4) memory No. 永続化後は Diff / Full とも CV17 へ投入でき、Full は app 管理 slot 全体、Diff は未反映対象 + 解放分を出力する。D-028 の暫定投入ガードを本決定が supersede する（SPEC-PLS-D10）。
-- Status: accepted（owner 裁定 2026-08-18、Plan Packet Q1〜Q5 解決済み）
+- Status: superseded（by D-194）（owner 裁定 2026-08-18、Plan Packet Q1〜Q5 解決済み）
 - Why: 書出し順から memory No. を再計算すると Diff import が既存 slot を上書きし得る一方、レジ既存登録を一律に空き扱いすることもできない。レジの全 slot 観測と app の永続予約を分け、JAN identity で接続すれば、既存運用を保全しながら段階的に対象商品を増やせる。Z004 は必要な code 有無 / 値を全 slot について提供し、設定書出し固有の単価・課税列を占有判定へ持ち込まない。
 - Impact: migration v5 の `plu_slots`、snapshot 用 app_settings、IO-02 占有 mode、BIZ-04 の照合・予約・解放、IO-04 clear 行、CMD / generated DTO、UI-08 snapshot step、商品 CSV / 一括操作 / 移行状態表示を後続実装 A / B で追加する。PLU slot 状態は売上・在庫・会計集計へ影響させない。
 - Alternatives considered: CV17 のレジ設定書出し file を占有 source にする案（照合に不要な列と operator の追加操作を増やすため不採用）; 毎回の再採番を維持して投入を限定する案（段階導入と安全な Diff を阻害）; clear confirm 前に slot を再利用する案（レジ側に旧商品が残る衝突を招くため不採用）。
 - Revisit: `no_free_slot` が発生して空き枯渇の兆候が出たとき、または CV17 / SR-S4000 が exact clear 行を受理しないことが Windows native L3 で判明したとき。clear が確認できるまで release_pending slot は再利用しない。
 - Superseded in part by: D-117（2026-10-16）が (2) の解放（clear 行 + confirm、解除待ちの `release_pending`）と Revisit を置き換え、題の「段階導入」（一括の対象化・移行状態の表示）を撤去した。(1) の authority の分割、JAN 単位の永続予約・最小空き・sticky allocation、(3) の廃番化で `plu_target=0`・解除で自動復帰しない、(4) の Diff / Full の投入は残る。空き判定の source（Z004 全スロットダンプ）は残り、読む経路は毎日の SD の読取りになった。
+- Superseded by: D-194（2026-12-22）。PLU 枠の権限・予約・廃番時の扱い・差分と全件の書出しは REQ-907 終了で不要。
 
 ## D-073: Windows native L3（CV17 / SR-S4000）の適用範囲（2026-08-19）
 
 - Decision: CV17 / SR-S4000 を伴う Windows native L3 は、(1) PLU file 形状（IO-04 出力の header / field / 値）、(2) レジ向け field 値（固定列・課税方式・部門リンク等）、(3) UI-08 の書出し・confirm・復帰の operator flow、のいずれかに触れる PR に必須とする。いずれにも触れない PR（商品一覧の PLU 移行表示・一括対象化・CSV `PLU対象` 列等）は human visual confirmation で足り、レジ実機と CV17 を要さない。
-- Status: accepted（owner 提案 2026-08-19、PR #86 plan approval）
+- Status: superseded（by D-194）（owner 提案 2026-08-19、PR #86 plan approval）
 - Why: PR #85 L3 round 1 で product 行の CV17 受理とレジ挙動は実証済みで、PLU file を 1 byte も変えない PR に店舗訪問を課すと runway が止まる。
 - Impact: `67-ui §67.12` の適用範囲条項、および以後の PLU 関連 Plan Packet の Human Gate 判定に適用する。
 - Alternatives considered: 全 PLU PR に一律 L3（観測差分のない変更にも実機確認を課すため不採用）。
 - Revisit: PLU file 形状または register 挙動に関わる契約変更時。
 - Superseded in part by: D-168（(3) の UI-08 の operator flow は開発の build の L3 で見る。PLU の file の行の形を変えない lane は CV17・レジの実機の L3 を置かない）
+- Superseded by: D-194（2026-12-22）。CV17・SR-S4000 用の試験条件を Square に流用しない。切替条件は O4。共通の実機確認は維持。
 
 ## D-074: stacked train の base 付け替え（2026-08-21）
 
@@ -650,6 +668,7 @@ Use concise ADR-style entries.
 - Impact: 35-biz-stocktake-service.md / 73-ui-stocktake.md に棚卸し評価額の母集団定義を 1 行追記する（UI-10 意味論突合 follow-up と同一 packet）。新規テーブル・新規画面は発生しない。owner 同意により issue #91 は close 候補。
 - Alternatives considered: 除外品を専用テーブル・専用フラグで管理する案（年 1〜5 点規模に対して過剰投資であり、原価根拠が無いという除外理由そのものと矛盾するため却下）; 除外品にも単品コードを付与し棚卸しカウント対象にする案（原価根拠がなく評価額を計上できないため却下）。
 - Revisit: 除外品が年数十点規模になったとき、または復活商品の履歴追跡（旧単品コードとの紐付け等）が必要になったとき。
+- Superseded in part by: D-194（2026-12-22）。棚卸し対象外の滞留品は商品マスタ外。再仕入時は新規登録。部門キーの打ち方を替える。在庫に無関係な会計を不明品に混ぜない（D5、P4 待ち）。
 
 ## D-077: public repository の再移植 — inventory-system-public から inventory-system-desktop（2026-08-23）
 
@@ -825,13 +844,14 @@ Use concise ADR-style entries.
 
 ## D-096: 日計（Z001）は同日の取込みごとに並べ、合算しない（2026-09-27）
 
-- Status: accepted（owner 2026-09-27。Plan Packet [Z001 / Z002 / Z005 を画面で見る](archive/plans/2026-09-27-daily-report-z-display.md) の Q1 = A、Q2 = (a)、Q3 = (a)）
+- Status: superseded（by D-194）（owner 2026-09-27。Plan Packet [Z001 / Z002 / Z005 を画面で見る](archive/plans/2026-09-27-daily-report-z-display.md) の Q1 = A、Q2 = (a)、Q3 = (a)）
 - Decision: 日次売上の「レジ日報（公式）」に Z001 の全行の表「日計（Z001）」を足す（[UI-09a-D16](function-design/56-ui-daily-sales.md#日計z001の表示)）。D-071 の「同日の全 active import を加算して読む」のうち、Z001 の行は全 active import を読むが加算せず、取込みの古い順に取込みごとの表として並べ、2 回以上取り込んだ日だけ、各表に取込み日時の見出しを付ける（1 回の日は表 1 つで見出しなし）。総売上 / 純売上・支払集計・部門別集計の合算（UI-09a-D15）は変えない。BIZ-05 は `OfficialDailyReportSummary.summary_imports` で親ごとの行を返し（[34 §19.2](function-design/34-biz-sales-service.md#192-型定義)）、IO は既存の `get_completed_daily_report_aggregate` に 1 つの query を足して読む（[24 §14.21](function-design/24-io-csv-import-repo.md#1421-get_completed_daily_report_aggregate)）。見た目は runtime lane の Draft で実機の before / after を並べて確かめ、mockup は作らない。
 - Why: Z001 の行が同日の 2 回の精算で足してよい値かは、帳票仕様（日計明細の精算は取引データをクリアする）からは言えるが、実物の同日 2 回精算の Z001 では確かめていない。総売・純売以外の行の鍵は並び順から作る `summary_N` で、2 回の精算で行の集合や並びが違えば別の意味の行を足すおそれがある。取込みごとに並べれば、行の性質によらず正しく、どの取込みも落とさない。画面は既存の公式セクションに表を 1 つ足すだけで、route・導線を増やさない（owner の「壊さない優先」）。
 - Alternatives: Z001 を 1 つの表に合算する案（上の理由で、実物で全行が足せると確かめるまで採らない）; 最新 1 回の取込みだけを出す案（先行の精算分を隠し D-071 に反する）; 新しい画面「レジ日報」を作る案 B（画面と覚えることが増え、印刷の要否が決まる前に紙の形へ寄せる）; 取込みの確認・完了画面と取込みの記録に出す案 C（日付で過去日を引けず、日次売上との二重の置き場所になる）。
 - Compatibility: `get_daily_sales` の名前・引数は変えず、返り値に field が 1 つ増える（bindings は runtime lane で再生成）。DB schema・parser・取込みの確認と完了の画面・日次 CSV 出力・月次は変えない。
 - Revisit: 実物の同日 2 回精算の Z001 で全行が足せると確かめ、owner が 1 つの表を望んだとき。印刷の設計（Issue #105 G）が紙 1 枚の形を要するとき。レジが変わり adapter が Z001 相当の行を別の形で作るとき。
 - 紙（2026-10-17、D-120）: 日報の紙（1 日 1 枚）は Z001 も位置と名称の組で足す。日次売上の画面の Z001 は本決定のまま取込みごとに並べる。
+- Superseded by: D-194（2026-12-22）。取込みごとに並べる元の表が消える。日計を会計明細から作る（D4、O2）。
 
 ## D-097: 並走する lane を先行 lane の closeout で待たせない（2026-09-29）
 
@@ -901,7 +921,7 @@ Use concise ADR-style entries.
 
 ## D-103: Z004 の取込みで、カンマ付きの金額を読み、コードの無い枠の売上をエラーとして知らせる（2026-10-04）
 
-- Status: accepted（owner 決定 TD-105〈2026-10-04、clear した PLU 枠の行はエラーとして知らせ、元の商品へ戻さない〉と TD-104〈lane A の起票〉。Plan Packet「Z004 取込みの穴」（`2026-10-04-z004-import-gaps`）の起票の段階で記録した。正本は [23 §13.4](function-design/23-io-z004-parser.md)・32 §15.3・`db-design/pos-tables.md` B-1 で、同じ plan-first の commit で反映した）
+- Status: superseded（by D-194）（owner 決定 TD-105〈2026-10-04、clear した PLU 枠の行はエラーとして知らせ、元の商品へ戻さない〉と TD-104〈lane A の起票〉。Plan Packet「Z004 取込みの穴」（`2026-10-04-z004-import-gaps`）の起票の段階で記録した。正本は [23 §13.4](function-design/23-io-z004-parser.md)・32 §15.3・`db-design/pos-tables.md` B-1 で、同じ plan-first の commit で反映した）
 - Decision: (1) IO-02 は個数・金額の 3 桁区切りのカンマ付きの整数（`-?[1-9][0-9]{0,2}(,[0-9]{3})+`）を受理する。カンマなしの値も `-?[0-9]+` で判定する（`+5` を拒む）。区切りの崩れた値（`0,123` を含む）・小数・空は今までどおり `invalid_number`（SPEC-Z4A-D7）。(2) IO-02 は個数・金額を先に読み、売上の有無で行を分ける。コードが全桁 0 で個数か金額が 0 でない行（PLU の登録を消した枠、コードを持たない通常 PLU）は `invalid_jan` の行エラーにし、「商品コードの無い枠（メモリNo.）に売上がある」文言で知らせる。コードが全桁 0 か 13 桁 JAN にならない行で、個数・金額とも 0 の行は読み飛ばす（8 桁独自コード + `EEEEEE` の枠を含む）。13 桁 JAN の行は 0/0 でも今までどおり BIZ-03 へ渡す（SPEC-Z4A-D8、SPEC-Z4A-D5 / D6 の改訂）。(3) 知らせ方は既存の行エラーの経路（`invalid_jan` の ErrorRow、completed_partial、`csv_import_errors`、プレビューと取込み記録の詳細の文言の列）で、error 種別・DB・wire・画面の code は変えない。プレビューのエラー詳細（最大 100 件）は `invalid_jan` の行を先に選び、line_no の昇順で並べる（32 §15.3 手順 5c。commit の停止中はプレビューが唯一の知らせ先で、未登録 JAN の行が 100 件を超えても落とさない）。
 - Why: 実データの Z004 の金額欄に 1,000 以上の値がカンマ付きで出る形があり、その売上は `invalid_number` で在庫に反映されなかった。clear した PLU 枠は、名前が空・コード全桁 0 のまま数量と金額を持って次の Z004 に残り（2026-09-28 の検証）、parser が数量・金額を見ずに空スロットとして捨てていた（在庫にもエラーにも出ない）。2026-07-06 以降の Z004 には 8 桁独自コードの枠が毎回あり、売上が無くても毎回 `invalid_jan` になって取込みが毎回 completed_partial になる（コードの読み取りと probe で確認）。毎回のエラーは本当に知らせたい行を埋もれさせる。D-070（v1.0 で Z004 の自動在庫連動）の前提として、実データの行が黙って捨てられず、読めない値で落ちないことが要る。
 - Alternatives: 新しい error 種別 `cleared_slot`（CHECK の migration・generated enum・bindings・画面の label が要り、見分けは文言で足りる）; memory No. と PLU 枠の割当ての履歴から元の商品へ戻す（TD-105 で不採用）; 日報の `clean_number` と同じ緩いカンマ除去（区切りの崩れた値を黙って別の数として読む）; 名前が空の行だけをエラーにする（コードの無い通常 PLU の売上を黙って捨てる）; 8 桁独自コードの枠を今までどおり毎回エラーにする（知らせたい行が埋もれる）。
@@ -909,26 +929,29 @@ Use concise ADR-style entries.
 - Compatibility: `ParseResult` / `ParsedRow` / `ParseError` の型、`ParseErrorType` の 3 値、`CsvImportErrorType` の 4 値、`csv_import_errors` の CHECK、Tauri command と `src/lib/bindings.ts`、画面の code、PLU 占有読取り mode（`parse_plu_register_snapshot`、SPEC-PLS-D2）は変えない。[時点証拠 ADR](adr/2026-09-18-stocktake-time-evidence.md) の「clear 前の売上は Z004 から落ちる」前提（D4 / D5 の clear 行の段と Consequences）は実物と食い違うが、本決定では ADR を変えず、ADR を直す lane の入力にする。
 - Revisit: 通常 PLU（番号打ち）を店が日常に使い始め、毎回の取込みにコードの無い枠のエラーが出るとき。後続の lane（例: ADR D5 の合計の照合）がコードの無い枠の売上を種別で数える必要が出たとき。8 桁独自コードの商品を商品マスタに結び付けるとき。Z004 の数量にカンマや小数の別の書式が観測されたとき。
 - Superseded in part by: D-166（2026-11-24。(2) の 8 桁 + `EEEEEE` の行の扱い: 売上のある行を `invalid_jan` にし 0/0 の行を読み飛ばす扱いを、JAN-8 に正規化して商品の照合へ進める扱いに置き換える。0/0 の行は 13 桁の JAN と同じく BIZ-03 が除外する）
+- Superseded by: D-194（2026-12-22）。Z004 の桁区切りと空枠のエラーを外す。金額だけの有効な会計を捨てない。
 
 ## D-104: 日報の小数の個数、別の精算の混在、レコード列の対応（2026-10-04）
 
-- Status: accepted（owner 2026-10-04 の lane の選択〈TD-104: A・D・E を並走、B → C は直列〉。Plan Packet「日報（Z001 / Z002 / Z005）取込みの穴」（`2026-10-04-daily-report-import-gaps`）の design の出力。正本への反映は同 packet の plan-first の変更〈IO-07 / BIZ-08 / BIZ-05 / IO の repo / MNT-03 / pos-tables〉。精算回数を読めないファイルの扱いは owner 2026-10-04 の TD-110・TD-111）
+- Status: superseded（by D-194）（owner 2026-10-04 の lane の選択〈TD-104: A・D・E を並走、B → C は直列〉。Plan Packet「日報（Z001 / Z002 / Z005）取込みの穴」（`2026-10-04-daily-report-import-gaps`）の design の出力。正本への反映は同 packet の plan-first の変更〈IO-07 / BIZ-08 / BIZ-05 / IO の repo / MNT-03 / pos-tables〉。精算回数を読めないファイルの扱いは owner 2026-10-04 の TD-110・TD-111）
 - Decision: (1) 日報の個数（Z001 の総売の行の第3列、Z005 の第3列）は小数 2 桁までを受け、浮動小数を通さずに 100 倍の整数（`quantity_hundredths`）にして IO・BIZ・DB で運ぶ。件数・金額は整数のまま。wire（取込みの preview、日次・月次の公式の部門集計、後続 lane C の日計の行）では BIZ が単位の数（`f64`）に戻す。DB は migration v7 で 2 表の `quantity` を `quantity_hundredths` に改名して既存値を 100 倍する（IO-07-D2、MNT-03-D12）。(2) layout A のプリアンブルの精算回数を読み、読めたファイルが 2 本以上あって値が違えば `settlement_mismatch` で取込みを止め、選び直しを案内する固定の文を出す。読めたのが 1 本以下なら日付だけで通す（IO-07-D3、BIZ-08-D2）。(3)「レコード」列は行の位置で、`gross_sales` / `net_sales` / `cash` / `credit` はラベルだけで決め、コードの比較を消す（IO-07-D4）。
 - Why: 部門キーで小数の数量を打った日（実データに 2026-09-29・09-30 の形がある）は、IO-07 が個数を整数でしか読まず `invalid_number` になり、その日の日報の取込みが丸ごと失敗していた（Contract Probe で今の parser を実データに当てて確かめた）。同じ日に 2 回以上精算した日は、日付しか比べないので別の精算の Z001 / Z002 / Z005 を混ぜて選んでも黙って取り込めた（同上）。ファイル名の接尾字は精算の順を表さず、名前の並びで選ぶと順が入れ替わる日がある。「レコード」列の帳票コード（101・201・01・03）は実物に 1 行も当たらず、先頭 0 を正規化すると Z002 の 3 行目が `credit` に化ける。
 - Alternatives: 個数を REAL で保存（月次の `SUM` に誤差）・TEXT で保存（`SUM` できない）・四捨五入（レジの値と食い違う）・小数の行を NULL（月の部門の個数が丸ごと「未取得」）・wire も 100 倍の整数（UI-09a-D16 と既存の部門別集計の表示が 100 倍の値を出す）・列名を変えずに意味だけ 100 倍（単位の数として読む古い SQL が黙って 100 倍を出す）; 精算回数が 1 本でも読めなければ拒む（layout B の束が止まる）・ファイル名の連番を比べる（名前は変えうる）・精算回数を保存して画面に出す（別 lane）; コードを先頭 0 を落として比べる（3 行目が `credit`）・コードを位置として使う（並びはレジの設定で変わりうる）。
 - Guarantee range: 個数の小数 3 桁以上、件数の小数は今までどおり `invalid_number` で取込み全体が止まる（黙って通らない）。精算回数の比較は精算回数を読めたファイルどうしだけで、3 本とも精算回数を読める束（通常の layout A）では別の精算の混在を止める。読めないファイル（layout B のメタに精算回数があるかは未確認）の出所は確かめず、読めないファイルを含む束での別の精算の混入は見逃す（owner 決定 TD-110・TD-111 の受容リスク）。比較は 3 帳票（Z001 / Z002 / Z005）の精算回数が一緒に進む前提に依る（手元の全期間で確認済み: 同じ精算の 3 本の精算回数は一致し、番号が飛ぶときは 3 帳票とも同じに飛ぶ）。ファイル名の `Z00k_` より後ろで組んだ 3 本は手元の全期間で同じ精算だった（3 本の精算回数が一致）ので、選び直しの案内（BIZ-08-D2）は名前を手がかりにする。ただし名前は利用者が変えうるので、同じ精算かの判定は中身の精算回数で行い、名前は案内にだけ使う。名前の文字列の順は精算の順と逆になる所があるので、精算の順は中身の日時で決める。同じ精算回数・同じ日付の別の束（同じ精算の取り直し）は区別しない（bundle_hash の重複判定が今までどおり扱う）。精算回数は保存しない。`credit` の鍵は全角の `クレジット` だけで、実データの Z002 の半角の `ｸﾚｼﾞｯﾄ` の行（1 本に複数）は `payment_N` のまま（半角も `credit` にすると支払の集約が別の行を 1 行に足す。鍵の作り直しは backlog の Z002 の合算の項目）。
 - Compatibility: 日報の wire の TypeScript の型は `number | null` のまま（bindings の型は変わらない見込み）。UI は変えない。v7 の DB は旧版のアプリでは開けない（MNT-03-D11）。単位の拡張（backlog）の Z004 の 100 倍の整数と同じ表し方。D-096（Z001 を合算しない）、UI-09a-D16、BIZ-08-D1（raw detail を出さない）は変えない。
 - Revisit: 件数の列（Z001 の総売以外の行、Z002）に小数が出たとき。3 帳票の精算回数が一緒に進まない日（どれかの帳票だけを単独で精算する操作など）が見つかったとき（正しい束が `settlement_mismatch` で止まる）。同じ精算の 3 本（ファイル名の `Z00k_` より後ろが同じ）を選んでも `settlement_mismatch` で止まるときは、この前提が崩れた疑いとして診断ログ（BIZ-08-D1 の diagnostic WARN）を見て開発者に連絡する（利用者向けの文は変えない）。layout B の実物のメタに精算回数があると分かったとき（全 3 本の一致を求める）。精算回数を保存・表示する lane を起こすとき。単位の拡張の lane が Z004 の 100 倍の整数の helper を共有にするとき。
+- Superseded by: D-194（2026-12-22）。Z 系列の列・精算混在・名称判定は消える。新しい数量は D-113・119 と D5 に従う。
 
 ## D-105: EJ の記録の種類を本文の行で決め、店が普段打つ取引と精算の文法を EJ parser に足す（2026-10-04）
 
-- Status: accepted（owner 2026-10-04 の lane 選択〈TD-104、repo 外の回答台帳〉で起票。Plan Packet「EJ parser に店が普段使う文法を足す」（`2026-10-04-ej-grammar`）の設計判断。正本は `docs/function-design/29-io-ej-parser.md` の IO-08-D3a・D5a〜D5d・D6a〜D6d・D7a で、plan-first の commit で記録した）
+- Status: superseded（by D-194）（owner 2026-10-04 の lane 選択〈TD-104、repo 外の回答台帳〉で起票。Plan Packet「EJ parser に店が普段使う文法を足す」（`2026-10-04-ej-grammar`）の設計判断。正本は `docs/function-design/29-io-ej-parser.md` の IO-08-D3a・D5a〜D5d・D6a〜D6d・D7a で、plan-first の commit で記録した）
 - Decision: (1) EJ の記録の種類（`EjRecordKind`: 取引・取引中止・入金 / 出金 / 替・領収書・精算票〈日計明細 / ＰＬＵ / 勤怠、完了か中断か〉・点検票・設定・練習・どれにも当たらない）を本文の行で決める。見出しのモード欄は別の field として残し、使うのは未知のモードを復元不能にすること・題の無い記録で練習と設定を決めること・取引の文法を空と戻に限ることだけ。観測したモード（`練習` / `点検` / `PGM1` / `PGM3` / `OFF`）を既知にする。(2) 取引の文法に、合計域・明細の 2 行への折返し、現金以外の支払行（`ｸﾚｼﾞｯﾄ電子M` / `ｸｰﾎﾟﾝﾎﾟｲﾝﾄ払` / `売掛` / `商品券`）、訂正（負 = 直前の明細の取消、正 = 直前の ％値引きの取消、合計域 = 直前の支払行の取消）、小計値引きと明細値引き、マイナスキー、戻の印の明細（数量 -1・負の金額）、全角 `－` の金額、軽減税率の行を足す。照合の金額は `合  計`、無ければ取り消されていない支払行がちょうど 1 行のときのその金額。(3) 値引きは明細へ配らず `Restored.adjustments` で返す。(4) 取引中止・練習・中断した精算票（終わりの印字が無く、次のヘッダで閉じた記録）は明細を返さない既知の記録にする。file の最後の記録の精算票は終わりの印字を必須行とし、無ければ今どおり復元不能（EOF を閉じの根拠にしない。IO-08-D4）。設定の記録は、行種の分類より前に通貨記号を含む行を、ほかに当たらず半角空白 + `点` を含む行を未知の行にする。(5) 小数の数量・点数は受理しない（単位の拡張の lane の表し方に揃える）。
 - Why: 全期間の EJ（2026-09-29 持ち帰り）で、モード欄が精算でない完了した精算票と取引と読まれる点検票が見つかり、モード欄で決めると精算の区切りを取りこぼす（`docs/backlog.md` の EJ の入力 (5)）。店は値引き・訂正・取消・現金以外の支払を普段使い（店主回答 TD-029）、今の文法ではそれらの取引と折り返した合計域の取引が復元不能に倒れる。
 - Alternatives: モード欄のまま値だけ足す（精算の区切りを取りこぼす）; 練習の本文を取引の文法で読む（在庫に使わない記録の文法が増えるだけ）; 値引きを明細へ配る（端数の規則が実物で決まらない。金額の問題で在庫の問題ではない）; 訂正の取消先を同額の明細から探す（実物は常に直前で、推測で別の明細を消し得る）; `合  計` が無いとき支払行を足す（未観測の並びを受理する）; 中断した精算票を復元不能のままにする（既知の形を未知と区別できない。file の最後の記録だけは file の切断と区別できないため復元不能のまま）; 番号印字を記録の種類にする（独自の見出しが無い）。各案の詳細は `29-io-ej-parser.md` の「採らなかった案」。
 - Guarantee range: 文法に一致し記録内の照合がそろう取引だけが明細を返し、読めない形は今どおり記録単位の復元不能（在庫を減らさない）に倒す。照合は取引の構造の確認で、区間の完全性の証明ではない。精算票の値・`completed`・番号印字・`一連No.` の意味づけ、区間の区切りに使う精算の選び方、欠けの定義は IO の外（IO-08.9 / IO-08.10、ADR SPEC-STK-TIME-D5、後続の design lane「実測と POS 系列の対応」）。
 - Compatibility: `parse_ej` の signature・致命的エラー 3 種・診断の 7 code と固定文言・行の網羅（どの行も記録か先頭断片に入る）・`Unresolved` が明細を持たない型は変えない。出力型には field と variant を足す（`EjRecord.kind`、`Restored.adjustments`、`EjMode` と `EjLineKind` の variant）。`SettlementTitle` / `SettlementEnd` は精算票と点検票で共通の `ReportTitle` / `ReportEnd` にする。呼出し側は repo にまだ無く（BIZ 未実装）、bindings・DB・command は変わらない。D-023（レジ依存を adapter に閉じる）の範囲内。
 - Revisit: 単位の拡張の lane が数量の表し方を決めたとき（小数の数量・点数の受理）。店のレジの設定・運用が変わり、本書に無い行の形が EJ に現れたとき。後続の design lane が区間の区切りや番号印字の意味を決め、`EjRecordKind` に field が要るとき。
+- Superseded by: D-194（2026-12-22）。EJ の文法・復元処理は代替が動いてから外す。検索可否の未確認は X56 で止める。
 
 ## D-106: 独自コードの発番は既存のコードの番号を飛ばす（商品 CSV の取込みの後も画面から登録を続けられるようにする）（2026-10-04）
 
@@ -967,7 +990,7 @@ Use concise ADR-style entries.
 
 ## D-111: 毎日の売上データはレジの SD から直接読む（CV17 は PLU の書込みだけ）（2026-10-06）
 
-- Status: accepted（Plan Gate 2026-10-07〈owner 承認〉、PR #150。owner 2026-10-06 の決定「毎日の売上データ〈Z001/Z002/Z004/Z005 と EJ〉の取込みは CV17 を開かずにアプリがレジの SD から直接読む。CV17 は PLU をレジへ書き込むときだけ使う」と、同日の lane の選択〈TD-117、repo 外の回答台帳〉で起票。Plan Packet「SD を直接読む設計」（`docs/archive/plans/2026-10-06-sd-direct-read.md`）の design の出力。正本は `docs/function-design/29-io-daily-report-parser.md` §29.7（IO-09）、`37-biz-daily-report-import-service.md` BIZ-08-D3・D4・D6、`45-cmd-daily-report-import.md` CMD-12-D1、`55-ui-csv-import.md` UI-07-D12・D15・D16、`db-design/pos-tables.md` §12b、IO-10（同 §29.8）・BIZ-08-D5。owner の判断 1〜5 は 2026-10-06 に決定（下の「owner の決定」））
+- Status: superseded（by D-194）（Plan Gate 2026-10-07〈owner 承認〉、PR #150。owner 2026-10-06 の決定「毎日の売上データ〈Z001/Z002/Z004/Z005 と EJ〉の取込みは CV17 を開かずにアプリがレジの SD から直接読む。CV17 は PLU をレジへ書き込むときだけ使う」と、同日の lane の選択〈TD-117、repo 外の回答台帳〉で起票。Plan Packet「SD を直接読む設計」（`docs/archive/plans/2026-10-06-sd-direct-read.md`）の design の出力。正本は `docs/function-design/29-io-daily-report-parser.md` §29.7（IO-09）、`37-biz-daily-report-import-service.md` BIZ-08-D3・D4・D6、`45-cmd-daily-report-import.md` CMD-12-D1、`55-ui-csv-import.md` UI-07-D12・D15・D16、`db-design/pos-tables.md` §12b、IO-10（同 §29.8）・BIZ-08-D5。owner の判断 1〜5 は 2026-10-06 に決定（下の「owner の決定」））
 - Context: owner の方向は、アプリが気を利かせて CV17 での作業を利用者から隠すこと（利用者は SD を差して読むだけにし、ファイルの場所や CV17 の操作を意識させない）。
 - Decision: (1) 標準の入力元をレジの SD の原本にし、2026-08-01 の「SD → CV17 取込み → `EcrDatas` から選ぶ」を置き換える（UI-07-D12）。まず (a) 読むだけを作る。その後に (b) アプリにも取り込み済みの Z・EJ を `XZ_BKUP` へ移す（片付ける）操作を作り、移す処理を CV17 だけに頼らない（owner 決定 2026-10-07、TD-142）。(b) は後続の lane で、SD への書込みの設計（CV17 と同じ `_nnnn` の改名、途中の失敗、CV17 の取込みとの両立）はそのときに行う。(2) SD の探索・列挙・読取りは新しい IO-09（`io::register_sd`）が持ち、取外し可能な drive の `CASIO\SR500_550_4000` を探し、`XZ` と `XZ_BKUP` の Z・EJ の名前を規則で分類し（名前の規則に合わない file は読まない）、file は読取り専用で開いて形〈CP932 strict・BOM・CRLF だけ・最終改行〉を測る。SD に書く API を持たない（IO-09-D1〜D4）。(3) どの束を候補にし、取込み済みかを決める規則は BIZ-08 が持つ（§37.9、BIZ-08-D3）: 窓（最後の取込みの日と 30 日前の早い方から）の中の `XZ` と `XZ_BKUP` の両方を読み、Z001/Z002/Z005 を名前で組にし、中身の bundle_hash と精算回数で取込み済みと照らす。形が外れた・そろわない・parse の失敗した束は取り込めない状態で示す。(4) 同じ対象日・同じ精算回数で bytes の違う束の取込みを、追加確認で通さずに拒む（BIZ-08-D4）。そのために IO-07 が束の精算回数を返し（IO-07-D5）、`daily_report_imports.settlement_no` に保存する。SD の経路では、3 本とも精算回数が読めて値がそろう束だけを取り込める（scan・preview・commit の各段で拒む。BIZ-08-D6）。(5) CMD-12 は読んだ bytes を scan の snapshot として AppState に 30 分持ち、利用者は読み終えたら SD をレジへ戻せる（CMD-12-D1）。(6) 手でファイルを選ぶ経路（`EcrDatas` の写し・過去の分）は、同じ取込み画面の小さな補助のリンクとして残し、1 ファイルずつ選び足し・個別に外せる形にする（UI-07-D16）。この経路でも、選んだ file が自動で見つけた SD の root の下にあれば SD の入力として扱い、写し（(8)）と精算回数の検査（BIZ-08-D6）を効かせる（37 §37.3 手順 1a、IO-09 `locate_in_register_sd_roots`）。PC 上の file の扱いは変えない。(7) EJ の取込み済みは file の hash でなく記録の番号で見分け、Z004 は ADR SPEC-STK-TIME の精算同一性 guard で見分ける（引継ぎの規則。IO-08.10・§37.9）。(8) (a) の段階（IO-09 と SD 直読みの runtime の lane）では SD の file は動かさない（`XZ_BKUP` へ移さない。移すのは (1) の (b) の後続の lane）。取り込む束の原本の bytes の写しを、commit の TX の前にアプリのデータ folder の `pos-sources/casio-sr-s4000/sd/` の下へ SD の相対 path を保った名前で上書きせずに書き、書けなければ取り込まない（IO-10、BIZ-08-D5）。写しは DB の backup に入らず、restore は写しを変えない。(9) SD の場所は自動で探し、見つからなければ利用者が選ぶ（IO-09-D1、UI-07-D15）。
 - Why: CV17 の日次の取込みは、SD の file を移して PC に写すだけで、アプリから見ると手順が 1 つ多く、ファイルの場所を毎日探させる（UI-07 の前回選択フォルダの記憶はその負担の除去だった）。SD の `XZ_BKUP` の file は PC の `EcrDatas` の file と全件で同じ bytes で（2026-10-06 の店 PC での照合）、SD を読めば同じ入力が得られる。読むだけにすれば SD への書込みが 0 で、精算に要る SD（SD が無いとレジは精算できない）を壊す危険を増やさない。取込み前の原本と取込み後の file が同じ bytes であること（CV17 の SD の取込みは原本を移して複製するだけで中身を書き換えない）は未確認の前提で（29 §29.7.2 の SD-23）、実機の前後比較は runtime の lane の L3 の前に残るので、hash だけに頼らず精算回数でも照らす。
@@ -982,6 +1005,7 @@ Use concise ADR-style entries.
 - Superseded in part by: D-149（2026-11-02。運用の制約: 店は (b) の版で最初の数日の精算を確かめた後に CV17 の Z の取込みをやめ、EJ は (A) まで月末の CV17 の取込みを続ける。D-149 (7)）
 - Superseded in part by: D-118（2026-10-16。(7) の Z004 の取込み済みの見分けを、時点証拠 ADR SPEC-STK-TIME の精算同一性 guard から、精算回数の照合〈SPEC-STK-CNT-D4、32 の「精算の識別と並び」〉に置き換えた）
 - 未決 A の答え（owner、repo 外の回答台帳 TD-296）: 写しは消さない（既定のまま）。容量が目に見えて増えたら上の Revisit の未決 A の項で見直す。
+- Superseded by: D-194（2026-12-22）。SD の探索・手選択・複写・精算単位の判定を、明細の取得と再照合に替える（D4）。
 
 ## D-113: 単位を 12 種へ広げ、数量・原価の精度と金額の丸めを横断で決める（2026-10-07）
 
@@ -1001,6 +1025,7 @@ Use concise ADR-style entries.
 - Revisit: レジの数量 1 と価格の基準数量が違う商品が出たとき（D4 の不変条件）。1 cm 未満・分数の個数を在庫に持つ要求が出たとき。箱のままと、ばらした個数を別々に数える要求が出たとき（包装の別の model が要る）。店の端数の規則（J3・J4・廃棄）が L3 や実データで違うと分かったとき。商品の単位を登録の後に変える要求が出たとき（同じ種類の中の語の変更から考える）。入力の上限を超える数量・在庫・金額の商品を扱う要求が出たとき（上限どうしの積と和が範囲に入るかを計算し直す）。
 - Superseded in part by: D-119（2026-10-17）が (4) の入れ方（原価の改名と 100 倍を既存の DB の migration vC で行い、範囲の検査と旧版へ戻す手順を持つ）を、開発・試験 DB の作り直しの起点で行の無い DB にだけ列名を変える migration（vB）に置き換え、Compatibility の vC の文と入力の上限の決定の「vC の範囲検査は外側の守り」を外した。(1) の 12 個の code は作り直しの起点で巻・cm を外して 10 個にする（前提つき）。Revisit の「商品の単位を登録の後に変える要求」に当たり、個数の単位どうしの変更を許した。(2) の 10 cm 刻みを強制しないこと、(3)・(5)〜(8) は残る。
 - 前提の訂正（2026-10-17、D-119 (9)）: Context と J1 の理由の「店の数え方 12 種」「店は 12 種すべてを使う」は、問う側が示した 12 の語に店主が「使わないものは無い」と答えたもので、店が 12 の語それぞれで数える商品を持つという記録ではない（店主が自分で挙げた語は個・玉・枚・本・丁。2026-09-12 版の在庫 Excel で巻・cm は 0 行）。Guarantee range の「店は cm まで数えない」は、棚卸しでメーカー記載の長さで数えることを指す。
+- Superseded in part by: D-194（2026-12-22）。D-119 後の単位、整数 cm、原価と丸め、在庫少の基準。PLU 単価と Z004・EJ の換算を外す。長さは正確に換算し、余りは丸めない（D5）。
 
 ## D-114: backup の PC の外の控えは、目印を置いた USB メモリへアプリが自動で写して読み戻しで確かめ、画面とホームに出す。復元の前に控えを確かめる（2026-10-07）
 
@@ -1014,6 +1039,7 @@ Use concise ADR-style entries.
 - Compatibility: 既存の command・DTO・`CmdErrorKind`・`app_settings` の key・DB の schema は変えない（command 6 つと DTO を足す）。固定できない保存先（network・Mount Manager の外の仮想 drive・RAM disk）には書かない（71 §71.4 の「書く先の固定」。network は旧い形でも `VACUUM INTO` が失敗する既知の問題で、退行ではない）。restore の契約（MNT-01-D1〜D6、UI-11b-D2〜D5・D11〜D13）は変えない（UI-11b-D13 の共通の確認の停止は、控えの確かめの開始の時点へ早める。復元の結果での再開・fatal の後の停止は変えない。68 UI-11b-D15）。MNT-03-D11 の「restore に版の事前検査は足さない」は「restore の中には足さず、復元の前の確かめが同じ関数で文言と早い停止を受け持つ」に改めた。backup の file 名の規約・`backup_path`・保持日数・一覧は変えない。DB の外に `offsite-backup.json` を足し、restore はこの file を変えない。D-111 の (8)（写しは PC に残す）と未決 A は変えない。
 - Revisit: 媒体の容量が 30 本に足りないとき。持ち帰った媒体の古さもアプリで扱いたくなったとき。USB の HDD（固定 disk に見える）や network を保存先にしたいとき。用意した媒体を 1 本だけ登録から外す操作が要るとき（全部をやめる操作は Decision (8)）。「3 日」を owner が変えるとき。レジの機種が変わるとき（MNT-01-D10 の folder）。写しを控えに含めたくなったとき（D-111 の (b) の lane で CV17 の取込みをやめるとき、写しの容量が分かったとき。71 §71.1 と §71.11 の写す対象）。常に差す USB 機器が増えて店の PC の口が足りなくなったとき（hub の要否）。更新・migration の前の保全（`docs/backlog.md` の同項の残り）を設計するとき。
 - Superseded in part by: D-162（Decision (1) の「媒体ごとに新しい 30 本」は、名前の日付が今日以前の写しの新しい 30 本。今日より後の名前の写しは数えず消さない〈71 MNT-01-D12 (4)〉）
+- Superseded in part by: D-194（2026-12-22）。媒体の識別、写しの検証・非上書き、復元前の検査と演習。③の旧 SD の検出は保護のため。残存媒体への誤書込みを防ぐ代替か維持を判断する。D11 だけで削除しない。
 
 ## D-116: 実測と POS の系列の対応は、資料の置き場の全数読取りの順で取り、EJ の欠けは取引一連番号の連続で決める（2026-10-11）
 
@@ -1033,7 +1059,7 @@ Use concise ADR-style entries.
 
 - Superseded in part by: D-188（管理枠の鍵）、D-189（(2) のうち商品一覧の対象表示と絞り込み）
 
-- Status: accepted（design lane「PLU の書出しの見直しの結果を設計正本へ置き換える」の design の出力。Plan Packet `docs/archive/plans/2026-10-16-plu-redesign-design.md`。owner の決定は repo 外の回答台帳 TD-267・TD-273・TD-274・TD-277・TD-285・TD-286〈下の「owner の決定」〉。正本は [33 §16](function-design/33-biz-plu-export-service.md)、[plu-tables](db-design/plu-tables.md)、[25 §12](function-design/25-io-plu-formatter.md)、[41 §17.6](function-design/41-cmd-pos.md)、[67](function-design/67-ui-plu-export.md)、[30 §4](function-design/30-biz-product-service.md)、[40](function-design/40-cmd-product.md)、[20](function-design/20-io-product-repo.md)、[50](function-design/50-ui-product-list.md)、[51](function-design/51-ui-product-form.md)、[37 §37.9](function-design/37-biz-daily-report-import-service.md)、[45 §45.6a](function-design/45-cmd-daily-report-import.md)、[23 §13.3.1](function-design/23-io-z004-parser.md)）
+- Status: superseded（by D-194）（design lane「PLU の書出しの見直しの結果を設計正本へ置き換える」の design の出力。Plan Packet `docs/archive/plans/2026-10-16-plu-redesign-design.md`。owner の決定は repo 外の回答台帳 TD-267・TD-273・TD-274・TD-277・TD-285・TD-286〈下の「owner の決定」〉。正本は [33 §16](function-design/33-biz-plu-export-service.md)、[plu-tables](db-design/plu-tables.md)、[25 §12](function-design/25-io-plu-formatter.md)、[41 §17.6](function-design/41-cmd-pos.md)、[67](function-design/67-ui-plu-export.md)、[30 §4](function-design/30-biz-product-service.md)、[40](function-design/40-cmd-product.md)、[20](function-design/20-io-product-repo.md)、[50](function-design/50-ui-product-list.md)、[51](function-design/51-ui-product-form.md)、[37 §37.9](function-design/37-biz-daily-report-import-service.md)、[45 §45.6a](function-design/45-cmd-daily-report-import.md)、[23 §13.3.1](function-design/23-io-z004-parser.md)）
 - Context: 設計の見直し（事実だけを集め、白紙の骨組みと今の設計を突き合わせ、owner が採否を決める）を PLU の書出しの領域で行った（repo 外の回答台帳 TD-258・TD-269）。今の設計は D-072 の上に、clear 行と解除待ち（`release_pending`）、段階導入の道具、店主が Z004 を選ぶ占有の読込み、占有の件数の要約を持っていた。突き合わせで、これらに反例の無い過剰と、確かめていない前提の文が見つかった。
 - Decision: (1) PLU の枠は JAN ごとに永続し、アプリは枠を消さない（clear 行を書かない）・ある JAN の枠を別の JAN に使い回さない。売るのをやめた商品（`plu_target` 1→0・廃番化）と、JAN を変えた商品の前の JAN の枠は、状態を変えずに残し、書出しに出さない（33 §16.6）。枠の状態は `free` / `external` / `reserved` / `active` の 4 つにし、`release_pending`・`released_at`・`PLU_CLEAR_ROW_ENABLED`・clear 行（IO-04-D3）・解放の契機・`release_plu_slot_for_jan` を外す。`scanning_code` の partial UNIQUE は `reserved` / `active` だけにかけ、レジがアプリの JAN を別の枠にも持つ観測を `external` で持てるようにする（plu-tables の migration。既存の `release_pending` は `external` にする）。`plu_target=1` の商品の JAN の変更は `plu_dirty=1` にする（新しい JAN の登録が要る）。(2) 段階導入の道具（商品一覧の絞り込みに一致する全件の「PLU 対象にする / 外す」、移行の 3 語彙の列、`plu` の絞り込み）を外す。どの商品をレジで売るかは、商品ごとの「レジにバーコード登録する」（`plu_target`）と商品 CSV の任意列 `PLU対象` で決める。2026-08-01 の「段階的に PLU へ移す」前提と D-072 の題の「段階導入」を置き換え、REQ-907 の文を合わせる。(3) レジの占有は、毎日の締めの売上データ取込みで SD を読んだとき（CMD-12 `scan_register_sd`）に、読取りの窓の中の Z004 のうち精算回数（`settlement_no`）が最大の 1 本から自動で照合する（BIZ-04 `refresh_plu_register_snapshot_from_sd`、33 §16.3）。その精算回数が最後に照合した精算回数（app_settings の `plu_register_snapshot_settlement_no`）より大きいときだけ照合する（小さい〈古い SD〉・等しい〈既に写した観測〉ときは照合しない）。UI-08 は最終照合日時が 3 日より古ければ警告の見た目で知らせる（拒まない）。店主が Z004 を選ぶ「レジ登録状況を読み込む」step と `import_plu_register_snapshot` の command を外す。読む前に空きを仮定しない gate（一度も照合していなければ書出しを `register_snapshot_required` で拒む）は残す。この runtime は SD を直接読む runtime（D-111 の後続の lane）に依り、それより前に入れない（それまで code は今の FilePicker の step を残す）。(4) 割当て後・反映前のレジ側の変化は今の照合の規則を残す: 予約中の枠に別のコード → 予約を外し、次の書出しで別の空き枠を予約する。アプリが持つ JAN をレジの別の枠で観測 → その枠は `external`（アプリの枠は変えない）。反映済みの枠に別のコード・空 → アプリの枠を保ち、商品を未反映へ戻す。ただし対象の商品を持たない JAN の枠（売るのをやめた商品・前の JAN の枠）に別のコード → その枠は external にする（アプリが書く商品が無く、レジ側の登録を後で書き直さないため。round 1 で足した）。(5) 占有の件数の要約の表示（空き・外部・アプリ管理・競合）、常に false の `over_limit_warning`（DTO・UI の警告・復帰状態の field）、`row_kind`、商品フォームの「レジメモリNo.」の表示と `plu_memory_no` を外す。占有の件数は照合の operation_logs にだけ残し、画面は最終照合日時を 1 行で出す。(6) 変えないもの: 書出し → 店主の「この書出しを未反映から外す」の 2 段と `plu_dirty`（D-027 の理由）、Diff と Full、SD に書かないこと（D-111）。CV17 は PLU を変えるとき（新商品・値段の変更）にまとめて開き、溜まった未反映を 1 回で書き出す。その前に、レジで SD 設定書込みをし、その同じ SD を CV17 で読み、レジでの設定読込みまでを次の締めの前に終える（UI-08-D5 の案内。CV17 の取説）。毎日の売上の取込みはアプリが SD を直接読む（D-111）が、取込み済みを移す D-111 (1)(b) の lane までは、D-111 の運用の制約どおり毎日の CV17 の取込みも続く。(7) 前提の文を事実に合わせる: D-011 の「レジから反映を知る道が無い」（コードと名称は次の締めの照合で分かる、単価・課税方式・部門リンクと精算の前の反映は分からない）、スキャニング PLU の開始 217 は「出荷時固定」ではなく CV17 の設定で変えられ、店は変えていない、開始は「通常 PLU の使用数 + 1」ではなく通常 PLU の最大登録数 216 の次、8 桁 + E×6 の 10 枠は「既存の別商材」ではなく owner がテストで書き換えたもの、既存の件数は約 929 ではなく毎日の Z004 で読む、JAN-8 を使わないことは確かめた事実ではない（店の資料に検査の通る 8 桁がある。今の設計は 13 桁だけ）、2026-07-06 のレジの PLU の backup の記録と、PLU-21・PLU-25 の記録の範囲（docs/plu-export-and-real-csv-verification.md）。
 - Why: clear: レジの取説に枠を消す操作が無く、clear の前の売上は全桁 0 の行で次の Z004 に残り、元の商品へ戻せない（D-103）。clear のために足した状態・UNIQUE の例外・解放の契機・L3 の round の指摘は、どれも clear があるから生じたものだった。空きは 2026-08-20 に 3,851 で、店の資料の JAN を持つ商品の数より多い。売るのをやめた商品の枠が残っても、そのバーコードの売上は JAN で商品へ入り、黙って在庫を誤らない（owner は「黙ってずれなければよい」と受け止めた。TD-267）。段階導入: 本番の DB は無く、v1 は初日から自動在庫連動を有効にする（D-070）。道具を作ったときの review の指摘はどれも道具の欠陥で、商品ごとの欄と CSV の列で対象は決められる。占有: 店は締めで毎日 SD を PC に差して読み（D-111）、同じ SD に精算ごとの Z004 がある。別の step は店主の操作を 1 つ増やし、読み忘れると占有が古くなる。精算回数で選ぶのは、レジの時計に依らないため。件数の表示: 表示を要する反例は無く、競合は商品を未反映に戻す規則が受け持つ。2 段: CV17 の取込みに失敗したときに同じ商品を差分に残す理由（D-027）は CV17 の経路で残り、単価の反映は Z004 で確かめられない。
@@ -1046,6 +1072,7 @@ Use concise ADR-style entries.
 - Superseded in part by: D-160（(3) の「SD を直接読む runtime に依り、それより前に入れない」と UI-08 の 3 日の警告、(6) の書くたびの SD 設定書込みの案内〈UI-08-D5〉、Guarantee range の「UI-08 の最終照合日時の警告で見え」〈SD を読んだ画面の知らせに置き換えた〉と restore の後に消す key〈`plu_register_snapshot_at` だけ〉）
 
 - Superseded in part by: D-168（Compatibility の「この置換えの runtime は … CV17 / SR-S4000 の L3 が要る」。runtime は PLU の file の行の形を変えなかったので、CV17・レジの実機の L3 を置かない）
+- Superseded by: D-194（2026-12-22）。PLU 枠・SD 照合・対象・CV17 操作は不要。D-160・168・188・189 の後続部分も個別に追う。
 
 ## D-118: 棚卸しの数と売上の前後を精算の並びで決め、在庫数は記録から求め直す（時点証拠 ADR と D-116 の置換え）（2026-10-16）
 
@@ -1062,6 +1089,7 @@ Use concise ADR-style entries.
 - Revisit: 締めの後の販売の量が分かり過小が問題になったとき。精算回数の reset・レジの入替・初期化が起きる・決まったとき（取り込まない規則のまま止まる）。2 台以上のレジを使うとき。PLU で売る量が増え要再確認が負担になったとき。共有 JAN の商品群の扱いが決まったとき（店内バーコードの lane）。完了の後の差を評価額に反映したい要求が出たとき。
 - Superseded in part by: D-123（2026-10-18）。(9) の「開発・試験 DB の作り直しは別の承認」を、リリースの前までの包括の承認に置き換えた（作り直しは古い file を消さずに移す安全はそのまま）。
 - Superseded in part by: D-167（2026-12-01）。(6) の評価額を基準日の時点の在庫に、Guarantee range の穴の列挙に基準日と精算の境目・基準日と記録の日付を足した
+- Superseded in part by: D-194（2026-12-22）。有効な計数と記録から再計算し、不明なら範囲を示して実数を確かめる。計数を消さない。精算順、即時とみなす再計数、入力の既定、完了条件 1、Z004 取消、連動、EJ 取得を見直す。D10・12 は履歴。
 
 ## D-119: 単位・数量・原価の精度の見直しを正本へ置き換える（原価の 1/100 円は DB の作り直しの起点で入れる、巻・cm はその起点で外す、単位の語は個数の単位どうしで直せる）（2026-10-17）
 
@@ -1076,6 +1104,7 @@ Use concise ADR-style entries.
 - Revisit: 最新の在庫 Excel で巻・cm の行があったとき（外さず、使われ方を聞く）。開発・試験 DB を作り直せない事情が出たとき（値のある DB を変換する形〈vC〉へ戻る）。本番の DB ができた後に原価の精度や単位の一覧を変えるとき（変換の migration と守りが要る）。店が長さの商品をレジに数量を打って売ると答えたとき（U5。SPEC-UNIT-D4 の未決の「答えで変わる所」）。原価の税の区分の答えが出たとき（U6。原価の lane の起票）。長さの単位の商品の単位を変える要求が出たとき。棚卸しの runtime を原価の lane より先に入れる必要が出たとき（作り直しが 2 回になることを owner に諮る）。
 - Superseded in part by: D-123（2026-10-18）。(8) の作り直しを 1 回にまとめる順（原価の lane を棚卸しの runtime の最初の配布の単位より先に入れる）と、Why の (8)・Alternatives の「棚卸しの runtime で先に作り直す」・Compatibility の「作り直しは原価の lane で 1 回へ揃える」・Revisit の最後の項を外した。棚卸しの runtime が先に入れば、原価の lane（vB）は 2 回目の作り直しになる（owner は承認済み、TD-311）。
 - Superseded in part by: D-128（2026-10-21）。(5) の U6 の答えが出るまでの既定（原価の lane を起票しない）と、Why の (4) の「店の答えの「10 cm」が最小か刻みかは決まらず」を置き換えた。(2) の前提（最新の在庫 Excel で巻・cm が 0 行）は D-128 (2) で成り立ったと記録した（(2) の決定は変えない）。
+- Superseded in part by: D-194（2026-12-22）。長さ 1 cm、個数同士の単位変更、原価の精度と金額の表現。⑤ U5 の長さを手動で売る既定を見直す（X21・52）。原価と過去の移行順を再決定しない。
 
 ## D-120: 日報の紙は 1 日 1 枚で精算を足し、レジの名称の並びを縦に出す（2026-10-17）
 
@@ -1088,6 +1117,7 @@ Use concise ADR-style entries.
 - Compatibility: DB の列・制約・migration は変えない。D-096 の画面の Z001 の取込みごとの表示は変えない。日次売上の支払集計が今と同じ行と値になる範囲と、範囲の外の日の値は 24 §14.21 手順 3 が持つ。返す `payment_key` の意味は変えず、画面の行の key を `payment_key` と index から作る（UI-09a）。command を 1 つ足す（`get_daily_report_sheet`）。既存の command と DTO の wire は変えない。D-071 の日報の側の同日追加の確認と取込みの経路は、並走の lane「売上の SD からの一括取込みと EJ の控えの閲覧」（D-121）が持ち、本決定は変えない。D-111 の運用の制約（店は CV17 の取込みを続ける）は紙の切替えと関係しない。
 - owner の決定: TD-305（店主の裏づけ: 複数回精算しても日報は合算で表示され、それを写して 1 日 1 枚）、TD-260（日報は手で写して印刷する作業を無くす）、TD-280（日報は 1 日 1 枚、その日の精算を全部まとめて合算）、TD-296 の 15（見やすさ優先、今の横長の並び〈Z004 を横に置く〉を写さない）。店主の答え TD-279（試しの PLU の部分は売ったものを指定して部分的に印刷している、縦に印刷されると字が小さすぎる、並びを変えるなら時期を選ぶ）。紙の並びの案の選択と切替えの日は未決（packet の Open Questions。答えが無い間は上の既定）。
 - Revisit: owner が実機の印刷で並べて別の案（値が全部 0 の行を外す、2 枚に分ける等）を選んだとき（UI-09a-D17 と SALES-SHEET-D3 を直す）。L3 でアプリの紙とレジスターツールの日報の値が行ごとに違ったとき（足し方を見直す）。紙を渡す先が並びや項目を指定したとき。WebView2 の印刷が効かず代わりの道を使うとき（UI-09a-D18）。日次売上の画面の Z001 を 1 つの表にしたいと owner が望んだとき（D-096 の Revisit と一緒に）。レジが変わり帳票の行の形が変わるとき。
+- Superseded in part by: D-194（2026-12-22）。毎日の印刷、画面との一致、読める印刷、安全な出力を守る。Z 帳票の行・合算・配置と Excel からの切替時期を再検討。刷った後の変更を識別する（X72、O2 は店主確認待ち）。
 
 ## D-121: 締めの SD の読取りで日報・Z004・EJ をまとめて取り込み、EJ はレシートの控えとして記録の文を持つ（2026-10-17）
 
@@ -1100,6 +1130,7 @@ Use concise ADR-style entries.
 - Compatibility: D-111（SD 直読み、SD 直読みの runtime が実装する IO-09・BIZ-08-D3〜D6・CMD-12-D1・IO-10・UI-07-D12・D15・D16）は書き換えず、その merge の後に scan の snapshot と応答に field を足す（37 §37.10 の「§37.9 に足すもの」、45 §45.6c）。D-071 の日報の側は Superseded in part（上の (2)）。D-118 の Z004 の新契約・SPEC-STK-CNT-D11 は変えない。D-117（PLU の占有の照合）は同じ Z004 の bytes を使い、変えない。wire の enum `DailyReportDuplicateStatus` は変えない。本 lane は docs だけで、code・migration・bindings は変えない。
 - owner の決定（repo 外の回答台帳、要旨）: TD-265（取込みは CV17 の代替として SD から Z004・日報・EJ を一度に）。TD-264（Q13 = EJ の取込みと閲覧は最初から入れる。読み出すだけなので）。TD-277（毎日の売上の取込みは CV17 を使わない向き。`XZ_BKUP` へ移す lane までは店は CV17 の取込みを続ける）。TD-296 の 11a（`XZ_BKUP` へ移す操作も v1.0 の前）。TD-304（9-28・9-29 の Z004 の小数は試し打ち）。
 - Revisit: 同じ精算の日報と Z004 を 1 つの単位で扱う要件が出たとき。日報の精算回数の重複か、精算回数を読めない日報が SD に現れたとき。レジの設定で EJ の記録の番号が戻るようになったとき。控えを金額・商品名で探す要望が出たとき。PLU の長さの商品を小数で売る運用が決まったとき（U5、P の lane）。
+- Superseded in part by: D-194（2026-12-22）。確定済みを重ねず再開する。番号と日付から元の会計を特定する。SD 一括、精算確認、EJ 原文と欠番の扱いを替える（D4・12）。代わりが決まるまで旧入口を外さない（X56）。
 
 ## D-122: JAN を直した商品の前の JAN を、問いに「ある」と答えたときだけ商品の側の別名にし、売上の取込みで同じ商品へたどる（2026-10-17）
 
@@ -1112,7 +1143,7 @@ Use concise ADR-style entries.
 - Compatibility: D-117 の枠の規則（(1) の永続と書き出さない、§16.3 の照合の表、§16.6 の商品の変化の表）と、32 §15.3 手順 4 b の「前の JAN を持つ商品が無ければ `unmatched_product`」（「ない」と答えた場合と、別名の無い全ての行）は変えない。D-118 の共有 JAN の不変条件と確定の段は変えない（別名は「同じ JAN を持つ別の商品」に数えない。D-118 の確定の TX の JAN の候補の取り直しは同じ引き当ての関数を使う）。商品 CSV の列は変えない。`commit_import` の引数が 1 つ増え、generated の呼出し・test の呼出しが変わる（runtime の lane が全件を直す。1 つの build なので古い UI は無い）。migration は表と trigger を足すだけで既存の行を変えず、DB の作り直し（D-119 (8)）を要しない。本 migration が vB（原価の lane）・D-118 の runtime の migration より先に入るときは、それらの `products` の作り直しが (8) の規則に従う（従わないと空の DB でも `products` の改名で止まる）。
 - owner の決定（repo 外の回答台帳、要旨）: TD-284（JAN を直すときに前の番号の現物を 1 回聞く。ある → 別名、ない → 行エラーで知らせる。c を採った理由: 入力の誤りの訂正では前の番号の現物は無く、メーカーの番号の変更では前のバーコードの在庫が残る。b は打ち間違えた番号が別の実在の商品の JAN だったときに黙って誤った商品へ付く）。TD-286（別名を D-117 から外し、PLU の書出しの見直しの runtime より前の別の小さな設計 lane で、売上の取込み・商品 CSV・商品フォームとの継ぎ目まで含めて最初から設計する）。TD-296 の 6b（共有 JAN は店内コードまで在庫連動の外）。
 - Revisit: 商品フォームの edit で JAN を変えられるようにするとき（同じ問いを足す）。別名の一覧・削除の画面が要る事情が出たとき。売上の引き当て以外で前の JAN を引きたい事情が出たとき（棚卸しで前のバーコードの現物を数える等）。店内コード（JAN の無い商品・共有 JAN）を入れるとき（店内コードを直す場合に同じ問いが要るか）。前の JAN の枠の前の値段で売れることが受け入れられない商品が出たとき（D-117 の Revisit と同じ条件）。
-
+- Superseded in part by: D-194（2026-12-22）。JAN 訂正で過去の売上を別の品に付けない。旧 JAN からの売上照合は販売単位 ID に替える。別名の用途・CSV の問い・トリガーを残すかは未決。D-188は未実装と記す。
 
 ## D-123: 開発・試験 DB はリリースの前まで作り直してよい（作り直しを 1 回にまとめる順を外す）（2026-10-18）
 
@@ -1244,6 +1275,7 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳、要旨）: TD-424（決定 1 = A、統合）。TD-425（決定 2 = a、初めて開いたら全商品の一覧〈廃番以外、商品コード順、ページあり〉）。店主の答え TD-422（Q-101 = a、全部の商品の一覧）・TD-423（Q-102 = c、時々。限られた商品について最低限要る数に達したかを見る）。
 - Revisit: 店主が商品ごとに違う最低限の数を持ちたいと答えたとき（商品の field と在庫少の判定を足す。packet の Open Questions の Q-3、[backlog](backlog.md) の該当項目）。runtime の Windows native L3 で道具の多さや列の横幅が読めないと分かったとき（案 B の分け方へ）。注文先の軸（TD-193）が入り、発注の準備の塊を問屋で作るとき（「在庫切れ・在庫少」の並びと列）。在庫少の集合が恒常的に 100 件を超えるとき（UI-06a-D1 の Revisit、ページ）。
 - Superseded in part by: D-189（Compatibility のうち、統合の画面で PLU 対象の列と絞り込みを撤去する部分。「失うもの」の「道具が 6 つ」「列が 8 つ」）
+- Superseded in part by: D-194（2026-12-22）。「商品と在庫」の統合、検索と一覧、詳細、空の理由と対処を示す。⑦の PLU 0 件文を外す。列と絞り込みは D-189 が変更済み。送信状態の表示は D3。
 
 ## D-140: 商品 CSV の取込みで、黙って入る形の商品コードと JANコードの行を preview の行の error で名指して止める（2026-10-27）
 
@@ -1280,6 +1312,8 @@ Use concise ADR-style entries.
 - Guarantee range: parser を通って保存された日報の値は上限の中。parser を通らない値（DB を直接書き換えた、上限を入れる前に取り込んだ開発・試験 DB の行）は 10 の (e) の「上限の外の値を持つ DB」と同じで、溢れない値はそのまま出る（number で正確に運べる保証は無い）。開発・試験 DB は作り直してよい（D-123）。手動販売の金額とそれを含む画面の集計は保証の外。
 - Compatibility: DB の列・migration・wire の型は変えない。上限の中の値の取込みは今と同じ。D-120 の決定（足し方・紙の内容）は変えず、画面の支払集計を実装する層だけを IO から BIZ へ移す。
 - Revisit: レジが変わり帳票の桁が上限に近づくとき。手動販売の金額欄の上限が決まったとき（10 の (e) から表へ移す）。売上の wire を十進の文字列にする別の理由が出たとき。owner が O2 に b と答えたとき、または紙の切替えの前に UI-09a-D19 の (2) を行えない事情が出たとき（(5) を外し、照合を merge の条件へ戻す）。
+- Superseded in part by: D-194（2026-12-22）。同じ業務処理で画面と紙を集計し、金額の溢れを拒む。Z 帳票の桁数による安全の証明と Excel との照合を替える。Square の値と累計の範囲を別途確かめる（O2）。
+
 ## D-141: 新規登録で入れた JAN をほかの商品が使っているときは知らせ、独自コードで同じ JAN の群に加える道を出す（2026-10-27）
 
 - Superseded in part by: D-188（新規登録時の群追加）
@@ -1293,6 +1327,7 @@ Use concise ADR-style entries.
 - Guarantee range: 商品フォームの新規登録だけ。edit は JAN を変えない（UI-01b-D5）。同じ JAN の群で売価・税率が違うときの PLU の書出しの要修正（[33](function-design/33-biz-plu-export-service.md) の同一 JAN の判定）は今どおり PLU の画面で知らせ、登録の画面では知らせない。Z004 の売上は今どおり群の先頭の商品（商品コードの昇順）に記録し、在庫を動かさない（ADR D4）。TD-352 からの例外: 群の 1 色目を先に商品フォームで登録した（JAN がほかの商品に無く、商品コードが JAN になった）商品は、2 色目以降を本決定の道で加えても商品コードが J のまま群に残り、群の全色が独自コードにはならない。既存の商品の再採番は足さない（[30](function-design/30-biz-product-service.md) BIZ-01-D11 の例外の項、[master-tables](db-design/master-tables.md)。例外を受け入れるかは owner の確認待ちで、出所は AI の review〈PR #212 の計画の review round 1〉）。
 - Compatibility: ADR SPEC-STK-CNT-D4 と 30 の冒頭の共有 JAN の項（不変条件）は変えない。新規登録の request の wire に `shared_jan_custom_code: bool` を足す（bindings の再生成）。`CmdErrorKind` の値は変えない。JAN の別名（D-122、[51](function-design/51-ui-product-form.md) UI-01b-D25）の「create で入れた JAN がほかの商品の前の JAN の別名だった」場合は変えない（別名は `jan_code` でないので本決定の知らせに当たらない）。D-052 の invalidation の集合に C23 = `productCreateSharedJan`（商品の登録で同じ JAN の群に加える経路の成功。C1 商品 create の集合 + `productForm.root()` + `stocktake.recheckList()`）を足し、mutation entry は 22 → 23 になる。D-052 は merge 済みで本文を書き換えない（本書の冒頭の append-only の規則）ので、C23 と件数はここに置き、件数の正本の側（[UI_TECH_STACK](UI_TECH_STACK.md) の D-052 の件数の行、`src/lib/invalidation-contract.ts` の doc comment、`src/lib/invalidation-contract.meta.test.ts` の件数）を実装の PR で実測して直す（success handler の数は実装の後に `rg -c "invalidateByContract\(" src/features --glob '!**/*.test.*'` の合計で測る）。D-052 には本決定が accepted になったときに `- Superseded in part by: D-141（件数と C23）` の行を足す。
 - Revisit: owner が Alternatives の (c) を選んだとき。owner が Guarantee range の TD-352 からの例外を受け入れないとき。店内コードの lane で共有 JAN の群の扱いが変わったとき（ADR の Revisit）。商品フォームの edit で JAN を変えられるようにするとき。
+- Superseded in part by: D-194（2026-12-22）。重複を知らせ、同じ元 JAN でも品を区別する。群追加は D-188 へ移行済み。先頭へ売上を付ける保証と一律の連動解除を新設計に持ち込まない（D2・6）。
 
 ## D-144: 同期で head が変わった後の L3 と closure を同期だけの条件で使い回す（2026-10-27）
 
@@ -1364,10 +1399,11 @@ Use concise ADR-style entries.
 - Revisit: PLU をレジへ書く時期を決めるときに（TD-462）、交換の片方だけを読む打ち方があるかを店に確かめ、あれば明細ごとの問いを別の lane で足す（TD-575）。
 - Superseded in part by: D-166（2026-11-24。Decision (2) の `jan_code` の形の条件: 13 桁だけ〈8 桁は false〉を、13 桁か 8 桁〈JAN-8〉に置き換える。候補 1・在庫連動・全桁ゼロでない・返品と確定が同じ関数を通ることは残る）
 - Superseded in part by: D-182（(1) の記録ごとの問い・(3) の結果の列の形）
+- Superseded in part by: D-194（2026-12-22）。反映元を一つにし、明細の結果を再送でも再現する。Z004 に載るかを問う操作と判定を外す。明細ごとの条件は D-182 も対象（D8）。
 
 ## D-149: 取り込んだ精算の Z をアプリが SD の `XZ` から `XZ_BKUP` へ移し、CV17 の毎日の Z の取込みをやめられるようにする（2026-11-02）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-570〈導入の前の関門 11、2026-11-02〉・TD-576〈J1〜J4、2026-11-02〉。lane「取込み済みを `XZ_BKUP` へ移す (b)」〈Plan Packet `docs/plans/2026-11-02-xz-bkup-move.md`〉で起票した。正本は [29](function-design/29-io-daily-report-parser.md) §29.9（IO-11）、[37](function-design/37-biz-daily-report-import-service.md) §37.12（BIZ-08-D11）、[24](function-design/24-io-csv-import-repo.md) §14.18d、[45](function-design/45-cmd-daily-report-import.md) §45.6a、[55](function-design/55-ui-csv-import.md) UI-07-D15 (2)・(7)）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-570〈導入の前の関門 11、2026-11-02〉・TD-576〈J1〜J4、2026-11-02〉。lane「取込み済みを `XZ_BKUP` へ移す (b)」〈Plan Packet `docs/plans/2026-11-02-xz-bkup-move.md`〉で起票した。正本は [29](function-design/29-io-daily-report-parser.md) §29.9（IO-11）、[37](function-design/37-biz-daily-report-import-service.md) §37.12（BIZ-08-D11）、[24](function-design/24-io-csv-import-repo.md) §14.18d、[45](function-design/45-cmd-daily-report-import.md) §45.6a、[55](function-design/55-ui-csv-import.md) UI-07-D15 (2)・(7)）
 - Context: D-111 (1) の (b)。アプリは SD を読むだけで（IO-09-D3）、取り込んだ後の file は `XZ` に残るので、店は CV17 の取込みを毎日続けている（D-111 の運用の制約）。CV17 の取込みをやめて `XZ` に file が溜まったときのレジの振舞いは確かめておらず、店の業務を止めるので試さない（D-111 の運用の制約の理由）。EJ の取込み（D-121 の (A)）と Z004 の SD からの取込み（同 (B)）は main に無い（2026-11-02 の main、`rg -n "plan_ej_records|plu_register_z004s" src-tauri/src` で 0 件）。
 - Decision: (1) アプリは「SD から読む」（自動で探した root のときだけ）の中で、候補を作る前に、前に取り込んだ精算の Z を `XZ` から `XZ_BKUP` へ移す（片付ける。BIZ-08-D11、J2 の (a)）。利用者の操作は足さない。(2) 移すのは `XZ\yyyy\mm\` の Z を同じ精算の名前（同じ folder・同じ日・同じ接尾字）で組にしたもので、組の Z001・Z002・Z005 の全部の file の SHA-256 が completed の日報取込みの `source_files_json` の `file_hash` のどれかと同じ組だけを、組ごと移す（BIZ-08-D10 の約束の「各 file の hash」。一部だけが当たる組は 1 本も移さない）。組の Z004 はその組に付けて一緒に移す（J1 の案 B。取込み済みかでは決めない。下の Why）。EJ と、ほかの系列・名前の規則に合わない file は移さない（EJ は (A) の後に、BIZ-08-D10 の `plan_ej_records` の条件で足す）。(3) 移す前に、組の file の bytes を PC の写し（IO-10、`pos-sources/`）に置く（同じ bytes があれば書かない）。写せなければその組を移さない。写しの置き場所（`app_data_dir`）を得られなければ片付けを飛ばして (5) の失敗として出す。(4) 移した名前は CV17 と同じ形（`XZ_BKUP\yyyy\mm\` + 元の名前の拡張子の前に `_nnnn`）で、`nnnn` は組に共通の 1 つの 4 桁（0001〜9999）。移す先の folder で組の全部の名前が空いている値を選び、途中で止まった組の残りは前に移した分と同じ値に揃える（IO-11 手順 4）。既存の file を置き換えない移動（71 §71.4.1 の操作を IO へ下ろして共有）で 1 本ずつ移し、移した後に移した先の size と元の名前が無いことを確かめる。組の中は Z004 を先に移す。(5) 途中で 1 本でも失敗したら、残りを移さずに止め、読取りは続ける（片付けの失敗は取込みを止めない）。画面は「読み終わりました」の下に原因と直し方を固定の文で出す（UI-07-D15 (7)）。成功は出さない（J4）。(6) 移した file・移せなかった file の相対 path を診断ログに残す（中身は残さない）。(7) 店は、この lane の版を店の PC に入れて最初の数日は今の順（CV17 の取込み → 「SD から読む」）を続け、その間の精算が普段どおり終わるのを確かめた後、CV17 の Z の取込み（帳票の画面の取込み）をやめる。EJ は (A) まで今どおり月末に CV17 の「電子ジャーナルを閲覧する」で取り込む（J3）。それまで D-111 の運用の制約は今のまま。
 - Why: CV17 の取込みも SD の上で同じ改名と移動をしており（29 §29.7.2 の SD-02・SD-03・SD-11）、アプリが同じ形で移せば、レジから見た SD の状態は CV17 を毎日使った今と同じになる（`XZ` には前の読取りの後の精算の分だけが残る）。D-111 の Revisit の「`XZ` が数千本になったときのレジの振舞い」を確かめずに済む。組ごとに移し 1 つの連番に揃えるのは、scan が束を (folder, 日, 接尾字) と連番で組むので、組の一部だけを移すか連番が割れると、`XZ` と `XZ_BKUP` の束がどちらも「ファイルがそろっていません」になり、移した後も scan の結果（候補・状態）を変えない約束に反するため。Z004 は今アプリが取り込まない（PLU をレジへ書く前は商品別の売上がほぼ無い。Plans の candidate）ので、取込み済みを条件にすると `XZ` に毎日 1 本ずつ溜まり、CV17 の Z の取込みをやめられない。Z004 を移しても bytes は SD の `XZ_BKUP` と PC の写しの両方に残り、アプリの scan は `XZ_BKUP` も読むので（BIZ-08-D3）、後の Z004 の取込み（(B)）と PLU の照合（D-117）は落とさない。名前で組んだ Z004 が別の精算の file でも、失うものは無い（`XZ` から見えなくなるのは CV17 に対してだけ）。EJ は (A) の前に移すと、アプリが控えを持たないまま CV17 の EJ の取込みからも消える（BIZ-08-D10）。読取りの中で片付ければ、SD がこの PC に差してある時に、利用者が毎日押す操作のまま済む（D-127 の使い手に押しつけない）。写しを先に置くのは、CV17 が `EcrDatas` に置いていた PC の側の原本の代わり（D-111 (8)）を、取り込んでいない Z004 にも持たせるため。置き換えない移動は、CV17 か前の片付けの file を上書きしないため。
@@ -1377,6 +1413,7 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳、要旨。4 つとも起票時の推奨の案）: TD-570（取込み済みの Z を `XZ_BKUP` へ移す lane を導入の前の関門 11 にする）、TD-576（J1 = 案 B〈Z001・Z002・Z005 に同じ精算の名前の Z004 を加え、EJ は移さない〉、J2 = (a)〈「SD から読む」の中で移す〉、J3 = 最初の数日は今の順を続けて確かめてから CV17 の Z の取込みをやめる、J4 = 移せたことを画面に出さない）。
 - owner の決定への追記（2026-11-11、PR #228 の Gated Amendment 1。repo 外の回答台帳 TD-649、要旨）: IO-09 の Z と EJ の名前の規則（[29](function-design/29-io-daily-report-parser.md) §29.7.5 手順 4）の大文字小文字の畳み込みと数字を ASCII に限る（正規表現は `(?i-u)`。ASCII でない文字を含む名前は `Unknown` で、片付けは移さない）。Unicode の畳み込みや数字を受けると、片付けで組が割れる・IO-11 が移した file を IO-09 が `Unknown` と読む名前ができるため（レジが書く名前は ASCII で、手で作った名前だけで起きる）。読まなかった file（`Unknown`）の相対 path を診断ログに残し、画面に専用の文を足さない（[37](function-design/37-biz-daily-report-import-service.md) §37.9 手順 3）のは、owner の決定でなく、owner の問いへの Coordinator の答え（PR #228 の comment 6773602778）。
 - Revisit: EJ の取込み（D-121 の (A)）が入るとき（EJ を片付けの対象へ足す。BIZ-08-D10 の条件）。Z004 の SD からの取込み（(B)）が入るとき（Z004 の条件を取込み済みへ寄せるか）。店が CV17 の Z の取込みを続けると分かったとき（CV17 の振舞いを確かめる、F5）。片付けの後にレジの精算が普段と違ったとき（F1）。店の PC の SD の読取り機がクイック削除でないと分かったとき（F3。抜く前の案内を見直す）。日報の読取りの規則をまた厳しくするとき（前の規則で取り込んだ束が「読めません」になっても、片付けは hash の一致で `XZ_BKUP` へ移す。その lane で取込み済みの束と片付けの関係を確かめる。repo 外の回答台帳 TD-792）。レジの機種が変わるとき。
+- Superseded by: D-194（2026-12-22）。XZ から XZ_BKUP への移動と CV17 併用手順は、SD を日々回収しないため不要（D4・14）。
 
 ## D-150: GitHub の user 名の変更に helper の REPO を合わせ、旧名の record を読むときだけ受け、直す PR だけ owner が直接 merge する（2026-11-09）
 
@@ -1421,6 +1458,8 @@ Use concise ADR-style entries.
 - Compatibility: UI-USW-D4 の「native close は非保証」を改める。55 §55.7・§55.11・§55.12 と 65 §65.5a の「native の window の close は保証しない」を改める。route の移動と beforeunload の止め（`useBlocker`・`enableBeforeUnload`）、UI-USW-D2 の route の窓の文言、sweep の `useBlocker` の直接使用の制限はそのまま。DB・DTO・bindings（wire）は変えない。4 command は実行の thread だけを変え、transaction の形・Mutex の取り方は変えない。`check_auto_backup` ほかの command の実行の thread は変えない。自動バックアップの確認は、進行中の止めの間の回を飛ばす（68 UI-11b-D13 の停止の理由に、state を持たずに導く 1 つを足す）。Z004 タブは取込み中もタブを切り替えられなくなる（今は取消の応答を待つ間だけ。55 §55.7）。全画面の query と mutation が、回線の状態（window の `offline`・`online` の event）で止まらず、取り直されなくなる（今は `offline` の event の後に始めた読込みも保存も回線が戻るまで command を送らず、回線が戻ると mount 中の stale な query を取り直す）。
 - Guarantee range: 仕組みの前提のうち次は、packet の Contract Probe（計画の固定の前提。2026-11-15、owner の Windows の開発用の PC。PR #250 の issuecomment-6880088967、手順 1〜5 が全部 PASS）で確かめた。probe 用の build（main に、`commit_csv_import` だけの `#[tauri::command(async)]`・`core:window:allow-destroy`・probe 用の close-requested の listener を足した使い捨ての build で、本 lane の実装ではない）で見た範囲: async の command の途中の × と Alt+F4 が JS の listener に届き、窓は閉じない。sync の command（`rollback_csv_import`）の途中の × は、command が終わるまで処理されない。listener が止めなかった × で窓が閉じる（`onCloseRequested` の包みが `allow-destroy` の下で呼ぶ `destroy`）。取込みの途中（commit の前）で閉じると取込みは残らず、待てば済んでいる。`sessionStorage` の印は、起動し直した直後は無く、F5 の後は有る。tauri 2.11.1・wry 0.55.1 の source から読んだ判断のまま残るのは、probe が async にしなかった 3 command（`rollback_csv_import`・`commit_daily_report_import`・`rollback_daily_report_import`）も同じ属性で同じに動くこと、取消を途中で閉じても DB が commit の前か後のどちらかになること、読み直しの後に閉じられること。本 lane の実装（listener・確認の窓・4 command）を Windows の実機で見る L3（packet の L3-1〜L3-6）は未確認で、外れたら設計へ戻す。JS の thread が固まったとき、読み直しの後に新しい page が登録するまでの短い間、読み直しの後の登録の失敗で `destroy()` も失敗したとき、main thread が塞がっている間（進行中に入る直前に送られた command が後から届いた等。4 command が終わるまで）は閉じられない。取込み・取消の途中に page を読み直して離れた後の × は確認なく閉じる。WebView2 が回線の断で `offline` の event を出すかは未確認（出さないなら、(8) の既定の前と後で振舞いは同じ）。Windows のサインアウト・シャットダウン・タスクマネージャーでの終了は対象外。
 - Revisit: L3 で前提が外れたとき。窓が 2 つ以上になったとき（store を窓の label ごとに持つ）。ほかの進行中の処理に close の止めが要ると分かったとき（その lane で `useWindowCloseGuard` の 1 行を足し、その処理の command を main thread の外に置く）。進行中の止めの間に周期や裏で DB の command を呼ぶものを足すとき（止めの間は呼ばないか、main thread の外に置く）。tauri の版上げで close-requested の listener の扱いが変わったとき。
+- Superseded in part by: D-194（2026-12-22）。窓を閉じるときの未保存保護、進行中の確認、失敗時の出口を維持。⑦⑧の旧 4 操作・タブ・回線不要の前提を点検。ローカル作業を止めず、通信断後に重複なく復帰する（D3・4・9）。
+
 ## D-154: L3 の後の lane の手が docs と frontend の test の file の中にある版は closure と owner の承認で L3 を使い回す（2026-11-15）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-704〈2026-11-14〉、TD-706・709・710・711・712・713・714・715、TD-723・724・727・728・729〈2026-11-15〉。lane「同期で docs だけが衝突した lane の L3 の使い回し」〈Plan Packet `docs/plans/2026-11-14-sync-docs-conflict.md`〉で起票した）
@@ -1471,7 +1510,7 @@ Use concise ADR-style entries.
 
 ## D-158: 日報（Z001・Z002・Z005）の数の列を Z004 と同じ整数の形の規則で読み、読めない列は帳票と列を名指して管理者に知らせる（2026-11-17）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-775〈2026-11-17、「そろえるべきだと思う」〉と TD-770〈differential test を始める〉。lane「日報の数の読取りをそろえる」〈Plan Packet `docs/plans/2026-11-17-number-parse-align.md`、PR #274〉。Decision の (3)(4)〈管理者に知らせる文、SD の一覧の `unreadable_reason`〉は計画の review〈AI〉の指摘を Coordinator が受理したもの、TD-781 は未確認）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-775〈2026-11-17、「そろえるべきだと思う」〉と TD-770〈differential test を始める〉。lane「日報の数の読取りをそろえる」〈Plan Packet `docs/plans/2026-11-17-number-parse-align.md`、PR #274〉。Decision の (3)(4)〈管理者に知らせる文、SD の一覧の `unreadable_reason`〉は計画の review〈AI〉の指摘を Coordinator が受理したもの、TD-781 は未確認）
 - Context: 日報の数の読取り（IO-07）はカンマ・`¥`・`￥`・ASCII 空白をすべて除いてから読み、`1,23`・`0,123` を 123、`1 .5` を 1.5 と黙って別の数として読んでいた。Z004（IO-02）は D-103 の (1) でこの緩い除去を却下していた。手で選ぶ経路の数の形の誤りは汎用の文で、SD の一覧の「読めません」は理由を出さなかった。
 - Decision: (1) D-103 の (1) の整数の形の規則（`-?[0-9]+` か `-?[1-9][0-9]{0,2}(,[0-9]{3})+`）を日報の全部の数の列へ広げる。検査は `src-tauri/src/io/mod.rs` の 1 つの関数で、Z004 と日報が通る。前後の空白は値の全体に 1 回だけ除き、検査は trim しない（個数の列の整数部の中の空白を受けない）。区切りの崩れた値・`¥`/`￥`・数の中の空白・`+` は `invalid_number`。(2) Z004 との承認済みの差を 3 つ残す: A1 空の値は列ごとに `None`（Z005 の金額は必須）、A2 上限は IO-07-D6（Z004 は `i32`）、A3 個数の列は整数部の後に `.` + 1〜2 桁を受ける。2 つの parser に同じ入力の表を通す差分の test が差を固定する。(3) 手で選ぶ経路の `invalid_number` の文は BIZ-08-D2a を広げ、`number_too_large` が無ければ `invalid_number` の列を名指す。文の後半は `number_too_large` も含めて `この日の日報は読めません。管理者に知らせてください。` にする。(4) SD の一覧の候補に `unreadable_reason: Option<String>` を足し、数の列の誤りで `Unreadable` の束（`settlement_mismatch` の無い束）だけに (3) と同じ全文を入れる。全文は BIZ の 1 つの関数が作る。正本は 29 IO-07-D2・§29.5、23 §13.4.1、37 BIZ-08-D2a・§37.9 手順 5、55 UI-07-D15 (3)。
 - Why: 区切りの崩れた値を黙って別の数として読まない（TD-775、D-103 と同じ理由）。読めない原因をその画面で名指す（D-127）。SD と PC の写しは同じ bytes（SD-22）で店の手で直す道が無いので、直し方は名指さず管理者に知らせるよう伝える。
@@ -1479,6 +1518,7 @@ Use concise ADR-style entries.
 - Guarantee range: 日報の 3 帳票の 7 か所の数の読取りは全部この規則を通る。旧い緩い規則で取り込んだ崩れた値の束は、SD の一覧で「取込み済み」から「読めません」（理由の文つき）に変わり、取り消すと同じ原本は読み直せない（取り消した行は `rolled_back` のまま残り、データは消えない。pos-tables §12b）。EJ（IO-08）の金額 token は対象外（backlog の保留に調べの候補）。
 - Compatibility: DB・migration・取込み済みの行、Z004 の受ける形・`i32`・error の文、command の登録は変えない。DTO は `DailyReportSdCandidate` に `Option` の field を 1 つ足すだけ（bindings は `string | null`）。D-103 は今も有効で、(1) を置き換えず範囲を広げるので Superseded の行は足さない。
 - Revisit: レジの日報に `¥`・数の中の空白・`+` の形が観測されたとき。数が読めずに止まる束が実際に出て、管理者に知らせる止まり方では足りないとき（TD-781 の確認を含む）。
+- Superseded by: D-194（2026-12-22）。Z 系列の数値文法・空欄の扱い・SD 一覧の表示は旧ファイル固有（D4・5）。
 
 ## D-159: Windows の MSVC で tauri の crate の manifest を tauri-build でなく linker に作らせ、lib の test の実行 file にも Common Controls v6 の manifest を入れる（2026-11-19）
 
@@ -1493,7 +1533,7 @@ Use concise ADR-style entries.
 
 ## D-160: PLU の書出しの見直しの runtime を 1 本にし、3 日の警告と書くたびの SD 設定書込みの案内を外し、古い精算回数で照合しなかったことは SD を読んだ画面で知らせ、商品の名称・部門・税率の変更でも未反映にする（2026-11-19）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-779〈2026-11-17〉の 1・2・4・5・6 と TD-831〈2026-11-19〉。lane「PLU の仕様の整理」〈仕様の見直しの PLU の群 (2)、TD-778〉で起票した。(5) の出所は AI の review〈仕様の見直し〉で、owner が採った。(7) はこの lane の技術の決め）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-779〈2026-11-17〉の 1・2・4・5・6 と TD-831〈2026-11-19〉。lane「PLU の仕様の整理」〈仕様の見直しの PLU の群 (2)、TD-778〉で起票した。(5) の出所は AI の review〈仕様の見直し〉で、owner が採った。(7) はこの lane の技術の決め）
 - Context: D-117 は占有の自動の照合を SD を直接読む runtime の後に置いたが、その runtime は入った（PR #172。CMD-12 `scan_register_sd`）。UI-08 の 3 日の警告は、精算回数が戻って照合が止まったことを見せる手段も兼ねていた。商品の修正で名称・部門・税率を変えても `plu_dirty` が立たない（`src-tauri/src/biz/product_service.rs` の `update_product` は売価の変更と対象化だけ）。初回の PLU の書込みの置き場は決まっていなかった（Plans の関門 14）。restore の後に消す key は D-117 と backlog（D-117 の Final Review の P3、Fable #3）で食い違っていた。
 - Decision: (1)（TD-779 の 1）D-117 の runtime（backlog の「PLU の書出しの見直しの runtime」）は 1 本の lane で、占有の自動の照合（BIZ-04 `refresh_plu_register_snapshot_from_sd` と CMD-12 の配線）を含む。(2)（TD-779 の 2）初回の PLU の書込みは店の PC の DB から行い、書く前に SD の設定 file（`AUTOPGM\FILE092P.092`）を PC へ写す。初期投入の手順の流れ 3 の中の位置と手順は (1) の lane か手順書の改訂で決める。(3)（TD-779 の 4）UI-08 の最終照合日時の 3 日の警告と、書くたびの SD 設定書込みの案内（UI-08-D5）を外す。UI-08 は最終照合日時の 1 行と、未照合のときの導線を残す。(4)（TD-831）SD の Z004 の精算回数が前回の照合より小さくて照合しなかったときは、SD を読んだその場（売上データ取込みの読み終えた画面）で、照合しなかったことと理由（この SD の精算回数が前回の照合より小さい）を知らせる（33 §16.3 手順 4、45 §45.6a 手順 2a、55 UI-07-D15 (8)）。古い SD とレジの精算回数の戻りはアプリから見分けられないので、文は両方に当たる形にする。(5)（TD-779 の 5）商品の修正で名称・部門・税率を変えたら `plu_dirty=1` にする（30 §4.4 手順 4c）。(6)（TD-779 の 6）Diff と Full を 1 つにするかは、初回の書込みで CV17 の取込みの時間を測ってから決める（plu-export-and-real-csv-verification の PLU-27）。(7) DB の restore の後に消す key は `plu_register_snapshot_at` だけにし、`plu_register_snapshot_settlement_no` は消さない（33 §16.8）。
 - Why: (1) 依っていた runtime が入った。(4) 3 日の警告は日がたったことだけを言い、照合しなかった理由を言わない。照合しなかったことは、その読取りのその場で理由とともに知らせる（D-127）。(5) PLU の file は `名称`・`課税方式`・`部門リンク` を持ち（25 §12）、変えても書き出さないとレジの登録が古いまま残る。(7) restore で戻った精算回数の key は backup の時点の値で、それより古い SD の照合を restore の直後も止める。消すと、次に照合するまで key が無く、どの SD の Z004 でも照合する。最終照合日時を消せば、既存の gate が次に照合するまで書出しを止める。(2)(3)(6) は owner が推奨を採った（台帳に理由の原文は無い）。
@@ -1504,6 +1544,7 @@ Use concise ADR-style entries.
 - Superseded in part by: D-168（(3) の UI-08 の未照合のときの導線。restore の後に書出しが止まっている間は、止まった理由と直し方の文を出す。Guarantee range の (7) の、等しい精算回数の SD では照合せず次の締めの SD まで止まることは残る）
 - Superseded in part by: D-176（(7) の Decision・Guarantee range・Why。restore は照合日時だけを消すのでなく、PLU の記録の 1 組〈`plu_slots` の全行・精算回数・照合日時・待つ印〉を復元の前の DB から引き継ぎ、引き継いだ後に照合日時があれば書出しを止めない。引き継がないときに照合日時を消して次の照合まで止めることは残る）
 - Superseded in part by: owner の判断 2026-12-02（repo 外の回答台帳 TD-1018、[PLU の実機の確かめ](plu-export-and-real-csv-verification.md) の PLU-27）。(6) の CV17 の取込みの時間を計る時点を、初回の書込みから初回の導入の予行（[initial-load-runbook.md](initial-load-runbook.md#plu-の書込みの予行)）に替えた。Diff と Full を 1 つにするかを決める材料にすることは残る。
+- Superseded by: D-194（2026-12-22）。SD 設定、占有、PLU 印、CV17 の測定をやめる。部門は D3 の送信項目に無い。名称・税の照合を新設する。
 
 ## D-161: repo の text の file は新しい clone で LF を既定とし、CSV は bytes のまま持つ（2026-11-20）
 
@@ -1526,6 +1567,7 @@ Use concise ADR-style entries.
 - Guarantee range: (3) の実装までは、画面は検査せずに保存する（0 で今日より前の backup が消える）。(5) の演習は開発用の Windows で行い、店の PC の上での復元は本番の復元（71 §71.13）まで確かめない。
 - Compatibility: docs だけ。(3) の code は backlog の項目の lane が入れる。D-114 の本文は変えない（(7) の Superseded in part の行を D-114 に足した）。D-114 の Revisit の「更新・migration の前の保全を設計するとき」は (4) の R4 の lane で当たる。
 - Revisit: 自動更新を設計するとき（(4)）。店がアプリを閉じる時刻が変わったとき（(6)）。
+- Superseded in part by: D-194（2026-12-22）。控えの期間・写真除外・媒体保全・更新前の備えと演習。②の返品確認を EJ 画面に頼れない。元会計を特定できる代替が要る（X56）。控えの世代数と D12 は別。
 
 ## D-163: 打ち間違えた入出庫の記録の取消は、その記録の movement を無効にして求め直す（逆向きの movement を作らない）（2026-11-20）
 
@@ -1564,12 +1606,13 @@ Use concise ADR-style entries.
 - owner の決定（repo 外の回答台帳 TD-881、2026-11-24。原文の要旨）: 独自コードの廃止と店内コードの導入。JAN コードだけで商品の違いを表現できない、もしくは JAN コードが無いなら店内コードを当てる。方向は今決める（A）。
 - Revisit: レジが先頭 2 の 13 桁をスキャニング PLU として受けないと分かったとき（8 桁の店内コードを試すか、方向を見直す）。店内コードを当てる商品が想定より多く、表で売る手間が運用の負担と分かったとき。
 - Superseded in part by: D-187（Context の「レジは PC の画面に出したバーコードを読み」は誤りで、レジのリーダーは紙を読み画面を読まない。Decision (3) の C1 は、紙のバーコードをレジが読めたまでが分かり、スキャニング PLU として受けたかは未確認。v1.0 の扱い〈TD-461 の C1 の後の判断〉は導入の前の関門 21 にした）
+- Superseded in part by: D-194（2026-12-22）。旧独自コードを戻さず、元 JAN と店内コードを区別。スキャニング PLU の受理を前提にせず、紙を出す対象と読取りを O1・P1 で扱う。キーの規則は D-188。
 
 ## D-166: Z004 の 8 桁 + `EEEEEE` と素の 8 桁を JAN-8 として受け、13 桁の JAN と同じ形で商品に結び在庫を動かす（2026-11-24）
 
 - Superseded in part by: D-188（候補1・F2・PLU）
 
-- Status: accepted（lane の起票は owner の指示 TD-886〈起こせるレーンは起こす〉、前提の事実は 2026-11-24 の訪店〈repo 外の回答台帳 TD-877〉。Plan Packet `docs/plans/2026-11-24-z004-jan8-match.md`。正本は [23](function-design/23-io-z004-parser.md) §13.5 と [31](function-design/31-biz-inventory-service.md) §12.4）
+- Status: superseded（by D-194）（lane の起票は owner の指示 TD-886〈起こせるレーンは起こす〉、前提の事実は 2026-11-24 の訪店〈repo 外の回答台帳 TD-877〉。Plan Packet `docs/plans/2026-11-24-z004-jan8-match.md`。正本は [23](function-design/23-io-z004-parser.md) §13.5 と [31](function-design/31-biz-inventory-service.md) §12.4）
 - Context: 在庫連動の JAN-8 の商品をレジで読んで売ると、Z004 のコードの欄は 8 桁 + `EEEEEE`（14 桁固定幅の右側の `E` の詰め）になる（TD-877）。`normalize_jan` は 13 桁だけを受けたので、その行は `invalid_jan` になり在庫に届かなかった（D-103 (2)）。返品・交換の判定 `z004_moves_stock` も 13 桁だけを受けた（D-148 (2)）。
 - Decision: (1) IO-02 の `normalize_jan` は、前後の空白を除いた値が ASCII 数字 8 桁 + 大文字の `EEEEEE` か素の ASCII 数字 8 桁なら 8 桁の JAN（JAN-8）を返す。8 桁が全部 0 なら `Ok(None)`。他の英字・小文字・`E` が 6 個でない詰め・7 桁・9 桁は `Err`。チェックデジットは見ない（13 桁と同じ）。13 桁・全桁ゼロの手順と §13.4.2 の分類は変えない。(2) `z004_moves_stock` の形の条件を 13 桁か 8 桁にする（候補 1・在庫連動・全桁ゼロでないは今のまま）。返品・交換と Z004 の確定は今までどおり同じ関数を通るので二重に動かさない。(3) D-140 の Revisit の「8 桁の JAN をレジが Z004 にどう書くか」の答えはこの形で、D-140 の決定は変えず、商品 CSV の F2（30 BIZ-01-D10）を 8 桁の `商品コード` に広げることは見送り、D-140 の Revisit を残す。
 - Why: JAN-8 の商品も 13 桁の JAN の商品と同じく、レジの売上と戻しで在庫が動くべきで、D-148 の「Z004 が在庫を動かす商品は返品の保存で動かさない」の判定とそろえる必要がある。素の 8 桁は第 2 欄に出る経路が実機にも code にも見つかっておらず、素の 13 桁を受けるのと同じ扱いにすると `z004_moves_stock` の形の条件と `normalize_jan(s) == Ok(Some(s))` が一致したままになる。
@@ -1577,6 +1620,7 @@ Use concise ADR-style entries.
 - Guarantee range: 10 枠の独自コード（8 桁 + `EEEEEE`）の売上のある行は `invalid_jan` から未登録の JAN の行（`unmatched_product`）に変わり、同じ 8 桁の JAN の商品がアプリにあればその商品の売上・在庫になる（手元の Z004 の数えで、10 種類のどれも在庫管理のシートの 8 桁の値と重ならない。Plan Packet の Design Readiness）。0/0 の枠は BIZ-03 が除外するのでエラーは増えない。レジで JAN-8 を戻した後の Z004 の行は未観測で、自動 test で固定し実機は次の訪店で確かめる。
 - Compatibility: 型・wire・bindings・DB・画面の code は変えない。返品・交換の画面の説明文（63 UI-03-D23）を「JAN が無いか 8 桁でも 13 桁でもない」に直す。D-103 と D-148 に Superseded in part の行を足した。PLU の書出しの 13 桁の制限（25、D-165 の lane）と PLU の空き枠の照合（`parse_plu_register_snapshot`）は変えない。
 - Revisit: レジで JAN-8 を戻した後の Z004 の行が 8 桁 + `EEEEEE` の負の個数でないと分かったとき。PLU の書出しで JAN-8 を書くとき（D-165 の lane）。8 桁の数字の商品コードの商品を CSV で上書きする運用が出たとき、または J4 を a にするとき（D-140 の Revisit）。
+- Superseded by: D-194（2026-12-22）。Z004 の EEEEEE 除去・返品との共通判定を外す。F2 等は D-188 が改訂済み。売上は D2 の対応で扱う。
 
 ## D-170: 導入の前の関門 16 を、入庫の日付の欄の名を「届いた日」にし後から打つときも届いた日を選ぶ案内を置くことで閉じる（届いた日の列・「届いた」の操作・migration を作らない）（2026-11-25）
 
@@ -1588,7 +1632,7 @@ Use concise ADR-style entries.
 
 ## D-168: PLU の書出しの見直しの runtime の技術の決め（migration の形、精算回数の読取り、restore で照合日時を消す位置、Diff の群と confirm の照合、D-052 の C17・C19）と、実機の L3 の当て方（2026-11-26）
 
-- Status: accepted（lane「PLU の書出しの見直しの runtime」、Plan Packet `docs/plans/2026-11-24-plu-redesign-runtime.md`、PR #307。(1)〜(6) はこの lane の技術の決め〈計画の review の裁定〉。(3) の migration で `plu_register_snapshot_at` を消すことは owner の決定〈repo 外の回答台帳 TD-912、2026-11-26〉。(5) の残す商品と理由は owner の決定〈TD-947・TD-951、2026-11-27〉、(3) の restore の後に止まっている間の知らせは owner の決定〈TD-954、2026-11-28〉。(7) は owner の決定〈TD-902、2026-11-25〉で、(8) は TD-902 の物差しの範囲として Coordinator が裁定した〈2026-11-25〉。初回の本番の PLU の書込みの手順書を部門リンクの決め方の後の docs の lane に置くことは TD-896、売り切った廃番の商品の枠の使い回しを後の lane にすることは TD-908）
+- Status: superseded（by D-194）（lane「PLU の書出しの見直しの runtime」、Plan Packet `docs/plans/2026-11-24-plu-redesign-runtime.md`、PR #307。(1)〜(6) はこの lane の技術の決め〈計画の review の裁定〉。(3) の migration で `plu_register_snapshot_at` を消すことは owner の決定〈repo 外の回答台帳 TD-912、2026-11-26〉。(5) の残す商品と理由は owner の決定〈TD-947・TD-951、2026-11-27〉、(3) の restore の後に止まっている間の知らせは owner の決定〈TD-954、2026-11-28〉。(7) は owner の決定〈TD-902、2026-11-25〉で、(8) は TD-902 の物差しの範囲として Coordinator が裁定した〈2026-11-25〉。初回の本番の PLU の書込みの手順書を部門リンクの決め方の後の docs の lane に置くことは TD-896、売り切った廃番の商品の枠の使い回しを後の lane にすることは TD-908）
 - Context: D-117 と D-160 は設計の正本に入っていて、code・migration・bindings・test を合わせる runtime を 1 本の lane で入れた（D-160 (1)）。設計が runtime の lane に預けた決め（migration の版と形、精算回数だけを読む IO-02 の関数、scan で読む Z004 の本数、restore の後処理の位置、D-052 の Contract 行）と、計画の review で見つかった穴（共有 JAN の片方だけの変更を Diff が見逃す、保存の後に直した商品が古い file の confirm で反映済みになる、前の版の app が残した復元の状態で古い照合日時が残る）を決める必要があった。D-073 は UI-08 の operator flow に触れる PR に CV17・レジの実機の L3 を求めていて、行の形を変えないこの lane にも店への訪問が要ることになっていた。
 - Decision: (1) migration（[22 §24](function-design/22-mnt-migration.md) の vP、MNT-03-D25）は `plu_slots` を作り直す。1 つの TX で全行を新しい表へ写し、`release_pending` → `external` の対応づけは写しの `INSERT … SELECT` の `CASE` で行い、同じ TX で、作り直しの前に読んだ行と memory No. ごとに全部の列を NULL を含めて比べ、違えば ROLLBACK する。同じ TX で `app_settings` の `plu_register_snapshot_summary` と `plu_register_snapshot_at` を消す。(2) 精算回数は IO-02 `parse_z004` の `ParseResult.settlement_metadata` から読み、選ぶための関数を IO-02 に足さない。scan は読取りの窓の中の Z004 を全部読み、絞る規則を持たない（37 §37.9 手順 10）。(3) restore は、復元した DB の接続を開いた後・manifest を `committed` にする前に `plu_register_snapshot_at` だけを消し、消せなければ復元を失敗にして元の DB へ戻す（71 §71.7 ステップ 6a、MNT-01-D13）。起動時の補完には削除を足さない（前の版の DB は (1) の migration が消す）。backup の時点と等しい精算回数の SD は、照合日時が無くても照合しない（33 §16.3 手順 2）。その日の照合の後の backup を restore して書出しが止まっている間、UI-08 は止まった理由と直し方（まず今の SD を読む。読んでも書き出せないときは、次の締めの後にもう一度読む。owner の決定 TD-976）を知らせる（`PluRegisterSnapshotSummary` の `has_settlement_no`。33 §16.8、67 §67.9）。(4) Diff の群は、未反映の対象の商品を持つ JAN を候補にし、不一致・代表の行・`target_product_codes` をその JAN の対象の商品の全員で決める（33 §16.4 手順 2・3）。(5) prepare は行ごとに照合の値（IO-04 が file に書くその行の全 11 列の CP932 の byte 列の SHA-256）を返し、confirm は今の商品から同じ値を求め直して、一致する行の商品だけを未反映から外す。一致しない行は、その行の今も対象の商品を、反映済みだった商品も含めて未反映にし、理由（代表の商品が代わった／出力の行の中身が変わった）つきで結果に返す。もう対象でない商品は変えず、返さない。UI-08 がその場で名指しして、理由ごとの文で書き出し直すよう知らせる（33 §16.2・§16.5、41 §17.6、67）。合否はこの byte 列だけで決める。(6) D-052 の C17 を「売上データ取込みの SD の読取りの成功で slot summary と未反映一覧を stale にする」（`registerSdScan`）に置き換え、C19（PLU 対象一括更新）を外す。番号は詰めない（UI_TECH_STACK §2.5）。(7) 実機の L3 の当て方: PLU の file の行の形（IO-04 の出力の header・field・値の形）を変えない lane は、記録のある前の実機の確かめで CV17 の受理を受け、CV17・レジの実機の L3 を置かない。行の形を変える lane は今までどおり置く。D-073 の (3)（UI-08 の operator flow）は開発の build の Windows native L3 で見る（67 §67.12）。(8) 前の実機の確かめが支える範囲: 2026-08-20 の店の PC での L3 の記録（repo 外の回答台帳 L-012）が支えるのは差分の取込みと SD・レジへの設定の転送で、検証の条件は空き枠への追加だった（`docs/plu-export-and-real-csv-verification.md` の「店舗運用から導いた公開設計前提」）。この lane が新しく枠を取るのは空き枠と同じコードの `external` だけで（33 §16.4 手順 5）、空き枠は L-012 で足り、同じコードの `external` の採用は lane の前の main のまま（この lane は変えない）。
 - Why: (1) status の CHECK を 5 値のまま `UPDATE` だけにする案は、撤去した状態を DB が受け続け `released_at` 列も残る。旧い表を `UPDATE` で対応づけると、v5 の partial UNIQUE が `external` を含むので、v5 で保存できる同じ JAN の `release_pending` と `external`・`active` の組で UNIQUE 違反になる。枠（memory No. と JAN の組）が写しで変わると、次の書出しがレジの別の枠を上書きし、レジに書いたものは DB を戻しても戻らないので、同じ TX で枠ごとに確かめる。照合日時を migration で消すのは、前の版の app が復元を終えた DB・復元の途中で止まった DB・`committed` の manifest が読めない DB のどの形でも、起動と復元の open が migration を流してから接続を返すから（起動時の補完に削除を足す案は、manifest が読めないときに通らない経路が残った。計画の closure round 3）。(2) `settlement_metadata` は既にある公開の戻り値で、関数を足さずに読める。読む本数は実測が無く（L3 で遅さを見る）、絞る規則は誤って新しい精算を落とす面を増やす。(3) `committed` の後には元の DB へ戻す経路が無いので、削除の失敗を戻せるのは前だけ。(4) 未反映の商品だけで群を作ると、共有 JAN の片方だけ売価・税率を直したときに不一致を見逃して書き出す。(5) 保存の後に直した商品を古い file で外すと、店主が直した値がレジへ行かないまま反映済みになる（D-160 (5) を update の時点だけで守っても、保存と confirm の間が抜ける）。byte 列で比べると、レジへ行く内容が同じなら外せる（名称の切り詰めで落ちる末尾だけの変更）。(6) Z004 を選ぶ command と一括の対象化が無くなった。(7) 行の形が変わらなければ CV17 が受ける file の形は前の確かめと同じで、訪店を課すと runway が止まる（D-073 の Why と同じ物差し）。
@@ -1597,10 +1641,11 @@ Use concise ADR-style entries.
 - Compatibility: D-117 の (1)(2)(3)(5)(6) と、D-160 の (3) の未照合のときの導線の文のほかの決定は変えない。D-052 の件数と C17・C19、D-073 の適用範囲、D-117 の Compatibility の「CV17 / SR-S4000 の L3 が要る」、D-160 の (3) の未照合のときの導線の文を置き換える（それぞれの `Superseded in part by: D-168` の行）。wire の変更: `PluPreparedRow` の `content_hash`（`row_kind` を外す）、`PluExportConfirmResponse` の `remaining_products`（商品コード・名称・`reason`）、`PluRegisterSnapshotSummary` を `snapshot_at` と `has_settlement_no` に（件数の field を外す）、`PluExportPrepareResponse` の `over_limit_warning`・`ProductWithRelations` の `plu_memory_no`・`ProductSearchQuery` の `plu` を外す、`RegisterSdScanResponse` の `plu_snapshot_skipped_older`、command `import_plu_register_snapshot`・`bulk_set_plu_target` の撤去。UI-08 の復帰状態の旧い形は schema 不一致として捨てる（67 §67.8.1）。migration の後の DB は前の版の app では開けない（22 §24 の「回復」）。
 - Revisit: PLU の file の行の形を変えるとき（(7) の実機の L3 を置き直す）。scan の時間が店の PC で待てない長さになったとき（(2) の読む本数）。restore の後の同じ日の SD で書出しが止まることが店で困るとき（Guarantee range）。照合済みの記録の持ち方を変えるとき（(3)）。
 - Superseded in part by: D-176（(3) の restore の文のうち、消すのが照合日時だけであることと、その日の照合の後の backup を restore すると書出しが止まること。Guarantee range の「D-160 (7) の穴。直さずに受け入れる」「同じ日の backup を restore した後は…止まる」「最初の照合より前に作った backup…」の文と、2 つの「PR #315 で塞ぐ」の文。Revisit の「restore の後の同じ日の SD で書出しが止まることが店で困るとき」。restore の側の位置〈`committed` の前〉・起動時の補完に足さないこと・migration で照合日時を消すこと・1 組を引き継がなかった restore の後に等しい精算回数の SD を照合しないことは残る）
+- Superseded by: D-194（2026-12-22）。PLU 表、精算回数、差分、バイト比較、C17 と CV17 の試験条件を外す。C19 は戻さない。
 
 ## D-172: SD の一括取込みは、最初の商品の登録日以前の精算の Z004 と、取り消した分を含めて同じ hash を一度でも取り込んだ Z004 を項目にしない（Z004 タブは止めない）（2026-12-02）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-922・TD-924・TD-925〈2026-11-26〉。lane「Z004 を SD の一括取込みに入れる runtime（B）」、Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`、PR #310。商品 0 件の扱いと、暦に無い精算日の file を境と比べずに名指しすることは計画の review round 1 の裁定 R1）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-922・TD-924・TD-925〈2026-11-26〉。lane「Z004 を SD の一括取込みに入れる runtime（B）」、Plan Packet `docs/plans/2026-11-26-z004-sd-bulk-b.md`、PR #310。商品 0 件の扱いと、暦に無い精算日の file を境と比べずに名指しすることは計画の review round 1 の裁定 R1）
 - Context: (B) の一括は SD の読取りの窓（今日 − 30 日から）の Z004 を全部試す。初期投入の手順書の流れ 3 の手順 11（TD-678）は「商品を入れた日より前の精算の Z004 は取り込まない」を人が守る手順で、運用開始から約 30 日の間は窓に運用開始の前の Z004 が入り、一括がそれを入れると初期在庫から二重に引く（出所: AI の調べ、2026-11-13）。また窓の中の取込み済みの Z004 は、毎回「取り込みませんでした」の行になる。
 - Decision: [37 §37.10](function-design/37-biz-daily-report-import-service.md) 手順 1 (b) で、一括の時に次の Z004 を項目にせず、結果にも `z004_new_count` にも出さない。(1) 同じ hash の取込みが状態に依らず 1 件でもある（取り消した分を含む。入れ直しは Z004 タブ。TD-925）。(2) `parse_z004` が `Ok` で精算日が暦の検査を通り、最初の商品の登録日（`products.created_at` の最小の日付）以前（登録日の精算も飛ばす。流れ 3 はその日の締めの後に行う。TD-922・TD-924）。(3) 商品が 0 件で、精算日が暦の検査を通る。`parse_z004` の `Err` と暦に無い精算日の file は境と比べず項目にし、32 の拒否の文で名指しする。Z004 タブ（32 の `parse_and_validate`）には当てない（TD-922）。
 - Why: 境の日は商品を入れた日で、PC が書く `created_at` から引け、新しい表や設定を足さずに済む。登録日の精算は初期在庫を数えた後の売上を含みうるが、流れ 3 をその日の締めの後に行うので初期在庫に入っている（TD-924）。取り消した Z004 は店が意図して外したので、一括が毎日入れ直さない（TD-925）。読めない file を黙って消さない（D-127）。取込み済みは問題でないので黙って過ぎてよい。D-149 の Why の「Z004 の取込みが main に無く」はこの後は当たらないが、片付けの規則（Z004 は組に付けて移す）は変えない。
@@ -1608,6 +1653,7 @@ Use concise ADR-style entries.
 - Guarantee range: 「運用開始の前を入れない」は境の日が商品を入れた日であることに依る。流れ 3 の前に試しの商品を作る・登録の時に PC の日付がずれていると境が早くなり、運用開始の前の Z004 が入りうる（流れ 3 の前提の「商品が 0 件」で前者を止める。入った Z004 は手順書の「入れた後に誤りを見つけたら」で取り消せ、取り消した Z004 は (1) で一括が入れ直さない）。形の外れた file は hash を持たず (1) を当てないので、Z004 タブで取り込んだ同じ中身でも一括の結果で読めない file として名指しされる（取り込まず在庫は動かない）。
 - Compatibility: 32 の検査・確定・取消、IO-02 の parse、IO-09 の列挙、D-149 の片付けは変えない。wire は `DailyReportSdScan` の `z004_new_count`・`z004_unreadable_count`、`RegisterSdBulkResponse` の `z004_new_count` と、`RegisterSdBulkSource::Z004`・`ImportedZ004`（45 §45.6c）。
 - Revisit: 境の日を商品の登録と別に持つ要件が出たとき。取り消した Z004 を一括で入れ直したい場面が店で出たとき。
+- Superseded by: D-194（2026-12-22）。最初の登録日以前や既取込みのハッシュで捨てると、導入前営業や未着の売上を失う。日計と在庫を別に照合（X73〜80）。
 
 ## D-174: 復元の通しの演習と PC の入れ替えの手順の owner の決定をまとめる: 演習は予行の日に演習だけの USB で、引越しは同じ版の MSI でレシートの写真と SD の原本の写しを写し、古い PC のアプリの 2 つの folder は照合の後に 14 日業務を続けてから消す（2026-11-30）
 
@@ -1619,6 +1665,7 @@ Use concise ADR-style entries.
 - Guarantee range: 写す物は管理者が folder を写す（写す機能は無い）。古い PC を消した後は、写さなかった `logs/` と WebView の localStorage は戻らない。PC を失ったときは実際に戻した控えの時点まで戻り、DB の外の物は失う。新しい PC には引き継ぐ PLU の照合が無いので、戻した日は、次の締めの後の SD を読むまで PLU を書き出さない（TD-982。TD-975 を改めた）。2 つの folder の外に古い PC に残る物（既定でない保存先・流れ 3 の写し）の扱いは PC そのものの処分と同じく範囲の外。
 - Compatibility: docs だけ。D-162 は変えない（(5) の手順書の中身をここで決めた）。71 §71.13 の本番の復元の中身は変えない。
 - Revisit: DB の外の物を写す機能を入れるとき。
+- Superseded in part by: D-194（2026-12-22）。同じ版の MSI、照合後の再開、写真と演習の保全、旧 PC の保持。④の SD 写し、PLU 待ち、日報フォルダを見直す。旧資料の扱いを明示し、新 PC で再接続と店舗確認（X86・87）。
 
 ## D-175: 画面の振舞いは使い手の操作から自然に期待する結果を正とし、review の指摘で設計を変える直しは owner が選ぶ（2026-11-27）
 
@@ -1640,6 +1687,7 @@ Use concise ADR-style entries.
 - Guarantee range: (a) 復元の前の DB を読むときに SQL の error が出たときと、`plu_slots` の行が欠けていたときは、読めた待つ印の外を引き継がず、D-168 の範囲の穴（経路ア・イ）が残る（TD-966）。(b) restore の後に照合日時がある DB（引き継いだ restore で、復元の前の DB に照合日時があったとき）は、書出しを続けられる。restore の前に最後に読んだ SD と同じ精算回数の SD は照合しない（既に写した観測）。restore の後に照合日時が無い DB（引き継がない restore と、引き継いだ restore で復元の前の DB に照合日時が無かったとき）は、次に照合するまで書出しが止まり、その間 UI-08 が今の知らせ（67 §67.9。精算回数の key があれば snapshot required after restore、無ければ snapshot required）を出す。(c) 新しい PC への restore は引き継ぐものが無い（TD-966）。戻した後は、最初に読んだ SD より後の締めの SD を読むまで書出しが止まる（TD-982）。残る限界は 2 つ: 最初に読んだのが古い SD（レジの今より古い中身）だと、次に今の SD を読んだときに照合が通り、その締めの後に前の PC がレジへ入れた枠を空きと見うる（古い SD の中身を読まなければ起きない）。最初の読取りが遅れると、その読取りの次の締めまで止まる（知らせの文は、まず読むことを案内する）。(d) 未反映に戻すのは印だけで、レジの中身は次の差分を CV17 でレジへ入れるまで backup の後の値のまま。restore の直後は対象の商品が全部未反映で、その後に confirm で外した分を除いて次の差分に出る。backup の後に作った商品（復元した DB に無い）と、復元した DB で対象でない商品のレジの登録は残り、引き継いだ枠は「対象の商品を持たない JAN の枠」（33 §16.6）として残る（アプリは枠を消さない。D-117 (1)）。(e) 開発者が key を消した後（D-117 の Revisit。新しい PC と同じ行に当たり、待つ印が付く）は引き継がない。backup の方が精算回数が大きいとき（別の系列の DB か、新しい PC に戻した後により新しい backup で戻し直したとき）は、待つ印の外を引き継がない。(f) v16 より前の版から更新して最初の照合の前の DB は、精算回数の key が無いまま `reserved` / `active` の枠を持てる（22 §24 の migration は枠を保ち、key を作らない）。この DB からは引き継がない（新しい PC と同じ行に当たる）。店に入る最初の版は #307 より後なので、店の DB では起きない（D-168 の「本番の DB は無い」）。(g) 整数として読めない key を引き継いだ DB は、照合が止まったままで、画面の案内では直らない。開発者が key を直す（TD-966）。
 - Compatibility: D-160 (7) と、D-168 の (3) の restore の文・Guarantee range の該当の文を置き換える（それぞれの `Superseded in part by: D-176` の行）。schema・migration・wire・bindings・UI の文と分岐は変えない。`app_settings` に key `plu_register_snapshot_wait_next_close`（待つ印。行があるかだけを見る）が足される。
 - Revisit: 新しい PC に戻した後に次の締めまで止まることが店で困るとき（D-168 の「restore の後の同じ日の SD で書出しが止まることが店で困るとき」を置き換えて持つ）。restore の直後に対象の商品が全部未反映になることが店で困るとき。
+- Superseded in part by: D-194（2026-12-22）。復元の確定前に必要な記録を保ち、書込み失敗なら復元を失敗にする。PLU 一式、次の締め待ち、全件未反映を外す。予約と占有は D-188、再開は X81〜83。
 
 ## D-179: owner への問いの書き方を CLAUDE.md に置き、Human Gate の提示から並べる順の決まりを外す（2026-11-30）
 
@@ -1662,10 +1710,11 @@ Use concise ADR-style entries.
 - Guarantee range: 「基準日より後の記録は評価に入らない」は記録の日付を信じる（日付を基準日以前にして入れた記録は入る）。基準日に精算が無く次の精算が基準日の売上を含むときは、その分だけ評価額が多く出る（ADR の A1 と同じ形）。初期在庫の選び違えはそのまま評価に入る。届いた後に在庫が実物より少なくなる穴（D-170 が残した）は基準日の時点の在庫にも同じ形で残る。
 - Compatibility: 完了済みの評価額（`total_cost`・`valuation_quantity`・`valuation_cost_price_centi`）は書き換えない。今の在庫の求め直し（写し・要再確認・差異）、操作ログの `difference_count`、入出庫履歴の一覧の棚卸しの業務日付（完了日）と「前回の棚卸し」の表示は変えない。
 - Revisit: O1 の E（翌年の仕入れを問屋の締め日で分ける）の lane を起こすとき。店が基準日の変更か完了の取消を求めたとき。Z004 が精算の中の売上の日時を持つようになったとき（O2）。
+- Superseded in part by: D-194（2026-12-22）。基準日、初期在庫の選択、完了後の差。評価数量は D-178を含めて求める。③④の精算日と欠け、最後の精算を問う条件を、販売日の根拠と未送信の確認に替える（D6・7、X69）。
 
 ## D-183: PLU の占有の照合で照合した締め（精算回数と精算日時）を、SD を読み終えた画面に、精算回数を PLU 書出しの画面に出す（2026-12-03）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-1027・TD-1028。lane「照合した精算回数を画面に出す」、Plan Packet `docs/plans/2026-12-03-plu-snapshot-settlement-no.md`、PR #328。結果の型の形〈`AlreadyCurrent` を分ける・summary に `settlement_no` を足し `has_settlement_no` を残す〉はこの lane の技術の決め〈計画の review の裁定〉。人が照らす相手は PR #323 で精算のレシートに直した〈TD-1055〜TD-1057〉）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-1027・TD-1028。lane「照合した精算回数を画面に出す」、Plan Packet `docs/plans/2026-12-03-plu-snapshot-settlement-no.md`、PR #328。結果の型の形〈`AlreadyCurrent` を分ける・summary に `settlement_no` を足し `has_settlement_no` を残す〉はこの lane の技術の決め〈計画の review の裁定〉。人が照らす相手は PR #323 で精算のレシートに直した〈TD-1055〜TD-1057〉）
 - Context: 初回の本番の PLU の書込み（PR #323）の手順は、レジの占有を「今夜の締め」で照合したことを、精算の前の SD の読取りと、精算の後の最終照合日時の更新と、PC の時計の時刻の控えで間接に確かめていて、この代わりの確かめの周りに計画の review の指摘が続いた。画面に出ていたのは UI-08 の最終照合日時（PC の時計の読取りの時刻）だけで、どの締めの Z004 で照合したかは画面から分からなかった。
 - Decision: (1) BIZ-04 の照合の結果（[33 §16.3](function-design/33-biz-plu-export-service.md) `PluRegisterSnapshotRefresh`）は、照合したとき（`Refreshed`）と、選んだ精算回数が key と等しく照合日時があるとき（`AlreadyCurrent`。今の照合がその締めのもの）に、手順 2 で選んだ 1 本の Z004 の精算回数と精算日時（IO-02 の `settled_at`。読めなければ無し）を返す。照合日時の無い等しい SD・待つ印の分岐・使える Z004 が無い・同じ精算回数で中身の違う Z004・照合の失敗は今のまま値を持たない（O1・O3）。(2) 売上データ取込みの SD を読み終えた画面（[55](function-design/55-ui-csv-import.md) UI-07-D15 (8)）に、照合した・既に照合済みのときだけ、照合した締めの精算日時と精算回数を 1 行で出す（O2）。(3) PLU 書出しの画面の「レジの登録状況: 」の 1 行（[67](function-design/67-ui-plu-export.md) UI-08-D11）に、照合した締めの精算回数を並べる。精算回数は照合日時があるときだけ出す（`PluRegisterSnapshotSummary.settlement_no`。`has_settlement_no` は §67.9 の知らせの場合分けのまま）。精算日時はこの画面に残さない（O2）。(4) 読めない Z004 を照合に使わなかったことを PLU 用に別に知らせない（O4）。
 - Why: 管理者は SD を読み終えた画面の精算日時を、その夜の精算のレシート（最後の精算のレシートの時刻が精算日時と同じ分か 1 分前。repo 外の回答台帳 TD-1055・TD-1056。判定は [初期投入の手順](initial-load-runbook.md#plu-をレジへ書く) の「照合した締めの確かめ」）と照らして、その夜の最後の締めで照合したと判断でき、精算の前の SD の読取りと PC の時計の時刻の控えに頼らない。PLU 書出しの画面の精算回数は SD を読み終えた画面の精算回数と同じ数なので、2 つの画面が同じ締めを指すと分かる。精算回数は既にある key `plu_register_snapshot_settlement_no` が restore の 1 組（D-176）で引き継がれるので、新しい key と restore の変更が要らない。
@@ -1673,6 +1722,8 @@ Use concise ADR-style entries.
 - Guarantee range: D-117 (5)（件数を出さない）と UI-08-D11（1 行）と食い違わない: 出すのは件数でなく照合の入力の識別で、行は 1 行のまま。D-160 (4) の古い SD の知らせの文と出す条件は変えない。精算日時はレジの時計で、照合の選び方（33 §16.3 手順 2）には使わない。精算のレシートと Z004 のメタの日時は同じレジの時計なので、時計が狂っていても締めは見分けられる（TD-1056）。照合した締めの確かめの「揃っている」の基準（精算した人に聞いた最後まで終わった精算の回数と、手元の終わりの印字のあるレシートの枚数が同じ）は、精算した人の申告が正しいことに頼る: 最後のレシートの欠け・申告の 1 回少ない言い違い・その夜の最後の Z004 が読めない（照合は読めた中の最大の前の締めで行われうる。33 §16.3 手順 2）、の 3 つが重なる夜は、前の締めで照合したまま書きうる。これは受容するリスク（TD-1057、2026-12-04。精算ごとにレシートの日時を控える手順は足さない）で、照合は同じ夜の数分前の締めで、その間にレジの PLU の枠は変わらない（店はその場の登録を使わない、TD-133）。`AlreadyCurrent` は同じ読取りの中で最大の精算回数が key と等しいことで決まり、前回の照合の Z004 と内容を比べない: 別々の読取りで同じ精算回数・別の bytes の Z004 が来ると、既に照合済みの行に今回の Z004 の精算日時が出る（Z004 は精算と 1 対 1 で精算回数は締めごとに増える〈[project-memory](project-memory.md) の Z004 の行〉ので店では起きない前提。番号が戻ったときは古い SD〈`SkippedOlder`〉に倒れる）。
 - Compatibility: 照合の規則・選び方・gate・照合の TX・`app_settings` の key・restore・migration は変えない。wire は、CMD-12 の `RegisterSdScanResponse` の `plu_snapshot_skipped_older: bool` を `plu_snapshot`（`kind` で分ける tagged enum。[45 §45.6a](function-design/45-cmd-daily-report-import.md) 手順 2a）に置き換え、`PluRegisterSnapshotSummary` に `settlement_no` を足す（bindings を生成し直す）。
 - Revisit: 精算のレシートの時刻が Z004 の精算日時より 2 分以上前か、後になる例が出たとき、または完了した精算どうしが 1 分以内で続く例が出たとき（TD-1055 では同じ分か 1 分前で、間隔は 2 分以上）。PLU 書出しの画面でも精算日時を見たいと店が求めたとき。
+- Superseded by: D-194（2026-12-22）。SD と PLU の照合日時・回数はなくなる。受付、端末の反映、PC の取得時刻を混同しない（D3・9）。
+
 ## D-178: 翌年の請求になる仕入れを、問屋の年内の境と伝票の日付で棚卸しの評価額から外し、問屋を入庫ごとに持つ（D-075 (6) の「問屋は持たない」を改める）（2026-12-02）
 
 - Status: accepted（lane「棚卸しの評価額から翌年の仕入れを問屋の締め日で外す」、Plan Packet `docs/plans/2026-11-30-stocktake-next-year-purchases.md`、PR #316。導入の前の関門 17 の残り。owner の決定は repo 外の回答台帳 TD-898〈向き E〉・TD-929〈O1-1〉・TD-1008〈O1-2〜O1-7〉・TD-1009〈O1-9〉・TD-1014〈O1-8〉・TD-1015〈伝票の日付の確かめを店へ送らない〉・TD-1019〈計数の画面の案内〉・TD-999〈G17〉。店の答えは TD-916・917・926・963・1013）
@@ -1703,6 +1754,7 @@ Use concise ADR-style entries.
 - Guarantee range: D-148 の Guarantee range のうち、保存と Z004 の確定の間の設定の変更・取込み忘れ・選び違え・`plu_target` を判定に入れないことは、行の単位でそのまま残る（「読んだ行の在庫連動の商品は Z004 で必ず反映する」とは言わない）。選び違えは保存結果と詳細の行の文言で気づけ、直し方は記録の取消と入れ直し（D-163）。「1 つの行の答えは 1 つの値」は DB の NOT NULL・CHECK と BIZ の一意性の検査で保つ。fingerprint の形が変わるので、この版より前に保存した記録と同じ冪等キーをこの版の後に再送すると、再送ではなく `IdempotencyConflict` になる（キーは保存の試行ごとに作り、導入の前なので受け入れる）。詳細の「この保存で反映」は今の有効な movement から読むので、取消済みの記録では出さない（「—」と取消の表示）。案内の「商品名か部門名か」は人が目で見分ける手がかりで、PLU を書いた後の実物の EJ で、読んだ行と部門キーの行の印字の違いはまだ観測していない（切り詰めた名称や部門名と同じ名称の商品では見分けられないことがある）。
 - Compatibility: D-148 の Decision (1) の記録ごとの問いと (3) の結果の列の形を置き換える（D-148 の `Superseded in part by: D-182` の行。D-148 (2) の判定と (4) の条件の意味は残る）。wire は `ReturnCreateRequest`・`ReturnRecordSummary`・`ReturnRecordDetail` から `register_processed` を除き、`ReturnItemInput`・`ReturnRecordDetailItem` に足す。操作ログ（`return_create`）の `detail_json` から `register_processed` の key を除く（答えは `return_items` が持つ。前の版が書いた log の行は書き換えない）。明細を持たない旧い記録の `register_processed` は写す先が無く、migration で消える（在庫の判定に効かない履歴で、導入の前）。記録ごとの答えを書く文書（63 の UI-03-D8・D15・D17・D18・D23 と本文、31 §12.4・§12.8、21 §10.3、44 の create_return・list_returns・get_return_record、`docs/db-design/transaction-tables.md` と `tracking-system-tables.md`、`docs/architecture/` の BIZ-02・CMD-03・UI-03、`docs/ARCHITECTURE.md`、`docs/FUNCTION_DESIGN.md`、65、`docs/diagrams/`、SCREEN_DESIGN、`docs/design-system/02-component-catalog.md`）は同じ PR で合わせた。時点を宣言した図（`docs/inventory_system_erd.html`、schema v12 の時点）と archive・merge 済みの packet は直さない。
 - Revisit: 店が毎行の問いを負担と言ったとき。EJ の明細の行に PLU の番号か JAN が出ると分かったとき、または PLU を書いた後の実物の EJ で読んだ行と部門キーの行の印字の違いを観測したとき（案内の文と、自動の確かめの可否を見直す）。
+- Superseded in part by: D-194（2026-12-22）。手入力で同じ商品と方向の重複を拒む。再送で同じ結果を返し、取消は元の動きで処理。問い・明細列・要求の照合値・結果表示・C5 の依存を見直す。外部明細の同一性と混同しない（D8、X55）。
 
 ## D-184: 右クリックのメニューは WebView2 の `ContextMenuRequested` で元のメニューを切り取り・コピー・貼り付け・すべて選択の 4 項目に絞り、欄の外（`IsEditable` が偽）では出さない（2026-12-03）
 
@@ -1717,7 +1769,7 @@ Use concise ADR-style entries.
 
 ## D-181: 初回の本番の PLU の書込みで、書く前の設定の写しからレジを戻す道を導入の前に試さず、誤りは正しい値で書き直す（2026-12-02）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-1010 の O3。理由の店の事実は TD-992。lane「初回の本番の PLU の書込みを初期投入の手順の流れ 3 に書く」、Plan Packet `docs/plans/2026-12-01-initial-load-plu-write.md`、PR #323）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-1010 の O3。理由の店の事実は TD-992。lane「初回の本番の PLU の書込みを初期投入の手順の流れ 3 に書く」、Plan Packet `docs/plans/2026-12-01-initial-load-plu-write.md`、PR #323）
 - Context: 初回の本番の PLU の書込みは、レジの「SD カード－設定読込」で本体の設定を SD の設定で全部上書きする（[project-memory](project-memory.md) の設定の file の行き来の行）。書く前の SD の設定 file（`AUTOPGM\FILE092P.092`）の写しを取る（D-160 (2)）が、写しからレジの設定を戻す道を実機で試した記録は無い（[PLU の実機の確かめ](plu-export-and-real-csv-verification.md) の PLU-05）。店は今 PLU を使っておらず、PLU を書き換えても店に害は無い（TD-992）。
 - Decision: (1) 写しから戻す道は導入の前に試さない。(2) 書いた後に誤りが分かったら、元資料と違う商品の値だけをアプリで直し、正しい値で書き直すのを主の道にする。(3) 写しから戻す道は、書き直しで直らないときだけの控えとして、試していないことを書いて [初期投入の手順](initial-load-runbook.md#plu-をレジへ書く) の (i) に残す（同じ夜のうち、次の精算の前だけ）。
 - Why: PLU を書き換えること自体の害は無い（TD-992）ので、誤りは正しい値で書き直せば足り、戻す道を導入の前に確かめる要が小さい。
@@ -1725,6 +1777,7 @@ Use concise ADR-style entries.
 - Guarantee range: 書き直しで直らず控えから戻すときは、試していない道に頼る。控えは次の精算回数を持ち、戻したときにレジの精算回数が戻るかは確かめていない（戻ると照合が止まる、D-160 (4)）ので、同じ夜のうち（次の精算の前）だけ使う。上書きが PLU の外の設定にも及ぶことは変わらない。これらは受容するリスク。
 - Compatibility: docs だけ（手順書の (i)）。runtime・DB・画面は変えない。
 - Revisit: 書き直しで直らない誤りが店で出たとき。写しから戻す道を実機で試す機会ができたとき。
+- Superseded by: D-194（2026-12-22）。設定の写しと次の精算までの書直しを外す。Square の復旧試験を省く根拠にしない（D3・11）。
 
 ## D-180: 受入台本は第 2 版に置き換え、1 つの file に 2 部で持つ: 第 1 部は開発用の Windows の合成のデータで記録した MSI にだけ効く配布判定の入口、第 2 部は店の PC で PLU を書いた夜の次の営業日の締めに見る（2026-12-04）
 
@@ -1746,6 +1799,7 @@ Use concise ADR-style entries.
 - Guarantee range: 第 1 部は合成の SD（layout A の Z004）で確かめ、店の実物の Z004 の形の違いは第 2 部が受け持つ。第 2 部の「売った商品の在庫が減る」は、売った品が PLU に載り、JAN で 1 つの商品に引き当たり、在庫連動であるときだけ言える（共有 JAN の群・JAN を使わない品・小数の数量で売った品・部門キーで売った品は在庫連動の外か、Z004 で在庫に効かない）。2 つ以上の独立した異常が重なったときだけ起きる道は第 2 部の判定で塞がない（TD-1094）: (a) レジの時計が進み、前夜の Z004 が最初の日の日付を持ち、その日の写しの保存も失敗したとき、(b) 最初の日にレシートがそろわずに送り、かつその締めの照合が食い違っていたとき。
 - Compatibility: docs と合成の SD の道具（`src-tauri/src/io/l3_fixtures.rs` の cfg(test) の module）だけ。runtime・DB・画面は変えない。初期投入の流れ 3 の前提に第 1 部の PASS の 1 句を、(h) に第 2 部を引く 1 文を足した。
 - Revisit: 店へ入れる MSI の作り方や配布の記録の形が変わったとき。
+- Superseded in part by: D-194（2026-12-22）。開発 Windows の合成試験と店での普段の売上を分ける。合格は記録した同じ MSI だけ。③⑥⑧の Z004 のための間隔、PLU 設定日の翌営業日、締めの判定を見直す（D11）。
 
 ## D-185: ハーネスの文書を review なしで直せる道にし、保護の範囲を helper に定義し、review の終わり方と closure の本数を改める（2026-12-07）
 
@@ -1806,6 +1860,7 @@ Use concise ADR-style entries.
 - Why: owner の原文「導入の前に店内コードの lane を入れるよ、これなくして完成はないね」（TD-1106）。誤った前提が残ると、表の作り方と訪店の手順が画面を前提に組まれる（訪店の Issue #289 は 2026-12-08 に訂正の comment つきで閉じた）。
 - Alternatives: 今のまま導入して後で足す（TD-1106 の選択肢。共有 JAN の群と JAN の無い品が在庫連動の外のまま導入になる。2026-12-07 の在庫の Excel〈TD-1138〉を Coordinator が数えると、商品コードの無い行は 97）。
 - Revisit: lane の実機の確かめで、レジが先頭 2 の 13 桁をスキャニング PLU として受けないと分かったとき（D-165 の Revisit と同じ）。
+- Superseded in part by: D-194（2026-12-22）。元 JAN 共有と JAN なしの両方を導入前に確かめる。旧リーダーの紙だけの観測を引き継がない。共有色は画面選択、紙は JAN なしが前提。P1 の結果に従う（O1）。
 
 ## D-188: 共有元JANとJANの無い商品の店内コード（2026-12-09）
 
@@ -1822,14 +1877,16 @@ Use concise ADR-style entries.
 - 追決定（2026-12-13、TD-1365〜1367。未実装）。誤登録したJANの訂正と正しい商品の登録を先に進められる。訂正に関係する番号について、締めの画面で「この締めの後から新しい対応でよい」と一度だけ確認する。分からなければ後に回せる。古い精算を後で取り込む場合があるため、[商品別の精算](function-design/32-biz-csv-import-service.md)の順で判定する。確認した締め自体を含め、それ以前の影響しうる売上は、訂正後の品に自動で付けない。
 - 追決定（2026-12-13、TD-1380、商品一覧の並び順）。同じ元JANの品も別々に数え、検索結果を含め、指定した項目と向きで商品ごとに並べる。同じ元JANを隣に寄せると、在庫数の昇順でも1個、20個、別商品の2個と並ぶため。元JANで各品を探せること、共有番号の候補確認、PLUと印刷の規則は保つ。
 - Revisit: [相殺の訂正手順](Plans.md#製品の未決判断)は未決。 ②のCV17での削除・導入予行の初回紙読取り、集約行の帰属、控えからの採番回復を実機で確かめる。元JAN訂正の案はReadyでownerに示す。
+- Superseded in part by: D-194（2026-12-22）。既存キー・予約・占有・回復時に飛ばす幅、番号入り CSV の確認、棚卸しの明示選択、品ごとの並び。締め単位の帰属、番号訂正の境、PLU 削除、紙の対象を再設計。品の履歴を守り、相殺で色別の動きを失わない（D2・5・11、X82・83）。
 
 ## D-189: 元JANのない品の PLU 対象の既定と商品一覧の「レジ」（2026-12-10）
 
-- Status: accepted（owner の決定、repo 外の回答台帳 TD-1251・TD-1252、2026-12-10）
+- Status: superseded（by D-194）（owner の決定、repo 外の回答台帳 TD-1251・TD-1252、2026-12-10）
 - Decision: 新規で明示指定がなければ、元JANのない品は店内コードがあっても PLU 対象を `0` とする。元JANのある品（共有群を含む）は有効な販売番号なら `1`。フォームの操作と CSV の `1` / `0` を優先し、上書きの空欄は既存値を保つ（30 BIZ-01-D2）。「商品と在庫」は「レジ」列に「載せる」「載せない」を文字で示し、両者を絞り込める。切替は商品修正で 1 品ずつ行う（50 UI-01a-D10〜D12）。
 - Why: D-117 (2) は段階導入の道具を不要とした。元JANのない品は部門キーでも売れ、ラベルを貼った品から店内コードでの販売に移る（TD-1159）。その途中でどの品を載せるか見分けるため、列と絞り込みを戻す。未反映はホームの通知バーと PLU 書出し画面で確認する。
 - Alternatives: 空欄を一律に対象にすると、部門キーで売る品まで書き出す。載せない品を事前に聞きそろえる案は、貼付けの進み具合に応じて対象を決める運用に合わない。一括切替はラベルを数品ずつ貼る間は不要とした。必要になれば見直す（Coordinator 案）。
 - 出所: owner の決定 TD-1250〜TD-1252。廃番時のレジ登録の注記と導線は関門 20（TD-1253・TD-852）。着手から merge までの方針は TD-1254。
+- Superseded by: D-194（2026-12-22）。PLU 対象の既定・CSV 列・一覧の対象表示と絞り込みをやめる。送信の状態と値札後の選択は別の意味（D3）。
 
 ## D-190: 文書の変更で対応表と設計の整合性を直接検査する（2026-12-14）
 
@@ -1870,3 +1927,11 @@ Use concise ADR-style entries.
 - Guarantee range: helper は PR の base の版で動き（D-099）、新しい保護はこの決定の merge の後の PR から効く。印の検査は packet なしの道でだけ動く。新しい文書の最初の見出し 2 より前の普通の行は helper が止めず、PR を作る前の委任の確かめは Coordinator の手順に依る（入口の file の印の外と同じ残り方で、D-185 の Guarantee range のとおり）。一覧と本文の言い方が食い違う道は残るが、どちらも印の中なので、変えるには R3 が要る。移した D-147 の全文・review の読む範囲の細部・判定の前の実測の文は印の外にあり、review が実測を書いたかを helper は確かめない。
 - Compatibility: helper の record の形・gate の判定・`PROTECTED_PATH`・classifier は変えない。helper で変えたのは保護の定義の付け替え（`APPROVAL_DOC`、`approval-boundaries` の置き場、`approval-entry` の追加）だけ。DEV_WORKFLOW の `stop-cases` と AGENTS.md の `no-patching-boundaries` は「AGENTS.md の Decision and Approval Boundaries」を名で引き、その節は AGENTS.md に残って本文へ link するので、どちらの印の範囲の本文も変えない。既存の試験で変えたのは、`DEFINED` の期待に新しい文書を足す行と、普通の文を挿す所を Commands の末尾へ移す行だけ。
 - Revisit: AGENTS.md が 200 行に近づいたとき。一覧と本文の言い方が食い違うという指摘が出たとき。owner の承認や PASS を表す record を、その承認か PASS の無いまま書いた事例が出たとき（helper で pointer の中身を確かめるかを見直す）。
+
+## D-194: 会計は Square、商品と在庫の台帳はアプリ（2026-12-22）
+
+- Status: accepted（TD-1560・1562・1568・1578・1620〜1623）
+- Decision: [レジを替える設計](adr/2026-12-18-square-register.md)に従う。先に店の仕事を定め、旧レジが必要とした手順は、その理由が今も残るときだけ引き継ぐ。会計は一度で済ませ、金額、品と数量の単位、実際の出入り、訂正と計数の順に確かめる。
+- Why: 売上を打ち直すと、同じ代金や返品を二度数えうる。販売を一つに特定できても、単位や計数との先後が分からなければ、正しい在庫は決まらない。結果が変わる未解決の分だけ示す。
+- Alternatives: 旧帳票の再現、二つのレジの常用、両側からの無条件な上書きを採らない。商品と会計のどちらを直したか分からなくなるためだ。過去の決定に付けた置換の印は新設計に適用する。入口を切り替えるまでは現在の版の契約を守る。
+- Revisit: 端末の試し、店の確認、残る危険への判断で前提が変わるとき。未確認の方式や残る危険の受入れはこの決定に含めない。

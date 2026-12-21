@@ -1,4 +1,6 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。以下は入口を切り替えるまでの旧機種用で、新しい作業の根拠にしない。L11 で外す前に、同じ失敗を検出する試験を引き継ぐ。
 > **入力ドキュメント**: [ARCHITECTURE.md](../ARCHITECTURE.md), [architecture/io-task-specs.md §IO-08](../architecture/io-task-specs.md), [ADR 棚卸しの数の置き場と在庫の求め直し SPEC-STK-CNT-D11](../adr/2026-10-16-stocktake-count-placement.md)（EJ は在庫に使わない。D-118）, [ADR 棚卸しと後着売上の時点証拠 SPEC-STK-TIME-D5（superseded）](../adr/2026-09-18-stocktake-time-evidence.md#spec-stk-time-d5-ejの完全と商品を判定可能を分ける), [23-io-z004-parser.md](23-io-z004-parser.md), [37 §37.11](37-biz-daily-report-import-service.md)（EJ の取込みと控えの閲覧。BIZ-08-D9、D-121）
 
 ## IO-08: EJパーサー

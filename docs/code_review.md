@@ -1,5 +1,7 @@
 # Code Review Overlay
 
+レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。旧レジの形式に対応する確認は、会計・支払い・返金の照合、数量の単位、重複と再開、商品送信の結果に読み替える。審査の条件は変えない。
+
 Use this alongside [quality/review-checklist.md](quality/review-checklist.md). The checklist defines the inventory-specific categories; this file defines review discipline and escalation.
 
 ## Source Order

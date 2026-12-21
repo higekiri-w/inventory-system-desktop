@@ -1,5 +1,7 @@
 # テーブル定義（マスタ）
 
+> [D-194](../adr/2026-12-18-square-register.md)。商品キー、番号の予約と重複防止を残す。旧レジの枠を送信済みの根拠にしない。販売単位との対応と比較済みの値を項目ごとに保存する。
+
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2・D4・D8・D9）の商品の側。以下の既存カラム表は現行スキーマを記す。旧 ADR（時点証拠）の `stock_revision`・`pos_sync_disabled_revision` は足さない。(a)（ADR SPEC-STK-CNT-D12）で入ったのは 1・2 つ目の項目（写しの 3 列は migration v9〈[22 §19](../function-design/22-mnt-migration.md)〉、写しを書くのは `biz::stock_ledger` の `recompute_stock` だけ）。3・4 つ目の項目（在庫連動を始める検査と共有 JAN の不変条件）は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で入った。

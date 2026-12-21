@@ -81,6 +81,8 @@ D-191 の新商品は登録確定時だけ棚卸し対象に加える。受取�
 
 ### UI-10-D4: 確定は常時確認ダイアログ、結果画面は total_cost が主役
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締めを起点とする判定を替える。評価に響く保留と未送信を確かめ、完了直前にも再判定する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 [共有元JANの相殺に関する追加要件](35-biz-stocktake-service.md#完了spec-stk-cnt-d6)（TD-1361、未実装）。締め後の実数の確認が必要な品だけを示す。棚卸しを完了しても、内訳不明の[商品別の売上・返品](55-ui-csv-import.md#箱の売上と返品交換の確認)は未解決に残す。
 
 - **決定**: 確定 CTA「棚卸しを確定する」は 1 個（DSR-01）。押下時は**常に**確認ダイアログを挟む（title「棚卸しの確定」+ warning Alert「確定すると取り消せません」、本文「入力した内容で棚卸しを確定します。」と最後の精算の問い）。
@@ -277,6 +279,8 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 | 0 件表示 | `patterns/EmptyState`。「この条件に一致する商品がありません」+ フィルタ解除導線。**filter-empty reset action**（2026-08-03 batch B、[02-component-catalog.md](../design-system/02-component-catalog.md) ⑥）: 部門フィルタ / 未入力のみ toggle のいずれかが既定値以外、かつ結果 0 件のときのみ「絞り込みを解除」ボタンを表示し、押下で部門フィルタ / 未入力のみ toggle / `page` をすべて既定値へ戻す（`page` は `StocktakeSearch` の既存 param、既定 1）。既定値のまま 0 件（棚卸し明細が実在しない）のときは表示しない。 |
 
 ## 73.7 確定フロー
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締めを起点とする判定を替える。評価に響く保留と未送信を確かめ、完了直前にも再判定する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 1. 確定 CTA「棚卸しを確定する」を押すと常に `confirming_complete` へ遷移する（UI-10-D4）。
 2. ダイアログ title「棚卸しの確定」+ warning Alert（`AlertTitle`「確定すると取り消せません」+ 本文「入力した内容で棚卸しを確定します。」と「基準日の最後の精算（締め）を取り込みましたか。取り込む前に完了すると、その精算の売上は棚卸しに入りません」）と、基準日の入力・「基準日より後の入出庫と精算は評価額に入りません」・12/31 以外の確認・初期在庫の品ごとの選択（UI-10-D4）を表示し、基準日を選び（12/31 以外は確認を入れ、問われた品を全部選び、翌年の分の読取りが成功してから）「確定する」で `complete_stocktake({ stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })`、「キャンセル」で `counting` に戻る（選んだ基準日・確認・選択は残る。開き直すと翌年の分を読み直す。UI-10-D4）。

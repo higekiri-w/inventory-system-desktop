@@ -205,6 +205,8 @@ fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error>
 
 ### 71.7 restore_backup
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠と締め待ちを外す。控えから失われた訂正、未反映分、USB の保護を検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: バックアップファイルからDBを復元する。DB接続を新しいものに切り替える
 
 **シグネチャ**:
@@ -700,6 +702,8 @@ struct OffsiteMediumView { label: String, drive_root: String, newest_copy: Optio
 **エラーハンドリング**: `NotRemovable` / `RegisterSd` / `StateUnreadable` / `Redirected` / `BackupDirIsMediumFolder` / `MarkerUnsupported` は何も書かない（どれも手順 4 の書込みより前に判定する。`last_failure` にも残さない）。媒体の folder・目印の書込みの失敗は `OffsiteError::Io`（媒体の空きなしは `StorageFull`）。PC 側の状態の file の書込みの失敗は、空き不足を含め `Io`（`StorageFull` は 43 の文が「USB メモリの空き」を名指すので媒体に限る）。
 
 #### 71.11.3 媒体を探す（内部）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠と締め待ちを外す。控えから失われた訂正、未反映分、USB の保護を検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 - `GetLogicalDrives` で drive 文字を並べ、`GetDriveTypeW` が `DRIVE_REMOVABLE` の root だけを見る。root に `CASIO\SR500_550_4000` があれば見ない（MNT-01-D10。§71.11.2 手順 3 と同じく、drive 文字の root と固定した実体の root の両方で見る）。目印が `format` 1 で読めて、その `medium_id` が PC 側の状態の `media` にある root だけを「用意済みの媒体」とする（目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体には書かない）
 - 媒体の入っていない読取り機・読めない root は黙って飛ばす（探すたびに error にしない）

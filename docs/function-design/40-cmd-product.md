@@ -74,6 +74,8 @@ BizError → CmdError の変換ルール:
 
 #### 商品の表（CMD-01、REQ-101・103、D-191）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠と送信の印を新しい照合結果に替え、登録・検索と商品の番号を保つ。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 ```rust
 fn lookup_product_number(state: State<AppState>, number: String) -> Result<Vec<ProductWithRelations>, CmdError>
 fn create_product_batch(state: State<AppState>, req: ProductBatchRequest) -> Result<ProductBatchResult, CmdError>
@@ -137,6 +139,8 @@ fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bo
 **処理ステップ**: biz::product_service::toggle_discontinue()を呼ぶ
 
 #### search_products コマンド
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠と送信の印を新しい照合結果に替え、登録・検索と商品の番号を保つ。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **処理ステップ**: biz::product_service::search_products()を呼ぶ。PLU の移行 filter（`ProductSearchQuery.plu`）は D-117 (2) で撤去した（古い payload に残った `plu` は無視する）。D-189 の「レジ」は`plu_target?: boolean | null`（`supplier_id` と同じく省略可。省略または null は絞り込みなし） を BIZ-01 経由で IO-01 に渡す。`supplier_id` / `include_unassigned` は UI-14 の取引先 filter としてそのまま BIZ-01 wrapper を通し、抽出判断は IO-01 が所有する（SPEC-PRVB-D1）。
 
@@ -340,5 +344,7 @@ fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_pa
 - 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。30 §4.8 の条件で同一の写しを再利用するときだけ一覧を増やさない。元CSVが同じでも既存の写しの内容が変わっていれば、別の写しを作る。
 
 #### bulk_set_plu_target コマンド（CMD-01-D4。D-117 (2) で撤去）
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。枠と送信の印を新しい照合結果に替え、登録・検索と商品の番号を保つ。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 商品一覧の絞り込みに一致する全件の PLU 対象化（段階導入の道具）は撤去した（[30 §4.9.1](30-biz-product-service.md)。command・specta の登録・bindings・UI・test も無い）。

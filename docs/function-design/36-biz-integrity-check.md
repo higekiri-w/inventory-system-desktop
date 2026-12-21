@@ -2,6 +2,8 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。(a) で実装済み）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算順を使わず、在庫の求め直しと同じ記録と判定で検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2）と D-051 の Superseded in part（D-118）。この節の全部が (a)（ADR SPEC-STK-CNT-D12）で入り、§21.2〜§21.7 を同じ契約に直した（b1 で、`derive_stock` が精算の窓を持つことと、最後の項目の共有 JAN の違反の一覧を足した。ほかの項目の形は変わらない）。
 
 - `run_integrity_check` は、各商品の写し（`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`）と、[31](31-biz-inventory-service.md) の `derive_stock`（`recompute_stock` と同じ規則で、写しを書かない読取りの関数）が求める値を比べ、違う商品を返す。写しは在庫を動かす全ての TX で求め直すので、違いは不具合か DB の外からの編集でだけ起きる。

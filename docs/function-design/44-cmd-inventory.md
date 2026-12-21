@@ -239,6 +239,8 @@ struct ReceivingRecordWithSupplier {
 
 #### create_return
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。レジで読んだかの入力を廃し、元の明細、訂正、在庫の出入りを区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 **関数要求**: 返品・交換記録を作成する。明細ごとに、その行の register_processed（レジでその品のバーコードを読んだか）と商品の設定から BIZ が決めた明細の在庫を更新する（[31](31-biz-inventory-service.md) §12.4、D-148、D-182）
 
 **シグネチャ（Tauriコマンド）**:
@@ -360,6 +362,8 @@ struct ReturnRecordSummary {
 ### 23.6 CMD-04: 手動販売出庫コマンド群
 
 #### create_manual_sale
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。レジで読んだかの入力を廃し、元の明細、訂正、在庫の出入りを区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: 手動販売出庫を記録する。PLU登録済み警告を含む2段階確認フロー対応
 
@@ -917,6 +921,8 @@ include_discontinued: bool   // true=廃番含む、false=廃番除外
 ---
 
 #### list_movements
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。レジで読んだかの入力を廃し、元の明細、訂正、在庫の出入りを区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 **関数要求**: 商品別の在庫変動の履歴（movement と計数）をフィルタ付きでページング取得する。計数（`stock_counts`）は movement を作らないので、商品の movement と計数を 1 つの履歴に混ぜ、並びの鍵の順で返す（D-118 の b2。[ADR](../adr/2026-10-16-stocktake-count-placement.md) SPEC-STK-CNT-D1・D12 と [65](65-inventory-record-traceability.md) の D-118 の節の 1 つ目の項の CMD-06 の側。2026-10-23、b2 の起票で決めた）
 

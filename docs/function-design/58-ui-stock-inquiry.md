@@ -359,6 +359,8 @@ export function useStockInquiry(params: {
 
 #### CSV 取込み後の invalidation（`useCsvImportFlow.ts` への追加）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算の取込みだけに頼らず、会計の再取得・訂正後にも在庫を読み直す。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 `commands.commitCsvImport` / `rollbackCsvImport` が成功したときは、D-052-C8/C9 の SSOT helper を適用する。`stockInquiryRoot()` は、list / detail をまとめて無効化する prefix factory だ。ただし、mutation の集合の具体的な列挙は、`src/lib/invalidation-contract.ts` だけに置く。
 
 ### 58.6 純関数（テスト対象 4 + factory 1）

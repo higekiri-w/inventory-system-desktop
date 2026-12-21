@@ -64,6 +64,8 @@ UI-00 は、4 つの useQuery と、そこから計算する派生値で構成�
 
 #### 派生値（`useHomeSummary` 内で計算）
 
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締めの案内を最終取得と未確認の表示に替える。照会は回線がなくても使える。 この節の旧機種用の条件を新しい作業の根拠にしない。
+
 | 派生値 | 計算 | 計算箇所 |
 |---|---|---|
 | `outOfStockCount` | `countStockStatus(lowStock).outOfStock` | `lib/count-stock-status.ts` 純関数を `useHomeSummary` から呼び出し（D-1）|
@@ -167,6 +169,8 @@ function computeYesterday(): string {
 ---
 
 ### 53.4 利用者操作フロー
+
+> [D-194](../adr/2026-12-18-square-register.md) で替わる。締めの案内を最終取得と未確認の表示に替える。照会は回線がなくても使える。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 ui-task-specs.md §UI-00 にある業務的な概要は、ここに **重複させない**（`memory/frontend-function-design-granularity.md` の規定）。本書は、実装の詳細寄りの内容に限定する。
 

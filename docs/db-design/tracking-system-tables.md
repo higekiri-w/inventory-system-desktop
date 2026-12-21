@@ -1,5 +1,7 @@
 # テーブル定義（在庫追跡・棚卸し・システム）
 
+> [D-194](../adr/2026-12-18-square-register.md)。精算の並びに代えて実測に含めた明細と訂正の根拠を残す。完了時の評価を後から書き換えない。
+
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D3・D9・D10）の保存の形。配布の単位 (a)（ADR SPEC-STK-CNT-D12）の列・表・index と移行は migration v9（[22 §19](../function-design/22-mnt-migration.md)、`src-tauri/src/db/schema_v9.rs`）で今の schema にある。b1 の分（下の各節に書く）は migration v11（[22 §20](../function-design/22-mnt-migration.md)、`src-tauri/src/db/schema_v11.rs`）で入った。
