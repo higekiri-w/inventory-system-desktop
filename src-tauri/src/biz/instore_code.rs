@@ -51,9 +51,20 @@ pub(crate) fn resume_issue_after_restore(
             },
         )?;
     }
-    instore_code_repo::skip_after_restore(conn, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP)?;
+    let expected =
+        instore_code_repo::skip_after_restore(conn, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP)?;
     system_repo::delete_setting(conn, ISSUE_WAIT_KEY)?;
     system_repo::delete_setting(conn, ISSUE_BASELINE_KEY)?;
+    // 一部の枝番だけが進まなかったり、次の照合でもう一度進めたりしないよう、同じ TX で確かめる。
+    if instore_code_repo::read_allocation(conn)? != expected
+        || system_repo::has_setting(conn, ISSUE_WAIT_KEY)?
+        || system_repo::has_setting(conn, ISSUE_BASELINE_KEY)?
+    {
+        return Err(crate::db::DbError::QueryFailed(
+            "発番の再開で採番表か発番待ちを正しく更新できませんでした".to_string(),
+        )
+        .into());
+    }
     Ok(())
 }
 

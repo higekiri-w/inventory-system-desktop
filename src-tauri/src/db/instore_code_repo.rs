@@ -514,7 +514,7 @@ pub(crate) fn read_allocation(conn: &DbConnection) -> Result<AllocationTables, D
 }
 
 /// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）。予約・仲間・次の値の書込みは行数を確かめない。
-/// 呼出し側が、書いた後に一式を読み直して確かめる（71 §71.7 手順 6a の 5）
+/// 呼出し側が、同じ TX の最後に一式を読み直して確かめる（71 §71.7 手順 6a の 8）
 pub(crate) fn replace_allocation(
     conn: &DbConnection,
     tables: &AllocationTables,
@@ -559,13 +559,14 @@ pub(crate) fn list_reservations(conn: &DbConnection) -> Result<Vec<Reservation>,
     Ok(rows)
 }
 
-/// 商品があるか
-pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<bool, DbError> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM products WHERE product_code = ?1)",
-        params![product_code],
-        |row| row.get(0),
-    )?)
+/// 不変キーごとの（店内コード、元JAN）。復元では書込み前に欠落品と戻す番号を決め、最後に読み直す。
+pub(crate) type ProductNumbers =
+    std::collections::HashMap<String, (Option<String>, Option<String>)>;
+
+pub(crate) fn read_product_numbers(conn: &DbConnection) -> Result<ProductNumbers, DbError> {
+    let mut stmt = conn.prepare("SELECT product_code, instore_code, jan_code FROM products")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// 予約の発行先の商品の番号が空なら、予約の番号を戻す（71 §71.7 手順 6a の 6）。
@@ -644,11 +645,17 @@ pub(crate) fn find_product_code_by_instore_code(
 }
 
 /// 復元の後の再開（33 §16.3）: 各仲間の次の枝番と店の次の仲間番号を進める（上限で止める。使い切りは発番の側が拒む）
+/// 呼出し側が待ちと基準を消した後に照合できるよう、進めた後にあるはずの一式を返す。
 pub(crate) fn skip_after_restore(
     conn: &DbConnection,
     branch_skip: i64,
     group_skip: i64,
-) -> Result<(), DbError> {
+) -> Result<AllocationTables, DbError> {
+    let mut expected = read_allocation(conn)?;
+    expected.next_group_no = (expected.next_group_no + group_skip).min(MAX_GROUP_NO + 1);
+    for (_, next) in &mut expected.groups {
+        *next = (*next + branch_skip).min(MAX_BRANCH_NO + 1);
+    }
     conn.execute(
         "UPDATE instore_code_groups SET next_branch_no = MIN(next_branch_no + ?1, ?2)",
         params![branch_skip, MAX_BRANCH_NO + 1],
@@ -656,7 +663,8 @@ pub(crate) fn skip_after_restore(
     write_one_row(
         conn,
         "次の仲間番号",
-        "UPDATE instore_code_sequence SET next_group_no = MIN(next_group_no + ?1, ?2) WHERE id = 1",
-        params![group_skip, MAX_GROUP_NO + 1],
-    )
+        "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
+        params![expected.next_group_no],
+    )?;
+    Ok(expected)
 }

@@ -633,7 +633,7 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
     }
 }
 
-/// 71 §71.7 ステップ 6a の 4〜7: 書出し識別値を消し、採番の 1 組を決め、割当を検査して欠落品の一覧を残し、
+/// 71 §71.7 ステップ 6a の 4〜8: 書出し識別値を消し、採番の 1 組を決め、割当を検査して欠落品の一覧を残し、
 /// 戻した控えの作成日時を売上の取込みの印に書く。戻り値は（控えの採番表からの再開の途中か〈発番待ち〉、欠落品の一覧）
 fn carry_instore_record(
     tx: &DbConnection,
@@ -641,9 +641,14 @@ fn carry_instore_record(
     allows_pair: NumberPairRule,
     backup_created_at: &str,
 ) -> Result<InstoreCarry, DbError> {
-    let set = |key: &str, value: Option<&str>| match value {
-        Some(value) => db::system_repo::upsert_setting(tx, key, value),
-        None => db::system_repo::delete_setting(tx, key),
+    let mut numbers = instore_code_repo::read_product_numbers(tx)?;
+    let mut settings = Vec::new();
+    let mut set = |key, value| {
+        settings.push((key, value));
+        match value {
+            Some(value) => db::system_repo::upsert_setting(tx, key, value),
+            None => db::system_repo::delete_setting(tx, key),
+        }
     };
     // 4. 全対象を未反映に戻すので、復元直前・控えのどちらの書出しの確認も使わない
     set(PLU_EXPORT_ID_KEY, None)?;
@@ -664,12 +669,6 @@ fn carry_instore_record(
         None => (backup_tables.carry_csv_lines(None), Some("1"), None),
     };
     instore_code_repo::replace_allocation(tx, &tables)?;
-    // trigger の RAISE(IGNORE) などで書込みが error なしに 0 行で終わっても、予約や対応の欠けた採番表を公開しない（手順 8 へ）
-    if instore_code_repo::read_allocation(tx)? != tables {
-        return Err(DbError::QueryFailed(
-            "採番表を書き戻した結果が、採った一式と違います".to_string(),
-        ));
-    }
     set(ISSUE_WAIT_KEY, wait)?;
     set(ISSUE_BASELINE_KEY, baseline)?;
     // 6. 割当の検査: 同じキーで番号が空なら戻す。一致は保つ。不一致・欠落は予約を残す（入口の割当検査が拒む）
@@ -685,7 +684,7 @@ fn carry_instore_record(
         });
     // 照合の鍵は〈不変キー、店内コード〉の組（番号が同じでもキーが違えば別の行）
     for candidate in reserved.chain(current.known.iter().cloned()) {
-        if instore_code_repo::product_exists(tx, &candidate.product_code)? {
+        if numbers.contains_key(&candidate.product_code) {
             continue;
         }
         let same = |entry: &&mut RestoreMissingProduct| {
@@ -724,6 +723,17 @@ fn carry_instore_record(
         {
             continue;
         }
+        // 戻す値は更新前の状態から決める。既に番号が違う品と、控えに無い品はそのまま残す。
+        if let Some((instore, _)) = numbers.get_mut(&reservation.product_code) {
+            instore.get_or_insert_with(|| reservation.instore_code.clone());
+        }
+        for held in &before {
+            if let NumberUse::Jan(key) = held {
+                if let Some((_, jan)) = numbers.get_mut(key) {
+                    *jan = None;
+                }
+            }
+        }
         for (product_code, name) in
             instore_code_repo::clear_jan_code(tx, &reservation.instore_code)?
         {
@@ -754,12 +764,26 @@ fn carry_instore_record(
     set(RESTORE_JAN_CLEARED_PRODUCTS_KEY, Some(&json))?;
     // 7. 復元のたびに書く（控えの DB に残っていた値は読まずに置き換える。使う人が空にしていても、戻し直せば同じ値が入る）
     set(RESTORE_SALES_REIMPORT_SINCE_KEY, Some(backup_created_at))?;
+    // 8. trigger が一部の書込みをエラーなしで無視しても、途中の結果を公開しない。
+    if instore_code_repo::read_allocation(tx)? != tables {
+        return Err(DbError::QueryFailed(
+            "採番表を書き戻した結果が、採った一式と違います".to_string(),
+        ));
+    }
+    if instore_code_repo::read_product_numbers(tx)? != numbers {
+        return Err(DbError::QueryFailed(
+            "復元した商品の店内コードか元JANが、戻すはずの値と違います".to_string(),
+        ));
+    }
+    for (key, value) in settings {
+        if db::system_repo::get_setting(tx, key)?.as_deref() != value {
+            return Err(DbError::QueryFailed(format!(
+                "復元時に設定 {key} を正しく更新できませんでした"
+            )));
+        }
+    }
     // 待ちの間（控えの採番表から始めて、まだ再開していない）は、戻し直しでも剥がす案内を返す
-    Ok((
-        db::system_repo::has_setting(tx, ISSUE_WAIT_KEY)?,
-        missing,
-        jan_cleared,
-    ))
+    Ok((wait.is_some(), missing, jan_cleared))
 }
 
 /// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
@@ -3973,20 +3997,17 @@ mod tests {
         );
     }
 
-    /// 控えに、`table` への INSERT を error なしに 0 行で終わらせる trigger を入れてから戻す。復元は `Recovered` で
-    /// 止まり、その理由に `reason` がある。戻り値は、開き直した元の DB
-    fn restore_ignoring_inserts(
+    /// 控えに故障を入れ、指定した理由で復元が止まることを確かめて、開き直した元の DB を返す
+    fn restore_with_trigger(
         conn: DbConnection,
         backup: &Path,
         db_path: &Path,
-        table: &str,
+        trigger: &str,
         reason: &str,
     ) -> DbConnection {
         rusqlite::Connection::open(backup)
             .unwrap()
-            .execute_batch(&format!(
-                "CREATE TRIGGER ignore_inserts BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
-            ))
+            .execute_batch(&format!("CREATE TRIGGER inject_failure {trigger} END;"))
             .unwrap();
         match restore_backup(conn, backup, db_path, allows_pair) {
             Err(RestoreError::Recovered(message)) => {
@@ -4013,11 +4034,11 @@ mod tests {
             2
         );
 
-        let reopened = restore_ignoring_inserts(
+        let reopened = restore_with_trigger(
             conn,
             &backup,
             &db_path,
-            "instore_code_csv_lines",
+            "BEFORE INSERT ON instore_code_csv_lines BEGIN SELECT RAISE(IGNORE);",
             "準備の対応を書けませんでした",
         );
 
@@ -4039,11 +4060,11 @@ mod tests {
         let before = instore_code_repo::read_allocation(&conn).unwrap();
         assert!(before.is_initial());
 
-        let reopened = restore_ignoring_inserts(
+        let reopened = restore_with_trigger(
             conn,
             &backup,
             &db_path,
-            "instore_code_reservations",
+            "BEFORE INSERT ON instore_code_reservations BEGIN SELECT RAISE(IGNORE);",
             "採番表を書き戻した結果が、採った一式と違います",
         );
 
@@ -4052,6 +4073,145 @@ mod tests {
             before
         );
         assert_eq!(count(&reopened, "SELECT COUNT(*) FROM products"), 0);
+    }
+
+    // REQ-901 / REQ-907、71 §71.7 手順 6a・8。控えでは発行先の番号が空で、他の 2 品の元JAN が古い。
+    fn check_assignment_recovery(trigger: &str) {
+        let (dir, db_path, mut conn) = csv_store();
+        let j = jan(167);
+        seed_jan_product(&conn, "N-1", Some(&j), false);
+        let backup = take_backup(&conn, &dir.path().join("backup"));
+        {
+            let source = rusqlite::Connection::open(&backup).unwrap();
+            for key in ["旧1", "旧2"] {
+                seed_jan_product(&source, key, Some(&instore(1, 1, 1)), false);
+            }
+        }
+        prepare_copy(&mut conn, &two_colors(&j, "訂正前")).unwrap();
+        let numbers = |db: &DbConnection| {
+            dump(
+                db,
+                "SELECT product_code, instore_code, jan_code FROM products ORDER BY product_code",
+            )
+        };
+        let before = (
+            numbers(&conn),
+            instore_code_repo::read_allocation(&conn).unwrap(),
+        );
+        let reopened = restore_with_trigger(conn, &backup, &db_path, trigger, "店内コードか元JAN");
+        assert_eq!(
+            (
+                numbers(&reopened),
+                instore_code_repo::read_allocation(&reopened).unwrap()
+            ),
+            before
+        );
+    }
+
+    #[test]
+    fn test_restore_assignment_req901_ignored_number_recovers_current_db() {
+        check_assignment_recovery(
+            "BEFORE UPDATE OF instore_code ON products WHEN OLD.product_code = 'N-1'
+             BEGIN SELECT RAISE(IGNORE);",
+        );
+    }
+
+    #[test]
+    fn test_restore_assignment_req901_ignored_jan_clear_recovers_current_db() {
+        check_assignment_recovery(
+            "BEFORE UPDATE OF jan_code ON products WHEN OLD.product_code = '旧2'
+             BEGIN SELECT RAISE(IGNORE);",
+        );
+    }
+
+    #[test]
+    fn test_restore_assignment_req901_wrong_number_at_end_recovers_current_db() {
+        // 最後の設定を書くときに別の番号へ変えた場合も、書込みの行数や空欄の検査だけでは分からない。
+        check_assignment_recovery(&format!(
+            "AFTER INSERT ON app_settings WHEN NEW.key = '{RESTORE_SALES_REIMPORT_SINCE_KEY}'
+             BEGIN UPDATE products SET instore_code = '{}' WHERE product_code = 'N-1';",
+            instore(1, 9, 1)
+        ));
+    }
+
+    #[test]
+    fn test_restore_wait_req907_ignored_write_rolls_back_reconcile_and_retries_once() {
+        // REQ-907 / 33 §16.3。枝番の一部、次の仲間番号、待ち、基準のどれが残っても照合ごと戻す。
+        use crate::biz::plu_export_service::{
+            refresh_plu_register_snapshot_from_sd, tests::snapshot_bytes,
+            PluRegisterSnapshotRefresh,
+        };
+        let (_dir, _, mut conn) = csv_store();
+        prepare_copy(&mut conn, &two_colors(&jan(167), "赤")).unwrap();
+        instore_code_repo::accept_assignment(&conn, 2, 950).unwrap();
+        db::system_repo::upsert_setting(&conn, ISSUE_WAIT_KEY, "1").unwrap();
+        db::system_repo::upsert_setting(&conn, ISSUE_BASELINE_KEY, "50").unwrap();
+        let sd = [snapshot_bytes("0051", &[(217, JAN_X.to_string())])];
+        let state = |conn: &DbConnection| {
+            (
+                instore_code_repo::read_allocation(conn).unwrap(),
+                plu_record(conn),
+                [ISSUE_WAIT_KEY, ISSUE_BASELINE_KEY].map(|key| setting(conn, key)),
+                count(conn, "SELECT COUNT(*) FROM operation_logs"),
+            )
+        };
+        let before = state(&conn);
+        for (event, reason) in [
+            (
+                "UPDATE ON instore_code_groups WHEN OLD.group_no = 1",
+                "発番の再開",
+            ),
+            (
+                "UPDATE ON instore_code_sequence",
+                "次の仲間番号を書けませんでした",
+            ),
+            (
+                "DELETE ON app_settings WHEN OLD.key = 'instore_issue_wait'",
+                "発番の再開",
+            ),
+            (
+                "DELETE ON app_settings WHEN OLD.key = 'instore_issue_baseline'",
+                "発番の再開",
+            ),
+        ] {
+            conn.execute_batch(&format!(
+                "CREATE TEMP TRIGGER ignore_resume BEFORE {event} BEGIN SELECT RAISE(IGNORE); END;"
+            ))
+            .unwrap();
+            let result = refresh_plu_register_snapshot_from_sd(&mut conn, &sd);
+            assert!(
+                matches!(&result, Err(BizError::DatabaseError(err)) if err.to_string().contains(reason)),
+                "{event}: {result:?}"
+            );
+            assert_eq!(state(&conn), before, "{event}");
+            conn.execute_batch("DROP TRIGGER ignore_resume").unwrap();
+        }
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd).unwrap(),
+            PluRegisterSnapshotRefresh::Refreshed(_)
+        ));
+        assert_eq!(instore_code_repo::next_group_no(&conn).unwrap(), 1_003);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT next_branch_no FROM instore_code_groups WHERE group_no = 1"
+            ),
+            103
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT next_branch_no FROM instore_code_groups WHERE group_no = 2"
+            ),
+            1_000
+        );
+        let resumed = state(&conn);
+        assert_eq!(resumed.2, [None, None]);
+        assert!(matches!(
+            refresh_plu_register_snapshot_from_sd(&mut conn, &sd).unwrap(),
+            PluRegisterSnapshotRefresh::AlreadyCurrent(_)
+        ));
+        assert_eq!(state(&conn), resumed);
     }
 
     /// 赤（商品コードも元JAN も空の 1 品）を準備・確定した DB の控えを、同じ DB に戻す。戻り値は赤の商品コード
