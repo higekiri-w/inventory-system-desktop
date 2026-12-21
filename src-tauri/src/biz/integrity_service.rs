@@ -289,36 +289,15 @@ pub fn fix_integrity(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::init_database;
     use crate::db::inventory_repo::{self, MovementType, NewMovement};
     use crate::db::product_repo::{self, NewProduct};
-
-    fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let conn = init_database(db_path.to_str().unwrap()).unwrap();
-        (dir, conn)
-    }
+    use crate::db::test_support::{new_product, setup_test_db};
 
     fn seed_product(conn: &DbConnection, product_code: &str, stock_quantity: i64) {
         let product = NewProduct {
-            instore_code: None,
-            product_code: product_code.to_string(),
-            jan_code: None,
             name: format!("商品{}", product_code),
-            department_id: 1,
-            supplier_id: None,
-            selling_price: 500,
-            cost_price_centi: 300,
-            tax_rate: "10".to_string(),
-            maker_code: None,
             stock_quantity,
-            stock_unit: "pcs".to_string(),
-            is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
+            ..new_product(product_code)
         };
         product_repo::insert_product(conn, &product).unwrap();
     }

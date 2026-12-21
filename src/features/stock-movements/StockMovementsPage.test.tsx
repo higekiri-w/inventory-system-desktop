@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState, type ReactNode } from "react";
 
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
 import { commands } from "@/lib/bindings";
 import type { MovementRecord, StockDetail, StockHistoryItem } from "@/lib/bindings";
 import { scrollPageToTop } from "@/lib/page-scroll";
@@ -37,32 +38,12 @@ function renderWithClient(ui: ReactNode) {
 
 function makeStockDetail(overrides: Partial<StockDetail> = {}): StockDetail {
   return {
-    product: {
+    product: makeMockProductWithRelations({
       product_code: "BT0002",
-      jan_code: "4901234567890",
-      instore_code: null,
       name: "ボタン #02",
-      department_id: 1,
-      supplier_id: null,
-      selling_price: 120,
-      cost_price_centi: 80,
-      tax_rate: "10",
-      maker_code: null,
       stock_quantity: 3,
-      stock_unit: "pcs",
-      is_discontinued: false,
-      plu_dirty: false,
-      plu_exported_at: null,
-      plu_target: false,
-      pos_stock_sync: true,
-      created_at: "2026-01-01T10:00:00",
-      updated_at: "2026-01-01T10:00:00",
       department_name: "ボタン",
-      supplier_name: null,
-      stock_recheck: false,
-      stock_range_low: null,
-      stock_range_high: null,
-    },
+    }),
     last_receiving_date: "2026-06-01",
     last_sale_date: "2026-06-20",
     ...overrides,

@@ -5,10 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands, type ReceivingRecordDetail } from "@/lib/bindings";
-import {
-  makeMockProductWithRelations,
-  makeMockStockDetail,
-} from "@/features/stock-inquiry/lib/test-fixtures";
+import { makeMockProductWithRelations } from "@/features/products/lib/test-fixtures";
+import { makeMockStockDetail } from "@/features/stock-inquiry/lib/test-fixtures";
 import { routeTree } from "@/routeTree.gen";
 
 vi.mock("@tauri-apps/api/window", () => ({

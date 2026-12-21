@@ -22,9 +22,9 @@ pub fn write_newer_schema_db(path: &std::path::Path) -> i64 {
     newer
 }
 
-/// テスト用に商品を1件挿入するヘルパー
-pub fn seed_product(conn: &DbConnection, product_code: &str) {
-    let product = NewProduct {
+/// テスト用の商品の既定値。test ごとに意味のある値だけを `NewProduct { field: v, ..new_product(code) }` で替える
+pub fn new_product(product_code: &str) -> NewProduct {
+    NewProduct {
         instore_code: None,
         product_code: product_code.to_string(),
         jan_code: None,
@@ -42,8 +42,12 @@ pub fn seed_product(conn: &DbConnection, product_code: &str) {
         plu_exported_at: None,
         plu_target: true,
         pos_stock_sync: true,
-    };
-    product_repo::insert_product(conn, &product).unwrap();
+    }
+}
+
+/// テスト用に商品を1件挿入するヘルパー
+pub fn seed_product(conn: &DbConnection, product_code: &str) {
+    product_repo::insert_product(conn, &new_product(product_code)).unwrap();
 }
 
 /// 在庫つきの商品の fixture が、写しと同じ値の初期在庫の movement を入れるヘルパー（Matrix T3・T4）
