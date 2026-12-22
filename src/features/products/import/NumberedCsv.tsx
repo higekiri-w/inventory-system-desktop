@@ -28,6 +28,8 @@ export function countNumbers(text: string): number {
 export interface NumberedCsvPrepareProps {
   /** 店内コードが要る行（元の CSV の行番号）。空なら、番号を変えずに照合と写しの保存だけを行う */
   needsNumberLines: number[];
+  /** 控えを戻したことのある DB（読めなかったときも真）。要採番の行があれば直し方の案内を出す（UI-01c-D21） */
+  restoredBefore: boolean;
   hasOverwrite: boolean;
   isReselecting: boolean;
   isPreparing: boolean;
@@ -43,6 +45,7 @@ export interface NumberedCsvPrepareProps {
 /** 元CSVの対象外番号は準備せずに取り込むときも照合する（UI-01c-D8）。 */
 export function NumberedCsvPrepare({
   needsNumberLines,
+  restoredBefore,
   hasOverwrite,
   isReselecting,
   isPreparing,
@@ -81,6 +84,23 @@ export function NumberedCsvPrepare({
             このCSVには店内コードが入っていて、新しく店内コードが要る行はありません。「番号入りCSVを準備」を押すと、番号を変えずに写しを作り、全部の行を元のCSVと照らし合わせます。写しは一覧に残り、「USB
             などへ書き出す」で保存できます。元のファイルは変わりません。
           </p>
+        ) : null}
+        {needsNumberLines.length > 0 && restoredBefore ? (
+          <section
+            className="space-y-2 rounded-md border p-4 text-sm"
+            aria-labelledby={`${fieldId}-restored`}
+          >
+            <h3 id={`${fieldId}-restored`} className="font-semibold">
+              控え（バックアップ）を戻した後に、前にも準備したCSVを選んだとき
+            </h3>
+            <p>
+              控えを戻すと、前に準備したCSVと番号の対応が失われることがあります。商品コードもJANコードも空の行は、同じCSVでも新しい番号が付くことがあります。その行の品がもう登録されているときは、そのまま取り込むと、同じ品がもう
+              1 つ登録されることがあります。
+            </p>
+            <p>
+              商品コードもJANコードも空の行で、品がもう登録されているものは、「商品検索・一覧」でその品の商品コードを確かめて、元のCSVの「商品コード」の欄に書いてください。「一括インポート」に戻り、「ファイルを選択」で直したCSVを読み込んでください。その行が「既存商品との重複」に出るか確かめてください。「エラー行」に出たときは、その行の案内に従ってください。対象外行の外部番号を入力していた場合は、もう一度入力してください。まだ登録していない品の行は、そのままで構いません。「インポート実行」を押す前に、画面上部の「新規候補」の件数が、今回新しく登録する品の数と合うか確かめてください。
+            </p>
+          </section>
         ) : null}
         {previousInput ? (
           <Alert>
