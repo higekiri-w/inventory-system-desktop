@@ -55,6 +55,13 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 | 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178、migration v19） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
+| 26 | register_reads | レジの会計 | REQ-401 | レジの読取りの始まり・ページの保存・読み終わり（26〜32 は設計済み・未実装。D-194 の L4a） |
+| 27 | register_documents | レジの会計 | REQ-401 | レジから読んだ会計・支払い・返金の記録 |
+| 28 | sales | レジの会計 | REQ-401, 501, 502 | 完了した会計 |
+| 29 | sale_lines | レジの会計 | REQ-202, 401, 501, 502 | 会計の行。渡した行と戻った行、行の結論 |
+| 30 | sale_moves | レジの会計 | REQ-202, 401 | 行が動かした品と数 |
+| 31 | sale_payments | レジの会計 | REQ-401, 501, 502 | 成立した受取と返金 |
+| 32 | store_answers | レジの会計 | REQ-203, 401 | 店が直した品・数・売れた日 |
 
 ---
 
@@ -70,6 +77,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 | PLU slot | [db-design/plu-tables.md](db-design/plu-tables.md) | plu_slots、PLU snapshot 用 app_settings key |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, return_records/items, manual_sales/items, disposal_records/items, transfer_records/items |
 | POS連携 | [db-design/pos-tables.md](db-design/pos-tables.md) | csv_imports, csv_import_errors, daily_report_imports, daily_report_summary_lines, daily_report_payment_lines, daily_report_department_lines, B-1/B-2パース仕様, sale_records, ej_records |
+| レジの会計（設計済み・未実装） | [db-design/register-tables.md](db-design/register-tables.md) | register_reads, register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stocktake_in_year_receivings, stock_counts, operation_logs, app_settings |
 
 ---
@@ -98,8 +106,9 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 ### 日時書式規約（指摘#18対応）
 - `*_date` カラム: YYYY-MM-DD（日付のみ。例: sale_date, receiving_date, disposal_date）
 - アプリが記録する日時: YYYY-MM-DDTHH:MM:SS（日時。例: created_at, updated_at, imported_at）
+- レジの会計から受けた日時（設計済み・未実装）は UTC で持ち、日の列だけを日本の日付にする。書式は [レジの会計](db-design/register-tables.md) に従う。
 - 原資料から取得する日時は原資料の精度を保つ。`csv_imports.settled_at` と `ej_records.printed_at` の書式は [POS の各表定義](db-design/pos-tables.md) に従う。
-- タイムゾーン: ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
+- タイムゾーン: 上のレジの会計の日時を除き、ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
 - settlement_dateはYYYY-MM-DD（精算日は日付単位）
 
 ### D-6: 入出庫記録・在庫変動追跡の完成形（2026-06-27 追加）

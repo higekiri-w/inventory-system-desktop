@@ -525,6 +525,207 @@ fn export_sales_csv(
 | INV-1: quantity符号規約 | sale_records.quantity を売上帳票視点でそのまま返す（+販売/-返品）。符号変換しない |
 | INV-4: is_voided の使用範囲 | WHERE is_voided = 0 で voided レコードを除外。voided を操作する処理は持たない |
 
+### 19.8 会計の芯（設計済み・未実装。D-194 の L4a）
+
+レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。通信・画面・command は持たず、切替（L10）までは旧い集計（§19.3〜19.5）に混ぜない。表は [レジの会計](../db-design/register-tables.md)、外の決まりは [SPEC-SQ-D4・D5・D8・D9](../adr/2026-12-18-square-register.md) にある。
+
+同じ文書に置くのは、日と月の売上を求める所を最後に 1 つにするためだ。L7 で画面と紙をこの節へ替え、L11 で上の節を消す。
+
+#### 置き場所
+
+```
+src-tauri/src/
+  io/register_document.rs      -- adapter が渡す型だけ。io は biz を呼べないので、ここに置く
+  db/register_sales_repo.rs    -- 7 つの表の読み書き。符号・日・品の判断をしない
+  biz/register_sales/
+    mod.rs      -- 読取りと店の答えの入口、settle
+    outcome.rs  -- 行の結論（DB を読まない）
+    book.rs     -- 集計する日の決まりと、期間の和
+    stock.rs    -- 在庫の側へ渡す読取り
+```
+
+レジを差し替える trait、レジを選ぶ設定、レジの種類の欄は作らない。
+
+#### adapter が渡す型
+
+```rust
+pub struct RegisterDocument {
+    pub external_id: String, pub version: Option<i64>, pub updated_at: String, pub body: DocumentBody,
+}
+pub enum DocumentBody { Sale(SaleBody), Payment(PaymentBody), Refund(RefundBody) }
+
+pub struct SaleBody {
+    pub state: SaleState,             // Open | Completed | Canceled
+    pub completed_at: Option<String>, // Completed なら必ずある
+    pub late_entry: bool,             // 紙から後で打った印
+    pub lines: Vec<LineBody>,
+}
+pub struct LineBody {
+    pub line_id: String,              // 会計の中で一意
+    pub direction: Direction,         // HandedOver | Returned
+    pub original: Option<OriginalLine>, // Returned だけ。会計の番号と、分かれば行の番号
+    pub item_id: Option<String>,      // レジ側の商品の番号。金額だけなら None
+    pub name: String, pub jan: Option<String>,
+    pub quantity: String, pub unit: RegisterUnit, // レジの書いた文字のまま。Count | Meter | Other(名前)
+    pub amount_yen: i64, pub discount_yen: i64,   // 割引の後の税込額と、割引額。どちらも 0 以上
+}
+pub struct PaymentBody {
+    pub state: MoneyState,            // Pending | Settled | Failed
+    pub sale_id: Option<String>, pub amount_yen: i64, pub method: Option<PaymentMethod>, // None = 不明
+    pub offline: bool, pub device_at: Option<String>, // オフラインの印と端末の時刻
+}
+pub struct RefundBody {               // amount_yen は 0 以上。負にするのは settle
+    pub state: MoneyState, pub sale_id: Option<String>, pub amount_yen: i64, pub method: Option<PaymentMethod>,
+}
+pub enum PaymentMethod { Cash, Card, Voucher, Other(String) }
+```
+
+日時は RFC 3339 の文字で受ける。今の `chrono` は serde の機能を入れていないので、依存を変えずに JSON へ書くためだ。レジの状態の名前、版の付き方、行の番号を一意にすること、紙の印の見分け方は、adapter が片付けてから渡す。
+
+#### 在庫の側へ渡す型
+
+```rust
+pub struct LineKey { pub sale: String, pub line: String }
+pub struct DaySpan { pub from: Option<NaiveDate>, pub to: NaiveDate } // None = 始まりが分からない
+pub struct SaleEffect {              // 会計と品ごとに 1 つ
+    pub sale: String, pub lines: Vec<LineKey>, pub first_no: i64,
+    pub product: String, pub delta: i64, pub day: DaySpan,
+}
+pub struct OpenSale {
+    pub sale: String, pub line: Option<LineKey>, // 会計全体が未決なら None
+    pub first_no: i64, pub day: DaySpan, pub reason: AskReason, pub options: Options,
+}
+pub enum Options { NotNarrowed, OneOf(Vec<Vec<(String, i64)>>) } // 空の組 = 在庫は動かない
+pub struct ReadRun { pub no: i64, pub after_check: Option<i64>, pub finished: bool }
+pub struct ReadCoverage { pub runs: Vec<ReadRun>, pub unreadable: Vec<DaySpan> }
+```
+
+`AskReason` は、`sale_lines.ask_reason` の 5 つに、`LostAnswer`（消えた訂正を選んでいない）と `ConflictingRecord`（記録の新旧が決まらない）を足した 7 つ。
+
+#### 決まり
+
+**SPEC-REG-D1 保存と、新旧の決め方。** 1 ページを 1 つの transaction で保存する。どれか 1 件でも失敗したら、そのページは何も残らない。同じ番号の記録がすでにあれば、次の順で決める。
+
+| 読んだ内容 | 扱い |
+|---|---|
+| 新しい（両方に版があって違えば版、ほかは更新日時で比べる） | 置き換え、もう片方の内容を消す |
+| 新しいが、終わった状態から未完了・待ちへ戻る | 反映した内容を保ち、`rival_body` に置く |
+| 新旧が同じで、欠けた欄だけが違う | ある方の値で補う。後で欠けても消さない |
+| 新旧が同じで、値が食い違う | 反映した内容を保ち、`rival_body` に置く |
+| 古い | 何も変えない |
+| 番号を指定して単件で読み直した内容（古くなければ） | 上の 2 つの食い違いも含めて置き換え、もう片方の内容を消す |
+
+返金の `settled_at` だけは、古い内容からも「成立と読んだうちで一番早い更新日時」を取る。
+
+**SPEC-REG-D2 行の結論。** 店の答えがあれば、それに従う。無ければ次の順で決める。符号を決めるのはここだけだ（INV-1a）。
+
+| 行 | 結論 |
+|---|---|
+| 渡した行で、商品の番号が無いか、品との対応が無い | 未決（`unknown_item`） |
+| 戻った行で、元の行の番号がある | 元の行の結論をたどる。元の行が動かない行なら動かない。元の行がまだ無い、未決、品が 1 つに決まらないときは未決（`original_undecided`） |
+| 戻った行で、元の行の番号が無く、商品の番号がある | その番号の品。対応が無ければ未決（`unknown_item`） |
+| 戻った行で、どちらも無い（金額だけの返金） | 動かない |
+| 品は決まったが、個か cm の整数に直せない、0、単位の種類が違う | 未決（`quantity_mismatch`） |
+| 直した数量が `MAX_LINE_QUANTITY` を超える | 未決（`quantity_too_large`） |
+| 同じ元の行を指す返品の合計が、渡した数を超える | 超えた行だけ未決（`over_returned`） |
+| ほか | 渡した行は負、戻った行は正で動く |
+
+- 数量は、小数の末尾の 0 を落としてから、今ある `parse_hundredths` で 100 倍の整数にする。長さはそのまま cm、個数は 100 で割り切れる値だけを受ける。丸めない（SPEC-UNIT-D2〜D4）。
+- 返品どうしの順は、完了の日時、会計の番号、行の番号で決める。届いた順は使わない。
+- 上限は 1 行の数量だけで見る。在庫の和が大きすぎても、どの行のせいかは選ばない。
+- 未決でも額は入る。
+
+**SPEC-REG-D3 品と部門。** 額を集計する品は、行が動かした品が 1 つならその品。未決でも、商品の番号から品が分かればその品にする。戻った行は、元の行が分かれば元の行の品と部門を使う。店が「在庫は動かない」と答えた行と、2 件の品を答えた行は、品を決めない。部門は、行の品が初めて決まったときの商品の部門を写し、品が同じ間は動かさない。
+
+**SPEC-REG-D4 受取の額。** 会計の行の和（戻りは負）が正なら、それが受け取るはずの額になる。成立した支払いの和が足りなければ、差を支払方法の分からない受取（`unlisted`）として入れる。支払いの和のほうが多ければ、支払いの額をそのまま使い、差は行の側に作らない。会計がまだ届いていない返金も、その日の額から引く。会計がまだ届いていない支払いは入れない。
+
+**SPEC-REG-D5 売れた日の幅。** 上から先に当たるものを使う。
+
+| 会計 | 幅 |
+|---|---|
+| 店の日の答えがある | その日だけ |
+| 紙から後で打った | 始まりは不明、終わりは記録した日 |
+| 端末の時刻が無いオフラインの支払いがある、または端末の日が記録した日より後 | 記録した日の 3 日前（端末の日がそれより早ければその日）〜記録した日 |
+| 端末の日が分かるオフライン | 一番早い端末の日〜記録した日 |
+| ほか | 記録した日だけ |
+
+3 日は、オフラインの注文が最長 72 時間送られないことがあるという公式の文書による。現金にも当たるかは P2 で確かめ、違えばここを直す。
+
+**SPEC-REG-D6 集計する日（店主の答えを待つ仮の決まり）。** `book` という 1 つの関数だけが決める。
+
+1. 会計の日は、店の日の答えがあればその日。紙から打った会計は、答えがあるまで日を決めない。オフラインの会計は、端末の日が 1 つにそろい、記録した日より後でなければその日、ほかは日を決めない。残りの会計は記録した日。
+2. 記録した日に成立したお金は、会計の日と一緒に動く。別の日に成立した返金は、成立した日に入る。
+3. 渡した行がある会計は、全部の行を会計の日に入れる。
+4. 戻った行だけの会計は、返金が成立した額だけを、返金の日に商品と部門から引く。行の番号の順に、行の額まで引く。数量と割引は、その行の額を初めて引いた日に 1 回だけ引く。
+5. 日が決まらないお金は、日計に入れず、記録した日の「日が決まらない額」に 1 回だけ出す。
+
+店主の答え（Q-405、記録した日と実際の日のどちらに入れるか）が違えば、`book` とその試験だけを直す。求めた日は保存しないので、移すデータは無い。
+
+**SPEC-REG-D7 店の答え。** 行への答えは、動いた品と数の 0〜2 件。1 件なら渡した行は負、戻った行は正。2 件なら違う品で、片方が負、片方が正。品は登録済みで、数の絶対値は 1 以上 `MAX_LINE_QUANTITY` 以下。日の答えは、記録した日より後を断る。答えを保存すると、同じ行の `lost` は選び終えたものとして取り消す。
+
+#### 関数
+
+```rust
+pub(crate) type ItemLinks = HashMap<String, String>; // レジ側の商品の番号 → product_code。L3 の表ができるまで引数で受ける
+pub(crate) enum ReadBy { List, Id }                  // 一覧で読んだ・番号を指定して単件で読んだ
+
+pub(crate) fn begin_read(conn: &DbConnection, after_check: Option<i64>) -> Result<i64, BizError>;
+pub(crate) fn receive(conn: &mut DbConnection, run: i64, by: ReadBy, docs: Vec<RegisterDocument>, links: &ItemLinks) -> Result<i64, BizError>;
+pub(crate) fn finish_read(conn: &DbConnection, run: i64, mark: &str, unreadable: &[DaySpan]) -> Result<(), BizError>;
+pub(crate) fn last_mark(conn: &DbConnection) -> Result<Option<String>, BizError>;
+
+pub(crate) fn answer_line(conn: &mut DbConnection, line: &LineKey, moves: &[(String, i64)], links: &ItemLinks) -> Result<i64, BizError>;
+pub(crate) fn answer_day(conn: &mut DbConnection, sale: &str, day: NaiveDate) -> Result<i64, BizError>;
+pub(crate) fn withdraw_answer(conn: &mut DbConnection, answer: i64, links: &ItemLinks) -> Result<(), BizError>;
+
+pub(crate) fn settle(tx: &Transaction, sales: &BTreeSet<String>, page: Option<i64>, links: &ItemLinks) -> Result<(), BizError>;
+fn book(sale: &BookedSale) -> Vec<Entry>;            // DB を読まない
+
+pub(crate) fn sales_between(conn: &DbConnection, from: NaiveDate, to: NaiveDate) -> Result<SalesTotals, BizError>;
+pub(crate) fn sale_effects(conn: &DbConnection, product: Option<&str>) -> Result<Vec<SaleEffect>, BizError>;
+pub(crate) fn open_sales(conn: &DbConnection) -> Result<Vec<OpenSale>, BizError>;
+pub(crate) fn read_coverage(conn: &DbConnection) -> Result<ReadCoverage, BizError>;
+```
+
+**receive**: (1) 渡された記録を全部検査する。番号が空、日時が読めない、額が負、完了なのに完了の日時が無い、行の番号が会計の中で重なる、渡した行に元の行がある、のどれかなら `ValidationFailed`。(2) transaction を始め、ページの行を足して番号を得る。始まりの無い読取りと、もう終わった読取りは断る。(3) 1 件ずつ SPEC-REG-D1 で保存し、内容が変わった会計を集める。支払い・返金が指す会計が変われば、前の会計と新しい会計の両方を集める。(4) `settle` を呼ぶ。(5) 確定し、ページの番号を返す。error の文に、応答の中身や番号を入れない。
+
+**settle**: 渡された会計に、同じ元の行を指すほかの返品と、渡された会計の行を指す返品を加えて求め直す。返品の先にさらに返品が続いても、結論が変わるのは直に指す返品までなので、それより先はたどらない。完了していない会計の写しは消す。完了した会計は、`sales`・`sale_payments`・`sale_lines`・`sale_moves` を作り直し、SPEC-REG-D3 の部門と `first_read_no` を番号で持ち越す。完了した会計を初めて入れるときだけ、`page` を `first_read_no` にする。
+
+**sales_between**: 日計は同じ日を 2 つ、月計は初日と末日を渡す。日計・月計・日報の紙は、この 1 つの関数の結果を使う。
+
+```rust
+pub(crate) struct SalesTotals {
+    pub total_yen: i64,                    // 受取 − 成立した返金
+    pub methods: Vec<MethodTotal>,         // 支払方法（None = 不明）ごとの received_yen と refunded_yen
+    pub products: Vec<GroupTotal<String>>, // 品（None = 決まらない）ごと
+    pub departments: Vec<GroupTotal<i64>>, // 部門（None = 決まらない）ごと
+    pub discount_yen: i64,                 // 行の割引の和。戻った行は引く
+    pub gap_yen: i64,                      // total_yen − 商品別の和。返金待ちなどの差
+    pub undated_yen: i64,                  // 記録した日が範囲の中で、日が決まらない額
+}
+pub(crate) struct GroupTotal<K> {
+    pub key: Option<K>, pub amount_yen: i64,
+    pub count_points: i64, pub length_cm: i64, // 個数と長さを足さない（SPEC-UNIT-D3）
+    pub unmeasured_lines: i64,                 // 数量を個か cm に直せなかった行の数
+}
+```
+
+足し算はすべて桁あふれを検査し、あふれたら `ValidationFailed` にする。途中までの和は返さない。
+
+**sale_effects**: `sale_moves` を会計と品ごとに足し、0 になった組は出さない。`open_sales` は、未決の行、`lost` の答えがある行、会計の `rival_body` がある会計を返す。候補を絞れるのは、売った数を超える返品（動かない、または全部戻る）と、消えた訂正（今の内容、または消えた内容）だけで、ほかは `NotNarrowed`。支払いと返金の新旧が決まらないものは在庫に効かないので、ここには出さない。店に示す一覧は L5 で作る。
+
+**read_coverage**: 読取りを全部返す。`unreadable` は、最後に読み終えた読取りが申し出た期間。
+
+#### やらないこと
+
+| やらないこと | 担当 |
+|---|---|
+| レジとの通信、読む範囲、古い区間の巡回 | L4b |
+| 答える画面、答えの再送の見分け（INV-5）、根拠の種類 | L5 |
+| 数えた前か後かの判定、今の在庫、`inventory_movements` への反映 | L6 |
+| 商品名を添えた一覧、日報の紙、刷った版の記録 | L7 |
+| 復元したときの引継ぎ、`lost` の答えを作ること | L8 |
+
 ### 更新履歴
 
 | 日付 | PR | 内容 |
@@ -540,3 +741,4 @@ fn export_sales_csv(
 | 2026-10-31 | 日報の紙の runtime（実装、D-120・D-142） | §19.3 手順 3 と §19.3a の proposed の注記を外し、D2 の関数（`apply_sheet_rule`）の置き場を書いた。 |
 | 2026-11-03 | 月次の画面に取り込んだ日を出す（起票、関門 12 の前提 B） | `MonthlySalesReport` に `official_report_dates` を足し（未実装）、§19.4 手順 6 の「将来coverage countを返す場合は」を 24 §14.22a で日を得る手順と、`official_department_totals` との不変条件に置き換えた。取り込んだ日を月次の DTO で返す設計判断の段を足した（57 UI-09b-D11、[packet](../plans/2026-11-03-monthly-imported-days.md)）。設計判断の段の「取り込んでいない日」の除外を、owner の決定 TD-593 に合わせて「今日と今日より後の日」の言い方にした。 |
 | 2026-11-04 | 月次の画面に取り込んだ日を出す（実装、関門 12 の前提 B） | `MonthlySalesReport.official_report_dates` と §19.4 手順 6 の取り込んだ日を実装し、「未実装」の注記を外した（[packet](../plans/2026-11-03-monthly-imported-days.md)）。 |
+| 2026-12-23 | 会計の芯の計画（D-194 の L4a） | §19.8 を足した（SPEC-REG-D1〜D7。設計済み・未実装）。 |
