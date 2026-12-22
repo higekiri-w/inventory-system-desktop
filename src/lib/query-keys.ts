@@ -139,6 +139,8 @@ export const queryKeys = {
   // UI-01c 商品一括インポート: 準備に成功した番号入りCSV の一覧（60 §60.3）
   productImport: {
     preparedCsvs: () => ["product-import", "prepared-csvs"] as const,
+    // 控えを戻したことのある DB かを、画面を開くたびに読む（60 UI-01c-D21。cache を残さない）
+    settings: () => ["product-import", "settings"] as const,
   },
   // UI-11b バックアップ・復元
   backupRestore: {

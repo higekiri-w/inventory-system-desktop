@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, FileSpreadsheet } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -5,8 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageShell } from "@/components/patterns/PageShell";
-import { markReturnedFromFix } from "@/features/backup-restore/RestoreMissingProducts";
+import {
+  markReturnedFromFix,
+  RESTORE_SALES_REIMPORT_SINCE_KEY,
+} from "@/features/backup-restore/RestoreMissingProducts";
+import { commands } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
+import { unwrapResult } from "@/lib/invoke";
+import { queryKeys } from "@/lib/query-keys";
 import { countNumbers, NumberedCsvPrepare, PreparedCsvList } from "./import/NumberedCsv";
 import { ProductImportDropzone } from "./import/ProductImportDropzone";
 import { ProductImportPreview } from "./import/ProductImportPreview";
@@ -21,6 +28,22 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
   const flow = useProductImportFlow();
   const { state } = flow;
   const isCommitting = state.status === "committing";
+  // 控えを戻したことのある DB か（60 UI-01c-D21）。画面を開くたびに読み直す
+  const settings = useQuery({
+    queryKey: queryKeys.productImport.settings(),
+    queryFn: () =>
+      unwrapResult(commands.getSettings(), { source: "commands", cmd: "get_settings" }),
+    staleTime: 0,
+    refetchOnMount: "always",
+    gcTime: 0,
+    retry: 0,
+  });
+  // key があれば戻したことがある（値が空文字でも）。今回の設定をまだ取得できていない間と、読めなかったときは、
+  // 戻していないことにしない（取得できて key が無いと分かるまで、案内を出す）
+  const fetchedSettings =
+    settings.isFetchedAfterMount && settings.isSuccess ? settings.data : undefined;
+  const restoredBefore =
+    fetchedSettings?.some((setting) => setting.key === RESTORE_SALES_REIMPORT_SINCE_KEY) ?? true;
   return (
     <PageShell>
       <PageHeader
@@ -187,6 +210,7 @@ export function ProductImportPage({ fixJan }: ProductImportPageProps) {
           externalNumbers={flow.externalNumbers}
           onChange={flow.changeNumbers}
           needsNumberLines={state.preview.needs_number_lines}
+          restoredBefore={restoredBefore}
           isPreparing={flow.isPreparing}
           error={flow.prepareError}
           onPrepare={flow.canPrepare ? flow.prepareNumberedCsv : undefined}
