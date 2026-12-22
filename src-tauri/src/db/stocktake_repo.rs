@@ -7,6 +7,11 @@ use super::product_repo::{parse_stock_unit, ProductStockUnit};
 use super::{DbConnection, DbError};
 use crate::constants::PAGINATION_MAX_PER_PAGE;
 
+/// 明細 `si` が計数済み（その明細を参照する計数がある。35）の条件。集まりは 1 回だけ読む。
+/// 明細を参照しない計数の NULL は除く（集まりに NULL があると `NOT IN` が 1 行も返さない）
+const COUNTED: &str = "si.id IN
+    (SELECT stocktake_item_id FROM stock_counts WHERE stocktake_item_id IS NOT NULL)";
+
 // ---------------------------------------------------------------------------
 // 型定義
 // ---------------------------------------------------------------------------
@@ -478,19 +483,6 @@ pub(crate) fn list_stocktake_in_year_receiving_ids(
     Ok(rows)
 }
 
-/// 未入力アイテム数を取得する
-///
-/// 20-io-product-repo.md §2.11
-pub fn count_uncounted_items(conn: &DbConnection, stocktake_id: i64) -> Result<i64, DbError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM stocktake_items si
-         WHERE si.stocktake_id = ?1 AND NOT EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)",
-        rusqlite::params![stocktake_id],
-        |row| row.get(0),
-    )?;
-    Ok(count)
-}
-
 /// 棚卸し明細を親ステータス付きで取得する（計数の保存の明細の確かめ用。35）
 ///
 /// 20-io-product-repo.md §2.11
@@ -557,11 +549,11 @@ pub fn list_uncounted_items(
     conn: &DbConnection,
     stocktake_id: i64,
 ) -> Result<Vec<UncountedItem>, DbError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT si.id, si.product_code FROM stocktake_items si
-         WHERE si.stocktake_id = ?1 AND NOT EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)
-         ORDER BY si.id",
-    )?;
+         WHERE si.stocktake_id = ?1 AND NOT {COUNTED}
+         ORDER BY si.id"
+    ))?;
     let rows = stmt.query_map(rusqlite::params![stocktake_id], |row| {
         Ok(UncountedItem {
             stocktake_item_id: row.get(0)?,
@@ -583,17 +575,18 @@ pub fn get_stocktake_progress(
     stocktake_id: i64,
 ) -> Result<StocktakeProgress, DbError> {
     conn.query_row(
-        "SELECT COUNT(*) AS total,
-                COALESCE(SUM(EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)), 0) AS counted,
-                COUNT(*) - COALESCE(SUM(EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)), 0) AS uncounted
-         FROM stocktake_items si
-         WHERE si.stocktake_id = ?1",
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM({COUNTED}), 0)
+             FROM stocktake_items si
+             WHERE si.stocktake_id = ?1"
+        ),
         rusqlite::params![stocktake_id],
         |row| {
+            let (total_items, counted_items): (i64, i64) = (row.get(0)?, row.get(1)?);
             Ok(StocktakeProgress {
-                total_items: row.get(0)?,
-                counted_items: row.get(1)?,
-                uncounted_items: row.get(2)?,
+                total_items,
+                counted_items,
+                uncounted_items: total_items - counted_items,
             })
         },
     )
@@ -658,17 +651,11 @@ pub fn list_stocktake_items(
     }
 
     if let Some(counted) = counted_only {
-        if counted {
-            conditions.push(
-                "EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)"
-                    .to_string(),
-            );
+        conditions.push(if counted {
+            COUNTED.to_string()
         } else {
-            conditions.push(
-                "NOT EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)"
-                    .to_string(),
-            );
-        }
+            format!("NOT {COUNTED}")
+        });
     }
 
     let where_clause = format!("WHERE {}", conditions.join(" AND "));
@@ -808,14 +795,14 @@ pub(crate) fn list_items_for_completion(
     conn: &DbConnection,
     stocktake_id: i64,
 ) -> Result<Vec<StocktakeItemForCompletion>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT si.id, si.product_code, EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id),
+    let mut stmt = conn.prepare(&format!(
+        "SELECT si.id, si.product_code, {COUNTED},
                 p.is_discontinued, p.stock_quantity, p.stock_recheck, p.cost_price_centi, p.stock_unit
          FROM stocktake_items si
          JOIN products p ON p.product_code = si.product_code
          WHERE si.stocktake_id = ?1
-         ORDER BY si.id",
-    )?;
+         ORDER BY si.id"
+    ))?;
     let rows = stmt
         .query_map([stocktake_id], |row| {
             Ok(StocktakeItemForCompletion {
@@ -1422,25 +1409,6 @@ mod tests {
         assert_eq!(quantity, Some(8));
     }
 
-    // ===== FUNC-2.11: count_uncounted_items テスト =====
-
-    #[test]
-    fn test_count_uncounted_items_req205() {
-        // REQ-205: 棚卸し（未入力件数のカウント）
-        // FUNC-2.11: count_uncounted_items — NULL件数のカウント
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "CU-001");
-        seed_product(&conn, "CU-002");
-        seed_product(&conn, "CU-003");
-        let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
-        seed_stocktake_item(&conn, st_id, "CU-001", 10, None); // 未入力
-        seed_stocktake_item(&conn, st_id, "CU-002", 5, Some(5)); // 入力済み
-        seed_stocktake_item(&conn, st_id, "CU-003", 3, None); // 未入力
-
-        let count = count_uncounted_items(&conn, st_id).unwrap();
-        assert_eq!(count, 2, "未入力は2件");
-    }
-
     // テストヘルパー: カスタム商品をseed
     fn seed_product_custom(
         conn: &DbConnection,
@@ -1542,6 +1510,151 @@ mod tests {
         assert_eq!(progress.total_items, 3);
         assert_eq!(progress.counted_items, 2);
         assert_eq!(progress.uncounted_items, 1);
+    }
+
+    // ===== 計数済みの判定（35「計数済み」）: 4 つの読取り =====
+
+    /// 計数を 1 行足す。`item_id` が None なら明細を参照しない（棚卸しの外で直した数）
+    fn seed_count(conn: &DbConnection, product_code: &str, item_id: Option<i64>) {
+        conn.execute(
+            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
+                 stocktake_item_id, counted_at)
+             VALUES (?1, 4, 'default', '2026-10-02', ?2, '2026-10-02T10:00:00')",
+            rusqlite::params![product_code, item_id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn test_counted_reads_req205_agree_on_reference_cases() {
+        // REQ-205 / 35「計数済み」・20 §2.11: 数え済みは、その明細を参照する計数が 1 つでもあること。
+        // 進捗・未計数の一覧・絞り込みのある一覧・完了の検査が同じ答えを返す
+        let (_dir, conn) = setup_test_db();
+        for code in ["CR-NONE", "CR-ONE", "CR-TWO", "CR-FREE", "CR-OTHER"] {
+            seed_product(&conn, code);
+        }
+        let other = create_stocktake(&conn, "completed", "2026-09-01T09:00:00");
+        seed_stocktake_item(&conn, other, "CR-OTHER", 7, Some(7));
+        let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
+        seed_stocktake_item(&conn, st_id, "CR-NONE", 7, None);
+        seed_stocktake_item(&conn, st_id, "CR-ONE", 7, Some(7));
+        let two = seed_stocktake_item(&conn, st_id, "CR-TWO", 7, Some(7));
+        seed_count(&conn, "CR-TWO", Some(two));
+        seed_stocktake_item(&conn, st_id, "CR-FREE", 7, None);
+        seed_count(&conn, "CR-FREE", None);
+        seed_stocktake_item(&conn, st_id, "CR-OTHER", 7, None);
+
+        let all = ["CR-NONE", "CR-ONE", "CR-TWO", "CR-FREE", "CR-OTHER"];
+        let counted = ["CR-ONE", "CR-TWO"];
+        let uncounted = ["CR-NONE", "CR-FREE", "CR-OTHER"];
+
+        let progress = get_stocktake_progress(&conn, st_id).unwrap();
+        assert_eq!(
+            (
+                progress.total_items,
+                progress.counted_items,
+                progress.uncounted_items
+            ),
+            (5, 2, 3)
+        );
+        let codes: Vec<String> = list_uncounted_items(&conn, st_id)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.product_code)
+            .collect();
+        assert_eq!(codes, uncounted);
+        for (filter, expected) in [
+            (None, &all[..]),
+            (Some(true), &counted[..]),
+            (Some(false), &uncounted[..]),
+        ] {
+            let page = list_stocktake_items(&conn, st_id, None, filter, 1, 10).unwrap();
+            let codes: Vec<String> = page
+                .items
+                .into_iter()
+                .map(|item| item.product_code)
+                .collect();
+            assert_eq!(codes, expected, "{filter:?}");
+            assert_eq!(page.total_count as usize, expected.len(), "{filter:?}");
+        }
+        let completion: Vec<(String, bool)> = list_items_for_completion(&conn, st_id)
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.product_code, item.counted))
+            .collect();
+        assert_eq!(
+            completion,
+            all.map(|code| (code.to_string(), counted.contains(&code)))
+        );
+        // 明細の無い棚卸しの進捗は全部 0（SUM の NULL を返さない）
+        let empty = create_stocktake(&conn, "completed", "2026-08-01T09:00:00");
+        let progress = get_stocktake_progress(&conn, empty).unwrap();
+        assert_eq!((progress.total_items, progress.counted_items), (0, 0));
+    }
+
+    /// `run` の間に接続で流れた SQL を順に返す（関数が使う SQL そのものを見る。写しを試験に置かない）
+    fn executed_sql(conn: &DbConnection, run: impl FnOnce()) -> Vec<String> {
+        use rusqlite::ffi;
+        use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+
+        unsafe extern "C" fn record(
+            _event: c_uint,
+            sink: *mut c_void,
+            _stmt: *mut c_void,
+            sql: *mut c_void,
+        ) -> c_int {
+            // SAFETY: SQLITE_TRACE_STMT の 4 つ目は NUL 終端の SQL。sink は下で渡す Vec で、外すまで生きている
+            let (sink, sql) = unsafe {
+                (
+                    &mut *sink.cast::<Vec<String>>(),
+                    CStr::from_ptr(sql.cast::<c_char>()),
+                )
+            };
+            sink.push(sql.to_string_lossy().into_owned());
+            0
+        }
+
+        let mut sink: Vec<String> = Vec::new();
+        // SAFETY: 接続は借りている間は閉じない。sink より先に記録を外す
+        unsafe {
+            ffi::sqlite3_trace_v2(
+                conn.handle(),
+                ffi::SQLITE_TRACE_STMT as c_uint,
+                Some(record),
+                std::ptr::addr_of_mut!(sink).cast(),
+            );
+        }
+        run();
+        // SAFETY: 上で付けた記録を外す
+        unsafe { ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut()) };
+        sink
+    }
+
+    #[test]
+    fn test_counted_reads_req205_do_not_scan_counts_per_item() {
+        // REQ-205 / 35 §20.3・§20.6・20 §2.11: 明細ごとに stock_counts を頭から探さない
+        let (_dir, conn) = setup_test_db();
+        let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
+        let sqls = executed_sql(&conn, || {
+            list_uncounted_items(&conn, st_id).unwrap();
+            get_stocktake_progress(&conn, st_id).unwrap();
+            list_stocktake_items(&conn, st_id, None, Some(true), 1, 10).unwrap();
+            list_stocktake_items(&conn, st_id, None, Some(false), 1, 10).unwrap();
+            list_items_for_completion(&conn, st_id).unwrap();
+        });
+        // 一覧は件数と明細の 2 つずつ
+        assert_eq!(sqls.len(), 7, "{sqls:#?}");
+        for sql in sqls {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let mut rows = stmt.raw_query();
+            let mut plan: Vec<String> = Vec::new();
+            while let Some(row) = rows.next().unwrap() {
+                plan.push(row.get(3).unwrap());
+            }
+            let plan = plan.join("\n");
+            assert!(sql.contains("stock_counts"), "計数を読む SQL のはず: {sql}");
+            assert!(!plan.contains("CORRELATED"), "{sql}\n{plan}");
+        }
     }
 
     // ===== FUNC-2.11: find_stocktake_eligible_products テスト =====
