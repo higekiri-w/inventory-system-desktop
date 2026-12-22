@@ -830,7 +830,7 @@ fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64, department_id: O
 - id: i64, stocktake_id: i64, product_code: String, name: String, department_name: String, system_stock: i64, actual_count: Option<i64>, counted_at: Option<String>（明細の表示用の写し）, current_stock: i64（動的: products.stock_quantity）, is_discontinued: bool（products.is_discontinued）, stock_unit: ProductStockUnit, stock_range_low・stock_range_high: Option<i64>（写しの範囲）
 
 **処理ステップ**:
-1. WHERE句構築: department_id → p.department_id = ?、counted_only=true → 明細を参照する計数がある（`EXISTS(SELECT 1 FROM stock_counts sc WHERE sc.stocktake_item_id = si.id)`）、counted_only=false → 無い（「計数済み」の定義。35）
+1. WHERE句構築: department_id → p.department_id = ?、counted_only=true → 明細を参照する計数がある、counted_only=false → 無い（「計数済み」の定義。35）
 2. COUNT + LIMIT/OFFSET のページングパターン
 
 #### find_stocktake_item_with_parent_status
@@ -877,18 +877,9 @@ pub(crate) fn list_stocktake_in_year_receiving_ids(conn: &DbConnection, stocktak
 - `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
 - `insert_stocktake_in_year_receiving`・`list_stocktake_in_year_receiving_ids`: 完了の TX の書込みと、完了の後の比較の読み（[tracking](../db-design/tracking-system-tables.md) の `stocktake_in_year_receivings`）
 
-#### count_uncounted_items
-
-**関数要求**: 未計数（明細を参照する計数が無い）のアイテム数を返す
-
-**シグネチャ**:
-```
-fn count_uncounted_items(conn: &DbConnection, stocktake_id: i64) -> Result<i64, DbError>
-```
-
 #### list_uncounted_items
 
-**関数要求**: 未計数の棚卸し明細一覧を返す（完了の `uncounted` の理由と「0 にする」の明細の確かめ。35）
+**関数要求**: 未計数（明細を参照する計数が無い）の棚卸し明細一覧を返す（「0 にする」が、書く商品を選ぶのに使う。35）
 
 **シグネチャ**:
 ```

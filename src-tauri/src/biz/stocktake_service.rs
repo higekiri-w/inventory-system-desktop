@@ -7,7 +7,7 @@
 //! （ADR SPEC-STK-CNT-D3・D5・D6）に基づく実装。計数は `stock_counts` に保存し（消さない・書き換えない）、
 //! 写しは `biz::stock_ledger` が記録から求め直す。完了は在庫を動かさず評価額を固定する。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::biz::csv_import_service::{missing_ranges, AffectedStocktake, SettlementGap};
 use crate::biz::inventory_service::validate_business_date;
@@ -1213,7 +1213,7 @@ pub fn preview_stock_count_placement(
 }
 
 /// 未計数の明細を値 0 の既定の計数でまとめて片付ける（35「完了」の未計数を片付ける操作）。
-/// 1 TX、商品ごとに求め直す。各計数は進行中の棚卸しの当該明細を参照する
+/// 計数済みの商品は変えず、戻り値にも入れない。1 TX、商品ごとに求め直す。各計数は進行中の棚卸しの当該明細を参照する
 pub fn zero_uncounted_items(
     conn: &mut DbConnection,
     stocktake_id: i64,
@@ -1235,8 +1235,16 @@ pub fn zero_uncounted_items(
             }
         }
     }
-    let mut results = Vec::with_capacity(items.len());
+    let mut uncounted: HashSet<i64> = stocktake_repo::list_uncounted_items(&tx, stocktake_id)?
+        .into_iter()
+        .map(|item| item.stocktake_item_id)
+        .collect();
+    let mut results = Vec::new();
     for (code, item_id) in items {
+        // 計数済みの商品と、要求に 2 回入った商品の 2 回目には書かない
+        if !uncounted.remove(&item_id) {
+            continue;
+        }
         let id = inventory_repo::insert_stock_count(
             &tx,
             &NewStockCount {
@@ -2754,6 +2762,133 @@ mod tests {
         settlement(&conn, 1, D2);
         settlement(&conn, 2, D);
         complete(&mut conn, st_id).unwrap();
+    }
+
+    /// 商品の写し・明細の写し（数と時刻）・計数の id。0 の一括で何かが変わったかを比べる
+    type ZeroState = (
+        (i64, bool, Option<i64>, Option<i64>),
+        (Option<i64>, Option<String>),
+        Vec<i64>,
+    );
+
+    fn zero_state(conn: &DbConnection, stocktake_id: i64, code: &str) -> ZeroState {
+        let item = conn
+            .query_row(
+                "SELECT actual_count, counted_at FROM stocktake_items WHERE id = ?1",
+                [item_id(conn, stocktake_id, code)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let counts = inventory_repo::list_stock_counts_for_product(conn, code).unwrap();
+        (
+            copy(conn, code),
+            item,
+            counts.iter().map(|count| count.id).collect(),
+        )
+    }
+
+    #[test]
+    fn test_zero_uncounted_items_req205_keeps_counted_products() {
+        // REQ-205 / SPEC-STK-CNT-D6 / 35「未計数を片付ける操作」: 明細を参照する計数が 1 つでもある商品は変えない
+        let (_dir, mut conn) = setup_test_db();
+        let all = [
+            "Z-PREV",
+            "Z-PFRESH",
+            "Z-FRESH",
+            "Z-FREE",
+            "Z-NONE",
+            "Z-REST",
+            "Z-RECHECK",
+        ];
+        for code in all {
+            seed_product(&conn, code, 9);
+        }
+        let st_id = start(&mut conn);
+        let prev = item_id(&conn, st_id, "Z-PREV");
+        save(&mut conn, "Z-PREV", 5, D1, false, Some(prev)).unwrap();
+        // 前の日の「入れ直す」は、前の日を今日として保存する
+        let prev_fresh = SaveStockCountRequest {
+            product_code: "Z-PFRESH".to_string(),
+            count_value: 6,
+            fresh: true,
+            business_date: D1.to_string(),
+            stocktake_item_id: Some(item_id(&conn, st_id, "Z-PFRESH")),
+        };
+        save_stock_count(&mut conn, &prev_fresh, D1).unwrap();
+        let fresh = item_id(&conn, st_id, "Z-FRESH");
+        save(&mut conn, "Z-FRESH", 7, D, true, Some(fresh)).unwrap();
+        save(&mut conn, "Z-FREE", 8, D1, false, None).unwrap();
+        let recheck = item_id(&conn, st_id, "Z-RECHECK");
+        make_recheck(&mut conn, "Z-RECHECK", Some(recheck));
+
+        let states = |conn: &DbConnection| all.map(|code| zero_state(conn, st_id, code));
+        let before = states(&conn);
+        assert_eq!(
+            before.each_ref().map(|state| state.0 .0)[..6],
+            [5, 6, 7, 8, 9, 9],
+            "0 にする前の在庫"
+        );
+        assert!(before[6].0 .1, "Z-RECHECK は数えて要再確認になっている");
+        // Z-REST は要求に入れない。Z-NONE は 2 回入れる
+        let request = [
+            "Z-PREV",
+            "Z-NONE",
+            "Z-PFRESH",
+            "Z-FREE",
+            "Z-FRESH",
+            "Z-NONE",
+            "Z-RECHECK",
+        ]
+        .map(str::to_string);
+        let results = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap();
+
+        let after = states(&conn);
+        for kept in [0, 1, 2, 5, 6] {
+            assert_eq!(after[kept], before[kept], "{}", all[kept]);
+        }
+        let mut added = Vec::new();
+        for zeroed in [4, 3] {
+            let (stock, item, counts) = &after[zeroed];
+            assert_eq!(*stock, (0, false, None, None), "{}", all[zeroed]);
+            assert_eq!(item.0, Some(0), "{}", all[zeroed]);
+            let new_counts = &counts[before[zeroed].2.len()..];
+            assert_eq!(new_counts.len(), 1, "{}", all[zeroed]);
+            added.extend_from_slice(new_counts);
+        }
+        // 戻り値は今回 0 にした商品（Z-NONE・Z-FREE）の計数だけ
+        assert_eq!(
+            results.iter().map(|result| result.id).collect::<Vec<_>>(),
+            added
+        );
+
+        // 応答を失って同じ要求を送り直しても、何も書かずに成功する
+        let again = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap();
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(states(&conn), after);
+    }
+
+    #[test]
+    fn test_zero_uncounted_items_req205_second_insert_failure_writes_nothing() {
+        // REQ-205 / 35 §20.4: 1 TX。2 つ目の計数の保存に失敗したら、1 つ目の商品も元のまま
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "ZF-A", 5);
+        seed_product(&conn, "ZF-B", 3);
+        let st_id = start(&mut conn);
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_second_count BEFORE INSERT ON stock_counts
+             WHEN NEW.product_code = 'ZF-B' BEGIN SELECT RAISE(ABORT, 'fail_second_count'); END;",
+        )
+        .unwrap();
+        let states =
+            |conn: &DbConnection| ["ZF-A", "ZF-B"].map(|code| zero_state(conn, st_id, code));
+        let before = states(&conn);
+        let request = ["ZF-A", "ZF-B"].map(str::to_string);
+        let error = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("fail_second_count"),
+            "{error:?}"
+        );
+        assert_eq!(states(&conn), before);
     }
 
     /// 業務日 D の入出庫と同じ日付 D の既定の計数で要再確認にする（理由 2）
