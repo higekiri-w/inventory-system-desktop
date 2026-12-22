@@ -2,7 +2,7 @@
 //
 // 状態フィルタチップ（すべて / 在庫切れ / 在庫少）。件数バッジなし（Q-5）。
 // shadcn ToggleGroup（type="single"）でラジオ的に 1 つ選択。
-// 選択中は中庸 stone tone + 太字で、在庫状態色（rose/amber）と衝突しない形にする。
+// 選択中は共有の黒の塗り + 太字（DSR-21）で、在庫状態色（赤・琥珀）と重ならない形にする。
 // primitive 既定の bg-accent を usage 側 className で上書き、toggle.tsx は触らない。
 // 設計: docs/function-design/58-ui-stock-inquiry.md §58.7
 

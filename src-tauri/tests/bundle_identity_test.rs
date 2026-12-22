@@ -56,6 +56,26 @@ fn product_name_and_window_title_d132() {
     );
 }
 
+/// 00「デスクトップアプリ前提の UI 設計制約」: 店の PC（1366×768、倍率 100%）の作業領域に窓が収まる。
+#[test]
+fn window_fits_store_pc() {
+    let window = &conf()["app"]["windows"][0];
+    assert_eq!(
+        (&window["width"], &window["height"]),
+        (&Value::from(1280), &Value::from(800)),
+        "開くときの大きさは 1280×800（画面に入らなければ preventOverflow が縮める）"
+    );
+    assert_eq!(
+        (&window["minWidth"], &window["minHeight"]),
+        (&Value::from(1024), &Value::from(680)),
+        "最小は 1024×680。768 からタスクバー 48 と題の帯 31 を引いた 689 を超えると、下の端がタスクバーに隠れる"
+    );
+    assert_eq!(
+        window["preventOverflow"], true,
+        "preventOverflow を外すと、開いたときの 800 が画面に収まらない"
+    );
+}
+
 fn cargo_toml() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .expect("Cargo.toml を読めない")

@@ -19,6 +19,8 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 
+import { SegmentedControl } from "@/components/ui/segmented-control";
+
 import { TabsHeader } from "./TabsHeader";
 
 function renderAt(initialPath: string, month?: string) {
@@ -60,6 +62,37 @@ describe("TabsHeader (PR-1 B1: search params 付き URL の active 維持)", () 
 
     expect(monthlyLink).toHaveAttribute("data-status", "active");
     expect(dailyLink).not.toHaveAttribute("data-status", "active");
+  });
+});
+
+describe("TabsHeader DSR-21: 選んだ所の見た目", () => {
+  const classes = (element: HTMLElement) => element.className.split(/\s+/).sort();
+
+  it("DSR-21: 選んだ側の class は SegmentedControl と同じ", async () => {
+    // <Link> は class をつなぐだけ、SegmentedControl は cn() で merge する。集合の全部が同じなら、
+    // 同じ property の class が二重に残っていない
+    const links = renderAt("/reports/daily");
+    const activeLink = classes(await screen.findByRole("link", { name: "日次" }));
+    const inactiveLink = classes(screen.getByRole("link", { name: "月次" }));
+    links.unmount();
+
+    render(
+      <SegmentedControl
+        ariaLabel="売上レポート切替"
+        value="daily"
+        options={[
+          { value: "daily", label: "日次" },
+          { value: "monthly", label: "月次" },
+        ]}
+        onValueChange={() => undefined}
+      />,
+    );
+    expect(activeLink).toEqual(classes(screen.getByRole("button", { name: "日次" })));
+    expect(inactiveLink).toEqual(classes(screen.getByRole("button", { name: "月次" })));
+    expect(activeLink).toEqual(
+      expect.arrayContaining(["bg-foreground", "text-background", "focus-visible:ring-2"]),
+    );
+    expect(inactiveLink).toContain("focus-visible:ring-2");
   });
 });
 
