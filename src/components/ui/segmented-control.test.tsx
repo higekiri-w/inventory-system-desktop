@@ -13,6 +13,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { SegmentedControl } from "./segmented-control";
+import { SELECTION_TONE_ACTIVE, SELECTION_TONE_CHIP_ON } from "./selection-tone";
 
 const REPO_ROOT = join(__dirname, "../../..");
 const SOURCE = readFileSync(join(REPO_ROOT, "src/components/ui/segmented-control.tsx"), "utf8");
@@ -77,14 +78,12 @@ describe("SegmentedControl (UI-WF-2026-05-22 shared two-choice control)", () => 
     const inactiveButton = screen.getByRole("button", { name: "月次", pressed: false });
 
     expect(activeButton).toHaveAttribute("data-state", "active");
-    // SidebarLink と同じ共有 tone（selection-tone.ts の SELECTION_TONE_ACTIVE）。
-    // border は stone-400（旧: 群 wrapper 撤去前は stone-300 だったが、共有 tone の
-    // border 色は stone-400、bg は stone-300 のまま不変）。
+    // SidebarLink と同じ共有の見た目（DSR-21、黒の地に白い太字）
     expect(activeButton).toHaveClass(
-      "border-stone-400",
-      "bg-stone-300",
+      "border-foreground",
+      "bg-foreground",
       "font-semibold",
-      "text-stone-950",
+      "text-background",
     );
     expect(inactiveButton).toHaveAttribute("data-state", "inactive");
     expect(inactiveButton).toHaveClass("text-foreground/60", "hover:text-foreground");
@@ -154,5 +153,31 @@ describe("SC6: SegmentedControl group wrapper has border-border-strong and the s
 
   it("fs literal oracle: segmented-control.tsx に stone-300 の直書きが残らない", () => {
     expect(SOURCE).not.toContain("stone-300");
+  });
+});
+
+describe("DSR-21: 共有の class", () => {
+  // コントラスト テーマで forced-color-adjust-none が無いと、文字の後ろに背景色の板が塗られて読めなくなる。
+  // forced-colors: は hover: より詳細度が低いので、触れたときの色も forced-colors:hover: で書く。
+  it.each([
+    ["SELECTION_TONE_ACTIVE", SELECTION_TONE_ACTIVE, ""],
+    ["SELECTION_TONE_CHIP_ON", SELECTION_TONE_CHIP_ON, "data-[state=on]:"],
+  ])("DSR-21: 選んだ所は触れたときも forced-colors でも同じ色（%s）", (_name, tone, prefix) => {
+    expect(tone.split(" ")).toEqual(
+      expect.arrayContaining(
+        [
+          "bg-foreground",
+          "text-background",
+          "font-semibold",
+          "hover:bg-foreground",
+          "hover:text-background",
+          "forced-color-adjust-none",
+          "forced-colors:bg-[Highlight]",
+          "forced-colors:text-[HighlightText]",
+          "forced-colors:hover:bg-[Highlight]",
+          "forced-colors:hover:text-[HighlightText]",
+        ].map((name) => prefix + name),
+      ),
+    );
   });
 });

@@ -16,10 +16,10 @@ const SELECT_TSX = readFileSync(join(REPO_ROOT, "src/components/ui/select.tsx"),
 
 describe("SC1: globals.css declares border-strong / border / input / list-head tokens (UI-01a pilot / 共有 token)", () => {
   it("declares the four :root token literals", () => {
-    expect(GLOBALS_CSS).toContain("--border-strong: #8a8480;");
-    expect(GLOBALS_CSS).toContain("--border: #cdc8c4;");
+    expect(GLOBALS_CSS).toContain("--border-strong: #767676;");
+    expect(GLOBALS_CSS).toContain("--border: #c3cad2;");
     expect(GLOBALS_CSS).toContain("--input: var(--border-strong);");
-    expect(GLOBALS_CSS).toContain("--list-head: #e7e5e4;");
+    expect(GLOBALS_CSS).toContain("--list-head: #e6ebf1;");
   });
 
   it("maps the tokens in @theme inline", () => {
@@ -37,18 +37,18 @@ describe("SC1: globals.css declares border-strong / border / input / list-head t
 // SPEC-COLOR-EMPHASIS-RT-1（D-091 / D-CE1 / D-CE16）: 操作の色・進行中の家族・muted の文字色。
 // 値は独立転記（production 定数を import しない）。
 describe("SPEC-COLOR-EMPHASIS-RT-1: operation / ongoing / muted token literals (UI-12)", () => {
-  it("sets --primary and --ring to the operation color #1d5c63", () => {
-    expect(GLOBALS_CSS.toLowerCase()).toContain("--primary: #1d5c63;");
-    expect(GLOBALS_CSS.toLowerCase()).toContain("--ring: #1d5c63;");
-    expect(GLOBALS_CSS).toContain("--primary-foreground: #fafaf9;");
+  it("sets --primary and --ring to the operation color #0067c0", () => {
+    expect(GLOBALS_CSS.toLowerCase()).toContain("--primary: #0067c0;");
+    expect(GLOBALS_CSS.toLowerCase()).toContain("--ring: #0067c0;");
+    expect(GLOBALS_CSS).toContain("--primary-foreground: #ffffff;");
   });
 
   it("declares the four ongoing tokens in :root", () => {
     const css = GLOBALS_CSS.toLowerCase();
-    expect(css).toContain("--ongoing: #2f7f86;");
-    expect(css).toContain("--ongoing-soft: #e6f0f0;");
-    expect(css).toContain("--ongoing-border: #7fb0b4;");
-    expect(css).toContain("--ongoing-strong: #123e43;");
+    expect(css).toContain("--ongoing: #0067c0;");
+    expect(css).toContain("--ongoing-soft: #dbe9f8;");
+    expect(css).toContain("--ongoing-border: #0067c0;");
+    expect(css).toContain("--ongoing-strong: #00549d;");
   });
 
   it("maps the four ongoing tokens in @theme inline", () => {
@@ -72,9 +72,121 @@ describe("SPEC-COLOR-EMPHASIS-RT-1: operation / ongoing / muted token literals (
     expect(GLOBALS_CSS).toContain("--color-rank-top-badge-text: var(--rank-top-badge-text);");
   });
 
-  // D-CE16 / D-094: owner が L3 round 1 で候補 3 つ（M1 #6f6964 / M2 #6b6560 / M3 #57534e）から選んだ M2。
-  it("sets --muted-foreground to the chosen darker stone", () => {
-    expect(GLOBALS_CSS).toContain("--muted-foreground: #6b6560;");
+  it("sets --muted-foreground to the darker gray", () => {
+    expect(GLOBALS_CSS).toContain("--muted-foreground: #4a4a4a;");
+  });
+});
+
+// DSR-22 / DSR-08: 使っている色の組の比を :root の値から計算する。組は 00 のカラーパレットの表と同じ。
+describe("DSR-22: コントラスト比 (UI-12)", () => {
+  type Rgb = [number, number, number];
+
+  function token(name: string): Rgb {
+    const value = new RegExp(`--${name}: ([^;]+);`).exec(GLOBALS_CSS)?.[1] ?? "";
+    const alias = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
+    if (alias !== undefined) return token(alias);
+    const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+    if (hex === null) throw new Error(`--${name} が HEX でない: ${value}`);
+    return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16)];
+  }
+
+  /// `name` か、`name/50 on 下の地`（透過を下の地と混ぜる。例: "muted/50 on card"）
+  function color(spec: string): Rgb {
+    const mixed = /^([\w-]+)\/(\d+) on ([\w-]+)$/.exec(spec);
+    if (mixed === null) return token(spec);
+    const over = token(mixed[1]);
+    const under = token(mixed[3]);
+    const alpha = Number(mixed[2]) / 100;
+    return [0, 1, 2].map((i) => over[i] * alpha + under[i] * (1 - alpha)) as Rgb;
+  }
+
+  function luminance(rgb: Rgb): number {
+    const [r, g, b] = rgb.map((channel) => {
+      const c = channel / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function ratio(front: string, back: string): number {
+    const [a, b] = [luminance(color(front)), luminance(color(back))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  function pairs(fronts: string[], backs: string[]): [string, string][] {
+    return fronts.flatMap((front) => backs.map((back): [string, string] => [front, back]));
+  }
+
+  const SURFACES = ["background", "card", "muted", "ongoing-soft"];
+  const CARD_HOVER = "muted/50 on card";
+
+  const TEXT_PAIRS: [string, string][] = [
+    ...pairs(
+      [
+        "foreground",
+        "muted-foreground",
+        "primary",
+        "destructive",
+        "destructive-strong",
+        "warning-strong",
+        "success-strong",
+      ],
+      [...SURFACES, CARD_HOVER],
+    ),
+    ...pairs(["warning-emphasis"], ["background", "card", "muted/50 on background"]),
+    ["ongoing-strong", "ongoing-soft"],
+    ["warning-strong", "warning-soft"],
+    ["warning-strong/90 on warning-soft", "warning-soft"],
+    ["success-strong", "success-soft"],
+    ["destructive-strong", "destructive-soft"],
+    ["destructive-strong/90 on destructive-soft", "destructive-soft"],
+    ["success", "success-soft"],
+    ["rank-top-badge-text", "rank-top-badge-bg"],
+    ["popover-foreground", "popover"],
+    ["foreground/60 on background", "background"],
+    ["foreground/60 on muted", "muted"],
+    ...pairs(
+      ["primary-foreground"],
+      ["primary", "primary/90 on background", "primary/90 on card", "warning-emphasis"],
+    ),
+    ...pairs(
+      ["destructive-foreground"],
+      ["destructive", "destructive/90 on background", "destructive/90 on card"],
+    ),
+    ["background", "foreground"],
+  ];
+
+  const MARK_PAIRS: [string, string][] = [
+    ...pairs(["border-strong", "ring", "ongoing"], SURFACES),
+    ["ring", "foreground"],
+    ["ongoing-border", "ongoing-soft"],
+    ...pairs(["success"], ["background", "card", CARD_HOVER]),
+    ["success-emphasis", "card"],
+    ["warning", "warning-soft"],
+  ];
+
+  it("計算の式は黒と白で 21:1、同じ色で 1:1、#767676 と白で 4.54:1 になる", () => {
+    expect(ratio("background", "background")).toBe(1);
+    expect((luminance([255, 255, 255]) + 0.05) / (luminance([0, 0, 0]) + 0.05)).toBeCloseTo(21);
+    expect(1.05 / (luminance([0x76, 0x76, 0x76]) + 0.05)).toBeCloseTo(4.54, 2);
+  });
+
+  it("DSR-22: 文字は 4.5:1、操作の枠は 3:1 以上", () => {
+    const tooLow = [
+      ...TEXT_PAIRS.filter(([front, back]) => ratio(front, back) < 4.5),
+      ...MARK_PAIRS.filter(([front, back]) => ratio(front, back) < 3),
+    ].map(([front, back]) => `${front} / ${back} = ${ratio(front, back).toFixed(2)}`);
+    expect(tooLow).toEqual([]);
+  });
+});
+
+// 00 書体: 値は 00 から転記する。
+describe("UI-12: 画面の書体", () => {
+  it("--font-sans は BIZ UDPゴシックを先頭に置き、前の並びを後ろに残す", () => {
+    const stack = /--font-sans:\s*([^;]+);/.exec(GLOBALS_CSS)?.[1].replace(/\s+/g, " ").trim();
+    expect(stack).toBe(
+      '"BIZ UDPGothic", "BIZ UDPゴシック", -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif',
+    );
   });
 });
 
@@ -129,14 +241,13 @@ describe("SC13: globals.css declares an unlayered forced-colors focus outline (G
   });
 });
 
-// SC15（Gated Amendment 6 S44、owner run 2 所感の要望化。Gated Amendment 7 S46 で
-// owner run 6「検索欄と Select の色は FAFAF9 で」により #ffffff → #fafaf9 へ更新）:
+// SC15（Gated Amendment 6 S44、Gated Amendment 7 S46）:
 // 入力欄・Select の操作面を独立 token（--background と同値だが分離）にする。
 // file:bg-transparent（input の file-selector-button 疑似要素）
 // は対象外の別 utility のため不変、base の bg-transparent（border-input と対になる面）のみ置換する。
 describe("SC15: control-surface token + input/select surface (Gated Amendment 6 S44 / Amendment 7 S46)", () => {
-  it("declares --control-surface: #fafaf9 in :root and maps it in @theme inline", () => {
-    expect(GLOBALS_CSS).toContain("--control-surface: #fafaf9;");
+  it("declares --control-surface: #ffffff in :root and maps it in @theme inline", () => {
+    expect(GLOBALS_CSS).toContain("--control-surface: #ffffff;");
     expect(GLOBALS_CSS).toContain("--color-control-surface: var(--control-surface);");
   });
 

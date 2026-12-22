@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resumeAutoBackupCheck } from "@/features/backup-restore/useAutoBackupCheck";
 import { commands } from "@/lib/bindings";
 
-import { RootLayout } from "./RootLayout";
+import { deriveTitle, RootLayout } from "./RootLayout";
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ setTitle: vi.fn().mockResolvedValue(undefined) }),
@@ -100,6 +100,21 @@ describe("UI-12 / DSR-17 RootLayout scroll container", () => {
 
     await screen.findByText("test outlet");
     expect(container.querySelector("main")).toHaveAttribute("data-scroll-restoration-id", "main");
+  });
+});
+
+describe("UI-12 RootLayout window title", () => {
+  it("UI-12: /stock の題は在庫照会", async () => {
+    // 同じ to を持つ項目のうち先頭の題が出る（52 §52.5）
+    expect(deriveTitle("/stock")).toBe("在庫照会");
+
+    const { router } = renderLayout();
+    await screen.findByText("test outlet");
+    await act(async () => {
+      await router.navigate({ to: "/stock" });
+    });
+    await screen.findByText("other outlet");
+    expect(document.title).toBe("在庫管理システム - 在庫照会");
   });
 });
 

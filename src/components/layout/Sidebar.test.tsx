@@ -13,7 +13,7 @@ vi.mock("./SidebarArea", () => ({
   SidebarArea: ({
     area,
   }: {
-    area: { label: string; items: readonly { id: string; label: string; status: string }[] };
+    area: { label?: string; items: readonly { id: string; label: string; status: string }[] };
   }) => (
     <div data-testid="sidebar-area">
       {area.label}
@@ -53,7 +53,21 @@ describe("Sidebar (UI-12 表示サイズ reachability)", () => {
   it("UI-12 D-047: renders the configured navigation with no pending items", () => {
     render(<Sidebar />);
 
-    expect(screen.getAllByTestId("sidebar-area")).toHaveLength(4);
+    expect(screen.getAllByTestId("sidebar-area")).toHaveLength(3);
     expect(screen.queryAllByTestId("pending-sidebar-item")).toHaveLength(0);
+  });
+
+  it("UI-12: 見出しの無い 11 項目・ほかの作業・今のレジの作業・表示サイズの順に描く", () => {
+    render(<Sidebar />);
+
+    const [main, other, register] = screen.getAllByTestId("sidebar-area");
+    expect(main.querySelectorAll("span")).toHaveLength(11);
+    expect(main).toHaveTextContent(/^ホーム/);
+    expect(other).toHaveTextContent(/^ほかの作業/);
+    expect(register).toHaveTextContent(/^今のレジの作業/);
+    expect(
+      register.compareDocumentPosition(screen.getByTestId("display-scale-control")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

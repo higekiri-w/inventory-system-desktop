@@ -2702,6 +2702,43 @@ describe("REQ-201 / TD-1460: 入庫の手動保存と変更の差し戻し", () 
   });
 });
 
+it("DSR-21: 入庫の一覧は選んだボタンだけが黒の地になる", async () => {
+  const user = userEvent.setup();
+  renderWithClient(<ReceivingPage />);
+  const names = ["入力中の入庫", "確定結果を見る", "削除した下書き"];
+  await screen.findByRole("button", { name: names[0] });
+
+  const expectOnlySelected = (selected: string) => {
+    for (const name of names) {
+      const button = screen.getByRole("button", { name });
+      if (name === selected) {
+        expect(button).toHaveAttribute("aria-pressed", "true");
+        expect(button).toHaveClass(
+          "bg-foreground",
+          "text-background",
+          "font-semibold",
+          "hover:bg-foreground",
+          "hover:text-background",
+        );
+        // Button の outline の触れたときの色が残ると、触れたときに選んでいない見た目へ戻る
+        expect(button).not.toHaveClass("hover:bg-accent");
+        expect(button).not.toHaveClass("hover:text-accent-foreground");
+        expect(button).not.toHaveClass("bg-background");
+      } else {
+        expect(button).toHaveAttribute("aria-pressed", "false");
+        expect(button).toHaveClass("bg-background", "hover:bg-accent");
+        expect(button).not.toHaveClass("bg-foreground");
+      }
+    }
+  };
+
+  expectOnlySelected("入力中の入庫");
+  await user.click(screen.getByRole("button", { name: "確定結果を見る" }));
+  expectOnlySelected("確定結果を見る");
+  await user.click(screen.getByRole("button", { name: "削除した下書き" }));
+  expectOnlySelected("削除した下書き");
+});
+
 describe("REQ-201 / UI-02-D21: 空にした伝票の保存応答が不明な間の保護", () => {
   const save = vi.mocked(commands.saveReceivingDraft);
   const remove = vi.mocked(commands.setReceivingDraftDeleted);

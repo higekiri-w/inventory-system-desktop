@@ -839,7 +839,7 @@ export function ReturnExchangePage() {
               <div>
                 <dt className="flex flex-wrap items-center gap-2 font-medium">
                   {formatRegisterProcessed(true)}
-                  <Badge variant="outline" className="border-stone-200 bg-stone-50 text-stone-700">
+                  <Badge variant="outline" className="border-border bg-card text-muted-foreground">
                     {formatStockEffect(false)}
                   </Badge>
                 </dt>

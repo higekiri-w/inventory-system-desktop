@@ -72,7 +72,7 @@ export default tseslint.config(
   },
   // PR-C C3 (i): palette 外の生 Tailwind 色 class と生 <button> を禁止
   // （DSR-08 / docs/design-system/00-foundations.md / catalog ③ sort header）。
-  // stone は palette 内のため ban list に含めない。token utility（bg-warning-soft 等）は
+  // token utility（bg-warning-soft 等）は
   // <family>-<数値shade> パターン非該当で誤検出しない。test ファイルは class assert 文字列や
   // ダミー <button> が引っかかるため除外。動的 shade 補間（`bg-${c}-${n}`）は AST Literal に
   // ならず検出外（ast-grep 将来項目、design-system/README.md 参照）。生 primitive の初期 scope は
@@ -85,7 +85,7 @@ export default tseslint.config(
         "error",
         {
           selector:
-            "Literal[value=/\\b(amber|rose|emerald|red|green|orange|yellow|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral)-(50|100|200|300|400|500|600|700|800|900|950)\\b/]",
+            "Literal[value=/\\b(amber|rose|emerald|red|green|orange|yellow|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral|stone)-(50|100|200|300|400|500|600|700|800|900|950)\\b/]",
           message:
             "palette 外の生 Tailwind 色 class は禁止。docs/design-system/00-foundations.md の semantic token（bg-warning-soft / text-success-emphasis / text-destructive 等）を使うこと（DSR-08 / PR-C）。",
         },
@@ -110,7 +110,7 @@ export default tseslint.config(
         "error",
         {
           selector:
-            "Literal[value=/\\b(amber|rose|emerald|red|green|orange|yellow|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral)-(50|100|200|300|400|500|600|700|800|900|950)\\b/]",
+            "Literal[value=/\\b(amber|rose|emerald|red|green|orange|yellow|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral|stone)-(50|100|200|300|400|500|600|700|800|900|950)\\b/]",
           message:
             "palette 外の生 Tailwind 色 class は禁止。docs/design-system/00-foundations.md の semantic token（bg-warning-soft / text-success-emphasis / text-destructive 等）を使うこと（DSR-08 / PR-C）。",
         },

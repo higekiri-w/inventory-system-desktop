@@ -47,7 +47,7 @@ it("SC11 / DSR-01: secondary action has the middle-level fill and border", () =>
 
 // SPEC-COLOR-EMPHASIS-RT-1 / D-CE17（DSR-22 の操作枠 3:1 を focus にも）: 枠の無い部品と、
 // focus の前後で枠の色が変わらない部品は、透過（/50）でなく不透明な ring で focus を示す。
-// 合成後の比（7.28:1 / 6.97:1）は jsdom で測れないため packet の Contract Probe と AC-L3-15。
+// 比は src/styles/globals.test.ts が計算する。
 describe("conventions runtime: opaque focus ring (D-CE17)", () => {
   it.each(["default", "destructive", "ghost", "link"] as const)(
     "Button %s uses the opaque ring and no translucent ring",
@@ -130,7 +130,7 @@ describe("conventions runtime: TableBody last row rule (D-CE7)", () => {
     expect(body).not.toHaveClass("[&_tr:last-child]:border-0");
   });
 
-  it("keeps the stone defaults of TableRow for selected / expanded rows", () => {
+  it("keeps the muted defaults of TableRow for selected / expanded rows", () => {
     render(
       <Table>
         <TableBody>

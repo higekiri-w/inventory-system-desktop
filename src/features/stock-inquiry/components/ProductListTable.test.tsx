@@ -89,7 +89,7 @@ describe("ProductListTable (REQ-301 インライン展開)", () => {
     const badge = screen.getByText("在庫あり");
     expect(badge).toHaveAttribute("data-variant", "outline");
     expect(badge).not.toHaveAttribute("data-tone");
-    expect(badge).toHaveClass("border-stone-200", "bg-stone-50", "text-stone-600");
+    expect(badge).toHaveClass("border-border", "bg-card", "text-muted-foreground");
   });
 
   it("REQ-301: product code cell uses readable table text size", async () => {
