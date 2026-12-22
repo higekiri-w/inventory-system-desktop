@@ -19,6 +19,7 @@
 - 日計・月計・部門別・支払別の表は置かない。読むたびに求める（SPEC-SQ-D4）。行ごとの「もう入れた額」も持たない。
 - 表・列・値の名前に、特定のレジの語を使わない（SPEC-SQ-D1）。状態は、レジの言葉をアプリの言葉に直して本文に持つ。
 - レジや接続先を見分ける列は置かない。1 つの DB は 1 つの店舗にだけつなぐ（SPEC-SQ-D10）ので、いつも同じ値になるからだ。L1 が接続先の表を作るときに、番号の組へ加えるかを決め直す。まだ会計が入っていない間なら、表を作り直しても移すデータは無い。
+- 7 つの表はどれも `STRICT` で作る。ふつうの表では、主キーの列に NULL が入り、整数の列に 0.5 が入るからだ。NULL を含みうる列を比べる CHECK は、`=` でなく `IS` で書く。`=` だと、NULL との比較が NULL になって通ってしまう。
 - 日時の列のうち、レジから受けた値は UTC で、`2026-12-23T03:04:05.678Z` の形にそろえる。日の列は日本の日付、アプリが付ける `created_at`・`canceled_at` は [日時書式規約](../DB_DESIGN.md#日時書式規約指摘18対応) に従う。
 
 ### 原記録から作り直せない値
@@ -27,7 +28,7 @@
 
 | 値 | 作り直すと何が変わるか |
 |---|---|
-| `sale_lines.department_id` | 商品を別の部門へ移した後に会計を読み直すと、過去の日の部門別が変わる |
+| `sale_lines.departments` | 商品を別の部門へ移した後に会計を読み直すと、過去の日の部門別が変わる |
 | `sales.first_read_no` | 数える前に読めていた売上が、数えた後に読んだことになり、もう一度数え直しになる |
 
 `register_documents` の `settled_at` と `rival_body` も、レジからもう一度読んで得られるとは限らない。復元のときにどう引き継ぐかは SPEC-SQ-D11 と L8 が決める。
@@ -45,7 +46,7 @@
 |---------|---|----|------|
 | no | INTEGER | PK AUTOINCREMENT | 読取りの番号 |
 | step | TEXT | NOT NULL, CHECK(step IN ('start','page','end')) | 始まり・ページの保存・読み終わり |
-| run_no | INTEGER | FK → register_reads.no, NULLABLE | どの読取りか。始まりの行の番号。始まりの行だけ NULL（CHECK） |
+| run_no | INTEGER | FK → register_reads.no, NULLABLE | どの読取りか。始まりの行の番号。始まりの行だけ NULL（CHECK）。始まりの行を指すことは、書く側が同じ transaction で確かめる |
 | after_check | INTEGER | NULLABLE | 始めたときの、最後の「未送信の確かめ」の番号。確かめの表は棚卸しの側が L6 で作るので、外部キーは付けない |
 | mark | TEXT | NULLABLE | どこまで読めたかの印。読み終わりの行だけが持つ（CHECK）。中身は adapter だけが読む |
 | unreadable | TEXT | NULLABLE | その読取りで読めないと分かった期間の一覧（JSON）。読み終わりの行だけが持つ（CHECK）。無ければ空の一覧 |
@@ -75,11 +76,16 @@
 | updated_at | TEXT | NOT NULL | レジ側の更新日時 |
 | body | TEXT | NOT NULL | 反映している内容（JSON）。形は [34 §19.8](../function-design/34-biz-sales-service.md) の `DocumentBody` |
 | rival_body | TEXT | NULLABLE | 新旧が決まらない、もう片方の内容。決まれば NULL に戻す |
-| settled_at | TEXT | NULLABLE | 返金だけ。成立と読んだうちで一番早い更新日時 |
+| rival_version | INTEGER | NULLABLE | `rival_body` の版。`rival_body` が NULL なら NULL（CHECK） |
+| rival_updated_at | TEXT | NULLABLE | `rival_body` の更新日時。`rival_body` と一緒に NULL になる（CHECK） |
+| settled_at | TEXT | NULLABLE | 支払いと返金だけ（CHECK）。成立と読んだうちで一番早い更新日時 |
+
+- 索引: `(kind, external_id)`（`rival_body` が NULL でない行だけ）。期間の集計のたびに、決まらない記録を拾う。
 
 ### 設計意図
 - **応答をそのまま残さない理由**: レジを替えて接続部を外した日に読めなくなる。客の情報も一緒に残りうる。
-- **`settled_at` を持つ理由**: レジに、返金が成立した日時の欄が無い。更新日時は後からも動くので、読み直すたびに返金の日がずれてしまう。
+- **`settled_at` を持つ理由**: レジに、成立した日時の欄があるとは限らない。更新日時は後からも動くので、読み直すたびに、返金や取消の会計の受取の日がずれてしまう。
+- **もう片方の版と更新日時を持つ理由**: もっと新しい成立した内容が届いたときに、もう片方を消してよいかを比べるため。
 - **本文に後から足す項目**: 税、商品の版、レシートの番号は、値の付き方が分かる L4b で足す。項目は足すだけにし、名前を変えるときは移し替えの処理を書く。
 
 ---
@@ -96,7 +102,7 @@
 | sale_id | TEXT | PK | 会計の番号 |
 | completed_at | TEXT | NOT NULL | 完了の日時 |
 | completed_on | TEXT | NOT NULL, INDEX | 記録した日。完了の日時を日本の日付にしたもの |
-| device_first_on | TEXT | NULLABLE | オフラインの支払いに付いた端末の日のうち、一番早い日。無ければ NULL |
+| device_first_on | TEXT | NULLABLE | オフラインの支払いに付いた端末の日のうち、一番早い日。新旧が決まらない支払いは、両方の内容から取る。無ければ NULL |
 | device_last_on | TEXT | NULLABLE | 同じく一番遅い日。`device_first_on` と一緒に NULL になる（CHECK） |
 | device_unknown | INTEGER | NOT NULL, CHECK(0 か 1) | 端末の時刻が無いオフラインの支払いがあれば 1 |
 | late_entry | INTEGER | NOT NULL, CHECK(0 か 1) | 紙から後で打った印があれば 1 |
@@ -118,13 +124,13 @@
 | sale_id | TEXT | PK の 1 つ目, FK → sales.sale_id | 会計 |
 | line_id | TEXT | PK の 2 つ目 | 会計の中で一意な、行の番号 |
 | direction | TEXT | NOT NULL, CHECK(direction IN ('handed_over','returned')) | 渡した行・戻った行 |
-| original_sale_id | TEXT | NULLABLE | 戻った行の、元の会計。まだ届いていないことがあるので、外部キーは付けない |
-| original_line_id | TEXT | NULLABLE | 戻った行の、元の行。金額だけの返金では NULL |
+| original_sale_id | TEXT | NULLABLE, 渡した行では NULL（CHECK） | 戻った行の、元の会計。まだ届いていないことがあるので、外部キーは付けない |
+| original_line_id | TEXT | NULLABLE, 渡した行では NULL（CHECK） | 戻った行の、元の行。金額だけの返金では NULL |
 | amount_yen | INTEGER | NOT NULL, CHECK(amount_yen >= 0) | 割引の後、税込の額。向きは `direction` が持つ |
 | discount_yen | INTEGER | NOT NULL, CHECK(discount_yen >= 0) | 割引の額 |
 | product_code | TEXT | FK → products.product_code, NULLABLE | 額と数量を集計する品。決まらなければ NULL |
-| department_id | INTEGER | FK → departments.id, NULLABLE | 売れたときの部門。品が決まらなければ NULL |
-| stock_quantity | INTEGER | NULLABLE, CHECK(stock_quantity > 0) | 個か cm に直した数量。直せなければ NULL |
+| departments | TEXT | NOT NULL | 品ごとの、その品に初めて決まったときの部門（JSON。`{"品のコード": 部門の id}`）。集計は `product_code` の部門を使う |
+| stock_quantity | INTEGER | NULLABLE, CHECK(stock_quantity > 0) | 個か cm に直した数量。店の答えがあれば、その数の絶対値。品が 1 つに決まらないか、直せなければ NULL |
 | outcome | TEXT | NOT NULL, CHECK(outcome IN ('moves','no_stock','ask')) | 行の結論。在庫が動く・動かない・まだ決まらない |
 | ask_reason | TEXT | NULLABLE, CHECK（下の 5 つ） | 決まらない理由。`outcome` が `ask` のときだけ持つ（CHECK） |
 
@@ -168,7 +174,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | kind | TEXT | PK の 1 つ目, CHECK(kind IN ('payment','refund','unlisted')) | 受取・返金・まだ支払いの記録が届いていない受取 |
 | external_id | TEXT | PK の 2 つ目 | 支払いか返金の番号。`unlisted` では会計の番号 |
 | sale_id | TEXT | NULLABLE, INDEX | 会計の番号。返金は会計より先に届くので、外部キーは付けない |
-| settled_on | TEXT | NOT NULL, INDEX | 成立した日（日本の日付）。受取は会計の記録した日、返金は `register_documents.settled_at` の日 |
+| settled_on | TEXT | NOT NULL, INDEX | 入れる日（日本の日付）。完了した会計の受取は記録した日。取消の会計の受取と返金は `register_documents.settled_at` の日 |
 | method | TEXT | NULLABLE, CHECK(method IN ('cash','card','voucher','other')) | 支払方法。NULL は不明 |
 | method_name | TEXT | NULLABLE | `other` のときだけ、レジの言う名前（CHECK） |
 | amount_yen | INTEGER | NOT NULL, CHECK(amount_yen <> 0) | 額。受取は正、返金は負（CHECK） |
@@ -191,11 +197,10 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | line_id | TEXT | NULLABLE | 行の番号。NULL なら会計への日の答え |
 | moves | TEXT | NULLABLE | 行への答え。動いた品と数の一覧（JSON、0〜2 件）。0 件は「在庫は動かない」 |
 | moved_on | TEXT | NULLABLE | 日の答え。実際に売れた日 |
-| state | TEXT | NOT NULL, CHECK(state IN ('active','canceled','lost')) | 効いている・取り消した・復元で消えて、店がまだ選んでいない |
 | created_at | TEXT | NOT NULL | 答えた日時 |
-| canceled_at | TEXT | NULLABLE | 取り消した日時。`canceled` のときだけ持つ（CHECK） |
+| canceled_at | TEXT | NULLABLE | 取り消した日時。NULL なら効いている |
 
-- CHECK: 行への答えは `moves` だけ、日の答えは `moved_on` だけを持つ。`lost` は行への答えだけに許す。消えた日の答えの渡し方は L8 で決める。
+- CHECK: 行への答えは `moves` だけ、日の答えは `moved_on` だけを持つ。
 - 索引: `(sale_id, line_id, id)`、`moved_on`（NULL でない行だけ）。
 - 会計や行への外部キーは付けない。写しを作り直す間も、元の行が届く前も、答えを残すため。
 
