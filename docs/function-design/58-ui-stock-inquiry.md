@@ -25,13 +25,13 @@
 ### 58.1 概要
 
 - **対応 REQ**: REQ-301（SP-301-01〜03、商品別在庫照会）と REQ-302（SP-302-01〜04、在庫切れ/少一覧）に対応する。REQ-303（在庫変動履歴）とは、UI-06c `/stock/$code/movements` への active link で接続する。
-- **サイドバー「在庫切れ・在庫少」との関係（D-047 の先を D-138 で置換え）**: UI-06b は独立画面を作らない。代わりに、サイドバーの「在庫切れ・在庫少」から統合の画面 `/products` への `search: { status: "low_stock" }` の deep-link として提供する（今の build は、項目名が「在庫少一覧」で、`/stock` への deep-link）。この deep-link は `status` の状態のチップ（§58.10 UI-06a-D8）をそのまま使い、REQ-302 の常設の到達導線を担う。同じ route を指すサイドバーの 2 項目（商品と在庫・在庫切れ・在庫少）の排他の active 判定は、`docs/function-design/52-ui-shared-layout.md` §52.6 UI-12-D1 を参照する。
+- **サイドバーの在庫切れ・在庫少の入口との関係（D-047 の先を D-138 で置換え）**: UI-06b は独立画面を作らない。代わりに、サイドバーの入口（置き場と名は [50](50-ui-product-list.md) UI-01a-D14 の画面の計画で決める。D-198）から統合の画面 `/products` への `search: { status: "low_stock" }` の deep-link として提供する（今の build は、項目名が「在庫少一覧」で、`/stock` への deep-link）。この deep-link は `status` の状態のチップ（§58.10 UI-06a-D8）をそのまま使い、REQ-302 の常設の到達導線を担う。同じ route を指すサイドバーの 2 つの入口の排他の active 判定は、`docs/function-design/52-ui-shared-layout.md` §52.6 UI-12-D1 を参照する。
 - **対応 task**: UI-06a（[ARCHITECTURE.md §UI-06a](../architecture/ui-task-specs.md)）
 - **呼び出す CMD**:
   - 一覧は、status === "all" のとき `search_products(query: ProductSearchQuery)` で読む。在庫少の集合は、status === "all" の状態の欄のために `list_low_stock(true)` で読む（§58.10 契約 H）。「在庫切れ・在庫少」の一覧（status === "low_stock"）は、`list_low_stock` の結果から廃番を除いて作る（§58.6 `filterAndSortLowStockList`）。今の build は、status === "stockout" | "low_stock" のときに `list_low_stock(false)` を読み、「すべて」では読まない。
   - detail query は `get_stock_detail(productCode: string)` を呼ぶ（commit 1 で specta 化）。
 - **route**: `/products`（[50](50-ui-product-list.md) UI-01a-D14）。`/stock` はここへ寄せる（UI-01a-D19）。今の build は `/stock`（`src/routes/stock/index.tsx`、[52-ui-shared-layout.md](52-ui-shared-layout.md) UI-12 合意書）。
-- **主動線**: ホームの「商品と在庫」・「在庫切れ・在庫少」の card か、サイドバーの同じ 2 項目から開く。開いた後は、一覧 → 行の直下の詳細 → 発注判断・入庫記録・商品修正・在庫変動履歴と進む（D-138）。今の build は、ホーム・サイドバーの「在庫照会」から開き、検索欄 → 結果一覧 → 詳細の展開と進む。
+- **主動線**: ホームの「商品と在庫」・「在庫切れ・在庫少」の card か、サイドバーの 2 つの入口から開く。開いた後は、一覧 → 行の直下の詳細 → 発注判断・入庫記録・商品修正・在庫変動履歴と進む（D-138）。今の build は、ホーム・サイドバーの「在庫照会」から開き、検索欄 → 結果一覧 → 詳細の展開と進む。
 - **失敗 4 状態**:
   1. list query の API が失敗したら、ProductListTable の領域に Alert を出し、toast（`stock-inquiry-list-error`）も出す。
   2. list query の items が空配列なら、0 件の空状態を出す。見出し・説明・action は、[50](50-ui-product-list.md) §50.7 の Empty の順に従う（UI-01a-D18。範囲外 page は UI-06a-D3 が先）。今の build は、一律に「該当する商品がありません」を出す。

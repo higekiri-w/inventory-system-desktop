@@ -168,6 +168,7 @@ describe("SidebarLink DSR-21: 現在地", () => {
     expect(link).not.toHaveAttribute("aria-current");
     expect(link).not.toHaveClass("bg-foreground");
     expect(link).not.toHaveClass("font-semibold");
+    expect(link).toHaveClass("text-base", "hover:underline");
     expect(link.className).not.toMatch(/\bborder-l/);
   };
 

@@ -9,7 +9,7 @@
 
 ## 色の役割
 
-色は役割で使う。1 つの色は 1 つの役割だけを持ち、役割を持たない色を足さない（04 原則 2）。役割は要素（領域・行・badge・ボタン・部品の状態）ごとに 1 つ選ぶ。行の役割と、その行の中の badge の役割は別の要素として選ぶ（例: 入力中の行 = 進行中、その行の在庫切れの badge = 危険・失敗）。
+色は役割で使う。役割は要素（領域・行・badge・ボタン・部品の状態）ごとに 1 つ選び、その役割の token を使う。役割を持たない色を足さない（04 原則 2）。操作と進行中は、値が同じ青でも token を分けておく（D-198）。行の役割と、その行の中の badge の役割は別の要素として選ぶ（例: 入力中の行 = 進行中、その行の在庫切れの badge = 危険・失敗）。
 
 | 役割 | 使う場面 | 見せ方 | 受け取り方 | 狙う効果 | 根拠 | 現行の実装 | 移行 |
 |---|---|---|---|---|---|---|---|
@@ -131,7 +131,7 @@ DSR-16 との関係: 段 1 は線を引かずその役割の領域だけに使�
 | 進行中の線 | `--ongoing-border` | #0067c0 | `--primary` と同じ（近い色を増やさない）。対 `--ongoing-soft` 4.60:1 | 進行中（badge 大の要素の 1px 線: いまのステップの丸） |
 | 進行中の文字 | `--ongoing-strong` | #00549d | 対 `--ongoing-soft` 6.18:1 | 進行中（いまのステップの番号） |
 
-表に載せた文字の色（`--foreground`・`--muted-foreground`・`--primary`・`--destructive`・`--destructive-strong`・`--warning-strong`・`--success-strong`）は、`--background`・`--card`・`--muted`・`--ongoing-soft` と、カードの中の触れた行（`--card` に 50% の `--muted` を重ねた地）のどれに置いても 4.5:1 以上になる。`--warning-emphasis` だけは、`--background`・`--card` と、ページの中の触れた行（`--background` に 50% の `--muted` を重ねた地）の上に限る。選んでいない切替とタブの文字（60% の `--foreground`）は、`--background` の上で 4.94:1、`--muted` の上で 4.65:1。操作枠・focus ring・進行中の枠は、どの面でも 3:1 以上。押せない状態の部品は WCAG の基準の対象外で、`opacity-50` のまま薄くする。
+表に載せた文字の色（`--foreground`・`--muted-foreground`・`--primary`・`--destructive`・`--destructive-strong`・`--warning-strong`・`--success-strong`）は、`--background`・`--card`・`--muted`・`--ongoing-soft` と、カードの中の触れた行（`--card` に 50% の `--muted` を重ねた地）のどれに置いても 4.5:1 以上になる。`--warning-emphasis` だけは、`--background`・`--card` と、ページの中の触れた行（`--background` に 50% の `--muted` を重ねた地）の上に限る。選んでいない切替とタブの文字（60% の `--foreground`）は、`--background` の上で 4.94:1、`--muted` の上で 4.65:1。操作枠・進行中の枠と、focus を示す不透明な枠か不透明な ring は、どの面でも 3:1 以上。透過した ring（`/50`・`/25`）は不透明な枠に添えるもので、単独では 3:1 に届かない。押せない状態の部品は WCAG の基準の対象外で、`opacity-50` のまま薄くする。
 
 forced-colors focus indicator: `globals.css` の unlayered `@media (forced-colors: active) { :focus-visible { outline: 2px solid Highlight; outline-offset: 2px } }`。component の `outline-none` はこの安全網を前提とし、unlayered で `outline` を上書きしない（Gated Amendment 3 追補 S16）。
 
