@@ -134,7 +134,7 @@ CMD の署名と wire DTO の正本は [40-cmd-product.md](40-cmd-product.md) �
 - SPEC-PRV-D7: 本日の changed_at だけが icon + text `最近改定` になり、再読込で確定前入力が消える旨の常時文言がある
 - SPEC-PRV-D8: 行確定成功時に対象商品と完了を示す toast が出て、duration / toast id が DSR-19 の基準に適合することを後続 R3 で確認する
 - operator UI: column header、toggle、button、empty/error が日本語で、状態の assertion は text / role / value を使い Tailwind 色 class だけに依存しない
-- navigation: `src/config/navigation.ts` の商品管理に UI-14 が存在し、REQ-105 の到達テストが通る
+- navigation: `src/config/navigation.ts` の見出しの無い組に UI-14 が存在し、REQ-105 の到達テストが通る
 - Windows native L3（実装 PR B）: 400 行級で絞り込み → 旧売価突合 → 入力 → 行確定を反復し、紙の二重転記より速い主動線になっているかを確認する
 
 ## 77.9 Deferred

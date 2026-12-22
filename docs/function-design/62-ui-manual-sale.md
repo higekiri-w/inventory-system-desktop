@@ -22,7 +22,7 @@
 
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
-| REQ-203 / UI-04 | UI-04-D1 | route は `/inventory/manual-sale` とし、file route は `src/routes/inventory/manual-sale.tsx`、画面本体は `src/features/manual-sale/ManualSalePage.tsx` に置く。 | 入出庫エリアの独立作業であり、UI-02/03/05 と route prefix をそろえる。 |
+| REQ-203 / UI-04 | UI-04-D1 | route は `/inventory/manual-sale` とし、file route は `src/routes/inventory/manual-sale.tsx`、画面本体は `src/features/manual-sale/ManualSalePage.tsx` に置く。 | 独立作業であり（メニューでは「今のレジの作業」に置く）、UI-02/03/05 と route prefix をそろえる。 |
 | REQ-203 / CMD-04 | UI-04-D2 | UI は generated `commands.createManualSale(req)` のみを使う。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`ManualSaleCreateRequest` / `ManualSaleItemInput` / `ManualSaleCreateResult` を generated binding に出す。 | `manual_sale_cmd` は runtime `generate_handler!` には存在するが、現状 `collect_commands!` / `bindings.ts` にはない。`typedInvoke` fallback は退役済みなので ad hoc invoke は採用しない。 |
 | REQ-203 / reason | UI-04-D3 | 理由は `"plu_unregistered"` を既定値にし、UI 表示は「PLU未登録商品の販売」とする。`"other"` は「その他」と表示する。 | REQ-203 の主用途は CSV取込みで拾えない販売の補完、特に PLU 書出し前の新商品販売。enum の英語値を画面に出さない。 |
 | REQ-203 / product add | UI-04-D4 | 商品追加欄は商品コード / 元JAN / 店内コード / 商品名を同じ入力で扱い、Enter で `commands.searchProducts` を実行する。1件なら明細へ追加、複数件なら候補リストから選ぶ、0件なら商品登録への導線を出す。 | 追加後に入力欄へ戻す。入庫の新商品追加（D-191）はこの画面に広げない。未登録商品の作成は `/products/new` へ逃がし、手動販売画面内で master mutation をしない。 |

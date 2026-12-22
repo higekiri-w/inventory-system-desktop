@@ -7,11 +7,11 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export interface EmptyStateProps {
-  /** lucide-react アイコンコンポーネント（省略可）。24px, stone-400 で描画 */
+  /** lucide-react アイコンコンポーネント（省略可）。24px, muted で描画 */
   icon?: LucideIcon;
-  /** 見出し。h3 stone-700 で描画 */
+  /** 見出し。h3 foreground で描画 */
   title: string;
-  /** 説明文。text-sm stone-500 で描画（省略可） */
+  /** 説明文。text-sm muted で描画（省略可） */
   description?: string;
   /** アクション slot（省略可）。Button + Link 等を受け取る */
   action?: ReactNode;
@@ -26,10 +26,12 @@ export function EmptyState({ icon: Icon, title, description, action }: EmptyStat
   return (
     <div className="rounded-md border p-12 text-center">
       {Icon !== undefined && (
-        <Icon aria-hidden="true" size={24} className="mx-auto mb-3 text-stone-400" />
+        <Icon aria-hidden="true" size={24} className="mx-auto mb-3 text-muted-foreground" />
       )}
-      <h3 className="text-base font-medium text-stone-700">{title}</h3>
-      {description !== undefined && <p className="mt-1 text-sm text-stone-500">{description}</p>}
+      <h3 className="text-base font-medium text-foreground">{title}</h3>
+      {description !== undefined && (
+        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      )}
       {action !== undefined && <div className="mt-4">{action}</div>}
     </div>
   );

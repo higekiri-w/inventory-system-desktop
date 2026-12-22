@@ -11,7 +11,7 @@
 - 振替（下の §12.6b の `create_transfer`、D-143）は入出庫の 5 つ目の業務で、上と同じ形で `apply_stock_change` を呼ぶ（header の日付 `transfer_date` と `None`、`phase=0`。日付の意味は品を詰め替え・切り分けた日）。
 - 入出庫の 5 業務の `stock_after`: `apply_stock_change` は呼出しごとに、その呼出しが INSERT した movement（id で指す）の `stock_after` だけを、その直後の `recompute_stock` の写しの値で書く。同じ要求に同じ商品の明細が複数あれば、今と同じく明細の順の途中の値になる（計数が無い間は値が今と同じ。ADR SPEC-STK-CNT-D12 の (a)）。
 - 業務日の形と暦の検査（D-118 の runtime の (a) で足した `validate_business_date`。業務日を書く側の検査の唯一の置き場。移行が既存の記録の日付に当てる検査は [22 §19](22-mnt-migration.md) の手順 2）: `biz` の共有の関数 1 つで、(1) 形: 長さ 10 バイトの ASCII で、5・8 文字目が `-`、ほかの 8 文字が数字（`[0-9]{4}-[0-9]{2}-[0-9]{2}`）。合わなければ「日付の形式が不正です（YYYY-MM-DD）」。(2) 暦: 形の合う文字列を `chrono::NaiveDate::parse_from_str(_, "%Y-%m-%d")` で読み、読めなければ「存在しない日付です」。どちらも `ValidationFailed`（文は今の `sales_service.rs` の `validate_date` と同じ）。形を先に見るのは、chrono の `%Y-%m-%d` が `2026-4-7`・` 2026-04-07`・`+2026-04-07` を読み、`-0001-04-07`・`+10000-04-07` は読んで同じ文字列に書き戻すので、読めることも書き戻しの一致も 10 文字の形を保証しないため（形の合う文字列では、読めることと SQLite の `date(d) IS d` が一致し、読んだ日付の書き戻しは入力と同じ。packet の Contract Probe P6・P7）。入庫・返品交換・手動販売・廃棄・振替の 5 つの `create_*` と `sales_service` の日付の検査がこの関数を使う。5 つの `create_*` は header の日付（`receiving_date`・`return_date`・`sale_date`・`disposal_date`・`transfer_date`）を、DB を見ない検証の段（冪等の再送の判定と TX より前。返品交換の今の `validate_return_request_shape` と同じ段）で確かめ、外れたら何も書かない。返品交換は明細ごとに在庫を動かすかが分かれる（D-148）前に確かめるので、movement を作らない明細（レジでバーコードを読んで戻した在庫連動の商品）だけの保存も同じ検査を通る。窓の判定（ADR D3）は日付を文字列の大小で比べるので、形の違う日付を黙って通さない（DB の CHECK は形だけを見る。[tracking](../db-design/tracking-system-tables.md)）。初期在庫の movement の業務日は、商品を登録した TX の PC の今日（`chrono::Local` を `%Y-%m-%d` で書く）。
-- 求め直しは、計数・入出庫・初期在庫の窓（ADR D3 の判定表の「入出庫の movement」「初期在庫の movement」の行と「計数どうし」、要再確認の理由 2・3）と、b1 で足した精算の窓（「精算 k」の行・理由 1・取り込み済みの精算の一覧の読取り）を持つ。計数どうしの前後が循環して効く計数が決まらないときは、和へ倒さずに既存の `BizError::DatabaseError`（`DbError::QueryFailed` に「計数の前後を決められません」の文）で止まり、写しを書かない。循環しないことは既定の計数の日付が保存の日以前であることが前提で、その前提は計数の保存の検査（[35](35-biz-stocktake-service.md)）が守る。
+- 求め直しは、計数・入出庫・初期在庫の窓（ADR D3 の判定表の「入出庫の movement」「初期在庫の movement」の行と「計数どうし」、要再確認の理由 2・3）と、b1 で足した精算の窓（「精算 k」の行・理由 1・取り込み済みの精算の一覧の読取り）を持つ。精算で前後を決める判定は `src-tauri/src/biz/stock_ledger/settlement.rs` だけに置く。計数どうしの前後が循環して効く計数が決まらないときは、和へ倒さずに既存の `BizError::DatabaseError`（`DbError::QueryFailed` に「計数の前後を決められません」の文）で止まり、写しを書かない。循環しないことは既定の計数の日付が保存の日以前であることが前提で、その前提は計数の保存の検査（[35](35-biz-stocktake-service.md)）が守る。
 - 冪等な要求の再送は新しい movement を作らない（今のまま）。返品・交換の明細のうち、レジでバーコードを読んで戻し Z004 の取込みが在庫を動かす商品の明細は movement を作らない（D-148。§12.4）。
 - list_inventory_records の棚卸し差異の集計は [65](65-inventory-record-traceability.md) の新契約に従う（計数は movement を作らない）。
 
@@ -40,6 +40,8 @@ src-tauri/src/
     mod.rs                -- pub mod inventory_service を追加
     product_service.rs    -- 既存（BIZ-01）
     inventory_service.rs  -- 在庫変動の業務ロジック（本セクション。振替は inventory_service/transfer.rs、§12.6b、D-143）
+    stock_ledger.rs       -- 在庫の求め直し（計数どうし・入出庫の判定、範囲の計算、写しの書込み）
+    stock_ledger/settlement.rs -- 旧レジの精算（Z004）で前後を決める判定と、精算の一覧が変わったときの求め直し
 ```
 
 ### 12.2 apply_stock_change（共通在庫変動 — 内部関数）

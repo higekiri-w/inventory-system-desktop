@@ -20,7 +20,7 @@
 
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
-| REQ-204 / UI-05 | UI-05-D1 | route は `/inventory/disposal` とし、file route は `src/routes/inventory/disposal.tsx`、画面本体は `src/features/disposal/DisposalPage.tsx` に置く。 | `docs/function-design/52-ui-shared-layout.md` の route 表に合わせ、入出庫エリアの独立作業として UI-02/03/04 と prefix をそろえる。 |
+| REQ-204 / UI-05 | UI-05-D1 | route は `/inventory/disposal` とし、file route は `src/routes/inventory/disposal.tsx`、画面本体は `src/features/disposal/DisposalPage.tsx` に置く。 | `docs/function-design/52-ui-shared-layout.md` の route 表に合わせ、独立作業として UI-02/03/04 と prefix をそろえる（メニューでは「ほかの作業」に置く）。 |
 | REQ-204 / CMD-05 | UI-05-D2 | UI は generated `commands.createDisposal(req)` / `commands.listDisposals(page, perPage, dateFrom, dateTo)` のみを使う。実装 PR では既存 Rust command に `#[specta::specta]` を付け、`DisposalCreateRequest` / `DisposalItemInput` / `DisposalCreateResult` / `DisposalRecordSummary` を generated binding に出す。 | `disposal_cmd` は runtime `generate_handler!` には存在するが、現状 `collect_commands!` / `bindings.ts` にはない。`typedInvoke` fallback は退役済みなので ad hoc invoke は採用しない。 |
 | REQ-204 / type | UI-05-D3 | 明細ごとに種別 `"disposal"`（廃棄）/ `"damage"`（破損）/ `"other"`（その他）を選ぶ。既定は `"damage"`、UI 表示は日本語のみとする。 | 店頭でよく起きる作業は破損・汚損のロス記録と考えられる。1伝票内に廃棄と破損が混在する可能性があるため、種別はヘッダではなく行単位にする。 |
 | REQ-204 / reason | UI-05-D4 | 理由は明細ごとに必須入力とする。 | backend の `create_disposal` は空理由を拒否する。理由はあとでロス原因を確認する主要情報なので、ヘッダ備考にはまとめない。 |

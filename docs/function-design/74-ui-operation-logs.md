@@ -12,7 +12,7 @@
   - `listLogs(query: LogQuery)` — 既存 CMD-11。本書で `start_date` / `end_date` を追加する（§74.4、43-cmd-settings-log.md 側で正式化）
   - `listLogOperationTypes()` — **新規 CMD**（§74.5）。保持中の operation_logs 全体から distinct な operation_type を返す。現在ページ・現在の filter 済み結果からの生成を禁止するため新設する。
 - **主動線**:
-  1. サイドバー「システム管理」→「操作ログ」で `/settings/logs` を開く
+  1. サイドバー「ほかの作業」→「操作ログ」で `/settings/logs` を開く
   2. 既定で直近30暦日・全種別のログを新しい順に確認する
   3. 期間・種別で絞り込む
   4. 各行の「詳細を表示」ボタンで詳細（detail_json の要約 + 折りたたみ raw JSON）を展開する
@@ -311,7 +311,7 @@ OperationLogFilters + OperationLogTable（展開行1件） + Pagination
 - 検索条件はすべて `<label htmlFor>` 付きの `<input type="date">` / `<select>`（自由入力の text input を持たない、UI-11c-D11）。IME `isComposing` 対応は本画面の入力コントロールには適用対象がない（自由入力欄がないため）。
 - 行展開トリガーは詳細列のnative `<button>` とし、`aria-expanded` / `aria-controls` を持つ。Tabで到達可能、visible label / accessible nameは閉状態「詳細を表示」・開状態「詳細を閉じる」、Enter / Spaceはnative buttonのactivationで一度だけ展開トグルする。行全体clickは使わず、関連記録リンクのclickは展開toggleしない。
 - 展開行のコピー・関連記録リンクボタンも通常の Tab 順序に含める。
-- 種別・状態はラベル文字列を主情報にし、色のみに依存しない（`inventory-operator-ui` skill 準拠）。「その他（raw値）」は outline 系 Badge、既知カテゴリは stone 系ニュートラル Badge とし、色は補助のみ。
+- 種別・状態はラベル文字列を主情報にし、色のみに依存しない（`inventory-operator-ui` skill 準拠）。「その他（raw値）」は outline 系 Badge、既知カテゴリは灰のニュートラル Badge とし、色は補助のみ。
 - コントラスト・フォーカスリングは UI_TECH_STACK §5.4 の outcome 契約（実装系統①、shadcn/ui primitive 既定の `focus-visible:ring-[3px]` 系）を継続利用する。
 
 ---
@@ -329,7 +329,7 @@ OperationLogFilters + OperationLogTable（展開行1件） + Pagination
 
 | # | 画面 / 到達手順 | 観測可能な合格基準 |
 |---|---|---|
-| L3-1 | `/settings/logs` を開く（サイドバー「システム管理」→「操作ログ」） | 既定で直近30暦日・全種別のログが新しい順に一覧表示され、件数・ページ表記が読める |
+| L3-1 | `/settings/logs` を開く（サイドバー「ほかの作業」→「操作ログ」） | 既定で直近30暦日・全種別のログが新しい順に一覧表示され、件数・ページ表記が読める |
 | L3-2 | 開始日・終了日を個別に変更する（片側のみ、両方、逆転させる） | 片側指定は正常に絞り込まれる。逆転させた場合は保存前に入力欄付近でエラーメッセージが読め、一覧は書き換わらない |
 | L3-3 | 種別ドロップダウンで既知の operation_type を選択する | 日本語ラベルで選択でき、選択後は該当種別のログのみ表示され `page=1` に戻る |
 | L3-4 | 各行の「詳細を表示」ボタンをマウス、Enter、Spaceで操作し、別の行も展開する | 閉状態は「詳細を表示」、開状態は「詳細を閉じる」と可視textで分かる。既知 field の日本語要約が読め、「技術情報」は既定で閉じている。別行を開くと前の行は自動的に閉じ、詳細内の「関連記録を見る」を押しても意図しない展開toggleは起きない |

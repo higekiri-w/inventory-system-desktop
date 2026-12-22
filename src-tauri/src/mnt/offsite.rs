@@ -9,7 +9,7 @@ use super::backup::{
     list_backups, partial_name, pin_to_volume, BackupInfo,
 };
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
-use crate::io::register_sd::{removable_drive_roots, ErrorModeGuard};
+use crate::io::removable_drive::{removable_drive_roots, ErrorModeGuard};
 use crate::io::REGISTER_SD_FOLDER;
 use chrono::{NaiveDate, NaiveDateTime};
 use sha2::{Digest, Sha256};

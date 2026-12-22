@@ -27,11 +27,11 @@ UI 層の関数設計書は、業務ロジックがあるかどうかで、次�
 
 | ファイル | 責務 |
 |---|---|
-| `src/config/navigation.ts` | NavStatus / NavItem / NavArea 型定義 + navigation 定数（4 エリア × 24 項目）。アイコンは lucide-react を import |
+| `src/config/navigation.ts` | NavStatus / NavItem / NavArea 型定義 + navigation 定数（3 つの組 × 24 項目）。アイコンは lucide-react を import |
 | `src/components/layout/RootLayout.tsx` | 2 カラム grid + Outlet + Toaster + Devtools + ウィンドウタイトル更新 useEffect（§52.5）+ 自動バックアップ確認 hook の呼出し（UI-11b-D13。hook 本体と state は backup-restore feature が持つ）+ 印刷の案内の 1 行（[56](56-ui-daily-sales.md) UI-09a-D18。component は daily-sales feature が持つ）+ native の window の close の確認の窓 `WindowCloseDialog` の mount（[UI_TECH_STACK](../UI_TECH_STACK.md) UI-USW-D5。止めの集合は `src/lib/window-close-guard.ts` が持つ） |
-| `src/components/layout/Sidebar.tsx` | aside + SidebarHeader + min-h-0 ScrollArea + 4 エリアの map（SidebarArea を呼ぶ） + DisplayScaleControl |
-| `src/components/layout/SidebarArea.tsx` | 1 エリア描画。h2 + アイコン + SidebarLink × N + Separator |
-| `src/components/layout/SidebarLink.tsx` | active/pending status 分岐。`activeMatch` を持たない項目は `<Link>` + `activeOptions={{ exact: true, includeSearch: false }}`（search params 付き URL でも path 一致のみで active 判定、TanStack デフォルト `includeSearch:true` は search 完全一致を要求し active が外れる）+ shared stone selection tone。`activeMatch` を持つ項目（在庫照会・在庫少一覧、同じ `to="/stock"` を共有）は `includeSearch` 意味論に依存せず、router の現在 pathname + search state を明示比較して排他的に active 判定する（UI-12-D1、§52.6。route 文字列のコンポーネント内ハードコード禁止）。pending=`<span role="link" aria-disabled="true" tabIndex={-1}>` + sr-only "（未実装）"、cursor-not-allowed + opacity-60。focusable な link（active / inactive）には UI_TECH_STACK §5.4 系統①の focus ring `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` を付与する（pending は `tabIndex={-1}` で focus 対象外。2026-08-03、batch A packet 起源） |
+| `src/components/layout/Sidebar.tsx` | aside + SidebarHeader + min-h-0 ScrollArea + 3 つの組の map（SidebarArea を呼ぶ） + DisplayScaleControl |
+| `src/components/layout/SidebarArea.tsx` | 1 つの組の描画。h2（`label` を持つ組だけ。絵は付けない）+ SidebarLink × N + Separator |
+| `src/components/layout/SidebarLink.tsx` | active/pending status 分岐。`activeMatch` を持たない項目は `<Link>` + `activeOptions={{ exact: true, includeSearch: false }}`（search params 付き URL でも path 一致のみで active 判定、TanStack デフォルト `includeSearch:true` は search 完全一致を要求し active が外れる）+ 共有の `SELECTION_TONE_ACTIVE`（黒の地に白い太字、DSR-21）。`activeMatch` を持つ項目（在庫照会・在庫少一覧、同じ `to="/stock"` を共有）は `includeSearch` 意味論に依存せず、router の現在 pathname + search state を明示比較して排他的に active 判定する（UI-12-D1、§52.6。route 文字列のコンポーネント内ハードコード禁止）。pending=`<span role="link" aria-disabled="true" tabIndex={-1}>` + sr-only "（未実装）"、cursor-not-allowed + opacity-60。focusable な link（active / inactive）には UI_TECH_STACK §5.4 系統①の focus ring を付与する（太さ `focus-visible:ring-[3px]` は共通、色は inactive が `focus-visible:border-ring focus-visible:ring-ring/50`、active が不透明な `focus-visible:border-ring focus-visible:ring-ring`。pending は `tabIndex={-1}` で focus 対象外。2026-08-03、batch A packet 起源） |
 | `src/components/layout/SidebarHeader.tsx` | 店名ロゴ + `<Link to="/">` + 末尾 Separator |
 | `src/components/layout/DisplayScaleControl.tsx` | Sidebar footer の表示サイズ Select（標準 / 大きめ / 特大） |
 | `src/components/layout/useDisplayScale.ts` | `localStorage` token 読み書き + Tauri WebView zoom 適用 |
@@ -63,45 +63,45 @@ SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で�
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧取込みへの経路を切り替え、古い URL から二度書き込ませない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
-次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、「商品検索・一覧」のナビ表示が外れて 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
+次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、商品検索・一覧と在庫照会のナビ表示が 1 つになって 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
 
 表は設計合意書 §2.1 を転記したもので、D-047 を反映済みだ。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）は、この表の集計の対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。
 
-| UI-ID | 画面名 | URL パス | route ファイル | サイドバー4エリア | ナビ表示 | 備考 |
+| UI-ID | 画面名 | URL パス | route ファイル | メニューの組 | ナビ表示 | 備考 |
 |---|---|---|---|---|---|---|
-| UI-00 | ホーム | `/` | `src/routes/index.tsx` | 毎日の業務 | ○ | 現 demo (search_products)、Phase 2 (8-1) で置換 |
-| UI-07 | 売上データ取込み | `/csv-import` | `src/routes/csv-import.tsx`（layout）+ `src/routes/csv-import/index.tsx`（index） | 毎日の業務 | ○ | サイドバー配置は日常業務の心理モデルを優先。nav 表示名は D-025 で「売上データ取込み」に変更 |
-| UI-09a | 日次売上 | `/reports/daily` | `src/routes/reports/daily.tsx` | 毎日の業務 | ○ | 日次/月次は別 route（合意書 §7.3） |
-| UI-06a | 在庫照会 | `/stock` | `src/routes/stock/index.tsx` | 毎日の業務 | ○ | REQ-301/302/303 統合画面。D-138 で UI-01a と 1 つの画面「商品と在庫」（`/products`、毎日の業務のこの位置）にし、`/stock` は `/products` へ寄せる（[50](50-ui-product-list.md) UI-01a-D14・D19、proposed・未実装） |
-| UI-09b | 月次売上 | `/reports/monthly` | `src/routes/reports/monthly.tsx` | 毎日の業務 | ○ | |
-| UI-09c | レシートの控え | `/reports/receipts` | `src/routes/reports/receipts.tsx` | 毎日の業務 | ○ | 毎日の業務の末尾、月次売上の次（SCREEN_DESIGN UI-09c-D1、[80](80-ui-ej-receipts.md)） |
-| UI-01a | 商品検索・一覧 | `/products` | `src/routes/products/index.tsx` | 商品管理 | ○ | 商品管理の起点。D-138 で UI-06a と統合した「商品と在庫」の route になり、サイドバーの項目は毎日の業務の「商品と在庫」の 1 つ（商品管理のエリアから外す。proposed・未実装） |
-| UI-01b (新規) | 商品登録 | `/products/new` | `src/routes/products/new.tsx` | 商品管理 | ○ | |
+| UI-00 | ホーム | `/` | `src/routes/index.tsx` | （見出しなし） | ○ | 現 demo (search_products)、Phase 2 (8-1) で置換 |
+| UI-07 | 売上データ取込み | `/csv-import` | `src/routes/csv-import.tsx`（layout）+ `src/routes/csv-import/index.tsx`（index） | 今のレジの作業 | ○ | 旧いレジの作業なので「今のレジの作業」に置く（D-198）。nav 表示名は D-025 で「売上データ取込み」に変更 |
+| UI-09a | 日次売上 | `/reports/daily` | `src/routes/reports/daily.tsx` | （見出しなし） | ○ | 日次/月次は別 route（合意書 §7.3） |
+| UI-06a | 在庫照会 | `/stock` | `src/routes/stock/index.tsx` | ほかの作業 | ○ | REQ-301/302/303 統合画面。D-138 で UI-01a と 1 つの画面「商品と在庫」（`/products`）にし、`/stock` は `/products` へ寄せる（[50](50-ui-product-list.md) UI-01a-D14・D19、proposed・未実装）。在庫少一覧より前に置く（§52.4） |
+| UI-09b | 月次売上 | `/reports/monthly` | `src/routes/reports/monthly.tsx` | ほかの作業 | ○ | |
+| UI-09c | レシートの控え | `/reports/receipts` | `src/routes/reports/receipts.tsx` | 今のレジの作業 | ○ | PLU書出しの次（SCREEN_DESIGN UI-09c-D1、[80](80-ui-ej-receipts.md)） |
+| UI-01a | 商品検索・一覧 | `/products` | `src/routes/products/index.tsx` | （見出しなし） | ○ | D-138 で UI-06a と統合した「商品と在庫」の route になり、サイドバーの 2 つの項目が 1 つになる（置き場と名はその画面の計画で決める、D-198。proposed・未実装） |
+| UI-01b (新規) | 商品登録 | `/products/new` | `src/routes/products/new.tsx` | （見出しなし） | ○ | |
 | UI-01b (編集) | 商品修正 | `/products/$code/edit` | `src/routes/products/$code.edit.tsx` | （ナビ非表示） | — | D-138 の後は商品と在庫の行の詳細の「商品修正」から遷移（今の build は一覧の「修正」or 在庫照会詳細から） |
-| UI-01c | 一括インポート | `/products/import` | `src/routes/products/import.tsx` | 商品管理 | ○ | |
-| UI-08 | PLU書出し | `/products/plu-export` | `src/routes/products/plu-export.tsx` | 商品管理 | ○ | 商品管理 route とサイドバー配置を一致させる |
-| UI-14 | 一括価格改定 | `/products/price-revision` | `src/routes/products/price-revision.tsx` | 商品管理 | ○ | REQ-105/106。値上げリストを行単位で商品マスタへ反映 |
-| UI-02 | 入庫記録 | `/inventory/receiving` | `src/routes/inventory/receiving.tsx` | 入出庫 | ○ | |
-| UI-03 | 返品・交換 | `/inventory/return` | `src/routes/inventory/return.tsx` | 入出庫 | ○ | |
-| UI-04 | 手動販売出庫 | `/inventory/manual-sale` | `src/routes/inventory/manual-sale.tsx` | 入出庫 | ○ | |
-| UI-05 | 廃棄・破損 | `/inventory/disposal` | `src/routes/inventory/disposal.tsx` | 入出庫 | ○ | |
-| UI-16 | 詰め替え・切り分け | `/inventory/transfer` | `src/routes/inventory/transfer.tsx`（詳細: `/inventory/transfer/records/$recordId`、UI-16b） | 入出庫 | ○ | 廃棄・破損の次。D-143（[79](79-ui-stock-transfer.md)） |
-| UI-02b〜05b | 入出庫履歴 | `/inventory/records` | `src/routes/inventory/records.tsx` | 入出庫 | ○ | 入庫/返品・交換/手動販売/廃棄・破損/CSV取込み/棚卸しの追跡入口。記録詳細 route は[65-inventory-record-traceability.md](65-inventory-record-traceability.md)を正本とする |
-| UI-06b | 在庫少一覧 | `/stock`（deep-link、専用 route なし） | `src/routes/stock/index.tsx`（UI-06a と共用） | 入出庫 | ○ | 独立画面は廃止し、UI-06a `status=low_stock` フィルタへの deep-link に統合（D-047、UI-12-D1）。D-138 で項目名を「在庫切れ・在庫少」にし、先を `/products?status=low_stock` にする（proposed・未実装） |
-| UI-10 | 棚卸し | `/stocktake` | `src/routes/stocktake/index.tsx`（layout: `src/routes/stocktake.tsx`、詳細: `src/routes/stocktake.records.$stocktakeId.tsx`） | 入出庫 | ○ | 入出庫エリア末尾配置（年次作業、合意書 §7.4）。`/stocktake/records/$stocktakeId` はナビ非表示の記録詳細 |
+| UI-01c | 一括インポート | `/products/import` | `src/routes/products/import.tsx` | ほかの作業 | ○ | |
+| UI-08 | PLU書出し | `/products/plu-export` | `src/routes/products/plu-export.tsx` | 今のレジの作業 | ○ | |
+| UI-14 | 一括価格改定 | `/products/price-revision` | `src/routes/products/price-revision.tsx` | （見出しなし） | ○ | REQ-105/106。値上げリストを行単位で商品マスタへ反映 |
+| UI-02 | 入庫記録 | `/inventory/receiving` | `src/routes/inventory/receiving.tsx` | （見出しなし） | ○ | |
+| UI-03 | 返品・交換 | `/inventory/return` | `src/routes/inventory/return.tsx` | 今のレジの作業 | ○ | |
+| UI-04 | 手動販売出庫 | `/inventory/manual-sale` | `src/routes/inventory/manual-sale.tsx` | 今のレジの作業 | ○ | |
+| UI-05 | 廃棄・破損 | `/inventory/disposal` | `src/routes/inventory/disposal.tsx` | ほかの作業 | ○ | |
+| UI-16 | 詰め替え・切り分け | `/inventory/transfer` | `src/routes/inventory/transfer.tsx`（詳細: `/inventory/transfer/records/$recordId`、UI-16b） | ほかの作業 | ○ | 廃棄・破損の次。D-143（[79](79-ui-stock-transfer.md)） |
+| UI-02b〜05b | 入出庫履歴 | `/inventory/records` | `src/routes/inventory/records.tsx` | （見出しなし） | ○ | 入庫/返品・交換/手動販売/廃棄・破損/CSV取込み/棚卸しの追跡入口。記録詳細 route は[65-inventory-record-traceability.md](65-inventory-record-traceability.md)を正本とする |
+| UI-06b | 在庫少一覧 | `/stock`（deep-link、専用 route なし） | `src/routes/stock/index.tsx`（UI-06a と共用） | ほかの作業 | ○ | 独立画面は廃止し、UI-06a `status=low_stock` フィルタへの deep-link に統合（D-047、UI-12-D1）。D-138 で先を `/products?status=low_stock` にする（項目の名はその画面の計画で決める、D-198。proposed・未実装） |
+| UI-10 | 棚卸し | `/stocktake` | `src/routes/stocktake/index.tsx`（layout: `src/routes/stocktake.tsx`、詳細: `src/routes/stocktake.records.$stocktakeId.tsx`） | （見出しなし） | ○ | `/stocktake/records/$stocktakeId` はナビ非表示の記録詳細 |
 | UI-06c | 在庫変動履歴 | `/stock/$code/movements` | `src/routes/stock/$code.movements.tsx` | （ナビ非表示） | — | $code 必須、商品と在庫の行の詳細と記録の詳細から遷移（D-138。今の build は在庫照会の詳細） |
-| UI-11b | バックアップ・復元 | `/settings/backup` | `src/routes/settings/backup.tsx` | システム管理 | ○ | |
-| UI-11c | 操作ログ | `/settings/logs` | `src/routes/settings/logs.tsx` | システム管理 | ○ | |
-| UI-11a | 在庫少の基準 | `/settings/thresholds` | `src/routes/settings/thresholds.tsx` | システム管理 | ○ | nav 表示名は[69-ui-threshold-settings.md](69-ui-threshold-settings.md) UI-11a-D6（2026-07-06）で「在庫少の基準」に変更、「閾値」は画面に出さない |
-| UI-13 | 整合性検証 | `/settings/integrity` | `src/routes/settings/integrity.tsx` | システム管理 | ○ | BIZ-07 連携、システム管理側に配置（合意書 §7.5） |
-| UI-15 | 取引先管理 | `/settings/suppliers` | `src/routes/settings/suppliers.tsx` | システム管理 | ○ | REQ-106/107。追加・改名・重複統合を扱う |
+| UI-11b | バックアップ・復元 | `/settings/backup` | `src/routes/settings/backup.tsx` | （見出しなし） | ○ | |
+| UI-11c | 操作ログ | `/settings/logs` | `src/routes/settings/logs.tsx` | ほかの作業 | ○ | |
+| UI-11a | 在庫少の基準 | `/settings/thresholds` | `src/routes/settings/thresholds.tsx` | （見出しなし） | ○ | nav 表示名は[69-ui-threshold-settings.md](69-ui-threshold-settings.md) UI-11a-D6（2026-07-06）で「在庫少の基準」に変更、「閾値」は画面に出さない |
+| UI-13 | 整合性検証 | `/settings/integrity` | `src/routes/settings/integrity.tsx` | ほかの作業 | ○ | BIZ-07 連携 |
+| UI-15 | 取引先管理 | `/settings/suppliers` | `src/routes/settings/suppliers.tsx` | （見出しなし） | ○ | REQ-106/107。追加・改名・重複統合を扱う |
 
 **ナビに出さない route（動線は親画面から）**:
 
 - `/products/$code/edit` ← `/products`（D-138 の後は行の詳細の「商品修正」。今の build は一覧の「修正」or `/stock` の詳細カード）から
 - `/stock/$code/movements` ← `/products`（D-138 の後）の行の詳細。今の build は `/stock` 詳細カードから
 
-**URL 設計の根拠**: URL は、機能ドメインをもとにした階層にしている（`/products/*`、`/inventory/*`、`/reports/*`、`/stock/*`、`/csv-import/*`、`/settings/*`）。サイドバーの 4 エリアの分類（使用頻度）と機能ドメインは、1:1 にならない。そこで、**URL = 機能ドメイン** + **サイドバー = 使用頻度 4 エリア** で分離している。詳細は設計合意書 §2.3 にある。
+**URL 設計の根拠**: URL は、機能ドメインをもとにした階層にしている（`/products/*`、`/inventory/*`、`/reports/*`、`/stock/*`、`/csv-import/*`、`/settings/*`）。サイドバーの 3 つの組（よく使う作業 / ほかの作業 / 今のレジの作業）と機能ドメインは、1:1 にならない。そこで、**URL = 機能ドメイン** + **サイドバー = 3 つの組** で分離している。詳細は設計合意書 §2.3 にある。
 
 **Phase 1 (UI-12) で作るのは `__root.tsx` の差し替えのみ**。上記 route ファイルはすべて Phase 2 以降で各画面着手時に追加する。
 
@@ -121,7 +121,7 @@ export type NavItem = {
   label: string;         // サイドバー表示用
   title: string;         // ウィンドウタイトル用（§52.5）。通常 label と同一、将来分離可
   to: string | null;     // Phase 1 は `/` のみ実 path、他 18 項目は null
-  search?: Record<string, string>; // 同一 to を複数 nav 項目が共有する場合の deep-link search params（UI-12-D1、2026-07-16 追加。例: 在庫切れ・在庫少〈D-138。今の build は在庫少一覧〉の { status: "low_stock" }）
+  search?: Record<string, string>; // 同一 to を複数 nav 項目が共有する場合の deep-link search params（UI-12-D1、2026-07-16 追加。例: 在庫少一覧の { status: "low_stock" }）
   activeMatch?: { searchKey: string; is?: string; isNot?: string }; // 排他 active 判定用 predicate（UI-12-D1、2026-07-16 追加）。is=現在値との等値、isNot=非等値（現在値 undefined も isNot 成立）。持たない項目は既存 <Link activeOptions> 経路を無変更維持
   description?: string; // ホーム入口 card の 1 行説明（UI-00、2026-09-16 追加）。sidebar は読まない
   icon: LucideIcon;
@@ -129,29 +129,30 @@ export type NavItem = {
 };
 
 export type NavArea = {
-  id: "daily" | "products" | "inventory" | "system";
-  label: string;
-  icon: LucideIcon;
+  id: "main" | "other" | "current-register";
+  label?: string;        // 見出し。main は持たない
   items: readonly NavItem[];
 };
 
 export const navigation: readonly NavArea[] = [...] as const;
 ```
 
-#### 4 エリア × 24 項目
+#### 3 つの組 × 24 項目
 
-下の表は、今の build の項目だ。D-138 の後（proposed・未実装）は、毎日の業務の「在庫照会」が「商品と在庫」に、入出庫の「在庫少一覧」が「在庫切れ・在庫少」になり、商品管理から「商品検索・一覧」が外れて 4 項目（計 23 項目）になる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14）。
-
-| エリア | エリアアイコン | 項目数 | 項目（順序固定） |
+| 組（`id`） | 見出し | 項目数 | 項目（順序固定） |
 |---|---|---|---|
-| 毎日の業務 | `Sun` | 6 | ホーム / 売上データ取込み / 日次売上 / 在庫照会 / 月次売上 / レシートの控え |
-| 商品管理 | `Package` | 5 | 商品検索・一覧 / 商品登録 / 一括インポート / PLU書出し / 一括価格改定 |
-| 入出庫 | `ArrowLeftRight` | 8 | 入庫記録 / 返品・交換 / 手動販売出庫 / 廃棄・破損 / 詰め替え・切り分け / 入出庫履歴 / 在庫少一覧 / **棚卸し**（末尾、年次作業） |
-| システム管理 | `Wrench` | 5 | バックアップ・復元 / 操作ログ / 在庫少の基準 / 整合性検証 / 取引先管理 |
+| `main` | なし | 11 | ホーム / 入庫記録 / 商品検索・一覧 / 商品登録 / 一括価格改定 / 日次売上 / 棚卸し / 入出庫履歴 / 取引先管理 / バックアップ・復元 / 在庫少の基準 |
+| `other` | ほかの作業 | 8 | 在庫照会 / 在庫少一覧 / 月次売上 / 一括インポート / 廃棄・破損 / 詰め替え・切り分け / 操作ログ / 整合性検証 |
+| `current-register` | 今のレジの作業 | 5 | 売上データ取込み / PLU書出し / レシートの控え / 返品・交換 / 手動販売出庫 |
+
+- 分け方（D-198）: 新しい UI に残る作業のうち、メニューを動かさずに見えてほしい 11 項目を見出しなしで上に置く。旧いレジが要る作業は、レジの切替の後にまとめて消せるよう、最後の組に集める。どの作業も、切替の前は今までどおり使える。見出しは機種の名を含めない。
+- 項目の名: 画面の名と一緒に替える。その画面を新しくする PR で、見出し・窓の題・手順書の語とそろえる。メニューだけ先に替えると、押した名と開いた画面の名が食い違う。
+- 在庫照会を在庫少一覧より前に置く: 窓の題（§52.5 の `deriveTitle`）は、同じ `to` を持つ項目のうち先頭の題を使う。逆にすると、在庫照会を開いても窓の題が「在庫少一覧」になる。
+- D-138 の「商品と在庫」の統合（proposed・未実装）が入ると、商品検索・一覧と在庫照会の 2 つの項目が 1 つになり、計 23 項目になる。置き場と名は、その画面の計画で決める（[50](50-ui-product-list.md) UI-01a-D14）。
 
 #### 各項目アイコン（lucide-react ^1.8.0）
 
-項目名は、今の build の名だ。D-138 の後の名は、上の「4 エリア × 24 項目」の表の前の注記にある。
+項目名は、今の build の名だ。
 
 | 項目 | アイコン | 項目 | アイコン |
 |---|---|---|---|
@@ -168,14 +169,14 @@ export const navigation: readonly NavArea[] = [...] as const;
 | 取引先管理 | `Building2` | 整合性検証 | `ShieldCheck` |
 | レシートの控え | `Receipt` | 詰め替え・切り分け | `Scissors` |
 
-**アイコンスタイル**: `className="size-4 stroke-[1.5]"`（16px、線は細め）を使う。色は、active のときは stone-700、inactive のときは stone-500 にする（[../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」に準拠）。
+**アイコンスタイル**: `className="size-4 stroke-[1.5]"`（16px、線は細め）を使う。色は、active のときは文字と同じ白、inactive のときは `text-muted-foreground` にする。項目の字は 16px（`text-base`、04 原則 1）、組の見出しは 14px。
 
 **Phase 1 の status 配分**（2026-04-21 時点の初期状態、以降のフェーズで順次 active 化）:
 
 - `to: "/"` + `status: "active"` = ホームのみ 1 項目
 - `to: null` + `status: "pending"` = 残り 18 項目（route 未実装、Phase 2 以降で順次 active 化）
 
-**2026-08-25 時点**: 現行実装のサイドバーは 22 項目で、pending は 0 件。UI-15 は、`navigation.ts` のシステム管理の末尾へ、active な entry として登録済み。UI-06b は独立画面ではなく、UI-06a への deep-link だ（D-047、詳細は §52.6）。
+**2026-08-25 時点**: 現行実装のサイドバーは 22 項目で、pending は 0 件。UI-15 は active な entry として登録済み。UI-06b は独立画面ではなく、UI-06a への deep-link だ（D-047、詳細は §52.6）。
 
 ---
 
@@ -230,15 +231,15 @@ export const navigation: readonly NavArea[] = [...] as const;
 
 - **notFoundComponent の min-h-screen 削除**: `__root.tsx` の現行の `min-h-screen` を削除し、RootLayout の `h-screen` の枠の中で 404 を描画する。これで、サイドバーから戻れる 404 になる（Nielsen ヒューリスティック #3）。
 - **SidebarLink の a11y**: pending のリンクは、`<span role="link" aria-disabled="true" tabIndex={-1}>` + `<span className="sr-only">（未実装）</span>` にし、スクリーンリーダと Tab の巡回から除外する。Phase 1 では、これをコードで実装する。できれば、NVDA / VoiceOver でも目で確かめる。
-- **SidebarLink active 時の hover**: active の状態は shared stone selection tone (`bg-stone-300` + `border-stone-400` + `font-semibold`) で表現し、hover のときも同じ tone を維持する。その上に DSR-21 の現在地アクセント（`border-l-primary` 系）を重ね、active と inactive のどちらでも寸法が変わらないよう、base 側に同じ幅の transparent な左 border を持たせる。inactive の hover の上書き (`hover:bg-stone-200/60`) で、active の状態が灰色になる事故を防ぐ。共通の外枠の寸法は、`border border-transparent` として base に持たせる。TanStack は base class と `activeProps.className` を連結するだけで、merge はしない。そのため、同じ CSS property（`border-l-*` の色）で衝突する class を base に置かない（2026-09-02 の L3 で発見した。`border-l-transparent` が共存して、Primary バーが見えなくなった）。
-- **SidebarLink の TanStack Router props 分離**: `<Link>` の `activeProps` は、base の `className` に**追加**されるだけで、上書きはしない。そのため、`className` に `hover:bg-stone-200/60` を含めると、active のときも stone の hover が残って灰色になる。これを防ぐため、`className` には共通の `baseClass` だけを置き、active と inactive それぞれの背景色 + hover は、`activeProps.className` / `inactiveProps.className` に完全に分離する (2026-04-21 の実機確認で確定)。
+- **SidebarLink の active と hover**: active は共有の `SELECTION_TONE_ACTIVE`（`src/components/ui/selection-tone.ts`、DSR-21）で、黒の地に白い太字にする。左端の線は付けない。触れたときも、コントラスト テーマでも、同じ見え方を保つ色をこの定数が持つ。inactive は触れたときに下線を出す。メニューの面（`bg-muted`）が触れたときの地の色（`--accent`）と同じで、地の色では分からないからだ。
+- **SidebarLink の class の置き場**: TanStack の `<Link>` は、base の `className` と `activeProps.className` / `inactiveProps.className` を**つなぐだけ**で、merge しない。同じ CSS property の class が両方にあると、CSS で後に出た方が勝つ。だから、base（`baseClass`・`focusRingClass`）には寸法と、枠・ring の太さだけを置き、枠の色・ring の色・字の太さ・地の色・触れたときの色は、active と inactive に分けて置く（2026-04-21 と 2026-09-02 の実機で、base に色の class が残って active の見た目が崩れた）。`activeMatch` を持つ項目（単一の `cn()`）と持たない項目（`<Link>`）で、現在地の class の集合の全部が同じことを test が見る。
 - **デスクトップ前提**: サイドバーは固定幅 240px にする（レスポンシブは対象外）。hover の状態を主要な導線に使ってよい（タッチには対応しない）。URL は内部の識別子として扱う（ブックマークは想定しない）。詳細は `memory/desktop-app-ui-constraints.md` を参照。
 - **invoke 境界**: Phase 2 の closeout で、`invoke-fallback.ts` は撤去済み。`components/layout/**` と `config/**` は引き続き invoke 層に触らず、画面側は `commands.*` + `unwrapResult` を使う。
 - **Sonner Toaster の theme**: `next-themes` の Provider をマウントしていなくても、default の `"system"` で動作する。`theme` prop を渡さない運用を維持する（`src/components/ui/sonner.tsx` の既存の定義）。
-- **デザイン哲学**: stone 系のパレット + アイコン + 区切り線で、グループを表現する（色分けは廃止）。出典は [../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」（ドクトリン文書）だ。
+- **デザイン哲学**: 単色の青みの灰の面 + 見出し + 区切り線で、組を表現する（色分けは廃止）。出典は [../design-system/00-foundations.md](../design-system/00-foundations.md)「4色エリアモデルの扱い」（ドクトリン文書）だ。
 - **表示サイズ option**: H-6 の商品コードの readability の follow-up として、Sidebar footer に `表示サイズ` Select を追加する。選択肢は `標準` / `大きめ` / `特大` だ。保存は frontend-only の `localStorage` で、WebView への反映は `@tauri-apps/api/webview` の `setZoom` で行う。Tauri capability は `core:webview:allow-set-webview-zoom` だ。本 PR では、UI-11a/b/c の設定画面や `app_settings` には接続しない。
 - **表示サイズ control の到達性**: WebView を zoom すると、Sidebar 全体が実質大きくなる。そのため、`Sidebar` の root と navigation の `ScrollArea` は `min-h-0` を持ち、navigation 側を縮小・スクロールできるようにする。`DisplayScaleControl` は `shrink-0` として Sidebar footer に残す。そして、`大きめ` / `特大` にした後でも表示サイズを戻せることを、L3 で確認する。
-- **UI-12-D1（2026-07-16、同じ route を指す 2 項目の排他 active 判定の機構規定）**: `/stock` を指す nav 項目が「在庫照会」（ui-06a）と「在庫少一覧」（ui-06b、D-047 で `/stock` への deep-link に統合）の 2 つになったため、active 表示は排他にする。D-138 の後は 2 つの項目が「商品と在庫」（ui-06a、`to: "/products"`）と「在庫切れ・在庫少」（ui-06b、`to: "/products"` + `search: { status: "low_stock" }`）になり、下の機構をそのまま使う（`item.to` が `/products` に変わるだけ。proposed・未実装）。下の bullet の項目名（在庫照会・在庫少一覧）と `/stock` の例は、今の build の値だ。
+- **UI-12-D1（2026-07-16、同じ route を指す 2 項目の排他 active 判定の機構規定）**: `/stock` を指す nav 項目が「在庫照会」（ui-06a）と「在庫少一覧」（ui-06b、D-047 で `/stock` への deep-link に統合）の 2 つになったため、active 表示は排他にする。D-138 の後は 2 つの項目の先が `/products`（ui-06a）と `/products` + `search: { status: "low_stock" }`（ui-06b）になり、下の機構をそのまま使う（`item.to` が `/products` に変わるだけ。proposed・未実装）。下の bullet の項目名（在庫照会・在庫少一覧）と `/stock` の例は、今の build の値だ。
   - **型**: `NavItem` に optional `activeMatch?: { searchKey: string; is?: string; isNot?: string }` を追加する。
   - **宣言**（`navigation.ts` 側）: ui-06b（在庫少一覧）は `activeMatch: { searchKey: "status", is: "low_stock" }`、ui-06a（在庫照会）は `activeMatch: { searchKey: "status", isNot: "low_stock" }` を宣言する。
   - **判定**（`SidebarLink.tsx` 側）: `activeMatch` を持つ項目のみ、`useRouterState` selector（§52.5 ウィンドウタイトル機構の pathname 取得と同じ selector パターン）で現在の pathname + search を読み、「`pathname === item.to` かつ predicate 成立」で active と判定する。predicate は、`is` を指定したときは `currentSearch[searchKey] === is`（等値）、`isNot` を指定したときは `currentSearch[searchKey] !== isNot`（非等値）だ。`currentSearch[searchKey]` が `undefined`（= URL に該当 key がない）の場合も、`isNot` は成立として扱う。`undefined !== "low_stock"` は真なので、「在庫照会」は `status` を指定していないときも active になる。`activeMatch` を持たない残りの項目は、既存の `<Link activeOptions={{ exact: true, includeSearch: false }}>` の経路を無変更で維持する。
@@ -267,6 +268,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 
 | 日付 | PR | 内容 |
 |---|---|---|
+| 2026-12-23 | 新しい UI の土台（PR #422、D-198） | §52.1・§52.3・§52.4・§52.6 のメニューを、4 エリアから 3 つの組（見出しなし 11 / ほかの作業 8 / 今のレジの作業 5）へ組み直した。現在地を共有の黒の塗りにし、左端の線と見出しの絵を外し、項目の字を 16px にした（[Plan Packet](../plans/2026-12-23-ui-foundation-colors-menu.md)） |
 | 2026-09-02 | wave 8 lane 1 是正 | base class の `border-l-transparent` が `activeProps.className` の `border-l-primary` と連結時に共存し Windows で Primary バーが不可視化する不具合を是正。base は `border-transparent`（左辺含む透明）+ `border-l-[3px]`（幅のみ）に留める契約へ更新 |
 | 2026-09-02 | wave 8 lane 1 | SidebarLink の shared stone selection tone に DSR-21 の Primary 左端バーを重ね、base 側の同幅 transparent 左 border で active 切替時の layout shift を防ぐ契約を追加 |
 | 2026-04-21 | 7-3 UI-12（本 PR） | 新規作成。設計合意書 [ui-12-design-agreement.md](../archive/plans/2026-04-21-ui-12-design-agreement.md) §2-§5 を関数設計書形式（業務ロジックなし版、主要 3 項目 + ウィンドウタイトル機構の独立節）で転記 + 実装と同 PR で統合 |

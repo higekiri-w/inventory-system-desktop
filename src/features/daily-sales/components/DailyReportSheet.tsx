@@ -55,6 +55,10 @@ function formatNumber(value: number | null): string {
   return value === null ? "—" : value.toLocaleString("ja-JP");
 }
 
+/// 紙の書体（UI-09a-D18）。字の幅が変わると枚数が変わりうるので、画面の --font-sans に従わず名指しする
+const SHEET_FONT =
+  '-apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif';
+
 const cell = "border border-black px-1 py-0.5";
 const numberCell = `${cell} text-right tabular-nums`;
 
@@ -195,6 +199,7 @@ export function DailyReportSheet({ sheet, printedAt }: DailyReportSheetProps) {
     <div
       data-testid="daily-report-sheet"
       className="daily-report-sheet hidden space-y-3 bg-white text-[9pt] text-black print:block"
+      style={{ fontFamily: SHEET_FONT }}
     >
       <header className="flex items-start justify-between gap-4">
         <div>

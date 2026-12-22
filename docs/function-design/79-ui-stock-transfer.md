@@ -22,7 +22,7 @@
 
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
-| D-143 / UI-16 | UI-16-D1 | route は `/inventory/transfer`、file route は `src/routes/inventory/transfer.tsx`（layout）と `src/routes/inventory/transfer/index.tsx`、画面本体は `src/features/stock-transfer/StockTransferPage.tsx`。サイドバーの入出庫の「廃棄・破損」の次に置き、label と画面の題は「詰め替え・切り分け」、description は「仕入れた品を別の商品にした数を移します」。 | 入出庫のほかの作成画面（UI-02〜05）と prefix と置き場を揃える。店の語（TD-358 の問いの語）で名指し、「振替」は画面に出さない（[52](52-ui-shared-layout.md) UI-12 の route 表）。不採用: 廃棄・破損の画面の中の切替（ロスの画面に別の目的の操作が混ざる）、商品の画面から始める形（元と先の 2 つの商品を選ぶ所が要り、商品の画面の道具が増える）。owner の判断事項 (i)。 |
+| D-143 / UI-16 | UI-16-D1 | route は `/inventory/transfer`、file route は `src/routes/inventory/transfer.tsx`（layout）と `src/routes/inventory/transfer/index.tsx`、画面本体は `src/features/stock-transfer/StockTransferPage.tsx`。サイドバーの「ほかの作業」の「廃棄・破損」の次に置き、label と画面の題は「詰め替え・切り分け」、description は「仕入れた品を別の商品にした数を移します」。 | 入出庫のほかの作成画面（UI-02〜05）と prefix と置き場を揃える。店の語（TD-358 の問いの語）で名指し、「振替」は画面に出さない（[52](52-ui-shared-layout.md) UI-12 の route 表）。不採用: 廃棄・破損の画面の中の切替（ロスの画面に別の目的の操作が混ざる）、商品の画面から始める形（元と先の 2 つの商品を選ぶ所が要り、商品の画面の道具が増える）。owner の判断事項 (i)。 |
 | D-143 / CMD-13 | UI-16-D2 | UI は generated `commands.createTransfer(req)` / `commands.getTransferRecord(recordId)` と既存の `commands.listInventoryRecords(query)` だけを使う。振替だけの一覧の command は作らない。 | 最近の記録は入出庫履歴と同じ一覧で足りる（[21](21-io-inventory-repo.md) §10.5a）。 |
 | D-143 / rows | UI-16-D3 | 明細は「減らす商品」と「増やす商品」の 2 つの表に分け、どちらも 1 行以上を要る。各表に商品追加欄を 1 つずつ置く（[64](64-ui-disposal.md) UI-05-D5・D6・D16 と同じ検索・スキャン・候補の形）。同じ表に同じ商品を追加すると数量を +1 する。もう片方の表にある商品は追加せず、その欄の近くに「この商品は「減らす商品」に入っています」（または「増やす商品」）と出す。2 つの商品追加欄の検索の範囲は 64 と同じで、廃番の商品を含めない（`searchProducts` の `is_discontinued: false`。`src/components/patterns/useProductAddSuggest.ts`。owner の判断事項 (iv) の既定。BIZ〈[31](31-biz-inventory-service.md) §12.6b〉は廃番を見ないので、範囲を変えるときは画面の検索の条件だけを変える）。 | 1 本の反物を 2 種の端切れに分ける・複数の商品から 1 つを作る記録を 1 回で残す（owner の判断事項 (iii) の既定 = 両方とも複数行）。同じ商品を減らして増やすことは無いので、追加の時点で名指して止める（BIZ も拒む。[31](31-biz-inventory-service.md) §12.6b の手順 5）。 |
 | D-143 / quantity | UI-16-D4 | 数量は行ごとにその商品の単位で入れる（個数は整数、`m` の商品は m で小数 2 桁まで受けて cm に直す。上限は `9999999`〈長さは `99999.99` m〉。[64](64-ui-disposal.md) UI-05-D8 と同じ純関数）。元と先の数の釣り合いは求めず、換算もしない。保存の前に、減らす商品・増やす商品のどちらかが 0 行、数量が 0 以下・形の誤り・上限越えを日本語の field error で止める。 | 元と先の数の対応は回ごとに違いうる（D-143 (3)）。長さと個数を足し合わせる表示は作らない（SPEC-UNIT-D3 の集計の規則に当たる所を作らない）。 |
@@ -113,7 +113,7 @@ route の入れ子は廃棄の `src/routes/inventory/disposal.tsx`・`disposal/i
 ## 79.7 Cache / Navigation
 
 - 保存成功時は D-052-C24 の SSOT helper を適用する（UI-16-D10）。
-- `src/config/navigation.ts` の入出庫の「廃棄・破損」の次に `{ id: "ui-16", label: "詰め替え・切り分け", to: "/inventory/transfer", status: "active" }` を足し、`navigation.test.ts` に到達の test を足す（`docs/templates/plan-packet.md` の Registration / Generation Obligations）。
+- `src/config/navigation.ts` の「ほかの作業」の「廃棄・破損」の次に `{ id: "ui-16", label: "詰め替え・切り分け", to: "/inventory/transfer", status: "active" }` を足し、`navigation.test.ts` に到達の test を足す（`docs/templates/plan-packet.md` の Registration / Generation Obligations）。
 - 明細か日付が初期値と違う間だけ `useUnsavedChangesWarning` を有効にし、保存中 / 保存結果の表示中は外す（UI-05 §64.7 と同じ）。
 
 ## 79.8 UI-16b: 詰め替え・切り分けの記録の詳細
@@ -134,7 +134,7 @@ route の入れ子は廃棄の `src/routes/inventory/disposal.tsx`・`disposal/i
 
 ## 79.10 Test Focus
 
-- UI-16-D1: `/inventory/transfer` で題と navigation の active が一致し、サイドバーの入出庫の廃棄・破損の次に「詰め替え・切り分け」がある。
+- UI-16-D1: `/inventory/transfer` で題と navigation の active が一致し、サイドバーの「ほかの作業」の廃棄・破損の次に「詰め替え・切り分け」がある。
 - UI-16-D2: `createTransfer` / `getTransferRecord` が generated binding にあり、ad hoc invoke を使わない。
 - UI-16-D3: 2 つの表に Enter で追加でき、同じ表の再追加で数量 +1、もう片方の表にある商品は追加されず案内が出る。payload の `direction` が表に対応する。
 - UI-16-D4: どちらかの表が 0 行で保存できない。数量の 0・負・形の誤り・上限越えを保存の前に止め、長さの商品は m で入れて cm で送る。

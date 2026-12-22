@@ -133,7 +133,7 @@ UI-00 ホーム同型の「簡潔版 = useState + useQuery + 純関数」を採�
 日報の印刷はこの画面から、店内コードの表・タグは67から印刷CSSと window.print() を呼ぶ。
 
 
-`UI-09a-D18`（印刷の手段）: WebView の印刷（`window.print()`）を使い、`@page { size: A4 portrait; margin: 10mm }` と `@media print` で紙の内容だけを出す（アプリの枠・サイドバー・画面の他の部分を印刷しない）。`日報を印刷` を押さずに印刷の操作（Ctrl+P 等。どの画面でも）をしたときは、白紙の代わりに `この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から印刷してください。` の 1 行を紙に出す（アプリの root の外に置き、画面には出さず印刷のときだけ出す。紙の内容を描いている間は描かず、日報の紙と同じ印刷に出さない。D-127）。印刷先・枚数・用紙は OS の印刷の dialog で選ぶ（アプリにプリンタの設定の画面を作らない）。Windows の WebView2 でこの手段が dialog を出し、A4 縦と余白の指定が効くことは未確認の前提で、runtime の lane が実装の後の L3（packet の Matrix の L3-1。Contract Probe の P1）で確かめる（code が小さく、Windows の build と owner の操作を L3 の 1 回にまとめる。2026-10-29、runtime の lane の Plan Review round 1）。効かなければ、Rust 側の CMD が同じ紙の内容を 1 つの HTML の file にしてアプリの data の folder の固定の file（毎回上書き。どの印刷かは紙の中の印刷の時刻で見分ける）に書き、導入済みの `tauri-plugin-opener` の Rust の API `open_path`（`with` を渡さない）で、その PC で `.html` に関連付けられた既定のアプリで開いて、そこで印刷する（新しい依存も capability も足さない。frontend の `opener:default` は local の file を開く許可を持たないので、frontend からは開かない）。`open_path` はブラウザを指定する API ではなく、file の関連付けの先のアプリで開く（関連付けがエディタなら HTML のソースが開く）ので、この道を採る条件は、店の PC の `.html` の関連付けが印刷できるブラウザであることを runtime の lane が Contract Probe で確かめること（確かめられなければこの道を採らない）。HTML に入れる値（名称・商品名・数）は全部 HTML escape する。書込みか `open_path` が失敗したら CMD は error を返し、UI は成功と扱わず既存の CmdError の文を出す。この道を採るときは、[42](42-cmd-sales-stocktake.md) に command（名前・引数・返り値・§22.8 の登録）を足す Gated Amendment を出す（今は wire を決めない）。棄却案: PDF を作る（PDF を作る依存を足す）、Excel の file を出す（店が開いて印刷する手順が残り、手で写す作業を無くす目的に合わない）、OS の印刷の API を Rust から呼ぶ（OS ごとの code が要る）。
+`UI-09a-D18`（印刷の手段）: WebView の印刷（`window.print()`）を使い、`@page { size: A4 portrait; margin: 10mm }` と `@media print` で紙の内容だけを出す（アプリの枠・サイドバー・画面の他の部分を印刷しない）。紙の書体は、画面の `--font-sans` に従わず、紙の側で `-apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif` を名指しする。字の幅が変わると紙の枚数が変わりうるので、画面の書体を替えても紙は変えない（D-198）。`日報を印刷` を押さずに印刷の操作（Ctrl+P 等。どの画面でも）をしたときは、白紙の代わりに `この画面の印刷には対応していません。日報は日次売上の画面の「日報を印刷」から印刷してください。` の 1 行を紙に出す（アプリの root の外に置き、画面には出さず印刷のときだけ出す。紙の内容を描いている間は描かず、日報の紙と同じ印刷に出さない。D-127）。印刷先・枚数・用紙は OS の印刷の dialog で選ぶ（アプリにプリンタの設定の画面を作らない）。Windows の WebView2 でこの手段が dialog を出し、A4 縦と余白の指定が効くことは未確認の前提で、runtime の lane が実装の後の L3（packet の Matrix の L3-1。Contract Probe の P1）で確かめる（code が小さく、Windows の build と owner の操作を L3 の 1 回にまとめる。2026-10-29、runtime の lane の Plan Review round 1）。効かなければ、Rust 側の CMD が同じ紙の内容を 1 つの HTML の file にしてアプリの data の folder の固定の file（毎回上書き。どの印刷かは紙の中の印刷の時刻で見分ける）に書き、導入済みの `tauri-plugin-opener` の Rust の API `open_path`（`with` を渡さない）で、その PC で `.html` に関連付けられた既定のアプリで開いて、そこで印刷する（新しい依存も capability も足さない。frontend の `opener:default` は local の file を開く許可を持たないので、frontend からは開かない）。`open_path` はブラウザを指定する API ではなく、file の関連付けの先のアプリで開く（関連付けがエディタなら HTML のソースが開く）ので、この道を採る条件は、店の PC の `.html` の関連付けが印刷できるブラウザであることを runtime の lane が Contract Probe で確かめること（確かめられなければこの道を採らない）。HTML に入れる値（名称・商品名・数）は全部 HTML escape する。書込みか `open_path` が失敗したら CMD は error を返し、UI は成功と扱わず既存の CmdError の文を出す。この道を採るときは、[42](42-cmd-sales-stocktake.md) に command（名前・引数・返り値・§22.8 の登録）を足す Gated Amendment を出す（今は wire を決めない）。棄却案: PDF を作る（PDF を作る依存を足す）、Excel の file を出す（店が開いて印刷する手順が残り、手で写す作業を無くす目的に合わない）、OS の印刷の API を Rust から呼ぶ（OS ごとの code が要る）。
 
 > [D-194](../adr/2026-12-18-square-register.md)。以下は旧レジでの切替手順。新しい紙の開始日と移行中の紙は L7・L13 で店主と決める。旧レジと同じ取引を再現して比較する必要はない。
 
@@ -413,11 +413,11 @@ export function calculateEffectiveUnitPrice(item: DailySaleItem): number | null 
 | `Card` | SummaryCardsBar（4 カード） |
 | `Button` | DateNavigator（前日/翌日）、ExportBar（CSV出力/印刷） |
 | `Select` | DepartmentFilter |
-| `SegmentedControl` visual primitive | TabsHeader（日次 / 月次 切替、router-driven `<Link>` 視覚表現、UI-09b PR #66 で `src/components/sales/` 共通化）。二択切替の見た目は `src/components/ui/segmented-control.tsx` の list/item/active/inactive class を使い、active border は押しボタン状に見えない `border-stone-300` とする |
+| `SegmentedControl` visual primitive | TabsHeader（日次 / 月次 切替、router-driven `<Link>` 視覚表現、UI-09b PR #66 で `src/components/sales/` 共通化）。二択切替の見た目は `src/components/ui/segmented-control.tsx` の list/item/active/inactive class を使い、選んだ側は黒の地に白い太字にする（DSR-21） |
 | `Table` | ProductTable（6 列） |
 | `SortableHeader<T extends string>` | `src/components/sales/SortableHeader.tsx` を共通ownerとし、ProductTableの5列（`product_code` / `name` / `quantity` / `unit_price` / `amount`）で利用（UI-TABLE-D1） |
 | `Tooltip` | SummaryCardsBar（売上明細数）。日次の ExportBar の印刷は Tooltip を使わず、押せない理由をボタンの下に文で出す（UI-09a-D17） |
-| `Badge` | ProductTable（手動行の②分類の stone の「手動」バッジ、`variant="secondary"`） |
+| `Badge` | ProductTable（手動行の②分類の灰の「手動」バッジ、`variant="secondary"`） |
 | `Alert` | DailySalesPage（当日 fail 時の画面全体 error） |
 | `Skeleton` | DailySalesPage / ProductTable（loading 時） |
 
@@ -438,7 +438,7 @@ export function calculateEffectiveUnitPrice(item: DailySaleItem): number | null 
 **部門小計行の表現**:
 
 ```tsx
-<tr className="bg-stone-100 dark:bg-stone-800 font-medium">
+<tr className="bg-card font-medium">
   <td colSpan={3}>{departmentName}</td>
   <td className="text-right">{subtotalQuantity}</td>
   <td />{/* 単価列は空 */}
@@ -446,7 +446,7 @@ export function calculateEffectiveUnitPrice(item: DailySaleItem): number | null 
 </tr>
 ```
 
-- grey 帯 = stone palette warm tones（[../design-system/00-foundations.md](../design-system/00-foundations.md)「カラーパレット」ウォーム系採用の論拠）
+- 灰の帯 = 部門の小計の行は `--card`、末尾の合計の行は一段濃い `--muted`（[../design-system/00-foundations.md](../design-system/00-foundations.md)「カラーパレット」）
 - 単価列は空（小計に単価概念なし）
 
 **単価列 null = 「—」placeholder**:
@@ -657,3 +657,4 @@ export function makeMockItem(overrides: Partial<DailySaleItem> = {}): DailySaleI
 | 2026-11-12 | 日報・月次の画面の導入前受入（PR #229 の Final Review 850 の是正） | UI-09a-D13 の受入の場と時期で、置き場の本文を、受入の手順書の「店のデータの置き場と渡し方」を引く形に置き換えた（旧版は SD の写しと受入の data folder の置き場をひとまとめに書き、受入の data folder の置き場を管理者が選ぶと読め、Gated Amendment 2 の 2 種類の置き場〈SD の写し・アプリが作る物〉とそろわず、手順書と規則を二重に持った）。repo・cloud の同期へ出さないこと、agent への渡し方、消す時期を owner が決めることは変えない。 |
 | 2026-11-13 | 日報取込みの取消の入口（PR #235、AC7） | UI-09a-D13 の修正・再取込み後の表示で、離れた後の取消の入口が無いという文を、入口（「日報の取込みの記録」、55 UI-07-D19）と受入の手順書の手順 5 の 1〜4 で確かめることに置き換えた。 |
 | 2026-11-24 | PR #302（2026-11-24 の訪店の結果、repo 外の回答台帳 TD-877） | UI-09a-D13 の判定の段の月の帳票との照合の行の書き方を、57 UI-09b-D9 に合わせて「O2 (ii) 未確認」から「照合の形が未決」（行うか、比べる月と取込みの範囲を owner が決めるまで）に置き換えた（月の売上の紙は部門ごとの月の合計を持つと分かった）。 |
+| 2026-12-23 | 新しい UI の土台（PR #422、D-198） | UI-09a-D18 に、紙が画面の書体に従わず自分で書体を名指しすることを足した。§56.7 の切替の選んだ側と、小計・合計の行の地を今の token に合わせた。 |

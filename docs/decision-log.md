@@ -806,6 +806,7 @@ Use concise ADR-style entries.
 - Alternatives: 進行中だけ青寄りにする案（色数が増え、ボタンと枠の色がそろわず一体に見えない）、黒・文字色の 2px 枠と長いバッジ（強すぎて煩わしい）、本 change で書体を決め切る案（実機で読み分けを見ていない）、design-system の file の改名（checker が file 名を固定で読み、DS2 / DS3 が黙ってスキップする）、今の赤の割り当ての変更（壊さない優先）、token を値ごと先に変えて部品を後から追う分割 merge（途中の main で操作・注意・現在地の色が混ざる）は採らない。
 - Compatibility: token の値・部品・画面は変えない（runtime lane A / B と棚卸し画面 D1 の実装は `docs/backlog.md`）。file 名・`## DSR-NN` 見出し・00 の既存 token 表の行と HEX は不変で、doc-consistency-check の DS1〜DS4 は同じ強さで働く。旧原則番号は 04 の旧番号の対応表で引ける。`PageShell` 系のコメントの「04 原則 6」と棚卸しの設計書の「04 原則 4」は新番号でも同じ主題を指す。
 - Revisit: runtime lane A / B の L3 で狙った受け取り方にならなかったとき（例: 進行中の囲みが「まだ終わっていない」と受け取られない、操作の塗りと完了の緑を言い分けられない、書体を店の PC で読み分けられない）。
+- Superseded in part by: D-198（(4) の、書体を runtime lane B の実機比較で決めるとした所）
 
 ## D-092: Opus 5.5 主軸の座組を AGENT_OPERATING_MANUAL の座組表 1 か所に置き、Execution Mode 時代の役割規則を退役させる（2026-09-25）
 
@@ -841,6 +842,7 @@ Use concise ADR-style entries.
 - Alternatives: token の値だけ先に変えて部品と画面を後から追う分割 merge（途中の main で操作・注意・現在地の色が混ざる）、危険・失敗の Alert に 53 site で個別に icon を書く案（差分が大きく、今後の site で漏れる）、`table.tsx` の既定の選択色を進行中にする案（選択欄を開いた入力行まで進行中になる）、muted の文字を site ごとに濃くする案（276 行に及び、ラベルと値の役割を site ごとに割る）、前月比の chip に枠と icon を足す案（強調が増える）は採らない。
 - Compatibility: 今の赤・琥珀・緑の割り当て（在庫切れ・取消済み・マイナスの増減・取得失敗の赤、注意の琥珀、完了の緑、owner 決定 2026-09-06）と、文言・role・accessible name は変えない。例外は日報の取込み済みの badge で、owner が L3 round 1 で注意・確認から危険・失敗へ移した。DB・Tauri command・DTO・route・CSV は変えない。`table.tsx` の `TableRow` の既定（stone）は変えず、`TableBody` の末尾の規則だけ `border-b-0` に限る。card の面色は別 lane（owner 決定 2026-09-27、backlog）。書体は runtime lane B。
 - Revisit: owner が試しの形を選び直したとき、操作の塗りと完了の緑を文字と icon で言い分けられないとき、進行中の地の上の文字が読めないと言われたとき。card の面色・書体の lane の L3 で muted を見直す（owner の懸念 2026-09-28: 新しいデザインで疑似的なちゃぶ台返しになるのでは）。ランキングの 2 位・3 位の見せ方の lane で 1 位の形を見直す。
+- Superseded in part by: D-198（(1) の操作・進行中の値と (7) の muted の文字色の値、ナビの現在地を操作の色のバーで示す所。色の役割と段の考え方、試し 8 点の採否は変えない）
 
 ## D-096: 日計（Z001）は同日の取込みごとに並べ、合算しない（2026-09-27）
 
@@ -1276,6 +1278,7 @@ Use concise ADR-style entries.
 - Revisit: 店主が商品ごとに違う最低限の数を持ちたいと答えたとき（商品の field と在庫少の判定を足す。packet の Open Questions の Q-3、[backlog](backlog.md) の該当項目）。runtime の Windows native L3 で道具の多さや列の横幅が読めないと分かったとき（案 B の分け方へ）。注文先の軸（TD-193）が入り、発注の準備の塊を問屋で作るとき（「在庫切れ・在庫少」の並びと列）。在庫少の集合が恒常的に 100 件を超えるとき（UI-06a-D1 の Revisit、ページ）。
 - Superseded in part by: D-189（Compatibility のうち、統合の画面で PLU 対象の列と絞り込みを撤去する部分。「失うもの」の「道具が 6 つ」「列が 8 つ」）
 - Superseded in part by: D-194（2026-12-22）。「商品と在庫」の統合、検索と一覧、詳細、空の理由と対処を示す。⑦の PLU 0 件文を外す。列と絞り込みは D-189 が変更済み。送信状態の表示は D3。
+- Superseded in part by: D-198（(1) の入口のうち、サイドバーの置き場と項目の名。2 つの画面を 1 つにする決定は変えない）
 
 ## D-140: 商品 CSV の取込みで、黙って入る形の商品コードと JANコードの行を preview の行の error で名指して止める（2026-10-27）
 
@@ -1440,6 +1443,7 @@ Use concise ADR-style entries.
 ## D-152: 座組で Fable 5.2 を難所のピンチヒッターにし、Ready の承認の範囲と docs の直しの手続きを AGENTS.md に置く（2026-11-10）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-616・620・627・628・630・633・634・635、2026-11-10。TD-632 は owner の問いに Coordinator が答えた案で、PR の承認のときに owner が確かめる。lane は Plan Packet `docs/plans/2026-11-10-fable-roster-and-delegation.md`）
+- Superseded in part by: D-197（(1) の Final の Claude 側と (2) の難所の Writer）
 - Context: Fable 5.2 が出た。座組表は TD-410 で「当面 Fable 5」とし、agent の定義の名（`reviewer-fable5`・`consult-fable5`）と model の ID（`claude-fable-5`）に版が入っていて、model を替えるたびに名前と参照の sweep が要る。Writer は Opus 5.5 だけで、同じ失敗を繰り返す難所で交代する手が無かった。Ready の承認は D-145 (14) で名指しの PR の束を任せられるが、束の先の PR の merge が main を進め、strict の保護で後続の PR を同期すると head が変わり、その承認が残るかが書かれていなかった。lane の中の docs の直しと lane の外で見つけた R0 の扱いも、その都度 owner に聞いていた。
 - Decision: (1) 座組表（`docs/AGENT_OPERATING_MANUAL.md` の `## 座組`）の Final の Claude 側・closure の Claude 側・相談役を Fable 5.2（`claude-fable-5-2`、effort high）にする（TD-620）。(2) 難所の lane は Writer に Fable 5.2 の subagent（`writer-fable`）をピンチヒッターに出す。出す条件・任せきり・次の lane は Opus から・範囲は packet の Scope のままは座組表の Writer 行が持つ（TD-627）。出したら Coordinator が段と条件を PR の comment に 1 行残し、この記録がある lane は Final と closure の Claude 側を fresh Opus 5.5 にする。Codex が使えない間もこの lane は Fable 5.2 + fresh Opus 5.5 で代えず、Codex の枠を pending にする（TD-632 の案）。(3) agent の定義の名から版を外す（`reviewer-fable`・`consult-fable`・`writer-fable`）。model の版は frontmatter の `model:` の full ID だけが持つ。`writer-fable.md` の本文は `writer.md` の本文と同じにし、`scripts/tests/claude-hooks.test.sh` が両方あれば本文の一致を確かめる。(4) Ready の承認は、承認した head か、そこから helper が同期だけ（code に触れない base の同期）と判定した同期を経た head の merge までを含み、それ以外で head が変われば取り直す（TD-628・TD-633）。判定の出どころは lane で決まる（R2〜R4 は `record --kind review --review-stage sync --outcome pass`、目視の要る R0/R1 は `--reuse-approval` なしの `record --kind manual --reuse-from <SHA>`）。目視の要らない R0/R1 は helper が同期の判定を出さないので、同期で head が変われば承認が切れる。helper は変えない（TD-635）。R4 の `r4` の承認は別に要る。(5) lane の中で分かっている docs の直しは Ready の前に同じ PR に入れ、Ready の承認を求めるときに内容を名指した follow-up の docs の PR はその承認に含める。承認は名指した内容に結ぶ（TD-630 (1)(2)）。(6) lane の外で見つけた R0 のうち目視の要らないもので、classifier が `workflow=true` を出す path（規則の文書）に触れないものは常設の委任とし、Coordinator が PR を作り、hosted の `Merge gate` が通れば helper の `ready`・`merge` まで進め、後で owner に報告する。main へ直接 push しない（TD-630 (3)・TD-634）。(7) Ready・merge の承認を求めるときに、merge すると入るものと入らないものを添える（TD-616。`docs/DEV_WORKFLOW.md` の承認依頼）。規則の文は (4)〜(6) が `AGENTS.md` の Decision and Approval Boundaries、(1)(2) が座組表。
 - Why: Fable は週の上限の中で使うので、常用でなく難所に寄せる（座組表の `/usage` の項）。Fable が書いた lane の Final に Fable を入れると、同じ model の盲点を Final が拾えない。記録を PR の comment に置くのは、session が替わっても正本から lane を判定でき、commit の有無で決めると Fable が commit を書かずに止まった run を取りこぼすため。版を名から外すと、次の model の更改は frontmatter と座組表だけで済む。同期だけの head の変化は lane の差分を変えないので、承認を保っても owner が承認した内容は変わらない。目視の要らない R0/R1 の同期だけの判定を helper に足すより、切れて取り直すほうが小さい。規則の文書を常設の委任から除くのは、意味を変えない直しのつもりで規則を変える取り違えを owner の承認で止めるため。
@@ -1936,6 +1940,7 @@ Use concise ADR-style entries.
 - Why: 売上を打ち直すと、同じ代金や返品を二度数えうる。販売を一つに特定できても、単位や計数との先後が分からなければ、正しい在庫は決まらない。結果が変わる未解決の分だけ示す。
 - Alternatives: 旧帳票の再現、二つのレジの常用、両側からの無条件な上書きを採らない。商品と会計のどちらを直したか分からなくなるためだ。過去の決定に付けた置換の印は新設計に適用する。入口を切り替えるまでは現在の版の契約を守る。
 - Revisit: 端末の試し、店の確認、残る危険への判断で前提が変わるとき。残る危険は別途 TD-1647 で ADR の対策を条件に受け入れた。端末と店の確認は残る。
+- Superseded in part by: D-196（関門 20 まで UI の刷新を待つ順序）
 
 ## D-195: owner への問いの書き方を AGENTS.md に移し、Codex にも当てる（2026-12-22）
 
@@ -1945,3 +1950,37 @@ Use concise ADR-style entries.
 - Why: 両方の agent に効く規則は AGENTS.md とその link に置く（D-192）。AGENTS.md は両方の agent が毎回の session で読むので、問いを書くたびに当たる。
 - Alternatives: §7 に節を足す（§7 は書く場面で読みに行く文書で、毎回の返答には当たりにくい）; 承認の境界の文書の印の中の参照も同じ PR で直す（保護の範囲に触れて R3 の packet になる。CLAUDE.md の 1 行で参照を正しいまま保てるので、印の中の文は、次に承認の境界を改める R3 の変更で直す）。
 - Revisit: Codex の問いが 5 項目に沿わないのを観測したとき。承認の境界の文書を R3 で改めるとき（印の中の「Claude の書き方は CLAUDE.md」を AGENTS.md へ付け替える）。
+
+## D-196: UI の再構築を先に始め、関門 20 で全体を調整する（2026-12-22）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1657・1722）
+- Decision: 機能の変更が済むまで UI の設計と刷新を待つ順序（TD-296・TD-569・TD-1142・TD-1143、D-194）を改め、UI の再構築を先に進める。使いやすい画面とは何かを考え直し、大体の方向は下絵 45（repo の外）で固まった（TD-1722）。これからの画面の仕様は、今ある画面の配置や操作の順に合わせず、下絵の方向から起こす。細部、今のコードを消すこと、実装は、画面ごとの計画と承認で決める。既存の画面を基準にする今の決まり（[デザインの基礎](design-system/00-foundations.md)の「既存画面の視覚言語を継承する」、[review の観点](quality/review-checklist.md) の同じ項目、UI スキル）は別の PR で改める。それまでは、画面ごとの packet に、外す決まりと理由を書く。
+- Why: 後から機能を変えると、画面の間で使い勝手が揃わなくなるおそれがある。そこで、関門 21・22 を含む変更の後に[関門 20](Plans.md#導入の前の関門)で UI 全体を調整し、確認する。受入と初期投入の予行はその後に同じ版で行う。今ある画面に合わせると、旧レジのためにあった手順や並びを引き継いでしまう。今の仕様とコードは、記録や在庫の計算、二重登録の防止など、失うと困るものを拾うために読む。
+- Revisit: 店主が下絵を見て、大体の方向が変わるとき。
+
+## D-197: Opus 5.6 に更改し、難所も Opus 5.6 が書き、Fable 5.2 は相談と見落としの確認に絞る（2026-12-22）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1659・1660）
+- Context: 2026-12-21 に Opus 5.6 が出た。[公式の発表](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) の表では、価格は Opus 5.5 と同じで、FrontierCode 2.0 が 57.6%（Fable 5.2 は 50.2%）、Terminal-Bench 4.1 が 73.0%（同 68.0%）。この repo の作業での比較は未実測。
+- Decision: (1) 座組表の Opus 5.5 を Opus 5.6 にする。(2) 難所の lane の Writer も Opus 5.6 にし、`writer-fable` を出さない。(3) Fable 5.2 は、難所の lane の相談役と Final の Claude 側に絞る。それ以外の lane の Final の Claude 側は fresh Opus 5.6 にする。難所の条件は D-152 の (1)〜(4) を引き継ぎ、相談役の行に置く。(4) effort と review の本数、Codex の枠、Codex が使えない間の組み方は変えない。
+- Why: 書く側が Opus 5.6 に揃うので、難所では別の model の目を Final に残すと、同じ model の盲点を拾える。難所でない R3 の lane は、Codex の枠が別の model の目になる。
+- Alternatives: 難所の Final からも Fable を外す（難所で Claude 側の Writer と reviewer が同じ model になる）; `writer-fable` の定義を消す（「しばらくは」の決定なので、座組表だけで戻せる形を残す）; effort を公式の出発点の `medium` に下げる（owner の決定 TD-1387〜1389 があり、5.6 での実測もまだ無い）。
+- Revisit: Opus 5.6 が難所で同じ失敗を繰り返したとき。5.6 の effort ごとの実測が取れたとき。次の model の更改のとき。
+
+## D-198: 新しい UI の土台として、色・書体・窓の大きさ・左のメニューを全部の画面で一度に替える（2026-12-23）
+
+- Status: accepted（D-196 の UI の再構築の最初の lane。Plan Packet `docs/plans/2026-12-23-ui-foundation-colors-menu.md`、PR #422。owner の言葉は repo 外の回答台帳 TD-1382・TD-1662・TD-1672・TD-1712）
+- Context: owner は下絵で、右の面の黄ばんだような色をやめる（TD-1712）、色の決まりは組み直してよい、カードの左端に色を付ける飾りは避けたい（TD-1662）、白黒を基本に、青は「いま扱っている所」で一旦進める（TD-1672、暫定）、左のメニューはどんな機能があるか見て分かるように残す（TD-1382）と言った。今の画面は暖かい灰色で、メニューは 4 つのエリアに分かれていた。店の PC は 1366×768・表示倍率 100% で、窓の最小の高さ 720 は、タスクバーと題の帯を除いた高さ 689（計算）を超えていた。
+- Decision:
+  1. 色: `:root` の値を全部の画面で一度に替える。面と線は白と青みの灰、文字は黒に近い色、操作と進行中は同じ青にする。値と比は [00 のカラーパレット](design-system/00-foundations.md#カラーパレット)が正本で、比は `src/styles/globals.test.ts` が計算して確かめる。色の役割と段の考え方（D-091・D-094）、注意・完了・ランキング 1 位の値は変えない。生の `stone` の class は、ほかの生の色と同じく eslint で止める。
+  2. 現在地と選んだ所: どちらも黒の地に白い太字にし、左端の線をやめる（[DSR-21](design-system/01-decision-rules.md)）。同じ見た目を置き場所で見分ける。黒の塗りはこの 2 つと説明の吹き出しだけに使い、強調の段に数えない。
+  3. メニュー: 見出しの無い 11 項目、「ほかの作業」、「今のレジの作業」の 3 つの組にする。24 の項目は、行き先も名も変えない。項目の名は、その画面を新しくする PR で、見出し・窓の題・手順書の語と一緒に替える（[52 §52.4](function-design/52-ui-shared-layout.md)）。
+  4. 書体: BIZ UDPゴシックを先頭に置く。店の PC に入っているので同梱しない。日報の紙は、字の幅が変わると枚数が変わりうるので、前の書体の並びを紙の側で名指しして変えない（[56](function-design/56-ui-daily-sales.md) UI-09a-D18）。
+  5. 窓: 最小を 1024×680 にし、`preventOverflow` を `true` にする。開くときの 1280×800 は変えず、画面に入らなければ Tauri が作業領域に合わせて縮める。幅の最小は、1280 が要る画面ができる PR で上げる。
+- owner の言葉から取った分と、この計画が広げた分: owner の言葉は Context のとおり。広げたのは、ほかの面と線も青みの灰にそろえること、操作の色も同じ青にすること、1 つずつの色の値、メニューの左端の線もやめて黒の塗りにすること、メニューの 3 つの分け方と順、D-138 のメニューの置き場と名を外すこと。
+- Why: 新しい画面だけに別の色を当てると、`body` の直下に出る Dialog・Select・toast が旧い色で残る。だから、全部を一度に替える。メニューは、店でふだん使う作業を動かさずに見える所に置き、レジを替えた後に消す作業を最後にまとめると、後で消しやすい。旧い作業も切替の前は要るので、入口は 1 つも減らさない。
+- 下絵から値を替えた所: 下絵のボタンの枠 `#aeb8c3` は白の上で 3:1 に届かないので、下絵が入力欄に使う `#767676` を操作の枠の全部に使う。`--border` は、下絵の最後の値 `#d8dfe7` でなく、その前の濃い `#c3cad2` にする（DSR-22 の「構造線は一段濃く」）。`--list-head` は `--muted` と、`--ongoing-border` は `--primary` と同じにして、近い色を増やさない。
+- 後で確かめること: 最後の色合い、店主が書体を読み分けられるか、card に触れたときの見え方、表示倍率 125%・150%、実際の使い手での確かめ（04 原則 11、DSR-22）は、画面の形が決まってから[関門 20](Plans.md#導入の前の関門) でまとめて行う。店の PC は 100% で使っていて、画面の形もこれから替わるからだ。なお、1366×768 では、125% 以上にすると最小の窓も画面に収まらない（計算）。
+- Alternatives: 新しい画面だけに新しい色を当てる（重なる面が旧い色で残る）; メニューの項目の名も先に替える（押した名と開いた画面の名が食い違う。「設定」を押しても在庫少の基準しか開かない）; 旧いレジの作業をメニューから外す（切替の前に使えなくなる）; 書体を同梱する（店の PC に入っていて要らない）。
+- Compatibility: 画面の形・文言・URL・command・DB は変えない。旧い画面だけが使う token は、その画面が残る間は消さない。一覧の現在行の左端の線（DSR-22、04 原則 10）は形を変えず、色だけが替わる。
+- Revisit: 関門 20 で店主が見て、色か書体が読みにくいと分かったとき（値だけを替える）。レジの切替が済み、「今のレジの作業」を消すとき。

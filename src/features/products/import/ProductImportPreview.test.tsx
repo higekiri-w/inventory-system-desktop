@@ -106,6 +106,31 @@ describe("ProductImportPreview", () => {
     expect(warning.parentElement?.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   });
 
+  it("DSR-22: 警告文は warning-strong で出す", () => {
+    // カードの中の触れた行の地では、warning-emphasis が 4.5:1 を切る（globals.test.ts が比を計算する）
+    render(
+      <ProductImportPreview
+        filename="synthetic.csv"
+        preview={{
+          valid_rows: [row("P-WARN", false, ["合成の警告"])],
+          duplicate_rows: [],
+          error_rows: [],
+          needs_number_lines: [],
+          has_number_conflict: false,
+        }}
+        overwriteCodes={[]}
+        targetCount={1}
+        isCommitting={false}
+        onToggleOverwrite={vi.fn()}
+        onCommit={vi.fn()}
+        onReselect={vi.fn()}
+      />,
+    );
+    const warning = screen.getByText("合成の警告");
+    expect(warning).toHaveClass("text-warning-strong");
+    expect(warning).not.toHaveClass("text-warning-emphasis");
+  });
+
   it("REQ-104 UI-01c-D16 plu_defaults: スキップ中も上書き後の値を示し、元の空欄を保つ", () => {
     const blank = duplicateRow("P-DUP");
     const assigned = {

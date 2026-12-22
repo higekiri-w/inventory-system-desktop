@@ -24,7 +24,7 @@ DSR は番号を変えずに、下の話題の順に並べる。番号は追加�
 - **入力**: DSR-02 Tabs vs SegmentedControl 判定フロー / DSR-05 read-only vs disabled の使い分け / DSR-06 必須表示の統一パターン / DSR-10 フィルタ候補のソース選定 / DSR-14 ファイル選択はネイティブダイアログ（path-based）を優先する / DSR-23 プルダウンは shadcn `Select` に統一する / DSR-24 追加導線を伴う master 参照は picker dialog に統一する
 - **知らせ方**: DSR-03 Toast vs Alert 使い分け基準 / DSR-07 確認ダイアログを出す境界 / DSR-11 空状態・エラー文言・Tooltip の表示基準 / DSR-19 作成・保存成功の feedback 規約 / DSR-20 destructive 確認 dialog の配置・dismiss 規約
 - **移動と戻り**: DSR-15 returnTo 等のリダイレクト系 param は検証してから使う / DSR-17 画面遷移と scroll の 3+1 分類 / DSR-18 詳細画面の戻り導線契約
-- **色と状態**: DSR-01 主動線 CTA（1 画面 1 primary） / DSR-08 semantic 色のみで意味を伝えない / DSR-21 現在地と選択状態の色分離
+- **色と状態**: DSR-01 主動線 CTA（1 画面 1 primary） / DSR-08 semantic 色のみで意味を伝えない / DSR-21 現在地と選択状態の見せ方
 
 ---
 
@@ -109,7 +109,7 @@ font-size を全体一律に底上げする再設計は本ルールの scope 外
 
 **判定フロー / 具体例**: 追加確認 dialog（`AdditionalImportConfirmDialog.tsx`）の既存分 3 件は「比較が目的」（同じ日の取込みを見比べて重複か判断する）に該当するため、per-card の `dl` 反復を廃し、列の揃った structured list へ再構成した（gated Amendment 3）。一方、rollback 確認 summary（`ResultStep.tsx` / `DailyReportResultStep`）は「単一レコードの確認」（今から取り消す 1 件だけを確認する）に該当し、既存の definition list のままで原則適合と判定した（囲み階層が 2 重以上でないかだけ点検する）。
 
-**強調の段階との関係**: `00-foundations.md` の強調の段階の段 1（役割の薄い地）は線を引かずその役割の領域だけに使い、ただのまとまりは段 0 の stone で示す。段 2 の線は状態を知らせる行・badge・Alert と Home の入口 card に限る。これにより、薄い `border` を単独のグループ信号にしない本 DSR と両立する。
+**強調の段階との関係**: `00-foundations.md` の強調の段階の段 1（役割の薄い地）は線を引かずその役割の領域だけに使い、ただのまとまりは段 0 の地と線で示す。段 2 の線は状態を知らせる行・badge・Alert と Home の入口 card に限る。これにより、薄い `border` を単独のグループ信号にしない本 DSR と両立する。
 
 **関連**: パターン⑧Dialog/確認（比較用 variant）。review-checklist カテゴリ 9 対応（同型情報の表示形式が DSR-16 の判断フローに適合するか）。
 
@@ -133,15 +133,15 @@ font-size を全体一律に底上げする再設計は本ルールの scope 外
 
 **記録IDの一覧表示可否（owner culling）**: 入出庫履歴一覧（`src/features/inventory-records/InventoryRecordsPage.tsx` の表頭）の記録ID列は種別ごとの連番で全体では一意でなく、記録詳細ページも記録IDの数値を本文表示しない（[UI 磨き batch 3 design](../archive/plans/2026-09-06-ui-polish-batch3-design.md) 起票時実測）。(a) 種別込み複合表示 / (b) 一覧の表示列から外す / (c) 現状維持 の3案を owner culling に諮った結果、**(b) 一覧の表示列から外す**で確定した（2026-09-06、原文回答は同 packet「Review Response」節）。フィルタ入力欄（`65-inventory-record-traceability.md` §65.4.1 の記録ID exact match）は一覧列と独立した UI 要素のため維持する。反映先: `docs/function-design/65-inventory-record-traceability.md` §65.8.1 結果列挙（本 PR で反映済み）。上記固定列 mapping 表（記録日時 + 代表商品）は本決定の影響を受けない。
 
-現在行（入力中の行 / 開いている行 / 選択行）は `00-foundations.md` の色の役割表の進行中の役割に属する。選択行は操作対象として開いている 1 行に限り、checkbox / radio で複数選ぶ行は選択状態（DSR-21 の stone と部品の checked）で、現在行に含めない。現在行は左 4px のバー + 淡い背景 + badge/文言の 3 点で示す（色だけに頼らない、DSR-08）。詳細を開いた行（02 ⑫ の行インライン展開、操作ログの詳細の開閉）は開いている行に当たり、3 点目は直下に開いた詳細と「詳細を閉じる」の類の文言が担い、badge を足さない（00 の迷いやすい場面、D-094）。作業中の囲み（役割色の 2px 枠）は強調の段階 3 で、1 画面に 1 か所とする。バーと作業中の囲みの枠は進行中の枠（`--ongoing`）、地は進行中の地（`--ongoing-soft`）で引く（D-094）。バーと作業中の囲みの枠は、隣接背景に対し 3:1 以上の色で引く（操作枠と同じ要件）。UI 部品の枠は、interactive な操作枠（入力・outline ボタン・select・segmented・focus ring）を隣接背景（ページ背景）に対し 3:1 以上（WCAG 2.2 SC 1.4.11 / 2.4.13）にする — 対象は文字ラベルではなく塗り・枠自体が識別子になる component（focus ring 等）で、`secondary` button のような文字ラベルで識別される部品は塗り・枠を装飾として扱い、この 3:1 要件の対象に含めない。**badge（状態/分類/強調）は 3:1 の対象外**とする（非 interactive のため WCAG 1.4.11 の対象外）。代わりに次を要求する: 文字は WCAG 1.4.3 の通常テキスト基準 4.5:1 以上、**badge は枠線（tone 固有色または `--border`）を必ず持つ**（soft 背景単独・枠なしは不可）、**非中立の①状態 badge（warning/success/destructive tone）はさらに icon を必須にする**（中立 tone の①状態 badge は icon 任意、canonical `在庫あり`=`src/features/stock-inquiry/components/StockStatusBadge.tsx` の `StockStatusBadge` の中立の Badge が icon なしで準拠する先例。②分類・③強調も識別に必要な場合のみ icon 可、廃番等は枠線ルールで担保されるため icon 任意）。枠線の強度は 3:1 を要求しない（tone 固有色または `--border` でよい）（2026-09-05 owner 決定、v2 mockup 視認。旧文は Badge/outline chip も 3:1 対象としていたが、owner が「`--border-strong` の枠はくどい」と明示的に却下した）。構造線（行区切り・表枠・card 枠）は 3:1 の対象外だが `--border`（`#cdc8c4`、対 `--background` 1.59:1、Lane 2 で `#e7e5e4`〈≈1.20:1〉から濃化済み）を用いる。token は `--border`（構造線）/ `--border-strong`（操作枠、`#8a8480`、対 `--background` 3.53:1、`--input` が参照）/ `--control-surface`（操作面、`#fafaf9`、対 `--card` #f5f5f4 1.02:1、入力欄・Select、Gated Amendment 7 S46）の 3 種と、現在行のバーと地の `--ongoing` / `--ongoing-soft`（00 の進行中の家族）。globals.css に実装済み、値は [00-foundations.md](00-foundations.md) カラーパレット表を正本とし DS3 の突合対象に含める。
+現在行（入力中の行 / 開いている行 / 選択行）は `00-foundations.md` の色の役割表の進行中の役割に属する。選択行は操作対象として開いている 1 行に限り、checkbox / radio で複数選ぶ行は選択状態（DSR-21 と部品の checked）で、現在行に含めない。現在行は左 4px のバー + 淡い背景 + badge/文言の 3 点で示す（色だけに頼らない、DSR-08）。詳細を開いた行（02 ⑫ の行インライン展開、操作ログの詳細の開閉）は開いている行に当たり、3 点目は直下に開いた詳細と「詳細を閉じる」の類の文言が担い、badge を足さない（00 の迷いやすい場面、D-094）。作業中の囲み（役割色の 2px 枠）は強調の段階 3 で、1 画面に 1 か所とする。バーと作業中の囲みの枠は進行中の枠（`--ongoing`）、地は進行中の地（`--ongoing-soft`）で引く（D-094）。バーと作業中の囲みの枠は、隣接背景に対し 3:1 以上の色で引く（操作枠と同じ要件）。UI 部品の枠は、interactive な操作枠（入力・outline ボタン・select・segmented・focus ring）を隣接背景（ページ背景）に対し 3:1 以上（WCAG 2.2 SC 1.4.11 / 2.4.13）にする — 対象は文字ラベルではなく塗り・枠自体が識別子になる component（focus ring 等）で、`secondary` button のような文字ラベルで識別される部品は塗り・枠を装飾として扱い、この 3:1 要件の対象に含めない。**badge（状態/分類/強調）は 3:1 の対象外**とする（非 interactive のため WCAG 1.4.11 の対象外）。代わりに次を要求する: 文字は WCAG 1.4.3 の通常テキスト基準 4.5:1 以上、**badge は枠線（tone 固有色または `--border`）を必ず持つ**（soft 背景単独・枠なしは不可）、**非中立の①状態 badge（warning/success/destructive tone）はさらに icon を必須にする**（中立 tone の①状態 badge は icon 任意、canonical `在庫あり`=`src/features/stock-inquiry/components/StockStatusBadge.tsx` の `StockStatusBadge` の中立の Badge が icon なしで準拠する先例。②分類・③強調も識別に必要な場合のみ icon 可、廃番等は枠線ルールで担保されるため icon 任意）。枠線の強度は 3:1 を要求しない（tone 固有色または `--border` でよい）（2026-09-05 owner 決定、v2 mockup 視認。旧文は Badge/outline chip も 3:1 対象としていたが、owner が「`--border-strong` の枠はくどい」と明示的に却下した）。構造線（行区切り・表枠・card 枠）は 3:1 の対象外だが `--border`（対 `--background` 1.65:1）を用いる。token は `--border`（構造線）/ `--border-strong`（操作枠、対 `--background` 4.54:1、`--input` が参照）/ `--control-surface`（操作面、入力欄・Select、Gated Amendment 7 S46）の 3 種と、現在行のバーと地の `--ongoing` / `--ongoing-soft`（00 の進行中の家族）。globals.css に実装済み、値は [00-foundations.md](00-foundations.md) カラーパレット表を正本とし DS3 の突合対象に含める。
 
-**Why**: 視野狭窄では横スクロール中の行追従と画面端の見落としが増えるため、識別列を固定し件数・現在位置を上でも示す（Q5 原則③④、`ui-design-rules-qa-v2.md` 6-9「近接の要因」「要素の見切れ」、原田秀司『UIデザインの教科書［新版］』翔泳社、2020）。ソート機能を持つ一覧は基準列を明示する（Q5 原則①、5-4）。左 rail への 3 大操作常設（Q5 原則②、5-4）は、本アプリでは sidebar（24 項目、2026-11-25 の `src/config/navigation.ts` の `status: "active"` 実測値、`src/components/layout/RootLayout.tsx` の `<aside>`）が既に左を占有しているため採らず、横 toolbar 2 段（04-backbone 原則 6）で代替する（Q5-② 適用外注記）。ページングは現在地・件数を保ち利用者に高い「コントロール感」を与えるため、探索・比較・編集が主目的の一覧では無限スクロールでなく本則とする（Q15、6-8）。上部 pager のボタンを任意にとどめるのは、同じ操作ボタンが上下 2 組あると選択肢が増え判断コストが上がるため、初心者ほど操作体系はシンプルな方がよいという原則（Q12 §1「初めてインターフェースを触るユーザー（初心者）にとっては、操作体系はシンプルなほうが使いやすい（インタラクションコストが少なくて済むため）」、同書）を安全側に適用したものである。高齢者・IT に不慣れな利用者への直接の配慮規定は同書に記載がなく（Q12 §2/§3）、operator profile の根拠は本アプリでは WCAG / Laws of UX 側から引く（Q12 caution）。現在行の 3 点表示と一覧の器の統一は、Common Region によるグルーピングと選択負荷の低減にも資する（Miller's Law / Law of Common Region、Jon Yablonski『UXデザインの法則』第 2 版、相島雅樹・磯谷拓也 訳、オライリー・ジャパン、2025-01。DSR-19/20/21 が同著を Why で引用した先例と同型の引用範囲に限定し、理論書の主張をそのまま規則として転記しない）。Badge/outline chip の枠線必須化は owner Human Gate 所感（2026-09-03、`mockup-d-lists.html` の廃番 Badge が黄み白の soft 背景で白地に埋もれ見づらい）に基づく — soft 背景単独は非テキスト部品の識別信号として機能しないため、境界（枠線、tone 固有色または `--border`）を必須にし、文字は WCAG 1.4.3 の 4.5:1 を別途維持する。2026-09-05 owner 決定により、UI 部品枠 3:1 の対象を interactive な操作枠に限定し、badge は対象外とした。WCAG 1.4.11 はテキストで識別される component の境界コントラストを要求しない（badge は文字ラベルで意味を識別する）。2026-09-03 の owner 所感（廃番 Badge が soft 背景のみ・icon なしで白地に埋もれ見づらい）が禁止したい組み合わせ（soft 背景単独・icon なし）は、本節の icon 必須・soft 背景単独不可のルールで数値要件なしに引き続き維持される。DSR-16「同型情報のグループ化と囲みの階層」とは主題が異なる — DSR-16 は複数レコードの表示形式（表 / summary card / definition list のどれを選ぶか）の選定、DSR-22 は選んだ表示形式の器そのもの（件数・sticky・識別列固定・枠のコントラスト）と現在行の指し方を扱う。DSR-21「現在地と選択状態の色分離」とも異なる — DSR-21 の「現在地」は主ナビゲーションの active link（「今どの画面にいるか」、画面単位）を指すのに対し、DSR-22 の「現在行」は一覧内で編集中/選択中の 1 レコード（「今どのレコードを扱っているか」、レコード単位）を指し、対象階層で区別する。
+**Why**: 視野狭窄では横スクロール中の行追従と画面端の見落としが増えるため、識別列を固定し件数・現在位置を上でも示す（Q5 原則③④、`ui-design-rules-qa-v2.md` 6-9「近接の要因」「要素の見切れ」、原田秀司『UIデザインの教科書［新版］』翔泳社、2020）。ソート機能を持つ一覧は基準列を明示する（Q5 原則①、5-4）。左 rail への 3 大操作常設（Q5 原則②、5-4）は、本アプリでは sidebar（24 項目、2026-11-25 の `src/config/navigation.ts` の `status: "active"` 実測値、`src/components/layout/RootLayout.tsx` の `<aside>`）が既に左を占有しているため採らず、横 toolbar 2 段（04-backbone 原則 6）で代替する（Q5-② 適用外注記）。ページングは現在地・件数を保ち利用者に高い「コントロール感」を与えるため、探索・比較・編集が主目的の一覧では無限スクロールでなく本則とする（Q15、6-8）。上部 pager のボタンを任意にとどめるのは、同じ操作ボタンが上下 2 組あると選択肢が増え判断コストが上がるため、初心者ほど操作体系はシンプルな方がよいという原則（Q12 §1「初めてインターフェースを触るユーザー（初心者）にとっては、操作体系はシンプルなほうが使いやすい（インタラクションコストが少なくて済むため）」、同書）を安全側に適用したものである。高齢者・IT に不慣れな利用者への直接の配慮規定は同書に記載がなく（Q12 §2/§3）、operator profile の根拠は本アプリでは WCAG / Laws of UX 側から引く（Q12 caution）。現在行の 3 点表示と一覧の器の統一は、Common Region によるグルーピングと選択負荷の低減にも資する（Miller's Law / Law of Common Region、Jon Yablonski『UXデザインの法則』第 2 版、相島雅樹・磯谷拓也 訳、オライリー・ジャパン、2025-01。DSR-19/20/21 が同著を Why で引用した先例と同型の引用範囲に限定し、理論書の主張をそのまま規則として転記しない）。Badge/outline chip の枠線必須化は owner Human Gate 所感（2026-09-03、`mockup-d-lists.html` の廃番 Badge が黄み白の soft 背景で白地に埋もれ見づらい）に基づく — soft 背景単独は非テキスト部品の識別信号として機能しないため、境界（枠線、tone 固有色または `--border`）を必須にし、文字は WCAG 1.4.3 の 4.5:1 を別途維持する。2026-09-05 owner 決定により、UI 部品枠 3:1 の対象を interactive な操作枠に限定し、badge は対象外とした。WCAG 1.4.11 はテキストで識別される component の境界コントラストを要求しない（badge は文字ラベルで意味を識別する）。2026-09-03 の owner 所感（廃番 Badge が soft 背景のみ・icon なしで白地に埋もれ見づらい）が禁止したい組み合わせ（soft 背景単独・icon なし）は、本節の icon 必須・soft 背景単独不可のルールで数値要件なしに引き続き維持される。DSR-16「同型情報のグループ化と囲みの階層」とは主題が異なる — DSR-16 は複数レコードの表示形式（表 / summary card / definition list のどれを選ぶか）の選定、DSR-22 は選んだ表示形式の器そのもの（件数・sticky・識別列固定・枠のコントラスト）と現在行の指し方を扱う。DSR-21「現在地と選択状態の見せ方」とも異なる — DSR-21 の「現在地」は主ナビゲーションの active link（「今どの画面にいるか」、画面単位）を指すのに対し、DSR-22 の「現在行」は一覧内で編集中/選択中の 1 レコード（「今どのレコードを扱っているか」、レコード単位）を指し、対象階層で区別する。
 
 **判定フロー / 具体例**: 商品一覧・在庫照会・一括価格改定・棚卸し・整合性チェック等の pagination を持つ一覧は本則に従う（適用範囲・固定列 mapping は上記ルール表を参照）。perPage の既定値は画面ごとに変えてよいが、共有定数（`LIST_PER_PAGE_OPTIONS` 等）は 1 本のまま維持する（裁定案・owner 了承 2026-09-03: 棚卸しは未入力を潰し切る全走査が主動線のため既定 50、商品一覧は 1 件探索が主動線のため既定 100）。廃番 Badge の是正例: `secondary` pill のまま `--border` 枠線を追加し、既存の灰色系 secondary Badge も同根の可読性課題として Lane 3〜5 の sweep 対象に含める。
 
-**低視力 L3**: 操作者画面の L3 checklist に (a) Windows forced-colors（ハイコントラスト）で状態・枠・focus が消えない (b) DPI 125% / 150% で崩れない（rem / em 基準、px 直書きを避ける）(c) 実利用者（緑内障等）の Windows native 1 セッションを代表画面で、を含める。行内の icon のみボタンは見た目 16px のまま当たり判定 24×24 以上（padding）にする（WCAG 2.2 2.5.8 target size）。一覧の器・現在行に限らず低視力を前提にした全画面の L3 判定に適用する。
+**低視力 L3**: 操作者画面の L3 checklist に (a) Windows forced-colors（ハイコントラスト）で状態・枠・focus が消えない (b) DPI 125% / 150% で崩れない（rem / em 基準、px 直書きを避ける。店の PC は 1366×768・100% で、125% 以上では最小の窓も画面に収まらない〈計算〉。UI の再構築の間は、形が決まってから関門 20 で 1 回で見る、D-198）(c) 実利用者（緑内障等）の Windows native 1 セッションを代表画面で、を含める。行内の icon のみボタンは見た目 16px のまま当たり判定 24×24 以上（padding）にする（WCAG 2.2 2.5.8 target size）。一覧の器・現在行に限らず低視力を前提にした全画面の L3 判定に適用する。
 
-**関連**: パターン③テーブル / ⑩ページネーション / ⑬ステータスバッジ / ⑯一覧の器（ListShell）。DSR-08「semantic 色のみで意味を伝えない」/ DSR-16「同型情報のグループ化と囲みの階層」（表示形式の選定は DSR-16、器は DSR-22）/ DSR-21「現在地と選択状態の色分離」（画面レベルの現在地は DSR-21、レコードレベルの現在行は DSR-22）。review-checklist カテゴリ 9 対応（一覧の器・現在行・UI 部品枠のコントラスト、Badge/outline chip の枠線必須化、低視力 L3 が DSR-22 に沿っているか）。
+**関連**: パターン③テーブル / ⑩ページネーション / ⑬ステータスバッジ / ⑯一覧の器（ListShell）。DSR-08「semantic 色のみで意味を伝えない」/ DSR-16「同型情報のグループ化と囲みの階層」（表示形式の選定は DSR-16、器は DSR-22）/ DSR-21「現在地と選択状態の見せ方」（画面レベルの現在地は DSR-21、レコードレベルの現在行は DSR-22）。review-checklist カテゴリ 9 対応（一覧の器・現在行・UI 部品枠のコントラスト、Badge/outline chip の枠線必須化、低視力 L3 が DSR-22 に沿っているか）。
 
 ---
 
@@ -471,7 +471,7 @@ scroll を伴う遷移はどれか？
 
 ## DSR-01 主動線 CTA（1 画面 1 primary）
 
-**ルール**: 1 画面の主動線（Primary button）は 1 個に絞る。Primary は操作の役割色（`--primary`、現行値は `00-foundations.md` の色の役割表）の塗り 1 個だけにし、それ以外の CTA は 3 段で降格する — 補助アクション（画面の主目的に付随し、別の入力面を開く等の二次操作）は `secondary`（`--secondary` stone-200 塗り + `--border-strong` 枠、色相を付けない中間段）、それ以外（一覧へ戻る等の離脱系操作）は `outline` / `ghost` に降格する。「1 画面 1 primary」は操作の塗りだけを数え、dialog の中で戻せない操作を実行する危険の塗りのボタンは DSR-20 に従う（主動線の数に入れない）。0 primary の画面は昇格を検討し、入口のホームは最重要導線 1 つだけを操作の強調（Home の入口 card、`00-foundations.md` の迷いやすい場面）にする。
+**ルール**: 1 画面の主動線（Primary button）は 1 個に絞る。Primary は操作の役割色（`--primary`、現行値は `00-foundations.md` の色の役割表）の塗り 1 個だけにし、それ以外の CTA は 3 段で降格する — 補助アクション（画面の主目的に付随し、別の入力面を開く等の二次操作）は `secondary`（`--secondary` の灰の塗り + `--border-strong` 枠、色を付けない中間段）、それ以外（一覧へ戻る等の離脱系操作）は `outline` / `ghost` に降格する。「1 画面 1 primary」は操作の塗りだけを数え、dialog の中で戻せない操作を実行する危険の塗りのボタンは DSR-20 に従う（主動線の数に入れない）。0 primary の画面は昇格を検討し、入口のホームは最重要導線 1 つだけを操作の強調（Home の入口 card、`00-foundations.md` の迷いやすい場面）にする。
 
 **Why**: refactoring-ui §1「Not everything can be important」のとおり、すべてを強調するとヒエラルキーが崩れる。非 IT の利用者は「いま何を押せばよいか」を即断したい。Primary が複数あると、どれが本筋の操作か判断に迷う。GOV.UK「Do less」の精神で、1 画面の本筋操作を 1 つに定める。
 
@@ -495,15 +495,22 @@ scroll を伴う遷移はどれか？
 
 ---
 
-## DSR-21 現在地と選択状態の色分離
+## DSR-21 現在地と選択状態の見せ方
 
-**ルール**: 「今どこにいるか」を示す現在地（主ナビゲーションの active link、`aria-current="page"`）は、stone 系 selection tone に操作の役割色の細いバー 1 点（左端バー、`00-foundations.md` の強調の段階 2。現行は `border-l-primary` 系 token）を重ねて有彩色で示す。「何を絞っているか / どのモードか」を示す選択状態（filter chip の on、SegmentedControl の active）は無彩色 stone のままとし、有彩色を使わない。hover は両者とも無彩色。アクセントは背景色ではなく細いバーに限定し、`amber-` 生 class は使わない（DSR-08）。現在地（画面単位）と現在行（レコード単位、DSR-22）は色で区別せず、置き場所（ナビか一覧の行か）と文言で区別する。
+**ルール**: 「今どこにいるか」を示す現在地（主ナビゲーションの active link、`aria-current="page"`）と、「何を絞っているか / どのモードか」を示す選択状態（在庫の状態のボタンの on、SegmentedControl の active、日次と月次の切替、入庫の一覧のボタン）は、どちらも黒の地（`--foreground`）に白い太字（`--background`）で示す。左端の線は付けない。見た目は `src/components/ui/selection-tone.ts` の共有の class に置き、画面ごとに作らない。
 
-**Why**: 『UIデザインの教科書［新版］』（原田秀司、翔泳社、2020）5-3 は「現在地は有彩色、hover は無彩色」で現在地と一時状態を区別する。`00-foundations.md`「4色エリアモデルの扱い」の、ナビの現在地だけを操作の役割色の細いバーで示す規則はこれと一致する。以前の Primary（amber-700）は warning 系（PLU 通知・在庫少）と同系色で、背景全面に使うと警告と現在地の区別が崩れた。操作の色を注意・確認から分けた後も（D-094）、背景は stone に残しバーだけ有彩色にし、選択状態（stone）と現在地（有彩色のバー）の区別を保つ（`02-component-catalog.md` ⑤ の「選択状態の背景色と役割色を分離する」）。
+- 触れたとき: 選んだ所は、マウスで触れても黒の地と白い文字のまま変えない。共有の class に触れたときの色も書き、土台の部品（`Button` の `outline` と `Toggle`）の触れたときの色を打ち消す。
+- focus ring: 選んだ所は不透明な `focus-visible:ring-ring` にする（黒の地に対し 3:1 以上）。TanStack の `<Link>` は元の class と `activeProps` の class をつなぐだけで、同じ property の class が両方にあると CSS で後に出た方が勝つ。だから、ring の色・枠の色・字の太さは元の class に置かず、選んだ側と選んでいない側に分けて置く。
+- コントラスト テーマ: 触れたときも含めて、地を `Highlight`、文字と絵を `HighlightText` にし、`forced-color-adjust: none` を付ける。付けないと、Chromium が文字の後ろにテーマの背景色の板を塗り、文字が読めなくなる。
+- 黒の塗りを使うのは、「いまここ」、「いま選んでいる」と、説明の吹き出し（`tooltip`）だけにする。強調の段には数えない（`00-foundations.md` の強調の段階）。CSV の取込みの `Tabs` は、選んだ側を白い地で示す今の形のままにする。
 
-**判定フロー / 具体例**: 対象が「画面の位置」を表すなら現在地 → アクセントあり（例: SidebarLink の active）。対象が「絞り込み・表示モード」を表すなら選択状態 → stone のみ（例: 在庫照会の状態 chip、商品別 / 部門別の切替、日次 / 月次 tab）。迷う場合は「他画面へ移動しても残る状態か」で判定し、移動で消える状態は選択状態とする。
+現在地（画面単位）と選択状態は、同じ見た目を置き場所（左のメニューか、画面の中の切替か）で見分ける。現在行（レコード単位、DSR-22）は進行中の青で示し、黒の塗りを使わない。
 
-**関連**: パターン SegmentedControl（`02-component-catalog.md` 実装ルール）、DSR-08（色は二次シグナル）。review-checklist カテゴリ 9 対応（現在地と選択状態の色分離）。
+**Why**: 黒の塗りは、面と文字のどちらでも差が大きく、色が見分けにくい人にも「いまここ」「いまこれを選んでいる」が一目で分かる。左端に色の線を付ける飾りは避けたいという owner の所感（repo 外の回答台帳 TD-1662）で、前の「stone の地 + 操作の色の細いバー」をやめた。有彩色を使わないので、操作（押すもの）・注意・確認・進行中の色とも重ならない。『UIデザインの教科書［新版］』（原田秀司、翔泳社、2020）5-3 の「現在地は有彩色、hover は無彩色」とは色の使い方が違うが、現在地と一時の状態を見分けるという目的は、黒の塗り（現在地）と下線（触れたとき）の差で満たす。
+
+**判定フロー / 具体例**: 対象が「画面の位置」か「絞り込み・表示モード」なら、共有の class を使う（例: SidebarLink の active、在庫照会の状態のボタン、商品別 / 部門別の切替、日次 / 月次の切替、入庫の一覧の 3 つのボタン）。一覧で扱っている 1 行なら DSR-22 の現在行にする。checkbox / radio は部品の checked（操作の色の小さな塗り）で示す。
+
+**関連**: パターン SegmentedControl（`02-component-catalog.md` 実装ルール）、DSR-08（色は二次シグナル）。review-checklist カテゴリ 9 対応（現在地と選択状態の見せ方）。
 
 ---
 
@@ -511,6 +518,7 @@ scroll を伴う遷移はどれか？
 
 | 日付 | PR | 内容 |
 |---|---|---|
+| 2026-12-23 | 新しい UI の土台（decision-log D-198） | DSR-21 を黒の塗りへ書き換え、見出しの「色分離」を「見せ方」に替えた（現在地と選んだ所を同じ見た目にし、置き場所で見分ける。触れたとき・focus ring・コントラスト テーマの決まりを足した）。DSR-01・16・22 の色の値と比を新しい token に合わせ、DSR-22 の低視力 L3 の (b) を行う時を書いた。 |
 | 2026-10-07 | npm の audit の lane（Issue #135） | DSR-17: library 観測事実を @tanstack/router-core 1.171.3（@tanstack/react-router 1.170.5）で再検証した記録と、以後の版上げで (f) の実機検証へ戻る客観条件を足す。app 契約 (a)〜(g) は不変。 |
 | 2026-09-28 | 色と強調の反映（decision-log D-094） | DSR-08: icon を必須にする Alert を非中立の Alert に、ランキング 1 位を③強調の琥珀 pill と行の地に（順位と太字の試しは L3 で採らなかった）、進行中の token を 00 の家族に。DSR-21 の Why を操作の色の分離後の形へ。DSR-22: 現在行のバーと地を進行中の token に、詳細を開いた行の出典を D-094 に、token の列挙から旧現在行背景を外した。DSR-24 の「現行は amber」を外した |
 | 2026-09-25 | 画面遷移の戻り先を型で守る（R3） | DSR-15 / DSR-18: `returnToLinkProps` からフォールバック引数と空の `to` の印を外し、不合格を `null` で返して呼出側の分岐を型で強制する。在庫変動履歴の `detailReturnTo` を手組みの存置例外から外し、正規化した search を router と同じ直列化（`defaultStringifySearch`）で組む（66 UI-06c-D9）。手組みの存置は商品一覧の `buildProductListReturnTo` だけになる。 |
