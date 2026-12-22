@@ -61,7 +61,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ### Frontend
 
 - 新設 `src/components/patterns/WorkFrame.tsx` と test、`src/features/stock-history/`（`StockHistoryPage.tsx`・`types.ts`・hook・test）、`src/routes/inventory/history.tsx`。`src/routeTree.gen.ts` は生成。
-- `src/lib/query-keys.ts`: `stockMovements.root()` の下に、全商品の履歴の key を足す。
+- `src/lib/query-keys.ts` と test: `stockMovements.root()` の下に、全商品の履歴の key を足す。`selected` は key に入れない。
 - `src/config/navigation.ts` と test: 「在庫の履歴」を `/inventory/history` へ向けて足し、「入出庫履歴」（id `ui-02b-05b`）は「ほかの作業」へ移す。項目の数と並びを見ている Sidebar の test も直す。
 - `src/hooks/unsaved-changes-guard-sweep.test.ts`: 入力を持たない画面の表に `StockHistoryPage` を足す。
 
@@ -78,7 +78,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - AC3 検索語は空白（全角を含む）で分け、全部の語を含む商品だけが残る。商品を 1 つに絞ると商品コードの完全一致になり、商品名が一部重なる別の商品は 1 行も出ない（`test_list_stock_history_req303_keyword_requires_every_word`・`test_list_stock_history_req303_product_code_is_exact`）。
 - AC4 201 件以上あるとき、総数が見え、「次へ」で最後まで読める。記録が変わらなければ、全ページを足して行の抜けと重なりが無い。範囲の外のページでは空の一覧でなく「最初のページへ」を出す（`test_list_stock_history_req303_pages_cover_every_row_once`、画面は `StockHistoryPage.test.tsx`）。
 - AC5 `StockHistoryPage.test.tsx` の実 router の test で確かめる。右の「〇〇 を開く」で元の記録へ行き、「前の画面へ戻る」で戻ると、絞り込み・ページ・右に出ていた行が同じで、その行が一覧の見える所にある。行を押さずに先頭の行から開いたときも同じになる。行を選んでも一覧は動かない。左のメニューから入ると始めからになる。
-- AC6 取り消した記録の動きは一覧に出ない（`test_list_stock_history_req208_hides_voided_movements`）。「取り消した記録を見る」を押すと、入出庫履歴が状態「取消済み」（`status=canceled`）で開く。履歴から開いた記録を取り消して戻ると、その行は消え、右には別の記録を黙って出さず、一覧に無いことを言う。
+- AC6 取り消した記録の動きは一覧に出ない（`test_list_stock_history_req208_hides_voided_movements`）。「取り消した記録を見る」を押すと、入出庫履歴が状態「取消済み」（`status=canceled`）で開く。履歴から開いた記録を取り消して戻ると、その行は消え、右には別の記録を黙って出さず、一覧に無いことを言う。取り消しの結果を確かめられないまま戻ったときも、読み直した結果を出す。
 - AC7 右の「今の在庫」（`StockWithRecheck`）は、要再確認の商品なら範囲と「要再確認」と直し方の案内を出す。商品の情報だけが読めないときは、前に読んだ在庫の数を出さず、一覧と右のほかの欄はそのまま使える。
 - AC8 数えた行（`kind` が `count`）は「記録した数」を出し、増減は「—」にする。長さの商品はどの数も m で出す。
 - AC9 読み込み中・0 件・失敗を見分けられる。失敗には「もう一度読む」があり、読み直しに失敗したときも、前に読んだ行を残さず失敗を出す。絞り込みで 0 件なら「絞り込みを解除」がある。件数と結果は `role="status"` で読まれる。
@@ -137,8 +137,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - **D6 続きの読み方。** 1 ページ 200 件（BIZ の上限）で、今ある `Pagination` を一覧の下に置く。「続きを見る」を押すたびに下へ足していく形は採らない。ページは URL に載るので戻ったときに同じ所が出るが、足した分は載らない。
 - **D7 行って戻る。** `selected` は `movement-42`・`count-7` のように、種類と ID の組にする。変動と計数は別々に番号を振るので、ID だけでは重なる。元の記録へは、今の条件に右に出ている行の `selected` を足した URL を `returnTo` で渡す（DSR-18）。行を押していなくても足す。位置は router に覚えさせず、選んだ行で戻す。`selected` を持って画面に入ったときと「この商品だけを見る」を押したときに 1 回だけ、その行が見えていなければ見える所へ動かす。行を選ぶ操作は `replace` と `resetScroll: false` で行い、履歴を増やさない。
 - **D8 選んだ行が、読み終えた一覧に無いとき。** `selected` を持って画面に入ったときか、読み直しで行が消えたときに起きる。「この商品だけを見る」で、その行が 2 ページ目以降に入ったときも同じ扱いにする。右に「選んでいた記録は、この一覧にありません。」と「取り消した記録を見る」を出す。先頭の行に黙って替えると、取り消した記録と取り違える。
-- **D9 `WorkFrame`。** 受け取るのは、画面の名、絞り込み、左、右、下の文の 5 つ。狭い窓や大きい表示では、右の幅を保ち、左の箱の中だけを横に動かす。左の箱に付ける印は `data-list-scroll-container` だけにする。`scrollPageToTop()` と、メニューから入り直したときの処理は、この印で箱を見つけて先頭へ戻す。位置を覚えて戻す処理は `data-scroll-restoration-id` で箱を探すので、付けなければ働かない。router の標準の先頭へ戻す処理も届かないため、上の表で「先頭」とした操作では `scrollPageToTop()` を呼ぶ。戻る道筋・下の主なボタン・右の無い形は、使う画面がまだ無いので作らない。
-- **D10 読み直し。** 読み直している間は前の行を出したままにする。失敗したら、左の行も右の中身も出さず、失敗と「もう一度読む」を出す。取り消した記録を、有効なものとして残さないためだ。
+- **D9 `WorkFrame`。** 受け取るのは、画面の名、絞り込み、左、右、下の文の 5 つ。狭い窓や大きい表示では、右の幅を保ち、左の箱の中だけを横に動かす。左の箱に付ける印は `data-list-scroll-container` だけにする。`scrollPageToTop()` と、メニューから入り直したときの処理は、この印で箱を見つけて先頭へ戻す。この箱の位置は `app-router.ts` が復元の対象から外すため、選んだ行で戻す（D7）。上の表で「先頭」とした操作では `scrollPageToTop()` を呼ぶ。戻る道筋・下の主なボタン・右の無い形は、使う画面がまだ無いので作らない。
+- **D10 いつも読み直す。** 履歴は画面に入るたびと条件を変えるたびに、右の今の在庫は画面に入るたびと右の商品が変わるたびに読み直す。アプリの既定は 60 秒のあいだ前の結果を使うので、この 2 つの読取りだけ `staleTime: 0` にする。取り消しの応答を失うと、読み直しの合図（D-052）が出ないまま戻ることがある。`refetchOnMount: "always"` は画面に入ったときにしか効かず、前に読んだ条件へ替えると古い行が出るので使わない（TanStack Query 5.99.2 で確かめた）。読み直している間は前の結果を出したままにする。履歴の読取りに失敗したら、左の行も右の中身も出さず、失敗と「もう一度読む」を出す。
 
 ### 外す決まりと理由（D-196）
 
@@ -161,7 +161,7 @@ D-196 により、下絵の方向から起こす画面では、今ある画面�
 - 入出庫履歴には、来た画面へ戻る仕組みが無い。「取り消した記録を見る」からは、左のメニューで戻る。
 - 店の答えで決める問いは残っていない。取り消した記録の見せ方は、D5 で今の決定と今の道を保った。
 
-判定: 計画の review に出せる。実装は、メニューの PR が main に入ってから始める。
+判定: 計画の review に出せる。
 
 ## Contract Ledger
 
@@ -182,7 +182,7 @@ D-196 により、下絵の方向から起こす画面では、今ある画面�
 | UI-06d-D9・DSR-17・DSR-22 の低視力 | 59 §59.1、81 | `WorkFrame.tsx` | T9・T11・T16 | L3-1・L3-4。125%・150% と使い手の確認は関門 20 |
 | TRACE-D12（検索欄）・REQ-103 | 65 §65.2、20 §2.3 | `SearchBar`（変えない）、`product_repo.rs` | T3・T4、既存 `search_products` の test | — |
 | SPEC-UNIT-D3・D11 | 10 | `StockHistoryRow` の `stock_unit`、`StockHistoryPage.tsx` | T12 | — |
-| D-052（書いた後の読み直し） | `invalidation-contract.ts`（変えない） | `query-keys.ts` | T10 | — |
+| D-052（書いた後の読み直し） | `invalidation-contract.ts`（変えない） | `query-keys.ts` | 既存 `keeps stockMovements product/list keys under root` に新しい key を足す | — |
 | UI-12（メニュー） | 52 §52.3・§52.4 | `navigation.ts` | T15 | L3-1・L3-3 |
 | UI-USW-D3（未保存の守りの一覧） | UI_TECH_STACK | `unsaved-changes-guard-sweep.test.ts` | 既存の同じ file の画面の表の照合 | 入力が無いので守りは付けない |
 | UI-06c・REQ-206（旧い 2 画面） | 66、65 §65.8.1 | 触らない | 既存の test を直さずに通す | 見た目は非対象 |
@@ -202,7 +202,7 @@ D-196 により、下絵の方向から起こす画面では、今ある画面�
 | T7 入力の検査 | 不正な日付とページ、全商品・全期間を受ける | Rust | `test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query` | 検査を `list_movements` の側にだけ残す、空白だけの検索語を語と数える |
 | T8 DSR-15 | 壊れた URL で画面が落ちる | Vitest | `stock-history search: 不正な値は既定に戻り、数字だけの検索語と商品コードは文字のまま往復する` | schema の `catch` を外す、検索語も商品も無い `period=all` をそのまま通す |
 | T9 UI-06d-D7 | 戻ると行を見失う、選ぶと一覧が飛ぶ | Vitest（実 router） | `StockHistoryPage: 元の記録から戻ると絞り込み・ページ・選んだ行が残り、行が見える所に出る` | 左の箱に `data-scroll-restoration-id` を付ける、見える所へ動かす処理を消す |
-| T10 UI-06d-D5・D8・D-052 | 取り消した後に古い行や別の記録を見せる | Vitest（実 router） | `StockHistoryPage: 記録を取り消して戻ると読み直し、選んでいた記録が無いことを言う` | key を `stockMovements.root()` の外に置く、`returnTo` に右の行を入れない、`selected` を ID だけにする、先頭の行に替える |
+| T10 UI-06d-D5・D8・D10 | 取り消した後に古い行や別の記録を見せる | Vitest（実 router） | `StockHistoryPage: 記録を取り消して戻ると読み直し、選んでいた記録が無いことを言う` | `staleTime: 0` を外す、`refetchOnMount: "always"` に替える、`returnTo` に右の行を入れない、`selected` を ID だけにする、先頭の行に替える |
 | T11 AC1 | 前の応答が入る、先の日付が消える、外すはずの条件が残る | Vitest | `StockHistoryPage: 条件を query に写し、操作ごとに URL の表のとおり変える` | key から条件を落とす、期間の終わりを今日で切る、絞りを変えても `selected` を残す |
 | T12 AC8・UI-06d-D4 | cm の数がそのまま出る、無い増減を出す、今の在庫を記録したときの在庫に見せる | Vitest | `StockHistoryPage: 記録したときの在庫と今の在庫を分け、長さは m、数えた行は記録した数と「—」で出す` | 単位を渡さない、計数の増減を計算する、`stock_after` の代わりに今の在庫を出す |
 | T13 AC7 | 確かでない在庫を言い切る、商品の失敗で全部が消える | Vitest | `StockHistoryPage: 要再確認は範囲で出し、商品の情報が読めなくても一覧は残る` | `stock_quantity` をそのまま出す、商品の読み直しに失敗しても前の在庫を出す |
@@ -214,10 +214,12 @@ D-196 により、下絵の方向から起こす画面では、今ある画面�
 red を見る注入は T2・T3・T5・T6（Rust）と T9・T10・T14（画面）で行う。筋書きと材料は次のとおり。
 
 - T2: 変動の 7 つの種別、在庫が増えた `sale_auto`、登録したときの数、棚卸しの明細を持つ計数と持たない計数を 1 件ずつ入れる。種類と ID ごとに期待する分類を書き、全部を読んだ結果と、分類で絞った結果の両方を照らす。
-- T9: 「A を選ぶ → 下げて B を選ぶ → 上げて A を選び直す」で一覧が動かないこと。「A を選ぶ → 選び直さずに A が見えなくなるまで下げる → 元の記録 → 戻る」で A が見えること。
-- T10: 同じ番号の変動と計数を入れ、行を押さずに先頭の変動から元の記録を開いて取り消し、戻る。
-- T10・T14: `createAppQueryClient()` を使い、画面の hook は `staleTime` を上書きしない。既定のままの `QueryClient` では、誤った key でも読み直しが走り、誤りを見逃す。T14 は、一度読めた後の読み直しの失敗も入れる。
-- T11: 絞り込みを変える、「この商品だけを見る」、「すべての商品に戻す」の 3 つで、URL の表のとおりになること。
+- T9: A は、一覧の先頭からは見えない行にする。「A を選ぶ → 下げて B を選ぶ → 上げて A を選び直す」で一覧が動かないこと。「A を選ぶ → 選び直さずに A が見えなくなるまで下げる → 元の記録 → 戻る」で A が見えること。
+- T10: 同じ番号の変動と計数を、同じ商品に入れる。`useRecordCancel` は実物を使う。筋書きは 2 つで、どちらも読み直しが済んだ後を見る。
+  - 行を押さずに先頭の変動から元の記録を開いて取り消し、戻る。
+  - 別の絞り込みで一度読んでから、絞り込みを戻して変動の行を選び、元の記録を開く。取り消しは済んだが、応答と詳細の読み直しの両方を失う。窓を閉じて戻ると、変動の行が消えている。計数の行を選ぶと、取り消した後の在庫が出る。別の絞り込みへ替えても、消えた行は出ない。
+- T10・T14: アプリと同じ `createAppQueryClient()` を使う。素の `QueryClient` は既定で毎回読み直すので、`staleTime: 0` を外しても通ってしまう。T14 は、一度読めた後の読み直しの失敗も入れる。
+- T11: 操作の表の各行で、URL と一覧の位置を確かめる。
 - T12: 業務日と保存した順が逆で、行の `stock_after` と今の在庫が違う商品を入れる。
 
 ## L3
