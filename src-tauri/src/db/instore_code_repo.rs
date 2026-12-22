@@ -42,6 +42,24 @@ fn row_to_reservation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reservation> 
     })
 }
 
+/// 1 行を書く書込みを流し、書けた行が 1 行であることを確かめる（30 §4.3）。trigger の RAISE(IGNORE) などで
+/// error なしに 0 行で終わっても、書けたことにしない（呼出し側の TX ごと戻す）。0 行でも正しい書込みと、
+/// 複数の行を書く書込みは通さない
+fn write_one_row(
+    conn: &DbConnection,
+    what: &str,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<(), DbError> {
+    let written = conn.execute(sql, params)?;
+    if written != 1 {
+        return Err(DbError::QueryFailed(format!(
+            "{what}を書けませんでした（書いた行: {written}）"
+        )));
+    }
+    Ok(())
+}
+
 /// 店全体の次の仲間番号（使い切りは `MAX_GROUP_NO + 1`）
 pub(crate) fn next_group_no(conn: &DbConnection) -> Result<i64, DbError> {
     Ok(conn.query_row(
@@ -57,11 +75,15 @@ pub(crate) fn take_new_group(conn: &DbConnection) -> Result<Option<i64>, DbError
     if group_no > MAX_GROUP_NO {
         return Ok(None);
     }
-    conn.execute(
+    write_one_row(
+        conn,
+        "仲間",
         "INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1)",
         params![group_no],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の仲間番号",
         "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
         params![group_no + 1],
     )?;
@@ -78,7 +100,9 @@ pub(crate) fn take_branch(conn: &DbConnection, group_no: i64) -> Result<Option<i
     if branch_no > MAX_BRANCH_NO {
         return Ok(None);
     }
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の枝番",
         "UPDATE instore_code_groups SET next_branch_no = ?1 WHERE group_no = ?2",
         params![branch_no + 1, group_no],
     )?;
@@ -92,19 +116,23 @@ pub(crate) fn accept_assignment(
     group_no: i64,
     branch_no: i64,
 ) -> Result<(), DbError> {
+    // もうある仲間は 0 行で正しい。足せなかった仲間は、次の UPDATE が 1 行でないことで分かる
     conn.execute(
         "INSERT OR IGNORE INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1)",
         params![group_no],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の枝番",
         "UPDATE instore_code_groups SET next_branch_no = MAX(next_branch_no, ?2) WHERE group_no = ?1",
         params![group_no, branch_no + 1],
     )?;
-    conn.execute(
+    write_one_row(
+        conn,
+        "次の仲間番号",
         "UPDATE instore_code_sequence SET next_group_no = MAX(next_group_no, ?1) WHERE id = 1",
         params![group_no + 1],
-    )?;
-    Ok(())
+    )
 }
 
 /// （仲間、枝番）の組を持つ予約（組は部門をまたいで一意。30 §4.3）
@@ -139,28 +167,43 @@ pub(crate) fn min_group_of_jan(
     )?)
 }
 
-/// 予約を 1 行足す（CSV 準備の予約は内容 hash と元行に結ぶ。フォームの発番は両方 None）
+/// 予約を 1 行足す
 pub(crate) fn insert_reservation(
     conn: &DbConnection,
     reservation: &Reservation,
-    csv_source: Option<(&str, i64)>,
 ) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    conn.execute(
+    write_one_row(
+        conn,
+        "予約",
         "INSERT INTO instore_code_reservations
-            (group_no, branch_no, product_code, instore_code, csv_content_hash, csv_line_no, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (group_no, branch_no, product_code, instore_code, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             reservation.group_no,
             reservation.branch_no,
             reservation.product_code,
             reservation.instore_code,
-            csv_source.map(|(hash, _)| hash),
-            csv_source.map(|(_, line)| line),
             now
         ],
-    )?;
-    Ok(())
+    )
+}
+
+/// 準備の対応を 1 行足す: この内容（内容 hash の全桁）の元行の準備が、この店内コードの予約を使った（30 §4.8）。
+/// 同じ内容の同じ元行に 2 行目は書けない（主キー）
+pub(crate) fn insert_csv_line(
+    conn: &DbConnection,
+    content_hash: &str,
+    line_no: i64,
+    instore_code: &str,
+) -> Result<(), DbError> {
+    write_one_row(
+        conn,
+        "準備の対応",
+        "INSERT INTO instore_code_csv_lines (csv_content_hash, csv_line_no, instore_code)
+         VALUES (?1, ?2, ?3)",
+        params![content_hash, line_no, instore_code],
+    )
 }
 
 pub(crate) fn find_reservation_by_instore_code(
@@ -193,13 +236,14 @@ pub(crate) fn find_reservation_by_product_code(
         .optional()?)
 }
 
-/// 同じ内容 hash の CSV 準備が確定した予約（元行の昇順。再準備で同じ予約を返すため。30 §4.8）
+/// 同じ内容 hash の CSV 準備が元行ごとに使った予約（元行の昇順。再準備で同じ予約を返すため。30 §4.8）
 pub(crate) fn list_reservations_by_csv_hash(
     conn: &DbConnection,
     content_hash: &str,
 ) -> Result<Vec<(i64, Reservation)>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {RESERVATION_COLUMNS}, csv_line_no FROM instore_code_reservations
+        "SELECT {RESERVATION_COLUMNS}, csv_line_no
+         FROM instore_code_csv_lines JOIN instore_code_reservations USING (instore_code)
          WHERE csv_content_hash = ?1 ORDER BY csv_line_no"
     ))?;
     let rows = stmt
@@ -313,7 +357,9 @@ pub(crate) fn insert_create_request(
     let unconfirmed = request_fingerprint
         .starts_with(BATCH_FINGERPRINT_PREFIX)
         .then_some(1);
-    conn.execute(
+    write_one_row(
+        conn,
+        "登録の再送表の行",
         "INSERT INTO product_create_requests
             (idempotency_key, request_fingerprint, result_json, created_at, batch_unconfirmed)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -324,8 +370,7 @@ pub(crate) fn insert_create_request(
             now,
             unconfirmed
         ],
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn find_unconfirmed_batch(
@@ -350,7 +395,8 @@ pub(crate) fn acknowledge_batch(conn: &DbConnection, key: &str) -> Result<bool, 
     )? == 1)
 }
 
-/// 採番表の一式（店の次の仲間番号・各仲間の次の枝番・予約の全行〈廃番・事前予約を含む〉。71 §71.7 手順 2a・6a）
+/// 採番表の一式（店の次の仲間番号・各仲間の次の枝番・予約の全行〈廃番・事前予約を含む〉・準備の対応の全行。
+/// 71 §71.7 手順 2a・6a）
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AllocationTables {
     next_group_no: i64,
@@ -358,7 +404,12 @@ pub(crate) struct AllocationTables {
     groups: Vec<(i64, i64)>,
     /// `instore_code_reservations` の全列（列の順のまま）
     reservations: Vec<Vec<rusqlite::types::Value>>,
+    /// `instore_code_csv_lines` の全行（内容 hash と元行の順）
+    csv_lines: Vec<CsvLine>,
 }
+
+/// 準備の対応の 1 行（内容 hash の全桁、元行、使った予約の店内コード）
+type CsvLine = (String, i64, String);
 
 impl AllocationTables {
     /// 一度も発番していない表か（次の仲間 1・仲間 0 件・予約 0 件）。前の PC の表を回収できた証拠にならない
@@ -368,7 +419,7 @@ impl AllocationTables {
 
     /// `other` の予約を 1 件も落とさず、次の値も `other` より前へ戻さないか（71 §71.7 手順 6a の 5）
     pub(crate) fn covers(&self, other: &AllocationTables) -> bool {
-        // 予約は（仲間、枝番、不変キー、店内コード）で比べる（CSV の出所・作成日時は割当ではない）
+        // 予約は（仲間、枝番、不変キー、店内コード）で比べる（作成日時は割当ではない）
         let identity = |row: &Vec<rusqlite::types::Value>| row[..4].to_vec();
         let mine: Vec<_> = self.reservations.iter().map(identity).collect();
         self.next_group_no >= other.next_group_no
@@ -381,6 +432,49 @@ impl AllocationTables {
                     .iter()
                     .any(|(mine, next)| mine == group_no && next >= next_branch_no)
             })
+    }
+
+    /// 復元が引き継ぐ準備の対応だけを持つ一式にする（71 §71.7 手順 6a の 5）。`self` は採った表。
+    /// `other` は、今の採番表を採ったときの控えの表で、その対応も合わせる（`covers` が真なので、控えの予約は
+    /// `self` にも同じ番号である）。今の採番表を採らないときは `None`（控えの対応だけ）
+    pub(crate) fn carry_csv_lines(&self, other: Option<&AllocationTables>) -> AllocationTables {
+        use rusqlite::types::Value;
+        use std::collections::{BTreeMap, HashSet};
+        // （内容 hash、元行）→ 使った予約の店内コード。同じ組が両側で別の予約を指すときは、どちらが正しいかを
+        // 決められないので、両方除く（None）
+        let mut lines: BTreeMap<(&str, i64), Option<&str>> = BTreeMap::new();
+        let other_lines = other.into_iter().flat_map(|tables| &tables.csv_lines);
+        for (hash, line_no, code) in self.csv_lines.iter().chain(other_lines) {
+            lines
+                .entry((hash.as_str(), *line_no))
+                .and_modify(|kept| *kept = kept.filter(|kept| kept == code))
+                .or_insert(Some(code.as_str()));
+        }
+        // 番号＝商品キーの予約（商品コードが空の行への発番）は、別の DB が同じ番号を別の品に発番すると予約の 4 列まで
+        // 同じになり、どちらの品の予約かを見分けられない。指す対応を残すと、準備が別の品の商品コードと店内コードを
+        // 行に入れるので、キーのある予約を指す対応だけを残す（TD-1512）
+        let keyed: HashSet<&str> = self
+            .reservations
+            .iter()
+            .filter(|row| row[2] != row[3])
+            .filter_map(|row| match &row[3] {
+                Value::Text(code) => Some(code.as_str()),
+                _ => None,
+            })
+            .collect();
+        let csv_lines = lines
+            .into_iter()
+            .filter_map(|((hash, line_no), code)| {
+                let code = code.filter(|code| keyed.contains(code))?;
+                Some((hash.to_string(), line_no, code.to_string()))
+            })
+            .collect();
+        AllocationTables {
+            next_group_no: self.next_group_no,
+            groups: self.groups.clone(),
+            reservations: self.reservations.clone(),
+            csv_lines,
+        }
     }
 }
 
@@ -400,22 +494,33 @@ pub(crate) fn read_allocation(conn: &DbConnection) -> Result<AllocationTables, D
     let groups = stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT csv_content_hash, csv_line_no, instore_code
+         FROM instore_code_csv_lines ORDER BY csv_content_hash, csv_line_no",
+    )?;
+    let csv_lines = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(AllocationTables {
         next_group_no: next_group_no(conn)?,
         groups,
         reservations: all_rows(
             conn,
-            "SELECT group_no, branch_no, product_code, instore_code, csv_content_hash, csv_line_no, created_at
+            "SELECT group_no, branch_no, product_code, instore_code, created_at
              FROM instore_code_reservations ORDER BY group_no, branch_no",
         )?,
+        csv_lines,
     })
 }
 
-/// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）
+/// 採番表の一式を `tables` に置き換える（呼出し側の TX の中で使う）。予約・仲間・次の値の書込みは行数を確かめない。
+/// 呼出し側が、同じ TX の最後に一式を読み直して確かめる（71 §71.7 手順 6a の 8）
 pub(crate) fn replace_allocation(
     conn: &DbConnection,
     tables: &AllocationTables,
 ) -> Result<(), DbError> {
+    // 対応は予約を外部キーで指すので、消すときは対応が先、足すときは予約の後
+    conn.execute("DELETE FROM instore_code_csv_lines", [])?;
     conn.execute("DELETE FROM instore_code_reservations", [])?;
     conn.execute("DELETE FROM instore_code_groups", [])?;
     conn.execute(
@@ -431,10 +536,13 @@ pub(crate) fn replace_allocation(
     for row in &tables.reservations {
         conn.execute(
             "INSERT INTO instore_code_reservations
-                (group_no, branch_no, product_code, instore_code, csv_content_hash, csv_line_no, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                (group_no, branch_no, product_code, instore_code, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params_from_iter(row),
         )?;
+    }
+    for (content_hash, line_no, instore_code) in &tables.csv_lines {
+        insert_csv_line(conn, content_hash, *line_no, instore_code)?;
     }
     Ok(())
 }
@@ -451,13 +559,14 @@ pub(crate) fn list_reservations(conn: &DbConnection) -> Result<Vec<Reservation>,
     Ok(rows)
 }
 
-/// 商品があるか
-pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<bool, DbError> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM products WHERE product_code = ?1)",
-        params![product_code],
-        |row| row.get(0),
-    )?)
+/// 不変キーごとの（店内コード、元JAN）。復元では書込み前に欠落品と戻す番号を決め、最後に読み直す。
+pub(crate) type ProductNumbers =
+    std::collections::HashMap<String, (Option<String>, Option<String>)>;
+
+pub(crate) fn read_product_numbers(conn: &DbConnection) -> Result<ProductNumbers, DbError> {
+    let mut stmt = conn.prepare("SELECT product_code, instore_code, jan_code FROM products")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// 予約の発行先の商品の番号が空なら、予約の番号を戻す（71 §71.7 手順 6a の 6）。
@@ -536,18 +645,26 @@ pub(crate) fn find_product_code_by_instore_code(
 }
 
 /// 復元の後の再開（33 §16.3）: 各仲間の次の枝番と店の次の仲間番号を進める（上限で止める。使い切りは発番の側が拒む）
+/// 呼出し側が待ちと基準を消した後に照合できるよう、進めた後にあるはずの一式を返す。
 pub(crate) fn skip_after_restore(
     conn: &DbConnection,
     branch_skip: i64,
     group_skip: i64,
-) -> Result<(), DbError> {
+) -> Result<AllocationTables, DbError> {
+    let mut expected = read_allocation(conn)?;
+    expected.next_group_no = (expected.next_group_no + group_skip).min(MAX_GROUP_NO + 1);
+    for (_, next) in &mut expected.groups {
+        *next = (*next + branch_skip).min(MAX_BRANCH_NO + 1);
+    }
     conn.execute(
         "UPDATE instore_code_groups SET next_branch_no = MIN(next_branch_no + ?1, ?2)",
         params![branch_skip, MAX_BRANCH_NO + 1],
     )?;
-    conn.execute(
-        "UPDATE instore_code_sequence SET next_group_no = MIN(next_group_no + ?1, ?2) WHERE id = 1",
-        params![group_skip, MAX_GROUP_NO + 1],
+    write_one_row(
+        conn,
+        "次の仲間番号",
+        "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
+        params![expected.next_group_no],
     )?;
-    Ok(())
+    Ok(expected)
 }
