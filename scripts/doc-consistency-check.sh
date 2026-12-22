@@ -1836,7 +1836,7 @@ check_ds_dsr_references() {
 }
 
 # --- DS3: token HEX 整合（00-foundations 表 ↔ globals.css :root、双方向） ---
-# foundations は stone 表（裸 HEX カラム）と semantic 表（`(#hex)` 埋込）の二書式
+# foundations はカラーパレット表（裸 HEX カラム）と semantic 表（`(#hex)` 埋込）の二書式
 # のため「`--name` を含む行の最初の #hex」で統一抽出する。突合先は :root のみ
 # （@theme inline の --color-* 別名は対象外）。foundations にあって :root に
 # 無い token も ERROR（旧 --danger 型 drift の捕捉）。
