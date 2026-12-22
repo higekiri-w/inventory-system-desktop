@@ -166,6 +166,12 @@ fn migrations() -> Vec<Migration> {
             description: "単独の表で登録した商品の未確認結果（D-191）",
             kind: MigrationKind::Sql(super::schema_v23::UNCONFIRMED_PRODUCT_BATCH),
         },
+        Migration {
+            version: 24,
+            description:
+                "番号入りCSVの準備の対応の表（予約の表の CSV の 2 列を移して外す。TD-1307）",
+            kind: MigrationKind::Custom(super::schema_v24::apply_instore_csv_lines),
+        },
     ]
 }
 

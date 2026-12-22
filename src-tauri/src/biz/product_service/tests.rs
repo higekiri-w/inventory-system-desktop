@@ -5731,7 +5731,7 @@ fn test_import_req104_measure_trial_time_with_10k_products_and_1000_rows() {
                 product_code: key.clone(),
                 instore_code: code.clone(),
             };
-            instore_code_repo::insert_reservation(&tx, &reservation, None).unwrap();
+            instore_code_repo::insert_reservation(&tx, &reservation).unwrap();
             tx.execute(
                 "UPDATE products SET instore_code = ?2 WHERE product_code = ?1",
                 [&key, &code],
