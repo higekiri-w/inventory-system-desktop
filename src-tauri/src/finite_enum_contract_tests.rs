@@ -1,4 +1,5 @@
 use crate::biz::csv_import_service::CsvImportErrorType;
+use crate::biz::inventory_service::StockHistoryGroup;
 use crate::biz::plu_export_service::ExportMode;
 use crate::biz::sales_service::{DailySaleSource, SalesMode};
 use crate::db::disposal_repo::DisposalType;
@@ -139,6 +140,19 @@ fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502(
         (MovementType::Disposal, "disposal"),
         (MovementType::Stocktake, "stocktake"),
         (MovementType::Transfer, "transfer"),
+    ] {
+        assert_roundtrip(value, wire);
+    }
+    // UI-06d-D2（81）: 在庫の履歴の分類（絞り込みの入力にもなる）
+    for (value, wire) in [
+        (StockHistoryGroup::Sold, "sold"),
+        (StockHistoryGroup::Received, "received"),
+        (StockHistoryGroup::Returned, "returned"),
+        (StockHistoryGroup::Disposed, "disposed"),
+        (StockHistoryGroup::Transferred, "transferred"),
+        (StockHistoryGroup::Adjusted, "adjusted"),
+        (StockHistoryGroup::Stocktaken, "stocktaken"),
+        (StockHistoryGroup::Registered, "registered"),
     ] {
         assert_roundtrip(value, wire);
     }

@@ -4,7 +4,7 @@
 
 use crate::biz::{
     inventory_service, product_service, MovementQuery, PaginatedResult, ProductWithRelations,
-    StockDetail, StockHistoryItem,
+    StockDetail, StockHistoryItem, StockHistoryQuery, StockHistoryRow,
 };
 use crate::cmd::{AppState, CmdError};
 use tauri::State;
@@ -55,6 +55,22 @@ pub fn list_movements(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     inventory_service::list_movements(&conn, &query).map_err(CmdError::from)
+}
+
+/// 全商品の在庫の履歴（movement と計数）をフィルタ付きでページング取得する
+///
+/// 44-cmd-inventory.md §23.8 list_stock_history
+#[tauri::command]
+#[specta::specta]
+pub fn list_stock_history(
+    state: State<AppState>,
+    query: StockHistoryQuery,
+) -> Result<PaginatedResult<StockHistoryRow>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    inventory_service::list_stock_history(&conn, &query).map_err(CmdError::from)
 }
 
 /// 入庫・返品交換・手動販売・廃棄・振替の記録を、理由を付けて取り消す
