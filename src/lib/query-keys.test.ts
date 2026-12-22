@@ -15,6 +15,7 @@ describe("queryKeys UI-06c / UI-01b / UI-09a D-052-S2 prefix contract", () => {
       queryKeys.stockMovements.root(),
       queryKeys.stockMovements.list("P-001", { page: 1 }),
     );
+    expectPrefix(queryKeys.stockMovements.root(), queryKeys.stockMovements.history({ page: 1 }));
   });
 
   it("keeps productForm product/suppliers keys under root", () => {

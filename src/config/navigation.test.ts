@@ -32,6 +32,7 @@ describe("navigation config UI-12", () => {
       to: "/inventory/transfer",
     },
     { id: "ui-02b-05b", label: "入出庫履歴", title: "入出庫履歴", to: "/inventory/records" },
+    { id: "ui-06d", label: "在庫の履歴", title: "在庫の履歴", to: "/inventory/history" },
     {
       id: "ui-06b",
       label: "在庫少一覧",
@@ -53,7 +54,7 @@ describe("navigation config UI-12", () => {
     { id: "ui-15", label: "取引先管理", title: "取引先管理", to: "/settings/suppliers" },
   ];
 
-  it("UI-12: 24 の入口が同じ id・行き先・名で残る", () => {
+  it("UI-12: 25 の入口が同じ id・行き先・名で残る", () => {
     const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
     const actual = navigation
       .flatMap((area) => area.items)
@@ -65,7 +66,7 @@ describe("navigation config UI-12", () => {
         search,
         activeMatch,
       }));
-    expect(actual).toHaveLength(24);
+    expect(actual).toHaveLength(25);
     expect(actual.sort(byId)).toEqual(ENTRIES.sort(byId));
   });
 
@@ -84,7 +85,7 @@ describe("navigation config UI-12", () => {
           "一括価格改定",
           "日次売上",
           "棚卸し",
-          "入出庫履歴",
+          "在庫の履歴",
           "取引先管理",
           "バックアップ・復元",
           "在庫少の基準",
@@ -100,6 +101,7 @@ describe("navigation config UI-12", () => {
           "一括インポート",
           "廃棄・破損",
           "詰め替え・切り分け",
+          "入出庫履歴",
           "操作ログ",
           "整合性検証",
         ],
@@ -195,6 +197,35 @@ describe("navigation config sidebar pending links", () => {
     expect(navigation.flatMap((area) => area.items)).not.toContainEqual(
       expect.objectContaining({ status: "pending" }),
     );
+  });
+});
+
+describe("navigation config REQ-303 / UI-06d", () => {
+  it("navigation keeps both 在庫の履歴 and 入出庫履歴", () => {
+    const placeOf = (id: string) =>
+      navigation.flatMap((area) =>
+        area.items
+          .filter((item) => item.id === id)
+          .map(({ label, title, to, status }) => ({ area: area.id, label, title, to, status })),
+      );
+    expect(placeOf("ui-06d")).toEqual([
+      {
+        area: "main",
+        label: "在庫の履歴",
+        title: "在庫の履歴",
+        to: "/inventory/history",
+        status: "active",
+      },
+    ]);
+    expect(placeOf("ui-02b-05b")).toEqual([
+      {
+        area: "other",
+        label: "入出庫履歴",
+        title: "入出庫履歴",
+        to: "/inventory/records",
+        status: "active",
+      },
+    ]);
   });
 });
 

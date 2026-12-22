@@ -154,7 +154,7 @@ describe("SidebarArea UI-12: 組の見出し", () => {
       "ほかの作業",
       "今のレジの作業",
     ]);
-    expect(screen.getAllByRole("link")).toHaveLength(24);
+    expect(screen.getAllByRole("link")).toHaveLength(25);
   });
 });
 

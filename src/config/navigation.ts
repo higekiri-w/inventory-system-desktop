@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileUp,
   Hand,
+  History,
   Home,
   PackagePlus,
   PackageSearch,
@@ -49,7 +50,7 @@ export interface NavArea {
   items: readonly NavItem[];
 }
 
-/// 3 つの組 × 24 項目。順は 52 §52.4 の表と同じ。全画面は route 実装済みで active。
+/// 3 つの組 × 25 項目。順は 52 §52.4 の表と同じ。全画面は route 実装済みで active。
 export const navigation: readonly NavArea[] = [
   {
     id: "main",
@@ -115,11 +116,11 @@ export const navigation: readonly NavArea[] = [
         status: "active",
       },
       {
-        id: "ui-02b-05b",
-        label: "入出庫履歴",
-        title: "入出庫履歴",
-        to: "/inventory/records",
-        icon: ScrollText,
+        id: "ui-06d",
+        label: "在庫の履歴",
+        title: "在庫の履歴",
+        to: "/inventory/history",
+        icon: History,
         status: "active",
       },
       {
@@ -207,6 +208,14 @@ export const navigation: readonly NavArea[] = [
         title: "詰め替え・切り分け",
         to: "/inventory/transfer",
         icon: Scissors,
+        status: "active",
+      },
+      {
+        id: "ui-02b-05b",
+        label: "入出庫履歴",
+        title: "入出庫履歴",
+        to: "/inventory/records",
+        icon: ScrollText,
         status: "active",
       },
       {

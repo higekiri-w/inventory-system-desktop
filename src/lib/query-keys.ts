@@ -50,13 +50,14 @@ export const queryKeys = {
   // UI-06a prefix helper。CSV 取込み後の在庫照会一括 invalidate 用
   // （list / detail 両方を `["stock-inquiry"]` prefix match で無効化、csvImportLists パターン踏襲）。
   stockInquiryRoot: () => ["stock-inquiry"] as const,
-  // UI-06c 商品別在庫変動履歴
-  // 設計: docs/function-design/66-ui-stock-movements.md §66.4
+  // UI-06c 商品別在庫変動履歴と、UI-06d 在庫の履歴（history）
+  // 設計: docs/function-design/66-ui-stock-movements.md §66.4、81-ui-stock-history.md
   stockMovements: {
     root: () => ["stock-movements"] as const,
     product: (productCode: string) => ["stock-movements", "product", { productCode }] as const,
     list: (productCode: string, search: object) =>
       ["stock-movements", "list", { productCode, ...search }] as const,
+    history: (query: object) => ["stock-movements", "history", query] as const,
   },
   // REQ-206 入出庫履歴ハブ
   inventoryRecords: {
