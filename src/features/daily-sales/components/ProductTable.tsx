@@ -89,7 +89,7 @@ export function ProductTable({
             <SectionRows key={section.departmentId} section={section} />
           ))}
           {grandTotal !== null && (
-            <TableRow className="bg-stone-100 font-medium dark:bg-stone-800">
+            <TableRow className="bg-muted font-medium">
               <TableCell colSpan={3}>合計</TableCell>
               <TableCell className="text-right">
                 {formatQuantityTotal(grandTotal.count_points, grandTotal.length_cm)}
@@ -109,7 +109,7 @@ export function ProductTable({
 function SectionRows({ section }: { section: GroupedSection }) {
   return (
     <>
-      <TableRow className="bg-stone-50 font-medium dark:bg-stone-900">
+      <TableRow className="bg-card font-medium">
         <TableCell colSpan={3}>{section.departmentName}</TableCell>
         <TableCell className="text-right">
           {formatQuantityTotal(section.subtotal.count_points, section.subtotal.length_cm)}

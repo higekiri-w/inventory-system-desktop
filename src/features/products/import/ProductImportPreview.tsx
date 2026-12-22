@@ -398,7 +398,7 @@ function SalesCells({
         <div className="space-y-1">
           <span>{pluTarget ? "対象" : "対象外"}</span>
           {warnings.map((warning) => (
-            <span key={warning} className="flex items-start gap-1 text-xs text-warning-emphasis">
+            <span key={warning} className="flex items-start gap-1 text-xs text-warning-strong">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
               {warning}
             </span>

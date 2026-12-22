@@ -1,6 +1,7 @@
 import { useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { SELECTION_TONE_ACTIVE } from "@/components/ui/selection-tone";
 import { commands, type DraftSummary, type ReceivingDraft, type Wholesaler } from "@/lib/bindings";
 import { describeError } from "@/lib/describe-error";
 import { unwrapResult } from "@/lib/invoke";
@@ -135,7 +136,8 @@ export function DraftList({
         }).map(([key, title]) => (
           <Button
             key={key}
-            variant={view === key ? "secondary" : "outline"}
+            variant="outline"
+            className={view === key ? SELECTION_TONE_ACTIVE : undefined}
             aria-pressed={view === key}
             onClick={() => {
               switchView(key);

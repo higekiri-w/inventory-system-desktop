@@ -514,7 +514,7 @@ function StockInquiryPage() {
 
 - shadcn の `ToggleGroup`（`type="single"`）を使い、ラベルは「すべて」/「在庫切れ・在庫少」だけにする（UI-06a-D8。今の build は「すべて」/「在庫切れ」/「在庫少」の 3 つ）。
 - 件数バッジは表示しない。検索条件・部門フィルタと結合して、意味論が壊れるからだ（§58.13）。
-- 選択中の tone は、shared stone selection tone（solid stone-700 ではない）と太字にする。stockout / low の rose / amber は、在庫状態の補助色として残す。こうして、filter selection の背景色と意味色を衝突させない。
+- 選択中は、共有の `SELECTION_TONE_CHIP_ON`（黒の地に白い太字、DSR-21）にする。stockout / low の赤 / 琥珀は、在庫状態の補助色として残す。こうして、filter selection の背景色と意味色を衝突させない。
 
 #### DepartmentFilter（共通 `patterns/DepartmentFilter`、2026-08-03 batch B で sync）
 

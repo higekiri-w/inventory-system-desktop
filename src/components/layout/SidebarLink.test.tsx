@@ -140,46 +140,43 @@ describe("SidebarLink UI-12-D1: 同一 route の排他 active", () => {
   });
 });
 
-describe("SidebarLink DSR-21: 現在地アクセント", () => {
-  // 一般の見た目 class hardcode は脆いが、border-l-primary は DSR-21 が名指しする
-  // 契約 token であり、その存在自体を独立した contract oracle とする。
-  it("plain Link は active のみ Primary 左端バーを持つ", async () => {
+describe("SidebarLink DSR-21: 現在地", () => {
+  const expectCurrent = (link: HTMLElement) => {
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveClass("bg-foreground", "text-background", "font-semibold");
+    expect(link.className).not.toMatch(/\bborder-l/);
+  };
+  const expectNotCurrent = (link: HTMLElement) => {
+    expect(link).not.toHaveAttribute("aria-current");
+    expect(link).not.toHaveClass("bg-foreground");
+    expect(link).not.toHaveClass("font-semibold");
+    expect(link.className).not.toMatch(/\bborder-l/);
+  };
+
+  it("DSR-21: 現在地は黒の地で、左端の線を持たない（plain Link）", async () => {
     const active = renderAt("/stock");
-    const activeLink = await screen.findByRole("link", { name: "在庫照会" });
-    expect(activeLink).toHaveClass("border-l-primary");
-    // TanStack <Link> は base className と activeProps.className を merge せず連結するため、
-    // base 側に border-l-transparent が残っていると active 時に border-l-primary と共存し
-    // cascade 後勝ちで Primary バーが不可視化しうる（2026-09-02 wave 8 lane 1 是正）。
-    expect(activeLink).not.toHaveClass("border-l-transparent");
+    expectCurrent(await screen.findByRole("link", { name: "在庫照会" }));
     active.unmount();
 
     renderAt("/");
-    expect(await screen.findByRole("link", { name: "在庫照会" })).not.toHaveClass(
-      "border-l-primary",
-    );
+    expectNotCurrent(await screen.findByRole("link", { name: "在庫照会" }));
   });
 
-  it("ActiveMatchSidebarLink は active のみ Primary 左端バーを持つ", async () => {
+  it("DSR-21: 現在地は黒の地で、左端の線を持たない（ActiveMatchSidebarLink）", async () => {
     renderStockNavigationAt("/stock?status=low_stock");
 
-    const activeLink = await screen.findByRole("link", { name: "在庫少一覧" });
-    expect(activeLink).toHaveClass("border-l-primary");
-    // ActiveMatchSidebarLink は単一 cn() で merge するため元々安全だが、base の
-    // border-l-transparent 撤去を回帰させないよう同じ negative assertion で固定する。
-    expect(activeLink).not.toHaveClass("border-l-transparent");
-    expect(screen.getByRole("link", { name: "在庫照会" })).not.toHaveClass("border-l-primary");
+    expectCurrent(await screen.findByRole("link", { name: "在庫少一覧" }));
+    expectNotCurrent(screen.getByRole("link", { name: "在庫照会" }));
   });
 });
 
-// L3 round 2 (iv) FAIL 是正（gated amendment Scope 7 / AC8）: plain <Link> 連結経路と
-// ActiveMatchSidebarLink 単一 cn() 経路で active の全周枠 border-stone-400 の有無が
-// 分岐していた（在庫照会は全周枠あり、月次売上は全周枠なし）。base から border 色 class を
-// 完全に除き、色は active/inactive 側にのみ置くことで両経路の class 集合を一致させる。
-describe("SidebarLink Scope 7: active 全周枠の経路 parity", () => {
-  it("(a) plain Link は active で border-stone-400 を持ち border-transparent を持たない", async () => {
+// plain <Link>（class をつなぐだけ）と ActiveMatchSidebarLink（単一の cn() で merge）で、
+// 現在地の見た目が分かれないことを見る（L3 round 2 (iv) FAIL の再発防止）。
+describe("SidebarLink Scope 7: 現在地の経路 parity", () => {
+  it("(a) plain Link は active で border-foreground を持ち border-transparent を持たない", async () => {
     renderAt("/stock");
     const activeLink = await screen.findByRole("link", { name: "在庫照会" });
-    expect(activeLink).toHaveClass("border-stone-400");
+    expect(activeLink).toHaveClass("border-foreground");
     expect(activeLink).not.toHaveClass("border-transparent");
   });
 
@@ -189,26 +186,17 @@ describe("SidebarLink Scope 7: active 全周枠の経路 parity", () => {
     expect(inactiveLink).toHaveClass("border-transparent");
   });
 
-  it("(c) parity oracle: plain Link active と ActiveMatchSidebarLink active の border class 集合が一致する", async () => {
-    // TanStack <Link> は base + activeProps.className を連結するだけ、ActiveMatchSidebarLink は
-    // 単一 cn() で merge する。生成 CSS 順に依存せず両経路が同一結果になることを、
-    // border- で始まる class 集合の完全一致で確認する（L3 round 2 (iv) FAIL の再発防止）。
+  it("(c) parity oracle: plain Link active と ActiveMatchSidebarLink active の class 集合の全部が一致する", async () => {
+    // cn() の merge で消える class があれば、つなぐだけの経路では二重に残り、集合がずれる
+    const classes = (link: HTMLElement) => link.className.split(/\s+/).sort();
     const plainRender = renderAt("/stock");
-    const plainActiveLink = await screen.findByRole("link", { name: "在庫照会" });
-    const plainBorderClasses = plainActiveLink.className
-      .split(/\s+/)
-      .filter((c) => c.startsWith("border"))
-      .sort();
+    const plainActive = classes(await screen.findByRole("link", { name: "在庫照会" }));
     plainRender.unmount();
 
     renderStockNavigationAt("/stock?status=low_stock");
-    const activeMatchLink = await screen.findByRole("link", { name: "在庫少一覧" });
-    const activeMatchBorderClasses = activeMatchLink.className
-      .split(/\s+/)
-      .filter((c) => c.startsWith("border"))
-      .sort();
+    const activeMatch = classes(await screen.findByRole("link", { name: "在庫少一覧" }));
 
-    expect(plainBorderClasses).toEqual(activeMatchBorderClasses);
+    expect(plainActive).toEqual(activeMatch);
   });
 });
 
@@ -235,10 +223,16 @@ describe("DSR-17 D-C main navigation scroll marker", () => {
 // UI backlog batch A (SPEC-UIPOLA-D3 / Matrix C1): UI_TECH_STACK.md §5.4 系統① focus ring
 // (52 §52.1) を focusable link (active/inactive) へ付与し、pending は非 focusable のまま。
 describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)", () => {
-  const focusRingClasses = [
+  const inactiveRingClasses = [
     "focus-visible:border-ring",
     "focus-visible:ring-[3px]",
     "focus-visible:ring-ring/50",
+  ];
+  // 黒の地の上では透過の ring が見えにくいので、現在地は不透明にする（DSR-21）
+  const activeRingClasses = [
+    "focus-visible:border-ring",
+    "focus-visible:ring-[3px]",
+    "focus-visible:ring-ring",
   ];
 
   it("test_sidebarlink_batcha_activematch_active_entry_has_focus_ring", async () => {
@@ -246,7 +240,7 @@ describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)
 
     const link = await screen.findByRole("link", { name: "在庫少一覧" });
     expect(link).toHaveAttribute("data-status", "active");
-    focusRingClasses.forEach((className) => {
+    activeRingClasses.forEach((className) => {
       expect(link).toHaveClass(className);
     });
   });
@@ -256,7 +250,7 @@ describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)
 
     const link = await screen.findByRole("link", { name: "在庫照会" });
     expect(link).not.toHaveAttribute("data-status", "active");
-    focusRingClasses.forEach((className) => {
+    inactiveRingClasses.forEach((className) => {
       expect(link).toHaveClass(className);
     });
   });
@@ -266,7 +260,7 @@ describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)
 
     const link = await screen.findByRole("link", { name: "在庫照会" });
     expect(link).toHaveAttribute("data-status", "active");
-    focusRingClasses.forEach((className) => {
+    activeRingClasses.forEach((className) => {
       expect(link).toHaveClass(className);
     });
   });
@@ -276,7 +270,7 @@ describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)
 
     const link = await screen.findByRole("link", { name: "在庫照会" });
     expect(link).not.toHaveAttribute("data-status", "active");
-    focusRingClasses.forEach((className) => {
+    inactiveRingClasses.forEach((className) => {
       expect(link).toHaveClass(className);
     });
   });
@@ -295,7 +289,7 @@ describe("SidebarLink UI-11b batch A: focus ring (UI_TECH_STACK §5.4 系統①)
     const pendingLink = screen.getByRole("link", { name: /未実装機能/ });
     expect(pendingLink).toHaveAttribute("tabindex", "-1");
     expect(pendingLink).toHaveAttribute("aria-disabled", "true");
-    focusRingClasses.forEach((className) => {
+    [...activeRingClasses, ...inactiveRingClasses].forEach((className) => {
       expect(pendingLink).not.toHaveClass(className);
     });
   });

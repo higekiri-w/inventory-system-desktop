@@ -39,7 +39,7 @@ const STOCK_CLASS: Record<StockStatus, string> = {
   stockout: "text-destructive font-medium",
 };
 
-// D-CE7: 進行中の地（#E6F0F0）の上では -emphasis が 4.33:1 で AA に届かないため、同じ注意・確認の家族の -strong へ。
+// D-CE7: 進行中の地（--ongoing-soft）の上では -emphasis が 4.07:1 で AA に届かないため、同じ注意・確認の家族の -strong へ。
 const OPEN_LOW_STOCK_CLASS = "text-warning-strong font-medium";
 
 const priceFormatter = new Intl.NumberFormat("ja-JP", {

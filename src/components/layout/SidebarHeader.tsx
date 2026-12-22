@@ -16,7 +16,7 @@ export function SidebarHeader() {
           const targetHref = event.currentTarget.getAttribute("href");
           if (targetHref !== null) markMainNavScroll(targetHref);
         }}
-        className="flex h-12 items-center px-3 text-sm font-semibold text-foreground transition-colors hover:bg-stone-200/40"
+        className="flex h-12 items-center px-3 text-sm font-semibold text-foreground hover:underline"
       >
         在庫管理システム
       </Link>
