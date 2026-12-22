@@ -179,8 +179,6 @@ struct SalesExportResponse {
 
 **設計判断 — report_type を `SalesReportType` 直受けにする理由**（PR #66 Q-6 A 案、Codex R1 P3 由来）: `SalesReportType` は `#[derive(specta::Type, serde::Deserialize)]` + `#[serde(rename_all = "snake_case")]` で snake_case literal union (`"daily" | "monthly_by_product" | "monthly_by_department"`) として bindings.ts に export される。フロントエンドは bindings 由来の `SalesReportType` を直接渡し、serde が deserialize 段階で不正値を拒否する（CMD 層の手動 String → enum 変換不要、型安全性最大化）。
 
-**設計判断 — get_monthly_sales の mode（H-1 の解消、D-061）**: 旧判断（commit `daa4fef` 時点で mode のみ String 据え置き）は D-061 で解消し、`get_monthly_sales` は `SalesMode` generated enum を直受けする。`SalesMode` に serde::Deserialize + specta::Type / Serialize を揃え、frontend も bindings 由来の同型 enum を共有する。
-
 ---
 
 ### 22.5 CMD-10 コマンド
@@ -264,6 +262,8 @@ struct StocktakeItemListResponse {
 #### find_stocktake_item
 
 **読取り契約（CMD-10、D-188。実装待ち）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
+
+今の code は `find_stocktake_item(stocktake_id: i64, code: String) -> Option<StocktakeItemDetail>` で、商品コードか JAN が完全一致する先頭の 1 件を返す。
 
 #### save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 

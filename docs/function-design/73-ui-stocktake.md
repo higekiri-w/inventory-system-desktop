@@ -29,7 +29,7 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **入力ドキュメント**: [architecture/ui-task-specs.md](../architecture/ui-task-specs.md) UI-10、[DB_DESIGN.md](../DB_DESIGN.md)、[db-design/tracking-system-tables.md](../db-design/tracking-system-tables.md) §16-17（stocktakes / stocktake_items）、[35-biz-stocktake-service.md](35-biz-stocktake-service.md)、[42-cmd-sales-stocktake.md](42-cmd-sales-stocktake.md) §22.5、[UI_TECH_STACK.md](../UI_TECH_STACK.md) §7.2（10-4a）、[59-ui-shared-patterns.md](59-ui-shared-patterns.md)、[68-ui-backup-restore.md](68-ui-backup-restore.md) / [69-ui-threshold-settings.md](69-ui-threshold-settings.md)（構成の手本）
 > **対応タスク / 仕様**: UI-10（REQ-205、棚卸し）
-> **Design Phase**: 2026-07-07。運用一次入力は issue #135 Stage 5 ヒアリング（2026-07-07）+ 同日の価値提案訂正コメント。設計判断（UI-10-D1〜D9）は Design Phase packet `docs/archive/plans/2026-07-07-ui10-stocktake-design.md` で固定済み。runtime（route / components / hooks / specta 化と、新しい 3 command）は実装 PR #159（private archive、`docs/archive/plans/2026-07-07-ui10-stocktake-implementation.md`）で入り、本書の §73.1 以降（UI-10-D1〜D13 を含む）の契約は、共有元JANの候補と割当不一致の区別（D-188。実装待ち）を除いて実装済み（冒頭の D-118 の節は D-118 の b1 で実装済み）。UI-10-D10 以降はその実装 PR のレビュー・契約監査で追記された。棚卸しの開始・入力・確定の停止（停止 ADR、superseded）は D-118 の b1 で外した。
+> **Design Phase**: 2026-07-07。運用一次入力は issue #135 Stage 5 ヒアリング（2026-07-07）+ 同日の価値提案訂正コメント。設計判断（UI-10-D1〜D9）は Design Phase packet `docs/archive/plans/2026-07-07-ui10-stocktake-design.md` で固定済み。runtime（route / components / hooks / specta 化と、新しい 3 command）は実装 PR #159（private archive、`docs/archive/plans/2026-07-07-ui10-stocktake-implementation.md`）で入り、本書の §73.1 以降（UI-10-D1〜D13 を含む）の契約は、共有元JANの候補と割当不一致の区別（D-188。実装待ち）と、相殺の追加要件（UI-10-D4、TD-1361。未実装）を除いて実装済み（冒頭の D-118 の節は D-118 の b1 で実装済み）。UI-10-D10 以降はその実装 PR のレビュー・契約監査で追記された。棚卸しの開始・入力・確定の停止（停止 ADR、superseded）は D-118 の b1 で外した。
 
 ## 73.1 目的
 
@@ -188,7 +188,7 @@ src/features/stocktake/
   StocktakePage.tsx                     … 画面本体と部品を同じ file の export で持つ:
                                           StocktakePage（状態分岐のエントリポイント）
                                           StocktakeStartPanel（未開始時: 開始CTA + 前回完了サマリ）
-                                          StocktakeProgressHeader（進行中: 開始日時 + 進捗〈counted/total〉+ 前回比較）
+                                          StocktakeProgressHeader（進行中: 開始日時 + 進捗〈counted/total〉）
                                           StocktakeItemList（部門フィルタ + 未入力のみtoggle + 明細テーブル）
                                           StocktakeCountEntry（検索/スキャン入力 + 数量入力 + 即保存）
                                           CountFields（数量・保存の日付・「前の日の分を入れる」・「入れ直す」・日付の変わり目の確認）
@@ -305,7 +305,7 @@ function useLastCompletedStocktake(): UseQueryResult<LastStocktakeSummary | null
 | 開始 | `start_stocktake()` | `StartStocktakeResult { stocktake_id, item_count }` | 進行中あり → `CmdError.kind = "stocktake_in_progress"` |
 | 一覧取得 | `get_stocktake_items({ stocktake_id, department_id?, counted_only?, page, per_page })` | `StocktakeItemListResponse { items: StocktakeItemDetail[], progress: StocktakeProgress, total_count, page, per_page }` | `page < 1` / `per_page < 1` は `kind = "validation"`。`per_page` は IO 側（`PAGINATION_MAX_PER_PAGE`）で 200 件を上限にクランプされる |
 | 計数の保存 | `save_stock_count({ request })` ほか 42 の 4 command | `StockCountSaveResult` ほか | 形・範囲・日付と、対象が進行中の棚卸しの明細でないとき（完了済みを含む）は `kind = "validation"` |
-| 翌年の分の読取り（D-178） | `preview_next_year_purchases({ stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids })` | `NextYearPreview { candidates, clamped, unassigned, cutoff_exists }`（[35](35-biz-stocktake-service.md) §20.4a） | 書かない読取り。基準日の形・未来・下限より前は `kind = "validation"`。完了を止める理由があっても返す |
+| 翌年の分の読取り（D-178） | `preview_next_year_purchases({ stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids })` | `NextYearPreview { candidates, clamped, unassigned, cutoff_exists }`（[35](35-biz-stocktake-service.md) §20.4a） | 書かない読取り。基準日の形・未来・下限より前は `kind = "validation"`。完了を止める理由があっても返す。完了済みは `kind = "stocktake_not_in_progress"`（回復は §73.9 の `preview_next_year_purchases` の失敗の行） |
 | 確定 | `complete_stocktake({ stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists })` | `StocktakeResult { total_cost, total_items, integrity_result: IntegrityResult \| null }` | 基準日の形・未来・下限より前は `kind = "validation"`。未計数・要再確認・取り込んでいない精算・初期在庫の選択の欠けは `kind = "stocktake_guard"`（`completion_blocked`。40）。窓で見せた翌年の分が今と違えば `kind = "stocktake_guard"`（`next_year_changed`）。完了済みの二重確定は `kind = "stocktake_not_in_progress"` |
 
 整合性の型は36 §21。棚卸しの検索結果は42 CMD-10の単一／候補／なし／割当不一致を区別する。
@@ -431,7 +431,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 - 確定結果画面が `total_cost`・明細の数・在庫を動かさない旨を表示し、補正の一覧を出さない。前回比較が総額カードとは別の独立した要素として表示される（UI-10-D5/D10、b1 の U8）
 - b1 の計数・要再確認・完了の拒否・「今の数を入れる」の振舞いは Matrix の U1〜U9・U15・U16（`StocktakePage.test.tsx`）
 - `integrity_result` が `null` のときフォールバック文言が表示される
-- `stocktake_in_progress` エラーで `get_active_stocktake` が invalidate/再取得され継続表示へ切り替わる（エラーメッセージのパースをしないことを assert する）、`stocktake_not_in_progress` エラーで UI 固定文言「この棚卸しは既に完了しています」が表示され状態再取得後の `not_started` 表示に切り替わる（UI-10-D8。T13・T18）
+- `stocktake_in_progress` エラーで `get_active_stocktake` が invalidate/再取得され継続表示へ切り替わる（エラーメッセージのパースをしないことを assert する）、`stocktake_not_in_progress` エラーで UI 固定文言「この棚卸しは既に完了しています」が表示され状態再取得後の `not_started` 表示に切り替わる（UI-10-D8。確定は T18。T13 の後半は、BIZ が今は返さない数の保存の応答を mock した分岐の確認）
 - `complete_stocktake` の `stocktake_guard`（`completion_blocked`）で確認の窓が「棚卸しを確定できません」に替わり、「閉じる」の後に理由ごとの一覧が出て、一覧 query（`itemsRoot`）が invalidate/再取得される（b1 の U7）。理由ごとの窓の出し分け・「閉じる」と Esc・閉じた後の focus・開き直し・応答ごとに窓を閉じるか残すか（§73.7 の 3・4。`next_year_changed` は同じ窓で読み直す）は T10-B1〜B6（[packet](../plans/2026-12-02-stocktake-blocked-dialog.md)）
 - 数量に負数を入力 → FieldError が出て `save_stock_count` が呼ばれない
 - 棚卸し中に商品登録/インポートが行われた想定で invalidation 後に一覧の対象件数が増える。専用通知は出ない（UI-10-D9）
