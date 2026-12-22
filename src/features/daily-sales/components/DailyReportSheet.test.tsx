@@ -190,6 +190,14 @@ describe("DailyReportSheet UI-09a-D17", () => {
     ).toBeInTheDocument();
   });
 
+  // 値は 56 UI-09a-D18 から転記する。画面の --font-sans を替えても紙の字の幅を変えない
+  it("UI-09a-D18: 紙は書体を名指しする", () => {
+    render(<DailyReportSheet sheet={buildSheet()} printedAt={PRINTED_AT} />);
+    expect(sheetRoot().style.fontFamily).toBe(
+      '-apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif',
+    );
+  });
+
   it("DailyReportSheet is print-only and min 9pt (UI-09a)", () => {
     render(<DailyReportSheet sheet={buildSheet()} printedAt={PRINTED_AT} />);
     const root = sheetRoot();

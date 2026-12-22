@@ -276,7 +276,7 @@ UI-03 の既存 `return_records.receipt_image_path` は互換維持し、共通�
 
 ### 65.8.3 操作ログ
 
-`/settings/logs` はシステム管理領域に置く。業務記録詳細と違い、明細表示や取消/訂正は持たない。
+`/settings/logs` はメニューの「ほかの作業」に置く。業務記録詳細と違い、明細表示や取消/訂正は持たない。
 
 - operation_type
 - summary

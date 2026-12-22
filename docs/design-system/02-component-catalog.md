@@ -2,7 +2,7 @@
 
 > **親文書**: [README.md](README.md)
 > **責務**: 繰り返し使われる 16 パターンの canonical 定義。各パターンに使いどころ・JSX skeleton・使用トークン・全状態・a11y 要件・Do-Don't・canonical ファイル参照を記載する。
-> **現行と狙い**: 本書は現行実装の canonical である。[00-foundations.md](00-foundations.md) の色の役割表と迷いやすい場面の「移行」列が runtime lane 待ちとする項目は、00 / 04 / 01 を狙いとして読み、本書を現行として読む（[README.md「移行中の読み方」](README.md#移行中の読み方)）。
+> **現行と狙い**: 本書は現行実装の canonical である。色と書体の反映の状況は [README.md「移行中の読み方」](README.md#移行中の読み方)。
 
 ---
 
@@ -110,7 +110,7 @@ skeleton の例示文言・コードはすべて合成データ（架空の商�
 </Card>
 ```
 
-**使用トークン**: カード背景 `--card`（`stone-100`）。タイトルは `caption` 相当（`text-sm` + `text-muted-foreground`）。エラー時の Alert は `destructive` variant。カード間ギャップは `space-4`（16px）。
+**使用トークン**: カード背景 `--card`。タイトルは `caption` 相当（`text-sm` + `text-muted-foreground`）。エラー時の Alert は `destructive` variant。カード間ギャップは `space-4`（16px）。
 
 **状態**:
 - **error**: パターン 1/2 では `isError` のときカード内 Alert（destructive）+「再試行」ボタン。パターン 3 では page-level Alert + 再試行がカード群を差し替える（`isError` を渡す画面は `onRetry` を必ず併せて渡す）
@@ -182,7 +182,7 @@ consumerは日次`ProductTable`、月次`DepartmentTable`、
 </Table>
 ```
 
-**使用トークン**: コード列は等幅 `font-mono`。数値列は `tabular-nums` + `text-right` で桁を揃える。廃番行は `text-muted-foreground`（`stone-500`）で減衰させる。商品名セルは `min-w-[14rem]` で最小幅を確保し折り返す。数量 + 単位の表示は共通 `formatStockDisplay`/`formatStockUnitLabel`（`src/features/stock-inquiry/lib/format-stock-display.ts`）を使い、`unit` コードを直接文字列結合しない（UI 磨き batch 3 design L8-1）。
+**使用トークン**: コード列は等幅 `font-mono`。数値列は `tabular-nums` + `text-right` で桁を揃える。廃番行は `text-muted-foreground` で減衰させる。商品名セルは `min-w-[14rem]` で最小幅を確保し折り返す。数量 + 単位の表示は共通 `formatStockDisplay`/`formatStockUnitLabel`（`src/features/stock-inquiry/lib/format-stock-display.ts`）を使い、`unit` コードを直接文字列結合しない（UI 磨き batch 3 design L8-1）。
 
 **状態**:
 - 行の減衰: 廃番など従的状態の行は `text-muted-foreground` で薄くする
@@ -303,29 +303,30 @@ function FormSection({ title, description, children }: FormSectionProps) {
 
 | 項目 | 仕様 |
 |---|---|
-| root | `inline-flex h-9 w-fit rounded-lg bg-muted p-[3px]` |
-| item | `h-[calc(100%-1px)] flex-none rounded-md px-3 py-1 text-sm font-medium` |
-| active | `bg-stone-300 border-stone-300 text-stone-950 font-semibold` |
-| inactive | `text-foreground/60 hover:text-foreground` |
+| root | `inline-flex h-9 w-fit rounded-md border border-border-strong bg-background p-0.5` |
+| item | `h-[calc(100%-1px)] flex-none rounded-md border px-3 py-1 text-sm focus-visible:ring-2`（枠の色・ring の色・字の太さは置かない） |
+| active | 共有の `SELECTION_TONE_ACTIVE`（`border-foreground bg-foreground text-background font-semibold`、触れたときも同じ色、不透明な `focus-visible:ring-ring`、コントラスト テーマの色。DSR-21） |
+| inactive | `border-transparent font-medium text-foreground/60 hover:text-foreground focus-visible:border-border-strong focus-visible:ring-ring/25` |
 
 **状態**:
-- **active**: 選択中は `bg-stone-300` + `border-stone-300` + `font-semibold`
+- **active**: 選択中は黒の地に白い太字。触れても変わらない
 - **inactive**: `text-foreground/60`、hover で `text-foreground`
-- **focus**: `border-border-strong` + soft ring。mouse click 後に濃い押しボタン状 outline が残らないこと
+- **focus**: 選んでいない側は `border-border-strong` + 薄い ring、選んだ側は不透明な ring。mouse click 後に濃い押しボタン状 outline が残らないこと
 - disabled: item primitive の `disabled:opacity-50` に従う
 - error: 規定なし
 
 **実装ルール**:
 - route-driven navigation（例: 日次/月次）は `<Link>` に `segmentedControlListClass` / `segmentedControlItemClass` / active / inactive class を適用する
 - local view mode（例: 商品別ランキング/部門別構成比）は `SegmentedControl` の button group を使い、`aria-pressed` と `data-state=active|inactive` を出す
-- SidebarLink の現在地は stone 系 selection tone に DSR-21 の Primary アクセントを重ねる。StatusChips / SegmentedControl は選択状態のため stone のままとし、状態 chip は `border-stone-400`、二択切替は押しボタン状の濃い外枠を避けて `border-stone-300` にする
-- 役割色（琥珀の注意・確認、操作の色の主要アクションと DSR-21 の現在地アクセント）は、選択状態の背景色（stone）とは分離する
+- 選んだ所の見た目は `src/components/ui/selection-tone.ts` の 2 つの定数だけが持つ。`SELECTION_TONE_CHIP_ON` は在庫の状態のボタン（`data-state="on"`）用、`SELECTION_TONE_ACTIVE` は SidebarLink の現在地・SegmentedControl・日次と月次の切替・入庫の一覧の 3 つのボタン（`Button` の `outline` に足す）用（DSR-21）
+- `<Link>` は class をつなぐだけなので、枠の色・ring の色・字の太さは item でなく active / inactive に置く
+- 役割色（琥珀の注意・確認、操作の色の主要アクション）は、選択状態の黒の塗りとは分離する
 
 **アクセシビリティ**: `role="group"` + `aria-label` で群を識別（フィルタ toolbar 内で可視 Label を出す場合は `aria-labelledby` で span に紐付け、`aria-label` は出さない）。button group は `aria-pressed` で選択状態を伝える。Windows native L3 では active / inactive / hover / クリック後 focus の 4 状態を比較し、同じ二択切替パターンに見えることを確認する。tab / mode 切替として使う場合は可視 Label を持たない、フィルタ toolbar 内で使う場合は ⑨ の上置き Label 規範に従う（`ariaLabel` は常に必須）
 
 **Do**:
 - 二択は共有 visual primitive を使う
-- 選択状態の背景色（stone 系）と役割色（操作・注意・確認 等）を分離する
+- 選択状態の黒の塗りと役割色（操作・注意・確認 等）を分離する
 
 **Don't**:
 - 各画面で独自の padding / border / active tone を組まない
@@ -434,9 +435,9 @@ function FormSection({ title, description, children }: FormSectionProps) {
 ### 空状態（Empty State）の標準UI
 
 正典は `src/components/patterns/EmptyState.tsx`（`EmptyState{icon?, title, description?, action?}`）。各画面で一貫した形式とする:
-- **アイコン**（lucide、24px、`stone-400`、`aria-hidden`、省略可）
-- **見出し**（h3、`text-base font-medium text-stone-700`、例: "該当する商品がありません"）
-- **説明**（`text-sm text-stone-500`、例: "検索条件を変更するか、新しい商品を登録してください"、省略可）
+- **アイコン**（lucide、24px、`text-muted-foreground`、`aria-hidden`、省略可）
+- **見出し**（h3、`text-base font-medium text-foreground`、例: "該当する商品がありません"）
+- **説明**（`text-sm text-muted-foreground`、例: "検索条件を変更するか、新しい商品を登録してください"、省略可）
 - **アクション**（slot、例: "商品を登録する" link button。**主動線が画面ヘッダ等の直上に既にある場合はボタンを重複させず description の文言で次の一手を示す**、省略可）
 
 3 行以内で簡潔にまとめる。利用者が「次に何をすればいいか」を即座に理解できることが目標。
@@ -449,7 +450,7 @@ WCAG 2.1 AA の前提として、状態・警告・選択・比較の意味を�
 
 在庫照会の `在庫切れ` / `在庫少` はこの対象である。赤 / amber の文字色は補助として残してよいが、実利用者が赤黄を識別できない場合でも意味が読める実装にする。
 
-**使用トークン**: Skeleton は shadcn/ui 既定。エラーは `Alert` destructive variant（`bg-destructive-soft` + `border-destructive` + `text-destructive-strong` + 部品が描く三角 icon）。注意喚起（業務は止めない）は `Alert` warning variant（`bg-warning-soft` + `border-warning` + `text-warning-strong` + `AlertTriangle`）。空状態は `EmptyState` 既定（囲み `rounded-md border p-12 text-center`、見出し `text-stone-700`、説明 `text-sm text-stone-500`、アイコン 24px `text-stone-400`）。
+**使用トークン**: Skeleton は shadcn/ui 既定。エラーは `Alert` destructive variant（`bg-destructive-soft` + `border-destructive` + `text-destructive-strong` + 部品が描く三角 icon）。注意喚起（業務は止めない）は `Alert` warning variant（`bg-warning-soft` + `border-warning` + `text-warning-strong` + `AlertTriangle`）。空状態は `EmptyState` 既定（囲み `rounded-md border p-12 text-center`、見出し `text-foreground`、説明 `text-sm text-muted-foreground`、アイコン 24px `text-muted-foreground`）。
 
 **状態**: 本パターン自体が loading / error / empty の 3 状態を表す。hover / focus / active / disabled は規定なし。
 
@@ -836,7 +837,7 @@ toast.error(`出力に失敗しました: ${message}`, { id: `export-${reportTyp
 **使用トークン**: 選択行と展開行は左端のバー（`border-l-ongoing`）+ 進行中の地（`bg-ongoing-soft`）で一体に見せる（00 の進行中の役割、迷いやすい場面「詳細を開いた行」、D-094）。選択行の地は `TableRow` の既定と同じ variant（`data-[state=selected]:`）で上書きする（既定の variant 付き class は素の `bg-*` より詳細度が高い）。閉じた行は `border-l-transparent` で列をそろえる。`TableBody` の末尾の規則は `[&_tr:last-child]:border-b-0` に限り、最後の行を開いても展開行の左のバーを消さない。展開行の上の在庫少のセルは `text-warning-strong`（`-emphasis` は進行中の地の上で 4.5:1 に届かない）。展開セルは `whitespace-normal` で table 既定の `whitespace-nowrap` を打ち消し、長い商品名 / CTA 群の横はみ出しを防ぐ。
 
 **状態**:
-- **selected（active 相当）**: 選択行に `data-state="selected"` と `data-[state=selected]:bg-ongoing-soft`、展開行に `bg-ongoing-soft` を明示固定する（table primitive の自動トリガに依存しない）。`TableRow` の既定（stone）は選択欄を開いた入力行にも当たるため変えない
+- **selected（active 相当）**: 選択行に `data-state="selected"` と `data-[state=selected]:bg-ongoing-soft`、展開行に `bg-ongoing-soft` を明示固定する（table primitive の自動トリガに依存しない）。`TableRow` の既定（muted）は選択欄を開いた入力行にも当たるため変えない
 - hover: 行は `cursor-pointer`。選択行と展開行は `hover:bg-ongoing-soft` で hover でも色が動かないようにする
 - focus / disabled / error: 行自体に規定なし。詳細の error / loading は `StockDetailContent` 側（query 状態）が担う
 
@@ -876,7 +877,7 @@ toast.error(`出力に失敗しました: ${message}`, { id: `export-${reportTyp
 </Badge>
 
 // status === "ok"
-<Badge variant="outline" className="border-stone-200 bg-stone-50 font-medium text-stone-600">
+<Badge variant="outline" className="border-border bg-card font-medium text-muted-foreground">
   在庫あり
 </Badge>
 ```
@@ -894,13 +895,13 @@ tone family は感情で分ける: 緑 = 終わったことを伝えるプラス
 | warning（`border-warning-border bg-warning-soft text-warning-strong` + icon） | `src/features/stock-inquiry/components/StockStatusBadge.tsx`「在庫少」（実装済み）/ `src/features/stocktake/StocktakePage.tsx`「未入力 N」（実装済み）/ `src/features/csv-import/components/PreviewStep.tsx`「同日データあり」（実装済み）/ `src/features/products/components/ProductTable.tsx`「未反映」（tone propへ移行済み）/ `src/features/csv-import/components/ResultStep.tsx`「部分成功」（tone propへ移行済み）/ `src/features/inventory-records/CsvImportRecordDetailPage.tsx`「部分成功」（tone="warning"）/ `src/features/stock-inquiry/components/StockRecheckBadge.tsx`「要再確認」（D-118 の b2。商品一覧・在庫照会・商品修正の現在庫・在庫変動の見出しの在庫の欄。tone="warning"） | 原文 2:「終わったから緑で終わったと教えてあげる、これ取り込み済みだよと教えてあげるのは注意に値しそうだけども。あと反映済み橙にしてるなら緑にしちゃうのもありだな、感情的にプラスの報告は緑、ちょっと待ってねって言いたくなるのは琥珀というか橙？警告したいのは赤、みたいな感情の分け方になると思う」 |
 | success（`border-success-border bg-success-soft text-success-strong` + icon） | `src/features/integrity-check/IntegrityCheckPage.tsx`「補正済み」（soft success toneへ移行済み）/ `src/features/stocktake/StocktakePage.tsx`（棚卸し全数完了時のsoft success tone）/ `src/features/products/components/ProductTable.tsx`「反映済み」（success toneへ移行済み）/ `src/features/csv-import/components/ResultStep.tsx`「成功」（success toneへ移行済み）/ `src/features/daily-report-import/DailyReportImportPage.tsx`「確認済み」（success toneへ移行済み） / `src/features/inventory-records/CsvImportRecordDetailPage.tsx`「成功」（tone="success"） / `src/features/daily-report-import/DailyReportImportPage.tsx` の完了の「成功」（tone="success"） | 原文 2:「終わったから緑で終わったと教えてあげる、これ取り込み済みだよと教えてあげるのは注意に値しそうだけども。あと反映済み橙にしてるなら緑にしちゃうのもありだな、感情的にプラスの報告は緑、ちょっと待ってねって言いたくなるのは琥珀というか橙？警告したいのは赤、みたいな感情の分け方になると思う」 |
 | destructive（`border-destructive-border bg-destructive-soft text-destructive-strong` + icon） | `src/features/stock-inquiry/components/StockStatusBadge.tsx`「在庫切れ」（実装済み）/ `src/features/inventory-records/CsvImportRecordDetailPage.tsx` の `STATUS_LABELS` と状態の Badge「取消済み」（destructive toneへ移行済み）・明細の Badge「明細取消済み」（destructive toneへ移行済み） / `DailyReportImportPage.tsx`「取込み済み」（上部の Alert と同じ destructive tone、L3 round 1 で試しを採った、D-094） | 原文 2:「終わったから緑で終わったと教えてあげる、これ取り込み済みだよと教えてあげるのは注意に値しそうだけども。あと反映済み橙にしてるなら緑にしちゃうのもありだな、感情的にプラスの報告は緑、ちょっと待ってねって言いたくなるのは琥珀というか橙？警告したいのは赤、みたいな感情の分け方になると思う」 |
-| 中立（家族なし、`variant="outline"` の既定枠色、無彩色 soft（`bg-stone-50` 等）可・icon 任意） | `src/features/stock-inquiry/components/StockStatusBadge.tsx`「在庫あり」（実装済み、`border-stone-200 bg-stone-50 text-stone-600`、icon なしで準拠）/ `src/features/inventory-records/types.ts` の `formatRecordStatus`（`active`="有効" 等、複数の記録詳細ページで共有、owner culling で個別確認） | 原文 2:「終わったから緑で終わったと教えてあげる、これ取り込み済みだよと教えてあげるのは注意に値しそうだけども。あと反映済み橙にしてるなら緑にしちゃうのもありだな、感情的にプラスの報告は緑、ちょっと待ってねって言いたくなるのは琥珀というか橙？警告したいのは赤、みたいな感情の分け方になると思う」 |
+| 中立（家族なし、`variant="outline"` の既定枠色、役割色の無い soft（`bg-card`）可・icon 任意） | `src/features/stock-inquiry/components/StockStatusBadge.tsx`「在庫あり」（実装済み、`border-border bg-card text-muted-foreground`、icon なしで準拠）/ `src/features/inventory-records/types.ts` の `formatRecordStatus`（`active`="有効" 等、複数の記録詳細ページで共有、owner culling で個別確認） | 原文 2:「終わったから緑で終わったと教えてあげる、これ取り込み済みだよと教えてあげるのは注意に値しそうだけども。あと反映済み橙にしてるなら緑にしちゃうのもありだな、感情的にプラスの報告は緑、ちょっと待ってねって言いたくなるのは琥珀というか橙？警告したいのは赤、みたいな感情の分け方になると思う」 |
 
 **表から除外した項目とその理由**: `src/features/integrity-check/IntegrityCheckPage.tsx` の違う項目の Badge（`fieldsLabel()`。「在庫数」「要再確認」「範囲」を「・」でつなぐ）は、違う項目の名前を示すだけの `variant="outline"` の無色の Badge（tone なし）で①状態ではないため、テーブルには含めない（D-118 の (a) で、前の差の向きの 3 値の Badge を置き換えた）。「入力中」（`src/features/products/components/PriceRevisionTable.tsx`）は `04-backbone.md` 原則 10「いま扱っているものは進行中で示す」（現在行の 3 点）の対象であり、tone family の対象外（下記クロスリファレンス参照）。「対象外」（`src/features/products/components/ProductTable.tsx`）は廃番と同じ恒常的属性のため②分類 note へ移す。「有効」（`src/features/inventory-records/CsvImportRecordDetailPage.tsx`）は Badge ではなく `<span className="text-muted-foreground">` の plain text のため除外。明細の行ごとの答えの「読んだ」「読んでいない」（D-182 で、D-148 の記録ごとの「バーコードを読んでいない（…）」と記録の値の「バーコードなし」から置き換え。`src/features/return-exchange/ReturnExchangePage.tsx` の行の radio のラベルの `<span>` と、`src/features/return-exchange/lib/return-exchange-row-utils.ts` の `formatRegisterAnswer`〈formatter。保存結果と記録の詳細の列〉）も plain text の radio ラベル・値であり Badge ではないため除外（明細表の上の説明で、答えの名の隣の実際の Badge は「取込みで反映」〈無色の `variant="outline"`〉と「この保存で反映」〈warning tone〉の 2 つで、owner 承認済みの現状維持、Non-scope。保存結果と記録の詳細の表の「在庫の反映」の列は同じ文言〈`formatStockEffect`〉を Badge でない plain text で出すため除外）。
 
 **②分類の note**（枠は `--border`、tone family 表とは別建て）: 廃番（`src/features/products/components/ProductTable.tsx` 等）・PLU 対象外（`src/features/products/components/ProductTable.tsx`）・最近改定（`src/features/products/components/PriceRevisionTable.tsx`）・手動（`src/features/daily-sales/components/ProductTable.tsx`、出どころの分類）は恒常的な属性・分類ラベルであり、`variant="secondary"` + `--border` 枠が正しい形（`badge.tsx` の `secondary` に枠を実装済み）。
 
-**③強調の note**（枠色 `--warning`、owner v3 決定済み）: 最新（`BackupRestorePage.tsx`）・上書き件数（`ProductImportPreview.tsx`）は `border-warning bg-warning-emphasis text-primary-foreground`（琥珀 pill。塗りの上の文字 4.81:1、枠は対 `--background` 3.05:1）。押すボタンでない badge の塗りは③強調だけの恒久の例外で、段 2 に数える（00 の強調の段階、D-094）。1 位（`ProductRankingTable.tsx`）は `border-warning bg-rank-top-badge-bg text-rank-top-badge-text` の琥珀 pill（薄い地で塗りではない。枠は対 fill `#fef3c7` 2.86:1・対 `--background` 3.05:1）と行の `bg-rank-top-bg/40` で示す。順位と太字だけにする試しは L3 で採らなかった（D-094。2 位・3 位を含む見せ方は別 lane、`docs/backlog.md`）。
+**③強調の note**（枠色 `--warning`、owner v3 決定済み）: 最新（`BackupRestorePage.tsx`）・上書き件数（`ProductImportPreview.tsx`）は `border-warning bg-warning-emphasis text-primary-foreground`（琥珀 pill。塗りの上の文字 5.02:1、枠は対 `--background` 3.19:1）。押すボタンでない badge の塗りは③強調だけの恒久の例外で、段 2 に数える（00 の強調の段階、D-094）。1 位（`ProductRankingTable.tsx`）は `border-warning bg-rank-top-badge-bg text-rank-top-badge-text` の琥珀 pill（薄い地で塗りではない。枠は対 fill `#fef3c7` 2.86:1・対 `--background` 3.19:1）と行の `bg-rank-top-bg/40` で示す。順位と太字だけにする試しは L3 で採らなかった（D-094。2 位・3 位を含む見せ方は別 lane、`docs/backlog.md`）。
 
 **非Badge除外のクロスリファレンス**: 「入力中」（`src/features/products/components/PriceRevisionTable.tsx`）は [04-backbone.md](04-backbone.md) 原則 10「いま扱っているものは進行中で示す」（現在行の 3 点）の対象であり、tone family 表・②分類・③強調のいずれにも含めない。
 
@@ -914,7 +915,7 @@ tone family は感情で分ける: 緑 = 終わったことを伝えるプラス
 - 新規 package は追加しない。現行の shadcn/Radix primitive、Tailwind、`lucide-react` で実装できる範囲を優先する
 - テストは色クラスだけを assert しない。`在庫切れ` / `在庫少` などの text、role、label、値の invariant を assert する
 
-**使用トークン**: 状態色は semantic shade token（`00-foundations.md`）で当てる。`在庫あり` は `border-stone-200 bg-stone-50 text-stone-600`（stone は palette 内で直書き可）、`在庫少` は `border-warning-border bg-warning-soft text-warning-strong`、`在庫切れ` は `border-destructive-border bg-destructive-soft text-destructive-strong`。soft 背景 + border + 濃いめテキストの 3 点セットで Badge outline を構成する。
+**使用トークン**: 状態色は semantic shade token（`00-foundations.md`）で当てる。`在庫あり` は `border-border bg-card text-muted-foreground`、`在庫少` は `border-warning-border bg-warning-soft text-warning-strong`、`在庫切れ` は `border-destructive-border bg-destructive-soft text-destructive-strong`。soft 背景 + border + 濃いめテキストの 3 点セットで Badge outline を構成する。
 
 > **是正済み（PR-C）**: 旧逸脱（`StockStatusBadge.tsx` / `ProductListTable.tsx` / `StockDetailContent.tsx` の `rose-` / `amber-` 直書き）は上記 semantic shade token へ移行済み（rose→red は意図的色補正、L3 承認）。生 Tailwind 色の再混入は eslint palette 外色 ban が機械防止する。
 
@@ -1018,7 +1019,7 @@ D-191（入庫だけ）。候補表示と Enter の番号照合は別。番号�
 
 **必須構成（6 項目。適用条件は DSR-22 を正本とする）**:
 
-1. **toolbar 2 段**（検索条件 / 並び替え・件数を段で分け、`rounded-lg border bg-card p-4`（2 段時は段間 `space-y-3`）の 1 箱に入れる。検索欄を持たない画面は 1 段でよい。`toolbar` 省略時は枠なし）。node 構造の 2 段であり視覚行数ではない（PLU 一括操作 block は `basis-full` で独立行、125% 以上では視覚 3 行以上になりうる）。記録済み逸脱: mockup の `--card` は #fff、runtime は 00-foundations の #f5f5f4。toolbar 箱 #f5f5f4 / sticky 帯・th #e7e5e4 / ページ地 #fafaf9 の 3 段（1.04:1 / 1.15:1 / 1.20:1、Gated Amendment 2 S11 で分離）になる。`--card` の見直しは全画面波及のため Lane 3〜5 候補、L3 で owner が判定（Final Review round 1 P1-1）。操作面は `--control-surface` #fafaf9（Gated Amendment 7 S46）で箱 #f5f5f4 と区別する
+1. **toolbar 2 段**（検索条件 / 並び替え・件数を段で分け、`rounded-lg border bg-card p-4`（2 段時は段間 `space-y-3`）の 1 箱に入れる。検索欄を持たない画面は 1 段でよい。`toolbar` 省略時は枠なし）。node 構造の 2 段であり視覚行数ではない（PLU 一括操作 block は `basis-full` で独立行、125% 以上では視覚 3 行以上になりうる）。記録済み逸脱: mockup の `--card` は白、runtime は薄い青みの灰。ページ地 / toolbar 箱（`--card`）/ sticky 帯・th（`--list-head`）の 3 段（対 `--background` で 1.09:1 と 1.20:1、箱と帯の間は 1.10:1）になる。操作面は `--control-surface`（Gated Amendment 7 S46）で箱と区別する
 2. **上下の件数・現在位置**（上部は `PaginationSummary`、範囲付き統一形「全 {n} 件のうち {from}〜{to} 件を表示（{p} / {t} ページ）」の text 表示。下部は `Pagination`、同文言 + pager フル装備。上部は `totalCount > 0` のとき常に、下部は `totalPages > 1`、または `page > totalPages`（範囲外ページからの回復導線）のときに描画する、Lane 4）
 3. **sticky header**（`<table>` は単一（header を別 table に分けない）。件数行（`bg-background`、線なし）と `thead`（`--list-head` 面 + 2px 下線）を page 地を挟まず垂直に隣接させ、同一 inset（`px-2`）で隣接させる（sticky は `thead` のみ、帯は箱の外で構造的に固定）。灰色面は列見出しのみ（owner L3 run 4、Gated Amendment 5 S39）。件数行の上端の線は owner run 6 で撤去（Gated Amendment 7 S47）。記録済み逸脱: mockup `.tbl` の外枠（border + radius + `overflow:hidden`）は runtime では付けない（`overflow-hidden` が sticky を殺す、Plan Review round 2）。inset 値は mockup 12px / runtime 8px で、揃えるのは帯と thead の相互一致であって絶対値ではない）。table の wrapper は `w-min min-w-full`（横 overflow 時に table 幅へ追随、非 overflow 時は 100%）。件数行は箱の外・root 直下に置く（Lane 4 Gated Amendment 4）。帯文言の溢れは子 `PaginationSummary` で「…」にする（追補 S17）。列見出し面の左右上は `rounded-md`（owner run 5、Gated Amendment 6 S43）。列見出し面は th cell 背景 + tr 背景（最小幅で cell 間に出る subpixel seam を塞ぐ）+ corner mask（`list-shell-sticky` hook、角丸維持、owner run 6、Gated Amendment 7 S48）。商品一覧では帯は箱の縦横 scroll に対して固定（page scroll では追従、GA4a）。table の wrapper がさらに専用 scroll 箱（`max-h-[calc(100vh-6.75rem)] overflow-auto`）に包まれ、箱が横に常時・箱の高さを内容が超えたときのみ縦に scroll する（`<main>` は toolbar 分を縦に page scroll する、Lane 4 Gated Amendment 4）
 4. **識別列 opt-in**（固定対象の画面→固定列 mapping は DSR-22 を正本とする。横スクロール時は固定列右端に影。Lane 2 では `identityColumns` prop を予約するのみで描画には影響しない、実装は Lane 3〜5）
@@ -1057,6 +1058,7 @@ D-191（入庫だけ）。候補表示と Enter の番号照合は別。番号�
 
 | 日付 | PR | 内容 |
 |---|---|---|
+| 2026-12-23 | 新しい UI の土台（decision-log D-198） | ⑤ の選んだ所を共有の黒の塗りへ（root・item・inactive の class も現行に合わせた）、⑥ 空状態と ⑬「在庫あり」の生の色を token へ、⑬・⑯ の比を新しい値へ直した。 |
 | 2026-11-11 | 導入の前の関門 13 の実装（`docs/plans/2026-11-03-stale-direct-search-guard.md`、PR #237） | ⑮ の注・D4・D10 の「取引 3 画面は未実装」を外した（入庫・手動販売・返品・交換の suggest の `isLocked` を各画面の form lock ref に移した）。 |
 | 2026-11-03 | 導入の前の関門 13 の起票（plan-first、`docs/plans/2026-11-03-stale-direct-search-guard.md`） | ⑮ D4・D10 の lock source を、取引 4 画面とも各画面の form lock ref（UI-02-D19・UI-04-D19・UI-03-D24・UI-05-D15）に改めた（取引 3 画面は未実装）。直接検索の応答の世代は各画面の ID が持つことを D4 に書いた。 |
 | 2026-10-24 | 画面ごとの要素の見直し design lane（D-138、proposed・未実装） | ⑥ 空状態の説明を選んでいる条件に合わせる規則と filter-empty の採用箇所の統合の後の数、⑧ 廃番の確認の説明の画面名、⑨ 商品を探す検索欄の当たる列、⑮ 取引 4 画面の複数件候補と明細の先頭の列。 |
