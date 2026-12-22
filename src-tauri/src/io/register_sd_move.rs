@@ -9,9 +9,10 @@
 
 use super::move_no_replace;
 use super::register_sd::{
-    classify_z, inside_root, split_relative_path, ErrorModeGuard, RegisterSdArea,
-    RegisterSdEntryKind, RegisterSdRoot,
+    classify_z, inside_root, split_relative_path, RegisterSdArea, RegisterSdEntryKind,
+    RegisterSdRoot,
 };
+use super::removable_drive::ErrorModeGuard;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -982,7 +983,7 @@ mod tests {
             "super::register_sd::RegisterSdRoot",
             "super::register_sd::RegisterSdArea",
             "super::register_sd::RegisterSdEntryKind",
-            "super::register_sd::ErrorModeGuard",
+            "super::removable_drive::ErrorModeGuard",
             "super::register_sd::classify_z",
             "super::register_sd::inside_root",
             "super::register_sd::split_relative_path",
@@ -1069,6 +1070,8 @@ mod tests {
             "use super::*;",
             "use super::register_sd::{inside_root, read_register_sd_file};",
             "use super::register_sd::inside_root as f;",
+            "use super::removable_drive::removable_drive_roots;",
+            "use super::removable_drive::{ErrorModeGuard, removable_drive_roots};",
             "use windows_sys::Win32::Storage::FileSystem::DeleteFileW;",
         ] {
             let mutated = format!("{body}\n{mutant}\n");
