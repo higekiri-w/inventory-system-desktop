@@ -41,11 +41,9 @@ const stockItem: NavItem = {
   status: "active",
 };
 
-const stockNavigationAreas = navigation.filter(
-  (area) => area.id === "daily" || area.id === "inventory",
-);
-if (stockNavigationAreas.length !== 2) {
-  throw new Error("daily and inventory navigation areas are required for SidebarLink tests");
+const stockNavigationAreas = navigation.filter((area) => area.id === "other");
+if (stockNavigationAreas.length !== 1) {
+  throw new Error("other navigation area is required for SidebarLink tests");
 }
 
 function renderAt(initialPath: string, content = <SidebarLink item={stockItem} />) {
@@ -137,6 +135,26 @@ describe("SidebarLink UI-12-D1: 同一 route の排他 active", () => {
       expect(router.state.location.pathname).toBe("/stock");
       expect(router.state.location.search).toEqual({ status: "low_stock" });
     });
+  });
+});
+
+describe("SidebarArea UI-12: 組の見出し", () => {
+  it("UI-12: 見出しはほかの作業と今のレジの作業だけ", async () => {
+    renderAt(
+      "/",
+      <>
+        {navigation.map((area) => (
+          <SidebarArea key={area.id} area={area} />
+        ))}
+      </>,
+    );
+
+    await screen.findByRole("link", { name: "ホーム" });
+    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "ほかの作業",
+      "今のレジの作業",
+    ]);
+    expect(screen.getAllByRole("link")).toHaveLength(24);
   });
 });
 

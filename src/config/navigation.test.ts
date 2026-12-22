@@ -1,6 +1,118 @@
 import { describe, expect, it } from "vitest";
 import { navigation } from "./navigation";
 
+describe("navigation config UI-12", () => {
+  // 期待値は、3 つの組に並べ替える前の navigation.ts から写す
+  const ENTRIES = [
+    { id: "ui-00", label: "ホーム", title: "ホーム", to: "/" },
+    { id: "ui-07", label: "売上データ取込み", title: "売上データ取込み", to: "/csv-import" },
+    { id: "ui-09a", label: "日次売上", title: "日次売上", to: "/reports/daily" },
+    {
+      id: "ui-06a",
+      label: "在庫照会",
+      title: "在庫照会",
+      to: "/stock",
+      activeMatch: { searchKey: "status", isNot: "low_stock" },
+    },
+    { id: "ui-09b", label: "月次売上", title: "月次売上", to: "/reports/monthly" },
+    { id: "ui-09c", label: "レシートの控え", title: "レシートの控え", to: "/reports/receipts" },
+    { id: "ui-01a", label: "商品検索・一覧", title: "商品検索・一覧", to: "/products" },
+    { id: "ui-01b-new", label: "商品登録", title: "商品登録", to: "/products/new" },
+    { id: "ui-01c", label: "一括インポート", title: "一括インポート", to: "/products/import" },
+    { id: "ui-08", label: "PLU書出し", title: "PLU書出し", to: "/products/plu-export" },
+    { id: "ui-14", label: "一括価格改定", title: "一括価格改定", to: "/products/price-revision" },
+    { id: "ui-02", label: "入庫記録", title: "入庫記録", to: "/inventory/receiving" },
+    { id: "ui-03", label: "返品・交換", title: "返品・交換", to: "/inventory/return" },
+    { id: "ui-04", label: "手動販売出庫", title: "手動販売出庫", to: "/inventory/manual-sale" },
+    { id: "ui-05", label: "廃棄・破損", title: "廃棄・破損", to: "/inventory/disposal" },
+    {
+      id: "ui-16",
+      label: "詰め替え・切り分け",
+      title: "詰め替え・切り分け",
+      to: "/inventory/transfer",
+    },
+    { id: "ui-02b-05b", label: "入出庫履歴", title: "入出庫履歴", to: "/inventory/records" },
+    {
+      id: "ui-06b",
+      label: "在庫少一覧",
+      title: "在庫少一覧",
+      to: "/stock",
+      search: { status: "low_stock" },
+      activeMatch: { searchKey: "status", is: "low_stock" },
+    },
+    { id: "ui-10", label: "棚卸し", title: "棚卸し", to: "/stocktake" },
+    {
+      id: "ui-11b",
+      label: "バックアップ・復元",
+      title: "バックアップ・復元",
+      to: "/settings/backup",
+    },
+    { id: "ui-11c", label: "操作ログ", title: "操作ログ", to: "/settings/logs" },
+    { id: "ui-11a", label: "在庫少の基準", title: "在庫少の基準", to: "/settings/thresholds" },
+    { id: "ui-13", label: "整合性検証", title: "整合性検証", to: "/settings/integrity" },
+    { id: "ui-15", label: "取引先管理", title: "取引先管理", to: "/settings/suppliers" },
+  ];
+
+  it("UI-12: 24 の入口が同じ id・行き先・名で残る", () => {
+    const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+    const actual = navigation
+      .flatMap((area) => area.items)
+      .map(({ id, label, title, to, search, activeMatch }) => ({
+        id,
+        label,
+        title,
+        to,
+        search,
+        activeMatch,
+      }));
+    expect(actual).toHaveLength(24);
+    expect(actual.sort(byId)).toEqual(ENTRIES.sort(byId));
+  });
+
+  it("UI-12: 3 つの組と順が 52 §52.4 と同じ", () => {
+    expect(
+      navigation.map((area) => [area.id, area.label, area.items.map((item) => item.label)]),
+    ).toEqual([
+      [
+        "main",
+        undefined,
+        [
+          "ホーム",
+          "入庫記録",
+          "商品検索・一覧",
+          "商品登録",
+          "一括価格改定",
+          "日次売上",
+          "棚卸し",
+          "入出庫履歴",
+          "取引先管理",
+          "バックアップ・復元",
+          "在庫少の基準",
+        ],
+      ],
+      [
+        "other",
+        "ほかの作業",
+        [
+          "在庫照会",
+          "在庫少一覧",
+          "月次売上",
+          "一括インポート",
+          "廃棄・破損",
+          "詰め替え・切り分け",
+          "操作ログ",
+          "整合性検証",
+        ],
+      ],
+      [
+        "current-register",
+        "今のレジの作業",
+        ["売上データ取込み", "PLU書出し", "レシートの控え", "返品・交換", "手動販売出庫"],
+      ],
+    ]);
+  });
+});
+
 describe("navigation config REQ-902", () => {
   it("marks ui-11c active at /settings/logs", () => {
     const item = navigation.flatMap((area) => area.items).find((entry) => entry.id === "ui-11c");
@@ -30,25 +142,23 @@ describe("navigation config REQ-105 / UI-14", () => {
 
 describe("navigation config REQ-107 / UI-15", () => {
   it("test_navigation_req107_ui15_active_at_settings_suppliers", () => {
-    const systemArea = navigation.find((area) => area.id === "system");
-    const item = systemArea?.items.find((entry) => entry.id === "ui-15");
+    const item = navigation.flatMap((area) => area.items).find((entry) => entry.id === "ui-15");
     expect(item).toMatchObject({
       label: "取引先管理",
       title: "取引先管理",
       status: "active",
       to: "/settings/suppliers",
     });
-    expect(systemArea?.items[systemArea.items.length - 1]?.id).toBe("ui-15");
   });
 });
 
 describe("navigation config REQ-210 / UI-16", () => {
   it("test_navigation_req210_ui16_active_at_inventory_transfer_after_disposal", () => {
-    // U1 / C-NAV（79 UI-16-D1・§79.7）: 入出庫の「廃棄・破損」の次に「詰め替え・切り分け」
-    const inventoryArea = navigation.find((area) => area.id === "inventory");
-    const ids = inventoryArea?.items.map((entry) => entry.id) ?? [];
+    // U1 / C-NAV（79 UI-16-D1・§79.7）: 「ほかの作業」の「廃棄・破損」の次に「詰め替え・切り分け」
+    const otherArea = navigation.find((area) => area.id === "other");
+    const ids = otherArea?.items.map((entry) => entry.id) ?? [];
     expect(ids.indexOf("ui-16")).toBe(ids.indexOf("ui-05") + 1);
-    expect(inventoryArea?.items.find((entry) => entry.id === "ui-16")).toMatchObject({
+    expect(otherArea?.items.find((entry) => entry.id === "ui-16")).toMatchObject({
       label: "詰め替え・切り分け",
       title: "詰め替え・切り分け",
       description: "仕入れた品を別の商品にした数を移します",
@@ -89,13 +199,12 @@ describe("navigation config sidebar pending links", () => {
 });
 
 describe("navigation config REQ-908 / UI-09c", () => {
-  it("test_navigation_req908_ui09c_active_at_reports_receipts_after_ui09b", () => {
-    // U2（SCREEN_DESIGN UI-09c-D1・52 §52.3）: 「毎日の業務」の末尾、月次売上の次に「レシートの控え」
-    const dailyArea = navigation.find((area) => area.id === "daily");
-    const ids = dailyArea?.items.map((entry) => entry.id) ?? [];
-    expect(ids.indexOf("ui-09c")).toBe(ids.indexOf("ui-09b") + 1);
-    expect(ids[ids.length - 1]).toBe("ui-09c");
-    expect(dailyArea?.items.find((entry) => entry.id === "ui-09c")).toMatchObject({
+  it("test_navigation_req908_ui09c_active_at_reports_receipts_after_ui08", () => {
+    // U2（SCREEN_DESIGN UI-09c-D1・52 §52.3）: 「今のレジの作業」の PLU書出しの次に「レシートの控え」
+    const registerArea = navigation.find((area) => area.id === "current-register");
+    const ids = registerArea?.items.map((entry) => entry.id) ?? [];
+    expect(ids.indexOf("ui-09c")).toBe(ids.indexOf("ui-08") + 1);
+    expect(registerArea?.items.find((entry) => entry.id === "ui-09c")).toMatchObject({
       label: "レシートの控え",
       title: "レシートの控え",
       status: "active",

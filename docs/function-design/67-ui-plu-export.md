@@ -55,7 +55,7 @@ function PluExportPage(): JSX.Element
 
 ## 67.6 Route / Components
 
-想定routeは `/products/plu-export`。商品管理エリアの独立画面として扱い、商品一覧のsearch paramsでmode切替しない。
+想定routeは `/products/plu-export`。独立画面として扱い（メニューでは「今のレジの作業」に置く）、商品一覧のsearch paramsでmode切替しない。
 
 主要component:
 

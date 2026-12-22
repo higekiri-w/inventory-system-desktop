@@ -20,7 +20,7 @@
 
 | Spec | Decision ID | 決定 | 理由 / 不採用案 |
 |---|---|---|---|
-| REQ-201 / UI-02 | UI-02-D1 | route は `/inventory/receiving` とし、file route は `src/routes/inventory/receiving.tsx`、画面本体は `src/features/receiving/ReceivingPage.tsx` に置く。 | 入出庫エリアの独立作業であり、商品一覧や在庫照会の query param で mode を切り替えない。将来の UI-03〜05 と route prefix をそろえる。 |
+| REQ-201 / UI-02 | UI-02-D1 | route は `/inventory/receiving` とし、file route は `src/routes/inventory/receiving.tsx`、画面本体は `src/features/receiving/ReceivingPage.tsx` に置く。 | 独立作業であり（メニューでは見出しの無い組に置く）、商品一覧や在庫照会の query param で mode を切り替えない。将来の UI-03〜05 と route prefix をそろえる。 |
 | REQ-201 / CMD-02 | UI-02-D2 | 生成した bindings で [44 §23.4](44-cmd-inventory.md) の入庫・一覧を呼ぶ。D-191 では下書きの操作と確定を分ける。 | 新規行の登録と入庫を別々に送らない。 |
 | REQ-201 / suppliers | UI-02-D3 | 取引先候補は `commands.listSuppliers()` 由来の complete master data とする。取引先欄は picker dialog + 『新しい取引先を追加』を経由する（DSR-24）。初回実装の defer は本 packet（⑱）で解除する。 | 取引先は任意項目だが、誤った master 追加は後から直しづらい。UI-01b と同じ候補取得方針にそろえる。 |
 | REQ-201 / product add | UI-02-D4 | 商品コード・元JAN・店内コード・商品名を扱う。D-191 で §61.5 の番号照合と新商品の表に切り替える。部分一致の件数で番号の一致を決めない。 | 誤って別の品を増やすことと、入力中の伝票を作り直す手間を防ぐ。 |
