@@ -47,6 +47,36 @@ pub(crate) fn compute_fingerprint(header: &str, items: &[String]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// 冪等キーの前後の空白を除き、空と長さ（byte）を確かめる
+pub(super) fn normalize_idempotency_key(key: &str) -> Result<String, BizError> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(BizError::ValidationFailed(
+            "冪等性キーは必須です".to_string(),
+        ));
+    }
+    if key.len() > IDEMPOTENCY_KEY_MAX_LEN {
+        return Err(BizError::ValidationFailed(format!(
+            "冪等性キーは{IDEMPOTENCY_KEY_MAX_LEN}文字以内です"
+        )));
+    }
+    Ok(key.to_string())
+}
+
+/// 同じ冪等キーの保存済みの指紋と今の指紋を比べる（31 §12.8）。同じなら再送、違えば `IdempotencyConflict`
+pub(super) fn check_replay_fingerprint(
+    existing_fingerprint: &str,
+    fingerprint: &str,
+) -> Result<(), BizError> {
+    if existing_fingerprint == fingerprint {
+        Ok(())
+    } else {
+        Err(BizError::IdempotencyConflict(
+            "同じ冪等キーで異なる内容のリクエストです".to_string(),
+        ))
+    }
+}
+
 /// 在庫（計算の後の値を含む）が絶対値の上限の中かを確かめる（共通規則「入力の上限と安全な整数の範囲」(a)、X3）
 ///
 /// 在庫を書く所が書く前に通す。TX の中で外れたら、呼び出し元が TX 全体を戻す。
@@ -172,6 +202,51 @@ mod tests {
         let h1 = compute_fingerprint("a|b", &["x|1".to_string()]);
         let h2 = compute_fingerprint("a|c", &["x|1".to_string()]);
         assert_ne!(h1, h2);
+    }
+
+    // -----------------------------------------------------------------------
+    // 冪等キーの検査と再送の判定
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_normalize_idempotency_key_req201_trims_and_checks_byte_length() {
+        // REQ-201: 共通在庫操作（入庫/手動販売/廃棄/振替で使用）
+        // Covers: REQ-201, REQ-203, REQ-204, REQ-210
+        let max = "a".repeat(255);
+        // 「あ」は 3 byte なので 85 文字で 255 byte
+        let max_multibyte = "あ".repeat(85);
+        for (key, expected) in [
+            (" \tkey-1\n ", "key-1"),
+            (max.as_str(), max.as_str()),
+            (max_multibyte.as_str(), max_multibyte.as_str()),
+            (&format!(" {max} "), max.as_str()),
+        ] {
+            assert_eq!(normalize_idempotency_key(key).unwrap(), expected);
+        }
+
+        for (key, message) in [
+            ("", "冪等性キーは必須です"),
+            (" \t\n", "冪等性キーは必須です"),
+            (&"a".repeat(256), "冪等性キーは255文字以内です"),
+            (&"あ".repeat(86), "冪等性キーは255文字以内です"),
+        ] {
+            assert!(
+                matches!(normalize_idempotency_key(key), Err(BizError::ValidationFailed(m)) if m == message),
+                "key: {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_check_replay_fingerprint_req201_match_and_conflict() {
+        // REQ-201: 共通在庫操作（入庫/手動販売/廃棄/振替で使用）
+        // Covers: REQ-201, REQ-203, REQ-204, REQ-210
+        // FUNC-12.8: 指紋が同じなら再送、違えば conflict
+        assert!(check_replay_fingerprint("fp-a", "fp-a").is_ok());
+        assert!(matches!(
+            check_replay_fingerprint("fp-a", "fp-b"),
+            Err(BizError::IdempotencyConflict(m)) if m == "同じ冪等キーで異なる内容のリクエストです"
+        ));
     }
 
     // -----------------------------------------------------------------------
