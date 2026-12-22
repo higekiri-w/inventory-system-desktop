@@ -4,6 +4,7 @@
 //! SD に書かない（IO-09-D3）。この module が使う file system の API は許可の列だけで、
 //! test `test_req401_module_uses_only_allowed_fs_api` が source を検査する。
 
+use super::removable_drive::{removable_drive_roots, ErrorModeGuard};
 use super::REGISTER_SD_FOLDER;
 use chrono::{Datelike, NaiveDate};
 use regex::Regex;
@@ -95,51 +96,6 @@ pub enum RegisterSdError {
     },
 }
 
-/// 29 §29.7.4 手順 1: file system を見る間だけ、その thread の error mode を
-/// `SEM_FAILCRITICALERRORS` にする（空の読取り機の口で Windows の error の dialog を出さない）。
-/// drop で元の値へ戻す（途中で返る経路を含む）。Windows 以外は何もしない。
-/// IO-11（`io::register_sd_move`）も使う（29 §29.9.1、IO-11-D3）
-/// MNT の PC の外の控え（71 §71.11.3）も同じ guard を使う。
-pub(crate) struct ErrorModeGuard {
-    #[cfg(windows)]
-    previous: Option<u32>,
-}
-
-impl ErrorModeGuard {
-    pub(crate) fn new() -> Self {
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Diagnostics::Debug::{
-                SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
-            };
-            let mut previous: THREAD_ERROR_MODE = 0;
-            // SAFETY: previous は有効な書込み先。設定は呼んだ thread だけに効く
-            let set = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut previous) };
-            Self {
-                previous: (set != 0).then_some(previous),
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            Self {}
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for ErrorModeGuard {
-    fn drop(&mut self) {
-        use windows_sys::Win32::System::Diagnostics::Debug::SetThreadErrorMode;
-        if let Some(previous) = self.previous {
-            // SAFETY: 前の値へ戻すだけで、戻す前の値は受け取らない。drop の中で失敗を返す先は無い
-            let restored = unsafe { SetThreadErrorMode(previous, std::ptr::null_mut()) };
-            if restored == 0 {
-                tracing::warn!("thread の error mode を元に戻せませんでした");
-            }
-        }
-    }
-}
-
 /// 29 §29.7.4 手順 1・2（IO-09-D1）
 pub fn find_register_sd_roots() -> Result<Vec<RegisterSdRoot>, RegisterSdError> {
     let _guard = ErrorModeGuard::new();
@@ -151,37 +107,6 @@ pub fn find_register_sd_roots() -> Result<Vec<RegisterSdRoot>, RegisterSdError> 
         }
     }
     Ok(roots)
-}
-
-/// 取外し可能な drive の root（`E:\` の形）を並べる（29 §29.7.4 手順 1、71 §71.11.3 と共有）。
-/// 呼ぶ側が `ErrorModeGuard` を持つ。Windows 以外は空
-pub(crate) fn removable_drive_roots() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
-        use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOVABLE;
-        // SAFETY: 引数を取らない
-        let mask = unsafe { GetLogicalDrives() };
-        let mut roots = Vec::new();
-        for index in 0..26u8 {
-            if mask & (1u32 << index) == 0 {
-                continue;
-            }
-            let letter = char::from(b'A' + index);
-            let drive = format!("{letter}:\\");
-            let wide: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
-            // SAFETY: wide は NUL で終わる UTF-16 の列で、呼出しの間は生きている
-            if unsafe { GetDriveTypeW(wide.as_ptr()) } != DRIVE_REMOVABLE {
-                continue;
-            }
-            roots.push(PathBuf::from(drive));
-        }
-        roots
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
 }
 
 /// 29 §29.7.4 手順 3（IO-09-D1）
@@ -1395,13 +1320,10 @@ mod tests {
             "metadata",
             "canonicalize",
         ];
-        const WINDOWS_ITEMS: [&str; 6] = [
-            "GetLogicalDrives",
-            "GetDriveTypeW",
-            "DRIVE_REMOVABLE",
-            "SetThreadErrorMode",
-            "SEM_FAILCRITICALERRORS",
-            "THREAD_ERROR_MODE",
+        const SUPER_ITEMS: [&str; 3] = [
+            "REGISTER_SD_FOLDER",
+            "removable_drive::removable_drive_roots",
+            "removable_drive::ErrorModeGuard",
         ];
         let text = production_text(source);
         let mut out = Vec::new();
@@ -1426,6 +1348,7 @@ mod tests {
         for forbidden in [
             r"\bOpenOptions\b",
             r"\bWrite\b",
+            r"\bwindows_sys\b",
             r"\buse\s+std\b[^;]*\bas\b",
         ] {
             for found in Regex::new(forbidden).unwrap().find_iter(&text) {
@@ -1441,28 +1364,15 @@ mod tests {
         for found in Regex::new(r"\bcrate\s*::").unwrap().find_iter(&text) {
             out.push(found.as_str().to_string());
         }
-        for caps in Regex::new(r"\bsuper\s*::\s*(\x7B[^\x7D]*\x7D|\*|\w+)")
+        for caps in Regex::new(r"\bsuper\s*::\s*((?:\w+\s*::\s*)*)(\x7B[^\x7D]*\x7D|\*|\w+)")
             .unwrap()
             .captures_iter(&text)
         {
-            for item in group_items(&caps[1]) {
-                if item != "REGISTER_SD_FOLDER" {
-                    out.push(format!("super::{item}"));
-                }
-            }
-        }
-        for caps in Regex::new(r"\bwindows_sys\s*::([^;]*)")
-            .unwrap()
-            .captures_iter(&text)
-        {
-            let tree = &caps[1];
-            let leaves = match tree.find('\u{7B}') {
-                Some(start) => group_items(&tree[start..]),
-                None => vec![tree.rsplit("::").next().unwrap_or("").trim().to_string()],
-            };
-            for leaf in leaves {
-                if !WINDOWS_ITEMS.contains(&leaf.as_str()) {
-                    out.push(format!("windows_sys::{leaf}"));
+            let prefix: String = caps[1].split_whitespace().collect();
+            for item in group_items(&caps[2]) {
+                let path = format!("{prefix}{item}");
+                if !SUPER_ITEMS.contains(&path.as_str()) {
+                    out.push(format!("super::{path}"));
                 }
             }
         }
@@ -1503,6 +1413,11 @@ mod tests {
             "use super::{REGISTER_SD_FOLDER, pos_source_copy};",
             "use windows_sys::Win32::Storage::FileSystem::DeleteFileW;",
             "use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, CreateFileW};",
+            "use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;",
+            "use super::removable_drive;",
+            "use super::removable_drive::*;",
+            "use super::removable_drive::other;",
+            "use super::removable_drive::{ErrorModeGuard, other};",
         ] {
             let mutated = format!("{body}\n{mutant}\n");
             assert!(
