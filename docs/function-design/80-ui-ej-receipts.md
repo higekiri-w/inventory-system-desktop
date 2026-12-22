@@ -29,7 +29,7 @@
 | `src/features/ej-receipts/hooks/useEjRecords.ts` | query の hook 3 つ（§80.5） |
 | `src/features/ej-receipts/lib/receipt-format.ts` | 種類の label・金額・時刻の純関数と、控えの文の字形の指定（§80.4） |
 | `src/features/daily-report-import/hooks/useImportEjFiles.ts` | 手で選ぶ EJ の取込み（55 UI-07-D17 と共有。§80.7） |
-| `src/config/navigation.ts` | 「毎日の業務」の末尾、`ui-09b` の後に `ui-09c`「レシートの控え」（icon `Receipt`。[52](52-ui-shared-layout.md) §52.3・§52.4） |
+| `src/config/navigation.ts` | 「今のレジの作業」の、`ui-08`（PLU書出し）の後に `ui-09c`「レシートの控え」（icon `Receipt`。[52](52-ui-shared-layout.md) §52.3・§52.4） |
 
 ## 80.2 search
 

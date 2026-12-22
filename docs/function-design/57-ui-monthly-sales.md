@@ -164,7 +164,7 @@ export type MonthlySalesReport = {
 | 新規 | `src/features/monthly-sales/lib/test-fixtures.ts` | `makeMockMonthlyItem` + `makeMockProductRankingRow` / `makeMockDeptCompositionRow` factory（G-12） | 30-45 |
 | 新規 | `src/features/monthly-sales/hooks/useMonthlySalesReport.ts` | 1 useQuery + 派生 6 純関数 orchestration + `derived` 生成 | 80-120 |
 | 新規 | `src/features/monthly-sales/components/MonthNavigator.tsx` | 前月 button + `<input type="month">` + 翌月 button | 60-80 |
-| 新規 | `src/features/monthly-sales/components/ModeTabs.tsx` | mode 切替（`?mode=by_product\|by_department`）。`SegmentedControl` で商品別ランキング / 部門別構成比の二択を描画し、active tone は shared stone selection tone | 40-55 |
+| 新規 | `src/features/monthly-sales/components/ModeTabs.tsx` | mode 切替（`?mode=by_product\|by_department`）。`SegmentedControl` で商品別ランキング / 部門別構成比の二択を描画し、active tone は共有の黒の塗り（DSR-21） | 40-55 |
 | 新規 | `src/features/monthly-sales/components/SummaryCardsBar.tsx` | 4 カード（売上合計 / 販売点数 / 期間表示 / 前月比） | 100-140 |
 | 新規 | `src/features/monthly-sales/components/DepartmentTable.tsx` | shadcn Table 5 列（部門・数量・売上・構成比・前月比）+ `<Progress>` 構成比バー + 前月比色分け（Q-4 商品数列は `MonthlySaleItem` DTO 不在で非対応、Plans.md Backlog 参照） | 110-150 |
 | 新規 | `src/features/monthly-sales/components/ProductRankingTable.tsx` | 上位 10 + 1 位は琥珀の pill と行の地（`item.ranking === 1` 追従、G-3） | 90-120 |
@@ -175,7 +175,7 @@ export type MonthlySalesReport = {
 | 配置 | ファイル | 責務 | 規模 |
 |---|---|---|---|
 | 新規 | `src/components/ui/progress.tsx` | shadcn `<Progress>` wrapper（`import { Progress as ProgressPrimitive } from "radix-ui"` 統合パッケージ慣習、G-2） | 25-35 |
-| 移送 | `src/components/sales/TabsHeader.tsx` | UI-09a 由来、router-driven `<Link>` 視覚表現、daily/monthly 共通使用（Q-3）。active tone は shared stone selection tone | 45-60 |
+| 移送 | `src/components/sales/TabsHeader.tsx` | UI-09a 由来、router-driven `<Link>` 視覚表現、daily/monthly 共通使用（Q-3）。active tone は共有の黒の塗り（DSR-21） | 45-60 |
 | 共通 | `src/components/sales/SortableHeader.tsx` | `SortableHeader<T extends string>`。DepartmentTable 3列 / ProductRankingTable 4列と日次ProductTable 5列のheader DOM・ARIA・indicatorを一元所有（UI-TABLE-D1） | feature固有型をimportしない |
 
 #### lib/hooks（8-7 共通化）
@@ -481,7 +481,7 @@ function MonthlySalesPage() {
 
 #### ModeTabs
 - `SegmentedControl` の 2 値（商品別ランキング / 部門別構成比）で切り替え、`?mode` の URL state に反映する。
-- active tone には、日次/月次 TabsHeader と同じ shared segmented control tone を使う。これで、同一画面内の「今見ている view」を一貫して示す。二択切替の list / item / active / inactive の visual は、`src/components/ui/segmented-control.tsx` を参照する。active の border は、押しボタン状に見えない `border-stone-300` とする。
+- active tone には、日次/月次 TabsHeader と同じ shared segmented control tone を使う。これで、同一画面内の「今見ている view」を一貫して示す。二択切替の list / item / active / inactive の visual は、`src/components/ui/segmented-control.tsx` を参照する。選んだ側は、黒の地に白い太字にする（DSR-21）。
 - 選択状態は色だけに依存せず、`aria-pressed` と `data-state=active|inactive` を出す。商品別から部門別へ、部門別から商品別へ直接切り替えられることを、`ModeTabs.test.tsx` で検証する。
 
 #### SummaryCardsBar（4 カード）

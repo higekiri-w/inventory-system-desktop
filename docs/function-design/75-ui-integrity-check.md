@@ -151,7 +151,7 @@ type IntegrityPhase = "idle" | "running" | "completed";
 - checkboxはlabelで商品を一意に特定し、Spaceで切替可能。dialogはRadixのfocus trapとEsc/cancelを使う。
 - overlayは`role="status"`と可視文言を持つ。背景controlsはdisabledとし、pointer遮断だけに依存しない。
 - 差異方向、結果、補正済み、skippedはtext/role/valueでtest可能な日本語labelを持つ。
-- 初期1280x800、最小1024x720でtable overflowとdialog内訳scrollを確認する。
+- 初期1280x800、最小1024x680でtable overflowとdialog内訳scrollを確認する。
 
 ### 75.11 Traceability
 

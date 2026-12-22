@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 use super::common::{
-    apply_stock_change, compute_fingerprint, negative_stock_warning_message,
-    validate_business_date, IDEMPOTENCY_KEY_MAX_LEN,
+    apply_stock_change, check_replay_fingerprint, compute_fingerprint,
+    negative_stock_warning_message, normalize_idempotency_key, validate_business_date,
 };
 
 /// 手動販売出庫リクエスト（31-biz-inventory-service.md §12.5）
@@ -75,6 +75,23 @@ fn compute_manual_sale_fingerprint(req: &ManualSaleCreateRequest) -> String {
     compute_fingerprint(&header, &item_lines)
 }
 
+fn replay_or_conflict(
+    existing: (i64, String),
+    fingerprint: &str,
+) -> Result<ManualSaleCreateResult, BizError> {
+    let (existing_id, existing_fp) = existing;
+    check_replay_fingerprint(&existing_fp, fingerprint)?;
+    Ok(ManualSaleCreateResult {
+        sale_id: Some(existing_id),
+        created: false,
+        idempotent_replay: true,
+        plu_warnings: vec![],
+        stock_warnings: vec![],
+        needs_confirmation: false,
+        confirmation_token: None,
+    })
+}
+
 /// 手動販売出庫を記録する
 ///
 /// PLU登録済み商品への警告チェック（confirmation_token方式）を含む。
@@ -85,18 +102,7 @@ pub fn create_manual_sale(
     conn: &mut DbConnection,
     req: ManualSaleCreateRequest,
 ) -> Result<ManualSaleCreateResult, BizError> {
-    let normalized_key = req.idempotency_key.trim().to_string();
-    if normalized_key.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "冪等性キーは必須です".to_string(),
-        ));
-    }
-    if normalized_key.len() > IDEMPOTENCY_KEY_MAX_LEN {
-        return Err(BizError::ValidationFailed(format!(
-            "冪等性キーは{}文字以内です",
-            IDEMPOTENCY_KEY_MAX_LEN
-        )));
-    }
+    let normalized_key = normalize_idempotency_key(&req.idempotency_key)?;
 
     // 明細空チェック + reason チェック（fingerprint 計算より先に実行）
     if req.items.is_empty() {
@@ -112,24 +118,10 @@ pub fn create_manual_sale(
     let fingerprint = compute_manual_sale_fingerprint(&req);
 
     // 冪等性チェック（バリデーション・確認フローより優先）
-    if let Some((existing_id, existing_fp)) =
+    if let Some(existing) =
         manual_sale_repo::find_manual_sale_by_idempotency_key(conn, &normalized_key)?
     {
-        if existing_fp == fingerprint {
-            return Ok(ManualSaleCreateResult {
-                sale_id: Some(existing_id),
-                created: false,
-                idempotent_replay: true,
-                plu_warnings: vec![],
-                stock_warnings: vec![],
-                needs_confirmation: false,
-                confirmation_token: None,
-            });
-        } else {
-            return Err(BizError::IdempotencyConflict(
-                "同じ冪等キーで異なる内容のリクエストです".to_string(),
-            ));
-        }
+        return replay_or_conflict(existing, &fingerprint);
     }
 
     // 商品存在確認 + PLUチェック + バリデーション（DB参照あり）
@@ -223,28 +215,14 @@ pub fn create_manual_sale(
     ) {
         Ok(id) => id,
         Err(DbError::DuplicateKey(_)) => {
-            let (existing_id, existing_fp) =
+            let existing =
                 manual_sale_repo::find_manual_sale_by_idempotency_key(&tx, &normalized_key)?
                     .ok_or_else(|| {
                         BizError::DatabaseError(DbError::QueryFailed(
                             "DuplicateKey後にレコードが見つかりません".to_string(),
                         ))
                     })?;
-            if existing_fp == fingerprint {
-                return Ok(ManualSaleCreateResult {
-                    sale_id: Some(existing_id),
-                    created: false,
-                    idempotent_replay: true,
-                    plu_warnings: vec![],
-                    stock_warnings: vec![],
-                    needs_confirmation: false,
-                    confirmation_token: None,
-                });
-            } else {
-                return Err(BizError::IdempotencyConflict(
-                    "同じ冪等キーで異なる内容のリクエストです".to_string(),
-                ));
-            }
+            return replay_or_conflict(existing, &fingerprint);
         }
         Err(e) => return Err(BizError::DatabaseError(e)),
     };

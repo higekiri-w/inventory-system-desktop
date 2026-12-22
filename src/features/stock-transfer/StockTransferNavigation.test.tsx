@@ -1,4 +1,4 @@
-// U1 / C-NAV（79 UI-16-D1・§79.7、REQ-210）: 実 router の上で、サイドバーの入出庫の「廃棄・破損」の次に
+// U1 / C-NAV（79 UI-16-D1・§79.7、REQ-210）: 実 router の上で、サイドバーの「ほかの作業」の「廃棄・破損」の次に
 // 「詰め替え・切り分け」があり、/inventory/transfer でその項目だけが active になる。
 
 import {
@@ -15,9 +15,9 @@ import { SidebarArea } from "@/components/layout/SidebarArea";
 import { navigation } from "@/config/navigation";
 
 it("test_navigation_req210_ui16_sidebar_active_at_inventory_transfer", async () => {
-  const inventoryArea = navigation.find((area) => area.id === "inventory");
-  if (inventoryArea === undefined) throw new Error("inventory area is required");
-  const rootRoute = createRootRoute({ component: () => <SidebarArea area={inventoryArea} /> });
+  const otherArea = navigation.find((area) => area.id === "other");
+  if (otherArea === undefined) throw new Error("other area is required");
+  const rootRoute = createRootRoute({ component: () => <SidebarArea area={otherArea} /> });
   const transferRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inventory/transfer",

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* design-system/00-foundations.md カラーパレット: stone ベース + セマンティックトークン。
+/* design-system/00-foundations.md カラーパレット: 白と青みの灰 + セマンティックトークン。
    shadcn/ui new-york スタイル互換。HEX で書き、OKLCH 統一は別セッション（UI-12）で検討。 */
 
 @custom-variant dark (&:is(.dark *));
@@ -54,38 +54,38 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo,
-    sans-serif;
+    "BIZ UDPGothic", "BIZ UDPゴシック", -apple-system, BlinkMacSystemFont,
+    "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
 }
 
 :root {
   --radius: 0.5rem;
 
-  /* stone scale（design-system/00-foundations.md カラーパレット） */
-  --background: #fafaf9; /* stone-50 */
-  --foreground: #1c1917; /* stone-900 */
-  --card: #f5f5f4; /* stone-100 */
-  --card-foreground: #1c1917;
-  --popover: #fafaf9;
-  --popover-foreground: #1c1917;
-  --border: #cdc8c4; /* DSR-22 構造線、対 --background 1.59:1 */
-  --border-strong: #8a8480; /* DSR-22 操作枠、対 --background 3.53:1・対 --card 3.38:1 */
-  --list-head: #e7e5e4; /* 一覧 sticky 帯（summary + thead）surface、対 --background 1.20:1・対 --foreground 13.93:1、Gated Amendment 2 S11 */
-  --control-surface: #fafaf9; /* 入力欄・Select の操作面、owner run 6 指定。--background と同値だが独立 token（将来 page 地と操作面を分けられるように）。対 --card 1.02:1（面の差は僅少、枠 --border-strong 3.53:1 が操作対象の主信号）、Gated Amendment 7 S46 */
+  /* 面・線・文字（design-system/00-foundations.md カラーパレット。値と比は 00 の表、比は globals.test.ts が計算する） */
+  --background: #ffffff;
+  --foreground: #111111;
+  --card: #f2f6fa;
+  --card-foreground: #111111;
+  --popover: #ffffff;
+  --popover-foreground: #111111;
+  --border: #c3cad2; /* DSR-22 構造線 */
+  --border-strong: #767676; /* DSR-22 操作枠 */
+  --list-head: #e6ebf1; /* 一覧 sticky 帯（thead）surface */
+  --control-surface: #ffffff; /* 入力欄・Select の操作面。--background と同値だが独立 token */
   --input: var(--border-strong);
-  --muted: #f5f5f4; /* stone-100 */
-  --muted-foreground: #6b6560; /* D-CE16 M2、対 --card 5.27:1・対 --background 5.50:1・対 --ongoing-soft 4.95:1 */
-  --accent: #f5f5f4;
-  --accent-foreground: #1c1917;
-  --secondary: #e7e5e4; /* stone-200 */
-  --secondary-foreground: #1c1917;
+  --muted: #e6ebf1;
+  --muted-foreground: #4a4a4a;
+  --accent: #e6ebf1;
+  --accent-foreground: #111111;
+  --secondary: #e6ebf1;
+  --secondary-foreground: #111111;
 
   /* セマンティックカラー（design-system/00-foundations.md カラーパレット） */
-  --primary: #1d5c63; /* 操作（D-091）、対 --background 7.28:1・対 --card 6.97:1 */
-  --primary-foreground: #fafaf9;
-  --ring: #1d5c63;
-  --destructive: #b91c1c; /* red-700 */
-  --destructive-foreground: #fafaf9;
+  --primary: #0067c0; /* 操作 */
+  --primary-foreground: #ffffff;
+  --ring: #0067c0;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
   --success: #15803d; /* green-700 */
   --warning: #d97706; /* amber-600 */
 
@@ -106,10 +106,10 @@
   --rank-top-badge-text: #92400e; /* amber-800 */
 
   /* 進行中（D-091 / D-094）: 現在行・待ちの spinner・作業の進み具合の棒・詳細を開いた行・手順のいまのステップ */
-  --ongoing: #2f7f86; /* バー・棒・spinner、対 --background 4.47:1 */
-  --ongoing-soft: #e6f0f0; /* 地 */
-  --ongoing-border: #7fb0b4; /* badge 大の要素の 1px 線（2.29:1 のためバーには使わない） */
-  --ongoing-strong: #123e43; /* 文字、対 --ongoing-soft 10.07:1 */
+  --ongoing: #0067c0; /* バー・棒・spinner */
+  --ongoing-soft: #dbe9f8; /* 地 */
+  --ongoing-border: #0067c0; /* badge 大の要素の 1px 線 */
+  --ongoing-strong: #00549d; /* 文字 */
 }
 
 /* Gated Amendment 3 追補 S16（Opus P1-1、AC-L3-4）: forced-colors では box-shadow が無効化され

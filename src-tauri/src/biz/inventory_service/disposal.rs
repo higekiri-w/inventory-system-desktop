@@ -15,8 +15,8 @@ use crate::db::{DbConnection, DbError};
 use std::collections::BTreeMap;
 
 use super::common::{
-    apply_stock_change, compute_fingerprint, negative_stock_warning_message,
-    validate_business_date, IDEMPOTENCY_KEY_MAX_LEN,
+    apply_stock_change, check_replay_fingerprint, compute_fingerprint,
+    negative_stock_warning_message, normalize_idempotency_key, validate_business_date,
 };
 
 /// 廃棄・破損記録リクエスト（31-biz-inventory-service.md §12.6）
@@ -63,6 +63,20 @@ fn compute_disposal_fingerprint(req: &DisposalCreateRequest) -> String {
     compute_fingerprint(&req.disposal_date, &item_lines)
 }
 
+fn replay_or_conflict(
+    existing: (i64, String),
+    fingerprint: &str,
+) -> Result<DisposalCreateResult, BizError> {
+    let (existing_id, existing_fp) = existing;
+    check_replay_fingerprint(&existing_fp, fingerprint)?;
+    Ok(DisposalCreateResult {
+        record_id: existing_id,
+        created: false,
+        idempotent_replay: true,
+        stock_warnings: vec![],
+    })
+}
+
 /// 廃棄・破損記録を登録し、在庫を減少させる
 ///
 /// 31-biz-inventory-service.md §12.6
@@ -70,18 +84,7 @@ pub fn create_disposal(
     conn: &mut DbConnection,
     req: DisposalCreateRequest,
 ) -> Result<DisposalCreateResult, BizError> {
-    let normalized_key = req.idempotency_key.trim().to_string();
-    if normalized_key.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "冪等性キーは必須です".to_string(),
-        ));
-    }
-    if normalized_key.len() > IDEMPOTENCY_KEY_MAX_LEN {
-        return Err(BizError::ValidationFailed(format!(
-            "冪等性キーは{}文字以内です",
-            IDEMPOTENCY_KEY_MAX_LEN
-        )));
-    }
+    let normalized_key = normalize_idempotency_key(&req.idempotency_key)?;
 
     // 明細空チェック（fingerprint 計算より先に実行）
     if req.items.is_empty() {
@@ -97,21 +100,9 @@ pub fn create_disposal(
     let fingerprint = compute_disposal_fingerprint(&req);
 
     // 冪等性チェック（バリデーションより先に実行）
-    if let Some((existing_id, existing_fp)) =
-        disposal_repo::find_disposal_by_idempotency_key(conn, &normalized_key)?
+    if let Some(existing) = disposal_repo::find_disposal_by_idempotency_key(conn, &normalized_key)?
     {
-        if existing_fp == fingerprint {
-            return Ok(DisposalCreateResult {
-                record_id: existing_id,
-                created: false,
-                idempotent_replay: true,
-                stock_warnings: vec![],
-            });
-        } else {
-            return Err(BizError::IdempotencyConflict(
-                "同じ冪等キーで異なる内容のリクエストです".to_string(),
-            ));
-        }
+        return replay_or_conflict(existing, &fingerprint);
     }
 
     // バリデーション（DB参照あり）
@@ -176,26 +167,13 @@ pub fn create_disposal(
     ) {
         Ok(id) => id,
         Err(DbError::DuplicateKey(_)) => {
-            let (existing_id, existing_fp) =
-                disposal_repo::find_disposal_by_idempotency_key(&tx, &normalized_key)?.ok_or_else(
-                    || {
-                        BizError::DatabaseError(DbError::QueryFailed(
-                            "DuplicateKey後にレコードが見つかりません".to_string(),
-                        ))
-                    },
-                )?;
-            if existing_fp == fingerprint {
-                return Ok(DisposalCreateResult {
-                    record_id: existing_id,
-                    created: false,
-                    idempotent_replay: true,
-                    stock_warnings: vec![],
-                });
-            } else {
-                return Err(BizError::IdempotencyConflict(
-                    "同じ冪等キーで異なる内容のリクエストです".to_string(),
-                ));
-            }
+            let existing = disposal_repo::find_disposal_by_idempotency_key(&tx, &normalized_key)?
+                .ok_or_else(|| {
+                BizError::DatabaseError(DbError::QueryFailed(
+                    "DuplicateKey後にレコードが見つかりません".to_string(),
+                ))
+            })?;
+            return replay_or_conflict(existing, &fingerprint);
         }
         Err(e) => return Err(BizError::DatabaseError(e)),
     };

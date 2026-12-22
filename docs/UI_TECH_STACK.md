@@ -24,7 +24,7 @@
 | 言語 | TypeScript | 5.8 | 型安全。CMD層（Rust）からの戻り値型を厳格に扱う | §2.1 |
 | デスクトップ基盤 | Tauri | 2 | 既存。WebView2（Win）/WebKit（Mac/Linux）軽量ネイティブ | §2.1 |
 | ビルド | Vite | 既存 | Tauri標準統合、HMR高速 | §2.1 |
-| スタイリング | Tailwind CSS | 4 | `stone`ベースウォーム系、CSS変数で shadcn/ui と整合 | §2.2, [00-foundations.md](design-system/00-foundations.md) |
+| スタイリング | Tailwind CSS | 4 | 白と青みの灰のベース、CSS変数で shadcn/ui と整合 | §2.2, [00-foundations.md](design-system/00-foundations.md) |
 | コンポーネント | shadcn/ui | latest | Radix UIベース、copy-paste方式、A11y堅牢 | §2.3 |
 | アイコン | lucide-react | latest | shadcn/ui標準、MIT、軽量 | §2.3, [00-foundations.md](design-system/00-foundations.md) |
 | データテーブル | TanStack Table | 8 | ヘッドレス、大量行に強い、shadcn/ui DataTable適合 | §2.4 |
@@ -40,11 +40,11 @@
 
 | 項目 | 決定 | 参照章 |
 |------|------|-------|
-| カラーパレット | Tailwind `stone` のニュートラル + 色の役割 6 つ（操作 / 進行中 / 注意・確認 / 完了 / 危険・失敗 / ふつう・補足）と強調の段階 0〜4。token は役割ごとの家族（primary / ongoing / success / warning / destructive。decision-log D-094） | [00-foundations.md 色の役割](design-system/00-foundations.md#色の役割)・[カラーパレット](design-system/00-foundations.md#カラーパレット) |
+| カラーパレット | 白と青みの灰のニュートラル + 色の役割 6 つ（操作 / 進行中 / 注意・確認 / 完了 / 危険・失敗 / ふつう・補足）と強調の段階 0〜4。token は役割ごとの家族（primary / ongoing / success / warning / destructive。decision-log D-094・D-198） | [00-foundations.md 色の役割](design-system/00-foundations.md#色の役割)・[カラーパレット](design-system/00-foundations.md#カラーパレット) |
 | タイポ | 本文16px、ボタン・ラベル14px、見出しh1:24px/h2:20px/h3:18px | [00-foundations.md タイポグラフィ](design-system/00-foundations.md) |
 | スペーシング | Tailwindスケール 4/8/12/16/24/32px 固定 | [00-foundations.md スペーシング](design-system/00-foundations.md) |
 | アイコンサイズ | 12/16/20/24/32px の 5 段 | [00-foundations.md アイコンサイズ](design-system/00-foundations.md) |
-| 4色エリアモデル | SCREEN_DESIGN.md §2 遷移図に限定。実UIには持ち込まない | [00-foundations.md 4色エリアモデルの扱い](design-system/00-foundations.md) |
+| 4色エリアモデル | 初期のモックアップの記録に限定。実UIには持ち込まない | [00-foundations.md 4色エリアモデルの扱い](design-system/00-foundations.md) |
 | 業務ステータス | 色は補助。日本語ラベル + 非色シグナル + 既存 Badge/Icon で意味を伝える | [00-foundations.md 業務ステータスの視認性](design-system/00-foundations.md) |
 | ダークモード | 見送り（手芸店の日中業務想定） | §6.6 |
 | 国際化 | なし（日本語UI固定） | §3.5 |
@@ -85,12 +85,12 @@
 - `ref.current` の読書きは effect、event handler、非同期 callback、DOM focus callback 内で行う。表示計算に値が必要なら ref ではなく state を使う。
 - 機械 guard は `eslint-plugin-react-hooks` の `react-hooks/refs` を error で有効化する。plugin 更新時も既存の `rules-of-hooks=error` / `exhaustive-deps=warn` と本 rule だけを明示し、`recommended` preset の拡大によって別の React Compiler rule 群を同時導入しない。追加 rule の採否は別 scope で評価する。
 
-### 2.2 Styling — Tailwind CSS 4 + @tailwindcss/vite + カスタム `stone` パレット
+### 2.2 Styling — Tailwind CSS 4 + @tailwindcss/vite + 独自の色の token
 
 **選定理由**:
 - CSS変数ベースの新アーキテクチャが shadcn/ui のデザイントークン（`--background` / `--foreground` / `--primary`等）に直接マッピング
 - `@tailwindcss/vite` プラグインで JIT コンパイルが Vite HMR と統合、開発体験◎
-- `stone` パレット（#fafaf9 〜 #0c0a09）はTailwind公式のウォームニュートラルで、商材（毛糸・布・木製道具）との色温度整合
+- 色は `:root` の CSS 変数に HEX で持ち、Tailwind の公式のパレットの class（`stone-*` を含む）は画面に直書きしない（[00-foundations.md](design-system/00-foundations.md) カラーパレット、D-198）
 
 **比較した他候補**:
 | 候補 | 理由で見送り |
@@ -395,7 +395,7 @@ trade-off の形で記録する。採用候補だが見送った理由を明文�
 | react-i18next / Lingui / FormatJS | 日本語UI固定、国際化要件なし |
 | Responsive breakpoints（`sm:` / `md:` / `lg:`） | デスクトップ固定、WebView2 の Windows 最小解像度 1024x768 以上を前提に固定レイアウト |
 
-Tauri 初期ウィンドウは `src-tauri/tauri.conf.json` で 1280x800、最小 1024x720、中央表示にする。800x600 は在庫照会・売上表などの日常業務テーブルで横幅不足になりやすいため採用しない。
+Tauri 初期ウィンドウは `src-tauri/tauri.conf.json` で 1280x800、最小 1024x680、中央表示にする。`preventOverflow` を `true` にし、画面に入らないときは作業領域に合わせて縮める（店の PC は 1366×768）。800x600 は在庫照会・売上表などの日常業務テーブルで横幅不足になりやすいため採用しない。
 
 **将来の再検討トリガー**: 宅急便部門を含む店舗間展開、モバイル対応要望、海外展開。いずれも現時点では想定外。
 
@@ -470,7 +470,7 @@ Tauri 初期ウィンドウは `src-tauri/tauri.conf.json` で 1280x800、最小
 
 ### 5.4 フォーカス管理
 
-- **フォーカスリング明示**: 全フォーカス可能要素で可視の focus 表示を維持する（outcome 契約。ブラウザデフォルト outline を抑制する要素は代替の focus ring を必ず持つ）。実装パターンは 2 系統を正とする: ①現行 shadcn/ui primitive（button / input / checkbox 等）と SidebarLink は `focus-visible:border-ring focus-visible:ring-[3px]` 系（§52.1 参照）で、枠を持つ部品（input 等）は focus で 1px の不透明な枠 `border-ring` に透過の `focus-visible:ring-ring/50` を添える。枠の無い部品と、focus の前後で枠の色が変わらない部品（checked の checkbox・選んだ選択カード・押された toggle）は透過させず不透明な `focus-visible:ring-ring` にする（DSR-22 の操作枠 3:1。透過の ring は合成後に対 background 2.35:1 で 3:1 に届かない。decision-log D-094）、②native date / month input・segmented-control 等は design-system/02-component-catalog.md の規定（`focus-visible:ring-2` 系）に従う。2 系統の統一は将来判断（旧記載 `ring-2 ring-ring ring-offset-2` の全要素一律規範は実装乖離のため 2026-08-03 に本 outcome 契約へ改訂。UI backlog batch A packet 起源）
+- **フォーカスリング明示**: 全フォーカス可能要素で可視の focus 表示を維持する（outcome 契約。ブラウザデフォルト outline を抑制する要素は代替の focus ring を必ず持つ）。実装パターンは 2 系統を正とする: ①現行 shadcn/ui primitive（button / input / checkbox 等）と SidebarLink は `focus-visible:border-ring focus-visible:ring-[3px]` 系（§52.1 参照）で、枠を持つ部品（input 等）は focus で 1px の不透明な枠 `border-ring` に透過の `focus-visible:ring-ring/50` を添える。枠の無い部品と、focus の前後で枠の色が変わらない部品（checked の checkbox・選んだ選択カード・押された toggle）と、黒の塗りの部品（SidebarLink の現在地と、segmented-control ほかの選んだ側。DSR-21）は透過させず不透明な `focus-visible:ring-ring` にする（DSR-22 の操作枠 3:1。透過の ring は合成後に対 background 2.23:1 で 3:1 に届かない。decision-log D-094）、②native date / month input・segmented-control 等は design-system/02-component-catalog.md の規定（`focus-visible:ring-2` 系）に従う。`<Link>` の class は merge されないので、ring の太さは共通の class、ring の色は選んだ側と選んでいない側に分けて置く。2 系統の統一は将来判断（旧記載 `ring-2 ring-ring ring-offset-2` の全要素一律規範は実装乖離のため 2026-08-03 に本 outcome 契約へ改訂。UI backlog batch A packet 起源）
 - **フォーカストラップ**: Dialog / AlertDialog / Sheet 内では Tab でダイアログ外に出ない。Radix UI の仕様で標準装備
 - **初期フォーカス**: 各画面の「一番使う要素」に自動フォーカス（検索画面なら検索ボックス、フォーム画面なら先頭入力）
 - **候補プレビューの focus 非奪取**: 商品追加欄の live 候補プレビュー（catalog ⑮）は focus を input に保持したまま `aria-activedescendant` で選択状態を表現する（リストへ focus を移さない）。↓/↑・Esc・click・footer の挙動は catalog ⑮ D6 を正とする
@@ -907,6 +907,7 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 
 | 日付 | 内容 | 担当 |
 |------|------|------|
+| 2026-12-23 | 色・書体・窓の大きさ・選んだ所を新しい UI の土台に合わせた（§1 の表、§2.2、§3.5 の窓の最小 1024×680 と `preventOverflow`、§5.4 の focus ring。D-198、[Plan Packet](plans/2026-12-23-ui-foundation-colors-menu.md)） | Claude（Opus 5.6） |
 | 2026-12-03 | §6.13「文字の欄の右クリックのメニュー」（UI-CTX-D1〜D4）を新設した（WebView2 の元のメニューを `ContextMenuRequested` で文字の欄の 4 項目に絞り、欄の外では出さない。owner の決定 TD-905・TD-984・TD-1030・TD-1031・TD-1034〜TD-1039。context-menu の実装、PR #309。D-184） | Claude（Opus 5.5） |
 | 2026-12-02 | §2.5 の D-052 に C28（`wholesalerSave`。問屋の追加・変更）を足した（翌年の仕入れ、PR #316、D-178。[Plan Packet](plans/2026-11-30-stocktake-next-year-purchases.md)） | Claude（Fable 5.2） |
 | 2026-12-02 | §2.5 の D-052 の C26 に C8 の key のうち C10 と重ならないものを足し（entry と handler の数は変わらない）、UI-USW-D5 の 4 の `sd-bulk-import` の文と表の下の段落を、一括が日報と商品別の売上（Z004）を 1 つずつ確定する形に直した（z004-sd-bulk-b の実装、PR #310。[Plan Packet](plans/2026-11-26-z004-sd-bulk-b.md)） | Claude（Opus 5.5） |

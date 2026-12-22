@@ -16,7 +16,7 @@
 
 ## 78.1 位置付け（SPEC-SUP-D1 / SPEC-SUP-D2 / SPEC-SUP-D10）
 
-UI-15 は、漸進追加で生じた表記揺れや同一メーカー/ブランドの重複を是正する operator-facing 画面である。route は `/settings/suppliers`、route file は `src/routes/settings/suppliers.tsx`、画面本体は `src/features/suppliers/SupplierManagementPage.tsx` とする。サイドバーの「システム管理」エリアから到達する。
+UI-15 は、漸進追加で生じた表記揺れや同一メーカー/ブランドの重複を是正する operator-facing 画面である。route は `/settings/suppliers`、route file は `src/routes/settings/suppliers.tsx`、画面本体は `src/features/suppliers/SupplierManagementPage.tsx` とする。サイドバーの見出しの無い組の「取引先管理」から到達する。
 
 取引先の単独削除は提供しない。重複は統合で解消し、約 80 社の事前一括投入も本画面では扱わない。追加導線は REQ-106、改名・統合は REQ-107 の要求正本に従う。問屋（納品書を出す仕入先）は取引先（メーカー/ブランド）とは別の master で、同じ画面の「問屋」の節で登録・修正する（§78.7a、REQ-108、[D-178](../decision-log.md)。D-075 (6) の「問屋は持たない」を改めた）。
 
@@ -32,7 +32,7 @@ UI-15 は、漸進追加で生じた表記揺れや同一メーカー/ブラン�
 | SPEC-SUP-D6 | 統合は「残す側の選択」→「影響件数 + 不可逆性の最終確認」の 2 段階にする。 | 別実体を誤統合した場合の自動復元手段がない。 |
 | SPEC-SUP-D7 | rename は D-052 C21、merge は C22 の invalidation 契約を後続実装で追加する。 | UI-01b、UI-14、UI-15 の取引先名や products 系一覧を stale にしない。 |
 | SPEC-SUP-D8 | 新規 wire は rename / merge / usage 付き一覧の 3 command。既存 list / create wire は変更しない。 | 既存画面を壊さず UI-15 に必要な境界だけを追加する。 |
-| SPEC-SUP-D9 | navigation system エリアに `ui-15` を登録し、route 到達テストを持つ。 | route 実装だけ存在して operator が到達できない failure class を防ぐ。 |
+| SPEC-SUP-D9 | navigation の見出しの無い組（`main`）に `ui-15` を登録し、route 到達テストを持つ。 | route 実装だけ存在して operator が到達できない failure class を防ぐ。 |
 | SPEC-SUP-D11 | 取引先追加の成功時は DSR-19 に適合する完了 toast を出し、返された取引先と追加操作の完了を示す。 | 改名・統合には完了通知がある一方、追加だけ通知がなく、同じ管理画面内の操作結果が非対称だった。 |
 | SPEC-SUP-D12（REQ-108 / D-178） | 取引先の一覧の下に「問屋」の節を置き、問屋の名前と「年内の境」を追加・修正する（§78.7a）。名前の検査は SPEC-SUP-D3 と同じ（trim・空の拒否・同名の拒否）。統合・削除・一覧の取込みは持たない。 | 年末の棚卸しの評価で、請求が翌年になる仕入れを問屋の締めで分ける（ADR SPEC-STK-CNT-D6 の「翌年の分」）。問屋は数が少なく（店が用意する対応表を見て画面から入れる。owner の決定 TD-1008 の O1-4）、取込みの機能は要らない。別の画面にしないのは、仕入先の master の保守を 1 か所で済ませるため。 |
 
@@ -152,7 +152,7 @@ UI-15 の追加成功は自画面一覧の再取得だけを行い、既存 crea
 - Tauri 3 command に `#[tauri::command]` / `#[specta::specta]` を対で付け、`collect_commands!` / `generate_handler!` へ登録する
 - `cd src-tauri && cargo run --bin generate_bindings` で bindings を再生成し、差分が新規 3 command + BIZ 所有 DTO 2 種の追加と既存 export 不変であることを確認する
 - route file を追加し、`npm run generate:routes` で route tree を再生成する
-- `src/config/navigation.ts` のシステム管理エリアに `id: "ui-15"` / `to: "/settings/suppliers"` / `status: "active"` の entry を追加する
+- `src/config/navigation.ts` の見出しの無い組（`main`）に `id: "ui-15"` / `to: "/settings/suppliers"` / `status: "active"` の entry を追加する
 - `navigation.test.ts` に REQ-107 を付け、サイドバーから `/settings/suppliers` へ到達できる test を追加する
 - RTL / Rust tests は REQ-106 / REQ-107 / SPEC-SUP-D1〜D10 を紐付け、追加、改名、統合、usage 件数、失敗時入力保持、C21/C22 invalidation を検証する
 - 後続 R3 の RTL は SPEC-SUP-D11 を紐付け、追加成功時の完了 toast と DSR-19 の duration / toast id 基準を検証する
@@ -161,7 +161,7 @@ UI-15 の追加成功は自画面一覧の再取得だけを行い、既存 crea
 ## 78.11 テスト観点
 
 - SPEC-SUP-D1 / SPEC-SUP-D10: 単独削除 action がなく、Deferred 境界が維持される
-- SPEC-SUP-D2 / D9: システム管理 navigation から UI-15 に到達し、名前検索 input・scroll 一覧・name 昇順・商品件数・入庫記録件数・追加導線が表示される。名前検索で取得済み一覧を絞り込める
+- SPEC-SUP-D2 / D9: サイドバーの「取引先管理」から UI-15 に到達し、名前検索 input・scroll 一覧・name 昇順・商品件数・入庫記録件数・追加導線が表示される。名前検索で取得済み一覧を絞り込める
 - SPEC-SUP-D3 / D5: trim、空文字、同値 no-op、他行との同名衝突、updated_at / operation_log の契約が成立する
 - SPEC-SUP-D4: products と receiving_records の両参照を付け替えて source を削除し、途中失敗は transaction 全体を rollback する
 - SPEC-SUP-D6: 統合が 2 段階で、影響件数、source が一覧から削除されること、商品・入庫記録が target へ引き継がれること、不可逆性の各文言を省略できない
