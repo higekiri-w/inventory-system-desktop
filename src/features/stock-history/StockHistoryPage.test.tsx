@@ -50,6 +50,7 @@ vi.mock("@/lib/bindings", () => ({
     listRecheckProducts: vi.fn(),
     listInventoryRecords: vi.fn(),
     listDepartments: vi.fn(),
+    listMovements: vi.fn(),
   },
 }));
 
@@ -269,6 +270,19 @@ async function goTo(router: AppRouter, href: string) {
   });
 }
 
+/** 応答を止める。返す関数を呼ぶと、止めていた応答が届く */
+function hold(name: keyof typeof gates): () => Promise<void> {
+  let release: () => void = () => undefined;
+  gates[name] = new Promise((resolve) => {
+    release = resolve;
+  });
+  return async () => {
+    gates[name] = undefined;
+    release();
+    await settle();
+  };
+}
+
 /** 止めていない応答が画面に届き、読み直しと位置の動きが終わるのを待つ */
 async function settle() {
   await act(async () => {
@@ -280,8 +294,13 @@ function currentRow(): HTMLElement | null {
   return listBox().querySelector<HTMLElement>('tr[aria-current="true"]');
 }
 
+/** 行の商品名の button の、読み上げの名（「商品名 日 何があったか」）の始まり */
+function rowName(name: string): RegExp {
+  return new RegExp(`^${name} `);
+}
+
 function rowButton(name: string, index = 0): HTMLElement {
-  return within(listBox()).getAllByRole("button", { name })[index];
+  return within(listBox()).getAllByRole("button", { name: rowName(name) })[index];
 }
 
 /** 一覧の行の商品名を、表の順に */
@@ -343,6 +362,15 @@ beforeEach(() => {
     status: "ok",
     data: { items: [], total_count: 0, page: 1, per_page: 50 },
   });
+  vi.mocked(commands.listMovements).mockImplementation((query) => {
+    const items = db.rows
+      .filter((row) => row.product_code === query.product_code)
+      .map(({ item }) => item);
+    return Promise.resolve({
+      status: "ok",
+      data: { items, total_count: items.length, page: 1, per_page: query.per_page },
+    });
+  });
 });
 
 afterEach(() => {
@@ -354,17 +382,21 @@ describe("StockHistoryPage 行って戻る (UI-06d-D7 / REQ-207)", () => {
     db.rows = Array.from({ length: 60 }, (_, index) => movementRow(index + 1));
     const { user, router, history } = await renderApp("/inventory/history?kind=received&page=2");
     // 2 ページ目は 商品031〜商品060
-    await screen.findByRole("button", { name: "商品031" });
+    await screen.findByRole("button", { name: rowName("商品031") });
     await settle();
     const reads = listStockHistory.mock.calls.length;
     expect(isInView(listBox().querySelectorAll("tbody tr")[20])).toBe(false);
 
     // A を選ぶ → 下げて B を選ぶ → 上げて A を選び直す。一覧は動かず、読み直さず、履歴も増えない
     scrollList(700);
+    // 高さが足りない窓では、画面全体（main）も動いている
+    const main = screen.getByRole("main");
+    main.scrollTop = 50;
     await user.click(rowButton("商品051"));
     await settle();
     expect(currentRow()).toHaveTextContent("商品051");
     expect(listBox().scrollTop).toBe(700);
+    expect(main.scrollTop).toBe(50);
     scrollList(840);
     await user.click(rowButton("商品058"));
     await settle();
@@ -397,7 +429,7 @@ describe("StockHistoryPage 行って戻る (UI-06d-D7 / REQ-207)", () => {
 
     // 左のメニューから入ると始めからになる
     await user.click(screen.getByRole("link", { name: "在庫の履歴" }));
-    await screen.findByRole("button", { name: "商品001" });
+    await screen.findByRole("button", { name: rowName("商品001") });
     await settle();
     expect(router.state.location.href).toBe("/inventory/history");
     expect(currentRow()).toHaveTextContent("商品001");
@@ -416,6 +448,25 @@ describe("StockHistoryPage 行って戻る (UI-06d-D7 / REQ-207)", () => {
     expect(router.state.location.search).toEqual({ q: "商品", selected: "movement-1" });
     expect(currentRow()).toHaveTextContent("商品001");
     expect(shownNames()[0]).toBe("商品099");
+  });
+
+  it("UI-06d-D7・D8: 前に読んだ一覧に無い行を選んで入っても、読み終えるまで「ありません」と言わず、読み終えたら見える所に出す", async () => {
+    db.rows = Array.from({ length: 20 }, (_, index) => movementRow(index + 1));
+    const { router } = await renderApp();
+    await screen.findByRole("button", { name: rowName("商品001") });
+    await goTo(router, "/inventory/records");
+    // 見ていない間に、下のほうへ 1 件入る
+    db.rows.push(movementRow(99));
+    const release = hold("history");
+    await goTo(router, "/inventory/history?selected=movement-99");
+    await settle();
+
+    expect(shownNames()).toHaveLength(20);
+    expect(screen.queryByText("選んでいた記録は、この一覧にありません。")).toBeNull();
+    await release();
+    const row = currentRow();
+    expect(row).toHaveTextContent("商品099");
+    expect(row !== null && rowTop(row) > BOX_HEIGHT && isInView(row)).toBe(true);
   });
 });
 
@@ -551,9 +602,11 @@ describe("StockHistoryPage 取り消して戻る (UI-06d-D5・D8・D10 / REQ-208
       await goBack(user);
       expect(listStockHistory.mock.calls.length).toBeGreaterThan(reads[0]);
       expect(getStockDetail.mock.calls.length).toBeGreaterThan(reads[1]);
-      // 前に読んだ結果は出たまま
+      // 前に読んだ一覧は出たままにし、前に読んだ在庫は出さない
       expect(shownNames()).toHaveLength(4);
-      expect(currentStock()).toHaveTextContent("15 個");
+      expect(currentStock().textContent).toBe(
+        held.some((name) => name === "stock") ? "今の在庫" : "今の在庫15 個",
+      );
 
       await user.click(screen.getByRole("link", { name: "入庫記録 #12 を開く" }));
       gates = {};
@@ -581,15 +634,66 @@ describe("StockHistoryPage 取り消して戻る (UI-06d-D5・D8・D10 / REQ-208
       expect(currentStock()).toHaveTextContent("10 個");
     },
   );
+
+  it("UI-06d-D10: 履歴だけを読み直している間は、前の行を残して「読み直しています…」と言う", async () => {
+    const { user } = await renderApp();
+    await user.click(await screen.findByRole("link", { name: "入庫記録 #12 を開く" }));
+    await cancelRecord(user);
+    await screen.findByText("この記録は取消済みです");
+    const release = hold("history");
+    await goBack(user);
+
+    expect(shownNames()).toHaveLength(4);
+    expect(screen.getByRole("status").textContent).toBe("読み直しています…");
+    expect(currentStock().textContent).toBe("今の在庫10 個");
+    await release();
+    expect(shownNames()).toEqual(["商品A", "商品B"]);
+    expect(screen.getByRole("status")).toHaveTextContent("全 2 件");
+  });
+
+  it("UI-06d-D10: 今の在庫だけを読み直している間は、前に読んだ数を出さない", async () => {
+    const { user } = await renderApp();
+    await user.click(await screen.findByRole("link", { name: "入庫記録 #12 を開く" }));
+    await cancelRecord(user);
+    await screen.findByText("この記録は取消済みです");
+    const release = hold("stock");
+    await goBack(user);
+
+    expect(screen.getByRole("status")).toHaveTextContent("全 2 件");
+    await user.click(rowButton("商品A"));
+    await settle();
+    expect(currentStock().textContent).toBe("今の在庫");
+    await release();
+    expect(currentStock().textContent).toBe("今の在庫10 個");
+  });
+
+  it("UI-06d-D10: 商品別の在庫変動履歴で読みかけた在庫が取り消した後に届いても、取り消した後の数を出す", async () => {
+    const { user, router } = await renderApp();
+    await settle();
+    // B の在庫は、商品別の画面で初めて読む。DB は読み終えたが、応答だけが止まっている
+    const release = hold("stock");
+    await goTo(router, "/stock/P-B/movements");
+    await screen.findByRole("heading", { level: 1, name: "在庫変動履歴" });
+    await user.click((await screen.findAllByRole("link", { name: "入庫記録 #12" }))[0]);
+    await cancelRecord(user);
+    await screen.findByText("この記録は取消済みです");
+    gates = {};
+    await goTo(router, "/inventory/history?selected=count-8");
+    await settle();
+    await release();
+
+    expect(shownNames()).toEqual(["商品A", "商品B"]);
+    expect(currentStock().textContent).toBe("今の在庫20 個");
+  });
 });
 
 function rowButtonCount(name: string): number {
-  return within(listBox()).queryAllByRole("button", { name }).length;
+  return within(listBox()).queryAllByRole("button", { name: rowName(name) }).length;
 }
 
 describe("StockHistoryPage 条件 (UI-06d-D1 / REQ-303)", () => {
   it("StockHistoryPage: 条件を query に写し、操作ごとに URL の表のとおり変える", async () => {
-    // 毛糸 40 件（2 ページ）。20 件目だけ商品 P-X で、ほかの動きも 25 件ある
+    // 仕入れた記録が 40 件（2 ページ）あり、その 36 件目だけが商品 P-X。P-X には、ほかに売れた記録が 24 件ある
     const target = { product_code: "P-X", product_name: "毛糸 的" };
     db.rows = [
       ...Array.from({ length: 40 }, (_, index) =>
@@ -598,16 +702,16 @@ describe("StockHistoryPage 条件 (UI-06d-D1 / REQ-303)", () => {
           ...(index === 35 ? target : {}),
         }),
       ),
-      ...Array.from({ length: 25 }, (_, index) =>
+      ...Array.from({ length: 24 }, (_, index) =>
         movementRow(index + 101, { ...target, group: "sold", date: "2026-12-10" }),
       ),
     ];
     // P-X の 1 商品だけの一覧でも、選んだ行が先頭から見えない所に来るようにする
-    db.rows = [...db.rows.slice(40, 64), ...db.rows.slice(0, 40)];
+    db.rows = [...db.rows.slice(40), ...db.rows.slice(0, 40)];
     const { user, router } = await renderApp();
     const lastQuery = () => listStockHistory.mock.lastCall?.[0];
     const search = () => router.state.location.search;
-    await screen.findAllByRole("button", { name: "毛糸 的" });
+    await screen.findAllByRole("button", { name: rowName("毛糸 的") });
     // 期間の終わりは切らない（先の日付で入れた記録も見える）
     expect(lastQuery()).toEqual({
       product_code: null,
@@ -683,7 +787,8 @@ describe("StockHistoryPage 条件 (UI-06d-D1 / REQ-303)", () => {
     expect(search()).toEqual({ period: "all", product: "P-X", selected: "movement-36" });
     expect(lastQuery()).toMatchObject({ product_code: "P-X", keyword: null, group: null, page: 1 });
     expect(screen.queryByRole("searchbox", { name: "商品名か番号" })).toBeNull();
-    expect(screen.getByText("毛糸 的 だけを見ています")).toHaveFocus();
+    expect(screen.getByText("毛糸 的 だけを見ています")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "すべての商品に戻す" })).toHaveFocus();
     expect(shownNames()).toHaveLength(25);
     const chosen = currentRow();
     expect(chosen !== null && rowTop(chosen) > BOX_HEIGHT && isInView(chosen)).toBe(true);
@@ -700,6 +805,134 @@ describe("StockHistoryPage 条件 (UI-06d-D1 / REQ-303)", () => {
     await user.click(screen.getByRole("button", { name: "この商品だけを見る" }));
     await settle();
     expect(search()).toEqual({ product: "P-X", selected: "movement-101" });
+  });
+
+  it("UI-06d: 「この商品だけを見る」は、画面に出ている期間を変えない", async () => {
+    db.rows = [movementRow(1), movementRow(2)];
+    const { user, router } = await renderApp("/inventory/history?q=%E5%95%86%E5%93%81&period=all");
+    const lastQuery = () => listStockHistory.mock.lastCall?.[0];
+    const period = () => screen.getByRole("combobox", { name: "期間" });
+    await screen.findByRole("button", { name: rowName("商品001") });
+    expect(period()).toHaveTextContent("すべて");
+    // 検索語を消すと「すべて」は選べなくなり、30 日に戻る
+    await user.clear(screen.getByRole("searchbox", { name: "商品名か番号" }));
+    await user.keyboard("{Enter}");
+    await settle();
+    expect(period()).toHaveTextContent("30日");
+
+    await user.click(screen.getByRole("button", { name: "この商品だけを見る" }));
+    await settle();
+    expect(period()).toHaveTextContent("30日");
+    expect(lastQuery()).toMatchObject({ product_code: "P-001", date_from: "2026-11-23" });
+
+    // 選んだ月も変えない
+    await goTo(router, "/inventory/history?period=month&month=2026-11");
+    await user.click(await screen.findByRole("button", { name: "この商品だけを見る" }));
+    await settle();
+    expect(period()).toHaveTextContent("月を選ぶ");
+    expect(lastQuery()).toMatchObject({ product_code: "P-001", date_from: "2026-11-01" });
+  });
+
+  it("UI-06d: 検索語は先頭の 100 字で探し、欄の字も同じにする", async () => {
+    const { user, router } = await renderApp();
+    const box = () => screen.getByRole<HTMLInputElement>("searchbox", { name: "商品名か番号" });
+    const keyword = () => listStockHistory.mock.lastCall?.[0].keyword;
+    const hundred = "あ".repeat(100);
+    const enter = async (text: string) => {
+      await user.clear(box());
+      await user.click(box());
+      await user.paste(text);
+      await user.keyboard("{Enter}");
+      await settle();
+    };
+
+    await enter(`${"い".repeat(99)}う`);
+    expect(keyword()).toBe(`${"い".repeat(99)}う`);
+    expect(box().value).toBe(`${"い".repeat(99)}う`);
+
+    await enter(`${hundred}う`);
+    expect(keyword()).toBe(hundred);
+    expect(router.state.location.search).toEqual({ q: hundred });
+    expect(box().value).toBe(hundred);
+    expect(box()).toHaveFocus();
+
+    // Enter を押さずに足した 101 字目も、欄に残らない（探している字は変わらない）
+    await user.type(box(), "え");
+    expect(box().value).toBe(`${hundred}え`);
+    await waitFor(() => {
+      expect(box().value).toBe(hundred);
+    });
+    expect(keyword()).toBe(hundred);
+    expect(box()).toHaveFocus();
+  });
+});
+
+describe("StockHistoryPage キーボード (UI-06d-D9 / UI_TECH_STACK §5.2・§5.4)", () => {
+  it("StockHistoryPage: 一覧の Tab の止まり先は 1 つで、上下・Home・End で行を選び、見える所へ動かす", async () => {
+    db.rows = Array.from({ length: 40 }, (_, index) => movementRow(index + 1));
+    const { user, router, history } = await renderApp();
+    await screen.findByRole("button", { name: rowName("商品001") });
+    await settle();
+    const stops = () =>
+      [...listBox().querySelectorAll<HTMLElement>("tbody button")]
+        .filter((node) => node.tabIndex === 0)
+        .map((node) => node.textContent);
+    const expectAt = (name: string, selected: string) => {
+      expect(router.state.location.search).toEqual({ selected });
+      expect(rowButton(name)).toHaveFocus();
+      expect(rowButton(name)).toHaveAttribute("aria-current", "true");
+      expect(listBox().querySelectorAll('button[aria-current="true"]')).toHaveLength(1);
+      expect(stops()).toEqual([name]);
+      const row = currentRow();
+      expect(row).toHaveTextContent(name);
+      expect(row !== null && isInView(row)).toBe(true);
+    };
+
+    // まだ選んでいなければ、先頭の行に止まる
+    expect(stops()).toEqual(["商品001"]);
+    act(() => {
+      rowButton("商品001").focus();
+    });
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    await settle();
+    expectAt("商品003", "movement-3");
+    await user.keyboard("{ArrowUp}");
+    await settle();
+    expectAt("商品002", "movement-2");
+    await user.keyboard("{End}");
+    await settle();
+    expectAt("商品030", "movement-30");
+    await user.keyboard("{ArrowDown}");
+    await settle();
+    expectAt("商品030", "movement-30");
+    await user.keyboard("{Home}");
+    await settle();
+    expectAt("商品001", "movement-1");
+    expect(history.length).toBe(1);
+
+    // 次の Tab は、残りの行を通らずに一覧の外へ出る
+    await user.tab();
+    expect(document.activeElement?.closest("tbody")).toBeNull();
+
+    // 選んだ行が一覧に無ければ、先頭の行に止まる
+    await goTo(router, "/inventory/history?selected=movement-99");
+    await settle();
+    expect(stops()).toEqual(["商品001"]);
+  });
+
+  it("StockHistoryPage: 行の button の名に日と「何があったか」が入り、右の欄に名がある", async () => {
+    db.rows = [
+      movementRow(1, { product_name: "商品A", group: "sold" }),
+      countRow(1, 3, { product_name: "商品A", date: "2025-12-10" }),
+    ];
+    await renderApp();
+    await screen.findByRole("button", { name: "商品A 12月20日 売れた" });
+    expect(
+      screen.getByRole("button", { name: "商品A 2025年12月10日 数を直した" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "選んだ記録" })).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("商品A");
   });
 });
 
@@ -818,19 +1051,19 @@ describe("StockHistoryPage 読めないとき (UI-06d-D6・D10)", () => {
       await gates.history;
     });
     gates = {};
-    await screen.findByRole("button", { name: "商品001" });
+    await screen.findByRole("button", { name: rowName("商品001") });
     expect(status).toHaveTextContent("全 40 件のうち 1〜30 件を表示（1 / 2 ページ）");
 
     // 絞り込みで 0 件
     await user.type(screen.getByRole("searchbox", { name: "商品名か番号" }), "無い品{Enter}");
     await user.click(await screen.findByRole("button", { name: "絞り込みを解除" }));
-    await screen.findByRole("button", { name: "商品001" });
+    await screen.findByRole("button", { name: rowName("商品001") });
     expect(router.state.location.href).toBe("/inventory/history");
 
     // 範囲の外のページ
     await goTo(router, "/inventory/history?page=9");
     await user.click(await screen.findByRole("button", { name: "最初のページへ" }));
-    await screen.findByRole("button", { name: "商品001" });
+    await screen.findByRole("button", { name: rowName("商品001") });
     expect(router.state.location.href).toBe("/inventory/history");
 
     // 一度読めた後の読み直しの失敗: 前に読んだ行も右の中身も出さない
@@ -849,13 +1082,47 @@ describe("StockHistoryPage 読めないとき (UI-06d-D6・D10)", () => {
       Promise.resolve({ status: "ok", data: searchRows(query) }),
     );
     await user.click(retry);
-    await screen.findByRole("button", { name: "商品001" });
+    await screen.findByRole("button", { name: rowName("商品001") });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    {
+      search: "?q=x",
+      title: "この期間に在庫の動きはありません",
+      next: "期間を「すべて」にすると、もっと前の動きも探せます",
+    },
+    {
+      search: "?product=x&period=month",
+      title: "この期間に在庫の動きはありません",
+      next: "期間を「すべて」にすると、もっと前の動きも探せます",
+    },
+    {
+      search: "?kind=sold",
+      title: "この期間に在庫の動きはありません",
+      next: "期間を長くするか、前の月を選んでください",
+    },
+    {
+      search: "?q=x&period=all",
+      title: "在庫の動きはありません",
+      next: "検索語か「何があったか」を変えてください",
+    },
+    {
+      search: "?product=x&period=all",
+      title: "在庫の動きはありません",
+      next: "「何があったか」を変えてください",
+    },
+  ])("UI-06d: 0 件（$search）では、期間の中だけの話かを分け、次の一手を出す", async (example) => {
+    await renderApp(`/inventory/history${example.search}`);
+    expect(await screen.findByRole("heading", { level: 3, name: example.title })).toBeVisible();
+    expect(screen.getByText(example.next)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "絞り込みを解除" })).toBeInTheDocument();
   });
 
   it("UI-06d: 絞り込んでいないときの 0 件には、解除を出さない", async () => {
     await renderApp();
-    expect(await screen.findByText("在庫の動きはありません")).toBeInTheDocument();
+    expect(await screen.findByText("この期間に在庫の動きはありません")).toBeInTheDocument();
+    expect(screen.getByText("期間を長くするか、前の月を選んでください")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("0 件");
     expect(screen.queryByRole("button", { name: "絞り込みを解除" })).toBeNull();
   });

@@ -4,6 +4,7 @@ import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-rout
 import { describe, expect, it } from "vitest";
 
 import {
+  cutKeyword,
   formatHistoryDay,
   normalizeStockHistorySearch,
   stockHistorySearchSchema,
@@ -62,6 +63,17 @@ describe("stock-history search (UI-06d / REQ-303)", () => {
     expect(
       stockHistorySearchSchema.parse(defaultParseSearch(defaultStringifySearch(search))),
     ).toEqual(search);
+  });
+
+  it("UI-06d: 検索語は先頭の 100 字で切り、2 つで 1 字の片割れを残さない", () => {
+    expect(cutKeyword("あ".repeat(100))).toBe("あ".repeat(100));
+    expect(cutKeyword("あ".repeat(101))).toBe("あ".repeat(100));
+    // 「𠮷」は UTF-16 で 2 つ分
+    expect(cutKeyword(`${"あ".repeat(98)}𠮷い`)).toBe(`${"あ".repeat(98)}𠮷`);
+    expect(cutKeyword(`${"あ".repeat(99)}𠮷`)).toBe("あ".repeat(99));
+    // 切った後の字は、URL の schema を必ず通る
+    expect(stockHistorySearchSchema.parse({ q: cutKeyword("あ".repeat(101)) }).q).toHaveLength(100);
+    expect(stockHistorySearchSchema.parse({ q: "あ".repeat(101) }).q).toBeUndefined();
   });
 
   it("UI-06d: 期間の「すべて」は商品か検索語があるときだけ効き、空白だけの検索語は無いのと同じ", () => {

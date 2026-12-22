@@ -42,8 +42,18 @@ const DEFAULT_PERIOD: StockHistoryPeriod = "30days";
 /** 1 ページの行の数（BIZ の上限。UI-06d-D6） */
 const PER_PAGE = 200;
 
+/** 検索語の長さの上限（UTF-16 の数え方） */
+const KEYWORD_MAX = 100;
+
+/** 検索語を上限で切る。上限をまたぐ「𠮷」のような字は、片割れを残さず落とす */
+export function cutKeyword(keyword: string): string {
+  return keyword.length <= KEYWORD_MAX
+    ? keyword
+    : keyword.slice(0, KEYWORD_MAX).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 export const stockHistorySearchSchema = z.object({
-  q: utf16String({ max: 100 }).optional().catch(undefined),
+  q: utf16String({ max: KEYWORD_MAX }).optional().catch(undefined),
   kind: z.enum(STOCK_HISTORY_GROUPS).optional().catch(undefined),
   period: z.enum(STOCK_HISTORY_PERIODS).optional().catch(undefined),
   month: z

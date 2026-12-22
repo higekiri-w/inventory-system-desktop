@@ -1736,6 +1736,38 @@ mod tests {
     }
 
     #[test]
+    fn test_list_stock_history_req303_date_range_includes_both_ends() {
+        // REQ-303 / UI-06d-D1: 期間は始まりと終わりの日を含み、変動も計数も翌日の行は出ない
+        let conn = setup_db();
+        seed_product_with_stock(&conn, "SH-8", 0, "pcs");
+        let mut expected = Vec::new();
+        for date in [D1, D2, "2026-10-03"] {
+            let at = format!("{date}T09:00:00");
+            let movement =
+                insert_history_movement(&conn, "SH-8", "disposal", -1, None, date, None, &at);
+            let count = insert_history_count(&conn, "SH-8", 1, false, date, None, &at, None);
+            if date != "2026-10-03" {
+                expected.extend([("m", movement), ("c", count)]);
+            }
+        }
+
+        let result = list_stock_history(
+            &conn,
+            &StockHistoryQuery {
+                date_from: Some(D1.to_string()),
+                date_to: Some(D2.to_string()),
+                ..stock_history_query()
+            },
+        )
+        .unwrap();
+        let mut ids = row_ids(&result.items);
+        ids.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(ids, expected);
+        assert_eq!(result.total_count, 4);
+    }
+
+    #[test]
     fn test_list_stock_history_req303_pages_cover_every_row_once() {
         // REQ-303 / UI-06d-D6（T5）: 全ページを足すと、1 ページで読んだ並びと同じ。総数に計数も入る
         let conn = setup_db();

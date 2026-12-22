@@ -28,7 +28,7 @@ export function useStockHistory(query: StockHistoryQuery) {
 
 export function useCurrentStock(productCode: string) {
   return useQuery({
-    queryKey: queryKeys.stockMovements.product(productCode),
+    queryKey: queryKeys.stockMovements.currentStock(productCode),
     queryFn: async ({ signal }) => {
       const result = await unwrapResult(commands.getStockDetail(productCode), {
         source: "commands",

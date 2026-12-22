@@ -12,6 +12,7 @@ describe("WorkFrame (UI-06d-D9)", () => {
         title="在庫の履歴"
         filters={<p>絞り込み</p>}
         list={<p>左の一覧</p>}
+        detailLabel="選んだ 1 件"
         detail={<h2>右の中身</h2>}
         status="全 3 件"
       />,
@@ -22,6 +23,7 @@ describe("WorkFrame (UI-06d-D9)", () => {
     ]);
     expect(screen.getByRole("status")).toHaveTextContent("全 3 件");
     expect(screen.getByText("絞り込み")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "選んだ 1 件" })).toHaveTextContent("右の中身");
 
     const boxes = container.querySelectorAll<HTMLElement>("[data-list-scroll-container]");
     expect(boxes).toHaveLength(1);

@@ -5,7 +5,7 @@
 
 import { defaultStringifySearch, Link } from "@tanstack/react-router";
 import { PackageSearch } from "lucide-react";
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { EmptyState } from "@/components/patterns/EmptyState";
 import { Pagination, PaginationSummary } from "@/components/patterns/Pagination";
@@ -42,6 +42,7 @@ import { scrollPageToTop } from "@/lib/page-scroll";
 import { getLocalDateString } from "@/lib/request-helpers";
 import { cn } from "@/lib/utils";
 import {
+  cutKeyword,
   formatHistoryDay,
   isDefaultFilter,
   normalizeStockHistorySearch,
@@ -105,6 +106,8 @@ export function StockHistoryPage({ search, onSearchChange }: StockHistoryPagePro
       q: undefined,
       kind: undefined,
       page: undefined,
+      // 検索語を消した後の URL には、画面では 30 日と読む period=all が残る。出ている期間のほうを引き継ぐ
+      period: prev.period && normalized.period,
       product,
       selected,
     }));
@@ -173,7 +176,7 @@ export function StockHistoryPage({ search, onSearchChange }: StockHistoryPagePro
         <div className="p-4">
           <EmptyState
             icon={PackageSearch}
-            title="在庫の動きはありません"
+            {...emptyMessage(normalized)}
             action={
               isDefaultFilter(normalized) ? undefined : (
                 <Button type="button" variant="outline" onClick={resetFilters}>
@@ -204,6 +207,9 @@ export function StockHistoryPage({ search, onSearchChange }: StockHistoryPagePro
       );
   }
 
+  // 前に読んだ結果を出している間は、件数を言い切らない（UI-06d-D10）
+  if (isFetching && historyQuery.data !== undefined) status = "読み直しています…";
+
   return (
     <WorkFrame
       title="在庫の履歴"
@@ -222,6 +228,7 @@ export function StockHistoryPage({ search, onSearchChange }: StockHistoryPagePro
         />
       }
       list={list}
+      detailLabel="選んだ記録"
       detail={
         current && currentId !== undefined ? (
           <HistoryDetail
@@ -248,6 +255,25 @@ export function StockHistoryPage({ search, onSearchChange }: StockHistoryPagePro
       status={status}
     />
   );
+}
+
+/** 0 件の見出しと次の一手。期間を絞っているときは、期間の外に動きがあるかもしれない */
+function emptyMessage({ period, canReadAll, product }: NormalizedStockHistorySearch) {
+  if (period !== "all") {
+    return {
+      title: "この期間に在庫の動きはありません",
+      description: canReadAll
+        ? "期間を「すべて」にすると、もっと前の動きも探せます"
+        : "期間を長くするか、前の月を選んでください",
+    };
+  }
+  return {
+    title: "在庫の動きはありません",
+    description:
+      product === undefined
+        ? "検索語か「何があったか」を変えてください"
+        : "「何があったか」を変えてください",
+  };
 }
 
 /** 取り消した記録を見る道は、入出庫履歴の状態「取消済み」（UI-06d-D5） */
@@ -278,17 +304,22 @@ function HistoryFilters({
   onChange,
   onShowAllProducts,
 }: HistoryFiltersProps) {
+  // 切った検索語が今の q と同じだと SearchBar の value が変わらず、欄に長い字が残る。key を替えて作り直す
+  const [cutCount, setCutCount] = useState(0);
   return (
     <div className="flex flex-wrap items-end gap-3">
       {search.product === undefined ? (
         <SearchBar
+          key={cutCount}
           value={q}
           debounceMs={200}
           label="商品名か番号"
           placeholder="商品名・商品コード・JAN・メーカー品番"
           inputClassName="w-80"
           onSearchChange={(value) => {
-            onChange({ q: value === "" ? undefined : value });
+            const keyword = cutKeyword(value);
+            if (keyword !== value) setCutCount((count) => count + 1);
+            onChange({ q: keyword === "" ? undefined : keyword });
           }}
         />
       ) : (
@@ -373,16 +404,14 @@ function ProductFilter({ productCode, productName, onShowAllProducts }: ProductF
   const stockQuery = useCurrentStock(productCode);
   const name = productName ?? stockQuery.data?.product.name ?? productCode;
   // 押した「この商品だけを見る」は消えるので、focus をここへ移す（検索欄も出たときに focus を受ける）
-  const messageRef = useRef<HTMLParagraphElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    messageRef.current?.focus({ preventScroll: true });
+    buttonRef.current?.focus({ preventScroll: true });
   }, []);
   return (
     <div className="flex min-h-9 items-center gap-3">
-      <p ref={messageRef} tabIndex={-1} className="font-semibold outline-none">
-        {name} だけを見ています
-      </p>
-      <Button type="button" variant="outline" onClick={onShowAllProducts}>
+      <p className="font-semibold">{name} だけを見ています</p>
+      <Button ref={buttonRef} type="button" variant="outline" onClick={onShowAllProducts}>
         すべての商品に戻す
       </Button>
     </div>
@@ -397,9 +426,29 @@ interface HistoryTableProps {
   onSelect: (id: string) => void;
 }
 
+// 増減の「増加・減少」は共有の MovementQuantity が 12px で出す。この画面の中だけ 14px にする
+const QUANTITY_LABEL_SIZE = "[&_.text-xs]:text-sm";
+
 function HistoryTable({ rows, currentId, currentRowRef, today, onSelect }: HistoryTableProps) {
+  // Tab で止まるのは 1 行だけにする（選んだ行。無ければ先頭の行）
+  const tabStopId = currentId ?? stockHistoryRowId(rows[0]);
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const moves: Partial<Record<string, number>> = {
+      ArrowUp: index - 1,
+      ArrowDown: index + 1,
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const next = moves[event.key];
+    if (next === undefined || next < 0 || next >= rows.length) return;
+    event.preventDefault();
+    onSelect(stockHistoryRowId(rows[next]));
+    const row = event.currentTarget.closest("tbody")?.children[next];
+    row?.querySelector("button")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
   return (
-    <Table aria-label="在庫の動き" className="text-base">
+    <Table aria-label="在庫の動き" className={cn("text-base", QUANTITY_LABEL_SIZE)}>
       <TableHeader>
         <TableRow>
           <TableHead className="pl-6">日</TableHead>
@@ -415,8 +464,10 @@ function HistoryTable({ rows, currentId, currentRowRef, today, onSelect }: Histo
           const isCurrent = id === currentId;
           const { business_date: date, movement, count } = row.item;
           const isSameDay = index > 0 && rows[index - 1].item.business_date === date;
+          const day = formatHistoryDay(date, today);
+          const group = STOCK_HISTORY_GROUP_LABELS[row.group];
           return (
-            // 押したのが行のどこでも選べる。キーボードは商品名の button から入り、click が行へ届く
+            // 行のどこを押しても選べる。キーボードは商品名の button から入り、click が行へ届く
             <TableRow
               key={id}
               ref={isCurrent ? currentRowRef : undefined}
@@ -431,14 +482,19 @@ function HistoryTable({ rows, currentId, currentRowRef, today, onSelect }: Histo
               }}
             >
               <TableCell className="pl-6 tabular-nums">
-                <span className={isSameDay ? "sr-only" : undefined}>
-                  {formatHistoryDay(date, today)}
-                </span>
+                <span className={isSameDay ? "sr-only" : undefined}>{day}</span>
               </TableCell>
               <TableCell className="min-w-48 whitespace-normal">
                 <Button
                   type="button"
                   variant="ghost"
+                  tabIndex={id === tabStopId ? 0 : -1}
+                  aria-current={isCurrent ? "true" : undefined}
+                  // 同じ商品の行が並んでも、button だけをたどって区別できるようにする
+                  aria-label={`${row.product_name} ${day} ${group}`}
+                  onKeyDown={(event) => {
+                    handleKeyDown(event, index);
+                  }}
                   className={cn(
                     "h-auto w-full justify-start px-1 py-1 text-left text-base whitespace-normal hover:bg-transparent",
                     isCurrent ? "font-bold" : "font-normal",
@@ -447,7 +503,7 @@ function HistoryTable({ rows, currentId, currentRowRef, today, onSelect }: Histo
                   {row.product_name}
                 </Button>
               </TableCell>
-              <TableCell>{STOCK_HISTORY_GROUP_LABELS[row.group]}</TableCell>
+              <TableCell>{group}</TableCell>
               <TableCell>
                 {movement ? (
                   <MovementQuantity quantity={movement.quantity} unit={row.stock_unit} />
@@ -459,7 +515,7 @@ function HistoryTable({ rows, currentId, currentRowRef, today, onSelect }: Histo
                 {movement ? formatStockDisplay(movement.stock_after, row.stock_unit) : null}
                 {count ? (
                   <>
-                    <span className="mr-2 text-xs text-muted-foreground">記録した数</span>
+                    <span className="mr-2 text-sm text-muted-foreground">記録した数</span>
                     {formatStockDisplay(count.count_value, row.stock_unit)}
                   </>
                 ) : null}
@@ -476,7 +532,7 @@ interface HistoryDetailProps {
   row: StockHistoryRow;
   today: string;
   returnTo: string;
-  /** もう 1 つの商品に絞っているときは渡さない */
+  /** すでに商品を 1 つに絞っているときは渡さない */
   onShowOnlyProduct: (() => void) | undefined;
 }
 
@@ -489,7 +545,12 @@ function HistoryDetail({ row, today, returnTo, onShowOnlyProduct }: HistoryDetai
         <h2 className="text-xl font-semibold break-words">{row.product_name}</h2>
         <p className="font-mono text-sm break-all text-muted-foreground">{row.product_code}</p>
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 [&>dt]:text-muted-foreground">
+      <dl
+        className={cn(
+          "grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 [&>dt]:text-muted-foreground",
+          QUANTITY_LABEL_SIZE,
+        )}
+      >
         <dt>日</dt>
         <dd>{formatHistoryDay(date, today)}</dd>
         <dt>何があったか</dt>
@@ -531,7 +592,7 @@ function HistoryDetail({ row, today, returnTo, onShowOnlyProduct }: HistoryDetai
   );
 }
 
-/** 今の在庫。読み直しに失敗したときは、前に読んだ数を出さない（UI-06d-D4・D10） */
+/** 今の在庫。読み直している間と、読み直しに失敗したときは、前に読んだ数を出さない（UI-06d-D4・D10） */
 function CurrentStock({ productCode }: { productCode: string }) {
   const { data, isError, isFetching, refetch } = useCurrentStock(productCode);
   return (
@@ -551,7 +612,7 @@ function CurrentStock({ productCode }: { productCode: string }) {
             今の在庫をもう一度読む
           </Button>
         </>
-      ) : data === undefined ? (
+      ) : isFetching || data === undefined ? (
         <Skeleton className="h-8 w-32" />
       ) : (
         <>
