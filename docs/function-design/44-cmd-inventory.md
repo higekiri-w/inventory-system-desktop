@@ -986,7 +986,7 @@ struct MovementSourceLink {
 - 出力: `kind` は generated literal union（D-061）。`settlement_no` は Z004 の movement の精算回数と、fresh な計数の保存の時点の精算回数（無ければ None）で、ほかは None（画面が「日付」の列に「（精算 {n}）」を付けるのは Z004 の movement の行だけで、fresh な計数の `settlement_no` は並びの鍵にだけ使う。[66](66-ui-stock-movements.md)）。`saved_at` は movement の `created_at` か計数の `counted_at`（どちらも PC の時刻の `%Y-%m-%dT%H:%M:%S`）。`stock_unit` は計数の商品の今の単位で、画面は計数の値をこの単位で描く（商品情報の取得〈`get_stock_detail`〉だけが失敗しても、長さの商品の計数 450 を「4.5 m」と出せる。[66](66-ui-stock-movements.md) の UI-06c-D3 の部分障害）。計数の `source` は label「棚卸し #{id}」、route `/stocktake/records/{id}`（§23.10 の source の解決の棚卸しの行と同じ）。`MovementRecord` の形は変えない（並びの鍵は履歴の行が持つ）。`total_count` は絞り込みの後の movement と計数の合計。
 - 並び: ADR SPEC-STK-CNT-D1 の鍵 `(business_date, phase, settlement_no, after_settlement)` の降順（新しい順）。movement は、Z004（`settlement_no` を持つ）が `(d_n, 1, n, 0)`、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）が `(D, 0, NULL, -1)`、ほかが `(D, 0, NULL, 0)`。計数は、既定が `(D, 0, NULL, 0)`、fresh が `(T, 1, n, 1)`（n が NULL なら 3 つ目を -1 とみなす）。鍵の同じ行は、`saved_at`、movement を計数より前、id の順を昇順に足して全順序にし、全体を逆にする。鍵は表示の順にだけ使い、計数に入っているかを示さない（ADR D1）。`stock_after` は保存した時点の写しのまま並べ直さない（65）。
 - 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。計数は消さない記録なので全部出す。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
-- 合成の置き場: BIZ（§23.10 の `list_movements`）。IO は §23.9 の 2 つの読取り（どちらも `pub(crate)` で、並べない）を持つ。BIZ が鍵で並べ、件数を数え、ページを切り、`source` を補う。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数にし、求め直しの読取り（[21](21-io-inventory-repo.md) の `list_ledger_movements_for_product`）と共有する。理由: 鍵の後ろ 2 つ（fresh な計数の `after_settlement` と n が NULL のときの -1、初期在庫の -1）は ADR D1 の規則で、SQL の `ORDER BY` に写すと同じ規則を Rust と SQL の 2 か所に持つ（ADR の Rejected Options の「同じ規則を SQL と Rust の 2 か所に書く危険」と同じ理由）。1 商品の履歴を全部読んでから並べるので、読む量は 1 商品の行の数に比例する（単店舗の 1 商品で数千行までを見込む。越えて遅くなれば、鍵を列にした SQL の並べ替えへ移す）。
+- 合成の置き場: BIZ（§23.10 の `read_history`）。IO は §23.9 の 2 つの読取り（どちらも `pub(crate)` で、並べない）を持つ。BIZ が鍵で並べ、件数を数え、ページを切り、`source` を補う。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数にし、求め直しの読取り（[21](21-io-inventory-repo.md) の `list_ledger_movements_for_product`）と共有する。理由: 鍵の後ろ 2 つ（fresh な計数の `after_settlement` と n が NULL のときの -1、初期在庫の -1）は ADR D1 の規則で、SQL の `ORDER BY` に写すと同じ規則を Rust と SQL の 2 か所に持つ（ADR の Rejected Options の「同じ規則を SQL と Rust の 2 か所に書く危険」と同じ理由）。1 商品の履歴を全部読んでから並べるので、読む量は 1 商品の行の数に比例する（単店舗の 1 商品で数千行までを見込む。越えて遅くなれば、鍵を列にした SQL の並べ替えへ移す）。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）
@@ -995,6 +995,8 @@ struct MovementSourceLink {
 4. Err(BizError) → CmdError に変換して返す
 
 **設計判断 — is_voided=0 の暗黙フィルタ**: IO層の movement の読取りで `WHERE is_voided = 0` を常に付与する。ロールバック済みの変動は在庫照会画面に表示しない。
+
+**全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない（[81](81-ui-stock-history.md) UI-06d-D1）。
 
 **設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの明細を参照しない計数は `source=None`。
 
@@ -1067,9 +1069,59 @@ struct MovementSourceLink {
 
 ---
 
+#### list_stock_history
+
+**関数要求**: 全商品の在庫の動き（movement と計数）を、商品・検索語・業務日・分類で絞り、新しい順にページング取得する。画面は [81](81-ui-stock-history.md)
+
+**シグネチャ（Tauriコマンド）**:
+```
+#[tauri::command]
+fn list_stock_history(
+    state: State<AppState>,
+    query: StockHistoryQuery,
+) -> Result<PaginatedResult<StockHistoryRow>, CmdError>
+```
+
+**入力型**:
+```
+struct StockHistoryQuery {
+    product_code: Option<String>,     // 完全一致
+    keyword: Option<String>,          // 空白（全角を含む）で分け、全部の語を含む商品だけ
+    date_from: Option<String>,        // YYYY-MM-DD（業務日）
+    date_to: Option<String>,          // YYYY-MM-DD（業務日）
+    group: Option<StockHistoryGroup>,
+    page: u32,
+    per_page: u32,
+}
+```
+
+**出力型**:
+```
+struct StockHistoryRow {
+    group: StockHistoryGroup,         // "sold" | "received" | "returned" | "disposed" | "transferred" | "adjusted" | "stocktaken" | "registered"
+    product_code: String,
+    product_name: String,
+    stock_unit: ProductStockUnit,     // 商品の今の単位
+    item: StockHistoryItem,           // list_movements の行と同じ
+}
+```
+
+- 分類: `group` は BIZ が行ごとに 1 つ決め、絞り込みも同じ値で行う。どの行がどの分類に入るかは [81 §81.2](81-ui-stock-history.md) の表。
+- 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。
+- 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
+- 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
+
+**処理ステップ**:
+1. state.db.lock() でDB接続を取得（`&conn`）
+2. biz::inventory_service::list_stock_history(&conn, &query) を呼ぶ
+3. Ok → PaginatedResult をそのまま返す
+4. Err(BizError) → CmdError に変換して返す
+
+---
+
 ### 23.9 CMD-06用 IO層新規関数
 
-CMD-06の3コマンドが呼び出すIO層関数。既存のリポジトリファイルに追加する。
+CMD-06の照会のコマンドが呼び出すIO層関数。既存のリポジトリファイルに追加する。
 
 #### product_repo::get_stock_detail
 
@@ -1139,43 +1191,56 @@ ORDER BY p.stock_quantity ASC, p.name ASC
 
 #### inventory_repo::list_history_movements / list_history_counts
 
-**関数要求**: 商品別の在庫変動の履歴の入力（movement と計数）を絞り込みの後で読む。並べない（並び・件数・ページは §23.10 の BIZ）
+**関数要求**: 在庫の動きの履歴の入力（movement と計数）を絞り込みの後で読む。並べない（並び・件数・ページは §23.10 の BIZ）
 
-**シグネチャ**（どちらも `pub(crate)`。BIZ の `list_movements` だけが呼ぶ）:
+**シグネチャ**（どちらも `pub(crate)`。BIZ の `read_history` だけが呼ぶ）:
 ```
+struct HistoryFilter<'a> {
+    product_code: Option<&'a str>,          // 完全一致
+    movement_type: Option<MovementType>,    // movement にだけ当てる
+    words: Vec<&'a str>,                    // 全部の語を含む商品だけ
+    date_from: Option<&'a str>,
+    date_to: Option<&'a str>,
+}
+
 fn list_history_movements(
     conn: &DbConnection,
-    query: &MovementQuery,
-) -> Result<Vec<HistoryMovementRow>, DbError>   // MovementRecord（source は None）・business_date・settlement_no・initial_stock
+    filter: &HistoryFilter,
+) -> Result<Vec<HistoryMovementRow>, DbError>   // MovementRecord（source は None）・business_date・settlement_no・initial_stock・product_name・stock_unit
 
 fn list_history_counts(
     conn: &DbConnection,
-    query: &MovementQuery,
-) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id
+    filter: &HistoryFilter,
+) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id・product_code・product_name
 ```
 
 **SQL概要**:
 ```sql
-SELECT id, product_code, movement_type, quantity, stock_after, reference_type,
-       reference_id, note, created_at, business_date, settlement_no,
-       reference_type IS NULL AND movement_type = 'receiving'   -- 初期在庫の印（inventory_repo の 1 つの定数）
-FROM inventory_movements
-WHERE product_code = ?1 AND is_voided = 0
-  AND (?2 IS NULL OR business_date >= ?2) AND (?3 IS NULL OR business_date <= ?3)   -- date_from・date_to
-  AND (?4 IS NULL OR movement_type = ?4)                                             -- movement_type
+-- 角括弧の条件は、HistoryFilter に値がある分だけ組む
+SELECT m.id, m.product_code, m.movement_type, m.quantity, m.stock_after, m.reference_type,
+       m.reference_id, m.note, m.created_at, m.business_date, m.settlement_no,
+       reference_type IS NULL AND movement_type = 'receiving',   -- 初期在庫の印（inventory_repo の 1 つの定数）
+       p.name, p.stock_unit
+FROM inventory_movements m
+JOIN products p ON p.product_code = m.product_code
+WHERE m.is_voided = 0
+  [AND m.product_code = ?] [AND m.business_date >= ?] [AND m.business_date <= ?]
+  [AND (p の 5 列のどれかに LIKE)]…   -- 語ごと
+  [AND m.movement_type = ?]
 
 SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date, sc.settlement_no,
-       sc.counted_at, p.stock_unit, si.stocktake_id
+       sc.counted_at, p.stock_unit, si.stocktake_id, sc.product_code, p.name
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
 LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
-WHERE sc.product_code = ?1
-  AND (?2 IS NULL OR sc.business_date >= ?2) AND (?3 IS NULL OR sc.business_date <= ?3)
+[WHERE 上と同じ商品・業務日・語の条件]
 ```
+
+条件を「値が無ければ全部」と 1 つの SQL に書くと、商品を 1 つに決めたときも index を使わず全部の行を読む。だから、値がある分だけ組む。
 
 計数を含めるか（`movement_type` が None か `stocktake` のときだけ）は BIZ が決め、含めないときは `list_history_counts` を呼ばない。
 
-**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く（`count_kind` が BIZ の生成型 `StockCountKind` のため）。
+**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く（`count_kind` が BIZ の生成型 `StockCountKind` のため）。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
 
 ---
 
@@ -1238,6 +1303,12 @@ fn list_movements(
     conn: &DbConnection,
     query: &MovementQuery,
 ) -> Result<PaginatedResult<StockHistoryItem>, BizError>
+
+// 全商品の在庫の履歴
+fn list_stock_history(
+    conn: &DbConnection,
+    query: &StockHistoryQuery,
+) -> Result<PaginatedResult<StockHistoryRow>, BizError>
 ```
 
 各関数の処理:
@@ -1245,7 +1316,7 @@ fn list_movements(
 2. 対応するrepo関数を呼び出し
 3. `DbError` → `BizError::DatabaseError` に変換して返す
 
-`list_movements` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
+`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、商品コードも検索語も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
 
 #### product_service に追加する関数
 
@@ -1325,6 +1396,7 @@ D-191 では §23.4 と [40](40-cmd-product.md) の追加分を collect_commands
     cmd::inventory_cmd::get_stock_detail,
     cmd::inventory_cmd::list_low_stock,
     cmd::inventory_cmd::list_movements,
+    cmd::inventory_cmd::list_stock_history,
     // CMD-07〜11（既存）
     ...
 ])

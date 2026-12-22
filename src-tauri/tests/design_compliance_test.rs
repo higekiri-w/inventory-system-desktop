@@ -46,6 +46,7 @@ const SKIP_DOCS: &[&str] = &[
     "78-ui-supplier-management.md",
     "79-ui-stock-transfer.md",
     "80-ui-ej-receipts.md",
+    "81-ui-stock-history.md",
     // 自動生成のトレーサビリティマトリクス（generate_traceability bin が再生成、関数定義を持たない）
     "90-traceability.md",
 ];

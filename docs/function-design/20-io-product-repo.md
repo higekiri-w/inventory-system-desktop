@@ -103,7 +103,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 **処理ステップ**:
 1. page / per_page の入力ガードを行う（page >= 1、per_page >= 1）。per_page は D-031 の `PAGINATION_MAX_PER_PAGE = 200` でクランプする。(page - 1) * clamped_per_page の overflow は offset 計算時に DbError::QueryFailed。
 2. WHERE句の構築:
-   - keywordは商品名・不変キー・元JAN・店内コード・メーカー品番を同じWHEREで検索し、COUNTとページに共用する。
+   - keywordは商品名・不変キー・元JAN・店内コード・メーカー品番を同じWHEREで検索し、COUNTとページに共用する。この条件は `push_keyword_condition`（`pub(crate)`）に置き、在庫の履歴の読取り（[21](21-io-inventory-repo.md) の `HistoryFilter`）も語ごとに使う。
    - department_idがSome → `p.department_id = ?`
    - supplier_idがSome → include_unassigned が true なら `(p.supplier_id = ? OR p.supplier_id IS NULL)`、false なら `p.supplier_id = ?`。supplier_id が None なら flag を無視して条件を加えない（SPEC-PRVB-D1）
    - is_discontinuedがSome → `p.is_discontinued = ?`

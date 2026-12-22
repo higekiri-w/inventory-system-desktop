@@ -47,13 +47,13 @@ pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<Option<i64>, DbE
 pub(crate) fn list_counted_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError>
 ```
 
-b2 で足した関数のシグネチャ（`pub(crate)`。BIZ の `list_movements` だけが呼ぶ。`query` の `product_code`・`date_from`・`date_to`・`movement_type` を読み、ページは読まない）:
+在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品コード・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
 
 ```rust
-// movement の行（MovementRecord〈source は None〉・business_date・settlement_no・initial_stock）。並べない
-pub(crate) fn list_history_movements(conn: &DbConnection, query: &MovementQuery) -> Result<Vec<HistoryMovementRow>, DbError>
-// 計数の行（id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id）。並べない
-pub(crate) fn list_history_counts(conn: &DbConnection, query: &MovementQuery) -> Result<Vec<HistoryCountRow>, DbError>
+// movement の行（MovementRecord〈source は None〉・business_date・settlement_no・initial_stock・product_name・stock_unit）。並べない
+pub(crate) fn list_history_movements(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryMovementRow>, DbError>
+// 計数の行（id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
+pub(crate) fn list_history_counts(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryCountRow>, DbError>
 ```
 
 ### 10.1 inventory_repo — 共通型

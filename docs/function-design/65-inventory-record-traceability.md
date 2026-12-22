@@ -64,7 +64,7 @@ Z004取込み詳細から§65.5の「箱の売上と返品・交換の確認」�
 
 | 目的 | Route | 備考 |
 |---|---|---|
-| 入出庫履歴ハブ | `/inventory/records` | Sidebar「入出庫履歴」。全種別横断検索、または種別タブへの入口 |
+| 入出庫履歴ハブ | `/inventory/records` | Sidebar の「ほかの作業」の「入出庫履歴」。全種別横断検索、または種別タブへの入口 |
 | 入庫履歴一覧 | `/inventory/receiving/records` | 日付範囲、記録ID、商品、取引先、状態で検索 |
 | 入庫記録詳細 | `/inventory/receiving/records/$recordId` | 明細、原価、関連 movements、取消/訂正、CSV/印刷 |
 | 返品・交換履歴一覧 | `/inventory/return/records` | 種別、商品、画像有無、状態で検索 |
@@ -79,6 +79,7 @@ Z004取込み詳細から§65.5の「箱の売上と返品・交換の確認」�
 | 棚卸し詳細 | `/stocktake/records/$stocktakeId` | stocktake_items（効く計数・差異・評価数量・ロス原価・初期在庫の選択・翌年の分）、基準日、完了の後の差（参考。基準日の時点の在庫と比べ、翌年の分を持つ完了は翌年の分を除いた数と比べる。D-178）、状態（進行中・完了） |
 | 振替の詳細 | `/inventory/transfer/records/$recordId` | 減らした商品・増やした商品の明細、関連 movements（TRACE-D14、D-143。振替だけの一覧 route は作らず、入出庫履歴ハブで種別を絞る） |
 | 在庫変動履歴 | `/stock/$code/movements` | 商品別。各 movement から元業務記録へリンク |
+| 在庫の履歴 | `/inventory/history` | 全商品。商品・何があったか・期間で絞り、選んだ行から元業務記録へリンク（[81](81-ui-stock-history.md)） |
 | 操作ログ | `/settings/logs` | 監査・保守ログ。業務記録詳細への任意リンクを持てる |
 
 作成 route は `/inventory/receiving`、`/inventory/return`、`/inventory/manual-sale`、`/inventory/disposal`、`/csv-import`、`/stocktake` のままにする。recent list は保存直後の確認に限定し、一覧検索・詳細・取消・訂正は上記 records route へ逃がす。`/inventory/records` は CSV取込みと棚卸しも横断検索に含め、詳細遷移先だけ各 route へ分ける。振替の作成 route は `/inventory/transfer`（UI-16、TRACE-D14、D-143）。
@@ -228,6 +229,7 @@ UI-03 の既存 `return_records.receipt_image_path` は互換維持し、共通�
 | `listCsvImportRecords(query)` / `getCsvImportRecord(id)` | CSV取込み一覧・詳細。既存 `list_csv_imports` は recent/latest 用の互換 command として残せる |
 | `listStocktakeRecords(query)` / `getStocktakeRecord(id)` | 棚卸し一覧・詳細。既存 stocktake command は進行中棚卸し操作用として残す |
 | `listMovements(query)` | 商品別の在庫変動の履歴（movement と計数の行、`PaginatedResult<StockHistoryItem>`。[44](44-cmd-inventory.md) の `list_movements`）。movement の行は元記録リンクに必要な `source: { label, route }`、計数の行は棚卸しの記録への `count.source` を返す |
+| `listStockHistory(query)` | 全商品の在庫の動きの履歴（`PaginatedResult<StockHistoryRow>`。[44](44-cmd-inventory.md) の `list_stock_history`）。行は分類・商品名・単位と、`listMovements` と同じ `StockHistoryItem` を持つ |
 | `resolveMovementReference(referenceType, referenceId)` | movement の参照先がどの route / label へ行くかを返す |
 
 ### 65.7.2 取消 / 訂正
@@ -270,7 +272,7 @@ UI-03 の既存 `return_records.receipt_image_path` は互換維持し、共通�
 - 元記録ラベル（例: 入庫記録 #42、廃棄・破損 #7、CSV取込み #12）
 - 詳細リンク
 
-取り消した記録（§65.7.2）と取り消した CSV取込みの movement は無効なので出さない（D-163。後の行の変動後在庫は保存した時点の写しのまま）。
+取り消した記録（§65.7.2）と取り消した CSV取込みの movement は無効なので出さない（D-163。後の行の変動後在庫は保存した時点の写しのまま）。全商品の「在庫の履歴」（[81](81-ui-stock-history.md)）も同じで、取り消した記録は入出庫履歴の状態「取消済み」で見る。
 
 初期在庫や legacy/corrupt row など `reference_type/reference_id` が欠ける movement は、行自体を表示し、元記録リンクだけを非表示にする。
 
@@ -337,6 +339,7 @@ CSV は UTF-8 BOM 付きとし、既存 report export 方針に合わせる。�
 
 | 日付 | 版 | 内容 |
 |---|---|---|
+| 2026-12-23 | PR #423 | §65.3・§65.7.1・§65.8.2 に全商品の「在庫の履歴」（[81](81-ui-stock-history.md)）を足した。 |
 | 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 冒頭の節に棚卸し詳細の翌年の分・参考の差の見出しと説明の切り替え・入庫の詳細の問屋と伝票の日付を足し、§65.3 の棚卸し詳細の行と §65.5 を合わせた（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)）。 |
 | 2026-09-15 | 表示小修正 batch 2 | L8-4（owner 決定2026-09-15）により一覧の明細数列を撤去。DTO 算出仕様、代表商品分岐、詳細表示の明細数を維持。 |
 | 2026-09-09 | PR #46 | ⑮ S5 備考「—」への同期。 |

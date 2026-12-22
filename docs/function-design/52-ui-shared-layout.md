@@ -27,7 +27,7 @@ UI 層の関数設計書は、業務ロジックがあるかどうかで、次�
 
 | ファイル | 責務 |
 |---|---|
-| `src/config/navigation.ts` | NavStatus / NavItem / NavArea 型定義 + navigation 定数（3 つの組 × 24 項目）。アイコンは lucide-react を import |
+| `src/config/navigation.ts` | NavStatus / NavItem / NavArea 型定義 + navigation 定数（3 つの組 × 25 項目）。アイコンは lucide-react を import |
 | `src/components/layout/RootLayout.tsx` | 2 カラム grid + Outlet + Toaster + Devtools + ウィンドウタイトル更新 useEffect（§52.5）+ 自動バックアップ確認 hook の呼出し（UI-11b-D13。hook 本体と state は backup-restore feature が持つ）+ 印刷の案内の 1 行（[56](56-ui-daily-sales.md) UI-09a-D18。component は daily-sales feature が持つ）+ native の window の close の確認の窓 `WindowCloseDialog` の mount（[UI_TECH_STACK](../UI_TECH_STACK.md) UI-USW-D5。止めの集合は `src/lib/window-close-guard.ts` が持つ） |
 | `src/components/layout/Sidebar.tsx` | aside + SidebarHeader + min-h-0 ScrollArea + 3 つの組の map（SidebarArea を呼ぶ） + DisplayScaleControl |
 | `src/components/layout/SidebarArea.tsx` | 1 つの組の描画。h2（`label` を持つ組だけ。絵は付けない）+ SidebarLink × N + Separator |
@@ -63,7 +63,7 @@ SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で�
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧取込みへの経路を切り替え、古い URL から二度書き込ませない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
-次の表は、全画面の対応表だ（24 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 25。2026-11-25 に `rg -c 'id: "ui-' src/config/navigation.ts` で 24）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、商品検索・一覧と在庫照会のナビ表示が 1 つになって 23 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
+次の表は、全画面の対応表だ（25 ナビ表示 + 2 ナビ非表示。UI-06b は UI-06a と `/stock` を共用するため route は 26。2026-12-23 に `rg -c 'id: "ui-' src/config/navigation.ts` で 25）。この数と共用の関係は、今の build の値だ。D-138 の後（proposed・未実装）は、商品検索・一覧と在庫照会のナビ表示が 1 つになって 24 になり、UI-01a・UI-06a・UI-06b が `/products` を共用し、`/stock` の index は `/products` への寄せになる（UI-12-D1、[50](50-ui-product-list.md) UI-01a-D14・D19）。
 
 表は設計合意書 §2.1 を転記したもので、D-047 を反映済みだ。各記録種別の記録詳細 route（`/inventory/receiving/records/$recordId` 等、入出庫履歴 6 種、いずれもナビ非表示）は、この表の集計の対象外とし、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 を正本とする。
 
@@ -86,7 +86,8 @@ SidebarLink の active 判定も、TanStack Router の `<Link activeProps>` で�
 | UI-04 | 手動販売出庫 | `/inventory/manual-sale` | `src/routes/inventory/manual-sale.tsx` | 今のレジの作業 | ○ | |
 | UI-05 | 廃棄・破損 | `/inventory/disposal` | `src/routes/inventory/disposal.tsx` | ほかの作業 | ○ | |
 | UI-16 | 詰め替え・切り分け | `/inventory/transfer` | `src/routes/inventory/transfer.tsx`（詳細: `/inventory/transfer/records/$recordId`、UI-16b） | ほかの作業 | ○ | 廃棄・破損の次。D-143（[79](79-ui-stock-transfer.md)） |
-| UI-02b〜05b | 入出庫履歴 | `/inventory/records` | `src/routes/inventory/records.tsx` | （見出しなし） | ○ | 入庫/返品・交換/手動販売/廃棄・破損/CSV取込み/棚卸しの追跡入口。記録詳細 route は[65-inventory-record-traceability.md](65-inventory-record-traceability.md)を正本とする |
+| UI-06d | 在庫の履歴 | `/inventory/history` | `src/routes/inventory/history.tsx` | （見出しなし） | ○ | 全商品の在庫の動き（[81](81-ui-stock-history.md)） |
+| UI-02b〜05b | 入出庫履歴 | `/inventory/records` | `src/routes/inventory/records.tsx` | ほかの作業 | ○ | 入庫/返品・交換/手動販売/廃棄・破損/CSV取込み/棚卸しの追跡入口。記録詳細 route は[65-inventory-record-traceability.md](65-inventory-record-traceability.md)を正本とする |
 | UI-06b | 在庫少一覧 | `/stock`（deep-link、専用 route なし） | `src/routes/stock/index.tsx`（UI-06a と共用） | ほかの作業 | ○ | 独立画面は廃止し、UI-06a `status=low_stock` フィルタへの deep-link に統合（D-047、UI-12-D1）。D-138 で先を `/products?status=low_stock` にする（項目の名はその画面の計画で決める、D-198。proposed・未実装） |
 | UI-10 | 棚卸し | `/stocktake` | `src/routes/stocktake/index.tsx`（layout: `src/routes/stocktake.tsx`、詳細: `src/routes/stocktake.records.$stocktakeId.tsx`） | （見出しなし） | ○ | `/stocktake/records/$stocktakeId` はナビ非表示の記録詳細 |
 | UI-06c | 在庫変動履歴 | `/stock/$code/movements` | `src/routes/stock/$code.movements.tsx` | （ナビ非表示） | — | $code 必須、商品と在庫の行の詳細と記録の詳細から遷移（D-138。今の build は在庫照会の詳細） |
@@ -137,18 +138,19 @@ export type NavArea = {
 export const navigation: readonly NavArea[] = [...] as const;
 ```
 
-#### 3 つの組 × 24 項目
+#### 3 つの組 × 25 項目
 
 | 組（`id`） | 見出し | 項目数 | 項目（順序固定） |
 |---|---|---|---|
-| `main` | なし | 11 | ホーム / 入庫記録 / 商品検索・一覧 / 商品登録 / 一括価格改定 / 日次売上 / 棚卸し / 入出庫履歴 / 取引先管理 / バックアップ・復元 / 在庫少の基準 |
-| `other` | ほかの作業 | 8 | 在庫照会 / 在庫少一覧 / 月次売上 / 一括インポート / 廃棄・破損 / 詰め替え・切り分け / 操作ログ / 整合性検証 |
+| `main` | なし | 11 | ホーム / 入庫記録 / 商品検索・一覧 / 商品登録 / 一括価格改定 / 日次売上 / 棚卸し / 在庫の履歴 / 取引先管理 / バックアップ・復元 / 在庫少の基準 |
+| `other` | ほかの作業 | 9 | 在庫照会 / 在庫少一覧 / 月次売上 / 一括インポート / 廃棄・破損 / 詰め替え・切り分け / 入出庫履歴 / 操作ログ / 整合性検証 |
 | `current-register` | 今のレジの作業 | 5 | 売上データ取込み / PLU書出し / レシートの控え / 返品・交換 / 手動販売出庫 |
 
 - 分け方（D-198）: 新しい UI に残る作業のうち、メニューを動かさずに見えてほしい 11 項目を見出しなしで上に置く。旧いレジが要る作業は、レジの切替の後にまとめて消せるよう、最後の組に集める。どの作業も、切替の前は今までどおり使える。見出しは機種の名を含めない。
 - 項目の名: 画面の名と一緒に替える。その画面を新しくする PR で、見出し・窓の題・手順書の語とそろえる。メニューだけ先に替えると、押した名と開いた画面の名が食い違う。
+- 在庫の履歴と入出庫履歴: 全商品の動きをまとめて見る「在庫の履歴」を見出しの無い組に置き、記録ごとに探す「入出庫履歴」は「ほかの作業」に置く。取り消した記録は入出庫履歴でしか見られないので、入口を消さない（[81](81-ui-stock-history.md) UI-06d-D5）。
 - 在庫照会を在庫少一覧より前に置く: 窓の題（§52.5 の `deriveTitle`）は、同じ `to` を持つ項目のうち先頭の題を使う。逆にすると、在庫照会を開いても窓の題が「在庫少一覧」になる。
-- D-138 の「商品と在庫」の統合（proposed・未実装）が入ると、商品検索・一覧と在庫照会の 2 つの項目が 1 つになり、計 23 項目になる。置き場と名は、その画面の計画で決める（[50](50-ui-product-list.md) UI-01a-D14）。
+- D-138 の「商品と在庫」の統合（proposed・未実装）が入ると、商品検索・一覧と在庫照会の 2 つの項目が 1 つになり、計 24 項目になる。置き場と名は、その画面の計画で決める（[50](50-ui-product-list.md) UI-01a-D14）。
 
 #### 各項目アイコン（lucide-react ^1.8.0）
 
@@ -168,6 +170,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 | 一括価格改定 | `CircleDollarSign` | 在庫少の基準 | `SlidersHorizontal` |
 | 取引先管理 | `Building2` | 整合性検証 | `ShieldCheck` |
 | レシートの控え | `Receipt` | 詰め替え・切り分け | `Scissors` |
+| 在庫の履歴 | `History` | | |
 
 **アイコンスタイル**: `className="size-4 stroke-[1.5]"`（16px、線は細め）を使う。色は、active のときは文字と同じ白、inactive のときは `text-muted-foreground` にする。項目の字は 16px（`text-base`、04 原則 1）、組の見出しは 14px。
 
