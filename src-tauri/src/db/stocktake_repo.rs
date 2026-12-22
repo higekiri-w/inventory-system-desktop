@@ -1535,6 +1535,7 @@ mod tests {
         }
         let other = create_stocktake(&conn, "completed", "2026-09-01T09:00:00");
         seed_stocktake_item(&conn, other, "CR-OTHER", 7, Some(7));
+        seed_stocktake_item(&conn, other, "CR-NONE", 7, None);
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
         seed_stocktake_item(&conn, st_id, "CR-NONE", 7, None);
         seed_stocktake_item(&conn, st_id, "CR-ONE", 7, Some(7));

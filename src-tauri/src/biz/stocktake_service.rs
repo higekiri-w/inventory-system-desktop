@@ -2792,7 +2792,13 @@ mod tests {
         // REQ-205 / SPEC-STK-CNT-D6 / 35「未計数を片付ける操作」: 明細を参照する計数が 1 つでもある商品は変えない
         let (_dir, mut conn) = setup_test_db();
         let all = [
-            "Z-PREV", "Z-PFRESH", "Z-FRESH", "Z-FREE", "Z-NONE", "Z-REST",
+            "Z-PREV",
+            "Z-PFRESH",
+            "Z-FRESH",
+            "Z-FREE",
+            "Z-NONE",
+            "Z-REST",
+            "Z-RECHECK",
         ];
         for code in all {
             seed_product(&conn, code, 9);
@@ -2812,23 +2818,32 @@ mod tests {
         let fresh = item_id(&conn, st_id, "Z-FRESH");
         save(&mut conn, "Z-FRESH", 7, D, true, Some(fresh)).unwrap();
         save(&mut conn, "Z-FREE", 8, D1, false, None).unwrap();
+        let recheck = item_id(&conn, st_id, "Z-RECHECK");
+        make_recheck(&mut conn, "Z-RECHECK", Some(recheck));
 
         let states = |conn: &DbConnection| all.map(|code| zero_state(conn, st_id, code));
         let before = states(&conn);
         assert_eq!(
-            before.each_ref().map(|state| state.0 .0),
+            before.each_ref().map(|state| state.0 .0)[..6],
             [5, 6, 7, 8, 9, 9],
             "0 にする前の在庫"
         );
+        assert!(before[6].0 .1, "Z-RECHECK は数えて要再確認になっている");
         // Z-REST は要求に入れない。Z-NONE は 2 回入れる
         let request = [
-            "Z-PREV", "Z-NONE", "Z-PFRESH", "Z-FREE", "Z-FRESH", "Z-NONE",
+            "Z-PREV",
+            "Z-NONE",
+            "Z-PFRESH",
+            "Z-FREE",
+            "Z-FRESH",
+            "Z-NONE",
+            "Z-RECHECK",
         ]
         .map(str::to_string);
         let results = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap();
 
         let after = states(&conn);
-        for kept in [0, 1, 2, 5] {
+        for kept in [0, 1, 2, 5, 6] {
             assert_eq!(after[kept], before[kept], "{}", all[kept]);
         }
         let mut added = Vec::new();
