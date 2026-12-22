@@ -47,7 +47,7 @@ Goal Invariant:
 
 ## Design Readiness
 
-[35](../function-design/35-biz-stocktake-service.md)の操作の名と目的は「未計数を片付ける」で、[棚卸しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の SPEC-STK-CNT-D6 も未計数の商品の片付け方として 0 を挙げる。数えた商品の扱いは書かれておらず、今の実装は確かめずに 0 の計数を足す（`src-tauri/src/biz/stocktake_service.rs` の `zero_uncounted_items`）。今の画面が数えた商品をこの操作に渡す道は見つかっていない。ただし、数の保存が済んだのに画面が応答を受け取れなかったときは、数えた商品が古い一覧に残る。そのまま「残りをまとめて 0 にする」を押すと、数えた数が 0 で上書きされうる。新しい画面は表で商品を選んで 0 にするので、同じことが起きやすくなる。店主や owner の判断が要る変更ではない。
+[35](../function-design/35-biz-stocktake-service.md)の操作の名と目的は「未計数を片付ける」で、[棚卸しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の SPEC-STK-CNT-D6 も未計数の商品の片付け方として 0 を挙げる。数えた商品の扱いは書かれておらず、今の実装は確かめずに 0 の計数を足す（`src-tauri/src/biz/stocktake_service.rs` の `zero_uncounted_items`）。今の画面は、数を保存すると一覧からその商品を外すので、ふだんは数えた商品を渡さない。数の保存が済んだのに画面が応答を受け取れなかったときは、数えた商品が古い一覧に残る。そのまま「残りをまとめて 0 にする」を押すと、数えた数が 0 で上書きされうる。新しい画面は表で商品を選んで 0 にするので、同じことが起きやすくなる。店主や owner の判断が要る変更ではない。
 
 数えた商品を 0 に直すときは、今までどおり `save_stock_count` で 1 つずつ保存する。
 
