@@ -14,8 +14,8 @@ use crate::db::{DbConnection, DbError};
 use std::collections::BTreeMap;
 
 use super::common::{
-    apply_stock_change, compute_fingerprint, negative_stock_warning_message,
-    validate_business_date, IDEMPOTENCY_KEY_MAX_LEN,
+    apply_stock_change, check_replay_fingerprint, compute_fingerprint,
+    negative_stock_warning_message, normalize_idempotency_key, validate_business_date,
 };
 
 /// 入庫記録リクエスト（31-biz-inventory-service.md §12.3）
@@ -58,6 +58,21 @@ pub struct CostDiff {
     pub received_cost_price_centi: i64,
 }
 
+fn replay_or_conflict(
+    existing: (i64, String),
+    fingerprint: &str,
+) -> Result<ReceivingCreateResult, BizError> {
+    let (existing_id, existing_fp) = existing;
+    check_replay_fingerprint(&existing_fp, fingerprint)?;
+    Ok(ReceivingCreateResult {
+        record_id: existing_id,
+        created: false,
+        idempotent_replay: true,
+        stock_warnings: vec![],
+        cost_diffs: vec![],
+    })
+}
+
 /// 入庫記録ヘッダと明細を登録し、各明細について在庫を増加させる
 ///
 /// 31-biz-inventory-service.md §12.3
@@ -66,18 +81,7 @@ pub fn create_receiving(
     req: ReceivingCreateRequest,
 ) -> Result<ReceivingCreateResult, BizError> {
     // idempotency_key 正規化 + 長さ制限
-    let normalized_key = req.idempotency_key.trim().to_string();
-    if normalized_key.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "冪等性キーは必須です".to_string(),
-        ));
-    }
-    if normalized_key.len() > IDEMPOTENCY_KEY_MAX_LEN {
-        return Err(BizError::ValidationFailed(format!(
-            "冪等性キーは{}文字以内です",
-            IDEMPOTENCY_KEY_MAX_LEN
-        )));
-    }
+    let normalized_key = normalize_idempotency_key(&req.idempotency_key)?;
 
     // 明細空チェック（fingerprint 計算より先に実行）
     if req.items.is_empty() {
@@ -115,22 +119,10 @@ pub fn create_receiving(
     let fingerprint = compute_fingerprint(&header, &item_lines);
 
     // 冪等性チェック（楽観パス — バリデーションより先に実行）
-    if let Some((existing_id, existing_fp)) =
+    if let Some(existing) =
         receiving_repo::find_receiving_by_idempotency_key(conn, &normalized_key)?
     {
-        if existing_fp == fingerprint {
-            return Ok(ReceivingCreateResult {
-                record_id: existing_id,
-                created: false,
-                idempotent_replay: true,
-                stock_warnings: vec![],
-                cost_diffs: vec![],
-            });
-        } else {
-            return Err(BizError::IdempotencyConflict(
-                "同じ冪等キーで異なる内容のリクエストです".to_string(),
-            ));
-        }
+        return replay_or_conflict(existing, &fingerprint);
     }
 
     validate_receipt(conn, &req)?;
@@ -233,27 +225,13 @@ pub(super) fn write_receipt(
         Ok(id) => id,
         Err(DbError::DuplicateKey(_)) => {
             // Race condition: 別スレッドが先に INSERT した
-            let (existing_id, existing_fp) =
-                receiving_repo::find_receiving_by_idempotency_key(tx, &normalized_key)?
-                    .ok_or_else(|| {
-                        BizError::DatabaseError(DbError::QueryFailed(
-                            "DuplicateKey後にレコードが見つかりません".to_string(),
-                        ))
-                    })?;
-            if existing_fp == fingerprint {
-                // TX 自動ロールバック（副作用なし）
-                return Ok(ReceivingCreateResult {
-                    record_id: existing_id,
-                    created: false,
-                    idempotent_replay: true,
-                    stock_warnings: vec![],
-                    cost_diffs: vec![],
-                });
-            } else {
-                return Err(BizError::IdempotencyConflict(
-                    "同じ冪等キーで異なる内容のリクエストです".to_string(),
-                ));
-            }
+            let existing = receiving_repo::find_receiving_by_idempotency_key(tx, &normalized_key)?
+                .ok_or_else(|| {
+                    BizError::DatabaseError(DbError::QueryFailed(
+                        "DuplicateKey後にレコードが見つかりません".to_string(),
+                    ))
+                })?;
+            return replay_or_conflict(existing, &fingerprint);
         }
         Err(e) => return Err(BizError::DatabaseError(e)),
     };

@@ -15,8 +15,8 @@ use crate::db::{DbConnection, DbError};
 use std::collections::{BTreeMap, HashSet};
 
 use super::common::{
-    apply_stock_change, compute_fingerprint, negative_stock_warning_message,
-    validate_business_date, IDEMPOTENCY_KEY_MAX_LEN,
+    apply_stock_change, check_replay_fingerprint, compute_fingerprint,
+    negative_stock_warning_message, normalize_idempotency_key, validate_business_date,
 };
 use super::list::resolve_movement_source;
 
@@ -68,18 +68,13 @@ fn replay_or_conflict(
     fingerprint: &str,
 ) -> Result<TransferCreateResult, BizError> {
     let (existing_id, existing_fp) = existing;
-    if existing_fp == fingerprint {
-        Ok(TransferCreateResult {
-            record_id: existing_id,
-            created: false,
-            idempotent_replay: true,
-            stock_warnings: vec![],
-        })
-    } else {
-        Err(BizError::IdempotencyConflict(
-            "同じ冪等キーで異なる内容のリクエストです".to_string(),
-        ))
-    }
+    check_replay_fingerprint(&existing_fp, fingerprint)?;
+    Ok(TransferCreateResult {
+        record_id: existing_id,
+        created: false,
+        idempotent_replay: true,
+        stock_warnings: vec![],
+    })
 }
 
 /// 振替の記録を登録し、減らす商品の在庫を減らし、増やす商品の在庫を増やす（1 つの TX）
@@ -90,18 +85,7 @@ pub fn create_transfer(
     req: TransferCreateRequest,
 ) -> Result<TransferCreateResult, BizError> {
     // 0. 冪等キーの検査
-    let normalized_key = req.idempotency_key.trim().to_string();
-    if normalized_key.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "冪等性キーは必須です".to_string(),
-        ));
-    }
-    if normalized_key.len() > IDEMPOTENCY_KEY_MAX_LEN {
-        return Err(BizError::ValidationFailed(format!(
-            "冪等性キーは{}文字以内です",
-            IDEMPOTENCY_KEY_MAX_LEN
-        )));
-    }
+    let normalized_key = normalize_idempotency_key(&req.idempotency_key)?;
 
     // 1. 明細の形の検査（DB を見ない）
     if req.items.is_empty() {
