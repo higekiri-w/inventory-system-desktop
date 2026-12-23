@@ -652,7 +652,7 @@ capture_check "$shallow" output
 echo "PASS: unrelated shallow boundary excluded"
 
 # ============================================================================
-# D-145 (3) H2: 計画の承認の前の実装を止める（PH4・PH5・PH8・PH9）。AR5: archive への移動は受ける。
+# D-145 (3) H2: 計画の承認の前の実装を止める（PH4・PH5・PH8・PH9）。AR5: merge 済みの packet は消してよい（D-202）。
 # ============================================================================
 early_repo() {
     repo="$tmp/early-$1"
@@ -705,8 +705,8 @@ set -e
 [[ "$CHECK_STATUS" -eq 0 ]] || fail "PH9: main checkout (origin/main = HEAD) was not 0 active: $output"
 assert_contains "$output" "active な packet 0 件" "PH9: 0 active not reported"
 echo "PASS: PH9"
-# AR5: a merged packet moved to docs/archive/plans (the #215 shape) passes; the active packet keeps PK5.
-repo="$tmp/ar5-archive"
+# AR5 / D-202: deleting a merged packet passes.
+repo="$tmp/ar5-delete"
 init_repo "$repo"
 printf 'base\n' > "$repo/README.md"
 commit_all "$repo" "base" > /dev/null
@@ -716,12 +716,10 @@ write_packet "$repo" "2026-01-01-x.md" "$x_plan" "none"
 commit_all "$repo" "X approved" > /dev/null
 git -C "$repo" update-ref refs/remotes/origin/main HEAD
 git -C "$repo" switch -qc closeout
-mkdir -p "$repo/docs/archive/plans"
-git -C "$repo" mv docs/plans/2026-01-01-x.md docs/archive/plans/2026-01-01-x.md
-sed -i 's/^- Phase: .*/- Phase: archive/' "$repo/docs/archive/plans/2026-01-01-x.md"
+git -C "$repo" rm -q docs/plans/2026-01-01-x.md
 commit_all "$repo" "docs: closeout X" > /dev/null
 capture_check "$repo" output
-[[ "$CHECK_STATUS" -eq 0 ]] || fail "AR5: archive move rejected: $output"
+[[ "$CHECK_STATUS" -eq 0 ]] || fail "AR5: merged packet deletion rejected: $output"
 echo "PASS: AR5"
 
 # Final review C1: after approval, the plan sections must equal the latest approved snapshot (or register --amend).
