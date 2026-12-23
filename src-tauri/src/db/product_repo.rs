@@ -940,6 +940,22 @@ fn query_active_products_for_plu(
     Ok(products)
 }
 
+/// 商品名・商品コード・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
+/// 商品の検索と在庫の履歴（21 の `HistoryFilter`）が共有する
+///
+/// 20-io-product-repo.md §2.3
+pub(crate) fn push_keyword_condition(
+    keyword: &str,
+    conditions: &mut Vec<String>,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+) {
+    let idx = params.len() + 1;
+    conditions.push(format!(
+        "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
+    ));
+    params.push(Box::new(format!("%{keyword}%")));
+}
+
 /// 検索条件に基づいて商品一覧をページング取得する
 ///
 /// page >= 1, per_page >= 1 でなければ DbError::QueryFailed を返す。
@@ -963,12 +979,7 @@ pub fn search_products(
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
     if let Some(ref keyword) = query.keyword {
-        let like = format!("%{}%", keyword);
-        let idx = params.len() + 1;
-        conditions.push(format!(
-            "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
-        ));
-        params.push(Box::new(like));
+        push_keyword_condition(keyword, &mut conditions, &mut params);
     }
 
     if let Some(dept_id) = query.department_id {
