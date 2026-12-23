@@ -3,7 +3,6 @@
 //! 44-cmd-inventory.md §23.10 に基づく実装。
 //! BIZ層でper_page上限バリデーションを行い、IO層のリポジトリに委譲する。
 
-use crate::biz::stocktake_service::StockCountKind;
 use crate::biz::unit_amount::{cost_line_centi, cost_total_yen, price_basis_quantity};
 use crate::biz::BizError;
 use crate::db::disposal_repo::{
@@ -86,7 +85,11 @@ pub fn list_inventory_records(
     }
     if !matches!(
         query.status.as_deref(),
-        None | Some("all") | Some("active") | Some("canceled") | Some("in_progress")
+        None | Some("all")
+            | Some("active")
+            | Some("canceled")
+            | Some("in_progress")
+            | Some("replaced")
     ) {
         return Err(BizError::ValidationFailed("未対応の状態です".to_string()));
     }
@@ -181,7 +184,6 @@ pub struct StockCountHistory {
     pub count_value: i64,
     /// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
     pub stock_unit: ProductStockUnit,
-    pub count_kind: StockCountKind,
     pub stocktake_id: Option<i64>,
     /// `stocktake_id` があるときだけ棚卸しの記録への link
     pub source: Option<MovementSourceLink>,
@@ -414,11 +416,6 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
                 id: row.id,
                 count_value: row.count_value,
                 stock_unit: row.stock_unit,
-                count_kind: if row.fresh {
-                    StockCountKind::Fresh
-                } else {
-                    StockCountKind::Default
-                },
                 stocktake_id: row.stocktake_id,
                 source: None,
             }),
@@ -704,32 +701,40 @@ mod tests {
         conn.last_insert_rowid()
     }
 
-    /// 計数を 1 行入れる（fresh は seen_movement_id を持つ。id を返す）
-    #[allow(clippy::too_many_arguments)]
+    /// 計数を 1 行入れる（id を返す）
     fn insert_history_count(
         conn: &DbConnection,
         code: &str,
         value: i64,
-        fresh: bool,
         business_date: &str,
         counted_at: &str,
-        stocktake_item_id: Option<i64>,
     ) -> i64 {
         conn.execute(
-            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date, seen_movement_id, stocktake_item_id, counted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                code,
-                value,
-                if fresh { "fresh" } else { "default" },
-                business_date,
-                fresh.then_some(0_i64),
-                stocktake_item_id,
-                counted_at,
-            ],
+            "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
+             VALUES (?1, ?2, ?3, 0, ?4)",
+            rusqlite::params![code, value, business_date, counted_at],
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    /// 終えた棚卸しと、その計数で商品を評価した明細を入れる（棚卸しの id を返す）
+    fn insert_completed_stocktake(conn: &DbConnection, code: &str, count_id: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO stocktakes (started_at, start_count_id, completed_at, status)
+             VALUES ('2026-10-01T09:00:00', 0, '2026-10-01T18:00:00', 'completed')",
+            [],
+        )
+        .unwrap();
+        let stocktake_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO stocktake_items (stocktake_id, product_code, count_id, valuation_quantity,
+                 valuation_cost_price_centi, next_year_quantity)
+             VALUES (?1, ?2, ?3, 3, 100, 0)",
+            rusqlite::params![stocktake_id, code, count_id],
+        )
+        .unwrap();
+        stocktake_id
     }
 
     fn history_query(code: &str) -> MovementQuery {
@@ -762,11 +767,11 @@ mod tests {
     struct HistoryFixture {
         initial: i64,
         d1_disposal: i64,
-        default9: i64,
+        count9: i64,
         receiving: i64,
         voided: i64,
-        fresh10: i64,
-        default8: i64,
+        count10: i64,
+        count8: i64,
         disposal: i64,
         transfer: i64,
     }
@@ -777,17 +782,17 @@ mod tests {
         let movement = |kind: &str, quantity: i64, reference, date: &str, second: u32| {
             insert_history_movement(conn, code, kind, quantity, reference, date, &at(second))
         };
-        let count = |value: i64, fresh: bool, date: &str, second: u32| {
-            insert_history_count(conn, code, value, fresh, date, &at(second), None)
+        let count = |value: i64, date: &str, second: u32| {
+            insert_history_count(conn, code, value, date, &at(second))
         };
         let fixture = HistoryFixture {
             initial: movement("receiving", 10, None, D2, 1),
             d1_disposal: movement("disposal", -1, Some(("disposal_record", 1)), D1, 2),
-            default9: count(9, false, D2, 3),
+            count9: count(9, D2, 3),
             receiving: movement("receiving", 2, Some(("receiving_record", 7)), D2, 4),
             voided: movement("disposal", -1, Some(("disposal_record", 2)), D2, 5),
-            fresh10: count(10, true, D2, 6),
-            default8: count(8, false, D1, 7),
+            count10: count(10, D2, 6),
+            count8: count(8, D1, 7),
             // 参照の無い入庫のほかは、初期在庫とみなさない
             disposal: movement("disposal", -1, None, D2, 8),
             transfer: movement("transfer", -1, Some(("transfer_record", 3)), D2, 9),
@@ -805,11 +810,11 @@ mod tests {
         vec![
             ("m", f.transfer),
             ("m", f.disposal),
-            ("c", f.fresh10),
+            ("c", f.count10),
             ("m", f.receiving),
-            ("c", f.default9),
+            ("c", f.count9),
             ("m", f.initial),
-            ("c", f.default8),
+            ("c", f.count8),
             ("m", f.d1_disposal),
         ]
     }
@@ -852,12 +857,7 @@ mod tests {
         );
         let count = result.items[2].count.as_ref().unwrap();
         assert_eq!(count.count_value, 10);
-        assert_eq!(count.count_kind, StockCountKind::Fresh);
         assert_eq!(count.stock_unit, ProductStockUnit::Pcs);
-        assert_eq!(
-            result.items[6].count.as_ref().unwrap().count_kind,
-            StockCountKind::Default
-        );
         assert_eq!(
             values(7),
             (StockHistoryKind::Movement, D1, "2026-10-02T09:00:02")
@@ -886,7 +886,7 @@ mod tests {
         let conn = setup_db();
         seed_product_with_stock(&conn, "H-2", 0, "pcs");
         let same = "2026-10-02T09:00:00";
-        let count_a = insert_history_count(&conn, "H-2", 4, false, D2, same, None);
+        let count_a = insert_history_count(&conn, "H-2", 4, D2, same);
         // 入庫は reference を付ける（NULL だと初期在庫の印で鍵が変わる）
         let receiving = |id: i64, saved_at: &str| {
             insert_history_movement(
@@ -901,9 +901,9 @@ mod tests {
         };
         let mv_a = receiving(1, same);
         let mv_b = receiving(2, same);
-        let count_b = insert_history_count(&conn, "H-2", 5, false, D2, same, None);
+        let count_b = insert_history_count(&conn, "H-2", 5, D2, same);
         let later = receiving(3, "2026-10-02T09:00:01");
-        let early = insert_history_count(&conn, "H-2", 6, false, D2, "2026-10-02T08:59:59", None);
+        let early = insert_history_count(&conn, "H-2", 6, D2, "2026-10-02T08:59:59");
 
         let result = list_movements(&conn, &history_query("H-2")).unwrap();
 
@@ -935,7 +935,7 @@ mod tests {
             D1,
             "2026-10-03T09:00:00",
         );
-        let count = insert_history_count(&conn, "H-3", 4, false, D1, "2026-10-03T10:00:00", None);
+        let count = insert_history_count(&conn, "H-3", 4, D1, "2026-10-03T10:00:00");
         let query = |from: &str, to: &str| MovementQuery {
             date_from: Some(from.to_string()),
             date_to: Some(to.to_string()),
@@ -993,17 +993,17 @@ mod tests {
 
         let all = list_movements(&conn, &with_type(None)).unwrap();
         assert_eq!(all.total_count, 9);
-        assert!(history_ids(&all.items).contains(&("c", f.default8)));
+        assert!(history_ids(&all.items).contains(&("c", f.count8)));
         assert!(history_ids(&all.items).contains(&("m", stocktake_mv)));
 
         let stocktake = list_movements(&conn, &with_type(Some(MovementType::Stocktake))).unwrap();
         assert_eq!(
             history_ids(&stocktake.items),
             vec![
-                ("c", f.fresh10),
-                ("c", f.default9),
+                ("c", f.count10),
+                ("c", f.count9),
                 ("m", stocktake_mv),
-                ("c", f.default8),
+                ("c", f.count8),
             ]
         );
         assert_eq!(stocktake.total_count, 4);
@@ -1046,45 +1046,14 @@ mod tests {
 
     #[test]
     fn test_list_movements_req207_count_source_links_to_stocktake_record() {
-        // REQ-207 / TRACE-D2（44・65）: 明細を参照する計数は棚卸しの記録への link、参照しない計数は無し。Matrix H7
+        // REQ-207 / TRACE-D2（44・65）: 棚卸しの評価に使った計数は棚卸しの記録への link、
+        // 使っていない計数は無し。戻して 2 回使った計数は、1 行のまま新しい記録を指す。Matrix H7
         let conn = setup_db();
         seed_product_with_stock(&conn, "H-7", 0, "pcs");
-        let mut item_ids = Vec::new();
-        let mut stocktake_ids = Vec::new();
-        for items in [2, 1] {
-            conn.execute(
-                "INSERT INTO stocktakes (started_at, completed_at, status) VALUES ('2026-10-01T09:00:00', '2026-10-01T18:00:00', 'completed')",
-                [],
-            )
-            .unwrap();
-            let stocktake_id = conn.last_insert_rowid();
-            stocktake_ids.push(stocktake_id);
-            for _ in 0..items {
-                conn.execute(
-                    "INSERT INTO stocktake_items (stocktake_id, product_code, system_stock, actual_count)
-                     VALUES (?1, 'H-7', 0, 3)",
-                    [stocktake_id],
-                )
-                .unwrap();
-                item_ids.push(conn.last_insert_rowid());
-            }
-        }
-        let second_stocktake = stocktake_ids[1];
-        let referenced_item = item_ids[2];
-        assert_ne!(
-            second_stocktake, referenced_item,
-            "fixture の前提: 2 つの id が違う"
-        );
-        let linked = insert_history_count(
-            &conn,
-            "H-7",
-            3,
-            false,
-            D1,
-            "2026-10-01T10:00:00",
-            Some(referenced_item),
-        );
-        let unlinked = insert_history_count(&conn, "H-7", 3, true, D1, "2026-10-01T11:00:00", None);
+        let linked = insert_history_count(&conn, "H-7", 3, D1, "2026-10-01T10:00:00");
+        let unlinked = insert_history_count(&conn, "H-7", 3, D1, "2026-10-01T11:00:00");
+        insert_completed_stocktake(&conn, "H-7", linked);
+        let second_stocktake = insert_completed_stocktake(&conn, "H-7", linked);
         let mv = insert_history_movement(
             &conn,
             "H-7",
@@ -1193,15 +1162,7 @@ mod tests {
         let conn = setup_db();
         let f = seed_history_fixture(&conn, "SH-1A");
         seed_product_with_stock(&conn, "SH-1B", 0, "m");
-        let future = insert_history_count(
-            &conn,
-            "SH-1B",
-            450,
-            false,
-            "2099-01-01",
-            "2026-10-02T08:00:00",
-            None,
-        );
+        let future = insert_history_count(&conn, "SH-1B", 450, "2099-01-01", "2026-10-02T08:00:00");
         // SH-1A の D2 の行の間（保存 09:00:06 と 09:00:08）に入る
         let between = insert_history_movement(
             &conn,
@@ -1243,13 +1204,13 @@ mod tests {
                 ("m", f.transfer),
                 ("m", f.disposal),
                 ("m", between),
-                ("c", f.fresh10),
+                ("c", f.count10),
                 ("m", f.receiving),
-                ("c", f.default9),
+                ("c", f.count9),
                 ("m", registered_late),
                 ("m", f.initial),
                 ("m", on_d1),
-                ("c", f.default8),
+                ("c", f.count8),
                 ("m", f.d1_disposal),
             ]
         );
@@ -1316,20 +1277,11 @@ mod tests {
                 G::Stocktaken,
             ),
         ];
-        conn.execute(
-            "INSERT INTO stocktakes (started_at, status) VALUES ('2026-10-01T09:00:00', 'in_progress')",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO stocktake_items (stocktake_id, product_code, system_stock, actual_count)
-             VALUES (?1, 'SH-2', 0, 3)",
-            [conn.last_insert_rowid()],
-        )
-        .unwrap();
-        let stocktake_item = conn.last_insert_rowid();
-        for (item, group) in [(Some(stocktake_item), G::Stocktaken), (None, G::Adjusted)] {
-            let id = insert_history_count(&conn, "SH-2", 3, false, D1, "2026-10-01T10:00:00", item);
+        for (used, group) in [(true, G::Stocktaken), (false, G::Adjusted)] {
+            let id = insert_history_count(&conn, "SH-2", 3, D1, "2026-10-01T10:00:00");
+            if used {
+                insert_completed_stocktake(&conn, "SH-2", id);
+            }
             expected.push((("c", id), group));
         }
 
@@ -1377,7 +1329,7 @@ mod tests {
         let target = seed_named_movement(&conn, "SH-3", "毛糸");
         seed_named_movement(&conn, "SH-30", "毛糸 赤");
         seed_named_movement(&conn, "XSH-3", "SH-3 用の箱");
-        insert_history_count(&conn, "SH-30", 1, false, D1, "2026-10-01T10:00:00", None);
+        insert_history_count(&conn, "SH-30", 1, D1, "2026-10-01T10:00:00");
         let query = |code: &str| StockHistoryQuery {
             product_code: Some(code.to_string()),
             date_from: None,
@@ -1408,7 +1360,7 @@ mod tests {
             [],
         )
         .unwrap();
-        let count = insert_history_count(&conn, "SH-4A", 1, false, D1, "2026-10-01T10:00:00", None);
+        let count = insert_history_count(&conn, "SH-4A", 1, D1, "2026-10-01T10:00:00");
 
         for (keyword, expected) in [
             ("赤 毛糸", vec![("c", count), ("m", red)]),
@@ -1492,7 +1444,7 @@ mod tests {
         for date in ["2026-09-30", D1, D2, "2026-10-03"] {
             let at = format!("{date}T09:00:00");
             let movement = insert_history_movement(&conn, "SH-8", "disposal", -1, None, date, &at);
-            let count = insert_history_count(&conn, "SH-8", 1, false, date, &at, None);
+            let count = insert_history_count(&conn, "SH-8", 1, date, &at);
             if [D1, D2].contains(&date) {
                 expected.extend([("m", movement), ("c", count)]);
             }
@@ -1695,7 +1647,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_inventory_records_req206_allowlist_four_types_four_statuses() {
+    fn test_list_inventory_records_req206_allowlist_four_types_five_statuses() {
         // REQ-206 / 44-cmd §23.10: 種類は4種・状態は4値だけを受け、未知値は拒否する
         let conn = setup_db();
         for record_type in [
@@ -1717,7 +1669,7 @@ mod tests {
             };
             assert!(list_inventory_records(&conn, &query).is_ok());
         }
-        for status in ["all", "active", "canceled", "in_progress"] {
+        for status in ["all", "active", "canceled", "in_progress", "replaced"] {
             let query = crate::db::disposal_repo::InventoryRecordQuery {
                 record_type: Some("all".to_string()),
                 date_from: None,

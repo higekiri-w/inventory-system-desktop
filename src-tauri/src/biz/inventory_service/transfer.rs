@@ -702,35 +702,26 @@ mod tests {
     // L: 在庫の求め直し（D-118、ADR SPEC-STK-CNT-D3・D9）
     // -----------------------------------------------------------------------
 
-    fn count(
-        conn: &mut DbConnection,
-        code: &str,
-        value: i64,
-        date: &str,
-        fresh: bool,
-        today: &str,
-    ) {
+    fn count(conn: &mut DbConnection, code: &str, value: i64, date: &str) {
         save_stock_count(
             conn,
             &SaveStockCountRequest {
                 product_code: code.to_string(),
                 count_value: value,
-                fresh,
                 business_date: date.to_string(),
-                stocktake_item_id: None,
             },
-            today,
+            date,
         )
         .unwrap();
     }
 
     #[test]
-    fn test_create_transfer_d143_l1_same_date_default_count_needs_recheck() {
-        // ADR D3 の理由 2 / Test Plan L1: 同じ日付の既定の計数がある減らす商品は要再確認（範囲 4〜5）
+    fn test_create_transfer_d143_l1_same_date_count_needs_recheck() {
+        // ADR D3 / Test Plan L1: 同じ日付の計数の後に入れた振替の、減らす商品は要再確認（範囲 4〜5）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "TR-A", 0);
         create_test_product(&conn, "TR-B", 0);
-        count(&mut conn, "TR-B", 5, DATE, false, DATE);
+        count(&mut conn, "TR-B", 5, DATE);
         create_transfer(
             &mut conn,
             req("l1", DATE, vec![out("TR-B", 1), into("TR-A", 1)]),
@@ -750,9 +741,8 @@ mod tests {
         create_test_product(&conn, "TR-P1", 0);
         create_test_product(&conn, "TR-P2", 0);
         create_test_product(&conn, "TR-Q", 0);
-        let d = DATE;
-        count(&mut conn, "TR-P1", 10, d, false, "2026-06-11");
-        count(&mut conn, "TR-P2", 10, d, false, "2026-06-11");
+        count(&mut conn, "TR-P1", 10, DATE);
+        count(&mut conn, "TR-P2", 10, DATE);
         // 計数の保存の後に、計数より前の日付（D-1）と後の日付（D+1）の振替を保存する
         create_transfer(
             &mut conn,
@@ -777,8 +767,8 @@ mod tests {
     }
 
     #[test]
-    fn test_create_transfer_d143_l3_fresh_count_after_transfer_includes_it() {
-        // ADR D3（fresh な計数）/ Test Plan L3: 振替の後に入れ直すと、同じ日付の振替は入る
+    fn test_create_transfer_d143_l3_count_after_transfer_includes_it() {
+        // ADR D3 / Test Plan L3: 振替の後に数えると、同じ日付の振替は入る
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "TR-P", 10);
         create_test_product(&conn, "TR-Q", 0);
@@ -787,7 +777,7 @@ mod tests {
             req("l3", DATE, vec![out("TR-P", 1), into("TR-Q", 1)]),
         )
         .unwrap();
-        count(&mut conn, "TR-P", 7, DATE, true, DATE);
+        count(&mut conn, "TR-P", 7, DATE);
         assert_eq!(copy_of(&conn, "TR-P"), (7, false, None, None));
     }
 

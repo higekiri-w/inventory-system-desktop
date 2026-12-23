@@ -5,7 +5,9 @@ use crate::biz::inventory_service::{
     test_support::{create_test_product, setup_test_db, stock_of, write_surface},
     ReferenceType,
 };
-use crate::biz::stocktake_service::{find_stocktake_item, start_stocktake};
+use crate::biz::stocktake_service::{
+    start_stocktake, test_support::complete_as_shown, CompletionBlockReason,
+};
 use crate::db::{init_database, instore_code_repo};
 
 fn save(id: &str) -> DraftSave {
@@ -551,24 +553,33 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
     assert_eq!(stock_of(&db, "R"), 3);
 }
 
+/// 完了を止める「まだ」の商品
+fn uncounted_codes(db: &mut DbConnection, stocktake_id: i64) -> Vec<String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    match complete_as_shown(db, stocktake_id, &today, &today) {
+        Err(BizError::StocktakeGuard { recovery, .. }) => recovery
+            .targets
+            .into_iter()
+            .filter(|target| target.block_reason == Some(CompletionBlockReason::Uncounted))
+            .map(|target| target.product_code)
+            .collect(),
+        other => panic!("まだの商品で止まるはず: {other:?}"),
+    }
+}
+
 #[test]
 fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_cancellation() {
     let (_dir, mut db) = setup_test_db();
     create_test_product(&db, "R", 0);
-    let stocktake = start_stocktake(&mut db).unwrap().stocktake_id;
+    let stocktake = start_stocktake(&mut db).unwrap().id;
     save_receiving_draft(&mut db, save("A")).unwrap();
-    assert_eq!(count(&db, "stocktake_items"), 1);
     let result = commit_receiving_draft(&mut db, request()).unwrap();
-    assert_eq!(count(&db, "stocktake_items"), 3);
+    // 下書きの確定で登録した商品も、まだ数えていない商品として完了を止める（明細は終えるときまで無い）
+    assert_eq!(count(&db, "stocktake_items"), 0);
+    let uncounted = uncounted_codes(&mut db, stocktake);
     for entry in &result.products.rows {
-        let item = find_stocktake_item(&db, stocktake, &entry.product_code)
-            .unwrap()
-            .unwrap();
-        assert_eq!(item.product_code, entry.product_code);
-        assert_eq!(
-            (item.system_stock, item.actual_count, item.current_stock),
-            (0, None, 3)
-        );
+        assert!(uncounted.contains(&entry.product_code), "{uncounted:?}");
+        assert_eq!(stock_of(&db, &entry.product_code), 3);
     }
     let id = result.receipt.record_id;
     cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "数量の訂正").unwrap();
@@ -610,7 +621,7 @@ fn test_draft_req201_counts_follow_arrival_day_not_submission_day() {
         let (_dir, mut db) = setup_test_db();
         create_test_product(&db, "R", 2);
         save_receiving_draft(&mut db, existing_save()).unwrap();
-        crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, date, None);
+        crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, date, 0);
         let result = commit_receiving_draft(&mut db, existing_request()).unwrap();
         assert_eq!(result.receipt.cost_diffs[0].received_cost_price_centi, 8333);
         let p = product_service::get_product(&db, "R").unwrap();

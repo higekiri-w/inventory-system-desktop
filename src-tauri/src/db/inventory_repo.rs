@@ -93,17 +93,14 @@ pub struct NewMovement {
     pub business_date: String,
 }
 
-/// 求め直しが読む計数の 1 行（21 `list_stock_counts_for_product`）
+/// 計数の 1 行（21 `find_latest_stock_count`）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StockCountRow {
     pub id: i64,
     pub count_value: i64,
-    /// `true` なら fresh（「入れ直す」）、`false` なら default（「数を保存」「0 にする」）
-    pub fresh: bool,
     pub business_date: String,
-    pub seen_movement_id: Option<i64>,
-    /// 保存の時刻（判定には使わない。明細の表示用の写しへ写す。35）
-    pub counted_at: String,
+    /// 保存の時点の `MAX(inventory_movements.id)`（無ければ 0）
+    pub seen_movement_id: i64,
 }
 
 /// 求め直しが読む有効な movement の 1 行（21 `list_ledger_movements_for_product`）
@@ -121,12 +118,8 @@ pub(crate) struct LedgerMovementRow {
 pub(crate) struct NewStockCount {
     pub product_code: String,
     pub count_value: i64,
-    /// `true` なら fresh（「入れ直す」）
-    pub fresh: bool,
     pub business_date: String,
-    /// fresh だけ。保存の時点の `MAX(inventory_movements.id)`（無ければ 0）
-    pub seen_movement_id: Option<i64>,
-    pub stocktake_item_id: Option<i64>,
+    pub seen_movement_id: i64,
 }
 
 // ---------------------------------------------------------------------------
@@ -211,28 +204,26 @@ pub(crate) fn update_movement_stock_after(
     Ok(())
 }
 
-/// 商品の計数を id の順で返す（求め直しの読取り。21）
-pub(crate) fn list_stock_counts_for_product(
+/// 商品の、いちばん新しい計数（`up_to` があれば、その ID まで）。無ければ None（21）
+pub(crate) fn find_latest_stock_count(
     conn: &DbConnection,
     product_code: &str,
-) -> Result<Vec<StockCountRow>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, count_value, count_kind, business_date, seen_movement_id, counted_at
-         FROM stock_counts WHERE product_code = ?1 ORDER BY id",
+    up_to: Option<i64>,
+) -> Result<Option<StockCountRow>, DbError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, count_value, business_date, seen_movement_id FROM stock_counts
+         WHERE product_code = ?1 AND (?2 IS NULL OR id <= ?2) ORDER BY id DESC LIMIT 1",
     )?;
-    let rows = stmt
-        .query_map([product_code], |row| {
-            Ok(StockCountRow {
-                id: row.get(0)?,
-                count_value: row.get(1)?,
-                fresh: row.get::<_, String>(2)? == "fresh",
-                business_date: row.get(3)?,
-                seen_movement_id: row.get(4)?,
-                counted_at: row.get(5)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    let mut rows = stmt.query(rusqlite::params![product_code, up_to])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(StockCountRow {
+            id: row.get(0)?,
+            count_value: row.get(1)?,
+            business_date: row.get(2)?,
+            seen_movement_id: row.get(3)?,
+        })),
+        None => Ok(None),
+    }
 }
 
 /// 初期在庫の印の SQL の式（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）。
@@ -268,16 +259,13 @@ pub(crate) fn insert_stock_count(
 ) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-             seen_movement_id, stocktake_item_id, counted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
             count.product_code,
             count.count_value,
-            if count.fresh { "fresh" } else { "default" },
             count.business_date,
             count.seen_movement_id,
-            count.stocktake_item_id,
             now,
         ],
     )?;
@@ -303,7 +291,7 @@ pub(crate) fn void_movements_by_reference(
     Ok(codes)
 }
 
-/// `MAX(inventory_movements.id)`（無ければ 0。fresh な計数と完了のカーソル）
+/// `MAX(inventory_movements.id)`（無ければ 0。計数を保存した時点の印）
 pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError> {
     Ok(conn.query_row(
         "SELECT COALESCE(MAX(id), 0) FROM inventory_movements",
@@ -312,9 +300,13 @@ pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError> {
     )?)
 }
 
-/// `MAX(stock_counts.id)`（無ければ NULL。完了のカーソル）
-pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<Option<i64>, DbError> {
-    Ok(conn.query_row("SELECT MAX(id) FROM stock_counts", [], |row| row.get(0))?)
+/// `MAX(stock_counts.id)`（無ければ 0。棚卸しを始めた時の印）
+pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError> {
+    Ok(
+        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM stock_counts", [], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -416,13 +408,11 @@ pub(crate) struct HistoryMovementRow {
 pub(crate) struct HistoryCountRow {
     pub id: i64,
     pub count_value: i64,
-    /// `true` なら fresh（「入れ直す」）
-    pub fresh: bool,
     pub business_date: String,
     pub counted_at: String,
     /// 計数の商品の今の単位
     pub stock_unit: super::product_repo::ProductStockUnit,
-    /// 計数が参照する棚卸しの明細の棚卸し
+    /// この計数で評価した棚卸しのうち、いちばん新しいもの
     pub stocktake_id: Option<i64>,
     pub product_code: String,
     pub product_name: String,
@@ -488,11 +478,11 @@ pub(crate) fn list_history_counts(
         format!("WHERE {}", conditions.join(" AND "))
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date, sc.counted_at,
-                p.stock_unit, si.stocktake_id, sc.product_code, p.name
+        "SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
+                (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
+                sc.product_code, p.name
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
-         LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
          {where_clause}"
     ))?;
     let rows = stmt
@@ -502,13 +492,12 @@ pub(crate) fn list_history_counts(
                 Ok(HistoryCountRow {
                     id: row.get(0)?,
                     count_value: row.get(1)?,
-                    fresh: row.get::<_, String>(2)? == "fresh",
-                    business_date: row.get(3)?,
-                    counted_at: row.get(4)?,
-                    stock_unit: super::product_repo::parse_stock_unit(row.get(5)?)?,
-                    stocktake_id: row.get(6)?,
-                    product_code: row.get(7)?,
-                    product_name: row.get(8)?,
+                    business_date: row.get(2)?,
+                    counted_at: row.get(3)?,
+                    stock_unit: super::product_repo::parse_stock_unit(row.get(4)?)?,
+                    stocktake_id: row.get(5)?,
+                    product_code: row.get(6)?,
+                    product_name: row.get(7)?,
                 })
             },
         )?

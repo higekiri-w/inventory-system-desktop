@@ -152,30 +152,9 @@ fn test_response_only_enum_wire_serialize_req303() {
     ] {
         assert_serialize(value, wire);
     }
-    // D-118 b1（Matrix W6、packet の横断の約束 Z14）: 計数・完了・要再確認の一覧の有限の値
+    // D-118 b1（Matrix W6、packet の横断の約束 Z14）: 完了の拒否の有限の値
     {
-        use crate::biz::stocktake_service::{
-            CompletionBlockReason, CountRecoveryAction, RecountReason, StockCountKind,
-            StocktakeRecoveryCode,
-        };
-        for (value, wire) in [
-            (StockCountKind::Default, "default"),
-            (StockCountKind::Fresh, "fresh"),
-        ] {
-            assert_serialize(value, wire);
-        }
-        for (value, wire) in [
-            (RecountReason::SameDateMovement, "same_date_movement"),
-            (RecountReason::ConflictingCounts, "conflicting_counts"),
-        ] {
-            assert_serialize(value, wire);
-        }
-        for (value, wire) in [
-            (CountRecoveryAction::ActiveCount, "active_count"),
-            (CountRecoveryAction::CountNow, "count_now"),
-        ] {
-            assert_serialize(value, wire);
-        }
+        use crate::biz::stocktake_service::{CompletionBlockReason, StocktakeRecoveryCode};
         for (value, wire) in [
             (CompletionBlockReason::Recheck, "recheck"),
             (CompletionBlockReason::Uncounted, "uncounted"),
@@ -191,7 +170,10 @@ fn test_response_only_enum_wire_serialize_req303() {
                 StocktakeRecoveryCode::CompletionBlocked,
                 "completion_blocked",
             ),
-            (StocktakeRecoveryCode::NextYearChanged, "next_year_changed"),
+            (
+                StocktakeRecoveryCode::ConfirmationChanged,
+                "confirmation_changed",
+            ),
         ] {
             assert_serialize(value, wire);
         }

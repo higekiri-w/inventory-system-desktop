@@ -52,7 +52,6 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     ("cmd::product_cmd", "get_product"),
     // BIZ ラッパー: CMD→DB直接依存を避けるためPR-6で追加。設計書は IO-01経由 と記載
     ("biz::product_service", "get_product"),
-    ("biz::stocktake_service", "get_stocktake_items"),
     // dev tooling (Phase 1 Task 7-9): dev-tools/src/bin/seed_demo_data.rs（D-137）から呼ぶデモデータ seed。
     // 本番コードパスではないため設計書には記載しない
     ("seed_demo", "run_seed"),
