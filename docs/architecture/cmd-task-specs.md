@@ -4,7 +4,7 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118）
 
-SPEC-STK-CNT-D5・D6（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。CMD-10 は [42](../function-design/42-cmd-sales-stocktake.md) の `save_stock_count` / `preview_stock_count_placement` / `zero_uncounted_items` / `list_recheck_products` を持つ。CMD は PC の今日を BIZ へ渡し、業務条件を置かない。共通の回復 payload は [40](../function-design/40-cmd-product.md)。
+SPEC-STK-CNT-D5・D6（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。CMD-10 は [42](../function-design/42-cmd-sales-stocktake.md) の command を持つ（下の表）。CMD は PC の今日を BIZ へ渡し、業務条件を置かない。共通の回復 payload は [40](../function-design/40-cmd-product.md)。
 
 > **親文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)
 
@@ -55,22 +55,25 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 ### CMD-10: 棚卸しコマンド群
 
-`find_stocktake_item` は [42 §22.5](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)。
+番号から商品を引く道は、棚卸しでなく商品の読取りに置く（D-188・D-202）。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| start_stocktake | なし | BIZ-06 開始 | Result（stocktake_id） |
-| get_stocktake_items | StocktakeQuery（stocktake_id, department_id?, counted_only?, page） | BIZ-06 棚卸しアイテム一覧 | StocktakeItemList（items[], progress{counted, total}） |
-| save_stock_count | SaveStockCountRequest（product_code, count_value, fresh, business_date, stocktake_item_id?） | BIZ-06 計数の保存 | StockCountSaveResult（42） |
-| preview_stock_count_placement | product_code, business_date | BIZ-06 後入力の確認と計数の欄の文脈 | CountPlacementPreview |
-| zero_uncounted_items | stocktake_id, product_codes, business_date | BIZ-06 0 にする | StockCountSaveResult[] |
+| get_active_stocktake | なし | BIZ-06 進行中の棚卸し | Stocktake? |
+| start_stocktake | なし | BIZ-06 開始 | Stocktake |
+| reopen_stocktake | stocktake_id | BIZ-06 いちばん新しく終えた棚卸しを戻す（D-202） | Stocktake |
+| cancel_stocktake | stocktake_id | BIZ-06 やめる（D-202） | なし |
+| save_stock_count | SaveStockCountRequest（product_code, count_value, business_date） | BIZ-06 計数の保存（今日の数だけ） | StockCountSaveResult（42） |
+| zero_uncounted_items | stocktake_id, product_codes | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
-| preview_next_year_purchases | stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids | BIZ-06 翌年の分の読取り（D-178） | NextYearPreview（candidates[], clamped[], unassigned[], cutoff_exists） |
-| complete_stocktake | stocktake_id, base_date, initial_stock_choices, next_year_choices, next_year_unassigned_ids, next_year_cutoff_exists | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・next_year_changed） |
+| preview_completion | stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids, choices | BIZ-06 終える前の一覧（D-178・D-202） | CompletionPreview（42） |
+| complete_stocktake | stocktake_id, base_date, initial_stock_choices, next_year_choices, shown | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・confirmation_changed） |
+| get_last_completed_stocktake | なし | BIZ-06 前回の棚卸し | 42 |
+| get_stocktake_record | stocktake_id | BIZ-06 終えた棚卸しの記録 | StocktakeRecordDetail（42） |
 
 ### CMD-11: 設定・ログコマンド群
 
-`restore_backup` は [43 §43.9](../function-design/43-cmd-settings-log.md#439-restore_backup)、`run_integrity_check` は [42 §22.7](../function-design/42-cmd-sales-stocktake.md#run_integrity_check) と同書 [§22.5 の割当診断](../function-design/42-cmd-sales-stocktake.md#find_stocktake_item)。
+`restore_backup` は [43 §43.9](../function-design/43-cmd-settings-log.md#439-restore_backup)、`run_integrity_check` は [42 §22.7](../function-design/42-cmd-sales-stocktake.md#run_integrity_check)、割当の診断は [36 §21](../function-design/36-biz-integrity-check.md)。
 
 | コマンド名 | 入力 | 呼び出すBIZ/MNT/IO | 出力 |
 |-----------|------|-----------|------|

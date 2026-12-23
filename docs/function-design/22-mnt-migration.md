@@ -2,7 +2,7 @@
 
 ### 3.1 モジュール構成
 
-[マイグレーション管理](../../src-tauri/src/db/migration.rs) の `migrations()` が適用順を定める。初めの 1 本は起点（`src-tauri/src/db/schema_v_base.rs` の `BASE_SCHEMA`、版は `BASE_VERSION` = 25）で、空の DB に全部の表・索引・初期データを作る。アプリが扱える最大の版は `app_max_version()` が登録から求める。列と表の意味は [db-design](../DB_DESIGN.md) が持つ。
+[マイグレーション管理](../../src-tauri/src/db/migration.rs) の `migrations()` が適用順を定める。初めの 1 本は起点（`src-tauri/src/db/schema_v_base.rs` の `BASE_SCHEMA`、版は `BASE_VERSION` = 26）で、空の DB に全部の表・索引・初期データを作る。アプリが扱える最大の版は `app_max_version()` が登録から求める。列と表の意味は [db-design](../DB_DESIGN.md) が持つ。
 
 ### 3.2 migrate
 
@@ -60,7 +60,7 @@ fn migrate(conn: &DbConnection) -> Result<(), DbError>
 
 - 決定: 表・列・初期データを変えるときは、店に配る版を決めるまでは `BASE_SCHEMA` を直し、`migration.rs` の test が固定する hash も替える。移行は足さない。配る版を決めた後は起点を直さず、新しい版の移行を `migrations()` に足す。初期データの直しも同じ。`departments` は [master-tables](../db-design/master-tables.md) §2 の「初期データ（全21部門）」と同じ値にする。
 - 理由: 店の PC の DB は初回の導入で空から作られるので、起点の直しが店の DB に届く。配った後に起点を直しても、版が同じ店の DB には届かず、新しく作った DB とだけ形が違ってしまう。
-- 起点を直した後の開発・試験の DB: 版の番号が同じなので、前の形のまま開いてしまう。アプリを止め、データの folder（`src-tauri/tauri.conf.json` の `identifier` の名前の folder。Windows は `%APPDATA%\com.inventory-system.desktop`）ごと別の場所へ移してから起動する（作り直しの手順）。新しい folder に空の DB ができる。控えの保存先を別の folder にしていたら、それも空の folder に替える。同じ folder のままだと、前の控えがその日の控えに数えられて新しい控えができず、前の控えも保存の日数が過ぎると消える。復元の途中の遺物（71 MNT-01-D5）も folder ごと移るので、新しい DB に前の復元の記録は書かれない。
+- 起点を直した後の開発・試験の DB: 起点の番号も 1 つ上げると、前の形の DB と控えは、中を変えずに断られる（番号を据え置くと、前の形のまま開いてしまう）。使っていた DB は、アプリを止め、データの folder（`src-tauri/tauri.conf.json` の `identifier` の名前の folder。Windows は `%APPDATA%\com.inventory-system.desktop`）ごと別の場所へ移してから起動する（作り直しの手順）。新しい folder に空の DB ができる。控えの保存先を別の folder にしていたら、それも空の folder に替える。同じ folder のままだと、前の控えがその日の控えに数えられて新しい控えができず、前の控えも保存の日数が過ぎると消える。復元の途中の遺物（71 MNT-01-D5）も folder ごと移るので、新しい DB に前の復元の記録は書かれない。
 - 棄却: 起点の版の番号を 1 から振り直す（前に作った DB と見分けられず、違う形の DB をそのまま開く）/ 直すたびに移行を足す（開発・試験の DB のためだけの版が、配った後も残る）。
 - 再検討: 店に配る版を決めたとき（[Plans](../Plans.md) の導入の前の関門）。
 

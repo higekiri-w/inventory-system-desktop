@@ -474,7 +474,7 @@ fn count_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<StockCou
     }))
 }
 
-/// 終えた棚卸しの評価の行を、商品コードの順で返す（進行中なら空。20 §2.11a）
+/// 終えた棚卸しの評価の行を、商品コードの順で返す（進行中なら空。20 §2.11）
 pub(crate) fn list_stocktake_items(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(result.id, id2, "id DESCで新しい方を返すべき");
     }
 
-    // ===== FUNC-2.9: insert_stocktake_item / FUNC-2.11a: list_stocktake_items テスト =====
+    // ===== FUNC-2.9: insert_stocktake_item / FUNC-2.11: list_stocktake_items テスト =====
 
     #[test]
     fn test_insert_stocktake_item_req205_normal() {

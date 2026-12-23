@@ -11,7 +11,7 @@
 | 保存先 | 列 | 制約と意味 |
 |---|---|---|
 | inventory_movements | business_date TEXT | NOT NULL、YYYY-MM-DD（CHECK: 長さ 10 で `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` に合う。窓の判定は日付を文字列の大小で比べるので、`2026-4-7` のような形を DB に入れない。実在する日付かを含む形と暦の検査は、書く側の [31](../function-design/31-biz-inventory-service.md) の「業務日の形と暦の検査」の 1 か所）。入出庫は header の日付（`receiving_date`・`disposal_date`・`transfer_date`）、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）は登録日。業務記録の取消は movement を足さず、元の movement を `is_voided=1` にする（D-163、65 §65.6.2）ので、取消は日付を持つ行を作らない |
-| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、count_kind TEXT、business_date TEXT、seen_movement_id INTEGER、stocktake_item_id INTEGER FK NULL、counted_at TEXT | append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。count_kind は `default`（「数を保存」「0 にする」）/ `fresh`（「入れ直す」）の CHECK。`fresh` なら seen_movement_id（保存の時点の `MAX(inventory_movements.id)`、無ければ 0。id は 1 から始まる）が NOT NULL、`default` なら NULL（table の CHECK）。fresh の business_date は保存の日（今日）。stocktake_item_id は棚卸しの画面から保存した計数だけが持つ。counted_at は保存の時刻（表示用。窓の判定に使わない）。id は保存の順で、fresh な計数が先に保存された計数を置き換える判定と表示に使う。product_code・count_value・count_kind・business_date・counted_at は NOT NULL、business_date は inventory_movements.business_date と同じ形の CHECK |
+| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT | 全部 NOT NULL。append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとにいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。計数の種類と、棚卸しへの参照は持たない（D-202） |
 
 - 記録が計数に入っているかは ADR D3 の窓の判定表で決める。履歴に並べる順（[44](../function-design/44-cmd-inventory.md) §23.8）は使わない。
 - index: stock_counts の `(product_code, id)`（`idx_stock_counts_product_id`）、inventory_movements の `(product_code, business_date)`（`idx_inventory_movements_ledger`）。
@@ -19,16 +19,17 @@
 ### 求め直しと写し（SPEC-STK-CNT-D2・D3）
 
 - 写しは [master](master-tables.md) の `products.stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`。BIZ の求め直しの関数だけが書く（[31](../function-design/31-biz-inventory-service.md) の同名の節）。
-- 求め方: 効く計数（ADR D3 の「計数どうし」）の値 + ADR D3 の判定表でその計数に「入っていない」`is_voided=0` の movement の quantity の和。計数が無ければ全ての `is_voided=0` の movement の和。決まらない記録は写しの値では適用し、範囲は適用する・しないの最小と最大。計数の衝突は、計数値が最小のものを写しの土台にする。
+- 求め方: いちばん新しい計数の値 + ADR D3 の判定表でその計数に「入っていない」`is_voided=0` の movement の quantity の和。計数が無ければ全ての `is_voided=0` の movement の和。決まらない記録は写しの値では適用し、範囲は適用する・しないの最小と最大。
 - `stock_after` は、その movement を保存した TX で求め直した写しの値（後入力で前に記録が入っても書き換えない）。在庫推移を鍵の順で求め直して見せる要求は持たない（[65](../function-design/65-inventory-record-traceability.md)）。
 - 計数は movement を作らない（棚卸しの補正の movement〈`movement_type='stocktake'`〉は作らない）。
 
 ### 棚卸し（SPEC-STK-CNT-D6）
 
-- `stocktakes` と `stocktake_items` は対象の一覧と評価の保存に残す。`stocktake_items.actual_count`・`counted_at` は、その明細の効く計数を表示のために写す（計数の値の正本は stock_counts）。`system_stock` は明細を作った時点の帳簿で、差異の計算に使わない参考値（表示する差異は 35 の新契約）。
-- 完了の TX で `valuation_cost_price_centi`（その時点の原価）と `total_cost` を固定する（評価数量は ADR SPEC-STK-CNT-D6 の「評価額」のとおり、基準日の時点の在庫から翌年の分を引いて 0 で止めた数）。固定する列: `stocktake_items.valuation_quantity INTEGER NULL`（完了の TX で評価数量を保存。完了の前は NULL）と、stocktakes の完了の時点のカーソル `cutoff_count_id`・`cutoff_movement_id`（INTEGER NULL。完了の時点の `stock_counts` の最大 id・`inventory_movements` の最大 id〈無ければ 0〉。完了の前は NULL）。完了の後の比較は、完了の時点にあった記録（カーソル以下）に、完了の後に入れた完了の前の入出庫・初期在庫の記録を足して求める（計数はカーソル以下だけ。ADR D6）。基準日（D-167）: `stocktakes.base_date TEXT NULL`（完了の TX で書く基準日 `YYYY-MM-DD`。D-167 の前の完了と進行中は NULL。NULL の完了済みの行の完了の後の比較は完了の時点の在庫のまま）と `stocktake_items.initial_stock_included INTEGER NULL`（`CHECK (initial_stock_included IN (0, 1))`。登録日が基準日より後の初期在庫の店の選択で、1 = 評価に入れる、0 = 外す、NULL = 当たらない明細と完了の前。完了の後の比較もこの選択を当てる。ADR D6 の条件 4、TD-934）。完了の後の比較で評価に入る記録は基準日の時点の在庫の定義で決める（ADR D6）。どれも完了の後に書き換えない。完了の後に入った記録による差は読取りで求め、保存しない（[35](../function-design/35-biz-stocktake-service.md) の新契約、owner の決定 TD-296）。
-- 翌年の分（D-178）: `stocktake_items.next_year_quantity INTEGER NULL`（完了の TX で書く、選択の後の翌年の分 N(p)。0 で止める前の数で、候補の無い品は 0。NULL = 翌年の分を持つ版より前の完了と完了の前）と、店が確認の窓で「年内の仕入れ」と選んだ入庫の明細を棚卸しに結ぶ表 `stocktake_in_year_receivings`（完了の TX で書く。完了の後の比較は、この表の明細を翌年の候補から除く）。どちらも完了の後に書き換えない。
-- 自動の 0 の入力（auto_filled・force_fill）を持たない。完了の時点で廃番かつ在庫 0 の商品の明細は、未計数でも完了を止めない（計数の記録を作らない）。
+- 始めるときに書くのは `stocktakes` の 1 行だけ。商品ごとの行（`stocktake_items`）は、終えるときに 1 度だけ書く。「数えた」は、商品のいちばん新しい計数の id が `start_count_id` より大きいことで決まる（[35](../function-design/35-biz-stocktake-service.md) の「開始・やめる・戻す」）。
+- 完了の TX で、評価に使った計数・差異・評価数量・原価・初期在庫の選択・翌年の分と、`total_cost`・`base_date` を書き、後から書き換えない（評価数量は ADR SPEC-STK-CNT-D6 の「評価額」のとおり、基準日の時点の在庫から翌年の分を引いて 0 で止めた数）。完了の後の比較は、明細の `count_id` の計数を土台に、今の記録から求める（保存しない。[35](../function-design/35-biz-stocktake-service.md) の「完了」、owner の決定 TD-296）。
+- 終えた棚卸しを戻すときは、終えた行を変えず、`replaces_id` でそれを指す新しい行を始める。やめるときは、進行中の行だけを消す。
+- 翌年の分（D-178）: `stocktake_items.next_year_quantity` は選択の後の翌年の分 N(p)（0 で止める前の数。候補の無い品は 0）。店が確認の窓で「年内の仕入れ」と選んだ入庫の明細は、`stocktake_in_year_receivings` で棚卸しに結ぶ（完了の後の比較は、この表の明細を翌年の候補から除く）。
+- 自動の 0 の入力（auto_filled・force_fill）を持たない。完了の時点で廃番かつ在庫 0 の商品は、未計数でも完了を止めない（計数の記録を作らない）。
 
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 
@@ -109,27 +110,27 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 棚卸しID |
 | started_at | TEXT | NOT NULL | 開始日時 |
+| start_count_id | INTEGER | NOT NULL, CHECK(>= 0) | 始めた時の `MAX(stock_counts.id)`（無ければ 0）。これより大きい id の計数を持つ商品が「数えた」 |
+| replaces_id | INTEGER | FK → stocktakes.id, NULLABLE, UNIQUE | 差し替える棚卸し（終えた棚卸しを戻したもの）。戻したものでなければ NULL |
 | completed_at | TEXT | NULLABLE | 完了日時。NULLなら作業中 |
 | status | TEXT | NOT NULL, DEFAULT 'in_progress' | 状態。'in_progress' / 'completed' |
-| cutoff_count_id | INTEGER | NULLABLE | 完了の時点の `MAX(stock_counts.id)` |
-| cutoff_movement_id | INTEGER | NULLABLE | 完了の時点の `MAX(inventory_movements.id)`（無ければ 0） |
-| base_date | TEXT | NULLABLE | 基準日（`YYYY-MM-DD`。評価額をこの日の終わりの在庫で求める。完了の TX で書く。進行中は NULL） |
 | total_cost | INTEGER | NULLABLE | 仕入原価総額（円、税理士報告用）。確定時に計算。商品別の金額を1/100円で求めて合計し、円未満を四捨五入する（[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め) SPEC-STK-VAL-D3 / D4） |
+| base_date | TEXT | NULLABLE | 基準日（`YYYY-MM-DD`。評価額をこの日の終わりの在庫で求める。D-167。完了の TX で書く。進行中は NULL） |
 
 ### stocktake_items カラム定義
 
+終えるときに、評価した商品ごとに 1 行書く。主キーは `(stocktake_id, product_code)`。
+
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
-| id | INTEGER | PK AUTOINCREMENT | 明細ID |
-| stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL | 親ヘッダ |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
-| system_stock | INTEGER | NOT NULL | 明細を作った時点の帳簿（参考値。下の設計意図の「system_stockの時点」） |
-| actual_count | INTEGER | NULLABLE | 実カウント数。NULLなら未入力（その明細の効く計数〈`stock_counts`〉を表示のために写した値） |
-| valuation_cost_price_centi | INTEGER | NULLABLE | 確定時の評価原価（1/100 円、価格の基準数量あたり。[master-tables](master-tables.md) products の価格の基準数量） |
-| counted_at | TEXT | NULLABLE | カウント日時（YYYY-MM-DDTHH:MM:SS）。NULLなら未入力 |
-| valuation_quantity | INTEGER | NULLABLE | 完了で固定した評価数量（式は ADR SPEC-STK-CNT-D6 の「評価額」。完了の前は NULL） |
-| initial_stock_included | INTEGER | NULLABLE, CHECK IN (0, 1) | 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない明細と完了の前。D-167・TD-934） |
-| next_year_quantity | INTEGER | NULLABLE | 完了で固定した翌年の分（評価数量から引いた、請求が翌年になる仕入れの数量。0 で止める前の数。候補の無い品は 0、NULL = 完了の前。D-178） |
+| stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL, PK の一部 | 親ヘッダ |
+| product_code | TEXT | FK → products.product_code, NOT NULL, PK の一部 | 商品コード |
+| count_id | INTEGER | FK → stock_counts.id, NULLABLE | 評価に使った計数。数えずに終えた廃番の商品は NULL |
+| difference | INTEGER | NULLABLE | 数えた数と、数えた時点の帳簿の差（35「読取り」）。この棚卸しで数えていない商品は NULL |
+| valuation_quantity | INTEGER | NOT NULL, CHECK(>= 0) | 評価数量（式は ADR SPEC-STK-CNT-D6 の「評価額」） |
+| valuation_cost_price_centi | INTEGER | NOT NULL | 評価原価（1/100 円、価格の基準数量あたり。[master-tables](master-tables.md) products の価格の基準数量） |
+| initial_stock_included | INTEGER | NULLABLE, CHECK IN (0, 1) | 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない商品。D-167・TD-934） |
+| next_year_quantity | INTEGER | NOT NULL | 翌年の分（評価数量から引いた、請求が翌年になる仕入れの数量。0 で止める前の数。候補の無い品は 0。D-178） |
 
 ### stocktake_in_year_receivings カラム定義（D-178）
 
@@ -141,26 +142,21 @@
 | receiving_item_id | INTEGER | FK → receiving_items.id, NOT NULL, PK の一部 | 年内の仕入れと選んだ入庫の明細 |
 
 ### 設計意図
-- **system_stockを明細に持つ理由**: 棚卸し中も入出庫の記録で在庫が動く（SP-205-09）。
-- **system_stockの時点**（D-118）: 明細を作った時点（棚卸しの開始時、または棚卸し中の商品登録時）の帳簿で、差異の計算に使わない参考値。計数の値の正本は `stock_counts`、差異の表示は [35](../function-design/35-biz-stocktake-service.md) の新契約（効く計数の値と、ADR D3 の判定表でその計数に入っている記録だけから求めた帳簿の差）。計数の保存（35 §20.4）でも更新しない。
-- **actual_countがNULLABLE**: 4000商品中、まだカウントしていない商品はNULL。進捗バーの「未入力」は、その明細を参照する計数（`stock_counts.stocktake_item_id`）が無い明細の数（actual_count は表示用の写し）
-- **valuation_cost_price_centiの理由（指摘#4対応）**: 棚卸し確定時の原価を固定保存。商品マスタの原価が後から変わってもtotal_costがブレない。棚卸し確定時にproducts.cost_price_centiの値をコピーしてくる
+- **明細を終えるときに書く理由**（D-202）: 始めるときに作ると、棚卸し中の登録や廃番のたびに合わせ直すことになる。対象は、終えるまでは商品の表そのものにする。
+- **count_idの理由**（D-202）: 評価に使った計数を外部キーで指すと、戻した棚卸しの「前のまま」の数と、その計数を消せないことが、1 つの列で決まる。
+- **valuation_cost_price_centiの理由（指摘#4対応）**: 棚卸し確定時の原価を固定保存。商品マスタの原価が後から変わってもtotal_costがブレない
 - **total_costの理由**: 棚卸し確定時に、全商品の商品別の金額（valuation_cost_price_centi・数量・価格の基準数量から1/100円で求める）を合計し、円未満を四捨五入した仕入原価総額を算出（SP-205-08、税理士報告用、店の端数の規則。35 §20.5a）。1/100円の商品別の金額は保存しない（報告するのは総額だけ）
 
 ### 困りそうなケースと対応方針（2026-03-28 確定）
 
 **ケース1: 棚卸し中に商品が新規登録された**
-- 問題: stocktake_itemsに対応する行がなく、棚卸し一覧に表示されない。total_cost（仕入原価総額）が過小になり税理士報告に影響
-- 対応方針: **案A（商品登録時に自動追加）を採用**。商品新規登録（REQ-101）の処理で、status='in_progress'のstocktakesがあれば、stocktake_itemsに自動INSERT（actual_count=NULL, system_stock=登録時の在庫数）。棚卸し画面に「未入力」として自動的に現れる
-- 不採用案: 案B（棚卸し画面を開いたときに差分チェック）は、画面を開かないまま確定するフローがあると漏れるリスクがあるため不採用
+- 対応方針: 何も足さない。始めた棚卸しの対象は、終えるときの全部の商品なので、登録した商品は「まだ」として自動的に入る。戻した棚卸しでは、入れるかを店が選ぶ（[35](../function-design/35-biz-stocktake-service.md)）
 
 **ケース2: 年に2回棚卸しをしたい**
-- 対応方針: status='in_progress'のstocktakesが1件でもあれば、新しい棚卸しの開始をブロック。「進行中の棚卸しを完了してから新しい棚卸しを始めてください」と案内。完了後は新規作成可能
-- チェック箇所: 棚卸し画面の「新規棚卸し開始」ボタン押下時にアプリ側でチェック
+- 対応方針: 進行中の棚卸しは 1 件だけにし、進行中があれば、始めることも戻すことも BIZ が断る。試しに始めたものは、やめれば次を始められる（数えた数は残る）
 
 **ケース3: 棚卸し中に商品が廃番になった**
-- 問題: 既にstocktake_itemsに行があるが、商品が廃番になった。カウント対象にすべきか
-- 対応方針: 在庫が0になっている廃番商品はカウント不要。在庫が残っている廃番商品はカウント対象（実際に棚に残っている可能性がある）。actual_count=0 の自動入力をせず、完了の時点で廃番かつ在庫 0 の商品の明細を未計数でも完了を止めない対象外として扱う（[35](../function-design/35-biz-stocktake-service.md) の新契約。計数の記録を作らない）
+- 対応方針: 在庫が残っている廃番の商品は数える（棚に残っている可能性がある）。在庫が 0 の廃番の商品は、終えるときに未計数でも止めない。自動で 0 を入れることはしない（[35](../function-design/35-biz-stocktake-service.md) の「完了」）
 
 ---
 
