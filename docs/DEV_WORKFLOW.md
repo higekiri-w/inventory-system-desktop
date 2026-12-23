@@ -36,7 +36,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | Artifact | Location | Rule |
 |---|---|---|
 | 関門・ブロッカー・製品の未決判断 | [Plans.md](../Plans.md) | 導入の前の関門・ブロッカー・製品の決まっていない判断と参照だけ（D-145 (12)）。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗は handoff が持つ |
-| Plan Packet | `docs/plans/` | R3/R4 の dated `YYYY-MM-DD-*.md`。[templates/plan-packet.md](templates/plan-packet.md) の形。merge の後も動かさない（archive へ移さない） |
+| Plan Packet | `docs/plans/` | R3/R4 の dated `YYYY-MM-DD-*.md`。[templates/plan-packet.md](templates/plan-packet.md) の形。merge の後は、後の PR で消してよい（D-202） |
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) | repo に 1 枚だけ。規則・教訓を足す前に引く（地図の最初の行） |
 | Review packets | [templates/subagent-review-packet.md](templates/subagent-review-packet.md) | Plan Review と Final Review の発注 |
 | ADRs | [adr/README.md](adr/README.md) | New durable decisions use [templates/adr.md](templates/adr.md). |
@@ -281,7 +281,7 @@ Final Review（broad audit）の標準の手順（D-034。PR #159 で設計正�
 - 要る L3・目視・owner の確かめが残る間は Draft のまま。Ready の前に PR body を最終の状態に照らして古い節を直す。
 - owner の承認（名指しの PR の束でよい。常設の委任は [承認の境界](agent-guidance/approval-boundaries.md#承認と委任) の常設の委任）の後、Coordinator が helper `ready` → helper `merge` を実行する。Ready で CI を回し直さず、同じ head の Draft の run の `Merge gate` を merge の証拠に使う。
 - Ready の後に push が要れば Draft へ戻す（pre-push が Ready への push を止める）。
-- merge の後に closeout の PR を作らない。packet を archive へ移さず、Plans に完了の行を足さない（D-145 (5)(12)）。完了は merged の PR と git log、次の見通しは handoff が持つ。
+- merge の後に closeout の PR を作らない。Plans に完了の行を足さない（D-145 (5)(12)）。完了は merged の PR と git log、次の見通しは handoff が持つ。
 - GitHub Actions が使えない間は merge を止める（[ci.md](ci.md)）。オフラインの cache を merge の根拠にしない。
 - owner が PR を作らないよう求めたら branch を local に残し、次の publish の手順を handoff に書く。
 

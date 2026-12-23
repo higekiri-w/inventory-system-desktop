@@ -56,7 +56,7 @@ D-190 の `doc_trace` は、全パスが `docs/` 配下の Markdown で、docs�
 |---|---|
 | 実行制御/full | `.github/workflows/**`、`.github/actions/**`、`.github/merge-gate-ruleset.json`、`scripts/ci/**`、`scripts/tests/**`、`scripts/{local-ci,pre-push,doc-consistency-check,check-env-safety,check-workflow-git,check-command-drift}.sh`、`scripts/pr-gate.py`、`.codex/bin/**`、`.claude/settings.json`、`.claude/hooks/**`、`.claude/agents/**`、`**/.claude-plugin/**`（skill folderをpluginにするmanifest。中身のpathはfullにせず、manifestが無いことをhook testが求める） |
 | policy/docs＋workflow回帰 | `AGENTS.md`、`CLAUDE.md`、`docs/{DEV_WORKFLOW,ci,AGENT_OPERATING_MANUAL,code_review,project-profile}.md`、`docs/quality/review-checklist.md`、`docs/agent-guidance/**`、`docs/templates/**`、`.agents/**`、`.claude/{rules,commands,skills}/**`、`.github/pull_request_template.md` |
-| 一般docs | `docs/Plans.md`、`docs/backlog.md`、`docs/archive/**`等。既存のfunction-design/REQ/bindings/drift分類が重なる場合はそのflagも保持 |
+| 一般docs | `docs/Plans.md`、`docs/backlog.md`等。既存のfunction-design/REQ/bindings/drift分類が重なる場合はそのflagも保持 |
 | その他 | `src-tauri/capabilities/default.json` は Rust 側の分類に加えて frontend も選ぶ。窓を閉じる権限を画面テスト T10（UI-USW-D5 の 6）が直接読むため。ほかは既存の分類を維持。未登録pathは全gateへfallback |
 
 helperのRisk/review要件確認ではcurrent main側の分類を使い、PRがclassifier/evaluatorを変更して自分の必要reviewを減らせないようにする。helperは自分のfileがPRのbaseの`scripts/pr-gate.py`と同じときだけ動き、違えば`helper differs from base …`でbaseの版を使うcommandを示して止まる（D-099。この照合を載せた版以降のhelperに効く）。示すcommandは、baseの版を取り出して元の引数のまま実行する完全なcommandで、末尾を省かない（D-107）。CI判定自体を二重実装せず、helperは正しいworkflow/app/対象版の実行済みMerge gateを確認する。
@@ -194,7 +194,7 @@ manual失敗の修正や対象挙動を変える修正は、既存L3の復旧・
 
 ## Helperの境界
 
-active な packet は PR の差分で `added`・`renamed`・`copied` の dated packet（base の tree に無いもの、D-145 (5)）。`modified` の dated packet は merge 済みの packet で、R0/R1 の道で直してよい。R3/R4 は active な packet がちょうど`--packet`の1つで、差分が他の packet を `docs/plans/` から外さないことを確かめる。packet なしの道（R0〜R2）は差分が active な packet を足さないことを確かめ、`docs/plans/` から出る packet は同じPRの差分の中で同名の`docs/archive/plans/`へ移すもの（`renamed`、または`removed`と`added`/`modified`の組。旧い closeout の形）だけを受け、archive の中身は読まない（AR1）。削除だけ・archive の外への移動は拒む。触るpacketは差分の`filename`と`previous_filename`で決め、headの`docs/plans/`の一覧とPlans.mdは読まない。
+active な packet は PR の差分で `added`・`renamed`・`copied` の dated packet（base の tree に無いもの、D-145 (5)）。差分で `modified`・`removed` の dated packet と、rename の旧い名は、merge 済みの packet で、どちらの道でも直してよく、消してよい（D-202）。R3/R4 は active な packet がちょうど`--packet`の1つであることを、packet なしの道（R0〜R2）は差分が active な packet を足さないことを確かめる。`renamed` に旧い名が無い応答は入力の誤り（exit 2）にする。headの`docs/plans/`の一覧とPlans.mdは読まない。
 
 経路は`python3 scripts/pr-gate.py status|capture|record|ready|merge --pr NUMBER`。R3/R4では`--packet docs/plans/FILE.md`を指定し、当該PRの active な packet と照合する。対象を複数packetへ曖昧に結び付ける入力は拒否する。packet なしの道（D-145 (8)）は`--risk R0|R1|R2`と`--manual required|not-required`を必須とし、PR body の `Risk: R<0|1|2>（目視: 要|不要）` の行（1 行だけ、HTML comment の外）と照合して食い違い・欠け・重複・書式違いを拒む。R2 は Minimum 1（差分の review 1 本）・`plan_commit` null。どの Risk でも、保護の範囲（helper の保護の定義、`scripts/pr-gate.py` の `PROTECTED`・`PROTECTED_PATH`）に触れる変更・migration・依存・classifier の `unknown=true` を拒み、理由に名か path と「R3 の packet で起票する」を出す。変えた定義の file は、base と head の file 全体が単純な形（helper の `simple`）で、行の差分の追加と削除の行がすべて普通の行（helper の `plain`。空行と、list の印をはがした本文が文字・数字・表・link・code・強調で始まる行）で生 HTML の始まりを含まないときだけ印の検査に進み、外れれば外れた版・行の番号と中身・受ける形（普通の文・表の行・list の項目・空行）と「main を取り込んでいなければ先に同期する」を出す（D-186）。skill と command の file（file 名が `SKILL.md` のものと `.claude/commands/` の下の `.md`、大文字小文字を問わない）は頭（frontmatter）を比べ、頭が base と違う・区切りが曖昧・新しい file の頭に `name`・`description`・`version` の 1 行の値のほかの行がある変更と、repository のどこでも、変えた path（rename・copy の旧の path は head に残るときだけ。消した path は除く）が head の tree で普通の file（mode 100644・100755）でない変更（symlink・gitlink の追加・付け替えほか）を拒む。保護の範囲の停止は、R0/R1 を R2 へ回す停止より先に出す。変えた path が 1 行として読めなければ、道に依らず classifier に渡す前に止め、「path の名を 1 行で読める名に直す」を出す（exit 1）。R0/R1 は加えて classifier が `set_full_areas` の側に置く path と `.md` でない `workflow=true` の path を拒み、R2 へ回す（条件の正本は [DEV_WORKFLOW](../DEV_WORKFLOW.md) の「Risk ごとの最小の流れ」）。保護の検査は本文より先に head の git tree を取り、tree・定義の file の取得の失敗と `truncated` は `<path>@<ref>` と再実行の案内で入力の誤り（exit 2）にする。Risk値でCIの実行範囲を縮めず、policy文書の意味変更のRisk判定はowner/modelが行う。packet不在をmanual免除とみなさない。業務的Riskの分類自体はowner/モデルが担う。PR作成前はtrackedの計画phaseを使い、helperで架空のPR状態を作らない。
 
@@ -206,7 +206,7 @@ merge時はGitHubのPR head/base・実効rules・必要checkをfreshに取得し
 
 ## Actions停止時
 
-merge の後の closeout の PR は作らない（D-145 (5)。packet は `docs/plans/` に残り、起点の tree に在るので active でない）。通常squashを維持し、既存commitの履歴保持が必要な例外はownerの明示範囲で扱う。
+merge の後の closeout の PR は作らない（D-145 (5)。merge 済みの packet は起点の tree に在るので active でなく、後の PR で消してよい〈D-202〉）。通常squashを維持し、既存commitの履歴保持が必要な例外はownerの明示範囲で扱う。
 
 Actions利用不能時はmergeを停止し、許可済みのlocal作業と証拠を保存する。設定やCIの障害では保護を残して修正PRを準備する。rulesが失われたPRはDraftで保持し、手動mergeで回避しない。設定の復旧が必要なら、事前snapshotと正確な対象をownerへ示して別途操作し、無承認で保護を解除してmergeしない。単なるGitHub障害を理由に再reviewを発注しない。
 
