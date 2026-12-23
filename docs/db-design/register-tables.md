@@ -24,7 +24,7 @@
 
 ### 原記録から作り直せない値
 
-写しのうち次の 2 つは、作り直すと値が変わる。だから会計や行の番号が同じ間は持ち越す。
+写しのうち次の 2 つは、作り直すと値が変わる。だから会計や行の番号が同じ間は持ち越す。限りとして、読み直しで行が消え、後で同じ番号の行が戻ると、部門は戻ったときのものになる。
 
 | 値 | 作り直すと何が変わるか |
 |---|---|
@@ -80,7 +80,7 @@
 | rival_updated_at | TEXT | NULLABLE | `rival_body` の更新日時。`rival_body` と一緒に NULL になる（CHECK） |
 | settled_at | TEXT | NULLABLE | 支払いと返金だけ（CHECK）。成立と読んだうちで一番早い更新日時 |
 
-- 索引: `(kind, external_id)`（`rival_body` が NULL でない行だけ）。期間の集計のたびに、決まらない記録を拾う。
+- 索引: `(kind, external_id)`（`rival_body` が NULL でない行だけ）。期間の集計と日の幅のたびに、決まらない記録を拾う。
 
 ### 設計意図
 - **応答をそのまま残さない理由**: レジを替えて接続部を外した日に読めなくなる。客の情報も一緒に残りうる。
@@ -102,7 +102,7 @@
 | sale_id | TEXT | PK | 会計の番号 |
 | completed_at | TEXT | NOT NULL | 完了の日時 |
 | completed_on | TEXT | NOT NULL, INDEX | 記録した日。完了の日時を日本の日付にしたもの |
-| device_first_on | TEXT | NULLABLE | オフラインの支払いに付いた端末の日のうち、一番早い日。新旧が決まらない支払いは、両方の内容から取る。無ければ NULL |
+| device_first_on | TEXT | NULLABLE | オフラインの支払いに付いた端末の日のうち、一番早い日。反映した内容（`body`）から取る。無ければ NULL |
 | device_last_on | TEXT | NULLABLE | 同じく一番遅い日。`device_first_on` と一緒に NULL になる（CHECK） |
 | device_unknown | INTEGER | NOT NULL, CHECK(0 か 1) | 端末の時刻が無いオフラインの支払いがあれば 1 |
 | late_entry | INTEGER | NOT NULL, CHECK(0 か 1) | 紙から後で打った印があれば 1 |
@@ -129,7 +129,7 @@
 | amount_yen | INTEGER | NOT NULL, CHECK(amount_yen >= 0) | 割引の後、税込の額。向きは `direction` が持つ |
 | discount_yen | INTEGER | NOT NULL, CHECK(discount_yen >= 0) | 割引の額 |
 | product_code | TEXT | FK → products.product_code, NULLABLE | 額と数量を集計する品。決まらなければ NULL |
-| departments | TEXT | NOT NULL | 品ごとの、その品に初めて決まったときの部門（JSON。`{"品のコード": 部門の id}`）。集計は `product_code` の部門を使う |
+| departments | TEXT | NOT NULL | 品ごとの、その品に初めて決まったときの部門（JSON。`{"品のコード": 部門の id}`）。足すだけで、書き換えない。集計にどの行の部門を使うかは SPEC-REG-D3 が決める |
 | stock_quantity | INTEGER | NULLABLE, CHECK(stock_quantity > 0) | 個か cm に直した数量。店の答えがあれば、その数の絶対値。品が 1 つに決まらないか、直せなければ NULL |
 | outcome | TEXT | NOT NULL, CHECK(outcome IN ('moves','no_stock','ask')) | 行の結論。在庫が動く・動かない・まだ決まらない |
 | ask_reason | TEXT | NULLABLE, CHECK（下の 5 つ） | 決まらない理由。`outcome` が `ask` のときだけ持つ（CHECK） |
