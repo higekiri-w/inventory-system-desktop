@@ -226,8 +226,8 @@ fn seed_stockout_low_distributed_across_departments() {
 
 #[test]
 fn seed_reset_req205_clears_stock_counts() {
-    // REQ-205 / b1 Matrix E1: --reset（delete_all）が stock_counts を先に消し、棚卸しの明細を参照する
-    // 計数のある DB でも reset が通る（stock_counts は products と stocktake_items を外部キーで参照する）
+    // REQ-205 / b1 Matrix E1: 計数を参照する棚卸しの明細と、差し替えた棚卸しのある DB でも
+    // --reset（delete_all）が通る（stocktake_items は stock_counts を外部キーで参照する）
     let (_dir, mut conn) = setup_temp_db();
     run_seed(&mut conn, false).expect("run_seed 失敗");
     let product_code: String = conn
@@ -238,22 +238,30 @@ fn seed_reset_req205_clears_stock_counts() {
         )
         .unwrap();
     conn.execute(
-        "INSERT INTO stocktakes (started_at, status) VALUES ('2026-10-01T09:00:00', 'in_progress')",
+        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
+         VALUES (?1, 3, '2026-10-01', 0, '2026-10-01T10:00:00')",
+        [&product_code],
+    )
+    .unwrap();
+    let count_id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO stocktakes (started_at, start_count_id, status)
+         VALUES ('2026-10-01T09:00:00', 0, 'completed')",
         [],
     )
     .unwrap();
     let stocktake_id = conn.last_insert_rowid();
     conn.execute(
-        "INSERT INTO stocktake_items (stocktake_id, product_code, system_stock) VALUES (?1, ?2, 0)",
-        rusqlite::params![stocktake_id, product_code],
+        "INSERT INTO stocktakes (started_at, start_count_id, replaces_id)
+         VALUES ('2026-10-02T09:00:00', 1, ?1)",
+        [stocktake_id],
     )
     .unwrap();
-    let item_id = conn.last_insert_rowid();
     conn.execute(
-        "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-             stocktake_item_id, counted_at)
-         VALUES (?1, 3, 'default', '2026-10-01', ?2, '2026-10-01T10:00:00')",
-        rusqlite::params![product_code, item_id],
+        "INSERT INTO stocktake_items (stocktake_id, product_code, count_id, valuation_quantity,
+             valuation_cost_price_centi, next_year_quantity)
+         VALUES (?1, ?2, ?3, 3, 100, 0)",
+        rusqlite::params![stocktake_id, product_code, count_id],
     )
     .unwrap();
     // 問屋つきの入庫と年内の仕入れの選択のある DB でも reset が通る（D-178。子の表を両親の表より先に消す）

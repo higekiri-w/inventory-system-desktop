@@ -73,7 +73,7 @@ wire型変換の失敗と、source designが明示するresource-safetyの早期
 - **UIがIOを直接呼ぶことは禁止**。一括インポートもUI→CMD→BIZ-01→IO-03の順で呼ぶ
 - **CMD が IO 層を直接呼ぶことは禁止**（BIZ 経由のみ。`src-tauri/tests/architecture_test.rs` の layer 依存 test が機械検査する。D-060）
 - **CMD → MNT の直接呼び出しは、DB 接続所有権の交換を要する保守 orchestration（MNT-01 バックアップ/復元系）に限り正規経路とする**。`AppState.db` Mutex は CMD 層の所有物であり、接続の取り出し・差し替えは CMD にしか実行できないことが根拠。復旧規則・分類の正本は `function-design/71-mnt-backup.md` §71.7 が所有し、CMD はそれを実装するだけで独自の規則を定義しない（D-060）。MNT は BIZ・CMD を呼ばない（同じ layer 依存 test が検査する）。MNT の処理に BIZ の決まりが要るときは、CMD がその関数を引数で渡す（復元の番号の許す組。71 §71.7 ステップ 6a の 6）
-- BIZ層同士の呼び出しは許可（例: BIZ-01の商品登録がBIZ-06の棚卸しアイテム追加を呼ぶ）
+- BIZ層同士の呼び出しは許可（例: BIZ-06の計数の保存がBIZ-02の在庫の求め直しを呼ぶ）
 - IO層同士の呼び出しは許可（例: MNT-03がIO-01を呼ぶ）
 
 ### POS Adapter Boundary（レジ換装境界）
@@ -93,7 +93,7 @@ POS連携は、レジ固有の adapter とアプリ内共通モデルの境界�
 設計上は1タスクだが、実装段階では以下のリポジトリに分割する:
 - product_repository（商品マスタ、部門、取引先、価格履歴）
 - inventory_repository（在庫変動、入庫、廃棄、振替、計数）
-- stocktake_repository（棚卸しヘッダ、棚卸し明細）
+- stocktake_repository（棚卸しヘッダ、終えた棚卸しの明細）
 - system_repository（操作ログ、設定）
 
 ---
@@ -149,7 +149,7 @@ ID は、要件の表と決定の記録が仕事を引く番号に使う。画�
 |----|---------|---------|------|
 | BIZ-01 | 商品管理ロジック | REQ-101〜104 | 商品登録・修正・廃番・店内コードの予約・発番・割当検査・売価変更（price_history記録）・一括インポート（エンコーディング判定＋プレビュー） |
 | BIZ-02 | 在庫変動ロジック | REQ-201, 204, 208, 210, 303 | 入庫・廃棄・振替の共通在庫処理。inventory_movements記録と、記録からの写しの求め直し（`recompute_stock`）を同じ TX で実行。入出庫の記録の取消 |
-| BIZ-06 | 棚卸しロジック | REQ-205 | 棚卸し開始（全商品のstocktake_items生成）・計数の保存（`stock_counts`。在庫は記録から求め直す）・完了（未計数・要再確認・基準日より後の初期在庫の選択の検査、total_cost計算、valuation_cost_price_centi記録。在庫を動かす movement は作らない。D-118、[35](function-design/35-biz-stocktake-service.md)）。進行中は1件まで制約。新規商品登録時の自動追加 |
+| BIZ-06 | 棚卸しロジック | REQ-205 | 棚卸しの開始・やめる・戻す、計数の保存（`stock_counts`。在庫は記録から求め直す）、完了（未計数・要再確認・基準日より後の初期在庫の選択・見せた一覧との一致の検査、total_cost計算、商品ごとの明細の記録。在庫を動かす movement は作らない。D-118・D-203、[35](function-design/35-biz-stocktake-service.md)）。進行中は1件まで |
 | BIZ-07 | 整合性チェックロジック | QR系 | 写しの 4 項目（`stock_quantity`・要再確認の印・範囲）と記録から求め直した値（BIZ-02 の `derive_stock`）の突合。補正は `recompute_stock` で写しを書く（D-118）。差異発見時の利用者確認フロー |
 | BIZ-09 | システム設定・操作ログロジック | REQ-902, 905 | 設定一覧取得・設定upsert・操作ログ検索（日付validation所有）・operation_type一覧。system_repoを呼ぶBIZ境界（D-060。仕様詳細は38-biz-system-service.md） |
 

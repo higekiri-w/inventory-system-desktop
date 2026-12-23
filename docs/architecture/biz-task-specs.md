@@ -8,7 +8,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 
 - BIZ-01: [30](../function-design/30-biz-product-service.md)。店内コードの発番・群追加、初期在庫の movement と求め直し。
 - BIZ-02 / BIZ-07: [31](../function-design/31-biz-inventory-service.md) / [36](../function-design/36-biz-integrity-check.md)。業務日付きの movement、求め直しの関数（写しを書く唯一の経路）、要再確認の判定。整合性は写しと求め直しの比較で、補正は求め直しを写しへ書く（操作ログの必須は変えない）。
-- BIZ-06: [35](../function-design/35-biz-stocktake-service.md)。計数の即保存（日付と置き場）、要再確認の一覧、完了の条件（要再確認 0・未計数の片付け・基準日より後の初期在庫の選択）と評価額の非遡及。
+- BIZ-06: [35](../function-design/35-biz-stocktake-service.md)。計数の即保存（今の数だけ）、要再確認の一覧、始める・やめる・戻す、完了の条件（要再確認 0・未計数の片付け・基準日より後の初期在庫の選択・見せた一覧との一致）と評価額の非遡及。
 
 > **親文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)
 > **入力ドキュメント**: `docs/spec/requirements.md`、`docs/spec/requirements-coverage.md`、DB_DESIGN.md（テーブル定義書）
@@ -39,7 +39,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 - 価格改定結果: product_code, changed, supplier_assigned
 - 価格履歴: old/new の売価・原価と changed_at（新しい順）
 
-内部で扱うテーブル: products, departments, suppliers, price_history, inventory_movements, stocktake_items, 店内コードの採番表, operation_logs
+内部で扱うテーブル: products, departments, suppliers, price_history, inventory_movements, 店内コードの採番表, operation_logs
 
 **【処理構造】**
 
@@ -56,7 +56,6 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 3. トランザクション内で実行
    - productsにINSERT
    - 初期在庫 > 0 の場合 → inventory_movementsにINSERT（movement_type='receiving', quantity=初期在庫, stock_after=初期在庫）
-   - 進行中の棚卸し（stocktakes.status='in_progress'）があれば → stocktake_itemsに自動追加（actual_count=NULL）
    - operation_logsに記録（operation_type='product_create'）
 
 **商品修正:**
@@ -160,30 +159,31 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 
 ### BIZ-06: 棚卸しロジック
 
-**タスク要求**: 棚卸しの開始・カウント入力・確定を管理し、仕入原価総額を算出する
+**タスク要求**: 棚卸しの開始・やめる・戻す・カウント入力・確定を管理し、仕入原価総額を算出する
 
 **理由**: 年末棚卸し（10 月からの準備と、大晦日に終える正式カウントに分かれる）で、全商品の実在庫をカウントしてシステム在庫との差異を補正する。税理士報告用の仕入原価総額の算出も行う
 
 **【データ構造】**
 
 入力データ:
-- 棚卸し開始: なし（全商品を対象に自動生成）
-- 計数の保存: product_code, count_value, fresh, business_date, stocktake_item_id?
-- 完了: stocktake_id
+- 棚卸し開始: なし。やめる・戻す: stocktake_id
+- 計数の保存: product_code, count_value, business_date（今日だけ）
+- 終える前の一覧と完了: stocktake_id, base_date, 初期在庫・翌年の仕入れ・変わった商品の選び。完了は、見せた一覧も運ぶ
 
 出力データ:
-- 棚卸し一覧: [{product_code, name, department_name, system_stock, actual_count, difference, counted_at}], 進捗（入力済み/未入力件数）
+- 終える前の一覧: 終えたときの合計、翌年の仕入れの候補、戻した棚卸しで変わった商品
 - 完了: total_cost（仕入原価総額）、total_items、integrity_result。検査に当たれば明細ごとの拒否の理由（`recheck`・`uncounted`・`initial_stock_after_base_date`）
 
-内部で扱うテーブル: stocktakes, stocktake_items, stock_counts, products, inventory_movements（読取り）, operation_logs
+内部で扱うテーブル: stocktakes, stocktake_items, stocktake_in_year_receivings, stock_counts, products, inventory_movements（読取り）, operation_logs
 
 **【処理構造】**
 
-開始・計数の保存・完了の手順の正本は [35](../function-design/35-biz-stocktake-service.md) の冒頭の D-118 の節と §20.3〜§20.5。要点:
+手順の正本は [35](../function-design/35-biz-stocktake-service.md) の冒頭の D-118・D-203 の節と §20.3〜§20.5。要点:
 
-- 開始は進行中の棚卸しが無ければ header と全商品の明細を作る（進行中は1件まで）。棚卸し中の新規商品登録は明細を足す
+- 開始は header だけを作る（進行中は1件まで）。始めた後の計数がある商品が「数えた」。やめても数は残る
+- 戻すと、終えた棚卸しを差し替える新しい棚卸しが始まる。前の額と明細は変わらない
 - 計数は `stock_counts` に足し（消さない・書き換えない）、在庫の写しを記録から求め直す（`recompute_stock`）
-- 完了は未計数・要再確認・基準日より後の初期在庫の選択漏れを検査し、通れば評価の原価と数量を固定して total_cost を求める（[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め)）。在庫を動かす movement は作らない
+- 完了は未計数・要再確認・基準日より後の初期在庫の選択漏れを検査し、通れば商品ごとの明細（使った計数・差異・評価の原価と数量）を書いて total_cost を求める（[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め)）。在庫を動かす movement は作らない
 - 棚卸し中も入出庫は止めない（計数に入るかは記録の日付と保存の順で決まる。ADR SPEC-STK-CNT-D3）
 
 ---

@@ -4,64 +4,29 @@
 //! 年末の長期作業（10月〜大晦日）で、4000商品を順次カウントする。
 //!
 //! docs/function-design/35-biz-stocktake-service.md「計数の置き場と在庫の求め直しの契約」
-//! （ADR SPEC-STK-CNT-D3・D5・D6）に基づく実装。計数は `stock_counts` に保存し（消さない・書き換えない）、
-//! 写しは `biz::stock_ledger` が記録から求め直す。完了は在庫を動かさず評価額を固定する。
+//! （ADR SPEC-STK-CNT-D3・D5・D6・D9）に基づく実装。計数は `stock_counts` に保存し（消さない・書き換えない）、
+//! 写しは `biz::stock_ledger` が記録から求め直す。棚卸しは始めた時の印だけを置き、終えるときに評価を 1 度だけ
+//! 書く。完了は在庫を動かさない。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::biz::inventory_service::validate_business_date;
-use crate::biz::stock_ledger::{
-    self, is_after, read_ledger, recompute_stock, representative_count, BaseDate, DerivedStock,
-    Ledger, RecheckReason,
-};
+use crate::biz::stock_ledger::{self, recompute_stock, BaseDate, DerivedStock};
 use crate::biz::unit_amount::{
     check_safe_integer, cost_line_centi, cost_total_yen, price_basis_quantity,
 };
 use crate::biz::BizError;
 use crate::constants::MAX_STOCK_QUANTITY;
-use crate::db::inventory_repo::{self, NewStockCount, StockCountRow};
+use crate::db::inventory_repo::{self, LedgerMovementRow, NewStockCount, StockCountRow};
 use crate::db::product_repo::ProductStockUnit;
-use crate::db::stocktake_repo::{StockCopyRow, StocktakeCutoff, StocktakeItemRow};
-use crate::db::{
-    stocktake_repo, system_repo, DbConnection, DbError, NewOperationLog, NewStocktakeItem,
+use crate::db::stocktake_repo::{
+    LastStocktakeSummary, NewStocktakeItem, StockCopyRow, Stocktake, StocktakeTarget,
 };
+use crate::db::{stocktake_repo, system_repo, DbConnection, DbError, NewOperationLog};
 
 // ---------------------------------------------------------------------------
 // 型定義（wire。42・40）
 // ---------------------------------------------------------------------------
-
-/// 計数の種類（「数を保存」「0 にする」= default、「入れ直す」= fresh）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum StockCountKind {
-    Default,
-    Fresh,
-}
-
-/// 要再確認の理由（40。ADR D3。この順）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum RecountReason {
-    SameDateMovement,
-    ConflictingCounts,
-}
-
-impl From<RecheckReason> for RecountReason {
-    fn from(reason: RecheckReason) -> Self {
-        match reason {
-            RecheckReason::SameDateMovement => Self::SameDateMovement,
-            RecheckReason::ConflictingCounts => Self::ConflictingCounts,
-        }
-    }
-}
-
-/// 回復先（40）。進行中の棚卸しの明細で数える / 棚卸しの外で今の数を入れる
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum CountRecoveryAction {
-    ActiveCount,
-    CountNow,
-}
 
 /// 完了を拒む理由（35 の表）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, specta::Type)]
@@ -78,11 +43,11 @@ pub enum CompletionBlockReason {
 #[serde(rename_all = "snake_case")]
 pub enum StocktakeRecoveryCode {
     CompletionBlocked,
-    /// 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
-    NextYearChanged,
+    /// 終える前に見せた一覧が、完了の TX で求め直したものと違う（targets は空。35「完了」）
+    ConfirmationChanged,
 }
 
-/// 要再確認・完了の拒否の対象（40）。参照なしは null（架空の ID を使わない）
+/// 要再確認・完了の拒否の対象（40）。数え直しが要るのは、範囲があるとき
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct CountRecoveryTarget {
     pub product_code: String,
@@ -92,12 +57,7 @@ pub struct CountRecoveryTarget {
     pub stock: i64,
     pub stock_range_low: Option<i64>,
     pub stock_range_high: Option<i64>,
-    pub stocktake_item_id: Option<i64>,
-    pub stocktake_id: Option<i64>,
-    pub action: CountRecoveryAction,
     pub block_reason: Option<CompletionBlockReason>,
-    /// 要再確認の対象のときだけ。重複なし、ADR D3 の順
-    pub recount_reasons: Vec<RecountReason>,
 }
 
 /// 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）
@@ -112,43 +72,15 @@ pub struct StocktakeRecovery {
 pub struct SaveStockCountRequest {
     pub product_code: String,
     pub count_value: i64,
-    pub fresh: bool,
+    /// 数えた日。今日でなければ断る（日をまたいで残った数を、今の数として保存しない）
     pub business_date: String,
-    pub stocktake_item_id: Option<i64>,
 }
 
 /// 計数の保存の結果（42）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct StockCountSaveResult {
     pub id: i64,
-    pub count_kind: StockCountKind,
     pub stock: i64,
-    pub stock_range_low: Option<i64>,
-    pub stock_range_high: Option<i64>,
-    pub recount_reasons: Vec<RecountReason>,
-    pub later_count_exists: bool,
-}
-
-/// 後入力の確認と計数の欄の商品の文脈（42・35）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct CountPlacementPreview {
-    pub later_count_exists: bool,
-    pub product_name: String,
-    pub stock_unit: ProductStockUnit,
-    pub stock: i64,
-    pub stock_range_low: Option<i64>,
-    pub stock_range_high: Option<i64>,
-    pub recount_reasons: Vec<RecountReason>,
-    pub count_value: Option<i64>,
-    pub count_kind: Option<StockCountKind>,
-    pub count_business_date: Option<String>,
-}
-
-/// 棚卸し開始結果
-#[derive(Debug, serde::Serialize, specta::Type)]
-pub struct StartStocktakeResult {
-    pub stocktake_id: i64,
-    pub item_count: usize,
 }
 
 /// 棚卸し完了リクエスト（`today` は CMD が渡す PC の今日。BIZ は時計で日付を判定しない）
@@ -160,12 +92,10 @@ pub struct CompleteStocktakeRequest {
     pub base_date: String,
     /// 登録日が基準日より後の初期在庫の選択（商品コード → true = 評価に入れる、false = 外す。TD-934）
     pub initial_stock_choices: HashMap<String, bool>,
-    /// 確認の窓で見せた翌年の候補の全部と、店の「年内の仕入れ」の選択（D-178）
+    /// 終える前に見せた翌年の候補の全部と、店の「年内の仕入れ」の選択（D-178）
     pub next_year_choices: Vec<NextYearChoice>,
-    /// 確認の窓で名指した、問屋を選んでいない入庫（`receiving_records`）の id
-    pub next_year_unassigned_ids: Vec<i64>,
-    /// 確認の窓で見せた、年内の境のある問屋の有無
-    pub next_year_cutoff_exists: bool,
+    /// 終える前に見せた一覧（`preview_completion` の応答）。今と 1 つでも違えば書かない
+    pub shown: CompletionPreview,
 }
 
 /// 翌年の候補 1 つの選択（完了の要求。42）
@@ -177,8 +107,16 @@ pub struct NextYearChoice {
     pub in_year: bool,
 }
 
+/// 戻した棚卸しで、変わった商品の選び（TD-1766・1768）。載せない商品は、初めの選びのまま
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
+pub struct StocktakeChangeChoice {
+    pub product_code: String,
+    pub use_current_count: bool,
+    pub use_current_cost: bool,
+}
+
 /// 翌年の候補の明細（35 §20.4a）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NextYearCandidate {
     pub receiving_item_id: i64,
     pub receiving_record_id: i64,
@@ -194,7 +132,7 @@ pub struct NextYearCandidate {
 }
 
 /// 翌年の分が基準日の時点の在庫より多く、評価数量を 0 で止める品（35 §20.4a）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NextYearClampedItem {
     pub product_code: String,
     pub product_name: String,
@@ -204,7 +142,7 @@ pub struct NextYearClampedItem {
 }
 
 /// 問屋を選んでいない入庫の明細（35 §20.4a）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NextYearUnassignedItem {
     pub product_code: String,
     pub product_name: String,
@@ -213,22 +151,62 @@ pub struct NextYearUnassignedItem {
 }
 
 /// 問屋を選んでいない入庫（年内として評価に入れ、確認の窓で名指す。35 §20.4a）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NextYearUnassignedReceiving {
     pub receiving_record_id: i64,
     pub receiving_date: String,
     pub items: Vec<NextYearUnassignedItem>,
 }
 
-/// 翌年の分の読取りの結果（42 `preview_next_year_purchases`）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct NextYearPreview {
+/// 終える前の一覧（42 `preview_completion`）
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+pub struct CompletionPreview {
+    pub stocktake_id: i64,
+    pub base_date: String,
+    /// 今の選びで終えたときの合計（円）。終えられない理由があれば None
+    pub total_cost: Option<i64>,
     /// 選択に依らず候補の全部（届いた日・明細 id の順）
     pub candidates: Vec<NextYearCandidate>,
     /// その選択で 0 で止まる品（商品コードの順）
     pub clamped: Vec<NextYearClampedItem>,
     pub unassigned: Vec<NextYearUnassignedReceiving>,
     pub cutoff_exists: bool,
+    /// 戻した棚卸しで、前に終えたときと違う商品（商品コードの順）
+    pub changes: Vec<StocktakeChange>,
+}
+
+/// 前に終えたときか今の、数と原価と評価額
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct StocktakeBasis {
+    pub count_id: Option<i64>,
+    pub count_value: Option<i64>,
+    pub count_business_date: Option<String>,
+    /// この計数で評価する数（基準日の時点の在庫から、翌年の分を引いた後）
+    pub quantity: i64,
+    /// 数え直しが要るときの範囲。要らなければ None
+    pub quantity_low: Option<i64>,
+    pub quantity_high: Option<i64>,
+    pub cost_price_centi: i64,
+    /// この数とこの原価での評価額。数え直しが要るなら None
+    pub yen: Option<i64>,
+}
+
+/// 前に終えたときと数か原価が違う商品と、その選び（TD-1766・1768）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct StocktakeChange {
+    pub product_code: String,
+    pub product_name: String,
+    pub stock_unit: ProductStockUnit,
+    /// None = 終えた後に登録した
+    pub previous: Option<StocktakeBasis>,
+    pub current: StocktakeBasis,
+    /// 後から登録した商品では、この棚卸しに入れるか
+    pub use_current_count: bool,
+    pub use_current_cost: bool,
+    /// この選びでの評価額。None = この棚卸しに入れないか、数え直しが要る
+    pub yen: Option<i64>,
 }
 
 /// 棚卸し完了結果（在庫を動かさないので補正の一覧は持たない）
@@ -240,43 +218,6 @@ pub struct StocktakeResult {
     pub integrity_result: Option<crate::biz::integrity_service::IntegrityResult>,
 }
 
-/// 棚卸し明細（一覧と検索。35「読取り」）
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-pub struct StocktakeItemDetail {
-    pub id: i64,
-    pub stocktake_id: i64,
-    pub product_code: String,
-    pub name: String,
-    pub department_name: String,
-    pub system_stock: i64,
-    pub actual_count: Option<i64>,
-    pub counted_at: Option<String>,
-    /// 写しの在庫
-    pub current_stock: i64,
-    pub is_discontinued: bool,
-    pub stock_unit: ProductStockUnit,
-    /// 効く計数（衝突のときは写しの土台の計数）
-    pub count_value: Option<i64>,
-    pub count_kind: Option<StockCountKind>,
-    pub count_business_date: Option<String>,
-    pub stock_range_low: Option<i64>,
-    pub stock_range_high: Option<i64>,
-    pub recount_reasons: Vec<RecountReason>,
-    /// 効く計数の値 − その計数に入っている記録だけから求めた帳簿。計数が無ければ null
-    pub difference: Option<i64>,
-}
-
-/// 棚卸し進捗（BIZ版）
-#[derive(Debug, serde::Serialize, specta::Type)]
-#[cfg_attr(not(test), expect(dead_code))]
-pub struct StocktakeProgressBiz {
-    pub stocktake_id: i64,
-    pub status: String,
-    pub total_items: usize,
-    pub counted_items: usize,
-    pub uncounted_items: usize,
-}
-
 /// 棚卸し記録詳細の状態（有限 wire 値）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -285,7 +226,7 @@ pub enum StocktakeStatus {
     Completed,
 }
 
-/// 棚卸し記録詳細の明細（65。完了した棚卸しは完了の時点のカーソルの効く計数）
+/// 棚卸し記録詳細の明細（65。数・原価は終えたときに書いた値）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct StocktakeRecordDetailItem {
     pub product_code: String,
@@ -293,17 +234,16 @@ pub struct StocktakeRecordDetailItem {
     pub department_name: String,
     pub stock_unit: ProductStockUnit,
     pub count_value: Option<i64>,
-    pub count_kind: Option<StockCountKind>,
     pub count_business_date: Option<String>,
     pub difference: Option<i64>,
-    pub valuation_quantity: Option<i64>,
-    pub valuation_cost_price_centi: Option<i64>,
-    /// 差異が負で評価原価があるときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
+    pub valuation_quantity: i64,
+    pub valuation_cost_price_centi: i64,
+    /// 差異が負のときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
     pub loss_cost_centi: Option<String>,
     /// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
     pub initial_stock_included: Option<bool>,
-    /// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0、翌年の分を持つ版より前の完了と進行中は null。D-178）
-    pub next_year_quantity: Option<i64>,
+    /// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0。D-178）
+    pub next_year_quantity: i64,
 }
 
 /// 完了の後に入った記録による差の明細（参考。35「完了」）
@@ -313,8 +253,7 @@ pub struct AfterCompletionDiffItem {
     pub product_name: String,
     pub stock_unit: ProductStockUnit,
     pub valuation_quantity: i64,
-    /// 基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）。翌年の分を持つ完了は、
-    /// 今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
+    /// 基準日の時点の在庫から、今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
     pub stock_at_base_date: i64,
     pub stock_at_base_date_low: Option<i64>,
     pub stock_at_base_date_high: Option<i64>,
@@ -340,8 +279,12 @@ pub struct StocktakeRecordDetail {
     pub completed_at: Option<String>,
     pub status: StocktakeStatus,
     pub total_cost: Option<i64>,
-    /// 基準日（この版より前に完了した棚卸しと進行中は null。D-167）
+    /// 基準日（進行中は null。D-167）
     pub base_date: Option<String>,
+    /// 差し替える前に終えた棚卸し（紙と画面で、前の額を並べる）
+    pub replaces: Option<LastStocktakeSummary>,
+    /// この棚卸しを差し替えて終えた棚卸し
+    pub replaced_by: Option<i64>,
     pub item_count: i64,
     pub items: Vec<StocktakeRecordDetailItem>,
     pub after_completion: Option<AfterCompletionDiff>,
@@ -353,14 +296,11 @@ pub struct StocktakeRecordDetail {
 
 const COMPLETION_BLOCKED_MESSAGE: &str =
     "棚卸しを完了できません。数え直し・未計数のある商品があります";
-const NEXT_YEAR_CHANGED_MESSAGE: &str =
-    "翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください";
+const CONFIRMATION_CHANGED_MESSAGE: &str =
+    "確かめた内容が変わりました。一覧を読み直してから終えてください";
 
-/// 進行中の棚卸しの header（無ければ NotFound、完了済みは StocktakeNotInProgress）
-fn in_progress_stocktake(
-    conn: &DbConnection,
-    stocktake_id: i64,
-) -> Result<stocktake_repo::Stocktake, BizError> {
+/// 進行中の棚卸し（無ければ NotFound、完了済みは StocktakeNotInProgress）
+fn in_progress_stocktake(conn: &DbConnection, stocktake_id: i64) -> Result<Stocktake, BizError> {
     let stocktake = stocktake_repo::find_stocktake_by_id(conn, stocktake_id)?
         .ok_or_else(|| BizError::NotFound(format!("棚卸しが見つかりません: ID {stocktake_id}")))?;
     if stocktake.status != "in_progress" {
@@ -371,21 +311,37 @@ fn in_progress_stocktake(
     Ok(stocktake)
 }
 
-/// 登録日が基準日より後の初期在庫があるかと、あるときの店の選択（選んでいなければ None。TD-934）
+/// 差し替える棚卸し（差し替えでなければ None）
+fn replaced_stocktake(
+    conn: &DbConnection,
+    stocktake: &Stocktake,
+) -> Result<Option<Stocktake>, BizError> {
+    let Some(id) = stocktake.replaces_id else {
+        return Ok(None);
+    };
+    Ok(stocktake_repo::find_stocktake_by_id(conn, id)?)
+}
+
+/// 登録日が基準日より後の初期在庫があるかと、あるときの店の選択（選んでいなければ、前に終えたときの答え。
+/// それも無ければ None。TD-934）
 fn initial_stock_choice(
-    ledger: &Ledger,
+    movements: &[LedgerMovementRow],
     base_date: &str,
-    product_code: &str,
+    target: &StocktakeTarget,
     choices: &HashMap<String, bool>,
 ) -> (bool, Option<bool>) {
-    let after_base = ledger
-        .movements
+    let after_base = movements
         .iter()
         .any(|m| m.initial_stock && m.business_date.as_str() > base_date);
-    let choice = after_base
-        .then(|| choices.get(product_code).copied())
-        .flatten();
-    (after_base, choice)
+    if !after_base {
+        return (false, None);
+    }
+    let previous = target.previous.as_ref();
+    let choice = choices
+        .get(&target.product_code)
+        .copied()
+        .or_else(|| previous.and_then(|p| p.initial_stock_included));
+    (true, choice)
 }
 
 /// 翌年の分（ADR SPEC-STK-CNT-D6 の「翌年の分」。35「完了」）
@@ -414,7 +370,7 @@ impl NextYearBreakdown {
 }
 
 /// 翌年の候補・N(p)・問屋の決まらない入庫・境のある問屋の有無を、今の記録と今の境から求める。
-/// 翌年の分の読取り・完了・完了の後の差の 3 つが呼び、この規則をほかに書かない（D-178）。
+/// 終えるときの評価と完了の後の差が呼び、この規則をほかに書かない（D-178）。
 /// `in_year` は店が「年内の仕入れ」と選んだ入庫の明細の id。日付は `YYYY-MM-DD` の文字列の比べ
 fn next_year_breakdown(
     conn: &DbConnection,
@@ -494,14 +450,29 @@ fn next_year_breakdown(
     })
 }
 
-/// 基準日の検査（形と暦 → 今日より後 → 開始日の前年の 12/31 より前。TD-935。BIZ は時計を読まない）
-fn validate_base_date(base_date: &str, started_at: &str, today: &str) -> Result<(), BizError> {
+/// 基準日の検査（形と暦 → 今日より後 → 開始日の前年の 12/31 より前。TD-935。BIZ は時計を読まない）。
+/// 戻した棚卸しは、前と同じ日だけ
+fn validate_base_date(
+    conn: &DbConnection,
+    base_date: &str,
+    stocktake: &Stocktake,
+    today: &str,
+) -> Result<(), BizError> {
     validate_business_date(base_date)?;
+    if let Some(replaced) = replaced_stocktake(conn, stocktake)? {
+        if replaced.base_date.as_deref() != Some(base_date) {
+            return Err(BizError::ValidationFailed(
+                "戻した棚卸しは、前と同じ基準日で終えてください".to_string(),
+            ));
+        }
+        return Ok(());
+    }
     if base_date > today {
         return Err(BizError::ValidationFailed(
             "基準日に未来の日付は選べません".to_string(),
         ));
     }
+    let started_at = stocktake.started_at.as_str();
     let start_year: i32 = started_at
         .get(..4)
         .and_then(|year| year.parse().ok())
@@ -519,44 +490,12 @@ fn validate_base_date(base_date: &str, started_at: &str, today: &str) -> Result<
     Ok(())
 }
 
-fn count_kind(count: &StockCountRow) -> StockCountKind {
-    if count.fresh {
-        StockCountKind::Fresh
-    } else {
-        StockCountKind::Default
-    }
-}
-
-fn reasons(derived: &DerivedStock) -> Vec<RecountReason> {
-    derived
-        .recheck_reasons
-        .iter()
-        .map(|reason| RecountReason::from(*reason))
-        .collect()
-}
-
 fn range_ends(range: Option<(i64, i64)>) -> (Option<i64>, Option<i64>) {
     (range.map(|r| r.0), range.map(|r| r.1))
 }
 
 fn product_not_found(product_code: &str) -> BizError {
     BizError::NotFound(format!("商品が見つかりません: {product_code}"))
-}
-
-/// 日付の検査（形と暦 → 今日との比べ。Z2。BIZ は時計を読まず、CMD が渡す今日と比べる）
-fn validate_count_date(business_date: &str, fresh: bool, today: &str) -> Result<(), BizError> {
-    validate_business_date(business_date)?;
-    if fresh && business_date != today {
-        return Err(BizError::ValidationFailed(
-            "入れ直す数の日付は今日だけです".to_string(),
-        ));
-    }
-    if business_date > today {
-        return Err(BizError::ValidationFailed(
-            "未来の日付には保存できません".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 /// 計数の値の範囲（Z1: 0 以上、在庫の上限 999999999 以下）
@@ -572,35 +511,20 @@ fn validate_count_value(count_value: i64) -> Result<(), BizError> {
     Ok(())
 }
 
-/// 要再確認の対象・拒否の対象を作る（40。値は写し。理由は写しが要再確認のときだけ）
+/// 数え直し・拒否の対象を作る（40。値は写し）
 fn recovery_target(
-    conn: &DbConnection,
     copy: &StockCopyRow,
     block_reason: Option<CompletionBlockReason>,
-) -> Result<CountRecoveryTarget, BizError> {
-    let item = stocktake_repo::find_active_item_for_product(conn, &copy.product_code)?;
-    let recount_reasons = if copy.stock_recheck {
-        reasons(&stock_ledger::derive_stock(conn, &copy.product_code)?)
-    } else {
-        Vec::new()
-    };
-    Ok(CountRecoveryTarget {
+) -> CountRecoveryTarget {
+    CountRecoveryTarget {
         product_code: copy.product_code.clone(),
         product_name: copy.name.clone(),
         stock_unit: copy.stock_unit,
         stock: copy.stock_quantity,
         stock_range_low: copy.stock_range_low,
         stock_range_high: copy.stock_range_high,
-        stocktake_item_id: item.map(|(item_id, _)| item_id),
-        stocktake_id: item.map(|(_, stocktake_id)| stocktake_id),
-        action: if item.is_some() {
-            CountRecoveryAction::ActiveCount
-        } else {
-            CountRecoveryAction::CountNow
-        },
         block_reason,
-        recount_reasons,
-    })
+    }
 }
 
 /// 商品コードの一覧のうち写しが要再確認の商品の対象（取消の結果、要再確認の一覧。40）
@@ -613,49 +537,10 @@ pub(crate) fn recheck_targets(
         let copy =
             stocktake_repo::find_stock_copy(conn, code)?.ok_or_else(|| product_not_found(code))?;
         if copy.stock_recheck {
-            targets.push(recovery_target(conn, &copy, None)?);
+            targets.push(recovery_target(&copy, None));
         }
     }
     Ok(targets)
-}
-
-/// 明細の表示用の写し（`actual_count`・`counted_at`）を効く計数に合わせる（35）
-fn sync_item_copy(conn: &DbConnection, item_id: i64, product_code: &str) -> Result<(), BizError> {
-    let ledger = read_ledger(conn, product_code)?;
-    if let Some((rep, _)) = representative_count(&ledger)? {
-        stocktake_repo::update_stocktake_item_count(
-            conn,
-            item_id,
-            rep.count_value,
-            &rep.counted_at,
-        )?;
-    }
-    Ok(())
-}
-
-fn save_result(
-    conn: &DbConnection,
-    id: i64,
-    product_code: &str,
-    derived: &DerivedStock,
-) -> Result<StockCountSaveResult, BizError> {
-    let counts = inventory_repo::list_stock_counts_for_product(conn, product_code)?;
-    let saved = counts
-        .iter()
-        .find(|count| count.id == id)
-        .ok_or(BizError::DatabaseError(DbError::NotFound))?;
-    let (low, high) = range_ends(derived.range);
-    Ok(StockCountSaveResult {
-        id,
-        count_kind: count_kind(saved),
-        stock: derived.stock,
-        stock_range_low: low,
-        stock_range_high: high,
-        recount_reasons: reasons(derived),
-        later_count_exists: counts
-            .iter()
-            .any(|other| other.id != id && is_after(other, saved)),
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -665,141 +550,22 @@ fn save_result(
 /// 進行中の棚卸しを取得する（読み取り専用、TX不要）
 ///
 /// UI-10-D1 / CMD-10 get_active_stocktake 用。IO層の薄いラッパー。
-pub fn get_active_stocktake(
-    conn: &DbConnection,
-) -> Result<Option<stocktake_repo::Stocktake>, BizError> {
+pub fn get_active_stocktake(conn: &DbConnection) -> Result<Option<Stocktake>, BizError> {
     Ok(stocktake_repo::find_active_stocktake(conn)?)
 }
 
-/// 明細の行に効く計数・差異・範囲・理由を足す（35「読取り」）
-fn item_detail(
-    conn: &DbConnection,
-    row: StocktakeItemRow,
-) -> Result<StocktakeItemDetail, BizError> {
-    let ledger = read_ledger(conn, &row.product_code)?;
-    let derived = stock_ledger::derive_ledger(&ledger)?;
-    let rep = representative_count(&ledger)?;
-    Ok(StocktakeItemDetail {
-        id: row.id,
-        stocktake_id: row.stocktake_id,
-        product_code: row.product_code,
-        name: row.name,
-        department_name: row.department_name,
-        system_stock: row.system_stock,
-        actual_count: row.actual_count,
-        counted_at: row.counted_at,
-        current_stock: row.current_stock,
-        is_discontinued: row.is_discontinued,
-        stock_unit: row.stock_unit,
-        count_value: rep.as_ref().map(|(count, _)| count.count_value),
-        count_kind: rep.as_ref().map(|(count, _)| count_kind(count)),
-        count_business_date: rep.as_ref().map(|(count, _)| count.business_date.clone()),
-        stock_range_low: row.stock_range_low,
-        stock_range_high: row.stock_range_high,
-        recount_reasons: reasons(&derived),
-        difference: rep.map(|(_, difference)| difference),
-    })
-}
-
-/// 棚卸しアイテム一覧を取得する（読み取り専用、TX不要）
+/// 最後に完了した棚卸しを取得する（読み取り専用、TX不要）。進行中なら、それより前に終えたもの。
+/// 戻した棚卸しなら、初めの棚卸しより前に終えたもの
 ///
-/// CMD-10 get_stocktake_items 用。BIZ-06-VAL-D1のページ下限を検証してIO層を呼ぶ。
-/// items + progress を返す。
-pub fn get_stocktake_items(
-    conn: &DbConnection,
-    stocktake_id: i64,
-    department_id: Option<i64>,
-    counted_only: Option<bool>,
-    page: u32,
-    per_page: u32,
-) -> Result<
-    (
-        crate::db::PaginatedResult<StocktakeItemDetail>,
-        stocktake_repo::StocktakeProgress,
-    ),
-    BizError,
-> {
-    if page < 1 {
-        return Err(BizError::ValidationFailedAt {
-            message: "ページ番号は1以上で指定してください".to_string(),
-            field: "page".to_string(),
-        });
-    }
-    if per_page < 1 {
-        return Err(BizError::ValidationFailedAt {
-            message: "1ページあたりの件数は1以上で指定してください".to_string(),
-            field: "per_page".to_string(),
-        });
-    }
-
-    let paginated = stocktake_repo::list_stocktake_items(
-        conn,
-        stocktake_id,
-        department_id,
-        counted_only,
-        page,
-        per_page,
-    )?;
-    let progress = stocktake_repo::get_stocktake_progress(conn, stocktake_id)?;
-    let items = paginated
-        .items
-        .into_iter()
-        .map(|row| item_detail(conn, row))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((
-        crate::db::PaginatedResult {
-            items,
-            total_count: paginated.total_count,
-            page: paginated.page,
-            per_page: paginated.per_page,
-        },
-        progress,
-    ))
-}
-
-/// 商品コードまたはJANコードで棚卸し明細を取得する（読み取り専用、TX不要）
-///
-/// UI-10-D2 / CMD-10 find_stocktake_item 用。
-pub fn find_stocktake_item(
-    conn: &DbConnection,
-    stocktake_id: i64,
-    code: &str,
-) -> Result<Option<StocktakeItemDetail>, BizError> {
-    stocktake_repo::find_stocktake_item_by_code(conn, stocktake_id, code)?
-        .map(|row| item_detail(conn, row))
-        .transpose()
-}
-
-/// 最後に完了した棚卸しを取得する（読み取り専用、TX不要）
-///
-/// UI-10-D5 / CMD-10 get_last_completed_stocktake 用。IO層の薄いラッパー。
+/// UI-10-D5 / CMD-10 get_last_completed_stocktake 用。
 pub fn get_last_completed_stocktake(
     conn: &DbConnection,
-) -> Result<Option<stocktake_repo::LastStocktakeSummary>, BizError> {
-    Ok(stocktake_repo::find_last_completed_stocktake(conn)?)
-}
-
-/// 完了の時点の入力に絞る（計数と movement をカーソル以下に。`after` があれば、完了の後に入れた
-/// 完了の前の入出庫と初期在庫の記録を足す。計数はカーソル以下だけ。35「完了」）
-fn ledger_at_cutoff(ledger: &Ledger, cutoff: StocktakeCutoff, after: Option<&str>) -> Ledger {
-    let movements = ledger
-        .movements
-        .iter()
-        .filter(|movement| {
-            cutoff.movement_id.is_some_and(|id| movement.id <= id)
-                || after.is_some_and(|date| movement.business_date.as_str() <= date)
-        })
-        .cloned()
-        .collect();
-    Ledger {
-        counts: ledger
-            .counts
-            .iter()
-            .filter(|count| cutoff.count_id.is_some_and(|id| count.id <= id))
-            .cloned()
-            .collect(),
-        movements,
-    }
+) -> Result<Option<LastStocktakeSummary>, BizError> {
+    let before = match stocktake_repo::find_active_stocktake(conn)? {
+        Some(active) => Some(stocktake_repo::first_of_chain(conn, active.id)?.0),
+        None => None,
+    };
+    Ok(stocktake_repo::find_last_completed_stocktake(conn, before)?)
 }
 
 /// 評価額（円。§20.5a の関数を 1 行に当て、丸めた後の総額）
@@ -818,77 +584,54 @@ fn valuation_yen(
     cost_total_yen(&[line])
 }
 
-/// 完了の後の差（35「完了」、ADR D6）。読取りで求め、保存しない
+/// 終えた後に入った記録で、評価がいくら変わるか（35「完了」、ADR D6）。読取りで求め、保存しない
 fn after_completion_diff(
     conn: &DbConnection,
     stocktake_id: i64,
     items: &[stocktake_repo::StocktakeRecordItemRow],
-    cutoff: StocktakeCutoff,
-    completion_date: &str,
-    base_date: Option<&str>,
+    base_date: &str,
 ) -> Result<AfterCompletionDiff, BizError> {
-    // 翌年の分を持つ完了は、今の記録と今の境から求め直した N(p)（保存した「年内の仕入れ」の明細は除く）を
-    // 在庫と範囲の両端から引いて 0 で止めてから比べる（D-178）
-    let next_year = match base_date {
-        Some(date) if items.iter().any(|item| item.next_year_quantity.is_some()) => {
-            let in_year = stocktake_repo::list_stocktake_in_year_receiving_ids(conn, stocktake_id)?;
-            Some(next_year_breakdown(conn, date, &in_year)?)
-        }
-        _ => None,
-    };
+    let in_year = stocktake_repo::list_stocktake_in_year_receiving_ids(conn, stocktake_id)?;
+    let next_year = next_year_breakdown(conn, base_date, &in_year)?;
     let (mut confirmed, mut recheck) = (Vec::new(), Vec::new());
     let mut confirmed_total: i128 = 0;
     for item in items {
-        let (Some(valuation_quantity), Some(cost)) =
-            (item.valuation_quantity, item.valuation_cost_price_centi)
-        else {
-            continue;
+        // 評価に使った計数を土台にするので、後で数え直しても動かない
+        let movements =
+            inventory_repo::list_ledger_movements_for_product(conn, &item.product_code)?;
+        let at = BaseDate {
+            date: base_date,
+            initial_stock_included: item.initial_stock_included,
         };
-        let ledger = ledger_at_cutoff(
-            &read_ledger(conn, &item.product_code)?,
-            cutoff,
-            Some(completion_date),
-        );
-        // 基準日が null の完了済みの行（この版より前の完了）は今のまま完了の時点の在庫と比べる（VAL-D6）
-        let derived = match base_date {
-            Some(date) => stock_ledger::derive_at_base_date(
-                &ledger,
-                BaseDate {
-                    date,
-                    initial_stock_included: item.initial_stock_included,
-                },
-            )?,
-            None => stock_ledger::derive_ledger(&ledger)?,
-        };
-        let yen = |quantity: i64| {
-            valuation_yen(cost, quantity.max(0), item.stock_unit, &item.product_code)
-        };
-        let base = i128::from(yen(valuation_quantity)?);
-        let diff =
-            |quantity: i64| -> Result<i128, BizError> { Ok(i128::from(yen(quantity)?) - base) };
-        // 基準日か翌年の分が NULL の明細（前の版の完了）は引かずに前のまま
-        let net = |quantity: i64| match (&next_year, item.next_year_quantity) {
-            (Some(next_year), Some(_)) => {
-                next_year.valuation_quantity(&item.product_code, quantity)
-            }
-            _ => Ok(quantity),
-        };
+        let derived = stock_ledger::derive_ledger(item.count.as_ref(), &movements, Some(at))?;
+        let net = |quantity: i64| next_year.valuation_quantity(&item.product_code, quantity);
         let stock = net(derived.stock)?;
         let (low, high) = range_ends(derived.range);
         let (low, high) = (low.map(net).transpose()?, high.map(net).transpose()?);
-        let quantity_differs = [Some(stock), low, high]
+        if [Some(stock), low, high]
             .into_iter()
             .flatten()
-            .any(|quantity| quantity.max(0) != valuation_quantity);
-        if !quantity_differs {
+            .all(|quantity| quantity == item.valuation_quantity)
+        {
             continue;
         }
+        let yen = |quantity: i64| {
+            valuation_yen(
+                item.valuation_cost_price_centi,
+                quantity,
+                item.stock_unit,
+                &item.product_code,
+            )
+        };
+        let base = i128::from(yen(item.valuation_quantity)?);
+        let diff =
+            |quantity: i64| -> Result<i128, BizError> { Ok(i128::from(yen(quantity)?) - base) };
         let stock_diff = diff(stock)?;
         let entry = AfterCompletionDiffItem {
             product_code: item.product_code.clone(),
             product_name: item.product_name.clone(),
             stock_unit: item.stock_unit,
-            valuation_quantity,
+            valuation_quantity: item.valuation_quantity,
             stock_at_base_date: stock,
             stock_at_base_date_low: low,
             stock_at_base_date_high: high,
@@ -910,24 +653,59 @@ fn after_completion_diff(
     })
 }
 
-/// 棚卸し記録詳細を wire DTO として返す（65。明細と header から読み、補正の movement の節を持たない）。
+/// 棚卸し記録詳細を wire DTO として返す（65。明細は終えたときに書いた値で、進行中の棚卸しには無い）
 ///
 /// 35-biz-stocktake-service.md「完了」/ REQ-206 / REQ-207
 pub fn get_stocktake_record(
     conn: &DbConnection,
     stocktake_id: i64,
 ) -> Result<StocktakeRecordDetail, BizError> {
-    let core = match stocktake_repo::get_stocktake_record_detail(conn, stocktake_id) {
-        Ok(core) => core,
-        Err(DbError::NotFound) => {
-            return Err(BizError::NotFound(format!(
-                "棚卸し記録が見つかりません: {stocktake_id}"
-            )))
-        }
-        Err(error) => return Err(BizError::DatabaseError(error)),
+    let header = stocktake_repo::find_stocktake_by_id(conn, stocktake_id)?
+        .ok_or_else(|| BizError::NotFound(format!("棚卸し記録が見つかりません: {stocktake_id}")))?;
+    let rows = stocktake_repo::list_stocktake_items(conn, stocktake_id)?;
+    let after_completion = match &header.base_date {
+        Some(base_date) => Some(after_completion_diff(conn, stocktake_id, &rows, base_date)?),
+        None => None,
     };
-
-    let status = match core.header.status.as_str() {
+    let items = rows
+        .into_iter()
+        .map(|row| {
+            let loss_cost_centi = match row.difference {
+                Some(difference) if difference < 0 => Some(
+                    cost_line_centi(
+                        i128::from(row.valuation_cost_price_centi),
+                        -difference,
+                        price_basis_quantity(row.stock_unit),
+                        &row.product_code,
+                    )?
+                    .to_string(),
+                ),
+                _ => None,
+            };
+            Ok(StocktakeRecordDetailItem {
+                product_code: row.product_code,
+                product_name: row.product_name,
+                department_name: row.department_name,
+                stock_unit: row.stock_unit,
+                count_value: row.count.as_ref().map(|count| count.count_value),
+                count_business_date: row.count.map(|count| count.business_date),
+                difference: row.difference,
+                valuation_quantity: row.valuation_quantity,
+                valuation_cost_price_centi: row.valuation_cost_price_centi,
+                loss_cost_centi,
+                initial_stock_included: row.initial_stock_included,
+                next_year_quantity: row.next_year_quantity,
+            })
+        })
+        .collect::<Result<Vec<_>, BizError>>()?;
+    let replaces = replaced_stocktake(conn, &header)?.and_then(|replaced| {
+        Some(LastStocktakeSummary {
+            stocktake_id: replaced.id,
+            completed_at: replaced.completed_at?,
+            total_cost: replaced.total_cost?,
+        })
+    });
+    let status = match header.status.as_str() {
         "in_progress" => StocktakeStatus::InProgress,
         "completed" => StocktakeStatus::Completed,
         unexpected => {
@@ -936,231 +714,88 @@ pub fn get_stocktake_record(
             ))))
         }
     };
-    let completed = status == StocktakeStatus::Completed;
-    let mut items = Vec::with_capacity(core.items.len());
-    for row in &core.items {
-        let mut ledger = read_ledger(conn, &row.product_code)?;
-        if completed {
-            ledger = ledger_at_cutoff(&ledger, core.cutoff, None);
-        }
-        let rep = representative_count(&ledger)?;
-        let difference = rep.as_ref().map(|(_, difference)| *difference);
-        let loss_cost_centi = match (difference, row.valuation_cost_price_centi) {
-            (Some(difference), Some(cost)) if difference < 0 => Some(
-                cost_line_centi(
-                    i128::from(cost),
-                    -difference,
-                    price_basis_quantity(row.stock_unit),
-                    &row.product_code,
-                )?
-                .to_string(),
-            ),
-            _ => None,
-        };
-        items.push(StocktakeRecordDetailItem {
-            product_code: row.product_code.clone(),
-            product_name: row.product_name.clone(),
-            department_name: row.department_name.clone(),
-            stock_unit: row.stock_unit,
-            count_value: rep.as_ref().map(|(count, _)| count.count_value),
-            count_kind: rep.as_ref().map(|(count, _)| count_kind(count)),
-            count_business_date: rep.as_ref().map(|(count, _)| count.business_date.clone()),
-            difference,
-            valuation_quantity: row.valuation_quantity,
-            valuation_cost_price_centi: row.valuation_cost_price_centi,
-            loss_cost_centi,
-            initial_stock_included: row.initial_stock_included,
-            next_year_quantity: row.next_year_quantity,
-        });
-    }
-    let after_completion = match (&core.header.completed_at, completed) {
-        (Some(completed_at), true) => Some(after_completion_diff(
-            conn,
-            stocktake_id,
-            &core.items,
-            core.cutoff,
-            completed_at.get(..10).unwrap_or(completed_at),
-            core.base_date.as_deref(),
-        )?),
-        _ => None,
-    };
-
     Ok(StocktakeRecordDetail {
-        id: core.header.id,
-        started_at: core.header.started_at,
-        completed_at: core.header.completed_at,
+        id: header.id,
+        started_at: header.started_at,
         status,
-        total_cost: core.header.total_cost,
-        base_date: core.base_date,
-        item_count: core.item_count,
+        completed_at: header.completed_at,
+        total_cost: header.total_cost,
+        base_date: header.base_date,
+        replaces,
+        replaced_by: stocktake_repo::find_completed_replacement(conn, stocktake_id)?,
+        item_count: items.len() as i64,
         items,
         after_completion,
     })
 }
 
-/// 棚卸し進捗を取得する（読み取り専用、TX不要。計数済み = 明細を参照する計数がある）
-///
-/// 35-biz-stocktake-service.md §20.6
-#[cfg_attr(not(test), expect(dead_code))]
-pub fn get_stocktake_progress(
-    conn: &DbConnection,
-    stocktake_id: i64,
-) -> Result<StocktakeProgressBiz, BizError> {
-    // 1. 棚卸し存在チェック
-    let stocktake = stocktake_repo::find_stocktake_by_id(conn, stocktake_id)?.ok_or_else(|| {
-        BizError::NotFound(format!("棚卸しが見つかりません: ID {}", stocktake_id))
-    })?;
-
-    // 2. DB進捗取得
-    let db_progress = stocktake_repo::get_stocktake_progress(conn, stocktake_id)?;
-
-    // 3. BIZ型に変換
-    Ok(StocktakeProgressBiz {
-        stocktake_id,
-        status: stocktake.status,
-        total_items: db_progress.total_items as usize,
-        counted_items: db_progress.counted_items as usize,
-        uncounted_items: db_progress.uncounted_items as usize,
-    })
+/// 今の数を 1 商品だけ書く（保存と「0 にする」が呼ぶ。カーソルは INSERT と同じ TX で読む。ADR D3）
+fn insert_count(
+    tx: &rusqlite::Transaction<'_>,
+    product_code: &str,
+    count_value: i64,
+    today: &str,
+) -> Result<StockCountSaveResult, BizError> {
+    let id = inventory_repo::insert_stock_count(
+        tx,
+        &NewStockCount {
+            product_code: product_code.to_string(),
+            count_value,
+            business_date: today.to_string(),
+            seen_movement_id: inventory_repo::max_movement_id(tx)?,
+        },
+    )?;
+    // これより後の記録はまだ無いので、範囲は出ない
+    let stock = recompute_stock(tx, product_code)?.stock;
+    Ok(StockCountSaveResult { id, stock })
 }
 
-/// 計数を保存する（35「計数の保存」、ADR D5）。1 商品 1 TX で INSERT し写しを求め直す。
-///
-/// 検査の順: 形と暦 → 今日との比べ → 値の範囲 → TX の中で明細の進行中と商品の一致 → INSERT →
-/// `recompute_stock` → 明細の写し。`today` は CMD が渡す PC の今日
+/// 今、棚にある数を保存する（35「計数の保存」、ADR D5）。1 商品 1 TX
 pub fn save_stock_count(
     conn: &mut DbConnection,
     req: &SaveStockCountRequest,
     today: &str,
 ) -> Result<StockCountSaveResult, BizError> {
-    validate_count_date(&req.business_date, req.fresh, today)?;
+    if req.business_date != today {
+        return Err(BizError::ValidationFailed(
+            "日付が変わりました。棚を見て、もう一度数を打ってください".to_string(),
+        ));
+    }
     validate_count_value(req.count_value)?;
-
     let tx = conn.transaction().map_err(DbError::from)?;
     if stocktake_repo::find_stock_copy(&tx, &req.product_code)?.is_none() {
         return Err(product_not_found(&req.product_code));
     }
-    if let Some(item_id) = req.stocktake_item_id {
-        let matches = stocktake_repo::find_stocktake_item_with_parent_status(&tx, item_id)?
-            .is_some_and(|(item, status)| {
-                status == "in_progress" && item.product_code == req.product_code
-            });
-        if !matches {
-            return Err(BizError::ValidationFailed(
-                "この明細は別の商品です".to_string(),
-            ));
-        }
-    }
-    // fresh のカーソルは INSERT と同じ TX で読む（ADR D3）
-    let seen_movement_id = if req.fresh {
-        Some(inventory_repo::max_movement_id(&tx)?)
-    } else {
-        None
-    };
-    let id = inventory_repo::insert_stock_count(
-        &tx,
-        &NewStockCount {
-            product_code: req.product_code.clone(),
-            count_value: req.count_value,
-            fresh: req.fresh,
-            business_date: req.business_date.clone(),
-            seen_movement_id,
-            stocktake_item_id: req.stocktake_item_id,
-        },
-    )?;
-    let derived = recompute_stock(&tx, &req.product_code)?;
-    if let Some(item_id) = req.stocktake_item_id {
-        sync_item_copy(&tx, item_id, &req.product_code)?;
-    }
-    let result = save_result(&tx, id, &req.product_code, &derived)?;
+    let result = insert_count(&tx, &req.product_code, req.count_value, today)?;
     tx.commit().map_err(DbError::from)?;
     Ok(result)
 }
 
-/// 後入力の確認と計数の欄の商品の文脈（読取りだけ。35・42）
-pub fn preview_stock_count_placement(
-    conn: &DbConnection,
-    product_code: &str,
-    business_date: &str,
-    today: &str,
-) -> Result<CountPlacementPreview, BizError> {
-    validate_count_date(business_date, false, today)?;
-    let copy = stocktake_repo::find_stock_copy(conn, product_code)?
-        .ok_or_else(|| product_not_found(product_code))?;
-    let ledger = read_ledger(conn, product_code)?;
-    // これから保存する既定の計数（どの計数よりも後に保存される）
-    let planned = StockCountRow {
-        id: i64::MAX,
-        count_value: 0,
-        fresh: false,
-        business_date: business_date.to_string(),
-        seen_movement_id: None,
-        counted_at: String::new(),
-    };
-    let later_count_exists = ledger.counts.iter().any(|count| is_after(count, &planned));
-    let derived = stock_ledger::derive_ledger(&ledger)?;
-    let rep = representative_count(&ledger)?;
-    Ok(CountPlacementPreview {
-        later_count_exists,
-        product_name: copy.name,
-        stock_unit: copy.stock_unit,
-        stock: copy.stock_quantity,
-        stock_range_low: copy.stock_range_low,
-        stock_range_high: copy.stock_range_high,
-        recount_reasons: reasons(&derived),
-        count_value: rep.as_ref().map(|(count, _)| count.count_value),
-        count_kind: rep.as_ref().map(|(count, _)| count_kind(count)),
-        count_business_date: rep.map(|(count, _)| count.business_date),
-    })
-}
-
-/// 未計数の明細を値 0 の既定の計数でまとめて片付ける（35「完了」の未計数を片付ける操作）。
-/// 計数済みの商品は変えず、戻り値にも入れない。1 TX、商品ごとに求め直す。各計数は進行中の棚卸しの当該明細を参照する
+/// 選んだ商品のうち「まだ」のものを 0 にする（1 TX。数えた商品は変えず、結果にも入れない）。
+/// 戻した棚卸しに「まだ」の商品は無いので、何も変えない（35「完了」）
 pub fn zero_uncounted_items(
     conn: &mut DbConnection,
     stocktake_id: i64,
     product_codes: &[String],
-    business_date: &str,
     today: &str,
 ) -> Result<Vec<StockCountSaveResult>, BizError> {
-    validate_count_date(business_date, false, today)?;
     let tx = conn.transaction().map_err(DbError::from)?;
-    // 書く前に全ての商品の明細を確かめる（1 つでも無ければ何も書かない）
-    let mut items = Vec::with_capacity(product_codes.len());
-    for code in product_codes {
-        match stocktake_repo::find_active_item_for_product(&tx, code)? {
-            Some((item_id, active_id)) if active_id == stocktake_id => items.push((code, item_id)),
-            _ => {
-                return Err(BizError::ValidationFailed(format!(
-                    "この商品は棚卸しの対象にありません: {code}"
-                )))
-            }
-        }
-    }
-    let mut uncounted: HashSet<i64> = stocktake_repo::list_uncounted_items(&tx, stocktake_id)?
+    let stocktake = in_progress_stocktake(&tx, stocktake_id)?;
+    let mut counted: HashMap<String, bool> = stocktake_repo::list_targets(&tx, &stocktake)?
         .into_iter()
-        .map(|item| item.stocktake_item_id)
+        .map(|target| {
+            let counted = stocktake.replaces_id.is_some() || target.counted_after_start;
+            (target.product_code, counted)
+        })
         .collect();
     let mut results = Vec::new();
-    for (code, item_id) in items {
-        // 計数済みの商品と、要求に 2 回入った商品の 2 回目には書かない
-        if !uncounted.remove(&item_id) {
-            continue;
+    for code in product_codes {
+        // 要求に 2 回入った商品の 2 回目には書かない
+        match counted.insert(code.clone(), true) {
+            Some(false) => results.push(insert_count(&tx, code, 0, today)?),
+            Some(true) => {}
+            None => return Err(product_not_found(code)),
         }
-        let id = inventory_repo::insert_stock_count(
-            &tx,
-            &NewStockCount {
-                product_code: code.clone(),
-                count_value: 0,
-                fresh: false,
-                business_date: business_date.to_string(),
-                seen_movement_id: None,
-                stocktake_item_id: Some(item_id),
-            },
-        )?;
-        let derived = recompute_stock(&tx, code)?;
-        sync_item_copy(&tx, item_id, code)?;
-        results.push(save_result(&tx, id, code, &derived)?);
     }
     tx.commit().map_err(DbError::from)?;
     Ok(results)
@@ -1171,177 +806,410 @@ pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTar
     recheck_targets(conn, &stocktake_repo::list_recheck_product_codes(conn)?)
 }
 
-/// 棚卸しを開始する（TX + operation_log TX外。自動の 0 の入力は持たない。35「開始と明細」）
-///
-/// 35-biz-stocktake-service.md §20.3
-pub fn start_stocktake(conn: &mut DbConnection) -> Result<StartStocktakeResult, BizError> {
-    // 1. TX外: 進行中チェック
-    if let Some(existing) = stocktake_repo::find_active_stocktake(conn)? {
-        return Err(BizError::StocktakeInProgress(format!(
-            "進行中の棚卸しがあります（ID: {}、開始日: {}）。完了してから新しい棚卸しを開始してください",
-            existing.id, existing.started_at
-        )));
-    }
-
-    // 2. TX外: 対象商品の取得（全商品、フィルタなし）
-    let products = stocktake_repo::find_stocktake_eligible_products(conn)?;
-    if products.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "棚卸し対象の商品がありません".to_string(),
-        ));
-    }
-
-    // 3. TX: header と明細（system_stock は作成時の写し、actual_count は NULL）
-    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    let tx = conn.transaction().map_err(DbError::from)?;
-    let stocktake_id = stocktake_repo::insert_stocktake(&tx, &now)?;
-    for product in &products {
-        stocktake_repo::insert_stocktake_item(
-            &tx,
-            &NewStocktakeItem {
-                stocktake_id,
-                product_code: product.product_code.clone(),
-                system_stock: product.stock_quantity,
-                actual_count: None,
-            },
-        )?;
-    }
-    tx.commit().map_err(DbError::from)?;
-
-    // 4. TX外: 操作ログ記録（失敗は警告だけ）
-    let item_count = products.len();
-    let detail = serde_json::json!({
-        "stocktake_id": stocktake_id,
-        "item_count": item_count,
-    })
-    .to_string();
+/// TX の外で操作ログを書く（失敗は警告だけ）
+fn write_log(
+    conn: &DbConnection,
+    operation_type: &str,
+    summary: String,
+    detail: serde_json::Value,
+) {
     let log = NewOperationLog {
-        operation_type: "stocktake_start".to_string(),
-        summary: format!("棚卸しを開始しました（対象: {}件）", item_count),
-        detail_json: Some(detail),
+        operation_type: operation_type.to_string(),
+        summary,
+        detail_json: Some(detail.to_string()),
     };
     if let Err(e) = system_repo::insert_operation_log(conn, &log) {
         tracing::warn!(error = %e, "操作ログ記録に失敗");
     }
-
-    Ok(StartStocktakeResult {
-        stocktake_id,
-        item_count,
-    })
 }
 
-/// 翌年の分の読取り（35 §20.4a。完了の確認の窓が確定の前に出す。何も書かない）。
-/// 完了を止める理由があっても返す。0 で止まる品は初期在庫と年内の選択・今の計数で変わる
-pub fn preview_next_year_purchases(
+/// 始めた時の印だけを置く（`replaces` があれば、その棚卸しを差し替える）
+fn begin(conn: &mut DbConnection, replaces: Option<i64>) -> Result<Stocktake, BizError> {
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let tx = conn.transaction().map_err(DbError::from)?;
+    if let Some(existing) = stocktake_repo::find_active_stocktake(&tx)? {
+        return Err(BizError::StocktakeInProgress(format!(
+            "進行中の棚卸しがあります（{} に開始）。終えるか、やめてから操作してください",
+            existing
+                .started_at
+                .get(..10)
+                .unwrap_or(&existing.started_at)
+        )));
+    }
+    if !stocktake_repo::any_product(&tx)? {
+        return Err(BizError::ValidationFailed(
+            "棚卸し対象の商品がありません".to_string(),
+        ));
+    }
+    if let Some(id) = replaces {
+        let last = stocktake_repo::find_last_completed_stocktake(&tx, None)?;
+        if last.is_none_or(|last| last.stocktake_id != id) {
+            return Err(BizError::ValidationFailed(
+                "戻せるのは、いちばん新しく終えた棚卸しだけです".to_string(),
+            ));
+        }
+    }
+    let start_count_id = inventory_repo::max_stock_count_id(&tx)?;
+    let id = stocktake_repo::insert_stocktake(&tx, &now, start_count_id, replaces)?;
+    let started = in_progress_stocktake(&tx, id)?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(started)
+}
+
+/// 棚卸しを始める（35「開始」）。商品ごとの行は作らない
+pub fn start_stocktake(conn: &mut DbConnection) -> Result<Stocktake, BizError> {
+    let started = begin(conn, None)?;
+    write_log(
+        conn,
+        "stocktake_start",
+        "棚卸しを開始しました".to_string(),
+        serde_json::json!({ "stocktake_id": started.id }),
+    );
+    Ok(started)
+}
+
+/// いちばん新しく終えた棚卸しを戻す。終えた記録は変えず、差し替える棚卸しを始める（35、TD-1758）
+pub fn reopen_stocktake(conn: &mut DbConnection, stocktake_id: i64) -> Result<Stocktake, BizError> {
+    let started = begin(conn, Some(stocktake_id))?;
+    write_log(
+        conn,
+        "stocktake_reopen",
+        "終えた棚卸しを戻しました".to_string(),
+        serde_json::json!({ "stocktake_id": started.id, "replaces_id": stocktake_id }),
+    );
+    Ok(started)
+}
+
+/// 進行中の棚卸しをやめる。計数は残る。戻した棚卸しなら、前に終えた記録がそのまま有効に戻る（35）
+pub fn cancel_stocktake(conn: &mut DbConnection, stocktake_id: i64) -> Result<(), BizError> {
+    let stocktake = in_progress_stocktake(conn, stocktake_id)?;
+    stocktake_repo::delete_active_stocktake(conn, stocktake_id)?;
+    write_log(
+        conn,
+        "stocktake_cancel",
+        "棚卸しをやめました".to_string(),
+        serde_json::json!({
+            "stocktake_id": stocktake_id,
+            "replaces_id": stocktake.replaces_id,
+        }),
+    );
+    Ok(())
+}
+
+/// 評価の材料（数と原価）と、その数で求めた基準日の時点の在庫
+struct Basis {
+    count: Option<StockCountRow>,
+    cost_price_centi: i64,
+    derived: DerivedStock,
+}
+
+impl Basis {
+    fn shown(
+        &self,
+        target: &StocktakeTarget,
+        next_year: &NextYearBreakdown,
+    ) -> Result<StocktakeBasis, BizError> {
+        let code = target.product_code.as_str();
+        let net = |stock: i64| next_year.valuation_quantity(code, stock);
+        let quantity = net(self.derived.stock)?;
+        let (low, high) = range_ends(self.derived.range);
+        let yen = match self.derived.range {
+            None => Some(valuation_yen(
+                self.cost_price_centi,
+                quantity,
+                target.stock_unit,
+                code,
+            )?),
+            Some(_) => None,
+        };
+        Ok(StocktakeBasis {
+            count_id: self.count.as_ref().map(|count| count.id),
+            count_value: self.count.as_ref().map(|count| count.count_value),
+            count_business_date: self.count.as_ref().map(|count| count.business_date.clone()),
+            quantity,
+            quantity_low: low.map(net).transpose()?,
+            quantity_high: high.map(net).transpose()?,
+            cost_price_centi: self.cost_price_centi,
+            yen,
+        })
+    }
+}
+
+/// 戻した棚卸しの 1 商品の材料と、一覧の行（TD-1766・1768）。前と同じ数・同じ原価になる商品は、
+/// 選ぶものが無いので一覧に出さない。材料が None の商品は、この棚卸しに入れない
+fn choose_basis(
+    target: &StocktakeTarget,
+    previous: Option<Basis>,
+    current: Basis,
+    choice: Option<&StocktakeChangeChoice>,
+    next_year: &NextYearBreakdown,
+) -> Result<(Option<Basis>, Option<StocktakeChange>), BizError> {
+    let count_changed = previous
+        .as_ref()
+        .is_none_or(|previous| previous.derived != current.derived);
+    let cost_changed = previous
+        .as_ref()
+        .is_some_and(|previous| previous.cost_price_centi != current.cost_price_centi);
+    if !count_changed && !cost_changed {
+        return Ok((previous, None));
+    }
+    let use_current_count =
+        count_changed && choice.map_or(target.counted_after_start, |c| c.use_current_count);
+    // 後から登録した商品には、前の原価が無い
+    let use_current_cost =
+        previous.is_none() || cost_changed && choice.is_some_and(|c| c.use_current_cost);
+    let mut change = StocktakeChange {
+        product_code: target.product_code.clone(),
+        product_name: target.product_name.clone(),
+        stock_unit: target.stock_unit,
+        previous: match &previous {
+            Some(previous) => Some(previous.shown(target, next_year)?),
+            None => None,
+        },
+        current: current.shown(target, next_year)?,
+        use_current_count,
+        use_current_cost,
+        yen: None,
+    };
+    let used = match previous {
+        None => use_current_count.then_some(current),
+        Some(previous) => {
+            let cost_price_centi = if use_current_cost {
+                current.cost_price_centi
+            } else {
+                previous.cost_price_centi
+            };
+            let count = if use_current_count { current } else { previous };
+            Some(Basis {
+                cost_price_centi,
+                ..count
+            })
+        }
+    };
+    if let Some(used) = &used {
+        change.yen = used.shown(target, next_year)?.yen;
+    }
+    Ok((used, Some(change)))
+}
+
+/// 評価する 1 商品（終えるときに書く明細と、完了を止める理由）
+struct Valued {
+    item: NewStocktakeItem,
+    stock_unit: ProductStockUnit,
+    blocks: Vec<CompletionBlockReason>,
+}
+
+/// 評価額の合計（§20.5a の後に安全な整数の範囲）
+fn total_of(items: &[Valued]) -> Result<i64, BizError> {
+    let lines = items
+        .iter()
+        .map(
+            |Valued {
+                 item, stock_unit, ..
+             }| {
+                cost_line_centi(
+                    i128::from(item.valuation_cost_price_centi),
+                    item.valuation_quantity,
+                    price_basis_quantity(*stock_unit),
+                    &item.product_code,
+                )
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
+    check_safe_integer(i128::from(cost_total_yen(&lines)?), "合計金額")
+}
+
+/// 終えるときの評価の全部と、終える前に見せる一覧（35「完了」）。読取りと完了の両方がこれを使う（何も書かない）
+fn evaluate(
+    conn: &DbConnection,
+    stocktake: &Stocktake,
+    base_date: &str,
+    initial_stock_choices: &HashMap<String, bool>,
+    in_year_receiving_item_ids: &[i64],
+    choices: &[StocktakeChangeChoice],
+) -> Result<(Vec<Valued>, CompletionPreview), BizError> {
+    let reopened = stocktake.replaces_id.is_some();
+    let next_year = next_year_breakdown(conn, base_date, in_year_receiving_item_ids)?;
+    let (_, first_count_id) = stocktake_repo::first_of_chain(conn, stocktake.id)?;
+    let choices: HashMap<&str, &StocktakeChangeChoice> = choices
+        .iter()
+        .map(|choice| (choice.product_code.as_str(), choice))
+        .collect();
+    let (mut items, mut clamped, mut changes) = (Vec::new(), Vec::new(), Vec::new());
+    for target in stocktake_repo::list_targets(conn, stocktake)? {
+        let code = target.product_code.as_str();
+        let movements = inventory_repo::list_ledger_movements_for_product(conn, code)?;
+        let (initial_after_base, initial_stock_included) =
+            initial_stock_choice(&movements, base_date, &target, initial_stock_choices);
+        let at = BaseDate {
+            date: base_date,
+            initial_stock_included,
+        };
+        let basis = |count: Option<StockCountRow>, cost_price_centi: i64| {
+            let derived = stock_ledger::derive_ledger(count.as_ref(), &movements, Some(at))?;
+            Ok::<_, BizError>(Basis {
+                count,
+                cost_price_centi,
+                derived,
+            })
+        };
+        let mut used = basis(target.latest.clone(), target.current_cost_price_centi)?;
+        if reopened {
+            let previous = match &target.previous {
+                Some(previous) => Some(basis(previous.count.clone(), previous.cost_price_centi)?),
+                None => None,
+            };
+            let (chosen, change) = choose_basis(
+                &target,
+                previous,
+                used,
+                choices.get(code).copied(),
+                &next_year,
+            )?;
+            changes.extend(change);
+            match chosen {
+                Some(chosen) => used = chosen,
+                None => continue,
+            }
+        }
+
+        let next_year_quantity = next_year.quantity(code);
+        if next_year_quantity > 0 && used.derived.stock < next_year_quantity {
+            clamped.push(NextYearClampedItem {
+                product_code: target.product_code.clone(),
+                product_name: target.product_name.clone(),
+                stock_unit: target.stock_unit,
+                stock_at_base_date: used.derived.stock,
+                next_year_quantity,
+            });
+        }
+        // 差は、この棚卸しで数えた数を、初めに始める前の計数から求めた帳簿と比べる（打ち直す前の数とは比べない）
+        let difference = match &used.count {
+            Some(count) if count.id > first_count_id => {
+                let before =
+                    inventory_repo::find_latest_stock_count(conn, code, Some(first_count_id))?;
+                Some(stock_ledger::difference(
+                    count,
+                    before.as_ref(),
+                    &movements,
+                )?)
+            }
+            _ => None,
+        };
+        // 戻した棚卸しで前に評価した商品は、数えてある。後から登録した商品を入れるには、数が要る
+        let uncounted = if reopened {
+            target.previous.is_none() && used.count.is_none()
+        } else {
+            !target.counted_after_start
+        };
+        let mut blocks = Vec::new();
+        if used.derived.range.is_some() {
+            blocks.push(CompletionBlockReason::Recheck);
+        }
+        if uncounted && !(target.is_discontinued && target.stock_quantity == 0) {
+            blocks.push(CompletionBlockReason::Uncounted);
+        }
+        // 登録日が基準日より後の初期在庫（計数の有無に依らない）は店の選択が要る（TD-934）
+        if initial_after_base && initial_stock_included.is_none() {
+            blocks.push(CompletionBlockReason::InitialStockAfterBaseDate);
+        }
+        items.push(Valued {
+            item: NewStocktakeItem {
+                count_id: used.count.map(|count| count.id),
+                difference,
+                valuation_quantity: next_year.valuation_quantity(code, used.derived.stock)?,
+                valuation_cost_price_centi: used.cost_price_centi,
+                initial_stock_included,
+                next_year_quantity,
+                product_code: target.product_code,
+            },
+            stock_unit: target.stock_unit,
+            blocks,
+        });
+    }
+    let blocked = items.iter().any(|valued| !valued.blocks.is_empty());
+    let preview = CompletionPreview {
+        stocktake_id: stocktake.id,
+        base_date: base_date.to_string(),
+        total_cost: if blocked {
+            None
+        } else {
+            Some(total_of(&items)?)
+        },
+        candidates: next_year.candidates,
+        clamped,
+        unassigned: next_year.unassigned,
+        cutoff_exists: next_year.cutoff_exists,
+        changes,
+    };
+    Ok((items, preview))
+}
+
+/// 終える前に見せる一覧（35 §20.4a。何も書かない）。完了を止める理由があっても返す
+pub fn preview_completion(
     conn: &DbConnection,
     stocktake_id: i64,
     base_date: &str,
     initial_stock_choices: &HashMap<String, bool>,
     in_year_receiving_item_ids: &[i64],
+    choices: &[StocktakeChangeChoice],
     today: &str,
-) -> Result<NextYearPreview, BizError> {
+) -> Result<CompletionPreview, BizError> {
     let stocktake = in_progress_stocktake(conn, stocktake_id)?;
-    validate_base_date(base_date, &stocktake.started_at, today)?;
-    let next_year = next_year_breakdown(conn, base_date, in_year_receiving_item_ids)?;
-
-    let mut clamped = Vec::new();
-    for item in stocktake_repo::list_items_for_completion(conn, stocktake_id)? {
-        let next_year_quantity = next_year.quantity(&item.product_code);
-        // N(p) > 0 の品には候補がある（名前は候補から取る）
-        let Some(candidate) = next_year
-            .candidates
-            .iter()
-            .find(|c| next_year_quantity > 0 && c.product_code == item.product_code)
-        else {
-            continue;
-        };
-        let ledger = read_ledger(conn, &item.product_code)?;
-        let (_, choice) = initial_stock_choice(
-            &ledger,
-            base_date,
-            &item.product_code,
-            initial_stock_choices,
-        );
-        let at = BaseDate {
-            date: base_date,
-            initial_stock_included: choice,
-        };
-        let stock_at_base_date = stock_ledger::derive_at_base_date(&ledger, at)?.stock;
-        if stock_at_base_date < next_year_quantity {
-            clamped.push(NextYearClampedItem {
-                product_code: item.product_code,
-                product_name: candidate.product_name.clone(),
-                stock_unit: item.stock_unit,
-                stock_at_base_date,
-                next_year_quantity,
-            });
-        }
-    }
-    clamped.sort_by(|a, b| a.product_code.cmp(&b.product_code));
-    Ok(NextYearPreview {
-        candidates: next_year.candidates,
-        clamped,
-        unassigned: next_year.unassigned,
-        cutoff_exists: next_year.cutoff_exists,
-    })
+    validate_base_date(conn, base_date, &stocktake, today)?;
+    let (_, preview) = evaluate(
+        conn,
+        &stocktake,
+        base_date,
+        initial_stock_choices,
+        in_year_receiving_item_ids,
+        choices,
+    )?;
+    Ok(preview)
 }
 
-/// 棚卸しを完了する（35「完了」、ADR D6）。基準日を検査し、理由を全部調べてから拒み（何も書かない）、
-/// 通れば、確認の窓で見せた翌年の分が今と同じかを確かめてから（違えば `next_year_changed` で拒む）、
-/// 評価数量・翌年の分・評価原価・総額・カーソル・基準日・初期在庫の選択・「年内の仕入れ」の明細を固定する。
-/// 在庫を動かさず、movement を作らない
+/// 棚卸しを完了する（35「完了」、ADR D6）。理由を全部調べてから拒み（何も書かない）、通れば、見せた一覧が
+/// 今と同じかを確かめてから（違えば `confirmation_changed` で拒む）、評価を固定する。在庫を動かさない
 pub fn complete_stocktake(
     conn: &mut DbConnection,
     req: &CompleteStocktakeRequest,
 ) -> Result<StocktakeResult, BizError> {
-    let stocktake = in_progress_stocktake(conn, req.stocktake_id)?;
     let base_date = req.base_date.as_str();
-    validate_base_date(base_date, &stocktake.started_at, &req.today)?;
-
     let tx = conn.transaction().map_err(DbError::from)?;
-    let items = stocktake_repo::list_items_for_completion(&tx, req.stocktake_id)?;
+    let stocktake = in_progress_stocktake(&tx, req.stocktake_id)?;
+    validate_base_date(&tx, base_date, &stocktake, &req.today)?;
+    let choices: Vec<StocktakeChangeChoice> = req
+        .shown
+        .changes
+        .iter()
+        .map(|change| StocktakeChangeChoice {
+            product_code: change.product_code.clone(),
+            use_current_count: change.use_current_count,
+            use_current_cost: change.use_current_cost,
+        })
+        .collect();
+    let in_year: Vec<i64> = req
+        .next_year_choices
+        .iter()
+        .filter(|choice| choice.in_year)
+        .map(|choice| choice.receiving_item_id)
+        .collect();
+    let (items, preview) = evaluate(
+        &tx,
+        &stocktake,
+        base_date,
+        &req.initial_stock_choices,
+        &in_year,
+        &choices,
+    )?;
 
     // 1. 拒否の理由を全部集める
     let mut targets = Vec::new();
-    let mut valuations = Vec::with_capacity(items.len());
-    let mut differences = 0_usize;
-    for item in &items {
-        let ledger = read_ledger(&tx, &item.product_code)?;
-        let mut blocks = Vec::new();
-        if item.stock_recheck {
-            blocks.push(CompletionBlockReason::Recheck);
-        }
-        if !(item.counted || item.is_discontinued && item.stock_quantity == 0) {
-            blocks.push(CompletionBlockReason::Uncounted);
-        }
-        // 登録日が基準日より後の初期在庫（計数の有無に依らない）は店の選択が要る（TD-934）
-        let (initial_after_base, choice) = initial_stock_choice(
-            &ledger,
-            base_date,
-            &item.product_code,
-            &req.initial_stock_choices,
-        );
-        if initial_after_base && choice.is_none() {
-            blocks.push(CompletionBlockReason::InitialStockAfterBaseDate);
-        }
-        if blocks.is_empty() {
-            let at = BaseDate {
-                date: base_date,
-                initial_stock_included: choice,
-            };
-            valuations.push((
-                stock_ledger::derive_at_base_date(&ledger, at)?.stock,
-                choice,
-            ));
-        } else {
+    for Valued { item, blocks, .. } in &items {
+        for block in blocks {
             let copy = stocktake_repo::find_stock_copy(&tx, &item.product_code)?
                 .ok_or_else(|| product_not_found(&item.product_code))?;
-            for block in blocks {
-                targets.push(recovery_target(&tx, &copy, Some(block))?);
-            }
-        }
-        if representative_count(&ledger)?.is_some_and(|(_, difference)| difference != 0) {
-            differences += 1;
+            targets.push(recovery_target(&copy, Some(*block)));
         }
     }
     if !targets.is_empty() {
@@ -1354,55 +1222,31 @@ pub fn complete_stocktake(
         });
     }
 
-    // 2. 確認の窓で見せた翌年の分（候補・問屋の決まらない入庫・境のある問屋の有無）が今と同じか。
-    //    欠け・余り・重複・有無の違いはどれも、理由を分けずに何も書かずに拒む（D-178）
-    let in_year: Vec<i64> = req
-        .next_year_choices
-        .iter()
-        .filter(|choice| choice.in_year)
-        .map(|choice| choice.receiving_item_id)
-        .collect();
-    let next_year = next_year_breakdown(&tx, base_date, &in_year)?;
+    // 2. 見せた一覧が今と同じか。「年内の仕入れ」の選択は、候補との欠け・余り・重複も断る（D-178）
     let sorted = |mut ids: Vec<i64>| {
         ids.sort_unstable();
         ids
     };
-    let candidate_ids = next_year.candidates.iter().map(|c| c.receiving_item_id);
+    let candidate_ids = preview.candidates.iter().map(|c| c.receiving_item_id);
     let chosen_ids = req.next_year_choices.iter().map(|c| c.receiving_item_id);
-    let unassigned_ids = next_year.unassigned.iter().map(|r| r.receiving_record_id);
-    if sorted(candidate_ids.collect()) != sorted(chosen_ids.collect())
-        || sorted(unassigned_ids.collect()) != sorted(req.next_year_unassigned_ids.clone())
-        || next_year.cutoff_exists != req.next_year_cutoff_exists
-    {
-        return Err(BizError::StocktakeGuard {
-            message: NEXT_YEAR_CHANGED_MESSAGE.to_string(),
-            recovery: Box::new(StocktakeRecovery {
-                code: StocktakeRecoveryCode::NextYearChanged,
-                targets: Vec::new(),
-            }),
-        });
-    }
+    let same_candidates = sorted(candidate_ids.collect()) == sorted(chosen_ids.collect());
+    let total_cost = match preview.total_cost {
+        Some(total_cost) if same_candidates && preview == req.shown => total_cost,
+        _ => {
+            return Err(BizError::StocktakeGuard {
+                message: CONFIRMATION_CHANGED_MESSAGE.to_string(),
+                recovery: Box::new(StocktakeRecovery {
+                    code: StocktakeRecoveryCode::ConfirmationChanged,
+                    targets: Vec::new(),
+                }),
+            })
+        }
+    };
 
-    // 3. 評価数量・翌年の分・評価原価・総額（§20.5a の後に安全な整数の範囲）と「年内の仕入れ」の明細
-    let mut line_centis: Vec<i128> = Vec::with_capacity(items.len());
-    for (item, (stock, choice)) in items.iter().zip(valuations) {
-        let valuation_quantity = next_year.valuation_quantity(&item.product_code, stock)?;
-        stocktake_repo::update_stocktake_item_valuation(
-            &tx,
-            item.id,
-            item.cost_price_centi,
-            valuation_quantity,
-            choice,
-            next_year.quantity(&item.product_code),
-        )?;
-        line_centis.push(cost_line_centi(
-            i128::from(item.cost_price_centi),
-            valuation_quantity,
-            price_basis_quantity(item.stock_unit),
-            &item.product_code,
-        )?);
+    // 3. 明細と「年内の仕入れ」の明細
+    for Valued { item, .. } in &items {
+        stocktake_repo::insert_stocktake_item(&tx, req.stocktake_id, item)?;
     }
-    let total_cost = check_safe_integer(i128::from(cost_total_yen(&line_centis)?), "合計金額")?;
     for receiving_item_id in &in_year {
         stocktake_repo::insert_stocktake_in_year_receiving(
             &tx,
@@ -1411,42 +1255,39 @@ pub fn complete_stocktake(
         )?;
     }
 
-    // 4. カーソルと header（完了日は CMD が渡す今日）
-    let cutoff = StocktakeCutoff {
-        count_id: inventory_repo::max_stock_count_id(&tx)?,
-        movement_id: Some(inventory_repo::max_movement_id(&tx)?),
-    };
+    // 4. header（完了日は CMD が渡す今日）
     let completed_at = format!("{}T{}", req.today, chrono::Local::now().format("%H:%M:%S"));
     stocktake_repo::complete_stocktake(
         &tx,
         req.stocktake_id,
         total_cost,
         &completed_at,
-        cutoff,
         base_date,
     )?;
     tx.commit().map_err(DbError::from)?;
 
     // 5. TX外: 操作ログ（差異の件数は差異が null でなく 0 でない明細の数）
     let total_items = items.len();
-    let detail = serde_json::json!({
-        "stocktake_id": req.stocktake_id,
-        "total_cost": total_cost,
-        "total_items": total_items,
-        "difference_count": differences,
-    })
-    .to_string();
-    let log = NewOperationLog {
-        operation_type: "stocktake_complete".to_string(),
-        summary: format!(
-            "棚卸しを確定しました（差異: {}件、仕入原価総額: ¥{}）",
-            differences, total_cost
-        ),
-        detail_json: Some(detail),
-    };
-    if let Err(e) = system_repo::insert_operation_log(conn, &log) {
-        tracing::warn!(error = %e, "操作ログ記録に失敗");
-    }
+    let differences = items
+        .iter()
+        .filter(|valued| {
+            valued
+                .item
+                .difference
+                .is_some_and(|difference| difference != 0)
+        })
+        .count();
+    write_log(
+        conn,
+        "stocktake_complete",
+        format!("棚卸しを確定しました（差異: {differences}件、仕入原価総額: ¥{total_cost}）"),
+        serde_json::json!({
+            "stocktake_id": req.stocktake_id,
+            "total_cost": total_cost,
+            "total_items": total_items,
+            "difference_count": differences,
+        }),
+    );
 
     // 6. TX外: 整合性チェック自動実行（D-2統合）
     let integrity_result = match crate::biz::integrity_service::run_integrity_check(conn) {
@@ -1464,8 +1305,56 @@ pub fn complete_stocktake(
     })
 }
 
+/// 終える前に見せた一覧のとおりに終える（ほかの module の試験も使う）
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// 見せた一覧 `shown` のまま送る完了の要求（候補は `in_year` のものだけを「年内の仕入れ」と選ぶ）
+    pub(crate) fn request(
+        today: &str,
+        choices: &HashMap<String, bool>,
+        in_year: &[i64],
+        shown: CompletionPreview,
+    ) -> CompleteStocktakeRequest {
+        CompleteStocktakeRequest {
+            stocktake_id: shown.stocktake_id,
+            today: today.to_string(),
+            base_date: shown.base_date.clone(),
+            initial_stock_choices: choices.clone(),
+            next_year_choices: shown
+                .candidates
+                .iter()
+                .map(|candidate| NextYearChoice {
+                    receiving_item_id: candidate.receiving_item_id,
+                    in_year: in_year.contains(&candidate.receiving_item_id),
+                })
+                .collect(),
+            shown,
+        }
+    }
+
+    /// 一覧を読み、そのまま終える。一覧を読めない要求も、終える関数が自分で断る
+    pub(crate) fn complete_as_shown(
+        conn: &mut DbConnection,
+        stocktake_id: i64,
+        base_date: &str,
+        today: &str,
+    ) -> Result<StocktakeResult, BizError> {
+        let choices = HashMap::new();
+        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], &[], today)
+            .unwrap_or_else(|_| CompletionPreview {
+                stocktake_id,
+                base_date: base_date.to_string(),
+                ..Default::default()
+            });
+        complete_stocktake(conn, &request(today, &choices, &[], shown))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_support::{complete_as_shown, request};
     use super::*;
     use crate::db::init_database;
     use crate::db::product_repo::{self, NewProduct};
@@ -1476,38 +1365,36 @@ mod tests {
     const D2: &str = "2026-10-13";
     const D_NEXT: &str = "2026-10-16";
 
+    /// 日付 `date` を今日とする画面からの保存
     fn save(
         conn: &mut DbConnection,
         code: &str,
         value: i64,
         date: &str,
-        fresh: bool,
-        item: Option<i64>,
+    ) -> Result<StockCountSaveResult, BizError> {
+        save_as_of(conn, code, value, date, date)
+    }
+
+    fn save_as_of(
+        conn: &mut DbConnection,
+        code: &str,
+        value: i64,
+        date: &str,
+        today: &str,
     ) -> Result<StockCountSaveResult, BizError> {
         save_stock_count(
             conn,
             &SaveStockCountRequest {
                 product_code: code.to_string(),
                 count_value: value,
-                fresh,
                 business_date: date.to_string(),
-                stocktake_item_id: item,
             },
-            D,
+            today,
         )
     }
 
-    fn item_id(conn: &DbConnection, stocktake_id: i64, code: &str) -> i64 {
-        conn.query_row(
-            "SELECT id FROM stocktake_items WHERE stocktake_id = ?1 AND product_code = ?2",
-            rusqlite::params![stocktake_id, code],
-            |row| row.get(0),
-        )
-        .unwrap()
-    }
-
-    /// 業務日 `date` の入出庫の movement を入れ（写しは求め直さない。負の数は出庫）、id を返す
-    fn receive(conn: &DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
+    /// 業務日 `date` の入出庫の movement を入れ（負の数は出庫）、写しも求め直して id を返す
+    fn receive(conn: &mut DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
                  reference_type, reference_id, created_at, business_date)
@@ -1515,7 +1402,9 @@ mod tests {
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
-        conn.last_insert_rowid()
+        let id = conn.last_insert_rowid();
+        recompute(conn, code);
+        id
     }
 
     fn recompute(conn: &mut DbConnection, code: &str) {
@@ -1524,9 +1413,15 @@ mod tests {
         tx.commit().unwrap();
     }
 
+    fn table_rows(conn: &DbConnection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
     fn count_rows(conn: &DbConnection) -> i64 {
-        conn.query_row("SELECT COUNT(*) FROM stock_counts", [], |row| row.get(0))
-            .unwrap()
+        table_rows(conn, "stock_counts")
     }
 
     fn copy(conn: &DbConnection, code: &str) -> (i64, bool, Option<i64>, Option<i64>) {
@@ -1550,26 +1445,46 @@ mod tests {
         }
     }
 
-    fn complete(conn: &mut DbConnection, stocktake_id: i64) -> Result<StocktakeResult, BizError> {
-        complete_stocktake(
-            conn,
-            &CompleteStocktakeRequest {
-                stocktake_id,
-                today: D.to_string(),
-                base_date: D.to_string(),
-                initial_stock_choices: Default::default(),
-                ..Default::default()
-            },
-        )
+    /// 完了を止めた商品と理由
+    fn blocked(result: Result<StocktakeResult, BizError>) -> Vec<(String, CompletionBlockReason)> {
+        guard(result)
+            .targets
+            .into_iter()
+            .map(|target| (target.product_code, target.block_reason.unwrap()))
+            .collect()
     }
 
-    fn header_status(conn: &DbConnection, stocktake_id: i64) -> String {
-        conn.query_row(
-            "SELECT status FROM stocktakes WHERE id = ?1",
-            [stocktake_id],
-            |row| row.get(0),
-        )
-        .unwrap()
+    fn uncounted(codes: &[&str]) -> Vec<(String, CompletionBlockReason)> {
+        codes
+            .iter()
+            .map(|code| (code.to_string(), CompletionBlockReason::Uncounted))
+            .collect()
+    }
+
+    /// 見せた一覧が古いので断り、何も書いていない
+    fn assert_stale(
+        conn: &DbConnection,
+        stocktake_id: i64,
+        result: Result<StocktakeResult, BizError>,
+    ) {
+        match result {
+            Err(BizError::StocktakeGuard { message, recovery }) => {
+                assert_eq!(message, CONFIRMATION_CHANGED_MESSAGE);
+                assert_eq!(
+                    *recovery,
+                    StocktakeRecovery {
+                        code: StocktakeRecoveryCode::ConfirmationChanged,
+                        targets: vec![],
+                    }
+                );
+            }
+            other => panic!("confirmation_changed を期待: {other:?}"),
+        }
+        assert_nothing_written(conn, stocktake_id);
+    }
+
+    fn complete(conn: &mut DbConnection, stocktake_id: i64) -> Result<StocktakeResult, BizError> {
+        complete_as_shown(conn, stocktake_id, D, D)
     }
 
     fn setup_test_db() -> (tempfile::TempDir, DbConnection) {
@@ -1580,100 +1495,17 @@ mod tests {
     }
 
     fn seed_product(conn: &DbConnection, product_code: &str, stock_quantity: i64) {
-        let product = NewProduct {
-            instore_code: None,
-            product_code: product_code.to_string(),
-            jan_code: None,
-            name: format!("商品{}", product_code),
-            department_id: 1,
-            supplier_id: None,
-            selling_price: 500,
-            cost_price_centi: 300,
-            tax_rate: "10".to_string(),
-            maker_code: None,
-            stock_quantity,
-            stock_unit: "pcs".to_string(),
-            is_discontinued: false,
-        };
-        product_repo::insert_product(conn, &product).unwrap();
-        // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
-        if stock_quantity != 0 {
-            crate::db::test_support::insert_initial_stock_movement(
-                conn,
-                product_code,
-                stock_quantity,
-                stock_quantity,
-            );
-        }
+        seed_product_custom(conn, product_code, false, stock_quantity, 300);
     }
 
     fn create_stocktake(conn: &DbConnection, status: &str) -> i64 {
         conn.execute(
-            "INSERT INTO stocktakes (started_at, status) VALUES ('2026-10-01T09:00:00', ?1)",
+            "INSERT INTO stocktakes (started_at, start_count_id, status)
+             VALUES ('2026-10-01T09:00:00', 0, ?1)",
             rusqlite::params![status],
         )
         .unwrap();
         conn.last_insert_rowid()
-    }
-
-    fn seed_stocktake_item(
-        conn: &DbConnection,
-        stocktake_id: i64,
-        product_code: &str,
-        system_stock: i64,
-        actual_count: Option<i64>,
-    ) -> i64 {
-        conn.execute(
-            "INSERT INTO stocktake_items (stocktake_id, product_code, system_stock, actual_count)
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![stocktake_id, product_code, system_stock, actual_count],
-        )
-        .unwrap();
-        let item_id = conn.last_insert_rowid();
-        // 計数済みは明細を参照する計数があること（35）。数のある明細には同じ値の計数を入れる
-        if let Some(value) = actual_count {
-            conn.execute(
-                "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-                     stocktake_item_id, counted_at)
-                 VALUES (?1, ?2, 'default', '2026-10-01', ?3, '2026-10-01T10:00:00')",
-                rusqlite::params![product_code, value, item_id],
-            )
-            .unwrap();
-        }
-        item_id
-    }
-
-    fn seed_product_with_jan(
-        conn: &DbConnection,
-        product_code: &str,
-        jan_code: Option<&str>,
-        stock_quantity: i64,
-    ) {
-        let product = NewProduct {
-            instore_code: None,
-            product_code: product_code.to_string(),
-            jan_code: jan_code.map(str::to_string),
-            name: format!("商品{}", product_code),
-            department_id: 1,
-            supplier_id: None,
-            selling_price: 500,
-            cost_price_centi: 300,
-            tax_rate: "10".to_string(),
-            maker_code: None,
-            stock_quantity,
-            stock_unit: "pcs".to_string(),
-            is_discontinued: false,
-        };
-        product_repo::insert_product(conn, &product).unwrap();
-        // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
-        if stock_quantity != 0 {
-            crate::db::test_support::insert_initial_stock_movement(
-                conn,
-                product_code,
-                stock_quantity,
-                stock_quantity,
-            );
-        }
     }
 
     // ===== UI-10 T-R3: 新規 BIZ 薄ラッパー =====
@@ -1703,32 +1535,6 @@ mod tests {
     }
 
     #[test]
-    fn test_find_stocktake_item_req205_passes_through_repo_result() {
-        // REQ-205: 棚卸し（BIZ find_stocktake_item は IO 結果を加工せず返す）
-        let (_dir, conn) = setup_test_db();
-        seed_product_with_jan(&conn, "BF-001", Some("4900000000101"), 12);
-        let st_id = create_stocktake(&conn, "in_progress");
-        let item_id = seed_stocktake_item(&conn, st_id, "BF-001", 12, Some(11));
-
-        let result = find_stocktake_item(&conn, st_id, "4900000000101").unwrap();
-
-        let item = result.expect("JAN一致の明細が返るべき");
-        assert_eq!(item.id, item_id);
-        assert_eq!(item.actual_count, Some(11));
-    }
-
-    #[test]
-    fn test_find_stocktake_item_req205_converts_db_error_to_biz_error() {
-        // REQ-205: 棚卸し（BIZ find_stocktake_item は DbError を BizError::DatabaseError に変換）
-        let (_dir, conn) = setup_test_db();
-        conn.execute("DROP TABLE products", []).unwrap();
-
-        let result = find_stocktake_item(&conn, 1, "BROKEN");
-
-        assert!(matches!(result, Err(BizError::DatabaseError(_))));
-    }
-
-    #[test]
     fn test_get_last_completed_stocktake_req205_passes_through_none() {
         // REQ-205: 棚卸し（BIZ get_last_completed_stocktake は完了済みなしを None で返す）
         let (_dir, conn) = setup_test_db();
@@ -1749,40 +1555,9 @@ mod tests {
         assert!(matches!(result, Err(BizError::DatabaseError(_))));
     }
 
-    // ===== get_stocktake_progress テスト =====
-
-    #[test]
-    fn test_get_progress_req205_normal() {
-        // REQ-205: 棚卸し（進捗取得 — 正常）
-        // BIZ-06 §20.6: 正常な進捗取得
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "PG-001", 10);
-        seed_product(&conn, "PG-002", 5);
-        seed_product(&conn, "PG-003", 3);
-        let st_id = create_stocktake(&conn, "in_progress");
-        seed_stocktake_item(&conn, st_id, "PG-001", 10, Some(10));
-        seed_stocktake_item(&conn, st_id, "PG-002", 5, None);
-        seed_stocktake_item(&conn, st_id, "PG-003", 3, Some(3));
-
-        let progress = get_stocktake_progress(&conn, st_id).unwrap();
-        assert_eq!(progress.stocktake_id, st_id);
-        assert_eq!(progress.status, "in_progress");
-        assert_eq!(progress.total_items, 3);
-        assert_eq!(progress.counted_items, 2);
-        assert_eq!(progress.uncounted_items, 1);
-    }
-
-    #[test]
-    fn test_get_progress_req205_not_found() {
-        // REQ-205: 棚卸し（進捗取得 — 存在しないID → NotFound）
-        // BIZ-06 §20.6: 存在しないID → NotFound
-        let (_dir, conn) = setup_test_db();
-        let result = get_stocktake_progress(&conn, 9999);
-        assert!(matches!(result, Err(BizError::NotFound(_))));
-    }
-
     // ===== 計数の保存のテスト =====
 
+    // テストヘルパー: カスタム商品seed
     // テストヘルパー: カスタム商品seed
     fn seed_product_custom(
         conn: &DbConnection,
@@ -1819,6 +1594,7 @@ mod tests {
     }
 
     // テストヘルパー: 在庫単位を指定する商品seed（評価額の基準数量 SPEC-STK-VAL-D1）
+    // テストヘルパー: 在庫単位を指定する商品seed（評価額の基準数量 SPEC-STK-VAL-D1）
     fn seed_product_with_unit(
         conn: &DbConnection,
         product_code: &str,
@@ -1838,25 +1614,20 @@ mod tests {
 
     #[test]
     fn test_start_stocktake_req205_normal() {
-        // REQ-205: 棚卸し（棚卸し開始 — 正常開始 + item_count）
-        // BIZ-06 §20.3: 正常開始 + item_count + system_stock値DB検証
+        // REQ-205 / 35「開始」: 始めた時の印（それまでの計数の最大の ID）だけを置き、商品ごとの行は作らない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "SS-001", 10);
-        seed_product(&conn, "SS-002", 5);
+        seed_product_custom(&conn, "SS-002", true, 0, 100);
+        let counted = save(&mut conn, "SS-001", 10, D).unwrap().id;
 
-        let result = start_stocktake(&mut conn).unwrap();
-        assert!(result.stocktake_id > 0);
-        assert_eq!(result.item_count, 2);
-
-        // DBクエリで stocktake_items を検証
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM stocktake_items WHERE stocktake_id = ?1",
-                rusqlite::params![result.stocktake_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 2);
+        let started = start_stocktake(&mut conn).unwrap();
+        assert_eq!(
+            (started.status.as_str(), started.start_count_id),
+            ("in_progress", counted)
+        );
+        assert_eq!((started.replaces_id, started.total_cost), (None, None));
+        assert_eq!(table_rows(&conn, "stocktake_items"), 0);
+        assert_eq!(count_rows(&conn), 1, "自動の 0 で埋めない");
     }
 
     #[test]
@@ -1882,49 +1653,52 @@ mod tests {
 
     #[test]
     fn test_start_stocktake_req205_operation_log() {
-        // REQ-205: 棚卸し（棚卸し開始 — operation_log記録）
-        // BIZ-06 §20.3: operation_log記録確認
+        // REQ-205 / 35「操作ログ」: 始める・戻す・やめるの種類と、detail の key ちょうど
         let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "SOL-001", 10);
+        seed_product_custom(&conn, "SOL-001", true, 0, 100);
+        let first = start(&mut conn);
+        complete(&mut conn, first).unwrap();
+        let second = reopen_stocktake(&mut conn, first).unwrap().id;
+        cancel_stocktake(&mut conn, second).unwrap();
 
-        start_stocktake(&mut conn).unwrap();
-
-        let (op_type, summary): (String, String) = conn
-            .query_row(
-                "SELECT operation_type, summary FROM operation_logs ORDER BY id DESC LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+        let logs: Vec<(String, serde_json::Value)> = conn
+            .prepare(
+                "SELECT operation_type, detail_json FROM operation_logs
+                 WHERE operation_type LIKE 'stocktake_%' AND operation_type != 'stocktake_complete'
+                 ORDER BY id",
             )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    serde_json::from_str(&row.get::<_, String>(1)?).unwrap(),
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(op_type, "stocktake_start");
-        assert!(
-            summary.contains("1件"),
-            "summaryに件数を含むべき: {}",
-            summary
+        let replacing = serde_json::json!({ "stocktake_id": second, "replaces_id": first });
+        assert_eq!(
+            logs,
+            [
+                (
+                    "stocktake_start".to_string(),
+                    serde_json::json!({ "stocktake_id": first })
+                ),
+                ("stocktake_reopen".to_string(), replacing.clone()),
+                ("stocktake_cancel".to_string(), replacing),
+            ]
         );
-        // detail の key は stocktake_id・item_count の 2 つちょうど（35「操作ログ」、Matrix K8）
-        let detail: String = conn
-            .query_row(
-                "SELECT detail_json FROM operation_logs WHERE operation_type = 'stocktake_start'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
-        let mut keys: Vec<&String> = detail.as_object().unwrap().keys().collect();
-        keys.sort();
-        assert_eq!(keys, ["item_count", "stocktake_id"]);
     }
 
-    // テストヘルパー: start_stocktake + 明細ごとに save_stock_count（既定、日付 D、明細つき）
+    // テストヘルパー: 始めて、商品ごとに日付 D で数える
     fn start_and_count_all(
         conn: &mut DbConnection,
         counts: &[(&str, i64)], // [(product_code, count_value)]
     ) -> i64 {
         let stocktake_id = start(conn);
-        for (pc, count) in counts {
-            let item = item_id(conn, stocktake_id, pc);
-            save(conn, pc, *count, D, false, Some(item)).unwrap();
+        for (code, count) in counts {
+            save(conn, code, *count, D).unwrap();
         }
         stocktake_id
     }
@@ -1936,7 +1710,7 @@ mod tests {
     }
 
     fn start_on(conn: &mut DbConnection, started_at: &str) -> i64 {
-        let stocktake_id = start_stocktake(conn).unwrap().stocktake_id;
+        let stocktake_id = start_stocktake(conn).unwrap().id;
         conn.execute(
             "UPDATE stocktakes SET started_at = ?1 WHERE id = ?2",
             rusqlite::params![started_at, stocktake_id],
@@ -1952,14 +1726,7 @@ mod tests {
         // REQ-205: 棚卸し（確定 — 存在しないID → NotFound）
         // BIZ-06 §20.5: 存在しないID → NotFound
         let (_dir, mut conn) = setup_test_db();
-        let req = CompleteStocktakeRequest {
-            stocktake_id: 9999,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req);
+        let result = complete(&mut conn, 9999);
         assert!(matches!(result, Err(BizError::NotFound(_))));
     }
 
@@ -1971,16 +1738,9 @@ mod tests {
         seed_product(&conn, "CAC-001", 10);
         let st_id = start_and_count_all(&mut conn, &[("CAC-001", 10)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        complete_stocktake(&mut conn, &req).unwrap(); // 1回目
+        complete(&mut conn, st_id).unwrap(); // 1回目
 
-        let result = complete_stocktake(&mut conn, &req); // 2回目
+        let result = complete(&mut conn, st_id); // 2回目
         assert!(matches!(result, Err(BizError::StocktakeNotInProgress(_))));
     }
 
@@ -1993,14 +1753,7 @@ mod tests {
         seed_product_custom(&conn, "TC-002", false, 5, 100_000);
         let st_id = start_and_count_all(&mut conn, &[("TC-001", 3), ("TC-002", 2)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req).unwrap();
+        let result = complete(&mut conn, st_id).unwrap();
         // 500 円*3 + 1000 円*2 = 3500（原価は 1/100 円の 50000・100000）
         assert_eq!(result.total_cost, 3500);
     }
@@ -2014,14 +1767,7 @@ mod tests {
         seed_product_custom(&conn, "OV-001", false, 10, i64::MAX / 2 + 1);
         let st_id = start_and_count_all(&mut conn, &[("OV-001", 200)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req);
+        let result = complete(&mut conn, st_id);
         assert!(
             matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("オーバーフロー")),
             "オーバーフローでValidationFailed: {:?}",
@@ -2052,14 +1798,7 @@ mod tests {
         seed_product_with_unit(&conn, "PCS-001", "pcs", 5, 30_000);
         let st_id = start_and_count_all(&mut conn, &[("LEN-001", 153), ("PCS-001", 5)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req).unwrap();
+        let result = complete(&mut conn, st_id).unwrap();
         // 385 円 × 1.53 = 589.05、300 円 × 5 = 1500、合計 2089.05 → 2089
         assert_eq!(result.total_cost, 2089);
         assert_eq!(stocktake_header(&conn, st_id).1, Some(2089));
@@ -2092,20 +1831,13 @@ mod tests {
     #[test]
     fn test_complete_req205_total_cost_rounds_half_up_at_yen() {
         // REQ-205 / SPEC-STK-VAL-D4: 保存値の総額は円未満を四捨五入（0.50 円 → 1、0.49 円 → 0）
-        for (actual_count, expected) in [(50, 1), (49, 0)] {
+        for (counted, expected) in [(50, 1), (49, 0)] {
             let (_dir, mut conn) = setup_test_db();
             seed_product_with_unit(&conn, "LEN-001", "m", 100, 100); // 1 m あたり 1 円
-            let st_id = start_and_count_all(&mut conn, &[("LEN-001", actual_count)]);
+            let st_id = start_and_count_all(&mut conn, &[("LEN-001", counted)]);
 
-            let req = CompleteStocktakeRequest {
-                stocktake_id: st_id,
-                today: D.to_string(),
-                base_date: D.to_string(),
-                initial_stock_choices: Default::default(),
-                ..Default::default()
-            };
-            let result = complete_stocktake(&mut conn, &req).unwrap();
-            assert_eq!(result.total_cost, expected, "実カウント {actual_count} cm");
+            let result = complete(&mut conn, st_id).unwrap();
+            assert_eq!(result.total_cost, expected, "実カウント {counted} cm");
             assert_eq!(stocktake_header(&conn, st_id).1, Some(expected));
         }
     }
@@ -2123,14 +1855,7 @@ mod tests {
         )
         .unwrap();
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req);
+        let result = complete(&mut conn, st_id);
         assert!(
             matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("NG-002")),
             "負の原価は ValidationFailed（商品コード入り）: {:?}",
@@ -2173,14 +1898,7 @@ mod tests {
         seed_product_with_unit(&conn, "YO-002", "pcs", 1, i64::MAX / 2 + 1);
         let st_id = start_and_count_all(&mut conn, &[("YO-001", 100), ("YO-002", 100)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req);
+        let result = complete(&mut conn, st_id);
         assert!(is_overflow(&result), "円額の桁あふれ: {:?}", result);
         assert_eq!(stocktake_header(&conn, st_id).0, "in_progress");
     }
@@ -2194,14 +1912,7 @@ mod tests {
         seed_product(&conn, "OL-002", 5);
         let st_id = start_and_count_all(&mut conn, &[("OL-001", 8), ("OL-002", 5)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        complete_stocktake(&mut conn, &req).unwrap();
+        complete(&mut conn, st_id).unwrap();
 
         let (op_type, summary, detail): (String, String, Option<String>) = conn
             .query_row(
@@ -2239,14 +1950,7 @@ mod tests {
         seed_product(&conn, "D2-001", 10);
         let st_id = start_and_count_all(&mut conn, &[("D2-001", 10)]);
 
-        let req = CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D.to_string(),
-            base_date: D.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let result = complete_stocktake(&mut conn, &req).unwrap();
+        let result = complete(&mut conn, st_id).unwrap();
 
         assert!(
             result.integrity_result.is_some(),
@@ -2287,203 +1991,168 @@ mod tests {
     }
 
     // =====================================================================
-    // b1: 計数の保存と読取り（Matrix の C。ADR D5、35）
+    // 計数の保存と読取り（ADR D5、35）
     // =====================================================================
 
     #[test]
-    fn test_save_stock_count_req205_default_saves_and_recomputes() {
-        // REQ-205 / SPEC-STK-CNT-D5 / 35「計数の保存」/ Matrix C1
+    fn test_save_stock_count_req205_latest_count_wins() {
+        // REQ-205 / SPEC-STK-CNT-D3・D5 / 35「計数の保存」（T1）: いちばん新しい計数だけが効く。棚卸しは要らない
+        const DAY: &str = "2026-12-24";
         let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C1-A", 10);
-        let result = save(&mut conn, "C1-A", 8, D, false, None).unwrap();
-        assert!(result.id > 0);
-        assert_eq!(
-            result,
-            StockCountSaveResult {
-                id: result.id,
-                count_kind: StockCountKind::Default,
-                stock: 8,
-                stock_range_low: None,
-                stock_range_high: None,
-                recount_reasons: vec![],
-                later_count_exists: false,
-            }
-        );
-        let row: (String, i64, String, String, Option<i64>) = conn
-            .query_row(
-                "SELECT product_code, count_value, count_kind, business_date, seen_movement_id
-                 FROM stock_counts WHERE id = ?1",
-                [result.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .unwrap();
-        assert_eq!(row, ("C1-A".into(), 8, "default".into(), D.into(), None));
-        assert_eq!(copy(&conn, "C1-A"), (8, false, None, None));
-    }
-
-    #[test]
-    fn test_save_stock_count_req205_fresh_stores_cursor_in_same_tx() {
-        // REQ-205 / SPEC-STK-CNT-D3・D9 / Matrix C2: fresh は今日だけ、カーソルは MAX(inventory_movements.id)。
-        // カーソルまでの記録は、同じ日の分も数に入っている
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C2-A", 10);
-        let cursor = |conn: &DbConnection, id: i64| -> (String, Option<i64>) {
-            conn.query_row(
-                "SELECT count_kind, seen_movement_id FROM stock_counts WHERE id = ?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap()
-        };
-        let moved = receive(&conn, "C2-A", 1, D);
-        let saved = save(&mut conn, "C2-A", 9, D, true, None).unwrap();
-        assert_eq!(saved.count_kind, StockCountKind::Fresh);
-        assert_eq!(cursor(&conn, saved.id), ("fresh".into(), Some(moved)));
-        assert_eq!(copy(&conn, "C2-A"), (9, false, None, None));
-        // 今日以外の日付は拒む
+        seed_product(&conn, "T1-A", 5);
+        receive(&mut conn, "T1-A", 3, DAY);
+        let first = save(&mut conn, "T1-A", 8, DAY).unwrap();
+        assert_eq!(first.stock, 8);
+        assert_eq!(copy(&conn, "T1-A"), (8, false, None, None));
+        // 44 と打ち間違え、同じ日に 4 と打ち直す
+        save(&mut conn, "T1-A", 44, DAY).unwrap();
+        assert_eq!(save(&mut conn, "T1-A", 4, DAY).unwrap().stock, 4);
+        assert_eq!(copy(&conn, "T1-A"), (4, false, None, None));
+        // 前の日の数は、今の数として保存しない
         assert!(matches!(
-            save(&mut conn, "C2-A", 9, D1, true, None),
+            save_as_of(&mut conn, "T1-A", 9, "2026-12-23", DAY),
             Err(BizError::ValidationFailed(_))
         ));
+        assert_eq!(count_rows(&conn), 3);
+        assert_eq!(copy(&conn, "T1-A").0, 4);
+        let row: (String, i64, String) = conn
+            .query_row(
+                "SELECT product_code, count_value, business_date FROM stock_counts WHERE id = ?1",
+                [first.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("T1-A".into(), 8, DAY.into()));
     }
 
     #[test]
-    fn test_save_stock_count_req205_rejects_future_or_invalid_dates() {
-        // REQ-205 / Z2 / Matrix C3: 未来・形の違う日付・実在しない日付は何も書かずに拒む
+    fn test_save_stock_count_req205_stores_cursor_in_same_tx() {
+        // REQ-205 / SPEC-STK-CNT-D3・D9: カーソルは保存と同じ TX の MAX(inventory_movements.id)
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "C2-A", 10);
+        let moved = receive(&mut conn, "C2-A", 1, D);
+        let saved = save(&mut conn, "C2-A", 9, D).unwrap();
+        let cursor: i64 = conn
+            .query_row(
+                "SELECT seen_movement_id FROM stock_counts WHERE id = ?1",
+                [saved.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, moved);
+        assert_eq!(copy(&conn, "C2-A"), (9, false, None, None));
+    }
+
+    #[test]
+    fn test_save_stock_count_req205_rejects_dates_other_than_today() {
+        // REQ-205 / 35「計数の保存」: 前の日・未来・形の違う日付は、何も書かずに断る
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "C3-A", 10);
-        for date in [D_NEXT, "2026-4-7", "2026-02-30"] {
+        for date in [D1, D_NEXT, "2026-4-7", ""] {
             assert!(
                 matches!(
-                    save(&mut conn, "C3-A", 5, date, false, None),
-                    Err(BizError::ValidationFailed(_))
+                    save_as_of(&mut conn, "C3-A", 5, date, D),
+                    Err(BizError::ValidationFailed(message))
+                        if message == "日付が変わりました。棚を見て、もう一度数を打ってください"
                 ),
                 "{date}"
             );
         }
-        assert!(matches!(
-            save(&mut conn, "C3-A", 5, D_NEXT, false, None),
-            Err(BizError::ValidationFailed(message)) if message == "未来の日付には保存できません"
-        ));
         assert_eq!(count_rows(&conn), 0);
         assert_eq!(copy(&conn, "C3-A"), (10, false, None, None));
     }
 
     #[test]
     fn test_save_stock_count_req205_count_value_range() {
-        // REQ-205 / Z1 / Matrix C4: 0 と 999999999 は保存でき、負と 1000000000 は拒む
+        // REQ-205 / Z1 / Matrix C4: 0 と 999999999 は保存でき、負と 1000000000 は拒む。無い商品も断る
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "C4-A", 10);
         for bad in [-1, 1_000_000_000] {
             assert!(matches!(
-                save(&mut conn, "C4-A", bad, D, false, None),
+                save(&mut conn, "C4-A", bad, D),
                 Err(BizError::ValidationFailed(_))
             ));
         }
+        assert!(matches!(
+            save(&mut conn, "C4-NONE", 1, D),
+            Err(BizError::NotFound(_))
+        ));
         assert_eq!(count_rows(&conn), 0);
-        assert_eq!(save(&mut conn, "C4-A", 0, D, false, None).unwrap().stock, 0);
-        assert_eq!(
-            save(&mut conn, "C4-A", 999_999_999, D, true, None)
-                .unwrap()
-                .stock,
-            999_999_999
-        );
+        for value in [0, 999_999_999] {
+            assert_eq!(save(&mut conn, "C4-A", value, D).unwrap().stock, value);
+        }
         assert_eq!(count_rows(&conn), 2);
     }
 
     #[test]
-    fn test_save_stock_count_req205_rejects_mismatched_stocktake_item() {
-        // REQ-205 / 35「計数の保存」/ Matrix C5: 進行中でない・存在しない・別の商品の明細は書く前に拒む
+    fn test_save_stock_count_req205_uses_today_argument_not_clock() {
+        // REQ-205 / 35（BIZ は時計を読まない）/ Matrix W3
         let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C5-A", 10);
-        seed_product(&conn, "C5-B", 10);
-        let st_id = start(&mut conn);
-        let item_b = item_id(&conn, st_id, "C5-B");
-        let done = create_stocktake(&conn, "completed");
-        let done_item = seed_stocktake_item(&conn, done, "C5-A", 10, None);
-        for item in [item_b, 999_999, done_item] {
-            assert!(
-                matches!(
-                    save(&mut conn, "C5-A", 3, D, false, Some(item)),
-                    Err(BizError::ValidationFailed(message)) if message == "この明細は別の商品です"
-                ),
-                "{item}"
-            );
-        }
-        assert_eq!(count_rows(&conn), 0);
+        seed_product(&conn, "W3-A", 10);
+        save(&mut conn, "W3-A", 5, "2000-01-05").unwrap();
+        assert!(matches!(
+            save_as_of(&mut conn, "W3-A", 5, "2000-01-06", "2000-01-05"),
+            Err(BizError::ValidationFailed(_))
+        ));
     }
 
     #[test]
-    fn test_save_stock_count_req205_item_copy_follows_effective_count() {
-        // REQ-205 / 35「計数の保存」/ Matrix C6: 明細の actual_count・counted_at は効く計数に揃う
+    fn test_start_stocktake_req205_counts_only_after_start() {
+        // REQ-205 / SPEC-STK-CNT-D9 / 35「開始」（T3）: 「数えた」は、始めた後の計数があること
         let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C6-A", 10);
+        seed_product(&conn, "T3-A", 5);
+        seed_product(&conn, "T3-B", 3);
+        save(&mut conn, "T3-A", 5, D1).unwrap();
         let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "C6-A");
-        let copy = |conn: &DbConnection| -> (Option<i64>, Option<String>) {
-            conn.query_row(
-                "SELECT actual_count, counted_at FROM stocktake_items WHERE id = ?1",
-                [item],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap()
-        };
-        let counted_at = |conn: &DbConnection, id: i64| -> String {
-            conn.query_row(
-                "SELECT counted_at FROM stock_counts WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .unwrap()
-        };
-        // 効く計数（今日の 8）。保存の時刻を後の入力の時刻と区別できる過去の時刻にする
-        conn.execute(
-            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-                 stocktake_item_id, counted_at)
-             VALUES ('C6-A', 8, 'default', ?1, ?2, '2026-10-15T10:00:00')",
-            rusqlite::params![D, item],
+        save(&mut conn, "T3-B", 3, D).unwrap();
+        // 始めた後に登録した商品も「まだ」。登録で明細は増えない
+        let product = serde_json::json!({
+            "jan_code": null, "name": "始めた後の商品", "department_id": 1, "selling_price": 500,
+            "cost_price_centi": 300, "tax_rate": "10", "stock_unit": "pcs", "initial_stock": 0,
+            "maker_code": null, "supplier_id": null, "idempotency_key": "t3-x",
+            "confirmed_candidate_keys": null, "reregister": null,
+        });
+        crate::biz::product_service::create_product(
+            &mut conn,
+            serde_json::from_value(product).unwrap(),
         )
         .unwrap();
-        // 後入力の古い日付の計数は効かない（値も時刻も先の効く計数のまま）
-        let back = save(&mut conn, "C6-A", 9, D1, false, Some(item)).unwrap();
-        assert!(back.later_count_exists);
-        assert_eq!(
-            copy(&conn),
-            (Some(8), Some("2026-10-15T10:00:00".to_string()))
-        );
-        // fresh は先の計数を置き換える
-        let fresh = save(&mut conn, "C6-A", 7, D, true, Some(item)).unwrap();
-        assert_eq!(copy(&conn), (Some(7), Some(counted_at(&conn, fresh.id))));
-        // 今日の既定の計数は後の計数として効く
-        let latest = save(&mut conn, "C6-A", 6, D, false, Some(item)).unwrap();
-        assert_eq!(copy(&conn), (Some(6), Some(counted_at(&conn, latest.id))));
-    }
-
-    #[test]
-    fn test_preview_stock_count_placement_req205_later_count_exists() {
-        // REQ-205 / SPEC-STK-CNT-D3「計数どうし」・D5 / Matrix C7（保存は拒まない。読取りだけ）
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C7-A", 10);
-        seed_product(&conn, "C7-F", 10);
-        save(&mut conn, "C7-A", 8, D, false, None).unwrap();
-        save(&mut conn, "C7-F", 8, D, true, None).unwrap();
-        let rows = count_rows(&conn);
-        let later = |conn: &DbConnection, code: &str, date: &str| {
-            preview_stock_count_placement(conn, code, date, D)
-                .unwrap()
-                .later_count_exists
+        let added: String = conn
+            .query_row(
+                "SELECT product_code FROM products WHERE name = '始めた後の商品'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let sorted = |mut codes: Vec<&str>| {
+            codes.sort_unstable();
+            uncounted(&codes)
         };
-        assert!(later(&conn, "C7-A", D1));
-        assert!(!later(&conn, "C7-A", D), "同じ日付の既定どうしは重なる");
-        assert!(
-            later(&conn, "C7-F", D1),
-            "fresh の後の前の日の既定は fresh が後"
+        assert_eq!(
+            blocked(complete(&mut conn, st_id)),
+            sorted(vec!["T3-A", &added])
         );
-        assert!(
-            !later(&conn, "C7-F", D),
-            "fresh の後の同じ日付の既定は重なる"
+        assert_eq!(table_rows(&conn, "stocktake_items"), 0);
+
+        // やめると計数と在庫は残り、始め直すと 3 つとも「まだ」
+        let stocks = |conn: &DbConnection| ["T3-A", "T3-B"].map(|code| copy(conn, code));
+        let (rows, before) = (count_rows(&conn), stocks(&conn));
+        cancel_stocktake(&mut conn, st_id).unwrap();
+        assert_eq!(table_rows(&conn, "stocktakes"), 0);
+        let again = start(&mut conn);
+        assert_eq!(
+            blocked(complete(&mut conn, again)),
+            sorted(vec!["T3-A", "T3-B", &added])
         );
-        assert_eq!(count_rows(&conn), rows);
+        assert_eq!((count_rows(&conn), stocks(&conn)), (rows, before));
+
+        // 商品が 1 つも無ければ始められない
+        let (_dir, mut conn) = setup_test_db();
+        assert!(matches!(
+            start_stocktake(&mut conn),
+            Err(BizError::ValidationFailed(_))
+        ));
+        assert_eq!(table_rows(&conn, "stocktakes"), 0);
     }
 
     #[test]
@@ -2493,139 +2162,101 @@ mod tests {
         seed_product(&conn, "C8-A", 5);
         seed_product(&conn, "C8-B", 3);
         let st_id = start(&mut conn);
-        seed_product(&conn, "C8-C", 0); // 開始の後に登録（明細なし）
         let codes = |list: &[&str]| list.iter().map(|c| c.to_string()).collect::<Vec<_>>();
-        // 明細の無い商品が 1 つでもあれば何も書かない
+        // 無い商品が 1 つでもあれば何も書かない
         assert!(matches!(
-            zero_uncounted_items(&mut conn, st_id, &codes(&["C8-A", "C8-C"]), D, D),
-            Err(BizError::ValidationFailed(message)) if message == "この商品は棚卸しの対象にありません: C8-C"
+            zero_uncounted_items(&mut conn, st_id, &codes(&["C8-A", "C8-NONE"]), D),
+            Err(BizError::NotFound(_))
         ));
         assert_eq!(count_rows(&conn), 0);
-        // 未来の日付は拒む
-        assert!(matches!(
-            zero_uncounted_items(&mut conn, st_id, &codes(&["C8-A"]), D_NEXT, D),
-            Err(BizError::ValidationFailed(_))
-        ));
-        let results =
-            zero_uncounted_items(&mut conn, st_id, &codes(&["C8-A", "C8-B"]), D1, D).unwrap();
-        assert_eq!(results.len(), 2);
-        assert!(results
-            .iter()
-            .all(|r| r.stock == 0 && r.count_kind == StockCountKind::Default));
-        let referenced: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM stock_counts sc JOIN stocktake_items si ON si.id = sc.stocktake_item_id
-                 WHERE si.stocktake_id = ?1 AND sc.count_value = 0 AND sc.business_date = ?2",
-                rusqlite::params![st_id, D1],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(referenced, 2);
+        assert_eq!(copy(&conn, "C8-A").0, 5);
+        let results = zero_uncounted_items(&mut conn, st_id, &codes(&["C8-A", "C8-B"]), D).unwrap();
+        assert_eq!(results.iter().map(|r| r.stock).collect::<Vec<_>>(), [0, 0]);
         // ほかの理由が無ければ完了できる
         complete(&mut conn, st_id).unwrap();
     }
 
-    /// 商品の写し・明細の写し（数と時刻）・計数の id。0 の一括で何かが変わったかを比べる
-    type ZeroState = (
-        (i64, bool, Option<i64>, Option<i64>),
-        (Option<i64>, Option<String>),
-        Vec<i64>,
-    );
+    /// 商品の写しと計数の id。0 の一括で何かが変わったかを比べる
+    type ZeroState = ((i64, bool, Option<i64>, Option<i64>), Vec<i64>);
 
-    fn zero_state(conn: &DbConnection, stocktake_id: i64, code: &str) -> ZeroState {
-        let item = conn
-            .query_row(
-                "SELECT actual_count, counted_at FROM stocktake_items WHERE id = ?1",
-                [item_id(conn, stocktake_id, code)],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+    fn zero_state(conn: &DbConnection, code: &str) -> ZeroState {
+        let counts = conn
+            .prepare("SELECT id FROM stock_counts WHERE product_code = ?1 ORDER BY id")
+            .unwrap()
+            .query_map([code], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
             .unwrap();
-        let counts = inventory_repo::list_stock_counts_for_product(conn, code).unwrap();
-        (
-            copy(conn, code),
-            item,
-            counts.iter().map(|count| count.id).collect(),
-        )
+        (copy(conn, code), counts)
     }
 
     #[test]
     fn test_zero_uncounted_items_req205_keeps_counted_products() {
-        // REQ-205 / SPEC-STK-CNT-D6 / 35「未計数を片付ける操作」: 明細を参照する計数が 1 つでもある商品は変えない
+        // REQ-205 / SPEC-STK-CNT-D6 / 35「未計数を片付ける操作」（T4）: 始めた後に数えた商品は変えない
         let (_dir, mut conn) = setup_test_db();
-        let all = [
-            "Z-PREV",
-            "Z-PFRESH",
-            "Z-FRESH",
-            "Z-FREE",
-            "Z-NONE",
-            "Z-REST",
-            "Z-RECHECK",
-        ];
+        let all = ["Z-COUNTED", "Z-RECHECK", "Z-BEFORE", "Z-NONE", "Z-REST"];
         for code in all {
             seed_product(&conn, code, 9);
         }
+        save(&mut conn, "Z-BEFORE", 8, D1).unwrap();
         let st_id = start(&mut conn);
-        let prev = item_id(&conn, st_id, "Z-PREV");
-        save(&mut conn, "Z-PREV", 5, D1, false, Some(prev)).unwrap();
-        // 前の日の「入れ直す」は、前の日を今日として保存する
-        let prev_fresh = SaveStockCountRequest {
-            product_code: "Z-PFRESH".to_string(),
-            count_value: 6,
-            fresh: true,
-            business_date: D1.to_string(),
-            stocktake_item_id: Some(item_id(&conn, st_id, "Z-PFRESH")),
-        };
-        save_stock_count(&mut conn, &prev_fresh, D1).unwrap();
-        let fresh = item_id(&conn, st_id, "Z-FRESH");
-        save(&mut conn, "Z-FRESH", 7, D, true, Some(fresh)).unwrap();
-        save(&mut conn, "Z-FREE", 8, D1, false, None).unwrap();
-        let recheck = item_id(&conn, st_id, "Z-RECHECK");
-        make_recheck(&mut conn, "Z-RECHECK", Some(recheck));
+        save(&mut conn, "Z-COUNTED", 7, D1).unwrap();
+        make_recheck(&mut conn, "Z-RECHECK");
 
-        let states = |conn: &DbConnection| all.map(|code| zero_state(conn, st_id, code));
+        let states = |conn: &DbConnection| all.map(|code| zero_state(conn, code));
         let before = states(&conn);
-        assert_eq!(
-            before.each_ref().map(|state| state.0 .0)[..6],
-            [5, 6, 7, 8, 9, 9],
-            "0 にする前の在庫"
-        );
-        assert!(before[6].0 .1, "Z-RECHECK は数えて要再確認になっている");
+        assert_eq!(before.each_ref().map(|s| s.0 .0), [7, 12, 8, 9, 9]);
+        assert!(before[1].0 .1, "Z-RECHECK は数えて要再確認になっている");
         // Z-REST は要求に入れない。Z-NONE は 2 回入れる
-        let request = [
-            "Z-PREV",
-            "Z-NONE",
-            "Z-PFRESH",
-            "Z-FREE",
-            "Z-FRESH",
-            "Z-NONE",
-            "Z-RECHECK",
-        ]
-        .map(str::to_string);
-        let results = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap();
+        let request =
+            ["Z-COUNTED", "Z-NONE", "Z-BEFORE", "Z-NONE", "Z-RECHECK"].map(str::to_string);
+        let results = zero_uncounted_items(&mut conn, st_id, &request, D).unwrap();
 
         let after = states(&conn);
-        for kept in [0, 1, 2, 5, 6] {
+        for kept in [0, 1, 4] {
             assert_eq!(after[kept], before[kept], "{}", all[kept]);
         }
         let mut added = Vec::new();
-        for zeroed in [4, 3] {
-            let (stock, item, counts) = &after[zeroed];
+        for zeroed in [3, 2] {
+            let (stock, counts) = &after[zeroed];
             assert_eq!(*stock, (0, false, None, None), "{}", all[zeroed]);
-            assert_eq!(item.0, Some(0), "{}", all[zeroed]);
-            let new_counts = &counts[before[zeroed].2.len()..];
+            let new_counts = &counts[before[zeroed].1.len()..];
             assert_eq!(new_counts.len(), 1, "{}", all[zeroed]);
             added.extend_from_slice(new_counts);
         }
-        // 戻り値は今回 0 にした商品（Z-NONE・Z-FREE）の計数だけ
-        assert_eq!(
-            results.iter().map(|result| result.id).collect::<Vec<_>>(),
-            added
-        );
+        // 戻り値は今回 0 にした商品（Z-NONE・Z-BEFORE）の計数だけ
+        let ids =
+            |results: &[StockCountSaveResult]| results.iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(&results), added);
 
         // 応答を失って同じ要求を送り直しても、何も書かずに成功する
-        let again = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap();
+        let again = zero_uncounted_items(&mut conn, st_id, &request, D).unwrap();
         assert!(again.is_empty(), "{again:?}");
         assert_eq!(states(&conn), after);
+
+        // 終えた棚卸しと無い棚卸しは、空の一覧でも断る
+        save(&mut conn, "Z-RECHECK", 12, D).unwrap();
+        save(&mut conn, "Z-REST", 9, D).unwrap();
+        complete(&mut conn, st_id).unwrap();
+        assert!(matches!(
+            zero_uncounted_items(&mut conn, st_id, &[], D),
+            Err(BizError::StocktakeNotInProgress(_))
+        ));
+        assert!(matches!(
+            zero_uncounted_items(&mut conn, 99_999, &[], D),
+            Err(BizError::NotFound(_))
+        ));
+
+        // 戻した棚卸しには「まだ」の商品が無い。後から登録した商品も 0 にしない
+        seed_product(&conn, "Z-LATE", 4);
+        let reopened = reopen_stocktake(&mut conn, st_id).unwrap().id;
+        let rows = count_rows(&conn);
+        let codes = ["Z-NONE", "Z-LATE"].map(str::to_string);
+        assert_eq!(
+            zero_uncounted_items(&mut conn, reopened, &codes, D).unwrap(),
+            []
+        );
+        assert_eq!((count_rows(&conn), copy(&conn, "Z-LATE").0), (rows, 4));
     }
 
     #[test]
@@ -2640,11 +2271,10 @@ mod tests {
              WHEN NEW.product_code = 'ZF-B' BEGIN SELECT RAISE(ABORT, 'fail_second_count'); END;",
         )
         .unwrap();
-        let states =
-            |conn: &DbConnection| ["ZF-A", "ZF-B"].map(|code| zero_state(conn, st_id, code));
+        let states = |conn: &DbConnection| ["ZF-A", "ZF-B"].map(|code| zero_state(conn, code));
         let before = states(&conn);
         let request = ["ZF-A", "ZF-B"].map(str::to_string);
-        let error = zero_uncounted_items(&mut conn, st_id, &request, D, D).unwrap_err();
+        let error = zero_uncounted_items(&mut conn, st_id, &request, D).unwrap_err();
         assert!(
             format!("{error:?}").contains("fail_second_count"),
             "{error:?}"
@@ -2652,203 +2282,46 @@ mod tests {
         assert_eq!(states(&conn), before);
     }
 
-    /// 業務日 D の入出庫と同じ日付 D の既定の計数で要再確認にする（理由 2）
-    fn make_recheck(conn: &mut DbConnection, code: &str, item: Option<i64>) {
+    /// 10 と数えた後に、同じ業務日 D の入庫 2 を入れて数え直しにする（10〜12）
+    fn make_recheck(conn: &mut DbConnection, code: &str) {
+        save(conn, code, 10, D).unwrap();
         receive(conn, code, 2, D);
-        save(conn, code, 10, D, false, item).unwrap();
     }
 
     #[test]
-    fn test_list_recheck_products_req205_actions_reasons_and_range() {
+    fn test_list_recheck_products_req205_targets_and_range() {
         // REQ-205 / 35「読取り」/ 40 CountRecoveryTarget / Matrix C9
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "C9-A", 0);
-        let st_id = start(&mut conn);
-        let item_a = item_id(&conn, st_id, "C9-A");
-        seed_product(&conn, "C9-B", 0);
         seed_product(&conn, "C9-C", 4);
         seed_product_with_unit(&conn, "C9-L", "m", 0, 100);
-        make_recheck(&mut conn, "C9-A", Some(item_a));
-        make_recheck(&mut conn, "C9-B", None);
-        make_recheck(&mut conn, "C9-L", None);
-        let rows = count_rows(&conn);
-        let targets = list_recheck_products(&conn).unwrap();
-        let reasons = vec![RecountReason::SameDateMovement];
+        make_recheck(&mut conn, "C9-A");
+        make_recheck(&mut conn, "C9-L");
+        let target = |code: &str, stock_unit| CountRecoveryTarget {
+            product_code: code.into(),
+            product_name: format!("商品{code}"),
+            stock_unit,
+            stock: 12,
+            stock_range_low: Some(10),
+            stock_range_high: Some(12),
+            block_reason: None,
+        };
         assert_eq!(
-            targets,
-            vec![
-                CountRecoveryTarget {
-                    product_code: "C9-A".into(),
-                    product_name: "商品C9-A".into(),
-                    stock_unit: ProductStockUnit::Pcs,
-                    stock: 12,
-                    stock_range_low: Some(10),
-                    stock_range_high: Some(12),
-                    stocktake_item_id: Some(item_a),
-                    stocktake_id: Some(st_id),
-                    action: CountRecoveryAction::ActiveCount,
-                    block_reason: None,
-                    recount_reasons: reasons.clone(),
-                },
-                CountRecoveryTarget {
-                    product_code: "C9-B".into(),
-                    product_name: "商品C9-B".into(),
-                    stock_unit: ProductStockUnit::Pcs,
-                    stock: 12,
-                    stock_range_low: Some(10),
-                    stock_range_high: Some(12),
-                    stocktake_item_id: None,
-                    stocktake_id: None,
-                    action: CountRecoveryAction::CountNow,
-                    block_reason: None,
-                    recount_reasons: reasons.clone(),
-                },
-                CountRecoveryTarget {
-                    product_code: "C9-L".into(),
-                    product_name: "商品C9-L".into(),
-                    stock_unit: ProductStockUnit::M,
-                    stock: 12,
-                    stock_range_low: Some(10),
-                    stock_range_high: Some(12),
-                    stocktake_item_id: None,
-                    stocktake_id: None,
-                    action: CountRecoveryAction::CountNow,
-                    block_reason: None,
-                    recount_reasons: reasons,
-                },
+            list_recheck_products(&conn).unwrap(),
+            [
+                target("C9-A", ProductStockUnit::Pcs),
+                target("C9-L", ProductStockUnit::M),
             ]
         );
-        assert_eq!(count_rows(&conn), rows);
-    }
-
-    #[test]
-    fn test_get_stocktake_items_req205_effective_count_and_difference() {
-        // REQ-205 / 35「読取り」/ Matrix C10: 差異 = 効く計数 − その計数に入っている記録だけの帳簿、
-        // 計数済み = 明細を参照する計数がある
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C10-A", 10);
-        seed_product(&conn, "C10-B", 4);
-        let st_id = start(&mut conn);
-        let item_a = item_id(&conn, st_id, "C10-A");
-        // 開始の後、計数の前の日の入庫（帳簿 13。system_stock は 10 のまま）
-        receive(&conn, "C10-A", 3, D1);
-        recompute(&mut conn, "C10-A");
-        save(&mut conn, "C10-A", 12, D, false, Some(item_a)).unwrap();
-        // B は明細の写しだけに数がある（計数なし）→ 未計数
-        conn.execute(
-            "UPDATE stocktake_items SET actual_count = 4 WHERE product_code = 'C10-B'",
-            [],
-        )
-        .unwrap();
-        let (page, progress) = get_stocktake_items(&conn, st_id, None, None, 1, 50).unwrap();
-        let a = &page.items[0];
-        assert_eq!(
-            (
-                a.count_value,
-                a.count_kind,
-                a.count_business_date.as_deref(),
-                a.current_stock,
-                a.difference,
-                a.stock_unit,
-                a.recount_reasons.clone()
-            ),
-            (
-                Some(12),
-                Some(StockCountKind::Default),
-                Some(D),
-                12,
-                Some(-1),
-                ProductStockUnit::Pcs,
-                vec![]
-            )
-        );
-        let b = &page.items[1];
-        assert_eq!((b.count_value, b.difference), (None, None));
-        assert_eq!((progress.counted_items, progress.uncounted_items), (1, 1));
-        let found = find_stocktake_item(&conn, st_id, "C10-A").unwrap().unwrap();
-        assert_eq!(found.difference, Some(-1));
-    }
-
-    #[test]
-    fn test_preview_stock_count_placement_req205_returns_count_context_without_stocktake() {
-        // REQ-205 / 35・42 / Matrix C11: 棚卸しの明細が無くても計数の欄の文脈を返す
-        let (_dir, mut conn) = setup_test_db();
-        seed_product_with_unit(&conn, "C11-L", "m", 0, 100);
-        seed_product(&conn, "C11-N", 7);
-        make_recheck(&mut conn, "C11-L", None);
-        let preview = preview_stock_count_placement(&conn, "C11-L", D, D).unwrap();
-        assert_eq!(
-            preview,
-            CountPlacementPreview {
-                later_count_exists: false,
-                product_name: "商品C11-L".into(),
-                stock_unit: ProductStockUnit::M,
-                stock: 12,
-                stock_range_low: Some(10),
-                stock_range_high: Some(12),
-                recount_reasons: vec![RecountReason::SameDateMovement],
-                count_value: Some(10),
-                count_kind: Some(StockCountKind::Default),
-                count_business_date: Some(D.into()),
-            }
-        );
-        let none = preview_stock_count_placement(&conn, "C11-N", D, D).unwrap();
-        assert_eq!(
-            (
-                none.stock,
-                none.count_value,
-                none.count_kind,
-                none.count_business_date
-            ),
-            (7, None, None, None)
-        );
-    }
-
-    #[test]
-    fn test_save_stock_count_req205_uses_today_argument_not_clock() {
-        // REQ-205 / 35（BIZ は時計を読まない）/ Matrix W3
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "W3-A", 10);
-        let request = |date: &str, fresh: bool| SaveStockCountRequest {
-            product_code: "W3-A".into(),
-            count_value: 5,
-            fresh,
-            business_date: date.into(),
-            stocktake_item_id: None,
-        };
-        save_stock_count(&mut conn, &request("2000-01-05", true), "2000-01-05").unwrap();
-        assert!(matches!(
-            save_stock_count(&mut conn, &request("2000-01-06", false), "2000-01-05"),
-            Err(BizError::ValidationFailed(message)) if message == "未来の日付には保存できません"
-        ));
     }
 
     // =====================================================================
-    // b1: 開始・完了（Matrix の K。ADR D6、35、§20.5a）
+    // 完了（ADR D6、35、§20.5a）
     // =====================================================================
-
-    #[test]
-    fn test_start_stocktake_req205_creates_items_without_auto_fill() {
-        // REQ-205 / 35「開始と明細」/ Matrix K7: 廃番かつ在庫 0 も自動の 0 で埋めない
-        let (_dir, mut conn) = setup_test_db();
-        seed_product_custom(&conn, "K7-A", false, 10, 300);
-        seed_product_custom(&conn, "K7-Z", true, 0, 100);
-        let result = start_stocktake(&mut conn).unwrap();
-        assert_eq!(result.item_count, 2);
-        let actuals: Vec<Option<i64>> = conn
-            .prepare("SELECT actual_count FROM stocktake_items ORDER BY product_code")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(actuals, vec![None, None]);
-        assert_eq!(count_rows(&conn), 0);
-    }
 
     #[test]
     fn test_complete_stocktake_req205_freezes_valuation_without_movements() {
-        // REQ-205 / SPEC-STK-CNT-D6 / Matrix K1: 評価数量・カーソル・completed、movement を作らず写しを変えない
+        // REQ-205 / SPEC-STK-CNT-D6 / Matrix K1: 評価数量と completed を書き、movement を作らず写しを変えない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "K1-A", 10);
         seed_product(&conn, "K1-B", 5);
@@ -2859,73 +2332,44 @@ mod tests {
             [],
         )
         .unwrap();
-        let movements_before: i64 = conn
-            .query_row("SELECT COUNT(*) FROM inventory_movements", [], |r| r.get(0))
-            .unwrap();
-        let max_movement: i64 = conn
-            .query_row("SELECT MAX(id) FROM inventory_movements", [], |r| r.get(0))
-            .unwrap();
-        let max_count: i64 = conn
-            .query_row("SELECT MAX(id) FROM stock_counts", [], |r| r.get(0))
-            .unwrap();
+        let movements = table_rows(&conn, "inventory_movements");
 
         complete(&mut conn, st_id).unwrap();
 
-        let movements_after: i64 = conn
-            .query_row("SELECT COUNT(*) FROM inventory_movements", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(movements_after, movements_before);
+        assert_eq!(table_rows(&conn, "inventory_movements"), movements);
         assert_eq!(copy(&conn, "K1-A").0, 99);
-        let valuations: Vec<(String, i64, i64)> = conn
-            .prepare(
-                "SELECT product_code, valuation_quantity, valuation_cost_price_centi
-                 FROM stocktake_items WHERE stocktake_id = ?1 ORDER BY product_code",
-            )
-            .unwrap()
-            .query_map([st_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        // 評価数量は写し（99）でなく記録から求めた基準日の時点の在庫（期待を変える。D-167）
+        // 評価数量は写し（99）でなく記録から求めた基準日の時点の在庫（D-167）
+        let valuations: Vec<_> = record(&conn, st_id)
+            .items
+            .into_iter()
+            .map(|i| {
+                (
+                    i.product_code,
+                    i.valuation_quantity,
+                    i.valuation_cost_price_centi,
+                )
+            })
+            .collect();
         assert_eq!(
             valuations,
-            vec![("K1-A".into(), 8, 300), ("K1-B".into(), 5, 300)]
+            [("K1-A".to_string(), 8, 300), ("K1-B".to_string(), 5, 300)]
         );
-        let (status, _) = stocktake_header(&conn, st_id);
-        assert_eq!(status, "completed");
-        let detail = stocktake_repo::get_stocktake_record_detail(&conn, st_id).unwrap();
-        assert_eq!(
-            detail.cutoff,
-            StocktakeCutoff {
-                count_id: Some(max_count),
-                movement_id: Some(max_movement),
-            }
-        );
-        let completed_at: String = conn
-            .query_row(
-                "SELECT completed_at FROM stocktakes WHERE id = ?1",
-                [st_id],
-                |r| r.get(0),
-            )
-            .unwrap();
+        assert_eq!(stocktake_header(&conn, st_id).0, "completed");
+        let completed_at = record(&conn, st_id).completed_at.unwrap();
         assert!(
             completed_at.starts_with(D),
             "完了日は CMD が渡す今日: {completed_at}"
         );
 
-        // 計数も入出庫も無い DB（廃番で在庫 0 の品だけ）も終えられ、カーソルは NULL と 0
+        // 計数も入出庫も無い DB（廃番で在庫 0 の品だけ）も終えられる
         let (_dir, mut conn) = setup_test_db();
         seed_product_custom(&conn, "K1-Z", true, 0, 100);
         let st_id = start(&mut conn);
         complete(&mut conn, st_id).unwrap();
+        let items = record(&conn, st_id).items;
         assert_eq!(
-            stocktake_repo::get_stocktake_record_detail(&conn, st_id)
-                .unwrap()
-                .cutoff,
-            StocktakeCutoff {
-                count_id: None,
-                movement_id: Some(0),
-            }
+            (items[0].count_value, items[0].valuation_quantity),
+            (None, 0)
         );
     }
 
@@ -2935,32 +2379,32 @@ mod tests {
         // 理由に断り、評価数量は基準日で切った在庫（基準日より後の仕入れは入らない）
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "S1", 0);
-        receive(&conn, "S1", 5, D2);
+        receive(&mut conn, "S1", 5, D2);
         let st_id = start(&mut conn);
-        let recovery = guard(complete(&mut conn, st_id));
-        let reasons: Vec<_> = recovery.targets.iter().map(|t| t.block_reason).collect();
-        assert_eq!(reasons, [Some(CompletionBlockReason::Uncounted)]);
+        assert_eq!(blocked(complete(&mut conn, st_id)), uncounted(&["S1"]));
         assert_nothing_written(&conn, st_id);
 
-        let item = item_id(&conn, st_id, "S1");
-        save(&mut conn, "S1", 4, D1, false, Some(item)).unwrap();
-        receive(&conn, "S1", 2, D);
-        receive(&conn, "S1", 9, D_NEXT);
+        save(&mut conn, "S1", 4, D1).unwrap();
+        receive(&mut conn, "S1", 2, D);
+        receive(&mut conn, "S1", 9, D_NEXT);
         complete(&mut conn, st_id).unwrap();
         assert_eq!(valuation_of(&conn, st_id, "S1").0, 6);
     }
 
     fn assert_nothing_written(conn: &DbConnection, st_id: i64) {
-        assert_eq!(header_status(conn, st_id), "in_progress");
-        let valued: i64 = conn
+        assert_eq!(
+            stocktake_header(conn, st_id),
+            ("in_progress".to_string(), None)
+        );
+        let written: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM stocktake_items WHERE stocktake_id = ?1
-                 AND (valuation_quantity IS NOT NULL OR valuation_cost_price_centi IS NOT NULL)",
+                "SELECT (SELECT COUNT(*) FROM stocktake_items WHERE stocktake_id = ?1)
+                      + (SELECT COUNT(*) FROM stocktake_in_year_receivings WHERE stocktake_id = ?1)",
                 [st_id],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(valued, 0);
+        assert_eq!(written, 0);
     }
 
     #[test]
@@ -2969,17 +2413,19 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "K3-A", 0);
         let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "K3-A");
-        make_recheck(&mut conn, "K3-A", Some(item));
+        make_recheck(&mut conn, "K3-A");
         let recovery = guard(complete(&mut conn, st_id));
         assert_eq!(recovery.targets.len(), 1);
         let target = &recovery.targets[0];
         assert_eq!(target.block_reason, Some(CompletionBlockReason::Recheck));
         assert_eq!(
-            target.recount_reasons,
-            vec![RecountReason::SameDateMovement]
+            (
+                target.stock,
+                target.stock_range_low,
+                target.stock_range_high
+            ),
+            (12, Some(10), Some(12))
         );
-        assert_eq!(target.stocktake_item_id, Some(item));
         assert_nothing_written(&conn, st_id);
     }
 
@@ -2992,23 +2438,10 @@ mod tests {
         seed_product_custom(&conn, "K4-C", true, 0, 300);
         seed_product_custom(&conn, "K4-D", true, 5, 300);
         let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "K4-A");
-        make_recheck(&mut conn, "K4-A", Some(item));
-        let recovery = guard(complete(&mut conn, st_id));
-        let got: Vec<(String, Option<CompletionBlockReason>)> = recovery
-            .targets
-            .iter()
-            .map(|t| (t.product_code.clone(), t.block_reason))
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                ("K4-A".into(), Some(CompletionBlockReason::Recheck)),
-                ("K4-B".into(), Some(CompletionBlockReason::Uncounted)),
-                ("K4-D".into(), Some(CompletionBlockReason::Uncounted)),
-            ]
-        );
-        assert!(recovery.targets[1].recount_reasons.is_empty());
+        make_recheck(&mut conn, "K4-A");
+        let mut expected = vec![("K4-A".to_string(), CompletionBlockReason::Recheck)];
+        expected.extend(uncounted(&["K4-B", "K4-D"]));
+        assert_eq!(blocked(complete(&mut conn, st_id)), expected);
         assert_nothing_written(&conn, st_id);
     }
 
@@ -3040,7 +2473,7 @@ mod tests {
     }
 
     // =====================================================================
-    // b1: 記録の詳細と完了の後の差（Matrix の R。ADR D6、35、65）
+    // 記録の詳細と完了の後の差（ADR D6、35、65）
     // =====================================================================
 
     fn record(conn: &DbConnection, st_id: i64) -> StocktakeRecordDetail {
@@ -3048,15 +2481,15 @@ mod tests {
     }
 
     #[test]
-    fn test_get_stocktake_record_req206_items_at_cutoff_with_loss_cost() {
+    fn test_get_stocktake_record_req206_items_as_completed_with_loss_cost() {
         // REQ-206 / 35「完了」・65 / SPEC-UNIT-D6 / Matrix R1
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "R1-A", 10);
         seed_product_with_unit(&conn, "R1-L", "m", 200, 38_500);
         let st_id = start_and_count_all(&mut conn, &[("R1-A", 8), ("R1-L", 150)]);
         complete(&mut conn, st_id).unwrap();
-        // 完了の後の計数はカーソルの外
-        save(&mut conn, "R1-A", 3, D, true, None).unwrap();
+        // 完了の後の計数は明細を変えない
+        save(&mut conn, "R1-A", 3, D).unwrap();
         let detail = record(&conn, st_id);
         assert_eq!(detail.status, StocktakeStatus::Completed);
         assert_eq!(
@@ -3068,14 +2501,13 @@ mod tests {
                     department_name: detail.items[0].department_name.clone(),
                     stock_unit: ProductStockUnit::Pcs,
                     count_value: Some(8),
-                    count_kind: Some(StockCountKind::Default),
                     count_business_date: Some(D.into()),
                     difference: Some(-2),
-                    valuation_quantity: Some(8),
-                    valuation_cost_price_centi: Some(300),
+                    valuation_quantity: 8,
+                    valuation_cost_price_centi: 300,
                     loss_cost_centi: Some("600".into()),
                     initial_stock_included: None,
-                    next_year_quantity: Some(0),
+                    next_year_quantity: 0,
                 },
                 StocktakeRecordDetailItem {
                     product_code: "R1-L".into(),
@@ -3083,14 +2515,13 @@ mod tests {
                     department_name: detail.items[1].department_name.clone(),
                     stock_unit: ProductStockUnit::M,
                     count_value: Some(150),
-                    count_kind: Some(StockCountKind::Default),
                     count_business_date: Some(D.into()),
                     difference: Some(-50),
-                    valuation_quantity: Some(150),
-                    valuation_cost_price_centi: Some(38_500),
+                    valuation_quantity: 150,
+                    valuation_cost_price_centi: 38_500,
                     loss_cost_centi: Some("19250".into()),
                     initial_stock_included: None,
-                    next_year_quantity: Some(0),
+                    next_year_quantity: 0,
                 },
             ]
         );
@@ -3103,15 +2534,14 @@ mod tests {
         seed_product(&conn, "R2-A", 10);
         seed_product(&conn, "R2-B", 5);
         let st_id = start(&mut conn);
-        let (item_a, item_b) = (item_id(&conn, st_id, "R2-A"), item_id(&conn, st_id, "R2-B"));
-        save(&mut conn, "R2-A", 8, D1, false, Some(item_a)).unwrap();
-        save(&mut conn, "R2-B", 5, D, false, Some(item_b)).unwrap();
+        save(&mut conn, "R2-A", 8, D1).unwrap();
+        save(&mut conn, "R2-B", 5, D).unwrap();
         complete(&mut conn, st_id).unwrap();
         // 完了の後に入れた完了日以前の日付の記録（A は計数の後で確定、B は計数と同じ日で決まらない）と、
         // 完了日より後の記録（範囲に入らない）
-        receive(&conn, "R2-A", 2, D);
-        receive(&conn, "R2-B", 1, D);
-        receive(&conn, "R2-A", 4, D_NEXT);
+        receive(&mut conn, "R2-A", 2, D);
+        receive(&mut conn, "R2-B", 1, D);
+        receive(&mut conn, "R2-A", 4, D_NEXT);
         let diff = record(&conn, st_id).after_completion.unwrap();
         assert_eq!(
             diff,
@@ -3147,45 +2577,37 @@ mod tests {
 
     #[test]
     fn test_get_stocktake_record_req206_after_completion_same_range_as_valuation() {
-        // REQ-206 / SPEC-STK-CNT-D6（完了の後の比較の範囲 = 完了の時点にあった記録 + 完了の後に入れた
-        // 完了の前の記録。計数はカーソル以下だけ）/ Matrix R2 (a)〜(d)
+        // REQ-206 / SPEC-STK-CNT-D6: 完了の後の比較は、評価に使った計数と、基準日までの記録で行う
+        // （後の計数と、基準日より後の記録は入らない）/ Matrix R2
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "R2S-A", 10);
         seed_product(&conn, "R2S-B", 10);
-        let st_id = start(&mut conn);
-        let (item_a, item_b) = (
-            item_id(&conn, st_id, "R2S-A"),
-            item_id(&conn, st_id, "R2S-B"),
-        );
-        save(&mut conn, "R2S-A", 5, D, true, Some(item_a)).unwrap();
-        save(&mut conn, "R2S-B", 5, D, true, Some(item_b)).unwrap();
-        // (a) 完了の前に業務日 T+1 の出庫（A × 1）
-        receive(&conn, "R2S-A", -1, D_NEXT);
-        recompute(&mut conn, "R2S-A");
-        // (b) 完了の前に業務日 T+1 の入庫（B × 2）
-        receive(&conn, "R2S-B", 2, D_NEXT);
-        recompute(&mut conn, "R2S-B");
+        let st_id = start_and_count_all(&mut conn, &[("R2S-A", 5), ("R2S-B", 5)]);
+        // 完了の前に、業務日が基準日の翌日の出庫（A × 1）と入庫（B × 2）
+        receive(&mut conn, "R2S-A", -1, D_NEXT);
+        receive(&mut conn, "R2S-B", 2, D_NEXT);
         assert_eq!((copy(&conn, "R2S-A").0, copy(&conn, "R2S-B").0), (4, 7));
         complete(&mut conn, st_id).unwrap();
-        // 評価数量は基準日 D の時点の在庫で、D より後の (a)(b) は入らない（4・7 → 5・5。期待を変える。D-167）
-        let valued: Vec<Option<i64>> = record(&conn, st_id)
+        let valued: Vec<i64> = record(&conn, st_id)
             .items
             .iter()
             .map(|item| item.valuation_quantity)
             .collect();
-        assert_eq!(valued, vec![Some(5), Some(5)]);
-        let empty = AfterCompletionDiff {
+        assert_eq!(valued, [5, 5]);
+        assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
+        // 完了の後に、翌日の業務日の入庫を入れても、数え直しても、差は出ない
+        receive(&mut conn, "R2S-A", 2, D_NEXT);
+        assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
+        save(&mut conn, "R2S-A", 3, D).unwrap();
+        assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
+    }
+
+    fn no_diff() -> AfterCompletionDiff {
+        AfterCompletionDiff {
             confirmed: vec![],
             recheck: vec![],
             confirmed_total_yen: "0".into(),
-        };
-        assert_eq!(record(&conn, st_id).after_completion.unwrap(), empty);
-        // (c) 完了の後に業務日 T+1 の入庫を入れても差は出ない
-        receive(&conn, "R2S-A", 2, D_NEXT);
-        assert_eq!(record(&conn, st_id).after_completion.unwrap(), empty);
-        // (d) 完了の後に保存した計数（日付 T = 完了日）は範囲に入らない
-        save(&mut conn, "R2S-A", 3, D, false, None).unwrap();
-        assert_eq!(record(&conn, st_id).after_completion.unwrap(), empty);
+        }
     }
 
     #[test]
@@ -3220,14 +2642,13 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "R5-A", 0);
         let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "R5-A");
-        save(&mut conn, "R5-A", 0, D1, false, Some(item)).unwrap();
-        receive(&conn, "R5-A", -2, D);
+        save(&mut conn, "R5-A", 0, D1).unwrap();
+        receive(&mut conn, "R5-A", -2, D);
         recompute(&mut conn, "R5-A");
         complete(&mut conn, st_id).unwrap();
-        receive(&conn, "R5-A", 1, D);
+        receive(&mut conn, "R5-A", 1, D);
         let detail = record(&conn, st_id);
-        assert_eq!(detail.items[0].valuation_quantity, Some(0));
+        assert_eq!(detail.items[0].valuation_quantity, 0);
         assert_eq!(
             detail.after_completion.unwrap(),
             AfterCompletionDiff {
@@ -3250,30 +2671,6 @@ mod tests {
     const J3: &str = "2027-01-03";
     const J5: &str = "2027-01-05";
 
-    /// 今日 `today` の画面からの計数の保存
-    fn save_on(
-        conn: &mut DbConnection,
-        code: &str,
-        value: i64,
-        date: &str,
-        fresh: bool,
-        item: i64,
-        today: &str,
-    ) {
-        save_stock_count(
-            conn,
-            &SaveStockCountRequest {
-                product_code: code.to_string(),
-                count_value: value,
-                fresh,
-                business_date: date.to_string(),
-                stocktake_item_id: Some(item),
-            },
-            today,
-        )
-        .unwrap();
-    }
-
     /// 登録日 `date` の初期在庫の movement（商品の登録と同じ形）
     fn initial_on(conn: &DbConnection, code: &str, quantity: i64, date: &str) {
         conn.execute(
@@ -3285,6 +2682,7 @@ mod tests {
         .unwrap();
     }
 
+    /// 初期在庫の選択つきで一覧を読み、そのまま終える
     fn complete_at(
         conn: &mut DbConnection,
         stocktake_id: i64,
@@ -3292,19 +2690,9 @@ mod tests {
         base_date: &str,
         choices: &[(&str, bool)],
     ) -> Result<StocktakeResult, BizError> {
-        complete_stocktake(
-            conn,
-            &CompleteStocktakeRequest {
-                stocktake_id,
-                today: today.to_string(),
-                base_date: base_date.to_string(),
-                initial_stock_choices: choices
-                    .iter()
-                    .map(|(code, included)| (code.to_string(), *included))
-                    .collect(),
-                ..Default::default()
-            },
-        )
+        let choices = choice_map(choices);
+        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], &[], today)?;
+        complete_stocktake(conn, &request(today, &choices, &[], shown))
     }
 
     fn valuation_of(conn: &DbConnection, stocktake_id: i64, code: &str) -> (i64, Option<bool>) {
@@ -3324,20 +2712,11 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T1-A", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T1-A");
-        save_on(
-            &mut conn,
-            "T1-A",
-            10,
-            "2026-12-28",
-            false,
-            item,
-            "2026-12-28",
-        );
-        receive(&conn, "T1-A", -1, B);
-        receive(&conn, "T1-A", -2, J2);
-        receive(&conn, "T1-A", 3, B);
-        receive(&conn, "T1-A", 5, J3);
+        save(&mut conn, "T1-A", 10, "2026-12-28").unwrap();
+        receive(&mut conn, "T1-A", -1, B);
+        receive(&mut conn, "T1-A", -2, J2);
+        receive(&mut conn, "T1-A", 3, B);
+        receive(&mut conn, "T1-A", 5, J3);
         recompute(&mut conn, "T1-A");
         assert_eq!(copy(&conn, "T1-A"), (15, false, None, None));
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
@@ -3352,25 +2731,18 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_req205_base_date_back_calculates_through_later_count() {
-        // REQ-205 / SPEC-STK-CNT-D6 / D-167（Test Plan T2）: 基準日より後の計数（既定・fresh）は、計数に入っている
+        // REQ-205 / SPEC-STK-CNT-D6 / D-167（Test Plan T2）: 基準日より後の計数は、計数に入っている
         // 基準日より後の記録を戻して基準日の時点の在庫にする。計数に入っている基準日当日の記録は戻さない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T2-A", 10);
-        seed_product(&conn, "T2-F", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        for code in ["T2-A", "T2-F"] {
-            receive(&conn, code, 2, B);
-            receive(&conn, code, -2, J2);
-            receive(&conn, code, 4, J2);
-            recompute(&mut conn, code);
-        }
-        let (item_a, item_f) = (item_id(&conn, st_id, "T2-A"), item_id(&conn, st_id, "T2-F"));
-        save_on(&mut conn, "T2-A", 10, J3, false, item_a, J3);
-        save_on(&mut conn, "T2-F", 10, J3, true, item_f, J3);
+        receive(&mut conn, "T2-A", 2, B);
+        receive(&mut conn, "T2-A", -2, J2);
+        receive(&mut conn, "T2-A", 4, J2);
+        save(&mut conn, "T2-A", 10, J3).unwrap();
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         // 10 + 1/2 の出庫 2 − 1/2 の入庫 4（12/31 の入庫 2 は基準日の在庫に入るので戻さない）
         assert_eq!(valuation_of(&conn, st_id, "T2-A").0, 8);
-        assert_eq!(valuation_of(&conn, st_id, "T2-F").0, 8);
     }
 
     #[test]
@@ -3380,16 +2752,15 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T3-A", 5);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T3-A");
-        let voided = receive(&conn, "T3-A", 2, J1);
+        let voided = receive(&mut conn, "T3-A", 2, J1);
         conn.execute(
             "UPDATE inventory_movements SET is_voided = 1 WHERE id = ?1",
             [voided],
         )
         .unwrap();
-        receive(&conn, "T3-A", 3, "2027-01-04");
+        receive(&mut conn, "T3-A", 3, "2027-01-04");
         recompute(&mut conn, "T3-A");
-        save_on(&mut conn, "T3-A", 9, J2, true, item, J2);
+        save(&mut conn, "T3-A", 9, J2).unwrap();
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         assert_eq!(valuation_of(&conn, st_id, "T3-A").0, 9);
     }
@@ -3401,21 +2772,19 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T4-A", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T4-A");
-        save_on(&mut conn, "T4-A", 10, B1, false, item, B1);
+        save(&mut conn, "T4-A", 10, B1).unwrap();
         for (base, message) in [
             ("2026-1-01", "日付の形式が不正です（YYYY-MM-DD）"),
             ("2026-02-30", "存在しない日付です"),
             ("2027-01-06", "基準日に未来の日付は選べません"),
             ("2025-12-30", "基準日は 2025-12-31 以降の日にしてください"),
         ] {
-            assert!(
-                matches!(
-                    complete_at(&mut conn, st_id, J5, base, &[]),
-                    Err(BizError::ValidationFailed(m)) if m == message
-                ),
-                "{base}"
-            );
+            // 一覧の読取りと、終える関数の両方が断る
+            let refused = |result: Result<(), BizError>| matches!(result, Err(BizError::ValidationFailed(m)) if m == message);
+            let shown = preview_completion(&conn, st_id, base, &HashMap::new(), &[], &[], J5);
+            assert!(refused(shown.map(|_| ())), "{base}");
+            let completed = complete_as_shown(&mut conn, st_id, base, J5);
+            assert!(refused(completed.map(|_| ())), "{base}");
             assert_nothing_written(&conn, st_id);
         }
         // 12/31 ちょうど・今日・年 2 回目の棚卸しの 12/31 より後の日は通る
@@ -3424,7 +2793,12 @@ mod tests {
             (J5, "2026-12-01T09:00:00"),
             ("2026-06-30", "2026-06-01T09:00:00"),
         ] {
-            assert!(validate_base_date(base, started_at, J5).is_ok(), "{base}");
+            let mut stocktake = in_progress_stocktake(&conn, st_id).unwrap();
+            stocktake.started_at = started_at.to_string();
+            assert!(
+                validate_base_date(&conn, base, &stocktake, J5).is_ok(),
+                "{base}"
+            );
         }
     }
 
@@ -3442,14 +2816,13 @@ mod tests {
             initial_on(&conn, "T12-P", 5, J2);
             initial_on(&conn, "T12-S", 2, B);
             initial_on(&conn, "T12-Q", 5, J2);
-            receive(&conn, "T12-Q", -5, J3);
+            receive(&mut conn, "T12-Q", -5, J3);
             for code in ["T12-P", "T12-Q", "T12-S"] {
                 recompute(&mut conn, code);
             }
             let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
             for (code, value) in [("T12-P", 8), ("T12-R", 3), ("T12-S", 2)] {
-                let item = item_id(&conn, st_id, code);
-                save_on(&mut conn, code, value, J2, false, item, J3);
+                save(&mut conn, code, value, J2).unwrap();
             }
             (dir, conn, st_id)
         };
@@ -3516,15 +2889,14 @@ mod tests {
         seed_product(&conn, "T6-A", 10);
         seed_product(&conn, "T6-B", 5);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let (item_a, item_b) = (item_id(&conn, st_id, "T6-A"), item_id(&conn, st_id, "T6-B"));
-        save_on(&mut conn, "T6-A", 10, J2, false, item_a, J2);
-        save_on(&mut conn, "T6-B", 5, B1, false, item_b, J2);
+        save(&mut conn, "T6-A", 10, J2).unwrap();
+        save(&mut conn, "T6-B", 5, B1).unwrap();
         complete_at(&mut conn, st_id, J2, B, &[]).unwrap();
         // A: 計数と同じ日（1/2）の入庫 +4 は決まらない → 入っていれば引いて 6、入っていなければ 10。
         // B: 基準日当日の入庫 +2 は入り、1/2 の入庫 +3 は入らない
-        receive(&conn, "T6-A", 4, J2);
-        receive(&conn, "T6-B", 2, B);
-        receive(&conn, "T6-B", 3, J2);
+        receive(&mut conn, "T6-A", 4, J2);
+        receive(&mut conn, "T6-B", 2, B);
+        receive(&mut conn, "T6-B", 3, J2);
         let detail = record(&conn, st_id);
         assert_eq!(detail.base_date.as_deref(), Some(B));
         assert_eq!(
@@ -3555,37 +2927,6 @@ mod tests {
                     valuation_diff_high_yen: Some("0".into()),
                 }],
                 confirmed_total_yen: "6".into(),
-            }
-        );
-    }
-
-    #[test]
-    fn test_get_stocktake_record_req206_null_base_date_keeps_completion_values() {
-        // REQ-206 / SPEC-STK-VAL-D6 非遡及 / D-167（Test Plan T7）: 基準日が NULL の完了済みの行（この版より前の
-        // 完了。評価数量は完了の時点の写し）は、今のまま完了の時点の在庫と比べる
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "T7-A", 10);
-        let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "T7-A");
-        save(&mut conn, "T7-A", 10, D, false, Some(item)).unwrap();
-        // 完了の前に登録した翌日の入庫（カーソルに入り、日付は完了日より後）
-        receive(&conn, "T7-A", 4, D_NEXT);
-        recompute(&mut conn, "T7-A");
-        complete(&mut conn, st_id).unwrap();
-        // 前の版の完了の形にする（基準日 NULL、評価数量は完了の時点の写し 14）
-        conn.execute_batch(&format!(
-            "UPDATE stocktakes SET base_date = NULL WHERE id = {st_id};
-             UPDATE stocktake_items SET valuation_quantity = 14 WHERE stocktake_id = {st_id};"
-        ))
-        .unwrap();
-        let detail = record(&conn, st_id);
-        assert_eq!(detail.base_date, None);
-        assert_eq!(
-            detail.after_completion.unwrap(),
-            AfterCompletionDiff {
-                confirmed: vec![],
-                recheck: vec![],
-                confirmed_total_yen: "0".into(),
             }
         );
     }
@@ -3653,43 +2994,23 @@ mod tests {
             .collect()
     }
 
-    /// 1/5 に基準日 12/31 で開いた確認の窓の読取り
+    /// 1/5 に基準日 12/31 で読む一覧
     fn preview(
         conn: &DbConnection,
         st_id: i64,
         choices: &[(&str, bool)],
         in_year: &[i64],
-    ) -> NextYearPreview {
-        preview_next_year_purchases(conn, st_id, B, &choice_map(choices), in_year, J5).unwrap()
+    ) -> CompletionPreview {
+        preview_completion(conn, st_id, B, &choice_map(choices), in_year, &[], J5).unwrap()
     }
 
-    /// 窓が `shown` を見せ、`in_year` の明細を「年内の仕入れ」と選んだときの完了の要求
+    /// 一覧に `shown` を見せ、`in_year` の明細を「年内の仕入れ」と選んだときの完了の要求
     fn next_year_request(
-        st_id: i64,
         choices: &[(&str, bool)],
-        shown: &NextYearPreview,
+        shown: &CompletionPreview,
         in_year: &[i64],
     ) -> CompleteStocktakeRequest {
-        CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: J5.to_string(),
-            base_date: B.to_string(),
-            initial_stock_choices: choice_map(choices),
-            next_year_choices: shown
-                .candidates
-                .iter()
-                .map(|candidate| NextYearChoice {
-                    receiving_item_id: candidate.receiving_item_id,
-                    in_year: in_year.contains(&candidate.receiving_item_id),
-                })
-                .collect(),
-            next_year_unassigned_ids: shown
-                .unassigned
-                .iter()
-                .map(|receiving| receiving.receiving_record_id)
-                .collect(),
-            next_year_cutoff_exists: shown.cutoff_exists,
-        }
+        request(J5, &choice_map(choices), in_year, shown.clone())
     }
 
     /// 確認の窓と同じ流れ: 翌年の分を読み、その応答のとおりに確定する
@@ -3700,11 +3021,11 @@ mod tests {
         in_year: &[i64],
     ) -> Result<StocktakeResult, BizError> {
         let shown = preview(conn, st_id, choices, in_year);
-        complete_stocktake(conn, &next_year_request(st_id, choices, &shown, in_year))
+        complete_stocktake(conn, &next_year_request(choices, &shown, in_year))
     }
 
     /// 明細の (評価数量, 翌年の分)
-    fn next_year_of(conn: &DbConnection, st_id: i64, code: &str) -> (Option<i64>, Option<i64>) {
+    fn next_year_of(conn: &DbConnection, st_id: i64, code: &str) -> (i64, i64) {
         conn.query_row(
             "SELECT valuation_quantity, next_year_quantity FROM stocktake_items
              WHERE stocktake_id = ?1 AND product_code = ?2",
@@ -3718,7 +3039,7 @@ mod tests {
         stocktake_repo::list_stocktake_in_year_receiving_ids(conn, st_id).unwrap()
     }
 
-    fn candidate_ids(shown: &NextYearPreview) -> Vec<i64> {
+    fn candidate_ids(shown: &CompletionPreview) -> Vec<i64> {
         shown
             .candidates
             .iter()
@@ -3729,8 +3050,7 @@ mod tests {
     /// 商品 1 つを 12/28 に数える棚卸し（12/1 開始）
     fn start_counted(conn: &mut DbConnection, code: &str, count: i64) -> i64 {
         let st_id = start_on(conn, "2026-12-01T09:00:00");
-        let item = item_id(conn, st_id, code);
-        save_on(conn, code, count, "2026-12-28", false, item, "2026-12-28");
+        save(conn, code, count, "2026-12-28").unwrap();
         st_id
     }
 
@@ -3762,7 +3082,7 @@ mod tests {
         let shown = preview(&conn, st_id, &[], &[]);
         assert_eq!(candidate_ids(&shown), [next]);
         complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
-        assert_eq!(next_year_of(&conn, st_id, "T1N-A"), (Some(12), Some(3)));
+        assert_eq!(next_year_of(&conn, st_id, "T1N-A"), (12, 3));
         assert_eq!(
             stocktake_header(&conn, st_id),
             ("completed".into(), Some(36))
@@ -3804,7 +3124,7 @@ mod tests {
         );
         complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
         // 17 − 境の後の 1 だけ
-        assert_eq!(next_year_of(&conn, st_id, "T2N-A"), (Some(16), Some(1)));
+        assert_eq!(next_year_of(&conn, st_id, "T2N-A"), (16, 1));
     }
 
     #[test]
@@ -3842,7 +3162,7 @@ mod tests {
             }]
         );
         complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
-        assert_eq!(next_year_of(&conn, st_id, "T3N-A"), (Some(12), Some(3)));
+        assert_eq!(next_year_of(&conn, st_id, "T3N-A"), (12, 3));
     }
 
     #[test]
@@ -3853,20 +3173,21 @@ mod tests {
         seed_product(&conn, "T4N-B", 10);
         seed_product(&conn, "T4N-C", 0);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let nothing = |cutoff_exists| NextYearPreview {
-            candidates: vec![],
-            clamped: vec![],
-            unassigned: vec![],
-            cutoff_exists,
+        let assert_nothing = |shown: CompletionPreview, cutoff_exists: bool| {
+            assert_eq!((shown.candidates, shown.clamped), (vec![], vec![]));
+            assert_eq!(
+                (shown.unassigned, shown.cutoff_exists),
+                (vec![], cutoff_exists)
+            );
         };
 
         // 境のある問屋が 1 つも無い: 範囲が定まらないので入庫は名指さず、無いことを返す
         let (unassigned, _) = receive_from(&mut conn, "T4N-B", 1, "2026-12-23", None, None);
-        assert_eq!(preview(&conn, st_id, &[], &[]), nothing(false));
+        assert_nothing(preview(&conn, st_id, &[], &[]), false);
         // 境はあっても基準日より前の境が無い: 引く物が無いので名指さない
         let month_end = wholesaler(&conn, "問屋 月末", Some("12-31"));
         receive_from(&mut conn, "T4N-B", 1, "2026-12-24", None, Some(month_end));
-        assert_eq!(preview(&conn, st_id, &[], &[]), nothing(true));
+        assert_nothing(preview(&conn, st_id, &[], &[]), true);
 
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
         let (_, a1) = receive_from(&mut conn, "T4N-A", 3, "2026-12-21", None, Some(w20));
@@ -3880,8 +3201,7 @@ mod tests {
             ("T4N-B", 16, "2026-12-28"),
             ("T4N-C", 8, J2),
         ] {
-            let item = item_id(&conn, st_id, code);
-            save_on(&mut conn, code, count, date, false, item, date);
+            save(&mut conn, code, count, date).unwrap();
         }
 
         // 候補は選択に依らず全部（届いた日・明細 id の順）。在庫 2 に翌年の分 3 の A を名指す
@@ -3919,16 +3239,25 @@ mod tests {
         assert_eq!(in_year_a.clamped, [clamped("T4N-C", 3, 4)]);
         assert_eq!(candidate_ids(&in_year_a), [a1, c1, b1]);
 
-        // 完了を止める理由（C の初期在庫の選択が無い）は、翌年の分の食い違いより先に返す
+        // 完了を止める理由（C の初期在庫の選択が無い）は、一覧の食い違いより先に返す
         guard(complete_stocktake(
             &mut conn,
-            &next_year_request(st_id, &[], &nothing(false), &[]),
+            &next_year_request(
+                &[],
+                &CompletionPreview {
+                    stocktake_id: st_id,
+                    base_date: B.to_string(),
+                    ..Default::default()
+                },
+                &[],
+            ),
         ));
 
-        // 窓で見せた内容が今と違う完了は、どれも書かずに next_year_changed で拒む
+        // 窓で見せた内容が今と違う完了は、どれも書かずに confirmation_changed で拒む
         let choices = [("T4N-C", true)];
+        let shown = preview(&conn, st_id, &choices, &[b1]);
         let stale = |change: &dyn Fn(&mut CompleteStocktakeRequest)| {
-            let mut req = next_year_request(st_id, &choices, &shown, &[b1]);
+            let mut req = next_year_request(&choices, &shown, &[b1]);
             change(&mut req);
             req
         };
@@ -3947,32 +3276,19 @@ mod tests {
                 let first = req.next_year_choices[0];
                 req.next_year_choices.push(first)
             }),
-            // 候補は同じで、問屋の決まらない入庫が違う（入庫の id で比べ、明細の id と混ぜない）
-            stale(&|req| req.next_year_unassigned_ids.clear()),
-            stale(&|req| req.next_year_unassigned_ids.push(99_999)),
+            // 候補は同じで、問屋の決まらない入庫が違う
+            stale(&|req| req.shown.unassigned.clear()),
+            stale(&|req| req.shown.unassigned[0].receiving_record_id = 99_999),
             // 候補は同じで、境のある問屋の有無が違う
-            stale(&|req| req.next_year_cutoff_exists = false),
+            stale(&|req| req.shown.cutoff_exists = false),
         ];
         for req in stale_requests {
-            match complete_stocktake(&mut conn, &req) {
-                Err(BizError::StocktakeGuard { message, recovery }) => {
-                    assert_eq!(message, NEXT_YEAR_CHANGED_MESSAGE);
-                    assert_eq!(
-                        *recovery,
-                        StocktakeRecovery {
-                            code: StocktakeRecoveryCode::NextYearChanged,
-                            targets: vec![],
-                        }
-                    );
-                }
-                other => panic!("next_year_changed を期待: {other:?} / {req:?}"),
-            }
-            assert_nothing_written(&conn, st_id);
-            assert_eq!(in_year_rows(&conn, st_id), Vec::<i64>::new());
+            let result = complete_stocktake(&mut conn, &req);
+            assert_stale(&conn, st_id, result);
         }
         // 一覧の後に入れた入庫（候補が増える）と、その取消（候補が消える）も同じ
         let (added, _) = receive_from(&mut conn, "T4N-B", 1, "2026-12-22", None, Some(w20));
-        let before_added = next_year_request(st_id, &choices, &shown, &[b1]);
+        let before_added = next_year_request(&choices, &shown, &[b1]);
         assert!(matches!(
             complete_stocktake(&mut conn, &before_added),
             Err(BizError::StocktakeGuard { .. })
@@ -3981,10 +3297,7 @@ mod tests {
         assert_eq!(with_added.candidates.len(), 4);
         cancel_receiving(&mut conn, added);
         assert!(matches!(
-            complete_stocktake(
-                &mut conn,
-                &next_year_request(st_id, &choices, &with_added, &[b1])
-            ),
+            complete_stocktake(&mut conn, &next_year_request(&choices, &with_added, &[b1])),
             Err(BizError::StocktakeGuard { .. })
         ));
         assert_nothing_written(&conn, st_id);
@@ -3992,10 +3305,10 @@ mod tests {
         // 読み直した内容で、B の 4 を年内の仕入れとして確定する
         complete_as_previewed(&mut conn, st_id, &choices, &[b1]).unwrap();
         // A: max(2 − 3, 0) = 0 で、翌年の分は 0 で止める前の 3
-        assert_eq!(next_year_of(&conn, st_id, "T4N-A"), (Some(0), Some(3)));
+        assert_eq!(next_year_of(&conn, st_id, "T4N-A"), (0, 3));
         // B: 年内に選んだ 4 と、問屋を選んでいない 1 は評価に入る
-        assert_eq!(next_year_of(&conn, st_id, "T4N-B"), (Some(16), Some(0)));
-        assert_eq!(next_year_of(&conn, st_id, "T4N-C"), (Some(4), Some(4)));
+        assert_eq!(next_year_of(&conn, st_id, "T4N-B"), (16, 0));
+        assert_eq!(next_year_of(&conn, st_id, "T4N-C"), (4, 4));
         assert_eq!(valuation_of(&conn, st_id, "T4N-C"), (4, Some(true)));
         assert_eq!(in_year_rows(&conn, st_id), [b1]);
         assert_eq!(
@@ -4015,8 +3328,7 @@ mod tests {
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
         // P1・P2: 12/20 に 4 と数えた後に、同じ品の翌年の候補 a・b（各 2）が届く（基準日の在庫 8）
         for code in ["T6N-P1", "T6N-P2"] {
-            let item = item_id(&conn, st_id, code);
-            save_on(&mut conn, code, 4, "2026-12-20", false, item, "2026-12-20");
+            save(&mut conn, code, 4, "2026-12-20").unwrap();
         }
         let (a1_record, a1) = receive_from(&mut conn, "T6N-P1", 2, "2026-12-21", None, Some(w20));
         receive_from(&mut conn, "T6N-P1", 2, "2026-12-22", None, Some(w20));
@@ -4024,14 +3336,13 @@ mod tests {
         let (_, b2) = receive_from(&mut conn, "T6N-P2", 2, "2026-12-22", None, Some(w20));
         // R: 翌年の候補 3 を含めて 1/2 に 13 と数える
         receive_from(&mut conn, "T6N-R", 3, "2026-12-21", None, Some(w20));
-        let item_r = item_id(&conn, st_id, "T6N-R");
-        save_on(&mut conn, "T6N-R", 13, J2, false, item_r, J2);
+        save(&mut conn, "T6N-R", 13, J2).unwrap();
 
         // P1 は a を、P2 は b を年内の仕入れに選んで確定する
         complete_as_previewed(&mut conn, st_id, &[], &[a1, b2]).unwrap();
-        assert_eq!(next_year_of(&conn, st_id, "T6N-P1"), (Some(6), Some(2)));
-        assert_eq!(next_year_of(&conn, st_id, "T6N-P2"), (Some(6), Some(2)));
-        assert_eq!(next_year_of(&conn, st_id, "T6N-R"), (Some(10), Some(3)));
+        assert_eq!(next_year_of(&conn, st_id, "T6N-P1"), (6, 2));
+        assert_eq!(next_year_of(&conn, st_id, "T6N-P2"), (6, 2));
+        assert_eq!(next_year_of(&conn, st_id, "T6N-R"), (10, 3));
         // 確定の直後は差が無い（翌年の分を引いて比べ、年内に選んだ明細をまた引かない）
         let no_diff = AfterCompletionDiff {
             confirmed: vec![],
@@ -4081,9 +3392,9 @@ mod tests {
     }
 
     #[test]
-    fn test_get_stocktake_record_req206_next_year_frozen_and_null_unchanged() {
+    fn test_get_stocktake_record_req206_next_year_frozen() {
         // REQ-206 / SPEC-STK-VAL-D6 非遡及 / D-178（Test Plan T7）: 完了の後の取消と境の変更で、評価数量・
-        // 翌年の分・総額は変わらない。翌年の分が NULL の完了（この版より前）は翌年の分を引かずに比べる
+        // 翌年の分・総額は変わらない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T7N-P", 10);
         seed_product(&conn, "T7N-Q", 0);
@@ -4091,16 +3402,7 @@ mod tests {
         let (p_record, _) = receive_from(&mut conn, "T7N-P", 3, "2026-12-21", None, Some(w20));
         receive_from(&mut conn, "T7N-Q", 3, "2026-12-21", None, Some(w20));
         let st_id = start_counted(&mut conn, "T7N-P", 13);
-        let item_q = item_id(&conn, st_id, "T7N-Q");
-        save_on(
-            &mut conn,
-            "T7N-Q",
-            2,
-            "2026-12-28",
-            false,
-            item_q,
-            "2026-12-28",
-        );
+        save(&mut conn, "T7N-Q", 2, "2026-12-28").unwrap();
         complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
         let frozen = |conn: &DbConnection| {
             let detail = record(conn, st_id);
@@ -4112,7 +3414,7 @@ mod tests {
             (detail.total_cost, items, detail.after_completion.unwrap())
         };
         // Q は在庫 2 に翌年の分 3: 評価数量 0、翌年の分は 0 で止める前の 3
-        let values = (Some(30), vec![(Some(10), Some(3)), (Some(0), Some(3))]);
+        let values = (Some(30), vec![(10, 3), (0, 3)]);
         let (total, items, diff) = frozen(&conn);
         assert_eq!((total, items), values);
         assert!(diff.confirmed.is_empty() && diff.recheck.is_empty());
@@ -4122,7 +3424,7 @@ mod tests {
         crate::biz::product_service::update_wholesaler(&conn, w20, "問屋 A", None).unwrap();
         let (total, items, diff) = frozen(&conn);
         assert_eq!((total, items), values, "保存した値は変わらない");
-        assert_eq!(next_year_of(&conn, st_id, "T7N-Q"), (Some(0), Some(3)));
+        assert_eq!(next_year_of(&conn, st_id, "T7N-Q"), (0, 3));
         // 参考の差は今の記録と今の境で出る（境が無いので引かない: P 13 − 10、Q 2 − 0）
         let stocks: Vec<_> = diff
             .confirmed
@@ -4131,25 +3433,632 @@ mod tests {
             .collect();
         assert_eq!(stocks, [("T7N-P", 13), ("T7N-Q", 2)]);
         assert_eq!(diff.confirmed_total_yen, "15");
+    }
 
-        // この版より前の完了の形（翌年の分 NULL、評価数量は基準日の時点の在庫）は、境を戻しても引かない
-        crate::biz::product_service::update_wholesaler(&conn, w20, "問屋 A", Some("12-20"))
-            .unwrap();
-        conn.execute_batch(&format!(
-            "UPDATE stocktake_items SET next_year_quantity = NULL,
-                 valuation_quantity = CASE product_code WHEN 'T7N-P' THEN 13 ELSE 2 END
-             WHERE stocktake_id = {st_id};"
-        ))
+    // =====================================================================
+    // 戻す・やめる・見せた一覧（TD-1758・1766・1768、35「完了」。原価はどれも 100 円）
+    // =====================================================================
+
+    /// 原価 100 円の商品
+    fn seed_100(conn: &DbConnection, code: &str, stock: i64) {
+        seed_product_custom(conn, code, false, stock, 10_000);
+    }
+
+    /// 日付 `date` に登録した商品（初期在庫の日付も登録日）
+    fn seed_late(conn: &mut DbConnection, code: &str, stock: i64, cost_centi: i64, date: &str) {
+        seed_product_custom(conn, code, false, 0, cost_centi);
+        initial_on(conn, code, stock, date);
+        recompute(conn, code);
+    }
+
+    /// 商品の画面の「原価を替える」（履歴も書く）
+    fn set_cost(conn: &mut DbConnection, code: &str, yen: i64) {
+        let input = serde_json::json!({
+            "product_code": code, "new_selling_price": 500, "new_cost_price_centi": yen * 100,
+            "assign_supplier_id": null,
+        });
+        crate::biz::product_service::revise_product_price(
+            conn,
+            serde_json::from_value(input).unwrap(),
+        )
         .unwrap();
-        let detail = record(&conn, st_id);
-        assert!(detail
+    }
+
+    /// 12/30 に商品を全部数えて、1/5 に基準日 12/31 で終えた棚卸し
+    fn completed(products: &[(&str, i64)]) -> (tempfile::TempDir, DbConnection, i64) {
+        let (dir, mut conn) = setup_test_db();
+        for (code, stock) in products {
+            seed_100(&conn, code, *stock);
+        }
+        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
+        for (code, stock) in products {
+            save(&mut conn, code, *stock, B1).unwrap();
+        }
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+        (dir, conn, st_id)
+    }
+
+    fn total(conn: &DbConnection, st_id: i64) -> i64 {
+        record(conn, st_id).total_cost.unwrap()
+    }
+
+    fn reopen(conn: &mut DbConnection, st_id: i64) -> i64 {
+        reopen_stocktake(conn, st_id).unwrap().id
+    }
+
+    /// 商品ごとの選び（商品, 今の数を使う, 今の原価を使う）で読む一覧。載せない商品は初めの選び
+    fn pick(
+        conn: &DbConnection,
+        st_id: i64,
+        initial: &[(&str, bool)],
+        picks: &[(&str, bool, bool)],
+    ) -> CompletionPreview {
+        let picks: Vec<_> = picks
+            .iter()
+            .map(|(code, count, cost)| StocktakeChangeChoice {
+                product_code: code.to_string(),
+                use_current_count: *count,
+                use_current_cost: *cost,
+            })
+            .collect();
+        preview_completion(conn, st_id, B, &choice_map(initial), &[], &picks, J5).unwrap()
+    }
+
+    /// 見せた一覧 `shown` のまま終える（画面との往復と同じに、JSON を通す）
+    fn finish(
+        conn: &mut DbConnection,
+        initial: &[(&str, bool)],
+        shown: CompletionPreview,
+    ) -> Result<StocktakeResult, BizError> {
+        let shown = serde_json::from_value(serde_json::to_value(shown).unwrap()).unwrap();
+        complete_stocktake(conn, &request(J5, &choice_map(initial), &[], shown))
+    }
+
+    /// 選んで終えたときの総額
+    fn finish_with(
+        conn: &mut DbConnection,
+        st_id: i64,
+        initial: &[(&str, bool)],
+        picks: &[(&str, bool, bool)],
+    ) -> i64 {
+        let shown = pick(conn, st_id, initial, picks);
+        finish(conn, initial, shown).unwrap().total_cost
+    }
+
+    /// 一覧の（商品, 前の数, 今の数, 今の数を使うか）
+    fn count_changes(shown: &CompletionPreview) -> Vec<(&str, Option<i64>, i64, bool)> {
+        shown
+            .changes
+            .iter()
+            .map(|change| {
+                (
+                    change.product_code.as_str(),
+                    change.previous.as_ref().map(|previous| previous.quantity),
+                    change.current.quantity,
+                    change.use_current_count,
+                )
+            })
+            .collect()
+    }
+
+    /// 原価が前と違う商品の（商品, 前の額, 今の額）
+    fn cost_changes(shown: &CompletionPreview) -> Vec<(&str, i64, i64)> {
+        shown
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let (previous, current) = (change.previous.as_ref()?, &change.current);
+                (previous.cost_price_centi != current.cost_price_centi).then(|| {
+                    (
+                        change.product_code.as_str(),
+                        previous.yen.unwrap(),
+                        current.yen.unwrap(),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// T5・T6: 10・100・7 で終えた後、年明けに A を 4 と数え直し、C を 2 つ捨て、D を足し、原価を 9 倍にして戻す
+    fn reopened_after_changes() -> (tempfile::TempDir, DbConnection, i64, i64) {
+        let (dir, mut conn, first) = completed(&[("A", 10), ("B", 100), ("C", 7)]);
+        assert_eq!(total(&conn, first), 11_700);
+        save(&mut conn, "A", 4, "2027-01-10").unwrap();
+        receive(&mut conn, "C", -2, "2027-01-11");
+        seed_late(&mut conn, "D", 50, 10_000, "2027-01-11");
+        conn.execute("UPDATE products SET cost_price_centi = 90000", [])
+            .unwrap();
+        let second = reopen(&mut conn, first);
+        (dir, conn, first, second)
+    }
+
+    #[test]
+    fn test_reopen_stocktake_req205_same_total_without_changes() {
+        // REQ-205 / TD-1758（T5）: 何も選ばずに終えると、前と同じ額。今の在庫と前の記録は変わらない
+        let (_dir, mut conn, first, second) = reopened_after_changes();
+        let before = serde_json::to_value(record(&conn, first)).unwrap();
+        assert_eq!(finish_with(&mut conn, second, &[], &[]), 11_700);
+        assert_eq!((copy(&conn, "A").0, copy(&conn, "C").0), (4, 5));
+        let last = record(&conn, second);
+        assert_eq!(last.items.len(), 3);
+        let replaces = last.replaces.unwrap();
+        assert_eq!(
+            (replaces.stocktake_id, replaces.total_cost),
+            (first, 11_700)
+        );
+        let mut after = serde_json::to_value(record(&conn, first)).unwrap();
+        assert_eq!(after["replaced_by"], second);
+        after["replaced_by"] = serde_json::Value::Null;
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn test_reopen_stocktake_req205_uses_counts_after_reopen() {
+        // REQ-205 / TD-1766（T6）: 戻した後に数えた商品は、選ばなくても今の数で終える
+        let (_dir, mut conn, _first, second) = reopened_after_changes();
+        finish_with(&mut conn, second, &[], &[]);
+        let third = reopen(&mut conn, second);
+        save(&mut conn, "B", 10, "2027-01-13").unwrap();
+        assert_eq!(finish_with(&mut conn, third, &[], &[]), 2_700);
+        // 差は、初めの棚卸しを始める前の数と比べる（B は前に打った 100 との差でも −90 になるので、
+        // 打ち直しの比べは下の P で見分ける）
+        let differences: Vec<_> = record(&conn, third)
+            .items
+            .into_iter()
+            .map(|item| (item.product_code, item.count_value, item.difference))
+            .collect();
+        assert_eq!(
+            differences,
+            [
+                ("A".to_string(), Some(10), Some(0)),
+                ("B".to_string(), Some(10), Some(-90)),
+                ("C".to_string(), Some(7), Some(0)),
+            ]
+        );
+
+        // 始める前に 6 と数え、始めた後に 1 つ捨て、44、4 の順に打つ。差は 5 と比べて −1（44 と比べた −40 でない）
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "P", 9);
+        save(&mut conn, "P", 6, D2).unwrap();
+        let st_id = start(&mut conn);
+        receive(&mut conn, "P", -1, D1);
+        save(&mut conn, "P", 44, D).unwrap();
+        save(&mut conn, "P", 4, D).unwrap();
+        complete(&mut conn, st_id).unwrap();
+        assert_eq!(record(&conn, st_id).items[0].difference, Some(-1));
+        // 戻して 3 と打ち直しても、初めの棚卸しを始める前の数と比べる
+        let again = reopen(&mut conn, st_id);
+        save(&mut conn, "P", 3, D).unwrap();
+        complete(&mut conn, again).unwrap();
+        assert_eq!(record(&conn, again).items[0].difference, Some(-2));
+    }
+
+    #[test]
+    fn test_reopen_stocktake_req205_only_latest_and_same_base_date() {
+        // REQ-205 / TD-1758（T7）: 戻せるのは、いちばん新しく終えた棚卸しだけ。基準日は前と同じ日だけ
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let second = start_on(&mut conn, "2027-12-01T09:00:00");
+        let refused_while_active = reopen_stocktake(&mut conn, first);
+        assert!(matches!(
+            refused_while_active,
+            Err(BizError::StocktakeInProgress(_))
+        ));
+        save(&mut conn, "A", 9, "2027-12-30").unwrap();
+        complete_as_shown(&mut conn, second, "2027-12-31", "2028-01-05").unwrap();
+        for id in [first, 99_999] {
+            assert!(matches!(
+                reopen_stocktake(&mut conn, id),
+                Err(BizError::ValidationFailed(_))
+            ));
+        }
+        assert_eq!(table_rows(&conn, "stocktakes"), 2);
+
+        let third = reopen(&mut conn, second);
+        assert!(matches!(
+            reopen_stocktake(&mut conn, second),
+            Err(BizError::StocktakeInProgress(_))
+        ));
+        assert!(matches!(
+            complete_as_shown(&mut conn, third, "2027-12-30", "2028-01-06"),
+            Err(BizError::ValidationFailed(message))
+                if message == "戻した棚卸しは、前と同じ基準日で終えてください"
+        ));
+        assert_nothing_written(&conn, third);
+        // 進行中の間の「前回」は、戻した棚卸しでも、その前の年に終えたもの
+        let last = |conn: &DbConnection| {
+            get_last_completed_stocktake(conn)
+                .unwrap()
+                .unwrap()
+                .stocktake_id
+        };
+        assert_eq!(last(&conn), first);
+        complete_as_shown(&mut conn, third, "2027-12-31", "2028-01-06").unwrap();
+        assert_eq!(last(&conn), third);
+    }
+
+    /// 記録の一覧での棚卸しの状態
+    fn listed_status(conn: &DbConnection, st_id: i64) -> String {
+        let query = crate::db::InventoryRecordQuery {
+            record_type: Some("stocktake".to_string()),
+            date_from: None,
+            date_to: None,
+            record_id: Some(st_id),
+            product_keyword: None,
+            department_id: None,
+            status: None,
+            page: 1,
+            per_page: 50,
+        };
+        let result = crate::db::disposal_repo::list_inventory_records(conn, &query).unwrap();
+        result.items[0].status.clone()
+    }
+
+    #[test]
+    fn test_cancel_stocktake_req205_reopened_restores_previous() {
+        // REQ-205・REQ-206 / TD-1758（T8）: 戻してやめると、前に終えた記録がそのまま有効に残り、また戻せる
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let second = reopen(&mut conn, first);
+        assert_eq!(listed_status(&conn, first), "active");
+        assert_eq!(record(&conn, first).replaced_by, None);
+        cancel_stocktake(&mut conn, second).unwrap();
+        assert_eq!(table_rows(&conn, "stocktakes"), 1);
+        assert_eq!((total(&conn, first), count_rows(&conn)), (1_000, 1));
+        assert_eq!(record(&conn, first).items.len(), 1);
+        assert_eq!(listed_status(&conn, first), "active");
+
+        let third = reopen(&mut conn, first);
+        finish_with(&mut conn, third, &[], &[]);
+        assert_eq!(listed_status(&conn, first), "replaced");
+        assert_eq!(listed_status(&conn, third), "active");
+        // 終えた棚卸しと無い棚卸しは、やめられない
+        assert!(matches!(
+            cancel_stocktake(&mut conn, third),
+            Err(BizError::StocktakeNotInProgress(_))
+        ));
+        assert!(matches!(
+            cancel_stocktake(&mut conn, 99_999),
+            Err(BizError::NotFound(_))
+        ));
+        assert_eq!(table_rows(&conn, "stocktakes"), 2);
+    }
+
+    #[test]
+    fn test_stocktake_record_req206_stays_fixed_and_shows_late_records() {
+        // REQ-206・REQ-207 / SPEC-STK-CNT-D6 完了の後の差 / 35・65（T9）
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let fixed = |conn: &DbConnection, st_id: i64| {
+            let item = record(conn, st_id).items.remove(0);
+            (item.count_value, item.valuation_quantity, item.difference)
+        };
+        let late = |conn: &DbConnection| {
+            record(conn, first)
+                .after_completion
+                .unwrap()
+                .confirmed_total_yen
+        };
+        // 12/31 に届いた 2 つを後で入れ、年明けに数え直す
+        receive(&mut conn, "A", 2, B);
+        assert_eq!(
+            (late(&conn).as_str(), fixed(&conn, first)),
+            ("200", (Some(10), 10, Some(0)))
+        );
+        save(&mut conn, "A", 99, J5).unwrap();
+        assert_eq!(
+            (late(&conn).as_str(), fixed(&conn, first)),
+            ("200", (Some(10), 10, Some(0)))
+        );
+        // 戻して、前の計数のまま終える
+        let second = reopen(&mut conn, first);
+        assert_eq!(finish_with(&mut conn, second, &[], &[]), 1_200);
+        assert_eq!(fixed(&conn, second), (Some(10), 12, Some(0)));
+        // 2 回の評価に使った計数は履歴で 1 行のままで、後の記録を指す
+        let query = serde_json::json!({
+            "product_code": "A", "keyword": null, "date_from": null, "date_to": null,
+            "group": null, "page": 1, "per_page": 50,
+        });
+        let history = crate::biz::inventory_service::list_stock_history(
+            &conn,
+            &serde_json::from_value(query).unwrap(),
+        )
+        .unwrap();
+        let counts: Vec<_> = history
             .items
             .iter()
-            .all(|item| item.next_year_quantity.is_none()));
-        let diff = detail.after_completion.unwrap();
-        assert!(
-            diff.confirmed.is_empty() && diff.recheck.is_empty(),
-            "{diff:?}"
+            .filter_map(|row| row.item.count.as_ref())
+            .map(|count| (count.count_value, count.stocktake_id))
+            .collect();
+        assert_eq!(counts, [(99, None), (10, Some(second))]);
+    }
+
+    #[test]
+    fn test_reopen_stocktake_req205_lists_and_applies_changes() {
+        // REQ-205 / TD-1766・1768（T11）: 前と違う商品だけを一覧に出し、数と原価を別々に選べる
+        // --- 原価の選び。A は 1,000 円と打ち間違えて終えた
+        let (_dir, mut conn) = setup_test_db();
+        let products = [("A", 5), ("B", 3), ("C", 2), ("E", 1), ("F", 4)];
+        for (code, stock) in products {
+            seed_100(&conn, code, stock);
+        }
+        set_cost(&mut conn, "A", 1_000);
+        let first = start_on(&mut conn, "2026-12-01T09:00:00");
+        for (code, stock) in products {
+            save(&mut conn, code, stock, B1).unwrap();
+        }
+        assert_eq!(finish_with(&mut conn, first, &[], &[]), 6_000);
+        set_cost(&mut conn, "A", 100); // 直した
+        set_cost(&mut conn, "B", 130); // 値上げ
+        set_cost(&mut conn, "C", 200); // 変えて元に戻した
+        set_cost(&mut conn, "C", 100);
+        // 商品の表に直に書いた原価（履歴なし）も拾う
+        conn.execute(
+            "UPDATE products SET cost_price_centi = 12000 WHERE product_code = 'F'",
+            [],
+        )
+        .unwrap();
+        seed_late(&mut conn, "D", 7, 30_000, "2027-01-04");
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(
+            cost_changes(&shown),
+            [("A", 5_000, 500), ("B", 300, 390), ("F", 400, 480)]
         );
+        assert_eq!(
+            count_changes(&shown),
+            [
+                ("A", Some(5), 5, false),
+                ("B", Some(3), 3, false),
+                ("D", None, 7, false),
+                ("F", Some(4), 4, false),
+            ]
+        );
+        assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 6_000);
+        // A だけ今の原価にし、D を数えて、基準日にあったと答える
+        let third = reopen(&mut conn, second);
+        save(&mut conn, "D", 7, J5).unwrap();
+        let only_a = [("A", false, true)];
+        let shown = pick(&conn, third, &[], &only_a);
+        assert_eq!(shown.total_cost, None);
+        assert_eq!(
+            blocked(finish(&mut conn, &[], shown)),
+            [(
+                "D".to_string(),
+                CompletionBlockReason::InitialStockAfterBaseDate
+            )]
+        );
+        assert_eq!(
+            finish_with(&mut conn, third, &[("D", true)], &only_a),
+            3_600
+        );
+        // もう一度戻すと、選んだ商品は消え、前の答えも引き継ぐ
+        let fourth = reopen(&mut conn, third);
+        let shown = pick(&conn, fourth, &[], &[]);
+        assert_eq!(cost_changes(&shown), [("B", 300, 390), ("F", 400, 480)]);
+        assert_eq!(shown.changes.len(), 2);
+        assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 3_600);
+
+        // --- 長さの商品は 1 m あたりの原価
+        let (_dir, mut conn) = setup_test_db();
+        seed_product_with_unit(&conn, "M", "m", 250, 10_000);
+        let first = start_on(&mut conn, "2026-12-01T09:00:00");
+        save(&mut conn, "M", 250, B1).unwrap();
+        assert_eq!(finish_with(&mut conn, first, &[], &[]), 250);
+        set_cost(&mut conn, "M", 200);
+        let second = reopen(&mut conn, first);
+        assert_eq!(
+            cost_changes(&pick(&conn, second, &[], &[])),
+            [("M", 250, 500)]
+        );
+        assert_eq!(
+            finish_with(&mut conn, second, &[], &[("M", false, true)]),
+            500
+        );
+
+        // --- 戻す前に直した数も出る。選ぶと入る
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        save(&mut conn, "A", 12, J2).unwrap();
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(count_changes(&shown), [("A", Some(10), 12, false)]);
+        assert_eq!(shown.total_cost, Some(1_000));
+        assert_eq!(
+            finish_with(&mut conn, second, &[], &[("A", true, false)]),
+            1_200
+        );
+
+        // --- 戻した後に直すと初めから今の数。やめてまた戻すと、戻す前に直した数になる
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let second = reopen(&mut conn, first);
+        save(&mut conn, "A", 12, J2).unwrap();
+        assert_eq!(
+            count_changes(&pick(&conn, second, &[], &[])),
+            [("A", Some(10), 12, true)]
+        );
+        cancel_stocktake(&mut conn, second).unwrap();
+        let third = reopen(&mut conn, first);
+        assert_eq!(
+            count_changes(&pick(&conn, third, &[], &[])),
+            [("A", Some(10), 12, false)]
+        );
+        assert_eq!(
+            finish_with(&mut conn, third, &[], &[("A", true, false)]),
+            1_200
+        );
+
+        // --- 終えた後に登録した商品。入れるなら、数と、基準日にあったかの答えが要る
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        seed_late(&mut conn, "D", 7, 10_000, J2);
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(count_changes(&shown), [("D", None, 7, false)]);
+        assert_eq!(
+            (shown.changes[0].yen, shown.total_cost),
+            (None, Some(1_000))
+        );
+        let shown = pick(&conn, second, &[], &[("D", true, true)]);
+        assert_eq!(
+            blocked(finish(&mut conn, &[], shown)),
+            [
+                ("D".to_string(), CompletionBlockReason::Uncounted),
+                (
+                    "D".to_string(),
+                    CompletionBlockReason::InitialStockAfterBaseDate
+                ),
+            ]
+        );
+        save(&mut conn, "D", 7, J3).unwrap();
+        assert_eq!(finish_with(&mut conn, second, &[("D", true)], &[]), 1_700);
+        let third = reopen(&mut conn, second);
+        let shown = pick(&conn, third, &[], &[]);
+        assert_eq!((shown.changes.len(), shown.total_cost), (0, Some(1_700)));
+
+        // --- 戻した後の普段の数え直しは、前のままを選んで外せる
+        let (_dir, mut conn, first) = completed(&[("A", 7)]);
+        let second = reopen(&mut conn, first);
+        save(&mut conn, "A", 6, J5).unwrap();
+        assert_eq!(
+            count_changes(&pick(&conn, second, &[], &[])),
+            [("A", Some(7), 6, true)]
+        );
+        assert_eq!(
+            finish_with(&mut conn, second, &[], &[("A", false, false)]),
+            700
+        );
+        assert_eq!(copy(&conn, "A").0, 6);
+
+        // --- 基準日の時点の在庫が同じになる数え直しは出さない
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        receive(&mut conn, "A", -3, J2);
+        save(&mut conn, "A", 7, J3).unwrap();
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!((shown.changes, shown.total_cost), (vec![], Some(1_000)));
+
+        // --- 前の数だけが数え直しになる: 前は 9〜10 で額なし、今は 9 で 900 円
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        receive(&mut conn, "A", -1, B1);
+        save(&mut conn, "A", 9, J3).unwrap();
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        let change = &shown.changes[0];
+        let side = |basis: &StocktakeBasis| {
+            (
+                basis.quantity,
+                basis.quantity_low,
+                basis.quantity_high,
+                basis.yen,
+            )
+        };
+        assert_eq!(
+            side(change.previous.as_ref().unwrap()),
+            (9, Some(9), Some(10), None)
+        );
+        assert_eq!(side(&change.current), (9, None, None, Some(900)));
+        assert_eq!((change.yen, shown.total_cost), (None, None));
+        assert_eq!(
+            blocked(finish(&mut conn, &[], shown)),
+            [("A".to_string(), CompletionBlockReason::Recheck)]
+        );
+        assert_eq!(
+            finish_with(&mut conn, second, &[], &[("A", true, false)]),
+            900
+        );
+    }
+
+    #[test]
+    fn test_complete_stocktake_req205_refuses_a_stale_list() {
+        // REQ-205 / 35「完了」（T12）: 見せた一覧と今が 1 つでも違えば、書かずに読み直させる。読み直せば終えられる
+        // --- 110 円と見せて今の原価を選び、130 円に変えてから終える
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        set_cost(&mut conn, "A", 110);
+        let second = reopen(&mut conn, first);
+        let current_cost = [("A", false, true)];
+        let shown = pick(&conn, second, &[], &current_cost);
+        assert_eq!(shown.total_cost, Some(1_100));
+        set_cost(&mut conn, "A", 130);
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, second, result);
+        assert_eq!(finish_with(&mut conn, second, &[], &current_cost), 1_300);
+
+        // --- 一覧に出ない商品の廃棄（12/31 の 1 つ）で額が変わる
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let second = reopen(&mut conn, first);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!((shown.changes.len(), shown.total_cost), (0, Some(1_000)));
+        receive(&mut conn, "A", -1, B);
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, second, result);
+        assert_eq!(finish_with(&mut conn, second, &[], &[]), 900);
+
+        // --- 始めた棚卸しで、見せた後に数と原価を直す
+        let counted = || {
+            let (dir, mut conn) = setup_test_db();
+            seed_100(&conn, "A", 10);
+            let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
+            save(&mut conn, "A", 10, B1).unwrap();
+            (dir, conn, st_id)
+        };
+        let (_dir, mut conn, st_id) = counted();
+        let shown = pick(&conn, st_id, &[], &[]);
+        set_cost(&mut conn, "A", 130);
+        save(&mut conn, "A", 9, B1).unwrap();
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, st_id, result);
+        assert_eq!(finish_with(&mut conn, st_id, &[], &[]), 1_170);
+
+        // --- やめる前の棚卸しの一覧を、戻し直した棚卸しに送る（中身は ID のほか同じ）
+        let (_dir, mut conn, first) = completed(&[("A", 10)]);
+        let second = reopen(&mut conn, first);
+        let old = pick(&conn, second, &[], &[]);
+        cancel_stocktake(&mut conn, second).unwrap();
+        let third = reopen(&mut conn, first);
+        assert_ne!(second, third, "ID を使い回さない");
+        let mut stale = request(J5, &HashMap::new(), &[], old);
+        stale.stocktake_id = third;
+        let result = complete_stocktake(&mut conn, &stale);
+        assert_stale(&conn, third, result);
+        assert_eq!(finish_with(&mut conn, third, &[], &[]), 1_000);
+
+        // --- 12/31 を基準日にして見た一覧を、12/30 を基準日にして送る
+        let (_dir, mut conn, st_id) = counted();
+        let mut stale = request(J5, &HashMap::new(), &[], pick(&conn, st_id, &[], &[]));
+        stale.base_date = B1.to_string();
+        let result = complete_stocktake(&mut conn, &stale);
+        assert_stale(&conn, st_id, result);
+        let result = complete_at(&mut conn, st_id, J5, B1, &[]).unwrap();
+        assert_eq!(result.total_cost, 1_000);
+
+        // --- 候補に無い ID・候補の欠け・重複
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 5);
+        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
+        let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
+        let (_, next) = receive_from(&mut conn, "A", 3, "2026-12-24", None, Some(w20));
+        let (_, other) = receive_from(&mut conn, "A", 1, "2026-12-24", None, None);
+        save(&mut conn, "A", 9, B1).unwrap();
+        for (ids, in_year) in [
+            (vec![next, other], vec![other]),
+            (vec![], vec![]),
+            (vec![next, next], vec![]),
+            (vec![next, next], vec![next]),
+        ] {
+            let mut stale = request(
+                J5,
+                &HashMap::new(),
+                &[],
+                preview(&conn, st_id, &[], &in_year),
+            );
+            stale.next_year_choices = ids
+                .iter()
+                .map(|id| NextYearChoice {
+                    receiving_item_id: *id,
+                    in_year: in_year.contains(id),
+                })
+                .collect();
+            let result = complete_stocktake(&mut conn, &stale);
+            assert_stale(&conn, st_id, result);
+        }
+        let result = complete_as_previewed(&mut conn, st_id, &[], &[next]).unwrap();
+        assert_eq!(result.total_cost, 900);
+        assert_eq!(in_year_rows(&conn, st_id), [next]);
     }
 }

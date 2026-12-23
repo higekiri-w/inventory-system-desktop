@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 25;
+pub(crate) const BASE_VERSION: i64 = 26;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -152,47 +152,42 @@ CREATE TABLE inventory_movements (
     business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
 );
 
+CREATE TABLE stock_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_code TEXT NOT NULL REFERENCES products(product_code),
+    count_value INTEGER NOT NULL CHECK(count_value >= 0),
+    business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    seen_movement_id INTEGER NOT NULL CHECK(seen_movement_id >= 0),
+    counted_at TEXT NOT NULL
+);
+
 CREATE TABLE stocktakes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
+    start_count_id INTEGER NOT NULL CHECK(start_count_id >= 0),
+    replaces_id INTEGER UNIQUE REFERENCES stocktakes(id),
     completed_at TEXT,
     status TEXT NOT NULL DEFAULT 'in_progress' CHECK(status IN ('in_progress','completed')),
     total_cost INTEGER,
-    cutoff_count_id INTEGER,
-    cutoff_movement_id INTEGER,
     base_date TEXT
 );
 
 CREATE TABLE stocktake_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
     stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id),
     product_code TEXT NOT NULL REFERENCES products(product_code),
-    system_stock INTEGER NOT NULL,
-    actual_count INTEGER,
-    valuation_cost_price_centi INTEGER,
-    counted_at TEXT,
-    valuation_quantity INTEGER,
+    count_id INTEGER REFERENCES stock_counts(id),
+    difference INTEGER,
+    valuation_quantity INTEGER NOT NULL CHECK(valuation_quantity >= 0),
+    valuation_cost_price_centi INTEGER NOT NULL,
     initial_stock_included INTEGER CHECK (initial_stock_included IN (0, 1)),
-    next_year_quantity INTEGER
+    next_year_quantity INTEGER NOT NULL,
+    PRIMARY KEY (stocktake_id, product_code)
 );
 
 CREATE TABLE stocktake_in_year_receivings (
     stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id),
     receiving_item_id INTEGER NOT NULL REFERENCES receiving_items(id),
     PRIMARY KEY (stocktake_id, receiving_item_id)
-);
-
-CREATE TABLE stock_counts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_code TEXT NOT NULL REFERENCES products(product_code),
-    count_value INTEGER NOT NULL CHECK(count_value >= 0),
-    count_kind TEXT NOT NULL CHECK(count_kind IN ('default','fresh')),
-    business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
-    seen_movement_id INTEGER,
-    stocktake_item_id INTEGER REFERENCES stocktake_items(id),
-    counted_at TEXT NOT NULL,
-    CHECK((count_kind = 'default' AND seen_movement_id IS NULL)
-        OR (count_kind = 'fresh' AND seen_movement_id IS NOT NULL))
 );
 
 CREATE TABLE instore_code_sequence (
@@ -243,7 +238,7 @@ CREATE TABLE app_settings (
     updated_at TEXT NOT NULL
 );
 
-CREATE INDEX idx_stocktake_items_stocktake_product ON stocktake_items(stocktake_id, product_code);
+CREATE INDEX idx_stocktake_items_count ON stocktake_items(count_id);
 CREATE UNIQUE INDEX idx_receiving_records_idempotency ON receiving_records(idempotency_key);
 CREATE UNIQUE INDEX idx_disposal_records_idempotency ON disposal_records(idempotency_key);
 CREATE INDEX idx_stock_counts_product_id ON stock_counts(product_code, id);

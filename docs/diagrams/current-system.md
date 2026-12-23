@@ -60,17 +60,20 @@ flowchart TB
 ```mermaid
 sequenceDiagram
   participant U as 利用者
+  participant H as stocktakes
   participant T as stocktake_items
   participant C as stock_counts
   participant P as products
   participant M as inventory_movements
-  U->>T: 開始 / 全商品の明細を作る
-  U->>C: 計数を保存（日付つき。消さない・書き換えない）
+  U->>H: 開始 / 始めた時の計数の印だけを書く
+  U->>C: 今の数を保存（消さない・書き換えない。後の数だけが効く）
   C->>P: 記録から写しを求め直す（recompute_stock）
   U->>M: 棚卸し中も入庫・廃棄・振替が可能
   M->>P: 記録から写しを求め直す（計数に入っている記録は足さない）
-  U->>T: 確定 / 評価数量・評価原価・総額を固定
+  U->>H: 確定 / 総額と基準日を書く
+  H->>T: 商品ごとの明細（使った計数・評価数量・評価原価）を書く
   Note over T,M: 確定は在庫を動かさず、movementを作らない
+  U->>H: 戻す / 終えた行を変えず、差し替える行を始める
 ```
 
 計数とその後の入出庫の前後の例は、[横断の検証](cross-feature-verification.md) にある。
