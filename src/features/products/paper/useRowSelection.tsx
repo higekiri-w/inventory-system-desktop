@@ -239,6 +239,7 @@ export function useRowSelection(
     isSelected: (key) => shown.includes(key),
     clear: () => {
       setSelected(() => []);
+      shiftBase.current = null;
       setAnchor(null);
     },
     rowProps,

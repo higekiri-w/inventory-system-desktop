@@ -170,10 +170,13 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     await expectSelection(0, []);
     drag("P10", ["P11", "P12"]);
     await expectSelection(3, ["P10", "P11", "P12"]);
-    // (4) 20 行目で Space、続けて Shift と下の矢印
-    act(() => {
-      row("P20").focus();
-    });
+    // (4) 引っ張り始めた 10 行目から下の矢印を 10 回押して 20 行目へ移り、Space、続けて Shift と下の矢印
+    expect(document.activeElement).toBe(row("P10"));
+    for (let index = 10; index < 20; index += 1) {
+      fireEvent.keyDown(row(`P${String(index)}`), { key: "ArrowDown" });
+    }
+    expect(document.activeElement).toBe(row("P20"));
+    await expectSelection(3, ["P10", "P11", "P12"]);
     fireEvent.keyDown(row("P20"), { key: " " });
     fireEvent.keyDown(row("P20"), { key: "ArrowDown", shiftKey: true });
     await expectSelection(5, ["P10", "P11", "P12", "P20", "P21"]);
@@ -246,6 +249,30 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     await expectSelection(7, ["P53", "P54"]);
     await goToPage("前のページ", "P01");
     await expectSelection(7, ["P01", "P03", "P04", "P20", "P21"]);
+    // 3 行目を押して Shift で 6 行目まで選び、「選択を解除」の後の Shift は、前の起点と範囲を使わず、押した行だけを足す
+    click("P03");
+    click("P06", { shiftKey: true });
+    await expectSelection(4, ["P03", "P04", "P05", "P06"]);
+    fireEvent.click(screen.getByRole("button", { name: "選択を解除" }));
+    click("P05", { shiftKey: true });
+    await expectSelection(1, ["P05"]);
+  });
+
+  it("REQ-103 / UI-01a: 表示件数だけを変えても（1 ページ目のまま）起点を消す", async () => {
+    renderWithClient(<Harness initial={{ perPage: 50 }} />);
+    await screen.findByText("P01", { selector: "span" });
+    click("P50");
+    await expectSelection(1, ["P50"]);
+    act(() => {
+      setHarnessSearch((prev) => ({ ...prev, perPage: 100 }));
+    });
+    await screen.findByText("P51", { selector: "span" });
+    click("P01", { shiftKey: true });
+    await expectSelection(2, ["P01", "P50"]);
+    fireEvent.click(screen.getByRole("button", { name: "ラベルを印刷" }));
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith(["P50", "P01"]);
+    });
   });
 
   it("REQ-103 / UI-01a: 並びを変えて起点の行がページから無くなると、起点が消える", async () => {
@@ -334,8 +361,8 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     await expectSelection(2, ["A", "B"]);
     expect(productListSelection.get()).toEqual(["P09"]);
 
-    // 確定の後のように、読み直した一覧が B だけになる
-    mockDirty.mockResolvedValue({ status: "ok", data: [dirty("B")] });
+    // 確定の後のように、読み直した一覧が B・C になる（A が外れる）
+    mockDirty.mockResolvedValue({ status: "ok", data: [dirty("B"), dirty("C")] });
     await act(() => queryClient.invalidateQueries());
     await waitFor(() => {
       expect(screen.queryByText("A", { selector: "span" })).not.toBeInTheDocument();
@@ -345,5 +372,13 @@ describe("row_select（50 §50.6、TD-1499・TD-1502）", () => {
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(["B"]);
     });
+    // 続く Shift で C を足しても、外した A は戻らない
+    click("C", { shiftKey: true });
+    await expectSelection(2, ["B", "C"]);
+    fireEvent.click(screen.getByRole("button", { name: "ラベルを印刷" }));
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenLastCalledWith(["B", "C"]);
+    });
+    expect(productListSelection.get()).toEqual(["P09"]);
   });
 });
