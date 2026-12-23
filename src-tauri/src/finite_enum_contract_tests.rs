@@ -1,4 +1,5 @@
 use crate::biz::csv_import_service::CsvImportErrorType;
+use crate::biz::inventory_service::StockHistoryGroup;
 use crate::biz::plu_export_service::ExportMode;
 use crate::biz::sales_service::{DailySaleSource, SalesMode};
 use crate::db::disposal_repo::DisposalType;
@@ -88,7 +89,7 @@ fn assert_serialize<T: serde::Serialize>(value: T, wire: &str) {
 }
 
 #[test]
-fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502() {
+fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req303_req401_req502() {
     for (value, wire) in [
         (ReturnExchangeType::Return, "return"),
         (ReturnExchangeType::Exchange, "exchange"),
@@ -139,6 +140,19 @@ fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502(
         (MovementType::Disposal, "disposal"),
         (MovementType::Stocktake, "stocktake"),
         (MovementType::Transfer, "transfer"),
+    ] {
+        assert_roundtrip(value, wire);
+    }
+    // REQ-303 / 44 §23.8 list_stock_history: 在庫の履歴の分類（絞り込みの入力にもなる）
+    for (value, wire) in [
+        (StockHistoryGroup::Sold, "sold"),
+        (StockHistoryGroup::Received, "received"),
+        (StockHistoryGroup::Returned, "returned"),
+        (StockHistoryGroup::Disposed, "disposed"),
+        (StockHistoryGroup::Transferred, "transferred"),
+        (StockHistoryGroup::Adjusted, "adjusted"),
+        (StockHistoryGroup::Stocktaken, "stocktaken"),
+        (StockHistoryGroup::Registered, "registered"),
     ] {
         assert_roundtrip(value, wire);
     }
@@ -268,6 +282,7 @@ fn test_request_enum_invalid_literals_are_rejected_req202_req203_req204_req303_r
     rejects!(SalesMode);
     rejects!(MovementType);
     rejects!(TransferDirection);
+    rejects!(StockHistoryGroup);
 
     #[derive(serde::Deserialize)]
     struct Query {

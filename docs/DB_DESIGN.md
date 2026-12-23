@@ -15,7 +15,7 @@ EJ の記録の文を持つ表（`ej_records`、D-121、migration v14）: [POS](
 `products.stock_quantity` は記録から求め直した写しで、書くのは BIZ の求め直しの関数だけ（D-051 の原則、D-118）。migration は棚卸しか Z004 の取込みを持つ DB では止まり（開発・試験 DB はリリースの前まで作り直してよい。D-123）、持たない DB では列と表を足して既存の movement の鍵を埋め、写しを求め直す（(a) の migration v9 で実装済み。SQL・CHECK / FK / index・故障注入の試験は 22 §19 のテスト）。
 
 > **現行スキーマの入口**: 今の表・列は下の「テーブル定義（詳細）」から `db-design/` の各文書、流れは [業務データフロー](diagrams/current-system.md)。図は [ER図（schema v12 の時点）](inventory_system_erd.html)（v13 より後の表・列は無い）。適用順序は `src-tauri/src/db/migration.rs` と `schema_v*.rs` を照合する。
-> **図と本文の位置付け**: 現行構造と完成形の将来設計を区別する。[図面監査](research/2026-09-16-diagram-audit.md) に、実装と設計の不一致・再検討事項を記録する。
+> **図と本文の位置付け**: 現行構造と完成形の将来設計を区別する。
 
 ---
 
@@ -157,7 +157,7 @@ jan_codeとfile_hash以外に、以下のインデックスを初期設定する
 - **チェックタイミング**: 棚卸し確定時、設定画面からの手動実行
 - **チェック方法**: 各商品について、記録（inventory_movements と stock_counts）から求め直した値と、products の写しの 4 項目（`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`）を突合する（[36](function-design/36-biz-integrity-check.md)。計数の無い商品では求め直しの値は `is_voided=0` の movement の和と同じ）
 - **差異発見時**: operation_logsに記録。画面に「在庫数に不整合があります」と警告表示。差異のある商品一覧を表示
-- **復旧方針**: 整合性の画面からの補正は、利用者に差異を提示し、保存している値を記録から求め直した値に合わせて補正する旨を確認する（文言正本は function-design/75-ui-integrity-check.md）。確定した場合のみ、写しを求め直しの結果（`recompute_stock`）へ直接更新する。inventory_movements への行追加はしない（挿入すると記録自体が変わり再チェックが収束しないため）。補正は同一TX内の integrity_fix 操作ログへ before/after 付きで必須記録する（BIZ-07-D2/D3、D-051、D-118）。例外は移行（migration v9 の手順 8、[22 §19](function-design/22-mnt-migration.md)）で、写しと記録の和の違う商品を同じ TX で直し、`trigger: migration` の integrity_fix 操作ログに残して、起動の後に整合性の画面で知らせる
+- **復旧方針**: 整合性の画面からの補正は、利用者に差異を提示し、保存している値を記録から求め直した値に合わせて補正する旨を確認する。確定した場合のみ、写しを求め直しの結果（`recompute_stock`）へ直接更新する。inventory_movements への行追加はしない（挿入すると記録自体が変わり再チェックが収束しないため）。補正は同一TX内の integrity_fix 操作ログへ before/after 付きで必須記録する（BIZ-07-D2/D3、D-051、D-118）。例外は移行（migration v9 の手順 8、[22 §19](function-design/22-mnt-migration.md)）で、写しと記録の和の違う商品を同じ TX で直し、`trigger: migration` の integrity_fix 操作ログに残して、起動の後に整合性の画面で知らせる
 
 ### ファイルパス保存方針（指摘#19対応）
 - receipt_image_path: アプリ管理下の相対パスで保存（例: images/receipts/2026-03-21_001.jpg）

@@ -2,7 +2,7 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D3）の BIZ の中心。旧 ADR（時点証拠）の版（`stock_revision`）の契約は置き換えた。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、`biz::stock_ledger`（`derive_stock`・`recompute_stock`。要再確認の理由は `same_date_movement`・`conflicting_counts` の 2 つ）、`apply_stock_change` の並びの鍵と `stock_after` の書き方、入出庫 4 業務の `stock_after`、業務日の形と暦の検査（`biz::inventory_service::common::validate_business_date`）、(a) の求め直しの範囲（下の該当の項目）。精算の窓（「精算 k」の行・理由 1〈`undetermined_settlement`〉・取り込み済みの精算の一覧の読取り）、求め直す商品の横断の表の Z004 の行、Z004 の新しい確定と取消は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で入った（Z004 の movement は `phase = 1`、業務日 = 精算日）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D3）の BIZ の中心。旧 ADR（時点証拠）の版（`stock_revision`）の契約は置き換えた。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、`biz::stock_ledger`（`derive_stock`・`recompute_stock`。要再確認の理由は `same_date_movement`・`conflicting_counts` の 2 つ）、`apply_stock_change` の並びの鍵と `stock_after` の書き方、入出庫 4 業務の `stock_after`、業務日の形と暦の検査（`biz::inventory_service::common::validate_business_date`）、(a) の求め直しの範囲（下の該当の項目）。精算の窓（「精算 k」の行・理由 1〈`undetermined_settlement`〉・取り込み済みの精算の一覧の読取り）、求め直す商品の横断の表の Z004 の行、Z004 の新しい確定と取消は b1 で入った（Z004 の movement は `phase = 1`、業務日 = 精算日）。
 
 - 求め直しの関数（新しい module `biz::stock_ledger`。シグネチャは下の「求め直しの関数のシグネチャ」）: `derive_stock`（読取りだけ。整合性の検査〈[36](36-biz-integrity-check.md)〉と完了の後の差〈[35](35-biz-stocktake-service.md)〉が使う）と、`recompute_stock`（`derive_stock` と同じ規則で求め、写し〈`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`〉を同じ TX で書く）。`DerivedStock` は `stock`（写しの値）、`range: Option<(i64, i64)>`（要再確認のときの最小と最大）、`recheck_reasons: Vec<RecheckReason>`（`undetermined_settlement` / `same_date_movement` / `conflicting_counts`。ADR D3 の理由 1〜3。(a) の enum は理由 2・3 の 2 つで、b1 が `undetermined_settlement` を足した）。中で、その商品の計数（`stock_counts`）と `is_voided=0` の movement と取り込み済みの精算の一覧（`csv_imports` の active の取込みID・`settlement_date`・`settlement_no`。取込みID は fresh な計数の判定の n を取込みのカーソルと比べて求めるのに使う。ADR D3）を読み、ADR D3 の窓の判定表で、効く計数・それに入っていない記録の和・決まらない記録・範囲を求める。写しを書くのは `recompute_stock` だけ（[21](21-io-inventory-repo.md) の `update_stock_quantity` を呼ぶのはこの関数 1 つ）。`phase=1` の movement（Z004）は、その `settlement_no` の精算として ADR D3 の判定表の「精算 k」の行で判定する（入出庫の行で判定しない）。
 - 求め直す商品は ADR の横断の表の「求め直す商品」の列（D2 の原理: 求め直しの入力が変わる TX は、その入力に依る全ての商品を求め直す）。Z004 の確定・取消は、計数を持つ全ての商品と、その取込みの売上か movement を持つ全ての商品を同じ TX で求め直す（[32](32-biz-csv-import-service.md)）。
@@ -136,7 +136,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 4. **トランザクション開始**（conn.transaction()）
 5. inventory_repo::insert_receiving_record(&tx, record) → record_id
 6. 各item: insert_receiving_item + apply_stock_change(receiving_date, None, +quantity, Receiving, ReceivingRecord, record_id)
-7. system_repo::insert_operation_log(operation_type="receiving_create")
+7. system_repo::insert_operation_log(operation_type="receiving_create")（`detail_json` は `record_type: "receiving_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
 9. ReceivingCreateResult の既存 field（record_id / created=true / idempotent_replay=false / stock_warnings）を構成する
 10. **COMMIT 後の原価差分検出（SPEC-PRV-D8）**
@@ -159,7 +159,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧設定の扱いを決め、下書きと確定の再送を商品の送信から分ける。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 1. [下書き](../db-design/transaction-tables.md) の保存と確定を分離する。手動保存と確定直前の下書き保存では業務記録・番号・在庫を作らない。確定は書込みロック下で版・状態・要求を照合して開始する。§12.8 の旧要求はそのまま。新しい確定は送信時の版と識別子、正規化した全行・順序・備考を含むヘッダ・確認集合で照合する。再送なら採番前に元の結果へ戻る。別内容の同じキーは拒否する。
-2. 保存した版を使って検証。原価・数量の途中の入力はこの時点で [共通規則](10-common-rules.md) に従って検査し、欠落を0で補わない。伝票日、問屋、取引先、既存商品、原価・数量・合計金額は §12.3 と同じ。既存品は再読込みし、廃番・欠落・単位変更は行を示して確認に戻す。番号から自動で追加・加算した行は、先頭ゼロを保った照合番号ごとに当時の唯一の有効な商品キーを保持する。繰り返し読んだ同じ根拠はまとめる。直前の加算を戻すと根拠も直前に戻る。[20](20-io-product-repo.md) の完全一致で再開時と確定の書込みロック下（今回の新商品登録前）に再照合し、同じ1件でなくなった行だけを確認に戻す。番号に対し手で選び直したらその自動選択の根拠を外して保存し直す。既存のキー・単位・廃番検査と新規行の別品確認は省かない。新規行に初期在庫を指定できない。実原価は入庫明細に、通常原価は商品に記録する。
+2. 保存した版を使って検証。原価・数量の途中の入力はこの時点で [共通規則](10-common-rules.md) に従って検査し、欠落を0で補わない。伝票日、問屋、取引先、既存商品、原価・数量・合計金額は §12.3 と同じ。既存品は再読込みし、廃番・欠落・単位変更・商品名の変更は行を示して確認に戻す。番号から自動で追加・加算した行は、先頭ゼロを保った照合番号ごとに当時の唯一の有効な商品キーを保持する。繰り返し読んだ同じ根拠はまとめる。直前の加算を戻すと根拠も直前に戻る。[20](20-io-product-repo.md) の完全一致で再開時と確定の書込みロック下（今回の新商品登録前）に再照合し、同じ1件でなくなった行だけを確認に戻す。番号に対し手で選び直したらその自動選択の根拠を外して保存し直す。既存のキー・単位・廃番検査と新規行の別品確認は省かない。新規行に初期在庫を指定できない。実原価は入庫明細に、通常原価は商品に記録する。
 3. [30 §4.2](30-biz-product-service.md) の一括登録を同じトランザクション内で実行し、行IDを確定商品キーへ解決する。既存行を含め、1商品1明細を検査する。新しい番号が必要なときだけ発番待ち・枯渇で伝票全体を止め、予約も残さず入力へ戻す。既存品だけの別伝票まで止めない。
 4. §12.3 の伝票・明細・在庫変動・ログを書き、確定結果と下書きの確定済みへの変更も同時に確定する。新しい確定のキーと旧方式の入庫キーの衝突を成功と取り違えない。途中で失敗すれば商品と番号を含め全体を戻す。計数などのない赤2玉と赤・青・緑各3玉なら、入庫3明細・計9玉、実原価が各300円なら税抜2,700円、現在庫は順に5・3・3。12日着の赤3玉を13日に5玉と数えた後で入力すれば、履歴は+3、現在庫は5。同日の既定計数で前後不明なら要再確認（D-118）。
 5. 成功後だけ原価差を調べ、再送では再提示しない。取消は [65](65-inventory-record-traceability.md) の D-163。入庫の移動を無効にして在庫を求め直し、商品・割当・履歴・元の確定結果を残す。古い確定を再送しても入庫は復活しない。正しい訂正は別の入庫で行う。
@@ -196,21 +196,21 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
 - stock_warnings: Vec<String>
 - stock_applied_lines: Vec<ReturnLineKey>（この保存で在庫を動かした明細の鍵。`product_code`・`direction` の昇順、重複なし。D-182 (4)）
 
-**ReturnLineKey構造体**（明細の鍵。手順 2 の検査で要求の中で一意）:
+**ReturnLineKey構造体**（明細の鍵。手順 0 の検査で要求の中で一意）:
 - product_code: String
 - direction: ReturnDirection
 
 **処理ステップ**:
-0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_return_request_shape` の中で `validate_business_date(&req.return_date)`。明細ごとの在庫の判定より前なので、movement を作らない明細だけの記録も同じ検査を通る
-1. **冪等性チェック**（create_receivingと同パターン）。冪等の再送（`idempotent_replay`。TX の前の一致と、`DuplicateKey` の後の一致の 2 か所）は、既存の記録の movement（`reference_type = return_record`、`reference_id = record_id`。`return_repo::get_return_record_detail` の movement の読取りと同じ）の商品コードと数量の符号（正 = "in"、負 = "out"）から `stock_applied_lines` を作る（答えは読まない）
-2. **バリデーション**: items空チェック、return_type と direction の組み合わせ検証、各item の quantity/product_code検証（値域は enum 型で検査済み）
+0. **形の検証**（`validate_return_request_shape`。DB を見ない。過去の不正な記録の再送も通さないよう、冪等性チェックと TX より前に行う）: items空チェック、return_type と direction の組み合わせ検証、各item の quantity検証（値域は enum 型で検査済み）、業務日の検査（`validate_business_date(&req.return_date)`。明細ごとの在庫の判定より前なので、movement を作らない明細だけの記録も同じ検査を通る）
    - return_type == "return": direction は全itemで "in" のみ許可する。1件以上の "in" item が必要
    - return_type == "exchange": "in" item と "out" item を少なくとも1件ずつ要求する
    - 同じ product_code + direction の item が 2 つ以上あれば拒む（63 UI-03-D11 の不変条件の最終防御。D-182 (3)。message は「明細{n}: 同じ商品・同じ方向の明細が既にあります」で、n は後から現れた item の番号。行の答えが同じでも違っても拒み、同じ商品の "in" と "out" は受ける）
    - 上記に違反した場合は BizError::ValidationFailed を返し、insert_return_record / insert_return_item / stock change は実行しない
-3. **request_fingerprint計算**
+1. **request_fingerprint計算**
    - ヘッダ行: "{return_type}|{return_date}"
    - item行: "{product_code}|{quantity}|{direction}|{register_processed}"（行の答え。D-182 (5)）
+2. **冪等性チェック**（create_receivingと同パターン）。冪等の再送（`idempotent_replay`。TX の前の一致と、`DuplicateKey` の後の一致の 2 か所）は、既存の記録の movement（`reference_type = return_record`、`reference_id = record_id`。`return_repo::get_return_record_detail` の movement の読取りと同じ）の商品コードと数量の符号（正 = "in"、負 = "out"）から `stock_applied_lines` を作る（答えは読まない）
+3. **商品の存在の検証**（DB を見る。無ければ BizError::NotFound）
 4. **TX開始**
 5. insert_return_record → record_id
 6. 各item:
@@ -220,11 +220,11 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
      - direction == "out" → apply_stock_change(return_date, None, -quantity, Return, ReturnRecord, record_id)
      - 動かした明細の鍵（product_code と direction）を `stock_applied_lines` に入れる
    - それ以外（レジでバーコードを読んで戻し、Z004 の取込みの確定がその商品の在庫を動かす明細）は在庫を動かさない（Z004 と二重に戻さない）
-7. **操作ログ**（`detail_json` は record_type・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
+7. **操作ログ**（`detail_json` は `record_type: "return_record"`・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
 8. **COMMIT**
 
 **明細ごとの反映元（D-182・D-188）**: 紙・ラベルか箱のバーコードをレジで読んだ連動品は、この保存でmovementを作らず、当日の締めで帰属できた負の行だけ在庫を戻す。交換の片側だけ読んだ場合も行別。boolから番号を推定しない。共有元JANの0/0・混在は32 §15.3–4。保存後にJAN・連動を変更した場合の保証外はD-148。履歴検索の販売番号は65 §65.4。
-- 行の鍵と一意性（D-182 (3)・(4)）: 結果を商品コードだけで返すと、同じ商品を戻りと渡しの両方に持つ交換で 2 行を見分けられないので、`product_code + direction` の鍵で返す。鍵が要求の中で一意であることは手順 2 の検査で保つ。冪等の再送は記録の movement の符号から同じ列を作るので、新規と再送の 2 経路で内容が同じになる。
+- 行の鍵と一意性（D-182 (3)・(4)）: 結果を商品コードだけで返すと、同じ商品を戻りと渡しの両方に持つ交換で 2 行を見分けられないので、`product_code + direction` の鍵で返す。鍵が要求の中で一意であることは手順 0 の検査で保つ。冪等の再送は記録の movement の符号から同じ列を作るので、新規と再送の 2 経路で内容が同じになる。
 - 理由・棄却案・受け入れた穴は D-148 と D-182。保存と Z004 の確定の間に `pos_stock_sync`・JAN を変えたときの食い違いは受け入れた穴（次の計数で直る）。
 
 **設計判断 — return_type と direction の業務不変条件**:
@@ -287,7 +287,7 @@ fn create_manual_sale(conn: &mut DbConnection, req: ManualSaleCreateRequest) -> 
    - insert_manual_sale_item
    - sales_repo::insert_sale_record(source="manual", quantity=+item.quantity[売上帳票視点], manual_sale_id=sale_id〈D-163。取消で売上の行を無効にするため〉)
    - apply_stock_change(sale_date, None, -quantity[在庫視点], SaleManual, ManualSale, sale_id)
-8. **操作ログ**(operation_type="manual_sale_create")
+8. **操作ログ**(operation_type="manual_sale_create")（`detail_json` は `record_type: "manual_sale"`・`record_id`（sale_id）・`item_count`・`warning_count`・`idempotency_key`）
 9. **COMMIT**
 10. ManualSaleCreateResult { sale_id, created: true, idempotent_replay: false, ... needs_confirmation: false }
 
@@ -337,7 +337,7 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 4. **TX開始**
 5. insert_disposal_record → record_id
 6. 各item: insert_disposal_item + apply_stock_change(disposal_date, None, -quantity, Disposal, DisposalRecord, record_id)
-7. **操作ログ**(operation_type="disposal_create")
+7. **操作ログ**(operation_type="disposal_create")（`detail_json` は `record_type: "disposal_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
 
 **enum 契約化（D-061 / D-064）**: `disposal_type` は generated enum 型で検査し、文字列比較 validation は退役した。正常値と DB CHECK 防御は不変。

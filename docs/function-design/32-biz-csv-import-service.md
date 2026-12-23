@@ -4,7 +4,7 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D4・D7・D11）の BIZ-03 の側。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で §15.3〜§15.5 の parse / commit / rollback を本節の契約に置き換えた。日報の束・売上の集計日・既存の active hash の拒否は変えない。旧 ADR（時点証拠）の資料の受領（`pos_import_sources`）・前後の分類（Before / After / Unknown）・全数読取り・要再確認 flag の表と 5 つの理由・売上と返品の相殺の判定・EJ の証拠の interface・準備照会（`get_pos_stock_readiness` と issue）・共有 JAN の file 全体の保留・取消の補償と保留・外部 probe 表は持たない（置き換えた。D-109 で `#[cfg(test)]` に置いた時点証拠の code は b1 で外した）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D4・D7・D11）の BIZ-03 の側。b1 で §15.3〜§15.5 の parse / commit / rollback を本節の契約に置き換えた。日報の束・売上の集計日・既存の active hash の拒否は変えない。旧 ADR（時点証拠）の資料の受領（`pos_import_sources`）・前後の分類（Before / After / Unknown）・全数読取り・要再確認 flag の表と 5 つの理由・売上と返品の相殺の判定・EJ の証拠の interface・準備照会（`get_pos_stock_readiness` と issue）・共有 JAN の file 全体の保留・取消の補償と保留・外部 probe 表は持たない（置き換えた。D-109 で `#[cfg(test)]` に置いた時点証拠の code は b1 で外した）。
 
 #### 精算の識別と並び（SPEC-STK-CNT-D4）
 
@@ -15,7 +15,7 @@
 | 1 | machine_no か settlement_no が無い・settlement_no が 10 進の整数でない（従来の形の file を含む）。10 進の整数は ASCII の数字だけで、値が 0 以上 `9007199254740991` 以下（JavaScript の安全な整数の範囲。精算回数と知らせの区間の端を wire の number で正確に運ぶため。2026-10-22、b1 の起票で決めた） | 精算回数の無い file は取り込めません。レジの SD の商品別の売上（Z004）を選んでください |
 | 2 | Z004 の取込み（取り消したもの〈rolled_back〉を含む）があり、その machine_no がこの file と違う | machine_no の違う active な取込みがある: レジの番号が前の精算と合いません。レジの入替・初期化を確かめてください。取り消した取込みとだけ違う: 取り消した取込みとレジの番号が合いません（取込みID: {id}、精算 {n}、取込み日: {imported_at}、レジ: {machine_no}。この file のレジ: {この file の machine_no}）。どちらが店のレジの資料かを確かめてください |
 | 3 | 同じ hash の active な取込みがある | （今の重複の拒否のまま） |
-| 4 | 同じ machine_no・settlement_no の active な取込みがあり、hash が違う | 同じ精算と思われる別の資料が既に取り込まれています（精算 {n}、取込みID: {id}）。{id} は [24](24-io-csv-import-repo.md) の同じ精算の active な取込みの一覧の先頭（id の昇順）。CMD は kind `import_error` のまま `CmdError.related_csv_import_id` に同じ id を入れ（[41](41-cmd-pos.md) §17.4）、画面はそこから CSV取込みの詳細へ進める（[55](55-ui-csv-import.md) UI-07-D18） |
+| 4 | 同じ machine_no・settlement_no の active な取込みがあり、hash が違う | 同じ精算と思われる別の資料が既に取り込まれています（精算 {n}、取込みID: {id}）。{id} は [24](24-io-csv-import-repo.md) の同じ精算の active な取込みの一覧の先頭（id の昇順）。CMD は kind `import_error` のまま `CmdError.related_csv_import_id` に同じ id を入れ（[41](41-cmd-pos.md) §17.4）、画面はそこから CSV取込みの詳細へ進める（55 UI-07-D18） |
 | 5 | active な取込みのうち、settlement_no がこの file より小さいのに精算日がこの file より後のもの、または settlement_no が大きいのに精算日が前のものがある | レジの日付か番号が前の精算と合いません。レジの時計か、レジの入替・初期化を確かめてください |
 
 - 順 3〜5 と下の知らせは、取り消した取込み（rolled_back）を比べる先にしない（誤った版を取り消して正しい版を取り込める。SPEC-STK-CNT-D7）。順 2 だけは取り消した取込みとも比べる（b1 の Plan Review round 3 の是正）: machine_no は版でなくレジを示し、誤った版も同じレジの資料なので D7 の取り込み直しを妨げない。active だけと比べると、全ての取込みを取り消した後に別のレジの file が通る（店のレジは 1 台の前提。ADR D1・D4。fresh な計数と完了の判定は、保存・完了の後の取込みを判定の n に数えないので〈ADR D3・D6〉通っても「k ≤ n」で黙って計数に入りはしないが、照合は残す。owner の決定〈repo 外の回答台帳 TD-388〉）。比べる先は [24](24-io-csv-import-repo.md) の「Z004 の取込みの machine_no の照合先」が返す 1 件（active を優先する）で、それが取り消した取込みのとき（machine_no の違う active な取込みが無いとき）は、拒否の文でその取込みを名指す（最初に別のレジの file を取り込んで取り消した DB では、店のレジの file がずっと順 2 で拒まれ、原因を名指さないと利用者に理由が分からない。D-127。照合は残し、照合の基準を入れ替える操作は持たない。2026-10-23、owner の決定〈repo 外の回答台帳 TD-388〉、b1 の Plan Review closure の是正）。順 5 は取り消した誤った版の精算日と比べると正しい精算を拒みうるので active だけと比べる。全てを取り消した後のレジの番号の戻りは順 5 が止めないが、fresh な計数の判定の n と完了の時点の精算の n は、保存・完了の後の取込みと取り消した取込みを数えないので（取込みのカーソル。ADR D3・D6、b1 の Plan Review closure〈Codex〉の是正）、戻った番号の精算は日付の判定に倒れる。
@@ -30,7 +30,7 @@
 - 結果（`ImportResult`）に、求め直しの後に要再確認になった商品の一覧（`recheck_targets`: この TX で求め直した商品のうち、求め直しの後に `stock_recheck=1` の商品。[40](40-cmd-product.md) の CountRecoveryTarget。`recount_reasons` 付き）と、上の知らせを足す。要再確認は取込みを止めない。
 - 売上・movementは§15.4で帰属できた品について作る。共有元JANの0/0は§15.3の期間で相殺の疑いを調べる。
 - **JANの誤登録を訂正したとき（D-188、TD-1356・1367、追加要件・未実装）**　現在の候補が1品でも、最初のプレビューより前に番号の持ち主が変わりうる。個別と SD 一括の両方で、訂正の影響を受ける番号と精算に限り、当時の候補を含めて確認する。番号の訂正だけで確定済みの売上を移さない。
-- 同じレジの同じ精算の系列で、[締めの画面](55-ui-csv-import.md#jan訂正後の締めの確認)で確認した商品別精算（Z004）を N とする。N を含むそれ以前の該当行は遅れて届いても確認対象。N より後だけ通常の判定に戻し、共有番号の選択と割当不一致の検査は保つ。未確認の間は現在の1候補だけでは自動で決めない。取込順、日報の精算番号、PCとレジの時計の比較、レジの枠を照合したことだけでは N を決めない。確認を保留しても無関係な行を取り込める。過去の未解決行は N を決めても解決しない。[再訂正・取消・復元の判定は検討中](../Plans.md#製品の未決判断)。
+- 同じレジの同じ精算の系列で、締めの画面で確認した商品別精算（Z004）を N とする。N を含むそれ以前の該当行は遅れて届いても確認対象。N より後だけ通常の判定に戻し、共有番号の選択と割当不一致の検査は保つ。未確認の間は現在の1候補だけでは自動で決めない。取込順、日報の精算番号、PCとレジの時計の比較、レジの枠を照合したことだけでは N を決めない。確認を保留しても無関係な行を取り込める。過去の未解決行は N を決めても解決しない。[再訂正・取消・復元の判定は検討中](../Plans.md#製品の未決判断)。
 - 売上が全くない精算も受け、売上・movementを作らず、§15.4の取込みヘッダ（精算の識別メタと表示用の精算日時）と該当する行エラーを保存する。精算順・計数の窓・欠けの判定に含める。
 - previewと確定で同じ候補検索を使う。生の数量・金額・単位・元行・候補集合と§15.2の `CachedSettlement` をtokenのcacheに保つ。
 - 数量（SPEC-UNIT-D8 の BIZ の換算のうち整数の数量の分。2026-10-22、b1 の起票で決めた）: 行の数量（IO-02 の整数）は、単独の品を解決、または共有行の1品を選択した後に在庫の数量へ換える。個数の単位はそのまま、長さの単位（`m`）は × 100 の cm（レジの数量 1 = 1 m、SPEC-UNIT-D4 の不変条件）。売上の `sale_records.quantity` も同じ在庫の数量で書く（日次・月次の集計の `length_cm` と手動販売の売上と同じ単位）。× 100 の後の絶対値が 1 明細の数量の上限（[共通規則](10-common-rules.md) の「入力の上限と安全な整数の範囲」の `9999999`）を越える行は、該当行の error（今の数量の上限の行の error と同じ文）にする。小数の数量（`quantity_hundredths`、整数でない個数の行の扱い）は [backlog](../backlog.md) の「単位の拡張の残りの申し送り」の P で、それまで今の parser の行の error のまま（黙って入らない）。
@@ -404,7 +404,7 @@ fn list_csv_imports(
 
 ### 15.6a get_csv_import_record
 
-**関数要求**: CSV取込み記録詳細を wire DTO として返す。[31-biz-inventory-service.md](31-biz-inventory-service.md) §12.6a 業務記録詳細 read 関数と同じ read-only パターンで、movements への source link 補完と NotFound 変換を BIZ が担う。CSV取込み詳細画面（`/csv-import/records/$importId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 / §65.5）用
+**関数要求**: CSV取込み記録詳細を wire DTO として返す。[31-biz-inventory-service.md](31-biz-inventory-service.md) §12.6a 業務記録詳細 read 関数と同じ read-only パターンで、movements への source link 補完と NotFound 変換を BIZ が担う。CSV取込み詳細画面（`/csv-import/records/$importId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）用
 
 **シグネチャ**:
 ```
@@ -433,7 +433,7 @@ file_hash は重複取込み判定の内部値であり operator 向け情報で
 
 ### 15.6b preview_rollback_csv_import（取消の前の読取り、BIZ-03-D2）
 
-取消（上の「計数の置き場と在庫の求め直しの契約」の取消、SPEC-STK-CNT-D7）と同じ本体を使う。取込みの結果の画面と CSV取込みの詳細の取消の確認（[55](55-ui-csv-import.md) UI-07-D18、[65](65-inventory-record-traceability.md) §65.5a）が、取り消す前に何が起きるかを名指すために読む。
+取消（上の「計数の置き場と在庫の求め直しの契約」の取消、SPEC-STK-CNT-D7）と同じ本体を使う。取込みの結果の画面と CSV取込みの詳細の取消の確認（55 UI-07-D18、[65](65-inventory-record-traceability.md) §65.5a）が、取り消す前に何が起きるかを名指すために読む。
 
 **関数要求**: 指定した取込みを取り消した後に、どの商品が要再確認か（取り消す前から要再確認の商品を含む）・取り込み直す精算の番号・記録の詳細の差異・ロス原価・参考の差が変わることがある完了した棚卸しを返す。何も書かない（売上・movement・写し・取込みの状態・操作ログ・preview の cache のどれも変えない）。
 
@@ -552,7 +552,7 @@ enum BizError {
 | 2026-08-16 | PR #79 | SPEC-SDI-D1〜D8: 同日別hashを追加取込みとし、全件summary、追加確認flag、TX内snapshot再検証、insert-only commit、per-import rollbackを正本化。 |
 | 2026-09-24 | ㉘ runtime ①（本 PR） | §15.0 現行buildの一時停止（SPEC-STOP-D1〜D3、BIZ-03 停止文言の正本）を追加。§15.4 / §15.5 は旧本体の記述と明記 |
 | 2026-10-17 | JAN の別名の design lane（D-122） | §15.3 手順 4 b に、ヒット0件の行で前の JAN の別名を引く段と、引き当ての規則を preview と確定の取り直しで共有する文を足した（proposed・未実装） |
-| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§15.0 の停止の節を外し、§15.2 の型（知らせ・`recheck_targets`）と §15.3〜§15.5 の手順を精算の識別・確定の取り直し・求め直しの新しい経路に置き換えた（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
+| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§15.0 の停止の節を外し、§15.2 の型（知らせ・`recheck_targets`）と §15.3〜§15.5 の手順を精算の識別・確定の取り直し・求め直しの新しい経路に置き換えた |
 | 2026-10-25 | z004-rollback-entry（PR #197） | §15.6b（BIZ-03-D2）を現行に（取消の本体を `apply_rollback` に切り出し、取消と preview が呼ぶ。完了した棚卸しの判定は BIZ-06 の共有の関数）。冒頭の表の順 4 の文に取込みID を足し、`BizError::SettlementConflict` で返す（§15.10）（[Plan Packet](../plans/2026-10-23-z004-rollback-entry.md)） |
 | 2026-11-19 | 仕様の見直しの POS の取込みの群、AI の調べ 2026-11-19、TD-774・814 | §15.2 の型に `CsvParseAndValidateRequest.today`・`ParseValidateResult.settlement` を足し、§15.3 の手順を実装の順（日付の検査と順 1 は parse の直後、順 2〜5 は 1 つの関数）に直した。全て 0 の file を拒む旧い行、停止中の理由、同日の snapshot の不一致で token を消す文、2026-08-01 の注記を外した。 |
 | 2026-12-02 | z004-sd-bulk-b（実装、PR #310） | 「SD の一括取込み」の proposed の注記を外し、一括の対象を 37 §37.10 手順 1 (b)（D-172）への参照で 1 文足した（本節の規則は変えない。[Plan Packet](../plans/2026-11-26-z004-sd-bulk-b.md)）。 |

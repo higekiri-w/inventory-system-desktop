@@ -6,7 +6,7 @@ superseded — 2026-10-16、[棚卸しの数と売上の前後を精算の並び
 
 置き換える前の Status: proposed — 2026-09-18、owner の「設計を任せる」を受けた Codex の統合案。2026-09-23 に owner 決定（2026-09-23 / 2026-09-24）と独立レビューを受けて改訂した。2026-09-25 に確定後評価額の求め方を 35 §20.5a（価格の基準数量と店の丸め、SPEC-STK-VAL-D1〜D6）へ寄せた。2026-10-11 に design lane「実測とPOS系列の対応を取得・保存する」の出力（[decision-log](../decision-log.md) D-116）として、D10（全数読取りの順で実測後を見分ける）と D5a（EJの区間の対応づけの骨・欠け・「前回」の候補。終端の対応づけを確定する条件は日次のEJ取込みのlaneの設計へ送った）を足し、D5 の外部前提を観測したものと観測していないものに分け、clear行の段を実物（D-103）に合わせた。改訂で外したものと理由、design lane が決めたことは[適用範囲の但し書き](#適用範囲の但し書き)、後続の実装 lane の担当は[㉘ への引継ぎ](#㉘-への引継ぎ)に置く。
 
-対象は REQ-205 / REQ-401。実装済みの契約ではない。㉗の Design Phase の出力として、[packet](../archive/plans/2026-09-16-stocktake-count-baseline.md) の D-D4 / D-D8 / D-D9 / D-D10 と、その派生する実装指示を置き換える案をここに集約する。D-D1〜D-D3 の snapshot 補正、商品ごとの即保存、売上と在庫の分離、確定済み評価額の非遡及は維持する。実装開始には source docs の詳細同期と独立 Plan Gate が必要。
+対象は REQ-205 / REQ-401。実装済みの契約ではない。㉗の Design Phase の出力として、packet の D-D4 / D-D8 / D-D9 / D-D10 と、その派生する実装指示を置き換える案をここに集約する。D-D1〜D-D3 の snapshot 補正、商品ごとの即保存、売上と在庫の分離、確定済み評価額の非遡及は維持する。実装開始には source docs の詳細同期と独立 Plan Gate が必要。
 
 ### 適用範囲の但し書き
 
@@ -522,7 +522,7 @@ PLU本番はEJの取得・欠落時の拒否・再実測による復旧まで実
 
 ## ㉘ への引継ぎ
 
-この節と[改訂のTest Design Matrix](../archive/plans/test-matrices/2026-09-23-stocktake-time-evidence-adr-revision.md)を、[㉗のpacket](../archive/plans/2026-09-16-stocktake-count-baseline.md)の「後続 runtime lane ㉘ への申し送り」と[㉗のMatrix](../archive/plans/test-matrices/2026-09-18-stocktake-time-evidence.md)の該当行より優先する。
+この節と改訂のTest Design Matrixを、㉗のpacketの「後続 runtime lane ㉘ への申し送り」と㉗のMatrixの該当行より優先する。
 
 順序: D4の在庫連動の有効化の拒否と `ej_unverified` の常時返却は、在庫連動付きのZ004業務commitを再開する㉘のlaneより遅れて入れない（同じlaneか、それより前のlaneで入れる）。
 
@@ -563,7 +563,6 @@ UIの文言: 相殺の確認待ち（EJ待ち）は、EJの取込み機能がな
 
 ## Evidence
 
-- [設計と検証の対応](../archive/plans/test-matrices/2026-09-18-stocktake-time-evidence.md)。実装テストの完了を表すものではない。
 - 設計モデル（repo の中の合成の probe。D-118 の runtime の b1 で撤去した）: 合成の数量だけで、受領順、競合、snapshot・取消、判定不能の通常適用と要再確認、売上と返品の相殺の判定（Z004どうしのスキャニングコードと名称の組の集合差による、対応が変わった名称の算出、名称が重なる行の候補の商品への局所化、連結成分ごとの合計の照合、Z004の受領記録による最初の区間・前回の未受領・欠番の後追い・受領済みの最小より小さい番号・settlement_noの戻りの見分け方、再評価の判定の順序、直前のZ004が未受領の間の登録の変化の再評価と確認待ちの対象の選択を含む）、legacyの取消の保留と通常の実測による解除を検算する。時刻区間の計算（境界の拡張と前後の分類）もモデルに残るが、本ADRの契約を検証するものではない（design lane〈D-116〉は時刻区間の合成モデルを採らず、レジの日時を区間の終端の候補の抽出にだけ使うと決めた。D5a）。D10の判定はこのモデルにまだ無く、D10を実装するruntime laneが足す。再評価で欠けを前回の証明より先に見る順（D5aの評価の順）も、このモデルにまだ無い。実POSの正しさやUI実装の代替証拠ではない。
 - 実コードの既存契約: [在庫変動共通処理](../../src-tauri/src/biz/inventory_service/common.rs)、[取込みcommit](../../src-tauri/src/biz/csv_import_service/commit.rs)、[取消](../../src-tauri/src/biz/csv_import_service/rollback.rs)、[棚卸し](../../src-tauri/src/biz/stocktake_service.rs)。新方式の実装はまだない。
 - 承認済みEJサンプルの構造所見: 分精度、取引一連番号、精算境界、取引ごとの点数、返品モード、同一名称の反復を確認済み。実値は本ADR・fixtureへ転記しない。訂正・取消の全形状、リセット系列、時計の実差・適用期間は本番有効化前の未検証事項。

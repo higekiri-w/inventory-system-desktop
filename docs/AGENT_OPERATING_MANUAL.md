@@ -42,7 +42,7 @@
 
 数値閾値（Final Review の本数）と review の段の終わり方は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) の「Review Rules」を参照し、本書には再掲しない。
 
-design lane は、製品の設計正本（`docs/function-design/`・`docs/db-design/`・`docs/SCREEN_DESIGN.md`・`docs/design-system/`・ADR）の変更を主目的とし、製品コードを変えない lane を指す。
+design lane は、製品の設計正本（`docs/function-design/`・`docs/db-design/`・ADR）の変更を主目的とし、製品コードを変えない lane を指す。
 
 ### 3.3 Capacity-degraded（役割担当の一時不能）
 
@@ -107,7 +107,7 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 1. 「事実確認」と「設計判断」を分離する。docs/ARCHITECTURE.md の POS Adapter Boundary に従い、実機 / PC ツール / 外部ファイルで確認した事実は adapter facts として記録し、BIZ/CMD/UI/DB の contract へ昇格する判断は Design Phase で行う。
 2. 調査項目は GitHub issue でバッチ管理する。各項目は L3 checklist 形式で、場所 / 操作 / 目視できる合格基準を必ず書く。
 3. 証跡は匿名化または形状のみを残す。実 JAN、実商品名、価格、店舗固有情報、実ファイルは repo に入れない。
-4. 結果は docs/plu-export-and-real-csv-verification.md 方式の状態列で source doc へ反映する。
+4. 結果は、確かめた項目ごとに状態（確認済み・未確認・食い違い）を付けて source doc へ反映する。
 5. adapter facts がアプリ core の contract に影響する場合は、同じ PR で source doc / decision-log へ昇格するか、後続 Design Phase の blocker として明記する。
 ```
 

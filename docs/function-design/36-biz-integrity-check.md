@@ -8,11 +8,11 @@
 
 - `run_integrity_check` は、各商品の写し（`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`）と、[31](31-biz-inventory-service.md) の `derive_stock`（`recompute_stock` と同じ規則で、写しを書かない読取りの関数）が求める値を比べ、違う商品を返す。写しは在庫を動かす全ての TX で求め直すので、違いは不具合か DB の外からの編集でだけ起きる。
 - 比べる項目は 4 つ（数 `stock_quantity`、印 `stock_recheck`、範囲 `stock_range_low`・`stock_range_high`）で、どれか 1 つでも違えば不一致とする。`IntegrityMismatch` は、写しの 4 項目（`copy`）と求めた 4 項目（`derived`）と、違う項目の一覧（`differing_fields`: `quantity` / `recheck` / `range` の generated enum）を持つ。数が同じで印や範囲だけ違う商品も一覧に出る（「差異なし」と出さない）。
-- `fix_integrity` は、違う商品について `recompute_stock` の結果を写しへ書く（movement を作らない）。`StockAdjustment` と同じ TX の `integrity_fix` 操作ログ（D-051 の Audit）は、4 項目の old / new を持つ。確認の操作は変えない。画面の表し方は [75](75-ui-integrity-check.md) の新契約。
+- `fix_integrity` は、違う商品について `recompute_stock` の結果を写しへ書く（movement を作らない）。`StockAdjustment` と同じ TX の `integrity_fix` 操作ログ（D-051 の Audit）は、4 項目の old / new を持つ。確認の操作は変えない。画面の表し方は 75 の新契約。
 - 計数は movement を作らないので、「SUM と一致」は計数のある商品では成り立たない。突合の相手を SUM にしない。
 - 整合性の補正を計数の証拠にしない（計数を作らない）。
-- 型の形（D-118 の runtime の (a)）: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（前の `old_stock`・`new_stock`・`adjustment` を置き換えた。差は持たず、画面は `before` → `after` を並べる。[75](75-ui-integrity-check.md) §75.6）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。key の無い記録済みの log（`old_stock`・`new_stock`・`adjustment` の形）は読み手がそのまま読む（[74](74-ui-operation-logs.md)）。
-- 移行の知らせ（ADR SPEC-STK-CNT-D10）: (a) の migration（[22 §19](22-mnt-migration.md)）が写しを直したときは、`integrity_fix` の操作ログの detail_json に `"trigger": "migration"` を足す（`fix_integrity` が書く行には `trigger` を書かない）。整合性の画面がこの行を読んで知らせる（[75](75-ui-integrity-check.md)）。
+- 型の形（D-118 の runtime の (a)）: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（前の `old_stock`・`new_stock`・`adjustment` を置き換えた。差は持たず、画面は `before` → `after` を並べる。75 §75.6）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。key の無い記録済みの log（`old_stock`・`new_stock`・`adjustment` の形）は読み手がそのまま読む（74）。
+- 移行の知らせ（ADR SPEC-STK-CNT-D10）: (a) の migration（[22 §19](22-mnt-migration.md)）が写しを直したときは、`integrity_fix` の操作ログの detail_json に `"trigger": "migration"` を足す（`fix_integrity` が書く行には `trigger` を書かない）。整合性の画面がこの行を読んで知らせる（75）。
 - 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す。自動付替えをしない。
 
 ### 21.1 モジュール構成
@@ -89,7 +89,7 @@ struct StockAdjustment {
 }
 ```
 
-単位と範囲（D-113）: `IntegrityMismatch` と `StockAdjustment` は `stock_unit: ProductStockUnit` を持ち（`find_all_stock_quantities` が写しの 4 項目と単位・名前を返す）、`integrity_fix` の detail_json の各 adjustment と、`integrity_check` の detail_json の各 mismatch にも `stock_unit` を書く（`integrity_check` の log の表示は今のまま）。差は保存しない（画面も差を出さず、保存している値 → 記録から求め直した値を並べる。[75](75-ui-integrity-check.md) §75.6）。`fix_integrity` は、求め直した在庫か範囲の端の絶対値が在庫の上限 `999999999` を越えれば、`recompute_stock` が写しを書く前に `ValidationFailed`（`在庫数が大きすぎます`）で補正の TX 全体を戻す（その商品を対象から外せば、ほかの商品は補正できる）。`run_integrity_check` の読取りは範囲で拒まない（上限の外の値は DB を直接書き換えたか壊れたときだけ。共通規則の「入力の上限と安全な整数の範囲」の (b)(d)(e)）。長さの商品の数量を m で出すため（[共通規則](10-common-rules.md) SPEC-UNIT-D3 の「表示する所」の表の 8・11・12 行目、SPEC-UNIT-D11）。
+単位と範囲（D-113）: `IntegrityMismatch` と `StockAdjustment` は `stock_unit: ProductStockUnit` を持ち（`find_all_stock_quantities` が写しの 4 項目と単位・名前を返す）、`integrity_fix` の detail_json の各 adjustment と、`integrity_check` の detail_json の各 mismatch にも `stock_unit` を書く（`integrity_check` の log の表示は今のまま）。差は保存しない（画面も差を出さず、保存している値 → 記録から求め直した値を並べる。75 §75.6）。`fix_integrity` は、求め直した在庫か範囲の端の絶対値が在庫の上限 `999999999` を越えれば、`recompute_stock` が写しを書く前に `ValidationFailed`（`在庫数が大きすぎます`）で補正の TX 全体を戻す（その商品を対象から外せば、ほかの商品は補正できる）。`run_integrity_check` の読取りは範囲で拒まない（上限の外の値は DB を直接書き換えたか壊れたときだけ。共通規則の「入力の上限と安全な整数の範囲」の (b)(d)(e)）。長さの商品の数量を m で出すため（[共通規則](10-common-rules.md) SPEC-UNIT-D3 の「表示する所」の表の 8・11・12 行目、SPEC-UNIT-D11）。
 
 ---
 

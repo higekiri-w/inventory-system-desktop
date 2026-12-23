@@ -14,9 +14,8 @@
 | 更新の前の版へ戻す管理者の手順（migration v8 以降） | [migration-recovery-runbook.md](migration-recovery-runbook.md)（正本は [22](function-design/22-mnt-migration.md) §16） |
 | アプリの MSI を作る・入れる・更新する・前の版へ戻す管理者の手順 | [msi-distribution-runbook.md](msi-distribution-runbook.md) |
 | 店の PC で本物のデータを入れ始める管理者の手順（初期投入） | [initial-load-runbook.md](initial-load-runbook.md) |
-| 初期投入の前に開発用の Windows で日報・月次の画面を受け入れる管理者の手順（導入前受入、関門 12） | [daily-monthly-acceptance-runbook.md](daily-monthly-acceptance-runbook.md) |
-| 現行のER・画面遷移・業務フローと設計点検 | [図面の入口](diagrams/current-system.md)、[図面監査](research/2026-09-16-diagram-audit.md) |
-| 表示・操作・日本語文言 | [SCREEN_DESIGN.md](SCREEN_DESIGN.md)、[design-system](design-system/README.md) |
+| 現行のER・業務フロー | [図面の入口](diagrams/current-system.md) |
+| 画面 | `src/ui/`、[UI_TECH_STACK.md](UI_TECH_STACK.md)、[D-200](decision-log.md) |
 | 環境構築 | [DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) |
 | 計画・実装・レビュー・完了手続き | [DEV_WORKFLOW.md](DEV_WORKFLOW.md)、[CI](ci.md) |
 | 実装後のPR状態・review/manual記録・merge保護 | [merge evidence](agent-guidance/merge-evidence.md) とhelper status |
@@ -25,7 +24,7 @@
 
 再開時は対象の現物と必要な状態を確認し、既に完了した工程を繰り返さない。未解決判断と未実施検証を引き継ぐ。
 
-旧引き継ぎ全文は [履歴snapshot](archive/harness-context/2026-09-14-PROJECT_HANDOFF.md) に保存した。そこにあるphaseや「次にやること」は記録当時の情報で、現在の指示ではない。この案内は参照先が変わるときに更新する。
+この案内は参照先が変わるときに更新する。
 
 ## 履歴境界（public snapshot）
 
@@ -35,4 +34,4 @@
 - 境界を越えた履歴参照が必要な場合は、public repository への push-capable remote を持たない履歴閲覧専用 clone を使う。private archive から旧 main ancestry を取得した後、`git replace --graft <public-init> <archive-main-head>` をローカルで再適用する
 - replace ref は clone や通常 push では共有されない。新しい履歴閲覧 clone と履歴閲覧用途の Windows 同期 clone では、役割分離を確認してから同じ手順を再適用する
 
-移行時の規範と更新手順は [PUBLIC_REPO_MIGRATION.md](PUBLIC_REPO_MIGRATION.md)。POSの過去の確認値は [移送前記録](archive/harness-context/2026-09-14-PROJECT_HANDOFF.md) に保存し、現在のadapter事実は [project-memory.md](project-memory.md) と [実機確認](plu-export-and-real-csv-verification.md) を参照する。
+移行時の規範と更新手順は [PUBLIC_REPO_MIGRATION.md](PUBLIC_REPO_MIGRATION.md)。現在のadapter事実は [project-memory.md](project-memory.md) を参照する。

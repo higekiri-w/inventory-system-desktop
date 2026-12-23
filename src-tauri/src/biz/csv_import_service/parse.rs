@@ -95,7 +95,7 @@ pub(super) fn check_settlement_rules(
         }));
     }
     // 順 4: 同じ精算の active な取込みで hash が違う（取り消した取込みは比べない）。
-    // 名指す取込みID は文と error の構造の両方に入れる（画面が詳細への link を出す。55 UI-07-D18）
+    // 名指す取込みID は文と error の構造の両方に入れる（画面が詳細を引けるようにする）
     if let Some((csv_import_id, _)) = sales_repo::find_active_imports_for_settlement(
         conn,
         &settlement.machine_no,

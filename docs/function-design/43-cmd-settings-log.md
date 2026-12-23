@@ -47,7 +47,7 @@ struct LogQuery {
 }
 ```
 
-`start_date` / `end_date` は [74-ui-operation-logs.md](74-ui-operation-logs.md) §74.4 の Design Phase で追加が確定した。既存呼び出し元は両方 `None` を渡すことで現行動作を完全維持する（生成 binding 再生成後、既存 Rust テスト・フロントエンド呼び出しはこの2フィールドを明示的に渡す必要がある）。
+`start_date` / `end_date` を使わない既存呼び出し元は両方 `None` を渡すことで現行動作を完全維持する（生成 binding 再生成後、既存 Rust テスト・フロントエンド呼び出しはこの2フィールドを明示的に渡す必要がある）。
 
 ```
 
@@ -110,7 +110,7 @@ fn update_setting(state: State<AppState>, request: UpdateSettingRequest) -> Resu
 fn list_logs(state: State<AppState>, query: LogQuery) -> Result<PaginatedResult<OperationLog>, CmdError>
 ```
 
-**処理**: CMD は `LogQuery` の型変換のみを行い、`biz::system_service::list_operation_logs(conn, &query)` を呼び出す（D-060 (b)/(c)）。日付 validation（ASCII strict 形式・実在暦日・範囲順序。[74-ui-operation-logs.md](74-ui-operation-logs.md) §74.4.2）は BIZ 層（BIZ-09）が所有し、条件・文言・field は移動前と不変とする。per_page の上限クランプ（200）は従来どおり IO 層（system_repo）が D-031 の `PAGINATION_MAX_PER_PAGE = 200` で実行し、レスポンスの per_page もクランプ後の値を返す。
+**処理**: CMD は `LogQuery` の型変換のみを行い、`biz::system_service::list_operation_logs(conn, &query)` を呼び出す（D-060 (b)/(c)）。日付 validation（ASCII strict 形式・実在暦日・範囲順序）は BIZ 層（BIZ-09）が所有し、条件・文言・field は移動前と不変とする。per_page の上限クランプ（200）は従来どおり IO 層（system_repo）が D-031 の `PAGINATION_MAX_PER_PAGE = 200` で実行し、レスポンスの per_page もクランプ後の値を返す。
 
 **エラーハンドリング（追加分、UI-11c-D2/D3）**: validation は BIZ 層（BIZ-09）が所有し、`BizError::ValidationFailed` を CMD が `From<BizError>` で変換して返す（D-060 (c)）。wire 契約（kind / message / field）は移動前と不変:
 - `start_date` / `end_date` が strict `YYYY-MM-DD` 形式でない、または実在しない暦日 → `CmdError { kind: "validation", message: "開始日・終了日はYYYY-MM-DD形式で入力してください" }`
@@ -129,9 +129,52 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 
 **処理**: `biz::system_service::list_distinct_operation_types(conn)` を呼び出して返す薄いラッパー（D-060 (b)）。フィルタ・ページングを持たない。
 
-**目的**: [74-ui-operation-logs.md](74-ui-operation-logs.md) §74.5 の operation_type filter 候補は、現在ページや現在の filter 済み結果から生成してはならない（Missing UI item 4）。保持中の operation_logs 全体から distinct な operation_type を返すことで、canonical registry（frontend 日本語ラベル辞書）と突き合わせる際の実在値ソースにする。
+**目的**: 画面が操作の種類で絞るときの候補にする。候補は、表示中のページや絞った結果からではなく、残っている操作ログの全体から作る。
 
-**非目的**: 日本語ラベル・カテゴリ分類は持たない（frontend `operation-type-labels.ts` の責務）。
+**非目的**: 日本語の名と分類は返さない。画面が次の一覧から引く。
+
+**操作の種類と日本語の名**: 並びは表の順にする。一覧に無い値は、消さずに「その他」の分類で値のまま見せる。新しい種類を書く PR は、同じ PR でこの表に足す。
+
+| カテゴリ | operation_type | 日本語ラベル |
+|---|---|---|
+| 商品管理 | `product_create` | 商品登録 |
+| 商品管理 | `product_update` | 商品修正 |
+| 商品管理 | `product_discontinue` | 廃番切替 |
+| 商品管理 | `product_import` | 商品一括インポート |
+| 商品管理 | `product_price_revise` | 一括価格改定 |
+| 商品管理 | `product_bulk_plu_target` | PLU 対象一括切替 |
+| 取引先管理 | `supplier_rename` | 取引先の改名 |
+| 取引先管理 | `supplier_merge` | 取引先の統合 |
+| 入出庫 | `receiving_draft_delete` | 入庫下書きの削除（D-191） |
+| 入出庫 | `receiving_draft_restore` | 入庫下書きの復帰（D-191） |
+| 入出庫 | `receiving_create` | 入庫記録 |
+| 入出庫 | `return_create` | 返品・交換記録 |
+| 入出庫 | `manual_sale_create` | 手動販売出庫記録 |
+| 入出庫 | `disposal_create` | 廃棄・破損記録 |
+| 入出庫 | `transfer_create` | 詰め替え・切り分け記録（D-143） |
+| 入出庫 | `inventory_record_cancel` | 入出庫記録の取消（D-163） |
+| 売上データ取込み | `csv_import` | 売上データ取込み |
+| 売上データ取込み | `csv_import_failed` | 売上データ取込み失敗 |
+| 売上データ取込み | `csv_import_parse_failed` | 売上データ解析失敗 |
+| 売上データ取込み | `csv_rollback` | 売上データ取込み取消 |
+| 売上データ取込み | `daily_report_import` | 日報取込み |
+| 売上データ取込み | `daily_report_import_failed` | 日報取込み失敗 |
+| 売上データ取込み | `daily_report_parse_failed` | 日報解析失敗 |
+| 売上データ取込み | `daily_report_rollback` | 日報取込み取消 |
+| 売上データ取込み | `ej_import` | レシートの控え（EJ）の取込み |
+| 棚卸し | `stocktake_start` | 棚卸し開始 |
+| 棚卸し | `stocktake_complete` | 棚卸し確定 |
+| PLU書出し | `plu_export` | PLU書出し |
+| PLU書出し | `plu_register_snapshot_import` | PLU 登録状態の取込み |
+| 整合性検証 | `integrity_check` | 整合性チェック実行 |
+| 整合性検証 | `integrity_fix` | 整合性補正 |
+| システム管理 | `backup_create` | バックアップ作成 |
+| システム管理 | `backup_restore` | バックアップ復元 |
+| システム管理 | `log_cleanup` | 操作ログ自動削除 |
+
+**元の業務記録**: 入庫・返品と交換・手動販売・廃棄・振替の記録と、その取消の 6 種（`receiving_create`・`return_create`・`manual_sale_create`・`disposal_create`・`transfer_create`・`inventory_record_cancel`）は、`detail_json` に `record_type` と、その記録の主キーの `record_id` を必ず持つ（[31](31-biz-inventory-service.md) の各手順）。`record_type` は `receiving_record`・`return_record`・`manual_sale`・`disposal_record`・`transfer_record` のどれか。画面が元の記録へ進めるのは、`record_type` がこの 5 つのどれかで、`record_id` が正の整数（JavaScript の安全な整数）のときだけにする。ほかの key から推し量らない。前の版の行には、この 2 つが無いことがある。入庫の下書きの 2 種は、対象の下書きの ID（`draft_id`）だけを持ち、入力の本文は残さない（D-191）。
+
+`integrity_fix` の `detail_json` は、在庫の補正の唯一の記録になる（補正は在庫の動きに行を残さない。D-051）。
 
 ---
 
@@ -416,4 +459,4 @@ UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchご�
 
 #### 43.12.1 REQ-902/REQ-905 traceability 是正（UI-11c-D12）
 
-`list_logs` のpagination / operation_type filter / invalid page変換を検証する3テストは、実体がREQ-902（ログ管理）であるため、UI-11c実装PRで関数名・コメントを`req905`から`req902`へ是正済み。現行実名は上表の`test_list_logs_req902_pagination` / `test_list_logs_req902_filter` / `test_list_logs_req902_invalid_page_to_cmderror`である。根拠は [74-ui-operation-logs.md](74-ui-operation-logs.md) §74.2 UI-11c-D12 および `docs/decision-log.md` D-036を参照。
+`list_logs` のpagination / operation_type filter / invalid page変換を検証する3テストは、実体がREQ-902（ログ管理）であるため、UI-11c実装PRで関数名・コメントを`req905`から`req902`へ是正済み。現行実名は上表の`test_list_logs_req902_pagination` / `test_list_logs_req902_filter` / `test_list_logs_req902_invalid_page_to_cmderror`である。根拠は UI-11c-D12 および `docs/decision-log.md` D-036を参照。

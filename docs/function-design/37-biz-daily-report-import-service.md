@@ -271,7 +271,7 @@ fn commit_daily_report_import(
    - AlreadyImported → `BizError::IdempotencyConflict`。
    - NoDuplicate は `additional_import_confirmed=false`、AdditionalImportConfirmationRequired は `true` のみ許可し、不一致は `BizError::ValidationFailed`。
 2a. **BIZ-08-D6** の再検査: `sd_source_files` が空でない（SD の経路）のに `settlement_no` が `None` なら、写しを書かず DB を変えずに §37.3 手順 4 と同じ文の `BizError::ImportError` を返す（preview を経ずに作られた cache でも通さない。DB の状態に依らない検査なので、写しを書く手順 2b と TX の前に置く）。
-2b. **BIZ-08-D5**: `sd_source_files` が空でなければ、TX の前に 3 本の写しを IO-10 `save_pos_source_copy(app_data_dir, sd_relative_path, bytes)` で書く（[29 §29.8](29-io-daily-report-parser.md#298-io-10-sd-から読んだ原本の写しの保存d-111)）。1 本でも失敗したら DB を変えずに `BizError::SourceCopyFailed(std::io::ErrorKind)` を返す（BIZ-08 が `BizError`〈`src-tauri/src/biz/mod.rs`〉に足す variant。wire に出さない。CMD-12 は 45 §45.7 で `CmdError` の kind `internal`・固定の文 `SD から読んだファイルの写しを PC に保存できなかったため、取り込みませんでした。PC の空き容量を確かめて、もう一度取り込んでください。` に変える。`import_error` にしないのは、UI が `import_error` を最初へ戻す扱い〈`src/features/daily-report-import/hooks/useDailyReportImportFlow.ts` の `decideRecoverTo`〉にしているため。preview token は CMD の cache に残り〈45 §45.4 手順 7〉、UI は preview に戻って同じ token で再試行できる〈55 の日報取込みの利用者フローの手順 2〉。診断 WARN に io error の種類を記録）。書けた写しの相対 path を手順 6 の `source_files_json` に入れる。
+2b. **BIZ-08-D5**: `sd_source_files` が空でなければ、TX の前に 3 本の写しを IO-10 `save_pos_source_copy(app_data_dir, sd_relative_path, bytes)` で書く（[29 §29.8](29-io-daily-report-parser.md#298-io-10-sd-から読んだ原本の写しの保存d-111)）。1 本でも失敗したら DB を変えずに `BizError::SourceCopyFailed(std::io::ErrorKind)` を返す（BIZ-08 が `BizError`〈`src-tauri/src/biz/mod.rs`〉に足す variant。wire に出さない。CMD-12 は 45 §45.7 で `CmdError` の kind `internal`・固定の文 `SD から読んだファイルの写しを PC に保存できなかったため、取り込みませんでした。PC の空き容量を確かめて、もう一度取り込んでください。` に変える。`import_error` にしないのは、最初からやり直す失敗と分けるため。preview token は CMD の cache に残り〈45 §45.4 手順 7〉、同じ token で再試行できる。診断 WARN に io error の種類を記録）。書けた写しの相対 path を手順 6 の `source_files_json` に入れる。
 3. トランザクション開始。
 4. TX内で `bundle_hash` のactive一致を最初に再検査する。一致があれば `BizError::IdempotencyConflict` として副作用なしで止める。
 4a. TX内で BIZ-08-D4 の照合（同じ `report_date`・同じ `settlement_no`・別 `bundle_hash` の `completed`、24 §14.18a `find_same_settlement_daily_report_import`）を再検査する。`settlement_no` が `None` なら照合しない。一致があれば副作用なしで §37.3 手順 8 と同じ文の `BizError::ImportError` を返す。
@@ -326,7 +326,7 @@ fn list_daily_report_imports(
 ) -> Result<PaginatedResult<DailyReportImportRow>, BizError>
 ```
 
-**出力**（UI-07-D19）: IO-01 の `list_daily_report_imports`（[24](24-io-csv-import-repo.md) §14.20）の行を `DailyReportImportRow`（§37.2）に写す。`source_filenames` は `source_files_json` の各要素の `filename` を並びのまま取り出す（§37.3 の同じ日の取込みの要約〈`SameDateDailyReportImportSummary.source_filenames`〉と同じ関数を使い、規則を 2 つ持たない。`sd_relative_path`・`copy_path` 等のほかの key は読まない）。`source_files_json` を読めない行があれば、その文の `BizError::ImportError`（「既存日報のファイル情報を読み取れません」）で一覧全体を失敗にする（空の名前にして黙って通さない。行は本アプリだけが書くので、読めないのは壊れた DB のとき）。`settlement_no` は IO の行の値をそのまま写す（owner の決定 2026-11-03、repo 外の回答台帳 TD-590: 同じ日の取込みのうち BIZ-08-D4 の「前の取込み」〈同じ対象日・同じ精算回数〉を一覧の行から見分ける）。`bundle_hash`・`source_files_json`・`source_adapter`・`note` は返さない（UI が使わない内部の値。「日報の取込みの記録」〈[55](55-ui-csv-import.md) §55.12〉が使う値だけにする）。
+**出力**（UI-07-D19）: IO-01 の `list_daily_report_imports`（[24](24-io-csv-import-repo.md) §14.20）の行を `DailyReportImportRow`（§37.2）に写す。`source_filenames` は `source_files_json` の各要素の `filename` を並びのまま取り出す（§37.3 の同じ日の取込みの要約〈`SameDateDailyReportImportSummary.source_filenames`〉と同じ関数を使い、規則を 2 つ持たない。`sd_relative_path`・`copy_path` 等のほかの key は読まない）。`source_files_json` を読めない行があれば、その文の `BizError::ImportError`（「既存日報のファイル情報を読み取れません」）で一覧全体を失敗にする（空の名前にして黙って通さない。行は本アプリだけが書くので、読めないのは壊れた DB のとき）。`settlement_no` は IO の行の値をそのまま写す（owner の決定 2026-11-03、repo 外の回答台帳 TD-590: 同じ日の取込みのうち BIZ-08-D4 の「前の取込み」〈同じ対象日・同じ精算回数〉を一覧の行から見分ける）。`bundle_hash`・`source_files_json`・`source_adapter`・`note` は返さない（UI が使わない内部の値。「日報の取込みの記録」〈55 §55.12〉が使う値だけにする）。
 
 **検索条件**:
 - page / per_page
@@ -609,7 +609,7 @@ enum RegisterSdBulkOutcome {
 
 取込み（`plan_ej_records`・`import_ej_records`、手順 1〜5）は (A-1) の runtime（`src-tauri/src/biz/daily_report_import_service/ej.rs`）で実装した。閲覧（`list_ej_records`・`find_ej_records_by_no`・`get_ej_record`、下の「処理ステップ（閲覧）」と UI-09c）は (A-2) の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`、同じ `ej.rs`）で実装した。
 
-**関数要求**: EJ の file（SD の `XZ` 直下・`XZ_BKUP`、または利用者が選んだ file）を IO-08 `parse_ej` で記録に分け、まだ保存していない記録の文を `ej_records`（[pos-tables](../db-design/pos-tables.md) の「SD の一括取込みと EJ の控えの契約」）に保存する。保存した記録を日付と記録の番号で引き、レシートの控えとして見せる（UI-09c、[SCREEN_DESIGN](../SCREEN_DESIGN.md) の「レシートの控え画面」）。EJ は在庫に使わない（ADR SPEC-STK-CNT-D11）。
+**関数要求**: EJ の file（SD の `XZ` 直下・`XZ_BKUP`、または利用者が選んだ file）を IO-08 `parse_ej` で記録に分け、まだ保存していない記録の文を `ej_records`（[pos-tables](../db-design/pos-tables.md) の「SD の一括取込みと EJ の控えの契約」）に保存する。保存した記録を日付と記録の番号で引き、レシートの控えとして見せる（UI-09c、SCREEN_DESIGN の「レシートの控え画面」）。EJ は在庫に使わない（ADR SPEC-STK-CNT-D11）。
 
 **シグネチャ**:
 
@@ -717,7 +717,7 @@ struct EjRecordDetail {
    - (a) conflict: 1 つの file の記録（保留した記録を含む）に同じ鍵が 2 回以上ある（文が同じでも。観測の外で、IO-08 の構造所見では番号は記録ごとに +1）。または同じ鍵の比べる記録どうしの文が違う（同じ呼出しの別の file。`XZ` と `XZ_BKUP` 等）。または比べる記録の文が保存済みの文と違う。どの記録も保存せず、保存済みも上書きしない。`EjConflict.saved` はその鍵の保存済みがあるか。診断 WARN に番号だけを記録する（文を載せない）。
    - (b) 済み: 比べる記録（同じ文は 1 つにまとめる）の文が保存済みの文と同じ。または比べる記録が無く、保留した記録の文が保存済みの文と同じ。
    - (c) 新: 比べる記録があり、保存済みが無い。その文（同じ文が 2 つの file にあっても 1 つ）を `new_records` に入れ、その記録を持つ file を `files_with_new` に入れる。同じ鍵の保留した記録は使わない（書きかけの版が完全な版を conflict にしない）。
-   - (d) 保留: 比べる記録が無く、保留した記録だけがあり、保存済みが無いか保存済みと文が違う。保存しない。保存済みと文が違っても conflict にしない（書きかけと完全な記録の違いかもしれない）。保留は記録を捨てることではなく、次の読取り（SD の scan でも手で選んだ file でも）でその記録はもう一度手順 1〜3 を通る: file が伸びて最後の記録でなくなるか（`XZ` 直下の EJ には普段、次の締めの記録が足される。29 §29.7.2 の SD-09）、移された連番つきの file で読めば、比べる記録として (a)〜(c) で決まる。店の操作は要らない（利用者向けの文は [55](55-ui-csv-import.md) UI-07-D17）。
+   - (d) 保留: 比べる記録が無く、保留した記録だけがあり、保存済みが無いか保存済みと文が違う。保存しない。保存済みと文が違っても conflict にしない（書きかけと完全な記録の違いかもしれない）。保留は記録を捨てることではなく、次の読取り（SD の scan でも手で選んだ file でも）でその記録はもう一度手順 1〜3 を通る: file が伸びて最後の記録でなくなるか（`XZ` 直下の EJ には普段、次の締めの記録が足される。29 §29.7.2 の SD-09）、移された連番つきの file で読めば、比べる記録として (a)〜(c) で決まる。店の操作は要らない（利用者向けの文は 55 UI-07-D17）。
    - 数: `already_count`・`conflict_count`・`held_count` はそれぞれ (b)・(a)・(d) の鍵の数（記録の数でない。同じ記録が 2 つの file にあっても 1）。
 4. 保存（`import_ej_records` だけ。入力: 手順 3 の結果。出力: 入れた記録）。`files_with_new` の file のうち `sd_relative_path` が `Some` のものを、IO-10 `save_pos_source_copy` で TX の前に書く。1 本でも失敗したら DB を変えずに `BizError::SourceCopyFailed` を返す（BIZ-08-D5 と同じ。手で選んだ file は写さない）。TX を始め、手順 3 を TX の中の保存済みの文でやり直し（plan の後に別の取込みが入った場合）、(c) の記録を 24 §14.25 `insert_ej_record` で入れて COMMIT。保存済みは増えるだけ（insert-only）なので、やり直しで鍵が (c) へ移ることは無く、写しの無い記録は入らない。COMMIT の前の失敗は ROLLBACK で何も入れず `DatabaseError` を返す（写しは残るが同じ bytes の写しで害は無い）。
 5. 結果の数と名指し（出力: `EjImportResult`）。`inserted_count` は入れた記録の数、`already_count`・`conflict_count`・`held_count` は手順 4 の TX の中の値、`conflicts` は (a) の鍵を 4 桁の欄・番号の昇順に先頭 100 件（`conflict_count` は全件の数）、`unreadable_files` は手順 1 の名前。操作ログ `ej_import` を best-effort で書く（件数だけ。番号・文・file 名を載せない）。欠けを 24 §14.25 `list_ej_number_gaps` で求めて `gaps` に入れる。COMMIT の後のこの読取りが失敗しても取込みは失敗にせず、`gaps` を空にして診断 WARN を記録する（保存は済んでいる。控えの画面を開くと求め直して出す〈UI-09c-D5〉）。

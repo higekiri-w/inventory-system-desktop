@@ -478,7 +478,7 @@ mod tests {
         numeric_row["instore_code"] = 2402000010016_i64.into();
         assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
 
-        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null、
+        // 復元の欠落品: 画面が保存し直す JSON（43 §43.9）と同じ形で、元JAN の先頭の 0 と null、
         // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
         let missing = serde_json::json!([
             { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,

@@ -32,7 +32,7 @@
 | REQ-210 | 仕入れた品を別の商品に詰め替え・切り分けた在庫の動きを記録できること | UI-16, UI-16b, BIZ-02 | Design Phase 補足 2026-10-27（D-143） | required |
 | REQ-301 | 商品別の在庫数を照会できること | UI-00, UI-06a | 要求仕様書 v2.1 | required |
 | REQ-302 | 在庫切れ・在庫少の商品を一覧表示できること | UI-00, UI-06b | 要求仕様書 v2.1 | required |
-| REQ-303 | 商品ごとの在庫変動履歴を時系列で参照できること | UI-06c, BIZ-02 | 要求仕様書 v2.1 | required |
+| REQ-303 | 在庫変動履歴を、商品ごとにも全商品でも時系列で参照できること | UI-06c, BIZ-02 | 要求仕様書 v2.1 + owner 決定 2026-12-23（台帳 TD-1748） | required |
 | REQ-401 | 旧レジの売上データの取込み（日報は Z001/Z002/Z005、商品別は Z004） | UI-07, IO-07, BIZ-08, CMD-12, BIZ-03 | 要求仕様書 v2.1 + D-022 + D-025 | required |
 | REQ-402 | 商品マスタからPLU登録用データを生成し、永続 memory No. でレジに書き出せること | UI-08, BIZ-04 | 要求仕様書 v2.1 + D-072 | required |
 | REQ-403 | POS CSVの部門別集計とシステムの売上記録を突合し、整合性を検証できること | 未割当（UI-13/REQ-904とは別） | owner 保管原典 | deferred |
@@ -67,7 +67,7 @@
 - 開発拡張 ID（REQ-700, REQ-901〜908）は owner 保管原典の ID 集合には含まれない。REQ-907 は D-072 の design-first 契約として追加し、D-117 で解放・bulk onboarding・段階移行状態を外した（runtime は PLU の書出しの見直しの lane で入れた。D-168）。REQ-908 は D-121 のレシートの控え（UI-09c）の runtime（Plan Packet `docs/plans/2026-11-24-ej-receipts-a2.md`）で採番した。
 - Design Phase 補足 ID（REQ-106 / REQ-107 / REQ-108 / REQ-206〜210）は既存要求の実装・聞き取りで露出した横断要件である。
 - REQ-107 は取引先管理の実装により `coverage=required` とする。
-- REQ-108 は翌年の仕入れを評価額から外す lane（D-178）で足した。owner の原典の ID 集合との差集合を持つ requirements-coverage には入れず、78・テストの REQ-108・生成の traceability で追う。
+- REQ-108 は翌年の仕入れを評価額から外す lane（D-178）で足した。owner の原典の ID 集合との差集合を持つ requirements-coverage には入れず、30 §4.7.7・テストの REQ-108・生成の traceability で追う。
 - REQ-208 は入出庫の記録の取消の実装（D-163）により `coverage=required` とする（訂正は取り消してから入れ直す。65 TRACE-D5）。
 - REQ-106 / REQ-209 は価格改定支援の設計契約（SPEC-PRV-D11）として `coverage=required` とする。
 - REQ-403 と SP-403 は旧レジとの部門別照合。二つの集計を突き合わせる必要がなくなるまで deferred を保つ。在庫の整合性（REQ-904）は残す。

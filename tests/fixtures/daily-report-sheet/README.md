@@ -1,12 +1,12 @@
 # 日報の紙（印刷）の L3 の合成 fixture
 
-日報の紙の runtime（[Plan Packet](../../../docs/plans/2026-10-27-daily-report-sheet-runtime.md) の S7、[Test Design Matrix](../../../docs/plans/test-matrices/2026-10-27-daily-report-sheet-runtime.md) の Manual）の Windows L3 の入力物です。
+日報の紙の runtime（[Plan Packet](../../../docs/plans/2026-10-27-daily-report-sheet-runtime.md) の S7）の Windows L3 の入力物です。
 
 すべて合成の値です。実店舗の CSV 本文・売上・商品名・JAN・部門名を含みません。名称は `項目03`・`支払A`・`部門01`・`合成P01` のような合成の語で、`その他小物` は作り直した空の DB にある初期の部門（`src-tauri/src/db/schema_v1.rs` の `departments`）の名前です。全て CP932・CRLF です。
 
 ## 取り込む順
 
-作り直した空の DB で、次の順に取り込みます（Matrix の Manual の (1)〜(6)。owner は商品の一括 import と売上データ取込みの画面で file を選ぶだけで、DB へ直接書きません）。
+作り直した空の DB で、次の順に取り込みます（owner は商品の一括 import と売上データ取込みの画面で file を選ぶだけで、DB へ直接書きません）。
 
 1. 商品の一括 import で `products-sheet.csv`
 2. 売上データ取込みの日報で `tests/fixtures/daily-report-z001/` の `2026-03-24` の 2 束（`_0001` → `_0002`。2 束目は「追加で取り込む」）

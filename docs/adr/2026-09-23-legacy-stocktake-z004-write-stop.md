@@ -2,9 +2,9 @@
 
 ## Status
 
-superseded — 2026-10-23、D-118 の runtime の b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で 5 つの入口を一度に外し（SPEC-STOP-D6）、旧本体と停止の文言・定数・画面の案内を撤去した。置き換えた先は [棚卸しの数の置き場と在庫の求め直しの ADR](2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D12 の b1）。以下は accepted の時点の記録。
+superseded — 2026-10-23、D-118 の runtime の b1 で 5 つの入口を一度に外し（SPEC-STOP-D6）、旧本体と停止の文言・定数・画面の案内を撤去した。置き換えた先は [棚卸しの数の置き場と在庫の求め直しの ADR](2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D12 の b1）。以下は accepted の時点の記録。
 
-accepted（当時） — 2026-09-24、㉘ runtime ①（packet `docs/archive/plans/2026-09-23-legacy-stocktake-z004-write-stop.md`）。owner 決定 2026-09-22（㉘ runtime の最初の lane = 既存の危険な操作の停止と再現 fixture）。
+accepted（当時） — 2026-09-24、㉘ runtime ①。owner 決定 2026-09-22（㉘ runtime の最初の lane = 既存の危険な操作の停止と再現 fixture）。
 
 対象は REQ-205 / REQ-401。停止は現行 build に固定し、⑤（一括切替）で本 ADR を superseded にして解除する。
 
@@ -12,7 +12,7 @@ accepted（当時） — 2026-09-24、㉘ runtime ①（packet `docs/archive/pla
 
 ## Context
 
-現行の棚卸し確定は、保存済みの実カウントへ在庫を上書きする。カウント後の入出庫があると、その増減を打ち消す（[STK-1](../research/2026-09-16-diagram-audit.md#stk-1-カウント後の入出庫を棚卸し確定が打ち消す)）。Z004 の業務 commit は、棚卸しに含まれた過去の販売を後から再び減算する（[STK-2](../research/2026-09-16-diagram-audit.md#stk-2-棚卸し確定後に届く過去販売を二重に減算する)）。取消は、その二重減算を戻す経路の一部である。どちらも合成 DB で再現済みである（[XFA-T1 / XFA-T2](../diagrams/cross-feature-verification.md#実行結果)）。
+現行の棚卸し確定は、保存済みの実カウントへ在庫を上書きする。カウント後の入出庫があると、その増減を打ち消す（STK-1）。Z004 の業務 commit は、棚卸しに含まれた過去の販売を後から再び減算する（STK-2）。取消は、その二重減算を戻す経路の一部である。どちらも合成 DB で再現済みである（[XFA-T1 / XFA-T2](../diagrams/cross-feature-verification.md#実行結果)）。
 
 正しい計数・完了・取込み・取消は[棚卸しの数の置き場と在庫の求め直しの ADR](2026-10-16-stocktake-count-placement.md)（2026-10-16 の改訂。それより前は[時点証拠 ADR](2026-09-18-stocktake-time-evidence.md) の ② 〜 ④）で実装し、⑤ で一括して切り替える。それまでの間、現行の入口を使うと在庫・売上を誤らせる。店は未導入で本番 DB が無いため、停止が効くのは開発・demo・試験 DB である。
 
@@ -34,7 +34,7 @@ BIZ-06 は `BizError::ValidationFailed(<BIZ-06 停止文言>)`、BIZ-03 は `Biz
 
 ### SPEC-STOP-D4: 画面は案内を出し、書く入口を無効にする
 
-停止状態は画面ごとの定数 1 つが所有し、画面 component はそれを既定値にする prop で受ける（既存の flow test は停止 off を渡して維持する）。停止中は warning の Alert（icon + 見出し + 本文）を出し、書く操作の入口を無効化する。閲覧・絞り込み・プレビュー・他タブは無効化しない。画面の定数は安全の根拠にしない（backend が D1 で独立に拒否する）。案内の文言は [73 §73.15](../function-design/73-ui-stocktake.md#7315-現行buildの一時停止)（棚卸し画面）と [55 §55.0](../function-design/55-ui-csv-import.md#現行buildの一時停止)（Z004 タブ）を正本とする。
+停止状態は画面ごとの定数 1 つが所有し、画面 component はそれを既定値にする prop で受ける（既存の flow test は停止 off を渡して維持する）。停止中は warning の Alert（icon + 見出し + 本文）を出し、書く操作の入口を無効化する。閲覧・絞り込み・プレビュー・他タブは無効化しない。画面の定数は安全の根拠にしない（backend が D1 で独立に拒否する）。案内の文言は 73 §73.15（棚卸し画面）と 55 §55.0（Z004 タブ）を正本とする。
 
 ### SPEC-STOP-D5: 再現 fixture は入力と停止の検査だけを固定する
 

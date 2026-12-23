@@ -1526,7 +1526,7 @@ pub(crate) mod tests {
     #[test]
     fn test_get_plu_slot_summary_req907_settlement_no_only_with_snapshot_at() {
         // REQ-907 / 33 §16.2（D-183 の AC3、DR-3）: settlement_no は照合日時があり key を整数として読めるときだけ Some。
-        // has_settlement_no は key があるかのまま（67 §67.9 の場合分け）
+        // has_settlement_no は key があるかのまま（33 §16.8）
         let (_dir, mut conn) = setup_test_db();
         let summary = |conn: &DbConnection| {
             let summary = get_plu_slot_summary(conn).unwrap();
@@ -1786,7 +1786,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// 商品 CSV の上書きで、品A の元JAN を入れる（元JAN を変える道はこれだけ。51 UI-01b-D5）
+    /// 商品 CSV の上書きで、品A の元JAN を入れる（元JAN を変える道はこれだけ。30 §4.9.2）
     fn overwrite_jan_of_a(conn: &mut DbConnection, key_a: &str, jan_code: &str) {
         let csv = make_csv(
             "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
@@ -2356,7 +2356,7 @@ pub(crate) mod tests {
     #[test]
     fn test_restore_assignment_req907_reserved_number_wins_over_stale_backup_jan_and_csv_fixes_the_jan(
     ) {
-        // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3、68 §68.4（TD-1278）: 引き継いだ予約の番号 X が、控えの他品 A の
+        // REQ-907 / 71 §71.7 ステップ 6a の 6、30 §4.3（TD-1278）: 引き継いだ予約の番号 X が、控えの他品 A の
         // 元JAN と重なるとき。発番は使われている番号を飛ばすので、控えの「A の元JAN は X」は古い。復元は成功し、
         // B に X を渡し、A の元JAN を空にして一覧に残す。X の照会は B を返し、A は商品 CSV の上書きで JAN を入れ直せる
         let StaleJan {
@@ -2406,7 +2406,7 @@ pub(crate) mod tests {
             serde_json::json!(color)
         );
 
-        // A を商品 CSV の上書きで直す。画面の一覧は、元JAN が入った品を出さない（68 §68.4）
+        // A を商品 CSV の上書きで直す。画面の一覧は、元JAN が入った品を出さない（71 §71.7 手順 6a の 6）
         overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
         assert_eq!(stored(&conn, &key_a).jan_code, Some(jan(3)));
         assert_eq!(
@@ -2429,7 +2429,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_restore_assignment_req907_unreadable_jan_cleared_list_in_backup_rolls_restore_back() {
-        // REQ-907 / 71 §71.7 ステップ 6a（復元した DB の読み書きの失敗は巻き戻す）・8、68 §68.4: 控えに残る
+        // REQ-907 / 71 §71.7 ステップ 6a（復元した DB の読み書きの失敗は巻き戻す）・8: 控えに残る
         // 「元JAN を空にした品」の一覧は、key が無いときだけ空。値を読めない・解釈できない控えを、空の一覧として
         // 戻さない（A の JAN を直す手掛かりが消える）。復元は失敗し、再オープンした DB の元JAN・予約・2 つの一覧は
         // 復元の直前のまま、入力の控えは同じバイト列。行の形は返却値と同じ（43 §43.9 の行の形の決まり）で、
@@ -2555,7 +2555,7 @@ pub(crate) mod tests {
         assert_eq!(stored(&conn, &key_a).jan_code, None);
     }
 
-    /// 一覧の画面が数える品（68 §68.4）: 保存した 2 つの一覧のうち、控えに無い品は商品が無い間、
+    /// 一覧の画面が数える品（71 §71.7 手順 6a の 6）: 保存した 2 つの一覧のうち、控えに無い品は商品が無い間、
     /// 元JAN を空にした品は商品の元JAN が空の間
     fn open_on_fix_list(conn: &DbConnection) -> usize {
         let entries = |key: &str| -> Vec<serde_json::Value> {
@@ -2578,7 +2578,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_restore_assignment_req907_backup_taken_after_jan_fix_counts_same_on_home_and_list() {
-        // REQ-907 / 68 §68.4（ホームと一覧は同じ品を数える）、71 §71.7 ステップ 6a の 6: 一覧から JAN を入れ直した後に
+        // REQ-907 / 71 §71.7 ステップ 6a の 6（ホームと一覧は同じ品を数える）: 一覧から JAN を入れ直した後に
         // 取った新しい控えには、直し終わった A が一覧に残っている。その控えを戻しても、A の元JAN は入ったままで、
         // 復元の結果（ホームの件数）は A を数えず、一覧の画面が数える品と同じ
         let StaleJan {
@@ -2706,7 +2706,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_restore_missing_req907_list_keeps_reservation_flag_and_details_across_re_restore() {
-        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6、43 §43.9、68 §68.4（Test Plan restore_missing の復元の側）:
+        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6、43 §43.9（Test Plan restore_missing の復元の側）:
         // 欠落品の一覧は予約あり／なしを組ごとに持ち、戻し直しても保つ。準備だけの予約はキー・番号・予約ありで
         // 復元の前の値の 1 組は無い（`previous` が null）。予約の無い組も一覧に残し、予約は作らない
         let (dir, mut conn) = setup_test_db();
@@ -2754,7 +2754,7 @@ pub(crate) mod tests {
     #[test]
     fn test_restore_missing_req907_unreadable_current_products_or_list_keeps_reserved_rows_and_warns(
     ) {
-        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6、68 §68.4: 復元の前の商品・前回の一覧を読めなくても復元は続け、
+        // REQ-907 / 71 §71.7 ステップ 2a・6a の 6: 復元の前の商品・前回の一覧を読めなくても復元は続け、
         // 記録（warn）を残す。採用した予約の発行先は、復元の前の値の 1 組なしで一覧に残す（準備だけの予約と同じ形）
         let broken = [
             (
@@ -3379,7 +3379,7 @@ pub(crate) mod tests {
         let backup = backup_of(&conn, &dir, "backups");
         system_repo::upsert_setting(&conn, SNAPSHOT_SETTLEMENT_NO_KEY, "41").unwrap();
         let mut conn = restore(conn, &dir, &backup);
-        // 照合日時が無く、精算回数の記録は残る（UI-08 が restore の後の知らせを出す条件。67 §67.9）
+        // 照合日時が無く、精算回数の記録は残る（UI-08 が restore の後の知らせを出す条件。33 §16.8）
         let summary = get_plu_slot_summary(&conn).unwrap();
         assert_eq!(summary.snapshot_at, None);
         assert!(summary.has_settlement_no);

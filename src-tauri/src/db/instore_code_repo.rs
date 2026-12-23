@@ -13,9 +13,9 @@ pub(crate) const MAX_BRANCH_NO: i64 = 999;
 /// 発番待ちの印と基準回数の key（`app_settings`。71 §71.7 手順 6a の 5、33 §16.3）
 pub(crate) const ISSUE_WAIT_KEY: &str = "instore_issue_wait";
 pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
-/// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
+/// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6）
 pub(crate) const RESTORE_MISSING_PRODUCTS_KEY: &str = "restore_missing_products";
-/// 復元が元JAN を空にした品の一覧（JSON 配列。71 §71.7 手順 6a の 6、68 §68.4）
+/// 復元が元JAN を空にした品の一覧（JSON 配列。71 §71.7 手順 6a の 6）
 pub(crate) const RESTORE_JAN_CLEARED_PRODUCTS_KEY: &str = "restore_jan_cleared_products";
 /// 復元のたびに書く、戻した控えの作成日時（71 §71.7 手順 6a の 7、MNT-01-D15）。「控えより後の売上を取り込む」の印で、使う人が外すと空文字
 pub(crate) const RESTORE_SALES_REIMPORT_SINCE_KEY: &str = "restore_sales_reimport_since";

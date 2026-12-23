@@ -2,7 +2,7 @@
 
 ### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D5・D6）の CMD-10 の側。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)。停止 ADR の 5 つの入口を外す単位。SPEC-STK-CNT-D12）で、旧い数の上書きの command を外し、下の 4 つの command を足した。旧 ADR（時点証拠）の begin / save / abandon の 3 command・token・AppState の context の保管・DB 世代の失効は持たない（置き換えた）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D5・D6）の CMD-10 の側。b1（停止 ADR の 5 つの入口を外す単位。SPEC-STK-CNT-D12）で、旧い数の上書きの command を外し、下の 4 つの command を足した。旧 ADR（時点証拠）の begin / save / abandon の 3 command・token・AppState の context の保管・DB 世代の失効は持たない（置き換えた）。
 
 | command | wire 入力 | wire 出力 |
 |---|---|---|
@@ -17,7 +17,7 @@
 - StockCountSaveResult は保存した計数の `id`・`count_kind`（`default` / `fresh`）、求め直しの後の `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`（[40](40-cmd-product.md) の enum）、`later_count_exists`。
 - `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品コード → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）・`next_year_choices`（確認の窓で見せた翌年の候補の全部の `{ receiving_item_id, in_year }`）・`next_year_unassigned_ids`（窓で名指した問屋の決まらない入庫の id）・`next_year_cutoff_exists`（窓で見せた境のある問屋の有無。3 つとも D-178。CMD は落とさず既定値にも替えずに BIZ へ渡す）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked` と `next_year_changed`。
 - get_stocktake_items / get_stocktake_record は、明細ごとに効く計数の値・種類・日付、写しの在庫と範囲、要再確認の理由、差異（35 の新契約の「読取り」）を BIZ から透過する。get_stocktake_record は完了の後の差（差のある明細と差の合計。35 の新契約の「完了」）も透過する。
-- `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（[75](75-ui-integrity-check.md)）。
+- `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（75）。
 - b1 で新しい command の tauri / specta 属性、collect_commands への登録、旧い数の上書きの command の登録の削除、bindings の生成と全 caller / mock の切替を一緒に行った。
 
 b1 で足した command のシグネチャ（PC の今日は CMD が `chrono::Local` から読んで BIZ へ渡す）:
@@ -263,7 +263,17 @@ struct StocktakeItemListResponse {
 
 **読取り契約（CMD-10、D-188。実装待ち）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
 
-今の code は `find_stocktake_item(stocktake_id: i64, code: String) -> Option<StocktakeItemDetail>` で、商品コードか JAN が完全一致する先頭の 1 件を返す。
+今の code は、商品コードか JAN が完全一致する明細の先頭の 1 件を返す（選び方は [20](20-io-product-repo.md) §2.11 の `find_stocktake_item_by_code`）。
+
+**シグネチャ（Tauriコマンド、今の code）**:
+```
+#[tauri::command]
+fn find_stocktake_item(
+    state: State<AppState>,
+    stocktake_id: i64,
+    code: String,
+) -> Result<Option<StocktakeItemDetail>, CmdError>
+```
 
 #### save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
@@ -335,7 +345,7 @@ fn get_last_completed_stocktake(
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
-（2026-08-27 追加、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.10 slice 4c）
+（2026-08-27 追加、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）
 
 **関数要求**: 棚卸し記録詳細を取得する（棚卸し詳細画面 `/stocktake/records/$stocktakeId` 用の read-only コマンド）
 

@@ -1,20 +1,18 @@
-# 現行システムの構造・画面遷移・業務フロー
+# 現行システムの構造・業務フロー
 
-> **親文書**: [ARCHITECTURE](../ARCHITECTURE.md)、[SCREEN_DESIGN](../SCREEN_DESIGN.md)、[DB_DESIGN](../DB_DESIGN.md)
-> **照合基準**: 2026-09-16 の実装（在庫の写しの書き方と ER 図の表・列は 2026-10-19 に v9〈D-118 の (a)〉へ合わせた）。具体的な基準commit・検証結果・残る問題は [図面監査](../research/2026-09-16-diagram-audit.md) を参照。
+> **親文書**: [ARCHITECTURE](../ARCHITECTURE.md)、[DB_DESIGN](../DB_DESIGN.md)
+> **照合基準**: 2026-09-16 の実装（在庫の写しの書き方と ER 図の表・列は 2026-10-19 に v9〈D-118 の (a)〉へ合わせた）。
 
-この資料は現在動く仕組みを説明する。採用済みの将来設計や未実装の機能は、現行の矢印に混ぜない。実装を図に写したことだけでは、その設計が業務上正しいとは判断しない。確認できた不一致と設計上の懸念は監査へ分離する。
+この資料は現在動く仕組みを説明する。採用済みの将来設計や未実装の機能は、現行の矢印に混ぜない。実装を図に写したことだけでは、その設計が業務上正しいとは判断しない。
 
 | 確認したいこと | 図・正本 |
 |---|---|
 | 表・カラム・PK/FK・NULL許容 | 今の表・列は [DB_DESIGN](../DB_DESIGN.md) と `docs/db-design/` の各文書。図は [ER図（schema v12 の時点）](../inventory_system_erd.html)（HTML。v13 より後の表・列は無い）。関連のみと全カラムを切替えず別々に確認できる |
 | どこに責務があるか | 本書「層と外部連携」 |
-| どの画面に到達できるか、どう戻るか | 本書「画面の構成」「調査・記録の往復」「route対応表」 |
 | 何が売上・在庫を変えるか | 本書「業務データの流れ」「棚卸し」「PLU」 |
-| 問題と未確認事項 | [図面監査](../research/2026-09-16-diagram-audit.md) |
 | 図から操作列を作って実行する検証 | [シーケンス図・ステートマシン図・モデルベーステスト](cross-feature-verification.md) |
 
-Mermaid対応のMarkdown viewerで図を表示できる。非対応viewerでは図のソースを読む。初期提案の [screen_mockups.html](../screen_mockups.html) と `design-system/reference/` の比較案は現在のrouteやDBの証拠にしない。
+Mermaid対応のMarkdown viewerで図を表示できる。非対応viewerでは図のソースを読む。画面は図にしない。`src/ui/` が持つ（[D-200](../decision-log.md)）。
 
 ## 層と外部連携
 
@@ -22,7 +20,7 @@ Mermaid対応のMarkdown viewerで図を表示できる。非対応viewerでは�
 
 ```mermaid
 flowchart LR
-  UI[React画面] -->|invoke| CMD[Tauri CMD]
+  UI[React画面。見本の間は command を呼ばない] -.->|invoke| CMD[Tauri CMD]
   CMD --> BIZ[BIZ / 業務規則・TX]
   BIZ --> REPO[IO / DB repository]
   REPO --> DB[(SQLite)]
@@ -33,125 +31,7 @@ flowchart LR
   MNT <--> BACKUP[DBバックアップ]
 ```
 
-根拠: [層の契約](../ARCHITECTURE.md)、[起動とcommand登録](../../src-tauri/src/lib.rs)、[CMD](../../src-tauri/src/cmd/mod.rs)、[BIZ](../../src-tauri/src/biz/mod.rs)、[DB](../../src-tauri/src/db/mod.rs)、[IO](../../src-tauri/src/io/mod.rs)。UIのファイル選択・保存はnative pluginを使う入出力であり、業務DBへの直接アクセスではない。`operation_logs` はSQLiteの監査記録、tracingは各層にまたがるDB外の障害追跡ログである。起動時のsetupは復元中断の回復・旧DB移行をDB初期化より先に実行し、初期化後にcleanup・自動backupを呼ぶ。
-
-## 画面の構成
-
-以下の矢印は **Sidebarからの到達・所属**。上下に並ぶ機能を順に実行するという意味ではない。実際のnavigationは [navigation.ts](../../src/config/navigation.ts)、独立画面の有無は [routes](../../src/routes/__root.tsx) が根拠。
-
-```mermaid
-flowchart LR
-  NAV[Sidebar] --> MAIN[見出しなし]
-  NAV --> OTHER[ほかの作業]
-  NAV --> REGISTER[今のレジの作業]
-  MAIN --> HOME[ホーム]
-  MAIN --> RECEIVE[入庫記録]
-  MAIN --> LIST[商品検索・一覧]
-  MAIN --> NEW[商品登録]
-  MAIN --> PRICE[一括価格改定]
-  MAIN --> DAY[日次売上]
-  MAIN --> TAKE[棚卸し]
-  MAIN --> RECORDS[入出庫履歴]
-  MAIN --> SUPPLIERS[取引先管理]
-  MAIN --> BACKUP[バックアップ・復元]
-  MAIN --> THRESHOLD[在庫少の基準]
-  OTHER --> STOCK[在庫照会]
-  OTHER --> LOW[在庫少一覧 / stockへの条件付きリンク]
-  OTHER --> MONTH[月次売上]
-  OTHER --> BULK[商品一括インポート]
-  OTHER --> DISPOSAL[廃棄・破損]
-  OTHER --> TRANSFER[詰め替え・切り分け]
-  OTHER --> LOGS[操作ログ]
-  OTHER --> INTEGRITY[在庫整合性検証]
-  REGISTER --> IMPORT[売上データ取込み]
-  REGISTER --> PLU[PLU書出し]
-  REGISTER --> RECEIPTS[レシートの控え]
-  REGISTER --> RETURN[返品・交換]
-  REGISTER --> MANUAL[手動販売出庫]
-```
-
-- 在庫少一覧は `/stock?status=low_stock`。独立したpageではない。
-- 売上データ取込みは `/csv-import` 内で日報と商品別CSVのタブを切り替える。既定は日報。タブごとに別の処理・保存先を持つ。
-- 日次・月次売上は別route。レポートの切替controlが両者をつなぐ。
-- 在庫照会の商品詳細は一覧内の展開。商品修正は `/products/$code/edit` の別route。
-- 整合性検証は在庫台帳と在庫数の突合。未実装の「POS部門別売上との照合」を意味しない。
-
-## 調査・記録の往復
-
-実線は実装された遷移、点線は条件付き遷移または問題のある復帰。矢印に書いた条件を省くと別の挙動になる。特に `returnTo` はURLであり、表示対象の商品IDではない。
-
-```mermaid
-flowchart TD
-  STOCK[在庫照会 / 検索・条件] -->|行を展開| DETAIL[在庫照会内の商品詳細]
-  DETAIL -->|商品コード| EDIT[商品修正]
-  DETAIL -->|商品は自動選択しない| RECEIVING[入庫記録]
-  DETAIL -->|商品コード| MOVES[在庫変動履歴]
-  MOVES -->|元記録リンク + returnTo| RECORD[業務記録詳細]
-  RECORD -->|検証済みreturnTo| MOVES
-  HUB[入出庫履歴 / 検索・page] -->|returnTo| RECORD
-  RECORD -->|検証済みreturnTo| HUB
-  RECENT[入庫・返品・手動販売・廃棄・詰め替え切り分けの直近記録] -->|returnTo| RECORD
-  RECORD -->|検証済みreturnTo| RECENT
-  LOGS[操作ログ] -.->|明示的なrecord_typeとrecord_idがあるとき| RECORD
-  RECORD -.->|検証済みreturnTo| LOGS
-  RECORD -->|商品の変動履歴を見る| MOVES
-  MOVES -.->|在庫照会へ戻る / returnTo| BACKSTOCK[returnToへ戻る。欠落時は商品コード検索の在庫照会へfallback]
-```
-
-### 戻り先・文脈の保持
-
-| 経路 | 現行の状態 |
-|---|---|
-| 入出庫履歴→記録詳細→戻る | `returnTo` にsearch/pageを保存。検証に失敗した場合は `/inventory/records` |
-| 在庫変動履歴→元記録詳細→戻る | `returnTo` に商品・日付・種別・pageを保存 |
-| 作業画面の直近記録→詳細→戻る | 元の作業URLへ戻る。URLにない未保存フォームの復元までは保証しない |
-| 保存結果→詳細 | 入庫・返品交換・手動販売・廃棄・詰め替え切り分けのいずれも直接リンクあり（廃棄は PR #71〈2026-09-16〉で追加、UI-05-D17。詰め替え・切り分けは UI-16-D11） |
-| 記録詳細→商品別在庫変動履歴 | 商品コードを渡す。来た記録の詳細へ戻る専用stackではない |
-| 在庫変動履歴→在庫照会 | 在庫照会へ戻る = `returnTo`（在庫照会からの遷移元 URL）へ戻る。欠落時は商品コードで検索した在庫照会へ fallback（PR #75 で NAV-1 解消） |
-| 商品一覧→登録/修正→戻る | 商品画面の `returnTo` を使用。業務記録詳細のfallbackとは別契約 |
-
-根拠: [StockDetailContent](../../src/features/stock-inquiry/components/StockDetailContent.tsx)、[StockMovementsPage](../../src/features/stock-movements/StockMovementsPage.tsx)、[InventoryRecordsPage](../../src/features/inventory-records/InventoryRecordsPage.tsx)、[各記録詳細](../../src/features/inventory-records/ReceivingRecordDetailPage.tsx)、[returnTo検証](../../src/lib/return-to.ts)。詳細から別画面に行けることと、元の操作状態まで復元できることは区別する。
-
-### route対応表
-
-routeの末尾 `/` は統一して省略（ルート `/` 自体を除く）。`$code` 等は動的path。`Outlet` のみの親layoutと `__root` は画面数に含めない。
-
-| 画面 | page route | 主な入口・補足 |
-|---|---|---|
-| ホーム | `/` | Sidebar |
-| 売上データ取込み | `/csv-import` | Sidebar。日報/商品別は同一route内 |
-| 日次売上 | `/reports/daily` | Sidebar、取込み完了、手動販売結果 |
-| 月次売上 | `/reports/monthly` | Sidebar、日次との切替 |
-| 在庫照会 | `/stock` | Sidebar。在庫少は `status=low_stock` |
-| 商品検索・一覧 | `/products` | Sidebar |
-| 商品登録 | `/products/new` | Sidebar、商品一覧、商品未登録時の導線 |
-| 商品修正 | `/products/$code/edit` | 商品一覧、在庫照会内の商品詳細 |
-| 商品一括インポート | `/products/import` | Sidebar |
-| PLU書出し | `/products/plu-export` | Sidebar、ホームの未反映通知 |
-| 一括価格改定 | `/products/price-revision` | Sidebar |
-| 入庫記録 | `/inventory/receiving` | Sidebar、在庫照会内の商品詳細 |
-| 返品・交換 | `/inventory/return` | Sidebar |
-| 手動販売出庫 | `/inventory/manual-sale` | Sidebar |
-| 廃棄・破損 | `/inventory/disposal` | Sidebar |
-| 詰め替え・切り分け | `/inventory/transfer` | Sidebar |
-| 入出庫履歴 | `/inventory/records` | Sidebar、各作業の「すべての履歴を見る」 |
-| 在庫変動履歴 | `/stock/$code/movements` | 商品詳細、各業務記録詳細 |
-| 入庫詳細 | `/inventory/receiving/records/$recordId` | 入出庫履歴、直近記録、保存結果、元記録リンク |
-| 返品・交換詳細 | `/inventory/return/records/$recordId` | 同上 |
-| 手動販売詳細 | `/inventory/manual-sale/records/$recordId` | 同上 |
-| 廃棄・破損詳細 | `/inventory/disposal/records/$recordId` | 同上 |
-| 詰め替え・切り分け詳細 | `/inventory/transfer/records/$recordId` | 同上 |
-| 商品別CSV詳細 | `/csv-import/records/$importId` | 入出庫履歴、元記録リンク。取込み結果に直接リンクはない |
-| 日報の取込みの記録 | `/csv-import/daily-reports` | 日報取込みタブの上の導線、SD の一覧の「同じ精算を取込み済み」の行の link |
-| 棚卸し詳細 | `/stocktake/records/$stocktakeId` | 入出庫履歴、元記録リンク。棚卸し結果に直接リンクはない |
-| 棚卸し | `/stocktake` | Sidebar。開始前/進行中/完了は画面内state |
-| バックアップ・復元 | `/settings/backup` | Sidebar |
-| 操作ログ | `/settings/logs` | Sidebar |
-| 在庫少の基準 | `/settings/thresholds` | Sidebar |
-| 在庫整合性検証 | `/settings/integrity` | Sidebar |
-| 取引先管理 | `/settings/suppliers` | Sidebar、取引先pickerの管理導線 |
-
-`/inventory/receiving/records` のような種別専用の一覧routeは現行にはない。完成形設計の専用一覧と、現在の横断ハブを混同しない。日報専用の詳細routeは無い。日報の取込みの履歴と取消は `/csv-import/daily-reports`、取込みの結果は取込み画面内で扱う。
+根拠: [層の契約](../ARCHITECTURE.md)、[起動とcommand登録](../../src-tauri/src/lib.rs)、[CMD](../../src-tauri/src/cmd/mod.rs)、[BIZ](../../src-tauri/src/biz/mod.rs)、[DB](../../src-tauri/src/db/mod.rs)、[IO](../../src-tauri/src/io/mod.rs)。`operation_logs` はSQLiteの監査記録、tracingは各層にまたがるDB外の障害追跡ログである。起動時のsetupは復元中断の回復・旧DB移行をDB初期化より先に実行し、初期化後にcleanup・自動backupを呼ぶ。
 
 ## 業務データの流れ
 
@@ -191,7 +71,7 @@ flowchart TB
 
 - 写し（`products.stock_quantity` と要再確認の印・範囲）と、記録から求め直した値（計数の無い商品では無効でない movement の quantity の和と同じ）の一致を検証する（D-118 の (a)）。計数の置き場の表 `stock_counts`（migration v9）は (a) で入ったが、計数を保存する経路は (b) で、今の build では計数が無い（求め直しの値は movement の和と同じ）。`stock_after` は各記録時点の値であり、過去importのvoid後に全履歴を再計算する値ではない。
 - 日報は商品別売上へ擬似展開しない。商品別売上と公式日報の総額も足し合わせない。
-- 共有JANは `product_code ASC` の先頭商品へ売上を割り当て、warningを表示する。JANから色・サイズの個別SKUは復元できない。[DATA-2](../research/2026-09-16-diagram-audit.md#data-2-共有janの売上は個別skuを識別できない)
+- 共有JANは `product_code ASC` の先頭商品へ売上を割り当て、warningを表示する。JANから色・サイズの個別SKUは復元できない。
 - `reference_type + reference_id` は業務記録への論理参照。初期在庫のような元記録を持たないmovementもある。
 - 入庫・返品交換・手動販売・廃棄・振替の記録の取消は、その記録の movement（手動販売は結んだ売上の行も）を無効にして写しを求め直す（D-163。CSV rollback と同じ形で、補償の movement は作らない。図には取消の線を足していない）。訂正の操作は持たない（取り消してから入れ直す）。
 - 商品別CSV（Z004）の取込みの確定（図の `Z4`）と取消（図の `ROLLBACK`）は、D-118 の b1 で精算の鍵と求め直しの新しい経路に置き換えた（取消は補償の movement を作らず、記録から写しを求め直す。[停止 ADR](../adr/2026-09-23-legacy-stocktake-z004-write-stop.md) は superseded）。
@@ -220,7 +100,7 @@ sequenceDiagram
 
 棚卸しの開始・カウント・確定は D-118 の b1 で、計数の保存（`stock_counts`）と在庫を動かさない確定に置き換えた（[停止 ADR](../adr/2026-09-23-legacy-stocktake-z004-write-stop.md) は superseded。図の補正の矢印は旧本体の動作の記録）。
 
-これは現行動作の図示である。カウント後の入出庫がある場合の時点整合に懸念があり、[STK-1](../research/2026-09-16-diagram-audit.md#stk-1-カウント後の入出庫を棚卸し確定が打ち消す) に例と根拠を記録した。`counted_at` を保存することと、確定時にその後の増減を反映することは別である。
+これは現行動作の図示である。カウント後の入出庫がある場合の時点整合の例は、[XFA-T1](cross-feature-verification.md) にある。`counted_at` を保存することと、確定時にその後の増減を反映することは別である。
 
 根拠: [stocktake_service](../../src-tauri/src/biz/stocktake_service.rs)、[stocktake_repo](../../src-tauri/src/db/stocktake_repo.rs)、[棚卸し関数設計](../function-design/35-biz-stocktake-service.md)。未入力補完は明示確認後の `force_fill` で確定時点の在庫（負値は0）を採用し、既存カウントの時点問題とは別経路になる。
 
@@ -250,11 +130,10 @@ flowchart TD
 - 保存の後に出力の行が変わった商品は、未反映から外す操作でも未反映のまま残る（[33 §16.5](../function-design/33-biz-plu-export-service.md)）。
 - slotとsnapshot設定は売上・在庫の集計対象ではない。
 
-根拠: [plu_export_service](../../src-tauri/src/biz/plu_export_service.rs)、[PLU画面設計](../function-design/67-ui-plu-export.md)、[slot定義](../db-design/plu-tables.md)。
+根拠: [plu_export_service](../../src-tauri/src/biz/plu_export_service.rs)、[slot定義](../db-design/plu-tables.md)。
 
 ## 更新するとき
 
 - schema/migration変更時: テーブル定義とERのカラム・FK・NULL許容・状態を同期する。実装にない将来列を加えない。
-- navigation/route変更時: route対応表と到達図を更新し、具体的なLink/search/returnToまで確認する。
 - 在庫・売上・日報・PLU・棚卸しの変更時: 何をどのTXで保存するか、在庫を動かさない分岐、失敗・再試行・取消の経路を見直す。
-- 文書チェックの成功だけを図の正確性の証拠にしない。schema/routeの照合とMermaidのrenderを行う。図の更新で発見した業務判断は、関数設計・DB設計・decision-logの適切な正本へ昇格させる。
+- 文書チェックの成功だけを図の正確性の証拠にしない。schemaの照合とMermaidのrenderを行う。図の更新で発見した業務判断は、関数設計・DB設計・decision-logの適切な正本へ昇格させる。

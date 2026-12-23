@@ -4,14 +4,14 @@
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D9）の IO の側。保存の意味は [tracking](../db-design/tracking-system-tables.md) の同名の契約。旧 ADR（時点証拠）の版の強制（D-109 で `#[cfg(test)]` に置いたもの）は置き換え、b1 で外した。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、`NewMovement` の並びの鍵、`update_movement_stock_after`、求め直しの 2 つの読取り、写しの書込み（下の 1〜4 つ目の項目）。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で入ったのは、精算の読取り、計数の保存（`insert_stock_count`）とカーソルの読取り、初期在庫の印（ADR D9）。b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入ったのは、在庫変動の履歴の 2 つの読取りと、初期在庫の印の式の共有（下の「在庫変動の履歴の読取り」）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D9）の IO の側。保存の意味は [tracking](../db-design/tracking-system-tables.md) の同名の契約。旧 ADR（時点証拠）の版の強制（D-109 で `#[cfg(test)]` に置いたもの）は置き換え、b1 で外した。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、`NewMovement` の並びの鍵、`update_movement_stock_after`、求め直しの 2 つの読取り、写しの書込み（下の 1〜4 つ目の項目）。b1 で入ったのは、精算の読取り、計数の保存（`insert_stock_count`）とカーソルの読取り、初期在庫の印（ADR D9）。b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入ったのは、在庫変動の履歴の 2 つの読取りと、初期在庫の印の式の共有（下の「在庫変動の履歴の読取り」）。
 
 - `NewMovement` に並びの鍵（`business_date: String`〈YYYY-MM-DD〉、`settlement_no: Option<i64>`）を足し、`insert_movement` が保存する。`phase` は field に持たず、`insert_movement` が `settlement_no` から決めて書く（`Some` なら 1、`None` なら 0。phase と settlement_no の食い違いを型で作れないようにする。2026-10-18、D-118 の runtime の (a) の起票で決めた。DB の CHECK も同じ対を縛る）。`MovementRecord` は並びの鍵の列を持たない（業務記録の詳細の `movements` と同じ形のまま）。鍵は在庫変動の履歴の行が持つ（下の「在庫変動の履歴の読取り」）。
 - (a) の間の書込みの関数: `update_movement_stock_after`（その TX で INSERT した movement の `stock_after` を、求め直しの後の写しの値に書く。[31](31-biz-inventory-service.md) の `apply_stock_change`。シグネチャは下の code block）。
 - 求め直しの読取り（BIZ の `derive_stock`・`recompute_stock` が呼ぶ）: (a) は商品の計数の一覧（`list_stock_counts_for_product`）と、商品の `is_voided=0` の movement（`list_ledger_movements_for_product`）の 2 つ（シグネチャは下の code block。どちらも id の順で返し、窓の判定は BIZ が ADR D3 の表で行う）。active な Z004 の取込みの精算の一覧（`csv_imports` の `settlement_date`・`settlement_no`・`id`）と、決まらない精算の行（その取込みの `sale_records` の商品の個数・金額・`stock_linked`）の読取りは b1 で入った（[24](24-io-csv-import-repo.md) の `list_active_settlements`・`list_sale_import_ids`）。
 - 写しの書込み: `update_stock_quantity` は数量に加えて `stock_recheck`・`stock_range_low`・`stock_range_high` を書く形に変え、呼ぶのは `recompute_stock` だけ（共通入出庫・Z004 の取消・旧棚卸しの確定・整合性の補正は全て `recompute_stock` を通る）。`ProductUpdates` の数量の欄は外した（[20](20-io-product-repo.md)）。和の関数 `sum_movements_by_product`・`sum_movements_for_product` は外した（整合性の検査は [31](31-biz-inventory-service.md) の `derive_stock` と比べる。§10.6）。
 - 計数の保存（b1）: `insert_stock_count`（`stock_counts` へ 1 行 INSERT。UPDATE・DELETE の関数は持たない。fresh なら `settlement_no`・`seen_movement_id`・`seen_import_id` を書く。取込みのカーソルの読取りは [24](24-io-csv-import-repo.md) の「Z004 の取込みの最大の取込みID」）。`list_stock_counts_for_product` は `seen_import_id` も返す（BIZ が ADR D3 の判定の n を求める）。`counted_at` も返す（明細の写しへ写す。35）。
-- 在庫変動の履歴の読取り（b2。[44](44-cmd-inventory.md) の `list_movements`）: `list_history_movements`（商品の `is_voided = 0` の movement を、業務日の範囲〈両端を含む〉と種別で絞り、今の `MovementRecord` の列に `business_date`・`settlement_no`・初期在庫の印を足して返す）と `list_history_counts`（商品の計数を業務日の範囲で絞り、`products` を JOIN した `stock_unit` と、`stocktake_items` を LEFT JOIN した `stocktake_id` を足して返す）。どちらも並べない（鍵の並べ替え・件数・ページは BIZ）。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数で、`list_ledger_movements_for_product` と共有する。旧 `list_movements`（`created_at` の降順・`date_to` に時刻を足す比べ・SQL の `LIMIT`/`OFFSET`）は外した。
+- 在庫の動きの履歴の読取り（b2）: `list_history_movements` と `list_history_counts`。商品別の履歴と全商品の履歴が共有する。条件と返す列は、下の「在庫の動きの履歴の 2 つの読取り」。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数で、`list_ledger_movements_for_product` と共有する。旧 `list_movements`（`created_at` の降順・`date_to` に時刻を足す比べ・SQL の `LIMIT`/`OFFSET`）は外した。
 - 入出庫の一覧の棚卸し差異の集計は [65](65-inventory-record-traceability.md) の新契約（計数は movement を作らない）。
 
 (a) で足した関数のシグネチャ（D-118 の runtime の (a)。BIZ からだけ呼ぶので `pub(crate)`。`src-tauri/tests/design_compliance_test.rs` の allowlist には足さない）:
@@ -47,13 +47,13 @@ pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<Option<i64>, DbE
 pub(crate) fn list_counted_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError>
 ```
 
-b2 で足した関数のシグネチャ（`pub(crate)`。BIZ の `list_movements` だけが呼ぶ。`query` の `product_code`・`date_from`・`date_to`・`movement_type` を読み、ページは読まない）:
+在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品コード・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
 
 ```rust
-// movement の行（MovementRecord〈source は None〉・business_date・settlement_no・initial_stock）。並べない
-pub(crate) fn list_history_movements(conn: &DbConnection, query: &MovementQuery) -> Result<Vec<HistoryMovementRow>, DbError>
-// 計数の行（id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id）。並べない
-pub(crate) fn list_history_counts(conn: &DbConnection, query: &MovementQuery) -> Result<Vec<HistoryCountRow>, DbError>
+// movement の行（MovementRecord〈source は None〉・business_date・settlement_no・initial_stock・product_name・stock_unit）。並べない
+pub(crate) fn list_history_movements(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryMovementRow>, DbError>
+// 計数の行（id・count_value・fresh・business_date・settlement_no・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
+pub(crate) fn list_history_counts(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryCountRow>, DbError>
 ```
 
 ### 10.1 inventory_repo — 共通型
@@ -196,6 +196,8 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 **ReturnRecordSummary構造体**:
 - id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
+並びは `return_date DESC, id DESC`。
+
 #### get_return_record_detail
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
@@ -316,6 +318,8 @@ fn list_disposal_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagin
 **DisposalRecordSummary構造体**:
 - id: i64, disposal_date: String, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
+並びは `disposal_date DESC, id DESC`。
+
 #### list_inventory_records
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
@@ -414,7 +418,7 @@ fn get_disposal_record_detail(
 
 ### 10.5a transfer_repo — 振替（詰め替え・切り分け）リポジトリ（D-143）
 
-表は [transaction](../db-design/transaction-tables.md) の §11a-11b（migration v13、[22 §21](22-mnt-migration.md)）。新しい module `db::transfer_repo`（`src-tauri/src/db/transfer_repo.rs`）。在庫の変動は BIZ の `apply_stock_change` が `inventory_repo::insert_movement` で書き、この module は書かない。`inventory_repo` の `MovementType` に `Transfer`（`"transfer"`）、`ReferenceType` に `TransferRecord`（`"transfer_record"`）を足し、`parse_movement_type`・`parse_reference_type` に同じ値を足す（DB の CHECK と同じ値の集合。D-061・D-064）。入出庫履歴の一覧（下の `list_inventory_records`）は記録の種類の表に `transfer_record`（ヘッダ `transfer_records`・明細 `transfer_items`・日付 `transfer_date`・詳細の route `/inventory/transfer/records`）を 1 行足すだけで、件数は明細の数（入庫・廃棄と同じ）。一覧の振替専用の関数は作らない（作成の画面の「最近の振替」は `list_inventory_records` を種類で絞って読む。[79](79-ui-stock-transfer.md)）。
+表は [transaction](../db-design/transaction-tables.md) の §11a-11b（migration v13、[22 §21](22-mnt-migration.md)）。新しい module `db::transfer_repo`（`src-tauri/src/db/transfer_repo.rs`）。在庫の変動は BIZ の `apply_stock_change` が `inventory_repo::insert_movement` で書き、この module は書かない。`inventory_repo` の `MovementType` に `Transfer`（`"transfer"`）、`ReferenceType` に `TransferRecord`（`"transfer_record"`）を足し、`parse_movement_type`・`parse_reference_type` に同じ値を足す（DB の CHECK と同じ値の集合。D-061・D-064）。入出庫履歴の一覧（下の `list_inventory_records`）は記録の種類の表に `transfer_record`（ヘッダ `transfer_records`・明細 `transfer_items`・日付 `transfer_date`・詳細の route `/inventory/transfer/records`）を 1 行足すだけで、件数は明細の数（入庫・廃棄と同じ）。一覧の振替専用の関数は作らない（作成の画面の「最近の振替」は `list_inventory_records` を種類で絞って読む。79）。
 
 #### insert_transfer_record
 

@@ -630,7 +630,7 @@ check_ambiguous_language() {
 
     # 対象ファイル: 引数があればそれを使用、なければ function-design/*.md
     local -a target_files
-    if [ $# -gt 0 ]; then target_files=("$@"); else target_files=("$DOCS_DIR"/*.md "$ALL_DOCS"/architecture/*.md "$ALL_DOCS"/design-system/*.md); fi
+    if [ $# -gt 0 ]; then target_files=("$@"); else target_files=("$DOCS_DIR"/*.md "$ALL_DOCS"/architecture/*.md); fi
 
     # コードブロック外の曖昧表現を検出
     # 「など」は曖昧表現だが出現頻度が高すぎるため、句読点直前のみ検出
@@ -730,7 +730,7 @@ check_stale_markers() {
     if [ $# -gt 0 ]; then
         target_files=("$@")
     else
-        target_files=("$ALL_DOCS"/*.md "$ALL_DOCS"/function-design/*.md "$ALL_DOCS"/quality/*.md "$ALL_DOCS"/architecture/*.md "$ALL_DOCS"/design-system/*.md)
+        target_files=("$ALL_DOCS"/*.md "$ALL_DOCS"/function-design/*.md "$ALL_DOCS"/quality/*.md "$ALL_DOCS"/architecture/*.md)
     fi
 
     local hits
@@ -1753,172 +1753,6 @@ check_markdown_link_targets() {
     fi
 }
 
-# ===========================================================================
-# DS: design-system docs 検査（PR-C C4）
-# 対象は docs/design-system/ + docs/quality/review-checklist.md の直指定。
-# docs/archive/ は走査しない（旧参照の誤検出回避）。
-# ===========================================================================
-
-# --- DS1: design-system docs 内 backtick src/ path 実在 ---
-
-check_ds_source_paths() {
-    header "DS1: design-system docs 内 src/ path 実在"
-
-    local ds_dir="$ALL_DOCS/design-system"
-    if [ ! -d "$ds_dir" ]; then
-        info "docs/design-system/ が見つかりません。スキップ"
-        return
-    fi
-
-    local checked=0
-    local missing=0
-    local paths
-    paths=$(rg -o --no-filename '`(src/[^`]+)`' --replace '$1' "$ds_dir"/*.md 2>/dev/null | sort -u || true)
-
-    while IFS= read -r p; do
-        [ -z "$p" ] && continue
-        # glob 文字を含む値は path でなく規約表現（例: DSR-08 本文の `src/features/**`）のため skip
-        case "$p" in
-            *'*'* | *'?'*) continue ;;
-        esac
-        checked=$((checked + 1))
-        if [ ! -f "$p" ]; then
-            error "DS1: design-system docs が参照する '$p' が存在しません"
-            missing=$((missing + 1))
-        fi
-    done <<< "$paths"
-
-    if [ "$missing" -eq 0 ]; then
-        info "DS1: src/ path 参照 ${checked} 件すべて実在"
-    fi
-}
-
-# --- DS2: DSR 参照整合（孤立 = WARN / 壊れ参照 = ERROR） ---
-
-check_ds_dsr_references() {
-    header "DS2: DSR 参照整合（孤立 / 壊れ参照）"
-
-    local rules_doc="$ALL_DOCS/design-system/01-decision-rules.md"
-    local catalog="$ALL_DOCS/design-system/02-component-catalog.md"
-    local checklist="$ALL_DOCS/quality/review-checklist.md"
-    if [ ! -f "$rules_doc" ] || [ ! -f "$catalog" ]; then
-        info "design-system docs が見つかりません。スキップ"
-        return
-    fi
-
-    local defined referenced
-    defined=$(rg -o '^## (DSR-[0-9]+)' --replace '$1' "$rules_doc" 2>/dev/null | sort -u || true)
-    referenced=$(rg -o --no-filename '\bDSR-[0-9]+\b' "$catalog" "$checklist" 2>/dev/null | sort -u || true)
-
-    local isolated=0
-    while IFS= read -r id; do
-        [ -z "$id" ] && continue
-        if ! echo "$referenced" | rg -q "^${id}\$" 2>/dev/null; then
-            warn "DS2: ${id} は catalog / review-checklist から参照されていません（孤立）"
-            isolated=$((isolated + 1))
-        fi
-    done <<< "$defined"
-
-    local broken=0
-    while IFS= read -r id; do
-        [ -z "$id" ] && continue
-        if ! echo "$defined" | rg -q "^${id}\$" 2>/dev/null; then
-            error "DS2: ${id} が参照されていますが 01-decision-rules.md に定義がありません"
-            broken=$((broken + 1))
-        fi
-    done <<< "$referenced"
-
-    if [ "$isolated" -eq 0 ] && [ "$broken" -eq 0 ]; then
-        local def_count
-        def_count=$(echo "$defined" | rg -c '.' 2>/dev/null || echo 0)
-        info "DS2: DSR 参照整合 OK（定義 ${def_count} 件、孤立 0 / 壊れ参照 0）"
-    fi
-}
-
-# --- DS3: token HEX 整合（00-foundations 表 ↔ globals.css :root、双方向） ---
-# foundations はカラーパレット表（裸 HEX カラム）と semantic 表（`(#hex)` 埋込）の二書式
-# のため「`--name` を含む行の最初の #hex」で統一抽出する。突合先は :root のみ
-# （@theme inline の --color-* 別名は対象外）。foundations にあって :root に
-# 無い token も ERROR（旧 --danger 型 drift の捕捉）。
-
-check_ds_token_hex_sync() {
-    header "DS3: token HEX 整合（00-foundations ↔ globals.css :root）"
-
-    local foundations="$ALL_DOCS/design-system/00-foundations.md"
-    local css="src/styles/globals.css"
-    if [ ! -f "$foundations" ] || [ ! -f "$css" ]; then
-        info "対象ファイルが見つかりません。スキップ"
-        return
-    fi
-
-    local root_block
-    root_block=$(awk '/^:root[[:space:]]*\{/,/^\}/' "$css")
-
-    local checked=0
-    local mismatch=0
-    local rows
-    rows=$(rg -- '`--[a-z0-9-]+`' "$foundations" 2>/dev/null || true)
-
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
-        local name hex_doc hex_css
-        name=$(echo "$line" | rg -o '`--[a-z0-9-]+`' 2>/dev/null | head -1 | tr -d '\`')
-        [ -z "$name" ] && continue
-        hex_doc=$(echo "$line" | rg -o '#[0-9a-fA-F]{6}' 2>/dev/null | head -1 || true)
-        [ -z "$hex_doc" ] && continue
-        checked=$((checked + 1))
-        hex_css=$(echo "$root_block" | rg -o -- "${name}:[[:space:]]*#[0-9a-fA-F]{6}" 2>/dev/null | rg -o '#[0-9a-fA-F]{6}' 2>/dev/null | head -1 || true)
-        if [ -z "$hex_css" ]; then
-            error "DS3: foundations の '${name}' が globals.css :root に存在しません"
-            mismatch=$((mismatch + 1))
-        elif [ "$(echo "$hex_doc" | tr '[:upper:]' '[:lower:]')" != "$(echo "$hex_css" | tr '[:upper:]' '[:lower:]')" ]; then
-            error "DS3: '${name}' の HEX 不一致（foundations=${hex_doc} / globals.css=${hex_css}）"
-            mismatch=$((mismatch + 1))
-        fi
-    done <<< "$rows"
-
-    if [ "$mismatch" -eq 0 ]; then
-        info "DS3: token HEX 整合 OK（${checked} 件突合）"
-    fi
-}
-
-# --- DS4: review-checklist カテゴリ 9 の DSR 対応（WARN） ---
-
-check_ds_checklist_dsr_links() {
-    header "DS4: review-checklist カテゴリ 9 の DSR 対応"
-
-    local checklist="$ALL_DOCS/quality/review-checklist.md"
-    if [ ! -f "$checklist" ]; then
-        info "review-checklist.md が見つかりません。スキップ"
-        return
-    fi
-
-    local section
-    section=$(awk '/^### 9\./{flag=1; next} /^#/{flag=0} flag' "$checklist")
-    if [ -z "$section" ]; then
-        warn "DS4: review-checklist にカテゴリ 9（### 9.）セクションが見つかりません"
-        return
-    fi
-
-    local total=0
-    local missing=0
-    while IFS= read -r line; do
-        case "$line" in
-            "- [ ]"*) ;;
-            *) continue ;;
-        esac
-        total=$((total + 1))
-        if ! echo "$line" | rg -q 'DSR-[0-9]+' 2>/dev/null; then
-            warn "DS4: カテゴリ 9 項目に DSR 参照がありません -> $(echo "$line" | cut -c1-60)"
-            missing=$((missing + 1))
-        fi
-    done <<< "$section"
-
-    if [ "$missing" -eq 0 ]; then
-        info "DS4: カテゴリ 9 全 ${total} 項目に DSR 参照あり"
-    fi
-}
-
 # SPEC-HYG3-CMD-2: design mode の一箇所から既存 docs gate 全経路へ届ける。
 check_command_registry_drift() {
     header "Command registry drift"
@@ -2066,12 +1900,6 @@ else
     check_stale_parent_doc_references
     check_code_doc_references
     check_markdown_link_targets
-
-    # --- DS: design-system docs 検査（4項目、PR-C C4） ---
-    check_ds_source_paths
-    check_ds_dsr_references
-    check_ds_token_hex_sync
-    check_ds_checklist_dsr_links
     check_new_file_line_references
 
     # --- Plan Packet チェック（4項目、active plan は通常チェックでも enforce） ---
@@ -2084,10 +1912,6 @@ else
 
     check_command_registry_drift
 
-    header "UI-FORM-D1 / UI-01b の設計"
-    if ! ui_error=$(python3 scripts/ci/check-ui-docs.py 2>&1); then
-        error "$ui_error"
-    fi
 fi
 
 echo ""

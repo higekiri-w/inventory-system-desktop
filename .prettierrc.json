@@ -8,8 +8,5 @@
   "trailingComma": "all",
   "arrowParens": "always",
   "bracketSpacing": true,
-  "endOfLine": "lf",
-  "plugins": ["prettier-plugin-tailwindcss"],
-  "tailwindStylesheet": "./src/styles/globals.css",
-  "tailwindFunctions": ["cn", "cva"]
+  "endOfLine": "lf"
 }

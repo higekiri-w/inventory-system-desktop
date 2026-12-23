@@ -1515,7 +1515,7 @@ fn test_search_products_req103_biz_wrapper() {
 #[test]
 #[serial]
 fn test_list_departments_req103_biz_wrapper_returns_all_departments() {
-    // REQ-103 / UI-01a-D7: 部門候補は search_products の現在ページではなく、
+    // REQ-103 / 30 §4.7: 部門候補は search_products の現在ページではなく、
     // BIZ -> IO の list_departments から master data 全件を取得する。
     let (_dir, conn) = setup_test_db();
 
@@ -1532,7 +1532,7 @@ fn test_list_departments_req103_biz_wrapper_returns_all_departments() {
 #[test]
 #[serial]
 fn test_list_suppliers_req101_biz_wrapper_returns_all_suppliers() {
-    // REQ-101 / UI-01b-D7: 取引先候補は current product / current page ではなく、
+    // REQ-101 / 30 §4.7.1: 取引先候補は current product / current page ではなく、
     // BIZ -> IO の list_suppliers から master data 全件を取得する。
     let (_dir, conn) = setup_test_db();
     product_repo::find_or_create_supplier(&conn, "テスト取引先A").unwrap();
@@ -4257,7 +4257,7 @@ fn test_wholesaler_req108_name_and_cutoff_validation() {
 }
 
 #[test]
-fn test_rename_supplier_trims_and_rejects_empty() {
+fn test_rename_supplier_trims_and_rejects_empty_req107() {
     let (_dir, mut conn) = setup_test_db();
     let supplier_id = seed_named_supplier(&conn, "旧取引先");
     let renamed = rename_supplier(&mut conn, supplier_id, "  新  ".to_string()).unwrap();
@@ -4269,7 +4269,7 @@ fn test_rename_supplier_trims_and_rejects_empty() {
 }
 
 #[test]
-fn test_rename_supplier_conflict_returns_validation() {
+fn test_rename_supplier_conflict_returns_validation_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "変更元");
     seed_named_supplier(&conn, "既存取引先");
@@ -4280,7 +4280,7 @@ fn test_rename_supplier_conflict_returns_validation() {
 }
 
 #[test]
-fn test_rename_supplier_same_name_noop() {
+fn test_rename_supplier_same_name_noop_req107() {
     let (_dir, mut conn) = setup_test_db();
     let supplier_id = seed_named_supplier(&conn, "同値取引先");
     conn.execute(
@@ -4308,7 +4308,7 @@ fn test_rename_supplier_same_name_noop() {
 }
 
 #[test]
-fn test_rename_supplier_updates_updated_at_and_logs() {
+fn test_rename_supplier_updates_updated_at_and_logs_req107() {
     let (_dir, mut conn) = setup_test_db();
     let supplier_id = seed_named_supplier(&conn, "改名前");
     conn.execute(
@@ -4378,7 +4378,7 @@ fn test_rename_supplier_updates_updated_at_and_logs() {
 }
 
 #[test]
-fn test_merge_suppliers_repoints_products_and_receiving_records_then_deletes() {
+fn test_merge_suppliers_repoints_products_and_receiving_records_then_deletes_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "統合元");
     let target_id = seed_named_supplier(&conn, "統合先");
@@ -4428,7 +4428,7 @@ fn test_merge_suppliers_repoints_products_and_receiving_records_then_deletes() {
 }
 
 #[test]
-fn test_merge_suppliers_rejects_same_id() {
+fn test_merge_suppliers_rejects_same_id_req107() {
     let (_dir, mut conn) = setup_test_db();
     let supplier_id = seed_named_supplier(&conn, "自己統合不可");
     assert!(matches!(
@@ -4441,7 +4441,7 @@ fn test_merge_suppliers_rejects_same_id() {
 }
 
 #[test]
-fn test_merge_suppliers_not_found() {
+fn test_merge_suppliers_not_found_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "再実行元");
     let target_id = seed_named_supplier(&conn, "再実行先");
@@ -4461,7 +4461,7 @@ fn test_merge_suppliers_not_found() {
 }
 
 #[test]
-fn test_merge_suppliers_single_tx_rollback_on_failure() {
+fn test_merge_suppliers_single_tx_rollback_on_failure_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "失敗統合元");
     let target_id = seed_named_supplier(&conn, "失敗統合先");
@@ -4542,7 +4542,7 @@ fn test_merge_suppliers_single_tx_rollback_on_failure() {
 }
 
 #[test]
-fn test_merge_suppliers_writes_operation_log() {
+fn test_merge_suppliers_writes_operation_log_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "監査統合元");
     let target_id = seed_named_supplier(&conn, "監査統合先");
@@ -5031,7 +5031,7 @@ fn test_create_product_req101_issue_wait_refuses_new_numbers_before_reserving() 
 #[test]
 #[serial]
 fn test_create_product_req101_reregister_uses_reserved_pair_without_new_number() {
-    // REQ-101 / 30 §4.2 手順 3、68 §68.4（Test Plan restore_missing の登録の側）: 復元後の再登録は、
+    // REQ-101 / 30 §4.2 手順 3、71 §71.7 手順 6a（Test Plan restore_missing の登録の側）: 復元後の再登録は、
     // 指定のキーの商品が欠落したままで、予約の発行先と番号が指定の組に一致するときだけ保存する。
     // 新しい番号を振らず、採番位置も進めない。発番待ちの間でも登録できる
     let (_dir, mut conn) = setup_test_db();
@@ -6466,7 +6466,7 @@ fn test_allocation_req104_import_new_row_key_equal_to_register_slot_is_rejected(
 #[test]
 #[serial]
 fn test_allocation_req101_own_reserved_number_on_register_slot_passes_overwrite_and_reregister() {
-    // REQ-101・REQ-104 / 30 §4.3（許す組「本人の旧い枠」: 本人に予約済みの番号のレジ枠）、68 §68.4:
+    // REQ-101・REQ-104 / 30 §4.3（許す組「本人の旧い枠」: 本人に予約済みの番号のレジ枠）、71 §71.7 手順 6a:
     // レジの枠に載っている自分の店内コードは、上書きの行でも、復元の後の再登録でも衝突にしない。
     // 別の品がその番号を持ち込む行は止める
     let (_dir, mut conn) = setup_test_db();

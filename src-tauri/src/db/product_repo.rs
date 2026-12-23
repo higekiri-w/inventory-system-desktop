@@ -940,6 +940,22 @@ fn query_active_products_for_plu(
     Ok(products)
 }
 
+/// 商品名・商品コード・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
+/// 商品の検索と在庫の履歴（21 の `HistoryFilter`）が共有する
+///
+/// 20-io-product-repo.md §2.3
+pub(crate) fn push_keyword_condition(
+    keyword: &str,
+    conditions: &mut Vec<String>,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+) {
+    let idx = params.len() + 1;
+    conditions.push(format!(
+        "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
+    ));
+    params.push(Box::new(format!("%{keyword}%")));
+}
+
 /// 検索条件に基づいて商品一覧をページング取得する
 ///
 /// page >= 1, per_page >= 1 でなければ DbError::QueryFailed を返す。
@@ -963,12 +979,7 @@ pub fn search_products(
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
     if let Some(ref keyword) = query.keyword {
-        let like = format!("%{}%", keyword);
-        let idx = params.len() + 1;
-        conditions.push(format!(
-            "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
-        ));
-        params.push(Box::new(like));
+        push_keyword_condition(keyword, &mut conditions, &mut params);
     }
 
     if let Some(dept_id) = query.department_id {
@@ -2043,7 +2054,7 @@ mod tests {
     #[test]
     fn test_search_products_req103_list_search_pages_in_product_code_order_without_gap_or_overlap()
     {
-        // REQ-103 / TD-1380（20 §2.3・50 §50.5–6）: 元JAN の共有・有無にかかわらず商品コード順。
+        // REQ-103 / TD-1380（20 §2.3）: 元JAN の共有・有無にかかわらず商品コード順。
         // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
         // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
         let (_dir, conn) = setup_test_db();

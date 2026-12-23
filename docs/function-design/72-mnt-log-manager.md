@@ -71,8 +71,8 @@ fn cleanup_old_logs(conn: &DbConnection) -> Result<(), DbError>
   - 2555 日（365 × 7）。2557 日より更に短い。
   - 既存の DB の値を migration で書き換える。本番の DB は無く、開発・試験 DB はリリースの前まで作り直してよい（D-123 (1)）。また、migration を足すと、前の版のアプリがその DB を開けなくなる（22 §3.2 MNT-03-D11）。
   - 読めない値を既定 3000 日で掃除する。既定が設定より短いと、消しすぎる。
-- 大きさ: 2026-10-23 に、開発用の PC の WSL（sqlite3 3.51.3）で、合成の 511400 行（1 日 200 行 × 2557 日、summary は日本語 40 字、detail_json は約 300 byte）を測った（手順は `docs/archive/plans/2026-10-23-oplog-retention.md` の Contract Probe）。DB の file は 210006016 byte で、期間の filter の件数と先頭 50 行の取得は、それぞれ約 0.07 秒だった。3000 日分は、行数の比で約 246389538 byte になる（未実測）。店の 1 日の行数は未実測だ。
-- 見直し契機: 店の 1 日の行数が分かり、DB か backup の大きさが運用に障ったとき。保持日数を画面で変えたい要望が出たとき（[69](69-ui-threshold-settings.md) UI-11a-D1 の Revisit）。店が法人と分かったとき（D-136 の Revisit）。
+- 大きさ: 2026-10-23 に、開発用の PC の WSL（sqlite3 3.51.3）で、合成の 511400 行（1 日 200 行 × 2557 日、summary は日本語 40 字、detail_json は約 300 byte）を測った。DB の file は 210006016 byte で、期間の filter の件数と先頭 50 行の取得は、それぞれ約 0.07 秒だった。3000 日分は、行数の比で約 246389538 byte になる（未実測）。店の 1 日の行数は未実測だ。
+- 見直し契機: 店の 1 日の行数が分かり、DB か backup の大きさが運用に障ったとき。保持日数を画面で変えたい要望が出たとき（69 UI-11a-D1 の Revisit）。店が法人と分かったとき（D-136 の Revisit）。
 
 ---
 
@@ -102,7 +102,7 @@ if let Err(e) = mnt::log_manager::cleanup_old_logs(&conn) {
 | `test_cleanup_old_logs_req902_records_cleanup` | 削除後にoperation_type='log_cleanup'のログが記録される |
 | `test_cleanup_old_logs_req902_updates_date` | 実行後にlog_last_cleanup_dateが今日に更新される |
 
-MNT-02-D1 の test は、保持の lane で足す。名前は実装の PR で決め、Test Design Matrix `docs/archive/plans/test-matrices/2026-10-23-oplog-retention.md` の行に対応させる。確かめることは、次のとおりだ。
+MNT-02-D1 の test が確かめることは、次のとおりだ。
 
 - 新しい DB の `log_retention_days` が `3000`。
 - 設定の行が無いときは、3000 日で消す。

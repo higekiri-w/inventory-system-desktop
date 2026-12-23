@@ -4,7 +4,7 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D9）の POS の側。既存の csv_imports の status の集合、sale_records と日報の分離は変えない。旧 ADR（時点証拠）の `pos_import_sources`（資料の受領・同一性の拒否の証拠・`first_scan_id`）と `pos_source_scans` は作らない（D-109 で `#[cfg(test)]` に置いた schema は b1 で外した）。(a)（ADR SPEC-STK-CNT-D12）で入ったのは最後の項目の移行の止まりで、表の列とほかの項目は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)、migration v11）で入った。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D9）の POS の側。既存の csv_imports の status の集合、sale_records と日報の分離は変えない。旧 ADR（時点証拠）の `pos_import_sources`（資料の受領・同一性の拒否の証拠・`first_scan_id`）と `pos_source_scans` は作らない（D-109 で `#[cfg(test)]` に置いた schema は b1 で外した）。(a)（ADR SPEC-STK-CNT-D12）で入ったのは最後の項目の移行の止まりで、表の列とほかの項目は b1（migration v11）で入った。
 
 | 保存先 | 足す列 | 制約と意味 |
 |---|---|---|
@@ -240,7 +240,7 @@ Z005由来の部門別売上を保存する。日次・月次レポートの部�
 
 ## SD の一括取込みと EJ の控えの契約（D-121）
 
-EJ の記録の文をレシートの控えとして持つ表（BIZ-08-D9、[37 §37.11](../function-design/37-biz-daily-report-import-service.md)）。migration は v14（[22 §22](../function-design/22-mnt-migration.md)、MNT-03-D23。`src-tauri/src/db/schema_v14.rs`）。保存は (A-1) の runtime で、控えの閲覧（UI-09c、[80](../function-design/80-ui-ej-receipts.md)）は (A-2) の runtime で実装した。`sale_records`・`inventory_movements`・日報の表と結ばない（EJ は在庫と売上の集計に使わない。ADR SPEC-STK-CNT-D11）。原価の列を持たないので、原価の lane の vB の起点の検査（[22 §16](../function-design/22-mnt-migration.md)）の対象の表にならない。DB の 1 file に入るので backup・restore の対象になる。
+EJ の記録の文をレシートの控えとして持つ表（BIZ-08-D9、[37 §37.11](../function-design/37-biz-daily-report-import-service.md)）。migration は v14（[22 §22](../function-design/22-mnt-migration.md)、MNT-03-D23。`src-tauri/src/db/schema_v14.rs`）。保存は (A-1) の runtime で、控えの閲覧（UI-09c）は (A-2) の runtime で実装した。`sale_records`・`inventory_movements`・日報の表と結ばない（EJ は在庫と売上の集計に使わない。ADR SPEC-STK-CNT-D11）。原価の列を持たないので、原価の lane の vB の起点の検査（[22 §16](../function-design/22-mnt-migration.md)）の対象の表にならない。DB の 1 file に入るので backup・restore の対象になる。
 
 ### ej_records カラム定義
 

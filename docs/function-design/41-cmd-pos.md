@@ -413,7 +413,7 @@ PaginatedResult<CsvImport> {
 
 #### get_csv_import_record
 
-**関数要求**: CSV取込み記録詳細を取得し、ヘッダ、sale_records 明細、エラー行、関連在庫変動、rollback 状態を表示できる形で返す（[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 `/csv-import/records/$importId` / §65.5 CSV取込み列）
+**関数要求**: CSV取込み記録詳細を取得し、ヘッダ、sale_records 明細、エラー行、関連在庫変動、rollback 状態を表示できる形で返す（[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5 CSV取込み列）
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -437,7 +437,7 @@ read-only command であり、preview キャッシュ・idempotency・operation 
 
 #### preview_rollback_csv_import
 
-**関数要求**: 取消の確認（[55](55-ui-csv-import.md) UI-07-D18）が、取り消す前に何が起きるかを読む。[32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6b を呼ぶだけで、何も書かない（BIZ が取消を TX の中で当てて戻す。BIZ-03-D2）
+**関数要求**: 取消の確認（55 UI-07-D18）が、取り消す前に何が起きるかを読む。[32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6b を呼ぶだけで、何も書かない（BIZ が取消を TX の中で当てて戻す。BIZ-03-D2）
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -632,7 +632,7 @@ fn get_plu_slot_summary(
 ) -> Result<PluRegisterSnapshotSummary, CmdError>
 ```
 
-`app_settings` から最後に照合した日時（`snapshot_at`。未照合は null）と、最後に照合した精算回数の記録があるか（`has_settlement_no`。UI-08 が未照合の知らせの文を分ける。[67 §67.9](67-ui-plu-export.md)）と、照合した締めの精算回数（`settlement_no`。照合日時があるときだけ。UI-08-D11、D-183）を read-only で返す。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
+`app_settings` から最後に照合した日時（`snapshot_at`。未照合は null）と、最後に照合した精算回数の記録があるか（`has_settlement_no`。UI-08 が未照合の知らせの文を分ける。67 §67.9）と、照合した締めの精算回数（`settlement_no`。照合日時があるときだけ。UI-08-D11、D-183）を read-only で返す。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
 
 ---
 
@@ -766,7 +766,7 @@ wire の型を変えたら `src/lib/bindings.ts` を generator で再生成す�
 | 日付 | PR | 内容 |
 |---|---|---|
 | 2026-08-16 | PR #79 | SPEC-SDI-D3/D4: same-date summary DTO、`additional_import_confirmed`、snapshot mismatch時のtoken破棄、bindings再生成義務を正本化。 |
-| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。commit_csv_import から同じ日の追加の確認のフラグを外し、token は成功のときだけ消す。知らせと `recheck_targets`、停止の注記を外した（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
+| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。commit_csv_import から同じ日の追加の確認のフラグを外し、token は成功のときだけ消す。知らせと `recheck_targets`、停止の注記を外した |
 | 2026-10-25 | z004-rollback-entry（PR #197） | CMD-07 に `preview_rollback_csv_import` を足し（§17.5、§17.9 の 2 面に登録）、§17.4 に順 4 の拒否の `SettlementConflict` → kind `import_error`・`related_csv_import_id` の行を足した（[Plan Packet](../plans/2026-10-23-z004-rollback-entry.md)） |
 | 2026-11-14 | window-close-guard（計画の review round 1 の是正、PR #250） | §17.2 に「実行の thread」を足した（`commit_csv_import`・`rollback_csv_import` を `#[tauri::command(async)]` にする。UI_TECH_STACK UI-USW-D5 の 8、D-153）。未実装の注は実装の PR で外し、§17.5 の 2 つのシグネチャの属性も同じ PR で直す（[Plan Packet](../plans/2026-11-13-window-close-guard.md)） |
 | 2026-11-15 | window-close-guard（実装、PR #250） | §17.2 の「実行の thread」の「未実装」の注を外し、§17.5 の `commit_csv_import`・`rollback_csv_import` のシグネチャの属性を `#[tauri::command(async)]` に直した。source の検査の判定の本体は `src-tauri/src/cmd/mod.rs` の test 用の関数に置いた（wire と生成 bindings は変わらない。[Plan Packet](../plans/2026-11-13-window-close-guard.md)） |

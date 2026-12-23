@@ -23,29 +23,6 @@ const RUST_SRC_DIR: &str = "src";
 
 /// 除外する設計書ファイル（型定義のみ / UI 層）
 const SKIP_DOCS: &[&str] = &[
-    "50-ui-product-list.md",
-    "51-ui-product-form.md",
-    "52-ui-shared-layout.md",
-    "53-ui-home.md",
-    "54-ui-shortcuts.md",
-    "55-ui-csv-import.md",
-    "56-ui-daily-sales.md",
-    "57-ui-monthly-sales.md",
-    "58-ui-stock-inquiry.md",
-    "59-ui-shared-patterns.md",
-    "60-ui-product-import.md",
-    "61-ui-receiving.md",
-    "62-ui-manual-sale.md",
-    "63-ui-return-exchange.md",
-    "64-ui-disposal.md",
-    "66-ui-stock-movements.md",
-    "67-ui-plu-export.md",
-    "68-ui-backup-restore.md",
-    "76-ui-request-primitives.md",
-    "77-ui-bulk-price-revision.md",
-    "78-ui-supplier-management.md",
-    "79-ui-stock-transfer.md",
-    "80-ui-ej-receipts.md",
     // 自動生成のトレーサビリティマトリクス（generate_traceability bin が再生成、関数定義を持たない）
     "90-traceability.md",
 ];
@@ -78,16 +55,6 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     // BIZ ラッパー: CMD→DB直接依存を避けるためPR-6で追加。設計書は IO-01経由 と記載
     ("biz::product_service", "get_product"),
     ("biz::stocktake_service", "get_stocktake_items"),
-    // UI-10 新規CMD/BIZ/IO: 73-ui-stocktake.md §73.8 に inline で記載。
-    // このテストの regex はコードブロック外の関数名を検出しないため allowlist 化。
-    ("cmd::stocktake_cmd", "get_active_stocktake"),
-    ("cmd::stocktake_cmd", "find_stocktake_item"),
-    ("cmd::stocktake_cmd", "get_last_completed_stocktake"),
-    ("biz::stocktake_service", "get_active_stocktake"),
-    ("biz::stocktake_service", "find_stocktake_item"),
-    ("biz::stocktake_service", "get_last_completed_stocktake"),
-    ("db::stocktake_repo", "find_stocktake_item_by_code"),
-    ("db::stocktake_repo", "find_last_completed_stocktake"),
     // DB移行ヘルパー: PR #25 レビュー指摘対応。旧相対パスからapp_data_dir配下への移行
     ("db", "migrate_legacy_db"),
     // dev tooling (Phase 1 Task 7-9): dev-tools/src/bin/seed_demo_data.rs（D-137）から呼ぶデモデータ seed。
@@ -265,30 +232,6 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
 
     // MNT-04: 診断ログ
     map.insert("70-mnt-diagnostic-log.md", vec!["mnt::diagnostic_log"]);
-
-    map.insert(
-        "69-ui-threshold-settings.md",
-        vec!["cmd::settings_cmd", "db::system_repo"],
-    );
-
-    map.insert(
-        "73-ui-stocktake.md",
-        vec![
-            "cmd::stocktake_cmd",
-            "biz::stocktake_service",
-            "db::stocktake_repo",
-        ],
-    );
-
-    map.insert(
-        "74-ui-operation-logs.md",
-        vec!["cmd::settings_cmd", "db::system_repo"],
-    );
-
-    map.insert(
-        "75-ui-integrity-check.md",
-        vec!["cmd::integrity_cmd", "biz::integrity_service"],
-    );
 
     // 保守・仕上げモジュール: 実装済み
     map.insert(

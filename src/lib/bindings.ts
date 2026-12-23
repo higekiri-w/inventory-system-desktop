@@ -199,6 +199,12 @@ export const commands = {
 	 */
 	listMovements: (query: MovementQuery) => typedError<PaginatedResult<StockHistoryItem>, CmdError>(__TAURI_INVOKE("list_movements", { query })),
 	/**
+	 *  全商品の在庫の履歴（movement と計数）をフィルタ付きでページング取得する
+	 *
+	 *  44-cmd-inventory.md §23.8 list_stock_history
+	 */
+	listStockHistory: (query: StockHistoryQuery) => typedError<PaginatedResult<StockHistoryRow>, CmdError>(__TAURI_INVOKE("list_stock_history", { query })),
+	/**
 	 *  入庫・返品交換・手動販売・廃棄・振替の記録を、理由を付けて取り消す
 	 *
 	 *  44-cmd-inventory.md §23.7b cancel_inventory_record
@@ -2453,6 +2459,9 @@ export type StockDetail = {
 	last_sale_date: string | null,
 };
 
+// 「何があったか」の分類（44 §23.8 list_stock_history の表）。どの行もちょうど 1 つに入る
+export type StockHistoryGroup = "sold" | "received" | "returned" | "disposed" | "transferred" | "adjusted" | "stocktaken" | "registered";
+
 // 在庫変動の履歴の 1 行（44 の D-118 の節）。`kind` が `movement` なら `movement` だけ、`count` なら `count` だけが値
 export type StockHistoryItem = {
 	kind: StockHistoryKind,
@@ -2468,6 +2477,30 @@ export type StockHistoryItem = {
 
 // 在庫変動の履歴の行の種類（44 の D-118 の節。D-061 の生成の literal union）
 export type StockHistoryKind = "movement" | "count";
+
+// 在庫の履歴の検索条件（44 §23.8 list_stock_history）
+export type StockHistoryQuery = {
+	// 完全一致
+	product_code: string | null,
+	// 空白（全角を含む）で分け、全部の語を含む商品だけを残す
+	keyword: string | null,
+	// YYYY-MM-DD（業務日。両端を含む）
+	date_from: string | null,
+	date_to: string | null,
+	group: StockHistoryGroup | null,
+	page: number,
+	per_page: number,
+};
+
+// 在庫の履歴の 1 行（44 §23.8 list_stock_history）
+export type StockHistoryRow = {
+	group: StockHistoryGroup,
+	product_code: string,
+	product_name: string,
+	// 商品の今の単位
+	stock_unit: ProductStockUnit,
+	item: StockHistoryItem,
+};
 
 /**
  *  棚卸しヘッダの行マッピング
