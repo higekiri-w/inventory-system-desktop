@@ -89,7 +89,7 @@ fn assert_serialize<T: serde::Serialize>(value: T, wire: &str) {
 }
 
 #[test]
-fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502() {
+fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req303_req401_req502() {
     for (value, wire) in [
         (ReturnExchangeType::Return, "return"),
         (ReturnExchangeType::Exchange, "exchange"),
