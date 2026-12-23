@@ -141,8 +141,8 @@ mod tests {
     use crate::biz::inventory_service::{
         create_disposal, create_receiving, create_transfer, get_disposal_record,
         get_receiving_record, get_transfer_record, list_disposals, list_inventory_records,
-        list_movements, list_receivings, DisposalCreateRequest, ReceivingCreateRequest,
-        TransferCreateRequest,
+        list_movements, list_receivings, receiving_questions, CountAnswer, DisposalCreateRequest,
+        ReceivingCreateRequest, TransferCreateRequest,
     };
     use crate::biz::product_service::get_stock_detail;
     use crate::biz::stock_ledger::{derive_stock, DerivedStock};
@@ -170,13 +170,33 @@ mod tests {
     // --- 保存の helper（合成の値。key は test の中で一意にする） ---
 
     fn receive(conn: &mut DbConnection, key: &str, code: &str, quantity: i64, date: &str) -> i64 {
+        receive_answered(conn, key, code, quantity, date, None)
+    }
+
+    /// `included` は、もう数えてあるかを聞かれたときの答え。聞かれないはずなら None（31 §12.3）
+    fn receive_answered(
+        conn: &mut DbConnection,
+        key: &str,
+        code: &str,
+        quantity: i64,
+        date: &str,
+        included: Option<bool>,
+    ) -> i64 {
+        let asked = receiving_questions(conn, None, date, [code]).unwrap();
+        assert_eq!(asked.counted.len(), usize::from(included.is_some()));
+        let count_answers = asked.counted.iter().zip(included);
+        let count_answers = count_answers
+            .map(|(count, included)| CountAnswer {
+                count_id: count.count_id,
+                included,
+            })
+            .collect();
         create_receiving(
             conn,
             ReceivingCreateRequest {
                 idempotency_key: key.to_string(),
                 supplier_id: None,
                 receiving_date: date.to_string(),
-                slip_date: None,
                 wholesaler_id: None,
                 note: None,
                 items: vec![ReceivingItemInput {
@@ -184,6 +204,8 @@ mod tests {
                     quantity,
                     cost_price_centi: 300,
                 }],
+                year_answer: None,
+                count_answers,
             },
         )
         .unwrap()
@@ -482,18 +504,32 @@ mod tests {
         });
         assert_eq!((before, after), (settled(12), settled(12)));
 
-        // (b) 計数の後に入れた、同じ日付の入庫（要再確認）: 取消で要再確認が解ける
+        // (b) 計数の後に入れた、同じ日付の廃棄（要再確認）: 取消で要再確認が解ける
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
             count(conn, "CH-001", 10, D);
             with_record.then(|| {
                 (
-                    ReferenceType::ReceivingRecord,
-                    receive(conn, "b", "CH-001", 3, D),
+                    ReferenceType::DisposalRecord,
+                    dispose(conn, "b", "CH-001", 3, D),
                 )
             })
         });
-        assert_eq!(before.range, Some((10, 13)));
+        assert_eq!(before.range, Some((7, 10)));
         assert_eq!(after, settled(10));
+
+        // (b2) 同じ日付の入庫は、もう数えてあるかの答えで決まる（D-204）: 取消で要再確認にならない
+        for (included, stock) in [(true, 10), (false, 13)] {
+            let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
+                count(conn, "CH-001", 10, D);
+                with_record.then(|| {
+                    (
+                        ReferenceType::ReceivingRecord,
+                        receive_answered(conn, "b2", "CH-001", 3, D, Some(included)),
+                    )
+                })
+            });
+            assert_eq!((before, after), (settled(stock), settled(10)));
+        }
 
         // (c) 計数の後の日付の入庫: 取消で在庫がその数だけ戻る
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
@@ -525,8 +561,9 @@ mod tests {
         count(&mut conn, "CH-002", 10, D_NEXT);
         cancel(&mut conn, ReferenceType::ReceivingRecord, first);
         assert_eq!(stock_of(&conn, "CH-002"), 10);
-        // 元の日付で入れ直すと計数に入り、在庫は計数の値のまま
-        let same_date = receive(&mut conn, "e-same-date", "CH-002", 3, D);
+        // 元の日付で入れ直すと、もう数えてあるかを聞かれる。「はい」なら在庫は計数の値のまま
+        let yes = Some(true);
+        let same_date = receive_answered(&mut conn, "e-same-date", "CH-002", 3, D, yes);
         assert_eq!(stock_of(&conn, "CH-002"), 10);
         // 作成の画面の既定の今日（11/21）で入れ直すと、計数の後の入庫になり 3 多い
         cancel(&mut conn, ReferenceType::ReceivingRecord, same_date);

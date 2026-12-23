@@ -1736,6 +1736,7 @@ mod tests {
             "receiving_date": "2026-10-01",
             "note": null,
             "items": items,
+            "count_answers": [],
         }))
         .unwrap();
         let result = create_receiving(conn, req).unwrap();
@@ -1892,6 +1893,7 @@ mod tests {
             "supplier_id": null,
             "receiving_date": "2026-10-01",
             "note": null,
+            "count_answers": [],
             "items": lines.iter().map(|(code, quantity, cost)| serde_json::json!({
                 "product_code": code, "quantity": quantity, "cost_price_centi": cost,
             })).collect::<Vec<_>>(),

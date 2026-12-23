@@ -475,6 +475,7 @@ fn insert_valid_product(
             reference_id: None,
             note: Some("初期在庫投入".to_string()),
             business_date: chrono::Local::now().format("%Y-%m-%d").to_string(),
+            in_count_id: None,
         };
         inventory_repo::insert_movement(tx, &movement)?;
     }
@@ -1486,6 +1487,7 @@ fn write_import_row(
                 reference_id: None,
                 note: Some("一括インポートによる初期在庫".to_string()),
                 business_date: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                in_count_id: None,
             },
         )?;
     }

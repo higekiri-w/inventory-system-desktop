@@ -919,6 +919,7 @@ fn test_update_product_req102_stock_unit_between_count_units() {
             "receiving_date": "2026-10-01",
             "note": null,
             "items": [{"product_code": "2000000009018", "quantity": 12, "cost_price_centi": 300}],
+            "count_answers": [],
         }))
         .unwrap(),
     )
@@ -2161,6 +2162,7 @@ fn test_import_req104_overwrite_rejects_cross_kind_stock_unit() {
             "receiving_date": "2026-10-01",
             "note": null,
             "items": [{"product_code": "OU-M", "quantity": 100, "cost_price_centi": 33300}],
+            "count_answers": [],
         }))
         .unwrap(),
     )

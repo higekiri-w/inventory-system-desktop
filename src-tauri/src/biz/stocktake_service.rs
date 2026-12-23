@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use crate::biz::inventory_service::validate_business_date;
+use crate::biz::inventory_service::{validate_business_date, YearAnswer};
 use crate::biz::stock_ledger::{self, recompute_stock, BaseDate, DerivedStock};
 use crate::biz::unit_amount::{
     check_safe_integer, cost_line_centi, cost_total_yen, price_basis_quantity,
@@ -92,19 +92,8 @@ pub struct CompleteStocktakeRequest {
     pub base_date: String,
     /// 登録日が基準日より後の初期在庫の選択（商品コード → true = 評価に入れる、false = 外す。TD-934）
     pub initial_stock_choices: HashMap<String, bool>,
-    /// 終える前に見せた翌年の候補の全部と、店の「年内の仕入れ」の選択（D-178）
-    pub next_year_choices: Vec<NextYearChoice>,
     /// 終える前に見せた一覧（`preview_completion` の応答）。今と 1 つでも違えば書かない
     pub shown: CompletionPreview,
-}
-
-/// 翌年の候補 1 つの選択（完了の要求。42）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, specta::Type)]
-pub struct NextYearChoice {
-    /// 入庫の明細（`receiving_items`）の id
-    pub receiving_item_id: i64,
-    /// true = 年内の仕入れ（評価に入れる）
-    pub in_year: bool,
 }
 
 /// 戻した棚卸しで、変わった商品の選び（TD-1766・1768）。載せない商品は、初めの選びのまま
@@ -115,14 +104,16 @@ pub struct StocktakeChangeChoice {
     pub use_current_cost: bool,
 }
 
-/// 翌年の候補の明細（35 §20.4a）
+/// 問屋の今の境より後に届いた仕入れの明細（35 §20.4a）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NextYearCandidate {
     pub receiving_item_id: i64,
     pub receiving_record_id: i64,
     pub wholesaler_name: String,
-    /// 伝票の日付（NULL を届いた日で埋めた後）
-    pub slip_date: String,
+    /// 問屋の今の境（`MM-DD`）。答えと一緒に `set_receiving_item_year` へ返す
+    pub year_end_cutoff: String,
+    /// 今の境への答え（true = 翌年に払う、false = 年内）。None は答えが無く、答えるまで終えられない
+    pub next_year: Option<bool>,
     pub receiving_date: String,
     pub product_code: String,
     pub product_name: String,
@@ -167,9 +158,9 @@ pub struct CompletionPreview {
     pub base_date: String,
     /// 今の選びで終えたときの合計（円）。終えられない理由があれば None
     pub total_cost: Option<i64>,
-    /// 選択に依らず候補の全部（届いた日・明細 id の順）
+    /// 答えに依らず候補の全部（届いた日・明細 id の順）
     pub candidates: Vec<NextYearCandidate>,
-    /// その選択で 0 で止まる品（商品コードの順）
+    /// その答えで 0 で止まる品（商品コードの順）
     pub clamped: Vec<NextYearClampedItem>,
     pub unassigned: Vec<NextYearUnassignedReceiving>,
     pub cutoff_exists: bool,
@@ -346,65 +337,57 @@ fn initial_stock_choice(
 
 /// 翌年の分（ADR SPEC-STK-CNT-D6 の「翌年の分」。35「完了」）
 struct NextYearBreakdown {
-    /// 店の選択に依らず候補の全部（届いた日・明細 id の順）
+    /// 答えに依らず候補の全部（届いた日・明細 id の順）
     candidates: Vec<NextYearCandidate>,
-    /// 商品コード → N(p)（候補のうち「年内の仕入れ」と選んでいない明細の数量の和）
-    quantities: HashMap<String, i64>,
     unassigned: Vec<NextYearUnassignedReceiving>,
     cutoff_exists: bool,
 }
 
 impl NextYearBreakdown {
-    /// N(p)。候補の無い品は 0
-    fn quantity(&self, product_code: &str) -> i64 {
-        self.quantities.get(product_code).copied().unwrap_or(0)
+    /// 商品の候補のうち、答えが `answer` の明細の数量の和（`Some(true)` = 引く数 N(p)、None = 答えの無い分）
+    fn quantity(&self, product_code: &str, answer: Option<bool>) -> Result<i64, BizError> {
+        self.candidates
+            .iter()
+            .filter(|c| c.product_code == product_code && c.next_year == answer)
+            .try_fold(0_i64, |sum, c| sum.checked_add(c.quantity))
+            .ok_or_else(|| BizError::ValidationFailed("在庫数計算オーバーフロー".to_string()))
     }
 
     /// 評価数量 `max(基準日の時点の在庫 − N(p), 0)`
     fn valuation_quantity(&self, product_code: &str, stock: i64) -> Result<i64, BizError> {
         let net = stock
-            .checked_sub(self.quantity(product_code))
+            .checked_sub(self.quantity(product_code, Some(true))?)
             .ok_or_else(|| BizError::ValidationFailed("在庫数計算オーバーフロー".to_string()))?;
         Ok(net.max(0))
     }
 }
 
-/// 翌年の候補・N(p)・問屋の決まらない入庫・境のある問屋の有無を、今の記録と今の境から求める。
-/// 終えるときの評価と完了の後の差が呼び、この規則をほかに書かない（D-178）。
-/// `in_year` は店が「年内の仕入れ」と選んだ入庫の明細の id。日付は `YYYY-MM-DD` の文字列の比べ
+/// 翌年の候補・問屋の決まらない入庫・境のある問屋の有無を、今の記録と今の境から求める。
+/// 終えるときの評価と完了の後の差が呼び、この規則をほかに書かない（D-178・D-204）。日付は `YYYY-MM-DD` の文字列の比べ
 fn next_year_breakdown(
     conn: &DbConnection,
     base_date: &str,
-    in_year: &[i64],
 ) -> Result<NextYearBreakdown, BizError> {
     // 年内の境（MM-DD）は基準日の年の月日として読む（完了の日の年ではない。O1-9）
     let year = base_date.get(..4).unwrap_or(base_date);
     let cutoff_date = |cutoff: &str| format!("{year}-{cutoff}");
 
     let mut candidates = Vec::new();
-    let mut quantities: HashMap<String, i64> = HashMap::new();
     for row in stocktake_repo::list_next_year_candidate_rows(conn)? {
-        let cutoff = cutoff_date(&row.year_end_cutoff);
-        let slip_date = row.slip_date.unwrap_or_else(|| row.receiving_date.clone());
-        // 届いた日が基準日以前、伝票の日付が境より後、境が基準日より前
-        // （3 つ目は入庫の検査が伝票の日付 <= 届いた日を保証するので候補では届かない。DB に直に書かれた行への備えとして残す）
-        let next_year = row.receiving_date.as_str() <= base_date
-            && slip_date > cutoff
-            && cutoff.as_str() < base_date;
-        if !next_year {
+        // 届いた日が今の境より後で、基準日まで（だから基準日と同じ年）
+        if row.receiving_date <= cutoff_date(&row.year_end_cutoff)
+            || row.receiving_date.as_str() > base_date
+        {
             continue;
         }
-        if !in_year.contains(&row.receiving_item_id) {
-            let quantity = quantities.entry(row.product_code.clone()).or_insert(0);
-            *quantity = quantity.checked_add(row.quantity).ok_or_else(|| {
-                BizError::ValidationFailed("在庫数計算オーバーフロー".to_string())
-            })?;
-        }
+        // 前の境について聞いた答えは使わない。境が元に戻れば、また使う
+        let answered = row.asked_cutoff.as_ref() == Some(&row.year_end_cutoff);
         candidates.push(NextYearCandidate {
             receiving_item_id: row.receiving_item_id,
             receiving_record_id: row.receiving_record_id,
             wholesaler_name: row.wholesaler_name,
-            slip_date,
+            year_end_cutoff: row.year_end_cutoff,
+            next_year: row.next_year.filter(|_| answered),
             receiving_date: row.receiving_date,
             product_code: row.product_code,
             product_name: row.product_name,
@@ -444,7 +427,6 @@ fn next_year_breakdown(
     }
     Ok(NextYearBreakdown {
         candidates,
-        quantities,
         unassigned,
         cutoff_exists: !cutoffs.is_empty(),
     })
@@ -587,12 +569,10 @@ fn valuation_yen(
 /// 終えた後に入った記録で、評価がいくら変わるか（35「完了」、ADR D6）。読取りで求め、保存しない
 fn after_completion_diff(
     conn: &DbConnection,
-    stocktake_id: i64,
     items: &[stocktake_repo::StocktakeRecordItemRow],
     base_date: &str,
 ) -> Result<AfterCompletionDiff, BizError> {
-    let in_year = stocktake_repo::list_stocktake_in_year_receiving_ids(conn, stocktake_id)?;
-    let next_year = next_year_breakdown(conn, base_date, &in_year)?;
+    let next_year = next_year_breakdown(conn, base_date)?;
     let (mut confirmed, mut recheck) = (Vec::new(), Vec::new());
     let mut confirmed_total: i128 = 0;
     for item in items {
@@ -606,7 +586,18 @@ fn after_completion_diff(
         let derived = stock_ledger::derive_ledger(item.count.as_ref(), &movements, Some(at))?;
         let net = |quantity: i64| next_year.valuation_quantity(&item.product_code, quantity);
         let stock = net(derived.stock)?;
-        let (low, high) = range_ends(derived.range);
+        // 今の境への答えが無い分は、引いた場合と引かない場合の幅にする
+        let range = match next_year.quantity(&item.product_code, None)? {
+            0 => derived.range,
+            unanswered => {
+                let (low, high) = derived.range.unwrap_or((derived.stock, derived.stock));
+                let low = low.checked_sub(unanswered).ok_or_else(|| {
+                    BizError::ValidationFailed("在庫数計算オーバーフロー".to_string())
+                })?;
+                Some((low, high))
+            }
+        };
+        let (low, high) = range_ends(range);
         let (low, high) = (low.map(net).transpose()?, high.map(net).transpose()?);
         if [Some(stock), low, high]
             .into_iter()
@@ -639,7 +630,7 @@ fn after_completion_diff(
             valuation_diff_low_yen: low.map(diff).transpose()?.map(|v| v.to_string()),
             valuation_diff_high_yen: high.map(diff).transpose()?.map(|v| v.to_string()),
         };
-        if derived.range.is_some() {
+        if range.is_some() {
             recheck.push(entry);
         } else {
             confirmed_total += stock_diff;
@@ -664,7 +655,7 @@ pub fn get_stocktake_record(
         .ok_or_else(|| BizError::NotFound(format!("棚卸し記録が見つかりません: {stocktake_id}")))?;
     let rows = stocktake_repo::list_stocktake_items(conn, stocktake_id)?;
     let after_completion = match &header.base_date {
-        Some(base_date) => Some(after_completion_diff(conn, stocktake_id, &rows, base_date)?),
+        Some(base_date) => Some(after_completion_diff(conn, &rows, base_date)?),
         None => None,
     };
     let items = rows
@@ -1025,11 +1016,10 @@ fn evaluate(
     stocktake: &Stocktake,
     base_date: &str,
     initial_stock_choices: &HashMap<String, bool>,
-    in_year_receiving_item_ids: &[i64],
     choices: &[StocktakeChangeChoice],
 ) -> Result<(Vec<Valued>, CompletionPreview), BizError> {
     let reopened = stocktake.replaces_id.is_some();
-    let next_year = next_year_breakdown(conn, base_date, in_year_receiving_item_ids)?;
+    let next_year = next_year_breakdown(conn, base_date)?;
     let (_, first_count_id) = stocktake_repo::first_of_chain(conn, stocktake.id)?;
     let choices: HashMap<&str, &StocktakeChangeChoice> = choices
         .iter()
@@ -1073,7 +1063,7 @@ fn evaluate(
             }
         }
 
-        let next_year_quantity = next_year.quantity(code);
+        let next_year_quantity = next_year.quantity(code, Some(true))?;
         if next_year_quantity > 0 && used.derived.stock < next_year_quantity {
             clamped.push(NextYearClampedItem {
                 product_code: target.product_code.clone(),
@@ -1127,7 +1117,8 @@ fn evaluate(
             blocks,
         });
     }
-    let blocked = items.iter().any(|valued| !valued.blocks.is_empty());
+    let blocked = items.iter().any(|valued| !valued.blocks.is_empty())
+        || next_year.candidates.iter().any(|c| c.next_year.is_none());
     let preview = CompletionPreview {
         stocktake_id: stocktake.id,
         base_date: base_date.to_string(),
@@ -1151,20 +1142,12 @@ pub fn preview_completion(
     stocktake_id: i64,
     base_date: &str,
     initial_stock_choices: &HashMap<String, bool>,
-    in_year_receiving_item_ids: &[i64],
     choices: &[StocktakeChangeChoice],
     today: &str,
 ) -> Result<CompletionPreview, BizError> {
     let stocktake = in_progress_stocktake(conn, stocktake_id)?;
     validate_base_date(conn, base_date, &stocktake, today)?;
-    let (_, preview) = evaluate(
-        conn,
-        &stocktake,
-        base_date,
-        initial_stock_choices,
-        in_year_receiving_item_ids,
-        choices,
-    )?;
+    let (_, preview) = evaluate(conn, &stocktake, base_date, initial_stock_choices, choices)?;
     Ok(preview)
 }
 
@@ -1188,18 +1171,11 @@ pub fn complete_stocktake(
             use_current_cost: change.use_current_cost,
         })
         .collect();
-    let in_year: Vec<i64> = req
-        .next_year_choices
-        .iter()
-        .filter(|choice| choice.in_year)
-        .map(|choice| choice.receiving_item_id)
-        .collect();
     let (items, preview) = evaluate(
         &tx,
         &stocktake,
         base_date,
         &req.initial_stock_choices,
-        &in_year,
         &choices,
     )?;
 
@@ -1222,16 +1198,9 @@ pub fn complete_stocktake(
         });
     }
 
-    // 2. 見せた一覧が今と同じか。「年内の仕入れ」の選択は、候補との欠け・余り・重複も断る（D-178）
-    let sorted = |mut ids: Vec<i64>| {
-        ids.sort_unstable();
-        ids
-    };
-    let candidate_ids = preview.candidates.iter().map(|c| c.receiving_item_id);
-    let chosen_ids = req.next_year_choices.iter().map(|c| c.receiving_item_id);
-    let same_candidates = sorted(candidate_ids.collect()) == sorted(chosen_ids.collect());
+    // 2. 見せた一覧が今と同じか。今の境への答えが無い仕入れがあれば合計が無く、ここで断る
     let total_cost = match preview.total_cost {
-        Some(total_cost) if same_candidates && preview == req.shown => total_cost,
+        Some(total_cost) if preview == req.shown => total_cost,
         _ => {
             return Err(BizError::StocktakeGuard {
                 message: CONFIRMATION_CHANGED_MESSAGE.to_string(),
@@ -1243,18 +1212,10 @@ pub fn complete_stocktake(
         }
     };
 
-    // 3. 明細と「年内の仕入れ」の明細
+    // 3. 明細
     for Valued { item, .. } in &items {
         stocktake_repo::insert_stocktake_item(&tx, req.stocktake_id, item)?;
     }
-    for receiving_item_id in &in_year {
-        stocktake_repo::insert_stocktake_in_year_receiving(
-            &tx,
-            req.stocktake_id,
-            *receiving_item_id,
-        )?;
-    }
-
     // 4. header（完了日は CMD が渡す今日）
     let completed_at = format!("{}T{}", req.today, chrono::Local::now().format("%H:%M:%S"));
     stocktake_repo::complete_stocktake(
@@ -1305,16 +1266,38 @@ pub fn complete_stocktake(
     })
 }
 
+/// 仕入れの明細の「翌年／年内」の答えを替える（終える前の一覧から。35 §20.4a）。取り消した仕入れと、
+/// 聞いた境が問屋の今の境でない答えは断る。終えた棚卸しの額は変わらず、記録の詳細に差として出る
+pub fn set_receiving_item_year(
+    conn: &DbConnection,
+    receiving_item_id: i64,
+    answer: &YearAnswer,
+) -> Result<(), BizError> {
+    let updated = stocktake_repo::update_receiving_item_year(
+        conn,
+        receiving_item_id,
+        &answer.cutoff,
+        answer.next_year,
+    )?;
+    if updated {
+        Ok(())
+    } else {
+        Err(BizError::ValidationFailed(
+            "仕入れが取り消されたか、問屋の締めの日が変わりました。一覧を開き直してください"
+                .to_string(),
+        ))
+    }
+}
+
 /// 終える前に見せた一覧のとおりに終える（ほかの module の試験も使う）
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
 
-    /// 見せた一覧 `shown` のまま送る完了の要求（候補は `in_year` のものだけを「年内の仕入れ」と選ぶ）
+    /// 見せた一覧 `shown` のまま送る完了の要求
     pub(crate) fn request(
         today: &str,
         choices: &HashMap<String, bool>,
-        in_year: &[i64],
         shown: CompletionPreview,
     ) -> CompleteStocktakeRequest {
         CompleteStocktakeRequest {
@@ -1322,14 +1305,6 @@ pub(crate) mod test_support {
             today: today.to_string(),
             base_date: shown.base_date.clone(),
             initial_stock_choices: choices.clone(),
-            next_year_choices: shown
-                .candidates
-                .iter()
-                .map(|candidate| NextYearChoice {
-                    receiving_item_id: candidate.receiving_item_id,
-                    in_year: in_year.contains(&candidate.receiving_item_id),
-                })
-                .collect(),
             shown,
         }
     }
@@ -1342,13 +1317,13 @@ pub(crate) mod test_support {
         today: &str,
     ) -> Result<StocktakeResult, BizError> {
         let choices = HashMap::new();
-        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], &[], today)
+        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], today)
             .unwrap_or_else(|_| CompletionPreview {
                 stocktake_id,
                 base_date: base_date.to_string(),
                 ..Default::default()
             });
-        complete_stocktake(conn, &request(today, &choices, &[], shown))
+        complete_stocktake(conn, &request(today, &choices, shown))
     }
 }
 
@@ -2398,8 +2373,7 @@ mod tests {
         );
         let written: i64 = conn
             .query_row(
-                "SELECT (SELECT COUNT(*) FROM stocktake_items WHERE stocktake_id = ?1)
-                      + (SELECT COUNT(*) FROM stocktake_in_year_receivings WHERE stocktake_id = ?1)",
+                "SELECT COUNT(*) FROM stocktake_items WHERE stocktake_id = ?1",
                 [st_id],
                 |r| r.get(0),
             )
@@ -2691,8 +2665,8 @@ mod tests {
         choices: &[(&str, bool)],
     ) -> Result<StocktakeResult, BizError> {
         let choices = choice_map(choices);
-        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], &[], today)?;
-        complete_stocktake(conn, &request(today, &choices, &[], shown))
+        let shown = preview_completion(conn, stocktake_id, base_date, &choices, &[], today)?;
+        complete_stocktake(conn, &request(today, &choices, shown))
     }
 
     fn valuation_of(conn: &DbConnection, stocktake_id: i64, code: &str) -> (i64, Option<bool>) {
@@ -2781,7 +2755,7 @@ mod tests {
         ] {
             // 一覧の読取りと、終える関数の両方が断る
             let refused = |result: Result<(), BizError>| matches!(result, Err(BizError::ValidationFailed(m)) if m == message);
-            let shown = preview_completion(&conn, st_id, base, &HashMap::new(), &[], &[], J5);
+            let shown = preview_completion(&conn, st_id, base, &HashMap::new(), &[], J5);
             assert!(refused(shown.map(|_| ())), "{base}");
             let completed = complete_as_shown(&mut conn, st_id, base, J5);
             assert!(refused(completed.map(|_| ())), "{base}");
@@ -2932,7 +2906,7 @@ mod tests {
     }
 
     // =====================================================================
-    // 翌年の仕入れ（D-178。ADR SPEC-STK-CNT-D6 の「翌年の分」、35「完了」・§20.4a）
+    // 翌年の仕入れ（D-178・D-204。ADR SPEC-STK-CNT-D6 の「翌年の分」、35「完了」・§20.4a）
     // =====================================================================
 
     /// 問屋（境は MM-DD。None は境なし）
@@ -2942,31 +2916,40 @@ mod tests {
             .id
     }
 
-    /// 入庫の画面からの 1 明細の入庫。戻りは (入庫の id, 明細の id)
+    /// 入庫の画面からの 1 明細の入庫。戻りは (入庫の id, 明細の id)。`next_year` と `included` は、聞かれたときの答えで、
+    /// 聞かれないはずなら None
     fn receive_from(
         conn: &mut DbConnection,
         code: &str,
         quantity: i64,
         receiving_date: &str,
-        slip_date: Option<&str>,
         wholesaler_id: Option<i64>,
+        next_year: Option<bool>,
+        included: Option<bool>,
     ) -> (i64, i64) {
-        let saved: i64 = conn
-            .query_row("SELECT COUNT(*) FROM receiving_records", [], |r| r.get(0))
-            .unwrap();
+        use crate::biz::inventory_service::{create_receiving, receiving_questions};
+        let asked = receiving_questions(conn, wholesaler_id, receiving_date, [code]).unwrap();
+        assert_eq!(
+            (asked.year_end_cutoff.is_some(), asked.counted.len()),
+            (next_year.is_some(), usize::from(included.is_some())),
+            "{asked:?}"
+        );
         let request = serde_json::from_value(serde_json::json!({
-            "idempotency_key": format!("next-year-{saved}"),
+            "idempotency_key": format!("next-year-{}", table_rows(conn, "receiving_records")),
             "supplier_id": null,
             "receiving_date": receiving_date,
-            "slip_date": slip_date,
             "wholesaler_id": wholesaler_id,
             "note": null,
             "items": [{ "product_code": code, "quantity": quantity, "cost_price_centi": 300 }],
+            "year_answer": asked.year_end_cutoff.map(|cutoff| {
+                serde_json::json!({ "cutoff": cutoff, "next_year": next_year })
+            }),
+            "count_answers": asked.counted.iter().map(|count| {
+                serde_json::json!({ "count_id": count.count_id, "included": included })
+            }).collect::<Vec<_>>(),
         }))
         .unwrap();
-        let record_id = crate::biz::inventory_service::create_receiving(conn, request)
-            .unwrap()
-            .record_id;
+        let record_id = create_receiving(conn, request).unwrap().record_id;
         let item_id = conn
             .query_row(
                 "SELECT id FROM receiving_items WHERE receiving_record_id = ?1",
@@ -2975,6 +2958,25 @@ mod tests {
             )
             .unwrap();
         (record_id, item_id)
+    }
+
+    /// 一覧から「翌年／年内」を替える
+    fn answer_year(
+        conn: &DbConnection,
+        item_id: i64,
+        cutoff: &str,
+        next_year: bool,
+    ) -> Result<(), BizError> {
+        let answer = YearAnswer {
+            cutoff: cutoff.to_string(),
+            next_year,
+        };
+        set_receiving_item_year(conn, item_id, &answer)
+    }
+
+    fn set_cutoff(conn: &DbConnection, wholesaler_id: i64, cutoff: Option<&str>) {
+        crate::biz::product_service::update_wholesaler(conn, wholesaler_id, "問屋 A", cutoff)
+            .unwrap();
     }
 
     fn cancel_receiving(conn: &mut DbConnection, record_id: i64) {
@@ -2995,33 +2997,8 @@ mod tests {
     }
 
     /// 1/5 に基準日 12/31 で読む一覧
-    fn preview(
-        conn: &DbConnection,
-        st_id: i64,
-        choices: &[(&str, bool)],
-        in_year: &[i64],
-    ) -> CompletionPreview {
-        preview_completion(conn, st_id, B, &choice_map(choices), in_year, &[], J5).unwrap()
-    }
-
-    /// 一覧に `shown` を見せ、`in_year` の明細を「年内の仕入れ」と選んだときの完了の要求
-    fn next_year_request(
-        choices: &[(&str, bool)],
-        shown: &CompletionPreview,
-        in_year: &[i64],
-    ) -> CompleteStocktakeRequest {
-        request(J5, &choice_map(choices), in_year, shown.clone())
-    }
-
-    /// 確認の窓と同じ流れ: 翌年の分を読み、その応答のとおりに確定する
-    fn complete_as_previewed(
-        conn: &mut DbConnection,
-        st_id: i64,
-        choices: &[(&str, bool)],
-        in_year: &[i64],
-    ) -> Result<StocktakeResult, BizError> {
-        let shown = preview(conn, st_id, choices, in_year);
-        complete_stocktake(conn, &next_year_request(choices, &shown, in_year))
+    fn preview(conn: &DbConnection, st_id: i64, choices: &[(&str, bool)]) -> CompletionPreview {
+        preview_completion(conn, st_id, B, &choice_map(choices), &[], J5).unwrap()
     }
 
     /// 明細の (評価数量, 翌年の分)
@@ -3033,10 +3010,6 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap()
-    }
-
-    fn in_year_rows(conn: &DbConnection, st_id: i64) -> Vec<i64> {
-        stocktake_repo::list_stocktake_in_year_receiving_ids(conn, st_id).unwrap()
     }
 
     fn candidate_ids(shown: &CompletionPreview) -> Vec<i64> {
@@ -3056,58 +3029,59 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_req205_next_year_cutoff_boundary() {
-        // REQ-205 / SPEC-STK-CNT-D6 評価数量（翌年の分）/ D-178（Test Plan T1）: 伝票の日付が境の当日は年内、
-        // 翌日は翌年。評価数量は基準日の時点の在庫 − 翌年の分
+        // REQ-205 / SPEC-STK-CNT-D6 評価数量（翌年の分）/ D-178・D-204: 境の当日に届いた分は一覧に出ず年内、
+        // 翌日に届いた分は一覧に出る。評価数量は基準日の時点の在庫 − 翌年の分
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T1N-A", 10);
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
-        receive_from(
-            &mut conn,
-            "T1N-A",
-            2,
-            "2026-12-21",
-            Some("2026-12-20"),
-            Some(w20),
-        );
+        receive_from(&mut conn, "T1N-A", 2, "2026-12-20", Some(w20), None, None);
         let (_, next) = receive_from(
             &mut conn,
             "T1N-A",
             3,
             "2026-12-21",
-            Some("2026-12-21"),
             Some(w20),
+            Some(true),
+            None,
         );
         let st_id = start_counted(&mut conn, "T1N-A", 15);
 
-        let shown = preview(&conn, st_id, &[], &[]);
-        assert_eq!(candidate_ids(&shown), [next]);
-        complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
+        assert_eq!(candidate_ids(&preview(&conn, st_id, &[])), [next]);
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         assert_eq!(next_year_of(&conn, st_id, "T1N-A"), (12, 3));
         assert_eq!(
             stocktake_header(&conn, st_id),
             ("completed".into(), Some(36))
         );
-        assert_eq!(in_year_rows(&conn, st_id), Vec::<i64>::new());
     }
 
     #[test]
     fn test_complete_stocktake_req205_next_year_skips_null_voided_and_after_base() {
-        // REQ-205 / SPEC-STK-CNT-D6 評価数量・D7 取消 / D-170 届いた日 / D-178（Test Plan T2）: 境なしの問屋・
+        // REQ-205 / SPEC-STK-CNT-D6 評価数量・D7 取消 / D-170 届いた日 / D-178: 境なしの問屋・
         // 問屋を選んでいない入庫・取り消した入庫・届いた日が基準日より後の入庫は引かない
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T2N-A", 10);
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
         let no_cutoff = wholesaler(&conn, "問屋 B", None);
-        let (_, next) = receive_from(&mut conn, "T2N-A", 1, "2026-12-22", None, Some(w20));
-        receive_from(&mut conn, "T2N-A", 2, "2026-12-22", None, Some(no_cutoff));
-        let (unassigned, _) = receive_from(&mut conn, "T2N-A", 4, "2026-12-22", None, None);
-        let (voided, _) = receive_from(&mut conn, "T2N-A", 8, "2026-12-23", None, Some(w20));
+        let year = Some(true);
+        let (_, next) = receive_from(&mut conn, "T2N-A", 1, "2026-12-22", Some(w20), year, None);
+        receive_from(
+            &mut conn,
+            "T2N-A",
+            2,
+            "2026-12-22",
+            Some(no_cutoff),
+            None,
+            None,
+        );
+        let (unassigned, _) = receive_from(&mut conn, "T2N-A", 4, "2026-12-22", None, None, None);
+        let (voided, _) = receive_from(&mut conn, "T2N-A", 8, "2026-12-23", Some(w20), year, None);
         cancel_receiving(&mut conn, voided);
-        // 伝票の日付は年内の境より後だが、届いたのは基準日より後（基準日の在庫に入っていない）
-        receive_from(&mut conn, "T2N-A", 16, J2, Some("2026-12-25"), Some(w20));
+        // 届いたのは基準日より後（基準日の在庫に入っていない）
+        receive_from(&mut conn, "T2N-A", 16, J2, Some(w20), None, None);
         let st_id = start_counted(&mut conn, "T2N-A", 17);
 
-        let shown = preview(&conn, st_id, &[], &[]);
+        let shown = preview(&conn, st_id, &[]);
         assert_eq!(candidate_ids(&shown), [next]);
         assert_eq!(
             shown.unassigned,
@@ -3122,38 +3096,37 @@ mod tests {
                 }],
             }]
         );
-        complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         // 17 − 境の後の 1 だけ
         assert_eq!(next_year_of(&conn, st_id, "T2N-A"), (16, 1));
     }
 
     #[test]
-    fn test_complete_stocktake_req205_next_year_slip_date_fallback_and_cutoff_year() {
-        // REQ-205 / SPEC-STK-CNT-D6 評価数量 / D-178 の O1-3・O1-9（Test Plan T3）: 伝票の日付が NULL の入庫は
-        // 届いた日で読む。境は基準日の年の月日として読む（前年の 12/31 を基準日に 1/5 に完了する）
+    fn test_complete_stocktake_req205_next_year_candidate_and_cutoff_year() {
+        // REQ-205 / SPEC-STK-CNT-D6 評価数量 / D-178 の O1-9・D-204: 候補の行の中身。境は基準日の年の月日として読む
+        // （前年の 12/31 を基準日に 1/5 に完了する）
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T3N-A", 10);
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
-        let (record, by_receiving_date) =
-            receive_from(&mut conn, "T3N-A", 3, "2026-12-21", None, Some(w20));
-        // 届いたのは境の後でも、伝票の日付が境より前なら年内
-        receive_from(
+        let (record, item) = receive_from(
             &mut conn,
             "T3N-A",
-            2,
-            "2026-12-22",
-            Some("2026-12-19"),
+            3,
+            "2026-12-21",
             Some(w20),
+            Some(true),
+            None,
         );
-        let st_id = start_counted(&mut conn, "T3N-A", 15);
+        let st_id = start_counted(&mut conn, "T3N-A", 13);
 
         assert_eq!(
-            preview(&conn, st_id, &[], &[]).candidates,
+            preview(&conn, st_id, &[]).candidates,
             vec![NextYearCandidate {
-                receiving_item_id: by_receiving_date,
+                receiving_item_id: item,
                 receiving_record_id: record,
                 wholesaler_name: "問屋 A".into(),
-                slip_date: "2026-12-21".into(),
+                year_end_cutoff: "12-20".into(),
+                next_year: Some(true),
                 receiving_date: "2026-12-21".into(),
                 product_code: "T3N-A".into(),
                 product_name: "商品T3N-A".into(),
@@ -3161,13 +3134,13 @@ mod tests {
                 stock_unit: ProductStockUnit::Pcs,
             }]
         );
-        complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
-        assert_eq!(next_year_of(&conn, st_id, "T3N-A"), (12, 3));
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+        assert_eq!(next_year_of(&conn, st_id, "T3N-A"), (10, 3));
     }
 
     #[test]
     fn test_complete_stocktake_req205_next_year_clamp_unassigned_and_choice() {
-        // REQ-205 / SPEC-STK-CNT-D6 完了の確認 / 35 §20.4a / D-178 の O1-5〜O1-7（Test Plan T4）
+        // REQ-205 / SPEC-STK-CNT-D6 完了の確認 / 35 §20.4a / D-178 の O1-5〜O1-7・D-204
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T4N-A", 0);
         seed_product(&conn, "T4N-B", 10);
@@ -3182,17 +3155,30 @@ mod tests {
         };
 
         // 境のある問屋が 1 つも無い: 範囲が定まらないので入庫は名指さず、無いことを返す
-        let (unassigned, _) = receive_from(&mut conn, "T4N-B", 1, "2026-12-23", None, None);
-        assert_nothing(preview(&conn, st_id, &[], &[]), false);
+        let (unassigned, _) = receive_from(&mut conn, "T4N-B", 1, "2026-12-23", None, None, None);
+        assert_nothing(preview(&conn, st_id, &[]), false);
         // 境はあっても基準日より前の境が無い: 引く物が無いので名指さない
         let month_end = wholesaler(&conn, "問屋 月末", Some("12-31"));
-        receive_from(&mut conn, "T4N-B", 1, "2026-12-24", None, Some(month_end));
-        assert_nothing(preview(&conn, st_id, &[], &[]), true);
+        receive_from(
+            &mut conn,
+            "T4N-B",
+            1,
+            "2026-12-24",
+            Some(month_end),
+            None,
+            None,
+        );
+        assert_nothing(preview(&conn, st_id, &[]), true);
 
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
-        let (_, a1) = receive_from(&mut conn, "T4N-A", 3, "2026-12-21", None, Some(w20));
-        let (_, b1) = receive_from(&mut conn, "T4N-B", 4, "2026-12-22", None, Some(w20));
-        let (_, c1) = receive_from(&mut conn, "T4N-C", 4, "2026-12-21", None, Some(w20));
+        let [a1, b1, c1] = [
+            ("T4N-A", 3, "2026-12-21"),
+            ("T4N-B", 4, "2026-12-22"),
+            ("T4N-C", 4, "2026-12-21"),
+        ]
+        .map(|(code, quantity, date)| {
+            receive_from(&mut conn, code, quantity, date, Some(w20), Some(true), None).1
+        });
         // C は登録日が基準日より後の初期在庫 5 を持ち、1/2 に 8 と数える
         initial_on(&conn, "T4N-C", 5, J1);
         recompute(&mut conn, "T4N-C");
@@ -3204,7 +3190,7 @@ mod tests {
             save(&mut conn, code, count, date).unwrap();
         }
 
-        // 候補は選択に依らず全部（届いた日・明細 id の順）。在庫 2 に翌年の分 3 の A を名指す
+        // 候補は答えに依らず全部（届いた日・明細 id の順）。在庫 2 に翌年の分 3 の A を名指す
         let clamped = |code: &str, stock_at_base_date, next_year_quantity| NextYearClampedItem {
             product_code: code.into(),
             product_name: format!("商品{code}"),
@@ -3212,7 +3198,7 @@ mod tests {
             stock_at_base_date,
             next_year_quantity,
         };
-        let shown = preview(&conn, st_id, &[], &[]);
+        let shown = preview(&conn, st_id, &[]);
         assert_eq!(candidate_ids(&shown), [a1, c1, b1]);
         assert_eq!(shown.clamped, [clamped("T4N-A", 2, 3)]);
         assert_eq!(
@@ -3229,97 +3215,308 @@ mod tests {
             }]
         );
         assert!(shown.cutoff_exists);
-        // 0 で止まる品は初期在庫の選択（C の初期在庫を外すと 8 − 5 = 3 < 4）と年内の選択（A の 3 を年内に）で変わる
-        let excluded = preview(&conn, st_id, &[("T4N-C", false)], &[]);
+        // 0 で止まる品は初期在庫の選択（C の初期在庫を外すと 8 − 5 = 3 < 4）と、答え（A の 3 を年内に）で変わる
+        let excluded = preview(&conn, st_id, &[("T4N-C", false)]);
         assert_eq!(
             excluded.clamped,
             [clamped("T4N-A", 2, 3), clamped("T4N-C", 3, 4)]
         );
-        let in_year_a = preview(&conn, st_id, &[("T4N-C", false)], &[a1]);
+        answer_year(&conn, a1, "12-20", false).unwrap();
+        let in_year_a = preview(&conn, st_id, &[("T4N-C", false)]);
         assert_eq!(in_year_a.clamped, [clamped("T4N-C", 3, 4)]);
         assert_eq!(candidate_ids(&in_year_a), [a1, c1, b1]);
+        answer_year(&conn, a1, "12-20", true).unwrap();
+        answer_year(&conn, b1, "12-20", false).unwrap();
 
         // 完了を止める理由（C の初期在庫の選択が無い）は、一覧の食い違いより先に返す
-        guard(complete_stocktake(
-            &mut conn,
-            &next_year_request(
-                &[],
-                &CompletionPreview {
-                    stocktake_id: st_id,
-                    base_date: B.to_string(),
-                    ..Default::default()
-                },
-                &[],
-            ),
-        ));
+        let nothing_shown = CompletionPreview {
+            stocktake_id: st_id,
+            base_date: B.to_string(),
+            ..Default::default()
+        };
+        guard(finish(&mut conn, &[], nothing_shown));
 
         // 窓で見せた内容が今と違う完了は、どれも書かずに confirmation_changed で拒む
         let choices = [("T4N-C", true)];
-        let shown = preview(&conn, st_id, &choices, &[b1]);
-        let stale = |change: &dyn Fn(&mut CompleteStocktakeRequest)| {
-            let mut req = next_year_request(&choices, &shown, &[b1]);
-            change(&mut req);
-            req
+        let shown = preview(&conn, st_id, &choices);
+        let stale = |change: &dyn Fn(&mut CompletionPreview)| {
+            let mut shown = shown.clone();
+            change(&mut shown);
+            shown
         };
-        let stale_requests = [
-            // 候補が欠ける（一覧の後に増えた）・余る（消えた）・重複する
-            stale(&|req| {
-                req.next_year_choices.pop();
+        for shown in [
+            // 候補が欠ける（一覧の後に増えた）・答えが違う
+            stale(&|shown| {
+                shown.candidates.pop();
             }),
-            stale(&|req| {
-                req.next_year_choices.push(NextYearChoice {
-                    receiving_item_id: 99_999,
-                    in_year: false,
-                })
-            }),
-            stale(&|req| {
-                let first = req.next_year_choices[0];
-                req.next_year_choices.push(first)
-            }),
+            stale(&|shown| shown.candidates[0].next_year = Some(false)),
             // 候補は同じで、問屋の決まらない入庫が違う
-            stale(&|req| req.shown.unassigned.clear()),
-            stale(&|req| req.shown.unassigned[0].receiving_record_id = 99_999),
+            stale(&|shown| shown.unassigned.clear()),
+            stale(&|shown| shown.unassigned[0].receiving_record_id = 99_999),
             // 候補は同じで、境のある問屋の有無が違う
-            stale(&|req| req.shown.cutoff_exists = false),
-        ];
-        for req in stale_requests {
-            let result = complete_stocktake(&mut conn, &req);
+            stale(&|shown| shown.cutoff_exists = false),
+        ] {
+            let result = finish(&mut conn, &choices, shown);
             assert_stale(&conn, st_id, result);
         }
-        // 一覧の後に入れた入庫（候補が増える）と、その取消（候補が消える）も同じ
-        let (added, _) = receive_from(&mut conn, "T4N-B", 1, "2026-12-22", None, Some(w20));
-        let before_added = next_year_request(&choices, &shown, &[b1]);
-        assert!(matches!(
-            complete_stocktake(&mut conn, &before_added),
-            Err(BizError::StocktakeGuard { .. })
-        ));
-        let with_added = preview(&conn, st_id, &choices, &[b1]);
+        // 一覧の後に入れた入庫（候補が増える）と、その取消（候補が消える）も同じ。数は動かない
+        let (added, _) = receive_from(
+            &mut conn,
+            "T4N-B",
+            1,
+            "2026-12-22",
+            Some(w20),
+            Some(false),
+            Some(true),
+        );
+        let result = finish(&mut conn, &choices, shown);
+        assert_stale(&conn, st_id, result);
+        let with_added = preview(&conn, st_id, &choices);
         assert_eq!(with_added.candidates.len(), 4);
         cancel_receiving(&mut conn, added);
-        assert!(matches!(
-            complete_stocktake(&mut conn, &next_year_request(&choices, &with_added, &[b1])),
-            Err(BizError::StocktakeGuard { .. })
-        ));
-        assert_nothing_written(&conn, st_id);
+        let result = finish(&mut conn, &choices, with_added);
+        assert_stale(&conn, st_id, result);
 
-        // 読み直した内容で、B の 4 を年内の仕入れとして確定する
-        complete_as_previewed(&mut conn, st_id, &choices, &[b1]).unwrap();
+        // 読み直した内容で、B の 4 を年内として確定する
+        complete_at(&mut conn, st_id, J5, B, &choices).unwrap();
         // A: max(2 − 3, 0) = 0 で、翌年の分は 0 で止める前の 3
         assert_eq!(next_year_of(&conn, st_id, "T4N-A"), (0, 3));
-        // B: 年内に選んだ 4 と、問屋を選んでいない 1 は評価に入る
+        // B: 年内と答えた 4 と、問屋を選んでいない 1 は評価に入る
         assert_eq!(next_year_of(&conn, st_id, "T4N-B"), (16, 0));
         assert_eq!(next_year_of(&conn, st_id, "T4N-C"), (4, 4));
         assert_eq!(valuation_of(&conn, st_id, "T4N-C"), (4, Some(true)));
-        assert_eq!(in_year_rows(&conn, st_id), [b1]);
         assert_eq!(
             stocktake_header(&conn, st_id),
             ("completed".into(), Some(60))
         );
     }
 
+    /// 棚に 5 つある A（原価 100 円）と、境 12/20 の問屋から 12/24 に届いた 3 つを合わせて、12/28 に 8 と数えた
+    /// 棚卸し。戻りは (棚卸し, 問屋, 明細)
+    fn eight_with_box(next_year: bool) -> (tempfile::TempDir, DbConnection, i64, i64, i64) {
+        let (dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 5);
+        let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
+        let (_, item) = receive_from(
+            &mut conn,
+            "A",
+            3,
+            "2026-12-24",
+            Some(w20),
+            Some(next_year),
+            None,
+        );
+        let st_id = start_counted(&mut conn, "A", 8);
+        (dir, conn, st_id, w20, item)
+    }
+
+    /// 一覧に出る明細と答え、合計
+    fn listed(conn: &DbConnection, st_id: i64) -> (Vec<(i64, Option<bool>)>, Option<i64>) {
+        let shown = preview(conn, st_id, &[]);
+        let answers = shown.candidates.iter();
+        (
+            answers
+                .map(|c| (c.receiving_item_id, c.next_year))
+                .collect(),
+            shown.total_cost,
+        )
+    }
+
+    #[test]
+    fn test_complete_stocktake_req205_subtracts_next_year_once() {
+        // REQ-205 / SPEC-STK-CNT-D6 の翌年の分 / D-178・D-204 / TD-1014・1759: 翌年に払う箱は、その年だけ引く
+        let (_dir, mut conn, st_id, w20, _) = eight_with_box(true);
+        let result = complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+        assert_eq!(result.total_cost, 500);
+        assert_eq!(next_year_of(&conn, st_id, "A"), (5, 3));
+        // 年明けに 2 つ届く。次の年の棚卸しは、前の年の箱を引かず、答えも聞き直さない
+        receive_from(&mut conn, "A", 2, J5, Some(w20), None, None);
+        let next = start_on(&mut conn, "2027-12-01T09:00:00");
+        save(&mut conn, "A", 9, "2027-12-28").unwrap();
+        for cutoff in ["12-20", "11-30"] {
+            set_cutoff(&conn, w20, Some(cutoff));
+            let shown = preview_completion(
+                &conn,
+                next,
+                "2027-12-31",
+                &HashMap::new(),
+                &[],
+                "2027-12-31",
+            )
+            .unwrap();
+            assert_eq!((shown.candidates.len(), shown.total_cost), (0, Some(900)));
+        }
+        let result = complete_at(&mut conn, next, "2027-12-31", "2027-12-31", &[]).unwrap();
+        assert_eq!(result.total_cost, 900);
+
+        // 同じ日に届いても、伝票が境までなら年内で、引かない
+        let (_dir, mut conn, st_id, _, _) = eight_with_box(false);
+        let result = complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+        assert_eq!(result.total_cost, 800);
+        assert_eq!(next_year_of(&conn, st_id, "A"), (8, 0));
+    }
+
+    #[test]
+    fn test_complete_stocktake_req205_needs_year_answers() {
+        // REQ-205 / SPEC-STK-CNT-D6 の翌年の分 / D-204 / TD-1759: 今の境への答えだけを使う
+        let (_dir, mut conn, st_id, w20, item) = eight_with_box(false);
+        assert_eq!(listed(&conn, st_id), (vec![(item, Some(false))], Some(800)));
+
+        // 境を直すと、前の境への答えは使わない。答えるまで合計が出ず、終えられない
+        set_cutoff(&conn, w20, Some("11-30"));
+        assert_eq!(listed(&conn, st_id), (vec![(item, None)], None));
+        let result = complete_at(&mut conn, st_id, J5, B, &[]);
+        assert_stale(&conn, st_id, result);
+        // 答え直していなければ、境が元に戻ると、前の答えがまた効く
+        set_cutoff(&conn, w20, Some("12-20"));
+        assert_eq!(listed(&conn, st_id), (vec![(item, Some(false))], Some(800)));
+        // 店が境を空にすると、一覧に出ず、引かない
+        set_cutoff(&conn, w20, None);
+        assert_eq!(listed(&conn, st_id), (vec![], Some(800)));
+
+        // 前の境への答えは書けない。今の境へ答えると終えられ、何度替えても一覧に残る
+        set_cutoff(&conn, w20, Some("11-30"));
+        assert!(matches!(
+            answer_year(&conn, item, "12-20", true),
+            Err(BizError::ValidationFailed(_))
+        ));
+        assert_eq!(listed(&conn, st_id), (vec![(item, None)], None));
+        for (next_year, total) in [(true, 500), (false, 800), (true, 500)] {
+            answer_year(&conn, item, "11-30", next_year).unwrap();
+            assert_eq!(
+                listed(&conn, st_id),
+                (vec![(item, Some(next_year))], Some(total))
+            );
+        }
+        // 見せた後に答えが変わった一覧では終えない
+        let shown = preview(&conn, st_id, &[]);
+        answer_year(&conn, item, "11-30", false).unwrap();
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, st_id, result);
+
+        // 聞かずに入れた仕入れ（境を後から付けた問屋）も、答えるまで終えられない
+        let late = wholesaler(&conn, "後で締め", None);
+        let (late_record, late_item) = receive_from(
+            &mut conn,
+            "A",
+            1,
+            "2026-12-26",
+            Some(late),
+            None,
+            Some(true),
+        );
+        assert_eq!(listed(&conn, st_id), (vec![(item, Some(false))], Some(800)));
+        crate::biz::product_service::update_wholesaler(&conn, late, "後で締め", Some("12-20"))
+            .unwrap();
+        assert_eq!(
+            listed(&conn, st_id),
+            (vec![(item, Some(false)), (late_item, None)], None)
+        );
+        // 取り消した仕入れは一覧に出ず、引かず、答えられない
+        answer_year(&conn, late_item, "12-20", true).unwrap();
+        assert_eq!(listed(&conn, st_id).1, Some(700));
+        cancel_receiving(&mut conn, late_record);
+        assert_eq!(listed(&conn, st_id), (vec![(item, Some(false))], Some(800)));
+        assert!(answer_year(&conn, late_item, "12-20", false).is_err());
+
+        answer_year(&conn, item, "11-30", true).unwrap();
+        let result = complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+        assert_eq!(result.total_cost, 500);
+    }
+
+    #[test]
+    fn test_stocktake_record_req206_year_switch_shows_difference() {
+        // REQ-206 / SPEC-STK-CNT-D6 の完了の後 / SPEC-STK-VAL-D6 非遡及 / D-204
+        // (答え, 終えた額, 答えの無い分の差の両端, 逆の答えの差)
+        for (answer, total, ends, reversed) in [
+            (true, 500, ("0", "300"), "300"),
+            (false, 800, ("-300", "0"), "-300"),
+        ] {
+            let (_dir, mut conn, st_id, w20, item) = eight_with_box(answer);
+            complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
+            let kept = next_year_of(&conn, st_id, "A");
+            let after = |conn: &DbConnection| {
+                let detail = record(conn, st_id);
+                assert_eq!(detail.total_cost, Some(total), "終えた額は変わらない");
+                assert_eq!(
+                    next_year_of(conn, st_id, "A"),
+                    kept,
+                    "終えた明細も変わらない"
+                );
+                detail.after_completion.unwrap()
+            };
+            let no_diff = AfterCompletionDiff {
+                confirmed: vec![],
+                recheck: vec![],
+                confirmed_total_yen: "0".into(),
+            };
+            assert_eq!(after(&conn), no_diff);
+
+            // 境を直すと答えが無くなり、確かな差でなく、数え直しが要る差の側に幅で出る
+            set_cutoff(&conn, w20, Some("11-30"));
+            let diff = after(&conn);
+            assert!(diff.confirmed.is_empty());
+            assert_eq!(diff.confirmed_total_yen, "0");
+            let [entry] = &diff.recheck[..] else {
+                panic!("{diff:?}")
+            };
+            assert_eq!(
+                (
+                    entry.stock_at_base_date_low,
+                    entry.stock_at_base_date_high,
+                    entry.valuation_diff_low_yen.as_deref(),
+                    entry.valuation_diff_high_yen.as_deref(),
+                ),
+                (Some(5), Some(8), Some(ends.0), Some(ends.1))
+            );
+            // 同じ答えを付け直すと差が消え、逆の答えは確かな差になる
+            answer_year(&conn, item, "11-30", answer).unwrap();
+            assert_eq!(after(&conn), no_diff);
+            answer_year(&conn, item, "11-30", !answer).unwrap();
+            let diff = after(&conn);
+            assert!(diff.recheck.is_empty());
+            assert_eq!(diff.confirmed_total_yen, reversed);
+        }
+
+        // 12/30 に 10 と数えて 1,000 円で終え、12/29 に届いた 2 つを「まだ」で入れると、戻した評価に足される
+        let (_dir, mut conn, st_id) = completed(&[("A", 10)]);
+        assert_eq!(total(&conn, st_id), 1_000);
+        receive_from(&mut conn, "A", 2, "2026-12-29", None, None, Some(false));
+        let diff = record(&conn, st_id).after_completion.unwrap();
+        assert_eq!(
+            (diff.recheck.len(), diff.confirmed_total_yen.as_str()),
+            (0, "200")
+        );
+        let st_id = reopen(&mut conn, st_id);
+        assert_eq!(finish_with(&mut conn, st_id, &[], &[]), 1_200);
+
+        // 2 と数えて終え、年明けに 3 と数え、12/29 に届いた 1 つを「はい」で入れて戻す。「はい」は 3 の数への答えで、
+        // 前の 2 とは日付で決める。1 本目の一覧に 2 と 3 が出て、今の数を選ぶと 300 円
+        let (_dir, mut conn, st_id) = completed(&[("A", 2)]);
+        save(&mut conn, "A", 3, J3).unwrap();
+        receive_from(&mut conn, "A", 1, "2026-12-29", None, None, Some(true));
+        let st_id = reopen(&mut conn, st_id);
+        let shown = pick(&conn, st_id, &[], &[]);
+        assert_eq!(shown.total_cost, Some(200));
+        let [change] = &shown.changes[..] else {
+            panic!("{shown:?}")
+        };
+        assert_eq!(
+            (
+                change.previous.as_ref().unwrap().quantity,
+                change.current.quantity
+            ),
+            (2, 3)
+        );
+        assert_eq!(
+            finish_with(&mut conn, st_id, &[], &[("A", true, false)]),
+            300
+        );
+    }
+
     #[test]
     fn test_get_stocktake_record_req206_after_completion_diff_with_next_year() {
-        // REQ-206 / SPEC-STK-CNT-D6 完了の後の差 / 35 §20.6a・65 / D-178（Test Plan T6）
+        // REQ-206 / SPEC-STK-CNT-D6 完了の後の差 / 35 §20.6a・65 / D-178・D-204
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T6N-P1", 4);
         seed_product(&conn, "T6N-P2", 4);
@@ -3330,20 +3527,25 @@ mod tests {
         for code in ["T6N-P1", "T6N-P2"] {
             save(&mut conn, code, 4, "2026-12-20").unwrap();
         }
-        let (a1_record, a1) = receive_from(&mut conn, "T6N-P1", 2, "2026-12-21", None, Some(w20));
-        receive_from(&mut conn, "T6N-P1", 2, "2026-12-22", None, Some(w20));
-        let (a2_record, _) = receive_from(&mut conn, "T6N-P2", 2, "2026-12-21", None, Some(w20));
-        let (_, b2) = receive_from(&mut conn, "T6N-P2", 2, "2026-12-22", None, Some(w20));
+        // P1 は a を、P2 は b を年内と答える
+        let [a1_record, _, a2_record, _] = [
+            ("T6N-P1", "2026-12-21", false),
+            ("T6N-P1", "2026-12-22", true),
+            ("T6N-P2", "2026-12-21", true),
+            ("T6N-P2", "2026-12-22", false),
+        ]
+        .map(|(code, date, next_year)| {
+            receive_from(&mut conn, code, 2, date, Some(w20), Some(next_year), None).0
+        });
         // R: 翌年の候補 3 を含めて 1/2 に 13 と数える
-        receive_from(&mut conn, "T6N-R", 3, "2026-12-21", None, Some(w20));
+        let year = Some(true);
+        receive_from(&mut conn, "T6N-R", 3, "2026-12-21", Some(w20), year, None);
         save(&mut conn, "T6N-R", 13, J2).unwrap();
-
-        // P1 は a を、P2 は b を年内の仕入れに選んで確定する
-        complete_as_previewed(&mut conn, st_id, &[], &[a1, b2]).unwrap();
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         assert_eq!(next_year_of(&conn, st_id, "T6N-P1"), (6, 2));
         assert_eq!(next_year_of(&conn, st_id, "T6N-P2"), (6, 2));
         assert_eq!(next_year_of(&conn, st_id, "T6N-R"), (10, 3));
-        // 確定の直後は差が無い（翌年の分を引いて比べ、年内に選んだ明細をまた引かない）
+        // 確定の直後は差が無い（翌年の分を引いて比べ、年内と答えた明細をまた引かない）
         let no_diff = AfterCompletionDiff {
             confirmed: vec![],
             recheck: vec![],
@@ -3351,11 +3553,11 @@ mod tests {
         };
         assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff);
 
-        // 完了の後に、P1 は年内に選んだ a を、P2 は翌年として引いた a を取り消す。
-        // R には計数と同じ日（1/2）の入庫 4 を入れる（決まらない記録）
+        // 完了の後に、P1 は年内の a を、P2 は翌年として引いた a を取り消す。
+        // R には計数と同じ日（1/2）の、日付で決める記録 4 を入れる（決まらない記録）
         cancel_receiving(&mut conn, a1_record);
         cancel_receiving(&mut conn, a2_record);
-        receive_from(&mut conn, "T6N-R", 4, J2, None, None);
+        receive(&mut conn, "T6N-R", 4, J2);
         assert_eq!(
             record(&conn, st_id).after_completion.unwrap(),
             AfterCompletionDiff {
@@ -3389,6 +3591,24 @@ mod tests {
                 confirmed_total_yen: "-6".into(),
             }
         );
+        // 境を直して R の 3 の答えも無くなると、範囲 9〜13 の下の端からだけ 3 を引く
+        set_cutoff(&conn, w20, Some("11-30"));
+        let diff = record(&conn, st_id).after_completion.unwrap();
+        let ends = |item: &AfterCompletionDiffItem| {
+            (
+                item.product_code.clone(),
+                item.stock_at_base_date_low,
+                item.stock_at_base_date_high,
+            )
+        };
+        assert_eq!(
+            diff.recheck.iter().map(ends).collect::<Vec<_>>(),
+            [
+                ("T6N-P1".to_string(), Some(4), Some(6)),
+                ("T6N-P2".to_string(), Some(4), Some(6)),
+                ("T6N-R".to_string(), Some(6), Some(13)),
+            ]
+        );
     }
 
     #[test]
@@ -3399,11 +3619,21 @@ mod tests {
         seed_product(&conn, "T7N-P", 10);
         seed_product(&conn, "T7N-Q", 0);
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
-        let (p_record, _) = receive_from(&mut conn, "T7N-P", 3, "2026-12-21", None, Some(w20));
-        receive_from(&mut conn, "T7N-Q", 3, "2026-12-21", None, Some(w20));
+        let [p_record, _] = ["T7N-P", "T7N-Q"].map(|code| {
+            receive_from(
+                &mut conn,
+                code,
+                3,
+                "2026-12-21",
+                Some(w20),
+                Some(true),
+                None,
+            )
+            .0
+        });
         let st_id = start_counted(&mut conn, "T7N-P", 13);
         save(&mut conn, "T7N-Q", 2, "2026-12-28").unwrap();
-        complete_as_previewed(&mut conn, st_id, &[], &[]).unwrap();
+        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
         let frozen = |conn: &DbConnection| {
             let detail = record(conn, st_id);
             let items: Vec<_> = detail
@@ -3421,7 +3651,7 @@ mod tests {
 
         // 完了の後に P の入庫を取り消し、問屋の境を外す
         cancel_receiving(&mut conn, p_record);
-        crate::biz::product_service::update_wholesaler(&conn, w20, "問屋 A", None).unwrap();
+        set_cutoff(&conn, w20, None);
         let (total, items, diff) = frozen(&conn);
         assert_eq!((total, items), values, "保存した値は変わらない");
         assert_eq!(next_year_of(&conn, st_id, "T7N-Q"), (0, 3));
@@ -3501,7 +3731,7 @@ mod tests {
                 use_current_cost: *cost,
             })
             .collect();
-        preview_completion(conn, st_id, B, &choice_map(initial), &[], &picks, J5).unwrap()
+        preview_completion(conn, st_id, B, &choice_map(initial), &picks, J5).unwrap()
     }
 
     /// 見せた一覧 `shown` のまま終える（画面との往復と同じに、JSON を通す）
@@ -3511,7 +3741,7 @@ mod tests {
         shown: CompletionPreview,
     ) -> Result<StocktakeResult, BizError> {
         let shown = serde_json::from_value(serde_json::to_value(shown).unwrap()).unwrap();
-        complete_stocktake(conn, &request(J5, &choice_map(initial), &[], shown))
+        complete_stocktake(conn, &request(J5, &choice_map(initial), shown))
     }
 
     /// 選んで終えたときの総額
@@ -4012,7 +4242,7 @@ mod tests {
         cancel_stocktake(&mut conn, second).unwrap();
         let third = reopen(&mut conn, first);
         assert_ne!(second, third, "ID を使い回さない");
-        let mut stale = request(J5, &HashMap::new(), &[], old);
+        let mut stale = request(J5, &HashMap::new(), old);
         stale.stocktake_id = third;
         let result = complete_stocktake(&mut conn, &stale);
         assert_stale(&conn, third, result);
@@ -4020,45 +4250,11 @@ mod tests {
 
         // --- 12/31 を基準日にして見た一覧を、12/30 を基準日にして送る
         let (_dir, mut conn, st_id) = counted();
-        let mut stale = request(J5, &HashMap::new(), &[], pick(&conn, st_id, &[], &[]));
+        let mut stale = request(J5, &HashMap::new(), pick(&conn, st_id, &[], &[]));
         stale.base_date = B1.to_string();
         let result = complete_stocktake(&mut conn, &stale);
         assert_stale(&conn, st_id, result);
         let result = complete_at(&mut conn, st_id, J5, B1, &[]).unwrap();
         assert_eq!(result.total_cost, 1_000);
-
-        // --- 候補に無い ID・候補の欠け・重複
-        let (_dir, mut conn) = setup_test_db();
-        seed_100(&conn, "A", 5);
-        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
-        let (_, next) = receive_from(&mut conn, "A", 3, "2026-12-24", None, Some(w20));
-        let (_, other) = receive_from(&mut conn, "A", 1, "2026-12-24", None, None);
-        save(&mut conn, "A", 9, B1).unwrap();
-        for (ids, in_year) in [
-            (vec![next, other], vec![other]),
-            (vec![], vec![]),
-            (vec![next, next], vec![]),
-            (vec![next, next], vec![next]),
-        ] {
-            let mut stale = request(
-                J5,
-                &HashMap::new(),
-                &[],
-                preview(&conn, st_id, &[], &in_year),
-            );
-            stale.next_year_choices = ids
-                .iter()
-                .map(|id| NextYearChoice {
-                    receiving_item_id: *id,
-                    in_year: in_year.contains(id),
-                })
-                .collect();
-            let result = complete_stocktake(&mut conn, &stale);
-            assert_stale(&conn, st_id, result);
-        }
-        let result = complete_as_previewed(&mut conn, st_id, &[], &[next]).unwrap();
-        assert_eq!(result.total_cost, 900);
-        assert_eq!(in_year_rows(&conn, st_id), [next]);
     }
 }

@@ -31,9 +31,12 @@ pub(crate) use common::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
 pub(crate) use common::{check_stock_range, validate_business_date};
 
 // 入庫
+pub use receiving::{
+    create_receiving, receiving_questions, ReceivingCreateRequest, ReceivingCreateResult,
+    ReceivingQuestions, YearAnswer,
+};
 #[allow(unused_imports)] // generated wire 型として公開する
-pub use receiving::CostDiff;
-pub use receiving::{create_receiving, ReceivingCreateRequest, ReceivingCreateResult};
+pub use receiving::{CostDiff, CountAnswer};
 
 // 廃棄
 pub use disposal::{create_disposal, DisposalCreateRequest, DisposalCreateResult};

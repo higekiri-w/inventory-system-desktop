@@ -18,8 +18,6 @@ use super::{DbConnection, DbError, PaginatedResult};
 pub struct NewReceivingRecord {
     pub supplier_id: Option<i64>,
     pub receiving_date: String,
-    /// 伝票の日付。None は届いた日と同じ（D-178）
-    pub slip_date: Option<String>,
     /// 納品書の問屋。None は選んでいない（D-178）
     pub wholesaler_id: Option<i64>,
     pub note: Option<String>,
@@ -34,6 +32,10 @@ pub struct NewReceivingItem {
     pub product_code: String,
     pub quantity: i64,
     pub cost_price_centi: i64,
+    /// 翌年に払うか。None は聞いていない。`asked_cutoff` と揃って NULL か値（D-204）
+    pub next_year: Option<bool>,
+    /// 聞いた境（`MM-DD`）
+    pub asked_cutoff: Option<String>,
 }
 
 /// 入庫記録一覧表示用（supplier_name JOIN済み）
@@ -43,8 +45,6 @@ pub struct ReceivingRecordWithSupplier {
     pub supplier_id: Option<i64>,
     pub supplier_name: Option<String>,
     pub receiving_date: String,
-    /// 伝票の日付。None は届いた日と同じ（D-178）
-    pub slip_date: Option<String>,
     /// 問屋の名前。None は選んでいない（D-178）
     pub wholesaler_name: Option<String>,
     pub note: Option<String>,
@@ -73,8 +73,6 @@ pub struct ReceivingRecordDetailItem {
 pub struct ReceivingRecordDetail {
     pub id: i64,
     pub receiving_date: String,
-    /// 伝票の日付。None は届いた日と同じ（D-178）
-    pub slip_date: Option<String>,
     /// 問屋の名前。None は選んでいない（D-178）
     pub wholesaler_name: Option<String>,
     pub supplier_id: Option<i64>,
@@ -106,8 +104,8 @@ pub fn insert_receiving_record(
 ) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at, slip_date, wholesaler_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO receiving_records (supplier_id, receiving_date, note, idempotency_key, request_fingerprint, created_at, wholesaler_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             record.supplier_id,
             record.receiving_date,
@@ -115,7 +113,6 @@ pub fn insert_receiving_record(
             record.idempotency_key,
             record.request_fingerprint,
             now,
-            record.slip_date,
             record.wholesaler_id,
         ],
     )?;
@@ -125,13 +122,15 @@ pub fn insert_receiving_record(
 /// receiving_items に1行INSERT
 pub fn insert_receiving_item(conn: &DbConnection, item: &NewReceivingItem) -> Result<(), DbError> {
     conn.execute(
-        "INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi, next_year, asked_cutoff)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             item.receiving_record_id,
             item.product_code,
             item.quantity,
             item.cost_price_centi,
+            item.next_year,
+            item.asked_cutoff,
         ],
     )?;
     Ok(())
@@ -175,7 +174,7 @@ pub fn list_receiving_records(
     // data
     let data_sql = format!(
         "SELECT rr.id, rr.supplier_id, s.name, rr.receiving_date, rr.note, rr.created_at, rr.canceled_at, \
-                rr.slip_date, w.name \
+                w.name \
          FROM receiving_records rr \
          LEFT JOIN suppliers s ON rr.supplier_id = s.id \
          LEFT JOIN wholesalers w ON rr.wholesaler_id = w.id \
@@ -202,8 +201,7 @@ pub fn list_receiving_records(
                     note: row.get(4)?,
                     created_at: row.get(5)?,
                     canceled_at: row.get(6)?,
-                    slip_date: row.get(7)?,
-                    wholesaler_name: row.get(8)?,
+                    wholesaler_name: row.get(7)?,
                 })
             },
         )?
@@ -226,7 +224,7 @@ pub fn get_receiving_record_detail(
 ) -> Result<ReceivingRecordDetail, DbError> {
     let header = conn.query_row(
         "SELECT rr.id, rr.receiving_date, rr.supplier_id, s.name, rr.note, rr.created_at,
-                rr.slip_date, w.name
+                w.name
          FROM receiving_records rr
          LEFT JOIN suppliers s ON s.id = rr.supplier_id
          LEFT JOIN wholesalers w ON w.id = rr.wholesaler_id
@@ -241,24 +239,15 @@ pub fn get_receiving_record_detail(
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
                 row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
             ))
         },
     );
-    let (
-        id,
-        receiving_date,
-        supplier_id,
-        supplier_name,
-        note,
-        created_at,
-        slip_date,
-        wholesaler_name,
-    ) = match header {
-        Ok(row) => row,
-        Err(rusqlite::Error::QueryReturnedNoRows) => return Err(DbError::NotFound),
-        Err(e) => return Err(DbError::from(e)),
-    };
+    let (id, receiving_date, supplier_id, supplier_name, note, created_at, wholesaler_name) =
+        match header {
+            Ok(row) => row,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(DbError::NotFound),
+            Err(e) => return Err(DbError::from(e)),
+        };
 
     let (canceled_at, cancel_reason) = get_record_cancel(conn, "receiving_records", record_id)?;
 
@@ -321,7 +310,6 @@ pub fn get_receiving_record_detail(
     Ok(ReceivingRecordDetail {
         id,
         receiving_date,
-        slip_date,
         wholesaler_name,
         supplier_id,
         supplier_name,
@@ -376,7 +364,6 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: Some(supplier_id),
             receiving_date: "2026-04-06".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: Some("テスト入庫".to_string()),
             idempotency_key: "rcv-key-1".to_string(),
@@ -390,6 +377,8 @@ mod tests {
             product_code: "TEST-RCV".to_string(),
             quantity: 10,
             cost_price_centi: 300,
+            next_year: None,
+            asked_cutoff: None,
         };
         insert_receiving_item(&conn, &item).unwrap();
 
@@ -412,7 +401,6 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: Some(9999),
             receiving_date: "2026-04-06".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             idempotency_key: "rcv-fk-1".to_string(),
@@ -434,7 +422,6 @@ mod tests {
         let record = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             idempotency_key: "rcv-fk-2".to_string(),
@@ -447,6 +434,8 @@ mod tests {
             product_code: "NONEXISTENT".to_string(),
             quantity: 1,
             cost_price_centi: 100,
+            next_year: None,
+            asked_cutoff: None,
         };
         let result = insert_receiving_item(&conn, &item);
         assert!(
@@ -467,6 +456,8 @@ mod tests {
             product_code: "TEST-FKR".to_string(),
             quantity: 1,
             cost_price_centi: 100,
+            next_year: None,
+            asked_cutoff: None,
         };
         let result = insert_receiving_item(&conn, &item);
         assert!(
@@ -484,7 +475,6 @@ mod tests {
         let r = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             idempotency_key: "dup-key".to_string(),
@@ -495,7 +485,6 @@ mod tests {
         let r2 = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             idempotency_key: "dup-key".to_string(),
@@ -520,7 +509,6 @@ mod tests {
             let r = NewReceivingRecord {
                 supplier_id: Some(sid),
                 receiving_date: format!("2026-04-0{}", i),
-                slip_date: None,
                 wholesaler_id: None,
                 note: None,
                 idempotency_key: format!("list-rcv-{}", i),
@@ -555,7 +543,6 @@ mod tests {
             let r = NewReceivingRecord {
                 supplier_id: None,
                 receiving_date: format!("2026-04-0{}", i),
-                slip_date: None,
                 wholesaler_id: None,
                 note: None,
                 idempotency_key: format!("df-rcv-{}", i),
@@ -598,7 +585,6 @@ mod tests {
         let r = NewReceivingRecord {
             supplier_id: None,
             receiving_date: "2026-04-06".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             idempotency_key: "find-rcv-1".to_string(),
@@ -630,7 +616,6 @@ mod tests {
             &NewReceivingRecord {
                 supplier_id: Some(supplier_id),
                 receiving_date: "2026-06-27".to_string(),
-                slip_date: None,
                 wholesaler_id: None,
                 note: Some("納品書あり".to_string()),
                 idempotency_key: "rcv-detail".to_string(),
@@ -645,6 +630,8 @@ mod tests {
                 product_code: "RCV-DET".to_string(),
                 quantity: 4,
                 cost_price_centi: 250,
+                next_year: None,
+                asked_cutoff: None,
             },
         )
         .unwrap();

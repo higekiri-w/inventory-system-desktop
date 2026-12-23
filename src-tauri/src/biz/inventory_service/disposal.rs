@@ -201,6 +201,7 @@ pub fn create_disposal(
             ReferenceType::DisposalRecord,
             record_id,
             None,
+            None,
         )?;
         if outcome.negative_stock_warning {
             stock_warnings_map.insert(

@@ -295,6 +295,7 @@ mod tests {
                 reference_id: None,
                 note: None,
                 business_date: "2026-04-01".to_string(),
+                in_count_id: None,
             },
         )
         .unwrap();
@@ -312,6 +313,7 @@ mod tests {
                 reference_id: None,
                 note: None,
                 business_date: "2026-04-01".to_string(),
+                in_count_id: None,
             },
         )
         .unwrap();
@@ -804,6 +806,7 @@ mod tests {
             let req = serde_json::from_value(serde_json::json!({
                 "idempotency_key": key, "supplier_id": null, "receiving_date": date, "note": null,
                 "items": [{ "product_code": "I2", "quantity": 5, "cost_price_centi": 100 }],
+                "count_answers": [],
             }))
             .unwrap();
             create_receiving(conn, req).unwrap().record_id
@@ -863,6 +866,7 @@ mod tests {
                 reference_id: None,
                 note: None,
                 business_date: "2026-04-01".to_string(),
+                in_count_id: None,
             },
         )
         .unwrap();
@@ -1040,6 +1044,7 @@ mod tests {
                 reference_id: Some(1),
                 note: None,
                 business_date: "2026-05-10".to_string(),
+                in_count_id: None,
             },
         )
         .unwrap();

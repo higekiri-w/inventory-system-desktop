@@ -12,10 +12,11 @@ mod tests {
             idempotency_key: key.to_string(),
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             items,
+            year_answer: None,
+            count_answers: vec![],
         }
     }
 
@@ -113,7 +114,7 @@ mod tests {
 
         // 関数シンボルの存在確認
         // 31 §12.2: 第 1 引数は借りた transaction に限る（通常の接続に戻すとここでコンパイルが止まる）
-        let _ = apply_stock_change as fn(&rusqlite::Transaction<'_>, _, _, _, _, _, _, _) -> _;
+        let _ = apply_stock_change as fn(&rusqlite::Transaction<'_>, _, _, _, _, _, _, _, _) -> _;
         let _ = create_receiving as fn(_, _) -> _;
         let _ = create_disposal as fn(_, _) -> _;
         let _ = list_receivings as fn(_, _) -> _;

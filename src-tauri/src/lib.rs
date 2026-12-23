@@ -272,12 +272,12 @@ fn show_pre_window_fatal(message: &str) {
 ///
 /// 現時点で specta 適用済み:
 /// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / commit_import
-/// - CMD-02: create_receiving / list_receivings
+/// - CMD-02: read_receiving_questions / create_receiving / list_receivings
 /// - CMD-05: create_disposal / list_disposals
 /// - CMD-05b: list_inventory_records / get_disposal_record
 /// - CMD-13: create_transfer / get_transfer_record
 /// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / get_last_completed_stocktake / get_stocktake_record / save_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
+/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
 /// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
 ///
 /// Phase 2 以降で段階的に拡張する。
@@ -325,6 +325,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::export_prepared_instore_csv,
         cmd::product_cmd::commit_import,
         // CMD-02: 入庫
+        cmd::receiving_cmd::read_receiving_questions,
         cmd::receiving_cmd::create_receiving,
         cmd::receiving_cmd::list_receiving_drafts,
         cmd::receiving_cmd::get_receiving_draft,
@@ -354,6 +355,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::cancel_stocktake,
         cmd::stocktake_cmd::get_last_completed_stocktake,
         cmd::stocktake_cmd::get_stocktake_record,
+        cmd::stocktake_cmd::set_receiving_item_year,
         cmd::stocktake_cmd::save_stock_count,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
@@ -1778,6 +1780,7 @@ pub fn run() {
             cmd::product_cmd::export_prepared_instore_csv,
             cmd::product_cmd::commit_import,
             // CMD-02: 入庫
+            cmd::receiving_cmd::read_receiving_questions,
             cmd::receiving_cmd::create_receiving,
             cmd::receiving_cmd::list_receiving_drafts,
             cmd::receiving_cmd::get_receiving_draft,
@@ -1807,6 +1810,7 @@ pub fn run() {
             cmd::stocktake_cmd::cancel_stocktake,
             cmd::stocktake_cmd::get_last_completed_stocktake,
             cmd::stocktake_cmd::get_stocktake_record,
+            cmd::stocktake_cmd::set_receiving_item_year,
             cmd::stocktake_cmd::save_stock_count,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,

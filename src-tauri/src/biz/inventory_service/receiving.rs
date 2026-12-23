@@ -5,13 +5,13 @@ use crate::biz::unit_amount::{
 };
 use crate::biz::BizError;
 use crate::constants::{MAX_COST_PRICE_CENTI, MAX_LINE_QUANTITY};
-use crate::db::inventory_repo::{MovementType, ReferenceType};
+use crate::db::inventory_repo::{self, MovementType, ReferenceType};
 use crate::db::product_repo;
 use crate::db::receiving_repo;
 use crate::db::system_repo;
 use crate::db::{DbConnection, DbError};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::common::{
     apply_stock_change, check_replay_fingerprint, compute_fingerprint,
@@ -24,12 +24,50 @@ pub struct ReceivingCreateRequest {
     pub idempotency_key: String,
     pub supplier_id: Option<i64>,
     pub receiving_date: String,
-    /// 伝票の日付。None は届いた日と同じ（D-178）
-    pub slip_date: Option<String>,
     /// 納品書の問屋。None は選んでいない（D-178）
     pub wholesaler_id: Option<i64>,
     pub note: Option<String>,
     pub items: Vec<ReceivingItemInput>,
+    /// `receiving_questions` が境を返したときの答え
+    pub year_answer: Option<YearAnswer>,
+    /// `receiving_questions` が返した計数ごとの答え
+    pub count_answers: Vec<CountAnswer>,
+}
+
+/// 年内に払うか、翌年に払うか。どの境について聞いた答えかを持つ（D-204）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(deny_unknown_fields)]
+pub struct YearAnswer {
+    /// 聞いた境（`MM-DD`）
+    pub cutoff: String,
+    pub next_year: bool,
+}
+
+/// もう数えてあるか。どの計数について聞いた答えかを持つ（D-204）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(deny_unknown_fields)]
+pub struct CountAnswer {
+    pub count_id: i64,
+    /// true = その数に入れて数えた
+    pub included: bool,
+}
+
+/// 仕入れを在庫に入れる前に聞くこと（31 §12.3）
+#[derive(Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct ReceivingQuestions {
+    /// 年内か翌年かを聞くときの、問屋の境（`MM-DD`）。聞かないなら None
+    pub year_end_cutoff: Option<String>,
+    /// もう数えてあるかを聞く商品（商品コードの順）
+    pub counted: Vec<CountedProduct>,
+}
+
+/// もう数えてあるかを聞く商品と、そのいちばん新しい計数
+#[derive(Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct CountedProduct {
+    pub product_code: String,
+    pub count_id: i64,
+    pub count_value: i64,
+    pub business_date: String,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, specta::Type)]
@@ -73,6 +111,46 @@ fn replay_or_conflict(
     })
 }
 
+/// 仕入れを在庫に入れる前に聞くことを返す。画面の読取りと、書く前の確かめ（`write_receipt`）が同じこれを使う。
+///
+/// 年内か翌年か: 問屋に境があり、届いた日の月日が境より後のとき。
+/// もう数えてあるか: 商品のいちばん新しい計数の日が、届いた日か、それより後のとき。
+///
+/// 31-biz-inventory-service.md §12.3
+pub fn receiving_questions<'a>(
+    conn: &DbConnection,
+    wholesaler_id: Option<i64>,
+    receiving_date: &str,
+    product_codes: impl IntoIterator<Item = &'a str>,
+) -> Result<ReceivingQuestions, BizError> {
+    validate_business_date(receiving_date)?;
+    let cutoff = match wholesaler_id {
+        Some(id) => find_wholesaler(conn, id)?.year_end_cutoff,
+        None => None,
+    };
+    let mut counted = Vec::new();
+    for product_code in product_codes.into_iter().collect::<BTreeSet<_>>() {
+        let count = inventory_repo::find_latest_stock_count(conn, product_code, None)?;
+        if let Some(count) = count.filter(|c| c.business_date.as_str() >= receiving_date) {
+            counted.push(CountedProduct {
+                product_code: product_code.to_string(),
+                count_id: count.id,
+                count_value: count.count_value,
+                business_date: count.business_date,
+            });
+        }
+    }
+    Ok(ReceivingQuestions {
+        year_end_cutoff: cutoff.filter(|cutoff| &receiving_date[5..] > cutoff.as_str()),
+        counted,
+    })
+}
+
+fn find_wholesaler(conn: &DbConnection, id: i64) -> Result<product_repo::Wholesaler, BizError> {
+    product_repo::find_wholesaler_by_id(conn, id)?
+        .ok_or_else(|| BizError::NotFound(format!("問屋が見つかりません: {id}")))
+}
+
 /// 入庫記録ヘッダと明細を登録し、各明細について在庫を増加させる
 ///
 /// 31-biz-inventory-service.md §12.3
@@ -92,15 +170,6 @@ pub fn create_receiving(
 
     // 業務日の形と暦の検査（DB を見ない検証の段。冪等の再送の判定と TX より前。31）
     validate_business_date(&req.receiving_date)?;
-    // 伝票の日付は届いた日以前（問屋の有無に依らない。日付は YYYY-MM-DD の文字列の比べ。D-178）
-    if let Some(slip_date) = &req.slip_date {
-        validate_business_date(slip_date)?;
-        if slip_date.as_str() > req.receiving_date.as_str() {
-            return Err(BizError::ValidationFailed(
-                "伝票の日付は届いた日より後にできません".to_string(),
-            ));
-        }
-    }
 
     // fingerprint 算出（リクエストフィールドのみ使用、DB参照不要）
     let or_null = |id: Option<i64>| id.map_or_else(|| "null".to_string(), |id| id.to_string());
@@ -108,14 +177,22 @@ pub fn create_receiving(
         "{}|{}|{}|{}",
         or_null(req.supplier_id),
         req.receiving_date,
-        req.slip_date.as_deref().unwrap_or("null"),
-        or_null(req.wholesaler_id)
+        or_null(req.wholesaler_id),
+        req.year_answer.as_ref().map_or_else(
+            || "null".to_string(),
+            |a| format!("{}:{}", a.cutoff, a.next_year)
+        ),
     );
-    let item_lines: Vec<String> = req
+    let mut item_lines: Vec<String> = req
         .items
         .iter()
         .map(|i| format!("{}|{}|{}", i.product_code, i.quantity, i.cost_price_centi))
         .collect();
+    item_lines.extend(
+        req.count_answers
+            .iter()
+            .map(|a| format!("count|{}|{}", a.count_id, a.included)),
+    );
     let fingerprint = compute_fingerprint(&header, &item_lines);
 
     // 冪等性チェック（楽観パス — バリデーションより先に実行）
@@ -195,9 +272,7 @@ pub(super) fn validate_receipt(
         }
     }
     if let Some(wid) = req.wholesaler_id {
-        if product_repo::find_wholesaler_by_id(conn, wid)?.is_none() {
-            return Err(BizError::NotFound(format!("問屋が見つかりません: {}", wid)));
-        }
+        find_wholesaler(conn, wid)?;
     }
 
     Ok(())
@@ -215,7 +290,6 @@ pub(super) fn write_receipt(
         &crate::db::receiving_repo::NewReceivingRecord {
             supplier_id: req.supplier_id,
             receiving_date: req.receiving_date.clone(),
-            slip_date: req.slip_date.clone(),
             wholesaler_id: req.wholesaler_id,
             note: req.note.clone(),
             idempotency_key: normalized_key.clone(),
@@ -236,6 +310,39 @@ pub(super) fn write_receipt(
         Err(e) => return Err(BizError::DatabaseError(e)),
     };
 
+    // 聞くことを取引の中で求め直し、答えと過不足も重なりも無く一致しなければ何も書かない（31 §12.3）
+    let questions = receiving_questions(
+        tx,
+        req.wholesaler_id,
+        &req.receiving_date,
+        req.items.iter().map(|item| item.product_code.as_str()),
+    )?;
+    let mut asked: Vec<i64> = questions.counted.iter().map(|c| c.count_id).collect();
+    let mut answered: Vec<i64> = req.count_answers.iter().map(|a| a.count_id).collect();
+    asked.sort_unstable();
+    answered.sort_unstable();
+    if asked != answered
+        || questions.year_end_cutoff.as_ref() != req.year_answer.as_ref().map(|a| &a.cutoff)
+    {
+        return Err(BizError::ValidationFailedAt {
+            message: "在庫に入れる前に、確かめることがあります".to_string(),
+            field: "receiving_questions".to_string(),
+        });
+    }
+    let included: BTreeSet<i64> = req
+        .count_answers
+        .iter()
+        .filter(|a| a.included)
+        .map(|a| a.count_id)
+        .collect();
+    // 商品 → その分がもう入っている計数
+    let in_count: BTreeMap<&str, i64> = questions
+        .counted
+        .iter()
+        .filter(|c| included.contains(&c.count_id))
+        .map(|c| (c.product_code.as_str(), c.count_id))
+        .collect();
+
     // 明細 INSERT + 在庫変動
     let mut stock_warnings_map: BTreeMap<String, String> = BTreeMap::new();
     for item in &req.items {
@@ -246,6 +353,8 @@ pub(super) fn write_receipt(
                 product_code: item.product_code.clone(),
                 quantity: item.quantity,
                 cost_price_centi: item.cost_price_centi,
+                next_year: req.year_answer.as_ref().map(|a| a.next_year),
+                asked_cutoff: req.year_answer.as_ref().map(|a| a.cutoff.clone()),
             },
         )?;
         let outcome = apply_stock_change(
@@ -257,6 +366,12 @@ pub(super) fn write_receipt(
             ReferenceType::ReceivingRecord,
             record_id,
             None,
+            Some(
+                in_count
+                    .get(item.product_code.as_str())
+                    .copied()
+                    .unwrap_or(0),
+            ),
         )?;
         if outcome.negative_stock_warning {
             stock_warnings_map.insert(
@@ -355,10 +470,11 @@ mod tests {
             idempotency_key: key.to_string(),
             supplier_id: None,
             receiving_date: "2026-04-07".to_string(),
-            slip_date: None,
             wholesaler_id: None,
             note: None,
             items,
+            year_answer: None,
+            count_answers: vec![],
         }
     }
 
@@ -394,62 +510,39 @@ mod tests {
     }
 
     #[test]
-    fn test_create_receiving_req201_slip_date_and_wholesaler() {
-        // REQ-201 / 31 §12.3・§12.8 / D-178（Test Plan T5）
+    fn test_create_receiving_req201_wholesaler_and_answers_are_saved_and_compared() {
+        // REQ-201 / 31 §12.3・§12.8 / D-178・D-204: 問屋は一覧と詳細に出る。問屋と 2 つの答えは照合値に入る
         let (_dir, mut conn) = setup_test_db();
-        create_test_product(&conn, "RCV-SLIP", 0);
-        let wholesaler_id = crate::biz::product_service::create_wholesaler(&conn, "問屋 A", None)
-            .unwrap()
-            .id;
-        let req = |key: &str, slip_date: Option<&str>, wholesaler_id: Option<i64>| {
-            let mut req = make_receiving_req(key, vec![receiving_item("RCV-SLIP", 2, 300)]);
-            req.slip_date = slip_date.map(str::to_string);
-            req.wholesaler_id = wholesaler_id;
-            req
-        };
+        create_test_product(&conn, "RCV-W", 0);
+        let wholesaler_id = wholesaler(&conn, Some("12-20"));
+        count(&mut conn, "RCV-W", 2, "2026-12-24");
 
-        // 伝票の日付は届いた日（2026-04-07）以前。問屋の有無に依らず、形と暦も見る
-        for wholesaler in [None, Some(wholesaler_id)] {
-            let result =
-                create_receiving(&mut conn, req("slip-late", Some("2026-04-08"), wholesaler));
-            assert!(
-                matches!(&result, Err(BizError::ValidationFailed(message))
-                    if message == "伝票の日付は届いた日より後にできません"),
-                "{result:?}"
-            );
-        }
-        for bad in ["2026/04/01", "2026-02-30", ""] {
-            assert!(
-                matches!(
-                    create_receiving(&mut conn, req("slip-bad", Some(bad), None)),
-                    Err(BizError::ValidationFailed(_))
-                ),
-                "{bad}"
-            );
-        }
         // 無い問屋
+        let mut req = make_receiving_req("no-wholesaler", vec![receiving_item("RCV-W", 2, 300)]);
+        req.wholesaler_id = Some(99_999);
         assert!(matches!(
-            create_receiving(&mut conn, req("no-wholesaler", None, Some(99_999))),
+            create_receiving(&mut conn, req),
             Err(BizError::NotFound(_))
         ));
-        let records: i64 = conn
-            .query_row("SELECT COUNT(*) FROM receiving_records", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(records, 0, "拒んだ入庫は書かない");
+        assert_eq!(write_surface(&conn, &["receiving_records"])[0], 0);
 
-        // 届いた日と同じ日・前の日の伝票の日付と問屋は保存され、一覧と詳細に出る
-        let same_day = create_receiving(&mut conn, req("slip-same", Some("2026-04-07"), None));
-        assert!(same_day.unwrap().created);
-        let saved = create_receiving(
-            &mut conn,
-            req("slip-key", Some("2026-04-05"), Some(wholesaler_id)),
-        )
-        .unwrap();
+        let asked = Some(wholesaler_id);
+        let req = answered(
+            &conn,
+            "key",
+            "RCV-W",
+            2,
+            "2026-12-24",
+            asked,
+            Some(true),
+            Some(true),
+        );
+        let saved = create_receiving(&mut conn, req.clone()).unwrap();
         let detail =
             crate::biz::inventory_service::get_receiving_record(&conn, saved.record_id).unwrap();
-        assert_eq!(detail.slip_date.as_deref(), Some("2026-04-05"));
         assert_eq!(detail.wholesaler_name.as_deref(), Some("問屋 A"));
-        let plain = create_receiving(&mut conn, req("plain-key", None, None)).unwrap();
+        let plain = answered(&conn, "plain", "RCV-W", 1, "2026-12-25", None, None, None);
+        let plain = create_receiving(&mut conn, plain).unwrap();
         let listed = receiving_repo::list_receiving_records(
             &conn,
             &crate::db::ListQuery {
@@ -461,41 +554,380 @@ mod tests {
         )
         .unwrap()
         .items;
-        let row = |id: i64| listed.iter().find(|r| r.id == id).unwrap();
-        assert_eq!(
-            (
-                row(saved.record_id).slip_date.as_deref(),
-                row(saved.record_id).wholesaler_name.as_deref()
-            ),
-            (Some("2026-04-05"), Some("問屋 A"))
-        );
-        assert_eq!(
-            (
-                row(plain.record_id).slip_date.as_deref(),
-                row(plain.record_id).wholesaler_name.as_deref()
-            ),
-            (None, None)
-        );
+        let name = |id: i64| {
+            let row = listed.iter().find(|r| r.id == id).unwrap();
+            row.wholesaler_name.as_deref()
+        };
+        assert_eq!(name(saved.record_id), Some("問屋 A"));
+        assert_eq!(name(plain.record_id), None);
 
-        // 同じ key の再送: 同じ内容は replay、伝票の日付か問屋が違えば拒む（fingerprint に入る）
-        let replay = create_receiving(
-            &mut conn,
-            req("slip-key", Some("2026-04-05"), Some(wholesaler_id)),
-        )
-        .unwrap();
-        assert!(replay.idempotent_replay);
-        for (slip_date, wholesaler) in [
-            (Some("2026-04-06"), Some(wholesaler_id)),
-            (None, Some(wholesaler_id)),
-            (Some("2026-04-05"), None),
-        ] {
+        // 同じ key の再送: 同じ内容は、後で数え直しても前の結果を返す。問屋か答えが違えば拒む
+        count(&mut conn, "RCV-W", 7, "2026-12-26");
+        let replay = create_receiving(&mut conn, req.clone()).unwrap();
+        assert_eq!(
+            (replay.idempotent_replay, replay.record_id),
+            (true, saved.record_id)
+        );
+        let changes: [fn(&mut ReceivingCreateRequest); 7] = [
+            |req| req.wholesaler_id = None,
+            |req| req.year_answer = None,
+            |req| req.year_answer.as_mut().unwrap().next_year = false,
+            |req| req.year_answer.as_mut().unwrap().cutoff = "11-30".into(),
+            |req| req.count_answers.clear(),
+            |req| req.count_answers[0].included = false,
+            |req| req.count_answers[0].count_id += 1,
+        ];
+        for (index, change) in changes.iter().enumerate() {
+            let mut other = req.clone();
+            change(&mut other);
             assert!(
                 matches!(
-                    create_receiving(&mut conn, req("slip-key", slip_date, wholesaler)),
+                    create_receiving(&mut conn, other),
                     Err(BizError::IdempotencyConflict(_))
                 ),
-                "{slip_date:?} {wholesaler:?}"
+                "{index}"
             );
+        }
+    }
+
+    fn wholesaler(conn: &DbConnection, cutoff: Option<&str>) -> i64 {
+        crate::biz::product_service::create_wholesaler(conn, "問屋 A", cutoff)
+            .unwrap()
+            .id
+    }
+
+    /// `date` に `value` と数える。戻りは計数の id
+    fn count(conn: &mut DbConnection, code: &str, value: i64, date: &str) -> i64 {
+        use crate::biz::stocktake_service::{save_stock_count, SaveStockCountRequest};
+        let request = SaveStockCountRequest {
+            product_code: code.to_string(),
+            count_value: value,
+            business_date: date.to_string(),
+        };
+        save_stock_count(conn, &request, date).unwrap();
+        inventory_repo::find_latest_stock_count(conn, code, None)
+            .unwrap()
+            .unwrap()
+            .id
+    }
+
+    /// 聞かれたことに答えた 1 明細の要求。聞かれないはずの答えは None
+    #[allow(clippy::too_many_arguments)]
+    fn answered(
+        conn: &DbConnection,
+        key: &str,
+        code: &str,
+        quantity: i64,
+        date: &str,
+        wholesaler_id: Option<i64>,
+        next_year: Option<bool>,
+        included: Option<bool>,
+    ) -> ReceivingCreateRequest {
+        let asked = receiving_questions(conn, wholesaler_id, date, [code]).unwrap();
+        assert_eq!(
+            (asked.year_end_cutoff.is_some(), asked.counted.len()),
+            (next_year.is_some(), usize::from(included.is_some())),
+            "{asked:?}"
+        );
+        ReceivingCreateRequest {
+            receiving_date: date.to_string(),
+            wholesaler_id,
+            year_answer: asked
+                .year_end_cutoff
+                .zip(next_year)
+                .map(|(cutoff, next_year)| YearAnswer { cutoff, next_year }),
+            count_answers: asked
+                .counted
+                .iter()
+                .zip(included)
+                .map(|(count, included)| CountAnswer {
+                    count_id: count.count_id,
+                    included,
+                })
+                .collect(),
+            ..make_receiving_req(key, vec![receiving_item(code, quantity, 10_000)])
+        }
+    }
+
+    /// 在庫と、数え直しの範囲
+    fn stock(conn: &DbConnection, code: &str) -> (i64, Option<(i64, i64)>) {
+        let derived = crate::biz::stock_ledger::derive_stock(conn, code).unwrap();
+        assert_eq!(stock_of(conn, code), derived.stock);
+        (derived.stock, derived.range)
+    }
+
+    fn dispose(conn: &mut DbConnection, code: &str, date: &str) {
+        let request = serde_json::from_value(serde_json::json!({
+            "idempotency_key": format!("dispose-{date}"), "disposal_date": date,
+            "items": [{ "product_code": code, "disposal_type": "disposal", "quantity": 1,
+                "cost_price_centi": 10_000, "reason": "合成" }],
+        }))
+        .unwrap();
+        crate::biz::inventory_service::create_disposal(conn, request).unwrap();
+    }
+
+    #[test]
+    fn test_receiving_req201_included_answer_does_not_add_again() {
+        // REQ-201・205 / SPEC-STK-CNT-D3 の入庫の行 / 31 §12.3 / D-204・TD-1769
+        use crate::biz::stocktake_service::{
+            get_stocktake_record, start_stocktake, test_support::complete_as_shown,
+        };
+        // 1 つを先に棚へ出して 3 と数え、次の日に、届いた日で入れる
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 2);
+        let id = count(&mut conn, "A", 3, "2026-12-26");
+        let asked = receiving_questions(&conn, None, "2026-12-24", ["A", "A"]).unwrap();
+        assert_eq!(
+            asked,
+            ReceivingQuestions {
+                year_end_cutoff: None,
+                counted: vec![CountedProduct {
+                    product_code: "A".into(),
+                    count_id: id,
+                    count_value: 3,
+                    business_date: "2026-12-26".into(),
+                }],
+            }
+        );
+        let req = answered(&conn, "in", "A", 1, "2026-12-24", None, None, Some(true));
+        create_receiving(&mut conn, req).unwrap();
+        assert_eq!(stock(&conn, "A"), (3, None));
+        // その後に数え直すと、答えは新しい数に影響しない
+        count(&mut conn, "A", 5, "2026-12-24");
+        assert_eq!(stock(&conn, "A"), (5, None));
+
+        // 棚の 5 つと、箱のままの翌年の 3 つを合わせて 8 と数え、後で 12/24 着で入れる
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "B", 5);
+        conn.execute("UPDATE products SET cost_price_centi = 10000", [])
+            .unwrap();
+        let house = Some(wholesaler(&conn, Some("12-20")));
+        let st_id = start_stocktake(&mut conn).unwrap().id;
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2026-12-01T09:00:00'",
+            [],
+        )
+        .unwrap();
+        count(&mut conn, "B", 8, "2026-12-28");
+        let yes = Some(true);
+        let req = answered(&conn, "box", "B", 3, "2026-12-24", house, yes, yes);
+        create_receiving(&mut conn, req).unwrap();
+        assert_eq!(stock(&conn, "B"), (8, None));
+        complete_as_shown(&mut conn, st_id, "2026-12-31", "2027-01-05").unwrap();
+        let total = get_stocktake_record(&conn, st_id).unwrap().total_cost;
+        assert_eq!(total, Some(500));
+
+        // 残る限界（ADR D3）: 先に棚へ出した 1 つが売れてから 3 と数えて「まだ」と答えると、1 つ多い。打ち直すと直る
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "C", 3);
+        count(&mut conn, "C", 3, "2026-12-26");
+        let no = Some(false);
+        let req = answered(&conn, "sold", "C", 1, "2026-12-24", None, None, no);
+        create_receiving(&mut conn, req).unwrap();
+        assert_eq!(stock(&conn, "C"), (4, None));
+        count(&mut conn, "C", 3, "2026-12-27");
+        assert_eq!(stock(&conn, "C"), (3, None));
+    }
+
+    #[test]
+    fn test_receiving_req201_reentry_after_count_asks_again() {
+        // REQ-201・208 / 31 §12.3 / D-204: 数えた後に取り消して入れ直すと、もう一度聞く
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 3);
+        let first = make_receiving_req("first", vec![receiving_item("A", 1, 10_000)]);
+        let first = create_receiving(&mut conn, first).unwrap();
+        count(&mut conn, "A", 4, "2026-12-26");
+        crate::biz::inventory_service::cancel_inventory_record(
+            &mut conn,
+            ReferenceType::ReceivingRecord,
+            first.record_id,
+            "合成の訂正",
+        )
+        .unwrap();
+        assert_eq!(stock(&conn, "A"), (4, None));
+        let yes = Some(true);
+        let again = answered(&conn, "again", "A", 1, "2026-04-07", None, None, yes);
+        create_receiving(&mut conn, again).unwrap();
+        assert_eq!(stock(&conn, "A"), (4, None));
+    }
+
+    #[test]
+    fn test_receiving_req201_not_included_answer_adds_without_recheck() {
+        // REQ-201 / 31 §12.3 / D-204: 「まだ」の分は、数えた日より前でも同じ日でも足す。数え直しにしない
+        for (counted, included, quantity, arrived, expected) in [
+            // 開けていない箱の 1 つ
+            (2, false, 1, "2026-12-24", 3),
+            // 数えた日に 5 つ入れる
+            (3, false, 5, "2026-12-26", 8),
+            (3, true, 5, "2026-12-26", 3),
+        ] {
+            let (_dir, mut conn) = setup_test_db();
+            create_test_product(&conn, "A", 2);
+            count(&mut conn, "A", counted, "2026-12-26");
+            let answer = Some(included);
+            let req = answered(&conn, "in", "A", quantity, arrived, None, None, answer);
+            create_receiving(&mut conn, req).unwrap();
+            assert_eq!(stock(&conn, "A"), (expected, None), "{arrived} {included}");
+        }
+        // 数えた日の次の日に届いた分と、数えたことの無い品は、聞かずに足す
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 2);
+        create_test_product(&conn, "N", 2);
+        count(&mut conn, "A", 3, "2026-12-26");
+        for (code, expected) in [("A", 4), ("N", 3)] {
+            let req = answered(&conn, code, code, 1, "2026-12-27", None, None, None);
+            create_receiving(&mut conn, req).unwrap();
+            assert_eq!(stock(&conn, code), (expected, None));
+        }
+    }
+
+    #[test]
+    fn test_receiving_req205_answer_belongs_to_its_count() {
+        // REQ-205 / SPEC-STK-CNT-D3 / D-204: 「はい」はその計数への答え。計数が無くなれば、前の計数とは日付で決める
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 0);
+        count(&mut conn, "A", 2, "2026-12-25");
+        let second = count(&mut conn, "A", 3, "2026-12-27");
+        let yes = Some(true);
+        let req = answered(&conn, "in", "A", 1, "2026-12-26", None, None, yes);
+        create_receiving(&mut conn, req).unwrap();
+        assert_eq!(stock(&conn, "A"), (3, None));
+
+        conn.execute("DELETE FROM stock_counts WHERE id = ?1", [second])
+            .unwrap();
+        // 前の 2 には、次の日に届いた 1 つが入っていない。1 つ捨てて 2
+        dispose(&mut conn, "A", "2026-12-28");
+        assert_eq!(stock(&conn, "A"), (2, None));
+        // 届いた日が前の計数と同じ日なら、前後が決まらない
+        conn.execute(
+            "UPDATE inventory_movements SET business_date = '2026-12-25'
+             WHERE movement_type = 'receiving'",
+            [],
+        )
+        .unwrap();
+        let derived = crate::biz::stock_ledger::derive_stock(&conn, "A").unwrap();
+        assert_eq!(derived.range, Some((1, 2)));
+    }
+
+    #[test]
+    fn test_receiving_req201_refuses_unanswered_questions() {
+        // REQ-201 / 31 §12.3 / D-204: 聞くことと答えが、過不足も重なりも無く一致しなければ、何も書かない
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 2);
+        create_test_product(&conn, "N", 2);
+        let house = wholesaler(&conn, Some("12-20"));
+        let old = count(&mut conn, "A", 3, "2026-12-25");
+        let latest = count(&mut conn, "A", 3, "2026-12-26");
+        let yes = Some(true);
+        let good = answered(&conn, "in", "A", 1, "2026-12-24", Some(house), yes, yes);
+        let not_asked = answered(&conn, "in", "N", 1, "2026-12-20", Some(house), None, None);
+        let count_answer = |count_id, included| CountAnswer { count_id, included };
+        let year = |cutoff: &str| {
+            Some(YearAnswer {
+                cutoff: cutoff.to_string(),
+                next_year: true,
+            })
+        };
+        let with_year = |year_answer| ReceivingCreateRequest {
+            year_answer,
+            ..good.clone()
+        };
+        let with_counts = |count_answers| ReceivingCreateRequest {
+            count_answers,
+            ..good.clone()
+        };
+        let tables = [
+            "receiving_records",
+            "receiving_items",
+            "inventory_movements",
+            "operation_logs",
+        ];
+        let before = write_surface(&conn, &tables);
+        for (case, req) in [
+            ("年の答えが無い", with_year(None)),
+            ("違う境への答え", with_year(year("11-30"))),
+            ("数の答えが無い", with_counts(vec![])),
+            (
+                "前の計数への答え",
+                with_counts(vec![count_answer(old, true)]),
+            ),
+            (
+                "両方の答え",
+                with_counts(vec![
+                    count_answer(latest, true),
+                    count_answer(latest, false),
+                ]),
+            ),
+            (
+                "余った数の答え",
+                with_counts(vec![count_answer(latest, true), count_answer(old, true)]),
+            ),
+            (
+                "聞いていない年の答え",
+                ReceivingCreateRequest {
+                    year_answer: year("12-20"),
+                    ..not_asked.clone()
+                },
+            ),
+            (
+                "聞いていない数の答え",
+                ReceivingCreateRequest {
+                    count_answers: vec![count_answer(latest, false)],
+                    ..not_asked.clone()
+                },
+            ),
+        ] {
+            let result = create_receiving(&mut conn, req);
+            assert!(
+                matches!(&result, Err(BizError::ValidationFailedAt { field, .. })
+                    if field == "receiving_questions"),
+                "{case}: {result:?}"
+            );
+            assert_eq!(write_surface(&conn, &tables), before, "{case}");
+        }
+
+        // 聞いた後に数え直すか、店が境を直すと、前の答えでは入らない
+        let again = count(&mut conn, "A", 3, "2026-12-27");
+        assert!(create_receiving(&mut conn, good.clone()).is_err());
+        let recounted = with_counts(vec![count_answer(again, true)]);
+        crate::biz::product_service::update_wholesaler(&conn, house, "問屋 A", Some("11-30"))
+            .unwrap();
+        assert!(create_receiving(&mut conn, recounted.clone()).is_err());
+        assert_eq!(write_surface(&conn, &tables), before);
+        let now = ReceivingCreateRequest {
+            year_answer: year("11-30"),
+            ..recounted
+        };
+        create_receiving(&mut conn, now).unwrap();
+        assert_eq!(stock(&conn, "A"), (3, None));
+    }
+
+    #[test]
+    fn test_receiving_req201_asks_year_only_after_cutoff() {
+        // REQ-201 / 31 §12.3 / D-178・D-204: 年内か翌年かは、届いた日の月日が問屋の境より後のときだけ聞く
+        let (_dir, conn) = setup_test_db();
+        let house = wholesaler(&conn, Some("12-20"));
+        let asked = |wholesaler_id, date: &str| {
+            receiving_questions(&conn, wholesaler_id, date, [])
+                .unwrap()
+                .year_end_cutoff
+        };
+        assert_eq!(asked(Some(house), "2026-12-20"), None);
+        assert_eq!(asked(Some(house), "2026-12-21").as_deref(), Some("12-20"));
+        assert_eq!(asked(Some(house), "2026-12-31").as_deref(), Some("12-20"));
+        assert_eq!(asked(Some(house), "2027-01-01"), None);
+        assert_eq!(asked(None, "2026-12-31"), None);
+        crate::biz::product_service::update_wholesaler(&conn, house, "問屋 A", None).unwrap();
+        assert_eq!(asked(Some(house), "2026-12-31"), None);
+        assert!(matches!(
+            receiving_questions(&conn, Some(99_999), "2026-12-31", []),
+            Err(BizError::NotFound(_))
+        ));
+        for bad in ["2026/12/31", "2026-02-30", ""] {
+            assert!(matches!(
+                receiving_questions(&conn, None, bad, []),
+                Err(BizError::ValidationFailed(_))
+            ));
         }
     }
 

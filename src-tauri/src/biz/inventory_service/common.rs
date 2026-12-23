@@ -118,6 +118,8 @@ pub(crate) fn validate_business_date(date: &str) -> Result<(), BizError> {
 /// 入庫・廃棄・振替の 3 つだけが呼ぶ。`stock_after` は、この呼出しが
 /// INSERT した movement だけに、直後の求め直しの写しの値を書く（同じ要求の同じ商品の明細は途中の値）。
 ///
+/// `in_count_id` は仕入れの「もう数えてあるか」の答えで、仕入れのほかは None（日付で決める。§12.3）。
+///
 /// 31-biz-inventory-service.md §12.2 と「計数の置き場と在庫の求め直しの契約」
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_stock_change(
@@ -129,6 +131,7 @@ pub(crate) fn apply_stock_change(
     reference_type: ReferenceType,
     reference_id: i64,
     note: Option<&str>,
+    in_count_id: Option<i64>,
 ) -> Result<StockChangeOutcome, BizError> {
     // 1. 商品存在確認
     let product = product_repo::find_by_product_code(conn, product_code)?
@@ -146,6 +149,7 @@ pub(crate) fn apply_stock_change(
             reference_id: Some(reference_id),
             note: note.map(|s| s.to_string()),
             business_date: business_date.to_string(),
+            in_count_id,
         },
     )?;
 
@@ -269,6 +273,7 @@ mod tests {
             ReferenceType::ReceivingRecord,
             1,
             None,
+            None,
         )
         .unwrap();
 
@@ -300,6 +305,7 @@ mod tests {
             ReferenceType::DisposalRecord,
             1,
             None,
+            None,
         )
         .unwrap();
 
@@ -324,6 +330,7 @@ mod tests {
             MovementType::Disposal,
             ReferenceType::DisposalRecord,
             1,
+            None,
             None,
         )
         .unwrap();
@@ -355,6 +362,7 @@ mod tests {
             ReferenceType::ReceivingRecord,
             1,
             None,
+            None,
         );
 
         assert!(matches!(result, Err(BizError::NotFound(_))));
@@ -378,6 +386,7 @@ mod tests {
             ReferenceType::ReceivingRecord,
             42,
             Some("テストメモ"),
+            None,
         )
         .unwrap();
 
@@ -426,6 +435,7 @@ mod tests {
             MovementType::Receiving,
             ReferenceType::ReceivingRecord,
             1,
+            None,
             None,
         );
         assert!(matches!(result, Err(BizError::NotFound(_))));
@@ -481,7 +491,6 @@ mod tests {
                 idempotency_key: "e1-rcv".into(),
                 supplier_id: None,
                 receiving_date: date.clone(),
-                slip_date: None,
                 wholesaler_id: None,
                 note: None,
                 items: [2, 3]
@@ -491,6 +500,8 @@ mod tests {
                         cost_price_centi: 100,
                     })
                     .into(),
+                year_answer: None,
+                count_answers: vec![],
             },
         )
         .unwrap();

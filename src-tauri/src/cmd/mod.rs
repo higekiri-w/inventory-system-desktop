@@ -347,6 +347,8 @@ mod tests {
             revision,
             idempotency_key: "request".into(),
             confirmations: vec![],
+            year_answer: None,
+            count_answers: vec![],
         };
         let (err, logs) = crate::test_tracing::capture(|| {
             receiving_cmd::commit_receiving_draft(app.state(), req).unwrap_err()
