@@ -123,7 +123,7 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 - 引用する設計正本: D-200、D-196、D-198、`docs/UI_TECH_STACK.md` の「画面の技術」。
 - 必要な設計成果物: existing sufficient。画面の正本は、この PR が終わるまで下絵と検査（D-200 の 4）。書き方の型は `parts.tsx` の部品の comment に残るので、設計書を足さない。
 - 前提・制約: main から切った branch にこの packet だけを置き、審査の確認を受ける。A（PR #434）が main に入ったら `origin/main` を merge して固定し、そのあと push する。確認の後に A の中身が変わったら、確認をやり直す。
-- 絶対保証の抜け道: 検査は、流した操作の間だけ同じと言える。下絵の script 191,929 字のうち、一度も動かないのは 610 字、44 か所。どれも、見本では起こせない枝か、使われない関数。
+- 絶対保証の抜け道: 検査は、流した操作の間だけ同じと言える。下絵の script で一度も動かないのは 574 字、43 か所。
 - 延期した gap: 見苦しい表示の直しは、画面を育てる段で行う。
 - 判定: ready。
 
