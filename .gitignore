@@ -29,9 +29,6 @@ dist-ssr/
 package.json.bak
 package-lock.json.bak
 
-# TanStack Router auto-generated route tree (adopted 2026-04-20, ADR-001)
-src/routeTree.gen.ts
-
 # tauri-specta auto-generated TS bindings — vendor-in 運用（2026-04-21, ADR-002 運用更新）
 # 生成物だが repo に commit して CI frontend job の Rust 依存を避ける。
 # Rust 側変更時の drift は CI rust job の drift check step (cargo run --bin generate_bindings + git diff --exit-code) で検知する。

@@ -7,8 +7,11 @@ node_modules/
 src-tauri/
 
 # Auto-generated (.gitignore 済だが防衛的に明記)
-src/routeTree.gen.ts
 src/lib/bindings.ts
+
+# 下絵 45・検査 19 本・下絵の CSS の写し（1 byte も変えない）
+src/ui/check/mock/
+src/ui/next.css
 
 # Lockfiles
 package-lock.json
