@@ -116,7 +116,7 @@ fn rollback_daily_report_import(
 ) -> Result<DailyReportRollbackResult, CmdError>
 ```
 
-BIZ-08 `rollback_daily_report_import` を呼ぶ。指定IDだけを取消し、同日の他importは残す。成功の後に画面が何を読み直すかは、画面をつなぐ PR で決める。sale_records / inventory_movements / products は変わらない。
+BIZ-08 `rollback_daily_report_import` を呼ぶ。指定IDだけを取消し、同日の他importは残す。sale_records / inventory_movements / products は変わらない。
 
 ### 45.6 list_daily_report_imports
 
@@ -245,9 +245,9 @@ fn get_ej_record(state: State<AppState>, id: i64) -> Result<EjRecordDetail, CmdE
 1. scan_token の UUID の形を検証し、`register_sd_scan_cache` から snapshot を取る。無い・30 分超は §45.6b 手順 2 と同じ kind・文。
 2. `app_data_dir` を §45.4 手順 3a と同じく取る。
 3. DB の接続を取り、BIZ-08 `commit_register_sd_bulk_import(conn, &snapshot, answers_by_file, app_data_dir, PC の今日の日付)` を呼ぶ（今日は 32 の知らせに使う。37 §37.10）。項目の成否は response の中で返し、`Err` だけを §45.7 で変える。
-4. 成功の後に画面が何を読み直すかは、画面をつなぐ PR で決める。snapshot は消さない。37 §37.10 が再読取りを求めた場合は、SD を読み直して新しい token を得る。それ以外のやり直しは同じ token を使える（BIZ-08-D7）。
+4. snapshot は消さない。37 §37.10 が再読取りを求めた場合は、SD を読み直して新しい token を得る。それ以外のやり直しは同じ token を使える（BIZ-08-D7）。
 
-**処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。変えるのは控えだけで、日報・在庫・売上を変えない。
+**処理ステップ（`import_ej_files`）**: 各 file の大きさを検証し（20MB を超えたら `validation`）、`EjSourceFile { filename, sd_relative_path: None, bytes }` にして BIZ-08 `import_ej_records` を呼ぶ。手で選んだ file は写さない（37 §37.11 手順 4）。SD の上の file かを確かめない（最後の記録を保留するかは BIZ が file 名で決める。37 §37.11 手順 2）。日報・在庫・売上を変えない。
 
 **CMD-12-D2**: 一括取込みと EJ の控えの command も CMD-12 に置く（同じ scan cache と SD の経路を使うため。閲覧の 3 command は読むだけ）。CMD は項目の順・飛ばす規則・EJ の比べ方を持たない（BIZ-08-D7・D9）。BIZ の `RegisterSdBulkOutcome::Failed(BizError)` は、CMD が §45.7 の `impl From<BizError> for CmdError` を 1 か所で当てて `Failed { kind, message }` にする（`SourceCopyFailed` は §45.7 の固定の文、`DatabaseError` は固定の文、`ImportError` などは BIZ の文のまま。io error の kind は診断にだけ出す。文字列の照合で種類を決めない）。有限の値は wire でも生成 enum にする（D-061・D-064）: `Failed` の `kind` は `CmdErrorKind`、`EjRecordSummary` の `kind`・`mode` は 37 §37.11 の `EjRecordKindCode`・`EjRecordModeCode`（response だけ）。`String` に戻さない。登録は §45.8 と同じく `collect_commands!` と `generate_handler!` の両方。
 
