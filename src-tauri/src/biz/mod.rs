@@ -3,16 +3,12 @@
 //! ARCHITECTURE.md: UI → CMD → BIZ → IO の一方向。
 //! トランザクション管理はBIZ層が制御する。
 
-pub mod csv_import_service;
-pub mod daily_report_import_service;
 pub mod instore_code;
 pub mod instore_csv;
 pub mod integrity_service;
 pub mod inventory_service;
 pub mod jan_code;
-pub mod plu_export_service;
 pub mod product_service;
-pub mod sales_service;
 pub mod stock_ledger;
 pub mod stocktake_service;
 pub mod system_service;
@@ -23,14 +19,6 @@ pub mod unit_amount;
 pub use crate::db::product_repo::{Department, Supplier, Wholesaler};
 #[allow(unused_imports)]
 pub use crate::db::product_repo::{ProductSearchQuery, ProductStockUnit, ProductWithRelations};
-#[allow(unused_imports)]
-pub use crate::db::sales_repo::CsvImport;
-// EJ の記録の repo の型（24 §14.25。BIZ-08 §37.11 が使う）
-#[allow(unused_imports)]
-pub use crate::db::ej_repo::{
-    EjNumberGap, EjRecordDetail, EjRecordKindCode, EjRecordModeCode, EjRecordRef, EjRecordSummary,
-    NewEjRecord,
-};
 #[allow(unused_imports)]
 pub use crate::db::stocktake_repo::{LastStocktakeSummary, Stocktake, StocktakeProgress};
 #[allow(unused_imports)]
@@ -48,9 +36,7 @@ pub use crate::db::disposal_repo::{
     DisposalRecordDetail, DisposalRecordSummary, InventoryRecordQuery, InventoryRecordSummary,
 };
 pub use crate::db::inventory_common::ListQuery;
-pub use crate::db::manual_sale_repo::ManualSaleRecordDetail;
 pub use crate::db::receiving_repo::{ReceivingRecordDetail, ReceivingRecordWithSupplier};
-pub use crate::db::return_repo::{ReturnRecordDetail, ReturnRecordSummary};
 // CMD-06 用 re-export
 pub use crate::db::inventory_repo::MovementQuery;
 // 業務記録の詳細の wire 型（D-083 の re-export の許可表に載る。在庫変動の画面は StockHistoryItem）
@@ -79,25 +65,17 @@ pub enum BizError {
         message: String,
         candidates: Vec<product_service::JanCandidate>,
     },
-    /// 控えを戻した後の発番待ち（30 §4.3。新しい番号の予約の前に拒む）
-    InstoreIssueWait(String),
     /// IO層エラーのラップ
     DatabaseError(DbError),
-    /// インポートエラー（BIZ-03 CSV取込みパイプライン）
+    /// インポートエラー（商品 CSV の読取りと番号入り CSV の準備）
     ImportError(String),
-    /// 同じ精算の別の版が active（BIZ-03 の順 4 の拒否。文が名指す取込みID を構造でも持つ。32）
-    SettlementConflict { message: String, csv_import_id: i64 },
-    /// エクスポートエラー（BIZ-04 PLU書出し）
-    ExportError(String),
     /// 同じ冪等キーで異なる内容のリクエスト
     IdempotencyConflict(String),
     /// 棚卸し進行中（BIZ-06）
     StocktakeInProgress(String),
     /// 棚卸し未進行（BIZ-06）
     StocktakeNotInProgress(String),
-    /// SD から読んだ原本の写しを保存できなかった（BIZ-08-D5）。io error の種類は診断にだけ使う
-    SourceCopyFailed(std::io::ErrorKind),
-    /// 棚卸しの守りの拒否と回復先（40。完了の拒否・在庫連動を始める拒否）
+    /// 棚卸しの守りの拒否と回復先（40。完了の拒否）
     StocktakeGuard {
         message: String,
         /// 大きいので Box（`Result<_, BizError>` の Err を小さく保つ。wire の形は変わらない）
@@ -126,17 +104,11 @@ impl fmt::Display for BizError {
                 write!(f, "商品コード重複: {}", code)
             }
             BizError::JanCandidates { message, .. } => write!(f, "同じ元JAN の確認: {}", message),
-            BizError::InstoreIssueWait(msg) => write!(f, "発番待ち: {}", msg),
             BizError::DatabaseError(e) => write!(f, "データベースエラー: {}", e),
             BizError::ImportError(msg) => write!(f, "インポートエラー: {}", msg),
-            BizError::SettlementConflict { message, .. } => {
-                write!(f, "インポートエラー: {}", message)
-            }
-            BizError::ExportError(msg) => write!(f, "エクスポートエラー: {}", msg),
             BizError::IdempotencyConflict(msg) => write!(f, "冪等性キー競合: {}", msg),
             BizError::StocktakeInProgress(msg) => write!(f, "棚卸し進行中: {}", msg),
             BizError::StocktakeNotInProgress(msg) => write!(f, "棚卸し未進行: {}", msg),
-            BizError::SourceCopyFailed(kind) => write!(f, "SD の写しの保存に失敗: {:?}", kind),
             BizError::StocktakeGuard { message, .. } => write!(f, "棚卸しの確認: {}", message),
         }
     }

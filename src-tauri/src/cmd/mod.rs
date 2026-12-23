@@ -3,27 +3,16 @@
 //! ARCHITECTURE.md: UI → CMD → BIZ → IO の一方向。
 //! CMD層は薄いラッパー。業務ルールを持たない。
 
-pub mod csv_import_cmd;
-pub mod daily_report_import_cmd;
 pub mod disposal_cmd;
 pub mod integrity_cmd;
 pub mod inventory_cmd;
-pub mod manual_sale_cmd;
-pub mod plu_export_cmd;
 pub mod product_cmd;
 pub mod receiving_cmd;
-pub mod return_cmd;
-pub mod sales_cmd;
 pub mod settings_cmd;
 pub mod stocktake_cmd;
 pub mod transfer_cmd;
 
-use crate::biz::csv_import_service::CachedPreview;
-use crate::biz::daily_report_import_service::{
-    CachedDailyReportPreview, DailyReportSdScanSnapshot,
-};
 use crate::biz::{BizError, DbConnection};
-use std::collections::HashMap;
 use std::sync::Mutex;
 
 // ---------------------------------------------------------------------------
@@ -32,17 +21,10 @@ use std::sync::Mutex;
 
 /// Tauri管理のアプリケーション状態
 ///
-/// DB接続とCSV取込みPreviewキャッシュを保持する。
-/// docs/function-design/41-cmd-pos.md §17.3
+/// DB接続を保持する。
 pub struct AppState {
     /// SQLite接続（Mutex で排他制御）
     pub db: Mutex<DbConnection>,
-    /// CSV取込みPreviewキャッシュ（token → CachedPreview）
-    pub preview_cache: Mutex<HashMap<String, CachedPreview>>,
-    /// 日報取込みPreviewキャッシュ（token → CachedDailyReportPreview）
-    pub daily_report_preview_cache: Mutex<HashMap<String, CachedDailyReportPreview>>,
-    /// レジの SD の scan の snapshot（scan_token → snapshot。最新の 1 つだけ、CMD-12-D1）
-    pub register_sd_scan_cache: Mutex<HashMap<String, DailyReportSdScanSnapshot>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -51,7 +33,7 @@ pub struct AppState {
 
 /// UI向けエラー分類
 ///
-/// docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
+/// docs/function-design/40-cmd-product.md §5.3
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CmdErrorKind {
@@ -60,7 +42,6 @@ pub enum CmdErrorKind {
     NotFound,
     Internal,
     ImportError,
-    ExportError,
     IdempotencyConflict,
     StocktakeInProgress,
     StocktakeNotInProgress,
@@ -68,16 +49,14 @@ pub enum CmdErrorKind {
     RestoreFailedRecovered,
     RestoreFailedUnrecoverable,
     RestoreDurabilityUnknown,
-    /// 控えを戻した後の発番待ち（30 §4.3。商品の登録と CSV の準備で共用）
-    InstoreIssueWait,
 }
 
 /// UI向け構造化エラー
 ///
-/// docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
+/// docs/function-design/40-cmd-product.md §5.3
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct CmdError {
-    /// エラー分類（`CmdErrorKind` の14値）
+    /// エラー分類
     pub kind: CmdErrorKind,
     /// 利用者向け日本語メッセージ
     pub message: String,
@@ -88,10 +67,6 @@ pub struct CmdError {
     /// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
     // 大きいので Box（serde と specta は中身の型として書くので wire は変わらない）
     pub stocktake_recovery: Option<Box<crate::biz::stocktake_service::StocktakeRecovery>>,
-    /// 拒否の文が名指す取込みID（BIZ-03 の順 4 の拒否〈kind `import_error`〉だけ Some、ほかは null。
-    /// TS では任意の field。40・41 §17.4）
-    #[serde(default)]
-    pub related_csv_import_id: Option<i64>,
     /// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
     // Box の slice: `Vec` のままだと `Result<_, CmdError>` の Err が 128 bytes に届く（clippy の result_large_err。wire は同じ配列）
     #[serde(default)]
@@ -109,7 +84,6 @@ impl CmdError {
             field: None,
             error_id: None,
             stocktake_recovery: None,
-            related_csv_import_id: None,
             jan_candidates: None,
         }
     }
@@ -154,7 +128,6 @@ impl CmdError {
             field: None,
             error_id: Some(error_id),
             stocktake_recovery: None,
-            related_csv_import_id: None,
             jan_candidates: None,
         }
     }
@@ -162,7 +135,7 @@ impl CmdError {
 
 /// BizError → CmdError の変換
 ///
-/// docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
+/// docs/function-design/40-cmd-product.md §5.3
 /// §70.7.1: エラー境界での1回記録。全variantで tracing::error! を出力する。
 impl From<BizError> for CmdError {
     fn from(err: BizError) -> Self {
@@ -184,13 +157,6 @@ impl CmdError {
             }
             return Self::internal(message, detail.category());
         }
-        // 45 §45.7: 写しの失敗は internal（UI が preview に戻り、同じ token で再試行できる）
-        if let BizError::SourceCopyFailed(kind) = &err {
-            return CmdError::internal(
-                "SD から読んだファイルの写しを PC に保存できなかったため、取り込みませんでした。PC の空き容量を確かめて、もう一度取り込んでください。",
-                format!("{kind:?}"),
-            );
-        }
         if !omit_input {
             tracing::error!(error = %err, "CMD層エラー");
         }
@@ -201,7 +167,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::ValidationFailedAt { message, field } => CmdError {
@@ -210,7 +175,6 @@ impl CmdError {
                 field: Some(field),
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::NotFound(msg) => CmdError {
@@ -219,7 +183,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::DuplicateProductCode(code) => CmdError {
@@ -228,7 +191,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             // BIZ-01-D11: 商品フォームは kind と field で分け、候補は構造で受ける（message を解析しない。40 §5.3）
@@ -241,19 +203,9 @@ impl CmdError {
                 field: Some("jan_code".to_string()),
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: Some(candidates.into_boxed_slice()),
             },
-            BizError::InstoreIssueWait(message) => CmdError {
-                kind: CmdErrorKind::InstoreIssueWait,
-                message,
-                field: None,
-                error_id: None,
-                stocktake_recovery: None,
-                related_csv_import_id: None,
-                jan_candidates: None,
-            },
-            BizError::DatabaseError(_) | BizError::SourceCopyFailed(_) => {
+            BizError::DatabaseError(_) => {
                 unreachable!("handled before generic logging")
             }
             BizError::ImportError(msg) => CmdError {
@@ -262,28 +214,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
-                jan_candidates: None,
-            },
-            BizError::SettlementConflict {
-                message,
-                csv_import_id,
-            } => CmdError {
-                kind: CmdErrorKind::ImportError,
-                message,
-                field: None,
-                error_id: None,
-                stocktake_recovery: None,
-                related_csv_import_id: Some(csv_import_id),
-                jan_candidates: None,
-            },
-            BizError::ExportError(msg) => CmdError {
-                kind: CmdErrorKind::ExportError,
-                message: msg,
-                field: None,
-                error_id: None,
-                stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::IdempotencyConflict(msg) => CmdError {
@@ -292,7 +222,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::StocktakeInProgress(msg) => CmdError {
@@ -301,7 +230,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::StocktakeNotInProgress(msg) => CmdError {
@@ -310,7 +238,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
             BizError::StocktakeGuard { message, recovery } => CmdError {
@@ -319,7 +246,6 @@ impl CmdError {
                 field: None,
                 error_id: None,
                 stocktake_recovery: Some(recovery),
-                related_csv_import_id: None,
                 jan_candidates: None,
             },
         };
@@ -335,7 +261,7 @@ impl CmdError {
 // ---------------------------------------------------------------------------
 
 /// 名指した command が main thread の外で動く定義（`#[tauri::command(async)]` か `async fn`）であることを、
-/// その file の source から確かめる（43 §43.8.2・41 §17.2・45 §45.4 の「実行の thread」）。
+/// その file の source から確かめる（43 §43.8.2 の「実行の thread」）。
 // ponytail: settings_cmd.rs の test_inspect_backup_cmd_req901_runs_off_main_thread は同じ判定を自前で持つ。
 // PR #194 が同じ一覧を触るので寄せていない。#194 の merge の後に、その test もこの関数へ寄せられる。
 #[cfg(test)]
@@ -382,9 +308,6 @@ mod tests {
         tauri::test::mock_builder()
             .manage(AppState {
                 db: Mutex::new(crate::db::init_database(":memory:").unwrap()),
-                preview_cache: Mutex::default(),
-                daily_report_preview_cache: Mutex::default(),
-                register_sd_scan_cache: Mutex::default(),
             })
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap()
@@ -556,18 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn test_cmd_error_req101_instore_issue_wait_has_its_own_kind() {
-        // REQ-101（40 §5.3、30 §4.3）: 発番待ちは理由を識別できる kind で返し、文は BIZ のまま
-        let cmd_err: CmdError = BizError::InstoreIssueWait("待ち".to_string()).into();
-        assert_eq!(cmd_err.kind, CmdErrorKind::InstoreIssueWait);
-        assert_eq!(cmd_err.message, "待ち");
-        assert_eq!(
-            serde_json::to_value(&cmd_err).unwrap()["kind"],
-            serde_json::json!("instore_issue_wait")
-        );
-    }
-
-    #[test]
     fn test_cmd_error_req905_restore_failure_kinds_are_stable() {
         // REQ-905 / MNT-01-D4 / Matrix F1
         assert_eq!(
@@ -637,16 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn test_plu_format_failure_req402_maps_to_export_error() {
-        // REQ-402 / BIZ-04-D2: PLU 書出し失敗は import_error と分離する。
-        let cmd_err: CmdError = BizError::ExportError("PLU生成失敗".to_string()).into();
-
-        assert_eq!(cmd_err.kind, CmdErrorKind::ExportError);
-        assert_eq!(cmd_err.message, "PLU生成失敗");
-        assert!(cmd_err.error_id.is_none());
-    }
-
-    #[test]
     fn test_cmd_error_req905_from_idempotency_conflict() {
         // REQ-905: 設定管理（設定CRUD/エラー変換）
         let biz_err = BizError::IdempotencyConflict("競合".to_string());
@@ -655,75 +556,13 @@ mod tests {
     }
 
     #[test]
-    fn test_cmd_error_req401_settlement_conflict_carries_related_csv_import_id() {
-        // REQ-401 / 40 §5.3・41 §17.4（Matrix W3）: 順 4 の拒否は kind import_error のまま、名指す取込みID を
-        // related_csv_import_id に Some で運び、ほかの全ての variant では None
-        let message =
-            "同じ精算と思われる別の資料が既に取り込まれています（精算 101、取込みID: 42）";
-        let cmd_err: CmdError = BizError::SettlementConflict {
-            message: message.to_string(),
-            csv_import_id: 42,
-        }
-        .into();
-        assert_eq!(cmd_err.kind, CmdErrorKind::ImportError);
-        assert_eq!(cmd_err.message, message);
-        assert_eq!(cmd_err.related_csv_import_id, Some(42));
-        assert!(cmd_err.stocktake_recovery.is_none());
-        let wire = serde_json::to_value(&cmd_err).unwrap();
-        assert_eq!(wire["kind"], serde_json::json!("import_error"));
-        assert_eq!(wire["related_csv_import_id"], serde_json::json!(42));
-        for other in [
-            BizError::ValidationFailed("v".to_string()),
-            BizError::ValidationFailedAt {
-                message: "v".to_string(),
-                field: "page".to_string(),
-            },
-            BizError::NotFound("n".to_string()),
-            BizError::DuplicateProductCode("d".to_string()),
-            BizError::JanCandidates {
-                message: "j".to_string(),
-                candidates: Vec::new(),
-            },
-            BizError::InstoreIssueWait("w".to_string()),
-            BizError::DatabaseError(DbError::NotFound),
-            BizError::ImportError("i".to_string()),
-            BizError::ExportError("e".to_string()),
-            BizError::IdempotencyConflict("c".to_string()),
-            BizError::StocktakeInProgress("p".to_string()),
-            BizError::StocktakeNotInProgress("p".to_string()),
-            BizError::StocktakeGuard {
-                message: "g".to_string(),
-                recovery: Box::new(crate::biz::stocktake_service::StocktakeRecovery {
-                    code: crate::biz::stocktake_service::StocktakeRecoveryCode::RecountRequired,
-                    targets: Vec::new(),
-                    settlement_pending: None,
-                }),
-            },
-        ] {
-            let cmd_err: CmdError = other.into();
-            assert!(
-                cmd_err.related_csv_import_id.is_none(),
-                "{:?}",
-                cmd_err.kind
-            );
-            let wire = serde_json::to_value(&cmd_err).unwrap();
-            assert_eq!(
-                wire.get("related_csv_import_id"),
-                Some(&serde_json::Value::Null),
-                "{wire}"
-            );
-        }
-    }
-
-    #[test]
     fn test_cmd_error_req205_stocktake_guard_carries_recovery() {
         // REQ-205 / 40 の回復型（b1 Matrix W1）: StocktakeGuard は kind stocktake_guard と stocktake_recovery を Some で、
         // 既存の kind では None で運ぶ
         use crate::biz::stocktake_service::{StocktakeRecovery, StocktakeRecoveryCode};
         let recovery = StocktakeRecovery {
-            code: StocktakeRecoveryCode::RecountRequired,
+            code: StocktakeRecoveryCode::CompletionBlocked,
             targets: Vec::new(),
-            settlement_pending: None,
         };
         let cmd_err: CmdError = BizError::StocktakeGuard {
             message: "守りの拒否".to_string(),
@@ -741,7 +580,7 @@ mod tests {
             BizError::ValidationFailed("v".to_string()),
             BizError::ValidationFailedAt {
                 message: "v".to_string(),
-                field: "pos_stock_sync".to_string(),
+                field: "name".to_string(),
             },
             BizError::NotFound("n".to_string()),
             BizError::ImportError("i".to_string()),

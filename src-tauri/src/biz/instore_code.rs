@@ -5,79 +5,9 @@
 
 use crate::db::instore_code_repo::{self, NumberUse, NumberUses, Reservation};
 use crate::db::product_repo::{self, Product};
-use crate::db::{system_repo, DbConnection};
+use crate::db::DbConnection;
 
 use super::{jan_code, BizError};
-
-use crate::db::instore_code_repo::{ISSUE_BASELINE_KEY, ISSUE_WAIT_KEY};
-
-/// 復元の後に発番を再開するときに進める幅（33 §16.3。控えの後に発行した番号を使い直さないための間隔）
-pub(crate) const RESTORE_BRANCH_SKIP: i64 = 100;
-pub(crate) const RESTORE_GROUP_SKIP: i64 = 1_000;
-
-/// 発番待ちを解く（33 §16.3）。基準より後の締めの全枠照合と同じ TX の中で呼ぶ（失敗は照合ごと戻り、一度だけ効く）。
-/// レジに写っていた店内コードのうち発行先の商品が分かるものは予約に戻す（番号だけの枠は `plu_slots` と、
-/// 記録に無い観測の番号が占有として持ち、発番が飛ばす）。そのうえで各仲間の次の枝番と店の次の仲間番号を進め、待ちと基準を消す
-pub(crate) fn resume_issue_after_restore(
-    conn: &DbConnection,
-    observed_codes: &[String],
-) -> Result<(), BizError> {
-    for code in observed_codes {
-        let Some((group_no, branch_no)) = pair_of(code).filter(|_| valid_issue_department(code))
-        else {
-            continue;
-        };
-        if instore_code_repo::find_reservation_by_instore_code(conn, code)?.is_some()
-            || instore_code_repo::find_reservation_by_pair(conn, group_no, branch_no)?.is_some()
-        {
-            continue;
-        }
-        let Some(product_code) = instore_code_repo::find_product_code_by_instore_code(conn, code)?
-        else {
-            continue;
-        };
-        // 同じ不変キーに別の番号の予約があれば不一致（予約を残し、入口の割当検査が拒む）
-        if instore_code_repo::find_reservation_by_product_code(conn, &product_code)?.is_some() {
-            continue;
-        }
-        instore_code_repo::accept_assignment(conn, group_no, branch_no)?;
-        instore_code_repo::insert_reservation(
-            conn,
-            &Reservation {
-                group_no,
-                branch_no,
-                product_code,
-                instore_code: code.clone(),
-            },
-        )?;
-    }
-    let expected =
-        instore_code_repo::skip_after_restore(conn, RESTORE_BRANCH_SKIP, RESTORE_GROUP_SKIP)?;
-    system_repo::delete_setting(conn, ISSUE_WAIT_KEY)?;
-    system_repo::delete_setting(conn, ISSUE_BASELINE_KEY)?;
-    // 一部の枝番だけが進まなかったり、次の照合でもう一度進めたりしないよう、同じ TX で確かめる。
-    if instore_code_repo::read_allocation(conn)? != expected
-        || system_repo::has_setting(conn, ISSUE_WAIT_KEY)?
-        || system_repo::has_setting(conn, ISSUE_BASELINE_KEY)?
-    {
-        return Err(crate::db::DbError::QueryFailed(
-            "発番の再開で採番表か発番待ちを正しく更新できませんでした".to_string(),
-        )
-        .into());
-    }
-    Ok(())
-}
-
-/// 発番待ちの案内（商品の登録と CSV の準備で同じ文）
-pub(crate) const ISSUE_WAIT_MESSAGE: &str = "控えを戻した後、レジの登録との照合がまだ済んでいないため、新しい店内コードを発番できません。レジを締めてから SD カードを読み込み、次の締めの照合が済むと登録できます";
-
-/// 発番待ちなら、新しい番号の予約の前に拒む（30 §4.3）
-pub(crate) fn ensure_issue_open(conn: &DbConnection) -> Result<(), BizError> {
-    if system_repo::get_setting(conn, ISSUE_WAIT_KEY)?.is_some() {
-        return Err(BizError::InstoreIssueWait(ISSUE_WAIT_MESSAGE.to_string()));
-    }
-    Ok(())
-}
 
 /// 販売番号として有効か（全桁 0 を除く ASCII 数字 8/13 桁で検査数字が合う。30 §4.3）
 pub(crate) fn is_valid_sales_number(number: &str) -> bool {
@@ -110,14 +40,9 @@ fn compose(department_id: i64, group_no: i64, branch_no: i64) -> String {
 
 /// 部門が範囲外でも（仲間、枝番）の衝突は調べる。割当・回復には発番時の部門の検査も要る（30 §4.3）。
 pub(crate) fn pair_of(instore_code: &str) -> Option<(i64, i64)> {
-    if !is_instore_ean13(instore_code) {
-        return None;
-    }
-    let pair = (
-        instore_code[4..9].parse().ok()?,
-        instore_code[9..12].parse().ok()?,
-    );
-    (pair.0 >= 1 && pair.1 >= 1).then_some(pair)
+    is_instore_ean13(instore_code)
+        .then(|| instore_code_repo::pair_digits(instore_code))
+        .flatten()
 }
 
 /// 新しい店内コードを 1 つ予約する（30 §4.3）。
@@ -230,32 +155,27 @@ pub(crate) fn describe_unselected_row(product: &str, otherwise: &str) -> String 
     )
 }
 
-/// レジで観測した番号の記録（`plu_register_snapshot_unrecorded_codes`）を読めないときの文。原因と、店ができる直し方を示す。
-/// 記録を作り直すのは全枠照合だけで、同じ締めの SD の読み直しでは照合しない（33 §16.3）
-const MSG_OBSERVED_NUMBERS_UNREADABLE: &str = "レジの登録状況の記録の一部を読めないため、番号の重なりを確かめられません。売上データ取込みでレジの SD を読むと、この記録を作り直します。読んでも直らないときは、次の締め（精算）の後にもう一度読んでください。それでも直らないときは、開発の担当へ連絡してください";
-
-/// 番号の占有の状態を読む（30 §4.3）。観測の記録を読めないときは、原因と直し方の文で止める
+/// 番号の占有の状態を読む（30 §4.3）
 pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<NumberUses, BizError> {
-    instore_code_repo::read_number_uses(conn)?
-        .ok_or_else(|| BizError::ValidationFailed(MSG_OBSERVED_NUMBERS_UNREADABLE.to_string()))
+    Ok(instore_code_repo::read_number_uses(conn)?)
 }
 
 /// 許す組（30 §4.3）。同じ番号の 2 つの使い方 `a`・`b` の一致を許すかは、ここだけが決める。DB は読まない。
-/// `before`・`after` はその番号の、書く前と書いた後の使い方の全部。書く前の事実を見るのは 3 か所だけ:
-/// キーと他品の元JAN の第 3 条件（TD-1272・TD-1274）、キーとレジの枠、店内コード・予約とレジの枠
+/// `before`・`after` はその番号の、書く前と書いた後の使い方の全部。書く前の事実を見るのは 2 か所だけ:
+/// キーと他品の元JAN の第 3 条件（TD-1272・TD-1274）と、キーと対象外の外部番号
 pub(crate) fn allows_pair(
     a: &NumberUse,
     b: &NumberUse,
     before: &[NumberUse],
     after: &[NumberUse],
 ) -> bool {
-    use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+    use NumberUse::{External, Instore, Jan, Key, Reserved};
     let had = |held: NumberUse| before.contains(&held);
     let has = |held: NumberUse| after.contains(&held);
     let one_way = |a: &NumberUse, b: &NumberUse| {
         Some(match (a, b) {
-            // 元JAN どうし（レジの枠は元JAN としての登録、対象外の外部番号も元JAN として扱う）
-            (Jan(_) | External | Slot(_), Jan(_) | External | Slot(_)) => true,
+            // 元JAN どうし（対象外の外部番号も元JAN として扱う）
+            (Jan(_) | External, Jan(_) | External) => true,
             // 元JAN と店内コード・予約は、本人でも許さない
             (Jan(_) | External, Instore(_) | Reserved(_)) => false,
             // 品 P のキーと他品の元JAN: 本人、P の元JAN も同じ番号（単独品）、
@@ -268,11 +188,6 @@ pub(crate) fn allows_pair(
             // 対象外の外部番号とキー: P の元JAN も同じ番号か、書く前から P が居た
             (Key(p), External) => has(Jan(p.clone())) || had(Key(p.clone())),
             (Key(p), Instore(q) | Reserved(q)) | (Instore(p), Reserved(q)) => p == q,
-            // 本人の旧い枠（書く前から居た品）と、本人に予約済みだった番号の枠
-            (Key(p), Slot(_)) => {
-                has(Jan(p.clone())) || had(Reserved(p.clone())) || had(Key(p.clone()))
-            }
-            (Instore(p) | Reserved(p), Slot(_)) => had(Reserved(p.clone())),
             // 別の品どうしの同じ欄（同じ品の同じ使い方は 1 つしか無い）
             (Key(_), Key(_)) | (Instore(_), Instore(_)) | (Reserved(_), Reserved(_)) => false,
             _ => return None,
@@ -321,7 +236,6 @@ pub(crate) fn describe_use(conn: &DbConnection, held: &NumberUse) -> Result<Stri
         NumberUse::Instore(product_code) | NumberUse::Reserved(product_code) => {
             format!("{} の店内コード", named(product_code)?)
         }
-        NumberUse::Slot(memory_no) => format!("レジの PLU の {memory_no} 番の登録"),
         NumberUse::External => "対象外行の外部番号".to_string(),
     })
 }
@@ -611,7 +525,7 @@ mod tests {
     fn test_number_pairs_req101_table_allows_and_refuses_each_pair() {
         // REQ-101 / 30 §4.3: 許す組の表。各行に許す例と拒む例を 1 つずつ置く（純粋関数。DB を読まない）。
         // 番号は 1 つで、`before`・`after` はその番号の書く前・書いた後の使い方
-        use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+        use NumberUse::{External, Instore, Jan, Key, Reserved};
         let key = |p: &str| Key(p.to_string());
         let jan = |p: &str| Jan(p.to_string());
         let instore = |p: &str| Instore(p.to_string());
@@ -632,14 +546,6 @@ mod tests {
                 jan("Q"),
                 vec![jan("Q")],
                 vec![jan("P"), jan("Q")],
-                true,
-            ),
-            (
-                "元JAN と レジの枠",
-                jan("P"),
-                Slot(7),
-                vec![Slot(7)],
-                vec![jan("P"), Slot(7)],
                 true,
             ),
             (
@@ -763,38 +669,6 @@ mod tests {
                 false,
             ),
             (
-                "キー と レジの枠: P の元JAN も同じ番号",
-                key("P"),
-                Slot(7),
-                vec![Slot(7)],
-                vec![key("P"), jan("P"), Slot(7)],
-                true,
-            ),
-            (
-                "キー と レジの枠: 書く前に P への予約がその番号",
-                key("P"),
-                Slot(7),
-                vec![reserved("P"), Slot(7)],
-                vec![key("P"), reserved("P"), Slot(7)],
-                true,
-            ),
-            (
-                "キー と レジの枠: 書く前から P が居た（本人の旧い枠）",
-                key("P"),
-                Slot(7),
-                vec![key("P")],
-                vec![key("P"), Slot(7)],
-                true,
-            ),
-            (
-                "キー と レジの枠: 新しい品のキーは拒む",
-                key("P"),
-                Slot(7),
-                vec![Slot(7)],
-                vec![key("P"), Slot(7)],
-                false,
-            ),
-            (
                 "キー と 対象外の外部番号: 書く前から P が居た",
                 key("P"),
                 External,
@@ -827,38 +701,6 @@ mod tests {
                 false,
             ),
             (
-                "店内コード と レジの枠: 書く前に P への予約がその番号",
-                instore("P"),
-                Slot(7),
-                vec![reserved("P"), Slot(7)],
-                vec![instore("P"), reserved("P"), Slot(7)],
-                true,
-            ),
-            (
-                "店内コード と レジの枠: 新しい番号は拒む",
-                instore("P"),
-                Slot(7),
-                vec![Slot(7)],
-                vec![instore("P"), reserved("P"), Slot(7)],
-                false,
-            ),
-            (
-                "予約 と レジの枠: 書く前に P への予約がその番号",
-                reserved("P"),
-                Slot(7),
-                vec![reserved("P")],
-                vec![reserved("P"), Slot(7)],
-                true,
-            ),
-            (
-                "予約 と レジの枠: 新しい予約は拒む",
-                reserved("P"),
-                Slot(7),
-                vec![Slot(7)],
-                vec![reserved("P"), Slot(7)],
-                false,
-            ),
-            (
                 "別の品どうしの店内コード",
                 instore("P"),
                 instore("Q"),
@@ -873,14 +715,6 @@ mod tests {
                 vec![reserved("Q")],
                 vec![reserved("P"), reserved("Q")],
                 false,
-            ),
-            (
-                "レジの枠どうし",
-                Slot(7),
-                Slot(8),
-                vec![Slot(7)],
-                vec![Slot(7), Slot(8)],
-                true,
             ),
         ];
         for (name, a, b, before, after, expected) in &table {
@@ -1029,8 +863,6 @@ mod tests {
         xq: String,
         /// 予約だけ残る品（商品は無い）。再登録の発行先と番号
         xl: String,
-        /// 同じく予約だけ残る品で、番号がレジの 218 番の枠にもある
-        xl2: String,
         /// 元JAN をキーにした先登録品 S（キー = 元JAN）。色を足したので店内コード `xs` を持ち、仲間が 1 品いる
         ks: String,
         xs: String,
@@ -1040,18 +872,6 @@ mod tests {
         jr: String,
         /// キーが 13 桁の番号で、元JAN は別の番号の登録済みの品
         knum: String,
-        /// レジの 217 番の枠の番号（どの品の番号でもない）
-        jslot: String,
-        /// レジの 219 番の枠の番号（店内コードの形で、まだ発番していない）
-        xslot: String,
-    }
-
-    fn set_slot(conn: &DbConnection, memory_no: i64, number: &str) {
-        conn.execute(
-            "UPDATE plu_slots SET status = 'external', scanning_code = ?2 WHERE memory_no = ?1",
-            rusqlite::params![memory_no, number],
-        )
-        .unwrap();
     }
 
     fn seed_world(conn: &mut DbConnection) -> World {
@@ -1063,35 +883,25 @@ mod tests {
             create_product(conn, request).unwrap().product_code
         };
         let xq = create(conn, None);
-        let (xl, xl2) = (create(conn, None), create(conn, None));
-        conn.execute(
-            "DELETE FROM products WHERE product_code IN (?1, ?2)",
-            [&xl, &xl2],
-        )
-        .unwrap();
+        let xl = create(conn, None);
+        conn.execute("DELETE FROM products WHERE product_code = ?1", [&xl])
+            .unwrap();
         let ks = create(conn, Some(jan(202)));
         assert_eq!(ks, jan(202), "単独品のキーは入力した元JAN");
         add_color(conn, &ks, 2).unwrap();
         let xs = stored(conn, &ks).instore_code.unwrap();
         let ks2 = create(conn, Some(jan(206)));
-        seed_jan_product(conn, "R-1", Some(&jan(201)), false);
-        seed_jan_product(conn, &jan(204), Some(&jan(205)), false);
-        let world = World {
+        seed_jan_product(conn, "R-1", Some(&jan(201)));
+        seed_jan_product(conn, &jan(204), Some(&jan(205)));
+        World {
             xq,
             xl,
-            xl2,
             ks,
             xs,
             ks2,
             jr: jan(201),
             knum: jan(204),
-            jslot: jan(203),
-            xslot: instore(1, 70, 1),
-        };
-        set_slot(conn, 217, &world.jslot);
-        set_slot(conn, 218, &world.xl2);
-        set_slot(conn, 219, &world.xslot);
-        world
+        }
     }
 
     /// 拒んだ後に前と同じでなければならないもの: 商品・予約・採番位置・再送の記録と、番号入りCSV の一覧
@@ -1171,8 +981,6 @@ mod tests {
                 jan_code: filled(jan_code),
                 maker_code: None,
                 supplier_id: None,
-                pos_stock_sync: None,
-                plu_target: None,
                 instore_code: filled(code),
                 warnings: Vec::new(),
             })
@@ -1254,27 +1062,6 @@ mod tests {
         assert_eq!(stored(&conn, "B").jan_code.as_deref(), Some(zero));
         let next = create_product(&mut conn, default_create_request()).unwrap();
         assert_eq!(next.product_code, instore(2, 2, 1));
-    }
-
-    #[test]
-    fn test_restore_assignment_req907_observed_invalid_department_only_applies_restore_skip() {
-        // REQ-907 / 33 §16.3: 復元後に観測した部門00の店内コードで仲間番号を使い切らない。
-        let (_dir, conn) = setup_test_db();
-        let code = "2400999990012";
-        seed_jan_product(&conn, "P", None, false);
-        conn.execute(
-            "UPDATE products SET instore_code=?1 WHERE product_code='P'",
-            [code],
-        )
-        .unwrap();
-        resume_issue_after_restore(&conn, &[code.to_string()]).unwrap();
-        // 33 §16.3 の復元用の繰上げだけが残る。観測値の仲間 99999 には進めない。
-        assert_eq!(instore_code_repo::next_group_no(&conn).unwrap(), 1_001);
-        assert!(
-            instore_code_repo::find_reservation_by_product_code(&conn, "P")
-                .unwrap()
-                .is_none()
-        );
     }
 
     #[test]
@@ -1429,7 +1216,7 @@ mod tests {
     }
 
     fn pairs() -> Vec<Pair> {
-        use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+        use NumberUse::{External, Instore, Jan, Key, Reserved};
         let key = |p: &str| Key(p.to_string());
         let jan_of = |p: &str| Jan(p.to_string());
         let code = |p: &str| Instore(p.to_string());
@@ -1455,19 +1242,6 @@ mod tests {
                 )
             },
             Pair {
-                register: Run(|conn, w| create_with_jan(conn, &w.jslot)),
-                reregister: Run(|conn, w| create_product(conn, reregister(&w.xl, &w.xl, Some(&w.jslot)))),
-                csv: Run(|w| vec![line("N-1", &w.jslot, "")]),
-                restore: Na("復元は元JAN を足さない"),
-                ..pair(
-                    "元JAN と レジの枠",
-                    jan_of("P"),
-                    Slot(217),
-                    vec![Slot(217)],
-                    vec![jan_of("P"), Slot(217)],
-                )
-            },
-            Pair {
                 prepare: Some(|_| (vec![line("N-1", &jan(211), "")], jan(211))),
                 ..pair(
                     "元JAN と 対象外行の外部番号",
@@ -1484,13 +1258,13 @@ mod tests {
                 // TD-1278: 控えの他品 A の元JAN が X。A の元JAN を空にして B に X を渡すので、この組は残らない
                 restore: Run(|| {
                     restore_keeps_pair(
-                        |backup, _, x| seed_jan_product(backup, "A-1", Some(x), false),
+                        |backup, _, x| seed_jan_product(backup, "A-1", Some(x)),
                         |conn, _, x| stored(conn, "A-1").jan_code.as_deref() == Some(x),
                     )
                 }),
                 issue: Run(|conn, _| {
                     let x = next_number(conn, 2);
-                    seed_jan_product(conn, "A-1", Some(&x), false);
+                    seed_jan_product(conn, "A-1", Some(&x));
                     issued_skips(conn, &x)
                 }),
                 ..pair(
@@ -1619,13 +1393,13 @@ mod tests {
                 // 控えの他品 A のキーが X（キーは変えられない）。B に渡さず、予約を残す
                 restore: Run(|| {
                     restore_keeps_pair(
-                        |backup, _, x| seed_jan_product(backup, x, None, false),
+                        |backup, _, x| seed_jan_product(backup, x, None),
                         |_, _, _| true,
                     )
                 }),
                 issue: Run(|conn, _| {
                     let x = next_number(conn, 2);
-                    seed_jan_product(conn, &x, None, false);
+                    seed_jan_product(conn, &x, None);
                     issued_skips(conn, &x)
                 }),
                 ..pair(
@@ -1652,27 +1426,6 @@ mod tests {
                 )
             },
             Pair {
-                register: Run(|conn, w| create_with_jan(conn, &w.jslot)),
-                csv: Run(|w| vec![line(&w.jslot, &w.jslot, "")]),
-                ..pair(
-                    "キー と レジの枠（自分の元JAN も同じ番号）",
-                    key("P"),
-                    Slot(217),
-                    vec![Slot(217)],
-                    vec![key("P"), jan_of("P"), Slot(217)],
-                )
-            },
-            Pair {
-                csv: Run(|w| vec![line(&w.jslot, &jan(220), "")]),
-                ..pair(
-                    "キー と レジの枠（新しい品のキー）",
-                    key("P"),
-                    Slot(217),
-                    vec![Slot(217)],
-                    vec![key("P"), Slot(217)],
-                )
-            },
-            Pair {
                 reregister: Run(|conn, w| create_product(conn, reregister(&w.xl, &w.xl, None))),
                 csv: Run(|w| vec![line(&w.xl, "", &w.xl)]),
                 // 控えの B は番号が空。予約のとおり X を戻す
@@ -1693,7 +1446,7 @@ mod tests {
                 restore: Run(|| {
                     restore_keeps_pair(
                         |backup, _, x| {
-                            seed_jan_product(backup, "A-1", None, false);
+                            seed_jan_product(backup, "A-1", None);
                             backup
                                 .execute(
                                     "UPDATE products SET instore_code = ?1 WHERE product_code = 'A-1'",
@@ -1727,32 +1480,6 @@ mod tests {
                 )
             },
             Pair {
-                reregister: Run(|conn, w| create_product(conn, reregister(&w.xl2, &w.xl2, None))),
-                csv: Run(|w| vec![line(&w.xl2, "", &w.xl2)]),
-                ..pair(
-                    "店内コード・予約 と レジの枠（本人への予約が先にある）",
-                    code("P"),
-                    Slot(218),
-                    vec![reserved("P"), Slot(218)],
-                    vec![code("P"), reserved("P"), Slot(218)],
-                )
-            },
-            Pair {
-                csv: Run(|w| vec![line("N-1", "", &w.xslot)]),
-                issue: Run(|conn, _| {
-                    let x = next_number(conn, 2);
-                    set_slot(conn, 220, &x);
-                    issued_skips(conn, &x)
-                }),
-                ..pair(
-                    "店内コード・予約 と レジの枠（予約が無い）",
-                    code("P"),
-                    Slot(219),
-                    vec![Slot(219)],
-                    vec![code("P"), reserved("P"), Slot(219)],
-                )
-            },
-            Pair {
                 csv: Run(|_| {
                     vec![
                         line("N-1", "", &instore(1, 63, 1)),
@@ -1761,7 +1488,7 @@ mod tests {
                 }),
                 issue: Run(|conn, _| {
                     let x = next_number(conn, 2);
-                    seed_jan_product(conn, "A-1", None, false);
+                    seed_jan_product(conn, "A-1", None);
                     conn.execute(
                         "UPDATE products SET instore_code = ?1 WHERE product_code = 'A-1'",
                         [&x],
@@ -1793,8 +1520,8 @@ mod tests {
 
     #[test]
     #[serial]
-    fn test_number_entries_req101_req104_req907_every_entry_answers_as_the_pair_table() {
-        // REQ-101・REQ-104・REQ-907 / 30 §4.3・§4.8・§4.9、71 §71.7: 入口 × 組の表。入口は、フォームの登録・色追加・再登録、
+    fn test_number_entries_req101_req104_every_entry_answers_as_the_pair_table() {
+        // REQ-101・REQ-104 / 30 §4.3・§4.8・§4.9、71 §71.7: 入口 × 組の表。入口は、フォームの登録・色追加・再登録、
         // CSV の preview・確定、準備、復元、発番の飛ばし。各マスで、(1) 許す組の表（`allows_pair`）と同じ答え、
         // (2) 拒んだ後は DB・採番位置・番号入りCSV の一覧が前と同じ、(3) 同じ入力の preview と確定、外部番号ありなら準備と確定が同じ答え、を確かめる。
         // その入口が組を作れないマスは「当たらない」と理由を書く。preview は許す組でも DB を変えない
@@ -1921,19 +1648,19 @@ mod tests {
                 println!("  {entry}: {cell}");
             }
         }
-        assert_eq!(grid.len(), 22);
+        assert_eq!(grid.len(), 17);
         assert!(grid
             .iter()
             .all(|(_, _, cells)| cells.len() == ENTRIES.len()));
     }
 
     #[test]
-    fn test_number_pairs_req101_small_exhaustive_reads_before_only_in_three_places() {
-        // REQ-101 / 30 §4.3: 小さい総当たり（使い方 9 種。書く前・書いた後はその全部の部分集合）。
+    fn test_number_pairs_req101_small_exhaustive_reads_before_only_in_two_places() {
+        // REQ-101 / 30 §4.3: 小さい総当たり（使い方 8 種。書く前・書いた後はその全部の部分集合）。
         // (1) 許す組は 2 つの使い方の順によらない (2) 書く前の事実で答えが変わるのは、キーと他品の元JAN・
-        // キーと外部番号・キーと枠・店内コードや予約と枠の組だけ (3) 関門は、許さない組のうち両方が書く前からあった
+        // キーと外部番号の組だけ (3) 関門は、許さない組のうち両方が書く前からあった
         // もの以外を全部挙げ、何も書かなければ何も挙げない
-        use NumberUse::{External, Instore, Jan, Key, Reserved, Slot};
+        use NumberUse::{External, Instore, Jan, Key, Reserved};
         let p = || "P".to_string();
         let q = || "Q".to_string();
         let universe = [
@@ -1944,7 +1671,6 @@ mod tests {
             Instore(p()),
             Instore(q()),
             Reserved(p()),
-            Slot(1),
             External,
         ];
         let subset = |bits: usize| -> Vec<NumberUse> {
@@ -1956,7 +1682,7 @@ mod tests {
         let reads_before = |a: &NumberUse, b: &NumberUse| {
             let one_way = |a: &NumberUse, b: &NumberUse| match (a, b) {
                 (Key(p), Jan(q)) => p != q,
-                (Key(_), External | Slot(_)) | (Instore(_) | Reserved(_), Slot(_)) => true,
+                (Key(_), External) => true,
                 _ => false,
             };
             one_way(a, b) || one_way(b, a)
@@ -1978,10 +1704,6 @@ mod tests {
                             refused.push((a.clone(), b.clone()));
                         }
                     }
-                }
-                // 関門は 4 回に 1 回だけ比べる（全部の組合せで許す組の性質は見ている）
-                if (after_bits + before_bits) % 4 != 0 {
-                    continue;
                 }
                 let uses =
                     |held: &Vec<NumberUse>| NumberUses::from([("N".to_string(), held.clone())]);

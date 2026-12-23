@@ -48,16 +48,12 @@ mod tests {
     use super::*;
     use crate::cmd::CmdErrorKind;
     use crate::db::test_support::setup_test_db;
-    use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
 
     fn app_state_for_test(conn: crate::db::DbConnection) -> AppState {
         AppState {
             db: Mutex::new(conn),
-            preview_cache: Mutex::new(HashMap::new()),
-            daily_report_preview_cache: Mutex::new(HashMap::new()),
-            register_sd_scan_cache: Mutex::new(HashMap::new()),
         }
     }
 

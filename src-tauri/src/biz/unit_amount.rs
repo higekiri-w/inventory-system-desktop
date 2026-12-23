@@ -1,6 +1,6 @@
 //! 単位・数量・金額の共通規則（10-common-rules.md「単位・数量・金額の共通規則」SPEC-UNIT-D1〜D11）
 //!
-//! 数量の種類・価格の基準数量・原価 × 数量の金額と丸めを 1 か所に置き、棚卸し・入出庫・売上が共有する。
+//! 数量の種類・価格の基準数量・原価 × 数量の金額と丸めを 1 か所に置き、棚卸しと入出庫が共有する。
 //! 浮動小数を使わない。
 
 use crate::biz::BizError;
@@ -83,18 +83,6 @@ pub fn cost_total_yen(lines: &[i128]) -> Result<i64, BizError> {
     let (yen, centi) = (total / 100, total % 100);
     let yen = if centi >= 50 { yen + 1 } else { yen };
     i64::try_from(yen).map_err(|_| amount_overflow())
-}
-
-/// 売価 × 数量の金額（円）。`売価 × 数量 ÷ 基準数量` を円未満で四捨五入する（SPEC-UNIT-D7）
-pub fn sale_amount_yen(selling_price: i64, quantity: i64, basis: i64) -> Result<i64, BizError> {
-    if selling_price < 0 || quantity < 0 {
-        return Err(BizError::ValidationFailed(
-            "金額を計算できません。売価か数量が負の値です".to_string(),
-        ));
-    }
-    // i64 × i64 の積は i128 に必ず収まるので検査しない
-    let amount = div_round_half_up(i128::from(selling_price) * i128::from(quantity), basis);
-    i64::try_from(amount).map_err(|_| amount_overflow())
 }
 
 /// 円の合計の保存の前の検査。`±9007199254740991` の外は `ValidationFailed`（`{what}が大きすぎます`）
@@ -252,31 +240,6 @@ mod tests {
         assert_eq!(cost_total_yen(&lines).unwrap(), 173);
         // 上限の明細（原価 999999 円・数量 9999999）
         assert_eq!(line(999_999, 9_999_999, 1).unwrap(), 999_998_900_000_100);
-    }
-
-    #[test]
-    fn test_sale_amount_yen_req203_rounds_half_up() {
-        // REQ-203 / SPEC-UNIT-D7: 売価 × 数量 ÷ 基準数量を円未満で四捨五入する（golden。TS の twin と同じ表）
-        for (price, quantity, basis, expected) in [
-            (700, 130, 100, 910),
-            (333, 130, 100, 433), // 432.9
-            (333, 125, 100, 416), // 416.25
-            (333, 100, 100, 333),
-            (1, 50, 100, 1), // 0.5（境界）
-            (999_999, 9_999_999, 1, 9_999_989_000_001),
-            (999_999, 9_999_999, 100, 99_999_890_000),
-            (700, 3, 1, 2100),
-        ] {
-            assert_eq!(
-                sale_amount_yen(price, quantity, basis).unwrap(),
-                expected,
-                "{price} × {quantity} ÷ {basis}"
-            );
-        }
-        for result in [sale_amount_yen(-1, 1, 1), sale_amount_yen(1, -1, 1)] {
-            assert!(matches!(result, Err(BizError::ValidationFailed(_))));
-        }
-        assert!(is_overflow(&sale_amount_yen(i64::MAX, 2, 1)));
     }
 
     #[test]
