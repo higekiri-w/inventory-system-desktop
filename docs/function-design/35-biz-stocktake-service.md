@@ -91,7 +91,7 @@ src-tauri/src/
 
 ### 20.2 型定義
 
-wire に出る型の field は [42](42-cmd-sales-stocktake.md) の D-118 の節と b1 の packet の Boundary が正。ここでは BIZ の型の役割だけを書く。
+wire に出る型の field は [42](42-cmd-sales-stocktake.md) の D-118 の節が正。ここでは BIZ の型の役割だけを書く。
 
 - `StartStocktakeResult`: stocktake_id: i64、item_count: usize（作った明細の数。自動の 0 の入力はしない）
 - `SaveStockCountRequest`・`StockCountSaveResult`・`CountPlacementPreview`: 計数の保存と後入力の確認（本書冒頭の「計数の保存」）
@@ -198,7 +198,7 @@ per_page の上限は既存どおりIO層が D-031
 
 契約は本書冒頭の「計数の保存」「完了」（未計数を片付ける操作）「読取り」、シグネチャは同じ節の code block。
 
-**処理ステップ**（`save_stock_count`。検査の順は b1 の packet の S4）:
+**処理ステップ**（`save_stock_count`）:
 
 1. 形と暦（[31](31-biz-inventory-service.md) の `validate_business_date`）→ 今日との比べ（既定は今日以前、fresh は今日と同じ）→ 値の範囲（0 以上 `999999999`）。外れれば `ValidationFailed`（何も書かない）
 2. TX 開始。`stocktake_item_id` があれば `find_stocktake_item_with_parent_status` で明細が進行中の棚卸しのもので商品が同じかを確かめる（違えば `ValidationFailed`、書く前）

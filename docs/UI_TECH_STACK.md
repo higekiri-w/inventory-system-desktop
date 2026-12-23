@@ -153,7 +153,6 @@ D-194 でも D-052 に従う。定期取得、手動の再取得、訂正、接�
 
 
 **選定理由**:
-- **CMD層（Rust）との通信**: `invoke("get_products", { ... })` を `useQuery({ queryFn: () => invoke(...) })` でラップ
 - **キャッシュ**: 同一クエリの重複リクエスト抑制、`staleTime` / `gcTime` で業務特性に応じた再取得制御
 - **invalidate**: 商品更新後に `queryClient.invalidateQueries({ queryKey: ['products'] })` で一覧自動再取得
 - **Optimistic Update**: 在庫変動記録のUIレスポンスを即時反映→失敗時ロールバック
