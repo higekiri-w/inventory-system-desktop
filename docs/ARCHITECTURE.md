@@ -2,11 +2,11 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a)・b1・b2 は実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D12）の層ごとの責務。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、BIZ の並びの鍵と求め直しの関数・整合性の突合、IO の並びの鍵付きの movement と写しの列の書込み、MNT の migration v9、UI の整合性検証（75）と操作ログ（74）の表示。b1 で、計数の保存・完了・Z004 の識別と確定と取消・要再確認の一覧・共有 JAN と在庫連動を始める検査・MNT の migration v11 が入り、停止の入口を外した。b2（[Plan Packet](plans/2026-10-23-stocktake-count-runtime-b2.md)）で、商品の結果の写しの 3 列と商品の画面の範囲の表示、在庫変動の履歴の計数の行（BIZ が movement と計数を並びの鍵の順に合成する）が入った。旧 ADR（時点証拠）の計数 context・受領・前後の分類・全数読取り・EJ の完全性の責務は置き換えた。
+[棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D12）の層ごとの責務。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、BIZ の並びの鍵と求め直しの関数・整合性の突合、IO の並びの鍵付きの movement と写しの列の書込み、MNT の migration v9。b1 で、計数の保存・完了・Z004 の識別と確定と取消・要再確認の一覧・共有 JAN と在庫連動を始める検査・MNT の migration v11 が入り、停止の入口を外した。b2（[Plan Packet](plans/2026-10-23-stocktake-count-runtime-b2.md)）で、商品の結果の写しの 3 列と商品の画面の範囲の表示、在庫変動の履歴の計数の行（BIZ が movement と計数を並びの鍵の順に合成する）が入った。旧 ADR（時点証拠）の計数 context・受領・前後の分類・全数読取り・EJ の完全性の責務は置き換えた。
 
 | 所有層 | 新契約の責務 / 詳細 |
 |---|---|
-| UI | 商品ごとの即保存（日付 D を常に出す、前の日の分の選択、日付の変わり目の確認）、要再確認の一覧と入れ直し、範囲の表示、完了の拒否の一覧と「0 にする」。[UI task](architecture/ui-task-specs.md)、51/55/58/65/66/73 |
+| UI | 計数の保存と完了の操作、要再確認と完了の拒否を見せること。中身は、棚卸しをつなぐ PR の設計書が決める（D-200） |
 | CMD | 生成 wire・error の変換、PC の今日を BIZ へ渡す。業務条件は置かない。[CMD task](architecture/cmd-task-specs.md)、40/41/42 |
 | BIZ | 並びの鍵、求め直しの関数（写しを書く唯一の経路）、在庫変動の履歴の合成（鍵の順・絞り込み・ページ）、要再確認の判定、Z004 の識別・順・欠けの知らせ、完了の条件と評価額の非遡及。[BIZ task](architecture/biz-task-specs.md)、30/31/32/35/36 |
 | IO | 精算の識別メタを返す parser、並びの鍵付きの movement と計数の保存、写しの列の書込みと読取り、在庫変動の履歴の並べない読取り。[IO task](architecture/io-task-specs.md)、20/21/23/24 |
@@ -14,8 +14,8 @@
 
 レジ固有の形式は adapter、精算の並びと要再確認の判定は BIZ が所有する。時刻で前後を判定しない。EJ は在庫に使わない。
 
-> **現行構造の図**: [層・画面遷移・業務データフロー](diagrams/current-system.md)、[ER図（schema v12 の時点）](inventory_system_erd.html)（今の表・列は [DB_DESIGN](DB_DESIGN.md) と `docs/db-design/` の各文書）。
-> **入力ドキュメント**: `docs/spec/requirements.md`（REQ inventory）、`docs/spec/requirements-coverage.md`（公開要求 coverage）、DB_DESIGN.md（テーブル定義書）、SCREEN_DESIGN.md（画面設計書）、screen_mockups.html（モックアップ）
+> **現行構造の図**: [層・業務データフロー](diagrams/current-system.md)、[ER図（schema v12 の時点）](inventory_system_erd.html)（今の表・列は [DB_DESIGN](DB_DESIGN.md) と `docs/db-design/` の各文書）。
+> **入力ドキュメント**: `docs/spec/requirements.md`（REQ inventory）、`docs/spec/requirements-coverage.md`（公開要求 coverage）、DB_DESIGN.md（テーブル定義書）
 
 ---
 
@@ -26,7 +26,7 @@
 
 ### 商品の表入力と入庫（D-191）
 
-[UI-01b と UI-02](architecture/ui-task-specs.md) が商品入力表を共用し、[CMD-01 と CMD-02](architecture/cmd-task-specs.md) を通じて [BIZ-01 と BIZ-02](architecture/biz-task-specs.md) に渡す。入庫の最終確定は BIZ-02 が取引を開始し BIZ-01 の新規登録を同じ取引内で使う。画面から商品登録と入庫を順に送らない。
+商品の登録と入庫は、[CMD-01 と CMD-02](architecture/cmd-task-specs.md) を通じて [BIZ-01 と BIZ-02](architecture/biz-task-specs.md) に渡す。入庫の最終確定は BIZ-02 が取引を開始し BIZ-01 の新規登録を同じ取引内で使う。画面から商品登録と入庫を順に送らない。
 
 ### 階層構造
 ```
@@ -131,33 +131,34 @@ POS連携は、レジ固有の adapter とアプリ内共通モデルの境界�
 
 ### UI層（React + TypeScript）
 
-| ID | タスク名 | 対応REQ | 対応画面 | 責務 |
-|----|---------|---------|---------|------|
-| UI-00 | ホーム画面 | REQ-301/302, SP-102-07 | ホーム | ダッシュボード式の入口。サマリカード（昨日の売上、在庫切れ件数、在庫少件数）、PLU未反映通知バー、毎日機能への大ボタン |
-| UI-01a | 商品検索・一覧 | REQ-103 | 商品マスタ一覧 | 商品の検索・絞込み・並替え・廃番視覚区別。D-138 で UI-06a と 1 つの画面「商品と在庫」（`/products`）にする（proposed・未実装） |
-| UI-01b | 商品登録・編集 | REQ-101, 102 | 商品登録、商品編集 | 商品情報の入力フォーム、JANスキャン、別商品追加の確認、売価変更、廃番切替 |
-| UI-01c | 商品一括インポート | REQ-104 | 一括インポート | CSVアップロード、プレビュー表示、エラー表示、上書き/スキップ選択 |
-| UI-02 | 入庫記録画面 | REQ-201 | 入庫記録 | 複数商品の一括入庫入力、取引先選択、数量入力 |
-| UI-03 | 返品・交換記録画面 | REQ-202 | 返品・交換 | 戻り/渡し明細、明細ごとの「レジで読んだか」（既定なし）と在庫の反映、レシート画像添付 |
-| UI-04 | 手動販売出庫画面 | REQ-203 | 手動販売出庫 | PLU未登録商品の販売記録、PLU登録済み警告表示 |
-| UI-05 | 廃棄・破損記録画面 | REQ-204 | 廃棄・破損 | 種別選択、理由入力、ロス原価記録 |
-| UI-02b / UI-03b / UI-04b / UI-05b / UI-07b / UI-10b | 入出庫履歴・記録詳細 | REQ-206, 207, 208 | 入出庫履歴、各業務記録詳細 | 横断検索、入庫・返品交換・手動販売・廃棄破損・CSV取込み・棚卸しの追跡、記録の取消（訂正は取り消してから入れ直す） |
-| UI-06a | 商品別在庫照会 | REQ-301 | 在庫照会 | 商品検索→在庫数・売価・原価・最終入庫日・最終販売日。D-138 で UI-01a と 1 つの画面「商品と在庫」にする（proposed・未実装） |
-| UI-06b | 在庫少一覧 | REQ-302 | 在庫照会（deep-link、独立画面なし） | UI-06a `/stock` の `status=low_stock` フィルタへのサイドバー deep-link（D-047）。閾値以下の商品一覧、廃番除外は UI-06a の既存 `list_low_stock` contract を再利用。D-138 の後は「在庫切れ・在庫少」として `/products?status=low_stock` を開く（proposed・未実装） |
-| UI-06c | 在庫変動履歴 | REQ-303 | 変動履歴 | 商品別の全変動を時系列表示、種別・期間絞込み |
-| UI-07 | 売上データ取込み画面 | REQ-401 | 売上データ取込み | current operation ではZ001/Z002/Z005日報取込みを主動線にする。既存Z004商品別取込みはPLU確認後の別トラックとして扱う |
-| UI-08 | PLU書出し画面 | REQ-402 | レジ登録データ作成 | 全件/差分選択、書出し実行、plu_dirty商品一覧 |
-| UI-09a | 日次売上一覧 | REQ-501 | 日次売上 | 日付指定、商品別一覧、部門小計、記録元区別 |
-| UI-09b | 月次売上集計 | REQ-502 | 月次売上 | 月指定、商品別/部門別、ランキング、前月比較 |
-| UI-10 | 棚卸し画面 | REQ-205 | 棚卸し | 開始/中断再開、部門絞込み、カウント入力、差異表示、確定 |
-| UI-11a | 閾値設定画面 | QR系 | 設定（閾値） | 在庫少閾値・生地用閾値等の運用パラメータ変更 |
-| UI-11b | バックアップ画面 | QR-05 | 設定（バックアップ） | 手動バックアップ実行、自動バックアップ設定、リストア |
-| UI-11c | 操作ログ画面 | QR-06 | 設定（ログ） | 操作ログの閲覧・期間/種別フィルタ・ページング |
-| UI-12 | 共通レイアウト | - | 全画面共通 | サイドバー＋メイン2カラム構成、ナビゲーション |
-| UI-13 | 在庫整合性検証画面 | REQ-904 | 在庫整合性検証 | stock_quantity整合性チェック実行、差異商品一覧表示、在庫数補正の確定確認（movement 追加なしの直接更新、BIZ-07-D2） |
-| UI-14 | 一括価格改定 | REQ-105, 106 | 一括価格改定 | 取引先・部門・商品検索、行ごとの売価・原価改定。取引先紐付けは明示選択 |
-| UI-15 | 取引先管理 | REQ-106, 107 | 取引先管理 | 取引先の追加・改名・重複統合 |
-| UI-16 / UI-16b | 詰め替え・切り分け・記録の詳細 | REQ-208, 210 | 詰め替え・切り分け | 減らす商品と増やす商品の 2 つの表で数を入れ、1 つの記録で両方の在庫を動かす。原価は変えない（D-143） |
+ID は、要件の表と決定の記録が仕事を引く番号に使う。画面の分け方・見た目・操作は `src/ui/` が持つ（[D-200](decision-log.md)）。画面をつなぐ PR が、組ごとの設計書を書く。
+
+| ID | 仕事 | 対応REQ |
+|----|------|--------|
+| UI-00 | ホーム | REQ-301/302, SP-102-07 |
+| UI-01a | 商品検索・一覧 | REQ-103 |
+| UI-01b | 商品登録・編集 | REQ-101, 102 |
+| UI-01c | 商品一括インポート | REQ-104 |
+| UI-02 | 入庫記録 | REQ-201 |
+| UI-03 | 返品・交換記録 | REQ-202 |
+| UI-04 | 手動販売出庫 | REQ-203 |
+| UI-05 | 廃棄・破損記録 | REQ-204 |
+| UI-02b / UI-03b / UI-04b / UI-05b / UI-07b / UI-10b | 入出庫履歴・記録詳細 | REQ-206, 207, 208 |
+| UI-06a | 商品別在庫照会 | REQ-301 |
+| UI-06b | 在庫少一覧 | REQ-302 |
+| UI-06c | 在庫変動履歴 | REQ-303 |
+| UI-07 | 売上データ取込み | REQ-401 |
+| UI-08 | PLU書出し | REQ-402 |
+| UI-09a | 日次売上一覧 | REQ-501 |
+| UI-09b | 月次売上集計 | REQ-502 |
+| UI-10 | 棚卸し | REQ-205 |
+| UI-11a | 閾値設定 | QR系 |
+| UI-11b | バックアップ | QR-05 |
+| UI-11c | 操作ログ | QR-06 |
+| UI-13 | 在庫整合性検証 | REQ-904 |
+| UI-14 | 一括価格改定 | REQ-105, 106 |
+| UI-15 | 取引先管理 | REQ-106, 107 |
+| UI-16 / UI-16b | 詰め替え・切り分け・記録の詳細 | REQ-208, 210 |
 
 REQ-403（POS 部門別売上照合）は UI-13 / REQ-904 の在庫整合性とは別契約であり、画面 task 未割当の deferred 要求とする。部門集計の数量・金額差と原因調査材料を示すが、自動修正は行わない。
 
@@ -265,29 +266,7 @@ REQ-403（POS 部門別売上照合）は UI-13 / REQ-904 の在庫整合性と�
   IO-05（CSVエクスポート）
   IO-06（画像管理）
 
-第7段階: UI基盤構築（Phase 1）
-  技術スタック導入（Tailwind CSS 4 + shadcn/ui + TanStack + Zustand + feature-local controlled state + Zod）
-  UI-12（共通レイアウト）→ ルーティング → invokeラッパ + TanStack Query基盤
-  横断UI要素テンプレート（Toast/Dialog/空状態/エラー状態）
-  （v0.7.0-ui-foundation タグ）
-
-第8段階: 毎日使う5画面（Phase 2、モックアップ完成済み）
-  UI-00（ホーム）+ UI-07（CSV取込み）+ UI-09a（日次売上）
-  UI-06a（在庫照会）+ UI-09b（月次売上）
-  ▼ 利用者デモ（必須 gate）— 5画面の操作フロー合意
-  （v0.8.0-ui-daily タグ）
-
-第9段階: 商品管理＋入出庫画面（Phase 3）
-  UI-01a/b/c（商品管理）
-  UI-02〜05（入出庫系4画面）
-  （v0.9.0-ui-product-inventory タグ）
-
-第10段階: 在庫特殊＋システム管理（Phase 4）
-  UI-06c（変動履歴）+ UI-08（PLU書出し）※UI-06b 在庫少一覧は D-047 により UI-06a deep-link で完了、独立画面なし
-  UI-10（棚卸し、中断再開UIが特殊）
-  UI-11a/11b/11c（設定・バックアップ・ログ）
-  UI-13（整合性検証）
-  （v1.0.0 タグ — 全画面実装完了）
+画面は、下絵から移した `src/ui/` を組ごとにつなぐ（D-200）
 ```
 
 ### 第2段階終了時点で利用者に見せられるもの
@@ -320,7 +299,6 @@ REQ-403（POS 部門別売上照合）は UI-13 / REQ-904 の在庫整合性と�
 | IO層 | [architecture/io-task-specs.md](architecture/io-task-specs.md) | IO-01〜IO-11 |
 | MNT層 | [architecture/mnt-task-specs.md](architecture/mnt-task-specs.md) | MNT-01〜MNT-04 |
 | CMD層 | [architecture/cmd-task-specs.md](architecture/cmd-task-specs.md) | CMD-01〜CMD-12 |
-| UI層 | [architecture/ui-task-specs.md](architecture/ui-task-specs.md) | UI-00、UI-01a〜UI-14 |
 
 ---
 
@@ -333,7 +311,6 @@ REQ-403（POS 部門別売上照合）は UI-13 / REQ-904 の在庫整合性と�
 | 2026-03-31 | IO-01は設計上1タスク、実装時はリポジトリ分割 | 設計文書の粒度としては1タスクが適切。実装時にproduct/inventory/sales/stocktake/systemに分割する方針を明記 |
 | 2026-03-31 | 実装順序は6段階 | 依存関係に基づく段階的デリバリー。第2段階で利用者フィードバック取得、第4段階で日次運用開始 |
 | 2026-03-31 | タスク仕様を3視点（データ/処理/制御）で記述 | 「要求を仕様化する技術」の推奨に従い、実装者が迷わないレベルまでタスク内部を言語化 |
-| 2026-03-31 | UI層はCMD呼び出しパターン＋状態管理に限定 | 画面レイアウトはSCREEN_DESIGN.md＋モックアップに記述済み。重複を避ける |
 | 2026-03-31 | UIからIOの直接呼び出し禁止を明文化 | レイヤー原則の遵守。一括インポートもUI→CMD→BIZ→IOの順 |
 | 2026-03-31 | pos_stock_syncは明示フラグ扱い | stock_unit='cm'だけで自動決定すると将来の柔軟性が下がる。UIで初期値提案＋変更可能にする |
 | 2026-04-13 | 診断ログ（MNT-04）をoperation_logs（MNT-02）と独立して導入 | operation_logsは業務監査ログ（利用者向け、SQLite）。診断ログは障害追跡（開発者向け、ファイル）。目的・読者・保持期間が異なるため別系統で管理 |
@@ -341,5 +318,5 @@ REQ-403（POS 部門別売上照合）は UI-13 / REQ-904 の在庫整合性と�
 | 2026-04-13 | ERRORログはCMD層で1回のみ記録する方針 | エラーはIO→BIZ→CMDと伝搬するため、各層でERRORを出すと同じエラーが3回記録される。CMD層のエラー境界で1回だけ記録し、IO層の詳細はDEBUGレベルで追跡可能にする |
 | 2026-04-13 | ログ初期化をアプリ起動シーケンスの最初に配置 | DB初期化やマイグレーションの失敗もログに残すため。ログ初期化自体の失敗はstderrフォールバックで対応 |
 | 2026-04-13 | 全初期化処理をTauri setup hook内に移動 | Tauri公式推奨: "Don't write code before Tauri starts, write it in the setup hook instead!"。setup hookはウィンドウ作成前に実行される。app.path().app_data_dir()でパス解決でき、dirsクレートの追加が不要。DB初期化の相対パス("inventory.db")もapp_data_dir配下の絶対パスに修正 |
-| 2026-04-16 | UI技術スタック選定（React 19 + Tauri 2 + shadcn/ui + TanStack + Tailwind stone系）+ ウォーム系パレット採用 | refactoring-ui §4 の「Pure grays look lifeless」原則と手芸店業務の4根拠（環境一致・利用者距離感・目の疲労軽減・差別化）。デザイン哲学は核心4本柱（refactoring-ui / ux-principles / GOV.UK / IBM Carbon）+ 補助3原則（Polaris / Atlassian / Fluent 2）+ japanese-webdesign 観点借用で構成。詳細は [UI_TECH_STACK.md](UI_TECH_STACK.md) を参照 |
+| 2026-04-16 | 画面の部品と見た目の技術を選んだ | [D-200](decision-log.md) で置き換えた。今の技術は [UI_TECH_STACK.md](UI_TECH_STACK.md) |
 | 2026-08-30 | CMD-11 の MNT-02 依存記述を実査是正（docs 整合性衛生 batch、本 PR） | `docs/architecture/cmd-task-specs.md` CMD-11 mapping と `rg -n "mnt" src-tauri/src/cmd/` 実査により、CMD-11 配下いずれの command も MNT-02（操作ログ管理）を直接・間接（BIZ-09 経由含む）に消費していないと確認。L153 依存列から MNT-02 を削除し、L228 flow 行を実態（MNT-02 は起動時 cleanup のみで CMD-11 と非連結）へ是正 |

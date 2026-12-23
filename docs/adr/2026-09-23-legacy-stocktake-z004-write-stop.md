@@ -34,7 +34,7 @@ BIZ-06 は `BizError::ValidationFailed(<BIZ-06 停止文言>)`、BIZ-03 は `Biz
 
 ### SPEC-STOP-D4: 画面は案内を出し、書く入口を無効にする
 
-停止状態は画面ごとの定数 1 つが所有し、画面 component はそれを既定値にする prop で受ける（既存の flow test は停止 off を渡して維持する）。停止中は warning の Alert（icon + 見出し + 本文）を出し、書く操作の入口を無効化する。閲覧・絞り込み・プレビュー・他タブは無効化しない。画面の定数は安全の根拠にしない（backend が D1 で独立に拒否する）。案内の文言は [73 §73.15](../function-design/73-ui-stocktake.md#7315-現行buildの一時停止)（棚卸し画面）と [55 §55.0](../function-design/55-ui-csv-import.md#現行buildの一時停止)（Z004 タブ）を正本とする。
+停止状態は画面ごとの定数 1 つが所有し、画面 component はそれを既定値にする prop で受ける（既存の flow test は停止 off を渡して維持する）。停止中は warning の Alert（icon + 見出し + 本文）を出し、書く操作の入口を無効化する。閲覧・絞り込み・プレビュー・他タブは無効化しない。画面の定数は安全の根拠にしない（backend が D1 で独立に拒否する）。案内の文言は 73 §73.15（棚卸し画面）と 55 §55.0（Z004 タブ）を正本とする。
 
 ### SPEC-STOP-D5: 再現 fixture は入力と停止の検査だけを固定する
 

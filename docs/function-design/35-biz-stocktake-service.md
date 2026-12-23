@@ -14,7 +14,7 @@
 - 保存の形（[tracking](../db-design/tracking-system-tables.md) の `stock_counts`）: `fresh=false` は `count_kind='default'`。`fresh=true` は `count_kind='fresh'`、`business_date=today`、`settlement_no` = 同じ TX で読んだ active な Z004 の取込みの最大の精算回数（取込みが無ければ NULL。0 は実在しうる精算回数なので使わない。ADR D1 の並びの鍵の n）、`seen_movement_id` = 同じ TX で読んだ `MAX(inventory_movements.id)`（無ければ 0）、`seen_import_id` = 同じ TX で読んだ `MAX(csv_imports.id)`（取り消したものを含む。無ければ NULL。[24](24-io-csv-import-repo.md)。ADR D3 の判定の n を求める）。`business_date` が today より後なら `ValidationFailed`（「未来の日付には保存できません」）。
 - 1 商品 1 TX で `stock_counts` へ INSERT し、[31](31-biz-inventory-service.md) の `recompute_stock` で写しを書き、`stocktake_item_id` があれば明細の `actual_count`・`counted_at`（表示用の写し）を効く計数に合わせる。明細が進行中の棚卸しのものでないとき、明細の商品が `product_code` と違うとき（同じ TX で確かめる）は、書く前に `ValidationFailed`（「この明細は別の商品です」）。
 - 結果: 保存した計数の id・種類、求め直しの後の在庫（写しの値と範囲）、要再確認の理由（[40](40-cmd-product.md) の `recount_reasons` と同じ enum）、`later_count_exists: bool`。
-- 後入力の確認（ADR D5）: 既定の計数の保存の前に UI が `preview_stock_count_placement(conn, product_code, business_date, today) -> CountPlacementPreview`（読取りだけ）を呼び、ADR D3 の「計数どうし」でその計数より後の計数が既にあるか（`later_count_exists`）を受ける（「後の数が既にあり、そちらが効きます」。保存は拒まない）。同じ結果は計数の欄の商品の文脈（商品名・単位・写しの在庫と範囲・要再確認の理由・効く計数の値と種類と日付。[42](42-cmd-sales-stocktake.md) の表）も持ち、棚卸しの明細の無い商品を「今の数を入れる」で開く画面（[73](73-ui-stocktake.md)）が読む（b1 の Plan Review round 1 の是正）。
+- 後入力の確認（ADR D5）: 既定の計数の保存の前に UI が `preview_stock_count_placement(conn, product_code, business_date, today) -> CountPlacementPreview`（読取りだけ）を呼び、ADR D3 の「計数どうし」でその計数より後の計数が既にあるか（`later_count_exists`）を受ける（「後の数が既にあり、そちらが効きます」。保存は拒まない）。同じ結果は計数の欄の商品の文脈（商品名・単位・写しの在庫と範囲・要再確認の理由・効く計数の値と種類と日付。[42](42-cmd-sales-stocktake.md) の表）も持ち、棚卸しの明細の無い商品を「今の数を入れる」で開く画面（73）が読む（b1 の Plan Review round 1 の是正）。
 - 計数は消さない・書き換えない（誤った数は「入れ直す」で直す。fresh な計数は、それより先に保存された計数を全て置き換える。ADR D3）。再送の照会・冪等の key は持たない（同じ値の既定の計数がもう 1 行入っても、重なる計数で値が同じなら 1 つとみなす）。
 
 #### 開始と明細
@@ -37,7 +37,7 @@
 | `uncounted` | 明細を参照する計数が無い。ただし、その時点で廃番かつ在庫（写し）が 0 の商品は対象外 |
 | `initial_stock_after_base_date` | 明細の商品が、登録日（その初期在庫の movement の業務日）が基準日より後の初期在庫を持ち（計数の有無に依らない）、`initial_stock_choices` にその商品の選択が無い（D-167・owner TD-934）。当たらない商品の選択は使わず書かない |
 
-- message: 「棚卸しを完了できません。数え直し・未計数・取り込んでいない精算のある商品があります」。UI は `block_reason` ごとに一覧を出す。基準日の最後の精算を取り込んでいないことは判定できない（ADR D6 の H2）ので、UI の完了の確認の文で精算日で問う「基準日の最後の精算を取り込みましたか」を確かめる（[73](73-ui-stocktake.md)）。
+- message: 「棚卸しを完了できません。数え直し・未計数・取り込んでいない精算のある商品があります」。UI は `block_reason` ごとに一覧を出す。基準日の最後の精算を取り込んでいないことは判定できない（ADR D6 の H2）ので、UI の完了の確認の文で精算日で問う「基準日の最後の精算を取り込みましたか」を確かめる（73）。
 - 未計数を片付ける操作: 「数を入れる」は通常の計数の保存。「0 にする」は `count_value=0`・`fresh=false` の計数の保存で、`business_date` は UI が選んだ日（既定は今日、今日より後は `ValidationFailed`。ADR D6）（`zero_uncounted_items(tx, stocktake_id, product_codes, business_date, today)` でまとめて保存できる。1 TX、商品ごとに求め直す）。各計数は進行中の棚卸しの当該明細を参照する（`stocktake_item_id` に明細の id を入れる。参照しない計数では明細が「計数済み」にならず、完了が `uncounted` で拒み続ける）。選んだ商品のどれかが進行中の棚卸しの明細を持たなければ、何も書かずに `ValidationFailed`（「この商品は棚卸しの対象にありません: {商品コード}」）（b1 の Plan Review round 2 の是正）。0 にするのは、選んだ商品のうち、まだ計数済みでないものだけにする。計数済みの商品が混ざっていても断らず、その商品の計数・在庫・明細は変えない（計数の値・日付・種類と、要再確認かどうかは問わない）。同じ商品が 2 回あっても、足す計数は 1 つ。戻り値は今回 0 にした商品の結果だけで、全部が計数済みなら、何も書かずに空の一覧で成功する。だから、応答を失って同じ要求を送り直しても、数えた数は消えない。計数済みの商品を 0 に直すときは `save_stock_count` で保存する。帳簿の数とみなす操作（force_fill）は持たない。
 - 基準日の時点の在庫（D-167。定義の正本は ADR SPEC-STK-CNT-D6）: 商品の効く計数 C（値 V、日付 T）について、V に「C に入っていない記録のうち日付が基準日以前のもの」を足し、「C に入っている記録のうち日付が基準日より後で T 以前のもの」を引く（入っている・入っていないは ADR D3 の判定〈`stock_ledger::judge`〉。日付は入出庫の業務日と Z004 の精算日〈`LedgerMovementRow.business_date`〉）。初期在庫は足しも引きもしないが、「基準日の後に届いた」（`initial_stock_choices` の false）を選んだ登録日が基準日より後の初期在庫は基準日より後の記録として扱う（計数のある品は V から引き、計数の無い品は足さない）。計数の無い商品は初期在庫と日付が基準日以前の記録の和。取消済みの記録は入力に無い。届く前に入れた入庫（C に入っていて日付が T より後）は動かさない。決まらない記録は、入っている・入っていないとして当てた最小と最大を範囲にする（値は入っていないとした値。`derive_stock` の写しと同じ扱い）。`stock_ledger::derive_at_base_date` の 1 つの関数で求め、完了と完了の後の差の両方が呼ぶ（今の在庫を求める `derive_stock`・`recompute_stock` の結果は変えない）。
 - 翌年の分（D-178。定義の正本は ADR SPEC-STK-CNT-D6 の「翌年の分」）: `next_year_breakdown(conn, base_date, in_year)` の 1 つの関数が、翌年の候補（取り消していない入庫の明細のうち、届いた日 ≤ 基準日、伝票の日付〈`slip_date`。NULL なら届いた日〉が入庫の問屋の年内の境〈`year_end_cutoff` を基準日の年の月日として読んだ日〉より後、その境 < 基準日）の全部、商品ごとの N(p)（候補のうち `in_year`〈店が「年内の仕入れ」と選んだ明細の id〉に無いものの数量の和。checked）、問屋の決まらない入庫（取り消していない `wholesaler_id` NULL の入庫で、届いた日が「基準日より前の境」のいちばん早い日の翌日から基準日まで。基準日より前の境が無ければ空）、境のある問屋の有無を求める。日付は `YYYY-MM-DD` の文字列の比べ。翌年の分の読取り（§20.4a）・完了・完了の後の差の 3 つが呼び、同じ規則をほかに書かない。評価数量は `max(基準日の時点の在庫 − N(p), 0)`（差は checked）。
@@ -48,7 +48,7 @@
 #### 読取り
 
 - 明細の一覧は、明細ごとに効く計数の値・種類・日付、写しの在庫と範囲、要再確認の理由、差異（効く計数の値 − その計数に入っている記録だけから求めた帳簿。計数が無ければ NULL）を返す。差異は表示用で、在庫を動かさない。
-- 要再確認の一覧 `list_recheck_products(conn) -> Vec<CountRecoveryTarget>`（`stock_recheck=1` の商品。進行中の棚卸しに明細があれば action `active_count` と `stocktake_item_id`、なければ `count_now`）。棚卸しが無いときも読める（取込みの結果と同じ一覧を棚卸しの画面に出す。[73](73-ui-stocktake.md)）。一覧からの保存は fresh な計数で、`stocktake_item_id` があれば渡す（明細の `actual_count`・`counted_at` を置き換わった計数に揃える）。
+- 要再確認の一覧 `list_recheck_products(conn) -> Vec<CountRecoveryTarget>`（`stock_recheck=1` の商品。進行中の棚卸しに明細があれば action `active_count` と `stocktake_item_id`、なければ `count_now`）。棚卸しが無いときも読める（取込みの結果と同じ一覧を棚卸しの画面に出す。73）。一覧からの保存は fresh な計数で、`stocktake_item_id` があれば渡す（明細の `actual_count`・`counted_at` を置き換わった計数に揃える）。
 
 b1 で足した関数のシグネチャ（`pub`。CMD-10 が呼び、`today` は CMD が渡す PC の今日。[42](42-cmd-sales-stocktake.md)）:
 
@@ -69,7 +69,7 @@ pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTar
 | `stocktake_complete` | 「棚卸しを確定しました（差異: {difference_count}件、仕入原価総額: ¥{total_cost}）」（形は今のまま） | `stocktake_id`・`total_cost`・`total_items`・`difference_count`（`adjusted_count`・`force_fill_used` を外す。補正の movement と force_fill は無い） |
 
 - `difference_count` は、完了の時点の明細のうち、差異（上の「読取り」の差異を完了の時点のカーソルで求めた値。[65](65-inventory-record-traceability.md) の記録の詳細の差異と同じ値）が null でなく 0 でない明細の数。今の summary の「差異」は補正の movement を作った明細の数で、どちらも「数えた数が帳簿と違った商品の数」の意味を保つ（完了は在庫を動かさないが、差異は読取りで求まる）。
-- 記録済みの旧い detail（`adjusted_count`・`force_fill_used`・`auto_filled_count` を持つ行）は書き換えない。[74](74-ui-operation-logs.md) は operation_type の label だけを読み、detail の key を読まない。
+- 記録済みの旧い detail（`adjusted_count`・`force_fill_used`・`auto_filled_count` を持つ行）は書き換えない。74 は operation_type の label だけを読み、detail の key を読まない。
 
 ### 20.1 モジュール構成
 
@@ -239,7 +239,7 @@ fn preview_next_year_purchases(
 2. `next_year_breakdown(conn, base_date, in_year)` で候補・N(p)・問屋の決まらない入庫・境のある問屋の有無を求める
 3. 棚卸しの明細のうち N(p) > 0 の品について、基準日の時点の在庫（`derive_at_base_date`。初期在庫の選択は完了と同じ関数で `initial_stock_choices` から決める）を求め、在庫 − N(p) < 0 の品を `clamped` に入れる（明細に無い商品の候補は一覧には出るが、評価する明細が無いので `clamped` には出ない）
 
-0 で止まる品は初期在庫と年内の選択・今の計数で変わるので、UI は窓を開くたびと選択を変えるたびに呼び直し、同じ計算を持たない（[73](73-ui-stocktake.md) UI-10-D4）。
+0 で止まる品は初期在庫と年内の選択・今の計数で変わるので、UI は窓を開くたびと選択を変えるたびに呼び直し、同じ計算を持たない（73 UI-10-D4）。
 
 ---
 
@@ -304,7 +304,7 @@ fn valuation_total_yen(lines: &[i128]) -> Result<i64, BizError>
 
 **行のロス原価（b1）**: 棚卸し記録詳細の行のロス原価は BIZ が `valuation_line_centi` と同じ関数（|差異| × 評価原価 ÷ 基準数量、1/100 円未満を四捨五入）で求めた 1/100 円の十進の文字列で返し、画面は掛けずに `formatCentiYen` で出す（[65](65-inventory-record-traceability.md)、SPEC-UNIT-D6）。入庫の原価小計・原価合計、廃棄のロス原価、手動販売の金額の初期値は [共通規則](10-common-rules.md) SPEC-UNIT-D6・D7 が基準数量で割る。確定後に商品の在庫単位を変えると、記録詳細の数量表示とロス原価は現在の単位で計算される。
 
-**単位の拡張（D-113）**: 単位は 10 個で、基準数量は単位から決まる（個数の 9 種 = 1、`m` = 100。[共通規則](10-common-rules.md) SPEC-UNIT-D1・D4）。本節の `price_basis_quantity`・`valuation_line_centi`・`valuation_total_yen` の計算は、`biz::unit_amount` の `price_basis_quantity`・`cost_line_centi`・`cost_total_yen` が同じ値で持つ（SPEC-UNIT-D6。原価の引数は 1/100 円で、呼ぶ側は確定時評価原価 `valuation_cost_price_centi` を `i128::from` でそのまま渡す。原価の lane、D-128。`決定（owner、D-113 J2）`）。商品別の金額は `原価(1/100 円) × 数量 ÷ 基準数量` を 1/100 円未満で四捨五入する。棚卸し記録詳細のロス原価は同じ関数を BIZ が使う（§20.6a）。棚卸しの実数の入力は、m の商品では m で受けて cm に直す（SPEC-UNIT-D3。[73](73-ui-stocktake.md)）。完了は `biz::unit_amount` の関数と商品の `stock_unit` で評価額を求める（D-118 の b1。補正の movement と note は作らない）。
+**単位の拡張（D-113）**: 単位は 10 個で、基準数量は単位から決まる（個数の 9 種 = 1、`m` = 100。[共通規則](10-common-rules.md) SPEC-UNIT-D1・D4）。本節の `price_basis_quantity`・`valuation_line_centi`・`valuation_total_yen` の計算は、`biz::unit_amount` の `price_basis_quantity`・`cost_line_centi`・`cost_total_yen` が同じ値で持つ（SPEC-UNIT-D6。原価の引数は 1/100 円で、呼ぶ側は確定時評価原価 `valuation_cost_price_centi` を `i128::from` でそのまま渡す。原価の lane、D-128。`決定（owner、D-113 J2）`）。商品別の金額は `原価(1/100 円) × 数量 ÷ 基準数量` を 1/100 円未満で四捨五入する。棚卸し記録詳細のロス原価は同じ関数を BIZ が使う（§20.6a）。棚卸しの実数の入力は、m の商品では m で受けて cm に直す（SPEC-UNIT-D3。73）。完了は `biz::unit_amount` の関数と商品の `stock_unit` で評価額を求める（D-118 の b1。補正の movement と note は作らない）。
 
 ---
 
@@ -379,6 +379,21 @@ fn get_stocktake_record(
 
 ---
 
+### 20.6b get_active_stocktake・find_stocktake_item・get_last_completed_stocktake
+
+**関数要求**: 進行中の棚卸し、番号で引いた明細 1 件、前回の棚卸し（UI-10-D5）を返す。読取りだけで、どの 1 件を選ぶかは [20](20-io-product-repo.md) §2.9・§2.11 が決める
+
+**シグネチャ**:
+```
+fn get_active_stocktake(conn: &DbConnection) -> Result<Option<stocktake_repo::Stocktake>, BizError>
+fn find_stocktake_item(conn: &DbConnection, stocktake_id: i64, code: &str) -> Result<Option<StocktakeItemDetail>, BizError>
+fn get_last_completed_stocktake(conn: &DbConnection) -> Result<Option<stocktake_repo::LastStocktakeSummary>, BizError>
+```
+
+`find_stocktake_item` は、見つけた行に、一覧と同じ計数・差異・範囲・理由（冒頭の「読取り」）を足す。ほかの 2 つは IO を呼ぶだけで、業務の規則を持たない。
+
+---
+
 ### 20.7 非目的
 
 このモジュールが**やらないこと**を明示する。責務境界の誤解を防ぐため。
@@ -390,7 +405,7 @@ fn get_stocktake_record(
 | 整合性チェック（写しと記録の突合） | 完了の TX の後に BIZ-07 の `run_integrity_check` を呼ぶだけ（§20.5） | BIZ-07 |
 | 棚卸し画面の表示・フィルタ・ページング | UI層の責務 | UI-10 |
 | 物理DELETE | 棚卸しの削除はサポートしない。completedのまま保持 | — |
-| 棚卸しの「中止」（途中破棄） | 持たない。中断→再開で対応（[73](73-ui-stocktake.md) UI-10-D1） | — |
+| 棚卸しの「中止」（途中破棄） | 持たない。中断→再開で対応（73 UI-10-D1） | — |
 | 操作ログのカウント入力ごとの記録 | 頻度が高すぎて有用なログが埋もれる | — |
 | 棚卸し明細の一覧取得の業務ルール | 一覧取得はBIZ層の `get_stocktake_items` が `stocktake_repo::list_stocktake_items` + 進捗集計を束ねる薄いwrapperとして提供（[42-cmd-sales-stocktake.md](42-cmd-sales-stocktake.md) §22.5 参照）。フィルタ・ページングの実体はIO層 | BIZ-06 wrapper + stocktake_repo |
 

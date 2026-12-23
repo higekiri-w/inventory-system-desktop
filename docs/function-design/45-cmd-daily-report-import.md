@@ -131,7 +131,7 @@ fn list_daily_report_imports(
 ) -> Result<PaginatedResult<DailyReportImportRow>, CmdError>
 ```
 
-出力の行は BIZ-08 §37.6 の `DailyReportImportRow`（対象日・取込みID・`source_filenames`・精算回数〈`settlement_no`、NULL は null〉・総売上・純売上・状態・取込み日時・取消日時）で、CMD は写さず素通しにする。呼ぶのは「日報の取込みの記録」（[55](55-ui-csv-import.md) §55.12）。
+出力の行は BIZ-08 §37.6 の `DailyReportImportRow`（対象日・取込みID・`source_filenames`・精算回数〈`settlement_no`、NULL は null〉・総売上・純売上・状態・取込み日時・取消日時）で、CMD は写さず素通しにする。呼ぶのは「日報の取込みの記録」（55 §55.12）。
 
 **入力ガード**:
 - page < 1 → `CmdError.kind="validation"`

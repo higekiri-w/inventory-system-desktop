@@ -67,31 +67,17 @@
 - [ ] テスト・設計書・REQ インベントリを変更した場合、[該当する経路](../ci.md#classifier-contract)で対応表の `--check` が通ったか（drift 時は再生成して commit）
 - [ ] 設計書・code の comment が code と文書の箇所を行番号で引いていないか（引き方は [DOC_STYLE_GUIDE.md](../DOC_STYLE_GUIDE.md) §1 の箇所の引き方。D-125）
 
-### 9. Operator UI visibility
+### 9. 画面
 
-- [ ] 既存画面の共通レイアウト、spacing、typography、色トークン、テーブル / カード / チップ表現を継承しており、ページごとに別アプリのような見た目になっていないか（DSR-01）。件数行（`Pagination`/`PaginationSummary`）は本文 16px 最低線（04 原則 1）の例外として 14px muted 補助情報を許容する（owner 決定 2026-09-05、Plans ④ R2-1）
-- [ ] 業務ステータスが色だけで符号化されていないか（日本語ラベル + アイコン / 形 / 位置 / バッジ / 状態列などの非色シグナルがあるか）（DSR-08）
-- [ ] 非IT系・高齢利用者が通常距離で主要テキスト、数値、状態を読める設計か（DSR-13）
-- [ ] `在庫切れ` / `在庫少` / `商品コード` / `売上明細数` などの表示文言が業務上の意味と一致しているか（DSR-11）
-- [ ] テーブル、カード、チップの密度・幅・truncate が主要値の理解を壊していないか（DSR-12）
-- [ ] keyboard focus、active state、filter selection が色以外でも判別できるか（DSR-02）
-- [ ] 現在地と選択状態が DSR-21 に従い、`selection-tone.ts` の共有の class（黒の地に白い太字）を使い、触れたとき・focus・コントラスト テーマでも見分けられるか
-- [ ] 状態を変える control は、変更後も到達可能で、元に戻す / 別状態へ移る recovery path が残っているか（例: 表示拡大後に表示サイズ control へ戻れる）（DSR-07）
-- [ ] Select / filter の候補を現在の filtered result から派生していないか。派生する場合、選択後に候補が現在値だけへ縮退せず、他候補へ直接切り替えられるか（DSR-10）
-- [ ] 明細行を持つフォームでは、行の追加 / 編集 / 削除 / 再追加後に validation error が stale 表示されないか。変更・削除された行のエラーだけ消え、未変更行のエラーは残るか（DSR-07）
-- [ ] operator-facing UI flow / status の変更で Windows native L3 が必要か、必要なら Plan / PR evidence に記録されているか（DSR-08）
-- [ ] 同型情報（複数件の同じ形のレコード）の表示形式が DSR-16 の判断フロー（比較目的 = 列を揃えた表・structured list / レコード固有操作あり = 一意見出しの summary card / 単一レコード確認 = definition list）に適合するか。囲み（border/カード）を比較目的の反復で唯一のグループ信号にしていないか
-- [ ] 画面遷移 scroll が DSR-17 の 3+1 分類（同一画面内の状態遷移 = event-driven 先頭 scroll / 一覧→詳細→戻り = 位置復元が本則 / Home 帰着 one-shot = flag 消費時のみの条件付き先頭 scroll / 主ナビゲーション操作 = 復元 cache より優先して遷移先先頭）に沿っているか。主ナビの発火契機を route component の mount と混同せず、無条件の mount 一律 scroll を導入していないか。UI-11b-D12 の negative 契約を router の遷移時位置決めへ広げていないか
-- [ ] 「前の画面へ戻る」導線が DSR-18 に従い、業務記録詳細への link は search state を含む遷移元 URL を `returnTo` として送っているか。欠落・不正時は遷移先ごとの既定 hub へ fallback し、共通 helper は DSR-15 の origin 一致・解決後の pathname 検証を下回っていないか
-- [ ] 作成・保存成功の feedback が DSR-19 に従い、同じ作業文脈へ戻る flow では toast を最低保証し、確認・継続操作がある場合は result panel、専用 result step / 結果画面では持続的結果表示を使い分けているか。duration の 3s / 5s / 8s 階層と、重複し得る通知だけに適用する toast id の範囲が適切か
-- [ ] destructive 確認 dialog が DSR-20 に従い、Action は `variant="destructive"`、DOM 順は Cancel → Action、`sm` 以上は Cancel 左 / Action 右、narrow は Action 上 / Cancel 下になっているか。Esc / 外側クリックは cancel ブリッジを本則とし、硬化時は適用条件を満たして明示 prop を使い、Cancel 文言から後状態を判別できるか
-- [ ] 一覧の器（toolbar 2 段・上下の件数と現在位置・sticky header・識別列 opt-in、識別列 mapping は DSR-22 の分類表に従う）と現在の行（左端バー + 淡い背景 + badge/文言の 3 点）、UI 部品の枠（操作枠 3:1 は interactive 部品限定 / 構造線を一段濃く / Badge は文字 4.5:1・枠線〈tone 固有色または `--border`〉必須・非中立の状態 badge は icon も必須（中立 tone は任意）・soft 背景単独は不可）、低視力 L3（forced-colors / DPI 125〜150% / 当たり判定 24×24）が DSR-22 に従っているか。同型情報のグループ化（DSR-16）・現在地と選択状態の見せ方（DSR-21）と主題を混同していないか
-- [ ] 状態 badge が①状態=outline+icon+soft tone（非中立のみ icon 必須、中立 tone は任意）／②分類=secondary pill+`--border`枠／③強調=琥珀 pill+`--warning`枠（最新・上書き件数は `--warning-emphasis` の塗り、ランキング 1 位は `--rank-top-*` の薄い地と行の地。owner の現行の決定）の badge 3 種構成に従っているか。badge に既定の塗りは無く、③強調は class で指定する（04-backbone 原則 4、DSR-22、decision-log D-094）
-- [ ] 各要素の色の役割と強調の段が `docs/design-system/00-foundations.md` の色の役割表・強調の段階・迷いやすい場面に従っているか（要素ごとに役割は 1 つ、行と行内の badge は別の要素、段 3 は 1 画面に 1 か所、段 4 は操作の塗りを 1 画面に 1 つで dialog の危険の塗りは数に入れない〈DSR-20〉）。役割の無い色・00 に登録されていない token を使っていないか。危険・失敗の Alert に site で icon を書いていないか（部品が三角 icon を描く）、失敗でない知らせに危険の赤を使っていないか（DSR-08、DSR-01）
-- [ ] 業務上の増減数値（±）が記号 + 文言に加えて色（+ = `text-success-strong` / − = `text-destructive-strong` / 0 = `text-muted-foreground`）で示されているか（DSR-08）
-- [ ] page root は `PageShell`（`src/components/patterns/PageShell.tsx`）、一覧の器は `ListShell`（`src/components/patterns/ListShell.tsx`）を経由しているか。`p-6` 直書き root や自前 pagination/skeleton の再実装になっていないか（04 原則 6、DSR-22、Lane 2）
-- [ ] プルダウンが native `<select>` でなく shadcn `Select` になっているか。空値 sentinel を `SelectItem value=""` にしていないか（DSR-23）
-- [ ] 選択・漸進的な complete master data・追加導線の 3 条件を満たす候補が picker dialog に統一され、対象外の候補へ適用を広げていないか。追加後の自動選択 A/B の未決状態、枠外固定 footer、dialog 重ねの (A) 推奨 / (B) fallback と WebView2 実機確認義務が保持されているか（DSR-24）
+- [ ] 下絵から移した画面の動き・見た目・言葉を、決めずに変えていないか。`src/ui/check/port.test.ts` が通り、`src/ui/check/mock/`（下絵と検査の写し）を直していないか（D-200）
+- [ ] 画面をつなぐ変更は、組ごとの守りの一覧の行を AC にし、下絵との比べから新しい試験へ契約を移したか
+- [ ] 業務の状態を色だけで示していないか。日本語の文言・形・位置のどれかでも分かるか
+- [ ] 非 IT 系・高齢の利用者が、通常の距離で主要な文・数・状態を読めるか。表示の文言が業務の意味と合うか
+- [ ] キーボードの焦点、現在地、選んだ所が、色以外でも見分けられるか
+- [ ] 状態を変えた後も、元に戻す・別の状態へ移る操作に手が届くか
+- [ ] 絞り込みの候補を、いま絞った結果から作っていないか。選んだ後に、候補がその値だけに縮まないか
+- [ ] 行を足す・直す・消す・足し直した後に、変えていない行の error だけが残るか
+- [ ] operator 向けの画面の変更に Windows の L3 が要るか。要るなら packet か PR に記録したか
 
 ## 設計判断レンズ（model-neutral 必須観点）
 
@@ -120,6 +106,7 @@
 
 | 日付 | PR | 内容 |
 |---|---|---|
+| 2026-12-23 | 画面の入れ替え（D-200） | カテゴリ 9 を、下絵から移した画面で見る観点に書き直した。 |
 | 2026-12-23 | 新しい UI の土台（D-198） | カテゴリ 9 の DSR-21 の行を、現在地と選んだ所の共有の黒の塗りに合わせた。 |
 | 2026-10-19 | PR #179 | カテゴリ 8 に箇所の引き方（D-125）の確認行を追加。 |
 | 2026-09-24 | デザインの決まりの組み直し | カテゴリ 9 に色の役割と強調の段階（役割の無い色・未登録 token を含む、移行中は現行の部品の形だけ可）を見る行を追加。badge の行を 04 原則 4 に合わせ（ランキング 1 位は順位と太字の試し）、DSR-21 の行の現在地の表現を操作の役割色の細いバーへ。 |

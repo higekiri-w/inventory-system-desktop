@@ -18,22 +18,21 @@ CASIO レジのファイル出力と連携しながら、商品マスタ、入�
 - 商品マスタの CSV 一括インポート
 - バックアップ・復元、在庫少の基準設定、操作ログ、在庫整合性検証
 
-機能名と画面構成の根拠は、[画面一覧と使用頻度](docs/SCREEN_DESIGN.md#1-画面一覧と使用頻度)および[関数設計書の対象モジュール](docs/FUNCTION_DESIGN.md#現時点の対象モジュール)を参照してください。
+機能名の根拠は、[関数設計書の対象モジュール](docs/FUNCTION_DESIGN.md#現時点の対象モジュール)を参照してください。画面は作り直しの途中で、今は見本のデータで動きます（[決定 D-200](docs/decision-log.md)）。
 
 ## 技術構成
 
 - デスクトップ基盤: Tauri 2 / Rust
 - フロントエンド: React 19 / TypeScript / Vite
 - データベース: SQLite（rusqlite）
-- テスト: `cargo test` / Vitest / React Testing Library
+- テスト: `cargo test` / Vitest
 
 ## 設計書
 
 - [アーキテクチャ設計](docs/ARCHITECTURE.md)
 - [データベース設計](docs/DB_DESIGN.md)
 - [関数設計](docs/FUNCTION_DESIGN.md)
-- [画面設計](docs/SCREEN_DESIGN.md)
-- [デザインシステム](docs/design-system/README.md)
+- [画面の技術](docs/UI_TECH_STACK.md)
 
 ## 開発の進め方
 

@@ -24,7 +24,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | Architecture | [ARCHITECTURE.md](ARCHITECTURE.md), `docs/architecture/` |
 | Function contracts | [FUNCTION_DESIGN.md](FUNCTION_DESIGN.md), `docs/function-design/` |
 | DB contracts | [DB_DESIGN.md](DB_DESIGN.md), `docs/db-design/` |
-| Screen and UI contracts | [SCREEN_DESIGN.md](SCREEN_DESIGN.md), [UI_TECH_STACK.md](UI_TECH_STACK.md), [design-system/README.md](design-system/README.md) |
+| Screen and UI contracts | `src/ui/`（下絵と比べる検査を含む）, [UI_TECH_STACK.md](UI_TECH_STACK.md) |
 | Review checklist | [quality/review-checklist.md](quality/review-checklist.md), [code_review.md](code_review.md) |
 | Durable decisions | [decision-log.md](decision-log.md) |
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) |
@@ -40,7 +40,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) | repo に 1 枚だけ。規則・教訓を足す前に引く（地図の最初の行） |
 | Review packets | [templates/subagent-review-packet.md](templates/subagent-review-packet.md) | Plan Review と Final Review の発注 |
 | ADRs | [adr/README.md](adr/README.md) | New durable decisions use [templates/adr.md](templates/adr.md). |
-| Workflow Skills | [inventory-workflow-start](../.agents/skills/inventory-workflow-start/SKILL.md), [inventory-implementation](../.agents/skills/inventory-implementation/SKILL.md), [inventory-code-review](../.agents/skills/inventory-code-review/SKILL.md), [inventory-operator-ui](../.agents/skills/inventory-operator-ui/SKILL.md) | Codex/OpenAI harness entrypoints. Other agents can read them as plain procedure docs. |
+| Workflow Skills | [inventory-workflow-start](../.agents/skills/inventory-workflow-start/SKILL.md), [inventory-implementation](../.agents/skills/inventory-implementation/SKILL.md), [inventory-code-review](../.agents/skills/inventory-code-review/SKILL.md) | Codex/OpenAI harness entrypoints. Other agents can read them as plain procedure docs. |
 
 ## Risk Tiers
 
@@ -140,7 +140,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 | BIZ・IO・CMD・service・repository・validation・error・invariant・層をまたぐ振舞い | `docs/FUNCTION_DESIGN.md` と該当の `docs/function-design/` |
 | Tauri command・DTO・生成 bindings・frontend の command 契約・JSON の wire | 該当の CMD・function-design（wire の形は計画の review の固定の問いで確かめる） |
 | table・column・index・migration・transaction の境界・冪等・audit/log・rollback | `docs/DB_DESIGN.md` と該当の `docs/db-design/` |
-| operator の流れ・route と search の状態・form と table・empty/error/retry・日本語の文言・Windows native の操作 | `docs/SCREEN_DESIGN.md`・`docs/UI_TECH_STACK.md`・該当の UI の function-design |
+| operator の流れ・route と search の状態・form と table・empty/error/retry・日本語の文言・Windows native の操作 | `docs/UI_TECH_STACK.md` と、画面をつなぐ PR が書く組ごとの設計書。それまでは `src/ui/check/` の下絵と検査（D-200） |
 | CSV/TSV・report・import/export の形と互換 | 該当の architecture・function・DB の設計 |
 | 横断の durable な選択・workflow の関門の変更・見直されうる判断 | `docs/decision-log.md` か ADR |
 | 今の設計正本で曖昧さなく足りる | packet の `Design Readiness` に正本の節を引き、足りる理由を書く |

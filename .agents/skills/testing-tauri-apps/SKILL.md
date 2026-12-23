@@ -5,13 +5,12 @@ description: Guides developers through testing Tauri applications including unit
 
 # Tauri のテスト
 
-導入済みの Vitest と `@tauri-apps/api/mocks` を使う。実際の設定は `vitest.config.ts` と `src/test/setup.ts` を参照する。対象を絞るときは `npm test -- <テストファイル>` を使う。
+導入済みの Vitest と `@tauri-apps/api/mocks` を使う。実際の設定は `vitest.config.ts` を参照する。対象を絞るときは `npm test -- <テストファイル>` を使う。
 
 ## テストで代替する範囲
 
 画面では呼び出すコマンドと引数、返す値と失敗時の表示を確かめる。IPC のモックを使った場合はテストごとに `clearMocks()` で解除する。モックで確認できるのは代替した境界までで、Rust の実処理や実際のウィンドウの挙動は別に確認する。
 
-窓を閉じる処理は [リスナーのテスト](../../../src/lib/window-close-listener.test.ts) で登録と失敗時の扱いを、[ダイアログのテスト](../../../src/components/layout/WindowCloseDialog.test.tsx) で画面側の操作を確認できる。
 
 ## Windows の起動確認
 
