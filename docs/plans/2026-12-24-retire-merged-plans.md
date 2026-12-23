@@ -93,7 +93,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。AC や�
 - AC2: 計画を消す差分に、新しい計画の追加か、日付つきの名への rename が混ざると、packet なしの道は `R2+ active packet requires --packet`、違う `--packet` は `PR diff must touch exactly the --packet active packet` で止まる。計画を 2 本足す PR も、今までどおり止まる。
 - AC3: `renamed` に `previous_filename` が無い応答では、`status`・`ready`・`merge` がどれも exit 2 で止まる。
 - AC4: `bash scripts/tests/run-workflow-tests.sh` が exit 0。
-- AC5: 次の 2 つの検索が 0 件。
+- AC5: 次の 2 つの `git grep` が何も出さず、exit 1 になる。
   - `git grep -nE 'docs/archive/|archive へ(移さ|の移)' -- scripts/pr-gate.py scripts/check-workflow-git.sh scripts/tests/pr-gate.test.py scripts/tests/workflow-git-checks.test.sh docs/agent-guidance docs/DEV_WORKFLOW.md docs/backlog.md`
   - ``git grep -nE '他の packet を `docs/plans/` から外さない|`previous_filename`で決め|`docs/plans/` に残り' -- docs/agent-guidance``
 - AC6: `bash scripts/doc-consistency-check.sh` が ERROR なし。
