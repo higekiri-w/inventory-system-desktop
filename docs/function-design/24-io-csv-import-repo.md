@@ -826,6 +826,7 @@ fn list_ej_number_gaps(conn: &DbConnection) -> Result<Vec<EjNumberGap>, DbError>
 - `insert_ej_record`: `INSERT INTO ej_records (...) VALUES (...)`。UNIQUE に当たったら `DbError` を返す（BIZ は TX の中で先に比べるので通常は当たらない）。
 - `list_ej_records_on_date`: `WHERE printed_at >= ?1 || ' 00:00' AND printed_at < ?2 || ' 00:00'`（?2 は翌日）、`ORDER BY machine_prefix, record_no LIMIT 1001`。
 - `find_ej_adjacent_dates`: 前は `SELECT substr(printed_at, 1, 10) FROM ej_records WHERE printed_at < ?1 || ' 00:00' ORDER BY printed_at DESC LIMIT 1`、次は翌日 00:00 以上で `ORDER BY printed_at ASC LIMIT 1`。`find_latest_ej_date` は `ORDER BY printed_at DESC LIMIT 1`。
+- `find_ej_records_by_no`: `WHERE record_no = ?1 ORDER BY date, id`（日付、ID の昇順）。
 - `list_ej_number_gaps`: 4 桁の欄ごとに、`record_no` を整数にした値を昇順に並べ、隣との差が 2 以上の所を区間（前 + 1 〜 後 − 1）にする（window 関数 `LAG`。SQLite 3.25 以降、同梱は 3.45.0〈22 §15〉）。区間を 4 桁の欄・番号の昇順で返し、番号は 6 桁の 0 埋めの文字列に戻す。区間の数は保存した記録の数以下。
 - 日付は `printed_at`（記録の日時の文字列）で引き、アプリの時計と比べない。
 

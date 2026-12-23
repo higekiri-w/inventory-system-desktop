@@ -1724,11 +1724,29 @@ mod tests {
         seed_product(&conn, "LS-002");
         seed_product(&conn, "LS-003");
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
-        seed_stocktake_item(&conn, st_id, "LS-001", 10, Some(8));
+        // 明細 ID の順と、商品コード・商品名の順が違うように入れる
+        for (code, name) in [("LS-001", "い"), ("LS-002", "う"), ("LS-003", "あ")] {
+            conn.execute(
+                "UPDATE products SET name = ?1 WHERE product_code = ?2",
+                [name, code],
+            )
+            .unwrap();
+        }
         seed_stocktake_item(&conn, st_id, "LS-002", 5, None);
         seed_stocktake_item(&conn, st_id, "LS-003", 3, Some(3));
+        seed_stocktake_item(&conn, st_id, "LS-001", 10, Some(8));
 
         let result = list_stocktake_items(&conn, st_id, None, None, 1, 10).unwrap();
+        let codes: Vec<_> = result
+            .items
+            .iter()
+            .map(|item| item.product_code.as_str())
+            .collect();
+        assert_eq!(
+            codes,
+            ["LS-002", "LS-003", "LS-001"],
+            "明細 ID の昇順（20 §2.11）"
+        );
         assert_eq!(result.total_count, 3);
         assert_eq!(result.items.len(), 3);
         assert_eq!(result.page, 1);

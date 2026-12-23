@@ -196,6 +196,8 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 **ReturnRecordSummary構造体**:
 - id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
+並びは `return_date DESC, id DESC`。
+
 #### get_return_record_detail
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
@@ -315,6 +317,8 @@ fn list_disposal_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagin
 
 **DisposalRecordSummary構造体**:
 - id: i64, disposal_date: String, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+
+並びは `disposal_date DESC, id DESC`。
 
 #### list_inventory_records
 

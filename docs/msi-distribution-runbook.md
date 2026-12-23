@@ -29,7 +29,7 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 | 署名 | 無い（`certificateThumbprint`・`signCommand` の指定が無い）。署名はアプリの実行には要らない。browser から download した file では SmartScreen の警告が出得る | `src-tauri/tauri.conf.json`、[Tauri Windows code signing](https://v2.tauri.app/distribute/sign/windows/) |
 | WebView2 | 既定の `downloadBootstrapper`（WebView2 が無いときに download して入れる。network が要る）。Windows 11 には WebView2 が入っている | [Tauri Windows Installer](https://v2.tauri.app/distribute/windows-installer/)、[DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) §1.2 |
 | MSI に入る実行 file | main の 1 つだけ。開発用の bin（`generate_bindings`・`generate_traceability`・`seed_demo_data`）は workspace の member `src-tauri/dev-tools` にあり、tauri-bundler は tauri の crate の bin だけを入れる（[decision-log](decision-log.md) D-137） | tauri-cli 2.11.1 の `get_binaries`、tauri-bundler の `generate_binaries_data` |
-| データの folder | `identifier`（`com.inventory-system.desktop`、D-132 (3)）の名の folder（Windows では `%APPDATA%\com.inventory-system.desktop`）。DB は `inventory.db`。開発中の `npm run tauri dev` のアプリも同じ folder を使う | `src-tauri/tauri.conf.json`、`src-tauri/src/lib.rs` の `prepare_database_with_init`、68 §68.4「実効保存先の常時表示」（2026-10-24 に確かめた） |
+| データの folder | `identifier`（`com.inventory-system.desktop`、D-132 (3)）の名の folder（Windows では `%APPDATA%\com.inventory-system.desktop`）。DB は `inventory.db`。開発中の `npm run tauri dev` のアプリも同じ folder を使う | `src-tauri/tauri.conf.json`、`src-tauri/src/lib.rs` の `prepare_database_with_init`（2026-10-24 に確かめた） |
 | データの folder に DB が無い起動 | 起動の作業フォルダーに `inventory.db` があれば、それを取り込む。無ければ空の DB を作る | 22 §12、`src-tauri/src/lib.rs` の `prepare_database_with_init` |
 | backup の保存先 | 設定の `backup_path`。未設定ならデータの folder の `backups` | 71 §71.9 |
 | 起動時の自動の backup | migration の後に作られる。その起動で DB の版が前の版の扱える版を超えていれば、その backup は前の版では開けない | 71 §71.9、22 §16「回復」手順 1 |
@@ -81,7 +81,7 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 2. MSI を開いて入れる。管理者の確認（UAC）が出て、全員向けに Program Files の下の製品名の folder へ入る（M2）。browser を通さずに写した MSI では SmartScreen の警告は出ない（M3。どちらも 2026-10-24 に開発用の Windows で確かめた）。警告が出たら、SHA-256 が記録と同じときだけ続ける。
 3. 起動の前に、アプリを起動するショートカットの作業フォルダー（ショートカットのプロパティの「作業フォルダー」。MSI のショートカットでは入った folder。M2）に `inventory.db` が無いことを確かめる。あれば起動せずに止める（データの folder に DB が無い初回の起動は、作業フォルダーの `inventory.db` を取り込む。[今の事実](#今の事実)）。
 4. アプリを起動し、ホームが出ることと、データの folder（`%APPDATA%\com.inventory-system.desktop`）に `inventory.db` ができたことを確かめる。起動しなければ入力を始めず、画面に出た文言を末尾の詳細まで全文控えて止める。
-5. 設定の「バックアップ・復元」で保存先を確かめ、手動バックアップを 1 回作る（68）。
+5. 設定の「バックアップ・復元」で保存先を確かめ、手動バックアップを 1 回作る。
 6. 配布の記録の確認の結果を書く。
 
 ## 流れ 3: 更新の前の backup

@@ -831,7 +831,7 @@ fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64, department_id: O
 
 **処理ステップ**:
 1. WHERE句構築: department_id → p.department_id = ?、counted_only=true → 明細を参照する計数がある、counted_only=false → 無い（「計数済み」の定義。35）
-2. COUNT + LIMIT/OFFSET のページングパターン
+2. COUNT + LIMIT/OFFSET のページングパターン。並びは明細 ID の昇順（`ORDER BY si.id ASC`）
 
 #### find_stocktake_item_with_parent_status
 
