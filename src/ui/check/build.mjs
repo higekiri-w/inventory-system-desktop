@@ -8,7 +8,7 @@ const root = path.join(import.meta.dirname, "../../..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 // 入口は、店の版と同じ index.html が名指すものを使う
 const entry = /<script type="module" src="\/([^"]+)"><\/script>/.exec(html);
-if (!entry || html.split("<script").length !== 2)
+if (!entry || html.split(/<script/i).length !== 2)
   throw new Error("index.html の script は、入口の 1 つだけにする");
 
 const [{ output }] = await build({

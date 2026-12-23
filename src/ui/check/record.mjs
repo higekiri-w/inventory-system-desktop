@@ -34,7 +34,7 @@ const tag = (e, a) =>
     .map(([k, v]) => ` ${k}=${JSON.stringify(v)}`)
     .join("")}>`;
 
-/** 許す違いは 1 つだけ: <body> の直下の、ほかの属性の無い <div id="root">。無いものとして中を読む。空白だけの文字は比べない */
+/** 許す違いは 1 つだけ: <body> の直下の、ほかの属性の無い <div id="root">。無いものとして中を読む */
 const isRoot = (e) =>
   e.id === "root" &&
   e.tagName === "DIV" &&
@@ -46,11 +46,14 @@ const where = (e) => {
   if (e.id || !e.parentElement) return e.id || e.tagName;
   return `${where(e.parentElement)}>${[...e.parentElement.children].indexOf(e)}`;
 };
+// 比べないのは、改行を含む半角の空白だけの文字。下絵の静的な HTML の字下げで、両隣が行の中に並ぶ所は無く、表示に出ない。
+// 全角の空白と、改行の無い空白は比べる。続いた半角の空白は 1 つにそろえる
 function inside(node) {
   let s = "";
   let text = "";
   const flush = () => {
-    if (text.trim()) s += "\n" + JSON.stringify(text.replace(/\s+/g, " "));
+    if (text && !/^[ \t\r]*\n[ \t\r\n]*$/.test(text))
+      s += "\n" + JSON.stringify(text.replace(/[ \t\r\n]+/g, " "));
     text = "";
   };
   for (const c of node.childNodes) {

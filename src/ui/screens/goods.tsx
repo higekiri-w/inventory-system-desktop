@@ -74,6 +74,7 @@ export const Goods = () => (
           <input id="nmin" inputMode="numeric" autoComplete="off" placeholder="いくらから" />
         </label>
         <label>
+          {"　"}
           <input
             id="nmax"
             inputMode="numeric"
