@@ -32,7 +32,7 @@ Goal Invariant:
 
 - 画面。
 - 大きさ・色・備考などの列。その列を足す計画（`docs/be-product-list` の後の「登録の入口」）が持つ。
-- JAN の直しと、旧い取込み（`preview_import`・`commit_import`・番号入りの写し）を消すこと。商品のキーの計画（`docs/product-key-plan`、4d321a87）が持つ。
+- JAN の直しと、旧い取込み（`preview_import`・`commit_import`・番号入りの写し）を消すこと。商品のキーの計画（`docs/product-key-plan`、e80bb327）が持つ。
 - 取り込みの取り消し（`docs/be-csv-import-undo`）。
 - 税抜の売価を税込に直すこと。`売価` の列は税込として読む。
 - 問屋の値上げの表の取り込み。会社ごとに形が違うので、補助しない（TD-1706）。
@@ -41,7 +41,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Scope
 
-始める条件: 旧レジを消す PR（`docs/remove-old-register`、fc0e5ae4）が main に入っていること。画面の入れ替えは、その前に入る。この後に商品のキー、その後に取り込みの取り消しが続く。棚卸しと仕入れの計画とは、どちらが先でもよい。
+旧レジを消す実装（`docs/remove-old-register`、256d55cd）の上に積む（[Stacked train](../DEV_WORKFLOW.md#stacked-train)）。Ready は、それが main に入ってからにする。この後に商品のキー、その後に取り込みの取り消しが続く。棚卸しと仕入れの計画とは、どちらが先でもよい。
 
 1. 振舞いを変えない整え（別の commit）。`src-tauri/src/biz/product_service.rs` で次の 2 つを切り出す。
    - `revise_product_price` の中身を、開いている transaction を受ける `revise_price_in` にする。
@@ -85,14 +85,14 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Design Readiness
 
-- 引用する設計正本: 30 §4.2 の BIZ-01-D12、§4.4.1、§4.8。40 の「商品の表」と §5.4。[D-191](../decision-log.md)。master-tables §1 の再送表。設計は同じ PR で直す。
-- 判定: 旧レジを消す PR が main に入れば ready。
+- 引用する設計正本: 30 §4.2 の BIZ-01-D12、§4.4.1、§4.8。40 の「商品の表」と §5.4。[D-191](../decision-log.md)。master-tables の「商品の表の再送（D-191）」。設計は同じ PR で直す。
+- 判定: ready。引用した節と、使う関数は、どれも 256d55cd にある。
 
 決めたことと理由は次のとおり。
 
 - **確定を `create_product_batch` に入れる。** 再送、未確認の結果、起動し直した後の確かめが、そのまま使える。別々に送ると、片方だけ済むことがある。
 - **直せるのは売価と原価だけにする。** 下絵が CSV から直すのはこの 2 つだけだ。ほかの項目は、書く道を作らないので変わらない。
-- **番号が同じでも、品名が違えば聞く。** 下絵の「JAN が同じなら同じ商品」とは違うが、owner が 2026-12-24 に決めた（TD-1779）。店に赤だけがあるときに同じ JAN の青を書いた CSV を読むと、聞かなければ青が足されず、赤の売価が変わりうる。店の商品と品名が同じ行は聞かない。店で品名を直した商品を古い CSV で読むと、その行は聞く。店内コードは 1 商品に 1 つなので、品名が違っても聞かない。
+- **番号が同じでも、品名が違えば聞く。** 下絵の「JAN が同じなら同じ商品」とは違うが、owner が 2026-12-24 に決めた（TD-1779）。店に赤だけがあるときに同じ JAN の青を書いた CSV を読むと、聞かなければ青が足されず、赤の売価が変わりうる。店で品名を直した商品を古い CSV で読むと、その行は聞く。店内コードは 1 商品に 1 つなので、品名が違っても聞かない。
 - **見せた値と今の値を比べない。** 店の人は「520円に変える」と、替えた後の値を選ぶ。読んだ後に値段が変わっていても、選んだ値になれば思ったとおりだ。選んでいない項目は送らないので、古い値で上書きしない。
 - **同じ商品の行が 2 つあっても、読取りでは止めない。** 両方で値段を変えようとしたときだけ、確定で断る。片方を「変えない」にすれば済む。
 - **読取りを別の command にする。** `preview_import` は、売価の無い行を error にし、店の商品を商品コードで探す。決まりが違うので、項目を足すだけでは済まない。欄の読み方は Scope 1 の関数を両方が使う。
@@ -116,9 +116,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ### 画面をつなぐ計画へ
 
-- `near` のある行で「別の商品」を選んだら、その JAN の `confirmations` を組む。
+- JAN のある行で「別の商品」を選んだら、その JAN の `confirmations` を組む。
 - CSV の新しい行どうしが同じ JAN のときは、問いを足さない（TD-1775）。画面は行を全部並べて見せ、「取り込む」を押したことを確かめとして、全部の組の `confirmations` を 1 回で送る。
-- `acknowledge_product_batch` は、次のまとめて登録か取り込みを確定する直前だけに送る。決まりの本体は、取り込みの取り消しの計画（`docs/be-csv-import-undo`、ce38327a）が 30 と 40 に書く。
+- `acknowledge_product_batch` は、次のまとめて登録か取り込みを確定する直前だけに送る。決まりの本体は、取り込みの取り消しの計画（`docs/be-csv-import-undo`、14d1bf7e）が 30 と 40 に書く。
 - 応答の欄 `<キー>.price` は、行を探すためだけに使う。
 - 表への貼り付けで届くのは、画面が数に直した後の値なので、読めない文字だったかは裏側には分からない。JAN は文字のまま送り、読めない数はその欄で止める。
 
@@ -126,8 +126,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | 計画 | 扱い |
 |---|---|
-| 商品のキー（4d321a87） | この PR の後。始める条件と Scope 6 は、この形で満たす。`stops_misread_rows` には、向こうが足すとした JAN の入力（7 桁・12 桁・全角・検査数字の誤り 2 つと、正しい 13 桁・8 桁）を初めから入れる |
-| 仕入れを分けて入れる（87fd77a2）、商品の列と一覧 | `revise_product_price` から書く所を出す整えが重なる。先に入った側の関数を使う |
+| 商品のキー（e80bb327） | この PR の後。始める条件と Scope 6 は、この形で満たす。`stops_misread_rows` には、向こうが足すとした JAN の入力（7 桁・12 桁・全角・検査数字の誤り 2 つと、正しい 13 桁・8 桁）を初めから入れる |
+| 仕入れを分けて入れる（81d90c13）、商品の列と一覧 | `revise_product_price` から書く所を出す整えが重なる。先に入った側の関数を使う |
 | 全部の計画 | `lib.rs`・`bindings.ts` は、後の側が合わせて生成し直す |
 
 BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番号である。
@@ -139,7 +139,7 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 - 対象の試験が全部通った（出力 `37 passed; 0 failed`）。右端の誤りを 1 つずつ入れると、どれも対応する試験が落ちた。`test_batch_req104_bad_price_change_undoes_everything` の 3 つは前の形で入れたもので、今の形では流し直していない。入れていないのは「新しい商品が 0 の要求を断る」と、Scope 1 の切り出しの誤り。
 - 店の商品 CSV に似せた合成の 3,000 行あまり（同じ JAN の色違いと、番号の無い行を混ぜる。割合は TD-1584）では、空の店に入れるときも、入れた後に同じ CSV を読み直すときも、聞く行は 0 だった（出力 `MEASURE read again (rows,same,near,error)` の `near` が 0）。同じ JAN の組の確かめは、全部の組を 1 回で送って通った。品名と番号が両方とも同じ商品が 2 つある場合は、この CSV に入れていない。
 - 似た商品が 1 行に最大 188 ある 3,000 行の CSV で、読取りは 0.3〜1.7 秒（最適化していない build。出力は 334・1484・1678 ms）、応答は 24 MB（出力 `MEASURE preview … json 24141901 bytes`）。
-- 確かめていない: 旧い取込みと同じ code の中での切り出し（この copy では旧い取込みが消えている）、command の登録と bindings、clippy、画面の入れ替えの後の tree での build。
+- 確かめていない: 旧い取込みと同じ code の中での切り出し（この copy では旧い取込みが消えている）、command の登録と bindings、clippy、256d55cd の上での build。
 
 ## Contract Ledger
 
@@ -147,7 +147,7 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 |---|---|---|---|---|
 | BIZ-01-D14（新。選んだ項目だけの直し）、REQ-104 | 30 §4.8.1 | 3 | `test_batch_req104_price_change_touches_only_the_chosen_field`、`test_batch_req104_bad_price_change_undoes_everything` | 画面は非対象 |
 | BIZ-01-D15（新。店の商品と並べる読取り）、REQ-104 | 30 §4.8.1 | 2・4 | `test_preview_product_csv_req104_places_each_row_beside_shop_products`、`test_preview_product_csv_req104_stops_misread_rows` | 同上 |
-| BIZ-01-D12・D-191・TD-1453（表の登録、再送、未確認の結果） | 30 §4.2、40「商品の表」、master-tables §1 | 3 | 既存の `test_batch_req101_*`、`test_batch_req104_price_change_touches_only_the_chosen_field` | 番号の付け方と、裏側が `confirmations` を求める決まりは変えない |
+| BIZ-01-D12・D-191・TD-1453（表の登録、再送、未確認の結果） | 30 §4.2、40「商品の表」、master-tables「商品の表の再送（D-191）」 | 3 | 既存の `test_batch_req101_*`、`test_batch_req104_price_change_touches_only_the_chosen_field` | 番号の付け方と、裏側が `confirmations` を求める決まりは変えない |
 | SPEC-PRV-D5・REQ-105 | 30 §4.4.1 | 1 | 既存の `test_revise_product_price_*` | 1 商品の改定の動きは変えない |
 | BIZ-01-D8・SPEC-UNIT-D5・D10（単位・原価・上限） | 30、10 の「入力の上限と安全な整数の範囲」 | 1 | 既存の `test_import_req104_*`・`test_preview_import_req104_*` | 読み方は変えない |
 | BIZ-01-VAL-D1（空の file）、大きさの上限、同じ名の列 | 30 §4.8、40 §5.4 | 2・5 | `test_preview_product_csv_req104_rejects_empty_and_oversize_file` | — |
@@ -180,7 +180,7 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 |---|---|---|---|---|
 | BIZ-01-D15 | 別の商品を同じとみなす。似た商品を見落とす。要らない問いを出す | 新規・BIZ | `test_preview_product_csv_req104_places_each_row_beside_shop_products`（上の表） | JAN が 1 つ当たれば品名を見ない。店内コードが当たっても品名で聞く。2 つ当たると先頭を選ぶ。全角と空白をそろえない。廃番を外す。JAN のある行にも品名の候補を出す。`商品コード` の列で引く。空の売価を 0 にする |
 | BIZ-01-D15 | 崩れた番号や読めない数が入る | 新規・BIZ・negative | `test_preview_product_csv_req104_stops_misread_rows`: AC6 の行の誤りを 1 行に 1 つずつ置き、正しい JAN（13 桁・8 桁）の 2 行を混ぜる。行番号・理由の書き出し・理由が 1 つだけであることを見る | JAN の検査を呼ばない。空でない読めない売価を null にする。店に無い店内コードを黙って捨てる |
-| 空・大きさ・同じ名の列 | 空の file を 0 件として成功にする。大きすぎる file を、DB の lock を取ってから断る。2 つある売価の片方を読む | 新規・CMD・negative | `test_preview_product_csv_req104_rejects_empty_and_oversize_file`: 今の `test_import_products_req104_rejects_oversize_file` と同じ形で command を呼ぶ。上限ちょうどの file は読め、1 byte 多いと CMD の文 `ファイルサイズが上限(20MB)を超えています` で断る（BIZ の文は括弧が全角なので、どちらが断ったか分かる） | CMD の大きさの検査を外す。`parse_import_file` を通さない |
+| 空・大きさ・同じ名の列 | 空の file を 0 件として成功にする。大きすぎる file を BIZ に渡す。2 つある売価の片方を読む | 新規・CMD・negative | `test_preview_product_csv_req104_rejects_empty_and_oversize_file`: 今の `test_import_products_req104_rejects_oversize_file` と同じ形で command を呼ぶ。上限ちょうどの file は読め、1 byte 多いと CMD の文 `ファイルサイズが上限(20MB)を超えています` で断る（BIZ の文は括弧が全角なので、どちらが断ったか分かる） | CMD の大きさの検査を外す。`parse_import_file` を通さない |
 | BIZ-01-D14、D-191・TD-1453 | 選んでいない項目が変わる。履歴が残らないか 2 行になる。起動し直すと結果が消える | 新規・BIZ・retry・restart | `test_batch_req104_price_change_touches_only_the_chosen_field`: P-1 は売価だけ 520 円、P-2 は原価だけ 90 円（`9000`）、P-3 は今と同じ 500 円。商品の全部の列を前と比べ、違うのは AC7 の列だけ。P-3 は何も変わらず、応答は 2 件、`product_price_revise` の操作ログは 2 行。履歴は P-1 が `500→520`・`8333→8333`、P-2 が `500→500`・`8333→9000` の 1 行ずつ。2 回送っても 1 行のまま。DB を開き直すと、未確認の結果に 500 と 520 がある。530 に変えた同じ鍵は断られる。保存した結果から `price_changes` を除いても、未確認の結果を読める | 選ばない項目に 0 を書く。履歴か操作ログを書かない。変わらない直しを応答に入れる。照合値に直しを入れない。結果に直しを保存しない。新しい商品が 0 の要求を断る。`#[serde(default)]` を付けない |
 | BIZ-01-D14 | 一部だけ書く | 新規・BIZ・negative | `test_batch_req104_bad_price_change_undoes_everything`: 正しい直し 1 件と新しい商品 2 件に、AC8 の誤りを 1 つずつ足す。次の番号・商品・履歴・再送表が前と同じ。続けて、新しい商品の 2 行目の品名を空にしても、先の売価が戻る。直して送ると 2 件の登録と 1 件の直しが済む | 直しを登録と別の transaction にする。同じ商品の 2 件目を通す。文にキーを出す |
 | SPEC-PRV-D5、BIZ-01-D8 | 切り出しで、1 商品の改定か、旧い取込みの読み方が変わる | 既存 | `test_revise_product_price_*`、`test_preview_import_req104_*`・`test_import_req104_*` | 途中の失敗で戻らない。変わらない改定がログを書く。error の文か並びが変わる |
