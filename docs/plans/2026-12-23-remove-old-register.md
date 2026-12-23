@@ -22,12 +22,12 @@ Goal Invariant:
 
 - 旧レジの読取り・書出し・取込みと、画面の無くなった返品・手で入れる売上・旧い売上の集計が、code・表・設計書のどれにも無い。
 - 残る仕事（商品、取引先、仕入れ、廃棄、詰め替え、在庫、棚卸し、控え、設定、ログ）が、売上の記録が 1 件も無くても最後まで動く。
-- 控えを戻した直後に、待たずに店内コードを発番でき、復元のときに読めた番号とは重ならない。
+- 控えを戻した直後に、待たずに店内コードを発番でき、復元のときに読めた店内コードをもう一度発番しない。
 
 ### 失敗定義
 
 - 棚卸しを、売上が無いことを理由に終えられない。
-- 復元の後に、発番が止まったままになる。または、復元のときに読めた番号が別の品に付く。
+- 復元の後に、発番が止まったままになる。または、復元のときに読めた店内コードを、別の品にもう一度発番する。
 - 戻せない file（版が無い、起点より前の版）を選んで、復元が成功したことになる。または、今の DB を失う。
 - 残す契約の test が、移されも書き直されもせずに消える。
 - 消した物の説明が、`docs/archive/` か新しい文書に残る。
@@ -71,7 +71,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | 棚卸しの完了（`biz/stocktake_service.rs`） | 数え直しと未計数が無く、基準日の後の初期在庫を選んであれば終えられる。売上を読み終えたかの確かめは、会計を在庫につなぐ L6 で新しく入れる |
 | 復元の後の採番（`mnt/restore.rs`・`db/instore_code_repo.rs`） | 待たない。控えの表に、読めた今の表の予約を足す（ぶつかれば控えが勝つ）。次の番号は、控え・今の表・読めた商品・欠けた品の番号の一番大きいほうから、いつも枝番 100・仲間番号 1,000 を進める（TD-1173）。読めないものは飛ばす。引き継ぐかの判定、発番待ちの error と検査、結果の `used_backup_allocation` は消す |
 | 復元した事実 | `restore_missing_products` は復元のたびに必ず書く（0 件なら空の配列）。この key が在ることを「復元した DB」の印と決め、43 と 71 に書く。商品 CSV の案内は、つなぐ PR がこれを読む |
-| 復元と確かめで開く file（`db/mod.rs`・`mnt/backup.rs`） | 復元で開くときは、起点の SQL の前に版 0 を断り、今の DB に戻す。確かめ（`inspect_backup`）は、版が起点より小さい file を読めない控えとして返す。使える控えかの判定・PC の外への写し・画面の確かめが、この 1 か所を通る。空の file から DB を作るのは起動だけ。22 の MNT-03-D11 の「復元への波及」を、この形に直す |
+| 復元と確かめで開く file（`db/mod.rs`・`mnt/backup.rs`） | 復元で開くときは、起点の SQL の前に、起点より小さい版（版の無い 0 と、負の版も）を全部断り、今の DB に戻す。確かめ（`inspect_backup`）は、版が起点より小さい file を読めない控えとして返す。使える控えかの判定・PC の外への写し・画面の確かめが、この 1 か所を通る。空の file から DB を作るのは起動だけ。22 の MNT-03-D11 の「復元への波及」を、この形に直す |
 | 番号の重なりの検査（`biz/instore_code.rs`） | 商品、予約、店内コード、JAN だけを見る。旧レジに入っている番号との重なりは見ない |
 | 商品の登録・変更・CSV | 「PLU 対象」と「在庫連動」を聞かず、CSV に旧い 2 列があっても読まない。売れた品の在庫を動かすかは、会計の行ごとに決める（L5・L6） |
 | 廃棄・仕入れ・詰め替えの取消 | 今と同じ。入出庫を無効にする関数を `db/inventory_repo.rs` に移す |
@@ -92,7 +92,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ### 文書
 
 - `docs/decision-log.md` に次の空き番号で決定を足す。中身は、待たずに消すこと、畳む条件、消した物を branch にだけ残すこと。
-- [Square の ADR](../adr/2026-12-18-square-register.md): L11・L12 と O4 の「外す L11」を消す。入口を開く L10 は残す。L2 の発番の部分、D13、「変更先の表」、「設計書の節の行き先」は、消した物に触れる文を消す。L6 に「売上を読み終えたかを完了の条件に入れる」を、L8 に「残る限界」の 3 つを書く。画面の入れ替えの A が先にこの文書を直すので、その版の上で直す。
+- [Square の ADR](../adr/2026-12-18-square-register.md): L11・L12 と O4 の「外す L11」を消す。入口を開く L10 は残す。L2 の発番の部分、D13、「変更先の表」、「設計書の節の行き先」は、消した物に触れる文を消す。L6 に「売上を読み終えたかを完了の条件に入れる」を、L8 に「残る限界」を書く。画面の入れ替えの A が先にこの文書を直すので、その版の上で直す。
 - 残す設計書の旧レジの節を消す: 10・20・21・22・26・30・31・35・36・38・40・42・43・44・65・70・71、`docs/db-design/` の残り、`docs/architecture/`、`DB_DESIGN.md`・`FUNCTION_DESIGN.md`・`ARCHITECTURE.md`、棚卸しの ADR、`docs/diagrams/`。「前は…だった」とは書かない。
 - 要件（`docs/spec/requirements.md` と `requirements-coverage.md` を一緒に直す）: 開発で足した REQ-906・907 は消し、対応表の「拡張の 2 件」の文も直す。REQ-104 の「PLU対象」の記述を消す。REQ-403・SP-402・SP-403 は原典の ID なので行を残し、`superseded` と新しい決定の番号だけにする。REQ-202・203・401・402・501・502・908 は店の仕事として残るので、`deferred` にして新しい担当（L3〜L7）を書く。
 - `docs/backlog.md` は、旧レジの語に当たる項目を 1 つずつ見て、旧レジだけの項目を消す。
@@ -111,13 +111,13 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | 順 | PR | Risk | 中身 |
 |---|---|---|---|
-| 1 | 古い文書 | R2 | `docs/archive/`・`docs/research/`・`docs/plans/test-matrices/` を消し、指す link を文字にする。`scripts/tests/codex-safe-wrappers.test.sh` が名指す file を替える |
+| 1 | 古い文書（済み。PR #433） | R2 | `docs/archive/`・`docs/research/`・`docs/plans/test-matrices/` を消した |
 | 2 | 計画を消せるようにする | R3 | `scripts/pr-gate.py` は、merge 済みの計画を `docs/archive/plans/` へ移すときしか `docs/plans/` から外せない。merge 済みなら消してよい形にする。[DEV_WORKFLOW](../DEV_WORKFLOW.md) の「merge の後も動かさない」も直す |
 | 3 | 終わった計画 | R2 | `docs/plans/` の merge 済みの packet を消す |
 | 4 | 画面の入れ替えの A | R3 | 別の計画（`docs/ui-port-plan`） |
 | 5 | この packet | R4 | commit は、設計書、旧レジ、返品・手で入れる売上・旧い集計、版を畳む、の順に読む。途中の commit で検査が通ることは求めない |
 
-- 1〜3 は code と無関係に、すぐ始められる。
+- 2・3 は code と無関係に、すぐ始められる。
 - 5 を 2 本に分ける案は採らない。先に code だけを消すと、必ず値の要る列に意味の無い値を書き続ける code と test を、一度書いてから消すことになる。
 
 **会計の芯（PR #427）は、これの後に入れるほうが小さい。** 先に消せば、芯の migration は起点の次の 1 本になる。芯が先に実装を終えたら待たせず、起点に芯の表を含める。
@@ -140,7 +140,7 @@ Rust の command は `src-tauri/` で流す。
 - AC5: `cargo slot test --lib numbering_req901` が全部 `ok`。復元の後の番号が T5〜T10 のとおりになり、すぐ発番できる。
 - AC6: `cargo slot test --lib restore` と `cargo slot test --lib base_version` が全部 `ok`。版の無い file と起点より前の版の控えを断り、今の DB の商品・記録・採番が残り、選んだ控えの file が byte 単位で同じ。起点より前の版の DB で起動すると、表・行・版・操作ログが変わらない（WAL の設定と取込みで、file の byte は変わりうる）。
 - AC7: `cargo slot test`・`cargo slot fmt --check`・`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`・`npm test`・`npm run build`、`bash scripts/doc-consistency-check.sh`、`generate_traceability -- --check`、`bash scripts/tests/run-workflow-tests.sh` が exit 0。
-- AC8: `git diff origin/main -- src-tauri` で消えた test を全部、PR に分けて書く。旧レジだけの file は file の単位で「旧レジだけ」と書く。「移す試験」の表の file と、残る file の test は 1 本ずつ、移した先か書き直した test の名前を書く。どちらでもないものは 0。
+- AC8: `git diff origin/main -- src-tauri` で消えた test を全部、PR に分けて書く。旧レジだけの file は file の単位で「旧レジだけ」と書く。ほかの file（「移す試験」の表の file と、残る file）は、消した test ごとに「契約も消える」か、移した先か書き直した test の名前を書く。どちらも書いていないものは 0。
 - AC9: `docs/archive/` に file が増えない。`python3` で ADR の `DOC_RE` を流し、「毎回読む所」の当たりが、残す理由を書いた行だけになる。
 - AC10: `rg -n "\b(23|24|25|28|29|32|33|34|37|41|45) §|function-design/(23|24|25|28|29|32|33|34|37|41|45)-" src-tauri -g '*.rs'` が何も出さない（34 の §19.8 が在れば、それだけ）。
 
@@ -153,11 +153,13 @@ Rust の command は `src-tauri/` で流す。
 - 延期した gap: 売上を読み終えたかの確かめ（L6）、最後に売れた日（L7）、下の「残る限界」。どれも店に配る版の前に閉じる。
 - 判定: ready。
 
-**残る限界（復元で読めない番号）**。失った PC の番号は、控えにも今の DB にも無ければ分からない。店の DB が無い間は害が無い。
+**残る限界**。失った PC の番号は、控えにも今の DB にも無ければ分からない。店の DB が無い間は害が無い。
 
 1. 同じ控えから 2 度始めると、控えの後の 1 個目から同じ番号になる。控えを 2 台目に戻して 1 品登録し、2 台目も失って 3 台目に同じ控えを戻したときに起きる。
 2. 控えの後に別の PC で足した色違いのうち、一部だけを番号入り CSV で入れ直すと、次に足す色が、入れ直していない色の値札の番号になる。
-3. 控えの後に別の PC で、仲間を 1,000 個より多く、または 1 つの仲間で枝番を 100 より多く出していると重なる。逆に、復元を 10 回ほど重ねると、前からある組の枝番（999 まで）を使い切り、新しい色を足せなくなる。
+3. 控えの後に別の PC で、発番か番号入り CSV の持込みで、飛ばした先の番号まで使っていると重なる。逆に、復元を 10 回ほど重ねると、前からある組の枝番（999 まで）を使い切り、新しい色を足せなくなる。
+
+次の計画（商品のキー）が番号の作り方ごと替えるまでの間は、復元で欠けた品の番号も、番号入り CSV で別の品に付けられ、欠けた品の頭 24 の元 JAN は、別の品の店内コードとして発番されうる。
 
 結果は、選んだ控えの日時を今と同じく返す。画面をつなぐ PR が、その日時より後に貼ったラベルのうち、登録に無い品のものを剥がす案内を出す。閉じるのは、番号の作り方を替える計画か、Square の品と照らす L8。
 
@@ -202,10 +204,10 @@ T1〜T3・T5〜T13 は試しで書き、通ることを見た。
 | T7 TD-108 | 読めた番号を別の品に出す | 結合（DB） | `test_restore_numbering_req901_starts_past_every_readable_number` | 大きい番号を持ち込んだ後や、採番の表だけ読めないときに、商品と欠けた品の番号を見ない |
 | T8 MNT-01-D14 | 貼ってある番号で登録し直せない | 結合（DB） | `test_restore_numbering_req901_keeps_readable_reservations_for_reregistration` | 今の表の予約を捨てる、ぶつかった予約で控えの品の番号を替える、負けた予約の準備の対応を残す |
 | T9 REQ-901 | 上限で復元が失敗する | 境界 | `test_restore_numbering_req901_skip_stops_at_limit` | 進めた値が表の CHECK を越える |
-| T10 D-188 | 限界を、無いものとして読む | 結合（DB） | `test_restore_limit_req901_same_backup_on_two_pcs_reissues_same_number` | 残る限界の 1 が変わったのに、文書が残る。結果が控えの日時を返さない |
+| T10 D-188 | 限界を、無いものとして読む | 結合（DB） | `test_restore_limit_req901_same_backup_on_two_pcs_reissues_same_number` | 残る限界の 1 が変わったのに、文書が残る。結果の日時が、控えの一覧の日時と違う |
 | T11 REQ-903 | 古い DB を書き変える | 結合（file） | `test_migration_req903_db_before_base_version_is_refused_without_writes` | WAL か DELETE の DB で、断る前に表を作る・行を変える |
 | T12 REQ-903 | 店に配った後に起点を直す | unit | `test_migration_req903_base_schema_is_pinned`・`test_migration_req903_base_version_is_above_every_folded_version` | 起点の SQL を 1 字変える、起点が 24 以下になる |
-| T13 REQ-901・903 | 戻せない控えで今の DB を失う | 結合（file） | `test_restore_req901_versionless_file_is_refused_and_current_db_survives`・`test_restore_req903_backup_before_base_version_is_refused` | 0 バイト・版の表なし・版の行なし・起点より前の版を通す。確かめの後の差替えを通す。今の DB に戻らない |
+| T13 REQ-901・903 | 戻せない控えで今の DB を失う | 結合（file） | `test_restore_req901_versionless_file_is_refused_and_current_db_survives`・`test_restore_req903_backup_before_base_version_is_refused` | 0 バイト・版の表なし・版の行なし・負の版・起点より前の版を通す。確かめの後の差替えを通す。今の DB に戻らない |
 | T14 MNT-03-D26 | 移行の前の控えの試験が空になる | 結合（file） | 今ある `test_startup_req903_d26_*` を、合成の移行 1 本で流す | 起点の後の移行の前に控えを作らない。古い版で控えを作る |
 | T15 D-163 | 取消が効かない、よその記録を消す | 結合（DB） | 取消と履歴の test の書き直しと、下の表の取消の 2 本 | 取り消した記録の入出庫が在庫に残る、対象の外の記録を無効にする |
 
@@ -219,7 +221,7 @@ T1〜T3・T5〜T13 は試しで書き、通ることを見た。
 | `biz/csv_import_service/tests/cross_feature_tests.rs` | `test_cross_feature_req205_count_then_movement_is_kept`（数えた後の仕入れ・廃棄を、完了が打ち消さない） |
 | `db/sales_repo.rs` | `test_void_movements_req401_by_reference`・`…_no_movement_type_filter`（対象の記録だけを無効にする） |
 
-実装の後、次を 1 つずつ入れて、上の test が落ちることを見てから戻す: 進める幅を 0 にする。読めた商品の番号を見ない。今の表の予約を捨てる。上限で止めない。復元で版 0 を通す。確かめの下限を外す。版の断りを表を作った後に置く。完了の条件から未計数を外す。同じ日の入出庫を「入っていない」と決める。取消で入出庫を無効にしない。
+実装の後、次を 1 つずつ入れて、上の test が落ちることを見てから戻す: 進める幅を 0 にする。読めた商品の番号を見ない。今の表の予約を捨てる。上限で止めない。復元で開くときの下限を外す。確かめの下限を外す。版の断りを表を作った後に置く。完了の条件から未計数を外す。同じ日の入出庫を「入っていない」と決める。取消で入出庫を無効にしない。
 
 ## Recovery
 
