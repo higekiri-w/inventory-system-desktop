@@ -8,7 +8,7 @@ Read:
 - `AGENTS.md`
 - `docs/DEV_WORKFLOW.md`
 - `docs/ARCHITECTURE.md`
-- `docs/SCREEN_DESIGN.md`
+- `docs/UI_TECH_STACK.md` and `src/ui/check/` (the mock and its checks; D-200)
 - `docs/FUNCTION_DESIGN.md` if UI behavior depends on a command contract
 
 ### Tauri command layer

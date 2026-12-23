@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn test_create_receiving_req201_slip_date_and_wholesaler() {
-        // REQ-201 / 31 §12.3・§12.8 / 61 UI-02-D20・UI-02-D8 / D-178（Test Plan T5）
+        // REQ-201 / 31 §12.3・§12.8 / D-178（Test Plan T5）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "RCV-SLIP", 0);
         let wholesaler_id = crate::biz::product_service::create_wholesaler(&conn, "問屋 A", None)

@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn test_restore_kinds_req700_carry_error_id() {
-        // REQ-700 / CMD-ERR-D1 / 68 §68.7: restore 3 kind は相関 ID を持つ。
+        // REQ-700 / CMD-ERR-D1 / 40 §5.3: restore 3 kind は相関 ID を持つ。
         let errors = [
             CmdError::restore_failed_recovered("recovered"),
             CmdError::restore_failed_unrecoverable("fatal", "fatal detail"),

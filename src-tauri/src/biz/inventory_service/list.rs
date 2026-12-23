@@ -507,7 +507,7 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
 
 /// movement の reference から元業務記録の表示情報を解決する。
 ///
-/// 65-inventory-record-traceability.md TRACE-D2 / §65.3 / §65.8.2
+/// 65-inventory-record-traceability.md TRACE-D2 / §65.7.1
 pub(crate) fn resolve_movement_source(
     reference_type: &Option<ReferenceType>,
     reference_id: &Option<i64>,

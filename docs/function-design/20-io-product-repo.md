@@ -648,11 +648,11 @@ struct OperationLog {
 6. `start_date` / `end_date` が両方 `None` の場合は既存動作（フィルタなし）を完全維持する。既存呼び出し元・既存テストへの影響はない。
 7. `PaginatedResult<OperationLog>` を返す
 
-**設計判断（UI-11c-D2）**: 本関数は JST暦日の inclusive/exclusive 境界（end は翌日00:00:00未満）を採用する。操作ログは監査用途のため保存の時刻の境界の厳密さを優先する（詳細: [74-ui-operation-logs.md](../function-design/74-ui-operation-logs.md) §74.4.3、`docs/decision-log.md` D-037）。在庫変動の履歴は D-118 の b2 で保存の時刻でなく業務日（`YYYY-MM-DD`）の両端を含む比べに変わった（[44](44-cmd-inventory.md) の `list_movements`）。
+**設計判断（UI-11c-D2）**: 本関数は JST暦日の inclusive/exclusive 境界（end は翌日00:00:00未満）を採用する。操作ログは監査用途のため保存の時刻の境界の厳密さを優先する（`docs/decision-log.md` D-037）。在庫変動の履歴は D-118 の b2 で保存の時刻でなく業務日（`YYYY-MM-DD`）の両端を含む比べに変わった（[44](44-cmd-inventory.md) の `list_movements`）。
 
 #### find_distinct_operation_types（新規、UI-11c-D4）
 
-**関数要求**: 保持中の operation_logs 全体から distinct な operation_type を返す。現在ページや現在の filter 済み結果からの生成を避け、フィルタ選択肢の完全なソースにする（[74-ui-operation-logs.md](../function-design/74-ui-operation-logs.md) §74.5）。
+**関数要求**: 保持中の operation_logs 全体から distinct な operation_type を返す。現在ページや現在の filter 済み結果からの生成を避け、フィルタ選択肢の完全なソースにする（[43](43-cmd-settings-log.md) §43.5.1）。
 
 **シグネチャ**:
 ```
@@ -831,7 +831,7 @@ fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64, department_id: O
 
 **処理ステップ**:
 1. WHERE句構築: department_id → p.department_id = ?、counted_only=true → 明細を参照する計数がある、counted_only=false → 無い（「計数済み」の定義。35）
-2. COUNT + LIMIT/OFFSET のページングパターン
+2. COUNT + LIMIT/OFFSET のページングパターン。並びは明細 ID の昇順（`ORDER BY si.id ASC`）
 
 #### find_stocktake_item_with_parent_status
 
@@ -845,6 +845,32 @@ fn find_stocktake_item_with_parent_status(conn: &DbConnection, item_id: i64) -> 
 **処理ステップ**:
 1. SELECT si.*, st.status FROM stocktake_items si INNER JOIN stocktakes st ON si.stocktake_id = st.id WHERE si.id = ?
 2. 結果なし → Ok(None)、あり → Ok(Some((item, status)))
+
+#### find_stocktake_item_by_code
+
+**関数要求**: 商品コードか JAN で棚卸しの明細を 1 件引く
+
+**シグネチャ**:
+```
+fn find_stocktake_item_by_code(conn: &DbConnection, stocktake_id: i64, code: &str) -> Result<Option<StocktakeItemRow>, DbError>
+```
+
+**処理ステップ**:
+1. 指定の棚卸しの明細から、`si.product_code = code` か `p.jan_code = code`（どちらも完全一致）の行を `ORDER BY si.id ASC LIMIT 1` で取る。同じ番号の明細が 2 件以上なら、id のいちばん小さい 1 件になる
+2. 結果なし → Ok(None)
+
+#### find_last_completed_stocktake
+
+**関数要求**: 前回の棚卸し（最後に完了した 1 件）の id・完了の日時・評価額を取得する（UI-10-D5）
+
+**シグネチャ**:
+```
+fn find_last_completed_stocktake(conn: &DbConnection) -> Result<Option<LastStocktakeSummary>, DbError>
+```
+
+**処理ステップ**:
+1. SELECT id, completed_at, total_cost FROM stocktakes WHERE status = 'completed' ORDER BY completed_at DESC, id DESC LIMIT 1
+2. 結果なし → Ok(None)。完了の処理が completed_at と total_cost を同じ UPDATE で書くので、完了した行の 2 つの列は空にならない
 
 #### update_stocktake_item_count
 
@@ -958,7 +984,7 @@ fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow>, D
 
 #### get_stocktake_record_detail
 
-**関数要求**: 棚卸し記録詳細（ヘッダ、明細、完了の時点のカーソル）を取得する。棚卸し詳細画面（`/stocktake/records/$stocktakeId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 / §65.5 / §65.10 slice 4c）用。補正の movement は読まない
+**関数要求**: 棚卸し記録詳細（ヘッダ、明細、完了の時点のカーソル）を取得する。棚卸し詳細画面（`/stocktake/records/$stocktakeId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）用。補正の movement は読まない
 
 **シグネチャ**:
 ```

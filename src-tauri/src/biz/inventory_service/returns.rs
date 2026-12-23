@@ -236,7 +236,7 @@ pub fn create_return(
     // fingerprint（リクエストフィールドのみ使用、DB参照不要）
     let fingerprint = compute_return_fingerprint(&req);
 
-    // 冪等性チェック（バリデーションより先に実行）
+    // 冪等性チェック（DB を見る検証より先に実行）
     if let Some((existing_id, existing_fp)) =
         return_repo::find_return_by_idempotency_key(conn, &normalized_key)?
     {
@@ -1029,7 +1029,7 @@ mod tests {
 
     #[test]
     fn test_create_return_req202_rejects_return_with_out_direction() {
-        // REQ-202 / UI-03-D6: 返品は戻り(in)のみ。渡し(out)を含む返品はBIZで拒否する
+        // REQ-202 / 31 §12.4 手順 0: 返品は戻り(in)のみ。渡し(out)を含む返品はBIZで拒否する
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "RTN-012", 10);
 
@@ -1041,7 +1041,7 @@ mod tests {
 
     #[test]
     fn test_create_return_req202_rejects_exchange_missing_in_or_out() {
-        // REQ-202 / UI-03-D7: 交換は戻り(in)と渡し(out)の両方が必要
+        // REQ-202 / 31 §12.4 手順 0: 交換は戻り(in)と渡し(out)の両方が必要
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "RTN-013", 10);
         create_test_product(&conn, "RTN-014", 10);
@@ -1063,7 +1063,7 @@ mod tests {
 
     #[test]
     fn test_create_return_req202_rejects_invalid_replay_before_idempotency_return() {
-        // REQ-202 / UI-03-D6: 過去に存在し得る不正レコードも replay で許可しない
+        // REQ-202 / 31 §12.4 手順 0: 過去に存在し得る不正レコードも replay で許可しない
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "RTN-015", 10);
 

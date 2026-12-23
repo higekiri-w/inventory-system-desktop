@@ -17,9 +17,7 @@
 - §9 第4段階完了 — POS 連携（v0.4.0-pos-integration）
 - §10 第5段階完了 — レポート + 棚卸し + 一括インポート + CMD 層（v0.5.0）
 - §11 第6段階完了 — 保守 + 仕上げ + CMD-02〜06 補完（v0.6.0）
-- §12 第7段階 — Phase 1 UI 基盤構築（進行中）
-- §13 第8段階 — Phase 2 毎日使う 5 画面（完了 / `v0.8.0-ui-daily` tag 済み）
-- §14 Phase 3 / Phase 4（画面は実装済み。計画の記録）
+- §12 画面
 - §A.1 退役記録: Docker 完結方針（2026-03-31 採用 → 2026-04-03 退役）
 
 ---
@@ -46,7 +44,7 @@ Windows 11 Home
 | ツール | バージョン | 用途 |
 |---|---|---|
 | Rust | 1.83+ stable | Tauri バックエンド + scripts |
-| Node.js | 24.18.0（`.node-version` が正本） | フロントエンド（React 19 + Vite + TanStack） |
+| Node.js | 24.18.0（`.node-version` が正本） | フロントエンド（React 19 + Vite） |
 | npm | 12.0.2（D-066 で採用。Node 24 同梱の 11 系から名指し更新） | 依存管理 + lefthook。`allowScripts` / `--allow-git` / `--allow-remote` 既定 off が D-030 の `.npmrc` ガードと併用される |
 | ripgrep (`rg`) | apt 経由 | docs / Rust test traceability などの静的チェック |
 | WebView2 Runtime | Windows 11 同梱 | Tauri Windows 描画 |
@@ -105,7 +103,7 @@ push 前に以下を `scripts/pre-push.sh` の順に実行し、いずれか失�
 - ③ `./scripts/doc-consistency-check.sh`（設計書整合 19 項目）
 - ④ `./scripts/check-env-safety.sh`（環境変数の名前・本番の禁止設定・個人用ファイルの除外、UI_TECH_STACK §6.9 準拠）
 - ⑤ Rust / frontend test / function design / requirements 変更時の traceability check（[文書差分では設計との突合も実行](ci.md#classifier-contract)）
-- ⑥ frontend 変更時の `npm run generate:routes` / `npm run typecheck` / `npm run lint`
+- ⑥ frontend 変更時の `npm run typecheck` / `npm run lint`
 
 pre-push は push 増分の L0 gate であり、PR 全差分の merge evidence ではない。push ごとに走る Draft の hosted の run が `Merge gate` を出し、Ready で回し直さず同じ head の run を merge の CI 根拠にする（D-145 (9)）。手元で全 gate を回したいときだけ `bash scripts/local-ci.sh full`（任意）を使う。
 
@@ -241,8 +239,6 @@ cargo install tauri-cli --version "^2"
 - [x] プロジェクトディレクトリで `cargo tauri dev` → GUI ウィンドウが表示される
 - [x] Claude Code の作業ディレクトリは WSL2 上の `/home/alice/projects/inventory-system-desktop` に固定（プロジェクト外保存禁止。repo 固有の成果物は作業 checkout に保持する: CLAUDE.md「再開とmemory」）
 
-> fresh checkout / 環境再構築（`npm ci --ignore-scripts`）直後は、frontend gate（typecheck / lint / test）実行前に `npm run generate:routes` を明示実行する。`.npmrc` の `ignore-scripts=true` が `pretypecheck` / `prelint` / `pretest` の `tsr generate` 実行を抑止するため、routeTree 未生成のままだと typecheck / lint が fail する（2026-08-26 実測）。
-
 ### 4.6 Windows native の開発環境（日本語入力の L3 と MSI の build）
 
 Tauri 2 on Linux の IME 制約（§1.4）のため、日本語入力を伴う L3 と MSI の build は、開発用の Windows の native の clone で行う。MSI の作り方と店への配布は [msi-distribution-runbook.md](msi-distribution-runbook.md)。店の PC の手順はこの節の対象外。
@@ -355,7 +351,7 @@ inventory-system/
 
 ### 5.3 現状のディレクトリ構成（拡張後）
 
-ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-tauri/src/{db,biz,cmd,mnt}` および `src/{components,routes,lib,config,features}` 等に拡張済み。詳細は [ARCHITECTURE.md](ARCHITECTURE.md) §1〜§2 を参照。
+ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-tauri/src/{db,biz,cmd,mnt}` に拡張済み。画面は `src/ui/`。詳細は [ARCHITECTURE.md](ARCHITECTURE.md) §1〜§2 を参照。
 
 ---
 
@@ -465,126 +461,9 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 
 ---
 
-## 12. 第7段階 — Phase 1 UI 基盤構築（進行中）
+## 12. 画面
 
-**実装範囲**: Tailwind CSS 4 + shadcn/ui + TanStack Router + tauri-specta + invoke ラッパ + .env 構成 + デモデータ seed
-**入力ドキュメント**: [UI_TECH_STACK.md](UI_TECH_STACK.md) §1〜§7 / [SCREEN_DESIGN.md](SCREEN_DESIGN.md) §1〜§6
-**主要 PR**: PR #41 (UI_TECH_STACK 策定 + UI-00/UI-13 追加) / PR #42 (Tailwind + shadcn/ui + Preflight) / Phase B-1 PR #44/#45/#46 (フロント CI 品質基盤) / PR #48 (7-5c invoke ラッパ ADR-004、`c5f3786`) / PR #50 (UI-12 共通レイアウト、`d512d01`) / PR #52 (7-9 + 7-10、`0ed76ca`)
-
-### 12.1 P0 着手前判定事項（完了）
-
-- [x] 7-1 Tailwind CSS 4 導入（`@tailwindcss/vite` プラグイン方式、`src/styles/globals.css` に @theme 定義、stone palette + warm tones、commit `9747545`）
-- [x] 7-2 shadcn/ui 初期化（`components.json` + `src/lib/utils.ts` + 18 コンポーネント導入: Button / Input / Label / Dialog / AlertDialog / DropdownMenu / Select / Checkbox / RadioGroup / Tabs / Card / Table / Sonner（Toast）/ Form / Badge / Skeleton / Separator / ScrollArea、commit `abf587c`）
-- [x] 7-2.5 Task 0 Preflight（4/4 項目: WSL2 + Tauri GUI 動作 / pre-push hook 挙動 / React 19 + TanStack Router peer dep / doc-consistency-check.sh の docs/research/ 許容、commit `f0cab79`）
-- [x] 7-4 P0 ルーティング — TanStack Router v1.168.23 採用（ADR-001、commit `2bd4876`、比較 spike: spike/router-tanstack `5f66acd` / spike/router-react-router `3324891` を remote 保持）
-- [x] 7-5a P0 invoke 型定義方式 — tauri-specta v2.0.0-rc.24 採用（ADR-002、commit `6e892e2`、search_products + get_product の 2 コマンドに適用済、残 43 commands は Phase 2 以降で段階展開）
-- [x] 7-5b P0 TanStack Query キャッシュ戦略表 — Phase 1 確定値採用（ADR-003、commit `8d54c3c`、UI_TECH_STACK §2.5 に補強 6 項目）
-
-### 12.2 UI 基盤実装（完了）
-
-- [x] 7-3 UI-12 共通レイアウト — PR #50 マージ完了（`d512d01`、squash）。関数設計 + 実装 + 設計書同期を 1 PR 統合（UI 関数設計テンプレ 2 段階化を初導入、業務ロジックなし版）。サイドバー（4 エリア × 19 項目）+ メイン 2 カラム + ウィンドウタイトル動的更新（`useRouterState` + Tauri `getCurrentWindow().setTitle()` 併用、`core:window:allow-set-title` capability）。Codex Round 1 P2 1 件対応 + Round 2 全 0 マージ可能判定
-- [x] 7-5c invoke ラッパ C 案 — PR #48 マージ完了（`c5f3786`、squash）。`src/lib/invoke.ts` 薄ラッパ + `InvokeError` Error 派生クラス + `unwrapResult` / `src/lib/invoke-fallback.ts` `FallbackCommand` literal union（撤去リスト兼用、初期値 `never`）+ `typedInvoke` / `scripts/check-typedinvoke-count.sh` 件数監視 + eslint 境界ルール（barrel 経由抜け道対策込み）+ Phase 1 toy command `greet` 削除 + index route を `search_products` demo に差し替え。Codex Round 1 P2 × 2 + P3 × 1 対応 + Round 2 全 0 判定。撤去期限 = `v0.8.0-ui-daily` タグ gate。設計根拠: ADR-004。Phase 2 closeout で fallback 実体・件数 CI・eslint 境界ルールは撤去済み
-- [x] 7-9 P1 デモデータ seed — PR #52 commit `814dc86`。`src-tauri/src/bin/seed_demo_data.rs` + `src/seed_demo.rs` で 6 部門 × uniform 100 商品 / suppliers 5 / sale_records 300 / inventory_movements 400、`StdRng::seed_from_u64(42)` で決定的、冪等 `ON CONFLICT DO NOTHING` + `--reset` flag、integration test 5 本
-- [x] 7-10 P1 環境変数・.env 構成 — PR #52 commit 3-5。[UI_TECH_STACK.md §6.9](UI_TECH_STACK.md) 設計原則新設 + .env ファイル 4 本（.env.example / .env.{development,test,production}）+ `src/vite-env.d.ts` 拡張 + `src/lib/env.ts` + `scripts/check-env-safety.sh` + CI frontend job step + pre-push ④ section。第三者レビュー P1 3 件反映（bypass 経路狭め / subfolder + 大文字対応 / 静的検査限界明示 + keyring 導線）
-
-### 12.3 Phase 1 follow-up
-
-- [x] 7-6 Storybook 導入判断 — **不採用で確定（D-068、2026-08-12）**。コンポーネント 41 個でトリガー条件（10 超）は満たすが、1人運用で閲覧者不在 + RTL / mutation / L3 の品質三段が成立済み + D-030 下の大型 devDep 追加が便益に見合わないため導入しない
-- [x] 7-7a Vitest 初期化 — PR #64 (`2b30f43`) で `vitest` / `@testing-library/react` / `user-event` / CI integration 完了
-- [ ] 7-7b `@axe-core/react` or hooks accessibility coverage 組込み
-- [x] 7-8a P1 Error Boundary 戦略文書化・実装 — UI_TECH_STACK §6.10。router 既定 fallback + root 全画面 fallback の 2 層と共通回復 UI を UI 安全網 batch で適用
-- [ ] 7-8b 横断 UI 要素標準化 — Toast / Dialog / EmptyState / ErrorState のテンプレート実装
-- [x] 7-8c P1 unsaved changes ガード — `useUnsavedChangesWarning` hook + `isDirty` 連動を対象 6 画面へ適用し、全 Page 分類 sweep を追加
-- [x] 7-11 P1 AI/UI 開発 workflow 文書化 — PR #72 (`022b8ae`) で `docs/DEV_WORKFLOW.md` / `docs/code_review.md` / repo-local Skills に統合
-- [ ] git tag: `v0.7.0-ui-foundation`（必要なら履歴 tag として扱う。Phase 2 completion gate ではない）
-
-### 12.4 Phase B-1 全体クローズ（フロント CI 品質基盤、完了）
-
-- [x] PR #44 Prettier + editorconfig
-- [x] PR #45 ESLint 9 flat config + typescript-eslint strict-type-checked + typecheck 独立化
-- [x] PR #46 lefthook pre-commit + CI frontend ジョブ拡張 + npm audit warn-only
-
-> 申し送り Backlog: `tsr.config.*` 一本化 / npm audit 残件 / CI frontend job 名と branch protection rule の整合（Node runtime の一本化は Node 24 toolchain alignment change で対応、[Plans.md](../Plans.md) 参照）
-
----
-
-## 13. 第8段階 — Phase 2 毎日使う 5 画面（完了 / `v0.8.0-ui-daily` tag 済み）
-
-**実装範囲**: UI-00 ホーム / UI-07 CSV 取込み / UI-09a 日次売上 / UI-06a 在庫照会 / UI-09b 月次売上
-**入力ドキュメント**: [SCREEN_DESIGN.md](SCREEN_DESIGN.md) 「毎日使う 5 画面」 / [UI_TECH_STACK.md §7.2](UI_TECH_STACK.md) 後続フェーズ判定事項
-**UI-00 ホーム画面**: PR #56 squash merge `e6da3d8` 完了 2026-05-09
-
-### 13.1 着手前条件
-
-- [x] PR-B（DEV_SETUP_CHECKLIST.md 書き直し）マージ完了 — Phase 2 着手の gate（PR #54、merge commit `5b4316f`、2026-05-08）
-- [x] Phase 2 着手時の Windows native ビルド移行 — §1.4 + memory `tauri2-linux-ime-limitation.md`。PR #56（UI-00、squash merge `e6da3d8`、2026-05-09）で実施完了。Tooltip fix 2 件（`7e82176` TooltipProvider wrap / `56852f5` aria-disabled パターン）は Windows native 実機検証で発見した bug を fix
-- [x] Phase 2 着手前の specta 化対象 commands 精査 — `get_daily_sales` / `list_low_stock` / `list_plu_dirty` / `list_csv_imports` を PR #56 commit `2c1ac37` で specta 化完了 + bindings.ts 再生成（ADR-004）
-
-### 13.2 5 画面実装タスク
-
-- [x] 8-1 UI-00 ホーム画面（REQ-301/302, SP-102-07）— PR #56 (`e6da3d8`)
-- [x] 8-2 UI-07 CSV 取込み（REQ-401）— PR #62 (`b8db619`)
-  - [x] 8-2a 着手時判定: CSV 取込みフローの状態管理 — `useReducer + discriminated union` 採用（[UI_TECH_STACK §7.2](UI_TECH_STACK.md)）
-  - [x] 8-2b 着手時判定: IPC ストリーミング（Tauri channel）採否 — Phase 2 では不採用（[UI_TECH_STACK §7.2](UI_TECH_STACK.md)）
-- [x] 8-3 UI-09a 日次売上レポート（REQ-501）— PR #65 (`8c2be51`)
-- [x] 8-4 UI-06a 在庫照会（REQ-301/302/303 統合）— PR #67 (`cf89082`) + 高視認性 follow-up PR #74 (`ae0c68f`)
-- [x] 8-5 UI-09b 月次売上レポート（REQ-502）— PR #66 (`caf7d57`) + seed / card overflow follow-up PR #70 (`aeeee2a`)
-
-### 13.3 Phase 2 完了時の追加実装 / 判定
-
-- [x] 8-6 ショートカット一覧ダイアログ（Ctrl+/ 対応、グローバル + 画面固有）— PR #58 (`452fe0a`)
-- [x] 8-7 ファイルエクスポート後 UX 共通化（成功通知 + エラー処理）— UI-09a/b で `useExportFile` 共通化済み
-- [x] 8-0 利用者デモ（必須 gate）: 5 画面を実機で触ってもらい操作フロー合意を確認済み。商品コードは小さいが、他の視認性問題はなし。商品コード readability は表示スケール option follow-up PR #77 で対応済み
-- [x] 8-9 Phase 2 完了時判定事項:
-  - [x] E2E テスト範囲: Phase 2 tag gate では C（見送り）を採用。Vitest + React Testing Library と Windows native H-6 で代替し、smoke E2E は Phase 3 / Phase 4 の横断 regression 状況で再評価
-  - [x] 視覚回帰テスト採否: Phase 2 tag gate では見送り。display-scale option は PR #77 で導入済みだが visual regression gate は追加しない。Storybook / E2E / Phase 3 以降の画面横断 regression 状況で再評価
-- [x] git tag: `v0.8.0-ui-daily`（PR #75 closeout merge `f44f99a` に作成・push 済み。typedInvoke 段階撤去は完了済み = `invoke-fallback.ts` 削除 + 件数 CI / eslint ルール撤去）
-
----
-
-## 14. Phase 3 / Phase 4（画面は実装済み。計画の記録）
-
-> **状態**: Phase 3・4 の画面は実装済み（[SCREEN_DESIGN](SCREEN_DESIGN.md) の画面一覧、`src/routes/`）。下の check の表は着手前の計画の記録で、印は更新していない。v1.0 の release は自動在庫連動の完成まで待つ（D-070）ので、完了と書かない。tag は public repo に無い（[履歴境界](PROJECT_HANDOFF.md#履歴境界public-snapshot)）。
-
-### 14.1 第9段階 — Phase 3 商品管理 + 入出庫画面
-
-**着手前判定**: Phase 2 8-9 では E2E / 視覚回帰を tag gate にしない判断で通過済み（[UI_TECH_STACK §7.2](UI_TECH_STACK.md)）。display-scale option は PR #77 で導入済み。Phase 3 / Phase 4 着手時は、画面横断 regression の状況を踏まえて smoke E2E / visual regression を再評価する。
-
-- [ ] 9-1 UI-01a 商品検索・一覧（REQ-103）
-- [ ] 9-2 UI-01b 商品登録・編集（REQ-101, 102）
-- [ ] 9-3 UI-01c 商品一括インポート（REQ-104）
-- [ ] 9-4 UI-02 入庫記録（REQ-201）
-- [ ] 9-5 UI-03 返品・交換（REQ-202）
-- [ ] 9-6 UI-04 手動販売出庫（REQ-203）
-- [ ] 9-7 UI-05 廃棄・破損（REQ-204）
-- [ ] git tag: `v0.9.0-ui-product-inventory`
-
-### 14.2 第10段階 — Phase 4 在庫特殊 + システム管理
-
-**着手前判定**: Q40（障害時の対応）の具体化を UI-13 整合性検証画面とエラーバウンダリ実装と合わせて確定（[Plans.md](../Plans.md) Backlog 参照）。
-
-- [x] 10-1 UI-06b 在庫少一覧（REQ-302 個別）: D-047 により本行の独立画面実装タスクとしては解消。`/stock/low` は作らず UI-06a `status=low_stock` フィルタへの deep-link で対応する。サイドバー nav 変更（`navigation.ts` の `search`/`activeMatch` field）は Public PR #9（squash merge `70dc4d1`）で実装済み
-- [ ] 10-2 UI-06c 在庫変動履歴（REQ-303）
-- [ ] 10-3 UI-08 PLU 書出し（REQ-402）
-  - [ ] 10-3a 実機動作確認（CV17 `.txt` 取込み → PCツールSD書込み → SR-S4000設定読み → レジ呼出し）
-- [ ] 10-4 UI-10 棚卸し（REQ-205、中断再開 UI が特殊）
-  - [ ] 10-4a 着手時判定: IPC ストリーミング（Tauri channel）採否 — 長時間処理の進捗通知方式（[UI_TECH_STACK §7.2](UI_TECH_STACK.md)）
-- [ ] 10-5a UI-11a 閾値設定画面
-- [ ] 10-5b UI-11b バックアップ画面
-- [ ] 10-5c UI-11c 操作ログ画面
-- [ ] 10-6 UI-13 在庫整合性検証画面（REQ-904、BIZ-07 との連携。REQ-403 POS 部門別売上照合は別 deferred task）
-- [ ] git tag: `v1.0.0`
-
-### 14.3 後続フェーズの追加判定事項
-
-Phase 2〜4 の着手 / 完了タイミングで再評価する判定事項は [UI_TECH_STACK.md §7.2](UI_TECH_STACK.md) に集約。本書ではトリガーのみ列挙する。
-
-| トリガー | 判定対象 | 詳細 |
-|---|---|---|
-| UI-07 着手時（8-2a/b） | CSV 取込みフロー状態管理 + IPC ストリーミング採否 | [UI_TECH_STACK §7.2](UI_TECH_STACK.md) |
-| Phase 2 完了時（8-9） | E2E テスト範囲 / 視覚回帰テスト採否 | [UI_TECH_STACK §7.2](UI_TECH_STACK.md) |
-| UI-10 着手時（10-4a） | IPC ストリーミング採否（棚卸し長時間処理） | [UI_TECH_STACK §7.2](UI_TECH_STACK.md) |
-| 各 Phase 末（継続） | UI デザイン哲学探索の再訪 | [UI_TECH_STACK §7.3](UI_TECH_STACK.md) |
+下絵 45 から移した画面を、組ごとに本物のデータへつないでいる途中（[D-200](decision-log.md)）。画面だけを見るなら `npm run dev`、アプリの窓で見るなら `npm run tauri dev`。どちらも見本のデータで動く。配布の build（`npm run tauri build`）は、全部の組をつなぐまで止まる。技術は [UI_TECH_STACK.md](UI_TECH_STACK.md)。
 
 ---
 

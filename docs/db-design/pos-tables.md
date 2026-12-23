@@ -240,7 +240,7 @@ Z005由来の部門別売上を保存する。日次・月次レポートの部�
 
 ## SD の一括取込みと EJ の控えの契約（D-121）
 
-EJ の記録の文をレシートの控えとして持つ表（BIZ-08-D9、[37 §37.11](../function-design/37-biz-daily-report-import-service.md)）。migration は v14（[22 §22](../function-design/22-mnt-migration.md)、MNT-03-D23。`src-tauri/src/db/schema_v14.rs`）。保存は (A-1) の runtime で、控えの閲覧（UI-09c、[80](../function-design/80-ui-ej-receipts.md)）は (A-2) の runtime で実装した。`sale_records`・`inventory_movements`・日報の表と結ばない（EJ は在庫と売上の集計に使わない。ADR SPEC-STK-CNT-D11）。原価の列を持たないので、原価の lane の vB の起点の検査（[22 §16](../function-design/22-mnt-migration.md)）の対象の表にならない。DB の 1 file に入るので backup・restore の対象になる。
+EJ の記録の文をレシートの控えとして持つ表（BIZ-08-D9、[37 §37.11](../function-design/37-biz-daily-report-import-service.md)）。migration は v14（[22 §22](../function-design/22-mnt-migration.md)、MNT-03-D23。`src-tauri/src/db/schema_v14.rs`）。保存は (A-1) の runtime で、控えの閲覧（UI-09c）は (A-2) の runtime で実装した。`sale_records`・`inventory_movements`・日報の表と結ばない（EJ は在庫と売上の集計に使わない。ADR SPEC-STK-CNT-D11）。原価の列を持たないので、原価の lane の vB の起点の検査（[22 §16](../function-design/22-mnt-migration.md)）の対象の表にならない。DB の 1 file に入るので backup・restore の対象になる。
 
 ### ej_records カラム定義
 

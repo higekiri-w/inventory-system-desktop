@@ -72,7 +72,7 @@ fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<Co
 ```
 
 - `list_receiving_drafts`（view は active〈入力中と確定待ち〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定待ちは `pending`、確定済みは `committed_request` に保存した元の確定要求を返す。対象 ID・版・キー・保存時の入力を含む照合値と、確定済みでは入庫記録 ID の一致を確かめる。読込み不能を0件にしない。既存行の `auto_numbers` は自動選択した番号の集合。旧版で未記録なら空とする。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
-- `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は [61 §61.5](61-ui-receiving.md) のヘッダ（伝票日の追従を含む）、行ID、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
+- `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は、届いた日（既定は今日）・伝票の日付（任意。直すまでは空のままで、届いた日に合わせて動く）・問屋・取引先・備考（3 つとも任意）、行ID、商品名、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
 - `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合を受ける。未完成の入力や別の版の確定を拒否する。商品の割当は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、確定待ちと確定済みの照合は [31](31-biz-inventory-service.md) に従う。
 - 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定待ちなら元の `DraftCommit`（ID・版・キー・確認集合）、確定済みなら `CommittedReceipt`（入庫結果・割当）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
 - [40](40-cmd-product.md) と共通で不正入力は validation、異なる版や再送の不一致は idempotency_conflict、DB 障害は internal に変換する。既存の業務エラーの区別を保つ。読取不能や想定外の応答を確定失敗と断定しない。
@@ -711,7 +711,7 @@ struct DisposalRecordDetailItem {
 
 ### 23.7a CMD-13: 振替（詰め替え・切り分け）コマンド群（D-143）
 
-BIZ は [31](31-biz-inventory-service.md) §12.6b、IO は [21](21-io-inventory-repo.md) §10.5a、画面は [79](79-ui-stock-transfer.md)。一覧の command は作らない: 作成の画面の「最近の振替」と入出庫履歴は `list_inventory_records`（§23.7）に `record_type: "transfer_record"` を渡して読む（§23.7 の `list_inventory_records` の受ける種別に `transfer_record` がある）。
+BIZ は [31](31-biz-inventory-service.md) §12.6b、IO は [21](21-io-inventory-repo.md) §10.5a、画面は 79。一覧の command は作らない: 作成の画面の「最近の振替」と入出庫履歴は `list_inventory_records`（§23.7）に `record_type: "transfer_record"` を渡して読む（§23.7 の `list_inventory_records` の受ける種別に `transfer_record` がある）。
 
 #### create_transfer
 
@@ -805,6 +805,8 @@ fn cancel_inventory_record(
 
 #### get_stock_detail
 
+> 対応仕様: REQ-301
+
 **関数要求**: 商品の在庫詳細情報を取得する（最終入庫日・最終販売日を含む）
 
 **シグネチャ（Tauriコマンド）**:
@@ -863,6 +865,8 @@ struct StockDetail {
 ---
 
 #### list_low_stock
+
+> 対応仕様: REQ-302
 
 **関数要求**: 在庫が閾値以下の商品を一覧取得する。数量の種類（個数・長さ）ごとに異なる閾値を適用する
 
@@ -983,7 +987,7 @@ struct MovementSourceLink {
 }
 ```
 
-- 出力: `kind` は generated literal union（D-061）。`settlement_no` は Z004 の movement の精算回数と、fresh な計数の保存の時点の精算回数（無ければ None）で、ほかは None（画面が「日付」の列に「（精算 {n}）」を付けるのは Z004 の movement の行だけで、fresh な計数の `settlement_no` は並びの鍵にだけ使う。[66](66-ui-stock-movements.md)）。`saved_at` は movement の `created_at` か計数の `counted_at`（どちらも PC の時刻の `%Y-%m-%dT%H:%M:%S`）。`stock_unit` は計数の商品の今の単位で、画面は計数の値をこの単位で描く（商品情報の取得〈`get_stock_detail`〉だけが失敗しても、長さの商品の計数 450 を「4.5 m」と出せる。[66](66-ui-stock-movements.md) の UI-06c-D3 の部分障害）。計数の `source` は label「棚卸し #{id}」、route `/stocktake/records/{id}`（§23.10 の source の解決の棚卸しの行と同じ）。`MovementRecord` の形は変えない（並びの鍵は履歴の行が持つ）。`total_count` は絞り込みの後の movement と計数の合計。
+- 出力: `kind` は generated literal union（D-061）。`settlement_no` は Z004 の movement の精算回数と、fresh な計数の保存の時点の精算回数（無ければ None）で、ほかは None（画面が「日付」の列に「（精算 {n}）」を付けるのは Z004 の movement の行だけで、fresh な計数の `settlement_no` は並びの鍵にだけ使う。66）。`saved_at` は movement の `created_at` か計数の `counted_at`（どちらも PC の時刻の `%Y-%m-%dT%H:%M:%S`）。`stock_unit` は計数の商品の今の単位で、画面は計数の値をこの単位で描く（商品情報の取得〈`get_stock_detail`〉だけが失敗しても、長さの商品の計数 450 を「4.5 m」と出せる。66 の UI-06c-D3 の部分障害）。計数の `source` は label「棚卸し #{id}」、route `/stocktake/records/{id}`（§23.10 の source の解決の棚卸しの行と同じ）。`MovementRecord` の形は変えない（並びの鍵は履歴の行が持つ）。`total_count` は絞り込みの後の movement と計数の合計。
 - 並び: ADR SPEC-STK-CNT-D1 の鍵 `(business_date, phase, settlement_no, after_settlement)` の降順（新しい順）。movement は、Z004（`settlement_no` を持つ）が `(d_n, 1, n, 0)`、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）が `(D, 0, NULL, -1)`、ほかが `(D, 0, NULL, 0)`。計数は、既定が `(D, 0, NULL, 0)`、fresh が `(T, 1, n, 1)`（n が NULL なら 3 つ目を -1 とみなす）。鍵の同じ行は、`saved_at`、movement を計数より前、id の順を昇順に足して全順序にし、全体を逆にする。鍵は表示の順にだけ使い、計数に入っているかを示さない（ADR D1）。`stock_after` は保存した時点の写しのまま並べ直さない（65）。
 - 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。計数は消さない記録なので全部出す。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
 - 合成の置き場: BIZ（§23.10 の `read_history`）。IO は §23.9 の 2 つの読取り（どちらも `pub(crate)` で、並べない）を持つ。BIZ が鍵で並べ、件数を数え、ページを切り、`source` を補う。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数にし、求め直しの読取り（[21](21-io-inventory-repo.md) の `list_ledger_movements_for_product`）と共有する。理由: 鍵の後ろ 2 つ（fresh な計数の `after_settlement` と n が NULL のときの -1、初期在庫の -1）は ADR D1 の規則で、SQL の `ORDER BY` に写すと同じ規則を Rust と SQL の 2 か所に持つ（ADR の Rejected Options の「同じ規則を SQL と Rust の 2 か所に書く危険」と同じ理由）。1 商品の履歴を全部読んでから並べるので、読む量は 1 商品の行の数に比例する（単店舗の 1 商品で数千行までを見込む。越えて遅くなれば、鍵を列にした SQL の並べ替えへ移す）。
@@ -999,6 +1003,18 @@ struct MovementSourceLink {
 **全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない。`MovementQuery` の商品コードを任意にすると、渡し忘れが全商品の結果に化けるからだ。
 
 **設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの明細を参照しない計数は `source=None`。
+
+今の code（`resolve_movement_source`）が返す値は次の 7 種。`label` は「{名} #{ID}」、`route` は「{前半}/{ID}」。
+
+| reference_type | label の名 | route の前半 |
+|---|---|---|
+| `receiving_record` | 入庫記録 | `/inventory/receiving/records` |
+| `return_record` | 返品・交換 | `/inventory/return/records` |
+| `manual_sale` | 手動販売出庫 | `/inventory/manual-sale/records` |
+| `disposal_record` | 廃棄・破損 | `/inventory/disposal/records` |
+| `transfer_record` | 詰め替え・切り分け | `/inventory/transfer/records` |
+| `csv_import` | CSV取込み | `/csv-import/records` |
+| `stocktake` | 棚卸し | `/stocktake/records` |
 
 **enum 契約化（D-061 / D-064）**: `movement_type` / `reference_type` は DB 層 enum（MovementType/ReferenceType）を generated enum として wire 露出する（reference_type は Option）。値・wire 表現・分岐意味論は不変で、不明な reference_type のみ REQ-303 に従って None へ fallback する。`StockHistoryKind` も generated enum（`"movement" | "count"`）。
 
@@ -1199,7 +1215,7 @@ ORDER BY p.stock_quantity ASC, p.name ASC
 
 2 つの `IN (…)` の code は bind で渡す。並びは BIZ が `ProductStockUnit::ALL` を数量の種類で分けて作って渡し（個数の 9 個の code と、`m`）、repo は受けた並びで SQL を組むだけ（db の層は数量の種類を知らない）。どちらにも入らない単位が在庫少から漏れないことを test で止める（D-113、[共通規則](10-common-rules.md) SPEC-UNIT-D10）。
 
-**ページング不要の理由**: 閾値以下の商品は通常少数（数十件程度）。4000商品中、在庫少は一覧で全件表示する（architecture/ui-task-specs.md UI-06b仕様）。
+**ページング不要の理由**: 閾値以下の商品は通常少数（数十件程度）。4000商品中、在庫少は一覧で全件表示する。
 
 ---
 

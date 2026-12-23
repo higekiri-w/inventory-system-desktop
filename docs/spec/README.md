@@ -11,8 +11,7 @@ This directory is the workflow-facing spec index for inventory-system. It does n
 | Architecture and task IDs | [../ARCHITECTURE.md](../ARCHITECTURE.md), `docs/architecture/` |
 | Function contracts and DTOs | [../FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md), `docs/function-design/` |
 | SQLite schema and persistence | [../DB_DESIGN.md](../DB_DESIGN.md), `docs/db-design/` |
-| Screen behavior | [../SCREEN_DESIGN.md](../SCREEN_DESIGN.md) |
-| UI technology and visual rules | [../UI_TECH_STACK.md](../UI_TECH_STACK.md) |
+| Screens and UI technology | `src/ui/`, [../UI_TECH_STACK.md](../UI_TECH_STACK.md) |
 | Design decisions | [Decision log](../decision-log.md), [ADR index](../adr/README.md) |
 | Development workflow | [../DEV_WORKFLOW.md](../DEV_WORKFLOW.md) |
 
@@ -27,7 +26,7 @@ This directory is the workflow-facing spec index for inventory-system. It does n
 
 Plan Packets may use existing requirement and design IDs directly:
 
-- `REQ-*`, `SP-*`, and `QR-*` from [requirements-coverage.md](requirements-coverage.md) and the linked screen/function docs.
+- `REQ-*`, `SP-*`, and `QR-*` from [requirements-coverage.md](requirements-coverage.md) and the linked function docs.
 - `UI-*`, `CMD-*`, `BIZ-*`, `IO-*`, and `MNT-*` from architecture/function design.
 - DB table and column names from DB design when the contract is schema-level.
 

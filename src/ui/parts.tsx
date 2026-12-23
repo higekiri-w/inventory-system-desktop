@@ -1,0 +1,191 @@
+import { Fragment, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+
+/** 下絵の「描き直す関数」1 つ分。redraw は中身を作り直し（欄の値と焦点も新しくなる）、patch は作り直さずに描く。
+ *  下絵は描いた直後に focus を動かすので、どちらもその場で DOM へ反映する。 */
+export function view() {
+  let key = 0;
+  let version = 0;
+  const subs = new Set<() => void>();
+  const subscribe = (f: () => void) => {
+    subs.add(f);
+    return () => subs.delete(f);
+  };
+  const patch = () => {
+    version++;
+    flushSync(() => {
+      subs.forEach((f) => {
+        f();
+      });
+    });
+  };
+  return {
+    useKey: () => {
+      useSyncExternalStore(subscribe, () => version);
+      return key;
+    },
+    patch,
+    redraw: () => {
+      key++;
+      patch();
+    },
+  };
+}
+
+export function SearchBox(props: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <span className="sbox">
+      <input {...props} type="search" />
+      <button
+        type="button"
+        className="clr"
+        aria-label="探す言葉を消す"
+        onClick={(e) => {
+          const b = e.currentTarget.previousElementSibling as HTMLInputElement;
+          b.value = "";
+          b.dispatchEvent(new window.Event("input", { bubbles: true }));
+          b.focus();
+        }}
+      >
+        ×
+      </button>
+    </span>
+  );
+}
+
+const MARK = /(足りない|多い|返す|替える|数え直す|上がった|まだ|もう一度数える|ですか|違う)$/;
+/** 店主が決めることにだけ印を付ける */
+export const mark = (t: string) => (MARK.test(t) ? <span className="mk">{t}</span> : t);
+export const Btn = ({
+  act,
+  cls = "",
+  children,
+  name,
+}: {
+  act: string;
+  cls?: string;
+  children: ReactNode;
+  name?: string;
+}) => (
+  <button type="button" data-name={name} data-act={act} className={cls}>
+    {children}
+  </button>
+);
+export const Undo = ({ act = "undo" }: { act?: string }) => (
+  <Btn act={act} cls="undo">
+    選び直す
+  </Btn>
+);
+export const Ask = ({ title, children }: { title: string; children: ReactNode }) => (
+  <div className="ask">
+    <strong>{mark(title)}</strong>
+    {children}
+  </div>
+);
+export const Told = ({ text, children }: { text: string; children?: ReactNode }) => (
+  <div className="ask">
+    <p>{text}</p>
+    {children}
+  </div>
+);
+export const Cap = ({
+  t,
+  cls = "",
+  children,
+}: {
+  t: string;
+  cls?: string;
+  children: ReactNode;
+}) => (
+  <span className={`n ${cls}`}>
+    <span className="cap">{t}</span>
+    {children}
+  </span>
+);
+/** 前と後の数。同じときに 1 つだけ出す所は、呼ぶ側で分ける */
+export const Pair = ({
+  a,
+  b,
+  before,
+  after,
+}: {
+  a: ReactNode;
+  b: ReactNode;
+  before: string;
+  after: string;
+}) => (
+  <>
+    <Cap t={before} cls="from">
+      {a}
+    </Cap>
+    <span className="ar" aria-hidden="true">
+      →
+    </span>
+    <Cap t={after}>{b}</Cap>
+  </>
+);
+/** 打った欄のすぐ下に出すエラー */
+export const Err = ({ children }: { children: ReactNode }) => (
+  <p className="err" role="alert">
+    <span className="ng">{children}</span>
+  </p>
+);
+/** 結果の表。行の値が見出しより少ないときは、1 つ目の値を右の端まで広げる */
+export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
+  <table className="res">
+    <colgroup>
+      <col />
+      {heads.slice(1).map((h) => (
+        <col className="r2" key={h} />
+      ))}
+    </colgroup>
+    <thead>
+      <tr>
+        {heads.map((h) => (
+          <th key={h}>{h}</th>
+        ))}
+      </tr>
+    </thead>
+    <tbody>
+      {rows.map(([name, ...v]) => (
+        <tr key={name}>
+          <th scope="row">{name}</th>
+          {v.length < heads.length - 1 ? (
+            <td colSpan={heads.length - 1}>{v[0]}</td>
+          ) : (
+            v.map((x, k) => <td key={k}>{x}</td>)
+          )}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+);
+export const Slim = ({ rows }: { rows: [string, ReactNode][] }) => (
+  <dl className="slim">
+    {rows.map(([a, b]) => (
+      <div key={a}>
+        <dt>{a}</dt>
+        <dd>{b}</dd>
+      </div>
+    ))}
+  </dl>
+);
+export const Stepper = ({ children }: { children: ReactNode }) => (
+  <span className="step">
+    <button type="button" data-step="-1" aria-label="1減らす">
+      −
+    </button>
+    {children}
+    <button type="button" data-step="1" aria-label="1増やす">
+      ＋
+    </button>
+  </span>
+);
+/** 大きさは言葉の切れ目でだけ折る */
+export const Words = ({ t }: { t?: string }) =>
+  (t ?? "").split(" ").map((x, k) => (
+    <Fragment key={k}>
+      {k > 0 && " "}
+      <span className="nw">{x}</span>
+    </Fragment>
+  ));

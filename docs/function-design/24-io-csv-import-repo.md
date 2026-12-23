@@ -99,7 +99,7 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 - imported_at: String
 - rolled_back_at: Option\<String\>
 - note: Option\<String\>
-- settlement_no: Option\<i64\>（束の精算回数〈IO-07-D5〉、NULL は `None`。[55](55-ui-csv-import.md) UI-07-D19）
+- settlement_no: Option\<i64\>（束の精算回数〈IO-07-D5〉、NULL は `None`。55 UI-07-D19）
 
 **NewDailyReportImport構造体**:
 - report_date: String
@@ -112,7 +112,7 @@ sales_repo.rs に追加する（ARCHITECTURE.md: sales_repository は sale_recor
 - note: Option\<String\>
 - settlement_no: Option\<i64\>（D-111 で足す。束の精算回数〈IO-07-D5〉、`None` は NULL。BIZ-08-D4 の照合に使う）
 
-`DailyReportImport`（上）は IO の行の型で、wire に出さない（`specta::Type` を持たない）。BIZ-08 §37.6 の一覧は `DailyReportImportRow`（[37](37-biz-daily-report-import-service.md) §37.2）に写して返す（[55](55-ui-csv-import.md) UI-07-D19。§14.20 の signature は変えない）。`settlement_no` を持つ（owner の決定 2026-11-03、repo 外の回答台帳 TD-590: 「日報の取込みの記録」の一覧に精算回数の列を出し、同じ日の取込みのうち BIZ-08-D4 の「前の取込み」〈同じ対象日・同じ精算回数〉を行から見分ける。D-111 の時の「足さない〈list の wire を変えない〉」を置き換えた）。`DailyReportImport` を返す SELECT（§14.16・§14.17・§14.18・§14.20 の 4 つ）は列を名指しし、共有の `row_to_daily_report_import` が列の位置で読むので、4 つとも末尾に `settlement_no` を足し、写しの末尾で読む（1 つだけに足すと他の 3 つの位置がずれる）。精算回数での照合は今どおり §14.18a の内部の関数だけが行い、§14.16〜§14.18 の呼出側は足した field を読まない。
+`DailyReportImport`（上）は IO の行の型で、wire に出さない（`specta::Type` を持たない）。BIZ-08 §37.6 の一覧は `DailyReportImportRow`（[37](37-biz-daily-report-import-service.md) §37.2）に写して返す（55 UI-07-D19。§14.20 の signature は変えない）。`settlement_no` を持つ（owner の決定 2026-11-03、repo 外の回答台帳 TD-590: 「日報の取込みの記録」の一覧に精算回数の列を出し、同じ日の取込みのうち BIZ-08-D4 の「前の取込み」〈同じ対象日・同じ精算回数〉を行から見分ける。D-111 の時の「足さない〈list の wire を変えない〉」を置き換えた）。`DailyReportImport` を返す SELECT（§14.16・§14.17・§14.18・§14.20 の 4 つ）は列を名指しし、共有の `row_to_daily_report_import` が列の位置で読むので、4 つとも末尾に `settlement_no` を足し、写しの末尾で読む（1 つだけに足すと他の 3 つの位置がずれる）。精算回数での照合は今どおり §14.18a の内部の関数だけが行い、§14.16〜§14.18 の呼出側は足した field を読まない。
 
 **NewDailyReportSummaryLine / NewDailyReportPaymentLine / NewDailyReportDepartmentLine構造体**:
 - DB_DESIGN.md 12c〜12e のカラムに対応するinsert用構造体。`daily_report_import_id` は親INSERT後にBIZ-08が設定する。
@@ -448,7 +448,7 @@ fn list_csv_imports(conn: &DbConnection, page: u32, per_page: u32) -> Result<Pag
 
 履歴に同じ種別・元行を返す。§14.11–12の取消はimport IDで当時の行だけを戻す。
 
-**関数要求**: CSV取込み記録詳細（ヘッダ、sale_records 明細、関連 `inventory_movements`）とエラー行を取得する。CSV取込み詳細画面（`/csv-import/records/$importId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 / §65.5）用
+**関数要求**: CSV取込み記録詳細（ヘッダ、sale_records 明細、関連 `inventory_movements`）とエラー行を取得する。CSV取込み詳細画面（`/csv-import/records/$importId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）用
 
 **シグネチャ**:
 ```
@@ -826,6 +826,7 @@ fn list_ej_number_gaps(conn: &DbConnection) -> Result<Vec<EjNumberGap>, DbError>
 - `insert_ej_record`: `INSERT INTO ej_records (...) VALUES (...)`。UNIQUE に当たったら `DbError` を返す（BIZ は TX の中で先に比べるので通常は当たらない）。
 - `list_ej_records_on_date`: `WHERE printed_at >= ?1 || ' 00:00' AND printed_at < ?2 || ' 00:00'`（?2 は翌日）、`ORDER BY machine_prefix, record_no LIMIT 1001`。
 - `find_ej_adjacent_dates`: 前は `SELECT substr(printed_at, 1, 10) FROM ej_records WHERE printed_at < ?1 || ' 00:00' ORDER BY printed_at DESC LIMIT 1`、次は翌日 00:00 以上で `ORDER BY printed_at ASC LIMIT 1`。`find_latest_ej_date` は `ORDER BY printed_at DESC LIMIT 1`。
+- `find_ej_records_by_no`: `WHERE record_no = ?1 ORDER BY date, id`（日付、ID の昇順）。
 - `list_ej_number_gaps`: 4 桁の欄ごとに、`record_no` を整数にした値を昇順に並べ、隣との差が 2 以上の所を区間（前 + 1 〜 後 − 1）にする（window 関数 `LAG`。SQLite 3.25 以降、同梱は 3.45.0〈22 §15〉）。区間を 4 桁の欄・番号の昇順で返し、番号は 6 桁の 0 埋めの文字列に戻す。区間の数は保存した記録の数以下。
 - 日付は `printed_at`（記録の日時の文字列）で引き、アプリの時計と比べない。
 

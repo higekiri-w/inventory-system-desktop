@@ -196,6 +196,8 @@ fn list_return_records(conn: &DbConnection, query: &ListQuery) -> Result<Paginat
 **ReturnRecordSummary構造体**:
 - id: i64, return_type: ReturnExchangeType, return_date: String, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
+並びは `return_date DESC, id DESC`。
+
 #### get_return_record_detail
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
@@ -316,6 +318,8 @@ fn list_disposal_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagin
 **DisposalRecordSummary構造体**:
 - id: i64, disposal_date: String, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
+並びは `disposal_date DESC, id DESC`。
+
 #### list_inventory_records
 
 > [D-194](../adr/2026-12-18-square-register.md) で替わる。旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 この節の旧機種用の条件を新しい作業の根拠にしない。
@@ -414,7 +418,7 @@ fn get_disposal_record_detail(
 
 ### 10.5a transfer_repo — 振替（詰め替え・切り分け）リポジトリ（D-143）
 
-表は [transaction](../db-design/transaction-tables.md) の §11a-11b（migration v13、[22 §21](22-mnt-migration.md)）。新しい module `db::transfer_repo`（`src-tauri/src/db/transfer_repo.rs`）。在庫の変動は BIZ の `apply_stock_change` が `inventory_repo::insert_movement` で書き、この module は書かない。`inventory_repo` の `MovementType` に `Transfer`（`"transfer"`）、`ReferenceType` に `TransferRecord`（`"transfer_record"`）を足し、`parse_movement_type`・`parse_reference_type` に同じ値を足す（DB の CHECK と同じ値の集合。D-061・D-064）。入出庫履歴の一覧（下の `list_inventory_records`）は記録の種類の表に `transfer_record`（ヘッダ `transfer_records`・明細 `transfer_items`・日付 `transfer_date`・詳細の route `/inventory/transfer/records`）を 1 行足すだけで、件数は明細の数（入庫・廃棄と同じ）。一覧の振替専用の関数は作らない（作成の画面の「最近の振替」は `list_inventory_records` を種類で絞って読む。[79](79-ui-stock-transfer.md)）。
+表は [transaction](../db-design/transaction-tables.md) の §11a-11b（migration v13、[22 §21](22-mnt-migration.md)）。新しい module `db::transfer_repo`（`src-tauri/src/db/transfer_repo.rs`）。在庫の変動は BIZ の `apply_stock_change` が `inventory_repo::insert_movement` で書き、この module は書かない。`inventory_repo` の `MovementType` に `Transfer`（`"transfer"`）、`ReferenceType` に `TransferRecord`（`"transfer_record"`）を足し、`parse_movement_type`・`parse_reference_type` に同じ値を足す（DB の CHECK と同じ値の集合。D-061・D-064）。入出庫履歴の一覧（下の `list_inventory_records`）は記録の種類の表に `transfer_record`（ヘッダ `transfer_records`・明細 `transfer_items`・日付 `transfer_date`・詳細の route `/inventory/transfer/records`）を 1 行足すだけで、件数は明細の数（入庫・廃棄と同じ）。一覧の振替専用の関数は作らない（作成の画面の「最近の振替」は `list_inventory_records` を種類で絞って読む。79）。
 
 #### insert_transfer_record
 

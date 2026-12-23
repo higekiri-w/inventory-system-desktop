@@ -413,7 +413,7 @@ PaginatedResult<CsvImport> {
 
 #### get_csv_import_record
 
-**関数要求**: CSV取込み記録詳細を取得し、ヘッダ、sale_records 明細、エラー行、関連在庫変動、rollback 状態を表示できる形で返す（[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.3 `/csv-import/records/$importId` / §65.5 CSV取込み列）
+**関数要求**: CSV取込み記録詳細を取得し、ヘッダ、sale_records 明細、エラー行、関連在庫変動、rollback 状態を表示できる形で返す（[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5 CSV取込み列）
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -437,7 +437,7 @@ read-only command であり、preview キャッシュ・idempotency・operation 
 
 #### preview_rollback_csv_import
 
-**関数要求**: 取消の確認（[55](55-ui-csv-import.md) UI-07-D18）が、取り消す前に何が起きるかを読む。[32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6b を呼ぶだけで、何も書かない（BIZ が取消を TX の中で当てて戻す。BIZ-03-D2）
+**関数要求**: 取消の確認（55 UI-07-D18）が、取り消す前に何が起きるかを読む。[32-biz-csv-import-service.md](32-biz-csv-import-service.md) §15.6b を呼ぶだけで、何も書かない（BIZ が取消を TX の中で当てて戻す。BIZ-03-D2）
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -632,7 +632,7 @@ fn get_plu_slot_summary(
 ) -> Result<PluRegisterSnapshotSummary, CmdError>
 ```
 
-`app_settings` から最後に照合した日時（`snapshot_at`。未照合は null）と、最後に照合した精算回数の記録があるか（`has_settlement_no`。UI-08 が未照合の知らせの文を分ける。[67 §67.9](67-ui-plu-export.md)）と、照合した締めの精算回数（`settlement_no`。照合日時があるときだけ。UI-08-D11、D-183）を read-only で返す。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
+`app_settings` から最後に照合した日時（`snapshot_at`。未照合は null）と、最後に照合した精算回数の記録があるか（`has_settlement_no`。UI-08 が未照合の知らせの文を分ける。67 §67.9）と、照合した締めの精算回数（`settlement_no`。照合日時があるときだけ。UI-08-D11、D-183）を read-only で返す。BIZ の `PluRegisterSnapshotSummary` をそのまま wire に出し、件数の field（free / external / app managed / conflict / 解除待ち）は持たない（D-117 (5)）。prepare の gate 判定は BIZ-04 が行う。
 
 ---
 

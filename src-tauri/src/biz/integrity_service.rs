@@ -1138,7 +1138,7 @@ mod tests {
 
     #[test]
     fn test_integrity_req904_fix_log_before_after_shape() {
-        // REQ-904 / 36・74（integrity_fix の detail は before・after の 4 項目。trigger を書かない）/ Matrix I5
+        // REQ-904 / 36（integrity_fix の detail は before・after の 4 項目。trigger を書かない）/ Matrix I5
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "I5", 9);
         add_movement(&conn, "I5", 4);

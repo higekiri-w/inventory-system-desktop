@@ -787,7 +787,7 @@ fn carry_instore_record(
 }
 
 /// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
-/// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。68 §68.4）。
+/// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。71 §71.7 手順 6a の 6）。
 /// key が無いときだけ空。ある値を読めない・解釈できない・行の形が返却値と違う（43 §43.9）ときは `Err`
 /// （手順 6a: 復元先の読み書きの失敗は巻き戻す。空として保存すると、JAN を直す手掛かりが消える）
 fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
@@ -4261,7 +4261,7 @@ mod tests {
 
     #[test]
     fn test_restore_csv_lines_req104_fixed_csv_with_product_code_overwrites_registered_item() {
-        // REQ-104 / 60 UI-01c-D21（AC7 の直し方）: 控えを戻した後、赤の行の「商品コード」の欄に登録済みの赤の商品コードを
+        // REQ-104 / 71 §71.10（AC7 の直し方）: 控えを戻した後、赤の行の「商品コード」の欄に登録済みの赤の商品コードを
         // 書いた CSV は、要採番が 0 行で、上書きの候補が赤の 1 件になる。上書きで取り込んでも赤は 1 品のままで、
         // 店内コードと採番表は変わらない。発番待ちを置いても同じ
         for wait in [false, true] {
@@ -4306,7 +4306,7 @@ mod tests {
 
     #[test]
     fn test_restore_csv_lines_req104_fixed_csv_with_new_items_keeps_number_of_fixed_item() {
-        // REQ-104 / 60 UI-01c-D21（AC7 の直し方。計画の review の closure round 7 の P3）: まだ登録していない品が同じ CSV に
+        // REQ-104 / 71 §71.10（AC7 の直し方。計画の review の closure round 7 の P3）: まだ登録していない品が同じ CSV に
         // あるときに比べるのは、商品コードを書いた品（赤）の番号と予約だけ。同じ元JAN の既存品 K と新しい色 L には、
         // 準備が正常に発番する（30 §4.8 の②）。K の番号が付き、予約が増えるのは正常
         let (dir, db_path, conn) = csv_store();

@@ -16,7 +16,6 @@
 ARCHITECTURE.md（索引）→ docs/architecture/{layer}-task-specs.md（詳細）
 FUNCTION_DESIGN.md（索引）→ docs/function-design/{NN}-{layer}-{module}.md（詳細）
 DB_DESIGN.md（索引）→ docs/db-design/{category}-tables.md（詳細）
-design-system/README.md（索引）→ design-system/{NN}-{topic}.md（詳細）
 ```
 
 ### サブファイル命名規約
@@ -26,7 +25,6 @@ design-system/README.md（索引）→ design-system/{NN}-{topic}.md（詳細）
 | `function-design/` | `{NN}-{layer}-{module}.md` | `20-io-product-repo.md`, `31-biz-inventory-service.md` |
 | `db-design/` | `{category}-tables.md` | `master-tables.md`, `pos-tables.md` |
 | `architecture/` | `{layer}-task-specs.md` | `io-task-specs.md`, `cmd-task-specs.md` |
-| `design-system/` | `{NN}-{topic}.md` | `00-foundations.md`, `02-component-catalog.md` |
 
 番号は文書の識別に使う。層と担当範囲は親文書の目次とタスク ID で確かめる。
 
@@ -92,7 +90,7 @@ design-system/README.md（索引）→ design-system/{NN}-{topic}.md（詳細）
 設計の正本（`docs/` の設計書・workflow の正本・runbook）と code の comment（`src/`・`src-tauri/src/`）は、箇所を行番号（`path:N`・`` `:N` ``・`#LN`）で引かない。行番号は code や文書の変更で動き、読み手を別の箇所へ導く（D-125）。
 
 - code は repo root からの path と symbol（関数・型・定数・test の名前）で引く。範囲は symbol と、その中の目印の語で書く
-- 文書は節の ID（`§12.3`・`BIZ-01-D8`・`DSR-22` 等）か節の見出しで引く
+- 文書は節の ID（`§12.3`・`BIZ-01-D8` 等）か節の見出しで引く
 - `docs/backlog.md` の申し送りで行番号を使うときは、書いた時点の main の commit を同じ行に添える（例: 「`18db621e` の時点で `src-tauri/src/biz/product_service.rs` の 965 行」）。`docs/Plans.md` は導入の前の関門・ブロッカー・製品の未決判断を持つ所で、行番号の申し送りを置かない
 - 時点を書いた記録（commit・library の版・日付を書いた観測、dated の調査・提案・L3 の記録、decision-log の append-only の本文）の行番号は、その時点の観測としてそのまま残す
 - 対象外: dated の Plan Packet と Test Design Matrix（起票の時点の観測）、data の行番号（CSV・EJ の `line_no` 等の製品の契約）、review の finding と subagent の報告の `path:line`（その時点の版に対する一時の出力。[code_review.md](code_review.md)、[DEV_WORKFLOW.md](DEV_WORKFLOW.md) の Subagent Budget）

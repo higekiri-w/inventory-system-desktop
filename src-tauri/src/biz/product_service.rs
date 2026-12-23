@@ -271,7 +271,7 @@ fn check_reregister_target(
     Ok(())
 }
 
-/// 予約の無い欠落品を同じ番号で登録し直せない理由と対処（68 §68.4、51 §7.5）
+/// 予約の無い欠落品を同じ番号で登録し直せない理由と対処（30 §4.2 手順 3、71 MNT-01-D14）
 pub(crate) const MSG_REREGISTER_NO_RESERVATION: &str = "この番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧でこの品を探し、無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください";
 
 /// 商品を新規登録する（FUNC-4.2）
@@ -914,7 +914,7 @@ pub fn search_products(
     product_repo::search_products(conn, &query).map_err(BizError::from)
 }
 
-/// 部門選択候補を全件取得する（FUNC-4.7 / UI-01a-D7）
+/// 部門選択候補を全件取得する（30 §4.7）
 ///
 /// BIZ層では追加の業務ロジックなし。検索結果から候補を派生せず、IO層の部門 master data を返す。
 pub fn list_departments(conn: &DbConnection) -> Result<Vec<product_repo::Department>, BizError> {

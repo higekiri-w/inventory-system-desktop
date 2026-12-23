@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn test_list_operation_logs_req902_max_page_returns_empty_without_overflow() {
-        // REQ-902 / UI-11c-D8: 巨大なpositive pageでもoffset計算をoverflowさせない
+        // REQ-902 / 20 §2.8: 巨大なpositive pageでもoffset計算をoverflowさせない
         let (_dir, conn) = setup_test_db();
         insert_test_logs(&conn, 1, "product_create");
 

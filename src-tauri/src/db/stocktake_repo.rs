@@ -517,7 +517,7 @@ pub fn find_stocktake_item_with_parent_status(
 
 /// 商品コードまたはJANコードで棚卸し明細を1件取得する
 ///
-/// UI-10-D2 / 73 §73.8: 同一JANで複数候補がある場合は si.id ASC の先頭を返す。
+/// 20 §2.11: 同一JANで複数候補がある場合は si.id ASC の先頭を返す。
 pub fn find_stocktake_item_by_code(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -1198,7 +1198,7 @@ mod tests {
 
     #[test]
     fn test_find_stocktake_item_by_code_req205_includes_is_discontinued() {
-        // REQ-205 / UI-10-D13: is_discontinued が products.is_discontinued の実値を反映する
+        // REQ-205 / 20 §2.11: is_discontinued が products.is_discontinued の実値を反映する
         let (_dir, conn) = setup_test_db();
         seed_product_custom(&conn, "DISC-001", true, 7, 300, 1);
         seed_product_custom(&conn, "OK-001", false, 7, 300, 1);
@@ -1724,11 +1724,29 @@ mod tests {
         seed_product(&conn, "LS-002");
         seed_product(&conn, "LS-003");
         let st_id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
-        seed_stocktake_item(&conn, st_id, "LS-001", 10, Some(8));
+        // 明細 ID の順と、商品コード・商品名の順が違うように入れる
+        for (code, name) in [("LS-001", "い"), ("LS-002", "う"), ("LS-003", "あ")] {
+            conn.execute(
+                "UPDATE products SET name = ?1 WHERE product_code = ?2",
+                [name, code],
+            )
+            .unwrap();
+        }
         seed_stocktake_item(&conn, st_id, "LS-002", 5, None);
         seed_stocktake_item(&conn, st_id, "LS-003", 3, Some(3));
+        seed_stocktake_item(&conn, st_id, "LS-001", 10, Some(8));
 
         let result = list_stocktake_items(&conn, st_id, None, None, 1, 10).unwrap();
+        let codes: Vec<_> = result
+            .items
+            .iter()
+            .map(|item| item.product_code.as_str())
+            .collect();
+        assert_eq!(
+            codes,
+            ["LS-002", "LS-003", "LS-001"],
+            "明細 ID の昇順（20 §2.11）"
+        );
         assert_eq!(result.total_count, 3);
         assert_eq!(result.items.len(), 3);
         assert_eq!(result.page, 1);
@@ -1738,7 +1756,7 @@ mod tests {
 
     #[test]
     fn test_list_stocktake_items_req205_includes_is_discontinued() {
-        // REQ-205 / UI-10-D13: is_discontinued が products.is_discontinued の実値を反映する
+        // REQ-205 / 20 §2.11: is_discontinued が products.is_discontinued の実値を反映する
         let (_dir, conn) = setup_test_db();
         seed_product_custom(&conn, "LDISC-001", true, 7, 300, 1);
         seed_product_custom(&conn, "LOK-001", false, 7, 300, 1);
