@@ -7,7 +7,7 @@
 | 所有層 | 新契約の責務 / 詳細 |
 |---|---|
 | UI | 計数の保存と完了の操作、要再確認と完了の拒否を見せること。中身は、棚卸しをつなぐ PR の設計書が決める（D-200） |
-| CMD | 生成 wire・error の変換、PC の今日を BIZ へ渡す。業務条件は置かない。[CMD task](architecture/cmd-task-specs.md)、40/41/42 |
+| CMD | 生成 wire・error の変換、PC の今日を BIZ へ渡す。業務条件は置かない。[CMD task](architecture/cmd-task-specs.md)、40/42/43/44 |
 | BIZ | 求め直しの関数（写しを書く唯一の経路）、在庫変動の履歴の合成（鍵の順・絞り込み・ページ）、要再確認の判定、完了の条件と評価額の非遡及。[BIZ task](architecture/biz-task-specs.md)、30/31/35/36 |
 | IO | 業務日付きの movement と計数の保存、写しの列の書込みと読取り、在庫変動の履歴の並べない読取り。[IO task](architecture/io-task-specs.md)、20/21 |
 | MNT | 起点の schema と、その後の migration。[MNT task](architecture/mnt-task-specs.md) |
@@ -114,7 +114,7 @@ ID は、要件の表と決定の記録が仕事を引く番号に使う。画�
 | UI-03 | 返品・交換の記録（L5） | REQ-202 |
 | UI-04 | 品を特定できない販売の補い（L5） | REQ-203 |
 | UI-05 | 廃棄・破損記録 | REQ-204 |
-| UI-02b / UI-03b / UI-04b / UI-05b / UI-07b / UI-10b | 入出庫履歴・記録詳細 | REQ-206, 207, 208 |
+| UI-02b / UI-05b / UI-10b | 入出庫履歴・記録詳細 | REQ-206, 207, 208 |
 | UI-06a | 商品別在庫照会 | REQ-301 |
 | UI-06b | 在庫少一覧 | REQ-302 |
 | UI-06c | 在庫変動履歴 | REQ-303 |
@@ -129,7 +129,7 @@ ID は、要件の表と決定の記録が仕事を引く番号に使う。画�
 | UI-13 | 在庫整合性検証 | REQ-904 |
 | UI-14 | 一括価格改定 | REQ-105, 106 |
 | UI-15 | 取引先管理 | REQ-106, 107 |
-| UI-16 / UI-16b | 詰め替え・切り分け・記録の詳細 | REQ-208, 210 |
+| UI-16 / UI-16b | 詰め替え・切り分け・記録の詳細 | REQ-206, 208, 210 |
 
 ### CMD層（Tauriコマンド）
 
