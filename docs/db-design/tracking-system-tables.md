@@ -216,7 +216,7 @@ sale_recordsとinventory_movementsで符号の意味が異なる。混同防止�
 
 ### 設計意図
 - **detail_jsonの理由**: 操作の種類によって保持したい情報が違う。CSV取込みならファイル名・件数・金額、商品修正なら変更前後のフィールド名・値。カラムをいちいち追加するよりJSON文字列で柔軟に格納する
-- **業務記録との役割分担（2026-06-27 追加）**: operation_logs は監査・保守ログであり、入出庫の明細・金額・取消/訂正の正本ではない。関連 record_type / record_id を detail_json に含めてもよいが、在庫変動の根拠表示は業務記録詳細と inventory_movements が担う。
+- **業務記録との役割分担（2026-06-27 追加）**: operation_logs は監査・保守ログであり、入出庫の明細・金額・取消/訂正の正本ではない。入出庫の記録を作る・取り消す操作は、関連する record_type / record_id を detail_json に持つ（[43](../function-design/43-cmd-settings-log.md) §43.5.1）が、在庫変動の根拠表示は業務記録詳細と inventory_movements が担う。
 
 ---
 

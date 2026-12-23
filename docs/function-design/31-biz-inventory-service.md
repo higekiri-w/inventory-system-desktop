@@ -136,7 +136,7 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 4. **トランザクション開始**（conn.transaction()）
 5. inventory_repo::insert_receiving_record(&tx, record) → record_id
 6. 各item: insert_receiving_item + apply_stock_change(receiving_date, None, +quantity, Receiving, ReceivingRecord, record_id)
-7. system_repo::insert_operation_log(operation_type="receiving_create")
+7. system_repo::insert_operation_log(operation_type="receiving_create")（`detail_json` は `record_type: "receiving_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
 9. ReceivingCreateResult の既存 field（record_id / created=true / idempotent_replay=false / stock_warnings）を構成する
 10. **COMMIT 後の原価差分検出（SPEC-PRV-D8）**
@@ -220,7 +220,7 @@ fn create_return(conn: &mut DbConnection, req: ReturnCreateRequest) -> Result<Re
      - direction == "out" → apply_stock_change(return_date, None, -quantity, Return, ReturnRecord, record_id)
      - 動かした明細の鍵（product_code と direction）を `stock_applied_lines` に入れる
    - それ以外（レジでバーコードを読んで戻し、Z004 の取込みの確定がその商品の在庫を動かす明細）は在庫を動かさない（Z004 と二重に戻さない）
-7. **操作ログ**（`detail_json` は record_type・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
+7. **操作ログ**（`detail_json` は `record_type: "return_record"`・record_id・item_count・return_type・idempotency_key。行の答えは `return_items` が持つので入れない。D-182）
 8. **COMMIT**
 
 **明細ごとの反映元（D-182・D-188）**: 紙・ラベルか箱のバーコードをレジで読んだ連動品は、この保存でmovementを作らず、当日の締めで帰属できた負の行だけ在庫を戻す。交換の片側だけ読んだ場合も行別。boolから番号を推定しない。共有元JANの0/0・混在は32 §15.3–4。保存後にJAN・連動を変更した場合の保証外はD-148。履歴検索の販売番号は65 §65.4。
@@ -287,7 +287,7 @@ fn create_manual_sale(conn: &mut DbConnection, req: ManualSaleCreateRequest) -> 
    - insert_manual_sale_item
    - sales_repo::insert_sale_record(source="manual", quantity=+item.quantity[売上帳票視点], manual_sale_id=sale_id〈D-163。取消で売上の行を無効にするため〉)
    - apply_stock_change(sale_date, None, -quantity[在庫視点], SaleManual, ManualSale, sale_id)
-8. **操作ログ**(operation_type="manual_sale_create")
+8. **操作ログ**(operation_type="manual_sale_create")（`detail_json` は `record_type: "manual_sale"`・`record_id`（sale_id）・`item_count`・`warning_count`・`idempotency_key`）
 9. **COMMIT**
 10. ManualSaleCreateResult { sale_id, created: true, idempotent_replay: false, ... needs_confirmation: false }
 
@@ -337,7 +337,7 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 4. **TX開始**
 5. insert_disposal_record → record_id
 6. 各item: insert_disposal_item + apply_stock_change(disposal_date, None, -quantity, Disposal, DisposalRecord, record_id)
-7. **操作ログ**(operation_type="disposal_create")
+7. **操作ログ**(operation_type="disposal_create")（`detail_json` は `record_type: "disposal_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
 
 **enum 契約化（D-061 / D-064）**: `disposal_type` は generated enum 型で検査し、文字列比較 validation は退役した。正常値と DB CHECK 防御は不変。

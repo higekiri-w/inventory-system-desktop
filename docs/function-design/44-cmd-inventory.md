@@ -1000,6 +1000,18 @@ struct MovementSourceLink {
 
 **設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの明細を参照しない計数は `source=None`。
 
+今の code（`resolve_movement_source`）が返す値は次の 7 種。`label` は「{名} #{ID}」、`route` は「{前半}/{ID}」。
+
+| reference_type | label の名 | route の前半 |
+|---|---|---|
+| `receiving_record` | 入庫記録 | `/inventory/receiving/records` |
+| `return_record` | 返品・交換 | `/inventory/return/records` |
+| `manual_sale` | 手動販売出庫 | `/inventory/manual-sale/records` |
+| `disposal_record` | 廃棄・破損 | `/inventory/disposal/records` |
+| `transfer_record` | 詰め替え・切り分け | `/inventory/transfer/records` |
+| `csv_import` | CSV取込み | `/csv-import/records` |
+| `stocktake` | 棚卸し | `/stocktake/records` |
+
 **enum 契約化（D-061 / D-064）**: `movement_type` / `reference_type` は DB 層 enum（MovementType/ReferenceType）を generated enum として wire 露出する（reference_type は Option）。値・wire 表現・分岐意味論は不変で、不明な reference_type のみ REQ-303 に従って None へ fallback する。`StockHistoryKind` も generated enum（`"movement" | "count"`）。
 
 **入力例**:

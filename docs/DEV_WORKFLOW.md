@@ -254,7 +254,7 @@ Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-trac
   - 同じ段の 3 回目でも受けた P1/P2 が残れば、もう 1 回を出さずにその段を止め、計画を固定しない・Ready にしない。具体的な反例から目的に戻って組み直すか、残して進むかを owner が選ぶ。
   - 版や契約が変わって helper が求める証拠は新しい版で取る。
 - **連番の registry の採番は後続の lane が確定する**: 並走する lane が同じ連番（decision-log の D-n、REQ-n 等）へ足すとき、merge 済みの正本の番号は変えない。後続は正本の merge の後に採番し直すか、起票の時点で番号の予約を宣言する。
-- broad の review の lane は change ごとに 1 つ（層をまたぐ契約の Risk → Contract Audit、UI の見た目の Risk → review-checklist §9 と operator-ui の skill）。
+- broad の review の lane は change ごとに 1 つ（層をまたぐ契約の Risk → Contract Audit、UI の見た目の Risk → review-checklist §9 と `src/ui/check/`）。
 - reviewer の scope の追加・除外の提案は owner の記録（台帳の原文・前の lane の PR の comment）と照らしてから採否を決め、照らした先を PR の comment に 1 行残す。
 - **計画の review の発注の固定の問い**。packet に節を足さず、[審査の依頼文にある固定の問い](templates/subagent-review-packet.md#計画の-review-の固定の問い)の 1〜5（普通の一日・登録と生成・外の前提・データの安全・前提の出所）をそのまま発注に含める。同じ Plan Review で確かめ、段階・審査の本数・常設の関門を増やさない。
 - **closure の発注の固定の問い**: 受けた指摘ごとに、今の版で直ったかと、その直しの響く先（上の終わり方の規則の 2 回目からの範囲。[code_review.md](code_review.md)）。

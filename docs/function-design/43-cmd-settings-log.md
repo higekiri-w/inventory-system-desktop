@@ -145,12 +145,14 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 商品管理 | `product_bulk_plu_target` | PLU 対象一括切替 |
 | 取引先管理 | `supplier_rename` | 取引先の改名 |
 | 取引先管理 | `supplier_merge` | 取引先の統合 |
+| 入出庫 | `receiving_draft_delete` | 入庫下書きの削除（D-191） |
+| 入出庫 | `receiving_draft_restore` | 入庫下書きの復帰（D-191） |
 | 入出庫 | `receiving_create` | 入庫記録 |
 | 入出庫 | `return_create` | 返品・交換記録 |
 | 入出庫 | `manual_sale_create` | 手動販売出庫記録 |
 | 入出庫 | `disposal_create` | 廃棄・破損記録 |
 | 入出庫 | `transfer_create` | 詰め替え・切り分け記録（D-143） |
-| 入出庫 | `inventory_record_cancel` | 入出庫記録の取消（D-163。関連記録の link は取り消した記録の `record_type`・`record_id`） |
+| 入出庫 | `inventory_record_cancel` | 入出庫記録の取消（D-163） |
 | 売上データ取込み | `csv_import` | 売上データ取込み |
 | 売上データ取込み | `csv_import_failed` | 売上データ取込み失敗 |
 | 売上データ取込み | `csv_import_parse_failed` | 売上データ解析失敗 |
@@ -169,6 +171,8 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | システム管理 | `backup_create` | バックアップ作成 |
 | システム管理 | `backup_restore` | バックアップ復元 |
 | システム管理 | `log_cleanup` | 操作ログ自動削除 |
+
+**元の業務記録**: 入庫・返品と交換・手動販売・廃棄・振替の記録と、その取消の 6 種（`receiving_create`・`return_create`・`manual_sale_create`・`disposal_create`・`transfer_create`・`inventory_record_cancel`）は、`detail_json` に `record_type` と、その記録の主キーの `record_id` を必ず持つ（[31](31-biz-inventory-service.md) の各手順）。`record_type` は `receiving_record`・`return_record`・`manual_sale`・`disposal_record`・`transfer_record` のどれか。画面が元の記録へ進めるのは、`record_type` がこの 5 つのどれかで、`record_id` が正の整数（JavaScript の安全な整数）のときだけにする。ほかの key から推し量らない。前の版の行には、この 2 つが無いことがある。入庫の下書きの 2 種は、対象の下書きの ID（`draft_id`）だけを持ち、入力の本文は残さない（D-191）。
 
 `integrity_fix` の `detail_json` は、在庫の補正の唯一の記録になる（補正は在庫の動きに行を残さない。D-051）。
 

@@ -29,7 +29,6 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 #### 命名規約
 
 - `VITE_DEBUG` と `VITE_MOCK_MODE` は本番で有効化を禁止する予約名。現在のアプリはどちらも読まない。環境変数による IPC のモック切替は行わない。
-- `VITE_APP_VERSION`: `package.json` の version を `vite.config.ts` の `define` で注入（env ファイルには書かない、ビルド時固定）
 
 **禁止命名**:
 

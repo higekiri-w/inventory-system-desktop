@@ -10,14 +10,14 @@ New durable architecture decisions should use [../templates/adr.md](../templates
 - [棚卸しと後着売上の時点証拠（superseded）](2026-09-18-stocktake-time-evidence.md): 計数窓、資料受領、判定不能からの再実測、取消と移行。㉗のdesign出力。2026-10-16 に上の ADR（D-118）へ置き換えた。
 - [旧棚卸しとZ004業務commit・取消の一時停止（superseded）](2026-09-23-legacy-stocktake-z004-write-stop.md): 5 つの BIZ 入口の停止、既存 kind の停止 error、旧本体の保持、画面の案内と無効化、再現 fixture。㉘ runtime ①。2026-10-23 に D-118 の runtime の b1 で解除し、上の ADR へ置き換えた。
 
-ADR-001 to ADR-004 are kept in [UI_TECH_STACK](../UI_TECH_STACK.md).
+ADR-001 to ADR-004 were decided for the previous screens. Their text is only in the branch `keep/old-ui` ([D-200](../decision-log.md)).
 
-| ID | Decision | Section |
+| ID | Decision | Now |
 |---|---|---|
-| ADR-001 | Router selection | §7.1 |
-| ADR-002 | Invoke type generation | §2.5 |
-| ADR-003 | Query cache strategy | §2.5 |
-| ADR-004 | Invoke wrapper | §2.5 |
+| ADR-001 | Router selection | Not used (D-200) |
+| ADR-002 | Invoke type generation | In force: `src/lib/bindings.ts` is generated from Rust and committed |
+| ADR-003 | Query cache strategy | Not used (D-200) |
+| ADR-004 | Invoke wrapper | Not used. Commands are called through the generated functions ([UI_TECH_STACK](../UI_TECH_STACK.md)) |
 
 ## Rules
 
