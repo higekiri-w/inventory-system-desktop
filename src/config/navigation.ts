@@ -27,7 +27,6 @@ import { LOW_STOCK_FILTER } from "@/features/stock-inquiry/types";
 
 /// UI-12 共通レイアウトのナビゲーション定義。
 /// 設計: docs/function-design/52-ui-shared-layout.md §52.3 / §52.4
-/// 設計合意: docs/archive/plans/2026-04-21-ui-12-design-agreement.md §2.1 / §4.1 / §4.2
 
 export type NavStatus = "active" | "pending";
 

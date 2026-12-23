@@ -4,11 +4,11 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a)・b1・b2 は実装済み）
 
-SPEC-STK-CNT-D3〜D6（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、整合性検証（[75](../function-design/75-ui-integrity-check.md)）と操作ログ（[74](../function-design/74-ui-operation-logs.md) UI-11c-D14）の表示。b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で 73・55・51 の在庫連動の拒否・60・65 の棚卸しの記録の詳細・75 の共有 JAN の一覧が入った。50・51・58・66 の範囲の表示と要再確認の案内、65・66 の計数の行は b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入った。新方式の操作の契約は [73](../function-design/73-ui-stocktake.md)（検索 → 数を入れて即保存、日付の表示と前の日の分、要再確認の一覧と入れ直し、完了の拒否の一覧と「0 にする」）、[55](../function-design/55-ui-csv-import.md)（Z004 の preview の拒否と知らせ、取込みの結果の要再確認の一覧）、[65](../function-design/65-inventory-record-traceability.md) / [66](../function-design/66-ui-stock-movements.md)（計数の行を履歴に混ぜる、今の数を入れ直す）を正とする。[51](../function-design/51-ui-product-form.md) / [58](../function-design/58-ui-stock-inquiry.md) は要再確認の在庫を範囲で出し、51 / [60](../function-design/60-ui-product-import.md) は共有 JAN と在庫連動を始めるときの拒否を示す。
+SPEC-STK-CNT-D3〜D6（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。(a)（ADR SPEC-STK-CNT-D12）で入ったのは、整合性検証（[75](../function-design/75-ui-integrity-check.md)）と操作ログ（[74](../function-design/74-ui-operation-logs.md) UI-11c-D14）の表示。b1 で 73・55・51 の在庫連動の拒否・60・65 の棚卸しの記録の詳細・75 の共有 JAN の一覧が入った。50・51・58・66 の範囲の表示と要再確認の案内、65・66 の計数の行は b2（[Plan Packet](../plans/2026-10-23-stocktake-count-runtime-b2.md)）で入った。新方式の操作の契約は [73](../function-design/73-ui-stocktake.md)（検索 → 数を入れて即保存、日付の表示と前の日の分、要再確認の一覧と入れ直し、完了の拒否の一覧と「0 にする」）、[55](../function-design/55-ui-csv-import.md)（Z004 の preview の拒否と知らせ、取込みの結果の要再確認の一覧）、[65](../function-design/65-inventory-record-traceability.md) / [66](../function-design/66-ui-stock-movements.md)（計数の行を履歴に混ぜる、今の数を入れ直す）を正とする。[51](../function-design/51-ui-product-form.md) / [58](../function-design/58-ui-stock-inquiry.md) は要再確認の在庫を範囲で出し、51 / [60](../function-design/60-ui-product-import.md) は共有 JAN と在庫連動を始めるときの拒否を示す。
 
 D-188ではUI-07・10の共有元JANで商品を選ぶ。UI-08と商品一覧の単品／複数選択から紙へ進む（55・73・67）。
 
-未保存の入力だけを画面の状態に置き、保存済みの計数と写しは DB / query から取り直す。要再確認の理由を UI で推測せず、BIZ が返す型付きの理由と次の操作を示す。日本語と非色シグナルで表示する。既存の route / returnTo、IME、focus とページの器を保つ。b1 の Windows L3 は b1 の packet の台本で行う（b2 の分は未実施）。旧 ADR（時点証拠）の begin・保留・準備照会・非連動化の未調整の案内は置き換えた。
+未保存の入力だけを画面の状態に置き、保存済みの計数と写しは DB / query から取り直す。要再確認の理由を UI で推測せず、BIZ が返す型付きの理由と次の操作を示す。日本語と非色シグナルで表示する。既存の route / returnTo、IME、focus とページの器を保つ。b2 の分の Windows L3 は未実施。旧 ADR（時点証拠）の begin・保留・準備照会・非連動化の未調整の案内は置き換えた。
 
 > **親文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)
 
@@ -37,7 +37,7 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 - 通知エリア: Sonner Toaster で右下表示（3 秒で自動消去）
 
 **【設計判断の出典】**
-- 3 つの組と各画面の置き場: [52 §52.4](../function-design/52-ui-shared-layout.md) と D-198。色分けの廃止: [ui-12-design-agreement.md](../archive/plans/2026-04-21-ui-12-design-agreement.md) §1.2
+- 3 つの組と各画面の置き場: [52 §52.4](../function-design/52-ui-shared-layout.md) と D-198
 - ウィンドウタイトル機構: 同 §5.6
 - 関数設計（コンポーネント分割・型定義・処理フロー）: [function-design/52-ui-shared-layout.md](../function-design/52-ui-shared-layout.md)
 
@@ -64,7 +64,7 @@ UI層の仕様は [画面設計書](../SCREEN_DESIGN.md) と各function-design�
 - `event.preventDefault()` を呼びブラウザ既定キーバインド（Firefox の Quick Find 等）と衝突抑止
 
 **【設計判断の出典】**
-- スコープ確定（Ctrl+/ のみ、Ctrl+K / Alt+←/→ は Backlog）: [docs/archive/plans/2026-05-12-phase-2-ui-shortcuts.md](../archive/plans/2026-05-12-phase-2-ui-shortcuts.md) §Scope 確定
+- スコープ確定（Ctrl+/ のみ、Ctrl+K / Alt+←/→ は Backlog）: [54 §54.9](../function-design/54-ui-shortcuts.md)
 - ショートカット仕様 SSOT: [UI_TECH_STACK.md §5.2](../UI_TECH_STACK.md)
 - 関数設計（コンポーネント分割・型定義・キーボード処理仕様）: [function-design/54-ui-shortcuts.md](../function-design/54-ui-shortcuts.md)
 
@@ -258,7 +258,7 @@ D-191。通常の新規登録に [表の入口](../function-design/51-ui-product
 - 取消確認は対象import IDを保持し、「この取込みだけを取り消します。同じ日の他の取込みは残ります。」と示す。成功後は同日の残存aggregateと履歴を再取得する
 
 **【設計判断の出典】**
-- 状態管理・IPC channel 不採用判定、6 variant 詳細化、useBlocker 常時 block 設計: [docs/archive/plans/2026-05-13-phase-2-ui-07.md](../archive/plans/2026-05-13-phase-2-ui-07.md) §2 確定済の前提
+- 状態管理・IPC channel 不採用判定、6 variant 詳細化、useBlocker 常時 block 設計: [55](../function-design/55-ui-csv-import.md)
 - 関数設計（コンポーネント分割・型定義・reducer 遷移表・状態遷移図）: [function-design/55-ui-csv-import.md](../function-design/55-ui-csv-import.md)
 - REQ-401再設計: 2026-06-30 field-check と D-022/D-023/D-025 により、current operation の主動線は Z001/Z002/Z005 日報取込み、Z004はPLU後の商品別トラックとして分離
 

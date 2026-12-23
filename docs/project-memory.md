@@ -86,7 +86,7 @@ Keep it factual and stable.
 
 完了は git log、lane の現在地は helper の status、導入の前の関門・ブロッカー・製品の未決判断は [Plans.md](Plans.md)、未了候補は [Backlog](backlog.md)（D-145）。この文書には進行状態を複製しない。
 
-旧Progress SnapshotとOpen Itemsは [移送前のmemory](archive/harness-context/2026-09-14-project-memory.md) に保存した。未決記録の本文は [過去memoryの未決記録](backlog.md#過去memoryの未決記録)（閉じた記録は [archive の同じ節](archive/2026-10-19-backlog-closed.md#過去memoryの未決記録)）に残し、関係する作業で成立・解消状況を確認する。
+未決記録の本文は [過去memoryの未決記録](backlog.md#過去memoryの未決記録)に残し、関係する作業で成立・解消状況を確認する。
 
 重要な判断と理由は [decision-log](decision-log.md) と該当design docを参照する。
 
@@ -274,7 +274,7 @@ Keep it factual and stable.
 - v1.0 gates on including the Z004 automatic-inventory-sync path; the app will not ship v1.0 unfinished in that respect — 2026-08-16 owner裁定 — `docs/decision-log.md`（D-070）
 - Long-dormant no-code excluded items are not modeled as a system feature; they stay outside the product master and are re-registered at new price/cost if they come back — 2026-08-22 owner同意 — `docs/decision-log.md`（D-076）
 - The ~80 suppliers are not bulk pre-loaded; they get linked incrementally when chosen in flows like bulk price revision — 2026-08-21/22 owner同意 — `docs/decision-log.md`（D-075）
-- Weight-based units（g・kg）are not used in this app — 2026-09-13 owner原文 — [共通規則](function-design/10-common-rules.md) SPEC-UNIT-D1 の単位の一覧の段落、`docs/archive/2026-10-19-backlog-closed.md`（単位の拡張 項）
+- Weight-based units（g・kg）are not used in this app — 2026-09-13 owner原文 — [共通規則](function-design/10-common-rules.md) SPEC-UNIT-D1 の単位の一覧の段落
 - 店は布・リボン・ひもを 10 cm ごとに切って売り、入庫や棚卸しでもそれより細かい長さは記入しない — 店主回答（owner 経由）2026-10-20・10-21（repo 外の回答台帳 TD-332・TD-364）。残量と仕入れは m 表記、値札は 1 m あたり（2026-09-14 聞き取り）。アプリは 1 cm の精度で長さを受け付け、10 cm 刻みを強制しない（D-119）。
 - Scanning-PLU の「単品売り」setting must always be `いいえ`; setting it to `はい` was confirmed on real hardware to make the register auto-settle and print a receipt on scan-call alone — 2026-08-19 Windows native L3実機確認 — `docs/project-memory.md`
 - 人は間違える前提で、間違えたときに検知・停止・訂正できる仕組み（起きても補える・実行前に止める・そもそも操作できない）で守り、設計で防げるものを運用に任せない — owner 判断 2026-09-18〜2026-09-23
@@ -285,7 +285,7 @@ Keep it factual and stable.
 - Developer is a family member of the store owner, with a software background — （記録済み） — `docs/project-memory.md`
 - Operator is the store owner (non-IT); they are the one who operates the PC, and design should not omit explanations for them. Owner also operates it on occasion; nobody else does — 2026-09-19 owner回答
 - Design must assume a non-IT, possibly elderly, low-vision-adjacent user; readability and distinguishability are treated as functional requirements — （記録済み） — `docs/SCREEN_DESIGN.md`
-- One real user has glaucoma; this shaped the accessibility baseline (forced-colors, target size, contrast) — PR #95 Windows native L3 owner所見 — `docs/archive/plans/2026-08-23-ui-list-backbone-d.md`
+- One real user has glaucoma; this shaped the accessibility baseline (forced-colors, target size, contrast) — PR #95 Windows native L3 owner所見
   - 実利用者は赤と黄色の区別がつかない。文字が小さすぎる可能性もあり、老眼もある — owner 伝聞 2026-06-06
 - 普段は PC を操作する人の後ろが壁で、客から画面は見えない。客に画面を見せるのは、メーカーサイトのカタログを見せるときだけ — 2026-08-22 聞き取り（repo 外の回答台帳 L-160）、`docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md`
 - 店主は、システムの在庫が実在庫と正確に合っていることを望み、ずれるならそのずれを棚卸しでロス（廃棄・万引き等）として出る範囲内にしてほしいと答えている — 店主回答（2026-03）
@@ -304,8 +304,8 @@ Keep it factual and stable.
 - 金額以外の番号を印字するキーは普段使わず、小数の率で値引きを打った経験はない — 店主回答（フォーム）2026-10-07（repo 外の回答台帳 TD-158・TD-159）
 - Normal PLU occupies slots 1-216 (barcode-less, dial-in); scanning PLU is 217+ — 2026-07 field gate — `docs/project-memory.md`
 - Of the 216 normal PLU slots, only 2 hold real store data; the rest are unused factory defaults — 2026-08-17 実機機械抽出 — 2026-09-19 owner回答で、この2件はテスト登録だったと確認済み — `docs/plu-export-and-real-csv-verification.md`
-- 既存のスキャニング PLU は死蔵で、運用上は存在しないものとして扱ってよい — owner 伝聞 2026-07-06。件数は「約 929」でなく、2026-08-20 の画面で 933、その後もレジ側で名前のある枠が増えている（2026-10-12〜10-14 の Z004）。owner は、この時期にテストの流れでレジの登録を試したと答えた（owner 回答 2026-10-17、repo 外の回答台帳 TD-307。増えた枠がその登録かは照合していない）。アプリは毎日の SD の読取りで Z004 を照合して実数を読むので、件数を設計の前提にしない（D-117 (7)）— 件数の旧記載は `docs/archive/harness-context/2026-09-14-PROJECT_HANDOFF.md`
-- 2026-08-20 の店 PC での確認で、スキャニング PLU 領域は既存登録 933 件・空き 3,851・アプリ管理 0 — owner（店 PC での L3 報告）2026-08-20。933 件は、死蔵の約 929 件に owner がテストで登録した検証用スキャニング PLU 4 件（owner 2026-08-15）を足した数と合う（推測）— `docs/archive/plans/2026-08-18-plu-slot-core-implementation.md`
+- 既存のスキャニング PLU は死蔵で、運用上は存在しないものとして扱ってよい — owner 伝聞 2026-07-06。件数は「約 929」でなく、2026-08-20 の画面で 933、その後もレジ側で名前のある枠が増えている（2026-10-12〜10-14 の Z004）。owner は、この時期にテストの流れでレジの登録を試したと答えた（owner 回答 2026-10-17、repo 外の回答台帳 TD-307。増えた枠がその登録かは照合していない）。アプリは毎日の SD の読取りで Z004 を照合して実数を読むので、件数を設計の前提にしない（D-117 (7)）
+- 2026-08-20 の店 PC での確認で、スキャニング PLU 領域は既存登録 933 件・空き 3,851・アプリ管理 0 — owner（店 PC での L3 報告）2026-08-20。933 件は、死蔵の約 929 件に owner がテストで登録した検証用スキャニング PLU 4 件（owner 2026-08-15）を足した数と合う（推測）
 - レジの売上/EJ 保存設定は有効で、SD の Z004 と同じフォルダに EJ（電子ジャーナル）のファイルがある。中身は締めレシートのような普通のジャーナルのテキスト — owner確認 2026-09-17。実物は採取済みで、repo 外の現場資料にある — owner回答2026-09-23
 - EJ は日報とは別の CV17「電子ジャーナルを閲覧する」操作で取り込み、取り込むと SD 上では `XZ_BKUP` へ移り、PC 側 `EcrDatas` にも残る。SD 上に 2022-07 以降の約 4 年分がある — 2026-08-15 訪店の実機確認。店で EJ を PC へ取り込むのは月 1 回程度で、日次ではない（店主本人の話と EJ ファイルの日付で確認）— owner回答2026-09-23
 - 精算のレシートに出る情報は、全部 EJ の精算票の記録に載っている（owner の見立てで、紙とは照らしていない。これにより、日付・時刻・番号は EJ の照らしで決め、店で紙を見て確かめることはしない）。精算票の記録は、見出しに日付と時刻（分まで）を持つ。題の末尾の番号は、日計明細の精算票では Z001 の精算回数で、Z004 の精算回数とは別の番号（D-183 の Alternatives）。ＰＬＵ の精算票は、Z と照らせた 1 件（持ち帰りの EJ の完了した 3 件のうち）では Z004 の精算回数と同じだった。精算票の記録の時刻は Z004 の精算日時と同じ分か 1 分前で、2 分以上の差と、完了した精算が同じ分に 2 つ続く例は無い。照合した締めの確かめはこの事実に拠る（[D-183](decision-log.md)、[初期投入の手順](initial-load-runbook.md#plu-をレジへ書く)）— owner 2026-12-04、持ち帰りの EJ（2022-07〜2026-10-14）と Z004 160 本を値を出さずに照らした Coordinator の照合、repo 外の回答台帳 TD-1055・TD-1056

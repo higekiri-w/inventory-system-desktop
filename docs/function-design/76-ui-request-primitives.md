@@ -2,7 +2,7 @@
 
 > 対応仕様: REQ-201 / REQ-202 / REQ-203 / REQ-204
 >
-> 入力ドキュメント: `61-ui-receiving.md`、`62-ui-manual-sale.md`、`63-ui-return-exchange.md`、`64-ui-disposal.md`、`docs/research/audit-2026-07/findings/p1-component-reuse.md` P1-4
+> 入力ドキュメント: `61-ui-receiving.md`、`62-ui-manual-sale.md`、`63-ui-return-exchange.md`、`64-ui-disposal.md`
 
 入庫・返品交換・手動販売・廃棄の request builder は業務固有の DTO 組立と validation 文言を各 feature に残し、domain 非依存の idempotency key、local calendar date、strict safe integer parser だけを `src/lib/request-helpers.ts` が所有する。画面、wire、payload、retry / key rotation lifecycle は変更しない。
 

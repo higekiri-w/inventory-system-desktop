@@ -1190,20 +1190,6 @@ D1〜D14 は本書の SPEC-SQ-D1〜D14。旧機種の観測や完了記録は当
 | `docs/project-memory.md` | `営業中の作業と中断（owner回答 2026-09-19、旧記録の訂正）`、`商品のJANの誤登録`、`仕入れと品出し`、`レジと在庫の運用`、`利用者`、`レジ・レジスターツール`、`未確認` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
 | `docs/project-profile.md` | `Project Type`、`Outputs / Artifacts`、`Stable Contracts`、`High-risk Changes`、`Data Safety Boundary`、`Risk Level Examples`、`Test Design Focus` | 作り替える | L10 | 切替時に旧機種だけの条件を替える。共通の安全境界と検査を保つ。 |
 | `docs/quality/review-checklist.md` | `5. 用語・命名`、`設計判断レンズ（model-neutral 必須観点）` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/research/2026-04-20-invoke-wrapper-adr.md` | `現状`、`リスクと緩和策` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/2026-04-20-query-cache-adr.md` | `4. 初期値採用の staleTime / gcTime 表` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/2026-09-16-diagram-audit.md` | `判定と範囲`、`STK-1 カウント後の入出庫を棚卸し確定が打ち消す`、`STK-2 棚卸し確定後に届く過去販売を二重に減算する`、`DATA-2 共有JANの売上は個別SKUを識別できない`、`DOC-1 この変更で同期した文書`、`DOC-2 残る文書の意味の不一致`、`問題としなかった境界`、`照合と維持` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p0-structure-map.md` | `feature と route`、`pattern ごとの主な再利用先`、`feature-local 独自実装の目録（P1 参照候補）`、`CMD`、`BIZ`、`DB / IO / MNT` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p1-component-reuse.md` | `P1-2: file selection contract が複数の plain input/dropzone に分散している` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p4-type-contracts.md` | `P4-1: enum 相当の業務値が IPC では string に退化し、frontend が独立 union を持つ`、`P4b-2: 20MB file contract が3つのUIに複製され、商品importだけbackend境界に存在しない` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p5-state-query.md` | `P5-1: 商品 CRUD は商品一覧しか invalidate せず、派生する在庫・PLU query を fresh のまま残す`、`P5-2: 在庫を動かす mutation が UI-06c の stock-movements cache を一度も invalidate しない`、`P5b-2: 売上CSV commit/rollback が商品一覧と月次売上cacheをfreshのまま残す` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p6-dead-code.md` | `P6-3: CSV import cache / BIZ request が commit で読まれない文字列と token を保持する`、`P6-4: 日報 parser の行 provenance と parse error 詳細が production 境界で全て捨てられる` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p7-readability-idioms-naming.md` | `P7b-2: アプリ内遷移が TanStack Link と生の ＜a href＞ に分裂している`、`P7b-3: PLU書出しが内部名と公開エラー分類で CSV取込み語彙を引きずる` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/findings/p8-test-quality.md` | `P8-2: mutation test が現行 invalidation の列挙を写し、必要 consumer key の欠落を検出できない`、`P8b-1: Z004取込みの中核 hook が test では丸ごと mock され、実配線を一度も通らない`、`P8b-2: ホームの4 query orchestration と日付またぎが手組み表示 fixture の外に残る` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/manifest.md` | `進捗 log（package 完了ごとに 1 行追記）` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-07/report.md` | `監査結論`、`優先度付き是正リスト`、`確認できた健全な領域`、`監査の境界` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/audit-2026-09/drift-audit.md` | `S1-1: operation_type 5種が frontend label registry と 74番doc自身の「実測」テーブルに未登録`、`S2-2: 41-cmd-pos.md PluExportPrepareResponse に over_limit_warning フィールドの記載漏れ`、`S2-3: 52-ui-shared-layout.md のnavラベルが2件、実装から取り残されている`、`S2-4: 52-ui-shared-layout.md route table に記録詳細route5件が未記載`、`S3（表記ゆれ・軽微）`、`一致確認済み`、`突合できなかった項目と理由`、`実行した主要コマンド（再現用）` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/research/real-csv/README.md` | `実機 Casio SR-S4000 CSV 検証用ディレクトリ` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
 | `docs/screen_mockups.html` | `冒頭`、`画面遷移図`、`在庫管理システム`、`売上データ取込み` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
 | `docs/spec/requirements-coverage.md` | `Coverage ledger`、`Semantic audit protocol` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
 | `docs/spec/requirements.md` | `REQ 一覧（33 行）`、`補足` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |

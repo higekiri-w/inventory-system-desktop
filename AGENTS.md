@@ -23,7 +23,7 @@ Inventory-system は Tauri / React / SQLite の単店舗向け在庫管理アプ
 - 画面: `docs/SCREEN_DESIGN.md` と `docs/design-system/README.md`
 - 環境: `docs/DEV_SETUP_CHECKLIST.md`
 - 参照先の案内: `docs/PROJECT_HANDOFF.md`
-- 長い backlog と archive: 該当する作業のときだけ使う
+- 長い backlog: 該当する作業のときだけ使う
 
 repo 外の Skill は、指定された `SKILL.md` と必要な参照だけを直接読む。
 

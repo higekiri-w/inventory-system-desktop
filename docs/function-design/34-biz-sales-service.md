@@ -530,11 +530,11 @@ fn export_sales_csv(
 | 日付 | PR | 内容 |
 |---|---|---|
 | 2026-08-16 | PR #79 | SPEC-SDI-D6: 商品別 `product_code + source` 集約、全completed日報親のNULL安全な日次集約、`source_import_count`、月次additive regressionを正本化。 |
-| 2026-09-27 | daily-report-z-display（design） | `OfficialDailyReportSummary.summary_imports` と `OfficialDailySummaryImport` / `OfficialDailySummaryLine` を追加。Z001の行は取込みごとに返し合算しない（D-096、[Plan Packet](../archive/plans/2026-09-27-daily-report-z-display.md)）。 |
+| 2026-09-27 | daily-report-z-display（design） | `OfficialDailyReportSummary.summary_imports` と `OfficialDailySummaryImport` / `OfficialDailySummaryLine` を追加。Z001の行は取込みごとに返し合算しない（D-096）。 |
 | 2026-10-04 | daily-report-import-gaps（plan-first） | 日報の個数の wire を単位の数（`f64`）にし、DB の 100 倍の整数から BIZ-05 で戻す（IO-07-D2、D-104）。 |
 | 2026-10-08 | 単位の拡張 design lane | 冒頭に単位の拡張の後の数量（proposed・未実装、D-113 / SPEC-UNIT-D3・D11、owner の決定 TD-203）を追加: 売上の wire の単位と、単位の違う商品の数量を数量の種類ごとの 2 本（点と m）に分けて出す規則（TD-206・TD-207）。 |
 | 2026-10-17 | 日報の紙と意味づけ（design） | §19.3a `get_daily_report_sheet`（日報の紙、proposed・未実装）と SALES-SHEET-D1〜D6 を追加: 1 日 1 枚、Z001・Z002・Z005 を位置と名称の組で足す（行がずれ、1 本の中に同じ名称が 2 行ある帳票は足さずに取込みごと）、PLU は売れた行だけ（D-120）。§19.3 の手順 3 の支払の集約を同じ規則にし、足さない日と名称か並びの変わった日に warning を 1 件足す。足す値は NULL を溢れより先に見て、取込みの id の昇順に足す。 |
-| 2026-10-06 | z001-display（runtime、起票） | §19.2 の `OfficialDailyReportSummary` の field の並びを code（`sales_service.rs` の struct）と生成 bindings に合わせた（`source_import_count` を先頭へ。PR #114 Final Review の P3、[Plan Packet](../archive/plans/2026-10-06-z001-display.md)）。 |
+| 2026-10-06 | z001-display（runtime、起票） | §19.2 の `OfficialDailyReportSummary` の field の並びを code（`sales_service.rs` の struct）と生成 bindings に合わせた（`source_import_count` を先頭へ。PR #114 Final Review の P3）。 |
 | 2026-10-27 | 日報の紙の runtime（起票、D-142） | 冒頭の「数量と単位」にレジの日報の値の範囲（IO-07-D6 の上限で収め、読取りで検査しない）を足した。§19.3 手順 3 の支払を、IO が足さずに返した行に BIZ-05 が紙と同じ 1 つの関数で SALES-SHEET-D2 を当てる形にし、互換の範囲の正本を 24 §14.21 手順 3 からこの段へ移した。D2 の足す値の溢れを紙と画面とも `ValidationFailed` にした（proposed・未実装）。 |
 | 2026-10-29 | 日報の紙の runtime（Plan Review round 1 の是正） | §19.3a の「精算をまたいで足してよい根拠」の未確認の前提（行ごとにレジスターツールの値と同じか）を確かめる場を、runtime の lane の L3 から紙の切替えの前の UI-09a-D19 の (2) へ移した（D-142 の (5)）。 |
 | 2026-10-31 | 日報の紙の runtime（実装、D-120・D-142） | §19.3 手順 3 と §19.3a の proposed の注記を外し、D2 の関数（`apply_sheet_rule`）の置き場を書いた。 |

@@ -1,6 +1,6 @@
 # Plans.md
 
-この file には、導入の前の関門・ブロッカー・製品の決まっていない判断と、その参照先だけを置く（D-145 (12)、TD-487）。ほかのことは次の置き場が持つ。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗と次の見通しは handoff、長い候補一覧は [Backlog](backlog.md) だ。それまでの完了の記録は、[archive](archive/harness-context/2026-09-14-Plans.md) と [完了履歴](archive/harness-context/2026-09-30-Plans-completed.md) に残っている。正本リポジトリの今の名前は、[専用ツール](../scripts/pr-gate.py) の `REPO` を見る（D-077・D-150）。
+この file には、導入の前の関門・ブロッカー・製品の決まっていない判断と、その参照先だけを置く（D-145 (12)、TD-487）。ほかのことは次の置き場が持つ。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗と次の見通しは handoff、長い候補一覧は [Backlog](backlog.md) だ。正本リポジトリの今の名前は、[専用ツール](../scripts/pr-gate.py) の `REPO` を見る（D-077・D-150）。
 
 ## ブロッカー
 
@@ -16,7 +16,7 @@
     - 時期: 他の機能の前提ではないので、導入の直前（店でアプリに本物のデータが溜まり始める前）まででよい。
     - USB: 外の控えの USB は用意してある（TD-346）。ただし、USB の控えは任意で、繋ぐことを必須にしない。USB が無くてもアプリは動く（TD-381）。
     - 決めたこと: PC の中の保持日数と、PC の日付での掃除（71 MNT-01-D3）は今のままにする（TD-673）。
-    - 済んだこと: 設計は PR #155（2026-10-23、D-114、[packet](archive/plans/2026-10-07-backup-offsite.md)）で済んだ。runtime も (a)（[PR #190](https://github.com/higekiri-w/inventory-system-desktop/pull/190)）と (b)（[PR #194](https://github.com/higekiri-w/inventory-system-desktop/pull/194)）で済んだ。
+    - 済んだこと: 設計は PR #155（2026-10-23、D-114）で済んだ。runtime も (a)（[PR #190](https://github.com/higekiri-w/inventory-system-desktop/pull/190)）と (b)（[PR #194](https://github.com/higekiri-w/inventory-system-desktop/pull/194)）で済んだ。
   - 関門 12: 店主に日報の紙を見せ、見たい数字と並びを決める。開発 Windows で同じ配布版を使い、合成した販売・返品・交換と日計・月計・印刷後の変更を突き合わせる。手順は L7・L13 で更新する。交換と返金が別の日なら両日の日報を照らす。再印刷の中止で差が消えないことも確かめる。旧レジの SD や旧帳票から作った Excel との一致を条件にしない。
 
   - 関門 20: UI 全体の調整と確認（[D-196](decision-log.md)、TD-1657）。backlog の「デザインの刷新（v1.0 の前）」。
@@ -32,7 +32,7 @@
     - 順番: L6 の計数、L8 の再取得と消えた訂正の確認を先にそろえる。予約のない品は既存の番号を勝手に再発行しない。
 
 - 関門（candidate、owner が選んで足す）:
-  - 初期投入の手順（backlog の「初期投入の手順」）: 残りは、初回の導入の版の後の予行演習と、店の PC での投入（手順書の流れ 2・流れ 3）だ。CSV を作り（手順書の流れ 1）、流れ 2 の手順 6 で照合するには、Excel のある Windows と店の値札が要る（TD-437）。手順書は [initial-load-runbook.md](initial-load-runbook.md)（[PR #196](https://github.com/higekiri-w/inventory-system-desktop/pull/196)、[packet](archive/plans/2026-10-23-initial-load-procedure.md)）。
+  - 初期投入の手順（backlog の「初期投入の手順」）: 残りは、初回の導入の版の後の予行演習と、店の PC での投入（手順書の流れ 2・流れ 3）だ。CSV を作り（手順書の流れ 1）、流れ 2 の手順 6 で照合するには、Excel のある Windows と店の値札が要る（TD-437）。手順書は [initial-load-runbook.md](initial-load-runbook.md)（[PR #196](https://github.com/higekiri-w/inventory-system-desktop/pull/196)）。
 - 関門（precondition-dependent）:
   - go-live の検証の流れ（D-070 の配布判定の入口条件）: [受入台本](ACCEPTANCE_SCENARIO.md) の第 2 版で走らせる（[D-180](decision-log.md)）。backlog の「go-live の検証の流れ（受入台本の第 2 版）」。
     1. 同じ MSI で、合成データの受入、関門 12、初期投入の予行を順に行う。旧版の合格は引き継がない。
@@ -56,10 +56,7 @@
 
 - [初期投入の J3](initial-load-runbook.md#入れる前に決めること)（TD-1362）。年末から導入までに動いた品を漏れなく把握する方法と、絞れないときの扱いを決める。なお、予行の後に数量が変わると、本番用の CSV の SHA-256 も変わる。だから、流れ 3 の同一 CSV の条件を満たす手順を詰める。
 
-元の文脈は [移送前のPlans](archive/harness-context/2026-09-14-Plans.md) にある。
-
 ## 参照
 
 - [安定した製品前提](project-memory.md)、[引き継ぎ案内](PROJECT_HANDOFF.md)
 - [未了項目・保留・受容済みリスク](backlog.md)
-- [移送前のdashboard全文](archive/harness-context/2026-09-14-Plans.md)

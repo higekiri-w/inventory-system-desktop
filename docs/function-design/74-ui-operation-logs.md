@@ -1,6 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **入力ドキュメント**: ARCHITECTURE.md（UI-11c / QR-06 / REQ-902）、SCREEN_DESIGN.md（操作ログ画面 / 入出庫履歴・在庫変動追跡）、43-cmd-settings-log.md（CMD-11 list_logs）、20-io-product-repo.md §2.8（system_repo）、65-inventory-record-traceability.md（TRACE-D3、完成形 traceability contract）、59-ui-shared-patterns.md（EmptyState 等共有部品）、52-ui-shared-layout.md（navigation / route 一覧）
-> **Plan Packet**: [archived plan](../archive/plans/2026-07-11-ui11c-operation-logs.md)（Design Phase 出典）
 
 ## 74. UI-11c: 操作ログ画面
 
