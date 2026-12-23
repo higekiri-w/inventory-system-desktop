@@ -387,7 +387,6 @@ jobs:
         run: npm run format:check
 
       - name: npm test
-        # Phase 1 7-7a で導入した Vitest による純関数 unit test (option A、4 file / 71 ケース)
         run: npm test
 
       - name: npm build
