@@ -807,6 +807,7 @@ Use concise ADR-style entries.
 - Compatibility: token の値・部品・画面は変えない（runtime lane A / B と棚卸し画面 D1 の実装は `docs/backlog.md`）。file 名・`## DSR-NN` 見出し・00 の既存 token 表の行と HEX は不変で、doc-consistency-check の DS1〜DS4 は同じ強さで働く。旧原則番号は 04 の旧番号の対応表で引ける。`PageShell` 系のコメントの「04 原則 6」と棚卸しの設計書の「04 原則 4」は新番号でも同じ主題を指す。
 - Revisit: runtime lane A / B の L3 で狙った受け取り方にならなかったとき（例: 進行中の囲みが「まだ終わっていない」と受け取られない、操作の塗りと完了の緑を言い分けられない、書体を店の PC で読み分けられない）。
 - Superseded in part by: D-198（(4) の、書体を runtime lane B の実機比較で決めるとした所）
+- Superseded in part by: D-198（(1) の「1 色 1 役割」の言い方。操作と進行中が同じ青になった）
 
 ## D-092: Opus 5.5 主軸の座組を AGENT_OPERATING_MANUAL の座組表 1 か所に置き、Execution Mode 時代の役割規則を退役させる（2026-09-25）
 

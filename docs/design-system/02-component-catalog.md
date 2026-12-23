@@ -168,7 +168,7 @@ consumerは日次`ProductTable`、月次`DepartmentTable`、
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{item.name}</span>
             {item.is_discontinued && <Badge variant="secondary">廃番</Badge>}
-            {/* 分類 badge は枠線必須（`--border`、DSR-22）が規範。現状 variant="secondary" は border なし、Lane 3〜5 sweep 対象 */}
+            {/* 分類 badge は枠線必須（`--border`、DSR-22）が規範 */}
           </div>
         </TableCell>
         <TableCell>{item.department_name}</TableCell>
@@ -499,7 +499,7 @@ toast.error(`出力に失敗しました: ${message}`, { id: `export-${reportTyp
 
 **id 規約**: 連打・再試行・連続 callback で同一通知が重なり得る場合は、DSR-19 の適用基準に従って安定 id を付ける。保存系は `product-save-success`、出力系は `export-${reportType}-success` / `export-${reportType}-error` のように、利用者が個別に識別すべき別対象まで潰さない範囲で dedup する。
 
-**使用トークン**: 成功 = Success（`green-700`）系、警告 = Warning（`amber-600`）系、失敗 = Destructive（`red-700`）系。色は Sonner の variant（`toast.success` / `toast.error`）経由で当て、生 Tailwind 色 class を書かない（DSR-08）。
+**色**: 緑・琥珀・赤と、`toast.info` の青は Sonner の `richColors` の色で、00 の token ではない。variant（`toast.success` / `toast.error`）経由で当て、生 Tailwind 色 class を書かない（DSR-08）。
 
 **状態**: `RootLayout` の Toaster 全体既定は `duration={3000}`（3000ms）。個別上書きは DSR-19 の階層に従い、重要情報付きの成功通知を 5000ms、取消結果または非 IT operator の読了配慮が必要な通知を 8000ms とする。hover / focus / active / disabled / error は規定なし（error 内容は toast 文言で表す）。
 
@@ -985,7 +985,7 @@ D-191（入庫だけ）。候補表示と Enter の番号照合は別。番号�
 - D1（二層構造・不干渉）: live 候補プレビューは表示専用の追加層である。既存 Enter commit 経路（検索実行・0/1/複数分岐・行追加・focus 復帰・IME guard）のロジックは変更しない。suggest 層の失敗（fetch error 含む）は commit 経路へ波及せず、候補非表示に縮退する。
 - D2（Enter 分岐）: 候補リストに active 候補（aria-activedescendant が指す行）が存在する場合のみ Enter は候補確定として動作する。active 候補は ↓/↑ キー操作によってのみ生成される（表示直後の自動 active 化・先頭行自動選択は禁止）。active 候補なしの Enter は常に既存 commit 経路を実行する。候補リストの内容が更新された場合（debounce 再 fetch による差し替え）、直前の active 候補は必ず解除し持ち越さない（更新直後の Enter が意図しない行を確定することを防ぐ）。新しいリストで active を得るには再度 ↓/↑ の操作を要する。さらに、入力値が変化した onChange event の時点で active 候補を同期的に解除する。同時に表示中のリストを close し、新しいリストは現在入力値に対する最新結果の採用後にのみ open する（旧リストの表示維持・click 操作は行わない — pointer 経路の stale 確定を構造的に排除）。この同期解除 + close により、Enter commit 経路の到達はスキャナ timing・debounce 残量に依存しない。
 - D3（発火条件）: debounce 200ms（TRACE-D12 と同値）。入力 1 文字以上で発火。取得は per_page 5、総件数超過時は候補末尾に「ほか N 件（候補未選択で Enter: 従来の検索）」を表示する。0 件時は非表示（メッセージなし。0 件文言は既存 commit 経路の所掌）。
-- D4（破棄条件）: suggest fetch は sequence token で直近要求のみ採用する。sequence generation は各入力変更時（debounce 開始前）に更新し、応答は token と検索語が現在入力値の双方に一致する場合のみ採用する。Enter commit 実行・入力欄 clear・候補確定・lock 成立・Esc・blur / Tab・unmount の各時点では、リスト / active の close に加え、pending debounce timer を cancel し、generation を進めて in-flight 応答（success / error とも）を不採用にする。保存 lock との整合は D10 の per-画面 lock source 契約に従う（取引 4 画面は各画面の form lock ref〈入庫 UI-02-D19・手動販売 UI-04-D19・返品・交換 UI-03-D24・廃棄・破損 UI-05-D15。保存 event の先頭で lock、失敗と reset event で unlock、保存成功の後は lock のまま〉、棚卸しは既存 `isCompleting`〈`completeMutation.isPending`〉派生 state を単一 source とする）。Enter commit 経路の直接検索の応答の採否（検索の世代）は suggest 層の外で、各画面の同じ ID が持つ。
+- D4（破棄条件）: suggest fetch は sequence token で直近要求のみ採用する。sequence generation は各入力変更時（debounce 開始前）に更新し、応答は token と検索語が現在入力値の双方に一致する場合のみ採用する。Enter commit 実行・入力欄 clear・候補確定・lock 成立・Esc・blur / Tab・unmount の各時点では、リスト / active の close に加え、pending debounce timer を cancel し、generation を進めて in-flight 応答（success / error とも）を不採用にする。保存 lock との整合は D10 の per-画面 lock source 契約に従う（取引 4 画面は各画面の form lock ref〈入庫 UI-02-D19・手動販売 UI-04-D19・返品・交換 UI-03-D24・廃棄・破損 UI-05-D15。保存 event の先頭で lock、失敗と reset event で unlock、保存成功の後は lock のまま〉、棚卸しは数の保存・「0 にする」・確定の保留中をまとめた `countDisabled` を単一 source とする）。Enter commit 経路の直接検索の応答の採否（検索の世代）は suggest 層の外で、各画面の同じ ID が持つ。
 - D5（IME）: suggest 層の onKeyDown は冒頭で `event.nativeEvent.isComposing` を判定し、true の間は Enter / ↓ / ↑ / Esc を含む suggest キー処理全体を行わず IME に委ねる（変換候補操作の方向キーで active を生成しない。既存 commit 経路の Enter guard も従来どおり維持）。onChange / debounce 経路に composing guard は置かず、変換途中文字列での候補更新を許容する（SearchBar live 型の既定意味論 = PR #61 P1-2 裁定 a と同一）。
 - D6（キーボード・a11y）: input は `role="combobox"` + `aria-expanded` + `aria-controls` + `aria-activedescendant`、リストは `role="listbox"`、行は `role="option"`。focus は常に input が保持する（リストへ focus 移動しない）。↓/↑ で active 移動（端で wrap しない）、Esc で close + active 解除、blur / Tab で close。候補行のクリックは active の有無に関わらず当該行の即時候補確定として扱い、D7 の同一 handler を呼ぶ（`onMouseDown` 時点で default を抑止し、input の blur による close との race を防ぐ）。マウス hover（mouseenter 等）は active 候補を生成しない（active 生成は D2 の ↓/↑ 経由に限定）。footer 行（「ほか N 件…」）は `role="option"` を持たない非選択の装飾行であり、↓/↑ による active 移動の対象外とする。footer 表示中に active 候補なしで Enter を押した場合の挙動は D2 の既定分岐（既存 commit 経路の実行）と同一であり、footer 文言の「候補未選択で Enter: 従来の検索」はその結果（既存 commit 経路へ戻ること）を指し、全一致件数の表示を保証しない。
 - D7（候補行表示・確定 semantics）: 候補行は商品コード + 商品名 + 部門名の統一 3 項目（画面固有列は出さない）。候補確定時の挙動は当該画面の既存「複数件候補テーブルからの選択」と同一 handler を通す。
@@ -1022,8 +1022,8 @@ D-191（入庫だけ）。候補表示と Enter の番号照合は別。番号�
 1. **toolbar 2 段**（検索条件 / 並び替え・件数を段で分け、`rounded-lg border bg-card p-4`（2 段時は段間 `space-y-3`）の 1 箱に入れる。検索欄を持たない画面は 1 段でよい。`toolbar` 省略時は枠なし）。node 構造の 2 段であり視覚行数ではない（PLU 一括操作 block は `basis-full` で独立行、125% 以上では視覚 3 行以上になりうる）。記録済み逸脱: mockup の `--card` は白、runtime は薄い青みの灰。ページ地 / toolbar 箱（`--card`）/ sticky 帯・th（`--list-head`）の 3 段（対 `--background` で 1.09:1 と 1.20:1、箱と帯の間は 1.10:1）になる。操作面は `--control-surface`（Gated Amendment 7 S46）で箱と区別する
 2. **上下の件数・現在位置**（上部は `PaginationSummary`、範囲付き統一形「全 {n} 件のうち {from}〜{to} 件を表示（{p} / {t} ページ）」の text 表示。下部は `Pagination`、同文言 + pager フル装備。上部は `totalCount > 0` のとき常に、下部は `totalPages > 1`、または `page > totalPages`（範囲外ページからの回復導線）のときに描画する、Lane 4）
 3. **sticky header**（`<table>` は単一（header を別 table に分けない）。件数行（`bg-background`、線なし）と `thead`（`--list-head` 面 + 2px 下線）を page 地を挟まず垂直に隣接させ、同一 inset（`px-2`）で隣接させる（sticky は `thead` のみ、帯は箱の外で構造的に固定）。灰色面は列見出しのみ（owner L3 run 4、Gated Amendment 5 S39）。件数行の上端の線は owner run 6 で撤去（Gated Amendment 7 S47）。記録済み逸脱: mockup `.tbl` の外枠（border + radius + `overflow:hidden`）は runtime では付けない（`overflow-hidden` が sticky を殺す、Plan Review round 2）。inset 値は mockup 12px / runtime 8px で、揃えるのは帯と thead の相互一致であって絶対値ではない）。table の wrapper は `w-min min-w-full`（横 overflow 時に table 幅へ追随、非 overflow 時は 100%）。件数行は箱の外・root 直下に置く（Lane 4 Gated Amendment 4）。帯文言の溢れは子 `PaginationSummary` で「…」にする（追補 S17）。列見出し面の左右上は `rounded-md`（owner run 5、Gated Amendment 6 S43）。列見出し面は th cell 背景 + tr 背景（最小幅で cell 間に出る subpixel seam を塞ぐ）+ corner mask（`list-shell-sticky` hook、角丸維持、owner run 6、Gated Amendment 7 S48）。商品一覧では帯は箱の縦横 scroll に対して固定（page scroll では追従、GA4a）。table の wrapper がさらに専用 scroll 箱（`max-h-[calc(100vh-6.75rem)] overflow-auto`）に包まれ、箱が横に常時・箱の高さを内容が超えたときのみ縦に scroll する（`<main>` は toolbar 分を縦に page scroll する、Lane 4 Gated Amendment 4）
-4. **識別列 opt-in**（固定対象の画面→固定列 mapping は DSR-22 を正本とする。横スクロール時は固定列右端に影。Lane 2 では `identityColumns` prop を予約するのみで描画には影響しない、実装は Lane 3〜5）
-5. **現在行 3 点**（左端バー + 淡い背景 + badge/文言、DSR-22。token は Lane 2 で提供、消費は Lane 3〜5）
+4. **識別列 opt-in**（固定対象の画面→固定列 mapping は DSR-22 を正本とする。横スクロール時は固定列右端に影）
+5. **現在行 3 点**（左端バー + 淡い背景 + badge/文言、DSR-22）
 6. **読込みは `ListSkeleton`**（04 原則 7、既定 skeleton。`isLoading` のとき children の代わりに描画）
 
 **使用トークン**: `--border-strong`（操作枠、`--input` が参照）/ `--list-head`（`thead` surface、列見出しのみ、Gated Amendment 5 S39 で件数行は `--background` へ）/ `--background`（件数行の地色〈S47〉+ 列見出し corner mask の覆い色〈S48〉）。3 token とも `globals.css` に実装済み、値は [00-foundations.md](00-foundations.md) カラーパレット表を正本とする。

@@ -59,7 +59,7 @@ DSR-16 との関係: 段 1 は線を引かずその役割の領域だけに使�
 
 ## 迷いやすい場面
 
-色の役割表と強調の段階表だけでは答えが 0 か 2 つ以上になる場面の答え。各行で役割と段は 1 つに決まる（行の中で条件ごとに 1 つを書く場合を含む）。条件は要素・画面で分ける。部品の一時的な状態（busy・disabled・hover・focus）で役割を切り替えない。業務の状態が変わる要素（在庫状態の badge の在庫切れ / 在庫少 / 在庫あり、記録状態の badge、0 件と 1 件以上で色が変わる件数）は状態ごとに色の役割表で役割を選ぶ（02 ⑬ の tone family）。現行の実装の列は 2026-09-24 の実装を component 名と token 名で書く。
+色の役割表と強調の段階表だけでは答えが 0 か 2 つ以上になる場面の答え。各行で役割と段は 1 つに決まる（行の中で条件ごとに 1 つを書く場合を含む）。条件は要素・画面で分ける。部品の一時的な状態（busy・disabled・hover・focus）で役割を切り替えない。業務の状態が変わる要素（在庫状態の badge の在庫切れ / 在庫少 / 在庫あり、記録状態の badge、0 件と 1 件以上で色が変わる件数）は状態ごとに色の役割表で役割を選ぶ（02 ⑬ の tone family）。現行の実装の列は component 名と token 名で書く。
 
 試しを経た 7 行と説明文の muted の文字色の採否は、owner の L3 round 1（2026-09-28）で決まり、decision-log D-094 に記録してある。採ったのは詳細を開いた行・取込みの手順の表示・Home の入口 card・日報の取込み済みの badge、採らなかったのはランキング 1 位（順位と太字）・最新と上書き件数（stone の pill と太字）・Home の前日分の未取込み（注意・確認）で、muted の文字色は M2（値は D-198 で替えた）。恒久の例外は 1 点: ③強調の琥珀 pill のうち最新・上書き件数の塗り（押すボタンでない badge の塗りで、段 2 に数える）。
 
@@ -84,7 +84,7 @@ DSR-16 との関係: 段 1 は線を引かずその役割の領域だけに使�
 | 現在地（ナビ）と選んだ所（切替・絞り込みのボタン） | ふつう・補足（DSR-21） | 段に数えない（黒の地に白い太字）。現在地と選んだ所は、色でなく置き場所で見分ける | `selection-tone.ts` の `SELECTION_TONE_ACTIVE` と `SELECTION_TONE_CHIP_ON`。CSV の取込みの `Tabs` は選んだ側を白い地で示す今の形のまま | 済（D-198） |
 | 現在行（一覧の 1 行） | 進行中 | 段 2（左端のバー + 薄い地 + 文言、DSR-22） | `border-l-ongoing` と `bg-ongoing-soft`（`SupplierPickerDialog`） | 済 |
 | 詳細を開いた行（在庫照会の行インライン展開 02 ⑫、操作ログの詳細の開閉） | 進行中（操作対象として開いている 1 行、DSR-22） | 段 2（左端のバー + 薄い地。3 点目の文言は直下に開いた詳細と「詳細を閉じる」の類の文言が担い、badge を足さない） | `ProductListTable` は選択行に `border-l-ongoing` と `data-[state=selected]:bg-ongoing-soft`、展開行に `bg-ongoing-soft`。操作ログは開いた行に `has-aria-expanded:bg-ongoing-soft`、詳細の行に `bg-ongoing-soft`。どちらも hover で色を動かさず、閉じた行は `border-l-transparent` で列をそろえる。`TableRow` の既定（`has-aria-expanded:bg-muted/50`・`data-[state=selected]:bg-muted`）は選択欄〈Radix Select〉を開いた入力行にも当たるため muted のまま | 済（試しを採った、D-094） |
-| 取込みの手順の表示（`StepIndicator`、押せないステップの並び） | いまのステップは進行中（取り込んでいる作業の現在の段。ナビの現在地〈操作、DSR-21〉ではない）、済んだステップと先のステップはふつう・補足 | いまのステップは段 2（薄い地 + 1px 線、番号と名前は太字）、ほかは段 0（済んだステップの番号も muted） | いまのステップは `border-ongoing-border bg-ongoing-soft text-ongoing-strong` の丸と太字の名前、済んだステップと先のステップは `border-muted-foreground/30 text-muted-foreground`（`aria-current="step"` と位置で分ける） | 済（試しを採った、D-094） |
+| 取込みの手順の表示（`StepIndicator`、押せないステップの並び） | いまのステップは進行中（取り込んでいる作業の現在の段。ナビの現在地〈黒の塗り、DSR-21〉ではない）、済んだステップと先のステップはふつう・補足 | いまのステップは段 2（薄い地 + 1px 線、番号と名前は太字）、ほかは段 0（済んだステップの番号も muted） | いまのステップは `border-ongoing-border bg-ongoing-soft text-ongoing-strong` の丸と太字の名前、済んだステップと先のステップは `border-muted-foreground/30 text-muted-foreground`（`aria-current="step"` と位置で分ける） | 済（試しを採った、D-094） |
 | ランキング 1 位 | 注意・確認（③強調の琥珀 pill。旧原則 4〈ランキング 1 位 / 最新〉の現行の形。2 位・3 位を含む見せ方は別 lane、`docs/backlog.md`） | 段 2（pill は琥珀の薄い地 + `--warning` の線で、塗りではない。行の地は線を引かない薄い地） | 1 位は `Badge` の `border-warning bg-rank-top-badge-bg text-rank-top-badge-text` の「1 位」と、行の `bg-rank-top-bg/40`（`--rank-top-*`）。2 位以下は `text-muted-foreground` の文字 | 済（順位と太字の試しは採らなかった、D-094） |
 | 最新・上書き件数の強調（③強調の badge） | 注意・確認（③強調の琥珀 pill、owner 採用 2026-08-20、枠色は owner 決定 2026-09-05） | 段 2 に数える（押すボタンでない badge の塗りの pill。恒久の例外、D-094） | 琥珀の pill（`border-warning bg-warning-emphasis text-primary-foreground`。badge に既定の塗りは無い） | 済（灰の pill と太字の試しは採らなかった、D-094） |
 | お知らせ一般（手を止めなくてよい知らせ） | ふつう・補足 | 段 0（Alert の既定） | Alert の既定は `bg-card`。`toast.info` は、入出庫の記録の取消で、状態を取り直すと取消済みだったときの拒否の文に使う（[65](../function-design/65-inventory-record-traceability.md) §65.5b） | 済 |
