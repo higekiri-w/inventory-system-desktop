@@ -57,7 +57,7 @@ pub use crate::db::inventory_repo::MovementQuery;
 #[allow(unused_imports)]
 pub use crate::db::inventory_repo::MovementRecord;
 pub use crate::db::product_repo::StockDetail;
-pub use inventory_service::StockHistoryItem;
+pub use inventory_service::{StockHistoryItem, StockHistoryQuery, StockHistoryRow};
 
 use std::fmt;
 

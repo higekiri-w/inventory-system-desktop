@@ -392,7 +392,46 @@ pub struct MovementRecord {
     pub created_at: String,
 }
 
-/// 在庫変動の履歴の movement の 1 行（44 の `list_movements`。並びは BIZ）
+/// 在庫の動きの 2 つの読取りの条件（44 §23.9）。付けた条件の分だけ SQL に組む
+///
+/// 「無ければ全部」を 1 つの SQL に書くと、SQLite は商品の index を使わず全部の行を読む
+#[derive(Debug, Default)]
+pub(crate) struct HistoryFilter<'a> {
+    /// 完全一致
+    pub product_code: Option<&'a str>,
+    /// movement にだけ当てる（計数を読むかは BIZ が決める）
+    pub movement_type: Option<MovementType>,
+    /// 全部の語を含む商品だけ（語ごとに商品の検索と同じ 5 列の部分一致）
+    pub words: Vec<&'a str>,
+    /// 業務日の範囲（両端を含む）
+    pub date_from: Option<&'a str>,
+    pub date_to: Option<&'a str>,
+}
+
+/// 2 つの読取りに共通の条件（`table` は movement か計数の表の別名、商品の別名は `p`）
+fn history_conditions(
+    filter: &HistoryFilter,
+    table: &str,
+) -> (Vec<String>, Vec<Box<dyn rusqlite::types::ToSql>>) {
+    let mut conditions = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    for (value, condition) in [
+        (filter.product_code, "product_code ="),
+        (filter.date_from, "business_date >="),
+        (filter.date_to, "business_date <="),
+    ] {
+        if let Some(value) = value {
+            conditions.push(format!("{table}.{condition} ?{}", params.len() + 1));
+            params.push(Box::new(value.to_string()));
+        }
+    }
+    for word in &filter.words {
+        super::product_repo::push_keyword_condition(word, &mut conditions, &mut params);
+    }
+    (conditions, params)
+}
+
+/// 在庫の動きの movement の 1 行（44 §23.9。並びは BIZ）
 #[derive(Debug)]
 pub(crate) struct HistoryMovementRow {
     /// `source` は BIZ が補う
@@ -400,9 +439,12 @@ pub(crate) struct HistoryMovementRow {
     pub business_date: String,
     pub settlement_no: Option<i64>,
     pub initial_stock: bool,
+    pub product_name: String,
+    /// 商品の今の単位
+    pub stock_unit: super::product_repo::ProductStockUnit,
 }
 
-/// 在庫変動の履歴の計数の 1 行（44 の `list_movements`。並びは BIZ）
+/// 在庫の動きの計数の 1 行（44 §23.9。並びは BIZ）
 #[derive(Debug)]
 pub(crate) struct HistoryCountRow {
     pub id: i64,
@@ -416,29 +458,33 @@ pub(crate) struct HistoryCountRow {
     pub stock_unit: super::product_repo::ProductStockUnit,
     /// 計数が参照する棚卸しの明細の棚卸し
     pub stocktake_id: Option<i64>,
+    pub product_code: String,
+    pub product_name: String,
 }
 
-/// 商品の `is_voided = 0` の movement を、業務日の範囲（両端を含む）と種別で絞って返す（並べない。44）
+/// `is_voided = 0` の movement を、条件で絞って返す（並べない。44 §23.9）
 pub(crate) fn list_history_movements(
     conn: &DbConnection,
-    query: &MovementQuery,
+    filter: &HistoryFilter,
 ) -> Result<Vec<HistoryMovementRow>, DbError> {
+    let (mut conditions, mut params) = history_conditions(filter, "m");
+    conditions.push("m.is_voided = 0".to_string());
+    if let Some(movement_type) = filter.movement_type {
+        conditions.push(format!("m.movement_type = ?{}", params.len() + 1));
+        params.push(Box::new(movement_type.as_str()));
+    }
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, product_code, movement_type, quantity, stock_after, reference_type,
-                reference_id, note, created_at, business_date, settlement_no, {INITIAL_STOCK_SQL}
-         FROM inventory_movements
-         WHERE product_code = ?1 AND is_voided = 0
-           AND (?2 IS NULL OR business_date >= ?2) AND (?3 IS NULL OR business_date <= ?3)
-           AND (?4 IS NULL OR movement_type = ?4)"
+        "SELECT m.id, m.product_code, m.movement_type, m.quantity, m.stock_after,
+                m.reference_type, m.reference_id, m.note, m.created_at, m.business_date,
+                m.settlement_no, {INITIAL_STOCK_SQL}, p.name, p.stock_unit
+         FROM inventory_movements m
+         JOIN products p ON p.product_code = m.product_code
+         WHERE {}",
+        conditions.join(" AND ")
     ))?;
     let rows = stmt
         .query_map(
-            rusqlite::params![
-                query.product_code,
-                query.date_from,
-                query.date_to,
-                query.movement_type.map(MovementType::as_str),
-            ],
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
             |row| {
                 Ok(HistoryMovementRow {
                     movement: MovementRecord {
@@ -456,6 +502,8 @@ pub(crate) fn list_history_movements(
                     business_date: row.get(9)?,
                     settlement_no: row.get(10)?,
                     initial_stock: row.get(11)?,
+                    product_name: row.get(12)?,
+                    stock_unit: super::product_repo::parse_stock_unit(row.get(13)?)?,
                 })
             },
         )?
@@ -463,23 +511,28 @@ pub(crate) fn list_history_movements(
     Ok(rows)
 }
 
-/// 商品の計数を、業務日の範囲（両端を含む）で絞って返す（並べない。44）
+/// 計数を、条件（`movement_type` のほか）で絞って返す（並べない。44 §23.9）
 pub(crate) fn list_history_counts(
     conn: &DbConnection,
-    query: &MovementQuery,
+    filter: &HistoryFilter,
 ) -> Result<Vec<HistoryCountRow>, DbError> {
-    let mut stmt = conn.prepare(
+    let (conditions, params) = history_conditions(filter, "sc");
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+    let mut stmt = conn.prepare(&format!(
         "SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date, sc.settlement_no,
-                sc.counted_at, p.stock_unit, si.stocktake_id
+                sc.counted_at, p.stock_unit, si.stocktake_id, sc.product_code, p.name
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
          LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
-         WHERE sc.product_code = ?1
-           AND (?2 IS NULL OR sc.business_date >= ?2) AND (?3 IS NULL OR sc.business_date <= ?3)",
-    )?;
+         {where_clause}"
+    ))?;
     let rows = stmt
         .query_map(
-            rusqlite::params![query.product_code, query.date_from, query.date_to],
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
             |row| {
                 Ok(HistoryCountRow {
                     id: row.get(0)?,
@@ -490,6 +543,8 @@ pub(crate) fn list_history_counts(
                     counted_at: row.get(5)?,
                     stock_unit: super::product_repo::parse_stock_unit(row.get(6)?)?,
                     stocktake_id: row.get(7)?,
+                    product_code: row.get(8)?,
+                    product_name: row.get(9)?,
                 })
             },
         )?
