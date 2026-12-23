@@ -164,7 +164,7 @@ O1 が変えるのは紙とラベルに出す範囲だ。元 JAN を共有する
 
 実測との順が残るかは、L6 に入る前に P2・P4 と実測の手順を組み合わせて確かめる。表の番号は証拠が満たす条件の例であり、Square にその機能があるとは仮定しない。実測の前に何を見たかと、実測の後に初めて起きたことを別々に確かめる。前後の分かる分は自動で処理する。たとえば 4 個と数える前に 1 個、後に 1 個売れたことが分かれば 3 個。前の 1 個だけ分かれば 3〜4 個になる。
 
-[時計を比べない決定](2026-09-18-stocktake-time-evidence.md)を守る。PC とレジ・サーバーの時計、HTTP の応答時刻、取込み順、検索で初めて見た時や見つからなかったこと、帳簿との一致は先後の証拠にしない。計数の保存の応答が来るまでに売れることも、接客を挟んで先に数えた値を後で入れることもある。紙の日付だけの計数も、同日の順が分からなければ同じ扱いにする。
+機械の時計どうしを比べない。PC とレジ・サーバーの時計、HTTP の応答時刻、取込み順、検索で初めて見た時や見つからなかったこと、帳簿との一致は先後の証拠にしない。計数の保存の応答が来るまでに売れることも、接客を挟んで先に数えた値を後で入れることもある。紙の日付だけの計数も、同日の順が分からなければ同じ扱いにする。
 
 #### 数え直す範囲と再計算
 
@@ -307,29 +307,29 @@ REQ-202 の目的は実際の戻りの記録だ。毎回別に返品を保存す
 
 #### 発番を再開する
 
-通常の認証切れだけで商品登録や発番を止めない。復元後に限り、正しい店舗への再接続と次の照合が済むまで新しい番号の発行を待つ。飛ばす幅で照合を代用しない。復元前と控えの採番表、予約、廃番、品のキー・元 JAN・店内コード、未処理の欠落品、Square 側の SKU と番号を照合する。片側にしかない番号も占有として飛ばす。番号だけが一致し相手が疑わしい場合は予約を保ち、一覧に出す。割当先が確かなものだけを回復する。回収できなかった範囲は D-188 の幅（`RESTORE_BRANCH_SKIP`・`RESTORE_GROUP_SKIP`）を飛ばす。発番の再開と採番位置の更新を一緒に保存する。CASIO の締め、SD、PLU 書込みの夜は待たない。どこにも記録が残らない番号の再発行までは防げない。
+通常の認証切れだけで商品登録や発番を止めない。復元の後は、L10 で入口を切り替えるまでは、待たずに幅を飛ばす。切り替えた後は、正しい店舗への再接続と次の照合が済むまで待つ。復元前と控えの採番表、予約、廃番、品のキー・元 JAN・店内コード、未処理の欠落品、Square 側の SKU と番号を照合する。片側にしかない番号も占有として飛ばす。番号だけが一致し相手が疑わしい場合は予約を保ち、一覧に出す。割当先が確かなものだけを回復する。回収できなかった範囲は D-188 の幅（`RESTORE_BRANCH_SKIP`・`RESTORE_GROUP_SKIP`）を飛ばす。発番の再開と採番位置の更新を一緒に保存する。どこにも記録が残らない番号の再発行までは防げない。
 
 関門 22 の[復元の後の在庫](../backlog.md#restore-stock-baseline)では、精算単位の照合と手で売上を入れ直す案を外す。明細の差、消えた記録の全種類の洗い出し、入庫・廃棄・計数などの入れ直しと処理済みの一覧は残す。操作ログに足りない種類も調べる。[予約の無い品の登録](../backlog.md#restore-unreserved-register)も残す。前の値を使え、前の番号を発番候補から除く。元の組が未処理かを再検査し、登録と未処理の解消を一緒に確定する。応答を失っても二重登録しない。L8 で回復を試し、控えを PC の外に置く方法と予行は関門 3・L13 で確かめる。
 
 ### SPEC-SQ-D12　過去の会計を見つける
 
-取り込んだ会計の原本を 7 年間アプリに残す（TD-1596）。再取得、古い控えへの復元、同じ控えの戻し直しでも、残っている原本を消さない。紙との比較には D11 の印刷履歴を使う。控えの後の店の訂正は D11 の一覧から選んだものだけを入れ直す。紙の番号と日付から支払い、注文、当時の明細へたどり、元の値と店の訂正を分けて見せる。同日同額、分割払い、支払行の無い交換も、金額や日時だけで一件を選ばない。EJ を在庫に使わない原則は保つ。
+取り込んだ会計の原本を 7 年間アプリに残す（TD-1596）。再取得、古い控えへの復元、同じ控えの戻し直しでも、残っている原本を消さない。紙との比較には D11 の印刷履歴を使う。控えの後の店の訂正は D11 の一覧から選んだものだけを入れ直す。紙の番号と日付から支払い、注文、当時の明細へたどり、元の値と店の訂正を分けて見せる。同日同額、分割払い、支払行の無い交換も、金額や日時だけで一件を選ばない。
 
-保存できる年数と、端末で探せる期間は分ける。P8 で番号から一件に絞れるか、店主に 1 年より前の検索の要否と手掛かりを確かめる。対象期間と明細を Square の検索・書出しだけで満たせれば、同じ検索を二つ作らない。満たせず、取り込める番号から一件にたどれる場合は L7 でアプリの検索を作る。どちらでも特定できなければ、代替手段が決まるまで REQ-908 を外さず L10 に進まない。切替え初日から探せることを確かめ、L11 で旧閲覧を外す。
+保存できる年数と、端末で探せる期間は分ける。P8 で番号から一件に絞れるか、店主に 1 年より前の検索の要否と手掛かりを確かめる。対象期間と明細を Square の検索・書出しだけで満たせれば、同じ検索を二つ作らない。満たせず、取り込める番号から一件にたどれる場合は L7 でアプリの検索を作る。どちらでも特定できなければ、代替手段が決まるまで REQ-908 を外さず L10 に進まない。切替え初日から探せることを確かめる。
 
-### SPEC-SQ-D13　旧レジの手順を残す理由を見直す
+### SPEC-SQ-D13　店の仕事ごとに引き継ぎ先を決める
 
-以下の対応表が、コードと表、決定、設計の節、関門と未完了の作業の引き継ぎ先を示す。商品・取引先の管理、入出庫、計数と評価、照会、控え、ログ、整合性、設定は店が引き続き使う（REQ-101〜108・201・204〜210・301〜303・700・901〜906）。販売と返品は D5・D8、棚卸しとの境は D6・D7、日次・月次は D9 に替える。
+下の「変更先の表」が、コード、決定、設計の節の引き継ぎ先を示す。商品・取引先の管理、入出庫、計数と評価、照会、控え、ログ、整合性、設定は店が引き続き使う（REQ-101〜108・201・204〜210・301〜303・700・901〜906）。販売と返品は D5・D8、棚卸しとの境は D6・D7、日次・月次は D9 で作る。
 
-売上の元が一つになるので旧集計との突き合わせ（REQ-403）と PLU の枠の管理（REQ-907）はやめる。REQ-401・402 は D4・D3 に替え、普通の商品 CSV は残す。機種の名前だけを置き換えると、同じ販売をもう一度打つ経路が残る。旧手順だけを外し、重複・訂正・欠落を検出する試験を新しい入口へ引き継ぐ。旧画面や表を外せるかは参照元と後続の実装で確かめる。開いている PR の扱いは提案で、終了には owner の承認が要る。
+売上の元が一つになるので、別の集計との突き合わせ（REQ-403）は要らない。REQ-401・402 は D4・D3 で作り、普通の商品 CSV は残す。重複・訂正・欠落を検出する試験を新しい入口に用意する。開いている PR の扱いは提案で、終了には owner の承認が要る。
 
 ### SPEC-SQ-D14　途中の版でも一つの入口を使う
 
-L1〜L9 は接続を設定した試験だけで Square の処理を使う。試験結果を営業用の在庫と日計に入れない。売上、返品、発番、復元、棚卸しの command と判定（SPEC-STK-CNT-D3・D5・D6）は、L10 まで一組のまま保つ。途中で片方だけ替えると、新しい計数を古い精算で判定する。画面だけは先に新しい物へ替える（D-200）。見本で動く間は command を呼ばず、店に配る版も作れないので、ここでは店の入口に数えない。
+L1〜L9 は接続を設定した試験だけで Square の処理を使う。試験結果を営業用の在庫と日計に入れない。L10 で入口を開くまで、アプリは売上を取り込まない。画面は先に新しい物へ替える（D-200）。見本で動く間は command を呼ばず、店に配る版も作れないので、ここでは店の入口に数えない。
 
-L10 は O4 と端末での P6・P9・P10、D12 の代替を含む前提がそろった版で、売上、返品、在庫、計数と完了、復元後の発番の処理を一緒に切り替え、新しい画面はその処理だけを呼ぶ。旧い command を直接呼んでも、再送や定期処理でも、書き込めないようにする。切替え前の処理が後から書かないことも確かめる。恒久的な機種選択は置かない。
+L10 は端末での P6・P9・P10、D12 の代替を含む前提がそろった版で、売上、返品、在庫、計数と完了、復元後の発番の処理を一緒に開き、画面はその処理だけを呼ぶ。恒久的な機種選択は置かない。
 
-L11 で旧い command を外し、L12 で読取り元が残っていない表・列だけを外す。下書き本文、確定の再送、商品表の保存結果も調べる。導入前で移すべき本番データが無い前提は DB を変える各計画で確かめる。D-123 をデータ削除の承認に流用しない。各段の終わりにビルドを通し、新しい画面をつないだ所は、登録、売上表示、返品、計数・完了、復元後の発番を通す。設計だけでは実機の動作も切替えの完了も保証しない。
+各段の終わりにビルドを通し、新しい画面をつないだ所は、登録、売上表示、返品、計数・完了、復元後の発番を通す。設計だけでは実機の動作も切替えの完了も保証しない。
 
 ## Evidence
 
@@ -411,7 +411,7 @@ P は次の作業を始める前の確認。新しい本番操作、会計、登
 - **O1 店内コード**: JAN の無い品だけに残す。元JAN を共有する品は、Square の画面で色を選ぶ。P1 で `24` の番号を読めなければ、店内コードをやめて画面から選ぶ形にする。P1 でスキャナーから色を選べなければ、この答えを owner に聞き直す。
 - **O2 日報の紙**: Square の売上から作る新しい形（商品別・部門別・支払別）にし、今までどおり毎日刷る（店の答え TD-1597）。紙を使うのは店主なので、形の案を店主に見せて確かめるまで、ADR は「店主の確認待ち」と書く。
 - **O3 スマホで在庫を見る**: 最初は入れない。売上の取込みが安定してから足すかを決める（TD-1567 で、売上の切替えの後の候補、優先は後回し）。
-- **O4 CASIO の code を消す時期**: Square の端末で、会計・スキャン・ネット断を確かめてから、入口を切り替える L10 と、外す L11 を始める。
+- **O4 入口を切り替える時期**: Square の端末で、会計・スキャン・ネット断を確かめてから、入口を切り替える L10 を始める。
 
 ### 店で答えが変わること
 
@@ -430,25 +430,33 @@ P は次の作業を始める前の確認。新しい本番操作、会計、登
 
 ## 後続作業と開始条件
 
-L8・L10 で、復元後の読取り範囲を示す旧設定を外すときは、商品 CSV の案内（UI-01c-D21）が使う復元の判定も一緒に替える。空の値、取得中、失敗を復元の有無と混同しない。
+商品 CSV の案内が使う復元の判定は、設定の `restore_missing_products` が在るかで決める（[71 §71.7](../function-design/71-mnt-backup.md)）。空の値、取得中、失敗を復元の有無と混同しない。
 
-入口を Square に切り替えるのは L10 の 1 本だけにする（D14）。それより前の作業は、CASIO の command を残したまま、Square の部品を足す。画面は先に替わる（D-200）。表は、前の作業で作った物を後の作業が使う順に並べた。同じファイルを直す作業 は、main に取り込む順もそろえる（DB の更新の番号・`lib.rs`・`bindings.ts`・`stock_ledger.rs`・`instore_code.rs`）。
+入口を Square に切り替えるのは L10 の 1 本だけにする（D14）。それより前の作業は、Square の部品だけを足す。画面は先に替わる（D-200）。表は、前の作業で作った物を後の作業が使う順に並べた。同じファイルを直す作業 は、main に取り込む順もそろえる（DB の更新の番号・`lib.rs`・`bindings.ts`・`stock_ledger.rs`・`instore_code.rs`）。
 
 | 順 | 作業 | 中身 | 始める前に要るもの | Risk の見込み |
 |---|---|---|---|---|
 | L1 | 認証と接続の設定 | 鍵の保管、店舗の確かめ、再認証、設定の画面（D10） | P5、owner が選ぶ認証の方式 | R4 |
-| L2 | 発番・予約・占有を PLU から分ける | 店内コードの発番・予約・占有の読取りを、PLU の照合から切り離す。旧い処理には今の占有の結果を渡す | O1、#394 の結果と採番の表の変更の順を確かめる | R3 |
+| L2 | 発番・予約・占有を Square の番号とも照らす | 店内コードの発番・予約・占有の読取りに、Square の側の SKU と番号を足す | O1 | R3 |
 | L3 | 商品を照合して Square へ送る | Square で先に作った品の照合、送信、送れていない品の表示、価格の改定・入庫の確定からの送信（D2・D3）。入庫の再送と商品送信の再試行を区別し、同じ入庫を増やさない | L1、P1・P3・P7・P14・P15、P10 の一括送信の照合、商品の取込み範囲の決定、初回の価格と値札の確認 | R3 |
 | L4 | 会計・支払い・返金を読んで保存する | 読む範囲と位置、版が無い注文と支払い・返金の更新（D4）。画面にはまだつながない | L1、P2・P4・P11 | R3 |
 | L5 | 返品・交換と会計の訂正 | 数量と単位の保留を解く操作、行の種類とその訂正、品を結ぶ操作と付け替え、返品の判定、紙から打ち直した会計と、日付の裏付けが要る会計の売れた日を直す操作（D5・D8・D9） | L4、P4、TD-1581、店主の確認（交換と返金を含む集計の日と先払いの打ち分け）、日付の訂正方法 | R3 |
-| L6 | Square の売上から在庫と棚卸しを求める | 前後の決め方、完了の条件（D6・D7） | L4・L5、P2・P4・P9、先後が確かな分の判定と不明な品の数え直し。P9 で未送信の件数を見られなければ P16 | R3 |
+| L6 | Square の売上から在庫と棚卸しを求める | 前後の決め方、完了の条件（D6・D7）。売上を読み終えたかを完了の条件に入れる | L4・L5、P2・P4・P9、先後が確かな分の判定と不明な品の数え直し。P9 で未送信の件数を見られなければ P16 | R3 |
 | L7 | 日次・月次・日報の紙 | 取り込んだ明細からの集計、閉店の流れ（O2）。過去の会計を番号と日付で探す画面（REQ-908。ADR がアプリで探す形を選んだときだけ） | L4・L5、P13、店主の確認（O2、印刷結果の扱いを含む） | R3 |
-| L8 | 新しい PC での発番の再開と、売上の取り直し | 復元前の会計原本の保全、復元の後の発番と、明細ごとの取り直しと消えた訂正の確認（D11、X73〜X87） | L2・L3・L4・L6。L3 は、戻した控えの品と Square の品の対応に要る（X82） | R4 |
+| L8 | 新しい PC での発番の再開と、売上の取り直し | 復元前の会計原本の保全、復元の後の発番と、明細ごとの取り直しと消えた訂正の確認（D11、X73〜X87）。発番では、下の「復元の後の番号に残る限界」を狭める | L2・L3・L4・L6。L3 は、戻した控えの品と Square の品の対応に要る（X82） | R4 |
 | L9 | 店内コードの紙とラベル | #397 から引き取る部品（後述） | L2、O1、P1 | R3 |
-| L10 | 入口を Square に切り替える | 売上・在庫・返品・棚卸し・ホーム・復元が呼ぶ処理を、一度に切り替える | L3〜L8、P1、P8、据え置きの端末での P6・P9・P10、O4 | R3 |
-| L11 | CASIO の command・試験を外す | PLU・SD・Z・EJ の module、bindings、検査の script の名指し | L10。REQ-908 の代わりが動いていること（X56） | R3 |
-| L12 | CASIO の表と列を外す | migration、DB 設計 | L11。旧い表を読む道が残っていないこと。入庫下書きの本文と再送照合に残る旧設定の扱いを D-123・D-191 に照らす | R4 |
-| L13 | 復元・初期投入・受入の仕上げ | 関門 3・12・22 の残りの手順書 | L12、P12、実機と印刷、店主の確認 | R3（復元は R4） |
+| L10 | 入口を Square に切り替える | 売上・在庫・返品・棚卸し・ホーム・復元が呼ぶ処理を、一度に切り替える | L3〜L8、P1、P8、据え置きの端末での P6・P9・P10、O4。REQ-908 の代わりが動いていること（X56） | R3 |
+| L13 | 復元・初期投入・受入の仕上げ | 関門 3・12・22 の残りの手順書 | L10、P12、実機と印刷、店主の確認 | R3（復元は R4） |
+
+### 復元の後の番号に残る限界
+
+L10 までの復元は、読めた番号の先へ枝番 100・仲間番号 1,000 を進めるだけで、次の重なりは残る。商品のキーの計画と L8 で狭めるが、1 と 2 は X83 の限界として残る。
+
+1. 同じ控えから 2 度始めると、控えの後の 1 個目から同じ番号になる。控えを 2 台目に戻して 1 品登録し、2 台目も失って 3 台目に同じ控えを戻したときに起きる。
+2. 別々の控えから戻したときも、失った PC で付けた番号のうち、控えにも今の DB にも無いものは分からない。飛ばした先の番号まで使っていれば重なる。
+3. 控えの後に別の PC で足した色違いのうち、一部だけを番号入り CSV で入れ直すと、次に足す色が、入れ直していない色の値札の番号になる。
+4. 復元で欠けた品の元の JAN が 24 で始まるとき、同じ番号を別の品の店内コードとして発番しうる。
+5. 復元を 10 回ほど重ねると、前からある組の枝番（999 まで）を使い切り、新しい色を足せなくなる。
 
 ### 関門、未決の判断、開いている PR
 
@@ -463,18 +471,16 @@ L8・L10 で、復元後の読取り範囲を示す旧設定を外すときは�
 | JAN 訂正・相殺・棚卸しの未決分 | 作り替える | L3・L5・L6 | 過去の対応と元の行を守る。締めから内訳を推測せず、訂正・取消で再判定する |
 | 入荷の過不足・品出し・セール原価 | 残す | L3・L6 の境界で確認 | 伝票の扱いや原価を戻す判断を変更しない。未決事項は [Plans](../Plans.md) に残す |
 | 初期投入の J3 と受入台本 | 作り替える | L13 | 予行から導入までの差分と最初の実測に含む会計を照合する。旧帳票の日を基準にしない |
-| [Backlog](../backlog.md) のレジ、帳票、控え | 作り替える | L3〜L8・L11〜L13 | SD・旧帳票だけの候補を終了し、取込みの欠け、日報の紙、復元後の照合を残す |
-| #391 | やめる | L2・L11 | PLU の書出しを拡げない。番号の保護を切り離す |
+| [Backlog](../backlog.md) の帳票、控え | 作り替える | L3〜L8・L13 | 取込みの欠け、日報の紙、復元後の照合を残す |
 | #394 | 残す | L2 の前に照合 | 直した商品 CSV を準備し直した後も写しの番号を保つ。採番と復元の前提を先に確かめる |
-| #395 | 作り替える | L2・L6 | 旧機種向けの取込みは統合せず、品の選択と番号の診断を取り出す。#394 の予約と復元の契約を使う |
-| #397 | 作り替える | L9 | 商品選択、EAN-13、配置、印刷を使う。枠の列と絞り込みを外し、番号の取得を旧 command から分ける |
-| #412 | やめる | D-194 | 壊れるまで使う前提を持ち込まず、店に残す仕事と旧機種だけの手段を区別する |
+| #395 | 作り替える | L2・L6 | 品の選択と番号の診断を取り出す。#394 の予約と復元の契約を使う |
+| #397 | 作り替える | L9 | 商品選択、EAN-13、配置、印刷を使う。枠の列と絞り込みを外し、番号の取得を分ける |
 
-これは統合順の判断で、既存の PR の終了やマージの許可ではない。認証と採番の調査は並行できる。L3 と L4 は接続後に別々に進められる。L5 の後は L6 と L7 を分け、L9 は L2 の後に進める。共有する移行番号と登録箇所、生成物は先に入った版に合わせて再生成する。入口の切替と旧処理の撤去は順に進める。
+これは統合順の判断で、既存の PR の終了やマージの許可ではない。認証と採番の調査は並行できる。L3 と L4 は接続後に別々に進められる。L5 の後は L6 と L7 を分け、L9 は L2 の後に進める。共有する移行番号と登録箇所、生成物は先に入った版に合わせて再生成する。
 
 ## 会計と在庫の決まりを例で確かめる
 
-以下は[設計計画](../plans/2026-12-18-square-register-design.md)の X1〜X89 に対し、この設計から求めた結果だ。数と時刻は試験用で、実際に店で起きたことや試験の合格を示さない。時刻は試験で知っている順を表す。アプリには時刻を比べてその順を決めさせない。
+以下は[設計計画](../plans/2026-12-18-square-register-design.md)の X1〜X88 に対し、この設計から求めた結果だ。数と時刻は試験用で、実際に店で起きたことや試験の合格を示さない。時刻は試験で知っている順を表す。アプリには時刻を比べてその順を決めさせない。
 
 - **必ず**の行は、確かな分を自動で処理する。止める条件を書いた行では、該当する分だけを止め、理由を示し、解消後の結果まで確かめる。
 - **止めてよい**の行も、根拠がそろえば自動で決める。先後が分からないときは、対象の品に限って明細と理由、あり得る数の範囲を示す。店がその明細を見てから数え直すと、その実数に含む明細と内容が分かる。同じ内容を読み直しても、二度動かさず、再び数え直しを求めない。新たな出入りや訂正は影響する分だけ判定し直す。
@@ -562,7 +568,7 @@ L8・L10 で、復元後の読取り範囲を示す旧設定を外すときは�
 | X53 | 必ず | 12/30 に A 500 円を販売。12/31 に別部門の B 500 円へ交換。支払行なし | 12/30 は A とその部門・支払別とも ＋500 円のまま。D4 の案では 12/31 は A とその部門 −500 円、B とその部門 ＋500 円。支払いなし、日計 0 円。月計は A 0 円、B 500 円、合計 500 円。交換時の在庫は A ＋1 個、B −1 個。合計が同じでも 12/31 の内訳の変更を示す。 | L4 の P2。L5 の前に P4 で交換と後日の返金の対応と成立日を試し、店主に両日の内訳を確かめる。 |
 | X54 | 必ず | 500 円の A を返し、700 円の B を渡す。逆に 12/31 に A 700 円を B 500 円へ交換し、1/1 に差額を返金。逆順の取得と再取得も試す | 差引き 700−500 の 200 円だけを加える。決済の差額をさらに足さない。A は ＋1 個、B は −1 個。D4 の案では 12/31 は −700 ＋ 500 ＋ 200 で日計 0 円、1/1 だけ −200 円。各日の商品・部門・支払別、各月の集計も合う。A ＋1 個、B −1 個は交換時だけ。返金失敗・拒否なら 1/1 は 0 円。 | L5 の P4。L5 の前に P4 で交換と後日の返金の対応と成立日を試し、店主に両日の内訳を確かめる。 |
 | X55 | 必ず | 店の品が 1 個戻り、返品行と元の販売で品・数量・単位が一致する | 成立した返金は 1 回。実際に戻った 1 個を自動で 1 回だけ足す。返品の再入力も「レジで読んだか」の問いもない。売れない品の廃棄は別に記録する。 | L5 の P4。 |
-| X56 | 必ず | 同じ日に 500 円の会計が 2 件あり、片方のレシート番号が分かる | 日と番号から該当する支払いと元の会計を 1 つに絞り、明細を開ける。絞れなければ代わりの検索を決めて使えるようにするまで REQ-908 の command を残す。 | L10 の P8。分割払いも試す。必要な検索画面は L7 で作る。それまで過去の会計を探す画面は無くてよい。代わりが動くまで L11 へ進まない。 |
+| X56 | 必ず | 同じ日に 500 円の会計が 2 件あり、片方のレシート番号が分かる | 日と番号から該当する支払いと元の会計を 1 つに絞り、明細を開ける。絞れなければ代わりの検索を決めて使えるようにするまで L10 へ進まない。 | L10 の P8。分割払いも試す。必要な検索画面は L7 で作る。それまで過去の会計を探す画面は無くてよい。 |
 | X57 | 必ず | 取込みから 1 年半後の明細を調べる。API の取得期限を過ぎたこの会計がない控えを戻す | 7 年の保存期間の内側なのでアプリに残る。検索先の利用期間で消さない。元の DB から読めた会計は復元後も 1 件残る。 | L7 の前に店主が 1 年を超える検索の必要と手がかりを確認し、P8 と合わせて検索先を決める。復元は L8 の X73 で確かめる。 |
 | X58 | 必ず | 札 120 円、レジ 100 円。値札に直して保留する。再開時に 100 円に戻る場合と 120 円のままの場合の両方で 120 円で売る | どちらも完了した 120 円と 1 個の減少だけが効く。保留は効かず、値札どおりの直しは値引きに入らない。 | L3 の P15、L4 の P4、L7 の P13 と店主の打ち分けの確認。 |
 | X59 | 必ず | 同月に各 120 円の 2 品を 100 円ずつで売る。一方は値札へ直し、他方は割引を使う | 計 200 円、各 1 個減。値引きは割引の 20 円だけ。定価との差を一律に足さない。 | L5 の P4、L7 の P13 と店主の打ち分け・値引きの月の確認。判別できるまでレポートだけで足りると決めない。 |
@@ -603,7 +609,7 @@ L8・L10 で、復元後の読取り範囲を示す旧設定を外すときは�
 | X78 | 必ず | 控えの後で品を結ぶ、替える、種類・数量と単位・日を直す。誤訂正を消す復元と、元の DB を失った復元を試す。原本だけが読める、元の DB も API も読めない場合を比べる | 同じ会計は 1 行。読めれば消える記録の種類・日付・件数を復元前に示し、復元後は一覧で店が入れ直す分を選ぶ。自動で誤りを戻さない。評価を変え得る分は判断を待ち X47 に従う。読めなければ消えた訂正を調べられないと知らせる。読めた原本は保持し、消えた訂正は自動では戻さない。読めない記録は欠落の恐れと範囲を示し、不明を 0 としない。 | L8 で[関門 22](../backlog.md#restore-stock-baseline)と照らす。L4 の P11 と L5 の訂正方法が先。 |
 | X79 | 止めてよい | 復元後、棚で 4 個と数え再登録する。実測前に売った 1 個の記録が遅れて届く | 実測前と分かれば 4 個。通信が戻った順しかなければ 3〜4 個を示して数え直す。 | L8 の前に L6 の P2・P4・P9。 |
 | X80 | 止めてよい | Square で先に 2 個売り、棚で 4 個と数えて登録する | 2 個とも実測前なら 4 個。両方不明なら 2〜4 個、1 個だけ不明なら 3〜4 個と示して数え直す。 | L8 の前に L3 の P3、L6 の P2・P4。 |
-| X81 | 必ず | 切替後、新しい PC に控えを戻し、JAN のない品を登録する。復元後に接続できない場合と、復元せずに認証が切れた場合を比べる | 正しい店舗に再接続し、占有と予約を確かめて発番できる。旧レジの締めを待たない。復元後は照合まで新しい番号を出さない。通常の認証切れだけなら登録と発番を続けられる。 | L2 の O1、L8 の前に L1 の P5 と L3 の P1・P3。 |
+| X81 | 必ず | 切替後、新しい PC に控えを戻し、JAN のない品を登録する。復元後に接続できない場合と、復元せずに認証が切れた場合を比べる | 正しい店舗に再接続し、占有と予約を確かめて発番できる。復元後は照合まで新しい番号を出さない。通常の認証切れだけなら登録と発番を続けられる。 | L2 の O1、L8 の前に L1 の P5 と L3 の P1・P3。 |
 | X82 | 必ず | 復元後、Square にだけある番号、アプリにだけある番号、同じ番号で品名が違う組を読む | 全て新規発番から外す。発行先が分かればそこだけに使う。不一致と不明の番号を一覧に出し、予約と品の対応を確かめるまで別品に結ばない。 | L8 の前に L2 の O1 と L3 の P3。 |
 | X83 | 必ず | ラベルを刷り、送信前で PC 外に新しい控えがないまま PC を失う。古い控えで再開する | 回収した番号を避け、D-188 の幅（各仲間の次の枝番を 100、店の次の仲間番号を 1,000）を一度飛ばす。記録のない全番号の再発行までは防げない。 | L8 の前に L2 の O1 と L3 の P3。紙は L9 の P1、残る危険は後述する。 |
 | X84 | 必ず | 認証切れで入庫、棚卸し、照会を開く | PC 上で作業できる。再認証の案内と、売上を取り込めていない範囲を分けて出す。接続後に読み直すまで完了条件は満たさない。 | L1 の P5 と owner の認証方式の判断。 |
@@ -615,8 +621,7 @@ L8・L10 で、復元後の読取り範囲を示す旧設定を外すときは�
 
 | 例 | 通し方 | 試す操作 | 決まりから出る結果と理由 | 先に確かめること |
 |---|---|---|---|---|
-| X88 | 必ず | L1〜L13 の各版をビルドし、新しい画面がつながった所について、登録、売上表示、返品、計数と完了、復元後の発番をたどる | L9 までは旧レジ、L10 からは Square の command と判定を一緒に使える。一つの入口だけが在庫と日計に効く。つながっていない画面から DB へ書かない。 | 各 L の開始条件。L10 は P6・P8・P9・P10 と O4、L11 は O4 と X56、L13 は P12 と店主の確認。 |
-| X89 | 必ず | L10 直後に、旧取込みの command を直接呼ぶ | 書込みを拒む。取込み済み 100 円・在庫 4 個なら、再び足し引きせず 100 円・4 個のまま。 | L10 の O4 と切替条件。L11 の削除を待たずに試す。 |
+| X88 | 必ず | L1〜L10・L13 の各版をビルドし、新しい画面がつながった所について、登録、売上表示、返品、計数と完了、復元後の発番をたどる | L10 から Square の command と判定を一緒に使える。一つの入口だけが在庫と日計に効く。つながっていない画面から DB へ書かない。 | 各 L の開始条件。L10 は P6・P8・P9・P10 と O4・X56、L13 は P12 と店主の確認。 |
 
 ## Consequences
 
@@ -676,414 +681,159 @@ AC9 はこの回答行で、回答台帳の ID と受け入れる範囲を原文
 
 ## 変更先の表
 
-### 検索の式と再現方法
+### コードの行き先
 
-三つの式をそれぞれ同名のシェル変数に入れ、単語の境界を揃えるため LC_ALL=C で調べる。計画のコマンドをそのまま示す。作業中の版では REV を HEAD にして同じ検索を行う。出力先は手元の作業用の場所だけにする。
-
-code の本文の式（`CODE_RE`）:
-
-```text
-PLU|\bplu_|_plu(?![a-z])|plu-|-plu\b|Plu[A-Z]|[a-z]Plu(?![a-z])|plu[A-Z]|[Zz]00[1245]|精算|[Ss]ettlement|SETTLEMENT|settled_at|CV17|SR-S4000|sr_s4000|CASIO|[Cc]asio|AUTOPGM|FILE092|\bEJ\b|ej_|_ej\b|Ej[A-Z]|[a-z]Ej\b|ej[A-Z]|ej-|電子ジャーナル|レシートの控え|\bSD\b|register_sd|[Rr]egisterSd|sd_card|[Ss]dCard|SDカード|daily_report|[Dd]ailyReport|daily-report|日報|(?<![Pp]roduct_)csv_import|(?<!Product)CsvImport|(?<!product)csvImport|(?<!product-)csv-import|unmatched_product|売上データ取込|CSV取込み|pos_stock_sync|[Pp]osStockSync|[Pp]osSync|PosSale|PosOverflow|pos_source|PosSource|\bPOS\b|在庫連動|register_processed|[Rr]egisterProcessed|Register-processed|レジで読|ISSUE_WAIT_KEY|ISSUE_BASELINE_KEY|instore_issue_wait|INSTORE_ISSUE_WAIT|ensure_issue_open|resume_issue_after_restore|machine_no|cutoff_import_id|seen_import_id|source_line_no|source_adapter|REQ-40[123]|REQ-90[78]|\b(IO-0[2478]|BIZ-0[348]|CMD-0[78]|CMD-12)\b|\b[Uu][Ii]-(07|08|09c)\b|レジ|部門キー|[Ii]nstore|InStore|INSTORE|店内コード|reregister
-```
-
-docs と決定の式（`DOC_RE`）:
-
-```text
-PLU|\bplu_|_plu(?![a-z])|plu-|-plu\b|Plu[A-Z]|[a-z]Plu(?![a-z])|plu[A-Z]|[Zz]00[1245]|精算|[Ss]ettlement|SETTLEMENT|settled_at|CV17|SR-S4000|sr_s4000|SR500|CASIO|[Cc]asio|カシオ|AUTOPGM|FILE092|EcrDatas|レジスターツール|CP932|PCツール|\bEJ\b|ej_|_ej\b|Ej[A-Z]|[a-z]Ej\b|ej[A-Z]|ej-|電子ジャーナル|レシートの控え|\bSD\b|register_sd|[Rr]egisterSd|sd_card|[Ss]dCard|SDカード|XZ_BKUP|\bXZ\b|daily_report|[Dd]ailyReport|daily-report|[Dd]aily report|日報|(?<![Pp]roduct_)csv_import|(?<!Product)CsvImport|(?<!product)csvImport|(?<!product-)csv-import|unmatched_product|売上データ取込|CSV取込み|CSV (sales )?import|sales (CSV )?import|売上の取込|pos_stock_sync|[Pp]osStockSync|[Pp]osSync|PosSale|PosOverflow|pos_source|PosSource|\bPOS\b|在庫連動|register_processed|[Rr]egisterProcessed|[Rr]egister-processed|レジで読|ISSUE_WAIT_KEY|ISSUE_BASELINE_KEY|instore_issue_wait|INSTORE_ISSUE_WAIT|ensure_issue_open|resume_issue_after_restore|machine_no|cutoff_import_id|seen_import_id|source_line_no|source_adapter|REQ-40[123]|REQ-90[78]|\b(IO-0[2478]|IO-09|IO-1[01]|BIZ-0[348]|CMD-0[78]|CMD-12)\b|\b[Uu][Ii]-(07|08|09c)\b|SPEC-(PLS|Z4A|STK-TIME|SALES-SHEET)|SALES-SHEET|pos-tables|plu-tables|レジ|部門キー|\b[Rr]egister\b|[Ii]nstore|InStore|INSTORE|店内コード|reregister
-```
-
-名前の式（`NAME_RE`）。Shift_JIS の fixture は本文の検索に当たらないので、名前で拾う:
-
-```text
-(?i)plu|z00[1245]|daily-?report|(?<!product-)csv-?import|(^|[/_.-])ej([/_.-]|$)|[/_.-]sd([/_.-]|$)|pos[-_]|register|settle|casio
-```
-
-計画時のコマンドと、基準版 641c3c8f の出力:
-
-```bash
-export LC_ALL=C
-REV=origin/main
-git grep -l -P -e "$CODE_RE" "$REV" -- src-tauri/src src-tauri/tests src-tauri/dev-tools src tests | sed "s#^$REV:##" | sort -u > code_content.txt
-git ls-tree -r --name-only "$REV" -- src-tauri/src src-tauri/tests src-tauri/dev-tools src tests | grep -iP "$NAME_RE" | sort -u > code_path.txt
-sort -u code_content.txt code_path.txt > code_all.txt
-git grep -l -P -e "$DOC_RE" "$REV" -- 'docs/*.md' 'docs/*.html' ':!docs/archive' ':!docs/plans' | sort -u > docs.txt
-git show "$REV":docs/decision-log.md | awk '/^## D-[0-9]+/{id=$2} {print id "\t" $0}' | grep -P -e "$DOC_RE" | cut -f1 | sort -u > decisions.txt
-wc -l code_content.txt code_path.txt code_all.txt docs.txt decisions.txt
-```
-
-```text
-  327 code_content.txt
-  115 code_path.txt
-  354 code_all.txt
-  135 docs.txt
-   74 decisions.txt
- 1005 total
-```
-
-本文と名前を HEAD（fa5fefe0、設計を反映する前）でも検索した。本文327、名前115、和集合354。文書は135ファイル、決定は74件。初回の審査版（024cc091）の同じ検索では本文327、名前115、和集合354。文書136ファイル、決定75件で、増えたのは本書と D-194。語に当たらない D-004・007・106・178・191 を加える。明示した節と README も追う。以後に増える本書自身、D-194 の項と参照の印は新しい契約として残し、下の表で元の節と区別する。
-
-### コードと表の行き先（AC2）
-
-同じファイルの中でも、レジに依る処理とほかの仕事で使う処理を分けた。処置は左の欄の契約にだけ当てる。右の欄には呼出し元、試験、試験を登録する箇所も含める。残す行の担当は、その処理が引き続き使えることを確かめる。パスはリポジトリのルートから書いた。
-
-L10 で処理を切り替えた時点で、旧い command を直接呼んでも、保存前の確認を済ませてあった要求からも、旧処理で売上や在庫を動かせないようにする。画面から呼ばないだけでは X89 を守れない。L11 で専用部分を外す前に、残す失敗例を新しい試験で再現し、実行対象に移す。L12 の表の変更は別途 R4 で扱う。ここで旧いデータを捨てる許可は出さない。
+作業ごとに、直すか使い続けるコードを示す。処置は左の欄の契約にだけ当てる。残す行の担当は、その処理が引き続き使えることを確かめる。
 
 #### 商品を登録し、レジに送る
 
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
-| 商品のキーと元 JAN、検査数字、店内コードの発番と予約、番号を付けた商品 CSV の写し。色を増やしても先に登録した品のキーは変えない。売上 CSV をやめても、商品の一括登録で使う。 | 残す | L2 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/biz/instore_csv.rs`<br>`src-tauri/src/biz/jan_code.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/db/product_repo.rs`<br>`src-tauri/src/io/product_csv_importer.rs`<br>`src-tauri/src/io/product_csv_store.rs` |
-| 発番前に調べる使用済みの番号。枠の状態や `read_unrecorded_codes` に依る部分を分ける。切替前は従来の占有情報も照合し、切替後は予約・登録済みの品と Square 側で確認できた番号の衝突を防ぐ。どこにも記録の残らない番号の限界は X83 に従う。 | 作り替える | L2 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/biz/plu_export_service.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/db/plu_slot_repo.rs`<br>`src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/biz/product_service/batch.rs` |
-| 復元した後の `ensure_issue_open` と `resume_issue_after_restore`。次の精算を待つ処理を、番号の照合と再開に替える。番号が食い違う品を黙って結ばない。以前の帳簿の数と数え直した実数を分ける。 | 作り替える | L8 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/biz/plu_export_service.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/mnt/restore.rs` |
+| 商品のキーと元 JAN、検査数字、店内コードの発番と予約、番号を付けた商品 CSV の写し。色を増やしても先に登録した品のキーは変えない。 | 残す | L2 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/biz/instore_csv.rs`<br>`src-tauri/src/biz/jan_code.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/db/product_repo.rs`<br>`src-tauri/src/io/product_csv_importer.rs`<br>`src-tauri/src/io/product_csv_store.rs` |
+| 発番前に調べる使用済みの番号。予約・登録済みの品に、Square 側で確認できた番号を足す。どこにも記録の残らない番号の限界は X83 に従う。 | 作り替える | L2 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/biz/product_service/batch.rs` |
+| 復元の後の番号。幅を飛ばすだけの形に、Square との照合と再開を足す。番号が食い違う品を黙って結ばない。以前の帳簿の数と数え直した実数を分ける。 | 作り替える | L8 | `src-tauri/src/biz/instore_code.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/mnt/restore.rs` |
 | ラベルに使う番号の検査と商品一覧。キーを振る条件と、JAN の無い品だけを刷る条件を分ける。紙とラベルの採否は O1・P1 に従う。 | 残す | L9 | `src-tauri/src/biz/jan_code.rs` |
-| 単品・一括の登録、変更、廃番と再送。PLU の代表行や `suggestPluTarget` で次に送る品を決めず、店舗、販売単位ごとの対応、項目ごとの変更と競合を確かめる。既存のキーと登録済みの結果を守る。 | 作り替える | L3 | `src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/biz/product_service/tests.rs`<br>`src-tauri/src/cmd/product_cmd.rs`<br>`src-tauri/src/db/product_repo.rs` |
+| 単品・一括の登録、変更、廃番と再送。店舗、販売単位ごとの対応、項目ごとの変更と競合を確かめる。既存のキーと登録済みの結果を守る。 | 作り替える | L3 | `src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/biz/product_service/tests.rs`<br>`src-tauri/src/cmd/product_cmd.rs`<br>`src-tauri/src/db/product_repo.rs` |
 | 価格改定から送信まで。保存・印刷だけではレジの値段を替えない。値札の交換が済んだ品だけ送り、受付と端末への反映を分ける。 | 作り替える | L3 | `src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| 商品 CSV の取込み。PLU 対象と在庫連動の欄、既定値、上書きの比較、確定の入力を一緒に見直す。旧い列を読み飛ばしたまま別の意味で登録しない。予約の照合、重複の拒否、入力の修正は保つ。 | 作り替える | L3 | `src-tauri/src/biz/instore_csv.rs`<br>`src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/cmd/product_cmd.rs` |
-| ファイルの選択、名前・大きさ・文字の検査と、番号入り CSV の準備と保存。選択の試験に売上の例があっても商品 CSV が使う。 | 残す | L3 | `src-tauri/src/io/product_csv_importer.rs`<br>`src-tauri/src/io/product_csv_store.rs` |
-| 共有 JAN の診断と在庫の整合性。現在の連動の印や JAN の一致で過去の会計を取り直さず、販売時の品・単位・実際の増減と訂正から確かめる。長さを一律に対象外にしない。 | 作り替える | L6 | `src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/biz/product_service/tests.rs`<br>`src-tauri/src/cmd/integrity_cmd.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| 部門の選択、取引先・問屋、改名・統合・利用件数。商品や入庫と共有してもレジの枠に依らない。 | 残す | L3 | `src-tauri/src/biz/product_service/supplier.rs`<br>`src-tauri/src/biz/product_service/tests.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| PLU の枠・代表行・差分と全件の TSV、CV17 用の書出し、保存確認、枠の上限と照合。商品送信と発番の独立を確かめてから外す。 | やめる | L11 | `src-tauri/src/biz/plu_export_service.rs`<br>`src-tauri/src/cmd/plu_export_cmd.rs`<br>`src-tauri/src/db/plu_slot_repo.rs`<br>`src-tauri/src/io/plu_formatter.rs`<br>`src-tauri/src/constants.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| 商品 CSV にも使うサイズの上限、数量と金額の検査、長さの換算。機種固有の上限だけを外す。 | 残す | L11 | `src-tauri/src/constants.rs`<br>`src-tauri/src/biz/unit_amount.rs` |
+| ファイルの選択、名前・大きさ・文字の検査と、番号入り CSV の準備と保存、予約の照合、重複の拒否。 | 残す | L3 | `src-tauri/src/biz/instore_csv.rs`<br>`src-tauri/src/biz/product_service.rs`<br>`src-tauri/src/cmd/product_cmd.rs`<br>`src-tauri/src/io/product_csv_importer.rs`<br>`src-tauri/src/io/product_csv_store.rs`<br>`src-tauri/src/constants.rs`<br>`src-tauri/src/biz/unit_amount.rs` |
+| 在庫の整合性。JAN の一致で過去の会計を取り直さず、販売時の品・単位・実際の増減と訂正から確かめる。 | 作り替える | L6 | `src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/cmd/integrity_cmd.rs` |
+| 部門の選択、取引先・問屋、改名・統合・利用件数。 | 残す | L3 | `src-tauri/src/biz/product_service/supplier.rs`<br>`src-tauri/src/biz/product_service/tests.rs`<br>`src-tauri/src/db/product_repo.rs` |
 
-#### 入庫、返品、手入力、ほかの入出庫
+#### 入庫と、ほかの入出庫
 
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
-| 入庫下書きの新商品と別色。保存した `DraftNewProduct` の PLU 設定を含む本文と確定要求を区別して読む。入庫・商品の登録は確定時に一度だけ行い、後で送信が失敗しても入庫をやり直さない。 | 作り替える | L3 | `src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs` |
+| 入庫下書きの新商品と別色。入庫・商品の登録は確定時に一度だけ行い、後で送信が失敗しても入庫をやり直さない（D-191）。保存した要求を新しい既定値で作り直さない。 | 作り替える | L3 | `src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs` |
 | 入庫、原価の差、仕入先、未保存の保護と明細。回線断でも続けられるようにする。取り寄せた品を店の入庫に混ぜない。 | 残す | L3 | `src-tauri/src/biz/inventory_service/receiving.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_repo.rs` |
-| 手動販売。PLU 未登録の理由と警告、既に会計した売上をもう一度作る操作を、元の明細の品や種類を訂正する操作に替える。レジ外の販売だけを別に記録する必要は店の実例を確かめて決める。 | 作り替える | L5 | `src-tauri/src/biz/inventory_service/manual_sale.rs`<br>`src-tauri/src/cmd/manual_sale_cmd.rs`<br>`src-tauri/src/db/manual_sale_repo.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| 返品・交換。`create_return` の各行でレジを通したかを尋ね、`z004_moves_stock` を使う判定を、訂正後の元の行と実際の出入りの確認に替える。返金額から数量を決めず、再入力を求めない。レジ外の返品の要否は別に確かめる。 | 作り替える | L5 | `src-tauri/src/biz/inventory_service/returns.rs`<br>`src-tauri/src/cmd/return_cmd.rs`<br>`src-tauri/src/db/return_repo.rs` |
-| 返品に添えた画像の扱い。EJ の取込みからは独立している。既存の画像や参照を、EJ を外す理由で消さない。 | 残す | L5 | `src-tauri/src/io/image_manager.rs`<br>`src-tauri/src/db/return_repo.rs` |
-| 業務記録の重複拒否、同じ要求の再送、理由を付けた取消と履歴。`get_record_cancel` と `mark_record_canceled` は呼出し元の表名を使う。販売・返品だけを見て共通の取消を外さない。 | 残す | L5 | `src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/db/inventory_common.rs`<br>`src-tauri/src/db/manual_sale_repo.rs`<br>`src-tauri/src/db/return_repo.rs` |
-| 入出庫履歴。廃棄の command とリポジトリにも一覧の入口と複数の表を束ねる SQL がある。精算日・取込み ID を使う行、詳細へのリンクと戻り先を、元の会計と訂正にたどれる形に替える。 | 作り替える | L10 | `src-tauri/src/biz/inventory_service/list.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
-| Z004 を取り込んだ単位で開く詳細と取消。新しい会計の訂正や従来の業務記録の取消とは分ける。 | やめる | L11 | `src-tauri/src/cmd/csv_import_cmd.rs`<br>`src-tauri/src/db/sales_repo.rs` |
+| 業務記録の重複拒否、同じ要求の再送、理由を付けた取消と履歴。 | 残す | L5 | `src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/db/inventory_common.rs` |
+| 入出庫履歴。会計と訂正の行を足し、元の会計にたどれるようにする。 | 作り替える | L10 | `src-tauri/src/biz/inventory_service/list.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
 | 廃棄・破損と明細。返品して売り物に戻せない品も、戻した後に廃棄を記録する。 | 残す | L6 | `src-tauri/src/biz/inventory_service/disposal.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
 | 詰め替えと切り分けの両側の履歴。同じ在庫変動の型を使っていても、会計として取り込まない。 | 残す | L6 | `src-tauri/src/biz/inventory_service/transfer.rs`<br>`src-tauri/src/cmd/transfer_cmd.rs`<br>`src-tauri/src/db/transfer_repo.rs` |
-| 入庫・廃棄・返品・振替から共通の在庫変動を作る箇所とその試験。売上だけの並びを示す精算回数に依らず、元の記録、日付、増減の向き、取消を保つ。 | 作り替える | L6 | `src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/disposal.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/receiving.rs`<br>`src-tauri/src/biz/inventory_service/transfer.rs`<br>`src-tauri/src/db/disposal_repo.rs`<br>`src-tauri/src/db/inventory_repo.rs`<br>`src-tauri/src/db/receiving_repo.rs`<br>`src-tauri/src/db/return_repo.rs`<br>`src-tauri/src/db/transfer_repo.rs` |
 
 #### 会計を読む経路と控え
 
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
-| 売上を保存する入口。ファイルのハッシュや精算に依る取込みを、店と注文・明細・支払い・返金を識別して差を保存する方式に替える。通信の形式は IO で受け、BIZ へはアプリの型で渡す。試す段階で日計と在庫へ二重に反映しない。 | 作り替える | L4 | `src-tauri/src/db/sales_repo.rs`<br>`src-tauri/src/biz/mod.rs`<br>`src-tauri/src/cmd/mod.rs`<br>`src-tauri/src/lib.rs`<br>`src/lib/bindings.ts` |
-| Z004 を読み、確認用の内容を保持してから確定する処理と、取込み履歴・一括取消・精算の欠けを調べる処理。やり直しや重複の拒否は会計ごとに行う。 | やめる | L11 | `src-tauri/src/biz/csv_import_service/commit.rs`<br>`src-tauri/src/biz/csv_import_service/list.rs`<br>`src-tauri/src/biz/csv_import_service/mod.rs`<br>`src-tauri/src/biz/csv_import_service/parse.rs`<br>`src-tauri/src/biz/csv_import_service/rollback.rs`<br>`src-tauri/src/cmd/csv_import_cmd.rs`<br>`src-tauri/src/io/z004_parser.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| SD の巡回、一括取込み、原本の写し、取込済みファイルの移動、Z001・Z002・Z005 の日報と専用の数値検査。閉店の紙は会計から作る。既に保存した原本の物理削除は含めない。 | やめる | L11 | `src-tauri/src/biz/daily_report_import_service/bulk.rs`<br>`src-tauri/src/biz/daily_report_import_service/commit.rs`<br>`src-tauri/src/biz/daily_report_import_service/list.rs`<br>`src-tauri/src/biz/daily_report_import_service/mod.rs`<br>`src-tauri/src/biz/daily_report_import_service/parse.rs`<br>`src-tauri/src/biz/daily_report_import_service/rollback.rs`<br>`src-tauri/src/biz/daily_report_import_service/scan.rs`<br>`src-tauri/src/biz/daily_report_import_service/tests.rs`<br>`src-tauri/src/biz/daily_report_import_service/tidy.rs`<br>`src-tauri/src/cmd/daily_report_import_cmd.rs`<br>`src-tauri/src/io/daily_report_parser.rs`<br>`src-tauri/src/io/pos_source_copy.rs`<br>`src-tauri/src/io/register_sd.rs`<br>`src-tauri/src/io/register_sd_move.rs`<br>`src-tauri/src/io/mod.rs`<br>`src-tauri/src/constants.rs` |
-| EJ の読取り・保存・番号検索と画面。REQ-908 の代わりで同日同額の会計を区別できることが条件。明細を残す期間と過去の会計の探し方は分ける。 | やめる | L11 | `src-tauri/src/biz/daily_report_import_service/ej.rs`<br>`src-tauri/src/cmd/daily_report_import_cmd.rs`<br>`src-tauri/src/db/ej_repo.rs`<br>`src-tauri/src/io/ej_parser.rs` |
-| USB への控え。`removable_drive_roots` と `ErrorModeGuard` を SD 専用部分から先に分ける。`move_no_replace`、保存先の実体の検査、レジ用の媒体に誤って書き込まない保護と拒否理由も残す。 | 残す | L11 | `src-tauri/src/io/register_sd.rs`<br>`src-tauri/src/io/mod.rs`<br>`src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/offsite.rs` |
-| 控えと復元。PLU の照合日時や枠の引継ぎを、商品対応・反映済みの明細と版・失った訂正の確認に替える。別の PC なら接続し直す。作業途中での失敗、復元前の DB が読めない場合、再起動も試す。 | 作り替える | L8 | `src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/mnt/offsite.rs`<br>`src-tauri/src/mnt/restore.rs`<br>`src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
+| 会計を保存する入口。店と注文・明細・支払い・返金を識別して差を保存する。通信の形式は IO で受け、BIZ へはアプリの型で渡す。試す段階で日計と在庫へ反映しない。 | 新しく作る | L4 | `src-tauri/src/biz/mod.rs`<br>`src-tauri/src/cmd/mod.rs`<br>`src-tauri/src/lib.rs`<br>`src/lib/bindings.ts` |
+| 控えと復元。商品対応・反映済みの明細と版・失った訂正の確認を足す。別の PC なら接続し直す。作業途中での失敗、復元前の DB が読めない場合、再起動も試す。`restore_missing_products`・`restore_jan_cleared_products` が表す不足分を新しい復元処理で区別し、日付だけで取り直す範囲を決めない。 | 作り替える | L8 | `src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/mnt/offsite.rs`<br>`src-tauri/src/mnt/restore.rs`<br>`src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
 | 診断とログの整理。設定とログ、失敗の文、控えに鍵が入らないことを確かめる。会計の保存期間をログの掃除に連動させない。 | 残す | L1 | `src-tauri/src/mnt/diagnostic_log.rs`<br>`src-tauri/src/mnt/log_manager.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/test_tracing.rs`<br>`src-tauri/src/db/system_repo.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
-| 設定・操作ログの種類と表示。旧レジの設定や新しい操作の書込み先を分ける。過去の操作を新しい操作に読み替えない。 | 作り替える | L10 | `src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/cmd/settings_cmd.rs`<br>`src-tauri/src/db/system_repo.rs` |
 
 #### 在庫、棚卸し、日と月の売上
 
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
-| 記録からの再計算、計数の前後と完了の判定。`missing_ranges` と `SettlementGap`、精算回数・取込み ID に依る条件を、確かな日と順序、確認した明細、評価に響く保留と再取得の状況に替える。後着・取消でも確定済みの評価を上書きしない。 | 作り替える | L6 | `src-tauri/src/biz/stock_ledger.rs`<br>`src-tauri/src/biz/stocktake_service.rs`<br>`src-tauri/src/db/inventory_repo.rs`<br>`src-tauri/src/db/stocktake_repo.rs`<br>`src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/cmd/stocktake_cmd.rs`<br>`src-tauri/src/db/sales_repo.rs`<br>`src-tauri/src/biz/csv_import_service/tests/cross_feature_tests.rs`<br>`src-tauri/src/biz/inventory_service/cancel.rs` |
-| 変動の種類と元の記録へのリンク。売上や精算の表示を、会計と実際の増減を追える表示に替える。商品検索の試験も入出庫と変動の選択肢を検査している。履歴と業務記録の両方で `MovementSourceLink` が動くことを確かめる。 | 作り替える | L10 | `src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/db/inventory_repo.rs` |
-| 日次の売上と内訳。自動・手動の二択から、確定額・返金と販売時の品と単位を示す形に替える。数量不明の金額も含め、実績額を現在の単価で上書きしない。 | 作り替える | L7 | `src-tauri/src/biz/sales_service.rs`<br>`src-tauri/src/cmd/sales_cmd.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| 日報の紙、印刷と画面全体の印刷時の表示。`RootLayout` から使う `PrintUnsupportedNotice` も含む。商品・部門・支払別の合計を日計に合わせ、刷った後の変更も示す。欄の選択は店主の確認待ち。 | 作り替える | L7 | `src-tauri/src/biz/sales_service.rs`<br>`src-tauri/src/cmd/sales_cmd.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| 月次の一覧、順位、前月比と構成比。Z005 の部門計との比較を外し、日計と同じ計上日・税込額・返金を使う。年をまたぐ比較や売上ゼロの試験を残す。 | 作り替える | L7 | `src-tauri/src/biz/sales_service.rs`<br>`src-tauri/src/cmd/sales_cmd.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| 公式日報が無い日の推定。L7 で代わりを作る。`official_report_dates` から `computeReportDays` が補集合を作る契約は、会計が無い日と取得できなかった日を区別できないため使わない。代わりに読めた範囲と未確認の期間を示す。従来の command は切替まで残す。 | やめる | L11 | `src-tauri/src/biz/sales_service.rs`<br>`src-tauri/src/db/sales_repo.rs`<br>`src/lib/bindings.ts` |
-| 日次・月次 CSV の出力項目。画面と同じ明細・合計になるよう `export_sales_csv` から `exportSalesCsv` を呼ぶ画面まで確かめる。 | 作り替える | L7 | `src-tauri/src/biz/sales_service.rs`<br>`src-tauri/src/cmd/sales_cmd.rs`<br>`src/lib/bindings.ts` |
-| CSV の整形と保存。文字の扱いと出力失敗の通知は会計の取得元に依らない。 | 残す | L7 | `src-tauri/src/io/report_csv_exporter.rs` |
+| 記録からの再計算、計数の前後と完了の判定。確かな日と順序、確認した明細、評価に響く保留と再取得の状況を足す。後着・取消でも確定済みの評価を上書きしない。`seen_movement_id`、`cutoff_count_id`・`cutoff_movement_id` だけで販売との先後を決めない。 | 作り替える | L6 | `src-tauri/src/biz/stock_ledger.rs`<br>`src-tauri/src/biz/stocktake_service.rs`<br>`src-tauri/src/db/inventory_repo.rs`<br>`src-tauri/src/db/stocktake_repo.rs`<br>`src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/cmd/stocktake_cmd.rs`<br>`src-tauri/src/biz/inventory_service/cancel.rs` |
+| 日次・月次の集計と出力。画面と同じ明細・合計にする。文字の扱いと出力失敗の通知は、今ある CSV の書出しを使う。 | 新しく作る | L7 | `src-tauri/src/io/report_csv_exporter.rs` |
+| 売上が遅れて届く、取り消す、計数に含む、完了後に差が出る例を、売上と棚卸しの試験に足す。 | 作り替える | L6 | `src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/db/test_support.rs` |
 
-#### 画面の入口と共通処理
-
-| 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
-|---|---|---|---|
-| 通信後の再取得。起動・再接続・定期の読取りを区別し、確定した変更を使う画面を読み直す。ローカルの読込みと保存は回線を待たせない。試験用の判定表も更新する。 | 作り替える | L4 | `src/main.tsx` |
-| command の登録、共有の状態、型とエラーの受渡し。復元後の発番待ちを示す `INSTORE_ISSUE_WAIT` も含む。切替時に旧処理の実行を止める。新しい command と型を入れるたびに bindings を生成し、列挙値と失敗の文・識別子の試験を合わせる。 | 作り替える | L10 | `src-tauri/src/biz/mod.rs`<br>`src-tauri/src/cmd/mod.rs`<br>`src-tauri/src/io/mod.rs`<br>`src-tauri/src/db/mod.rs`<br>`src-tauri/src/lib.rs`<br>`src/lib/bindings.ts`<br>`src-tauri/src/finite_enum_contract_tests.rs` |
-| 旧モジュールと command の登録、プレビューと SD 走査のキャッシュ、`related_csv_import_id` などの専用欄。別の機能の試験でも同じ状態を組み立てるため、初期化と失敗時の値を併せて直す。 | やめる | L11 | `src-tauri/src/biz/mod.rs`<br>`src-tauri/src/cmd/mod.rs`<br>`src-tauri/src/io/mod.rs`<br>`src-tauri/src/db/mod.rs`<br>`src-tauri/src/lib.rs`<br>`src/lib/bindings.ts`<br>`src-tauri/src/cmd/integrity_cmd.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/cmd/product_cmd.rs`<br>`src-tauri/src/cmd/sales_cmd.rs`<br>`src-tauri/src/cmd/settings_cmd.rs`<br>`src-tauri/src/cmd/stocktake_cmd.rs`<br>`src-tauri/src/finite_enum_contract_tests.rs` |
-| 起動、bindings と要件対応表の生成。 | 残す | L11 | `src-tauri/dev-tools/src/bin/generate_bindings.rs`<br>`src-tauri/dev-tools/src/bin/generate_traceability.rs`<br>`src-tauri/src/main.rs`<br>`src/vite-env.d.ts` |
-| ビルド、配布物、開発用の起動、右クリック、移行用モジュールと空のディレクトリ。名前や一般語の一致だけで撤去しない。 | 残す | L11 | `src-tauri/dev-tools/build.rs`<br>`src-tauri/dev-tools/tests/workspace_membership_test.rs`<br>`src-tauri/src/context_menu.rs`<br>`src-tauri/src/mnt/migration.rs`<br>`src-tauri/tests/bundle_identity_test.rs` |
-
-#### SQLite の表、列、保存済みの本文
-
-| 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
-|---|---|---|---|
-| 既に適用した移行の定義と失敗時に元へ戻す処理。過去の版の定義はその版を再現するために残す。以下の変更は新しい移行で行い、過去の定義から旧列を消さない。 | 残す | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v2.rs`<br>`src-tauri/src/db/schema_v3.rs`<br>`src-tauri/src/db/schema_v4.rs`<br>`src-tauri/src/db/schema_v5.rs`<br>`src-tauri/src/db/schema_v6.rs`<br>`src-tauri/src/db/schema_v7.rs`<br>`src-tauri/src/db/schema_v8.rs`<br>`src-tauri/src/db/schema_v9.rs`<br>`src-tauri/src/db/schema_v10.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/schema_v12.rs`<br>`src-tauri/src/db/schema_v13.rs`<br>`src-tauri/src/db/schema_v14.rs`<br>`src-tauri/src/db/schema_v15.rs`<br>`src-tauri/src/db/schema_v16.rs`<br>`src-tauri/src/db/schema_v17.rs`<br>`src-tauri/src/db/schema_v18.rs`<br>`src-tauri/src/db/schema_v19.rs`<br>`src-tauri/src/db/schema_v20.rs`<br>`src-tauri/src/db/schema_v21.rs`<br>`src-tauri/src/db/schema_v22.rs`<br>`src-tauri/src/db/schema_v23.rs`<br>`src-tauri/src/db/migration_tx.rs` |
-| 移行の登録と検証。新規 DB、以前の版からの更新、移行前の控え、失敗時の保全を試す。旧表を直接調べる試験は対象版までの移行と最新までの移行を分ける。参照する列・外部キー・索引・CHECK・再送の読取りを先に調べ、残る振舞いを検証する。 | 作り替える | L12 | `src-tauri/src/db/migration.rs`<br>`src-tauri/src/db/migration_tx.rs`<br>`src-tauri/src/db/mod.rs`<br>`src-tauri/src/db/test_support.rs`<br>`src-tauri/src/lib.rs`<br>`src-tauri/src/mnt/backup.rs` |
-| `products.product_code`・`jan_code`・`instore_code`、`instore_code_sequence`・`instore_code_groups`・`instore_code_reservations`。発番の位置・組・枝と CSV の元行の予約を保つ。 | 残す | L2 | `src-tauri/src/db/schema_v21.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| `products.plu_target`・`plu_dirty`・`plu_exported_at` と `plu_slots`。枠の `memory_no`・`scanning_code`・状態、時刻と一意索引は、店舗と販売単位ごとの送信結果には使わない。 | やめる | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v3.rs`<br>`src-tauri/src/db/schema_v8.rs`<br>`src-tauri/src/db/schema_v10.rs`<br>`src-tauri/src/db/schema_v5.rs`<br>`src-tauri/src/db/schema_v16.rs`<br>`src-tauri/src/db/plu_slot_repo.rs`<br>`src-tauri/src/db/product_repo.rs`<br>`src-tauri/src/db/instore_code_repo.rs` |
-| `app_settings` のうち `plu_export_id`、`plu_register_snapshot_at`・`plu_register_snapshot_settlement_no`・`plu_register_snapshot_wait_next_close`・`plu_register_snapshot_unrecorded_codes`、`instore_issue_wait`・`instore_issue_baseline` に依る処理を外す。`restore_missing_products`・`restore_jan_cleared_products`・`restore_sales_reimport_since` が表す不足分を新しい復元処理で区別する。日付だけで取り直す範囲を決めない。 | 作り替える | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v10.rs`<br>`src-tauri/src/db/instore_code_repo.rs`<br>`src-tauri/src/db/plu_slot_repo.rs`<br>`src-tauri/src/db/system_repo.rs`<br>`src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/restore.rs` |
-| `products.pos_stock_sync` と売上ごとの `sale_records.stock_linked`。一律の印から、販売・返品ごとの種類、品、単位、実際の出入りと反映済みの内容へ替える。過去の数を現在の商品の設定から推測しない。 | 作り替える | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v10.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/product_repo.rs`<br>`src-tauri/src/db/sales_repo.rs`<br>`src-tauri/src/biz/stock_ledger.rs`<br>`src-tauri/src/biz/stocktake_service.rs` |
-| `receiving_drafts` の `format_version`・`payload`・`request_key`・`request_json`・`result_json`。旧設定を含む入力の再開と、確定待ち・確定済みの照合を分ける。`receiving_records` と `product_create_requests` の `request_fingerprint`、登録結果と `batch_unconfirmed` も確認する。旧要求を新しい既定値で作り直さない。 | 作り替える | L12 | `src-tauri/src/db/schema_v22.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs`<br>`src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/db/receiving_repo.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/db/schema_v21.rs`<br>`src-tauri/src/db/schema_v23.rs`<br>`src-tauri/src/db/product_repo.rs` |
-| `csv_import_errors`・`csv_imports`。ファイル名・ハッシュ・取込状態・`machine_no`・`settlement_date`・`settlement_no`・`settled_at`・`source_line_no` による記録は、会計の再開位置や品不明の金額の記録には使わない。 | やめる | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/schema_v20.rs`<br>`src-tauri/src/db/schema_v21.rs`<br>`src-tauri/src/db/sales_repo.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
-| `daily_report_imports` と `daily_report_summary_lines`・`daily_report_payment_lines`・`daily_report_department_lines`。機種、ファイルの組、精算と `daily_report_import_id`、`quantity_hundredths` に依る日報をやめる。 | やめる | L12 | `src-tauri/src/db/schema_v4.rs`<br>`src-tauri/src/db/schema_v7.rs`<br>`src-tauri/src/db/schema_v12.rs`<br>`src-tauri/src/db/sales_repo.rs` |
-| `ej_records` と `machine_prefix`・`record_no` の一意制約、`printed_at` の索引。明細の保存と検索の代わりが動いてから外す。 | やめる | L12 | `src-tauri/src/db/schema_v14.rs`<br>`src-tauri/src/db/ej_repo.rs` |
-| `sale_records` の `csv_import_id` と索引・`source_line_no`・自動と手動だけの `source`・必須の `product_code` を見直す。品が不明でも金額を記録し、元の会計と訂正、取消を追えるようにする。`manual_sale_id` と結ぶ既存の取消を切らない。 | 作り替える | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/schema_v15.rs`<br>`src-tauri/src/db/sales_repo.rs`<br>`src-tauri/src/db/manual_sale_repo.rs`<br>`src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
-| `manual_sales.reason` の `plu_unregistered` と `return_items.register_processed` を新規の判断から外す。後者は既に `return_records` から明細へ移った列。`manual_sales`・`manual_sale_items`・`return_records`・`return_items` の履歴、再送・取消の結び付きは保全する。 | 作り替える | L12 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v2.rs`<br>`src-tauri/src/db/schema_v15.rs`<br>`src-tauri/src/db/schema_v18.rs`<br>`src-tauri/src/db/manual_sale_repo.rs`<br>`src-tauri/src/db/return_repo.rs`<br>`src-tauri/src/db/inventory_common.rs` |
-| `inventory_movements` の `movement_type`・`reference_type`・`reference_id`、`phase` と `settlement_no`、`csv_import` と結ぶ CHECK と `idx_inventory_movements_ledger`。精算順の代わりに元の明細、増減と訂正の時点をたどる。 | 作り替える | L12 | `src-tauri/src/db/schema_v9.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/schema_v13.rs`<br>`src-tauri/src/db/inventory_repo.rs`<br>`src-tauri/src/biz/stock_ledger.rs`<br>`src-tauri/src/db/stocktake_repo.rs` |
-| `stock_counts` の `settlement_no`・`seen_import_id` と `count_kind` の CHECK、`stocktakes.cutoff_import_id`。計数時に何を確認済みか、完了時にどこまで反映したかを区別する。`seen_movement_id`、`cutoff_count_id`・`cutoff_movement_id` だけでレジの販売との先後を決めない。 | 作り替える | L12 | `src-tauri/src/db/schema_v9.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/inventory_repo.rs`<br>`src-tauri/src/db/stocktake_repo.rs`<br>`src-tauri/src/biz/stocktake_service.rs` |
-| 計数の履歴、`products.stock_recheck`・`stock_range_low`・`stock_range_high`、`stocktakes.base_date`、`stocktake_items` の `initial_stock_included`・`next_year_quantity`・`valuation_quantity`・`valuation_cost_price_centi` と `stocktake_in_year_receivings`。今の数と確定済みの評価を区別するために使う。 | 残す | L6 | `src-tauri/src/db/schema_v1.rs`<br>`src-tauri/src/db/schema_v10.rs`<br>`src-tauri/src/db/schema_v11.rs`<br>`src-tauri/src/db/schema_v17.rs`<br>`src-tauri/src/db/schema_v19.rs`<br>`src-tauri/src/db/schema_v9.rs`<br>`src-tauri/src/db/stocktake_repo.rs`<br>`src-tauri/src/db/product_repo.rs` |
-
-D-122 の `product_jan_aliases` は [商品マスタの設計](../db-design/master-tables.md) にある未実装の案だ。L3 では、旧 JAN を手がかりに Z004 の売上を自動で結ぶ目的でこの表を作らない。前のバーコードが現物に残る場合の扱いは、商品をレジでどう選べるかと合わせて確かめる。
-
-D-191 の下書きと再送は L3 で先に試す。L12 の前に対象 DB の版と保存状態を確認する。D-123 を今回の DB の作り直しの承認に使わず、読めない版を空に変えず、保全の要否が決まらない間は該当する旧形式を落とさない。
-
-#### 登録して実行する試験と試験用のデータ
-
-| 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
-|---|---|---|---|
-| `create_test_product_with_jan`・`stock_copy` などの共通の準備を取込み専用の試験から分ける。売上が遅れて届く、取り消す、計数に含む、完了後に差が出る例を、新しい売上と棚卸しの試験にも登録する。 | 作り替える | L6 | `src-tauri/src/biz/csv_import_service/test_support.rs`<br>`src-tauri/src/biz/csv_import_service/tests/cross_feature_tests.rs`<br>`src-tauri/src/biz/csv_import_service/tests/mod.rs`<br>`src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/biz/inventory_service/returns.rs`<br>`src-tauri/src/cmd/csv_import_cmd.rs`<br>`src-tauri/src/io/l3_fixtures.rs`<br>`src-tauri/src/db/test_support.rs` |
-| Z ファイルの生成・解析、日報一式の検査と専用試験の登録。共通の準備と残す試験の移動を先に確認する。 | やめる | L11 | `src-tauri/src/biz/csv_import_service/test_support.rs`<br>`src-tauri/src/biz/csv_import_service/tests/commit_tests.rs`<br>`src-tauri/src/biz/csv_import_service/tests/list_tests.rs`<br>`src-tauri/src/biz/csv_import_service/tests/mod.rs`<br>`src-tauri/src/biz/csv_import_service/tests/parse_tests.rs`<br>`src-tauri/src/biz/csv_import_service/tests/rollback_tests.rs`<br>`src-tauri/src/biz/daily_report_import_service/tests.rs`<br>`src-tauri/src/io/daily_report_parser.rs`<br>`src-tauri/src/io/z004_parser.rs`<br>`src-tauri/src/io/mod.rs` |
-| 層の境界、型、設計書と実装の対応、取込みの内部項目と画面に渡す値の検査。旧型や旧日報を名指しする部分を替える。新しい設計書を追加する段階でも対応を登録し、要件との対応表を生成し直す。 | 作り替える | L11 | `src-tauri/dev-tools/Cargo.toml`<br>`src-tauri/tests/architecture_test.rs`<br>`src-tauri/tests/design_compliance_test.rs`<br>`src-tauri/tests/import_internal_contract_test.rs`<br>`src-tauri/src/finite_enum_contract_tests.rs` |
-| 本体の通常の試験と、開発用の `doc_design`・`doc_import` の明示実行。`test = false` でも後者の登録先を確認する。生成物を除く検査と共通のエラー検査も残す。 | 残す | L11 | `src-tauri/dev-tools/Cargo.toml`<br>`src-tauri/tests/design_compliance_test.rs`<br>`src-tauri/tests/import_internal_contract_test.rs`<br>`src-tauri/tests/error_boundary_static_test.rs` |
-| デモと実機試験の合成入力。旧 PLU・Z004・日報・EJ を前提にした販売と在庫変動、件数の表示と期待値を替える。初期在庫、登録と再送の試験を残す。 | 作り替える | L11 | `src-tauri/dev-tools/src/bin/seed_demo_data.rs`<br>`src-tauri/src/seed_demo.rs`<br>`src-tauri/tests/seed_test.rs`<br>`src-tauri/src/io/l3_fixtures.rs`<br>`src-tauri/src/db/test_support.rs` |
-| Z001・Z002・Z005 と Z004 の組を取り込む試験用のファイルと説明。会計から日報を作る試験に年・日付の境、返品と集計の一致を引き継ぐ。 | やめる | L11 | `tests/fixtures/daily-report-sheet/README.md`<br>`tests/fixtures/daily-report-sheet/Z001_260325_0001.CSV`<br>`tests/fixtures/daily-report-sheet/Z001_260325_0002.CSV`<br>`tests/fixtures/daily-report-sheet/Z001_260326_0001.CSV`<br>`tests/fixtures/daily-report-sheet/Z002_260325_0001.CSV`<br>`tests/fixtures/daily-report-sheet/Z002_260325_0002.CSV`<br>`tests/fixtures/daily-report-sheet/Z002_260326_0001.CSV`<br>`tests/fixtures/daily-report-sheet/Z004_260324.CSV`<br>`tests/fixtures/daily-report-sheet/Z004_260326.CSV`<br>`tests/fixtures/daily-report-sheet/Z005_260325_0001.CSV`<br>`tests/fixtures/daily-report-sheet/Z005_260325_0002.CSV`<br>`tests/fixtures/daily-report-sheet/Z005_260326_0001.CSV`<br>`tests/fixtures/daily-report-z001/README.md`<br>`tests/fixtures/daily-report-z001/Z001_260323_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z001_260324_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z001_260324_0002.CSV`<br>`tests/fixtures/daily-report-z001/Z002_260323_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z002_260324_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z002_260324_0002.CSV`<br>`tests/fixtures/daily-report-z001/Z005_260323_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z005_260324_0001.CSV`<br>`tests/fixtures/daily-report-z001/Z005_260324_0002.CSV`<br>`tests/fixtures/daily-report/README.md`<br>`tests/fixtures/daily-report/Z001_260321.CSV`<br>`tests/fixtures/daily-report/Z002_260321.CSV`<br>`tests/fixtures/daily-report/Z005_260321.CSV` |
-| 精算の識別に要る情報が無い Z004 の拒否例と旧手順。重複や形式の誤りを検出する試験を新しい形式で用意する。 | やめる | L11 | `tests/fixtures/z004/README.md`<br>`tests/fixtures/z004/duplicate-same-date.csv`<br>`tests/fixtures/z004/error-invalid-format.csv`<br>`tests/fixtures/z004/normal-invalidate.csv`<br>`tests/fixtures/z004/normal-large.csv`<br>`tests/fixtures/z004/normal-small.csv` |
-| 日報用の商品 CSV と Z004 用の商品投入 SQL。商品を用意する役割は残し、旧列や旧ファイルの組に依る部分を替える。名前だけで商品データの準備まで外さない。 | 作り替える | L11 | `tests/fixtures/daily-report-sheet/products-sheet.csv`<br>`tests/fixtures/z004/setup-products.sql` |
-
-#### 利用先の照合
-
-「検索の節」の本文・パスに当たるものと、上で作り替えるかやめる行の Rust、TypeScript、SQL、TOML、CSS から、公開名を含む `[A-Za-z_][A-Za-z0-9_]*` に合う語を拾った。列名や生成した command の名前も含めて重複を除き、改行区切りで次の検索に渡した。
-
-```bash
-rg -l -w -F -f - -- src-tauri/src src-tauri/tests src-tauri/dev-tools src tests
-```
-
-検索結果にあって表に無いファイルは無かった。同じ範囲の `git ls-tree -r --name-only HEAD` と表のパスを集合で比較し、追跡中のファイルはすべて表にあることを確認した。表に加えた追跡外のファイルは、手元で生成した経路の一覧だけだ。共通語やコメントも当たるため、一致だけでは削除の根拠にしない。Shift_JIS の合成入力はファイル名でも照合した。
-
-特に、`official_report_dates` を使う月次の画面と取得の試験、`computeReportDays` の呼出しと試験、入庫の本文と再送用の列、USB 用のドライブ列挙、取消で組み立てる SQL、Rust の試験の登録と開発用の別名を個別に追った。動的に作る名前すべての解決や、旧処理を外した後のビルドを証明する検査ではない。各担当が変更する版で再検索し、生成物、登録済みの試験、実際の画面と command からも確かめる。
+D-122 の `product_jan_aliases` は [商品マスタの設計](../db-design/master-tables.md) にある未実装の案だ。前のバーコードが現物に残る場合の扱いは、商品をレジでどう選べるかと合わせて L3 で確かめる。
 
 ## これまでの決定との関係
 
-D1〜D14 は本書の SPEC-SQ-D1〜D14。旧機種の観測や完了記録は当時のものとして残す。切替までの修正では旧版の動作も守る。
+D1〜D14 は本書の SPEC-SQ-D1〜D14。前の機種の観測や完了記録は、当時のものとして残す。
 
 | 決定 | 扱い | 担当 | 残すもの・理由 | 変更点か影響しない理由 |
 |---|---|---|---|---|
-| D-004 | Superseded in part | L4・6・12 | 取消は物理削除せず履歴を保つ。 | 18 表固定と取込み単位の巻戻しは新しい明細・版の差分に合わない。D4・D11。手動販売の無効化は D-163。 |
-| D-005 | Superseded | L4・10・11 | 売上 CSV 固有。商品 CSV の確認は別。 | 自動取得に毎回プレビューと確定は置けない。書込み前の検証と失敗からの再開は D4 で扱う。 |
-| D-006 | Superseded in part | L4・11・12 | 解析失敗を確定済みにせず、原因を記録する。 | csv_imports 前提を外す。失敗時も読む位置を進めず、鍵をログに残さない（D4・10）。 |
+| D-004 | Superseded in part | L4・6 | 取消は物理削除せず履歴を保つ。 | 18 表固定と取込み単位の巻戻しは新しい明細・版の差分に合わない。D4・D11。手動販売の無効化は D-163。 |
+| D-005 | Superseded | L4・10 | 売上 CSV 固有。商品 CSV の確認は別。 | 自動取得に毎回プレビューと確定は置けない。書込み前の検証と失敗からの再開は D4 で扱う。 |
+| D-006 | Superseded in part | L4 | 解析失敗を確定済みにせず、原因を記録する。 | csv_imports 前提を外す。失敗時も読む位置を進めず、鍵をログに残さない（D4・10）。 |
 | D-007 | Superseded | L3・5 | 同じ JAN の先頭に自動で結ぶ規則は残さない。 | 順序が一定でも別色を誤る。店舗・販売単位 ID と過去の対応で決め、決まらないものは知らせる（D2・5）。 |
 | D-008 | Superseded in part | L6 | 単位だけから連動の意図を推定しない。 | 売れた品と実際の出入りで判断する。旧設定をそのまま送信しない。長さで売る場合は 1.5 m を 150 cm とする（X21）。 |
-| D-009 | Superseded in part | L5・12 | レジで扱った返品の在庫を手で重ねて戻さない。 | CSV と register_processed で分岐せず、品目と返金を分離する（D8）。 |
+| D-009 | Superseded in part | L5 | レジで扱った返品の在庫を手で重ねて戻さない。 | CSV と register_processed で分岐せず、品目と返金を分離する（D8）。 |
 | D-010 | Superseded in part | L4・6 | 棚卸し中も売上を取り込む。 | CSV から会計へ。完了時だけの調整に頼れず、変更の都度、先後と完了条件を見直す（D6・7）。 |
-| D-011 | Superseded | L3・11 | 反映を推測しない原則は D3 で扱う。 | PLU の印・時刻と次の Z004 の照合を外す。Square の受付と端末の反映を分ける（X7）。 |
+| D-011 | Superseded | L3 | 反映を推測しない原則は D3 で扱う。 | PLU の印・時刻と次の Z004 の照合を外す。Square の受付と端末の反映を分ける（X7）。 |
 | D-013 | 影響なし | 共通 | Windows の確認結果は調べた対象だけに効く。 | UI-07 は過去の確認対象の例。Square 実機の合格に流用しない。 |
-| D-022 | Superseded | L3・4・11 | 当時の観測は履歴。 | Z 系列・CV17 版別の作業順は終了。送信と取込みの責務は D1〜4 で分ける。 |
+| D-022 | Superseded | L3・4 | 当時の観測は履歴。 | Z 系列・CV17 版別の作業順は終了。送信と取込みの責務は D1〜4 で分ける。 |
 | D-023 | 影響なし | L3・4 | 外部の形式と制約を変換層に閉じ、業務処理はアプリの型を使う。 | CASIO は例。Square の形式にも同じ境界を適用する（D1）。 |
-| D-025 | Superseded in part | L4・7・11・12 | 集計を明細と二重に加算せず、集計から品別在庫を動かさない。 | 日報と Z004 の別取込みをやめる。会計明細だけから日計と在庫を求める（D4）。 |
-| D-027 | Superseded | L3・11 | 結果不明で処理済みにしない目的は D3 に移る。 | TSV の生成と保存確認の二段階を外す。結果不明は品ごとに照合する（X4）。 |
-| D-028 | Superseded | L3・11・12 | D-165・188 が替えた部分は戻さない。 | 対象フラグ、同じ JAN の集約、CV17 の制限は販売単位の個別対応と両立しない（D2）。 |
+| D-025 | Superseded in part | L4・7 | 集計を明細と二重に加算せず、集計から品別在庫を動かさない。 | 日報と Z004 の別取込みをやめる。会計明細だけから日計と在庫を求める（D4）。 |
+| D-027 | Superseded | L3 | 結果不明で処理済みにしない目的は D3 に移る。 | TSV の生成と保存確認の二段階を外す。結果不明は品ごとに照合する（X4）。 |
+| D-028 | Superseded | L3 | D-165・188 が替えた部分は戻さない。 | 対象フラグ、同じ JAN の集約、CV17 の制限は販売単位の個別対応と両立しない（D2）。 |
 | D-031 | 影響なし | 共通 | 一覧の上限と拒否方法。変更済みの値は D-081 を優先する。 | 売上取込みの一覧は当時の例。外部 API のページとは別。 |
 | D-051 | 影響なし | L6 | 原本から在庫を再計算し、補正とログを同じ取引で残す。 | D-118・136 による修正後の契約。旧 BIZ の列挙は当時の状況。D6 が替えるのは計算の材料。 |
-| D-052 | Superseded in part | L4・5・10・11 | 書いた列を読む画面を漏れなく更新し、独立の期待値で検査する。 | C5（D-182）、C8〜10、C14、C17・18 と PLU 参照を見直し、定期取込みにも適用。C19 は既に撤去済み。 |
-| D-053 | Superseded in part | L1・3・11 | 相関 ID と定型文、内部情報を画面へ出さない境界。 | ④の PLU 専用型と失敗の経路を外す。他の書出しは別。鍵は診断にも出さない（D10）。 |
+| D-052 | Superseded in part | L4・5・10 | 書いた列を読む画面を漏れなく更新し、独立の期待値で検査する。 | C5（D-182）、C8〜10、C14、C17・18 と PLU 参照を見直し、定期取込みにも適用。C19 は既に撤去済み。 |
+| D-053 | Superseded in part | L1・3 | 相関 ID と定型文、内部情報を画面へ出さない境界。 | ④の PLU 専用型と失敗の経路を外す。他の書出しは別。鍵は診断にも出さない（D10）。 |
 | D-054 | 影響なし | 共通 | 共通のファイル選択、生成定数、商品 CSV の上限を守る。 | 日報は導入理由の例。売上 CSV 廃止で商品の検査を消さない。 |
 | D-069 | 影響なし | L13 | 第 1 版の合格範囲の記録。 | 再検討は D-070 で済み、台本は D-180 で交代。新しい受入の根拠にはしない。 |
 | D-070 | Superseded in part | L6・13 | 初日から商品別売上と在庫連動を使え、配布前に確かめる。 | Z004 の形式・PLU と台本の前提を替える。個別の連動条件は D-008 と合わせる（X21）。 |
 | D-071 | Superseded in part | L4・7 | 営業日は集計用。同日でも異なる会計を失わない。 | ファイルのハッシュ・精算回数・取込み単位の取消を、同じ会計の明細と版の差分に替える（D4）。 |
-| D-072 | Superseded | L2・11・12 | 店内コードの予約は別の D-188。 | PLU 枠の権限・予約・廃番時の扱い・差分と全件の書出しは REQ-907 終了で不要。 |
-| D-073 | Superseded | L10・11 | 過去の実機試験の範囲は履歴。 | CV17・SR-S4000 用の試験条件を Square に流用しない。切替条件は O4。共通の実機確認は維持。 |
+| D-072 | Superseded | L2 | 店内コードの予約は別の D-188。 | PLU 枠の権限・予約・廃番時の扱い・差分と全件の書出しは REQ-907 終了で不要。 |
+| D-073 | Superseded | L10 | 過去の実機試験の範囲は履歴。 | CV17・SR-S4000 用の試験条件を Square に流用しない。切替条件は O4。共通の実機確認は維持。 |
 | D-076 | Superseded in part | L5・6 | 棚卸し対象外の滞留品は商品マスタ外。再仕入時は新規登録。 | 部門キーの打ち方を替える。在庫に無関係な会計を不明品に混ぜない（D5、P4 待ち）。 |
 | D-089 | 影響なし | L10 | ホームの補助文は状態を伝え、入口と区別する。 | 「レジ反映待ち」は例。D3・9 の状態ごとに説明を替えられる。 |
 | D-091 | 影響なし | 共通 | 色と強調、書体、値の見せ方。 | 日報は判断の事例。デザインの刷新は対象外。 |
 | D-094 | 影響なし | 共通 | 色、強調、フォーカス表示などの共通規則。 | 日報の表示例には依存しない。 |
-| D-096 | Superseded | L7・11 | Z001 表示固有。 | 取込みごとに並べる元の表が消える。日計を会計明細から作る（D4、O2）。 |
+| D-096 | Superseded | L7 | Z001 表示固有。 | 取込みごとに並べる元の表が消える。日計を会計明細から作る（D4、O2）。 |
 | D-099 | 影響なし | 共通 | CI・helper・agent の制御。 | CLAUDE_PLUGIN_ROOT の PLU に一致しただけ。 |
-| D-103 | Superseded | L4・11 | 不明な品の売上を見落とさない目的は D5 へ。 | Z004 の桁区切りと空枠のエラーを外す。金額だけの有効な会計を捨てない。 |
-| D-104 | Superseded | L4・7・11 | 過去の表の移行は履歴。 | Z 系列の列・精算混在・名称判定は消える。新しい数量は D-113・119 と D5 に従う。 |
-| D-105 | Superseded | L7・11 | 会計を特定する目的は REQ-908。 | EJ の文法・復元処理は代替が動いてから外す。検索可否の未確認は X56 で止める。 |
+| D-103 | Superseded | L4 | 不明な品の売上を見落とさない目的は D5 へ。 | Z004 の桁区切りと空枠のエラーを外す。金額だけの有効な会計を捨てない。 |
+| D-104 | Superseded | L4・7 | 過去の表の移行は履歴。 | Z 系列の列・精算混在・名称判定は消える。新しい数量は D-113・119 と D5 に従う。 |
+| D-105 | Superseded | L7 | 会計を特定する目的は REQ-908。 | EJ の文法・復元処理は代替が動いてから外す。検索可否の未確認は X56 で止める。 |
 | D-106 | 影響なし | L2・8 | 既存番号を飛ばし、欠番を再利用しない。 | D-188 が替えたのは部門発番。旧形式や旧 next_seq の方式を戻さない。 |
 | D-109 | 影響なし | 履歴 | 以前の試験用実装と順番の記録。 | D-118 の実装時に撤去済み。新しい途中版には D14 を使う。 |
-| D-111 | Superseded | L4・11 | 既存の原本の写しを消す判断とは別。 | SD の探索・手選択・複写・精算単位の判定を、明細の取得と再照合に替える（D4）。 |
+| D-111 | Superseded | L4 | 既存の原本の写しを消す判断とは別。 | SD の探索・手選択・複写・精算単位の判定を、明細の取得と再照合に替える（D4）。 |
 | D-113 | Superseded in part | L5・6 | D-119 後の単位、整数 cm、原価と丸め、在庫少の基準。 | PLU 単価と Z004・EJ の換算を外す。長さは正確に換算し、余りは丸めない（D5）。 |
 | D-114 | Superseded in part | L8・13 | 媒体の識別、写しの検証・非上書き、復元前の検査と演習。 | ③の旧 SD の検出は保護のため。残存媒体への誤書込みを防ぐ代替か維持を判断する。D11 だけで削除しない。 |
 | D-116 | 影響なし | 履歴 | D-118 が既に全面置換。 | 全数読取りと EJ の連続から先後を推定する仕組みを復活させない（D6）。 |
-| D-117 | Superseded | L2・3・11 | 当時の実測は履歴。 | PLU 枠・SD 照合・対象・CV17 操作は不要。D-160・168・188・189 の後続部分も個別に追う。 |
-| D-118 | Superseded in part | L4・6・12 | 有効な計数と記録から再計算し、不明なら範囲を示して実数を確かめる。計数を消さない。 | 精算順、即時とみなす再計数、入力の既定、完了条件 1、Z004 取消、連動、EJ 取得を見直す。D10・12 は履歴。 |
+| D-117 | Superseded | L2・3 | 当時の実測は履歴。 | PLU 枠・SD 照合・対象・CV17 操作は不要。D-160・168・188・189 の後続部分も個別に追う。 |
+| D-118 | Superseded in part | L4・6 | 有効な計数と記録から再計算し、不明なら範囲を示して実数を確かめる。計数を消さない。 | 精算順、即時とみなす再計数、入力の既定、完了条件 1、Z004 取消、連動、EJ 取得を見直す。D10・12 は履歴。 |
 | D-119 | Superseded in part | L5・6 | 長さ 1 cm、個数同士の単位変更、原価の精度と金額の表現。 | ⑤ U5 の長さを手動で売る既定を見直す（X21・52）。原価と過去の移行順を再決定しない。 |
 | D-120 | Superseded in part | L7・13 | 毎日の印刷、画面との一致、読める印刷、安全な出力を守る。 | Z 帳票の行・合算・配置と Excel からの切替時期を再検討。刷った後の変更を識別する（X72、O2 は店主確認待ち）。 |
-| D-121 | Superseded in part | L4・7・11 | 確定済みを重ねず再開する。番号と日付から元の会計を特定する。 | SD 一括、精算確認、EJ 原文と欠番の扱いを替える（D4・12）。代わりが決まるまで旧入口を外さない（X56）。 |
+| D-121 | Superseded in part | L4・7 | 確定済みを重ねず再開する。番号と日付から元の会計を特定する。 | SD 一括、精算確認、EJ 原文と欠番の扱いを替える（D4・12）。代わりが決まるまで旧入口を外さない（X56）。 |
 | D-122 | Superseded in part | L3 | JAN 訂正で過去の売上を別の品に付けない。 | 旧 JAN からの売上照合は販売単位 ID に替える。別名の用途・CSV の問い・トリガーを残すかは未決。D-188 の Compatibility で未実装と記したのは D-122 の別名だ。 |
-| D-123 | 影響なし | L12 | 既存の移行の履歴と保全条件。 | 過去の開発・試験 DB 作り直しの承認を今回の DB 変更に使わない。 |
+| D-123 | 影響なし | 共通 | 既存の移行の履歴と保全条件。 | 過去の開発・試験 DB 作り直しの承認を今回の DB 変更に使わない。 |
 | D-125 | 影響なし | 共通 | 正本は見出し・ID で参照する。 | EJ の行番号は例外の例。この調査は版を特定した記録。 |
 | D-132 | 影響なし | 共通 | MSI の製品名・識別子と配布形式。 | Z004 の試験資料は参照例に過ぎない。 |
 | D-137 | 影響なし | 共通 | 開発用の実行ファイルを製品から分離する。 | PLU の過去の計画への参照。開発ツールを同梱する理由にならない。 |
-| D-138 | Superseded in part | L3・10・11 | 「商品と在庫」の統合、検索と一覧、詳細、空の理由と対処を示す。 | ⑦の PLU 0 件文を外す。列と絞り込みは D-189 が変更済み。送信状態の表示は D3。 |
+| D-138 | Superseded in part | L3・10 | 「商品と在庫」の統合、検索と一覧、詳細、空の理由と対処を示す。 | ⑦の PLU 0 件文を外す。列と絞り込みは D-189 が変更済み。送信状態の表示は D3。 |
 | D-140 | 影響なし | L2 | 商品 CSV は行を名指して検証し、確定時にも検証する。 | Z004 は背景。F2 は D-188 で交代済み。売上の置換は商品入力の検証を緩めない。 |
 | D-142 | Superseded in part | L7・13 | 同じ業務処理で画面と紙を集計し、金額の溢れを拒む。 | Z 帳票の桁数による安全の証明と Excel との照合を替える。Square の値と累計の範囲を別途確かめる（O2）。 |
 | D-141 | Superseded in part | L2・3・6 | 重複を知らせ、同じ元 JAN でも品を区別する。 | 群追加は D-188 へ移行済み。先頭へ売上を付ける保証と一律の連動解除を新設計に持ち込まない（D2・6）。 |
 | D-148 | Superseded in part | L5・10 | 反映元を一つにし、明細の結果を再送でも再現する。 | Z004 に載るかを問う操作と判定を外す。明細ごとの条件は D-182 も対象（D8）。 |
-| D-149 | Superseded | L11・13 | 過去の資料の保全は別扱い。 | XZ から XZ_BKUP への移動と CV17 併用手順は、SD を日々回収しないため不要（D4・14）。 |
-| D-153 | Superseded in part | L4・10・11 | 窓を閉じるときの未保存保護、進行中の確認、失敗時の出口を維持。 | ⑦⑧の旧 4 操作・タブ・回線不要の前提を点検。ローカル作業を止めず、通信断後に重複なく復帰する（D3・4・9）。 |
+| D-149 | Superseded | L13 | 過去の資料の保全は別扱い。 | XZ から XZ_BKUP への移動と CV17 併用手順は、SD を日々回収しないため不要（D4・14）。 |
+| D-153 | Superseded in part | L4・10 | 窓を閉じるときの未保存保護、進行中の確認、失敗時の出口を維持。 | ⑦⑧の旧 4 操作・タブ・回線不要の前提を点検。ローカル作業を止めず、通信断後に重複なく復帰する（D3・4・9）。 |
 | D-157 | 影響なし | 共通 | Windows で試験と clippy の結果を確認する。 | register_sd は Windows 専用実装の一例。CI の条件は変えない。 |
-| D-158 | Superseded | L4・11 | 不正な値の原因を示す原則は共通。 | Z 系列の数値文法・空欄の扱い・SD 一覧の表示は旧ファイル固有（D4・5）。 |
-| D-160 | Superseded | L3・8・11 | 後続の D-168・176 による変更は履歴。 | SD 設定、占有、PLU 印、CV17 の測定をやめる。部門は D3 の送信項目に無い。名称・税の照合を新設する。 |
+| D-158 | Superseded | L4 | 不正な値の原因を示す原則は共通。 | Z 系列の数値文法・空欄の扱い・SD 一覧の表示は旧ファイル固有（D4・5）。 |
+| D-160 | Superseded | L3・8 | 後続の D-168・176 による変更は履歴。 | SD 設定、占有、PLU 印、CV17 の測定をやめる。部門は D3 の送信項目に無い。名称・税の照合を新設する。 |
 | D-161 | 影響なし | 共通 | テキストの LF と CSV のバイト保存。 | CP932 の試験資料は背景。商品 CSV まで改行を変えない。 |
 | D-162 | Superseded in part | L7・8・13 | 控えの期間・写真除外・媒体保全・更新前の備えと演習。 | ②の返品確認を EJ 画面に頼れない。元会計を特定できる代替が要る（X56）。控えの世代数と D12 は別。 |
 | D-163 | 影響なし | L5・6 | アプリの入出庫は理由付きで全体を取り消し、元の動きを無効化して再計算。 | Z004 は比較例。Square 会計をアプリで消す権限にはならない（D8）。 |
 | D-165 | Superseded in part | L2・9 | 旧独自コードを戻さず、元 JAN と店内コードを区別。 | スキャニング PLU の受理を前提にせず、紙を出す対象と読取りを O1・P1 で扱う。キーの規則は D-188。 |
-| D-166 | Superseded | L4・5・11 | 商品側の JAN-8 対応は別。 | Z004 の EEEEEE 除去・返品との共通判定を外す。F2 等は D-188 が改訂済み。売上は D2 の対応で扱う。 |
-| D-168 | Superseded | L8・10・11・12 | 済んだ移行と試験は履歴。共通の復元安全・画面更新は別契約。 | PLU 表、精算回数、差分、バイト比較、C17 と CV17 の試験条件を外す。C19 は戻さない。 |
+| D-166 | Superseded | L4・5 | 商品側の JAN-8 対応は別。 | Z004 の EEEEEE 除去・返品との共通判定を外す。F2 等は D-188 が改訂済み。売上は D2 の対応で扱う。 |
+| D-168 | Superseded | L8・10 | 済んだ移行と試験は履歴。共通の復元安全・画面更新は別契約。 | PLU 表、精算回数、差分、バイト比較、C17 と CV17 の試験条件を外す。C19 は戻さない。 |
 | D-172 | Superseded | L4・8 | Z004 一括にだけ働く除外規則。 | 最初の登録日以前や既取込みのハッシュで捨てると、導入前営業や未着の売上を失う。日計と在庫を別に照合（X73〜80）。 |
 | D-174 | Superseded in part | L8・13 | 同じ版の MSI、照合後の再開、写真と演習の保全、旧 PC の保持。 | ④の SD 写し、PLU 待ち、日報フォルダを見直す。旧資料の扱いを明示し、新 PC で再接続と店舗確認（X86・87）。 |
 | D-175 | 影響なし | 共通 | 画面は操作どおりに動き、設計を変える判断は owner が行う。 | レジに限らない共通原則。送信操作の結果にも適用する。 |
-| D-176 | Superseded in part | L2・8・12 | 復元の確定前に必要な記録を保ち、書込み失敗なら復元を失敗にする。 | PLU 一式、次の締め待ち、全件未反映を外す。予約と占有は D-188、再開は X81〜83。 |
+| D-176 | Superseded in part | L2・8 | 復元の確定前に必要な記録を保ち、書込み失敗なら復元を失敗にする。 | PLU 一式、次の締め待ち、全件未反映を外す。予約と占有は D-188、再開は X81〜83。 |
 | D-167 | Superseded in part | L6 | 基準日、初期在庫の選択、完了後の差。評価数量は D-178を含めて求める。 | ③④の精算日と欠け、最後の精算を問う条件を、販売日の根拠と未送信の確認に替える（D6・7、X69）。 |
-| D-183 | Superseded | L3・10・11 | 精算の占有照合画面に固有。 | SD と PLU の照合日時・回数はなくなる。受付、端末の反映、PC の取得時刻を混同しない（D3・9）。 |
+| D-183 | Superseded | L3・10 | 精算の占有照合画面に固有。 | SD と PLU の照合日時・回数はなくなる。受付、端末の反映、PC の取得時刻を混同しない（D3・9）。 |
 | D-178 | 影響なし | L6 | 問屋の境と伝票日、年内指定、翌年分を引き 0 未満にしない評価数量、変更時の再確認。 | 変わるのは基準日時点の在庫を求める材料。翌年分を外す条件は維持（D7）。入庫再送は D-191。 |
-| D-182 | Superseded in part | L5・10・12 | 手入力で同じ商品と方向の重複を拒む。再送で同じ結果を返し、取消は元の動きで処理。 | 問い・明細列・要求の照合値・結果表示・C5 の依存を見直す。外部明細の同一性と混同しない（D8、X55）。 |
+| D-182 | Superseded in part | L5・10 | 手入力で同じ商品と方向の重複を拒む。再送で同じ結果を返し、取消は元の動きで処理。 | 問い・明細列・要求の照合値・結果表示・C5 の依存を見直す。外部明細の同一性と混同しない（D8、X55）。 |
 | D-181 | Superseded | L13 | 同夜の PLU 復旧だけに限った判断。 | 設定の写しと次の精算までの書直しを外す。Square の復旧試験を省く根拠にしない（D3・11）。 |
 | D-180 | Superseded in part | L13 | 開発 Windows の合成試験と店での普段の売上を分ける。合格は記録した同じ MSI だけ。 | ③⑥⑧の Z004 のための間隔、PLU 設定日の翌営業日、締めの判定を見直す（D11）。 |
 | D-187 | Superseded in part | L2・9・13 | 元 JAN 共有と JAN なしの両方を導入前に確かめる。 | 旧リーダーの紙だけの観測を引き継がない。共有色は画面選択、紙は JAN なしが前提。P1 の結果に従う（O1）。 |
 | D-188 | Superseded in part | L2・3・5・6・8・9 | 既存キー・予約・占有・回復時に飛ばす幅、番号入り CSV の確認、棚卸しの明示選択、品ごとの並び。 | 締め単位の帰属、番号訂正の境、PLU 削除、紙の対象を再設計。品の履歴を守り、相殺で色別の動きを失わない（D2・5・11、X82・83）。 |
-| D-189 | Superseded | L3・9・11 | キー・予約はこの決定の本文にない。D-188 で維持。 | PLU 対象の既定・CSV 列・一覧の対象表示と絞り込みをやめる。送信の状態と値札後の選択は別の意味（D3）。 |
-| D-191 | 影響なし | L3・12 | 入庫確定時に登録し、送信済みの要求だけを再照合する。 | 入庫の再送と商品の送信は別。保存済みの入力の旧設定は移行時に調べる。 |
+| D-189 | Superseded | L3・9 | キー・予約はこの決定の本文にない。D-188 で維持。 | PLU 対象の既定・CSV 列・一覧の対象表示と絞り込みをやめる。送信の状態と値札後の選択は別の意味（D3）。 |
+| D-191 | 影響なし | L3 | 入庫確定時に登録し、送信済みの要求だけを再照合する。 | 入庫の再送と商品の送信は別。保存済みの入力の旧設定は移行時に調べる。 |
 | D-194 | 影響なし | D-194 | 今回の切替の方針。 | 本書自身の参照。旧決定の置換件数には含めない。 |
 
-## 設計書の節の行き先
+## 設計書の行き先
 
-表は各節のうち機種に依る部分を対象にする。共通部分や過去の観測は残す。節は基準版の見出し順で、長い見出しは冒頭を示す。同じ見出しは出現順に数える。決定の節は直前の表にまとめた。旧版の保守では切替前の契約を守る。
+作業ごとに直す設計書を示す。書いた節のほかは、今の契約を保つ。
 
-| 文書 | 節 | 処置 | 担当 | 範囲 |
-|---|---|---|---|---|
-| `README.md` | `在庫管理システム` | 作り替える | L10 | 現行の利用案内は入口と同時に替える。 |
-| `docs/AGENT_OPERATING_MANUAL.md` | `5.1 Field-check / 実機調査 kickoff prompt`、`6.1 Claude project hook の所有境界` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/ARCHITECTURE.md` | `計数の置き場と在庫の求め直しの契約`、`レイヤー間の呼び出し原則`、`POS Adapter Boundary（レジ換装境界）`、`レジ adapter が所有するもの`、`アプリ core が所有するもの`、`CASIO SR-S4000 adapter の現在の分割`、`事実確認と設計判断の分離`、`IO-01（SQLiteデータアクセス層）の実装分割方針` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/ARCHITECTURE.md` | `UI層（React + TypeScript）`、`CMD層（Tauriコマンド）`、`BIZ層（ビジネスロジック）`、`IO層（ファイルI/O・DB）`、`実装順序（依存関係に基づく）`、`第3段階終了時点で業務運用を開始できるもの`、`第4段階終了時点で日次運用が回る`、`5-9. タスク仕様（詳細）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/ARCHITECTURE.md` | `10. 設計判断ログ` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/DB_DESIGN.md` | `計数の置き場と在庫の求め直しの契約`、`テーブル一覧`、`テーブル定義（詳細）`、`SQLite固有の考慮事項`、`POS日報と商品別売上のデータ境界`、`日時書式規約（指摘#18対応）`、`D-6: 入出庫記録・在庫変動追跡の完成形（2026-06-27 追加）`、`CHECK制約方針（指摘#17対応）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/DB_DESIGN.md` | `インデックス方針（指摘#16対応）`、`stock_quantity整合性チェック（指摘#12対応）`、`operation_type命名規約（指摘#14対応）`、`D-1: 一括インポートのエンコーディング対応`、`D-2: PLU書出し→レジ反映の検知手段`、`D-3: CSV取込み中の排他制御（2026-03-29 確定）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/DEV_SETUP_CHECKLIST.md` | `目次`、`7. 第2段階完了 — 商品管理ロジック`、`9. 第4段階完了 — POS 連携`、`10. 第5段階完了 — レポート + 棚卸し + 一括インポート + CMD 層`、`13. 第8段階 — Phase 2 毎日使う 5 画面`、`13.1 着手前条件`、`13.2 5 画面実装タスク`、`14. Phase 3 / Phase 4（画面は実装済み。計画の記録）` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/DEV_SETUP_CHECKLIST.md` | `14.2 第10段階 — Phase 4 在庫特殊 + システム管理`、`14.3 後続フェーズの追加判定事項` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/DEV_WORKFLOW.md` | `Risk Tiers`、`Implementation Rules`、`L3` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/DOC_STYLE_GUIDE.md` | `サブファイル命名規約`、`タスクID・要件ID`、`code と文書の箇所の引き方（行番号で引かない）`、`7.5 書き直しの例` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/FUNCTION_DESIGN.md` | `計数の置き場と在庫の求め直しの契約`、`IO層（データアクセス・ファイルI/O）`、`BIZ層（ビジネスロジック）`、`CMD層（Tauriコマンド）`、`UI層（React）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/PROJECT_HANDOFF.md` | `プロジェクト引き継ぎ案内`、`履歴境界（public snapshot）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/Plans.md` | `ブロッカー`、`導入の前の関門`、`製品の未決判断` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/REQ-700_diagnostic_log.md` | `ログレベル定義`、`ログエントリに含める情報`、`REQ-703: エラー発生時の詳細記録` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/adr/2026-09-18-stocktake-time-evidence.md` | `Status`、`適用範囲の但し書き`、`Context`、`SPEC-STK-TIME-D1: 実測には開始と保存、アプリ内の順序には単調な番号を使う`、`SPEC-STK-TIME-D2: 入力資料を「受け取った事実」を、売上取込みとは別に残す`、`SPEC-STK-TIME-D3: 精算の識別メタで同一性を守り、時刻では前後を決めない`、`SPEC-STK-TIME-D4: 前後の判定は一つの関数で行う`、`判定不能からの復旧` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-09-18-stocktake-time-evidence.md` | `売上と返品の相殺`、`共有JANと設定`、`在庫連動の有効化の条件`、`非連動化の記録`、`SPEC-STK-TIME-D5: EJの「完全」と「商品を判定可能」を分ける`、`SPEC-STK-TIME-D5a: 区間の対応づけの骨、欠け、「前回」の候補`、`SPEC-STK-TIME-D6: 取消で、既に実測へ吸収した数量を二重に戻さない`、`SPEC-STK-TIME-D7: 訂正は「現在の現物」を直し、過去評価を上書きしない` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-09-18-stocktake-time-evidence.md` | `SPEC-STK-TIME-D8: 保存先・境界・互換性`、`保存APIとwireの契約（proposed、未実装）`、`初導入と既存DBの互換性`、`SPEC-STK-TIME-D9: UIと失敗時の出口`、`SPEC-STK-TIME-D10: 実測の後に行われた精算を、資料の置き場の全数読取りの順で見分ける`、`Rejected Options`、`Consequences`、`㉘ への引継ぎ` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-09-18-stocktake-time-evidence.md` | `Evidence`、`Revisit Trigger` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-09-23-legacy-stocktake-z004-write-stop.md` | `旧棚卸しとZ004業務commit・取消を一時停止する`、`Status`、`Context`、`SPEC-STOP-D1: 5 つの BIZ 入口が最初の文で停止する`、`SPEC-STOP-D2: 停止 error は既存の kind で返す`、`SPEC-STOP-D3: 旧本体は crate 内部に残し、test だけが呼ぶ`、`SPEC-STOP-D4: 画面は案内を出し、書く入口を無効にする`、`SPEC-STOP-D5: 再現 fixture は入力と停止の検査だけを固定する` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-09-23-legacy-stocktake-z004-write-stop.md` | `Rejected Options`、`Consequences`、`Evidence` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/adr/2026-10-16-stocktake-count-placement.md` | `棚卸しの数と売上の前後を精算の並びで決め、在庫数は記録から求め直す`、`Status`、`Context`、`横断の約束の表`、`SPEC-STK-CNT-D1: 在庫を動かす記録を、精算と同じ一本の軸に並べる`、`SPEC-STK-CNT-D3: 窓が重なる記録だけを要再確認にする`、`SPEC-STK-CNT-D4: Z004 は精算回数で識別し、並べ、欠けを知らせる`、`SPEC-STK-CNT-D5: 計数の入力` | 作り替える | L6 | 精算に依る箇所だけを替える。旧 ADR の印を参照。 |
-| `docs/adr/2026-10-16-stocktake-count-placement.md` | `SPEC-STK-CNT-D6: 棚卸しの完了と評価額`、`SPEC-STK-CNT-D7: 取消と取り込み直し`、`SPEC-STK-CNT-D8: 在庫連動の切替`、`SPEC-STK-CNT-D9: 保存の形`、`SPEC-STK-CNT-D11: EJ は在庫に使わない`、`Rejected Options`、`Consequences`、`Revisit Trigger` | 作り替える | L6 | 精算に依る箇所だけを替える。旧 ADR の印を参照。 |
-| `docs/adr/2026-10-16-stocktake-count-placement.md` | `SPEC-STK-CNT-D2: 在庫数は記録から求め直し、products.stock_quantity はその写しにする`、`SPEC-STK-CNT-D10: 移行（legacy 互換を持たない）`、`SPEC-STK-CNT-D12: 停止 ADR との関係` | 残す | L6 | 記録から求める原則と過去の移行・配布の条件。 |
-| `docs/adr/README.md` | `Existing Decision Records` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/biz-task-specs.md` | `計数の置き場と在庫の求め直しの契約`、`BIZ-01: 商品管理ロジック`、`BIZ-02: 在庫変動ロジック`、`BIZ-03: Z004商品別CSV取込みパイプライン`、`BIZ-08: 日報取込みロジック`、`BIZ-04: PLU書出しロジック`、`BIZ-05: 売上集計ロジック`、`BIZ-06: 棚卸しロジック` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/biz-task-specs.md` | `BIZ-07: 整合性チェックロジック` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/biz-task-specs.md` | `BIZ-03 / BIZ-08 更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/architecture/cmd-task-specs.md` | `計数の置き場と在庫の求め直しの契約`、`CMD-01: 商品コマンド群`、`CMD-03: 返品・交換コマンド群`、`CMD-04: 手動販売出庫コマンド群`、`CMD-07: Z004商品別CSV取込みコマンド群`、`CMD-12: 日報取込みコマンド群`、`CMD-08: PLU書出しコマンド群` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/cmd-task-specs.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/architecture/io-task-specs.md` | `計数の置き場と在庫の求め直しの契約`、`IO-01: SQLiteデータアクセス層`、`IO-02: Z004パーサー`、`IO-03: 商品マスタCSVインポーター`、`IO-04: PLUフォーマッター`、`IO-07: POS日報bundleパーサー`、`IO-08: EJパーサー`、`IO-09: レジの SD の列挙と読取り` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/io-task-specs.md` | `IO-10: SD から読んだ原本の写しの保存`、`IO-11: レジの SD の XZ の Z を XZ_BKUP へ移す` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/architecture/mnt-task-specs.md` | `計数の置き場と在庫の求め直しの契約`、`MNT-04: アプリケーション診断ログ` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/backlog.md` | `やると決めたもの（順番未定）`、`保留（要望・実需・顕在化待ち）`、`見た目・UX`、`機能・運用`、`workflow / test / lint / docs`、`記録目的（受容済みリスク・revisit 条件付き）` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/backlog.md` | `完了項目に付随していた申し送り`、`旧handoffの未完了・確認事項`、`設計フェーズの懸案 → 全解消`、`移送照合で補足した経緯` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/ci.md` | `Windows Observe` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/code_review.md` | `Blocking Review Focus`、`Verification Rules` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/db-design/master-tables.md` | `計数の置き場と在庫の求め直しの契約`、`単位と原価の精度の契約`、`カラム定義`、`設計意図`、`布の管理5パターンとDB上の扱い`、`業務シナリオ例`、`廃番特価の対応方針（2026-03-29 利用者ヒアリングで確定）`、`店内コードの予約（D-188、v21）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/master-tables.md` | `役割`、`不変条件と trigger`、`設計意図`、`役割`、`カラム定義`、`設計意図`、`初期データ（全21部門、C-1/C-3 2026-03-29 確定）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/plu-tables.md` | `テーブル定義（PLU スロット永続割当）`、`25. plu_slots`、`役割`、`カラム定義`、`migration（D-117）`、`状態遷移`、`db::plu_slot_repo の責務`、`app_settings の PLU スナップショットキー` | やめる | L12 | レジの枠に限る。採番と予約は守る。 |
-| `docs/db-design/plu-tables.md` | `集計境界` | やめる | L12 | レジの枠に限る。採番と予約は守る。 |
-| `docs/db-design/pos-tables.md` | `テーブル定義（POS連携）`、`計数の置き場と在庫の求め直しの契約`、`12. csv_imports（CSV取込み履歴）`、`役割`、`カラム定義`、`statusの値`、`設計意図`、`困りそうなケースと対応方針（2026-03-28 確定）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `12a. csv_import_errors`、`役割`、`カラム定義`、`error_typeの値`、`設計意図`、`12b. daily_report_imports（日報取込み履歴）`、`役割`、`カラム定義` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `設計意図`、`冪等性・同日追加方針`、`12c. daily_report_summary_lines`、`役割`、`カラム定義`、`設計意図`、`12d. daily_report_payment_lines`、`役割` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `カラム定義`、`設計意図`、`12e. daily_report_department_lines`、`役割`、`カラム定義`、`設計意図`、`SD の一括取込みと EJ の控えの契約（D-121）`、`ej_records カラム定義` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `設計意図`、`B-2: Z001/Z002/Z005日報取込み仕様`、`処理パイプライン: Parse bundle → Validate bundle → Preview → Commit`、`Z004との関係`、`B-1: Z004パース仕様（2026-03-29 確定）`、`Stage 1: Parse（バイトレベル → 構造化データ）`、`Stage 2: Validate（構造化データ → 処理対象の選別）`、`Stage 3: Preview（利用者に確認を求める）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `Stage 4: Commit（トランザクション内で一括書込み）`、`役割`、`カラム定義`、`設計意図`、`業務シナリオ例` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/pos-tables.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/db-design/tracking-system-tables.md` | `並びの鍵と計数（SPEC-STK-CNT-D1・D3）`、`求め直しと写し（SPEC-STK-CNT-D2・D3）`、`棚卸し（SPEC-STK-CNT-D6）`、`移行（SPEC-STK-CNT-D10）`、`カラム定義`、`符号規約（指摘#2対応、2026-03-28 確定）`、`movement_typeの値`、`設計意図` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/tracking-system-tables.md` | `困りそうなケース`、`stocktakes カラム定義`、`設計意図`、`カラム定義`、`設計意図`、`初期データ例` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/transaction-tables.md` | `計数の置き場と在庫の求め直しの契約`、`receiving_drafts（入庫1件の下書き、D-191）`、`入出庫記録追跡と取消の列`、`役割`、`return_items カラム定義`、`業務シナリオ例`、`役割`、`【重要】利用者ヒアリング結果（2026-03-28）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/db-design/transaction-tables.md` | `manual_sales カラム定義`、`設計意図`、`二重減算問題と対策（2026-03-28 分析・確定）` | 作り替える | L3・5・6・8・12 | 旧機種専用の列と参照だけを見直す。移行は旧処理を外した後に行う。 |
-| `docs/diagrams/cross-feature-verification.md` | `図の使い分け`、`XFA-D1: 記録上の在庫・売上モデル`、`XFA-D2: 棚卸しの物理的な数量モデル`、`XFA-D3: 生成・実行・再現`、`XFA-D5: 証拠と限界`、`シーケンス図: 発生時点と反映時点`、`ステートマシン図: 棚卸しと未取込み売上`、`実行結果` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
-| `docs/diagrams/cross-feature-verification.md` | `XFA-T1: 保存した実数が後続の現物移動を打ち消す`、`XFA-T2: 棚卸しに含まれた過去の販売を遅いCSVが再度減算する` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
-| `docs/diagrams/current-system.md` | `現行システムの構造・画面遷移・業務フロー`、`画面の構成`、`route対応表`、`業務データの流れ`、`商品別売上と公式日報`、`在庫の増減と取消`、`棚卸しの時間と在庫`、`PLUのアプリ内状態と外部反映` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
-| `docs/diagrams/current-system.md` | `更新するとき` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
-| `docs/evidence/hearing-2026-09-14-stock-units.sanitized.md` | `設計への読み取り（Coordinator、2026-09-14）`、`追記 2026-09-15: POS の数量の打ち方（owner 伝聞）` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/evidence/issue-90/hearing-2026-08-21-22.sanitized.md` | `1. 除外品の POS 売り方`、`#91（issue コメントで提案・確定済み）` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/10-common-rules.md` | `在庫ドメイン不変条件` | 作り替える | L4・5・8・11 | INV-6・7 の売上 CSV 固有の重複判定と参照を D4・D5・D8 の会計と行に替える。 |
-| `docs/function-design/10-common-rules.md` | `単位・数量・金額の共通規則` | 作り替える | L5 | 個数と cm の整数、原価と丸めを残し、旧帳票の換算を替える。 |
-| `docs/function-design/10-common-rules.md` | `PaginatedResult構造体` | 残す | L4 | アプリ内の一覧と外部の続きの印を分ける。 |
-| `docs/function-design/10-common-rules.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/20-io-product-repo.md` | `計数の置き場と在庫の求め直しの契約`、`2.1 モジュール構成`、`番号の完全一致（D-191）`、`search_products`、`db::plu_slot_repo`、`insert_product`、`find_first_product_created_date`、`update_product` | 作り替える | L2・3 | 枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 |
-| `docs/function-design/20-io-product-repo.md` | `find_by_jan_code`、`前の JAN の別名`、`find_plu_dirty_products`、`mark_all_plu_targets_dirty（D-176）`、`find_active_products`、`find_active_products_for_plu`、`has_setting（D-176）`、`delete_setting（D-168）` | 作り替える | L2・3 | 枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 |
-| `docs/function-design/20-io-product-repo.md` | `complete_stocktake`、`list_completed_stocktake_cutoffs` | 作り替える | L2・3 | 枠の参照と未反映の印を、採番の占有確認と品ごとの送信状態に分ける。 |
-| `docs/function-design/21-io-inventory-repo.md` | `計数の置き場と在庫の求め直しの契約`、`10.3 inventory_repo — 返品リポジトリ`、`insert_return_item`、`get_return_record_detail`、`insert_manual_sale`、`list_inventory_records`、`11.1 insert_sale_record`、`11.1a void_sale_records_by_manual_sale` | 作り替える | L5・6 | 旧レジで処理した印と履歴の精算行を替え、実際の在庫の出入りを一度だけ反映する。 |
-| `docs/function-design/22-mnt-migration.md` | `3.1 モジュール構成`、`3.3 get_initial_schema`、`10. MNT-03 追加: migration v3`、`11. MNT-03 追加: migration v4`、`13. MNT-03 追加: migration v5`、`15. MNT-03 追加: migration v7`、`16. MNT-03 追加: 単位の拡張の migration v8 と、原価と単位の起点の migration`、`17. MNT-03 追加: 日報の束の精算回数の列の migration` | 作り替える | L12 | 移行済みの履歴は残し、旧表の参照をなくしてから別の移行を行う。 |
-| `docs/function-design/22-mnt-migration.md` | `19. MNT-03 追加: 在庫の並びの鍵・計数の表・写しの列の migration v9`、`20. MNT-03 追加: Z004 の精算の鍵・売上の連動・棚卸しの完了の列の migration`、`21. MNT-03 追加: 振替`、`22. MNT-03 追加: EJ の記録の文の表の migration`、`23. MNT-03 追加: 入出庫の記録の取消の列と、手動販売の売上の行の結びの migration`、`24. MNT-03 追加: PLU の枠の表の作り直しの migration`、`25. MNT-03 追加: migration の前の控え`、`27. MNT-03 追加: 返品・交換の「レジで読んだか」を明細へ移す migration` | 作り替える | L12 | 移行済みの履歴は残し、旧表の参照をなくしてから別の移行を行う。 |
-| `docs/function-design/22-mnt-migration.md` | `29. MNT-03 追加: Z004 の精算日時（v20）`、`30. v21: 店内コードの列・採番表・再送表（D-188）` | 作り替える | L12 | 移行済みの履歴は残し、旧表の参照をなくしてから別の移行を行う。 |
-| `docs/function-design/23-io-z004-parser.md` | `13. IO-02: Z004パーサー`、`精算の識別メタ（D-109 で実装、D-118 で用途を改めた）`、`13.1 モジュール構成`、`ParseResult構造体`、`SettlementMetadata構造体`、`ParsedRow構造体`、`Z004ParseError列挙型（致命的エラー）`、`13.3 parse_z004（公開関数）` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/23-io-z004-parser.md` | `13.3.1 IO-02 全スロット占有読取り mode`、`13.4 parse_data_line（内部関数）`、`13.4.1 個数・金額の整数の読み取り（SPEC-Z4A-D7）`、`13.4.2 売上の有無による行の分類`、`13.5 normalize_jan（内部関数）`、`13.6 入力境界仕様`、`13.7 エラーハンドリングまとめ`、`13.8 非目的` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/23-io-z004-parser.md` | `13.9 対応不変条件`、`13.10 依存ライブラリ` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `14. IO-01 追加: POS取込みリポジトリ`、`計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）`、`14.1 モジュール配置`、`14.2 型定義`、`14.3 csv_imports.status 状態遷移表`、`14.4 insert_csv_import`、`14.5 find_csv_import_by_id`、`14.6 find_blocking_import_by_file_hash` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `14.6a exists_csv_import_by_file_hash`、`14.7 find_imports_by_settlement_date`、`14.8 update_csv_import_status`、`14.9 update_csv_import_totals`、`14.10 insert_csv_import_errors`、`14.11 void_sale_records_by_import`、`14.12 void_movements_by_reference`、`14.13 list_csv_imports` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `14.13a get_csv_import_record_detail / list_csv_import_error_rows`、`14.14 insert_daily_report_import`、`14.15 insert_daily_report_lines`、`14.16 find_daily_report_import_by_id`、`14.17 find_blocking_daily_report_by_bundle_hash`、`14.18 find_daily_report_imports_by_report_date`、`14.18a find_same_settlement_daily_report_import`、`14.18c latest_completed_daily_report_date` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `14.18d exists_completed_daily_report_source_file_hash`、`14.19 rollback_daily_report_import`、`14.20 list_daily_report_imports`、`14.21 get_completed_daily_report_aggregate`、`14.21a get_daily_report_sheet_lines`、`14.21b get_active_z004_import_totals`、`14.22 get_monthly_official_department_totals`、`14.22a get_monthly_official_report_dates` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `14.23 非目的`、`14.24 対応不変条件`、`14.25 EJ の記録の保存と照会（D-121、BIZ-08-D9）` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/24-io-csv-import-repo.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/25-io-plu-formatter.md` | `12. IO-04: PLUフォーマッター`、`12.1 モジュール構成`、`12.2 型定義`、`12.3 generate_plu_tsv`、`12.4 商品名加工パイプライン`、`12.5 課税方式マッピング`、`12.6 ステートレス設計`、`12.7 テスト方針` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/25-io-plu-formatter.md` | `12.8 対応不変条件` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/26-io-product-csv-importer.md` | `18.2 型定義`、`18.3 parse_product_csv`、`18.4 非目的` | 作り替える | L3 | 商品の CSV は残し、旧設定の列を送信可否の判断に使わない。 |
-| `docs/function-design/26-io-product-csv-importer.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/29-io-daily-report-parser.md` | `冒頭`、`29. IO-07: POS日報bundleパーサー`、`29.1 目的`、`29.2 型定義`、`29.3 parse_daily_report_bundle`、`29.4 source別正規化方針`、`29.4.1 匿名化済み実CSV shape（2026-07-04）`、`29.5 エラーハンドリング` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-daily-report-parser.md` | `29.6 非目的`、`29.7 IO-09: レジの SD の列挙と読取り（D-111）`、`29.7.1 目的と置き場所`、`29.7.2 SD の配置と名前（adapter facts）`、`29.7.3 型定義`、`29.7.4 find_register_sd_roots / resolve_register_sd_root`、`29.7.5 list_register_sd_entries`、`29.7.6 read_register_sd_file` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-daily-report-parser.md` | `29.7.7 エラーハンドリング`、`29.7.8 採らなかった案`、`29.8 IO-10: SD から読んだ原本の写しの保存（D-111）`、`29.8.1 目的と置き場所`、`29.8.2 型とシグネチャ`、`29.8.3 処理ステップ`、`29.8.4 エラーと採らなかった案`、`29.9 IO-11: レジの SD の XZ の Z を XZ_BKUP へ移す` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-daily-report-parser.md` | `29.9.1 目的と置き場所`、`29.9.2 型とシグネチャ`、`29.9.3 処理ステップ`、`29.9.4 採らなかった案` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-ej-parser.md` | `冒頭`、`IO-08: EJパーサー`、`目的`、`モジュール構成`、`型定義`、`IO-08.1 入力と致命的エラー（IO-08-D1）`、`IO-08.2 行の単位（IO-08-D2）`、`IO-08.3 記録ヘッダ（IO-08-D3）` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-ej-parser.md` | `記録の種類（IO-08-D3a）`、`IO-08.4 先頭断片と EOF（IO-08-D4）`、`IO-08.5 行の分類（IO-08-D5）`、`行の文法表`、`金額 token`、`IO-08.6 明細の復元（IO-08-D6）`、`IO-08.7 明細を持たない記録（IO-08-D7）`、`IO-08.8 復元状態の型と診断（IO-08-D8）` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/29-io-ej-parser.md` | `診断の code・範囲・固定文言`、`IO-08.9 IO が判断しないこと（IO-08-D9）`、`IO-08.10 日次取込みとの接続`、`実物の構造所見（値なし）`、`全期間の EJ の構造所見（2026-10-04、値なし・件数なし）`、`採らなかった案` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/30-biz-product-service.md` | `計数の置き場と在庫の求め直しの契約`、`単位と原価の精度の契約（D-113、BIZ-01-D8）`、`4.2 create_product`、`表の新規登録（BIZ-01-D12、REQ-101、D-191）`、`4.3 店内コードの発番（BIZ-01-D6、D-188）`、`4.4 update_product`、`4.4.1 revise_product_price`、`4.5 toggle_discontinue` | 作り替える | L2・3 | 番号の占有と商品の送信を分ける。登録結果の再照合と送信の再試行を混ぜない。 |
-| `docs/function-design/30-biz-product-service.md` | `4.8 一括インポート: preview_import`、`4.9 一括インポート: commit_import`、`4.9.1 bulk_set_plu_target`、`4.9.2 前の JAN の別名` | 作り替える | L2・3 | 番号の占有と商品の送信を分ける。登録結果の再照合と送信の再試行を混ぜない。 |
-| `docs/function-design/31-biz-inventory-service.md` | `計数の置き場と在庫の求め直しの契約`、`単位と原価の精度の契約（D-113）`、`12.2 apply_stock_change`、`12.4 create_return（返品・交換記録）`、`12.5 create_manual_sale（手動販売出庫）`、`12.6c cancel_inventory_record`、`12.8 request_fingerprint 正規化仕様` | 作り替える | L5・6 | 旧レジの処理有無と精算順を、会計ごとの出入りと実測の証拠に替える。 |
-| `docs/function-design/31-biz-inventory-service.md` | `下書きからの確定（BIZ-02、REQ-201・209、D-191）` | 作り替える | L3・12 | 旧設定の扱いを決め、下書きと確定の再送を商品の送信から分ける。 |
-| `docs/function-design/32-biz-csv-import-service.md` | `15. BIZ-03: Z004商品別CSV取込みパイプライン`、`計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）`、`精算の識別と並び（SPEC-STK-CNT-D4）`、`確定（commit）`、`取消（rollback、SPEC-STK-CNT-D7）`、`停止の解除`、`SD の一括取込み（D-121）`、`15.1 モジュール構成` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/32-biz-csv-import-service.md` | `CsvParseAndValidateRequest構造体`、`ParseValidateResult構造体`、`PreviewData構造体`、`FileInfo構造体`、`SettlementGap構造体`、`MatchedRow構造体`、`ErrorRow構造体`、`CommitRequest構造体` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/32-biz-csv-import-service.md` | `ImportResult構造体`、`CachedPreview構造体（サーバ側メモリキャッシュ）`、`15.3 parse_and_validate（Stage 1+2+3）`、`15.4 commit_csv_import（Stage 4）`、`15.5 rollback_csv_import`、`15.6 list_csv_imports`、`15.6a get_csv_import_record`、`15.6b preview_rollback_csv_import` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/32-biz-csv-import-service.md` | `15.7 非目的`、`15.8 対応不変条件`、`15.9 preview キャッシュ管理`、`15.10 BizError 追加バリアント` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/32-biz-csv-import-service.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/33-biz-plu-export-service.md` | `16. BIZ-04: PLU書出しロジック`、`16.1 モジュール構成`、`16.2 型定義`、`16.3 占有の照合`、`入力の経路`、`import_plu_register_snapshot`、`16.4 prepare_plu_export`、`16.5 confirm_plu_export_saved` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/33-biz-plu-export-service.md` | `16.6 商品の状態が変わったときの枠`、`16.6.1 list_plu_dirty`、`16.7 IO / repository への依存`、`16.8 Error / Recovery`、`16.9 対応不変条件` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/34-biz-sales-service.md` | `19. BIZ-05: 売上集計ロジック`、`数量と単位（D-113）`、`19.2 型定義`、`19.3 get_daily_sales`、`19.3a get_daily_report_sheet`、`19.4 get_monthly_sales`、`19.5 export_sales_csv`、`19.6 非目的` | 作り替える | L7 | 会計別に成立した金額から集計する。元の商品の確定を待って売上を落とさない。 |
-| `docs/function-design/34-biz-sales-service.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/35-biz-stocktake-service.md` | `計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）`、`計数の保存（SPEC-STK-CNT-D5）`、`完了（SPEC-STK-CNT-D6）`、`20.1 モジュール構成`、`20.3 start_stocktake`、`20.4 save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products`、`20.5 complete_stocktake`、`20.6a get_stocktake_record` | 作り替える | L6 | 精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 |
-| `docs/function-design/35-biz-stocktake-service.md` | `20.7 非目的`、`20.9 stocktake_repo への依存`、`20.10 BizError 追加バリアント` | 作り替える | L6 | 精算と計数の先後、取込み済みの範囲と完了の条件1を替える。評価式と確定後の金額を守る。 |
-| `docs/function-design/35-biz-stocktake-service.md` | `20.5a 評価額の計算（価格の基準数量と店の丸め）` | 残す | L6 | 評価式と丸めは維持する。 |
-| `docs/function-design/35-biz-stocktake-service.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/36-biz-integrity-check.md` | `計数の置き場と在庫の求め直しの契約（D-118。(a) で実装済み）` | 作り替える | L6 | 精算順を使わず、在庫の求め直しと同じ記録と判定で検査する。 |
-| `docs/function-design/37-biz-daily-report-import-service.md` | `冒頭`、`37. BIZ-08: 日報取込みロジック`、`37.1 目的`、`37.2 型定義`、`37.3 parse_and_validate_daily_report`、`37.4 commit_daily_report_import`、`37.5 rollback_daily_report_import`、`37.6 list_daily_report_imports` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/37-biz-daily-report-import-service.md` | `37.7 エラー表示に渡す意味`、`37.8 非目的`、`37.9 scan_register_sd_daily_reports`、`37.10 SD の締めの一括取込み`、`37.11 EJ の記録の取込みと閲覧（BIZ-08-D9、D-121）`、`37.12 取り込んだ精算の Z を SD の XZ_BKUP へ移す` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/37-biz-daily-report-import-service.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/38-biz-system-service.md` | `38.3 upsert_setting`、`38.6 テスト` | 作り替える | L3 | 旧レジ固有の設定だけを外す。設定の検証と再読込みを保つ。 |
-| `docs/function-design/40-cmd-product.md` | `計数の置き場と在庫の求め直しの契約`、`5.3 CMD層のエラー返却方針`、`商品の表（CMD-01、REQ-101・103、D-191）`、`update_product コマンド`、`search_products コマンド`、`revise_product_price コマンド`、`get_product コマンド`、`prepare_instore_code_csv・preview_import・commit_import` | 作り替える | L2・3 | 枠と送信の印を新しい照合結果に替え、登録・検索と商品の番号を保つ。 |
-| `docs/function-design/40-cmd-product.md` | `bulk_set_plu_target コマンド` | 作り替える | L2・3 | 枠と送信の印を新しい照合結果に替え、登録・検索と商品の番号を保つ。 |
-| `docs/function-design/41-cmd-pos.md` | `17. CMD-07: Z004商品別CSV取込みコマンド群 / CMD-08: PLU書出しコマンド群`、`計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）`、`17.1 モジュール構成`、`17.2 CMD層の原則`、`17.3 AppState の拡張`、`17.4 BizError → CmdError 変換`、`17.5 CMD-07 コマンド`、`parse_and_validate_csv` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/41-cmd-pos.md` | `commit_csv_import`、`rollback_csv_import`、`list_csv_imports`、`get_csv_import_record`、`preview_rollback_csv_import`、`17.6 CMD-08 コマンド`、`prepare_plu_export`、`confirm_plu_export_saved` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/41-cmd-pos.md` | `import_plu_register_snapshot`、`get_plu_slot_summary`、`list_plu_dirty`、`get_instore_barcodes(product_codes)`、`17.7 非目的`、`17.9 lib.rs へのコマンド登録` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/41-cmd-pos.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/42-cmd-sales-stocktake.md` | `22.1 モジュール構成`、`22.3 BizError → CmdError 変換`、`get_daily_report_sheet（D-120）`、`get_stocktake_record`、`commit_import`、`22.9 非目的` | 作り替える | L6・7 | 精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 |
-| `docs/function-design/43-cmd-settings-log.md` | `43.6 create_backup`、`43.8.2〜43.8.7 PC の外の控えと控えの確かめ`、`43.9 restore_backup`、`43.12 テスト方針` | 作り替える | L8 | 復元後の発番を締めから分ける。消えた訂正を確認してから選び直す。 |
-| `docs/function-design/44-cmd-inventory.md` | `23.2 CMD層の原則（17.2節を継承）`、`create_return`、`create_manual_sale`、`list_inventory_records`、`get_return_record`、`cancel_inventory_record`、`list_movements`、`inventory_repo::list_history_movements / list_history_counts` | 作り替える | L5 | レジで読んだかの入力を廃し、元の明細、訂正、在庫の出入りを区別する。 |
-| `docs/function-design/44-cmd-inventory.md` | `23.10 BIZ層 listラッパー`、`23.11 非目的`、`23.13 lib.rs へのコマンド登録` | 作り替える | L5 | レジで読んだかの入力を廃し、元の明細、訂正、在庫の出入りを区別する。 |
-| `docs/function-design/45-cmd-daily-report-import.md` | `冒頭`、`45. CMD-12: 日報取込みコマンド群`、`45.1 モジュール構成`、`45.2 AppState`、`45.3 parse_and_validate_daily_report`、`45.4 commit_daily_report_import`、`45.5 rollback_daily_report_import`、`45.6 list_daily_report_imports` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/45-cmd-daily-report-import.md` | `45.6a scan_register_sd`、`45.6b parse_and_validate_daily_report_from_sd`、`45.6c 一括取込みと EJ の控えのコマンド`、`45.7 CmdError変換`、`45.8 生成bindings` | やめる | L11 | 旧機種の専用経路を外す。代替が使えるまで現行版に残す。 |
-| `docs/function-design/45-cmd-daily-report-import.md` | `更新履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/65-inventory-record-traceability.md` | `計数の置き場と在庫の求め直しの契約（D-118。b1・b2 は実装済み）`、`65.0 関数要求 / シグネチャ / 処理ステップの扱い`、`65.1 役割分担`、`65.2 設計判断`、`65.3 完成形ルート`、`65.4.1 共通フィルタ`、`65.5 詳細表示`、`65.5a CSV取込み詳細からの取消（TRACE-D13）` | 作り替える | L5・10 | 取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 |
-| `docs/function-design/65-inventory-record-traceability.md` | `65.5b 入出庫の記録の詳細からの取消（slice 5、D-163）`、`65.6.1 業務記録ヘッダ共通フィールド`、`65.6.2 inventory_movements 拡張`、`65.7.1 一覧・詳細`、`65.7.2 取消 / 訂正`、`65.8.1 入出庫履歴ハブ`、`65.8.2 在庫変動履歴`、`65.8.3 操作ログ` | 作り替える | L5・10 | 取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 |
-| `docs/function-design/65-inventory-record-traceability.md` | `65.10 実装スライス` | 作り替える | L5・10 | 取込み単位の記録と取消を、元の会計と訂正の履歴に替える。 |
-| `docs/function-design/65-inventory-record-traceability.md` | `65.12 変更履歴` | 時点の記録 | D-194 | 当時の記録を保つ。切替後の要件には使わない。 |
-| `docs/function-design/70-mnt-diagnostic-log.md` | `70.4 init_diagnostics`、`70.6 lib.rs 起動シーケンスの変更`、`70.7.2 BIZ層: eprintln! の tracing::warn! 置換`、`70.7.3 BIZ層: INFO/WARNログの追加`、`70.9 ログ出力フォーマット例` | 作り替える | L1 | 旧連携の診断に代えて再接続の結果を残す。鍵や応答の全文は出さない。 |
-| `docs/function-design/71-mnt-backup.md` | `71.1 モジュール構成`、`71.4 create_backup`、`71.5 cleanup_old_backups`、`71.7 restore_backup`、`71.9 lib.rs 起動シーケンスの変更`、`71.10 テスト方針`、`71.11.1 型と保存の形`、`71.11.2 prepare_offsite_medium` | 作り替える | L8・13 | 締め待ちを外し、再接続と番号の照合後に発番を再開する。消えた訂正、未反映分、USB の保護を検査する。 |
-| `docs/function-design/71-mnt-backup.md` | `71.11.3 媒体を探す（内部）`、`71.11.5a reset_offsite_state`、`71.11.5c check_backup_dir_choice`、`71.11.7 保証の範囲`、`71.13 復元の予行演習（D-114）` | 作り替える | L8・13 | 締め待ちを外し、再接続と番号の照合後に発番を再開する。消えた訂正、未反映分、USB の保護を検査する。 |
-| `docs/function-design/72-mnt-log-manager.md` | `72.4 cleanup_old_logs` | 残す | L10 | 共通の操作、検査と履歴を保ち、切替の影響を確認する。 |
-| `docs/function-design/90-traceability.md` | `2. REQ 別マトリクス`、`4. 付録: REQ/UI ID 未参照の FE テストファイル` | 残す | L10 | 共通の操作、検査と履歴を保ち、切替の影響を確認する。 |
-| `docs/initial-load-runbook.md` | `店の PC で本物のデータを入れ始める手順（初期投入、管理者向け）`、`なぜ 1 度で入れ切るか`、`今の事実`、`入れる前に決めること`、`流れ 1: 商品 CSV を作る`、`流れ 2: 予行演習`、`復元の通しの演習`、`PLU の書込みの予行` | 作り替える | L13 | 旧機種での導入・確認手順を新しい会計、在庫と紙の照合に替える。 |
-| `docs/initial-load-runbook.md` | `導入の日の締めより前にレジのスキャニング PLU を空にする`、`流れ 3: 店の PC で入れる`、`PLU をレジへ書く`、`入れた後に誤りを見つけたら` | 作り替える | L13 | 旧機種での導入・確認手順を新しい会計、在庫と紙の照合に替える。 |
-| `docs/inventory_system_erd.html` | `DBのER図（schema v12 の時点）`、`全カラム` | 作り替える | L10 | 現行図を残し、画面と表の切替時に再照合する。 |
-| `docs/msi-distribution-runbook.md` | `流れ 4: 版を更新する`、`流れ 5: 起動が止まったとき・不具合のときに前へ進むか戻す`、`流れ 6: PC を入れ替える` | 作り替える | L13 | 旧機種での導入・確認手順を新しい会計、在庫と紙の照合に替える。 |
-| `docs/project-memory.md` | `Business Boundaries`、`POS Facts`、`Settled Design Facts`、`Key Domain Rules`、`在庫管理の時期と作業`、`在るもの`、`無いもの（owner回答 2026-09-19、種類2 全13件）`、`いまの手作業` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/project-memory.md` | `営業中の作業と中断（owner回答 2026-09-19、旧記録の訂正）`、`商品のJANの誤登録`、`仕入れと品出し`、`レジと在庫の運用`、`利用者`、`レジ・レジスターツール`、`未確認` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/project-profile.md` | `Project Type`、`Outputs / Artifacts`、`Stable Contracts`、`High-risk Changes`、`Data Safety Boundary`、`Risk Level Examples`、`Test Design Focus` | 作り替える | L10 | 切替時に旧機種だけの条件を替える。共通の安全境界と検査を保つ。 |
-| `docs/quality/review-checklist.md` | `5. 用語・命名`、`設計判断レンズ（model-neutral 必須観点）` | 残す | D-194 | 旧機種の例を新しい連携に読み替える。共通の規則は変えない。 |
-| `docs/spec/requirements-coverage.md` | `Coverage ledger`、`Semantic audit protocol` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/spec/requirements.md` | `REQ 一覧（33 行）`、`補足` | 作り替える | D-194 | 新しい設計を案内し、旧機種だけの条件と残る目的を区別する。 |
-| `docs/decision-log.md` | 上の表の全項と D-194 | 残す | D-194 | 過去の本文は保ち、置換の範囲と参照を添える。 |
-| `docs/adr/2026-12-18-square-register.md` | 本書の全節 | 残す | D-194 | 切替の正本。試しの結果と判断が変われば更新する。 |
+| 文書 | 担当 | 替えること・守ること |
+|---|---|---|
+| `README.md`、`docs/project-profile.md` | L10 | 利用案内と確かめる前提を、入口と同時に替える。共通の安全境界と検査は保つ |
+| `docs/adr/2026-10-16-stocktake-count-placement.md` | L6 | 計数と販売の前後の決め方と、完了の条件を足す。記録から求める原則（SPEC-STK-CNT-D2）は残す |
+| `docs/db-design/` | L3・4・5・6・8 | 会計の表と、商品と Square の対応を足す |
+| `docs/diagrams/` | L10 | 会計から在庫までの流れを足し、画面と表を照らし直す |
+| `docs/function-design/10-common-rules.md` | L4・5 | 会計と行の同一性（D4・D5・D8）の不変条件を足す。個数と cm の整数、原価と丸めは残す |
+| `docs/function-design/20-io-product-repo.md`、`30-biz-product-service.md`、`40-cmd-product.md` | L2・3 | 採番の占有確認と、品ごとの送信状態を足す。登録結果の再照合と送信の再試行を混ぜない |
+| `docs/function-design/21-io-inventory-repo.md`、`31-biz-inventory-service.md`、`44-cmd-inventory.md` | L5・6 | 販売と返品の出入りを、元の明細と訂正にたどれる形で一度だけ反映する。下書きと確定の再送（D-191）は商品の送信から分ける（L3） |
+| `docs/function-design/26-io-product-csv-importer.md`、`38-biz-system-service.md` | L3 | 商品の CSV と設定の検証を保つ |
+| `docs/function-design/35-biz-stocktake-service.md`、`36-biz-integrity-check.md`、`42-cmd-sales-stocktake.md` | L6 | 計数と販売の先後、取込み済みの範囲、完了の条件を足す。評価式、丸め、確定後の金額は守る |
+| `docs/function-design/43-cmd-settings-log.md`、`71-mnt-backup.md` | L8・13 | 再接続と番号の照合の後に発番を再開する。消えた訂正、未反映分、USB の保護を検査する |
+| `docs/function-design/65-inventory-record-traceability.md` | L5・10 | 元の会計と訂正の履歴を足す |
+| `docs/function-design/70-mnt-diagnostic-log.md` | L1 | 再接続の結果を残す。鍵や応答の全文は出さない |
+| `docs/initial-load-runbook.md`、`docs/msi-distribution-runbook.md` | L13 | 会計、在庫と紙の照合の手順を足す |
 
 ## Rejected Options
 

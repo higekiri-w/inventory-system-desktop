@@ -70,46 +70,14 @@ require_linux_ripgrep
 
 # --- チェック関数 ---
 
-check_csv_tsv_terminology() {
-    header "用語整合: CSV/TSV"
-    # IO-04/BIZ-04/CMD-08 のPLU関連で「CSV」が残っていないか
-    # 許容: 型名 PluCsvOutput（互換維持の注記あり）, CSV取込み関連（BIZ-03等）
-    local plu_csv_hits
-    plu_csv_hits=$(rg -n "PLU CSV|PLU csv|plu_csv(?!_import)" \
-        "$DOCS_DIR/25-io-plu-formatter.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
-        2>/dev/null || true)
-
-    # PluCsvOutput型名は許容（互換注記あり）
-    plu_csv_hits=$(echo "$plu_csv_hits" | rg -v "PluCsvOutput|型名は互換維持" 2>/dev/null || true)
-
-    if [ -n "$plu_csv_hits" ]; then
-        error "PLU関連ドキュメントに「PLU CSV」が残存:"
-        echo "$plu_csv_hits"
-    else
-        info "PLU関連の CSV/TSV 用語: OK"
-    fi
-}
-
 check_error_type_consistency() {
     header "エラー型整合"
-
-    # IO-04 が IoError を使っていないか（正: PluFormatError）
-    local io_error_in_plu
-    io_error_in_plu=$(rg -n "IoError" "$DOCS_DIR/25-io-plu-formatter.md" 2>/dev/null || true)
-    if [ -n "$io_error_in_plu" ]; then
-        error "25-io-plu-formatter.md に IoError が残存（正: PluFormatError）:"
-        echo "$io_error_in_plu"
-    fi
 
     # BIZ層に DbError が直接露出していないか
     local db_error_in_biz
     db_error_in_biz=$(rg -n "DbError" \
         "$DOCS_DIR/30-biz-product-service.md" \
         "$DOCS_DIR/31-biz-inventory-service.md" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
         2>/dev/null | rg -v "BizError::DatabaseError|DbError → BizError|DatabaseError\(DbError\)" || true)
     if [ -n "$db_error_in_biz" ]; then
         warn "BIZ層設計書に DbError が直接参照されています（BizError::DatabaseError への変換を確認）:"
@@ -117,22 +85,6 @@ check_error_type_consistency() {
     fi
 
     info "エラー型チェック完了"
-}
-
-check_cache_responsibility() {
-    header "preview_cache 責務整合"
-
-    # BIZ層設計書に &mut HashMap / &mut cache が残っていないか
-    local cache_in_biz
-    cache_in_biz=$(rg -n "&mut HashMap|&mut cache|cache: &mut" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        2>/dev/null || true)
-    if [ -n "$cache_in_biz" ]; then
-        error "BIZ層設計書に cache パラメータが残存（CMD層の責務）:"
-        echo "$cache_in_biz"
-    else
-        info "preview_cache 責務: OK（BIZ層にcache参照なし）"
-    fi
 }
 
 check_step_numbering() {
@@ -230,9 +182,7 @@ check_layer_boundary() {
     biz_in_io=$(rg -n "BizError|CmdError" \
         "$DOCS_DIR/20-io-product-repo.md" \
         "$DOCS_DIR/21-io-inventory-repo.md" \
-        "$DOCS_DIR/23-io-z004-parser.md" \
-        "$DOCS_DIR/24-io-csv-import-repo.md" \
-        "$DOCS_DIR/25-io-plu-formatter.md" \
+        "$DOCS_DIR/26-io-product-csv-importer.md" \
         2>/dev/null || true)
     if [ -n "$biz_in_io" ]; then
         error "IO層設計書に BizError/CmdError が出現（レイヤー違反）:"
@@ -245,48 +195,13 @@ check_layer_boundary() {
     local db_in_cmd
     db_in_cmd=$(rg -n "DbError" \
         "$DOCS_DIR/40-cmd-product.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
+        "$DOCS_DIR/42-cmd-sales-stocktake.md" \
         2>/dev/null || true)
     if [ -n "$db_in_cmd" ]; then
         error "CMD層設計書に DbError が出現（レイヤー違反）:"
         echo "$db_in_cmd"
     else
         info "CMD層のレイヤー境界: OK"
-    fi
-}
-
-check_tx_boundary() {
-    header "TX境界方針チェック"
-
-    # operation_log が TX内（&tx）で呼ばれていないか（方針: 全TX外）
-    local log_in_tx
-    log_in_tx=$(rg -n "insert_operation_log\(&tx" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        2>/dev/null || true)
-    if [ -n "$log_in_tx" ]; then
-        error "operation_log が TX内で呼ばれています（方針: 全TX外）:"
-        echo "$log_in_tx"
-    else
-        info "operation_log TX境界: OK"
-    fi
-}
-
-check_constants_usage() {
-    header "定数リテラル直書きチェック"
-
-    # BIZ/CMD層で上限値がリテラル直書きされていないか（constants:: 参照を推奨）
-    local literal_limits
-    literal_limits=$(rg -n "20 \\\* 1024 \\\* 1024|20_?971_?520|> 5000[^0-9]|> 10.?000" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
-        2>/dev/null | rg -v "constants::" || true)
-    if [ -n "$literal_limits" ]; then
-        warn "上限値がリテラル直書き（constants:: 参照推奨）:"
-        echo "$literal_limits"
-    else
-        info "定数参照: OK"
     fi
 }
 
@@ -429,7 +344,7 @@ check_signature_cross_reference() {
     local defined_fns_file
     defined_fns_file=$(mktemp)
 
-    rg --no-filename -o '^fn\s+([a-z_][a-z0-9_]*)\s*\(' --replace '$1' "$DOCS_DIR"/*.md 2>/dev/null | \
+    rg --no-filename -o '^(?:pub )?fn\s+([a-z_][a-z0-9_]*)\s*\(' --replace '$1' "$DOCS_DIR"/*.md 2>/dev/null | \
         sort -u > "$defined_fns_file"
 
     local fn_count
@@ -442,7 +357,7 @@ check_signature_cross_reference() {
     if [ $# -gt 0 ]; then search_files=("$@"); else search_files=("$DOCS_DIR"/3*.md "$DOCS_DIR"/4*.md); fi
 
     local call_refs
-    call_refs=$(rg -n '(\w+_repo|product_repo|inventory_repo|sales_repo|stocktake_repo|system_repo|csv_import_repo|z004_parser|plu_formatter|product_service|inventory_service|csv_import_service|plu_export_service)::([a-z_][a-z0-9_]*)\(' \
+    call_refs=$(rg -n '(\w+_repo|product_repo|inventory_repo|stocktake_repo|system_repo|instore_code_repo|product_service|inventory_service|stocktake_service|system_service)::([a-z_][a-z0-9_]*)\(' \
         "${search_files[@]}" 2>/dev/null || true)
 
     if [ -z "$call_refs" ]; then
@@ -479,9 +394,9 @@ check_req_traceability() {
         return
     fi
 
-    # ARCHITECTURE.md から第4段階までのタスクID（BIZ-01〜04, IO-01〜04, CMD-01/07/08）を抽出
+    # ARCHITECTURE.md から第4段階までのタスクID（BIZ-01・02, IO-01, CMD-01）を抽出
     # REQはfunction-designに直接書かれず、タスクID経由で辿る
-    local expected_tasks="BIZ-01 BIZ-02 BIZ-03 BIZ-04 IO-01 IO-02 IO-04 CMD-01 CMD-07 CMD-08"
+    local expected_tasks="BIZ-01 BIZ-02 IO-01 CMD-01"
 
     # function-design/*.md のファイル名からカバーされているタスクを推定
     local missing_tasks=""
@@ -490,14 +405,8 @@ check_req_traceability() {
         case "$task" in
             BIZ-01) pattern="30-biz-product" ;;
             BIZ-02) pattern="31-biz-inventory" ;;
-            BIZ-03) pattern="32-biz-csv" ;;
-            BIZ-04) pattern="33-biz-plu" ;;
             IO-01)  pattern="2[0-4]-io-" ;;
-            IO-02)  pattern="23-io-z004" ;;
-            IO-04)  pattern="25-io-plu" ;;
             CMD-01) pattern="40-cmd-product" ;;
-            CMD-07) pattern="41-cmd-pos" ;;
-            CMD-08) pattern="41-cmd-pos" ;;
             *) pattern="" ;;
         esac
 
@@ -1559,7 +1468,7 @@ check_stale_parent_doc_references() {
     local -a parent_docs=("FUNCTION_DESIGN.md" "DB_DESIGN.md")
 
     # 除外ファイル（包括的参照として許容。generate_traceability は索引パース対象として FUNCTION_DESIGN.md を参照する）
-    local exclude_pattern="schema_v1\.rs|generate_traceability\.rs"
+    local exclude_pattern="schema_v_base\.rs|generate_traceability\.rs"
 
     for parent in "${parent_docs[@]}"; do
         local hits
@@ -1875,14 +1784,10 @@ else
     echo "========================================="
 
     # --- 既存チェック（8項目） ---
-    check_csv_tsv_terminology
     check_error_type_consistency
-    check_cache_responsibility
     check_step_numbering
     check_sql_patterns
     check_layer_boundary
-    check_tx_boundary
-    check_constants_usage
 
     # --- 新規チェック（8項目） ---
     build_db_schema_cache || true

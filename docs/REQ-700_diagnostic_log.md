@@ -26,7 +26,7 @@
 |---|---|---|
 | ERROR | 処理が失敗して結果を返せなかった（CMD層のエラー境界で1回記録） | 記録する |
 | WARN | 処理は続行したが異常な状態（在庫マイナス、棚卸し中の操作等。BIZ層で記録） | 記録する |
-| INFO | 主要な処理の開始/完了（DB初期化完了、CSV取込み完了、バックアップ完了等） | 記録する |
+| INFO | 主要な処理の開始/完了（DB初期化完了、棚卸し確定、バックアップ完了等） | 記録する |
 | DEBUG | 内部の判断分岐、SQLクエリ詳細、IO層のエラー詳細 | 開発時・トラブル調査時のみ |
 
 ### ログ出力の層別ルール（重複防止）
@@ -40,8 +40,8 @@
 
 - タイムスタンプ（ISO 8601、ローカル時刻）
 - ログレベル
-- モジュール名（例: `biz::csv_import_service::commit`）
-- メッセージ（処理中のデータ識別子を含む: product_code, csv_import_id 等）
+- モジュール名（例: `biz::stocktake_service`）
+- メッセージ（処理中のデータ識別子を含む: product_code, stocktake_id 等）
 
 ---
 
@@ -58,8 +58,8 @@
 ## REQ-703: エラー発生時の詳細記録
 
 ERRORレベルのログには以下を含める:
-- モジュール名（例: `biz::csv_import_service`）
-- 処理中のデータ識別子（product_code, csv_import_id等）
+- モジュール名（例: `biz::stocktake_service`）
+- 処理中のデータ識別子（product_code, stocktake_id等）
 - エラー内容（BizError / DbError のvariant + メッセージ）
 
 CMD層でエラーをフロントエンドに返す際に、自動的にERRORログを出力する。BIZ層・IO層ではエラーを上位に伝搬するのみとし、ERRORの重複記録を防ぐ。

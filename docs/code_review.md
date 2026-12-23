@@ -1,7 +1,5 @@
 # Code Review Overlay
 
-レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。旧レジの形式に対応する確認は、会計・支払い・返金の照合、数量の単位、重複と再開、商品送信の結果に読み替える。審査の条件は変えない。
-
 Use this alongside [quality/review-checklist.md](quality/review-checklist.md). The checklist defines the inventory-specific categories; this file defines review discipline and escalation.
 
 ## Source Order
@@ -18,8 +16,8 @@ Risk / workflow が関係する場合は project-profile / DEV_WORKFLOW、R3/R4 
 - Drift from `UI -> CMD -> BIZ -> IO/MNT`.
 - CMD gaining business rules, UI duplicating BIZ rules, or IO/MNT leaking higher-layer error types.
 - SQLite schema, migration, FK/CHECK/index, transaction, or stock consistency drift.
-- POS CSV parsing, CP932/NEL handling, JAN normalization, negative return handling, duplicate import, or rollback drift.
-- PLU file format, encoding, dirty/exported state, register workflow messaging, or 5000 PLU limit drift.
+- Payment, refund, and order reconciliation, quantity units, duplicate or partial fetch and resume, or correction and cancel drift ([D-194](adr/2026-12-18-square-register.md)).
+- Product CSV parsing, CP932/UTF-8 BOM handling, JAN validation, number allocation, or product sync result drift.
 - Tauri command argument/return shape, `CmdError`, tauri-specta registration, or `src/lib/bindings.ts` drift.
 - Report CSV schema, BOM/encoding, filename, or export UX contract drift.
 - UI route/search state, daily operator workflow, Japanese labels, query invalidation, import/unsaved guards, or Windows native behavior drift.

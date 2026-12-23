@@ -74,7 +74,7 @@ fn init_diagnostics(config: DiagnosticLogConfig) -> Result<(), DiagnosticLogErro
 3. `tracing_subscriber::fmt()` で、フォーマッターを次のように組み立てる:
    - `.with_writer(file_appender)` — ファイルに出力する
    - `.with_ansi(false)` — ファイルに出力するので、ANSI のカラーコードを無効にする
-   - `.with_target(true)` — モジュール名を出力する（例: `biz::csv_import_service::commit`）
+   - `.with_target(true)` — モジュール名を出力する（例: `biz::stocktake_service`）
    - `.with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())` — 時刻を ISO 8601 のローカル時刻で書く
    - `.with_env_filter("inventory_system_tauri_scaffold_lib=info")` — デフォルトは INFO。クレート名でフィルタして、外部の依存のログを抑える
 4. `.try_init()` で、グローバルのサブスクライバーとして登録する
@@ -201,7 +201,7 @@ pub fn run() {
                 tracing::warn!(error = %e, "古いログファイルの削除に失敗");
             }
 
-            // 3-4. reconcile → legacy移行 → DB初期化。いずれかの失敗も fail-closed（利用者向け固定文言を表示して起動中止）
+            // 3-4. reconcile → DB初期化。いずれかの失敗も fail-closed（利用者向け固定文言を表示して起動中止）
             let conn = match prepare_database(&app_data) {
                 Ok(conn) => conn,
                 Err(error) => {
@@ -223,8 +223,6 @@ pub fn run() {
             // 7. State管理（setup内でmanage）
             app.manage(AppState {
                 db: Mutex::new(conn),
-                preview_cache: Mutex::new(HashMap::new()),
-                daily_report_preview_cache: Mutex::new(HashMap::new()),
             });
 
             Ok(())
@@ -292,16 +290,12 @@ impl From<BizError> for CmdError {
 
 #### 70.7.2 BIZ層: eprintln! の tracing::warn! 置換
 
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。旧連携の診断に代えて再接続の結果を残す。鍵や応答の全文は出さない。 この節の旧機種用の条件を新しい作業の根拠にしない。
+> [D-194](../adr/2026-12-18-square-register.md) の L4 からは、再接続の結果も残す。鍵や応答の全文は出さない。
 
 **対象**: 既存の `eprintln!("警告: 操作ログ記録に失敗しました: {}", e)` を、`tracing::warn!` に置き換える
 
-**置換箇所**（12箇所）:
+**置換箇所**:
 - `biz/product_service.rs`（1箇所）
-- `biz/csv_import_service/parse.rs`（1箇所）
-- `biz/csv_import_service/commit.rs`（2箇所）
-- `biz/csv_import_service/rollback.rs`（1箇所）
-- `biz/plu_export_service.rs`（1箇所）
 - `biz/integrity_service.rs`（2箇所）
 - `biz/stocktake_service.rs`（3箇所）
 - `biz/inventory_service/receiving.rs`（確認要）
@@ -319,28 +313,17 @@ tracing::warn!(error = %e, "操作ログ記録に失敗");
 
 **INFOログ追加箇所**（主要処理の完了記録）:
 - `biz/product_service.rs`: create_product完了、commit_import完了
-- `biz/csv_import_service/commit.rs`: CSV取込み完了（件数・金額含む）
-- `biz/csv_import_service/rollback.rs`: ロールバック完了
-- `biz/plu_export_service.rs`: PLU書出し済み確認（件数含む）
 - `biz/stocktake_service.rs`: 棚卸し開始、棚卸し確定
 - `biz/integrity_service.rs`: 整合性チェック完了（不整合件数含む）
 
 **WARNログ追加箇所**（異常だが続行する場面）:
 - `biz/inventory_service/common.rs`: apply_stock_change で stock_after < 0（在庫マイナス警告）
-- `biz/csv_import_service/commit.rs`: completed_partial（一部スキップあり）
 
 **INFOログのフォーマット例**:
 ```
 tracing::info!(
     product_code = %product_code,
     "商品登録完了"
-);
-
-tracing::info!(
-    csv_import_id = import_id,
-    total_items = total_items,
-    total_amount = total_amount,
-    "CSV取込み完了"
 );
 ```
 
@@ -409,8 +392,7 @@ tracing::info!(
 
 ```
 2026-04-13T14:30:00.123+09:00  INFO inventory_system_tauri_scaffold_lib::mnt::diagnostic_log: 診断ログ初期化完了
-2026-04-13T14:30:00.456+09:00  INFO inventory_system_tauri_scaffold_lib::db: DB初期化完了 schema_version=2
-2026-04-13T14:32:01.789+09:00  INFO inventory_system_tauri_scaffold_lib::biz::csv_import_service::commit: CSV取込み完了 csv_import_id=15 total_items=127 total_amount=85430
+2026-04-13T14:30:00.456+09:00  INFO inventory_system_tauri_scaffold_lib::db: DB初期化完了 schema_version=25
 2026-04-13T14:32:01.790+09:00  WARN inventory_system_tauri_scaffold_lib::biz::inventory_service::common: 在庫マイナス警告 product_code="NU-0023" stock_after=-2
 2026-04-13T14:33:00.100+09:00 ERROR inventory_system_tauri_scaffold_lib::cmd: CMD層エラー error=DatabaseError(QueryFailed("FOREIGN KEY constraint failed"))
 ```
