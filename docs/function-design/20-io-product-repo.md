@@ -166,7 +166,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 
 #### find_by_jan_code
 
-**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。IO-01-D5の別名は両番号の候補がないときだけ。
+**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。
 
 **シグネチャ**:
 ```
