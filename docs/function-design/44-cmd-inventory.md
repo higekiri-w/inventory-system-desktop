@@ -1123,7 +1123,7 @@ struct StockHistoryRow {
 - 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
 - 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
 - 前の在庫は返さない。数えた日より前の日付で後から入れた仕入れは在庫に足されないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）、`stock_after − quantity` は実際に無かった数になることがある。
-- 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。日付だけの index は無く、店の PC での速さは未実測。遅ければ index を別の PR で足す。
+- 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）
