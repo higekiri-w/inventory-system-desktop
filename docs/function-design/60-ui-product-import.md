@@ -2,7 +2,7 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D8）の商品一括インポートの側。(a) で入ったのは下の 3 つ目（新規行の初期在庫の movement と写しの求め直し。`biz/product_service.rs` の `recompute_stock` の呼出し）。1・2 つ目（共有 JAN と連動を始める行の拒否、確定の TX で拒まれたときの表示）は b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)。画面・reducer・wire は変えず、BIZ の拒否と画面の test を足した）。拒否は [30](30-biz-product-service.md) の新契約。旧 ADR（時点証拠）の `ej_unverified` の間の拒否と既定値 false、非連動化の警告と未調整の回復先は持たない（置き換えた）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D4・D8）の商品一括インポートの側。(a) で入ったのは下の 3 つ目（新規行の初期在庫の movement と写しの求め直し。`biz/product_service.rs` の `recompute_stock` の呼出し）。1・2 つ目（共有 JAN と連動を始める行の拒否、確定の TX で拒まれたときの表示）は b1（画面・reducer・wire は変えず、BIZ の拒否と画面の test を足した）。拒否は [30](30-biz-product-service.md) の新契約。旧 ADR（時点証拠）の `ej_unverified` の間の拒否と既定値 false、非連動化の警告と未調整の回復先は持たない（置き換えた）。
 
 - 再計数の要件は30 BIZ-01-D8。元JANの共有だけで連動を拒まない。
 - preview の後に登録や売上が変わったか、上書きを選んだ行どうしが当たって、確定の TX で行が拒まれたとき（[30](30-biz-product-service.md) の D-118 の節。確定全体が戻り、何も取り込まれない）は、今の commit の失敗と同じく Alert に BIZ の文（行を名指し、「その行をスキップにするか、ファイルを選び直してもう一度読み込んでください」）を出し、「戻る」で preview と上書きの選択に戻る（kind `validation` は preview へ戻る今の分岐。画面・reducer・wire は変えない）。利用者はその場で行をスキップにするか、ファイルを選び直す（b1 の Plan Review round 2 の是正）。

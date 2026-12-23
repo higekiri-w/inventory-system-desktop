@@ -1,5 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-shortcuts](../architecture/ui-task-specs.md)（タスク要求）、[UI_TECH_STACK.md §5.2](../UI_TECH_STACK.md)（ショートカット仕様 SSOT）、[2026-05-12-phase-2-ui-shortcuts.md](../archive/plans/2026-05-12-phase-2-ui-shortcuts.md)（実装プラン、本書の判断根拠）
+> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-shortcuts](../architecture/ui-task-specs.md)（タスク要求）、[UI_TECH_STACK.md §5.2](../UI_TECH_STACK.md)（ショートカット仕様 SSOT）
 
 ## 54. UI-shortcuts: ショートカット一覧ダイアログ
 
@@ -213,4 +213,4 @@ handler の中で次を順に評価し、どれかが true なら、何もせず
 
 | 日付 | PR | 内容 |
 |---|---|---|
-| 2026-05-12 | 8-6 UI-shortcuts（本 PR commit 1） | 新規作成。実装プラン [2026-05-12-phase-2-ui-shortcuts.md](../archive/plans/2026-05-12-phase-2-ui-shortcuts.md) §設計判断 A-G + §関数設計書の章立て案 を関数設計書形式（業務ロジックあり版テンプレ、CMD 呼び出し 0 件 + state 駆動分岐パターンの初適用）で転記 |
+| 2026-05-12 | 8-6 UI-shortcuts（本 PR commit 1） | 新規作成。実装プラン 2026-05-12-phase-2-ui-shortcuts.md §設計判断 A-G + §関数設計書の章立て案 を関数設計書形式（業務ロジックあり版テンプレ、CMD 呼び出し 0 件 + state 駆動分岐パターンの初適用）で転記 |

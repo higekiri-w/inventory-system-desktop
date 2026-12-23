@@ -1,5 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **入力ドキュメント**: [02-component-catalog.md](../design-system/02-component-catalog.md)（パターン契約の正典）、[2026-06-12-design-system-pr-b.md](../archive/plans/2026-06-12-design-system-pr-b.md)（Plan Packet、D-B1〜D-B6 の判断根拠）
+> **入力ドキュメント**: [02-component-catalog.md](../design-system/02-component-catalog.md)（パターン契約の正典）
 
 ## 59. UI-patterns: 共通 UI パターン部品（src/components/patterns/）
 

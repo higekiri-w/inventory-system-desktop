@@ -219,7 +219,7 @@ DB を戻しても、レジの側（PLU の登録・販売）は戻らない。�
 
 M1〜M8 は開発用の Windows（店の PC ではない）で、試験用のデータだけで確かめる。店のデータを使わない。owner の手が要る操作なので、M1〜M8 を一度の回にまとめる。M9 は店の PC で、初回の導入の前に確かめる。結果は配布の記録と同じ場所に残し、本書の「未確認」を結果で書き換える。M1〜M8 は 2026-10-24 に、M9 は 2026-11-24 に確かめ、下の表の「結果」の列と本文に書いた。
 
-予行演習の準備と片付け（MSI のアプリと開発中のアプリは `identifier` が同じで、同じデータの folder〈`%APPDATA%\com.inventory-system.desktop`〉と同じ WebView の保存の folder〈`%LOCALAPPDATA%\com.inventory-system.desktop`。[22](function-design/22-mnt-migration.md) §16 の「確かめた前提」、[packet](archive/plans/2026-10-23-msi-fix.md) の Contract Probe P10〉を使う。M7 のアンインストールと試験用のデータの投入が、開発に使っているものに当たらないようにする）:
+予行演習の準備と片付け（MSI のアプリと開発中のアプリは `identifier` が同じで、同じデータの folder〈`%APPDATA%\com.inventory-system.desktop`〉と同じ WebView の保存の folder〈`%LOCALAPPDATA%\com.inventory-system.desktop`。[22](function-design/22-mnt-migration.md) §16 の「確かめた前提」〉を使う。M7 のアンインストールと試験用のデータの投入が、開発に使っているものに当たらないようにする）:
 
 - 始める前に: MSI のアプリと開発中のアプリ（`npm run tauri dev`）を全部止め、タスク マネージャーでプロセスが残っていないことを確かめてから、開発用の Windows の `%APPDATA%\com.inventory-system.desktop` と `%LOCALAPPDATA%\com.inventory-system.desktop` のそれぞれについて、あったか無かったかを配布の記録と同じ場所に控え、あった物は丸ごと別名（日付の付いた名）へ退避して、その名も控える。
 - 版 A の MSI を入れた後、**最初の起動の前に**、アプリを起動するショートカットの作業フォルダーに `inventory.db` が無いことを確かめる。あれば起動しない（データの folder に DB が無い起動は、作業フォルダーの `inventory.db` を取り込み〈22 §12〉、試験用のデータに混ざる）。M7 の後など、データの folder に `inventory.db` が無い状態で起動する前も毎回同じ。

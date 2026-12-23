@@ -205,7 +205,6 @@ cargo test --test architecture_test
 
 ## 関連
 
-- 親プラン: `docs/plans/2026-05-15-3-pr-progression.md` (3 PR 順次マージプラン §4 段階 B B7)
 - PR #62: Phase 2 8-2 UI-07 CSV 取込み画面、Codex Round 2 Approve 相当 (commit `2136146`) + 本 fixture 追加で Round 3 想定
 - memory `pr-merge-gate-scope-discipline.md`: Plan B 採用根拠 (合成 fixture + Vitest 別 PR δ' 分離)
 - memory `casio-sr-s4000-z-prefix-reference.md`: Z004 二態区分 (PLU 設定書出し vs 売上日報)
@@ -214,7 +213,7 @@ cargo test --test architecture_test
 
 ## b1 の L3 の fixture（生成）
 
-D-118 の b1（[Plan Packet](../../../docs/plans/2026-10-22-stocktake-count-runtime-b1.md) の Test Plan の「L3 の fixture の表」）の Windows L3 の入力物。精算日を L3 の日 T からの相対で決めるので file は tracked にせず、`src-tauri/src/io/l3_fixtures.rs` が T から作る（合成の値だけ。TD-296）。全て CP932・CRLF。Z004 は layout A（マシンNo. `0001`、精算回数は 4 桁の 0 埋め、時刻 `20:00`）。商品の CSV の部門ID は、作り直した空の DB にある初期の部門 `1`（`その他小物`）。
+D-118 の b1の Windows L3 の入力物。精算日を L3 の日 T からの相対で決めるので file は tracked にせず、`src-tauri/src/io/l3_fixtures.rs` が T から作る（合成の値だけ。TD-296）。全て CP932・CRLF。Z004 は layout A（マシンNo. `0001`、精算回数は 4 桁の 0 埋め、時刻 `20:00`）。商品の CSV の部門ID は、作り直した空の DB にある初期の部門 `1`（`その他小物`）。
 
 | 商品 | 商品コード | JAN | 単位 | 在庫連動 | 初期在庫 | 売価 | 原価 |
 |---|---|---|---|---|---|---|---|

@@ -1,6 +1,6 @@
 # マージ検証と証跡作業の整理
 
-Status: accepted。本番保護の現在の有効化事実はhelper statusを正とする。移行・有効化の手順、測定の判断基準、公式根拠とprobe、有効化payloadの記録は[archive](../archive/2026-09-14-merge-evidence-rollout.md)へ移した。
+Status: accepted。本番保護の現在の有効化事実はhelper statusを正とする。
 Contract ID: SPEC-MERGE-EVIDENCE
 
 ## 動機と目的
@@ -24,8 +24,8 @@ Contract ID: SPEC-MERGE-EVIDENCE
 | MG-D7 | 通常の最終merge根拠はhosted gateに集約し、localは変更中のfeedbackとhosted外の検証に使う | local fullを削除せず、通常mergeでの一律のlocal/full/SHA三点照合を撤去する。manual/R4結果はCI成功で代替しない |
 | MG-D8 | helperはstatus・review対象capture・記録・Ready・mergeだけを扱う。既存`gh`とPython標準ライブラリを使う | AIが多数のAPI出力を読んで組み立てる工程を減らす。reviewerの起動、採否の自動判断、Plan Gateの自動承認は担当しない |
 | MG-D9 | 直接mainへpushしていたdocs/closeoutも、docs CIを通る小さなPRへ変更する（Superseded in part by: D-145 (5)。merge の後の closeout と closeout の PR をなくした。main へ直接 push しない部分は残る） | main保護を恒常bypassで骨抜きにしない。R0 closeoutにPlan Packetや新しい独立reviewを要求せず、closeoutの再帰を起こさない |
-| MG-D10 | 移行期の旧packetの扱い（完了。履歴は[archive](../archive/2026-09-14-merge-evidence-rollout.md)） | 現行の方式は本書だけ。archiveは一括変換しない |
-| MG-D11 | CIとhelperを旧gate下で完成・dogfoodしてからmain保護を有効化する（完了。履歴は[archive](../archive/2026-09-14-merge-evidence-rollout.md)） | 保護だけ先に入れて正規のmerge/closeoutを閉塞させない。失敗時の自動bypassは禁止 |
+| MG-D10 | 移行期の旧packetの扱い（完了） | 現行の方式は本書だけ。archiveは一括変換しない |
+| MG-D11 | CIとhelperを旧gate下で完成・dogfoodしてからmain保護を有効化する（完了） | 保護だけ先に入れて正規のmerge/closeoutを閉塞させない。失敗時の自動bypassは禁止 |
 | MG-D12 | 人とモデルへの出力は状態・次の行動・阻害理由を中心にし、実行ログと集計を分ける | 成功時のログ全文再読や証跡の再証明を常設しない。レビュー要約だけで検証を済ませる案も採らない |
 | MG-D14 | 人が書くのは判断だけにし、状態は helper が導く（[D-145](../decision-log.md#d-145-開発の手続きを守ることの芯から組み直し人が書くのは判断だけにする2026-10-28)）。計画の固定は `scripts/plan-approve.sh`、Minimum・Human Gate は Risk・classifier・`## L3` 節から、active な packet は起点の tree との比較から導く。lane の docs だけの commit（C）は L3 と review の closure を helper の記録で引き継ぐ。R0〜R2 は packet なしの道 | 写した状態は写した瞬間から正本より古くなりうる（TD-492）。状態を手で書き直す commit とその review を増やさない。発注書に監査の SHA を写して照合する案、R2 の packet を最小形で残す案（TD-498 の B）は採らない |
 | MG-D13 | L3 の後に head が変わった版は、起点からの first parent の列を helper が機械で確かめる。同期だけの条件（lane の差分の同一性）を満たし、取り込んだ main 側の変更が code に触れなければ、manual を自動で引き継ぎ、review の closure を helper の記録で代える（A）。main 側が code に触れるか、lane の手（同期の merge の中の手の解消・編集と、L3 の後の lane の commit）があり、その手が docs と frontend の test の file の中なら、B の closure と owner の承認で manual を使い回す（closure は R4 とデータの安全の lane が 2 本、ほかは Codex の 1 本。[D-185](../decision-log.md)）。lane の手がその外に及べば L3 をやり直す（[D-144](../decision-log.md#d-144-同期で-head-が変わった後の-l3-と-closure-を同期だけの条件で使い回す2026-10-27)、[D-154](../decision-log.md#d-154-l3-の後の-lane-の手が-docs-と-frontend-の-test-の-file-の中にある版は-closure-と-owner-の承認で-l3-を使い回す2026-11-15)） | PR差分のbyte同一は、両方が触るfileのindex行と周りの行が同期でずれ、共有fileを触るPRどうしで構造的に満たせなかった（PR #197・#209）。正規化した差分の比較（patch-id相当）、同期の前後の差分のbyte比較は採らない。同期で docs だけが衝突した lane を L3 のやり直しにする案（D-154 の前の規則）と、lane の手を機械だけで受ける案（片側を落とした解消を機械は見分けられない）も採らない |

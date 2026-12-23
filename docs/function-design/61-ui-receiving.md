@@ -177,7 +177,7 @@ D-191 の追加コマンドと互換入口は、[44 §23.4](44-cmd-inventory.md)
 | 2026-11-16 | 原価の欄の税抜（PR #260） | UI-02-D7 に明細の原価の列の見出し `原価（税抜）` と欄の名 `<商品コード> の原価（税抜）` を置いた（D-128 (1)）。 |
 | 2026-11-11 | 導入の前の関門 13 の実装（`docs/plans/2026-11-03-stale-direct-search-guard.md`、PR #237） | UI-02-D19・UI-02-D14 を実装した（`ReceivingPage.tsx` の form lock ref と検索の世代 ref、suggest の `isLocked` を lock ref に）。§61.3・§61.6・§61.9 の「未実装」を外した。test は `ReceivingPage.stale-search.test.tsx`。 |
 | 2026-11-03 | 導入の前の関門 13 の起票（plan-first、`docs/plans/2026-11-03-stale-direct-search-guard.md`） | UI-02-D19 を追加（未実装）: 直接検索の応答を form lock ref と検索の世代で採否する。UI-02-D14 の lock source を UI-02-D19 の lock ref に改めた（未実装）。§61.3・§61.6・§61.9 を合わせた。2026-11-04 の計画の review round 1 で、lock ref を残す理由と §61.9 の保存 event の lock の確かめ方（構造の検査）を直した。 |
-| 2026-10-23 | docs の小口（[Plan Packet](../archive/plans/2026-10-23-docs-small-batch.md) の S5） | UI-02-D17 を追加: 取り寄せ（客注）の品を入庫に記録しない決まり（TD-350）。 |
+| 2026-10-23 | docs の小口 | UI-02-D17 を追加: 取り寄せ（客注）の品を入庫に記録しない決まり（TD-350）。 |
 | 2026-09-10 | PR #50 | 取引先ピッカー runtime を反映。検索・追加後の自動選択と指定なしへの復帰を実装。 |
 | 2026-09-10 | PR #49 / DSR-24 | owner Human Gate round 1（2026-09-10）に基づき、UI-02-D3 の defer を解除し、取引先欄へ picker dialog と追加導線を適用。§61.9 に picker dialog の検索・追加・自動選択で閉じるテスト観点を追加。 |
 | 2026-08-30 | PR #20 / DSR-18 | UI-02-D16 を追加し、保存結果 / recent list の詳細導線に入庫画面への `returnTo` 送信契約を設定。 |

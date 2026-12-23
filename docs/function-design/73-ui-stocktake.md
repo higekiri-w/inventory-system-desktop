@@ -2,7 +2,7 @@
 
 ## 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み。「今の数を入れる」の行の route の `product` が外れたときの閉じ方は画面の小口の lane で実装済み）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D3・D5・D6）の棚卸し画面の側。既存の検索 / HID・候補の確認・一覧・確定の結果を保ち、計数は商品ごとに「数を保存」で即保存する（今の Excel と同じく、数えたら入れる。既定の計数）。棚を今見た数で直すときは「入れ直す」（fresh な計数。ADR D3・D5）。旧 ADR（時点証拠）の「今から数える」（begin）・token・失効・応答不明の照会・legacy / auto_filled / force_fill の表示・非連動化の未調整の案内は持たない（置き換えた）。旧 UI-10-D10・§73.6 / §73.10 / §73.12 の current_stock の差異の計算、UI-10-F5・UI-10-D4 ほかの force_fill の確認 dialog と再送信、補正の一覧の結果画面、とそれらのテストの oracle は、b1（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)）で本節に置き換えた（以下の §73.1〜§73.14 は置き換えた後の現行の契約。決定の履歴の文は当時のまま残し、置き換えた所に注記した）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D3・D5・D6）の棚卸し画面の側。既存の検索 / HID・候補の確認・一覧・確定の結果を保ち、計数は商品ごとに「数を保存」で即保存する（今の Excel と同じく、数えたら入れる。既定の計数）。棚を今見た数で直すときは「入れ直す」（fresh な計数。ADR D3・D5）。旧 ADR（時点証拠）の「今から数える」（begin）・token・失効・応答不明の照会・legacy / auto_filled / force_fill の表示・非連動化の未調整の案内は持たない（置き換えた）。旧 UI-10-D10・§73.6 / §73.10 / §73.12 の current_stock の差異の計算、UI-10-F5・UI-10-D4 ほかの force_fill の確認 dialog と再送信、補正の一覧の結果画面、とそれらのテストの oracle は、b1 で本節に置き換えた（以下の §73.1〜§73.14 は置き換えた後の現行の契約。決定の履歴の文は当時のまま残し、置き換えた所に注記した）。
 
 | 場面 | 表示・入力・focus |
 |---|---|
@@ -29,7 +29,7 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **入力ドキュメント**: [architecture/ui-task-specs.md](../architecture/ui-task-specs.md) UI-10、[DB_DESIGN.md](../DB_DESIGN.md)、[db-design/tracking-system-tables.md](../db-design/tracking-system-tables.md) §16-17（stocktakes / stocktake_items）、[35-biz-stocktake-service.md](35-biz-stocktake-service.md)、[42-cmd-sales-stocktake.md](42-cmd-sales-stocktake.md) §22.5、[UI_TECH_STACK.md](../UI_TECH_STACK.md) §7.2（10-4a）、[59-ui-shared-patterns.md](59-ui-shared-patterns.md)、[68-ui-backup-restore.md](68-ui-backup-restore.md) / [69-ui-threshold-settings.md](69-ui-threshold-settings.md)（構成の手本）
 > **対応タスク / 仕様**: UI-10（REQ-205、棚卸し）
-> **Design Phase**: 2026-07-07。運用一次入力は issue #135 Stage 5 ヒアリング（2026-07-07）+ 同日の価値提案訂正コメント。設計判断（UI-10-D1〜D9）は Design Phase packet `docs/archive/plans/2026-07-07-ui10-stocktake-design.md` で固定済み。runtime（route / components / hooks / specta 化と、新しい 3 command）は実装 PR #159（private archive、`docs/archive/plans/2026-07-07-ui10-stocktake-implementation.md`）で入り、本書の §73.1 以降（UI-10-D1〜D13 を含む）の契約は、共有元JANの候補と割当不一致の区別（D-188。実装待ち）と、相殺の追加要件（UI-10-D4、TD-1361。未実装）を除いて実装済み（冒頭の D-118 の節は D-118 の b1 で実装済み）。UI-10-D10 以降はその実装 PR のレビュー・契約監査で追記された。棚卸しの開始・入力・確定の停止（停止 ADR、superseded）は D-118 の b1 で外した。
+> **Design Phase**: 2026-07-07。運用一次入力は issue #135 Stage 5 ヒアリング（2026-07-07）+ 同日の価値提案訂正コメント。設計判断（UI-10-D1〜D9）は Design Phase で固定済み。runtime（route / components / hooks / specta 化と、新しい 3 command）は実装 PR #159（private archive）で入り、本書の §73.1 以降（UI-10-D1〜D13 を含む）の契約は、共有元JANの候補と割当不一致の区別（D-188。実装待ち）と、相殺の追加要件（UI-10-D4、TD-1361。未実装）を除いて実装済み（冒頭の D-118 の節は D-118 の b1 で実装済み）。UI-10-D10 以降はその実装 PR のレビュー・契約監査で追記された。棚卸しの開始・入力・確定の停止（停止 ADR、superseded）は D-118 の b1 で外した。
 
 ## 73.1 目的
 
@@ -448,7 +448,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | L3-6 | `/stocktake`、一覧 | カウント中に別画面（商品登録）で新商品を1件登録し、棚卸し画面へ戻る | 一覧を開き直すと新規商品の明細が表示される（専用の通知は出ない） |
 | L3-7 | `/stocktake`、検索/スキャン欄 | L3-6 で登録した新商品の**商品名**（コード/JANではなく）を検索欄に入力して「対象を確認」を押す | 「対象にありません」エラーにならず、1件だけ一致すれば自動的にその商品が選択され数量入力欄にフォーカスが移る。複数件一致する名前で試すと候補テーブル（商品コード/商品名/部門 + 選択ボタン）が表示され、選択すると対象が確定する |
 
-実機で再現しにくいエラー経路（`stocktake_not_in_progress`）は、L3 では確認しない（自動テスト T13/T18）。b1 の計数・要再確認・完了の拒否・「今の数を入れる」の L3 は b1 の packet の L3 の台本（L3-1〜L3-13）で行う。
+実機で再現しにくいエラー経路（`stocktake_not_in_progress`）は、L3 では確認しない（自動テスト T13/T18）。
 
 実店舗データを含む証跡は repo に残さない。必要な差分確認は synthetic / test DB で行う。
 
@@ -468,7 +468,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 |------|-----|------|
 | 2026-09-02 | 本 PR | UI ガッツリ整えターン disposition culling（棚卸し UX audit C1/C4/C8/C9/C10 + PR #27 L3 owner 観察 3 件）を消化。UI-10-D2 契約監査追記3（FieldError 残留是正・「対象にありません」情報表示化・廃番商品の名前検索包含）+ §73.6 表示件数行（catalog ⑩ 再利用）+ §73.10 主動線 CTA / 未入力 Badge tone 記述更新。C10（単位併記）は起票時実測で `StocktakeItemDetail` に単位 field が無いと確定し見送り。 |
 | 2026-09-02 | 本 PR | Gated Amendment 1（owner Windows native L3 run 1、PR #30 comment 5509800525）。S3 に整列是正（ボタン上端を入力欄上端と揃える）を追加、S10 として一覧 filter row 順序を 部門→表示件数→未入力のみ表示 へ変更。 |
-| 2026-07-07 | - | UI-10 Design Phase 初版（UI-10-D1〜D9、`docs/archive/plans/2026-07-07-ui10-stocktake-design.md` 準拠） |
+| 2026-07-07 | - | UI-10 Design Phase 初版（UI-10-D1〜D9） |
 | 2026-07-08 | #159 (private archive) レビュー起因 | 新規 CMD `get_active_stocktake()` を追加（UI-10-D1 更新）。実装 PR #159 で進行中判定が `localStorage` + `start_stocktake` のエラーメッセージ文字列パースで代替されていたのを P1 として却下し、DB 問い合わせ CMD による正式な進行中判定に差し替え。specta 化本数を既存4+新規2=6本 → 既存4+新規3=7本に更新。 |
 | 2026-07-08 | #159 (private archive) 実装レビュー起因 | UI-10-D10 追加（一覧の差異・最終カウント列、確定ダイアログ title 統一、前回比較独立カード）。同日の Codex レビュー P2 是正で、一覧・カウント入力欄の在庫列を `system_stock` から `current_stock` へ統一（列名「システム在庫」→「現在在庫」）し、差異の計算根拠と表示在庫値の不一致を解消。 |
 | 2026-07-08 | #159 (private archive) owner フィードバック起因 | UI-10-D10 の確定ダイアログを warning Alert ネスト構造に再変更（`RestoreConfirmDialog` 前例なしを理由に不採用としていた判断を訂正）。同日の Codex レビュー P2 是正で、`AlertDialogDescription`（sr-only）に不可逆性 title「確定すると取り消せません」を含めるよう修正（`aria-describedby` から警告 title が欠落していた）。 |
@@ -487,7 +487,7 @@ RTL（text / role / value assertion、色 class のみの assert は不可）:
 | 2026-09-02 | stocktake-empty-count-guard（本 PR） | §73.5 step 4 と §73.9 に、数量の空欄・空白のみを `update_count` 送信前の FieldError「数量を入力してください」で止める契約（ST-C5-D1）を追加。 |
 | 2026-09-06 | ⑨ 在庫少一覧の取引先列 + 棚卸し廃番 badge + R2-3（本 PR） | UI-10-D13 追加: `StocktakeItemDetail` に `is_discontinued: bool` を追加し、棚卸しカウント画面の一覧テーブルに廃番 badge（`variant="secondary"` + `border-border`、icon なし）を表示する（§73.3/§73.6）。同一 file 内の既存候補行 badge も同じ commit で `border-border` へ揃える。 |
 | 2026-09-24 | ㉘ runtime ①（本 PR） | §73.15 現行buildの停止の節（SPEC-STOP-D4、案内の見出し・本文の正本、無効にする操作と使える操作）を追加。 |
-| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§73.15 の停止の節を外し、F4・F5・D4・§73.4〜§73.13 の数の保存・確定・差異・結果の画面を計数の保存・完了の拒否の一覧・在庫を動かさない確定に置き換えた。L3 の (e) を自動 test へ移した（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
+| 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§73.15 の停止の節を外し、F4・F5・D4・§73.4〜§73.13 の数の保存・確定・差異・結果の画面を計数の保存・完了の拒否の一覧・在庫を動かさない確定に置き換えた。L3 の (e) を自動 test へ移した |
 | 2026-10-24 | stocktake-count-runtime-b1 の Final Review の是正 | §73.1 と UI-10-D7 の現在形の説明を CMD-10 の 11 command（`save_stock_count` ほか）に揃えた（廃止した `update_count` と「7 本」が残っていた）。 |
 | 2026-10-27 | 画面の小口（導入の前の関門 6、起票） | 一覧の最終カウント列を効く計数の業務日にする決定（UI-10-D10 の段落、§73.6）と、route の `product` が外れたときの「今の数を入れる」の欄の閉じ方と、閉じる時点で外れていれば保存の時の戻り先へ戻らないこと（冒頭の D-118 の節。Plan Review round 3 の是正で、棚卸しの画面を離れた後に届いた保存の成功では何もしないことを足した）を置いた（proposed・未実装。[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |
 | 2026-10-27 | 画面の小口の実装（PR #210） | UI-10-D10 の段落・§73.6 の最終カウント列と、冒頭の D-118 の節の「今の数を入れる」の行の route の `product` が外れたときの閉じ方を、実装済みの記述にした（[Plan Packet](../plans/2026-10-27-stocktake-screen-fixes.md)） |

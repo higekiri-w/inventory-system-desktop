@@ -1,5 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-00](../architecture/ui-task-specs.md)（タスク要求）、[SCREEN_DESIGN.md §ホーム画面](../SCREEN_DESIGN.md)（レイアウト判断）、[2026-05-09-phase-2-ui-00.md](../archive/plans/2026-05-09-phase-2-ui-00.md)（実装プラン、本書の判断根拠）
+> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-00](../architecture/ui-task-specs.md)（タスク要求）、[SCREEN_DESIGN.md §ホーム画面](../SCREEN_DESIGN.md)（レイアウト判断）
 
 ## 53. UI-00: ホーム画面
 
@@ -328,7 +328,7 @@ UI-00 の回帰 test は、表示 component 用の手組み `UseQueryResult` fix
 
 | 日付 | PR | 内容 |
 |---|---|---|
-| 2026-05-09 | 8-1 UI-00（本 PR commit 2） | 新規作成。実装プラン [2026-05-09-phase-2-ui-00.md](../archive/plans/2026-05-09-phase-2-ui-00.md) §関数設計書の章立て / §事前確定事項 D-1〜D-10 / Q-1〜Q-3 を関数設計書形式（業務ロジックあり版テンプレ初適用）で転記。commit 1 `2c1ac37` の specta 化を前提に §53.2 / §53.3 を記述 |
+| 2026-05-09 | 8-1 UI-00（本 PR commit 2） | 新規作成。実装プラン 2026-05-09-phase-2-ui-00.md §関数設計書の章立て / §事前確定事項 D-1〜D-10 / Q-1〜Q-3 を関数設計書形式（業務ロジックあり版テンプレ初適用）で転記。commit 1 `2c1ac37` の specta 化を前提に §53.2 / §53.3 を記述 |
 | 2026-05-09 | 8-1 UI-00（commit 4-5 plan レビュー反映） | レビュー指摘 11 件反映: §53.2 派生値表に「計算箇所」列追加 + `count-stock-status.ts` 純関数仕様明記（P2-B）/ §53.3 sales クエリ `enabled` を `yesterday !== null` から `true` に変更 + 根拠注釈追記（P2-C）/ §53.3 `useYesterdayDate` 再評価メカニズムを Visibility API listener 版に明確化（P2-A）/ §53.9 非目的に Vitest unit test 行追加（P3-F）|
 | 2026-05-09 | 8-1 UI-00（commit 4-5 実装完了） | `41929f5` features/home 11 ファイル新規 (types / lib/count-stock-status / hooks 2 / components 7) + commit 5 (本 commit) HomePage + `src/routes/index.tsx` 差替 (search_products demo 93 行 → `<HomePage />` mount 5 行)。LSP/Skills Policy hook 全 13 ファイル URI diagnostics 空 + npm run typecheck / lint (初回 6 errors → 修正後 0) / format (prettier --write 統一) 全 pass。詳細は Plans.md L23 trace |
 | 2026-07-29 | 監査是正 順10 / P8b-2 | §53.10 `UI-00-D11` を追加し、実hook / QueryClientを通る4 query・派生値・部分障害、visibility日付またぎ、HomePage warning / toastのtest ownerとmock境界を確定。Vitest未着手の旧非目的を削除 |
