@@ -514,6 +514,7 @@ pub fn restore_backup(
         backup_path,
         &db_path,
         biz::instore_code::allows_pair,
+        biz::instore_code::is_instore_code_shape,
     ) {
         Ok((new_conn, result)) => {
             *guard = new_conn;
@@ -1143,8 +1144,13 @@ mod tests {
         let conn = db::init_database(db_path.to_str().unwrap()).unwrap();
 
         let nonexistent = dir.path().join("nonexistent.db");
-        let result =
-            backup::restore_backup(conn, &nonexistent, &db_path, biz::instore_code::allows_pair);
+        let result = backup::restore_backup(
+            conn,
+            &nonexistent,
+            &db_path,
+            biz::instore_code::allows_pair,
+            biz::instore_code::is_instore_code_shape,
+        );
 
         assert!(result.is_err(), "存在しないファイルでエラーが返されるべき");
         // DbError::NotFound → CMD層で CmdError::internal に変換されることを検証
@@ -1174,8 +1180,13 @@ mod tests {
 
         let nonexistent = dir.path().join("nonexistent.db");
         // restore_backup は NotFound で失敗するが、DB接続は drop される（所有権移転）
-        let _ =
-            backup::restore_backup(conn, &nonexistent, &db_path, biz::instore_code::allows_pair);
+        let _ = backup::restore_backup(
+            conn,
+            &nonexistent,
+            &db_path,
+            biz::instore_code::allows_pair,
+            biz::instore_code::is_instore_code_shape,
+        );
 
         // DBファイルが復元されていれば再接続できるはず
         // （NotFoundの場合、rename前に早期returnするのでDBファイルはそのまま）

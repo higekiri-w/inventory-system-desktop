@@ -51,7 +51,7 @@ fn row_to_reservation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reservation> 
 /// 1 行を書く書込みを流し、書けた行が 1 行であることを確かめる（30 §4.3）。trigger の RAISE(IGNORE) などで
 /// error なしに 0 行で終わっても、書けたことにしない（呼出し側の TX ごと戻す）。0 行でも正しい書込みと、
 /// 複数の行を書く書込みは通さない
-fn write_one_row(
+pub(super) fn write_one_row(
     conn: &DbConnection,
     what: &str,
     sql: &str,

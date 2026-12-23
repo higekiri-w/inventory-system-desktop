@@ -128,14 +128,22 @@ pub(crate) use super::restore::{
 };
 
 /// バックアップ snapshot へ crash-consistent に置換する（MNT-01-D1/D4/D5）。
-/// `allows_pair` は番号の許す組（30 §4.3）。決まりは BIZ が持ち、CMD が渡す（71 §71.7 ステップ 6a の 6）
+/// `allows_pair` は番号の許す組、`is_instore_code` は店内コードの形（30 §4.3）。決まりは BIZ が持ち、CMD が渡す
+/// （71 §71.7 ステップ 6a の 5・6）
 pub fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
     allows_pair: NumberPairRule,
+    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
-    super::restore::restore_backup(current_conn, backup_path, db_path, allows_pair)
+    super::restore::restore_backup(
+        current_conn,
+        backup_path,
+        db_path,
+        allows_pair,
+        is_instore_code,
+    )
 }
 
 pub(crate) fn reconcile_restore(db_path: &Path) -> Result<(), RestoreError> {
@@ -1477,6 +1485,7 @@ mod tests {
             backup_path,
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         )
         .unwrap()
         .0;
@@ -1508,6 +1517,7 @@ mod tests {
             &nonexistent,
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         );
 
         assert!(result.is_err(), "エラーが返されるべき");
@@ -1534,6 +1544,7 @@ mod tests {
             backup_path,
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         )
         .unwrap()
         .0;
@@ -1586,6 +1597,7 @@ mod tests {
             Path::new(&backup.file_path),
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         )
         .unwrap()
         .0;

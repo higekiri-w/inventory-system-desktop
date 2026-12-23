@@ -62,8 +62,6 @@ use std::fmt;
 pub type DbConnection = rusqlite::Connection;
 
 /// DB層のエラー型
-///
-/// 20-io-product-repo.md §2.10
 #[derive(Debug)]
 pub enum DbError {
     /// DB接続の確立に失敗
@@ -158,8 +156,6 @@ impl From<rusqlite::Error> for DbError {
 }
 
 /// ページネーション付き検索結果
-///
-/// 20-io-product-repo.md §2.10
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct PaginatedResult<T> {
     pub items: Vec<T>,

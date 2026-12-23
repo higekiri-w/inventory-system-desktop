@@ -30,7 +30,7 @@ fn seed_supplier_receiving(conn: &DbConnection, key: &str, supplier_id: i64) {
     .unwrap();
 }
 
-fn synthetic_ean13_req907(data: u64) -> String {
+fn synthetic_ean13(data: u64) -> String {
     let body = format!("{:012}", data % 1_000_000_000_000);
     let sum: u32 = body
         .bytes()
@@ -3876,7 +3876,7 @@ pub(crate) fn seed_jan_product(conn: &DbConnection, code: &str, jan: Option<&str
 }
 
 pub(crate) fn jan(n: u64) -> String {
-    synthetic_ean13_req907(4_900_000_000_000 + n)
+    synthetic_ean13(4_900_000_000_000 + n)
 }
 
 fn rejected_at(result: Result<impl std::fmt::Debug, BizError>) -> (String, String) {
@@ -3898,7 +3898,7 @@ fn operation_log_count(conn: &DbConnection) -> i64 {
 
 /// 期待する店内コード（検査数字は製品の計算と別に求める）
 pub(crate) fn instore(department: u64, group: u64, branch: u64) -> String {
-    synthetic_ean13_req907(240_000_000_000 + department * 100_000_000 + group * 1_000 + branch)
+    synthetic_ean13(240_000_000_000 + department * 100_000_000 + group * 1_000 + branch)
 }
 
 pub(crate) fn stored(conn: &DbConnection, code: &str) -> product_repo::Product {
