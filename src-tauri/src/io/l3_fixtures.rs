@@ -1175,7 +1175,7 @@ mod instore_code {
     const UNRESERVED_NAME: &str = "合成 予約の無い品";
     /// 控えの後に足した、控えの色と同じ元JAN の色（控えに無く、予約があり、元JAN を持つ。再登録で元JAN を引き継ぐ）
     const AFTER_BACKUP_COLOR_NAME: &str = "合成 控えの後の色";
-    /// 控えの後に足した取引先（控えの後の色が持つ。戻したデータに無いので、再登録の画面は未選択で名指す。51 §7.5 Create 2a）
+    /// 控えの後に足した取引先（控えの後の色が持つ。戻したデータに無い）
     const AFTER_BACKUP_SUPPLIER_NAME: &str = "合成 控えの後の取引先";
     /// 復元のたびに書く、戻した控えの作成日時の key（71 §71.7 手順 6a の 7）
     const SALES_REIMPORT_SINCE_KEY: &str = "restore_sales_reimport_since";
@@ -1206,7 +1206,7 @@ mod instore_code {
         ]
     }
 
-    /// 商品 CSV の上書きで、JAN を入れ直す品の元JAN を変える（元JAN を変える道はこれだけ。51 UI-01b-D5）
+    /// 商品 CSV の上書きで、JAN を入れ直す品の元JAN を変える（元JAN を変える道はこれだけ。30 §4.9.2）
     fn overwrite_fix_jan(conn: &mut DbConnection, csv: &[u8]) {
         let preview = preview_import(conn, csv).unwrap();
         assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
@@ -1681,7 +1681,7 @@ mod instore_code {
                 (Some(UNRESERVED_NAME), false),
             ]
         );
-        // 復元の前の値の 1 組（43 §43.9）: 再登録の画面に入る値（51 §7.5 Create 2a）と、一覧が出す値（68 §68.4）。
+        // 復元の前の値の 1 組（43 §43.9、71 MNT-01-D14）: 再登録の画面に入る値と、一覧が出す値。
         // 控えの後の品は、復元の前の DB で廃番・要再確認（範囲 0〜5 個、代表の値 0）
         let plain = |name: &str, department_name: &str| RestorePreviousProduct {
             name: name.to_string(),
@@ -1741,7 +1741,7 @@ mod instore_code {
             Some(&result.backup_created_at)
         );
         // JAN を入れ直す品: 控えの元JAN は、控えの後の品に発番した番号。復元は元JAN を空にして一覧に残し、
-        // 商品 CSV（`products-fix-jan.csv`）の上書きで JAN が入る（画面の一覧は、JAN が入った品を出さない。68 §68.4）
+        // 商品 CSV（`products-fix-jan.csv`）の上書きで JAN が入る（画面の一覧は、JAN が入った品を出さない。71 §71.7 手順 6a の 6）
         let cleared: Vec<(&str, &str, Option<&str>)> = result
             .jan_cleared_products
             .iter()
@@ -1766,7 +1766,7 @@ mod instore_code {
                 if refusal.reason == AssignmentRefusalReason::ProductMissing
         ));
         // 一覧から外した項目（先頭の項目、準備だけの 1 件、JAN を入れ直す品）は、同じ控えを戻し直すと再び出て、同じ 7 件に戻る
-        // （外すのは一覧の保存だけで、予約と控えの元JAN は残る。先頭の項目は復元のたびに出る。68 §68.4）
+        // （外すのは一覧の保存だけで、予約と控えの元JAN は残る。先頭の項目は復元のたびに出る。71 MNT-01-D15）
         set(&restored, SALES_REIMPORT_SINCE_KEY, "");
         keep(
             &restored,
@@ -1808,7 +1808,7 @@ mod instore_code {
                 .filter(|missing| missing.previous.is_some())
                 .collect(),
         );
-        // 登録の要求は、復元の前の値の 1 組から作る（51 §7.5 Create 2a が欄に入れる値。部門と取引先は名前で引き、
+        // 登録の要求は、復元の前の値の 1 組から作る（部門と取引先は名前で引き、
         // 戻したデータに無い取引先は画面と同じく足してから選ぶ。廃番の印は要求に無い）
         let request_from = |conn: &DbConnection, previous: &RestorePreviousProduct| {
             let department_id = conn
@@ -1845,7 +1845,7 @@ mod instore_code {
             )
             .unwrap()
         };
-        // 予約ありの 2 品は、同じキー・番号のまま登録し直せる。元JAN のある色は元JAN を引き継ぐ（51 §7.5）。
+        // 予約ありの 2 品は、同じキー・番号のまま登録し直せる。元JAN のある色は元JAN を引き継ぐ（30 §4.2 手順 3、71 MNT-01-D14）。
         // 元JAN の無い品の番号は、復元が JAN を入れ直す品の元JAN から外した番号（71 §71.7 手順 6a の 6）。
         // 作られる在庫の記録は通常の登録と同じ（初期在庫が 0 より大きい品に 1 件、0 の品に 0 件。TD-1285）
         for (missing, movements) in again.missing_products[..2].iter().zip([1, 0]) {
@@ -1910,7 +1910,7 @@ mod instore_code {
             );
         };
 
-        // 道 A（予約の無い品を登録せずに外してから戻し直す）: その品だけが出ず 6 件（一覧にしか記録が無い。68 §68.4）。
+        // 道 A（予約の無い品を登録せずに外してから戻し直す）: その品だけが出ず 6 件（一覧にしか記録が無い。71 MNT-01-D14）。
         // JAN を入れ直す品は再び出て、同じ CSV でもう一度 JAN が入る
         let (unregistered, unregistered_path) = fork(&restored, "unregistered.db");
         keep(
@@ -1926,7 +1926,7 @@ mod instore_code {
         assert_eq!(fix_jan(&unregistered), Some(jan(7)));
 
         // 試行 1: 予約の無い品を、「くわしく見る」の復元の前の値で通常の商品登録に入れる（部門「ヘア雑貨」、元JAN なし、
-        // 再登録の指定なし）。付く商品キーは前のキーと違う（採番表の次の仲間が 1006 で、前の番号の仲間は 1。68 UI-11b-D18 の限界 (a)）
+        // 再登録の指定なし）。付く商品キーは前のキーと違う（採番表の次の仲間が 1006 で、前の番号の仲間は 1。71 MNT-01-D14）
         assert_eq!(unreserved_key, "2402000010016");
         let request = request_from(&restored, &unreserved_previous);
         let registered = create_product(&mut restored, request).unwrap();
@@ -1949,7 +1949,7 @@ mod instore_code {
         };
 
         // 道 B（前の行を外さずに戻し直す。外し忘れ）: 8 件。同じ品名の 2 項目が並ぶ（新しいキーの予約あり、前のキーの予約なし。
-        // 68 UI-11b-D18 の限界 (c)）
+        // 71 MNT-01-D14）
         let (forgot, forgot_path) = fork(&restored, "forgot.db");
         let (_forgot, eighth) = restore(forgot, &forgot_path);
         assert_eq!(

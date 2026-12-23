@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn test_cancel_receiving_voids_own_movements_and_recomputes_req208() {
-        // REQ-208 / 31 §12.6c / TRACE-D4・D6 / §65.7.2・§65.8.2 / D-163（Test Plan T1）
+        // REQ-208 / 31 §12.6c / TRACE-D4・D6 / §65.7.2 / D-163（Test Plan T1）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CR-001", 10);
         let other = receive(&mut conn, "cr-other", "CR-001", 2, D);
@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn test_cancel_manual_sale_voids_linked_sale_records_req208() {
-        // REQ-208 / 31 §12.5・§12.6c / §65.7.2 / POS §13 / 56・57（Test Plan T2）
+        // REQ-208 / 31 §12.5・§12.6c / §65.7.2 / POS §13 / 34 §19.3・§19.4（Test Plan T2）
         // 同じ日・同じ品・同じ額の手動販売 2 件（合成の 500 円ずつ）から片方だけを外す
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CM-001", 10);

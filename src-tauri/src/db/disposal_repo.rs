@@ -1302,7 +1302,7 @@ mod tests {
 
     #[test]
     fn test_list_inventory_records_req206_six_types() {
-        // REQ-206 / 65 §65.10 slice 4d: 6種を業務日付降順で横断する
+        // REQ-206 / 65 §65.4.2: 6種を業務日付降順で横断する
         let (_dir, conn) = setup_test_db();
         seed_existing_four_records(&conn);
         seed_csv_import(

@@ -517,7 +517,7 @@ pub fn find_stocktake_item_with_parent_status(
 
 /// 商品コードまたはJANコードで棚卸し明細を1件取得する
 ///
-/// UI-10-D2 / 73 §73.8: 同一JANで複数候補がある場合は si.id ASC の先頭を返す。
+/// 20 §2.11: 同一JANで複数候補がある場合は si.id ASC の先頭を返す。
 pub fn find_stocktake_item_by_code(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -1198,7 +1198,7 @@ mod tests {
 
     #[test]
     fn test_find_stocktake_item_by_code_req205_includes_is_discontinued() {
-        // REQ-205 / UI-10-D13: is_discontinued が products.is_discontinued の実値を反映する
+        // REQ-205 / 20 §2.11: is_discontinued が products.is_discontinued の実値を反映する
         let (_dir, conn) = setup_test_db();
         seed_product_custom(&conn, "DISC-001", true, 7, 300, 1);
         seed_product_custom(&conn, "OK-001", false, 7, 300, 1);
@@ -1738,7 +1738,7 @@ mod tests {
 
     #[test]
     fn test_list_stocktake_items_req205_includes_is_discontinued() {
-        // REQ-205 / UI-10-D13: is_discontinued が products.is_discontinued の実値を反映する
+        // REQ-205 / 20 §2.11: is_discontinued が products.is_discontinued の実値を反映する
         let (_dir, conn) = setup_test_db();
         seed_product_custom(&conn, "LDISC-001", true, 7, 300, 1);
         seed_product_custom(&conn, "LOK-001", false, 7, 300, 1);

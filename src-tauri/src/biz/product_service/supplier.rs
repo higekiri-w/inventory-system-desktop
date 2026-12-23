@@ -20,7 +20,7 @@ pub struct SupplierWithUsage {
     pub receiving_record_count: i64,
 }
 
-/// 取引先選択候補を全件取得する（FUNC-4.7.1 / UI-01b-D7）
+/// 取引先選択候補を全件取得する（30 §4.7.1）
 ///
 /// BIZ層では追加の業務ロジックなし。商品や検索結果から候補を派生せず、IO層の取引先 master data を返す。
 pub fn list_suppliers(conn: &DbConnection) -> Result<Vec<product_repo::Supplier>, BizError> {

@@ -2054,7 +2054,7 @@ mod tests {
     #[test]
     fn test_search_products_req103_list_search_pages_in_product_code_order_without_gap_or_overlap()
     {
-        // REQ-103 / TD-1380（20 §2.3・50 §50.5–6）: 元JAN の共有・有無にかかわらず商品コード順。
+        // REQ-103 / TD-1380（20 §2.3）: 元JAN の共有・有無にかかわらず商品コード順。
         // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
         // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
         let (_dir, conn) = setup_test_db();

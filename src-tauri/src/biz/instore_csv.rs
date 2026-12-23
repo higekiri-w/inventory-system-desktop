@@ -196,7 +196,7 @@ fn verify_copy(
     Ok(())
 }
 
-/// 対象外の行の外部番号（元表から 1 行 1 番号で貼った文字列。60 §60.4）を番号の集合にする。
+/// 対象外の行の外部番号（元表から 1 行 1 番号で貼った文字列。40 §5.4）を番号の集合にする。
 /// 空の行は読み飛ばし、数字でない行は行を示して拒む（先頭の 0 は保つ）
 pub(super) fn parse_external_numbers(text: &str) -> Result<HashSet<String>, BizError> {
     let mut numbers = HashSet::new();
@@ -435,7 +435,7 @@ fn store_error(error: std::io::Error) -> BizError {
     }
 }
 
-/// 準備に成功した写しの一覧（新しい順。60 §60.3）
+/// 準備に成功した写しの一覧（新しい順。40 §5.4）
 pub(crate) fn list_prepared_instore_csvs(
     app_data_dir: &Path,
 ) -> Result<Vec<PreparedInstoreCsvEntry>, BizError> {
@@ -1186,7 +1186,7 @@ mod tests {
     #[test]
     #[serial]
     fn test_csv_prepare_req104_copy_matches_bom_utf8_and_cp932_inputs() {
-        // REQ-104 / 40 §5.4・60 §60.3（Test Plan csv_prepare）: BOM 付き UTF-8 と CP932 の入力で、日本語・引用符・
+        // REQ-104 / 40 §5.4（Test Plan csv_prepare）: BOM 付き UTF-8 と CP932 の入力で、日本語・引用符・
         // カンマ・先頭ゼロが写しと preview に一致する。一覧の写しは読み直せ、書出しは選んだ写しと同じバイト列
         let text = format!(
             "{HEADER},メーカー品番\n,\"髪飾り, \"\"桜\"\" の柄\",2,500,300,10,,0012\n,リボン（赤）,2,500,300,10,,\n"
@@ -1304,7 +1304,7 @@ mod tests {
     #[test]
     #[serial]
     fn test_csv_prepare_req104_copy_is_listed_only_after_verification_and_reservation() {
-        // REQ-104 / 30 §4.8・60 §60.3（Final round 1 の Codex P2-9）: 一覧に載るのは、全行の照合と予約の確定を終えた写しだけ。
+        // REQ-104 / 30 §4.8（Final round 1 の Codex P2-9）: 一覧に載るのは、全行の照合と予約の確定を終えた写しだけ。
         // 保存の直後（照合の前）は一覧に無く、書込みの失敗では一覧・予約とも増えない
         let csv = make_csv(HEADER, &[",要採番,2,500,300,10,"]);
         let (dir, mut conn) = setup_test_db();
