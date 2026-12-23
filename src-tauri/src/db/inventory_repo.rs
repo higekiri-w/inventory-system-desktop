@@ -14,10 +14,7 @@ use super::{DbConnection, DbError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum MovementType {
-    SaleAuto,
-    SaleManual,
     Receiving,
-    Return,
     Disposal,
     Stocktake,
     Transfer,
@@ -26,10 +23,7 @@ pub enum MovementType {
 impl MovementType {
     pub const fn as_str(self) -> &'static str {
         match self {
-            MovementType::SaleAuto => "sale_auto",
-            MovementType::SaleManual => "sale_manual",
             MovementType::Receiving => "receiving",
-            MovementType::Return => "return",
             MovementType::Disposal => "disposal",
             MovementType::Stocktake => "stocktake",
             MovementType::Transfer => "transfer",
@@ -39,10 +33,7 @@ impl MovementType {
 
 pub(super) fn parse_movement_type(value: String) -> rusqlite::Result<MovementType> {
     match value.as_str() {
-        "sale_auto" => Ok(MovementType::SaleAuto),
-        "sale_manual" => Ok(MovementType::SaleManual),
         "receiving" => Ok(MovementType::Receiving),
-        "return" => Ok(MovementType::Return),
         "disposal" => Ok(MovementType::Disposal),
         "stocktake" => Ok(MovementType::Stocktake),
         "transfer" => Ok(MovementType::Transfer),
@@ -59,10 +50,7 @@ pub(super) fn parse_movement_type(value: String) -> rusqlite::Result<MovementTyp
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceType {
-    CsvImport,
-    ManualSale,
     ReceivingRecord,
-    ReturnRecord,
     DisposalRecord,
     Stocktake,
     TransferRecord,
@@ -71,10 +59,7 @@ pub enum ReferenceType {
 impl ReferenceType {
     pub const fn as_str(self) -> &'static str {
         match self {
-            ReferenceType::CsvImport => "csv_import",
-            ReferenceType::ManualSale => "manual_sale",
             ReferenceType::ReceivingRecord => "receiving_record",
-            ReferenceType::ReturnRecord => "return_record",
             ReferenceType::DisposalRecord => "disposal_record",
             ReferenceType::Stocktake => "stocktake",
             ReferenceType::TransferRecord => "transfer_record",
@@ -84,10 +69,7 @@ impl ReferenceType {
 
 pub(super) fn parse_reference_type(value: Option<String>) -> Option<ReferenceType> {
     match value.as_deref() {
-        Some("csv_import") => Some(ReferenceType::CsvImport),
-        Some("manual_sale") => Some(ReferenceType::ManualSale),
         Some("receiving_record") => Some(ReferenceType::ReceivingRecord),
-        Some("return_record") => Some(ReferenceType::ReturnRecord),
         Some("disposal_record") => Some(ReferenceType::DisposalRecord),
         Some("stocktake") => Some(ReferenceType::Stocktake),
         Some("transfer_record") => Some(ReferenceType::TransferRecord),
@@ -109,8 +91,6 @@ pub struct NewMovement {
     pub note: Option<String>,
     /// 並びの鍵の業務日（YYYY-MM-DD。形と暦の検査は書く側の BIZ。SPEC-STK-CNT-D1）
     pub business_date: String,
-    /// 精算回数（Z004 だけ。`Some` なら phase 1、`None` なら phase 0 を `insert_movement` が書く）
-    pub settlement_no: Option<i64>,
 }
 
 /// 求め直しが読む計数の 1 行（21 `list_stock_counts_for_product`）
@@ -121,11 +101,7 @@ pub(crate) struct StockCountRow {
     /// `true` なら fresh（「入れ直す」）、`false` なら default（「数を保存」「0 にする」）
     pub fresh: bool,
     pub business_date: String,
-    // 保存した settlement_no（ADR D1 の鍵の n）は判定に使わないので読まない（取り違えを型で作れないようにする）
     pub seen_movement_id: Option<i64>,
-    /// fresh だけ。保存の時点の `MAX(csv_imports.id)`（取り消したものを含む。無ければ NULL）。
-    /// ADR D3 の判定の n はこれ以下の取込みID を持つ active な取込みから求める
-    pub seen_import_id: Option<i64>,
     /// 保存の時刻（判定には使わない。明細の表示用の写しへ写す。35）
     pub counted_at: String,
 }
@@ -136,10 +112,7 @@ pub(crate) struct LedgerMovementRow {
     pub id: i64,
     pub quantity: i64,
     pub business_date: String,
-    pub phase: i64,
-    pub settlement_no: Option<i64>,
-    /// 初期在庫の印（`reference_type` が NULL で `movement_type` が `receiving`。商品の登録・一括 import が作る。
-    /// demo の seed の `sale_auto`〈`reference_type` NULL〉は初期在庫にしない。ADR D9）
+    /// 初期在庫の印（`reference_type` が NULL で `movement_type` が `receiving`。商品の登録・一括 import が作る。ADR D9）
     pub initial_stock: bool,
 }
 
@@ -151,12 +124,8 @@ pub(crate) struct NewStockCount {
     /// `true` なら fresh（「入れ直す」）
     pub fresh: bool,
     pub business_date: String,
-    /// fresh だけ。保存の時点の active な Z004 の最大の精算回数（取込みが無ければ NULL。ADR D1 の鍵の n）
-    pub settlement_no: Option<i64>,
     /// fresh だけ。保存の時点の `MAX(inventory_movements.id)`（無ければ 0）
     pub seen_movement_id: Option<i64>,
-    /// fresh だけ。保存の時点の `MAX(csv_imports.id)`（取り消したものを含む。無ければ NULL。24）
-    pub seen_import_id: Option<i64>,
     pub stocktake_item_id: Option<i64>,
 }
 
@@ -172,14 +141,12 @@ pub(crate) struct NewStockCount {
 pub fn insert_movement(conn: &DbConnection, movement: &NewMovement) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let ref_type_str = movement.reference_type.as_ref().map(|r| r.as_str());
-    // phase は settlement_no から決める（食い違いを型で作れないようにする。21、Y8）
-    let phase = i64::from(movement.settlement_no.is_some());
     conn.execute(
         "INSERT INTO inventory_movements (
             product_code, movement_type, quantity, stock_after,
             reference_type, reference_id, note, is_voided, created_at,
-            business_date, phase, settlement_no
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11)",
+            business_date
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
         rusqlite::params![
             movement.product_code,
             movement.movement_type.as_str(),
@@ -190,8 +157,6 @@ pub fn insert_movement(conn: &DbConnection, movement: &NewMovement) -> Result<i6
             movement.note,
             now,
             movement.business_date,
-            phase,
-            movement.settlement_no,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -252,8 +217,7 @@ pub(crate) fn list_stock_counts_for_product(
     product_code: &str,
 ) -> Result<Vec<StockCountRow>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, count_value, count_kind, business_date, seen_movement_id, seen_import_id,
-                counted_at
+        "SELECT id, count_value, count_kind, business_date, seen_movement_id, counted_at
          FROM stock_counts WHERE product_code = ?1 ORDER BY id",
     )?;
     let rows = stmt
@@ -264,8 +228,7 @@ pub(crate) fn list_stock_counts_for_product(
                 fresh: row.get::<_, String>(2)? == "fresh",
                 business_date: row.get(3)?,
                 seen_movement_id: row.get(4)?,
-                seen_import_id: row.get(5)?,
-                counted_at: row.get(6)?,
+                counted_at: row.get(5)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -282,7 +245,7 @@ pub(crate) fn list_ledger_movements_for_product(
     product_code: &str,
 ) -> Result<Vec<LedgerMovementRow>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, quantity, business_date, phase, settlement_no, {INITIAL_STOCK_SQL}
+        "SELECT id, quantity, business_date, {INITIAL_STOCK_SQL}
          FROM inventory_movements WHERE product_code = ?1 AND is_voided = 0 ORDER BY id"
     ))?;
     let rows = stmt
@@ -291,9 +254,7 @@ pub(crate) fn list_ledger_movements_for_product(
                 id: row.get(0)?,
                 quantity: row.get(1)?,
                 business_date: row.get(2)?,
-                phase: row.get(3)?,
-                settlement_no: row.get(4)?,
-                initial_stock: row.get(5)?,
+                initial_stock: row.get(3)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -308,21 +269,38 @@ pub(crate) fn insert_stock_count(
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
         "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-             settlement_no, seen_movement_id, seen_import_id, stocktake_item_id, counted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             seen_movement_id, stocktake_item_id, counted_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             count.product_code,
             count.count_value,
             if count.fresh { "fresh" } else { "default" },
             count.business_date,
-            count.settlement_no,
             count.seen_movement_id,
-            count.seen_import_id,
             count.stocktake_item_id,
             now,
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// 記録の取消で、その記録の有効な movement を無効にし、触れた商品のコードを返す（21）
+pub(crate) fn void_movements_by_reference(
+    conn: &DbConnection,
+    reference_type: ReferenceType,
+    reference_id: i64,
+) -> Result<Vec<String>, DbError> {
+    let mut stmt = conn.prepare(
+        "UPDATE inventory_movements SET is_voided = 1
+         WHERE reference_type = ?1 AND reference_id = ?2 AND is_voided = 0 RETURNING product_code",
+    )?;
+    let codes = stmt
+        .query_map(
+            rusqlite::params![reference_type.as_str(), reference_id],
+            |row| row.get(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(codes)
 }
 
 /// `MAX(inventory_movements.id)`（無ければ 0。fresh な計数と完了のカーソル）
@@ -337,16 +315,6 @@ pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError> {
 /// `MAX(stock_counts.id)`（無ければ NULL。完了のカーソル）
 pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<Option<i64>, DbError> {
     Ok(conn.query_row("SELECT MAX(id) FROM stock_counts", [], |row| row.get(0))?)
-}
-
-/// 計数を持つ商品の一覧（Z004 の確定・取消の求め直しの対象。ADR の横断の表）
-pub(crate) fn list_counted_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError> {
-    let mut stmt =
-        conn.prepare("SELECT DISTINCT product_code FROM stock_counts ORDER BY product_code")?;
-    let rows = stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -437,7 +405,6 @@ pub(crate) struct HistoryMovementRow {
     /// `source` は BIZ が補う
     pub movement: MovementRecord,
     pub business_date: String,
-    pub settlement_no: Option<i64>,
     pub initial_stock: bool,
     pub product_name: String,
     /// 商品の今の単位
@@ -452,7 +419,6 @@ pub(crate) struct HistoryCountRow {
     /// `true` なら fresh（「入れ直す」）
     pub fresh: bool,
     pub business_date: String,
-    pub settlement_no: Option<i64>,
     pub counted_at: String,
     /// 計数の商品の今の単位
     pub stock_unit: super::product_repo::ProductStockUnit,
@@ -476,7 +442,7 @@ pub(crate) fn list_history_movements(
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.product_code, m.movement_type, m.quantity, m.stock_after,
                 m.reference_type, m.reference_id, m.note, m.created_at, m.business_date,
-                m.settlement_no, {INITIAL_STOCK_SQL}, p.name, p.stock_unit
+                {INITIAL_STOCK_SQL}, p.name, p.stock_unit
          FROM inventory_movements m
          JOIN products p ON p.product_code = m.product_code
          WHERE {}",
@@ -500,10 +466,9 @@ pub(crate) fn list_history_movements(
                         created_at: row.get(8)?,
                     },
                     business_date: row.get(9)?,
-                    settlement_no: row.get(10)?,
-                    initial_stock: row.get(11)?,
-                    product_name: row.get(12)?,
-                    stock_unit: super::product_repo::parse_stock_unit(row.get(13)?)?,
+                    initial_stock: row.get(10)?,
+                    product_name: row.get(11)?,
+                    stock_unit: super::product_repo::parse_stock_unit(row.get(12)?)?,
                 })
             },
         )?
@@ -523,8 +488,8 @@ pub(crate) fn list_history_counts(
         format!("WHERE {}", conditions.join(" AND "))
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date, sc.settlement_no,
-                sc.counted_at, p.stock_unit, si.stocktake_id, sc.product_code, p.name
+        "SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date, sc.counted_at,
+                p.stock_unit, si.stocktake_id, sc.product_code, p.name
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
          LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
@@ -539,12 +504,11 @@ pub(crate) fn list_history_counts(
                     count_value: row.get(1)?,
                     fresh: row.get::<_, String>(2)? == "fresh",
                     business_date: row.get(3)?,
-                    settlement_no: row.get(4)?,
-                    counted_at: row.get(5)?,
-                    stock_unit: super::product_repo::parse_stock_unit(row.get(6)?)?,
-                    stocktake_id: row.get(7)?,
-                    product_code: row.get(8)?,
-                    product_name: row.get(9)?,
+                    counted_at: row.get(4)?,
+                    stock_unit: super::product_repo::parse_stock_unit(row.get(5)?)?,
+                    stocktake_id: row.get(6)?,
+                    product_code: row.get(7)?,
+                    product_name: row.get(8)?,
                 })
             },
         )?
@@ -567,10 +531,7 @@ mod tests {
     fn test_movement_type_as_str_req201() {
         // REQ-201: 在庫変動記録（MovementType enum — 全バリアントの文字列変換）
         // FUNC-2.7: MovementType enum — 全バリアントの文字列変換
-        assert_eq!(MovementType::SaleAuto.as_str(), "sale_auto");
-        assert_eq!(MovementType::SaleManual.as_str(), "sale_manual");
         assert_eq!(MovementType::Receiving.as_str(), "receiving");
-        assert_eq!(MovementType::Return.as_str(), "return");
         assert_eq!(MovementType::Disposal.as_str(), "disposal");
         assert_eq!(MovementType::Stocktake.as_str(), "stocktake");
         assert_eq!(MovementType::Transfer.as_str(), "transfer"); // D-143 / Test Plan T3
@@ -580,10 +541,7 @@ mod tests {
     fn test_reference_type_as_str_req201() {
         // REQ-201: 在庫変動記録（ReferenceType enum — 全バリアントの文字列変換）
         // FUNC-2.7: ReferenceType enum — 全バリアントの文字列変換
-        assert_eq!(ReferenceType::CsvImport.as_str(), "csv_import");
-        assert_eq!(ReferenceType::ManualSale.as_str(), "manual_sale");
         assert_eq!(ReferenceType::ReceivingRecord.as_str(), "receiving_record");
-        assert_eq!(ReferenceType::ReturnRecord.as_str(), "return_record");
         assert_eq!(ReferenceType::DisposalRecord.as_str(), "disposal_record");
         assert_eq!(ReferenceType::Stocktake.as_str(), "stocktake");
         assert_eq!(ReferenceType::TransferRecord.as_str(), "transfer_record"); // D-143 / Test Plan T3
@@ -619,7 +577,6 @@ mod tests {
             reference_id: Some(1),
             note: Some("入庫テスト".to_string()),
             business_date: "2026-04-01".to_string(),
-            settlement_no: None,
         };
         let id = insert_movement(&conn, &movement).unwrap();
         assert!(id > 0, "挿入されたIDは正の整数");
@@ -654,7 +611,6 @@ mod tests {
             reference_id: None,
             note: Some("初期在庫投入".to_string()),
             business_date: "2026-04-01".to_string(),
-            settlement_no: None,
         };
         let id = insert_movement(&conn, &movement).unwrap();
         assert!(id > 0);
@@ -684,7 +640,6 @@ mod tests {
             reference_id: None,
             note: None,
             business_date: "2026-04-01".to_string(),
-            settlement_no: None,
         };
         let result = insert_movement(&conn, &movement);
         assert!(
@@ -694,7 +649,7 @@ mod tests {
         );
     }
 
-    fn key_movement(code: &str, date: &str, settlement_no: Option<i64>) -> NewMovement {
+    fn key_movement(code: &str, date: &str) -> NewMovement {
         NewMovement {
             product_code: code.to_string(),
             movement_type: MovementType::Receiving,
@@ -704,34 +659,68 @@ mod tests {
             reference_id: None,
             note: None,
             business_date: date.to_string(),
-            settlement_no,
         }
     }
 
     #[test]
-    fn test_insert_movement_req201_writes_key_and_phase_from_settlement_no() {
-        // REQ-201 / 21（phase は settlement_no から決める）/ SPEC-STK-CNT-D1・Y8
+    fn test_insert_movement_req201_writes_business_date() {
+        // REQ-201 / 21 / SPEC-STK-CNT-D1: 並びの鍵の業務日は、保存した日でなく渡した日付
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "KEY-1");
-        let key = |id: i64| -> (String, i64, Option<i64>) {
-            conn.query_row(
-                "SELECT business_date, phase, settlement_no FROM inventory_movements WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        insert_movement(&conn, &key_movement("KEY-1", "2026-05-03")).unwrap();
+        assert_eq!(
+            dump(&conn, "SELECT business_date FROM inventory_movements"),
+            [vec![rusqlite::types::Value::Text("2026-05-03".into())]]
+        );
+    }
+
+    #[test]
+    fn test_void_movements_req208_by_reference() {
+        // REQ-208 / D-163 / 21: 指した記録の有効な入出庫を、種類を問わず全部無効にして商品コードを返す。
+        // 同じ番号の別の種類の記録と、別の番号の記録は変えない。2 回目は何も返さない
+        let (_dir, conn) = setup_test_db();
+        for code in ["VM-1", "VM-2"] {
+            seed_product(&conn, code);
+        }
+        let insert = |code: &str, movement_type, reference_type, id: i64| {
+            insert_movement(
+                &conn,
+                &NewMovement {
+                    movement_type,
+                    reference_type: Some(reference_type),
+                    reference_id: Some(id),
+                    ..key_movement(code, "2026-05-03")
+                },
             )
             .unwrap()
         };
-        let id = insert_movement(&conn, &key_movement("KEY-1", "2026-05-03", None)).unwrap();
-        assert_eq!(key(id), ("2026-05-03".to_string(), 0, None));
-        // vZ の CHECK: phase = 1 は Z004 の movement だけ（fixture を csv_import に。Matrix T10）
-        let z004 = NewMovement {
-            movement_type: MovementType::SaleAuto,
-            reference_type: Some(ReferenceType::CsvImport),
-            reference_id: Some(1),
-            ..key_movement("KEY-1", "2026-05-04", Some(0))
-        };
-        let id = insert_movement(&conn, &z004).unwrap();
-        assert_eq!(key(id), ("2026-05-04".to_string(), 1, Some(0)));
+        let target = ReferenceType::ReceivingRecord;
+        let voided_ids = [
+            insert("VM-1", MovementType::Receiving, target, 7),
+            // 種類が記録と食い違う行も、参照だけで拾う
+            insert("VM-2", MovementType::Disposal, target, 7),
+        ];
+        insert(
+            "VM-1",
+            MovementType::Disposal,
+            ReferenceType::DisposalRecord,
+            7,
+        );
+        insert("VM-1", MovementType::Receiving, target, 8);
+
+        let mut codes = void_movements_by_reference(&conn, target, 7).unwrap();
+        codes.sort();
+        assert_eq!(codes, ["VM-1", "VM-2"]);
+        assert_eq!(
+            dump(
+                &conn,
+                "SELECT id FROM inventory_movements WHERE is_voided = 1 ORDER BY id"
+            ),
+            voided_ids.map(|id| vec![rusqlite::types::Value::Integer(id)])
+        );
+        assert!(void_movements_by_reference(&conn, target, 7)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -741,7 +730,7 @@ mod tests {
         seed_product(&conn, "KEY-2");
         for date in ["2026-4-7", "2026/04/07", " 2026-04-07", "2026-04-07 ", ""] {
             assert!(
-                insert_movement(&conn, &key_movement("KEY-2", date, None)).is_err(),
+                insert_movement(&conn, &key_movement("KEY-2", date)).is_err(),
                 "{date:?}"
             );
         }
@@ -758,7 +747,7 @@ mod tests {
         // REQ-201 / 21 update_movement_stock_after（1 行でなければ QueryFailed）
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "KEY-3");
-        let id = insert_movement(&conn, &key_movement("KEY-3", "2026-05-03", None)).unwrap();
+        let id = insert_movement(&conn, &key_movement("KEY-3", "2026-05-03")).unwrap();
         update_movement_stock_after(&conn, id, 11).unwrap();
         let stock_after: i64 = conn
             .query_row(
@@ -950,8 +939,7 @@ mod tests {
         let result = conn.execute(
             "INSERT INTO inventory_movements (
                 product_code, movement_type, quantity, stock_after,
-                is_voided, created_at
-            , business_date, phase) VALUES ('TEST-CHK', 'invalid_type', 1, 1, 0, '2026-04-04T00:00:00', '2026-04-01', 0)",
+                is_voided, created_at, business_date) VALUES ('TEST-CHK', 'invalid_type', 1, 1, 0, '2026-04-04T00:00:00', '2026-04-01')",
             [],
         );
         assert!(

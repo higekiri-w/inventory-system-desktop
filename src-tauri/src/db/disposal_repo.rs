@@ -255,7 +255,7 @@ const CANCELABLE_STATUS_EXPR: &str =
 /// 入出庫履歴ハブ用に業務記録をヘッダ単位で取得する。
 ///
 /// 65-inventory-record-traceability.md §65.4 / TRACE-D1
-/// 入庫 / 返品・交換 / 手動販売 / 廃棄・破損 / CSV取込み / 棚卸し / 振替（詰め替え・切り分け）を横断して返す。
+/// 入庫 / 廃棄・破損 / 棚卸し / 振替（詰め替え・切り分け）を横断して返す。
 pub fn list_inventory_records(
     conn: &DbConnection,
     query: &InventoryRecordQuery,
@@ -309,32 +309,6 @@ pub fn list_inventory_records(
             created_at_col: None,
         },
         RecordSpec {
-            record_type: "return_record",
-            header_table: "return_records",
-            header_alias: "ret",
-            item_table: "return_items",
-            item_alias_prefix: "rti",
-            item_fk_col: "return_record_id",
-            date_col: "return_date",
-            route_prefix: "/inventory/return/records",
-            status_expr: CANCELABLE_STATUS_EXPR,
-            date_expr: None,
-            created_at_col: None,
-        },
-        RecordSpec {
-            record_type: "manual_sale",
-            header_table: "manual_sales",
-            header_alias: "ms",
-            item_table: "manual_sale_items",
-            item_alias_prefix: "msi",
-            item_fk_col: "manual_sale_id",
-            date_col: "sale_date",
-            route_prefix: "/inventory/manual-sale/records",
-            status_expr: CANCELABLE_STATUS_EXPR,
-            date_expr: None,
-            created_at_col: None,
-        },
-        RecordSpec {
             record_type: "disposal_record",
             header_table: "disposal_records",
             header_alias: "dr",
@@ -346,20 +320,6 @@ pub fn list_inventory_records(
             status_expr: CANCELABLE_STATUS_EXPR,
             date_expr: None,
             created_at_col: None,
-        },
-        RecordSpec {
-            record_type: "csv_import",
-            header_table: "csv_imports",
-            header_alias: "ci",
-            item_table: "sale_records",
-            item_alias_prefix: "sr",
-            item_fk_col: "csv_import_id",
-            date_col: "settlement_date",
-            route_prefix: "/csv-import/records",
-            status_expr:
-                "CASE {header_alias}.status WHEN 'rolled_back' THEN 'canceled' ELSE 'active' END",
-            date_expr: Some("{header_alias}.settlement_date"),
-            created_at_col: Some("imported_at"),
         },
         RecordSpec {
             record_type: "stocktake",
@@ -734,38 +694,24 @@ mod tests {
         }
     }
 
-    fn seed_csv_import(
-        conn: &DbConnection,
-        status: &str,
-        settlement_date: &str,
-        imported_at: &str,
-        product_code: &str,
-        is_voided: bool,
-    ) -> i64 {
-        seed_product(conn, product_code);
-        conn.execute(
-            "INSERT INTO csv_imports
-             (filename, settlement_date, file_hash, total_items, total_amount, skipped_count, status, imported_at,
-              machine_no, settlement_no)
-             VALUES (?1, ?2, ?3, 1, 500, 0, ?4, ?5, '0001', (SELECT COUNT(*) + 1 FROM csv_imports))",
-            rusqlite::params![
-                format!("{product_code}.csv"),
-                settlement_date,
-                format!("hash-{product_code}"),
-                status,
-                imported_at,
-            ],
+    /// 取り消した廃棄の記録を 1 件入れて id を返す
+    fn seed_canceled_disposal(conn: &DbConnection, date: &str) -> i64 {
+        let id = insert_disposal_record(
+            conn,
+            &NewDisposalRecord {
+                disposal_date: date.to_string(),
+                idempotency_key: format!("canceled-{date}"),
+                request_fingerprint: "fp".to_string(),
+            },
         )
         .unwrap();
-        let import_id = conn.last_insert_rowid();
         conn.execute(
-            "INSERT INTO sale_records
-             (csv_import_id, product_code, sale_date, quantity, amount, source, source_line_no, is_voided, created_at)
-             VALUES (?1, ?2, ?3, 1, 500, 'auto', 1, ?4, ?5)",
-            rusqlite::params![import_id, product_code, settlement_date, is_voided, imported_at],
+            "UPDATE disposal_records SET canceled_at = '2026-08-09T10:00:00', cancel_reason = '打ち間違い'
+             WHERE id = ?1",
+            [id],
         )
         .unwrap();
-        import_id
+        id
     }
 
     fn seed_stocktake(
@@ -801,67 +747,36 @@ mod tests {
     ) {
         conn.execute(
             "INSERT INTO inventory_movements
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date, phase)
-             VALUES (?1, 'stocktake', 1, 1, 'stocktake', ?2, '差異', ?3, ?4, '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date)
+             VALUES (?1, 'stocktake', 1, 1, 'stocktake', ?2, '差異', ?3, ?4, '2026-04-01')",
             rusqlite::params![product_code, stocktake_id, is_voided, created_at],
         )
         .unwrap();
     }
 
-    fn seed_existing_four_records(conn: &DbConnection) {
-        for code in ["IR-RCV-X", "IR-RET-X", "IR-MS-X", "IR-DSP-X"] {
+    /// 入庫（08-01）・詰め替え（08-02）・廃棄（08-04）を 1 件ずつ、明細 1 行で入れる
+    fn seed_one_record_each(conn: &DbConnection) {
+        for code in ["IR-RCV-X", "IR-TR-X", "IR-DSP-X"] {
             seed_product(conn, code);
         }
-        conn.execute(
+        conn.execute_batch(
             "INSERT INTO receiving_records
-             (receiving_date, note, idempotency_key, request_fingerprint, created_at)
-             VALUES ('2026-08-01', '入庫', 'six-rcv', 'fp', '2026-08-01T09:00:00')",
-            [],
+                 (id, receiving_date, note, idempotency_key, request_fingerprint, created_at)
+                 VALUES (1, '2026-08-01', '入庫', 'each-rcv', 'fp', '2026-08-01T09:00:00');
+             INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
+                 VALUES (1, 'IR-RCV-X', 1, 100);
+             INSERT INTO transfer_records
+                 (id, transfer_date, idempotency_key, request_fingerprint, created_at)
+                 VALUES (1, '2026-08-02', 'each-tr', 'fp', '2026-08-02T10:00:00');
+             INSERT INTO transfer_items (transfer_record_id, product_code, direction, quantity)
+                 VALUES (1, 'IR-TR-X', 'out', 1);",
         )
         .unwrap();
-        let id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
-             VALUES (?1, 'IR-RCV-X', 1, 100)",
-            rusqlite::params![id],
-        )
-        .unwrap();
-
-        conn.execute(
-            "INSERT INTO return_records
-             (return_type, return_date, idempotency_key, request_fingerprint, created_at)
-             VALUES ('return', '2026-08-02', 'six-ret', 'fp', '2026-08-02T10:00:00')",
-            [],
-        )
-        .unwrap();
-        let id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO return_items (return_record_id, product_code, direction, quantity)
-             VALUES (?1, 'IR-RET-X', 'in', 1)",
-            rusqlite::params![id],
-        )
-        .unwrap();
-
-        conn.execute(
-            "INSERT INTO manual_sales
-             (sale_date, reason, note, idempotency_key, request_fingerprint, created_at)
-             VALUES ('2026-08-03', 'other', '手動販売', 'six-ms', 'fp', '2026-08-03T11:00:00')",
-            [],
-        )
-        .unwrap();
-        let id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO manual_sale_items (manual_sale_id, product_code, quantity, amount)
-             VALUES (?1, 'IR-MS-X', 1, 500)",
-            rusqlite::params![id],
-        )
-        .unwrap();
-
         let id = insert_disposal_record(
             conn,
             &NewDisposalRecord {
                 disposal_date: "2026-08-04".to_string(),
-                idempotency_key: "six-dsp".to_string(),
+                idempotency_key: "each-dsp".to_string(),
                 request_fingerprint: "fp".to_string(),
             },
         )
@@ -1084,10 +999,10 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO inventory_movements \
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date, phase) \
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date) \
              VALUES \
-             ('DSP-DET-1', 'disposal', -2, 8, 'disposal_record', ?1, '袋破れ', 0, '2026-06-27T10:00:00', '2026-04-01', 0), \
-             ('DSP-DET-2', 'disposal', -3, 4, 'disposal_record', ?1, '期限切れ', 0, '2026-06-27T10:01:00', '2026-04-01', 0)",
+             ('DSP-DET-1', 'disposal', -2, 8, 'disposal_record', ?1, '袋破れ', 0, '2026-06-27T10:00:00', '2026-04-01'), \
+             ('DSP-DET-2', 'disposal', -3, 4, 'disposal_record', ?1, '期限切れ', 0, '2026-06-27T10:01:00', '2026-04-01')",
             rusqlite::params![record_id],
         )
         .unwrap();
@@ -1177,199 +1092,45 @@ mod tests {
 
     #[test]
     fn test_list_inventory_records_req206_returns_all_record_types() {
-        // REQ-201 / REQ-202 / REQ-203 / REQ-204 / REQ-206:
-        // 入出庫履歴は入庫、返品・交換、手動販売、廃棄・破損を横断して返す
+        // REQ-201 / REQ-204 / REQ-206 / REQ-209 / 65 §65.4.2: 入庫・詰め替え・廃棄・棚卸しを業務日の降順で
+        // 横断して返し、詳細への道筋を持つ
         let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "IR-RCV");
-        seed_product(&conn, "IR-RET");
-        seed_product(&conn, "IR-MS");
-        seed_product(&conn, "IR-DSP");
-
-        conn.execute(
-            "INSERT INTO receiving_records \
-             (receiving_date, note, idempotency_key, request_fingerprint, created_at) \
-             VALUES ('2026-06-27', '入庫', 'ir-rcv', 'fp', '2026-06-27T09:00:00')",
-            [],
-        )
-        .unwrap();
-        let receiving_id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi) \
-             VALUES (?1, 'IR-RCV', 1, 100)",
-            rusqlite::params![receiving_id],
-        )
-        .unwrap();
-
-        conn.execute(
-            "INSERT INTO return_records \
-             (return_type, return_date, idempotency_key, request_fingerprint, created_at) \
-             VALUES ('return', '2026-06-27', 'ir-ret', 'fp', '2026-06-27T10:00:00')",
-            [],
-        )
-        .unwrap();
-        let return_id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO return_items (return_record_id, product_code, direction, quantity) \
-             VALUES (?1, 'IR-RET', 'in', 1)",
-            rusqlite::params![return_id],
-        )
-        .unwrap();
-
-        conn.execute(
-            "INSERT INTO manual_sales \
-             (sale_date, reason, note, idempotency_key, request_fingerprint, created_at) \
-             VALUES ('2026-06-27', 'other', '手動販売', 'ir-ms', 'fp', '2026-06-27T11:00:00')",
-            [],
-        )
-        .unwrap();
-        let manual_sale_id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO manual_sale_items (manual_sale_id, product_code, quantity, amount) \
-             VALUES (?1, 'IR-MS', 1, 500)",
-            rusqlite::params![manual_sale_id],
-        )
-        .unwrap();
-
-        let disposal_id = insert_disposal_record(
-            &conn,
-            &NewDisposalRecord {
-                disposal_date: "2026-06-27".to_string(),
-                idempotency_key: "ir-dsp".to_string(),
-                request_fingerprint: "fp".to_string(),
-            },
-        )
-        .unwrap();
-        insert_disposal_item(
-            &conn,
-            &NewDisposalItem {
-                disposal_record_id: disposal_id,
-                product_code: "IR-DSP".to_string(),
-                disposal_type: "damage".to_string(),
-                quantity: 1,
-                cost_price_centi: 100,
-                reason: "破損".to_string(),
-            },
-        )
-        .unwrap();
-
-        let query = InventoryRecordQuery {
-            record_type: Some("all".to_string()),
-            date_from: Some("2026-06-27".to_string()),
-            date_to: Some("2026-06-27".to_string()),
-            record_id: None,
-            product_keyword: None,
-            department_id: None,
-            status: Some("active".to_string()),
-            page: 1,
-            per_page: 20,
-        };
-        let result = list_inventory_records(&conn, &query).unwrap();
-
-        assert_eq!(result.total_count, 4);
-        assert_eq!(result.items.len(), 4);
-        let mut record_types = result
-            .items
-            .iter()
-            .map(|item| item.record_type.as_str())
-            .collect::<Vec<_>>();
-        record_types.sort_unstable();
-        assert_eq!(
-            record_types,
-            vec![
-                "disposal_record",
-                "manual_sale",
-                "receiving_record",
-                "return_record"
-            ]
-        );
-        assert!(result.items.iter().any(
-            |item| item.detail_route == format!("/inventory/receiving/records/{receiving_id}")
-        ));
-        assert!(result
-            .items
-            .iter()
-            .any(|item| item.detail_route == format!("/inventory/return/records/{return_id}")));
-        assert!(result
-            .items
-            .iter()
-            .any(|item| item.detail_route
-                == format!("/inventory/manual-sale/records/{manual_sale_id}")));
-        assert!(result
-            .items
-            .iter()
-            .any(|item| item.detail_route == format!("/inventory/disposal/records/{disposal_id}")));
-    }
-
-    #[test]
-    fn test_list_inventory_records_req206_six_types() {
-        // REQ-206 / 65 §65.4.2: 6種を業務日付降順で横断する
-        let (_dir, conn) = setup_test_db();
-        seed_existing_four_records(&conn);
-        seed_csv_import(
-            &conn,
-            "completed",
-            "2026-08-05",
-            "2026-08-05T12:00:00",
-            "IR-CSV-X",
-            false,
-        );
+        seed_one_record_each(&conn);
         let stocktake_id = seed_stocktake(
             &conn,
             "completed",
             "2026-08-06T08:00:00",
             Some("2026-08-06T18:00:00"),
         );
-        seed_product(&conn, "IR-ST-X");
-        seed_stocktake_movement(&conn, stocktake_id, "IR-ST-X", false, "2026-08-06T18:00:00");
 
         let result = list_inventory_records(&conn, &inventory_query("all")).unwrap();
 
-        assert_eq!(result.total_count, 6);
+        assert_eq!(result.total_count, 4);
+        let rows: Vec<_> = result
+            .items
+            .iter()
+            .map(|row| (row.record_type.as_str(), row.detail_route.as_str()))
+            .collect();
         assert_eq!(
-            result
-                .items
-                .iter()
-                .map(|row| row.record_type.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "stocktake",
-                "csv_import",
-                "disposal_record",
-                "manual_sale",
-                "return_record",
-                "receiving_record",
+            rows,
+            [
+                (
+                    "stocktake",
+                    format!("/stocktake/records/{stocktake_id}").as_str()
+                ),
+                ("disposal_record", "/inventory/disposal/records/1"),
+                ("transfer_record", "/inventory/transfer/records/1"),
+                ("receiving_record", "/inventory/receiving/records/1"),
             ]
         );
     }
 
     #[test]
     fn test_list_inventory_records_req206_status_normalization() {
-        // REQ-206 / 65 §65.6.1: CSV 3値・棚卸し2値を正規化する
+        // REQ-206 / REQ-208 / 65 §65.6.1: 取消した記録と、棚卸しの 2 値を正規化する
         let (_dir, conn) = setup_test_db();
-        let completed = seed_csv_import(
-            &conn,
-            "completed",
-            "2026-08-01",
-            "2026-08-01T10:00:00",
-            "CSV-COMPLETED",
-            false,
-        );
-        let partial = seed_csv_import(
-            &conn,
-            "completed_partial",
-            "2026-08-02",
-            "2026-08-02T10:00:00",
-            "CSV-PARTIAL",
-            false,
-        );
-        let rolled_back = seed_csv_import(
-            &conn,
-            "rolled_back",
-            "2026-08-03",
-            "2026-08-03T10:00:00",
-            "CSV-ROLLED",
-            true,
-        );
+        seed_one_record_each(&conn);
+        let canceled = seed_canceled_disposal(&conn, "2026-08-03");
         let in_progress = seed_stocktake(&conn, "in_progress", "2026-08-04T09:00:00", None);
         let stocktake_completed = seed_stocktake(
             &conn,
@@ -1388,82 +1149,26 @@ mod tests {
                 .unwrap()
         };
 
-        assert_eq!(status_for("csv_import", completed), "active");
-        assert_eq!(status_for("csv_import", partial), "active");
-        assert_eq!(status_for("csv_import", rolled_back), "canceled");
+        assert_eq!(status_for("receiving_record", 1), "active");
+        assert_eq!(status_for("disposal_record", canceled), "canceled");
         assert_eq!(status_for("stocktake", in_progress), "in_progress");
         assert_eq!(status_for("stocktake", stocktake_completed), "active");
-    }
-
-    #[test]
-    fn test_list_inventory_records_req206_csv_item_count_includes_voided() {
-        // REQ-206 / D-d: rollback後もvoided明細を件数・代表商品へ含める
-        let (_dir, conn) = setup_test_db();
-        let import_id = seed_csv_import(
-            &conn,
-            "rolled_back",
-            "2026-08-03",
-            "2026-08-03T10:00:00",
-            "CSV-A-VOIDED",
-            true,
-        );
-        conn.execute(
-            "UPDATE products SET name = '取消済みCSV商品' WHERE product_code = 'CSV-A-VOIDED'",
-            [],
-        )
-        .unwrap();
-        seed_product(&conn, "CSV-Z-ACTIVE");
-        conn.execute(
-            "UPDATE products SET name = '有効CSV商品' WHERE product_code = 'CSV-Z-ACTIVE'",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO sale_records
-             (csv_import_id, product_code, sale_date, quantity, amount, source, source_line_no, is_voided, created_at)
-             VALUES (?1, 'CSV-Z-ACTIVE', '2026-08-03', 1, 500, 'auto', 2, 0, '2026-08-03T10:00:00')",
-            rusqlite::params![import_id],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE csv_imports SET total_items = 2 WHERE id = ?1",
-            rusqlite::params![import_id],
-        )
-        .unwrap();
-
-        let result = list_inventory_records(&conn, &inventory_query("csv_import")).unwrap();
-        let record = result
-            .items
-            .iter()
-            .find(|row| row.record_id == import_id)
-            .unwrap();
-
-        assert_eq!(record.item_count, 2);
-        assert_eq!(record.representative_item, "取消済みCSV商品");
-        assert_ne!(record.representative_item, "明細なし");
     }
 
     #[test]
     fn test_list_inventory_records_req206_filter_active_excludes() {
         // REQ-206 / 65 §65.4.1: 外側 status WHERE は data/count の双方に効く
         let (_dir, conn) = setup_test_db();
-        seed_existing_four_records(&conn);
-        seed_csv_import(
-            &conn,
-            "rolled_back",
-            "2026-08-05",
-            "2026-08-05T10:00:00",
-            "CSV-CANCELED",
-            true,
-        );
+        seed_one_record_each(&conn);
+        seed_canceled_disposal(&conn, "2026-08-05");
         seed_stocktake(&conn, "in_progress", "2026-08-06T09:00:00", None);
         let mut query = inventory_query("all");
         query.status = Some("active".to_string());
 
         let result = list_inventory_records(&conn, &query).unwrap();
 
-        assert_eq!(result.total_count, 4);
-        assert_eq!(result.items.len(), 4);
+        assert_eq!(result.total_count, 3);
+        assert_eq!(result.items.len(), 3);
         assert!(result.items.iter().all(|row| row.status == "active"));
     }
 
@@ -1484,17 +1189,10 @@ mod tests {
 
     #[test]
     fn test_list_inventory_records_req206_filter_canceled() {
-        // REQ-206: 取消済み filter は rolled_back CSV のみを非空で返す
+        // REQ-206 / REQ-208: 取消済み filter は取り消した記録だけを返す
         let (_dir, conn) = setup_test_db();
-        seed_existing_four_records(&conn);
-        let csv_id = seed_csv_import(
-            &conn,
-            "rolled_back",
-            "2026-08-05",
-            "2026-08-05T10:00:00",
-            "CSV-CANCELED",
-            true,
-        );
+        seed_one_record_each(&conn);
+        let canceled = seed_canceled_disposal(&conn, "2026-08-05");
         seed_stocktake(
             &conn,
             "completed",
@@ -1507,38 +1205,26 @@ mod tests {
         let result = list_inventory_records(&conn, &query).unwrap();
 
         assert_eq!(result.total_count, 1);
-        assert_eq!(result.items[0].record_type, "csv_import");
-        assert_eq!(result.items[0].record_id, csv_id);
+        assert_eq!(result.items[0].record_type, "disposal_record");
+        assert_eq!(result.items[0].record_id, canceled);
     }
 
     #[test]
     fn test_list_inventory_records_req206_status_gate_four_values() {
         // REQ-206 / 21-io §10.5: canceled/in_progress は gate を通り未知値だけ空ページ
         let (_dir, conn) = setup_test_db();
-        seed_csv_import(
-            &conn,
-            "rolled_back",
-            "2026-08-05",
-            "2026-08-05T10:00:00",
-            "CSV-GATE",
-            true,
-        );
+        seed_canceled_disposal(&conn, "2026-08-05");
         seed_stocktake(&conn, "in_progress", "2026-08-06T09:00:00", None);
 
-        for status in ["canceled", "in_progress"] {
+        for (status, expected) in [("canceled", 1), ("in_progress", 1), ("unknown_status", 0)] {
             let mut query = inventory_query("all");
             query.status = Some(status.to_string());
             assert_eq!(
                 list_inventory_records(&conn, &query).unwrap().total_count,
-                1
+                expected,
+                "{status}"
             );
         }
-        let mut query = inventory_query("all");
-        query.status = Some("unknown_status".to_string());
-        assert_eq!(
-            list_inventory_records(&conn, &query).unwrap().total_count,
-            0
-        );
     }
 
     #[test]
@@ -1607,8 +1293,8 @@ mod tests {
         seed_stocktake_item(&conn, stocktake_id, "AA-STOCK-OWN");
         conn.execute(
             "INSERT INTO inventory_movements
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date, phase)
-             VALUES ('ZZ-COLLISION-GHOST', 'disposal', -1, 0, 'disposal_record', ?1, '別種別', 0, '2026-08-06T17:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date)
+             VALUES ('ZZ-COLLISION-GHOST', 'disposal', -1, 0, 'disposal_record', ?1, '別種別', 0, '2026-08-06T17:00:00', '2026-04-01')",
             rusqlite::params![disposal_id],
         )
         .unwrap();
@@ -1640,39 +1326,6 @@ mod tests {
         ghost_department.department_id = Some(2);
         assert_eq!(
             list_inventory_records(&conn, &ghost_department)
-                .unwrap()
-                .total_count,
-            0
-        );
-    }
-
-    #[test]
-    fn test_list_inventory_records_req206_csv_business_date_settlement() {
-        // REQ-206 / D-c: CSV業務日は imported_at ではなく settlement_date
-        let (_dir, conn) = setup_test_db();
-        seed_csv_import(
-            &conn,
-            "completed",
-            "2026-08-05",
-            "2026-08-09T10:00:00",
-            "CSV-DATE",
-            false,
-        );
-        let mut settlement_query = inventory_query("csv_import");
-        settlement_query.date_from = Some("2026-08-05".to_string());
-        settlement_query.date_to = Some("2026-08-05".to_string());
-        assert_eq!(
-            list_inventory_records(&conn, &settlement_query)
-                .unwrap()
-                .total_count,
-            1
-        );
-
-        let mut imported_query = inventory_query("csv_import");
-        imported_query.date_from = Some("2026-08-09".to_string());
-        imported_query.date_to = Some("2026-08-09".to_string());
-        assert_eq!(
-            list_inventory_records(&conn, &imported_query)
                 .unwrap()
                 .total_count,
             0
@@ -1780,33 +1433,31 @@ mod tests {
     }
 
     #[test]
-    fn test_list_inventory_records_req206_existing_four_types_unchanged() {
-        // REQ-206: 既存4種は active・明細件数・filter 挙動を維持する
+    fn test_list_inventory_records_req206_department_filter_counts_items() {
+        // REQ-206: 入庫・詰め替え・廃棄は部門と状態で絞れ、明細の件数を返す
         let (_dir, conn) = setup_test_db();
-        seed_existing_four_records(&conn);
+        seed_one_record_each(&conn);
         let mut query = inventory_query("all");
         query.department_id = Some(1);
         query.status = Some("active".to_string());
 
         let result = list_inventory_records(&conn, &query).unwrap();
 
-        assert_eq!(result.total_count, 4);
+        assert_eq!(result.total_count, 3);
         assert!(result.items.iter().all(|row| row.status == "active"));
         assert!(result.items.iter().all(|row| row.item_count == 1));
     }
 
     #[test]
     fn test_list_inventory_records_req206_created_at_col_mapping() {
-        // REQ-206 / 21-io §10.5: 記録日時は CSV=imported_at、棚卸し=started_at
+        // REQ-206 / 21-io §10.5: 記録日時は、棚卸しは started_at、ほかは created_at
         let (_dir, conn) = setup_test_db();
-        let csv_id = seed_csv_import(
-            &conn,
-            "completed",
-            "2026-08-05",
-            "2026-08-09T10:15:00",
-            "CSV-CREATED",
-            false,
-        );
+        seed_one_record_each(&conn);
+        conn.execute(
+            "UPDATE receiving_records SET created_at = '2026-08-09T10:15:00'",
+            [],
+        )
+        .unwrap();
         let stocktake_id = seed_stocktake(
             &conn,
             "completed",
@@ -1814,20 +1465,18 @@ mod tests {
             Some("2026-08-06T18:45:00"),
         );
         let result = list_inventory_records(&conn, &inventory_query("all")).unwrap();
-        let csv = result
-            .items
-            .iter()
-            .find(|row| row.record_type == "csv_import" && row.record_id == csv_id)
-            .unwrap();
-        let stocktake = result
-            .items
-            .iter()
-            .find(|row| row.record_type == "stocktake" && row.record_id == stocktake_id)
-            .unwrap();
-
-        assert_eq!(csv.created_at, "2026-08-09T10:15:00");
-        assert_ne!(csv.created_at, csv.business_date);
+        let row_of = |record_type: &str, id: i64| {
+            result
+                .items
+                .iter()
+                .find(|row| row.record_type == record_type && row.record_id == id)
+                .unwrap()
+        };
+        let receiving = row_of("receiving_record", 1);
+        assert_eq!(receiving.created_at, "2026-08-09T10:15:00");
+        assert_eq!(receiving.business_date, "2026-08-01");
+        let stocktake = row_of("stocktake", stocktake_id);
         assert_eq!(stocktake.created_at, "2026-08-01T08:30:00");
-        assert_ne!(stocktake.created_at, stocktake.business_date);
+        assert_eq!(stocktake.business_date, "2026-08-06");
     }
 }

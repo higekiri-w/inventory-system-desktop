@@ -29,8 +29,6 @@ pub struct DraftNewProduct {
     pub maker_code: String,
     pub supplier_id: Option<i64>,
     pub tax_rate: ProductTaxRate,
-    pub pos_stock_sync: bool,
-    pub plu_target: bool,
     pub editing: bool,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
@@ -461,8 +459,6 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
                         .then(|| p.maker_code.trim().into()),
                     supplier_id: p.supplier_id,
                     tax_rate: p.tax_rate,
-                    pos_stock_sync: p.pos_stock_sync,
-                    plu_target: p.plu_target,
                 });
             }
             _ => return Err(bad("商品の指定に誤りがあります")),

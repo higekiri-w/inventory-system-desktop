@@ -115,11 +115,10 @@ pub(crate) fn validate_business_date(date: &str) -> Result<(), BizError> {
 /// 商品の在庫を変動させる: movement を並びの鍵付きで INSERT し、その商品を記録から求め直す
 ///
 /// 引数の型（借りた transaction）で TX の内側に限る。TX は呼び出し元の create_* が管理する。
-/// 入出庫 4 業務と振替の 5 つだけが呼ぶ（Z004 の確定は movement を書いてから商品ごとに求め直す。31）。`stock_after` は、この呼出しが
+/// 入庫・廃棄・振替の 3 つだけが呼ぶ。`stock_after` は、この呼出しが
 /// INSERT した movement だけに、直後の求め直しの写しの値を書く（同じ要求の同じ商品の明細は途中の値）。
 ///
 /// 31-biz-inventory-service.md §12.2 と「計数の置き場と在庫の求め直しの契約」
-// 並びの鍵の業務日を持つ 8 引数（b1 で settlement_no を外した。31）
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_stock_change(
     conn: &rusqlite::Transaction<'_>,
@@ -147,7 +146,6 @@ pub(crate) fn apply_stock_change(
             reference_id: Some(reference_id),
             note: note.map(|s| s.to_string()),
             business_date: business_date.to_string(),
-            settlement_no: None,
         },
     )?;
 
@@ -175,7 +173,7 @@ mod tests {
 
     #[test]
     fn test_fingerprint_req201_deterministic() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.8: request_fingerprint 正規化仕様 — 同じ入力 → 同じハッシュ
         let h1 = compute_fingerprint("a|b", &["x|1".to_string(), "y|2".to_string()]);
@@ -186,7 +184,7 @@ mod tests {
 
     #[test]
     fn test_fingerprint_req201_sort_order() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.8: request_fingerprint 正規化仕様 — アイテム順序が異なっても同じハッシュ
         let h1 = compute_fingerprint("h", &["b|2".to_string(), "a|1".to_string()]);
@@ -196,7 +194,7 @@ mod tests {
 
     #[test]
     fn test_fingerprint_req201_different_input() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.8: request_fingerprint 正規化仕様 — 異なる入力 → 異なるハッシュ
         let h1 = compute_fingerprint("a|b", &["x|1".to_string()]);
@@ -210,7 +208,7 @@ mod tests {
 
     #[test]
     fn test_normalize_idempotency_key_req201_trims_and_checks_byte_length() {
-        // REQ-201: 共通在庫操作（入庫/手動販売/廃棄/振替で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-203, REQ-204, REQ-210
         let max = "a".repeat(255);
         // 「あ」は 3 byte なので 85 文字で 255 byte
@@ -239,7 +237,7 @@ mod tests {
 
     #[test]
     fn test_check_replay_fingerprint_req201_match_and_conflict() {
-        // REQ-201: 共通在庫操作（入庫/手動販売/廃棄/振替で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-203, REQ-204, REQ-210
         // FUNC-12.8: 指紋が同じなら再送、違えば conflict
         assert!(check_replay_fingerprint("fp-a", "fp-a").is_ok());
@@ -255,7 +253,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_increase() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — 在庫増加: 10 + 5 = 15
         let (_dir, mut conn) = setup_test_db();
@@ -286,7 +284,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_decrease() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — 在庫減少: 10 - 3 = 7
         let (_dir, mut conn) = setup_test_db();
@@ -298,8 +296,8 @@ mod tests {
             "ASC-002",
             "2026-04-01",
             -3,
-            MovementType::SaleManual,
-            ReferenceType::ManualSale,
+            MovementType::Disposal,
+            ReferenceType::DisposalRecord,
             1,
             None,
         )
@@ -311,7 +309,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_negative_warning() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — 在庫マイナス → 警告フラグ true、処理は続行（INV-3）
         let (_dir, mut conn) = setup_test_db();
@@ -342,7 +340,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_product_not_found() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — 存在しない商品 → NotFound
         let (_dir, mut conn) = setup_test_db();
@@ -364,7 +362,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_movement_recorded() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — inventory_movements にレコードが記録されること
         let (_dir, mut conn) = setup_test_db();
@@ -412,7 +410,7 @@ mod tests {
 
     #[test]
     fn test_apply_stock_change_req201_update_returns_false() {
-        // REQ-201: 共通在庫操作（入庫/返品/手動販売/廃棄で使用）
+        // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
         // Covers: REQ-201, REQ-202, REQ-203, REQ-204
         // FUNC-12.2: 共通在庫変動処理 — update_stock_quantity が false を返す場合（race condition のエッジケース）
         // find→update の間に商品が削除された場合を想定
@@ -469,26 +467,13 @@ mod tests {
     fn test_inventory_req201_req204_recompute_matches_previous_stock_and_stock_after() {
         // REQ-201〜REQ-204 / SPEC-STK-CNT-D2・Y4（計数の無い DB では写しと stock_after が「写し + 差分」の列と同じ）/ Matrix E1
         use super::super::disposal::{create_disposal, DisposalCreateRequest, DisposalItemInput};
-        use super::super::manual_sale::{
-            create_manual_sale, ManualSaleCreateRequest, ManualSaleItemInput,
-        };
         use super::super::receiving::{
             create_receiving, ReceivingCreateRequest, ReceivingItemInput,
         };
-        use super::super::returns::{create_return, ReturnCreateRequest, ReturnItemInput};
         use crate::db::disposal_repo::DisposalType;
-        use crate::db::manual_sale_repo::ManualSaleReason;
-        use crate::db::return_repo::{ReturnDirection, ReturnExchangeType};
 
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "E1", 5);
-        // D-148: register_processed=true の返品が movement を作らないのは、Z004 の取込みが在庫を動かす商品
-        // （31 §12.4）の明細だけなので、E1 にその JAN を持たせる
-        conn.execute(
-            "UPDATE products SET jan_code = '4901234567887' WHERE product_code = 'E1'",
-            [],
-        )
-        .unwrap();
         let date = "2026-04-07".to_string();
         create_receiving(
             &mut conn,
@@ -509,22 +494,6 @@ mod tests {
             },
         )
         .unwrap();
-        create_manual_sale(
-            &mut conn,
-            ManualSaleCreateRequest {
-                idempotency_key: "e1-ms".into(),
-                sale_date: date.clone(),
-                reason: ManualSaleReason::PluUnregistered,
-                note: None,
-                items: vec![ManualSaleItemInput {
-                    product_code: "E1".into(),
-                    quantity: 1,
-                    amount: 500,
-                }],
-                confirmation_token: None,
-            },
-        )
-        .unwrap();
         create_disposal(
             &mut conn,
             DisposalCreateRequest {
@@ -540,25 +509,6 @@ mod tests {
             },
         )
         .unwrap();
-        for (key, register_processed) in [("e1-rt", false), ("e1-rt-processed", true)] {
-            create_return(
-                &mut conn,
-                ReturnCreateRequest {
-                    idempotency_key: key.into(),
-                    return_type: ReturnExchangeType::Return,
-                    return_date: date.clone(),
-                    receipt_image_path: None,
-                    note: None,
-                    items: vec![ReturnItemInput {
-                        product_code: "E1".into(),
-                        direction: ReturnDirection::In,
-                        quantity: 1,
-                        register_processed,
-                    }],
-                },
-            )
-            .unwrap();
-        }
         let stock_afters: Vec<i64> = {
             let mut stmt = conn
                 .prepare(
@@ -573,7 +523,7 @@ mod tests {
                 .unwrap();
             rows
         };
-        assert_eq!(stock_afters, vec![7, 10, 9, 8, 9]);
+        assert_eq!(stock_afters, vec![7, 10, 9]);
         assert_eq!(stock_of(&conn, "E1"), 9);
     }
 }

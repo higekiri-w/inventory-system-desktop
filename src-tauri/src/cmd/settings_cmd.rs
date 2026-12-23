@@ -1,15 +1,12 @@
-//! CMD-11 残り: 設定・ログ・バックアップ・画像コマンド群
+//! CMD-11 残り: 設定・ログ・バックアップコマンド群
 //!
 //! docs/function-design/43-cmd-settings-log.md に基づく実装。
 //! 整合性チェック（run_integrity_check, fix_integrity）は integrity_cmd.rs に実装済み。
 
-use crate::biz::{
-    self, AppSetting, BizError, DbConnection, DbError, OperationLog, PaginatedResult,
-};
+use crate::biz::{self, AppSetting, DbConnection, DbError, OperationLog, PaginatedResult};
 use crate::cmd::{AppState, CmdError, CmdErrorKind};
 use crate::mnt::backup;
 use crate::mnt::offsite::{self, OffsiteError};
-use base64::{engine::general_purpose, Engine as _};
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};
 
@@ -54,17 +51,6 @@ pub struct BackupDirChoiceRequest {
     pub selected_path: String,
 }
 
-#[derive(Debug, serde::Deserialize, specta::Type)]
-pub struct SaveImageRequest {
-    pub image_base64: String,
-    pub extension: String,
-}
-
-#[derive(Debug, serde::Serialize, specta::Type)]
-pub struct SaveImageResponse {
-    pub relative_path: String,
-}
-
 // ---------------------------------------------------------------------------
 // ヘルパー
 // ---------------------------------------------------------------------------
@@ -89,7 +75,6 @@ fn validation(message: &str) -> CmdError {
         field: None,
         error_id: None,
         stocktake_recovery: None,
-        related_csv_import_id: None,
         jan_candidates: None,
     }
 }
@@ -538,52 +523,6 @@ pub fn restore_backup(
     }
 }
 
-/// レシート画像を保存する（§43.10）
-#[tauri::command]
-#[specta::specta]
-pub fn save_receipt_image(
-    app_handle: tauri::AppHandle,
-    request: SaveImageRequest,
-) -> Result<SaveImageResponse, CmdError> {
-    save_receipt_image_with_runtime(app_handle, request)
-}
-
-fn save_receipt_image_with_runtime<R: tauri::Runtime>(
-    app_handle: tauri::AppHandle<R>,
-    request: SaveImageRequest,
-) -> Result<SaveImageResponse, CmdError> {
-    // 1. Base64デコード
-    let image_bytes = general_purpose::STANDARD
-        .decode(&request.image_base64)
-        .map_err(|_| CmdError {
-            kind: CmdErrorKind::Validation,
-            message: "画像データが不正です".to_string(),
-            field: None,
-            error_id: None,
-            stocktake_recovery: None,
-            related_csv_import_id: None,
-            jan_candidates: None,
-        })?;
-
-    // 2. app_data_dir 取得
-    let app_data = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| CmdError::internal("アプリデータの保存先を取得できませんでした", e))?;
-
-    // 3. 画像保存
-    let relative_path =
-        biz::inventory_service::save_receipt_image(&app_data, &image_bytes, &request.extension)
-            .map_err(|error| match error {
-                BizError::DatabaseError(detail) => {
-                    CmdError::internal("画像の保存でエラーが発生しました", detail)
-                }
-                other => CmdError::from(other),
-            })?;
-
-    Ok(SaveImageResponse { relative_path })
-}
-
 // ---------------------------------------------------------------------------
 // テスト
 // ---------------------------------------------------------------------------
@@ -596,16 +535,12 @@ mod tests {
     use crate::db::test_support::setup_test_db;
     use crate::mnt;
     use crate::mnt::backup as mnt_backup;
-    use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
 
     fn app_state_for_test(conn: db::DbConnection) -> AppState {
         AppState {
             db: Mutex::new(conn),
-            preview_cache: Mutex::new(HashMap::new()),
-            daily_report_preview_cache: Mutex::new(HashMap::new()),
-            register_sd_scan_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -929,8 +864,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        // 14 個目は関門 21 ①の `instore_issue_wait`（40 §5.3）。控えの確かめ・外の控えは自分の値を足していない
-        assert_eq!(variants, 14);
+        // 控えの確かめ・外の控えは自分の値を足していない（40 §5.3 の一覧の数）
+        assert_eq!(variants, 12);
     }
 
     #[test]
@@ -1061,8 +996,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        // 14 個目は関門 21 ①の `instore_issue_wait`（40 §5.3）。控えの確かめ・外の控えは自分の値を足していない
-        assert_eq!(variants, 14);
+        // 控えの確かめ・外の控えは自分の値を足していない（40 §5.3 の一覧の数）
+        assert_eq!(variants, 12);
     }
 
     #[test]
@@ -1199,57 +1134,6 @@ mod tests {
     }
 
     #[test]
-    fn test_save_receipt_image_req906_cmd11_valid() {
-        // REQ-906 / CMD-11: 実 command が decode 後の画像を BIZ 経由で保存する。
-        let data_dir = tempfile::tempdir().unwrap();
-        let image_data = b"fake-image-data";
-        let encoded = general_purpose::STANDARD.encode(image_data);
-        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
-        context.config_mut().identifier = data_dir.path().to_string_lossy().to_string();
-        let app = tauri::test::mock_builder().build(context).unwrap();
-
-        let response = save_receipt_image_with_runtime(
-            app.handle().clone(),
-            SaveImageRequest {
-                image_base64: encoded,
-                extension: "jpg".to_string(),
-            },
-        )
-        .unwrap();
-
-        assert!(
-            response.relative_path.starts_with("images/receipts/"),
-            "相対パスが正しい形式: {}",
-            response.relative_path
-        );
-        let app_data_dir = app.path().app_data_dir().unwrap();
-        assert!(app_data_dir.starts_with(data_dir.path()));
-        let saved_image = std::fs::read(app_data_dir.join(response.relative_path)).unwrap();
-        assert_eq!(saved_image, image_data);
-    }
-
-    #[test]
-    fn test_save_receipt_image_req906_cmd11_invalid_base64() {
-        // REQ-906 / CMD-11: 実 command の wire decode エラー契約を固定する。
-        let app = tauri::test::mock_builder()
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-
-        let error = save_receipt_image_with_runtime(
-            app.handle().clone(),
-            SaveImageRequest {
-                image_base64: "!!!not-valid-base64!!!".to_string(),
-                extension: "jpg".to_string(),
-            },
-        )
-        .unwrap_err();
-
-        assert_eq!(error.kind, CmdErrorKind::Validation);
-        assert_eq!(error.message, "画像データが不正です");
-        assert_eq!(error.field, None);
-    }
-
-    #[test]
     fn test_restore_backup_req905_notfound_to_cmderror() {
         // REQ-905: 設定管理（設定CRUD/エラー変換）
         // Task: CMD-11
@@ -1300,49 +1184,6 @@ mod tests {
             .query_row("SELECT name FROM suppliers LIMIT 1", [], |row| row.get(0))
             .unwrap();
         assert_eq!(name, "復元テスト", "元のデータがアクセス可能であるべき");
-    }
-
-    #[test]
-    fn test_save_receipt_image_req906_cmd11_invalid_extension_to_validation() {
-        // REQ-906 / SPEC-CMD11-D3: 実 command が BIZ の validation triple を保持する。
-        let app = tauri::test::mock_builder()
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-        let encoded = general_purpose::STANDARD.encode(b"fake-image");
-
-        let cmd_err = save_receipt_image_with_runtime(
-            app.handle().clone(),
-            SaveImageRequest {
-                image_base64: encoded,
-                extension: "bmp".to_string(),
-            },
-        )
-        .unwrap_err();
-
-        assert_eq!(cmd_err.kind, CmdErrorKind::Validation);
-        assert_eq!(
-            cmd_err.message,
-            "不正な画像拡張子: bmp（許可: jpg, jpeg, png, gif, webp）"
-        );
-        assert_eq!(
-            cmd_err.field.as_deref(),
-            Some("extension"),
-            "field が extension"
-        );
-    }
-
-    #[test]
-    fn test_save_receipt_image_req906_command_wrapper_delegates_to_runtime_core() {
-        // REQ-906 / SPEC-CMD11-D5 (iii): MockRuntime で直接型付けできない Wry command の
-        // production wrapper が、テスト対象の runtime-generic core へ委譲する配線を固定する。
-        let source = include_str!("settings_cmd.rs");
-        let wrapper = source
-            .split("pub fn save_receipt_image(")
-            .nth(1)
-            .and_then(|rest| rest.split("fn save_receipt_image_with_runtime").next())
-            .expect("save_receipt_image command wrapper must exist");
-
-        assert!(wrapper.contains("save_receipt_image_with_runtime(app_handle, request)"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! 在庫ドメイン共通型・関数
 //!
 //! ListQuery, validate_and_offset と、記録の取消の列（D-163）の読み書きを提供する。
-//! 入庫・返品・手動販売・廃棄・振替の各リポジトリと BIZ の取消から参照される。
+//! 入庫・廃棄・振替の各リポジトリと BIZ の取消から参照される。
 
 use super::{DbConnection, DbError};
 
@@ -44,7 +44,7 @@ pub fn validate_and_offset(query: &ListQuery) -> Result<(i64, i64), DbError> {
 
 /// 記録の取消の列（`canceled_at`・`cancel_reason`）を読む。記録が無ければ `DbError::NotFound`
 ///
-/// `table` は取消の列を持つ 5 つの header の表名（`receiving_records`・`return_records`・`manual_sales`・
+/// `table` は取消の列を持つ 5 つの header の表名（`receiving_records`・
 /// `disposal_records`・`transfer_records`）で、呼ぶ側の literal だけを渡す（入力から作らない）。
 ///
 /// 21-io-inventory-repo.md §10.5b

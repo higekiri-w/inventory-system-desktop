@@ -38,8 +38,6 @@ fn save(id: &str) -> DraftSave {
                         maker_code: String::new(),
                         supplier_id: None,
                         tax_rate: ProductTaxRate::Rate10,
-                        pos_stock_sync: true,
-                        plu_target: true,
                         editing: false,
                     }),
                 })
@@ -498,74 +496,59 @@ fn test_draft_req201_req209_metres_and_cost_are_exact_only_on_commit() {
 }
 
 #[test]
-fn test_draft_req101_req201_issue_wait_or_exhaustion_only_blocks_new_numbers() {
-    for waiting in [true, false] {
-        let (_dir, mut db) = setup_test_db();
-        create_test_product(&db, "R", 0);
-        start_stocktake(&mut db).unwrap();
-        let mut form = existing_save();
-        let mut new = save("A").input.rows;
-        new[1].row_id = "new-blue".into();
-        if waiting {
-            system_repo::upsert_setting(&db, instore_code_repo::ISSUE_WAIT_KEY, "1").unwrap();
-        } else {
-            // 赤に最後の番号を割り当てた後、青で使い切りになる。
-            db.execute(
-                "UPDATE instore_code_sequence SET next_group_no=?1",
-                [instore_code_repo::MAX_GROUP_NO],
-            )
-            .unwrap();
-        }
-        for line in &mut new {
-            if waiting && line.row_id == "赤" {
-                continue; // 発番待ちでも単独の元JANは使える。青だけが発番対象。
-            }
-            let product = line.new_product.as_mut().unwrap();
-            product.jan_code.clear();
-            product.no_jan = true;
-        }
-        form.input.rows.extend(new);
-        save_receiving_draft(&mut db, form.clone()).unwrap();
-        let before = receipt_state(&db);
-        let error = commit_receiving_draft(&mut db, existing_request()).unwrap_err();
-        let message = match &error {
-            BizError::InstoreIssueWait(message) if waiting => message,
-            BizError::ValidationFailedAt { message, .. } if !waiting => {
-                assert!(message.contains("使い切った"), "{message}");
-                message
-            }
-            _ => panic!("{error:?}"),
-        };
-        assert!(message.contains("新商品2行目「青」"), "{message}");
-        assert_eq!(receipt_state(&db), before);
-        let saved = get_receiving_draft(&db, "A").unwrap();
-        assert_eq!((saved.state.as_str(), saved.revision), ("editing", 3));
-        assert!(saved.result.is_none());
-        assert_eq!(encode(&saved.input).unwrap(), encode(&form.input).unwrap());
-        assert!(commit_receiving_draft(&mut db, existing_request()).is_err());
-
-        // 失敗で最後の番号も戻っている。残りが無い状態で既存品だけの入庫を試す。
-        if !waiting {
-            db.execute(
-                "UPDATE instore_code_sequence SET next_group_no=?1",
-                [instore_code_repo::MAX_GROUP_NO + 1],
-            )
-            .unwrap();
-        }
-        let mut other = existing_save();
-        other.draft_id = "B".into();
-        let mut req = existing_request();
-        req.draft_id = other.draft_id.clone();
-        req.idempotency_key = "receipt-2".into();
-        save_receiving_draft(&mut db, other).unwrap();
-        assert!(
-            commit_receiving_draft(&mut db, req)
-                .unwrap()
-                .receipt
-                .created
-        );
-        assert_eq!(stock_of(&db, "R"), 3);
+fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
+    let (_dir, mut db) = setup_test_db();
+    create_test_product(&db, "R", 0);
+    start_stocktake(&mut db).unwrap();
+    let mut form = existing_save();
+    let mut new = save("A").input.rows;
+    new[1].row_id = "new-blue".into();
+    // 赤に最後の番号を割り当てた後、青で使い切りになる。
+    db.execute(
+        "UPDATE instore_code_sequence SET next_group_no=?1",
+        [instore_code_repo::MAX_GROUP_NO],
+    )
+    .unwrap();
+    for line in &mut new {
+        let product = line.new_product.as_mut().unwrap();
+        product.jan_code.clear();
+        product.no_jan = true;
     }
+    form.input.rows.extend(new);
+    save_receiving_draft(&mut db, form.clone()).unwrap();
+    let before = receipt_state(&db);
+    let error = commit_receiving_draft(&mut db, existing_request()).unwrap_err();
+    let BizError::ValidationFailedAt { message, .. } = &error else {
+        panic!("{error:?}")
+    };
+    assert!(message.contains("使い切った"), "{message}");
+    assert!(message.contains("新商品2行目「青」"), "{message}");
+    assert_eq!(receipt_state(&db), before);
+    let saved = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!((saved.state.as_str(), saved.revision), ("editing", 3));
+    assert!(saved.result.is_none());
+    assert_eq!(encode(&saved.input).unwrap(), encode(&form.input).unwrap());
+    assert!(commit_receiving_draft(&mut db, existing_request()).is_err());
+
+    // 失敗で最後の番号も戻っている。残りが無い状態で既存品だけの入庫を試す。
+    db.execute(
+        "UPDATE instore_code_sequence SET next_group_no=?1",
+        [instore_code_repo::MAX_GROUP_NO + 1],
+    )
+    .unwrap();
+    let mut other = existing_save();
+    other.draft_id = "B".into();
+    let mut req = existing_request();
+    req.draft_id = other.draft_id.clone();
+    req.idempotency_key = "receipt-2".into();
+    save_receiving_draft(&mut db, other).unwrap();
+    assert!(
+        commit_receiving_draft(&mut db, req)
+            .unwrap()
+            .receipt
+            .created
+    );
+    assert_eq!(stock_of(&db, "R"), 3);
 }
 
 #[test]
