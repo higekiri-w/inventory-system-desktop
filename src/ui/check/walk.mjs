@@ -37,7 +37,16 @@ const WORDS = [
 ];
 WORDS.push("2900000000004", "2900000000999", "ない商品", "丸");
 const seen = (e) => !e.closest("[hidden]") && !e.disabled;
-const nav = (n) => [...d.querySelectorAll("nav button")].find((b) => b.textContent === n).click();
+/** 本物の browser と同じく、押し始めを止められなければ焦点が移り、その後に click が届く */
+function push(e) {
+  const down = new w.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  if (e.dispatchEvent(down)) {
+    if (e.tagName === "BUTTON") e.focus();
+    else d.activeElement?.blur();
+  }
+  if (e.isConnected && seen(e)) e.click();
+}
+const nav = (n) => push([...d.querySelectorAll("nav button")].find((b) => b.textContent === n));
 const press = (e, key, isComposing = false) =>
   e.dispatchEvent(
     new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing }),
@@ -84,13 +93,7 @@ for (let k = 0; k < Number(process.env.STEPS); k++) {
     e.value = e.options[rnd(e.options.length)].value;
     e.dispatchEvent(new w.Event("change", { bubbles: true }));
   } else {
-    // 本物の browser と同じく、押し始めを止められなければ焦点が移り、その後に click が届く
-    const down = new w.MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    if (e.dispatchEvent(down)) {
-      if (e.tagName === "BUTTON") e.focus();
-      else d.activeElement?.blur();
-    }
-    if (e.isConnected && seen(e)) e.click();
+    push(e);
   }
 }
 assert.deepEqual(errors, []);

@@ -34,6 +34,7 @@ async function same(script: string, seed = 0) {
   if (at >= 0) {
     const [x, y] = await both(at);
     expect(JSON.parse(y[at] ?? "null")).toEqual(JSON.parse(x[at]));
+    throw new Error(`${String(at)} 番目の操作で違った。流し直すと同じになる（時々起きる違い）`);
   }
   expect(b.length).toBe(a.length);
 }
@@ -57,15 +58,23 @@ describe("下絵 45 と同じに動く", () => {
   it.concurrent.each(checks)("検査 19 本を直さずに流し、操作のたびに同じ: %s", async (f) => {
     await same(path.join(here, "mock/checks", f));
   });
+  it.concurrent("19 本と乱数が通らない操作のたびに同じ", async () => {
+    await same(path.join(here, "steps.mjs"));
+  });
   it.concurrent.each(seeds)("乱数の操作のたびに同じ: 種 %i", async (seed) => {
     await same(path.join(here, "walk.mjs"), seed);
   });
 });
 
 it("CSS は、足した所を除いて下絵のまま", () => {
-  const css = /<style>([\s\S]*)<\/style>/.exec(fs.readFileSync(mock, "utf8"))?.[1];
-  const ours = fs.readFileSync(path.join(here, "../next.css"), "utf8");
-  expect(ours.split("  /* ここから下だけが、下絵に足したもの */")[0]).toBe(css);
+  // 置いてある next.css でなく、入口から実際に取り込まれたものを見る
+  const page = fs.readFileSync(app, "utf8").split("<script>")[0];
+  const css = (html: string) => /<style>([\s\S]*)<\/style>/.exec(html)?.[1] ?? "";
+  const [ours, added] = css(page).split("  /* ここから下だけが、下絵に足したもの */");
+  expect(ours).toBe(css(fs.readFileSync(mock, "utf8").split("<script>")[0]));
+  const rules = added.replace(/\/\*.*?\*\//gs, "").match(/[^{}]+(?=\{)/g) ?? [];
+  expect(rules.map((x) => x.trim())).toEqual(["#root", "body::after"]);
+  expect(page.match(/<style|<link/g)).toHaveLength(1);
 });
 
 it("画面が見本のデータの間は、入口から読む code のどこからも command を呼ばない", () => {
@@ -82,6 +91,17 @@ it("画面が見本のデータの間は、入口から読む code のどこか�
     .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
     .filter((f) => calls(fs.readFileSync(path.join(src, f), "utf8")));
   expect(used).toEqual([]);
+});
+
+it("全部の組をつなぐまで、配布の build は止まる", async () => {
+  const out = path.join(tmp, "dist");
+  const vite = path.join(root, "node_modules/vite/bin/vite.js");
+  await expect(
+    run("node", [vite, "build", "--outDir", out], {
+      cwd: root,
+      env: { ...process.env, TAURI_ENV_PLATFORM: "windows" },
+    }),
+  ).rejects.toThrow("店に配る版は作れません");
 });
 
 it("別の組の欄へ値を入れる・中身を作り直す所が無い", () => {

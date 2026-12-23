@@ -23,13 +23,11 @@ globalThis.Date = class extends RealDate {
 };
 
 const attrs = (e) =>
-  [...e.attributes]
-    .map(({ name, value }) => {
-      if (name === "class") return [name, value.trim().split(/\s+/).join(" ")];
-      if (name === "style") return [name, value.replace(/[\s;]/g, "")];
-      return [name, value];
-    })
-    .filter(([name, value]) => name !== "class" || value);
+  [...e.attributes].map(({ name, value }) => {
+    if (name === "class") return [name, value.trim().split(/\s+/).join(" ")];
+    if (name === "style") return [name, value.replace(/[\s;]/g, "")];
+    return [name, value];
+  });
 const tag = (e, a) =>
   `<${e.tagName.toLowerCase()}${a
     .sort((p, q) => (p[0] < q[0] ? -1 : 1))
@@ -118,9 +116,37 @@ focusable.focus = function (...a) {
   }
   focus.apply(this, a);
 };
+// happy-dom は、class の無い要素から class を外しても class="" を付ける。本物の browser は付けない
+const tokens = Object.getPrototypeOf(new Window().document.body.classList);
+const drop = tokens.remove;
+tokens.remove = function (...a) {
+  if (this.value) drop.apply(this, a);
+};
+// 印刷と読み直しは、画面に跡が残らないので、頼んだことを記録する
+Object.defineProperty(Window.prototype, "print", {
+  configurable: true,
+  get() {
+    const f = this.printBy;
+    return f && ((...a) => (calls.push("print"), f.apply(this, a)));
+  },
+  set(f) {
+    this.printBy = f;
+  },
+});
+Object.getPrototypeOf(new Window().location).reload = () => {
+  calls.push("reload"); // 実際には読み直さない
+};
+// 画面の処理の中の例外は、happy-dom が window の error にする。1 つでもあれば、どの検査も落とす
+const errors = [];
+process.on("exit", () => {
+  if (!errors.length) return;
+  console.error("画面の処理で例外:", ...errors);
+  process.exitCode = 1;
+});
 const target = owner("dispatchEvent");
 const dispatch = target.dispatchEvent;
 target.dispatchEvent = function (e) {
+  if (e.type === "error" && this.document) errors.push(e.error ?? e.message);
   depth++;
   try {
     return dispatch.call(this, e);

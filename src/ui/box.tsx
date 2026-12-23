@@ -54,7 +54,8 @@ const result = () => S.result; // 在庫に入れた直後だけ、右に結果�
 let last = "";
 let edit = ""; // 右で打っている欄（伝票の数か原価）
 let hitsFor: string | null = null; // 探している言葉
-let bad: { box: string; text: string } | null = null; // 右の欄のエラー
+/** 右の欄のエラー。打ち直して消えた後は、描き直すまで空の text で残る */
+let bad: { box: string; text: string } | null = null;
 let tooMany: number | null = null; // 数が大きすぎる行
 
 const rowsView = view();
@@ -127,8 +128,8 @@ function Entry({
   unit?: string;
   children: (cls: string | undefined) => ReactNode;
 }) {
-  const ng = bad?.box === box ? bad.text : null;
-  const field = children(ng ? "bad" : undefined);
+  const ng = bad?.box === box ? bad.text : undefined;
+  const field = children(ng && "bad");
   const err = ng && <Err>{ng}</Err>;
   return label ? (
     <>
@@ -254,7 +255,7 @@ function Asks({ l }: { l: Line }) {
                 ["今回の原価", `${i.cost}円`],
               ]}
             />
-            <Btn act="keep">{i.price}円のまま売る</Btn>
+            <Btn act="keep">{`${i.price}円のまま売る`}</Btn>
             <Btn act="change">売価を変える</Btn>
             {i.cost < l.oldCost && <Btn act="once">今回だけ安い</Btn>}
           </Ask>
@@ -434,8 +435,8 @@ function ng(box: string, text: string) {
   paneBox(box).focus();
 }
 function paneInput(e: ReactInputEvent) {
-  if (bad) {
-    bad = null;
+  if (bad?.text) {
+    bad.text = "";
     paneView.patch();
   }
   const b = e.target as HTMLInputElement;
@@ -514,7 +515,7 @@ function paneClick(e: MouseEvent) {
     saveItem(i, { once: { cost: l.oldCost, day: dv().day, l } });
   } else if (act === "keep" || act === "change") saveLine(l, { priceChoice: act });
   else if (act === "reprice") {
-    if (l.priceChoice === "change" && !l.tagged) saveItem(i, { price: i.reg ?? null });
+    if (l.priceChoice === "change" && !l.tagged) saveItem(i, { price: i.reg });
     if (l.priceChoice === "once") saveItem(i, { once: null });
     saveLine(l, { priceChoice: null, tagged: false });
   } else if (act === "tag") {
@@ -548,9 +549,12 @@ const bword = (l: Line) => {
 /** 届いた数の欄。中身は打った人のもので、行を作り直すまで入れ直さない */
 function Arrived({ l }: { l: Line }) {
   const [first] = useState(l.arrived ?? "");
+  const blank = l.arrived === null;
+  const [marked, setMarked] = useState(blank); // 一度付けた印を外した欄には、下絵と同じく空の class が残る
+  if (blank && !marked) setMarked(true);
   return (
     <input
-      className={l.arrived === null ? "blank" : undefined}
+      className={blank ? "blank" : marked ? "" : undefined}
       inputMode="numeric"
       autoComplete="off"
       readOnly={!!dv().old}
