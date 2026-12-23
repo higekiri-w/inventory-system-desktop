@@ -282,6 +282,7 @@ fn test_request_enum_invalid_literals_are_rejected_req202_req203_req204_req303_r
     rejects!(SalesMode);
     rejects!(MovementType);
     rejects!(TransferDirection);
+    rejects!(StockHistoryGroup);
 
     #[derive(serde::Deserialize)]
     struct Query {

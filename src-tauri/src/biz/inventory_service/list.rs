@@ -24,6 +24,9 @@ use crate::db::{DbConnection, DbError, PaginatedResult};
 /// per_page の上限
 const MAX_PER_PAGE: u32 = 200;
 
+/// 在庫の履歴の検索語の長さの上限（44 §23.8 list_stock_history）。商品コードの上限と同じく UTF-16 code unit で数える
+const HISTORY_KEYWORD_MAX_LEN: usize = 100;
+
 /// ページパラメータのバリデーション
 fn validate_page_params(query: &ListQuery) -> Result<(), BizError> {
     if query.page < 1 || query.per_page < 1 || query.per_page > MAX_PER_PAGE {
@@ -334,15 +337,17 @@ pub fn list_stock_history(
     conn: &DbConnection,
     query: &StockHistoryQuery,
 ) -> Result<PaginatedResult<StockHistoryRow>, BizError> {
+    let keyword = query.keyword.as_deref().unwrap_or_default();
+    // 語ごとに SQL の条件を足すので、長すぎる検索語は DB の式の深さの上限を超える
+    if keyword.encode_utf16().count() > HISTORY_KEYWORD_MAX_LEN {
+        return Err(BizError::ValidationFailed(format!(
+            "検索語は{HISTORY_KEYWORD_MAX_LEN}文字以内で入力してください"
+        )));
+    }
     let filter = HistoryFilter {
         product_code: query.product_code.as_deref(),
         movement_type: None,
-        words: query
-            .keyword
-            .as_deref()
-            .unwrap_or_default()
-            .split_whitespace()
-            .collect(),
+        words: keyword.split_whitespace().collect(),
         date_from: query.date_from.as_deref(),
         date_to: query.date_to.as_deref(),
     };
@@ -1406,7 +1411,7 @@ mod tests {
         }
     }
 
-    // ===== 全商品の在庫の履歴（44 §23.8。Plan Packet 2026-12-23-stock-history の T1〜T8） =====
+    // ===== 全商品の在庫の履歴（44 §23.8。Plan Packet 2026-12-23-stock-history の T1〜T8・T10） =====
 
     /// 期間の始まりだけの条件（商品・検索語・分類なし）
     fn stock_history_query() -> StockHistoryQuery {
@@ -1732,6 +1737,42 @@ mod tests {
             .unwrap();
             assert_eq!(row_ids(&result.items), expected, "{keyword}");
             assert_eq!(result.total_count as usize, expected.len(), "{keyword}");
+        }
+    }
+
+    #[test]
+    fn test_list_stock_history_req303_keyword_length_limit() {
+        // REQ-303（T10）: 検索語は UTF-16 の数え方で 100 字まで。超えたら DB を読まずに ValidationFailed
+        let conn = setup_db();
+        let red = seed_named_movement(&conn, "SH-9A", "赤");
+        let kanji = seed_named_movement(&conn, "SH-9B", &"𠮷".repeat(50));
+        let search = |keyword: String| {
+            list_stock_history(
+                &conn,
+                &StockHistoryQuery {
+                    keyword: Some(keyword),
+                    date_from: None,
+                    ..stock_history_query()
+                },
+            )
+        };
+
+        // 100 字ちょうど。1 つ目は語の数がいちばん多い形、2 つ目は 1 字を 2 つに数える字
+        for (keyword, expected) in [("赤 ".repeat(50), red), ("𠮷".repeat(50), kanji)] {
+            let result = search(keyword).unwrap();
+            assert_eq!(row_ids(&result.items), vec![("m", expected)]);
+        }
+        for keyword in [
+            format!("{}赤", "赤 ".repeat(50)),
+            format!("{}あ", "𠮷".repeat(50)),
+            "赤 ".repeat(1000),
+        ] {
+            let result = search(keyword);
+            assert!(
+                matches!(&result, Err(BizError::ValidationFailed(message))
+                    if message == "検索語は100文字以内で入力してください"),
+                "{result:?}"
+            );
         }
     }
 

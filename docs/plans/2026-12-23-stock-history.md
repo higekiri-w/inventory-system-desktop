@@ -41,7 +41,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ### 正本
 
-- [44](../function-design/44-cmd-inventory.md) §23.8・§23.9・§23.10・§23.13: `list_stock_history` の入力・出力・分類の表・検査と、2 つの読取りが受ける条件。
+- [44](../function-design/44-cmd-inventory.md) §23.3・§23.8・§23.9・§23.10・§23.13: `list_stock_history` の入力・出力・分類の表・検査と、2 つの読取りが受ける条件。
 - [21](../function-design/21-io-inventory-repo.md) の `list_history_movements`・`list_history_counts`、[20](../function-design/20-io-product-repo.md) §2.3 の検索の条件の共有。
 - `docs/architecture/cmd-task-specs.md` の CMD-06。
 - `docs/spec/requirements.md` の REQ-303（全商品でも見られること）と、`docs/spec/requirements-coverage.md`（全商品は読取りまでなので `partial`）。
@@ -66,7 +66,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - AC4 全ページを足すと、行の抜けも重なりも無い。`total_count` は計数を含む総数で、範囲の外のページでは行が無くても総数を返す（`test_list_stock_history_req303_pages_cover_every_row_once`）。
 - AC5 期間は始まりと終わりの日を含む（`test_list_stock_history_req303_date_range_includes_both_ends`）。
 - AC6 取り消した記録の動きは出ない（`test_list_stock_history_req208_hides_voided_movements`）。
-- AC7 不正な日付とページ、商品も検索語も期間の始まりも無い要求は `ValidationFailed` になる（`test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query`）。
+- AC7 不正な日付とページ、100 字（UTF-16 の数え方）を超える検索語、商品も検索語も期間の始まりも無い要求は `ValidationFailed` になる。知らない分類の名も受けない（`test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query`・`test_list_stock_history_req303_keyword_length_limit`・`test_request_enum_invalid_literals_are_rejected_req202_req203_req204_req303_req401_req502`）。
 - AC8 今ある画面は変わらない。`list_movements` と `search_products` の Rust の test は、1 行も直さずに通る。`src/` で main と違うのは `src/lib/bindings.ts` だけで、差分は追加だけになる。
 - AC9 `cargo test`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`、`npm test`、`cargo run --bin generate_traceability -- --check`、`bash scripts/doc-consistency-check.sh` が通る。
 
@@ -84,8 +84,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| REQ-303 | 44 §23.8〜§23.10 | `list.rs`、`inventory_cmd.rs`、`lib.rs` | T1・T5・T7・T8 | 画面は非対象 |
-| 分類・D-061 | 44 §23.8 の表 | `list.rs`、`finite_enum_contract_tests.rs` | T2・T9 | — |
+| REQ-303・SPEC-UNIT-D11（単位の型） | 44 §23.3・§23.8〜§23.10、10 | `list.rs`、`inventory_cmd.rs`、`lib.rs`、`bindings.ts` | T1・T5・T7・T8・T10、`bindings.ts` の生成の差分の検査 | 画面は非対象 |
+| 分類・D-061・D-064 | 44 §23.8 の表 | `list.rs`、`finite_enum_contract_tests.rs` | T2・T9 | — |
 | ADR SPEC-STK-CNT-D1（並びの鍵） | 44 §23.8 | `list.rs`（規則は変えない） | T1、既存 `test_list_movements_req303_req205_orders_counts_and_movements_by_ledger_key` | — |
 | INV-1（取込みの数の符号） | [tracking](../db-design/tracking-system-tables.md) の `sale_auto` | `list.rs` | T2 | — |
 | ADR D9（登録したときの数の印） | 44 §23.8 | `INITIAL_STOCK_SQL`（変えない） | T2 | — |
@@ -108,6 +108,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | T6 AC6 | 取り消した記録が出る | Rust | `test_list_stock_history_req208_hides_voided_movements` | `is_voided` の条件を外す |
 | T7 AC7 | 不正な日付とページ、全商品・全期間を受ける | Rust | `test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query` | 検査を `list_movements` の側にだけ残す、空白だけの検索語を語と数える |
 | T8 AC5 | 期間の端の日が抜ける | Rust | `test_list_stock_history_req303_date_range_includes_both_ends` | 終わりの日の比べ方を `<` にする |
-| T9 D-061 | wire の値がずれる | Rust | `test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502` に `StockHistoryGroup` を足す | 値を 1 つ改名する |
+| T9 D-061・D-064 | wire の値がずれる、知らない分類の名を受ける | Rust | `test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502` と `test_request_enum_invalid_literals_are_rejected_req202_req203_req204_req303_req401_req502` に `StockHistoryGroup` を足す | 値を 1 つ改名する、`Sold` に別名 `invalid` を付ける |
+| T10 AC7 | 長い検索語を DB の障害として返す | Rust | `test_list_stock_history_req303_keyword_length_limit` | 長さの検査を外す、文字の数で数える、上限を 1 ずらす |
 
-red を見る注入は T2・T3・T5・T6・T8 で行う。T2 には、変動の 7 つの種別、在庫が増えた `sale_auto`、登録したときの数、棚卸しの明細を持つ計数と持たない計数を 1 件ずつ入れる。種類と ID ごとに期待する分類を書き、全部を読んだ結果と、分類で絞った結果の両方を照らす。
+red を見る注入は T2・T3・T5・T6・T8・T9・T10 で行う。T2 には、変動の 7 つの種別、在庫が増えた `sale_auto`、登録したときの数、棚卸しの明細を持つ計数と持たない計数を 1 件ずつ入れる。種類と ID ごとに期待する分類を書き、全部を読んだ結果と、分類で絞った結果の両方を照らす。
