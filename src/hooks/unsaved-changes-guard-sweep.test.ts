@@ -81,8 +81,6 @@ const EXCLUDED_PAGES = [
   { component: "PriceRevisionPage", path: "src/features/products/PriceRevisionPage.tsx" },
   { component: "ProductImportPage", path: "src/features/products/ProductImportPage.tsx" },
   { component: "ProductListPage", path: "src/features/products/ProductListPage.tsx" },
-  // 検索欄だけで、保存する入力を持たない
-  { component: "StockHistoryPage", path: "src/features/stock-history/StockHistoryPage.tsx" },
   { component: "StockInquiryPage", path: "src/features/stock-inquiry/StockInquiryPage.tsx" },
   {
     component: "StockMovementsPage",

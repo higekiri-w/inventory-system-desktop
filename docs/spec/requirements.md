@@ -25,14 +25,14 @@
 | REQ-203 | CSV取込みで記録されない販売出庫を手動で記録できること | UI-04, BIZ-02 | 要求仕様書 v2.1 | required |
 | REQ-204 | 廃棄・破損による出庫を記録できること | UI-05, BIZ-02 | 要求仕様書 v2.1 | required |
 | REQ-205 | 棚卸しによる在庫数の補正ができること | UI-10, BIZ-06 | 要求仕様書 v2.1 | required |
-| REQ-206 | 入出庫系の業務記録を後から一覧・詳細で追跡できること | UI-02b, UI-03b, UI-04b, UI-05b, UI-06d, UI-07b, UI-10b | Design Phase 補足 2026-06-27 | required |
-| REQ-207 | 在庫変動履歴から元業務記録へ相互参照できること | UI-06c, UI-06d, BIZ-02 | Design Phase 補足 2026-06-27 | required |
+| REQ-206 | 入出庫系の業務記録を後から一覧・詳細で追跡できること | UI-02b, UI-03b, UI-04b, UI-05b, UI-07b, UI-10b | Design Phase 補足 2026-06-27 | required |
+| REQ-207 | 在庫変動履歴から元業務記録へ相互参照できること | UI-06c, BIZ-02 | Design Phase 補足 2026-06-27 | required |
 | REQ-208 | 入出庫系の業務記録を物理削除せず取消・訂正できること | UI-02b, UI-03b, UI-04b, UI-05b, UI-16b, BIZ-02 | Design Phase 補足 2026-06-27 | required |
 | REQ-209 | 仕入入庫の明細原価が商品マスタの原価と異なる場合に検知し、マスタ原価の更新を提案できること | UI-02, BIZ-02 | Design Phase 補足 2026-08-22 | required |
 | REQ-210 | 仕入れた品を別の商品に詰め替え・切り分けた在庫の動きを記録できること | UI-16, UI-16b, BIZ-02 | Design Phase 補足 2026-10-27（D-143） | required |
 | REQ-301 | 商品別の在庫数を照会できること | UI-00, UI-06a | 要求仕様書 v2.1 | required |
 | REQ-302 | 在庫切れ・在庫少の商品を一覧表示できること | UI-00, UI-06b | 要求仕様書 v2.1 | required |
-| REQ-303 | 在庫変動履歴を、商品ごとにも全商品でも時系列で参照できること | UI-06c, UI-06d, BIZ-02 | 要求仕様書 v2.1 | required |
+| REQ-303 | 在庫変動履歴を、商品ごとにも全商品でも時系列で参照できること | UI-06c, BIZ-02 | 要求仕様書 v2.1 | required |
 | REQ-401 | 旧レジの売上データの取込み（日報は Z001/Z002/Z005、商品別は Z004） | UI-07, IO-07, BIZ-08, CMD-12, BIZ-03 | 要求仕様書 v2.1 + D-022 + D-025 | required |
 | REQ-402 | 商品マスタからPLU登録用データを生成し、永続 memory No. でレジに書き出せること | UI-08, BIZ-04 | 要求仕様書 v2.1 + D-072 | required |
 | REQ-403 | POS CSVの部門別集計とシステムの売上記録を突合し、整合性を検証できること | 未割当（UI-13/REQ-904とは別） | owner 保管原典 | deferred |

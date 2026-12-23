@@ -2459,7 +2459,7 @@ export type StockDetail = {
 	last_sale_date: string | null,
 };
 
-// 「何があったか」の分類（81 の UI-06d-D2）。どの行もちょうど 1 つに入る
+// 「何があったか」の分類（44 §23.8 list_stock_history の表）。どの行もちょうど 1 つに入る
 export type StockHistoryGroup = "sold" | "received" | "returned" | "disposed" | "transferred" | "adjusted" | "stocktaken" | "registered";
 
 // 在庫変動の履歴の 1 行（44 の D-118 の節）。`kind` が `movement` なら `movement` だけ、`count` なら `count` だけが値

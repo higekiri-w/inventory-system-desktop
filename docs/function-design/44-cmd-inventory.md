@@ -996,7 +996,7 @@ struct MovementSourceLink {
 
 **設計判断 — is_voided=0 の暗黙フィルタ**: IO層の movement の読取りで `WHERE is_voided = 0` を常に付与する。ロールバック済みの変動は在庫照会画面に表示しない。
 
-**全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない（[81](81-ui-stock-history.md) UI-06d-D1）。
+**全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない。`MovementQuery` の商品コードを任意にすると、渡し忘れが全商品の結果に化けるからだ。
 
 **設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの明細を参照しない計数は `source=None`。
 
@@ -1071,7 +1071,7 @@ struct MovementSourceLink {
 
 #### list_stock_history
 
-**関数要求**: 全商品の在庫の動き（movement と計数）を、商品・検索語・業務日・分類で絞り、新しい順にページング取得する。画面は [81](81-ui-stock-history.md)
+**関数要求**: 全商品の在庫の動き（movement と計数）を、商品・検索語・業務日・分類で絞り、新しい順にページング取得する。見る画面はまだ無い
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -1106,10 +1106,24 @@ struct StockHistoryRow {
 }
 ```
 
-- 分類: `group` は BIZ が行ごとに 1 つ決め、絞り込みも同じ値で行う。どの行がどの分類に入るかは [81 §81.2](81-ui-stock-history.md) の表。
+- 分類: `group` は BIZ が下の表で行ごとに 1 つ決め、絞り込みも同じ値で行う。DB の値から画面が決めると、絞り込みと表示で規則が 2 つになるからだ。取込みの変動は売上から返品を引いた数なので、返品のほうが多いと在庫が増える。これを `sold` に入れると、売れたのに増えたように見えるため、`returned` に入れる。
+
+| `group` | 何があったか | 入る行 |
+|---|---|---|
+| `sold` | 売れた | `sale_auto` のうち在庫が増えていない行と、`sale_manual` |
+| `received` | 仕入れた | `receiving` のうち、登録したときの数でない行 |
+| `returned` | 返品・交換 | `return` と、`sale_auto` のうち在庫が増えた行 |
+| `disposed` | 廃棄・破損 | `disposal` |
+| `transferred` | 詰め替え・切り分け | `transfer`（いくつかの商品を 1 つに詰めた記録も入る。台帳 TD-686） |
+| `adjusted` | 数を直した | 棚卸しの明細を持たない計数 |
+| `stocktaken` | 棚卸し | 棚卸しの明細を持つ計数と、`stocktake` の変動（数えていない商品をまとめて 0 にした記録も入る） |
+| `registered` | 登録したときの数 | 元の記録が無い `receiving`（`INITIAL_STOCK_SQL`） |
+
 - 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。
 - 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
 - 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
+- 前の在庫は返さない。数えた日より前の日付で後から入れた仕入れは在庫に足されないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）、`stock_after − quantity` は実際に無かった数になることがある。
+- 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。日付だけの index は無く、店の PC での速さは未実測。遅ければ index を別の PR で足す。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）

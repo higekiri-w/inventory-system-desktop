@@ -51,7 +51,7 @@ flowchart LR
   MAIN --> PRICE[一括価格改定]
   MAIN --> DAY[日次売上]
   MAIN --> TAKE[棚卸し]
-  MAIN --> HISTORY[在庫の履歴]
+  MAIN --> RECORDS[入出庫履歴]
   MAIN --> SUPPLIERS[取引先管理]
   MAIN --> BACKUP[バックアップ・復元]
   MAIN --> THRESHOLD[在庫少の基準]
@@ -61,7 +61,6 @@ flowchart LR
   OTHER --> BULK[商品一括インポート]
   OTHER --> DISPOSAL[廃棄・破損]
   OTHER --> TRANSFER[詰め替え・切り分け]
-  OTHER --> RECORDS[入出庫履歴]
   OTHER --> LOGS[操作ログ]
   OTHER --> INTEGRITY[在庫整合性検証]
   REGISTER --> IMPORT[売上データ取込み]
@@ -89,9 +88,6 @@ flowchart TD
   DETAIL -->|商品コード| MOVES[在庫変動履歴]
   MOVES -->|元記録リンク + returnTo| RECORD[業務記録詳細]
   RECORD -->|検証済みreturnTo| MOVES
-  HISTORY[在庫の履歴 / 絞り込み・page・選んだ行] -->|元記録リンク + returnTo| RECORD
-  RECORD -->|検証済みreturnTo| HISTORY
-  HISTORY -->|取り消した記録を見る| HUB
   HUB[入出庫履歴 / 検索・page] -->|returnTo| RECORD
   RECORD -->|検証済みreturnTo| HUB
   RECENT[入庫・返品・手動販売・廃棄・詰め替え切り分けの直近記録] -->|returnTo| RECORD
@@ -107,8 +103,6 @@ flowchart TD
 | 経路 | 現行の状態 |
 |---|---|
 | 入出庫履歴→記録詳細→戻る | `returnTo` にsearch/pageを保存。検証に失敗した場合は `/inventory/records` |
-| 在庫の履歴→元記録詳細→戻る | `returnTo` に絞り込み・page・右に出ていた行を保存。その行が見える所に出る |
-| 在庫の履歴→取り消した記録を見る | 入出庫履歴を状態「取消済み」で開く。来た画面へ戻る仕組みは無く、Sidebarで戻る |
 | 在庫変動履歴→元記録詳細→戻る | `returnTo` に商品・日付・種別・pageを保存 |
 | 作業画面の直近記録→詳細→戻る | 元の作業URLへ戻る。URLにない未保存フォームの復元までは保証しない |
 | 保存結果→詳細 | 入庫・返品交換・手動販売・廃棄・詰め替え切り分けのいずれも直接リンクあり（廃棄は PR #71〈2026-09-16〉で追加、UI-05-D17。詰め替え・切り分けは UI-16-D11） |
@@ -140,10 +134,9 @@ routeの末尾 `/` は統一して省略（ルート `/` 自体を除く）。`$
 | 手動販売出庫 | `/inventory/manual-sale` | Sidebar |
 | 廃棄・破損 | `/inventory/disposal` | Sidebar |
 | 詰め替え・切り分け | `/inventory/transfer` | Sidebar |
-| 在庫の履歴 | `/inventory/history` | Sidebar。全商品 |
-| 入出庫履歴 | `/inventory/records` | Sidebar、各作業の「すべての履歴を見る」、在庫の履歴の「取り消した記録を見る」 |
+| 入出庫履歴 | `/inventory/records` | Sidebar、各作業の「すべての履歴を見る」 |
 | 在庫変動履歴 | `/stock/$code/movements` | 商品詳細、各業務記録詳細 |
-| 入庫詳細 | `/inventory/receiving/records/$recordId` | 入出庫履歴、在庫の履歴、直近記録、保存結果、元記録リンク |
+| 入庫詳細 | `/inventory/receiving/records/$recordId` | 入出庫履歴、直近記録、保存結果、元記録リンク |
 | 返品・交換詳細 | `/inventory/return/records/$recordId` | 同上 |
 | 手動販売詳細 | `/inventory/manual-sale/records/$recordId` | 同上 |
 | 廃棄・破損詳細 | `/inventory/disposal/records/$recordId` | 同上 |

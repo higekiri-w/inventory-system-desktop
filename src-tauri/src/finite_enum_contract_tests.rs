@@ -143,7 +143,7 @@ fn test_request_response_enum_wire_roundtrip_req202_req203_req204_req401_req502(
     ] {
         assert_roundtrip(value, wire);
     }
-    // UI-06d-D2（81）: 在庫の履歴の分類（絞り込みの入力にもなる）
+    // REQ-303 / 44 §23.8 list_stock_history: 在庫の履歴の分類（絞り込みの入力にもなる）
     for (value, wire) in [
         (StockHistoryGroup::Sold, "sold"),
         (StockHistoryGroup::Received, "received"),

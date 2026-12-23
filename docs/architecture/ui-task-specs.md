@@ -208,7 +208,7 @@ D-191。通常の新規登録に [表の入口](../function-design/51-ui-product
 | UI-05 廃棄 | なし | 種別、数量、原価、理由 | なし |
 | UI-16 詰め替え・切り分け（D-143） | なし | 数量（減らす商品と増やす商品の表に分ける） | 2 つの表と 2 つの商品追加欄、保存は CMD-13 `create_transfer`、記録の詳細 UI-16b は `get_transfer_record`（[79](../function-design/79-ui-stock-transfer.md)） |
 
-### UI-06a/06b/06c/06d: 在庫照会系画面群
+### UI-06a/06b/06c: 在庫照会系画面群
 
 **UI-06a 商品別在庫照会:**
 - D-138 で UI-01a と 1 つの画面「商品と在庫」（`/products`）にし、`/stock` は寄せる（proposed・未実装。在庫の状態・在庫切れ・在庫少の一覧・行の詳細の契約は [58](../function-design/58-ui-stock-inquiry.md)）
@@ -222,10 +222,6 @@ D-191。通常の新規登録に [表の入口](../function-design/51-ui-product
 **UI-06c 在庫変動履歴:**
 - CMD-06 list_movements で商品別の変動一覧取得
 - 期間・種別の絞込みフィルタ
-
-**UI-06d 在庫の履歴:**
-- CMD-06 list_stock_history で全商品の在庫の動きを取得し、右の今の在庫は CMD-06 get_stock_detail で読む
-- 商品名か番号・何があったか・期間の絞込みと、元の記録への往復（[81](../function-design/81-ui-stock-history.md)）
 
 ### UI-07: 売上データ取込み画面
 

@@ -260,7 +260,7 @@ pub struct StockHistoryItem {
     pub count: Option<StockCountHistory>,
 }
 
-/// 「何があったか」の分類（81 の UI-06d-D2）。どの行もちょうど 1 つに入る
+/// 「何があったか」の分類（44 §23.8 list_stock_history の表）。どの行もちょうど 1 つに入る
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum StockHistoryGroup {
@@ -429,7 +429,7 @@ fn movement_row(row: HistoryMovementRow) -> (HistoryKey, StockHistoryRow) {
         movement.id,
     );
     let group = match movement.movement_type {
-        // 取込みの変動は売上から返品を引いた数。返品のほうが多いと在庫が増える（UI-06d-D2）
+        // 取込みの変動は売上から返品を引いた数。返品のほうが多いと在庫が増える（44 §23.8）
         MovementType::SaleAuto if movement.quantity > 0 => StockHistoryGroup::Returned,
         MovementType::SaleAuto | MovementType::SaleManual => StockHistoryGroup::Sold,
         MovementType::Receiving if row.initial_stock => StockHistoryGroup::Registered,
@@ -1406,7 +1406,7 @@ mod tests {
         }
     }
 
-    // ===== UI-06d: 全商品の在庫の履歴（81。Plan Packet 2026-12-23-stock-history の T1〜T7） =====
+    // ===== 全商品の在庫の履歴（44 §23.8。Plan Packet 2026-12-23-stock-history の T1〜T8） =====
 
     /// 期間の始まりだけの条件（商品・検索語・分類なし）
     fn stock_history_query() -> StockHistoryQuery {
@@ -1449,7 +1449,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_orders_all_products_by_ledger_key() {
-        // REQ-303 / UI-06d-D1 / SPEC-STK-CNT-D1（T1）: 商品をまたいで鍵の新しい順に並べ、行に商品名と単位を付ける
+        // REQ-303 / SPEC-STK-CNT-D1（T1）: 商品をまたいで鍵の新しい順に並べ、行に商品名と単位を付ける
         let conn = setup_db();
         let f = seed_history_fixture(&conn, "SH-1A");
         seed_product_with_stock(&conn, "SH-1B", 0, "m");
@@ -1533,7 +1533,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_groups_partition_all_rows() {
-        // REQ-303 / UI-06d-D2 / INV-1 / ADR D9（T2）: どの行も 8 つの分類のちょうど 1 つに入り、絞り込みと行の分類が一致する
+        // REQ-303 / INV-1 / ADR D9（T2）: どの行も 8 つの分類のちょうど 1 つに入り、絞り込みと行の分類が一致する
         use StockHistoryGroup as G;
         let conn = setup_db();
         seed_product_with_stock(&conn, "SH-2", 0, "pcs");
@@ -1737,7 +1737,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_date_range_includes_both_ends() {
-        // REQ-303 / UI-06d-D1: 期間は始まりと終わりの日を含み、変動も計数も翌日の行は出ない
+        // REQ-303（T8）: 期間は始まりと終わりの日を含み、変動も計数も翌日の行は出ない
         let conn = setup_db();
         seed_product_with_stock(&conn, "SH-8", 0, "pcs");
         let mut expected = Vec::new();
@@ -1769,7 +1769,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_pages_cover_every_row_once() {
-        // REQ-303 / UI-06d-D6（T5）: 全ページを足すと、1 ページで読んだ並びと同じ。総数に計数も入る
+        // REQ-303（T5）: 全ページを足すと、1 ページで読んだ並びと同じ。総数に計数も入る
         let conn = setup_db();
         seed_history_fixture(&conn, "SH-5A");
         seed_history_fixture(&conn, "SH-5B");
@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req208_hides_voided_movements() {
-        // REQ-208 / D-163 / UI-06d-D5（T6）: 取り消した記録の movement は、絞り込まなくても、その分類・商品・検索語で絞っても出ない
+        // REQ-208 / D-163（T6）: 取り消した記録の movement は、絞り込まなくても、その分類・商品・検索語で絞っても出ない
         let conn = setup_db();
         let f = seed_history_fixture(&conn, "SH-6");
         for query in [
@@ -1838,7 +1838,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query() {
-        // REQ-303 / UI-06d-D1（T7）: 不正な日付・ページと、商品も検索語も期間の始まりも無い要求は ValidationFailed
+        // REQ-303（T7）: 不正な日付・ページと、商品も検索語も期間の始まりも無い要求は ValidationFailed
         let conn = setup_db();
         seed_history_fixture(&conn, "SH-7");
         let unbounded = || StockHistoryQuery {

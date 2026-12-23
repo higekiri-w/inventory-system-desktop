@@ -105,7 +105,6 @@ UI-06b は独立画面ではなく UI-06a への deep-link のため、専用の
 - [UI-09c: レシートの控え](function-design/80-ui-ej-receipts.md) — EjReceiptsPage, EjDateNavigator, useEjRecordDay / useEjRecordsByNo / useEjRecordDetail, receipt-format（D-121、REQ-908。日付と番号で探す、控えの文を記録のまま等幅で、欠けの Alert と共有の `useImportEjFiles`、D-052-C26・C27、Windows native L3）
 - [UI-06a: 在庫照会画面](function-design/58-ui-stock-inquiry.md) — 検索、在庫少の絞り込み、色分け、選択行の詳細と部分的な読取り失敗。UI-01a との統合は D-138 で決定（未実装）。
 - [UI-06c: 商品別在庫変動履歴](function-design/66-ui-stock-movements.md) — 業務日と種類の絞り込み、計数と変動の並び・要再確認の範囲（D-118）、元記録へのリンクと部分的な読取り失敗。
-- [UI-06d: 在庫の履歴](function-design/81-ui-stock-history.md) — 全商品の在庫の動きの一覧と選んだ 1 行、行って戻る URL の条件、読み直しと取り消した記録の扱い。
 - [UI-01a: 商品検索・一覧](function-design/50-ui-product-list.md) — ProductListPage, patterns/SearchBar（旧 ProductSearchBar、PR-B で統合）, ProductTable, patterns/Pagination（REQ-103、URL state、既存 `commands.searchProducts` 契約、`list_departments` CMD 設計、pagination、廃番表示、HID scanner 前提）
 - [UI-01b: 商品登録・編集](function-design/51-ui-product-form.md) — ProductFormPage / ProductForm / StockUnitField / DiscontinueConfirmDialog（routes/ 系に更新済み、generated command、supplier 候補、廃番確認、保存 toast）
 - [UI-01c: 商品一括インポート](function-design/60-ui-product-import.md) — ProductImportPage, product-import reducer, preview / duplicate / commit flow（REQ-104、generated `previewImport` / `commitImport` 契約、共通 FilePicker（D-054、§6.5.4）、上書き確認、Windows native L3）
