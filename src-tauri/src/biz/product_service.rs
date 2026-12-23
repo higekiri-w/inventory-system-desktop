@@ -24,6 +24,7 @@ use crate::db::stocktake_repo::NewStocktakeItem;
 pub use crate::db::product_repo::PriceHistoryEntry;
 
 pub(crate) mod batch;
+pub(crate) mod csv_rows;
 mod supplier;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -2194,10 +2195,11 @@ struct MainCells {
     initial_stock: Option<i64>,
 }
 
-/// 読めない欄は、欄の順に `errors` へ文を足す
+/// 読めない欄は、欄の順に `errors` へ文を足す。`blank_price_ok` なら、売価の空欄は None のまま error にしない
 fn read_main_cells(
     row: &crate::io::product_csv_importer::ParsedRow,
     dept_ids: &std::collections::HashSet<i64>,
+    blank_price_ok: bool,
     errors: &mut Vec<String>,
 ) -> MainCells {
     let name = row.fields.get("商品名").cloned().unwrap_or_default();
@@ -2216,6 +2218,7 @@ fn read_main_cells(
 
     let selling_price = row.fields.get("売価").and_then(|v| v.parse::<i64>().ok());
     match selling_price {
+        None if blank_price_ok && instore_csv::field(row, "売価").is_empty() => {}
         None => errors.push("売価が不正です".to_string()),
         Some(p) => errors.extend(price_range_error("売価", p, MAX_SELLING_PRICE)),
     }
@@ -2366,7 +2369,7 @@ fn preview_rows(
             errors.push("CSV内で商品コードが重複しています".to_string());
         }
 
-        let cells = read_main_cells(row, &dept_ids, &mut errors);
+        let cells = read_main_cells(row, &dept_ids, false, &mut errors);
 
         let jan_code =
             row.fields

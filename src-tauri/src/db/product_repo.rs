@@ -670,6 +670,19 @@ pub(crate) fn list_with_instore_code(
     Ok(rows)
 }
 
+/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
+pub(crate) fn list_with_relations(
+    conn: &DbConnection,
+) -> Result<Vec<ProductWithRelations>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS} ORDER BY p.name, p.product_code"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_product_with_relations)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// 商品を1件INSERTする
 ///
 /// product_code の重複チェックは呼び出し元（BIZ-01）の責務。
