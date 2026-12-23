@@ -168,7 +168,7 @@ consumerは日次`ProductTable`、月次`DepartmentTable`、
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{item.name}</span>
             {item.is_discontinued && <Badge variant="secondary">廃番</Badge>}
-            {/* 分類 badge は枠線必須（`--border`、DSR-22）が規範。現状 variant="secondary" は border なし、Lane 3〜5 sweep 対象 */}
+            {/* 分類 badge は枠線必須（`--border`、DSR-22）が規範 */}
           </div>
         </TableCell>
         <TableCell>{item.department_name}</TableCell>
@@ -499,7 +499,7 @@ toast.error(`出力に失敗しました: ${message}`, { id: `export-${reportTyp
 
 **id 規約**: 連打・再試行・連続 callback で同一通知が重なり得る場合は、DSR-19 の適用基準に従って安定 id を付ける。保存系は `product-save-success`、出力系は `export-${reportType}-success` / `export-${reportType}-error` のように、利用者が個別に識別すべき別対象まで潰さない範囲で dedup する。
 
-**使用トークン**: 成功 = Success（`green-700`）系、警告 = Warning（`amber-600`）系、失敗 = Destructive（`red-700`）系。色は Sonner の variant（`toast.success` / `toast.error`）経由で当て、生 Tailwind 色 class を書かない（DSR-08）。
+**色**: 緑・琥珀・赤と、`toast.info` の青は Sonner の `richColors` の色で、00 の token ではない。variant（`toast.success` / `toast.error`）経由で当て、生 Tailwind 色 class を書かない（DSR-08）。
 
 **状態**: `RootLayout` の Toaster 全体既定は `duration={3000}`（3000ms）。個別上書きは DSR-19 の階層に従い、重要情報付きの成功通知を 5000ms、取消結果または非 IT operator の読了配慮が必要な通知を 8000ms とする。hover / focus / active / disabled / error は規定なし（error 内容は toast 文言で表す）。
 
@@ -1022,8 +1022,8 @@ D-191（入庫だけ）。候補表示と Enter の番号照合は別。番号�
 1. **toolbar 2 段**（検索条件 / 並び替え・件数を段で分け、`rounded-lg border bg-card p-4`（2 段時は段間 `space-y-3`）の 1 箱に入れる。検索欄を持たない画面は 1 段でよい。`toolbar` 省略時は枠なし）。node 構造の 2 段であり視覚行数ではない（PLU 一括操作 block は `basis-full` で独立行、125% 以上では視覚 3 行以上になりうる）。記録済み逸脱: mockup の `--card` は白、runtime は薄い青みの灰。ページ地 / toolbar 箱（`--card`）/ sticky 帯・th（`--list-head`）の 3 段（対 `--background` で 1.09:1 と 1.20:1、箱と帯の間は 1.10:1）になる。操作面は `--control-surface`（Gated Amendment 7 S46）で箱と区別する
 2. **上下の件数・現在位置**（上部は `PaginationSummary`、範囲付き統一形「全 {n} 件のうち {from}〜{to} 件を表示（{p} / {t} ページ）」の text 表示。下部は `Pagination`、同文言 + pager フル装備。上部は `totalCount > 0` のとき常に、下部は `totalPages > 1`、または `page > totalPages`（範囲外ページからの回復導線）のときに描画する、Lane 4）
 3. **sticky header**（`<table>` は単一（header を別 table に分けない）。件数行（`bg-background`、線なし）と `thead`（`--list-head` 面 + 2px 下線）を page 地を挟まず垂直に隣接させ、同一 inset（`px-2`）で隣接させる（sticky は `thead` のみ、帯は箱の外で構造的に固定）。灰色面は列見出しのみ（owner L3 run 4、Gated Amendment 5 S39）。件数行の上端の線は owner run 6 で撤去（Gated Amendment 7 S47）。記録済み逸脱: mockup `.tbl` の外枠（border + radius + `overflow:hidden`）は runtime では付けない（`overflow-hidden` が sticky を殺す、Plan Review round 2）。inset 値は mockup 12px / runtime 8px で、揃えるのは帯と thead の相互一致であって絶対値ではない）。table の wrapper は `w-min min-w-full`（横 overflow 時に table 幅へ追随、非 overflow 時は 100%）。件数行は箱の外・root 直下に置く（Lane 4 Gated Amendment 4）。帯文言の溢れは子 `PaginationSummary` で「…」にする（追補 S17）。列見出し面の左右上は `rounded-md`（owner run 5、Gated Amendment 6 S43）。列見出し面は th cell 背景 + tr 背景（最小幅で cell 間に出る subpixel seam を塞ぐ）+ corner mask（`list-shell-sticky` hook、角丸維持、owner run 6、Gated Amendment 7 S48）。商品一覧では帯は箱の縦横 scroll に対して固定（page scroll では追従、GA4a）。table の wrapper がさらに専用 scroll 箱（`max-h-[calc(100vh-6.75rem)] overflow-auto`）に包まれ、箱が横に常時・箱の高さを内容が超えたときのみ縦に scroll する（`<main>` は toolbar 分を縦に page scroll する、Lane 4 Gated Amendment 4）
-4. **識別列 opt-in**（固定対象の画面→固定列 mapping は DSR-22 を正本とする。横スクロール時は固定列右端に影。Lane 2 では `identityColumns` prop を予約するのみで描画には影響しない、実装は Lane 3〜5）
-5. **現在行 3 点**（左端バー + 淡い背景 + badge/文言、DSR-22。token は Lane 2 で提供、消費は Lane 3〜5）
+4. **識別列 opt-in**（固定対象の画面→固定列 mapping は DSR-22 を正本とする。横スクロール時は固定列右端に影）
+5. **現在行 3 点**（左端バー + 淡い背景 + badge/文言、DSR-22）
 6. **読込みは `ListSkeleton`**（04 原則 7、既定 skeleton。`isLoading` のとき children の代わりに描画）
 
 **使用トークン**: `--border-strong`（操作枠、`--input` が参照）/ `--list-head`（`thead` surface、列見出しのみ、Gated Amendment 5 S39 で件数行は `--background` へ）/ `--background`（件数行の地色〈S47〉+ 列見出し corner mask の覆い色〈S48〉）。3 token とも `globals.css` に実装済み、値は [00-foundations.md](00-foundations.md) カラーパレット表を正本とする。
