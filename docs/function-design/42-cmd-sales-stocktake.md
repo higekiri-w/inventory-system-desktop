@@ -132,16 +132,15 @@ fn get_daily_report_sheet(
 fn get_monthly_sales(
     state: State<AppState>,
     month: String,
-    mode: String,
+    mode: SalesMode,
 ) -> Result<MonthlySalesReport, CmdError>
 ```
 
 **処理ステップ**:
-1. mode を SalesMode に変換: "by_product" → ByProduct, "by_department" → ByDepartment, その他 → CmdError { kind: "validation", message: "不正な集計モードです" }
-2. state.db.lock() でDB接続を取得
-3. biz::sales_service::get_monthly_sales(&conn, &month, mode) を呼ぶ
-4. Ok → MonthlySalesReport をそのまま返す
-5. Err(BizError) → CmdError に変換して返す
+1. state.db.lock() でDB接続を取得
+2. biz::sales_service::get_monthly_sales(&conn, &month, mode) を呼ぶ
+3. Ok → MonthlySalesReport をそのまま返す
+4. Err(BizError) → CmdError に変換して返す
 
 **設計判断 — mode の受け方（CMD-09-CONV-D1、D-061 で改訂）**: wire→内部型変換は業務 validation ではなく CMD 境界の責務である。`SalesMode` を generated enum で直受けし、旧手動変換の validation 文言（「不正な集計モードです」）は wire 契約から除去した。不正値は serde deserialize 拒否となるが、UI は固定 toggle からのみ mode を送るため利用者到達不能（D-061 (b)）。
 
@@ -179,8 +178,6 @@ struct SalesExportResponse {
 5. Err(BizError) → CmdError に変換して返す
 
 **設計判断 — report_type を `SalesReportType` 直受けにする理由**（PR #66 Q-6 A 案、Codex R1 P3 由来）: `SalesReportType` は `#[derive(specta::Type, serde::Deserialize)]` + `#[serde(rename_all = "snake_case")]` で snake_case literal union (`"daily" | "monthly_by_product" | "monthly_by_department"`) として bindings.ts に export される。フロントエンドは bindings 由来の `SalesReportType` を直接渡し、serde が deserialize 段階で不正値を拒否する（CMD 層の手動 String → enum 変換不要、型安全性最大化）。
-
-**設計判断 — get_monthly_sales の mode（H-1 の解消、D-061）**: 旧判断（commit `daa4fef` 時点で mode のみ String 据え置き）は D-061 で解消し、`get_monthly_sales` は `SalesMode` generated enum を直受けする。`SalesMode` に serde::Deserialize + specta::Type / Serialize を揃え、frontend も bindings 由来の同型 enum を共有する。
 
 ---
 
@@ -264,7 +261,9 @@ struct StocktakeItemListResponse {
 
 #### find_stocktake_item
 
-**読取り契約（CMD-10）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
+**読取り契約（CMD-10、D-188。実装待ち）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
+
+今の code は `find_stocktake_item(stocktake_id: i64, code: String) -> Option<StocktakeItemDetail>` で、商品コードか JAN が完全一致する先頭の 1 件を返す。
 
 #### save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
@@ -360,9 +359,7 @@ fn get_stocktake_record(
 
 read-only であり、preview_cache / 冪等キー / 操作ログ記録には関与しない（[41-cmd-pos.md](41-cmd-pos.md) §17.5 get_csv_import_record と同型）。
 
-2026-10-23 追記（D-118 の b1）: CMD-10 は `get_active_stocktake`・`start_stocktake`・`get_stocktake_items`・`find_stocktake_item`・`get_last_completed_stocktake`・`get_stocktake_record`・`save_stock_count`・`preview_stock_count_placement`・`zero_uncounted_items`・`list_recheck_products`・`complete_stocktake` の 11（`src-tauri/src/lib.rs` の 2 つの一覧）。
-
-2026-12-02 追記（D-178）: `preview_next_year_purchases` を足し、CMD-10 は 12。
+CMD-10 の command は `get_active_stocktake`・`start_stocktake`・`get_stocktake_items`・`find_stocktake_item`・`get_last_completed_stocktake`・`get_stocktake_record`・`save_stock_count`・`preview_stock_count_placement`・`zero_uncounted_items`・`list_recheck_products`・`preview_next_year_purchases`・`complete_stocktake` の 12 本（`src-tauri/src/lib.rs` の 2 つの一覧）。
 
 ---
 

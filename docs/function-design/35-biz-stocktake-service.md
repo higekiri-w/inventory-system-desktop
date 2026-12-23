@@ -194,7 +194,7 @@ per_page の上限は既存どおりIO層が D-031
 
 ### 20.4 save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
-読取りは同じ棚卸しID内で店内番号→単独元JANまたは共有候補を返す。既に指定した商品キーは完全一致で解決する。割当不一致・未選択・取消では計数保存に進まない。
+（D-188。実装待ち）読取りは同じ棚卸しID内で店内番号→単独元JANまたは共有候補を返す。既に指定した商品キーは完全一致で解決する。割当不一致・未選択・取消では計数保存に進まない。
 
 契約は本書冒頭の「計数の保存」「完了」（未計数を片付ける操作）「読取り」、シグネチャは同じ節の code block。
 
@@ -436,7 +436,7 @@ enum BizError {
 
 **StocktakeInProgress**: start_stocktake で進行中チェック失敗時。CMD層では CmdError { kind: "stocktake_in_progress" } に変換
 
-**StocktakeNotInProgress**: 計数の保存・0 にする・complete_stocktake で完了済み棚卸しへの操作時。CMD層では CmdError { kind: "stocktake_not_in_progress" } に変換
+**StocktakeNotInProgress**: preview_next_year_purchases・complete_stocktake で完了済み棚卸しへの操作時（計数の保存・0 にするは `ValidationFailed`。本書冒頭の「計数の保存」「完了」）。CMD層では CmdError { kind: "stocktake_not_in_progress" } に変換
 
 **StocktakeGuard**: complete_stocktake の完了の拒否。CMD層では CmdError { kind: "stocktake_guard", stocktake_recovery: Some(...) } に変換（[40](40-cmd-product.md)）
 
@@ -458,3 +458,4 @@ CMD層では `kind="validation"` と BIZ の message / field をそのまま保�
 | 2026-10-23 | stocktake-count-runtime-b1（D-118 の b1） | 冒頭の D-118 の節を現行に。§20.0 の停止の節を外し、§20.2〜§20.5・§20.6a・§20.8〜§20.10 を計数の保存・0 にする・完了の拒否と評価額の固定・記録の詳細の新しい経路に置き換えた（[Plan Packet](../archive/plans/2026-10-22-stocktake-count-runtime-b1.md)） |
 | 2026-10-25 | z004-rollback-entry（PR #197） | §20.6a に、完了の後の比較の範囲の判定を BIZ-03 の取消の前の読取りと共有する関数 `completed_stocktakes_comparing_settlement` を足した（規則は変えない。[Plan Packet](../plans/2026-10-23-z004-rollback-entry.md)） |
 | 2026-12-02 | 翌年の仕入れ（PR #316、D-178） | 冒頭の「完了」に翌年の分・完了の確認との一致（`next_year_changed`）・完了の後の差の翌年の分を足し、§20.4a（翌年の分の読取り）を新設。§20.2・§20.5・§20.6a に要求と明細の field を足し、§20.5a D3・§20.8 INV-3 の評価数量の式を ADR D6 への参照に替えた（[Plan Packet](../plans/2026-11-30-stocktake-next-year-purchases.md)） |
+| 2026-12-23 | 設計書の古い文の直し | §20.10 の `StocktakeNotInProgress` を返す command を、code の事実に合わせた。振舞いは変えない |
