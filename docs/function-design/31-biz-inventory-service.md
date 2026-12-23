@@ -56,6 +56,7 @@ fn apply_stock_change(      // pub(crate)
     reference_type: ReferenceType,
     reference_id: i64,
     note: Option<&str>,
+    in_count_id: Option<i64>, // もう数えてあるか（§12.3）。仕入れのほかは None = 業務日で決める
 ) -> Result<StockChangeOutcome, BizError>
 ```
 
@@ -69,7 +70,7 @@ fn apply_stock_change(      // pub(crate)
 **処理ステップ**:
 1. product_repo::find_by_product_code(conn, product_code) → product
    - None → BizError::NotFound("商品が見つかりません: {product_code}")
-2. inventory_repo::insert_movement(conn, &NewMovement { product_code, movement_type, quantity, stock_after: 今の写しの stock_quantity（仮の値。NOT NULL のため）, reference_type: Some(reference_type), reference_id: Some(reference_id), note, business_date }) → movement_id
+2. inventory_repo::insert_movement(conn, &NewMovement { product_code, movement_type, quantity, stock_after: 今の写しの stock_quantity（仮の値。NOT NULL のため）, reference_type: Some(reference_type), reference_id: Some(reference_id), note, business_date, in_count_id }) → movement_id
 3. biz::stock_ledger::recompute_stock(conn, product_code) → stock_after = 求め直した写しの値（写しを書く。在庫の上限の外は書く前に `ValidationFailed("在庫数が大きすぎます")` で TX 全体を戻す）
 4. [21](21-io-inventory-repo.md) の `update_movement_stock_after(conn, movement_id, stock_after)`（この呼出しが INSERT した movement だけ）
 5. StockChangeOutcome { stock_after, negative_stock_warning: stock_after < 0, stock_unit: product.stock_unit } を返す
@@ -89,10 +90,11 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 - idempotency_key: String（UI/caller が1保存試行単位の安定キーとして生成し、CMD層は中継する。BIZ層は空文字・長さ制限・重複時 fingerprint 一致を検証する）
 - supplier_id: Option<i64>
 - receiving_date: String（YYYY-MM-DD）
-- slip_date: Option<String>（伝票の日付。YYYY-MM-DD。None = 届いた日と同じ。D-178）
 - wholesaler_id: Option<i64>（納品書の問屋。D-178）
 - note: Option<String>
 - items: Vec<ReceivingItemInput>
+- year_answer: Option<YearAnswer>（年内に払うか翌年に払うか。`cutoff`〈聞いた境。`MM-DD`〉と `next_year`。聞かれなければ None。D-204）
+- count_answers: Vec<CountAnswer>（もう数えてあるか。`count_id`〈聞いた計数〉と `included`〈true = その数に入れて数えた〉。D-204）
 
 **ReceivingItemInput構造体**:
 - product_code: String
@@ -112,10 +114,26 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 - master_cost_price_centi: i64
 - received_cost_price_centi: i64
 
+**在庫に入れる前に聞くこと**（D-204）:
+```
+fn receiving_questions(conn, wholesaler_id: Option<i64>, receiving_date: &str, product_codes) -> Result<ReceivingQuestions, BizError>
+struct ReceivingQuestions { year_end_cutoff: Option<String>, counted: Vec<CountedProduct> }
+struct CountedProduct { product_code: String, count_id: i64, count_value: i64, business_date: String }
+```
+
+| 聞くこと | 聞く条件 | 答えの書き方 |
+|---|---|---|
+| 年内に払うか翌年に払うか（仕入れに 1 回） | 問屋に年内の境があり、届いた日の月日が境より後（境の日は聞かない） | 全部の明細に `next_year` と `asked_cutoff`。聞かなければ両方 NULL |
+| もう数えてあるか（商品ごと） | 商品のいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
+
+- `counted` は商品コードの順。同じ商品の明細が 2 つあっても、聞くのは 1 回。読取りだけで、画面の読取り（[44](44-cmd-inventory.md) §23.4）と、下の手順 5 の確かめが同じこの関数を呼ぶ。
+- `in_count_id` を在庫の求め直しでどう使うかは ADR SPEC-STK-CNT-D3 の「仕入れの答え」、答えの残る限界は同じ ADR の Consequences。
+- 年内か翌年かの答えは、棚卸しを終える前の一覧で明細ごとに替えられる（[35](35-biz-stocktake-service.md) §20.4a）。
+
 **不変条件**: created=true ↔ idempotent_replay=false、created=false ↔ idempotent_replay=true。この2組み合わせ以外は生成しない
 
 **処理ステップ**:
-0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.receiving_date)`。外れたら `ValidationFailed` で何も書かない（上の「業務日の形と暦の検査」）。`slip_date` があれば同じ関数で形と暦を検査し、届いた日より後なら `ValidationFailed`（「伝票の日付は届いた日より後にできません」。問屋の有無・締めの有無に依らない。D-178）
+0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.receiving_date)`。外れたら `ValidationFailed` で何も書かない（上の「業務日の形と暦の検査」）
 1. **冪等性チェック**（INV-5）
    - inventory_repo::find_receiving_by_idempotency_key(conn, &req.idempotency_key)
    - Some((existing_id, existing_fp)) の場合:
@@ -129,8 +147,8 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
    d. wholesaler_idがSome → 存在チェック。無ければ NotFound（「問屋が見つかりません: {id}」。c の取引先と同じ扱い。D-178）
 3. **request_fingerprint を計算**
 4. **トランザクション開始**（conn.transaction()）
-5. inventory_repo::insert_receiving_record(&tx, record) → record_id
-6. 各item: insert_receiving_item + apply_stock_change(receiving_date, None, +quantity, Receiving, ReceivingRecord, record_id)
+5. inventory_repo::insert_receiving_record(&tx, record) → record_id。続けて同じ TX で `receiving_questions` を求め直し、聞いた境と `year_answer`、聞いた計数の ID と `count_answers` を比べる。過不足か重なりがあれば `ValidationFailedAt`（field `receiving_questions`、「在庫に入れる前に、確かめることがあります」）で TX 全体を戻す。画面は聞くことを読み直して聞く
+6. 各item: insert_receiving_item（年内か翌年かの答えつき）+ apply_stock_change(receiving_date, +quantity, Receiving, ReceivingRecord, record_id, in_count_id)
 7. system_repo::insert_operation_log(operation_type="receiving_create")（`detail_json` は `record_type: "receiving_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
 9. ReceivingCreateResult の既存 field（record_id / created=true / idempotent_replay=false / stock_warnings）を構成する
@@ -141,11 +159,12 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
    - idempotent replay 時は step 1 で `cost_diffs: []` を返し、再提示しない
 
 **request_fingerprint 正規化**:
-- ヘッダ行: "{supplier_id}|{receiving_date}|{slip_date}|{wholesaler_id}"（D-178。伝票の日付か問屋の違う再送を同じ key で受けない）
-- item行: "{product_code}|{quantity}|{cost_price_centi}"
+- ヘッダ行: "{supplier_id}|{receiving_date}|{wholesaler_id}|{year_answer}"（`year_answer` は "{cutoff}:{next_year}"。問屋か答えの違う再送を同じ key で受けない。D-178・D-204）
+- item行: "{product_code}|{quantity}|{cost_price_centi}" と、答えごとの "count|{count_id}|{included}"
 - item行を行文字列全体の辞書順ASCでソート
 - ヘッダ行 + item行を "\n" で結合 → SHA-256 hex digest（小文字64文字）
 - 型の正規化: 整数→10進文字列（先頭ゼロなし）、Option None→"null"、日付→YYYY-MM-DD（10文字固定）
+- 再送の照合は、聞くことの求め直しより前にある。保存の後に数え直しても、同じ要求の再送は前の結果を返す
 
 ---
 
@@ -153,10 +172,10 @@ fn create_receiving(conn: &mut DbConnection, req: ReceivingCreateRequest) -> Res
 
 > [D-194](../adr/2026-12-18-square-register.md) で、下書きと確定の再送を商品の送信から分ける。
 
-1. [下書き](../db-design/transaction-tables.md) の保存と確定を分離する。手動保存と確定直前の下書き保存では業務記録・番号・在庫を作らない。確定は書込みロック下で版・状態・要求を照合して開始する。§12.8 の旧要求はそのまま。新しい確定は送信時の版と識別子、正規化した全行・順序・備考を含むヘッダ・確認集合で照合する。再送なら採番前に元の結果へ戻る。別内容の同じキーは拒否する。
-2. 保存した版を使って検証。原価・数量の途中の入力はこの時点で [共通規則](10-common-rules.md) に従って検査し、欠落を0で補わない。伝票日、問屋、取引先、既存商品、原価・数量・合計金額は §12.3 と同じ。既存品は再読込みし、廃番・欠落・単位変更・商品名の変更は行を示して確認に戻す。番号から自動で追加・加算した行は、先頭ゼロを保った照合番号ごとに当時の唯一の有効な商品キーを保持する。繰り返し読んだ同じ根拠はまとめる。直前の加算を戻すと根拠も直前に戻る。[20](20-io-product-repo.md) の完全一致で再開時と確定の書込みロック下（今回の新商品登録前）に再照合し、同じ1件でなくなった行だけを確認に戻す。番号に対し手で選び直したらその自動選択の根拠を外して保存し直す。既存のキー・単位・廃番検査と新規行の別品確認は省かない。新規行に初期在庫を指定できない。実原価は入庫明細に、通常原価は商品に記録する。
+1. [下書き](../db-design/transaction-tables.md) の保存と確定を分離する。手動保存と確定直前の下書き保存では業務記録・番号・在庫を作らない。確定は書込みロック下で版・状態・要求を照合して開始する。§12.8 の旧要求はそのまま。新しい確定は送信時の版と識別子、正規化した全行・順序・備考を含むヘッダ・確認集合・2 つの答え（§12.3）で照合する。再送なら採番前に元の結果へ戻る。別内容の同じキーは拒否する。
+2. 保存した版を使って検証。原価・数量の途中の入力はこの時点で [共通規則](10-common-rules.md) に従って検査し、欠落を0で補わない。問屋、取引先、既存商品、原価・数量・合計金額は §12.3 と同じ。§12.3 の聞くことは下書きの届いた日で求め、答えは確定の要求で受ける。在庫に入れるときに聞くことなので、下書きには保存しない。答えに過不足があれば確定を断り、下書きは入力中のまま残る。既存品は再読込みし、廃番・欠落・単位変更・商品名の変更は行を示して確認に戻す。番号から自動で追加・加算した行は、先頭ゼロを保った照合番号ごとに当時の唯一の有効な商品キーを保持する。繰り返し読んだ同じ根拠はまとめる。直前の加算を戻すと根拠も直前に戻る。[20](20-io-product-repo.md) の完全一致で再開時と確定の書込みロック下（今回の新商品登録前）に再照合し、同じ1件でなくなった行だけを確認に戻す。番号に対し手で選び直したらその自動選択の根拠を外して保存し直す。既存のキー・単位・廃番検査と新規行の別品確認は省かない。新規行に初期在庫を指定できない。実原価は入庫明細に、通常原価は商品に記録する。
 3. [30 §4.2](30-biz-product-service.md) の一括登録を同じトランザクション内で実行し、行IDを確定商品キーへ解決する。既存行を含め、1商品1明細を検査する。新しい番号が必要なときだけ番号の枯渇で伝票全体を止め、予約も残さず入力へ戻す。既存品だけの別伝票まで止めない。
-4. §12.3 の伝票・明細・在庫変動・ログを書き、確定結果と下書きの確定済みへの変更も同時に確定する。新しい確定のキーと旧方式の入庫キーの衝突を成功と取り違えない。途中で失敗すれば商品と番号を含め全体を戻す。計数などのない赤2玉と赤・青・緑各3玉なら、入庫3明細・計9玉、実原価が各300円なら税抜2,700円、現在庫は順に5・3・3。12日着の赤3玉を13日に5玉と数えた後で入力すれば、履歴は+3、現在庫は5。数えた日に着いた分を数えた後で入力すれば、前後が決まらず要再確認（D-118）。
+4. §12.3 の伝票・明細・在庫変動・ログを書き、確定結果と下書きの確定済みへの変更も同時に確定する。新しい確定のキーと旧方式の入庫キーの衝突を成功と取り違えない。途中で失敗すれば商品と番号を含め全体を戻す。計数などのない赤2玉と赤・青・緑各3玉なら、入庫3明細・計9玉、実原価が各300円なら税抜2,700円、現在庫は順に5・3・3。12日着の赤3玉を、13日に5玉と数えた後で入力すれば、5玉に入れて数えたかを聞く。「はい」なら履歴は+3で現在庫は5、「まだ」なら現在庫は8。数えた日に着いた分も同じで、要再確認にはならない（D-204）。
 5. 成功後だけ原価差を調べ、再送では再提示しない。取消は [65](65-inventory-record-traceability.md) の D-163。入庫の移動を無効にして在庫を求め直し、商品・割当・履歴・元の確定結果を残す。古い確定を再送しても入庫は復活しない。正しい訂正は別の入庫で行う。
 
 ### 12.6 create_disposal（廃棄・破損記録）
@@ -328,7 +347,7 @@ D-191 の下書きからの確定では §12.3 の新しい要求と版を先に
 
 | 関数 | ヘッダ（含める） | ヘッダ（除外） | item（含める） | item（除外） |
 |------|----------------|---------------|---------------|-------------|
-| create_receiving | supplier_id, receiving_date, slip_date, wholesaler_id | note | product_code, quantity, cost_price_centi | — |
+| create_receiving | supplier_id, receiving_date, wholesaler_id, year_answer | note | product_code, quantity, cost_price_centi。答えごとに count_id, included | — |
 | create_disposal | disposal_date | — | product_code, disposal_type, quantity, cost_price_centi, reason | — |
 
 **正規化手順**:

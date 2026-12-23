@@ -174,7 +174,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 - 終える前の一覧: 終えたときの合計、翌年の仕入れの候補、戻した棚卸しで変わった商品
 - 完了: total_cost（仕入原価総額）、total_items、integrity_result。検査に当たれば明細ごとの拒否の理由（`recheck`・`uncounted`・`initial_stock_after_base_date`）
 
-内部で扱うテーブル: stocktakes, stocktake_items, stocktake_in_year_receivings, stock_counts, products, inventory_movements（読取り）, operation_logs
+内部で扱うテーブル: stocktakes, stocktake_items, stock_counts, products, inventory_movements（読取り）, operation_logs
 
 **【処理構造】**
 

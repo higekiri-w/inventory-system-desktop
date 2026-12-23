@@ -37,7 +37,6 @@
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ（始めた時の印と、差し替える棚卸し） |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 終えた棚卸しの明細（商品ごとの評価。終えるときに書く） |
 | 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
-| 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
 
@@ -53,7 +52,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 |---------|---------|---------|
 | マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, disposal_records/items, transfer_records/items |
-| 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stocktake_in_year_receivings, stock_counts, operation_logs, app_settings |
+| 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
 
 ---
 

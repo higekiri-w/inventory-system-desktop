@@ -247,7 +247,7 @@
 ## 3a. wholesalers（問屋マスタ、D-178）
 
 ### 役割
-納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、棚卸しの完了が、境より後の伝票の日付の入庫を翌年の請求の仕入れとして評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。登録・修正は [30](../function-design/30-biz-product-service.md) §4.7.7（REQ-108）。
+納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、境より後に届いた入庫では年内に払うか翌年に払うかを聞き（D-204）、棚卸しの完了が「翌年」の分を評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。登録・修正は [30](../function-design/30-biz-product-service.md) §4.7.7（REQ-108）。
 
 ### カラム定義
 

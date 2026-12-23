@@ -93,7 +93,7 @@ fn test_batch_req201_draft_commands_are_async() {
     );
 }
 
-/// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.1、31 §12.3）
+/// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
 #[tauri::command]
 #[specta::specta]
 pub fn read_receiving_questions(

@@ -4,7 +4,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2・D9）の IO の側。保存の意味は [tracking](../db-design/tracking-system-tables.md) の同名の契約。
 
-- `NewMovement` は業務日（`business_date: String`〈YYYY-MM-DD〉）を持ち、`insert_movement` が保存する。`MovementRecord` は業務日を持たない（業務記録の詳細の `movements` と同じ形のまま）。業務日は在庫変動の履歴の行が持つ（下の「在庫変動の履歴の読取り」）。
+- `NewMovement` は業務日（`business_date: String`〈YYYY-MM-DD〉）と、もう数えてあるかの答え（`in_count_id: Option<i64>`。[31](31-biz-inventory-service.md) §12.3）を持ち、`insert_movement` が保存する。`MovementRecord` はどちらも持たない（業務記録の詳細の `movements` と同じ形のまま）。業務日は在庫変動の履歴の行が持つ（下の「在庫変動の履歴の読取り」）。
 - `stock_after` の書込み: `update_movement_stock_after`（その TX で INSERT した movement の `stock_after` を、求め直しの後の写しの値に書く。[31](31-biz-inventory-service.md) の `apply_stock_change`。シグネチャは下の code block）。
 - 求め直しの読取り（BIZ の `derive_stock`・`recompute_stock` が呼ぶ）: 商品のいちばん新しい計数（`find_latest_stock_count`）と、商品の `is_voided=0` の movement（`list_ledger_movements_for_product`。id の順）の 2 つ（シグネチャは下の code block。窓の判定は BIZ が ADR D3 の表で行う）。
 - 写しの書込み: `update_stock_quantity` は数量と `stock_recheck`・`stock_range_low`・`stock_range_high` を書く。呼ぶのは `recompute_stock` だけ。
@@ -20,7 +20,7 @@ pub(crate) fn update_movement_stock_after(conn: &DbConnection, movement_id: i64,
 // 商品のいちばん新しい計数（id・count_value・business_date・seen_movement_id）。up_to があれば、その id まで。
 // 棚卸しの差異が、棚卸しを始める前の計数を引くのに up_to を使う（35）
 pub(crate) fn find_latest_stock_count(conn: &DbConnection, product_code: &str, up_to: Option<i64>) -> Result<Option<StockCountRow>, DbError>
-// is_voided = 0 の movement（id・quantity・business_date・初期在庫の印）を id の順で。
+// is_voided = 0 の movement（id・quantity・business_date・初期在庫の印・in_count_id）を id の順で。
 // 初期在庫の印は reference_type IS NULL AND movement_type = 'receiving'（ADR D9）
 pub(crate) fn list_ledger_movements_for_product(conn: &DbConnection, product_code: &str) -> Result<Vec<LedgerMovementRow>, DbError>
 ```
@@ -71,14 +71,13 @@ fn insert_receiving_record(conn: &DbConnection, record: &NewReceivingRecord) -> 
 **NewReceivingRecord構造体**:
 - supplier_id: Option<i64>
 - receiving_date: String（YYYY-MM-DD）
-- slip_date: Option<String>（伝票の日付。None = 届いた日と同じ。D-178）
 - wholesaler_id: Option<i64>（納品書の問屋。D-178）
 - note: Option<String>
 - idempotency_key: String
 - request_fingerprint: String
 
 **処理ステップ**:
-1. INSERT INTO receiving_records (supplier_id, receiving_date, slip_date, wholesaler_id, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 現在日時)
+1. INSERT INTO receiving_records (supplier_id, receiving_date, wholesaler_id, note, idempotency_key, request_fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?, 現在日時)
 2. last_insert_rowid() を返す
 
 **エラーハンドリング**:
@@ -98,6 +97,7 @@ fn insert_receiving_item(conn: &DbConnection, item: &NewReceivingItem) -> Result
 - product_code: String
 - quantity: i64
 - cost_price_centi: i64
+- next_year: Option<bool>、asked_cutoff: Option<String>（年内か翌年かの答えと、聞いた境。聞かなければ両方 None。D-204）
 
 #### list_receiving_records
 
@@ -109,7 +109,7 @@ fn list_receiving_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagi
 ```
 
 **ReceivingRecordWithSupplier構造体**:
-- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, slip_date: Option<String>（None = 届いた日と同じ）, wholesaler_name: Option<String>（None = 問屋を選んでいない。D-178）, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, wholesaler_name: Option<String>（None = 問屋を選んでいない。D-178）, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
 
 **処理ステップ**:
 1. WHERE句構築: date_from/date_to → receiving_date >= ? / receiving_date <= ?
@@ -127,7 +127,7 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 ```
 
 **ReceivingRecordDetail構造体**:
-- id: i64, receiving_date: String, slip_date: Option<String>, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, receiving_date: String, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
 - total_cost: i64
 - items: Vec<ReceivingRecordDetailItem>
 - movements: Vec<MovementRecord>
