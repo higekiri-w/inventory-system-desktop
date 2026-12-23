@@ -178,7 +178,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 
 **【処理構造】**
 
-手順の正本は [35](../function-design/35-biz-stocktake-service.md) の冒頭の D-118・D-202 の節と §20.3〜§20.5。要点:
+手順の正本は [35](../function-design/35-biz-stocktake-service.md) の冒頭の D-118・D-203 の節と §20.3〜§20.5。要点:
 
 - 開始は header だけを作る（進行中は1件まで）。始めた後の計数がある商品が「数えた」。やめても数は残る
 - 戻すと、終えた棚卸しを差し替える新しい棚卸しが始まる。前の額と明細は変わらない

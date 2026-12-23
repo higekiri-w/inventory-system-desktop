@@ -11,7 +11,7 @@
 | 保存先 | 列 | 制約と意味 |
 |---|---|---|
 | inventory_movements | business_date TEXT | NOT NULL、YYYY-MM-DD（CHECK: 長さ 10 で `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` に合う。窓の判定は日付を文字列の大小で比べるので、`2026-4-7` のような形を DB に入れない。実在する日付かを含む形と暦の検査は、書く側の [31](../function-design/31-biz-inventory-service.md) の「業務日の形と暦の検査」の 1 か所）。入出庫は header の日付（`receiving_date`・`disposal_date`・`transfer_date`）、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）は登録日。業務記録の取消は movement を足さず、元の movement を `is_voided=1` にする（D-163、65 §65.6.2）ので、取消は日付を持つ行を作らない |
-| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT | 全部 NOT NULL。append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとにいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。計数の種類と、棚卸しへの参照は持たない（D-202） |
+| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT | 全部 NOT NULL。append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとにいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。計数の種類と、棚卸しへの参照は持たない（D-203） |
 
 - 記録が計数に入っているかは ADR D3 の窓の判定表で決める。履歴に並べる順（[44](../function-design/44-cmd-inventory.md) §23.8）は使わない。
 - index: stock_counts の `(product_code, id)`（`idx_stock_counts_product_id`）、inventory_movements の `(product_code, business_date)`（`idx_inventory_movements_ledger`）。
@@ -142,8 +142,8 @@
 | receiving_item_id | INTEGER | FK → receiving_items.id, NOT NULL, PK の一部 | 年内の仕入れと選んだ入庫の明細 |
 
 ### 設計意図
-- **明細を終えるときに書く理由**（D-202）: 始めるときに作ると、棚卸し中の登録や廃番のたびに合わせ直すことになる。対象は、終えるまでは商品の表そのものにする。
-- **count_idの理由**（D-202）: 評価に使った計数を外部キーで指すと、戻した棚卸しの「前のまま」の数と、その計数を消せないことが、1 つの列で決まる。
+- **明細を終えるときに書く理由**（D-203）: 始めるときに作ると、棚卸し中の登録や廃番のたびに合わせ直すことになる。対象は、終えるまでは商品の表そのものにする。
+- **count_idの理由**（D-203）: 評価に使った計数を外部キーで指すと、戻した棚卸しの「前のまま」の数と、その計数を消せないことが、1 つの列で決まる。
 - **valuation_cost_price_centiの理由（指摘#4対応）**: 棚卸し確定時の原価を固定保存。商品マスタの原価が後から変わってもtotal_costがブレない
 - **total_costの理由**: 棚卸し確定時に、全商品の商品別の金額（valuation_cost_price_centi・数量・価格の基準数量から1/100円で求める）を合計し、円未満を四捨五入した仕入原価総額を算出（SP-205-08、税理士報告用、店の端数の規則。35 §20.5a）。1/100円の商品別の金額は保存しない（報告するのは総額だけ）
 
