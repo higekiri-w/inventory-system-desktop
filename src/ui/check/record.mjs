@@ -1,0 +1,142 @@
+// node --import で先に読む。検査が押す・打つ・移るたびに、画面全体の DOM と、起きたことを 1 行ずつ残す。
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { Window } from "happy-dom";
+
+const out = fs.openSync(process.env.REC, "w");
+const full = Number(process.env.FULL ?? -1); // この番号の 1 行だけ、中身を全部書く
+const calls = []; // 前の 1 行の後に、画面が browser に頼んだこと
+let depth = 0;
+let step = 0;
+
+// 時計は、操作のたびに 20 秒進める（下絵と移植で同じ時刻になる）
+const RealDate = Date;
+const now = () => RealDate.UTC(2026, 11, 22, 6, 20) + step * 20_000;
+globalThis.Date = class extends RealDate {
+  constructor(...a) {
+    if (a.length) super(...a);
+    else super(now());
+  }
+  static now() {
+    return now();
+  }
+};
+
+const attrs = (e) =>
+  [...e.attributes]
+    .map(({ name, value }) => {
+      if (name === "class") return [name, value.trim().split(/\s+/).join(" ")];
+      if (name === "style") return [name, value.replace(/[\s;]/g, "")];
+      return [name, value];
+    })
+    .filter(([name, value]) => name !== "class" || value);
+const tag = (e, a) =>
+  `<${e.tagName.toLowerCase()}${a
+    .sort((p, q) => (p[0] < q[0] ? -1 : 1))
+    .map(([k, v]) => ` ${k}=${JSON.stringify(v)}`)
+    .join("")}>`;
+
+/** 許す違いは 1 つだけ: <body> の直下の、ほかの属性の無い <div id="root">。無いものとして中を読む。空白だけの文字は比べない */
+const isRoot = (e) =>
+  e.id === "root" &&
+  e.tagName === "DIV" &&
+  e.attributes.length === 1 &&
+  e.parentElement.tagName === "BODY";
+/** id の無い要素は、親からの順番で名指す */
+const where = (e) => {
+  if (isRoot(e)) return where(e.parentElement);
+  if (e.id || !e.parentElement) return e.id || e.tagName;
+  return `${where(e.parentElement)}>${[...e.parentElement.children].indexOf(e)}`;
+};
+function inside(node) {
+  let s = "";
+  let text = "";
+  const flush = () => {
+    if (text.trim()) s += "\n" + JSON.stringify(text.replace(/\s+/g, " "));
+    text = "";
+  };
+  for (const c of node.childNodes) {
+    if (c.nodeType === 3) text += c.data;
+    if (c.nodeType !== 1 || c.tagName === "SCRIPT") continue;
+    flush();
+    if (isRoot(c)) {
+      s += inside(c);
+      continue;
+    }
+    const a = attrs(c);
+    if (/^(INPUT|SELECT)$/.test(c.tagName)) a.push(["~value", c.value]);
+    if (c.ownerDocument.activeElement === c) {
+      a.push(["~focus", ""]);
+      if (c.tagName === "INPUT") a.push(["~select", `${c.selectionStart}-${c.selectionEnd}`]);
+    }
+    s += "\n" + tag(c, a) + inside(c).replaceAll("\n", "\n ");
+  }
+  flush();
+  return s;
+}
+
+const owner = (name, of = "dialog") => {
+  let p = Window.prototype;
+  const w = new Window();
+  p = w.document.createElement(of);
+  while (p && !Object.hasOwn(p, name)) p = Object.getPrototypeOf(p);
+  if (!p) throw new Error(`happy-dom に ${name} が無い`);
+  return p;
+};
+for (const [name, of] of [
+  ["scrollIntoView"],
+  ["showModal"],
+  ["show"],
+  ["close"],
+  ["select", "input"],
+]) {
+  const p = owner(name, of);
+  const real = p[name];
+  p[name] = function (...a) {
+    calls.push(`${name} ${where(this)} ${JSON.stringify(a)}`);
+    return real.apply(this, a);
+  };
+}
+const scroller = owner("scrollTop");
+const top = Object.getOwnPropertyDescriptor(scroller, "scrollTop");
+Object.defineProperty(scroller, "scrollTop", {
+  ...top,
+  set(v) {
+    calls.push(`scrollTop ${where(this)} ${v}`);
+    top.set.call(this, v);
+  },
+});
+// 本物の browser と同じく、隠れている所と閉じた窓の中へは焦点が移らない
+const focusable = owner("focus");
+const focus = focusable.focus;
+focusable.focus = function (...a) {
+  for (let e = this; e; e = e.parentElement) {
+    if (e.hidden || (e.tagName === "DIALOG" && !e.open)) {
+      calls.push(`隠れた所への focus ${where(this)}`);
+      return;
+    }
+  }
+  focus.apply(this, a);
+};
+const target = owner("dispatchEvent");
+const dispatch = target.dispatchEvent;
+target.dispatchEvent = function (e) {
+  depth++;
+  try {
+    return dispatch.call(this, e);
+  } finally {
+    depth--;
+    const body = this.ownerDocument?.body;
+    if (!depth && body?.querySelector("main")) {
+      const line = [
+        `${e.type} ${e.key ?? ""} ${this.nodeType === 1 ? where(this) : this.nodeName} 止めた ${e.defaultPrevented}`,
+        calls.splice(0),
+        tag(body, attrs(body)) + inside(body),
+      ];
+      const text = JSON.stringify(line);
+      const short = createHash("sha1").update(text).digest("base64");
+      fs.writeSync(out, (step === full ? text : short) + "\n");
+      step++;
+    }
+  }
+};
