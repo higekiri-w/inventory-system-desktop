@@ -24,7 +24,7 @@ const LAYER_EXCEPTIONS: &[(&str, &str)] = &[];
 ///
 /// IO層は db/ と io/ の2モジュールで構成:
 ///   db/ = IO-01（SQLiteデータアクセス層）
-///   io/ = IO-02（Z004パーサー）, IO-04（PLUフォーマッター）等の純関数群
+///   io/ = IO-03（商品 CSV の読取り）, IO-05（CSV の書出し）等の純関数群
 ///
 /// 許可方向: UI → CMD → BIZ → IO（db/ + io/）
 ///
@@ -278,15 +278,15 @@ fn direct_reexport_fixtures() {
         "// comment\npub use crate::db::Row4;",
         "pub use crate::db::other_repo::PaginatedResult;",
         // SC-REX-1 変種 6・7: group 展開前の prefix 判定で読み飛ばさない。
-        "pub use crate::{db::NewOperationLog, io::image_manager};",
-        "pub use {crate::db::NewOperationLog, crate::io::image_manager};",
+        "pub use crate::{db::NewOperationLog, io::csv_reader};",
+        "pub use {crate::db::NewOperationLog, crate::io::csv_reader};",
     ] {
         fs::write(&file, format!("{baseline}{addition}\n")).unwrap();
         let differences = reexport_differences(dir.path(), &allowed);
         assert!(!differences.is_empty(), "missed addition: {addition}");
         assert!(differences.iter().any(|diff| diff.contains("unexpected")));
-        if addition.contains("image_manager") {
-            for path in ["crate::db::NewOperationLog", "crate::io::image_manager"] {
+        if addition.contains("csv_reader") {
+            for path in ["crate::db::NewOperationLog", "crate::io::csv_reader"] {
                 assert!(differences
                     .iter()
                     .any(|diff| diff.contains("unexpected") && diff.contains(path)));
@@ -366,46 +366,6 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :21（SPEC-UNIT-D11: CMD の ProductResponse.stock_unit）
     (
         "biz/mod.rs",
-        "CsvImport",
-        "crate::db::sales_repo::CsvImport",
-    ), // :23
-    (
-        "biz/mod.rs",
-        "EjNumberGap",
-        "crate::db::ej_repo::EjNumberGap",
-    ), // EJ の記録の repo の型（24 §14.25、D-121）
-    (
-        "biz/mod.rs",
-        "EjRecordKindCode",
-        "crate::db::ej_repo::EjRecordKindCode",
-    ), // EJ の記録の repo の型（24 §14.25、D-121）
-    (
-        "biz/mod.rs",
-        "EjRecordModeCode",
-        "crate::db::ej_repo::EjRecordModeCode",
-    ), // EJ の記録の repo の型（24 §14.25、D-121）
-    (
-        "biz/mod.rs",
-        "NewEjRecord",
-        "crate::db::ej_repo::NewEjRecord",
-    ), // EJ の記録の repo の型（24 §14.25、D-121）
-    (
-        "biz/mod.rs",
-        "EjRecordDetail",
-        "crate::db::ej_repo::EjRecordDetail",
-    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
-    (
-        "biz/mod.rs",
-        "EjRecordRef",
-        "crate::db::ej_repo::EjRecordRef",
-    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
-    (
-        "biz/mod.rs",
-        "EjRecordSummary",
-        "crate::db::ej_repo::EjRecordSummary",
-    ), // EJ の控えの閲覧の repo の型（24 §14.25、UI-09c の CMD-12 の応答。D-121）
-    (
-        "biz/mod.rs",
         "LastStocktakeSummary",
         "crate::db::stocktake_repo::LastStocktakeSummary",
     ), // :25
@@ -463,11 +423,6 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :40
     (
         "biz/mod.rs",
-        "ManualSaleRecordDetail",
-        "crate::db::manual_sale_repo::ManualSaleRecordDetail",
-    ), // :41
-    (
-        "biz/mod.rs",
         "ReceivingRecordDetail",
         "crate::db::receiving_repo::ReceivingRecordDetail",
     ), // :42
@@ -476,16 +431,6 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
         "ReceivingRecordWithSupplier",
         "crate::db::receiving_repo::ReceivingRecordWithSupplier",
     ), // :42
-    (
-        "biz/mod.rs",
-        "ReturnRecordDetail",
-        "crate::db::return_repo::ReturnRecordDetail",
-    ), // :43
-    (
-        "biz/mod.rs",
-        "ReturnRecordSummary",
-        "crate::db::return_repo::ReturnRecordSummary",
-    ), // :43
     (
         "biz/mod.rs",
         "MovementQuery",

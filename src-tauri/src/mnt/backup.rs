@@ -457,43 +457,6 @@ fn discard_partial(ops: &dyn RestoreFileOps, partial: &Path) {
     }
 }
 
-/// 作業名の控えの中の PLU の照合の日時（`app_settings` の `plu_register_snapshot_at`）を消す（22 §25 MNT-03-D26）
-///
-/// この控えをどの戻し方で戻しても、SD を読み直すまで PLU の書出しを止めるため（33 §16.8）。
-/// 検査は `immutable=1` で `-wal` を読まず、公開は 1 file だけを動かすので、`journal_mode = DELETE` で
-/// 閉じ、横に `-wal`・`-journal` を残さない。
-// ponytail: 消す途中で process が終わると `{作業名}-journal` が残り、手順 3 の掃除（`.partial` で終わる名前だけ）は
-// 消さない。残るのは正式名の公開の前の小さな file だけ。店で残りが見つかったら、作業名の掃除で `-journal` も消す
-fn clear_plu_snapshot_at(partial: &Path) -> Result<(), String> {
-    const KEY: &str = "plu_register_snapshot_at";
-    let mut conn =
-        rusqlite::Connection::open_with_flags(partial, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|e| e.to_string())?;
-    conn.execute_batch("PRAGMA journal_mode = DELETE;")
-        .map_err(|e| e.to_string())?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-    db::system_repo::delete_setting(&tx, KEY).map_err(|e| e.to_string())?;
-    // trigger の RAISE(IGNORE) などで DELETE が error なしに 0 件で終わっても、残った key を公開しない
-    if db::system_repo::get_setting(&tx, KEY)
-        .map_err(|e| e.to_string())?
-        .is_some()
-    {
-        return Err("消した後も照合日時が残っています".to_string());
-    }
-    tx.commit().map_err(|e| e.to_string())?;
-    conn.close().map_err(|(_, e)| e.to_string())?;
-    for suffix in ["-wal", "-journal"] {
-        let mut sidecar = partial.as_os_str().to_owned();
-        sidecar.push(suffix);
-        match Path::new(&sidecar).try_exists() {
-            Ok(false) => {}
-            Ok(true) => return Err(format!("作業名の横に {suffix} が残りました")),
-            Err(e) => return Err(format!("作業名の横の {suffix} の確認に失敗: {e}")),
-        }
-    }
-    Ok(())
-}
-
 /// SQLite の URI の path の部分（71 §71.12 手順 1。`%`・`?`・`#` を 1 回の走査で符号化し、`\` は触らない）
 fn sqlite_uri_path(path: &str) -> String {
     let mut encoded = String::with_capacity(path.len());
@@ -581,9 +544,10 @@ pub fn inspect_backup(backup_path: &Path) -> Result<BackupInspection, DbError> {
     let newer_than_app = schema_version > app_max_version;
 
     // 2a. このアプリの backup か
-    if schema_version == 0 {
+    if schema_version < db::migration::BASE_VERSION {
         return Err(DbError::QueryFailed(
-            "このアプリのバックアップではありません（版がありません）".to_string(),
+            "このアプリで戻せるバックアップではありません（版が無いか、使い始める前の版です）"
+                .to_string(),
         ));
     }
     if !newer_than_app {
@@ -672,23 +636,6 @@ pub fn create_backup(conn: &DbConnection, backup_dir: &Path) -> Result<BackupRes
         backup_dir,
         &StdRestoreFileOps,
         chrono::Local::now().naive_local(),
-        false,
-    )
-}
-
-/// 最初の migration の前の控えを作る（22-mnt-migration.md §25 MNT-03-D26、71 §71.9）
-///
-/// `create_backup` と同じ手順で、検査の前に控えの中の PLU の照合の日時だけを消す（今の DB の値は消さない）。
-pub fn create_pre_migration_backup(
-    conn: &DbConnection,
-    backup_dir: &Path,
-) -> Result<BackupResult, DbError> {
-    create_backup_with(
-        conn,
-        backup_dir,
-        &StdRestoreFileOps,
-        chrono::Local::now().naive_local(),
-        true,
     )
 }
 
@@ -697,7 +644,6 @@ fn create_backup_with(
     backup_dir: &Path,
     ops: &dyn RestoreFileOps,
     now: chrono::NaiveDateTime,
-    clear_snapshot_at: bool,
 ) -> Result<BackupResult, DbError> {
     // 0. 書く先を固定して確かめる。以後は実体の path で行う
     let pinned = pin_backup_dir(backup_dir)
@@ -734,18 +680,6 @@ fn create_backup_with(
     if let Err(e) = vacuum {
         discard_partial(ops, &partial);
         return Err(DbError::QueryFailed(format!("VACUUM INTOに失敗: {}", e)));
-    }
-
-    // migration の前の控えだけ: 検査（4a）の前に、作業名の中の PLU の照合の日時を消す（22 §25 MNT-03-D26）。
-    // 公開するのは消した後に検査を通った bytes（MNT-01-D7）
-    if clear_snapshot_at {
-        if let Err(e) = clear_plu_snapshot_at(&partial) {
-            discard_partial(ops, &partial);
-            return Err(DbError::QueryFailed(format!(
-                "控えの中の PLU の照合日時の削除に失敗: {}",
-                e
-            )));
-        }
     }
 
     // 4a. 共有の検査（使える控え）
@@ -1581,44 +1515,6 @@ mod tests {
     }
 
     #[test]
-    fn test_req901_settled_at_restore() {
-        // REQ-901 / MNT-03-D26・D30 / 71 §71.7
-        let dir = tempfile::tempdir().unwrap();
-        let old = rusqlite::Connection::open(dir.path().join("v19.db")).unwrap();
-        db::migration::migrate_up_to(&old, 19).unwrap();
-        let insert = "INSERT INTO csv_imports (id,filename,settlement_date,file_hash,total_items,total_amount,
-            skipped_count,status,imported_at,machine_no,settlement_no)
-            VALUES (42,'Z004.CSV','2026-03-21','test',1,100,0,'completed','2026-03-22T09:10:11','0001',1)";
-        old.execute(insert, []).unwrap();
-        let backup = create_backup(&old, &dir.path().join("backups")).unwrap();
-        drop(old);
-        let path = dir.path().join("main.db");
-        let current = db::init_database(path.to_str().unwrap()).unwrap();
-        current.execute(insert, []).unwrap();
-        current
-            .execute(
-                "UPDATE csv_imports SET settled_at='2026-03-21T18:35' WHERE id=42",
-                [],
-            )
-            .unwrap();
-
-        let restored = restore_backup(
-            current,
-            Path::new(&backup.file_path),
-            &path,
-            crate::biz::instore_code::allows_pair,
-        )
-        .unwrap()
-        .0;
-        let value: Option<String> = restored
-            .query_row("SELECT settled_at FROM csv_imports WHERE id=42", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(value, None);
-    }
-
-    #[test]
     fn test_restore_backup_req901_runs_migration() {
         // REQ-901: バックアップ
         // Task: MNT-01
@@ -1662,20 +1558,21 @@ mod tests {
         // REQ-903 / MNT-03-D26 / 22 §25・71 §71.7 / Plan T10（AC11）:
         // 復元の中の migrate の前には、起動の控え（migration の前の控え）を作らない
         let dir = tempfile::tempdir().unwrap();
-        let app_max = db::migration::app_max_version();
         let backup_dir = dir.path().join("保存先");
-        let old = rusqlite::Connection::open(dir.path().join("old.db")).unwrap();
-        db::migration::migrate_up_to(&old, app_max - 1).unwrap();
+        let old = db::init_database(dir.path().join("old.db").to_str().unwrap()).unwrap();
         db::system_repo::upsert_setting(&old, "backup_path", backup_dir.to_str().unwrap()).unwrap();
         // fixture の控えは固定の名前にし、復元の中で作られうる控え（今の時刻の名前）と重ねない
         let fixed = chrono::NaiveDate::from_ymd_opt(2020, 1, 1)
             .unwrap()
             .and_hms_opt(0, 0, 0)
             .unwrap();
-        let backup =
-            create_backup_with(&old, &backup_dir, &StdRestoreFileOps, fixed, false).unwrap();
+        let backup = create_backup_with(&old, &backup_dir, &StdRestoreFileOps, fixed).unwrap();
         drop(old);
 
+        // 起点の版の控えを、起点の後に移行が 1 本ある版のアプリで戻す
+        let _migrations =
+            db::migration::synthetic::add(&["ALTER TABLE products ADD COLUMN synthetic TEXT;"]);
+        let app_max = db::migration::app_max_version();
         let app_data = dir.path().join("app_data");
         std::fs::create_dir_all(&app_data).unwrap();
         let db_path = app_data.join("inventory.db");
@@ -1890,7 +1787,7 @@ mod tests {
             .actual
             .join(name_at(now));
         let _failure = fail_metadata(&published);
-        let result = create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, now, false);
+        let result = create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, now);
         assert!(matches!(result, Err(DbError::QueryFailed(message)) if message.contains("サイズ")));
         assert_eq!(backup_create_logs(&conn), 0);
         assert_eq!(
@@ -2083,13 +1980,8 @@ mod tests {
             }
             Ok(())
         });
-        let result = create_backup_with(
-            &conn,
-            &backup_dir,
-            &StdRestoreFileOps,
-            fixed_now("100000"),
-            false,
-        );
+        let result =
+            create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, fixed_now("100000"));
         assert!(matches!(result, Err(DbError::QueryFailed(message)) if message.contains("VACUUM")));
         assert_eq!(names_in(&backup_dir), Vec::<String>::new());
         assert_eq!(backup_create_logs(&conn), 0);
@@ -2098,7 +1990,7 @@ mod tests {
         let mut ops = PublishOps::new(None);
         ops.fail_remove = true;
         let (result, logs) = crate::test_tracing::capture(|| {
-            create_backup_with(&conn, &backup_dir, &ops, fixed_now("100100"), false)
+            create_backup_with(&conn, &backup_dir, &ops, fixed_now("100100"))
         });
         assert!(result.is_err());
         let stale = partial_name(&name_at(fixed_now("100100")));
@@ -2109,14 +2001,9 @@ mod tests {
         );
         drop(_hook);
 
-        let result = create_backup_with(
-            &conn,
-            &backup_dir,
-            &StdRestoreFileOps,
-            fixed_now("100200"),
-            false,
-        )
-        .unwrap();
+        let result =
+            create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, fixed_now("100200"))
+                .unwrap();
         assert_eq!(names_in(&backup_dir), vec![result.file_name]);
         assert_eq!(backup_create_logs(&conn), 1);
     }
@@ -2137,13 +2024,8 @@ mod tests {
             }
             Ok(())
         });
-        let result = create_backup_with(
-            &conn,
-            &backup_dir,
-            &StdRestoreFileOps,
-            fixed_now("110000"),
-            false,
-        );
+        let result =
+            create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, fixed_now("110000"));
         assert!(matches!(result, Err(DbError::QueryFailed(message)) if message.contains("検査")));
         assert_eq!(names_in(&backup_dir), Vec::<String>::new());
         assert_eq!(backup_create_logs(&conn), 0);
@@ -2199,7 +2081,7 @@ mod tests {
         let existing = backup_dir.join(name_at(now));
         std::fs::write(&existing, b"synthetic verified backup").unwrap();
 
-        let result = create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, now, false);
+        let result = create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, now);
 
         assert!(matches!(result, Err(DbError::QueryFailed(_))));
         assert_eq!(
@@ -2220,7 +2102,7 @@ mod tests {
         let (dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("ok");
         let ops = PublishOps::new(None);
-        create_backup_with(&conn, &backup_dir, &ops, fixed_now("130000"), false).unwrap();
+        create_backup_with(&conn, &backup_dir, &ops, fixed_now("130000")).unwrap();
         assert_eq!(
             *ops.events.lock().unwrap(),
             vec!["sync_file", "publish_no_replace", "sync_parent"]
@@ -2235,18 +2117,10 @@ mod tests {
             let now = fixed_now(&format!("13010{index}"));
             let ops = PublishOps::new(Some(point));
 
-            let result = create_backup_with(&conn, &backup_dir, &ops, now, false);
+            let result = create_backup_with(&conn, &backup_dir, &ops, now);
 
             assert!(matches!(result, Err(DbError::QueryFailed(_))), "{point}");
             assert_eq!(backup_create_logs(&conn), 0, "{point}");
-            let pre = create_backup_with(
-                &conn,
-                &dir.path().join("pre"),
-                &PublishOps::new(Some(point)),
-                now,
-                true,
-            );
-            assert!(matches!(pre, Err(DbError::QueryFailed(_))), "pre {point}");
             if point == "sync_parent" {
                 // 公開の後の失敗: 検査済みの正式名が残る
                 assert_eq!(names_in(&backup_dir), vec![name_at(now)], "{point}");
@@ -2735,90 +2609,5 @@ mod tests {
             inspection.last_operation_at.as_deref(),
             Some("2026-03-04T18:30:00")
         );
-    }
-
-    #[test]
-    fn test_backup_req903_d26_pre_migration_backup_clears_snapshot_at() {
-        // REQ-903 / MNT-03-D26 / 22 §25・71 §71.9 / Plan T9（AC9、TD-956）:
-        // 控えの中の PLU の照合の日時だけを、検査の前に消す。今の DB の値は消さない
-        const AT: &str = "plu_register_snapshot_at";
-        const SETTLEMENT_NO: &str = "plu_register_snapshot_settlement_no";
-        fn db_with_keys() -> (tempfile::TempDir, DbConnection) {
-            let (dir, conn) = setup_test_db();
-            db::system_repo::upsert_setting(&conn, AT, "2026-11-01T10:00:00").unwrap();
-            db::system_repo::upsert_setting(&conn, SETTLEMENT_NO, "42").unwrap();
-            (dir, conn)
-        }
-        fn setting_in(path: &Path, key: &str) -> Option<String> {
-            let conn = rusqlite::Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )
-            .unwrap();
-            db::system_repo::get_setting(&conn, key).unwrap()
-        }
-
-        // key あり: 控えに照合の日時が無く、精算回数は元の値。検査に合格し、横に -wal・-journal・作業名が無い
-        let (dir, conn) = db_with_keys();
-        let backup_dir = dir.path().join("backups");
-        let result = create_pre_migration_backup(&conn, &backup_dir).unwrap();
-        let published = backup_dir.join(&result.file_name);
-        assert_eq!(names_in(&backup_dir), vec![result.file_name.clone()]);
-        assert!(is_usable_backup(&inspect_backup(&published).unwrap()));
-        assert_eq!(setting_in(&published, AT), None);
-        assert_eq!(setting_in(&published, SETTLEMENT_NO).as_deref(), Some("42"));
-        assert_eq!(
-            db::system_repo::get_setting(&conn, AT).unwrap().as_deref(),
-            Some("2026-11-01T10:00:00"),
-            "今の DB の照合の日時は消さない"
-        );
-        assert_eq!(backup_create_logs(&conn), 1);
-
-        // 対照: create_backup は key を残す（既存の振舞い）
-        let (dir, conn) = db_with_keys();
-        let backup_dir = dir.path().join("backups");
-        let result = create_backup(&conn, &backup_dir).unwrap();
-        assert_eq!(
-            setting_in(&backup_dir.join(&result.file_name), AT).as_deref(),
-            Some("2026-11-01T10:00:00")
-        );
-
-        // key なし: 何も消えず、同じく合格する
-        let (dir, conn) = setup_test_db();
-        let backup_dir = dir.path().join("backups");
-        let result = create_pre_migration_backup(&conn, &backup_dir).unwrap();
-        assert_eq!(names_in(&backup_dir), vec![result.file_name.clone()]);
-        assert!(is_usable_backup(
-            &inspect_backup(&backup_dir.join(&result.file_name)).unwrap()
-        ));
-
-        // 控えの中の DELETE を拒む trigger: error を返す ABORT でも、error なしに 0 件で終わる IGNORE でも、
-        // 作れなかったことにし、正式名も作業名も残さない
-        for raise in ["ABORT, 'injected'", "IGNORE"] {
-            let (dir, conn) = db_with_keys();
-            conn.execute_batch(&format!(
-                "CREATE TRIGGER block_snapshot_at_delete BEFORE DELETE ON app_settings
-                 WHEN OLD.key = 'plu_register_snapshot_at'
-                 BEGIN SELECT RAISE({raise}); END;"
-            ))
-            .unwrap();
-            let backup_dir = dir.path().join("backups");
-            let result = create_pre_migration_backup(&conn, &backup_dir);
-            assert!(
-                matches!(result, Err(DbError::QueryFailed(_))),
-                "{raise}: {result:?}"
-            );
-            assert_eq!(names_in(&backup_dir), Vec::<String>::new(), "{raise}");
-            assert_eq!(backup_create_logs(&conn), 0, "{raise}");
-        }
-
-        // 順: 消す段は検査より前（検査していない bytes を公開しない。MNT-01-D7）
-        let source = include_str!("backup.rs");
-        let body = &source[source.find("fn create_backup_with(").unwrap()..];
-        let clear = body
-            .find("clear_plu_snapshot_at(&partial)")
-            .expect("消す段");
-        let inspect = body.find("inspect_backup(&partial)").expect("検査");
-        assert!(clear < inspect, "消す段は検査より前に置く");
     }
 }

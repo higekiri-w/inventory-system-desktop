@@ -36,7 +36,6 @@ chrono = "0.4"
 encoding_rs = "0.8"
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
-base64 = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"

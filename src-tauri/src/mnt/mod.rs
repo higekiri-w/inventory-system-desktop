@@ -6,3 +6,4 @@ pub mod log_manager;
 pub mod migration;
 pub mod offsite;
 mod restore;
+mod restore_product_tests;

@@ -114,37 +114,6 @@ export const commands = {
 	 */
 	getReceivingRecord: (recordId: number) => typedError<ReceivingRecordDetail, CmdError>(__TAURI_INVOKE("get_receiving_record", { recordId })),
 	/**
-	 *  返品・交換記録を作成する
-	 *
-	 *  44-cmd-inventory.md §23.4 create_return
-	 */
-	createReturn: (req: ReturnCreateRequest) => typedError<ReturnCreateResult, CmdError>(__TAURI_INVOKE("create_return", { req })),
-	/**
-	 *  返品・交換記録一覧を返す
-	 *
-	 *  44-cmd-inventory.md §23.5 list_returns
-	 */
-	listReturns: (page: number, perPage: number, dateFrom: string | null, dateTo: string | null) => typedError<PaginatedResult<ReturnRecordSummary>, CmdError>(__TAURI_INVOKE("list_returns", { page, perPage, dateFrom, dateTo })),
-	/**
-	 *  返品・交換記録詳細を返す
-	 *
-	 *  65-inventory-record-traceability.md §65.7 getReturnRecord
-	 */
-	getReturnRecord: (recordId: number) => typedError<ReturnRecordDetail, CmdError>(__TAURI_INVOKE("get_return_record", { recordId })),
-	/**
-	 *  手動販売出庫を作成する
-	 *
-	 *  44-cmd-inventory.md §23.6 create_manual_sale
-	 *  PLU警告がある場合は2段階確認フロー（needs_confirmation + confirmation_token）
-	 */
-	createManualSale: (req: ManualSaleCreateRequest) => typedError<ManualSaleCreateResult, CmdError>(__TAURI_INVOKE("create_manual_sale", { req })),
-	/**
-	 *  手動販売記録詳細を返す
-	 *
-	 *  65-inventory-record-traceability.md §65.7 getManualSaleRecord
-	 */
-	getManualSaleRecord: (recordId: number) => typedError<ManualSaleRecordDetail, CmdError>(__TAURI_INVOKE("get_manual_sale_record", { recordId })),
-	/**
 	 *  廃棄・破損記録を作成する
 	 *
 	 *  44-cmd-inventory.md §23.7 create_disposal
@@ -205,100 +174,11 @@ export const commands = {
 	 */
 	listStockHistory: (query: StockHistoryQuery) => typedError<PaginatedResult<StockHistoryRow>, CmdError>(__TAURI_INVOKE("list_stock_history", { query })),
 	/**
-	 *  入庫・返品交換・手動販売・廃棄・振替の記録を、理由を付けて取り消す
+	 *  入庫・廃棄・振替の記録を、理由を付けて取り消す
 	 *
 	 *  44-cmd-inventory.md §23.7b cancel_inventory_record
 	 */
 	cancelInventoryRecord: (recordType: ReferenceType, recordId: number, reason: string) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId, reason })),
-	/**
-	 *  Z004ファイルを受け取り、プレビューデータを返す
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 parse_and_validate_csv
-	 */
-	parseAndValidateCsv: (fileBytes: number[], filename: string) => typedError<ParseAndValidateResponse, CmdError>(__TAURI_INVOKE("parse_and_validate_csv", { fileBytes, filename })),
-	/**
-	 *  プレビュー済みデータの取込みを確定する
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 commit_csv_import
-	 */
-	commitCsvImport: (previewToken: string) => typedError<ImportResult, CmdError>(__TAURI_INVOKE("commit_csv_import", { previewToken })),
-	/**
-	 *  CSV取込みをロールバック（論理無効化）する
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 rollback_csv_import
-	 */
-	rollbackCsvImport: (csvImportId: number) => typedError<RollbackResult, CmdError>(__TAURI_INVOKE("rollback_csv_import", { csvImportId })),
-	/**
-	 *  取消の前の読取り（取り消した後の要再確認・取り込み直す精算・名指す完了した棚卸し。何も書かない）
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 preview_rollback_csv_import
-	 */
-	previewRollbackCsvImport: (csvImportId: number) => typedError<RollbackPreview, CmdError>(__TAURI_INVOKE("preview_rollback_csv_import", { csvImportId })),
-	/**
-	 *  CSV取込み履歴の一覧を返す
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 list_csv_imports
-	 */
-	listCsvImports: (page: number, perPage: number) => typedError<PaginatedResult<CsvImport>, CmdError>(__TAURI_INVOKE("list_csv_imports", { page, perPage })),
-	/**
-	 *  CSV取込み記録の詳細を返す。
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.5 get_csv_import_record
-	 */
-	getCsvImportRecord: (importId: number) => typedError<CsvImportRecordDetail, CmdError>(__TAURI_INVOKE("get_csv_import_record", { importId })),
-	parseAndValidateDailyReport: (files: DailyReportSourceFileRequest[]) => typedError<DailyReportPreviewResponse, CmdError>(__TAURI_INVOKE("parse_and_validate_daily_report", { files })),
-	commitDailyReportImport: (previewToken: string, additionalImportConfirmed: boolean) => typedError<DailyReportImportResult, CmdError>(__TAURI_INVOKE("commit_daily_report_import", { previewToken, additionalImportConfirmed })),
-	rollbackDailyReportImport: (dailyReportImportId: number) => typedError<DailyReportRollbackResult, CmdError>(__TAURI_INVOKE("rollback_daily_report_import", { dailyReportImportId })),
-	listDailyReportImports: (page: number, perPage: number, dateFrom: string | null, dateTo: string | null) => typedError<PaginatedResult<DailyReportImportRow>, CmdError>(__TAURI_INVOKE("list_daily_report_imports", { page, perPage, dateFrom, dateTo })),
-	// §45.6a（CMD-12-D1）: レジの SD を BIZ-08 §37.9 で読み、候補と scan_token を返す
-	scanRegisterSd: (selectedPath: string | null) => typedError<RegisterSdScanResponse, CmdError>(__TAURI_INVOKE("scan_register_sd", { selectedPath })),
-	// §45.6b（CMD-12-D1）: scan の snapshot の 1 候補から preview を作る。snapshot は消さない
-	parseAndValidateDailyReportFromSd: (scanToken: string, candidateKey: string) => typedError<DailyReportPreviewResponse, CmdError>(__TAURI_INVOKE("parse_and_validate_daily_report_from_sd", { scanToken, candidateKey })),
-	commitRegisterSdBulkImport: (scanToken: string) => typedError<RegisterSdBulkResponse, CmdError>(__TAURI_INVOKE("commit_register_sd_bulk_import", { scanToken })),
-	importEjFiles: (files: EjFileRequest[]) => typedError<EjImportResult, CmdError>(__TAURI_INVOKE("import_ej_files", { files })),
-	listEjRecords: (date: string | null) => typedError<EjRecordDay, CmdError>(__TAURI_INVOKE("list_ej_records", { date })),
-	findEjRecordsByNo: (recordNo: string) => typedError<EjRecordRef[], CmdError>(__TAURI_INVOKE("find_ej_records_by_no", { recordNo })),
-	getEjRecord: (id: number) => typedError<EjRecordDetail, CmdError>(__TAURI_INVOKE("get_ej_record", { id })),
-	/**
-	 *  PLUファイルを生成して返す。DB状態は更新しない。
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.6 prepare_plu_export
-	 */
-	preparePluExport: (mode: ExportMode) => typedError<PluExportPrepareResponse, CmdError>(__TAURI_INVOKE("prepare_plu_export", { mode })),
-	/**
-	 *  PLUファイル保存済み確認を受け、対象商品を未反映から外す
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.6 confirm_plu_export_saved
-	 */
-	confirmPluExportSaved: (productCodes: string[], preparedRows: PluPreparedRow[]) => typedError<PluExportConfirmResponse, CmdError>(__TAURI_INVOKE("confirm_plu_export_saved", { productCodes, preparedRows })),
-	getPluSlotSummary: () => typedError<PluRegisterSnapshotSummary, CmdError>(__TAURI_INVOKE("get_plu_slot_summary")),
-	/**
-	 *  PLU書出しが必要な商品一覧を返す
-	 *
-	 *  docs/function-design/41-cmd-pos.md §17.6 list_plu_dirty
-	 */
-	listPluDirty: () => typedError<ProductResponse[], CmdError>(__TAURI_INVOKE("list_plu_dirty")),
-	// 指定日の売上レポートを取得する
-	getDailySales: (date: string) => typedError<DailySalesReport, CmdError>(__TAURI_INVOKE("get_daily_sales", { date })),
-	// 指定日の日報の紙の内容を取得する（42 §22.4、34 §19.3a）
-	getDailyReportSheet: (date: string) => typedError<DailyReportSheet, CmdError>(__TAURI_INVOKE("get_daily_report_sheet", { date })),
-	/**
-	 *  指定月の売上レポートを取得する
-	 *
-	 *  mode は generated enum を直接受け取る。
-	 */
-	getMonthlySales: (month: string, mode: SalesMode) => typedError<MonthlySalesReport, CmdError>(__TAURI_INVOKE("get_monthly_sales", { month, mode })),
-	/**
-	 *  売上データをCSVファイルとしてエクスポートする
-	 *
-	 *  42-cmd-sales-stocktake.md §22.4 export_sales_csv
-	 *
-	 *  `report_type` は `SalesReportType` enum を直接受け取る（H-5 / Q-6 A 案）。
-	 *  frontend bindings の `exportSalesCsv(reportType: SalesReportType, target: string)` で
-	 *  `"daily" | "monthly_by_product" | "monthly_by_department"` literal union を渡し、
-	 *  serde::Deserialize で直接 enum に変換される（文字列 validation 不要、type safety 最大化）。
-	 */
-	exportSalesCsv: (reportType: SalesReportType, target: string) => typedError<SalesExportResponse, CmdError>(__TAURI_INVOKE("export_sales_csv", { reportType, target })),
 	/**
 	 *  進行中の棚卸しを取得する
 	 *
@@ -446,17 +326,9 @@ export const commands = {
 	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
 	 */
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
-	// レシート画像を保存する（§43.10）
-	saveReceiptImage: (request: SaveImageRequest) => typedError<SaveImageResponse, CmdError>(__TAURI_INVOKE("save_receipt_image", { request })),
 };
 
 /* Types */
-// 取消で記録の詳細の差異・ロス原価・参考の差が変わることがある完了した棚卸し（32 §15.6b）
-export type AffectedStocktake = {
-	stocktake_id: number,
-	completed_at: string,
-};
-
 // 完了の後の差（確定の差と要再確認の差を分け、確定の差だけを合計する）
 export type AfterCompletionDiff = {
 	confirmed: AfterCompletionDiffItem[],
@@ -545,7 +417,6 @@ export type BatchAssignment = {
 	product_name?: string,
 	instore_code: string | null,
 	sales_number?: string | null,
-	plu_target?: boolean | null,
 };
 
 export type BatchConfirmation = {
@@ -567,17 +438,15 @@ export type BatchProduct = {
 	initial_stock: number | null,
 	maker_code: string | null,
 	supplier_id: number | null,
-	pos_stock_sync: boolean,
-	plu_target: boolean,
 };
 
 /**
  *  UI向け構造化エラー
  *
- *  docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
+ *  docs/function-design/40-cmd-product.md §5.3
  */
 export type CmdError = {
-	// エラー分類（`CmdErrorKind` の14値）
+	// エラー分類
 	kind: CmdErrorKind,
 	// 利用者向け日本語メッセージ
 	message: string,
@@ -587,11 +456,6 @@ export type CmdError = {
 	error_id: string | null,
 	// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
 	stocktake_recovery: StocktakeRecovery | null,
-	/**
-	 *  拒否の文が名指す取込みID（BIZ-03 の順 4 の拒否〈kind `import_error`〉だけ Some、ほかは null。
-	 *  TS では任意の field。40・41 §17.4）
-	 */
-	related_csv_import_id?: number | null,
 	// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
 	jan_candidates?: JanCandidate[] | null,
 };
@@ -599,11 +463,9 @@ export type CmdError = {
 /**
  *  UI向けエラー分類
  *
- *  docs/function-design/40-cmd-product.md §5.3 + 41-cmd-pos.md §17.4
+ *  docs/function-design/40-cmd-product.md §5.3
  */
-export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "export_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown" |
-// 控えを戻した後の発番待ち（30 §4.3。商品の登録と CSV の準備で共用）
-"instore_issue_wait";
+export type CmdErrorKind = "validation" | "duplicate" | "not_found" | "internal" | "import_error" | "idempotency_conflict" | "stocktake_in_progress" | "stocktake_not_in_progress" | "stocktake_guard" | "restore_failed_recovered" | "restore_failed_unrecoverable" | "restore_durability_unknown";
 
 export type CommittedReceipt = {
 	receipt: ReceivingCreateResult,
@@ -611,7 +473,7 @@ export type CommittedReceipt = {
 };
 
 // 完了を拒む理由（35 の表）
-export type CompletionBlockReason = "recheck" | "uncounted" | "settlement_pending" |
+export type CompletionBlockReason = "recheck" | "uncounted" |
 // 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
 "initial_stock_after_base_date";
 
@@ -640,7 +502,7 @@ export type CountPlacementPreview = {
 // 回復先（40）。進行中の棚卸しの明細で数える / 棚卸しの外で今の数を入れる
 export type CountRecoveryAction = "active_count" | "count_now";
 
-// 要再確認・完了の拒否・在庫連動の拒否の対象（40）。参照なしは null（架空の ID を使わない）
+// 要再確認・完了の拒否の対象（40）。参照なしは null（架空の ID を使わない）
 export type CountRecoveryTarget = {
 	product_code: string,
 	product_name: string,
@@ -658,259 +520,6 @@ export type CountRecoveryTarget = {
 };
 
 /**
- *  csv_imports テーブルの行マッピング
- *
- *  24-io-csv-import-repo.md §14.2
- */
-export type CsvImport = {
-	id: number,
-	filename: string,
-	settlement_date: string,
-	file_hash: string,
-	total_items: number,
-	total_amount: number,
-	skipped_count: number,
-	status: CsvImportStatus,
-	imported_at: string,
-};
-
-export type CsvImportErrorType = "unmatched_product" | "invalid_format" | "invalid_jan" | "invalid_number";
-
-/**
- *  CSV取込み記録詳細の wire DTO。
- *
- *  docs/function-design/32-biz-csv-import-service.md §15.6a
- */
-export type CsvImportRecordDetail = {
-	settled_at: string | null,
-	id: number,
-	filename: string,
-	settlement_date: string,
-	total_items: number,
-	total_amount: number,
-	skipped_count: number,
-	status: CsvImportStatus,
-	imported_at: string,
-	items: CsvImportRecordDetailItem[],
-	error_rows: ErrorRow[],
-	movements: MovementRecord[],
-};
-
-/**
- *  CSV取込み詳細の sale_records 明細行。
- *
- *  24-io-csv-import-repo.md §14.13a
- */
-export type CsvImportRecordDetailItem = {
-	id: number,
-	product_code: string,
-	product_name: string,
-	department_name: string,
-	stock_unit: ProductStockUnit,
-	quantity: number,
-	amount: number,
-	is_voided: boolean,
-};
-
-export type CsvImportStatus = "completed" | "completed_partial" | "rolled_back";
-
-export type DailyReportDepartmentLinePreview = {
-	department_id: number | null,
-	raw_department_name: string,
-	normalized_department_name: string | null,
-	amount: number,
-	quantity: number | null,
-	count: number | null,
-	sort_order: number,
-};
-
-export type DailyReportDuplicateCheck = {
-	status: DailyReportDuplicateStatus,
-	same_date_imports: SameDateDailyReportImportSummary[],
-};
-
-export type DailyReportDuplicateStatus = "NoDuplicate" | "AlreadyImported" | "AdditionalImportConfirmationRequired";
-
-export type DailyReportFileInfo = {
-	report_date: string,
-	bundle_hash: string,
-	source_files: DailyReportSourceFileInfo[],
-};
-
-export type DailyReportImportResult = {
-	daily_report_import_id: number,
-	status: string,
-	report_date: string,
-	gross_amount: number | null,
-	net_amount: number | null,
-	warning_count: number,
-};
-
-// 一覧の行（37 §37.6、45 §45.6）。repo の行から内部の保存の形を外した wire の型
-export type DailyReportImportRow = {
-	id: number,
-	report_date: string,
-	source_filenames: string[],
-	// 束の精算回数（IO-07-D5）。記録の無い取込みは None（TD-590）
-	settlement_no: number | null,
-	gross_amount: number | null,
-	net_amount: number | null,
-	status: string,
-	imported_at: string,
-	rolled_back_at: string | null,
-};
-
-export type DailyReportPaymentLinePreview = {
-	payment_key: string,
-	label: string,
-	amount: number | null,
-	count: number | null,
-	sort_order: number,
-};
-
-export type DailyReportPreviewData = {
-	file_info: DailyReportFileInfo,
-	totals: DailyReportTotals,
-	payment_summary: DailyReportPaymentLinePreview[],
-	department_summary: DailyReportDepartmentLinePreview[],
-	warnings: DailyReportWarning[],
-	duplicate_check: DailyReportDuplicateCheck,
-	preview_created_at: string,
-};
-
-export type DailyReportPreviewResponse = {
-	preview_data: DailyReportPreviewData,
-	preview_token: string,
-};
-
-export type DailyReportRollbackResult = {
-	daily_report_import_id: number,
-	status: string,
-	rolled_back_at: string | null,
-};
-
-export type DailyReportSdCandidate = {
-	candidate_key: string,
-	path_date: string,
-	report_date: string | null,
-	source_filenames: string[],
-	// 束の精算回数（IO-07-D5、TD-592）。読めなかった束は None
-	settlement_no: number | null,
-	status: DailyReportSdCandidateStatus,
-	/**
-	 *  数の列の誤り（`invalid_number`・`number_too_large`）で `Unreadable` の束だけ Some。帳票・列を名指して
-	 *  管理者に知らせるよう伝える文（BIZ-08-D2a、§37.9 手順 5）。値・file 名・行番号を含まない
-	 */
-	unreadable_reason: string | null,
-};
-
-export type DailyReportSdCandidateStatus = "NotImported" | "Imported" | "SameSettlementImported" | "Incomplete" | "Unreadable";
-
-export type DailyReportSdScan = {
-	volume_label: string,
-	// YYYY-MM-DD（窓の始まり）
-	scanned_from: string,
-	candidates: DailyReportSdCandidate[],
-	// 名前の規則に合わず読まなかった file の数（IO-09-D2）
-	skipped_unknown_count: number,
-	// 取り込んだ精算の Z を `XZ_BKUP` へ移せなかった理由（37 §37.12、BIZ-08-D11）。None = 移す物が無い・全部移せた・片付けない
-	tidy_failure: RegisterSdTidyFailure | null,
-	// EJ の数（37 §37.10 の「§37.9 に足すもの」(A)）。snapshot の ej_files と ej_unreadable_files がどちらも空なら None
-	ej: RegisterSdEjSummary | null,
-	// snapshot の z004_files のうち一括の対象の数（37 §37.10 手順 1 (b) の判定。一括が項目にする file と同じ関数で数える）
-	z004_new_count: number,
-	// snapshot の z004_unreadable_files の数
-	z004_unreadable_count: number,
-};
-
-// 日報の紙の内容（34 §19.3a、SALES-SHEET-D1〜D6）
-export type DailyReportSheet = {
-	date: string,
-	// その日の完了した日報の取込みの数。0 なら行は空
-	import_count: number,
-	summary_rows: DailyReportSheetRow[],
-	payment_rows: DailyReportSheetRow[],
-	department_rows: DailyReportSheetRow[],
-	// SALES-SHEET-D2 の 2・3 の帳票（Z001 → Z002 → Z005 の順）
-	label_changed_sources: DailyReportSourceKind[],
-	// SALES-SHEET-D2 の 3 の帳票（足さずに取込みごとに載せた）
-	unsummed_sources: DailyReportSourceKind[],
-	// SALES-SHEET-D4: その日に売れた Z004 由来の行
-	plu_rows: DailySaleItem[],
-	plu_import: DailyReportSheetPluImport,
-};
-
-// 日報の紙の PLU の部分の取込みの数（SALES-SHEET-D4）
-export type DailyReportSheetPluImport = {
-	import_count: number,
-	skipped_count: number,
-};
-
-// 日報の紙の 1 行
-export type DailyReportSheetRow = {
-	position: number,
-	// 前後の空白を除いた名称（Z005 はレジの名称）。空のこともある
-	label: string,
-	quantity: number | null,
-	count: number | null,
-	amount: number | null,
-	// SALES-SHEET-D2 の 3 の帳票の行だけ、取込みの並びの中の位置（1 から）
-	import_seq: number | null,
-};
-
-export type DailyReportSourceFileInfo = {
-	source: DailyReportSourceKind,
-	filename: string,
-	file_hash: string,
-	size_bytes: number,
-};
-
-export type DailyReportSourceFileRequest = {
-	filename: string,
-	file_bytes: number[],
-	// native dialog で選んだ file の path（UI-07-D16、§45.3）。省略と空文字は None
-	source_path?: string | null,
-};
-
-export type DailyReportSourceKind = "Z001" | "Z002" | "Z005";
-
-export type DailyReportTotals = {
-	gross_amount: number | null,
-	net_amount: number | null,
-};
-
-export type DailyReportWarning = {
-	code: string,
-	message: string,
-	source_file: DailyReportSourceKind | null,
-	line_no: number | null,
-};
-
-// 日次売上アイテム（BIZ公開型。DB型からマッピング）
-export type DailySaleItem = {
-	product_code: string,
-	name: string,
-	department_name: string,
-	department_id: number,
-	// 商品の単位。`quantity` は在庫の数量（長さは cm）で、表示は単位で決める（SPEC-UNIT-D3）
-	stock_unit: ProductStockUnit,
-	quantity: number,
-	amount: number,
-	source: DailySaleSource,
-};
-
-export type DailySaleSource = "auto" | "manual";
-
-// 日次売上レポート
-export type DailySalesReport = {
-	date: string,
-	items: DailySaleItem[],
-	department_subtotals: DeptSubtotal[],
-	grand_total: GrandTotal,
-	official_daily_report: OfficialDailyReportSummary | null,
-};
-
-/**
  *  部門マスタの行マッピング
  *
  *  db-design/master-tables.md departments
@@ -918,19 +527,7 @@ export type DailySalesReport = {
 export type Department = {
 	id: number,
 	name: string,
-	z005_name: string | null,
 	created_at: string,
-};
-
-// 部門小計
-export type DeptSubtotal = {
-	department_id: number,
-	department_name: string,
-	// 個数の種類の数量の和
-	count_points: number,
-	// 長さの種類の数量の和（cm）
-	length_cm: number,
-	amount: number,
 };
 
 // 廃棄・破損記録リクエスト（31-biz-inventory-service.md §12.6）
@@ -1035,8 +632,6 @@ export type DraftNewProduct = {
 	maker_code: string,
 	supplier_id: number | null,
 	tax_rate: ProductTaxRate,
-	pos_stock_sync: boolean,
-	plu_target: boolean,
 	editing: boolean,
 };
 
@@ -1057,136 +652,6 @@ export type DraftSummary = {
 	count: number,
 };
 
-export type EjConflict = {
-	machine_prefix: string,
-	record_no: string,
-	// その鍵の記録が保存済みか。false は同じ呼出しの中の食い違いで、どの文も保存していない
-	saved: boolean,
-};
-
-// §45.6c: 手で選んだ EJ（1 file 20MB まで）
-export type EjFileRequest = {
-	filename: string,
-	file_bytes: number[],
-};
-
-// 手順 5 の出力
-export type EjImportResult = {
-	inserted_count: number,
-	already_count: number,
-	conflict_count: number,
-	// 4 桁の欄・番号の昇順、先頭 100 件
-	conflicts: EjConflict[],
-	held_count: number,
-	unreadable_files: string[],
-	// 保存の後の欠け
-	gaps: EjNumberGap[],
-};
-
-// 番号の欠けの区間（37 §37.11）
-export type EjNumberGap = {
-	// 4 桁の欄
-	machine_prefix: string,
-	// 6 桁（先頭 0 を保つ）
-	from_no: string,
-	// 6 桁。from_no と同じなら 1 つの番号
-	to_no: string,
-};
-
-// 閲覧の 1 日（37 §37.11）
-export type EjRecordDay = {
-	// 見せる日（YYYY-MM-DD）。記録が 1 件も無ければ None
-	date: string | null,
-	prev_date: string | null,
-	next_date: string | null,
-	// 記録の番号の順、最大 1000 件
-	records: EjRecordSummary[],
-	// 1000 件を超えた（先頭 1000 件だけを返した）
-	truncated: boolean,
-	// 全期間の欠け
-	gaps: EjNumberGap[],
-};
-
-// 控えの文（37 §37.11）。body_text は保存したまま（行末の空白を保つ）
-export type EjRecordDetail = {
-	summary: EjRecordSummary,
-	body_text: string,
-};
-
-// 記録の種類（IO-08 の `EjRecordKind`）。`ej_records.kind` の CHECK と同じ値
-export type EjRecordKindCode = "sale" | "cancelled" | "cash_movement" | "receipt" | "settlement" | "inspection" | "settings" | "training" | "unclassified";
-
-// 見出しのモード欄（IO-08 の `EjMode`）。wire と DB の値は snake_case で、`ej_records.mode` の CHECK と同じ
-export type EjRecordModeCode = "normal" | "return" | "training" | "settlement" | "inspection" | "program" | "program1" | "program3" | "off" | "unrecognized";
-
-// 番号で探した 1 件（37 §37.11）
-export type EjRecordRef = {
-	id: number,
-	// `YYYY-MM-DD`
-	date: string,
-};
-
-// 一覧の 1 行（37 §37.11）
-export type EjRecordSummary = {
-	id: number,
-	machine_prefix: string,
-	// 6 桁
-	record_no: string,
-	// `YYYY-MM-DD HH:MM`（記録のまま）
-	printed_at: string,
-	kind: EjRecordKindCode,
-	mode: EjRecordModeCode,
-	// 円。復元できた取引だけ
-	total_amount: number | null,
-};
-
-// エラー行（フロント送信 + キャッシュ兼用）
-export type ErrorRow = {
-	line_no: number,
-	// JAN正規化前にエラーならNone
-	normalized_jan: string | null,
-	name: string,
-	raw_quantity: string,
-	raw_amount: string,
-	// "unmatched_product" / "invalid_format" / "invalid_jan" / "invalid_number"
-	error_type: CsvImportErrorType,
-	// 利用者向け日本語メッセージ
-	error_message: string,
-};
-
-// エラーサマリ
-export type ErrorSummary = {
-	// エラー行の総数
-	count: number,
-	// 最大100件（UI表示の上限）
-	items: ErrorRow[],
-};
-
-// 書出しモード
-export type ExportMode =
-// 全件（is_discontinued=0）
-"full" |
-// 差分（plu_dirty=1）
-"diff";
-
-// ファイル情報
-export type FileInfo = {
-	filename: string,
-	// YYYY-MM-DD
-	settlement_date: string,
-	// SHA-256 hex、小文字64文字
-	file_hash: string,
-};
-
-// 総合計
-export type GrandTotal = {
-	// 個数の種類の数量の和
-	count_points: number,
-	// 長さの種類の数量の和（cm）
-	length_cm: number,
-	amount: number,
-};
-
 // 重複行（product_code が既存）
 export type ImportDuplicateRow = {
 	line_no: number,
@@ -1194,8 +659,6 @@ export type ImportDuplicateRow = {
 	existing_product_code: string,
 	// 上書き後の表示用。確定に渡す import_row は列の省略や空欄を維持する。
 	after_sales_number: string | null,
-	after_plu_target: boolean,
-	after_pos_stock_sync: boolean,
 };
 
 // バリデーションエラー行
@@ -1216,20 +679,6 @@ export type ImportPreview = {
 	has_number_conflict: boolean,
 };
 
-// commit_csv_import の結果
-export type ImportResult = {
-	csv_import_id: number,
-	// "completed" / "completed_partial"
-	status: CsvImportStatus,
-	total_items: number,
-	total_amount: number,
-	skipped_count: number,
-	settlement_gaps: SettlementGap[],
-	settlement_date_after_today: boolean,
-	// 求め直しの後に要再確認になった商品（40）
-	recheck_targets: CountRecoveryTarget[],
-};
-
 /**
  *  一括インポート用行データ
  *
@@ -1248,8 +697,6 @@ export type ImportRow = {
 	jan_code: string | null,
 	maker_code: string | null,
 	supplier_id: number | null,
-	pos_stock_sync: boolean | null,
-	plu_target?: boolean | null,
 	// 任意の `店内コード` 列の値（文字列のまま。列なし・空欄は None。30 §4.8）
 	instore_code?: string | null,
 	warnings?: string[],
@@ -1287,8 +734,6 @@ export type IntegrityResult = {
 	mismatches: IntegrityMismatch[],
 	mismatch_count: number,
 	checked_count: number,
-	// 在庫連動の商品と同じ JAN を別の商品が持つ組（移行の前からの違反。補正の対象にしない。36、ADR D10）
-	shared_jan_conflicts: SharedJanConflict[],
 };
 
 /**
@@ -1345,98 +790,6 @@ export type LogQuery = {
 	end_date: string | null,
 };
 
-// 手動販売出庫リクエスト（31-biz-inventory-service.md §12.5）
-export type ManualSaleCreateRequest = {
-	idempotency_key: string,
-	sale_date: string,
-	reason: ManualSaleReason,
-	note: string | null,
-	items: ManualSaleItemInput[],
-	confirmation_token: string | null,
-};
-
-// 手動販売出庫の結果
-export type ManualSaleCreateResult = {
-	sale_id: number | null,
-	created: boolean,
-	idempotent_replay: boolean,
-	plu_warnings: string[],
-	stock_warnings: string[],
-	needs_confirmation: boolean,
-	confirmation_token: string | null,
-};
-
-export type ManualSaleItemInput = {
-	product_code: string,
-	quantity: number,
-	amount: number,
-};
-
-export type ManualSaleReason = "plu_unregistered" | "other";
-
-// 手動販売記録詳細
-export type ManualSaleRecordDetail = {
-	id: number,
-	sale_date: string,
-	reason: ManualSaleReason,
-	note: string | null,
-	status: string,
-	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
-	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
-	created_at: string,
-	items: ManualSaleRecordDetailItem[],
-	total_amount: number,
-	movements: MovementRecord[],
-};
-
-// 手動販売記録詳細の明細行
-export type ManualSaleRecordDetailItem = {
-	id: number,
-	product_code: string,
-	product_name: string,
-	department_name: string,
-	stock_unit: ProductStockUnit,
-	quantity: number,
-	amount: number,
-};
-
-// マッチ成功サマリ
-export type MatchedSummary = {
-	// 紐付け成功件数
-	count: number,
-	// matched_rows の amount 合計
-	total_amount: number,
-	// グループコード商品の紐付け警告等
-	warnings: string[],
-};
-
-// 月次売上集計アイテム（ランキング付き）
-export type MonthlySaleItem = {
-	key: string,
-	label: string,
-	// 個数の種類の数量の和（商品別の行は、長さの商品なら 0）
-	count_points: number,
-	// 長さの種類の数量の和（cm。商品別の行は、個数の商品なら 0）
-	length_cm: number,
-	// 商品別の行だけ値を持つ（相殺して 0 になった行も種類を失わない）。部門別は null
-	stock_unit: ProductStockUnit | null,
-	amount: number,
-	ranking: number,
-};
-
-// 月次売上レポート
-export type MonthlySalesReport = {
-	month: string,
-	mode: SalesMode,
-	items: MonthlySaleItem[],
-	prev_month_comparison: MonthlySaleItem[] | null,
-	official_department_totals: OfficialMonthlyDepartmentTotal[] | null,
-	// completed の日報取込みのある日（YYYY-MM-DD、昇順、重複なし）。空 ⇔ official_department_totals が None（34 §19.4 手順 6）
-	official_report_dates: string[],
-};
-
 /**
  *  在庫変動履歴の検索条件
  *
@@ -1480,7 +833,7 @@ export type MovementSourceLink = {
 };
 
 // 在庫変動種別（db-design/tracking-system-tables.md: inventory_movements.movement_type CHECK制約に対応）
-export type MovementType = "sale_auto" | "sale_manual" | "receiving" | "return" | "disposal" | "stocktake" | "transfer";
+export type MovementType = "receiving" | "disposal" | "stocktake" | "transfer";
 
 // 翌年の候補の明細（35 §20.4a）
 export type NextYearCandidate = {
@@ -1539,60 +892,6 @@ export type NextYearUnassignedReceiving = {
 	items: NextYearUnassignedItem[],
 };
 
-// レジ日報由来の部門別集計行
-export type OfficialDailyDepartmentLine = {
-	department_id: number | null,
-	raw_department_name: string,
-	normalized_department_name: string | null,
-	amount: number,
-	quantity: number | null,
-	count: number | null,
-};
-
-// レジ日報由来の支払集計行
-export type OfficialDailyPaymentLine = {
-	payment_key: string,
-	label: string,
-	amount: number | null,
-	count: number | null,
-};
-
-// レジ日報由来の公式日次サマリ
-export type OfficialDailyReportSummary = {
-	source_import_count: number,
-	report_date: string,
-	gross_amount: number | null,
-	net_amount: number | null,
-	payment_lines: OfficialDailyPaymentLine[],
-	department_lines: OfficialDailyDepartmentLine[],
-	warnings: string[],
-	summary_imports: OfficialDailySummaryImport[],
-};
-
-// レジ日報由来の日計（Z001）の1回分の取込み
-export type OfficialDailySummaryImport = {
-	daily_report_import_id: number,
-	imported_at: string,
-	lines: OfficialDailySummaryLine[],
-};
-
-// レジ日報由来の日計（Z001）の行
-export type OfficialDailySummaryLine = {
-	label: string,
-	quantity: number | null,
-	count: number | null,
-	amount: number | null,
-};
-
-// レジ日報由来の月次公式部門集計行
-export type OfficialMonthlyDepartmentTotal = {
-	department_id: number | null,
-	label: string,
-	amount: number,
-	quantity: number | null,
-	count: number | null,
-};
-
 // 画面とホームが出す状態（§71.11.5）
 export type OffsiteBackupStatus = {
 	prepared: boolean,
@@ -1644,104 +943,6 @@ export type PaginatedResult<T> = {
 	per_page: number,
 };
 
-// parse_and_validate_csv のレスポンス（フロントエンド返却用）
-export type ParseAndValidateResponse = {
-	// プレビューデータ（表示用）
-	preview_data: PreviewData,
-	// commit時に送り返すトークン
-	preview_token: string,
-};
-
-export type PluExcludedProductResponse = {
-	product_code: string,
-	jan_code: string | null,
-	name: string,
-	memory_no: number | null,
-	reason: string,
-};
-
-// PLU保存済み確認レスポンス（フロントエンド返却用）
-export type PluExportConfirmResponse = {
-	updated_count: number,
-	confirmed_at: string,
-	// 保存の後に出力の行が変わっていて、未反映のまま残した商品（33 §16.5）
-	remaining_products: PluRemainingProduct[],
-};
-
-/**
- *  PLUファイル生成レスポンス（フロントエンド返却用）
- *
- *  PluFileOutput の bytes を base64 エンコードして返す。
- *  フロントエンド側で base64デコード → native save dialog の保存先へ書き込む。
- */
-export type PluExportPrepareResponse = {
-	// CP932バイト列のbase64エンコード
-	bytes_base64: string,
-	// 推奨ファイル名（例: "PLU_20260408.txt"）
-	suggested_filename: string,
-	// MIMEタイプ
-	content_type: string,
-	// 文字エンコーディング名
-	encoding: string,
-	// 書出し件数
-	count: number,
-	// PLUファイルに含めた商品コード一覧
-	target_product_codes: string[],
-	prepared_rows: PluPreparedRow[],
-	// PLUファイルに含めなかった商品一覧
-	excluded: PluExcludedProductResponse[],
-};
-
-export type PluPreparedRow = {
-	memory_no: number,
-	target_product_codes: string[],
-	/**
-	 *  照合の値: IO-04 が file に書いたこの行の全 11 列の CP932 の byte 列の SHA-256（hex）。
-	 *  confirm が今の商品から同じ値を求め直して比べる（33 §16.5）
-	 */
-	content_hash: string,
-};
-
-// SD の読取りの後の照合の結果（33 §16.3。wire は `kind` で分ける。45 §45.6a 手順 2a）
-export type PluRegisterSnapshotRefresh =
-// 選んだ締めで照合した
-{ kind: "refreshed" } & (PluRegisterSnapshotSettlement) |
-// 選んだ締めは照合日時のある前回の照合と同じ精算回数で、照合し直さなかった（今の照合がこの締めのもの）
-{ kind: "already_current" } & (PluRegisterSnapshotSettlement) |
-// 選んだ Z004 の精算回数が前回の照合より小さくて照合しなかった
-{ kind: "skipped_older" } |
-// ほかの照合しないとき・使える Z004 が無いとき（CMD は照合の失敗もこれにする）
-{ kind: "unchanged" };
-
-// 照合に使った締め（33 §16.3 手順 2 で選んだ 1 本の Z004 の精算の識別メタ）
-export type PluRegisterSnapshotSettlement = {
-	settlement_no: number,
-	// IO-02 の `settled_at`（`YYYY-MM-DDTHH:MM`、レジの時計）。読めなければ None
-	settled_at: string | null,
-};
-
-export type PluRegisterSnapshotSummary = {
-	snapshot_at: string | null,
-	// 精算回数の key があるか（UI-08 が `snapshot_at` が無いときの知らせの文を分ける。67 §67.9）
-	has_settlement_no: boolean,
-	// 最後に照合した締めの精算回数。照合日時があり key を整数として読めるときだけ Some（UI-08-D11）
-	settlement_no: number | null,
-};
-
-// 保存した行が今の商品と合わず、未反映に残した商品（33 §16.5）
-export type PluRemainingProduct = {
-	product_code: string,
-	name: string,
-	reason: PluRemainingReason,
-};
-
-// 未反映に残した理由。UI-08 が知らせの文を分ける（67 §67.9）
-export type PluRemainingReason =
-// 保存の後に、同じ JAN の代表の商品が代わった
-"representative_changed" |
-// 保存の後に、出力の行の中身が変わった（代表は同じ）
-"content_changed";
-
 // §43.8.2
 export type PrepareOffsiteMediumRequest = {
 	selected_path: string,
@@ -1754,23 +955,11 @@ export type PreparedInstoreCsv = {
 	copy_sha256: string,
 };
 
-// 写しの一覧の 1 件（新しい順。60 §60.3）
+// 写しの一覧の 1 件（新しい順。40 §5.4）
 export type PreparedInstoreCsvEntry = {
 	file_name: string,
 	// 作った日時（`YYYY-MM-DD HH:MM:SS`。名前から読めなければ空）
 	created_at: string,
-};
-
-// フロントエンドに返すプレビューデータ
-export type PreviewData = {
-	file_info: FileInfo,
-	matched_summary: MatchedSummary,
-	error_summary: ErrorSummary,
-	// 知らせ (a): 取り込まれていない精算回数の区間（昇順。取込みを止めない）
-	settlement_gaps: SettlementGap[],
-	// 知らせ (b): 精算日が PC の今日より後
-	settlement_date_after_today: boolean,
-	preview_created_at: string,
 };
 
 // 価格履歴の読取り用行マッピング
@@ -1795,7 +984,6 @@ export type PriceRevisionInput = {
 export type PriceRevisionResult = {
 	product_code: string,
 	changed: boolean,
-	plu_dirty_set: boolean,
 	supplier_assigned: boolean,
 };
 
@@ -1819,10 +1007,6 @@ export type Product = {
 	stock_quantity: number,
 	stock_unit: ProductStockUnit,
 	is_discontinued: boolean,
-	plu_dirty: boolean,
-	plu_exported_at: string | null,
-	plu_target: boolean,
-	pos_stock_sync: boolean,
 	created_at: string,
 	updated_at: string,
 };
@@ -1851,8 +1035,6 @@ export type ProductCreateRequest = {
 	initial_stock: number,
 	maker_code: string | null,
 	supplier_id: number | null,
-	pos_stock_sync: boolean,
-	plu_target: boolean,
 	// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
 	idempotency_key: string,
 	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
@@ -1882,21 +1064,6 @@ export type ProductImportResult = {
 export type ProductReregisterTarget = {
 	product_code: string,
 	instore_code: string,
-};
-
-// PLU dirty 商品レスポンス（フロントエンド返却用）
-export type ProductResponse = {
-	product_code: string,
-	jan_code: string | null,
-	name: string,
-	department_id: number,
-	selling_price: number,
-	cost_price_centi: number,
-	// 商品の単位。`stock_quantity` は在庫の数量（長さは cm）で、表示は単位で決める（SPEC-UNIT-D3 の表の 9）
-	stock_unit: ProductStockUnit,
-	stock_quantity: number,
-	plu_dirty: boolean,
-	plu_exported_at: string | null,
 };
 
 /**
@@ -1936,8 +1103,6 @@ export type ProductUpdateRequest_Deserialize = {
 	cost_price_centi?: number | null,
 	tax_rate?: ProductTaxRate | null,
 	maker_code?: string | null,
-	pos_stock_sync?: boolean | null,
-	plu_target?: boolean | null,
 	// 個数の単位どうしの変更だけを許す（SPEC-UNIT-D2・BIZ-01-D8）
 	stock_unit?: ProductStockUnit | null,
 };
@@ -1951,8 +1116,6 @@ export type ProductUpdateRequest_Serialize = {
 	cost_price_centi: number | null,
 	tax_rate: ProductTaxRate | null,
 	maker_code: string | null,
-	pos_stock_sync: boolean | null,
-	plu_target: boolean | null,
 	// 個数の単位どうしの変更だけを許す（SPEC-UNIT-D2・BIZ-01-D8）
 	stock_unit: ProductStockUnit | null,
 };
@@ -2075,61 +1238,11 @@ export type RecordCancelResult = {
 	stock_warnings: string[],
 };
 
-// 要再確認の理由（40。ADR D3 の理由 1〜3、この順）
-export type RecountReason = "undetermined_settlement" | "same_date_movement" | "conflicting_counts";
+// 要再確認の理由（40。ADR D3。この順）
+export type RecountReason = "same_date_movement" | "conflicting_counts";
 
 // 参照先種別（db-design/tracking-system-tables.md: inventory_movements.reference_type CHECK制約に対応）
-export type ReferenceType = "csv_import" | "manual_sale" | "receiving_record" | "return_record" | "disposal_record" | "stocktake" | "transfer_record";
-
-export type RegisterSdBulkItemDto = {
-	source: RegisterSdBulkSource,
-	outcome: RegisterSdBulkOutcomeDto,
-};
-
-export type RegisterSdBulkOutcomeDto = { type: "ImportedDailyReport" } & (DailyReportImportResult) | { type: "ImportedZ004" } & (ImportResult) | { type: "ImportedEj" } & (EjImportResult) | { type: "Skipped"; message: string } | { type: "NeedsIndividualConfirmation" } |
-// BizError に §45.7 の変換を当てた CmdError の kind と message
-{ type: "Failed"; kind: CmdErrorKind; message: string } | { type: "NotAttempted" };
-
-// §45.6c の応答（37 §37.10 の内部の型から CMD が変える）
-export type RegisterSdBulkResponse = {
-	items: RegisterSdBulkItemDto[],
-	// 処理の後の一括の対象の Z004 の残りの数（37 §37.10。UI-07-D17 が表示を合わせる）
-	z004_new_count: number,
-};
-
-// 項目の出所（45 §45.6c は wire にそのまま出す）
-export type RegisterSdBulkSource = { type: "DailyReport"; candidate_key: string; report_date: string | null } |
-// 1 本の Z004。settlement_date は parse_z004 が Ok の file の精算日（YYYY-MM-DD）、ほかは None
-{ type: "Z004"; sd_relative_path: string; settlement_date: string | null } |
-// EJ の file 全部で 1 項目
-{ type: "Ej" };
-
-// scan の EJ の数（37 §37.10）。55 UI-07-D17 のボタンの条件と一覧の文
-export type RegisterSdEjSummary = {
-	// plan_ej_records の new_records の数（保留した記録を含まない）
-	new_count: number,
-	held_count: number,
-	conflict_count: number,
-	// ej_unreadable_files の数 + plan_ej_records の unreadable_files の数
-	unreadable_file_count: number,
-};
-
-// §45.6a の応答
-export type RegisterSdScanResponse = {
-	scan: DailyReportSdScan,
-	scan_token: string,
-	// §45.6a 手順 2a: PLU の占有の照合の結果（照合した・既に照合済みは照合した締めつき。照合の失敗は `unchanged`）
-	plu_snapshot: PluRegisterSnapshotRefresh,
-};
-
-// 37 §37.12: 片付けの失敗の種類。画面の固定の文を選ぶだけ（55 UI-07-D15 (7)）。数と path は診断ログ
-export type RegisterSdTidyFailure =
-// SD の側の書込みの失敗（IO-11 の Io・移した後の確かめの食い違い）
-"SdWrite" |
-// IO-10 の写しの失敗
-"PcCopy" |
-// DB の読取りの失敗、写しの置き場所を得られない、IO-11 の InvalidPath・NameRule・NoFreeSequence
-"Other";
+export type ReferenceType = "receiving_record" | "disposal_record" | "stocktake" | "transfer_record";
 
 export type RestoreBackupRequest = {
 	backup_path: string,
@@ -2137,8 +1250,6 @@ export type RestoreBackupRequest = {
 
 // 復元の成功の結果（43 §43.9）
 export type RestoreBackupResult = {
-	// 控えの採番表から発番待ちで再開したか（控えより後に発行したラベルを剥がす案内を出す）
-	used_backup_allocation: boolean,
 	// 選んだ控えの作成日時（file 名から読めなければ file 名）
 	backup_created_at: string,
 	missing_products: RestoreMissingProduct[],
@@ -2147,7 +1258,7 @@ export type RestoreBackupResult = {
 };
 
 /**
- *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6、68 §68.4）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
+ *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
  *  控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
  */
 export type RestoreJanClearedProduct = {
@@ -2161,7 +1272,7 @@ export type RestoreJanClearedProduct = {
 	holder_name: string | null,
 };
 
-// 復元で欠落と分かった品（43 §43.9、68 §68.4）。`app_settings` の `restore_missing_products` にも同じ形で残す
+// 復元で欠落と分かった品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 export type RestoreMissingProduct = {
 	// 商品の不変キー
 	product_code: string,
@@ -2190,7 +1301,6 @@ export type RestorePreviousProduct = {
 	// 在庫が要再確認だった品の範囲（TD-1292）。要再確認でなければ None
 	stock_range: RestorePreviousStockRange | null,
 	maker_code: string | null,
-	pos_stock_sync: boolean,
 	// 廃番の印（TD-1288。登録の要求には入れず、一覧が「前は廃番でした」と伝える）
 	is_discontinued: boolean,
 };
@@ -2201,167 +1311,6 @@ export type RestorePreviousStockRange = {
 	high: number,
 };
 
-// 返品・交換記録リクエスト（31-biz-inventory-service.md §12.4）
-export type ReturnCreateRequest = {
-	idempotency_key: string,
-	return_type: ReturnExchangeType,
-	return_date: string,
-	receipt_image_path: string | null,
-	note: string | null,
-	items: ReturnItemInput[],
-};
-
-// 返品・交換記録の結果
-export type ReturnCreateResult = {
-	record_id: number,
-	created: boolean,
-	idempotent_replay: boolean,
-	stock_warnings: string[],
-	/**
-	 *  この保存で在庫を動かした明細の鍵（`product_code`・`direction` の昇順、重複なし。
-	 *  冪等の再送では記録の movement から作る。D-182 (4)）
-	 */
-	stock_applied_lines: ReturnLineKey[],
-};
-
-export type ReturnDirection = "in" | "out";
-
-export type ReturnExchangeType = "return" | "exchange";
-
-export type ReturnItemInput = {
-	product_code: string,
-	direction: ReturnDirection,
-	quantity: number,
-	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
-	register_processed: boolean,
-};
-
-// 明細の鍵（要求の中で一意。D-182 (3)・(4)）
-export type ReturnLineKey = {
-	product_code: string,
-	direction: ReturnDirection,
-};
-
-// 返品・交換記録詳細
-export type ReturnRecordDetail = {
-	id: number,
-	return_type: ReturnExchangeType,
-	return_date: string,
-	receipt_image_path: string | null,
-	note: string | null,
-	status: string,
-	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
-	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
-	created_at: string,
-	items: ReturnRecordDetailItem[],
-	movements: MovementRecord[],
-};
-
-// 返品・交換記録詳細の明細行
-export type ReturnRecordDetailItem = {
-	id: number,
-	product_code: string,
-	product_name: string,
-	department_name: string,
-	stock_unit: ProductStockUnit,
-	direction: ReturnDirection,
-	quantity: number,
-	// レジでその品のバーコードを読んだか（行ごとの答え。D-182）
-	register_processed: boolean,
-};
-
-// 返品記録一覧表示用
-export type ReturnRecordSummary = {
-	id: number,
-	return_type: ReturnExchangeType,
-	return_date: string,
-	note: string | null,
-	created_at: string,
-	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
-	canceled_at: string | null,
-};
-
-// preview_rollback_csv_import の結果（取消の前の読取り。何も書かない。32 §15.6b）
-export type RollbackPreview = {
-	csv_import_id: number,
-	// 取り込み直す精算の番号（この取込みの精算回数）
-	settlement_no: number,
-	// 取り消した後に要再確認である商品（取消の結果と同じ作り方。取り消す前から要再確認の商品を含む。40）
-	recheck_targets: CountRecoveryTarget[],
-	// この取込みの精算が完了の後の比較の範囲に入る完了した棚卸し（範囲による候補。完了の日時の昇順。35）
-	affected_stocktakes: AffectedStocktake[],
-};
-
-// rollback_csv_import の結果（補償の movement は作らない。ADR D7）
-export type RollbackResult = {
-	success: boolean,
-	voided_sale_count: number,
-	voided_movement_count: number,
-	// 求め直しの後に要再確認になった商品（40）
-	recheck_targets: CountRecoveryTarget[],
-};
-
-/**
- *  売上CSVエクスポートレスポンス（フロントエンド返却用）
- *
- *  csv_bytes を base64 エンコードして返す。
- *  フロントエンド側で base64デコード → Blob → ダウンロード保存する。
- */
-export type SalesExportResponse = {
-	// UTF-8 BOM付きCSVバイト列のbase64エンコード
-	bytes_base64: string,
-	// 推奨ファイル名
-	suggested_filename: string,
-	// MIMEタイプ
-	content_type: string,
-	// 文字エンコーディング名
-	encoding: string,
-	// エクスポート件数
-	record_count: number,
-};
-
-/**
- *  集計モード
- *
- *  response serialize 時に snake_case 出力（"by_product" / "by_department"）。
- *  request 引数は `get_monthly_sales(mode: String)` で受け取り CMD 層で変換する（H-1）。
- */
-export type SalesMode = "by_product" | "by_department";
-
-/**
- *  レポート種別（CSVエクスポート用）
- *
- *  `serde::Deserialize` + `specta::Type` + `#[serde(rename_all = "snake_case")]` で
- *  frontend bindings から `"daily" | "monthly_by_product" | "monthly_by_department"` literal union として
- *  受け取り、CMD 層で文字列 validation なく直接 enum として deserialize される（H-5 / Q-6 A 案）。
- */
-export type SalesReportType =
-// 日次（target: YYYY-MM-DD）
-"daily" |
-// 月次・商品別（target: YYYY-MM）
-"monthly_by_product" |
-// 月次・部門別（target: YYYY-MM）
-"monthly_by_department";
-
-export type SameDateDailyReportImportSummary = {
-	id: number,
-	source_filenames: string[],
-	gross_amount: number | null,
-	net_amount: number | null,
-	imported_at: string,
-};
-
-export type SaveImageRequest = {
-	image_base64: string,
-	extension: string,
-};
-
-export type SaveImageResponse = {
-	relative_path: string,
-};
-
 // 計数の保存の要求（42）
 export type SaveStockCountRequest = {
 	product_code: string,
@@ -2369,28 +1318,6 @@ export type SaveStockCountRequest = {
 	fresh: boolean,
 	business_date: string,
 	stocktake_item_id: number | null,
-};
-
-// 欠けた精算回数の区間（32 の知らせ、40 の `SettlementPendingHint.missing`。1 つの番号なら from = to）
-export type SettlementGap = {
-	from: number,
-	to: number,
-};
-
-// 「取り込んでいない精算がある」の直し方（40）
-export type SettlementPendingHint = {
-	// (ii) に当たった取り込まれていない精算回数の区間（昇順）
-	missing: SettlementGap[],
-	// (i) に当たった明細の効く計数の日付と基準日の最大
-	on_or_after: string | null,
-	// (iii) に当たった明細の効く計数の日付と基準日の最小
-	before: string | null,
-};
-
-// 共有 JAN の違反の組（JAN と、その JAN を持つ全ての商品コード〈昇順〉。36）
-export type SharedJanConflict = {
-	jan_code: string,
-	product_codes: string[],
 };
 
 // 検索ソートキー
@@ -2405,7 +1332,7 @@ export type StartStocktakeResult = {
 	item_count: number,
 };
 
-// 在庫補正詳細（差は持たず、画面は before → after を並べる。75 §75.6）
+// 在庫補正詳細（差は持たず、画面は before → after を並べる。36）
 export type StockAdjustment = {
 	product_code: string,
 	// 商品の単位（SPEC-UNIT-D3 の表の 11）
@@ -2426,7 +1353,7 @@ export type StockCopy = {
 export type StockCountHistory = {
 	id: number,
 	count_value: number,
-	// 計数の商品の今の単位（画面は計数の値をこの単位で描く。66 の UI-06c-D3 の部分障害）
+	// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
 	stock_unit: ProductStockUnit,
 	count_kind: StockCountKind,
 	stocktake_id: number | null,
@@ -2456,19 +1383,16 @@ export type StockCountSaveResult = {
 export type StockDetail = {
 	product: ProductWithRelations,
 	last_receiving_date: string | null,
-	last_sale_date: string | null,
 };
 
 // 「何があったか」の分類（44 §23.8 list_stock_history の表）。どの行もちょうど 1 つに入る
-export type StockHistoryGroup = "sold" | "received" | "returned" | "disposed" | "transferred" | "adjusted" | "stocktaken" | "registered";
+export type StockHistoryGroup = "received" | "disposed" | "transferred" | "adjusted" | "stocktaken" | "registered";
 
 // 在庫変動の履歴の 1 行（44 の D-118 の節）。`kind` が `movement` なら `movement` だけ、`count` なら `count` だけが値
 export type StockHistoryItem = {
 	kind: StockHistoryKind,
-	// movement の業務日（Z004 は精算日）か計数の日付
+	// movement の業務日か計数の日付
 	business_date: string,
-	// Z004 の movement の精算回数と、fresh な計数の保存の時点の精算回数（並びの鍵）。ほかは None
-	settlement_no: number | null,
 	// movement の `created_at` か計数の `counted_at`
 	saved_at: string,
 	movement: MovementRecord | null,
@@ -2598,11 +1522,10 @@ export type StocktakeRecordDetailItem = {
 export type StocktakeRecovery = {
 	code: StocktakeRecoveryCode,
 	targets: CountRecoveryTarget[],
-	settlement_pending: SettlementPendingHint | null,
 };
 
 // 回復型の code（40）
-export type StocktakeRecoveryCode = "recount_required" | "completion_blocked" |
+export type StocktakeRecoveryCode = "completion_blocked" |
 // 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
 "next_year_changed";
 

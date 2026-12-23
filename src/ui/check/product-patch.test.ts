@@ -11,8 +11,6 @@ const FIELDS = [
   "selling_price",
   "cost_price_centi",
   "tax_rate",
-  "pos_stock_sync",
-  "plu_target",
   "stock_unit",
   "supplier_id",
   "maker_code",
@@ -22,10 +20,10 @@ const fields = (type: string) => {
   return [...body.matchAll(/\n\t(\w+\??):/g)].map((m) => m[1]).sort();
 };
 
-it("REQ-102: 商品の変更で送る 10 項目は、どれも省ける", () => {
+it("REQ-102: 商品の変更で送る 8 項目は、どれも省ける", () => {
   expect(fields("ProductUpdateRequest_Deserialize")).toEqual(FIELDS.map((f) => `${f}?`).sort());
 });
-it("REQ-102: 商品の変更を Rust から返す形では、10 項目とも省けない", () => {
+it("REQ-102: 商品の変更を Rust から返す形では、8 項目とも省けない", () => {
   expect(fields("ProductUpdateRequest_Serialize")).toEqual([...FIELDS].sort());
 });
 it.each(["createProduct", "updateProduct", "toggleDiscontinue", "listSuppliers"])(
