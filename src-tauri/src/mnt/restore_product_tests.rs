@@ -1168,7 +1168,7 @@ fn test_restore_missing_req901_product_copy_with_stock_outside_range_keeps_pair_
 fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps_every_row() {
     // REQ-901 / REQ-903 / 71 §71.7、22 §3.2: 起点の版の控えを、起点の後に移行がある版のアプリで戻す。
     // 移行の SQL が失敗しても、版の記録が error なしに 0 行で終わっても、今の DB へ戻る。通れば、残る全部の表の
-    // 全部の列が、同じ控えを普段の起動で開いたときと同じで、閉じて開き直しても変わらない。控えの byte はいつも同じ
+    // 全部の列が、控えを取った時と同じで、閉じて開き直しても変わらない。控えの byte はいつも同じ
     use crate::db::migration::{synthetic, BASE_VERSION};
     use crate::db::test_support::{all_tables, dump, seed_every_table};
     use crate::mnt::backup::RestoreError;
@@ -1234,20 +1234,24 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
     };
     let bytes = std::fs::read(&backup).unwrap();
     let _migrations = synthetic::add(&[FIRST]);
-    let twin = backup_dir.path().join("twin.db");
-    std::fs::copy(&backup, &twin).unwrap();
-    let twin = crate::db::open_existing_database(twin.to_str().unwrap()).unwrap();
+    // 期待値は移行の前の行。移行を通した DB と比べると、移行が壊した行を見落とす。移行が足す列（NULL）だけを補う
+    let mut in_backup = kept(&source);
+    for (table, rows) in &mut in_backup {
+        if table == "products" {
+            rows.iter_mut().for_each(|row| row.push(Value::Null));
+        }
+    }
 
     // 欠けた品を出さないために空の DB へ戻す
     let (dir, fresh) = setup_test_db();
     let (restored, result) = restore_with_result(fresh, &dir, &backup);
     assert_eq!(std::fs::read(&backup).unwrap(), bytes);
     assert!(result.missing_products.is_empty());
-    assert_eq!(kept(&restored), kept(&twin));
+    assert_eq!(kept(&restored), in_backup);
     drop(restored);
     let reopened =
         crate::db::open_existing_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
-    assert_eq!(kept(&reopened), kept(&twin));
+    assert_eq!(kept(&reopened), in_backup);
     assert_eq!(
         dump(&reopened, "SELECT version FROM schema_versions ORDER BY 1"),
         [
