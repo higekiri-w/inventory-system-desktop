@@ -1490,6 +1490,17 @@ mod tests {
             None,
             "2026-10-02T09:00:08",
         );
+        // 登録したときの数は、同じ日のほかの行より後に保存しても、その日のいちばん古い行になる
+        let registered_late = insert_history_movement(
+            &conn,
+            "SH-1B",
+            "receiving",
+            100,
+            None,
+            D2,
+            None,
+            "2026-10-02T09:00:20",
+        );
         let before = table_rows(&conn);
 
         let result = list_stock_history(&conn, &stock_history_query()).unwrap();
@@ -1504,13 +1515,14 @@ mod tests {
                 ("m", between),
                 ("m", f.receiving),
                 ("c", f.default9),
+                ("m", registered_late),
                 ("m", f.initial),
                 ("m", f.z101),
                 ("m", on_d1),
                 ("c", f.default8),
             ]
         );
-        assert_eq!(result.total_count, 11);
+        assert_eq!(result.total_count, 12);
         let count = &result.items[0];
         assert_eq!(
             (
@@ -1738,6 +1750,20 @@ mod tests {
             assert_eq!(row_ids(&result.items), expected, "{keyword}");
             assert_eq!(result.total_count as usize, expected.len(), "{keyword}");
         }
+
+        // 商品コードと検索語は両方を満たす行だけ。別の商品の検索語なら 0 件
+        let result = list_stock_history(
+            &conn,
+            &StockHistoryQuery {
+                product_code: Some("SH-4A".to_string()),
+                keyword: Some("青".to_string()),
+                date_from: None,
+                ..stock_history_query()
+            },
+        )
+        .unwrap();
+        assert_eq!(row_ids(&result.items), vec![]);
+        assert_eq!(result.total_count, 0);
     }
 
     #[test]
@@ -1778,16 +1804,16 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_date_range_includes_both_ends() {
-        // REQ-303（T8）: 期間は始まりと終わりの日を含み、変動も計数も翌日の行は出ない
+        // REQ-303（T8）: 期間は始まりと終わりの日を含み、変動も計数も前日と翌日の行は出ない
         let conn = setup_db();
         seed_product_with_stock(&conn, "SH-8", 0, "pcs");
         let mut expected = Vec::new();
-        for date in [D1, D2, "2026-10-03"] {
+        for date in ["2026-09-30", D1, D2, "2026-10-03"] {
             let at = format!("{date}T09:00:00");
             let movement =
                 insert_history_movement(&conn, "SH-8", "disposal", -1, None, date, None, &at);
             let count = insert_history_count(&conn, "SH-8", 1, false, date, None, &at, None);
-            if date != "2026-10-03" {
+            if [D1, D2].contains(&date) {
                 expected.extend([("m", movement), ("c", count)]);
             }
         }
