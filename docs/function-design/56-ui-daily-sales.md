@@ -1,5 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-09a/09b](../architecture/ui-task-specs.md)（タスク要求）、[SCREEN_DESIGN.md §日次売上レポート画面](../SCREEN_DESIGN.md)（レイアウト判断）、[2026-05-17-phase-2-ui-09a.md](../archive/plans/2026-05-17-phase-2-ui-09a.md)（実装プラン archive、本書の判断根拠）
+> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-task-specs.md §UI-09a/09b](../architecture/ui-task-specs.md)（タスク要求）、[SCREEN_DESIGN.md §日次売上レポート画面](../SCREEN_DESIGN.md)（レイアウト判断）
 
 ## 56. UI-09a: 日次売上レポート画面
 
@@ -638,8 +638,8 @@ export function makeMockItem(overrides: Partial<DailySaleItem> = {}): DailySaleI
 | 2026-06-08 | selection-tone follow-up | TabsHeader の二択切替 visual を `SegmentedControl` primitive に寄せ、monthly ModeTabs と同じ shared segmented control 仕様を参照する形に更新 |
 | 2026-07-29 | 監査是正 順21a plan-first | UI-TABLE-D1として日次5 sortable列のheader implementation ownerを`src/components/sales/SortableHeader.tsx`へ正本化。列集合・sort callback・ARIA・表示は不変 |
 | 2026-08-16 | PR #79 | SPEC-SDI-D6: `source_import_count` の「N回の取込みを合算」表示、NULL安全表示、同日複数active importの加算済み表示契約を正本化。 |
-| 2026-09-27 | daily-report-z-display（design） | UI-09a-D16: 公式セクションに日計（Z001）の全行の表を足し、同日複数取込みの日は取込みごとに並べる。既存 2 表の見出しに出どころ（Z002 / Z005）を添える（[Plan Packet](../archive/plans/2026-09-27-daily-report-z-display.md)、D-096）。 |
-| 2026-10-06 | z001-display（runtime、起票） | UI-09a-D16 の「値」に負の数の書き方（金額 `¥-1,234`、件数 `-1`、同じ section の既存の 2 表と同じ）を補った（owner 決定 2026-10-06、[Plan Packet](../archive/plans/2026-10-06-z001-display.md)）。 |
+| 2026-09-27 | daily-report-z-display（design） | UI-09a-D16: 公式セクションに日計（Z001）の全行の表を足し、同日複数取込みの日は取込みごとに並べる。既存 2 表の見出しに出どころ（Z002 / Z005）を添える（D-096）。 |
+| 2026-10-06 | z001-display（runtime、起票） | UI-09a-D16 の「値」に負の数の書き方（金額 `¥-1,234`、件数 `-1`、同じ section の既存の 2 表と同じ）を補った（owner 決定 2026-10-06）。 |
 | 2026-10-17 | 日報の紙と意味づけ（design） | UI-09a-D17〜D19（proposed・未実装、D-120）: 1 日 1 枚の日報の紙（印刷ボタン、並びの既定、文字の大きさの下限 9 pt、色を使わない）、印刷の手段（WebView の印刷、効かなければ `.html` の既定のアプリで開く）、紙の切替えの時期。UI-09a-D13 の紙の用途の記述を直し、支払集計の合算を紙と同じ規則（34 SALES-SHEET-D2）にすると書き、足さない日にも事実と合うよう、2 回以上の日の文・warning の注記の見出し・紙の題を直した。名称か並びの変わった日（D2 の 2）も支払集計の warning を注記に出す。 |
 | 2026-10-08 | 単位の拡張 design lane | §56.10 の単価派生に単位の拡張の後（proposed・未実装、D-113 / SPEC-UNIT-D3、owner の決定 TD-203）を追加: 長さの商品の数量は m、単価は 1 m あたり、小計・合計は点と m の 2 本（TD-206・TD-207）。 |
 | 2026-10-29 | 日報の紙の runtime（Plan Review round 1 の是正） | UI-09a-D18 の未確認の前提（WebView2 の印刷）を確かめる時を「実装の前」から「実装の後の L3（L3-1）」に直した。UI-09a-D19 の (2) が、紙の値がレジスターツールの日報と行ごとに同じかの確かめ（D-120 の Guarantee range の未確認の前提）を兼ねることを書いた（D-142 の (5)）。 |

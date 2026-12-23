@@ -1,9 +1,9 @@
 # 現行システムの構造・画面遷移・業務フロー
 
 > **親文書**: [ARCHITECTURE](../ARCHITECTURE.md)、[SCREEN_DESIGN](../SCREEN_DESIGN.md)、[DB_DESIGN](../DB_DESIGN.md)
-> **照合基準**: 2026-09-16 の実装（在庫の写しの書き方と ER 図の表・列は 2026-10-19 に v9〈D-118 の (a)〉へ合わせた）。具体的な基準commit・検証結果・残る問題は [図面監査](../research/2026-09-16-diagram-audit.md) を参照。
+> **照合基準**: 2026-09-16 の実装（在庫の写しの書き方と ER 図の表・列は 2026-10-19 に v9〈D-118 の (a)〉へ合わせた）。
 
-この資料は現在動く仕組みを説明する。採用済みの将来設計や未実装の機能は、現行の矢印に混ぜない。実装を図に写したことだけでは、その設計が業務上正しいとは判断しない。確認できた不一致と設計上の懸念は監査へ分離する。
+この資料は現在動く仕組みを説明する。採用済みの将来設計や未実装の機能は、現行の矢印に混ぜない。実装を図に写したことだけでは、その設計が業務上正しいとは判断しない。
 
 | 確認したいこと | 図・正本 |
 |---|---|
@@ -11,7 +11,6 @@
 | どこに責務があるか | 本書「層と外部連携」 |
 | どの画面に到達できるか、どう戻るか | 本書「画面の構成」「調査・記録の往復」「route対応表」 |
 | 何が売上・在庫を変えるか | 本書「業務データの流れ」「棚卸し」「PLU」 |
-| 問題と未確認事項 | [図面監査](../research/2026-09-16-diagram-audit.md) |
 | 図から操作列を作って実行する検証 | [シーケンス図・ステートマシン図・モデルベーステスト](cross-feature-verification.md) |
 
 Mermaid対応のMarkdown viewerで図を表示できる。非対応viewerでは図のソースを読む。初期提案の [screen_mockups.html](../screen_mockups.html) と `design-system/reference/` の比較案は現在のrouteやDBの証拠にしない。
@@ -191,7 +190,7 @@ flowchart TB
 
 - 写し（`products.stock_quantity` と要再確認の印・範囲）と、記録から求め直した値（計数の無い商品では無効でない movement の quantity の和と同じ）の一致を検証する（D-118 の (a)）。計数の置き場の表 `stock_counts`（migration v9）は (a) で入ったが、計数を保存する経路は (b) で、今の build では計数が無い（求め直しの値は movement の和と同じ）。`stock_after` は各記録時点の値であり、過去importのvoid後に全履歴を再計算する値ではない。
 - 日報は商品別売上へ擬似展開しない。商品別売上と公式日報の総額も足し合わせない。
-- 共有JANは `product_code ASC` の先頭商品へ売上を割り当て、warningを表示する。JANから色・サイズの個別SKUは復元できない。[DATA-2](../research/2026-09-16-diagram-audit.md#data-2-共有janの売上は個別skuを識別できない)
+- 共有JANは `product_code ASC` の先頭商品へ売上を割り当て、warningを表示する。JANから色・サイズの個別SKUは復元できない。
 - `reference_type + reference_id` は業務記録への論理参照。初期在庫のような元記録を持たないmovementもある。
 - 入庫・返品交換・手動販売・廃棄・振替の記録の取消は、その記録の movement（手動販売は結んだ売上の行も）を無効にして写しを求め直す（D-163。CSV rollback と同じ形で、補償の movement は作らない。図には取消の線を足していない）。訂正の操作は持たない（取り消してから入れ直す）。
 - 商品別CSV（Z004）の取込みの確定（図の `Z4`）と取消（図の `ROLLBACK`）は、D-118 の b1 で精算の鍵と求め直しの新しい経路に置き換えた（取消は補償の movement を作らず、記録から写しを求め直す。[停止 ADR](../adr/2026-09-23-legacy-stocktake-z004-write-stop.md) は superseded）。
@@ -220,7 +219,7 @@ sequenceDiagram
 
 棚卸しの開始・カウント・確定は D-118 の b1 で、計数の保存（`stock_counts`）と在庫を動かさない確定に置き換えた（[停止 ADR](../adr/2026-09-23-legacy-stocktake-z004-write-stop.md) は superseded。図の補正の矢印は旧本体の動作の記録）。
 
-これは現行動作の図示である。カウント後の入出庫がある場合の時点整合に懸念があり、[STK-1](../research/2026-09-16-diagram-audit.md#stk-1-カウント後の入出庫を棚卸し確定が打ち消す) に例と根拠を記録した。`counted_at` を保存することと、確定時にその後の増減を反映することは別である。
+これは現行動作の図示である。カウント後の入出庫がある場合の時点整合の例は、[XFA-T1](cross-feature-verification.md) にある。`counted_at` を保存することと、確定時にその後の増減を反映することは別である。
 
 根拠: [stocktake_service](../../src-tauri/src/biz/stocktake_service.rs)、[stocktake_repo](../../src-tauri/src/db/stocktake_repo.rs)、[棚卸し関数設計](../function-design/35-biz-stocktake-service.md)。未入力補完は明示確認後の `force_fill` で確定時点の在庫（負値は0）を採用し、既存カウントの時点問題とは別経路になる。
 

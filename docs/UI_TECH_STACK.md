@@ -153,7 +153,6 @@ D-194 でも D-052 に従う。定期取得、手動の再取得、訂正、接�
 
 
 **選定理由**:
-- **CMD層（Rust）との通信**: `invoke("get_products", { ... })` を `useQuery({ queryFn: () => invoke(...) })` でラップ
 - **キャッシュ**: 同一クエリの重複リクエスト抑制、`staleTime` / `gcTime` で業務特性に応じた再取得制御
 - **invalidate**: 商品更新後に `queryClient.invalidateQueries({ queryKey: ['products'] })` で一覧自動再取得
 - **Optimistic Update**: 在庫変動記録のUIレスポンスを即時反映→失敗時ロールバック
@@ -174,6 +173,8 @@ const products = await unwrapResult(commands.searchProducts(args), {
   cmd: "search_products",
 });
 ```
+
+画面からは生成した `commands.*` だけを呼び、生の `invoke()` を直に呼ばない（ADR-004）。
 
 CMD層のエラー契約は FUNCTION_DESIGN.md 系の `CmdError` と対応（§6.4 エラー変換表 参照）。
 
@@ -210,7 +211,6 @@ CMD層のエラー契約は FUNCTION_DESIGN.md 系の `CmdError` と対応（§6
 Phase 1 時点での specta 適用コマンド: `search_products`, `get_product`（2 本）。
 残 43 commands は Phase 2 以降で段階的に展開。
 
-詳細根拠・実測データ・バージョン互換性は [ADR-002](research/2026-04-20-invoke-type-adr.md) 参照。
 spike branch: `spike/invoke-specta`。
 
 #### TanStack Query キャッシュ戦略（Plans.md 7-5b）
@@ -275,7 +275,7 @@ spike branch: `spike/invoke-specta`。
 5. invalidation は mutation の onSuccess から D-052 SSOT helper を適用し、UI コンポーネント側に key 列挙をばらまかない
 6. 複数 entity の集合は `src/lib/invalidation-contract.ts` にだけ定義し、function-design 側は D-052-Cn を参照して重複列挙しない
 
-再調整トリガー 6 項目と Phase 2 完了時の実測再評価ポリシーは [ADR-003](research/2026-04-20-query-cache-adr.md) 参照。
+CSV を取り込んだ直後などに古い値が残るとき、または画面を移るたびに読み直しが走って重いときは、上表の数値を見直す。
 
 ### 2.6 State — Zustand 5
 
@@ -765,8 +765,8 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 
 共通部品の class を呼出し側で足すときに、typecheck・lint・test が全部 green のまま実 render でだけ崩れる 2 つの型。どちらも owner の Windows native L3 で見つかった。
 
-1. **variant 付きの class は同じ variant で上書きする**: 共通 primitive が size・state の variant 付きの class を持つとき（例 `src/components/ui/alert-dialog.tsx` の `data-[size=default]:sm:max-w-lg`）、呼出し側の素の utility class（例 `sm:max-w-3xl`）は属性 selector の分だけ詳細度で負けて効かない。呼出し側も同じ variant 修飾子を付ける（例 `data-[size=default]:sm:max-w-3xl`。PR #15、2026-08-29、[packet](archive/plans/2026-08-29-ui-polish-batch.md) の owner L3-lite round 3 の是正）。一覧の選択行を `data-[state=selected]:` で固定する例は [catalog](design-system/02-component-catalog.md) の ⑫ 行インライン展開の使用トークンが持つ。
-2. **TanStack Router の `Link` は class の衝突を解かない**: `Link` は base の `className` と `activeProps`（と `inactiveProps`）の `className` を空白でつなぐだけで、tailwind-merge を通さない（`@tanstack/react-router` の `dist/esm/link.js` の className の組み立て。1.168.23 での観測で、lockfile の版 1.170.5 の file は手元で確かめていない）。base と `activeProps` に同じ CSS property の class（例 base の `border-l-transparent` と active の `border-l-primary`）を置くと両方が DOM に残り、生成 CSS の出現順で負けた側が見えない。RTL の `toHaveClass` も、`cn()`（tailwind-merge）を通る別の経路の検査も素通りする（PR #28、2026-09-02、[packet](archive/plans/2026-09-02-ui-current-location-accent.md) の L3 FAIL）。衝突する property は片側だけに置き、「active のときに負け側の class が共存しない」負の assert を test に足す。
+1. **variant 付きの class は同じ variant で上書きする**: 共通 primitive が size・state の variant 付きの class を持つとき（例 `src/components/ui/alert-dialog.tsx` の `data-[size=default]:sm:max-w-lg`）、呼出し側の素の utility class（例 `sm:max-w-3xl`）は属性 selector の分だけ詳細度で負けて効かない。呼出し側も同じ variant 修飾子を付ける（例 `data-[size=default]:sm:max-w-3xl`。PR #15、2026-08-29、packet の owner L3-lite round 3 の是正）。一覧の選択行を `data-[state=selected]:` で固定する例は [catalog](design-system/02-component-catalog.md) の ⑫ 行インライン展開の使用トークンが持つ。
+2. **TanStack Router の `Link` は class の衝突を解かない**: `Link` は base の `className` と `activeProps`（と `inactiveProps`）の `className` を空白でつなぐだけで、tailwind-merge を通さない（`@tanstack/react-router` の `dist/esm/link.js` の className の組み立て。1.168.23 での観測で、lockfile の版 1.170.5 の file は手元で確かめていない）。base と `activeProps` に同じ CSS property の class（例 base の `border-l-transparent` と active の `border-l-primary`）を置くと両方が DOM に残り、生成 CSS の出現順で負けた側が見えない。RTL の `toHaveClass` も、`cn()`（tailwind-merge）を通る別の経路の検査も素通りする（PR #28、2026-09-02、packet の L3 FAIL）。衝突する property は片側だけに置き、「active のときに負け側の class が共存しない」負の assert を test に足す。
 
 ### 6.13 文字の欄の右クリックのメニュー
 
@@ -814,7 +814,6 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 4. バンドルサイズ差 0.6 kB gzip は Tauri 起動時間支配環境で無視可能（TanStack 114.78 / React Router 115.39 kB gzip）
 5. 自動 code-splitting（route 単位で chunk 分離、Phase 4 の 19 画面実装で効果大）
 
-詳細根拠・実測データ・Option B 棄却理由は [ADR-001](research/2026-04-20-router-adr.md) 参照。
 両 spike branch は比較資産として remote 保持: `spike/router-tanstack` / `spike/router-react-router`。
 
 #### Storybook 導入判断
@@ -871,7 +870,7 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 - 状態管理 Zustand 再検討: 画面横断で共有 UI state が発生（例: 取込み履歴一覧と取込み実行画面の同期）、cancel / retry / resume が複数画面で要求
 - 状態管理 XState 再検討: 並行状態（例: parse と progress 通知の並走）が発生、状態図テスト資産化のニーズが顕在化
 
-詳細根拠: [function-design/55-ui-csv-import.md §55.2 React State](function-design/55-ui-csv-import.md) / [docs/archive/plans/2026-05-13-phase-2-ui-07.md §2 確定 1](archive/plans/2026-05-13-phase-2-ui-07.md)。
+詳細根拠: [function-design/55-ui-csv-import.md §55.2 React State](function-design/55-ui-csv-import.md)。
 
 #### IPC ストリーミング（Tauri channel）
 
@@ -889,7 +888,7 @@ Vite の読み込み順序は `.env` → `.env.{mode}` → `.env.{mode}.local` �
 - **画面外監視**ニーズ（例: バックグラウンド取込みの進捗通知）
 - **UI-10 棚卸し**の長時間カウント処理で channel を採用する設計に決まった時、共通基盤として CSV 取込みにも展開
 
-詳細根拠: [function-design/55-ui-csv-import.md §55.6 ローディング表示](function-design/55-ui-csv-import.md) / [docs/archive/plans/2026-05-13-phase-2-ui-07.md §2 確定 2](archive/plans/2026-05-13-phase-2-ui-07.md)。
+詳細根拠: [function-design/55-ui-csv-import.md §55.6 ローディング表示](function-design/55-ui-csv-import.md)。
 
 ### 7.3 japanese-webdesign Skill の正式採用検討
 

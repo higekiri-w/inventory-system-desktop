@@ -2,7 +2,7 @@
 
 > **位置付け**: 参考資料。実装の正本ではない（正本は `docs/design-system/00〜04` と各 function-design）。PR #95（UI-14）の Windows native L3 所見 5 点 → Lane 0 調査 → mockup D 6 file（`mockup-d-*.html`、全 21 画面を同一 token・器で通し描き）→ owner 全件確認（2026-08-23「全体的に良さそう、細部は相談して詰める。基本的には適用後の方が間違いなく良かった」）の過程で見えた **事実（観察）** と **評価（所感・改善案）** を、Plans.md「全体デザイン見直し — 背骨 C 再点検」の入力として書き留める。
 > **性格**: 現デザイン（背骨 C + 実装）の分析。§1〜§3 は rg / 実測 / fork 報告で裏取りした観察。§4〜§6 は Coordinator（Fable）と owner の評価・案で、採否は未決。数値は WCAG 2.x 相対輝度の実測（2026-08-23、`src/styles/globals.css` の token、main `a16d57f`）。
-> **関連**: Lane 1 packet `docs/plans/2026-08-23-ui-list-backbone-d.md`（所見 5 点の規範化、原則 13〜16）/ archived `docs/archive/plans/2026-08-23-price-revision-impl-b.md`（UX findings の起点）/ `04-backbone.md` / `reference/README.md`。
+> **関連**: Lane 1 packet `docs/plans/2026-08-23-ui-list-backbone-d.md`（所見 5 点の規範化、原則 13〜16）/ `04-backbone.md` / `reference/README.md`。
 
 ## 1. 画面間のバラつき（実装 drift、Lane 0-b 監査 + mockup 通し描きで確認）
 

@@ -326,8 +326,9 @@ fi
 
 assert_success "T9 public read root" \
     "$SOURCE_ROOT/.codex/bin/read-safe-file.sh" \
-    docs/archive/plans/2026-07-18-codex-clone-routing-and-safe-read-boundary.md
-grep -Fq 'Plan Packet' "$out" || fail "T9 public read wrapper did not use public repo"
+    docs/DEV_WORKFLOW.md
+cmp -s "$SOURCE_ROOT/docs/DEV_WORKFLOW.md" "$out" ||
+    fail "T9 public read wrapper did not use public repo"
 assert_success "T9 public launcher root" env -u CODEX_INVENTORY_REPO \
     "$SOURCE_ROOT/.codex/bin/codex-inventory" --debug
 grep -Fq "repo: $SOURCE_ROOT" "$out" || fail "T9 public launcher did not resolve public repo"

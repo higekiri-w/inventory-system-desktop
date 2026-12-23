@@ -1,5 +1,5 @@
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）、[ui-12-design-agreement.md](../archive/plans/2026-04-21-ui-12-design-agreement.md)（設計合意書、本書の判断根拠）
+> **入力ドキュメント**: ARCHITECTURE.md（タスク仕様）
 
 ## 52. UI-12: 共通レイアウト
 
@@ -271,7 +271,7 @@ export const navigation: readonly NavArea[] = [...] as const;
 | 2026-12-23 | 新しい UI の土台（PR #422、D-198） | §52.1・§52.3・§52.4・§52.6 のメニューを、4 エリアから 3 つの組（見出しなし 11 / ほかの作業 8 / 今のレジの作業 5）へ組み直した。現在地を共有の黒の塗りにし、左端の線と見出しの絵を外し、項目の字を 16px にした（[Plan Packet](../plans/2026-12-23-ui-foundation-colors-menu.md)） |
 | 2026-09-02 | wave 8 lane 1 是正 | base class の `border-l-transparent` が `activeProps.className` の `border-l-primary` と連結時に共存し Windows で Primary バーが不可視化する不具合を是正。base は `border-transparent`（左辺含む透明）+ `border-l-[3px]`（幅のみ）に留める契約へ更新 |
 | 2026-09-02 | wave 8 lane 1 | SidebarLink の shared stone selection tone に DSR-21 の Primary 左端バーを重ね、base 側の同幅 transparent 左 border で active 切替時の layout shift を防ぐ契約を追加 |
-| 2026-04-21 | 7-3 UI-12（本 PR） | 新規作成。設計合意書 [ui-12-design-agreement.md](../archive/plans/2026-04-21-ui-12-design-agreement.md) §2-§5 を関数設計書形式（業務ロジックなし版、主要 3 項目 + ウィンドウタイトル機構の独立節）で転記 + 実装と同 PR で統合 |
+| 2026-04-21 | 7-3 UI-12（本 PR） | 新規作成。設計合意書 ui-12-design-agreement.md §2-§5 を関数設計書形式（業務ロジックなし版、主要 3 項目 + ウィンドウタイトル機構の独立節）で転記 + 実装と同 PR で統合 |
 | 2026-06-07 | display-scale follow-up | Sidebar footer に表示サイズ Select を追加。`localStorage` token + Tauri WebView zoom (`core:webview:allow-set-webview-zoom`) で全画面表示を 3 段階にする。拡大後も control に戻れるよう Sidebar navigation を `min-h-0` ScrollArea 化。DB/settings 画面統合は Phase 4 UI-11 系へ defer |
 | 2026-06-08 | selection-tone follow-up | SidebarLink active tone を amber 系から shared stone selection tone へ統一。amber は在庫少などの業務セマンティック色に残し、navigation selection とは分離 |
 | 2026-07-16 | sidebar pending links follow-up | サイドバー最後の pending 2 項目を解消。「商品登録」（UI-01b）を既存 `/products/new` route へ active化。「在庫少一覧」（UI-06b）の独立画面 `/stock/low` 予約を廃止し、UI-06a `/stock` の `status=low_stock` フィルタへの deep-link に統合（D-047）。`NavItem` に optional `search` field を追加し、`/stock` を指す 2 nav 項目の排他 active 判定を新設（UI-12-D1） |

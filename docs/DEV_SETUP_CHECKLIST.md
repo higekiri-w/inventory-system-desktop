@@ -371,8 +371,6 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 - [x] cargo clippy 警告ゼロ / cargo fmt --check 準拠
 - [x] git tag: `v0.1.0-db-layer`
 
-> 詳細: [archive/v0_tag_history.md](archive/v0_tag_history.md) §v0.1.0-db-layer
-
 ---
 
 ## 7. 第2段階完了 — 商品管理ロジック（v0.2.0-product-crud）
@@ -390,8 +388,6 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 - [x] git tag: `v0.2.0-product-crud`
 - [x] CMD 層 + UI 層は未実装（バックエンドのみ）
 
-> 詳細: [archive/v0_tag_history.md](archive/v0_tag_history.md) §v0.2.0-product-crud
-
 ---
 
 ## 8. 第3段階完了 — 入出庫 + 在庫照会バックエンド（v0.3.0-inventory-backend）
@@ -407,8 +403,6 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 - [x] cargo clippy 警告ゼロ / cargo fmt --check 準拠
 - [x] git tag: `v0.3.0-inventory-backend`
 - [x] CMD-02〜06（入出庫 + 在庫照会コマンド）と UI 層は未実装（バックエンドのみ、CMD は v0.6.0 で補完）
-
-> 詳細: [archive/v0_tag_history.md](archive/v0_tag_history.md) §v0.3.0-inventory-backend
 
 ---
 
@@ -429,8 +423,6 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 - [x] git tag: `v0.4.0-pos-integration`
 - [x] UI 層は未実装（バックエンドのみ）。実機 POS レジでの TSV → SD カード → レジ読込みの一連フローは UI-08 着手時（Phase 4 / Plans.md 第10段階 10-3a）に確認
 
-> 詳細: [archive/v0_tag_history.md](archive/v0_tag_history.md) §v0.4.0-pos-integration
-
 ---
 
 ## 10. 第5段階完了 — レポート + 棚卸し + 一括インポート + CMD 層（v0.5.0）
@@ -447,8 +439,6 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 - [x] テスト累計 448 本通過（PR #19 +12 / PR #20 +22 / PR-4 +51 / PR-5 +35 / PR-6 +6 / design_compliance +2 含む）
 - [x] cargo clippy 警告ゼロ / cargo fmt --check 準拠
 - [x] git tag: `v0.5.0`
-
-> 詳細: [archive/v0_tag_history.md](archive/v0_tag_history.md) §v0.5.0
 
 ---
 
@@ -485,15 +475,15 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 
 - [x] 7-1 Tailwind CSS 4 導入（`@tailwindcss/vite` プラグイン方式、`src/styles/globals.css` に @theme 定義、stone palette + warm tones、commit `9747545`）
 - [x] 7-2 shadcn/ui 初期化（`components.json` + `src/lib/utils.ts` + 18 コンポーネント導入: Button / Input / Label / Dialog / AlertDialog / DropdownMenu / Select / Checkbox / RadioGroup / Tabs / Card / Table / Sonner（Toast）/ Form / Badge / Skeleton / Separator / ScrollArea、commit `abf587c`）
-- [x] 7-2.5 Task 0 Preflight（4/4 項目: WSL2 + Tauri GUI 動作 / pre-push hook 挙動 / React 19 + TanStack Router peer dep / doc-consistency-check.sh の docs/research/ 許容、commit `f0cab79`、詳細: [research/preflight-2026-04-20.md](research/preflight-2026-04-20.md)）
-- [x] 7-4 P0 ルーティング — TanStack Router v1.168.23 採用（[ADR-001](research/2026-04-20-router-adr.md)、commit `2bd4876`、比較 spike: spike/router-tanstack `5f66acd` / spike/router-react-router `3324891` を remote 保持）
-- [x] 7-5a P0 invoke 型定義方式 — tauri-specta v2.0.0-rc.24 採用（[ADR-002](research/2026-04-20-invoke-type-adr.md)、commit `6e892e2`、search_products + get_product の 2 コマンドに適用済、残 43 commands は Phase 2 以降で段階展開）
-- [x] 7-5b P0 TanStack Query キャッシュ戦略表 — Phase 1 確定値採用（[ADR-003](research/2026-04-20-query-cache-adr.md)、commit `8d54c3c`、UI_TECH_STACK §2.5 に補強 6 項目）
+- [x] 7-2.5 Task 0 Preflight（4/4 項目: WSL2 + Tauri GUI 動作 / pre-push hook 挙動 / React 19 + TanStack Router peer dep / doc-consistency-check.sh の docs/research/ 許容、commit `f0cab79`）
+- [x] 7-4 P0 ルーティング — TanStack Router v1.168.23 採用（ADR-001、commit `2bd4876`、比較 spike: spike/router-tanstack `5f66acd` / spike/router-react-router `3324891` を remote 保持）
+- [x] 7-5a P0 invoke 型定義方式 — tauri-specta v2.0.0-rc.24 採用（ADR-002、commit `6e892e2`、search_products + get_product の 2 コマンドに適用済、残 43 commands は Phase 2 以降で段階展開）
+- [x] 7-5b P0 TanStack Query キャッシュ戦略表 — Phase 1 確定値採用（ADR-003、commit `8d54c3c`、UI_TECH_STACK §2.5 に補強 6 項目）
 
 ### 12.2 UI 基盤実装（完了）
 
-- [x] 7-3 UI-12 共通レイアウト — PR #50 マージ完了（`d512d01`、squash）。関数設計 + 実装 + 設計書同期を 1 PR 統合（UI 関数設計テンプレ 2 段階化を初導入、業務ロジックなし版）。サイドバー（4 エリア × 19 項目）+ メイン 2 カラム + ウィンドウタイトル動的更新（`useRouterState` + Tauri `getCurrentWindow().setTitle()` 併用、`core:window:allow-set-title` capability）。Codex Round 1 P2 1 件対応 + Round 2 全 0 マージ可能判定。設計合意書: [archive/plans/2026-04-21-ui-12-design-agreement.md](archive/plans/2026-04-21-ui-12-design-agreement.md)
-- [x] 7-5c invoke ラッパ C 案 — PR #48 マージ完了（`c5f3786`、squash）。`src/lib/invoke.ts` 薄ラッパ + `InvokeError` Error 派生クラス + `unwrapResult` / `src/lib/invoke-fallback.ts` `FallbackCommand` literal union（撤去リスト兼用、初期値 `never`）+ `typedInvoke` / `scripts/check-typedinvoke-count.sh` 件数監視 + eslint 境界ルール（barrel 経由抜け道対策込み）+ Phase 1 toy command `greet` 削除 + index route を `search_products` demo に差し替え。Codex Round 1 P2 × 2 + P3 × 1 対応 + Round 2 全 0 判定。撤去期限 = `v0.8.0-ui-daily` タグ gate。設計根拠: [ADR-004](research/2026-04-20-invoke-wrapper-adr.md)。Phase 2 closeout で fallback 実体・件数 CI・eslint 境界ルールは撤去済み
+- [x] 7-3 UI-12 共通レイアウト — PR #50 マージ完了（`d512d01`、squash）。関数設計 + 実装 + 設計書同期を 1 PR 統合（UI 関数設計テンプレ 2 段階化を初導入、業務ロジックなし版）。サイドバー（4 エリア × 19 項目）+ メイン 2 カラム + ウィンドウタイトル動的更新（`useRouterState` + Tauri `getCurrentWindow().setTitle()` 併用、`core:window:allow-set-title` capability）。Codex Round 1 P2 1 件対応 + Round 2 全 0 マージ可能判定
+- [x] 7-5c invoke ラッパ C 案 — PR #48 マージ完了（`c5f3786`、squash）。`src/lib/invoke.ts` 薄ラッパ + `InvokeError` Error 派生クラス + `unwrapResult` / `src/lib/invoke-fallback.ts` `FallbackCommand` literal union（撤去リスト兼用、初期値 `never`）+ `typedInvoke` / `scripts/check-typedinvoke-count.sh` 件数監視 + eslint 境界ルール（barrel 経由抜け道対策込み）+ Phase 1 toy command `greet` 削除 + index route を `search_products` demo に差し替え。Codex Round 1 P2 × 2 + P3 × 1 対応 + Round 2 全 0 判定。撤去期限 = `v0.8.0-ui-daily` タグ gate。設計根拠: ADR-004。Phase 2 closeout で fallback 実体・件数 CI・eslint 境界ルールは撤去済み
 - [x] 7-9 P1 デモデータ seed — PR #52 commit `814dc86`。`src-tauri/src/bin/seed_demo_data.rs` + `src/seed_demo.rs` で 6 部門 × uniform 100 商品 / suppliers 5 / sale_records 300 / inventory_movements 400、`StdRng::seed_from_u64(42)` で決定的、冪等 `ON CONFLICT DO NOTHING` + `--reset` flag、integration test 5 本
 - [x] 7-10 P1 環境変数・.env 構成 — PR #52 commit 3-5。[UI_TECH_STACK.md §6.9](UI_TECH_STACK.md) 設計原則新設 + .env ファイル 4 本（.env.example / .env.{development,test,production}）+ `src/vite-env.d.ts` 拡張 + `src/lib/env.ts` + `scripts/check-env-safety.sh` + CI frontend job step + pre-push ④ section。第三者レビュー P1 3 件反映（bypass 経路狭め / subfolder + 大文字対応 / 静的検査限界明示 + keyring 導線）
 
@@ -522,13 +512,13 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 
 **実装範囲**: UI-00 ホーム / UI-07 CSV 取込み / UI-09a 日次売上 / UI-06a 在庫照会 / UI-09b 月次売上
 **入力ドキュメント**: [SCREEN_DESIGN.md](SCREEN_DESIGN.md) 「毎日使う 5 画面」 / [UI_TECH_STACK.md §7.2](UI_TECH_STACK.md) 後続フェーズ判定事項
-**実装プラン (archive)**: [archive/plans/2026-05-09-phase-2-ui-00.md](archive/plans/2026-05-09-phase-2-ui-00.md)（UI-00 ホーム画面、PR #56 squash merge `e6da3d8` 完了 2026-05-09）
+**UI-00 ホーム画面**: PR #56 squash merge `e6da3d8` 完了 2026-05-09
 
 ### 13.1 着手前条件
 
 - [x] PR-B（DEV_SETUP_CHECKLIST.md 書き直し）マージ完了 — Phase 2 着手の gate（PR #54、merge commit `5b4316f`、2026-05-08）
 - [x] Phase 2 着手時の Windows native ビルド移行 — §1.4 + memory `tauri2-linux-ime-limitation.md`。PR #56（UI-00、squash merge `e6da3d8`、2026-05-09）で実施完了。Tooltip fix 2 件（`7e82176` TooltipProvider wrap / `56852f5` aria-disabled パターン）は Windows native 実機検証で発見した bug を fix
-- [x] Phase 2 着手前の specta 化対象 commands 精査 — `get_daily_sales` / `list_low_stock` / `list_plu_dirty` / `list_csv_imports` を PR #56 commit `2c1ac37` で specta 化完了 + bindings.ts 再生成（[ADR-004](research/2026-04-20-invoke-wrapper-adr.md) §2.3 / §3）
+- [x] Phase 2 着手前の specta 化対象 commands 精査 — `get_daily_sales` / `list_low_stock` / `list_plu_dirty` / `list_csv_imports` を PR #56 commit `2c1ac37` で specta 化完了 + bindings.ts 再生成（ADR-004）
 
 ### 13.2 5 画面実装タスク
 
@@ -573,7 +563,7 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 
 **着手前判定**: Q40（障害時の対応）の具体化を UI-13 整合性検証画面とエラーバウンダリ実装と合わせて確定（[Plans.md](../Plans.md) Backlog 参照）。
 
-- [x] 10-1 UI-06b 在庫少一覧（REQ-302 個別）: D-047 により本行の独立画面実装タスクとしては解消。`/stock/low` は作らず UI-06a `status=low_stock` フィルタへの deep-link で対応する。サイドバー nav 変更（`navigation.ts` の `search`/`activeMatch` field）は Public PR #9（squash merge `70dc4d1`）で実装済み、詳細は [archive/plans/2026-07-16-sidebar-pending-links.md](archive/plans/2026-07-16-sidebar-pending-links.md) の scope
+- [x] 10-1 UI-06b 在庫少一覧（REQ-302 個別）: D-047 により本行の独立画面実装タスクとしては解消。`/stock/low` は作らず UI-06a `status=low_stock` フィルタへの deep-link で対応する。サイドバー nav 変更（`navigation.ts` の `search`/`activeMatch` field）は Public PR #9（squash merge `70dc4d1`）で実装済み
 - [ ] 10-2 UI-06c 在庫変動履歴（REQ-303）
 - [ ] 10-3 UI-08 PLU 書出し（REQ-402）
   - [ ] 10-3a 実機動作確認（CV17 `.txt` 取込み → PCツールSD書込み → SR-S4000設定読み → レジ呼出し）

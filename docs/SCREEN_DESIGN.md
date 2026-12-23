@@ -60,7 +60,7 @@
 
 ## 2. 画面遷移の構造
 
-[現行の画面構成・主要な往復・route対応表](diagrams/current-system.md#画面の構成) は `navigation.ts` / `src/routes/` / 各画面のLinkを照合している。図示により判明した戻り経路の不整合は [図面監査](research/2026-09-16-diagram-audit.md) に分離し、本書の期待動作と混同しない。
+[現行の画面構成・主要な往復・route対応表](diagrams/current-system.md#画面の構成) は `navigation.ts` / `src/routes/` / 各画面のLinkを照合している。
 
 ### 全体構成（左のメニュー）
 
@@ -72,7 +72,7 @@
 
 メニューに出さない画面は、親の画面から開く。商品修正は商品検索・一覧と在庫照会の詳細から、在庫変動履歴は在庫照会の詳細と記録の詳細から到達する。D-138 の「商品と在庫」の統合（proposed・未実装）の後は、どちらも商品と在庫の行の詳細から開く。
 
-組は見出しと区切り線で分け、色では分けない。初期のモックアップの色分けは、モックアップの記録にだけ残す（[00「4色エリアモデルの扱い」](design-system/00-foundations.md)、[UI-12 の設計合意書 §1.2](archive/plans/2026-04-21-ui-12-design-agreement.md)）。
+組は見出しと区切り線で分け、色では分けない。初期のモックアップの色分けは、モックアップの記録にだけ残す（[00「4色エリアモデルの扱い」](design-system/00-foundations.md)）。
 
 ### 利用者の1日の動線
 ```
@@ -91,7 +91,7 @@
 - 入出庫履歴 → 入庫 / 返品・交換 / 手動販売 / 廃棄・破損 / CSV取込み / 棚卸しの詳細確認 → 検索条件を保持した入出庫履歴へ戻る
 - 入庫記録 / 返品・交換 / 手動販売出庫 / 廃棄・破損の保存の結果 → 保存した商品ごとの「在庫を見る」→ 商品と在庫（その商品の行と詳細。D-138）
 - 左のメニュー → 取引先管理（`/settings/suppliers`）→ 追加 / インライン改名 / 重複統合
-- 日次売上レポート ↔ 月次売上レポート（**別 route**: `/reports/daily` / `/reports/monthly`、タブ UI は `<Link>` で 2 route を切り替える視覚表現として実装。詳細は [docs/archive/plans/2026-04-21-ui-12-design-agreement.md §7.3](archive/plans/2026-04-21-ui-12-design-agreement.md)）
+- 日次売上レポート ↔ 月次売上レポート（**別 route**: `/reports/daily` / `/reports/monthly`、タブ UI は `<Link>` で 2 route を切り替える視覚表現として実装）
 
 ---
 
@@ -406,7 +406,7 @@
 - REQ-501とREQ-502を別画面にせずタブ切替にした判断
 - 理由: 利用者が「日次を見て、月次も見たい」と思ったときにワンクリックで切り替わる方が自然。ホームに戻ってから月次ボタンを探す動線は非効率
 - 注意: タブ内のUI構成は大きく異なる（日次=商品別テーブル、月次=部門別＋ランキング）
-- **2026-04-21 更新**: ルーティング設計確定により別 route (`/reports/daily` / `/reports/monthly`) に変更。タブ UI 自体は維持し、`<Link>` による route 切替の視覚表現として実装。状態の URL 化によりテスト容易性 / F5 耐性 / queryKey 独立 / コード分割が向上。根拠は [ui-12-design-agreement.md §7.3](archive/plans/2026-04-21-ui-12-design-agreement.md)
+- **2026-04-21 更新**: ルーティング設計確定により別 route (`/reports/daily` / `/reports/monthly`) に変更。タブ UI 自体は維持し、`<Link>` による route 切替の視覚表現として実装。状態の URL 化によりテスト容易性 / F5 耐性 / queryKey 独立 / コード分割が向上。
 
 ### 商品と在庫の統合（REQ-103・REQ-301・REQ-302、D-138）
 - REQ-301（商品別照会）とREQ-302（在庫切れ/少一覧）を1画面に統合した判断に、REQ-103（商品検索・一覧）も加えて 1 つの画面「商品と在庫」にした（D-138、owner の決定 TD-424）
@@ -424,7 +424,7 @@
 - **判断**: 「昨日の売上」表示（カレンダー昨日基準）+ 別途「前日分未取込み警告」を併用する 2 系統設計に確定
 - **昨日の売上**: `get_daily_sales(yesterday)` で算出。CSV 未取込みなら 0 円表示（取込み前提のサマリ）
 - **前日分未取込み警告**: `list_csv_imports(latest)` の `settlement_date < yesterday` を満たす場合に通知バーで警告。「最後の CSV 取込み日 = 〇〇」を併記して取込み忘れを検知
-- **設計根拠**: `imported_at`（取込み実行時刻）ではなく `settlement_date`（精算日）で判定する。詳細は [docs/archive/plans/2026-05-09-phase-2-ui-00.md](archive/plans/2026-05-09-phase-2-ui-00.md) D-8 / D-9 + ui-task-specs.md §UI-00 参照
+- **設計根拠**: `imported_at`（取込み実行時刻）ではなく `settlement_date`（精算日）で判定する。詳細は [53](function-design/53-ui-home.md) の D-8 / D-9 と ui-task-specs.md §UI-00 参照
 
 ---
 
@@ -433,7 +433,7 @@
 ### 実装フェーズ分類（Plans.md 第8〜10段階と整合）
 
 **Phase 2: 毎日使う5画面（完了。`v0.8.0-ui-daily` の tag は履歴境界の前の private archive の記録で、public repo に tag は無い。[引き継ぎ案内](PROJECT_HANDOFF.md) の履歴境界の節）**
-1. UI-00 ホーム画面（実装プラン → [docs/archive/plans/2026-05-09-phase-2-ui-00.md](archive/plans/2026-05-09-phase-2-ui-00.md) 完了済、PR #56 squash merge `e6da3d8` 2026-05-09）
+1. UI-00 ホーム画面（完了済、PR #56 squash merge `e6da3d8` 2026-05-09）
 2. UI-07 CSV取込み（REQ-401、PR #62 `b8db619`。状態管理は `useReducer + discriminated union` 採用済み）
 3. UI-09a 日次売上レポート（REQ-501、PR #65 `8c2be51`）
 4. UI-06a 在庫照会（REQ-301/302/303 統合、PR #67 `cf89082` + PR #74 `ae0c68f`）
