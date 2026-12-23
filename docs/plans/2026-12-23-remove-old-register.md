@@ -85,19 +85,19 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 1. 起点の版の番号は、main の最大の版より 1 大きくする。1 から振り直すと、古い DB と見分けられなくなる。ほかの lane が先に版を足せば、その表も起点に含め、番号を取り直す。file は `src-tauri/src/db/schema_v_base.rs` にする。`scripts/pr-gate.py` が移行の file と見なす名（`schema_v*.rs`）だから。
 2. 起点より前の版の DB は、移行の前の控えも作らず、表・行・版・操作ログを変えずに断る。起動は「使い始める前の版のデータなので開けない」と出して止まる。
 3. 起点の SQL の hash を `db/migration.rs` の test で固定する。店に配る版を決めるまでは、起点を直して hash も替えてよい。決めた後は起点を直さず、1 段ずつの移行を足す。この決まりは test の comment に書き、`docs/Plans.md` の導入の前の関門には「配る版で起点を固定したか」の 1 行だけを足す。
-4. 移行の前の控えの test（MNT-03-D26）は、版の一覧を引数で渡し、起点と合成の移行で確かめる。
+4. 移行の前の控えの test（MNT-03-D26）は、起点と合成の移行で確かめる。
 
 ### 文書
 
 - `docs/decision-log.md` に次の空き番号で決定を足す。中身は、待たずに消すこと、畳む条件、消した物を branch にだけ残すこと。前からある決定は文を変えず、消した文書への link だけを文字にする。`docs/adr/README.md` は、消す ADR の 2 行を消す。
 - [Square の ADR](../adr/2026-12-18-square-register.md): 旧レジを L10 の後まで残す、と言う所を全部直す。
   - L11・L12、O4 の「外す L11」、X89 を消し、残る L の番号は詰めない。X89 を引く 2 か所（例の節の頭の「X1〜X89」と「変更先の表」の文）も直す。入口を開く L10 は残し、L13 を始める条件は L10 にする。
-  - D11 の「発番を再開する」は、復元の後に「照合が済むまで発行を待つ」「飛ばす幅で照合を代用しない」の 2 文だけを、「L8 が入るまでは、待たずに幅を飛ばす。入った後は、照合が済むまで待つ」に替える。照合の中身は残す。
+  - D11 の「発番を再開する」は、復元の後に「照合が済むまで発行を待つ」「飛ばす幅で照合を代用しない」の 2 文だけを、「L10 で入口を切り替えるまでは、待たずに幅を飛ばす。切り替えた後は、照合が済むまで待つ」に替える。照合の中身は残す。
   - X81 は切替の後の例なので、「旧レジの締めを待たない」の文だけを消し、照合まで待つ決まりは残す。
-  - D12・D14・X56・X88 と「後続作業と開始条件」の前文は、旧い command と閲覧を残す文を消す。D12 の「代替手段が決まるまで L10 に進まない」は残す。L10 までは、売上を取り込む入口が無い。
+  - D12・D14・X56・X88 と「後続作業と開始条件」の前文は、旧い command と閲覧を残す文を消す。D12 の「代替手段が決まるまで L10 に進まない」は残す。
   - L2 の発番の部分、D13、「変更先の表」、関門・決定・「設計書の節の行き先」の表は、消した物と L11・L12 に触れる文を消す。
   - L6 に「売上を読み終えたかを完了の条件に入れる」を、L8 に「残る限界」を書く。
-- 残す設計書の旧レジの節を消す: 10・20・21・22・26・30・31・35・36・38・40・42・43・44・65・70・71、`docs/db-design/` の残り、`docs/architecture/`、`DB_DESIGN.md`・`FUNCTION_DESIGN.md`・`ARCHITECTURE.md`、棚卸しの ADR、`docs/diagrams/`。頭にある D-194 の案内のうち、旧機種の条件、旧表と旧い command の扱い、照合を待つ発番の文も消す。「前は…だった」とは書かない。残す節の番号は詰めない（ほかの計画と code が番号で引く）。
+- 残す設計書の旧レジの節を消す: 10・20・21・22・26・30・31・35・36・38・40・42・43・44・65・70・71、`docs/db-design/` の残り、`docs/architecture/`、`DB_DESIGN.md`・`FUNCTION_DESIGN.md`・`ARCHITECTURE.md`、棚卸しの ADR、`docs/diagrams/`。頭にある D-194 の案内のうち、旧機種の条件、旧表と旧い command の扱い、照合を待つ発番の文も消す。「前は…だった」とは書かない。残す節の番号は詰めない。
 - 22（`22-mnt-migration.md`）は、版ごとの節（§9〜§11・§13〜§24・§26〜§32）と、旧い DB の取込み（§12 のうち §12.4 の外）も消す。残すのは §3・§25・§12.4・§16「回復」と、短い文にした §21「版の番号の取り直し」。
   - 「回復」は 7 手順を残し、vU・vB と PLU の話だけを消す。手順 4 と MSI の手順書で戻せる控えは、版が、戻すアプリの起点以上、最大以下のもの。
   - 消した節を引く所は直す。§3.3 の MNT-03-D21 が引く作り直しの手順は、「データの folder ごと移して起動する」に替える。§3.2 の MNT-03-D1 のうち `foreign_keys` を戻す段は、使う移行と一緒に消す。
@@ -122,8 +122,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | 順 | PR | Risk | 中身 |
 |---|---|---|---|
-| 1 | 計画を消せるようにする | R3 | `scripts/pr-gate.py` と [DEV_WORKFLOW](../DEV_WORKFLOW.md) を、merge 済みの計画なら `docs/plans/` から消してよい形に直す |
-| 2 | 終わった計画 | R2 | `docs/plans/` の merge 済みの packet を消す |
+| 1 | 計画を消せるようにする | R3 | `scripts/pr-gate.py` と [DEV_WORKFLOW](../DEV_WORKFLOW.md) を直す |
+| 2 | 終わった計画を消す | R2 | merge 済みの packet |
 | 3 | 画面の入れ替えの A | R3 | 別の計画（`docs/ui-port-plan`） |
 | 4 | この packet | R4 | commit は、設計書、旧レジ、返品・手で入れる売上・旧い集計、版を畳む、の順に読む。途中の commit で検査が通ることは求めない |
 
@@ -147,8 +147,8 @@ Rust の command は `src-tauri/` で流す。
 - AC5: `cargo slot test --lib numbering_req901` が全部 `ok`。復元の後の番号が T5〜T10 のとおりになり、すぐ発番できる。
 - AC6: `cargo slot test --lib restore` と `cargo slot test --lib base_version` が全部 `ok`。版の無い file と起点より前の版の控えを断り、今の DB の商品・記録・採番が残り、選んだ控えの file が byte 単位で同じ。起点より前の版の DB で起動すると、表・行・版・操作ログが変わらない（WAL の設定と取込みで、file の byte は変わりうる）。
 - AC7: `cargo slot test`・`cargo slot fmt --check`・`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`・`npm test`・`npm run build`、`bash scripts/doc-consistency-check.sh`、`bash scripts/ci/check-doc-trace.sh`、`bash scripts/tests/run-workflow-tests.sh` が exit 0。
-- AC8: `git diff origin/main -- src-tauri src/ui/check` で消えた test と変えた期待を全部、PR に分けて書く。旧レジだけの file は file の単位で「旧レジだけ」と書く。ほかの file（「移す試験」の表の file と、残る file）は、消した test ごとに「契約も消える」か、移した先か書き直した test の名前を書く。どちらも書いていないものは 0。
-- AC9: `docs/archive/` に file が増えない。Square の ADR の `DOC_RE` を `python3` で流し、「毎回読む所」の当たりが、残す理由を書いた行だけになる。この PR が式ごと消すので、式は始める時の main から取る。`rg -n "L([0-9・]*・)?1[12]\b|X89" docs/adr/2026-12-18-square-register.md` は何も出さない。
+- AC8: `git diff origin/main -- src-tauri src/ui/check` で消えた test と変えた期待を全部、PR に分けて書く。旧レジだけの file は file の単位で「旧レジだけ」と書く。ほかの file は、消した test ごとに「契約も消える」か、移した先か書き直した test の名前を書く。どちらも書いていないものは 0。
+- AC9: `docs/archive/` に file が増えない。Square の ADR の `DOC_RE` を `python3` で流し、「毎回読む所」の当たりが、残す理由を書いた行だけになる。式は、始める時の main から取る（この PR が消す）。`rg -n "L([0-9・]*・)?1[12]\b|X89" docs/adr/2026-12-18-square-register.md` は何も出さない。
 - AC10: `rg -n "\b(23|24|25|28|29|32|33|34|37|41|45)( §|-(io|biz|cmd)-)" src-tauri -g '*.rs'`（34 の §19.8 が在れば、それだけ）と `rg -n "[^§\d]22\b[^§]{0,20}(§[^§]{0,12}[・+] ?)*§(9|1[013-57-9]|2[02-46-9]|3[0-2]|12([^.\d]|\.[1-35-9]|$))" src-tauri -g '*.rs'` が何も出さない。
 
 ## Design Readiness
@@ -156,7 +156,7 @@ Rust の command は `src-tauri/` で流す。
 - 引用する設計正本: 棚卸しの ADR の SPEC-STK-CNT-D1〜D11、71 §71.4.1・§71.7・§71.11・§71.12、22 §3・§12.4・§16・§21・§25、30 §4.3、43 §43.9、65、Square の ADR の D11〜D14・L2・L6・L8・L10〜L13。
 - 必要な設計成果物: この PR で直す（上の「文書」）。
 - 既存の test を消す理由: 消す test は、対象の code か、対象の契約が無くなる。残す契約の test は移すか書き直す。
-- 前提: 本物のデータの入った DB と控えが無いこと。実装を始める前に、owner の Windows に残したい DB と控えが無いかを Coordinator が確かめる。
+- 前提: 本物のデータの入った DB と控えが無いこと。開発用の Windows にも、残したい物は無い（TD-1780）。
 - 延期した gap: 売上を読み終えたかの確かめ（L6）、最後に売れた日（L7）、下の「残る限界」。どれも店に配る版の前に閉じる。
 - 判定: ready。
 
@@ -170,16 +170,16 @@ Rust の command は `src-tauri/` で流す。
 
 結果は、選んだ控えの日時を今と同じく返す。画面をつなぐ PR が、その日時より後に貼ったラベルのうち、登録に無い品のものを剥がす案内を出す。
 
-**試しで確かめたこと**。`5befae01` の copy で「消すもの」を消すと、`cargo slot check` と `cargo slot clippy --lib -- -D warnings` が通った。T1〜T3・T5〜T13 と、「移す試験」の表の 1・2 行目も通した。PR #434 の `56cc275f` では、始める条件が満ち、消す物が全部在り、`import_internal_contract_test.rs` を 2 本に絞った形が通る。
+**試しで確かめたこと**。`5befae01` の copy で「消すもの」を消すと、`cargo slot check` と `cargo slot clippy --lib -- -D warnings` が通った。T1〜T3・T5〜T13 と、「移す試験」の表の 1・2 行目（`test_sales_reimport_*` を除く）も通した。PR #434 の `56cc275f` では、始める条件が満ち、消す物が全部在り、`import_internal_contract_test.rs` を 2 本に絞った形と、D26 の 2 本・確定と巻戻しの両方の失敗・復元の中の移行の失敗を合成の移行で流す形が通る。
 
-確かめていない: その tree での本体の build、作業フォルダの旧い DB の取込みと `clear_plu_snapshot_at` を消した形、#423 の履歴の直し、「移す試験」の表の D26 からの 4 行、Windows での起動と断る窓、残す設計書の節を消した後の検査。
+確かめていない: その tree での本体の build、作業フォルダの旧い DB の取込みと `clear_plu_snapshot_at` を消した形、「移す試験」の表の残り、Windows での起動と断る窓、残す設計書の節を消した後の検査。
 
 ## Contract Ledger
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| TD-1755、D-194、SPEC-SQ-D11〜D14 | Square の ADR | 消す順を前倒しする。L8 までは照合を待たずに発番する | AC1・AC3・AC9 | 非対象 |
-| SPEC-STK-CNT-D1〜D3・D5・D9、REQ-205 | 棚卸しの ADR、31・35 | 求め直しから精算を外す | T1・T2 | 非対象 |
+| TD-1755、D-194、SPEC-SQ-D11〜D14 | Square の ADR | 消す順を前倒しする。L10 までは照合を待たずに発番する | AC1・AC3・AC9 | 非対象 |
+| SPEC-STK-CNT-D1〜D3・D5・D9、REQ-205、XFA-D1〜D4 | 棚卸しの ADR、31・35 | 求め直しから精算を外す | T1・T2 と「移す試験」の表 | 非対象 |
 | SPEC-STK-CNT-D4・D7・D8・D11、BIZ-01-D2 | 同上、30 | 契約ごと消す | AC3 | 非対象 |
 | SPEC-STK-CNT-D6、D-167・D-178 | 35 | 完了の条件から精算を外す。基準日・翌年の分は変えない | T3・T4 | 非対象 |
 | REQ-101・102・104・105、BIZ-01-D8、PRODUCT-PATCH-D1 | 30、40、26 | 旧い 2 項目を外す。登録・変更・CSV・価格の決まりは変えない | 今ある商品の test と `product-patch.test.ts` の書き直し | 非対象 |
@@ -190,7 +190,7 @@ Rust の command は `src-tauri/` で流す。
 | MNT-03-D2〜D8 | 22 §12 | 作業フォルダの旧い DB の取込みを消す。起動の失敗を窓で知らせて止める決まりは変えない | AC7 | 非対象 |
 | MNT-03-D1・D11・D21・D22・D26、REQ-903 | 22 §3・§16・§21・§25 | 起点の版と hash、古い版の断り、移行の前の控え、前の版へ戻す手順、番号の取り直し、確定と巻戻しの失敗 | T11・T12・T14 と「移す試験」の表 | 非対象 |
 | MNT-03 の残りの D（D9〜D31） | 22 の版ごとの節 | 1 本ずつの移行と一緒に消す。列と表の意味は `docs/db-design/` に残る | AC2 と「移す試験」の表 | 非対象 |
-| D-190 | `docs/ci.md` | 本体なしで流す検査の登録は変えず、試験の中身だけ減らす | AC7 | 非対象 |
+| D-190 | `docs/ci.md` | 検査の登録は変えず、試験の中身だけ減らす | AC7 | 非対象 |
 | D-163、REQ-206〜208・210 | 65、31 §12.6c | 取り消せる種類と履歴の種類を減らす | T15 | 非対象 |
 | REQ-303、REQ-207 | 44、65 | 履歴から売上の種類と精算の番号を外す | 今ある履歴の test の書き直し | 非対象 |
 | REQ-904 | 36 | 同じ JAN の一覧だけを外す。在庫の写しと記録の突合は変えない | 今ある整合性の test の書き直し | 非対象 |
@@ -201,7 +201,7 @@ Rust の command は `src-tauri/` で流す。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| T1 SPEC-STK-CNT-D2・D3 | 数と入出庫の前後の取り違え | 性質 | `test_stock_ledger_req205_prop_*`・`test_stock_ledger_req201_prop_no_counts_is_movement_sum` | 小さい入力の全部の組合せのどれかで、範囲に在庫が入らない、並びで結果が変わる、入れ直しても印が残る |
+| T1 SPEC-STK-CNT-D2・D3 | 数と入出庫の前後の取り違え | 性質 | `test_stock_ledger_req205_prop_*`・`test_stock_ledger_req201_prop_no_counts_is_movement_sum` | 範囲に在庫が入らない、並びで結果が変わる、入れ直しても印が残る |
 | T2 SPEC-STK-CNT-D3 | 理由が増える・減る | 結合（DB） | 今ある `test_stock_ledger_req205_*` | 同じ日の入出庫か、違う数の印が落ちる |
 | T3 SPEC-STK-CNT-D6 | 売上が無いと終えられない | 結合（DB） | `test_complete_stocktake_req205_without_any_sales_completes` | 精算の条件が残る、未計数を通す、基準日の後の仕入れを評価に入れる |
 | T4 SPEC-STK-CNT-D6・D-167・D-178 | 評価額の決まりの巻き添え | 結合（DB） | `biz/stocktake_service.rs` の数の保存・完了・評価額・翌年の分・記録の詳細の test の書き直し | 丸め、翌年の分、0 で止める、完了の後の差のどれかが変わる |
@@ -221,14 +221,15 @@ Rust の command は `src-tauri/` で流す。
 
 | 今の置き場 | 残す確かめ |
 |---|---|
-| `biz/plu_export_service.rs` | `test_restore_missing_req907_*` の全部（控えに無い品の前の値、戻し直し、予約の有無、行の欠け、在庫の範囲）。`test_restore_assignment_req907_*` のうち書出しを見る 1 本を除く全部（空の番号の回復、古い JAN、壊れた一覧の巻戻し、直した後の件数、別の品のキー） |
-| `mnt/restore.rs` | `test_restore_csv_lines_req104_*` のうち版 23 の控えを使う 1 本を除く全部（準備の対応で別の品を取り違えない）、採番と設定の書込みの失敗の注入 |
-| `biz/instore_code.rs` | `test_number_pairs_req101_*`（許す組の総当たり） |
-| `biz/csv_import_service/tests/cross_feature_tests.rs` | `test_cross_feature_req205_count_then_movement_is_kept`（数えた後の仕入れ・廃棄を、完了が打ち消さない） |
-| `db/sales_repo.rs` | `test_void_movements_req401_by_reference`・`…_no_movement_type_filter`（対象の記録だけを無効にする） |
-| `lib.rs` | D26: `test_startup_req903_vb_stop_after_*` の末尾（後の移行が止まっても、最初の移行の前の控えが残る）。合成の移行 2 本で流し、2 本目を失敗させる |
+| `biz/plu_export_service.rs` | `test_restore_missing_req907_*`。`test_restore_assignment_req907_*` のうち書出しを見る 1 本を除く全部。`test_sales_reimport_req901_*`（key を `restore_missing_products` に替える。0 件でも書く、書けなければ元の DB へ戻る、控えの日時） |
+| `mnt/restore.rs` | `test_restore_csv_lines_req104_*` のうち版 23 の控えを使う 1 本を除く全部、採番と設定の書込みの失敗の注入 |
+| `biz/instore_code.rs` | `test_number_pairs_req101_*` |
+| `biz/csv_import_service/tests/cross_feature_tests.rs` | `…_late_import_not_double_counted` を除く 4 本の在庫の側（入庫・廃棄・開き直し・再送を、別に求めた期待値と比べる。数えた後の仕入れ・廃棄を、完了が打ち消さない） |
+| `db/sales_repo.rs` | `test_void_movements_req401_by_reference`・`…_no_movement_type_filter` |
+| `lib.rs` | D26: `test_startup_req903_vb_stop_after_*` の末尾（後の移行が止まっても、最初の移行の前の控えが残る）。合成の移行 2 本で流し、2 本目を失敗させる。`test_startup_req903_m8_*` のうち、起動を止める文をログに残す所 |
 | `mnt/backup.rs` | D26: `test_restore_backup_req903_d26_*`（復元の中の移行の前に、控えを作らない）。起点の版の控えを、合成の移行 1 本を足して戻す |
-| `db/schema_v*.rs`・`db/migration.rs` | 残す表の CHECK・一意・外部キー・索引を見る所を、起点で作った DB で流す |
+| `db/schema_v21.rs`・`db/schema_v24.rs` | `…_restore_route_*`（復元の中の移行が失敗したら今の DB へ戻り、控えの byte が変わらない。通れば控えの行が全部残る）。合成の移行で流す |
+| `db/schema_v*.rs`・`db/migration.rs` | 残す表の列の定義・初期値・制約・索引を見る所を、起点で作った DB で流す |
 | 同上 | `test_v2_req903_d1_commit_and_rollback_failure_*`（確定と巻戻しの両方の失敗）、`test_migration_req903_d1_all_transaction_sites_*`、`vt_stock_transfer_m7_*`（版の番号の欠けと重なり。起点から数える） |
 
 実装の後、次を 1 つずつ入れて、上の test が落ちることを見てから戻す: 進める幅を 0 にする。読めた商品の番号を見ない。今の表の予約を捨てる。上限で止めない。復元で開くときの下限を外す。確かめの下限を外す。版の断りを表を作った後に置く。完了の条件から未計数を外す。同じ日の入出庫を「入っていない」と決める。取消で入出庫を無効にしない。
