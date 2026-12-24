@@ -160,7 +160,7 @@ pub fn insert_movement(conn: &DbConnection, movement: &NewMovement) -> Result<i6
 /// 呼ぶのは BIZ の `recompute_stock` だけ（21、SPEC-STK-CNT-D2）。`range` が `Some` なら要再確認。
 /// 対象なしは false。
 ///
-/// 21-io-inventory-repo.md §10.6
+/// 21-io-inventory-repo.md §10.6a
 pub fn update_stock_quantity(
     conn: &DbConnection,
     product_code: &str,

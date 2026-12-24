@@ -337,7 +337,7 @@ mod tests {
             "draft_id": "draft", "revision": 0,
             "input": { "receiving_date": "2026-12-12", "note": "合成備考", "rows": [{
                 "row_id": "line", "product_code": "MISSING", "product_name": "合成品名",
-                "stock_unit": "pcs", "quantity": "1", "cost_price": "10"
+                "stock_unit": "pcs", "quantity": "1", "cost_price": "10", "auto_numbers": []
             }]}
         }))
         .unwrap();

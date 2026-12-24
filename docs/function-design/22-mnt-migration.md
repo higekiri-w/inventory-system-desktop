@@ -23,7 +23,7 @@ fn migrate(conn: &DbConnection) -> Result<(), DbError>
    b. SQLを実行
    c. INSERT INTO schema_versions (version, applied_at) VALUES (?, 現在日時)
    d. COMMIT
-   e. いずれかのステップで失敗 → ROLLBACK → DbError::MigrationFailed(詳細)を返す（詳細にはバージョン番号と失敗SQLの概要を含める）
+   e. いずれかのステップで失敗（c で書いた行が 1 行でないときを含む）→ ROLLBACK → DbError::MigrationFailed(詳細)を返す（詳細にはバージョン番号と失敗SQLの概要を含める）
 6. 全て成功 → Ok(())
 
 **エラーハンドリング**:

@@ -39,6 +39,7 @@ fn restore_with_result(
         backup,
         &dir.path().join("test.db"),
         crate::biz::instore_code::allows_pair,
+        crate::biz::instore_code::is_instore_code_shape,
     )
     .unwrap()
 }
@@ -465,6 +466,7 @@ fn test_restore_assignment_req901_unreadable_jan_cleared_list_in_backup_rolls_re
             &broken,
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         ) {
             Err(crate::mnt::backup::RestoreError::Recovered(_)) => {}
             Err(other) => panic!("{label}: 元の DB へ戻した失敗を期待しました: {other}"),
@@ -1164,85 +1166,101 @@ fn test_restore_missing_req901_product_copy_with_stock_outside_range_keeps_pair_
 
 #[test]
 fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps_every_row() {
-    // REQ-901 / REQ-903 / 71 §71.7、22 §3.2: 起点の版の控えを、起点の後に移行が 2 本ある版のアプリで戻す。
-    // 2 本目の移行が失敗したら今の DB へ戻る。通れば控えの行が全部残る。どちらでも控えの byte は変わらない
+    // REQ-901 / REQ-903 / 71 §71.7、22 §3.2: 起点の版の控えを、起点の後に移行がある版のアプリで戻す。
+    // 移行の SQL が失敗しても、版の記録が error なしに 0 行で終わっても、今の DB へ戻る。通れば、残る全部の表の
+    // 全部の列が、控えを取った時と同じで、閉じて開き直しても変わらない。控えの byte はいつも同じ
     use crate::db::migration::{synthetic, BASE_VERSION};
-    use crate::db::test_support::dump;
+    use crate::db::test_support::{all_tables, dump, seed_every_table};
     use crate::mnt::backup::RestoreError;
     use rusqlite::types::Value;
 
     const FIRST: &str = "ALTER TABLE products ADD COLUMN synthetic TEXT;";
-    let rows = |conn: &DbConnection| -> Vec<Vec<Vec<Value>>> {
-        [
-            "SELECT product_code, jan_code, name, stock_quantity, instore_code FROM products ORDER BY 1",
-            "SELECT * FROM price_history",
-            "SELECT * FROM inventory_movements",
-            "SELECT group_no, branch_no, product_code, instore_code FROM instore_code_reservations",
-        ]
-        .map(|sql| dump(conn, sql))
-        .into()
-    };
-    let (backup_dir, mut source) = setup_test_db();
-    let numbered = create_numbered(&mut source, "控えの品").unwrap();
-    create_product(
-        &mut source,
-        ProductCreateRequest {
-            jan_code: Some(jan(1)),
-            initial_stock: 3,
-            ..default_create_request()
-        },
-    )
-    .unwrap();
+    let (backup_dir, source) = setup_test_db();
+    seed_every_table(&source);
     let backup = backup_of(&source, &backup_dir, "b");
-    let bytes = std::fs::read(&backup).unwrap();
-    let in_backup = rows(&source);
-    assert_eq!(in_backup[2].len(), 1, "fixture: 初期在庫の入出庫");
-    assert_eq!(in_backup[3].len(), 1, "fixture: 予約");
 
-    let (dir, mut current) = setup_test_db();
-    create_numbered(&mut current, "今の品").unwrap();
-    let in_current = rows(&current);
-    let db_path = dir.path().join("test.db");
-    {
-        let _migrations = synthetic::add(&[FIRST, "INVALID SQL;"]);
-        match crate::mnt::backup::restore_backup(
-            current,
-            &backup,
-            &db_path,
-            crate::biz::instore_code::allows_pair,
-        ) {
-            Err(RestoreError::Recovered(_)) => {}
-            other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
+    let ignoring = backup_dir.path().join("版を記録できない控え.db");
+    std::fs::copy(&backup, &ignoring).unwrap();
+    rusqlite::Connection::open(&ignoring)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER skip_version BEFORE INSERT ON schema_versions
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+    for (file, migrations) in [
+        (&backup, &[FIRST, "INVALID SQL;"][..]),
+        (&ignoring, &[FIRST][..]),
+    ] {
+        let bytes = std::fs::read(file).unwrap();
+        let (dir, mut current) = setup_test_db();
+        seed_every_table(&current);
+        create_numbered(&mut current, "今の品").unwrap();
+        let in_current = all_tables(&current);
+        let db_path = dir.path().join("test.db");
+        {
+            let _migrations = synthetic::add(migrations);
+            match crate::mnt::backup::restore_backup(
+                current,
+                file,
+                &db_path,
+                crate::biz::instore_code::allows_pair,
+                crate::biz::instore_code::is_instore_code_shape,
+            ) {
+                Err(RestoreError::Recovered(_)) => {}
+                other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
+            }
+        }
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+        let reopened = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
+        assert_eq!(all_tables(&reopened), in_current);
+    }
+
+    // 復元が書く表（採番・一覧の設定・操作ログ）と版の適用時刻を除いて比べる。採番は restore.rs の試験が見る
+    let kept = |conn: &DbConnection| -> Vec<_> {
+        all_tables(conn)
+            .into_iter()
+            .filter(|(table, _)| {
+                ![
+                    "app_settings",
+                    "instore_code_groups",
+                    "instore_code_sequence",
+                    "operation_logs",
+                    "schema_versions",
+                ]
+                .contains(&table.as_str())
+            })
+            .collect()
+    };
+    let bytes = std::fs::read(&backup).unwrap();
+    let _migrations = synthetic::add(&[FIRST]);
+    // 期待値は移行の前の行。移行を通した DB と比べると、移行が壊した行を見落とす。移行が足す列（NULL）だけを補う
+    let mut in_backup = kept(&source);
+    for (table, rows) in &mut in_backup {
+        if table == "products" {
+            rows.iter_mut().for_each(|row| row.push(Value::Null));
         }
     }
-    assert_eq!(std::fs::read(&backup).unwrap(), bytes);
-    let reopened = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-    assert_eq!(rows(&reopened), in_current);
-    assert_eq!(
-        dump(&reopened, "SELECT version FROM schema_versions"),
-        [vec![Value::Integer(BASE_VERSION)]]
-    );
 
-    // 今の DB は控えと同じ番号を使っているので、欠けた品を出さないために空の DB へ戻す
+    // 欠けた品を出さないために空の DB へ戻す
     let (dir, fresh) = setup_test_db();
-    let _migrations = synthetic::add(&[FIRST]);
     let (restored, result) = restore_with_result(fresh, &dir, &backup);
     assert_eq!(std::fs::read(&backup).unwrap(), bytes);
-    assert_eq!(rows(&restored), in_backup);
+    assert!(result.missing_products.is_empty());
+    assert_eq!(kept(&restored), in_backup);
+    drop(restored);
+    let reopened =
+        crate::db::open_existing_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
+    assert_eq!(kept(&reopened), in_backup);
     assert_eq!(
-        stored(&restored, &numbered).instore_code.as_deref(),
-        Some(numbered.as_str())
-    );
-    assert_eq!(
-        dump(&restored, "SELECT version FROM schema_versions ORDER BY 1"),
+        dump(&reopened, "SELECT version FROM schema_versions ORDER BY 1"),
         [
             vec![Value::Integer(BASE_VERSION)],
             vec![Value::Integer(BASE_VERSION + 1)]
         ]
     );
-    assert!(dump(&restored, "SELECT * FROM pragma_foreign_key_check").is_empty());
-    assert_eq!(missing_json(&restored), serde_json::json!([]));
-    assert!(result.missing_products.is_empty());
+    assert!(dump(&reopened, "SELECT * FROM pragma_foreign_key_check").is_empty());
+    assert_eq!(missing_json(&reopened), serde_json::json!([]));
 }
 
 #[test]
@@ -1281,6 +1299,7 @@ fn test_restore_missing_req901_list_is_written_on_every_restore_and_write_failur
         &renamed,
         &db_path,
         crate::biz::instore_code::allows_pair,
+        crate::biz::instore_code::is_instore_code_shape,
     ) {
         Err(crate::mnt::backup::RestoreError::Recovered(message)) => {
             assert!(message.contains("合成: 一覧の書込みを拒む"), "{message}")
