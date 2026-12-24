@@ -120,8 +120,8 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
               '2026-12-01T09:00:00', '2026-12-03T09:00:00', 0, NULL, NULL, NULL);
          INSERT INTO price_history VALUES (1, '4901234567894', 400, 500, 28000, 30012, '2026-12-02T09:00:00');
          INSERT INTO receiving_records VALUES
-             (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, NULL, '2026-12-02', 1);
-         INSERT INTO receiving_items VALUES (1, 1, '4901234567894', 6, 30012);
+             (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, NULL, 1);
+         INSERT INTO receiving_items VALUES (1, 1, '4901234567894', 6, 30012, 1, '12-20');
          INSERT INTO receiving_drafts VALUES
              ('D-1', 1, '2026-12-04T10:00:00.000', 'editing', 1, '{}', NULL, NULL, NULL, NULL);
          INSERT INTO disposal_records VALUES
@@ -130,16 +130,15 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
          INSERT INTO transfer_records VALUES (1, '2026-12-05', 't-1', 'fp-t', '2026-12-05T10:00:00', NULL, NULL);
          INSERT INTO transfer_items VALUES (1, 1, '4901234567894', 'out', 1);
          INSERT INTO inventory_movements VALUES
-             (1, '4901234567894', 'receiving', 6, 6, 'receiving_record', 1, NULL, 0, '2026-12-03T10:00:00', '2026-12-03'),
-             (2, '4901234567894', 'disposal', -1, 5, 'disposal_record', 1, NULL, 1, '2026-12-04T10:00:00', '2026-12-04'),
-             (3, '4901234567894', 'transfer', -1, 5, 'transfer_record', 1, NULL, 0, '2026-12-05T10:00:00', '2026-12-05');
+             (1, '4901234567894', 'receiving', 6, 6, 'receiving_record', 1, NULL, 0, '2026-12-03T10:00:00', '2026-12-03', 1),
+             (2, '4901234567894', 'disposal', -1, 5, 'disposal_record', 1, NULL, 1, '2026-12-04T10:00:00', '2026-12-04', NULL),
+             (3, '4901234567894', 'transfer', -1, 5, 'transfer_record', 1, NULL, 0, '2026-12-05T10:00:00', '2026-12-05', NULL);
          INSERT INTO stock_counts VALUES
              (1, '4901234567894', 5, '2026-12-06', 3, '2026-12-06T10:00:00');
          INSERT INTO stocktakes VALUES
              (1, '2026-12-06T09:00:00', 0, NULL, '2026-12-06T11:00:00', 'completed', 1501, '2026-12-06'),
              (2, '2026-12-07T09:00:00', 1, 1, NULL, 'in_progress', NULL, NULL);
-         INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, 0, 5, 30012, 1, 0);
-         INSERT INTO stocktake_in_year_receivings VALUES (1, 1);
+         INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, -1, 5, 30012, 1, 2);
          UPDATE instore_code_sequence SET next_group_no = 2;
          INSERT INTO instore_code_groups VALUES (1, 3);
          INSERT INTO instore_code_reservations VALUES
@@ -155,4 +154,6 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
     }
     let replacing = "SELECT id FROM stocktakes WHERE replaces_id IS NOT NULL";
     assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
+    let counted = "SELECT c.id FROM stocktake_items i JOIN stock_counts c ON c.id = i.count_id";
+    assert_eq!(dump(conn, counted).len(), 1, "評価に使った計数を指す行");
 }

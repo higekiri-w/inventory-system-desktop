@@ -1,6 +1,9 @@
 //! REQ-201 / D-191。下書きの入力と確定を分け、確定待ちの同じ要求から再開する。
 use super::common::{validate_business_date, IDEMPOTENCY_KEY_MAX_LEN};
-use super::receiving::{self, ReceivingCreateRequest, ReceivingCreateResult, ReceivingItemInput};
+use super::receiving::{
+    self, CountAnswer, ReceivingCreateRequest, ReceivingCreateResult, ReceivingItemInput,
+    YearAnswer,
+};
 use crate::biz::{
     product_service::{
         self,
@@ -47,7 +50,6 @@ pub struct DraftLine {
 #[serde(deny_unknown_fields)]
 pub struct DraftInput {
     pub receiving_date: String,
-    pub slip_date: Option<String>,
     pub wholesaler_id: Option<i64>,
     pub supplier_id: Option<i64>,
     pub note: String,
@@ -66,6 +68,9 @@ pub struct DraftCommit {
     pub revision: i64,
     pub idempotency_key: String,
     pub confirmations: Vec<BatchConfirmation>,
+    /// 在庫に入れるときに聞いた答え（31 §12.3）。下書きの入力には残さない
+    pub year_answer: Option<YearAnswer>,
+    pub count_answers: Vec<CountAnswer>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Pending {
@@ -394,12 +399,6 @@ fn line_error(row: &DraftLine, new_index: usize, message: &str) -> BizError {
 
 fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>, BizError> {
     validate_business_date(&input.receiving_date)?;
-    if let Some(slip) = &input.slip_date {
-        validate_business_date(slip)?;
-        if slip > &input.receiving_date {
-            return Err(error("伝票の日付は届いた日より後にできません"));
-        }
-    }
     if input.rows.is_empty() {
         return Err(error("入庫する明細を追加してください"));
     }
@@ -467,7 +466,7 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
 fn receipt(
     input: &DraftInput,
     products: &ProductBatchResult,
-    key: &str,
+    req: &DraftCommit,
 ) -> Result<ReceivingCreateRequest, BizError> {
     let codes: BTreeMap<_, _> = products
         .rows
@@ -502,13 +501,14 @@ fn receipt(
         });
     }
     Ok(ReceivingCreateRequest {
-        idempotency_key: key.into(),
+        idempotency_key: req.idempotency_key.clone(),
         supplier_id: input.supplier_id,
         receiving_date: input.receiving_date.clone(),
-        slip_date: input.slip_date.clone(),
         wholesaler_id: input.wholesaler_id,
         note: (!input.note.trim().is_empty()).then(|| input.note.trim().into()),
         items,
+        year_answer: req.year_answer.clone(),
+        count_answers: req.count_answers.clone(),
     })
 }
 
@@ -573,7 +573,7 @@ fn apply(conn: &mut DbConnection, req: &DraftCommit) -> Result<CommittedReceipt,
             return Err(violation.describe(conn)?);
         }
     };
-    let req_data = receipt(&input, &products, &req.idempotency_key)?;
+    let req_data = receipt(&input, &products, req)?;
     receiving::validate_receipt(&tx, &req_data)?;
     let receipt = receiving::write_receipt(
         &tx,

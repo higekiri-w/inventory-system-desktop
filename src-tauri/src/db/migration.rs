@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25 と 26）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25] {
+        for version in [-1_i64, 1, 25, 26] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "24d3f87b72e5e0e6a0f4ae093f1fbbbb731b8a5f2d8364941774eb8ce331d0ef"
+            "1d045da04d606dffe0a147387ffca0a97e5efa18ccd640d64fc854d25b3b6386"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜25）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜26）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 25);
+        assert!(versions[0] > 26);
     }
 
     #[test]
@@ -871,7 +871,6 @@ mod tests {
                 "receiving_records",
                 "schema_versions",
                 "stock_counts",
-                "stocktake_in_year_receivings",
                 "stocktake_items",
                 "stocktakes",
                 "suppliers",
@@ -948,7 +947,6 @@ mod tests {
                 "created_at TEXT NOT NULL",
                 "canceled_at TEXT",
                 "cancel_reason TEXT",
-                "slip_date TEXT",
                 "wholesaler_id INTEGER",
             ]
         );
@@ -966,6 +964,19 @@ mod tests {
                 "is_voided BOOLEAN NOT NULL DEFAULT 0",
                 "created_at TEXT NOT NULL",
                 "business_date TEXT NOT NULL",
+                "in_count_id INTEGER",
+            ]
+        );
+        assert_eq!(
+            columns("receiving_items"),
+            [
+                "id INTEGER",
+                "receiving_record_id INTEGER NOT NULL",
+                "product_code TEXT NOT NULL",
+                "quantity INTEGER NOT NULL",
+                "cost_price_centi INTEGER NOT NULL",
+                "next_year INTEGER",
+                "asked_cutoff TEXT",
             ]
         );
         assert_eq!(
@@ -1386,16 +1397,38 @@ mod tests {
         assert_refused(set_wholesaler(99), "FOREIGN KEY", "無い問屋");
         assert_eq!(set_wholesaler(1).unwrap(), 1);
 
-        let in_year = |stocktake_id: i64, item_id: i64| {
+        // 年内か翌年かの答えは、聞いた境と必ず組で持つ（D-204）
+        let answer = |next_year: Option<i64>, cutoff: Option<&str>| {
             conn.execute(
-                "INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id) VALUES (?1, ?2)",
-                [stocktake_id, item_id],
+                "UPDATE receiving_items SET next_year = ?1, asked_cutoff = ?2",
+                params![next_year, cutoff],
             )
         };
-        assert_eq!(in_year(1, 1).unwrap(), 1);
-        assert_refused(in_year(1, 1), "UNIQUE", "同じ組");
-        assert_refused(in_year(99, 1), "FOREIGN KEY", "棚卸しが無い");
-        assert_refused(in_year(1, 99), "FOREIGN KEY", "明細が無い");
+        for (next_year, cutoff) in [(2, Some("12-20")), (-1, Some("12-20")), (1, None)] {
+            let refused = answer(Some(next_year), cutoff);
+            assert_refused(refused, "CHECK", &format!("{next_year} {cutoff:?}"));
+        }
+        assert_refused(answer(None, Some("12-20")), "CHECK", "答えの無い境");
+        for (next_year, cutoff) in [
+            (Some(0), Some("12-20")),
+            (Some(1), Some("12-20")),
+            (None, None),
+        ] {
+            assert_eq!(answer(next_year, cutoff).unwrap(), 1);
+        }
+        let in_count = |count_id: Option<i64>| {
+            conn.execute(
+                "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
+                     created_at, business_date, in_count_id)
+                 SELECT product_code, 'receiving', 1, 1, '2026-12-01T00:00:00', '2026-12-01', ?1
+                 FROM products LIMIT 1",
+                [count_id],
+            )
+        };
+        assert_refused(in_count(Some(-1)), "CHECK", "-1");
+        for value in [Some(0), Some(1), None] {
+            assert_eq!(in_count(value).unwrap(), 1);
+        }
     }
 
     #[test]

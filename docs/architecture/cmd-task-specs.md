@@ -14,7 +14,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-01: 商品コマンド群
 
-`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`list_prepared_instore_csvs`・`preview_prepared_instore_csv`・`export_prepared_instore_csv`・`preview_import`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
+`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`list_prepared_instore_csvs`・`preview_prepared_instore_csv`・`export_prepared_instore_csv`・`preview_import`・`preview_product_csv`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -33,7 +33,8 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
-| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, slip_date?, wholesaler_id?, note?, items[]。D-178） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
+| read_receiving_questions | wholesaler_id?, receiving_date, product_codes[] | BIZ-02 在庫に入れる前に聞くこと（D-204） | ReceivingQuestions（year_end_cutoff?, counted[]） |
+| create_receiving | ReceivingCreateRequest（supplier_id?, receiving_date, wholesaler_id?, note?, items[], year_answer?, count_answers[]。D-178・D-204） | BIZ-02 入庫記録 | ReceivingCreateResult（record_id, created, idempotent_replay, stock_warnings[], cost_diffs[]） |
 | list_receivings | ListQuery（page, per_page, date_from?, date_to?） | BIZ-02 入庫一覧 | ReceivingList（items[], total_count） |
 
 ### CMD-05: 廃棄・破損コマンド群
@@ -66,8 +67,9 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | save_stock_count | SaveStockCountRequest（product_code, count_value, business_date） | BIZ-06 計数の保存（今日の数だけ） | StockCountSaveResult（42） |
 | zero_uncounted_items | stocktake_id, product_codes | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
-| preview_completion | stocktake_id, base_date, initial_stock_choices, in_year_receiving_item_ids, choices | BIZ-06 終える前の一覧（D-178・D-203） | CompletionPreview（42） |
-| complete_stocktake | stocktake_id, base_date, initial_stock_choices, next_year_choices, shown | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・confirmation_changed） |
+| set_receiving_item_year | receiving_item_id, answer | BIZ-06 仕入れの明細の年内か翌年かの答えを替える（D-204） | なし |
+| preview_completion | stocktake_id, base_date, initial_stock_choices, choices | BIZ-06 終える前の一覧（D-178・D-203） | CompletionPreview（42） |
+| complete_stocktake | stocktake_id, base_date, initial_stock_choices, shown | BIZ-06 確定（基準日の時点の在庫から翌年の分を引いて評価。D-167・D-178） | StocktakeResult（total_cost, total_items, integrity_result）。拒否は `stocktake_guard`（completion_blocked・confirmation_changed） |
 | get_last_completed_stocktake | なし | BIZ-06 前回の棚卸し | 42 |
 | get_stocktake_record | stocktake_id | BIZ-06 終えた棚卸しの記録 | StocktakeRecordDetail（42） |
 

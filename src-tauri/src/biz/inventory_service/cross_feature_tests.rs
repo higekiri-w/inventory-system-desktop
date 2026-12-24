@@ -2,7 +2,7 @@
 //! 実BIZを有限の操作列で実行する。期待値は合成業務イベントだけから更新する。
 
 use super::test_support::{create_test_product, stock_of};
-use super::{create_disposal, create_receiving, ReceivingCreateRequest};
+use super::{create_disposal, create_receiving, receiving_questions, ReceivingCreateRequest};
 use crate::biz::stocktake_service::{self, CompletionBlockReason};
 use crate::biz::{integrity_service, BizError};
 use crate::db::inventory_repo::{self, MovementType, NewMovement};
@@ -60,9 +60,17 @@ impl World {
         let key = format!("xfa-{}", self.trace.len());
         match operation {
             Operation::Receive => {
+                // 数えた後に届いた分なので、聞かれたら「まだ数えていない」と答える（31 §12.3）
+                let asked = receiving_questions(self.conn(), None, DATE, [CODES[0]]).unwrap();
+                let answers: Vec<_> = asked
+                    .counted
+                    .iter()
+                    .map(|count| json!({"count_id":count.count_id,"included":false}))
+                    .collect();
                 let request = serde_json::from_value::<ReceivingCreateRequest>(json!({
                     "idempotency_key":key, "supplier_id":null, "receiving_date":DATE, "note":null,
-                    "items":[{"product_code":CODES[0],"quantity":3,"cost_price_centi":50}]
+                    "items":[{"product_code":CODES[0],"quantity":3,"cost_price_centi":50}],
+                    "count_answers":answers
                 }))
                 .unwrap();
                 assert!(
@@ -344,16 +352,17 @@ fn test_cross_feature_req205_controls() {
 #[test]
 fn test_cross_feature_req205_count_then_movement_is_kept() {
     // REQ-205 / REQ-201 / REQ-204: XFA-D2,D4。数えた後の入出庫が完了で打ち消されない。
-    // 同じ日の記録は決まらないので 1 回目の完了は要再確認で止まり、数え直しの後に通る
+    // 同じ日の廃棄は決まらないので 1 回目の完了は要再確認で止まり、数え直しの後に通る。
+    // 同じ日の入庫は、もう数えてあるかの答えで決まるので止まらない（D-204）
     use Temporal::*;
-    for operation in [Operation::Receive, Operation::Dispose] {
-        let actions = [Start, Count, Move(operation), Complete, Count, Complete];
-        assert_eq!(
-            temporal_trace(&actions),
-            Ok(vec![vec![CompletionBlockReason::Recheck]]),
-            "{actions:?}"
-        );
-    }
+    let dispose = Move(Operation::Dispose);
+    let actions = [Start, Count, dispose, Complete, Count, Complete];
+    assert_eq!(
+        temporal_trace(&actions),
+        Ok(vec![vec![CompletionBlockReason::Recheck]])
+    );
+    let actions = [Start, Count, Move(Operation::Receive), Complete];
+    assert_eq!(temporal_trace(&actions), Ok(vec![]));
 }
 
 #[test]
@@ -379,6 +388,7 @@ fn test_cross_feature_req904_model_detects_consistent_corruption() {
             reference_id: None,
             note: Some("合成mutation".into()),
             business_date: "2026-04-01".to_string(),
+            in_count_id: None,
         },
     )
     .unwrap();

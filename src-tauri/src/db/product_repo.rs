@@ -218,7 +218,7 @@ pub struct Supplier {
 pub struct Wholesaler {
     pub id: i64,
     pub name: String,
-    /// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+    /// 年内の境（`MM-DD`。この月日までに届けば年内、後なら年内か翌年かを聞く。D-204）。None は境なし
     pub year_end_cutoff: Option<String>,
 }
 
@@ -663,6 +663,19 @@ pub(crate) fn list_with_instore_code(
 ) -> Result<Vec<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
         "{SELECT_WITH_RELATIONS} WHERE p.instore_code IS NOT NULL ORDER BY p.product_code"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_product_with_relations)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
+pub(crate) fn list_with_relations(
+    conn: &DbConnection,
+) -> Result<Vec<ProductWithRelations>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS} ORDER BY p.name, p.product_code"
     ))?;
     let rows = stmt
         .query_map([], row_to_product_with_relations)?

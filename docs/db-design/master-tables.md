@@ -36,7 +36,7 @@
 
 ### 商品の表の再送（D-191）
 
-単独表は既存の `product_create_requests` に表全体で1件。単品と異なる版識別子を付けた fingerprint（`batch-v1:` と SHA-256 の十六進表現）で結果形式を区別する。行順・行ID・全商品項目・初期在庫・確認集合を固定順の構造化データで照合し、集合だけを整列する。同じキーで別の種別や違う内容なら、結果の復号前に拒否する。結果は登録時の品名・全行の最終割当・既存品の変更・警告。単独表の確定と同時に未確認の印を付ける（TD-1453）。追加列 `batch_unconfirmed` は未確認だけ整数1、それ以外は NULL。1を一意にする部分索引で未確認を最大1件にする。確認してもキー・照合値・結果は消さない。入庫経由は [入庫の確定結果](transaction-tables.md) が照合先で、単品や表単独の再送記録は作らない。
+単独表は既存の `product_create_requests` に表全体で1件。売価と原価の直しだけの要求も1件。単品と異なる版識別子を付けた fingerprint（`batch-v1:` と SHA-256 の十六進表現）で結果形式を区別する。行順・行ID・全商品項目・初期在庫・確認集合・売価と原価の直しを固定順の構造化データで照合し、集合だけを整列する。同じキーで別の種別や違う内容なら、結果の復号前に拒否する。結果は登録時の品名・全行の最終割当・既存品の変更・警告・売価と原価の直しの前と後の値。単独表の確定と同時に未確認の印を付ける（TD-1453）。追加列 `batch_unconfirmed` は未確認だけ整数1、それ以外は NULL。1を一意にする部分索引で未確認を最大1件にする。確認してもキー・照合値・結果は消さない。入庫経由は [入庫の確定結果](transaction-tables.md) が照合先で、単品や表単独の再送記録は作らない。
 
 ## 1. products（商品マスタ）
 
@@ -245,7 +245,7 @@
 ## 3a. wholesalers（問屋マスタ、D-178）
 
 ### 役割
-納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、棚卸しの完了が、境より後の伝票の日付の入庫を翌年の請求の仕入れとして評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。登録・修正は [30](../function-design/30-biz-product-service.md) §4.7.7（REQ-108）。
+納品書を出す仕入先（問屋）の名前と、年末の評価で使う「年内の境」を持つ。入庫の 1 回ごとに問屋を選び（`receiving_records.wholesaler_id`、[transaction](transaction-tables.md) §4-5）、境より後に届いた入庫では年内に払うか翌年に払うかを聞き（D-204）、棚卸しの完了が「翌年」の分を評価額から外す（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。登録・修正は [30](../function-design/30-biz-product-service.md) §4.7.7（REQ-108）。
 
 ### カラム定義
 
@@ -253,7 +253,7 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 問屋ID |
 | name | TEXT | NOT NULL, UNIQUE | 問屋名 |
-| year_end_cutoff | TEXT | NULLABLE, CHECK（NULL か `MM-DD` の形） | 年内の境（この月日までの伝票の日付が年内。NULL = 境なし） |
+| year_end_cutoff | TEXT | NULLABLE, CHECK（NULL か `MM-DD` の形） | 年内の境（届いた日の月日がこの日までなら年内。後なら年内か翌年かを聞く〈D-204〉。NULL = 境なし） |
 | created_at | TEXT | NOT NULL | 作成日時 |
 | updated_at | TEXT | NULLABLE | 最終変更日時（名前か境を変えたとき） |
 

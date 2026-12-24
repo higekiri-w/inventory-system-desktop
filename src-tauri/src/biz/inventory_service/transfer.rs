@@ -196,6 +196,7 @@ pub fn create_transfer(
             ReferenceType::TransferRecord,
             record_id,
             None,
+            None,
         )?;
         if outcome.negative_stock_warning {
             stock_warnings_map.insert(

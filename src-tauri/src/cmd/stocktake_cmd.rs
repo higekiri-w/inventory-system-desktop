@@ -2,10 +2,11 @@
 //!
 //! docs/function-design/42-cmd-sales-stocktake.md §22.5 に基づく実装。
 
+use crate::biz::inventory_service::YearAnswer;
 use crate::biz::stocktake_service::StocktakeRecordDetail;
 use crate::biz::stocktake_service::{
-    self, CompleteStocktakeRequest, CompletionPreview, CountRecoveryTarget, NextYearChoice,
-    SaveStockCountRequest, StockCountSaveResult, StocktakeChangeChoice,
+    self, CompleteStocktakeRequest, CompletionPreview, CountRecoveryTarget, SaveStockCountRequest,
+    StockCountSaveResult, StocktakeChangeChoice,
 };
 use crate::biz::{LastStocktakeSummary, Stocktake};
 use crate::cmd::{AppState, CmdError};
@@ -109,7 +110,6 @@ pub fn preview_completion(
     stocktake_id: i64,
     base_date: String,
     initial_stock_choices: HashMap<String, bool>,
-    in_year_receiving_item_ids: Vec<i64>,
     choices: Vec<StocktakeChangeChoice>,
 ) -> Result<CompletionPreview, CmdError> {
     let conn = state
@@ -121,14 +121,13 @@ pub fn preview_completion(
         stocktake_id,
         &base_date,
         &initial_stock_choices,
-        &in_year_receiving_item_ids,
         &choices,
         &today(),
     )
     .map_err(CmdError::from)
 }
 
-/// 棚卸しを完了する（基準日と初期在庫・翌年の分の選択と、終える前に見せた一覧を受ける。拒否は `stocktake_guard` の
+/// 棚卸しを完了する（基準日と初期在庫の選択と、終える前に見せた一覧を受ける。拒否は `stocktake_guard` の
 /// `completion_blocked` か `confirmation_changed`。42）
 ///
 /// 完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
@@ -139,7 +138,6 @@ pub fn complete_stocktake(
     stocktake_id: i64,
     base_date: String,
     initial_stock_choices: HashMap<String, bool>,
-    next_year_choices: Vec<NextYearChoice>,
     shown: CompletionPreview,
 ) -> Result<stocktake_service::StocktakeResult, CmdError> {
     let mut conn = state
@@ -151,10 +149,25 @@ pub fn complete_stocktake(
         today: today(),
         base_date,
         initial_stock_choices,
-        next_year_choices,
         shown,
     };
     stocktake_service::complete_stocktake(&mut conn, &req).map_err(CmdError::from)
+}
+
+/// 仕入れの明細の「翌年／年内」の答えを替える（42、35 §20.4a）
+#[tauri::command]
+#[specta::specta]
+pub fn set_receiving_item_year(
+    state: State<AppState>,
+    receiving_item_id: i64,
+    answer: YearAnswer,
+) -> Result<(), CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    stocktake_service::set_receiving_item_year(&conn, receiving_item_id, &answer)
+        .map_err(CmdError::from)
 }
 
 /// 今の数を保存する（棚卸しが無いときも使う。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
@@ -295,6 +308,7 @@ mod tests {
             "cancel_stocktake",
             "get_last_completed_stocktake",
             "get_stocktake_record",
+            "set_receiving_item_year",
             "save_stock_count",
             "zero_uncounted_items",
             "list_recheck_products",
@@ -311,7 +325,6 @@ mod tests {
             stocktake_id,
             BASE.to_string(),
             HashMap::new(),
-            Vec::new(),
             Vec::new(),
         )
         .unwrap()
@@ -330,7 +343,6 @@ mod tests {
             stocktake_id,
             BASE.to_string(),
             HashMap::new(),
-            Vec::new(),
             preview(&app, stocktake_id),
         )
         .unwrap_err();
@@ -364,7 +376,7 @@ mod tests {
     #[test]
     fn test_complete_stocktake_cmd_req205_base_date_wire() {
         // REQ-205 / 42・40 / D-167（Test Plan T9）: complete_stocktake(stocktake_id, base_date,
-        // initial_stock_choices, next_year_choices, shown) の拒否の wire（initial_stock_after_base_date）と、
+        // initial_stock_choices, shown) の拒否の wire（initial_stock_after_base_date）と、
         // get_stocktake_record の base_date・initial_stock_included
         let (_dir, conn, stocktake_id) = setup_in_progress_stocktake();
         // 基準日より後に登録した初期在庫 5 と、基準日の計数 5
@@ -387,7 +399,6 @@ mod tests {
                 BASE.to_string(),
                 choices.clone(),
                 Vec::new(),
-                Vec::new(),
             )
             .unwrap();
             complete_stocktake(
@@ -395,7 +406,6 @@ mod tests {
                 stocktake_id,
                 BASE.to_string(),
                 choices,
-                Vec::new(),
                 shown,
             )
         };
@@ -405,7 +415,6 @@ mod tests {
             stocktake_id,
             "2026-13-01".to_string(),
             HashMap::new(),
-            Vec::new(),
             preview(&app, stocktake_id),
         )
         .unwrap_err();
@@ -443,10 +452,10 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_cmd_req205_next_year_wire() {
-        // REQ-205 / 42 §22.5・40 の回復型・35 §20.4a / D-178（Test Plan T9）: 読取りの応答の wire、
+        // REQ-205 / 42 §22.5・40 の回復型・35 §20.4a / D-178・D-204: 聞くことと答え、読取りの応答の wire、
         // complete_stocktake が見せた一覧を BIZ の照合まで渡すこと、詳細の next_year_quantity
         let (_dir, mut conn, stocktake_id) = setup_in_progress_stocktake();
-        // 境 9/20 の問屋の 9/25 の入庫 2（翌年の候補）と、問屋を選んでいない 9/26 の入庫 1（名指し）
+        // 境 9/20 の問屋の 9/25 の入庫 2（境より後）と、問屋を選んでいない 9/26 の入庫 1（名指し）
         let wholesaler_id =
             crate::biz::product_service::create_wholesaler(&conn, "問屋 A", Some("09-20"))
                 .unwrap()
@@ -459,10 +468,11 @@ mod tests {
                 "idempotency_key": key,
                 "supplier_id": null,
                 "receiving_date": date,
-                "slip_date": null,
                 "wholesaler_id": wholesaler,
                 "note": null,
                 "items": [{ "product_code": "COUNT-001", "quantity": quantity, "cost_price_centi": 300 }],
+                "year_answer": wholesaler.map(|_| serde_json::json!({ "cutoff": "09-20", "next_year": true })),
+                "count_answers": [],
             }))
             .unwrap();
             crate::biz::inventory_service::create_receiving(&mut conn, request).unwrap();
@@ -479,7 +489,8 @@ mod tests {
         assert_eq!(candidate["receiving_item_id"], serde_json::json!(1));
         assert_eq!(candidate["receiving_record_id"], serde_json::json!(1));
         assert_eq!(candidate["wholesaler_name"], serde_json::json!("問屋 A"));
-        assert_eq!(candidate["slip_date"], serde_json::json!("2026-09-25"));
+        assert_eq!(candidate["year_end_cutoff"], serde_json::json!("09-20"));
+        assert_eq!(candidate["next_year"], serde_json::json!(true));
         assert_eq!(candidate["receiving_date"], serde_json::json!("2026-09-25"));
         assert_eq!(candidate["product_code"], serde_json::json!("COUNT-001"));
         assert_eq!(candidate["quantity"], serde_json::json!(2));
@@ -510,31 +521,65 @@ mod tests {
         {
             let state = app.state::<AppState>();
             let conn = state.db.lock().unwrap();
-            let written: (String, i64, i64) = conn
+            let written: (String, i64) = conn
                 .query_row(
-                    "SELECT status, (SELECT COUNT(*) FROM stocktake_items),
-                            (SELECT COUNT(*) FROM stocktake_in_year_receivings)
-                     FROM stocktakes",
+                    "SELECT status, (SELECT COUNT(*) FROM stocktake_items) FROM stocktakes",
                     [],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .unwrap();
-            assert_eq!(written, ("in_progress".to_string(), 0, 0));
+            assert_eq!(written, ("in_progress".to_string(), 0));
+        }
+
+        // 仕入れの前に聞くことと、一覧での答え直しの wire
+        let asked = |date: &str| {
+            crate::cmd::receiving_cmd::read_receiving_questions(
+                app.state::<AppState>(),
+                Some(wholesaler_id),
+                date.to_string(),
+                vec!["COUNT-001".to_string()],
+            )
+        };
+        assert_eq!(
+            serde_json::to_value(asked("2026-09-25").unwrap()).unwrap(),
+            serde_json::json!({
+                "year_end_cutoff": "09-20",
+                "counted": [{
+                    "product_code": "COUNT-001",
+                    "count_id": 1,
+                    "count_value": 5,
+                    "business_date": BASE,
+                }],
+            })
+        );
+        assert_eq!(
+            asked("2026-13-01").unwrap_err().kind,
+            CmdErrorKind::Validation
+        );
+        let answer = |cutoff: &str, next_year: bool| {
+            let answer = serde_json::json!({ "cutoff": cutoff, "next_year": next_year });
+            set_receiving_item_year(
+                app.state::<AppState>(),
+                1,
+                serde_json::from_value(answer).unwrap(),
+            )
+        };
+        let error = answer("09-10", false).unwrap_err();
+        assert_eq!(error.kind, CmdErrorKind::Validation);
+        for (next_year, total) in [(false, 15), (true, 9)] {
+            answer("09-20", next_year).unwrap();
+            let shown = preview(&app, stocktake_id);
+            assert_eq!(shown.candidates[0].next_year, Some(next_year));
+            assert_eq!(shown.total_cost, Some(total));
         }
 
         // 見せた一覧は wire の形のまま返ってくる
         let complete = |shown: &serde_json::Value| {
-            // 窓の選択の wire の形（receiving_item_id・in_year）
-            let choices: Vec<NextYearChoice> = serde_json::from_value(serde_json::json!([
-                { "receiving_item_id": 1, "in_year": false }
-            ]))
-            .unwrap();
             complete_stocktake(
                 app.state::<AppState>(),
                 stocktake_id,
                 BASE.to_string(),
                 HashMap::new(),
-                choices,
                 serde_json::from_value(shown.clone()).unwrap(),
             )
         };

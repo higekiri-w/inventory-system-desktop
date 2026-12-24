@@ -57,7 +57,7 @@ pub(crate) struct PreviousValuation {
 #[derive(Debug, Clone)]
 pub(crate) struct NewStocktakeItem {
     pub product_code: String,
-    /// 評価に使った計数。1 度も数えていない廃番の商品は None
+    /// 評価に使った計数。評価に使う計数が無い商品は None
     pub count_id: Option<i64>,
     pub difference: Option<i64>,
     pub valuation_quantity: i64,
@@ -108,7 +108,9 @@ pub(crate) struct NextYearCandidateRow {
     pub receiving_record_id: i64,
     pub wholesaler_name: String,
     pub year_end_cutoff: String,
-    pub slip_date: Option<String>,
+    /// 聞いた境と、その答え（聞いていなければ両方 None。D-204）
+    pub asked_cutoff: Option<String>,
+    pub next_year: Option<bool>,
     pub receiving_date: String,
     pub product_code: String,
     pub product_name: String,
@@ -305,7 +307,7 @@ pub(crate) fn list_next_year_candidate_rows(
     conn: &DbConnection,
 ) -> Result<Vec<NextYearCandidateRow>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT ri.id, rr.id, w.name, w.year_end_cutoff, rr.slip_date, rr.receiving_date,
+        "SELECT ri.id, rr.id, w.name, w.year_end_cutoff, ri.asked_cutoff, ri.next_year, rr.receiving_date,
                 ri.product_code, p.name, ri.quantity, p.stock_unit
          FROM receiving_items ri
          JOIN receiving_records rr ON rr.id = ri.receiving_record_id
@@ -321,12 +323,13 @@ pub(crate) fn list_next_year_candidate_rows(
                 receiving_record_id: row.get(1)?,
                 wholesaler_name: row.get(2)?,
                 year_end_cutoff: row.get(3)?,
-                slip_date: row.get(4)?,
-                receiving_date: row.get(5)?,
-                product_code: row.get(6)?,
-                product_name: row.get(7)?,
-                quantity: row.get(8)?,
-                stock_unit: parse_stock_unit(row.get(9)?)?,
+                asked_cutoff: row.get(4)?,
+                next_year: row.get(5)?,
+                receiving_date: row.get(6)?,
+                product_code: row.get(7)?,
+                product_name: row.get(8)?,
+                quantity: row.get(9)?,
+                stock_unit: parse_stock_unit(row.get(10)?)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -375,32 +378,23 @@ pub(crate) fn list_unassigned_receiving_items(
     Ok(rows)
 }
 
-/// 完了の TX で、店が「年内の仕入れ」と選んだ入庫の明細を棚卸しに結ぶ（tracking の同名の表）
-pub(crate) fn insert_stocktake_in_year_receiving(
+/// 入庫の明細の「翌年／年内」の答えを書く。明細が無い・仕入れが取り消してある・`cutoff` が問屋の今の境でないなら、
+/// 書かずに false
+pub(crate) fn update_receiving_item_year(
     conn: &DbConnection,
-    stocktake_id: i64,
     receiving_item_id: i64,
-) -> Result<(), DbError> {
-    conn.execute(
-        "INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id) VALUES (?1, ?2)",
-        [stocktake_id, receiving_item_id],
+    cutoff: &str,
+    next_year: bool,
+) -> Result<bool, DbError> {
+    let affected = conn.execute(
+        "UPDATE receiving_items SET next_year = ?3, asked_cutoff = ?2
+         WHERE id = ?1 AND EXISTS (
+             SELECT 1 FROM receiving_records rr JOIN wholesalers w ON w.id = rr.wholesaler_id
+             WHERE rr.id = receiving_items.receiving_record_id
+               AND rr.canceled_at IS NULL AND w.year_end_cutoff = ?2)",
+        rusqlite::params![receiving_item_id, cutoff, next_year],
     )?;
-    Ok(())
-}
-
-/// 棚卸しに結んだ「年内の仕入れ」の入庫の明細の id（完了の後の比較の読み）
-pub(crate) fn list_stocktake_in_year_receiving_ids(
-    conn: &DbConnection,
-    stocktake_id: i64,
-) -> Result<Vec<i64>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT receiving_item_id FROM stocktake_in_year_receivings
-         WHERE stocktake_id = ?1 ORDER BY receiving_item_id",
-    )?;
-    let rows = stmt
-        .query_map([stocktake_id], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(affected == 1)
 }
 
 /// 商品が 1 つでもあるか

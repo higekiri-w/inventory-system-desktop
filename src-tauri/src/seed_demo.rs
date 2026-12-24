@@ -104,8 +104,6 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
     let tables = [
         "inventory_movements",
         "price_history",
-        // stocktake_in_year_receivings は stocktakes と receiving_items を参照する（D-178）
-        "stocktake_in_year_receivings",
         // stocktake_items は stock_counts と stocktakes を参照する
         "stocktake_items",
         "stock_counts",

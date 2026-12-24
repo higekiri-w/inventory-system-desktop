@@ -919,6 +919,7 @@ fn test_update_product_req102_stock_unit_between_count_units() {
             "receiving_date": "2026-10-01",
             "note": null,
             "items": [{"product_code": "2000000009018", "quantity": 12, "cost_price_centi": 300}],
+            "count_answers": [],
         }))
         .unwrap(),
     )
@@ -1284,6 +1285,44 @@ fn test_preview_import_req104_normal() {
     assert_eq!(result.error_rows.len(), 0);
     assert_eq!(result.duplicate_rows.len(), 0);
     assert_eq!(result.valid_rows[0].product_code, "PI-001");
+}
+
+#[test]
+#[serial]
+fn test_preview_import_req104_reports_every_bad_cell_in_column_order() {
+    // REQ-104: 1 行に誤りがいくつあっても、欄の順に全部の理由を返す
+    let (_dir, conn) = setup_test_db();
+    let csv = make_csv(
+        "商品コード,商品名,部門ID,売価,原価,税率,在庫単位,初期在庫,JANコード,取引先ID",
+        &[
+            "PI-001,,x,,不明,5,箱入り,x,123,x",
+            "PI-002,商品,999,-1,-1,10,pcs,約10,,99",
+        ],
+    );
+    let result = preview_import(&conn, &csv).unwrap();
+    let errors: Vec<_> = result.error_rows.iter().map(|row| &row.errors).collect();
+    assert_eq!(
+        errors,
+        [
+            &[
+                "商品名が空です",
+                "部門IDが不正です",
+                "売価が不正です",
+                MSG_COST_FORMAT,
+                "税率は '10', '8', '0' のいずれかで入力してください",
+                "在庫単位が正しくありません: 箱入り",
+                "JANコードが8桁か13桁の数字ではありません: '123'。先頭の0が落ちていないかを見て、商品のバーコードの数字を元の資料から文字列で入れ直してください",
+                "取引先IDの値が不正です: 'x'",
+            ][..],
+            &[
+                "部門ID 999 が存在しません",
+                "売価は0以上で入力してください",
+                "原価は0以上で入力してください",
+                "初期在庫の値が不正です: '約10'",
+                "取引先ID 99 が存在しません",
+            ][..],
+        ]
+    );
 }
 
 #[test]
@@ -2161,6 +2200,7 @@ fn test_import_req104_overwrite_rejects_cross_kind_stock_unit() {
             "receiving_date": "2026-10-01",
             "note": null,
             "items": [{"product_code": "OU-M", "quantity": 100, "cost_price_centi": 33300}],
+            "count_answers": [],
         }))
         .unwrap(),
     )

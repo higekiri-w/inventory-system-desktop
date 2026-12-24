@@ -93,6 +93,28 @@ fn test_batch_req201_draft_commands_are_async() {
     );
 }
 
+/// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
+#[tauri::command]
+#[specta::specta]
+pub fn read_receiving_questions(
+    state: State<AppState>,
+    wholesaler_id: Option<i64>,
+    receiving_date: String,
+    product_codes: Vec<String>,
+) -> Result<inventory_service::ReceivingQuestions, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    inventory_service::receiving_questions(
+        &conn,
+        wholesaler_id,
+        &receiving_date,
+        product_codes.iter().map(String::as_str),
+    )
+    .map_err(CmdError::from)
+}
+
 /// 入庫記録を作成する
 ///
 /// 44-cmd-inventory.md §23.1 create_receiving
