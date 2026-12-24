@@ -5,6 +5,7 @@
 
 use super::{DbConnection, DbError};
 use crate::constants::PAGINATION_MAX_PER_PAGE;
+use rusqlite::OptionalExtension;
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -60,6 +61,21 @@ pub fn insert_operation_log(conn: &DbConnection, log: &NewOperationLog) -> Resul
         rusqlite::params![log.operation_type, log.summary, log.detail_json, now],
     )?;
     Ok(())
+}
+
+/// 取引先・問屋のまとめと取り消しのうち、いちばん新しい操作ログ（種類、中身）
+pub(crate) fn latest_partner_log(
+    conn: &DbConnection,
+) -> Result<Option<(String, Option<String>)>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT operation_type, detail_json FROM operation_logs
+             WHERE operation_type IN ('partner_merge','partner_merge_undo')
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// app_settingsからキーに対応する値を取得する（第6段階追加）

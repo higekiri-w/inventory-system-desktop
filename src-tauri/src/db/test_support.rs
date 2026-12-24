@@ -107,8 +107,8 @@ pub(crate) fn all_tables(conn: &DbConnection) -> Vec<(String, Vec<Vec<rusqlite::
 /// 商品は、部門・売価・原価・税率・単位・在庫・廃番・店内コードが違う 3 品
 pub(crate) fn seed_every_table(conn: &DbConnection) {
     conn.execute_batch(
-        "INSERT INTO suppliers VALUES (1, '合成の取引先', '2026-12-01T09:00:00', NULL);
-         INSERT INTO wholesalers VALUES (1, '合成の問屋', '12-20', '2026-12-01T09:00:00', NULL);
+        "INSERT INTO wholesalers VALUES (1, '合成の問屋', '12-20', '2026-12-01T09:00:00', NULL);
+         INSERT INTO suppliers VALUES (1, '合成の取引先', '2026-12-01T09:00:00', NULL, 1);
          INSERT INTO products (product_code, jan_code, name, department_id, supplier_id, selling_price,
              cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued,
              created_at, updated_at, stock_recheck, stock_range_low, stock_range_high, instore_code) VALUES

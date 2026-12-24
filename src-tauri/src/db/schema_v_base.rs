@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 28;
+pub(crate) const BASE_VERSION: i64 = 31;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -16,7 +16,8 @@ CREATE TABLE suppliers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
-    updated_at TEXT
+    updated_at TEXT,
+    default_wholesaler_id INTEGER REFERENCES wholesalers(id)
 );
 
 CREATE TABLE wholesalers (

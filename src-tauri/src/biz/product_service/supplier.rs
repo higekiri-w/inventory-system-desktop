@@ -1,15 +1,9 @@
 //! 取引先と問屋の管理（BIZ-01 §4.7）
 
 use crate::biz::BizError;
+use crate::db::product_repo::PartnerKind;
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{product_repo, DbConnection, DbError};
-
-/// 取引先統合で付け替えた参照件数。
-#[derive(Debug, serde::Serialize, specta::Type)]
-pub struct SupplierMergeResult {
-    pub products_updated: i64,
-    pub receiving_records_updated: i64,
-}
 
 /// UI-15 一覧用の取引先と利用件数。
 #[derive(Debug, serde::Serialize, specta::Type)]
@@ -18,6 +12,8 @@ pub struct SupplierWithUsage {
     pub name: String,
     pub product_count: i64,
     pub receiving_record_count: i64,
+    /// いつもの問屋。None は直接
+    pub default_wholesaler_id: Option<i64>,
 }
 
 /// 取引先選択候補を全件取得する（30 §4.7.1）
@@ -27,10 +23,19 @@ pub fn list_suppliers(conn: &DbConnection) -> Result<Vec<product_repo::Supplier>
     product_repo::list_suppliers(conn).map_err(BizError::from)
 }
 
-/// 取引先名を正規化し、同名がなければ作成する。
+fn check_wholesaler(conn: &DbConnection, id: Option<i64>) -> Result<(), BizError> {
+    if let Some(id) = id {
+        product_repo::find_wholesaler_by_id(conn, id)?
+            .ok_or_else(|| BizError::NotFound("問屋が見つかりません".to_string()))?;
+    }
+    Ok(())
+}
+
+/// 取引先名を正規化し、同名がなければ、いつもの問屋つきで作成する。同名があれば変えずに返す。
 pub fn create_supplier(
     conn: &DbConnection,
     name: String,
+    default_wholesaler_id: Option<i64>,
 ) -> Result<product_repo::Supplier, BizError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -38,7 +43,9 @@ pub fn create_supplier(
             "取引先名を入力してください".to_string(),
         ));
     }
-    product_repo::find_or_create_supplier(conn, trimmed).map_err(BizError::from)
+    check_wholesaler(conn, default_wholesaler_id)?;
+    product_repo::find_or_create_supplier(conn, trimmed, default_wholesaler_id)
+        .map_err(BizError::from)
 }
 
 /// 取引先名を改名し、同一 transaction で監査ログを記録する。
@@ -179,49 +186,61 @@ pub fn update_wholesaler(
     Ok(updated)
 }
 
-/// 重複した取引先を残す側へ統合し、同一 transaction で監査ログを記録する。
-pub fn merge_suppliers(
+/// 同じメーカーか問屋の重複を、残す側へまとめる（30 §4.7.5）
+pub fn merge_partners(
     conn: &mut DbConnection,
+    kind: PartnerKind,
     source_id: i64,
     target_id: i64,
-) -> Result<SupplierMergeResult, BizError> {
+) -> Result<(), BizError> {
     if source_id == target_id {
         return Err(BizError::ValidationFailed(
-            "同じ取引先同士は統合できません".to_string(),
+            "同じ相手どうしはまとめられません".to_string(),
         ));
     }
-    let source = product_repo::find_supplier_by_id(conn, source_id)?
-        .ok_or_else(|| BizError::NotFound("統合元の取引先が見つかりません".to_string()))?;
-    let target = product_repo::find_supplier_by_id(conn, target_id)?
-        .ok_or_else(|| BizError::NotFound("統合先の取引先が見つかりません".to_string()))?;
-
-    let tx = conn
-        .transaction()
-        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
-    let (products_updated, receiving_records_updated) =
-        product_repo::merge_suppliers(&tx, source_id, target_id)?;
-    let detail = serde_json::json!({
-        "source_id": source.id,
-        "source_name": source.name,
-        "target_id": target.id,
-        "target_name": target.name,
-        "products_updated": products_updated,
-        "receiving_records_updated": receiving_records_updated,
-    });
+    let tx = conn.transaction().map_err(DbError::from)?;
+    let merged = product_repo::merge_partner(&tx, kind, source_id, target_id)?
+        .ok_or_else(|| BizError::NotFound("まとめる相手が見つかりません".to_string()))?;
     system_repo::insert_operation_log(
         &tx,
         &NewOperationLog {
-            operation_type: "supplier_merge".to_string(),
-            summary: format!("取引先を統合しました: {} -> {}", source_id, target_id),
-            detail_json: Some(detail.to_string()),
+            operation_type: "partner_merge".to_string(),
+            summary: format!(
+                "{}を{}にまとめました",
+                merged.source_name, merged.target_name
+            ),
+            detail_json: Some(serde_json::json!(merged).to_string()),
         },
     )?;
-    tx.commit()
-        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
-    Ok(SupplierMergeResult {
-        products_updated,
-        receiving_records_updated,
-    })
+    tx.commit().map_err(DbError::from)?;
+    Ok(())
+}
+
+/// 直前のまとめを取り消す（30 §4.7.5）
+pub fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError> {
+    let refuse = |message: &str| BizError::ValidationFailed(message.to_string());
+    let tx = conn.transaction().map_err(DbError::from)?;
+    let merged: product_repo::Merged = match system_repo::latest_partner_log(&tx)? {
+        Some((kind, Some(detail))) if kind == "partner_merge" => serde_json::from_str(&detail)
+            .map_err(|_| DbError::QueryFailed("まとめの記録を読めません".to_string()))?,
+        _ => return Err(refuse("取り消せるまとめがありません")),
+    };
+    product_repo::unmerge_partner(&tx, &merged).map_err(|error| match error {
+        DbError::DuplicateKey(_) => {
+            refuse("まとめる前の名前が、もう使われています。先にその名前を直してください")
+        }
+        other => other.into(),
+    })?;
+    system_repo::insert_operation_log(
+        &tx,
+        &NewOperationLog {
+            operation_type: "partner_merge_undo".to_string(),
+            summary: format!("{}のまとめを取り消しました", merged.source_name),
+            detail_json: None,
+        },
+    )?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(())
 }
 
 /// 取引先全件を利用件数付きで name 昇順に返す。
@@ -233,6 +252,20 @@ pub fn list_suppliers_with_usage(conn: &DbConnection) -> Result<Vec<SupplierWith
             name: row.supplier.name,
             product_count: row.product_count,
             receiving_record_count: row.receiving_record_count,
+            default_wholesaler_id: row.default_wholesaler_id,
         })
         .collect())
+}
+
+/// いつもの問屋を決める。None は直接（30 §4.7.6）
+pub fn set_supplier_default_wholesaler(
+    conn: &DbConnection,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>,
+) -> Result<(), BizError> {
+    check_wholesaler(conn, wholesaler_id)?;
+    if !product_repo::set_supplier_default_wholesaler(conn, supplier_id, wholesaler_id)? {
+        return Err(BizError::NotFound("取引先が見つかりません".to_string()));
+    }
+    Ok(())
 }

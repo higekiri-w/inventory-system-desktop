@@ -331,12 +331,13 @@ fn list_suppliers(conn: &DbConnection) -> Result<Vec<product_repo::Supplier>, Bi
 fn create_supplier(
     conn: &DbConnection,
     name: String,
+    default_wholesaler_id: Option<i64>, // いつもの問屋。None は直接
 ) -> Result<product_repo::Supplier, BizError>
 ```
 
 1. `name` を trim し、空文字は `BizError::ValidationFailed` とする
-2. `product_repo::find_or_create_supplier` を呼ぶ
-3. 同名が既に存在する場合は新規行を作らず既存行を返す
+2. 渡された問屋が無ければ `BizError::NotFound` とする
+3. `product_repo::find_or_create_supplier` を呼ぶ。同じ名前があれば、いつもの問屋も含めて何も変えずに、その行を返す。いつもの問屋を書くのは、新しく作ったときだけ
 
 ### 4.7.3 list_price_history（SPEC-PRV-D9 / REQ-102）
 
@@ -370,31 +371,44 @@ fn rename_supplier(
 6. 同じ transaction 内で `insert_operation_log(operation_type = "supplier_rename")` を呼び、取引先 ID と変更前後の名称を記録する
 7. 全処理成功で commit し、更新後の `Supplier` を返す。途中失敗は rollback する
 
-### 4.7.5 merge_suppliers（SPEC-SUP-D4 / REQ-107）
+### 4.7.5 merge_partners・undo_partner_merge（SPEC-SUP-D4 / D-209 / REQ-107・108）
 
 ```rust
-struct SupplierMergeResult {
-    products_updated: i64,
-    receiving_records_updated: i64,
-}
+enum PartnerKind { Supplier, Wholesaler } // product_repo の型。wire は supplier・wholesaler
 
-fn merge_suppliers(
+fn merge_partners(
     conn: &mut DbConnection,
-    source_id: i64,
-    target_id: i64,
-) -> Result<SupplierMergeResult, BizError>
+    kind: PartnerKind,
+    source_id: i64, // 消す側
+    target_id: i64, // 残す側
+) -> Result<(), BizError>
+
+fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError>
 ```
 
-1. `source_id == target_id` は `BizError::ValidationFailed` とする
-2. source（消す側）と target（残す側）をそれぞれ取得し、どちらかが不存在なら `BizError::NotFound` とする
-3. 1 transaction を開始する
-4. `product_repo::merge_suppliers` を呼び、products と receiving_records の `supplier_id` を target へ付け替えてから source 行を DELETE する
-5. 同じ transaction 内で `insert_operation_log(operation_type = "supplier_merge")` を呼び、source / target の ID・名称と `products_updated` / `receiving_records_updated` を記録する
-6. 全処理成功で commit し、`SupplierMergeResult` を返す。途中失敗は 2 UPDATE・DELETE・操作ログをまとめて rollback する
+**まとめ**（メーカーも問屋も同じ手順）:
 
-統合は同一実体の重複解消であり、単独削除の代替ではない。成功後の再実行は source 不在として not-found を返し、黙って成功扱いにはしない。
+1. 同じ相手どうしは `BizError::ValidationFailed` とする
+2. 1 つのトランザクションの中で `product_repo::merge_partner` を呼ぶ。消す側を指す所（[master-tables](../db-design/master-tables.md) §3 の「指す所の一覧」）を全部、残す側へ付け替えてから、消す側の行を消す。どちらかの行が無ければ `BizError::NotFound`
+3. 問屋で、残した側の年内の境が空なら、消す側の境を引き継ぐ。空でなければ変えない（TD-1774）
+4. 同じトランザクションの中で操作ログ `partner_merge` を書く。`detail_json` には、取り消しに要るものを全部残す。消した行の値、動かした行のキー、下書きごとの付け替えた場所とまとめ終わった時の版、引き継いだ境
+5. 途中で失敗したら、全部を戻す
 
-### 4.7.6 list_suppliers_with_usage（SPEC-SUP-D8 / REQ-107）
+下書きは、入力中・削除済み・確定済みのどれも付け替え、付け替えた数だけ版を進める。版が進むので、開いたままの古い内容で保存して、消えた相手を書き戻すことは無い。最終保存日時は変えない。確定の再送は送信のキーで見分けるので、版が進んでも前の結果を返す（[31](31-biz-inventory-service.md) の「下書きからの確定」1）。JSON として読めない下書きは変えずに飛ばす。開くことも在庫に入れることもできないので、まとめを止める理由にならない。
+
+**取り消し**:
+
+1. `system_repo::latest_partner_log` で、まとめと取り消しを合わせていちばん新しい操作ログを 1 件読む。それがまとめでなければ `BizError::ValidationFailed`。だから、2 度押しても、もっと前のまとめは動かない
+2. 1 つのトランザクションの中で `product_repo::unmerge_partner` を呼ぶ。消えた行を、元の ID と全部の列で書き戻す。その名前がもう使われていれば `BizError::ValidationFailed` で、先に名前を直すよう促す
+3. 操作ログに残した一覧のうち、次に当たるものだけを戻す
+   - 商品・入庫・いつもの問屋: 今も残した側を指しているもの
+   - 残した側の年内の境: 引き継いだ値のままなら、空に戻す。店が違う値に打ち直していれば残す
+   - 下書き: 版が、まとめ終わった時のままのもの。保存・確定・削除は必ず版を進めるので、まとめた後に触った下書きは動かない
+4. 同じトランザクションの中で操作ログ `partner_merge_undo` を書く。途中で失敗したら、全部を戻す
+
+成功したまとめをもう一度送ると、消す側が無いので `NotFound` になる。
+
+### 4.7.6 list_suppliers_with_usage・set_supplier_default_wholesaler（SPEC-SUP-D8 / D-209 / REQ-107）
 
 ```rust
 struct SupplierWithUsage {
@@ -402,16 +416,27 @@ struct SupplierWithUsage {
     name: String,
     product_count: i64,
     receiving_record_count: i64,
+    default_wholesaler_id: Option<i64>, // いつもの問屋。None は直接
 }
 
 fn list_suppliers_with_usage(
     conn: &DbConnection,
 ) -> Result<Vec<SupplierWithUsage>, BizError>
+
+fn set_supplier_default_wholesaler(
+    conn: &DbConnection,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>,
+) -> Result<(), BizError>
 ```
 
 1. `product_repo::list_suppliers_with_usage` を呼ぶ
 2. IO 内部行を BIZ 所有の `SupplierWithUsage` に変換する
 3. name 昇順と 0 件取引先の包含を維持して返す
+
+問屋ごとのメーカーの数は、画面がこの一覧から数える。
+
+`set_supplier_default_wholesaler` は、メーカーのいつもの問屋を 1 つか、直接（None）に決める。無い問屋と無いメーカーは `NotFound`。商品と、過去の入庫の問屋は変えない。1 つの文の書込みなので TX を開かず、操作ログも書かない。
 
 ### 4.7.7 問屋の一覧・作成・変更（D-178 / REQ-108）
 
@@ -424,9 +449,9 @@ fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_e
 1. 名前は trim し、空は `ValidationFailed`（「問屋名を入力してください」）。同じ名前の別の行があれば `ValidationFailed`（「同じ名前の問屋が既にあります」。SPEC-SUP-D3 と同じ検査。作成でも既存の行を返さない: 境の違う行を黙って返さないため）
 2. 年内の境は trim し、空と None は境なし（NULL）。値があれば `MM-DD` の形（2 桁の数字・`-`・2 桁の数字）と、閏年でない年の暦の日（01-01〜12-31）であることを検査する。`02-29` は年で有無が変わるので拒む。外れれば `ValidationFailed`（「年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）」）
 3. `update_wholesaler` は不存在の ID を `NotFound`、名前も境も同じなら書かずに今の行を返す（同値 no-op）。変わるときは `product_repo::update_wholesaler` で `updated_at` と一緒に書く
-4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（改名・統合の `supplier_rename`・`supplier_merge` と違い、過去の記録の参照を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
+4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（まとめと違い、過去の記録が指す相手を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
 
-問屋の統合・削除は持たない（[master-tables](../db-design/master-tables.md) §3a）。
+問屋の削除は持たない。重複はまとめる（§4.7.5。[master-tables](../db-design/master-tables.md) §3a）。
 
 ---
 

@@ -209,7 +209,7 @@ CMD は DB 接続を取得し、BIZ-01 `revise_product_price` を呼んで結果
 
 #### create_supplier コマンド（SPEC-PRV-D6 / REQ-106）
 
-wire contract: `create_supplier(name: String) -> Result<Supplier, CmdError>`。
+wire contract: `create_supplier(name: String, default_wholesaler_id: Option<i64>) -> Result<Supplier, CmdError>`。
 
 ```rust
 #[tauri::command]
@@ -217,10 +217,11 @@ wire contract: `create_supplier(name: String) -> Result<Supplier, CmdError>`。
 fn create_supplier(
     state: State<AppState>,
     name: String,
+    default_wholesaler_id: Option<i64>, // いつもの問屋。null は直接
 ) -> Result<Supplier, CmdError>
 ```
 
-BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば既存 `Supplier { id, name }` を返す。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
+BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存 `Supplier { id, name }` を返す。無い問屋は `not_found`。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
 
 #### rename_supplier コマンド（SPEC-SUP-D3 / REQ-107）
 
@@ -238,21 +239,25 @@ fn rename_supplier(
 
 CMD は DB 接続を取得して `biz::product_service::rename_supplier` を呼び、結果をそのまま返す。空文字・同名衝突は `validation`、不存在 ID は `not_found` の既存 `CmdErrorKind` へ正規化する。trim、同値 no-op、`updated_at`、transaction、operation_log の判断を CMD に持たない。
 
-#### merge_suppliers コマンド（SPEC-SUP-D4 / D8 / REQ-107）
-
-wire contract: `merge_suppliers(source_id: i64, target_id: i64) -> Result<SupplierMergeResult, CmdError>`。
+#### merge_partners・undo_partner_merge コマンド（SPEC-SUP-D4 / D-209 / REQ-107・108）
 
 ```rust
 #[tauri::command]
 #[specta::specta]
-fn merge_suppliers(
+fn merge_partners(
     state: State<AppState>,
-    source_id: i64,
-    target_id: i64,
-) -> Result<biz::product_service::SupplierMergeResult, CmdError>
+    kind: PartnerKind, // "supplier"（メーカー）か "wholesaler"（問屋）
+    source_id: i64,    // 消す側
+    target_id: i64,    // 残す側
+) -> Result<(), CmdError>
+#[tauri::command]
+#[specta::specta]
+fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 ```
 
-`SupplierMergeResult { products_updated: i64, receiving_records_updated: i64 }` は BIZ-01 が所有し、CMD は qualified path で参照する（SPEC-PRVA-D5 準拠）。`source_id == target_id` は `validation`、どちらかの不存在は `not_found` に正規化する。2 UPDATE + DELETE、1 transaction、operation_log の判断を CMD に持たない。
+`PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。まとめは、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前のまとめだけを戻す。もう取り消した、まとめが無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
+
+まとめと取り消しの後は、画面がメーカー・問屋・商品・仕入れ・棚卸しの翌年の分を読み直す。
 
 #### list_suppliers_with_usage コマンド（SPEC-SUP-D8 / REQ-107）
 
@@ -266,9 +271,21 @@ fn list_suppliers_with_usage(
 ) -> Result<Vec<biz::product_service::SupplierWithUsage>, CmdError>
 ```
 
-`SupplierWithUsage { id: i64, name: String, product_count: i64, receiving_record_count: i64 }` は BIZ-01 が所有し、CMD は qualified path で参照する。CMD は DB 接続を取得して同名の BIZ wrapper を呼び、name 昇順の結果をそのまま返す。
+`SupplierWithUsage { id: i64, name: String, product_count: i64, receiving_record_count: i64, default_wholesaler_id: Option<i64> }`（いつもの問屋。null は直接）は BIZ-01 が所有し、CMD は qualified path で参照する。CMD は DB 接続を取得して同名の BIZ wrapper を呼び、name 昇順の結果をそのまま返す。
 
-3 command は実装 PR で `collect_commands!` / `generate_handler!` に登録し、`#[tauri::command]` / `#[specta::specta]` を対で付けて bindings を再生成する。既存 `list_suppliers` / `create_supplier` の wire contract は変更しない。
+#### set_supplier_default_wholesaler コマンド（D-209 / REQ-107）
+
+```rust
+#[tauri::command]
+#[specta::specta]
+fn set_supplier_default_wholesaler(
+    state: State<AppState>,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>, // null は直接
+) -> Result<(), CmdError>
+```
+
+無い問屋と無いメーカーは `not_found`。商品と過去の入庫は変えない。
 
 #### list_wholesalers・create_wholesaler・update_wholesaler コマンド（D-178 / REQ-108）
 

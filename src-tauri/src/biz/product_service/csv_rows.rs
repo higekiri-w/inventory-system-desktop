@@ -279,7 +279,7 @@ mod tests {
     fn test_preview_product_csv_req104_returns_every_cell() {
         // REQ-104 / BIZ-01-D15: どの欄も既定でない値にして、手で書いた期待値と比べる
         let conn = shop();
-        let maker = product_repo::find_or_create_supplier(&conn, "取引先")
+        let maker = product_repo::find_or_create_supplier(&conn, "取引先", None)
             .unwrap()
             .id;
         let csv = make_csv(

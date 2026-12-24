@@ -3311,6 +3311,72 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_partner_req108_req205_merge_fills_an_empty_cutoff() {
+        // REQ-108・205 / 30 §4.7.5 / SPEC-STK-CNT-D6: 残した側の境が空なら、消した側の境を引き継ぐ。取り消すと空に戻るが、
+        // 店が打ち直した境は残る。今の境について聞いていなければ、答えるまで終えられない
+        use crate::biz::product_service::{merge_partners, undo_partner_merge, PartnerKind};
+        const A: Option<&str> = Some("12-20");
+        const END: Option<&str> = Some("12-31");
+        // (消す側, 残す側, まとめた後の打ち直し, まとめた後の残す側, 翌年の分, 取り消した後の残す側)
+        for (source, target, retyped, merged, after, undone) in [
+            (A, None, None, A, 3, None),
+            (None, A, None, A, 3, A),
+            (A, END, None, END, 0, END),
+            (A, A, None, A, 3, A),
+            (None, None, None, None, 0, None),
+            (A, None, Some(END), A, 3, END),
+            (A, None, Some(None), A, 3, None),
+        ] {
+            let case = format!("{source:?} {target:?} {retyped:?}");
+            let (_dir, mut conn) = setup_test_db();
+            seed_product(&conn, "NY-MERGE", 0);
+            let old = wholesaler(&conn, "旧", source);
+            let kept = wholesaler(&conn, "問屋 A", target);
+            let (_, item) = receive_from(
+                &mut conn,
+                "NY-MERGE",
+                3,
+                "2026-12-22",
+                Some(old),
+                source.map(|_| true),
+                None,
+            );
+            let st_id = start_counted(&mut conn, "NY-MERGE", 3);
+            // (境, 翌年の分, 終えられるか)
+            let state = |conn: &DbConnection, id: i64| {
+                let row = crate::db::product_repo::find_wholesaler_by_id(conn, id).unwrap();
+                let next_year = next_year_breakdown(conn, B).unwrap();
+                (
+                    row.and_then(|row| row.year_end_cutoff),
+                    next_year.quantity("NY-MERGE", Some(true)).unwrap(),
+                    preview(conn, st_id, &[]).total_cost.is_some(),
+                )
+            };
+            let owned = |cutoff: Option<&str>| cutoff.map(str::to_string);
+            let before = state(&conn, old);
+            assert_eq!(
+                before,
+                (owned(source), source.map_or(0, |_| 3), true),
+                "{case}"
+            );
+
+            merge_partners(&mut conn, PartnerKind::Wholesaler, old, kept).unwrap();
+            if source.is_none() && target.is_some() {
+                assert_eq!(state(&conn, kept), (owned(target), 0, false), "{case}");
+                answer_year(&conn, item, "12-20", true).unwrap();
+            }
+            assert_eq!(state(&conn, kept), (owned(merged), after, true), "{case}");
+            if let Some(cutoff) = retyped {
+                set_cutoff(&conn, kept, cutoff);
+            }
+
+            undo_partner_merge(&mut conn).unwrap();
+            assert_eq!(state(&conn, kept).0, owned(undone), "{case}");
+            assert_eq!(state(&conn, old), before, "{case}");
+        }
+    }
+
     /// 棚に 5 つある A（原価 100 円）と、境 12/20 の問屋から 12/24 に届いた 3 つを合わせて、12/28 に 8 と数えた
     /// 棚卸し。戻りは (棚卸し, 問屋, 明細)
     fn eight_with_box(next_year: bool) -> (tempfile::TempDir, DbConnection, i64, i64, i64) {

@@ -731,7 +731,7 @@ fn test_restore_missing_req901_previous_set_keeps_products_values_right_before_r
 
     // 控えの後: 控えに無い取引先と、既定と違う値の品
     let supplier =
-        crate::biz::product_service::create_supplier(&conn, "控えの後の取引先".to_string())
+        crate::biz::product_service::create_supplier(&conn, "控えの後の取引先".to_string(), None)
             .unwrap();
     let mut create = |request: ProductCreateRequest| {
         let created = create_product(&mut conn, request).unwrap();

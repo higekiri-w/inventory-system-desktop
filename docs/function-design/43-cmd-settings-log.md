@@ -127,7 +127,8 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 商品管理 | `product_import` | 商品一括インポート |
 | 商品管理 | `product_price_revise` | 一括価格改定 |
 | 取引先管理 | `supplier_rename` | 取引先の改名 |
-| 取引先管理 | `supplier_merge` | 取引先の統合 |
+| 取引先管理 | `partner_merge` | 取引先のまとめ（D-209） |
+| 取引先管理 | `partner_merge_undo` | 取引先のまとめの取り消し（D-209） |
 | 入出庫 | `receiving_draft_delete` | 入庫下書きの削除（D-191） |
 | 入出庫 | `receiving_draft_restore` | 入庫下書きの復帰（D-191） |
 | 入出庫 | `receiving_create` | 入庫記録 |

@@ -29,7 +29,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 - 廃番切替: product_code, is_discontinued
 - 一括インポート: CSVファイルバイト列
 - 価格改定: product_code, new_selling_price, new_cost_price_centi, assign_supplier_id（任意）
-- 取引先追加: name
+- 取引先追加: name, default_wholesaler_id（いつもの問屋。任意）
 - 価格履歴参照: product_code, limit
 
 出力データ:
