@@ -1,5 +1,5 @@
 // ばらして売る、紙、翌年に払う仕入れ、レジの値段、戻した後、保存の失敗（下絵 38、TD-1710）
-import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert"; import {yes} from "../../yes.mjs";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"), m=html.match(/<script>([\s\S]*)<\/script>/);
 const eq=assert.equal, has=assert.match, not=assert.doesNotMatch, BAG="Dカン 15mm 10個入り", ONE="Dカン 15mm";
@@ -58,7 +58,7 @@ function start(){
 { // 戻した後: 数が戻り、入れ直すと決めた記録だけがもう一度入る
   const {$,T,nav,B,open,big,inp,count}=start(), pickB=k=>{nav("バックアップ");$("ulist").children[k].querySelector("td").click();B("upane","この時点に戻す")}, todo=()=>T("todo");
   open("かぎ針 3号");B("gpane","廃棄・破損");inp($("gpane").querySelector("[data-job]"),1);$("ggo").click();open(BAG);B("gpane","ばらして");inp($("gpane").querySelector('[data-cut="0"]'),10);$("ggo").click();
-  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();eq(big("コットン糸 白"),"8玉");nav("棚卸し");$("tall").click();
+  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();yes($,1);eq(big("コットン糸 白"),"8玉");nav("棚卸し");$("tall").click();
   pickB(1);has(T("upane"),/売れた\d+件（自動で戻る）/);has(T("upane"),/仕入れ2件/);has(T("upane"),/ばらした1件/);B("upane","12月20日に戻す");has(T("uwill"),/売上は、レジから自動で受け取り直します/);
   eq(big("コットン糸 白"),"5玉");eq(big("かぎ針 3号"),"4本");eq(big(BAG),"0袋");eq(big(ONE),"2個");nav("仕入れ");not(T("blist"),/12月2[12]日/);
   nav("バックアップ");eq([...$("ulist").children].map(r=>r.children[0].textContent).join(),"12月22日,12月22日,12月22日,12月21日");nav("ホーム");has(todo(),/バックアップから戻した後入れ直すか決める記録が4件あります/);nav("バックアップ");const n=t=>[...$("ulist").children].find(r=>r.textContent.includes(t)).querySelector("td").click();

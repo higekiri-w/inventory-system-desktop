@@ -3,6 +3,7 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import { Window } from "happy-dom";
+import { yes } from "./yes.mjs";
 
 const html = fs.readFileSync(process.argv[2], "utf8");
 const script = /<script>([\s\S]*)<\/script>/.exec(html);
@@ -46,6 +47,7 @@ const twins = () => {
   paste.clipboardData = { getData: () => lines.map((x) => x.join("\t")).join("\n") };
   $("klist").querySelector("[data-c=jan]").dispatchEvent(paste);
   click($("kgo"));
+  yes($);
 };
 const SCENES = [
   /** 棚卸しで、同じ名の商品の 2 行目を押す・打つ */
@@ -75,6 +77,7 @@ const SCENES = [
     for (const b of $("xhits").querySelectorAll("button")) click(b);
     put($("xlist").querySelector("[data-f=price]"), 500);
     click($("xgo"));
+    yes($);
   },
   /** 取引先をまとめた後、名を直さずに直すボタンを押し、取り消す */
   () => {

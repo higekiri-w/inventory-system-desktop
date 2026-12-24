@@ -1,0 +1,43 @@
+// steps.mjs と confirm.mjs が使う、画面を開く道具
+import assert from "node:assert";
+import fs from "node:fs";
+import { Window } from "happy-dom";
+
+const html = fs.readFileSync(process.argv[2], "utf8");
+const script = /<script>([\s\S]*)<\/script>/.exec(html);
+
+/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面 */
+export function open(scene = "") {
+  const w = new Window({ url: `http://localhost/${scene}` });
+  w.document.write(html.replace(script[0], ""));
+  w.print = () => {};
+  new Function("window", "document", script[1])(w, w.document);
+  const d = w.document;
+  const $ = (id) => d.getElementById(id);
+  const click = (e, detail = 1) => {
+    assert.ok(e, "押す所が無い");
+    e.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+  };
+  const button = (at, text) =>
+    [...at.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
+  return {
+    w,
+    d,
+    $,
+    click,
+    nav: (text) => click(button(d.querySelector("nav"), text)),
+    press: (id, text) => click(button($(id), text)),
+    row: (id, text) =>
+      click([...$(id).children].find((r) => r.textContent.includes(text))?.querySelector("td")),
+    put: (e, v) => {
+      assert.ok(e, "打つ所が無い");
+      e.value = String(v);
+      e.dispatchEvent(new w.Event("input", { bubbles: true }));
+    },
+    enter: (e) => {
+      assert.ok(e, "打つ所が無い");
+      const init = { key: "Enter", bubbles: true, cancelable: true };
+      e.dispatchEvent(new w.KeyboardEvent("keydown", init));
+    },
+  };
+}
