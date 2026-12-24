@@ -75,6 +75,7 @@ A の packet にある「B の決まり」の 1〜4 は、試しの結果に合�
 
 ### 3. 集める（枠の担当、1 人）
 
+- 先に、`record.mjs` へ 1 か所だけ足す（1 つの commit）。検査に使う happy-dom の `insertAdjacentHTML` は、足す先を見ずに読むので、下絵が `tbody` の終わりに足す行から `tr` と `td` が消える。本物の browser と同じく残るように、`tbody` の `beforeend` のときだけ、`tbody` を作って読んでから移す。
 - 枠のほかの 6 組は、変える file が重ならないので、できた順に入れる。最後に枠を入れる。1 組入れるたびに、その組の行の検査を流す。
 - そのあと、`../legacy/<画面>` を読む所を `./<画面>` に替え、決まり 3 の操作を欄の持ち主へ移し、`legacy/` を消す。`cross.ts` は、名指しの一覧に残った名を `screens/` の path に替え、`TEAM` を上の組の表に合わせる。土台で入れた 4 画面は、表のどの組とも別の 1 つの組にする。「集めるときに移す」の印も 0 件にする。
 - `names.mjs` と、それを流す `names.test.ts` を足す（「下絵と違ってよい所」）。下絵のままの画面では落ちるので、ここで入れる。最後に全部の検査を流す。
@@ -110,7 +111,7 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 
 ## Acceptance Criteria
 
-- AC1: `npm test` が exit 0。検査 19 本、`steps.mjs`、乱数 28 通りの操作のたびに、下絵との違いが 0。`git diff --exit-code origin/main -- src/ui/check/mock src/ui/check/view.mjs src/ui/check/build.mjs src/ui/next.css src-tauri package.json package-lock.json` と、`git diff --exit-code <土台の 1 つ目の commit> -- src/ui/check/record.mjs src/ui/check/steps.mjs src/ui/check/walk.mjs src/ui/check/compare.ts src/ui/check/port.test.ts` が exit 0。
+- AC1: `npm test` が exit 0。検査 19 本、`steps.mjs`、乱数 28 通りの操作のたびに、下絵との違いが 0。`git diff --exit-code origin/main -- src/ui/check/mock src/ui/check/view.mjs src/ui/check/build.mjs src/ui/next.css src-tauri package.json package-lock.json` と、`git diff --exit-code <土台の 1 つ目の commit> -- src/ui/check/steps.mjs src/ui/check/walk.mjs src/ui/check/compare.ts src/ui/check/port.test.ts` と、`git diff --exit-code <record.mjs に足した commit> -- src/ui/check/record.mjs` が exit 0。その commit が `src/ui/check/` で変えるのは、`record.mjs` への 1 か所の追加だけ。
 - AC2: `src/ui/legacy/` が無い。`rg -n 'legacy|集めるときに' src eslint.config.js` と、`rg -n 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|@ts-nocheck' src/ui -g '!src/ui/check/**'` が、どちらも何も出さない。
 - AC3: `names.mjs` が、問屋・メーカー・商品・部門・大きさ・備考に、`"` と `<` の入った名と、`&amp;` だけの名を入れて、左の目次の全部の画面、「まとめて登録」、紙の 2 種を開く。打ったとおりの字が出て、選んだ物と、結ばれた物・登録した値が同じで、余分な要素が 0。
 - AC4: 集めた後の code に、A の packet の AC3 の 16 種と、次の 5 種を 1 つずつ入れると、`npm test` が落ちる: `Field` の始めの値を描き直しで変える、`useMark` の空の class を消す、まだ開いていない画面を先に描く、`patch()` で行の名まで描き直す、`names.mjs` の通る 1 か所を `innerHTML` に戻す。
@@ -134,6 +135,14 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 - 書き替える前の画面で、直した検査の全部（59 件）が通った。足した操作は `box.tsx` の違いを 2 つ見つけ、直した。
 - 4 画面を入れた後も、全部（`names.mjs` を含む 60 件）と typecheck・lint が通った。`names.mjs` は取引先の画面だけを見た。
 - 誤りを 1 つずつ入れた。審査が壊した 15 か所は足した操作だけで、AC4 の初めの 4 種は速い確かめで、どれも落ちた。
+
+### 検査の道具を直す理由
+
+売上の一覧の「ほかの日に…件あります。」の行は、書き替えた後の画面では `tr` と `td` の中に出る。下絵の側では、上の happy-dom の誤りで `tr` と `td` が消え、文字とボタンだけになる。書き替える前の画面も同じ `insertAdjacentHTML` で足していたので、両方が同じように壊れて一致していた。
+
+アプリを検査に合わせると、本物の browser で表の崩れた画面になる。下絵は変えられないので、道具の側を直す。`record.mjs` には、同じ理由（class を外した後の空の `class`、隠れた所への focus）で happy-dom を browser に合わせた所が、前から 2 つある。
+
+売上を書き替えた版に足すと、直す前に落ちていた 6 本（検査 11・`steps`・種 5・15・17・20）を含む、売上の行の 10 本が全部同じになった。
 
 ## Contract Ledger
 
