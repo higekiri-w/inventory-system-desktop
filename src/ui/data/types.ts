@@ -1,0 +1,151 @@
+// 記録の型。どの組も使う。組ごとの読む・書く関数と見本は、同じ folder の <組>.ts が持つ
+export interface Item {
+  name: string;
+  group: string;
+  /** 大きさと色を続けたもの */
+  kind: string;
+  size: string;
+  color: string;
+  unit: string;
+  no: string;
+  code?: string;
+  supplier: string;
+  base: number;
+  price: number | null;
+  cost: number;
+  /** レジにある売価 */
+  reg?: number | null;
+  /** アプリと食い違ったレジの売価 */
+  clash?: number | null;
+  gone?: boolean;
+  /** 仕入れを在庫に入れるまでの、登録しかけの商品 */
+  draft?: boolean;
+  sale?: boolean;
+  note?: string;
+  tagWait?: boolean;
+  /** 知らせる数。"pace" は売れ方から、null は知らせない、無ければ部門の決まり */
+  limit?: number | "pace" | null;
+  /** ばらすと増える商品 */
+  parts?: Item[];
+  /** 今回だけ安い原価で仕入れた分。cost はいつもの原価、n は数（まだ在庫に入れていなければ l の数） */
+  once?: { cost: number | null; day: string; l?: Line; n?: number } | null;
+  moves: Move[];
+  /** 棚卸し: 前の数、数えた数、数えた時のアプリの数、数えた日、数え直す理由 */
+  prev: number | null;
+  count: number | null;
+  app: number | null;
+  day: string;
+  again: string;
+}
+/** 在庫の動き。ms は、1 回の操作で一緒に動いた分 */
+export interface Move {
+  w: string;
+  n: number;
+  d?: Delivery;
+  l?: Line;
+  ms?: [Item, Move][];
+}
+export interface Line {
+  i: Item;
+  arrived: number | null;
+  slip: number | null;
+  put: number;
+  choice: string | null;
+  settled: boolean;
+  oldCost: number | null;
+  priceChoice: string | null;
+  tagged: boolean;
+  log: [number, number] | null;
+  /** 翌年に払う分を、今年の棚卸しに入れる */
+  inYear?: boolean;
+}
+export interface Delivery {
+  house: string;
+  day: string;
+  old?: boolean;
+  lines: Line[];
+}
+export interface Received {
+  name: string;
+  a: number;
+  b: number;
+}
+export interface House {
+  name: string;
+  close: string;
+}
+export interface Brand {
+  name: string;
+  house: string;
+}
+export interface SaleLine {
+  name: string;
+  n: number;
+  yen: number;
+}
+export interface Bill {
+  when: string;
+  no: number;
+  pay: string;
+  lines: SaleLine[];
+  ask: string | null;
+  kind?: string;
+  from?: string;
+  answer: string | null;
+  item: Item | null;
+  day?: Day;
+  /** 答えで動かした在庫 */
+  moved?: { i: Item; n: number; ms: Move[] } | null;
+  shelf?: number;
+  spoil?: { i: Item; m: Move } | null;
+}
+export interface Day {
+  y: number;
+  m: number;
+  d: number;
+  bills: Bill[];
+  /** body は刷った中身。見本の前の日は null */
+  printed: { at: string; body?: string | null } | null;
+}
+export interface Backup {
+  day: string;
+  at: string;
+  why: string;
+}
+/** バックアップから戻して消えた記録の 1 件 */
+export interface Lost {
+  kind: string;
+  day: string;
+  title: string;
+  rows: [string, string][];
+  d?: Delivery;
+  ms: [Item, Move][];
+  done?: string;
+}
+/** レジの商品と、店の商品の組 */
+export interface Link {
+  q: { name: string; no: string; price: number };
+  i: Item | null;
+  was?: Item | null;
+  done: string;
+}
+/** 取り込むファイルの 1 行 */
+export interface FileRow {
+  group: string;
+  kind: string;
+  price: number | null;
+  cost: number;
+  unit: string;
+  no?: string;
+  supplier?: string;
+  code?: string;
+  same?: Item;
+  near: Item[];
+  nearPick?: number;
+  type: "have" | "price" | "ask" | "new";
+  choice: string | null;
+  done: boolean;
+  typed?: boolean;
+  given?: string;
+  blankKind: boolean;
+}

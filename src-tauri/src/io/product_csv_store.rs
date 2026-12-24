@@ -1,4 +1,4 @@
-//! 番号入りCSV（店内コードを入れた商品 CSV の写し）の置き場（30 §4.8、60 §60.3、TD-1263）
+//! 番号入りCSV（店内コードを入れた商品 CSV の写し）の置き場（30 §4.8、TD-1263）
 //!
 //! 書く先は `{app_data_dir}/product-csv/` の下だけ。原本には書かない。
 //! 外へ運ぶときは、選んだ写しと同じバイト列を保存先へ写す。
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn test_product_csv_store_req104_saves_lists_newest_first_and_exports_same_bytes() {
-        // REQ-104 / 60 §60.3（Test Plan csv_prepare）: 一覧は新しい順、書出しは選んだ写しと同じバイト列。
+        // REQ-104 / 40 §5.4（Test Plan csv_prepare）: 一覧は新しい順、書出しは選んだ写しと同じバイト列。
         // 同じ名前は上書きしない
         let dir = tempfile::tempdir().unwrap();
         assert!(list_prepared_csvs(dir.path()).unwrap().is_empty());
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn test_product_csv_store_req104_failed_write_leaves_no_copy_and_keeps_export_destination() {
-        // REQ-104 / 60 §60.3（Final round 1 の Codex P2-9）: 書込みが途中で失敗した写しは一覧に残らない。
+        // REQ-104 / 30 §4.8（Final round 1 の Codex P2-9）: 書込みが途中で失敗した写しは一覧に残らない。
         // 外への書出しの失敗は、保存先に元からあった file を変えない（仮 file に書いてから置き換える）
         let dir = tempfile::tempdir().unwrap();
         let name = "product-csv-20261210-123456-abcdef12.csv";

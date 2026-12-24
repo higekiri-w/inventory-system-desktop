@@ -212,26 +212,19 @@ assert_last_contains "$repo/.local/quality-check.log" "FAIL workflow-git"
 unset FAKE_WORKFLOW_GIT_EXIT
 
 run_hook true
-assert_contains "$tmp/calls.log" "npm run generate:routes"
 assert_contains "$tmp/calls.log" "npm run typecheck"
 assert_contains "$tmp/calls.log" "npm run lint"
-assert_before "$tmp/calls.log" "npm run generate:routes" "npm run typecheck"
-assert_before "$tmp/calls.log" "npm run generate:routes" "npm run lint"
 if grep -Fq "npm test" "$tmp/calls.log"; then
     fail "pre-push must not run the frontend full suite"
 fi
 
-for failed_command in "run generate:routes" "run typecheck" "run lint"; do
+for failed_command in "run typecheck" "run lint"; do
     FAKE_NPM_FAIL_ON="$failed_command"
     if run_hook true; then
         fail "frontend command failure was swallowed: npm $failed_command"
     fi
     assert_last_contains "$repo/.local/quality-check.log" "FAIL frontend"
     case "$failed_command" in
-        "run generate:routes")
-            assert_not_contains "$tmp/calls.log" "npm run typecheck"
-            assert_not_contains "$tmp/calls.log" "npm run lint"
-            ;;
         "run typecheck")
             assert_not_contains "$tmp/calls.log" "npm run lint"
             ;;

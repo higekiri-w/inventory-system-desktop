@@ -70,46 +70,14 @@ require_linux_ripgrep
 
 # --- チェック関数 ---
 
-check_csv_tsv_terminology() {
-    header "用語整合: CSV/TSV"
-    # IO-04/BIZ-04/CMD-08 のPLU関連で「CSV」が残っていないか
-    # 許容: 型名 PluCsvOutput（互換維持の注記あり）, CSV取込み関連（BIZ-03等）
-    local plu_csv_hits
-    plu_csv_hits=$(rg -n "PLU CSV|PLU csv|plu_csv(?!_import)" \
-        "$DOCS_DIR/25-io-plu-formatter.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
-        2>/dev/null || true)
-
-    # PluCsvOutput型名は許容（互換注記あり）
-    plu_csv_hits=$(echo "$plu_csv_hits" | rg -v "PluCsvOutput|型名は互換維持" 2>/dev/null || true)
-
-    if [ -n "$plu_csv_hits" ]; then
-        error "PLU関連ドキュメントに「PLU CSV」が残存:"
-        echo "$plu_csv_hits"
-    else
-        info "PLU関連の CSV/TSV 用語: OK"
-    fi
-}
-
 check_error_type_consistency() {
     header "エラー型整合"
-
-    # IO-04 が IoError を使っていないか（正: PluFormatError）
-    local io_error_in_plu
-    io_error_in_plu=$(rg -n "IoError" "$DOCS_DIR/25-io-plu-formatter.md" 2>/dev/null || true)
-    if [ -n "$io_error_in_plu" ]; then
-        error "25-io-plu-formatter.md に IoError が残存（正: PluFormatError）:"
-        echo "$io_error_in_plu"
-    fi
 
     # BIZ層に DbError が直接露出していないか
     local db_error_in_biz
     db_error_in_biz=$(rg -n "DbError" \
         "$DOCS_DIR/30-biz-product-service.md" \
         "$DOCS_DIR/31-biz-inventory-service.md" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
         2>/dev/null | rg -v "BizError::DatabaseError|DbError → BizError|DatabaseError\(DbError\)" || true)
     if [ -n "$db_error_in_biz" ]; then
         warn "BIZ層設計書に DbError が直接参照されています（BizError::DatabaseError への変換を確認）:"
@@ -117,22 +85,6 @@ check_error_type_consistency() {
     fi
 
     info "エラー型チェック完了"
-}
-
-check_cache_responsibility() {
-    header "preview_cache 責務整合"
-
-    # BIZ層設計書に &mut HashMap / &mut cache が残っていないか
-    local cache_in_biz
-    cache_in_biz=$(rg -n "&mut HashMap|&mut cache|cache: &mut" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        2>/dev/null || true)
-    if [ -n "$cache_in_biz" ]; then
-        error "BIZ層設計書に cache パラメータが残存（CMD層の責務）:"
-        echo "$cache_in_biz"
-    else
-        info "preview_cache 責務: OK（BIZ層にcache参照なし）"
-    fi
 }
 
 check_step_numbering() {
@@ -230,9 +182,7 @@ check_layer_boundary() {
     biz_in_io=$(rg -n "BizError|CmdError" \
         "$DOCS_DIR/20-io-product-repo.md" \
         "$DOCS_DIR/21-io-inventory-repo.md" \
-        "$DOCS_DIR/23-io-z004-parser.md" \
-        "$DOCS_DIR/24-io-csv-import-repo.md" \
-        "$DOCS_DIR/25-io-plu-formatter.md" \
+        "$DOCS_DIR/26-io-product-csv-importer.md" \
         2>/dev/null || true)
     if [ -n "$biz_in_io" ]; then
         error "IO層設計書に BizError/CmdError が出現（レイヤー違反）:"
@@ -245,48 +195,13 @@ check_layer_boundary() {
     local db_in_cmd
     db_in_cmd=$(rg -n "DbError" \
         "$DOCS_DIR/40-cmd-product.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
+        "$DOCS_DIR/42-cmd-sales-stocktake.md" \
         2>/dev/null || true)
     if [ -n "$db_in_cmd" ]; then
         error "CMD層設計書に DbError が出現（レイヤー違反）:"
         echo "$db_in_cmd"
     else
         info "CMD層のレイヤー境界: OK"
-    fi
-}
-
-check_tx_boundary() {
-    header "TX境界方針チェック"
-
-    # operation_log が TX内（&tx）で呼ばれていないか（方針: 全TX外）
-    local log_in_tx
-    log_in_tx=$(rg -n "insert_operation_log\(&tx" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        2>/dev/null || true)
-    if [ -n "$log_in_tx" ]; then
-        error "operation_log が TX内で呼ばれています（方針: 全TX外）:"
-        echo "$log_in_tx"
-    else
-        info "operation_log TX境界: OK"
-    fi
-}
-
-check_constants_usage() {
-    header "定数リテラル直書きチェック"
-
-    # BIZ/CMD層で上限値がリテラル直書きされていないか（constants:: 参照を推奨）
-    local literal_limits
-    literal_limits=$(rg -n "20 \\\* 1024 \\\* 1024|20_?971_?520|> 5000[^0-9]|> 10.?000" \
-        "$DOCS_DIR/32-biz-csv-import-service.md" \
-        "$DOCS_DIR/33-biz-plu-export-service.md" \
-        "$DOCS_DIR/41-cmd-pos.md" \
-        2>/dev/null | rg -v "constants::" || true)
-    if [ -n "$literal_limits" ]; then
-        warn "上限値がリテラル直書き（constants:: 参照推奨）:"
-        echo "$literal_limits"
-    else
-        info "定数参照: OK"
     fi
 }
 
@@ -429,7 +344,7 @@ check_signature_cross_reference() {
     local defined_fns_file
     defined_fns_file=$(mktemp)
 
-    rg --no-filename -o '^fn\s+([a-z_][a-z0-9_]*)\s*\(' --replace '$1' "$DOCS_DIR"/*.md 2>/dev/null | \
+    rg --no-filename -o '^(?:pub )?fn\s+([a-z_][a-z0-9_]*)\s*\(' --replace '$1' "$DOCS_DIR"/*.md 2>/dev/null | \
         sort -u > "$defined_fns_file"
 
     local fn_count
@@ -442,7 +357,7 @@ check_signature_cross_reference() {
     if [ $# -gt 0 ]; then search_files=("$@"); else search_files=("$DOCS_DIR"/3*.md "$DOCS_DIR"/4*.md); fi
 
     local call_refs
-    call_refs=$(rg -n '(\w+_repo|product_repo|inventory_repo|sales_repo|stocktake_repo|system_repo|csv_import_repo|z004_parser|plu_formatter|product_service|inventory_service|csv_import_service|plu_export_service)::([a-z_][a-z0-9_]*)\(' \
+    call_refs=$(rg -n '(\w+_repo|product_repo|inventory_repo|stocktake_repo|system_repo|instore_code_repo|product_service|inventory_service|stocktake_service|system_service)::([a-z_][a-z0-9_]*)\(' \
         "${search_files[@]}" 2>/dev/null || true)
 
     if [ -z "$call_refs" ]; then
@@ -479,9 +394,9 @@ check_req_traceability() {
         return
     fi
 
-    # ARCHITECTURE.md から第4段階までのタスクID（BIZ-01〜04, IO-01〜04, CMD-01/07/08）を抽出
+    # ARCHITECTURE.md から第4段階までのタスクID（BIZ-01・02, IO-01, CMD-01）を抽出
     # REQはfunction-designに直接書かれず、タスクID経由で辿る
-    local expected_tasks="BIZ-01 BIZ-02 BIZ-03 BIZ-04 IO-01 IO-02 IO-04 CMD-01 CMD-07 CMD-08"
+    local expected_tasks="BIZ-01 BIZ-02 IO-01 CMD-01"
 
     # function-design/*.md のファイル名からカバーされているタスクを推定
     local missing_tasks=""
@@ -490,14 +405,8 @@ check_req_traceability() {
         case "$task" in
             BIZ-01) pattern="30-biz-product" ;;
             BIZ-02) pattern="31-biz-inventory" ;;
-            BIZ-03) pattern="32-biz-csv" ;;
-            BIZ-04) pattern="33-biz-plu" ;;
             IO-01)  pattern="2[0-4]-io-" ;;
-            IO-02)  pattern="23-io-z004" ;;
-            IO-04)  pattern="25-io-plu" ;;
             CMD-01) pattern="40-cmd-product" ;;
-            CMD-07) pattern="41-cmd-pos" ;;
-            CMD-08) pattern="41-cmd-pos" ;;
             *) pattern="" ;;
         esac
 
@@ -630,7 +539,7 @@ check_ambiguous_language() {
 
     # 対象ファイル: 引数があればそれを使用、なければ function-design/*.md
     local -a target_files
-    if [ $# -gt 0 ]; then target_files=("$@"); else target_files=("$DOCS_DIR"/*.md "$ALL_DOCS"/architecture/*.md "$ALL_DOCS"/design-system/*.md); fi
+    if [ $# -gt 0 ]; then target_files=("$@"); else target_files=("$DOCS_DIR"/*.md "$ALL_DOCS"/architecture/*.md); fi
 
     # コードブロック外の曖昧表現を検出
     # 「など」は曖昧表現だが出現頻度が高すぎるため、句読点直前のみ検出
@@ -730,7 +639,7 @@ check_stale_markers() {
     if [ $# -gt 0 ]; then
         target_files=("$@")
     else
-        target_files=("$ALL_DOCS"/*.md "$ALL_DOCS"/function-design/*.md "$ALL_DOCS"/quality/*.md "$ALL_DOCS"/architecture/*.md "$ALL_DOCS"/design-system/*.md)
+        target_files=("$ALL_DOCS"/*.md "$ALL_DOCS"/function-design/*.md "$ALL_DOCS"/quality/*.md "$ALL_DOCS"/architecture/*.md)
     fi
 
     local hits
@@ -1559,7 +1468,7 @@ check_stale_parent_doc_references() {
     local -a parent_docs=("FUNCTION_DESIGN.md" "DB_DESIGN.md")
 
     # 除外ファイル（包括的参照として許容。generate_traceability は索引パース対象として FUNCTION_DESIGN.md を参照する）
-    local exclude_pattern="schema_v1\.rs|generate_traceability\.rs"
+    local exclude_pattern="schema_v_base\.rs|generate_traceability\.rs"
 
     for parent in "${parent_docs[@]}"; do
         local hits
@@ -1753,172 +1662,6 @@ check_markdown_link_targets() {
     fi
 }
 
-# ===========================================================================
-# DS: design-system docs 検査（PR-C C4）
-# 対象は docs/design-system/ + docs/quality/review-checklist.md の直指定。
-# docs/archive/ は走査しない（旧参照の誤検出回避）。
-# ===========================================================================
-
-# --- DS1: design-system docs 内 backtick src/ path 実在 ---
-
-check_ds_source_paths() {
-    header "DS1: design-system docs 内 src/ path 実在"
-
-    local ds_dir="$ALL_DOCS/design-system"
-    if [ ! -d "$ds_dir" ]; then
-        info "docs/design-system/ が見つかりません。スキップ"
-        return
-    fi
-
-    local checked=0
-    local missing=0
-    local paths
-    paths=$(rg -o --no-filename '`(src/[^`]+)`' --replace '$1' "$ds_dir"/*.md 2>/dev/null | sort -u || true)
-
-    while IFS= read -r p; do
-        [ -z "$p" ] && continue
-        # glob 文字を含む値は path でなく規約表現（例: DSR-08 本文の `src/features/**`）のため skip
-        case "$p" in
-            *'*'* | *'?'*) continue ;;
-        esac
-        checked=$((checked + 1))
-        if [ ! -f "$p" ]; then
-            error "DS1: design-system docs が参照する '$p' が存在しません"
-            missing=$((missing + 1))
-        fi
-    done <<< "$paths"
-
-    if [ "$missing" -eq 0 ]; then
-        info "DS1: src/ path 参照 ${checked} 件すべて実在"
-    fi
-}
-
-# --- DS2: DSR 参照整合（孤立 = WARN / 壊れ参照 = ERROR） ---
-
-check_ds_dsr_references() {
-    header "DS2: DSR 参照整合（孤立 / 壊れ参照）"
-
-    local rules_doc="$ALL_DOCS/design-system/01-decision-rules.md"
-    local catalog="$ALL_DOCS/design-system/02-component-catalog.md"
-    local checklist="$ALL_DOCS/quality/review-checklist.md"
-    if [ ! -f "$rules_doc" ] || [ ! -f "$catalog" ]; then
-        info "design-system docs が見つかりません。スキップ"
-        return
-    fi
-
-    local defined referenced
-    defined=$(rg -o '^## (DSR-[0-9]+)' --replace '$1' "$rules_doc" 2>/dev/null | sort -u || true)
-    referenced=$(rg -o --no-filename '\bDSR-[0-9]+\b' "$catalog" "$checklist" 2>/dev/null | sort -u || true)
-
-    local isolated=0
-    while IFS= read -r id; do
-        [ -z "$id" ] && continue
-        if ! echo "$referenced" | rg -q "^${id}\$" 2>/dev/null; then
-            warn "DS2: ${id} は catalog / review-checklist から参照されていません（孤立）"
-            isolated=$((isolated + 1))
-        fi
-    done <<< "$defined"
-
-    local broken=0
-    while IFS= read -r id; do
-        [ -z "$id" ] && continue
-        if ! echo "$defined" | rg -q "^${id}\$" 2>/dev/null; then
-            error "DS2: ${id} が参照されていますが 01-decision-rules.md に定義がありません"
-            broken=$((broken + 1))
-        fi
-    done <<< "$referenced"
-
-    if [ "$isolated" -eq 0 ] && [ "$broken" -eq 0 ]; then
-        local def_count
-        def_count=$(echo "$defined" | rg -c '.' 2>/dev/null || echo 0)
-        info "DS2: DSR 参照整合 OK（定義 ${def_count} 件、孤立 0 / 壊れ参照 0）"
-    fi
-}
-
-# --- DS3: token HEX 整合（00-foundations 表 ↔ globals.css :root、双方向） ---
-# foundations はカラーパレット表（裸 HEX カラム）と semantic 表（`(#hex)` 埋込）の二書式
-# のため「`--name` を含む行の最初の #hex」で統一抽出する。突合先は :root のみ
-# （@theme inline の --color-* 別名は対象外）。foundations にあって :root に
-# 無い token も ERROR（旧 --danger 型 drift の捕捉）。
-
-check_ds_token_hex_sync() {
-    header "DS3: token HEX 整合（00-foundations ↔ globals.css :root）"
-
-    local foundations="$ALL_DOCS/design-system/00-foundations.md"
-    local css="src/styles/globals.css"
-    if [ ! -f "$foundations" ] || [ ! -f "$css" ]; then
-        info "対象ファイルが見つかりません。スキップ"
-        return
-    fi
-
-    local root_block
-    root_block=$(awk '/^:root[[:space:]]*\{/,/^\}/' "$css")
-
-    local checked=0
-    local mismatch=0
-    local rows
-    rows=$(rg -- '`--[a-z0-9-]+`' "$foundations" 2>/dev/null || true)
-
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
-        local name hex_doc hex_css
-        name=$(echo "$line" | rg -o '`--[a-z0-9-]+`' 2>/dev/null | head -1 | tr -d '\`')
-        [ -z "$name" ] && continue
-        hex_doc=$(echo "$line" | rg -o '#[0-9a-fA-F]{6}' 2>/dev/null | head -1 || true)
-        [ -z "$hex_doc" ] && continue
-        checked=$((checked + 1))
-        hex_css=$(echo "$root_block" | rg -o -- "${name}:[[:space:]]*#[0-9a-fA-F]{6}" 2>/dev/null | rg -o '#[0-9a-fA-F]{6}' 2>/dev/null | head -1 || true)
-        if [ -z "$hex_css" ]; then
-            error "DS3: foundations の '${name}' が globals.css :root に存在しません"
-            mismatch=$((mismatch + 1))
-        elif [ "$(echo "$hex_doc" | tr '[:upper:]' '[:lower:]')" != "$(echo "$hex_css" | tr '[:upper:]' '[:lower:]')" ]; then
-            error "DS3: '${name}' の HEX 不一致（foundations=${hex_doc} / globals.css=${hex_css}）"
-            mismatch=$((mismatch + 1))
-        fi
-    done <<< "$rows"
-
-    if [ "$mismatch" -eq 0 ]; then
-        info "DS3: token HEX 整合 OK（${checked} 件突合）"
-    fi
-}
-
-# --- DS4: review-checklist カテゴリ 9 の DSR 対応（WARN） ---
-
-check_ds_checklist_dsr_links() {
-    header "DS4: review-checklist カテゴリ 9 の DSR 対応"
-
-    local checklist="$ALL_DOCS/quality/review-checklist.md"
-    if [ ! -f "$checklist" ]; then
-        info "review-checklist.md が見つかりません。スキップ"
-        return
-    fi
-
-    local section
-    section=$(awk '/^### 9\./{flag=1; next} /^#/{flag=0} flag' "$checklist")
-    if [ -z "$section" ]; then
-        warn "DS4: review-checklist にカテゴリ 9（### 9.）セクションが見つかりません"
-        return
-    fi
-
-    local total=0
-    local missing=0
-    while IFS= read -r line; do
-        case "$line" in
-            "- [ ]"*) ;;
-            *) continue ;;
-        esac
-        total=$((total + 1))
-        if ! echo "$line" | rg -q 'DSR-[0-9]+' 2>/dev/null; then
-            warn "DS4: カテゴリ 9 項目に DSR 参照がありません -> $(echo "$line" | cut -c1-60)"
-            missing=$((missing + 1))
-        fi
-    done <<< "$section"
-
-    if [ "$missing" -eq 0 ]; then
-        info "DS4: カテゴリ 9 全 ${total} 項目に DSR 参照あり"
-    fi
-}
-
 # SPEC-HYG3-CMD-2: design mode の一箇所から既存 docs gate 全経路へ届ける。
 check_command_registry_drift() {
     header "Command registry drift"
@@ -2041,14 +1784,10 @@ else
     echo "========================================="
 
     # --- 既存チェック（8項目） ---
-    check_csv_tsv_terminology
     check_error_type_consistency
-    check_cache_responsibility
     check_step_numbering
     check_sql_patterns
     check_layer_boundary
-    check_tx_boundary
-    check_constants_usage
 
     # --- 新規チェック（8項目） ---
     build_db_schema_cache || true
@@ -2066,12 +1805,6 @@ else
     check_stale_parent_doc_references
     check_code_doc_references
     check_markdown_link_targets
-
-    # --- DS: design-system docs 検査（4項目、PR-C C4） ---
-    check_ds_source_paths
-    check_ds_dsr_references
-    check_ds_token_hex_sync
-    check_ds_checklist_dsr_links
     check_new_file_line_references
 
     # --- Plan Packet チェック（4項目、active plan は通常チェックでも enforce） ---
@@ -2084,10 +1817,6 @@ else
 
     check_command_registry_drift
 
-    header "UI-FORM-D1 / UI-01b の設計"
-    if ! ui_error=$(python3 scripts/ci/check-ui-docs.py 2>&1); then
-        error "$ui_error"
-    fi
 fi
 
 echo ""

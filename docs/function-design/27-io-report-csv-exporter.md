@@ -70,9 +70,9 @@ fn escape_csv_field(field: &str) -> String
 
 | テスト名 | 検証内容 |
 |---------|---------|
-| `test_export_csv_io05_basic_output` | ヘッダ+データ行が正しいCSV形式で出力される |
-| `test_export_csv_io05_utf8_bom` | 出力の先頭3バイトが `[0xEF, 0xBB, 0xBF]` |
-| `test_export_csv_io05_quoting` | カンマ・ダブルクォート・改行を含むフィールドが正しくエスケープされる |
-| `test_export_csv_io05_empty_data` | rows空 → ヘッダ行のみのCSV |
-| `test_export_csv_io05_japanese_content` | 日本語フィールドが正しくUTF-8で出力される |
-| `test_export_csv_io05_crlf_line_ending` | 行末が `\r\n`（Excel互換） |
+| `test_export_csv_req104_basic_output` | ヘッダ+データ行が正しいCSV形式で出力される |
+| `test_export_csv_req104_utf8_bom` | 出力の先頭3バイトが `[0xEF, 0xBB, 0xBF]` |
+| `test_export_csv_req104_quoting` | カンマ・ダブルクォート・改行を含むフィールドが正しくエスケープされる |
+| `test_export_csv_req104_empty_data` | rows空 → ヘッダ行のみのCSV |
+| `test_export_csv_req104_japanese_content` | 日本語フィールドが正しくUTF-8で出力される |
+| `test_export_csv_req104_crlf_line_ending` | 行末が `\r\n`（Excel互換） |

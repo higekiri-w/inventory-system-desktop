@@ -1,14 +1,14 @@
 //! 入出庫の記録の取消（cancel_inventory_record）
 //!
 //! 31-biz-inventory-service.md §12.6c に基づく実装（D-163）。
-//! 記録を消さず、header に取消の日時と理由を書き、その記録の movement（と手動販売の売上の行）を
-//! 無効にして、触れた商品を求め直す（Z004 の取消と同じ形。逆向きの movement は作らない）。
+//! 記録を消さず、header に取消の日時と理由を書き、その記録の movement を無効にして、
+//! 触れた商品を求め直す（逆向きの movement は作らない）。
 
 use crate::biz::stock_ledger::recompute_stock;
 use crate::biz::BizError;
 use crate::db::inventory_common::{get_record_cancel, mark_record_canceled};
-use crate::db::inventory_repo::ReferenceType;
-use crate::db::{manual_sale_repo, product_repo, sales_repo, system_repo, DbConnection, DbError};
+use crate::db::inventory_repo::{self, ReferenceType};
+use crate::db::{product_repo, system_repo, DbConnection, DbError};
 
 use std::collections::BTreeSet;
 
@@ -21,17 +21,15 @@ pub struct RecordCancelResult {
     pub stock_warnings: Vec<String>,
 }
 
-/// 取り消せる 5 つの記録の header の表と、文に出す記録の名前。
+/// 取り消せる 3 つの記録の header の表と、文に出す記録の名前。
 /// 取り消せる種類の集合はこの match だけが持つ（D-061・D-064）
 fn cancelable(record_type: ReferenceType) -> Option<(&'static str, &'static str)> {
     match record_type {
         ReferenceType::ReceivingRecord => Some(("receiving_records", "入庫記録")),
-        ReferenceType::ReturnRecord => Some(("return_records", "返品・交換記録")),
-        ReferenceType::ManualSale => Some(("manual_sales", "手動販売記録")),
         ReferenceType::DisposalRecord => Some(("disposal_records", "廃棄・破損記録")),
         ReferenceType::TransferRecord => Some(("transfer_records", "詰め替え・切り分けの記録")),
-        // CSV取込みの取消は BIZ-03 の rollback_csv_import。棚卸しは取消を持たない
-        ReferenceType::CsvImport | ReferenceType::Stocktake => None,
+        // 棚卸しは取消を持たない
+        ReferenceType::Stocktake => None,
     }
 }
 
@@ -54,7 +52,7 @@ fn ensure_active(
     }
 }
 
-/// 入庫・返品交換・手動販売・廃棄・振替の記録を取り消す（全て 1 つの TX）
+/// 入庫・廃棄・振替の記録を取り消す（全て 1 つの TX）
 ///
 /// 31-biz-inventory-service.md §12.6c
 pub fn cancel_inventory_record(
@@ -80,20 +78,6 @@ pub fn cancel_inventory_record(
     let tx = conn.transaction().map_err(DbError::from)?;
     ensure_active(&tx, table, label, record_id)?;
 
-    // 3. 手動販売: 結んだ売上の行を無効にする。数が明細の数と違えば拒む（migration の前に保存した記録）
-    let voided_sale_count = if record_type == ReferenceType::ManualSale {
-        let voided = sales_repo::void_sale_records_by_manual_sale(&tx, record_id)?;
-        if voided != manual_sale_repo::count_manual_sale_items(&tx, record_id)? {
-            return Err(BizError::ValidationFailed(
-                "この手動販売は売上の記録と結ばれていないため取り消せません（アプリの更新の前に保存した記録です）"
-                    .to_string(),
-            ));
-        }
-        voided
-    } else {
-        0
-    };
-
     // 4. header に取消の日時（created_at と同じ形）と理由を書く
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     if mark_record_canceled(&tx, table, record_id, &now, reason)? != 1 {
@@ -104,14 +88,10 @@ pub fn cancel_inventory_record(
         )));
     }
 
-    // 5. movement を無効にし（Z004 の取消と同じ関数）、その商品を重複なく商品コードの順に求め直す。
+    // 5. movement を無効にし、その商品を重複なく商品コードの順に求め直す。
     //    求め直しの上限の error は TX 全体を戻す
-    let voided_movements =
-        sales_repo::void_movements_by_reference(&tx, record_type.as_str(), record_id)?;
-    let codes: BTreeSet<&str> = voided_movements
-        .iter()
-        .map(|movement| movement.product_code.as_str())
-        .collect();
+    let voided = inventory_repo::void_movements_by_reference(&tx, record_type, record_id)?;
+    let codes: BTreeSet<&str> = voided.iter().map(String::as_str).collect();
     // 6. 求め直した在庫が負の商品を知らせる（止めない。INV-3）
     let mut stock_warnings = Vec::new();
     for code in codes {
@@ -134,8 +114,7 @@ pub fn cancel_inventory_record(
     let detail = serde_json::json!({
         "record_type": record_type.as_str(),
         "record_id": record_id,
-        "voided_movement_count": voided_movements.len(),
-        "voided_sale_count": voided_sale_count,
+        "voided_movement_count": voided.len(),
     });
     system_repo::insert_operation_log(
         &tx,
@@ -157,20 +136,15 @@ mod tests {
     use super::*;
     use crate::biz::integrity_service::run_integrity_check;
     use crate::biz::inventory_service::disposal::DisposalItemInput;
-    use crate::biz::inventory_service::manual_sale::ManualSaleItemInput;
     use crate::biz::inventory_service::receiving::ReceivingItemInput;
-    use crate::biz::inventory_service::returns::ReturnItemInput;
     use crate::biz::inventory_service::transfer::TransferItemInput;
     use crate::biz::inventory_service::{
-        create_disposal, create_manual_sale, create_receiving, create_return, create_transfer,
-        get_disposal_record, get_manual_sale_record, get_receiving_record, get_return_record,
-        get_transfer_record, list_disposals, list_inventory_records, list_movements,
-        list_receivings, list_returns, DisposalCreateRequest, ManualSaleCreateRequest,
-        ReceivingCreateRequest, ReturnCreateRequest, TransferCreateRequest,
+        create_disposal, create_receiving, create_transfer, get_disposal_record,
+        get_receiving_record, get_transfer_record, list_disposals, list_inventory_records,
+        list_movements, list_receivings, DisposalCreateRequest, ReceivingCreateRequest,
+        TransferCreateRequest,
     };
     use crate::biz::product_service::get_stock_detail;
-    use crate::biz::sales_service::{get_daily_sales, get_monthly_sales, SalesMode};
-    use crate::biz::stock_ledger::settlement_support::settlement;
     use crate::biz::stock_ledger::{derive_stock, DerivedStock, RecheckReason};
     use crate::biz::stocktake_service::{
         complete_stocktake, get_stocktake_record, save_stock_count, start_stocktake,
@@ -180,8 +154,6 @@ mod tests {
     use crate::db::disposal_repo::{DisposalType, InventoryRecordQuery};
     use crate::db::inventory_common::ListQuery;
     use crate::db::inventory_repo::MovementQuery;
-    use crate::db::manual_sale_repo::ManualSaleReason;
-    use crate::db::return_repo::{ReturnDirection, ReturnExchangeType};
     use crate::db::test_support::dump;
     use crate::db::transfer_repo::TransferDirection;
     use rusqlite::types::Value;
@@ -189,10 +161,8 @@ mod tests {
     const D: &str = "2026-11-18";
     const D_NEXT: &str = "2026-11-19";
     const REASON: &str = "打ち間違い";
-    const ALL_TYPES: [ReferenceType; 5] = [
+    const ALL_TYPES: [ReferenceType; 3] = [
         ReferenceType::ReceivingRecord,
-        ReferenceType::ReturnRecord,
-        ReferenceType::ManualSale,
         ReferenceType::DisposalRecord,
         ReferenceType::TransferRecord,
     ];
@@ -233,63 +203,6 @@ mod tests {
                     cost_price_centi: 300,
                     reason: "汚れ".to_string(),
                 }],
-            },
-        )
-        .unwrap()
-        .record_id
-    }
-
-    fn sell(conn: &mut DbConnection, key: &str, code: &str, quantity: i64, amount: i64) -> i64 {
-        create_manual_sale(
-            conn,
-            ManualSaleCreateRequest {
-                idempotency_key: key.to_string(),
-                sale_date: D.to_string(),
-                reason: ManualSaleReason::PluUnregistered,
-                note: None,
-                items: vec![ManualSaleItemInput {
-                    product_code: code.to_string(),
-                    quantity,
-                    amount,
-                }],
-                confirmation_token: None,
-            },
-        )
-        .unwrap()
-        .sale_id
-        .unwrap()
-    }
-
-    fn give_back(
-        conn: &mut DbConnection,
-        key: &str,
-        register_processed: bool,
-        items: &[(&str, ReturnDirection, i64)],
-    ) -> i64 {
-        let exchange = items
-            .iter()
-            .any(|(_, direction, _)| *direction == ReturnDirection::Out);
-        create_return(
-            conn,
-            ReturnCreateRequest {
-                idempotency_key: key.to_string(),
-                return_type: if exchange {
-                    ReturnExchangeType::Exchange
-                } else {
-                    ReturnExchangeType::Return
-                },
-                return_date: D.to_string(),
-                receipt_image_path: None,
-                note: None,
-                items: items
-                    .iter()
-                    .map(|(code, direction, quantity)| ReturnItemInput {
-                        product_code: code.to_string(),
-                        direction: *direction,
-                        quantity: *quantity,
-                        register_processed,
-                    })
-                    .collect(),
             },
         )
         .unwrap()
@@ -410,11 +323,8 @@ mod tests {
     fn snapshot(conn: &DbConnection) -> Vec<Vec<Vec<Value>>> {
         [
             "receiving_records",
-            "return_records",
-            "manual_sales",
             "disposal_records",
             "transfer_records",
-            "sale_records",
             "inventory_movements",
             "products",
             "operation_logs",
@@ -442,7 +352,7 @@ mod tests {
 
     #[test]
     fn test_cancel_receiving_voids_own_movements_and_recomputes_req208() {
-        // REQ-208 / 31 §12.6c / TRACE-D4・D6 / §65.7.2・§65.8.2 / D-163（Test Plan T1）
+        // REQ-208 / 31 §12.6c / TRACE-D4・D6 / §65.7.2 / D-163（Test Plan T1）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CR-001", 10);
         let other = receive(&mut conn, "cr-other", "CR-001", 2, D);
@@ -494,7 +404,6 @@ mod tests {
                 "record_type": "receiving_record",
                 "record_id": target,
                 "voided_movement_count": 1,
-                "voided_sale_count": 0,
             })
         );
         // 商品別の在庫変動の履歴に、取り消した記録の行は出ない（別の入庫は出る）
@@ -521,111 +430,22 @@ mod tests {
     }
 
     #[test]
-    fn test_cancel_manual_sale_voids_linked_sale_records_req208() {
-        // REQ-208 / 31 §12.5・§12.6c / §65.7.2 / POS §13 / 56・57（Test Plan T2）
-        // 同じ日・同じ品・同じ額の手動販売 2 件（合成の 500 円ずつ）から片方だけを外す
+    fn test_cancel_disposal_voids_only_saved_movements_req208() {
+        // REQ-208 / 31 §12.6c の手順 4 / §65.7.2 / 36（Test Plan T3）
         let (_dir, mut conn) = setup_test_db();
-        create_test_product(&conn, "CM-001", 10);
-        let target = sell(&mut conn, "cm-target", "CM-001", 1, 500);
-        let other = sell(&mut conn, "cm-other", "CM-001", 1, 500);
-        let links = |conn: &DbConnection| {
-            dump(
-                conn,
-                "SELECT manual_sale_id, is_voided FROM sale_records ORDER BY id",
-            )
-        };
-        // 保存で元の手動販売を指す
-        assert_eq!(
-            links(&conn),
-            vec![
-                vec![Value::Integer(target), Value::Integer(0)],
-                vec![Value::Integer(other), Value::Integer(0)],
-            ]
-        );
-        let month_amount = |conn: &DbConnection| -> i64 {
-            get_monthly_sales(conn, &D[..7], SalesMode::ByProduct)
-                .unwrap()
-                .items
-                .iter()
-                .map(|item| item.amount)
-                .sum()
-        };
-        assert_eq!(get_daily_sales(&conn, D).unwrap().grand_total.amount, 1000);
-        assert_eq!(month_amount(&conn), 1000);
-
-        cancel(&mut conn, ReferenceType::ManualSale, target);
-
-        assert_eq!(get_daily_sales(&conn, D).unwrap().grand_total.amount, 500);
-        assert_eq!(month_amount(&conn), 500);
-        assert_eq!(
-            links(&conn),
-            vec![
-                vec![Value::Integer(target), Value::Integer(1)],
-                vec![Value::Integer(other), Value::Integer(0)],
-            ]
-        );
-        assert_eq!(stock_of(&conn, "CM-001"), 9);
-        assert_eq!(voided(&conn, ReferenceType::ManualSale, target), [true]);
-        assert_eq!(voided(&conn, ReferenceType::ManualSale, other), [false]);
-        assert_eq!(last_cancel_log(&conn)["voided_sale_count"], 1);
-    }
-
-    #[test]
-    fn test_cancel_return_and_disposal_void_only_saved_movements_req208() {
-        // REQ-208 / 31 §12.6c の手順 5 / §65.7.2 / D-148 / 36（Test Plan T3）
-        let (_dir, mut conn) = setup_test_db();
-        for code in ["CT-LINK", "CT-IN", "CT-OUT", "CT-DSP"] {
-            create_test_product(&conn, code, 10);
-        }
-        // レジで読んで戻した在庫連動の商品は、この保存で在庫を動かさない（movement が無い）
-        conn.execute(
-            "UPDATE products SET jan_code = '4901234567887' WHERE product_code = 'CT-LINK'",
-            [],
-        )
-        .unwrap();
-        let processed = give_back(
-            &mut conn,
-            "ct-processed",
-            true,
-            &[("CT-LINK", ReturnDirection::In, 1)],
-        );
-        assert!(voided(&conn, ReferenceType::ReturnRecord, processed).is_empty());
-        cancel(&mut conn, ReferenceType::ReturnRecord, processed);
-        assert_eq!(stock_of(&conn, "CT-LINK"), 10);
-        assert!(cancel_columns(&conn, "return_records", processed)
-            .0
-            .is_some());
-        assert_eq!(last_cancel_log(&conn)["voided_movement_count"], 0);
-
-        // 交換は戻りと渡しの両方を戻す
-        let exchange = give_back(
-            &mut conn,
-            "ct-exchange",
-            false,
-            &[
-                ("CT-IN", ReturnDirection::In, 1),
-                ("CT-OUT", ReturnDirection::Out, 2),
-            ],
-        );
-        assert_eq!(
-            (stock_of(&conn, "CT-IN"), stock_of(&conn, "CT-OUT")),
-            (11, 8)
-        );
-        cancel(&mut conn, ReferenceType::ReturnRecord, exchange);
-        assert_eq!(
-            (stock_of(&conn, "CT-IN"), stock_of(&conn, "CT-OUT")),
-            (10, 10)
-        );
-        assert_eq!(
-            voided(&conn, ReferenceType::ReturnRecord, exchange),
-            [true, true]
-        );
-
+        create_test_product(&conn, "CT-DSP", 10);
+        let other = dispose(&mut conn, "ct-other", "CT-DSP", 1, D);
         let disposal = dispose(&mut conn, "ct-disposal", "CT-DSP", 4, D);
-        assert_eq!(stock_of(&conn, "CT-DSP"), 6);
-        cancel(&mut conn, ReferenceType::DisposalRecord, disposal);
-        assert_eq!(stock_of(&conn, "CT-DSP"), 10);
+        assert_eq!(stock_of(&conn, "CT-DSP"), 5);
 
+        cancel(&mut conn, ReferenceType::DisposalRecord, disposal);
+
+        assert_eq!(stock_of(&conn, "CT-DSP"), 9);
+        assert_eq!(
+            voided(&conn, ReferenceType::DisposalRecord, disposal),
+            [true]
+        );
+        assert_eq!(voided(&conn, ReferenceType::DisposalRecord, other), [false]);
         // 取消の後も、記録から求め直した在庫と写しが合う
         assert_eq!(run_integrity_check(&conn).unwrap().mismatch_count, 0);
     }
@@ -737,7 +557,7 @@ mod tests {
 
     #[test]
     fn test_cancel_inventory_record_rejects_and_leaves_db_unchanged_req208() {
-        // REQ-208 / 31 §12.6c の手順 1〜5 / TRACE-D4（Test Plan T5）
+        // REQ-208 / 31 §12.6c の手順 1〜4 / TRACE-D4（Test Plan T5）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CN-001", 10);
         create_test_product(&conn, "CN-002", 10);
@@ -754,15 +574,13 @@ mod tests {
             );
         }
         // 取り消せない種類
-        for record_type in [ReferenceType::CsvImport, ReferenceType::Stocktake] {
-            assert_rejected(
-                &mut conn,
-                record_type,
-                1,
-                REASON,
-                "この種類の記録は取り消せません",
-            );
-        }
+        assert_rejected(
+            &mut conn,
+            ReferenceType::Stocktake,
+            1,
+            REASON,
+            "この種類の記録は取り消せません",
+        );
         // 無い ID
         for record_type in ALL_TYPES {
             let before = snapshot(&conn);
@@ -771,72 +589,16 @@ mod tests {
             assert_eq!(snapshot(&conn), before);
         }
 
-        // 売上の行と結ばれていない手動販売（migration の前に保存した記録）
-        let unlinked = sell(&mut conn, "cn-unlinked", "CN-001", 1, 500);
-        conn.execute("UPDATE sale_records SET manual_sale_id = NULL", [])
-            .unwrap();
-        assert_rejected(
-            &mut conn,
-            ReferenceType::ManualSale,
-            unlinked,
-            REASON,
-            "この手動販売は売上の記録と結ばれていないため取り消せません（アプリの更新の前に保存した記録です）",
-        );
-        assert_eq!(voided(&conn, ReferenceType::ManualSale, unlinked), [false]);
-
-        // 2 明細の片方だけ結びの無い手動販売: 結んだ 1 行を無効にした後で数の違いに気づくので、
-        // 拒否の前に書いた行が TX ごと戻る（上の例は結びが 1 つも無く、拒否の前に何も書かない）
-        let partly_linked = create_manual_sale(
-            &mut conn,
-            ManualSaleCreateRequest {
-                idempotency_key: "cn-partly-linked".to_string(),
-                sale_date: D.to_string(),
-                reason: ManualSaleReason::PluUnregistered,
-                note: None,
-                items: ["CN-001", "CN-002"]
-                    .into_iter()
-                    .map(|code| ManualSaleItemInput {
-                        product_code: code.to_string(),
-                        quantity: 1,
-                        amount: 500,
-                    })
-                    .collect(),
-                confirmation_token: None,
-            },
-        )
-        .unwrap()
-        .sale_id
-        .unwrap();
-        let unlinked_rows = conn
-            .execute(
-                "UPDATE sale_records SET manual_sale_id = NULL
-                 WHERE manual_sale_id = ?1 AND product_code = 'CN-001'",
-                [partly_linked],
-            )
-            .unwrap();
-        assert_eq!(unlinked_rows, 1);
-        assert_rejected(
-            &mut conn,
-            ReferenceType::ManualSale,
-            partly_linked,
-            REASON,
-            "この手動販売は売上の記録と結ばれていないため取り消せません（アプリの更新の前に保存した記録です）",
-        );
-        assert_eq!(
-            voided(&conn, ReferenceType::ManualSale, partly_linked),
-            [false, false]
-        );
-
-        // 上限: 在庫が上限の商品を 1 売り、別の入庫で上限に戻してから、その販売を取り消す。
-        // header・売上の行・movement を書いた後の求め直しで上限を 1 超え、TX 全体が戻る
+        // 上限: 在庫が上限の商品を 1 廃棄し、別の入庫で上限に戻してから、その廃棄を取り消す。
+        // header と movement を書いた後の求め直しで上限を 1 超え、TX 全体が戻る
         create_test_product(&conn, "CN-MAX", MAX_STOCK_QUANTITY);
-        let sale = sell(&mut conn, "cn-max-sale", "CN-MAX", 1, 500);
+        let disposal = dispose(&mut conn, "cn-max-disposal", "CN-MAX", 1, D);
         receive(&mut conn, "cn-max-receiving", "CN-MAX", 1, D);
         assert_eq!(stock_of(&conn, "CN-MAX"), MAX_STOCK_QUANTITY);
         assert_rejected(
             &mut conn,
-            ReferenceType::ManualSale,
-            sale,
+            ReferenceType::DisposalRecord,
+            disposal,
             REASON,
             "在庫数が大きすぎます",
         );
@@ -903,9 +665,6 @@ mod tests {
         // (b) 計数の後で完了の日までの日付の入庫: 計数 10（前の日）→ 入庫 +3（完了の日）
         count_item(&mut conn, "CS-B", 10, D, false, Some(item_b));
         let after_count = receive(&mut conn, "cs-b", "CS-B", 3, TODAY);
-        // 完了の条件（計数の日の前後に取り込み済みの精算がある。35 の表）を満たす
-        settlement(&conn, 1, "2026-11-17");
-        settlement(&conn, 2, TODAY);
         complete_stocktake(
             &mut conn,
             &CompleteStocktakeRequest {
@@ -976,20 +735,13 @@ mod tests {
     }
 
     #[test]
-    fn inventory_records_status_canceled_for_five_record_types() {
+    fn inventory_records_status_canceled_for_three_record_types() {
         // REQ-208 / §65.4.1 / 31 §12.6a / 21 §10.5a・§10.5b / 44 §23.7b（Test Plan T7）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CL-001", 10);
         create_test_product(&conn, "CL-002", 10);
         let ids = [
             receive(&mut conn, "cl-receiving", "CL-001", 3, "2026-11-20"),
-            give_back(
-                &mut conn,
-                "cl-return",
-                false,
-                &[("CL-001", ReturnDirection::In, 1)],
-            ),
-            sell(&mut conn, "cl-sale", "CL-001", 1, 500),
             dispose(&mut conn, "cl-disposal", "CL-001", 1, D),
             transfer(
                 &mut conn,
@@ -1051,19 +803,11 @@ mod tests {
                 (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
             },
             {
-                let d = get_return_record(&conn, ids[1]).unwrap();
+                let d = get_disposal_record(&conn, ids[1]).unwrap();
                 (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
             },
             {
-                let d = get_manual_sale_record(&conn, ids[2]).unwrap();
-                (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
-            },
-            {
-                let d = get_disposal_record(&conn, ids[3]).unwrap();
-                (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
-            },
-            {
-                let d = get_transfer_record(&conn, ids[4]).unwrap();
+                let d = get_transfer_record(&conn, ids[2]).unwrap();
                 (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
             },
         ];
@@ -1094,9 +838,6 @@ mod tests {
             .map(|row| (row.id, row.canceled_at.is_some()))
             .collect();
         assert_eq!(receivings, [(ids[0], true), (active, false)]);
-        assert!(list_returns(&conn, &query).unwrap().items[0]
-            .canceled_at
-            .is_some());
         assert!(list_disposals(&conn, &query).unwrap().items[0]
             .canceled_at
             .is_some());
@@ -1113,7 +854,7 @@ mod tests {
 
     #[test]
     fn test_cancel_transfer_voids_every_line_and_recomputes_all_products_req208() {
-        // REQ-208 / REQ-210 / 31 §12.6c の手順 5・6 / TRACE-D14 / §65.7.2 / D-163（Test Plan T13）
+        // REQ-208 / REQ-210 / 31 §12.6c の手順 4・5 / TRACE-D14 / §65.7.2 / D-163（Test Plan T13）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CX-OUT", 10);
         create_test_product(&conn, "CX-IN1", 0);
@@ -1166,7 +907,7 @@ mod tests {
         assert_eq!(last_cancel_log(&conn)["voided_movement_count"], 3);
         assert_eq!(last_cancel_log(&conn)["record_type"], "transfer_record");
 
-        // 増やした商品を売った後の取消: 止めずに、負になった商品を知らせる（INV-3）
+        // 増やした商品を廃棄した後の取消: 止めずに、負になった商品を知らせる（INV-3）
         create_test_product(&conn, "CX-SOLD", 0);
         let sold_out = transfer(
             &mut conn,
@@ -1176,7 +917,7 @@ mod tests {
                 ("CX-SOLD", TransferDirection::In, 2),
             ],
         );
-        sell(&mut conn, "cx-sale", "CX-SOLD", 2, 1000);
+        dispose(&mut conn, "cx-disposal", "CX-SOLD", 2, D);
         let result = cancel(&mut conn, ReferenceType::TransferRecord, sold_out);
         assert_eq!(stock_of(&conn, "CX-SOLD"), -2);
         assert_eq!(

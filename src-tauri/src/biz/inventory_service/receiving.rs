@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn test_create_receiving_req201_slip_date_and_wholesaler() {
-        // REQ-201 / 31 §12.3・§12.8 / 61 UI-02-D20・UI-02-D8 / D-178（Test Plan T5）
+        // REQ-201 / 31 §12.3・§12.8 / D-178（Test Plan T5）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "RCV-SLIP", 0);
         let wholesaler_id = crate::biz::product_service::create_wholesaler(&conn, "問屋 A", None)
@@ -1170,14 +1170,14 @@ mod tests {
         let mut req = make_receiving_req("w6", vec![receiving_item("W6-RCV", 2, 100)]);
         req.receiving_date = "2026-05-03".to_string();
         create_receiving(&mut conn, req).unwrap();
-        let key: (String, i64, Option<i64>) = conn
+        let business_date: String = conn
             .query_row(
-                "SELECT business_date, phase, settlement_no FROM inventory_movements
+                "SELECT business_date FROM inventory_movements
                  WHERE product_code = 'W6-RCV' AND reference_type = 'receiving_record'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(key, ("2026-05-03".to_string(), 0, None));
+        assert_eq!(business_date, "2026-05-03");
     }
 }

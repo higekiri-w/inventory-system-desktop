@@ -38,20 +38,8 @@ const DESIGN_DIR_RELATIVE: &str = "docs/function-design";
 /// 増減どちらも `--check` ERROR。意図的に減らした場合はこの値を更新して再生成する。
 /// shared UI primitive の contract test を新設して意図的に増やした場合も同様に
 /// 本定数と本 comment を更新する（画面 ID の捏造は行わない）。
-/// 2026-06-13 PR-B: 17 → 22。画面非依存の共通部品 unit test 5 本
-/// （patterns/ PageHeader / FormSection / SummaryCard / EmptyState / DepartmentFilter）は
-/// 特定 REQ/UI に紐づかないため意図的に未参照とする。画面文脈を持つ
-/// characterization / SearchBar test には REQ/UI ID を付与済み。
-/// 2026-09-05 Lane 5（`agent/ui-list-backbone-d-lane5`）: 22 → 24。
-/// `src/components/ui/button.test.tsx` / `badge.test.tsx`（shared UI primitive の
-/// class 契約 test、画面非依存のため REQ/UI ID を付与しない。packet L5-D6）。
-/// 2026-09-06 Lane 4 Gated Amendment 1/2: 24 → 26。
-/// `src/features/products/ProductListPage.scroll-restoration.test.tsx`（GA1d、商品一覧
-/// scroll 箱の scroll restoration 契約 test）/
-/// `src/features/products/components/PriceRevisionFilters.test.tsx`（GA2、取引先
-/// label/Select/追加ボタンの群化 class 契約 test）。いずれも画面非依存の shared UI
-/// primitive／既存 lane 由来の scroll 契約 test で REQ/UI ID を付与しない（packet L5-D6 先例）。
-const FE_UNREFERENCED_BASELINE: usize = 26;
+/// 今の 1 本は `src/ui/check/port.test.ts`。見本のデータで下絵と同じかだけを見るので、REQ を満たした印にしない。
+const FE_UNREFERENCED_BASELINE: usize = 1;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -301,7 +289,7 @@ fn is_fe_test_file(path: &Path) -> bool {
     name.ends_with(".test.ts") || name.ends_with(".test.tsx")
 }
 
-/// 再帰走査。node_modules / target / routeTree.gen.ts は対象外。
+/// 再帰走査。node_modules / target は対象外。
 /// ディレクトリ不在は設定異常として上位へ伝搬する（空 Vec で握りつぶさない）。
 fn collect_files(
     dir: &Path,
@@ -326,7 +314,7 @@ fn collect_files(
                 continue;
             }
             collect_files(&path, predicate, out)?;
-        } else if name != "routeTree.gen.ts" && predicate(&path) {
+        } else if predicate(&path) {
             out.push(path);
         }
     }
@@ -830,7 +818,7 @@ mod tests {
         let content = "\
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md)
 - [CMD-09/10/11部分: 売上集計・棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md)
-- [UI-01b: 商品登録・編集](function-design/51-ui-product-form.md)
+- [UI-01b: 商品登録・編集](function-design/40-cmd-product.md)
 ";
         let map = parse_index_links(content);
         for task in ["CMD-02", "CMD-03", "CMD-04", "CMD-05", "CMD-06"] {
@@ -849,7 +837,7 @@ mod tests {
         }
         assert!(map
             .get("UI-01b")
-            .is_some_and(|s| s.contains("51-ui-product-form.md")));
+            .is_some_and(|s| s.contains("40-cmd-product.md")));
     }
 
     // WF-TRACE-4: UI 設計決定 ID（UI-01a-D1）は参照済み扱い、UI-WF-... / GUI-12 は未参照扱い
@@ -919,12 +907,12 @@ mod tests {
             "docs/FUNCTION_DESIGN.md",
             "\
 - [BIZ-01: 商品管理ロジック](function-design/30-biz-product-service.md)
-- [UI-01b: 商品登録・編集](function-design/51-ui-product-form.md)
+- [UI-01b: 商品登録・編集](function-design/40-cmd-product.md)
 ",
         );
         write_file(
             root,
-            "docs/function-design/51-ui-product-form.md",
+            "docs/function-design/40-cmd-product.md",
             "> 対応仕様: REQ-101 / UI-01b\n",
         );
         write_file(
@@ -960,7 +948,7 @@ mod tests {
         assert!(!first.ends_with("\n\n"));
         // 設計書列にタスク経由 + 対応仕様直接対応の両方が入る
         assert!(first.contains("[30-biz-product-service.md](30-biz-product-service.md)"));
-        assert!(first.contains("[51-ui-product-form.md](51-ui-product-form.md)"));
+        assert!(first.contains("[40-cmd-product.md](40-cmd-product.md)"));
     }
 
     // WF-TRACE-1: 生成直後の --check は clean（exit 0 相当 = errors 空）

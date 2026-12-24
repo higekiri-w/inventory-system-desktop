@@ -2,29 +2,19 @@
 //!
 //! docs/function-design/31-biz-inventory-service.md「計数の置き場と在庫の求め直しの契約」と
 //! ADR SPEC-STK-CNT-D2・D3 に基づく実装。計数・入出庫・初期在庫の窓と「計数どうし」、
-//! 範囲の計算、要再確認の理由を持つ。精算（Z004）の窓と理由 1 の売上の判定は `settlement` が持つ。
+//! 範囲の計算、要再確認の理由を持つ。
 
 use crate::biz::inventory_service::check_stock_range;
 use crate::biz::BizError;
 use crate::db::inventory_repo::{self, LedgerMovementRow, StockCountRow};
-use crate::db::sales_repo::{self, SettlementRow};
 use crate::db::{DbConnection, DbError};
-
-mod settlement;
-
-use settlement::{judge_settlement, undetermined_linked_sale};
-pub(crate) use settlement::{
-    recompute_for_settlement_change, settlement_no_within, unlinked_sales_counted, usable_cursor,
-};
 
 /// 要再確認の理由（ADR D3。wire の `RecountReason` と同じ順）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RecheckReason {
-    /// 理由 1: 効く計数にとって決まらない精算に、その商品の Z004 の movement か連動の売上の行がある
-    UndeterminedSettlement,
-    /// 理由 2: 効く計数にとって決まらない入出庫の movement がある
+    /// 効く計数にとって決まらない入出庫の movement がある
     SameDateMovement,
-    /// 理由 3: 効く計数の候補が重なり、値が違う
+    /// 効く計数の候補が重なり、値が違う
     ConflictingCounts,
 }
 
@@ -36,15 +26,11 @@ pub(crate) struct DerivedStock {
     pub recheck_reasons: Vec<RecheckReason>,
 }
 
-/// 求め直しの入力（1 商品の計数・有効な movement・active な精算の一覧・連動の売上を持つ取込み）
+/// 求め直しの入力（1 商品の計数と有効な movement）
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Ledger {
     pub counts: Vec<StockCountRow>,
     pub movements: Vec<LedgerMovementRow>,
-    /// active な Z004 の取込みの精算（settlement_no の昇順）
-    pub settlements: Vec<SettlementRow>,
-    /// 取込みのときに在庫連動だった有効な売上（個数 ≠ 0 か金額 ≠ 0）を持つ active な取込みの ID
-    pub linked_sale_imports: Vec<i64>,
 }
 
 fn overflow() -> BizError {
@@ -76,23 +62,16 @@ pub(crate) enum Window {
     NotIncluded,
 }
 
-fn by_date(date: &str, count_date: &str) -> std::cmp::Ordering {
-    date.cmp(count_date)
-}
-
-/// 計数に対する movement の判定（Z004 の movement は精算 k として判定する）
-fn judge(count: &StockCountRow, movement: &LedgerMovementRow, ledger: &Ledger) -> Window {
+/// 計数に対する movement の判定
+fn judge(count: &StockCountRow, movement: &LedgerMovementRow) -> Window {
     // 初期在庫は窓を持たない申告で、どの計数よりも前
     if movement.initial_stock {
         return Window::Included;
     }
-    if let Some(k) = movement.settlement_no {
-        return judge_settlement(count, k, &movement.business_date, &ledger.settlements);
-    }
     if count.fresh && movement.id <= count.seen_movement_id.unwrap_or(0) {
         return Window::Included;
     }
-    match by_date(&movement.business_date, &count.business_date) {
+    match movement.business_date.cmp(&count.business_date) {
         std::cmp::Ordering::Less => Window::Included,
         std::cmp::Ordering::Equal => Window::Undetermined,
         std::cmp::Ordering::Greater => Window::NotIncluded,
@@ -134,12 +113,11 @@ fn shifts(
     Ok((included, not_included))
 }
 
-/// 1 つの計数を土台にした値（写し・最小・最大）と理由 1・2 の有無
+/// 1 つの計数を土台にした値（写し・最小・最大）と、同じ日の入出庫の有無
 struct FromCount {
     stock: i64,
     low: i64,
     high: i64,
-    undetermined_settlement: bool,
     undetermined_movement: bool,
 }
 
@@ -151,31 +129,24 @@ fn from_count(
     let mut base = count.count_value;
     // 決まらない記録を入っていないとした分（写し）と、両方のうち小さい方・大きい方の和
     let (mut stock, mut low, mut high) = (0_i64, 0_i64, 0_i64);
-    let (mut undetermined_settlement, mut undetermined_movement) = (false, false);
+    let mut undetermined_movement = false;
     for movement in &ledger.movements {
         let (included, not_included) = shifts(movement, &count.business_date, at)?;
-        match judge(count, movement, ledger) {
+        match judge(count, movement) {
             Window::Included => base = add(base, included)?,
             Window::NotIncluded => base = add(base, not_included)?,
             Window::Undetermined => {
-                if movement.settlement_no.is_some() {
-                    undetermined_settlement = true;
-                } else {
-                    undetermined_movement = true;
-                }
+                undetermined_movement = true;
                 stock = add(stock, not_included)?;
                 low = add(low, included.min(not_included))?;
                 high = add(high, included.max(not_included))?;
             }
         }
     }
-    // 理由 1 の行: movement の無い連動の売上（数量 0 で金額 ≠ 0 ほか）も、決まらない精算なら要再確認
-    undetermined_settlement |= undetermined_linked_sale(count, ledger);
     Ok(FromCount {
         stock: add(base, stock)?,
         low: add(base, low)?,
         high: add(base, high)?,
-        undetermined_settlement,
         undetermined_movement,
     })
 }
@@ -219,7 +190,7 @@ pub(crate) fn derive_at_base_date(ledger: &Ledger, at: BaseDate) -> Result<Deriv
 fn derive(ledger: &Ledger, at: Option<BaseDate>) -> Result<DerivedStock, BizError> {
     let (effective, conflicting) = effective_counts(&ledger.counts)?;
     if effective.is_empty() {
-        // 効く計数が無ければ、精算を含む全ての有効な movement の和（基準日で切るなら基準日以前の記録と初期在庫）
+        // 効く計数が無ければ、全ての有効な movement の和（基準日で切るなら基準日以前の記録と初期在庫）
         let mut stock = 0_i64;
         for movement in &ledger.movements {
             stock = add(stock, shifts(movement, "", at)?.1)?;
@@ -234,9 +205,6 @@ fn derive(ledger: &Ledger, at: Option<BaseDate>) -> Result<DerivedStock, BizErro
     let mut reasons = Vec::new();
     for count in &effective {
         let part = from_count(count, ledger, at)?;
-        if part.undetermined_settlement {
-            reasons.push(RecheckReason::UndeterminedSettlement);
-        }
         if part.undetermined_movement {
             reasons.push(RecheckReason::SameDateMovement);
         }
@@ -277,24 +245,20 @@ pub(crate) fn representative_count(
         movements: ledger
             .movements
             .iter()
-            .filter(|movement| judge(&rep, movement, ledger) == Window::Included)
+            .filter(|movement| judge(&rep, movement) == Window::Included)
             .cloned()
             .collect(),
-        settlements: ledger.settlements.clone(),
-        linked_sale_imports: Vec::new(),
     })?
     .stock;
     let difference = rep.count_value.checked_sub(book).ok_or_else(overflow)?;
     Ok(Some((rep, difference)))
 }
 
-/// 1 商品の求め直しの入力を読む（21・24）
+/// 1 商品の求め直しの入力を読む（21）
 pub(crate) fn read_ledger(conn: &DbConnection, product_code: &str) -> Result<Ledger, BizError> {
     Ok(Ledger {
         counts: inventory_repo::list_stock_counts_for_product(conn, product_code)?,
         movements: inventory_repo::list_ledger_movements_for_product(conn, product_code)?,
-        settlements: sales_repo::list_active_settlements(conn)?,
-        linked_sale_imports: sales_repo::list_sale_import_ids(conn, product_code, true)?,
     })
 }
 
@@ -360,97 +324,7 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
-pub(crate) mod settlement_support {
-    use crate::db::DbConnection;
-
-    /// active な Z004 の取込み（レジ 0001）を直に入れ、import ID を返す（test だけ）
-    pub(crate) fn settlement(conn: &DbConnection, settlement_no: i64, date: &str) -> i64 {
-        conn.execute(
-            "INSERT INTO csv_imports (filename, settlement_date, file_hash, total_items, total_amount,
-                 skipped_count, status, imported_at, machine_no, settlement_no)
-             VALUES ('Z004.CSV', ?1, 'hash-' || ?2 || '-' || abs(random()), 0, 0, 0, 'completed',
-                     ?1 || 'T20:00:00', '0001', ?2)",
-            rusqlite::params![date, settlement_no],
-        )
-        .unwrap();
-        conn.last_insert_rowid()
-    }
-
-    /// その取込みの Z004 の movement（phase 1）
-    pub(crate) fn z004_movement(
-        conn: &DbConnection,
-        code: &str,
-        quantity: i64,
-        import_id: i64,
-    ) -> i64 {
-        conn.execute(
-            "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 reference_type, reference_id, created_at, business_date, phase, settlement_no)
-             SELECT ?1, 'sale_auto', ?2, 0, 'csv_import', id, settlement_date || 'T20:00:00',
-                    settlement_date, 1, settlement_no
-             FROM csv_imports WHERE id = ?3",
-            rusqlite::params![code, quantity, import_id],
-        )
-        .unwrap();
-        conn.last_insert_rowid()
-    }
-
-    /// その取込みの売上の行（取込みのときの連動 `linked`）
-    pub(crate) fn z004_sale(
-        conn: &DbConnection,
-        code: &str,
-        import_id: i64,
-        quantity: i64,
-        amount: i64,
-        linked: bool,
-    ) {
-        conn.execute(
-            "INSERT INTO sale_records (csv_import_id, product_code, sale_date, quantity, amount,
-                 source, created_at, stock_linked)
-             SELECT id, ?1, settlement_date, ?2, ?3, 'auto', settlement_date || 'T20:00:00', ?4
-             FROM csv_imports WHERE id = ?5",
-            rusqlite::params![code, quantity, amount, linked, import_id],
-        )
-        .unwrap();
-    }
-
-    /// 取込みを取り消した状態にする（売上と movement を無効に）
-    pub(crate) fn roll_back(conn: &DbConnection, import_id: i64) {
-        conn.execute_batch(&format!(
-            "UPDATE csv_imports SET status = 'rolled_back' WHERE id = {import_id};
-             UPDATE sale_records SET is_voided = 1 WHERE csv_import_id = {import_id};
-             UPDATE inventory_movements SET is_voided = 1
-                 WHERE reference_type = 'csv_import' AND reference_id = {import_id};"
-        ))
-        .unwrap();
-    }
-
-    /// fresh な計数を直に入れる。カーソルは保存と同じく今の DB から読む（active な最大の精算回数〈鍵の n〉、
-    /// `MAX(inventory_movements.id)`、取り消したものを含む `MAX(csv_imports.id)`）
-    pub(crate) fn insert_fresh_count(
-        conn: &DbConnection,
-        code: &str,
-        value: i64,
-        today: &str,
-    ) -> i64 {
-        conn.execute(
-            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-                 settlement_no, seen_movement_id, seen_import_id, counted_at)
-             VALUES (?1, ?2, 'fresh', ?3,
-                     (SELECT MAX(settlement_no) FROM csv_imports
-                      WHERE status IN ('completed','completed_partial')),
-                     (SELECT COALESCE(MAX(id), 0) FROM inventory_movements),
-                     (SELECT MAX(id) FROM csv_imports), ?3 || 'T10:00:00')",
-            rusqlite::params![code, value, today],
-        )
-        .unwrap();
-        conn.last_insert_rowid()
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::settlement_support::*;
     use super::test_support::insert_count;
     use super::*;
     use crate::db::test_support::{seed_product, setup_test_db};
@@ -461,8 +335,8 @@ mod tests {
     fn movement(conn: &DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 reference_type, reference_id, created_at, business_date, phase)
-             VALUES (?1, 'receiving', ?2, 0, 'receiving_record', 1, '2026-05-20T10:00:00', ?3, 0)",
+                 reference_type, reference_id, created_at, business_date)
+             VALUES (?1, 'receiving', ?2, 0, 'receiving_record', 1, '2026-05-20T10:00:00', ?3)",
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
@@ -472,8 +346,8 @@ mod tests {
     fn initial(conn: &DbConnection, code: &str, quantity: i64, date: &str) {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 created_at, business_date, phase)
-             VALUES (?1, 'receiving', ?2, ?2, '2026-05-20T10:00:00', ?3, 0)",
+                 created_at, business_date)
+             VALUES (?1, 'receiving', ?2, ?2, '2026-05-20T10:00:00', ?3)",
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
@@ -816,357 +690,24 @@ mod tests {
         ));
     }
 
-    // ---- b1: 精算の窓（Matrix の L。ADR D3 の「精算 k」の行・A1・理由 1） ----
-
-    const US: RecheckReason = RecheckReason::UndeterminedSettlement;
+    // ---- 参照の無い入出庫 ----
 
     #[test]
-    fn test_stock_ledger_req205_default_count_settlement_window() {
-        // REQ-205 / SPEC-STK-CNT-D3（既定の計数 × 精算: d_k < D 入る、d_k = D は全て決まらない、
-        // d_k > D は D に精算があれば入らない〈A1〉）/ b1 Matrix L1
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL1");
-        let s1 = settlement(&conn, 1, "2026-05-09");
-        let s2 = settlement(&conn, 2, D);
-        let s3 = settlement(&conn, 3, D);
-        let s4 = settlement(&conn, 4, "2026-05-11");
-        z004_movement(&conn, "SL1", -1, s1);
-        z004_movement(&conn, "SL1", -2, s2);
-        z004_movement(&conn, "SL1", -4, s3);
-        z004_movement(&conn, "SL1", -8, s4);
-        insert_count(&conn, "SL1", 10, D, None);
-        // 入らない 4 を足した 2 が土台、決まらない 2・3（−6）を適用した −4 が写し
-        assert_eq!(
-            derive_stock(&conn, "SL1").unwrap(),
-            derived(-4, Some((-4, 2)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_default_count_first_settlement_after_quiet_day() {
-        // REQ-205 / SPEC-STK-CNT-D3（D に精算が無いとき、d_k > D の最初の 1 本だけ決まらない）/ b1 Matrix L2
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL2");
-        settlement(&conn, 1, "2026-05-09");
-        let s2 = settlement(&conn, 2, "2026-05-12");
-        let s3 = settlement(&conn, 3, "2026-05-13");
-        z004_movement(&conn, "SL2", -2, s2);
-        z004_movement(&conn, "SL2", -4, s3);
-        insert_count(&conn, "SL2", 10, D, None);
-        assert_eq!(
-            derive_stock(&conn, "SL2").unwrap(),
-            derived(4, Some((4, 6)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_fresh_count_settlement_cursor() {
-        // REQ-205 / SPEC-STK-CNT-D3（fresh: k ≤ n 入る。k > n は d_k < T 入る、= T 決まらない、
-        // > T は T に精算があれば入らない、無ければ最初の 1 本だけ決まらない）/ b1 Matrix L3
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL3");
-        let s1 = settlement(&conn, 1, "2026-05-09");
-        let s2 = settlement(&conn, 2, D);
-        z004_movement(&conn, "SL3", -1, s1);
-        z004_movement(&conn, "SL3", -2, s2);
-        insert_fresh_count(&conn, "SL3", 10, D);
-        let s3 = settlement(&conn, 3, D);
-        let s4 = settlement(&conn, 4, "2026-05-11");
-        z004_movement(&conn, "SL3", -4, s3);
-        z004_movement(&conn, "SL3", -8, s4);
-        assert_eq!(
-            derive_stock(&conn, "SL3").unwrap(),
-            derived(-2, Some((-2, 2)), &[US])
-        );
-
-        // T に精算が無い: n より後で T より後の最初の 1 本だけ決まらない
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL3B");
-        let s1 = settlement(&conn, 1, "2026-05-09");
-        z004_movement(&conn, "SL3B", -1, s1);
-        insert_fresh_count(&conn, "SL3B", 10, D);
-        let s2 = settlement(&conn, 2, "2026-05-12");
-        let s3 = settlement(&conn, 3, "2026-05-13");
-        z004_movement(&conn, "SL3B", -2, s2);
-        z004_movement(&conn, "SL3B", -4, s3);
-        assert_eq!(
-            derive_stock(&conn, "SL3B").unwrap(),
-            derived(4, Some((4, 6)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_fresh_count_without_imports_uses_dates() {
-        // REQ-205 / SPEC-STK-CNT-D3（n が NULL なら全ての精算を日付で判定。精算 0 は入らない）/ b1 Matrix L4
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL4");
-        insert_fresh_count(&conn, "SL4", 10, D);
-        let s0 = settlement(&conn, 0, "2026-05-11");
-        z004_movement(&conn, "SL4", -3, s0);
-        assert_eq!(
-            derive_stock(&conn, "SL4").unwrap(),
-            derived(7, Some((7, 10)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_undetermined_settlement_movement_recheck() {
-        // REQ-205 / SPEC-STK-CNT-D3 の理由 1（決まらない精算にその商品の movement）、範囲の両端 / b1 Matrix L5
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL5");
-        seed_product(&conn, "SL5-OTHER");
-        let s1 = settlement(&conn, 1, D);
-        z004_movement(&conn, "SL5", -2, s1);
-        z004_movement(&conn, "SL5", 3, s1);
-        z004_movement(&conn, "SL5-OTHER", -9, s1);
-        insert_count(&conn, "SL5", 10, D, None);
-        assert_eq!(
-            derive_stock(&conn, "SL5").unwrap(),
-            derived(11, Some((8, 13)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_undetermined_settlement_uses_stock_linked_at_import() {
-        // REQ-205 / SPEC-STK-CNT-D3 の理由 1（movement の無い行: 取込みのときの stock_linked = 1 で
-        // 個数 ≠ 0 か金額 ≠ 0。今の pos_stock_sync を見ない）/ b1 Matrix L6
-        let (_dir, conn) = setup_test_db();
-        for code in ["SL6-A", "SL6-B", "SL6-C"] {
-            seed_product(&conn, code);
-            insert_count(&conn, code, 10, D, None);
-        }
-        let s1 = settlement(&conn, 1, D);
-        // A: 連動だった金額だけの行。今は連動を外している
-        z004_sale(&conn, "SL6-A", s1, 0, 500, true);
-        conn.execute(
-            "UPDATE products SET pos_stock_sync = 0 WHERE product_code = 'SL6-A'",
-            [],
-        )
-        .unwrap();
-        // B: 連動しなかった行（今は連動）。C: 連動だが個数・金額とも 0
-        z004_sale(&conn, "SL6-B", s1, 1, 100, false);
-        z004_sale(&conn, "SL6-C", s1, 0, 0, true);
-        assert_eq!(
-            derive_stock(&conn, "SL6-A").unwrap(),
-            derived(10, Some((10, 10)), &[US])
-        );
-        assert_eq!(
-            derive_stock(&conn, "SL6-B").unwrap(),
-            derived(10, None, &[])
-        );
-        assert_eq!(
-            derive_stock(&conn, "SL6-C").unwrap(),
-            derived(10, None, &[])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_rolled_back_import_excluded_from_settlements() {
-        // REQ-205 / SPEC-STK-CNT-D3・D7（取り消した取込みは精算の一覧に入らない）/ b1 Matrix L7
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL7");
-        let s1 = settlement(&conn, 1, D);
-        z004_movement(&conn, "SL7", -1, s1);
-        roll_back(&conn, s1);
-        let s2 = settlement(&conn, 2, "2026-05-11");
-        z004_movement(&conn, "SL7", -3, s2);
-        insert_count(&conn, "SL7", 10, D, None);
-        // D に active な精算が無いので、2 が最初の 1 本で決まらない
-        assert_eq!(
-            derive_stock(&conn, "SL7").unwrap(),
-            derived(7, Some((7, 10)), &[US])
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_seed_sale_without_reference_is_windowed() {
+    fn test_stock_ledger_req205_disposal_without_reference_is_windowed() {
         // REQ-205 / SPEC-STK-CNT-D9（初期在庫の印は reference_type NULL かつ receiving。
-        // demo の seed の sale_auto は業務日で窓を持つ）/ b1 Matrix L8
+        // 参照の無いほかの種類は業務日で窓を持つ）/ b1 Matrix L8
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "SL8");
         insert_count(&conn, "SL8", 10, D, None);
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 created_at, business_date, phase)
-             VALUES ('SL8', 'sale_auto', -1, 0, '2026-05-11T10:00:00', '2026-05-11', 0)",
+                 created_at, business_date)
+             VALUES ('SL8', 'disposal', -1, 0, '2026-05-11T10:00:00', '2026-05-11')",
             [],
         )
         .unwrap();
         initial(&conn, "SL8", 4, "2026-05-11");
         assert_eq!(derive_stock(&conn, "SL8").unwrap(), derived(9, None, &[]));
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_sum_includes_settlement_movements_without_counts() {
-        // REQ-205 / SPEC-STK-CNT-D2（計数の無い商品は phase 1 を含む全ての有効な movement の和。
-        // (a) の誤りの止まりを外した）/ b1 Matrix L9
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "SL9");
-        initial(&conn, "SL9", 5, "2026-05-01");
-        let s1 = settlement(&conn, 1, D);
-        z004_movement(&conn, "SL9", -2, s1);
-        assert_eq!(derive_stock(&conn, "SL9").unwrap(), derived(3, None, &[]));
-        let tx = conn.transaction().unwrap();
-        recompute_stock(&tx, "SL9").unwrap();
-        tx.commit().unwrap();
-        assert_eq!(copy_of(&conn, "SL9"), (3, false, None, None));
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_recheck_reason_order_and_dedup() {
-        // REQ-205 / SPEC-STK-CNT-D3（理由は undetermined_settlement・same_date_movement・
-        // conflicting_counts の順で重複なし）/ b1 Matrix L10
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL10");
-        insert_count(&conn, "SL10", 6, D, None);
-        insert_count(&conn, "SL10", 4, D, None);
-        movement(&conn, "SL10", 1, D);
-        let s1 = settlement(&conn, 1, D);
-        z004_movement(&conn, "SL10", -1, s1);
-        z004_movement(&conn, "SL10", -1, s1);
-        assert_eq!(
-            derive_stock(&conn, "SL10").unwrap(),
-            derived(
-                3,
-                Some((2, 7)),
-                &[
-                    US,
-                    RecheckReason::SameDateMovement,
-                    RecheckReason::ConflictingCounts
-                ]
-            )
-        );
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_gap_errs_on_undetermined_side_and_resolves_after_backfill() {
-        // REQ-205 / SPEC-STK-CNT-D3（「最初の 1 本」は取り込み済みの精算で決める。欠けは決まらない側へ倒れ、
-        // 後追いの取込みで決まる）/ b1 Matrix L11
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL11");
-        settlement(&conn, 1, "2026-05-09");
-        let s3 = settlement(&conn, 3, "2026-05-12");
-        z004_movement(&conn, "SL11", -2, s3);
-        insert_count(&conn, "SL11", 10, D, None);
-        assert_eq!(
-            derive_stock(&conn, "SL11").unwrap(),
-            derived(8, Some((8, 10)), &[US])
-        );
-        // 欠けた 2（05-11、この商品の行なし）を後追いで取り込むと、2 が最初の 1 本になり 3 は入らない
-        settlement(&conn, 2, "2026-05-11");
-        assert_eq!(derive_stock(&conn, "SL11").unwrap(), derived(8, None, &[]));
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_fresh_settlement_cursor_uses_import_ids() {
-        // REQ-205 / SPEC-STK-CNT-D3・D7（fresh な計数の判定の n は、取込みのカーソル c 以下の取込みID を持つ
-        // 今 active な取込みの最大の精算回数。Codex の closure の Gated Amendment）/ b1 Matrix L13
-        const T: &str = D;
-        // (a) Codex の反例: 精算 1（T−1）→ 入れ直す → 取消 → 新しい精算 1（T+1）
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL13A");
-        let i1 = settlement(&conn, 1, "2026-05-09");
-        insert_fresh_count(&conn, "SL13A", 5, T);
-        roll_back(&conn, i1);
-        let i2 = settlement(&conn, 1, "2026-05-11");
-        z004_movement(&conn, "SL13A", -1, i2);
-        // 判定の n は NULL（c 以下の active な取込みが無い）。i2 は T より後の最初の 1 本で決まらない
-        assert_eq!(
-            derive_stock(&conn, "SL13A").unwrap(),
-            derived(4, Some((4, 5)), &[US])
-        );
-
-        // (b) 取消と取り込み直し。精算回数（99・100）と取込みID（1〜3）を離しておく
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL13B");
-        let i1 = settlement(&conn, 99, T);
-        z004_movement(&conn, "SL13B", -1, i1);
-        let i2 = settlement(&conn, 100, T);
-        insert_fresh_count(&conn, "SL13B", 5, T);
-        // 対照: 取消の前は 99・100 とも入る
-        assert_eq!(derive_stock(&conn, "SL13B").unwrap(), derived(5, None, &[]));
-        // 100 を取り消すと判定の n は c 以下に残る 99 で、99 は入ったまま
-        roll_back(&conn, i2);
-        assert_eq!(derive_stock(&conn, "SL13B").unwrap(), derived(5, None, &[]));
-        // 正しい版の 100 は保存の後の取込みなので判定の n にならず、精算日 T で決まらない（過剰側。TD-400）
-        let i3 = settlement(&conn, 100, T);
-        z004_movement(&conn, "SL13B", -1, i3);
-        assert_eq!((i1, i2, i3), (1, 2, 3));
-        assert_eq!(
-            derive_stock(&conn, "SL13B").unwrap(),
-            derived(4, Some((4, 5)), &[US])
-        );
-        // 入れ直すと解ける
-        insert_fresh_count(&conn, "SL13B", 5, T);
-        assert_eq!(derive_stock(&conn, "SL13B").unwrap(), derived(5, None, &[]));
-
-        // (c) 判定の n でない精算の取り込み直し（Amendment の review の Codex の反例。Gated Amendment の 2 本目）:
-        // 取り込み直した 99 は判定の n の算出に入らないが、n = 100 のままなので k ≤ n で入り、要再確認にならない
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "SL13C");
-        let i1 = settlement(&conn, 99, T);
-        z004_movement(&conn, "SL13C", -1, i1);
-        let i2 = settlement(&conn, 100, T);
-        insert_fresh_count(&conn, "SL13C", 5, T);
-        assert_eq!(derive_stock(&conn, "SL13C").unwrap(), derived(5, None, &[]));
-        roll_back(&conn, i1);
-        assert_eq!(derive_stock(&conn, "SL13C").unwrap(), derived(5, None, &[]));
-        let i3 = settlement(&conn, 99, T);
-        z004_movement(&conn, "SL13C", -1, i3);
-        assert_eq!((i1, i2, i3), (1, 2, 3));
-        assert_eq!(derive_stock(&conn, "SL13C").unwrap(), derived(5, None, &[]));
-    }
-
-    #[test]
-    fn test_stock_ledger_req205_req401_recompute_targets_for_settlement_change() {
-        // REQ-205 / REQ-401 / ADR SPEC-STK-CNT-D2 の横断の表（Z004 の確定・取消の求め直し）/ b1 Matrix L12:
-        // 求め直す商品 = 計数を持つ全ての商品 + その取込みの売上か movement を持つ全ての商品（連動の on / off を問わない）。
-        // 写しをわざと記録から食い違わせ、求め直しの後に derive_stock と一致することで観測する
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "SL12-COUNTED");
-        seed_product(&conn, "SL12-UNLINKED");
-        seed_product(&conn, "SL12-OTHER");
-        insert_count(&conn, "SL12-COUNTED", 5, "2026-04-01", None);
-        let import_id = settlement(&conn, 1, "2026-04-02");
-        z004_sale(&conn, "SL12-UNLINKED", import_id, 1, 100, false);
-        let desync = |conn: &DbConnection| {
-            conn.execute(
-                "UPDATE products SET stock_quantity = 77 WHERE product_code LIKE 'SL12-%'",
-                [],
-            )
-            .unwrap();
-        };
-        let copy = |conn: &DbConnection, code: &str| -> i64 {
-            conn.query_row(
-                "SELECT stock_quantity FROM products WHERE product_code = ?1",
-                [code],
-                |row| row.get(0),
-            )
-            .unwrap()
-        };
-        for rolled_back in [false, true] {
-            if rolled_back {
-                roll_back(&conn, import_id);
-            }
-            desync(&conn);
-            let tx = conn.transaction().unwrap();
-            let codes: Vec<String> = recompute_for_settlement_change(&tx, import_id)
-                .unwrap()
-                .into_iter()
-                .map(|(code, _)| code)
-                .collect();
-            tx.commit().unwrap();
-            assert_eq!(codes, vec!["SL12-COUNTED", "SL12-UNLINKED"]);
-            for code in ["SL12-COUNTED", "SL12-UNLINKED"] {
-                assert_eq!(
-                    copy(&conn, code),
-                    derive_stock(&conn, code).unwrap().stock,
-                    "{code}"
-                );
-            }
-            // 計数も取込みの行も持たない商品は求め直さない
-            assert_eq!(copy(&conn, "SL12-OTHER"), 77);
-        }
     }
 
     // ---- 性質の総当たり（小さな入力の全部の組合せ。DB を使わず derive_ledger を直に呼ぶ） ----
@@ -1175,38 +716,31 @@ mod tests {
     /// どの入力の日付よりも後の日付（性質 e の movement q）
     const LATER: &str = "2026-05-12";
 
-    fn mv(id: i64, quantity: i64, date: &str, settlement_no: Option<i64>) -> LedgerMovementRow {
+    fn mv(id: i64, quantity: i64, date: &str) -> LedgerMovementRow {
         LedgerMovementRow {
             id,
             quantity,
             business_date: date.to_string(),
-            phase: i64::from(settlement_no.is_some()),
-            settlement_no,
             initial_stock: false,
         }
     }
 
-    fn count_row(id: i64, value: i64, fresh: bool, date: &str, seen: (i64, i64)) -> StockCountRow {
+    fn count_row(id: i64, value: i64, fresh: bool, date: &str, seen: i64) -> StockCountRow {
         StockCountRow {
             id,
             count_value: value,
             fresh,
             business_date: date.to_string(),
-            seen_movement_id: fresh.then_some(seen.0),
-            seen_import_id: (fresh && seen.1 > 0).then_some(seen.1),
+            seen_movement_id: fresh.then_some(seen),
             counted_at: format!("{date}T10:00:00"),
         }
     }
 
-    /// 日付 3 値、計数 0〜2 件（fresh / 既定、値 4・7）、入出庫の movement 0〜2 件（−2・+3）、
-    /// 精算 0〜2 件（その商品の Z004 の movement −1 か無し）の全部の組合せのうち、保存の経路で起きうるもの
-    /// （fresh な計数より先に保存した記録の日付 ≤ その今日 T、fresh どうしは T とカーソルが保存の順に増える、
-    /// 精算回数と精算日は同じ順）を `check` に渡し、回した件数を返す。
-    /// ponytail: 精算は 1 から欠け・取消・取り込み直し無しで振る。それらは例の test（L7・L11・L13）が持つ。
-    /// 総当たりに入れるなら精算回数の欠けと取消の印を足す
+    /// 日付 3 値、計数 0〜2 件（fresh / 既定、値 4・7）、入出庫の movement 0〜2 件（−2・+3）の全部の組合せのうち、
+    /// 保存の経路で起きうるもの（fresh な計数より先に保存した記録の日付 ≤ その今日 T、fresh どうしは T とカーソルが
+    /// 保存の順に増える）を `check` に渡し、回した件数を返す
     fn for_each_small_ledger(mut check: impl FnMut(&Ledger)) -> usize {
         let mut movement_sets: Vec<Vec<(usize, i64)>> = vec![vec![]];
-        let mut settlement_sets: Vec<Vec<(usize, Option<i64>)>> = vec![vec![]];
         for d1 in 0..3 {
             for q1 in [-2, 3] {
                 movement_sets.push(vec![(d1, q1)]);
@@ -1216,85 +750,49 @@ mod tests {
                     }
                 }
             }
-            for z1 in [None, Some(-1)] {
-                settlement_sets.push(vec![(d1, z1)]);
-                for d2 in d1..3 {
-                    for z2 in [None, Some(-1)] {
-                        settlement_sets.push(vec![(d1, z1), (d2, z2)]);
-                    }
-                }
-            }
         }
         let mut cases = 0;
         for movement_set in &movement_sets {
-            for settlement_set in &settlement_sets {
-                // 1 件の計数の候補: (fresh, 日付, 値, (先に保存した movement の数 m, 精算の数 c))
-                let mut one = Vec::new();
-                for fresh in [false, true] {
-                    for date in 0..3 {
-                        for value in [4, 7] {
-                            if !fresh {
-                                one.push((fresh, date, value, (0, 0)));
-                                continue;
-                            }
-                            for m in 0..=movement_set.len() {
-                                for c in 0..=settlement_set.len() {
-                                    let before_ok = movement_set[..m].iter().all(|r| r.0 <= date)
-                                        && settlement_set[..c].iter().all(|r| r.0 <= date);
-                                    if before_ok {
-                                        one.push((fresh, date, value, (m, c)));
-                                    }
-                                }
-                            }
+            // 計数 1 件の全部の候補: (fresh, 日付, 値, movement のカーソル)
+            let mut one = Vec::new();
+            for date in 0..3 {
+                for value in [4, 7] {
+                    one.push((false, date, value, 0));
+                    for m in 0..=movement_set.len() {
+                        if movement_set[..m].iter().all(|r| r.0 <= date) {
+                            one.push((true, date, value, m));
                         }
                     }
                 }
-                let mut count_sets = vec![vec![]];
-                for a in &one {
-                    count_sets.push(vec![*a]);
-                    for b in &one {
-                        // b は a の後に保存: b が fresh なら a は b の今日以前、a も fresh ならカーソルが増える
-                        let ok = !b.0
-                            || (a.1 <= b.1 && (!a.0 || (a.3 .0 <= b.3 .0 && a.3 .1 <= b.3 .1)));
-                        if ok {
-                            count_sets.push(vec![*a, *b]);
-                        }
+            }
+            let mut count_sets = vec![vec![]];
+            for a in &one {
+                count_sets.push(vec![*a]);
+                for b in &one {
+                    // b は a の後に保存: b が fresh なら a は b の今日以前、a も fresh ならカーソルが増える
+                    if !b.0 || (a.1 <= b.1 && (!a.0 || a.3 <= b.3)) {
+                        count_sets.push(vec![*a, *b]);
                     }
                 }
-                for count_set in &count_sets {
-                    let mut ledger = Ledger::default();
-                    for (i, (date, quantity)) in movement_set.iter().enumerate() {
-                        ledger
-                            .movements
-                            .push(mv(i as i64 + 1, *quantity, DATES[*date], None));
-                    }
-                    for (i, (date, z004)) in settlement_set.iter().enumerate() {
-                        let no = i as i64 + 1;
-                        ledger.settlements.push(SettlementRow {
-                            import_id: no,
-                            machine_no: "0001".to_string(),
-                            settlement_no: no,
-                            settlement_date: DATES[*date].to_string(),
-                        });
-                        if let Some(quantity) = z004 {
-                            ledger
-                                .movements
-                                .push(mv(100 + no, *quantity, DATES[*date], Some(no)));
-                            ledger.linked_sale_imports.push(no);
-                        }
-                    }
-                    for (i, (fresh, date, value, (m, c))) in count_set.iter().enumerate() {
-                        ledger.counts.push(count_row(
-                            i as i64 + 1,
-                            *value,
-                            *fresh,
-                            DATES[*date],
-                            (*m as i64, *c as i64),
-                        ));
-                    }
-                    check(&ledger);
-                    cases += 1;
+            }
+            for count_set in &count_sets {
+                let mut ledger = Ledger::default();
+                for (i, (date, quantity)) in movement_set.iter().enumerate() {
+                    ledger
+                        .movements
+                        .push(mv(i as i64 + 1, *quantity, DATES[*date]));
                 }
+                for (i, (fresh, date, value, m)) in count_set.iter().enumerate() {
+                    ledger.counts.push(count_row(
+                        i as i64 + 1,
+                        *value,
+                        *fresh,
+                        DATES[*date],
+                        *m as i64,
+                    ));
+                }
+                check(&ledger);
+                cases += 1;
             }
         }
         cases
@@ -1328,8 +826,6 @@ mod tests {
             let mut shuffled = ledger.clone();
             shuffled.counts.reverse();
             shuffled.movements.reverse();
-            shuffled.settlements.reverse();
-            shuffled.linked_sale_imports.reverse();
             assert_eq!(
                 derive_ledger(&shuffled).unwrap(),
                 derive_ledger(ledger).unwrap(),
@@ -1352,7 +848,7 @@ mod tests {
                 None => assert!(got.recheck_reasons.is_empty(), "{got:?}: {ledger:?}"),
             }
         });
-        assert_eq!(cases, 969_273);
+        assert_eq!(cases, 11_679);
     }
 
     #[test]
@@ -1362,16 +858,12 @@ mod tests {
         for_each_small_ledger(|ledger| {
             // 値は判定に使わない。売り切れの 0（ADR の解け方）で入れ直す
             let mut resolved = ledger.clone();
-            let manual = ledger
-                .movements
-                .iter()
-                .filter(|m| m.settlement_no.is_none());
             resolved.counts.push(count_row(
                 ledger.counts.len() as i64 + 1,
                 0,
                 true,
                 DATES[2],
-                (manual.count() as i64, ledger.settlements.len() as i64),
+                ledger.movements.len() as i64,
             ));
             assert_eq!(
                 derive_ledger(&resolved).unwrap(),
@@ -1389,7 +881,7 @@ mod tests {
             let before = derive_ledger(ledger).unwrap();
             for q in [-2, 3] {
                 let mut after = ledger.clone();
-                after.movements.push(mv(1000, q, LATER, None));
+                after.movements.push(mv(1000, q, LATER));
                 let expected = DerivedStock {
                     stock: before.stock + q,
                     range: before.range.map(|(low, high)| (low + q, high + q)),

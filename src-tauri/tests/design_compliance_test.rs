@@ -23,29 +23,6 @@ const RUST_SRC_DIR: &str = "src";
 
 /// 除外する設計書ファイル（型定義のみ / UI 層）
 const SKIP_DOCS: &[&str] = &[
-    "50-ui-product-list.md",
-    "51-ui-product-form.md",
-    "52-ui-shared-layout.md",
-    "53-ui-home.md",
-    "54-ui-shortcuts.md",
-    "55-ui-csv-import.md",
-    "56-ui-daily-sales.md",
-    "57-ui-monthly-sales.md",
-    "58-ui-stock-inquiry.md",
-    "59-ui-shared-patterns.md",
-    "60-ui-product-import.md",
-    "61-ui-receiving.md",
-    "62-ui-manual-sale.md",
-    "63-ui-return-exchange.md",
-    "64-ui-disposal.md",
-    "66-ui-stock-movements.md",
-    "67-ui-plu-export.md",
-    "68-ui-backup-restore.md",
-    "76-ui-request-primitives.md",
-    "77-ui-bulk-price-revision.md",
-    "78-ui-supplier-management.md",
-    "79-ui-stock-transfer.md",
-    "80-ui-ej-receipts.md",
     // 自動生成のトレーサビリティマトリクス（generate_traceability bin が再生成、関数定義を持たない）
     "90-traceability.md",
 ];
@@ -68,8 +45,6 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     ("db::product_repo", "find_supplier_by_id"),
     // 実装時に追加した内部ヘルパー（ListQuery のバリデーション）
     ("db::inventory_common", "validate_and_offset"),
-    // migration v2 用。設計書（22-mnt-migration.md）では粒度が粗く個別関数として未記載
-    ("db::schema_v2", "apply_v2_idempotency"),
     // CMD-01 の4関数: 40-cmd-product.md §5.4 に記載あるがコードブロック未使用のため regex 検出不可
     ("cmd::product_cmd", "update_product"),
     ("cmd::product_cmd", "toggle_discontinue"),
@@ -78,18 +53,6 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     // BIZ ラッパー: CMD→DB直接依存を避けるためPR-6で追加。設計書は IO-01経由 と記載
     ("biz::product_service", "get_product"),
     ("biz::stocktake_service", "get_stocktake_items"),
-    // UI-10 新規CMD/BIZ/IO: 73-ui-stocktake.md §73.8 に inline で記載。
-    // このテストの regex はコードブロック外の関数名を検出しないため allowlist 化。
-    ("cmd::stocktake_cmd", "get_active_stocktake"),
-    ("cmd::stocktake_cmd", "find_stocktake_item"),
-    ("cmd::stocktake_cmd", "get_last_completed_stocktake"),
-    ("biz::stocktake_service", "get_active_stocktake"),
-    ("biz::stocktake_service", "find_stocktake_item"),
-    ("biz::stocktake_service", "get_last_completed_stocktake"),
-    ("db::stocktake_repo", "find_stocktake_item_by_code"),
-    ("db::stocktake_repo", "find_last_completed_stocktake"),
-    // DB移行ヘルパー: PR #25 レビュー指摘対応。旧相対パスからapp_data_dir配下への移行
-    ("db", "migrate_legacy_db"),
     // dev tooling (Phase 1 Task 7-9): dev-tools/src/bin/seed_demo_data.rs（D-137）から呼ぶデモデータ seed。
     // 本番コードパスではないため設計書には記載しない
     ("seed_demo", "run_seed"),
@@ -115,10 +78,8 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
             "db",
             "db::product_repo",
             "db::inventory_repo",
-            "db::sales_repo",
             "db::stocktake_repo",
             "db::system_repo",
-            "db::plu_slot_repo",
         ],
     );
 
@@ -128,47 +89,14 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
             "db::inventory_repo",
             "db::inventory_common",
             "db::receiving_repo",
-            "db::return_repo",
-            "db::manual_sale_repo",
             "db::disposal_repo",
-            "db::sales_repo",
             "db::stocktake_repo",
             "db::system_repo",
             "db::transfer_repo",
         ],
     );
 
-    map.insert(
-        "22-mnt-migration.md",
-        vec![
-            "db::migration",
-            "db::schema_v1",
-            "db::schema_v2",
-            "db::schema_v3",
-        ],
-    );
-
-    map.insert("23-io-z004-parser.md", vec!["io::z004_parser"]);
-
-    map.insert(
-        "24-io-csv-import-repo.md",
-        vec!["db::csv_import_repo", "db::sales_repo", "db::ej_repo"],
-    );
-
-    // SALES 日報パーサー: 実装済み
-    map.insert(
-        "29-io-daily-report-parser.md",
-        vec![
-            "io::daily_report_parser",
-            "io::register_sd",
-            "io::pos_source_copy",
-            "io::register_sd_move",
-        ],
-    );
-
-    map.insert("29-io-ej-parser.md", vec!["io::ej_parser"]);
-
-    map.insert("25-io-plu-formatter.md", vec!["io::plu_formatter"]);
+    map.insert("22-mnt-migration.md", vec!["db::migration"]);
 
     map.insert("10-common-rules.md", vec!["biz::unit_amount"]);
 
@@ -183,8 +111,6 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
             "biz::inventory_service",
             "biz::inventory_service::common",
             "biz::inventory_service::receiving",
-            "biz::inventory_service::returns",
-            "biz::inventory_service::manual_sale",
             "biz::inventory_service::disposal",
             "biz::inventory_service::transfer",
             "biz::inventory_service::cancel",
@@ -192,59 +118,15 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         ],
     );
 
-    map.insert(
-        "32-biz-csv-import-service.md",
-        vec![
-            "biz::csv_import_service",
-            "biz::csv_import_service::parse",
-            "biz::csv_import_service::commit",
-            "biz::csv_import_service::rollback",
-            "biz::csv_import_service::list",
-        ],
-    );
-
-    map.insert(
-        "33-biz-plu-export-service.md",
-        vec!["biz::plu_export_service"],
-    );
-
-    // SALES 日報取込みサービス: 実装済み
-    map.insert(
-        "37-biz-daily-report-import-service.md",
-        vec![
-            "biz::daily_report_import_service",
-            "biz::daily_report_import_service::parse",
-            "biz::daily_report_import_service::commit",
-            "biz::daily_report_import_service::rollback",
-            "biz::daily_report_import_service::list",
-            "biz::daily_report_import_service::scan",
-            "biz::daily_report_import_service::ej",
-            "biz::daily_report_import_service::bulk",
-        ],
-    );
-
     map.insert("38-biz-system-service.md", vec!["biz::system_service"]);
 
     map.insert("40-cmd-product.md", vec!["cmd::product_cmd"]);
-
-    map.insert(
-        "41-cmd-pos.md",
-        vec!["cmd::csv_import_cmd", "cmd::plu_export_cmd"],
-    );
-
-    // SALES 日報取込みコマンド: 実装済み
-    map.insert(
-        "45-cmd-daily-report-import.md",
-        vec!["cmd::daily_report_import_cmd"],
-    );
 
     // 商品 CSV 取込みパーサー: 実装済み
     map.insert(
         "26-io-product-csv-importer.md",
         vec!["io::product_csv_importer"],
     );
-
-    map.insert("34-biz-sales-service.md", vec!["biz::sales_service"]);
 
     map.insert(
         "35-biz-stocktake-service.md",
@@ -257,7 +139,6 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         "42-cmd-sales-stocktake.md",
         vec![
             "cmd::product_cmd",
-            "cmd::sales_cmd",
             "cmd::stocktake_cmd",
             "cmd::integrity_cmd",
         ],
@@ -266,36 +147,11 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     // MNT-04: 診断ログ
     map.insert("70-mnt-diagnostic-log.md", vec!["mnt::diagnostic_log"]);
 
-    map.insert(
-        "69-ui-threshold-settings.md",
-        vec!["cmd::settings_cmd", "db::system_repo"],
-    );
-
-    map.insert(
-        "73-ui-stocktake.md",
-        vec![
-            "cmd::stocktake_cmd",
-            "biz::stocktake_service",
-            "db::stocktake_repo",
-        ],
-    );
-
-    map.insert(
-        "74-ui-operation-logs.md",
-        vec!["cmd::settings_cmd", "db::system_repo"],
-    );
-
-    map.insert(
-        "75-ui-integrity-check.md",
-        vec!["cmd::integrity_cmd", "biz::integrity_service"],
-    );
-
     // 保守・仕上げモジュール: 実装済み
     map.insert(
         "27-io-report-csv-exporter.md",
         vec!["io::report_csv_exporter"],
     );
-    map.insert("28-io-image-manager.md", vec!["io::image_manager"]);
     map.insert("71-mnt-backup.md", vec!["mnt::backup", "mnt::offsite"]);
     map.insert("72-mnt-log-manager.md", vec!["mnt::log_manager"]);
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
@@ -305,8 +161,6 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         "44-cmd-inventory.md",
         vec![
             "cmd::receiving_cmd",
-            "cmd::return_cmd",
-            "cmd::manual_sale_cmd",
             "cmd::disposal_cmd",
             "cmd::transfer_cmd",
             "cmd::inventory_cmd",
@@ -322,26 +176,17 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         "65-inventory-record-traceability.md",
         vec![
             "cmd::receiving_cmd",
-            "cmd::return_cmd",
-            "cmd::manual_sale_cmd",
             "cmd::disposal_cmd",
-            "cmd::csv_import_cmd",
             "cmd::stocktake_cmd",
             "cmd::settings_cmd",
             "db::inventory_repo",
             "db::receiving_repo",
-            "db::return_repo",
-            "db::manual_sale_repo",
             "db::disposal_repo",
-            "db::csv_import_repo",
             "db::stocktake_repo",
             "db::system_repo",
             "biz::inventory_service",
             "biz::inventory_service::receiving",
-            "biz::inventory_service::returns",
-            "biz::inventory_service::manual_sale",
             "biz::inventory_service::disposal",
-            "biz::csv_import_service",
             "biz::stocktake_service",
         ],
     );

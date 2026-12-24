@@ -1,4 +1,4 @@
-//! 入庫・返品・廃棄の一覧取得（repo直呼び防止ラッパー）
+//! 入庫・廃棄の一覧取得（repo直呼び防止ラッパー）
 //!
 //! 44-cmd-inventory.md §23.10 に基づく実装。
 //! BIZ層でper_page上限バリデーションを行い、IO層のリポジトリに委譲する。
@@ -14,11 +14,9 @@ use crate::db::inventory_repo::{
     self, HistoryCountRow, HistoryFilter, HistoryMovementRow, MovementQuery, MovementRecord,
     MovementSourceLink, MovementType, ReferenceType,
 };
-use crate::db::manual_sale_repo::{self, ManualSaleRecordDetail};
 use crate::db::product_repo::ProductStockUnit;
 use crate::db::receiving_repo::ReceivingRecordDetail;
 use crate::db::receiving_repo::{self, ReceivingRecordWithSupplier};
-use crate::db::return_repo::{self, ReturnRecordDetail, ReturnRecordSummary};
 use crate::db::{DbConnection, DbError, PaginatedResult};
 
 /// per_page の上限
@@ -46,17 +44,6 @@ pub fn list_receivings(
 ) -> Result<PaginatedResult<ReceivingRecordWithSupplier>, BizError> {
     validate_page_params(query)?;
     Ok(receiving_repo::list_receiving_records(conn, query)?)
-}
-
-/// 返品記録一覧を返す
-///
-/// 44-cmd-inventory.md §23.5
-pub fn list_returns(
-    conn: &DbConnection,
-    query: &ListQuery,
-) -> Result<PaginatedResult<ReturnRecordSummary>, BizError> {
-    validate_page_params(query)?;
-    Ok(return_repo::list_return_records(conn, query)?)
 }
 
 /// 廃棄記録一覧を返す
@@ -89,10 +76,7 @@ pub fn list_inventory_records(
         query.record_type.as_deref(),
         None | Some("all")
             | Some("receiving_record")
-            | Some("return_record")
-            | Some("manual_sale")
             | Some("disposal_record")
-            | Some("csv_import")
             | Some("stocktake")
             | Some("transfer_record")
     ) {
@@ -140,52 +124,6 @@ pub fn get_receiving_record(
         }
         Err(DbError::NotFound) => Err(BizError::NotFound(format!(
             "入庫記録が見つかりません: {}",
-            record_id
-        ))),
-        Err(err) => Err(BizError::DatabaseError(err)),
-    }
-}
-
-/// 返品・交換記録詳細を返す。
-///
-/// 65-inventory-record-traceability.md §65.5
-pub fn get_return_record(
-    conn: &DbConnection,
-    record_id: i64,
-) -> Result<ReturnRecordDetail, BizError> {
-    match return_repo::get_return_record_detail(conn, record_id) {
-        Ok(mut detail) => {
-            for movement in &mut detail.movements {
-                movement.source =
-                    resolve_movement_source(&movement.reference_type, &movement.reference_id);
-            }
-            Ok(detail)
-        }
-        Err(DbError::NotFound) => Err(BizError::NotFound(format!(
-            "返品・交換記録が見つかりません: {}",
-            record_id
-        ))),
-        Err(err) => Err(BizError::DatabaseError(err)),
-    }
-}
-
-/// 手動販売記録詳細を返す。
-///
-/// 65-inventory-record-traceability.md §65.5
-pub fn get_manual_sale_record(
-    conn: &DbConnection,
-    record_id: i64,
-) -> Result<ManualSaleRecordDetail, BizError> {
-    match manual_sale_repo::get_manual_sale_record_detail(conn, record_id) {
-        Ok(mut detail) => {
-            for movement in &mut detail.movements {
-                movement.source =
-                    resolve_movement_source(&movement.reference_type, &movement.reference_id);
-            }
-            Ok(detail)
-        }
-        Err(DbError::NotFound) => Err(BizError::NotFound(format!(
-            "手動販売記録が見つかりません: {}",
             record_id
         ))),
         Err(err) => Err(BizError::DatabaseError(err)),
@@ -241,7 +179,7 @@ pub enum StockHistoryKind {
 pub struct StockCountHistory {
     pub id: i64,
     pub count_value: i64,
-    /// 計数の商品の今の単位（画面は計数の値をこの単位で描く。66 の UI-06c-D3 の部分障害）
+    /// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
     pub stock_unit: ProductStockUnit,
     pub count_kind: StockCountKind,
     pub stocktake_id: Option<i64>,
@@ -253,10 +191,8 @@ pub struct StockCountHistory {
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct StockHistoryItem {
     pub kind: StockHistoryKind,
-    /// movement の業務日（Z004 は精算日）か計数の日付
+    /// movement の業務日か計数の日付
     pub business_date: String,
-    /// Z004 の movement の精算回数と、fresh な計数の保存の時点の精算回数（並びの鍵）。ほかは None
-    pub settlement_no: Option<i64>,
     /// movement の `created_at` か計数の `counted_at`
     pub saved_at: String,
     pub movement: Option<MovementRecord>,
@@ -267,9 +203,7 @@ pub struct StockHistoryItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum StockHistoryGroup {
-    Sold,
     Received,
-    Returned,
     Disposed,
     Transferred,
     Adjusted,
@@ -303,9 +237,9 @@ pub struct StockHistoryRow {
     pub item: StockHistoryItem,
 }
 
-/// 並びの鍵 `(business_date, phase, settlement_no または -1, after_settlement)`（ADR SPEC-STK-CNT-D1）に、
-/// 全順序にする `saved_at`・種類（movement 0 / 計数 1）・id を足したもの
-type HistoryKey = (String, i64, i64, i64, String, u8, i64);
+/// 並びの鍵（44 §23.8）: 業務日、同じ日の中は初期在庫（-1）がいちばん古く、その後は保存した日時の順。
+/// 全順序にするために種類（movement 0 / 計数 1）と id を足す
+type HistoryKey = (String, i64, String, u8, i64);
 
 /// 商品別の在庫変動の履歴（movement と計数）を並びの鍵の新しい順に返す
 ///
@@ -426,20 +360,14 @@ fn movement_row(row: HistoryMovementRow) -> (HistoryKey, StockHistoryRow) {
     let movement = row.movement;
     let key = (
         row.business_date.clone(),
-        i64::from(row.settlement_no.is_some()),
-        row.settlement_no.unwrap_or(-1),
         if row.initial_stock { -1 } else { 0 },
         movement.created_at.clone(),
         0,
         movement.id,
     );
     let group = match movement.movement_type {
-        // 取込みの変動は売上から返品を引いた数。返品のほうが多いと在庫が増える（44 §23.8）
-        MovementType::SaleAuto if movement.quantity > 0 => StockHistoryGroup::Returned,
-        MovementType::SaleAuto | MovementType::SaleManual => StockHistoryGroup::Sold,
         MovementType::Receiving if row.initial_stock => StockHistoryGroup::Registered,
         MovementType::Receiving => StockHistoryGroup::Received,
-        MovementType::Return => StockHistoryGroup::Returned,
         MovementType::Disposal => StockHistoryGroup::Disposed,
         MovementType::Transfer => StockHistoryGroup::Transferred,
         MovementType::Stocktake => StockHistoryGroup::Stocktaken,
@@ -452,7 +380,6 @@ fn movement_row(row: HistoryMovementRow) -> (HistoryKey, StockHistoryRow) {
         item: StockHistoryItem {
             kind: StockHistoryKind::Movement,
             business_date: row.business_date,
-            settlement_no: row.settlement_no,
             saved_at: movement.created_at.clone(),
             movement: Some(movement),
             count: None,
@@ -462,13 +389,9 @@ fn movement_row(row: HistoryMovementRow) -> (HistoryKey, StockHistoryRow) {
 }
 
 fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
-    // fresh は (T, 1, n, 1)、n が NULL なら 3 つ目を -1。既定は (D, 0, NULL, 0)
-    let fresh = i64::from(row.fresh);
     let key = (
         row.business_date.clone(),
-        fresh,
-        row.settlement_no.unwrap_or(-1),
-        fresh,
+        0,
         row.counted_at.clone(),
         1,
         row.id,
@@ -485,7 +408,6 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
         item: StockHistoryItem {
             kind: StockHistoryKind::Count,
             business_date: row.business_date,
-            settlement_no: row.settlement_no,
             saved_at: row.counted_at,
             movement: None,
             count: Some(StockCountHistory {
@@ -507,7 +429,7 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
 
 /// movement の reference から元業務記録の表示情報を解決する。
 ///
-/// 65-inventory-record-traceability.md TRACE-D2 / §65.3 / §65.8.2
+/// 65-inventory-record-traceability.md TRACE-D2 / §65.7.1
 pub(crate) fn resolve_movement_source(
     reference_type: &Option<ReferenceType>,
     reference_id: &Option<i64>,
@@ -516,10 +438,7 @@ pub(crate) fn resolve_movement_source(
     let reference_id = (*reference_id)?;
     let (label_prefix, route_prefix) = match reference_type {
         ReferenceType::ReceivingRecord => ("入庫記録", "/inventory/receiving/records"),
-        ReferenceType::ReturnRecord => ("返品・交換", "/inventory/return/records"),
-        ReferenceType::ManualSale => ("手動販売出庫", "/inventory/manual-sale/records"),
         ReferenceType::DisposalRecord => ("廃棄・破損", "/inventory/disposal/records"),
-        ReferenceType::CsvImport => ("CSV取込み", "/csv-import/records"),
         ReferenceType::Stocktake => ("棚卸し", "/stocktake/records"),
         ReferenceType::TransferRecord => ("詰め替え・切り分け", "/inventory/transfer/records"),
     };
@@ -570,21 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn test_list_returns_req202_empty_table() {
-        // REQ-202: 返品・交換記録 — 返品記録一覧: 空テーブル → 0件
-        let conn = setup_db();
-        let query = ListQuery {
-            page: 1,
-            per_page: 10,
-            date_from: None,
-            date_to: None,
-        };
-        let result = list_returns(&conn, &query).unwrap();
-        assert_eq!(result.total_count, 0);
-        assert!(result.items.is_empty());
-    }
-
-    #[test]
     fn test_list_disposals_req204_empty_table() {
         // REQ-204: 廃棄・破損記録 — 廃棄記録一覧: 空テーブル → 0件
         let conn = setup_db();
@@ -614,23 +518,6 @@ mod tests {
             BizError::ValidationFailed(msg) => {
                 assert!(msg.contains("ページパラメータ"));
             }
-            _ => panic!("expected ValidationFailed, got {:?}", err),
-        }
-    }
-
-    #[test]
-    fn test_list_returns_req202_page_zero() {
-        // REQ-202: 返品・交換記録 — 返品記録一覧: page=0 → バリデーションエラー
-        let conn = setup_db();
-        let query = ListQuery {
-            page: 0,
-            per_page: 10,
-            date_from: None,
-            date_to: None,
-        };
-        let err = list_returns(&conn, &query).unwrap_err();
-        match err {
-            BizError::ValidationFailed(_) => {}
             _ => panic!("expected ValidationFailed, got {:?}", err),
         }
     }
@@ -697,28 +584,10 @@ mod tests {
                 "/inventory/receiving/records/42",
             ),
             (
-                ReferenceType::ReturnRecord,
-                7,
-                "返品・交換 #7",
-                "/inventory/return/records/7",
-            ),
-            (
-                ReferenceType::ManualSale,
-                9,
-                "手動販売出庫 #9",
-                "/inventory/manual-sale/records/9",
-            ),
-            (
                 ReferenceType::DisposalRecord,
                 11,
                 "廃棄・破損 #11",
                 "/inventory/disposal/records/11",
-            ),
-            (
-                ReferenceType::CsvImport,
-                3,
-                "CSV取込み #3",
-                "/csv-import/records/3",
             ),
             (
                 ReferenceType::Stocktake,
@@ -750,8 +619,8 @@ mod tests {
         seed_product_with_stock(&conn, "MV-SRC", 10, "pcs");
         conn.execute(
             "INSERT INTO inventory_movements \
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, is_voided, created_at, business_date, phase) \
-             VALUES ('MV-SRC', 'receiving', 5, 15, 'receiving_record', 42, 0, '2026-03-15T10:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, is_voided, created_at, business_date) \
+             VALUES ('MV-SRC', 'receiving', 5, 15, 'receiving_record', 42, 0, '2026-03-15T10:00:00', '2026-04-01')",
             [],
         )
         .unwrap();
@@ -779,8 +648,8 @@ mod tests {
         seed_product_with_stock(&conn, "MV-NULL", 10, "pcs");
         conn.execute(
             "INSERT INTO inventory_movements \
-             (product_code, movement_type, quantity, stock_after, is_voided, created_at, business_date, phase) \
-             VALUES ('MV-NULL', 'receiving', 5, 15, 0, '2026-03-15T10:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, is_voided, created_at, business_date) \
+             VALUES ('MV-NULL', 'receiving', 5, 15, 0, '2026-03-15T10:00:00', '2026-04-01')",
             [],
         )
         .unwrap();
@@ -806,7 +675,7 @@ mod tests {
 
     // ===== D-118 b2: 在庫変動の履歴（movement と計数。Matrix H1〜H9） =====
 
-    /// movement を 1 行入れる（phase は settlement_no から。id を返す）
+    /// movement を 1 行入れる（id を返す）
     #[allow(clippy::too_many_arguments)]
     fn insert_history_movement(
         conn: &DbConnection,
@@ -815,13 +684,12 @@ mod tests {
         quantity: i64,
         reference: Option<(&str, i64)>,
         business_date: &str,
-        settlement_no: Option<i64>,
         created_at: &str,
     ) -> i64 {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 reference_type, reference_id, is_voided, created_at, business_date, phase, settlement_no)
-             VALUES (?1, ?2, ?3, 0, ?4, ?5, 0, ?6, ?7, ?8, ?9)",
+                 reference_type, reference_id, is_voided, created_at, business_date)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, 0, ?6, ?7)",
             rusqlite::params![
                 code,
                 movement_type,
@@ -830,8 +698,6 @@ mod tests {
                 reference.map(|r| r.1),
                 created_at,
                 business_date,
-                i64::from(settlement_no.is_some()),
-                settlement_no,
             ],
         )
         .unwrap();
@@ -846,20 +712,17 @@ mod tests {
         value: i64,
         fresh: bool,
         business_date: &str,
-        settlement_no: Option<i64>,
         counted_at: &str,
         stocktake_item_id: Option<i64>,
     ) -> i64 {
         conn.execute(
-            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-                 settlement_no, seen_movement_id, stocktake_item_id, counted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date, seen_movement_id, stocktake_item_id, counted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 code,
                 value,
                 if fresh { "fresh" } else { "default" },
                 business_date,
-                settlement_no,
                 fresh.then_some(0_i64),
                 stocktake_item_id,
                 counted_at,
@@ -898,121 +761,56 @@ mod tests {
     /// Matrix H の fixture の ids（保存の順に入れる。保存の時刻の順と鍵の順が違う形）
     struct HistoryFixture {
         initial: i64,
-        z101: i64,
+        d1_disposal: i64,
         default9: i64,
         receiving: i64,
-        z102_voided: i64,
+        voided: i64,
         fresh10: i64,
         default8: i64,
-        sale_auto: i64,
-        z102_again: i64,
+        disposal: i64,
+        transfer: i64,
     }
 
     fn seed_history_fixture(conn: &DbConnection, code: &str) -> HistoryFixture {
         seed_product_with_stock(conn, code, 0, "pcs");
-        let initial = insert_history_movement(
-            conn,
-            code,
-            "receiving",
-            10,
-            None,
-            D2,
-            None,
-            "2026-10-02T09:00:01",
-        );
-        let z101 = insert_history_movement(
-            conn,
-            code,
-            "sale_auto",
-            -1,
-            Some(("csv_import", 1)),
-            D1,
-            Some(101),
-            "2026-10-02T09:00:02",
-        );
-        let default9 =
-            insert_history_count(conn, code, 9, false, D2, None, "2026-10-02T09:00:03", None);
-        let receiving = insert_history_movement(
-            conn,
-            code,
-            "receiving",
-            2,
-            Some(("receiving_record", 7)),
-            D2,
-            None,
-            "2026-10-02T09:00:04",
-        );
-        let z102_voided = insert_history_movement(
-            conn,
-            code,
-            "sale_auto",
-            -1,
-            Some(("csv_import", 2)),
-            D2,
-            Some(102),
-            "2026-10-02T09:00:05",
-        );
-        let fresh10 = insert_history_count(
-            conn,
-            code,
-            10,
-            true,
-            D2,
-            Some(102),
-            "2026-10-02T09:00:06",
-            None,
-        );
-        let default8 =
-            insert_history_count(conn, code, 8, false, D1, None, "2026-10-02T09:00:07", None);
-        let sale_auto = insert_history_movement(
-            conn,
-            code,
-            "sale_auto",
-            -1,
-            None,
-            D2,
-            None,
-            "2026-10-02T09:00:08",
-        );
+        let at = |second: u32| format!("2026-10-02T09:00:{second:02}");
+        let movement = |kind: &str, quantity: i64, reference, date: &str, second: u32| {
+            insert_history_movement(conn, code, kind, quantity, reference, date, &at(second))
+        };
+        let count = |value: i64, fresh: bool, date: &str, second: u32| {
+            insert_history_count(conn, code, value, fresh, date, &at(second), None)
+        };
+        let fixture = HistoryFixture {
+            initial: movement("receiving", 10, None, D2, 1),
+            d1_disposal: movement("disposal", -1, Some(("disposal_record", 1)), D1, 2),
+            default9: count(9, false, D2, 3),
+            receiving: movement("receiving", 2, Some(("receiving_record", 7)), D2, 4),
+            voided: movement("disposal", -1, Some(("disposal_record", 2)), D2, 5),
+            fresh10: count(10, true, D2, 6),
+            default8: count(8, false, D1, 7),
+            // 参照の無い入庫のほかは、初期在庫とみなさない
+            disposal: movement("disposal", -1, None, D2, 8),
+            transfer: movement("transfer", -1, Some(("transfer_record", 3)), D2, 9),
+        };
         conn.execute(
             "UPDATE inventory_movements SET is_voided = 1 WHERE id = ?1",
-            [z102_voided],
+            [fixture.voided],
         )
         .unwrap();
-        let z102_again = insert_history_movement(
-            conn,
-            code,
-            "sale_auto",
-            -1,
-            Some(("csv_import", 3)),
-            D2,
-            Some(102),
-            "2026-10-02T09:00:09",
-        );
-        HistoryFixture {
-            initial,
-            z101,
-            default9,
-            receiving,
-            z102_voided,
-            fresh10,
-            default8,
-            sale_auto,
-            z102_again,
-        }
+        fixture
     }
 
-    /// H1 の fixture の期待の並び（ADR D1 の鍵から手で求めた新しい順）
+    /// H1 の fixture の期待の並び（業務日の新しい順。同じ日は保存の新しい順で、初期在庫がいちばん古い）
     fn expected_history_order(f: &HistoryFixture) -> Vec<(&'static str, i64)> {
         vec![
-            ("c", f.fresh10),    // (D2,1,102,1)
-            ("m", f.z102_again), // (D2,1,102,0)
-            ("m", f.sale_auto),  // (D2,0,NULL,0) 保存 09:00:08
-            ("m", f.receiving),  // (D2,0,NULL,0) 保存 09:00:04
-            ("c", f.default9),   // (D2,0,NULL,0) 保存 09:00:03
-            ("m", f.initial),    // (D2,0,NULL,-1)
-            ("m", f.z101),       // (D1,1,101,0)
-            ("c", f.default8),   // (D1,0,NULL,0)
+            ("m", f.transfer),
+            ("m", f.disposal),
+            ("c", f.fresh10),
+            ("m", f.receiving),
+            ("c", f.default9),
+            ("m", f.initial),
+            ("c", f.default8),
+            ("m", f.d1_disposal),
         ]
     }
 
@@ -1028,8 +826,8 @@ mod tests {
 
     #[test]
     fn test_list_movements_req303_req205_orders_counts_and_movements_by_ledger_key() {
-        // REQ-303 / REQ-205 / SPEC-STK-CNT-D1・D9（44 の D-118 の b2 の節、65）: movement と計数を 1 つの履歴に混ぜ、
-        // 鍵の降順で返す。取り消した movement は出ない（H6）、初期在庫の印は receiving だけ（H8）。Matrix H1
+        // REQ-303 / REQ-205 / SPEC-STK-CNT-D1・D9（44 §23.8、65）: movement と計数を 1 つの履歴に混ぜ、
+        // 鍵の降順で返す。取り消した movement は出ない（H6）、初期在庫の印は参照の無い入庫だけ（H8）。Matrix H1
         let conn = setup_db();
         let f = seed_history_fixture(&conn, "H-1");
         let before = table_rows(&conn);
@@ -1038,71 +836,34 @@ mod tests {
 
         assert_eq!(history_ids(&result.items), expected_history_order(&f));
         assert_eq!(result.total_count, 8);
-        assert!(!history_ids(&result.items).contains(&("m", f.z102_voided)));
-        // 行の値（業務日・精算回数・保存の時刻・種類）
-        let fresh = &result.items[0];
-        assert_eq!(fresh.kind, StockHistoryKind::Count);
-        assert_eq!(
+        assert!(!history_ids(&result.items).contains(&("m", f.voided)));
+        // 行の値（業務日・保存の時刻・種類）
+        let values = |index: usize| {
+            let item = &result.items[index];
             (
-                fresh.business_date.as_str(),
-                fresh.settlement_no,
-                fresh.saved_at.as_str()
-            ),
-            (D2, Some(102), "2026-10-02T09:00:06")
+                item.kind,
+                item.business_date.as_str(),
+                item.saved_at.as_str(),
+            )
+        };
+        assert_eq!(
+            values(2),
+            (StockHistoryKind::Count, D2, "2026-10-02T09:00:06")
         );
-        let count = fresh.count.as_ref().unwrap();
+        let count = result.items[2].count.as_ref().unwrap();
         assert_eq!(count.count_value, 10);
         assert_eq!(count.count_kind, StockCountKind::Fresh);
         assert_eq!(count.stock_unit, ProductStockUnit::Pcs);
-        let z101 = &result.items[6];
-        assert_eq!(z101.kind, StockHistoryKind::Movement);
         assert_eq!(
-            (
-                z101.business_date.as_str(),
-                z101.settlement_no,
-                z101.saved_at.as_str()
-            ),
-            (D1, Some(101), "2026-10-02T09:00:02")
-        );
-        let default8 = &result.items[7];
-        assert_eq!(
-            (default8.business_date.as_str(), default8.settlement_no),
-            (D1, None)
-        );
-        assert_eq!(
-            default8.count.as_ref().unwrap().count_kind,
+            result.items[6].count.as_ref().unwrap().count_kind,
             StockCountKind::Default
+        );
+        assert_eq!(
+            values(7),
+            (StockHistoryKind::Movement, D1, "2026-10-02T09:00:02")
         );
         // 読取りだけで何も書かない
         assert_eq!(table_rows(&conn), before);
-
-        // 別の商品: 取込みの無いときに保存した fresh な計数（n が NULL）の後に精算 0 の Z004 を取り込んだ
-        seed_product_with_stock(&conn, "H-1B", 0, "pcs");
-        let fresh_null = insert_history_count(
-            &conn,
-            "H-1B",
-            5,
-            true,
-            D2,
-            None,
-            "2026-10-02T10:00:00",
-            None,
-        );
-        let z0 = insert_history_movement(
-            &conn,
-            "H-1B",
-            "sale_auto",
-            -1,
-            Some(("csv_import", 4)),
-            D2,
-            Some(0),
-            "2026-10-02T11:00:00",
-        );
-        let result = list_movements(&conn, &history_query("H-1B")).unwrap();
-        assert_eq!(
-            history_ids(&result.items),
-            vec![("m", z0), ("c", fresh_null)]
-        );
 
         // 計数の無い商品は movement だけの履歴
         seed_product_with_stock(&conn, "H-1C", 0, "pcs");
@@ -1113,7 +874,6 @@ mod tests {
             3,
             None,
             D1,
-            None,
             "2026-10-01T09:00:00",
         );
         let result = list_movements(&conn, &history_query("H-1C")).unwrap();
@@ -1126,7 +886,7 @@ mod tests {
         let conn = setup_db();
         seed_product_with_stock(&conn, "H-2", 0, "pcs");
         let same = "2026-10-02T09:00:00";
-        let count_a = insert_history_count(&conn, "H-2", 4, false, D2, None, same, None);
+        let count_a = insert_history_count(&conn, "H-2", 4, false, D2, same, None);
         // 入庫は reference を付ける（NULL だと初期在庫の印で鍵が変わる）
         let receiving = |id: i64, saved_at: &str| {
             insert_history_movement(
@@ -1136,24 +896,14 @@ mod tests {
                 1,
                 Some(("receiving_record", id)),
                 D2,
-                None,
                 saved_at,
             )
         };
         let mv_a = receiving(1, same);
         let mv_b = receiving(2, same);
-        let count_b = insert_history_count(&conn, "H-2", 5, false, D2, None, same, None);
+        let count_b = insert_history_count(&conn, "H-2", 5, false, D2, same, None);
         let later = receiving(3, "2026-10-02T09:00:01");
-        let early = insert_history_count(
-            &conn,
-            "H-2",
-            6,
-            false,
-            D2,
-            None,
-            "2026-10-02T08:59:59",
-            None,
-        );
+        let early = insert_history_count(&conn, "H-2", 6, false, D2, "2026-10-02T08:59:59", None);
 
         let result = list_movements(&conn, &history_query("H-2")).unwrap();
 
@@ -1183,19 +933,9 @@ mod tests {
             1,
             Some(("receiving_record", 1)),
             D1,
-            None,
             "2026-10-03T09:00:00",
         );
-        let count = insert_history_count(
-            &conn,
-            "H-3",
-            4,
-            false,
-            D1,
-            None,
-            "2026-10-03T10:00:00",
-            None,
-        );
+        let count = insert_history_count(&conn, "H-3", 4, false, D1, "2026-10-03T10:00:00", None);
         let query = |from: &str, to: &str| MovementQuery {
             date_from: Some(from.to_string()),
             date_to: Some(to.to_string()),
@@ -1244,7 +984,6 @@ mod tests {
             1,
             Some(("stocktake", 1)),
             D1,
-            None,
             "2026-10-02T09:00:10",
         );
         let with_type = |movement_type: Option<MovementType>| MovementQuery {
@@ -1342,12 +1081,10 @@ mod tests {
             3,
             false,
             D1,
-            None,
             "2026-10-01T10:00:00",
             Some(referenced_item),
         );
-        let unlinked =
-            insert_history_count(&conn, "H-7", 3, true, D1, None, "2026-10-01T11:00:00", None);
+        let unlinked = insert_history_count(&conn, "H-7", 3, true, D1, "2026-10-01T11:00:00", None);
         let mv = insert_history_movement(
             &conn,
             "H-7",
@@ -1355,7 +1092,6 @@ mod tests {
             -1,
             Some(("disposal_record", 15)),
             D1,
-            None,
             "2026-10-01T12:00:00",
         );
 
@@ -1363,12 +1099,12 @@ mod tests {
 
         assert_eq!(
             history_ids(&result.items),
-            vec![("c", unlinked), ("m", mv), ("c", linked)]
+            vec![("m", mv), ("c", unlinked), ("c", linked)]
         );
-        let unlinked_count = result.items[0].count.as_ref().unwrap();
+        let unlinked_count = result.items[1].count.as_ref().unwrap();
         assert_eq!(unlinked_count.stocktake_id, None);
         assert!(unlinked_count.source.is_none());
-        let movement_source = result.items[1]
+        let movement_source = result.items[0]
             .movement
             .as_ref()
             .unwrap()
@@ -1447,7 +1183,6 @@ mod tests {
             -1,
             Some(("disposal_record", 1)),
             D1,
-            None,
             "2026-10-01T09:00:00",
         )
     }
@@ -1464,11 +1199,10 @@ mod tests {
             450,
             false,
             "2099-01-01",
-            None,
             "2026-10-02T08:00:00",
             None,
         );
-        // SH-1A の (D2,0) の行の間（保存 09:00:04 と 09:00:08）に入る
+        // SH-1A の D2 の行の間（保存 09:00:06 と 09:00:08）に入る
         let between = insert_history_movement(
             &conn,
             "SH-1B",
@@ -1476,10 +1210,9 @@ mod tests {
             250,
             Some(("receiving_record", 9)),
             D2,
-            None,
-            "2026-10-02T09:00:06",
+            "2026-10-02T09:00:07",
         );
-        // 鍵は D1 の精算 101 より後ろ、既定の計数（保存 09:00:07）より前
+        // SH-1A の D1 の既定の計数（保存 09:00:07）より新しい
         let on_d1 = insert_history_movement(
             &conn,
             "SH-1B",
@@ -1487,7 +1220,6 @@ mod tests {
             -10,
             Some(("disposal_record", 3)),
             D1,
-            None,
             "2026-10-02T09:00:08",
         );
         // 登録したときの数は、同じ日のほかの行より後に保存しても、その日のいちばん古い行になる
@@ -1498,7 +1230,6 @@ mod tests {
             100,
             None,
             D2,
-            None,
             "2026-10-02T09:00:20",
         );
         let before = table_rows(&conn);
@@ -1509,17 +1240,17 @@ mod tests {
             row_ids(&result.items),
             vec![
                 ("c", future),
-                ("c", f.fresh10),
-                ("m", f.z102_again),
-                ("m", f.sale_auto),
+                ("m", f.transfer),
+                ("m", f.disposal),
                 ("m", between),
+                ("c", f.fresh10),
                 ("m", f.receiving),
                 ("c", f.default9),
                 ("m", registered_late),
                 ("m", f.initial),
-                ("m", f.z101),
                 ("m", on_d1),
                 ("c", f.default8),
+                ("m", f.d1_disposal),
             ]
         );
         assert_eq!(result.total_count, 12);
@@ -1532,7 +1263,7 @@ mod tests {
             ),
             ("SH-1B", "テスト商品_SH-1B", ProductStockUnit::M)
         );
-        let movement = &result.items[4];
+        let movement = &result.items[3];
         assert_eq!(
             (
                 movement.product_code.as_str(),
@@ -1543,14 +1274,14 @@ mod tests {
         );
         let source = movement.item.movement.as_ref().unwrap().source.as_ref();
         assert_eq!(source.unwrap().label, "入庫記録 #9");
-        assert_eq!(result.items[2].product_code, "SH-1A");
+        assert_eq!(result.items[4].product_code, "SH-1A");
         // 読取りだけで何も書かない
         assert_eq!(table_rows(&conn), before);
     }
 
     #[test]
     fn test_list_stock_history_req303_groups_partition_all_rows() {
-        // REQ-303 / INV-1 / ADR D9（T2）: どの行も 8 つの分類のちょうど 1 つに入り、絞り込みと行の分類が一致する
+        // REQ-303 / INV-1 / ADR D9（T2）: どの行も 6 つの分類のちょうど 1 つに入り、絞り込みと行の分類が一致する
         use StockHistoryGroup as G;
         let conn = setup_db();
         seed_product_with_stock(&conn, "SH-2", 0, "pcs");
@@ -1562,37 +1293,16 @@ mod tests {
                 quantity,
                 reference,
                 D1,
-                // 取込みの変動だけが精算回数を持つ（表の CHECK）
-                reference.filter(|r| r.0 == "csv_import").map(|r| r.1),
                 "2026-10-01T09:00:00",
             );
             ("m", id)
         };
         let mut expected = vec![
-            (movement("sale_auto", -2, Some(("csv_import", 1))), G::Sold),
-            (movement("sale_auto", 0, Some(("csv_import", 2))), G::Sold),
-            // 売上より返品が多い取込み
-            (
-                movement("sale_auto", 1, Some(("csv_import", 3))),
-                G::Returned,
-            ),
-            (
-                movement("sale_manual", -1, Some(("manual_sale", 1))),
-                G::Sold,
-            ),
             (
                 movement("receiving", 5, Some(("receiving_record", 1))),
                 G::Received,
             ),
             (movement("receiving", 10, None), G::Registered),
-            (
-                movement("return", 1, Some(("return_record", 1))),
-                G::Returned,
-            ),
-            (
-                movement("return", -1, Some(("return_record", 2))),
-                G::Returned,
-            ),
             (
                 movement("disposal", -1, Some(("disposal_record", 1))),
                 G::Disposed,
@@ -1619,16 +1329,7 @@ mod tests {
         .unwrap();
         let stocktake_item = conn.last_insert_rowid();
         for (item, group) in [(Some(stocktake_item), G::Stocktaken), (None, G::Adjusted)] {
-            let id = insert_history_count(
-                &conn,
-                "SH-2",
-                3,
-                false,
-                D1,
-                None,
-                "2026-10-01T10:00:00",
-                item,
-            );
+            let id = insert_history_count(&conn, "SH-2", 3, false, D1, "2026-10-01T10:00:00", item);
             expected.push((("c", id), group));
         }
 
@@ -1641,9 +1342,7 @@ mod tests {
         assert_eq!(actual, expected.iter().copied().collect());
 
         for group in [
-            G::Sold,
             G::Received,
-            G::Returned,
             G::Disposed,
             G::Transferred,
             G::Adjusted,
@@ -1678,16 +1377,7 @@ mod tests {
         let target = seed_named_movement(&conn, "SH-3", "毛糸");
         seed_named_movement(&conn, "SH-30", "毛糸 赤");
         seed_named_movement(&conn, "XSH-3", "SH-3 用の箱");
-        insert_history_count(
-            &conn,
-            "SH-30",
-            1,
-            false,
-            D1,
-            None,
-            "2026-10-01T10:00:00",
-            None,
-        );
+        insert_history_count(&conn, "SH-30", 1, false, D1, "2026-10-01T10:00:00", None);
         let query = |code: &str| StockHistoryQuery {
             product_code: Some(code.to_string()),
             date_from: None,
@@ -1718,16 +1408,7 @@ mod tests {
             [],
         )
         .unwrap();
-        let count = insert_history_count(
-            &conn,
-            "SH-4A",
-            1,
-            false,
-            D1,
-            None,
-            "2026-10-01T10:00:00",
-            None,
-        );
+        let count = insert_history_count(&conn, "SH-4A", 1, false, D1, "2026-10-01T10:00:00", None);
 
         for (keyword, expected) in [
             ("赤 毛糸", vec![("c", count), ("m", red)]),
@@ -1810,9 +1491,8 @@ mod tests {
         let mut expected = Vec::new();
         for date in ["2026-09-30", D1, D2, "2026-10-03"] {
             let at = format!("{date}T09:00:00");
-            let movement =
-                insert_history_movement(&conn, "SH-8", "disposal", -1, None, date, None, &at);
-            let count = insert_history_count(&conn, "SH-8", 1, false, date, None, &at, None);
+            let movement = insert_history_movement(&conn, "SH-8", "disposal", -1, None, date, &at);
+            let count = insert_history_count(&conn, "SH-8", 1, false, date, &at, None);
             if [D1, D2].contains(&date) {
                 expected.extend([("m", movement), ("c", count)]);
             }
@@ -1885,7 +1565,7 @@ mod tests {
         for query in [
             stock_history_query(),
             StockHistoryQuery {
-                group: Some(StockHistoryGroup::Sold),
+                group: Some(StockHistoryGroup::Disposed),
                 ..stock_history_query()
             },
             StockHistoryQuery {
@@ -1898,8 +1578,8 @@ mod tests {
             },
         ] {
             let ids = row_ids(&list_stock_history(&conn, &query).unwrap().items);
-            assert!(!ids.contains(&("m", f.z102_voided)), "{query:?}");
-            assert!(ids.contains(&("m", f.z102_again)), "{query:?}");
+            assert!(!ids.contains(&("m", f.voided)), "{query:?}");
+            assert!(ids.contains(&("m", f.disposal)), "{query:?}");
         }
     }
 
@@ -1940,7 +1620,7 @@ mod tests {
             },
             StockHistoryQuery {
                 date_to: Some(D2.to_string()),
-                group: Some(StockHistoryGroup::Sold),
+                group: Some(StockHistoryGroup::Disposed),
                 ..unbounded()
             },
         ] {
@@ -2015,10 +1695,15 @@ mod tests {
     }
 
     #[test]
-    fn test_list_inventory_records_req206_allowlist_six_types_four_statuses() {
-        // REQ-206 / 44-cmd §23.10: 値域だけを6種・4値へ拡張し未知値は拒否する
+    fn test_list_inventory_records_req206_allowlist_four_types_four_statuses() {
+        // REQ-206 / 44-cmd §23.10: 種類は4種・状態は4値だけを受け、未知値は拒否する
         let conn = setup_db();
-        for record_type in ["csv_import", "stocktake"] {
+        for record_type in [
+            "receiving_record",
+            "disposal_record",
+            "transfer_record",
+            "stocktake",
+        ] {
             let query = crate::db::disposal_repo::InventoryRecordQuery {
                 record_type: Some(record_type.to_string()),
                 date_from: None,

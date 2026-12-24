@@ -258,7 +258,7 @@ mod tests {
     fn test_log_retention_days_req902_initial_value_is_3000() {
         // REQ-902: ログ管理（操作ログ記録/一覧/自動削除）
         // Task: MNT-02
-        // MNT-02-D1: 新しい DB の log_retention_days は "3000"（schema_v1 の初期データ）
+        // MNT-02-D1: 新しい DB の log_retention_days は "3000"（起点の初期データ）
         let (_dir, conn) = setup_test_db();
 
         let value = db::system_repo::get_setting(&conn, "log_retention_days").unwrap();

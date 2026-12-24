@@ -56,11 +56,9 @@ bash scripts/local-ci.sh full  # 任意
 bash scripts/tests/run-workflow-tests.sh
 ```
 
-changedはorigin/main（なければmain）とのmerge-baseからPR全差分を分類する。push増分とは異なる。fullはdocs、実履歴PK5、shell syntax、workflow YAML、workflow回帰、Rust fmt/clippy/tests、bindings、traceability、frontend install/routes/typecheck/lint/format/tests/build、envを保持する。npm auditは従来どおりwarn-only。fullは`node_modules`がsymlinkならgateの前に失敗する（`npm ci`がsymlink先を空にするため）。changedは検査しない。
+changedはorigin/main（なければmain）とのmerge-baseからPR全差分を分類する。push増分とは異なる。fullはdocs、実履歴PK5、shell syntax、workflow YAML、workflow回帰、Rust fmt/clippy/tests、bindings、traceability、frontend install/typecheck/lint/format/tests/build、envを保持する。npm auditは従来どおりwarn-only。fullは`node_modules`がsymlinkならgateの前に失敗する（`npm ci`がsymlink先を空にするため）。changedは検査しない。
 
 local fullとhosted workflow jobは同じ`run-workflow-tests.sh`を呼び、検証一覧を複製しない。hosted docs jobは全経路でfetch-depth: 0、実PR head/baseを用いてPK5・先走りの検査を実行し、doc check にも `WORKFLOW_BASE_SHA`（PR の base）を渡す（active な packet と新しい path:行 の起点、D-145 (5)(10)）。workflow job も fetch-depth: 0（suite の実 repo の self-pass が起点を要る）。浅い履歴や解決不能baseは成功にしない。Node pinとRuby/ripgrep/Pythonを用意する。
-
-`bash scripts/doc-consistency-check.sh` の通常の設計書チェックで、UI-FORM-D1 の採用表・部品例・決定・技術スタックと、UI-01b の4コマンドの生成状況を検査する。文書だけの変更でも Python 標準ライブラリで確認し、依存関係・実装・生成した型とコマンドの実在は frontend の Vitest で確かめる。
 
 local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD更新・CLEANからDIRTYへの変更を失敗にする。DIRTYは診断用。localでの失敗を無視しない。
 
@@ -68,11 +66,11 @@ local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD�
 
 `classify-changes.sh`の既存9key（rust/rust_drift/frontend/docs/env/generated/traceability/workflow/unknown）を共有する。workflow=trueはworkflow回帰の意味だけで、consumerがRust/frontendへ再昇格させない。詳細path表はMG-D4。rename/copyの両pathと削除を分類し、未知path/比較不能はfull fallback。
 
-D-190 の対象を選ぶときだけ `--with-doc-trace`（共有フックは旧版の分類器と互換にするため単一 ref を `INVENTORY_DOC_TRACE_REFS=1` で通知）で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、取込契約の既存試験を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
+D-190 の対象を選ぶときだけ `--with-doc-trace`（共有フックは旧版の分類器と互換にするため単一 ref を `INVENTORY_DOC_TRACE_REFS=1` で通知）で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、消した表・設定・処理の名が戻っていないことの試験（`import_internal_contract_test`、D-201）を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
 
 ## Pre-push Contract
 
-pre-pushは実際のpush先remote_refのReady状態を確認し、Ready pushと照会失敗を拒否する。修正はDraftへ戻す。push先のbranchのPRがopenに無くmergedにあればpushを拒否し、mainから新しいbranchを案内する。pushするfileに未stageの変更があればWARNを出してpushを続ける。review の報告を置いた head の監査を record せずに head を進める push を拒否する（条件と回復は[merge-evidence](agent-guidance/merge-evidence.md#実行手順)の record の段）。Rust、docs、env、traceability、frontend routes/typecheck/lintとPK5・先走りの検査を維持する。修正後は対象検証・改版record・hosted finalを使う。
+pre-pushは実際のpush先remote_refのReady状態を確認し、Ready pushと照会失敗を拒否する。修正はDraftへ戻す。push先のbranchのPRがopenに無くmergedにあればpushを拒否し、mainから新しいbranchを案内する。pushするfileに未stageの変更があればWARNを出してpushを続ける。review の報告を置いた head の監査を record せずに head を進める push を拒否する（条件と回復は[merge-evidence](agent-guidance/merge-evidence.md#実行手順)の record の段）。Rust、docs、env、traceability、frontend typecheck/lintとPK5・先走りの検査を維持する。修正後は対象検証・改版record・hosted finalを使う。
 
 Rust または traceability 分類では対応表を一度検査する（上記の文書差分以外は `cargo run --bin generate_traceability -- --check`）。T1/T2/T4のERRORをpush拒否、T3を従来どおりWARNとして扱う。全Rust関数名へ`_reqNNN`だけを要求する重複検査は使わない。REQ対象の名前規約と、技術/workflowテストの適用SPEC・設計IDはreviewで確認し、機械検査の成功を全テストの仕様対応の証明にしない。
 

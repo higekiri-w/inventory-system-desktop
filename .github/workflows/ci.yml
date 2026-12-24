@@ -377,12 +377,6 @@ jobs:
       - name: npm install
         run: npm ci
 
-      - name: Generate route tree
-        # .npmrc の ignore-scripts=true (Mini Shai-Hulud worm 防御) で
-        # pretypecheck / prelint の lifecycle hook が auto-run しないため、
-        # CI で明示的に routeTree.gen.ts を生成 (npm run <script> は許容コマンド)
-        run: npm run generate:routes
-
       - name: npm typecheck
         run: npm run typecheck
 
@@ -393,8 +387,6 @@ jobs:
         run: npm run format:check
 
       - name: npm test
-        # Phase 1 7-7a で導入した Vitest による純関数 unit test (option A、4 file / 71 ケース)
-        # pretest hook で generate:routes を呼ぶが、CI では既に generate 済のため idempotent
         run: npm test
 
       - name: npm build

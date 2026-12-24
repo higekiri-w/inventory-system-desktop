@@ -11,7 +11,7 @@
 
 ## スキルの選択
 
-`.agents/skills/<名前>/SKILL.md` が手順の実体。一部は `.claude/skills/` からも同じファイルを参照する。開始・実装・審査の使い分けは [既存資産 router 表](AGENT_OPERATING_MANUAL.md#4-既存資産-router-表) を参照する。作業者向け画面は inventory-operator-ui、テストの設計は test-design、原因の調査は systematic-debugging を必要なときに使う。製品仕様と安全・承認条件はリポジトリの正本に従う。
+`.agents/skills/<名前>/SKILL.md` が手順の実体。一部は `.claude/skills/` からも同じファイルを参照する。開始・実装・審査の使い分けは [既存資産 router 表](AGENT_OPERATING_MANUAL.md#4-既存資産-router-表) を参照する。テストの設計は test-design、原因の調査は systematic-debugging を必要なときに使う。製品仕様と安全・承認条件はリポジトリの正本に従う。
 
 ## 外部スキルの出典
 

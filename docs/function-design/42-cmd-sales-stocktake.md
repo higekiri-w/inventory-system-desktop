@@ -1,13 +1,13 @@
-## 22. CMD-09: 売上集計コマンド群 / CMD-10: 棚卸しコマンド群 / CMD-01 追加: 一括インポート / CMD-11 部分: 整合性チェック
+## 22. CMD-10: 棚卸しコマンド群 / CMD-01 追加: 一括インポート / CMD-11 部分: 整合性チェック
 
-### 計数の置き場と在庫の求め直しの契約（D-118。b1 で実装済み）
+### 計数の置き場と在庫の求め直しの契約（D-118）
 
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D5・D6）の CMD-10 の側。b1（停止 ADR の 5 つの入口を外す単位。SPEC-STK-CNT-D12）で、旧い数の上書きの command を外し、下の 4 つの command を足した。旧 ADR（時点証拠）の begin / save / abandon の 3 command・token・AppState の context の保管・DB 世代の失効は持たない（置き換えた）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D5・D6）の CMD-10 の側。
 
 | command | wire 入力 | wire 出力 |
 |---|---|---|
 | save_stock_count | request: SaveStockCountRequest（`product_code`・`count_value: i64`・`fresh: bool`・`business_date: String`・`stocktake_item_id: Option<i64>`） | Result<StockCountSaveResult, CmdError> |
-| preview_stock_count_placement | `product_code`・`business_date` | Result<CountPlacementPreview, CmdError>（`later_count_exists` と、計数の欄に出す商品の文脈: `product_name`・`stock_unit`・写しの `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`・効く計数の `count_value`・`count_kind`・`count_business_date`〈計数が無ければ null〉。棚卸しの明細の無い商品を「今の数を入れる」で開くときの読取り。b1 の Plan Review round 1 の是正） |
+| preview_stock_count_placement | `product_code`・`business_date` | Result<CountPlacementPreview, CmdError>（`later_count_exists` と、計数の欄に出す商品の文脈: `product_name`・`stock_unit`・写しの `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`・効く計数の `count_value`・`count_kind`・`count_business_date`〈計数が無ければ null〉。棚卸しの明細の無い商品を「今の数を入れる」で開くときの読取り） |
 | zero_uncounted_items | `stocktake_id`・`product_codes: Vec<String>`・`business_date: String` | Result<Vec<StockCountSaveResult>, CmdError> |
 | list_recheck_products | なし | Result<Vec<CountRecoveryTarget>, CmdError> |
 | preview_next_year_purchases（D-178） | `stocktake_id`・`base_date`・`initial_stock_choices`・`in_year_receiving_item_ids: Vec<i64>` | Result<NextYearPreview, CmdError>（[35](35-biz-stocktake-service.md) §20.4a。書かない読取り） |
@@ -17,10 +17,9 @@
 - StockCountSaveResult は保存した計数の `id`・`count_kind`（`default` / `fresh`）、求め直しの後の `stock`・`stock_range_low`・`stock_range_high`・`recount_reasons`（[40](40-cmd-product.md) の enum）、`later_count_exists`。
 - `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品コード → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）・`next_year_choices`（確認の窓で見せた翌年の候補の全部の `{ receiving_item_id, in_year }`）・`next_year_unassigned_ids`（窓で名指した問屋の決まらない入庫の id）・`next_year_cutoff_exists`（窓で見せた境のある問屋の有無。3 つとも D-178。CMD は落とさず既定値にも替えずに BIZ へ渡す）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked` と `next_year_changed`。
 - get_stocktake_items / get_stocktake_record は、明細ごとに効く計数の値・種類・日付、写しの在庫と範囲、要再確認の理由、差異（35 の新契約の「読取り」）を BIZ から透過する。get_stocktake_record は完了の後の差（差のある明細と差の合計。35 の新契約の「完了」）も透過する。
-- `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（[75](75-ui-integrity-check.md)）。
-- b1 で新しい command の tauri / specta 属性、collect_commands への登録、旧い数の上書きの command の登録の削除、bindings の生成と全 caller / mock の切替を一緒に行った。
+- `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（75）。
 
-b1 で足した command のシグネチャ（PC の今日は CMD が `chrono::Local` から読んで BIZ へ渡す）:
+上の表の command のシグネチャ（PC の今日は CMD が `chrono::Local` から読んで BIZ へ渡す）:
 
 ```
 #[tauri::command]
@@ -38,146 +37,38 @@ fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecoveryTarg
 ```
 src-tauri/src/
   cmd/
-    mod.rs               -- pub mod sales_cmd, stocktake_cmd, integrity_cmd を追加
+    mod.rs               -- pub mod stocktake_cmd, integrity_cmd
     product_cmd.rs       -- CMD-01（既存スタブ → 5.4節の実装 + import追加）
-    sales_cmd.rs         -- 売上集計関連のTauriコマンド（CMD-09）
     stocktake_cmd.rs     -- 棚卸し関連のTauriコマンド（CMD-10）
     integrity_cmd.rs     -- 整合性チェックのTauriコマンド（CMD-11部分）
-    csv_import_cmd.rs    -- 既存（CMD-07）
-    plu_export_cmd.rs    -- 既存（CMD-08）
 ```
 
 ---
 
-### 22.2 CMD層の原則（17.2節を継承）
+### 22.2 CMD層の原則
 
-17.2節（41-cmd-pos.md）の原則をそのまま適用:
+どの CMD にも当てはまる:
 - 薄いラッパー: state.db.lock() → BIZ呼出し → BizError→CmdError変換
 - 業務バリデーション、ビジネスロジックは持たない
 - wire の有限文字列を内部 enum へ変換する境界処理はCMD責務とする。変換後の値に対する業務条件はBIZだけが判定する
-
-**キャッシュ**: CMD-09/10/整合性コマンドは preview_cache を使用しない。DB接続のみ。
+- ファイルの大きさの上限のように、大きな入力を BIZ へ渡す前に弾く検査は置いてよい（BIZ にも同じ検査を置く）
 
 ---
 
 ### 22.3 BizError → CmdError 変換
 
-40-cmd-product.md 5.3節 と 41-cmd-pos.md 17.4節 の既存変換ルールに以下を追加:
+40-cmd-product.md 5.3節 の変換ルールに以下を追加:
 
 | BizError | CmdError.kind | CmdError.message |
 |----------|--------------|------------------|
 | ValidationFailedAt { message, field } | "validation" | message をそのまま使用し、field も保持 |
 | StocktakeInProgress(msg) | "stocktake_in_progress" | msg をそのまま使用 |
 | StocktakeNotInProgress(msg) | "stocktake_not_in_progress" | msg をそのまま使用 |
-| StocktakeGuard { message, recovery } | "stocktake_guard" | message をそのまま使用し、`stocktake_recovery` に recovery を載せる（D-118 の b1。[40](40-cmd-product.md)） |
+| StocktakeGuard { message, recovery } | "stocktake_guard" | message をそのまま使用し、`stocktake_recovery` に recovery を載せる（[40](40-cmd-product.md)） |
 
 **stocktake_in_progress を新設した理由**: 棚卸し開始時の「既に進行中」は一般的なバリデーションエラーとは性質が異なる。UI側で「進行中の棚卸しに移動」等の案内を出すために種別を分ける。
 
-**完了の拒否**: BIZ-06 は未計数・要再確認・取り込んでいない精算を `StocktakeGuard`（code `completion_blocked`）で返す。CMD は回復型を写すだけで、対象の選別や回復の可否を判定しない。
-
----
-
-### 22.4 CMD-09 コマンド
-
-#### get_daily_sales
-
-**関数要求**: 指定日の売上レポートを取得する
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-fn get_daily_sales(
-    state: State<AppState>,
-    date: String,
-) -> Result<DailySalesReport, CmdError>
-```
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得
-2. biz::sales_service::get_daily_sales(&conn, &date) を呼ぶ
-3. Ok → DailySalesReport をそのまま返す
-4. Err(BizError) → CmdError に変換して返す
-
-#### get_daily_report_sheet（D-120）
-
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
-
-**関数要求**: 指定日の日報の紙の内容（1 日 1 枚）を取得する。内容と規則は BIZ-05 の [34 §19.3a](34-biz-sales-service.md) の SALES-SHEET-D1〜D6 が持ち、CMD は変換だけを行う。
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-#[specta::specta]
-fn get_daily_report_sheet(
-    state: State<AppState>,
-    date: String,
-) -> Result<DailyReportSheet, CmdError>
-```
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得
-2. biz::sales_service::get_daily_report_sheet(&conn, &date) を呼ぶ
-3. Ok → DailyReportSheet をそのまま返す
-4. Err(BizError) → CmdError に変換して返す（§22.3 の既存の変換。新しい kind・文言は足さない）
-
-登録（runtime の lane）: `lib.rs` の specta `collect_commands` と `invoke_handler` に足し、`cargo run --bin generate_bindings` で `src/lib/bindings.ts` を再生成する（§22.8）。
-
-#### get_monthly_sales
-
-**関数要求**: 指定月の売上レポートを取得する
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-fn get_monthly_sales(
-    state: State<AppState>,
-    month: String,
-    mode: SalesMode,
-) -> Result<MonthlySalesReport, CmdError>
-```
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得
-2. biz::sales_service::get_monthly_sales(&conn, &month, mode) を呼ぶ
-3. Ok → MonthlySalesReport をそのまま返す
-4. Err(BizError) → CmdError に変換して返す
-
-**設計判断 — mode の受け方（CMD-09-CONV-D1、D-061 で改訂）**: wire→内部型変換は業務 validation ではなく CMD 境界の責務である。`SalesMode` を generated enum で直受けし、旧手動変換の validation 文言（「不正な集計モードです」）は wire 契約から除去した。不正値は serde deserialize 拒否となるが、UI は固定 toggle からのみ mode を送るため利用者到達不能（D-061 (b)）。
-
-#### export_sales_csv
-
-**関数要求**: 指定日または指定月の売上データをCSVファイルとしてエクスポートする
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-#[specta::specta]
-fn export_sales_csv(
-    state: State<AppState>,
-    report_type: SalesReportType,
-    target: String,
-) -> Result<SalesExportResponse, CmdError>
-```
-
-**SalesExportResponse構造体**:
-```
-struct SalesExportResponse {
-    bytes_base64: String,        // UTF-8 BOM付きCSVバイト列のbase64エンコード
-    suggested_filename: String,  // 推奨ファイル名
-    content_type: String,        // "text/csv"
-    encoding: String,            // "UTF-8"
-    record_count: usize,         // エクスポート件数
-}
-```
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得（`report_type` は serde で `SalesReportType` enum に deserialize 済、CMD 層手動 validation 不要）
-2. biz::sales_service::export_sales_csv(&conn, &report_type, &target) を呼ぶ
-3. csv_bytes を base64 エンコード
-4. SalesExportResponse を構築して返す
-5. Err(BizError) → CmdError に変換して返す
-
-**設計判断 — report_type を `SalesReportType` 直受けにする理由**（PR #66 Q-6 A 案、Codex R1 P3 由来）: `SalesReportType` は `#[derive(specta::Type, serde::Deserialize)]` + `#[serde(rename_all = "snake_case")]` で snake_case literal union (`"daily" | "monthly_by_product" | "monthly_by_department"`) として bindings.ts に export される。フロントエンドは bindings 由来の `SalesReportType` を直接渡し、serde が deserialize 段階で不正値を拒否する（CMD 層の手動 String → enum 変換不要、型安全性最大化）。
+**完了の拒否**: BIZ-06 は未計数・要再確認・基準日より後の初期在庫の選択漏れを `StocktakeGuard`（code `completion_blocked`）で返す。CMD は回復型を写すだけで、対象の選別や回復の可否を判定しない。
 
 ---
 
@@ -263,7 +154,17 @@ struct StocktakeItemListResponse {
 
 **読取り契約（CMD-10、D-188。実装待ち）**: 棚卸しIDとバーコードまたは指定済みキーを35に渡し、単一明細／共有元JANの全候補／なしを区別する。指定済みキー（候補クリック・品名検索1件・直リンク）は完全一致。割当不一致は品名（欠落時はキー）・番号・原因。run_integrity_checkの割当診断は36 §21の型を渡す。
 
-今の code は `find_stocktake_item(stocktake_id: i64, code: String) -> Option<StocktakeItemDetail>` で、商品コードか JAN が完全一致する先頭の 1 件を返す。
+今の code は、商品コードか JAN が完全一致する明細の先頭の 1 件を返す（選び方は [20](20-io-product-repo.md) §2.11 の `find_stocktake_item_by_code`）。
+
+**シグネチャ（Tauriコマンド、今の code）**:
+```
+#[tauri::command]
+fn find_stocktake_item(
+    state: State<AppState>,
+    stocktake_id: i64,
+    code: String,
+) -> Result<Option<StocktakeItemDetail>, CmdError>
+```
 
 #### save_stock_count・preview_stock_count_placement・zero_uncounted_items・list_recheck_products
 
@@ -333,9 +234,7 @@ fn get_last_completed_stocktake(
 
 #### get_stocktake_record
 
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算と帳票への依存を替え、計数の完了と日計の要求を区別する。 この節の旧機種用の条件を新しい作業の根拠にしない。
-
-（2026-08-27 追加、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.10 slice 4c）
+（2026-08-27 追加、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）
 
 **関数要求**: 棚卸し記録詳細を取得する（棚卸し詳細画面 `/stocktake/records/$stocktakeId` 用の read-only コマンド）
 
@@ -357,7 +256,7 @@ fn get_stocktake_record(
 4. Err(BizError::NotFound(msg)) → CmdError { kind: "not_found", message: msg }
 5. Err(other) → CmdError に通常変換（§22.3）
 
-read-only であり、preview_cache / 冪等キー / 操作ログ記録には関与しない（[41-cmd-pos.md](41-cmd-pos.md) §17.5 get_csv_import_record と同型）。
+read-only であり、冪等キー / 操作ログ記録には関与しない。
 
 CMD-10 の command は `get_active_stocktake`・`start_stocktake`・`get_stocktake_items`・`find_stocktake_item`・`get_last_completed_stocktake`・`get_stocktake_record`・`save_stock_count`・`preview_stock_count_placement`・`zero_uncounted_items`・`list_recheck_products`・`preview_next_year_purchases`・`complete_stocktake` の 12 本（`src-tauri/src/lib.rs` の 2 つの一覧）。
 
@@ -406,7 +305,7 @@ fn commit_import(
 
 未実装の別件 D-122 のみ、末尾に `old_jan_aliases: Vec<OldJanAliasAnswer>` を追加する。`old_jan_aliases` は、前の JAN の問い（[30](30-biz-product-service.md) BIZ-01-D9）に「ある」と答えた上書きの行の `{ product_code, old_jan }` の組（`OldJanAliasAnswer`、30 §4.8。`old_jan` は preview の `old_jan_question` の値をそのまま返す）。省略できる引数にはしない（UI は 1 つの build で常に送る。空の一覧が全て「ない」）。generated の呼出しは `commands.commitImport(validRows, overwriteCodes, externalNumbers, oldJanAliases)`。CMD は検査を持たず BIZ に渡すだけ（形の検査と commit の判定は BIZ の §4.9 手順 0b・2 e.）。error の型・field・message・回復は 30 §4.9.2 の判定表（J1〜J7）が持ち、CMD は既存の変換（§22.3 の `ValidationFailedAt` の行と、40 §5.3 の `ValidationFailed → "validation"`）でそのまま写す: `ValidationFailedAt { message, field }` は kind `validation` で field を保ち（現物 `src-tauri/src/cmd/mod.rs` の `impl From<BizError> for CmdError` の `field: Some(field)`、test `test_cmd_error_req205_from_validation_failed_at_preserves_field`）、`ValidationFailed` は kind `validation`・field null になる。field `"old_jan_aliases"` が付くのは判定表の J6 だけ（増える wire はこの field の値だけ）。
 
-（D-118 の b1）確定の TX で行が割当の衝突か在庫連動を始める検査に当たったときの error（kind `validation`、field null、最初に当たった行を名指す message で確定全体を戻す）と回復は [30](30-biz-product-service.md) の「計数の置き場と在庫の求め直しの契約」の節が持ち、CMD は既存の変換で写す。`ProductImportResult`の形は変えない。
+確定の TX で行が割当の衝突に当たったときの error（kind `validation`、field null、最初に当たった行を名指す message で確定全体を戻す）と回復は [30](30-biz-product-service.md) §4.9 が持ち、CMD は既存の変換で写す。`ProductImportResult`の形は変えない。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得
@@ -463,7 +362,7 @@ fn fix_integrity(
 
 ### 22.8 lib.rs コマンド登録
 
-本書の command（CMD-09、CMD-10、CMD-11 の整合性の 2 本）は、lib.rs の `export_specta_bindings()` 内 `collect_commands![...]`（bindings 生成用）と `.invoke_handler(tauri::generate_handler![...])`（実行時 dispatch 用）の 2 箇所に登録する（[41-cmd-pos.md](41-cmd-pos.md) §17.9 と同契約。collect_commands のみでは bindings は生成されるが IPC 実呼出しが「command not found」になる）。
+command は、lib.rs の `export_specta_bindings()` 内 `collect_commands![...]`（bindings 生成用）と `.invoke_handler(tauri::generate_handler![...])`（実行時 dispatch 用）の 2 箇所に登録する（collect_commands のみでは bindings は生成されるが IPC 実呼出しが「command not found」になる）。wire の型を変えたら `src/lib/bindings.ts` を generator で再生成する（手で直さない）。
 
 ---
 
@@ -472,14 +371,13 @@ fn fix_integrity(
 | やらないこと | 理由 | 責務を持つモジュール |
 |------------|------|-----------------|
 | CMD-11 設定・ログ・バックアップ | 本書の範囲の外 | [43](43-cmd-settings-log.md) |
-| preview_cache 操作 | 本書のコマンドは DB のみ | CMD-07（既存） |
 | 業務バリデーション | BIZ層の責務 | 各BIZサービス |
 
 ---
 
 ### 22.10 validation test contract
 
-CMD-01 `preview_import`、CMD-09 `get_monthly_sales`、CMD-10
+CMD-01 `preview_import`、CMD-10
 `get_stocktake_items`、CMD-11 `fix_integrity` のvalidation / conversion
 testは、`tauri::test::mock_builder`でmanaged `AppState`を構築し、対象のproduction
 command関数を呼ぶ。test内で `is_empty()`、閾値比較、mode変換、`CmdError`構築を

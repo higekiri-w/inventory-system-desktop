@@ -38,10 +38,6 @@ pub fn new_product(product_code: &str) -> NewProduct {
         stock_quantity: 0,
         stock_unit: "pcs".to_string(),
         is_discontinued: false,
-        plu_dirty: true,
-        plu_exported_at: None,
-        plu_target: true,
-        pos_stock_sync: true,
     }
 }
 
@@ -62,8 +58,8 @@ pub fn insert_initial_stock_movement(
 ) {
     conn.execute(
         "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-             note, created_at, business_date, phase)
-         VALUES (?1, 'receiving', ?2, ?3, '初期在庫投入', '2026-04-01T09:00:00', '2026-04-01', 0)",
+             note, created_at, business_date)
+         VALUES (?1, 'receiving', ?2, ?3, '初期在庫投入', '2026-04-01T09:00:00', '2026-04-01')",
         rusqlite::params![product_code, quantity, stock_after],
     )
     .unwrap();
@@ -90,84 +86,70 @@ pub(crate) fn dump(conn: &DbConnection, sql: &str) -> Vec<Vec<rusqlite::types::V
         .unwrap()
 }
 
-/// `products` の定義（列の名前・順・型・notnull・既定値・pk、自身の FK、index）。
-/// 作り直しの migration（v8 の vU・v10 の vB）の前後比較に使う
-pub(crate) fn products_definition(conn: &DbConnection) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
-    vec![
-        dump(conn, "SELECT * FROM pragma_table_info('products')"),
-        dump(conn, "SELECT * FROM pragma_foreign_key_list('products')"),
-        dump(
-            conn,
-            "SELECT name, sql FROM sqlite_master
-             WHERE type = 'index' AND tbl_name = 'products' ORDER BY name",
-        ),
-    ]
+/// 全部の表（`sqlite_` で始まる表を除く）の、表の名と全行（全列）
+pub(crate) fn all_tables(conn: &DbConnection) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+    dump(
+        conn,
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .into_iter()
+    .map(|row| {
+        let rusqlite::types::Value::Text(table) = &row[0] else {
+            panic!("表の名を読めません");
+        };
+        let rows = dump(conn, &format!("SELECT * FROM \"{table}\" ORDER BY rowid"));
+        (table.clone(), rows)
+    })
+    .collect()
 }
 
-/// 合成の v20 の DB を file に作って閉じる（22 §30 の旧版試験の起点。通常の seed とは分ける）。
-///
-/// 値は全部合成: 単独 JAN-13・JAN-8、旧部門形式のキー（`KE-0001`）、店内コードの無い旧い共有群
-/// （連動ありとなしの 2 品）、廃番、初期在庫の movement、Z004 の取込みと旧い 4 種の行エラー、
-/// PLU の照合済みの記録（精算回数 7）
-pub(crate) fn write_synthetic_v20(path: &std::path::Path) {
-    let conn = rusqlite::Connection::open(path).unwrap();
-    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-    crate::db::migration::migrate_up_to(&conn, 20).unwrap();
+/// 全部の表に行を入れる（合成の値）。移行や復元の前後で、どの表のどの列が変わっても比べて分かるようにする。
+/// 商品は、部門・売価・原価・税率・単位・在庫・廃番・店内コードが違う 3 品
+pub(crate) fn seed_every_table(conn: &DbConnection) {
     conn.execute_batch(
-        "INSERT INTO products (product_code, jan_code, name, department_id, selling_price, cost_price_centi,
-             stock_quantity, pos_stock_sync, plu_target, plu_dirty, is_discontinued, created_at, updated_at) VALUES
-             ('4901234567894', '4901234567894', '合成 単独13', 1, 500, 30000, 5, 1, 1, 0, 0, '2026-11-01T09:00:00', '2026-11-01T09:00:00'),
-             ('49123456', '49123456', '合成 単独8', 2, 300, 10000, 0, 1, 0, 1, 0, '2026-11-01T09:00:00', '2026-11-01T09:00:00'),
-             ('KE-0001', NULL, '合成 旧部門キー', 1, 200, 5000, 3, 1, 0, 1, 0, '2026-11-01T09:00:00', '2026-11-01T09:00:00'),
-             ('4901234567887', '4901234567887', '合成 共有 赤', 3, 400, 20000, 0, 1, 1, 0, 0, '2026-11-01T09:00:00', '2026-11-01T09:00:00'),
-             ('KE-0002', '4901234567887', '合成 共有 青', 3, 400, 20000, 0, 0, 0, 1, 0, '2026-11-01T09:00:00', '2026-11-01T09:00:00'),
-             ('4901234567870', '4901234567870', '合成 廃番', 1, 100, 1000, 0, 1, 0, 1, 1, '2026-11-01T09:00:00', '2026-11-02T09:00:00');
-         INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after, note, created_at, business_date, phase) VALUES
-             ('4901234567894', 'receiving', 5, 5, '初期在庫投入', '2026-11-01T09:00:00', '2026-11-01', 0),
-             ('KE-0001', 'receiving', 3, 3, '初期在庫投入', '2026-11-01T09:00:00', '2026-11-01', 0);
-         INSERT INTO csv_imports (id, filename, settlement_date, file_hash, total_items, total_amount, skipped_count,
-             status, imported_at, machine_no, settlement_no) VALUES
-             (1, 'Z004-synth.csv', '2026-11-02', 'synthetic-hash', 1, 500, 4, 'completed_partial', '2026-11-02T20:00:00', '0001', 7);
-         INSERT INTO csv_import_errors (csv_import_id, source_line_no, normalized_jan, raw_name, raw_quantity, raw_amount,
-             error_type, error_message, created_at) VALUES
-             (1, 2, '4901234567801', '合成 未登録', '1', '100', 'unmatched_product', 'JAN 4901234567801 に該当する商品がありません', '2026-11-02T20:00:00'),
-             (1, 3, NULL, '', '', '', 'invalid_format', 'フィールド数が不正です', '2026-11-02T20:00:00'),
-             (1, 4, NULL, '合成 JAN不正', '1', '100', 'invalid_jan', 'JANコードを正規化できません', '2026-11-02T20:00:00'),
-             (1, 5, '4901234567894', '合成 数値不正', 'x', '1,00', 'invalid_number', '個数が数値ではありません', '2026-11-02T20:00:00');
-         INSERT INTO app_settings (key, value, updated_at) VALUES
-             ('plu_register_snapshot_settlement_no', '7', '2026-11-02T20:00:00'),
-             ('plu_register_snapshot_at', '2026-11-02T20:00:00', '2026-11-02T20:00:00');",
+        "INSERT INTO suppliers VALUES (1, '合成の取引先', '2026-12-01T09:00:00', NULL);
+         INSERT INTO wholesalers VALUES (1, '合成の問屋', '12-20', '2026-12-01T09:00:00', NULL);
+         INSERT INTO products (product_code, jan_code, name, department_id, supplier_id, selling_price,
+             cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued,
+             created_at, updated_at, stock_recheck, stock_range_low, stock_range_high, instore_code) VALUES
+             ('4901234567894', '4901234567894', '単独', 1, 1, 500, 30012, '10', 'M-1', 5, 'pcs', 0,
+              '2026-12-01T09:00:00', '2026-12-02T09:00:00', 0, NULL, NULL, '2401000010026'),
+             ('2402000010016', NULL, '番号の品', 2, NULL, 300, 10050, '8', NULL, 700, 'm', 0,
+              '2026-12-01T09:00:00', '2026-12-01T09:00:00', 1, 650, 700, '2402000010016'),
+             ('OLD-1', '4901234567870', '廃番の品', 3, NULL, 100, 1000, '0', NULL, 0, 'ball', 1,
+              '2026-12-01T09:00:00', '2026-12-03T09:00:00', 0, NULL, NULL, NULL);
+         INSERT INTO price_history VALUES (1, '4901234567894', 400, 500, 28000, 30012, '2026-12-02T09:00:00');
+         INSERT INTO receiving_records VALUES
+             (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, NULL, '2026-12-02', 1);
+         INSERT INTO receiving_items VALUES (1, 1, '4901234567894', 6, 30012);
+         INSERT INTO receiving_drafts VALUES
+             ('D-1', 1, '2026-12-04T10:00:00.000', 'editing', 1, '{}', NULL, NULL, NULL, NULL);
+         INSERT INTO disposal_records VALUES
+             (1, '2026-12-04', 'd-1', 'fp-d', '2026-12-04T10:00:00', '2026-12-05T10:00:00', '打ち間違い');
+         INSERT INTO disposal_items VALUES (1, 1, '4901234567894', 'damage', 1, 30012, '割れ');
+         INSERT INTO transfer_records VALUES (1, '2026-12-05', 't-1', 'fp-t', '2026-12-05T10:00:00', NULL, NULL);
+         INSERT INTO transfer_items VALUES (1, 1, '4901234567894', 'out', 1);
+         INSERT INTO inventory_movements VALUES
+             (1, '4901234567894', 'receiving', 6, 6, 'receiving_record', 1, NULL, 0, '2026-12-03T10:00:00', '2026-12-03'),
+             (2, '4901234567894', 'disposal', -1, 5, 'disposal_record', 1, NULL, 1, '2026-12-04T10:00:00', '2026-12-04'),
+             (3, '4901234567894', 'transfer', -1, 5, 'transfer_record', 1, NULL, 0, '2026-12-05T10:00:00', '2026-12-05');
+         INSERT INTO stocktakes VALUES (1, '2026-12-06T09:00:00', NULL, 'in_progress', NULL, NULL, NULL, NULL);
+         INSERT INTO stocktake_items VALUES
+             (1, 1, '4901234567894', 5, 5, NULL, '2026-12-06T10:00:00', NULL, 1, NULL);
+         INSERT INTO stocktake_in_year_receivings VALUES (1, 1);
+         INSERT INTO stock_counts VALUES
+             (1, '4901234567894', 5, 'fresh', '2026-12-06', 3, 1, '2026-12-06T10:00:00');
+         UPDATE instore_code_sequence SET next_group_no = 2;
+         INSERT INTO instore_code_groups VALUES (1, 3);
+         INSERT INTO instore_code_reservations VALUES
+             (1, 1, '2402000010016', '2402000010016', '2026-12-01T09:00:00'),
+             (1, 2, '4901234567894', '2401000010026', '2026-12-01T09:00:01');
+         INSERT INTO instore_code_csv_lines VALUES ('hash-a', 2, '2401000010026');
+         INSERT INTO product_create_requests VALUES ('p-1', 'fp-p', '{}', '2026-12-01T09:00:00', NULL);
+         INSERT INTO operation_logs VALUES (1, 'product_create', '合成の登録', NULL, '2026-12-01T09:00:00');",
     )
     .unwrap();
-}
-
-/// v20 の全部の表（`schema_versions` を除く）の全行を、v20 の列だけで読む。
-/// 後の版が足した列を除いて、v20 から写した行のキー・値を前後で比べるのに使う
-pub(crate) fn dump_v20_tables(
-    conn: &DbConnection,
-) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
-    let v20 = rusqlite::Connection::open_in_memory().unwrap();
-    crate::db::migration::migrate_up_to(&v20, 20).unwrap();
-    let tables = dump(
-        &v20,
-        "SELECT m.name, (SELECT group_concat('\"' || name || '\"') FROM pragma_table_info(m.name))
-         FROM sqlite_master m
-         WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name <> 'schema_versions'
-         ORDER BY m.name",
-    );
-    tables
-        .into_iter()
-        .map(|row| {
-            let (rusqlite::types::Value::Text(table), rusqlite::types::Value::Text(columns)) =
-                (row[0].clone(), row[1].clone())
-            else {
-                panic!("v20 の表の定義を読めません");
-            };
-            let rows = dump(
-                conn,
-                &format!("SELECT {columns} FROM {table} ORDER BY rowid"),
-            );
-            (table, rows)
-        })
-        .collect()
+    for (table, rows) in all_tables(conn) {
+        assert!(!rows.is_empty(), "行の無い表: {table}");
+    }
 }

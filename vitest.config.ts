@@ -1,20 +1,11 @@
-import path from "node:path";
 import { defineConfig } from "vitest/config";
-import react from "@vitejs/plugin-react";
 
 export default defineConfig({
-  plugins: [react()],
-  resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
-  },
   test: {
-    environment: "happy-dom",
-    globals: true,
-    setupFiles: ["./src/test/setup.ts"],
-    css: false,
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    exclude: ["src/routeTree.gen.ts", "node_modules", "dist", "src-tauri"],
-    clearMocks: true,
-    restoreMocks: true,
+    environment: "node",
+    include: ["src/**/*.test.{ts,tsx}"],
+    testTimeout: 300_000,
+    // 画面の検査は、1 つにつき node を 2 本（1 本で最大約 1 GB）起こす。手元は、ほかの作業のメモリを残す。hosted は 4 CPU・16 GB を使い切る
+    maxConcurrency: process.env.CI ? 4 : 2,
   },
 });

@@ -10,8 +10,6 @@ src-tauri/src/
 
 ### 18.2 型定義
 
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。商品の CSV は残し、旧設定の列を送信可否の判断に使わない。 この節の旧機種用の条件を新しい作業の根拠にしない。
-
 任意列「店内コード」は番号を文字列のまま扱い、列の欠落・空・値ありを区別する。JSONの未割当はnull。
 
 **ImportParseResult構造体**:
@@ -44,11 +42,7 @@ struct ImportParseError {
 }
 ```
 
-**設計**: IO-02（Z004パーサー）の ParseError と構造は類似するが、error_type の値域が異なるため別型とする。
-
 ### 18.3 parse_product_csv
-
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。商品の CSV は残し、旧設定の列を送信可否の判断に使わない。 この節の旧機種用の条件を新しい作業の根拠にしない。
 
 BOM付きUTF-8・CP932の従来の読取りで先頭ゼロを保つ。番号入りCSVの保存・再読取りは全行の番号を変えない。予約・上書き・再準備の判定は30 §4.8–9。
 
@@ -92,12 +86,6 @@ fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String>
    - ImportParseResult { headers, rows, parse_errors } を返す
    - rows が 0件でもエラーではない（全行がエラーまたは空の場合。BIZ-01側で判断）
 
-**IO-03-D1 / SPEC-PLS-D6 — 任意列 `PLU対象`**:
-
-- header に `PLU対象` があれば他 field と同じく raw string として `ParsedRow.fields` に保持する。header がなくても parse error にしない
-- `1` / `0` / 空欄の意味付け、新規 / 更新行の適用差、JAN eligibility と warning は BIZ-01 が判断する
-- IO-03 は unknown value を bool へ強制変換せず raw 値を渡し、行 error 化の判断を BIZ-01 に委ねる
-
 **エラーハンドリング**:
 - 空ファイル → Err("ファイルが空です")
 - デコード失敗 → Err("ファイルの文字コードが判別できません。Excelで保存し直してください")
@@ -108,7 +96,6 @@ fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String>
 **設計判断 — Err vs parse_errors の使い分け**:
 - Err: ファイル全体が処理不能（デコード失敗、ヘッダなし、フィールド数が合う行で名前の空の列が複数あり、そのいずれかに値がある場合）。呼び出し元に即座にエラーを返す
 - parse_errors: 行単位の問題。他の行は正常にパースできるため、結果と一緒に返す
-- IO-02（Z004パーサー）と同じ方針
 
 **設計判断 — CSVパースの簡易実装**:
 - ダブルクォート囲み対応: 値がダブルクォートで囲まれている場合、囲みを除去する
@@ -144,7 +131,6 @@ Ok(ImportParseResult {
 | 重複チェック（product_code の既存確認） | DB操作が必要 | BIZ-01 preview_import |
 | 数値バリデーション（売価・原価の型変換） | 業務ルール | BIZ-01 preview_import |
 | DB操作（INSERT/UPDATE） | IO層の純関数 | BIZ-01 commit_import |
-| Z004ファイルのパース | 別フォーマット | IO-02 z004_parser |
 
 ### 18.5 対応不変条件
 
@@ -153,13 +139,3 @@ Ok(ImportParseResult {
 | INV-8: products物理DELETE禁止 | IO-03 は読み取り専用（パースのみ）。DELETE 操作なし |
 
 他の INV はDB操作を伴うため、本モジュールのスコープ外。BIZ-01 側で対応。
-
----
-
-### 更新履歴
-
-| 日付 | PR | 内容 |
-|------|-----|------|
-| 2026-04-12 | PR #19 | 初版作成（IO-03 parse_product_csv 設計） |
-| 2026-04-13 | PR #22 | ParsedRow 構造体導入。rows を `Vec<HashMap>` → `Vec<ParsedRow>` に変更し、元CSV行番号を保持 |
-| 2026-08-18 | PR #84 | IO-03-D1 / SPEC-PLS-D6: 任意列 `PLU対象` の parse 境界を追加 |

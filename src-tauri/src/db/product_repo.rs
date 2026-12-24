@@ -123,10 +123,6 @@ pub struct Product {
     pub stock_quantity: i64,
     pub stock_unit: ProductStockUnit,
     pub is_discontinued: bool,
-    pub plu_dirty: bool,
-    pub plu_exported_at: Option<String>,
-    pub plu_target: bool,
-    pub pos_stock_sync: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -144,16 +140,6 @@ pub struct ProductWithRelations {
     pub stock_recheck: bool,
     pub stock_range_low: Option<i64>,
     pub stock_range_high: Option<i64>,
-}
-
-/// 商品 + 部門名（INNER JOIN結果、PLU書出し用）
-///
-/// 20-io-product-repo.md §2.3 find_active_products_for_plu
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ProductForPlu {
-    #[serde(flatten)]
-    pub product: Product,
-    pub department_name: String,
 }
 
 /// 商品INSERT用（created_at/updated_atは関数内で自動設定）
@@ -175,10 +161,6 @@ pub struct NewProduct {
     pub stock_quantity: i64,
     pub stock_unit: String,
     pub is_discontinued: bool,
-    pub plu_dirty: bool,
-    pub plu_exported_at: Option<String>,
-    pub plu_target: bool,
-    pub pos_stock_sync: bool,
 }
 
 /// 商品UPDATE用（Someのフィールドだけ更新）
@@ -192,7 +174,6 @@ pub struct NewProduct {
 /// - `Some(Some(v))` → 値を更新
 ///
 /// jan_code は商品修正時に変更不可（FUNCTION_DESIGN参照）。
-/// plu_exported_at: Option<Option<String>> — None=変更なし、Some(None)=NULLに設定、Some(Some(v))=値を設定
 #[derive(Debug, Default)]
 pub struct ProductUpdates {
     pub jan_code: Option<Option<String>>,
@@ -208,10 +189,6 @@ pub struct ProductUpdates {
     /// 値を検査しない（個数の単位どうしの判定は BIZ、BIZ-01-D8）
     pub stock_unit: Option<ProductStockUnit>,
     pub is_discontinued: Option<bool>,
-    pub plu_dirty: Option<bool>,
-    pub plu_exported_at: Option<Option<String>>,
-    pub plu_target: Option<bool>,
-    pub pos_stock_sync: Option<bool>,
 }
 
 /// 部門マスタの行マッピング
@@ -221,7 +198,6 @@ pub struct ProductUpdates {
 pub struct Department {
     pub id: i64,
     pub name: String,
-    pub z005_name: Option<String>,
     pub created_at: String,
 }
 
@@ -334,13 +310,9 @@ fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
         stock_quantity: row.get(9)?,
         stock_unit: parse_stock_unit(row.get(10)?)?,
         is_discontinued: row.get(11)?,
-        plu_dirty: row.get(12)?,
-        plu_exported_at: row.get(13)?,
-        plu_target: row.get(14)?,
-        pos_stock_sync: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
-        instore_code: row.get(18)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+        instore_code: row.get(14)?,
     })
 }
 
@@ -349,20 +321,11 @@ fn row_to_product_with_relations(row: &rusqlite::Row) -> rusqlite::Result<Produc
     let product = row_to_product(row)?;
     Ok(ProductWithRelations {
         product,
-        department_name: row.get(19)?,
-        supplier_name: row.get(20)?,
-        stock_recheck: row.get(21)?,
-        stock_range_low: row.get(22)?,
-        stock_range_high: row.get(23)?,
-    })
-}
-
-/// rusqlite::Row → ProductForPlu の変換（19カラム + dept_name）
-fn row_to_product_for_plu(row: &rusqlite::Row) -> rusqlite::Result<ProductForPlu> {
-    let product = row_to_product(row)?;
-    Ok(ProductForPlu {
-        product,
-        department_name: row.get(19)?,
+        department_name: row.get(15)?,
+        supplier_name: row.get(16)?,
+        stock_recheck: row.get(17)?,
+        stock_range_low: row.get(18)?,
+        stock_range_high: row.get(19)?,
     })
 }
 
@@ -375,7 +338,7 @@ fn row_to_product_for_plu(row: &rusqlite::Row) -> rusqlite::Result<ProductForPlu
 /// 20-io-product-repo.md §2.4
 pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Department>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, z005_name, created_at
+        "SELECT id, name, created_at
          FROM departments WHERE id = ?1",
     )?;
     let mut rows = stmt.query(rusqlite::params![id])?;
@@ -383,8 +346,7 @@ pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Depa
         Some(row) => Ok(Some(Department {
             id: row.get(0)?,
             name: row.get(1)?,
-            z005_name: row.get(2)?,
-            created_at: row.get(3)?,
+            created_at: row.get(2)?,
         })),
         None => Ok(None),
     }
@@ -395,15 +357,14 @@ pub fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Depa
 /// 20-io-product-repo.md §2.4
 pub fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, z005_name, created_at
+        "SELECT id, name, created_at
          FROM departments ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(Department {
             id: row.get(0)?,
             name: row.get(1)?,
-            z005_name: row.get(2)?,
-            created_at: row.get(3)?,
+            created_at: row.get(2)?,
         })
     })?;
     let mut depts = Vec::new();
@@ -688,7 +649,6 @@ const SELECT_WITH_RELATIONS: &str =
     "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
             p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
             p.stock_quantity, p.stock_unit, p.is_discontinued,
-            p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
             p.created_at, p.updated_at, p.instore_code,
             d.name AS dept_name,
             s.name AS supplier_name,
@@ -717,64 +677,31 @@ pub(crate) fn list_with_instore_code(
 /// 20-io-product-repo.md §2.3
 pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    // 店内コードは割当のある品だけ列に書く（未割当は列の既定の NULL。v21 より前の版の DB に入れる migration の試験も同じ INSERT を通る）
-    let (column, placeholder) = match product.instore_code {
-        Some(_) => (", instore_code", ", ?19"),
-        None => ("", ""),
-    };
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![
-        &product.product_code,
-        &product.jan_code,
-        &product.name,
-        &product.department_id,
-        &product.supplier_id,
-        &product.selling_price,
-        &product.cost_price_centi,
-        &product.tax_rate,
-        &product.maker_code,
-        &product.stock_quantity,
-        &product.stock_unit,
-        &product.is_discontinued,
-        &product.plu_dirty,
-        &product.plu_exported_at,
-        &product.plu_target,
-        &product.pos_stock_sync,
-        &now,
-        &now,
-    ];
-    params.extend(
-        product
-            .instore_code
-            .as_ref()
-            .map(|code| code as &dyn rusqlite::types::ToSql),
-    );
     conn.execute(
-        &format!(
-            "INSERT INTO products (
-                product_code, jan_code, name, department_id, supplier_id,
-                selling_price, cost_price_centi, tax_rate, maker_code,
-                stock_quantity, stock_unit, is_discontinued,
-                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at{column}
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18{placeholder})"
-        ),
-        params.as_slice(),
+        "INSERT INTO products (
+            product_code, jan_code, name, department_id, supplier_id,
+            selling_price, cost_price_centi, tax_rate, maker_code,
+            stock_quantity, stock_unit, is_discontinued,
+            created_at, updated_at, instore_code
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+        rusqlite::params![
+            product.product_code,
+            product.jan_code,
+            product.name,
+            product.department_id,
+            product.supplier_id,
+            product.selling_price,
+            product.cost_price_centi,
+            product.tax_rate,
+            product.maker_code,
+            product.stock_quantity,
+            product.stock_unit,
+            product.is_discontinued,
+            now,
+            product.instore_code,
+        ],
     )?;
     Ok(())
-}
-
-/// 最初の商品の登録日（`created_at` の最小の先頭 10 文字、YYYY-MM-DD）。商品が 0 件なら None。
-/// SD の一括取込みが運用開始の前の Z004 を飛ばす境の日（37 §37.10 手順 1 (b)、D-172）の専用
-///
-/// 20-io-product-repo.md §2.3
-pub(crate) fn find_first_product_created_date(
-    conn: &DbConnection,
-) -> Result<Option<String>, DbError> {
-    Ok(conn.query_row(
-        "SELECT substr(MIN(created_at), 1, 10) FROM products",
-        [],
-        |row| row.get(0),
-    )?)
 }
 
 /// jan_code で商品を検索する（複数ヒットの可能性あり）
@@ -787,7 +714,6 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
         "SELECT product_code, jan_code, name, department_id, supplier_id,
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
-                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
                 created_at, updated_at, instore_code
          FROM products WHERE jan_code = ?1 ORDER BY product_code ASC",
     )?;
@@ -809,7 +735,6 @@ pub(crate) fn find_by_instore_code(
         "SELECT product_code, jan_code, name, department_id, supplier_id,
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
-                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
                 created_at, updated_at, instore_code
          FROM products WHERE instore_code = ?1",
     )?;
@@ -818,126 +743,6 @@ pub(crate) fn find_by_instore_code(
         Some(row) => Ok(Some(row_to_product(row)?)),
         None => Ok(None),
     }
-}
-
-/// 在庫連動の商品と同じ JAN を別の商品が持つ組（JAN の昇順、商品コードの昇順。36 の共有 JAN の違反の一覧）
-pub(crate) fn list_shared_jan_conflicts(
-    conn: &DbConnection,
-) -> Result<Vec<(String, Vec<String>)>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT jan_code, product_code FROM products
-         WHERE jan_code IN (SELECT jan_code FROM products WHERE jan_code IS NOT NULL
-                            GROUP BY jan_code HAVING COUNT(*) > 1 AND MAX(pos_stock_sync) = 1)
-         ORDER BY jan_code, product_code",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for (jan, code) in rows {
-        match groups.last_mut() {
-            Some((last, codes)) if *last == jan => codes.push(code),
-            _ => groups.push((jan, vec![code])),
-        }
-    }
-    Ok(groups)
-}
-
-/// 未反映（plu_dirty=1）の、書出しの対象（plu_target=1・未廃番）の商品一覧を返す（BIZ-04 list_plu_dirty 用）
-///
-/// 20-io-product-repo.md §2.3 find_plu_dirty_products
-pub fn find_plu_dirty_products(conn: &DbConnection) -> Result<Vec<Product>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT product_code, jan_code, name, department_id, supplier_id,
-                selling_price, cost_price_centi, tax_rate, maker_code,
-                stock_quantity, stock_unit, is_discontinued,
-                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at, instore_code
-         FROM products WHERE plu_dirty = 1 AND plu_target = 1 AND is_discontinued = 0
-         ORDER BY product_code ASC",
-    )?;
-    let rows = stmt.query_map([], row_to_product)?;
-    let mut products = Vec::new();
-    for row in rows {
-        products.push(row?);
-    }
-    Ok(products)
-}
-
-/// PLU の対象の商品（plu_target=1）を全部、未反映（plu_dirty=1）にする。ほかの列は変えない
-///
-/// 20-io-product-repo.md §2.3 mark_all_plu_targets_dirty（restore の後。71 §71.7 ステップ 6a）
-pub fn mark_all_plu_targets_dirty(conn: &DbConnection) -> Result<(), DbError> {
-    conn.execute("UPDATE products SET plu_dirty = 1 WHERE plu_target = 1", [])?;
-    Ok(())
-}
-
-/// 有効な（廃番でない）商品一覧を返す（PLU書出しの全件モード用）
-///
-/// 20-io-product-repo.md §2.3 find_active_products
-pub fn find_active_products(conn: &DbConnection) -> Result<Vec<Product>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT product_code, jan_code, name, department_id, supplier_id,
-                selling_price, cost_price_centi, tax_rate, maker_code,
-                stock_quantity, stock_unit, is_discontinued,
-                plu_dirty, plu_exported_at, plu_target, pos_stock_sync,
-                created_at, updated_at, instore_code
-         FROM products WHERE is_discontinued = 0 ORDER BY product_code ASC",
-    )?;
-    let rows = stmt.query_map([], row_to_product)?;
-    let mut products = Vec::new();
-    for row in rows {
-        products.push(row?);
-    }
-    Ok(products)
-}
-
-/// 有効な商品一覧を部門名付きで返す（PLU書出し全件モード、IO-04入力用）
-///
-/// 20-io-product-repo.md §2.3 find_active_products_for_plu
-pub fn find_active_products_for_plu(conn: &DbConnection) -> Result<Vec<ProductForPlu>, DbError> {
-    query_active_products_for_plu(conn, None)
-}
-
-/// その JAN の PLU 書出しの対象の商品（同じ JAN の群）を返す
-///
-/// 20-io-product-repo.md §2.3 find_active_products_for_plu
-pub fn find_active_products_for_plu_by_jan(
-    conn: &DbConnection,
-    jan_code: &str,
-) -> Result<Vec<ProductForPlu>, DbError> {
-    query_active_products_for_plu(conn, Some(jan_code))
-}
-
-fn query_active_products_for_plu(
-    conn: &DbConnection,
-    jan_code: Option<&str>,
-) -> Result<Vec<ProductForPlu>, DbError> {
-    let jan_filter = if jan_code.is_some() {
-        "AND p.jan_code = ?1"
-    } else {
-        ""
-    };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
-                p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
-                p.stock_quantity, p.stock_unit, p.is_discontinued,
-                p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
-                p.created_at, p.updated_at, p.instore_code,
-                d.name as department_name
-         FROM products p
-         INNER JOIN departments d ON p.department_id = d.id
-         WHERE p.is_discontinued = 0 AND p.plu_target = 1 {jan_filter}
-         ORDER BY p.product_code ASC"
-    ))?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(jan_code), row_to_product_for_plu)?;
-    let mut products = Vec::new();
-    for row in rows {
-        products.push(row?);
-    }
-    Ok(products)
 }
 
 /// 商品名・商品コード・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
@@ -1035,7 +840,6 @@ pub fn search_products(
         "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
-                p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
                 p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
@@ -1138,28 +942,6 @@ pub fn update_product(
     if let Some(disc) = updates.is_discontinued {
         set_clauses.push(format!("is_discontinued = ?{}", idx));
         params.push(Box::new(disc));
-        idx += 1;
-    }
-    if let Some(dirty) = updates.plu_dirty {
-        set_clauses.push(format!("plu_dirty = ?{}", idx));
-        params.push(Box::new(dirty));
-        idx += 1;
-    }
-    if let Some(ref exported_at) = updates.plu_exported_at {
-        set_clauses.push(format!("plu_exported_at = ?{}", idx));
-        // Option<Option<String>>: Some(None) → NULL, Some(Some(v)) → v
-        let val: Option<String> = exported_at.clone();
-        params.push(Box::new(val));
-        idx += 1;
-    }
-    if let Some(target) = updates.plu_target {
-        set_clauses.push(format!("plu_target = ?{}", idx));
-        params.push(Box::new(target));
-        idx += 1;
-    }
-    if let Some(sync) = updates.pos_stock_sync {
-        set_clauses.push(format!("pos_stock_sync = ?{}", idx));
-        params.push(Box::new(sync));
         idx += 1;
     }
 
@@ -1279,7 +1061,6 @@ pub fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow
 pub struct StockDetail {
     pub product: ProductWithRelations,
     pub last_receiving_date: Option<String>,
-    pub last_sale_date: Option<String>,
 }
 
 /// 商品の在庫詳細を、最終入庫日・最終販売日付きで取得する
@@ -1290,7 +1071,6 @@ pub fn get_stock_detail(conn: &DbConnection, product_code: &str) -> Result<Stock
         "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
-                p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
                 p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
@@ -1299,10 +1079,7 @@ pub fn get_stock_detail(conn: &DbConnection, product_code: &str) -> Result<Stock
                  FROM receiving_items ri
                  JOIN receiving_records rr ON ri.receiving_record_id = rr.id
                  WHERE ri.product_code = p.product_code
-                   AND rr.canceled_at IS NULL) AS last_receiving_date,
-                (SELECT MAX(sr.sale_date)
-                 FROM sale_records sr
-                 WHERE sr.product_code = p.product_code AND sr.is_voided = 0) AS last_sale_date
+                   AND rr.canceled_at IS NULL) AS last_receiving_date
          FROM products p
          LEFT JOIN departments d ON p.department_id = d.id
          LEFT JOIN suppliers s ON p.supplier_id = s.id
@@ -1314,8 +1091,7 @@ pub fn get_stock_detail(conn: &DbConnection, product_code: &str) -> Result<Stock
             let product = row_to_product_with_relations(row)?;
             Ok(StockDetail {
                 product,
-                last_receiving_date: row.get(24)?,
-                last_sale_date: row.get(25)?,
+                last_receiving_date: row.get(20)?,
             })
         }
         None => Err(DbError::NotFound),
@@ -1357,7 +1133,6 @@ pub fn list_low_stock_products(
         "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
                 p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
                 p.stock_quantity, p.stock_unit, p.is_discontinued,
-                p.plu_dirty, p.plu_exported_at, p.plu_target, p.pos_stock_sync,
                 p.created_at, p.updated_at, p.instore_code,
                 d.name AS dept_name,
                 s.name AS supplier_name,
@@ -1413,9 +1188,6 @@ mod tests {
         assert!(dept.is_some(), "id=1 の部門が存在するべき");
         let dept = dept.unwrap();
         assert_eq!(dept.name, "その他小物");
-        // 部門の取得は v20 までの発番欄（code_prefix・next_seq）を公開しない（20 §2.4、D-188）
-        let wire = serde_json::to_value(&dept).unwrap();
-        assert!(wire.get("code_prefix").is_none() && wire.get("next_seq").is_none());
     }
 
     #[test]
@@ -1714,25 +1486,6 @@ mod tests {
             sort_order: SortOrder::Asc,
             page: 1,
             per_page: 50,
-        }
-    }
-
-    #[test]
-    fn test_product_search_query_req907_ignores_stale_plu_field() {
-        // REQ-907 / D-117 (2): 移行の絞り込みは無い。古い payload に残った `plu` は、値が何でも無視する
-        for plu in [serde_json::json!("pending"), serde_json::json!("bogus")] {
-            let query: ProductSearchQuery = serde_json::from_value(serde_json::json!({
-                "keyword": null,
-                "department_id": null,
-                "is_discontinued": null,
-                "plu": plu,
-                "sort_key": "ProductCode",
-                "sort_order": "Asc",
-                "page": 1,
-                "per_page": 50
-            }))
-            .unwrap();
-            assert_eq!(query.page, 1);
         }
     }
 
@@ -2054,7 +1807,7 @@ mod tests {
     #[test]
     fn test_search_products_req103_list_search_pages_in_product_code_order_without_gap_or_overlap()
     {
-        // REQ-103 / TD-1380（20 §2.3・50 §50.5–6）: 元JAN の共有・有無にかかわらず商品コード順。
+        // REQ-103 / TD-1380（20 §2.3）: 元JAN の共有・有無にかかわらず商品コード順。
         // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
         // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
         let (_dir, conn) = setup_test_db();
@@ -2230,7 +1983,7 @@ mod tests {
 
     #[test]
     fn test_update_product_req102_partial_update() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — 一部フィールドのみ更新、他は維持
         let (_dir, conn) = setup_test_db();
         let product = create_test_product("UPD-001", "更新前の名前", 1);
@@ -2276,7 +2029,7 @@ mod tests {
 
     #[test]
     fn test_update_product_req102_nonexistent_returns_false() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — 該当なしでfalse
         let (_dir, conn) = setup_test_db();
         let updates = ProductUpdates {
@@ -2289,7 +2042,7 @@ mod tests {
 
     #[test]
     fn test_update_product_req102_no_fields_still_updates_timestamp() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — 全フィールドNoneでもupdated_atは更新される
         let (_dir, conn) = setup_test_db();
         let product = create_test_product("UPD-TS", "タイムスタンプテスト", 1);
@@ -2320,7 +2073,7 @@ mod tests {
 
     #[test]
     fn test_update_product_req102_set_supplier_to_null() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — Option<Option<T>>でsupplier_idをNULLに設定
         let (_dir, conn) = setup_test_db();
         let supplier = find_or_create_supplier(&conn, "テスト取引先").unwrap();
@@ -2349,7 +2102,7 @@ mod tests {
 
     #[test]
     fn test_update_product_req102_set_maker_code_to_null() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — Option<Option<T>>でmaker_codeをNULLに設定
         let (_dir, conn) = setup_test_db();
         let mut product = create_test_product("UPD-MK", "メーカーコードテスト", 1);
@@ -2370,76 +2123,8 @@ mod tests {
     }
 
     #[test]
-    fn test_update_product_req102_set_plu_exported_at_value() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
-        // FUNC-2.3: update_product — plu_exported_at に値を設定
-        let (_dir, conn) = setup_test_db();
-        let product = create_test_product("UPD-PLU1", "PLU書出しテスト", 1);
-        insert_product(&conn, &product).unwrap();
-
-        let updates = ProductUpdates {
-            plu_exported_at: Some(Some("2026-04-08T15:00:00".to_string())),
-            ..Default::default()
-        };
-        update_product(&conn, "UPD-PLU1", &updates).unwrap();
-
-        let after = find_by_product_code(&conn, "UPD-PLU1").unwrap().unwrap();
-        assert_eq!(
-            after.product.plu_exported_at.as_deref(),
-            Some("2026-04-08T15:00:00"),
-            "plu_exported_at が設定されるべき"
-        );
-    }
-
-    #[test]
-    fn test_update_product_req102_set_plu_exported_at_to_null() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
-        // FUNC-2.3: update_product — plu_exported_at を NULL に設定
-        let (_dir, conn) = setup_test_db();
-        let mut product = create_test_product("UPD-PLU2", "PLU書出しNULLテスト", 1);
-        product.plu_exported_at = Some("2026-04-01T12:00:00".to_string());
-        insert_product(&conn, &product).unwrap();
-
-        let updates = ProductUpdates {
-            plu_exported_at: Some(None),
-            ..Default::default()
-        };
-        update_product(&conn, "UPD-PLU2", &updates).unwrap();
-
-        let after = find_by_product_code(&conn, "UPD-PLU2").unwrap().unwrap();
-        assert!(
-            after.product.plu_exported_at.is_none(),
-            "plu_exported_at が NULL になるべき"
-        );
-    }
-
-    #[test]
-    fn test_update_product_req102_plu_exported_at_unspecified_no_change() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
-        // FUNC-2.3: update_product — plu_exported_at 未指定時は変更なし
-        let (_dir, conn) = setup_test_db();
-        let mut product = create_test_product("UPD-PLU3", "PLU書出し未指定テスト", 1);
-        product.plu_exported_at = Some("2026-04-01T12:00:00".to_string());
-        insert_product(&conn, &product).unwrap();
-
-        let updates = ProductUpdates {
-            name: Some("名前だけ変更".to_string()),
-            // plu_exported_at は None（未指定）→ 変更されない
-            ..Default::default()
-        };
-        update_product(&conn, "UPD-PLU3", &updates).unwrap();
-
-        let after = find_by_product_code(&conn, "UPD-PLU3").unwrap().unwrap();
-        assert_eq!(
-            after.product.plu_exported_at.as_deref(),
-            Some("2026-04-01T12:00:00"),
-            "plu_exported_at は変更されないべき"
-        );
-    }
-
-    #[test]
     fn test_insert_price_history_req102_normal() {
-        // REQ-102: 商品更新（売価変更/PLU dirty/価格履歴）
+        // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.6: insert_price_history — 正常INSERT、値の保存確認
         let (_dir, conn) = setup_test_db();
         let product = create_test_product("PH-001", "価格履歴テスト", 1);
@@ -2504,106 +2189,8 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // PLU専用クエリ テスト（BIZ-04用）
+    // 在庫数の一括取得
     // -----------------------------------------------------------------------
-
-    /// テスト用に商品を直接INSERTするヘルパー
-    fn insert_test_product_for_plu(
-        conn: &DbConnection,
-        product_code: &str,
-        department_id: i64,
-        is_discontinued: bool,
-        plu_dirty: bool,
-    ) {
-        conn.execute(
-            "INSERT INTO products (product_code, name, department_id, selling_price, cost_price_centi,
-                    tax_rate, stock_quantity, stock_unit, is_discontinued, plu_dirty,
-                    plu_target, pos_stock_sync, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 500, 300, '10', 10, 'pcs', ?4, ?5, 1, 1,
-                    '2026-04-11T00:00:00', '2026-04-11T00:00:00')",
-            rusqlite::params![
-                product_code,
-                format!("テスト商品{}", product_code),
-                department_id,
-                is_discontinued,
-                plu_dirty,
-            ],
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn test_find_active_products_for_plu_req402_returns_with_department_name() {
-        // REQ-402: PLU書出し（PLU対象商品/dirtyフラグ）
-        // BIZ-04: active商品がdepartment_name付きで返ること
-        let (_dir, conn) = setup_test_db();
-        // 部門ID=1 は "その他小物"（初期データ）
-        insert_test_product_for_plu(&conn, "PLU-0001", 1, false, true);
-        insert_test_product_for_plu(&conn, "PLU-0002", 1, false, false);
-        insert_test_product_for_plu(&conn, "PLU-DISC", 1, true, true); // 廃番
-
-        let result = find_active_products_for_plu(&conn).unwrap();
-        assert_eq!(result.len(), 2, "廃番を除いた2件が返る");
-        assert_eq!(result[0].product.product_code, "PLU-0001");
-        assert_eq!(result[0].department_name, "その他小物");
-        assert_eq!(result[1].product.product_code, "PLU-0002");
-    }
-
-    #[test]
-    fn test_find_plu_dirty_products_req402_returns_dirty_only() {
-        // REQ-402: PLU書出し（PLU対象商品/dirtyフラグ）
-        // BIZ-04: plu_dirty=1の商品のみ返ること（department_nameなし版）
-        let (_dir, conn) = setup_test_db();
-        insert_test_product_for_plu(&conn, "PLU-P001", 1, false, true); // dirty
-        insert_test_product_for_plu(&conn, "PLU-P002", 1, false, false); // clean
-
-        let result = find_plu_dirty_products(&conn).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].product_code, "PLU-P001");
-        assert!(result[0].plu_dirty);
-    }
-
-    #[test]
-    fn test_find_plu_queries_req402_filter_plu_target() {
-        // REQ-402 / D-028: PLU対象外の商品は未反映/全件PLUクエリに含めない
-        let (_dir, conn) = setup_test_db();
-        insert_test_product_for_plu(&conn, "PLU-TARGET", 1, false, true);
-        insert_test_product_for_plu(&conn, "PLU-NOTARGET", 1, false, true);
-        update_product(
-            &conn,
-            "PLU-NOTARGET",
-            &ProductUpdates {
-                plu_target: Some(false),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let active = find_active_products_for_plu(&conn).unwrap();
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0].product.product_code, "PLU-TARGET");
-
-        let dirty = find_plu_dirty_products(&conn).unwrap();
-        assert_eq!(dirty.len(), 1);
-        assert_eq!(dirty[0].product_code, "PLU-TARGET");
-    }
-
-    #[test]
-    fn test_find_plu_queries_req402_empty_result() {
-        // REQ-402: PLU書出し（PLU対象商品/dirtyフラグ）
-        // BIZ-04: 対象0件 → Ok(空Vec)
-        let (_dir, conn) = setup_test_db();
-        // 商品を1つも登録しない
-
-        let active = find_active_products_for_plu(&conn).unwrap();
-        assert!(active.is_empty());
-
-        let dirty = find_plu_dirty_products(&conn).unwrap();
-        assert!(dirty.is_empty());
-
-        let active_plain = find_active_products(&conn).unwrap();
-        assert!(active_plain.is_empty());
-    }
 
     // ===== FUNC-2.11: find_all_stock_quantities テスト =====
 
@@ -2786,7 +2373,7 @@ mod tests {
     #[test]
     fn test_product_reads_req301_req303_carry_copy_recheck_and_range() {
         // REQ-301 / REQ-303 / SPEC-STK-CNT-D9（20・40）: 商品の読取り 4 つが写しの 3 列を DB のとおりに返す。
-        // get_stock_detail は列の位置のずれを最終入庫日・最終販売日で見る（Matrix P1）
+        // get_stock_detail は列の位置のずれを最終入庫日で見る（Matrix P1）
         let (_dir, conn) = setup_test_db();
         let mut recheck = create_test_product("CPY-REC", "要再確認の商品", 1);
         recheck.stock_quantity = 9;
@@ -2813,12 +2400,6 @@ mod tests {
             rusqlite::params![record_id],
         )
         .unwrap();
-        conn.execute(
-            "INSERT INTO sale_records (product_code, sale_date, quantity, amount, source, is_voided, created_at)
-             VALUES ('CPY-REC', '2026-03-22', 2, 1000, 'auto', 0, '2026-03-22T19:00:00')",
-            [],
-        )
-        .unwrap();
         let copy = |p: &ProductWithRelations| {
             (
                 p.product.product_code.clone(),
@@ -2843,7 +2424,6 @@ mod tests {
         let detail = get_stock_detail(&conn, "CPY-REC").unwrap();
         assert_eq!(copy(&detail.product), rec);
         assert_eq!(detail.last_receiving_date.as_deref(), Some("2026-03-20"));
-        assert_eq!(detail.last_sale_date.as_deref(), Some("2026-03-22"));
 
         let low = list_low_stock_products(
             &conn,

@@ -24,25 +24,6 @@ pub(super) fn create_test_product(conn: &DbConnection, code: &str, stock: i64) {
     }
 }
 
-/// PLU登録済みの商品を作成するヘルパー（plu_dirty=false, plu_exported_at あり）
-pub(super) fn create_plu_exported_product(conn: &DbConnection, code: &str, stock: i64) {
-    product_repo::insert_product(
-        conn,
-        &product_repo::NewProduct {
-            name: format!("PLU登録済み商品 {}", code),
-            stock_quantity: stock,
-            plu_dirty: false,
-            plu_exported_at: Some("2026-04-01T12:00:00".to_string()),
-            ..new_product(code)
-        },
-    )
-    .unwrap();
-    // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
-    if stock != 0 {
-        crate::db::test_support::insert_initial_stock_movement(conn, code, stock, stock);
-    }
-}
-
 pub(super) fn create_test_supplier(conn: &DbConnection) -> i64 {
     product_repo::find_or_create_supplier(conn, "テスト取引先")
         .unwrap()

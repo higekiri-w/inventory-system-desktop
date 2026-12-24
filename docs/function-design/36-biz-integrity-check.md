@@ -1,18 +1,15 @@
 ## 21. BIZ-07: 整合性チェックロジック
 
-### 計数の置き場と在庫の求め直しの契約（D-118。(a) で実装済み）
+### 計数の置き場と在庫の求め直しの契約（D-118）
 
-> [D-194](../adr/2026-12-18-square-register.md) で替わる。精算順を使わず、在庫の求め直しと同じ記録と判定で検査する。 この節の旧機種用の条件を新しい作業の根拠にしない。
-
-[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2）と D-051 の Superseded in part（D-118）。この節の全部が (a)（ADR SPEC-STK-CNT-D12）で入り、§21.2〜§21.7 を同じ契約に直した（b1 で、`derive_stock` が精算の窓を持つことと、最後の項目の共有 JAN の違反の一覧を足した。ほかの項目の形は変わらない）。
+[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D2）と D-051 の Superseded in part（D-118）。会計の売上を足した後も、在庫の求め直しと同じ記録と判定で検査する（[D-194](../adr/2026-12-18-square-register.md) の L6）。
 
 - `run_integrity_check` は、各商品の写し（`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`）と、[31](31-biz-inventory-service.md) の `derive_stock`（`recompute_stock` と同じ規則で、写しを書かない読取りの関数）が求める値を比べ、違う商品を返す。写しは在庫を動かす全ての TX で求め直すので、違いは不具合か DB の外からの編集でだけ起きる。
 - 比べる項目は 4 つ（数 `stock_quantity`、印 `stock_recheck`、範囲 `stock_range_low`・`stock_range_high`）で、どれか 1 つでも違えば不一致とする。`IntegrityMismatch` は、写しの 4 項目（`copy`）と求めた 4 項目（`derived`）と、違う項目の一覧（`differing_fields`: `quantity` / `recheck` / `range` の generated enum）を持つ。数が同じで印や範囲だけ違う商品も一覧に出る（「差異なし」と出さない）。
-- `fix_integrity` は、違う商品について `recompute_stock` の結果を写しへ書く（movement を作らない）。`StockAdjustment` と同じ TX の `integrity_fix` 操作ログ（D-051 の Audit）は、4 項目の old / new を持つ。確認の操作は変えない。画面の表し方は [75](75-ui-integrity-check.md) の新契約。
+- `fix_integrity` は、違う商品について `recompute_stock` の結果を写しへ書く（movement を作らない）。`StockAdjustment` と同じ TX の `integrity_fix` 操作ログ（D-051 の Audit）は、4 項目の old / new を持つ。確認の操作は変えない。画面の表し方は 75 の新契約。
 - 計数は movement を作らないので、「SUM と一致」は計数のある商品では成り立たない。突合の相手を SUM にしない。
 - 整合性の補正を計数の証拠にしない（計数を作らない）。
-- 型の形（D-118 の runtime の (a)）: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（前の `old_stock`・`new_stock`・`adjustment` を置き換えた。差は持たず、画面は `before` → `after` を並べる。[75](75-ui-integrity-check.md) §75.6）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。key の無い記録済みの log（`old_stock`・`new_stock`・`adjustment` の形）は読み手がそのまま読む（[74](74-ui-operation-logs.md)）。
-- 移行の知らせ（ADR SPEC-STK-CNT-D10）: (a) の migration（[22 §19](22-mnt-migration.md)）が写しを直したときは、`integrity_fix` の操作ログの detail_json に `"trigger": "migration"` を足す（`fix_integrity` が書く行には `trigger` を書かない）。整合性の画面がこの行を読んで知らせる（[75](75-ui-integrity-check.md)）。
+- 型の形: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（差は持たず、画面は `before` → `after` を並べる）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。
 - 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す。自動付替えをしない。
 
 ### 21.1 モジュール構成
@@ -89,7 +86,7 @@ struct StockAdjustment {
 }
 ```
 
-単位と範囲（D-113）: `IntegrityMismatch` と `StockAdjustment` は `stock_unit: ProductStockUnit` を持ち（`find_all_stock_quantities` が写しの 4 項目と単位・名前を返す）、`integrity_fix` の detail_json の各 adjustment と、`integrity_check` の detail_json の各 mismatch にも `stock_unit` を書く（`integrity_check` の log の表示は今のまま）。差は保存しない（画面も差を出さず、保存している値 → 記録から求め直した値を並べる。[75](75-ui-integrity-check.md) §75.6）。`fix_integrity` は、求め直した在庫か範囲の端の絶対値が在庫の上限 `999999999` を越えれば、`recompute_stock` が写しを書く前に `ValidationFailed`（`在庫数が大きすぎます`）で補正の TX 全体を戻す（その商品を対象から外せば、ほかの商品は補正できる）。`run_integrity_check` の読取りは範囲で拒まない（上限の外の値は DB を直接書き換えたか壊れたときだけ。共通規則の「入力の上限と安全な整数の範囲」の (b)(d)(e)）。長さの商品の数量を m で出すため（[共通規則](10-common-rules.md) SPEC-UNIT-D3 の「表示する所」の表の 8・11・12 行目、SPEC-UNIT-D11）。
+単位と範囲（D-113）: `IntegrityMismatch` と `StockAdjustment` は `stock_unit: ProductStockUnit` を持ち（`find_all_stock_quantities` が写しの 4 項目と単位・名前を返す）、`integrity_fix` の detail_json の各 adjustment と、`integrity_check` の detail_json の各 mismatch にも `stock_unit` を書く（`integrity_check` の log の表示は今のまま）。差は保存しない（画面も差を出さず、保存している値 → 記録から求め直した値を並べる。75 §75.6）。`fix_integrity` は、求め直した在庫か範囲の端の絶対値が在庫の上限 `999999999` を越えれば、`recompute_stock` が写しを書く前に `ValidationFailed`（`在庫数が大きすぎます`）で補正の TX 全体を戻す（その商品を対象から外せば、ほかの商品は補正できる）。`run_integrity_check` の読取りは範囲で拒まない（上限の外の値は DB を直接書き換えたか壊れたときだけ。共通規則の「入力の上限と安全な整数の範囲」の (b)(d)(e)）。長さの商品の数量を m で出すため（[共通規則](10-common-rules.md) SPEC-UNIT-D3 の「表示する所」の表の 8・11・12 行目、SPEC-UNIT-D11）。
 
 ---
 
@@ -120,7 +117,6 @@ fn run_integrity_check(conn: &DbConnection) -> Result<IntegrityResult, BizError>
 
 **エラーハンドリング**:
 - DB読み取り失敗 → BizError::DatabaseError(DbError)
-- 求め直しが `phase = 1` の movement を読んだ → BizError::DatabaseError（(a) の間の契約。[31](31-biz-inventory-service.md)）
 
 **設計判断 — 記録の無い商品**:
 - 計数も movement も無い商品の求め直しの値は 0（印 0・範囲なし）。写しが 0 なら不整合なし、0 でなければ不整合（初期投入が漏れている可能性）
@@ -145,7 +141,7 @@ fn fix_integrity(
 **前提条件**:
 - conn は &mut DbConnection（TX制御）
 - 利用者が run_integrity_check の結果を確認し、補正対象を選択した後に呼ばれる
-- 自動実行しない。必ず利用者確認を挟む（architecture/biz-task-specs.md BIZ-07「制御構造」）。移行（[22 §19](22-mnt-migration.md) の手順 8）が写しを直すのは、この関数でなく migration の同じ TX の中（`trigger: migration` の行）
+- 自動実行しない。必ず利用者確認を挟む（architecture/biz-task-specs.md BIZ-07「制御構造」）。
 
 **処理ステップ**:
 
@@ -160,8 +156,8 @@ fn fix_integrity(
    c. 違う → `recompute_stock(&tx, product_code)` で写しを書き（BIZ-07-D2: direct update のみ）、その結果を after として adjustments に追加（product_code / stock_unit / before / after）
       - **movement 行は追加しない**。補正 movement を挿入すると記録そのものが変わり、再チェックが収束しない（監査 P7-1 の算術、[D-051](../decision-log.md)）
 4. **TX内: 操作ログ記録（必須、BIZ-07-D3）**
-   - system_repo::insert_operation_log(&tx, &NewOperationLog { operation_type: "integrity_fix", summary: "{fixed_count}件の在庫を補正しました", detail_json: Some(`{"fixed_count","skipped_count","adjustments":[{"product_code","stock_unit","before","after"}]}`。`trigger` は書かない) })
-   - ログ記録失敗は補正ごと rollback して BizError::DatabaseError を返す。**旧・第4段階先決事項D-6（操作ログは best-effort）の明示例外**: 補正は movement 行を残さないため操作ログが唯一の監査痕跡であり、痕跡なしの在庫直接書換えを構造的に禁止する（TX 内必須ログの既存 precedent は BIZ-01 product_service の商品更新系 + BIZ-02 inventory_service の業務記録 4 系。TX 境界の現状整理は D-051 audit 小見出し参照）
+   - system_repo::insert_operation_log(&tx, &NewOperationLog { operation_type: "integrity_fix", summary: "{fixed_count}件の在庫を補正しました", detail_json: Some(`{"fixed_count","skipped_count","adjustments":[{"product_code","stock_unit","before","after"}]}`) })
+   - ログ記録失敗は補正ごと rollback して BizError::DatabaseError を返す。**旧・第4段階先決事項D-6（操作ログは best-effort）の明示例外**: 補正は movement 行を残さないため操作ログが唯一の監査痕跡であり、痕跡なしの在庫直接書換えを構造的に禁止する（TX 内必須ログの既存 precedent は BIZ-01 product_service の商品更新系 + BIZ-02 inventory_service の業務記録。TX 境界の現状整理は D-051 audit 小見出し参照）
 5. **COMMIT**（tx.commit()）
 6. **結果返却**
    - IntegrityFixResult { fixed_count, skipped_count, adjustments }
@@ -211,6 +207,6 @@ fn fix_integrity(
 
 - **突合の相手（I1〜I3）**: 計数のある商品で写し = 求めた値なら不一致に出ない、違えば出る。数が同じで印か範囲だけが違う商品が `differing_fields` 付きで出る。項目は重複なし・`quantity`・`recheck`・`range` の順
 - **失敗系（BIZ-07-D3）**: `integrity_fix` 操作ログの INSERT を注入失敗させ（SQLite trigger 等）、`BizError::DatabaseError` の返却、全対象商品の写し不変、inventory_movements 行数増 0 を assert する
-- **成功系（BIZ-07-D3 / D2、I4・I5）**: detail_json.adjustments[] の product_code / stock_unit / before / after（それぞれ 4 項目）を具体値で検証し、`trigger` が無いことを確かめる。あわせて**補正前後で inventory_movements の総行数と各対象商品の行数が不変**（新規 movement row 不存在）を assert する — D-051 rejected ②（quantity=0 marker 行）の実装を green のまま通さないため（Contract Audit 2 pass P1-2）
+- **成功系（BIZ-07-D3 / D2、I4・I5）**: detail_json.adjustments[] の product_code / stock_unit / before / after（それぞれ 4 項目）を具体値で検証する。あわせて**補正前後で inventory_movements の総行数と各対象商品の行数が不変**（新規 movement row 不存在）を assert する — D-051 rejected ②（quantity=0 marker 行）の実装を green のまま通さないため（Contract Audit 2 pass P1-2）
 - **check のログの形（I6）**: `integrity_check` の detail の各 mismatch が `copy`・`derived`・`differing_fields` を持つ
 - **収束系（BIZ-07-D4）**: 補正成功直後（介在 write なし）に run_integrity_check を実行し、adjustments[].product_code が result.mismatches に存在しないことを assert する。補助 oracle として同一 committed state で写しと `derive_stock` の値が同じことを対象商品ごとに検査する（計数の無い商品では `stock_quantity = SUM(quantity WHERE is_voided = 0)` と同じ）

@@ -1,7 +1,5 @@
 # Development Workflow
 
-レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。旧レジのファイルを例にした箇所は、連携の入出力と合成の応答も対象にする。Risk、検査、承認と非公開情報の保護は変えない。
-
 inventory-system の開発の手続きの正本。製品の正本は下の Source Index の文書が持ち、本書は依頼から merge までの進め方だけを持つ。人（owner・Coordinator・Writer）が書くのは判断（設計・計画・finding・裁定・PASS/FAIL・承認）だけで、状態（計画の前後・本数・Human Gate・完了の一覧・lane の現在地）は git・gh・helper から読む（D-145）。
 
 ## Flow
@@ -24,7 +22,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | Architecture | [ARCHITECTURE.md](ARCHITECTURE.md), `docs/architecture/` |
 | Function contracts | [FUNCTION_DESIGN.md](FUNCTION_DESIGN.md), `docs/function-design/` |
 | DB contracts | [DB_DESIGN.md](DB_DESIGN.md), `docs/db-design/` |
-| Screen and UI contracts | [SCREEN_DESIGN.md](SCREEN_DESIGN.md), [UI_TECH_STACK.md](UI_TECH_STACK.md), [design-system/README.md](design-system/README.md) |
+| Screen and UI contracts | `src/ui/`（下絵と比べる検査を含む）, [UI_TECH_STACK.md](UI_TECH_STACK.md) |
 | Review checklist | [quality/review-checklist.md](quality/review-checklist.md), [code_review.md](code_review.md) |
 | Durable decisions | [decision-log.md](decision-log.md) |
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) |
@@ -40,7 +38,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) | repo に 1 枚だけ。規則・教訓を足す前に引く（地図の最初の行） |
 | Review packets | [templates/subagent-review-packet.md](templates/subagent-review-packet.md) | Plan Review と Final Review の発注 |
 | ADRs | [adr/README.md](adr/README.md) | New durable decisions use [templates/adr.md](templates/adr.md). |
-| Workflow Skills | [inventory-workflow-start](../.agents/skills/inventory-workflow-start/SKILL.md), [inventory-implementation](../.agents/skills/inventory-implementation/SKILL.md), [inventory-code-review](../.agents/skills/inventory-code-review/SKILL.md), [inventory-operator-ui](../.agents/skills/inventory-operator-ui/SKILL.md) | Codex/OpenAI harness entrypoints. Other agents can read them as plain procedure docs. |
+| Workflow Skills | [inventory-workflow-start](../.agents/skills/inventory-workflow-start/SKILL.md), [inventory-implementation](../.agents/skills/inventory-implementation/SKILL.md), [inventory-code-review](../.agents/skills/inventory-code-review/SKILL.md) | Codex/OpenAI harness entrypoints. Other agents can read them as plain procedure docs. |
 
 ## Risk Tiers
 
@@ -51,7 +49,7 @@ Risk は file の種類でなく影響で決める。
 | R0 | typo・link・意味を変えない docs の直し |
 | R1 | 契約を変えない局所の refactor・孤立した helper、ハーネスの文書（classifier が `workflow=true` を出す path の `.md`）の変更で保護の範囲に触れないもの |
 | R2 | 表示だけの修正（文言・配置・色・余白。状態を持たない画面の見た目。TD-483）、保護の範囲と未知の path に触れない開発の道具・docs、検査の code（classifier が `set_full_areas` の側に置く path のうち、保護の path でないもの）の変更 |
-| R3 | DB・POS CSV・PLU TSV・Tauri command の DTO・report の CSV・route と search の状態・状態を持つ画面・operator の業務の流れ・保護の範囲（[helper の保護の定義](../scripts/pr-gate.py) の `PROTECTED`・`PROTECTED_PATH`）に触れる変更、migration・依存の追加と更新 |
+| R3 | DB・商品 CSV・レジとの送受信・Tauri command の DTO・report の CSV・route と search の状態・状態を持つ画面・operator の業務の流れ・保護の範囲（[helper の保護の定義](../scripts/pr-gate.py) の `PROTECTED`・`PROTECTED_PATH`）に触れる変更、migration・依存の追加と更新 |
 | R4 | 破壊的なデータの lifecycle、backup の復元、店の実データの露出、secret、不可逆な git・local の掃除 |
 
 R2 と R3 で迷えば R3 にする（安定した契約・出力の schema・データの安全の境界・command の wire・route と search の挙動・保護の範囲に触れるとき）。
@@ -140,7 +138,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 | BIZ・IO・CMD・service・repository・validation・error・invariant・層をまたぐ振舞い | `docs/FUNCTION_DESIGN.md` と該当の `docs/function-design/` |
 | Tauri command・DTO・生成 bindings・frontend の command 契約・JSON の wire | 該当の CMD・function-design（wire の形は計画の review の固定の問いで確かめる） |
 | table・column・index・migration・transaction の境界・冪等・audit/log・rollback | `docs/DB_DESIGN.md` と該当の `docs/db-design/` |
-| operator の流れ・route と search の状態・form と table・empty/error/retry・日本語の文言・Windows native の操作 | `docs/SCREEN_DESIGN.md`・`docs/UI_TECH_STACK.md`・該当の UI の function-design |
+| operator の流れ・route と search の状態・form と table・empty/error/retry・日本語の文言・Windows native の操作 | `docs/UI_TECH_STACK.md` と、画面をつなぐ PR が書く組ごとの設計書。それまでは `src/ui/check/` の下絵と検査（D-200） |
 | CSV/TSV・report・import/export の形と互換 | 該当の architecture・function・DB の設計 |
 | 横断の durable な選択・workflow の関門の変更・見直されうる判断 | `docs/decision-log.md` か ADR |
 | 今の設計正本で曖昧さなく足りる | packet の `Design Readiness` に正本の節を引き、足りる理由を書く |
@@ -157,7 +155,7 @@ Design Phase は、R3+ の変更が設計正本・共有の UI の振舞い・wo
 - traceability のある所の test に REQ・SP・UI・BIZ・CMD・IO・MNT・設計の節の ID を付ける。振舞いの変更は同じ change で正本を直す。
 - 最小の実装（D-147）: 実装では、触る code と呼出し側を読み切ってから、承認済みの要件と品質・安全の規則を満たす最初の手段を、要るか → 既にある helper・pattern → 標準ライブラリ・標準機能 → 入れてある依存 → 新しい code、の順で採る。既にある手段で満たせるなら、依存・抽象・設定・後のための足場を足さない（小ささは [AGENTS.md](../AGENTS.md#safety) の Safety のとおり確かめやすさで測る）。入力の検証・データを守る error 処理・安全の境界・アクセシビリティの基本・明示の要求は削らない。意図した簡略化の限界と広げる条件は `ponytail:` comment に書く。docs・規則の文も同じで、言葉を足す前に置き換え・削除で足りないかを見る（D-156）。
 - R3/R4 は `Plan Commit` が SHA になるまで実装を書かない（先走りの検査が止める）。未解決の設計の問いがある packet から実装を始めない。
-- 店の実 POS CSV・PLU の書出し・DB・backup・log・receipt・secret・local の app data を commit しない。
+- 店の実の会計データ・商品の書出し・DB・backup・log・receipt・secret・local の app data を commit しない。
 - `## L3` 節（旧形式は Human Gate の manual）がある lane の Writer は、owner の native build の前に `cargo check --release` を回す（Writer の完了条件で、CI の関門ではない）。
 - 開発用 Windows の [L3](#l3) は、Coordinator が [実機確認の準備と渡し方](templates/windows-l3.md) に沿って試験用の入力を準備し、owner が一つの手順書だけを見て操作と判定を進められるようにする。
 
@@ -254,7 +252,7 @@ Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-trac
   - 同じ段の 3 回目でも受けた P1/P2 が残れば、もう 1 回を出さずにその段を止め、計画を固定しない・Ready にしない。具体的な反例から目的に戻って組み直すか、残して進むかを owner が選ぶ。
   - 版や契約が変わって helper が求める証拠は新しい版で取る。
 - **連番の registry の採番は後続の lane が確定する**: 並走する lane が同じ連番（decision-log の D-n、REQ-n 等）へ足すとき、merge 済みの正本の番号は変えない。後続は正本の merge の後に採番し直すか、起票の時点で番号の予約を宣言する。
-- broad の review の lane は change ごとに 1 つ（層をまたぐ契約の Risk → Contract Audit、UI の見た目の Risk → review-checklist §9 と operator-ui の skill）。
+- broad の review の lane は change ごとに 1 つ（層をまたぐ契約の Risk → Contract Audit、UI の見た目の Risk → review-checklist §9 と `src/ui/check/`）。
 - reviewer の scope の追加・除外の提案は owner の記録（台帳の原文・前の lane の PR の comment）と照らしてから採否を決め、照らした先を PR の comment に 1 行残す。
 - **計画の review の発注の固定の問い**。packet に節を足さず、[審査の依頼文にある固定の問い](templates/subagent-review-packet.md#計画の-review-の固定の問い)の 1〜5（普通の一日・登録と生成・外の前提・データの安全・前提の出所）をそのまま発注に含める。同じ Plan Review で確かめ、段階・審査の本数・常設の関門を増やさない。
 - **closure の発注の固定の問い**: 受けた指摘ごとに、今の版で直ったかと、その直しの響く先（上の終わり方の規則の 2 回目からの範囲。[code_review.md](code_review.md)）。

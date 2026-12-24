@@ -277,8 +277,6 @@ if [[ "$(classification_value frontend)" == "true" ]]; then
     append_check frontend
     (
         cd "$REPO_ROOT" || exit "$?"
-        echo "  npm run generate:routes"
-        npm run generate:routes || exit "$?"
         echo "  npm run typecheck"
         npm run typecheck || exit "$?"
         echo "  npm run lint"

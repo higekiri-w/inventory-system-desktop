@@ -436,7 +436,6 @@ mod tests {
     use super::*;
     use crate::cmd::CmdErrorKind;
     use crate::db::test_support::setup_test_db;
-    use std::collections::HashMap;
     use std::sync::Mutex;
     use tauri::Manager;
 
@@ -449,7 +448,7 @@ mod tests {
             serde_json::from_value::<product_service::ProductCreateRequest>(serde_json::json!({
                 "jan_code": jan_code, "name": "合成", "department_id": 1, "selling_price": 500,
                 "cost_price_centi": 300, "tax_rate": "10", "stock_unit": "pcs", "initial_stock": 0,
-                "maker_code": null, "supplier_id": null, "pos_stock_sync": true, "plu_target": false,
+                "maker_code": null, "supplier_id": null,
                 "idempotency_key": "k", "confirmed_candidate_keys": null, "reregister": reregister,
             }))
         };
@@ -470,7 +469,7 @@ mod tests {
             "line_no": 2, "product_code": "01234565", "name": "合成", "department_id": 1,
             "selling_price": 500, "cost_price_centi": 300, "tax_rate": "10", "stock_unit": null,
             "initial_stock": null, "jan_code": null, "maker_code": null, "supplier_id": null,
-            "pos_stock_sync": null, "plu_target": null, "instore_code": "2402000010016", "warnings": [],
+            "instore_code": "2402000010016", "warnings": [],
         });
         let parsed: product_service::ImportRow = serde_json::from_value(row.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), row);
@@ -478,7 +477,7 @@ mod tests {
         numeric_row["instore_code"] = 2402000010016_i64.into();
         assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
 
-        // 復元の欠落品: 画面が保存し直す JSON（68 §68.4）と同じ形で、元JAN の先頭の 0 と null、
+        // 復元の欠落品: 画面が保存し直す JSON（43 §43.9）と同じ形で、元JAN の先頭の 0 と null、
         // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
         let missing = serde_json::json!([
             { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
@@ -487,7 +486,7 @@ mod tests {
                   "supplier_name": null, "selling_price": 500, "cost_price_centi": 8333,
                   "tax_rate": "8", "stock_unit": "m", "stock_quantity": -130,
                   "stock_range": { "low": -200, "high": 0 }, "maker_code": null,
-                  "pos_stock_sync": false, "is_discontinued": true,
+                  "is_discontinued": true,
               } },
             { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
               "previous": null },
@@ -515,9 +514,6 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(AppState {
                 db: Mutex::new(conn),
-                preview_cache: Mutex::new(HashMap::new()),
-                daily_report_preview_cache: Mutex::new(HashMap::new()),
-                register_sd_scan_cache: Mutex::new(HashMap::new()),
             })
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -536,9 +532,6 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(AppState {
                 db: Mutex::new(conn),
-                preview_cache: Mutex::new(HashMap::new()),
-                daily_report_preview_cache: Mutex::new(HashMap::new()),
-                register_sd_scan_cache: Mutex::new(HashMap::new()),
             })
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();

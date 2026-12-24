@@ -54,7 +54,7 @@ pub struct PreparedInstoreCsv {
     pub copy_sha256: String,
 }
 
-/// 写しの一覧の 1 件（新しい順。60 §60.3）
+/// 写しの一覧の 1 件（新しい順。40 §5.4）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PreparedInstoreCsvEntry {
     pub file_name: String,
@@ -196,7 +196,7 @@ fn verify_copy(
     Ok(())
 }
 
-/// 対象外の行の外部番号（元表から 1 行 1 番号で貼った文字列。60 §60.4）を番号の集合にする。
+/// 対象外の行の外部番号（元表から 1 行 1 番号で貼った文字列。40 §5.4）を番号の集合にする。
 /// 空の行は読み飛ばし、数字でない行は行を示して拒む（先頭の 0 は保つ）
 pub(super) fn parse_external_numbers(text: &str) -> Result<HashSet<String>, BizError> {
     let mut numbers = HashSet::new();
@@ -271,8 +271,7 @@ pub(crate) fn prepare_instore_code_csv(
         .filter(|row| checked.needed_groups.contains_key(&row.line_no))
         .collect();
     if !needed.is_empty() {
-        // 発番待ちなら拒む。確定に入る行が持ち込む（仲間、枝番）より先から発番する（部門の違う同じ組を作らない）
-        instore_code::ensure_issue_open(&tx)?;
+        // 確定に入る行が持ち込む（仲間、枝番）より先から発番する（部門の違う同じ組を作らない）
         let entering = checked.preview.valid_rows.iter().chain(
             checked
                 .preview
@@ -435,7 +434,7 @@ fn store_error(error: std::io::Error) -> BizError {
     }
 }
 
-/// 準備に成功した写しの一覧（新しい順。60 §60.3）
+/// 準備に成功した写しの一覧（新しい順。40 §5.4）
 pub(crate) fn list_prepared_instore_csvs(
     app_data_dir: &Path,
 ) -> Result<Vec<PreparedInstoreCsvEntry>, BizError> {
@@ -494,7 +493,6 @@ mod tests {
     };
     use crate::biz::product_service::{commit_import, preview_import};
     use crate::cmd::{CmdError, CmdErrorKind};
-    use crate::db::system_repo;
     use crate::db::test_support::setup_test_db;
     use serial_test::serial;
     use std::fs;
@@ -805,7 +803,7 @@ mod tests {
     fn test_csv_prepare_req104_two_csv_lines_one_existing_jan() {
         let (_dir, conn) = setup_test_db();
         let j = jan(167);
-        seed_jan_product(&conn, "N-1", Some(&j), false);
+        seed_jan_product(&conn, "N-1", Some(&j));
         let csv = make_csv(
             HEADER,
             &[
@@ -815,7 +813,7 @@ mod tests {
         );
         for extra_db_holder in [false, true] {
             if extra_db_holder {
-                seed_jan_product(&conn, "N-OUT", Some(&j), false);
+                seed_jan_product(&conn, "N-OUT", Some(&j));
             }
             let preview = preview_import(&conn, &csv).unwrap();
             let errors = import_error_messages(&preview);
@@ -839,7 +837,7 @@ mod tests {
     fn test_csv_prepare_req104_shared_instore_code_names_csv_peer_and_existing_jan() {
         let (dir, mut conn) = setup_test_db();
         let number = instore(1, 10, 1);
-        seed_jan_product(&conn, "OUT", Some(&number), false);
+        seed_jan_product(&conn, "OUT", Some(&number));
         let csv = make_csv(
             &format!("{HEADER},店内コード"),
             &[
@@ -1070,12 +1068,12 @@ mod tests {
     #[test]
     #[serial]
     fn test_csv_prepare_req104_numbers_only_needed_rows_and_avoids_numbers_in_csv() {
-        // REQ-104 / 30 §4.8・§4.3（Test Plan csv_prepare・plu_defaults の CSV の列）: CSV の中の番号（対象外の行の
+        // REQ-104 / 30 §4.8・§4.3（Test Plan csv_prepare）: CSV の中の番号（対象外の行の
         // 外部番号）を避け、要採番行（両コード空、店内コード空の共有行のキーあり・なし）だけに発番する。
         // 単独 JAN のキー漏れと CSV 外の色追加は別の行 error。自動保存の失敗の後も再準備で同じ番号、原本は不変
         let (dir, mut conn) = setup_test_db();
         let (shared, single, lone, outside) = (jan(41), jan(42), jan(43), jan(44));
-        seed_jan_product(&conn, "D-REG", Some(&outside), false);
+        seed_jan_product(&conn, "D-REG", Some(&outside));
         // 対象外の行が元JAN として持つ番号（避けなければ 2 行目に発番される 13 桁）
         let external = instore(2, 1, 1);
         let csv = make_csv(
@@ -1168,13 +1166,11 @@ mod tests {
             ]
         );
         commit_import(&mut conn, preview.valid_rows, vec![], "").unwrap();
-        // 割当は商品と予約に入り、PLU 対象の既定は「元JAN あり＋有効な店内コード → 1、元JAN なし → 0」（D-189）
+        // 割当は商品と予約に入る
         let numbered = stored(&conn, "K-1");
         assert_eq!(numbered.instore_code.as_deref(), Some(first.as_str()));
-        assert!(numbered.plu_target);
         let jan_less = stored(&conn, &lone_code);
         assert_eq!(jan_less.instore_code.as_deref(), Some(lone_code.as_str()));
-        assert!(!jan_less.plu_target);
         assert_eq!(
             stored(&conn, &second).instore_code.as_deref(),
             Some(second.as_str())
@@ -1186,7 +1182,7 @@ mod tests {
     #[test]
     #[serial]
     fn test_csv_prepare_req104_copy_matches_bom_utf8_and_cp932_inputs() {
-        // REQ-104 / 40 §5.4・60 §60.3（Test Plan csv_prepare）: BOM 付き UTF-8 と CP932 の入力で、日本語・引用符・
+        // REQ-104 / 40 §5.4（Test Plan csv_prepare）: BOM 付き UTF-8 と CP932 の入力で、日本語・引用符・
         // カンマ・先頭ゼロが写しと preview に一致する。一覧の写しは読み直せ、書出しは選んだ写しと同じバイト列
         let text = format!(
             "{HEADER},メーカー品番\n,\"髪飾り, \"\"桜\"\" の柄\",2,500,300,10,,0012\n,リボン（赤）,2,500,300,10,,\n"
@@ -1304,7 +1300,7 @@ mod tests {
     #[test]
     #[serial]
     fn test_csv_prepare_req104_copy_is_listed_only_after_verification_and_reservation() {
-        // REQ-104 / 30 §4.8・60 §60.3（Final round 1 の Codex P2-9）: 一覧に載るのは、全行の照合と予約の確定を終えた写しだけ。
+        // REQ-104 / 30 §4.8（Final round 1 の Codex P2-9）: 一覧に載るのは、全行の照合と予約の確定を終えた写しだけ。
         // 保存の直後（照合の前）は一覧に無く、書込みの失敗では一覧・予約とも増えない
         let csv = make_csv(HEADER, &[",要採番,2,500,300,10,"]);
         let (dir, mut conn) = setup_test_db();
@@ -1422,27 +1418,6 @@ mod tests {
 
     #[test]
     #[serial]
-    fn test_csv_prepare_req101_issue_wait_refuses_before_reserving() {
-        // REQ-101 / 30 §4.3・33 §16.3（Test Plan restore_wait「待ち中は CSV 準備も予約前に拒否」）
-        let (dir, mut conn) = setup_test_db();
-        system_repo::upsert_setting(&conn, crate::db::instore_code_repo::ISSUE_WAIT_KEY, "1")
-            .unwrap();
-        let csv = make_csv(HEADER, &[",元JANなし,2,500,300,10,"]);
-        let result = prepare_instore_code_csv(&mut conn, dir.path(), &csv, "");
-        assert!(
-            matches!(&result, Err(BizError::InstoreIssueWait(message)) if message == instore_code::ISSUE_WAIT_MESSAGE),
-            "{result:?}"
-        );
-        assert!(listed(dir.path()).is_empty());
-        assert_eq!((reservations(&conn), next_group(&conn)), (0, 1));
-        // 新しい番号の要らない CSV は、待ちの間も写しを作れる
-        let plain = make_csv(HEADER, &[&format!("K-1,通常,1,500,300,10,{}", jan(45))]);
-        prepare_instore_code_csv(&mut conn, dir.path(), &plain, "").unwrap();
-        assert_eq!(reservations(&conn), 0);
-    }
-
-    #[test]
-    #[serial]
     fn test_allocation_req104_explicit_key_cannot_take_an_earlier_reservations_key() {
         // REQ-104 / 30 §4.3: 別のCSVにキーがあっても、先の写しを確定できること。
         let (dir, mut conn) = setup_test_db();
@@ -1522,7 +1497,7 @@ mod tests {
         // 確定の前にフォームから色を足すときも使う（P へ二重に予約して DB の一意制約で落ちない）。足す色だけが次の枝番
         let (dir, mut conn) = setup_test_db();
         let shared = jan(77);
-        seed_jan_product(&conn, "P", Some(&shared), true);
+        seed_jan_product(&conn, "P", Some(&shared));
         let csv = make_csv(
             HEADER,
             &[
@@ -1587,7 +1562,7 @@ mod tests {
         assert_eq!(listed(dir.path()).len(), 1);
 
         // 対照: 外部番号が、この CSV が触れない登録済みの品の店内コードと同じでも止めない（この準備が作った重なりではない）
-        seed_jan_product(&conn, "REG-1", Some(&jan(79)), false);
+        seed_jan_product(&conn, "REG-1", Some(&jan(79)));
         add_color(&mut conn, &jan(79), 1).unwrap();
         let registered = stored(&conn, "REG-1").instore_code.unwrap();
         let csv = make_csv(HEADER, &[",別の要採番,1,500,300,10,"]);
@@ -1602,7 +1577,7 @@ mod tests {
         // REQ-104 / 30 §4.3（拒んだ操作は何も残さない）・§4.8: 番号の重なりのある CSV は確定できないので、準備は
         // 発番の前に行・欄・相手を名指して止まる。採番位置・予約・写しの一覧は前と同じ（closure round 2 の P1）
         let (dir, mut conn) = setup_test_db();
-        seed_jan_product(&conn, "Q-1", Some(&jan(161)), false);
+        seed_jan_product(&conn, "Q-1", Some(&jan(161)));
         let csv = make_csv(
             HEADER,
             &[
@@ -1702,7 +1677,7 @@ mod tests {
         // 訂正の後の仲間の最小の番号（3）の枝番を受け取る（closure round 2 の P2。訂正の前の DB では仲間 9 だけ）
         let (dir, mut conn) = setup_test_db();
         let assigned = |key: &str, jan_code: &str, code: &str| {
-            seed_jan_product(&conn, key, Some(jan_code), false);
+            seed_jan_product(&conn, key, Some(jan_code));
             assert_eq!(instore_code::assign(&conn, key, code).unwrap(), None);
             conn.execute(
                 "UPDATE products SET instore_code = ?2 WHERE product_code = ?1",
@@ -1770,7 +1745,7 @@ mod tests {
         // 確定の直前に生じた衝突でも書込みは 0 件
         let (dir, mut conn) = setup_test_db();
         let shared = jan(51);
-        seed_jan_product(&conn, "A-REG", Some(&shared), true);
+        seed_jan_product(&conn, "A-REG", Some(&shared));
         let csv = make_csv(
             HEADER,
             &[
@@ -1810,7 +1785,7 @@ mod tests {
         untouched(&conn);
 
         // 確定の直前に、B の番号を元JAN に持つ品が別の経路で登録された
-        seed_jan_product(&conn, "LATE", Some(&b_code), false);
+        seed_jan_product(&conn, "LATE", Some(&b_code));
         let error = commit_import(
             &mut conn,
             vec![a_row.clone(), b_row.clone()],
@@ -1833,10 +1808,6 @@ mod tests {
         assert_eq!((result.created_count, result.updated_count), (1, 1));
         let a = stored(&conn, "A-REG");
         assert_eq!(a.instore_code.as_deref(), Some(a_code.as_str()));
-        assert!(
-            a.pos_stock_sync && a.plu_dirty,
-            "連動は保ち、レジへは未反映"
-        );
         let b = stored(&conn, &b_code);
         assert_eq!(b.instore_code.as_deref(), Some(b_code.as_str()));
         assert_eq!(reservations(&conn), 2);

@@ -190,8 +190,6 @@ fn parse_header_line(line: &str) -> Result<Vec<String>, String> {
 }
 
 /// CSVフィールドをダブルクォート対応で分割する
-///
-/// z004_parser.rs の同名関数と同じロジック（IO層モジュール独立のためコピー）
 fn split_csv_fields(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut current = String::new();

@@ -226,7 +226,6 @@ if [[ "$(classification_value frontend)" == "true" ]]; then
     if [[ "$MODE" == "full" ]]; then
         run_required frontend-install "$REPO_ROOT" npm ci
     fi
-    run_required frontend-routes "$REPO_ROOT" npm run generate:routes
     run_required frontend-typecheck "$REPO_ROOT" npm run typecheck
     run_required frontend-lint "$REPO_ROOT" npm run lint
     run_required frontend-format "$REPO_ROOT" npm run format:check

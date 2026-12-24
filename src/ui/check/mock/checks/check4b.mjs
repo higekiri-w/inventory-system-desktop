@@ -1,0 +1,22 @@
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
+const html=fs.readFileSync(process.argv[2],"utf8"); const m=html.match(/<script>([\s\S]*)<\/script>/);
+const w=new Window(); w.document.write(html.replace(m[0],"")); new Function("window","document",m[1])(w,w.document);
+const d=w.document,$=i=>d.getElementById(i); const inp=(e,v)=>{e.value=String(v);e.dispatchEvent(new w.Event("input",{bubbles:true}))};
+const key=(e,k)=>e.dispatchEvent(new w.KeyboardEvent("keydown",{key:k,bubbles:true}));
+const nav=n=>[...d.querySelectorAll("nav button")].find(b=>b.textContent===n).click();
+const names=()=>[...d.querySelectorAll("#list tr[data-name]")].map(r=>r.dataset.name), title=()=>$("gpane").querySelector("h2").textContent, bigt=()=>$("gpane").querySelector(".big").textContent;
+const act=a=>$("gpane").querySelector(`[data-act=${a}]`).click(), job=v=>inp($("gpane").querySelector("[data-job]"),v);
+// 仕入れで入れた数が「商品」に出る
+nav("商品"); assert.equal(names().length,16); assert.equal(d.activeElement,$("q")); nav("仕入れ"); $("blist").querySelector("[data-d] td").click(); $("go").click();
+nav("商品"); assert.equal(names().length,16); inp($("q"),"こっとん 赤"); assert.deepEqual(names(),["コットン糸 赤"]); assert.equal(title(),"コットン糸 赤"); assert.equal(bigt(),"3玉"); assert.match($("gpane").textContent,/今日 仕入れた＋2/);
+// 番号と Enter、上下の矢印
+inp($("q"),"2900000000009"); key($("q"),"Enter"); assert.equal(title(),"かぎ針 4号"); inp($("q"),"かぎ針"); key($("q"),"ArrowDown"); console.log("矢印の後:",title(),names().join("/"));
+inp($("q"),"ぞんざいしない"); assert.match($("list").textContent,/見つかりません/); assert.ok(title());
+// 捨てた: 在庫より多くは引けない、引ける、取り消せる
+inp($("q"),"コットン糸 赤"); act("loss"); job(9); assert.equal($("ggo").hidden,true); assert.match($("gpane").querySelector(".ask .err").textContent,/在庫より多い/); job("１"); assert.equal(bigt(),"今の在庫3→引いた後2玉"); assert.equal($("ggo").textContent,"在庫から引く"); console.log("下の帯:",$("gwill").textContent); $("ggo").click(); assert.equal(bigt(),"2玉"); act("back"); assert.equal(bigt(),"3玉");
+act("count"); job(0); assert.equal($("ggo").hidden,false); job(3); assert.equal($("ggo").hidden,true); act("stop");
+// 売価を変えると、値札がホームに残り、替えると消える
+act("price"); job(520); assert.equal(bigt(),"今の売価500→新しい売価520円"); $("ggo").click(); console.log("下の帯:",$("gwill").textContent);
+nav("ホーム"); assert.match($("todo").textContent,/コットン糸 赤の値札520円に替える/); const n=$("todo").children.length; [...d.querySelectorAll("#todo button")].at(-1).click(); assert.equal(title(),"コットン糸 赤"); act("tagged"); nav("ホーム"); assert.equal($("todo").children.length,n-1);
+console.log("OK");process.exit(0)
