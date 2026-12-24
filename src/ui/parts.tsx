@@ -1,4 +1,12 @@
-import { Fragment, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from "react";
+import {
+  Fragment,
+  useState,
+  useSyncExternalStore,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type OptionHTMLAttributes,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 /** 下絵の「描き直す関数」1 つ分。redraw は中身を作り直し（欄の値と焦点も新しくなる）、patch は作り直さずに描く。
@@ -31,6 +39,89 @@ export function view() {
     },
   };
 }
+
+/** 右の面と、一覧の中身。中のボタン・欄・行の操作を、ここでまとめて受ける */
+export const Pane = (props: HTMLAttributes<HTMLElement>) => <section {...props} className="pane" />;
+export const List = (props: HTMLAttributes<HTMLTableSectionElement>) => <tbody {...props} />;
+/** 押した所の data-*。css を渡せば、押した所を囲むその要素の data-* */
+export const dataOf = (e: { target: EventTarget }, css?: string) => {
+  const t = e.target as HTMLElement;
+  return (css ? t.closest<HTMLElement>(css) : t)?.dataset;
+};
+export const H2 = ({ children, cls }: { children: ReactNode; cls?: string }) => (
+  <h2 tabIndex={-1} className={cls}>
+    {children}
+  </h2>
+);
+/** 付けた印を外した後は、下絵と同じく空の class が残る */
+export function useMark(on: boolean, name: string) {
+  const [was, setWas] = useState(on);
+  if (on && !was) setWas(true);
+  return on ? name : was ? "" : undefined;
+}
+/** 打つ欄。始めの値は作ったときのまま持つ（描き直しで変えると、React が value の属性まで書き替える） */
+export function Field({
+  first = "",
+  cls,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "defaultValue" | "className"> & {
+  first?: string | number;
+  cls?: string;
+}) {
+  const [value] = useState(first);
+  return <input {...props} className={cls} defaultValue={value} />;
+}
+/** 選ばれている印を、下絵と同じく属性でも持つ選択肢。selected も渡すのは、select に入る前に選んでおくため（後から選ぶと、happy-dom の値が下絵とずれる） */
+export const Opt = ({
+  on,
+  ...props
+}: OptionHTMLAttributes<HTMLOptionElement> & { on: boolean }) => (
+  <option {...props} selected={on} ref={(e) => void e?.toggleAttribute("selected", on)} />
+);
+
+/** select の change を、欄で直に受ける（ref に渡す）。下絵の検査は上へ伝わらない change を送り、React の onChange には届かない */
+export const heard = (set: (v: string) => void) => (e: HTMLSelectElement) => {
+  const f = () => {
+    set(e.value);
+  };
+  e.addEventListener("change", f);
+  return () => {
+    e.removeEventListener("change", f);
+  };
+};
+
+/** 左の目次・ホーム・商品で使う絵 */
+export const ICON = {
+  box: (
+    <>
+      <path d="M3 8l9-4 9 4v9l-9 4-9-4z" />
+      <path d="M3 8l9 4 9-4M12 12v9" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3 12V4h8l10 10-8 8z" />
+      <circle cx="7.5" cy="8.5" r="1.3" />
+    </>
+  ),
+  receipt: (
+    <>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
+      <path d="M9 8h6M9 12h6" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M5 5h14v16H5zM9 3h6v4H9z" />
+      <path d="M9 13l2 2 4-4" />
+    </>
+  ),
+};
+export const Svg = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    {children}
+  </svg>
+);
 
 export function SearchBox(props: InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -147,8 +238,8 @@ export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...Reac
       </tr>
     </thead>
     <tbody>
-      {rows.map(([name, ...v]) => (
-        <tr key={name}>
+      {rows.map(([name, ...v], n) => (
+        <tr key={n}>
           <th scope="row">{name}</th>
           {v.length < heads.length - 1 ? (
             <td colSpan={heads.length - 1}>{v[0]}</td>

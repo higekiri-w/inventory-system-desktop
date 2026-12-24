@@ -28,6 +28,8 @@ import {
   Btn,
   Cap,
   Err,
+  Field,
+  H2,
   Pair,
   SearchBox,
   Slim,
@@ -37,17 +39,24 @@ import {
   Undo,
   Words,
   mark,
+  useMark,
   view,
 } from "./parts";
-import { enter, goTo, kadd, summary } from "./legacy/port";
-import { NAV, R2, amount, both, digits, dlgopen, have, plain } from "./shared";
+import { kadd } from "./screens/bulk";
+import { summary } from "./screens/home";
+import { enter, goTo } from "./screens/shell";
+import { $, NAV, R2, amount, both, digits, dlgopen, focusIn, have, plain } from "./shared";
 import { S } from "./state";
 
-const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
-const focusIn = (id: string, css: string) => {
-  $(id).querySelector<HTMLElement>(css)?.focus();
+/** 選んでいる仕入れを、一覧の初めに戻す。復元の後など、別の画面が開いている仕入れを替えたときにも使う */
+const resetBox = () => {
+  S.dv = deliveries[0] ?? { house: "", day: "", lines: [] };
+  S.cur = 0;
 };
-const EMPTY = (): Delivery => ({ house: "", day: "", lines: [] });
+resetBox();
+S.result = null;
+S.bgone = null;
+S.onceBack = null;
 const dv = () => S.dv; // 開いている仕入れ
 const cur = () => S.cur; // 右に大きく出している商品
 const result = () => S.result; // 在庫に入れた直後だけ、右に結果を出す
@@ -59,6 +68,7 @@ let bad: { box: string; text: string } | null = null;
 let tooMany: number | null = null; // 数が大きすぎる行
 
 const rowsView = view();
+let drawn: Line[] = []; // 出している行。ほかの画面で足した行は、作り直すまで出さない
 const paneView = view();
 const lineView = view();
 const footView = view();
@@ -92,7 +102,7 @@ export function open(l: Line): string[] {
   return list;
 }
 /** 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す */
-export const inOut = (l: Line): [number, number | null] =>
+const inOut = (l: Line): [number, number | null] =>
   pending(l)
     ? [have(l.i), R2(have(l.i) + pending(l))]
     : (l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)]);
@@ -100,7 +110,7 @@ export const moves = (d: Delivery) => d.lines.filter((l) => pending(l) !== 0);
 export const waits = (d: Delivery) =>
   d.lines.flatMap((l) => open(l).map((t): [Line, string] => [l, t]));
 export const ended = (d: Delivery) => d.lines.length > 0 && !moves(d).length && !waits(d).length;
-export const points = (d: Delivery): string => both(d.lines.map((l) => [l.arrived ?? 0, l.i.unit]));
+const points = (d: Delivery): string => both(d.lines.map((l) => [l.arrived ?? 0, l.i.unit]));
 export const dnow = (d: Delivery) =>
   !d.lines.length
     ? "まだ商品がありません。"
@@ -300,8 +310,12 @@ function Asks({ l }: { l: Line }) {
     </>
   );
 }
-const H2 = ({ children }: { children: ReactNode }) => <h2 tabIndex={-1}>{children}</h2>;
 function PaneBody() {
+  // 欄の下にエラーを出すときも、値は、右の欄を作り直すまで作ったときのまま
+  const [l] = useState(() => {
+    const now = dv().lines.at(cur());
+    return now && { ...now, i: { ...now.i } };
+  });
   if (hitsFor !== null) {
     const q = hitsFor;
     const f = bmatch(q);
@@ -372,7 +386,6 @@ function PaneBody() {
         />
       </>
     );
-  const l = dv().lines.at(cur());
   if (!l)
     return (
       <>
@@ -548,31 +561,29 @@ const bword = (l: Line) => {
 };
 /** 届いた数の欄。中身は打った人のもので、行を作り直すまで入れ直さない */
 function Arrived({ l }: { l: Line }) {
-  const [first] = useState(l.arrived ?? "");
-  const blank = l.arrived === null;
-  const [marked, setMarked] = useState(blank); // 一度付けた印を外した欄には、下絵と同じく空の class が残る
-  if (blank && !marked) setMarked(true);
+  const [name] = useState(l.i.name);
   return (
-    <input
-      className={blank ? "blank" : marked ? "" : undefined}
+    <Field
+      cls={useMark(l.arrived === null, "blank")}
       inputMode="numeric"
       autoComplete="off"
       readOnly={!!dv().old}
-      defaultValue={first}
-      aria-label={`${l.i.name}の届いた数`}
+      first={l.arrived ?? ""}
+      aria-label={`${name}の届いた数`}
     />
   );
 }
 function Row({ l, k }: { l: Line; k: number }) {
   const [a, b] = inOut(l);
+  const [i] = useState({ ...l.i }); // 名前は、行を作り直すまで作ったときのまま。ほかの画面で直しても、開き直すと変わる
   const on = !result() && hitsFor === null && k === cur();
   return (
     <tr data-k={k} className={on ? "end cur" : "end"}>
-      <td>{l.i.group}</td>
+      <td>{i.group}</td>
       <td>
-        <Words t={l.i.size} />
+        <Words t={i.size} />
       </td>
-      <td>{l.i.color}</td>
+      <td>{i.color}</td>
       <td className="num was">{a}</td>
       <td className="num arrived">
         <Arrived l={l} />
@@ -604,7 +615,7 @@ function Rows() {
       onKeyDown={rowKey}
     >
       <Fragment key={n}>
-        {dv().lines.map((l, k) => (
+        {drawn.map((l, k) => (
           <Row l={l} k={k} key={k} />
         ))}
       </Fragment>
@@ -655,6 +666,7 @@ const setQty = (k: number, v: number | null) => {
 // ---- 描く
 /** 行を作り直す（欄の中身も入れ直す） */
 export function brows() {
+  drawn = [...dv().lines];
   rowsView.redraw();
 }
 /** 今の状態で描き直す。big は、数が大きすぎた行 */
@@ -676,11 +688,12 @@ export const select = (k: number) => {
   edit = "";
   paint();
 };
-/** 復元の後など、別の画面が開いている仕入れを替えたとき */
-export const resetBox = () => {
-  S.dv = deliveries[0] ?? EMPTY();
-  S.cur = 0;
-};
+/** バックアップから戻した後。開いていた仕入れがもう無ければ、替える */
+export function forget(): void {
+  if (deliveries.includes(S.dv)) return;
+  resetBox();
+  brows();
+}
 const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;
@@ -898,6 +911,12 @@ export const Box = memo(function Box() {
 export function boxlist() {
   listView.redraw();
 }
+/** この画面へ移ってきたとき */
+export const arrive: (t: HTMLElement) => void = () => {
+  S.bgone = null;
+  boxlist();
+  $("bnewbox").focus();
+};
 function Dword({ d }: { d: Delivery }) {
   const w = waits(d);
   if (ended(d)) return "済み";
