@@ -39,7 +39,7 @@ pub struct ParsedRow {
 pub struct ImportParseError {
     /// 行番号（1始まり、ヘッダ行=1）
     pub line_no: usize,
-    /// エラー種別（"field_count_mismatch"）
+    /// エラー種別（"field_count_mismatch" / "broken_quotes"）
     #[cfg_attr(not(test), expect(dead_code))]
     pub error_type: String,
     /// 利用者向け日本語メッセージ
@@ -96,7 +96,17 @@ pub fn parse_product_csv(bytes: &[u8]) -> Result<ImportParseResult, String> {
             continue;
         }
 
-        let fields = split_csv_fields(line);
+        let fields = match split_csv_fields(line) {
+            Ok(fields) => fields,
+            Err(reason) => {
+                parse_errors.push(ImportParseError {
+                    line_no,
+                    error_type: "broken_quotes".to_string(),
+                    error_message: format!("行{line_no}: {reason}"),
+                });
+                continue;
+            }
+        };
 
         if fields.len() != headers.len() {
             parse_errors.push(ImportParseError {
@@ -178,7 +188,7 @@ fn decode_bytes(bytes: &[u8]) -> Result<String, String> {
 
 /// ヘッダ行をパースする
 fn parse_header_line(line: &str) -> Result<Vec<String>, String> {
-    let fields = split_csv_fields(line);
+    let fields = split_csv_fields(line).map_err(|reason| format!("見出しの行の{reason}"))?;
     let headers: Vec<String> = fields.iter().map(|f| f.trim().to_string()).collect();
 
     // 空ヘッダチェック（全フィールドが空、またはフィールドなし）
@@ -189,8 +199,9 @@ fn parse_header_line(line: &str) -> Result<Vec<String>, String> {
     Ok(headers)
 }
 
-/// CSVフィールドをダブルクォート対応で分割する
-fn split_csv_fields(line: &str) -> Vec<String> {
+/// CSVフィールドをダブルクォート対応で分割する。引用符の崩れた行は、字を落とさずに断る
+fn split_csv_fields(line: &str) -> Result<Vec<String>, &'static str> {
+    const BROKEN: &str = "引用符（\"）が閉じていないか、欄の途中にあります";
     let mut fields = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -204,13 +215,19 @@ fn split_csv_fields(line: &str) -> Vec<String> {
                     current.push('"');
                     chars.next();
                 } else {
-                    // クォート終了
+                    // クォート終了。続いてよいのは区切りか行末だけ
+                    if chars.peek().is_some_and(|&next| next != ',') {
+                        return Err(BROKEN);
+                    }
                     in_quotes = false;
                 }
             } else {
                 current.push(ch);
             }
         } else if ch == '"' {
+            if !current.is_empty() {
+                return Err(BROKEN);
+            }
             in_quotes = true;
         } else if ch == ',' {
             fields.push(current.clone());
@@ -219,8 +236,11 @@ fn split_csv_fields(line: &str) -> Vec<String> {
             current.push(ch);
         }
     }
+    if in_quotes {
+        return Err(BROKEN);
+    }
     fields.push(current);
-    fields
+    Ok(fields)
 }
 
 // ===========================================================================
@@ -361,6 +381,49 @@ mod tests {
         let row = &result.rows[0];
         assert_eq!(row.fields.get("名前").unwrap(), "商品A");
         assert_eq!(row.fields.get("説明").unwrap(), "サイズ\"大\"");
+    }
+
+    #[test]
+    fn test_parse_csv_req104_rejects_broken_quotes() {
+        // REQ-104 / 18.3 Step 5: 崩れた引用符の値を、字を落とした別の値として読まない
+        let csv = make_utf8_bom_csv(concat!(
+            "商品名,売価\n",
+            "糸,\"500\"\n",
+            "糸,5\"\"20\n",
+            "\"5\"\"号\",\"\"\n",
+            "糸,\"5\"20\n",
+            "\"\",500\n",
+            "糸,\"25\n",
+            "糸,5\"20\"\n",
+        ));
+        let result = parse_product_csv(&csv).unwrap();
+        let read: Vec<_> = result
+            .rows
+            .iter()
+            .map(|row| {
+                let cell = |name: &str| row.fields[name].as_str();
+                (row.line_no, cell("商品名"), cell("売価"))
+            })
+            .collect();
+        assert_eq!(read, [(2, "糸", "500"), (4, "5\"号", ""), (6, "", "500")]);
+        let broken: Vec<_> = result
+            .parse_errors
+            .iter()
+            .map(|error| (error.line_no, error.error_type.as_str()))
+            .collect();
+        assert_eq!(broken, [3, 5, 7, 8].map(|line| (line, "broken_quotes")));
+        assert_eq!(
+            result.parse_errors[0].error_message,
+            "行3: 引用符（\"）が閉じていないか、欄の途中にあります"
+        );
+
+        for header in ["商品名,売\"価\"", "商品名,\"売\"価", "商品名,\"売価"] {
+            let csv = make_utf8_bom_csv(&format!("{header}\n糸,500\n"));
+            assert_eq!(
+                parse_product_csv(&csv).unwrap_err(),
+                "見出しの行の引用符（\"）が閉じていないか、欄の途中にあります"
+            );
+        }
     }
 
     #[test]

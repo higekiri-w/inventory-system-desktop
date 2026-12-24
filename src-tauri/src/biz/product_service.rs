@@ -23,6 +23,7 @@ use crate::db::product_repo::{
 pub use crate::db::product_repo::PriceHistoryEntry;
 
 pub(crate) mod batch;
+pub(crate) mod csv_rows;
 mod supplier;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -639,7 +640,21 @@ pub fn revise_product_price(
     conn: &mut DbConnection,
     input: PriceRevisionInput,
 ) -> Result<PriceRevisionResult, BizError> {
-    let existing = product_repo::find_by_product_code(conn, &input.product_code)?
+    let tx = conn
+        .transaction()
+        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
+    let result = revise_price_in(&tx, input)?;
+    tx.commit()
+        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
+    Ok(result)
+}
+
+/// 開いている TX の中で 1 商品の売価・原価を改定する（30 §4.4.1）。確定は呼出元
+fn revise_price_in(
+    tx: &rusqlite::Transaction<'_>,
+    input: PriceRevisionInput,
+) -> Result<PriceRevisionResult, BizError> {
+    let existing = product_repo::find_by_product_code(tx, &input.product_code)?
         .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
 
     if let Some(message) =
@@ -649,7 +664,7 @@ pub fn revise_product_price(
     }
 
     if let Some(supplier_id) = input.assign_supplier_id {
-        product_repo::find_supplier_by_id(conn, supplier_id)?
+        product_repo::find_supplier_by_id(tx, supplier_id)?
             .ok_or_else(|| BizError::NotFound("取引先が見つかりません".to_string()))?;
     }
 
@@ -667,13 +682,9 @@ pub fn revise_product_price(
         });
     }
 
-    let tx = conn
-        .transaction()
-        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
-
     if changed {
         product_repo::insert_price_history(
-            &tx,
+            tx,
             &NewPriceHistory {
                 product_code: input.product_code.clone(),
                 old_selling: existing.product.selling_price,
@@ -697,11 +708,11 @@ pub fn revise_product_price(
         supplier_id: supplier_assigned.then_some(input.assign_supplier_id),
         ..Default::default()
     };
-    product_repo::update_product(&tx, &input.product_code, &updates)?;
+    product_repo::update_product(tx, &input.product_code, &updates)?;
 
     if changed {
         system_repo::insert_operation_log(
-            &tx,
+            tx,
             &NewOperationLog {
                 operation_type: "product_price_revise".to_string(),
                 summary: format!("商品価格を改定しました: {}", input.product_code),
@@ -715,9 +726,6 @@ pub fn revise_product_price(
             },
         )?;
     }
-
-    tx.commit()
-        .map_err(|error| BizError::DatabaseError(DbError::from(error)))?;
 
     Ok(PriceRevisionResult {
         product_code: input.product_code,
@@ -2150,6 +2158,139 @@ struct CheckedRow<'a> {
     existing: Option<product_repo::Product>,
 }
 
+/// 商品 CSV の 1 行の、読み方が 1 つに決まる欄（30 §4.8 手順 4）
+struct MainCells {
+    name: String,
+    department_id: Option<i64>,
+    selling_price: Option<i64>,
+    cost_price_centi: Option<i64>,
+    tax_rate: Option<ProductTaxRate>,
+    unit: Option<ProductStockUnit>,
+    initial_stock: Option<i64>,
+}
+
+/// 読めない欄は、欄の順に `errors` へ文を足す。`blank_price_ok` なら、売価の空欄は None のまま error にしない
+fn read_main_cells(
+    row: &crate::io::product_csv_importer::ParsedRow,
+    dept_ids: &std::collections::HashSet<i64>,
+    blank_price_ok: bool,
+    errors: &mut Vec<String>,
+) -> MainCells {
+    let name = row.fields.get("商品名").cloned().unwrap_or_default();
+    if name.is_empty() {
+        errors.push("商品名が空です".to_string());
+    }
+
+    let department_id = row.fields.get("部門ID").and_then(|v| v.parse::<i64>().ok());
+    match department_id {
+        None => errors.push("部門IDが不正です".to_string()),
+        Some(id) if !dept_ids.contains(&id) => {
+            errors.push(format!("部門ID {} が存在しません", id));
+        }
+        _ => {}
+    }
+
+    let selling_price = row.fields.get("売価").and_then(|v| v.parse::<i64>().ok());
+    match selling_price {
+        None if blank_price_ok && instore_csv::field(row, "売価").is_empty() => {}
+        None => errors.push("売価が不正です".to_string()),
+        Some(p) => errors.extend(price_range_error("売価", p, MAX_SELLING_PRICE)),
+    }
+
+    // 原価: 小数 2 桁までの円を 1/100 円にする（SPEC-UNIT-D5・D10、Y2）
+    let cost_price_centi = match parse_cost_cell(
+        row.fields
+            .get("原価")
+            .map(String::as_str)
+            .unwrap_or_default(),
+    ) {
+        Ok(cost) => Some(cost),
+        Err(message) => {
+            errors.push(message);
+            None
+        }
+    };
+
+    let tax_rate = match instore_csv::field(row, "税率") {
+        "10" => Some(ProductTaxRate::Rate10),
+        "8" => Some(ProductTaxRate::Rate8),
+        "0" => Some(ProductTaxRate::Rate0),
+        _ => {
+            errors.push("税率は '10', '8', '0' のいずれかで入力してください".to_string());
+            None
+        }
+    };
+
+    // オプション項目（R2-5: None のまま保持、デフォルト化しない）
+    // #3 (P2): 値あり+parse失敗をサイレント None にせずエラー化
+    // 在庫単位: code か表示の語を code に正規化する。空は None（INSERT で pcs）。SPEC-UNIT-D10
+    let raw_stock_unit = row
+        .fields
+        .get("在庫単位")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let unit = normalize_stock_unit(raw_stock_unit);
+    let unit_invalid = !raw_stock_unit.is_empty() && unit.is_none();
+    if unit_invalid {
+        errors.push(stock_unit_invalid_message(raw_stock_unit));
+    }
+
+    // 初期在庫: 0 以上で在庫の上限まで。m の行だけ m の数として cm にする（SPEC-UNIT-D3、X3）。
+    // 単位が決まらない行では読まない
+    let initial_stock = match row.fields.get("初期在庫") {
+        Some(v) if !v.is_empty() && !unit_invalid => {
+            let parsed = if unit == Some(ProductStockUnit::M) {
+                parse_hundredths(v)
+            } else {
+                v.parse::<i64>().ok().filter(|n| *n >= 0).map(Some)
+            };
+            match parsed {
+                Some(Some(n)) if n <= MAX_STOCK_QUANTITY => Some(n),
+                Some(_) => {
+                    errors.push(MSG_STOCK_TOO_LARGE.to_string());
+                    None
+                }
+                None => {
+                    errors.push(format!("初期在庫の値が不正です: '{}'", v));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    MainCells {
+        name,
+        department_id,
+        selling_price,
+        cost_price_centi,
+        tax_rate,
+        unit,
+        initial_stock,
+    }
+}
+
+/// 取引先ID の欄（空欄は取引先なし）。数でないか、店に無ければ `errors` へ文を足す
+fn read_supplier_cell(
+    row: &crate::io::product_csv_importer::ParsedRow,
+    supplier_ids: &std::collections::HashSet<i64>,
+    errors: &mut Vec<String>,
+) -> Option<i64> {
+    let value = instore_csv::field(row, "取引先ID");
+    if value.is_empty() {
+        return None;
+    }
+    let supplier_id = value.parse::<i64>().ok();
+    match supplier_id {
+        None => errors.push(format!("取引先IDの値が不正です: '{value}'")),
+        Some(id) if !supplier_ids.contains(&id) => {
+            errors.push(format!("取引先ID {id} が存在しません"));
+        }
+        _ => {}
+    }
+    supplier_id
+}
+
 /// preview の 1 回分。`known` は、行エラーと分かっている行（確定に入らない行）と、その文
 fn preview_rows(
     conn: &rusqlite::Transaction<'_>,
@@ -2202,83 +2343,7 @@ fn preview_rows(
             errors.push("CSV内で商品コードが重複しています".to_string());
         }
 
-        let name = row.fields.get("商品名").cloned().unwrap_or_default();
-        if name.is_empty() {
-            errors.push("商品名が空です".to_string());
-        }
-
-        let department_id = row.fields.get("部門ID").and_then(|v| v.parse::<i64>().ok());
-        match department_id {
-            None => errors.push("部門IDが不正です".to_string()),
-            Some(id) if !dept_ids.contains(&id) => {
-                errors.push(format!("部門ID {} が存在しません", id));
-            }
-            _ => {}
-        }
-
-        let selling_price = row.fields.get("売価").and_then(|v| v.parse::<i64>().ok());
-        match selling_price {
-            None => errors.push("売価が不正です".to_string()),
-            Some(p) => errors.extend(price_range_error("売価", p, MAX_SELLING_PRICE)),
-        }
-
-        // 原価: 小数 2 桁までの円を 1/100 円にする（SPEC-UNIT-D5・D10、Y2）
-        let cost_price_centi = match parse_cost_cell(
-            row.fields
-                .get("原価")
-                .map(String::as_str)
-                .unwrap_or_default(),
-        ) {
-            Ok(cost) => Some(cost),
-            Err(message) => {
-                errors.push(message);
-                None
-            }
-        };
-
-        let tax_rate = row.fields.get("税率").cloned().unwrap_or_default();
-        if !["10", "8", "0"].contains(&tax_rate.as_str()) {
-            errors.push("税率は '10', '8', '0' のいずれかで入力してください".to_string());
-        }
-
-        // オプション項目（R2-5: None のまま保持、デフォルト化しない）
-        // #3 (P2): 値あり+parse失敗をサイレント None にせずエラー化
-        // 在庫単位: code か表示の語を code に正規化する。空は None（INSERT で pcs）。SPEC-UNIT-D10
-        let raw_stock_unit = row
-            .fields
-            .get("在庫単位")
-            .map(String::as_str)
-            .unwrap_or_default();
-        let unit = normalize_stock_unit(raw_stock_unit);
-        let unit_invalid = !raw_stock_unit.is_empty() && unit.is_none();
-        if unit_invalid {
-            errors.push(stock_unit_invalid_message(raw_stock_unit));
-        }
-        let stock_unit = unit.map(|unit| unit.as_str().to_string());
-
-        // 初期在庫: 0 以上で在庫の上限まで。m の行だけ m の数として cm にする（SPEC-UNIT-D3、X3）。
-        // 単位が決まらない行では読まない
-        let initial_stock = match row.fields.get("初期在庫") {
-            Some(v) if !v.is_empty() && !unit_invalid => {
-                let parsed = if unit == Some(ProductStockUnit::M) {
-                    parse_hundredths(v)
-                } else {
-                    v.parse::<i64>().ok().filter(|n| *n >= 0).map(Some)
-                };
-                match parsed {
-                    Some(Some(n)) if n <= MAX_STOCK_QUANTITY => Some(n),
-                    Some(_) => {
-                        errors.push(MSG_STOCK_TOO_LARGE.to_string());
-                        None
-                    }
-                    None => {
-                        errors.push(format!("初期在庫の値が不正です: '{}'", v));
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
+        let cells = read_main_cells(row, &dept_ids, false, &mut errors);
 
         let jan_code =
             row.fields
@@ -2312,32 +2377,15 @@ fn preview_rows(
             }
         });
 
-        let supplier_id = match row.fields.get("取引先ID") {
-            Some(v) if !v.is_empty() => match v.parse::<i64>() {
-                Ok(n) => Some(n),
-                Err(_) => {
-                    errors.push(format!("取引先IDの値が不正です: '{}'", v));
-                    None
-                }
-            },
-            _ => None,
-        };
-
+        let supplier_id = read_supplier_cell(row, &supplier_ids, &mut errors);
         let warnings = Vec::new();
 
-        // supplier_id 存在確認（R2-6対応）
-        if let Some(sid) = supplier_id {
-            if !supplier_ids.contains(&sid) {
-                errors.push(format!("取引先ID {} が存在しません", sid));
-            }
-        }
-
         // 既存の商品の行（上書きの候補）は個数の単位どうしでだけ単位を変えられる（SPEC-UNIT-D2・BIZ-01-D8）
-        if let (Some(existing), Some(unit)) = (&existing, unit) {
+        if let (Some(existing), Some(unit)) = (&existing, cells.unit) {
             if !stock_unit_change_allowed(existing.product.stock_unit, unit) {
                 errors.push(stock_unit_changed_message(
                     existing.product.stock_unit,
-                    raw_stock_unit,
+                    instore_csv::field(row, "在庫単位"),
                 ));
             }
         }
@@ -2347,13 +2395,13 @@ fn preview_rows(
                 instore_code,
                 line_no,
                 product_code,
-                name,
-                department_id: department_id.unwrap(),
-                selling_price: selling_price.unwrap(),
-                cost_price_centi: cost_price_centi.unwrap(),
-                tax_rate,
-                stock_unit,
-                initial_stock,
+                name: cells.name,
+                department_id: cells.department_id.unwrap(),
+                selling_price: cells.selling_price.unwrap(),
+                cost_price_centi: cells.cost_price_centi.unwrap(),
+                tax_rate: cells.tax_rate.unwrap().as_str().to_string(),
+                stock_unit: cells.unit.map(|unit| unit.as_str().to_string()),
+                initial_stock: cells.initial_stock,
                 jan_code,
                 maker_code,
                 supplier_id,

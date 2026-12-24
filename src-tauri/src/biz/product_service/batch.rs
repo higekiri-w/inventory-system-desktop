@@ -35,6 +35,26 @@ pub struct ProductBatchRequest {
     pub idempotency_key: String,
     pub rows: Vec<BatchProduct>,
     pub confirmations: Vec<BatchConfirmation>,
+    pub price_changes: Vec<BatchPriceChange>,
+}
+
+/// 店の商品 1 つの売価・原価の直し。null の項目には触れない（BIZ-01-D14）
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct BatchPriceChange {
+    pub product_code: String,
+    pub selling_price: Option<i64>,
+    pub cost_price_centi: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct BatchPriceResult {
+    pub product_code: String,
+    pub product_name: String,
+    pub old_selling_price: i64,
+    pub new_selling_price: i64,
+    pub old_cost_price_centi: i64,
+    pub new_cost_price_centi: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -51,6 +71,7 @@ pub struct ProductBatchResult {
     pub rows: Vec<BatchAssignment>,
     pub reassigned: Vec<BatchAssignment>,
     pub warnings: Vec<String>,
+    pub price_changes: Vec<BatchPriceResult>,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -179,7 +200,10 @@ pub(crate) fn create_product_batch(
     mut req: ProductBatchRequest,
 ) -> Result<ProductBatchResult, BizError> {
     let key = req.idempotency_key.trim();
-    if key.is_empty() || key.len() > IDEMPOTENCY_KEY_MAX_LEN || req.rows.is_empty() {
+    if key.is_empty()
+        || key.len() > IDEMPOTENCY_KEY_MAX_LEN
+        || (req.rows.is_empty() && req.price_changes.is_empty())
+    {
         return Err(BizError::ValidationFailed(
             "登録する商品と再送の鍵が必要です".into(),
         ));
@@ -188,7 +212,7 @@ pub(crate) fn create_product_batch(
     let fp = format!(
         "{}{}",
         instore_code_repo::BATCH_FINGERPRINT_PREFIX,
-        fingerprint(&(&req.rows, &req.confirmations))?
+        fingerprint(&(&req.rows, &req.confirmations, &req.price_changes))?
     );
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -206,18 +230,66 @@ pub(crate) fn create_product_batch(
             "前回のまとめて登録の結果が未確認です。結果を確認してから登録してください".into(),
         ));
     }
-    let result = match register_rows(&tx, &req.rows, &req.confirmations)? {
+    let price_changes = revise_prices(&tx, &req.price_changes)?;
+    let mut result = match register_rows(&tx, &req.rows, &req.confirmations)? {
         Ok(result) => result,
         Err(conflict) => {
             tx.rollback().map_err(DbError::from)?;
             return Err(conflict.describe(conn)?);
         }
     };
+    result.price_changes = price_changes;
     let json = serde_json::to_string(&result)
         .map_err(|_| DbError::QueryFailed("表の登録結果を記録できません".into()))?;
     instore_code_repo::insert_create_request(&tx, key, &fp, &json)?;
     tx.commit().map_err(DbError::from)?;
     Ok(result)
+}
+
+/// 選んだ項目だけを、1 商品の改定と同じ関数で書く。今と同じ値の直しは結果に入れない（30 §4.8.1）
+fn revise_prices(
+    tx: &rusqlite::Transaction<'_>,
+    changes: &[BatchPriceChange],
+) -> Result<Vec<BatchPriceResult>, BizError> {
+    let mut seen = BTreeSet::new();
+    let mut results = Vec::new();
+    for change in changes {
+        let code = &change.product_code;
+        let product = product_repo::find_by_product_code(tx, code)?
+            .ok_or_else(|| invalid(code, "price", "商品が見つかりません"))?
+            .product;
+        let stop =
+            |message: &str| invalid(code, "price", &format!("「{}」: {message}", product.name));
+        if !seen.insert(code) {
+            return Err(stop("2 行で変えようとしています"));
+        }
+        let new_selling_price = change.selling_price.unwrap_or(product.selling_price);
+        let new_cost_price_centi = change.cost_price_centi.unwrap_or(product.cost_price_centi);
+        let revised = revise_price_in(
+            tx,
+            PriceRevisionInput {
+                product_code: code.clone(),
+                new_selling_price,
+                new_cost_price_centi,
+                assign_supplier_id: None,
+            },
+        )
+        .map_err(|error| match error {
+            BizError::ValidationFailed(message) => stop(&message),
+            other => other,
+        })?;
+        if revised.changed {
+            results.push(BatchPriceResult {
+                product_code: code.clone(),
+                product_name: product.name,
+                old_selling_price: product.selling_price,
+                new_selling_price,
+                old_cost_price_centi: product.cost_price_centi,
+                new_cost_price_centi,
+            });
+        }
+    }
+    Ok(results)
 }
 
 // 競合の説明は書く前の商品から作るため、呼出元が全体を戻してから引く。
@@ -420,6 +492,7 @@ pub(crate) mod tests {
                 })
                 .into_iter()
                 .collect(),
+            price_changes: vec![],
         }
     }
 
@@ -659,5 +732,223 @@ pub(crate) mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    fn price_change(
+        code: &str,
+        selling_price: Option<i64>,
+        cost_price_centi: Option<i64>,
+    ) -> BatchPriceChange {
+        BatchPriceChange {
+            product_code: code.into(),
+            selling_price,
+            cost_price_centi,
+        }
+    }
+
+    /// 売価 500 円・原価 83.33 円の店の商品 3 つ
+    fn seed_priced(conn: &DbConnection) {
+        for code in ["P-1", "P-2", "P-3"] {
+            seed_jan_product(conn, code, None);
+            conn.execute(
+                "UPDATE products SET name = '白', maker_code = 'M-1', selling_price = 500,
+                        cost_price_centi = 8333, updated_at = '2026-01-01T00:00:00'
+                 WHERE product_code = ?1",
+                [code],
+            )
+            .unwrap();
+        }
+    }
+
+    fn history(conn: &DbConnection, code: &str) -> Vec<(i64, i64, i64, i64)> {
+        list_price_history(conn, code.into(), 10)
+            .unwrap()
+            .iter()
+            .map(|h| {
+                (
+                    h.old_selling_price,
+                    h.new_selling_price,
+                    h.old_cost_price_centi,
+                    h.new_cost_price_centi,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_batch_req104_price_change_touches_only_the_chosen_field() {
+        // REQ-104 / BIZ-01-D14
+        let (dir, mut conn) = setup_test_db();
+        seed_priced(&conn);
+        let [mut one, mut two, three] =
+            ["P-1", "P-2", "P-3"].map(|code| get_product(&conn, code).unwrap());
+        let mut req = example(None);
+        req.rows.clear();
+        req.price_changes = vec![
+            price_change("P-1", Some(520), None),
+            price_change("P-3", Some(500), None),
+            price_change("P-2", None, Some(9000)),
+        ];
+        let saved = create_product_batch(&mut conn, req.clone()).unwrap();
+        let changed: Vec<_> = saved
+            .price_changes
+            .iter()
+            .map(|c| (c.product_code.as_str(), c.product_name.as_str()))
+            .collect();
+        assert_eq!(changed, [("P-1", "白"), ("P-2", "白")]);
+
+        // 商品の全部の列のうち、違うのは選んだ項目と更新日時だけ
+        let now = ["P-1", "P-2", "P-3"].map(|code| get_product(&conn, code).unwrap());
+        assert_ne!(now[0].product.updated_at, one.product.updated_at);
+        assert_ne!(now[1].product.updated_at, two.product.updated_at);
+        one.product.selling_price = 520;
+        one.product.updated_at = now[0].product.updated_at.clone();
+        two.product.cost_price_centi = 9000;
+        two.product.updated_at = now[1].product.updated_at.clone();
+        assert_eq!(format!("{now:?}"), format!("{:?}", [one, two, three]));
+
+        // 同じ内容をもう一度送ると同じ結果が返り、履歴とログは増えない
+        let replay = create_product_batch(&mut conn, req.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+        assert_eq!(history(&conn, "P-1"), [(500, 520, 8333, 8333)]);
+        assert_eq!(history(&conn, "P-2"), [(500, 500, 8333, 9000)]);
+        assert_eq!(history(&conn, "P-3"), []);
+        let logs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM operation_logs WHERE operation_type = 'product_price_revise'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(logs, 2);
+
+        // 起動し直しても、未確認の結果から前と後の値を読める
+        drop(conn);
+        let mut conn = init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
+        let kept = get_unconfirmed_product_batch(&conn)
+            .unwrap()
+            .unwrap()
+            .result
+            .price_changes;
+        assert_eq!(kept.len(), 2);
+        let (selling, cost) = (&kept[0], &kept[1]);
+        assert_eq!(
+            (selling.old_selling_price, selling.new_selling_price),
+            (500, 520)
+        );
+        assert_eq!(
+            (cost.old_cost_price_centi, cost.new_cost_price_centi),
+            (8333, 9000)
+        );
+
+        // 同じ鍵で、売価か原価の片方だけを替えた要求は断る
+        let mut other_selling = req.clone();
+        other_selling.price_changes[0].selling_price = Some(530);
+        let mut other_cost = req.clone();
+        other_cost.price_changes[2].cost_price_centi = Some(9001);
+        for other in [other_selling, other_cost] {
+            assert!(matches!(
+                create_product_batch(&mut conn, other),
+                Err(BizError::IdempotencyConflict(_))
+            ));
+        }
+
+        // 前の結果が未確認の間は、直しだけの新しい要求も断る
+        req.idempotency_key = "next".into();
+        assert!(matches!(
+            create_product_batch(&mut conn, req),
+            Err(BizError::ValidationFailed(_))
+        ));
+    }
+
+    #[test]
+    fn test_batch_req104_price_change_writes_both_prices() {
+        // REQ-104 / BIZ-01-D14
+        let mut conn = init_database(":memory:").unwrap();
+        seed_priced(&conn);
+        let mut expected = get_product(&conn, "P-1").unwrap();
+        let mut req = example(None);
+        req.rows.clear();
+        req.price_changes = vec![price_change("P-1", Some(525), Some(8001))];
+        let saved = create_product_batch(&mut conn, req).unwrap();
+        assert_eq!(
+            serde_json::to_value(saved.price_changes).unwrap(),
+            serde_json::json!([{
+                "product_code": "P-1",
+                "product_name": "白",
+                "old_selling_price": 500,
+                "new_selling_price": 525,
+                "old_cost_price_centi": 8333,
+                "new_cost_price_centi": 8001,
+            }])
+        );
+        let now = get_product(&conn, "P-1").unwrap();
+        expected.product.selling_price = 525;
+        expected.product.cost_price_centi = 8001;
+        expected.product.updated_at = now.product.updated_at.clone();
+        assert_eq!(format!("{now:?}"), format!("{expected:?}"));
+        assert_eq!(history(&conn, "P-1"), [(500, 525, 8333, 8001)]);
+    }
+
+    #[test]
+    fn test_batch_req104_bad_price_change_undoes_everything() {
+        // REQ-104 / BIZ-01-D14
+        let (_dir, mut conn) = setup_test_db();
+        seed_priced(&conn);
+        let state = |conn: &DbConnection| {
+            let products = ["P-1", "P-2", "P-3"].map(|code| get_product(conn, code).unwrap());
+            let written: i64 = conn
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM price_history) + (SELECT COUNT(*) FROM operation_logs)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (allocation_state(conn), written, format!("{products:?}"))
+        };
+        let before = state(&conn);
+        let mut good = example(None);
+        good.price_changes = vec![price_change("P-1", Some(520), None)];
+
+        for (bad, text) in [
+            (price_change("P-2", Some(-1), None), "「白」: 売価は0以上"),
+            (price_change("P-2", None, Some(-1)), "「白」: 原価は0以上"),
+            (
+                price_change("P-1", Some(530), None),
+                "「白」: 2 行で変えようとしています",
+            ),
+            (price_change("P-9", Some(520), None), "商品が見つかりません"),
+        ] {
+            let mut req = good.clone();
+            let expected_field = format!("{}.price", bad.product_code);
+            req.price_changes.push(bad);
+            match create_product_batch(&mut conn, req) {
+                Err(BizError::ValidationFailedAt { field, message }) => {
+                    assert_eq!(field, expected_field);
+                    assert!(message.starts_with(text), "{message}");
+                    assert!(!message.contains("P-"), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(state(&conn), before);
+        }
+
+        // 新しい商品の行が断られても、先に書いた売価が戻る
+        let mut req = good.clone();
+        req.rows[1].name = " ".into();
+        assert!(create_product_batch(&mut conn, req).is_err());
+        assert_eq!(state(&conn), before);
+
+        // どちらも空なら断る
+        let mut req = good.clone();
+        req.rows.clear();
+        req.price_changes.clear();
+        assert!(create_product_batch(&mut conn, req).is_err());
+
+        let saved = create_product_batch(&mut conn, good).unwrap();
+        assert_eq!((saved.rows.len(), saved.price_changes.len()), (2, 1));
     }
 }
