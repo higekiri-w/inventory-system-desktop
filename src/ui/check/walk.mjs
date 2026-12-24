@@ -20,7 +20,8 @@ new Function("window", "document", script[1])(w, w.document);
 
 const d = w.document;
 const menu = [...d.querySelectorAll("nav button")].map((b) => b.textContent);
-const home = menu[Number(process.env.SEED) % menu.length]; // 種ごとに、左の目次を上から順に受け持つ
+// 種ごとに、左の目次を上から順に 2 回受け持つ。24 からは、目次に無くて乱数が届きにくい画面
+const home = [...menu, ...menu, "link", "file", "regist", "sheet"][Number(process.env.SEED)];
 const WORDS = [
   "",
   "1",
@@ -47,6 +48,15 @@ function push(e) {
   if (e.isConnected && seen(e)) e.click();
 }
 const nav = (n) => push([...d.querySelectorAll("nav button")].find((b) => b.textContent === n));
+function go(to) {
+  if (menu.includes(to)) return nav(to);
+  if (to === "sheet") return d.getElementById("wpaper").click();
+  const b = d.createElement("button");
+  b.dataset.go = to;
+  d.getElementById("bar").append(b);
+  b.click();
+  b.remove();
+}
 const press = (e, key, isComposing = false) =>
   e.dispatchEvent(
     new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing }),
@@ -63,10 +73,10 @@ function type(text) {
   }
 }
 
-nav(home);
+go(home);
 for (let k = 0; k < Number(process.env.STEPS); k++) {
   if (rnd(100) < 5) {
-    nav(rnd(5) ? home : menu[rnd(menu.length)]);
+    go(rnd(5) ? home : menu[rnd(menu.length)]);
     continue;
   }
   const main = [...d.querySelectorAll("main")].find((x) => !x.hidden);

@@ -59,6 +59,7 @@ let bad: { box: string; text: string } | null = null;
 let tooMany: number | null = null; // 数が大きすぎる行
 
 const rowsView = view();
+let drawn: Line[] = []; // 出している行。ほかの画面で足した行は、作り直すまで出さない
 const paneView = view();
 const lineView = view();
 const footView = view();
@@ -302,6 +303,11 @@ function Asks({ l }: { l: Line }) {
 }
 const H2 = ({ children }: { children: ReactNode }) => <h2 tabIndex={-1}>{children}</h2>;
 function PaneBody() {
+  // 欄の下にエラーを出すときも、値は、右の欄を作り直すまで作ったときのまま
+  const [l] = useState(() => {
+    const now = dv().lines.at(cur());
+    return now && { ...now, i: { ...now.i } };
+  });
   if (hitsFor !== null) {
     const q = hitsFor;
     const f = bmatch(q);
@@ -372,7 +378,6 @@ function PaneBody() {
         />
       </>
     );
-  const l = dv().lines.at(cur());
   if (!l)
     return (
       <>
@@ -547,7 +552,7 @@ const bword = (l: Line) => {
             : "";
 };
 /** 届いた数の欄。中身は打った人のもので、行を作り直すまで入れ直さない */
-function Arrived({ l }: { l: Line }) {
+function Arrived({ l, name }: { l: Line; name: string }) {
   const [first] = useState(l.arrived ?? "");
   const blank = l.arrived === null;
   const [marked, setMarked] = useState(blank); // 一度付けた印を外した欄には、下絵と同じく空の class が残る
@@ -559,23 +564,24 @@ function Arrived({ l }: { l: Line }) {
       autoComplete="off"
       readOnly={!!dv().old}
       defaultValue={first}
-      aria-label={`${l.i.name}の届いた数`}
+      aria-label={`${name}の届いた数`}
     />
   );
 }
 function Row({ l, k }: { l: Line; k: number }) {
   const [a, b] = inOut(l);
+  const [i] = useState({ ...l.i }); // 名前は、行を作り直すまで作ったときのまま。ほかの画面で直しても、開き直すと変わる
   const on = !result() && hitsFor === null && k === cur();
   return (
     <tr data-k={k} className={on ? "end cur" : "end"}>
-      <td>{l.i.group}</td>
+      <td>{i.group}</td>
       <td>
-        <Words t={l.i.size} />
+        <Words t={i.size} />
       </td>
-      <td>{l.i.color}</td>
+      <td>{i.color}</td>
       <td className="num was">{a}</td>
       <td className="num arrived">
-        <Arrived l={l} />
+        <Arrived l={l} name={i.name} />
       </td>
       <td className="num stock">{b ?? "—"}</td>
       <td className={open(l).length ? "word" : "word quiet"}>
@@ -604,7 +610,7 @@ function Rows() {
       onKeyDown={rowKey}
     >
       <Fragment key={n}>
-        {dv().lines.map((l, k) => (
+        {drawn.map((l, k) => (
           <Row l={l} k={k} key={k} />
         ))}
       </Fragment>
@@ -655,6 +661,7 @@ const setQty = (k: number, v: number | null) => {
 // ---- 描く
 /** 行を作り直す（欄の中身も入れ直す） */
 export function brows() {
+  drawn = [...dv().lines];
   rowsView.redraw();
 }
 /** 今の状態で描き直す。big は、数が大きすぎた行 */

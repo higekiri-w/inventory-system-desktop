@@ -25,7 +25,14 @@ globalThis.Date = class extends RealDate {
 const attrs = (e) =>
   [...e.attributes].map(({ name, value }) => {
     if (name === "class") return [name, value.trim().split(/\s+/).join(" ")];
-    if (name === "style") return [name, value.replace(/[\s;]/g, "")];
+    if (name === "style") {
+      // 書き方だけの違い（区切りの前後の空白、終わりの「;」、0 の単位）はそろえる。値どうしの間の空白は残す
+      const css = value
+        .replace(/\s*([:;,])\s*/g, "$1")
+        .replace(/;$/, "")
+        .trim();
+      return [name, css.replace(/(?<![\d.])0px\b/g, "0")];
+    }
     return [name, value];
   });
 const tag = (e, a) =>
@@ -136,8 +143,8 @@ Object.defineProperty(Window.prototype, "print", {
     this.printBy = f;
   },
 });
-Object.getPrototypeOf(new Window().location).reload = () => {
-  calls.push("reload"); // 実際には読み直さない
+Object.getPrototypeOf(new Window().location).reload = function () {
+  calls.push(`reload ${this.hash}`); // 実際には読み直さない。hash は、次に開く見本の場面
 };
 // 画面の処理の中の例外は、happy-dom が window の error にする。1 つでもあれば、どの検査も落とす
 const errors = [];
