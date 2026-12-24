@@ -996,7 +996,7 @@ JOIN products p ON p.product_code = sc.product_code
 
 計数を含めるか（`movement_type` が None か `stocktake` のときだけ）は BIZ が決め、含めないときは `list_history_counts` を呼ばない。
 
-**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く（`count_kind` が BIZ の生成型 `StockCountKind` のため）。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
+**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
 
 ---
 

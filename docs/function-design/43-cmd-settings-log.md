@@ -135,6 +135,8 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 入出庫 | `transfer_create` | 詰め替え・切り分け記録（D-143） |
 | 入出庫 | `inventory_record_cancel` | 入出庫記録の取消（D-163） |
 | 棚卸し | `stocktake_start` | 棚卸し開始 |
+| 棚卸し | `stocktake_reopen` | 終えた棚卸しを戻す |
+| 棚卸し | `stocktake_cancel` | 棚卸しをやめる |
 | 棚卸し | `stocktake_complete` | 棚卸し確定 |
 | 整合性検証 | `integrity_check` | 整合性チェック実行 |
 | 整合性検証 | `integrity_fix` | 整合性補正 |
