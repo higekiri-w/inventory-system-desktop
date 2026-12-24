@@ -18,7 +18,7 @@ import { stale, stotal } from "./sales";
 import { regText } from "./shell";
 import { takeNow } from "./take";
 
-export function summary() {
+export function summary(): void {
   flush();
   boxfoot();
   $("htotal").innerHTML = `${stotal(today).toLocaleString("ja-JP")}<small>円</small>`;
@@ -143,7 +143,7 @@ export function summary() {
 }
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   summary();
   $("hq").focus();
 }

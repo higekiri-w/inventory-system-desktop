@@ -1,4 +1,12 @@
-import { Fragment, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from "react";
+import {
+  Fragment,
+  useState,
+  useSyncExternalStore,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type OptionHTMLAttributes,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 /** 下絵の「描き直す関数」1 つ分。redraw は中身を作り直し（欄の値と焦点も新しくなる）、patch は作り直さずに描く。
@@ -31,6 +39,45 @@ export function view() {
     },
   };
 }
+
+/** 右の面と、一覧の中身。中のボタン・欄・行の操作を、ここでまとめて受ける */
+export const Pane = (props: HTMLAttributes<HTMLElement>) => <section {...props} className="pane" />;
+export const List = (props: HTMLAttributes<HTMLTableSectionElement>) => <tbody {...props} />;
+/** 押した所の data-*。css を渡せば、押した所を囲むその要素の data-* */
+export const dataOf = (e: { target: EventTarget }, css?: string) => {
+  const t = e.target as HTMLElement;
+  return (css ? t.closest<HTMLElement>(css) : t)?.dataset;
+};
+export const H2 = ({ children, cls }: { children: ReactNode; cls?: string }) => (
+  <h2 tabIndex={-1} className={cls}>
+    {children}
+  </h2>
+);
+/** 付けた印を外した後は、下絵と同じく空の class が残る */
+export function useMark(on: boolean, name: string) {
+  const [was, setWas] = useState(on);
+  if (on && !was) setWas(true);
+  return on ? name : was ? "" : undefined;
+}
+/** 打つ欄。始めの値は作ったときのまま持つ（描き直しで変えると、React が value の属性まで書き替える） */
+export function Field({
+  first = "",
+  cls,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "defaultValue" | "className"> & {
+  first?: string | number;
+  cls?: string;
+}) {
+  const [value] = useState(first);
+  return <input {...props} className={cls} defaultValue={value} />;
+}
+/** 選ばれている印を、下絵と同じく属性でも持つ選択肢。React は値だけを入れる */
+export const Opt = ({
+  on,
+  ...props
+}: OptionHTMLAttributes<HTMLOptionElement> & { on: boolean }) => (
+  <option {...props} ref={(e) => void e?.toggleAttribute("selected", on)} />
+);
 
 export function SearchBox(props: InputHTMLAttributes<HTMLInputElement>) {
   return (

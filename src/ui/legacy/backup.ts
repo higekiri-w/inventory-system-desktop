@@ -42,7 +42,7 @@ export const opts = (v, list) =>
 // 戻した後: 売上は自動で受け取り直す。仕入れや廃棄は、入れ直すかを1件ずつ店主が決める
 S.rl = null;
 export let rcur = 0;
-export const rrest = () => (S.rl ?? []).filter((x) => !x.done).length;
+export const rrest = (): number => (S.rl ?? []).filter((x) => !x.done).length;
 export const ropen = () =>
   rrest()
     ? `<li><div class="what"><b>バックアップから戻した後</b><p>入れ直すか決める記録が${rrest()}件あります。</p></div><button class="plain" data-go="backup" aria-label="入れ直す記録を続ける">続ける</button></li>`
@@ -131,7 +131,7 @@ export function redoPaint() {
   $("ugo").textContent = "バックアップの一覧へ";
   $("uwill").textContent = S.usaid;
 }
-export function upaint() {
+export function upaint(): void {
   if (S.rl) {
     redoPaint();
     return;
@@ -161,7 +161,7 @@ export function upaint() {
 }
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   if (S.rl && !rrest()) S.rl = null;
   S.upick = null;
   S.uask = false;

@@ -51,7 +51,7 @@ export function monthMoves() {
     .filter((x) => Math.floor(dkey(x.day) / 100) === pmon);
   return [inn, out].map((v) => v.sort((a, b) => dkey(a.day) - dkey(b.day)));
 }
-export function sheetDraw() {
+export function sheetDraw(): void {
   $("phead").hidden = pkind === "take";
   $("ptitle").textContent = `2026年${pmon}月`;
   $("pnext").disabled = pmon >= 12;

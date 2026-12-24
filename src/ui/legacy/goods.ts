@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Item } from "../data/types";
 import { all, items, moveStock, onceReset, prod, saveItem, unmove } from "../data/goods";
 import { houseOf } from "../data/regist";
 import { amount, digits, have, plain, R2 } from "../shared";
@@ -215,7 +216,7 @@ export function gpane() {
                 : "") +
               `<div class="tiles">${tile("price", "売価を変える", ICO.price)}${tile("count", "在庫数を直す", ICO.count)}${tile("loss", "廃棄・破損", ICO.loss)}</div><div class="menu">${have(i) > 0 && partsOf(i).length ? more1("cut", `ばらして${partsOf(i).length > 1 ? "別の商品" : partsOf(i)[0].name}にする`) : ""}${more1("edit", "登録の内容を直す")}${i.gone || i.sale ? "" : more1("lowedit", "知らせる数を変える")}${more1("noteedit", i.note ? "備考を直す" : "備考を書く")}</div><div class="menu">${sw("sale", "処分価格", i.sale)}${sw("gone", "廃番", i.gone)}</div>`);
 }
-export function gfoot() {
+export function gfoot(): void {
   if (S.split) {
     const ok = splitOk();
     $("ggo").hidden = !ok;
@@ -263,7 +264,7 @@ S.nshow = false;
 export const goneOk = (i, g) => g === "all" || !!i.gone === (g === "only");
 export const orderTo = (i) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（直接）` : "仕入れ先なし");
-export function shown(g = $("ngone").value) {
+export function shown(g: string = $("ngone").value): Item[] {
   const [h, m, d, k, n, , t, sale, min, max] = NARROW.map((id) => $(id).value.trim()),
     f = found().filter(
       (i) =>
@@ -289,7 +290,7 @@ export function shown(g = $("ngone").value) {
   return sortBy() === "low" ? f.sort((a, b) => have(a) - have(b) || pace(b) - pace(a)) : f;
 }
 export const hidden = () => ($("ngone").value ? 0 : shown("only").length);
-export function narrow() {
+export function narrow(): void {
   const v = all(),
     one = (list) => [...new Set(list)].filter(Boolean),
     set = (id, list) => {
@@ -338,7 +339,7 @@ export const nset = (on) => {
   gpaint();
   (on ? $("npane") : $("gpane")).querySelector("h2")?.focus();
 };
-export const wide = () => {
+export const wide = (): void => {
   NARROW.forEach((id) => {
     $(id).value = "";
   });
@@ -416,14 +417,14 @@ export let lowEdit = false;
 export let noteEdit = false;
 export const lowPane = (i) =>
   `<div class="ask"><strong style="font-size:22px">在庫がこの数以下で知らせる</strong>${stepper(`<input data-lown inputmode="numeric" value="${Math.max(0, lowLine(i))}" aria-label="この数以下で知らせる">`)}${btn("lowone", "この数で知らせる", "main")}${mates(i).length > 1 ? btn("lowname", `仲間の${mates(i).length}商品も同じに`, "sub2") : ""}<div class="two">${btn("lowauto", "おまかせ", "sub2")}${btn("lowoff", "知らせない", "sub2")}</div><p class="quiet" style="margin-top:10px">おまかせは、この3か月に売れた${pace(i)}${i.unit}から見積もります。</p>${btn("lowstop", "やめる", "undo")}</div>`;
-export const gpaint = () => {
+export const gpaint = (): void => {
   flush();
   glist();
   gpane();
   gfoot();
   crumbs();
 };
-export const choose = (i) => {
+export const choose = (i: Item): void => {
   if (i !== S.pick) S.back = null;
   S.pick = i;
   S.job = S.split = null;
@@ -431,7 +432,7 @@ export const choose = (i) => {
   S.adding = lowEdit = noteEdit = false;
   gpaint();
 };
-export const refind = () => {
+export const refind = (): void => {
   S.ser = null;
   S.said = "";
   const f = shown();
@@ -440,7 +441,7 @@ export const refind = () => {
 };
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   wide();
   if (t.id === "lowall") $("nstock").value = "low";
   $("gsort").value = t.id === "lowall" ? "house" : "name";
@@ -461,11 +462,11 @@ export function arrive(t) {
 }
 
 /** 廃番も一覧に出す */
-export const showGone = () => {
+export const showGone = (): void => {
   $("ngone").value = "all";
 };
 /** 探す言葉を入れ替える */
-export const setFind = (v) => {
+export const setFind = (v: string): void => {
   $("q").value = v;
 };
 

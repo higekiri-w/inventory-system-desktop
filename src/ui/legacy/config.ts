@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Item } from "../data/types";
 import { deliveries } from "../data/box";
 import {
   addDept,
@@ -24,8 +25,8 @@ import { deptOptions } from "./regist";
 import { goTo, regTry } from "./shell";
 
 export const TODAY = "2026-12-22";
-export const rateAt = (day) => TAX.filter((x) => x[0] <= day).at(-1)[1];
-export const taxOf = (d, day = TODAY) => rateAt(day);
+export const rateAt = (day: string): number => TAX.filter((x) => x[0] <= day).at(-1)[1];
+export const taxOf = (d: string, day: string = TODAY): number => rateAt(day);
 // 在庫の知らせ: "pace" は売れ方から、数はその数以下、null は知らせない。商品に決めてあればそれ、なければ部門の決まり。
 export const deptOf = (d) => (d in deptLimit ? deptLimit[d] : "pace");
 export const ruleOf = (i) =>
@@ -36,15 +37,15 @@ export const lowAt = (i) => {
   return pace(i) >= 6 ? Math.ceil(t + Math.sqrt(t)) : 1;
 };
 // 自分で打った数がいちばん強い。なければ部門の決まり、それもなければ売れ方から見積もる。
-export const lowLine = (i) => {
+export const lowLine = (i: Item): number => {
   const r = ruleOf(i);
   return r === null ? -1 : r !== "pace" ? r : pace(i) > 0 ? lowAt(i) : -1;
 };
-export const coming = (i) =>
+export const coming = (i: Item): boolean =>
   deliveries.some((d) => d.lines.some((l) => l.i === i && pending(l) > 0));
-export const few = (i) => !i.gone && !i.sale && have(i) <= lowLine(i);
-export const isLow = (i) => few(i) && !coming(i);
-export const ruleText = (i) => {
+export const few = (i: Item): boolean => !i.gone && !i.sale && have(i) <= lowLine(i);
+export const isLow = (i: Item): boolean => few(i) && !coming(i);
+export const ruleText = (i: Item): string => {
   const r = ruleOf(i);
   return r === null
     ? "知らせない"
@@ -160,7 +161,7 @@ export function regPane(head) {
     `<div class="ask">${btn("regtry", reg.ok ? "今すぐ受け取る" : "もう一度つなぐ", "main")}${lrest() ? btn("reglinks", `レジの商品と合わせる（あと${lrest()}）`, "sub2") : ""}${reg.ok ? demos(["regoff", "つながらないとき"], ["regexp", "期限が切れたとき"], ["regnew", "初めてつなぐとき"]) : demos(["regon", "つながったとき"])}</div>`
   );
 }
-export function cpaint() {
+export function cpaint(): void {
   const words = plain($("cq").value),
     hit = Object.entries(CONF).filter(([, c]) => plain(`${c.t} ${c.s()} ${c.sec}`).includes(words));
   $("clist").innerHTML =
@@ -250,7 +251,7 @@ export function cpaint() {
 }
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   S.cpick = t.dataset.c ?? "low";
   S.csaid = S.cdept = "";
   $("cq").value = "";

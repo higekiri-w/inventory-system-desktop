@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Delivery } from "../data/types";
 import { addLine, deliveries, ln } from "../data/box";
 import { DEPTS } from "../data/config";
 import { addItem, all, depts, newItem, saveDept } from "../data/goods";
@@ -88,12 +89,12 @@ export function kstate(x, k) {
   return ["", ""];
 }
 export const kready = () => krows.filter((x, k) => !kempty(x) && !kstate(x, k)[1]);
-export const kfull = () => krows.filter((x) => !kempty(x));
+export const kfull = (): unknown[] => krows.filter((x) => !kempty(x));
 export const kopen = () =>
   kfull().length
     ? `<li><div class="what"><b>まとめて登録</b><p>表の${kfull().length}行を、まだ${S.kfrom ? "仕入れに足して" : "登録して"}いません。</p></div><button class="plain" data-go="bulk" aria-label="まとめて登録を続ける">続ける</button></li>`
     : "";
-export const kadd = (d, jan = "", name = "") => {
+export const kadd = (d: Delivery, jan = "", name = ""): void => {
   S.kfrom = d;
   $("kmaker").value = houses.some((h) => h.name === d.house) ? "" : d.house;
   narrow();
@@ -103,7 +104,7 @@ export const kadd = (d, jan = "", name = "") => {
   kcell(jan || name ? klast() : 0, jan ? "name" : "jan").focus();
 };
 export const klistOf = (c) => (c === "unit" ? UNITS : DEPTS);
-export function kdraw() {
+export function kdraw(): void {
   if (!$("kunit").innerHTML)
     $("kunit").innerHTML = UNITS.map((u) => `<option>${u}</option>`).join("");
   const now = $("kdept").value;
@@ -210,11 +211,11 @@ export const kpush = (x) => {
 };
 
 /** バックアップから戻した後。元の仕入れがもう無ければ、仕入れへは足さない */
-export const forget = () => {
+export const forget = (): void => {
   if (S.kfrom && !deliveries.includes(S.kfrom)) S.kfrom = null;
 };
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   narrow();
   kdraw();
   (klast() < 0 ? $("kmaker") : $("klist").querySelector("input")).focus();

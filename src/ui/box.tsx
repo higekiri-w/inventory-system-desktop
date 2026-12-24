@@ -28,6 +28,7 @@ import {
   Btn,
   Cap,
   Err,
+  Field,
   Pair,
   SearchBox,
   Slim,
@@ -37,16 +38,13 @@ import {
   Undo,
   Words,
   mark,
+  useMark,
   view,
 } from "./parts";
 import { enter, goTo, kadd, summary } from "./legacy/port";
-import { NAV, R2, amount, both, digits, dlgopen, have, plain } from "./shared";
+import { $, NAV, R2, amount, both, digits, dlgopen, focusIn, have, plain } from "./shared";
 import { S } from "./state";
 
-const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
-const focusIn = (id: string, css: string) => {
-  $(id).querySelector<HTMLElement>(css)?.focus();
-};
 const EMPTY = (): Delivery => ({ house: "", day: "", lines: [] });
 const dv = () => S.dv; // 開いている仕入れ
 const cur = () => S.cur; // 右に大きく出している商品
@@ -552,18 +550,15 @@ const bword = (l: Line) => {
             : "";
 };
 /** 届いた数の欄。中身は打った人のもので、行を作り直すまで入れ直さない */
-function Arrived({ l, name }: { l: Line; name: string }) {
-  const [first] = useState(l.arrived ?? "");
-  const blank = l.arrived === null;
-  const [marked, setMarked] = useState(blank); // 一度付けた印を外した欄には、下絵と同じく空の class が残る
-  if (blank && !marked) setMarked(true);
+function Arrived({ l }: { l: Line }) {
+  const [name] = useState(l.i.name);
   return (
-    <input
-      className={blank ? "blank" : marked ? "" : undefined}
+    <Field
+      cls={useMark(l.arrived === null, "blank")}
       inputMode="numeric"
       autoComplete="off"
       readOnly={!!dv().old}
-      defaultValue={first}
+      first={l.arrived ?? ""}
       aria-label={`${name}の届いた数`}
     />
   );
@@ -581,7 +576,7 @@ function Row({ l, k }: { l: Line; k: number }) {
       <td>{i.color}</td>
       <td className="num was">{a}</td>
       <td className="num arrived">
-        <Arrived l={l} name={i.name} />
+        <Arrived l={l} />
       </td>
       <td className="num stock">{b ?? "—"}</td>
       <td className={open(l).length ? "word" : "word quiet"}>

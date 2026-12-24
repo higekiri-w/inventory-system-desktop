@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { FileRow } from "../data/types";
 import { file, saveRow } from "../data/bulk";
 import { addItem, all, items, newItem, part, removeItem, saveItem } from "../data/goods";
 import { newNo } from "../data/regist";
@@ -30,12 +31,12 @@ export function ineed(f) {
   if (isNew(f) && !(f.price > 0)) return "売価がない";
   return "";
 }
-export const ineeds = () => file.filter(ineed);
-export const iready = () =>
+export const ineeds = (): FileRow[] => file.filter(ineed);
+export const iready = (): FileRow[] =>
   file.filter(
     (f) => !f.done && !ineed(f) && (isNew(f) || (f.type === "price" && f.choice === "change")),
   );
-export const inowText = () =>
+export const inowText = (): string =>
   ineeds().length
     ? `決めることが${ineeds().length}つあります。`
     : iready().length
@@ -170,7 +171,7 @@ export function ifoot() {
       ? `<b>＋${add}品</b>${ch ? `売価も${ch}品変えます` : ""}`
       : `<b>${ch}品</b>の売価を変えます`;
 }
-export const ipaint = () => {
+export const ipaint = (): void => {
   ilist();
   ipane();
   ifoot();
@@ -193,7 +194,7 @@ export function inext() {
 }
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   S.started = true;
   S.iresult = null;
   ipaint();

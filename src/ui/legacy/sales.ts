@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Bill, Day } from "../data/types";
 import { DEPTS, reg } from "../data/config";
 import { all, depts, prod } from "../data/goods";
 import {
@@ -62,7 +63,8 @@ export let draftAt = "";
 export let bpick = bills[0];
 export const bkind = (b) => BNAME[b.kind] ?? "会計";
 export const byen = (b) => b.lines.reduce((n, l) => n + l.yen, 0);
-export const stotal = (x = day0) => x.bills.reduce((n, b) => n + byen(b), 0);
+export const stotal = (x: Pick<Day, "bills"> = day0): number =>
+  x.bills.reduce((n, b) => n + byen(b), 0);
 export const bname = (b) =>
   b.item?.name ??
   (b.lines[0].name ||
@@ -125,7 +127,7 @@ export const sums = (key, x = day0) => {
 };
 export const paperBody = (x = day0) =>
   JSON.stringify([sums((b) => b.pay, x), sums(dept, x), goodsSold(x)]);
-export const stale = (x = day0) =>
+export const stale = (x: Day = day0): boolean =>
   x.printed !== null && x.printed.body !== null && x.printed.body !== paperBody(x);
 export const slim = (rows) =>
   `<dl class="slim">${rows.map(([a, b]) => `<div><dt>${a}</dt><dd>${yen(b)}</dd></div>`).join("")}</dl>`;
@@ -580,13 +582,13 @@ export function sfoot() {
           ? `${sfound().length}件${sfound().length > 60 ? "（新しい60件を出しています）" : ""}`
           : `<b>${yen(stotal())}</b>会計 ${day0.bills.length}件${day0 === today && reg.state !== "new" ? `、${reg.at}まで` : ""}${n && desk ? "、不明の分も載ります" : ""}`;
 }
-export const spaint = () => {
+export const spaint = (): void => {
   slist();
   spane();
   sfoot();
   if (sstep > 1) paperDraw();
 };
-export const openDay = (x) => {
+export const openDay = (x: Day): void => {
   sall = false;
   day0 = x;
   smonth = syear = ssum = sgoods = false;
@@ -595,7 +597,7 @@ export const openDay = (x) => {
   bpick = x.bills.find(sneed) ?? x.bills[0];
   spaint();
 };
-export const bchoose = (b) => {
+export const bchoose = (b: Bill): void => {
   if (!sfind() && b.day !== day0) day0 = b.day;
   bpick = b;
   ssum = false;
@@ -619,7 +621,7 @@ export const span = (m, y) => {
 };
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   openDay(days[+(t.dataset.day ?? 0)]);
   $("spane").querySelector("h2").focus();
 }

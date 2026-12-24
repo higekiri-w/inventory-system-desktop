@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Delivery } from "../data/types";
 import { deliveries } from "../data/box";
 import { baks, reg, saveReg } from "../data/config";
 import { all } from "../data/goods";
@@ -28,7 +29,7 @@ S.leaving = null;
 export const SAVES = ["go", "lgo", "ggo", "rgo", "kgo", "xgo", "igo"];
 export const isSave = (b) =>
   SAVES.includes(b.id) || (b.id === "tgo" && S.draft === null && (S.tzero || S.closing));
-export const lostPaint = () => {
+export const lostPaint = (): void => {
   document.body.classList.toggle("lost", !!S.lostBy);
   $("lost").hidden = !S.lostBy;
   $("lostgo").hidden = !S.leaving;
@@ -63,7 +64,7 @@ export const NAVOF = {
   file: "[data-add]",
 };
 export let trail = [];
-export function crumbs() {
+export function crumbs(): void {
   const t = (x) => esc(typeof LABEL[x.go] === "function" ? LABEL[x.go](x) : LABEL[x.go]),
     at = trail.at(-1);
   if (!at) return;
@@ -77,7 +78,7 @@ export function crumbs() {
   $("bnewbox").hidden = at.go !== "boxes";
   $("bnew").hidden = at.go !== "box" || !!at.d.old;
 }
-export function enter(x, way, by) {
+export function enter(x: { go: string; d?: Delivery }, way: "in" | "nav", by?: HTMLElement): void {
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
   trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
   for (const id of SCREENS) $(id).hidden = id !== x.go;
@@ -99,11 +100,11 @@ export const regText = () =>
       : reg.ok
         ? `<span class="quiet">${reg.at}まで受け取りました。</span>`
         : `<span class="ng">レジとつながりません。</span><br><span class="quiet">${reg.at}までの売上です。${all().some(unsent) ? `<br>${all().filter(unsent).length}商品の新しい売価が、レジに届いていません。` : ""}</span>`;
-export const regTry = () => {
+export const regTry = (): void => {
   if (reg.ok) saveReg({ at: clock() });
   summary();
 };
-export const REPAINT = {
+export const REPAINT: Record<string, () => void> = {
   link: () => lpaint(),
   home: () => summary(),
   boxes: () => boxlist(),
@@ -123,7 +124,7 @@ export const REPAINT = {
   backup: () => upaint(),
   reprice: () => xpaint(),
 };
-export function goTo(t, way) {
+export function goTo(t: HTMLElement, way: "in" | "nav"): void {
   const go = t.dataset.go;
   S.onceBack = null;
   if (go === "box") {

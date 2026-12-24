@@ -150,3 +150,14 @@ export const onceReset = (i: Item) => {
   if (i.once) saveItem(i, { cost: i.once.cost ?? i.cost, once: null });
   return was;
 };
+
+export const untagged = () => all().filter((i) => i.tagWait);
+export const clashes = () => all().filter((i) => i.clash);
+export const partsOf = (i: Item) => (i.parts ?? []).filter((x) => !x.gone && x !== i);
+/** 1 回の操作で動いた分は ms にまとめて持ち、取り消すときも一緒に戻す */
+export const msOf = (i: Item, m: Move): [Item, Move][] => m.ms ?? [[i, m]];
+export const deptName = (i: Item) => depts[i.group.split(" ")[0]] ?? "";
+export const serName = (i: Item) => (i.color && i.size ? `${i.group} ${i.size}` : i.group);
+export const serKey = (i: Item) => `${i.supplier}|${serName(i)}|${i.color ? "c" : "s"}|${i.unit}`;
+export const mates = (i: Item) =>
+  all().filter((x) => serKey(x) === serKey(i) && (!x.gone || x === i));

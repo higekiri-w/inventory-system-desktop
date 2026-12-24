@@ -1,4 +1,5 @@
 // @ts-nocheck 下絵のまま。JSX に替えるときに外す
+import type { Item } from "../data/types";
 import { DEPTS } from "../data/config";
 import { addItem, all, depts, newItem, saveDept, saveItem } from "../data/goods";
 import { addBrand, brands, houseOf, houses, newNo } from "../data/regist";
@@ -222,7 +223,7 @@ export const rfoot = () => {
         : "";
   $("rgo").hidden = !!S.rdone;
 };
-export const rpaint = () => {
+export const rpaint = (): void => {
   $("rqtycell").hidden = !!S.redit;
   $("runit").disabled = !!S.redit;
   $("rqty").dataset.u = $("runit").value;
@@ -234,7 +235,7 @@ export const rpaint = () => {
   summary();
 };
 // 色違い: JAN・色・数だけを空にし、ほかは残す。
-export const rclear = (series) => {
+export const rclear = (series: boolean): void => {
   for (const id of [
     "rjan",
     "rcolor",
@@ -256,7 +257,7 @@ export const rclear = (series) => {
   rpartl = [];
   radd = "";
 };
-export function openEdit(i) {
+export function openEdit(i: Item): void {
   rclear(false);
   S.redit = i;
   S.rdone = null;
@@ -325,7 +326,7 @@ export function saveEdit() {
 }
 
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   if (S.redit) {
     S.redit = null;
     rclear(false);
@@ -342,7 +343,7 @@ export function arrive(t) {
 }
 
 /** 部門の選択肢を入れ直す。設定で部門を変えたときにも呼ぶ */
-export const deptOptions = () => {
+export const deptOptions = (): void => {
   const v = $("rdept").value;
   $("rdept").innerHTML =
     `<option value="">選ぶ</option>` + DEPTS.map((d) => `<option>${d}</option>`).join("");
@@ -350,7 +351,7 @@ export const deptOptions = () => {
 };
 
 /** ほかの画面から、分かっている値を入れて開く */
-export const prefill = (v) => {
+export const prefill = (v: Record<string, string | number>): void => {
   for (const [id, x] of Object.entries(v)) $(id).value = x;
 };
 

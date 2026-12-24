@@ -1,5 +1,19 @@
 // 組をまたぐ関数。記録（data/）も使うので、画面の code と legacy を読み込まない
-import type { Item } from "./data/types";
+import type { Bill, Day, Item, SaleLine } from "./data/types";
+
+/** 欄を id で引く。ある所だけで使う */
+export const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+export const focusIn = (id: string, css: string) => {
+  $(id).querySelector<HTMLElement>(css)?.focus();
+};
+
+/** 棚卸しの一覧の、その商品の行 */
+export const row = (i?: Item) =>
+  i && [...$("tlist").querySelectorAll<HTMLElement>("tr")].find((r) => r.dataset.name === i.name);
+/** 登録の画面で打った字 */
+export const rval = (id: string) => $(id).value.normalize("NFKC").trim();
+export const rtitle = () =>
+  [rval("rname"), rval("rsize"), rval("rcolor")].filter(Boolean).join(" ");
 
 // 数: m の商品は 0.1 刻みの小数、ほかは整数。打っていなければ null
 export function R2(x: number) {
@@ -46,3 +60,29 @@ export function dkey(t: string) {
   const [, m, d] = /(\d+)月(\d+)日/.exec(t) ?? [];
   return +m * 100 + +d;
 }
+
+export const yen = (n: number) => `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ja-JP")}円`;
+export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.abs(n)}`;
+export const neg = (n: number) => `${n}`.replace("-", "−");
+/** 店内コード */
+export const inst = (no?: string) => !!no && no.startsWith("24");
+export const ymd = (y: number, m: number, d: number) =>
+  `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+export const dname = (x: Pick<Day, "y" | "m" | "d">) =>
+  `${x.y === 2026 ? "" : `${x.y}年`}${x.m}月${x.d}日（${"日月火水木金土"[new Date(x.y, x.m - 1, x.d).getDay()]}）`;
+export const clock = () => {
+  const t = new Date();
+  return `${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分`;
+};
+/** 決まった名を先に並べ、無いものは 0 にする */
+export const withZero = (names: string[], rows: [string, number][]): [string, number][] => [
+  ...names.map((n): [string, number] => rows.find((r) => r[0] === n) ?? [n, 0]),
+  ...rows.filter((r) => !names.includes(r[0])),
+];
+export const UNITS = ["個", "枚", "本", "m", "袋", "箱", "組", "セット", "玉", "丁"];
+export const JANS: Partial<Record<string, string>> = {
+  ウール毛糸: "2900000000201",
+  はさみ: "2900000000202",
+};
+export const BNAME: Partial<Record<string, string>> = { swap: "交換", back: "返品" };
+export const lword = (b: Bill, l: SaleLine) => (!b.kind ? "" : l.n < 0 ? "戻った" : "渡した");

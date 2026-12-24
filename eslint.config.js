@@ -61,10 +61,11 @@ export default tseslint.config(
     files: ["vite.config.ts"],
     languageOptions: { globals: { ...globals.node } },
   },
-  // 下絵の文は、数をそのまま文に入れる
+  // 下絵の文は、数をそのまま文に入れ、全角の空白で区切る
   {
     files: ["src/ui/**/*.{ts,tsx}"],
     rules: {
+      "no-irregular-whitespace": ["error", { skipTemplates: true, skipJSXText: true }],
       "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
     },
   },

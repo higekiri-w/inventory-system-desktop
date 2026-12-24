@@ -67,7 +67,7 @@ export function tdata() {
     })),
   };
 }
-export const takeNow = () => {
+export const takeNow = (): string => {
   if (!all().length) return "まだ商品がありません。";
   const a = todoCount().length,
     b = redo().length;
@@ -75,7 +75,7 @@ export const takeNow = () => {
     ? [a ? `あと${a}品です。` : "", b ? `数え直す商品が${b}つあります。` : ""].join("")
     : "全部数えました。まだ終えていません。";
 };
-export function tfind() {
+export function tfind(): void {
   const words = plain($("tq").value).split(/\s+/).filter(Boolean);
   view = all()
     .filter(
@@ -227,7 +227,7 @@ export function tfoot() {
       ? `${S.tpick.name} ${S.draft}${S.tpick.unit}`
       : S.tsaid || `${all().length}品のうち${all().length - todoCount().length}品を数えました。`;
 }
-export const tpaint = () => {
+export const tpaint = (): void => {
   tlist();
   tpaneDraw();
   tfoot();
@@ -296,13 +296,13 @@ export const segs = () => {
 };
 
 /** バックアップから戻した後。終えた印と打ちかけを捨てる */
-export const forget = () => {
+export const forget = (): void => {
   S.takeDone = S.closing = S.tprinted = false;
   S.tfix = S.draft = null;
   S.tsaid = "";
 };
 /** この画面へ移ってきたとき */
-export function arrive(t) {
+export function arrive(t: HTMLElement): void {
   S.tpick ??= all()[0];
   S.tzero = false;
   S.tset = new Set();
