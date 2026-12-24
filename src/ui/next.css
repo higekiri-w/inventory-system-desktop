@@ -350,6 +350,26 @@
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
     tfoot { display: table-row-group; }  /* 合計は、紙ごとに繰り返さず最後にだけ出す */
   }
+  /* ---- 確認の窓。一覧だけが動き、合計とボタンはいつも見える ---- */
+  #cdlg { width: min(1040px, 94vw); max-height: 90vh; padding: 22px 28px 18px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #cdlg[open] { display: flex; flex-direction: column; } #cdlg::backdrop { background: #0006; }
+  #cdlg h2 { font-size: 24px; } .chead { display: flex; align-items: baseline; gap: 20px; } #cfrom { color: var(--sub); }
+  #csum { display: flex; gap: 40px; margin: 10px 0 12px; } #csum span { display: block; font-size: 16px; color: var(--sub); } #csum b { font-size: 28px; line-height: 1.2; }
+  #cyr { display: flex; align-items: center; gap: 14px; padding: 10px 14px; margin-bottom: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; } #cyr[hidden] { display: none; } #cyr.need { border: 2px solid #b3261e; background: #fff; } #cdlg .need .seg button { border-color: #b3261e; } #cleft.ng { font-size: 20px; } #cleft.ng::before, #cdlg .need > b::before { content: "!"; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: #b3261e; color: #fff; font-size: 16px; line-height: 1; } #cdlg .need > b { color: #b3261e; }
+  #cdlg .seg button { height: 42px; min-width: 72px; padding: 0 14px; font: inherit; font-size: 18px; }
+  #clst { flex: 0 1 auto; min-height: 0; overflow: auto; border-bottom: 1px solid var(--edge); }
+  #cdlg tbody th, #cdlg td { height: 46px; padding-top: 5px; padding-bottom: 5px; font-size: 19px; vertical-align: middle; cursor: auto; border-bottom-color: var(--rule); } #cdlg tbody th { padding-left: 10px; } #cdlg thead th:first-child { padding-left: 10px; } #cdlg tbody tr:hover td { background: none; }
+  #cdlg .part td { height: 38px; font-size: 16px; font-weight: 700; vertical-align: bottom; padding-left: 10px; } #cdlg .was { color: var(--sub); } #cdlg .aft { font-weight: 700; } #cdlg td.why, #cdlg th.why { padding-left: 22px; } #cdlg td.why { font-size: 17px; line-height: 1.4; } #cdlg .why .seg { margin: 6px 0 4px; }
+  /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
+  #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
+  #cdlg.slim { width: min(760px, 94vw); }
+  #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
+  /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
+  input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
+  td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
+  #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; } col.x4 { width: 92px !important; } col.x5 { width: 102px !important; } col.x6 { width: 94px !important; }
+  #klist input { font-size: 17px; } #klist .n { padding: 0 4px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 70px; } col.kn { width: 72px; }
+  .pane .ask input:not(.text) { font-size: 30px; }
+  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; } #gpane .big.yen { font-size: 36px; } #gpane .big.yen .from { font-size: 24px; }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
   /* 見本をアプリから外す PR で、一緒に消す */

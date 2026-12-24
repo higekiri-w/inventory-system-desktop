@@ -1,5 +1,6 @@
 // 下絵の body の並び
 import { Boxes, Box, Dlg } from "./box";
+import { Confirm } from "./confirm";
 import { Backup } from "./screens/backup";
 import { Boot } from "./screens/boot";
 import { Bulk } from "./screens/bulk";
@@ -23,6 +24,7 @@ export function Frame() {
       <Nav />
       <Bar />
       <Pickdlg />
+      <Confirm />
       <Dlg />
       <Home />
       <Boxes />

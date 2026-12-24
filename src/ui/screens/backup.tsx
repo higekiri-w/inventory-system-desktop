@@ -1,6 +1,7 @@
 // バックアップ（#backup）。戻した後は、売上は自動で受け取り直し、仕入れや廃棄は、入れ直すかを 1 件ずつ店主が決める
 import { Fragment } from "react";
 import { forget as forgetBox, paint } from "../box";
+import { forget as forgetMarks } from "../confirm";
 import { deliveries, insertDelivery, removeDelivery, saveLine } from "../data/box";
 import { addBackup, baks } from "../data/config";
 import { everything, moveStock, msOf, saveItem, unmove } from "../data/goods";
@@ -64,14 +65,22 @@ function lostOf(b: Bak) {
 /** 記録の 1 件を、在庫と仕入れから外す（-1）か、入れ直す（1） */
 function swing(x: Lost, s: 1 | -1) {
   const { d, ms } = x;
-  for (const [i, m] of ms) {
+  // 動きは新しい順に並ぶので、入れ直すときは古い順に当てる。
+  // ponytail: 順が変わらないのは、同じ仕入れの中だけ。間に廃棄や売上があると、入れ直した順になる。つなぐ PR で見本の復元ごと消す
+  for (const [i, m] of s < 0 ? ms : [...ms].reverse()) {
     if (s < 0) unmove([[i, m]]);
     else moveStock(i, m);
-    if (m.l && !d) saveLine(m.l, { put: R2(m.l.put + s * m.n) });
+    if (m.l && !d) {
+      const { put, added } = m.l;
+      saveLine(m.l, { put: R2(put + s * (m.got ?? 0)), added: R2(added + s * m.n) });
+    }
   }
   if (!d) return;
-  for (const l of d.lines)
-    if (!ms.some(([i]) => i === l.i)) saveItem(l.i, { base: R2(l.i.base + s * l.put) });
+  // 見本の初めから在庫に入っている分には、動きの記録が無い
+  for (const l of d.lines) {
+    const moved = ms.reduce((n, [, m]) => n + (m.l === l ? m.n : 0), 0);
+    saveItem(l.i, { base: R2(l.i.base + s * (l.added - moved)) });
+  }
   if (s < 0) removeDelivery(d);
   else insertDelivery(d);
 }
@@ -112,7 +121,7 @@ function restore(b: Bak) {
         kind,
         day: "12月22日",
         title: ms[0][0].name,
-        rows: ms.map(([i, m]): [string, string] => [i.name, `${sign(m.n)}${i.unit}`]),
+        rows: ms.map(([i, m]): [string, string] => [i.name, `${sign(m.got ?? m.n)}${i.unit}`]),
         ms,
       })),
   ].sort((x, y) => dkey(y.day) - dkey(x.day));
@@ -125,6 +134,7 @@ function restore(b: Bak) {
   for (const x of list) swing(x, -1);
   S.rl = list.length ? list : null;
   cur = 0;
+  forgetMarks();
   forgetBox();
   forgetBulk();
 }

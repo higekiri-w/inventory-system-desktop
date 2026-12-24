@@ -1,13 +1,15 @@
 // まとめて登録（#bulk）。そろった行だけ登録し、足りない行は表に残す
 import { Fragment, type ClipboardEvent, type KeyboardEvent } from "react";
 import { openBox, select } from "../box";
+import type { Win } from "../confirm";
 import { addLine, deliveries, ln } from "../data/box";
 import { DEPTS } from "../data/config";
 import { addItem, all, depts, newItem, saveDept, topDept } from "../data/goods";
+import { priceStop } from "../data/price";
 import { addBrand, brands, houses, newNo } from "../data/regist";
-import type { Delivery } from "../data/types";
+import type { Change, Delivery } from "../data/types";
 import { Field, List, Opt, dataOf, useMark, view } from "../parts";
-import { $, NAV, UNITS, digits } from "../shared";
+import { $, NAV, UNITS, both, digits, yen } from "../shared";
 import { S } from "../state";
 import { narrow } from "./goods";
 import { summary } from "./home";
@@ -359,39 +361,76 @@ function More() {
 }
 
 // ---- 登録
+/** 登録する商品 */
+const made = () =>
+  ready().map((x) => {
+    const [size, color] = [text(x.size), text(x.color)];
+    const item = {
+      group: text(x.name),
+      kind: [size, color].filter(Boolean).join(" "),
+      size,
+      color,
+      name: title(x),
+      unit: val(x, "unit"),
+      price: num(x.price),
+      cost: num(x.cost),
+      supplier: val(x, "maker"),
+      note: text(x.note),
+    };
+    const to = { item, qty: num(x.qty), dept: val(x, "dept") };
+    return { who: x, no: digits(x.jan), was: {}, to };
+  }) satisfies Change<Row>[];
+const isNewMaker = (name: string) => !!name && !brands.some((b) => b.name === name);
 /** 仕入れから開いたときは、仕入れを在庫に入れるまで下書きのまま持つ */
-function register(x: Row, d: Delivery | null) {
-  const name = text(x.name);
-  const size = text(x.size);
-  const color = text(x.color);
-  const supplier = val(x, "maker");
-  const dept = val(x, "dept");
-  if (supplier && !brands.some((b) => b.name === supplier)) addBrand(supplier);
-  const i = newItem({
-    group: name,
-    kind: [size, color].filter(Boolean).join(" "),
-    size,
-    color,
-    name: title(x),
-    unit: val(x, "unit"),
-    base: d ? 0 : num(x.qty),
-    price: num(x.price),
-    cost: num(x.cost),
-    supplier,
-    note: text(x.note),
-    draft: !!d,
-    code: "",
-    no: digits(x.jan) || newNo(),
-  });
-  if (depts[name.split(" ")[0]] === undefined) saveDept(name, dept);
+function register({ no, to: { item, qty, dept } }: ReturnType<typeof made>[0], d: Delivery | null) {
+  const { group, supplier } = item;
+  if (isNewMaker(supplier)) addBrand(supplier);
+  const i = newItem({ ...item, base: d ? 0 : qty, draft: !!d, code: "", no: no || newNo() });
+  if (depts[group.split(" ")[0]] === undefined) saveDept(group, dept);
   addItem(i);
-  if (d) addLine(d, ln(i, num(x.qty) || null));
+  if (d) addLine(d, ln(i, qty || null));
+}
+/** 仕入れに足すだけなら、在庫に入れるときに確かめる */
+export function bulkWin(): Win | null {
+  if (S.kfrom) return null;
+  const list = made();
+  const rest = kfull().length - list.length;
+  return {
+    list,
+    title: "この内容で登録しますか",
+    go: "これで登録する",
+    note: rest ? `直す行が${rest}つ残ります。` : "",
+    sums: [
+      ["新しい商品", `${list.length}商品`],
+      [
+        "店の数",
+        both(
+          list.map(({ to }) => [to.qty, to.item.unit]),
+          "点",
+        ),
+      ],
+    ],
+    heads: [
+      ["商品"],
+      ["メーカー", 120],
+      ["売価", 122, "num"],
+      ["原価", 122, "num"],
+      ["店の数", 90, "num aft"],
+    ],
+    rows: list.map(({ who, to: { item, qty } }) => ({
+      who,
+      name: item.name,
+      stop: priceStop(undefined, item.price, item.cost),
+      why: isNewMaker(item.supplier) ? ["新しいメーカー"] : [],
+      c: [item.supplier || "—", yen(item.price), yen(item.cost), [qty, item.unit]],
+    })),
+  };
 }
 function go() {
-  const r = ready();
+  const r = made();
   const d = S.kfrom;
   for (const x of r) register(x, d);
-  rows = rows.filter((x) => !r.includes(x) && !isBlank(x));
+  rows = rows.filter((x) => !r.some((y) => y.who === x) && !isBlank(x));
   const rest = rows.length;
   while (rows.length < 3) rows.push(blank());
   if (d && !rest) {

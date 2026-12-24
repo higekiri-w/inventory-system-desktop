@@ -5,7 +5,25 @@ import { deliveries } from "./box";
 import { reg } from "./config";
 import { all, saveItem } from "./goods";
 import { days } from "./sales";
-import type { Item } from "./types";
+import type { Item, Stop } from "./types";
+
+/** 打ち間違いらしい売価。空の売価は比べない */
+export const priceStop = (
+  was: number | null | undefined,
+  now: number | null,
+  cost: number,
+): Stop | undefined => {
+  if (now === null) return undefined;
+  const why = now < cost ? ["売価が原価より安い"] : [];
+  if (was && now >= was * 2) why.unshift(`売価が今の${Math.floor((now / was) * 10) / 10}倍`);
+  if (was && now * 2 <= was) why.unshift("売価が今の半分以下");
+  return why.length ? { why: why.join("。"), at: [was, now, cost] } : undefined;
+};
+/** 仕入れの中で売価を変える。変える前の売価は商品に残し、元に戻ったら忘れる */
+export const setPrice = (i: Item, price: number | null): void => {
+  const was = i.priceWas === undefined ? i.price : i.priceWas;
+  saveItem(i, { price, priceWas: price === was ? undefined : was });
+};
 
 /** 新しい売価の値札がまだ */
 const tagless = (i: Item) =>

@@ -18,7 +18,9 @@ type Seed = Omit<Happened, "before" | "after">;
 const oldMoves: Seed[] = deliveries
   .filter((d) => d.day !== "12月22日")
   .flatMap((d) =>
-    d.lines.map((l) => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })),
+    d.lines
+      .filter((l) => l.put)
+      .map((l) => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })),
   );
 S.wpick = null;
 let rows: Happened[] = []; // 一覧に出している行
@@ -36,7 +38,7 @@ export function events(): Happened[] {
           day: day === "今日" ? "12月22日" : day,
           at: "",
           kind: t.join(" "),
-          n: m.n,
+          n: m.got ?? m.n,
           m,
         });
     }
@@ -66,7 +68,7 @@ export function events(): Happened[] {
     )
     .map((e) => {
       const after = now.get(e.i) ?? NaN;
-      const before = R2(after - e.n);
+      const before = R2(after - (e.m?.n ?? e.n));
       now.set(e.i, before);
       return { ...e, after, before };
     });

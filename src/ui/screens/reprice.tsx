@@ -6,8 +6,10 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
+import { PRICES, type Win } from "../confirm";
 import { all, deptName, saveItem, serKey, serName } from "../data/goods";
-import type { Item } from "../data/types";
+import { priceStop } from "../data/price";
+import type { Change, Item } from "../data/types";
 import {
   Btn,
   Field,
@@ -21,7 +23,7 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, digits, dlgopen, focusIn, have, plain } from "../shared";
+import { $, digits, dlgopen, focusIn, have, plain, yen, yenOr } from "../shared";
 import { S } from "../state";
 import { narrow } from "./goods";
 import { summary } from "./home";
@@ -71,15 +73,16 @@ function cands(q = $("xq").value, maker = "", dept = "") {
 }
 const nameOf = (v: Item[]) => (v.length > 1 ? serName(v[0]) : v[0].name);
 const meta = (v: Item[]) =>
-  `${v.length > 1 ? `${v.length}${v[0].color ? "色" : "つ"}、` : ""}${v[0].price}円`;
+  `${v.length > 1 ? `${v.length}${v[0].color ? "色" : "つ"}、` : ""}${yenOr(v[0].price)}`;
 export const xsum = (f: Pick<Row, "v">[]) => f.reduce((n, x) => n + x.v.length, 0);
-/** 新しい原価は連絡に載らないので、今の掛け率のまま見込む（円の下は切り捨て） */
+/** 新しい原価は連絡に載らないので、今の掛け率のまま見込む（円の下は切り捨て）。今の売価が空なら、原価は変えない */
 const costOf = (x: Row) => {
   const i = x.v[0];
-  return x.cost ?? (x.price ? Math.floor((x.price * i.cost) / (i.price ?? 0)) : i.cost);
+  return x.cost ?? (x.price && i.price ? Math.floor((x.price * i.cost) / i.price) : i.cost);
 };
 const ok = (x: Row): x is Row & { price: number } =>
   x.price !== null && x.price > 0 && x.price < 1e6 && x.price !== x.v[0].price;
+const ready = () => xrows.filter(ok);
 
 // ---- 描く
 const field = (k: number, f: "price" | "cost") =>
@@ -93,8 +96,12 @@ function foot() {
   });
   summary();
 }
-/** 行を作り直す */
+/** 行を作り直す。ほかの画面で 1 色だけ値段が変わっていれば、行を分ける */
 function draw() {
+  xrows = xrows.flatMap((x) => {
+    const g = split(x.v);
+    return g.length > 1 ? g.map((v) => ({ ...x, v })) : [x];
+  });
   rowsView.redraw();
   foot();
 }
@@ -176,7 +183,7 @@ function Line({ x, k }: { x: Row; k: number }) {
           i.color
         )}
       </td>
-      <td className="num">{`${i.price}円`}</td>
+      <td className="num">{yenOr(i.price)}</td>
       <td className="num arrived">
         <Field
           cls={useMark(!x.price, "blank")}
@@ -313,27 +320,63 @@ const Now = ({ n, on }: { n: number; on: boolean }) =>
   ) : (
     on && "変える商品を足します。"
   );
+/** 売価を変える商品。1 行の仲間は、今の値段がみな同じ。在庫がなければ、替える値札もない */
+const changes = (f: ReturnType<typeof ready>) =>
+  f.flatMap((x) =>
+    x.v.map((i) => ({
+      who: i,
+      no: i.no,
+      was: { price: i.price, cost: i.cost },
+      to: { price: x.price, cost: costOf(x), tagWait: have(i) > 0 },
+    })),
+  ) satisfies Change<Item>[];
+export function repriceWin(): Win {
+  const f = ready();
+  const list = changes(f);
+  const rest = xrows.length - f.length;
+  const tags = list.filter((x) => x.to.tagWait).length;
+  return {
+    list,
+    title: "この売価に変えますか",
+    go: "これで変える",
+    note: rest ? `まだの行が${rest}つ残ります。` : "",
+    sums: [
+      ["売価を変える商品", `${list.length}商品`],
+      ["値札を替える商品", `${tags}商品`],
+    ],
+    heads: PRICES,
+    rows: f.map((x) => {
+      const [{ who: i, was, to }] = changes([x]);
+      const stop = priceStop(was.price, to.price, to.cost);
+      return {
+        who: x,
+        name: `${nameOf(x.v)}${x.v.length > 1 ? `（${x.v.length}${i.color ? "色" : "つ"}）` : ""}`,
+        stop,
+        why: !stop && to.price < (was.price ?? 0) ? ["売価が下がる"] : [],
+        c: [yenOr(was.price), yen(to.price), yen(was.cost), yen(to.cost)],
+      };
+    }),
+  };
+}
 function change() {
-  const f = xrows.filter(ok);
+  const f = ready();
+  const list = changes(f);
   const keep = xrows;
-  const was = f.flatMap((x) => {
-    const cost = costOf(x);
-    return x.v.map((i) => ({
-      i,
-      old: { price: i.price, cost: i.cost, tagWait: i.tagWait, once: i.once },
-      price: x.price,
-      cost,
-    }));
-  });
-  S.xres = was.map((x) => [x.i.name, `${x.old.price}円`, `${x.price}円`]);
-  // 在庫がなければ、替える値札もない
-  for (const { i, price, cost } of was)
-    saveItem(i, { price, cost, tagWait: have(i) > 0, once: null });
+  const was = list.map(({ who: { price, cost, tagWait, once } }) => ({
+    price,
+    cost,
+    tagWait,
+    once,
+  }));
+  S.xres = list.map((x) => [x.who.name, yenOr(x.was.price), yen(x.to.price)]);
+  for (const { who, to } of list) saveItem(who, { ...to, once: null });
   old = null;
   const moved = new Set<Row>(f);
   xrows = xrows.filter((x) => !moved.has(x));
   S.xback = () => {
-    for (const x of was) saveItem(x.i, x.old);
+    list.forEach((x, k) => {
+      saveItem(x.who, was[k]);
+    });
     xrows = keep;
   };
   S.back = null;
@@ -343,7 +386,7 @@ function change() {
 function Foot() {
   const on = rowsView.useKey() > 0;
   lineView.useKey();
-  const f = xrows.filter(ok);
+  const f = ready();
   const rest = xrows.length - f.length;
   return (
     <footer>

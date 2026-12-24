@@ -8,7 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { paint } from "../box";
-import { sentText } from "../data/config";
+import type { Win } from "../confirm";
+import { reg, sentText } from "../data/config";
 import {
   all,
   deptName,
@@ -48,7 +49,7 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, R2, amount, digits, focusIn, have, inst, plain, sign } from "../shared";
+import { $, R2, amount, digits, focusIn, have, inst, plain, sign, yenOr } from "../shared";
 import { S, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
@@ -1204,6 +1205,30 @@ function press(act: string, name?: string) {
   const field = "[data-job], [data-note], [data-cut]";
   if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");
   else focusIn("gpane", $("gpane").querySelector(field) ? field : "h2");
+}
+/** 絞り込んだ商品の値札を、まとめて替えたとき。1 商品の変更では出さない */
+export function tagWin(): Win | null {
+  if (S.split || ready()) return null;
+  const v = shown();
+  const own = v.some((i) => !i.clash && i.reg !== i.price);
+  return {
+    list: v.map((i) => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })),
+    title: "この値札を、全部替えましたか",
+    go: "全部替えた",
+    sums: [["商品", `${v.length}商品`]],
+    told: own ? `レジの売価も、${reg.ok ? "" : "つながると"}新しい値札と同じになります。` : "",
+    heads: [
+      ["商品"],
+      ["店の在庫", 100, "num"],
+      ["今のレジ", 122, "num was"],
+      ["新しい値札", 122, "num aft"],
+    ],
+    rows: v.map((i) => ({
+      who: i,
+      name: i.name,
+      c: [[have(i), i.unit], yenOr(i.reg), yenOr(i.price)],
+    })),
+  };
 }
 /** 下の帯のボタン */
 function go() {

@@ -9,18 +9,29 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import type { Win } from "./confirm";
 import {
   addLine as keepLine,
+  adds,
+  countOf,
   deliveries,
   dropLine,
+  incoming,
   ln,
+  moves,
+  over,
+  pending,
   receive,
   removeDelivery,
   restoreDelivery,
+  saveDelivery,
   saveLine,
+  short,
+  yearOf,
 } from "./data/box";
 import { reg } from "./data/config";
 import { all as items, product, saveItem } from "./data/goods";
+import { priceStop, setPrice } from "./data/price";
 import { brands, houses } from "./data/regist";
 import type { Delivery, Item, Line } from "./data/types";
 import {
@@ -45,7 +56,21 @@ import {
 import { kadd } from "./screens/bulk";
 import { summary } from "./screens/home";
 import { enter, goTo } from "./screens/shell";
-import { $, NAV, R2, amount, both, digits, dlgopen, focusIn, have, plain } from "./shared";
+import {
+  $,
+  NAV,
+  R2,
+  amount,
+  both,
+  digits,
+  dlgopen,
+  focusIn,
+  have,
+  plain,
+  sign,
+  yen,
+  yenOr,
+} from "./shared";
 import { S } from "./state";
 
 /** 選んでいる仕入れを、一覧の初めに戻す。復元の後など、別の画面が開いている仕入れを替えたときにも使う */
@@ -61,6 +86,7 @@ const dv = () => S.dv; // 開いている仕入れ
 const cur = () => S.cur; // 右に大きく出している商品
 const result = () => S.result; // 在庫に入れた直後だけ、右に結果を出す
 let last = "";
+let undo: (() => void) | null = null; // 在庫に入れた直後だけ、取り消せる
 let edit = ""; // 右で打っている欄（伝票の数か原価）
 let hitsFor: string | null = null; // 探している言葉
 /** 右の欄のエラー。打ち直して消えた後は、描き直すまで空の text で残る */
@@ -75,15 +101,6 @@ const footView = view();
 const listView = view();
 const dlgView = view();
 
-// ---- 数の決まり
-export const short = (l: Line): number =>
-  l.slip !== null && l.arrived !== null && l.arrived < l.slip ? R2(l.slip - l.arrived) : 0;
-export const over = (l: Line): number =>
-  l.slip !== null && l.arrived !== null && l.arrived > l.slip ? R2(l.arrived - l.slip) : 0;
-/** 在庫に入れてよい数。余りは、買い取ると決めるまで入れない */
-export const target = (l: Line): number =>
-  l.arrived === null ? l.put : over(l) && l.choice !== "buy" ? (l.slip ?? 0) : l.arrived;
-export const pending = (l: Line): number => R2(target(l) - l.put);
 /** その商品で、まだ人が決めるか待つかしていることを短い言葉で返す */
 export function open(l: Line): string[] {
   if (l.arrived === null) return ["数がまだ"];
@@ -104,9 +121,8 @@ export function open(l: Line): string[] {
 /** 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す */
 const inOut = (l: Line): [number, number | null] =>
   pending(l)
-    ? [have(l.i), R2(have(l.i) + pending(l))]
+    ? [have(l.i), R2(have(l.i) + adds(dv(), l))]
     : (l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)]);
-export const moves = (d: Delivery) => d.lines.filter((l) => pending(l) !== 0);
 export const waits = (d: Delivery) =>
   d.lines.flatMap((l) => open(l).map((t): [Line, string] => [l, t]));
 export const ended = (d: Delivery) => d.lines.length > 0 && !moves(d).length && !waits(d).length;
@@ -313,9 +329,10 @@ function Asks({ l }: { l: Line }) {
 function PaneBody() {
   // 欄の下にエラーを出すときも、値は、右の欄を作り直すまで作ったときのまま
   const [l] = useState(() => {
-    const now = dv().lines.at(cur());
-    return now && { ...now, i: { ...now.i } };
+    const l = dv().lines.at(cur());
+    return l && { ...l, i: { ...l.i } };
   });
+  const live = dv().lines.at(cur()); // 「入荷後」だけは、確認の窓で答えると変わる
   if (hitsFor !== null) {
     const q = hitsFor;
     const f = bmatch(q);
@@ -380,13 +397,18 @@ function PaneBody() {
       <>
         <H2>在庫に入れました</H2>
         <p className="label">{last}</p>
+        <div className="ask bare">
+          <Btn act="unrecv" cls="undo">
+            この仕入れを取り消す
+          </Btn>
+        </div>
         <Table
           heads={["店の在庫", "入荷前", "入荷後"]}
           rows={done.map((r) => [r.name, r.a, r.b])}
         />
       </>
     );
-  if (!l)
+  if (!l || !live)
     return (
       <>
         <H2>{dv().house}</H2>
@@ -395,7 +417,7 @@ function PaneBody() {
         </p>
       </>
     );
-  const [a, b] = inOut(l);
+  const [a, b] = inOut(live);
   return (
     <>
       <H2>{l.i.name}</H2>
@@ -455,7 +477,7 @@ function paneInput(e: ReactInputEvent) {
   const b = e.target as HTMLInputElement;
   if (!("price" in b.dataset)) return;
   const v = digits(b.value);
-  saveItem(dv().lines[cur()].i, { price: v ? +v : null });
+  setPrice(dv().lines[cur()].i, v ? +v : null);
   summary();
 }
 function paneKey(e: KeyboardEvent) {
@@ -472,6 +494,15 @@ function paneClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const act = t.dataset.act;
   if (!act) return;
+  if (act === "unrecv") {
+    undo?.();
+    undo = null;
+    S.result = null;
+    last = "";
+    paint();
+    $("go").focus();
+    return;
+  }
   if (act === "ungone") {
     const i = product(t.dataset.name ?? "");
     saveItem(i, { gone: false });
@@ -526,17 +557,18 @@ function paneClick(e: MouseEvent) {
   } else if (act === "once") {
     saveLine(l, { priceChoice: act });
     saveItem(i, { once: { cost: l.oldCost, day: dv().day, l } });
-  } else if (act === "keep" || act === "change") saveLine(l, { priceChoice: act });
+  } else if (act === "keep") saveLine(l, { priceChoice: act });
+  else if (act === "change") saveLine(l, { priceChoice: act, priceBack: l.priceBack ?? i.price });
   else if (act === "reprice") {
-    if (l.priceChoice === "change" && !l.tagged) saveItem(i, { price: i.reg });
+    if (l.priceChoice === "change" && !l.tagged) setPrice(i, l.priceBack ?? null);
     if (l.priceChoice === "once") saveItem(i, { once: null });
-    saveLine(l, { priceChoice: null, tagged: false });
+    saveLine(l, { priceChoice: null, tagged: false, priceBack: undefined });
   } else if (act === "tag") {
     if (!((i.price ?? 0) > 0)) {
       ng("price", "売価を打つ");
       return;
     }
-    saveLine(l, { tagged: true });
+    saveLine(l, { tagged: true, priceBack: undefined });
     saveItem(i, { tagWait: false });
   } else saveLine(l, { choice: act });
   paint();
@@ -755,17 +787,100 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
     paint();
   }
 }
+export function boxWin(): Win {
+  const d = dv();
+  const list = incoming(d);
+  const money = ({ n, cost }: { n: number; cost: number }) => Math.round(n * cost);
+  const left = d.lines.filter((l) => l.arrived === null).length;
+  const year = yearOf(d);
+  return {
+    list,
+    title: "この内容で在庫に入れますか",
+    from: `${d.house}から、${d.day}に届いた分`,
+    go: "これで入れる",
+    sums: [
+      ["商品", `${list.length}商品`],
+      [
+        "入れる数",
+        both(
+          list.map(({ who, to }) => [to.n, who.i.unit]),
+          "点",
+        ),
+      ],
+      ["仕入れの金額", yen(list.reduce((n, x) => n + money(x.to), 0))],
+    ],
+    ask: year.asks
+      ? {
+          text: `伝票の日付は、${year.cut ? `12月${year.cut}日` : "11月30日"}までですか`,
+          label: "伝票の日付",
+          yes: "はい",
+          no: "いいえ",
+          v: year.v,
+          set: (a) => {
+            saveDelivery(d, { year: [year.cut, a] });
+          },
+          say: year.v && `${year.v === "yes" ? "今年" : "来年"}に払う分にします。`,
+        }
+      : undefined,
+    note: left ? `数がまだの${left}商品は、入れずに残します。` : "",
+    heads: [
+      ["商品"],
+      ["入れる数", 104, "num"],
+      ["入荷前", 86, "num was"],
+      ["入荷後", 86, "num aft"],
+      ["金額", 158, "num"],
+    ],
+    rows: list.map(({ who: l, was, to }) => {
+      const { i } = l;
+      const u = i.unit;
+      const count = countOf(d, l);
+      const why: string[] = [];
+      if (i.draft) why.push(`新しい商品。売価${yenOr(to.price)}`);
+      if (short(l) && !l.settled) why.push(`伝票は${l.slip}${u}。${short(l)}${u}足りない`);
+      if (over(l) && l.choice !== "buy" && !l.settled)
+        why.push(`伝票は${l.slip}${u}。多い${over(l)}${u}は入れません`);
+      if (l.oldCost)
+        why.push(
+          `原価が${yen(l.oldCost)}から${yen(to.cost)}に${to.cost > l.oldCost ? "上がった" : "下がった"}`,
+        );
+      if (to.price === null) why.push("新しい売価がまだ");
+      else if (was.price !== undefined && was.price !== to.price)
+        why.push(`売価を${yenOr(was.price)}から${yen(to.price)}に変える`);
+      return {
+        who: l,
+        name: i.name,
+        ask: count.asks
+          ? {
+              text: `この${to.n}${u}は、もう数えましたか`,
+              label: `${i.name}は、もう数えましたか`,
+              yes: "はい",
+              no: "まだ",
+              v: count.v,
+              set: (a) => {
+                saveLine(l, { counted: [count.at, a] });
+                lineView.patch(); // 打ちかけの欄は作り直さない
+                paneView.patch();
+              },
+              say: count.v === "yes" ? "数えた数に入っているので、在庫は増えません。" : "",
+            }
+          : undefined,
+        stop: priceStop(was.price, to.price, to.cost),
+        why,
+        c: [[sign(to.n), u], was.have, R2(was.have + to.add), yen(money(to))],
+      };
+    }),
+  };
+}
 function put() {
-  const moved = moves(dv());
+  const list = incoming(dv());
   const n: string = both(
-    moved.map((l) => [pending(l), l.i.unit]),
+    list.map(({ who, to }) => [to.n, who.i.unit]),
     "点",
   );
   const t = new Date();
-  S.result = receive(
-    dv(),
-    moved.map((l) => ({ l, n: pending(l) })),
-  );
+  const got = receive(dv(), list);
+  S.result = got.done;
+  undo = got.undo;
   last = `${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分に${n}を入れました。`;
   S.back = null;
   hitsFor = null;

@@ -1,4 +1,18 @@
 // 記録の型。どの組も使う。組ごとの読む・書く関数と見本は、同じ folder の <組>.ts が持つ
+/** 保存する 1 商品。窓で見せる・止める・保存する・もう一度保存で比べる、の 4 つがこれを見る。つなぐ PR は、これを要求に写す */
+export interface Change<W extends object = object, V = object> {
+  /** 書く相手。比べるときは見ない */
+  who: W;
+  no: string;
+  was: object;
+  to: V;
+}
+/** 間違いらしい所。at は確かめた値で、変わると「合っている」が外れる */
+export interface Stop {
+  why: string;
+  at: unknown[];
+}
+export type Answer = "yes" | "no";
 export interface Item {
   name: string;
   group: string;
@@ -12,6 +26,8 @@ export interface Item {
   supplier: string;
   base: number;
   price: number | null;
+  /** 仕入れの中で変える前の売価。在庫に入れるか、元に戻すと忘れる */
+  priceWas?: number | null;
   cost: number;
   /** レジにある売価 */
   reg?: number | null;
@@ -36,11 +52,15 @@ export interface Item {
   app: number | null;
   day: string;
   again: string;
+  /** 数え直すたびに変わる番号 */
+  countId?: number;
 }
 /** 在庫の動き。ms は、1 回の操作で一緒に動いた分 */
 export interface Move {
   w: string;
   n: number;
+  /** 仕入れで届いた数。もう数えた分なら、在庫の動き n は 0 */
+  got?: number;
   d?: Delivery;
   l?: Line;
   ms?: [Item, Move][];
@@ -49,13 +69,19 @@ export interface Line {
   i: Item;
   arrived: number | null;
   slip: number | null;
+  /** 入れた数と、そのうち在庫に足した数 */
   put: number;
+  added: number;
   choice: string | null;
   settled: boolean;
   oldCost: number | null;
   priceChoice: string | null;
+  /** 「選び直す」で戻す売価 */
+  priceBack?: number | null;
   tagged: boolean;
   log: [number, number] | null;
+  /** もう数えた分か。聞いた数と計数、答え */
+  counted?: [at: string, v: Answer];
   /** 翌年に払う分を、今年の棚卸しに入れる */
   inYear?: boolean;
 }
@@ -63,6 +89,8 @@ export interface Delivery {
   house: string;
   day: string;
   old?: boolean;
+  /** 伝票の日付が年内の境までか。聞いた境と、答え */
+  year?: [cut: number, v: Answer];
   lines: Line[];
 }
 export interface Received {
