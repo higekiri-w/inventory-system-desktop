@@ -2,7 +2,9 @@
 use super::*;
 use crate::biz::inventory_service::{
     cancel_inventory_record,
-    test_support::{create_test_product, setup_test_db, stock_of, write_surface},
+    test_support::{
+        create_test_product, create_test_supplier, setup_test_db, stock_of, write_surface,
+    },
     ReferenceType,
 };
 use crate::biz::stocktake_service::{
@@ -269,6 +271,7 @@ fn answered(db: &mut DbConnection) -> (i64, DraftInput, DraftCommit) {
         .id;
     let mut form = save("A");
     form.input.wholesaler_id = Some(house);
+    form.input.supplier_id = Some(create_test_supplier(db));
     form.input.rows.extend(existing_save().input.rows);
     save_receiving_draft(db, form.clone()).unwrap();
     let year_answer = Some(YearAnswer {
@@ -317,7 +320,7 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
             ("products".into(), 3),
             ("receiving_records".into(), 1),
             (
-                "receiving_records WHERE request_fingerprint LIKE 'draft-v2:%'".into(),
+                "receiving_records WHERE request_fingerprint GLOB 'draft-v2:*'".into(),
                 1,
             ),
             (
