@@ -38,6 +38,12 @@ fn judge(count: &StockCountRow, movement: &LedgerMovementRow) -> Window {
     if movement.initial_stock || movement.id <= count.seen_movement_id {
         return Window::Included;
     }
+    // 仕入れを入れるときの「もう数えてあるか」の答え（31 §12.3）。「はい」は、答えた計数にだけ効く
+    match movement.in_count_id {
+        Some(0) => return Window::NotIncluded,
+        Some(id) if id == count.id => return Window::Included,
+        _ => {}
+    }
     match movement.business_date.cmp(&count.business_date) {
         std::cmp::Ordering::Less => Window::Included,
         std::cmp::Ordering::Equal => Window::Undetermined,
@@ -470,6 +476,7 @@ mod tests {
             quantity,
             business_date: date.to_string(),
             initial_stock: false,
+            in_count_id: None,
         }
     }
 

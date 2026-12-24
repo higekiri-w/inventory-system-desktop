@@ -36,7 +36,7 @@ SPEC-STK-CNT-D1・D2・D9（[棚卸しの数の置き場と在庫の求め直し
 **リポジトリパターン（実装時の分割単位）:**
 - product_repository: products, departments, suppliers, price_history のCRUD
 - inventory_repository: inventory_movements, receiving_records/items, disposal_records/items, transfer_records/items のCRUD
-- stocktake_repository: stocktakes, stocktake_items, stocktake_in_year_receivings の読み書き。計数（stock_counts）は inventory_repository
+- stocktake_repository: stocktakes, stocktake_items の読み書きと、入庫の明細の年内か翌年かの答えの付け替え（D-204）。計数（stock_counts）は inventory_repository
 - system_repository: operation_logs, app_settings のCRUD
 
 **【制御構造】**

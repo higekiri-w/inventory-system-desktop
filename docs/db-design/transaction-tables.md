@@ -7,7 +7,7 @@
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2）との接続。
 
 - 在庫を動かす TX は、header / item・inventory_movements（`business_date` = header の日付〈`receiving_date`・`disposal_date`・`transfer_date`〉）を書き、同じ TX で触れた商品を求め直して写し（`products.stock_quantity` ほか）を書く。どれかの失敗で TX 全体を戻す。
-- header の日付は業務の日付 D で、計数に入っているかは ADR D3 の窓の判定表で決まる（数える前に保存したものは入っている、数えた日と同じ日付の記録を数えた後に保存すれば決まらない、など）。日付を計数の日付より前にした入力は、計数のある商品の在庫に足されない（数えた数に入っているとみなす。ADR の Consequences）。
+- header の日付は業務の日付 D で、計数に入っているかは ADR D3 の判定表で決まる。数える前に保存したものは入っている。数えた後に保存したものは、仕入れなら、もう数えてあるかの答えで決まる（D-204）。廃棄・振替なら日付で決まり、数えた日より前なら入っているとみなして在庫を動かさず、同じ日なら決まらない（ADR の Consequences）。
 - 冪等な要求の再送は新しい movement を作らない。
 
 ## 金額の丸めと、原価の 1/100 円
@@ -49,7 +49,6 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 | id | INTEGER | PK AUTOINCREMENT | 入庫記録ID |
 | supplier_id | INTEGER | FK → suppliers.id, NULLABLE | 取引先 |
 | receiving_date | TEXT | NOT NULL | 入庫日（品が店に届いた日。D-170） |
-| slip_date | TEXT | NULLABLE | 伝票の日付（`YYYY-MM-DD`。届いた日以前。NULL = 届いた日と同じ。D-178） |
 | wholesaler_id | INTEGER | FK → wholesalers.id, NULLABLE | 納品書の問屋（NULL = 決まらない。D-178） |
 | note | TEXT | NULLABLE | 備考 |
 | idempotency_key | TEXT | NOT NULL, 非空CHECK, UNIQUE INDEX | 再送を識別するキー |
@@ -65,12 +64,14 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 | product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
 | quantity | INTEGER | NOT NULL | 入庫数量（個 or cm） |
 | cost_price_centi | INTEGER | NOT NULL | 入庫時点の原価（1/100 円。単価変動に対応） |
+| next_year | INTEGER | NULLABLE, CHECK IN (0, 1) | 年内に払うか翌年に払うかの答え（1 = 翌年、0 = 年内、NULL = 聞いていない。D-204） |
+| asked_cutoff | TEXT | NULLABLE, CHECK（`next_year` と同時に NULL） | 答えを聞いた時の問屋の年内の境（`MM-DD`）。今の境と違えば、答えは使わない（D-204） |
 
 ### 設計意図
 - **ヘッダ＋明細に分けた理由**: 1回の入庫で複数商品を記録する（伝票1枚=ヘッダ1件、商品行=明細N件）。画面ラフの入庫リストがこの構造
 - **cost_price_centiを明細に持つ理由**: 入庫時点の原価を記録。商品マスタの原価は後から変わる可能性があるが、入庫時にいくらで仕入れたかは変わらない事実
 - `receiving_records.supplier_id` は取引先統合（SPEC-SUP-D4）で残す側の取引先へ付け替わり得る。統合は同一実体の重複解消であり、入庫日・明細・原価の事実は変更しない
-- **伝票の日付と問屋（D-178）**: 年末の評価で、請求が翌年になる仕入れを外すために持つ（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので header に持つ（`suppliers` は商品のメーカー/ブランドで、問屋とは別。[master-tables](master-tables.md) §3a）。どちらも任意で、`slip_date` は BIZ が形と暦と「届いた日より後でないこと」を検査する（[31](../function-design/31-biz-inventory-service.md)）。在庫の並びの鍵は届いた日のままで、`slip_date` は在庫を動かさない。保存の後に直す経路は持たない（直しは取消と入れ直し。D-163）
+- **問屋と、年内か翌年かの答え（D-178・D-204）**: 年末の評価で、請求が翌年になる仕入れを外すために持つ（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので、問屋は header に持つ（`suppliers` は商品のメーカー/ブランドで、問屋とは別。[master-tables](master-tables.md) §3a）。問屋を保存の後に直す経路は持たない（直しは取消と入れ直し。D-163）。答えは、終える前の一覧で明細ごとに替えられるので、明細に持つ（[35](../function-design/35-biz-stocktake-service.md) §20.4a）
 
 ### 入出庫記録追跡と取消の列（D-163）
 

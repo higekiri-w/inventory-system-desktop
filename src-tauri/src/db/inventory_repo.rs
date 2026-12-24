@@ -91,6 +91,8 @@ pub struct NewMovement {
     pub note: Option<String>,
     /// 並びの鍵の業務日（YYYY-MM-DD。形と暦の検査は書く側の BIZ。SPEC-STK-CNT-D1）
     pub business_date: String,
+    /// この分がもう入っている計数の ID。0 = どの計数にも入っていない。None = 日付で決める（仕入れのほか。D-204）
+    pub in_count_id: Option<i64>,
 }
 
 /// 計数の 1 行（21 `find_latest_stock_count`）
@@ -111,6 +113,8 @@ pub(crate) struct LedgerMovementRow {
     pub business_date: String,
     /// 初期在庫の印（`reference_type` が NULL で `movement_type` が `receiving`。商品の登録・一括 import が作る。ADR D9）
     pub initial_stock: bool,
+    /// `NewMovement` の同じ名の欄
+    pub in_count_id: Option<i64>,
 }
 
 /// 計数の保存（21 `insert_stock_count`。`stock_counts` へ 1 行。書換え・削除の関数は持たない）
@@ -138,8 +142,8 @@ pub fn insert_movement(conn: &DbConnection, movement: &NewMovement) -> Result<i6
         "INSERT INTO inventory_movements (
             product_code, movement_type, quantity, stock_after,
             reference_type, reference_id, note, is_voided, created_at,
-            business_date
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            business_date, in_count_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10)",
         rusqlite::params![
             movement.product_code,
             movement.movement_type.as_str(),
@@ -150,6 +154,7 @@ pub fn insert_movement(conn: &DbConnection, movement: &NewMovement) -> Result<i6
             movement.note,
             now,
             movement.business_date,
+            movement.in_count_id,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -236,7 +241,7 @@ pub(crate) fn list_ledger_movements_for_product(
     product_code: &str,
 ) -> Result<Vec<LedgerMovementRow>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, quantity, business_date, {INITIAL_STOCK_SQL}
+        "SELECT id, quantity, business_date, {INITIAL_STOCK_SQL}, in_count_id
          FROM inventory_movements WHERE product_code = ?1 AND is_voided = 0 ORDER BY id"
     ))?;
     let rows = stmt
@@ -246,6 +251,7 @@ pub(crate) fn list_ledger_movements_for_product(
                 quantity: row.get(1)?,
                 business_date: row.get(2)?,
                 initial_stock: row.get(3)?,
+                in_count_id: row.get(4)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -566,6 +572,7 @@ mod tests {
             reference_id: Some(1),
             note: Some("入庫テスト".to_string()),
             business_date: "2026-04-01".to_string(),
+            in_count_id: None,
         };
         let id = insert_movement(&conn, &movement).unwrap();
         assert!(id > 0, "挿入されたIDは正の整数");
@@ -600,6 +607,7 @@ mod tests {
             reference_id: None,
             note: Some("初期在庫投入".to_string()),
             business_date: "2026-04-01".to_string(),
+            in_count_id: None,
         };
         let id = insert_movement(&conn, &movement).unwrap();
         assert!(id > 0);
@@ -629,6 +637,7 @@ mod tests {
             reference_id: None,
             note: None,
             business_date: "2026-04-01".to_string(),
+            in_count_id: None,
         };
         let result = insert_movement(&conn, &movement);
         assert!(
@@ -648,6 +657,7 @@ mod tests {
             reference_id: None,
             note: None,
             business_date: date.to_string(),
+            in_count_id: None,
         }
     }
 

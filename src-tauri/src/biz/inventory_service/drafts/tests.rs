@@ -16,7 +16,6 @@ fn save(id: &str) -> DraftSave {
         revision: 0,
         input: DraftInput {
             receiving_date: "2026-12-12".into(),
-            slip_date: Some("2026-12-11".into()),
             wholesaler_id: None,
             supplier_id: None,
             note: "検品中".into(),
@@ -57,6 +56,8 @@ fn request() -> DraftCommit {
             existing: vec![],
             rows: vec!["赤".into(), "青".into()],
         }],
+        year_answer: None,
+        count_answers: vec![],
     }
 }
 fn count(conn: &DbConnection, name: &str) -> i64 {
@@ -255,9 +256,43 @@ fn test_draft_req201_equal_timestamps_across_pages_include_pending_once() {
 #[test]
 fn test_draft_req201_restart_before_and_after_commit() {
     let (dir, mut db) = setup_test_db();
-    save_receiving_draft(&mut db, save("A")).unwrap();
-    let mut req = request();
+    // 新しい 2 品と、届いた日の次の日に 5 と数えた品を、境のある問屋から
+    create_test_product(&db, "R", 2);
+    let count_id =
+        crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, "2026-12-13", 0);
+    let house = product_service::create_wholesaler(&db, "問屋 A", Some("12-01"))
+        .unwrap()
+        .id;
+    let mut form = save("A");
+    form.input.wholesaler_id = Some(house);
+    form.input.rows.extend(existing_save().input.rows);
+    save_receiving_draft(&mut db, form.clone()).unwrap();
+    let mut req = DraftCommit {
+        year_answer: Some(YearAnswer {
+            cutoff: "12-01".into(),
+            next_year: true,
+        }),
+        count_answers: vec![CountAnswer {
+            count_id,
+            included: true,
+        }],
+        ..request()
+    };
     batch::normalize_confirmations(&mut req.confirmations);
+    // 答えた後に店が境を直すと、前の答えは断られ、下書きは入力中のまま残る（D-204）
+    product_service::update_wholesaler(&db, house, "問屋 A", Some("11-30")).unwrap();
+    let before = receipt_state(&db);
+    assert!(matches!(
+        commit_receiving_draft(&mut db, req.clone()),
+        Err(BizError::ValidationFailedAt { field, .. }) if field == "receiving_questions"
+    ));
+    assert_eq!(receipt_state(&db), before);
+    let refused = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!(refused.state, "editing");
+    assert!(refused.pending.is_none());
+    // 答え直した要求で確定する
+    req.revision = refused.revision;
+    req.year_answer.as_mut().unwrap().cutoff = "11-30".into();
     assert!(reserve(&mut db, &req).unwrap().is_none());
     drop(db);
     let reopen = || init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
@@ -277,7 +312,7 @@ fn test_draft_req201_restart_before_and_after_commit() {
     assert_eq!(count(&db, "receiving_records"), 0);
     assert_eq!(
         serde_json::to_value(&d.input).unwrap(),
-        serde_json::to_value(&save("A").input).unwrap()
+        serde_json::to_value(&form.input).unwrap()
     );
     let result = commit_receiving_draft(&mut db, d.pending.unwrap()).unwrap();
     drop(db);
@@ -303,10 +338,31 @@ fn test_draft_req201_restart_before_and_after_commit() {
     let replay = commit_receiving_draft(&mut db, req.clone()).unwrap();
     assert!(replay.receipt.idempotent_replay);
     assert_eq!(replay.receipt.record_id, result.receipt.record_id);
-    assert_eq!(count(&db, "products"), 2);
-    assert_eq!(count(&db, "inventory_movements"), 2);
+    // 答えを替えた再送は断る
+    let mut other_year = req.clone();
+    other_year.year_answer.as_mut().unwrap().next_year = false;
+    let mut other_count = req.clone();
+    other_count.count_answers[0].included = false;
+    for other in [other_year, other_count] {
+        assert!(matches!(
+            commit_receiving_draft(&mut db, other),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+    }
+    assert_eq!(count(&db, "products"), 3);
+    assert_eq!(
+        count(&db, "inventory_movements WHERE reference_id IS NOT NULL"),
+        3
+    );
     assert_eq!(count(&db, "receiving_records"), 1);
-    assert_eq!(count(&db, "receiving_items"), 2);
+    assert_eq!(
+        count(
+            &db,
+            "receiving_items WHERE next_year = 1 AND asked_cutoff = '11-30'"
+        ),
+        3
+    );
+    assert_eq!(stock_of(&db, "R"), 5);
     for entry in &result.products.rows {
         assert_eq!(
             product_service::get_product(&db, &entry.product_code)
@@ -606,23 +662,33 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
 
 #[test]
 fn test_draft_req201_counts_follow_arrival_day_not_submission_day() {
-    for (date, expected_recheck) in [("2026-12-13", false), ("2026-12-12", true)] {
+    // 届いた日は 2026-12-12。数えた日がその日か後なら、もう数えてあるかの答えで決まる（D-204）
+    for (date, included, expected) in [
+        ("2026-12-13", Some(true), 5),
+        ("2026-12-13", Some(false), 8),
+        ("2026-12-12", Some(true), 5),
+        ("2026-12-12", Some(false), 8),
+        ("2026-12-11", None, 8),
+    ] {
         let (_dir, mut db) = setup_test_db();
         create_test_product(&db, "R", 2);
         save_receiving_draft(&mut db, existing_save()).unwrap();
-        crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, date, 0);
-        let result = commit_receiving_draft(&mut db, existing_request()).unwrap();
+        let count_id = crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, date, 0);
+        let answer = included.map(|included| CountAnswer { count_id, included });
+        let req = DraftCommit {
+            count_answers: answer.into_iter().collect(),
+            ..existing_request()
+        };
+        let result = commit_receiving_draft(&mut db, req.clone()).unwrap();
         assert_eq!(result.receipt.cost_diffs[0].received_cost_price_centi, 8333);
         let p = product_service::get_product(&db, "R").unwrap();
-        assert_eq!(p.stock_recheck, expected_recheck);
-        if !expected_recheck {
-            assert_eq!(p.product.stock_quantity, 5)
-        }
+        assert!(!p.stock_recheck);
+        assert_eq!(p.product.stock_quantity, expected, "{date} {included:?}");
         let qty: i64 = db
             .query_row("SELECT quantity FROM receiving_items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(qty, 3);
-        let replay = commit_receiving_draft(&mut db, existing_request()).unwrap();
+        let replay = commit_receiving_draft(&mut db, req).unwrap();
         assert!(replay.receipt.idempotent_replay);
         assert!(replay.receipt.cost_diffs.is_empty());
     }
@@ -634,7 +700,12 @@ fn test_draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
         let (_dir, mut db) = setup_test_db();
         create_test_product(&db, "R", 2);
         let a = existing_save();
-        let old = receipt(&a.input, &ProductBatchResult::default(), "receipt-1").unwrap();
+        let old = receipt(
+            &a.input,
+            &ProductBatchResult::default(),
+            &existing_request(),
+        )
+        .unwrap();
         save_receiving_draft(&mut db, a.clone()).unwrap();
         let mut changed_input = a;
         changed_input.input.note = "変更".into();

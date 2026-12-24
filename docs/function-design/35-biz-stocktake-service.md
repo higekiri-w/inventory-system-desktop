@@ -28,7 +28,7 @@
 
 終える前に見せる一覧（`preview_completion`）と、終えるときの評価（`complete_stocktake`）は、同じ関数 `evaluate` で求める。
 
-`complete_stocktake(conn, CompleteStocktakeRequest { stocktake_id, today, base_date, initial_stock_choices, next_year_choices, shown })` は、TX の中で基準日を検査し（形と暦〈`validate_business_date`〉、`today` より後、棚卸しの開始日の前年の 12/31 より前は `ValidationFailed`。開始日から求めるので年 2 回目の棚卸しも通る。D-167・owner TD-935。戻した棚卸しは、前と同じ日でなければ `ValidationFailed`）、次を検査し、1 つでも当たれば何も書かずに `StocktakeGuard`（[40](40-cmd-product.md) の code `completion_blocked`、商品ごとの target と `block_reason`）を返す。
+`complete_stocktake(conn, CompleteStocktakeRequest { stocktake_id, today, base_date, initial_stock_choices, shown })` は、TX の中で基準日を検査し（形と暦〈`validate_business_date`〉、`today` より後、棚卸しの開始日の前年の 12/31 より前は `ValidationFailed`。開始日から求めるので年 2 回目の棚卸しも通る。D-167・owner TD-935。戻した棚卸しは、前と同じ日でなければ `ValidationFailed`）、次を検査し、1 つでも当たれば何も書かずに `StocktakeGuard`（[40](40-cmd-product.md) の code `completion_blocked`、商品ごとの target と `block_reason`）を返す。
 
 | block_reason | 条件 |
 |---|---|
@@ -39,9 +39,9 @@
 - message: 「棚卸しを完了できません。数え直し・未計数のある商品があります」。UI は `block_reason` ごとに一覧を出す。
 - 「まだ」の商品を片付ける操作: 「数を入れる」は通常の計数の保存。「0 にする」は `zero_uncounted_items(conn, stocktake_id, product_codes, today)` で、選んだ商品のうち「まだ」のものだけに、値 0 の計数を 1 TX で保存する。頭で進行中の棚卸しかを見る（無い ID は `NotFound`、終えた棚卸しは `StocktakeNotInProgress`。商品の一覧が空でも同じ）。数えた商品が混ざっていても断らず、その商品の計数と在庫は変えない。同じ商品が 2 回あっても、足す計数は 1 つ。戻り値は今回 0 にした商品の結果だけなので、応答を失って同じ要求を送り直しても、数えた数は消えない。戻した棚卸しには「まだ」の商品が無いので、何も変えない。無い商品コードは `NotFound`。帳簿の数とみなす操作（force_fill）は持たない。
 - 基準日の時点の在庫（D-167。定義の正本は ADR SPEC-STK-CNT-D6）: 評価に使う計数 C（値 V、日付 T）について、V に「C に入っていない記録のうち日付が基準日以前のもの」を足し、「C に入っている記録のうち日付が基準日より後で T 以前のもの」を引く（入っている・入っていないは ADR D3 の判定〈`stock_ledger::judge`〉。日付は入出庫の業務日）。初期在庫は足しも引きもしないが、「基準日の後に届いた」（`initial_stock_choices` の false）を選んだ登録日が基準日より後の初期在庫は基準日より後の記録として扱う（計数のある品は V から引き、計数の無い品は足さない）。計数の無い商品は初期在庫と日付が基準日以前の記録の和。取消済みの記録は入力に無い。届く前に入れた入庫（C に入っていて日付が T より後）は動かさない。決まらない記録は、入っている・入っていないとして当てた最小と最大を範囲にする（値は入っていないとした値。`derive_stock` の写しと同じ扱い）。今の在庫と同じ関数 `stock_ledger::derive_ledger` に基準日を渡して求め、完了と完了の後の差の両方が呼ぶ。
-- 翌年の分（D-178。定義の正本は ADR SPEC-STK-CNT-D6 の「翌年の分」）: `next_year_breakdown(conn, base_date, in_year)` の 1 つの関数が、翌年の候補（取り消していない入庫の明細のうち、届いた日 ≤ 基準日、伝票の日付〈`slip_date`。NULL なら届いた日〉が入庫の問屋の年内の境〈`year_end_cutoff` を基準日の年の月日として読んだ日〉より後、その境 < 基準日）の全部、商品ごとの N(p)（候補のうち `in_year`〈店が「年内の仕入れ」と選んだ明細の id〉に無いものの数量の和。checked）、問屋の決まらない入庫（取り消していない `wholesaler_id` NULL の入庫で、届いた日が「基準日より前の境」のいちばん早い日の翌日から基準日まで。基準日より前の境が無ければ空）、境のある問屋の有無を求める。日付は `YYYY-MM-DD` の文字列の比べ。`evaluate` と完了の後の差が呼び、同じ規則をほかに書かない。評価数量は `max(基準日の時点の在庫 − N(p), 0)`（差は checked）。
-- 完了の確認との一致: 上の表の拒否が無いとき、同じ TX の `evaluate` の結果を、要求が運ぶ見せた一覧（`shown`。`preview_completion` の応答そのもの）と比べる。棚卸しの ID・基準日・合計・翌年の候補・0 で止まる品・問屋の決まらない入庫・境のある問屋の有無・変わった商品の一覧のどれか 1 つでも違えば、何も書かずに `StocktakeGuard`（[40](40-cmd-product.md) の code `confirmation_changed`、`targets` は空。message「確かめた内容が変わりました。一覧を読み直してから終えてください」）。`next_year_choices` の `receiving_item_id` の列が、今の候補の列と違うとき（欠け・余り・重複）も同じ（D-178）。だから、見せた後に廃棄や原価を直して額が変われば、一覧に出ない商品の直しでも、古い確認では終えられない。円に丸めた合計が変わらない直しは、終える額が見せた額と同じなので断らない。0 で止める品・問屋の決まらない入庫・境のある問屋が無いことは完了を止めない。
-- 通れば、評価する商品ごとに `stocktake_items` を 1 行書く: 評価に使った計数（`count_id`。棚卸しを始める前の計数のこともある。評価に使う計数が無い商品だけ NULL）、差異（下の「読取り」）、評価数量（ADR SPEC-STK-CNT-D6 の「評価額」）、原価、選択の後の N(p)（0 で止める前の数。候補の無い品は 0）、初期在庫の選択（当たらない商品は NULL）。[§20.5a](#205a-評価額の計算価格の基準数量と店の丸め) の関数（SPEC-STK-VAL-D1〜D6）で `total_cost` を求め、`next_year_choices` の `in_year = true` の明細を `stocktake_in_year_receivings` に書き、header に `base_date` と合計を書いて completed にする（全部 1 つの TX）。書いた明細は後で書き換えない。完了は在庫を動かさず、movement を作らない。数量と積和は checked 演算。
+- 翌年の分（D-178。定義の正本は ADR SPEC-STK-CNT-D6 の「翌年の分」）: `next_year_breakdown(conn, base_date)` の 1 つの関数が、翌年の候補（取り消していない入庫の明細のうち、届いた日が入庫の問屋の年内の境〈`year_end_cutoff` を基準日の年の月日として読んだ日〉より後で、基準日以前）の全部、商品ごとの N(p)（候補のうち答えが「翌年」の数量の和。checked）、問屋の決まらない入庫（取り消していない `wholesaler_id` NULL の入庫で、届いた日が「基準日より前の境」のいちばん早い日の翌日から基準日まで。基準日より前の境が無ければ空）、境のある問屋の有無を求める。答えは、明細の `asked_cutoff` が問屋の今の境と同じときだけ使い、違えば「答えの無いもの」（`next_year` が None）にする。候補に出るかどうかは、答えでは変わらない（D-204）。日付は `YYYY-MM-DD` の文字列の比べ。`evaluate` と完了の後の差が呼び、同じ規則をほかに書かない。評価数量は `max(基準日の時点の在庫 − N(p), 0)`（差は checked）。答えの無い候補が 1 つでもあれば `evaluate` は合計を None にし、完了は下の `confirmation_changed` で断る。
+- 完了の確認との一致: 上の表の拒否が無いとき、同じ TX の `evaluate` の結果を、要求が運ぶ見せた一覧（`shown`。`preview_completion` の応答そのもの）と比べる。棚卸しの ID・基準日・合計・翌年の候補・0 で止まる品・問屋の決まらない入庫・境のある問屋の有無・変わった商品の一覧のどれか 1 つでも違えば、何も書かずに `StocktakeGuard`（[40](40-cmd-product.md) の code `confirmation_changed`、`targets` は空。message「確かめた内容が変わりました。一覧を読み直してから終えてください」）。候補は答えも運ぶので、見せた後に答えか境が替わっても同じ。見せた一覧の合計が None のときも終えない（D-204）。だから、見せた後に廃棄や原価を直して額が変われば、一覧に出ない商品の直しでも、古い確認では終えられない。円に丸めた合計が変わらない直しは、終える額が見せた額と同じなので断らない。0 で止める品・問屋の決まらない入庫・境のある問屋が無いことは完了を止めない。
+- 通れば、評価する商品ごとに `stocktake_items` を 1 行書く: 評価に使った計数（`count_id`。棚卸しを始める前の計数のこともある。評価に使う計数が無い商品だけ NULL）、差異（下の「読取り」）、評価数量（ADR SPEC-STK-CNT-D6 の「評価額」）、原価、N(p)（0 で止める前の数。候補の無い品は 0）、初期在庫の選択（当たらない商品は NULL）。[§20.5a](#205a-評価額の計算価格の基準数量と店の丸め) の関数（SPEC-STK-VAL-D1〜D6）で `total_cost` を求め、header に `base_date` と合計を書いて completed にする（全部 1 つの TX）。書いた明細は後で書き換えない。完了は在庫を動かさず、movement を作らない。数量と積和は checked 演算。
 
 **戻した棚卸しの評価（TD-1758・1766・1768）。** 土台は前の明細で、違う商品だけを選ぶ。
 
@@ -64,7 +64,7 @@
 - 価格の履歴から拾わず、値を比べる。どの道で原価が変わっても出て、変えて元に戻した商品は出ない。
 - 選びは要求の `shown.changes` が運ぶ。`preview_completion` では引数 `choices` で受け、載っていない商品は初めの選びになる。
 
-**完了の後の差。** 完了した評価額と明細は、後から入った記録で変えない（非遡及）。差は示す（ADR SPEC-STK-CNT-D6、owner の決定 TD-296）。`get_stocktake_record` が、明細ごとに、評価に使った計数（`count_id`）を土台にして、今の入出庫から基準日の時点の在庫を求め直す（初期在庫は明細の選択を当てる）。完了の後に保存した計数は使わない（次の観測で、基準日の時点の数を置き換えない）。求めた数と範囲の両端のそれぞれから、`next_year_breakdown` を保存した「年内の仕入れ」の明細で求め直した N(p) を引いて 0 で止め、`valuation_quantity` と比べる。円の差は、2 つの数を明細の原価でそれぞれ §20.5a の関数で評価し、丸めた後の総額を引いた値。範囲がある明細は、確定の差と分けて「要再確認」とし、範囲の両端の差を示し、確定の差の合計に入れない。返す `stock_at_base_date`・`_low`・`_high` は、翌年の分を引いて 0 で止めた後の数。完了の後に問屋の境を変えると、今の境で差が出る（[65](65-inventory-record-traceability.md)）。読取りで求め、保存しない。
+**完了の後の差。** 完了した評価額と明細は、後から入った記録で変えない（非遡及）。差は示す（ADR SPEC-STK-CNT-D6、owner の決定 TD-296）。`get_stocktake_record` が、明細ごとに、評価に使った計数（`count_id`）を土台にして、今の入出庫から基準日の時点の在庫を求め直す（初期在庫は明細の選択を当てる）。完了の後に保存した計数は使わない（次の観測で、基準日の時点の数を置き換えない）。求めた数と範囲の両端のそれぞれから、`next_year_breakdown` で求め直した N(p) を引いて 0 で止め、`valuation_quantity` と比べる。答えの無い候補がある明細は、範囲の下の端からその数量も引き、「範囲がある明細」として扱う（D-204）。円の差は、2 つの数を明細の原価でそれぞれ §20.5a の関数で評価し、丸めた後の総額を引いた値。範囲がある明細は、確定の差と分けて「要再確認」とし、範囲の両端の差を示し、確定の差の合計に入れない。返す `stock_at_base_date`・`_low`・`_high` は、翌年の分を引いて 0 で止めた後の数。完了の後に答えか問屋の境を替えると、今の答えと境で差が出る（[65](65-inventory-record-traceability.md)）。読取りで求め、保存しない。
 
 #### 読取り
 
@@ -81,7 +81,7 @@ pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTar
 
 #### 操作ログ
 
-開始・戻す・やめる・完了は、COMMIT の後（TX の外）に 1 行ずつ書き、書けなければ警告だけにする。計数の保存と「0 にする」は操作ログを書かない（今の数の入力と同じ。計数は `stock_counts` に残る）。
+開始・戻す・やめる・完了は、COMMIT の後（TX の外）に 1 行ずつ書き、書けなければ警告だけにする。計数の保存と「0 にする」は操作ログを書かない（今の数の入力と同じ。計数は `stock_counts` に残る）。仕入れの明細の答えの付け替え（§20.4a の `set_receiving_item_year`）も書かない。
 
 | operation_type | summary | detail_json の key |
 |---|---|---|
@@ -113,8 +113,8 @@ src-tauri/src/
 wire に出る型の field は [42](42-cmd-sales-stocktake.md) の D-118 の節が正。ここでは BIZ の型の役割だけを書く。
 
 - `SaveStockCountRequest`・`StockCountSaveResult`: 計数の保存（本書冒頭の「計数の保存」）
-- `CompleteStocktakeRequest`: stocktake_id、today（CMD が渡す PC の今日）、base_date（基準日。D-167）、initial_stock_choices: HashMap\<String, bool\>（商品コード → true = 評価に入れる、false = 外す。TD-934）、next_year_choices: Vec\<NextYearChoice\>（見せた翌年の候補の全部。`receiving_item_id` と `in_year`〈true = 年内の仕入れ〉。D-178）、shown: CompletionPreview（見せた一覧そのもの）
-- `CompletionPreview`・`StocktakeChange`・`StocktakeBasis`・`StocktakeChangeChoice`・`NextYearCandidate`・`NextYearClampedItem`・`NextYearUnassignedReceiving`・`NextYearUnassignedItem`・`NextYearChoice`: §20.4a
+- `CompleteStocktakeRequest`: stocktake_id、today（CMD が渡す PC の今日）、base_date（基準日。D-167）、initial_stock_choices: HashMap\<String, bool\>（商品コード → true = 評価に入れる、false = 外す。TD-934）、shown: CompletionPreview（見せた一覧そのもの）
+- `CompletionPreview`・`StocktakeChange`・`StocktakeBasis`・`StocktakeChangeChoice`・`NextYearCandidate`・`NextYearClampedItem`・`NextYearUnassignedReceiving`・`NextYearUnassignedItem`: §20.4a
 - `StocktakeResult`: total_cost: i64（§20.5a）、total_items: usize（明細の数）、integrity_result: Option\<IntegrityResult\>（D-2: 完了後の整合性チェック結果。失敗時は None）。在庫を動かさないので補正の一覧は持たない
 - `StocktakeRecordDetail`・`StocktakeRecordDetailItem`・`AfterCompletionDiff`・`AfterCompletionDiffItem`: §20.6a
 
@@ -161,9 +161,9 @@ fn cancel_stocktake(conn: &mut DbConnection, stocktake_id: i64) -> Result<(), Bi
 
 ---
 
-### 20.4a preview_completion（終える前の一覧）
+### 20.4a preview_completion・set_receiving_item_year（終える前の一覧）
 
-**関数要求**: 終える前に見せる一覧を返す: 今の選びで終えたときの合計、翌年として外す明細・0 で止まる品・問屋の決まらない入庫・境のある問屋の有無（D-178）、戻した棚卸しで変わった商品。読取りだけで何も書かない。完了を止める理由（本書冒頭の「完了」の表）があっても返す（そのとき合計は None）
+**関数要求**: 終える前に見せる一覧を返す: 今の選びで終えたときの合計、翌年の候補と答え・0 で止まる品・問屋の決まらない入庫・境のある問屋の有無（D-178）、戻した棚卸しで変わった商品。読取りだけで何も書かない。完了を止める理由（本書冒頭の「完了」の表）か、答えの無い候補があっても返す（そのとき合計は None）。候補の答えは `set_receiving_item_year` で替える
 
 **シグネチャ**:
 ```
@@ -172,34 +172,39 @@ fn preview_completion(
     stocktake_id: i64,
     base_date: &str,
     initial_stock_choices: &HashMap<String, bool>,
-    in_year_receiving_item_ids: &[i64],
     choices: &[StocktakeChangeChoice],
     today: &str,
 ) -> Result<CompletionPreview, BizError>
+fn set_receiving_item_year(
+    conn: &DbConnection,
+    receiving_item_id: i64,
+    answer: &YearAnswer, // 31 §12.3。cutoff は一覧の year_end_cutoff
+) -> Result<(), BizError>
 ```
 
 **型**（wire に出る。BIZ-06 所有）:
-- `CompletionPreview`: stocktake_id、base_date、total_cost: Option\<i64\>、candidates: Vec\<NextYearCandidate\>（選択に依らず候補の全部。届いた日・明細 id の順）、clamped: Vec\<NextYearClampedItem\>（その選択で 0 で止まる品。商品コードの順）、unassigned: Vec\<NextYearUnassignedReceiving\>（届いた日・入庫 id の順）、cutoff_exists: bool、changes: Vec\<StocktakeChange\>（商品コードの順。始めた棚卸しでは空）
+- `CompletionPreview`: stocktake_id、base_date、total_cost: Option\<i64\>、candidates: Vec\<NextYearCandidate\>（答えに依らず候補の全部。届いた日・明細 id の順）、clamped: Vec\<NextYearClampedItem\>（0 で止まる品。商品コードの順）、unassigned: Vec\<NextYearUnassignedReceiving\>（届いた日・入庫 id の順）、cutoff_exists: bool、changes: Vec\<StocktakeChange\>（商品コードの順。始めた棚卸しでは空）
 - `StocktakeChange`: product_code、product_name、stock_unit、previous: Option\<StocktakeBasis\>（None = 終えた後に登録した）、current: StocktakeBasis、use_current_count（後から登録した商品では「入れる」）、use_current_cost、yen: Option\<i64\>（今の選びでの評価額。入れないか範囲があれば None）
 - `StocktakeBasis`: count_id・count_value・count_business_date（計数が無ければ None）、quantity（翌年の分を引いた評価する数）、quantity_low・quantity_high（範囲が無ければ None）、cost_price_centi、yen（範囲があれば None）
 - `StocktakeChangeChoice`（要求）: product_code、use_current_count、use_current_cost
-- `NextYearCandidate`: receiving_item_id、receiving_record_id、wholesaler_name、slip_date（NULL を届いた日で埋めた後の伝票の日付）、receiving_date、product_code、product_name、quantity（保存値。個・cm）、stock_unit
-- `NextYearClampedItem`: product_code、product_name、stock_unit、stock_at_base_date（その `initial_stock_choices` での基準日の時点の在庫）、next_year_quantity（その選択での N(p)）
+- `NextYearCandidate`: receiving_item_id、receiving_record_id、wholesaler_name、year_end_cutoff（問屋の今の境。`MM-DD`）、next_year: Option\<bool\>（今の境への答え。無ければ None）、receiving_date、product_code、product_name、quantity（保存値。個・cm）、stock_unit
+- `NextYearClampedItem`: product_code、product_name、stock_unit、stock_at_base_date（その `initial_stock_choices` での基準日の時点の在庫）、next_year_quantity（N(p)）
 - `NextYearUnassignedReceiving`: receiving_record_id、receiving_date、items: Vec\<NextYearUnassignedItem\>（明細ごとの product_code・product_name・quantity〈保存値〉・stock_unit。1 枚に個数の品と長さの品が混ざっても明細ごとに単位を持つ）
-- `NextYearChoice`（完了の要求）: receiving_item_id、in_year
 
 **処理ステップ**:
 
 1. 棚卸しの存在と状態（None → `NotFound`、完了済み → `StocktakeNotInProgress`）。`base_date` を完了と同じ `validate_base_date` で検査する（外れれば `ValidationFailed`）
 2. `evaluate` を呼び、一覧だけを返す
 
-選びを変えると合計・0 で止まる品・変わった商品の額が変わるので、UI は窓を開くたびと選択を変えるたびに呼び直し、同じ計算を持たない（73 UI-10-D4）。
+`set_receiving_item_year` は、明細の `next_year` と `asked_cutoff` を 1 つの UPDATE で書く。明細が無い・仕入れが取り消してある・`cutoff` が問屋の今の境と違うときは、何も書かずに `ValidationFailed`「仕入れが取り消されたか、問屋の締めの日が変わりました。一覧を開き直してください」。棚卸しが進行中かどうかは見ない（終えた後に替えると、記録の詳細に差が出る）。
+
+選びや答えを変えると合計・0 で止まる品・変わった商品の額が変わるので、UI は窓を開くたびと、選びか答えを変えるたびに呼び直し、同じ計算を持たない（73 UI-10-D4）。
 
 ---
 
 ### 20.5 complete_stocktake
 
-**関数要求**: 棚卸しを完了する。基準日を検査し、完了を拒む理由（本書冒頭の「完了」の表）を全部調べてから拒み、通れば、見せた一覧が今と同じかを確かめてから（違えば `confirmation_changed` で拒む）、明細・総額・基準日・「年内の仕入れ」の明細を固定する。在庫を動かさず、movement を作らない
+**関数要求**: 棚卸しを完了する。基準日を検査し、完了を拒む理由（本書冒頭の「完了」の表）を全部調べてから拒み、通れば、見せた一覧が今と同じかを確かめてから（違えば `confirmation_changed` で拒む）、明細・総額・基準日を固定する。在庫を動かさず、movement を作らない
 
 **シグネチャ**:
 ```
@@ -213,8 +218,8 @@ fn complete_stocktake(
 
 1. TX 開始。棚卸しの存在確認と状態チェック（None → `NotFound`、完了済み → `StocktakeNotInProgress`）。基準日の検査（本書冒頭の「完了」。外れれば `ValidationFailed`）
 2. `evaluate` で、評価する商品ごとの明細・拒む理由・見せる一覧を求める。拒む理由が 1 つでもあれば何も書かずに `BizError::StocktakeGuard`（code `completion_blocked`、target ごとの `block_reason`）
-3. 一覧を `shown` と、翌年の候補の id の列を `next_year_choices` と比べる。違えば何も書かずに `BizError::StocktakeGuard`（code `confirmation_changed`）
-4. `insert_stocktake_item` で明細を、`insert_stocktake_in_year_receiving` で「年内の仕入れ」の明細を書く
+3. 一覧を `shown` と比べる。違うか、答えの無い候補があって合計が出なければ、何も書かずに `BizError::StocktakeGuard`（code `confirmation_changed`）
+4. `insert_stocktake_item` で明細を書く
 5. `stocktake_repo::complete_stocktake` で header に合計・基準日・完了の時刻を書いて COMMIT
 6. TX 外で操作ログ（本書冒頭の「操作ログ」）と整合性チェック（D-2 統合。失敗しても完了を戻さず integrity_result = None）
 7. StocktakeResult { total_cost, total_items, integrity_result } を返す

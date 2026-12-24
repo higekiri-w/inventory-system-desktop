@@ -264,7 +264,7 @@ fn seed_reset_req205_clears_stock_counts() {
         rusqlite::params![stocktake_id, product_code, count_id],
     )
     .unwrap();
-    // 問屋つきの入庫と年内の仕入れの選択のある DB でも reset が通る（D-178。子の表を両親の表より先に消す）
+    // 問屋つきの入庫のある DB でも reset が通る（D-178。子の表を両親の表より先に消す）
     conn.execute_batch(&format!(
         "INSERT INTO wholesalers (name, year_end_cutoff, created_at)
              VALUES ('問屋 A', '12-20', '2026-10-01T00:00:00');
@@ -272,18 +272,12 @@ fn seed_reset_req205_clears_stock_counts() {
                  request_fingerprint, created_at)
              VALUES ('2026-10-01', last_insert_rowid(), 'seed-reset', 'seed-reset', '2026-10-01T09:00:00');
          INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
-             VALUES (last_insert_rowid(), '{product_code}', 1, 100);
-         INSERT INTO stocktake_in_year_receivings (stocktake_id, receiving_item_id)
-             VALUES ({stocktake_id}, last_insert_rowid());"
+             VALUES (last_insert_rowid(), '{product_code}', 1, 100);"
     ))
     .unwrap();
 
     run_seed(&mut conn, true).expect("--reset の run_seed 失敗");
-    for table in [
-        "stock_counts",
-        "stocktake_in_year_receivings",
-        "wholesalers",
-    ] {
+    for table in ["stock_counts", "wholesalers"] {
         let rows: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                 row.get(0)

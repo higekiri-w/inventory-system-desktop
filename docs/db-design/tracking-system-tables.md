@@ -11,6 +11,7 @@
 | 保存先 | 列 | 制約と意味 |
 |---|---|---|
 | inventory_movements | business_date TEXT | NOT NULL、YYYY-MM-DD（CHECK: 長さ 10 で `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` に合う。窓の判定は日付を文字列の大小で比べるので、`2026-4-7` のような形を DB に入れない。実在する日付かを含む形と暦の検査は、書く側の [31](../function-design/31-biz-inventory-service.md) の「業務日の形と暦の検査」の 1 か所）。入出庫は header の日付（`receiving_date`・`disposal_date`・`transfer_date`）、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）は登録日。業務記録の取消は movement を足さず、元の movement を `is_voided=1` にする（D-163、65 §65.6.2）ので、取消は日付を持つ行を作らない |
+| inventory_movements | in_count_id INTEGER | NULLABLE、CHECK(>= 0)。仕入れの、もう数えてあるかの答え（D-204）。計数の ID = その計数に入っている、0 = 保存の時にあったどの計数にも入っていない、NULL = 業務日で決める（仕入れのほか）。どの計数も指さない 0 を入れるので、外部キーにしない |
 | stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT | 全部 NOT NULL。append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとにいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。計数の種類と、棚卸しへの参照は持たない（D-203） |
 
 - 記録が計数に入っているかは ADR D3 の窓の判定表で決める。履歴に並べる順（[44](../function-design/44-cmd-inventory.md) §23.8）は使わない。
@@ -28,7 +29,7 @@
 - 始めるときに書くのは `stocktakes` の 1 行だけ。商品ごとの行（`stocktake_items`）は、終えるときに 1 度だけ書く。「数えた」は、商品のいちばん新しい計数の id が `start_count_id` より大きいことで決まる（[35](../function-design/35-biz-stocktake-service.md) の「開始・やめる・戻す」）。
 - 完了の TX で、評価に使った計数・差異・評価数量・原価・初期在庫の選択・翌年の分と、`total_cost`・`base_date` を書き、後から書き換えない（評価数量は ADR SPEC-STK-CNT-D6 の「評価額」のとおり、基準日の時点の在庫から翌年の分を引いて 0 で止めた数）。完了の後の比較は、明細の `count_id` の計数を土台に、今の記録から求める（保存しない。[35](../function-design/35-biz-stocktake-service.md) の「完了」、owner の決定 TD-296）。
 - 終えた棚卸しを戻すときは、終えた行を変えず、`replaces_id` でそれを指す新しい行を始める。やめるときは、進行中の行だけを消す。
-- 翌年の分（D-178）: `stocktake_items.next_year_quantity` は選択の後の翌年の分 N(p)（0 で止める前の数。候補の無い品は 0）。店が確認の窓で「年内の仕入れ」と選んだ入庫の明細は、`stocktake_in_year_receivings` で棚卸しに結ぶ（完了の後の比較は、この表の明細を翌年の候補から除く）。
+- 翌年の分（D-178）: `stocktake_items.next_year_quantity` は翌年の分 N(p)（0 で止める前の数。候補の無い品は 0）。年内か翌年かの答えは、棚卸しでなく入庫の明細が持つ（[transaction](transaction-tables.md) の `receiving_items`。D-204）。
 - 自動の 0 の入力（auto_filled・force_fill）を持たない。完了の時点で廃番かつ在庫 0 の商品は、未計数でも完了を止めない（計数の記録を作らない）。
 
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
@@ -54,6 +55,8 @@
 | note | TEXT | NULLABLE | 備考 |
 | is_voided | BOOLEAN | NOT NULL, DEFAULT 0 | 論理無効化フラグ。記録の取消で1 |
 | created_at | TEXT | NOT NULL | 作成日時（YYYY-MM-DDTHH:MM:SS） |
+
+`business_date` と `in_count_id` は、上の「並びの鍵と計数」の表にある。
 
 ### movement_typeの値
 
@@ -131,15 +134,6 @@
 | valuation_cost_price_centi | INTEGER | NOT NULL | 評価原価（1/100 円、価格の基準数量あたり。[master-tables](master-tables.md) products の価格の基準数量） |
 | initial_stock_included | INTEGER | NULLABLE, CHECK IN (0, 1) | 登録日が基準日より後の初期在庫の選択（1 = 評価に入れる、0 = 外す、NULL = 当たらない商品。D-167・TD-934） |
 | next_year_quantity | INTEGER | NOT NULL | 翌年の分（評価数量から引いた、請求が翌年になる仕入れの数量。0 で止める前の数。候補の無い品は 0。D-178） |
-
-### stocktake_in_year_receivings カラム定義（D-178）
-
-店が完了の確認の窓で「年内の仕入れ（評価に入れる）」と選んだ入庫の明細。完了の TX で書き、後から変えない。
-
-| カラム名 | 型 | 制約 | 説明 |
-|---------|---|----|------|
-| stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL, PK の一部 | 棚卸し |
-| receiving_item_id | INTEGER | FK → receiving_items.id, NOT NULL, PK の一部 | 年内の仕入れと選んだ入庫の明細 |
 
 ### 設計意図
 - **明細を終えるときに書く理由**（D-203）: 始めるときに作ると、棚卸し中の登録や廃番のたびに合わせ直すことになる。対象は、終えるまでは商品の表そのものにする。

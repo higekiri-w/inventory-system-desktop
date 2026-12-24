@@ -110,8 +110,9 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 - product_code, quantity（プラス=増加/マイナス=減少）, movement_type, reference_type, reference_id
 
 入庫固有の入力:
-- receiving_record: supplier_id, receiving_date, note
+- receiving_record: supplier_id, receiving_date, wholesaler_id, note
 - receiving_items[]: product_code, quantity, cost_price_centi
+- 2 つの答え（D-204）: year_answer（年内に払うか翌年に払うか）, count_answers[]（もう数えてあるか。商品ごと）
 
 廃棄固有の入力:
 - disposal_record: disposal_date
@@ -120,25 +121,24 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 出力データ:
 - 処理結果: 成功/失敗、変動後の在庫数、在庫マイナス警告の有無
 
-内部で扱うテーブル: products, inventory_movements, receiving_records/items, disposal_records/items, transfer_records/items, operation_logs
+内部で扱うテーブル: products, inventory_movements, receiving_records/items, disposal_records/items, transfer_records/items, operation_logs, stock_counts・wholesalers（読取り）
 
 **【処理構造】**
 
 **共通在庫変動処理（全ての入出庫から呼ばれる内部関数）:**
 1. product_codeでproductsを取得（無ければ NotFound）
-2. inventory_movementsに業務日付きでINSERT（movement_type, quantity, reference_type, reference_id, business_date。stock_after は仮に今の写しの値）
+2. inventory_movementsに業務日付きでINSERT（movement_type, quantity, reference_type, reference_id, business_date、仕入れは in_count_id も。stock_after は仮に今の写しの値）
 3. その商品の写しを記録から求め直して書く（BIZ-02 の recompute_stock。在庫の上限の外は書く前に TX 全体を戻す）
 4. 2 の movement の stock_after を、求め直した写しの値に更新する
 5. stock_after < 0 の場合 → 在庫マイナス警告フラグをセット（処理は止めない）
 
 **入庫記録の処理手順:**
-1. 入力バリデーション（supplier_idがsuppliersに存在、各itemのproduct_codeが存在、quantity > 0）
-2. トランザクション内で実行
-   - receiving_recordsにINSERT → record_idを取得
-   - 各receiving_itemについて:
-     - receiving_itemsにINSERT
-     - 共通在庫変動処理を呼び出し（quantity=+入庫数, movement_type='receiving', reference_type='receiving_record', reference_id=record_id）
-   - operation_logsに記録（operation_type='receiving_create'）
+
+正本は [31 §12.3](../function-design/31-biz-inventory-service.md)。要点:
+
+- 在庫に入れる前に、年内に払うか翌年に払うか（仕入れに 1 回）と、もう数えてあるか（商品ごと）を聞く。聞く条件は `receiving_questions` が決める
+- 書くトランザクションの中で聞くことを求め直し、答えと過不足なく一致しなければ、何も書かずに断る
+- ヘッダ・明細（年内か翌年かの答えつき）・共通在庫変動処理（もう数えてあるかの答えを `in_count_id` に渡す）・操作ログを一緒に確定する
 
 **廃棄・破損記録の処理手順:**
 1. 入力バリデーション（quantity > 0, cost_price_centi >= 0, reason非空）
@@ -168,13 +168,14 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 入力データ:
 - 棚卸し開始: なし。やめる・戻す: stocktake_id
 - 計数の保存: product_code, count_value, business_date（今日だけ）
-- 終える前の一覧と完了: stocktake_id, base_date, 初期在庫・翌年の仕入れ・変わった商品の選び。完了は、見せた一覧も運ぶ
+- 終える前の一覧と完了: stocktake_id, base_date, 初期在庫と変わった商品の選び。完了は、見せた一覧も運ぶ
+- 年内か翌年かの答えを替える: receiving_item_id, 答え（D-204）
 
 出力データ:
-- 終える前の一覧: 終えたときの合計、翌年の仕入れの候補、戻した棚卸しで変わった商品
+- 終える前の一覧: 終えたときの合計、翌年の仕入れの候補と今の答え、戻した棚卸しで変わった商品
 - 完了: total_cost（仕入原価総額）、total_items、integrity_result。検査に当たれば明細ごとの拒否の理由（`recheck`・`uncounted`・`initial_stock_after_base_date`）
 
-内部で扱うテーブル: stocktakes, stocktake_items, stocktake_in_year_receivings, stock_counts, products, inventory_movements（読取り）, operation_logs
+内部で扱うテーブル: stocktakes, stocktake_items, stock_counts, products, inventory_movements（読取り）, receiving_records（読取り）, receiving_items（年内か翌年かの答えだけを書く）, wholesalers（読取り）, operation_logs
 
 **【処理構造】**
 
@@ -184,7 +185,8 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 - 戻すと、終えた棚卸しを差し替える新しい棚卸しが始まる。前の額と明細は変わらない
 - 計数は `stock_counts` に足し（消さない・書き換えない）、在庫の写しを記録から求め直す（`recompute_stock`）
 - 完了は未計数・要再確認・基準日より後の初期在庫の選択漏れを検査し、通れば商品ごとの明細（使った計数・差異・評価の原価と数量）を書いて total_cost を求める（[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め)）。在庫を動かす movement は作らない
-- 棚卸し中も入出庫は止めない（計数に入るかは記録の日付と保存の順で決まる。ADR SPEC-STK-CNT-D3）
+- 年内か翌年かの答えは仕入れの明細が持ち、終える前の一覧で明細ごとに替える。答えの無い候補があれば合計を出さず、終えられない（[35 §20.4a](../function-design/35-biz-stocktake-service.md)）
+- 棚卸し中も入出庫は止めない（計数に入るかは、保存の順と、廃棄・振替は日付、仕入れはもう数えてあるかの答えで決まる。ADR SPEC-STK-CNT-D3）
 
 ---
 

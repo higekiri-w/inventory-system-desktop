@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 26;
+pub(crate) const BASE_VERSION: i64 = 27;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -71,7 +71,6 @@ CREATE TABLE receiving_records (
     created_at TEXT NOT NULL,
     canceled_at TEXT,
     cancel_reason TEXT CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL) AND (cancel_reason IS NULL OR length(trim(cancel_reason)) > 0)),
-    slip_date TEXT,
     wholesaler_id INTEGER REFERENCES wholesalers(id)
 );
 
@@ -80,7 +79,9 @@ CREATE TABLE receiving_items (
     receiving_record_id INTEGER NOT NULL REFERENCES receiving_records(id),
     product_code TEXT NOT NULL REFERENCES products(product_code),
     quantity INTEGER NOT NULL,
-    cost_price_centi INTEGER NOT NULL
+    cost_price_centi INTEGER NOT NULL,
+    next_year INTEGER CHECK (next_year IN (0, 1)),
+    asked_cutoff TEXT CHECK ((asked_cutoff IS NULL) = (next_year IS NULL))
 );
 
 CREATE TABLE receiving_drafts (
@@ -149,7 +150,8 @@ CREATE TABLE inventory_movements (
     note TEXT,
     is_voided BOOLEAN NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
+    business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    in_count_id INTEGER CHECK (in_count_id >= 0)
 );
 
 CREATE TABLE stock_counts (
@@ -182,12 +184,6 @@ CREATE TABLE stocktake_items (
     initial_stock_included INTEGER CHECK (initial_stock_included IN (0, 1)),
     next_year_quantity INTEGER NOT NULL,
     PRIMARY KEY (stocktake_id, product_code)
-);
-
-CREATE TABLE stocktake_in_year_receivings (
-    stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id),
-    receiving_item_id INTEGER NOT NULL REFERENCES receiving_items(id),
-    PRIMARY KEY (stocktake_id, receiving_item_id)
 );
 
 CREATE TABLE instore_code_sequence (

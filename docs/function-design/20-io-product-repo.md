@@ -618,20 +618,19 @@ fn find_last_completed_stocktake(conn: &DbConnection, before: Option<i64>) -> Re
 1. `status = 'completed'` で、`before` があれば id がそれより小さいもののうち、id のいちばん大きい 1 件。進行中は 1 つだけなので、始めた順が終えた順で、差し替えた方が差し替えられた方より後になる
 2. 結果なし → Ok(None)。完了の処理が completed_at と total_cost を同じ UPDATE で書くので、完了した行の 2 つの列は空にならない
 
-#### 翌年の分の読み書き（D-178、`pub(crate)`）
+#### 翌年の分の読み書き（D-178・D-204、`pub(crate)`）
 
 ```
 pub(crate) fn list_next_year_candidate_rows(conn: &DbConnection) -> Result<Vec<NextYearCandidateRow>, DbError>
 pub(crate) fn list_wholesaler_cutoffs(conn: &DbConnection) -> Result<Vec<String>, DbError>
 pub(crate) fn list_unassigned_receiving_items(conn: &DbConnection, after: &str, base_date: &str) -> Result<Vec<UnassignedReceivingItemRow>, DbError>
-pub(crate) fn insert_stocktake_in_year_receiving(conn: &DbConnection, stocktake_id: i64, receiving_item_id: i64) -> Result<(), DbError>
-pub(crate) fn list_stocktake_in_year_receiving_ids(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<i64>, DbError>
+pub(crate) fn update_receiving_item_year(conn: &DbConnection, receiving_item_id: i64, cutoff: &str, next_year: bool) -> Result<bool, DbError>
 ```
 
-- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`slip_date`・`receiving_date`・商品コード・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（届いた日 ≤ 基準日、伝票の日付 > 境、境 < 基準日）は SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
+- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`asked_cutoff`・`next_year`・`receiving_date`・商品コード・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（境 < 届いた日 ≤ 基準日）と、今の境への答えかどうかは SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
 - `list_wholesaler_cutoffs`: 境のある問屋の `year_end_cutoff`（境のある問屋の有無と、問屋の決まらない入庫の範囲の始まりを BIZ が求める）
 - `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
-- `insert_stocktake_in_year_receiving`・`list_stocktake_in_year_receiving_ids`: 完了の TX の書込みと、完了の後の比較の読み（[tracking](../db-design/tracking-system-tables.md) の `stocktake_in_year_receivings`）
+- `update_receiving_item_year`: 明細の `next_year` と `asked_cutoff` を書く。明細が無い・入庫が取り消してある・`cutoff` が問屋の今の境でないときは、書かずに false
 
 #### 要再確認の一覧の読取り（`pub(crate)`）
 
