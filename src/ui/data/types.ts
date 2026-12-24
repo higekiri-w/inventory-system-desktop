@@ -76,8 +76,8 @@ export interface Line {
   settled: boolean;
   oldCost: number | null;
   priceChoice: string | null;
-  /** 「選び直す」で戻す売価 */
-  priceBack?: number | null;
+  /** 仕入れで打った売価と、打つ前の売価。値札を替えたか、選び直すと忘れる */
+  typed?: [now: number | null, back: number | null];
   tagged: boolean;
   log: [number, number] | null;
   /** もう数えた分か。聞いた数と計数、答え */

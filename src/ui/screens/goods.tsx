@@ -9,7 +9,7 @@ import {
 } from "react";
 import { paint } from "../box";
 import type { Win } from "../confirm";
-import { reg, sentText } from "../data/config";
+import { reg } from "../data/config";
 import {
   all,
   deptName,
@@ -24,7 +24,7 @@ import {
   serName,
   unmove,
 } from "../data/goods";
-import { flush, onceDue, settleClash, unsent } from "../data/price";
+import { allReach, flush, onceDue, sentText, settleClash, unsent } from "../data/price";
 import { houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
@@ -1144,7 +1144,7 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
   },
   tagged: (i) => {
     saveItem(i, { tagWait: false });
-    S.said = `${i.name}の値札を替えました。${i.clash ? "" : sentText(i)}`;
+    S.said = `${i.name}の値札を替えました。${sentText([i], i)}`;
     S.back = null;
   },
   oncego: (i) => {
@@ -1163,7 +1163,7 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
   },
   useapp: (i) => {
     settleClash(i, false);
-    S.said = i.tagWait ? "" : sentText(i);
+    S.said = sentText([i], i);
   },
   usereg: (i) => {
     settleClash(i, true);
@@ -1210,13 +1210,14 @@ function press(act: string, name?: string) {
 export function tagWin(): Win | null {
   if (S.split || ready()) return null;
   const v = shown();
-  const own = v.some((i) => !i.clash && i.reg !== i.price);
   return {
     list: v.map((i) => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })),
     title: "この値札を、全部替えましたか",
     go: "全部替えた",
     sums: [["商品", `${v.length}商品`]],
-    told: own ? `レジの売価も、${reg.ok ? "" : "つながると"}新しい値札と同じになります。` : "",
+    told: allReach(v, { tagWait: false })
+      ? `レジの売価も、${reg.ok ? "" : "つながると"}新しい値札と同じになります。`
+      : "",
     heads: [
       ["商品"],
       ["店の在庫", 100, "num"],
@@ -1255,9 +1256,10 @@ function go() {
   } else {
     const v = shown();
     for (const x of v) saveItem(x, { tagWait: false });
+    const sent = sentText(v); // 描き直すと、レジへ送ってしまう
     $("ntag").value = "";
     refind();
-    S.said = `${v.length}商品の値札を替えました。${sentText()}`;
+    S.said = `${v.length}商品の値札を替えました。${sent}`;
     gfoot();
     summary();
     focusIn("gpane", "h2");

@@ -417,8 +417,9 @@ export function bulkWin(): Win | null {
       ["原価", 122, "num"],
       ["店の数", 90, "num aft"],
     ],
-    rows: list.map(({ who, to: { item, qty } }) => ({
+    rows: list.map(({ who, no, to: { item, qty } }) => ({
       who,
+      no,
       name: item.name,
       stop: priceStop(undefined, item.price, item.cost),
       why: isNewMaker(item.supplier) ? ["新しいメーカー"] : [],

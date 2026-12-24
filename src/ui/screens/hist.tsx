@@ -18,9 +18,7 @@ type Seed = Omit<Happened, "before" | "after">;
 const oldMoves: Seed[] = deliveries
   .filter((d) => d.day !== "12月22日")
   .flatMap((d) =>
-    d.lines
-      .filter((l) => l.put)
-      .map((l) => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })),
+    d.lines.map((l) => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })),
   );
 S.wpick = null;
 let rows: Happened[] = []; // 一覧に出している行

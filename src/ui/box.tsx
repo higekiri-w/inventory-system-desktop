@@ -31,7 +31,7 @@ import {
 } from "./data/box";
 import { reg } from "./data/config";
 import { all as items, product, saveItem } from "./data/goods";
-import { priceStop, setPrice } from "./data/price";
+import { priceStop, reaches, setPrice, swapPrice } from "./data/price";
 import { brands, houses } from "./data/regist";
 import type { Delivery, Item, Line } from "./data/types";
 import {
@@ -56,6 +56,7 @@ import {
 import { kadd } from "./screens/bulk";
 import { summary } from "./screens/home";
 import { enter, goTo } from "./screens/shell";
+import { total } from "./screens/take";
 import {
   $,
   NAV,
@@ -294,7 +295,9 @@ function Asks({ l }: { l: Line }) {
             <Undo act="reprice" />
           </Told>
         ) : l.tagged ? (
-          <Told text={`値札${reg.ok ? "とレジ" : ""}を${i.price}円に替えました。`}>
+          <Told
+            text={`値札${reg.ok && reaches(dv().lines[cur()].i) ? "とレジ" : ""}を${i.price}円に替えました。`}
+          >
             <Undo act="reprice" />
           </Told>
         ) : (
@@ -477,7 +480,7 @@ function paneInput(e: ReactInputEvent) {
   const b = e.target as HTMLInputElement;
   if (!("price" in b.dataset)) return;
   const v = digits(b.value);
-  setPrice(dv().lines[cur()].i, v ? +v : null);
+  setPrice(dv().lines[cur()], v ? +v : null);
   summary();
 }
 function paneKey(e: KeyboardEvent) {
@@ -542,6 +545,7 @@ function paneClick(e: MouseEvent) {
     }
     edit = "";
   } else if (act === "drop") {
+    swapPrice(l);
     dropLine(dv(), cur());
     S.cur = Math.max(0, Math.min(cur(), dv().lines.length - 1));
     brows();
@@ -557,18 +561,18 @@ function paneClick(e: MouseEvent) {
   } else if (act === "once") {
     saveLine(l, { priceChoice: act });
     saveItem(i, { once: { cost: l.oldCost, day: dv().day, l } });
-  } else if (act === "keep") saveLine(l, { priceChoice: act });
-  else if (act === "change") saveLine(l, { priceChoice: act, priceBack: l.priceBack ?? i.price });
+  } else if (act === "keep") saveLine(l, { priceChoice: act, typed: undefined });
+  else if (act === "change") saveLine(l, { priceChoice: act });
   else if (act === "reprice") {
-    if (l.priceChoice === "change" && !l.tagged) setPrice(i, l.priceBack ?? null);
+    swapPrice(l);
     if (l.priceChoice === "once") saveItem(i, { once: null });
-    saveLine(l, { priceChoice: null, tagged: false, priceBack: undefined });
+    saveLine(l, { priceChoice: null, tagged: false, typed: undefined });
   } else if (act === "tag") {
     if (!((i.price ?? 0) > 0)) {
       ng("price", "売価を打つ");
       return;
     }
-    saveLine(l, { tagged: true, priceBack: undefined });
+    saveLine(l, { tagged: true, typed: undefined });
     saveItem(i, { tagWait: false });
   } else saveLine(l, { choice: act });
   paint();
@@ -790,7 +794,6 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
 export function boxWin(): Win {
   const d = dv();
   const list = incoming(d);
-  const money = ({ n, cost }: { n: number; cost: number }) => Math.round(n * cost);
   const left = d.lines.filter((l) => l.arrived === null).length;
   const year = yearOf(d);
   return {
@@ -807,7 +810,7 @@ export function boxWin(): Win {
           "点",
         ),
       ],
-      ["仕入れの金額", yen(list.reduce((n, x) => n + money(x.to), 0))],
+      ["仕入れの金額", yen(list.reduce((n, x) => n + total([x.to]), 0))],
     ],
     ask: year.asks
       ? {
@@ -866,7 +869,7 @@ export function boxWin(): Win {
           : undefined,
         stop: priceStop(was.price, to.price, to.cost),
         why,
-        c: [[sign(to.n), u], was.have, R2(was.have + to.add), yen(money(to))],
+        c: [[sign(to.n), u], was.have, R2(was.have + to.add), yen(total([to]))],
       };
     }),
   };
@@ -892,6 +895,7 @@ function put() {
 function remove() {
   const d = dv();
   const k = removeDelivery(d);
+  d.lines.forEach(swapPrice);
   if (S.kfrom === d) S.kfrom = null;
   resetBox();
   brows();
@@ -1136,6 +1140,7 @@ export const Boxes = memo(function Boxes() {
             const [d, k] = S.bgone;
             S.bgone = null;
             restoreDelivery(d, k);
+            d.lines.forEach(swapPrice);
             boxlist();
             summary();
             $("bnewbox").focus();

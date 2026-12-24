@@ -748,15 +748,17 @@ function asks(l) {
     !l.priceChoice ? ask(`原価が${Math.abs(i.cost - l.oldCost)}円${i.cost > l.oldCost ? "上がった" : "下がった"}`, slim2([["前の原価", `${l.oldCost}円`], ["今回の原価", `${i.cost}円`]]), btn("keep", `${i.price}円のまま売る`), btn("change", "売価を変える"), i.cost < l.oldCost ? btn("once", "今回だけ安い") : "") :
     l.priceChoice === "once" ? told(`この分が売れたら、原価を${l.oldCost}円に戻します。`, undo("reprice")) :
     l.priceChoice === "keep" ? told(`${i.price}円のまま売ります。`, undo("reprice")) :
-    l.tagged ? told(`値札${reg.ok ? "とレジ" : ""}を${i.price}円に替えました。`, undo("reprice")) :
+    l.tagged ? told(`値札${reg.ok && reaches(i) ? "とレジ" : ""}を${i.price}円に替えました。`, undo("reprice")) :
     ask("新しい売価", priceBox(i), btn("tag", "値札を替えた", "main"), undo("reprice")));
   return out.join("") + (dv.old ? "" : `<p class="bare lnk">${btn("slipedit", l.slip === null ? "伝票と数が違う" : "伝票の数を直す")}${btn("costedit", "原価が違う")}${l.put ? "" : btn("drop", "この商品を消す")}</p>`);
 }
 const cap = (t, v, cls = "") => `<span class="n ${cls}"><span class="cap">${t}</span>${v}</span>`;
 const pair = (a, b, before, after) => a === b ? `${a}` : `${cap(before, a, "from")}<span class="ar" aria-hidden="true">→</span>${cap(after, b)}`;
 // 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す。
-// 仕入れの中で売価を変える。変える前の売価は商品に残し、元に戻ったら忘れる
-const setPrice = (i, price) => { const was = i.priceWas === undefined ? i.price : i.priceWas; i.price = price; i.priceWas = price === was ? undefined : was; };
+// 仕入れの中で売価を変える。変える前の売価は商品に残し、元に戻ったら忘れる。行には、打った売価と、打つ前の売価を残す
+const setPrice = (l, price) => { const { i, typed } = l, was = i.priceWas === undefined ? i.price : i.priceWas; l.typed = [price, typed?.[0] === i.price ? typed[1] : i.price]; i.price = price; i.priceWas = price === was ? undefined : was; };
+// 仕入れで打った売価を、打つ前に戻す。もう一度呼ぶと、打った売価になる。ほかの画面で決め直していれば、変えない
+const swapPrice = l => { const { i, typed } = l; if (typed?.[0] !== i.price) return; setPrice(l, typed[1]); l.typed = [typed[1], typed[0]]; };
 const inOut = l => pending(l) ? [have(l.i), R2(have(l.i) + adds(dv, l))] : l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)];
 const stock = i => { const [a, b] = inOut(i); return b === null ? cap("入荷前", a) : a === b ? `${a}` : pair(a, b, "入荷前", "入荷後"); };
 const table = (heads, rows) => `<table class="res"><colgroup><col>${heads.slice(1).map(() => `<col class="r2">`).join("")}</colgroup><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(([n, ...v]) => `<tr><th scope="row">${n}</th>${v.length < heads.length - 1 ? `<td colspan="${heads.length - 1}">${v[0]}</td>` : v.map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -799,18 +801,20 @@ function paint() {
 const moves = d => d.lines.filter(l => pending(l) !== 0), waits = d => d.lines.flatMap(l => open(l).map(t => [l, t]));
 const ended = d => d.lines.length > 0 && !moves(d).length && !waits(d).length;
 // レジの売価: 値札を替えた商品から送る。つながらないうちは待ち、つながったら送る。食い違いは選ぶまで動かさない
-const tagless = i => i.tagWait || deliveries.some(d => d.lines.some(l => l.i === i && l.priceChoice === "change" && !l.tagged)), unsent = i => !i.clash && i.reg !== i.price && !tagless(i);
+// sendable はレジへ送れる（値札が済み、食い違いも残っていない）、reaches はレジの売価が今の売価になる。after は、これから決める分
+const sendable = (i, after) => { const x = { ...i, ...after }; return !x.clash && !x.tagWait && !deliveries.some(d => d.lines.some(l => l.i === i && l.priceChoice === "change" && !l.tagged)); }, unsent = i => i.reg !== i.price && sendable(i);
+const reaches = (i, after) => i.reg === i.price || sendable(i, after) && i.price > 0, allReach = (v, after) => v.some(i => i.reg !== i.price) && v.every(i => reaches(i, after));  // 1 つでも送らない商品があれば、変わったと言わない
 // 届いた日より後に売れた数で数える。届いた日の売上は、前からある分かもしれないので入れない
 const onceN = i => i.once.n ?? i.once.l.put, onceSold = i => days.filter(x => x.y === 2026 && x.m * 100 + x.d > dkey(i.once.day)).reduce((n, x) => n + x.bills.reduce((a, b) => a + b.lines.reduce((c, l) => c + ((b.item?.name ?? l.name) === i.name && b.answer !== "order" ? l.n : 0), 0), 0), 0);
 const onceDue = i => i.once && onceN(i) > 0 && onceSold(i) >= onceN(i);
 let onceBack = null;  // いま戻した商品と、戻す前の値。ホームを離れるまで取り消せる
 const onceRows = () => (onceBack ? `<li><div class="what"><b>${onceBack.i.name}の原価</b><p>いつもの${onceBack.i.cost}円に戻しました。</p></div><button class="plain" data-once="undo">取り消す</button></li>` : "") + all().filter(onceDue).map(i => `<li><div class="what"><b>${i.name}の原価</b><p>安く仕入れた${onceN(i)}${i.unit}が売れました。<br>今 ${i.cost}円、いつも ${i.once.cost}円</p></div><button class="plain" data-once="${i.name}">${i.once.cost}円に戻す</button></li>`).join("");
 const onceReset = i => { const was = { cost: i.cost, once: i.once }; i.cost = i.once.cost; i.once = null; return was; };
-const flush = () => { if (reg.ok) all().filter(i => unsent(i) && i.price > 0).forEach(i => { i.reg = i.price; }); };
+const flush = () => { if (reg.ok) all().filter(i => i.reg !== i.price && reaches(i)).forEach(i => { i.reg = i.price; }); };
 const regRow = i => i.clash ? [] : [["レジの売価", i.reg === i.price ? `${i.reg}円` : i.reg ? (unsent(i) ? `<span class="ng">${i.reg}円のまま</span>` : `${i.reg}円のまま`) : `<span class="ng">まだない</span>`]];
 const settleClash = (i, useReg) => { if (useReg) { i.price = i.reg = i.clash; i.tagWait = have(i) > 0; back = null; } i.clash = null; };
-const sentText = one => reg.ok ? `レジも${one ? `${one.price}円に` : ""}変わりました。` : "レジには、つながると届きます。";
-const both = (v, c = "") => { const f = m => R2(v.reduce((n, [q, u]) => n + ((u === "m") === m ? q : 0), 0)), a = f(false), b = f(true); t = n => n.toLocaleString("ja-JP"); return [a || !b ? `${t(a)}${c}` : "", b ? `${t(b)}m` : ""].filter(Boolean).join("、"); };
+const sentText = (v, one) => !allReach(v) ? "" : reg.ok ? `レジも${one ? `${one.price}円に` : ""}変わりました。` : "レジには、つながると届きます。";
+const both = (v, c = "") => { const t = n => n.toLocaleString("ja-JP"), f = m => R2(v.reduce((n, [q, u]) => n + ((u === "m") === m ? q : 0), 0)), a = f(false), b = f(true); return [a || !b ? `${t(a)}${c}` : "", b ? `${t(b)}m` : ""].filter(Boolean).join("、"); };
 const points = d => both(d.lines.map(l => [l.arrived ?? 0, l.i.unit]));
 const dnow = d => !d.lines.length ? "まだ商品がありません。" : ended(d) ? "この仕入れは終わりました。" : moves(d).length ? `${moves(d).length}商品を、まだ在庫に入れていません。` : `残りは${waits(d).length}つです。`;
 const dword = d => { const w = waits(d); return ended(d) ? "済み" : w.length ? `${mark(w[0][1])}${w.length > 1 ? `<span class="more">ほか${w.length - 1}</span>` : ""}` : d.lines.length ? "入れていない" : "商品がない"; };
@@ -1029,10 +1033,10 @@ $("gpane").addEventListener("click", e => {
   else if (act === "gone") { pick.gone = !pick.gone; said = pick.gone ? `${pick.name}を廃番にしました。` : `${pick.name}の廃番をやめました。`; }
   else if (jobs[act]) job = { type: act, v: null };
   else if (act === "stop") job = null;
-  else if (act === "tagged") { pick.tagWait = false; if (pick.priceChoice) pick.tagged = true; said = `${pick.name}の値札を替えました。${pick.clash ? "" : sentText(pick)}`; back = null; }
+  else if (act === "tagged") { pick.tagWait = false; if (pick.priceChoice) pick.tagged = true; said = `${pick.name}の値札を替えました。${sentText([pick], pick)}`; back = null; }
   else if (act === "oncego") { const i = pick, was = onceReset(i); back = { item: i, run: () => Object.assign(i, was) }; said = `${i.name}の原価を${i.cost}円に戻しました。`; }
   else if (act === "oncekeep") { pick.once = null; said = `${pick.name}の原価は、${pick.cost}円のままです。`; }
-  else if (act === "useapp") { settleClash(pick, false); said = pick.tagWait ? "" : sentText(pick); }
+  else if (act === "useapp") { settleClash(pick, false); said = sentText([pick], pick); }
   else if (act === "usereg") { settleClash(pick, true); said = `${pick.name}を${pick.price}円にしました。`; }
   else if (act === "back") { back.run(); back = null; said = "取り消しました。"; }
   gpaint(); paint();
@@ -1040,7 +1044,7 @@ $("gpane").addEventListener("click", e => {
 });
 $("ggo").addEventListener("click", () => {
   if (split) { cutrun(); gpaint(); paint(); $("gpane").querySelector("h2").focus(); return; }
-  if (!ready()) { const v = shown(); v.forEach(i => { i.tagWait = false; }); $("ntag").value = ""; refind(); said = `${v.length}商品の値札を替えました。${sentText()}`; gfoot(); summary(); $("gpane").querySelector("h2").focus(); return; }
+  if (!ready()) { const v = shown(); v.forEach(i => { i.tagWait = false; }); const sent = sentText(v); $("ntag").value = ""; refind(); said = `${v.length}商品の値札を替えました。${sent}`; gfoot(); summary(); $("gpane").querySelector("h2").focus(); return; }
   const i = pick, v = job.v, was = { base: i.base, price: i.price, tagWait: i.tagWait, moves: i.moves };
   if (job.type === "price") { i.price = v; i.tagWait = true; said = `${i.name}を${v}円にしました。値札がまだです。`; }
   else {
@@ -1105,7 +1109,7 @@ function tpaneDraw() {
     $("tpane").innerHTML = `<h2 tabindex="-1">在庫なしを選ぶ</h2><p style="margin-top:8px">棚にない商品に、チェックを入れます。入れなかった商品は、まだのまま残ります。</p>${v.length ? `<h3>チェックした${v.length}商品</h3>${slim2(v.slice(0, 12).map(i => [i.name, have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "—"]))}${v.length > 12 ? `<p class="quiet">ほか${v.length - 12}商品</p>` : ""}` : ""}`; return;
   }
   if (!tpick) { $("tpane").innerHTML = `<h2 tabindex="-1">まだ商品がありません</h2><p style="margin-top:8px">商品を登録すると、ここで数えられます。</p>`; return; }
-  const i = tpick, prev = Math.round(all().reduce((n, x) => n + (x.prev ?? 0) * x.cost, 0));
+  const i = tpick, prev = total(all().map(x => ({ n: x.prev ?? 0, cost: x.cost })));
   if (closing || takeDone) {
     const t = tfix ?? tdata(), v = takeDone ? [] : lates();
     $("tpane").innerHTML = `<h2 tabindex="-1">原価の合計</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(t.sum)}</p><p class="quiet">前回は${yen(prev)}でした。</p>${t.late.length || v.length ? slim2([["数えた分", yen(t.gross)], ["翌年に払う分", t.gross > t.sum ? `−${yen(t.gross - t.sum)}` : "0円"]]) : ""}`
@@ -1999,7 +2003,7 @@ $("xgo").addEventListener("click", () => {
 
 // ここから「在庫の履歴」の画面。今の在庫から1つずつさかのぼって、その時の在庫を出す。
 const KINDS = ["売れた", "仕入れた", "廃棄・破損", "ばらした", "数を直した", "棚卸しで数えた"], dkey = t => { const [, m, d] = t.match(/(\d+)月(\d+)日/); return +m * 100 + +d; };
-const oldMoves = deliveries.filter(d => d.day !== "12月22日").flatMap(d => d.lines.filter(l => l.put).map(l => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })));
+const oldMoves = deliveries.filter(d => d.day !== "12月22日").flatMap(d => d.lines.map(l => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })));
 let wpick = null;
 function events() {
   const out = [];
@@ -2149,7 +2153,7 @@ $("llist").addEventListener("click", e => { const k = e.target.closest("tr")?.da
 $("lpane").addEventListener("click", e => {
   const act = e.target.dataset.act, y = lrows()[lpick]; if (!act) return; lsaid = ""; lback = null;
   if (act === "lend") { goTo(NAV("home"), "nav"); return; }
-  if (act === "useapp" || act === "usereg") { settleClash(y.i, act === "usereg"); lsaid = act === "usereg" ? `${y.i.name}を${y.i.price}円にしました。` : sentText(y.i); }
+  if (act === "useapp" || act === "usereg") { settleClash(y.i, act === "usereg"); lsaid = act === "usereg" ? `${y.i.name}を${y.i.price}円にしました。` : sentText([y.i], y.i); }
   if (act === "lsame") { const { q, i } = y.x; y.x.done = "結んだ"; if (q.price !== i.price) i.clash = i.reg = q.price; }  // 結ぶだけでは、どちらの値段も変えない
   if (act === "lother") { y.x.was = y.x.i; y.x.i = null; lpaint(); $("lpane").querySelector("h2").focus(); return; }
   if (act === "lskip") y.x.done = "レジだけの";
@@ -2303,8 +2307,8 @@ $("bq").addEventListener("keydown", e => {
 });
 $("bnew").addEventListener("click", () => kadd(dv));
 let bgone = null;  // 消した仕入れと、その場所。次に何かするまで戻せる
-$("bdel").addEventListener("click", () => { const k = deliveries.indexOf(dv), d = dv; deliveries.splice(k, 1); if (kfrom === d) kfrom = null; dv = deliveries[0] ?? { house: "", day: "", lines: [] }; cur = 0; brows(); paint(); goTo(NAV("boxes"), "nav"); bgone = [d, k]; boxlist(); $("bundo").focus(); });
-$("bundo").addEventListener("click", () => { const [d, k] = bgone; bgone = null; deliveries.splice(k, 0, d); boxlist(); summary(); $("bnewbox").focus(); });
+$("bdel").addEventListener("click", () => { const k = deliveries.indexOf(dv), d = dv; deliveries.splice(k, 1); d.lines.forEach(swapPrice); if (kfrom === d) kfrom = null; dv = deliveries[0] ?? { house: "", day: "", lines: [] }; cur = 0; brows(); paint(); goTo(NAV("boxes"), "nav"); bgone = [d, k]; boxlist(); $("bundo").focus(); });
+$("bundo").addEventListener("click", () => { const [d, k] = bgone; bgone = null; deliveries.splice(k, 0, d); d.lines.forEach(swapPrice); boxlist(); summary(); $("bnewbox").focus(); });
 
 $("bnewbox").addEventListener("click", () => {
   const used = n => { const k = deliveries.findIndex(d => d.house === n); return k < 0 ? 999 : k; }, pick = v => v.sort((a, b) => used(a) - used(b)).map(n => `<button type="button" class="pick2" data-house="${esc(n)}">${esc(n)}</button>`).join(""), direct = brands.filter(b => !b.house).map(b => b.name);
@@ -2324,7 +2328,7 @@ $("rows").addEventListener("input", e => {
 });
 $("rows").addEventListener("focusout", e => { const l = dv.lines[+e.target.closest("tr").dataset.k]; if (l) e.target.value = l.arrived ?? ""; });
 $("rows").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("bq").focus(); } });
-$("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e.target.dataset)) return; const v = digits(e.target.value); setPrice(dv.lines[cur].i, v ? +v : null); summary(); });
+$("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e.target.dataset)) return; const v = digits(e.target.value); setPrice(dv.lines[cur], v ? +v : null); summary(); });
 $("pane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("pane").querySelector("[data-act=slipok], [data-act=costok], [data-act=tag]").focus(); });
 $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act) return;
@@ -2341,15 +2345,15 @@ $("pane").addEventListener("click", e => {
     else { const was = l.oldCost ?? l.i.cost; l.i.cost = +v; l.oldCost = was === +v ? null : was; if (l.i.once?.l === l) l.i.once = null; l.priceChoice = null; l.tagged = false; }
     edit = "";
   }
-  else if (act === "drop") { dv.lines.splice(cur, 1); bkeep(dv); cur = Math.max(0, Math.min(cur, dv.lines.length - 1)); brows(); paint(); $("bq").focus(); return; }
+  else if (act === "drop") { swapPrice(l); dv.lines.splice(cur, 1); bkeep(dv); cur = Math.max(0, Math.min(cur, dv.lines.length - 1)); brows(); paint(); $("bq").focus(); return; }
   else if (act === "undo") { l.choice = null; l.settled = false; }
   else if (act === "settle") l.settled = true;
   else if (act === "came") { l.arrived = l.slip; l.choice = null; qty(cur).value = l.arrived; }
   else if (act === "once") { l.priceChoice = act; l.i.once = { cost: l.oldCost, day: dv.day, l }; }
-  else if (act === "keep") l.priceChoice = act;
-  else if (act === "change") { l.priceChoice = act; l.priceBack ??= l.i.price; }
-  else if (act === "reprice") { if (l.priceChoice === "change" && !l.tagged) setPrice(l.i, l.priceBack ?? null); if (l.priceChoice === "once") l.i.once = null; l.priceChoice = null; l.tagged = false; l.priceBack = undefined; }
-  else if (act === "tag") { if (!(l.i.price > 0)) { err(box("price"), "売価を打つ"); return; } l.tagged = true; l.priceBack = undefined; l.i.tagWait = false; }
+  else if (act === "keep") { l.priceChoice = act; l.typed = undefined; }
+  else if (act === "change") l.priceChoice = act;
+  else if (act === "reprice") { swapPrice(l); if (l.priceChoice === "once") l.i.once = null; l.priceChoice = null; l.tagged = false; l.typed = undefined; }
+  else if (act === "tag") { if (!(l.i.price > 0)) { err(box("price"), "売価を打つ"); return; } l.tagged = true; l.typed = undefined; l.i.tagWait = false; }
   else l.choice = act;
   paint(); ($("pane").querySelector("input") ?? $("pane").querySelector("h2")).focus();
 });
@@ -2373,15 +2377,15 @@ const adds = (d, l) => countOf(d, l).v === "yes" ? 0 : Math.max(pending(l), -l.a
 const incoming = d => { const year = yearOf(d); return moves(d).map(l => ({ who: l, no: l.i.no, was: { have: have(l.i), price: l.i.priceWas }, to: { n: pending(l), add: adds(d, l), counted: countOf(d, l).v, price: l.i.price, cost: l.i.cost, inYear: year.asks && year.v ? year.v === "yes" : l.inYear } })); };
 const seg2 = (k, v, a, b, label) => `<span class="seg" role="group" aria-label="${label}">${[["yes", a], ["no", b]].map(([x, w]) => `<button type="button" data-q="${k}" data-v="${x}" aria-pressed="${v === x}">${w}</button>`).join("")}</span>`;
 const small = u => `<small class="u">${u}</small>`, yenOr = v => (v ?? null) === null ? "—" : yen(v);
-// 打ち間違いらしい売価。空の売価は比べない
+// 打ち間違いらしい売価。空の売価は比べない。0円からは倍率を出せないので、値で言う
 const priceStop = (was, now, cost) => {
-  const why = now === null ? [] : [was && now >= was * 2 ? `売価が今の${Math.floor(now / was * 10) / 10}倍` : was && now * 2 <= was ? "売価が今の半分以下" : "", now < cost ? "売価が原価より安い" : ""].filter(Boolean);
+  const why = now === null ? [] : [was === 0 && now > 0 ? `売価が0円から${yen(now)}に上がる` : was && now >= was * 2 ? `売価が今の${Math.floor(now / was * 10) / 10}倍` : was && now * 2 <= was ? "売価が今の半分以下" : "", now < cost ? "売価が原価より安い" : ""].filter(Boolean);
   return why.length ? { why: why.join("。"), at: [was, now, cost] } : undefined;
 };
 const zeroStop = i => have(i) > 0 ? { why: `アプリでは、まだ${have(i)}${i.unit}あります`, at: [have(i)] } : undefined;
 const PRICES = [["商品"], ["今の売価", 122, "num was"], ["新しい売価", 122, "num aft"], ["今の原価", 122, "num was"], ["新しい原価", 122, "num"]];
 function boxWin() {
-  const list = incoming(dv), money = x => Math.round(x.n * x.cost), left = dv.lines.filter(l => l.arrived === null).length, year = yearOf(dv);
+  const list = incoming(dv), money = x => total([x]), left = dv.lines.filter(l => l.arrived === null).length, year = yearOf(dv);
   return {
     list, title: "この内容で在庫に入れますか", from: `${dv.house}から、${dv.day}に届いた分`, go: "これで入れる",
     sums: [["商品", `${list.length}商品`], ["入れる数", both(list.map(x => [x.to.n, x.who.i.unit]), "点")], ["仕入れの金額", yen(list.reduce((n, x) => n + money(x.to), 0))]],
@@ -2409,7 +2413,7 @@ function bulkWin() {
     list, title: "この内容で登録しますか", go: "これで登録する", note: rest ? `直す行が${rest}つ残ります。` : "",
     sums: [["新しい商品", `${list.length}商品`], ["店の数", both(list.map(({ to }) => [to.qty, to.item.unit]), "点")]],
     heads: [["商品"], ["メーカー", 120], ["売価", 122, "num"], ["原価", 122, "num"], ["店の数", 90, "num aft"]],
-    rows: list.map(({ who, to: { item: i, qty } }) => ({ who, name: esc(i.name), why: i.supplier && !brands.some(b => b.name === i.supplier) ? ["新しいメーカー"] : [], stop: priceStop(undefined, i.price, i.cost), c: [esc(i.supplier) || "—", yen(i.price), yen(i.cost), `${qty}${small(i.unit)}`] })),
+    rows: list.map(({ who, no, to: { item: i, qty } }) => ({ who, no, name: esc(i.name), why: i.supplier && !brands.some(b => b.name === i.supplier) ? ["新しいメーカー"] : [], stop: priceStop(undefined, i.price, i.cost), c: [esc(i.supplier) || "—", yen(i.price), yen(i.cost), `${qty}${small(i.unit)}`] })),
   };
 }
 const itaken = () => iready().map(f => { const i = isNew(f) ? undefined : f.same; return { who: f, no: f.no ?? "", was: { price: i?.price, cost: i?.cost }, to: { group: f.group, kind: f.kind, ...part(f.kind), name: i?.name ?? fname(f), unit: f.unit, price: f.price, cost: f.cost, supplier: f.supplier ?? "", code: f.code ?? "" } }; });
@@ -2436,22 +2440,22 @@ function tagWin() {
   const v = shown();
   return {
     list: v.map(i => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })), title: "この値札を、全部替えましたか", go: "全部替えた", sums: [["商品", `${v.length}商品`]],
-    ask: v.some(i => !i.clash && i.reg !== i.price) && { html: reg.ok ? "レジの売価も、新しい値札と同じになります。" : "レジの売価も、つながると新しい値札と同じになります。" },
+    ask: allReach(v, { tagWait: false }) && { html: reg.ok ? "レジの売価も、新しい値札と同じになります。" : "レジの売価も、つながると新しい値札と同じになります。" },
     heads: [["商品"], ["店の在庫", 100, "num"], ["今のレジ", 122, "num was"], ["新しい値札", 122, "num aft"]],
     rows: v.map(i => ({ who: i, name: i.name, c: [`${have(i)}${small(i.unit)}`, yenOr(i.reg), yenOr(i.price)] })),
   };
 }
 function regWin() {
-  const v = clashes();
+  const v = clashes(), next = i => reaches(i, { clash: null }) ? i.price : i.clash;  // 値札がまだの商品は、値札を替えるまでレジへ送らない
   return {
-    list: v.map(i => ({ who: i, no: i.no, was: { price: i.clash }, to: { price: i.price } })), title: "レジの売価を、アプリに合わせますか", go: "これで合わせる", sums: [["商品", `${v.length}商品`]],
+    list: v.map(i => ({ who: i, no: i.no, was: { price: i.clash }, to: { price: i.price, reg: next(i) } })), title: "レジの売価を、アプリに合わせますか", go: "これで合わせる", sums: [["商品", `${v.length}商品`]],
     heads: [["商品"], ["今のレジ", 122, "num was"], ["新しいレジ", 122, "num aft"]],
-    rows: v.map(i => ({ who: i, name: i.name, stop: priceStop(i.clash, i.price, i.cost), c: [yenOr(i.clash), yenOr(i.price)] })),
+    rows: v.map(i => ({ who: i, name: i.name, stop: priceStop(i.clash, i.price, i.cost), c: [yenOr(i.clash), yenOr(next(i))] })),
   };
 }
 function zeroWin() {
   if (!tzero) return null;  // 1 商品ずつの保存と、棚卸しを終えるとき
-  const v = [...tset], some = v.filter(i => have(i) > 0), lose = i => Math.round(have(i) * i.cost);
+  const v = [...tset], some = v.filter(i => have(i) > 0), lose = i => total([{ n: have(i), cost: i.cost }]);
   return {
     list: v.map(i => ({ who: i, no: i.no, was: { n: have(i) }, to: { n: 0 } })), title: "この商品を、在庫なしにしますか", from: "2026年の棚卸し", go: "在庫なしにする",
     sums: [["商品", `${v.length}商品`], ["減る在庫", some.length ? both(some.map(i => [have(i), i.unit]), "点") : "なし"], ["減る金額（原価）", yen(some.reduce((n, i) => n + lose(i), 0))]],
@@ -2462,7 +2466,7 @@ function zeroWin() {
 // 窓を出すボタン。null を返すときは、窓を出さずにそのまま通す
 const CWIN = { go: boxWin, kgo: bulkWin, igo: fileWin, xgo: repriceWin, ggo: tagWin, lgo: regWin, tgo: zeroWin };
 let cmake = null, cwin = null, cbtn = null, csure = "", copened = 0;  // csure は、決めた一覧
-const ctext = w => JSON.stringify(w?.list, (k, v) => k === "who" ? undefined : v), okAt = r => JSON.stringify(r.stop), passed = r => marks.get(r.who) === okAt(r);
+const ctext = w => JSON.stringify(w?.list, (k, v) => k === "who" ? undefined : v), okAt = r => JSON.stringify([r.no, r.name, r.stop]), passed = r => marks.get(r.who) === okAt(r);
 // 残っている物の数。stops は、そのうち「合っている」を押していない数。決めるボタンも、もう一度保存も、これが 0 でなければ通さない
 const leftOf = w => { const stops = w.rows.filter(r => r.stop && !passed(r)).length; return { stops, need: stops + w.rows.filter(r => r.need).length + (w.ask?.need ? 1 : 0) }; };
 const cdo = (b, sure) => { csure = sure; try { b.click(); } finally { csure = ""; } if (!lostBy) marks.clear(); };
@@ -2505,7 +2509,7 @@ const lostPaint = () => { document.body.classList.toggle("lost", !!lostBy); $("l
 lostPaint();
 document.addEventListener("click", e => {
   const b = e.target.closest?.("button"), away = lostBy && e.target.closest?.("nav button, [data-go], [data-crumb], tr[data-name]:not(.cur)"), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); lostPaint(); };
-  if (b && isSave(b)) { if (failNext) { failNext = false; const y = csure; lostBy = () => { if (!y) return b.click(); const w = CWIN[b.id](); if (w && !b.closest("[hidden]")) y === ctext(w) && !leftOf(w).need ? cdo(b, y) : b.click(); }; stop(); } else if (lostBy) { lostBy = leaving = null; lostPaint(); } }
+  if (b && isSave(b)) { if (failNext) { failNext = false; const y = csure; lostBy = () => { if (!y) return b.click(); const w = CWIN[b.id](); if (!w) return; if (y === ctext(w) && !leftOf(w).need) cdo(b, y); else if (!b.closest("[hidden]")) b.click(); }; stop(); } else if (lostBy) { lostBy = leaving = null; lostPaint(); } }
   else if (away) { leaving = e.target; stop(); $("lostdo").focus(); }
 }, true);
 $("lostdo").addEventListener("mousedown", e => e.preventDefault());

@@ -566,7 +566,7 @@ function Lates({ v }: { v: ReturnType<typeof lates> }) {
   );
 }
 function Sum() {
-  const prev = Math.round(all().reduce((n, x) => n + (x.prev ?? 0) * x.cost, 0));
+  const prev = total(all().map((x) => ({ n: x.prev ?? 0, cost: x.cost })));
   const t = S.tfix ?? tdata();
   const v = S.takeDone ? [] : lates();
   return (
@@ -690,7 +690,7 @@ export function zeroWin(): Win | null {
   if (!S.tzero) return null;
   const v = [...S.tset];
   const some = v.filter((i) => have(i) > 0);
-  const lose = (i: Item) => Math.round(amt(have(i), i.cost));
+  const lose = (i: Item) => total([{ n: have(i), cost: i.cost }]);
   return {
     list: v.map((i) => ({ who: i, no: i.no, was: { n: have(i) }, to: { n: 0 } })),
     title: "この商品を、在庫なしにしますか",

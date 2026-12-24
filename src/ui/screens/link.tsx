@@ -1,9 +1,8 @@
 // レジの商品と合わせる（#link）。名前も JAN も同じなら自動で結び、違うものと、売価の食い違いだけを聞く
 import { Fragment, type ReactNode } from "react";
 import type { Win } from "../confirm";
-import { sentText } from "../data/config";
 import { all, clashes, saveItem } from "../data/goods";
-import { priceStop, settleClash } from "../data/price";
+import { priceStop, reaches, sentText, settleClash } from "../data/price";
 import { findLinks, saveLink } from "../data/reprice";
 import type { Item, Link as Pair } from "../data/types";
 import { Ask, Btn, H2, List, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
@@ -194,7 +193,7 @@ function One({ y }: { y: Row | undefined }) {
 function decide(act: string, { x, i }: Row): boolean {
   if (!x) {
     settleClash(i, act === "usereg");
-    said = act === "usereg" ? `${i.name}を${i.price}円にしました。` : sentText(i);
+    said = act === "usereg" ? `${i.name}を${i.price}円にしました。` : sentText([i], i);
     return true;
   }
   const { q } = x;
@@ -251,8 +250,15 @@ function Detail() {
 }
 export function regWin(): Win {
   const v = clashes();
+  // 値札がまだの商品は、値札を替えるまでレジへ送らない
+  const next = (i: Item) => (reaches(i, { clash: null }) ? i.price : i.clash);
   return {
-    list: v.map((i) => ({ who: i, no: i.no, was: { price: i.clash }, to: { price: i.price } })),
+    list: v.map((i) => ({
+      who: i,
+      no: i.no,
+      was: { price: i.clash },
+      to: { price: i.price, reg: next(i) },
+    })),
     title: "レジの売価を、アプリに合わせますか",
     go: "これで合わせる",
     sums: [["商品", `${v.length}商品`]],
@@ -261,7 +267,7 @@ export function regWin(): Win {
       who: i,
       name: i.name,
       stop: priceStop(i.clash, i.price, i.cost),
-      c: [yenOr(i.clash), yenOr(i.price)],
+      c: [yenOr(i.clash), yenOr(next(i))],
     })),
   };
 }

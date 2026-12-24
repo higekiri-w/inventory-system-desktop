@@ -23,6 +23,8 @@ export interface Row {
   /** 答えを付ける相手 */
   who: object;
   name: string;
+  /** 打ち直せる番号。替わると「合っている」が外れる */
+  no?: string;
   c: Cell[];
   part?: string;
   ask?: Ask;
@@ -54,7 +56,7 @@ export const PRICES: Win["heads"] = [
   ["新しい原価", 122, "num"],
 ];
 
-/** 「合っている」を押した相手と、確かめた値 */
+/** 「合っている」を押した相手と、確かめた商品と値 */
 const marks = new Map<object, string>();
 /** 決めた後と、バックアップから戻した後。前の「合っている」を使わない */
 export const forget = () => {
@@ -70,7 +72,7 @@ let sure = ""; // 決めた一覧。元の処理へ通す間だけ持つ
 
 const text = (w: Win | null) =>
   JSON.stringify(w?.list, (k, v: unknown) => (k === "who" ? undefined : v));
-const okAt = (r: Row) => JSON.stringify(r.stop);
+const okAt = (r: Row) => JSON.stringify([r.no, r.name, r.stop]);
 const passed = (r: Row) => marks.get(r.who) === okAt(r);
 /** 残っている物の数。stops は、そのうち「合っている」を押していない数。決めるボタンも、もう一度保存も、これが 0 でなければ通さない */
 const leftOf = (w: Win) => {
@@ -112,9 +114,9 @@ export function retry(b: HTMLElement): () => void {
       return;
     }
     const w = of();
-    if (!w || b.closest("[hidden]")) return;
+    if (!w) return;
     if (was === text(w) && !leftOf(w).need) pass(b, was);
-    else b.click();
+    else if (!b.closest("[hidden]")) b.click();
   };
 }
 /** 元のボタンの二度押しで、窓のボタンまで押さない。焦点も移さない */
