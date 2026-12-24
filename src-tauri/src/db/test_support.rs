@@ -153,4 +153,6 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
     for (table, rows) in all_tables(conn) {
         assert!(!rows.is_empty(), "行の無い表: {table}");
     }
+    let replacing = "SELECT id FROM stocktakes WHERE replaces_id IS NOT NULL";
+    assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
 }
