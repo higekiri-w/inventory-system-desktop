@@ -1309,7 +1309,6 @@ class ReviewedHead(unittest.TestCase):
 
 MINE='docs/plans/2026-09-14-fixture.md'; OTHER='docs/plans/2026-09-13-other.md'
 TOUCH='PR diff must touch exactly the --packet active packet'
-LEAVE='packet leaving docs/plans must move to docs/archive/plans in this PR'
 
 class PacketScope(unittest.TestCase):
     # SPEC-WF-PARALLEL-FRICTION D1..D3: the PR binds to the active packets its own diff touches.
@@ -1320,8 +1319,6 @@ class PacketScope(unittest.TestCase):
     def diff(self,*entries):
         self.state['files']=[dict(filename='docs/example.md',status='modified')]+[dict(zip(('status','filename','previous_filename'),e)) for e in entries]
         self.save()
-    def archive(self,path):return 'docs/archive/plans/'+Path(path).name
-    def fetched(self,path):return any('/contents/'+path+'?' in ' '.join(call) for call in self.load()['calls'])
 
     def test_other_lane_packet_in_head_r2_passes(self):
         self.configure_packet();self.phase(OTHER,'implementing')
@@ -1339,28 +1336,30 @@ class PacketScope(unittest.TestCase):
     def test_packet_argument_mismatch_rejected(self):
         self.configure_packet();self.phase(OTHER,'implementing');self.diff(('added',OTHER))
         self.assertIn(TOUCH,self.run_cli('status','--packet',MINE,expected=1))
-    def test_r2_archiving_other_lane_packet_rejected(self):
-        self.configure_packet();self.phase(self.archive(OTHER),'archive')
-        self.diff(('added',MINE),('renamed',self.archive(OTHER),OTHER))
-        self.assertIn(TOUCH,self.run_cli('status','--packet',MINE,expected=1))
-    def test_rename_inside_plans_counts_both_paths(self):
-        self.configure_packet();self.diff(('renamed',MINE,OTHER))
-        self.assertIn(TOUCH,self.run_cli('status','--packet',MINE,expected=1))
-    def test_r0_closeout_archive_move_passes(self):
-        x,y,z='docs/plans/2026-09-10-x.md','docs/plans/2026-09-11-y.md','docs/plans/2026-09-12-z.md'
-        for path in (x,y):self.phase(self.archive(path),'archive')
-        self.phase(z,'implementing')
-        self.state['packets']=[dict(type='file',name=Path(z).name,path=z)]
-        self.diff(('renamed',self.archive(x),x),('renamed','docs/archive/plans/test-matrices/2026-09-10-x.md','docs/plans/test-matrices/2026-09-10-x.md'),
-                  ('removed',y),('added',self.archive(y)),('modified','docs/Plans.md'))
+    def test_merged_packet_deletion_passes(self):
+        # D-202: a merged packet (in the base tree) leaves with no destination, on both routes.
+        x,y='docs/plans/2026-09-10-x.md','docs/plans/2026-09-11-y.md'
+        self.configure_packet()
+        for entries in ((('added',MINE),('removed',x)),(('added',MINE),('renamed','docs/notes.md',x)),(('renamed',MINE,x),)):
+            self.diff(*entries)
+            self.assertEqual(self.run_cli('status','--packet',MINE)['blockers'],['workflow record missing'])
+        # Nothing but the deletions: diff() would add an edited document.
+        self.state['files']=[dict(filename=path,status='removed') for path in (x,y)];self.save()
         self.assertEqual(self.run_cli('status')['blockers'],[])
         self.run_cli('ready');self.run_cli('merge')
         self.assertTrue(self.load()['pr']['merged'])
-        # AR1: the move alone is checked; the archive copy's Phase line is no longer read.
-        self.assertFalse(self.fetched(self.archive(x)) or self.fetched(self.archive(y)))
-    def test_r0_closeout_reported_as_remove_and_add_passes(self):
-        self.phase(self.archive(OTHER),'archive');self.diff(('removed',OTHER),('added',self.archive(OTHER)))
-        self.assertEqual(self.run_cli('status')['blockers'],[])
+    def test_deletion_does_not_hide_active_packet(self):
+        # The new side of a rename or copy is active: it needs --packet, and exactly one.
+        self.configure_packet()
+        for entry in (('added',MINE),('renamed',MINE,OTHER),('copied',MINE,'docs/original.md')):
+            self.diff(('removed','docs/plans/2026-09-10-x.md'),entry)
+            self.assertIn('R2+ active packet requires --packet',self.run_cli('status',expected=1))
+            self.assertIn(TOUCH,self.run_cli('status','--packet',OTHER,expected=1))
+    def test_rename_without_old_name_is_input_error(self):
+        self.diff(('renamed','docs/out.md','scripts/pr-gate.py'))
+        self.assertIn('保護の path の変更 scripts/pr-gate.py',self.run_cli('status',expected=1))
+        self.diff(('renamed','docs/out.md'))
+        for action in ('status','ready','merge'):self.run_cli(action,expected=2)
     def test_r0_edit_of_active_packet_rejected(self):
         # D-145 (5): an added packet is active and needs --packet (rewritten: 'modified' now means merged, see AR4).
         self.phase(OTHER,'implementing');self.diff(('added',OTHER))
@@ -1371,29 +1370,6 @@ class PacketScope(unittest.TestCase):
         self.assertEqual(self.run_cli('status')['blockers'],[])
         self.diff(('modified',OTHER),('added',MINE))
         self.assertIn('R2+ active packet requires --packet',self.run_cli('status',expected=1))
-    def test_r0_packet_deletion_without_archive_rejected(self):
-        self.state['http_error_path']='/contents/'+self.archive(OTHER)  # GitHub 404: the archive is absent.
-        self.diff(('removed',OTHER))
-        self.assertIn(LEAVE,self.run_cli('status',expected=1))
-        self.assertFalse(self.fetched(self.archive(OTHER)))
-    def test_r0_removal_with_preexisting_archive_rejected(self):
-        a,b='docs/plans/2026-01-01-a.md','docs/plans/2026-01-02-b.md'
-        self.phase(self.archive(a),'archive');self.phase(b,'implementing');self.diff(('removed',a))
-        for action in ('status','ready'):
-            self.assertIn(LEAVE,self.run_cli(action,expected=1))
-        self.assertFalse(self.fetched(self.archive(a)))
-    def test_r0_archive_move_without_phase_archive_passes(self):
-        # AR1 (rewritten from the Phase archive rejection): #215's move passes whatever the Phase line says.
-        self.phase(self.archive(OTHER),'implementing');self.diff(('renamed',self.archive(OTHER),OTHER))
-        self.assertEqual(self.run_cli('status')['blockers'],[])
-    def test_archive_move_reads_no_archive_contents(self):
-        # AR1 (rewritten from the archive-fetch failure): the move needs no archive read, so a 404 there cannot matter;
-        # a move out of docs/plans to anywhere but the same-named archive still stops.
-        self.state['http_error_path']='/contents/'+self.archive(OTHER)
-        self.diff(('renamed',self.archive(OTHER),OTHER))
-        self.assertEqual(self.run_cli('status')['blockers'],[])
-        self.diff(('renamed','docs/elsewhere/'+Path(OTHER).name,OTHER))
-        self.assertIn(LEAVE,self.run_cli('status',expected=1))
     def test_packet_scope_does_not_list_docs_or_read_plans(self):
         self.run_cli('status')
         self.configure_packet();self.run_cli('status','--packet',MINE)
@@ -1626,12 +1602,12 @@ class Protected(unittest.TestCase):
         self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
     def test_marker_scan_reads_only_defined_files(self):
         # AC2 control (Gated Amendment 1): files that are not defined files are never read, whatever they hold.
-        old='docs/plans/2026-09-13-other.md';archive='docs/archive/plans/2026-09-13-other.md'
-        files=[('added','docs/notes.md'),('modified','docs/legacy.md'),('renamed',archive,old)]
+        old='docs/plans/2026-09-13-other.md';new='docs/NEW.md'
+        files=[('added','docs/notes.md'),('modified','docs/legacy.md'),('renamed',new,old)]
         result=self.case('R1',files,head={'docs/notes.md':'## Safety\n\n<!-- protected:safety -->\n- x\n<!-- protected:made-up -->\n'},
                          raw={'docs/legacy.md':base64.b64encode('在庫'.encode('cp932')).decode()})
         self.assertEqual(result['blockers'],[])
-        for path in ('docs/notes.md','docs/legacy.md',archive,'AGENTS.md',WF):
+        for path in ('docs/notes.md','docs/legacy.md',new,'AGENTS.md',WF):
             self.assertEqual(self.fetched(path),0,path)
     def test_defined_file_fetch_failure_is_input_error(self):
         # AC2: a fetch failure is an input error with <path>@<ref> and the retry hint, never the R3 refusal;

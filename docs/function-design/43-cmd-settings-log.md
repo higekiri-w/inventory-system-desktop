@@ -325,7 +325,7 @@ fn restore_backup(
 2. `db_path = app_data_dir.join("inventory.db")`（ファイルパス。ディレクトリではない）
 3. DB Mutexのロックを取得
 4. `std::mem::replace` で現在の `DbConnection` を取り出す（一時的にin-memory接続を入れる）
-5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path, biz::instore_code::allows_pair)` で分岐する（4 つ目は番号の許す組の判定。決まりは BIZ が持ち、MNT は BIZ を呼ばないので CMD が渡す。71 §71.7 ステップ 6a の 6）。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
+5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path, biz::instore_code::allows_pair, biz::instore_code::is_instore_code_shape)` で分岐する（4 つ目は番号の許す組、5 つ目の `is_instore_code: fn(&str) -> bool` は店内コードの形の判定。決まりは BIZ が持ち、MNT は BIZ を呼ばないので CMD が渡す。71 §71.7 ステップ 6a の 5・6）。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
 6. **`?`で早期returnしてはならない**（Mutex内のdummy接続が残るため。71 §71.7「重要: 失敗時の契約」参照）
 
 **注意**: リストア中は他のコマンドがブロックされる（Mutexロック中）。単一ユーザーアプリのため問題なし。本 command の CMD→MNT 直接呼び出しは D-060 (a) の正規経路（DB 接続所有権の交換を要する保守 orchestration に該当）。

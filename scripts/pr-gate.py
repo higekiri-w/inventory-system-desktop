@@ -485,7 +485,7 @@ def packet_format(text):
 
 
 def parse_packet(text, form=None):
-    """form: the form packet_form read from git history; None trusts the Phase line (merged or archived packets)."""
+    """form: the form packet_form read from git history; None trusts the Phase line (merged packets)."""
     fields = workflow_fields(text)
     written = packet_format(text)
     if form is not None:
@@ -730,30 +730,23 @@ class Gate:
         items = [item for page in pages for item in page]
         # GitHub lists at most 3000 files per PR; at the cap the diff may be truncated.
         require(0 < len(items) < 3000, 'PR diff unavailable or truncated')
-        paths = [path for item in items for path in (item['filename'], item.get('previous_filename', item['filename']))]
+        # A rename without its old name would hide a protected path: the missing key is an input error (exit 2).
+        paths = [path for item in items for path in (item['filename'], item['previous_filename'] if item['status'] == 'renamed'
+                                                     else item.get('previous_filename', item['filename']))]
         # Use current main, not the PR's classifier, to determine review requirements.
         classifier = self.contents('scripts/ci/classify-changes.sh', base)
         flags = classify(classifier, paths)
         # D-185 (S6): the lane diff decides the B closure count (reusable).
         self.migration = any(MIGRATION.fullmatch(path) for path in paths)
         # D-145 (5): the PR binds to the active packets it adds (absent from the base tree), never to merged
-        # packets it edits; a packet leaves docs/plans only by moving to the same-named archive.
-        active, leaving, moves, removed, written = added_packets(items), set(), set(), set(), set()
+        # packets it edits or deletes (D-202).
+        active = added_packets(items)
         for item in items:
-            status, name = item['status'], item['filename']
+            status = item['status']
             require(status in ('added','removed','modified','renamed','copied','changed','unchanged'), f'unknown PR file status: {status}', 2)
-            if status == 'removed':
-                removed.add(name)
-            if status in ('added', 'modified'):
-                written.add(name)
-            if status == 'renamed':
-                moves.add((item['previous_filename'], name))
-                if PACKET.fullmatch(item['previous_filename']):
-                    leaving.add(item['previous_filename'])
-        leaving |= {name for name in removed if PACKET.fullmatch(name)}
         if self.args.packet:
             require(re.fullmatch(r'docs/plans/\d{4}-\d\d-\d\d-[A-Za-z0-9_-]+\.md', self.args.packet), 'invalid packet path', 2)
-            require(active | leaving == {self.args.packet} and self.args.packet in active,
+            require(active == {self.args.packet},
                     'PR diff must touch exactly the --packet active packet')
             packet_text = self.contents(self.args.packet, head)
             form = self.packet_form(self.args.packet, base, head)
@@ -795,11 +788,6 @@ class Gate:
                 other = [path for path in paths if not path.endswith('.md')]
                 require(not other or classify(classifier, other)['workflow'] == 'false',
                         f'{route}: workflow=true の path で .md でない file。R2 で出す')
-            # AR1: a merged packet may move to the same-named archive (the old closeout shape); a bare deletion stops.
-            for packet in sorted(leaving):
-                archive = 'docs/archive/plans/' + Path(packet).name
-                require((packet, archive) in moves or (packet in removed and archive in written),
-                        'packet leaving docs/plans must move to docs/archive/plans in this PR')
             result = dict(risk=self.args.risk, plan_commit=None, amendments=[], minimum=1 if self.args.risk == 'R2' else 0,
                           manual=self.args.manual == 'required', r4=False)
         if self.args.packet:  # D-185 (S3): the no-packet R2 keeps its one review whatever the classifier says
