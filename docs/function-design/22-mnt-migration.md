@@ -122,7 +122,7 @@ operator 文言の固定部は次のとおりで、いずれも末尾に改行�
 
 ## 25. MNT-03 追加: migration の前の控え（D-162 (4)）
 
-**MNT-03-D26 / D-162 (4) / D-114**（Plan Packet `docs/plans/2026-11-27-migration-backup.md`、導入の前の関門 3 の (3)）: 起動の DB の準備（`src-tauri/src/lib.rs` の `prepare_database_with_init`）は、`init`（`db::open_configured_database`。DB の open と PRAGMA だけ）の後に `read_current_version_without_ddl` で版を読み、`BASE_VERSION <= 版 < app_max_version()` のときだけ、最初の migration の前にその版のままの控えを `create_backup`（[71](71-mnt-backup.md) §71.4）で作ってから `migrate` する。
+**MNT-03-D26 / D-162 (4) / D-114**（導入の前の関門 3 の (3)）: 起動の DB の準備（`src-tauri/src/lib.rs` の `prepare_database_with_init`）は、`init`（`db::open_configured_database`。DB の open と PRAGMA だけ）の後に `read_current_version_without_ddl` で版を読み、`BASE_VERSION <= 版 < app_max_version()` のときだけ、最初の migration の前にその版のままの控えを `create_backup`（[71](71-mnt-backup.md) §71.4）で作ってから `migrate` する。
 
 - 保存先（owner の決定、repo 外の回答台帳 TD-930）: `resolve_backup_dir`（71 §71.9）の保存先。そこで作れなければ、その保存先が既定の `{app_data}/backups` と違うときだけ既定で作る。`resolve_backup_dir` の DB の error（設定を読めない）のときも既定で作る（起動の自動 backup の MNT-01-D2「読めない設定で既定へ fallback しない」は変えない）。既定でも作れなければ migration を 1 つも当てずに起動を止め、窓の前の dialog（§12.4 の MNT-03-D4・D5）に下の文を出す。
 - 保ち方（TD-931）: 控えは普通の backup と同じ名前（71 §71.3）と folder で、設定の保存先の控えは通常の保持日数の掃除（MNT-01-D3）が走ったときにその対象になり、PC の外の控え（71 §71.11）にも写る。`backup_enabled` を見ない（設定で外せない）。`cleanup_old_backups` を呼ばない。
