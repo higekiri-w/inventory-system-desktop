@@ -1165,7 +1165,7 @@ pub(super) fn complete_reconciled_restore(
 mod tests {
     use super::*;
     use crate::biz::instore_code::{allows_pair, is_instore_code_shape};
-    use crate::db::test_support::dump;
+    use crate::db::test_support::{all_tables, dump, seed_every_table};
     use std::sync::Mutex;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3720,15 +3720,17 @@ mod tests {
 
     #[test]
     fn test_restore_req903_backup_before_base_version_is_refused() {
-        // REQ-901 / REQ-903: 畳む前の版の控えは断り、今の DB へ戻る。控えの file は変えない
-        let (dir, db_path, mut conn) = csv_store();
-        register(&mut conn, &keyless("今の品"));
+        // REQ-901 / REQ-903: 起点より前の版（前の起点の 25）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
+        // 全部の表も変えない
+        let (dir, db_path, conn) = csv_store();
+        seed_every_table(&conn);
+        let before = all_tables(&conn);
         let old = dir.path().join("old.db");
         rusqlite::Connection::open(&old)
             .unwrap()
             .execute_batch(
                 "CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-                 INSERT INTO schema_versions VALUES (24, '2026-12-01T00:00:00');
+                 INSERT INTO schema_versions VALUES (25, '2026-12-01T00:00:00');
                  CREATE TABLE products (product_code TEXT PRIMARY KEY);
                  CREATE TABLE operation_logs (created_at TEXT);
                  CREATE TABLE app_settings (key TEXT);",
@@ -3739,12 +3741,12 @@ mod tests {
         assert!(crate::mnt::backup::inspect_backup(&old).is_err());
         match restore_backup(conn, &old, &db_path, allows_pair, is_instore_code_shape) {
             Err(RestoreError::Recovered(message)) => {
-                assert!(message.contains("データの版: 24"), "{message}")
+                assert!(message.contains("データの版: 25"), "{message}")
             }
             other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
         }
         assert_eq!(std::fs::read(&old).unwrap(), bytes);
         let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-        assert_eq!(count(&reopened, "SELECT COUNT(*) FROM products"), 1);
+        assert_eq!(all_tables(&reopened), before);
     }
 }

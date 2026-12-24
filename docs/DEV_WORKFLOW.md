@@ -34,7 +34,7 @@ inventory-system の開発の手続きの正本。製品の正本は下の Sourc
 | Artifact | Location | Rule |
 |---|---|---|
 | 関門・ブロッカー・製品の未決判断 | [Plans.md](../Plans.md) | 導入の前の関門・ブロッカー・製品の決まっていない判断と参照だけ（D-145 (12)）。完了は merged の PR と git log、lane の現在地は helper の status、session の進捗は handoff が持つ |
-| Plan Packet | `docs/plans/` | R3/R4 の dated `YYYY-MM-DD-*.md`。[templates/plan-packet.md](templates/plan-packet.md) の形。merge の後は、後の PR で消してよい（D-202） |
+| Plan Packet | `docs/plans/` | R3/R4 の dated `YYYY-MM-DD-*.md`。[templates/plan-packet.md](templates/plan-packet.md) の形。merge の後は、後の PR で消してよい（D-202）。計画だけに残った作業は、消す前に正本へ移す |
 | 規則の地図 | [agent-guidance/rule-map.md](agent-guidance/rule-map.md) | repo に 1 枚だけ。規則・教訓を足す前に引く（地図の最初の行） |
 | Review packets | [templates/subagent-review-packet.md](templates/subagent-review-packet.md) | Plan Review と Final Review の発注 |
 | ADRs | [adr/README.md](adr/README.md) | New durable decisions use [templates/adr.md](templates/adr.md). |

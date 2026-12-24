@@ -46,10 +46,7 @@ pub use receiving_repo::{
     ReceivingRecordWithSupplier,
 };
 #[allow(unused_imports)]
-pub use stocktake_repo::{
-    LastStocktakeSummary, NewStocktakeItem, ProductForStocktake, Stocktake, StocktakeItem,
-    StocktakeItemRow, StocktakeProgress, UncountedItem,
-};
+pub use stocktake_repo::{LastStocktakeSummary, Stocktake};
 #[allow(unused_imports)]
 pub use system_repo::{AppSetting, NewOperationLog, OperationLog};
 

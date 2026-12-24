@@ -190,47 +190,22 @@ export const commands = {
 	completed_at: string | null,
 	status: string,
 	total_cost: number | null,
+	base_date: string | null,
+	// 始めた時までに保存された計数の最大の ID（無ければ 0）
+	start_count_id: number,
+	// 戻して差し替える、前に終えた棚卸し
+	replaces_id: number | null,
 } | null, CmdError>(__TAURI_INVOKE("get_active_stocktake")),
 	/**
 	 *  新しい棚卸しを開始する
 	 *
 	 *  進行中の棚卸しが既にある場合は stocktake_in_progress エラー。
 	 */
-	startStocktake: () => typedError<StartStocktakeResult, CmdError>(__TAURI_INVOKE("start_stocktake")),
-	/**
-	 *  棚卸しアイテム一覧を取得する
-	 *
-	 *  BIZ層（stocktake_service）経由で呼び出す。読み取り専用。
-	 */
-	getStocktakeItems: (stocktakeId: number, departmentId: number | null, countedOnly: boolean | null, page: number, perPage: number) => typedError<StocktakeItemListResponse, CmdError>(__TAURI_INVOKE("get_stocktake_items", { stocktakeId, departmentId, countedOnly, page, perPage })),
-	/**
-	 *  商品コードまたはJANコードで棚卸しアイテムを取得する
-	 *
-	 *  BIZ層（stocktake_service）経由で呼び出す。読み取り専用。
-	 */
-	findStocktakeItem: (stocktakeId: number, code: string) => typedError<{
-	id: number,
-	stocktake_id: number,
-	product_code: string,
-	name: string,
-	department_name: string,
-	system_stock: number,
-	actual_count: number | null,
-	counted_at: string | null,
-	// 写しの在庫
-	current_stock: number,
-	is_discontinued: boolean,
-	stock_unit: ProductStockUnit,
-	// 効く計数（衝突のときは写しの土台の計数）
-	count_value: number | null,
-	count_kind: StockCountKind | null,
-	count_business_date: string | null,
-	stock_range_low: number | null,
-	stock_range_high: number | null,
-	recount_reasons: RecountReason[],
-	// 効く計数の値 − その計数に入っている記録だけから求めた帳簿。計数が無ければ null
-	difference: number | null,
-} | null, CmdError>(__TAURI_INVOKE("find_stocktake_item", { stocktakeId, code })),
+	startStocktake: () => typedError<Stocktake, CmdError>(__TAURI_INVOKE("start_stocktake")),
+	// いちばん新しく終えた棚卸しを戻す（終えた記録は変わらない。42）
+	reopenStocktake: (stocktakeId: number) => typedError<Stocktake, CmdError>(__TAURI_INVOKE("reopen_stocktake", { stocktakeId })),
+	// 進行中の棚卸しをやめる（数えた数は残る。42）
+	cancelStocktake: (stocktakeId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stocktake", { stocktakeId })),
 	/**
 	 *  最後に完了した棚卸しを取得する
 	 *
@@ -247,23 +222,24 @@ export const commands = {
 	 *  docs/function-design/42-cmd-sales-stocktake.md §22.5 / REQ-206 / REQ-207
 	 */
 	getStocktakeRecord: (stocktakeId: number) => typedError<StocktakeRecordDetail, CmdError>(__TAURI_INVOKE("get_stocktake_record", { stocktakeId })),
-	// 計数を保存する（既定の計数・fresh な計数。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
+	// 今の数を保存する（棚卸しが無いときも使う。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
 	saveStockCount: (request: SaveStockCountRequest) => typedError<StockCountSaveResult, CmdError>(__TAURI_INVOKE("save_stock_count", { request })),
-	// 後入力の確認と計数の欄の商品の文脈（読取りだけ。42）
-	previewStockCountPlacement: (productCode: string, businessDate: string) => typedError<CountPlacementPreview, CmdError>(__TAURI_INVOKE("preview_stock_count_placement", { productCode, businessDate })),
-	// 未計数の明細を値 0 の既定の計数でまとめて片付ける（42、35「完了」）
-	zeroUncountedItems: (stocktakeId: number, productCodes: string[], businessDate: string) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes, businessDate })),
+	// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
+	zeroUncountedItems: (stocktakeId: number, productCodes: string[]) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
 	listRecheckProducts: () => typedError<CountRecoveryTarget[], CmdError>(__TAURI_INVOKE("list_recheck_products")),
-	// 翌年の分の読取り（完了の確認の窓が確定の前に出す。読取りだけ。42、35 §20.4a）。CMD は PC の今日を BIZ へ渡す
-	previewNextYearPurchases: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, inYearReceivingItemIds: number[]) => typedError<NextYearPreview, CmdError>(__TAURI_INVOKE("preview_next_year_purchases", { stocktakeId, baseDate, initialStockChoices, inYearReceivingItemIds })),
 	/**
-	 *  棚卸しを完了する（基準日と初期在庫の選択と、確認の窓で見せた翌年の分を受ける。拒否は `stocktake_guard` の
-	 *  `completion_blocked` か `next_year_changed`。42）
+	 *  終える前に見せる一覧（評価額・戻した棚卸しの変わった所・翌年の分。読取りだけ。42、35 §20.4a）。
+	 *  CMD は PC の今日を BIZ へ渡す
+	 */
+	previewCompletion: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, inYearReceivingItemIds: number[], choices: StocktakeChangeChoice[]) => typedError<CompletionPreview, CmdError>(__TAURI_INVOKE("preview_completion", { stocktakeId, baseDate, initialStockChoices, inYearReceivingItemIds, choices })),
+	/**
+	 *  棚卸しを完了する（基準日と初期在庫・翌年の分の選択と、終える前に見せた一覧を受ける。拒否は `stocktake_guard` の
+	 *  `completion_blocked` か `confirmation_changed`。42）
 	 *
 	 *  完了後に整合性チェック（D-2統合）を自動実行し、結果を含めて返す。CMD は PC の今日を BIZ へ渡す。
 	 */
-	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, nextYearChoices: NextYearChoice[], nextYearUnassignedIds: number[], nextYearCutoffExists: boolean) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices, nextYearChoices, nextYearUnassignedIds, nextYearCutoffExists })),
+	completeStocktake: (stocktakeId: number, baseDate: string, initialStockChoices: { [key in string]: boolean }, nextYearChoices: NextYearChoice[], shown: CompletionPreview) => typedError<StocktakeResult, CmdError>(__TAURI_INVOKE("complete_stocktake", { stocktakeId, baseDate, initialStockChoices, nextYearChoices, shown })),
 	/**
 	 *  在庫整合性チェックを実行する
 	 *
@@ -342,10 +318,7 @@ export type AfterCompletionDiffItem = {
 	product_name: string,
 	stock_unit: ProductStockUnit,
 	valuation_quantity: number,
-	/**
-	 *  基準日の時点の在庫（基準日が null の完了済みの行は完了の時点の在庫）。翌年の分を持つ完了は、
-	 *  今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
-	 */
+	// 基準日の時点の在庫から、今の翌年の分を引いて 0 で止めた後の数（範囲の両端も。D-178）
 	stock_at_base_date: number,
 	stock_at_base_date_low: number | null,
 	stock_at_base_date_high: number | null,
@@ -477,6 +450,22 @@ export type CompletionBlockReason = "recheck" | "uncounted" |
 // 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
 "initial_stock_after_base_date";
 
+// 終える前の一覧（42 `preview_completion`）
+export type CompletionPreview = {
+	stocktake_id: number,
+	base_date: string,
+	// 今の選びで終えたときの合計（円）。終えられない理由があれば None
+	total_cost: number | null,
+	// 選択に依らず候補の全部（届いた日・明細 id の順）
+	candidates: NextYearCandidate[],
+	// その選択で 0 で止まる品（商品コードの順）
+	clamped: NextYearClampedItem[],
+	unassigned: NextYearUnassignedReceiving[],
+	cutoff_exists: boolean,
+	// 戻した棚卸しで、前に終えたときと違う商品（商品コードの順）
+	changes: StocktakeChange[],
+};
+
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
 export type CostDiff = {
 	product_code: string,
@@ -485,24 +474,7 @@ export type CostDiff = {
 	received_cost_price_centi: number,
 };
 
-// 後入力の確認と計数の欄の商品の文脈（42・35）
-export type CountPlacementPreview = {
-	later_count_exists: boolean,
-	product_name: string,
-	stock_unit: ProductStockUnit,
-	stock: number,
-	stock_range_low: number | null,
-	stock_range_high: number | null,
-	recount_reasons: RecountReason[],
-	count_value: number | null,
-	count_kind: StockCountKind | null,
-	count_business_date: string | null,
-};
-
-// 回復先（40）。進行中の棚卸しの明細で数える / 棚卸しの外で今の数を入れる
-export type CountRecoveryAction = "active_count" | "count_now";
-
-// 要再確認・完了の拒否の対象（40）。参照なしは null（架空の ID を使わない）
+// 要再確認・完了の拒否の対象（40）。数え直しが要るのは、範囲があるとき
 export type CountRecoveryTarget = {
 	product_code: string,
 	product_name: string,
@@ -511,12 +483,7 @@ export type CountRecoveryTarget = {
 	stock: number,
 	stock_range_low: number | null,
 	stock_range_high: number | null,
-	stocktake_item_id: number | null,
-	stocktake_id: number | null,
-	action: CountRecoveryAction,
 	block_reason: CompletionBlockReason | null,
-	// 要再確認の対象のときだけ。重複なし、ADR D3 の順
-	recount_reasons: RecountReason[],
 };
 
 /**
@@ -865,16 +832,6 @@ export type NextYearClampedItem = {
 	stock_unit: ProductStockUnit,
 	stock_at_base_date: number,
 	next_year_quantity: number,
-};
-
-// 翌年の分の読取りの結果（42 `preview_next_year_purchases`）
-export type NextYearPreview = {
-	// 選択に依らず候補の全部（届いた日・明細 id の順）
-	candidates: NextYearCandidate[],
-	// その選択で 0 で止まる品（商品コードの順）
-	clamped: NextYearClampedItem[],
-	unassigned: NextYearUnassignedReceiving[],
-	cutoff_exists: boolean,
 };
 
 // 問屋を選んでいない入庫の明細（35 §20.4a）
@@ -1234,9 +1191,6 @@ export type RecordCancelResult = {
 	stock_warnings: string[],
 };
 
-// 要再確認の理由（40。ADR D3。この順）
-export type RecountReason = "same_date_movement" | "conflicting_counts";
-
 // 参照先種別（db-design/tracking-system-tables.md: inventory_movements.reference_type CHECK制約に対応）
 export type ReferenceType = "receiving_record" | "disposal_record" | "stocktake" | "transfer_record";
 
@@ -1311,9 +1265,8 @@ export type RestorePreviousStockRange = {
 export type SaveStockCountRequest = {
 	product_code: string,
 	count_value: number,
-	fresh: boolean,
+	// 数えた日。今日でなければ断る（日をまたいで残った数を、今の数として保存しない）
 	business_date: string,
-	stocktake_item_id: number | null,
 };
 
 // 検索ソートキー
@@ -1321,12 +1274,6 @@ export type SortKey = "Name" | "ProductCode" | "StockQuantity" | "SellingPrice";
 
 // 検索ソート順
 export type SortOrder = "Asc" | "Desc";
-
-// 棚卸し開始結果
-export type StartStocktakeResult = {
-	stocktake_id: number,
-	item_count: number,
-};
 
 // 在庫補正詳細（差は持たず、画面は before → after を並べる。36）
 export type StockAdjustment = {
@@ -1351,24 +1298,15 @@ export type StockCountHistory = {
 	count_value: number,
 	// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
 	stock_unit: ProductStockUnit,
-	count_kind: StockCountKind,
 	stocktake_id: number | null,
 	// `stocktake_id` があるときだけ棚卸しの記録への link
 	source: MovementSourceLink | null,
 };
 
-// 計数の種類（「数を保存」「0 にする」= default、「入れ直す」= fresh）
-export type StockCountKind = "default" | "fresh";
-
 // 計数の保存の結果（42）
 export type StockCountSaveResult = {
 	id: number,
-	count_kind: StockCountKind,
 	stock: number,
-	stock_range_low: number | null,
-	stock_range_high: number | null,
-	recount_reasons: RecountReason[],
-	later_count_exists: boolean,
 };
 
 /**
@@ -1433,51 +1371,48 @@ export type Stocktake = {
 	completed_at: string | null,
 	status: string,
 	total_cost: number | null,
+	base_date: string | null,
+	// 始めた時までに保存された計数の最大の ID（無ければ 0）
+	start_count_id: number,
+	// 戻して差し替える、前に終えた棚卸し
+	replaces_id: number | null,
 };
 
-// 棚卸し明細（一覧と検索。35「読取り」）
-export type StocktakeItemDetail = {
-	id: number,
-	stocktake_id: number,
-	product_code: string,
-	name: string,
-	department_name: string,
-	system_stock: number,
-	actual_count: number | null,
-	counted_at: string | null,
-	// 写しの在庫
-	current_stock: number,
-	is_discontinued: boolean,
-	stock_unit: ProductStockUnit,
-	// 効く計数（衝突のときは写しの土台の計数）
+// 前に終えたときか今の、数と原価と評価額
+export type StocktakeBasis = {
+	count_id: number | null,
 	count_value: number | null,
-	count_kind: StockCountKind | null,
 	count_business_date: string | null,
-	stock_range_low: number | null,
-	stock_range_high: number | null,
-	recount_reasons: RecountReason[],
-	// 効く計数の値 − その計数に入っている記録だけから求めた帳簿。計数が無ければ null
-	difference: number | null,
+	// この計数で評価する数（基準日の時点の在庫から、翌年の分を引いた後）
+	quantity: number,
+	// 数え直しが要るときの範囲。要らなければ None
+	quantity_low: number | null,
+	quantity_high: number | null,
+	cost_price_centi: number,
+	// この数とこの原価での評価額。数え直しが要るなら None
+	yen: number | null,
 };
 
-/**
- *  棚卸しアイテム一覧レスポンス（CMD-10 get_stocktake_items 専用）
- *
- *  items（PaginatedResult相当）+ progress を1レスポンスにまとめる。
- */
-export type StocktakeItemListResponse = {
-	items: StocktakeItemDetail[],
-	progress: StocktakeProgress,
-	total_count: number,
-	page: number,
-	per_page: number,
+// 前に終えたときと数か原価が違う商品と、その選び（TD-1766・1768）
+export type StocktakeChange = {
+	product_code: string,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	// None = 終えた後に登録した
+	previous: StocktakeBasis | null,
+	current: StocktakeBasis,
+	// 後から登録した商品では、この棚卸しに入れるか
+	use_current_count: boolean,
+	use_current_cost: boolean,
+	// この選びでの評価額。None = この棚卸しに入れないか、数え直しが要る
+	yen: number | null,
 };
 
-// 棚卸し進捗
-export type StocktakeProgress = {
-	total_items: number,
-	counted_items: number,
-	uncounted_items: number,
+// 戻した棚卸しで、変わった商品の選び（TD-1766・1768）。載せない商品は、初めの選びのまま
+export type StocktakeChangeChoice = {
+	product_code: string,
+	use_current_count: boolean,
+	use_current_cost: boolean,
 };
 
 // 棚卸し記録詳細の wire DTO。
@@ -1487,31 +1422,34 @@ export type StocktakeRecordDetail = {
 	completed_at: string | null,
 	status: StocktakeStatus,
 	total_cost: number | null,
-	// 基準日（この版より前に完了した棚卸しと進行中は null。D-167）
+	// 基準日（進行中は null。D-167）
 	base_date: string | null,
+	// 差し替える前に終えた棚卸し（紙と画面で、前の額を並べる）
+	replaces: LastStocktakeSummary | null,
+	// この棚卸しを差し替えて終えた棚卸し
+	replaced_by: number | null,
 	item_count: number,
 	items: StocktakeRecordDetailItem[],
 	after_completion: AfterCompletionDiff | null,
 };
 
-// 棚卸し記録詳細の明細（65。完了した棚卸しは完了の時点のカーソルの効く計数）
+// 棚卸し記録詳細の明細（65。数・原価は終えたときに書いた値）
 export type StocktakeRecordDetailItem = {
 	product_code: string,
 	product_name: string,
 	department_name: string,
 	stock_unit: ProductStockUnit,
 	count_value: number | null,
-	count_kind: StockCountKind | null,
 	count_business_date: string | null,
 	difference: number | null,
-	valuation_quantity: number | null,
-	valuation_cost_price_centi: number | null,
-	// 差異が負で評価原価があるときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
+	valuation_quantity: number,
+	valuation_cost_price_centi: number,
+	// 差異が負のときの行のロス原価（1/100 円の十進の文字列。SPEC-UNIT-D6）
 	loss_cost_centi: string | null,
 	// 登録日が基準日より後の初期在庫の選択（true = 評価に入れた、false = 外した、null = 当たらない。TD-934）
 	initial_stock_included: boolean | null,
-	// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0、翌年の分を持つ版より前の完了と進行中は null。D-178）
-	next_year_quantity: number | null,
+	// 完了で固定した翌年の分（0 で止める前。候補の無い品は 0。D-178）
+	next_year_quantity: number,
 };
 
 // 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）
@@ -1522,8 +1460,8 @@ export type StocktakeRecovery = {
 
 // 回復型の code（40）
 export type StocktakeRecoveryCode = "completion_blocked" |
-// 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
-"next_year_changed";
+// 終える前に見せた一覧が、完了の TX で求め直したものと違う（targets は空。35「完了」）
+"confirmation_changed";
 
 // 棚卸し完了結果（在庫を動かさないので補正の一覧は持たない）
 export type StocktakeResult = {

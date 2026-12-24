@@ -228,13 +228,13 @@ fn test_create_product_req101_initial_stock_movement_and_copy_match() {
 
 #[test]
 #[serial]
-fn test_create_product_req101_stocktake_auto_add() {
-    // REQ-101: 棚卸し中に商品登録で stocktake_items 自動追加
+fn test_create_product_req101_during_stocktake_writes_no_items() {
+    // REQ-101 / REQ-205: 棚卸しの明細は終えるときに書くので、棚卸し中の登録では書かない
     let (_dir, mut conn) = setup_test_db();
 
     // 棚卸し開始（直接SQL）
     conn.execute(
-        "INSERT INTO stocktakes (started_at, status) VALUES ('2026-10-01T09:00:00', 'in_progress')",
+        "INSERT INTO stocktakes (started_at, start_count_id) VALUES ('2026-10-01T09:00:00', 0)",
         [],
     )
     .unwrap();
@@ -249,7 +249,7 @@ fn test_create_product_req101_stocktake_auto_add() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(count, 1, "棚卸し中は stocktake_items に自動追加");
+    assert_eq!(count, 0);
 }
 
 #[test]
@@ -2890,13 +2890,12 @@ fn test_commit_import_req104_initial_stock_movement_and_copy_match() {
 
 #[test]
 #[serial]
-fn test_commit_import_req104_active_stocktake() {
-    // REQ-104: 一括インポート — 進行中棚卸し → stocktake_item自動追加
-    // BIZ-01 §4.8: 進行中棚卸し → stocktake_item自動追加
+fn test_commit_import_req104_during_stocktake_writes_no_items() {
+    // REQ-104 / REQ-205: 棚卸しの明細は終えるときに書くので、棚卸し中の一括インポートでは書かない
     let (_dir, mut conn) = setup_test_db();
     // 棚卸しを直接作成
     conn.execute(
-        "INSERT INTO stocktakes (started_at, status) VALUES ('2026-10-01T09:00:00', 'in_progress')",
+        "INSERT INTO stocktakes (started_at, start_count_id) VALUES ('2026-10-01T09:00:00', 0)",
         [],
     )
     .unwrap();
@@ -2910,21 +2909,6 @@ fn test_commit_import_req104_active_stocktake() {
             [],
             |row| row.get(0),
         )
-        .unwrap();
-    assert_eq!(count, 1, "stocktake_item が自動追加されるべき");
-}
-
-#[test]
-#[serial]
-fn test_commit_import_req104_no_stocktake() {
-    // REQ-104: 一括インポート — 棚卸しなし → stocktake_item作成なし
-    // BIZ-01 §4.8: 棚卸しなし → stocktake_item作成なし
-    let (_dir, mut conn) = setup_test_db();
-    let row = make_import_row("NS-001", "棚卸しなし");
-    commit_import(&mut conn, vec![row], vec![], "").unwrap();
-
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM stocktake_items", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 0);
 }

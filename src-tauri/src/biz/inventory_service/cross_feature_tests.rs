@@ -193,10 +193,8 @@ fn test_cross_feature_req201_req204_model() {
 enum Temporal {
     /// 棚卸しを開始する
     Start,
-    /// SKU0 の既定の計数（日付 DATE、値は現物の数）
+    /// SKU0 を数える（日付 DATE、値は現物の数）
     Count,
-    /// SKU0 の fresh な計数（今日 DATE）
-    Recount,
     /// 業務日 DATE の入出庫
     Move(Operation),
     /// もう一方の商品を 0 にしてから完了する。completion_blocked なら理由を積んで続ける
@@ -225,25 +223,14 @@ impl TemporalWorld {
             .unwrap()
     }
 
-    fn save(&mut self, fresh: bool) {
-        let item = self
-            .world
-            .conn()
-            .query_row(
-                "SELECT id FROM stocktake_items WHERE stocktake_id=?1 AND product_code=?2",
-                (self.stocktake, CODES[0]),
-                |r| r.get(0),
-            )
-            .unwrap();
+    fn save(&mut self) {
         let count_value = self.world.stock[0];
         stocktake_service::save_stock_count(
             self.world.conn_mut(),
             &stocktake_service::SaveStockCountRequest {
                 product_code: CODES[0].to_string(),
                 count_value,
-                fresh,
                 business_date: DATE.to_string(),
-                stocktake_item_id: Some(item),
             },
             DATE,
         )
@@ -255,7 +242,7 @@ impl TemporalWorld {
             Temporal::Start => {
                 self.stocktake = stocktake_service::start_stocktake(self.world.conn_mut())
                     .unwrap()
-                    .stocktake_id;
+                    .id;
                 // 開始日を DATE の年に揃える（実時計のままだと年が変わると基準日の下限が DATE より後になる。D-167）
                 self.world
                     .conn()
@@ -265,8 +252,7 @@ impl TemporalWorld {
                     )
                     .unwrap();
             }
-            Temporal::Count => self.save(false),
-            Temporal::Recount => self.save(true),
+            Temporal::Count => self.save(),
             Temporal::Move(operation) => self.world.perform(operation),
             Temporal::Complete => {
                 let stocktake_id = self.stocktake;
@@ -276,20 +262,16 @@ impl TemporalWorld {
                         stocktake_id,
                         &[CODES[1].to_string()],
                         DATE,
-                        DATE,
                     )
                     .unwrap();
                     self.zeroed = true;
                 }
                 let before = self.copy();
-                let result = stocktake_service::complete_stocktake(
+                let result = stocktake_service::test_support::complete_as_shown(
                     self.world.conn_mut(),
-                    &stocktake_service::CompleteStocktakeRequest {
-                        stocktake_id,
-                        today: DATE.to_string(),
-                        base_date: DATE.to_string(),
-                        ..Default::default()
-                    },
+                    stocktake_id,
+                    DATE,
+                    DATE,
                 );
                 match result {
                     Ok(_) => {
@@ -348,12 +330,12 @@ fn temporal_trace(actions: &[Temporal]) -> Result<Vec<Vec<CompletionBlockReason>
 
 #[test]
 fn test_cross_feature_req205_controls() {
-    // REQ-205: XFA-D2。数えて動かずに終える列と、動かした後に入れ直して終える列は、一度も止まらない
+    // REQ-205: XFA-D2。数えて動かずに終える列と、動かした後に数え直して終える列は、一度も止まらない
     use Temporal::*;
     for actions in [
         vec![Start, Count, Complete],
-        vec![Start, Count, Move(Operation::Receive), Recount, Complete],
-        vec![Start, Count, Move(Operation::Dispose), Recount, Complete],
+        vec![Start, Count, Move(Operation::Receive), Count, Complete],
+        vec![Start, Count, Move(Operation::Dispose), Count, Complete],
     ] {
         assert_eq!(temporal_trace(&actions), Ok(vec![]), "{actions:?}");
     }
@@ -362,10 +344,10 @@ fn test_cross_feature_req205_controls() {
 #[test]
 fn test_cross_feature_req205_count_then_movement_is_kept() {
     // REQ-205 / REQ-201 / REQ-204: XFA-D2,D4。数えた後の入出庫が完了で打ち消されない。
-    // 同じ日の記録は決まらないので 1 回目の完了は要再確認で止まり、入れ直しの後に通る
+    // 同じ日の記録は決まらないので 1 回目の完了は要再確認で止まり、数え直しの後に通る
     use Temporal::*;
     for operation in [Operation::Receive, Operation::Dispose] {
-        let actions = [Start, Count, Move(operation), Complete, Recount, Complete];
+        let actions = [Start, Count, Move(operation), Complete, Count, Complete];
         assert_eq!(
             temporal_trace(&actions),
             Ok(vec![vec![CompletionBlockReason::Recheck]]),
