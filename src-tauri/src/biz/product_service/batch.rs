@@ -807,8 +807,12 @@ pub(crate) mod tests {
         two.product.updated_at = now[1].product.updated_at.clone();
         assert_eq!(format!("{now:?}"), format!("{:?}", [one, two, three]));
 
-        // 同じ内容をもう一度送っても、履歴とログは増えない
-        create_product_batch(&mut conn, req.clone()).unwrap();
+        // 同じ内容をもう一度送ると同じ結果が返り、履歴とログは増えない
+        let replay = create_product_batch(&mut conn, req.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
         assert_eq!(history(&conn, "P-1"), [(500, 520, 8333, 8333)]);
         assert_eq!(history(&conn, "P-2"), [(500, 500, 8333, 9000)]);
         assert_eq!(history(&conn, "P-3"), []);
@@ -839,11 +843,54 @@ pub(crate) mod tests {
             (cost.old_cost_price_centi, cost.new_cost_price_centi),
             (8333, 9000)
         );
-        req.price_changes[0].selling_price = Some(530);
+
+        // 同じ鍵で、売価か原価の片方だけを替えた要求は断る
+        let mut other_selling = req.clone();
+        other_selling.price_changes[0].selling_price = Some(530);
+        let mut other_cost = req.clone();
+        other_cost.price_changes[2].cost_price_centi = Some(9001);
+        for other in [other_selling, other_cost] {
+            assert!(matches!(
+                create_product_batch(&mut conn, other),
+                Err(BizError::IdempotencyConflict(_))
+            ));
+        }
+
+        // 前の結果が未確認の間は、直しだけの新しい要求も断る
+        req.idempotency_key = "next".into();
         assert!(matches!(
             create_product_batch(&mut conn, req),
-            Err(BizError::IdempotencyConflict(_))
+            Err(BizError::ValidationFailed(_))
         ));
+    }
+
+    #[test]
+    fn test_batch_req104_price_change_writes_both_prices() {
+        // REQ-104 / BIZ-01-D14
+        let mut conn = init_database(":memory:").unwrap();
+        seed_priced(&conn);
+        let mut expected = get_product(&conn, "P-1").unwrap();
+        let mut req = example(None);
+        req.rows.clear();
+        req.price_changes = vec![price_change("P-1", Some(525), Some(8001))];
+        let saved = create_product_batch(&mut conn, req).unwrap();
+        assert_eq!(
+            serde_json::to_value(saved.price_changes).unwrap(),
+            serde_json::json!([{
+                "product_code": "P-1",
+                "product_name": "白",
+                "old_selling_price": 500,
+                "new_selling_price": 525,
+                "old_cost_price_centi": 8333,
+                "new_cost_price_centi": 8001,
+            }])
+        );
+        let now = get_product(&conn, "P-1").unwrap();
+        expected.product.selling_price = 525;
+        expected.product.cost_price_centi = 8001;
+        expected.product.updated_at = now.product.updated_at.clone();
+        assert_eq!(format!("{now:?}"), format!("{expected:?}"));
+        assert_eq!(history(&conn, "P-1"), [(500, 525, 8333, 8001)]);
     }
 
     #[test]
