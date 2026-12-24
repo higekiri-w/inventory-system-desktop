@@ -302,14 +302,16 @@ function walk(N) {
   choose($("kdept"), DEPT);
   const paste = new w.Event("paste", { bubbles: true, cancelable: true });
   const lines = [
-    ["品名", "大きさ", "売価", "原価", "単位", "備考"],
+    ["品名", "大きさ", "売価", "原価", "単位", "備考", "部門"],
     [G(11), S, 300, 200, "個", NOTE],
-    [G(2), S, 300, 200, "個", NOTE],
+    [G(2), S, 300, 200, "個", NOTE, N("部門", 2)], // 登録していない部門
   ];
   paste.clipboardData = { getData: () => lines.map((x) => x.join("\t")).join("\n") };
   cell("jan").dispatchEvent(paste);
   assert.deepEqual([cell("name").value, cell("size").value, cell("note").value], [G(11), S, NOTE]);
   says("klist", `もう店にある（${T(2)}）`);
+  const unknown = $("klist").children[1].querySelector("[data-c=dept]");
+  assert.equal(unknown.options[unknown.selectedIndex].textContent, N("部門", 2));
   click($("kgo"));
   assert.equal(cell("name").value, G(2));
   click(cell("jan").closest("tr").querySelector("[data-del]"));
