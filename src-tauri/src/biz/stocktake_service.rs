@@ -441,6 +441,11 @@ fn validate_base_date(
     today: &str,
 ) -> Result<(), BizError> {
     validate_business_date(base_date)?;
+    if base_date > today {
+        return Err(BizError::ValidationFailed(
+            "基準日に未来の日付は選べません".to_string(),
+        ));
+    }
     if let Some(replaced) = replaced_stocktake(conn, stocktake)? {
         if replaced.base_date.as_deref() != Some(base_date) {
             return Err(BizError::ValidationFailed(
@@ -448,11 +453,6 @@ fn validate_base_date(
             ));
         }
         return Ok(());
-    }
-    if base_date > today {
-        return Err(BizError::ValidationFailed(
-            "基準日に未来の日付は選べません".to_string(),
-        ));
     }
     let started_at = stocktake.started_at.as_str();
     let start_year: i32 = started_at
@@ -2281,6 +2281,7 @@ mod tests {
             stock_range_high: Some(12),
             block_reason: None,
         };
+        let rows = count_rows(&conn);
         assert_eq!(
             list_recheck_products(&conn).unwrap(),
             [
@@ -2288,6 +2289,7 @@ mod tests {
                 target("C9-L", ProductStockUnit::M),
             ]
         );
+        assert_eq!(count_rows(&conn), rows, "一覧は計数を足さない");
     }
 
     // =====================================================================
@@ -2460,11 +2462,15 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "R1-A", 10);
         seed_product_with_unit(&conn, "R1-L", "m", 200, 38_500);
+        // 始める前に 0 と数えた廃番の商品。この棚卸しでは数えない
+        seed_product_custom(&conn, "R1-Z", true, 0, 300);
+        save(&mut conn, "R1-Z", 0, D1).unwrap();
         let st_id = start_and_count_all(&mut conn, &[("R1-A", 8), ("R1-L", 150)]);
         complete(&mut conn, st_id).unwrap();
         // 完了の後の計数は明細を変えない
         save(&mut conn, "R1-A", 3, D).unwrap();
         let detail = record(&conn, st_id);
+        assert_eq!(detail.id, st_id);
         assert_eq!(detail.status, StocktakeStatus::Completed);
         assert_eq!(
             detail.items,
@@ -2494,6 +2500,20 @@ mod tests {
                     valuation_quantity: 150,
                     valuation_cost_price_centi: 38_500,
                     loss_cost_centi: Some("19250".into()),
+                    initial_stock_included: None,
+                    next_year_quantity: 0,
+                },
+                StocktakeRecordDetailItem {
+                    product_code: "R1-Z".into(),
+                    product_name: "商品R1-Z".into(),
+                    department_name: detail.items[2].department_name.clone(),
+                    stock_unit: ProductStockUnit::Pcs,
+                    count_value: Some(0),
+                    count_business_date: Some(D1.into()),
+                    difference: None,
+                    valuation_quantity: 0,
+                    valuation_cost_price_centi: 300,
+                    loss_cost_centi: None,
                     initial_stock_included: None,
                     next_year_quantity: 0,
                 },
@@ -3902,8 +3922,24 @@ mod tests {
                 .stocktake_id
         };
         assert_eq!(last(&conn), first);
+        // 戻した日の年から求める下限は当てない。3 年後に戻しても、前と同じ日で終えられる
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2030-03-01T09:00:00' WHERE id = ?1",
+            [third],
+        )
+        .unwrap();
         complete_as_shown(&mut conn, third, "2027-12-31", "2028-01-06").unwrap();
         assert_eq!(last(&conn), third);
+
+        // D-167: PC の日付を 12/30 に戻すと、前と同じ 12/31 でも、一覧の読取りと終える関数の両方が断る
+        let fourth = reopen(&mut conn, third);
+        let (base, today) = ("2027-12-31", "2027-12-30");
+        let refused = |result: Result<(), BizError>| matches!(result, Err(BizError::ValidationFailed(m)) if m == "基準日に未来の日付は選べません");
+        let shown = preview_completion(&conn, fourth, base, &HashMap::new(), &[], today);
+        assert!(refused(shown.map(|_| ())));
+        let completed = complete_as_shown(&mut conn, fourth, base, today);
+        assert!(refused(completed.map(|_| ())));
+        assert_nothing_written(&conn, fourth);
     }
 
     /// 記録の一覧での棚卸しの状態
@@ -4094,6 +4130,34 @@ mod tests {
             finish_with(&mut conn, second, &[], &[("A", true, false)]),
             1_200
         );
+
+        // --- 数と原価の両方が変わった 1 商品（前 10 個・100 円、今 4 個・130 円）。片方だけを選べる
+        for (use_count, use_cost, quantity, cost_centi, yen) in [
+            (false, false, 10, 10_000, 1_000),
+            (true, false, 4, 10_000, 400),
+            (false, true, 10, 13_000, 1_300),
+            (true, true, 4, 13_000, 520),
+        ] {
+            let (_dir, mut conn, first) = completed(&[("A", 10)]);
+            save(&mut conn, "A", 4, J2).unwrap();
+            set_cost(&mut conn, "A", 130);
+            let second = reopen(&mut conn, first);
+            let shown = pick(&conn, second, &[], &[("A", use_count, use_cost)]);
+            assert_eq!(
+                (shown.changes[0].yen, shown.total_cost),
+                (Some(yen), Some(yen))
+            );
+            assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, yen);
+            let item = &record(&conn, second).items[0];
+            assert_eq!(
+                (
+                    item.count_value,
+                    item.valuation_quantity,
+                    item.valuation_cost_price_centi
+                ),
+                (Some(quantity), quantity, cost_centi)
+            );
+        }
 
         // --- 戻した後に直すと初めから今の数。やめてまた戻すと、戻す前に直した数になる
         let (_dir, mut conn, first) = completed(&[("A", 10)]);

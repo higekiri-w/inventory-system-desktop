@@ -391,9 +391,9 @@ export type BackupResult = {
 export type BatchAssignment = {
 	row_id: string,
 	product_code: string,
-	product_name?: string,
+	product_name: string,
 	instore_code: string | null,
-	sales_number?: string | null,
+	sales_number: string | null,
 };
 
 export type BatchConfirmation = {
@@ -607,7 +607,7 @@ export type DraftLine = {
 	quantity: string,
 	cost_price: string,
 	new_product: DraftNewProduct | null,
-	auto_numbers?: string[],
+	auto_numbers: string[],
 };
 
 export type DraftNewProduct = {
@@ -903,11 +903,7 @@ export type OperationLog = {
 	created_at: string,
 };
 
-/**
- *  ページネーション付き検索結果
- *
- *  20-io-product-repo.md §2.10
- */
+// ページネーション付き検索結果
 export type PaginatedResult<T> = {
 	items: T[],
 	total_count: number,

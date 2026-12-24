@@ -266,14 +266,7 @@ fn test_draft_req201_restart_before_and_after_commit() {
     let mut form = save("A");
     form.input.wholesaler_id = Some(house);
     form.input.rows.extend(existing_save().input.rows);
-    save_receiving_draft(&mut db, form).unwrap();
-    // v22 の入力は番号の根拠を持たない。照合値は保存した当時の JSON に対して作る。
-    db.execute(
-        "UPDATE receiving_drafts
-         SET payload = json_remove(payload, '$.rows[0].auto_numbers', '$.rows[1].auto_numbers')",
-        [],
-    )
-    .unwrap();
+    save_receiving_draft(&mut db, form.clone()).unwrap();
     let mut req = DraftCommit {
         year_answer: Some(YearAnswer {
             cutoff: "12-01".into(),
@@ -317,15 +310,11 @@ fn test_draft_req201_restart_before_and_after_commit() {
     edit.revision = d.revision;
     assert!(save_receiving_draft(&mut db, edit.clone()).is_err());
     assert_eq!(count(&db, "receiving_records"), 0);
-    assert!(d.input.rows[0].auto_numbers.is_empty());
+    assert_eq!(
+        serde_json::to_value(&d.input).unwrap(),
+        serde_json::to_value(&form.input).unwrap()
+    );
     let result = commit_receiving_draft(&mut db, d.pending.unwrap()).unwrap();
-    db.execute(
-        "UPDATE receiving_drafts
-         SET result_json = json_remove(result_json,
-             '$.products.rows[0].product_name', '$.products.rows[1].product_name')",
-        [],
-    )
-    .unwrap();
     drop(db);
     let mut db = reopen();
     assert!(list_receiving_drafts(&db, "active", 1).unwrap().is_empty());

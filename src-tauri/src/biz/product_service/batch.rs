@@ -41,12 +41,8 @@ pub struct ProductBatchRequest {
 pub struct BatchAssignment {
     pub row_id: String,
     pub product_code: String,
-    // v22 で確定した表と入庫には登録時の品名がない。
-    #[serde(default)]
     pub product_name: String,
     pub instore_code: Option<String>,
-    // 以前の確定結果の表示で、現在のマスタや商品キーから当時の販売番号を推測しない。
-    #[serde(default)]
     pub sales_number: Option<String>,
 }
 
