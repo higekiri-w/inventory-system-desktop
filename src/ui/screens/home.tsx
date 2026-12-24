@@ -1,23 +1,25 @@
 // ホーム（#home）。途中のものを上から並べ、右に今日の店を出す。どの画面も、記録を変えたら summary() を呼ぶ
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode } from "react";
 import { boxfoot, dnow, ended, waits } from "../box";
 import { deliveries } from "../data/box";
 import { reg } from "../data/config";
-import { all, clashes, untagged } from "../data/goods";
+import { all, clashes, onceReset, saveItem, untagged } from "../data/goods";
+import { flush, onceDue, onceN, unsent } from "../data/price";
 import { houses } from "../data/regist";
 import { bills, days, daysLeft, past, sneed, today } from "../data/sales";
-import { rrest } from "../legacy/backup";
-import { flush, onceDue, onceN, unsent } from "../legacy/box";
-import { kfull } from "../legacy/bulk";
-import { isLow } from "../legacy/config";
-import { ineeds, inowText, iready } from "../legacy/file";
-import { stale, stotal } from "../legacy/sales";
-import { takeNow } from "../legacy/take";
-import { SearchBox, mark, view } from "../parts";
-import { $, dname, have, rtitle, rval, yen } from "../shared";
+import { ICON, SearchBox, Svg, mark, view } from "../parts";
+import { $, NAV, dname, focusIn, have, rtitle, rval, yen } from "../shared";
 import { S } from "../state";
+import { rrest } from "./backup";
+import { kfull } from "./bulk";
+import { isLow } from "./config";
+import { ineeds, inowText, iready } from "./file";
+import { refind, setFind } from "./goods";
 import { lrest, lrows } from "./link";
 import { xrows, xsum } from "./reprice";
+import { stale, stotal } from "./sales";
+import { goTo } from "./shell";
+import { takeNow } from "./take";
 
 const homeView = view();
 export function summary(): void {
@@ -40,6 +42,9 @@ interface Row {
   /** 続ける先の画面。無ければ、その場で済む */
   go?: string;
   data?: Record<`data-${string}`, string | number>;
+  /** その場で済ませる操作。once はその目印 */
+  once?: string;
+  run?: () => void;
   word?: string;
   label?: string;
 }
@@ -171,7 +176,11 @@ const onces = (): Rows => [
   S.onceBack !== null && {
     t: `${S.onceBack.i.name}の原価`,
     p: `いつもの${S.onceBack.i.cost}円に戻しました。`,
-    data: { "data-once": "undo" },
+    once: "undo",
+    run: () => {
+      if (S.onceBack) saveItem(S.onceBack.i, S.onceBack.was);
+      S.onceBack = null;
+    },
     word: "取り消す",
   },
   ...all()
@@ -185,7 +194,10 @@ const onces = (): Rows => [
           {`今 ${i.cost}円、いつも ${i.once?.cost}円`}
         </>
       ),
-      data: { "data-once": i.name },
+      once: i.name,
+      run: () => {
+        S.onceBack = { i, was: onceReset(i) };
+      },
       word: `${i.once?.cost}円に戻す`,
     })),
 ];
@@ -227,60 +239,45 @@ const tags = (): Rows =>
       },
   );
 
-// 左の目次と同じ絵。集めるときに移す（parts.tsx に置き、Frame.tsx もこれを使う）
-const BOX = (
-  <>
-    <path d="M3 8l9-4 9 4v9l-9 4-9-4z" />
-    <path d="M3 8l9 4 9-4M12 12v9" />
-  </>
-);
-const TAG = (
-  <>
-    <path d="M3 12V4h8l10 10-8 8z" />
-    <circle cx="7.5" cy="8.5" r="1.3" />
-  </>
-);
-const RECEIPT = (
-  <>
-    <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
-    <path d="M9 8h6M9 12h6" />
-  </>
-);
-const LIST = (
-  <>
-    <path d="M5 5h14v16H5zM9 3h6v4H9z" />
-    <path d="M9 13l2 2 4-4" />
-  </>
-);
 /** 続ける先ごとの絵。バックアップには無い */
-const ICON: Partial<Record<string, ReactNode>> = {
-  box: BOX,
-  vendor: BOX,
-  goods: TAG,
-  regist: TAG,
-  bulk: TAG,
-  file: TAG,
-  reprice: TAG,
-  sales: RECEIPT,
-  link: RECEIPT,
-  config: RECEIPT,
-  take: LIST,
+const ICONS: Partial<Record<string, ReactNode>> = {
+  box: ICON.box,
+  vendor: ICON.box,
+  goods: ICON.tag,
+  regist: ICON.tag,
+  bulk: ICON.tag,
+  file: ICON.tag,
+  reprice: ICON.tag,
+  sales: ICON.receipt,
+  link: ICON.receipt,
+  config: ICON.receipt,
+  take: ICON.list,
 };
-function Li({ t, sub, p, go, data, word = "続ける", label }: Row) {
-  const icon = ICON[go ?? "goods"];
+function Li({ t, sub, p, go, data, once, run, word = "続ける", label }: Row) {
+  const icon = ICONS[go ?? "goods"];
   return (
     <li>
-      {icon && (
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          {icon}
-        </svg>
-      )}
+      {icon && <Svg>{icon}</Svg>}
       <div className="what">
         <b>{t}</b>
         {sub && <span>{sub}</span>}
         <p>{p}</p>
       </div>
-      <button className="plain" data-go={go} {...data} aria-label={label}>
+      <button
+        className="plain"
+        data-go={go}
+        data-once={once}
+        {...data}
+        aria-label={label}
+        onClick={
+          run &&
+          (() => {
+            run();
+            summary();
+            focusIn("todo", "[data-once]");
+          })
+        }
+      >
         {word}
       </button>
     </li>
@@ -417,6 +414,16 @@ function Today() {
     </>
   );
 }
+/** 探す言葉を持って、商品の画面へ移る */
+function findKey(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  const v = e.currentTarget.value;
+  e.currentTarget.value = "";
+  goTo(NAV("goods"), "in");
+  setFind(v);
+  refind();
+}
 export const Home = () => (
   <main id="home" className="split" hidden>
     <div className="left">
@@ -426,6 +433,7 @@ export const Home = () => (
           autoComplete="off"
           placeholder="商品を探す（名前、色、番号、備考）"
           aria-label="商品を探す"
+          onKeyDown={findKey}
         />
       </div>
       <div className="home">

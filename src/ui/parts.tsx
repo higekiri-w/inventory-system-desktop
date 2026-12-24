@@ -71,12 +71,56 @@ export function Field({
   const [value] = useState(first);
   return <input {...props} className={cls} defaultValue={value} />;
 }
-/** 選ばれている印を、下絵と同じく属性でも持つ選択肢。React は値だけを入れる */
+/** 選ばれている印を、下絵と同じく属性でも持つ選択肢。selected も渡すのは、select に入る前に選んでおくため（後から選ぶと、happy-dom の値が下絵とずれる） */
 export const Opt = ({
   on,
   ...props
 }: OptionHTMLAttributes<HTMLOptionElement> & { on: boolean }) => (
-  <option {...props} ref={(e) => void e?.toggleAttribute("selected", on)} />
+  <option {...props} selected={on} ref={(e) => void e?.toggleAttribute("selected", on)} />
+);
+
+/** select の change を、欄で直に受ける（ref に渡す）。下絵の検査は上へ伝わらない change を送り、React の onChange には届かない */
+export const heard = (set: (v: string) => void) => (e: HTMLSelectElement) => {
+  const f = () => {
+    set(e.value);
+  };
+  e.addEventListener("change", f);
+  return () => {
+    e.removeEventListener("change", f);
+  };
+};
+
+/** 左の目次・ホーム・商品で使う絵 */
+export const ICON = {
+  box: (
+    <>
+      <path d="M3 8l9-4 9 4v9l-9 4-9-4z" />
+      <path d="M3 8l9 4 9-4M12 12v9" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3 12V4h8l10 10-8 8z" />
+      <circle cx="7.5" cy="8.5" r="1.3" />
+    </>
+  ),
+  receipt: (
+    <>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
+      <path d="M9 8h6M9 12h6" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M5 5h14v16H5zM9 3h6v4H9z" />
+      <path d="M9 13l2 2 4-4" />
+    </>
+  ),
+};
+export const Svg = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    {children}
+  </svg>
 );
 
 export function SearchBox(props: InputHTMLAttributes<HTMLInputElement>) {

@@ -157,6 +157,15 @@ export const partsOf = (i: Item) => (i.parts ?? []).filter((x) => !x.gone && x !
 /** 1 回の操作で動いた分は ms にまとめて持ち、取り消すときも一緒に戻す */
 export const msOf = (i: Item, m: Move): [Item, Move][] => m.ms ?? [[i, m]];
 export const deptName = (i: Item) => depts[i.group.split(" ")[0]] ?? "";
+/** そのメーカーで多い部門 */
+export function topDept(maker: string) {
+  const n = new Map<string, number>();
+  for (const i of all()) {
+    const d = i.supplier === maker && deptName(i);
+    if (d) n.set(d, (n.get(d) ?? 0) + 1);
+  }
+  return [...n].sort((a, b) => b[1] - a[1]).at(0)?.[0] ?? "";
+}
 export const serName = (i: Item) => (i.color && i.size ? `${i.group} ${i.size}` : i.group);
 export const serKey = (i: Item) => `${i.supplier}|${serName(i)}|${i.color ? "c" : "s"}|${i.unit}`;
 export const mates = (i: Item) =>

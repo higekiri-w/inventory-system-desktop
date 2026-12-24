@@ -23,39 +23,43 @@ import {
   serName,
   unmove,
 } from "../data/goods";
+import { flush, onceDue, settleClash, unsent } from "../data/price";
 import { houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
-import { flush, onceDue, settleClash, unsent } from "../legacy/box";
-import { coming, few, lowLine, ruleText } from "../legacy/config";
-import { summary } from "../legacy/home";
-import { openEdit, rpaint } from "../legacy/regist";
-import { crumbs } from "../legacy/shell";
 import {
   Ask,
   Btn,
   Err,
   Field,
   H2,
+  ICON,
   List,
   Pair,
   Pane,
   SearchBox,
   Slim,
   Stepper,
+  Svg,
   Words,
   dataOf,
+  heard,
   mark,
   useMark,
   view,
 } from "../parts";
 import { $, R2, amount, digits, focusIn, have, inst, plain, sign } from "../shared";
 import { S, type State } from "../state";
+import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
+import { summary } from "./home";
+import { openEdit, rpaint } from "./regist";
+import { crumbs } from "./shell";
 
 S.adding = false;
 S.pick = items[0];
 S.job = null;
+S.split = null;
 S.said = "";
 S.back = null;
 S.nshow = false;
@@ -646,17 +650,6 @@ function Rows() {
 }
 
 // ---- 右の面
-const Svg = ({ children }: { children: ReactNode }) => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    {children}
-  </svg>
-);
-const Tag = (
-  <Svg>
-    <path d="M3 12V4h8l10 10-8 8z" />
-    <circle cx="7.5" cy="8.5" r="1.3" />
-  </Svg>
-);
 const Tile = ({ act, icon, children }: { act: string; icon: ReactNode; children: string }) => (
   <button type="button" data-act={act}>
     {icon}
@@ -682,7 +675,7 @@ const Ways = () => (
     <H2>商品を登録</H2>
     <div className="ways">
       <button className="big1" data-go="regist">
-        {Tag}
+        <Svg>{ICON.tag}</Svg>
         <span>
           1つずつ登録<small>ふだんはこちら</small>
         </span>
@@ -961,7 +954,7 @@ function Menus({ i }: { i: Item }) {
   return (
     <>
       <div className="tiles">
-        <Tile act="price" icon={Tag}>
+        <Tile act="price" icon={<Svg>{ICON.tag}</Svg>}>
           売価を変える
         </Tile>
         <Tile
@@ -1277,14 +1270,11 @@ const useOn = (id: string) => {
     "on",
   );
 };
-/** 検査 14 は、親へ伝わらない change を送る。React の onChange では受けられないので、欄で直に受ける */
-const listen = (e: HTMLSelectElement | null) => {
-  e?.addEventListener("change", refind);
-};
+const onNarrow = heard(refind);
 const Sel = ({ id, label, children }: { id: string; label: string; children: ReactNode }) => (
   <label>
     {label}
-    <select id={id} className={useOn(id)} ref={listen}>
+    <select id={id} className={useOn(id)} ref={onNarrow}>
       {children}
     </select>
   </label>

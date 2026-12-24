@@ -14,8 +14,7 @@ export default tseslint.config(
       "node_modules/**",
       "src-tauri/**",
       "src/lib/bindings.ts",
-      // 下絵を機械で分けたままの所と、下絵・検査の写し
-      "src/ui/legacy/**",
+      // 下絵・検査の写し
       "src/ui/check/mock/**",
       // .agents/ と .claude/ はハーネス内部運用（.prettierignore と揃える）
       ".agents/**",

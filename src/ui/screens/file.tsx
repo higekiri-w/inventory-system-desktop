@@ -4,10 +4,10 @@ import { file, saveRow } from "../data/bulk";
 import { addItem, all, items, newItem, part, removeItem, saveItem } from "../data/goods";
 import { newNo } from "../data/regist";
 import type { FileRow, Item } from "../data/types";
-import { summary } from "../legacy/home";
 import { Btn, Err, Field, H2, List, Pane, Table, Told, dataOf, useMark, view } from "../parts";
 import { $, digits, focusIn, have, inst } from "../shared";
 import { S } from "../state";
+import { summary } from "./home";
 
 S.started = false;
 S.iresult = null;

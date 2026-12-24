@@ -18,17 +18,18 @@ import {
   partsOf,
   saveDept,
   saveItem,
+  topDept,
 } from "../data/goods";
 import { addBrand, brands, houseOf, houses, newNo } from "../data/regist";
 import { paceMemo, renameSold } from "../data/sales";
 import type { Item } from "../data/types";
-import { taxOf } from "../legacy/config";
-import { choose, gfoot, setFind, shown, wide } from "../legacy/goods";
-import { summary } from "../legacy/home";
-import { enter, goTo } from "../legacy/shell";
 import { Btn, Err, H2, Pane, Slim, Stepper, dataOf, useMark, view } from "../parts";
 import { $, NAV, UNITS, amount, digits, focusIn, have, inst, plain, rtitle, rval } from "../shared";
 import { S } from "../state";
+import { taxOf } from "./config";
+import { choose, gfoot, setFind, shown, wide } from "./goods";
+import { summary } from "./home";
+import { enter, goTo } from "./shell";
 
 S.redit = null; // 内容を直している商品
 S.rdone = null; // 登録した直後の商品
@@ -477,15 +478,6 @@ function addPart(i: Item | undefined) {
   parts.push(i);
   rpaint();
   focusIn("rpane", "[data-pf]");
-}
-/** そのメーカーで多い部門。集めるときに移す（「まとめて登録」と同じ決まり） */
-function topDept(name: string) {
-  const n = new Map<string, number>();
-  for (const i of all()) {
-    const d = i.supplier === name && deptName(i);
-    if (d) n.set(d, (n.get(d) ?? 0) + 1);
-  }
-  return [...n].sort((a, b) => b[1] - a[1]).at(0)?.[0] ?? "";
 }
 /** メーカーを決める。部門が空なら、そのメーカーで多い部門を入れておく */
 function setMaker(name: string) {

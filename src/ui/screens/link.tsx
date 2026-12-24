@@ -2,15 +2,15 @@
 import { Fragment, type ReactNode } from "react";
 import { sentText } from "../data/config";
 import { all, clashes, saveItem } from "../data/goods";
+import { settleClash } from "../data/price";
 import { findLinks, saveLink } from "../data/reprice";
 import type { Item, Link as Pair } from "../data/types";
-import { settleClash } from "../legacy/box";
-import { summary } from "../legacy/home";
-import { prefill, rclear, rpaint } from "../legacy/regist";
-import { goTo } from "../legacy/shell";
 import { Ask, Btn, H2, List, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
 import { NAV, focusIn, yen } from "../shared";
 import { S } from "../state";
+import { summary } from "./home";
+import { prefill, rclear, rpaint } from "./regist";
+import { goTo } from "./shell";
 
 S.links = [];
 S.lpick = 0;

@@ -1,22 +1,22 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ReactNode } from "react";
-import { arrive as boxesAt, boxlist, brows, openBox, paint } from "../box";
+import { arrive as boxesAt, boxlist, brows, newBox, openBox, paint } from "../box";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
 import type { Delivery } from "../data/types";
-import { arrive as backupAt, upaint } from "../legacy/backup";
-import { arrive as bulkAt, kdraw } from "../legacy/bulk";
-import { arrive as configAt, cpaint } from "../legacy/config";
-import { arrive as fileAt, ipaint } from "../legacy/file";
-import { arrive as goodsAt, gpaint } from "../legacy/goods";
-import { arrive as homeAt, summary } from "../legacy/home";
-import { arrive as registAt, rpaint } from "../legacy/regist";
-import { arrive as salesAt, spaint } from "../legacy/sales";
-import { pkind, sheetDraw } from "../legacy/sheet";
-import { arrive as takeAt, tfind, tpaint } from "../legacy/take";
-import { view } from "../parts";
+import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, amount, clock, digits } from "../shared";
 import { S, SCENE } from "../state";
+import { arrive as backupAt, upaint } from "./backup";
+import { arrive as bulkAt, kadd, kdraw } from "./bulk";
+import { arrive as configAt, cpaint } from "./config";
+import { arrive as fileAt, ipaint } from "./file";
+import { addNew, arrive as goodsAt, gpaint } from "./goods";
+import { arrive as homeAt, summary } from "./home";
+import { arrive as registAt, rpaint } from "./regist";
+import { arrive as salesAt, spaint } from "./sales";
+import { pkind, sheetDraw } from "./sheet";
+import { arrive as takeAt, tfind, tpaint } from "./take";
 import { boot } from "./boot";
 import { arrive as histAt, wpaint } from "./hist";
 import { arrive as linkAt, lpaint } from "./link";
@@ -95,11 +95,7 @@ function Go({
       className={cls}
       aria-current={here === keyOf({ go, add, c }) ? "page" : undefined}
     >
-      {icon && (
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          {icon}
-        </svg>
-      )}
+      {icon && <Svg>{icon}</Svg>}
       {children}
     </button>
   );
@@ -111,26 +107,10 @@ export function Nav() {
       <Go go="home" icon={<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" />}>
         ホーム
       </Go>
-      <Go
-        go="boxes"
-        icon={
-          <>
-            <path d="M3 8l9-4 9 4v9l-9 4-9-4z" />
-            <path d="M3 8l9 4 9-4M12 12v9" />
-          </>
-        }
-      >
+      <Go go="boxes" icon={ICON.box}>
         仕入れ
       </Go>
-      <Go
-        go="goods"
-        icon={
-          <>
-            <path d="M3 12V4h8l10 10-8 8z" />
-            <circle cx="7.5" cy="8.5" r="1.3" />
-          </>
-        }
-      >
+      <Go go="goods" icon={ICON.tag}>
         商品
       </Go>
       <Go go="goods" add="1" cls="sub">
@@ -139,26 +119,10 @@ export function Nav() {
       <Go go="reprice" cls="sub">
         売価の一括変更
       </Go>
-      <Go
-        go="sales"
-        icon={
-          <>
-            <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
-            <path d="M9 8h6M9 12h6" />
-          </>
-        }
-      >
+      <Go go="sales" icon={ICON.receipt}>
         売上
       </Go>
-      <Go
-        go="take"
-        icon={
-          <>
-            <path d="M5 5h14v16H5zM9 3h6v4H9z" />
-            <path d="M9 13l2 2 4-4" />
-          </>
-        }
-      >
+      <Go go="take" icon={ICON.list}>
         棚卸し
       </Go>
       <Go
@@ -224,13 +188,33 @@ export function Bar() {
           ))}
         </Fragment>
       </ol>
-      <button type="button" id="bnewbox" className="go" hidden={at?.go !== "boxes"}>
+      <button
+        type="button"
+        id="bnewbox"
+        className="go"
+        hidden={at?.go !== "boxes"}
+        onClick={newBox}
+      >
         ＋ 新しい仕入れ
       </button>
-      <button type="button" id="bnew" className="go" hidden={at?.go !== "box" || !!at.d?.old}>
+      <button
+        type="button"
+        id="bnew"
+        className="go"
+        hidden={at?.go !== "box" || !!at.d?.old}
+        onClick={() => {
+          kadd(S.dv);
+        }}
+      >
         ＋ 商品を登録
       </button>
-      <button type="button" id="more" className="go" hidden={at?.go !== "goods" || S.adding}>
+      <button
+        type="button"
+        id="more"
+        className="go"
+        hidden={at?.go !== "goods" || S.adding}
+        onClick={addNew}
+      >
         ＋ 商品を登録
       </button>
       <LostBar />

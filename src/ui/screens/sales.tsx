@@ -17,10 +17,6 @@ import {
 } from "../data/sales";
 import type { Bill, Day, Item, SaleLine } from "../data/types";
 import { paint } from "../box";
-import { rateAt, taxOf } from "../legacy/config";
-import { choose, showGone } from "../legacy/goods";
-import { summary } from "../legacy/home";
-import { goTo, regTry } from "../legacy/shell";
 import {
   Btn,
   Err,
@@ -33,6 +29,7 @@ import {
   Stepper,
   Undo,
   dataOf,
+  heard,
   useMark,
   view,
 } from "../parts";
@@ -55,6 +52,10 @@ import {
   ymd,
 } from "../shared";
 import { S } from "../state";
+import { rateAt, taxOf } from "./config";
+import { choose, showGone } from "./goods";
+import { summary } from "./home";
+import { goTo, regTry } from "./shell";
 
 type Bills = Pick<Day, "bills">;
 
@@ -298,22 +299,13 @@ function move(back: 1 | -1) {
   }
   spaint();
 }
-/** 下絵の検査は、上へ伝わらない change を送る。React の onChange には届かないので、欄で直に受ける */
-const heard = (set: (v: number) => void) => (e: HTMLSelectElement) => {
-  const f = () => {
-    set(Number(e.value));
-    spaint();
-  };
-  e.addEventListener("change", f);
-  return () => {
-    e.removeEventListener("change", f);
-  };
-};
 const onYear = heard((v) => {
-  cy = v;
+  cy = Number(v);
+  spaint();
 });
 const onMonth = heard((v) => {
-  cm = v;
+  cm = Number(v);
+  spaint();
 });
 function Now() {
   const on = frameView.useKey() > 0;

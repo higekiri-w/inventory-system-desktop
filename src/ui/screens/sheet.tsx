@@ -2,11 +2,11 @@
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 import { deliveries } from "../data/box";
 import { all } from "../data/goods";
-import { summary } from "../legacy/home";
-import { REPAINT, enter } from "../legacy/shell";
 import { view } from "../parts";
 import { $, NAV, clock, dkey, focusIn, yen } from "../shared";
 import { S } from "../state";
+import { summary } from "./home";
+import { REPAINT, enter } from "./shell";
 import { amt, tdata, total } from "./take";
 
 export let pkind = "take"; // take 棚卸しの一覧 / hist 仕入れと廃棄

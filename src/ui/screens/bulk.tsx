@@ -1,17 +1,17 @@
 // まとめて登録（#bulk）。そろった行だけ登録し、足りない行は表に残す
 import { Fragment, type ClipboardEvent, type KeyboardEvent } from "react";
+import { openBox, select } from "../box";
 import { addLine, deliveries, ln } from "../data/box";
 import { DEPTS } from "../data/config";
-import { addItem, all, deptName, depts, newItem, saveDept } from "../data/goods";
+import { addItem, all, depts, newItem, saveDept, topDept } from "../data/goods";
 import { addBrand, brands, houses, newNo } from "../data/regist";
 import type { Delivery } from "../data/types";
-import { openBox, select } from "../legacy/box";
-import { narrow } from "../legacy/goods";
-import { summary } from "../legacy/home";
-import { enter } from "../legacy/shell";
 import { Field, List, Opt, dataOf, useMark, view } from "../parts";
 import { $, NAV, UNITS, digits } from "../shared";
 import { S } from "../state";
+import { narrow } from "./goods";
+import { summary } from "./home";
+import { enter } from "./shell";
 
 const NAME = {
   jan: "JAN",
@@ -62,15 +62,6 @@ const isBlank = (x: Row) =>
   COLS.every((c) => c === "maker" || c === "unit" || c === "dept" || !text(x[c]));
 const last = () => rows.map(isBlank).lastIndexOf(false);
 const title = (x: Row) => [x.name, x.size, x.color].map(text).filter(Boolean).join(" ");
-/** そのメーカーで多い部門 */
-function topDept(maker: string) {
-  const n = new Map<string, number>();
-  for (const i of all()) {
-    const d = deptName(i);
-    if (i.supplier === maker && d) n.set(d, (n.get(d) ?? 0) + 1);
-  }
-  return [...n].sort((a, b) => b[1] - a[1]).at(0)?.[0] ?? "";
-}
 /** 行、上の欄の順に使う。部門がどちらにも無ければ、メーカーで多い部門 */
 const val = (x: Row, c: keyof typeof common): string =>
   text(x[c]) || common[c] || (c === "dept" ? topDept(val(x, "maker")) : "");

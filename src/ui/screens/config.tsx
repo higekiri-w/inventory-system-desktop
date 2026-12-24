@@ -15,12 +15,9 @@ import {
   saveTax,
 } from "../data/config";
 import { all, deptName, saveItem } from "../data/goods";
+import { unsent } from "../data/price";
 import { bills, pace } from "../data/sales";
 import type { Item } from "../data/types";
-import { unsent } from "../legacy/box";
-import { summary } from "../legacy/home";
-import { deptOptions } from "../legacy/regist";
-import { goTo, regTry } from "../legacy/shell";
 import {
   Btn,
   Err,
@@ -36,7 +33,10 @@ import {
 } from "../parts";
 import { $, digits, focusIn, have, plain } from "../shared";
 import { S, SCENE } from "../state";
+import { summary } from "./home";
 import { lrest, makeLinks } from "./link";
+import { deptOptions } from "./regist";
+import { goTo, regTry } from "./shell";
 
 // ---- 決まりを読む。ほかの画面も使う
 const TODAY = "2026-12-22";

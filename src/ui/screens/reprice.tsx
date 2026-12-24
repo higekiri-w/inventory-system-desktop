@@ -8,8 +8,6 @@ import {
 } from "react";
 import { all, deptName, saveItem, serKey, serName } from "../data/goods";
 import type { Item } from "../data/types";
-import { narrow } from "../legacy/goods";
-import { summary } from "../legacy/home";
 import {
   Btn,
   Field,
@@ -25,6 +23,8 @@ import {
 } from "../parts";
 import { $, digits, dlgopen, focusIn, have, plain } from "../shared";
 import { S } from "../state";
+import { narrow } from "./goods";
+import { summary } from "./home";
 
 /** リストの 1 行。v は同じ値段の仲間、price と cost は打った数 */
 interface Row {

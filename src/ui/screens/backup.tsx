@@ -1,19 +1,18 @@
 // バックアップ（#backup）。戻した後は、売上は自動で受け取り直し、仕入れや廃棄は、入れ直すかを 1 件ずつ店主が決める
 import { Fragment } from "react";
-import { paint } from "../box";
+import { forget as forgetBox, paint } from "../box";
 import { deliveries, insertDelivery, removeDelivery, saveLine } from "../data/box";
 import { addBackup, baks } from "../data/config";
 import { everything, moveStock, msOf, saveItem, unmove } from "../data/goods";
 import { settle, today } from "../data/sales";
 import { forgetCount } from "../data/take";
 import type { Backup as Bak, Item, Lost, Move } from "../data/types";
-import { forget as forgetBox } from "../legacy/box";
-import { forget as forgetBulk } from "../legacy/bulk";
-import { forget as forgetTake } from "../legacy/take";
 import { Ask, Btn, H2, List, Opt, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
 import { R2, clock, dkey, focusIn, sign } from "../shared";
 import { S } from "../state";
+import { forget as forgetBulk } from "./bulk";
 import { events, forget as forgetHist } from "./hist";
+import { forget as forgetTake } from "./take";
 
 S.upick = null;
 S.uask = false;
@@ -255,8 +254,7 @@ const Choice = ({
       }}
     >
       {list.map((x) => (
-        // selected も渡し、下絵と同じく、select に入る前に選んでおく。後から選ぶと、検査の happy-dom の値が下絵とずれる
-        <Opt on={x === now} selected={x === now} key={x}>
+        <Opt on={x === now} key={x}>
           {x}
         </Opt>
       ))}

@@ -14,8 +14,6 @@ import { houses } from "../data/regist";
 import { days } from "../data/sales";
 import { saveCount } from "../data/take";
 import type { Item } from "../data/types";
-import { prefill, rclear, rpaint } from "../legacy/regist";
-import { goTo, lostPaint } from "../legacy/shell";
 import {
   Ask,
   Btn,
@@ -34,7 +32,9 @@ import {
 } from "../parts";
 import { $, R2, amount, digits, dkey, focusIn, have, plain, row, yen } from "../shared";
 import { S, type State } from "../state";
+import { prefill, rclear, rpaint } from "./regist";
 import { openSheet } from "./sheet";
+import { goTo, lostPaint } from "./shell";
 
 /** 一覧の行に出している物。打っている間は、記録と違う。app は行を作ったときの数で、後は showApp が書く */
 interface Cell {

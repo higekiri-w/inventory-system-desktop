@@ -1,4 +1,4 @@
-// 組をまたぐ関数。記録（data/）も使うので、画面の code と legacy を読み込まない
+// 組をまたぐ関数。記録（data/）も使うので、画面の code を読み込まない
 import type { Bill, Day, Item, SaleLine } from "./data/types";
 
 /** 欄を id で引く。ある所だけで使う */

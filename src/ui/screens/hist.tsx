@@ -5,12 +5,13 @@ import { all, msOf, prod, unmove } from "../data/goods";
 import { days } from "../data/sales";
 import type { Happened } from "../data/types";
 import { openBox, paint } from "../box";
-import { choose, showGone } from "../legacy/goods";
-import { bchoose, openDay } from "../legacy/sales";
-import { goTo } from "../legacy/shell";
 import { Btn, H2, List, Pair, Pane, SearchBox, Slim, dataOf, view } from "../parts";
 import { $, BNAME, NAV, R2, dkey, focusIn, have, lword, plain, sign } from "../shared";
 import { S, type State } from "../state";
+import { choose, showGone } from "./goods";
+import { bchoose, openDay } from "./sales";
+import { openSheet } from "./sheet";
+import { goTo } from "./shell";
 
 const KINDS = ["売れた", "仕入れた", "廃棄・破損", "ばらした", "数を直した", "棚卸しで数えた"];
 type Seed = Omit<Happened, "before" | "after">;
@@ -305,7 +306,14 @@ export const Hist = () => (
     <Detail />
     <footer>
       <Will />
-      <button id="wpaper">仕入れと廃棄の紙を見る</button>
+      <button
+        id="wpaper"
+        onClick={() => {
+          openSheet("hist");
+        }}
+      >
+        仕入れと廃棄の紙を見る
+      </button>
     </footer>
   </main>
 );
