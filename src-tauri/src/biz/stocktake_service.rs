@@ -3692,6 +3692,12 @@ mod tests {
                 .stocktake_id
         };
         assert_eq!(last(&conn), first);
+        // 戻した日の年から求める下限は当てない。3 年後に戻しても、前と同じ日で終えられる
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2030-03-01T09:00:00' WHERE id = ?1",
+            [third],
+        )
+        .unwrap();
         complete_as_shown(&mut conn, third, "2027-12-31", "2028-01-06").unwrap();
         assert_eq!(last(&conn), third);
 
