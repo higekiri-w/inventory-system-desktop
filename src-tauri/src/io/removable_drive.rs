@@ -1,16 +1,13 @@
 //! 取外し可能な drive を探す処理と、その間だけ使う thread の error mode の guard
 //!
-//! レジの SD（IO-09・IO-11、29 §29.7.4 手順 1）と PC の外の控え（71 §71.11.3）が共有する。
-//! この module が使う path は許可の列だけで、file system の API を使わない（IO-09-D3）。
+//! PC の外の控え（71 §71.11.3）が使う。この module が使う path は許可の列だけで、file system の API を使わない。
 //! test `test_req901_removable_drive_uses_only_allowed_api` が source を検査する。
 
 use std::path::PathBuf;
 
-/// 29 §29.7.4 手順 1: file system を見る間だけ、その thread の error mode を
+/// 71 §71.11.3: file system を見る間だけ、その thread の error mode を
 /// `SEM_FAILCRITICALERRORS` にする（空の読取り機の口で Windows の error の dialog を出さない）。
 /// drop で元の値へ戻す（途中で返る経路を含む）。Windows 以外は何もしない。
-/// IO-11（`io::register_sd_move`）も使う（29 §29.9.1、IO-11-D3）
-/// MNT の PC の外の控え（71 §71.11.3）も同じ guard を使う。
 pub(crate) struct ErrorModeGuard {
     #[cfg(windows)]
     previous: Option<u32>,
@@ -51,7 +48,7 @@ impl Drop for ErrorModeGuard {
     }
 }
 
-/// 取外し可能な drive の root（`E:\` の形）を並べる（29 §29.7.4 手順 1、71 §71.11.3 と共有）。
+/// 取外し可能な drive の root（`E:\` の形）を並べる（71 §71.11.3）。
 /// 呼ぶ側が `ErrorModeGuard` を持つ。Windows 以外は空
 pub(crate) fn removable_drive_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
@@ -124,7 +121,7 @@ mod tests {
 
     #[test]
     fn test_req901_removable_drive_uses_only_allowed_api() {
-        // REQ-901 / MNT-01-D8 / IO-09-D3: 共通の module が SD への書込みの抜け道にならない
+        // REQ-901 / MNT-01-D8: 共通の module が媒体への書込みの抜け道にならない
         let source = include_str!("removable_drive.rs");
         // 本体と test の境は file の末尾の `mod tests` だけ（本体の途中に cfg(test) を置かない）
         assert_eq!(
@@ -146,8 +143,8 @@ mod tests {
             "use windows_sys::Win32::Storage::FileSystem::*;",
             "use windows_sys::Win32::Storage::FileSystem as f;",
             "use super::move_no_replace;",
-            "use super::register_sd::inside_root;",
-            "use crate::io::pos_source_copy;",
+            "use super::report_csv_exporter::export_csv;",
+            "use crate::io::report_csv_exporter;",
         ] {
             let mutated = format!("{body}\n{mutant}\n");
             assert!(!violations(&mutated).is_empty(), "red にならない: {mutant}");

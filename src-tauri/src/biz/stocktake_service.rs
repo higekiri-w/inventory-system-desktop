@@ -9,11 +9,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::biz::csv_import_service::{missing_ranges, AffectedStocktake, SettlementGap};
 use crate::biz::inventory_service::validate_business_date;
 use crate::biz::stock_ledger::{
-    self, is_after, read_ledger, recompute_stock, representative_count, settlement_no_within,
-    usable_cursor, BaseDate, DerivedStock, Ledger, RecheckReason,
+    self, is_after, read_ledger, recompute_stock, representative_count, BaseDate, DerivedStock,
+    Ledger, RecheckReason,
 };
 use crate::biz::unit_amount::{
     check_safe_integer, cost_line_centi, cost_total_yen, price_basis_quantity,
@@ -22,7 +21,6 @@ use crate::biz::BizError;
 use crate::constants::MAX_STOCK_QUANTITY;
 use crate::db::inventory_repo::{self, NewStockCount, StockCountRow};
 use crate::db::product_repo::ProductStockUnit;
-use crate::db::sales_repo::{self, SettlementRow};
 use crate::db::stocktake_repo::{StockCopyRow, StocktakeCutoff, StocktakeItemRow};
 use crate::db::{
     stocktake_repo, system_repo, DbConnection, DbError, NewOperationLog, NewStocktakeItem,
@@ -40,11 +38,10 @@ pub enum StockCountKind {
     Fresh,
 }
 
-/// 要再確認の理由（40。ADR D3 の理由 1〜3、この順）
+/// 要再確認の理由（40。ADR D3。この順）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum RecountReason {
-    UndeterminedSettlement,
     SameDateMovement,
     ConflictingCounts,
 }
@@ -52,7 +49,6 @@ pub enum RecountReason {
 impl From<RecheckReason> for RecountReason {
     fn from(reason: RecheckReason) -> Self {
         match reason {
-            RecheckReason::UndeterminedSettlement => Self::UndeterminedSettlement,
             RecheckReason::SameDateMovement => Self::SameDateMovement,
             RecheckReason::ConflictingCounts => Self::ConflictingCounts,
         }
@@ -73,7 +69,6 @@ pub enum CountRecoveryAction {
 pub enum CompletionBlockReason {
     Recheck,
     Uncounted,
-    SettlementPending,
     /// 登録日が基準日より後の初期在庫に店の選択が無い（TD-934。D-167）
     InitialStockAfterBaseDate,
 }
@@ -82,13 +77,12 @@ pub enum CompletionBlockReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum StocktakeRecoveryCode {
-    RecountRequired,
     CompletionBlocked,
     /// 完了の確認の窓で見せた翌年の分が、完了の TX で求め直したものと違う（targets は空。D-178）
     NextYearChanged,
 }
 
-/// 要再確認・完了の拒否・在庫連動の拒否の対象（40）。参照なしは null（架空の ID を使わない）
+/// 要再確認・完了の拒否の対象（40）。参照なしは null（架空の ID を使わない）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct CountRecoveryTarget {
     pub product_code: String,
@@ -106,23 +100,11 @@ pub struct CountRecoveryTarget {
     pub recount_reasons: Vec<RecountReason>,
 }
 
-/// 「取り込んでいない精算がある」の直し方（40）
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct SettlementPendingHint {
-    /// (ii) に当たった取り込まれていない精算回数の区間（昇順）
-    pub missing: Vec<SettlementGap>,
-    /// (i) に当たった明細の効く計数の日付と基準日の最大
-    pub on_or_after: Option<String>,
-    /// (iii) に当たった明細の効く計数の日付と基準日の最小
-    pub before: Option<String>,
-}
-
 /// 拒否の回復型（40。`BizError::StocktakeGuard` が運ぶ）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct StocktakeRecovery {
     pub code: StocktakeRecoveryCode,
     pub targets: Vec<CountRecoveryTarget>,
-    pub settlement_pending: Option<SettlementPendingHint>,
 }
 
 /// 計数の保存の要求（42）
@@ -370,7 +352,7 @@ pub struct StocktakeRecordDetail {
 // ---------------------------------------------------------------------------
 
 const COMPLETION_BLOCKED_MESSAGE: &str =
-    "棚卸しを完了できません。数え直し・未計数・取り込んでいない精算のある商品があります";
+    "棚卸しを完了できません。数え直し・未計数のある商品があります";
 const NEXT_YEAR_CHANGED_MESSAGE: &str =
     "翌年の仕入れの確認内容が変わりました。一覧を読み直してから確定してください";
 
@@ -621,7 +603,7 @@ fn recovery_target(
     })
 }
 
-/// 商品コードの一覧のうち写しが要再確認の商品の対象（取込み・取消の結果、要再確認の一覧。40）
+/// 商品コードの一覧のうち写しが要再確認の商品の対象（取消の結果、要再確認の一覧。40）
 pub(crate) fn recheck_targets(
     conn: &DbConnection,
     product_codes: &[String],
@@ -635,25 +617,6 @@ pub(crate) fn recheck_targets(
         }
     }
     Ok(targets)
-}
-
-/// 在庫連動を始める保存の拒否（30・40、ADR D8）。回復先は進行中の棚卸しに明細があれば `active_count`、
-/// なければ `count_now`
-pub(crate) fn recount_required(
-    conn: &DbConnection,
-    product_code: &str,
-    message: &str,
-) -> Result<BizError, BizError> {
-    let copy = stocktake_repo::find_stock_copy(conn, product_code)?
-        .ok_or_else(|| product_not_found(product_code))?;
-    Ok(BizError::StocktakeGuard {
-        message: message.to_string(),
-        recovery: Box::new(StocktakeRecovery {
-            code: StocktakeRecoveryCode::RecountRequired,
-            targets: vec![recovery_target(conn, &copy, None)?],
-            settlement_pending: None,
-        }),
-    })
 }
 
 /// 明細の表示用の写し（`actual_count`・`counted_at`）を効く計数に合わせる（35）
@@ -816,60 +779,15 @@ pub fn get_last_completed_stocktake(
     Ok(stocktake_repo::find_last_completed_stocktake(conn)?)
 }
 
-/// 精算が完了の時点の入力に入るか（精算回数 ≤ 完了の時点の精算の n。`after` が完了日なら、精算日 < 完了日の
-/// 精算も入る = 完了の後の比較の範囲。35「完了」、ADR D6）
-fn settlement_kept(
-    settlement: &SettlementRow,
-    settlement_n: Option<i64>,
-    after: Option<&str>,
-) -> bool {
-    settlement_n.is_some_and(|no| settlement.settlement_no <= no)
-        || after.is_some_and(|date| settlement.settlement_date.as_str() < date)
-}
-
-/// 完了した棚卸しのうち、指定の精算が完了の後の比較の範囲に入るもの（完了の日時の昇順）。
-/// 範囲による候補で、記録の詳細のどの数が実際に変わるかは見ない（BIZ-03 の取消の前の読取り。32 §15.6b）
-pub(crate) fn completed_stocktakes_comparing_settlement(
-    conn: &DbConnection,
-    settlement: &SettlementRow,
-) -> Result<Vec<AffectedStocktake>, BizError> {
-    let settlements = sales_repo::list_active_settlements(conn)?;
-    Ok(stocktake_repo::list_completed_stocktake_cutoffs(conn)?
-        .into_iter()
-        .filter(|(_, completed_at, cutoff)| {
-            settlement_kept(
-                settlement,
-                settlement_no_within(&settlements, cutoff.import_id),
-                Some(completed_at.get(..10).unwrap_or(completed_at)),
-            )
-        })
-        .map(|(stocktake_id, completed_at, _)| AffectedStocktake {
-            stocktake_id,
-            completed_at,
-        })
-        .collect())
-}
-
-/// 完了の時点の入力に絞る（計数・movement・精算をカーソル以下に。`after` があれば、完了の後に入れた
-/// 完了の前の入出庫・初期在庫・精算の記録を足す。計数はカーソル以下だけ。35「完了」）。
-/// 精算は完了の時点の精算の n（取込みのカーソル以下の今 active な取込みの最大の精算回数。ADR D6）以下で決める
+/// 完了の時点の入力に絞る（計数と movement をカーソル以下に。`after` があれば、完了の後に入れた
+/// 完了の前の入出庫と初期在庫の記録を足す。計数はカーソル以下だけ。35「完了」）
 fn ledger_at_cutoff(ledger: &Ledger, cutoff: StocktakeCutoff, after: Option<&str>) -> Ledger {
-    let settlement_n = settlement_no_within(&ledger.settlements, cutoff.import_id);
-    let settlements: Vec<SettlementRow> = ledger
-        .settlements
-        .iter()
-        .filter(|settlement| settlement_kept(settlement, settlement_n, after))
-        .cloned()
-        .collect();
     let movements = ledger
         .movements
         .iter()
-        .filter(|movement| match movement.settlement_no {
-            Some(no) => settlements.iter().any(|s| s.settlement_no == no),
-            None => {
-                cutoff.movement_id.is_some_and(|id| movement.id <= id)
-                    || after.is_some_and(|date| movement.business_date.as_str() <= date)
-            }
+        .filter(|movement| {
+            cutoff.movement_id.is_some_and(|id| movement.id <= id)
+                || after.is_some_and(|date| movement.business_date.as_str() <= date)
         })
         .cloned()
         .collect();
@@ -881,13 +799,6 @@ fn ledger_at_cutoff(ledger: &Ledger, cutoff: StocktakeCutoff, after: Option<&str
             .cloned()
             .collect(),
         movements,
-        linked_sale_imports: ledger
-            .linked_sale_imports
-            .iter()
-            .filter(|import_id| settlements.iter().any(|s| s.import_id == **import_id))
-            .copied()
-            .collect(),
-        settlements,
     }
 }
 
@@ -1140,17 +1051,11 @@ pub fn save_stock_count(
             ));
         }
     }
-    // fresh のカーソルは INSERT と同じ TX で読む（ADR D3・D9。精算回数は鍵の n、判定の n は取込みのカーソルから）
-    let (settlement_no, seen_movement_id, seen_import_id) = if req.fresh {
-        (
-            sales_repo::list_active_settlements(&tx)?
-                .last()
-                .map(|settlement| settlement.settlement_no),
-            Some(inventory_repo::max_movement_id(&tx)?),
-            sales_repo::max_csv_import_id(&tx)?,
-        )
+    // fresh のカーソルは INSERT と同じ TX で読む（ADR D3）
+    let seen_movement_id = if req.fresh {
+        Some(inventory_repo::max_movement_id(&tx)?)
     } else {
-        (None, None, None)
+        None
     };
     let id = inventory_repo::insert_stock_count(
         &tx,
@@ -1159,9 +1064,7 @@ pub fn save_stock_count(
             count_value: req.count_value,
             fresh: req.fresh,
             business_date: req.business_date.clone(),
-            settlement_no,
             seen_movement_id,
-            seen_import_id,
             stocktake_item_id: req.stocktake_item_id,
         },
     )?;
@@ -1192,7 +1095,6 @@ pub fn preview_stock_count_placement(
         fresh: false,
         business_date: business_date.to_string(),
         seen_movement_id: None,
-        seen_import_id: None,
         counted_at: String::new(),
     };
     let later_count_exists = ledger.counts.iter().any(|count| is_after(count, &planned));
@@ -1252,9 +1154,7 @@ pub fn zero_uncounted_items(
                 count_value: 0,
                 fresh: false,
                 business_date: business_date.to_string(),
-                settlement_no: None,
                 seen_movement_id: None,
-                seen_import_id: None,
                 stocktake_item_id: Some(item_id),
             },
         )?;
@@ -1330,60 +1230,6 @@ pub fn start_stocktake(conn: &mut DbConnection) -> Result<StartStocktakeResult, 
     })
 }
 
-/// 効く計数ごとの `settlement_pending` の判定（35 の表の (i)〜(iii)）。当たった条件を hint に積む。
-/// (ii) は計数の日付と基準日の間（両端を含む）と欠けの両隣の精算日が重なる欠けで、fresh の n で切らない（D-167）
-fn settlement_pending(
-    counts: &[&StockCountRow],
-    base_date: &str,
-    settlements: &[SettlementRow],
-    hint: &mut SettlementPendingHint,
-) -> bool {
-    let present: Vec<i64> = settlements.iter().map(|s| s.settlement_no).collect();
-    let mut pending = false;
-    for count in counts {
-        let x = count.business_date.as_str();
-        let n = usable_cursor(count, settlements);
-        // (i) 精算日が X 以上の取り込み済みの精算が無い
-        if !settlements.iter().any(|s| s.settlement_date.as_str() >= x) {
-            pending = true;
-            if hint.on_or_after.as_deref().is_none_or(|max| x > max) {
-                hint.on_or_after = Some(x.to_string());
-            }
-        }
-        // (ii) 取り込まれていない k の隣の精算日の区間 [d_a, d_b] が、X と基準日の間に重なる
-        let (low, high) = if x <= base_date {
-            (x, base_date)
-        } else {
-            (base_date, x)
-        };
-        for gap in missing_ranges(&present) {
-            let date_of = |no: i64| {
-                settlements
-                    .iter()
-                    .find(|s| s.settlement_no == no)
-                    .map(|s| s.settlement_date.as_str())
-            };
-            let (Some(before), Some(after)) = (date_of(gap.from - 1), date_of(gap.to + 1)) else {
-                continue;
-            };
-            if before <= high && low <= after {
-                pending = true;
-                if !hint.missing.contains(&gap) {
-                    hint.missing.push(gap);
-                }
-            }
-        }
-        // (iii) 既定の計数（と n が NULL の fresh）で、精算日が X より前の取り込み済みの精算が無い
-        if n.is_none() && !settlements.iter().any(|s| s.settlement_date.as_str() < x) {
-            pending = true;
-            if hint.before.as_deref().is_none_or(|min| x < min) {
-                hint.before = Some(x.to_string());
-            }
-        }
-    }
-    pending
-}
-
 /// 翌年の分の読取り（35 §20.4a。完了の確認の窓が確定の前に出す。何も書かない）。
 /// 完了を止める理由があっても返す。0 で止まる品は初期在庫と年内の選択・今の計数で変わる
 pub fn preview_next_year_purchases(
@@ -1454,39 +1300,19 @@ pub fn complete_stocktake(
 
     let tx = conn.transaction().map_err(DbError::from)?;
     let items = stocktake_repo::list_items_for_completion(&tx, req.stocktake_id)?;
-    let settlements = sales_repo::list_active_settlements(&tx)?;
 
-    // 1. 拒否の理由を全部集める。基準日は「日付が基準日の既定の計数」として条件 1 を当てる（商品に依らない）
-    let mut hint = SettlementPendingHint {
-        missing: Vec::new(),
-        on_or_after: None,
-        before: None,
-    };
-    let base_count = StockCountRow {
-        id: 0,
-        count_value: 0,
-        fresh: false,
-        business_date: base_date.to_string(),
-        seen_movement_id: None,
-        seen_import_id: None,
-        counted_at: String::new(),
-    };
-    let base_pending = settlement_pending(&[&base_count], base_date, &settlements, &mut hint);
+    // 1. 拒否の理由を全部集める
     let mut targets = Vec::new();
     let mut valuations = Vec::with_capacity(items.len());
     let mut differences = 0_usize;
     for item in &items {
         let ledger = read_ledger(&tx, &item.product_code)?;
-        let (effective, _) = stock_ledger::effective_counts(&ledger.counts)?;
         let mut blocks = Vec::new();
         if item.stock_recheck {
             blocks.push(CompletionBlockReason::Recheck);
         }
         if !(item.counted || item.is_discontinued && item.stock_quantity == 0) {
             blocks.push(CompletionBlockReason::Uncounted);
-        }
-        if settlement_pending(&effective, base_date, &settlements, &mut hint) {
-            blocks.push(CompletionBlockReason::SettlementPending);
         }
         // 登録日が基準日より後の初期在庫（計数の有無に依らない）は店の選択が要る（TD-934）
         let (initial_after_base, choice) = initial_stock_choice(
@@ -1518,18 +1344,12 @@ pub fn complete_stocktake(
             differences += 1;
         }
     }
-    if !targets.is_empty() || base_pending {
-        hint.missing.sort_by_key(|gap| (gap.from, gap.to));
-        let has_pending = base_pending
-            || targets
-                .iter()
-                .any(|t| t.block_reason == Some(CompletionBlockReason::SettlementPending));
+    if !targets.is_empty() {
         return Err(BizError::StocktakeGuard {
             message: COMPLETION_BLOCKED_MESSAGE.to_string(),
             recovery: Box::new(StocktakeRecovery {
                 code: StocktakeRecoveryCode::CompletionBlocked,
                 targets,
-                settlement_pending: has_pending.then_some(hint),
             }),
         });
     }
@@ -1559,7 +1379,6 @@ pub fn complete_stocktake(
             recovery: Box::new(StocktakeRecovery {
                 code: StocktakeRecoveryCode::NextYearChanged,
                 targets: Vec::new(),
-                settlement_pending: None,
             }),
         });
     }
@@ -1594,7 +1413,6 @@ pub fn complete_stocktake(
 
     // 4. カーソルと header（完了日は CMD が渡す今日）
     let cutoff = StocktakeCutoff {
-        import_id: sales_repo::max_csv_import_id(&tx)?,
         count_id: inventory_repo::max_stock_count_id(&tx)?,
         movement_id: Some(inventory_repo::max_movement_id(&tx)?),
     };
@@ -1649,7 +1467,6 @@ pub fn complete_stocktake(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biz::stock_ledger::settlement_support::{roll_back, settlement, z004_movement};
     use crate::db::init_database;
     use crate::db::product_repo::{self, NewProduct};
 
@@ -1689,12 +1506,12 @@ mod tests {
         .unwrap()
     }
 
-    /// 業務日 `date` の入庫の movement を入れ（写しは求め直さない）、id を返す
+    /// 業務日 `date` の入出庫の movement を入れ（写しは求め直さない。負の数は出庫）、id を返す
     fn receive(conn: &DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 reference_type, reference_id, created_at, business_date, phase)
-             VALUES (?1, 'receiving', ?2, 0, 'receiving_record', 1, ?3 || 'T12:00:00', ?3, 0)",
+                 reference_type, reference_id, created_at, business_date)
+             VALUES (?1, 'receiving', ?2, 0, 'receiving_record', 1, ?3 || 'T12:00:00', ?3)",
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
@@ -1777,10 +1594,6 @@ mod tests {
             stock_quantity,
             stock_unit: "pcs".to_string(),
             is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
         // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
@@ -1850,10 +1663,6 @@ mod tests {
             stock_quantity,
             stock_unit: "pcs".to_string(),
             is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
         // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
@@ -1996,10 +1805,6 @@ mod tests {
             stock_quantity,
             stock_unit: "pcs".to_string(),
             is_discontinued,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
         // 写しは記録から求め直すので、同じ値の初期在庫の movement も入れる（Matrix T3）
@@ -2111,8 +1916,7 @@ mod tests {
         assert_eq!(keys, ["item_count", "stocktake_id"]);
     }
 
-    // テストヘルパー: start_stocktake + 明細ごとに save_stock_count（既定、日付 D、明細つき）+
-    // 35 の完了の (i)(iii) を満たす正常な行が全て 0 の Z004 を 2 本（精算日 D−1 と D。Matrix T2）
+    // テストヘルパー: start_stocktake + 明細ごとに save_stock_count（既定、日付 D、明細つき）
     fn start_and_count_all(
         conn: &mut DbConnection,
         counts: &[(&str, i64)], // [(product_code, count_value)]
@@ -2122,8 +1926,6 @@ mod tests {
             let item = item_id(conn, stocktake_id, pc);
             save(conn, pc, *count, D, false, Some(item)).unwrap();
         }
-        settlement(conn, 1, D1);
-        settlement(conn, 2, D);
         stocktake_id
     }
 
@@ -2507,81 +2309,42 @@ mod tests {
                 later_count_exists: false,
             }
         );
-        let row: (String, i64, String, String, Option<i64>, Option<i64>) = conn
+        let row: (String, i64, String, String, Option<i64>) = conn
             .query_row(
-                "SELECT product_code, count_value, count_kind, business_date, settlement_no, seen_movement_id
+                "SELECT product_code, count_value, count_kind, business_date, seen_movement_id
                  FROM stock_counts WHERE id = ?1",
                 [result.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .unwrap();
-        assert_eq!(
-            row,
-            ("C1-A".into(), 8, "default".into(), D.into(), None, None)
-        );
+        assert_eq!(row, ("C1-A".into(), 8, "default".into(), D.into(), None));
         assert_eq!(copy(&conn, "C1-A"), (8, false, None, None));
     }
 
     #[test]
     fn test_save_stock_count_req205_fresh_stores_cursor_in_same_tx() {
-        // REQ-205 / SPEC-STK-CNT-D3・D9 / Matrix C2: fresh は今日だけ、カーソルは最大の精算回数（無ければ NULL。
-        // 鍵の n）と MAX(id) と取り消したものを含む MAX(csv_imports.id)（無ければ NULL。Codex の closure の Gated Amendment）
+        // REQ-205 / SPEC-STK-CNT-D3・D9 / Matrix C2: fresh は今日だけ、カーソルは MAX(inventory_movements.id)。
+        // カーソルまでの記録は、同じ日の分も数に入っている
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "C2-A", 10);
-        type Cursor = (String, Option<i64>, Option<i64>, Option<i64>);
-        let cursor = |conn: &DbConnection, id: i64| -> Cursor {
+        let cursor = |conn: &DbConnection, id: i64| -> (String, Option<i64>) {
             conn.query_row(
-                "SELECT count_kind, settlement_no, seen_movement_id, seen_import_id
-                 FROM stock_counts WHERE id = ?1",
+                "SELECT count_kind, seen_movement_id FROM stock_counts WHERE id = ?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap()
         };
-        // 取込みの無い DB: settlement_no は NULL（0 にしない）
-        let max_id: i64 = conn
-            .query_row("SELECT MAX(id) FROM inventory_movements", [], |r| r.get(0))
-            .unwrap();
-        let first = save(&mut conn, "C2-A", 9, D, true, None).unwrap();
-        assert_eq!(first.count_kind, StockCountKind::Fresh);
-        assert_eq!(
-            cursor(&conn, first.id),
-            ("fresh".into(), None, Some(max_id), None)
-        );
-        // 取込みと movement のある DB
-        settlement(&conn, 7, D1);
-        let moved = receive(&conn, "C2-A", 1, D1);
-        let last_import = settlement(&conn, 3, D2);
-        let second = save(&mut conn, "C2-A", 9, D, true, None).unwrap();
-        assert_eq!(
-            cursor(&conn, second.id),
-            ("fresh".into(), Some(7), Some(moved), Some(last_import))
-        );
+        let moved = receive(&conn, "C2-A", 1, D);
+        let saved = save(&mut conn, "C2-A", 9, D, true, None).unwrap();
+        assert_eq!(saved.count_kind, StockCountKind::Fresh);
+        assert_eq!(cursor(&conn, saved.id), ("fresh".into(), Some(moved)));
+        assert_eq!(copy(&conn, "C2-A"), (9, false, None, None));
         // 今日以外の日付は拒む
         assert!(matches!(
             save(&mut conn, "C2-A", 9, D1, true, None),
             Err(BizError::ValidationFailed(_))
         ));
-
-        // 列: 精算 100 = I1 → 99（A × −1）= I2 → fresh（c = I2）→ 100 を取消で、判定の n = 99（99 は入る）
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "C2-B", 10);
-        let i1 = settlement(&conn, 100, D);
-        let i2 = settlement(&conn, 99, D);
-        let sold = z004_movement(&conn, "C2-B", -1, i2);
-        let saved = save(&mut conn, "C2-B", 9, D, true, None).unwrap();
-        assert_eq!(
-            cursor(&conn, saved.id),
-            ("fresh".into(), Some(100), Some(sold), Some(i2))
-        );
-        roll_back(&conn, i1);
-        recompute(&mut conn, "C2-B");
-        assert_eq!(copy(&conn, "C2-B"), (9, false, None, None));
-        // 最大の id の取込みが取り消されていても、取込みのカーソルはその id（取り消したものを含む MAX）
-        let i3 = settlement(&conn, 101, D);
-        roll_back(&conn, i3);
-        let again = save(&mut conn, "C2-B", 9, D, true, None).unwrap();
-        assert_eq!(cursor(&conn, again.id).3, Some(i3));
     }
 
     #[test]
@@ -2758,9 +2521,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(referenced, 2);
-        // ほかの理由が無ければ完了できる（精算日 D−2 と D の取込み）
-        settlement(&conn, 1, D2);
-        settlement(&conn, 2, D);
+        // ほかの理由が無ければ完了できる
         complete(&mut conn, st_id).unwrap();
     }
 
@@ -3092,9 +2853,6 @@ mod tests {
         seed_product(&conn, "K1-A", 10);
         seed_product(&conn, "K1-B", 5);
         let st_id = start_and_count_all(&mut conn, &[("K1-A", 8), ("K1-B", 5)]);
-        // 取込みのカーソルは取り消したものを含む MAX(csv_imports.id)（最大の精算回数 2 と値を離す）
-        let rolled = settlement(&conn, 9, D2);
-        roll_back(&conn, rolled);
         // 写しをわざと記録から食い違わせる（求め直すと 8 に戻る）
         conn.execute(
             "UPDATE products SET stock_quantity = 99 WHERE product_code = 'K1-A'",
@@ -3133,73 +2891,63 @@ mod tests {
             valuations,
             vec![("K1-A".into(), 8, 300), ("K1-B".into(), 5, 300)]
         );
-        let header: (
-            String,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<String>,
-        ) = conn
+        let (status, _) = stocktake_header(&conn, st_id);
+        assert_eq!(status, "completed");
+        let detail = stocktake_repo::get_stocktake_record_detail(&conn, st_id).unwrap();
+        assert_eq!(
+            detail.cutoff,
+            StocktakeCutoff {
+                count_id: Some(max_count),
+                movement_id: Some(max_movement),
+            }
+        );
+        let completed_at: String = conn
             .query_row(
-                "SELECT status, cutoff_import_id, cutoff_count_id, cutoff_movement_id, completed_at
-                 FROM stocktakes WHERE id = ?1",
+                "SELECT completed_at FROM stocktakes WHERE id = ?1",
                 [st_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(
-            (&header.0[..], header.1, header.2, header.3),
-            (
-                "completed",
-                Some(rolled),
-                Some(max_count),
-                Some(max_movement)
-            )
+        assert!(
+            completed_at.starts_with(D),
+            "完了日は CMD が渡す今日: {completed_at}"
         );
-        assert!(header.4.unwrap().starts_with(D), "完了日は CMD が渡す今日");
 
-        // 取込みの無い DB の完了は、基準日の (i)・(iii) で拒む（商品の理由が無くても。期待を変える。D-167）
+        // 計数も入出庫も無い DB（廃番で在庫 0 の品だけ）も終えられ、カーソルは NULL と 0
         let (_dir, mut conn) = setup_test_db();
         seed_product_custom(&conn, "K1-Z", true, 0, 100);
         let st_id = start(&mut conn);
-        let recovery = guard(complete(&mut conn, st_id));
-        assert!(recovery.targets.is_empty());
-        assert_eq!(
-            recovery.settlement_pending,
-            Some(SettlementPendingHint {
-                missing: vec![],
-                on_or_after: Some(D.into()),
-                before: Some(D.into()),
-            })
-        );
-        assert_nothing_written(&conn, st_id);
-        // カーソルが NULL・NULL・0 の旧記録（基準日が NULL。この版より前の完了）の読みは今のまま
-        conn.execute(
-            "UPDATE stocktakes SET status = 'completed', completed_at = ?1 || 'T18:00:00',
-                 total_cost = 0, cutoff_movement_id = 0 WHERE id = ?2",
-            rusqlite::params![D, st_id],
-        )
-        .unwrap();
-        let detail = record(&conn, st_id);
-        assert_eq!(detail.base_date, None);
+        complete(&mut conn, st_id).unwrap();
         assert_eq!(
             stocktake_repo::get_stocktake_record_detail(&conn, st_id)
                 .unwrap()
                 .cutoff,
             StocktakeCutoff {
-                import_id: None,
                 count_id: None,
                 movement_id: Some(0),
             }
         );
     }
 
-    fn pending_hint(recovery: &StocktakeRecovery) -> SettlementPendingHint {
-        assert!(recovery
-            .targets
-            .iter()
-            .any(|t| t.block_reason == Some(CompletionBlockReason::SettlementPending)));
-        recovery.settlement_pending.clone().unwrap()
+    #[test]
+    fn test_complete_stocktake_req205_without_any_sales_completes() {
+        // REQ-205 / SPEC-STK-CNT-D6: 売上の記録が 1 件も無くても、開始・計数・完了まで進める。数える前は未計数だけを
+        // 理由に断り、評価数量は基準日で切った在庫（基準日より後の仕入れは入らない）
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "S1", 0);
+        receive(&conn, "S1", 5, D2);
+        let st_id = start(&mut conn);
+        let recovery = guard(complete(&mut conn, st_id));
+        let reasons: Vec<_> = recovery.targets.iter().map(|t| t.block_reason).collect();
+        assert_eq!(reasons, [Some(CompletionBlockReason::Uncounted)]);
+        assert_nothing_written(&conn, st_id);
+
+        let item = item_id(&conn, st_id, "S1");
+        save(&mut conn, "S1", 4, D1, false, Some(item)).unwrap();
+        receive(&conn, "S1", 2, D);
+        receive(&conn, "S1", 9, D_NEXT);
+        complete(&mut conn, st_id).unwrap();
+        assert_eq!(valuation_of(&conn, st_id, "S1").0, 6);
     }
 
     fn assert_nothing_written(conn: &DbConnection, st_id: i64) {
@@ -3216,125 +2964,6 @@ mod tests {
     }
 
     #[test]
-    fn test_complete_stocktake_req205_settlement_pending_three_conditions_and_hint() {
-        // REQ-205 / SPEC-STK-CNT-D6 / 35 の表 settlement_pending (i)〜(iii) / 40 SettlementPendingHint / Matrix K2
-        let setup = |settlements: &[(i64, &str)]| {
-            let (dir, mut conn) = setup_test_db();
-            seed_product(&conn, "K2-A", 10);
-            let st_id = start(&mut conn);
-            let item = item_id(&conn, st_id, "K2-A");
-            save(&mut conn, "K2-A", 10, D, false, Some(item)).unwrap();
-            for (no, date) in settlements {
-                settlement(&conn, *no, date);
-            }
-            (dir, conn, st_id)
-        };
-        // (i) 精算日が X 以上の精算が無い
-        let (_d, mut conn, st_id) = setup(&[(1, D2)]);
-        let hint = pending_hint(&guard(complete(&mut conn, st_id)));
-        assert_eq!(
-            hint,
-            SettlementPendingHint {
-                missing: vec![],
-                on_or_after: Some(D.into()),
-                before: None
-            }
-        );
-        assert_nothing_written(&conn, st_id);
-        // (iii) 精算日が X より前の精算が無い
-        let (_d, mut conn, st_id) = setup(&[(1, D)]);
-        let hint = pending_hint(&guard(complete(&mut conn, st_id)));
-        assert_eq!(
-            hint,
-            SettlementPendingHint {
-                missing: vec![],
-                on_or_after: None,
-                before: Some(D.into())
-            }
-        );
-        // (ii) 取り込まれていない 2 の隣の精算 1（D−1）・3（D+1）が X を挟む
-        let (_d, mut conn, st_id) = setup(&[(1, D1), (3, D_NEXT)]);
-        let hint = pending_hint(&guard(complete(&mut conn, st_id)));
-        assert_eq!(
-            hint,
-            SettlementPendingHint {
-                missing: vec![SettlementGap { from: 2, to: 2 }],
-                on_or_after: None,
-                before: None
-            }
-        );
-        // fresh で n があっても、欠け 2 の両隣（D−1・D）が基準日 D を挟むので拒む（期待を変える。D-167:
-        // 基準日の条件 1 は商品に依らず、計数と基準日の間の区間の検査は n で切らない）
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "K2-F", 10);
-        let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "K2-F");
-        settlement(&conn, 1, D1);
-        settlement(&conn, 3, D);
-        save(&mut conn, "K2-F", 10, D, true, Some(item)).unwrap();
-        let hint = pending_hint(&guard(complete(&mut conn, st_id)));
-        assert_eq!(hint.missing, vec![SettlementGap { from: 2, to: 2 }]);
-        assert_nothing_written(&conn, st_id);
-    }
-
-    #[test]
-    fn test_complete_stocktake_req205_settlement_pending_fresh_cursor_uses_import_ids() {
-        // REQ-205 / SPEC-STK-CNT-D3・D6・D7（完了の (iii) の判定の n は取込みのカーソルから求める。
-        // Codex の closure の Gated Amendment）/ Matrix K2 の列
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "K2N-A", 10);
-        let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "K2N-A");
-        let i1 = settlement(&conn, 100, D);
-        save(&mut conn, "K2N-A", 10, D, true, Some(item)).unwrap();
-        let pending = |conn: &DbConnection| -> bool {
-            let ledger = read_ledger(conn, "K2N-A").unwrap();
-            let (effective, _) = stock_ledger::effective_counts(&ledger.counts).unwrap();
-            let mut hint = SettlementPendingHint {
-                missing: vec![],
-                on_or_after: None,
-                before: None,
-            };
-            settlement_pending(&effective, D, &ledger.settlements, &mut hint)
-        };
-        // 99 を後追いで取り込んでも判定の n = 100 なので (iii) は出ない
-        settlement(&conn, 99, D);
-        assert!(!pending(&conn));
-        // 100 を取り消すと判定の n は NULL（99 は保存の後の取込み）で (iii)
-        roll_back(&conn, i1);
-        recompute(&mut conn, "K2N-A");
-        let expect_pending = |conn: &mut DbConnection| {
-            let recovery = guard(complete(conn, st_id));
-            assert_eq!(
-                recovery
-                    .targets
-                    .iter()
-                    .map(|t| t.block_reason)
-                    .collect::<Vec<_>>(),
-                vec![Some(CompletionBlockReason::SettlementPending)],
-                "A は 99・100 に行が無いので要再確認にならない"
-            );
-            assert_eq!(
-                pending_hint(&recovery),
-                SettlementPendingHint {
-                    missing: vec![],
-                    on_or_after: None,
-                    before: Some(D.into())
-                }
-            );
-        };
-        expect_pending(&mut conn);
-        // 100 を取り込み直しても、取り込み直した取込みは保存の後なので (iii) が残る
-        settlement(&conn, 100, D);
-        recompute(&mut conn, "K2N-A");
-        expect_pending(&mut conn);
-        // 入れ直すと判定の n = 100 になり完了できる（基準日 D の (iii) のために前の日の精算も取り込む。D-167）
-        settlement(&conn, 98, D1);
-        save(&mut conn, "K2N-A", 10, D, true, Some(item)).unwrap();
-        complete(&mut conn, st_id).unwrap();
-    }
-
-    #[test]
     fn test_complete_stocktake_req205_blocks_on_recheck() {
         // REQ-205 / SPEC-STK-CNT-D6 の 2 / Matrix K3
         let (_dir, mut conn) = setup_test_db();
@@ -3342,8 +2971,6 @@ mod tests {
         let st_id = start(&mut conn);
         let item = item_id(&conn, st_id, "K3-A");
         make_recheck(&mut conn, "K3-A", Some(item));
-        settlement(&conn, 1, D1);
-        settlement(&conn, 2, D);
         let recovery = guard(complete(&mut conn, st_id));
         assert_eq!(recovery.targets.len(), 1);
         let target = &recovery.targets[0];
@@ -3353,7 +2980,6 @@ mod tests {
             vec![RecountReason::SameDateMovement]
         );
         assert_eq!(target.stocktake_item_id, Some(item));
-        assert_eq!(recovery.settlement_pending, None);
         assert_nothing_written(&conn, st_id);
     }
 
@@ -3368,8 +2994,6 @@ mod tests {
         let st_id = start(&mut conn);
         let item = item_id(&conn, st_id, "K4-A");
         make_recheck(&mut conn, "K4-A", Some(item));
-        settlement(&conn, 1, D1);
-        settlement(&conn, 2, D);
         let recovery = guard(complete(&mut conn, st_id));
         let got: Vec<(String, Option<CompletionBlockReason>)> = recovery
             .targets
@@ -3482,8 +3106,6 @@ mod tests {
         let (item_a, item_b) = (item_id(&conn, st_id, "R2-A"), item_id(&conn, st_id, "R2-B"));
         save(&mut conn, "R2-A", 8, D1, false, Some(item_a)).unwrap();
         save(&mut conn, "R2-B", 5, D, false, Some(item_b)).unwrap();
-        settlement(&conn, 1, D2);
-        settlement(&conn, 2, D);
         complete(&mut conn, st_id).unwrap();
         // 完了の後に入れた完了日以前の日付の記録（A は計数の後で確定、B は計数と同じ日で決まらない）と、
         // 完了日より後の記録（範囲に入らない）
@@ -3535,14 +3157,10 @@ mod tests {
             item_id(&conn, st_id, "R2S-A"),
             item_id(&conn, st_id, "R2S-B"),
         );
-        // 基準日 D の (iii) のために前の日の精算も取り込む（D-167）
-        settlement(&conn, 99, D1);
-        settlement(&conn, 100, D);
         save(&mut conn, "R2S-A", 5, D, true, Some(item_a)).unwrap();
         save(&mut conn, "R2S-B", 5, D, true, Some(item_b)).unwrap();
-        // (a) 未来の日付の精算 101（A × 1）を完了の前に取り込む
-        let s101 = settlement(&conn, 101, D_NEXT);
-        z004_movement(&conn, "R2S-A", -1, s101);
+        // (a) 完了の前に業務日 T+1 の出庫（A × 1）
+        receive(&conn, "R2S-A", -1, D_NEXT);
         recompute(&mut conn, "R2S-A");
         // (b) 完了の前に業務日 T+1 の入庫（B × 2）
         receive(&conn, "R2S-B", 2, D_NEXT);
@@ -3597,90 +3215,6 @@ mod tests {
     }
 
     #[test]
-    fn test_get_stocktake_record_req206_after_completion_includes_backfilled_settlement() {
-        // REQ-206 / SPEC-STK-CNT-D6（完了の後に埋めた欠けは、完了の時点の精算の n 以下なら範囲に入る。
-        // 精算日を完了日と同じにして「精算日 < 完了日」の項では入らないようにする）/ Matrix R2 (e)
-        const D3: &str = "2026-10-18";
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "R2E-C", 10);
-        let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "R2E-C");
-        save(&mut conn, "R2E-C", 5, D, false, Some(item)).unwrap();
-        for (no, date) in [(4, D1), (5, D), (6, D_NEXT), (8, D3)] {
-            settlement(&conn, no, date);
-        }
-        recompute(&mut conn, "R2E-C");
-        // 基準日 = 完了日 D3 では、欠け 7 の両隣（D+1・D3）が基準日を挟むので完了の前に拒む（D-167）
-        let request = |base_date: &str| CompleteStocktakeRequest {
-            stocktake_id: st_id,
-            today: D3.to_string(),
-            base_date: base_date.to_string(),
-            initial_stock_choices: Default::default(),
-            ..Default::default()
-        };
-        let hint = pending_hint(&guard(complete_stocktake(&mut conn, &request(D3))));
-        assert_eq!(hint.missing, vec![SettlementGap { from: 7, to: 7 }]);
-        // 完了の後に埋めた欠けの差は、基準日が NULL の旧記録（完了の時点の在庫と比べる）で確かめる
-        complete_stocktake(&mut conn, &request(D)).unwrap();
-        conn.execute(
-            "UPDATE stocktakes SET base_date = NULL WHERE id = ?1",
-            [st_id],
-        )
-        .unwrap();
-        // 欠けた 7（精算日 D3、C × 1）を後追いで取り込む。7 は A1 で計数に入らない
-        let s7 = settlement(&conn, 7, D3);
-        z004_movement(&conn, "R2E-C", -1, s7);
-        assert_eq!(
-            record(&conn, st_id).after_completion.unwrap(),
-            AfterCompletionDiff {
-                confirmed: vec![AfterCompletionDiffItem {
-                    product_code: "R2E-C".into(),
-                    product_name: "商品R2E-C".into(),
-                    stock_unit: ProductStockUnit::Pcs,
-                    valuation_quantity: 5,
-                    stock_at_base_date: 4,
-                    stock_at_base_date_low: None,
-                    stock_at_base_date_high: None,
-                    valuation_diff_yen: "-3".into(),
-                    valuation_diff_low_yen: None,
-                    valuation_diff_high_yen: None,
-                }],
-                recheck: vec![],
-                confirmed_total_yen: "-3".into(),
-            }
-        );
-    }
-
-    #[test]
-    fn test_get_stocktake_record_req206_after_completion_ignores_reused_settlement_numbers() {
-        // REQ-206 / SPEC-STK-CNT-D6（完了の後の差の範囲の精算は完了の時点の精算の n で決め、取消の後に
-        // 同じ番号を使う取込みを数えない。Codex の closure の Gated Amendment）/ Matrix R6
-        let (_dir, mut conn) = setup_test_db();
-        seed_product(&conn, "R6-A", 10);
-        let st_id = start(&mut conn);
-        let item = item_id(&conn, st_id, "R6-A");
-        save(&mut conn, "R6-A", 5, D, false, Some(item)).unwrap();
-        let i1 = settlement(&conn, 1, D1);
-        let i2 = settlement(&conn, 2, D);
-        complete(&mut conn, st_id).unwrap();
-        // 完了の前の取込みを全て取り消し、初期化の後の新しい系列の精算 1・2 を取り込む
-        roll_back(&conn, i1);
-        roll_back(&conn, i2);
-        let i3 = settlement(&conn, 1, D_NEXT);
-        z004_movement(&conn, "R6-A", -1, i3);
-        let i4 = settlement(&conn, 2, "2026-10-17");
-        z004_movement(&conn, "R6-A", -1, i4);
-        assert_eq!(
-            record(&conn, st_id).after_completion.unwrap(),
-            AfterCompletionDiff {
-                confirmed: vec![],
-                recheck: vec![],
-                confirmed_total_yen: "0".into(),
-            }
-        );
-    }
-
-    #[test]
     fn test_get_stocktake_record_req206_after_completion_diff_clamps_negative() {
         // REQ-206 / SPEC-STK-CNT-D6（負の数量を評価の関数に渡さない）/ Matrix R5
         let (_dir, mut conn) = setup_test_db();
@@ -3690,8 +3224,6 @@ mod tests {
         save(&mut conn, "R5-A", 0, D1, false, Some(item)).unwrap();
         receive(&conn, "R5-A", -2, D);
         recompute(&mut conn, "R5-A");
-        settlement(&conn, 1, D2);
-        settlement(&conn, 2, D);
         complete(&mut conn, st_id).unwrap();
         receive(&conn, "R5-A", 1, D);
         let detail = record(&conn, st_id);
@@ -3746,8 +3278,8 @@ mod tests {
     fn initial_on(conn: &DbConnection, code: &str, quantity: i64, date: &str) {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 note, created_at, business_date, phase)
-             VALUES (?1, 'receiving', ?2, ?2, '初期在庫投入', ?3 || 'T09:00:00', ?3, 0)",
+                 note, created_at, business_date)
+             VALUES (?1, 'receiving', ?2, ?2, '初期在庫投入', ?3 || 'T09:00:00', ?3)",
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
@@ -3787,8 +3319,8 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_req205_base_date_excludes_later_records() {
-        // REQ-205 / SPEC-STK-CNT-D6 評価数量・SPEC-STK-VAL-D3 / D-167（Test Plan T1）: 基準日より後の入出庫と
-        // 精算日が基準日より後の精算は評価に入らず、基準日当日の記録は入る
+        // REQ-205 / SPEC-STK-CNT-D6 評価数量・SPEC-STK-VAL-D3 / D-167（Test Plan T1）: 基準日より後の入出庫は
+        // 評価に入らず、基準日当日の記録は入る
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T1-A", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
@@ -3802,18 +3334,14 @@ mod tests {
             item,
             "2026-12-28",
         );
-        settlement(&conn, 1, "2026-12-26");
-        settlement(&conn, 2, "2026-12-28");
-        let s3 = settlement(&conn, 3, B);
-        z004_movement(&conn, "T1-A", -1, s3);
-        let s4 = settlement(&conn, 4, J2);
-        z004_movement(&conn, "T1-A", -2, s4);
+        receive(&conn, "T1-A", -1, B);
+        receive(&conn, "T1-A", -2, J2);
         receive(&conn, "T1-A", 3, B);
         receive(&conn, "T1-A", 5, J3);
         recompute(&mut conn, "T1-A");
         assert_eq!(copy(&conn, "T1-A"), (15, false, None, None));
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        // 10 + 基準日当日の入庫 3 − 基準日の精算 1（1/2 の精算と 1/3 の入庫は入らない）
+        // 10 + 基準日当日の入庫 3 − 基準日当日の出庫 1（1/2 の出庫と 1/3 の入庫は入らない）
         assert_eq!(valuation_of(&conn, st_id, "T1-A"), (12, None));
         assert_eq!(
             stocktake_header(&conn, st_id),
@@ -3830,21 +3358,17 @@ mod tests {
         seed_product(&conn, "T2-A", 10);
         seed_product(&conn, "T2-F", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        settlement(&conn, 1, B1);
-        settlement(&conn, 2, B);
-        let s3 = settlement(&conn, 3, J2);
         for code in ["T2-A", "T2-F"] {
             receive(&conn, code, 2, B);
-            z004_movement(&conn, code, -2, s3);
+            receive(&conn, code, -2, J2);
             receive(&conn, code, 4, J2);
             recompute(&mut conn, code);
         }
         let (item_a, item_f) = (item_id(&conn, st_id, "T2-A"), item_id(&conn, st_id, "T2-F"));
         save_on(&mut conn, "T2-A", 10, J3, false, item_a, J3);
         save_on(&mut conn, "T2-F", 10, J3, true, item_f, J3);
-        settlement(&conn, 4, J3);
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        // 10 + 1/2 の精算 2 − 1/2 の入庫 4（12/31 の入庫 2 は基準日の在庫に入るので戻さない）
+        // 10 + 1/2 の出庫 2 − 1/2 の入庫 4（12/31 の入庫 2 は基準日の在庫に入るので戻さない）
         assert_eq!(valuation_of(&conn, st_id, "T2-A").0, 8);
         assert_eq!(valuation_of(&conn, st_id, "T2-F").0, 8);
     }
@@ -3857,9 +3381,6 @@ mod tests {
         seed_product(&conn, "T3-A", 5);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
         let item = item_id(&conn, st_id, "T3-A");
-        settlement(&conn, 1, B1);
-        settlement(&conn, 2, B);
-        settlement(&conn, 3, J2);
         let voided = receive(&conn, "T3-A", 2, J1);
         conn.execute(
             "UPDATE inventory_movements SET is_voided = 1 WHERE id = ?1",
@@ -3908,127 +3429,6 @@ mod tests {
     }
 
     #[test]
-    fn test_complete_stocktake_req205_base_date_settlement_pending() {
-        // REQ-205 / SPEC-STK-CNT-D6 完了の条件 1 / 40 SettlementPendingHint / D-167（Test Plan T5）
-        let empty_hint = SettlementPendingHint {
-            missing: vec![],
-            on_or_after: None,
-            before: None,
-        };
-        // 計数（12/28）と基準日（12/31）の間の欠け 102（両隣 12/29・12/30）は、どちらの日も挟まないが拒む
-        let (_d, mut conn) = setup_test_db();
-        seed_product(&conn, "T5-A", 10);
-        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T5-A");
-        save_on(
-            &mut conn,
-            "T5-A",
-            10,
-            "2026-12-28",
-            false,
-            item,
-            "2026-12-28",
-        );
-        for (no, date) in [
-            (100, "2026-12-27"),
-            (101, "2026-12-29"),
-            (103, B1),
-            (104, B),
-        ] {
-            settlement(&conn, no, date);
-        }
-        let recovery = guard(complete_at(&mut conn, st_id, J5, B, &[]));
-        assert_eq!(
-            recovery.settlement_pending,
-            Some(SettlementPendingHint {
-                missing: vec![SettlementGap { from: 102, to: 102 }],
-                ..empty_hint.clone()
-            })
-        );
-        assert_eq!(recovery.targets[0].product_code, "T5-A");
-        assert_nothing_written(&conn, st_id);
-        let s102 = settlement(&conn, 102, B1);
-        z004_movement(&conn, "T5-A", -3, s102);
-        recompute(&mut conn, "T5-A");
-        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        assert_eq!(valuation_of(&conn, st_id, "T5-A").0, 7);
-
-        // 商品の理由を全部満たしたまま基準日の (i) だけが落ちる: targets は空で hint だけで拒む
-        let (_d, mut conn) = setup_test_db();
-        seed_product(&conn, "T5-B", 10);
-        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T5-B");
-        save_on(
-            &mut conn,
-            "T5-B",
-            10,
-            "2026-12-28",
-            false,
-            item,
-            "2026-12-28",
-        );
-        settlement(&conn, 1, "2026-12-27");
-        settlement(&conn, 2, "2026-12-28");
-        let recovery = guard(complete_at(&mut conn, st_id, J5, B, &[]));
-        assert!(recovery.targets.is_empty());
-        assert_eq!(
-            recovery.settlement_pending,
-            Some(SettlementPendingHint {
-                on_or_after: Some(B.into()),
-                ..empty_hint.clone()
-            })
-        );
-        assert_nothing_written(&conn, st_id);
-        // 基準日までを取り込めば通る
-        settlement(&conn, 3, B);
-        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-
-        // 基準日の (iii) だけが落ちる（計数 1/2 には前の精算がある）
-        let (_d, mut conn) = setup_test_db();
-        seed_product(&conn, "T5-C", 10);
-        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T5-C");
-        settlement(&conn, 1, B);
-        settlement(&conn, 2, J2);
-        save_on(&mut conn, "T5-C", 10, J2, false, item, J2);
-        let recovery = guard(complete_at(&mut conn, st_id, J5, B, &[]));
-        assert!(recovery.targets.is_empty());
-        assert_eq!(
-            recovery.settlement_pending,
-            Some(SettlementPendingHint {
-                before: Some(B.into()),
-                ..empty_hint.clone()
-            })
-        );
-
-        // 計数が基準日より後: k = 106 ≤ n = 107 の欠けも、区間 12/31〜1/3 と [1/1, 1/2] が重なるので拒む
-        let (_d, mut conn) = setup_test_db();
-        seed_product(&conn, "T5-E", 10);
-        let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let item = item_id(&conn, st_id, "T5-E");
-        for (no, date) in [(103, B1), (104, B), (105, J1), (107, J2)] {
-            settlement(&conn, no, date);
-        }
-        save_on(&mut conn, "T5-E", 10, J3, true, item, J3);
-        settlement(&conn, 108, J3);
-        let recovery = guard(complete_at(&mut conn, st_id, J5, B, &[]));
-        assert_eq!(
-            recovery.settlement_pending,
-            Some(SettlementPendingHint {
-                missing: vec![SettlementGap { from: 106, to: 106 }],
-                ..empty_hint
-            })
-        );
-        assert_eq!(recovery.targets.len(), 1);
-        assert_nothing_written(&conn, st_id);
-        let s106 = settlement(&conn, 106, J2);
-        z004_movement(&conn, "T5-E", -3, s106);
-        recompute(&mut conn, "T5-E");
-        complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        assert_eq!(valuation_of(&conn, st_id, "T5-E").0, 13);
-    }
-
-    #[test]
     fn test_complete_stocktake_req205_initial_stock_after_base_date_requires_choice() {
         // REQ-205 / SPEC-STK-CNT-D6 初期在庫の確かめ / D-167・TD-934（Test Plan T12）: 登録日が基準日より後の
         // 初期在庫の品（計数の有無に依らない）は選択が無ければ名指して拒み、選択どおりに評価して明細に残す。
@@ -4051,9 +3451,6 @@ mod tests {
                 let item = item_id(&conn, st_id, code);
                 save_on(&mut conn, code, value, J2, false, item, J3);
             }
-            settlement(&conn, 1, B1);
-            settlement(&conn, 2, B);
-            settlement(&conn, 3, J2);
             (dir, conn, st_id)
         };
         let (_d, mut conn, st_id) = setup();
@@ -4070,7 +3467,6 @@ mod tests {
                 Some(CompletionBlockReason::InitialStockAfterBaseDate)
             )]
         );
-        assert_eq!(recovery.settlement_pending, None);
         assert_nothing_written(&conn, st_id);
         let recovery = guard(complete_at(&mut conn, st_id, J5, B, &[]));
         assert_eq!(recovery.targets.len(), 2, "計数のある P と計数の無い Q");
@@ -4120,9 +3516,6 @@ mod tests {
         seed_product(&conn, "T6-A", 10);
         seed_product(&conn, "T6-B", 5);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        for (no, date) in [(1, "2026-12-29"), (2, B1), (3, B), (4, J2)] {
-            settlement(&conn, no, date);
-        }
         let (item_a, item_b) = (item_id(&conn, st_id, "T6-A"), item_id(&conn, st_id, "T6-B"));
         save_on(&mut conn, "T6-A", 10, J2, false, item_a, J2);
         save_on(&mut conn, "T6-B", 5, B1, false, item_b, J2);
@@ -4178,8 +3571,6 @@ mod tests {
         // 完了の前に登録した翌日の入庫（カーソルに入り、日付は完了日より後）
         receive(&conn, "T7-A", 4, D_NEXT);
         recompute(&mut conn, "T7-A");
-        settlement(&conn, 1, D1);
-        settlement(&conn, 2, D);
         complete(&mut conn, st_id).unwrap();
         // 前の版の完了の形にする（基準日 NULL、評価数量は完了の時点の写し 14）
         conn.execute_batch(&format!(
@@ -4202,13 +3593,6 @@ mod tests {
     // =====================================================================
     // 翌年の仕入れ（D-178。ADR SPEC-STK-CNT-D6 の「翌年の分」、35「完了」・§20.4a）
     // =====================================================================
-
-    /// 年末の精算（12/19・12/28・基準日・1/2）
-    fn year_end_settlements(conn: &DbConnection) {
-        for (no, date) in [(1, "2026-12-19"), (2, "2026-12-28"), (3, B), (4, J2)] {
-            settlement(conn, no, date);
-        }
-    }
 
     /// 問屋（境は MM-DD。None は境なし）
     fn wholesaler(conn: &DbConnection, name: &str, cutoff: Option<&str>) -> i64 {
@@ -4345,7 +3729,6 @@ mod tests {
     /// 商品 1 つを 12/28 に数える棚卸し（12/1 開始）
     fn start_counted(conn: &mut DbConnection, code: &str, count: i64) -> i64 {
         let st_id = start_on(conn, "2026-12-01T09:00:00");
-        year_end_settlements(conn);
         let item = item_id(conn, st_id, code);
         save_on(conn, code, count, "2026-12-28", false, item, "2026-12-28");
         st_id
@@ -4470,7 +3853,6 @@ mod tests {
         seed_product(&conn, "T4N-B", 10);
         seed_product(&conn, "T4N-C", 0);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        year_end_settlements(&conn);
         let nothing = |cutoff_exists| NextYearPreview {
             candidates: vec![],
             clamped: vec![],
@@ -4580,7 +3962,6 @@ mod tests {
                         StocktakeRecovery {
                             code: StocktakeRecoveryCode::NextYearChanged,
                             targets: vec![],
-                            settlement_pending: None,
                         }
                     );
                 }
@@ -4632,9 +4013,6 @@ mod tests {
         seed_product(&conn, "T6N-R", 10);
         let w20 = wholesaler(&conn, "問屋 A", Some("12-20"));
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        for (no, date) in [(1, "2026-12-19"), (2, "2026-12-20"), (3, B), (4, J2)] {
-            settlement(&conn, no, date);
-        }
         // P1・P2: 12/20 に 4 と数えた後に、同じ品の翌年の候補 a・b（各 2）が届く（基準日の在庫 8）
         for code in ["T6N-P1", "T6N-P2"] {
             let item = item_id(&conn, st_id, code);

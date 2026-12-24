@@ -6,15 +6,14 @@
 |---|---|
 | 完了・lane の現在地・関門 | 完了は `git log origin/main`、lane の現在地は `gh pr list --state open` と helper の status、導入の前の関門・ブロッカー・製品の未決判断は [Plans.md](Plans.md)（D-145） |
 | 未了候補・保留・受容済みリスク | [Backlog](backlog.md) |
-| レジの切替条件と未確認事項 | [Square の設計（D-194）](adr/2026-12-18-square-register.md) |
+| レジとつなぐ条件と未確認事項 | [Square の設計（D-194）](adr/2026-12-18-square-register.md) |
 | 安定した業務・POSの前提 | [project-memory.md](project-memory.md) |
 | 層と依存関係 | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | 振舞い・command・エラー契約 | [FUNCTION_DESIGN.md](FUNCTION_DESIGN.md) の対象サブ文書 |
 | 永続化・migration | [DB_DESIGN.md](DB_DESIGN.md) |
-| 更新の前の版へ戻す管理者の手順（migration v8 以降） | [migration-recovery-runbook.md](migration-recovery-runbook.md)（正本は [22](function-design/22-mnt-migration.md) §16） |
 | アプリの MSI を作る・入れる・更新する・前の版へ戻す管理者の手順 | [msi-distribution-runbook.md](msi-distribution-runbook.md) |
 | 店の PC で本物のデータを入れ始める管理者の手順（初期投入） | [initial-load-runbook.md](initial-load-runbook.md) |
-| 現行のER・業務フロー | [図面の入口](diagrams/current-system.md) |
+| 現行の業務フロー | [図面の入口](diagrams/current-system.md) |
 | 画面 | `src/ui/`、[UI_TECH_STACK.md](UI_TECH_STACK.md)、[D-200](decision-log.md) |
 | 環境構築 | [DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) |
 | 計画・実装・レビュー・完了手続き | [DEV_WORKFLOW.md](DEV_WORKFLOW.md)、[CI](ci.md) |

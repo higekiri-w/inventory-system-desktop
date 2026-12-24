@@ -277,7 +277,6 @@ pub fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecovery
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biz::stock_ledger::settlement_support::settlement;
     use crate::cmd::CmdErrorKind;
     use crate::db::test_support::{seed_product, setup_test_db};
     use std::sync::Mutex;
@@ -286,9 +285,6 @@ mod tests {
     fn app_state_for_test(conn: crate::db::DbConnection) -> AppState {
         AppState {
             db: Mutex::new(conn),
-            preview_cache: Mutex::new(HashMap::new()),
-            daily_report_preview_cache: Mutex::new(HashMap::new()),
-            register_sd_scan_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -511,11 +507,8 @@ mod tests {
 
     #[test]
     fn test_complete_stocktake_cmd_req205_completion_blocked_wire() {
-        // REQ-205 / 42・40（b1 Matrix W4）: complete_stocktake の completion_blocked の wire が完全一致。
-        // 基準日までの精算を取り込んで settlement_pending を null に保つ（D-167 で期待を変えない）
+        // REQ-205 / 42・40（b1 Matrix W4）: complete_stocktake の completion_blocked の wire が完全一致
         let (_dir, conn, stocktake_id, item_id) = setup_in_progress_stocktake();
-        settlement(&conn, 1, "2026-09-30");
-        settlement(&conn, 2, BASE);
         let app = tauri::test::mock_builder()
             .manage(app_state_for_test(conn))
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -534,10 +527,9 @@ mod tests {
             serde_json::to_value(&error).unwrap(),
             serde_json::json!({
                 "kind": "stocktake_guard",
-                "message": "棚卸しを完了できません。数え直し・未計数・取り込んでいない精算のある商品があります",
+                "message": "棚卸しを完了できません。数え直し・未計数のある商品があります",
                 "field": null,
                 "error_id": null,
-                "related_csv_import_id": null,
                 "jan_candidates": null,
                 "stocktake_recovery": {
                     "code": "completion_blocked",
@@ -554,7 +546,6 @@ mod tests {
                         "block_reason": "uncounted",
                         "recount_reasons": [],
                     }],
-                    "settlement_pending": null,
                 },
             })
         );
@@ -566,14 +557,14 @@ mod tests {
     #[test]
     fn test_complete_stocktake_cmd_req205_base_date_wire() {
         // REQ-205 / 42・40 / D-167（Test Plan T9）: complete_stocktake(stocktake_id, base_date,
-        // initial_stock_choices) の拒否の wire（商品の無い hint と initial_stock_after_base_date）と、
+        // initial_stock_choices) の拒否の wire（initial_stock_after_base_date）と、
         // get_stocktake_record の base_date・initial_stock_included
         let (_dir, conn, stocktake_id, item_id) = setup_in_progress_stocktake();
         // 基準日より後に登録した初期在庫 5 と、明細を参照する基準日の計数 5
         conn.execute_batch(&format!(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
-                 note, created_at, business_date, phase)
-             VALUES ('COUNT-001', 'receiving', 5, 5, '初期在庫投入', '2026-10-05T09:00:00', '2026-10-05', 0);
+                 note, created_at, business_date)
+             VALUES ('COUNT-001', 'receiving', 5, 5, '初期在庫投入', '2026-10-05T09:00:00', '2026-10-05');
              INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
                  stocktake_item_id, counted_at)
              VALUES ('COUNT-001', 5, 'default', '{BASE}', {item_id}, '{BASE}T10:00:00');"
@@ -606,13 +597,9 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind, CmdErrorKind::Validation);
-        // 精算が無く、初期在庫の選択も無い
+        // 初期在庫の選択が無い
         let error = complete(HashMap::new()).unwrap_err();
         let recovery = &serde_json::to_value(&error).unwrap()["stocktake_recovery"];
-        assert_eq!(
-            recovery["settlement_pending"],
-            serde_json::json!({ "missing": [], "on_or_after": BASE, "before": BASE })
-        );
         let reasons: Vec<&serde_json::Value> = recovery["targets"]
             .as_array()
             .unwrap()
@@ -621,18 +608,9 @@ mod tests {
             .collect();
         assert_eq!(
             reasons,
-            [
-                &serde_json::json!("settlement_pending"),
-                &serde_json::json!("initial_stock_after_base_date")
-            ]
+            [&serde_json::json!("initial_stock_after_base_date")]
         );
-        // 精算を取り込み、「基準日の後に届いた」を選ぶと確定し、記録の詳細に基準日と選択が出る
-        {
-            let state = app.state::<AppState>();
-            let conn = state.db.lock().unwrap();
-            settlement(&conn, 1, "2026-09-30");
-            settlement(&conn, 2, BASE);
-        }
+        // 「基準日の後に届いた」を選ぶと確定し、記録の詳細に基準日と選択が出る
         let result = complete(HashMap::from([("COUNT-001".to_string(), false)])).unwrap();
         assert_eq!(result.total_cost, 0, "計数 5 − 外した初期在庫 5");
         let record = serde_json::to_value(
@@ -699,17 +677,8 @@ mod tests {
             )
             .unwrap()
         };
-        // 精算が無く完了が拒まれる間も読める（読めないと、窓の「確定する」を押せず拒否の理由に届かない）
-        let before_settlements = preview();
-        {
-            let state = app.state::<AppState>();
-            let conn = state.db.lock().unwrap();
-            settlement(&conn, 1, "2026-09-30");
-            settlement(&conn, 2, BASE);
-        }
         // 完了を止める理由が無くても一覧を返し、何も書かない
         let shown = preview();
-        assert_eq!(before_settlements, shown);
         let candidate = &shown["candidates"][0];
         assert_eq!(shown["candidates"].as_array().unwrap().len(), 1);
         assert_eq!(candidate["receiving_item_id"], serde_json::json!(1));
@@ -775,8 +744,7 @@ mod tests {
                 error["stocktake_recovery"],
                 serde_json::json!({
                     "code": "next_year_changed",
-                    "targets": [],
-                    "settlement_pending": null
+                    "targets": []
                 })
             );
         }
@@ -798,25 +766,10 @@ mod tests {
 
     #[test]
     fn test_cmd_error_req205_recovery_targets_use_null_for_missing_refs() {
-        // REQ-205 / 40（b1 Matrix W8）: 参照の無い CountRecoveryTarget は null（架空の id を使わない）。
-        // recount_reasons は要再確認の対象のときだけ
+        // REQ-205 / 40（b1 Matrix W8）: 参照の無い CountRecoveryTarget は null（架空の id を使わない）
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "REF-001");
-        let error: CmdError = crate::biz::stocktake_service::recount_required(
-            &conn,
-            "REF-001",
-            "連動しない間の売上があります。今の数を入れてから在庫連動にしてください",
-        )
-        .unwrap()
-        .into();
-        let target = &serde_json::to_value(&error).unwrap()["stocktake_recovery"]["targets"][0];
-        assert_eq!(target["stocktake_item_id"], serde_json::Value::Null);
-        assert_eq!(target["stocktake_id"], serde_json::Value::Null);
-        assert_eq!(target["block_reason"], serde_json::Value::Null);
-        assert_eq!(target["action"], serde_json::json!("count_now"));
-        assert_eq!(target["recount_reasons"], serde_json::json!([]));
-
-        // 要再確認の対象は理由を持つ（同じ日付の値の違う 2 つの計数 = 理由 3）
+        // 要再確認の対象は理由を持つ（同じ日付の値の違う 2 つの計数）
         for value in [3, 4] {
             crate::biz::stock_ledger::test_support::insert_count(
                 &conn,
@@ -836,6 +789,9 @@ mod tests {
             target["recount_reasons"],
             serde_json::json!(["conflicting_counts"])
         );
-        assert_eq!(target["stocktake_item_id"], serde_json::Value::Null);
+        assert_eq!(target["action"], serde_json::json!("count_now"));
+        for missing in ["stocktake_item_id", "stocktake_id", "block_reason"] {
+            assert_eq!(target[missing], serde_json::Value::Null, "{missing}");
+        }
     }
 }

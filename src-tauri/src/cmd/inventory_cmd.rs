@@ -73,7 +73,7 @@ pub fn list_stock_history(
     inventory_service::list_stock_history(&conn, &query).map_err(CmdError::from)
 }
 
-/// 入庫・返品交換・手動販売・廃棄・振替の記録を、理由を付けて取り消す
+/// 入庫・廃棄・振替の記録を、理由を付けて取り消す
 ///
 /// 44-cmd-inventory.md §23.7b cancel_inventory_record
 // transaction の間に window の close を受けられるよう main thread の外で動かす（44 §23.7b の「実行の thread」）。
@@ -182,14 +182,14 @@ mod tests {
     fn insert_movement(conn: &db::DbConnection, code: &str, mt: &str, qty: i64, is_voided: bool) {
         conn.execute(
             "INSERT INTO inventory_movements \
-             (product_code, movement_type, quantity, stock_after, is_voided, created_at, business_date, phase) \
-             VALUES (?1, ?2, ?3, 0, ?4, '2026-03-15T10:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, is_voided, created_at, business_date) \
+             VALUES (?1, ?2, ?3, 0, ?4, '2026-03-15T10:00:00', '2026-04-01')",
             rusqlite::params![code, mt, qty, is_voided as i32],
         )
         .unwrap();
     }
 
-    /// get_stock_detail: 商品存在時に最終入庫日・最終販売日を返す
+    /// get_stock_detail: 商品存在時に最終入庫日を返す
     #[test]
     fn test_get_stock_detail_req301_with_data() {
         // REQ-301: 商品別在庫照会
@@ -209,18 +209,10 @@ mod tests {
             rusqlite::params![rec_id],
         )
         .unwrap();
-        // 売上記録
-        conn.execute(
-            "INSERT INTO sale_records (product_code, sale_date, quantity, amount, source, is_voided, created_at) \
-             VALUES ('SD-001', '2026-03-22', 2, 1000, 'auto', 0, '2026-03-22T19:00:00')",
-            [],
-        )
-        .unwrap();
 
         let detail = crate::biz::product_service::get_stock_detail(&conn, "SD-001").unwrap();
         assert_eq!(detail.product.product.product_code, "SD-001");
         assert_eq!(detail.last_receiving_date, Some("2026-03-20".to_string()));
-        assert_eq!(detail.last_sale_date, Some("2026-03-22".to_string()));
     }
 
     /// list_low_stock: pcs/cm閾値分岐テスト
@@ -319,7 +311,7 @@ mod tests {
         let conn = setup_db();
         seed_product_with_stock(&conn, "MV-001", 10, "pcs");
         insert_movement(&conn, "MV-001", "receiving", 5, false);
-        insert_movement(&conn, "MV-001", "sale_auto", -2, true); // voided
+        insert_movement(&conn, "MV-001", "disposal", -2, true); // voided
 
         let query = crate::biz::MovementQuery {
             product_code: "MV-001".to_string(),
@@ -344,7 +336,7 @@ mod tests {
         let conn = setup_db();
         seed_product_with_stock(&conn, "MV-002", 10, "pcs");
         insert_movement(&conn, "MV-002", "receiving", 5, false);
-        insert_movement(&conn, "MV-002", "sale_auto", -2, false);
+        insert_movement(&conn, "MV-002", "disposal", -2, false);
 
         let query = crate::biz::MovementQuery {
             product_code: "MV-002".to_string(),
@@ -370,8 +362,8 @@ mod tests {
         seed_product_with_stock(&conn, "MV-CMD", 10, "pcs");
         conn.execute(
             "INSERT INTO inventory_movements \
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, is_voided, created_at, business_date, phase) \
-             VALUES ('MV-CMD', 'disposal', -2, 8, 'disposal_record', 15, 0, '2026-03-15T10:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, is_voided, created_at, business_date) \
+             VALUES ('MV-CMD', 'disposal', -2, 8, 'disposal_record', 15, 0, '2026-03-15T10:00:00', '2026-04-01')",
             [],
         )
         .unwrap();
@@ -398,7 +390,6 @@ mod tests {
         // REQ-303（44 の D-118 の b2 の節）: CMD は BIZ の PaginatedResult<StockHistoryItem> を変えずに返す。Matrix W2
         use crate::biz::inventory_service::StockHistoryKind;
         use crate::cmd::AppState;
-        use std::collections::HashMap;
         use std::sync::Mutex;
         use tauri::Manager;
 
@@ -414,9 +405,6 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(AppState {
                 db: Mutex::new(conn),
-                preview_cache: Mutex::new(HashMap::new()),
-                daily_report_preview_cache: Mutex::new(HashMap::new()),
-                register_sd_scan_cache: Mutex::new(HashMap::new()),
             })
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -443,12 +431,14 @@ mod tests {
     fn cancel_inventory_record_cmd_maps_errors() {
         // REQ-208 / 44 §23.7b・§23.3（Test Plan T11）: error の写像、種類の受け方、実行の thread
         let mut conn = setup_db();
-        for record_type in [ReferenceType::CsvImport, ReferenceType::Stocktake] {
-            let error =
-                inventory_service::cancel_inventory_record(&mut conn, record_type, 1, "理由")
-                    .unwrap_err();
-            assert_eq!(CmdError::from(error).kind, CmdErrorKind::Validation);
-        }
+        let error = inventory_service::cancel_inventory_record(
+            &mut conn,
+            ReferenceType::Stocktake,
+            1,
+            "理由",
+        )
+        .unwrap_err();
+        assert_eq!(CmdError::from(error).kind, CmdErrorKind::Validation);
         let not_found = inventory_service::cancel_inventory_record(
             &mut conn,
             ReferenceType::ReceivingRecord,
@@ -458,12 +448,9 @@ mod tests {
         .unwrap_err();
         assert_eq!(CmdError::from(not_found).kind, CmdErrorKind::NotFound);
 
-        // snake_case の 7 つの値は変換でき、定義に無い文字列は拒まれる（BIZ に届かない）
+        // snake_case の 4 つの値は変換でき、定義に無い文字列は拒まれる（BIZ に届かない）
         let values = [
-            ("csv_import", ReferenceType::CsvImport),
-            ("manual_sale", ReferenceType::ManualSale),
             ("receiving_record", ReferenceType::ReceivingRecord),
-            ("return_record", ReferenceType::ReturnRecord),
             ("disposal_record", ReferenceType::DisposalRecord),
             ("stocktake", ReferenceType::Stocktake),
             ("transfer_record", ReferenceType::TransferRecord),

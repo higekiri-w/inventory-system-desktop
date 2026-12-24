@@ -1871,7 +1871,6 @@ dependencies = [
 name = "inventory-system-tauri-scaffold"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chrono",
  "encoding_rs",
  "rand 0.8.6",

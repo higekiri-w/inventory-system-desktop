@@ -289,7 +289,7 @@ fn is_fe_test_file(path: &Path) -> bool {
     name.ends_with(".test.ts") || name.ends_with(".test.tsx")
 }
 
-/// 再帰走査。node_modules / target / routeTree.gen.ts は対象外。
+/// 再帰走査。node_modules / target は対象外。
 /// ディレクトリ不在は設定異常として上位へ伝搬する（空 Vec で握りつぶさない）。
 fn collect_files(
     dir: &Path,
@@ -314,7 +314,7 @@ fn collect_files(
                 continue;
             }
             collect_files(&path, predicate, out)?;
-        } else if name != "routeTree.gen.ts" && predicate(&path) {
+        } else if predicate(&path) {
             out.push(path);
         }
     }

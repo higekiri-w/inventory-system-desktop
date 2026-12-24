@@ -17,16 +17,15 @@ pub mod seed_demo;
 
 use cmd::AppState;
 use mnt::diagnostic_log::DiagnosticLogConfig;
-use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::Manager;
 
 #[derive(Debug)]
 enum StartupDatabaseError {
     RestoreReconcile(String),
-    LegacyMigration(String),
     DatabaseInit(String),
     SchemaNewerThanApp(String),
+    SchemaOlderThanBase(String),
     /// 最初の migration の前の控えを作れない（22 §25 MNT-03-D26）。`attempts` は試した順の（場所, 理由）
     PreMigrationBackup {
         attempts: Vec<(String, String)>,
@@ -38,9 +37,9 @@ impl std::fmt::Display for StartupDatabaseError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RestoreReconcile(message)
-            | Self::LegacyMigration(message)
             | Self::DatabaseInit(message)
             | Self::SchemaNewerThanApp(message)
+            | Self::SchemaOlderThanBase(message)
             | Self::PreMigrationBackup {
                 details: message, ..
             } => formatter.write_str(message),
@@ -54,15 +53,15 @@ impl StartupDatabaseError {
             Self::RestoreReconcile(details) => Some(format!(
                 "前回の復元状態を安全に確定できませんでした。データ保護のため起動を中止します。\nアプリを再起動してください。繰り返し失敗する場合は管理者へ連絡してください。\n{details}"
             )),
-            Self::LegacyMigration(details) => Some(format!(
-                "旧データは無事です。アプリを再起動すると移行を再試行します。\n繰り返し失敗する場合は管理者へ連絡してください。\n{details}"
-            )),
             Self::DatabaseInit(details) => Some(format!(
                 "データベースの準備に失敗したため、起動を中止しました。アプリを再起動してもう一度お試しください。繰り返し失敗する場合は診断ログ（アプリのデータフォルダ内）を添えて管理者へ連絡してください。\n{details}"
             )),
             // MNT-03-D11: 再起動では直らないため DatabaseInit と文言を分ける
             Self::SchemaNewerThanApp(details) => Some(format!(
                 "このデータは、より新しい版のアプリで使われています。この版のアプリで書き込むとデータを傷めるおそれがあるため、起動を中止しました（データは変更していません）。新しい版のアプリを入れ直してから起動してください。わからない場合は管理者へ連絡してください。\n{details}"
+            )),
+            Self::SchemaOlderThanBase(details) => Some(format!(
+                "このデータは、使い始める前の版のアプリで作ったものなので開けません。起動を中止しました（データは変更していません）。管理者へ連絡してください。\n{details}"
             )),
             // MNT-03-D26（22 §25）: 理由は控えの作成の Err の文をそのまま出し、理由ごとに文を分けない。
             // ponytail: VACUUM INTO の失敗では SQLite の英語の文が混ざる（空き不足は `database or disk is full`）。
@@ -127,14 +126,7 @@ fn handle_run_failure<R>(
 }
 
 fn prepare_database(app_data: &std::path::Path) -> Result<db::DbConnection, StartupDatabaseError> {
-    prepare_database_with(
-        app_data,
-        || {
-            std::env::current_dir()
-                .map_err(|error| format!("作業フォルダを確認できません: {error}"))
-        },
-        db::migrate_legacy_db,
-    )
+    prepare_database_with_init(app_data, db::open_configured_database)
 }
 
 fn run_startup_auto_backup(conn: &db::DbConnection, app_data: &std::path::Path) {
@@ -148,18 +140,6 @@ fn run_startup_auto_backup(conn: &db::DbConnection, app_data: &std::path::Path) 
             tracing::warn!(error = %e, "バックアップ保存先の設定読取に失敗（自動バックアップをスキップ）");
         }
     }
-}
-
-fn prepare_database_with<C, F>(
-    app_data: &std::path::Path,
-    cwd: C,
-    migrate: F,
-) -> Result<db::DbConnection, StartupDatabaseError>
-where
-    C: FnOnce() -> Result<std::path::PathBuf, String>,
-    F: FnOnce(&std::path::Path, &std::path::Path) -> Result<bool, std::io::Error>,
-{
-    prepare_database_with_init(app_data, cwd, migrate, db::open_configured_database)
 }
 
 /// 最初の migration の前に、その版のままの控えを作る（22 §25 MNT-03-D26）
@@ -195,7 +175,7 @@ fn backup_before_migration(
         dirs.push(default_dir);
     }
     for dir in dirs {
-        match mnt::backup::create_pre_migration_backup(conn, &dir) {
+        match mnt::backup::create_backup(conn, &dir) {
             Ok(_) => return Ok(()),
             Err(error) => {
                 tracing::warn!(dir = %dir.display(), %error, "更新の前の控えの作成に失敗");
@@ -210,40 +190,13 @@ fn backup_before_migration(
     Err(StartupDatabaseError::PreMigrationBackup { attempts, details })
 }
 
-fn prepare_database_with_init<C, F, I>(
+fn prepare_database_with_init(
     app_data: &std::path::Path,
-    cwd: C,
-    migrate: F,
-    init: I,
-) -> Result<db::DbConnection, StartupDatabaseError>
-where
-    C: FnOnce() -> Result<std::path::PathBuf, String>,
-    F: FnOnce(&std::path::Path, &std::path::Path) -> Result<bool, std::io::Error>,
-    I: FnOnce(&str) -> Result<db::DbConnection, db::DbError>,
-{
+    init: impl FnOnce(&str) -> Result<db::DbConnection, db::DbError>,
+) -> Result<db::DbConnection, StartupDatabaseError> {
     let db_path = app_data.join("inventory.db");
     mnt::backup::reconcile_restore(&db_path)
         .map_err(|error| StartupDatabaseError::RestoreReconcile(error.to_string()))?;
-
-    let new_db_exists = db_path.try_exists().map_err(|error| {
-        StartupDatabaseError::LegacyMigration(format!("新DBの存在確認に失敗しました: {error}"))
-    })?;
-    if !new_db_exists {
-        let cwd = cwd().map_err(StartupDatabaseError::LegacyMigration)?;
-        match migrate(&cwd, app_data) {
-            Ok(true) => tracing::info!(
-                old_dir = %cwd.display(),
-                new_dir = %app_data.display(),
-                "既存DBを安全な単一snapshotへ移行しました（旧ファイルは保持）"
-            ),
-            Ok(false) => {}
-            Err(error) => {
-                return Err(StartupDatabaseError::LegacyMigration(format!(
-                    "旧DBの移行に失敗しました: {error}"
-                )))
-            }
-        }
-    }
 
     let db_path_text = db_path.to_str().ok_or_else(|| {
         StartupDatabaseError::DatabaseInit("DBパスの文字列変換に失敗".to_string())
@@ -252,13 +205,16 @@ where
         db::DbError::SchemaNewerThanApp { .. } => {
             StartupDatabaseError::SchemaNewerThanApp(error.to_string())
         }
+        db::DbError::SchemaOlderThanBase { .. } => {
+            StartupDatabaseError::SchemaOlderThanBase(error.to_string())
+        }
         _ => StartupDatabaseError::DatabaseInit(error.to_string()),
     };
     let conn = init(db_path_text).map_err(init_error)?;
     // MNT-03-D26（22 §25）: 版の読み → 控え（migration が当たる DB だけ）→ migrate。
-    // 版 0（初回の起動）と新しすぎる DB（MNT-03-D11。migrate が書く前に拒む）では控えを作らない
+    // 版 0（初回の起動）と、起点より小さい版・新しすぎる版（MNT-03-D11。migrate が書く前に拒む）では控えを作らない
     let version = db::migration::read_current_version_without_ddl(&conn).map_err(init_error)?;
-    if 0 < version && version < db::migration::app_max_version() {
+    if (db::migration::BASE_VERSION..db::migration::app_max_version()).contains(&version) {
         backup_before_migration(&conn, app_data, version)?;
     }
     db::migrate_database(&conn, db_path_text).map_err(init_error)?;
@@ -317,18 +273,12 @@ fn show_pre_window_fatal(message: &str) {
 /// 現時点で specta 適用済み:
 /// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / commit_import
 /// - CMD-02: create_receiving / list_receivings
-/// - CMD-03: create_return / list_returns
-/// - CMD-04: create_manual_sale
 /// - CMD-05: create_disposal / list_disposals
 /// - CMD-05b: list_inventory_records / get_disposal_record
 /// - CMD-13: create_transfer / get_transfer_record
 /// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-07: parse_and_validate_csv / commit_csv_import / rollback_csv_import / list_csv_imports
-/// - CMD-12: parse_and_validate_daily_report / commit_daily_report_import / rollback_daily_report_import / list_daily_report_imports
-/// - CMD-08: prepare_plu_export / confirm_plu_export_saved / list_plu_dirty
-/// - CMD-09: get_daily_sales / get_daily_report_sheet / get_monthly_sales / export_sales_csv
 /// - CMD-10: get_active_stocktake / start_stocktake / get_stocktake_items / find_stocktake_item / get_last_completed_stocktake / get_stocktake_record / save_stock_count / preview_stock_count_placement / zero_uncounted_items / list_recheck_products / preview_next_year_purchases / complete_stocktake
-/// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup / save_receipt_image
+/// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
 ///
 /// Phase 2 以降で段階的に拡張する。
 #[cfg(debug_assertions)]
@@ -383,13 +333,6 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::receiving_cmd::commit_receiving_draft,
         cmd::receiving_cmd::list_receivings,
         cmd::receiving_cmd::get_receiving_record,
-        // CMD-03: 返品・交換
-        cmd::return_cmd::create_return,
-        cmd::return_cmd::list_returns,
-        cmd::return_cmd::get_return_record,
-        // CMD-04: 手動販売出庫
-        cmd::manual_sale_cmd::create_manual_sale,
-        cmd::manual_sale_cmd::get_manual_sale_record,
         // CMD-05: 廃棄・破損
         cmd::disposal_cmd::create_disposal,
         cmd::disposal_cmd::list_disposals,
@@ -404,35 +347,6 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::inventory_cmd::list_movements,
         cmd::inventory_cmd::list_stock_history,
         cmd::inventory_cmd::cancel_inventory_record,
-        // CMD-07: CSV取込み
-        cmd::csv_import_cmd::parse_and_validate_csv,
-        cmd::csv_import_cmd::commit_csv_import,
-        cmd::csv_import_cmd::rollback_csv_import,
-        cmd::csv_import_cmd::preview_rollback_csv_import,
-        cmd::csv_import_cmd::list_csv_imports,
-        cmd::csv_import_cmd::get_csv_import_record,
-        // CMD-12: 日報取込み
-        cmd::daily_report_import_cmd::parse_and_validate_daily_report,
-        cmd::daily_report_import_cmd::commit_daily_report_import,
-        cmd::daily_report_import_cmd::rollback_daily_report_import,
-        cmd::daily_report_import_cmd::list_daily_report_imports,
-        cmd::daily_report_import_cmd::scan_register_sd,
-        cmd::daily_report_import_cmd::parse_and_validate_daily_report_from_sd,
-        cmd::daily_report_import_cmd::commit_register_sd_bulk_import,
-        cmd::daily_report_import_cmd::import_ej_files,
-        cmd::daily_report_import_cmd::list_ej_records,
-        cmd::daily_report_import_cmd::find_ej_records_by_no,
-        cmd::daily_report_import_cmd::get_ej_record,
-        // CMD-08: PLU書出し
-        cmd::plu_export_cmd::prepare_plu_export,
-        cmd::plu_export_cmd::confirm_plu_export_saved,
-        cmd::plu_export_cmd::get_plu_slot_summary,
-        cmd::plu_export_cmd::list_plu_dirty,
-        // CMD-09: 売上集計
-        cmd::sales_cmd::get_daily_sales,
-        cmd::sales_cmd::get_daily_report_sheet,
-        cmd::sales_cmd::get_monthly_sales,
-        cmd::sales_cmd::export_sales_csv,
         // CMD-10: 棚卸し
         cmd::stocktake_cmd::get_active_stocktake,
         cmd::stocktake_cmd::start_stocktake,
@@ -448,7 +362,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::complete_stocktake,
         cmd::integrity_cmd::run_integrity_check,
         cmd::integrity_cmd::fix_integrity,
-        // CMD-11: 設定・ログ・バックアップ・画像
+        // CMD-11: 設定・ログ・バックアップ
         cmd::settings_cmd::get_settings,
         cmd::settings_cmd::update_setting,
         cmd::settings_cmd::list_logs,
@@ -465,7 +379,6 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::stop_offsite_backup,
         cmd::settings_cmd::check_backup_dir_choice,
         cmd::settings_cmd::restore_backup,
-        cmd::settings_cmd::save_receipt_image,
     ]);
 
     // 一時 file（同じ directory 内）へ生成・整形・定数追記まで終えてから置換する。
@@ -997,16 +910,11 @@ mod bindings_generation_tests {
         assert_eq!(message, format!("{expected_fixed}\n{expected_detail}"));
 
         // (c) 他の init 失敗は従来どおり DatabaseInit
-        let other = super::prepare_database_with_init(
-            app_data.path(),
-            || Ok(app_data.path().to_path_buf()),
-            |_old, _new| Ok(false),
-            |_path| {
-                Err(crate::db::DbError::ConnectionFailed(
-                    "injected connection failure".to_string(),
-                ))
-            },
-        )
+        let other = super::prepare_database_with_init(app_data.path(), |_path| {
+            Err(crate::db::DbError::ConnectionFailed(
+                "injected connection failure".to_string(),
+            ))
+        })
         .unwrap_err();
         assert!(matches!(
             other,
@@ -1076,41 +984,24 @@ mod bindings_generation_tests {
     }
 
     #[test]
-    fn test_startup_req903_m8_migration_error_stops_before_database_creation() {
-        // REQ-903 / Matrix M5, M8
+    fn test_startup_req903_m8_stop_message_is_logged() {
+        // REQ-903 / 22 §12.4 / Matrix M8: 窓に出す文を、起動を止める前に診断ログへ残す
         let app_data = tempfile::tempdir().unwrap();
-        let cwd = tempfile::tempdir().unwrap();
-        let db_path = app_data.path().join("inventory.db");
-        let result = super::prepare_database_with(
-            app_data.path(),
-            || Ok(cwd.path().to_path_buf()),
-            |_old, _new| Err(std::io::Error::other("injected migration failure")),
-        );
-        let error = result.unwrap_err();
-        assert!(matches!(
-            &error,
-            super::StartupDatabaseError::LegacyMigration(_)
-        ));
-        assert!(
-            !db_path.exists(),
-            "init_database must not run after migration failure"
-        );
-
-        let cwd_error = super::prepare_database_with(
-            app_data.path(),
-            || Err("injected CWD failure".to_string()),
-            |_old, _new| Ok(false),
-        );
-        assert!(cwd_error.is_err());
-        assert!(!db_path.exists());
-
+        let error = super::prepare_database_with_init(app_data.path(), |_path| {
+            Err(crate::db::DbError::ConnectionFailed(
+                "injected init failure".into(),
+            ))
+        })
+        .unwrap_err();
         let message = error.operator_message().unwrap();
-        assert!(message.contains("旧データは無事です"));
-        assert!(message.contains("再起動すると移行を再試行"));
-        assert!(message.contains("管理者へ連絡"));
         let (_, logs) = crate::test_tracing::capture(|| super::record_pre_window_fatal(&message));
-        assert!(logs.contains("ERROR"));
-        assert!(logs.contains("pre-window initialization failed"));
+        for expected in [
+            "ERROR",
+            "pre-window initialization failed",
+            "injected init failure",
+        ] {
+            assert!(logs.contains(expected), "{logs}");
+        }
     }
 
     #[test]
@@ -1143,15 +1034,10 @@ mod bindings_generation_tests {
             }
 
             let init_called = std::cell::Cell::new(false);
-            let result = super::prepare_database_with_init(
-                app_data.path(),
-                || panic!("CWD resolution must not run after reconcile failure"),
-                |_old, _new| panic!("migration must not run after reconcile failure"),
-                |_path| {
-                    init_called.set(true);
-                    panic!("DB init must not run after reconcile failure")
-                },
-            );
+            let result = super::prepare_database_with_init(app_data.path(), |_path| {
+                init_called.set(true);
+                panic!("DB init must not run after reconcile failure")
+            });
             let error = result.unwrap_err();
             assert!(matches!(
                 error,
@@ -1169,22 +1055,6 @@ mod bindings_generation_tests {
     }
 
     #[test]
-    fn test_startup_req903_m7_existing_new_db_does_not_resolve_cwd() {
-        // REQ-903 / Matrix M7: 新DB既存判定は CWD 非依存で先行する。
-        let app_data = tempfile::tempdir().unwrap();
-        let db_path = app_data.path().join("inventory.db");
-        drop(crate::db::init_database(db_path.to_str().unwrap()).unwrap());
-
-        let conn = super::prepare_database_with(
-            app_data.path(),
-            || Err("CWD must not be resolved".to_string()),
-            |_old, _new| panic!("migration must be skipped when the new DB exists"),
-        )
-        .unwrap();
-        drop(conn);
-    }
-
-    #[test]
     fn test_startup_req901_b9_temp_artifacts_route_through_reconcile() {
         // REQ-901 / Matrix B9: temp-only と canonical+temp は実 startup dispatcher で T0 を通る。
         let app_data = tempfile::tempdir().unwrap();
@@ -1192,14 +1062,7 @@ mod bindings_generation_tests {
         let temp_path =
             std::path::PathBuf::from(format!("{}.restore_manifest.tmp", db_path.display()));
         std::fs::write(&temp_path, b"temp-only").unwrap();
-        drop(
-            super::prepare_database_with(
-                app_data.path(),
-                || Ok(app_data.path().to_path_buf()),
-                |_old, _new| Ok(false),
-            )
-            .unwrap(),
-        );
+        drop(super::prepare_database(app_data.path()).unwrap());
         assert!(!temp_path.exists());
 
         let conn = crate::db::open_existing_database(db_path.to_str().unwrap()).unwrap();
@@ -1220,12 +1083,7 @@ mod bindings_generation_tests {
         .unwrap();
         std::fs::write(&temp_path, b"stale-commit-temp").unwrap();
 
-        let reopened = super::prepare_database_with(
-            app_data.path(),
-            || Err("CWD must not be needed after reconcile restores main".to_string()),
-            |_old, _new| panic!("migration must not run after reconcile restores main"),
-        )
-        .unwrap();
+        let reopened = super::prepare_database(app_data.path()).unwrap();
         let names: Vec<String> = reopened
             .prepare("SELECT name FROM suppliers ORDER BY name")
             .unwrap()
@@ -1251,28 +1109,18 @@ mod bindings_generation_tests {
         )
         .unwrap();
 
-        let failed = super::prepare_database_with_init(
-            app_data.path(),
-            || Err("CWD must not run".to_string()),
-            |_old, _new| panic!("migration must not run"),
-            |_path| {
-                Err(crate::db::DbError::ConnectionFailed(
-                    "injected init failure".into(),
-                ))
-            },
-        );
+        let failed = super::prepare_database_with_init(app_data.path(), |_path| {
+            Err(crate::db::DbError::ConnectionFailed(
+                "injected init failure".into(),
+            ))
+        });
         assert!(matches!(
             failed,
             Err(super::StartupDatabaseError::DatabaseInit(_))
         ));
         assert!(manifest_path.exists());
 
-        let conn = super::prepare_database_with(
-            app_data.path(),
-            || Err("CWD must not run".to_string()),
-            |_old, _new| panic!("migration must not run"),
-        )
-        .unwrap();
+        let conn = super::prepare_database(app_data.path()).unwrap();
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM operation_logs
@@ -1286,290 +1134,102 @@ mod bindings_generation_tests {
         assert!(!manifest_path.exists());
     }
 
-    // -----------------------------------------------------------------------
-    // 22 §16 の作り直しの手順（vB、MNT-03-D14）の起動の test（Matrix R1〜R4）
-    // -----------------------------------------------------------------------
-
-    const VB_STOP: &str = "商品か原価の記録がある DB はこの版へ移せません。原価を 1/100 円で持つ版は空の DB から始めます。開発・試験 DB は作り直してください（22 §16 の作り直しの手順）: products";
-
-    /// `path` に版 `version`（vB の前）まで当てた DB を作り、商品を 1 行入れる
-    fn write_db_with_product(path: &std::path::Path, version: i64) {
-        let conn = rusqlite::Connection::open(path).unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        crate::db::migration::migrate_up_to(&conn, version).unwrap();
-        crate::db::insert_pre_vb_product(&conn, "R-OLD");
-    }
-
-    /// 作り直しの手順 3: folder を消さずに移し、元の場所に空の folder を作り直す（起動の create_dir_all と同じ）
-    fn move_away(from: &std::path::Path, to: &std::path::Path) {
-        std::fs::rename(from, to).unwrap();
-        assert!(!from.exists());
-    }
-
-    fn version_and_products(conn: &crate::db::DbConnection) -> (i64, i64) {
-        conn.query_row(
-            "SELECT (SELECT MAX(version) FROM schema_versions), (SELECT COUNT(*) FROM products)",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap()
-    }
-
-    fn file_hashes(dir: &std::path::Path) -> Vec<(String, String)> {
-        use sha2::{Digest, Sha256};
-        let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| {
-                let path = entry.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                let hash = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
-                (name, hash)
-            })
-            .collect();
-        out.sort();
-        out
-    }
-
     #[test]
-    fn test_startup_req903_rebuild_moves_app_data_and_legacy_db_then_empty_vb() {
-        // REQ-903 / 22 §16 作り直しの手順 (i) / Matrix R1: {app_data} を丸ごとと作業フォルダの旧 DB を移すと、
-        // 取込みは起きず空の DB で vB まで当たる
+    fn test_startup_req903_rebuild_after_moving_app_data_writes_no_restore_log() {
+        // REQ-903 / 22 §3.3 作り直しの手順: 確定済みの manifest ごと {app_data} を移すと、新しい DB の操作ログに
+        // 前の DB の復元の記録は書かれない
         let root = tempfile::tempdir().unwrap();
-        let app_data = root.path().join("app_data");
-        let cwd = root.path().join("cwd");
-        let moved = root.path().join("moved");
-        for dir in [&app_data, &cwd, &moved] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        write_db_with_product(&app_data.join("inventory.db"), crate::db::VB_VERSION - 1);
-        write_db_with_product(&cwd.join("inventory.db"), crate::db::VB_VERSION - 1);
-
-        move_away(&app_data, &moved.join("app_data"));
-        std::fs::create_dir_all(moved.join("cwd")).unwrap();
-        move_away(
-            &cwd.join("inventory.db"),
-            &moved.join("cwd").join("inventory.db"),
-        );
-        std::fs::create_dir_all(&app_data).unwrap();
-        let moved_before = file_hashes(&moved.join("cwd"));
-
-        let conn = super::prepare_database_with(
-            &app_data,
-            || Ok(cwd.clone()),
-            crate::db::migrate_legacy_db,
-        )
-        .unwrap();
-        // 最新の版まで当たる（版の定数でなく app_max_version と比べる。b1 Matrix T1）
-        assert_eq!(
-            version_and_products(&conn),
-            (crate::db::migration::app_max_version(), 0)
-        );
-        assert_eq!(
-            file_hashes(&moved.join("cwd")),
-            moved_before,
-            "移した旧 DB は読まない"
-        );
-    }
-
-    #[test]
-    fn test_startup_req903_rebuild_with_committed_manifest_writes_no_restore_log() {
-        // REQ-903 / 22 §16 作り直しの手順 (ii) / Matrix R2: 確定済みの manifest ごと {app_data} を移すと、
-        // 新しい DB の操作ログに旧 DB の復元の記録は書かれない
-        let root = tempfile::tempdir().unwrap();
-        let app_data = root.path().join("app_data");
-        let cwd = root.path().join("cwd");
-        std::fs::create_dir_all(&app_data).unwrap();
-        std::fs::create_dir_all(&cwd).unwrap();
-        let db_path = app_data.join("inventory.db");
-        write_db_with_product(&db_path, crate::db::VB_VERSION - 1);
+        let (app_data, conn) = app_data_at_base(root.path());
+        crate::db::test_support::seed_product(&conn, "R-OLD");
+        drop(conn);
         std::fs::write(
-            format!("{}.restore_manifest", db_path.display()),
+            app_data.join("inventory.db.restore_manifest"),
             br#"{"attempt_id":"r2-old","original_files":["main"],"phase":"committed"}"#,
         )
         .unwrap();
-
-        move_away(&app_data, &root.path().join("moved-app_data"));
+        let moved = root.path().join("moved-app_data");
+        std::fs::rename(&app_data, &moved).unwrap();
         std::fs::create_dir_all(&app_data).unwrap();
 
-        let conn = super::prepare_database_with(
-            &app_data,
-            || Ok(cwd.clone()),
-            crate::db::migrate_legacy_db,
-        )
-        .unwrap();
-        // 最新の版まで当たる（版の定数でなく app_max_version と比べる。b1 Matrix T1）
+        let conn = super::prepare_database(&app_data).unwrap();
+
         assert_eq!(
-            version_and_products(&conn),
-            (crate::db::migration::app_max_version(), 0)
+            crate::db::test_support::dump(
+                &conn,
+                "SELECT (SELECT COUNT(*) FROM products),
+                        (SELECT COUNT(*) FROM operation_logs WHERE operation_type = 'backup_restore')"
+            ),
+            [vec![rusqlite::types::Value::Integer(0); 2]]
         );
-        let restore_logs: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM operation_logs WHERE operation_type = 'backup_restore'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(restore_logs, 0);
-        assert!(root
-            .path()
-            .join("moved-app_data")
-            .join("inventory.db.restore_manifest")
-            .exists());
+        assert!(moved.join("inventory.db.restore_manifest").exists());
     }
 
     #[test]
-    fn test_startup_req903_vb_stop_after_earlier_commit_backup_path_readable_from_copy() {
-        // REQ-903 / 22 §16 作り直しの手順 (iii)・手順 1 (b) / Matrix R3: v8・v9 が COMMIT した後に vB で止まった DB は、
-        // 写しを読み取りだけで開けば backup_path が取れ、元の file は変わらない
-        let root = tempfile::tempdir().unwrap();
-        let app_data = root.path().join("app_data");
-        std::fs::create_dir_all(&app_data).unwrap();
-        let db_path = app_data.join("inventory.db");
-        write_db_with_product(&db_path, 7);
-        // MNT-03-D26: migration の前の控えがこの保存先にできるので、{app_data} の外の一時の folder にする
-        let backup_dir = root.path().join("合成の保存先");
-        let backup_dir_text = backup_dir.to_str().unwrap();
-        {
-            let conn = rusqlite::Connection::open(&db_path).unwrap();
-            conn.execute(
-                "UPDATE app_settings SET value = ?1 WHERE key = 'backup_path'",
-                [backup_dir_text],
-            )
-            .unwrap();
+    fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // 変えずに止まり、開けない理由を出す
+        for version in [-1_i64, 1, crate::db::migration::BASE_VERSION - 1] {
+            let root = tempfile::tempdir().unwrap();
+            let app_data = root.path().join("app_data");
+            std::fs::create_dir_all(&app_data).unwrap();
+            let db_path = app_data.join("inventory.db");
+            rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .execute_batch(&format!(
+                    "CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+                     INSERT INTO schema_versions VALUES ({version}, '2026-12-01T00:00:00');
+                     CREATE TABLE products (product_code TEXT PRIMARY KEY);
+                     INSERT INTO products VALUES ('OLD');
+                     CREATE TABLE operation_logs (id INTEGER PRIMARY KEY, summary TEXT NOT NULL);
+                     INSERT INTO operation_logs VALUES (1, '前の版の操作');"
+                ))
+                .unwrap();
+            let before = logical_state(&db_path);
+
+            // 今の版の後に移行があっても（控えの段が動く条件でも）同じ
+            let _migrations = synthetic::add(&[SYNTHETIC]);
+            let error = super::prepare_database(&app_data).unwrap_err();
+
+            assert!(
+                matches!(error, super::StartupDatabaseError::SchemaOlderThanBase(_)),
+                "版 {version}: {error:?}"
+            );
+            let message = error.operator_message().unwrap();
+            assert!(
+                message.contains("使い始める前の版のアプリで作ったものなので開けません"),
+                "{message}"
+            );
+            assert_eq!(logical_state(&db_path), before, "版 {version}");
+            assert!(!app_data.join("backups").exists(), "版 {version}");
         }
-
-        let error = super::prepare_database_with(
-            &app_data,
-            || panic!("新 DB があるので作業フォルダは見ない"),
-            |_old, _new| panic!("新 DB があるので取込みはしない"),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            super::StartupDatabaseError::DatabaseInit(_)
-        ));
-        let message = error.operator_message().unwrap();
-        assert!(message.contains(VB_STOP), "{message}");
-
-        let original = file_hashes(&app_data);
-        let copy_dir = root.path().join("copy");
-        std::fs::create_dir_all(&copy_dir).unwrap();
-        for (name, _) in &original {
-            std::fs::copy(app_data.join(name), copy_dir.join(name)).unwrap();
-        }
-        let copy = rusqlite::Connection::open_with_flags(
-            copy_dir.join("inventory.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        let backup_path: String = copy
-            .query_row(
-                "SELECT value FROM app_settings WHERE key='backup_path'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(backup_path, backup_dir_text);
-        let version: i64 = copy
-            .query_row("SELECT MAX(version) FROM schema_versions", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(version, crate::db::VB_VERSION - 1, "v8・v9 は COMMIT 済み");
-        drop(copy);
-        assert_eq!(
-            file_hashes(&app_data),
-            original,
-            "元の DB の file は変わらない"
-        );
-
-        // REQ-903 / MNT-03-D26 / 22 §25 / Plan T8（AC10）: 後の migration で止まっても、最初の migration の前の
-        // 控えは保存先に残る（旧版へ戻せるのは控えのほうで、本体ではない）
-        let backups = crate::mnt::backup::list_backups(&backup_dir).unwrap();
-        assert_eq!(backups.len(), 1, "{backups:?}");
-        let backup_file = std::path::Path::new(&backups[0].file_path);
-        let inspection = crate::mnt::backup::inspect_backup(backup_file).unwrap();
-        assert_eq!(
-            (inspection.schema_version, inspection.quick_check_ok),
-            (7, true)
-        );
-        let backup = rusqlite::Connection::open_with_flags(
-            backup_file,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        let old_products: i64 = backup
-            .query_row(
-                "SELECT COUNT(*) FROM products WHERE product_code = 'R-OLD'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(old_products, 1);
-    }
-
-    #[test]
-    fn test_startup_req903_unmoved_legacy_db_is_imported_and_vb_stops() {
-        // REQ-903 / 22 §16 作り直しの手順の対照 / Matrix R4: 作業フォルダの旧 DB を移し忘れると取り込まれて vB で止まる
-        let root = tempfile::tempdir().unwrap();
-        let app_data = root.path().join("app_data");
-        let cwd = root.path().join("cwd");
-        std::fs::create_dir_all(&app_data).unwrap();
-        std::fs::create_dir_all(&cwd).unwrap();
-        write_db_with_product(&cwd.join("inventory.db"), crate::db::VB_VERSION - 1);
-
-        let error = super::prepare_database_with(
-            &app_data,
-            || Ok(cwd.clone()),
-            crate::db::migrate_legacy_db,
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            super::StartupDatabaseError::DatabaseInit(_)
-        ));
-        assert!(error.operator_message().unwrap().contains(VB_STOP));
-        let imported = rusqlite::Connection::open_with_flags(
-            app_data.join("inventory.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        assert_eq!(
-            version_and_products(&imported),
-            (crate::db::VB_VERSION - 1, 1),
-            "旧 DB が取り込まれている"
-        );
     }
 
     // -----------------------------------------------------------------------
-    // 22 §25 migration の前の控え（MNT-03-D26）の起動の test（Plan T1〜T7。T8 は上の vb_stop の 1 本）
+    // 22 §25 migration の前の控え（MNT-03-D26）の起動の test。起点の DB に、合成の移行を足して起動する
     // -----------------------------------------------------------------------
+
+    use crate::db::migration::{synthetic, BASE_VERSION};
+
+    const SYNTHETIC: &str = "CREATE TABLE synthetic (id INTEGER);";
+
+    /// 起点の後に移行が 1 本ある版のアプリの起動
+    fn start_with_migration(
+        app_data: &std::path::Path,
+    ) -> Result<crate::db::DbConnection, super::StartupDatabaseError> {
+        let _migrations = synthetic::add(&[SYNTHETIC]);
+        super::prepare_database(app_data)
+    }
 
     const D26_FIXED_HEAD: &str = "更新の前の控え（バックアップ）を作れなかったため、起動を中止しました。今回の起動では、データの形を新しい版に切り替える作業を始めていません。試した保存先と理由: ";
     const D26_FIXED_TAIL: &str = "。バックアップ用の USB メモリを外しているなら、その USB メモリを差してからもう一度起動してください。表示された理由が空き不足なら、その保存先の空きを作ってからもう一度起動してください。それ以外のときは、この画面の内容を添えて管理者へ連絡してください。\n";
 
-    /// `{root}/app_data/inventory.db` に版 `version` まで当てた空の DB を作る（接続は設定の仕込みに使って閉じる）
-    fn app_data_at_version(
-        root: &std::path::Path,
-        version: i64,
-    ) -> (std::path::PathBuf, rusqlite::Connection) {
+    /// `{root}/app_data/inventory.db` に起点の版の空の DB を作る（接続は設定の仕込みに使って閉じる）
+    fn app_data_at_base(root: &std::path::Path) -> (std::path::PathBuf, crate::db::DbConnection) {
         let app_data = root.join("app_data");
         std::fs::create_dir_all(&app_data).unwrap();
-        let conn = rusqlite::Connection::open(app_data.join("inventory.db")).unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        crate::db::migration::migrate_up_to(&conn, version).unwrap();
+        let conn =
+            crate::db::init_database(app_data.join("inventory.db").to_str().unwrap()).unwrap();
         (app_data, conn)
-    }
-
-    /// 新 DB がある起動（作業フォルダも取込みも見ない）
-    fn start_existing(
-        app_data: &std::path::Path,
-    ) -> Result<crate::db::DbConnection, super::StartupDatabaseError> {
-        super::prepare_database_with(
-            app_data,
-            || panic!("新 DB があるので作業フォルダは見ない"),
-            |_old, _new| panic!("新 DB があるので取込みはしない"),
-        )
     }
 
     fn schema_version(conn: &rusqlite::Connection) -> i64 {
@@ -1635,59 +1295,66 @@ mod bindings_generation_tests {
     }
 
     #[test]
-    fn test_startup_req903_d26_backup_before_every_migration() {
-        // REQ-903 / MNT-03-D26 / 22 §25 / Plan T1（AC1）: どの版からの起動でも、最初の migration の前に
-        // その版のままの使える控えができる（版の数は app_max_version から導く）
-        let app_max = crate::db::migration::app_max_version();
-        for version in 1..app_max {
-            let root = tempfile::tempdir().unwrap();
-            let (app_data, conn) = app_data_at_version(root.path(), version);
-            // 1 例は PLU の照合の日時と精算回数を入れる（控えに日時を残さない。起動の後の DB の日時は見ない）
-            let keyed = version == app_max - 1;
-            if keyed {
-                for (key, value) in [
-                    ("plu_register_snapshot_at", "2026-11-01T10:00:00"),
-                    ("plu_register_snapshot_settlement_no", "42"),
-                ] {
-                    crate::db::system_repo::upsert_setting(&conn, key, value).unwrap();
-                }
-            }
-            drop(conn);
+    fn test_startup_req903_d26_backup_before_first_migration() {
+        // REQ-903 / MNT-03-D26 / 22 §25: 最初の migration の前に、その版のままの使える控えができる。
+        // もう一度起動しても（版が同じ）控えは増えない
+        let root = tempfile::tempdir().unwrap();
+        let (app_data, conn) = app_data_at_base(root.path());
+        crate::db::test_support::seed_product(&conn, "D26-1");
+        drop(conn);
+        let backup_dir = app_data.join("backups");
 
-            let conn = start_existing(&app_data).unwrap();
-
-            assert_eq!(schema_version(&conn), app_max, "v{version}");
-            let backup_dir = app_data.join("backups");
-            let backup = only_backup_at_version(&backup_dir, version);
-            if keyed {
-                let backup = rusqlite::Connection::open_with_flags(
-                    &backup,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .unwrap();
-                let setting = |key| crate::db::system_repo::get_setting(&backup, key).unwrap();
-                assert_eq!(setting("plu_register_snapshot_at"), None);
-                assert_eq!(
-                    setting("plu_register_snapshot_settlement_no").as_deref(),
-                    Some("42")
-                );
-            }
-
-            // もう一度起動しても控えは増えない（版が同じ）
-            drop(conn);
-            drop(start_existing(&app_data).unwrap());
-            only_backup_at_version(&backup_dir, version);
+        for _ in 0..2 {
+            let conn = start_with_migration(&app_data).unwrap();
+            assert_eq!(schema_version(&conn), BASE_VERSION + 1);
+            only_backup_at_version(&backup_dir, BASE_VERSION);
         }
+    }
+
+    #[test]
+    fn test_startup_req903_d26_later_migration_failure_keeps_first_backup() {
+        // REQ-903 / MNT-03-D26 / 22 §25: 後の migration で止まっても、最初の migration の前の控えは、版も商品も
+        // 元のまま保存先に残る（前の版へ戻せるのは控えのほうで、本体ではない）
+        let root = tempfile::tempdir().unwrap();
+        let (app_data, conn) = app_data_at_base(root.path());
+        crate::db::test_support::seed_product(&conn, "R-OLD");
+        let backup_dir = root.path().join("合成の保存先");
+        crate::db::system_repo::upsert_setting(&conn, "backup_path", backup_dir.to_str().unwrap())
+            .unwrap();
+        drop(conn);
+        let _migrations = synthetic::add(&[SYNTHETIC, "INVALID SQL;"]);
+
+        let error = super::prepare_database(&app_data).unwrap_err();
+
+        assert!(
+            matches!(error, super::StartupDatabaseError::DatabaseInit(_)),
+            "{error:?}"
+        );
+        let stopped = rusqlite::Connection::open(app_data.join("inventory.db")).unwrap();
+        assert_eq!(
+            schema_version(&stopped),
+            BASE_VERSION + 1,
+            "1 本目は確定済み"
+        );
+        let backup = rusqlite::Connection::open_with_flags(
+            only_backup_at_version(&backup_dir, BASE_VERSION),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::db::test_support::dump(&backup, "SELECT product_code FROM products"),
+            [vec![rusqlite::types::Value::Text("R-OLD".into())]]
+        );
     }
 
     #[test]
     fn test_startup_req903_d26_backup_failure_stops_before_migration() {
         // REQ-903 / MNT-03-D26 / 22 §25・§12.4 / Plan T2（AC2 (ii)・(iii)）: 既定の保存先でも控えを作れなければ、
         // migration を 1 つも当てずに止まり、試した保存先と理由を名指す。直して起動し直せば進む
-        let app_max = crate::db::migration::app_max_version();
+        let app_max = BASE_VERSION + 1;
         for case in ["both_files", "default_file_unset", "resolve_error"] {
             let root = tempfile::tempdir().unwrap();
-            let (app_data, conn) = app_data_at_version(root.path(), app_max - 1);
+            let (app_data, conn) = app_data_at_base(root.path());
             let db_path = app_data.join("inventory.db");
             // folder を作れない保存先: 同じ名前の file を置く
             let default_dir = app_data.join("backups");
@@ -1707,7 +1374,7 @@ mod bindings_generation_tests {
                 .then(|| crate::mnt::backup::fail_setting_read("backup_path"));
             let before = logical_state(&db_path);
 
-            let error = start_existing(&app_data).unwrap_err();
+            let error = start_with_migration(&app_data).unwrap_err();
 
             assert!(
                 matches!(
@@ -1721,7 +1388,7 @@ mod bindings_generation_tests {
                 .strip_prefix(D26_FIXED_HEAD)
                 .and_then(|rest| rest.split_once(D26_FIXED_TAIL))
                 .map(|(attempts, details)| {
-                    let version = format!("データの版: {}、", app_max - 1);
+                    let version = format!("データの版: {}、", BASE_VERSION);
                     assert!(details.starts_with(&version), "{case}: {details}");
                     assert_eq!(
                         details.contains("設定の読取り: "),
@@ -1772,9 +1439,9 @@ mod bindings_generation_tests {
             // 保存先を直して起動し直すと、控えができて migrate が当たる
             drop(failure);
             std::fs::remove_file(&default_dir).unwrap();
-            let conn = start_existing(&app_data).unwrap();
+            let conn = start_with_migration(&app_data).unwrap();
             assert_eq!(schema_version(&conn), app_max, "{case}");
-            only_backup_at_version(&default_dir, app_max - 1);
+            only_backup_at_version(&default_dir, BASE_VERSION);
         }
     }
 
@@ -1782,10 +1449,10 @@ mod bindings_generation_tests {
     fn test_startup_req903_d26_falls_back_to_default_dir() {
         // REQ-903 / MNT-03-D26 / 22 §25 / Plan T7（AC2 (i)・(iii)・(iv)、TD-930）: 設定の保存先で作れない・
         // 設定を読めない・公開の確定だけ失敗した、のどれでも既定の保存先で控えを作ってから migrate する
-        let app_max = crate::db::migration::app_max_version();
+        let app_max = BASE_VERSION + 1;
         for case in ["configured_is_file", "resolve_error", "sync_parent_failure"] {
             let root = tempfile::tempdir().unwrap();
-            let (app_data, conn) = app_data_at_version(root.path(), app_max - 1);
+            let (app_data, conn) = app_data_at_base(root.path());
             let configured = root.path().join("設定の保存先");
             if case == "configured_is_file" {
                 std::fs::write(&configured, b"synthetic file").unwrap();
@@ -1808,11 +1475,11 @@ mod bindings_generation_tests {
                 Ok(())
             });
 
-            let (result, logs) = crate::test_tracing::capture(|| start_existing(&app_data));
+            let (result, logs) = crate::test_tracing::capture(|| start_with_migration(&app_data));
 
             let conn = result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
             assert_eq!(schema_version(&conn), app_max, "{case}");
-            only_backup_at_version(&app_data.join("backups"), app_max - 1);
+            only_backup_at_version(&app_data.join("backups"), BASE_VERSION);
             let warned = match case {
                 "resolve_error" => "更新の前の控えは既定の保存先で作る",
                 _ => "更新の前の控えの作成に失敗",
@@ -1828,7 +1495,7 @@ mod bindings_generation_tests {
                 "resolve_error" => assert!(!configured.exists()),
                 // 検査済みの正式名は普通の backup として残す（消さない。控えとはみなさない）
                 "sync_parent_failure" => {
-                    only_backup_at_version(&configured, app_max - 1);
+                    only_backup_at_version(&configured, BASE_VERSION);
                 }
                 _ => unreachable!(),
             }
@@ -1837,40 +1504,31 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_d26_no_backup_when_nothing_to_migrate() {
-        // REQ-903 / MNT-03-D26・D11 / 22 §25・§3.2 / Plan T3（AC3）: 版が同じ・DB が無い・新しすぎる DB の
-        // 起動では、控えの段は何も書かない
-        let app_max = crate::db::migration::app_max_version();
-
+        // REQ-903 / MNT-03-D26・D11 / 22 §25・§3.2: 版が同じ・DB が無い・新しすぎる DB の起動では、
+        // 控えの段は何も書かない
         // 版 = app_max
         let root = tempfile::tempdir().unwrap();
-        let (app_data, conn) = app_data_at_version(root.path(), app_max);
+        let (app_data, conn) = app_data_at_base(root.path());
         drop(conn);
-        drop(start_existing(&app_data).unwrap());
+        drop(super::prepare_database(&app_data).unwrap());
         assert!(!app_data.join("backups").exists());
 
         // DB なし（初回の起動、版 0）
         let root = tempfile::tempdir().unwrap();
         let app_data = root.path().join("app_data");
-        let cwd = root.path().join("cwd");
         std::fs::create_dir_all(&app_data).unwrap();
-        std::fs::create_dir_all(&cwd).unwrap();
-        let conn = super::prepare_database_with(
-            &app_data,
-            || Ok(cwd.clone()),
-            crate::db::migrate_legacy_db,
-        )
-        .unwrap();
-        assert_eq!(schema_version(&conn), app_max);
+        let conn = start_with_migration(&app_data).unwrap();
+        assert_eq!(schema_version(&conn), BASE_VERSION + 1);
         assert!(!app_data.join("backups").exists());
 
-        // 版 = app_max + 1: 今どおり SchemaNewerThanApp で、保存先も DB も変わらない
+        // 版 = app_max + 1: SchemaNewerThanApp で、保存先も DB も変わらない
         let root = tempfile::tempdir().unwrap();
         let app_data = root.path().join("app_data");
         std::fs::create_dir_all(&app_data).unwrap();
         let db_path = app_data.join("inventory.db");
         crate::db::test_support::write_newer_schema_db(&db_path);
         let before = logical_state(&db_path);
-        let error = start_existing(&app_data).unwrap_err();
+        let error = super::prepare_database(&app_data).unwrap_err();
         assert!(
             matches!(error, super::StartupDatabaseError::SchemaNewerThanApp(_)),
             "{error:?}"
@@ -1882,42 +1540,27 @@ mod bindings_generation_tests {
     #[test]
     fn test_startup_req903_d26_backup_ignores_backup_enabled() {
         // REQ-903 / MNT-03-D26 / 22 §25 / Plan T4（AC4）: 自動 backup の設定が切でも、migration の前の控えは作る
-        let app_max = crate::db::migration::app_max_version();
+        let app_max = BASE_VERSION + 1;
         let root = tempfile::tempdir().unwrap();
-        let (app_data, conn) = app_data_at_version(root.path(), app_max - 1);
+        let (app_data, conn) = app_data_at_base(root.path());
         crate::db::system_repo::upsert_setting(&conn, "backup_enabled", "0").unwrap();
         drop(conn);
 
-        let conn = start_existing(&app_data).unwrap();
+        let conn = start_with_migration(&app_data).unwrap();
 
         assert_eq!(schema_version(&conn), app_max);
-        only_backup_at_version(&app_data.join("backups"), app_max - 1);
+        only_backup_at_version(&app_data.join("backups"), BASE_VERSION);
     }
 
     #[test]
-    fn test_startup_req903_d26_backup_after_legacy_import_and_reconcile() {
-        // REQ-903 / MNT-03-D26 / 22 §25・§12、71 MNT-01-D5 / Plan T5（AC5）: 控えは取込み・reconcile の後の DB の、
-        // migration の前の版で作る。取込み・reconcile が失敗した起動では作らない
-        let app_max = crate::db::migration::app_max_version();
-
-        // legacy の取込みの後
-        let root = tempfile::tempdir().unwrap();
-        let (cwd, conn) = app_data_at_version(&root.path().join("legacy"), app_max - 1);
-        drop(conn);
-        let app_data = root.path().join("app_data");
-        std::fs::create_dir_all(&app_data).unwrap();
-        let conn = super::prepare_database_with(
-            &app_data,
-            || Ok(cwd.clone()),
-            crate::db::migrate_legacy_db,
-        )
-        .unwrap();
-        assert_eq!(schema_version(&conn), app_max);
-        only_backup_at_version(&app_data.join("backups"), app_max - 1);
+    fn test_startup_req903_d26_backup_after_reconcile() {
+        // REQ-903 / MNT-03-D26 / 22 §25、71 MNT-01-D5: 控えは reconcile の後の DB の、migration の前の版で作る。
+        // reconcile が失敗した起動では作らない
+        let app_max = BASE_VERSION + 1;
 
         // reconcile が退避から戻した後
         let root = tempfile::tempdir().unwrap();
-        let (app_data, conn) = app_data_at_version(root.path(), app_max - 1);
+        let (app_data, conn) = app_data_at_base(root.path());
         drop(conn);
         let db_path = app_data.join("inventory.db");
         std::fs::rename(&db_path, format!("{}.restore_backup", db_path.display())).unwrap();
@@ -1926,13 +1569,13 @@ mod bindings_generation_tests {
             br#"{"attempt_id":"d26-t5","original_files":["main"],"phase":"active"}"#,
         )
         .unwrap();
-        let conn = start_existing(&app_data).unwrap();
+        let conn = start_with_migration(&app_data).unwrap();
         assert_eq!(schema_version(&conn), app_max);
-        only_backup_at_version(&app_data.join("backups"), app_max - 1);
+        only_backup_at_version(&app_data.join("backups"), BASE_VERSION);
 
         // reconcile の失敗（退避の file と読めない manifest。b6 の r7 の形）: 控えを作らない
         let root = tempfile::tempdir().unwrap();
-        let (app_data, conn) = app_data_at_version(root.path(), app_max - 1);
+        let (app_data, conn) = app_data_at_base(root.path());
         drop(conn);
         std::fs::write(
             app_data.join("inventory.db.restore_backup"),
@@ -1940,28 +1583,12 @@ mod bindings_generation_tests {
         )
         .unwrap();
         std::fs::write(app_data.join("inventory.db.restore_manifest"), b"not-json").unwrap();
-        let error = start_existing(&app_data).unwrap_err();
+        let error = start_with_migration(&app_data).unwrap_err();
         assert!(
             matches!(error, super::StartupDatabaseError::RestoreReconcile(_)),
             "{error:?}"
         );
         assert!(!app_data.join("backups").exists());
-
-        // 取込みの失敗: 控えを作らない
-        let root = tempfile::tempdir().unwrap();
-        let app_data = root.path().join("app_data");
-        std::fs::create_dir_all(&app_data).unwrap();
-        let error = super::prepare_database_with(
-            &app_data,
-            || Ok(root.path().to_path_buf()),
-            |_old, _new| Err(std::io::Error::other("injected migration failure")),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(error, super::StartupDatabaseError::LegacyMigration(_)),
-            "{error:?}"
-        );
-        assert_eq!(names_in(&app_data), Vec::<String>::new());
     }
 
     #[test]
@@ -2089,7 +1716,7 @@ pub fn run() {
                 tracing::warn!(error = %e, "古いログファイルの削除に失敗");
             }
 
-            // 3-4. reconcile → legacy migration → DB初期化。いずれかの失敗は fail-closed。
+            // 3-4. reconcile → DB初期化。いずれかの失敗は fail-closed。
             let conn = match prepare_database(&app_data) {
                 Ok(conn) => conn,
                 Err(error) => {
@@ -2115,9 +1742,6 @@ pub fn run() {
             // 7. State管理（setup 内で manage）
             app.manage(AppState {
                 db: Mutex::new(conn),
-                preview_cache: Mutex::new(HashMap::new()),
-                daily_report_preview_cache: Mutex::new(HashMap::new()),
-                register_sd_scan_cache: Mutex::new(HashMap::new()),
             });
 
             // 8. 右クリックのメニューを WebView2 の元の 4 項目に絞る（UI-CTX-D1、D-184。失敗は診断ログに warn）
@@ -2163,13 +1787,6 @@ pub fn run() {
             cmd::receiving_cmd::commit_receiving_draft,
             cmd::receiving_cmd::list_receivings,
             cmd::receiving_cmd::get_receiving_record,
-            // CMD-03: 返品・交換
-            cmd::return_cmd::create_return,
-            cmd::return_cmd::list_returns,
-            cmd::return_cmd::get_return_record,
-            // CMD-04: 手動販売出庫
-            cmd::manual_sale_cmd::create_manual_sale,
-            cmd::manual_sale_cmd::get_manual_sale_record,
             // CMD-05: 廃棄・破損
             cmd::disposal_cmd::create_disposal,
             cmd::disposal_cmd::list_disposals,
@@ -2184,35 +1801,6 @@ pub fn run() {
             cmd::inventory_cmd::list_movements,
             cmd::inventory_cmd::list_stock_history,
             cmd::inventory_cmd::cancel_inventory_record,
-            // CMD-07: CSV取込み
-            cmd::csv_import_cmd::parse_and_validate_csv,
-            cmd::csv_import_cmd::commit_csv_import,
-            cmd::csv_import_cmd::rollback_csv_import,
-            cmd::csv_import_cmd::preview_rollback_csv_import,
-            cmd::csv_import_cmd::list_csv_imports,
-            cmd::csv_import_cmd::get_csv_import_record,
-            // CMD-12: 日報取込み
-            cmd::daily_report_import_cmd::parse_and_validate_daily_report,
-            cmd::daily_report_import_cmd::commit_daily_report_import,
-            cmd::daily_report_import_cmd::rollback_daily_report_import,
-            cmd::daily_report_import_cmd::list_daily_report_imports,
-            cmd::daily_report_import_cmd::scan_register_sd,
-            cmd::daily_report_import_cmd::parse_and_validate_daily_report_from_sd,
-            cmd::daily_report_import_cmd::commit_register_sd_bulk_import,
-            cmd::daily_report_import_cmd::import_ej_files,
-            cmd::daily_report_import_cmd::list_ej_records,
-            cmd::daily_report_import_cmd::find_ej_records_by_no,
-            cmd::daily_report_import_cmd::get_ej_record,
-            // CMD-08: PLU書出し
-            cmd::plu_export_cmd::prepare_plu_export,
-            cmd::plu_export_cmd::confirm_plu_export_saved,
-            cmd::plu_export_cmd::get_plu_slot_summary,
-            cmd::plu_export_cmd::list_plu_dirty,
-            // CMD-09: 売上集計
-            cmd::sales_cmd::get_daily_sales,
-            cmd::sales_cmd::get_daily_report_sheet,
-            cmd::sales_cmd::get_monthly_sales,
-            cmd::sales_cmd::export_sales_csv,
             // CMD-10: 棚卸し
             cmd::stocktake_cmd::get_active_stocktake,
             cmd::stocktake_cmd::start_stocktake,
@@ -2229,7 +1817,7 @@ pub fn run() {
             // CMD-11 部分: 整合性チェック
             cmd::integrity_cmd::run_integrity_check,
             cmd::integrity_cmd::fix_integrity,
-            // CMD-11 残り: 設定・ログ・バックアップ・画像
+            // CMD-11 残り: 設定・ログ・バックアップ
             cmd::settings_cmd::get_settings,
             cmd::settings_cmd::update_setting,
             cmd::settings_cmd::list_logs,
@@ -2246,7 +1834,6 @@ pub fn run() {
             cmd::settings_cmd::stop_offsite_backup,
             cmd::settings_cmd::check_backup_dir_choice,
             cmd::settings_cmd::restore_backup,
-            cmd::settings_cmd::save_receipt_image,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| {

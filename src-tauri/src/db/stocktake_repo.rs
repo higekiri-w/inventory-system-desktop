@@ -112,8 +112,6 @@ pub struct StockCopyRow {
 /// 完了の時点のカーソル（tracking。完了していなければ全て None）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StocktakeCutoff {
-    /// 完了の時点の `MAX(csv_imports.id)`（取り消したものを含む。無ければ NULL。ADR D6）
-    pub import_id: Option<i64>,
     pub count_id: Option<i64>,
     pub movement_id: Option<i64>,
 }
@@ -315,12 +313,11 @@ pub fn complete_stocktake(
 ) -> Result<(), DbError> {
     let affected = conn.execute(
         "UPDATE stocktakes SET status = 'completed', total_cost = ?1, completed_at = ?2,
-             cutoff_import_id = ?3, cutoff_count_id = ?4, cutoff_movement_id = ?5, base_date = ?7
-         WHERE id = ?6 AND status = 'in_progress'",
+             cutoff_count_id = ?3, cutoff_movement_id = ?4, base_date = ?6
+         WHERE id = ?5 AND status = 'in_progress'",
         rusqlite::params![
             total_cost,
             completed_at,
-            cutoff.import_id,
             cutoff.count_id,
             cutoff.movement_id,
             id,
@@ -717,17 +714,16 @@ pub fn get_stocktake_record_detail(
         |row| row.get(0),
     )?;
     let (cutoff, base_date) = conn.query_row(
-        "SELECT cutoff_import_id, cutoff_count_id, cutoff_movement_id, base_date
+        "SELECT cutoff_count_id, cutoff_movement_id, base_date
          FROM stocktakes WHERE id = ?1",
         [stocktake_id],
         |row| {
             Ok((
                 StocktakeCutoff {
-                    import_id: row.get(0)?,
-                    count_id: row.get(1)?,
-                    movement_id: row.get(2)?,
+                    count_id: row.get(0)?,
+                    movement_id: row.get(1)?,
                 },
-                row.get(3)?,
+                row.get(2)?,
             ))
         },
     )?;
@@ -762,32 +758,6 @@ pub fn get_stocktake_record_detail(
         cutoff,
         base_date,
     })
-}
-
-/// 完了した棚卸しの ID・完了日時・完了の時点のカーソルを完了日時の昇順で返す
-/// （BIZ-03 の取消の前の読取りが完了の後の比較の範囲を判定する。20 §2.11a）
-pub(crate) fn list_completed_stocktake_cutoffs(
-    conn: &DbConnection,
-) -> Result<Vec<(i64, String, StocktakeCutoff)>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, completed_at, cutoff_import_id, cutoff_count_id, cutoff_movement_id
-         FROM stocktakes WHERE status = 'completed'
-         ORDER BY completed_at, id",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                StocktakeCutoff {
-                    import_id: row.get(2)?,
-                    count_id: row.get(3)?,
-                    movement_id: row.get(4)?,
-                },
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
 }
 
 /// 完了の検査と評価に使う明細を id の順で取得する（35「完了」）
@@ -924,10 +894,6 @@ mod tests {
             stock_quantity: 0,
             stock_unit: "pcs".to_string(),
             is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
     }
@@ -947,10 +913,6 @@ mod tests {
             stock_quantity: 7,
             stock_unit: "pcs".to_string(),
             is_discontinued: false,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
     }
@@ -1303,7 +1265,6 @@ mod tests {
         let id = create_stocktake(&conn, "in_progress", "2026-10-01T09:00:00");
 
         let cutoff = StocktakeCutoff {
-            import_id: Some(7),
             count_id: None,
             movement_id: Some(0),
         };
@@ -1432,10 +1393,6 @@ mod tests {
             stock_quantity,
             stock_unit: "pcs".to_string(),
             is_discontinued,
-            plu_dirty: true,
-            plu_exported_at: None,
-            plu_target: true,
-            pos_stock_sync: true,
         };
         product_repo::insert_product(conn, &product).unwrap();
     }
@@ -1891,8 +1848,8 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO inventory_movements
-             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date, phase)
-             VALUES ('SRD-002', 'stocktake', -1, 3, 'stocktake', ?1, 'synthetic correction', 0, '2026-08-01T18:00:00', '2026-04-01', 0)",
+             (product_code, movement_type, quantity, stock_after, reference_type, reference_id, note, is_voided, created_at, business_date)
+             VALUES ('SRD-002', 'stocktake', -1, 3, 'stocktake', ?1, 'synthetic correction', 0, '2026-08-01T18:00:00', '2026-04-01')",
             [stocktake_id],
         )
         .unwrap();

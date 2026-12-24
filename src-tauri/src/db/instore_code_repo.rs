@@ -9,18 +9,24 @@ use super::{DbConnection, DbError};
 /// 仲間番号・枝番の上限（次の値がこれを超えたら使い切り。30 §4.3）
 pub(crate) const MAX_GROUP_NO: i64 = 99_999;
 pub(crate) const MAX_BRANCH_NO: i64 = 999;
+/// 復元のたびに、次の枝番と仲間番号を進める幅（TD-1173）
+const RESTORE_BRANCH_SKIP: i64 = 100;
+const RESTORE_GROUP_SKIP: i64 = 1_000;
 
-/// 発番待ちの印と基準回数の key（`app_settings`。71 §71.7 手順 6a の 5、33 §16.3）
-pub(crate) const ISSUE_WAIT_KEY: &str = "instore_issue_wait";
-pub(crate) const ISSUE_BASELINE_KEY: &str = "instore_issue_baseline";
-/// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6）
+/// 復元で欠落と分かった品の一覧（JSON 配列。71 §71.7 手順 6a の 6）。復元のたびに必ず書くので、
+/// この key が在ることを「復元した DB」の印に使う
 pub(crate) const RESTORE_MISSING_PRODUCTS_KEY: &str = "restore_missing_products";
 /// 復元が元JAN を空にした品の一覧（JSON 配列。71 §71.7 手順 6a の 6）
 pub(crate) const RESTORE_JAN_CLEARED_PRODUCTS_KEY: &str = "restore_jan_cleared_products";
-/// 復元のたびに書く、戻した控えの作成日時（71 §71.7 手順 6a の 7、MNT-01-D15）。「控えより後の売上を取り込む」の印で、使う人が外すと空文字
-pub(crate) const RESTORE_SALES_REIMPORT_SINCE_KEY: &str = "restore_sales_reimport_since";
-/// PLU の書出し識別値（22 §30。復元で消す）
-pub(crate) const PLU_EXPORT_ID_KEY: &str = "plu_export_id";
+
+/// 店内コードの桁から（仲間、枝番）を取り出す。検査数字は見ない（見るのは BIZ の `pair_of`）
+pub(crate) fn pair_digits(instore_code: &str) -> Option<(i64, i64)> {
+    let pair = (
+        instore_code.get(4..9)?.parse().ok()?,
+        instore_code.get(9..12)?.parse().ok()?,
+    );
+    (pair.0 >= 1 && pair.1 >= 1).then_some(pair)
+}
 
 /// 予約の 1 行（組・発行先の不変キー・発行済み 13 桁）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +51,7 @@ fn row_to_reservation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reservation> 
 /// 1 行を書く書込みを流し、書けた行が 1 行であることを確かめる（30 §4.3）。trigger の RAISE(IGNORE) などで
 /// error なしに 0 行で終わっても、書けたことにしない（呼出し側の TX ごと戻す）。0 行でも正しい書込みと、
 /// 複数の行を書く書込みは通さない
-fn write_one_row(
+pub(super) fn write_one_row(
     conn: &DbConnection,
     what: &str,
     sql: &str,
@@ -265,8 +271,6 @@ pub(crate) enum NumberUse {
     Instore(String),
     /// 品への予約（廃番・準備だけを含む）
     Reserved(String),
-    /// レジの PLU の枠（記録と、観測したが記録に無い番号。memory No.）
-    Slot(i64),
     /// 対象外の行の外部番号（CSV の準備と確定で照合する）
     External,
 }
@@ -281,9 +285,8 @@ pub(crate) type NumberUses = std::collections::HashMap<String, Vec<NumberUse>>;
 /// 品の使い方を、発行先の不変キーから作る
 type UseOf = fn(String) -> NumberUse;
 
-/// 番号の占有の状態を、商品・予約・レジの枠・観測の記録から 1 回で読む（30 §4.3）。
-/// 観測の記録を読めないときは `None`（占有を無いものとして通さない）
-pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<Option<NumberUses>, DbError> {
+/// 番号の占有の状態を、商品と予約から 1 回で読む（30 §4.3）
+pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<NumberUses, DbError> {
     let mut uses = NumberUses::new();
     let mut add = |number: String, held: NumberUse| {
         let held_by = uses.entry(number).or_default();
@@ -313,20 +316,7 @@ pub(crate) fn read_number_uses(conn: &DbConnection) -> Result<Option<NumberUses>
             add(row.get(0)?, wrap(row.get(1)?));
         }
     }
-    let mut stmt = conn.prepare(
-        "SELECT scanning_code, memory_no FROM plu_slots WHERE scanning_code IS NOT NULL ORDER BY memory_no",
-    )?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        add(row.get(0)?, NumberUse::Slot(row.get(1)?));
-    }
-    let Some(observed) = super::plu_slot_repo::read_unrecorded_codes(conn)? else {
-        return Ok(None);
-    };
-    for (memory_no, number) in observed {
-        add(number, NumberUse::Slot(memory_no));
-    }
-    Ok(Some(uses))
+    Ok(uses)
 }
 
 /// 登録の再送表を鍵で引く（fingerprint と保存した結果の JSON。30 §4.2 手順 2）
@@ -412,39 +402,71 @@ pub(crate) struct AllocationTables {
 type CsvLine = (String, i64, String);
 
 impl AllocationTables {
-    /// 一度も発番していない表か（次の仲間 1・仲間 0 件・予約 0 件）。前の PC の表を回収できた証拠にならない
+    #[cfg(test)]
     pub(crate) fn is_initial(&self) -> bool {
         self.next_group_no == 1 && self.groups.is_empty() && self.reservations.is_empty()
     }
 
-    /// `other` の予約を 1 件も落とさず、次の値も `other` より前へ戻さないか（71 §71.7 手順 6a の 5）
-    pub(crate) fn covers(&self, other: &AllocationTables) -> bool {
-        // 予約は（仲間、枝番、不変キー、店内コード）で比べる（作成日時は割当ではない）
-        let identity = |row: &Vec<rusqlite::types::Value>| row[..4].to_vec();
-        let mine: Vec<_> = self.reservations.iter().map(identity).collect();
-        self.next_group_no >= other.next_group_no
-            && other
-                .reservations
-                .iter()
-                .all(|row| mine.contains(&identity(row)))
-            && other.groups.iter().all(|(group_no, next_branch_no)| {
-                self.groups
-                    .iter()
-                    .any(|(mine, next)| mine == group_no && next >= next_branch_no)
-            })
-    }
-
-    /// 復元が引き継ぐ準備の対応だけを持つ一式にする（71 §71.7 手順 6a の 5）。`self` は採った表。
-    /// `other` は、今の採番表を採ったときの控えの表で、その対応も合わせる（`covers` が真なので、控えの予約は
-    /// `self` にも同じ番号である）。今の採番表を採らないときは `None`（控えの対応だけ）
-    pub(crate) fn carry_csv_lines(&self, other: Option<&AllocationTables>) -> AllocationTables {
+    /// 復元の後に使う一式（71 §71.7 手順 6a の 5）。控えの表（`self`）に、読めた今の表の予約と準備の対応を足す
+    /// （ぶつかれば控えが勝つ）。次の番号は、控えの表・今の表・`known`（復元の前の DB で読めた商品と、
+    /// 欠けた品の店内コード）の一番大きいほうから、いつも決まった幅だけ進める（上限で止める。使い切りは発番の側が拒む）
+    pub(crate) fn merged_for_restore<'a>(
+        mut self,
+        current: Option<&AllocationTables>,
+        known: impl Iterator<Item = &'a str>,
+    ) -> AllocationTables {
         use rusqlite::types::Value;
         use std::collections::{BTreeMap, HashSet};
+        let mut groups: BTreeMap<i64, i64> = BTreeMap::new();
+        let known = known
+            .filter_map(pair_digits)
+            .map(|(group_no, branch_no)| (group_no, branch_no + 1));
+        for (group_no, next) in current
+            .into_iter()
+            .flat_map(|tables| tables.groups.iter().copied())
+            .chain(self.groups.iter().copied())
+            .chain(known)
+        {
+            let reached = groups.entry(group_no).or_insert(next);
+            *reached = (*reached).max(next);
+        }
+        let next_group_no = current
+            .map(|tables| tables.next_group_no)
+            .into_iter()
+            .chain(groups.keys().next_back().map(|group_no| group_no + 1))
+            .fold(self.next_group_no, i64::max);
+
+        // 予約は（仲間、枝番）・不変キー・店内コードのどれかがぶつかれば控えのもの（4 つとも同じなら 1 件）
+        let clashes = |a: &[Value], b: &[Value]| a[..2] == b[..2] || a[2] == b[2] || a[3] == b[3];
+        let mut current_lines = Vec::new();
+        if let Some(current) = current {
+            let mut kept: HashSet<&str> = HashSet::new();
+            let backup_len = self.reservations.len();
+            for row in &current.reservations {
+                match self.reservations[..backup_len]
+                    .iter()
+                    .find(|mine| clashes(mine, row))
+                {
+                    Some(mine) if mine[..4] != row[..4] => continue,
+                    Some(_) => {}
+                    None => self.reservations.push(row.clone()),
+                }
+                if let Value::Text(code) = &row[3] {
+                    kept.insert(code);
+                }
+            }
+            // 控えに負けた予約を指す対応は、同じ番号の別の品を指してしまうので足さない
+            current_lines.extend(
+                current
+                    .csv_lines
+                    .iter()
+                    .filter(|(_, _, code)| kept.contains(code.as_str())),
+            );
+        }
         // （内容 hash、元行）→ 使った予約の店内コード。同じ組が両側で別の予約を指すときは、どちらが正しいかを
         // 決められないので、両方除く（None）
         let mut lines: BTreeMap<(&str, i64), Option<&str>> = BTreeMap::new();
-        let other_lines = other.into_iter().flat_map(|tables| &tables.csv_lines);
-        for (hash, line_no, code) in self.csv_lines.iter().chain(other_lines) {
+        for (hash, line_no, code) in self.csv_lines.iter().chain(current_lines) {
             lines
                 .entry((hash.as_str(), *line_no))
                 .and_modify(|kept| *kept = kept.filter(|kept| kept == code))
@@ -469,10 +491,23 @@ impl AllocationTables {
                 Some((hash.to_string(), line_no, code.to_string()))
             })
             .collect();
+        self.reservations
+            .sort_by_key(|row| match (&row[0], &row[1]) {
+                (Value::Integer(group_no), Value::Integer(branch_no)) => (*group_no, *branch_no),
+                _ => (0, 0),
+            });
         AllocationTables {
-            next_group_no: self.next_group_no,
-            groups: self.groups.clone(),
-            reservations: self.reservations.clone(),
+            next_group_no: (next_group_no + RESTORE_GROUP_SKIP).min(MAX_GROUP_NO + 1),
+            groups: groups
+                .into_iter()
+                .map(|(group_no, next)| {
+                    (
+                        group_no,
+                        (next + RESTORE_BRANCH_SKIP).min(MAX_BRANCH_NO + 1),
+                    )
+                })
+                .collect(),
+            reservations: self.reservations,
             csv_lines,
         }
     }
@@ -642,29 +677,4 @@ pub(crate) fn find_product_code_by_instore_code(
             |row| row.get(0),
         )
         .optional()?)
-}
-
-/// 復元の後の再開（33 §16.3）: 各仲間の次の枝番と店の次の仲間番号を進める（上限で止める。使い切りは発番の側が拒む）
-/// 呼出し側が待ちと基準を消した後に照合できるよう、進めた後にあるはずの一式を返す。
-pub(crate) fn skip_after_restore(
-    conn: &DbConnection,
-    branch_skip: i64,
-    group_skip: i64,
-) -> Result<AllocationTables, DbError> {
-    let mut expected = read_allocation(conn)?;
-    expected.next_group_no = (expected.next_group_no + group_skip).min(MAX_GROUP_NO + 1);
-    for (_, next) in &mut expected.groups {
-        *next = (*next + branch_skip).min(MAX_BRANCH_NO + 1);
-    }
-    conn.execute(
-        "UPDATE instore_code_groups SET next_branch_no = MIN(next_branch_no + ?1, ?2)",
-        params![branch_skip, MAX_BRANCH_NO + 1],
-    )?;
-    write_one_row(
-        conn,
-        "次の仲間番号",
-        "UPDATE instore_code_sequence SET next_group_no = ?1 WHERE id = 1",
-        params![expected.next_group_no],
-    )?;
-    Ok(expected)
 }

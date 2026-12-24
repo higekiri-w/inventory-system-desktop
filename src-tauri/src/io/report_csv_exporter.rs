@@ -68,8 +68,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_export_csv_req501_basic_output() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_basic_output() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: ヘッダ+データ行が正しいCSV形式で出力される
         let headers = vec![
@@ -99,8 +99,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_utf8_bom() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_utf8_bom() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: 出力の先頭3バイトがUTF-8 BOM
         let headers = vec!["col1".to_string()];
@@ -110,8 +110,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_quoting() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_quoting() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: カンマ・ダブルクォート・改行を含むフィールドが正しくエスケープされる
         let headers = vec!["field".to_string()];
@@ -145,8 +145,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_empty_headers() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_empty_headers() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: headers空 → BOMのみ（設計書§27.4「空のheaders → BOMのみ」）
         let headers: Vec<String> = vec![];
@@ -158,8 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_empty_data() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_empty_data() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: rows空 → ヘッダ行のみのCSV
         let headers = vec!["A".to_string(), "B".to_string()];
@@ -170,8 +170,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_japanese_content() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_japanese_content() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: 日本語フィールドが正しくUTF-8で出力される
         let headers = vec!["部門名".to_string(), "売上合計".to_string()];
@@ -185,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn test_export_csv_req501_crlf_line_ending() {
-        // REQ-501: 売上レポートCSV出力
+    fn test_export_csv_req104_crlf_line_ending() {
+        // REQ-104: 番号入りCSV の書出し
         // Task: IO-05
         // IO-05: 行末が \r\n（Excel互換）
         let headers = vec!["col".to_string()];

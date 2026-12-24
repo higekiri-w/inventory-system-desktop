@@ -2,14 +2,12 @@
 
 > [D-194](../adr/2026-12-18-square-register.md)。復元前に消える訂正を確かめ、復元後に自動適用しない。別 PC では接続を再設定する。控えと診断に鍵を含めない。
 
-## 計数の置き場と在庫の求め直しの契約（D-118。(a) と b1 の migration は実装済み）
+## 計数の置き場と在庫の求め直しの契約（D-118）
 
-SPEC-STK-CNT-D9・D10（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。新しい業務判断を MNT へ移さない。(a)（ADR SPEC-STK-CNT-D12）の migration は v9 で実装済み（`src-tauri/src/db/schema_v9.rs`）。b1 の列（`csv_imports`・`sale_records`・`stock_counts.seen_import_id`・棚卸しの完了）を足す migration は v11 で実装済み（`src-tauri/src/db/schema_v11.rs`、[22 §20](../function-design/22-mnt-migration.md)）。
+SPEC-STK-CNT-D9（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。新しい業務判断を MNT へ移さない。
 
-- MNT-03 は [DB の新契約](../DB_DESIGN.md) の列と表を 1 TX で足し、既存の movement の並びの鍵を埋めて写しを求め直す。棚卸しか Z004 の取込みを持つ DB では何も変えずに失敗する（開発・試験 DB はリリースの前まで作り直してよい。D-123。手順は [22 §19](../function-design/22-mnt-migration.md)）。旧行を推定の位置で新しい軸へ移さない。
+- MNT-03 の起点（[22 §3.3](../function-design/22-mnt-migration.md)）が、計数の表と写しの列を持つ。
 - MNT-01 の backup / 復旧の規則は変えない。計数の context を持たないので、DB 接続の交換で失効させるものは無い（[43](../function-design/43-cmd-settings-log.md)）。
-
-旧 ADR（時点証拠）の分類・legacy の上限・context の失効は置き換えた。
 
 > **親文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)
 > **入力ドキュメント**: `docs/spec/requirements.md`、`docs/spec/requirements-coverage.md`、DB_DESIGN.md（テーブル定義書）
@@ -111,13 +109,12 @@ SPEC-STK-CNT-D9・D10（[棚卸しの数の置き場と在庫の求め直しの 
 
 **【処理構造】**
 
-1. schema_versionsテーブルが存在しなければ作成（初回起動）
-2. 現在の最大バージョンを取得
-3. コード内のマイグレーションリストと比較
-4. 未適用のマイグレーションを順番に実行
+1. 現在の最大バージョンを、何も書かずに読む（schema_versions が無ければ 0）
+2. 起点より前の版（0 を除く）と、アプリより新しい版は、何も書かずに断る（22 MNT-03-D11）
+3. schema_versionsテーブルが存在しなければ作成（初回起動）
+4. 未適用のマイグレーションを順番に実行（初回起動では、最初の 1 本が起点の SQL〈`schema_v_base.rs`〉で今のスキーマを作る）
    - 各マイグレーション: BEGIN → ALTER TABLE等のSQL実行 → schema_versionsにINSERT → COMMIT
-   - 失敗時: ROLLBACK → エラー表示（「データベースの更新に失敗しました。サポートに連絡してください」）
-5. 初回起動時（schema_versions空）: CREATE TABLE文を全て実行して初期スキーマを構築
+   - 失敗時: ROLLBACK → 起動を中止し、エラーを表示（文言は 22 §12.4）
 
 **【制御構造】**
 - アプリ起動時にIO-01のDB接続初期化から呼ばれる
@@ -144,14 +141,14 @@ SPEC-STK-CNT-D9・D10（[棚卸しの数の置き場と在庫の求め直しの 
 |---|---|---|
 | ERROR | 処理が失敗して結果を返せなかった（CMD層のエラー境界で1回記録） | 記録する |
 | WARN | 処理は続行したが異常な状態（在庫マイナス、棚卸し中の操作等。BIZ層で記録） | 記録する |
-| INFO | 主要な処理の開始/完了（DB初期化完了、CSV取込み完了、バックアップ完了等） | 記録する |
+| INFO | 主要な処理の開始/完了（DB初期化完了、棚卸し確定、バックアップ完了等） | 記録する |
 | DEBUG | 内部の判断分岐、SQLクエリ詳細、IO層のエラー詳細 | 開発時・トラブル調査時のみ |
 
 ログエントリに含める情報:
 - タイムスタンプ（ISO 8601、ローカル時刻）
 - ログレベル
-- モジュール名（例: biz::csv_import_service::commit）
-- メッセージ（処理中のデータ識別子を含む: product_code, csv_import_id等）
+- モジュール名（例: biz::stocktake_service）
+- メッセージ（処理中のデータ識別子を含む: product_code, stocktake_id等）
 
 ファイル管理:
 - 保存先: アプリデータフォルダ/logs/ディレクトリ
@@ -176,7 +173,7 @@ SPEC-STK-CNT-D9・D10（[棚卸しの数の置き場と在庫の求め直しの 
 
 **層別ログ出力ルール（重複防止）:**
 - CMD層: エラー境界としてERRORを出力。BizError/CmdErrorをフロントエンドに返す際に1回だけ記録。モジュール名、エラーvariant、処理中のデータ識別子を含める
-- BIZ層: 業務判断に関わる異常をWARNで出力（在庫マイナス警告等）。主要処理の完了をINFOで出力（CSV取込み完了、棚卸し確定等）
+- BIZ層: 業務判断に関わる異常をWARNで出力（在庫マイナス警告等）。主要処理の完了をINFOで出力（商品一括取込み完了、棚卸し確定等）
 - IO層: SQLクエリ失敗等の詳細をDEBUGで出力。エラー自体は上位層に伝搬するのみ
 - MNT層: バックアップ・マイグレーション等の完了をINFOで、失敗をERRORで出力
 

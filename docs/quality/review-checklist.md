@@ -1,7 +1,5 @@
 # 設計書レビューチェックリスト
 
-レジの切替に伴う読み替えは [D-194](../adr/2026-12-18-square-register.md)。旧レジの帳票と取込み取消の例は、同じ会計から作る集計、返金と実物の区別、訂正と再取得の確認に読み替える。旧版の確認は切替まで保つ。
-
 > 設計書PRのレビュー時に使用する。9カテゴリと設計判断レンズを固定観点とする。観点の後出し追加を防ぐ。
 
 ## 運用ルール
@@ -32,7 +30,6 @@
 
 - [ ] operation_log の TX 境界が設計正本と一致しているか（既定 = TX外 best-effort〈旧・第4段階先決事項D-6〉。source design が明記する例外 = BIZ-01 商品更新系 / BIZ-02 業務記録系 / BIZ-07 fix_integrity〈D-051〉は TX内必須）
 - [ ] TX範囲が明示されているか（開始・コミット・ロールバック）
-- [ ] 同日別hashの追加取込みがinsert-onlyで、同一hash再検査とactive same-date snapshot再検証が同一TX内か
 - [ ] TOCTOU防止（TX内の再チェック）が必要な箇所に入っているか
 
 ### 4. エラーハンドリング
@@ -43,8 +40,7 @@
 
 ### 5. 用語・命名
 
-- [ ] CSV / PLUファイル の使い分けが正しいか（PLU関連=CV17向け `.txt` タブ区切り、Z004関連=CSV）
-- [ ] 関数名が設計書間で一致しているか（_for_plu等のサフィックス）
+- [ ] 関数名が設計書間で一致しているか
 - [ ] 業務上の上限を一つ変えたとき、判定・表示・Rust と画面の間で変更漏れが起きないか。共有する定数や生成元を確認し、独立した試験の期待値は残す。
 
 ### 6. 入出力例・手順
@@ -82,17 +78,17 @@
 ## 設計判断レンズ（model-neutral 必須観点）
 
 1. Layer: UI→CMD→BIZ→IO 一方向か。CMD に業務ルールが増えていないか。architecture_test の例外 allowlist を増やす変更は理由を doc に書いたか。
-2. POS boundary: CASIO 語彙（Z00x/CV17/SR-S4000/CP932）が BIZ/CMD/UI の契約に新規混入していないか。機械ガードなし、レビューが最後の砦。混入が正当なら design doc に理由を書く（UI-07-D9 前例）。
-3. Vendor literal: `casio_sr_s4000` 等のベンダー識別子を新たに埋め込むなら、既存の分散点を増やさず定数 / adapter 側へ。
+2. POS boundary: 会計サービス固有の語彙が BIZ/CMD/UI の契約に新規混入していないか。機械ガードなし、レビューが最後の砦。混入が正当なら design doc に理由を書く。
+3. Vendor literal: ベンダーの識別子を新たに埋め込むなら、既存の分散点を増やさず定数 / adapter 側へ。
 4. Operator: 非IT高齢オーナーが単独で完遂できるか。失敗時に画面が次の手を告げるか。色のみの状態符号化は禁止。
-5. Manual gate: アプリが自動確認できない外部反映（PCツール/SD/レジ）を「確認済み」と偽装する UI 文言になっていないか（D-027 原則）。
+5. Manual gate: アプリが自動確認できない外部反映（レジ・会計サービス）を「確認済み」と偽装する UI 文言になっていないか（D-027 原則）。
 6. Data safety: 復元・削除・rollback は取り返しがつくか。物理削除ではなく状態遷移か（D-6 原則）。実データ・JAN・価格を fixture / docs / PR に入れていないか。
-7. CSV/report semantics: `daily_report_*`（公式日報）と `sale_records`（商品別正本）を混ぜていないか。日報を `sale_records` / `inventory_movements` へ擬似展開していないか（D-025）。
-8. Rollback 非対称: `csv_import` = 物理 void / `daily_report` = 論理取消。新しい取込みを作るならどちらの semantics か明示したか。
-9. Idempotency: 書き込み系に冪等キーはあるか（migration v2 契約）。
+7. CSV/report semantics: 日次・月次・日報の集計を、同じ会計の明細から求めているか。別々に集めた合計を混ぜていないか（D-194）。
+8. 取消の意味: 記録の取消は movement の無効化と求め直しで、物理削除や逆向きの movement を作っていないか（D-163）。会計の訂正は元の行に結んでいるか。
+9. Idempotency: 書き込み系に冪等キーはあるか（INV-5）。
 10. Docs vs Plan Packet: durable な判断を Plan Packet に置き逃げしていないか。昇格先は decision-log / function-design / DB_DESIGN。
 11. REQ/test trace: REQ対象のRustテストは規約どおりREQ番号を関数名に含めているか。技術/workflowテストは適用するSPEC・設計IDとの対応を確認し、REQを捏造しない。canonical traceability check（T1/T2/T4はERROR、T3はWARN）がgreenか。
-12. Fixture 信頼: adapter 系は synthetic fixture green を信じず実サンプル local gate を AC に（PR #125 の教訓）。
+12. Fixture 信頼: adapter 系は synthetic fixture green を信じず実サンプル local gate を AC に。
 
 ## 観点外（次回以降の候補として蓄積）
 
@@ -115,4 +111,3 @@
 | 2026-09-05 | ⑧ native select 統一 | カテゴリ 9 に DSR-23（プルダウンは shadcn Select に統一）対応行を追加。 |
 | 2026-09-03 | UI 一覧の背骨 D — Lane 2 | カテゴリ 9 に「page root は `PageShell`、一覧の器は `ListShell`」の確認行を追加。 |
 | 2026-09-03 | 本 PR | カテゴリ 9 に DSR-22（一覧の器・現在行・UI 部品枠のコントラスト）対応行を追加。 |
-| 2026-08-16 | PR #79 | D-071 / SPEC-SDI-D4: TXレビュー観点を同日追加のinsert-only + snapshot再検証へ更新。 |
