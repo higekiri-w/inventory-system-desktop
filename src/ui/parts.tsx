@@ -238,8 +238,8 @@ export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...Reac
       </tr>
     </thead>
     <tbody>
-      {rows.map(([name, ...v]) => (
-        <tr key={name}>
+      {rows.map(([name, ...v], n) => (
+        <tr key={n}>
           <th scope="row">{name}</th>
           {v.length < heads.length - 1 ? (
             <td colSpan={heads.length - 1}>{v[0]}</td>

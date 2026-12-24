@@ -238,9 +238,12 @@ function save() {
   formView.patch();
   const bad = lacks(f);
   if (bad.length) {
-    for (const [id, t] of bad) errs.set(id, t);
-    formView.patch();
-    $(bad[0][0]).focus();
+    // 下の欄から 1 つずつ出し、焦点は一番上の欄に残る
+    for (const [id, t] of bad.reverse()) {
+      errs.set(id, t);
+      formView.patch();
+      $(id).focus();
+    }
   } else if (!other && same(f)) {
     rpaint();
     focusIn("rpane", "[data-act=rview]");
@@ -459,7 +462,7 @@ function Now({ f }: { f: Typed }) {
           ]}
         />
       )}
-      {f.dept && <p className="quiet">消費税 {taxOf(f.dept)}%</p>}
+      {f.dept && <p className="quiet">消費税 {taxOf()}%</p>}
       {maker && <p className="quiet">問屋 {houseOf(maker) || "なし（直接）"}</p>}
       {hit && <Same i={hit} />}
       {like.length > 0 && <Copy v={like} />}

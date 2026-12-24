@@ -24,6 +24,8 @@ let said = "";
 let query = "";
 /** 名前の欄のエラー */
 let bad: string | undefined;
+/** 取り消すボタンを出すか。右の面を作り直すときに決める */
+let undoable = false;
 const vendorView = view();
 
 const list = (): { name: string }[] => (brand ? brands : houses);
@@ -37,6 +39,7 @@ const close = () => {
 };
 export function vpaint() {
   bad = undefined;
+  undoable = !!S.vundo;
   query = plain($("vq").value);
   vendorView.redraw();
 }
@@ -214,7 +217,7 @@ function Body() {
   return (
     <>
       {x && <One name={x.name} />}
-      {S.vundo && (
+      {undoable && (
         <p className="bare">
           <Btn act="vback" cls="undo">
             まとめたのを取り消す
@@ -299,6 +302,7 @@ function set(name: string, n: string) {
   said = `${name}を「${n}」にしました。`;
 }
 function press(act: string, name = "") {
+  if (act === "vback" && !S.vundo) return;
   const x = now()?.name ?? "";
   if (act !== "vback") S.vundo = null;
   if (act === "vset") set(x, name);

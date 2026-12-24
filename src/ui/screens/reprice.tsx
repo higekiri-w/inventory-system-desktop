@@ -395,14 +395,8 @@ function Hits() {
     <div id="xhits">
       {hits && (
         <Fragment key={n}>
-          {hits.g.slice(0, 8).map((v) => (
-            <button
-              type="button"
-              className="pick2"
-              data-act="xadd"
-              data-name={v[0].name}
-              key={v[0].name}
-            >
+          {hits.g.slice(0, 8).map((v, k) => (
+            <button type="button" className="pick2" data-act="xadd" data-name={v[0].name} key={k}>
               <span>
                 {nameOf(v)}
                 <small>{meta(v)}</small>
@@ -446,7 +440,8 @@ function paneClick(e: MouseEvent) {
   const { act, name } = dataOf(e) ?? {};
   if (!act) return;
   if (act === "xadd") {
-    put(cands().filter((v) => v[0].name === name));
+    const v = cands().find((x) => x[0].name === name);
+    if (v) put([v]);
     $("xq").focus();
     return;
   }

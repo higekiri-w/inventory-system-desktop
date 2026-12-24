@@ -102,7 +102,7 @@ export function open(l: Line): string[] {
   return list;
 }
 /** 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す */
-export const inOut = (l: Line): [number, number | null] =>
+const inOut = (l: Line): [number, number | null] =>
   pending(l)
     ? [have(l.i), R2(have(l.i) + pending(l))]
     : (l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)]);
@@ -110,7 +110,7 @@ export const moves = (d: Delivery) => d.lines.filter((l) => pending(l) !== 0);
 export const waits = (d: Delivery) =>
   d.lines.flatMap((l) => open(l).map((t): [Line, string] => [l, t]));
 export const ended = (d: Delivery) => d.lines.length > 0 && !moves(d).length && !waits(d).length;
-export const points = (d: Delivery): string => both(d.lines.map((l) => [l.arrived ?? 0, l.i.unit]));
+const points = (d: Delivery): string => both(d.lines.map((l) => [l.arrived ?? 0, l.i.unit]));
 export const dnow = (d: Delivery) =>
   !d.lines.length
     ? "まだ商品がありません。"

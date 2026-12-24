@@ -41,7 +41,7 @@ import { goTo, regTry } from "./shell";
 // ---- 決まりを読む。ほかの画面も使う
 const TODAY = "2026-12-22";
 export const rateAt = (day: string): number => TAX.filter((x) => x[0] <= day).at(-1)?.[1] ?? NaN;
-export const taxOf = (_d: string, day: string = TODAY): number => rateAt(day);
+export const taxOf = (day: string = TODAY): number => rateAt(day);
 const deptOf = (d: string) => {
   const r = deptLimit[d];
   return r === undefined ? "pace" : r;

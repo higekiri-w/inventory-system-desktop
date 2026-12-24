@@ -55,7 +55,7 @@ S.tset = new Set();
 S.tfix = null;
 S.tprinted = false;
 let rows: Item[] = []; // 一覧に出している商品
-let cells = new Map<Item, Cell>();
+let cells: Cell[] = []; // rows と同じ並び。同じ名の商品も、行ごとに持つ
 let asked = ""; // 一覧を描いたときの、探す言葉
 let wasLeft = true;
 const listView = view();
@@ -157,7 +157,7 @@ export function tfind(): void {
 function draw() {
   const now = $("tmaker").value;
   asked = $("tq").value.trim();
-  cells = new Map(rows.map((i) => [i, cellOf(i)]));
+  cells = rows.map(cellOf);
   listView.redraw();
   $("tmaker").value = all().some((i) => i.supplier === now) ? now : "";
 }
@@ -175,6 +175,8 @@ function showApp(i: Item, n: number) {
   const r = row(i);
   if (r) r.children[r.children.length - 3].textContent = n as unknown as string;
 }
+/** 商品の行に出している物。下絵と同じく、名の合う初めの行 */
+const cellAt = (i: Item): Cell | undefined => cells[rows.findIndex((x) => x.name === i.name)];
 const input = (i?: Item) => row(i)?.querySelector("input");
 function select(i: Item) {
   S.tpick = i;
@@ -201,7 +203,7 @@ function save(v: number): boolean {
   S.draft = null;
   S.back = null;
   S.tsaid = `${i.name}を${v}${i.unit}で保存しました。`;
-  const c = cells.get(i);
+  const c = cellAt(i);
   if (c) Object.assign(c, { blank: false, ...wordOf(i) });
   listView.patch();
   showApp(i, seen(i));
@@ -250,12 +252,12 @@ export const arrive: (t: HTMLElement) => void = () => {
 };
 
 // ---- 一覧
-function Row({ i }: { i: Item }) {
-  const c = cells.get(i) ?? cellOf(i);
+function Row({ i, k }: { i: Item; k: number }) {
+  const c = cells.at(k) ?? cellOf(i);
   const on = S.tset.has(i);
   const zero = on && have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "";
   return (
-    <tr data-name={i.name} className={!S.closing && i === S.tpick ? "end cur" : "end"}>
+    <tr data-name={i.name} className={!S.closing && i.name === pick()?.name ? "end cur" : "end"}>
       <td>{i.group}</td>
       <td>
         <Words t={i.size} />
@@ -304,6 +306,7 @@ function None() {
     </>
   );
 }
+const trOf = (e: { target: EventTarget }) => (e.target as HTMLElement).closest("tr");
 const itemAt = (e: { target: EventTarget }) => {
   const name = dataOf(e, "tr")?.name;
   return rows.find((i) => i.name === name);
@@ -319,7 +322,7 @@ function typed(e: ReactInputEvent) {
   const v = amount((e.target as HTMLInputElement).value, i.unit);
   const big = v !== null && v >= 1e4;
   S.draft = big ? null : v;
-  const c = cells.get(i);
+  const c = cellAt(i);
   if (c) Object.assign(c, wordOf(i));
   if (c && S.draft !== null)
     Object.assign(c, { word: differ(S.draft, before(i), i.unit), quiet: true });
@@ -344,10 +347,10 @@ function left(e: FocusEvent) {
     return;
   }
   const i = itemAt(e);
-  const c = i && cells.get(i);
-  if (!c) return;
+  const k = [...$("tlist").children].findIndex((r) => r === trOf(e));
+  if (!i || k < 0) return;
   box.value = String(i.count ?? "");
-  Object.assign(c, wordOf(i));
+  Object.assign(cells[k], wordOf(i));
   listView.patch();
 }
 function listKey(e: KeyboardEvent) {
@@ -369,7 +372,7 @@ function register() {
 }
 function listClick(e: MouseEvent) {
   const i = itemAt(e);
-  if (!S.takeDone) input(i)?.focus();
+  if (!S.takeDone) trOf(e)?.querySelector("input")?.focus();
   if (S.tzero && i) {
     if (!S.tset.delete(i)) S.tset.add(i);
     tpaint();
@@ -389,8 +392,8 @@ function Rows() {
       onClick={listClick}
     >
       <Fragment key={n}>
-        {rows.map((i) => (
-          <Row i={i} key={i.name} />
+        {rows.map((i, k) => (
+          <Row i={i} k={k} key={k} />
         ))}
         {n > 0 && !rows.length && (
           <tr className={pick() ? undefined : "cur"}>

@@ -1183,7 +1183,7 @@ function taxRows(x: Bills): [string, number][] {
   for (const b of x.bills)
     for (const l of b.lines) {
       const at = dayOf(b);
-      const r = taxOf(dept(b, l), ymd(at.y, at.m, at.d));
+      const r = taxOf(ymd(at.y, at.m, at.d));
       m.set(r, (m.get(r) ?? 0) + l.yen);
     }
   return [...m]

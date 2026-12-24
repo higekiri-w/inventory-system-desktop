@@ -136,7 +136,7 @@ export const days = [today, ...past];
 for (const x of days) for (const b of x.bills) b.day = x;
 
 /** 会計の 1 件を直す。画面は会計へ直接書かず、いつもここを通す */
-export const saveBill = (b: Bill, v: Partial<Bill>) => {
+const saveBill = (b: Bill, v: Partial<Bill>) => {
   Object.assign(b, v);
 };
 /** 会計の確かめに答える。答えを替えたら、前の答えで動かした在庫を戻してから動かす */

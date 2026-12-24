@@ -704,8 +704,8 @@ const Series = ({ i }: { i: Item }) => (
       <small>{i.unit}</small>
     </p>
     <div className="mates">
-      {series.map((x) => (
-        <button type="button" data-act="mate" data-name={x.name} key={x.name}>
+      {series.map((x, k) => (
+        <button type="button" data-act="mate" data-name={x.name} key={k}>
           <span>{x.color || x.size}</span>
           <b>{have(x)}</b>
         </button>
