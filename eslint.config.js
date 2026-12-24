@@ -14,8 +14,7 @@ export default tseslint.config(
       "node_modules/**",
       "src-tauri/**",
       "src/lib/bindings.ts",
-      // 下絵を機械で分けたままの所と、下絵・検査の写し
-      "src/ui/legacy/**",
+      // 下絵・検査の写し
       "src/ui/check/mock/**",
       // .agents/ と .claude/ はハーネス内部運用（.prettierignore と揃える）
       ".agents/**",
@@ -61,10 +60,11 @@ export default tseslint.config(
     files: ["vite.config.ts"],
     languageOptions: { globals: { ...globals.node } },
   },
-  // 下絵の文は、数をそのまま文に入れる
+  // 下絵の文は、数をそのまま文に入れ、全角の空白で区切る
   {
     files: ["src/ui/**/*.{ts,tsx}"],
     rules: {
+      "no-irregular-whitespace": ["error", { skipTemplates: true, skipJSXText: true }],
       "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
     },
   },

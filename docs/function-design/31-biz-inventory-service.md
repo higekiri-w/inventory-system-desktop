@@ -38,7 +38,7 @@ src-tauri/src/
     mod.rs                -- pub mod inventory_service を追加
     product_service.rs    -- 既存（BIZ-01）
     inventory_service.rs  -- 在庫変動の業務ロジック（本セクション。振替は inventory_service/transfer.rs、§12.6b、D-143）
-    stock_ledger.rs       -- 在庫の求め直し（計数どうし・入出庫の判定、範囲の計算、写しの書込み）
+    stock_ledger.rs       -- 在庫の求め直し（入出庫が計数に入るかの判定、範囲の計算、写しの書込み）
 ```
 
 ### 12.2 apply_stock_change（共通在庫変動 — 内部関数）

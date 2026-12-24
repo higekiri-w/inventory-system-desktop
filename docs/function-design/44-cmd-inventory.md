@@ -65,7 +65,7 @@ fn set_receiving_draft_deleted(state: State<AppState>, id: String, revision: i64
 fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<CommittedReceipt, CmdError>
 ```
 
-- `list_receiving_drafts`（view は active〈入力中〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みでは、確定の応答と下書きの `record_id` の一致を確かめる。読込み不能を0件にしない。既存行の `auto_numbers` は自動選択した番号の集合。旧版で未記録なら空とする。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
+- `list_receiving_drafts`（view は active〈入力中〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みでは、確定の応答と下書きの `record_id` の一致を確かめる。読込み不能を0件にしない。既存行の `auto_numbers` は自動選択した番号の集合。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
 - `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は、届いた日（既定は今日）・問屋・取引先・備考（3 つとも任意）、行ID、商品名、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
 - `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合・2 つの答え（`year_answer`・`count_answers`。31 §12.3）を受ける。未完成の入力や別の版の確定を拒否する。商品の割当は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、再送の見分け方は [31](31-biz-inventory-service.md) に従う。
 - 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定済みなら `CommittedReceipt`（入庫結果・割当）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
@@ -889,7 +889,7 @@ struct StockHistoryRow {
 - 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。空白も入れて 100 字までで、商品コードの上限（[30](30-biz-product-service.md) の BIZ-01-D5）と同じく UTF-16 code unit で数え、超えたら SQL を組む前に `ValidationFailed` にする。
 - 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
 - 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
-- 前の在庫は返さない。数えた日より前の日付で後から入れた仕入れは在庫に足されないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）、`stock_after − quantity` は実際に無かった数になることがある。
+- 前の在庫は返さない。数えた後に入れても、もう数えてあると答えた仕入れと、数えた日より前の日付の廃棄・振替は、在庫を動かさないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の D3、D-204）、`stock_after − quantity` は実際に無かった数になることがある。
 - 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
 
 **処理ステップ**:
@@ -1018,7 +1018,7 @@ JOIN products p ON p.product_code = sc.product_code
 
 計数を含めるか（`movement_type` が None か `stocktake` のときだけ）は BIZ が決め、含めないときは `list_history_counts` を呼ばない。
 
-**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く（`count_kind` が BIZ の生成型 `StockCountKind` のため）。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
+**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
 
 ---
 

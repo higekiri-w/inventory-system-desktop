@@ -777,6 +777,82 @@ mod tests {
     }
 
     #[test]
+    fn test_receiving_req201_each_product_gets_its_own_answer() {
+        // REQ-201・205 / SPEC-STK-CNT-D3 / 31 §12.3 / D-204: 1 つの仕入れに「はい」の A・「まだ」の B・聞かれない C が
+        // 混ざっても、答えは商品ごとに当たる
+        use crate::biz::stocktake_service::{preview_completion, start_stocktake};
+        let (_dir, mut conn) = setup_test_db();
+        for code in ["A", "B", "C"] {
+            create_test_product(&conn, code, 5);
+        }
+        conn.execute("UPDATE products SET cost_price_centi = 10000", [])
+            .unwrap();
+        let house = wholesaler(&conn, Some("12-20"));
+        let stocktake_id = start_stocktake(&mut conn).unwrap().id;
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2026-12-01T09:00:00'",
+            [],
+        )
+        .unwrap();
+        // A は棚の 5 つと箱の 3 つを数えた。B の箱は数えていない。C は届く前に数えた
+        let a = count(&mut conn, "A", 8, "2026-12-28");
+        let b = count(&mut conn, "B", 5, "2026-12-28");
+        count(&mut conn, "C", 5, "2026-12-20");
+
+        // 答えは、商品の順と逆に渡す
+        let answer = |count_id, included| CountAnswer { count_id, included };
+        let items = [("A", 3), ("B", 3), ("C", 4)];
+        let req = ReceivingCreateRequest {
+            receiving_date: "2026-12-24".into(),
+            wholesaler_id: Some(house),
+            year_answer: Some(YearAnswer {
+                cutoff: "12-20".into(),
+                next_year: true,
+            }),
+            count_answers: vec![answer(b, false), answer(a, true)],
+            ..make_receiving_req(
+                "mixed",
+                items
+                    .map(|(code, quantity)| receiving_item(code, quantity, 10_000))
+                    .to_vec(),
+            )
+        };
+        create_receiving(&mut conn, req).unwrap();
+
+        let stocks = ["A", "B", "C"].map(|code| stock(&conn, code));
+        assert_eq!(stocks, [(8, None), (8, None), (9, None)]);
+        let in_counts = conn
+            .prepare(
+                "SELECT product_code, in_count_id FROM inventory_movements
+                 WHERE reference_type = 'receiving_record' ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<(String, Option<i64>)>, _>>()
+            .unwrap();
+        assert_eq!(
+            in_counts,
+            [
+                ("A".into(), Some(a)),
+                ("B".into(), Some(0)),
+                ("C".into(), Some(0))
+            ]
+        );
+        // 翌年の 3・3・4 を引いて、5 個ずつ × 100 円
+        let shown = preview_completion(
+            &conn,
+            stocktake_id,
+            "2026-12-31",
+            &Default::default(),
+            &[],
+            "2027-01-05",
+        )
+        .unwrap();
+        assert_eq!(shown.total_cost, Some(1_500));
+    }
+
+    #[test]
     fn test_receiving_req205_answer_belongs_to_its_count() {
         // REQ-205 / SPEC-STK-CNT-D3 / D-204: 「はい」はその計数への答え。計数が無くなれば、前の計数とは日付で決める
         let (_dir, mut conn) = setup_test_db();

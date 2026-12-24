@@ -85,3 +85,75 @@ pub(crate) fn dump(conn: &DbConnection, sql: &str) -> Vec<Vec<rusqlite::types::V
         .collect::<Result<Vec<_>, _>>()
         .unwrap()
 }
+
+/// 全部の表（`sqlite_` で始まる表を除く）の、表の名と全行（全列）
+pub(crate) fn all_tables(conn: &DbConnection) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+    dump(
+        conn,
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .into_iter()
+    .map(|row| {
+        let rusqlite::types::Value::Text(table) = &row[0] else {
+            panic!("表の名を読めません");
+        };
+        let rows = dump(conn, &format!("SELECT * FROM \"{table}\" ORDER BY rowid"));
+        (table.clone(), rows)
+    })
+    .collect()
+}
+
+/// 全部の表に行を入れる（合成の値）。移行や復元の前後で、どの表のどの列が変わっても比べて分かるようにする。
+/// 商品は、部門・売価・原価・税率・単位・在庫・廃番・店内コードが違う 3 品
+pub(crate) fn seed_every_table(conn: &DbConnection) {
+    conn.execute_batch(
+        "INSERT INTO suppliers VALUES (1, '合成の取引先', '2026-12-01T09:00:00', NULL);
+         INSERT INTO wholesalers VALUES (1, '合成の問屋', '12-20', '2026-12-01T09:00:00', NULL);
+         INSERT INTO products (product_code, jan_code, name, department_id, supplier_id, selling_price,
+             cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued,
+             created_at, updated_at, stock_recheck, stock_range_low, stock_range_high, instore_code) VALUES
+             ('4901234567894', '4901234567894', '単独', 1, 1, 500, 30012, '10', 'M-1', 5, 'pcs', 0,
+              '2026-12-01T09:00:00', '2026-12-02T09:00:00', 0, NULL, NULL, '2401000010026'),
+             ('2402000010016', NULL, '番号の品', 2, NULL, 300, 10050, '8', NULL, 700, 'm', 0,
+              '2026-12-01T09:00:00', '2026-12-01T09:00:00', 1, 650, 700, '2402000010016'),
+             ('OLD-1', '4901234567870', '廃番の品', 3, NULL, 100, 1000, '0', NULL, 0, 'ball', 1,
+              '2026-12-01T09:00:00', '2026-12-03T09:00:00', 0, NULL, NULL, NULL);
+         INSERT INTO price_history VALUES (1, '4901234567894', 400, 500, 28000, 30012, '2026-12-02T09:00:00');
+         INSERT INTO receiving_records VALUES
+             (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, NULL, 1);
+         INSERT INTO receiving_items VALUES (1, 1, '4901234567894', 6, 30012, 1, '12-20');
+         INSERT INTO receiving_drafts VALUES
+             ('D-1', 1, '2026-12-04T10:00:00.000', 'editing', 1, '{}', NULL, NULL);
+         INSERT INTO disposal_records VALUES
+             (1, '2026-12-04', 'd-1', 'fp-d', '2026-12-04T10:00:00', '2026-12-05T10:00:00', '打ち間違い');
+         INSERT INTO disposal_items VALUES (1, 1, '4901234567894', 'damage', 1, 30012, '割れ');
+         INSERT INTO transfer_records VALUES (1, '2026-12-05', 't-1', 'fp-t', '2026-12-05T10:00:00', NULL, NULL);
+         INSERT INTO transfer_items VALUES (1, 1, '4901234567894', 'out', 1);
+         INSERT INTO inventory_movements VALUES
+             (1, '4901234567894', 'receiving', 6, 6, 'receiving_record', 1, NULL, 0, '2026-12-03T10:00:00', '2026-12-03', 1),
+             (2, '4901234567894', 'disposal', -1, 5, 'disposal_record', 1, NULL, 1, '2026-12-04T10:00:00', '2026-12-04', NULL),
+             (3, '4901234567894', 'transfer', -1, 5, 'transfer_record', 1, NULL, 0, '2026-12-05T10:00:00', '2026-12-05', NULL);
+         INSERT INTO stock_counts VALUES
+             (1, '4901234567894', 5, '2026-12-06', 3, '2026-12-06T10:00:00');
+         INSERT INTO stocktakes VALUES
+             (1, '2026-12-06T09:00:00', 0, NULL, '2026-12-06T11:00:00', 'completed', 1501, '2026-12-06'),
+             (2, '2026-12-07T09:00:00', 1, 1, NULL, 'in_progress', NULL, NULL);
+         INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, -1, 5, 30012, 1, 2);
+         UPDATE instore_code_sequence SET next_group_no = 2;
+         INSERT INTO instore_code_groups VALUES (1, 3);
+         INSERT INTO instore_code_reservations VALUES
+             (1, 1, '2402000010016', '2402000010016', '2026-12-01T09:00:00'),
+             (1, 2, '4901234567894', '2401000010026', '2026-12-01T09:00:01');
+         INSERT INTO instore_code_csv_lines VALUES ('hash-a', 2, '2401000010026');
+         INSERT INTO product_create_requests VALUES ('p-1', 'fp-p', '{}', '2026-12-01T09:00:00', NULL);
+         INSERT INTO operation_logs VALUES (1, 'product_create', '合成の登録', NULL, '2026-12-01T09:00:00');",
+    )
+    .unwrap();
+    for (table, rows) in all_tables(conn) {
+        assert!(!rows.is_empty(), "行の無い表: {table}");
+    }
+    let replacing = "SELECT id FROM stocktakes WHERE replaces_id IS NOT NULL";
+    assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
+    let counted = "SELECT c.id FROM stocktake_items i JOIN stock_counts c ON c.id = i.count_id";
+    assert_eq!(dump(conn, counted).len(), 1, "評価に使った計数を指す行");
+}

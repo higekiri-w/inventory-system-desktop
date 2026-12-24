@@ -285,32 +285,15 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
     let reopen = || init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
     let (house, sent) = answered(&mut db);
     save_receiving_draft(&mut db, save("B")).unwrap();
-    // 番号の根拠を持たない古い入力は、空として読む
-    db.execute(
-        "UPDATE receiving_drafts SET payload =
-             json_remove(payload, '$.rows[0].auto_numbers', '$.rows[1].auto_numbers')
-         WHERE draft_id = 'A'",
-        [],
-    )
-    .unwrap();
+    let input = |db: &DbConnection| encode(&get_receiving_draft(db, "A").unwrap().input).unwrap();
+    let entered = input(&db);
     drop(db);
     let mut db = reopen();
-    let input = get_receiving_draft(&db, "A").unwrap().input;
-    assert!(input.rows[..2].iter().all(|r| r.auto_numbers.is_empty()));
-    let mut first = commit_receiving_draft(&mut db, sent.clone()).unwrap();
+    assert_eq!(input(&db), entered);
+    let first = commit_receiving_draft(&mut db, sent.clone()).unwrap();
     assert!(first.receipt.created);
     let rows = receipt_state(&db);
-    // 応答の商品名を持たない古い結果にして、返事を失ったまま開き直す
-    db.execute(
-        "UPDATE receiving_drafts SET result_json = json_remove(result_json,
-             '$.products.rows[0].product_name', '$.products.rows[1].product_name')
-         WHERE draft_id = 'A'",
-        [],
-    )
-    .unwrap();
-    for entry in &mut first.products.rows {
-        entry.product_name.clear();
-    }
+    // 返事を失ったまま開き直す
     drop(db);
     let mut db = reopen();
     // 商品別の在庫、明細に残る答え、入庫に結び付いた動き。送り直した後にも同じ物を見る

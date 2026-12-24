@@ -57,7 +57,7 @@ pub(crate) struct PreviousValuation {
 #[derive(Debug, Clone)]
 pub(crate) struct NewStocktakeItem {
     pub product_code: String,
-    /// 評価に使った計数。1 度も数えていない廃番の商品は None
+    /// 評価に使った計数。評価に使う計数が無い商品は None
     pub count_id: Option<i64>,
     pub difference: Option<i64>,
     pub valuation_quantity: i64,

@@ -1,4 +1,4 @@
-// 2 つ以上の file が読み書きする、画面の状態。描くときに読むだけの入れ物で、欄の中身は持たない
+// 画面の状態。1 つの file だけが使う物も入っている。描くときに読むだけの入れ物で、欄の中身は持たない
 import type { Backup, Bill, Delivery, Item, Link, Lost, Move, Received } from "./data/types";
 
 /** 見本の場面。empty 使い始めの日 / loading 開いている途中 / broken 開けないとき */

@@ -1,6 +1,6 @@
 // 設定とバックアップ、レジとのつながり
 import { SCENE } from "../state";
-import type { Backup } from "./types";
+import type { Backup, Item } from "./types";
 
 export const DEPTS = [
   "毛糸",
@@ -65,3 +65,7 @@ export const baks: Backup[] =
 export const addBackup = (at: string, why: string) => {
   baks.unshift({ day: "12月22日", at, why });
 };
+export const sentText = (one?: Item) =>
+  reg.ok
+    ? `レジも${one ? `${one.price}円に` : ""}変わりました。`
+    : "レジには、つながると届きます。";

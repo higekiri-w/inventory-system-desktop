@@ -44,8 +44,6 @@ pub struct DraftLine {
     pub quantity: String,
     pub cost_price: String,
     pub new_product: Option<DraftNewProduct>,
-    // v22 の下書きには自動追加の記録がない。保存済みの明細からは推測しない。
-    #[serde(default)]
     pub auto_numbers: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]

@@ -109,6 +109,17 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 4. LIMIT clamped_per_page OFFSET (page - 1) * clamped_per_page で取得
 5. PaginatedResult { items, total_count, page, per_page: clamped_per_page } を返す
 
+#### list_with_relations
+
+**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが、店の商品と並べるために使う（[30](30-biz-product-service.md) §4.8.1）
+
+**シグネチャ**:
+```
+fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>, DbError>
+```
+
+品名の昇順で返し、同じ品名は `product_code` の昇順にする。列と対応付けは `find_by_product_code` と同じ。
+
 #### insert_product
 
 **関数要求**: 商品を1件INSERTする。product_codeの重複チェックは呼び出し元（BIZ-01）の責務
@@ -165,7 +176,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 
 #### find_by_jan_code
 
-**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。IO-01-D5の別名は両番号の候補がないときだけ。
+**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。
 
 **シグネチャ**:
 ```
@@ -181,7 +192,7 @@ fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>,
 
 #### 前の JAN の別名（IO-01-D5、proposed・未実装、D-122）
 
-`product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の商品 CSV の上書き、会計を読む処理の引き当て）が所有する。
+`product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の商品 CSV の上書き）が所有する。
 
 ```rust
 fn find_jan_alias(conn: &DbConnection, jan_code: &str) -> Result<Option<String>, DbError>

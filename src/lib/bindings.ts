@@ -59,6 +59,8 @@ export const commands = {
 	 *  DB書込みは行わない。
 	 */
 	previewImport: (fileBytes: number[]) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_import", { fileBytes })),
+	// 商品 CSV の各行を、店の商品と並べて返す（読み取り専用。30 §4.8.1）
+	previewProductCsv: (fileBytes: number[]) => typedError<ProductCsvPreview, CmdError>(__TAURI_INVOKE("preview_product_csv", { fileBytes })),
 	/**
 	 *  番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
 	 *
@@ -391,15 +393,31 @@ export type BackupResult = {
 export type BatchAssignment = {
 	row_id: string,
 	product_code: string,
-	product_name?: string,
+	product_name: string,
 	instore_code: string | null,
-	sales_number?: string | null,
+	sales_number: string | null,
 };
 
 export type BatchConfirmation = {
 	jan_code: string,
 	existing: string[],
 	rows: string[],
+};
+
+// 店の商品 1 つの売価・原価の直し。null の項目には触れない（BIZ-01-D14）
+export type BatchPriceChange = {
+	product_code: string,
+	selling_price: number | null,
+	cost_price_centi: number | null,
+};
+
+export type BatchPriceResult = {
+	product_code: string,
+	product_name: string,
+	old_selling_price: number,
+	new_selling_price: number,
+	old_cost_price_centi: number,
+	new_cost_price_centi: number,
 };
 
 export type BatchProduct = {
@@ -607,7 +625,7 @@ export type DraftLine = {
 	quantity: string,
 	cost_price: string,
 	new_product: DraftNewProduct | null,
-	auto_numbers?: string[],
+	auto_numbers: string[],
 };
 
 export type DraftNewProduct = {
@@ -903,11 +921,7 @@ export type OperationLog = {
 	created_at: string,
 };
 
-/**
- *  ページネーション付き検索結果
- *
- *  20-io-product-repo.md §2.10
- */
+// ページネーション付き検索結果
 export type PaginatedResult<T> = {
 	items: T[],
 	total_count: number,
@@ -987,12 +1001,14 @@ export type ProductBatchRequest = {
 	idempotency_key: string,
 	rows: BatchProduct[],
 	confirmations: BatchConfirmation[],
+	price_changes: BatchPriceChange[],
 };
 
 export type ProductBatchResult = {
 	rows: BatchAssignment[],
 	reassigned: BatchAssignment[],
 	warnings: string[],
+	price_changes: BatchPriceResult[],
 };
 
 // 商品登録リクエスト（FUNC-4.2）
@@ -1023,6 +1039,33 @@ export type ProductCreateResult = {
 	// 同じ TX で店内コードが付いた、同じ元JAN の既存品の不変キー
 	reassigned_product_codes: string[],
 	warnings: string[],
+};
+
+export type ProductCsvPreview = {
+	rows: ProductCsvRow[],
+	// `same` と `near` が指す店の商品（1 商品 1 回）
+	shop: ProductWithRelations[],
+	error_rows: ImportErrorRow[],
+};
+
+// 店の商品と並べる、CSV の 1 行
+export type ProductCsvRow = {
+	line_no: number,
+	name: string,
+	jan_code: string | null,
+	department_id: number,
+	// 空欄は null（0 にしない）
+	selling_price: number | null,
+	cost_price_centi: number,
+	tax_rate: ProductTaxRate,
+	stock_unit: ProductStockUnit,
+	initial_stock: number | null,
+	maker_code: string | null,
+	supplier_id: number | null,
+	// この行と同じと決まった店の商品
+	same: string | null,
+	// 同じ商品かを聞く相手。`same` も `near` も無い行は新しい商品
+	near: string[],
 };
 
 // インポート結果
@@ -1598,7 +1641,7 @@ export type UpdateSettingRequest = {
 export type Wholesaler = {
 	id: number,
 	name: string,
-	// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+	// 年内の境（`MM-DD`。この月日までに届けば年内、後なら年内か翌年かを聞く。D-204）。None は境なし
 	year_end_cutoff: string | null,
 };
 
