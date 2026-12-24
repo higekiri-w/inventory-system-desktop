@@ -319,7 +319,7 @@ get_productは不変キー完全一致、search_products は20 §2.3を使い、
 
 #### prepare_instore_code_csv・preview_import・preview_product_csv・commit_import
 
-`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読戻しの不一致は30 §4.8の理由と位置（値なら行と欄、列数違いなら該当行）を返し、一覧・予約を増やさない。成功時はファイル名、照合した行数と写しの SHA-256 を返す。
+`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読戻しの不一致は30 §4.8の理由と位置（値なら行と欄、列数か引用符が合わないなら該当行）を返し、一覧・予約を増やさない。成功時はファイル名、照合した行数と写しの SHA-256 を返す。
 
 一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す（仮 file に全部を書いてから置き換え、失敗しても保存先に元からある file を変えない）。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
 

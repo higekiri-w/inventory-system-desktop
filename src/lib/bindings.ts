@@ -1036,7 +1036,7 @@ export type ProductBatchResult = {
 	rows: BatchAssignment[],
 	reassigned: BatchAssignment[],
 	warnings: string[],
-	price_changes?: BatchPriceResult[],
+	price_changes: BatchPriceResult[],
 };
 
 // 商品登録リクエスト（FUNC-4.2）

@@ -159,7 +159,7 @@ fn mismatched_lines(parsed: &product_csv_importer::ImportParseResult) -> String 
         .join("・")
 }
 
-/// 保存した写しを CSV として読み戻し、行数と全行の全項目を照合する。列数違いでは欄を推測しない
+/// 保存した写しを CSV として読み戻し、行数と全行の全項目を照合する。列数か引用符が合わない行では欄を推測しない
 fn verify_copy(
     copy_bytes: &[u8],
     copy_headers: &[String],
@@ -172,7 +172,7 @@ fn verify_copy(
     }
     if !parsed.parse_errors.is_empty() {
         return Err(format!(
-            "番号入りCSVの {} 行目の列数が見出しと一致しません",
+            "番号入りCSVの {} 行目の列数か引用符が合いません",
             mismatched_lines(&parsed)
         ));
     }
@@ -243,7 +243,7 @@ pub(crate) fn prepare_instore_code_csv(
     let parsed = super::product_service::parse_import_file(file_bytes)?;
     if !parsed.parse_errors.is_empty() {
         return Err(import_error(format!(
-            "列の数が合わない行があるため、番号入りCSVを準備できません（{} 行目）。元のCSVを直してからやり直してください",
+            "列の数か引用符が合わない行があるため、番号入りCSVを準備できません（{} 行目）。元のCSVを直してからやり直してください",
             mismatched_lines(&parsed)
         )));
     }
@@ -989,7 +989,7 @@ mod tests {
         // 準備は列数の合わない行を落とした写しを作らず、直す行を示す（30 §4.8）。
         assert_eq!(
             import_error_text(prepare_instore_code_csv(&mut conn, dir.path(), &csv, "")),
-            "列の数が合わない行があるため、番号入りCSVを準備できません（3 行目）。元のCSVを直してからやり直してください"
+            "列の数か引用符が合わない行があるため、番号入りCSVを準備できません（3 行目）。元のCSVを直してからやり直してください"
         );
         assert!(listed(dir.path()).is_empty());
         assert_eq!(reservations(&conn), 0);
@@ -1276,7 +1276,7 @@ mod tests {
             ),
             (
                 Box::new(move |path| edit_lines(path, &|lines| lines[50].push(','))),
-                "番号入りCSVの 51 行目の列数が見出しと一致しません",
+                "番号入りCSVの 51 行目の列数か引用符が合いません",
             ),
         ];
         for (tamper, expected) in cases {

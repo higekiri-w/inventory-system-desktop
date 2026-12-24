@@ -71,8 +71,6 @@ pub struct ProductBatchResult {
     pub rows: Vec<BatchAssignment>,
     pub reassigned: Vec<BatchAssignment>,
     pub warnings: Vec<String>,
-    // 保存した結果に、この欄の無いものがある。
-    #[serde(default)]
     pub price_changes: Vec<BatchPriceResult>,
 }
 
@@ -846,15 +844,6 @@ pub(crate) mod tests {
             create_product_batch(&mut conn, req),
             Err(BizError::IdempotencyConflict(_))
         ));
-
-        // この欄の無い結果も読める
-        conn.execute(
-            "UPDATE product_create_requests SET result_json = json_remove(result_json, '$.price_changes')",
-            [],
-        )
-        .unwrap();
-        let old = get_unconfirmed_product_batch(&conn).unwrap().unwrap();
-        assert!(old.result.price_changes.is_empty());
     }
 
     #[test]

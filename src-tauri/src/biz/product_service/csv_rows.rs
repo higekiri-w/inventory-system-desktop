@@ -32,13 +32,14 @@ pub struct ProductCsvPreview {
     pub error_rows: Vec<ImportErrorRow>,
 }
 
-/// 品名を比べる形: 空白を除き、全角の英数と記号を半角にし、英字を小文字にする
+/// 品名を比べる形: 空白を除き、全角の英数と記号（`￥` を含む）を半角にし、英字を小文字にする
 // ponytail: 半角カナと濁点の合成はそろえない。店の CSV で候補が漏れたら NFKC の crate を入れる
 fn name_key(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_whitespace())
         .map(|c| match c {
             '！'..='～' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            '￥' => '¥',
             _ => c,
         })
         .flat_map(char::to_lowercase)
@@ -184,6 +185,7 @@ mod tests {
             ("K-6", None, "かぎ針 6号"),
             ("K-D1", Some(&d), "ボタン"),
             ("K-D2", Some(&d), "ボタン"),
+            ("K-Y", None, "¥玉"),
             ("K-Z", None, "はさみ"),
         ] {
             seed_jan_product(&conn, key, number.map(String::as_str));
@@ -226,6 +228,9 @@ mod tests {
                 "K-A,丸ゴム,1,600,300,10,,,,3",
                 &format!(",ボタン,1,600,300,10,{d},,,"),
                 ",ab糸赤,1,600,300,10,,,,",
+                ",かぎ針 5号 竹,1,600,300,10,,,,",
+                &format!(",AB糸 赤,1,600,300,10,{a},{code},,"),
+                ",￥玉,1,600,300,10,,,,",
             ],
         );
         let preview = preview_product_csv(&conn, &csv).unwrap();
@@ -248,11 +253,15 @@ mod tests {
             // 品名も番号も同じ商品が 2 つあれば、どちらかを聞く
             (11, None, "K-D1 K-D2"),
             (12, Some("K-A"), ""),
+            (13, None, "K-5"),
+            (14, Some("K-5"), ""),
+            (15, Some("K-Y"), ""),
         ];
         assert_eq!(found, expected.map(|(l, s, n)| (l, s, n.to_string())));
         assert_eq!(preview.rows[0].selling_price, Some(520));
         assert_eq!(preview.rows[5].selling_price, None);
         assert_eq!(preview.rows[8].initial_stock, Some(3));
+        assert_eq!(preview.rows[8].stock_unit, ProductStockUnit::Pcs);
         // 何行が指しても 1 商品 1 回。どの行も指さない商品は入れない
         let mut shown: Vec<_> = preview
             .shop
@@ -260,7 +269,40 @@ mod tests {
             .map(|found| found.product.product_code.as_str())
             .collect();
         shown.sort();
-        assert_eq!(shown, ["K-5", "K-6", "K-A", "K-B1", "K-B2", "K-D1", "K-D2"]);
+        assert_eq!(
+            shown,
+            ["K-5", "K-6", "K-A", "K-B1", "K-B2", "K-D1", "K-D2", "K-Y"]
+        );
+    }
+
+    #[test]
+    fn test_preview_product_csv_req104_returns_every_cell() {
+        // REQ-104 / BIZ-01-D15: どの欄も既定でない値にして、手で書いた期待値と比べる
+        let conn = shop();
+        let maker = product_repo::find_or_create_supplier(&conn, "取引先")
+            .unwrap()
+            .id;
+        let csv = make_csv(
+            "商品コード,商品名,部門ID,売価,原価,税率,在庫単位,初期在庫,JANコード,メーカー品番,取引先ID",
+            &[
+                ",布,2,520,不明,8,m,1.5,,M-1,",
+                &format!(",布,2,520,83.33,8,m,1.5,{},M-1,{maker}", jan(3)),
+                "短い行",
+            ],
+        );
+        let preview = preview_product_csv(&conn, &csv).unwrap();
+        assert_eq!(
+            serde_json::to_value(&preview.rows).unwrap(),
+            serde_json::json!([{
+                "line_no": 3, "name": "布", "jan_code": jan(3), "department_id": 2,
+                "selling_price": 520, "cost_price_centi": 8333, "tax_rate": "8",
+                "stock_unit": "m", "initial_stock": 150, "maker_code": "M-1",
+                "supplier_id": maker, "same": null, "near": [],
+            }])
+        );
+        let stopped: Vec<_> = preview.error_rows.iter().map(|row| row.line_no).collect();
+        assert_eq!(stopped, [2, 4]);
+        assert_eq!(preview.error_rows[0].raw_data["原価"], "不明");
     }
 
     #[test]
