@@ -1,6 +1,6 @@
 # テーブル定義（レジの会計）
 
-> **設計済み・未実装**。[D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯）で、[起点の SQL](../function-design/22-mnt-migration.md) に空の表を足す。前からある表と `inventory_movements` は変えない。
+> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。書く関数をまだどこからも呼ばないので、表は空のままで、`inventory_movements` にも触れない。
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 > **処理**: [34](../function-design/34-biz-sales-service.md)
 
