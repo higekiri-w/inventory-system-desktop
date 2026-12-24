@@ -46,11 +46,11 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 1. 振舞いを変えない整え（別の commit）。`src-tauri/src/biz/product_service.rs` で次の 2 つを切り出す。
    - `revise_product_price` の中身を、開いている transaction を受ける `revise_price_in` にする。
    - `preview_rows` の欄の読取り（品名・部門・売価・原価・税率・単位・初期在庫）を 1 つの関数にする。旧い取込みの文と並びは変えない。
-2. `src-tauri/src/biz/product_service/csv_rows.rs`（新規）: `preview_product_csv`。
-3. `src-tauri/src/biz/product_service/batch.rs`: `ProductBatchRequest` と `ProductBatchResult` に `price_changes` を足し、`create_product_batch` の同じ transaction で直す。結果の側には `#[serde(default)]` を付け、この欄の無い前の結果も読めるようにする。
+2. `src-tauri/src/biz/product_service/csv_rows.rs`（新規）: `preview_product_csv`。あわせて、`src-tauri/src/io/product_csv_importer.rs` の `split_csv_fields` で、引用符の崩れた行を見つけ、`parse_errors` に入れる。崩れとは、欄の途中で引用符が始まる、閉じた引用符の後に字が続く、閉じていない、の 3 つ。見出しの行が崩れていれば、file ごと断る。
+3. `src-tauri/src/biz/product_service/batch.rs`: `ProductBatchRequest` と `ProductBatchResult` に `price_changes` を足し、`create_product_batch` の同じ transaction で直す。この欄の無い前の結果は読まない（理由は Design Readiness）。
 4. `src-tauri/src/db/product_repo.rs`: 廃番を含む全部の商品を、部門名と取引先名つきで 1 回で読む `list_with_relations`。
 5. `src-tauri/src/cmd/product_cmd.rs`（main thread で動かさない）、`src-tauri/src/lib.rs`（登録の 2 か所と、command の一覧の comment）、`src/lib/bindings.ts`（生成）。
-6. 設計: `docs/function-design/30-biz-product-service.md` の §4.2（BIZ-01-D12 の「既存品への上書きは受けない」を「売価と原価の直しだけを受ける」に替え、CSV の新しい行どうしが同じ JAN のときは、画面で「取り込む」を押したことを別の商品だという確かめにする、と書く）・§4.4.1・新しい §4.8.1（BIZ-01-D14・D15）、`docs/function-design/40-cmd-product.md` の「商品の表」と §5.4、`docs/function-design/20-io-product-repo.md`、`docs/architecture/cmd-task-specs.md` の CMD-01、`docs/db-design/master-tables.md` の再送表の照合値と結果、`docs/function-design/90-traceability.md`（生成）。
+6. 設計: `docs/function-design/30-biz-product-service.md` の §4.2（BIZ-01-D12 の「既存品への上書きは受けない」を「売価と原価の直しだけを受ける」に替え、CSV の新しい行どうしが同じ JAN のときは、画面で「取り込む」を押したことを別の商品だという確かめにする、と書く）・§4.4.1・新しい §4.8.1（BIZ-01-D14・D15）、`docs/function-design/40-cmd-product.md` の「商品の表」と §5.4、`docs/function-design/20-io-product-repo.md`、`docs/architecture/cmd-task-specs.md` の CMD-01、`docs/function-design/26-io-product-csv-importer.md`（崩れた引用符）、`docs/function-design/10-common-rules.md` の上限の表（売価と原価を掛ける所に、この 2 つの command を足す）、`docs/db-design/master-tables.md` の再送表の照合値と結果、`docs/function-design/90-traceability.md`（生成）。
 
 表は変えないので、起点の版はそのままにする。
 
@@ -70,10 +70,10 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 - AC1　行ごとに、店の商品から候補を集める。廃番も含める。店内コードの欄があればその商品、無ければ JAN の欄の番号を JAN か店内コードに持つ商品、番号の欄が両方とも空なら、品名が同じか、片方がもう片方の先頭にある商品。
 - AC2　候補のうち、品名も同じか、店内コードが当たった商品が 1 つだけなら、それを `same` にする。ほかは、候補の全部を `near` に入れる。
-- AC3　品名は、空白を除き、全角の英数と記号を半角にし、英字を小文字にして比べる。
+- AC3　品名は、空白を除き、全角の英数と記号（`￥` を含む）を半角にし、英字を小文字にして比べる。
 - AC4　`商品コード` の列の値は使わない。
 - AC5　売価が空の行は `selling_price` を null で返す。0 にも error にもしない。
-- AC6　次の行は `error_rows` に入れ、`rows` に入れない: 8 桁か 13 桁の数字でない JAN（`4.90123E+12` を含む）、検査数字の合わない JAN、店に無い店内コード、読めない売価・原価・初期在庫（`約10`・`不明`）、店に無い部門か取引先。空の file、大きすぎる file、同じ名の列のある file は、file ごと断る。
+- AC6　次の行は `error_rows` に入れ、`rows` に入れない: 8 桁か 13 桁の数字でない JAN（`4.90123E+12` を含む）、検査数字の合わない JAN、店に無い店内コード、読めない売価・原価・初期在庫（`約10`・`不明`）、店に無い部門か取引先、引用符の崩れた行（`5""20`、閉じていない `"25`）。空の file、大きすぎる file、同じ名の列のある file は、file ごと断る。
 
 確定
 
@@ -96,6 +96,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - **見せた値と今の値を比べない。** 店の人は「520円に変える」と、替えた後の値を選ぶ。読んだ後に値段が変わっていても、選んだ値になれば思ったとおりだ。選んでいない項目は送らないので、古い値で上書きしない。
 - **同じ商品の行が 2 つあっても、読取りでは止めない。** 両方で値段を変えようとしたときだけ、確定で断る。片方を「変えない」にすれば済む。
 - **読取りを別の command にする。** `preview_import` は、売価の無い行を error にし、店の商品を商品コードで探す。決まりが違うので、項目を足すだけでは済まない。欄の読み方は Scope 1 の関数を両方が使う。
+- **引用符の崩れは、共用の `split_csv_fields` で止める。** 今は `5""20` を 520、`0123""4565` を `01234565` と読み、字が消えたことに誰も気づけない。JAN の検査に届くころには正しい 8 桁になっているので、分ける所で見るしかない。旧い取込みも同じ行を error にする。列の数が違う行の文は、今のままにする。
+- **この欄の無い前の結果は読まない。** その結果が在るのは、#435 の後にこの変更の無い build で作った開発用の DB だけで、店へ配った版は無い。棚卸しの計画（#438）が入れば起点の版が上がり、その DB は起動で断られる。D-191 の「版をまたいで照合する」は、配った後の版どうしの決まりとして残る。
 - **file の検査は、今の `parse_import_file` を通す。** 大きさ・空・必須の列・同じ名の列を断る所は、ここにしか無い。必須の列には `商品コード` が残るが、次の商品のキーの PR が外す（計画の Scope 6）。それまで、この command を呼ぶ画面は無い。
 - **似た商品はキーだけを行に入れ、商品の中身は 1 回だけ返す。** 似た商品が 1 行に最大 188 ある 3,000 行の CSV で、中身を行ごとに入れた前の試しの応答は 309 MB（出力 `MEASURE worst: … json 309468242 bytes`）、キーだけなら 24 MB だった。
 
@@ -149,7 +151,8 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 | BIZ-01-D15（新。店の商品と並べる読取り）、REQ-104 | 30 §4.8.1 | 2・4 | `test_preview_product_csv_req104_places_each_row_beside_shop_products`、`test_preview_product_csv_req104_stops_misread_rows` | 同上 |
 | BIZ-01-D12・D-191・TD-1453（表の登録、再送、未確認の結果） | 30 §4.2、40「商品の表」、master-tables「商品の表の再送（D-191）」 | 3 | 既存の `test_batch_req101_*`、`test_batch_req104_price_change_touches_only_the_chosen_field` | 番号の付け方と、裏側が `confirmations` を求める決まりは変えない |
 | SPEC-PRV-D5・REQ-105 | 30 §4.4.1 | 1 | 既存の `test_revise_product_price_*` | 1 商品の改定の動きは変えない |
-| BIZ-01-D8・SPEC-UNIT-D5・D10（単位・原価・上限） | 30、10 の「入力の上限と安全な整数の範囲」 | 1 | 既存の `test_import_req104_*`・`test_preview_import_req104_*` | 読み方は変えない |
+| BIZ-01-D8・SPEC-UNIT-D5・D10（単位・原価・上限） | 30、10 の「入力の上限と安全な整数の範囲」 | 1 | 既存の `test_import_req104_*`・`test_preview_import_req104_*` | 読み方は変えない。引用符の崩れた行だけは、旧い取込みでも行の error になる |
+| IO-03（引用符） | 26 | 2 | `test_parse_csv_req104_rejects_broken_quotes` | — |
 | BIZ-01-VAL-D1（空の file）、大きさの上限、同じ名の列 | 30 §4.8、40 §5.4 | 2・5 | `test_preview_product_csv_req104_rejects_empty_and_oversize_file` | — |
 | CMD-01 の登録・型の生成・main thread で動かさない | 40 | 5 | `test_batch_req201_draft_commands_are_async`、`scripts/check-command-drift.sh` | — |
 
@@ -173,6 +176,11 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 | 8 | 番号なし、`かぎ針 ６号`（全角の 6） | `same` = 6号 |
 | 9 | 店に無い JAN、`かぎ針` | どちらも空 |
 | 10 | 商品コードの欄に「ＡＢ糸 赤」のキー、番号なし、`丸ゴム`、初期在庫 3 | どちらも空。`initial_stock` は 3 |
+| 13 | 番号なし、`かぎ針 5号 竹`（店の品名のほうが短い） | `near` = 5号 |
+| 14 | JAN A と店内コード C の両方、`AB糸 赤` | `same` = 5号 |
+| 15 | 番号なし、`￥玉`（店に `¥玉` を足す） | `same` = `¥玉` |
+
+11 と 12 は、実装の時に足した行（品名も番号も同じ商品が 2 つある。英字の小文字）。
 
 直しの試験の商品は、売価 500 円・原価 83.33 円（`8333`）で始める。
 
@@ -180,7 +188,9 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 |---|---|---|---|---|
 | BIZ-01-D15 | 別の商品を同じとみなす。似た商品を見落とす。要らない問いを出す | 新規・BIZ | `test_preview_product_csv_req104_places_each_row_beside_shop_products`（上の表） | JAN が 1 つ当たれば品名を見ない。店内コードが当たっても品名で聞く。2 つ当たると先頭を選ぶ。全角と空白をそろえない。廃番を外す。JAN のある行にも品名の候補を出す。`商品コード` の列で引く。空の売価を 0 にする |
 | BIZ-01-D15 | 崩れた番号や読めない数が入る | 新規・BIZ・negative | `test_preview_product_csv_req104_stops_misread_rows`: AC6 の行の誤りを 1 行に 1 つずつ置き、正しい JAN（13 桁・8 桁）の 2 行を混ぜる。行番号・理由の書き出し・理由が 1 つだけであることを見る | JAN の検査を呼ばない。空でない読めない売価を null にする。店に無い店内コードを黙って捨てる |
+| BIZ-01-D15 | 読んだ値が別の欄に入る。読めない行が黙って消える | 新規・BIZ | `test_preview_product_csv_req104_returns_every_cell`: 全部の欄を既定でない値にした 1 行（部門 2・税率 8・単位 `m`・初期在庫 1.5・JAN・メーカー品番・取引先あり）を、手で書いた期待値と比べる。原価の読めない行を先、列の足りない行を後に置き、`error_rows` が行の順で、元の欄が残ることを見る | 原価に売価を入れる。部門・税率・単位を決め打ちにする。JAN・メーカー品番・取引先を返さない。列の数が違う行を捨てる。`error_rows` を並べない |
+| IO-03 | 崩れた引用符の数や番号が、別の値になる | 新規・IO・negative | `test_parse_csv_req104_rejects_broken_quotes`: `5""20`、`"5"20`、閉じていない `"25` を 1 行に 1 つずつ置き、正しい `"500"`・`"5""号"`・空の `""` を混ぜる。見出しが崩れた file は断る | 3 つの崩れのどれかを通す。正しい引用符を断る |
 | 空・大きさ・同じ名の列 | 空の file を 0 件として成功にする。大きすぎる file を BIZ に渡す。2 つある売価の片方を読む | 新規・CMD・negative | `test_preview_product_csv_req104_rejects_empty_and_oversize_file`: 今の `test_import_products_req104_rejects_oversize_file` と同じ形で command を呼ぶ。上限ちょうどの file は読め、1 byte 多いと CMD の文 `ファイルサイズが上限(20MB)を超えています` で断る（BIZ の文は括弧が全角なので、どちらが断ったか分かる） | CMD の大きさの検査を外す。`parse_import_file` を通さない |
-| BIZ-01-D14、D-191・TD-1453 | 選んでいない項目が変わる。履歴が残らないか 2 行になる。起動し直すと結果が消える | 新規・BIZ・retry・restart | `test_batch_req104_price_change_touches_only_the_chosen_field`: P-1 は売価だけ 520 円、P-2 は原価だけ 90 円（`9000`）、P-3 は今と同じ 500 円。商品の全部の列を前と比べ、違うのは AC7 の列だけ。P-3 は何も変わらず、応答は 2 件、`product_price_revise` の操作ログは 2 行。履歴は P-1 が `500→520`・`8333→8333`、P-2 が `500→500`・`8333→9000` の 1 行ずつ。2 回送っても 1 行のまま。DB を開き直すと、未確認の結果に 500 と 520 がある。530 に変えた同じ鍵は断られる。保存した結果から `price_changes` を除いても、未確認の結果を読める | 選ばない項目に 0 を書く。履歴か操作ログを書かない。変わらない直しを応答に入れる。照合値に直しを入れない。結果に直しを保存しない。新しい商品が 0 の要求を断る。`#[serde(default)]` を付けない |
+| BIZ-01-D14、D-191・TD-1453 | 選んでいない項目が変わる。履歴が残らないか 2 行になる。起動し直すと結果が消える | 新規・BIZ・retry・restart | `test_batch_req104_price_change_touches_only_the_chosen_field`: P-1 は売価だけ 520 円、P-2 は原価だけ 90 円（`9000`）、P-3 は今と同じ 500 円。商品の全部の列を前と比べ、違うのは AC7 の列だけ。P-3 は何も変わらず、応答は 2 件、`product_price_revise` の操作ログは 2 行。履歴は P-1 が `500→520`・`8333→8333`、P-2 が `500→500`・`8333→9000` の 1 行ずつ。2 回送っても 1 行のまま。DB を開き直すと、未確認の結果に 500 と 520 がある。530 に変えた同じ鍵は断られる。| 選ばない項目に 0 を書く。履歴か操作ログを書かない。変わらない直しを応答に入れる。照合値に直しを入れない。結果に直しを保存しない。新しい商品が 0 の要求を断る |
 | BIZ-01-D14 | 一部だけ書く | 新規・BIZ・negative | `test_batch_req104_bad_price_change_undoes_everything`: 正しい直し 1 件と新しい商品 2 件に、AC8 の誤りを 1 つずつ足す。次の番号・商品・履歴・再送表が前と同じ。続けて、新しい商品の 2 行目の品名を空にしても、先の売価が戻る。直して送ると 2 件の登録と 1 件の直しが済む | 直しを登録と別の transaction にする。同じ商品の 2 件目を通す。文にキーを出す |
 | SPEC-PRV-D5、BIZ-01-D8 | 切り出しで、1 商品の改定か、旧い取込みの読み方が変わる | 既存 | `test_revise_product_price_*`、`test_preview_import_req104_*`・`test_import_req104_*` | 途中の失敗で戻らない。変わらない改定がログを書く。error の文か並びが変わる |
