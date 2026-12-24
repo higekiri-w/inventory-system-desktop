@@ -21,7 +21,7 @@
 | products | cost_price_centi | 原価（1/100 円、価格の基準数量あたり） |
 | receiving_items | cost_price_centi | 入庫時点の原価（同） |
 | disposal_items | cost_price_centi | 廃棄時点の原価（同） |
-| stocktake_items | valuation_cost_price_centi | 確定時の評価原価（同、NULL 可のまま） |
+| stocktake_items | valuation_cost_price_centi | 確定時の評価原価（同） |
 | price_history | old_cost_centi | 変更前の原価（同） |
 | price_history | new_cost_centi | 変更後の原価（同） |
 

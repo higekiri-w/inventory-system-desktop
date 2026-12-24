@@ -277,7 +277,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - CMD-05b: list_inventory_records / get_disposal_record
 /// - CMD-13: create_transfer / get_transfer_record
 /// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / get_stocktake_items / find_stocktake_item / get_last_completed_stocktake / get_stocktake_record / save_stock_count / preview_stock_count_placement / zero_uncounted_items / list_recheck_products / preview_next_year_purchases / complete_stocktake
+/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / get_last_completed_stocktake / get_stocktake_record / save_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
 /// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
 ///
 /// Phase 2 以降で段階的に拡張する。
@@ -350,15 +350,14 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         // CMD-10: 棚卸し
         cmd::stocktake_cmd::get_active_stocktake,
         cmd::stocktake_cmd::start_stocktake,
-        cmd::stocktake_cmd::get_stocktake_items,
-        cmd::stocktake_cmd::find_stocktake_item,
+        cmd::stocktake_cmd::reopen_stocktake,
+        cmd::stocktake_cmd::cancel_stocktake,
         cmd::stocktake_cmd::get_last_completed_stocktake,
         cmd::stocktake_cmd::get_stocktake_record,
         cmd::stocktake_cmd::save_stock_count,
-        cmd::stocktake_cmd::preview_stock_count_placement,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
-        cmd::stocktake_cmd::preview_next_year_purchases,
+        cmd::stocktake_cmd::preview_completion,
         cmd::stocktake_cmd::complete_stocktake,
         cmd::integrity_cmd::run_integrity_check,
         cmd::integrity_cmd::fix_integrity,
@@ -1804,15 +1803,14 @@ pub fn run() {
             // CMD-10: 棚卸し
             cmd::stocktake_cmd::get_active_stocktake,
             cmd::stocktake_cmd::start_stocktake,
-            cmd::stocktake_cmd::get_stocktake_items,
-            cmd::stocktake_cmd::find_stocktake_item,
+            cmd::stocktake_cmd::reopen_stocktake,
+            cmd::stocktake_cmd::cancel_stocktake,
             cmd::stocktake_cmd::get_last_completed_stocktake,
             cmd::stocktake_cmd::get_stocktake_record,
             cmd::stocktake_cmd::save_stock_count,
-            cmd::stocktake_cmd::preview_stock_count_placement,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,
-            cmd::stocktake_cmd::preview_next_year_purchases,
+            cmd::stocktake_cmd::preview_completion,
             cmd::stocktake_cmd::complete_stocktake,
             // CMD-11 部分: 整合性チェック
             cmd::integrity_cmd::run_integrity_check,

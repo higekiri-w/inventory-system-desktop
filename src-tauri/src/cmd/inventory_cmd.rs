@@ -396,12 +396,7 @@ mod tests {
         let conn = setup_db();
         seed_product_with_stock(&conn, "MV-HIST", 10, "pcs");
         insert_movement(&conn, "MV-HIST", "receiving", 5, false);
-        conn.execute(
-            "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date, counted_at)
-             VALUES ('MV-HIST', 7, 'default', '2026-04-02', '2026-04-02T10:00:00')",
-            [],
-        )
-        .unwrap();
+        crate::biz::stock_ledger::test_support::insert_count(&conn, "MV-HIST", 7, "2026-04-02", 0);
         let app = tauri::test::mock_builder()
             .manage(AppState {
                 db: Mutex::new(conn),

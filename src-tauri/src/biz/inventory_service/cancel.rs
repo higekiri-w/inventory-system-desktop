@@ -145,10 +145,10 @@ mod tests {
         TransferCreateRequest,
     };
     use crate::biz::product_service::get_stock_detail;
-    use crate::biz::stock_ledger::{derive_stock, DerivedStock, RecheckReason};
+    use crate::biz::stock_ledger::{derive_stock, DerivedStock};
     use crate::biz::stocktake_service::{
-        complete_stocktake, get_stocktake_record, save_stock_count, start_stocktake,
-        CompleteStocktakeRequest, SaveStockCountRequest,
+        get_stocktake_record, save_stock_count, start_stocktake, test_support::complete_as_shown,
+        SaveStockCountRequest,
     };
     use crate::constants::MAX_STOCK_QUANTITY;
     use crate::db::disposal_repo::{DisposalType, InventoryRecordQuery};
@@ -233,26 +233,13 @@ mod tests {
         .record_id
     }
 
-    fn count(conn: &mut DbConnection, code: &str, value: i64, date: &str, fresh: bool) {
-        count_item(conn, code, value, date, fresh, None);
-    }
-
-    fn count_item(
-        conn: &mut DbConnection,
-        code: &str,
-        value: i64,
-        date: &str,
-        fresh: bool,
-        item: Option<i64>,
-    ) {
+    fn count(conn: &mut DbConnection, code: &str, value: i64, date: &str) {
         save_stock_count(
             conn,
             &SaveStockCountRequest {
                 product_code: code.to_string(),
                 count_value: value,
-                fresh,
                 business_date: date.to_string(),
-                stocktake_item_id: item,
             },
             date,
         )
@@ -472,7 +459,7 @@ mod tests {
             copy(&with, CODE),
             (
                 after.stock,
-                !after.recheck_reasons.is_empty(),
+                after.range.is_some(),
                 after.range.map(|(low, _)| low),
                 after.range.map(|(_, high)| high),
             )
@@ -481,27 +468,23 @@ mod tests {
     }
 
     fn settled(stock: i64) -> DerivedStock {
-        DerivedStock {
-            stock,
-            range: None,
-            recheck_reasons: Vec::new(),
-        }
+        DerivedStock { stock, range: None }
     }
 
     #[test]
     fn test_cancel_never_adds_recheck_and_matches_record_absent_req208() {
         // REQ-208 / REQ-303 / TRACE-D6 / ADR SPEC-STK-CNT-D2・D3 / D-163（Test Plan T4。H5 の回帰）
-        // (a) 入庫の後に同じ日の fresh な計数: 取消で要再確認にならず、在庫は計数の値
+        // (a) 入庫の後の計数: 取消で要再確認にならず、在庫は計数の値
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
             let id = with_record.then(|| receive(conn, "a", "CH-001", 3, D));
-            count(conn, "CH-001", 12, D, true);
+            count(conn, "CH-001", 12, D);
             id.map(|id| (ReferenceType::ReceivingRecord, id))
         });
         assert_eq!((before, after), (settled(12), settled(12)));
 
-        // (b) 既定の計数と同じ日付の入庫（要再確認）: 取消で要再確認が解ける
+        // (b) 計数の後に入れた、同じ日付の入庫（要再確認）: 取消で要再確認が解ける
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
-            count(conn, "CH-001", 10, D, false);
+            count(conn, "CH-001", 10, D);
             with_record.then(|| {
                 (
                     ReferenceType::ReceivingRecord,
@@ -509,13 +492,12 @@ mod tests {
                 )
             })
         });
-        assert_eq!(before.recheck_reasons, [RecheckReason::SameDateMovement]);
         assert_eq!(before.range, Some((10, 13)));
         assert_eq!(after, settled(10));
 
         // (c) 計数の後の日付の入庫: 取消で在庫がその数だけ戻る
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
-            count(conn, "CH-001", 10, D, false);
+            count(conn, "CH-001", 10, D);
             with_record.then(|| {
                 (
                     ReferenceType::ReceivingRecord,
@@ -525,25 +507,22 @@ mod tests {
         });
         assert_eq!((before, after), (settled(13), settled(10)));
 
-        // (d) 翌日付の出庫 -5 → 同じ日に fresh な計数 10 → 既定の計数 20 → その出庫を取り消す。
-        // 計数の衝突の範囲は、除いた movement の分だけ広がる（狭まる向きを期待しない）。理由は前後とも衝突だけ
+        // (d) 翌日付の出庫 -5 → 計数 10 → 計数 20 → その出庫を取り消す。いちばん新しい計数だけが効き、
+        // 出庫はその計数の前に入れてあるので、前後とも 20
         let (before, after) = cancel_and_compare_with_record_absent(|conn, with_record| {
             let id = with_record.then(|| dispose(conn, "d", "CH-001", 5, D_NEXT));
-            count(conn, "CH-001", 10, D, true);
-            count(conn, "CH-001", 20, D, false);
+            count(conn, "CH-001", 10, D);
+            count(conn, "CH-001", 20, D);
             id.map(|id| (ReferenceType::DisposalRecord, id))
         });
-        assert_eq!(before.range, Some((10, 15)));
-        assert_eq!(after.range, Some((10, 20)));
-        assert_eq!(before.recheck_reasons, [RecheckReason::ConflictingCounts]);
-        assert_eq!(after.recheck_reasons, [RecheckReason::ConflictingCounts]);
+        assert_eq!((before, after), (settled(20), settled(20)));
 
         // (e) 入れ直しの日付（65 §65.5b の dialog が日付を名指す理由）:
-        // 11/18 の入庫 +3 → 11/19 の既定の計数 10 → その入庫を取り消して入れ直す
+        // 11/18 の入庫 +3 → 11/19 の計数 10 → その入庫を取り消して入れ直す
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CH-002", 0);
         let first = receive(&mut conn, "e-first", "CH-002", 3, D);
-        count(&mut conn, "CH-002", 10, D_NEXT, false);
+        count(&mut conn, "CH-002", 10, D_NEXT);
         cancel(&mut conn, ReferenceType::ReceivingRecord, first);
         assert_eq!(stock_of(&conn, "CH-002"), 10);
         // 元の日付で入れ直すと計数に入り、在庫は計数の値のまま
@@ -643,39 +622,20 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "CS-A", 0);
         create_test_product(&conn, "CS-B", 0);
-        // (a) 計数に含まれた入庫: 入庫 +3 → その入庫を見た fresh な計数 10
+        // (a) 計数に含まれた入庫: 入庫 +3 → その入庫を見た計数 10
         let counted = receive(&mut conn, "cs-a", "CS-A", 3, D);
-        let stocktake_id = start_stocktake(&mut conn).unwrap().stocktake_id;
+        let stocktake_id = start_stocktake(&mut conn).unwrap().id;
         // 開始日を完了日の年に揃える（実時計のままだと年が変わると基準日の下限が TODAY より後になる。D-167）
         conn.execute(
             "UPDATE stocktakes SET started_at = '2026-11-01T09:00:00' WHERE id = ?1",
             [stocktake_id],
         )
         .unwrap();
-        let item_id = |conn: &DbConnection, code: &str| -> i64 {
-            conn.query_row(
-                "SELECT id FROM stocktake_items WHERE stocktake_id = ?1 AND product_code = ?2",
-                rusqlite::params![stocktake_id, code],
-                |row| row.get(0),
-            )
-            .unwrap()
-        };
-        let (item_a, item_b) = (item_id(&conn, "CS-A"), item_id(&conn, "CS-B"));
-        count_item(&mut conn, "CS-A", 10, TODAY, true, Some(item_a));
+        count(&mut conn, "CS-A", 10, TODAY);
         // (b) 計数の後で完了の日までの日付の入庫: 計数 10（前の日）→ 入庫 +3（完了の日）
-        count_item(&mut conn, "CS-B", 10, D, false, Some(item_b));
+        count(&mut conn, "CS-B", 10, D);
         let after_count = receive(&mut conn, "cs-b", "CS-B", 3, TODAY);
-        complete_stocktake(
-            &mut conn,
-            &CompleteStocktakeRequest {
-                stocktake_id,
-                today: TODAY.to_string(),
-                base_date: TODAY.to_string(),
-                initial_stock_choices: Default::default(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        complete_as_shown(&mut conn, stocktake_id, TODAY, TODAY).unwrap();
 
         // 凍結した評価の列（完了が書いた値）
         let valuation = |conn: &DbConnection| {
@@ -721,12 +681,12 @@ mod tests {
         assert_eq!(difference(&conn, "CS-A"), Some(7));
         assert!(after_completion(&conn).is_empty());
 
-        // (a) を取り消す: 評価は変わらず、求め直した数は 10 のまま、参考の差の行は出ない。差異は 7 → 10 に求め直る
+        // (a) を取り消す: 評価も、終えたときに書いた差異 7 も変わらず、求め直した数は 10 のまま、参考の差の行は出ない
         cancel(&mut conn, ReferenceType::ReceivingRecord, counted);
         assert_eq!(valuation(&conn), frozen);
         assert_eq!(stock_of(&conn, "CS-A"), 10);
         assert!(after_completion(&conn).is_empty());
-        assert_eq!(difference(&conn, "CS-A"), Some(10));
+        assert_eq!(difference(&conn, "CS-A"), Some(7));
 
         // (b) を取り消す: 評価は変わらず、参考の差の行が出て、完了の時点の数は 10
         cancel(&mut conn, ReferenceType::ReceivingRecord, after_count);
