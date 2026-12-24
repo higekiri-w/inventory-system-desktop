@@ -115,7 +115,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 
 廃棄固有の入力:
 - disposal_record: disposal_date
-- disposal_items[]: product_code, disposal_type('disposal'/'damage'/'other'), quantity, cost_price_centi, reason
+- disposal_items[]: product_code, quantity, cost_price_centi
 
 出力データ:
 - 処理結果: 成功/失敗、変動後の在庫数、在庫マイナス警告の有無
@@ -141,7 +141,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
    - operation_logsに記録（operation_type='receiving_create'）
 
 **廃棄・破損記録の処理手順:**
-1. 入力バリデーション（quantity > 0, cost_price_centi >= 0, reason非空）
+1. 入力バリデーション（quantity > 0, cost_price_centi >= 0）
 2. トランザクション内で実行
    - disposal_recordsにINSERT → record_idを取得
    - 各disposal_itemについて:

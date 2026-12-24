@@ -6,7 +6,6 @@ use crate::biz::unit_amount::{
 use crate::biz::BizError;
 use crate::constants::{MAX_COST_PRICE_CENTI, MAX_LINE_QUANTITY};
 use crate::db::disposal_repo;
-use crate::db::disposal_repo::DisposalType;
 use crate::db::inventory_repo::{MovementType, ReferenceType};
 use crate::db::product_repo;
 use crate::db::system_repo;
@@ -30,10 +29,8 @@ pub struct DisposalCreateRequest {
 #[derive(Debug, Clone, serde::Deserialize, specta::Type)]
 pub struct DisposalItemInput {
     pub product_code: String,
-    pub disposal_type: DisposalType,
     pub quantity: i64,
     pub cost_price_centi: i64,
-    pub reason: String,
 }
 
 /// 廃棄・破損記録の結果
@@ -51,12 +48,8 @@ fn compute_disposal_fingerprint(req: &DisposalCreateRequest) -> String {
         .iter()
         .map(|item| {
             format!(
-                "{}|{}|{}|{}|{}",
-                item.product_code,
-                item.quantity,
-                item.cost_price_centi,
-                item.disposal_type.as_str(),
-                item.reason
+                "{}|{}|{}",
+                item.product_code, item.quantity, item.cost_price_centi
             )
         })
         .collect();
@@ -132,12 +125,6 @@ pub fn create_disposal(
                 i + 1
             )));
         }
-        if item.reason.trim().is_empty() {
-            return Err(BizError::ValidationFailed(format!(
-                "明細{}: 理由は必須です",
-                i + 1
-            )));
-        }
         let product =
             product_repo::find_by_product_code(conn, &item.product_code)?.ok_or_else(|| {
                 BizError::NotFound(format!("商品が見つかりません: {}", item.product_code))
@@ -185,10 +172,8 @@ pub fn create_disposal(
             &crate::db::disposal_repo::NewDisposalItem {
                 disposal_record_id: record_id,
                 product_code: item.product_code.clone(),
-                disposal_type: item.disposal_type.as_str().to_string(),
                 quantity: item.quantity,
                 cost_price_centi: item.cost_price_centi,
-                reason: item.reason.clone(),
             },
         )?;
 
@@ -255,13 +240,11 @@ mod tests {
         }
     }
 
-    fn disposal_item(code: &str, qty: i64, cost: i64, reason: &str) -> DisposalItemInput {
+    fn disposal_item(code: &str, qty: i64, cost: i64) -> DisposalItemInput {
         DisposalItemInput {
             product_code: code.to_string(),
-            disposal_type: DisposalType::Disposal,
             quantity: qty,
             cost_price_centi: cost,
-            reason: reason.to_string(),
         }
     }
 
@@ -272,15 +255,13 @@ mod tests {
             disposal_date: "2026-04-07".to_string(),
             items: vec![DisposalItemInput {
                 product_code: "FP-DSP".to_string(),
-                disposal_type: DisposalType::Damage,
                 quantity: 2,
                 cost_price_centi: 100,
-                reason: "破損".to_string(),
             }],
         };
         assert_eq!(
             compute_disposal_fingerprint(&req),
-            "d1c78978cf52125a62b1302360649f40d771265ce4b8ed82926834b92de6a1d1"
+            "9c0ea6c5418a2a3560204bde2eb36a83e48e9da78f0ec2ca4878e0d8801bc352"
         );
     }
 
@@ -290,10 +271,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-001", 10);
 
-        let req = make_disposal_req(
-            "dsp-key-1",
-            vec![disposal_item("DSP-001", 2, 300, "袋破れ")],
-        );
+        let req = make_disposal_req("dsp-key-1", vec![disposal_item("DSP-001", 2, 300)]);
         let result = create_disposal(&mut conn, req).unwrap();
         assert!(result.created);
         assert!(!result.idempotent_replay);
@@ -311,10 +289,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-LOG", 10);
 
-        let req = make_disposal_req(
-            "dsp-log-key",
-            vec![disposal_item("DSP-LOG", 2, 300, "袋破れ")],
-        );
+        let req = make_disposal_req("dsp-log-key", vec![disposal_item("DSP-LOG", 2, 300)]);
         let result = create_disposal(&mut conn, req).unwrap();
 
         let (op_type, detail_str): (String, String) = conn
@@ -341,10 +316,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-002", 15);
 
-        let req = make_disposal_req(
-            "dsp-key-2",
-            vec![disposal_item("DSP-002", 5, 200, "色焼け")],
-        );
+        let req = make_disposal_req("dsp-key-2", vec![disposal_item("DSP-002", 5, 200)]);
         create_disposal(&mut conn, req).unwrap();
 
         let (qty, mt): (i64, String) = conn
@@ -364,7 +336,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-003", 10);
 
-        let req = make_disposal_req("dsp-key-3", vec![disposal_item("DSP-003", 2, 300, "破損")]);
+        let req = make_disposal_req("dsp-key-3", vec![disposal_item("DSP-003", 2, 300)]);
         let r1 = create_disposal(&mut conn, req.clone()).unwrap();
 
         let log_count_before: i64 = conn
@@ -394,16 +366,10 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-004", 10);
 
-        let req1 = make_disposal_req(
-            "dsp-key-4",
-            vec![disposal_item("DSP-004", 2, 300, "袋破れ")],
-        );
+        let req1 = make_disposal_req("dsp-key-4", vec![disposal_item("DSP-004", 2, 300)]);
         create_disposal(&mut conn, req1).unwrap();
 
-        let req2 = make_disposal_req(
-            "dsp-key-4",
-            vec![disposal_item("DSP-004", 5, 300, "袋破れ")],
-        );
+        let req2 = make_disposal_req("dsp-key-4", vec![disposal_item("DSP-004", 5, 300)]);
         let result = create_disposal(&mut conn, req2);
         assert!(matches!(result, Err(BizError::IdempotencyConflict(_))));
     }
@@ -417,8 +383,8 @@ mod tests {
         let req = make_disposal_req(
             "warn-dup-test",
             vec![
-                disposal_item("WARN-DUP", 1, 100, "テスト1"),
-                disposal_item("WARN-DUP", 2, 100, "テスト2"),
+                disposal_item("WARN-DUP", 1, 100),
+                disposal_item("WARN-DUP", 2, 100),
             ],
         );
 
@@ -433,18 +399,7 @@ mod tests {
     fn test_create_disposal_req204_validation_empty_key() {
         // REQ-204: 廃棄・破損記録 — バリデーション: 空白のみの冪等性キー → エラー
         let (_dir, mut conn) = setup_test_db();
-        let req = make_disposal_req("  ", vec![disposal_item("X", 1, 100, "理由")]);
-        let result = create_disposal(&mut conn, req);
-        assert!(matches!(result, Err(BizError::ValidationFailed(_))));
-    }
-
-    #[test]
-    fn test_create_disposal_req204_validation_empty_reason() {
-        // REQ-204: 廃棄・破損記録 — reason 空文字 → エラー
-        let (_dir, mut conn) = setup_test_db();
-        create_test_product(&conn, "DSP-006", 10);
-
-        let req = make_disposal_req("dsp-key-6", vec![disposal_item("DSP-006", 1, 100, "")]);
+        let req = make_disposal_req("  ", vec![disposal_item("X", 1, 100)]);
         let result = create_disposal(&mut conn, req);
         assert!(matches!(result, Err(BizError::ValidationFailed(_))));
     }
@@ -455,7 +410,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-008", 10);
 
-        let req = make_disposal_req("dsp-key-8", vec![disposal_item("DSP-008", 0, 100, "理由")]);
+        let req = make_disposal_req("dsp-key-8", vec![disposal_item("DSP-008", 0, 100)]);
         let result = create_disposal(&mut conn, req);
         assert!(matches!(result, Err(BizError::ValidationFailed(_))));
     }
@@ -466,7 +421,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "DSP-009", 10);
 
-        let req = make_disposal_req("dsp-key-9", vec![disposal_item("DSP-009", 1, -1, "理由")]);
+        let req = make_disposal_req("dsp-key-9", vec![disposal_item("DSP-009", 1, -1)]);
         let result = create_disposal(&mut conn, req);
         assert!(matches!(result, Err(BizError::ValidationFailed(_))));
     }
@@ -491,7 +446,7 @@ mod tests {
             &mut conn,
             make_disposal_req(
                 "lim-d-ok",
-                vec![disposal_item("LIM-D", 9_999_999, 99_999_999, "合成")],
+                vec![disposal_item("LIM-D", 9_999_999, 99_999_999)],
             ),
         )
         .unwrap();
@@ -507,8 +462,8 @@ mod tests {
                 make_disposal_req(
                     key,
                     vec![
-                        disposal_item("LIM-D", 1, 300, "合成"),
-                        disposal_item("LIM-D", quantity, cost, "合成"),
+                        disposal_item("LIM-D", 1, 300),
+                        disposal_item("LIM-D", quantity, cost),
                     ],
                 ),
             );
@@ -529,8 +484,8 @@ mod tests {
             make_disposal_req(
                 "stk-over",
                 vec![
-                    disposal_item("STK-OTHER", 5, 300, "合成"),
-                    disposal_item("STK-FULL", 1, 300, "合成"),
+                    disposal_item("STK-OTHER", 5, 300),
+                    disposal_item("STK-FULL", 1, 300),
                 ],
             ),
         );
@@ -545,7 +500,7 @@ mod tests {
 
         create_disposal(
             &mut conn,
-            make_disposal_req("stk-edge", vec![disposal_item("STK-NEAR", 1, 300, "合成")]),
+            make_disposal_req("stk-edge", vec![disposal_item("STK-NEAR", 1, 300)]),
         )
         .unwrap();
         assert_eq!(stock_of(&conn, "STK-NEAR"), -999_999_999);
@@ -563,7 +518,7 @@ mod tests {
     fn disposal_items_from(lines: &[(String, i64, i64)]) -> Vec<DisposalItemInput> {
         lines
             .iter()
-            .map(|(code, quantity, cost)| disposal_item(code, *quantity, *cost, "合成"))
+            .map(|(code, quantity, cost)| disposal_item(code, *quantity, *cost))
             .collect()
     }
 
@@ -639,9 +594,9 @@ mod tests {
             make_disposal_req(
                 "warn-len",
                 vec![
-                    disposal_item("W-M", 130, 300, "合成"),
-                    disposal_item("W-CM", 130, 300, "合成"),
-                    disposal_item("W-PCS", 3, 300, "合成"),
+                    disposal_item("W-M", 130, 300),
+                    disposal_item("W-CM", 130, 300),
+                    disposal_item("W-PCS", 3, 300),
                 ],
             ),
         )
@@ -662,7 +617,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "W3-DSP", 3);
         let before = write_surface(&conn, &DISPOSAL_TABLES);
-        let mut req = make_disposal_req("w3-dsp", vec![disposal_item("W3-DSP", 1, 100, "破損")]);
+        let mut req = make_disposal_req("w3-dsp", vec![disposal_item("W3-DSP", 1, 100)]);
         req.disposal_date = "2026-4-7".to_string();
         let result = create_disposal(&mut conn, req);
         assert_rejected_without_writes(

@@ -659,8 +659,8 @@ mod tests {
     fn dispose(conn: &mut DbConnection, code: &str, date: &str) {
         let request = serde_json::from_value(serde_json::json!({
             "idempotency_key": format!("dispose-{date}"), "disposal_date": date,
-            "items": [{ "product_code": code, "disposal_type": "disposal", "quantity": 1,
-                "cost_price_centi": 10_000, "reason": "合成" }],
+            "items": [{ "product_code": code, "quantity": 1,
+                "cost_price_centi": 10_000 }],
         }))
         .unwrap();
         crate::biz::inventory_service::create_disposal(conn, request).unwrap();
@@ -741,7 +741,6 @@ mod tests {
             &mut conn,
             ReferenceType::ReceivingRecord,
             first.record_id,
-            "合成の訂正",
         )
         .unwrap();
         assert_eq!(stock(&conn, "A"), (4, None));

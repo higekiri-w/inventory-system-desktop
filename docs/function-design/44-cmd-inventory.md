@@ -275,10 +275,8 @@ struct DisposalCreateRequest {
 }
 struct DisposalItemInput {
     product_code: String,
-    disposal_type: DisposalType,  // "disposal" | "damage" | "other"
     quantity: i64,
     cost_price_centi: i64,
-    reason: String,
 }
 ```
 
@@ -293,8 +291,6 @@ struct DisposalCreateResult {
 ```
 
 **処理ステップ**: create_receiving と同パターン
-
-**enum 契約化（D-061 / D-064）**: 本節の `disposal_type` は generated enum で検査する。値・wire 表現・分岐意味論は不変。**§23.7 廃棄の `reason`（`DisposalItemInput.reason` 等）は CHECK 制約なしの自由記述 field であり D-061 の対象外** — 値集合が存在しないため enum 化してはならない。
 
 ---
 
@@ -403,7 +399,6 @@ struct ReceivingRecordDetail {
     note: Option<String>,
     status: String,                // "active" | "canceled"（canceled_at の有無。§23.7b）
     canceled_at: Option<String>,
-    cancel_reason: Option<String>,
     created_at: String,
     items: Vec<ReceivingRecordDetailItem>,
     total_cost: i64,
@@ -442,7 +437,6 @@ struct DisposalRecordDetail {
     disposal_date: String,
     status: String,                // "active" | "canceled"（canceled_at の有無。§23.7b）
     canceled_at: Option<String>,
-    cancel_reason: Option<String>,
     created_at: String,
     total_loss_cost: i64,
     items: Vec<DisposalRecordDetailItem>,
@@ -455,10 +449,8 @@ struct DisposalRecordDetailItem {
     product_name: String,
     department_name: String,
     stock_unit: ProductStockUnit,
-    disposal_type: DisposalType,
     quantity: i64,
     cost_price_centi: i64,
-    reason: String,
     line_loss_cost_centi: String, // 1/100 円の整数の十進の文字列
 }
 ```
@@ -538,7 +530,7 @@ BIZ は [31](31-biz-inventory-service.md) §12.6c、画面は [65](65-inventory-
 
 #### cancel_inventory_record
 
-**関数要求**: 入庫・廃棄・振替の記録を、理由を付けて取り消す
+**関数要求**: 入庫・廃棄・振替の記録を取り消す
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -548,7 +540,6 @@ fn cancel_inventory_record(
     state: State<AppState>,
     record_type: ReferenceType,     // "receiving_record" | "disposal_record" | "transfer_record"（"stocktake" は validation。下の「受け方」）
     record_id: i64,
-    reason: String,
 ) -> Result<RecordCancelResult, CmdError>
 ```
 
@@ -556,11 +547,11 @@ fn cancel_inventory_record(
 
 **実行の thread**: `#[tauri::command(async)]` で定義し、取消の transaction（DB の Mutex の待ちと、複数の商品の求め直し）を main thread で動かさない。画面は応答を待つ間 `inventory-record-cancel` の close の止めを持ち、main thread で動く間は native の window の close に確認の窓を出せないため（[UI_TECH_STACK](../UI_TECH_STACK.md) UI-USW-D5 の 8）。形は [43](43-cmd-settings-log.md) §43.8.2 の「実行の thread」と同じで、関数は sync のまま `(async)` を付ける。test は `crate::cmd::assert_commands_run_off_main_thread` で固定する。
 
-**処理ステップ**: create_disposal と同パターン（`state.db.lock()` → `biz::inventory_service::cancel_inventory_record(&mut conn, record_type, record_id, &reason)`。`ValidationFailed` → `validation`、`NotFound` → `not_found`。§23.3）
+**処理ステップ**: create_disposal と同パターン（`state.db.lock()` → `biz::inventory_service::cancel_inventory_record(&mut conn, record_type, record_id)`。`ValidationFailed` → `validation`、`NotFound` → `not_found`。§23.3）
 
 **`record_type` の受け方**: `ReferenceType`（`src-tauri/src/db/inventory_repo.rs`）は command の入力にするので `serde::Deserialize`（`rename_all = "snake_case"`）も持つ。error の境: 定義のある 4 つの値のうち取り消せない `stocktake` は BIZ に届いて `validation`（31 §12.6c の手順 1）。定義に無い文字列は Tauri の引数の変換で拒まれて BIZ に届かず、`CmdError` の kind を持たない invoke の error になる（生成した TS の型は 4 つの値の union なので、画面からは送らない）。
 
-**詳細の DTO**: `get_receiving_record`・`get_disposal_record`・`get_transfer_record` の結果は `canceled_at: Option<String>`・`cancel_reason: Option<String>` を持ち、`status` は `canceled_at` の有無で `"active"`・`"canceled"`。`list_receivings`・`list_disposals` の行も `canceled_at: Option<String>` を持つ。`list_inventory_records` の 3 つの種類の `status` は `canceled_at` から決める（65 §65.4.1）。
+**詳細の DTO**: `get_receiving_record`・`get_disposal_record`・`get_transfer_record` の結果は `canceled_at: Option<String>` を持ち、`status` は `canceled_at` の有無で `"active"`・`"canceled"`。`list_receivings`・`list_disposals` の行も `canceled_at: Option<String>` を持つ。`list_inventory_records` の 3 つの種類の `status` は `canceled_at` から決める（65 §65.4.1）。
 
 **登録（§23.13）**: `lib.rs` の `collect_commands!` と `generate_handler!` に足し、`cargo run --bin generate_bindings` で `src/lib/bindings.ts` を作り直す（`cancelInventoryRecord`・`RecordCancelResult` と上の DTO の field が出る）。
 

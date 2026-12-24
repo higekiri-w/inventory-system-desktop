@@ -1585,6 +1585,7 @@ Use concise ADR-style entries.
 - Compatibility: migration（5 つの header に 2 列、`sale_records` に 1 列と index。値を変えず、表を作り直さない）。新しい command 1 つと詳細の DTO の 2 field。TRACE-D4・D5・D6、§65.6.1・§65.6.2・§65.7.2、ADR の横断の表の入出庫の行・D7・Consequences の H5、65 TRACE-D14、79 §79.6・§79.8、[DB_DESIGN](DB_DESIGN.md) の D-6 と [tracking](db-design/tracking-system-tables.md) の `business_date`・`is_voided` の項を本項目に合わせた。D-143 (5) は本項目が一部を置き換える。
 - owner の決定（repo 外の回答台帳 TD-848、2026-11-20。要旨）: Q1 振替も同じ取消に入れる。Q2 打ち間違いは取り消してから作成の画面で入れ直す（作成の画面を取り消した内容で埋める案・訂正の command は採らない）。Q3 Risk は R3。Q4 在庫変動の履歴に取り消した記録の行を出さない。
 - Revisit: 在庫変動の履歴に取り消した記録の行を見せる要望が出たとき（Q4 の (b)。`list_movements` の結果に field 1 つと 66 の表示で、DB を変えずに足せる）。明細の多い記録の入れ直し・明細ごとの取消の手間が運用で負担と分かったとき（Q2 の (b)。作成の画面を取り消した内容で埋めて開く。DB と command を変えずに足せる）。
+- Superseded in part by: D-206（2026-12-24）。(2) の `cancel_reason` と、(5) の引数 `reason`。
 
 ## D-164: hosted の Windows で release の build を起動してホームの見出しを確かめる L3 smoke を、smoke 自身を変える PR でだけ走らせる（2026-11-23）
 
@@ -2058,3 +2059,16 @@ Use concise ADR-style entries.
 - Guarantee range: 答えを信じる。残る限界は [棚卸しの ADR](adr/2026-10-16-stocktake-count-placement.md) の Consequences に挙げる。
 - Compatibility: 評価額の式と、D-203 の終え方・戻し方は変えない。入庫の再送の照合値から伝票の日付が外れ、2 つの答えが入る。DB は起点の版 27 で作り直し、版 26 までの DB と控えは開けない（D-201）。
 - Revisit: 廃棄・振替でも、数えた日と同じ日の数え直しが困ると分かったとき。翌月に請求する問屋の伝票の日付が発注日でないと分かったとき（画面の問いの文を替える。TD-963）。
+
+## D-206: 廃棄の種別と理由・取り消しの理由を持たず、月の紙の仕入れは在庫の動きの日で決める（2026-12-24）
+
+- Status: accepted（理由を無くすのは owner の決定、repo 外の回答台帳 TD-1777。Plan Packet `docs/plans/2026-12-23-be-reasons-month-sheet.md`）
+- Decision:
+  1. `disposal_items` の `disposal_type`・`reason` と、3 つのヘッダの `cancel_reason` を、列ごと無くす。取り消したかどうかは `canceled_at` だけで決まる。
+  2. 月の紙の仕入れは、記録の日付でなく、在庫の動きの日で月を決める。廃棄は記録の日付で決める。
+  3. 金額は、記録した時の原価で出す。
+- Why: 新しい画面は、廃棄では商品と数だけを打ち、取り消しは押すだけで、どちらも理由を聞かない。列を残すと、いつも同じ値を渡すだけになる。仕入れを分けて在庫に入れると、1 つの入庫記録に違う日の商品が混ざり、記録の日付では 12 月に入れた分が 1 月の紙に載る。今の原価で出すと、値上げの後に刷り直した紙が前と変わる。
+- Alternatives: 理由を任意の項目として残す（打つ画面が無い）; 仕入れを記録の日付で決める（上のとおり月がずれる）。
+- Guarantee range: 要ると分かって列を足しても、それまでの分の理由は分からない。
+- Compatibility: D-163 の (2) の `cancel_reason` と (5) の引数を置き換える。廃棄の再送の照合値から種別と理由が外れる。DB は起点の版 30 で作り直し、版 29 までの DB と控えは開けない（D-201）。
+- Revisit: 廃棄か取り消しの理由を、後から見たいと分かったとき。

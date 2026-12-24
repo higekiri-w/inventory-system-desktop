@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜28）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜29）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -671,7 +671,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27, 28] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -706,17 +706,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "39592574153dd61dd863b04509a473d27950c061243d5a417d3b7fd0b672cfff"
+            "f40248bce73993d994b08d75e342cfb93d5cd2faf22cda169d5514880980a37e"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜28）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜29）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 28);
+        assert!(versions[0] > 29);
     }
 
     #[test]
@@ -871,7 +871,6 @@ mod tests {
                 "request_fingerprint TEXT NOT NULL",
                 "created_at TEXT NOT NULL",
                 "canceled_at TEXT",
-                "cancel_reason TEXT",
                 "wholesaler_id INTEGER",
             ]
         );
@@ -952,10 +951,20 @@ mod tests {
                 "created_at TEXT NOT NULL",
             ]
         );
+        assert_eq!(
+            columns("disposal_items"),
+            [
+                "id INTEGER",
+                "disposal_record_id INTEGER NOT NULL",
+                "product_code TEXT NOT NULL",
+                "quantity INTEGER NOT NULL",
+                "cost_price_centi INTEGER NOT NULL",
+            ]
+        );
         for table in ["disposal_records", "transfer_records"] {
             assert_eq!(
                 columns(table)[columns(table).len() - 2..],
-                ["canceled_at TEXT", "cancel_reason TEXT"],
+                ["created_at TEXT NOT NULL", "canceled_at TEXT"],
                 "{table}"
             );
         }
@@ -1359,8 +1368,7 @@ mod tests {
 
     #[test]
     fn test_check_constraints_req208_record_headers() {
-        // REQ-208 / REQ-903 / MNT-03-D24: 記録の 3 表の鍵・指紋と、取消の 2 列。取消は日時と理由の両方が要る
-        // （全角空白と tab だけの理由は DB を通り、BIZ が拒む）
+        // REQ-208 / REQ-903 / MNT-03-D24: 記録の 3 表の鍵・指紋
         let (_dir, conn) = setup_test_db();
         for (table, date) in [
             ("receiving_records", "receiving_date"),
@@ -1381,19 +1389,6 @@ mod tests {
             assert_refused(insert(Some(""), "fp"), "CHECK", table);
             assert_refused(insert(Some("key-2"), ""), "CHECK", table);
             assert_refused(insert(Some("key"), "fp-2"), "UNIQUE", table);
-
-            let cancel = |canceled_at: Option<&str>, reason: Option<&str>| {
-                conn.execute(
-                    &format!("UPDATE {table} SET canceled_at = ?1, cancel_reason = ?2"),
-                    params![canceled_at, reason],
-                )
-            };
-            let at = Some("2026-11-21T10:00:00");
-            for (canceled_at, reason) in [(at, None), (None, Some("打ち間違い")), (at, Some("  "))]
-            {
-                assert_refused(cancel(canceled_at, reason), "CHECK", table);
-            }
-            assert_eq!(cancel(at, Some("打ち間違い")).unwrap(), 1);
         }
     }
 

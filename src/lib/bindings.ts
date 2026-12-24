@@ -176,11 +176,11 @@ export const commands = {
 	 */
 	listStockHistory: (query: StockHistoryQuery) => typedError<PaginatedResult<StockHistoryRow>, CmdError>(__TAURI_INVOKE("list_stock_history", { query })),
 	/**
-	 *  入庫・廃棄・振替の記録を、理由を付けて取り消す
+	 *  入庫・廃棄・振替の記録を取り消す
 	 *
 	 *  44-cmd-inventory.md §23.7b cancel_inventory_record
 	 */
-	cancelInventoryRecord: (recordType: ReferenceType, recordId: number, reason: string) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId, reason })),
+	cancelInventoryRecord: (recordType: ReferenceType, recordId: number) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId })),
 	/**
 	 *  進行中の棚卸しを取得する
 	 *
@@ -537,10 +537,8 @@ export type DisposalCreateResult = {
 
 export type DisposalItemInput = {
 	product_code: string,
-	disposal_type: DisposalType,
 	quantity: number,
 	cost_price_centi: number,
-	reason: string,
 };
 
 // 廃棄・破損詳細
@@ -550,8 +548,6 @@ export type DisposalRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	items: DisposalRecordDetailItem[],
 	// ロス原価合計（円。行のロス原価の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -566,10 +562,8 @@ export type DisposalRecordDetailItem = {
 	product_name: string,
 	department_name: string,
 	stock_unit: ProductStockUnit,
-	disposal_type: DisposalType,
 	quantity: number,
 	cost_price_centi: number,
-	reason: string,
 	// 行のロス原価（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
 	line_loss_cost_centi: string,
 };
@@ -582,8 +576,6 @@ export type DisposalRecordSummary = {
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
 	canceled_at: string | null,
 };
-
-export type DisposalType = "disposal" | "damage" | "other";
 
 export type DraftCommit = {
 	draft_id: string,
@@ -1178,8 +1170,6 @@ export type ReceivingRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	items: ReceivingRecordDetailItem[],
 	// 原価合計（円。行の金額の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -1580,8 +1570,6 @@ export type TransferRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	// 減らす明細を先、同じ向きの中は明細の id の順
 	items: TransferRecordDetailItem[],

@@ -194,10 +194,8 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 
 **DisposalItemInput構造体**:
 - product_code: String
-- disposal_type: DisposalType（"disposal" / "damage" / "other"）
 - quantity: i64（正の整数のみ）
 - cost_price_centi: i64
-- reason: String
 
 **DisposalCreateResult構造体**:
 - record_id: i64
@@ -208,17 +206,15 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 **処理ステップ**:
 0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.disposal_date)`
 1. **冪等性チェック**（同パターン）
-2. **バリデーション**: items空、各item の quantity/cost_price_centi/reason/product_code検証（disposal_type 値域は enum 型で検査済み）
+2. **バリデーション**: items空、各item の quantity/cost_price_centi/product_code検証
 3. **request_fingerprint計算**
    - ヘッダ行: "{disposal_date}"
-   - item行: "{product_code}|{quantity}|{cost_price_centi}|{disposal_type}|{reason}"
+   - item行: "{product_code}|{quantity}|{cost_price_centi}"
 4. **TX開始**
 5. insert_disposal_record → record_id
 6. 各item: insert_disposal_item + apply_stock_change(disposal_date, None, -quantity, Disposal, DisposalRecord, record_id)
 7. **操作ログ**(operation_type="disposal_create")（`detail_json` は `record_type: "disposal_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
-
-**enum 契約化（D-061 / D-064）**: `disposal_type` は generated enum 型で検査し、文字列比較 validation は退役した。正常値と DB CHECK 防御は不変。
 
 ---
 
@@ -288,27 +284,27 @@ fn get_transfer_record(conn: &DbConnection, record_id: i64) -> Result<TransferRe
 4. detail.movements の各行に対して `reference_type/reference_id` から `MovementSourceLink` を補完する
 
 **設計判断 — read-only の責務分離**:
-詳細取得は過去記録の確認用途であり、取消/訂正、CSV出力、印刷は別 slice に分ける。CMD 層は read command を thin wrapper とし、表示用集計（原価合計）は IO/BIZ の DTO に入れて UI で再計算しない。取消（§12.6c）の後の詳細は、`status` を `canceled_at` の有無で `active`・`canceled` にし、取消の日時と理由（`canceled_at`・`cancel_reason`）を返す（入庫・廃棄・振替の 3 つ。D-163）。
+詳細取得は過去記録の確認用途であり、取消/訂正、CSV出力、印刷は別 slice に分ける。CMD 層は read command を thin wrapper とし、表示用集計（原価合計）は IO/BIZ の DTO に入れて UI で再計算しない。取消（§12.6c）の後の詳細は、`status` を `canceled_at` の有無で `active`・`canceled` にし、取消の日時（`canceled_at`）を返す（入庫・廃棄・振替の 3 つ。D-163）。
 
 ---
 
 ### 12.6c cancel_inventory_record（入出庫の記録の取消。D-163）
 
-**関数要求**: 打ち間違えて保存した入庫・廃棄・振替の記録を取り消す。記録を消さず、header に取消の日時と理由を書き、その記録の movement を無効にし、触れた商品を求め直す（ADR SPEC-STK-CNT-D7。逆向きの movement は作らない。[65](65-inventory-record-traceability.md) §65.7.2・TRACE-D4・D6）。
+**関数要求**: 打ち間違えて保存した入庫・廃棄・振替の記録を取り消す。記録を消さず、header に取消の日時を書き、その記録の movement を無効にし、触れた商品を求め直す（ADR SPEC-STK-CNT-D7。逆向きの movement は作らない。[65](65-inventory-record-traceability.md) §65.7.2・TRACE-D4・D6）。
 
 **シグネチャ**:
 ```
-fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64, reason: &str) -> Result<RecordCancelResult, BizError>
+fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64) -> Result<RecordCancelResult, BizError>
 // RecordCancelResult { stock_warnings: Vec<String> }（create と同じ負の在庫の文。商品コードの順・重複なし）
 ```
 
 **処理ステップ**（全て 1 つの TX）:
-1. `record_type` が `ReceivingRecord`・`DisposalRecord`・`TransferRecord` 以外なら `ValidationFailed`（「この種類の記録は取り消せません」）。`reason` の前後の空白（Rust の `str::trim`。全角空白・tab を含む）を除いて空なら `ValidationFailed`（「取り消す理由を入れてください」）。TX を開く前に検査する（DB の CHECK の `trim` は半角空白だけを除くので、全角空白・tab だけの理由はここで止める）
+1. `record_type` が `ReceivingRecord`・`DisposalRecord`・`TransferRecord` 以外なら `ValidationFailed`（「この種類の記録は取り消せません」）。TX を開く前に検査する
 2. TX 開始。header を読み、無ければ `NotFound`。`canceled_at` があれば `ValidationFailed`（「この記録は {canceled_at} に取り消し済みです」）
-3. header に `canceled_at`（今の日時、`created_at` と同じ形）と `cancel_reason`（前後の空白を除いた値）を `UPDATE … WHERE id = ? AND canceled_at IS NULL` で書き（`inventory_common::mark_record_canceled`。[21](21-io-inventory-repo.md) §10.5b）、変わった行が 1 でなければ `ValidationFailed`（手順 2 と同じ文。同じ TX の中なので通常は届かない）
+3. header に `canceled_at`（今の日時、`created_at` と同じ形）を `UPDATE … WHERE id = ? AND canceled_at IS NULL` で書き（`inventory_common::mark_record_canceled`。[21](21-io-inventory-repo.md) §10.5b）、変わった行が 1 でなければ `ValidationFailed`（手順 2 と同じ文。同じ TX の中なので通常は届かない）
 4. `inventory_repo::void_movements_by_reference(tx, record_type, record_id)`で無効にし、返った商品コードを重複なく商品コードの順に `recompute_stock` で求め直す。求め直した在庫か範囲の端が上限を外れれば（`check_stock_range`）その error を返して TX 全体を戻す（header・movement・商品の写し・操作ログは取消の前のまま）。振替は明細ごとの movement（§12.6b の手順 8。減らす商品と増やす商品の全部）が返り、その全部の商品を求め直す
 5. 求め直した在庫が負の商品を `negative_stock_warning_message` で `stock_warnings` に入れる
-6. 操作ログ `inventory_record_cancel`（detail: `record_type`・`record_id`・無効にした movement の数 `voided_movement_count`。理由は header が持つので写さない）を同じ TX で書く（74 の関連記録の link は `record_type`・`record_id` で当たる）
+6. 操作ログ `inventory_record_cancel`（detail: `record_type`・`record_id`・無効にした movement の数 `voided_movement_count`）を同じ TX で書く（74 の関連記録の link は `record_type`・`record_id` で当たる）
 7. COMMIT
 
 **設計判断**:
@@ -348,7 +344,7 @@ D-191 の下書きからの確定では §12.3 の新しい要求と版を先に
 | 関数 | ヘッダ（含める） | ヘッダ（除外） | item（含める） | item（除外） |
 |------|----------------|---------------|---------------|-------------|
 | create_receiving | supplier_id, receiving_date, wholesaler_id, year_answer | note | product_code, quantity, cost_price_centi。答えごとに count_id, included | — |
-| create_disposal | disposal_date | — | product_code, disposal_type, quantity, cost_price_centi, reason | — |
+| create_disposal | disposal_date | — | product_code, quantity, cost_price_centi | — |
 
 **正規化手順**:
 1. ヘッダ固有値を先頭行に生成

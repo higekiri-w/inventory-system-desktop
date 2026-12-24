@@ -30,7 +30,7 @@
 | REQ-201 | 仕入入庫を在庫変動と業務記録として保存できる | `spec/requirements.md`; `function-design/31-biz-inventory-service.md` | current | — |
 | REQ-202 | 返品・交換と在庫への反映有無を記録できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L5。同じ返品を二度記録せず、金額だけの返金と区別する。 |
 | REQ-203 | 自動で品を特定できない販売出庫を補って記録できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L5。元の行に品を結ぶ。レジ外の分は実例を確認する。 |
-| REQ-204 | 廃棄・破損等の出庫を理由付きで記録できる | `spec/requirements.md`; `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | current | — |
+| REQ-204 | 廃棄・破損等の出庫を記録できる | `spec/requirements.md`; `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | current | — |
 | REQ-205 | 棚卸しを中断・再開し、実数との差異を在庫へ反映できる | `spec/requirements.md`; `function-design/35-biz-stocktake-service.md`; `adr/2026-12-18-square-register.md` | current | D-194 では先後が確かな分は自動で処理し、基準日の評価が変わる保留を見逃さない。 |
 | REQ-301 | 商品別の現在庫と判断に必要な情報を照会できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
 | REQ-302 | 在庫切れ・在庫少の商品を一覧できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
@@ -50,7 +50,7 @@
 | SP-201 | 複数商品の仕入入庫を数量・原価・任意の取引先とともに記録する | `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | current | — |
 | SP-202 | 返品・交換の増減方向と POS 側処理有無を記録し、二重反映を避けて証跡を追跡可能にする | `adr/2026-12-18-square-register.md` | deferred | L5。 |
 | SP-203 | 自動取込で品を特定できない販売を理由・数量とともに記録し、在庫を減算する | `adr/2026-12-18-square-register.md` | deferred | L5。レジ外の分は実例を確認する。 |
-| SP-204 | 廃棄・破損等を商品・数量・業務日・種別・理由とともに記録し、在庫とロス記録へ反映する | `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | partial | 集計と追加証跡は後続 |
+| SP-204 | 廃棄・破損等を商品・数量・業務日とともに記録し、在庫とロス記録へ反映する | `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | partial | 集計と追加証跡は後続 |
 | SP-205 | 棚卸しの開始、中断再開、絞込み、実数入力、差異確認、確定を安全に扱う | `function-design/35-biz-stocktake-service.md`; `adr/2026-12-18-square-register.md` | current | D-194 では先後が確かな分は自動で処理し、基準日の評価が変わる保留を見逃さない。 |
 | SP-301 | 商品の在庫、価格、直近の入出庫情報を検索結果から確認する | `function-design/44-cmd-inventory.md` | current | — |
 | SP-302 | 在庫ゼロまたは設定閾値以下の商品を、廃番状態を考慮して示す | `function-design/44-cmd-inventory.md` | partial | 最終入庫日は行の詳細で示し、一覧には並べない。 |
