@@ -466,6 +466,33 @@ struct DisposalRecordDetailItem {
 
 ---
 
+#### get_month_stock_sheet
+
+**関数要求**: 月の仕入れと廃棄の紙に要る行と合計を返す（[31](31-biz-inventory-service.md) §12.6d、D-206）
+
+**シグネチャ（Tauriコマンド）**:
+```
+#[tauri::command]
+fn get_month_stock_sheet(
+    state: State<AppState>,
+    month: String,                 // YYYY-MM
+) -> Result<MonthStockSheet, CmdError>
+```
+
+**出力型**: BIZ層の `MonthStockSheet`。行は IO層の `MonthStockLine`（[21](21-io-inventory-repo.md) §10.5c）
+```
+struct MonthStockSheet {
+    receivings: Vec<MonthStockLine>,
+    receiving_total: i64,          // 円、税抜
+    disposals: Vec<MonthStockLine>,
+    disposal_total: i64,           // 円、税抜
+}
+```
+
+**処理ステップ**: get_disposal_record と同パターン。月の形の誤りは `validation`
+
+---
+
 ### 23.7a CMD-13: 振替（詰め替え・切り分け）コマンド群（D-143）
 
 BIZ は [31](31-biz-inventory-service.md) §12.6b、IO は [21](21-io-inventory-repo.md) §10.5a、画面は 79。一覧の command は作らない: 作成の画面の「最近の振替」と入出庫履歴は `list_inventory_records`（§23.7）に `record_type: "transfer_record"` を渡して読む（§23.7 の `list_inventory_records` の受ける種別に `transfer_record` がある）。
@@ -1139,6 +1166,7 @@ D-191 では §23.4 と [40](40-cmd-product.md) の追加分を collect_commands
     cmd::disposal_cmd::list_inventory_records,
     cmd::receiving_cmd::get_receiving_record,
     cmd::disposal_cmd::get_disposal_record,
+    cmd::disposal_cmd::get_month_stock_sheet,
     // CMD-06: 在庫照会
     cmd::inventory_cmd::get_stock_detail,
     cmd::inventory_cmd::list_low_stock,

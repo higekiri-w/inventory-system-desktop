@@ -43,6 +43,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 |-----------|------|-----------|------|
 | create_disposal | DisposalCreateRequest（disposal_date, items[]） | BIZ-02 廃棄記録 | Result（record_id） |
 | list_disposals | ListQuery | BIZ-02 廃棄・破損一覧 | DisposalList |
+| get_month_stock_sheet | month（YYYY-MM） | BIZ-02 月の仕入れと廃棄の紙（[31](../function-design/31-biz-inventory-service.md) §12.6d、D-206） | MonthStockSheet（receivings[], receiving_total, disposals[], disposal_total） |
 
 ### CMD-06: 在庫照会コマンド群
 

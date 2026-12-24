@@ -373,6 +373,28 @@ fn void_movements_by_reference(conn: &DbConnection, reference_type: ReferenceTyp
 
 **処理**: 指定の記録の有効な movement を 1 文の UPDATE で `is_voided = 1` にし、触れた行の商品コードを返す（重複は除かない）。movement の種類は条件に入れない。取消（[31](31-biz-inventory-service.md) §12.6c）が、返ったコードの商品を求め直す。
 
+### 10.5c month_sheet_repo — 月の仕入れと廃棄（D-206）
+
+**関数要求**: 月（`YYYY-MM`）に在庫に入れた入庫の明細と、捨てた廃棄の明細を返す。取り消した記録は除く。月の決まりは [31](31-biz-inventory-service.md) §12.6d。
+
+**シグネチャ**:
+```
+fn list_month_receiving_lines(conn: &DbConnection, month: &str) -> Result<Vec<MonthStockLine>, DbError>
+fn list_month_disposal_lines(conn: &DbConnection, month: &str) -> Result<Vec<MonthStockLine>, DbError>
+```
+
+**MonthStockLine構造体**:
+- business_date: String（在庫に入れた日か、捨てた日）
+- partner_name: Option<String>（問屋、無ければメーカー。廃棄はいつも None）
+- product_name: String
+- stock_unit: ProductStockUnit
+- quantity: i64
+- cost_price_centi: i64（記録した時の原価）
+- line_cost_centi: String（IO は空の文字列で返し、BIZ が埋める）
+
+- 入庫の日は、入庫記録と商品コードで `inventory_movements` から 1 つ引く。同じ商品の明細が 2 つある記録には在庫の動きも 2 つあるので、直に結ぶと行が増える。
+- 並びは、日付、明細の ID の順。
+
 ### 10.6a inventory_repo — 在庫数直接更新
 
 #### update_stock_quantity

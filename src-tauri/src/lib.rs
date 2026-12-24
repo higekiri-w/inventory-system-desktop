@@ -339,6 +339,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::disposal_cmd::list_disposals,
         cmd::disposal_cmd::list_inventory_records,
         cmd::disposal_cmd::get_disposal_record,
+        cmd::disposal_cmd::get_month_stock_sheet,
         // CMD-13: 振替（詰め替え・切り分け）
         cmd::transfer_cmd::create_transfer,
         cmd::transfer_cmd::get_transfer_record,
@@ -1796,6 +1797,7 @@ pub fn run() {
             cmd::disposal_cmd::list_disposals,
             cmd::disposal_cmd::list_inventory_records,
             cmd::disposal_cmd::get_disposal_record,
+            cmd::disposal_cmd::get_month_stock_sheet,
             // CMD-13: 振替（詰め替え・切り分け）
             cmd::transfer_cmd::create_transfer,
             cmd::transfer_cmd::get_transfer_record,

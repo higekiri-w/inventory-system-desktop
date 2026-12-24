@@ -316,6 +316,30 @@ fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, 
 
 ---
 
+### 12.6d get_month_stock_sheet（月の仕入れと廃棄の紙。D-206）
+
+**関数要求**: 月の仕入れと廃棄の紙に要る行と、それぞれの合計（円、税抜）を 1 回で返す。取り消した記録は載せない。
+
+**シグネチャ**:
+```
+fn get_month_stock_sheet(conn: &DbConnection, month: &str) -> Result<MonthStockSheet, BizError>
+// MonthStockSheet { receivings: Vec<MonthStockLine>, receiving_total: i64, disposals: Vec<MonthStockLine>, disposal_total: i64 }
+```
+
+**処理ステップ**:
+1. `month` に `-01` を付けて `validate_business_date` に通す。外れたら `ValidationFailed`
+2. [21](21-io-inventory-repo.md) §10.5c の 2 つの関数で行を読む
+3. 行の金額と合計を SPEC-UNIT-D6 で求める（`cost_line_centi`・`cost_total_yen`・`check_safe_integer`）
+
+**月の決まり**:
+- 仕入れは、在庫の動きの日で決める。1 つの入庫記録の中に、違う日に在庫へ入れた商品が混ざりうる。
+- 廃棄は、記録の日付と動きの日がいつも同じなので、記録の日付で決める。
+- 原価は記録した時のもの、相手と商品の名前は今のものを使う。後で原価を変えても、前の月の金額は変わらない。
+- 商品を登録したときの初めの在庫は、入庫記録が無いので載らない。
+- 記録の無い月は、空の一覧と合計 0 を返す。
+
+---
+
 ### 12.7 エラーハンドリング（BizError 追加）
 
 ```

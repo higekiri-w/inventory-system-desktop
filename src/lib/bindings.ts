@@ -140,6 +140,12 @@ export const commands = {
 	 */
 	getDisposalRecord: (recordId: number) => typedError<DisposalRecordDetail, CmdError>(__TAURI_INVOKE("get_disposal_record", { recordId })),
 	/**
+	 *  月（YYYY-MM）の仕入れと廃棄の紙を返す
+	 *
+	 *  44-cmd-inventory.md §23.7 get_month_stock_sheet
+	 */
+	getMonthStockSheet: (month: string) => typedError<MonthStockSheet, CmdError>(__TAURI_INVOKE("get_month_stock_sheet", { month })),
+	/**
 	 *  振替の記録を作成する
 	 *
 	 *  44-cmd-inventory.md §23.7a create_transfer
@@ -772,6 +778,31 @@ export type LogQuery = {
 	operation_type: string | null,
 	start_date: string | null,
 	end_date: string | null,
+};
+
+// 月の紙の 1 行（入庫か廃棄の明細 1 つ）
+export type MonthStockLine = {
+	// 在庫に入れた日か、捨てた日
+	business_date: string,
+	// 仕入れ先（問屋、無ければメーカー）。廃棄と、相手の無い入庫は None
+	partner_name: string | null,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	quantity: number,
+	// 記録した時の原価
+	cost_price_centi: number,
+	// 行の金額（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
+	line_cost_centi: string,
+};
+
+// 月の仕入れと廃棄の紙
+export type MonthStockSheet = {
+	receivings: MonthStockLine[],
+	// 仕入れの合計（円、税抜）
+	receiving_total: number,
+	disposals: MonthStockLine[],
+	// 廃棄の合計（円、税抜）
+	disposal_total: number,
 };
 
 /**
