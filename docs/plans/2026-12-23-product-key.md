@@ -80,7 +80,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 新しい商品のキーは `uuid::Uuid::new_v4()`。依存は増えない。
 
-`update_product` に `jan_code`（null は「JAN がない」）と `confirmed_candidate_keys` を足す。
+`update_product` に `jan_code`（null は「JAN がない」、省くと変えない。`supplier_id` と同じ読み方）と `confirmed_candidate_keys` を足す。
 
 - JAN の形と検査数字を確かめる。
 - JAN を外した商品に店内コードが無ければ、付ける。
@@ -109,9 +109,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | 操作の記録の見出し（4 か所） | `商品を更新しました: {キー}` | `商品を更新しました: {商品名}`。キーは `detail_json` に残し、画面には出さない |
 | 在庫の補正の結果と記録 | キーだけ | `StockAdjustment` と `detail_json` に商品名を足す |
 | 言葉で探す（2 か所） | `product_repo.rs` の `push_keyword_condition`（商品の検索と在庫の履歴）、`disposal_repo.rs` の記録の検索が、キーの部分一致も見る | キーを外す。記録の検索には店内コードを足す。外さないと、`49` のような数字が ID の中の字に当たる |
-| 番号で引く | `lookup_product_number` はキーも見る | キーを外す |
+| 番号で引く | `lookup_product_number` はキーも見る | キーを外す。`test_draft_req201_numeric_product_key_is_not_required_to_be_a_jan` は、キーだけに当たる番号では商品が自動で決まらず、選び直しになることを見る形に替える |
 | 並び（13 か所） | キーの順に出る。棚卸しの全商品（`list_targets`。#440 の一覧と、終える前の一覧が使う）、棚卸しの記録の明細、数え直す商品の一覧、在庫の食い違いの一覧、記録の一覧の代表の商品、同じ JAN の候補、番号で引いた結果、在庫がマイナスの注意（仕入れ・廃棄・詰め替え・取消）、翌年の分が在庫より多い商品の一覧、商品の検索で値が同じときの順 | 商品名の順、同じならキーの順。直さないと、でたらめな順に見える。`SortKey::ProductCode` は消す |
-| 仕入れの問い（`receiving_questions`） | 「もう数えましたか」と聞く商品が、キーの順に出る | 伝票の行の順。応答に商品名が無いので、受けた順のまま返す |
+| 仕入れの問い（`receiving_questions`） | 「もう数えましたか」と聞く商品が、キーの順に出る | 伝票の行の順。応答に商品名が無いので、受けた順のまま返す。今ある `test_receiving_req201_included_answer_does_not_add_again` に、B・A・B と渡すと B・A が返る例を足す |
 | CSV | 読む列に「商品コード」、番号入りの写しに「商品コード」と「店内コード」 | 下の 6 |
 | 紙 | キーを刷る紙は無い | ラベル（L9）には店内コードを刷る |
 | 画面 | 入れ替えた画面は、商品をキーで見分ける | キーは送り返すだけで、描かない。番号は `jan_code` と `instore_code` を出す。40 と 44 に書き、つなぐ PR が確かめる |
@@ -132,11 +132,11 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 - `docs/decision-log.md`: 次の空き番号で決定を足し、D-188・D-122・D-201 に置き換えの行を足す。D-188 のうち、共有する JAN への店内コード、仲間・枝番・予約、番号入りの写しを置き換える。D-201 は、3 の進める幅と、4 の起点の番号を替える。
 - [30](../function-design/30-biz-product-service.md) §4.2・§4.3・§4.4 を書き直し、§4.8・§4.9 の旧い取込みを消す。[71](../function-design/71-mnt-backup.md) §71.7 の 2a と 6a、[43](../function-design/43-cmd-settings-log.md) §43.9 の行の形。[38](../function-design/38-biz-system-service.md) §38.3 に、断る key を書く。
-- [20](../function-design/20-io-product-repo.md)、[22](../function-design/22-mnt-migration.md)、[26](../function-design/26-io-product-csv-importer.md)、27（消す）、[31](../function-design/31-biz-inventory-service.md)、[35](../function-design/35-biz-stocktake-service.md)、[36](../function-design/36-biz-integrity-check.md)（まだ作っていない割当の診断も消す）、[40](../function-design/40-cmd-product.md)、[42](../function-design/42-cmd-sales-stocktake.md) の取込みの確定、[44](../function-design/44-cmd-inventory.md)、[10](../function-design/10-common-rules.md) の在庫の注意の文の例、[master-tables](../db-design/master-tables.md) §1、`docs/architecture/` の `biz`・`cmd`・`io` の 3 本。
+- [20](../function-design/20-io-product-repo.md)、[22](../function-design/22-mnt-migration.md)、[26](../function-design/26-io-product-csv-importer.md)、27（消す）、[31](../function-design/31-biz-inventory-service.md)、[35](../function-design/35-biz-stocktake-service.md)、[36](../function-design/36-biz-integrity-check.md)（まだ作っていない割当の診断も消す）、[40](../function-design/40-cmd-product.md)、[42](../function-design/42-cmd-sales-stocktake.md) の取込みの確定、[44](../function-design/44-cmd-inventory.md)、[10](../function-design/10-common-rules.md) の在庫の注意の文の例と、単位の変更の 2 行（CSV の上書き）、[master-tables](../db-design/master-tables.md) §1、`docs/architecture/` の `biz`・`cmd`・`io` の 3 本。
 - [Square の ADR](../adr/2026-12-18-square-register.md): D2、O1、D11 の「発番を再開する」（L10 で入口を切り替えるまでは待たない、という決まりは変えない）、L2・L7・L8、「復元の後の番号に残る限界」（5 つを下の「残る限界」に替える）、X1・X8・X81〜X83、「コードと表の行き先」。中身は「Square への効き」に書く。
-- [初期投入の手順書](../initial-load-runbook.md): 番号入りの写しを作る・運ぶ・照らす段と、「商品コード」の列の決まり（J2・J4）を消す。頭 24 の番号を、取り込みから外した行も含めて数え、1 件でも在れば止める。控えへ戻す道は、予行（流れ 2 の前文と手順 7）、店の時間切れ、照合が合わないとき（流れ 3 の前文と手順 7）、「なぜ 1 度で入れ切るか」の全部を、取り込みの取り消しに替える。控えへ戻すと、消えた商品の一覧に約 3,000 件が残る。照合が済むまで、次のまとめて登録も取り込みもしない。ラベルは店の DB に入れた後に刷る（予行の DB とは番号がそろわない）。投入の直後に控えを取る。
+- [初期投入の手順書](../initial-load-runbook.md): 番号入りの写しを作る・運ぶ・照らす段と、「商品コード」の列の決まり（J2・J4）を消す。頭 24 の番号を、取り込みから外した行も含めて数え、1 件でも在れば止める。控えへ戻す道は、予行（流れ 2 の前文と手順 7）、店の時間切れ、照合が合わないとき（流れ 3 の前文と手順 7）、「なぜ 1 度で入れ切るか」の全部を、取り込みの取り消しに替える。控えへ戻すと、消えた商品の一覧に約 3,000 件が残る。照合が済むまで、次のまとめて登録も取り込みもしない。ラベルは店の DB に入れた後に刷る（予行の DB とは番号がそろわない）。投入の直後に控えを取る。「入れた後に誤りを見つけたら」の表は、JAN も商品の修正で直す形にする。
 - [MSI の手順書](../msi-distribution-runbook.md) の「新しい PC は、空の DB のまま商品を登録して使い始めない」の理由。番号がキーと重なる話を、ラベルの番号が重なる話に替える。
-- `docs/project-memory.md` の「商品の不変キーを守る」の行と、初期投入・運用開始後の在庫・JAN の誤登録の 3 つの行、`docs/spec/requirements-coverage.md` の REQ-104・SP-101・SP-104。
+- `docs/project-memory.md` の「商品の不変キーを守る」の行と、初期投入・運用開始後の在庫・JAN の誤登録・「入荷・訂正・復元」（復元後の JAN も商品の修正で直す）の 4 つの行、`docs/spec/requirements-coverage.md` の REQ-104・SP-101・SP-104。
 - 旧い語は、AC11 の検索で残りを拾う。商品コードで探すと書いてある所は、21・44・65 の検索の条件。27 を消すので、`docs/FUNCTION_DESIGN.md` の索引も直す。
 - 済む項目を同じ PR で外す: [backlog](../backlog.md) の「予約の無い品の登録の入口」（(1) と (2) がこの PR で済む。画面の形だけを、復元をつなぐ PR の行に移す）、「店内コード」の割当の診断・初期投入の行と、直した CSV の準備・同じ JAN の色の足し方の段。同じ所の「品名の前に商品コードの完全一致を引く」（TD-1548）も外す。店の人が打つ番号は JAN と店内コードだけになる。[Plans](../Plans.md) の関門 21 の「直した CSV の番号保持、予約と重複の診断」、関門 22 の 2 つ目、「製品の未決判断」の JAN 誤登録の訂正。
 
@@ -161,16 +161,16 @@ commit は 3 つに分け、この順に置く: 設計の文書、旧い取込�
 Rust の command は `src-tauri/` で流す。
 
 - AC1: `rg -n "instore_code_groups|instore_code_reservations|instore_code_csv_lines|allows_pair|NumberUse|prepare_instore|commit_import|preview_import\b|jan_cleared|has_reservation" src-tauri/src` が 0 件。`bash scripts/check-command-drift.sh` が exit 0。
-- AC2: 新しい DB の表が、始める前の main より 3 つ少ない。起点の版は、始める前の main の最大の版より大きい。その最大の版までの DB を断り、表・行・版・操作ログが変わらない（`cargo slot test --lib migration`・`base_version`）。
+- AC2: 新しい DB の表が、実装の直前の main より 3 つ少ない。起点の版は、その main の最大の版より大きい。その最大の版までの DB を断り、表・行・版・操作ログが変わらない（`cargo slot test --lib migration`・`base_version`）。
 - AC3: 赤に青の JAN を付けて登録し、赤を直した後に、青を本来の JAN で登録できる。赤と青の在庫の記録は、それぞれの商品に残る（T1、`cargo slot test --lib product_key_req101`）。
 - AC4: 同じ JAN の商品は、登録・まとめて登録・入庫・JAN の訂正のどれでも、見せた商品と今の商品が同じときだけ足せる。候補が 2 つ以上でも、確かめれば足せる。店内コードは付かない（T2、`cargo slot test --lib product_key_req101`）。
 - AC5: 店内コードと同じ番号を JAN に入れる操作は、上の 4 つのどれでも断り、何も書かない。消えた商品のラベルの番号も断る。外の番号を持つ商品があれば、`issue` はその番号を飛ばす（T3・T4 は `cargo slot test --lib req101`、T8 は `cargo slot test --lib restore_missing_req901`）。
 - AC6: 復元のときに読めた番号は、次に出ない。同じ PC・新しい PC・まだ 1 つも出していない控え・戻し直し・次の番号の表だけが読めないときで確かめる。書込みに失敗すれば、元の DB へ戻る（T6・T7、`cargo slot test --lib restore_numbering_req901`）。
 - AC7: 復元で消えた商品を、同じキーと同じ番号で入れ直せる。2 回目と、一覧に無いキーは断る。JAN と店内コードの両方を持つ商品は、JAN で入れ直しても店内コードが残る。前の番号を別の商品が使っていれば、番号なしの入れ直しには新しい番号が付き、JAN での入れ直しには店内コードが付かない。一覧は設定の更新から変えられない（T8、`cargo slot test --lib restore_missing_req901`・`upsert_setting_req901`）。
-- AC8: 「中の ID を出さない」の表の、文・見出し・検索・番号・並びの全部に試験がある（T9〜T11）。Writer は、`product_code` を日本語の文に入れている所を `format!` から引き直し、0 件になった一覧を PR に書く。
+- AC8: 「中の ID を出さない」の表の、文・見出し・検索・番号・並びの全部に試験がある（T9〜T11 と、仕入れの問いの試験）。Writer は、`product_code` を日本語の文に入れている所を `format!` から引き直し、0 件になった一覧を PR に書く。
 - AC9: `src/ui/check/product-patch.test.ts` が 10 項目で通る。`cargo slot test`・`cargo slot fmt --check`・`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`・`npm test`・`npm run build`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。
 - AC10: 消した試験を `git diff origin/main -- src-tauri` で全部拾い、1 本ずつ「対象の機能が無くなった」か、代わりの試験の名前を PR に書く。どちらでもないものは 0。
-- AC11: `rg -n "instore_code_(groups|reservations|csv_lines)|仲間番号|枝番|番号入り ?CSV|番号入りの写し|割当検査|照合してから新しい番号" docs --glob '!docs/decision-log.md' --glob '!docs/plans/**'` が 0 件。
+- AC11: `rg -n "instore_code_(groups|reservations|csv_lines)|仲間番号|枝番|番号入り ?CSV|番号入りの写し|割当検査|照合してから新しい番号|CSV ?の上書き|番号入りの導入用" docs --glob '!docs/decision-log.md' --glob '!docs/plans/**' --glob '!docs/spec/requirements-coverage.md'` が 0 件。
 
 ## Design Readiness
 
@@ -245,7 +245,7 @@ Rust の command は `src-tauri/` で流す。
 | TD-108・1173、REQ-901（使い直さない） | 30 §4.3、71 §71.7 | 2・4 | T4・T6・T7 | — |
 | TD-1229・1284・1285・1287、MNT-01-D14（消えた商品を入れ直す） | 71 §71.7、30 §4.2、38 §38.3 | 4 | T8 | 復元の画面をつなぐ PR で L3 |
 | REQ-103・206・303（探す） | 20 §2.3、21、44 | 5 | T9・T10、今ある `test_batch_req103_lookup_keeps_all_matches_beyond_first_page` | 画面が ID を描かないことは、つなぐ PR |
-| BIZ-01-D7（変更の前後の記録） | 30 §4.4 | 3・5 | T5・T11 | — |
+| BIZ-01-D7（変更の前後の記録）、PRODUCT-PATCH-D1（省いた項目は変えない） | 30 §4.4、40 §5.4 | 3・5 | T5・T11 | — |
 | REQ-104、BIZ-01-D13（番号入りの写し） | 30 §4.8・§4.9 | 6（契約ごと消す） | AC1 | — |
 | REQ-104、BIZ-01-D8・D10、SPEC-UNIT-D3・D5・D10（CSV の読み方） | 30 §4.8 | 6 | 書き直す 8 本 | — |
 | MNT-03-D11、REQ-903（起点の版） | 22 | 1 | AC2、今ある `base_version` の試験 | — |
@@ -262,7 +262,7 @@ Rust の command は `src-tauri/` で流す。
 | T2 TD-1757 | 見せずに足す。確かめても足せない。色違いに番号を付ける | BIZ・negative | `test_product_key_req101_same_jan_needs_the_shown_products_and_gets_no_instore_code`、`test_product_key_req101_shown_products_are_compared_as_a_set`（名前の順とキーの順が逆の 2 商品） | 見せた商品と比べない（試した）。並びで比べる（試した）。色違いに `issue` を呼ぶ（試した） |
 | T3 D-188 | 店内コードと同じ番号が JAN に入る | BIZ・negative | `test_product_key_req101_jan_and_instore_code_never_share_a_number`、`test_batch_req101_later_row_jan_equal_to_a_new_number_writes_nothing` | `check_jan_is_free` を抜く（試した） |
 | T4 D-188、TD-108・884 | 番号の形が違う。外の番号と重なる。使い切った後に出す。全桁 0 を返す | BIZ・境界 | `test_instore_code_req101_*`（4 本）、`test_batch_req101_zero_jan_is_not_a_sales_number_even_after_reopening`（登録の結果と読み直しの、販売番号の検査だけを残す） | 使っている番号の検査から JAN を外す（試した）。全桁 0 の条件を、判定からか登録の結果から外す（試した）。検査数字の重みを逆にする。上限で止めない |
-| T5 REQ-102 | JAN を外した商品に番号が無い。外すたびか、部門を変えると番号が替わる | BIZ・状態の遷移 | `test_product_key_req102_jan_removed_gets_a_number_and_jan_added_keeps_it`、`test_product_key_req102_department_change_keeps_the_number` | 外すたびに `issue` を呼ぶ（試した）。JAN を入れたら店内コードを消す |
+| T5 REQ-102、PRODUCT-PATCH-D1 | JAN を外した商品に番号が無い。外すたびか、部門を変えると番号が替わる。商品名だけを直すと JAN が消える | BIZ・状態の遷移 | `test_product_key_req102_jan_removed_gets_a_number_and_jan_added_keeps_it`（JSON から読んだ `jan_code` の省略・null・頭が 0 の値で更新し、読み直す）、今ある `test_product_update_request_clearable_fields_omitted_null_value_req102` に `jan_code` を足す、`test_product_key_req102_department_change_keeps_the_number` | 外すたびに `issue` を呼ぶ（試した）。JAN を入れたら店内コードを消す。`jan_code` の省略と null を同じに読む |
 | T6 TD-108・1173 | 復元で読めた番号を使い直す | 結合（file） | `test_restore_numbering_req901_never_reissues_numbers_after_the_backup`、`test_restore_numbering_req901_starts_past_every_readable_number` | 幅を 0 にする（試した）。商品と一覧の番号を見ない（試した） |
 | T7 REQ-901 | 番号の表が壊れていると復元できない。上限で失敗する。書けないのに成功する | 結合（file）・failure | `test_restore_numbering_req901_unreadable_or_full_counter_does_not_stop_restore`、`test_restore_numbering_req901_write_failure_recovers_current_db` | 今の DB の番号を見ない（試した）。上限で切らない（試した）。次の番号の書込みの失敗を無視する（試した）。一覧の書込みの失敗を無視する（試した） |
 | T8 TD-1229、MNT-01-D14 | 消えた商品が一覧から落ちる。2 回入る。ラベルの番号が別の商品に付くか、消える | 結合（file）・retry | `test_restore_missing_req901_product_comes_back_with_its_key_and_number`、`test_upsert_setting_req901_refuses_the_missing_products_list` | 設定の更新で一覧を書ける（試した）。JAN で入れ直すと店内コードを捨てる（試した）。控えに残っていた一覧を見ない（試した）。使っている番号をそのまま渡す（試した）。出した番号を JAN として通す（試した）。JAN のある商品を載せない |
@@ -274,7 +274,7 @@ Rust の command は `src-tauri/` で流す。
 ## Recovery
 
 - merge の後に誤りが見つかったら、`git revert` で戻す。店のデータは無い。新しい版で作った開発用の DB は、前の版が開けないので作り直す。
-- 店に入れた後に、同じ番号が 2 つの商品に付いたと分かったら、開発の担当が、新しいほうの商品に番号を付け直し、そのラベルだけを刷り直す。どちらの商品の記録も、キーに付いているので失われない。
+- 店に入れた後に、失った商品のラベルが別の商品に当たると分かったら、開発の担当が、誤って付いた記録を調べる。失った商品は新しく登録してラベルを貼り替え、当たった商品は数え直す。どちらの商品の物か判別できない記録は、戻せない。
 - 復元の途中の失敗は、今の手順のまま、元の DB へ戻る。番号と一覧の書込みは、確定の前の同じ transaction で行う。
 
 ## Data Safety
