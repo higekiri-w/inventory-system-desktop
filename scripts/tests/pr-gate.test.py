@@ -1349,9 +1349,9 @@ class PacketScope(unittest.TestCase):
         self.run_cli('ready');self.run_cli('merge')
         self.assertTrue(self.load()['pr']['merged'])
     def test_deletion_does_not_hide_active_packet(self):
-        # The new side of a rename is active: it needs --packet, and exactly one.
+        # The new side of a rename or copy is active: it needs --packet, and exactly one.
         self.configure_packet()
-        for entry in (('added',MINE),('renamed',MINE,OTHER)):
+        for entry in (('added',MINE),('renamed',MINE,OTHER),('copied',MINE,'docs/original.md')):
             self.diff(('removed','docs/plans/2026-09-10-x.md'),entry)
             self.assertIn('R2+ active packet requires --packet',self.run_cli('status',expected=1))
             self.assertIn(TOUCH,self.run_cli('status','--packet',OTHER,expected=1))
@@ -1602,7 +1602,7 @@ class Protected(unittest.TestCase):
         self.assertEqual(self.case('R1',[('modified','AGENTS.md')],head={'AGENTS.md':head},base={'AGENTS.md':AGENTS_TEXT})['blockers'],[])
     def test_marker_scan_reads_only_defined_files(self):
         # AC2 control (Gated Amendment 1): files that are not defined files are never read, whatever they hold.
-        old='docs/OLD.md';new='docs/NEW.md'
+        old='docs/plans/2026-09-13-other.md';new='docs/NEW.md'
         files=[('added','docs/notes.md'),('modified','docs/legacy.md'),('renamed',new,old)]
         result=self.case('R1',files,head={'docs/notes.md':'## Safety\n\n<!-- protected:safety -->\n- x\n<!-- protected:made-up -->\n'},
                          raw={'docs/legacy.md':base64.b64encode('在庫'.encode('cp932')).decode()})

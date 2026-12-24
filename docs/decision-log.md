@@ -2015,5 +2015,5 @@ Use concise ADR-style entries.
 ## D-202: merge 済みの計画は、移し先を作らずに tree から消してよい（2026-12-24）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-1754・1755）
-- Decision: (1) `docs/plans/` の merge 済みの計画は、移し先を作らずに消してよい。(2) 消した計画は branch `keep/old-plans` にだけ残す。計画を消す PR の直前の main に立てる。(3) 離れる packet を同名の `docs/archive/plans/` へ移す決まり（D-097）は、ここで終える。
+- Decision: (1) `docs/plans/` の merge 済みの計画は、移し先を作らずに消してよい。消す PR の本文に、始めていない作業と決めていないことが計画だけに残っていないかを確かめた結果を書く。(2) 消した計画は branch `keep/old-plans` にだけ残す。計画を消す PR の直前の main に立てる。次に消すときは、別の名の branch を立てる。(3) 離れる packet を同名の `docs/archive/plans/` へ移す決まり（D-097）は、ここで終える。
 - Alternatives: `--packet` ありの道にだけ「ほかの計画を外さない」を残す（同じ計画は review の要らない R0 で消せるので、review が 2 本ある R3 で止めても、消えることは防げない）。

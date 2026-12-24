@@ -103,7 +103,7 @@ R3/R4 の packet は `## Workflow State` 節を 1 つ持つ（YAML frontmatter �
 
 旧 template の行: `Evidence Mode` 行は任意で書くなら `github` だけ。`Execution Mode` 行は評価しない。`Reviewed Content HEAD` / `Final Exact-HEAD Evidence` / `Hosted CI Requirement` は拒否する。そのほかの追加行は禁止しない。
 
-**active な packet**（D-145 (5)。helper・PK1・PK4・PK5・先走りの検査が使う定義は `scripts/pr-gate.py` の `plan_origin`・`active_packets` の 1 か所）: `docs/plans/` 直下の dated packet のうち、比べる起点の tree に同じ path が無いもの（この branch が足した packet）。起点は helper では PR の base、push 前と hosted では `WORKFLOW_BASE_SHA` と HEAD の merge-base（空か HEAD なら `origin/main` との merge-base、それも HEAD なら lane の commit が無いので 0 件）。起点を解決できない・merge-base が一意でないときは ERROR で止め、全 packet の検査に落とさない。merge 済みの packet は検査の外で、R0/R1 の道で typo・link を直してよいが、Workflow State の節は変えない（ERROR）。merge 済みの packet の link 切れは WARN。
+**active な packet**（D-145 (5)。helper・PK1・PK4・PK5・先走りの検査が使う定義は `scripts/pr-gate.py` の `plan_origin`・`active_packets` の 1 か所）: `docs/plans/` 直下の dated packet のうち、比べる起点の tree に同じ path が無いもの（この branch が足した packet）。起点は helper では PR の base、push 前と hosted では `WORKFLOW_BASE_SHA` と HEAD の merge-base（空か HEAD なら `origin/main` との merge-base、それも HEAD なら lane の commit が無いので 0 件）。起点を解決できない・merge-base が一意でないときは ERROR で止め、全 packet の検査に落とさない。merge 済みの packet は検査の外で、`--packet` の有無のどちらの道でも、Workflow State を変えずに（変えれば ERROR）誤字と link を直してよく、計画そのものを消してもよい（D-202）。merge 済みの packet の link 切れは WARN。
 
 <!-- protected:plan-fixing -->
 **計画の固定**:
