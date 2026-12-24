@@ -866,6 +866,7 @@ Use concise ADR-style entries.
 - Compatibility: helper の CLI の引数・exit code・record の wire（RecordV1）・capture の key、record の head/base の照合、approved snapshot の Risk・Final Review Minimum・Human Gate の照合、Double Audit の下限、main 側の classifier、R0 / R1 の `--risk` / `--manual` の要求と CI 実行 code の拒否、manual の再利用の条件、strict（MG-D1）は変えない。`Branch` 行の無い既存の packet はそのまま受理する。`--packet` に他の lane の packet を名指しする stacked の経路は helper では拒めず（現行でも通る）、PK5・approved snapshot の照合・独立 review・owner の承認が残る境界になる。
 - Revisit: 本 lane の後の実際の衝突を見て、owner が衝突を解いた版の manual の再利用の条件を見直すとき。closeout が wave を越えて残り、他の lane の待ちを生んだとき。
 - Superseded in part by: D-145（`docs/Plans.md` の `## 次の行動` の pointer と PK4 のその検査。lane の現在地は helper の status）
+- Superseded in part by: D-202（`docs/plans/` を離れる packet を同名の `docs/archive/plans/` へ移すときだけ受ける所）
 
 ## D-098: 止める規則は防ぐ失敗を 1 文で言えるものに絞り、packet の契約の表と設計の節を 1 つにする（2026-09-30）
 
@@ -1995,6 +1996,7 @@ Use concise ADR-style entries.
 - Alternatives: `docs/archive/` を検索から外す設定を置く（道具ごとに要り、直に読む人には効かない）; main の履歴にだけ残す（消える前の commit を毎回探すことになる）。
 - Compatibility: `docs/plans/` の merge 済みの計画と、それを `docs/archive/plans/` へ移すときだけ外せる `scripts/pr-gate.py` の決まりは、この変更では変えない。
 - Revisit: 消した文書を何度も読み直すことになったとき。そのときは要る文だけを正本へ移す。
+- Superseded in part by: D-202（Compatibility の、merge 済みの計画と helper の決まりを変えない所）
 
 ## D-200: 画面を下絵 45 の移植に先に入れ替え、前の画面は消す（2026-12-23）
 
@@ -2024,3 +2026,9 @@ Use concise ADR-style entries.
 - Alternatives: 切替の後に消す（それまでの設計が、消える code と表に合わせられる）; 表だけ残す（値の要る列に、意味の無い値を書く code が要る）。
 - Compatibility: 版 24 までの DB と控えは開けない。前の決定（D-005・011・022・025・027・028・071・072・096・103〜105・109・111・117・121・149・158・160・166・168・172・181・183・189 ほか）は、当時の記録として文を変えない。消した文書への link は文字にした。
 - Revisit: 前のレジへ戻すとき。`keep/old-register` から要る所だけを取り出す。
+
+## D-202: merge 済みの計画は、移し先を作らずに tree から消してよい（2026-12-24）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1754・1755）
+- Decision: (1) `docs/plans/` の merge 済みの計画は、移し先を作らずに消してよい。消す PR の本文に、始めていない作業と決めていないことが計画だけに残っていないかを確かめた結果を書く。(2) 消した計画は branch `keep/old-plans` にだけ残す。計画を消す PR の直前の main に立てる。次に消すときは、別の名の branch を立てる。(3) 離れる packet を同名の `docs/archive/plans/` へ移す決まり（D-097）は、ここで終える。
+- Alternatives: `--packet` ありの道にだけ「ほかの計画を外さない」を残す（同じ計画は review の要らない R0 で消せるので、review が 2 本ある R3 で止めても、消えることは防げない）。
