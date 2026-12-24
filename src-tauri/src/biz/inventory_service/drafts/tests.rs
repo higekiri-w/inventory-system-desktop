@@ -653,6 +653,27 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
     assert_eq!(stock_of(&db, "R"), 3);
 }
 
+#[test]
+fn test_draft_req101_req201_number_conflict_undoes_registered_products() {
+    // REQ-101・201 / 30 §4.3: 商品を書いた後に番号の重なりを見つけても、商品も番号も残さない
+    let (_dir, mut db) = setup_test_db();
+    create_test_product(&db, "R", 0);
+    let number = product_service::tests::instore(1, 1, 1);
+    db.execute("UPDATE products SET instore_code = ?1", [&number])
+        .unwrap();
+    let mut form = save("A");
+    form.input.rows[1].new_product.as_mut().unwrap().jan_code = number;
+    save_receiving_draft(&mut db, form).unwrap();
+    let mut req = request();
+    req.confirmations.clear();
+    let before = receipt_state(&db);
+    let error = commit_receiving_draft(&mut db, req).unwrap_err();
+    assert!(error.to_string().contains("同じ番号のため"), "{error}");
+    assert_eq!(receipt_state(&db), before);
+    let saved = get_receiving_draft(&db, "A").unwrap();
+    assert_eq!((saved.state.as_str(), saved.revision), ("editing", 1));
+}
+
 /// 完了を止める「まだ」の商品
 fn uncounted_codes(db: &mut DbConnection, stocktake_id: i64) -> Vec<String> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
