@@ -18,7 +18,7 @@
 #     - PK5 (a)〜(d): Plan Commit・Amendments の ancestry と不変
 #     - 先走り（H2）: `Plan Commit: pending` の packet があり、起点からの差分に classifier の
 #       rust・frontend・generated・env・unknown か scripts/**・.github/** があれば ERROR
-#   merge 済みの packet（起点の tree にある packet）: Workflow State の節を変えたら ERROR（archive への移動は受ける）
+#   merge 済みの packet（起点の tree にある packet）: Workflow State の節を変えたら ERROR（消すのは受ける、D-202）
 #   検査対象の履歴が shallow なら ERROR（full history が必要）。
 # ============================================================================
 
