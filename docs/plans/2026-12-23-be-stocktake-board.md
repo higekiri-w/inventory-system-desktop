@@ -47,11 +47,11 @@ Goal Invariant:
 
 ## Scope
 
-始める条件: 旧レジを消す計画（branch `docs/remove-old-register`、fc0e5ae4）と、棚卸しの 2 本（`docs/stocktake-simple`、ae6d196e。`docs/receiving-answers`、131b851e）が main に入っていること。下の関数の名前は、その計画のもの。`list_products` は待たない。画面をつなぐときに両方がそろっていればよい。
+#435（旧レジを消す）、#438（棚卸し）、#439（仕入れの答え）の順の上に積み、その後に merge する（[Stacked train](../DEV_WORKFLOW.md#stacked-train)）。下の file・関数・節・試験の名は `63304624` のもの。`list_products` は待たない。画面をつなぐときに両方がそろっていればよい。
 
 ### 表
 
-起点の版の SQL（`src-tauri/src/db/schema_v_base.rs`）の `stock_counts` に、取り消した日時の `canceled_at` を足す。取り消していなければ NULL。番号を main の最大の版より 1 大きくし、起点の hash と、断る版の試験も替える。
+起点の版の SQL（`src-tauri/src/db/schema_v_base.rs`）の `stock_counts` に、取り消した日時の `canceled_at` を足す。取り消していなければ NULL。起点の版の番号は 29 にし、`src-tauri/src/db/migration.rs` の起点の試験（断る版の一覧、番号の比べ、SQL の hash、列の一覧）も替える。28 は、同じ #439 の上に積む、仕入れの確定の計画（branch `feat/draft-no-pending`）が使う。どちらが先に入っても、27 と 28 の DB を断る。積む先か main の最大の版がもう 29 以上なら、それより 1 大きくする。
 
 ### 一覧の読取り
 
@@ -74,7 +74,7 @@ Goal Invariant:
 
 `cancel_stock_count(count_id)`。1 つの取引で、終えた棚卸しが使った数なら断る → `canceled_at` を書く → `recompute_stock` → 操作ログ `stock_count_cancel` に、番号・商品・数・日付を残す。もう取り消した数なら、何もせずに成功する。無い番号は `NotFound` で断る。
 
-断る文は「終えた棚卸しの数なので、取り消せません。今の数を打ってください」。在庫の履歴の行には、その数で評価した棚卸しへの link が付く（`docs/stocktake-simple`）。画面がその行にボタンを出さなければ、この文はふだん出ない。
+断る文は「終えた棚卸しの数なので、取り消せません。今の数を打ってください」。在庫の履歴の行には、その数で評価した棚卸しへの link が付く（[44](../function-design/44-cmd-inventory.md) の `source`）。画面がその行にボタンを出さなければ、この文はふだん出ない。
 
 ### 直す file
 
@@ -85,16 +85,19 @@ Rust は `src-tauri/src/` からの path。
   - 廃番で在庫 0 の商品は、数えなくても終えられるという決まり
 - `db/inventory_repo.rs`: `canceled_at` を書き、その行の中身を返す `mark_stock_count_canceled`。書く行が無ければ、番号の行が在るかを見て、取り消し済みか、無い番号かを分ける。
 - 取り消した計数を除くのは、次の 3 つの読取り。ほかに計数を読む所は、番号の大小を比べるか、終えた棚卸しの明細から引くだけなので、変えない。
-  - `db/inventory_repo.rs` の、商品のいちばん新しい計数。在庫の求め直し、差、仕入れの問いが使う。
+  - `db/inventory_repo.rs` の `find_latest_stock_count`。在庫の求め直し、差、仕入れの問いが使う。
   - `db/stocktake_repo.rs` の `list_targets`。一覧と、終えるときの評価が使う。
   - `db/inventory_repo.rs` の `list_history_counts`。1 商品と全商品の履歴が使う。
-- `db/stocktake_repo.rs`: 終えた棚卸しの明細の `count_id`（`docs/stocktake-simple` が足す列）が、その数を指しているかを見る `is_count_valued`。
+- `db/stocktake_repo.rs`: 終えた棚卸しの明細の `count_id` が、その数を指しているかを見る `is_count_valued`。
+- `biz/inventory_service/receiving.rs` の試験 `test_receiving_req205_answer_belongs_to_its_count`: 計数の行を直に消している所を、`cancel_stock_count` に替える。期待値は変えない。
 - `cmd/stocktake_cmd.rs` に薄い 2 つ、`lib.rs` の登録、`src/lib/bindings.ts`（生成）。
 
 ### 設計正本
 
-- [35](../function-design/35-biz-stocktake-service.md) の「読取り」「計数の保存」「操作ログ」と関数の節、[42](../function-design/42-cmd-sales-stocktake.md) §22.5、[cmd-task-specs](../architecture/cmd-task-specs.md) の CMD-10 の表、[20](../function-design/20-io-product-repo.md) §2.11、`docs/function-design/90-traceability.md`（生成）。
-- 「取り消した計数は、求め直しにも履歴にも入れない」を足す: [棚卸しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の横断の表の「計数の保存」の行（日付と TD-1747 を添える）、[21](../function-design/21-io-inventory-repo.md)、[tracking](../db-design/tracking-system-tables.md) の `stock_counts`、[44](../function-design/44-cmd-inventory.md) の履歴の計数。21・tracking・35 と [biz-task-specs](../architecture/biz-task-specs.md) の「UPDATE しない」「書き換えない」と、ADR・[DB_DESIGN](../DB_DESIGN.md) の `stock_counts` の「append-only」は、「取り消した日時のほかは書き換えない」に替える（`docs/stocktake-simple` が先に直した所を除く）。
+- [35](../function-design/35-biz-stocktake-service.md) の「計数の保存」「開始・やめる・戻す」「読取り」（関数のシグネチャも）「操作ログ」、[42](../function-design/42-cmd-sales-stocktake.md) の冒頭の表とシグネチャ・§22.5、[cmd-task-specs](../architecture/cmd-task-specs.md) の CMD-10 の表、[ARCHITECTURE](../ARCHITECTURE.md) の BIZ-06 の行、[20](../function-design/20-io-product-repo.md) §2.11、[22](../function-design/22-mnt-migration.md) §3.1 の起点の番号、`docs/function-design/90-traceability.md`（生成）。
+- 「取り消した計数は、求め直しにも履歴にも入れない」を足す: [棚卸しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の横断の表の「計数の保存」の行（日付と TD-1747 を添える）と D7、[21](../function-design/21-io-inventory-repo.md)、[tracking](../db-design/tracking-system-tables.md) の `stock_counts`、[44](../function-design/44-cmd-inventory.md) の履歴の計数（§23.8 の「計数は消さない記録なので全部出す」と §23.9 の SQL）。
+- 「取り消した日時のほかは書き換えない」に替える: 21・tracking・35・[biz-task-specs](../architecture/biz-task-specs.md)・[今の構成の図](../diagrams/current-system.md) の「UPDATE しない」「書き換えない」と、ADR の D9・[DB_DESIGN](../DB_DESIGN.md) の `stock_counts` の「append-only」。
+- [操作の横断の図](../diagrams/cross-feature-verification.md) の棚卸しの状態に、数を取り消して「まだ」に戻る線を足す。
 
 仕入れを分けて入れる計画（`docs/be-receiving-followup`）も `stocktake_service.rs` と `stocktake_repo.rs` を直すが、別の関数なので、どちらが先でもよい。
 
@@ -104,20 +107,21 @@ Rust の command は `src-tauri/` で流す。
 
 - AC1: `cargo slot test --lib read_stocktake_board` で T1〜T4、`cargo slot test --lib cancel_stock_count` で T5〜T8 が PASS する。Test Plan の右端の誤りを 1 つずつ入れると、その行の試験が FAIL になる。
 - AC2: 今ある `test_complete_stocktake_req205_*` と `test_reopen_stocktake_req205_*` が、期待を変えずに PASS する。
-- AC3: `git diff --stat origin/main -- src` が `src/lib/bindings.ts` だけを出し、差分は command 2 つと型 1 つの追加だけ。
+- AC3: `git diff --stat 63304624 -- src`（積む先が進んだら、その head と比べる）が `src/lib/bindings.ts` だけを出し、差分は command 2 つと型 1 つの追加だけ。
 - AC4: `cargo slot test`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`、`npm test`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。
-- AC5: 実装の直前の main の最大の版の DB を開くと断られ、起点の番号はその版より大きい（`cargo slot test --lib base_version` が `ok`）。試験には、その版を数で書く。起点の番号から計算すると、番号の上げ忘れに気づけない。
+- AC5: 積む先の最大の版の DB を開くと断られ、表・行・版・操作ログが変わらない。起点の番号はその版より大きい（`cargo slot test --lib base_version` が `ok`）。試験には、断る版と比べる版を数で書く（27 と 28 を断り、28 より大きい）。起点の番号から計算すると、番号の上げ忘れに気づけない。
 
 ## Design Readiness
 
 判定: ready。引用する正本は Scope の「設計正本」で、どれもこの PR で直す。
 
-**試し**。旧レジを消し、棚卸しの 2 本の計画まで入れた試しの copy に、一覧と取り消しの両方を作った。command は `cargo slot test --offline --test a1840 -- --nocapture`。
+**試し**。`63304624` の隔離した copy で、一覧と取り消しの両方を実装した。
 
-- T1〜T8 の期待値が、どれも出た。
-- 除き忘れを 1 つずつ入れると、求め直しは T5〜T8、`list_targets` は T7・T8、履歴は T5 が落ちた。操作ログを取引の外で書く誤りと、中身を落とす誤りは T5、差し替えられた明細を調べない誤りは T8 が落ちた。
-- 次は、`canceled_at` を足す前の形で流した。一覧の右端の誤りを 9 通り入れると、どれも同じ行の試験が落ちた。2 つの関数を取り出した後も、棚卸しの 2 本の計画の試し 27 本が通った。4,001 商品、入出庫が 1 商品 20 行で、一覧の読取りは 247 ms、応答の JSON は約 0.6 MB（最適化していない build の 1 回）。商品ごとに 2 回読む形のままにし、`ponytail:` で上限を書く。
-- 試していないこと: この形での、取り消しの右端の残りの誤り。始める条件の 3 本の今の版の形。起点の番号と hash、既存の試験の全部、clippy、`bindings.ts`、仕入れを分けて入れる計画と商品のキーの計画が入った後の形。
+- T1〜T8（`cargo slot test --lib`）は、下の期待値のとおり PASS した。
+- Test Plan の右端の誤りを 1 つずつ入れると、どれも同じ行の試験が落ちた。起点の番号を 27 か 28 にすると、AC5 の試験が落ちた。
+- 今ある試験で直したのは、起点の試験、command の一覧の試験、仕入れの答えの試験の 3 か所だけ。`cargo slot test`・clippy・`generate_traceability -- --check` は exit 0（35・42 に関数のシグネチャを足した後）。`src/lib/bindings.ts` の差分は、command 2 つと型 1 つの追加だけ。
+- 4,001 商品、入出庫が 1 商品 20 行で、一覧の読取りは 174〜182 ms、応答の JSON は 567,025 byte（最適化していない build の 3 回）。商品ごとに 2 回読む形のままにし、`ponytail:` で上限を書く。
+- 試していないこと: `npm run typecheck` と `npm test`、シグネチャのほかの設計書の直し、仕入れの確定の計画・仕入れを分けて入れる計画・商品のキーの計画が入った後の形。
 
 **一覧で決めたこと**
 
@@ -133,7 +137,7 @@ Rust の command は `src-tauri/` で流す。
 
 **残る限界**
 
-- 仕入れを入れるときに、取り消した数について「もう数えた」と答えてあると、その分は日付で決まる。中身と直し方は `docs/receiving-answers` の「残る限界」にある。数え直せば直る。
+- 仕入れを入れるときに、取り消した数について「もう数えた」と答えてあると、その分は日付で決まる。中身と直し方は[仕入れの答えの計画](2026-12-23-receiving-answers.md)の「残る限界」にある。数え直せば直る。
 - 数を直した後にもう一度数えてあれば、前の数を取り消しても在庫は変わらない。下絵は、直したときの増減を今の在庫から引く。画面をつなぐ PR で、裏側の値に替える。
 
 ## Contract Ledger
@@ -141,7 +145,7 @@ Rust の command は `src-tauri/` で流す。
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
 | SPEC-STK-CNT-D6 の未計数と数え直し、REQ-205 | 35「完了」 | `uncounted`・`recheck` | T2・T3 | 完了の条件は変えない |
-| REQ-205 / 「数えた」と差 | 35「開始と明細」「読取り」 | `count_value`・`difference`。`list_targets` は取り消した数を除く | T1・T3・T7 | 差の式は変えない |
+| REQ-205 / 「数えた」と差 | 35「開始・やめる・戻す」「読取り」 | `count_value`・`difference`。`list_targets` は取り消した数を除く | T1・T3・T7 | 差の式は変えない |
 | 前回の棚卸し（UI-10-D5） | 35・42 の `get_last_completed_stocktake` | `previous_quantity` | T4 | 評価の式は変えない |
 | SPEC-STK-CNT-D2・D7、SPEC-SQ-D6、REQ-205・303 | ADR、21、35「計数の保存」「操作ログ」、44、tracking | `cancel_stock_count`・`mark_stock_count_canceled`・取り消した数を除く 3 つの読取り | T5〜T7 | 理由と、元に戻す操作は無い |
 | SPEC-STK-CNT-D6（終えた値を変えない）、L-102 | ADR、35「完了」 | `is_count_valued` | T8 | 評価の式は変えない |
