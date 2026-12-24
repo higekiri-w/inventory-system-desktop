@@ -472,6 +472,7 @@ pub(crate) fn commit_receiving_draft(
     mut req: DraftCommit,
 ) -> Result<CommittedReceipt, BizError> {
     batch::normalize_confirmations(&mut req.confirmations);
+    req.count_answers.sort_by_key(|answer| answer.count_id);
     let key = &req.idempotency_key;
     if key.trim().is_empty() || key.trim() != key || key.len() > IDEMPOTENCY_KEY_MAX_LEN {
         return Err(error("入庫の再送キーを確認してください"));

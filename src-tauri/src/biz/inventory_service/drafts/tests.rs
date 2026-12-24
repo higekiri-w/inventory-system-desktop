@@ -767,6 +767,58 @@ fn test_draft_req201_counts_follow_arrival_day_not_submission_day() {
 }
 
 #[test]
+fn test_draft_req201_count_answers_match_in_any_order() {
+    // REQ-201 / D-204・205: 答えの順だけが違う再送には、前の結果を返す。同じ計数への重なった答えは断る
+    let (_dir, mut db) = setup_test_db();
+    let [r, s] = ["R", "S"].map(|code| {
+        create_test_product(&db, code, 2);
+        let count_id =
+            crate::biz::stock_ledger::test_support::insert_count(&db, code, 5, "2026-12-13", 0);
+        CountAnswer {
+            count_id,
+            included: code == "R",
+        }
+    });
+    let mut form = existing_save();
+    let mut other = form.input.rows[0].clone();
+    (other.row_id, other.product_code) = ("other".into(), Some("S".into()));
+    other.product_name = "テスト商品 S".into();
+    form.input.rows.push(other);
+    save_receiving_draft(&mut db, form).unwrap();
+    let with = |answers: &[&CountAnswer]| DraftCommit {
+        count_answers: answers.iter().copied().cloned().collect(),
+        ..existing_request()
+    };
+    let not_r = CountAnswer {
+        included: false,
+        ..r.clone()
+    };
+    let before = receipt_state(&db);
+    for twice in [&r, &not_r] {
+        assert!(matches!(
+            commit_receiving_draft(&mut db, with(&[&r, &s, twice])),
+            Err(BizError::ValidationFailedAt { field, .. }) if field == "receiving_questions"
+        ));
+        assert_eq!(receipt_state(&db), before);
+    }
+
+    let first = commit_receiving_draft(&mut db, with(&[&s, &r])).unwrap();
+    assert!(first.receipt.created);
+    let rows = receipt_state(&db);
+    let again = commit_receiving_draft(&mut db, with(&[&r, &s])).unwrap();
+    assert!(again.receipt.idempotent_replay);
+    assert_eq!(again.receipt.record_id, first.receipt.record_id);
+    for twice in [&r, &not_r] {
+        assert!(matches!(
+            commit_receiving_draft(&mut db, with(&[&r, &s, twice])),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+    }
+    assert_eq!(receipt_state(&db), rows);
+    assert_eq!((stock_of(&db, "R"), stock_of(&db, "S")), (5, 8));
+}
+
+#[test]
 fn test_draft_req201_stale_version_and_duplicate_legacy_key_are_rejected() {
     for first_legacy in [false, true] {
         let (_dir, mut db) = setup_test_db();
