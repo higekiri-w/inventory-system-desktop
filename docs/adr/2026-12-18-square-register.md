@@ -703,7 +703,7 @@ AC9 はこの回答行で、回答台帳の ID と受け入れる範囲を原文
 
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
-| 入庫下書きの新商品と別色。入庫・商品の登録は確定時に一度だけ行い、後で送信が失敗しても入庫をやり直さない（D-191）。保存した要求を新しい既定値で作り直さない。 | 作り替える | L3 | `src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs` |
+| 入庫下書きの新商品と別色。入庫・商品の登録は確定時に一度だけ行い、後で送信が失敗しても入庫をやり直さない（D-191）。 | 作り替える | L3 | `src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs` |
 | 入庫、原価の差、仕入先、未保存の保護と明細。回線断でも続けられるようにする。取り寄せた品を店の入庫に混ぜない。 | 残す | L3 | `src-tauri/src/biz/inventory_service/receiving.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_repo.rs` |
 | 業務記録の重複拒否、同じ要求の再送、理由を付けた取消と履歴。 | 残す | L5 | `src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/db/inventory_common.rs` |
 | 入出庫履歴。会計と訂正の行を足し、元の会計にたどれるようにする。 | 作り替える | L10 | `src-tauri/src/biz/inventory_service/list.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
