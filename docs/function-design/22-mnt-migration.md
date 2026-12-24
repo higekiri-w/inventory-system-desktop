@@ -2,7 +2,7 @@
 
 ### 3.1 モジュール構成
 
-[マイグレーション管理](../../src-tauri/src/db/migration.rs) の `migrations()` が適用順を定める。初めの 1 本は起点（`src-tauri/src/db/schema_v_base.rs` の `BASE_SCHEMA`、版は `BASE_VERSION` = 27）で、空の DB に全部の表・索引・初期データを作る。アプリが扱える最大の版は `app_max_version()` が登録から求める。列と表の意味は [db-design](../DB_DESIGN.md) が持つ。
+[マイグレーション管理](../../src-tauri/src/db/migration.rs) の `migrations()` が適用順を定める。初めの 1 本は起点（`src-tauri/src/db/schema_v_base.rs` の `BASE_SCHEMA`、版は `BASE_VERSION` = 29）で、空の DB に全部の表・索引・初期データを作る。アプリが扱える最大の版は `app_max_version()` が登録から求める。列と表の意味は [db-design](../DB_DESIGN.md) が持つ。
 
 ### 3.2 migrate
 

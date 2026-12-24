@@ -4,9 +4,9 @@
 //! 年末の長期作業（10月〜大晦日）で、4000商品を順次カウントする。
 //!
 //! docs/function-design/35-biz-stocktake-service.md「計数の置き場と在庫の求め直しの契約」
-//! （ADR SPEC-STK-CNT-D3・D5・D6・D9）に基づく実装。計数は `stock_counts` に保存し（消さない・書き換えない）、
-//! 写しは `biz::stock_ledger` が記録から求め直す。棚卸しは始めた時の印だけを置き、終えるときに評価を 1 度だけ
-//! 書く。完了は在庫を動かさない。
+//! （ADR SPEC-STK-CNT-D3・D5・D6・D9）に基づく実装。計数は `stock_counts` に保存し
+//! （消さない。後から書くのは取り消した日時だけ）、写しは `biz::stock_ledger` が記録から求め直す。
+//! 棚卸しは始めた時の印だけを置き、終えるときに評価を 1 度だけ書く。完了は在庫を動かさない。
 
 use std::collections::HashMap;
 
@@ -810,6 +810,41 @@ pub fn zero_uncounted_items(
 /// 要再確認の一覧（写しが要再確認の商品。棚卸しが無いときも読める。35「読取り」）
 pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTarget>, BizError> {
     recheck_targets(conn, &stocktake_repo::list_recheck_product_codes(conn)?)
+}
+
+/// 計数を 1 つ取り消す（35「計数の取り消し」）。もう取り消してあれば何もしない
+pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), BizError> {
+    let tx = conn.transaction().map_err(DbError::from)?;
+    if stocktake_repo::is_count_valued(&tx, count_id)? {
+        return Err(BizError::ValidationFailed(
+            "終えた棚卸しの数なので、取り消せません。今の数を打ってください".to_string(),
+        ));
+    }
+    let canceled =
+        inventory_repo::mark_stock_count_canceled(&tx, count_id).map_err(|error| match error {
+            DbError::NotFound => BizError::NotFound(format!("数が見つかりません: ID {count_id}")),
+            error => BizError::DatabaseError(error),
+        })?;
+    let Some(count) = canceled else {
+        return Ok(());
+    };
+    recompute_stock(&tx, &count.product_code)?;
+    let detail = serde_json::json!({
+        "count_id": count_id,
+        "product_code": count.product_code,
+        "count_value": count.count_value,
+        "business_date": count.business_date,
+    });
+    system_repo::insert_operation_log(
+        &tx,
+        &NewOperationLog {
+            operation_type: "stock_count_cancel".to_string(),
+            summary: "数を取り消しました".to_string(),
+            detail_json: Some(detail.to_string()),
+        },
+    )?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(())
 }
 
 /// TX の外で操作ログを書く（失敗は警告だけ）
@@ -4329,7 +4364,7 @@ mod tests {
     }
 
     // =====================================================================
-    // 進行中の一覧（35「読取り」、42 §22.5）
+    // 進行中の一覧と、数の取り消し（35「読取り」「計数の取り消し」、42 §22.5）
     // =====================================================================
 
     const X: &str = "2026-12-24";
@@ -4525,5 +4560,221 @@ mod tests {
         ));
         let next = start(&mut conn);
         assert_eq!(previous(&conn, next), [Some(10), Some(9), None]);
+    }
+
+    fn history(conn: &DbConnection, code: &str) -> Vec<i64> {
+        let query = serde_json::json!({
+            "product_code": code, "date_from": null, "date_to": null, "movement_type": null,
+            "page": 1, "per_page": 50,
+        });
+        let query = serde_json::from_value(query).unwrap();
+        crate::biz::inventory_service::list_movements(conn, &query)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|item| item.count.map(|count| count.count_value))
+            .collect()
+    }
+
+    /// 取り消しの操作ログの中身（古い順）
+    fn cancel_logs(conn: &DbConnection) -> Vec<serde_json::Value> {
+        conn.prepare(
+            "SELECT detail_json FROM operation_logs WHERE operation_type = 'stock_count_cancel' ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|detail| serde_json::from_str(&detail.unwrap()).unwrap())
+        .collect()
+    }
+
+    /// 計数の表の全部（id・商品・値・日・印・保存の時刻・取り消しの日時）
+    type CountRow = (i64, String, i64, String, i64, String, Option<String>);
+
+    fn all_counts(conn: &DbConnection) -> Vec<CountRow> {
+        conn.prepare(
+            "SELECT id, product_code, count_value, business_date, seen_movement_id, counted_at, canceled_at
+             FROM stock_counts ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    }
+
+    #[test]
+    fn test_cancel_stock_count_req205_returns_to_remaining_records() {
+        // REQ-205 / SPEC-STK-CNT-D2・D7（T5）: 取り消すと、その数を入れなかった在庫になる。行は残し、間の入出庫も残る
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "A", 10);
+        seed_product(&conn, "X", 6);
+        let first = save(&mut conn, "A", 8, "2026-12-20").unwrap().id;
+        receive(&mut conn, "A", 5, "2026-12-21");
+        let second = save(&mut conn, "A", 20, "2026-12-22").unwrap().id;
+        receive(&mut conn, "A", -1, "2026-12-23");
+        let saved = all_counts(&conn);
+        let state = |conn: &DbConnection| {
+            (
+                copy(conn, "A"),
+                copy(conn, "X"),
+                history(conn, "A"),
+                cancel_logs(conn),
+                all_counts(conn),
+            )
+        };
+        let before = state(&conn);
+        assert_eq!((before.0 .0, before.2.clone()), (19, vec![20, 8]));
+
+        // 操作ログを書けなければ、何も変わらない。無い番号も同じ
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_log BEFORE INSERT ON operation_logs
+             BEGIN SELECT RAISE(ABORT, 'x'); END;",
+        )
+        .unwrap();
+        assert!(cancel_stock_count(&mut conn, second).is_err());
+        conn.execute_batch("DROP TRIGGER fail_log;").unwrap();
+        assert_eq!(state(&conn), before);
+        assert!(matches!(
+            cancel_stock_count(&mut conn, second + 1),
+            Err(BizError::NotFound(_))
+        ));
+        assert_eq!(state(&conn), before);
+
+        cancel_stock_count(&mut conn, first).unwrap();
+        assert_eq!(
+            (copy(&conn, "A").0, history(&conn, "A")),
+            (19, vec![20]),
+            "効いていない前の数"
+        );
+        cancel_stock_count(&mut conn, second).unwrap();
+        assert_eq!(copy(&conn, "A"), (14, false, None, None));
+        assert_eq!(copy(&conn, "X"), before.1);
+        assert_eq!(history(&conn, "A"), Vec::<i64>::new());
+        let log = |id: i64, value: i64, date: &str| {
+            serde_json::json!({
+                "count_id": id, "product_code": "A", "count_value": value, "business_date": date,
+            })
+        };
+        assert_eq!(
+            cancel_logs(&conn),
+            [log(first, 8, "2026-12-20"), log(second, 20, "2026-12-22")]
+        );
+
+        // 計数の行は、取り消しの日時のほか変わらない。送り直しは日時も変えない
+        conn.execute(
+            "UPDATE stock_counts SET canceled_at = 'x' WHERE canceled_at IS NOT NULL",
+            [],
+        )
+        .unwrap();
+        let canceled: Vec<_> = saved
+            .into_iter()
+            .map(|mut row| {
+                row.6 = Some("x".to_string());
+                row
+            })
+            .collect();
+        assert_eq!(all_counts(&conn), canceled);
+        let done = state(&conn);
+        cancel_stock_count(&mut conn, second).unwrap();
+        assert_eq!(state(&conn), done);
+    }
+
+    #[test]
+    fn test_cancel_stock_count_req205_can_need_recount() {
+        // REQ-205 / SPEC-STK-CNT-D2（T6）: 戻った数が決まらなければ、数え直しの範囲も書く
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "A", 8);
+        save(&mut conn, "A", 8, X).unwrap();
+        receive(&mut conn, "A", -1, X);
+        let id = save(&mut conn, "A", 11, "2026-12-25").unwrap().id;
+        assert_eq!(copy(&conn, "A"), (11, false, None, None));
+        cancel_stock_count(&mut conn, id).unwrap();
+        assert_eq!(copy(&conn, "A"), (7, true, Some(7), Some(8)));
+    }
+
+    #[test]
+    fn test_cancel_stock_count_req205_returns_item_to_uncounted() {
+        // REQ-205 / 35「開始・やめる・戻す」（T7）: この棚卸しの数を全部取り消した商品は「まだ」に戻る
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "A", 9);
+        save(&mut conn, "A", 5, "2026-12-20").unwrap();
+        let st_id = start(&mut conn);
+        let seven = save(&mut conn, "A", 7, X).unwrap().id;
+        let six = save(&mut conn, "A", 6, X).unwrap().id;
+        cancel_stock_count(&mut conn, six).unwrap();
+        assert_eq!(copy(&conn, "A").0, 7);
+        assert_eq!(
+            board_row(&conn, st_id, "A"),
+            (Some(7), Some(2), false, false)
+        );
+        cancel_stock_count(&mut conn, seven).unwrap();
+        assert_eq!(copy(&conn, "A").0, 5);
+        assert_eq!(board_row(&conn, st_id, "A"), (None, None, true, false));
+        assert_eq!(assert_marks_match_completion(&mut conn, st_id), 1);
+        let zeroed = zero_uncounted_items(&mut conn, st_id, &["A".to_string()], X).unwrap();
+        assert_eq!((zeroed.len(), copy(&conn, "A").0), (1, 0));
+    }
+
+    #[test]
+    fn test_cancel_stock_count_req205_refuses_only_valued_counts() {
+        // REQ-205 / SPEC-STK-CNT-D6（T8）: 終えた棚卸し（差し替えられたものも）が使った数だけを断る
+        let refused = |conn: &mut DbConnection, id: i64| {
+            let state =
+                |conn: &DbConnection| (copy(conn, "A"), cancel_logs(conn), all_counts(conn));
+            let before = state(conn);
+            match cancel_stock_count(conn, id) {
+                Err(BizError::ValidationFailed(message)) => assert_eq!(
+                    message,
+                    "終えた棚卸しの数なので、取り消せません。今の数を打ってください"
+                ),
+                other => panic!("断りを期待: {other:?}"),
+            }
+            assert_eq!(state(conn), before);
+        };
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 10);
+        let first = start(&mut conn);
+        let typo = save(&mut conn, "A", 7, X).unwrap().id;
+        let used = save(&mut conn, "A", 6, X).unwrap().id;
+        assert_eq!(finish_with(&mut conn, first, &[], &[]), 600);
+        let read = |conn: &DbConnection| serde_json::to_value(record(conn, first)).unwrap();
+        let before = read(&conn);
+        refused(&mut conn, used);
+        cancel_stock_count(&mut conn, typo).unwrap();
+        let after = save(&mut conn, "A", 9, "2027-01-10").unwrap().id;
+        cancel_stock_count(&mut conn, after).unwrap();
+        assert_eq!((read(&conn), copy(&conn, "A").0), (before, 6));
+
+        // 戻して数え直した数は取り消せて、前のままに戻る
+        let second = reopen(&mut conn, first);
+        let recount = save(&mut conn, "A", 9, "2027-01-11").unwrap().id;
+        assert_eq!(
+            board_row(&conn, second, "A"),
+            (Some(9), Some(-1), false, false)
+        );
+        cancel_stock_count(&mut conn, recount).unwrap();
+        assert_eq!(
+            board_row(&conn, second, "A"),
+            (Some(6), Some(-4), false, false)
+        );
+        assert_eq!(finish_with(&mut conn, second, &[], &[]), 600);
+
+        // もう一度戻し、9 で終える。差し替えられた棚卸しが使う 6 も断る
+        let third = reopen(&mut conn, second);
+        let nine = save(&mut conn, "A", 9, "2027-01-11").unwrap().id;
+        assert_eq!(finish_with(&mut conn, third, &[], &[]), 900);
+        refused(&mut conn, used);
+        refused(&mut conn, nine);
     }
 }

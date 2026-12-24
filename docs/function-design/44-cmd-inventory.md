@@ -748,7 +748,7 @@ struct MovementSourceLink {
 
 - 出力: `kind` は generated literal union（D-061）。`saved_at` は movement の `created_at` か計数の `counted_at`（どちらも PC の時刻の `%Y-%m-%dT%H:%M:%S`）。`stock_unit` は計数の商品の今の単位で、画面は計数の値をこの単位で描く（商品情報の取得〈`get_stock_detail`〉だけが失敗しても、長さの商品の計数 450 を「4.5 m」と出せる）。計数の `source` は label「棚卸し #{id}」、route `/stocktake/records/{id}`（§23.10 の source の解決の棚卸しの行と同じ）。`MovementRecord` の形は変えない（業務日は履歴の行が持つ）。`total_count` は絞り込みの後の movement と計数の合計。
 - 並び: 新しい順。鍵は業務日で、同じ日の中は、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）がいちばん古く、その後は `saved_at` の順。同じなら movement を計数より前、id の順を足して全順序にする。順は表示のためだけに使い、計数に入っているかを示さない（ADR D1）。`stock_after` は保存した時点の写しのまま並べ直さない（65）。
-- 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。計数は消さない記録なので全部出す。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
+- 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。取り消した計数も出さない。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
 - 合成の置き場: BIZ（§23.10 の `read_history`）。IO は §23.9 の 2 つの読取り（どちらも `pub(crate)` で、並べない）を持つ。BIZ が鍵で並べ、件数を数え、ページを切り、`source` を補う。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数にし、求め直しの読取り（[21](21-io-inventory-repo.md) の `list_ledger_movements_for_product`）と共有する。理由: 鍵を SQL の `ORDER BY` に写すと、同じ規則を Rust と SQL の 2 か所に持つ。1 商品の履歴を全部読んでから並べるので、読む量は 1 商品の行の数に比例する（単店舗の 1 商品で数千行までを見込む。越えて遅くなれば、鍵を列にした SQL の並べ替えへ移す）。
 
 **処理ステップ**:
@@ -888,7 +888,7 @@ struct StockHistoryRow {
 
 - 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。空白も入れて 100 字までで、商品コードの上限（[30](30-biz-product-service.md) の BIZ-01-D5）と同じく UTF-16 code unit で数え、超えたら SQL を組む前に `ValidationFailed` にする。
 - 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
-- 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
+- 並び・`is_voided = 1` と取り消した計数を出さないこと・`source`・`total_count` は `list_movements` と同じ。
 - 前の在庫は返さない。数えた日より前の日付で後から入れた仕入れは在庫に足されないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）、`stock_after − quantity` は実際に無かった数になることがある。
 - 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
 
@@ -1011,7 +1011,8 @@ SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
        sc.product_code, p.name
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
-[WHERE 上と同じ商品・業務日・語の条件]
+WHERE sc.canceled_at IS NULL
+  [AND 上と同じ商品・業務日・語の条件]
 ```
 
 条件を「値が無ければ全部」と 1 つの SQL に書くと、商品を 1 つに決めたときも index を使わず全部の行を読む。だから、値がある分だけ組む。

@@ -198,6 +198,17 @@ pub fn save_stock_count(
     stocktake_service::save_stock_count(&mut conn, &request, &today()).map_err(CmdError::from)
 }
 
+/// 保存した数を 1 つ取り消す（42、35「計数の取り消し」）
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_stock_count(state: State<AppState>, count_id: i64) -> Result<(), CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    stocktake_service::cancel_stock_count(&mut conn, count_id).map_err(CmdError::from)
+}
+
 /// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
 #[tauri::command]
 #[specta::specta]
@@ -325,6 +336,7 @@ mod tests {
             "get_stocktake_record",
             "set_receiving_item_year",
             "save_stock_count",
+            "cancel_stock_count",
             "zero_uncounted_items",
             "list_recheck_products",
             "preview_completion",

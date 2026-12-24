@@ -12,12 +12,23 @@
 - 計数はいつも「今、棚にある数」。`business_date` が `today` と違えば、何も書かずに `ValidationFailed`（「日付が変わりました。棚を見て、もう一度数を打ってください」）。前の日の数を入れる道は無い（TD-1765）。
 - 1 商品 1 TX で `stock_counts` へ INSERT し（`seen_movement_id` = 同じ TX で読んだ `MAX(inventory_movements.id)`、無ければ 0）、[31](31-biz-inventory-service.md) の `recompute_stock` で写しを書く。棚卸しが進行中でなくても保存できる。
 - 結果: 保存した計数の id と、求め直しの後の在庫。これより後の記録はまだ無いので、範囲は出ない。
-- 計数は消さない・書き換えない。誤った数は、打ち直せば後の数だけが効く。再送の照会・冪等の key は持たない（同じ数がもう 1 行入っても、すぐの送り直しなら在庫は変わらない）。
+- 計数は消さず、取り消した日時のほかは書き換えない。誤った数は、打ち直せば後の数だけが効く。打つ商品を間違えた数は取り消す（下の「計数の取り消し」）。再送の照会・冪等の key は持たない（同じ数がもう 1 行入っても、すぐの送り直しなら在庫は変わらない）。
+
+#### 計数の取り消し（SPEC-STK-CNT-D7）
+
+`cancel_stock_count(conn, count_id) -> Result<(), BizError>`。保存した数を 1 件取り消し、在庫を「その数を入れなかった」値にする。1 つの TX で次をする。
+
+1. 終えた棚卸しの明細がその計数で評価していれば（`is_count_valued`。差し替えられた棚卸しの明細も含む）、`ValidationFailed`（「終えた棚卸しの数なので、取り消せません。今の数を打ってください」）。同じ棚卸しで打ち直す前の数と、終えた後に入れた数は取り消せる。
+2. `mark_stock_count_canceled` で `canceled_at` を書く。もう取り消してあれば、何も変えずに成功する（送り直し）。無い番号は `NotFound`。
+3. `recompute_stock` で写しを求め直す。残った計数のうちいちばん新しいものが土台になり、間の入出庫は残る。戻った数が決まらなければ、数え直しの範囲も書く。
+4. 操作ログを書いて COMMIT。
+
+取り消した計数は、求め直しにも、棚卸しの「数えた」にも、履歴にも入れない（[21](21-io-inventory-repo.md)）。この棚卸しで数えた数を全部取り消した商品は「まだ」に戻る。取り消しの理由と、取り消したことを戻す操作は持たない。戻すときは、数を打ち直す。
 
 #### 開始・やめる・戻す
 
 - `start_stocktake` は、始めた時の印（その時点の `stock_counts` の最大 id `start_count_id`。無ければ 0）だけを持つ header を作る。商品ごとの行は作らないので、棚卸し中に登録した商品も、そのまま対象に入る。
-- **「数えた」**は、その商品のいちばん新しい計数の id が `start_count_id` より大きいこと。時計で比べないので、PC の時計を直しても変わらない。それ以外の商品が「まだ」。戻した棚卸しでは、前に評価した商品は全部「数えた」とみなす。
+- **「数えた」**は、その商品の、取り消していないいちばん新しい計数の id が `start_count_id` より大きいこと。時計で比べないので、PC の時計を直しても変わらない。それ以外の商品が「まだ」。戻した棚卸しでは、前に評価した商品は全部「数えた」とみなす。
 - `cancel_stocktake` は、進行中の header だけを消す。計数と在庫は残る。次に始めると、全部の商品が「まだ」から始まる。
 - `reopen_stocktake` は、いちばん新しく終えた棚卸しを戻す（TD-1758）。終えた行は変えず、`replaces_id` でそれを指す新しい header を始める。前の額と明細は残り、やめれば前の記録がそのまま有効に戻る。前のものは、差し替えた棚卸しを終えたときに、記録の一覧で `replaced` になる。
 - どれも進行中は 1 つだけの決まりに従う（進行中があれば `StocktakeInProgress`）。商品が 1 つも無ければ `ValidationFailed`。
@@ -69,7 +80,7 @@
 #### 読取り
 
 - 差異（`difference`）は、数えた数 −（初めに棚卸しを始める前の計数に、数えた時までに入っている入出庫を足した帳簿）。この棚卸しで打ち直す前の数とは比べない。戻した棚卸しでは、差し替えをたどった初めの棚卸しを始める前の計数と比べる。この棚卸しで数えていない商品は NULL。`stock_ledger::difference` で求め、完了のときに明細へ書く。表示用で、在庫を動かさない。
-- 進行中の一覧 `read_stocktake_board(conn, stocktake_id) -> Vec<StocktakeBoardItem>`: 全部の商品を、商品コードの順で返す（並べ替えと絞り込みは画面。商品の名前・在庫・価格は商品の一覧が持つので返さない）。無い棚卸しは `NotFound`、終えた棚卸しは `StocktakeNotInProgress`。画面は、数を保存した後に読み直す。
+- 進行中の一覧 `read_stocktake_board(conn, stocktake_id) -> Vec<StocktakeBoardItem>`: 全部の商品を、商品コードの順で返す（並べ替えと絞り込みは画面。商品の名前・在庫・価格は商品の一覧が持つので返さない）。無い棚卸しは `NotFound`、終えた棚卸しは `StocktakeNotInProgress`。画面は、数を保存するか取り消した後に読み直す。
   - 数は、選びを変えずに終えるときに評価に使う計数。始めた棚卸しでは、いちばん新しい計数。戻した棚卸しでは、戻した後に数えた商品だけがいちばん新しい計数で、ほかは前の明細の計数。差も上の式で同じ計数から求める。初めの棚卸しを始める前の計数なら「まだ数えていない」ので、数・日・差を返さない。
   - `uncounted`・`recheck` は、「完了」の表の同じ名の条件。範囲の有無は基準日で変わらないので、基準日を受けない。選び直した後に終えられるかは `preview_completion` が答える。
   - 前回の数は、前回の棚卸し（§20.6b）の評価数量。前回の明細に無い商品は None。
@@ -82,12 +93,13 @@
 pub fn save_stock_count(conn: &mut DbConnection, req: &SaveStockCountRequest, today: &str) -> Result<StockCountSaveResult, BizError>
 pub fn zero_uncounted_items(conn: &mut DbConnection, stocktake_id: i64, product_codes: &[String], today: &str) -> Result<Vec<StockCountSaveResult>, BizError>
 pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTarget>, BizError>
+pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), BizError>
 pub fn read_stocktake_board(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, BizError>
 ```
 
 #### 操作ログ
 
-開始・戻す・やめる・完了は、COMMIT の後（TX の外）に 1 行ずつ書き、書けなければ警告だけにする。計数の保存と「0 にする」は操作ログを書かない（今の数の入力と同じ。計数は `stock_counts` に残る）。仕入れの明細の答えの付け替え（§20.4a の `set_receiving_item_year`）も書かない。
+開始・戻す・やめる・完了は、COMMIT の後（TX の外）に 1 行ずつ書き、書けなければ警告だけにする。計数の取り消しは、取り消しと同じ TX で書き、書けなければ取り消しも戻す。計数の保存と「0 にする」は操作ログを書かない（今の数の入力と同じ。計数は `stock_counts` に残る）。仕入れの明細の答えの付け替え（§20.4a の `set_receiving_item_year`）も書かない。
 
 | operation_type | summary | detail_json の key |
 |---|---|---|
@@ -95,6 +107,7 @@ pub fn read_stocktake_board(conn: &DbConnection, stocktake_id: i64) -> Result<Ve
 | `stocktake_reopen` | 「終えた棚卸しを戻しました」 | `stocktake_id`・`replaces_id` |
 | `stocktake_cancel` | 「棚卸しをやめました」 | `stocktake_id`・`replaces_id`（戻した棚卸しでなければ null） |
 | `stocktake_complete` | 「棚卸しを確定しました（差異: {difference_count}件、仕入原価総額: ¥{total_cost}）」 | `stocktake_id`・`total_cost`・`total_items`・`difference_count` |
+| `stock_count_cancel` | 「数を取り消しました」 | `count_id`・`product_code`・`count_value`・`business_date` |
 
 - `total_items` は書いた明細の数、`difference_count` はそのうち差異が null でなく 0 でない数。
 
@@ -156,9 +169,9 @@ fn cancel_stocktake(conn: &mut DbConnection, stocktake_id: i64) -> Result<(), Bi
 
 ---
 
-### 20.4 save_stock_count・zero_uncounted_items・list_recheck_products・read_stocktake_board
+### 20.4 save_stock_count・cancel_stock_count・zero_uncounted_items・list_recheck_products・read_stocktake_board
 
-契約は本書冒頭の「計数の保存」「完了」（「まだ」の商品を片付ける操作）「読取り」、シグネチャは同じ節の code block。棚卸しは商品コードだけを受ける。番号から商品を引くのは商品の読取り（D-188）。
+契約は本書冒頭の「計数の保存」「計数の取り消し」「完了」（「まだ」の商品を片付ける操作）「読取り」、シグネチャは同じ節の code block。棚卸しは商品コードだけを受ける。番号から商品を引くのは商品の読取り（D-188）。
 
 **処理ステップ**（`save_stock_count`）:
 

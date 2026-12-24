@@ -277,7 +277,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - CMD-05b: list_inventory_records / get_disposal_record
 /// - CMD-13: create_transfer / get_transfer_record
 /// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / read_stocktake_board / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
+/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / read_stocktake_board / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / cancel_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
 /// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
 ///
 /// Phase 2 以降で段階的に拡張する。
@@ -358,6 +358,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::get_stocktake_record,
         cmd::stocktake_cmd::set_receiving_item_year,
         cmd::stocktake_cmd::save_stock_count,
+        cmd::stocktake_cmd::cancel_stock_count,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
         cmd::stocktake_cmd::preview_completion,
@@ -1814,6 +1815,7 @@ pub fn run() {
             cmd::stocktake_cmd::get_stocktake_record,
             cmd::stocktake_cmd::set_receiving_item_year,
             cmd::stocktake_cmd::save_stock_count,
+            cmd::stocktake_cmd::cancel_stock_count,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,
             cmd::stocktake_cmd::preview_completion,

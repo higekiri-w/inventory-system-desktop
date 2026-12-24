@@ -230,6 +230,8 @@ export const commands = {
 	setReceivingItemYear: (receivingItemId: number, answer: YearAnswer) => typedError<null, CmdError>(__TAURI_INVOKE("set_receiving_item_year", { receivingItemId, answer })),
 	// 今の数を保存する（棚卸しが無いときも使う。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
 	saveStockCount: (request: SaveStockCountRequest) => typedError<StockCountSaveResult, CmdError>(__TAURI_INVOKE("save_stock_count", { request })),
+	// 保存した数を 1 つ取り消す（42、35「計数の取り消し」）
+	cancelStockCount: (countId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stock_count", { countId })),
 	// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
 	zeroUncountedItems: (stocktakeId: number, productCodes: string[]) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）

@@ -10,6 +10,7 @@
 | reopen_stocktake | `stocktake_id`（終えた棚卸し） | Result<Stocktake, CmdError>（始めた、差し替える棚卸し） |
 | cancel_stocktake | `stocktake_id` | Result<(), CmdError> |
 | save_stock_count | request: SaveStockCountRequest（`product_code`・`count_value: i64`・`business_date: String`） | Result<StockCountSaveResult, CmdError>（`id`・`stock`） |
+| cancel_stock_count | `count_id` | Result<(), CmdError>（[35](35-biz-stocktake-service.md) の「計数の取り消し」。終えた棚卸しの数は `validation`、無い番号は `not_found`） |
 | zero_uncounted_items | `stocktake_id`・`product_codes: Vec<String>` | Result<Vec<StockCountSaveResult>, CmdError> |
 | list_recheck_products | なし | Result<Vec<CountRecoveryTarget>, CmdError> |
 | read_stocktake_board | `stocktake_id` | Result<Vec<StocktakeBoardItem>, CmdError>（`product_code`・`previous_quantity`・`count_value`・`count_date`・`difference`・`uncounted`・`recheck`。[35](35-biz-stocktake-service.md) の「読取り」。書かない読取り） |
@@ -31,6 +32,8 @@ fn save_stock_count(state: State<AppState>, request: SaveStockCountRequest) -> R
 fn zero_uncounted_items(state: State<AppState>, stocktake_id: i64, product_codes: Vec<String>) -> Result<Vec<StockCountSaveResult>, CmdError>
 #[tauri::command]
 fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecoveryTarget>, CmdError>
+#[tauri::command]
+fn cancel_stock_count(state: State<AppState>, count_id: i64) -> Result<(), CmdError>
 #[tauri::command]
 fn read_stocktake_board(state: State<AppState>, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, CmdError>
 #[tauri::command]
@@ -112,7 +115,7 @@ fn cancel_stocktake(state: State<AppState>, stocktake_id: i64) -> Result<(), Cmd
 
 **処理ステップ**: state.db.lock() で接続を取り、同じ名の BIZ の関数（[35](35-biz-stocktake-service.md) §20.3）を呼び、BizError を §22.3 で変換する。
 
-#### save_stock_count・zero_uncounted_items・list_recheck_products・read_stocktake_board
+#### save_stock_count・cancel_stock_count・zero_uncounted_items・list_recheck_products・read_stocktake_board
 
 シグネチャと入出力は本書冒頭の D-118 の節の表と code block。CMD は state.db.lock() で接続を取り、日付が要るものには PC の今日（`chrono::Local`）を読んで BIZ（[35](35-biz-stocktake-service.md) §20.4）へ渡し、BizError を §22.3 で変換するだけ（業務条件を置かない）。
 
@@ -202,7 +205,7 @@ fn get_stocktake_record(
 
 read-only であり、冪等キー / 操作ログ記録には関与しない。
 
-CMD-10 の command は `get_active_stocktake`・`start_stocktake`・`reopen_stocktake`・`cancel_stocktake`・`read_stocktake_board`・`get_last_completed_stocktake`・`get_stocktake_record`・`set_receiving_item_year`・`save_stock_count`・`zero_uncounted_items`・`list_recheck_products`・`preview_completion`・`complete_stocktake` の 13 本（`src-tauri/src/lib.rs` の 2 つの一覧）。
+CMD-10 の command は `get_active_stocktake`・`start_stocktake`・`reopen_stocktake`・`cancel_stocktake`・`read_stocktake_board`・`get_last_completed_stocktake`・`get_stocktake_record`・`set_receiving_item_year`・`save_stock_count`・`cancel_stock_count`・`zero_uncounted_items`・`list_recheck_products`・`preview_completion`・`complete_stocktake` の 14 本（`src-tauri/src/lib.rs` の 2 つの一覧）。
 
 ---
 

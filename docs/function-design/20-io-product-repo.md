@@ -585,12 +585,14 @@ fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_a
 #### 評価の明細（`pub(crate)`）
 
 ```
+pub(crate) fn is_count_valued(conn: &DbConnection, count_id: i64) -> Result<bool, DbError>
 pub(crate) fn list_targets(conn: &DbConnection, stocktake: &Stocktake) -> Result<Vec<StocktakeTarget>, DbError>
 pub(crate) fn insert_stocktake_item(conn: &DbConnection, stocktake_id: i64, item: &NewStocktakeItem) -> Result<(), DbError>
 pub(crate) fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeRecordItemRow>, DbError>
 ```
 
-- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、いちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。最新の計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
+- `is_count_valued`: 終えた棚卸しの明細（差し替えられた棚卸しのものも含む）が、その計数で評価しているか
+- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、取り消していないいちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。その計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
 - `insert_stocktake_item`: 終えるときに評価の 1 行を書く。書き換える関数は持たない
 - `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品コードの順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細と、進行中の一覧の前回の数が使う）
 
