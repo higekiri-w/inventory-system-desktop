@@ -22,7 +22,10 @@ import {
 import { reg } from "./data/config";
 import { all as items, product, saveItem } from "./data/goods";
 import { brands, houses } from "./data/regist";
+import { days } from "./data/sales";
 import type { Delivery, Item, Line } from "./data/types";
+import { kadd } from "./legacy/bulk";
+import { summary } from "./legacy/home";
 import {
   Ask,
   Btn,
@@ -41,11 +44,19 @@ import {
   useMark,
   view,
 } from "./parts";
-import { enter, goTo, kadd, summary } from "./legacy/port";
-import { $, NAV, R2, amount, both, digits, dlgopen, focusIn, have, plain } from "./shared";
+import { enter, goTo } from "./screens/shell";
+import { $, NAV, R2, amount, both, digits, dkey, dlgopen, focusIn, have, plain } from "./shared";
 import { S } from "./state";
 
-const EMPTY = (): Delivery => ({ house: "", day: "", lines: [] });
+/** 選んでいる仕入れを、一覧の初めに戻す。復元の後など、別の画面が開いている仕入れを替えたときにも使う */
+const resetBox = () => {
+  S.dv = deliveries[0] ?? { house: "", day: "", lines: [] };
+  S.cur = 0;
+};
+resetBox();
+S.result = null;
+S.bgone = null;
+S.onceBack = null;
 const dv = () => S.dv; // 開いている仕入れ
 const cur = () => S.cur; // 右に大きく出している商品
 const result = () => S.result; // 在庫に入れた直後だけ、右に結果を出す
@@ -114,6 +125,37 @@ const bmatch = (t: string) => {
     (i) => !i.gone && words.every((x) => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)),
   );
 };
+
+// ---- レジへ送る売価と、今回だけ安い原価。仕入れの画面だけの物ではないので、集めるときに data/ へ移す
+/** 新しい売価の値札がまだ */
+const tagless = (i: Item) =>
+  !!i.tagWait ||
+  deliveries.some((d) => d.lines.some((l) => l.i === i && l.priceChoice === "change" && !l.tagged));
+/** 今の売価が、まだレジに届いていない */
+export const unsent = (i: Item): boolean => !i.clash && i.reg !== i.price && !tagless(i);
+export function flush(): void {
+  if (!reg.ok) return;
+  for (const i of items()) if (unsent(i) && (i.price ?? 0) > 0) saveItem(i, { reg: i.price });
+}
+/** レジと違う売価を、どちらかに決める */
+export function settleClash(i: Item, useReg: boolean): void {
+  if (useReg) {
+    saveItem(i, { price: i.clash, reg: i.clash, tagWait: have(i) > 0 });
+    S.back = null;
+  }
+  saveItem(i, { clash: null });
+}
+/** 今回だけ安い原価で仕入れた数 */
+export const onceN = (i: Item): number => i.once?.n ?? i.once?.l?.put ?? 0;
+const soldAfter = (i: Item, day: number) =>
+  days
+    .filter((x) => x.y === 2026 && x.m * 100 + x.d > day)
+    .flatMap((x) => x.bills.filter((b) => b.answer !== "order"))
+    .flatMap((b) => b.lines.filter((l) => (b.item?.name ?? l.name) === i.name))
+    .reduce((n, l) => n + l.n, 0);
+/** 安く仕入れた分が、もう売り切れた */
+export const onceDue = (i: Item): boolean =>
+  !!i.once && onceN(i) > 0 && soldAfter(i, dkey(i.once.day)) >= onceN(i);
 
 // ---- 右の欄
 function Entry({
@@ -678,11 +720,12 @@ export const select = (k: number) => {
   edit = "";
   paint();
 };
-/** 復元の後など、別の画面が開いている仕入れを替えたとき */
-export const resetBox = () => {
-  S.dv = deliveries[0] ?? EMPTY();
-  S.cur = 0;
-};
+/** バックアップから戻した後。開いていた仕入れがもう無ければ、替える */
+export function forget(): void {
+  if (deliveries.includes(S.dv)) return;
+  resetBox();
+  brows();
+}
 const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;
@@ -900,6 +943,12 @@ export const Box = memo(function Box() {
 export function boxlist() {
   listView.redraw();
 }
+/** この画面へ移ってきたとき */
+export const arrive: (t: HTMLElement) => void = () => {
+  S.bgone = null;
+  boxlist();
+  $("bnewbox").focus();
+};
 function Dword({ d }: { d: Delivery }) {
   const w = waits(d);
   if (ended(d)) return "済み";

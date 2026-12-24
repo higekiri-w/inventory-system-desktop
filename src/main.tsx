@@ -2,7 +2,6 @@ import "./ui/next.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Frame } from "./ui/Frame";
-import { init as base } from "./ui/legacy/base";
 import { init as box } from "./ui/legacy/box";
 import { init as home } from "./ui/legacy/home";
 import { init as goods } from "./ui/legacy/goods";
@@ -27,7 +26,6 @@ flushSync(() => {
   createRoot(root).render(<Frame />);
 });
 for (const init of [
-  base,
   box,
   home,
   goods,

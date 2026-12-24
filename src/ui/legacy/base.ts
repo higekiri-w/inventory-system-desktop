@@ -1,6 +1,5 @@
-// @ts-nocheck 下絵のまま。JSX に替えるときに外す
-import { deliveries } from "../data/box";
-import { amount, digits, have, R2 } from "../shared";
+// @ts-nocheck ほかの組がまだ使う、読み直しと文字列の版。集めるときに消す
+import { have } from "../shared";
 import { S } from "../state";
 export { sentText } from "../data/config";
 export { clashes, deptName, mates, msOf, partsOf, serKey, serName, untagged } from "../data/goods";
@@ -29,8 +28,6 @@ export const words1 = (t) =>
     .split(" ")
     .map((x) => `<span class="nw">${x}</span>`)
     .join(" ");
-S.dv = deliveries[0] ?? { house: "", day: "", lines: [] };
-S.cur = 0;
 // 店主が決めることにだけ印を付ける。届くのを待つだけのものには付けない。
 export const mark = (t) =>
   /(足りない|多い|返す|替える|数え直す|上がった|まだ|もう一度数える|ですか|違う)$/.test(t)
@@ -82,25 +79,3 @@ export function err(input, text) {
 }
 export const stepper = (html) =>
   `<span class="step"><button type="button" data-step="-1" aria-label="1減らす">−</button>${html}<button type="button" data-step="1" aria-label="1増やす">＋</button></span>`;
-export const bump = (box, n) => {
-  if (box.dataset.u === "m") box.value = R2(Math.max(0, (amount(box.value, "m") || 0) + n / 10));
-  else box.value = Math.max(0, (+digits(box.value) || 0) + n);
-  box.dispatchEvent(new window.Event("input", { bubbles: true }));
-};
-// 道筋で戻ったときは、絞り込みや打ちかけをそのまま残す
-export function init() {
-  document.addEventListener("click", (e) => {
-    const n = e.target.dataset?.step;
-    if (n) bump(e.target.closest(".step").querySelector("input"), +n);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (
-      e.target.closest?.(".step") &&
-      e.target.tagName === "INPUT" &&
-      (e.key === "ArrowUp" || e.key === "ArrowDown")
-    ) {
-      e.preventDefault();
-      bump(e.target, e.key === "ArrowUp" ? 1 : -1);
-    }
-  });
-}
