@@ -1181,6 +1181,13 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
     const FIRST: &str = "ALTER TABLE products ADD COLUMN synthetic TEXT;";
     let (backup_dir, source) = setup_test_db();
     seed_every_table(&source);
+    source
+        .execute(
+            r#"INSERT INTO operation_logs VALUES
+               (2, 'backup_restore', '前の復元', '{"attempt_id":"前の復元"}', '2026-12-02T09:00:00')"#,
+            [],
+        )
+        .unwrap();
     // 控えを取ると、元の DB にだけ操作の記録が 1 行増えるので、その前に読む
     let mut in_backup = all_tables(&source);
     let backup = backup_of(&source, &backup_dir, "b");
@@ -1222,7 +1229,7 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
         assert_eq!(all_tables(&reopened), in_current);
     }
 
-    // 復元が書く物（採番の 2 表・一覧の設定の 2 行・復元の記録）を除いて比べる。採番は restore.rs の試験が見る
+    // 復元が書く採番の 2 表と一覧の設定の 2 行を除いて比べる。採番は restore.rs の試験が見る
     let kept = |mut tables: Vec<(String, Vec<Vec<Value>>)>| {
         tables.retain(|(table, _)| {
             !["instore_code_groups", "instore_code_sequence"].contains(&table.as_str())
@@ -1234,25 +1241,44 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
                     RESTORE_JAN_CLEARED_PRODUCTS_KEY,
                 ]
                 .contains(&key.as_str()),
-                ("operation_logs", [_, Value::Text(kind), ..]) => kind != "backup_restore",
                 _ => true,
             });
         }
         tables
     };
-    // 版の記録（適用時刻を含む）は、下で版だけを比べる
+    // 新しい版の適用時刻だけは、比べる前に空にする
     let tables_of = |conn: &DbConnection| {
         let mut tables = all_tables(conn);
-        tables.retain(|(table, _)| table != "schema_versions");
+        for (table, rows) in &mut tables {
+            if table == "schema_versions" {
+                rows.iter_mut()
+                    .filter(|row| row[0] != Value::Integer(BASE_VERSION))
+                    .for_each(|row| row[1] = Value::Null);
+            }
+        }
+        tables
+    };
+    // 復元の記録は最後の 1 行だけを除く。前の復元の記録が消えても、今回の分が 2 行でも、残りが期待値と違う
+    let after_restore = |conn: &DbConnection| {
+        let mut tables = kept(tables_of(conn));
+        let (_, logs) = tables
+            .iter_mut()
+            .find(|(table, _)| table == "operation_logs")
+            .unwrap();
+        assert_eq!(
+            logs.pop().unwrap()[1],
+            Value::Text("backup_restore".to_string())
+        );
         tables
     };
     let bytes = std::fs::read(&backup).unwrap();
     let _migrations = synthetic::add(&[FIRST]);
-    // 期待値は移行の前の行。移行を通した DB と比べると、移行が壊した行を見落とす。移行が足す列（NULL）だけを補う
-    in_backup.retain(|(table, _)| table != "schema_versions");
+    // 期待値は移行の前の行。移行を通した DB と比べると、移行が壊した行を見落とす。移行が足す列（NULL）と版の行だけを補う
     for (table, rows) in &mut in_backup {
-        if table == "products" {
-            rows.iter_mut().for_each(|row| row.push(Value::Null));
+        match table.as_str() {
+            "products" => rows.iter_mut().for_each(|row| row.push(Value::Null)),
+            "schema_versions" => rows.push(vec![Value::Integer(BASE_VERSION + 1), Value::Null]),
+            _ => {}
         }
     }
 
@@ -1267,18 +1293,11 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
     let (restored, result) = restore_with_result(fresh, &dir, &backup);
     assert_eq!(std::fs::read(&backup).unwrap(), bytes);
     assert!(result.missing_products.is_empty());
-    assert_eq!(kept(tables_of(&restored)), in_backup);
+    assert_eq!(after_restore(&restored), in_backup);
     drop(restored);
     let reopened =
         crate::db::open_existing_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
-    assert_eq!(kept(tables_of(&reopened)), in_backup);
-    assert_eq!(
-        dump(&reopened, "SELECT version FROM schema_versions ORDER BY 1"),
-        [
-            vec![Value::Integer(BASE_VERSION)],
-            vec![Value::Integer(BASE_VERSION + 1)]
-        ]
-    );
+    assert_eq!(after_restore(&reopened), in_backup);
     assert!(dump(&reopened, "SELECT * FROM pragma_foreign_key_check").is_empty());
     assert_eq!(missing_json(&reopened), serde_json::json!([]));
 }
