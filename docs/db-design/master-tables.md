@@ -253,7 +253,7 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 問屋ID |
 | name | TEXT | NOT NULL, UNIQUE | 問屋名 |
-| year_end_cutoff | TEXT | NULLABLE, CHECK（NULL か `MM-DD` の形） | 年内の境（この月日までの伝票の日付が年内。NULL = 境なし） |
+| year_end_cutoff | TEXT | NULLABLE, CHECK（NULL か `MM-DD` の形） | 年内の境（届いた日の月日がこの日までなら年内。後なら年内か翌年かを聞く〈D-204〉。NULL = 境なし） |
 | created_at | TEXT | NOT NULL | 作成日時 |
 | updated_at | TEXT | NULLABLE | 最終変更日時（名前か境を変えたとき） |
 
