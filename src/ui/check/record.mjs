@@ -132,6 +132,15 @@ const drop = tokens.remove;
 tokens.remove = function (...a) {
   if (this.value) drop.apply(this, a);
 };
+// happy-dom の insertAdjacentHTML は、足す先を見ずに読むので、tbody に足す tr と td が消える。本物の browser は残す
+const adder = owner("insertAdjacentHTML");
+const adjacent = adder.insertAdjacentHTML;
+adder.insertAdjacentHTML = function (at, text) {
+  if (this.tagName !== "TBODY" || at !== "beforeend") return adjacent.call(this, at, text);
+  const box = this.ownerDocument.createElement("tbody");
+  box.innerHTML = text;
+  while (box.firstChild) this.appendChild(box.firstChild);
+};
 // 印刷と読み直しは、画面に跡が残らないので、頼んだことを記録する
 Object.defineProperty(Window.prototype, "print", {
   configurable: true,
