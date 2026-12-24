@@ -137,35 +137,6 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// Failpoint（テスト専用）
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-pub(crate) mod failpoint {
-    use std::{cell::Cell, thread::LocalKey};
-
-    thread_local! {
-        pub static CREATE_PRODUCT_AFTER_INSERT: Cell<bool> = const { Cell::new(false) };
-        pub static CREATE_PRODUCT_AFTER_MOVEMENT: Cell<bool> = const { Cell::new(false) };
-        pub static UPDATE_PRODUCT_AFTER_PRICE_HISTORY: Cell<bool> = const { Cell::new(false) };
-    }
-
-    // test が明示 spawn した thread から BIZ を呼ぶ場合は武装が届かない（意図的に武装するなら spawn 先で arm する）。
-
-    /// RAII ガード — Drop 時にフラグを自動リセット（並列テスト汚染防止）
-    pub struct FailpointGuard(&'static LocalKey<Cell<bool>>);
-    impl Drop for FailpointGuard {
-        fn drop(&mut self) {
-            self.0.with(|flag| flag.set(false));
-        }
-    }
-    pub fn arm(flag: &'static LocalKey<Cell<bool>>) -> FailpointGuard {
-        flag.with(|flag| flag.set(true));
-        FailpointGuard(flag)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // 関数
 // ---------------------------------------------------------------------------
 
@@ -2657,4 +2628,33 @@ pub fn commit_import(
         updated_count,
         skipped_count: 0, // 未選択の行は受け取らず、上書きの競合時は全体を戻す。
     })
+}
+
+// ---------------------------------------------------------------------------
+// Failpoint（テスト専用）
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+pub(crate) mod failpoint {
+    use std::{cell::Cell, thread::LocalKey};
+
+    thread_local! {
+        pub static CREATE_PRODUCT_AFTER_INSERT: Cell<bool> = const { Cell::new(false) };
+        pub static CREATE_PRODUCT_AFTER_MOVEMENT: Cell<bool> = const { Cell::new(false) };
+        pub static UPDATE_PRODUCT_AFTER_PRICE_HISTORY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    // test が明示 spawn した thread から BIZ を呼ぶ場合は武装が届かない（意図的に武装するなら spawn 先で arm する）。
+
+    /// RAII ガード — Drop 時にフラグを自動リセット（並列テスト汚染防止）
+    pub struct FailpointGuard(&'static LocalKey<Cell<bool>>);
+    impl Drop for FailpointGuard {
+        fn drop(&mut self) {
+            self.0.with(|flag| flag.set(false));
+        }
+    }
+    pub fn arm(flag: &'static LocalKey<Cell<bool>>) -> FailpointGuard {
+        flag.with(|flag| flag.set(true));
+        FailpointGuard(flag)
+    }
 }
