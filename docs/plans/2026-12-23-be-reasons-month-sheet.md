@@ -32,9 +32,9 @@ Goal Invariant:
 
 ## Scope
 
-始める条件: 旧レジを消す計画（branch `docs/remove-old-register`、fc0e5ae4）と、棚卸しの 2 本（`docs/stocktake-simple`、ae6d196e。`docs/receiving-answers`、131b851e）が main に入っていること。仕入れを分けて入れる計画（branch `docs/be-receiving-followup`）とは、順を問わない。
+#438（棚卸し）、#439（仕入れの答え）、#440（棚卸しの一覧と数の取り消し）の順の上に積み、その後に merge する（[Stacked train](../DEV_WORKFLOW.md#stacked-train)）。下の file・関数・節・試験の名は `6264bb60` のもの。仕入れを分けて入れる計画（branch `docs/be-receiving-followup`）とは、順を問わない。
 
-**表。** 起点の版の SQL（`src-tauri/src/db/schema_v_base.rs`）を直し、番号を main の最大の版より 1 大きくする。起点の hash と、断る版の試験も替える。
+**表。** 起点の版の SQL（`src-tauri/src/db/schema_v_base.rs`）を直し、番号を 30 にする。`src-tauri/src/db/migration.rs` の起点の試験（断る版の一覧、番号の比べ、SQL の hash、列の一覧）も替える。27〜29 は、積む先の 3 本が使った番号で、28 は仕入れの確定の計画（branch `feat/draft-no-pending`）も使う。どれの DB も断る。その計画とは、後に入る方が番号を上げる。積む先か main の最大の版がもう 30 以上なら、それより 1 大きくする。
 
 - `receiving_records`・`disposal_records`・`transfer_records`: `cancel_reason` と、その CHECK を外す。取り消したかどうかは `canceled_at` だけで決まる。
 - `disposal_items`: `disposal_type`・`reason` を外す。
@@ -42,19 +42,21 @@ Goal Invariant:
 **Rust（`src-tauri/src/` からの path）。**
 
 - `biz/inventory_service/disposal.rs`・`db/disposal_repo.rs`: `create_disposal` の明細から `disposal_type`・`reason` を外し、理由の検査と、型 `DisposalType` を消す。再送の照合値は、商品・数・原価で作る。詳細の応答からも 2 項目を外す。
-- `biz/inventory_service/cancel.rs`・`cmd/inventory_cmd.rs`・`db/inventory_common.rs`: `cancel_inventory_record(record_type, record_id)` にし、理由の引数と検査を消す。入庫・廃棄・ばらすの詳細の応答から `cancel_reason` を外す。
-- `db/month_sheet_repo.rs`（新規）・`db/mod.rs`: 月の入庫の明細と、月の廃棄の明細を読む 2 つの関数。
+- `biz/inventory_service/cancel.rs`・`cmd/inventory_cmd.rs`: `cancel_inventory_record(record_type, record_id)` にし、理由の引数と検査を消す。
+- `db/inventory_common.rs`: `get_record_cancel` は `canceled_at` だけを返し、`mark_record_canceled` は理由を受けない。`db/receiving_repo.rs`・`db/disposal_repo.rs`・`db/transfer_repo.rs`: 詳細の応答から `cancel_reason` を外す。
+- `db/month_sheet_repo.rs`（新規）・`db/mod.rs`: 月の入庫の明細と、月の廃棄の明細を読む 2 つの関数。在庫に入れた日を引く式も、ここに置く。
 - `biz/inventory_service/month_sheet.rs`（新規）・`mod.rs`: `get_month_stock_sheet(conn, month)`。金額と合計は、`biz::unit_amount` の今の関数で求める。
 - `cmd/disposal_cmd.rs`・`lib.rs`: command `get_month_stock_sheet` と、2 か所の登録。`src/lib/bindings.ts` は作り直す。
 - `src-tauri/tests/design_compliance_test.rs`: 21 と 31 の対応表に、新しい 2 つの module を足す。
+- 今ある試験は、下の「消すか書き替える試験」のとおり直す。
 
 **設計正本。**
 
-- [31](../function-design/31-biz-inventory-service.md) の §12.6・§12.6a・§12.6c・§12.8 と、新しい §12.6d。[21](../function-design/21-io-inventory-repo.md) の §10.2・§10.5・§10.5a・§10.5b と、新しい §10.5c。[44](../function-design/44-cmd-inventory.md) の §23.7〜§23.7b・§23.13。[65](../function-design/65-inventory-record-traceability.md) の TRACE-D4・D10・D14、§65.4.1、§65.5、§65.5b、§65.6.1、§65.7.2、§65.9。[10](../function-design/10-common-rules.md) の「入力の行の数量の加算」のうち、廃棄の行の統合。
-- [transaction-tables](../db-design/transaction-tables.md) の「取消の列」と `disposal_items`、[DB_DESIGN](../DB_DESIGN.md) の D-6 の取消の項と CHECK の一覧、`docs/architecture/` の biz（廃棄の入力と検査）と cmd（CMD-05・06）。
+- [31](../function-design/31-biz-inventory-service.md) の §12.6・§12.6a・§12.6c・§12.8 と、新しい §12.6d。[21](../function-design/21-io-inventory-repo.md) の §10.2・§10.5・§10.5a・§10.5b と、新しい §10.5c。[44](../function-design/44-cmd-inventory.md) の §23.7・§23.7b・§23.13。[65](../function-design/65-inventory-record-traceability.md) の §65.0、TRACE-D4・D10、§65.4.1、§65.5、§65.5b、§65.6.1、§65.7.2、§65.9。[10](../function-design/10-common-rules.md) の「入力の行の数量の加算」のうち、廃棄の行の統合。
+- [transaction-tables](../db-design/transaction-tables.md) の「取消の列」と `disposal_items`、[DB_DESIGN](../DB_DESIGN.md) の D-6 の取消の項と CHECK の一覧、`docs/architecture/` の biz（廃棄の入力と検査）と cmd（CMD-05・06）、[22](../function-design/22-mnt-migration.md) §3.1 の起点の番号。
 - [Square の ADR](../adr/2026-12-18-square-register.md) の「入庫、返品、手入力、ほかの入出庫」の表の取消の行と、「これまでの決定との関係」の D-163 の行。`docs/backlog.md` の、廃棄の備考の項目の「廃棄は明細の理由のみ」。
 - `docs/spec/requirements-coverage.md`: REQ-204 の「理由付きで」と、SP-204 の「種別・理由」を外す。
-- [decision-log](../decision-log.md): 次の空き番号で決定を足し、D-163 の (2) の理由と、(5) の引数を置き換える。
+- [decision-log](../decision-log.md): D-206 を足し、D-163 の (2) の理由と、(5) の引数を置き換える。
 - `docs/function-design/90-traceability.md`（生成）。
 
 応答の形は次のとおり。並びは、日付、明細の順にする。
@@ -84,13 +86,14 @@ struct MonthStockLine {
 Rust の command は `src-tauri/` で流す。
 
 - AC1: Test Plan の試験が PASS し（`cargo slot test --lib inventory_service`）、右端の誤りを 1 つずつ入れると、その行の試験が FAIL になる。
-- AC2: 次の `rg` の出力が 0 行（repo の root で流す）。
+- AC2: 次の 2 つの `rg` の出力が 0 行（repo の root で流す）。2 つ目は、設計書に残った引数と項目の `reason` を見る。
 
   ```
-  rg -n "cancel_reason|disposal_type|DisposalType|disposal/damage|record_?[iI]d, reason|reason非空|廃棄[^。|]{0,15}(種別|理由)|取消の(日時[^。]{0,20})?理由|取り消す理由|理由(付き|を付け|キーワード|は必須|は header|（例)|同理由|種別・理由|方向 / 理由|空の理由・|ロス原因" src-tauri src docs --glob '!docs/plans/**' --glob '!docs/decision-log.md'
+  rg -n "cancel_reason|disposal_type|DisposalType|disposal/damage|record_?[iI]d, reason|reason非空|廃棄[^。|]{0,15}(種別|理由)|取消の(日時[^。]{0,20})?理由|取り消す理由|理由(付き|を付け|キーワード|は必須|は header|（例)|同理由|方向 / 理由|空の理由・|ロス原因" src-tauri src docs --glob '!docs/plans/**' --glob '!docs/decision-log.md'
+  rg -n '\breason: (String\s*,?\s*$|&str)|record_id, &reason' docs/function-design/{21-io-inventory-repo,31-biz-inventory-service,44-cmd-inventory}.md
   ```
 
-- AC3: 実装の直前の main の最大の版の DB を開くと断られ、起点の番号はその版より大きい（`cargo slot test --lib base_version` が `ok`）。試験には、その版を数で書く。起点の番号から計算すると、番号の上げ忘れに気づけない。
+- AC3: 積む先の最大の版の DB を開くと断られ、表・行・版・操作ログが変わらない。起点の番号はその版より大きい（`cargo slot test --lib base_version` が `ok`）。試験には、断る版と比べる版を数で書く（27〜29 を断り、29 より大きい）。起点の番号から計算すると、番号の上げ忘れに気づけない。
 - AC4: `cargo slot test`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`、`npm test`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。
 
 ## Design Readiness
@@ -122,9 +125,8 @@ Rust の command は `src-tauri/` で流す。
 
 | 計画 | 扱い |
 |---|---|
-| 仕入れを分けて入れる（`docs/be-receiving-followup`、87fd77a2） | 順は問わない。在庫に入れた日を引く式を、後の側が呼ぶ。`cancel.rs` は、向こうが足す 1 行と、こちらが消す引数が隣り合うだけ |
-| 問屋のまとめ（`docs/supplier-merge-slim`） | まとめた後の紙には、まとめた先の名前が出る。取り消しを呼ぶ試験から、理由の引数を外す |
-| ほかの裏側の計画 | 起点の番号と、`lib.rs`・生成物だけ。後に入る側が合わせる |
+| 仕入れを分けて入れる（`docs/be-receiving-followup`） | 順は問わない。在庫に入れた日を引く式を、後の側が呼ぶ |
+| 問屋のまとめ（`docs/supplier-merge-slim`） | まとめた後の紙には、まとめた先の名前が出る |
 | 画面をつなぐ PR | 廃棄の要求に種別と理由を、取り消しに理由を渡さない。「前の月」はいつも押せる。在庫より多い廃棄を、下絵のとおり止めるかも、そこで決める（裏側は通して知らせる）。入れた後の「原価が違う」は、その入庫を取り消し、直した原価で入れ直す。商品の原価だけを直すと、紙は古い原価のまま残る。紙の仕入れの列の名は「在庫に入れた日」にする。下絵は続きも届いた日の月に載せるが、この計画では入れた月に載る。紙を見せるときに、翌年に払う仕入れも 12 月の合計に入ること（下絵も同じ）を店主に確かめる |
 
 ## Contract Ledger
@@ -132,7 +134,7 @@ Rust の command は `src-tauri/` で流す。
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
 | REQ-204 廃棄の検証と保存 | 31 §12.6・§12.8、44 §23.7、transaction-tables | `create_disposal` | 既存の `test_create_disposal_req204_*`、値を替える `test_disposal_fingerprint_fixed_value_req204` | 数・原価・日付の検査は変えない |
-| REQ-206・208 / D-163、TRACE-D4・D10・D14 取り消しと記録 | 31 §12.6c、44 §23.7b、transaction-tables の「取消の列」、65 | `cancel_inventory_record` | 既存の `test_cancel_*_req208`、AC2 | 求め直しと、取り消せる種類は変えない |
+| REQ-206・208 / D-163、TRACE-D4・D10 取り消しと記録 | 31 §12.6c、44 §23.7b、transaction-tables の「取消の列」、65 | `cancel_inventory_record` | 既存の `cancel.rs` の試験、AC2 | 求め直しと、取り消せる種類は変えない |
 | REQ-201・204 月の紙（TD-060・106） | 31 §12.6d、21 §10.5c、44 §23.7 | `get_month_stock_sheet`・`month_sheet_repo` | T1・T2 | 印刷と見た目は画面の PR |
 | SPEC-UNIT-D6・D11 金額と単位 | 10、31 の「単位と原価の精度の契約」 | 同上。`cost_line_centi`・`cost_total_yen`・`check_safe_integer` を呼ぶ | T1 | 共通の関数は変えない |
 | 業務日の形と暦 | 31 の `validate_business_date` | 月に `-01` を付けて、同じ検査に通す | T2 | — |
@@ -161,10 +163,13 @@ T1 の記録は次のとおり。保存した後で、全商品の今の原価�
 
 仕入れの合計は 589.05 + 249.99 + 1.00 + 0.46 + 1.00 = 841.50 で 842円、廃棄の合計は 166.66 + 26.95 = 193.61 で 194円。商品 A と B は初めの在庫を持ち、それも載らない。記録の無い月は、空の一覧と合計 0 を返す。
 
-**消す試験。** どれも、確かめていた決まりが無くなる。
+**消すか書き替える試験。** 消すのは、確かめていた決まりが無くなる所だけ。
 
-- `test_create_disposal_req204_validation_empty_reason`、`test_insert_disposal_req204_check_disposal_type`、`test_disposal_items_req204_reason_no_check`。
-- `finite_enum_contract_tests.rs` の `DisposalType` の行。
-- `test_cancel_inventory_record_rejects_and_leaves_db_unchanged_req208` の空の理由の 5 とおりと、`test_cancel_receiving_voids_own_movements_and_recomputes_req208` の理由の確かめ。断る場面のほかの確かめは残す。
+- 試験ごと消す: `test_create_disposal_req204_validation_empty_reason`、`test_insert_disposal_req204_check_disposal_type`、`test_disposal_items_req204_reason_no_check`。
+- 一部を消す。残る確かめの中身と順は変えない。
+  - `finite_enum_contract_tests.rs` の `DisposalType` の行。
+  - `cancel.rs`: `test_cancel_inventory_record_rejects_and_leaves_db_unchanged_req208` の空の理由の 5 とおり。`test_cancel_receiving_voids_own_movements_and_recomputes_req208` と `inventory_records_status_canceled_for_three_record_types` の、理由の確かめ。
+  - `migration.rs` の `test_check_constraints_req208_record_headers`: 日時と理由の片方だけか、空白だけの理由を断る確かめ。
+- 期待値を替える: `test_disposal_fingerprint_fixed_value_req204` と、起点の試験の 4 本。列の一覧には `disposal_items` を足す。
 
 ほかの試験は、外した項目を渡している所だけを直す。
