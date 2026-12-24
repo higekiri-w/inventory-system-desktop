@@ -1,6 +1,6 @@
 # 在庫管理システム テーブル定義書
 
-> [D-194](adr/2026-12-18-square-register.md)。会計・支払い・返金、書込み済みの範囲、店の訂正、実測に含む明細の表は、L4〜L6 で足す。
+> [D-194](adr/2026-12-18-square-register.md)。会計・支払い・返金と店の訂正の表は L4a（[レジの会計](db-design/register-tables.md)、設計済み・未実装）、実測に含む明細の表は L6 で足す。
 
 ## 計数の置き場と在庫の求め直しの契約（D-118）
 
@@ -39,6 +39,12 @@
 | 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
+| 26 | register_documents | レジの会計 | REQ-401 | レジから読んだ会計・支払い・返金の記録（26〜31 は設計済み・未実装。D-194 の L4a） |
+| 27 | sales | レジの会計 | REQ-401, 501, 502 | 完了した会計 |
+| 28 | sale_lines | レジの会計 | REQ-202, 401, 501, 502 | 会計の行。渡した行と戻った行、行の結論 |
+| 29 | sale_moves | レジの会計 | REQ-202, 401 | 行が動かした品と数 |
+| 30 | sale_payments | レジの会計 | REQ-401, 501, 502 | 成立した受取と返金 |
+| 31 | store_answers | レジの会計 | REQ-203, 401 | 店が直した品・数・売れた日 |
 
 ---
 
@@ -52,6 +58,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 |---------|---------|---------|
 | マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, disposal_records/items, transfer_records/items |
+| レジの会計（設計済み・未実装） | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
 
 ---
@@ -74,7 +81,8 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 ### 日時書式規約（指摘#18対応）
 - `*_date` カラム: YYYY-MM-DD（日付のみ。例: receiving_date, disposal_date, transfer_date）
 - アプリが記録する日時: YYYY-MM-DDTHH:MM:SS（日時。例: created_at, updated_at, canceled_at）
-- タイムゾーン: ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
+- レジの会計から受けた日時（設計済み・未実装）は UTC で持ち、日の列だけを日本の日付にする。書式は [レジの会計](db-design/register-tables.md) に従う。
+- タイムゾーン: 上のレジの会計の日時を除き、ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
 
 ### D-6: 入出庫記録・在庫変動追跡の完成形（2026-06-27 追加）
 

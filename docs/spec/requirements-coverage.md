@@ -35,7 +35,7 @@
 | REQ-301 | 商品別の現在庫と判断に必要な情報を照会できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
 | REQ-302 | 在庫切れ・在庫少の商品を一覧できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
 | REQ-303 | 在庫変動を、商品別にも全商品でも時系列で追跡できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md`; `function-design/65-inventory-record-traceability.md` | partial | 商品別は現行。全商品は読取り（`list_stock_history`）まであり、見る画面は後続。 |
-| REQ-401 | レジの売上データを検証・取込できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金から明細を再取得して差を反映する。 |
+| REQ-401 | レジの売上データを検証・取込できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金を ID ごとに保存し、額と増減はそこから求める。 |
 | REQ-402 | 商品マスタの商品をレジに登録・更新できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L3。商品を照合して送り、初回登録と再送で品を増やさない。 |
 | REQ-908 | 日付と番号で過去の会計を特定し、記録のまま見られる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | 開発拡張（D-121）。L7。元の会計を一つに決められることを先に確かめる。 |
 | REQ-403 | — | `adr/2026-12-18-square-register.md` | superseded | D-201 |
@@ -55,7 +55,7 @@
 | SP-301 | 商品の在庫、価格、直近の入出庫情報を検索結果から確認する | `function-design/44-cmd-inventory.md` | current | — |
 | SP-302 | 在庫ゼロまたは設定閾値以下の商品を、廃番状態を考慮して示す | `function-design/44-cmd-inventory.md` | partial | 最終入庫日は行の詳細で示し、一覧には並べない。 |
 | SP-303 | 在庫変動を日時・種別・増減・変動後在庫・元記録とともに時系列表示し、期間・種別で絞り込む | `function-design/44-cmd-inventory.md`; `function-design/65-inventory-record-traceability.md` | current | — |
-| SP-401 | レジの売上データを検証・確定の境界で扱い、重複や失敗を安全に回復する | `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金から明細を再取得して差を反映する。 |
+| SP-401 | レジの売上データを検証・確定の境界で扱い、重複や失敗を安全に回復する | `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金を ID ごとに保存し、額と増減はそこから求める。 |
 | SP-402 | — | `adr/2026-12-18-square-register.md` | superseded | D-201 |
 | SP-403 | — | `adr/2026-12-18-square-register.md` | superseded | D-201 |
 | SP-501 | 日付を指定して日次売上と商品・部門の内訳を確認し、外部利用可能な形へ出力する | `adr/2026-12-18-square-register.md` | deferred | L7。 |
