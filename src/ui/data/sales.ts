@@ -136,7 +136,7 @@ export const days = [today, ...past];
 for (const x of days) for (const b of x.bills) b.day = x;
 
 /** 会計の 1 件を直す。画面は会計へ直接書かず、いつもここを通す */
-export const saveBill = (b: Bill, v: Partial<Bill>) => {
+const saveBill = (b: Bill, v: Partial<Bill>) => {
   Object.assign(b, v);
 };
 /** 会計の確かめに答える。答えを替えたら、前の答えで動かした在庫を戻してから動かす */
@@ -189,3 +189,28 @@ export const savePrinted = (at: string, x: Day, body: string) => {
 export const saveMonthPrinted = (at: string, month: string) => {
   monthPrinted[month] = { at };
 };
+
+/** 売れ方: この 3 か月に売れた数。知らせる数のおすすめは、2 週間ぶん */
+export const paceMemo = new Map<string, number>();
+export const pace = (i: Item) => {
+  const known = paceMemo.get(i.name);
+  if (known !== undefined) return known;
+  const from = new Date(2026, 8, 23);
+  const n = days
+    .filter((x) => new Date(x.y, x.m - 1, x.d) >= from)
+    .flatMap((x) => x.bills)
+    .flatMap((b) => b.lines)
+    .reduce((sum, l) => sum + (l.name === i.name ? l.n : 0), 0);
+  paceMemo.set(i.name, n);
+  return n;
+};
+export const daysLeft = (i: Item) => (pace(i) ? Math.floor((have(i) / pace(i)) * 90) : Infinity);
+/** 店主が会計で確かめること */
+export const sneed = (b: Bill) =>
+  b.ask === "unknown" && !(b.answer === "order" || b.answer === "other" || b.item)
+    ? "商品が不明"
+    : b.ask === "short" && !b.answer
+      ? "在庫と合わない"
+      : b.ask === "short" && b.answer === "shop" && b.shelf === undefined
+        ? "棚の数を見る"
+        : "";

@@ -456,6 +456,11 @@ fn validate_base_date(
     today: &str,
 ) -> Result<(), BizError> {
     validate_business_date(base_date)?;
+    if base_date > today {
+        return Err(BizError::ValidationFailed(
+            "基準日に未来の日付は選べません".to_string(),
+        ));
+    }
     if let Some(replaced) = replaced_stocktake(conn, stocktake)? {
         if replaced.base_date.as_deref() != Some(base_date) {
             return Err(BizError::ValidationFailed(
@@ -463,11 +468,6 @@ fn validate_base_date(
             ));
         }
         return Ok(());
-    }
-    if base_date > today {
-        return Err(BizError::ValidationFailed(
-            "基準日に未来の日付は選べません".to_string(),
-        ));
     }
     let started_at = stocktake.started_at.as_str();
     let start_year: i32 = started_at
@@ -1473,12 +1473,12 @@ mod tests {
         )
     }
 
-    /// 業務日 `date` の入出庫の movement を入れ（負の数は出庫）、写しも求め直して id を返す
-    fn receive(conn: &mut DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
+    /// 業務日 `date` の振替の movement を入れ（負の数は減る側。計数との前後は日付で決まる）、写しも求め直して id を返す
+    fn transfer(conn: &mut DbConnection, code: &str, quantity: i64, date: &str) -> i64 {
         conn.execute(
             "INSERT INTO inventory_movements (product_code, movement_type, quantity, stock_after,
                  reference_type, reference_id, created_at, business_date)
-             VALUES (?1, 'receiving', ?2, 0, 'receiving_record', 1, ?3 || 'T12:00:00', ?3)",
+             VALUES (?1, 'transfer', ?2, 0, 'transfer_record', 1, ?3 || 'T12:00:00', ?3)",
             rusqlite::params![code, quantity, date],
         )
         .unwrap();
@@ -2080,7 +2080,7 @@ mod tests {
         const DAY: &str = "2026-12-24";
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T1-A", 5);
-        receive(&mut conn, "T1-A", 3, DAY);
+        transfer(&mut conn, "T1-A", 3, DAY);
         let first = save(&mut conn, "T1-A", 8, DAY).unwrap();
         assert_eq!(first.stock, 8);
         assert_eq!(copy(&conn, "T1-A"), (8, false, None, None));
@@ -2110,7 +2110,7 @@ mod tests {
         // REQ-205 / SPEC-STK-CNT-D3・D9: カーソルは保存と同じ TX の MAX(inventory_movements.id)
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "C2-A", 10);
-        let moved = receive(&mut conn, "C2-A", 1, D);
+        let moved = transfer(&mut conn, "C2-A", 1, D);
         let saved = save(&mut conn, "C2-A", 9, D).unwrap();
         let cursor: i64 = conn
             .query_row(
@@ -2362,10 +2362,10 @@ mod tests {
         assert_eq!(states(&conn), before);
     }
 
-    /// 10 と数えた後に、同じ業務日 D の入庫 2 を入れて数え直しにする（10〜12）
+    /// 10 と数えた後に、同じ業務日 D の振替 +2 を入れて数え直しにする（10〜12）
     fn make_recheck(conn: &mut DbConnection, code: &str) {
         save(conn, code, 10, D).unwrap();
-        receive(conn, code, 2, D);
+        transfer(conn, code, 2, D);
     }
 
     #[test]
@@ -2386,6 +2386,7 @@ mod tests {
             stock_range_high: Some(12),
             block_reason: None,
         };
+        let rows = count_rows(&conn);
         assert_eq!(
             list_recheck_products(&conn).unwrap(),
             [
@@ -2393,6 +2394,7 @@ mod tests {
                 target("C9-L", ProductStockUnit::M),
             ]
         );
+        assert_eq!(count_rows(&conn), rows, "一覧は計数を足さない");
     }
 
     // =====================================================================
@@ -2456,17 +2458,17 @@ mod tests {
     #[test]
     fn test_complete_stocktake_req205_without_any_sales_completes() {
         // REQ-205 / SPEC-STK-CNT-D6: 売上の記録が 1 件も無くても、開始・計数・完了まで進める。数える前は未計数だけを
-        // 理由に断り、評価数量は基準日で切った在庫（基準日より後の仕入れは入らない）
+        // 理由に断り、評価数量は基準日で切った在庫（基準日より後の振替は入らない）
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "S1", 0);
-        receive(&mut conn, "S1", 5, D2);
+        transfer(&mut conn, "S1", 5, D2);
         let st_id = start(&mut conn);
         assert_eq!(blocked(complete(&mut conn, st_id)), uncounted(&["S1"]));
         assert_nothing_written(&conn, st_id);
 
         save(&mut conn, "S1", 4, D1).unwrap();
-        receive(&mut conn, "S1", 2, D);
-        receive(&mut conn, "S1", 9, D_NEXT);
+        transfer(&mut conn, "S1", 2, D);
+        transfer(&mut conn, "S1", 9, D_NEXT);
         complete(&mut conn, st_id).unwrap();
         assert_eq!(valuation_of(&conn, st_id, "S1").0, 6);
     }
@@ -2565,11 +2567,15 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "R1-A", 10);
         seed_product_with_unit(&conn, "R1-L", "m", 200, 38_500);
+        // 始める前に 0 と数えた廃番の商品。この棚卸しでは数えない
+        seed_product_custom(&conn, "R1-Z", true, 0, 300);
+        save(&mut conn, "R1-Z", 0, D1).unwrap();
         let st_id = start_and_count_all(&mut conn, &[("R1-A", 8), ("R1-L", 150)]);
         complete(&mut conn, st_id).unwrap();
         // 完了の後の計数は明細を変えない
         save(&mut conn, "R1-A", 3, D).unwrap();
         let detail = record(&conn, st_id);
+        assert_eq!(detail.id, st_id);
         assert_eq!(detail.status, StocktakeStatus::Completed);
         assert_eq!(
             detail.items,
@@ -2577,7 +2583,7 @@ mod tests {
                 StocktakeRecordDetailItem {
                     product_code: "R1-A".into(),
                     product_name: "商品R1-A".into(),
-                    department_name: detail.items[0].department_name.clone(),
+                    department_name: "その他小物".into(),
                     stock_unit: ProductStockUnit::Pcs,
                     count_value: Some(8),
                     count_business_date: Some(D.into()),
@@ -2591,7 +2597,7 @@ mod tests {
                 StocktakeRecordDetailItem {
                     product_code: "R1-L".into(),
                     product_name: "商品R1-L".into(),
-                    department_name: detail.items[1].department_name.clone(),
+                    department_name: "その他小物".into(),
                     stock_unit: ProductStockUnit::M,
                     count_value: Some(150),
                     count_business_date: Some(D.into()),
@@ -2599,6 +2605,20 @@ mod tests {
                     valuation_quantity: 150,
                     valuation_cost_price_centi: 38_500,
                     loss_cost_centi: Some("19250".into()),
+                    initial_stock_included: None,
+                    next_year_quantity: 0,
+                },
+                StocktakeRecordDetailItem {
+                    product_code: "R1-Z".into(),
+                    product_name: "商品R1-Z".into(),
+                    department_name: "その他小物".into(),
+                    stock_unit: ProductStockUnit::Pcs,
+                    count_value: Some(0),
+                    count_business_date: Some(D1.into()),
+                    difference: None,
+                    valuation_quantity: 0,
+                    valuation_cost_price_centi: 300,
+                    loss_cost_centi: None,
                     initial_stock_included: None,
                     next_year_quantity: 0,
                 },
@@ -2618,9 +2638,9 @@ mod tests {
         complete(&mut conn, st_id).unwrap();
         // 完了の後に入れた完了日以前の日付の記録（A は計数の後で確定、B は計数と同じ日で決まらない）と、
         // 完了日より後の記録（範囲に入らない）
-        receive(&mut conn, "R2-A", 2, D);
-        receive(&mut conn, "R2-B", 1, D);
-        receive(&mut conn, "R2-A", 4, D_NEXT);
+        transfer(&mut conn, "R2-A", 2, D);
+        transfer(&mut conn, "R2-B", 1, D);
+        transfer(&mut conn, "R2-A", 4, D_NEXT);
         let diff = record(&conn, st_id).after_completion.unwrap();
         assert_eq!(
             diff,
@@ -2662,9 +2682,9 @@ mod tests {
         seed_product(&conn, "R2S-A", 10);
         seed_product(&conn, "R2S-B", 10);
         let st_id = start_and_count_all(&mut conn, &[("R2S-A", 5), ("R2S-B", 5)]);
-        // 完了の前に、業務日が基準日の翌日の出庫（A × 1）と入庫（B × 2）
-        receive(&mut conn, "R2S-A", -1, D_NEXT);
-        receive(&mut conn, "R2S-B", 2, D_NEXT);
+        // 完了の前に、業務日が基準日の翌日の振替（A −1 と B +2）
+        transfer(&mut conn, "R2S-A", -1, D_NEXT);
+        transfer(&mut conn, "R2S-B", 2, D_NEXT);
         assert_eq!((copy(&conn, "R2S-A").0, copy(&conn, "R2S-B").0), (4, 7));
         complete(&mut conn, st_id).unwrap();
         let valued: Vec<i64> = record(&conn, st_id)
@@ -2674,8 +2694,8 @@ mod tests {
             .collect();
         assert_eq!(valued, [5, 5]);
         assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
-        // 完了の後に、翌日の業務日の入庫を入れても、数え直しても、差は出ない
-        receive(&mut conn, "R2S-A", 2, D_NEXT);
+        // 完了の後に、翌日の業務日の振替を入れても、数え直しても、差は出ない
+        transfer(&mut conn, "R2S-A", 2, D_NEXT);
         assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
         save(&mut conn, "R2S-A", 3, D).unwrap();
         assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff());
@@ -2722,10 +2742,10 @@ mod tests {
         seed_product(&conn, "R5-A", 0);
         let st_id = start(&mut conn);
         save(&mut conn, "R5-A", 0, D1).unwrap();
-        receive(&mut conn, "R5-A", -2, D);
+        transfer(&mut conn, "R5-A", -2, D);
         recompute(&mut conn, "R5-A");
         complete(&mut conn, st_id).unwrap();
-        receive(&mut conn, "R5-A", 1, D);
+        transfer(&mut conn, "R5-A", 1, D);
         let detail = record(&conn, st_id);
         assert_eq!(detail.items[0].valuation_quantity, 0);
         assert_eq!(
@@ -2792,14 +2812,14 @@ mod tests {
         seed_product(&conn, "T1-A", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
         save(&mut conn, "T1-A", 10, "2026-12-28").unwrap();
-        receive(&mut conn, "T1-A", -1, B);
-        receive(&mut conn, "T1-A", -2, J2);
-        receive(&mut conn, "T1-A", 3, B);
-        receive(&mut conn, "T1-A", 5, J3);
+        transfer(&mut conn, "T1-A", -1, B);
+        transfer(&mut conn, "T1-A", -2, J2);
+        transfer(&mut conn, "T1-A", 3, B);
+        transfer(&mut conn, "T1-A", 5, J3);
         recompute(&mut conn, "T1-A");
         assert_eq!(copy(&conn, "T1-A"), (15, false, None, None));
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        // 10 + 基準日当日の入庫 3 − 基準日当日の出庫 1（1/2 の出庫と 1/3 の入庫は入らない）
+        // 10 + 基準日当日の振替 3 − 1（1/2 の −2 と 1/3 の +5 は入らない）
         assert_eq!(valuation_of(&conn, st_id, "T1-A"), (12, None));
         assert_eq!(
             stocktake_header(&conn, st_id),
@@ -2815,12 +2835,12 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T2-A", 10);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        receive(&mut conn, "T2-A", 2, B);
-        receive(&mut conn, "T2-A", -2, J2);
-        receive(&mut conn, "T2-A", 4, J2);
+        transfer(&mut conn, "T2-A", 2, B);
+        transfer(&mut conn, "T2-A", -2, J2);
+        transfer(&mut conn, "T2-A", 4, J2);
         save(&mut conn, "T2-A", 10, J3).unwrap();
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
-        // 10 + 1/2 の出庫 2 − 1/2 の入庫 4（12/31 の入庫 2 は基準日の在庫に入るので戻さない）
+        // 10 + 1/2 に減った 2 − 1/2 に増えた 4（12/31 に増えた 2 は基準日の在庫に入るので戻さない）
         assert_eq!(valuation_of(&conn, st_id, "T2-A").0, 8);
     }
 
@@ -2831,13 +2851,13 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "T3-A", 5);
         let st_id = start_on(&mut conn, "2026-12-01T09:00:00");
-        let voided = receive(&mut conn, "T3-A", 2, J1);
+        let voided = transfer(&mut conn, "T3-A", 2, J1);
         conn.execute(
             "UPDATE inventory_movements SET is_voided = 1 WHERE id = ?1",
             [voided],
         )
         .unwrap();
-        receive(&mut conn, "T3-A", 3, "2027-01-04");
+        transfer(&mut conn, "T3-A", 3, "2027-01-04");
         recompute(&mut conn, "T3-A");
         save(&mut conn, "T3-A", 9, J2).unwrap();
         complete_at(&mut conn, st_id, J5, B, &[]).unwrap();
@@ -2895,7 +2915,7 @@ mod tests {
             initial_on(&conn, "T12-P", 5, J2);
             initial_on(&conn, "T12-S", 2, B);
             initial_on(&conn, "T12-Q", 5, J2);
-            receive(&mut conn, "T12-Q", -5, J3);
+            transfer(&mut conn, "T12-Q", -5, J3);
             for code in ["T12-P", "T12-Q", "T12-S"] {
                 recompute(&mut conn, code);
             }
@@ -2971,11 +2991,11 @@ mod tests {
         save(&mut conn, "T6-A", 10, J2).unwrap();
         save(&mut conn, "T6-B", 5, B1).unwrap();
         complete_at(&mut conn, st_id, J2, B, &[]).unwrap();
-        // A: 計数と同じ日（1/2）の入庫 +4 は決まらない → 入っていれば引いて 6、入っていなければ 10。
-        // B: 基準日当日の入庫 +2 は入り、1/2 の入庫 +3 は入らない
-        receive(&mut conn, "T6-A", 4, J2);
-        receive(&mut conn, "T6-B", 2, B);
-        receive(&mut conn, "T6-B", 3, J2);
+        // A: 計数と同じ日（1/2）の振替 +4 は決まらない → 入っていれば引いて 6、入っていなければ 10。
+        // B: 基準日当日の振替 +2 は入り、1/2 の振替 +3 は入らない
+        transfer(&mut conn, "T6-A", 4, J2);
+        transfer(&mut conn, "T6-B", 2, B);
+        transfer(&mut conn, "T6-B", 3, J2);
         let detail = record(&conn, st_id);
         assert_eq!(detail.base_date.as_deref(), Some(B));
         assert_eq!(
@@ -3659,10 +3679,10 @@ mod tests {
         assert_eq!(record(&conn, st_id).after_completion.unwrap(), no_diff);
 
         // 完了の後に、P1 は年内の a を、P2 は翌年として引いた a を取り消す。
-        // R には計数と同じ日（1/2）の、日付で決める記録 4 を入れる（決まらない記録）
+        // R には計数と同じ日（1/2）の振替 4 を入れる（決まらない記録）
         cancel_receiving(&mut conn, a1_record);
         cancel_receiving(&mut conn, a2_record);
-        receive(&mut conn, "T6N-R", 4, J2);
+        transfer(&mut conn, "T6N-R", 4, J2);
         assert_eq!(
             record(&conn, st_id).after_completion.unwrap(),
             AfterCompletionDiff {
@@ -3899,7 +3919,7 @@ mod tests {
         let (dir, mut conn, first) = completed(&[("A", 10), ("B", 100), ("C", 7)]);
         assert_eq!(total(&conn, first), 11_700);
         save(&mut conn, "A", 4, "2027-01-10").unwrap();
-        receive(&mut conn, "C", -2, "2027-01-11");
+        transfer(&mut conn, "C", -2, "2027-01-11");
         seed_late(&mut conn, "D", 50, 10_000, "2027-01-11");
         conn.execute("UPDATE products SET cost_price_centi = 90000", [])
             .unwrap();
@@ -3956,7 +3976,7 @@ mod tests {
         seed_100(&conn, "P", 9);
         save(&mut conn, "P", 6, D2).unwrap();
         let st_id = start(&mut conn);
-        receive(&mut conn, "P", -1, D1);
+        transfer(&mut conn, "P", -1, D1);
         save(&mut conn, "P", 44, D).unwrap();
         save(&mut conn, "P", 4, D).unwrap();
         complete(&mut conn, st_id).unwrap();
@@ -4007,8 +4027,24 @@ mod tests {
                 .stocktake_id
         };
         assert_eq!(last(&conn), first);
-        complete_as_shown(&mut conn, third, "2027-12-31", "2028-01-06").unwrap();
+        // 戻した日の年から求める下限は当てない。3 年後に戻しても、前と同じ日で終えられる
+        conn.execute(
+            "UPDATE stocktakes SET started_at = '2030-03-01T09:00:00' WHERE id = ?1",
+            [third],
+        )
+        .unwrap();
+        complete_as_shown(&mut conn, third, "2027-12-31", "2030-03-01").unwrap();
         assert_eq!(last(&conn), third);
+
+        // D-167: PC の日付を 12/30 に戻すと、前と同じ 12/31 でも、一覧の読取りと終える関数の両方が断る
+        let fourth = reopen(&mut conn, third);
+        let (base, today) = ("2027-12-31", "2027-12-30");
+        let refused = |result: Result<(), BizError>| matches!(result, Err(BizError::ValidationFailed(m)) if m == "基準日に未来の日付は選べません");
+        let shown = preview_completion(&conn, fourth, base, &HashMap::new(), &[], today);
+        assert!(refused(shown.map(|_| ())));
+        let completed = complete_as_shown(&mut conn, fourth, base, today);
+        assert!(refused(completed.map(|_| ())));
+        assert_nothing_written(&conn, fourth);
     }
 
     /// 記録の一覧での棚卸しの状態
@@ -4071,8 +4107,8 @@ mod tests {
                 .unwrap()
                 .confirmed_total_yen
         };
-        // 12/31 に届いた 2 つを後で入れ、年明けに数え直す
-        receive(&mut conn, "A", 2, B);
+        // 12/31 の振替で増えた 2 つを後で入れ、年明けに数え直す
+        transfer(&mut conn, "A", 2, B);
         assert_eq!(
             (late(&conn).as_str(), fixed(&conn, first)),
             ("200", (Some(10), 10, Some(0)))
@@ -4169,6 +4205,9 @@ mod tests {
         let shown = pick(&conn, fourth, &[], &[]);
         assert_eq!(cost_changes(&shown), [("B", 300, 390), ("F", 400, 480)]);
         assert_eq!(shown.changes.len(), 2);
+        // 「基準日には無かった」と選び直すと、前の答えに勝ち、D の 7 × 300 円が抜ける
+        let without_d = pick(&conn, fourth, &[("D", false)], &[]);
+        assert_eq!(without_d.total_cost, Some(1_500));
         assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 3_600);
 
         // --- 長さの商品は 1 m あたりの原価
@@ -4199,6 +4238,34 @@ mod tests {
             finish_with(&mut conn, second, &[], &[("A", true, false)]),
             1_200
         );
+
+        // --- 数と原価の両方が変わった 1 商品（前 10 個・100 円、今 4 個・130 円）。片方だけを選べる
+        for (use_count, use_cost, quantity, cost_centi, yen) in [
+            (false, false, 10, 10_000, 1_000),
+            (true, false, 4, 10_000, 400),
+            (false, true, 10, 13_000, 1_300),
+            (true, true, 4, 13_000, 520),
+        ] {
+            let (_dir, mut conn, first) = completed(&[("A", 10)]);
+            save(&mut conn, "A", 4, J2).unwrap();
+            set_cost(&mut conn, "A", 130);
+            let second = reopen(&mut conn, first);
+            let shown = pick(&conn, second, &[], &[("A", use_count, use_cost)]);
+            assert_eq!(
+                (shown.changes[0].yen, shown.total_cost),
+                (Some(yen), Some(yen))
+            );
+            assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, yen);
+            let item = &record(&conn, second).items[0];
+            assert_eq!(
+                (
+                    item.count_value,
+                    item.valuation_quantity,
+                    item.valuation_cost_price_centi
+                ),
+                (Some(quantity), quantity, cost_centi)
+            );
+        }
 
         // --- 戻した後に直すと初めから今の数。やめてまた戻すと、戻す前に直した数になる
         let (_dir, mut conn, first) = completed(&[("A", 10)]);
@@ -4262,7 +4329,7 @@ mod tests {
 
         // --- 基準日の時点の在庫が同じになる数え直しは出さない
         let (_dir, mut conn, first) = completed(&[("A", 10)]);
-        receive(&mut conn, "A", -3, J2);
+        transfer(&mut conn, "A", -3, J2);
         save(&mut conn, "A", 7, J3).unwrap();
         let second = reopen(&mut conn, first);
         let shown = pick(&conn, second, &[], &[]);
@@ -4270,7 +4337,7 @@ mod tests {
 
         // --- 前の数だけが数え直しになる: 前は 9〜10 で額なし、今は 9 で 900 円
         let (_dir, mut conn, first) = completed(&[("A", 10)]);
-        receive(&mut conn, "A", -1, B1);
+        transfer(&mut conn, "A", -1, B1);
         save(&mut conn, "A", 9, J3).unwrap();
         let second = reopen(&mut conn, first);
         let shown = pick(&conn, second, &[], &[]);
@@ -4319,7 +4386,7 @@ mod tests {
         let second = reopen(&mut conn, first);
         let shown = pick(&conn, second, &[], &[]);
         assert_eq!((shown.changes.len(), shown.total_cost), (0, Some(1_000)));
-        receive(&mut conn, "A", -1, B);
+        transfer(&mut conn, "A", -1, B);
         let result = finish(&mut conn, &[], shown);
         assert_stale(&conn, second, result);
         assert_eq!(finish_with(&mut conn, second, &[], &[]), 900);
@@ -4352,6 +4419,28 @@ mod tests {
         let result = complete_stocktake(&mut conn, &stale);
         assert_stale(&conn, third, result);
         assert_eq!(finish_with(&mut conn, third, &[], &[]), 1_000);
+
+        // --- 見せた後に、同じ日に同じ数をもう一度打つ（違うのは計数の ID だけ）
+        let (_dir, mut conn, first) = completed(&[("A", 8)]);
+        let second = reopen(&mut conn, first);
+        save(&mut conn, "A", 6, J5).unwrap();
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(shown.total_cost, Some(600));
+        let seen = shown.changes[0].current.count_id.unwrap();
+        save(&mut conn, "A", 6, J5).unwrap();
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, second, result);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(shown.changes[0].current.count_id, Some(seen + 1));
+        assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 600);
+        let used: i64 = conn
+            .query_row(
+                "SELECT count_id FROM stocktake_items WHERE stocktake_id = ?1",
+                [second],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(used, seen + 1);
 
         // --- 12/31 を基準日にして見た一覧を、12/30 を基準日にして送る
         let (_dir, mut conn, st_id) = counted();
@@ -4466,16 +4555,16 @@ mod tests {
         }
         save(&mut conn, "before", 5, X).unwrap();
         save(&mut conn, "both", 10, X).unwrap();
-        receive(&mut conn, "both", -2, X);
+        transfer(&mut conn, "both", -2, X);
         save(&mut conn, "gone0again", 2, X).unwrap();
-        receive(&mut conn, "gone0again", -2, X);
+        transfer(&mut conn, "gone0again", -2, X);
         for code in ["gone0", "gone0again", "gone1"] {
             discontinue(&conn, code);
         }
         let st_id = start(&mut conn);
         save(&mut conn, "counted", 5, X).unwrap();
         save(&mut conn, "again", 10, X).unwrap();
-        receive(&mut conn, "again", -2, X);
+        transfer(&mut conn, "again", -2, X);
         let marks = |code| {
             let row = board_row(&conn, st_id, code);
             (row.2, row.3)
@@ -4512,10 +4601,10 @@ mod tests {
     fn reopened_with_late_records() -> (tempfile::TempDir, DbConnection, i64) {
         let (dir, mut conn, first) = completed(&[("A", 10), ("B", 100), ("C", 5)]);
         save(&mut conn, "A", 4, "2027-01-10").unwrap();
-        receive(&mut conn, "C", -1, B1);
+        transfer(&mut conn, "C", -1, B1);
         seed_late(&mut conn, "N", 3, 10_000, "2027-01-10");
         save(&mut conn, "N", 3, "2027-01-10").unwrap();
-        receive(&mut conn, "N", -1, "2027-01-10");
+        transfer(&mut conn, "N", -1, "2027-01-10");
         let second = reopen(&mut conn, first);
         (dir, conn, second)
     }
@@ -4620,9 +4709,9 @@ mod tests {
         seed_product(&conn, "A", 10);
         seed_product(&conn, "X", 6);
         let first = save(&mut conn, "A", 8, "2026-12-20").unwrap().id;
-        receive(&mut conn, "A", 5, "2026-12-21");
+        transfer(&mut conn, "A", 5, "2026-12-21");
         let second = save(&mut conn, "A", 20, "2026-12-22").unwrap().id;
-        receive(&mut conn, "A", -1, "2026-12-23");
+        transfer(&mut conn, "A", -1, "2026-12-23");
         let saved = all_counts(&conn);
         let state = |conn: &DbConnection| {
             (
@@ -4696,7 +4785,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "A", 8);
         save(&mut conn, "A", 8, X).unwrap();
-        receive(&mut conn, "A", -1, X);
+        transfer(&mut conn, "A", -1, X);
         let id = save(&mut conn, "A", 11, "2026-12-25").unwrap().id;
         assert_eq!(copy(&conn, "A"), (11, false, None, None));
         cancel_stock_count(&mut conn, id).unwrap();

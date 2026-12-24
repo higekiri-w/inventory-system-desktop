@@ -1,6 +1,1335 @@
-// 商品（#goods）の骨組み。下絵の静的な HTML の写し
-import { SearchBox } from "../parts";
+// 商品（#goods）。左の一覧と、選んだ商品の数・値段・知らせる数を直す右の面
+import {
+  Fragment,
+  type InputHTMLAttributes,
+  type InputEvent as ReactInputEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { paint } from "../box";
+import { sentText } from "../data/config";
+import {
+  all,
+  deptName,
+  items,
+  mates,
+  moveStock,
+  onceReset,
+  partsOf,
+  prod,
+  saveItem,
+  serKey,
+  serName,
+  unmove,
+} from "../data/goods";
+import { flush, onceDue, settleClash, unsent } from "../data/price";
+import { houseOf } from "../data/regist";
+import { pace } from "../data/sales";
+import type { Item, Move } from "../data/types";
+import {
+  Ask,
+  Btn,
+  Err,
+  Field,
+  H2,
+  ICON,
+  List,
+  Pair,
+  Pane,
+  SearchBox,
+  Slim,
+  Stepper,
+  Svg,
+  Words,
+  dataOf,
+  heard,
+  mark,
+  useMark,
+  view,
+} from "../parts";
+import { $, R2, amount, digits, focusIn, have, inst, plain, sign } from "../shared";
+import { S, type State } from "../state";
+import { coming, few, lowLine, ruleText } from "./config";
+import { events } from "./hist";
+import { summary } from "./home";
+import { openEdit, rpaint } from "./regist";
+import { crumbs } from "./shell";
 
+S.adding = false;
+S.pick = items[0];
+S.job = null;
+S.split = null;
+S.said = "";
+S.back = null;
+S.nshow = false;
+S.ser = null;
+let lowEdit = false;
+let noteEdit = false;
+
+const narrowView = view(); // 絞り込みと、その印
+const listView = view();
+const paneView = view(); // redraw は右の面を作り直す。patch は打つたびに、大きい数とエラーだけを描く
+const footView = view();
+
+// ---- 1 つの数を直す仕事と、ばらす仕事
+interface Job {
+  ask: string;
+  go: string;
+  after: string;
+  to: (i: Item, v: number) => number;
+  ok: (i: Item, v: number) => boolean;
+  bad: string;
+}
+const jobs: Record<string, Job> = {
+  loss: {
+    ask: "廃棄・破損数",
+    go: "在庫から引く",
+    after: "引いた後",
+    to: (i, v) => R2(have(i) - v),
+    ok: (i, v) => v > 0 && v <= have(i),
+    bad: "在庫より多い",
+  },
+  count: {
+    ask: "棚で数えた数",
+    go: "在庫数を直す",
+    after: "直した後",
+    to: (_, v) => v,
+    ok: (i, v) => v !== have(i),
+    bad: "今の数と同じ",
+  },
+  price: {
+    ask: "新しい売価",
+    go: "売価を変える",
+    after: "新しい売価",
+    to: (_, v) => v,
+    ok: (i, v) => v > 0 && v !== i.price,
+    bad: "今と同じか0円",
+  },
+};
+/** 打った数で進めるときだけ、仕事と数 */
+function ready() {
+  const v = S.job?.v ?? null;
+  if (!S.job || v === null) return null;
+  const { type } = S.job;
+  return jobs[type].ok(S.pick, v) ? { ...jobs[type], type, v } : null;
+}
+
+type Split = NonNullable<State["split"]>;
+type Part = Split["to"][number];
+const got = (t: Part) => (t.n ?? 0) > 0;
+/** 相手が何種類かあるときは、増えた分だけ打つ。空の欄は増やさない */
+const splitOk = (s: Split): s is Split & { n: number } =>
+  s.n !== null &&
+  s.n > 0 &&
+  s.n <= have(S.pick) &&
+  s.to.some(got) &&
+  s.to.every((t) => !t.bad && (t.n ?? 0) < 1e4);
+/** 前にばらしたときの割合で、増える数を入れる */
+function scale(t: Part, v: number | null) {
+  const n = R2((v ?? 0) * (t.per ?? 0));
+  t.n = n > 0 && (t.i.unit === "m" || Number.isInteger(n)) ? n : null;
+}
+/** 前にばらしたときの数を先に入れておく */
+function cutstart(i: Item): Split {
+  const m = i.moves.find((x) => x.n < 0 && x.ms?.[0][0] === i);
+  const n = m && -m.n <= have(i) ? -m.n : 1;
+  return {
+    n,
+    to: partsOf(i).map((x) => {
+      const y = m?.ms?.find(([z]) => z === x)?.[1];
+      const t: Part = { i: x, n: null };
+      if (m && y) {
+        t.per = y.n / -m.n;
+        scale(t, n);
+      }
+      return t;
+    }),
+  };
+}
+function cutrun(s: Split) {
+  const i = S.pick;
+  const ms: [Item, Move][] = [];
+  const go = (x: Item, n: number) => {
+    const m = { w: "今日 ばらした", n, ms };
+    ms.push([x, m]);
+    moveStock(x, m);
+  };
+  go(i, -(s.n ?? 0));
+  for (const t of s.to.filter(got)) go(t.i, t.n ?? 0);
+  S.said = `${i.name}を${s.n}${i.unit}ばらしました。`;
+  S.split = null;
+  S.back = {
+    item: i,
+    run: () => {
+      unmove(ms);
+    },
+  };
+}
+
+// ---- 探す・絞る・並べる
+/** 絞り込みの欄と、印の頭に付ける言葉 */
+const NARROW = {
+  nhouse: "問屋：",
+  nmaker: "メーカー：",
+  ndept: "部門：",
+  nstock: "在庫：",
+  nsold: "売れ方：",
+  ngone: "",
+  ntag: "",
+  nsale: "",
+  nmin: "",
+  nmax: "",
+};
+const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
+const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
+const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
+const orderTo = (i: Item) =>
+  houseOf(i.supplier) || (i.supplier ? `${i.supplier}（直接）` : "仕入れ先なし");
+const byText = (a: string, b: string) => a.localeCompare(b, "ja", { numeric: true });
+function found() {
+  const words = typedWords();
+  return all()
+    .filter((i) =>
+      words.every((x) => plain(`${i.name} ${i.no} ${i.code ?? ""} ${i.note ?? ""}`).includes(x)),
+    )
+    .sort(
+      (a, b) =>
+        a.group.localeCompare(b.group, "ja") || byText(a.size, b.size) || byText(a.color, b.color),
+    );
+}
+export function shown(g = $("ngone").value): Item[] {
+  const [house, maker, dept, stock, sold, , tag, sale, min, max] = FIELDS.map((id) =>
+    $(id).value.trim(),
+  );
+  const f = found().filter(
+    (i) =>
+      goneOk(i, g) &&
+      (!house || (houseOf(i.supplier) || "直接") === house) &&
+      (!maker || plain(i.supplier).includes(plain(maker))) &&
+      (!dept || deptName(i) === dept) &&
+      (!stock || (stock === "low" ? few(i) : have(i) === 0)) &&
+      (!sold || pace(i) === 0) &&
+      (!tag || i.tagWait) &&
+      (!sale || !!i.sale === (sale === "only")) &&
+      (!digits(min) || (i.price ?? 0) >= +digits(min)) &&
+      (!digits(max) || (i.price ?? 0) <= +digits(max)),
+  );
+  const sort = $("gsort").value;
+  const less = (a: Item, b: Item) => have(a) - have(b) || pace(b) - pace(a);
+  if (sort === "house")
+    return f.sort(
+      (a, b) =>
+        Number(!houseOf(a.supplier)) - Number(!houseOf(b.supplier)) ||
+        orderTo(a).localeCompare(orderTo(b), "ja") ||
+        less(a, b),
+    );
+  return sort === "low" ? f.sort(less) : f;
+}
+const hidden = () => ($("ngone").value ? 0 : shown("only").length);
+
+/** 絞り込みの選択肢。まだ描いていない間は null */
+let lists: { house: string[]; dept: string[]; maker: string[] } | null = null;
+let chips: { id: string; t: string }[] = [];
+let sorted = ""; // 名前の順でないときの、並びの名
+const chosen = (id: string) => {
+  const s = document.getElementById(id) as HTMLSelectElement;
+  return s.options[s.selectedIndex].text;
+};
+function chip(id: keyof typeof NARROW) {
+  const v = $(id).value.trim();
+  if (id === "nmin") return `${+digits(v)}円から`;
+  if (id === "nmax") return `${+digits(v)}円まで`;
+  return id === "nmaker" ? v.replace(/[<&"]/g, "") : chosen(id);
+}
+export function narrow(): void {
+  const one = (v: string[]) => [...new Set(v)].filter(Boolean);
+  const [house, dept] = [$("nhouse").value, $("ndept").value];
+  lists = {
+    house: one(all().map((i) => houseOf(i.supplier) || "直接")),
+    dept: one(all().map(deptName)),
+    maker: one(all().map((i) => i.supplier)),
+  };
+  narrowView.patch();
+  $("nhouse").value = lists.house.includes(house) ? house : "";
+  $("ndept").value = lists.dept.includes(dept) ? dept : "";
+  chips = FIELDS.filter((id) => $(id).value.trim()).map((id) => ({
+    id,
+    t: `${NARROW[id]}${chip(id)}`,
+  }));
+  sorted = $("gsort").value === "name" ? "" : chosen("gsort");
+  narrowView.redraw();
+}
+export const wide = (): void => {
+  for (const id of FIELDS) $(id).value = "";
+  $("q").value = "";
+};
+/** 廃番も一覧に出す */
+export const showGone = (): void => {
+  $("ngone").value = "all";
+};
+/** 探す言葉を入れ替える */
+export const setFind = (v: string): void => {
+  $("q").value = v;
+};
+
+// ---- 描く
+let rows: Item[] = [];
+let folds: Item[][] | null = null; // 色違いをまとめた一覧
+let sort = "";
+let words: string[] = [];
+let goneCount = 0; // 見つからないときに出す、廃番の数
+function glist() {
+  narrow();
+  rows = shown();
+  sort = $("gsort").value;
+  words = typedWords();
+  goneCount = rows.length ? 0 : hidden();
+  folds = null;
+  if (sort === "fold" && !$("q").value.trim()) {
+    const g = new Map<string, Item[]>();
+    for (const i of rows) g.set(serKey(i), [...(g.get(serKey(i)) ?? []), i]);
+    folds = [...g.values()];
+  }
+  listView.redraw();
+}
+let series: Item[] = []; // 選んでいるまとまりの商品
+let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
+function gpane() {
+  errs = {};
+  const g = $("ngone").value;
+  series = all()
+    .filter((i) => serKey(i) === S.ser && goneOk(i, g))
+    .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
+  paneView.redraw();
+}
+let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
+export function gfoot(): void {
+  const { split, pick } = S;
+  const r = ready();
+  if (split) {
+    const ok = splitOk(split);
+    foot = {
+      hidden: !ok,
+      go: "この数でばらす",
+      will: ok && (
+        <>
+          <b>{`−${split.n}${pick.unit}`}</b>
+          {split.to
+            .filter(got)
+            .map((t) => `${t.i.name} ＋${t.n}${t.i.unit}`)
+            .join("、")}
+        </>
+      ),
+    };
+  } else if (r) {
+    const price = r.type === "price";
+    const d = R2(r.to(pick, r.v) - (price ? (pick.price ?? 0) : have(pick)));
+    const unit = price ? "円" : pick.unit === "m" ? "m" : "点";
+    foot = {
+      hidden: false,
+      go: r.go,
+      will: (
+        <>
+          <b>{`${d > 0 ? "＋" : "−"}${Math.abs(d)}${unit}`}</b>
+          {pick.name}
+        </>
+      ),
+    };
+  } else {
+    const n = shown().length;
+    const tags = $("ntag").value === "yet" && !S.nshow && !S.adding && n > 0;
+    const gone = hidden();
+    foot = tags
+      ? {
+          hidden: false,
+          go: "全部の値札を替えた",
+          will: (
+            <>
+              <b>{n}商品</b>の値札
+            </>
+          ),
+        }
+      : {
+          hidden: true,
+          go: foot.go,
+          will: S.said || `${n}商品${gone ? `、ほかに廃番${gone}` : ""}`,
+        };
+  }
+  footView.patch();
+}
+export const gpaint = (): void => {
+  flush();
+  glist();
+  gpane();
+  gfoot();
+  crumbs();
+};
+export const choose = (i: Item): void => {
+  if (i !== S.pick) S.back = null;
+  S.pick = i;
+  S.job = S.split = null;
+  S.ser = null;
+  S.adding = lowEdit = noteEdit = false;
+  gpaint();
+};
+export const refind = (): void => {
+  S.ser = null;
+  S.said = "";
+  const f = shown();
+  if (f.length && !f.includes(S.pick)) choose(f[0]);
+  else gpaint();
+};
+const nset = (on: boolean) => {
+  S.nshow = on;
+  gpaint();
+  focusIn(on ? "npane" : "gpane", "h2");
+};
+/** 上の「＋ 商品を登録」 */
+export function addNew() {
+  S.adding = true;
+  S.nshow = false;
+  narrow();
+  crumbs();
+  S.job = S.split = null;
+  gpane();
+  gfoot();
+  focusIn("gpane", "button");
+}
+/** この画面へ移ってきたとき */
+export function arrive(t: HTMLElement): void {
+  const low = t.id === "lowall";
+  wide();
+  if (low) $("nstock").value = "low";
+  $("gsort").value = low ? "house" : "name";
+  S.said = "";
+  S.nshow = false;
+  if (t.dataset.tags) $("ntag").value = t.dataset.tags;
+  const n = t.dataset.name;
+  if (n && prod(n)?.gone) showGone();
+  const i = n && all().find((x) => x.name === n);
+  if (i) choose(i);
+  else {
+    S.adding = !!t.dataset.add;
+    S.job = S.split = null;
+    S.ser = null;
+    const f = shown();
+    if (!f.includes(S.pick)) S.pick = f.at(0) ?? S.pick;
+    gpaint();
+  }
+  if (S.adding) focusIn("gpane", "button");
+  else $("q").focus();
+}
+
+// ---- 探す欄と、絞り込みの印
+const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
+function findKey(e: KeyboardEvent) {
+  if (e.nativeEvent.isComposing) return;
+  const f = shown();
+  const step = STEP[e.key];
+  const to = step && f.find((_, k) => k === f.indexOf(S.pick) + step);
+  if (to) {
+    e.preventDefault();
+    choose(to);
+    document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (f.length) {
+      choose(f.includes(S.pick) ? S.pick : f[0]);
+      $("q").select();
+    }
+  }
+}
+function Open() {
+  narrowView.useKey();
+  return (
+    <button
+      id="nopen"
+      type="button"
+      aria-pressed={S.nshow}
+      aria-controls="npane"
+      onClick={() => {
+        nset(!S.nshow);
+      }}
+    >
+      絞り込み・並び
+    </button>
+  );
+}
+/** 絞り込みをやめる */
+function off(ids: string[]) {
+  for (const id of ids) $(id).value = "";
+  refind();
+  $("q").focus();
+}
+function Chips() {
+  const n = narrowView.useKey();
+  return (
+    <div id="nchips" hidden={n > 0 && !chips.length && !sorted}>
+      <Fragment key={n}>
+        {chips.map(({ id, t }) => (
+          <button
+            type="button"
+            data-off={id}
+            aria-label={`${t}をやめる`}
+            onClick={() => {
+              off([id]);
+            }}
+            key={id}
+          >
+            {t}　×
+          </button>
+        ))}
+        {chips.length > 1 && (
+          <button
+            type="button"
+            className="undo"
+            data-off="all"
+            onClick={() => {
+              off(FIELDS);
+            }}
+          >
+            全部やめる
+          </button>
+        )}
+        {sorted && <span>並び：{sorted}</span>}
+      </Fragment>
+    </div>
+  );
+}
+
+// ---- 一覧
+const PICK = { fontSize: 20 };
+function stateTag(i: Item) {
+  if (unsent(i)) return "レジにまだ";
+  if (i.gone) return "廃番";
+  if (coming(i) && (have(i) <= 0 || few(i))) return "仕入れの途中";
+  if (have(i) <= 0) return <span className="out">在庫なし</span>;
+  if (i.sale) return "処分価格";
+  return few(i) ? "少ない" : "";
+}
+/** 備考の字で見つかったときだけ、備考を出す */
+const NoteHit = ({ i }: { i: Item }) =>
+  i.note &&
+  words.some((x) => !plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)) && (
+    <small className="hit">備考　{i.note}</small>
+  );
+function Row({ i, k }: { i: Item; k: number }) {
+  const byHouse = sort === "house";
+  const flat = byHouse || sort === "low";
+  const first = flat || !k || rows[k - 1].group !== i.group;
+  const last = flat || rows.at(k + 1)?.group !== i.group;
+  const bySize = i.size || !i.color;
+  return (
+    <>
+      {byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
+        <tr className="part">
+          <td colSpan={6}>
+            {`${orderTo(i)}　${rows.filter((x) => orderTo(x) === orderTo(i)).length}商品`}
+          </td>
+          <td className="wide" />
+          <td className="wide" />
+        </tr>
+      )}
+      <tr data-name={i.name} className={`${last ? "end" : ""} ${i === S.pick ? "cur" : ""}`}>
+        {first && (
+          <th scope="rowgroup" rowSpan={flat ? 1 : rows.filter((x) => x.group === i.group).length}>
+            {i.group}
+            {byHouse && i.code && <small className="hit">{i.code}</small>}
+          </th>
+        )}
+        <td className="kind">
+          {bySize && <button className="pick">{i.size ? <Words t={i.size} /> : "—"}</button>}
+        </td>
+        <td style={PICK}>
+          {bySize ? i.color : <button className="pick">{i.color}</button>}
+          <NoteHit i={i} />
+        </td>
+        <td className="wide">{i.supplier}</td>
+        <td className="wide jan" style={{ fontSize: 16 }}>
+          {inst(i.no) ? "—" : i.no}
+        </td>
+        <td className="num stock">
+          {have(i)}
+          <small className="u">{i.unit}</small>
+        </td>
+        <td className="num">{`${i.price}円`}</td>
+        <td className={i.tagWait ? "word" : "word quiet"}>
+          {i.tagWait ? mark("値札がまだ") : i.clash ? mark("レジと違う") : stateTag(i)}
+        </td>
+      </tr>
+    </>
+  );
+}
+/** 色違いをまとめた 1 行 */
+function Fold({ v }: { v: Item[] }) {
+  const i = v[0];
+  const one = v.length === 1;
+  const low = v.filter(few).length;
+  const p = v.map((x) => x.price ?? 0);
+  const max = Math.max(...p);
+  const tags = v.some((x) => x.tagWait);
+  const cur = S.ser ? serKey(i) === S.ser : v.includes(S.pick);
+  return (
+    <tr
+      className={cur ? "end cur" : "end"}
+      data-name={one ? i.name : undefined}
+      data-ser={one ? undefined : serKey(i)}
+    >
+      <td className="kind" style={{ fontWeight: 700 }}>
+        <button className="pick" style={{ fontWeight: 700 }}>
+          {i.group}
+        </button>
+      </td>
+      <td style={PICK}>{i.color || one ? i.size : `${v.length}つ`}</td>
+      <td style={PICK}>{one ? i.color : i.color && `${v.length}色`}</td>
+      <td className="wide">{i.supplier}</td>
+      <td className="wide" />
+      <td className="num stock">
+        {R2(v.reduce((n, x) => n + have(x), 0))}
+        <small className="u">{i.unit}</small>
+      </td>
+      <td className="num">{`${Math.min(...p) === max ? "" : "〜"}${max}円`}</td>
+      <td className={tags ? "word" : "word quiet"}>
+        {tags ? mark("値札がまだ") : low > 0 && (one ? "少ない" : `${low}つ少ない`)}
+      </td>
+    </tr>
+  );
+}
+function listClick(e: MouseEvent) {
+  if (dataOf(e)?.seegone) {
+    showGone();
+    refind();
+    return;
+  }
+  S.nshow = false;
+  const { ser, name } = dataOf(e, "tr") ?? {};
+  if (ser) {
+    S.ser = ser;
+    S.adding = lowEdit = false;
+    S.job = null;
+    gpaint();
+    focusIn("gpane", "h2");
+    return;
+  }
+  const i = all().find((x) => x.name === name);
+  if (i && !(e.target as HTMLElement).closest("th")) {
+    choose(i);
+    focusIn("gpane", "h2");
+  }
+}
+function Rows() {
+  const n = listView.useKey();
+  return (
+    <List id="list" onClick={listClick}>
+      <Fragment key={n}>
+        {folds
+          ? folds.map((v) => <Fold v={v} key={serKey(v[0])} />)
+          : rows.map((i, k) => <Row i={i} k={k} key={k} />)}
+        {n > 0 && !folds && !rows.length && (
+          <tr>
+            <td colSpan={6}>
+              {all().length ? "見つかりません。" : "まだ商品がありません。"}
+              {goneCount > 0 && (
+                <button
+                  type="button"
+                  className="backl"
+                  data-seegone="1"
+                  style={{ display: "inline", padding: "0 12px" }}
+                >
+                  廃番の{goneCount}商品を見る
+                </button>
+              )}
+            </td>
+          </tr>
+        )}
+      </Fragment>
+    </List>
+  );
+}
+
+// ---- 右の面
+const Tile = ({ act, icon, children }: { act: string; icon: ReactNode; children: string }) => (
+  <button type="button" data-act={act}>
+    {icon}
+    <span>{children}</span>
+  </button>
+);
+const More = ({ act, children }: { act: string; children: string }) => (
+  <button type="button" data-act={act}>
+    {children}
+    <Svg>
+      <path d="M9 5l7 7-7 7" />
+    </Svg>
+  </button>
+);
+const Switch = ({ act, on, children }: { act: string; on?: boolean; children: string }) => (
+  <button type="button" role="switch" aria-checked={!!on} data-act={act}>
+    {children}
+    <span className="sw" />
+  </button>
+);
+const Ways = () => (
+  <>
+    <H2>商品を登録</H2>
+    <div className="ways">
+      <button className="big1" data-go="regist">
+        <Svg>{ICON.tag}</Svg>
+        <span>
+          1つずつ登録<small>ふだんはこちら</small>
+        </span>
+      </button>
+      <button className="mid" data-go="bulk">
+        <Svg>
+          <path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14" />
+        </Svg>
+        <span>
+          まとめて登録<small>表に打つ、貼り付ける</small>
+        </span>
+      </button>
+      <button className="link" data-go="file">
+        CSVから取り込む
+      </button>
+    </div>
+  </>
+);
+const Series = ({ i }: { i: Item }) => (
+  <>
+    <H2>{serName(i)}</H2>
+    <p className="quiet">{`${i.supplier}、${series.length}${i.color ? "色" : "つの大きさ"}`}</p>
+    <p className="label">店の在庫の合計</p>
+    <p className="big">
+      {series.reduce((n, x) => n + have(x), 0)}
+      <small>{i.unit}</small>
+    </p>
+    <div className="mates">
+      {series.map((x, k) => (
+        <button type="button" data-act="mate" data-name={x.name} key={k}>
+          <span>{x.color || x.size}</span>
+          <b>{have(x)}</b>
+        </button>
+      ))}
+    </div>
+  </>
+);
+/** 進める数を打つと、前と後の 2 つを出す */
+function Big({ i }: { i: Item }) {
+  const price = S.job?.type === "price";
+  const now = price ? `${i.price}` : have(i);
+  const r = ready();
+  const cut = S.split && splitOk(S.split) ? S.split : null;
+  return (
+    <p className={price ? "big yen" : "big"}>
+      {cut ? (
+        <Pair a={now} b={R2(have(i) - cut.n)} before="今の在庫" after="ばらした後" />
+      ) : r ? (
+        <Pair a={now} b={r.to(i, r.v)} before={price ? "今の売価" : "今の在庫"} after={r.after} />
+      ) : (
+        now
+      )}
+      <small>{price ? "円" : i.unit}</small>
+    </p>
+  );
+}
+interface CutProps {
+  k: number | "n";
+  n: number | null;
+  i: Item;
+  label: string;
+  children: string;
+}
+const Cut = ({ k, n, i, label, children }: CutProps) => {
+  const bad = errs[k];
+  return (
+    <div className="cutrow">
+      <Stepper>
+        <Field
+          cls={useMark(!!bad, "bad")}
+          data-cut={k}
+          data-u={i.unit}
+          inputMode="decimal"
+          first={n ?? ""}
+          aria-label={label}
+        />
+      </Stepper>
+      {bad && <Err>{bad}</Err>}
+      <span>
+        {i.unit}
+        {children}
+      </span>
+    </div>
+  );
+};
+const Cuts = ({ i, s }: { i: Item; s: Split }) => (
+  <div className="ask cuts">
+    <Cut k="n" n={s.n} i={i} label="ばらす数">
+      をばらして
+    </Cut>
+    {s.to.map((t, k) => (
+      <Fragment key={t.i.name}>
+        <p className="got">
+          <span>
+            <b>{t.i.name}</b>を
+          </span>
+        </p>
+        <Cut k={k} n={t.n} i={t.i} label={`${t.i.name}の増える数`}>
+          増やす
+        </Cut>
+      </Fragment>
+    ))}
+    <Btn act="cutedit" cls="undo">
+      増える商品を変える
+    </Btn>
+    <Btn act="cutstop" cls="undo">
+      やめる
+    </Btn>
+  </div>
+);
+function JobAsk({ i, type }: { i: Item; type: string }) {
+  const { ask } = jobs[type];
+  const bad = errs[""];
+  const cls = useMark(!!bad, "bad");
+  const err = bad && <Err>{bad}</Err>;
+  return (
+    <Ask title={ask}>
+      {type === "price" ? (
+        <>
+          <label>
+            <input className={cls} data-job="" inputMode="numeric" aria-label={ask} /> 円
+          </label>
+          {err}
+        </>
+      ) : (
+        <div>
+          <Stepper>
+            <Field
+              cls={cls}
+              data-job=""
+              data-u={i.unit}
+              inputMode="decimal"
+              first={type === "count" ? have(i) : ""}
+              aria-label={ask}
+            />
+          </Stepper>
+          {err}
+        </div>
+      )}
+      <Btn act="stop" cls="undo">
+        やめる
+      </Btn>
+    </Ask>
+  );
+}
+const Note = ({ i }: { i: Item }) => (
+  <div className="ask">
+    <strong style={{ fontSize: 22 }}>備考</strong>
+    <Field cls="text" data-note="" first={i.note ?? ""} autoComplete="off" aria-label="備考" />
+    <Btn act="noteok" cls="main">
+      この備考にする
+    </Btn>
+    <Btn act="noteno" cls="undo">
+      やめる
+    </Btn>
+  </div>
+);
+function Low({ i }: { i: Item }) {
+  const bad = errs[""];
+  const n = mates(i).length;
+  return (
+    <div className="ask">
+      <strong style={{ fontSize: 22 }}>在庫がこの数以下で知らせる</strong>
+      <Stepper>
+        <Field
+          cls={useMark(!!bad, "bad")}
+          data-lown=""
+          inputMode="numeric"
+          first={Math.max(0, lowLine(i))}
+          aria-label="この数以下で知らせる"
+        />
+      </Stepper>
+      {bad && <Err>{bad}</Err>}
+      <Btn act="lowone" cls="main">
+        この数で知らせる
+      </Btn>
+      {n > 1 && <Btn act="lowname" cls="sub2">{`仲間の${n}商品も同じに`}</Btn>}
+      <div className="two">
+        <Btn act="lowauto" cls="sub2">
+          おまかせ
+        </Btn>
+        <Btn act="lowoff" cls="sub2">
+          知らせない
+        </Btn>
+      </div>
+      <p className="quiet" style={{ marginTop: 10 }}>
+        おまかせは、この3か月に売れた{pace(i)}
+        {i.unit}から見積もります。
+      </p>
+      <Btn act="lowstop" cls="undo">
+        やめる
+      </Btn>
+    </div>
+  );
+}
+/** 直した数が入ったかをその場で見られるよう、新しい 2 件だけを出す。続きは履歴で見る */
+function Recent({ i }: { i: Item }) {
+  const v = events()
+    .filter((e) => e.i === i)
+    .slice(0, 2);
+  return (
+    <>
+      <div className="mv">
+        <h3>最近の動き</h3>
+        <button type="button" className="tlink2" data-go="hist" data-name={i.name}>
+          在庫の履歴を見る
+        </button>
+      </div>
+      {v.length > 0 && (
+        <dl className="slim">
+          {v.map((e, k) => (
+            <div key={k}>
+              <dt>{`${e.day === "12月22日" ? "今日" : e.day} ${e.kind}`}</dt>
+              <dd>{sign(e.n)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
+  );
+}
+function regPrice(i: Item) {
+  if (!i.reg) return <span className="ng">まだない</span>;
+  if (i.reg === i.price) return `${i.reg}円`;
+  return unsent(i) ? <span className="ng">{i.reg}円のまま</span> : `${i.reg}円のまま`;
+}
+function Facts({ i }: { i: Item }) {
+  const v: [string, ReactNode][] = [[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`]];
+  if (!i.clash) v.push(["レジの売価", regPrice(i)]);
+  v.push(["原価", `${i.cost}円${i.once ? "（今回だけ）" : ""}`]);
+  if (i.once) v.push(["いつもの原価", `${i.once.cost}円`]);
+  if (!i.gone && !i.sale) v.push(["知らせる数", ruleText(i)]);
+  if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
+  v.push(["問屋", houseOf(i.supplier) || "直接"]);
+  const no = <span className="jan">{i.no}</span>;
+  v.push([inst(i.no) ? "店内コード" : "JAN", no]);
+  if (i.note) v.push(["備考", i.note]);
+  return <Slim rows={v} />;
+}
+/** 店主が決めることと、直前の変更の取り消し */
+const Asks = ({ i }: { i: Item }) => (
+  <>
+    {i.tagWait && (
+      <div className="ask">
+        <strong>
+          値札を <span style={{ marginLeft: 6 }}>{mark(`${i.price}円に替える`)}</span>
+        </strong>
+        <Btn act="tagged" cls="main">
+          替えた
+        </Btn>
+      </div>
+    )}
+    {onceDue(i) && (
+      <Ask title="原価を戻しますか">
+        <Btn act="oncego" cls="main">{`いつもの${i.once?.cost}円に戻す`}</Btn>
+        <Btn act="oncekeep" cls="sub2">{`${i.cost}円のままにする`}</Btn>
+      </Ask>
+    )}
+    {i.clash && (
+      <Ask title="レジと値段が違う">
+        <Btn act="useapp">{`アプリの${i.price}円にする`}</Btn>
+        <Btn act="usereg">{`レジの${i.clash}円にする`}</Btn>
+      </Ask>
+    )}
+    {S.back?.item === i && (
+      <p className="ask bare">
+        <Btn act="back" cls="undo">
+          今の変更を取り消す
+        </Btn>
+      </p>
+    )}
+  </>
+);
+function Menus({ i }: { i: Item }) {
+  const parts = partsOf(i);
+  return (
+    <>
+      <div className="tiles">
+        <Tile act="price" icon={<Svg>{ICON.tag}</Svg>}>
+          売価を変える
+        </Tile>
+        <Tile
+          act="count"
+          icon={
+            <Svg>
+              <path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
+            </Svg>
+          }
+        >
+          在庫数を直す
+        </Tile>
+        <Tile
+          act="loss"
+          icon={
+            <Svg>
+              <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />
+            </Svg>
+          }
+        >
+          廃棄・破損
+        </Tile>
+      </div>
+      <div className="menu">
+        {have(i) > 0 && parts.length > 0 && (
+          <More act="cut">{`ばらして${parts.length > 1 ? "別の商品" : parts[0].name}にする`}</More>
+        )}
+        <More act="edit">登録の内容を直す</More>
+        {!i.gone && !i.sale && <More act="lowedit">知らせる数を変える</More>}
+        <More act="noteedit">{i.note ? "備考を直す" : "備考を書く"}</More>
+      </div>
+      <div className="menu">
+        <Switch act="sale" on={i.sale}>
+          処分価格
+        </Switch>
+        <Switch act="gone" on={i.gone}>
+          廃番
+        </Switch>
+      </div>
+    </>
+  );
+}
+function Work({ i }: { i: Item }) {
+  if (S.split) return <Cuts i={i} s={S.split} />;
+  if (S.job) return <JobAsk i={i} type={S.job.type} />;
+  if (noteEdit) return <Note i={i} />;
+  if (lowEdit) return <Low i={i} />;
+  return (
+    <>
+      <Recent i={i} />
+      <Facts i={i} />
+      <Asks i={i} />
+      <Menus i={i} />
+    </>
+  );
+}
+const One = ({ i }: { i: Item }) => (
+  <>
+    <H2>
+      {i.name}
+      {i.gone && <span className="gone">廃番</span>}
+      {i.sale && <span className="gone">処分価格</span>}
+    </H2>
+    <p className="quiet">{`${i.supplier} ${i.code}`}</p>
+    <p className="label">{S.job?.type === "price" ? "売価" : "店の在庫"}</p>
+    <Big i={i} />
+    <Work i={i} />
+  </>
+);
+function Body() {
+  const n = paneView.useKey();
+  const i = S.pick as Item | undefined; // 使い始めの日は、商品が 1 つも無い
+  if (!n) return null;
+  if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
+  return S.adding || !i ? <Ways key={n} /> : <One i={i} key={n} />;
+}
+
+// ---- 右の面の操作
+function err(box: HTMLInputElement, text: string) {
+  errs[box.dataset.cut ?? ""] = text;
+  paneView.patch();
+  if (text) box.focus();
+}
+/** ばらす数を変えると、まだ直していない数は同じ割合で動く */
+function cutTyped(box: HTMLInputElement, s: Split) {
+  const k = box.dataset.cut;
+  const v = amount(box.value, box.dataset.u ?? "");
+  const wrong = v === null && box.value.trim() !== "";
+  if (k === "n") {
+    s.n = v;
+    s.to.forEach((t, at) => {
+      if (!t.per) return;
+      scale(t, v);
+      const to = $("gpane").querySelector<HTMLInputElement>(`[data-cut="${at}"]`);
+      if (to) to.value = String(t.n ?? "");
+    });
+  } else {
+    const t = s.to[Number(k)];
+    t.n = v;
+    delete t.per;
+    t.bad = wrong;
+  }
+  const over = k === "n" && (v ?? 0) > have(S.pick);
+  err(box, over ? "在庫より多い" : (v ?? 0) >= 1e4 ? "数が大きすぎる" : wrong ? "数を打つ" : "");
+  gfoot();
+}
+function typed(e: ReactInputEvent) {
+  const box = e.target as HTMLInputElement;
+  const { job, split } = S;
+  if (split) cutTyped(box, split);
+  else if (job) {
+    const v = digits(box.value);
+    if (job.type === "price") job.v = v ? +v : null;
+    else job.v = amount(box.value, S.pick.unit);
+    err(box, job.v !== null && !ready() ? jobs[job.type].bad : "");
+    gfoot();
+  } else err(box, "");
+}
+function paneKey(e: KeyboardEvent) {
+  const box = e.target as HTMLInputElement;
+  if (e.key !== "Enter" || e.nativeEvent.isComposing || box.tagName !== "INPUT") return;
+  e.preventDefault();
+  const empty = () =>
+    [...$("gpane").querySelectorAll<HTMLInputElement>("[data-cut]")].find((b) => !b.value);
+  if (S.split) (splitOk(S.split) ? $("ggo") : (empty() ?? box)).focus();
+  else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
+  else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
+  else if (ready()) $("ggo").focus();
+  else if (S.job?.v === null) err(box, "数を打つ");
+}
+/** 打った数で知らせる。数が使えなければ、欄の下に出して false */
+function saveLow(who: Item[], name: string): boolean {
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-lown]");
+  if (!box) return false;
+  const v = digits(box.value);
+  if (!v || v.length > 4) {
+    err(box, v ? "数が大きすぎる" : "数を打つ");
+    return false;
+  }
+  for (const x of who) saveItem(x, { limit: +v });
+  S.said = `${name}は、${+v}${S.pick.unit}以下で知らせます。`;
+  return true;
+}
+/** 押した後に、右の面を描き直すだけの操作 */
+const ACTS: Partial<Record<string, (i: Item) => void>> = {
+  cut: (i) => {
+    S.split = cutstart(i);
+    S.job = null;
+  },
+  cutstop: () => {
+    S.split = null;
+  },
+  lowedit: () => {
+    lowEdit = true;
+  },
+  lowauto: (i) => {
+    saveItem(i, { limit: "pace" });
+    S.said = `${i.name}は、売れ方から見積もって知らせます。`;
+  },
+  lowoff: (i) => {
+    saveItem(i, { limit: null });
+    S.said = `${i.name}は、知らせません。`;
+  },
+  sale: (i) => {
+    saveItem(i, { sale: !i.sale });
+    S.said = i.sale ? `${i.name}を処分価格にしました。` : `${i.name}の処分価格をやめました。`;
+  },
+  gone: (i) => {
+    saveItem(i, { gone: !i.gone });
+    S.said = i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`;
+  },
+  noteedit: () => {
+    noteEdit = true;
+  },
+  noteno: () => {
+    noteEdit = false;
+  },
+  noteok: (i) => {
+    const box = $("gpane").querySelector<HTMLInputElement>("[data-note]");
+    saveItem(i, { note: box?.value.trim() });
+    noteEdit = false;
+    S.said = "備考を直しました。";
+  },
+  stop: () => {
+    S.job = null;
+  },
+  tagged: (i) => {
+    saveItem(i, { tagWait: false });
+    S.said = `${i.name}の値札を替えました。${i.clash ? "" : sentText(i)}`;
+    S.back = null;
+  },
+  oncego: (i) => {
+    const was = onceReset(i);
+    S.back = {
+      item: i,
+      run: () => {
+        saveItem(i, was);
+      },
+    };
+    S.said = `${i.name}の原価を${i.cost}円に戻しました。`;
+  },
+  oncekeep: (i) => {
+    saveItem(i, { once: null });
+    S.said = `${i.name}の原価は、${i.cost}円のままです。`;
+  },
+  useapp: (i) => {
+    settleClash(i, false);
+    S.said = i.tagWait ? "" : sentText(i);
+  },
+  usereg: (i) => {
+    settleClash(i, true);
+    S.said = `${i.name}を${i.price}円にしました。`;
+  },
+  back: () => {
+    S.back?.run();
+    S.back = null;
+    S.said = "取り消しました。";
+  },
+};
+function press(act: string, name?: string) {
+  const i = S.pick;
+  if (act === "mate") {
+    const x = all().find((y) => y.name === name);
+    if (x) choose(x);
+    focusIn("gpane", "h2");
+    return;
+  }
+  if (act === "cutedit") {
+    S.split = null;
+    openEdit(i);
+    S.rparton = true;
+    rpaint();
+    focusIn("rpane", "[data-pf]");
+    return;
+  }
+  if (act === "edit") {
+    openEdit(i);
+    return;
+  }
+  if (act === "lowone" && !saveLow([i], i.name)) return;
+  if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
+  if (act in jobs) S.job = { type: act, v: null };
+  ACTS[act]?.(i);
+  if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
+  gpaint();
+  paint();
+  const field = "[data-job], [data-note], [data-cut]";
+  if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");
+  else focusIn("gpane", $("gpane").querySelector(field) ? field : "h2");
+}
+/** 下の帯のボタン */
+function go() {
+  const i = S.pick;
+  const r = ready();
+  if (S.split) cutrun(S.split);
+  else if (r) {
+    const was = { base: i.base, price: i.price, tagWait: i.tagWait, moves: i.moves };
+    if (r.type === "price") {
+      saveItem(i, { price: r.v, tagWait: true });
+      S.said = `${i.name}を${r.v}円にしました。値札がまだです。`;
+    } else {
+      const w = r.type === "loss" ? "今日 廃棄・破損" : "今日 数を直した";
+      moveStock(i, { w, n: R2(r.to(i, r.v) - have(i)) });
+      S.said = `${i.name}は、${have(i)}${i.unit}になりました。`;
+    }
+    S.back = {
+      item: i,
+      run: () => {
+        saveItem(i, was);
+      },
+    };
+    S.job = null;
+  } else {
+    const v = shown();
+    for (const x of v) saveItem(x, { tagWait: false });
+    $("ntag").value = "";
+    refind();
+    S.said = `${v.length}商品の値札を替えました。${sentText()}`;
+    gfoot();
+    summary();
+    focusIn("gpane", "h2");
+    return;
+  }
+  gpaint();
+  paint();
+  focusIn("gpane", "h2");
+}
+/** 絞り込みを開くと隠れる。中身は children で受け、絞り込みを描いても描き直さない */
+function Detail({ children }: { children: ReactNode }) {
+  narrowView.useKey();
+  return (
+    <Pane
+      id="gpane"
+      aria-label="選んでいる商品"
+      hidden={S.nshow}
+      onInput={typed}
+      onKeyDown={paneKey}
+      onClick={(e) => {
+        const { act, name } = dataOf(e) ?? {};
+        if (act) press(act, name);
+      }}
+    >
+      {children}
+    </Pane>
+  );
+}
+
+// ---- 絞り込みの面
+const useOn = (id: string) => {
+  narrowView.useKey();
+  return useMark(
+    chips.some((x) => x.id === id),
+    "on",
+  );
+};
+const onNarrow = heard(refind);
+const Sel = ({ id, label, children }: { id: string; label: string; children: ReactNode }) => (
+  <label>
+    {label}
+    <select id={id} className={useOn(id)} ref={onNarrow}>
+      {children}
+    </select>
+  </label>
+);
+/** 選択肢が、今ある商品で決まる欄 */
+function Names({ id, label, of }: { id: string; label: string; of: "house" | "dept" }) {
+  narrowView.useKey();
+  return (
+    <Sel id={id} label={label}>
+      {lists && <option value="">すべて</option>}
+      {lists?.[of].map((n) => (
+        <option key={n}>{n}</option>
+      ))}
+    </Sel>
+  );
+}
+const Typed = ({
+  id,
+  label,
+  ...props
+}: { id: string; label: string } & InputHTMLAttributes<HTMLInputElement>) => (
+  <label>
+    {label}
+    <input {...props} id={id} className={useOn(id)} autoComplete="off" onInput={refind} />
+  </label>
+);
+function Makers() {
+  narrowView.useKey();
+  return (
+    <datalist id="nmakers">
+      {lists?.maker.map((n) => (
+        <option value={n} key={n} />
+      ))}
+    </datalist>
+  );
+}
+function Narrow({ children }: { children: ReactNode }) {
+  narrowView.useKey();
+  return (
+    <Pane id="npane" aria-label="絞り込みと並び" hidden={!S.nshow}>
+      {children}
+    </Pane>
+  );
+}
+function Foot() {
+  footView.useKey();
+  return (
+    <footer>
+      <p id="gwill">{foot.will}</p>
+      <button id="ggo" hidden={foot.hidden} onClick={go}>
+        {foot.go}
+      </button>
+    </footer>
+  );
+}
 export const Goods = () => (
   <main id="goods" className="split" hidden>
     <div className="left">
@@ -10,11 +1339,11 @@ export const Goods = () => (
           autoComplete="off"
           placeholder="名前、色、番号、備考で探す"
           aria-label="商品を探す"
+          onInput={refind}
+          onKeyDown={findKey}
         />
-        <button id="nopen" type="button" aria-pressed="false" aria-controls="npane">
-          絞り込み・並び
-        </button>
-        <div id="nchips" />
+        <Open />
+        <Chips />
       </div>
       <div className="sheet">
         <table>
@@ -40,100 +1369,73 @@ export const Goods = () => (
               <th className="word quiet">状態</th>
             </tr>
           </thead>
-          <tbody id="list" />
+          <Rows />
         </table>
       </div>
     </div>
-    <section id="gpane" className="pane" aria-label="選んでいる商品" />
-    <section id="npane" className="pane" aria-label="絞り込みと並び" hidden>
-      <h2 tabIndex={-1}>絞り込みと並び</h2>
-      <label>
-        問屋
-        <select id="nhouse" />
-      </label>
-      <label>
-        メーカー
-        <input id="nmaker" list="nmakers" autoComplete="off" placeholder="名前を打つ" />
-      </label>
-      <datalist id="nmakers" />
-      <label>
-        部門
-        <select id="ndept" />
-      </label>
-      <label>
-        在庫
-        <select id="nstock">
-          <option value="">すべて</option>
-          <option value="low">少ない</option>
-          <option value="zero">0</option>
-        </select>
-      </label>
+    <Detail>
+      <Body />
+    </Detail>
+    <Narrow>
+      <H2>絞り込みと並び</H2>
+      <Names id="nhouse" label="問屋" of="house" />
+      <Typed id="nmaker" label="メーカー" list="nmakers" placeholder="名前を打つ" />
+      <Makers />
+      <Names id="ndept" label="部門" of="dept" />
+      <Sel id="nstock" label="在庫">
+        <option value="">すべて</option>
+        <option value="low">少ない</option>
+        <option value="zero">0</option>
+      </Sel>
       <div className="duo">
-        <label>
-          売価
-          <input id="nmin" inputMode="numeric" autoComplete="off" placeholder="いくらから" />
-        </label>
-        <label>
-          {"　"}
-          <input
-            id="nmax"
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="いくらまで"
-            aria-label="売価、いくらまで"
-          />
-        </label>
+        <Typed id="nmin" label="売価" inputMode="numeric" placeholder="いくらから" />
+        <Typed
+          id="nmax"
+          label="　"
+          inputMode="numeric"
+          placeholder="いくらまで"
+          aria-label="売価、いくらまで"
+        />
       </div>
-      <label>
-        売れ方
-        <select id="nsold">
-          <option value="">すべて</option>
-          <option value="no">3か月売れていない</option>
-        </select>
-      </label>
-      <label>
-        廃番
-        <select id="ngone">
-          <option value="">廃番は出さない</option>
-          <option value="all">廃番も出す</option>
-          <option value="only">廃番だけ</option>
-        </select>
-      </label>
-      <label>
-        処分価格
-        <select id="nsale">
-          <option value="">すべて</option>
-          <option value="only">処分価格だけ</option>
-          <option value="no">処分価格は出さない</option>
-        </select>
-      </label>
-      <label>
-        値札
-        <select id="ntag">
-          <option value="">すべて</option>
-          <option value="yet">値札がまだ</option>
-        </select>
-      </label>
+      <Sel id="nsold" label="売れ方">
+        <option value="">すべて</option>
+        <option value="no">3か月売れていない</option>
+      </Sel>
+      <Sel id="ngone" label="廃番">
+        <option value="">廃番は出さない</option>
+        <option value="all">廃番も出す</option>
+        <option value="only">廃番だけ</option>
+      </Sel>
+      <Sel id="nsale" label="処分価格">
+        <option value="">すべて</option>
+        <option value="only">処分価格だけ</option>
+        <option value="no">処分価格は出さない</option>
+      </Sel>
+      <Sel id="ntag" label="値札">
+        <option value="">すべて</option>
+        <option value="yet">値札がまだ</option>
+      </Sel>
       <div className="sort">
-        <label>
-          並び
-          <select id="gsort">
-            <option value="name">名前の順</option>
-            <option value="low">在庫が少ない順</option>
-            <option value="house">問屋ごと</option>
-            <option value="fold">色違いをまとめる</option>
-          </select>
-        </label>
+        <Sel id="gsort" label="並び">
+          <option value="name">名前の順</option>
+          <option value="low">在庫が少ない順</option>
+          <option value="house">問屋ごと</option>
+          <option value="fold">色違いをまとめる</option>
+        </Sel>
       </div>
       <div className="ask">
-        <button type="button" id="nclose" className="main">
+        <button
+          type="button"
+          id="nclose"
+          className="main"
+          onClick={() => {
+            nset(false);
+          }}
+        >
           閉じる
         </button>
       </div>
-    </section>
-    <footer>
-      <p id="gwill" />
-      <button id="ggo" />
-    </footer>
+    </Narrow>
+    <Foot />
   </main>
 );

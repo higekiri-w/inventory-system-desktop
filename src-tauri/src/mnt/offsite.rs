@@ -2967,6 +2967,7 @@ mod tests {
             Path::new(&backup.file_path),
             &db_path,
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         )
         .unwrap()
         .0;

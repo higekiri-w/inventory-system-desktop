@@ -866,6 +866,7 @@ Use concise ADR-style entries.
 - Compatibility: helper の CLI の引数・exit code・record の wire（RecordV1）・capture の key、record の head/base の照合、approved snapshot の Risk・Final Review Minimum・Human Gate の照合、Double Audit の下限、main 側の classifier、R0 / R1 の `--risk` / `--manual` の要求と CI 実行 code の拒否、manual の再利用の条件、strict（MG-D1）は変えない。`Branch` 行の無い既存の packet はそのまま受理する。`--packet` に他の lane の packet を名指しする stacked の経路は helper では拒めず（現行でも通る）、PK5・approved snapshot の照合・独立 review・owner の承認が残る境界になる。
 - Revisit: 本 lane の後の実際の衝突を見て、owner が衝突を解いた版の manual の再利用の条件を見直すとき。closeout が wave を越えて残り、他の lane の待ちを生んだとき。
 - Superseded in part by: D-145（`docs/Plans.md` の `## 次の行動` の pointer と PK4 のその検査。lane の現在地は helper の status）
+- Superseded in part by: D-202（`docs/plans/` を離れる packet を同名の `docs/archive/plans/` へ移すときだけ受ける所）
 
 ## D-098: 止める規則は防ぐ失敗を 1 文で言えるものに絞り、packet の契約の表と設計の節を 1 つにする（2026-09-30）
 
@@ -1742,6 +1743,7 @@ Use concise ADR-style entries.
 - Compatibility: migration は表 2 つと NULL を許す列 3 つを足すだけで、既存の行の値を変えない（[22](function-design/22-mnt-migration.md) の MNT-03-D29）。完了済みの評価額と、この版より前に完了した棚卸し（`next_year_quantity` が NULL）の記録の詳細は変わらない。`suppliers`・取引先の改名と統合（REQ-107）・一括価格改定の絞り込みは変えない。入庫の再送の fingerprint に `slip_date`・`wholesaler_id` が入る（入庫の画面は再送用の key を永続化しないので、版をまたぐ再送は起きない）。
 - Revisit: 商品に注文先を持たせる発注の側（backlog の「取引先の意味の見直し」）を起こすとき。店が入庫の記録の編集（問屋・伝票の日付の直し）を求めたとき。締めの形が月日 1 つで表せない問屋が出たとき。翌月請求の問屋の伝票の日付が発注日でないと分かったとき。
 - Superseded in part by: D-191（入庫下書きからの確定は翌起動後も元の版と結果を照合する。従来の入庫の再送条件は維持する）
+- Superseded in part by: D-203（2026-12-24）。(9) の確かめ方と拒否コードを替えた。完了の要求は見せた一覧をそのまま運び、今と違えば `confirmation_changed` で断る。翌年の分の求め方は変えない。
 - Superseded in part by: D-204（2026-12-24）。(2)・(5)・(6)・(9)・(10) と、Guarantee range の「伝票の日付を既定の届いた日のまま直さないと、評価額が少なく出る」を替えた。伝票の日付と「年内の仕入れ」の選択は持たず、年内か翌年かの答えを仕入れの明細に持つ。問屋の境、境の読み方、0 で止めて名指すこと、問屋の決まらない入庫の扱いは残る。
 
 ## D-182: 返品・交換の「レジで読んだか」は明細の行ごとに既定なしで問い、答えを明細に持つ（記録ごとの 1 問を置き換える）（2026-12-02）
@@ -1912,6 +1914,7 @@ Use concise ADR-style entries.
 - 2026-12-15（TD-1451〜1453）。再読取りで途中の数量を失わない。単独候補から自動追加した根拠を保存し、候補が変わった行だけ再確認する。商品登録の表は送信分だけ、再起動後も入庫とは別に結果を照合する。未送信の入力や全検索結果は保存しない。
 - 2026-12-15（TD-1460・1461）。途中は残すと決めた分だけ手動保存する。異常終了で未保存分を失うことを許容し、確定時は二重入庫を防ぐため送信直前の記録を維持する。移動・リセットと行単位の削除は 61 §61.5 を参照。
 - 参照。表、入庫、[商品](function-design/30-biz-product-service.md)、[確定](function-design/31-biz-inventory-service.md)、[下書き](db-design/transaction-tables.md)。未完了の過不足やセール終了後の原価は [別判断](Plans.md)。復元処理や消去の方式を変える際にはデータへの影響を再評価する。
+- Superseded in part by: D-205（2026-12-24）。「確定時は二重入庫を防ぐため送信直前の記録を維持する」を替えた。確定は 1 つのトランザクションで書き、送信直前の記録は持たない。
 
 ## D-192: AGENTS.md を入口の要点に絞り、承認の境界を保護つきの別の文書へ移し、PR への comment を承認なしで書けるようにする（2026-12-16）
 
@@ -1998,6 +2001,7 @@ Use concise ADR-style entries.
 - Alternatives: `docs/archive/` を検索から外す設定を置く（道具ごとに要り、直に読む人には効かない）; main の履歴にだけ残す（消える前の commit を毎回探すことになる）。
 - Compatibility: `docs/plans/` の merge 済みの計画と、それを `docs/archive/plans/` へ移すときだけ外せる `scripts/pr-gate.py` の決まりは、この変更では変えない。
 - Revisit: 消した文書を何度も読み直すことになったとき。そのときは要る文だけを正本へ移す。
+- Superseded in part by: D-202（Compatibility の、merge 済みの計画と helper の決まりを変えない所）
 
 ## D-200: 画面を下絵 45 の移植に先に入れ替え、前の画面は消す（2026-12-23）
 
@@ -2027,6 +2031,13 @@ Use concise ADR-style entries.
 - Alternatives: 切替の後に消す（それまでの設計が、消える code と表に合わせられる）; 表だけ残す（値の要る列に、意味の無い値を書く code が要る）。
 - Compatibility: 版 24 までの DB と控えは開けない。前の決定（D-005・011・022・025・027・028・071・072・096・103〜105・109・111・117・121・149・158・160・166・168・172・181・183・189 ほか）は、当時の記録として文を変えない。消した文書への link は文字にした。
 - Revisit: 前のレジへ戻すとき。`keep/old-register` から要る所だけを取り出す。
+- Superseded in part by: D-203（2026-12-24）。(4) の起点の番号と、開けない版の範囲を替えた（起点は版 26、版 25 までを断る）。その後、D-204 が起点を版 27 に、D-205 が版 28 に、計数の取り消し（[35](function-design/35-biz-stocktake-service.md)）が版 29 にし、版 28 までを断る。畳む条件は変えない。
+
+## D-202: merge 済みの計画は、移し先を作らずに tree から消してよい（2026-12-24）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1754・1755）
+- Decision: (1) `docs/plans/` の merge 済みの計画は、移し先を作らずに消してよい。消す PR の本文に、始めていない作業と決めていないことが計画だけに残っていないかを確かめた結果を書く。(2) 消した計画は branch `keep/old-plans` にだけ残す。計画を消す PR の直前の main に立てる。次に消すときは、別の名の branch を立てる。(3) 離れる packet を同名の `docs/archive/plans/` へ移す決まり（D-097）は、ここで終える。
+- Alternatives: `--packet` ありの道にだけ「ほかの計画を外さない」を残す（同じ計画は review の要らない R0 で消せるので、review が 2 本ある R3 で止めても、消えることは防げない）。
 
 ## D-203: 棚卸しの数は「今、棚にある数」だけにし、終えた棚卸しを戻せるようにする（2026-12-24）
 
@@ -2058,3 +2069,15 @@ Use concise ADR-style entries.
 - Guarantee range: 答えを信じる。残る限界は [棚卸しの ADR](adr/2026-10-16-stocktake-count-placement.md) の Consequences に挙げる。
 - Compatibility: 評価額の式と、D-203 の終え方・戻し方は変えない。入庫の再送の照合値から伝票の日付が外れ、2 つの答えが入る。DB は起点の版 27 で作り直し、版 26 までの DB と控えは開けない（D-201）。
 - Revisit: 廃棄・振替でも、数えた日と同じ日の数え直しが困ると分かったとき。翌月に請求する問屋の伝票の日付が発注日でないと分かったとき（画面の問いの文を替える。TD-963）。
+
+## D-205: 仕入れの確定は 1 つのトランザクションで書き、送信直前の記録は持たない（2026-12-24）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1822。Plan Packet `docs/plans/2026-12-23-receiving-draft-single-commit.md`）
+- Decision:
+  1. 商品・番号・入庫・在庫・ログ・下書きの確定済みへの変更を、1 つのトランザクションで書く。下書きの状態は、入力中・削除済み・確定済みの 3 つだけにする。
+  2. 再送は、送信のキーで見つけた入庫記録と、要求だけから作る照合値で見分ける。版や答えより先にキーを見る。見分け方の表は [31](function-design/31-biz-inventory-service.md) の「下書きからの確定」1 が持つ。
+  3. 失敗では下書きの版を進めない。同じ内容なら、開き直さずにもう一度確定できる。
+- Why: 送信直前の記録を別に書くと、確定と入力中の間の状態ができ、再開・競合・取引先の付け替えのそれぞれに扱いが要る。1 回の書込みなら、途中で落ちても、何も入っていないか全部入ったかのどちらかになる。二重入庫は、入庫記録に残るキーと照合値で防げる。
+- Alternatives: 仕入れを何度かに分けて入れる計画と一緒に入れる（取引先をまとめる計画が、消える状態の扱いを先に作ることになる）; 確定の記録の表をここで作る（1 つの仕入れに確定が 1 回の間は、下書きの 2 列で足りる）。
+- Compatibility: 入れる数・日付・原価と、聞くことと答えの決まり（D-204）は変えない。照合値の頭は `draft-v2:` になる。DB は起点の版 28 で作り直し、版 27 までの DB と控えは開けない（D-201）。
+- Revisit: 1 つの仕入れを何度かに分けて入れるとき。

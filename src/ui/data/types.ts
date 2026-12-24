@@ -107,6 +107,19 @@ export interface Day {
   /** body は刷った中身。見本の前の日は null */
   printed: { at: string; body?: string | null } | null;
 }
+/** 在庫の履歴の 1 行。m 直した記録、b 会計、d 仕入れ */
+export interface Happened {
+  i: Item;
+  day: string;
+  at: string;
+  kind: string;
+  n: number;
+  m?: Move;
+  b?: Bill;
+  d?: Delivery;
+  before: number;
+  after: number;
+}
 export interface Backup {
   day: string;
   at: string;

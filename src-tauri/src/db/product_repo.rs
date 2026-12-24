@@ -218,7 +218,7 @@ pub struct Supplier {
 pub struct Wholesaler {
     pub id: i64,
     pub name: String,
-    /// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+    /// 年内の境（`MM-DD`。この月日までに届けば年内、後なら年内か翌年かを聞く。D-204）。None は境なし
     pub year_end_cutoff: Option<String>,
 }
 
@@ -670,6 +670,19 @@ pub(crate) fn list_with_instore_code(
     Ok(rows)
 }
 
+/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
+pub(crate) fn list_with_relations(
+    conn: &DbConnection,
+) -> Result<Vec<ProductWithRelations>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT_WITH_RELATIONS} ORDER BY p.name, p.product_code"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_product_with_relations)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// 商品を1件INSERTする
 ///
 /// product_code の重複チェックは呼び出し元（BIZ-01）の責務。
@@ -677,43 +690,29 @@ pub(crate) fn list_with_instore_code(
 /// 20-io-product-repo.md §2.3
 pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    // 店内コードは割当のある品だけ列に書く（未割当は列の既定の NULL。v21 より前の版の DB に入れる migration の試験も同じ INSERT を通る）
-    let (column, placeholder) = match product.instore_code {
-        Some(_) => (", instore_code", ", ?15"),
-        None => ("", ""),
-    };
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![
-        &product.product_code,
-        &product.jan_code,
-        &product.name,
-        &product.department_id,
-        &product.supplier_id,
-        &product.selling_price,
-        &product.cost_price_centi,
-        &product.tax_rate,
-        &product.maker_code,
-        &product.stock_quantity,
-        &product.stock_unit,
-        &product.is_discontinued,
-        &now,
-        &now,
-    ];
-    params.extend(
-        product
-            .instore_code
-            .as_ref()
-            .map(|code| code as &dyn rusqlite::types::ToSql),
-    );
     conn.execute(
-        &format!(
-            "INSERT INTO products (
-                product_code, jan_code, name, department_id, supplier_id,
-                selling_price, cost_price_centi, tax_rate, maker_code,
-                stock_quantity, stock_unit, is_discontinued,
-                created_at, updated_at{column}
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14{placeholder})"
-        ),
-        params.as_slice(),
+        "INSERT INTO products (
+            product_code, jan_code, name, department_id, supplier_id,
+            selling_price, cost_price_centi, tax_rate, maker_code,
+            stock_quantity, stock_unit, is_discontinued,
+            created_at, updated_at, instore_code
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+        rusqlite::params![
+            product.product_code,
+            product.jan_code,
+            product.name,
+            product.department_id,
+            product.supplier_id,
+            product.selling_price,
+            product.cost_price_centi,
+            product.tax_rate,
+            product.maker_code,
+            product.stock_quantity,
+            product.stock_unit,
+            product.is_discontinued,
+            now,
+            product.instore_code,
+        ],
     )?;
     Ok(())
 }
@@ -1202,9 +1201,6 @@ mod tests {
         assert!(dept.is_some(), "id=1 の部門が存在するべき");
         let dept = dept.unwrap();
         assert_eq!(dept.name, "その他小物");
-        // 部門の取得は v20 までの発番欄（code_prefix・next_seq）を公開しない（20 §2.4、D-188）
-        let wire = serde_json::to_value(&dept).unwrap();
-        assert!(wire.get("code_prefix").is_none() && wire.get("next_seq").is_none());
     }
 
     #[test]

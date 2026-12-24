@@ -128,7 +128,7 @@
 |---------|---|----|------|
 | stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL, PK の一部 | 親ヘッダ |
 | product_code | TEXT | FK → products.product_code, NOT NULL, PK の一部 | 商品コード |
-| count_id | INTEGER | FK → stock_counts.id, NULLABLE | 評価に使った計数。数えずに終えた廃番の商品は NULL |
+| count_id | INTEGER | FK → stock_counts.id, NULLABLE | 評価に使った計数（棚卸しを始める前の計数のこともある）。評価に使う計数が無い商品だけ NULL |
 | difference | INTEGER | NULLABLE | 数えた数と、数えた時点の帳簿の差（35「読取り」）。この棚卸しで数えていない商品は NULL |
 | valuation_quantity | INTEGER | NOT NULL, CHECK(>= 0) | 評価数量（式は ADR SPEC-STK-CNT-D6 の「評価額」） |
 | valuation_cost_price_centi | INTEGER | NOT NULL | 評価原価（1/100 円、価格の基準数量あたり。[master-tables](master-tables.md) products の価格の基準数量） |

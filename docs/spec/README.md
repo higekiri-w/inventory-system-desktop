@@ -18,7 +18,7 @@ This directory is the workflow-facing spec index for inventory-system. It does n
 ## Promotion Rules
 
 - [設計の記述方針](../DOC_STYLE_GUIDE.md#設計に残す情報) に従い、実装後も守る条件と判断を [該当する設計正本](../DEV_WORKFLOW.md#design-phase-rules) に残す。過去の判断は [決定の状態と改訂範囲](../decision-log.md#status-の書き方) を確認する。
-- 計画書は統合後も元の場所に残す。計画・未決判断・証跡の置き場は [Artifact Map](../DEV_WORKFLOW.md#artifact-map) に従う。
+- 計画・未決判断・証跡の置き場は [Artifact Map](../DEV_WORKFLOW.md#artifact-map) に従う。
 - Use this directory for future split spec files only when a source document becomes too large or when a stable contract needs its own home.
 - Do not copy full sections from existing design docs into this index. Link to the source instead.
 
