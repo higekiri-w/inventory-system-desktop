@@ -115,7 +115,7 @@ Rust の command は `src-tauri/` で流す。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| T1（C1・C2・C4） | 返事を失った後に 2 回入る。違う要求が前の結果を受け取る。入れた仕入れを一覧で見つけられない | 新規・BIZ・restart と retry | `lost_reply_returns_the_first_result_and_enters_once` | キーより先に版か状態を見る。照合値を見ずに前の結果を返す。確認の内容・版・年の答え（境と、どちらの年か）・数の答え（計数の ID と、入れて数えたか）のどれかを照合値に入れない。確定済みの一覧に出さない。数えた商品の在庫の動きが欠ける |
+| T1（C1・C2・C4） | 返事を失った後に 2 回入る。違う要求が前の結果を受け取る。入れた仕入れを一覧で見つけられない | 新規・BIZ・restart と retry | `lost_reply_returns_the_first_result_and_enters_once` | キーより先に版か状態を見る。照合値を見ずに前の結果を返す。確認の内容・版・年の答え（境と、どちらの年か）・数の答え（計数の ID と、入れて数えたか）のどれかを照合値に入れない。確定済みの一覧に出さない。数えた商品の在庫の動きが欠ける。`auto_numbers` の無い入力を空として読まない |
 | T2（C3） | 一部だけが残る。断られた後に押せない | 書き直し・BIZ・失敗の注入 | `last_item_or_log_failure_undoes_everything` | 商品か入庫を先に commit する。下書きの状態を別のトランザクションで書く。失敗で版を進める。答えの過不足を見ない |
 | T3（C3） | 番号が残る。もう一度押せない | 書き直し・BIZ・negative | `test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers` | 失敗で版を進める。採番を戻さない |
 | T4（C4） | 別の入庫の結果を見せる | 書き直し・BIZ・negative | `inconsistent_result_never_identifies_a_commit` | 応答の ID と `record_id` を比べない。キーで見つけた入庫と `record_id` を比べない |
@@ -127,7 +127,7 @@ Rust の command は `src-tauri/` で流す。
 
 既存の試験のうち、次の 2 本は確定待ちそのものを試しているので、置き換える。
 
-- `restart_before_and_after_commit` は T1 と T2 に。再送で 2 回入らないこと、開き直した後に確定済みの一覧から結果を読めること、確定済みを保存・削除・復帰できないこと、`auto_numbers` の無い入力と `product_name` の無い応答を読めることと、商品・在庫の動き・入庫の件数は、T1 が引き継ぐ。答えの確かめは、答えを替えた再送の競合と、明細に残る答えと在庫を T1 が、古い境の答えを断って答え直せることを T2 が引き継ぐ。
+- `restart_before_and_after_commit` は T1 と T2 に。再送で 2 回入らないこと、開き直した後に確定済みの一覧から結果を読めること、確定済みを保存・削除・復帰できないこと、`auto_numbers` の無い入力を空として読むこと、`product_name` の無い応答を読めることと、商品・在庫の動き・入庫の件数は、T1 が引き継ぐ。答えの確かめは、答えを替えた再送の競合と、明細に残る答えと在庫を T1 が、古い境の答えを断って答え直せることを T2 が引き継ぐ。
 - `inconsistent_saved_request_never_identifies_a_commit` は T4 に。応答・下書き・キーで見つけた入庫の 3 つの ID の一致だけを引き継ぐ。保存した要求との食い違いの確かめは、保存する要求が無くなるので消える。
 
 ほかに、次を直す。
