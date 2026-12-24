@@ -44,7 +44,7 @@ A の packet にある「B の決まり」の 1〜4 は、試しの結果に合�
 1. **検査の道具。** 書き替える前の画面で、全部の検査の違いが 0 になるのを見てから、次へ進む。
    - `steps.mjs` に、どの検査も通っていなかった操作を足す: 右の面で打って Enter、選び直し、取り消し、部門とメーカーを足す、保存に失敗した後の保存、消した仕入れを戻す、道筋で戻る、開いている途中の終わり。
    - `record.mjs` は、style の `0px` と `0` を同じに見て、値の間の空白は残す。読み直しの記録に、次に開く場面の名も入れる。
-   - `walk.mjs` に、左の目次に無い 4 つの画面（`link`・`file`・`regist`・`sheet`）から始まる種 24〜27 を足す。種 0〜23 の操作の列は変えない。
+   - `walk.mjs` に、左の目次に無い 4 つの画面（`link`・`file`・`regist`・`sheet`）から始まる種 24〜27 を足す。
    - `compare.ts` を足し、`port.test.ts` もこれで比べる。
    - 足した操作と種 27 が見つけた違いを直す。`box.tsx` の 3 か所（一覧の行、行の名、右の面の売価）が、作り直す前に変わる。
 2. **型と共通の部品。** `legacy/base.ts` の、文字列の HTML を作らない関数を、`shared.ts`・`data/goods.ts`・`data/sales.ts`・`data/config.ts` へ型を付けて移す。`base.ts` は読み直すだけにする。`legacy/` の関数のうち、ほかの組が呼ぶものに、引数と返す値の型を付ける。`parts.tsx` に、書き方の型が使う部品（`Pane`・`List`・`Field`・`Opt`・`useMark`・`H2`・`dataOf`）を足す。
@@ -111,7 +111,7 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 
 ## Acceptance Criteria
 
-- AC1: `npm test` が exit 0。検査 19 本、`steps.mjs`、乱数 28 通りの操作のたびに、下絵との違いが 0。`git diff --exit-code origin/main -- src/ui/check/mock src/ui/check/view.mjs src/ui/check/build.mjs src/ui/next.css src-tauri package.json package-lock.json` と、`git diff --exit-code <土台の 1 つ目の commit> -- src/ui/check/steps.mjs src/ui/check/walk.mjs src/ui/check/compare.ts src/ui/check/port.test.ts` と、`git diff --exit-code <record.mjs に足した commit> -- src/ui/check/record.mjs` が exit 0。その commit が `src/ui/check/` で変えるのは、`record.mjs` への 1 か所の追加だけ。
+- AC1: `npm test` が exit 0。検査 19 本、`steps.mjs`、乱数 28 通りの操作のたびに、下絵との違いが 0。`git diff --exit-code origin/main -- src/ui/check/mock src/ui/check/view.mjs src/ui/check/build.mjs src/ui/next.css src-tauri package.json package-lock.json` と、`git diff --exit-code <土台の 1 つ目の commit> -- src/ui/check/steps.mjs src/ui/check/walk.mjs src/ui/check/compare.ts src/ui/check/port.test.ts` と、`git diff --exit-code <record.mjs に足した commit> -- src/ui/check/record.mjs` が exit 0。土台の 1 つ目の commit からその commit までの `src/ui/check/record.mjs` の差分は、Scope 3 に書いた 1 か所の追加だけ。
 - AC2: `src/ui/legacy/` が無い。`rg -n 'legacy|集めるときに' src eslint.config.js` と、`rg -n 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|@ts-nocheck' src/ui -g '!src/ui/check/**'` が、どちらも何も出さない。
 - AC3: `names.mjs` が、問屋・メーカー・商品・部門・大きさ・備考に、`"` と `<` の入った名と、`&amp;` だけの名を入れて、左の目次の全部の画面、「まとめて登録」、紙の 2 種を開く。打ったとおりの字が出て、選んだ物と、結ばれた物・登録した値が同じで、余分な要素が 0。
 - AC4: 集めた後の code に、A の packet の AC3 の 16 種と、次の 5 種を 1 つずつ入れると、`npm test` が落ちる: `Field` の始めの値を描き直しで変える、`useMark` の空の class を消す、まだ開いていない画面を先に描く、`patch()` で行の名まで描き直す、`names.mjs` の通る 1 か所を `innerHTML` に戻す。
@@ -140,9 +140,7 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 
 売上の一覧の「ほかの日に…件あります。」の行は、書き替えた後の画面では `tr` と `td` の中に出る。下絵の側では、上の happy-dom の誤りで `tr` と `td` が消え、文字とボタンだけになる。書き替える前の画面も同じ `insertAdjacentHTML` で足していたので、両方が同じように壊れて一致していた。
 
-アプリを検査に合わせると、本物の browser で表の崩れた画面になる。下絵は変えられないので、道具の側を直す。`record.mjs` には、同じ理由（class を外した後の空の `class`、隠れた所への focus）で happy-dom を browser に合わせた所が、前から 2 つある。
-
-売上を書き替えた版に足すと、直す前に落ちていた 6 本（検査 11・`steps`・種 5・15・17・20）を含む、売上の行の 10 本が全部同じになった。
+アプリを検査に合わせると、本物の browser で表の崩れた画面になる。下絵は変えられないので、道具の側を直す。乱数の検査は、残るようになった `td` も押すので、同じ種でも前と違う所を押すことがある。
 
 ## Contract Ledger
 
@@ -165,7 +163,7 @@ CARGO=node ~/.cargo/bin/cargo-slot src/ui/check/compare.ts check16 check18 steps
 | D-200 | 名の字で画面が壊れる | integration | T3 `names.test.ts`「名前の字は、下絵と違って打ったとおりに出る」 | 名を `innerHTML` で入れる |
 | D-200 | 2 つの組が同じ欄を書く | unit | T4 `port.test.ts`「別の組の欄へ値を入れる・中身を作り直す所が無い」 | 枠から `hq` に値を入れる |
 
-状態の移り変わりは、A の packet の Test Plan と同じ範囲を T1・T2 が通す（使い始めの日、開いている途中、開けないとき、保存の失敗ともう一度、入れた後の再訪、復元の後）。種 0〜23 の操作の列は変えないので、A で確かめた落ち方はそのまま使える。AC4 は書き替えた code で流し直す。
+状態の移り変わりは、A の packet の Test Plan と同じ範囲を T1・T2 が通す（使い始めの日、開いている途中、開けないとき、保存の失敗ともう一度、入れた後の再訪、復元の後）。AC4 は書き替えた code で流し直す。
 
 ## L3
 
