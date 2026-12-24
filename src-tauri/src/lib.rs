@@ -271,7 +271,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - `.gitignore` の `# src/lib/bindings.ts` の行で vendor-in に切替済（旧: gitignore 対象 / 現: PR に含めて push）
 ///
 /// 現時点で specta 適用済み:
-/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / commit_import
+/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / preview_product_csv / commit_import
 /// - CMD-02: read_receiving_questions / create_receiving / list_receivings
 /// - CMD-05: create_disposal / list_disposals
 /// - CMD-05b: list_inventory_records / get_disposal_record
@@ -319,6 +319,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::list_price_history,
         cmd::product_cmd::get_product,
         cmd::product_cmd::preview_import,
+        cmd::product_cmd::preview_product_csv,
         cmd::product_cmd::prepare_instore_code_csv,
         cmd::product_cmd::list_prepared_instore_csvs,
         cmd::product_cmd::preview_prepared_instore_csv,
@@ -1774,6 +1775,7 @@ pub fn run() {
             cmd::product_cmd::list_price_history,
             cmd::product_cmd::get_product,
             cmd::product_cmd::preview_import,
+            cmd::product_cmd::preview_product_csv,
             cmd::product_cmd::prepare_instore_code_csv,
             cmd::product_cmd::list_prepared_instore_csvs,
             cmd::product_cmd::preview_prepared_instore_csv,

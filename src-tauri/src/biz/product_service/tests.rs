@@ -1289,6 +1289,44 @@ fn test_preview_import_req104_normal() {
 
 #[test]
 #[serial]
+fn test_preview_import_req104_reports_every_bad_cell_in_column_order() {
+    // REQ-104: 1 行に誤りがいくつあっても、欄の順に全部の理由を返す
+    let (_dir, conn) = setup_test_db();
+    let csv = make_csv(
+        "商品コード,商品名,部門ID,売価,原価,税率,在庫単位,初期在庫,JANコード,取引先ID",
+        &[
+            "PI-001,,x,,不明,5,箱入り,x,123,x",
+            "PI-002,商品,999,-1,-1,10,pcs,約10,,99",
+        ],
+    );
+    let result = preview_import(&conn, &csv).unwrap();
+    let errors: Vec<_> = result.error_rows.iter().map(|row| &row.errors).collect();
+    assert_eq!(
+        errors,
+        [
+            &[
+                "商品名が空です",
+                "部門IDが不正です",
+                "売価が不正です",
+                MSG_COST_FORMAT,
+                "税率は '10', '8', '0' のいずれかで入力してください",
+                "在庫単位が正しくありません: 箱入り",
+                "JANコードが8桁か13桁の数字ではありません: '123'。先頭の0が落ちていないかを見て、商品のバーコードの数字を元の資料から文字列で入れ直してください",
+                "取引先IDの値が不正です: 'x'",
+            ][..],
+            &[
+                "部門ID 999 が存在しません",
+                "売価は0以上で入力してください",
+                "原価は0以上で入力してください",
+                "初期在庫の値が不正です: '約10'",
+                "取引先ID 99 が存在しません",
+            ][..],
+        ]
+    );
+}
+
+#[test]
+#[serial]
 fn test_preview_import_req104_parse_error() {
     // REQ-104: 一括インポート — デコード失敗はImportError
     // BIZ-01 §4.7: デコード失敗 → ImportError

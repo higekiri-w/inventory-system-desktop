@@ -72,6 +72,7 @@ fn test_batch_req201_draft_commands_are_async() {
             "create_product_batch",
             "get_unconfirmed_product_batch",
             "acknowledge_product_batch",
+            "preview_product_csv",
             "search_products",
         ],
     );
@@ -326,6 +327,23 @@ pub fn preview_import(
     product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
 }
 
+/// 商品 CSV の各行を、店の商品と並べて返す（読み取り専用。30 §4.8.1）
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_product_csv(
+    state: State<AppState>,
+    file_bytes: Vec<u8>,
+) -> Result<product_service::csv_rows::ProductCsvPreview, CmdError> {
+    if file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
+        return Err(CmdError::import_file_too_large());
+    }
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::csv_rows::preview_product_csv(&conn, &file_bytes).map_err(CmdError::from)
+}
+
 /// アプリのデータの保存先（番号入りCSV の置き場の親）
 fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CmdError> {
     use tauri::Manager;
@@ -555,5 +573,37 @@ mod tests {
         assert_eq!(err.kind, CmdErrorKind::Validation);
         assert_eq!(err.message, "ファイルサイズが上限(20MB)を超えています");
         assert_eq!(err.field, None);
+    }
+
+    #[test]
+    fn test_preview_product_csv_req104_rejects_empty_and_oversize_file() {
+        // REQ-104 / BIZ-01-D15: 空・大きすぎる・同じ名の列のある file は、file ごと断る
+        let (_dir, conn) = setup_test_db();
+        let app = tauri::test::mock_builder()
+            .manage(AppState {
+                db: Mutex::new(conn),
+            })
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let read = |bytes: Vec<u8>| preview_product_csv(app.state::<AppState>(), bytes);
+        let header = "商品コード,商品名,部門ID,売価,原価,税率";
+
+        assert_eq!(read(vec![]).unwrap_err().message, "ファイルが空です");
+
+        let mut boundary = format!("\u{feff}{header}\n,商品,1,500,300,10\n").into_bytes();
+        boundary.resize(constants::CSV_IMPORT_FILE_SIZE_LIMIT, b'\n');
+        assert_eq!(read(boundary.clone()).unwrap().rows.len(), 1);
+        boundary.push(b'\n');
+        let err = read(boundary).unwrap_err();
+        assert_eq!(err.kind, CmdErrorKind::Validation);
+        assert_eq!(err.message, "ファイルサイズが上限(20MB)を超えています");
+
+        let twice = format!("\u{feff}{header},売価\n,商品,1,500,300,10,520\n").into_bytes();
+        let err = read(twice).unwrap_err();
+        assert!(
+            err.message.contains("「売価」が 4 列目と 7 列目"),
+            "{}",
+            err.message
+        );
     }
 }

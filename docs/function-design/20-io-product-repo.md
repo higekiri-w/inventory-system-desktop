@@ -109,6 +109,17 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 4. LIMIT clamped_per_page OFFSET (page - 1) * clamped_per_page で取得
 5. PaginatedResult { items, total_count, page, per_page: clamped_per_page } を返す
 
+#### list_with_relations
+
+**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが、店の商品と並べるために使う（[30](30-biz-product-service.md) §4.8.1）
+
+**シグネチャ**:
+```
+fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>, DbError>
+```
+
+品名の昇順で返し、同じ品名は `product_code` の昇順にする。列と対応付けは `find_by_product_code` と同じ。
+
 #### insert_product
 
 **関数要求**: 商品を1件INSERTする。product_codeの重複チェックは呼び出し元（BIZ-01）の責務
