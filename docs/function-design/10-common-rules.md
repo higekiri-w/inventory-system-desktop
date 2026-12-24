@@ -81,7 +81,7 @@
 |---|---|---|---|---|
 | 1 | 在庫照会・商品一覧・入出庫の候補・業務記録詳細（今の formatter の呼出し） | 在庫・明細の数量 | `27.5 m` | 各行の `stock_unit`（D11 の enum） |
 | 6 | 在庫変動の表（商品別の在庫変動の画面の `StockHistoryTable` と、入庫・廃棄・振替〈D-143〉の記録詳細の「関連する在庫変動」） | 変動の数量・変動後の在庫、計数の行の数 | `+2.5 m`・`27.5 m`、計数の行は `数を確認（4.5 m、…）`（個数は `数を確認（8 個、…）`） | movement の行は `product_code → stock_unit` の対応（`ReadonlyMap<string, ProductStockUnit>`、必須の prop）を受け、行ごとに引く。商品別の画面は読んだ商品 1 つから、記録詳細は同じ記録の `detail.items`（各明細が `product_code` と `stock_unit` を持つ）から作る（`MovementRecord` は変えない）。対応に無い商品コードの行は今どおり整数で出す（明細と変動は同じ記録から作るので、ふつうは起きない）。計数の行の数は行の `count.stock_unit` で、在庫の欄と同じ `formatStockDisplay` の形（個数にも単位の語を付ける。66） |
-| 7 | 棚卸しの計数（一覧と入力欄の現在在庫・実数・差異）と確定の結果の一覧 | 現在在庫・実数・差異 | `27.5 m`・`-1.35 m` | `StocktakeItemDetail` と記録の詳細の明細に `stock_unit` を持つ（棚卸しの確定は在庫を動かさないので結果の一覧は持たない） |
+| 7 | 棚卸しの計数と、終える前の一覧、終えた棚卸しの記録 | 現在在庫・数えた数・評価した数・差異 | `27.5 m`・`-1.35 m` | 数え直しの対象 `CountRecoveryTarget`、変わった商品 `StocktakeChange`、記録の詳細の明細が `stock_unit` を持つ |
 | 8 | 整合性チェック | 保存している値・記録から求め直した値（要再確認なら範囲の端も） | `27.5 m`・`12 m（要再確認 11.5 m〜13 m）` | `IntegrityMismatch` の `stock_unit` |
 | 10 | 入庫・廃棄・振替〈D-143〉の保存の結果の在庫警告（BIZ の `stock_warnings` の文） | 保存の後の在庫 | `{商品コード}: 在庫がマイナスになりました（-0.3 m）` | BIZ が長さの商品の数量を D3 の m の形に整形して文に入れる（個数の商品の文は `（-2）`。TS の formatter と同じ規則の Rust の関数、golden は D9） |
 | 11 | 整合性チェックの補正の結果（`StockAdjustment`） | 補正の前と後の在庫 | `27.5 m → 27 m` | `StockAdjustment` の `stock_unit` |
@@ -116,7 +116,7 @@
 
 **SPEC-UNIT-D10 在庫少の判定と商品 CSV**: 在庫少は、個数の単位（9 個）を一般の基準、長さの単位（`m`）を生地の基準で比べる（数量の種類の分岐。SQL の code の並びは BIZ が `ProductStockUnit::ALL` を `stock_unit_kind` で個数と長さの 2 つに分けて作り、repo は受けた並びで 2 つの `IN (…)` を組むだけ。どちらにも入らない単位が在庫少から黙って漏れることを test で止める）。基準の画面の語と cm の入力は変えない。商品 CSV の任意列 `在庫単位` は code（`pcs` 等）か表示の語（`個` 等。D1 の表の 10 語）を受け、code に正規化する。空は `pcs`（今どおり）。それ以外は preview の行の error。`原価` の列は D5 の入力の規則で小数 2 桁まで受け（D-128）、行の error は、先頭が `-` で残りが規則に合えば `原価は0以上で入力してください`、それ以外の形の誤りは D5 の error の文（直し方を名指す）。`在庫単位` の値が一覧に無い語と code（`巻`・`roll`・`cm`）のときは、行の error の文に直し方を添える（`cm` は m で入れて初期在庫の cm の数は 100 で割る、`巻` は 個 で入れる。巻は個数の単位で数の意味が同じ: D2）。この 2 つの文の出所は原価の lane の Plan Review の AI review。
 
-**SPEC-UNIT-D11 wire の単位の型**: wire に出る `stock_unit` はすべて generated enum `ProductStockUnit` にする（記録詳細の明細〈入庫・廃棄・振替・棚卸し〉を含む）。棚卸しの計数の明細 `StocktakeItemDetail` は `stock_unit` を持つ（m の実数の入力に要る）。repo は DB の値を `parse_stock_unit` で読み、一覧に無い値は読取りの error。file 由来の商品 CSV の行（`ImportRow.stock_unit`）は `String` のまま（D-061 / D-064 の二層）。D3 の「表示する所」のために、`IntegrityMismatch`・`StockAdjustment` は `stock_unit: ProductStockUnit` を必須の field として持つ（optional にしない）。`MovementRecord` は変えない（在庫変動の画面は商品を 1 つ読んでから表を出す）。
+**SPEC-UNIT-D11 wire の単位の型**: wire に出る `stock_unit` はすべて generated enum `ProductStockUnit` にする（記録詳細の明細〈入庫・廃棄・振替・棚卸し〉を含む）。repo は DB の値を `parse_stock_unit` で読み、一覧に無い値は読取りの error。file 由来の商品 CSV の行（`ImportRow.stock_unit`）は `String` のまま（D-061 / D-064 の二層）。D3 の「表示する所」のために、`IntegrityMismatch`・`StockAdjustment` は `stock_unit: ProductStockUnit` を必須の field として持つ（optional にしない）。`MovementRecord` は変えない（在庫変動の画面は商品を 1 つ読んでから表を出す）。
 
 **入力の上限と安全な整数の範囲**（SPEC-UNIT-D11 の続き。2026-10-11 に書き直した）: DB へ書く値・wire に出す値・画面に出す値のうち、cm・1/100 円・点の整数と円の合計を、JS の number で正確に運べる範囲（`-9007199254740991` 以上 `9007199254740991` 以下。以下「安全な整数の範囲」）に収める。計算の経路ごとに計算の後の値を検査するのではなく、入力に現実的な上限を掛けて、この範囲に届く筋そのものを消す（owner の決定、2026-10-11、repo 外の回答台帳 TD-213。経緯は [decision-log](../decision-log.md) D-113）。
 
@@ -154,7 +154,7 @@
 
 - 検査: 明細から `cost_line_centi` と `cost_total_yen` で合計を求め、`check_safe_integer`（`±9007199254740991`）に通す。範囲外は `ValidationFailed`（`合計金額が大きすぎます`）で TX 全体を戻し、何も書かない。`cost_total_yen` 自身には検査を足さない（今の test の境界〈`i64::MAX`〉を保つ）。
 - 保存の後の読取りは範囲で失敗しない: 入庫・廃棄の明細は保存の後に書き換えず、許す単位の変更（D2 の個数の単位どうし）では価格の基準数量が変わらないので、記録詳細が同じ明細から求め直す合計は、保存の前に検査した値と同じになる。棚卸しの総額は保存した値をそのまま出す。記録詳細の読取りに範囲の検査を置かない。
-- 棚卸しの確定: 完了の TX が総額を同じ範囲で検査してから保存する（`src-tauri/src/biz/stocktake_service.rs` の `complete_stocktake` が `valuation_total_yen` の結果を `check_safe_integer` に通す）。
+- 棚卸しの確定: 完了の TX が総額を同じ範囲で検査してから保存する（`src-tauri/src/biz/stocktake_service.rs` の `evaluate` が `cost_total_yen` の結果を `check_safe_integer` に通す）。
 - 円の合計を wire・DB に新しく足す lane（例: 棚卸し記録詳細のロス原価の合計）は、その値を決める保存の操作に同じ検査を足す。
 - TS の twin: 廃棄の入力画面の合計は `BigInt` で計算し（1/100 円の原価の例: 上限の明細 11 行に原価 `38`・数量 1 の 1 行を足した 1/100 円の和 `10999998790000049` は `109999987900000` 円だが、number で足すと `109999987900001` 円になる。node で確かめた、2026-10-11）、合計が範囲外なら合計の欄に `—` を出す（保存は上の検査が拒む）。
 
@@ -207,4 +207,4 @@ struct PaginatedResult<T> {
 }
 ```
 
-Pagination upper-bound policy is intentionally module-specific. D-031 introduced the real shared `PAGINATION_MAX_PER_PAGE = 200` constant for IO-layer clamps: `search_products`, stocktake item lists, and system log lists clamp to 200 and return the clamped value in `PaginatedResult.per_page`. D-081 raises the inventory movement / record BIZ lists' `MAX_PER_PAGE = 200` reject boundary without changing the reject mechanism.
+Pagination upper-bound policy is intentionally module-specific. D-031 introduced the real shared `PAGINATION_MAX_PER_PAGE = 200` constant for IO-layer clamps: `search_products` and system log lists clamp to 200 and return the clamped value in `PaginatedResult.per_page`. D-081 raises the inventory movement / record BIZ lists' `MAX_PER_PAGE = 200` reject boundary without changing the reject mechanism.

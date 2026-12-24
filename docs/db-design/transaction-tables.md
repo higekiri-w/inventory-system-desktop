@@ -7,7 +7,7 @@
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1・D2）との接続。
 
 - 在庫を動かす TX は、header / item・inventory_movements（`business_date` = header の日付〈`receiving_date`・`disposal_date`・`transfer_date`〉）を書き、同じ TX で触れた商品を求め直して写し（`products.stock_quantity` ほか）を書く。どれかの失敗で TX 全体を戻す。
-- header の日付は業務の日付 D で、計数に入っているかは ADR D3 の窓の判定表で決まる（既定の計数と同じ日付なら決まらない、fresh な計数より先に保存したものは入っている、など）。日付を計数の日付より前にした入力は、計数のある商品の在庫に足されない（数えた数に入っているとみなす。ADR の Consequences）。
+- header の日付は業務の日付 D で、計数に入っているかは ADR D3 の窓の判定表で決まる（数える前に保存したものは入っている、数えた日と同じ日付の記録を数えた後に保存すれば決まらない、など）。日付を計数の日付より前にした入力は、計数のある商品の在庫に足されない（数えた数に入っているとみなす。ADR の Consequences）。
 - 冪等な要求の再送は新しい movement を作らない。
 
 ## 金額の丸めと、原価の 1/100 円

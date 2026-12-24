@@ -101,14 +101,14 @@ pub struct SeedSummary {
 ///
 /// `--reset` フラグ経由で呼ばれる。seed 対象テーブルのみを FK 順序で削除する。
 pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
-    // stock_counts は products と stocktake_items を外部キーで参照するので先に消す（D-118 b1）
     let tables = [
-        "stock_counts",
         "inventory_movements",
         "price_history",
         // stocktake_in_year_receivings は stocktakes と receiving_items を参照する（D-178）
         "stocktake_in_year_receivings",
+        // stocktake_items は stock_counts と stocktakes を参照する
         "stocktake_items",
+        "stock_counts",
         "stocktakes",
         "receiving_items",
         "receiving_drafts",

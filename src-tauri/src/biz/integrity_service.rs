@@ -810,22 +810,20 @@ mod tests {
         };
         let first = receive(&mut conn, "i2-1", day);
         assert_no_mismatch(&conn, "入庫");
-        let count = |conn: &mut DbConnection, fresh: bool| {
+        let count = |conn: &mut DbConnection| {
             save_stock_count(
                 conn,
                 &SaveStockCountRequest {
                     product_code: "I2".to_string(),
                     count_value: 8,
-                    fresh,
                     business_date: day.to_string(),
-                    stocktake_item_id: None,
                 },
                 day,
             )
             .unwrap();
         };
-        count(&mut conn, false);
-        assert_no_mismatch(&conn, "既定の計数");
+        count(&mut conn);
+        assert_no_mismatch(&conn, "計数");
         let disposal = serde_json::from_value(serde_json::json!({
             "idempotency_key": "i2-d", "disposal_date": "2026-04-11",
             "items": [{ "product_code": "I2", "disposal_type": "damage", "quantity": 1,
@@ -842,8 +840,8 @@ mod tests {
         )
         .unwrap();
         assert_no_mismatch(&conn, "取消");
-        count(&mut conn, true);
-        assert_no_mismatch(&conn, "fresh な計数");
+        count(&mut conn);
+        assert_no_mismatch(&conn, "数え直し");
     }
 
     #[test]
@@ -1028,9 +1026,28 @@ mod tests {
         );
     }
 
-    /// 計数を直に入れる（(a) には保存の経路が無い）
+    /// 計数 8 と、その後に入れた同じ日の 3 個（求めた値は 11、範囲は 8〜11）
+    fn insert_count_and_same_day_record(conn: &DbConnection, code: &str) {
+        insert_count(conn, code, 8, "2026-05-10");
+        inventory_repo::insert_movement(
+            conn,
+            &NewMovement {
+                product_code: code.to_string(),
+                movement_type: MovementType::Receiving,
+                quantity: 3,
+                stock_after: 11,
+                reference_type: Some(ReferenceType::ReceivingRecord),
+                reference_id: Some(1),
+                note: None,
+                business_date: "2026-05-10".to_string(),
+            },
+        )
+        .unwrap();
+    }
+
+    /// 計数を直に入れる（日付を選ぶ保存の経路は無い）
     fn insert_count(conn: &DbConnection, code: &str, value: i64, date: &str) {
-        crate::biz::stock_ledger::test_support::insert_count(conn, code, value, date, None);
+        crate::biz::stock_ledger::test_support::insert_count(conn, code, value, date, 0);
     }
 
     fn set_copy(conn: &DbConnection, code: &str, copy: &StockCopy) {
@@ -1107,18 +1124,17 @@ mod tests {
             vec![IntegrityField::Recheck, IntegrityField::Range]
         );
 
-        // 印は同じで範囲だけ違う: 計数の衝突（8 と 11）で求めた範囲 8〜11 に対し、写しは 7〜12
-        seed_product(&conn, "I2-RANGE", 8);
-        insert_count(&conn, "I2-RANGE", 8, "2026-05-10");
-        insert_count(&conn, "I2-RANGE", 11, "2026-05-10");
-        set_copy(&conn, "I2-RANGE", &ranged(8, 7, 12));
+        // 印は同じで範囲だけ違う: 同じ日の記録で求めた範囲 8〜11 に対し、写しは 7〜12
+        seed_product(&conn, "I2-RANGE", 11);
+        insert_count_and_same_day_record(&conn, "I2-RANGE");
+        set_copy(&conn, "I2-RANGE", &ranged(11, 7, 12));
         let result = run_integrity_check(&conn).unwrap();
         let m = result
             .mismatches
             .iter()
             .find(|m| m.product_code == "I2-RANGE")
             .unwrap();
-        assert_eq!(m.derived, ranged(8, 8, 11));
+        assert_eq!(m.derived, ranged(11, 8, 11));
         assert_eq!(m.differing_fields, vec![IntegrityField::Range]);
     }
 
@@ -1150,14 +1166,13 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         seed_product(&conn, "I4", 10);
         add_movement(&conn, "I4", 10);
-        insert_count(&conn, "I4", 8, "2026-05-10");
-        insert_count(&conn, "I4", 11, "2026-05-10");
+        insert_count_and_same_day_record(&conn, "I4");
         let movements_before = movement_count(&conn);
 
         let result = fix_integrity(&mut conn, &["I4".to_string()]).unwrap();
         assert_eq!((result.fixed_count, result.skipped_count), (1, 0));
         assert_eq!(result.adjustments[0].before, plain(10));
-        assert_eq!(result.adjustments[0].after, ranged(8, 8, 11));
+        assert_eq!(result.adjustments[0].after, ranged(11, 8, 11));
         let derived = StockCopy::from(&derive_stock(&conn, "I4").unwrap());
         let copy = StockCopy::from(
             product_repo::find_all_stock_quantities(&conn)

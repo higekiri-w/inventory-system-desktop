@@ -88,27 +88,21 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
    - reference_type = None, reference_id = None（初期投入は特定の入庫記録に紐付かない）
    - note = "初期在庫投入"
 
-6. **棚卸し中チェック**
-   - stocktake_repo::find_active_stocktake() を呼ぶ
-   - Some(stocktake) → stocktake_repo::insert_stocktake_item() を呼ぶ
-     - stocktake_id = stocktake.id, product_code, system_stock = initial_stock, actual_count = None
-
-7. **操作ログ記録**
+6. **操作ログ記録**
    - system_repo::insert_operation_log() を呼ぶ
    - operation_type = "product_create"
    - summary = "商品を登録しました: {name} ({product_code})"
    - detail_json = None
 
-8. 再送キー・fingerprint・商品と発行番号を含む結果を保存してCOMMIT。
+7. 再送キー・fingerprint・商品と発行番号を含む結果を保存してCOMMIT。
 
-9. **結果返却**
+8. **結果返却**
    - 再送表に同じTXで保存した商品キー・番号を返す。
 
 **エラーハンドリング**:
 - バリデーション失敗 → BizError::ValidationFailed(message)。トランザクション開始前なのでROLLBACK不要
 - 商品・予約・再送結果・初期在庫のどれかが失敗すれば全体を戻す。確定前は印刷不可。
 - DB操作失敗（INSERT等）→ RAII自動ROLLBACK → BizError::DatabaseError(DbError)
-- 棚卸しアイテム追加失敗 → RAII自動ROLLBACK → BizError::DatabaseError(DbError)
 
 **BIZ-01-D11**: 同じ品の二重登録を避ける確認では、既存品を選んで戻れる。群追加は§4.2手順3で行う。
 
@@ -120,9 +114,9 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 
 - [40](40-cmd-product.md) の表全体が一つの要求。新しい商品の行と、売価・原価の直しの両方が空なら断る。空または重複した行識別子を拒否。入力検査、JANの正規化後の検査、番号なし、単位、上限は単品と同じ。復元再登録の指定は受けない。既存品には、売価と原価の直しだけを受ける（BIZ-01-D14、§4.8.1）。
 - 書込みロックを取る。再送は [再送表](../db-design/master-tables.md) で照合し、同じ内容なら商品が変わっていても元の結果を返す。次に全行を検査。元JAN別に既存の不変キー（廃番込み）と表の行識別子をまとめ、確認された集合と照合する。既存があるか新規が複数なら別品の確認が必要。商品 CSV の新しい行どうしが同じ JAN のときは、画面で「取り込む」を押したことを、別の商品だという確かめにする。確認後に変わったら新候補を示して全体を戻す。番号なし同士は群にしない。
-- 新規行の順で §4.2 手順3〜7を同じトランザクション内で共用する。先に同じ表で作った行だけを照合済みの群に加える。単品の公開関数をループしない。初期在庫は単独表の指定行だけ、入庫経由は初期在庫を指定せず、初期在庫の記録も作らない。棚卸し中は新商品を未計数で追加。基準日後の初期在庫の選択は D-167 (5) のまま。
+- 新規行の順で §4.2 手順3〜7を同じトランザクション内で共用する。先に同じ表で作った行だけを照合済みの群に加える。単品の公開関数をループしない。初期在庫は単独表の指定行だけ、入庫経由は初期在庫を指定せず、初期在庫の記録も作らない。基準日後の初期在庫の選択は D-167 (5) のまま。
 - 登録表と [入庫確定](31-biz-inventory-service.md) も §4.3 の書込みの入口。全行の元JANを発番時の競合検査に含める。番号不足、占有の増加なら行と理由を返し全体を戻す。既存品の不変キー・取引履歴を保つ。
-- 先頭行が当初単独でも次の行で番号が付く。全行を書いた後で確定番号を読み、行ごとの対応と既存品の変更を区別して返す。単独表は同じ要求の再送を先に照合する。別の未確認結果があれば新規登録を止める。登録時の品名を含む結果と未確認の印を業務記録と同じトランザクションで保存し確定する。確定前に落ちれば全部が戻り、確定後に応答を失えば再起動後も結果を確認できる。表示だけで印を外さない。入庫では呼出し元が入庫・ログ・結果を一緒に確定する。途中の失敗は採番位置・予約・棚卸し行・ログも戻す。
+- 先頭行が当初単独でも次の行で番号が付く。全行を書いた後で確定番号を読み、行ごとの対応と既存品の変更を区別して返す。単独表は同じ要求の再送を先に照合する。別の未確認結果があれば新規登録を止める。登録時の品名を含む結果と未確認の印を業務記録と同じトランザクションで保存し確定する。確定前に落ちれば全部が戻り、確定後に応答を失えば再起動後も結果を確認できる。表示だけで印を外さない。入庫では呼出し元が入庫・ログ・結果を一緒に確定する。途中の失敗は採番位置・予約・ログも戻す。
 
 ### 4.3 店内コードの発番（BIZ-01-D6、D-188）
 
@@ -637,7 +631,6 @@ struct ProductImportResult {
    b. overwrite_codes に含まれない → product_repo::insert_product で直接INSERT
    c. 新規登録の場合:
       - initial_stock > 0 → inventory_repo::insert_movement に receiving として記録
-      - 進行中の棚卸し → stocktake_repo::insert_stocktake_item に自動追加
    d. 上書き更新の場合: 単位を変えた商品ごとに TX の中で `product_update` のログを書く（BIZ-01-D8 の上書きの段、D-119）
    e. （proposed・未実装、D-122）前の JAN の別名: 手順 1 の直後（行を処理する前）に §4.9.2 の判定表の「行を処理する前」の行（J3〜J5）を、全行を処理した後（COMMIT の前）に「全行を処理した後」の行（J6・J7）を、表の順に確かめる。全て満たせば組ごとに `product_repo::insert_jan_alias(old_jan, product_code)` で別名を書く。満たさない行があれば、その行の error（型・field・message は判定表）を返し、TX 全体を戻す。JAN を持った商品の別名は、DB の trigger が手順 a〜c の INSERT / UPDATE の中で消す（BIZ は消さない）
 
@@ -735,4 +728,4 @@ enum BizError {
 `CmdError { kind: "validation", message, field: Some(field) }` となる。
 field を持たない既存 validation は `ValidationFailed(String)` を維持する。
 
-**設計判断 — UncountedItemsExist を設けない理由**: BIZ-06 の complete_stocktake は未入力商品がある場合に `ValidationFailed` を返す（メッセージに件数を含める）。専用バリアントは不要。CMD層は `ValidationFailed` のメッセージ内容でUI表示を分岐できる。
+**設計判断 — UncountedItemsExist を設けない理由**: BIZ-06 の complete_stocktake は、まだ数えていない商品があると `StocktakeGuard` の `completion_blocked` を返し、商品ごとの理由 `uncounted` を持つ（[40](40-cmd-product.md)）。専用のバリアントは要らない。

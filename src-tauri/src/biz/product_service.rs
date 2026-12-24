@@ -6,7 +6,7 @@
 use crate::db::instore_code_repo::{self, NumberUse, NumberUses};
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
-use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
+use crate::db::{inventory_repo, DbConnection, DbError, PaginatedResult};
 
 use super::instore_code::{self, CodeRefusal};
 use super::instore_csv;
@@ -19,7 +19,6 @@ use crate::db::inventory_repo::{MovementType, NewMovement};
 use crate::db::product_repo::{
     ProductSearchQuery, ProductStockUnit, ProductTaxRate, ProductWithRelations,
 };
-use crate::db::stocktake_repo::NewStocktakeItem;
 
 pub use crate::db::product_repo::PriceHistoryEntry;
 
@@ -490,18 +489,7 @@ fn insert_valid_product(
         )));
     }
 
-    // 6. 棚卸し中チェック＋自動追加
-    if let Some(stocktake) = stocktake_repo::find_active_stocktake(tx)? {
-        let item = NewStocktakeItem {
-            stocktake_id: stocktake.id,
-            product_code: product_code.clone(),
-            system_stock: req.initial_stock,
-            actual_count: None,
-        };
-        stocktake_repo::insert_stocktake_item(tx, &item)?;
-    }
-
-    // 7. 操作ログ
+    // 6. 操作ログ
     let log = NewOperationLog {
         operation_type: "product_create".to_string(),
         summary: format!("商品を登録しました: {} ({})", req.name, product_code),
@@ -1397,7 +1385,6 @@ fn write_import_row(
     tx: &rusqlite::Transaction<'_>,
     row: &ImportRow,
     overwrite: bool,
-    active_stocktake: Option<&stocktake_repo::Stocktake>,
 ) -> Result<RowWrite, BizError> {
     if overwrite {
         let existing = product_repo::find_by_product_code(tx, &row.product_code)?;
@@ -1513,18 +1500,6 @@ fn write_import_row(
     // 写しは初期在庫の movement から求め直す（30）
     recompute_stock(tx, &row.product_code)?;
 
-    // 進行中棚卸し → stocktake_item 自動追加
-    if let Some(stocktake) = active_stocktake {
-        stocktake_repo::insert_stocktake_item(
-            tx,
-            &NewStocktakeItem {
-                stocktake_id: stocktake.id,
-                product_code: row.product_code.clone(),
-                system_stock: initial_stock,
-                actual_count: None,
-            },
-        )?;
-    }
     Ok(RowWrite::Created)
 }
 
@@ -1634,12 +1609,11 @@ pub(crate) fn check_import_numbers(
             check.findings.extend(refusals(index)?);
         }
     }
-    let active_stocktake = stocktake_repo::find_active_stocktake(conn)?;
     for (index, row) in rows.iter().enumerate() {
         let Some((import_row, overwrite)) = row.write.filter(|_| !conflicting[index]) else {
             continue;
         };
-        match write_import_row(conn, import_row, overwrite, active_stocktake.as_ref())? {
+        match write_import_row(conn, import_row, overwrite)? {
             RowWrite::Created => check.created += 1,
             RowWrite::Updated => check.updated += 1,
             RowWrite::Refused => {

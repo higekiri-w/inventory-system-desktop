@@ -270,7 +270,11 @@ pub fn list_inventory_records(
 
     if !matches!(
         query.status.as_deref(),
-        None | Some("all") | Some("active") | Some("canceled") | Some("in_progress")
+        None | Some("all")
+            | Some("active")
+            | Some("canceled")
+            | Some("in_progress")
+            | Some("replaced")
     ) {
         return Ok(PaginatedResult {
             items: Vec::new(),
@@ -331,8 +335,11 @@ pub fn list_inventory_records(
             item_fk_col: "stocktake_id",
             date_col: "completed_at",
             route_prefix: "/stocktake/records",
-            status_expr:
-                "CASE {header_alias}.status WHEN 'completed' THEN 'active' ELSE 'in_progress' END",
+            // 差し替えて終えた棚卸しがあれば replaced（戻しただけ・やめたときは active のまま。35）
+            status_expr: "CASE WHEN {header_alias}.status <> 'completed' THEN 'in_progress'
+                      WHEN EXISTS (SELECT 1 FROM stocktakes r
+                          WHERE r.replaces_id = {header_alias}.id AND r.status = 'completed') THEN 'replaced'
+                      ELSE 'active' END",
             date_expr: Some(
                 "DATE(COALESCE({header_alias}.completed_at, {header_alias}.started_at))",
             ),
@@ -721,8 +728,8 @@ mod tests {
         completed_at: Option<&str>,
     ) -> i64 {
         conn.execute(
-            "INSERT INTO stocktakes (started_at, completed_at, status, total_cost)
-             VALUES (?1, ?2, ?3, 0)",
+            "INSERT INTO stocktakes (started_at, start_count_id, completed_at, status, total_cost)
+             VALUES (?1, 0, ?2, ?3, 0)",
             rusqlite::params![started_at, completed_at, status],
         )
         .unwrap();
@@ -731,8 +738,9 @@ mod tests {
 
     fn seed_stocktake_item(conn: &DbConnection, stocktake_id: i64, product_code: &str) {
         conn.execute(
-            "INSERT INTO stocktake_items (stocktake_id, product_code, system_stock, actual_count)
-             VALUES (?1, ?2, 1, 1)",
+            "INSERT INTO stocktake_items (stocktake_id, product_code, valuation_quantity,
+                 valuation_cost_price_centi, next_year_quantity)
+             VALUES (?1, ?2, 1, 100, 0)",
             rusqlite::params![stocktake_id, product_code],
         )
         .unwrap();
@@ -1127,7 +1135,7 @@ mod tests {
 
     #[test]
     fn test_list_inventory_records_req206_status_normalization() {
-        // REQ-206 / REQ-208 / 65 §65.6.1: 取消した記録と、棚卸しの 2 値を正規化する
+        // REQ-206 / REQ-208 / 65 §65.6.1: 取消した記録と、棚卸しの 3 値を正規化する。差し替えは、終えた後だけ replaced
         let (_dir, conn) = setup_test_db();
         seed_one_record_each(&conn);
         let canceled = seed_canceled_disposal(&conn, "2026-08-03");
@@ -1138,6 +1146,22 @@ mod tests {
             "2026-08-05T09:00:00",
             Some("2026-08-05T18:00:00"),
         );
+
+        // 戻しただけ（進行中）では、差し替えられる側は active のまま
+        let replacing = |id: i64, replaces: i64| {
+            conn.execute(
+                "UPDATE stocktakes SET replaces_id = ?1 WHERE id = ?2",
+                [replaces, id],
+            )
+            .unwrap();
+        };
+        replacing(in_progress, stocktake_completed);
+        let completed = |day: u32| {
+            let at = format!("2026-08-{day:02}T18:00:00");
+            seed_stocktake(&conn, "completed", &at, Some(&at))
+        };
+        let (replaced, replacement) = (completed(6), completed(7));
+        replacing(replacement, replaced);
 
         let result = list_inventory_records(&conn, &inventory_query("all")).unwrap();
         let status_for = |record_type: &str, id: i64| {
@@ -1153,6 +1177,14 @@ mod tests {
         assert_eq!(status_for("disposal_record", canceled), "canceled");
         assert_eq!(status_for("stocktake", in_progress), "in_progress");
         assert_eq!(status_for("stocktake", stocktake_completed), "active");
+        assert_eq!(status_for("stocktake", replaced), "replaced");
+        assert_eq!(status_for("stocktake", replacement), "active");
+
+        let mut query = inventory_query("all");
+        query.status = Some("replaced".to_string());
+        let result = list_inventory_records(&conn, &query).unwrap();
+        let ids: Vec<i64> = result.items.iter().map(|row| row.record_id).collect();
+        assert_eq!((result.total_count, ids), (1, vec![replaced]));
     }
 
     #[test]
@@ -1240,13 +1272,7 @@ mod tests {
         for index in 0..5 {
             let code = format!("ST-ITEM-{index}");
             seed_product(&conn, &code);
-            conn.execute(
-                "INSERT INTO stocktake_items
-                 (stocktake_id, product_code, system_stock, actual_count, valuation_cost_price_centi, counted_at)
-                 VALUES (?1, ?2, 10, 9, 100, '2026-08-06T12:00:00')",
-                rusqlite::params![stocktake_id, code],
-            )
-            .unwrap();
+            seed_stocktake_item(&conn, stocktake_id, &code);
         }
         for (code, is_voided) in [
             ("ST-ITEM-0", false),
@@ -1393,28 +1419,24 @@ mod tests {
     }
 
     #[test]
-    fn test_list_inventory_records_req206_in_progress_filter_matches_items() {
-        // REQ-206 / 65 の D-118 の節（棚卸しの件数と絞り込みは明細。packet S2）/ b1 Matrix T2（期待を変えた）:
-        // 進行中の棚卸しも明細の商品と部門で絞り込みに当たる（前は差異 movement が無いので当たらなかった）
+    fn test_list_inventory_records_req206_stocktake_filter_matches_items() {
+        // REQ-206 / 65（棚卸しの件数と絞り込みは明細）: 終えた棚卸しは明細の商品と部門で絞り込みに当たる。
+        // 進行中の棚卸しは明細がまだ無いので当たらない
         let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "INPROGRESS-TARGET");
-        let stocktake_id = seed_stocktake(&conn, "in_progress", "2026-08-06T09:00:00", None);
-        conn.execute(
-            "INSERT INTO stocktake_items
-             (stocktake_id, product_code, system_stock, actual_count, valuation_cost_price_centi, counted_at)
-             VALUES (?1, 'INPROGRESS-TARGET', 10, 10, 100, '2026-08-06T12:00:00')",
-            rusqlite::params![stocktake_id],
-        )
-        .unwrap();
+        seed_product(&conn, "FILTER-TARGET");
+        let at = "2026-08-06T09:00:00";
+        let stocktake_id = seed_stocktake(&conn, "completed", at, Some(at));
+        seed_stocktake_item(&conn, stocktake_id, "FILTER-TARGET");
+        seed_stocktake(&conn, "in_progress", at, None);
         assert_eq!(
             list_inventory_records(&conn, &inventory_query("stocktake"))
                 .unwrap()
                 .total_count,
-            1
+            2
         );
 
         let mut keyword_query = inventory_query("stocktake");
-        keyword_query.product_keyword = Some("INPROGRESS-TARGET".to_string());
+        keyword_query.product_keyword = Some("FILTER-TARGET".to_string());
         assert_eq!(
             list_inventory_records(&conn, &keyword_query)
                 .unwrap()

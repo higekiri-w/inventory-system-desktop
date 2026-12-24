@@ -328,7 +328,7 @@ struct InventoryRecordQuery {
     record_id: Option<i64>,
     product_keyword: Option<String>,  // 商品コード / 元JAN / 店内コード / 商品名
     department_id: Option<i64>,
-    status: Option<String>,           // None は "all" 相当 | "all" | "active" | "canceled" | "in_progress"
+    status: Option<String>,           // None は "all" 相当 | "all" | "active" | "canceled" | "in_progress" | "replaced"
     page: u32,
     per_page: u32,
 }
@@ -340,7 +340,7 @@ struct InventoryRecordSummary {
     record_type: String,
     record_id: i64,
     business_date: String,
-    representative_item: String,       // 汎用 fallback は "明細なし"。棚卸しの差異 0 件は "差異なし"
+    representative_item: String,       // 明細が無ければ "明細なし"（進行中の棚卸しを含む）
     item_count: i64,
     status: String,
     created_at: String,
@@ -354,7 +354,7 @@ struct InventoryRecordSummary {
 3. Ok → PaginatedResult をそのまま返す
 4. Err(BizError) → CmdError に変換して返す
 
-**制約**: `record_type` が未指定または `all` の場合は 4 種を返す。status は None を `all` とみなし、`all` / `active` / `canceled` / `in_progress` の 4 値を許容する。未対応の record_type / status は BIZ 層で validation error にする。
+**制約**: `record_type` が未指定または `all` の場合は 4 種を返す。status は None を `all` とみなし、`all` / `active` / `canceled` / `in_progress` / `replaced` の 5 値を許容する。未対応の record_type / status は BIZ 層で validation error にする。
 
 ---
 
@@ -703,8 +703,7 @@ struct StockCountHistory {
     id: i64,
     count_value: i64,
     stock_unit: ProductStockUnit,     // 計数の商品の今の products.stock_unit
-    count_kind: StockCountKind,       // "default" | "fresh"（[42](42-cmd-sales-stocktake.md) の生成型）
-    stocktake_id: Option<i64>,        // 計数が参照する棚卸しの明細の棚卸し
+    stocktake_id: Option<i64>,        // この計数で評価した棚卸しのうち、いちばん新しいもの
     source: Option<MovementSourceLink>, // stocktake_id があるときだけ Some
 }
 struct MovementRecord {               // 形は変えない（業務記録の詳細の movements と同じ型）
@@ -740,7 +739,7 @@ struct MovementSourceLink {
 
 **全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない。`MovementQuery` の商品コードを任意にすると、渡し忘れが全商品の結果に化けるからだ。
 
-**設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの明細を参照しない計数は `source=None`。
+**設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの評価に使っていない計数（進行中の棚卸しで打った数を含む）は `source=None`。
 
 今の code（`resolve_movement_source`）が返す値は次の 4 種。`label` は「{名} #{ID}」、`route` は「{前半}/{ID}」。
 
@@ -801,7 +800,6 @@ struct MovementSourceLink {
         "id": 4,
         "count_value": 14,
         "stock_unit": "pcs",
-        "count_kind": "default",
         "stocktake_id": 2,
         "source": {
           "label": "棚卸し #2",
@@ -862,8 +860,8 @@ struct StockHistoryRow {
 | `received` | 仕入れた | `receiving` のうち、登録したときの数でない行 |
 | `disposed` | 廃棄・破損 | `disposal` |
 | `transferred` | 詰め替え・切り分け | `transfer`（いくつかの商品を 1 つに詰めた記録も入る。台帳 TD-686） |
-| `adjusted` | 数を直した | 棚卸しの明細を持たない計数 |
-| `stocktaken` | 棚卸し | 棚卸しの明細を持つ計数と、`stocktake` の変動（数えていない商品をまとめて 0 にした記録も入る） |
+| `adjusted` | 数を直した | 棚卸しの評価に使っていない計数。進行中の棚卸しで打った数も、終えるまではここに入る |
+| `stocktaken` | 棚卸し | 終えた棚卸しの評価に使った計数と、`stocktake` の変動（数えていない商品をまとめて 0 にした記録も入る） |
 | `registered` | 登録したときの数 | 元の記録が無い `receiving`（`INITIAL_STOCK_SQL`） |
 
 - 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。空白も入れて 100 字までで、商品コードの上限（[30](30-biz-product-service.md) の BIZ-01-D5）と同じく UTF-16 code unit で数え、超えたら SQL を組む前に `ValidationFailed` にする。
@@ -969,7 +967,7 @@ fn list_history_movements(
 fn list_history_counts(
     conn: &DbConnection,
     filter: &HistoryFilter,
-) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・fresh・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name
+) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name
 ```
 
 **SQL概要**:
@@ -986,11 +984,11 @@ WHERE m.is_voided = 0
   [AND (p の 5 列のどれかに LIKE)]…   -- 語ごと
   [AND m.movement_type = ?]
 
-SELECT sc.id, sc.count_value, sc.count_kind, sc.business_date,
-       sc.counted_at, p.stock_unit, si.stocktake_id, sc.product_code, p.name
+SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
+       (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
+       sc.product_code, p.name
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
-LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
 [WHERE 上と同じ商品・業務日・語の条件]
 ```
 
@@ -998,7 +996,7 @@ LEFT JOIN stocktake_items si ON si.id = sc.stocktake_item_id
 
 計数を含めるか（`movement_type` が None か `stocktake` のときだけ）は BIZ が決め、含めないときは `list_history_counts` を呼ばない。
 
-**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く（`count_kind` が BIZ の生成型 `StockCountKind` のため）。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
+**MovementQuery / MovementRecord / MovementSourceLink 型定義**: inventory_repo に配置。CMD層は biz/mod.rs 経由で re-export されたものを使用する。`MovementRecord.source` は BIZ層で付与するため、IO層のSQL select対象には含めない。`StockHistoryItem`・`StockHistoryKind`・`StockCountHistory` は BIZ（`inventory_service`）に置く。`StockHistoryQuery`・`StockHistoryRow`・`StockHistoryGroup` も BIZ に置く（分類を BIZ が決めるため）。
 
 ---
 

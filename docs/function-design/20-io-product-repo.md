@@ -7,8 +7,7 @@
 | repo 操作 | 処理・返却の契約 |
 |---|---|
 | product_repo の更新型 | `ProductUpdates` は `stock_quantity` を持たない（数量の更新は [21](21-io-inventory-repo.md) の `update_stock_quantity` だけ）。商品の読取りの 4 つ（`find_by_product_code`・`search_products`・`get_stock_detail`・`list_low_stock_products`。`ProductWithRelations` を返す関数）は `stock_recheck`・`stock_range_low`・`stock_range_high` を返す（SELECT の取引先名の後の 3 列で、`get_stock_detail` の最終入庫日はその後ろ）。`Product` を返す読取り（JAN の照合）は写しの 3 列を返さない |
-| stocktake_repo の明細の読取り | `get_stocktake_items`・`find_stocktake_item` は、明細を参照する計数（`stock_counts.stocktake_item_id`）の効く値と置き場の日付、写しの在庫・範囲を返す。差異と要再確認の理由は BIZ が求める |
-| 計数の読取り・保存 | [21](21-io-inventory-repo.md) の新契約（`insert_stock_count` と、商品の計数の鍵の順の一覧） |
+| 計数の読取り・保存 | [21](21-io-inventory-repo.md) の `insert_stock_count` と `find_latest_stock_count`。棚卸しの表は §2.9・§2.11 |
 | 割当診断 | 36 §21に必要な未割当・衝突を商品キー・番号付きで読む。 |
 
 SQL の失敗・整数の範囲外・FK 違反は DbError として返し、IO で前後や回復の可否を決めない。
@@ -540,11 +539,11 @@ fn delete_old_logs(conn: &DbConnection, retention_days: u32) -> Result<usize, Db
 
 ---
 
-### 2.9 stocktake_repo — 棚卸しリポジトリ（第2段階で必要な関数のみ）
+### 2.9 stocktake_repo — 棚卸しリポジトリ
 
 #### find_active_stocktake
 
-**関数要求**: status='in_progress'の棚卸しを取得する。BIZ-01の商品登録で棚卸し中チェックに使用
+**関数要求**: status='in_progress'の棚卸しを取得する
 
 **シグネチャ**:
 ```
@@ -555,33 +554,24 @@ fn find_active_stocktake(conn: &DbConnection) -> Result<Option<Stocktake>, DbErr
 1. SELECT * FROM stocktakes WHERE status = 'in_progress' ORDER BY started_at DESC, id DESC LIMIT 1
    （複数 in_progress が存在する不整合時にも返却を決定的にするため ORDER BY を明示）
 
-#### insert_stocktake_item
-
-**関数要求**: 棚卸し明細を1行追加する。棚卸し中の新規商品登録時に呼ばれる
-
-**シグネチャ**:
-```
-fn insert_stocktake_item(conn: &DbConnection, item: &NewStocktakeItem) -> Result<(), DbError>
-```
-
 ---
 
 ### 2.11 stocktake_repo — 棚卸しリポジトリ拡張（BIZ-06 用）
 
-棚卸しでは対象ID内で固有番号または元JANの全候補を検索する。選択済みキーの完全一致はバーコード解決を通さない。
+#### 始める・やめる・差し替えの読取り（`pub(crate)`）
 
-#### insert_stocktake
-
-**関数要求**: stocktakes ヘッダを1行INSERTし、挿入されたIDを返す
-
-**シグネチャ**:
 ```
-fn insert_stocktake(conn: &DbConnection, started_at: &str) -> Result<i64, DbError>
+pub(crate) fn insert_stocktake(conn: &DbConnection, started_at: &str, start_count_id: i64, replaces_id: Option<i64>) -> Result<i64, DbError>
+pub(crate) fn delete_active_stocktake(conn: &DbConnection, id: i64) -> Result<(), DbError>
+pub(crate) fn any_product(conn: &DbConnection) -> Result<bool, DbError>
+pub(crate) fn first_of_chain(conn: &DbConnection, id: i64) -> Result<(i64, i64), DbError>
+pub(crate) fn find_completed_replacement(conn: &DbConnection, id: i64) -> Result<Option<i64>, DbError>
 ```
 
-**処理ステップ**:
-1. INSERT INTO stocktakes (started_at, status) VALUES (?, 'in_progress')
-2. last_insert_rowid() を返す
+- `insert_stocktake`: 始めた時の計数の印と、差し替える棚卸し（無ければ NULL）を持つ進行中の header を書き、id を返す
+- `delete_active_stocktake`: `status = 'in_progress'` の header だけを消す（終えた棚卸しは消えない）
+- `first_of_chain`: `replaces_id` をたどった初めの棚卸しの id と `start_count_id`（差し替えでなければ自分の値）
+- `find_completed_replacement`: その棚卸しを差し替えて終えた棚卸しの id
 
 #### find_stocktake_by_id
 
@@ -596,57 +586,24 @@ fn find_stocktake_by_id(conn: &DbConnection, id: i64) -> Result<Option<Stocktake
 
 **シグネチャ**:
 ```
-fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, cutoff: StocktakeCutoff, base_date: &str) -> Result<(), DbError>
+fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_at: &str, base_date: &str) -> Result<(), DbError>
 ```
 
-**StocktakeCutoff構造体**（完了の時点のカーソル。[tracking](../db-design/tracking-system-tables.md)、ADR D6）:
-- count_id: Option\<i64\>（`MAX(stock_counts.id)`）, movement_id: Option\<i64\>（`MAX(inventory_movements.id)`、無ければ 0）
-
 **処理ステップ**:
-1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, cutoff_count_id = ?, cutoff_movement_id = ?, base_date = ? WHERE id = ? AND status = 'in_progress'（基準日。D-167）
+1. UPDATE stocktakes SET status = 'completed', total_cost = ?, completed_at = ?, base_date = ? WHERE id = ? AND status = 'in_progress'（基準日。D-167）
 2. affected_rows == 0 → DbError::NotFound（該当棚卸しが存在しないか完了済み）
 
-#### list_stocktake_items
+#### 評価の明細（`pub(crate)`）
 
-**関数要求**: 棚卸しアイテムをページング取得。商品名・部門名付き
-
-**シグネチャ**:
 ```
-fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64, department_id: Option<i64>, counted_only: Option<bool>, page: u32, per_page: u32) -> Result<PaginatedResult<StocktakeItemRow>, DbError>
-```
-
-**StocktakeItemRow構造体**（IO の行。wire の `StocktakeItemDetail` は BIZ-06 が効く計数・差異・理由を足して作る。[35](35-biz-stocktake-service.md) の「読取り」）:
-- id: i64, stocktake_id: i64, product_code: String, name: String, department_name: String, system_stock: i64, actual_count: Option<i64>, counted_at: Option<String>（明細の表示用の写し）, current_stock: i64（動的: products.stock_quantity）, is_discontinued: bool（products.is_discontinued）, stock_unit: ProductStockUnit, stock_range_low・stock_range_high: Option<i64>（写しの範囲）
-
-**処理ステップ**:
-1. WHERE句構築: department_id → p.department_id = ?、counted_only=true → 明細を参照する計数がある、counted_only=false → 無い（「計数済み」の定義。35）
-2. COUNT + LIMIT/OFFSET のページングパターン。並びは明細 ID の昇順（`ORDER BY si.id ASC`）
-
-#### find_stocktake_item_with_parent_status
-
-**関数要求**: 棚卸し明細を親ヘッダのステータス付きで取得する。計数の保存（`save_stock_count`）の明細の確かめ（進行中か・商品が同じか）に使用
-
-**シグネチャ**:
-```
-fn find_stocktake_item_with_parent_status(conn: &DbConnection, item_id: i64) -> Result<Option<(StocktakeItem, String)>, DbError>
+pub(crate) fn list_targets(conn: &DbConnection, stocktake: &Stocktake) -> Result<Vec<StocktakeTarget>, DbError>
+pub(crate) fn insert_stocktake_item(conn: &DbConnection, stocktake_id: i64, item: &NewStocktakeItem) -> Result<(), DbError>
+pub(crate) fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeRecordItemRow>, DbError>
 ```
 
-**処理ステップ**:
-1. SELECT si.*, st.status FROM stocktake_items si INNER JOIN stocktakes st ON si.stocktake_id = st.id WHERE si.id = ?
-2. 結果なし → Ok(None)、あり → Ok(Some((item, status)))
-
-#### find_stocktake_item_by_code
-
-**関数要求**: 商品コードか JAN で棚卸しの明細を 1 件引く
-
-**シグネチャ**:
-```
-fn find_stocktake_item_by_code(conn: &DbConnection, stocktake_id: i64, code: &str) -> Result<Option<StocktakeItemRow>, DbError>
-```
-
-**処理ステップ**:
-1. 指定の棚卸しの明細から、`si.product_code = code` か `p.jan_code = code`（どちらも完全一致）の行を `ORDER BY si.id ASC LIMIT 1` で取る。同じ番号の明細が 2 件以上なら、id のいちばん小さい 1 件になる
-2. 結果なし → Ok(None)
+- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、いちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。最新の計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
+- `insert_stocktake_item`: 終えるときに評価の 1 行を書く。書き換える関数は持たない
+- `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品コードの順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細が使う）
 
 #### find_last_completed_stocktake
 
@@ -654,28 +611,12 @@ fn find_stocktake_item_by_code(conn: &DbConnection, stocktake_id: i64, code: &st
 
 **シグネチャ**:
 ```
-fn find_last_completed_stocktake(conn: &DbConnection) -> Result<Option<LastStocktakeSummary>, DbError>
+fn find_last_completed_stocktake(conn: &DbConnection, before: Option<i64>) -> Result<Option<LastStocktakeSummary>, DbError>
 ```
 
 **処理ステップ**:
-1. SELECT id, completed_at, total_cost FROM stocktakes WHERE status = 'completed' ORDER BY completed_at DESC, id DESC LIMIT 1
+1. `status = 'completed'` で、`before` があれば id がそれより小さいもののうち、id のいちばん大きい 1 件。進行中は 1 つだけなので、始めた順が終えた順で、差し替えた方が差し替えられた方より後になる
 2. 結果なし → Ok(None)。完了の処理が completed_at と total_cost を同じ UPDATE で書くので、完了した行の 2 つの列は空にならない
-
-#### update_stocktake_item_count
-
-**シグネチャ**:
-```
-fn update_stocktake_item_count(conn: &DbConnection, item_id: i64, actual_count: i64, counted_at: &str) -> Result<bool, DbError>
-```
-
-#### update_stocktake_item_valuation
-
-**シグネチャ**:
-```
-fn update_stocktake_item_valuation(conn: &DbConnection, item_id: i64, valuation_cost_price_centi: i64, valuation_quantity: i64, initial_stock_included: Option<bool>, next_year_quantity: i64) -> Result<(), DbError>
-```
-
-完了の TX で、明細の評価原価・評価数量と、登録日が基準日より後の初期在庫の選択（当たらない明細は NULL。D-167）と、翌年の分（0 で止める前の N(p)。D-178）を 1 つの UPDATE で書く。
 
 #### 翌年の分の読み書き（D-178、`pub(crate)`）
 
@@ -692,63 +633,12 @@ pub(crate) fn list_stocktake_in_year_receiving_ids(conn: &DbConnection, stocktak
 - `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
 - `insert_stocktake_in_year_receiving`・`list_stocktake_in_year_receiving_ids`: 完了の TX の書込みと、完了の後の比較の読み（[tracking](../db-design/tracking-system-tables.md) の `stocktake_in_year_receivings`）
 
-#### list_uncounted_items
-
-**関数要求**: 未計数（明細を参照する計数が無い）の棚卸し明細一覧を返す（「0 にする」が、書く商品を選ぶのに使う。35）
-
-**シグネチャ**:
-```
-fn list_uncounted_items(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<UncountedItem>, DbError>
-```
-
-#### list_items_for_completion
-
-**関数要求**: 完了の検査と評価に使う明細を id の順で取得する（35「完了」。`pub(crate)`）
-
-**シグネチャ**:
-```
-pub(crate) fn list_items_for_completion(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeItemForCompletion>, DbError>
-```
-
-**StocktakeItemForCompletion構造体**:
-- id: i64, product_code: String, counted: bool（明細を参照する計数がある）, is_discontinued: bool, stock_quantity: i64, stock_recheck: bool, cost_price_centi: i64, stock_unit: ProductStockUnit
-
-#### 回復先と要再確認の一覧の読取り（`pub(crate)`）
+#### 要再確認の一覧の読取り（`pub(crate)`）
 
 ```
-pub(crate) fn find_active_item_for_product(conn: &DbConnection, product_code: &str) -> Result<Option<(i64, i64)>, DbError> // 進行中の棚卸しのその商品の明細（明細 ID・棚卸し ID）。40 の回復先
 pub(crate) fn find_stock_copy(conn: &DbConnection, product_code: &str) -> Result<Option<StockCopyRow>, DbError> // 商品の写し（名前・単位・在庫・要再確認の印と範囲）
 pub(crate) fn list_recheck_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError> // 写しが要再確認の商品コード（商品コードの順。35「読取り」）
 ```
-
-#### get_stocktake_progress
-
-**関数要求**: 棚卸しの進捗（入力済み/未入力/合計）を返す
-
-**シグネチャ**:
-```
-fn get_stocktake_progress(conn: &DbConnection, stocktake_id: i64) -> Result<StocktakeProgress, DbError>
-```
-
-**StocktakeProgress構造体**:
-- total_items: i64, counted_items: i64, uncounted_items: i64
-
-#### find_stocktake_eligible_products
-
-**関数要求**: 棚卸し対象商品を全件取得する（フィルタなし。architecture/biz-task-specs.md BIZ-06 ステップ3+4 の和集合＝全商品）
-
-**シグネチャ**:
-```
-fn find_stocktake_eligible_products(conn: &DbConnection) -> Result<Vec<ProductForStocktake>, DbError>
-```
-
-**ProductForStocktake構造体**:
-- product_code: String, stock_quantity: i64, cost_price_centi: i64, is_discontinued: bool
-
-**処理ステップ**:
-1. SELECT product_code, stock_quantity, cost_price_centi, is_discontinued FROM products ORDER BY product_code ASC
-
-**設計ノート**: 開始は全ての商品を明細にし、自動の 0 の入力をしない（35）。IO層ではフィルタしない。
 
 #### find_all_stock_quantities
 
@@ -764,40 +654,3 @@ fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow>, D
 
 **処理ステップ**:
 1. SELECT product_code, name, stock_unit, stock_quantity, stock_recheck, stock_range_low, stock_range_high FROM products ORDER BY product_code ASC
-
----
-
-### 2.11a stocktake_repo — 棚卸し記録詳細取得（65 slice 4c 用）
-
-完了は補正の movement を作らない（D-118）。明細ごとの効く計数・差異・ロス原価・完了の後の差は BIZ-06 が完了の時点のカーソルで求める（[35](35-biz-stocktake-service.md) の新契約の「読取り」「完了」）。本節の IO は header・明細・カーソル・基準日と明細の初期在庫の選択だけを返す（wire に出る `Stocktake` は変えない。D-167）。
-
-#### get_stocktake_record_detail
-
-**関数要求**: 棚卸し記録詳細（ヘッダ、明細、完了の時点のカーソル）を取得する。棚卸し詳細画面（`/stocktake/records/$stocktakeId`、[65-inventory-record-traceability.md](65-inventory-record-traceability.md) §65.5）用。補正の movement は読まない
-
-**シグネチャ**:
-```
-fn get_stocktake_record_detail(conn: &DbConnection, stocktake_id: i64) -> Result<StocktakeRecordDetailCore, DbError>
-```
-
-**StocktakeRecordDetailCore構造体**（IO 内部型。wire DTO は BIZ-06 側 [35-biz-stocktake-service.md](35-biz-stocktake-service.md) §20.6a が所有）:
-- header: Stocktake（§2.11 既存型を再利用）
-- item_count: i64（stocktake_items 全件数 = 対象商品数）
-- items: Vec\<StocktakeRecordItemRow\>（全ての明細、商品コードの順）
-- cutoff: StocktakeCutoff（完了の時点のカーソル。進行中は全て None）
-- base_date: Option\<String\>（基準日。D-167 の前の完了と進行中は None）
-
-**StocktakeRecordItemRow構造体**:
-- product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit（`parse_stock_unit`、D-113）
-- valuation_quantity: Option\<i64\>・valuation_cost_price_centi: Option\<i64\>（完了で固定した評価数量と評価原価〈1/100 円〉。進行中は None。[共通規則](10-common-rules.md) SPEC-UNIT-D5・D11）
-- initial_stock_included: Option\<bool\>（登録日が基準日より後の初期在庫の選択。当たらない明細・進行中は None。D-167）
-- next_year_quantity: Option\<i64\>（完了で固定した翌年の分。翌年の分を持つ版より前の完了・進行中は None。D-178）
-
-**処理ステップ**:
-1. stocktakes のヘッダとカーソルと基準日を stocktake_id で取得する。存在しない場合は DbError::NotFound
-2. stocktake_items の件数を COUNT で取得する（対象商品数）
-3. 明細: stocktake_items を products、departments と JOIN し、ORDER BY product_code ASC で返す
-
-**エラーハンドリング**:
-- ヘッダ不存在 → DbError::NotFound
-- SQL実行失敗 → DbError::QueryFailed(詳細)

@@ -376,11 +376,6 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
     ), // :25
     (
         "biz/mod.rs",
-        "StocktakeProgress",
-        "crate::db::stocktake_repo::StocktakeProgress",
-    ), // :25
-    (
-        "biz/mod.rs",
         "AppSetting",
         "crate::db::system_repo::AppSetting",
     ), // :29

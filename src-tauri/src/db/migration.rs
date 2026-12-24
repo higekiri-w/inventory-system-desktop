@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、畳む前の最大の 24）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, BASE_VERSION - 1] {
+        for version in [-1_i64, 1, 25] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "1994378ca4d844a18dc4011c3f1b5a959fdff232f8de63175b085e4078f5ae75"
+            "24d3f87b72e5e0e6a0f4ae093f1fbbbb731b8a5f2d8364941774eb8ce331d0ef"
         );
     }
 
     #[test]
-    fn test_migration_req903_base_version_is_above_every_folded_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。畳む前の番号（1〜24）を使い直さない
+    fn test_migration_req903_base_version_is_above_every_used_version() {
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜25）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 24);
+        assert!(versions[0] > 25);
     }
 
     #[test]
@@ -974,10 +974,8 @@ mod tests {
                 "id INTEGER",
                 "product_code TEXT NOT NULL",
                 "count_value INTEGER NOT NULL",
-                "count_kind TEXT NOT NULL",
                 "business_date TEXT NOT NULL",
-                "seen_movement_id INTEGER",
-                "stocktake_item_id INTEGER",
+                "seen_movement_id INTEGER NOT NULL",
                 "counted_at TEXT NOT NULL",
             ]
         );
@@ -986,27 +984,25 @@ mod tests {
             [
                 "id INTEGER",
                 "started_at TEXT NOT NULL",
+                "start_count_id INTEGER NOT NULL",
+                "replaces_id INTEGER",
                 "completed_at TEXT",
                 "status TEXT NOT NULL DEFAULT 'in_progress'",
                 "total_cost INTEGER",
-                "cutoff_count_id INTEGER",
-                "cutoff_movement_id INTEGER",
                 "base_date TEXT",
             ]
         );
         assert_eq!(
             columns("stocktake_items"),
             [
-                "id INTEGER",
                 "stocktake_id INTEGER NOT NULL",
                 "product_code TEXT NOT NULL",
-                "system_stock INTEGER NOT NULL",
-                "actual_count INTEGER",
-                "valuation_cost_price_centi INTEGER",
-                "counted_at TEXT",
-                "valuation_quantity INTEGER",
+                "count_id INTEGER",
+                "difference INTEGER",
+                "valuation_quantity INTEGER NOT NULL",
+                "valuation_cost_price_centi INTEGER NOT NULL",
                 "initial_stock_included INTEGER",
-                "next_year_quantity INTEGER",
+                "next_year_quantity INTEGER NOT NULL",
             ]
         );
         assert_eq!(
@@ -1053,7 +1049,7 @@ mod tests {
                 "idx_products_jan_code products(jan_code)",
                 "idx_receiving_records_idempotency UNIQUE receiving_records(idempotency_key)",
                 "idx_stock_counts_product_id stock_counts(product_code,id)",
-                "idx_stocktake_items_stocktake_product stocktake_items(stocktake_id,product_code)",
+                "idx_stocktake_items_count stocktake_items(count_id)",
                 "idx_transfer_items_record_product UNIQUE transfer_items(transfer_record_id,product_code)",
                 "idx_transfer_records_idempotency UNIQUE transfer_records(idempotency_key)",
                 "receiving_drafts_by_state receiving_drafts(state,updated_at,draft_id)",
@@ -1294,51 +1290,34 @@ mod tests {
         // REQ-205 / SPEC-STK-CNT-D9: 計数の表の CHECK と外部キー
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "VL-1");
-        let insert = |code: &str,
-                      value: i64,
-                      kind: &str,
-                      date: &str,
-                      seen: Option<i64>,
-                      item: Option<i64>| {
+        let insert = |code: &str, value: i64, date: &str, seen: Option<i64>| {
             conn.execute(
-                "INSERT INTO stock_counts (product_code, count_value, count_kind, business_date,
-                     seen_movement_id, stocktake_item_id, counted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-04-01T10:00:00')",
-                params![code, value, kind, date, seen, item],
+                "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
+                 VALUES (?1, ?2, ?3, ?4, '2026-04-01T10:00:00')",
+                params![code, value, date, seen],
             )
         };
         let day = "2026-04-01";
-        assert_eq!(insert("VL-1", 0, "default", day, None, None).unwrap(), 1);
-        assert_eq!(insert("VL-1", 4, "fresh", day, Some(0), None).unwrap(), 1);
-        for (value, kind, date, seen) in [
-            (-1, "default", day, None),
-            (1, "other", day, None),
-            (1, "default", day, Some(1)),
-            (1, "fresh", day, None),
-            (1, "default", "2026-4-1", None),
-        ] {
+        assert_eq!(insert("VL-1", 0, day, Some(0)).unwrap(), 1);
+        for (value, date, seen) in [(-1, day, 0), (1, day, -1), (1, "2026-4-1", 0)] {
             assert_refused(
-                insert("VL-1", value, kind, date, seen, None),
+                insert("VL-1", value, date, Some(seen)),
                 "CHECK",
-                &format!("{value} {kind} {date} {seen:?}"),
+                &format!("{value} {date} {seen}"),
             );
         }
+        assert_refused(insert("VL-1", 1, day, None), "NOT NULL", "印が無い");
         assert_refused(
-            insert("VL-NONE", 1, "default", day, None, None),
+            insert("VL-NONE", 1, day, Some(0)),
             "FOREIGN KEY",
             "無い商品",
-        );
-        assert_refused(
-            insert("VL-1", 1, "default", day, None, Some(999)),
-            "FOREIGN KEY",
-            "無い明細",
         );
     }
 
     #[test]
     fn test_check_constraints_req205_req108_stocktake_and_wholesaler() {
-        // REQ-205 / REQ-108 / MNT-03-D27・D29 / SPEC-STK-CNT-D9: 初期在庫の選択、年内の境、問屋の名、
-        // 入庫の問屋、年内の選択
+        // REQ-205 / REQ-108 / MNT-03-D27・D29 / SPEC-STK-CNT-D9: 棚卸しの差し替え、評価の行、初期在庫の選択、
+        // 年内の境、問屋の名、入庫の問屋、年内の選択
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "VW-001");
         conn.execute_batch(
@@ -1346,23 +1325,39 @@ mod tests {
                  VALUES ('2026-12-21', 'vw-key', 'vw-fp', '2026-12-21T09:00:00');
              INSERT INTO receiving_items (receiving_record_id, product_code, quantity, cost_price_centi)
                  VALUES (1, 'VW-001', 3, 10000);
-             INSERT INTO stocktakes (started_at) VALUES ('2026-12-28T09:00:00');
-             INSERT INTO stocktake_items (stocktake_id, product_code, system_stock) VALUES (1, 'VW-001', 3);",
+             INSERT INTO stocktakes (started_at, start_count_id) VALUES ('2026-12-28T09:00:00', 0);
+             INSERT INTO stocktake_items (stocktake_id, product_code, valuation_quantity,
+                     valuation_cost_price_centi, next_year_quantity)
+                 VALUES (1, 'VW-001', 3, 100, 0);",
         )
         .unwrap();
-        // 完了のときに保存する列は、終わるまで NULL
-        assert_eq!(
-            dump(
-                &conn,
-                "SELECT cutoff_count_id, cutoff_movement_id, base_date, valuation_quantity, next_year_quantity,
-                        initial_stock_included
-                 FROM stocktakes JOIN stocktake_items ON stocktake_id = stocktakes.id"
-            ),
-            [vec![Value::Null; 6]]
-        );
+        // 1 つの棚卸しを差し替えられるのは 1 つだけ
+        let replace = |replaces: i64| {
+            conn.execute(
+                "INSERT INTO stocktakes (started_at, start_count_id, replaces_id)
+                 VALUES ('2027-01-05T09:00:00', 0, ?1)",
+                [replaces],
+            )
+        };
+        assert_eq!(replace(1).unwrap(), 1);
+        assert_refused(replace(1), "UNIQUE", "2 つ目の差し替え");
+        assert_refused(replace(99), "FOREIGN KEY", "差し替える棚卸しが無い");
+        // 評価の行は、1 つの棚卸しに商品ごとに 1 つ。評価に使った計数は在るもの
+        let item = |quantity: i64, count_id: Option<i64>| {
+            conn.execute(
+                "INSERT INTO stocktake_items (stocktake_id, product_code, count_id, valuation_quantity,
+                     valuation_cost_price_centi, next_year_quantity)
+                 VALUES (2, 'VW-001', ?2, ?1, 100, 0)",
+                params![quantity, count_id],
+            )
+        };
+        assert_refused(item(-1, None), "CHECK", "負の評価の数");
+        assert_refused(item(1, Some(99)), "FOREIGN KEY", "計数が無い");
+        assert_eq!(item(1, None).unwrap(), 1);
+        assert_refused(item(1, None), "UNIQUE", "同じ商品の 2 行目");
         let choose_initial = |value: Option<i64>| {
             conn.execute(
-                "UPDATE stocktake_items SET initial_stock_included = ?1",
+                "UPDATE stocktake_items SET initial_stock_included = ?1 WHERE stocktake_id = 1",
                 [value],
             )
         };

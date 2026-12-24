@@ -34,9 +34,9 @@
 | 11b | transfer_items | トランザクション | REQ-210 | 振替の記録明細（商品ごと。減らす / 増やす の向き） |
 | 14 | inventory_movements | 在庫追跡 | REQ-303 | 在庫変動履歴（全ての在庫増減の記録） |
 | 15 | price_history | 在庫追跡 | REQ-102 | 価格変更履歴 |
-| 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ |
-| 17 | stocktake_items | 棚卸し | REQ-205 | 棚卸し明細（商品ごとの実カウント） |
-| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（日付を持つ append-only の計数。D-118） |
+| 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ（始めた時の印と、差し替える棚卸し） |
+| 17 | stocktake_items | 棚卸し | REQ-205 | 終えた棚卸しの明細（商品ごとの評価。終えるときに書く） |
+| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
 | 17b | stocktake_in_year_receivings | 棚卸し | REQ-205 | 完了の確認で「年内の仕入れ」と選んだ入庫の明細（D-178） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
@@ -99,10 +99,10 @@ jan_code以外に、以下のインデックスを初期設定する:
 - inventory_movements(product_code, created_at) — 在庫変動履歴の商品別時系列表示用
 - inventory_movements(reference_type, reference_id) — 元操作からの逆引き用
 - inventory_movements(product_code, business_date) — `idx_inventory_movements_ledger`。記録から写しを求め直す読取り（D-118）
-- stock_counts(product_code, id) — `idx_stock_counts_product_id`。商品ごとの効く計数を選ぶ（D-118）
+- stock_counts(product_code, id) — `idx_stock_counts_product_id`。商品ごとのいちばん新しい計数を選ぶ（D-118）
 - transfer_records(idempotency_key) — UNIQUE。振替の再送の識別（D-143）
 - transfer_items(transfer_record_id, product_code) — UNIQUE。記録ごとの明細と、同じ商品を 1 つの記録に 2 回入れない防御（D-143）
-- stocktake_items(stocktake_id, product_code) — 棚卸し中の商品検索用
+- stocktake_items(count_id) — `idx_stocktake_items_count`。計数から、それで評価した棚卸しを引く（D-203）
 - products(department_id) — 部門別商品一覧用
 - products(is_discontinued) — 廃番フィルタリング用
 
@@ -122,7 +122,7 @@ jan_code以外に、以下のインデックスを初期設定する:
 - receiving_create
 - disposal_create
 - transfer_create（D-143）
-- stocktake_start, stocktake_complete
+- stocktake_start, stocktake_complete, stocktake_reopen, stocktake_cancel
 - backup_create, backup_restore
 - setting_update
 - log_cleanup

@@ -20,7 +20,7 @@ pub use crate::db::product_repo::{Department, Supplier, Wholesaler};
 #[allow(unused_imports)]
 pub use crate::db::product_repo::{ProductSearchQuery, ProductStockUnit, ProductWithRelations};
 #[allow(unused_imports)]
-pub use crate::db::stocktake_repo::{LastStocktakeSummary, Stocktake, StocktakeProgress};
+pub use crate::db::stocktake_repo::{LastStocktakeSummary, Stocktake};
 #[allow(unused_imports)]
 pub use crate::db::system_repo::{AppSetting, OperationLog};
 #[allow(unused_imports)]
@@ -29,8 +29,6 @@ pub use crate::db::DbConnection;
 pub use crate::db::DbError;
 #[allow(unused_imports)]
 pub use crate::db::PaginatedResult;
-#[allow(unused_imports)]
-pub use stocktake_service::StocktakeItemDetail;
 // CMD-02〜05 用 re-export
 pub use crate::db::disposal_repo::{
     DisposalRecordDetail, DisposalRecordSummary, InventoryRecordQuery, InventoryRecordSummary,
