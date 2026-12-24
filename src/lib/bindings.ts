@@ -90,7 +90,7 @@ export const commands = {
 	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
 	 */
 	commitImport: (validRows: ImportRow[], overwriteCodes: string[], externalNumbers: string) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes, externalNumbers })),
-	// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.1、31 §12.3）
+	// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
 	readReceivingQuestions: (wholesalerId: number | null, receivingDate: string, productCodes: string[]) => typedError<ReceivingQuestions, CmdError>(__TAURI_INVOKE("read_receiving_questions", { wholesalerId, receivingDate, productCodes })),
 	/**
 	 *  入庫記録を作成する
