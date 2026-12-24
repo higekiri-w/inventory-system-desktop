@@ -574,6 +574,7 @@ fn carry_instore_record(
     tx: &DbConnection,
     current: &InstoreRecord,
     allows_pair: NumberPairRule,
+    is_instore_code: fn(&str) -> bool,
 ) -> Result<InstoreCarry, DbError> {
     let mut numbers = instore_code_repo::read_product_numbers(tx)?;
     let mut settings = Vec::new();
@@ -587,7 +588,9 @@ fn carry_instore_record(
         current
             .known
             .iter()
-            .map(|known| known.instore_code.as_str()),
+            .map(|known| known.instore_code.as_str())
+            // 形の合わない番号を読むと、次の仲間番号が使い切りになりうる（欠けた品の一覧からは外さない）
+            .filter(|code| is_instore_code(code)),
     );
     instore_code_repo::replace_allocation(tx, &tables)?;
     // 6. 割当の検査: 同じキーで番号が空なら戻す。一致は保つ。不一致・欠落は予約を残す（入口の割当検査が拒む）
@@ -733,6 +736,7 @@ pub(super) fn restore_backup(
     backup_path: &Path,
     db_path: &Path,
     allows_pair: NumberPairRule,
+    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     restore_backup_with_ops(
         current_conn,
@@ -740,6 +744,7 @@ pub(super) fn restore_backup(
         db_path,
         &StdRestoreFileOps,
         allows_pair,
+        is_instore_code,
     )
 }
 
@@ -749,6 +754,7 @@ fn restore_backup_with_ops(
     db_path: &Path,
     ops: &dyn RestoreFileOps,
     allows_pair: NumberPairRule,
+    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     let paths = RestorePaths::new(db_path);
     if !exists(ops, backup_path)? {
@@ -887,7 +893,8 @@ fn restore_backup_with_ops(
         // `committed` の後には元の DB へ戻す経路が無いので、その前に書く
         let instore = (|| {
             let tx = conn.transaction()?;
-            let carried = carry_instore_record(&tx, &current_instore, allows_pair)?;
+            let carried =
+                carry_instore_record(&tx, &current_instore, allows_pair, is_instore_code)?;
             tx.commit()?;
             Ok::<_, DbError>(carried)
         })()
@@ -1157,7 +1164,7 @@ pub(super) fn complete_reconciled_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biz::instore_code::allows_pair;
+    use crate::biz::instore_code::{allows_pair, is_instore_code_shape};
     use crate::db::test_support::dump;
     use std::sync::Mutex;
 
@@ -1629,7 +1636,15 @@ mod tests {
         let ops = InjectedOps::new(InjectedFailure::ManifestTempWriteAndCleanup);
 
         let (error, logs) = crate::test_tracing::capture(|| {
-            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err()
+            restore_backup_with_ops(
+                conn,
+                &backup_path,
+                &db_path,
+                &ops,
+                allows_pair,
+                is_instore_code_shape,
+            )
+            .unwrap_err()
         });
 
         match error {
@@ -1678,8 +1693,15 @@ mod tests {
                 ..InjectedOps::new(failure)
             };
             let current = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops, allows_pair)
-                .unwrap_err();
+            let error = restore_backup_with_ops(
+                current,
+                &backup_path,
+                &db_path,
+                &ops,
+                allows_pair,
+                is_instore_code_shape,
+            )
+            .unwrap_err();
             assert!(matches!(error, RestoreError::Recovered(_)));
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
             assert_eq!(supplier_names(&reopened), vec!["old-main", "old-wal"]);
@@ -1710,9 +1732,16 @@ mod tests {
                     > 32
             );
             drop(database_with_supplier(&backup_path, "new-only"));
-            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair)
-                .unwrap()
-                .0;
+            let restored = restore_backup_with_ops(
+                conn,
+                &backup_path,
+                &db_path,
+                &ops,
+                allows_pair,
+                is_instore_code_shape,
+            )
+            .unwrap()
+            .0;
             assert_eq!(supplier_names(&restored), vec!["new-only"]);
             drop(restored);
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
@@ -1744,6 +1773,7 @@ mod tests {
             &db_path,
             &InjectedOps::new(InjectedFailure::None),
             allows_pair,
+            is_instore_code_shape,
         )
         .unwrap_err();
 
@@ -1776,6 +1806,7 @@ mod tests {
             &db_path,
             &InjectedOps::new(InjectedFailure::CorruptInstall),
             allows_pair,
+            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Recovered(_)));
@@ -1800,6 +1831,7 @@ mod tests {
                 &db_path,
                 &InjectedOps::new(InjectedFailure::RollbackOfRollback),
                 allows_pair,
+                is_instore_code_shape,
             )
             .unwrap_err()
         });
@@ -1847,8 +1879,15 @@ mod tests {
             ..InjectedOps::new(InjectedFailure::RollbackWalAfterMain)
         };
 
-        let error =
-            restore_backup_with_ops(conn, &backup_path, &db_path, &ops, allows_pair).unwrap_err();
+        let error = restore_backup_with_ops(
+            conn,
+            &backup_path,
+            &db_path,
+            &ops,
+            allows_pair,
+            is_instore_code_shape,
+        )
+        .unwrap_err();
         let paths = RestorePaths::new(&db_path);
         assert!(matches!(error, RestoreError::Unrecoverable(_)), "{error:?}");
         assert!(paths.main.exists());
@@ -1944,6 +1983,7 @@ mod tests {
             &db_path,
             &StdRestoreFileOps,
             allows_pair,
+            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -1976,6 +2016,7 @@ mod tests {
             &db_path,
             &StdRestoreFileOps,
             allows_pair,
+            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -2344,6 +2385,7 @@ mod tests {
                 &db_path,
                 &StdRestoreFileOps,
                 allows_pair,
+                is_instore_code_shape,
             )
             .unwrap()
             .0;
@@ -2367,6 +2409,7 @@ mod tests {
                 &db_path,
                 &CommittedInterruptOps::new(fail_at),
                 allows_pair,
+                is_instore_code_shape,
             );
             match restore_result {
                 Ok(restored) => drop(restored),
@@ -2407,6 +2450,7 @@ mod tests {
             &db_path,
             &InjectedOps::new(InjectedFailure::CommittedDirectorySync),
             allows_pair,
+            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::DurabilityUnknown(_)));
@@ -2444,6 +2488,7 @@ mod tests {
                 &db_path,
                 &PhaseUpdateFailureOps::new(stage),
                 allows_pair,
+                is_instore_code_shape,
             )
             .unwrap_err();
             assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -2655,7 +2700,7 @@ mod tests {
         };
         let before = names_of(dir.path());
 
-        let result = restore_backup(conn, &db_path, &db_path, allows_pair);
+        let result = restore_backup(conn, &db_path, &db_path, allows_pair, is_instore_code_shape);
 
         assert!(
             matches!(result, Err(RestoreError::Recovered(_))),
@@ -2698,7 +2743,7 @@ mod tests {
     }
 
     fn restore(conn: DbConnection, backup: &Path, db_path: &Path) -> DbConnection {
-        restore_backup(conn, backup, db_path, allows_pair)
+        restore_backup(conn, backup, db_path, allows_pair, is_instore_code_shape)
             .unwrap()
             .0
     }
@@ -2835,7 +2880,7 @@ mod tests {
             2
         );
 
-        match restore_backup(conn, &backup, &db_path, allows_pair) {
+        match restore_backup(conn, &backup, &db_path, allows_pair, is_instore_code_shape) {
             Err(RestoreError::Recovered(message)) => {
                 assert!(message.contains(REFUSED), "{message}")
             }
@@ -2870,7 +2915,7 @@ mod tests {
             .unwrap()
             .execute_batch(&format!("CREATE TRIGGER inject_failure {trigger} END;"))
             .unwrap();
-        match restore_backup(conn, backup, db_path, allows_pair) {
+        match restore_backup(conn, backup, db_path, allows_pair, is_instore_code_shape) {
             Err(RestoreError::Recovered(message)) => {
                 assert!(message.contains(reason), "{message}")
             }
@@ -2936,7 +2981,7 @@ mod tests {
         assert_eq!(count(&reopened, "SELECT COUNT(*) FROM products"), 0);
     }
 
-    // REQ-901 / REQ-907、71 §71.7 手順 6a・8。控えでは発行先の番号が空で、他の 2 品の元JAN が古い。
+    // REQ-901、71 §71.7 手順 6a・8。控えでは発行先の番号が空で、他の 2 品の元JAN が古い。
     fn check_assignment_recovery(trigger: &str) {
         let (dir, db_path, mut conn) = csv_store();
         let j = jan(167);
@@ -3452,17 +3497,33 @@ mod tests {
         let backup = take_backup(&conn, &dir.path().join("backup"));
         let restored = restore(conn, &backup, &db_path);
         assert_eq!(numbering(&restored), (1_001, vec![]));
+        // 続けてもう 1 回戻すと、今の表の次の番号からさらに進む
+        let mut again = restore(restored, &backup, &db_path);
+        assert_eq!(numbering(&again), (2_001, vec![]));
+        assert_eq!(
+            register(&mut again, &keyless("新しい品")),
+            instore(1, 2_001, 1)
+        );
     }
 
     #[test]
     fn test_restore_numbering_req901_starts_past_every_readable_number() {
         // REQ-901: 番号入り CSV で大きい番号を持ち込んだ後に戻す。採番の表だけ読めなくても、読めた商品の番号と、
-        // 1 回前の復元で欠けた品の番号を避ける
+        // 1 回前の復元で欠けた品の番号を避ける。形の合わない番号（部門 00・仲間 99999）は採番に使わず、
+        // 欠けた品の一覧には残す
+        let malformed = "2400999990012";
         for unreadable in [false, true] {
             let (dir, db_path, mut conn) = csv_store();
             register(&mut conn, &keyless("赤"));
             let backup = take_backup(&conn, &dir.path().join("backup"));
             import_numbered(&mut conn, "A", "持ち込みの品", "", &instore(1, 1_002, 7));
+            conn.execute(
+                "INSERT INTO products (product_code, name, department_id, selling_price,
+                     cost_price_centi, instore_code, created_at, updated_at)
+                 VALUES ('B', '形の合わない番号の品', 1, 100, 0, ?1, '', '')",
+                [malformed],
+            )
+            .unwrap();
             if unreadable {
                 conn.execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE instore_code_groups;")
                     .unwrap();
@@ -3478,6 +3539,10 @@ mod tests {
                 .unwrap();
             let mut again = restore(restored, &backup, &db_path);
             assert_eq!(numbering(&again), (2_003, vec![(1, 102), (1_002, 108)]));
+            let missing = crate::db::system_repo::get_setting(&again, "restore_missing_products")
+                .unwrap()
+                .unwrap();
+            assert!(missing.contains(malformed), "{missing}");
             assert_eq!(
                 register(&mut again, &keyless("新しい品")),
                 instore(1, 2_003, 1)
@@ -3493,7 +3558,8 @@ mod tests {
         import_numbered(&mut conn, "K", "控えの品", "", &instore(1, 5, 1));
         let backup = take_backup(&conn, &dir.path().join("backup"));
         let lost = register(&mut conn, &keyless("控えの後の品"));
-        let (restored, result) = restore_backup(conn, &backup, &db_path, allows_pair).unwrap();
+        let (restored, result) =
+            restore_backup(conn, &backup, &db_path, allows_pair, is_instore_code_shape).unwrap();
         let missing: Vec<_> = result
             .missing_products
             .iter()
@@ -3505,7 +3571,14 @@ mod tests {
         let (_other_dir, other_path, mut other) = csv_store();
         import_numbered(&mut other, "X", "ぶつかる品", "", &instore(1, 5, 1));
         drop(restored);
-        let (merged, result) = restore_backup(other, &backup, &other_path, allows_pair).unwrap();
+        let (merged, result) = restore_backup(
+            other,
+            &backup,
+            &other_path,
+            allows_pair,
+            is_instore_code_shape,
+        )
+        .unwrap();
         assert_eq!(stored(&merged, "K").instore_code, Some(instore(1, 5, 1)));
         assert_eq!(
             count(&merged, "SELECT COUNT(*) FROM instore_code_reservations"),
@@ -3520,6 +3593,8 @@ mod tests {
         let (_prepared_dir, prepared_path, mut prepared) = csv_store();
         prepare_copy(&mut prepared, &two_colors(&jan(167), "第一色")).unwrap();
         let merged = restore(prepared, &backup, &prepared_path);
+        // 次の枝番は、控え（2）でなく大きいほうの今の表（3）から進める
+        assert_eq!(numbering(&merged), (1_002, vec![(1, 103)]));
         let line: String = merged
             .query_row(
                 "SELECT instore_code FROM instore_code_csv_lines",
@@ -3562,8 +3637,14 @@ mod tests {
             .clone();
         let issued = ["2 台目の品", "3 台目の品"].map(|name| {
             let (_new_dir, new_path, new_pc) = csv_store();
-            let (mut restored, result) =
-                restore_backup(new_pc, &backup, &new_path, allows_pair).unwrap();
+            let (mut restored, result) = restore_backup(
+                new_pc,
+                &backup,
+                &new_path,
+                allows_pair,
+                is_instore_code_shape,
+            )
+            .unwrap();
             assert_eq!(result.backup_created_at, created_at);
             register(&mut restored, &keyless(name))
         });
@@ -3623,7 +3704,7 @@ mod tests {
                 "{label}"
             );
 
-            match restore_backup(conn, &chosen, &db_path, allows_pair) {
+            match restore_backup(conn, &chosen, &db_path, allows_pair, is_instore_code_shape) {
                 Err(RestoreError::Recovered(message)) => {
                     assert!(message.contains("データの版: "), "{label}: {message}")
                 }
@@ -3656,7 +3737,7 @@ mod tests {
         let bytes = std::fs::read(&old).unwrap();
         // 確かめの段で「使える控え」にしない（PC の外へ写すときも同じ判定）
         assert!(crate::mnt::backup::inspect_backup(&old).is_err());
-        match restore_backup(conn, &old, &db_path, allows_pair) {
+        match restore_backup(conn, &old, &db_path, allows_pair, is_instore_code_shape) {
             Err(RestoreError::Recovered(message)) => {
                 assert!(message.contains("データの版: 24"), "{message}")
             }

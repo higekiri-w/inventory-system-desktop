@@ -84,7 +84,7 @@ fn acknowledge_product_batch(state: State<AppState>, idempotency_key: String) ->
 - `lookup_product_number(number)` は文字列を受け、[20](20-io-product-repo.md) の完全一致を返す。商品コード・元JAN・店内コードと一致種別を保ち、廃番を示す。UI は入庫候補と登録確認を分ける。検索失敗は空配列に置き換えない。
 - `create_product_batch(req)` は `ProductBatchRequest` として `idempotency_key` と順序付き `rows`、別品と確認した群 `confirmations` を受ける。行は `row_id`（表内で一意の文字列）、単品の新規商品項目、任意の `initial_stock`。`price_changes` は店の商品の売価・原価の直しで、1 件は `product_code` と `selling_price`・`cost_price_centi`（null の項目には触れない。[30](30-biz-product-service.md) §4.8.1）。`rows` と `price_changes` は片方が空でもよく、両方が空なら断る。単品の再送キー・再登録指定・候補キーは行に持たない。確認は元JANごとの既存商品キーと今回の行IDの集合。未確認のJANを番号なしの null に置き換えない。番号は文字列、数量・価格は単品と同じ整数。検証は BIZ に委ねる。
 - `get_unconfirmed_product_batch` は未確認の単独表だけをキー・登録時刻・保存した結果とともに返す。正常に読み終えて該当なしの場合だけ空とする。`acknowledge_product_batch` は表示したキーが一致する単独表だけを確認済みにする。同じ確認の再送は安全に受け、古いキーで次の結果を消さない。どちらも登録や再発番を行わない。JAN なしでの確定直後に終了し、次回の表で同じ番号に辿れること、再送・古い確認・連打・読取り失敗・単品との混同を検査する。
-- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（未割当は null）、確定時の販売番号 `sales_number`、新たに番号が付いた既存品と警告、値の変わった直し `price_changes`（キー・商品名・売価と原価の前と後）。直しの error の欄の名は `<キー>.price` とし、文にキーを出さない。旧結果で値が欠けても商品コードを販売番号とみなさない。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
+- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（未割当は null）、確定時の販売番号 `sales_number`、新たに番号が付いた既存品と警告、値の変わった直し `price_changes`（キー・商品名・売価と原価の前と後）。直しの error の欄の名は `<キー>.price` とし、文にキーを出さない。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
 
 ### 5.4 各コマンドの関数仕様
 

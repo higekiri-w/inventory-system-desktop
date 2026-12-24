@@ -1147,6 +1147,7 @@ mod tests {
             &backup,
             &dir.path().join("test.db"),
             crate::biz::instore_code::allows_pair,
+            crate::biz::instore_code::is_instore_code_shape,
         )
         .unwrap();
         // 予約は、渡しても渡さなくても残る（71 §71.7 手順 6a の 6）
