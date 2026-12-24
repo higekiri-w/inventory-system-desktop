@@ -218,10 +218,11 @@ fn restore_backup(
     backup_path: &Path,
     db_path: &Path,
     allows_pair: NumberPairRule,
+    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError>
 ```
 
-注意: `current_conn` は所有権を取得する（dropしてファイルロックを解放するため）。`allows_pair` は番号の許す組（30 §4.3）の判定で、CMD が BIZ の `instore_code::allows_pair` を渡す（ステップ 6a の 6。型 `NumberPairRule` は IO-01 の `instore_code_repo`）
+注意: `current_conn` は所有権を取得する（dropしてファイルロックを解放するため）。`allows_pair` は番号の許す組（30 §4.3）の判定で、CMD が BIZ の `instore_code::allows_pair` を渡す（ステップ 6a の 6。型 `NumberPairRule` は IO-01 の `instore_code_repo`）。`is_instore_code` は店内コードの形（30 §4.3）の判定で、同じく `instore_code::is_instore_code_shape` を渡す（ステップ 6a の 5）
 
 **処理ステップ**:
 1. バックアップファイルの存在確認。存在しなければ `RestoreError::Recovered` を返す
@@ -293,7 +294,7 @@ fn restore_backup(
 - Rejected alternatives: 存在ビットのみの固定 marker `{db_path}.restore_inprogress`（本 D5 の旧案。上記の世代判定不能で棄却）/ **phase なしの manifest + 「manifest なし + 退避あり = 掃除中断」規則**（本 D5 の第 2 案。アップグレード境界で旧形式残骸の唯一の実データを削除する反例で棄却 — Codex 再々レビュー P1-2）/ attempt ごとの一意 staging 名（single-instance 前提下では固定退避名 + manifest 記録集合で決定論を確保でき、staging 名の列挙・掃除の複雑さに見合わない）/ reconcile なしで「退避があれば常に戻す」（成功後の掃除中断で完了済みの復元が巻き戻り、operator の操作結果を無効化する）/ 同期巻き戻し（ステップ 8）を「存在する退避だけ戻す」軽量手順にする（部分 migration が生成した新世代 WAL/SHM を残し世代混在を作る — reconcile 一致分岐と同一手順に統合。Codex 再々レビュー P1-1）
 - 見直し契機: restore を接続 API ベース（`rusqlite::backup` 等)へ置き換えるとき、または multi-instance 対応が要件化されるとき
 5. バックアップファイルを `{db_path}` にコピー
-6. `db::init_database(db_path)` で新しい接続を作成
+6. `db::open_existing_database(db_path)` で新しい接続を作成
    - PRAGMA再設定＋マイグレーション実行が含まれる
    - 新しすぎる版の backup は差し替え後の open で拒否され、現在の DB に戻る（MNT-03-D11、22 §3.2。ステップ8の巻き戻しで `RestoreError::Recovered`）
 6a. 復元した DB の番号の記録を、ステップ 2a で読んだものと合わせて書く。1 つの TX で次の順に行う。どの読み書きが失敗しても、新しい接続を公開せずに閉じ、復元全体のステップ 8「失敗の場合」に進む。巻き戻せたときに `RestoreError::Recovered` を返す。
@@ -325,7 +326,7 @@ fn restore_backup(
    d. manifest を durable 削除する（unlink + 親 directory sync）。**7b〜7d の失敗は復元成功を覆さない** — committed manifest を残して warn 記録、新接続を返す（次回起動の reconcile が退避掃除・log 補完・manifest 削除を冪等に再処理）。manifest unlink 成功後の親 directory sync 失敗の事後状態は「committed 残置 / absent」の二値であり、どちらも安全に収束する（D5 (e)）
    e. 新しい接続と、手順6aの割当検査を反映した43 §43.9の `RestoreBackupResult` を返す。
    - 注: 7c INSERT 前に中断しても committed manifest が durable に残るため、次回起動の reconcile → 起動シーケンスが補完処理（`AlreadyPresent | Inserted | Failed` — reconcile committed 分岐の定義参照）で回収する。中断のみでは log は欠落しない。ただし補完 `Failed` が持続する障害下では best-effort（committed 例外の escape hatch で manifest が削除され得る — 詳細と fallback は reconcile committed 分岐参照）
-8. 失敗の場合（ステップ5-6aでエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`init_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
+8. 失敗の場合（ステップ5-6aでエラー）: 巻き戻しは **MNT-01-D5 reconcile の「一致」分岐と同一手順**で行う（存在する退避だけを戻す方式は、`open_existing_database` の部分 migration が生成した新世代 WAL/SHM を元名側に残し、旧 main と混在させるため禁止 — Codex 再々レビュー P1-1）:
    a. 元名側の DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除し、親 directory sync で永続化する
    b. manifest 記録集合の退避ファイルを rename で元名へ復帰する（`{db_path}.restore_backup` → `{db_path}`、WAL / SHM も記録集合に従う）
    c. 巻き戻し完了後に manifest を durable 削除する
@@ -357,7 +358,7 @@ fn restore_backup(
 **エラーハンドリング**:
 - バックアップファイル不在 → `RestoreError::Recovered`
 - コピー失敗 → 退避から復元を試みてから `Err` を返す
-- init_database失敗 → 退避から復元を試みてから `Err` を返す
+- open_existing_database失敗 → 退避から復元を試みてから `Err` を返す
 - 退避からの復元も失敗 → `RestoreError::Unrecoverable`（致命的。アプリ再起動が必要）
 - phase=committed 更新失敗（rename 前） → 新接続を公開せず退避も削除せず `Err`（manifest は active 確定、次回 reconcile が旧データへ復帰 — D5 (e)(i)）
 - phase=committed 更新の rename 後 directory sync 失敗 → durability 不明。新接続を公開せず退避も削除せず unrecoverable（再起動必須）を返す。再起動時の reconcile は実際に回復した canonical phase に従う — D5 (e)(ii)
@@ -546,7 +547,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | restore 成功系の WAL 意味論（MNT-01-D1） | checkpoint 完了/busy 両系で、restore 後の DB がバックアップ時点のデータのみを持ち、旧 WAL の変更が混入しないことを再 open + row 検証で確認 |
 | 二重失敗の unrecoverable 化（MNT-01-D4） | 巻き戻し失敗を注入して main 不在の状態を作り、CMD 復旧が空 DB を新規作成せず unrecoverable を返すことを検証（現行の create-capable 復旧では空 DB が作られ recoverable に化けることの回帰固定） |
 | 中断 reconcile（MNT-01-D5 / R1・R2・R4） | 各ファイル mutation・sync・manifest 操作の直後で処理を打ち切る failpoint で中断状態（R1 = phase=active の一致 / R2 = 真部分集合（退避ゼロ含む） / R4 = phase=committed / reconcile 自身の巻き戻し途中再中断）を作り、起動時 reconcile 後に元 DB 一式（または完了済み restore 結果）が**世代混在なく**再接続可能で遺物ゼロなことを検証。元 DB の WAL/SHM 有無 × 中断点の全組合せを含み、特に「clean な元 DB（WAL 無し記録）× restore 成功後 phase=committed 前の中断」で新世代 WAL が残らないことを固定する |
-| 同期巻き戻しの世代掃除（MNT-01-D5 / ステップ 8） | 退避完了後に `init_database` の部分 migration で新世代 WAL/SHM を生成させてから restore を失敗させ、同期巻き戻し後に元名側へ新世代 sidecar が残らない（旧 main + 記録集合のみ）ことを検証（Codex 再々レビュー P1-1 の回帰固定） |
+| 同期巻き戻しの世代掃除（MNT-01-D5 / ステップ 8） | 退避完了後に `open_existing_database` の部分 migration で新世代 WAL/SHM を生成させてから restore を失敗させ、同期巻き戻し後に元名側へ新世代 sidecar が残らない（旧 main + 記録集合のみ）ことを検証（Codex 再々レビュー P1-1 の回帰固定） |
 | fail-closed reconcile 分岐（MNT-01-D5 / R3・R5・R7） | (a) R5 = manifest なし + 退避遺物あり（旧形式実装の中断残骸を模した fixture）、(b) R3 = 実在集合が記録集合の部分集合でない superset、(c) R7 = パース不能 manifest + 退避あり — いずれも遺物を変更せず起動中止 + operator 可視化することを検証。(a) は退避側の実データが削除されないことを必須 assert とする（Codex 再々レビュー P1-2 の回帰固定） |
 | R6 単独解消（MNT-01-D5 / R6） | 読取・パース不能な manifest + 退避遺物なしの fixture で、manifest のみ durable 削除して通常起動へ継続する（fail-closed に入らない・遺物ゼロ）ことを検証（Codex 第 9 round P3 の traceability 補完） |
 | 補完処理の行分類・集約（MNT-01-D5 / R4、Codex 第 8 round P2 の回帰固定） | 既存 `backup_restore` 記録の fixture 5 種 — (1) `detail_json = NULL` の旧形式 row（現行実装が実際に生成する形）、(2) valid JSON だが `attempt_id` キー欠落、(3) 別 attempt ID、(4) malformed JSON、(5) exact match + malformed row の併存 — に対し、(1)(2)(3) = NoMatch として INSERT へ進み記録がちょうど 2 件（旧 + 新）になる、(4) = Failed で manifest 残置、(5) = AlreadyPresent が勝ち INSERT なしで manifest 削除、を検証 |
