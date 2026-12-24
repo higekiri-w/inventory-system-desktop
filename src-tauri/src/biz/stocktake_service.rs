@@ -983,6 +983,27 @@ fn choose_basis(
     Ok((used, Some(change)))
 }
 
+/// 差は、この棚卸しで数えた数を、初めに始める前の計数から求めた帳簿と比べる（打ち直す前の数とは比べない）。
+/// 始める前の数か、数が無ければ None
+fn difference_from_start(
+    conn: &DbConnection,
+    product_code: &str,
+    count: Option<&StockCountRow>,
+    movements: &[LedgerMovementRow],
+    first_count_id: i64,
+) -> Result<Option<i64>, BizError> {
+    let Some(count) = count.filter(|count| count.id > first_count_id) else {
+        return Ok(None);
+    };
+    let before = inventory_repo::find_latest_stock_count(conn, product_code, Some(first_count_id))?;
+    stock_ledger::difference(count, before.as_ref(), movements).map(Some)
+}
+
+/// 廃番で在庫 0 の商品は、数えなくても終えられる
+fn may_skip_count(target: &StocktakeTarget) -> bool {
+    target.is_discontinued && target.stock_quantity == 0
+}
+
 /// 評価する 1 商品（終えるときに書く明細と、完了を止める理由）
 struct Valued {
     item: NewStocktakeItem,
@@ -1073,19 +1094,8 @@ fn evaluate(
                 next_year_quantity,
             });
         }
-        // 差は、この棚卸しで数えた数を、初めに始める前の計数から求めた帳簿と比べる（打ち直す前の数とは比べない）
-        let difference = match &used.count {
-            Some(count) if count.id > first_count_id => {
-                let before =
-                    inventory_repo::find_latest_stock_count(conn, code, Some(first_count_id))?;
-                Some(stock_ledger::difference(
-                    count,
-                    before.as_ref(),
-                    &movements,
-                )?)
-            }
-            _ => None,
-        };
+        let difference =
+            difference_from_start(conn, code, used.count.as_ref(), &movements, first_count_id)?;
         // 戻した棚卸しで前に評価した商品は、数えてある。後から登録した商品を入れるには、数が要る
         let uncounted = if reopened {
             target.previous.is_none() && used.count.is_none()
@@ -1096,7 +1106,7 @@ fn evaluate(
         if used.derived.range.is_some() {
             blocks.push(CompletionBlockReason::Recheck);
         }
-        if uncounted && !(target.is_discontinued && target.stock_quantity == 0) {
+        if uncounted && !may_skip_count(&target) {
             blocks.push(CompletionBlockReason::Uncounted);
         }
         // 登録日が基準日より後の初期在庫（計数の有無に依らない）は店の選択が要る（TD-934）
