@@ -46,7 +46,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 1. 振舞いを変えない整え（別の commit）。`src-tauri/src/biz/product_service.rs` で次の 2 つを切り出す。
    - `revise_product_price` の中身を、開いている transaction を受ける `revise_price_in` にする。
    - `preview_rows` の欄の読取り（品名・部門・売価・原価・税率・単位・初期在庫）を 1 つの関数にする。旧い取込みの文と並びは変えない。
-2. `src-tauri/src/biz/product_service/csv_rows.rs`（新規）: `preview_product_csv`。あわせて、`src-tauri/src/io/product_csv_importer.rs` の `split_csv_fields` で、引用符の崩れた行を見つけ、`parse_errors` に入れる。崩れとは、欄の途中で引用符が始まる、閉じた引用符の後に字が続く、閉じていない、の 3 つ。見出しの行が崩れていれば、file ごと断る。`src-tauri/src/biz/instore_csv.rs` の番号入りの写しの準備は、`parse_errors` を全部「列の数が合わない行」と案内しているので、「列の数か引用符が合わない行」に替える。
+2. `src-tauri/src/biz/product_service/csv_rows.rs`（新規）: `preview_product_csv`。あわせて、`src-tauri/src/io/product_csv_importer.rs` の `split_csv_fields` で、引用符の崩れた行を見つけ、`parse_errors` に入れる。崩れとは、欄の途中で引用符が始まる、閉じた引用符の後に字が続く、閉じていない、の 3 つ。見出しの行が崩れていれば、file ごと断る。`src-tauri/src/biz/instore_csv.rs` は、`parse_errors` を全部、列の数の誤りと案内している。番号入りの写しの準備の文と、書いた写しの読み戻しの文の 2 つを、「列の数か引用符が合わない」に替える。
 3. `src-tauri/src/biz/product_service/batch.rs`: `ProductBatchRequest` と `ProductBatchResult` に `price_changes` を足し、`create_product_batch` の同じ transaction で直す。この欄の無い前の結果は読まない（理由は Design Readiness）。
 4. `src-tauri/src/db/product_repo.rs`: 廃番を含む全部の商品を、部門名と取引先名つきで 1 回で読む `list_with_relations`。
 5. `src-tauri/src/cmd/product_cmd.rs`（main thread で動かさない）、`src-tauri/src/lib.rs`（登録の 2 か所と、command の一覧の comment）、`src/lib/bindings.ts`（生成）。
@@ -81,7 +81,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - AC8　次のどれかがあれば、欄の名 `<キー>.price` と文を返し、新しい商品・番号・先に書いた売価を全部戻す: 範囲の外の値、同じ商品が 2 回ある、商品が無い。新しい商品の行が断られたときも、売価の直しを戻す。文にキーを出さない。
 - AC9　`rows` が空で、`price_changes` だけの要求も受ける。どちらも空なら断る。
 - AC10　同じ鍵と同じ内容の再送は、もう一度書かずに前の結果を返す。直しの内容が違えば断る。結果が未確認の間は、起動し直しても `get_unconfirmed_product_batch` で直しの結果まで読める。
-- AC11　`cargo slot test`・`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`、`bash scripts/check-command-drift.sh`、`bash scripts/doc-consistency-check.sh` が exit 0。既存の試験は期待値を変えない（`ProductBatchRequest` を組む補助に空の一覧を足す行と、Scope 2 で替える案内の 1 文は除く）。
+- AC11　`cargo slot test`・`cargo slot clippy --all-targets --all-features -- -D warnings`、`npm run typecheck`、`bash scripts/check-command-drift.sh`、`bash scripts/doc-consistency-check.sh` が exit 0。既存の試験は期待値を変えない（`ProductBatchRequest` を組む補助に空の一覧を足す行と、Scope 2 で替える案内の 2 文は除く）。
 
 ## Design Readiness
 
@@ -152,7 +152,7 @@ BIZ-01-D14・D15 は、今の main とほかの計画に使われていない番
 | BIZ-01-D12・D-191・TD-1453（表の登録、再送、未確認の結果） | 30 §4.2、40「商品の表」、master-tables「商品の表の再送（D-191）」 | 3 | 既存の `test_batch_req101_*`、`test_batch_req104_price_change_touches_only_the_chosen_field` | 番号の付け方と、裏側が `confirmations` を求める決まりは変えない |
 | SPEC-PRV-D5・REQ-105 | 30 §4.4.1 | 1 | 既存の `test_revise_product_price_*` | 1 商品の改定の動きは変えない |
 | BIZ-01-D8・SPEC-UNIT-D5・D10（単位・原価・上限） | 30、10 の「入力の上限と安全な整数の範囲」 | 1 | 既存の `test_import_req104_*`・`test_preview_import_req104_*` | 読み方は変えない。引用符の崩れた行だけは、旧い取込みでも行の error になる |
-| IO-03（引用符） | 26 | 2 | `test_parse_csv_req104_rejects_broken_quotes`、`test_csv_prepare_req104_shift_into_unnamed_columns_is_field_count_error`（案内の文） | — |
+| IO-03（引用符） | 26 | 2 | `test_parse_csv_req104_rejects_broken_quotes`、`test_csv_prepare_req104_shift_into_unnamed_columns_is_field_count_error` と `test_csv_prepare_req104_readback_mismatch_names_line_and_column_without_reserving`（案内の文） | — |
 | BIZ-01-VAL-D1（空の file）、大きさの上限、同じ名の列 | 30 §4.8、40 §5.4 | 2・5 | `test_preview_product_csv_req104_rejects_empty_and_oversize_file` | — |
 | CMD-01 の登録・型の生成・main thread で動かさない | 40 | 5 | `test_batch_req201_draft_commands_are_async`、`scripts/check-command-drift.sh` | — |
 
