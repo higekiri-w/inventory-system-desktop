@@ -69,6 +69,11 @@
 #### 読取り
 
 - 差異（`difference`）は、数えた数 −（初めに棚卸しを始める前の計数に、数えた時までに入っている入出庫を足した帳簿）。この棚卸しで打ち直す前の数とは比べない。戻した棚卸しでは、差し替えをたどった初めの棚卸しを始める前の計数と比べる。この棚卸しで数えていない商品は NULL。`stock_ledger::difference` で求め、完了のときに明細へ書く。表示用で、在庫を動かさない。
+- 進行中の一覧 `read_stocktake_board(conn, stocktake_id) -> Vec<StocktakeBoardItem>`: 全部の商品を、商品コードの順で返す（並べ替えと絞り込みは画面。商品の名前・在庫・価格は商品の一覧が持つので返さない）。無い棚卸しは `NotFound`、終えた棚卸しは `StocktakeNotInProgress`。画面は、数を保存した後に読み直す。
+  - 数は、選びを変えずに終えるときに評価に使う計数。始めた棚卸しでは、いちばん新しい計数。戻した棚卸しでは、戻した後に数えた商品だけがいちばん新しい計数で、ほかは前の明細の計数。差も上の式で同じ計数から求める。初めの棚卸しを始める前の計数なら「まだ数えていない」ので、数・日・差を返さない。
+  - `uncounted`・`recheck` は、「完了」の表の同じ名の条件。範囲の有無は基準日で変わらないので、基準日を受けない。選び直した後に終えられるかは `preview_completion` が答える。
+  - 前回の数は、前回の棚卸し（§20.6b）の評価数量。前回の明細に無い商品は None。
+  - 戻した棚卸しで、終えた後に登録した商品は、数えるまで数も印も無い行になる（数えなければ、この棚卸しに入らない）。
 - 要再確認の一覧 `list_recheck_products(conn) -> Vec<CountRecoveryTarget>`（`stock_recheck=1` の商品）。棚卸しが無いときも読める。解き方は、棚を見て数を打ち直すだけ。
 
 関数のシグネチャ（`pub`。CMD-10 が呼び、`today` は CMD が渡す PC の今日。[42](42-cmd-sales-stocktake.md)）:
@@ -77,6 +82,7 @@
 pub fn save_stock_count(conn: &mut DbConnection, req: &SaveStockCountRequest, today: &str) -> Result<StockCountSaveResult, BizError>
 pub fn zero_uncounted_items(conn: &mut DbConnection, stocktake_id: i64, product_codes: &[String], today: &str) -> Result<Vec<StockCountSaveResult>, BizError>
 pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTarget>, BizError>
+pub fn read_stocktake_board(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, BizError>
 ```
 
 #### 操作ログ
@@ -115,6 +121,7 @@ wire に出る型の field は [42](42-cmd-sales-stocktake.md) の D-118 の節�
 - `SaveStockCountRequest`・`StockCountSaveResult`: 計数の保存（本書冒頭の「計数の保存」）
 - `CompleteStocktakeRequest`: stocktake_id、today（CMD が渡す PC の今日）、base_date（基準日。D-167）、initial_stock_choices: HashMap\<String, bool\>（商品コード → true = 評価に入れる、false = 外す。TD-934）、shown: CompletionPreview（見せた一覧そのもの）
 - `CompletionPreview`・`StocktakeChange`・`StocktakeBasis`・`StocktakeChangeChoice`・`NextYearCandidate`・`NextYearClampedItem`・`NextYearUnassignedReceiving`・`NextYearUnassignedItem`: §20.4a
+- `StocktakeBoardItem`: 進行中の一覧の 1 行（本書冒頭の「読取り」）
 - `StocktakeResult`: total_cost: i64（§20.5a）、total_items: usize（明細の数）、integrity_result: Option\<IntegrityResult\>（D-2: 完了後の整合性チェック結果。失敗時は None）。在庫を動かさないので補正の一覧は持たない
 - `StocktakeRecordDetail`・`StocktakeRecordDetailItem`・`AfterCompletionDiff`・`AfterCompletionDiffItem`: §20.6a
 
@@ -149,7 +156,7 @@ fn cancel_stocktake(conn: &mut DbConnection, stocktake_id: i64) -> Result<(), Bi
 
 ---
 
-### 20.4 save_stock_count・zero_uncounted_items・list_recheck_products
+### 20.4 save_stock_count・zero_uncounted_items・list_recheck_products・read_stocktake_board
 
 契約は本書冒頭の「計数の保存」「完了」（「まだ」の商品を片付ける操作）「読取り」、シグネチャは同じ節の code block。棚卸しは商品コードだけを受ける。番号から商品を引くのは商品の読取り（D-188）。
 

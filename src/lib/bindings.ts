@@ -208,6 +208,8 @@ export const commands = {
 	reopenStocktake: (stocktakeId: number) => typedError<Stocktake, CmdError>(__TAURI_INVOKE("reopen_stocktake", { stocktakeId })),
 	// 進行中の棚卸しをやめる（数えた数は残る。42）
 	cancelStocktake: (stocktakeId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stocktake", { stocktakeId })),
+	// 進行中の棚卸しの一覧（全商品の数・差・前回・印。読取りだけ。42）
+	readStocktakeBoard: (stocktakeId: number) => typedError<StocktakeBoardItem[], CmdError>(__TAURI_INVOKE("read_stocktake_board", { stocktakeId })),
 	/**
 	 *  最後に完了した棚卸しを取得する
 	 *
@@ -1416,6 +1418,20 @@ export type StocktakeBasis = {
 	cost_price_centi: number,
 	// この数とこの原価での評価額。数え直しが要るなら None
 	yen: number | null,
+};
+
+// 進行中の棚卸しの一覧の 1 行（42）。商品の名前や在庫は、商品の一覧が持つ
+export type StocktakeBoardItem = {
+	product_code: string,
+	// 前回の棚卸しの評価数量
+	previous_quantity: number | null,
+	// この棚卸しで数えた数と日
+	count_value: number | null,
+	count_date: string | null,
+	difference: number | null,
+	// `CompletionBlockReason` の `uncounted`・`recheck` と同じ
+	uncounted: boolean,
+	recheck: boolean,
 };
 
 // 前に終えたときと数か原価が違う商品と、その選び（TD-1766・1768）

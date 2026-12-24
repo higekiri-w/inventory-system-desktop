@@ -6,7 +6,7 @@ use crate::biz::inventory_service::YearAnswer;
 use crate::biz::stocktake_service::StocktakeRecordDetail;
 use crate::biz::stocktake_service::{
     self, CompleteStocktakeRequest, CompletionPreview, CountRecoveryTarget, SaveStockCountRequest,
-    StockCountSaveResult, StocktakeChangeChoice,
+    StockCountSaveResult, StocktakeBoardItem, StocktakeChangeChoice,
 };
 use crate::biz::{LastStocktakeSummary, Stocktake};
 use crate::cmd::{AppState, CmdError};
@@ -68,6 +68,20 @@ pub fn cancel_stocktake(state: State<AppState>, stocktake_id: i64) -> Result<(),
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     stocktake_service::cancel_stocktake(&mut conn, stocktake_id).map_err(CmdError::from)
+}
+
+/// 進行中の棚卸しの一覧（全商品の数・差・前回・印。読取りだけ。42）
+#[tauri::command]
+#[specta::specta]
+pub fn read_stocktake_board(
+    state: State<AppState>,
+    stocktake_id: i64,
+) -> Result<Vec<StocktakeBoardItem>, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    stocktake_service::read_stocktake_board(&conn, stocktake_id).map_err(CmdError::from)
 }
 
 /// 最後に完了した棚卸しを取得する
@@ -306,6 +320,7 @@ mod tests {
             "start_stocktake",
             "reopen_stocktake",
             "cancel_stocktake",
+            "read_stocktake_board",
             "get_last_completed_stocktake",
             "get_stocktake_record",
             "set_receiving_item_year",
