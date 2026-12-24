@@ -1,4 +1,4 @@
-//! REQ-201 / D-191。下書きの入力と確定を分け、確定は 1 つのトランザクションで書く。
+//! REQ-201 / D-191・D-205。下書きの入力と確定を分け、確定は 1 つのトランザクションで書く。
 use super::common::{validate_business_date, IDEMPOTENCY_KEY_MAX_LEN};
 use super::receiving::{
     self, CountAnswer, ReceivingCreateRequest, ReceivingCreateResult, ReceivingItemInput,

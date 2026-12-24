@@ -122,7 +122,17 @@ fn test_draft_req201_req902_revision_delete_and_restore() {
     );
     a.revision = 1;
     assert!(save_receiving_draft(&mut db, a.clone()).is_err());
-    assert!(commit_receiving_draft(&mut db, request()).is_err());
+    // 削除済みは、今の版でも確定できない
+    for revision in [1, rev] {
+        let req = DraftCommit {
+            revision,
+            ..request()
+        };
+        assert!(matches!(
+            commit_receiving_draft(&mut db, req),
+            Err(BizError::IdempotencyConflict(_))
+        ));
+    }
     assert_eq!(
         set_receiving_draft_deleted(&mut db, "A", rev, false).unwrap(),
         3
@@ -249,8 +259,8 @@ fn test_draft_req201_equal_timestamps_across_pages_list_each_once() {
     );
 }
 
-/// 新しい 2 品と、届いた日の次の日に 5 と数えた品を、境のある問屋から。2 つの答えが要る下書き A と、答えた要求
-fn answered(db: &mut DbConnection) -> (i64, DraftCommit) {
+/// 新しい 2 品と、届いた日の次の日に 5 と数えた品を、境のある問屋から。2 つの答えが要る下書き A の、保存に渡した入力と、答えた要求
+fn answered(db: &mut DbConnection) -> (i64, DraftInput, DraftCommit) {
     create_test_product(db, "R", 2);
     let count_id =
         crate::biz::stock_ledger::test_support::insert_count(db, "R", 5, "2026-12-13", 0);
@@ -260,7 +270,7 @@ fn answered(db: &mut DbConnection) -> (i64, DraftCommit) {
     let mut form = save("A");
     form.input.wholesaler_id = Some(house);
     form.input.rows.extend(existing_save().input.rows);
-    save_receiving_draft(db, form).unwrap();
+    save_receiving_draft(db, form.clone()).unwrap();
     let year_answer = Some(YearAnswer {
         cutoff: "12-01".into(),
         next_year: true,
@@ -271,6 +281,7 @@ fn answered(db: &mut DbConnection) -> (i64, DraftCommit) {
     }];
     (
         house,
+        form.input,
         DraftCommit {
             year_answer,
             count_answers,
@@ -283,13 +294,12 @@ fn answered(db: &mut DbConnection) -> (i64, DraftCommit) {
 fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
     let (dir, mut db) = setup_test_db();
     let reopen = || init_database(dir.path().join("test.db").to_str().unwrap()).unwrap();
-    let (house, sent) = answered(&mut db);
+    let (house, entered, sent) = answered(&mut db);
     save_receiving_draft(&mut db, save("B")).unwrap();
-    let input = |db: &DbConnection| encode(&get_receiving_draft(db, "A").unwrap().input).unwrap();
-    let entered = input(&db);
     drop(db);
     let mut db = reopen();
-    assert_eq!(input(&db), entered);
+    let read = get_receiving_draft(&db, "A").unwrap().input;
+    assert_eq!(encode(&read).unwrap(), encode(&entered).unwrap());
     let first = commit_receiving_draft(&mut db, sent.clone()).unwrap();
     assert!(first.receipt.created);
     let rows = receipt_state(&db);
@@ -306,7 +316,10 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
         for (table, expected) in [
             ("products".into(), 3),
             ("receiving_records".into(), 1),
-            (format!("inventory_movements WHERE reference_id = {id}"), 3),
+            (
+                "receiving_records WHERE request_fingerprint LIKE 'draft-v2:%'".into(),
+                1,
+            ),
             (
                 format!(
                     "receiving_items WHERE receiving_record_id = {id}
@@ -317,6 +330,25 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
         ] {
             assert_eq!(count(db, &table), expected, "{table}");
         }
+        let movements = db
+            .prepare(
+                "SELECT product_code, movement_type, in_count_id FROM inventory_movements
+                 WHERE reference_type = 'receiving_record' AND reference_id = ?1 ORDER BY id",
+            )
+            .unwrap()
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<(String, String, Option<i64>)>, _>>()
+            .unwrap();
+        // 数え直しの前に答えた計数は 1。新しい 2 品は聞かれないので 0
+        assert_eq!(
+            movements,
+            [("01234565", 0), ("2401000010026", 0), ("R", 1)].map(|(code, count_id)| (
+                code.into(),
+                "receiving".into(),
+                Some(count_id)
+            ))
+        );
         assert_eq!(receipt_state(db), rows);
     };
     assert_entered_once(&db);
@@ -490,7 +522,7 @@ fn test_draft_req201_last_item_or_log_failure_undoes_everything() {
     ];
     for change in refuse {
         let (_dir, mut db) = setup_test_db();
-        let (house, mut sent) = answered(&mut db);
+        let (house, _, mut sent) = answered(&mut db);
         // 聞いた後に店が境を直した
         product_service::update_wholesaler(&db, house, "問屋 A", Some("11-30")).unwrap();
         sent.year_answer.as_mut().unwrap().cutoff = "11-30".into();

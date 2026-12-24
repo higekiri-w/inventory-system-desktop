@@ -123,7 +123,9 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, NULL, 1);
          INSERT INTO receiving_items VALUES (1, 1, '4901234567894', 6, 30012, 1, '12-20');
          INSERT INTO receiving_drafts VALUES
-             ('D-1', 1, '2026-12-04T10:00:00.000', 'editing', 1, '{}', NULL, NULL);
+             ('D-1', 1, '2026-12-04T10:00:00.000', 'editing', 1, '{}', NULL, NULL),
+             ('D-2', 2, '2026-12-04T10:00:01.000', 'deleted', 1, '{}', NULL, NULL),
+             ('D-3', 2, '2026-12-03T10:00:00.000', 'committed', 1, '{}', 1, '{}');
          INSERT INTO disposal_records VALUES
              (1, '2026-12-04', 'd-1', 'fp-d', '2026-12-04T10:00:00', '2026-12-05T10:00:00', '打ち間違い');
          INSERT INTO disposal_items VALUES (1, 1, '4901234567894', 'damage', 1, 30012, '割れ');
