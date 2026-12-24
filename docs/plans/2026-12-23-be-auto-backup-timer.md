@@ -55,10 +55,10 @@ Goal Invariant:
   - 値は memory だけに置き、`AppState` と別の managed state（`AutoBackupHealth`）にする。`start_auto_backup_timer` が、thread を作る前に置く。閉じれば消えるが、次の起動の最初の回がすぐに入れ直す。`AppState` に足さないのは、`AppState` を組み立てる試験を変えずに済むからだ。
 - S4 一覧に出した控えと、選んだ控えを消さない（`mnt/backup.rs`・`mnt/offsite.rs`・`cmd/settings_cmd.rs`）。
   - `mnt::backup` に、掃除から外す file 名の組を 1 つ置く。`inspect_backup` の command は、確かめる前に、渡された path の file 名を足す。`list_backups` の command は、返す名前を全部、DB の Mutex を放す前に足す（試験から呼べるように、中身を `list_backups_core` に分ける）。同じ名前の MNT の関数の中には置かない。USB メモリへ写す側もそれを呼ぶので、見ていない控えまで掃除から外れてしまう。外す操作は無く、アプリを閉じると消える。
-  - 控えを消す 2 か所（`cleanup_old_backups` と、`copy_to_medium` の手順 4g）は、この組の lock を持ったまま消し、組にある名前を飛ばす。組の lock は、poison でもそのまま使う。飛ばした分だけ、日数か 30 本を超えて残る。次にアプリを開いた後の掃除で消える。
-  - path でなく名前で比べる。USB メモリの掃除は volume の識別の path で動き、選んだ path は drive 文字の形なので、path では一致しない。同じ名前の写しは PC と USB メモリの両方で残るが、残す側の誤りなので害は無い。
+  - 控えを消す 2 か所（`cleanup_old_backups` と、`copy_to_medium` の手順 4g）は、この組の lock を持ったまま消し、組にある名前を飛ばす。組の lock は、poison でもそのまま使う。飛ばした分だけ、日数か 30 本を超えて残る。アプリを開き直すと守りが外れ、次に控えか写しがとれて掃除が動いた時に減る。
+  - path でなく名前で比べる。USB メモリの掃除は volume の識別の path で動き、選んだ path は drive 文字の形なので、path では一致しない。同じ名前の写しは PC と USB メモリの両方で残る。控えは失わないが、その分の場所を使う。
 - S5 設計正本（実装と同じ PR）。
-  - `docs/function-design/71-mnt-backup.md`: MNT-01-D16（下の Design Readiness）を足す。直すのは、§71.1・§71.5・§71.8・§71.9・§71.10・§71.11.4（呼ぶ所、手順 4g、排他の表）・§71.13（確かめの間に確認が止まり、閉じると再開するという文）。
+  - `docs/function-design/71-mnt-backup.md`: MNT-01-D16（下の Design Readiness）を足す。直すのは、§71.1・§71.5・§71.8・§71.9・§71.10・§71.11.4（呼ぶ所、手順 4g、排他の表）・§71.11.7（新しい 30 本を残して古いものを消すという文）・§71.13（確かめの間に確認が止まり、閉じると再開するという文）。
   - `docs/function-design/43-cmd-settings-log.md`: §43.7 を `get_auto_backup_failure` の節に置き換え、§43.8.3 を消す。§43.1 の command の数・§43.8・§43.8.2〜43.8.7 の前文と「実行の thread」・§43.8.5・§43.11・§43.12 を合わせる。§43.8.3 を引く所は MNT-01-D16 へ向け直す。
   - `docs/function-design/70-mnt-diagnostic-log.md` と `72-mnt-log-manager.md` の起動の順（70 は、失敗したときに起動を止める所も）、`docs/architecture/mnt-task-specs.md`・`cmd-task-specs.md`。
   - `docs/decision-log.md`: 次の空き番号で決定を足す。窓を閉じるときに控えの終わりを待たない点と、(8) の「進行中の止めの間は、自動バックアップの確認を呼ばない」をやめる点で D-153 を改めるので、D-153 にそれを指す 1 行を足す。
@@ -97,7 +97,7 @@ command を足す裏側の lane とは、`lib.rs` の登録と `src/lib/bindings
 - 棄てた案: 画面が止める・再開する command を足す（上の 4）。時間が来たら自動で再開する止め方（確かめている途中に再開すれば同じ害が出る）。Tauri の event で失敗を知らせる（画面の読み直しの間に届いた分を失う）。失敗を DB か file に残す（DB を読めないことも原因になる。起動の直後の回が入れ直すので要らない）。
 - 前提・制約と延期した gap:
   - 控えをとる間は DB の Mutex を持つので、その間に画面が送った、DB を使う command は待つ。main thread で動く command なら、× もその間は待つ。隔離した copy の debug build で、合成の DB の控えは 4,993,024 bytes で 137 ms、44,941,312 bytes で 491 ms だった（`cargo slot test --lib … probe_vacuum_time -- --nocapture`、2026-12-23。店の PC の速さではない）。
-  - 試しは、command を 2 つ消した形の隔離した copy（`5befae01`）で行った。`cargo slot test --lib` が 1967 passed・0 failed・9 ignored（2026-12-24）。その後に直した T3・T9 と、移す既存の test 1 本は、T1〜T11 と一緒に流し直した。一覧に出した控えを守る形は、今の main（`f727d5c6`）に当てた copy で、T1〜T11 と、設定・控え・起動の既存の test を流した。`cargo slot test --lib -- settings_cmd:: mnt::backup:: mnt::offsite:: test_startup_` が 162 passed・0 failed（2026-12-25）。今の main での lib の test の全部と clippy は未実測。
+  - 試しは、command を 2 つ消した形の隔離した copy（`5befae01`）で行った。`cargo slot test --lib` が 1967 passed・0 failed・9 ignored（2026-12-24）。その後に直した T3・T9 と、移す既存の test 1 本は、T1〜T11 と一緒に流し直した。一覧に出した控えを守る形は、main `f727d5c6` に当てた copy で、T1〜T11 と、設定・控え・起動の既存の test を流した。`cargo slot test --lib -- settings_cmd:: mnt::backup:: mnt::offsite:: test_startup_` が 162 passed・0 failed（2026-12-25）。その後に直した T5 は、main `411f8e6c` に当てた copy で T6 と一緒に流し、2 passed・0 failed（同日）。今の main での lib の test の全部と clippy は未実測。
 - 絶対保証の例外と抜け道:
   - 「一覧に出した控えと、選んだ控えは消えない」は、自動の掃除に対してだけ言う。使う人がエクスプローラーで消す、USB メモリを抜く、アプリを閉じて開き直す場合は含めない。
   - 「開いている間は動く」の例外は 3 つある。`backup_enabled` が `1` でない、`backup_time` を読めない（定時の分だけ）、窓を閉じたのが控えをとる途中だった場合だ。3 つ目では、正式な名になる前ならその回の控えは残らず、なった後なら残る。データは DB にある。次に開いた直後の回が、その日の控えが要るかを決め直す。
@@ -131,7 +131,7 @@ command を足す裏側の lane とは、`lib.rs` の登録と `src/lib/bindings
 | D16 の 6 | T2 二重に動く | integration | `concurrent_runs_make_one_backup`: 4 本の thread を `Barrier` でそろえる。期待は、`true` が 1 回・正式名が 1 本 | state の Mutex を取らず、同じ DB の別の接続でとる |
 | D16 の 3 | T3 保存か復元の途中に動く | integration | `waits_while_db_is_held`: Mutex を持って時計を始め、500 ms の間は正式名が 0 本。放すと 10 秒以内に 1 本。終わりは T1 と同じ | state の Mutex を取らず、同じ DB の別の接続でとる |
 | 復元の後 | T4 空の DB の控えができる | integration | `stand_in_connection_writes_nothing`: state の DB を memory の空の接続にして 1 回動かす。期待は、保存先の folder が無いまま・失敗が Some | 保存先と `backup_enabled` を読めないときに、どちらも既定の値で進める |
-| D16 の 4 | T5 一覧に出した控えか、選んだ控えが PC の中で消える | integration | `chosen_backup_survives_local_cleanup`: 残す日数 3。`…20200101_010205` だけがある時に一覧を出す。その後に `…20200101_010203` と `…20200101_010204` を置き、前だけを `inspect_backup` に渡す。1 回動かすと、`…010204` だけが消える | 掃除が組を見ない。どちらかの command が名前を足さない |
+| D16 の 4 | T5 一覧に出した控えか、選んだ控えが PC の中で消える | integration | `chosen_backup_survives_local_cleanup`: 残す日数 3。`…20200101_010205` と `…20200101_010206` の 2 本だけがある時に一覧を出す。その後に `…20200101_010203` と `…20200101_010204` を置き、前だけを `inspect_backup` に渡す。1 回動かすと、`…010204` だけが消え、一覧に出した 2 本は両方残る | 掃除が組を見ない。どちらかの command が名前を足さない。一覧の先頭しか名前を足さない |
 | D16 の 4 | T6 選んだ控えが USB メモリで消える | integration | `chosen_backup_survives_medium_cleanup`: 残す日数 3。`…20200102_010203` と `…20200102_010204` を媒体と PC の中の両方に、2020 年 2 月 1 日〜29 日の 29 本を媒体に置く。`offsite_status` を 1 回呼び、媒体の側の前だけを確かめる。1 回動かすと媒体は今日の 1 本が足されて 32 本になり、30 本より後の 2 本のうち前だけが残って 31 本になる。PC の中でも前だけが残る | 手順 4g が組を見ない。path で比べる。MNT の `list_backups` の中で名前を足す |
 | S3 | T7 失敗の始まりが動く・消えない | integration | `failure_keeps_first_time_then_clears`: 保存先の場所に同じ名前の file を置き、1.1 秒あけて 2 回動かす。`since` は 1 回目のまま。file を除いて動かすと null・控え 1 本 | 毎回の時刻で上書きする。成功で消さない。command がいつも null を返す |
 | S3 | T8 原因が分からない | integration | `failure_names_the_folder_cause`: 保存先の固定を `set_step_hook` の `pin_to_volume` で失敗させて 1 回動かす。`message` は `backup_dir_error` の文の全文と一致する | 原因の確かめを外す |
@@ -161,7 +161,7 @@ T9 で panic させる区間。
 | `test_check_offsite_cmd_req901_releases_db_lock_before_copy`（呼ぶ所を `auto_backup_tick` に直す） | 写す間は DB の Mutex を持たない。始めに読んだ保存先から写し終える（71 §71.11.4 の排他の表） | 同じ test。保存先を既定と違う folder にし、写す直前に別の folder へ替える。その回は替える前の控え、次の回は替えた後の控えが媒体に写り、中身が同じ。既定の folder はできない |
 
 
-わざと壊す誤りは、T1〜T11 を先に書いた隔離した copy で 1 つずつ入れ、落ちるのを見た（2026-12-24。`list_backups` の 2 行は 2026-12-25）。実装でも、同じ誤りをもう一度流す。
+わざと壊す誤りは、T1〜T11 を先に書いた隔離した copy で 1 つずつ入れ、落ちるのを見た（2026-12-24。`list_backups` の 2 行と、一覧の先頭の行は 2026-12-25）。実装でも、同じ誤りをもう一度流す。
 
 | 誤り | 落ちた test |
 |---|---|
@@ -169,6 +169,7 @@ T9 で panic させる区間。
 | USB メモリの掃除が組を見ない | T6 |
 | `inspect_backup` の command が名前を足さない | T5・T6 |
 | `list_backups` の command が名前を足さない | T5 |
+| 一覧の先頭しか名前を足さない | T5 |
 | MNT の `list_backups` の中で名前を足す | T6 |
 | 確かめに失敗したときだけ名前を足す | T5・T6 |
 | path で比べる | T6 |
@@ -204,8 +205,8 @@ T9 で panic させる区間。
 
 - 掃除で消えた控えは戻らない。USB メモリを使っていれば、PC の中で消えた控えの写しが残っていることがある。USB メモリの側で消えた写しは戻せない。
 - 消しすぎる誤りが分かったときは、アプリを閉じ、控えの folder を別の場所へ写し、USB メモリを抜き、直した版で開く。掃除は保存先の folder と USB メモリの中だけを消すので、写した物には届かない。
-- 消さなすぎる誤りでは控えを失わない。アプリを閉じて開き直せば、掃除から外した組は空になる。
-- code は revert せず、修正の PR で直す。DB・設定・状態の file・控えの名前の形は変えないので、revert しても data は読める。ただし、前の code には時計が無く、動くのは起動の時の控え 1 本だけになり、定時の控えと USB メモリへの写しが止まる。
+- 消さなすぎる誤りでは、今ある控えを失わない。ただし、余分に残った分で空きが足りなくなると、新しい控えか写しをとれない。アプリを開き直すと守りが外れ、次に控えか写しがとれて掃除が動いた時に減る。
+- code は revert せず、修正の PR で直す。DB・設定・状態の file・控えの名前の形は変えないので、revert しても data は読める。ただし、前の版は、開いた時だけ、その日の控えと決めた時刻を見る。開いたままの確認と、USB メモリへの自動の写しは動かない。
 
 ## Data Safety
 
