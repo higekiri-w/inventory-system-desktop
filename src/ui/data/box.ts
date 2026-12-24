@@ -64,7 +64,7 @@ export const deliveries: Delivery[] =
       ];
 
 /** 途中の仕入れを残す。商品が 1 つも無ければ一覧から外す。相手を選んだだけの仕入れは残らない */
-export const keepDelivery = (d: Delivery) => {
+const keepDelivery = (d: Delivery) => {
   const k = deliveries.indexOf(d);
   if (d.lines.length && k < 0) deliveries.unshift(d);
   if (!d.lines.length && k >= 0) deliveries.splice(k, 1);
