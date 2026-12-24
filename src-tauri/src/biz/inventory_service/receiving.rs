@@ -672,11 +672,11 @@ mod tests {
         use crate::biz::stocktake_service::{
             get_stocktake_record, start_stocktake, test_support::complete_as_shown,
         };
-        // 1 つを先に棚へ出して 3 と数え、次の日に、届いた日で入れる
+        // 1 つを先に棚へ出して 3 と数え、次の日に、届いた日で入れる（入れる日で聞くと聞かれないよう、過ぎた年の日付）
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "A", 2);
-        let id = count(&mut conn, "A", 3, "2026-12-26");
-        let asked = receiving_questions(&conn, None, "2026-12-24", ["A", "A"]).unwrap();
+        let id = count(&mut conn, "A", 3, "2025-12-26");
+        let asked = receiving_questions(&conn, None, "2025-12-24", ["A", "A"]).unwrap();
         assert_eq!(
             asked,
             ReceivingQuestions {
@@ -685,15 +685,15 @@ mod tests {
                     product_code: "A".into(),
                     count_id: id,
                     count_value: 3,
-                    business_date: "2026-12-26".into(),
+                    business_date: "2025-12-26".into(),
                 }],
             }
         );
-        let req = answered(&conn, "in", "A", 1, "2026-12-24", None, None, Some(true));
+        let req = answered(&conn, "in", "A", 1, "2025-12-24", None, None, Some(true));
         create_receiving(&mut conn, req).unwrap();
         assert_eq!(stock(&conn, "A"), (3, None));
         // その後に数え直すと、答えは新しい数に影響しない
-        count(&mut conn, "A", 5, "2026-12-24");
+        count(&mut conn, "A", 5, "2025-12-27");
         assert_eq!(stock(&conn, "A"), (5, None));
 
         // 棚の 5 つと、箱のままの翌年の 3 つを合わせて 8 と数え、後で 12/24 着で入れる
