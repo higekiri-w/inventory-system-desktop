@@ -1165,6 +1165,7 @@ fn evaluate(
                 Some(previous) => Some(basis(previous.count.clone(), previous.cost_price_centi)?),
                 None => None,
             };
+            let current = used.derived;
             let (chosen, change) = choose_basis(
                 &target,
                 previous,
@@ -1176,6 +1177,10 @@ fn evaluate(
             match chosen {
                 Some(chosen) => used = chosen,
                 None => continue,
+            }
+            // 戻した後に数え直しても基準日の在庫が同じなら、数は選ばせない。明細には、数え直した計数を残す
+            if target.counted_after_start && used.derived == current {
+                used.count = target.latest.clone();
             }
         }
 
@@ -4461,6 +4466,9 @@ mod tests {
     /// 一覧の 1 商品（数・差・「まだ」・「数え直す」）
     type Row = (Option<i64>, Option<i64>, bool, bool);
 
+    /// 一覧と終えた明細で同じになる所（商品・数・数えた日・差）
+    type ShownCount = (String, Option<i64>, Option<String>, Option<i64>);
+
     fn board(conn: &DbConnection, st_id: i64) -> HashMap<String, StocktakeBoardItem> {
         let items = read_stocktake_board(conn, st_id).unwrap();
         items
@@ -4649,6 +4657,143 @@ mod tests {
         ));
         let next = start(&mut conn);
         assert_eq!(previous(&conn, next), [Some(10), Some(9), None]);
+
+        // 数えた数でなく、評価した数。8 と数えた後に、まだ数えていない 3 つを入れて終える
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 8);
+        let first = start_on(&mut conn, "2026-12-01T09:00:00");
+        save(&mut conn, "A", 8, X).unwrap();
+        receive_from(&mut conn, "A", 3, X, None, None, Some(false));
+        assert_eq!(finish_with(&mut conn, first, &[], &[]), 1_100);
+        let next = start(&mut conn);
+        assert_eq!(board(&conn, next)["A"].previous_quantity, Some(11));
+    }
+
+    #[test]
+    fn test_read_stocktake_board_req205_recount_with_same_stock_is_recorded() {
+        // REQ-205 / 35「戻した棚卸しの評価」「読取り」: 戻した後に数え直し、基準日の在庫が前と同じになる商品も、
+        // 終えた明細は一覧と同じ計数・日・差を持ち、その数は取り消せない。額と選びは変わらない
+        fn shown_on_board(conn: &DbConnection, st_id: i64) -> Vec<ShownCount> {
+            let items = read_stocktake_board(conn, st_id).unwrap();
+            items
+                .into_iter()
+                .map(|item| {
+                    (
+                        item.product_code,
+                        item.count_value,
+                        item.count_date,
+                        item.difference,
+                    )
+                })
+                .collect()
+        }
+        fn recorded(conn: &DbConnection, st_id: i64) -> Vec<ShownCount> {
+            let items = record(conn, st_id).items;
+            items
+                .into_iter()
+                .map(|item| {
+                    (
+                        item.product_code,
+                        item.count_value,
+                        item.count_business_date,
+                        item.difference,
+                    )
+                })
+                .collect()
+        }
+        let row = |code: &str, value: i64, date: &str, difference: i64| {
+            (
+                code.to_string(),
+                Some(value),
+                Some(date.to_string()),
+                Some(difference),
+            )
+        };
+
+        // A・B は 10 と数えて終え、年明けに 3 つ増えてから戻し、13 と数え直す（B は原価も替わる）。
+        // C は戻す前に 13 と数えた。D は 7 を 6 に数え直すが、前のままを選ぶ
+        let (_dir, mut conn, first) = completed(&[("A", 10), ("B", 10), ("C", 10), ("D", 7)]);
+        for code in ["A", "B", "C"] {
+            transfer(&mut conn, code, 3, J2);
+        }
+        save(&mut conn, "C", 13, J2).unwrap();
+        set_cost(&mut conn, "B", 130);
+        let second = reopen(&mut conn, first);
+        let recounts = ["A", "B"].map(|code| save(&mut conn, code, 13, J3).unwrap().id);
+        let unused = save(&mut conn, "D", 6, J3).unwrap().id;
+        let on_board = shown_on_board(&conn, second);
+        assert_eq!(
+            on_board,
+            [
+                row("A", 13, J3, 0),
+                row("B", 13, J3, 0),
+                row("C", 10, B1, 0),
+                row("D", 6, J3, -1),
+            ]
+        );
+        let shown = pick(&conn, second, &[], &[("D", false, false)]);
+        let changes: Vec<_> = shown
+            .changes
+            .iter()
+            .map(|change| {
+                (
+                    change.product_code.as_str(),
+                    change.previous.as_ref().unwrap().count_value,
+                    change.current.count_value,
+                    change.use_current_count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("B", Some(10), Some(13), false),
+                ("D", Some(7), Some(6), false)
+            ]
+        );
+        assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 3_700);
+        let items = recorded(&conn, second);
+        assert_eq!(items[..3], on_board[..3]);
+        assert_eq!(items[3], row("D", 7, B1, 0));
+        assert_eq!(
+            ["A", "B", "C", "D"].map(|code| valuation_of(&conn, second, code).0),
+            [10, 10, 10, 7]
+        );
+        assert_eq!(
+            record(&conn, second).items[1].valuation_cost_price_centi,
+            10_000
+        );
+        assert_eq!(record(&conn, second).after_completion.unwrap(), no_diff());
+        for id in recounts {
+            assert!(matches!(
+                cancel_stock_count(&mut conn, id),
+                Err(BizError::ValidationFailed(_))
+            ));
+        }
+        cancel_stock_count(&mut conn, unused).unwrap();
+
+        // 在庫 0 の廃番を数えずに終え、廃番をやめて 3 つ増えてから戻し、3 と数える
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "Z", 0);
+        discontinue(&conn, "Z");
+        let first = start_on(&mut conn, "2026-12-01T09:00:00");
+        assert_eq!(finish_with(&mut conn, first, &[], &[]), 0);
+        assert_eq!(
+            recorded(&conn, first),
+            [("Z".to_string(), None, None, None)]
+        );
+        conn.execute("UPDATE products SET is_discontinued = 0", [])
+            .unwrap();
+        transfer(&mut conn, "Z", 3, J2);
+        let second = reopen(&mut conn, first);
+        let recount = save(&mut conn, "Z", 3, J3).unwrap().id;
+        assert_eq!(shown_on_board(&conn, second), [row("Z", 3, J3, 0)]);
+        assert_eq!(finish_with(&mut conn, second, &[], &[]), 0);
+        assert_eq!(recorded(&conn, second), [row("Z", 3, J3, 0)]);
+        assert!(matches!(
+            cancel_stock_count(&mut conn, recount),
+            Err(BizError::ValidationFailed(_))
+        ));
     }
 
     fn history(conn: &DbConnection, code: &str) -> Vec<i64> {
@@ -4813,6 +4958,18 @@ mod tests {
         assert_eq!(assert_marks_match_completion(&mut conn, st_id), 1);
         let zeroed = zero_uncounted_items(&mut conn, st_id, &["A".to_string()], X).unwrap();
         assert_eq!((zeroed.len(), copy(&conn, "A").0), (1, 0));
+
+        // 始める前の数を取り消すと、差は、その数を除いた帳簿（初めの 9）と比べる
+        seed_product(&conn, "B", 9);
+        cancel_stocktake(&mut conn, st_id).unwrap();
+        let typo = save(&mut conn, "B", 6, "2026-12-20").unwrap().id;
+        let st_id = start(&mut conn);
+        cancel_stock_count(&mut conn, typo).unwrap();
+        save(&mut conn, "B", 4, X).unwrap();
+        assert_eq!(
+            board_row(&conn, st_id, "B"),
+            (Some(4), Some(-5), false, false)
+        );
     }
 
     #[test]

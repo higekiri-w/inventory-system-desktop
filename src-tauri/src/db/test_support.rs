@@ -159,4 +159,6 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
     assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
     let counted = "SELECT c.id FROM stocktake_items i JOIN stock_counts c ON c.id = i.count_id";
     assert_eq!(dump(conn, counted).len(), 1, "評価に使った計数を指す行");
+    let canceled = "SELECT id FROM stock_counts WHERE canceled_at IS NOT NULL";
+    assert_eq!(dump(conn, canceled).len(), 1, "取り消した計数の行");
 }

@@ -113,7 +113,7 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 棚卸しID |
 | started_at | TEXT | NOT NULL | 開始日時 |
-| start_count_id | INTEGER | NOT NULL, CHECK(>= 0) | 始めた時の `MAX(stock_counts.id)`（無ければ 0）。これより大きい id の計数を持つ商品が「数えた」 |
+| start_count_id | INTEGER | NOT NULL, CHECK(>= 0) | 始めた時の `MAX(stock_counts.id)`（無ければ 0）。これより大きい id の、取り消していない計数を持つ商品が「数えた」 |
 | replaces_id | INTEGER | FK → stocktakes.id, NULLABLE, UNIQUE | 差し替える棚卸し（終えた棚卸しを戻したもの）。戻したものでなければ NULL |
 | completed_at | TEXT | NULLABLE | 完了日時。NULLなら作業中 |
 | status | TEXT | NOT NULL, DEFAULT 'in_progress' | 状態。'in_progress' / 'completed' |
