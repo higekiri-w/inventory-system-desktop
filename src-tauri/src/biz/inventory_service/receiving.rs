@@ -1170,14 +1170,14 @@ mod tests {
         let mut req = make_receiving_req("w6", vec![receiving_item("W6-RCV", 2, 100)]);
         req.receiving_date = "2026-05-03".to_string();
         create_receiving(&mut conn, req).unwrap();
-        let key: (String, i64, Option<i64>) = conn
+        let business_date: String = conn
             .query_row(
-                "SELECT business_date, phase, settlement_no FROM inventory_movements
+                "SELECT business_date FROM inventory_movements
                  WHERE product_code = 'W6-RCV' AND reference_type = 'receiving_record'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(key, ("2026-05-03".to_string(), 0, None));
+        assert_eq!(business_date, "2026-05-03");
     }
 }

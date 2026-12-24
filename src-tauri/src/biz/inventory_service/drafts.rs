@@ -29,8 +29,6 @@ pub struct DraftNewProduct {
     pub maker_code: String,
     pub supplier_id: Option<i64>,
     pub tax_rate: ProductTaxRate,
-    pub pos_stock_sync: bool,
-    pub plu_target: bool,
     pub editing: bool,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
@@ -43,8 +41,6 @@ pub struct DraftLine {
     pub quantity: String,
     pub cost_price: String,
     pub new_product: Option<DraftNewProduct>,
-    // v22 の下書きには自動追加の記録がない。保存済みの明細からは推測しない。
-    #[serde(default)]
     pub auto_numbers: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
@@ -179,7 +175,6 @@ fn saved_request(id: &str, row: &repo::Saved) -> Result<Pending, BizError> {
         || req.revision < 1
         || req.revision != row.revision - steps
         || row.request_key.as_ref() != Some(&req.idempotency_key)
-        // v22 の入力に今の既定値を補う前の、保存当時の JSON を使う。
         || saved.fingerprint != batch::fingerprint(&(req, &row.payload))?
     {
         return Err(conflict());
@@ -461,8 +456,6 @@ fn prepare(tx: &Transaction<'_>, input: &DraftInput) -> Result<Vec<BatchProduct>
                         .then(|| p.maker_code.trim().into()),
                     supplier_id: p.supplier_id,
                     tax_rate: p.tax_rate,
-                    pos_stock_sync: p.pos_stock_sync,
-                    plu_target: p.plu_target,
                 });
             }
             _ => return Err(bad("商品の指定に誤りがあります")),

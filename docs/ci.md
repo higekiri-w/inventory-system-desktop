@@ -60,15 +60,13 @@ changedはorigin/main（なければmain）とのmerge-baseからPR全差分を�
 
 local fullとhosted workflow jobは同じ`run-workflow-tests.sh`を呼び、検証一覧を複製しない。hosted docs jobは全経路でfetch-depth: 0、実PR head/baseを用いてPK5・先走りの検査を実行し、doc check にも `WORKFLOW_BASE_SHA`（PR の base）を渡す（active な packet と新しい path:行 の起点、D-145 (5)(10)）。workflow job も fetch-depth: 0（suite の実 repo の self-pass が起点を要る）。浅い履歴や解決不能baseは成功にしない。Node pinとRuby/ripgrep/Pythonを用意する。
 
-`bash scripts/doc-consistency-check.sh` の通常の設計書チェックで、UI-FORM-D1 の採用表・部品例・決定・技術スタックと、UI-01b の4コマンドの生成状況を検査する。文書だけの変更でも Python 標準ライブラリで確認し、依存関係・実装・生成した型とコマンドの実在は frontend の Vitest で確かめる。
-
 local evidenceは開始/終了のHEADとtree状態を保存し、gate中のHEAD更新・CLEANからDIRTYへの変更を失敗にする。DIRTYは診断用。localでの失敗を無視しない。
 
 ## Classifier Contract
 
 `classify-changes.sh`の既存9key（rust/rust_drift/frontend/docs/env/generated/traceability/workflow/unknown）を共有する。workflow=trueはworkflow回帰の意味だけで、consumerがRust/frontendへ再昇格させない。詳細path表はMG-D4。rename/copyの両pathと削除を分類し、未知path/比較不能はfull fallback。
 
-D-190 の対象を選ぶときだけ `--with-doc-trace`（共有フックは旧版の分類器と互換にするため単一 ref を `INVENTORY_DOC_TRACE_REFS=1` で通知）で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、取込契約の既存試験を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
+D-190 の対象を選ぶときだけ `--with-doc-trace`（共有フックは旧版の分類器と互換にするため単一 ref を `INVENTORY_DOC_TRACE_REFS=1` で通知）で MG-D4 の `doc_trace` を追加する。true のときは hosted の Rust generated drift、local-ci changed、単一 ref の pre-push が `bash scripts/ci/check-doc-trace.sh` を実行する。対応表の検証に続き、設計と公開関数の突合、消した表・設定・処理の名が戻っていないことの試験（`import_internal_contract_test`、D-201）を本体なしで実行する。CI の通常経路では型を生成して差分を調べ、対応表も検査する。
 
 ## Pre-push Contract
 

@@ -1,7 +1,5 @@
 # Agent Operating Manual
 
-レジの切替に伴う読み替えは [D-194](adr/2026-12-18-square-register.md)。実機調査で旧レジを例にした箇所は、対象端末での会計、再接続と反映の確認に読み替える。発注と承認の条件は同じ。
-
 この文書は、どのモデル・ハーネスの組み合わせでもこの repository の workflow が停止しないための **役割・独立性・座組・役割担当の一時不能（§3.3）・task-shape（§3.5）・追加 prompt の正本**。workflow の中身（Risk、計画の固定、CI、review）は [DEV_WORKFLOW.md](DEV_WORKFLOW.md) が正本であり、本書は「誰がどの役割を担うか」を扱う（D-034 / D-046）。
 
 ## 1. 入口
@@ -104,7 +102,7 @@ design lane は、製品の設計正本（`docs/function-design/`・`docs/db-des
 ```text
 目的の業務フローを 1 文で固定する。
 
-1. 「事実確認」と「設計判断」を分離する。docs/ARCHITECTURE.md の POS Adapter Boundary に従い、実機 / PC ツール / 外部ファイルで確認した事実は adapter facts として記録し、BIZ/CMD/UI/DB の contract へ昇格する判断は Design Phase で行う。
+1. 「事実確認」と「設計判断」を分離する。docs/ARCHITECTURE.md の POS Adapter Boundary に従い、実機 / API / 外部ファイルで確認した事実は adapter facts として記録し、BIZ/CMD/UI/DB の contract へ昇格する判断は Design Phase で行う。
 2. 調査項目は GitHub issue でバッチ管理する。各項目は L3 checklist 形式で、場所 / 操作 / 目視できる合格基準を必ず書く。
 3. 証跡は匿名化または形状のみを残す。実 JAN、実商品名、価格、店舗固有情報、実ファイルは repo に入れない。
 4. 結果は、確かめた項目ごとに状態（確認済み・未確認・食い違い）を付けて source doc へ反映する。
@@ -207,4 +205,4 @@ Claude Code hook は、設定の置き場所と効力を分離する（D-059）�
 - advisory hook は tool 実行の成否や副作用を command 文字列だけから推定しない。実際には完了していない push / PR 作成を完了済みと表現したり、read-only role へ tracked write を命じたり、`[MANDATORY]` 文言で repository workflow を上書きしたりしない
 - Plan Reviewer、Final Reviewer、subagent の要否は Plan Packet と DEV_WORKFLOW が所有する。旧hook固有の7観点 `Self-Review` とplan rally強制は後継なしで退役する。hook は model 名、agent log、時間窓、個人 memory を根拠に追加 review を強制しない
 - effective hook inventory（0本を含む）とplugin無効化はrepo-owned testをhosted（Draft の run）で実行する（local full は任意）
-- CASIO 語彙（`Z00x` / `CV17` / `SR-S4000` / `CP932`）の BIZ/CMD 契約への混入検出は機械ガードが存在しない。レビューが最後の砦であり、[review-checklist](quality/review-checklist.md) の設計判断レンズ #2 を必ず使う。
+- 会計サービス固有の語彙の BIZ/CMD 契約への混入検出は機械ガードが存在しない。レビューが最後の砦であり、[review-checklist](quality/review-checklist.md) の設計判断レンズ #2 を必ず使う。

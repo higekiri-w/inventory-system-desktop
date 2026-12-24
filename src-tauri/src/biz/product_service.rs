@@ -6,16 +6,12 @@
 use crate::db::instore_code_repo::{self, NumberUse, NumberUses};
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
-use crate::db::{
-    inventory_repo, plu_slot_repo, stocktake_repo, DbConnection, DbError, PaginatedResult,
-};
+use crate::db::{inventory_repo, stocktake_repo, DbConnection, DbError, PaginatedResult};
 
 use super::instore_code::{self, CodeRefusal};
 use super::instore_csv;
 use super::inventory_service::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
-use super::plu_export_service;
-use super::stock_ledger::{recompute_stock, unlinked_sales_counted};
-use super::stocktake_service;
+use super::stock_ledger::recompute_stock;
 use super::unit_amount::{stock_unit_kind, StockUnitKind};
 use super::{jan_code, BizError};
 use crate::constants::{MAX_COST_PRICE_CENTI, MAX_SELLING_PRICE, MAX_STOCK_QUANTITY};
@@ -55,8 +51,6 @@ pub struct ProductCreateRequest {
     pub initial_stock: i64,
     pub maker_code: Option<String>,
     pub supplier_id: Option<i64>,
-    pub pos_stock_sync: bool,
-    pub plu_target: bool,
     /// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
     pub idempotency_key: String,
     /// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
@@ -105,8 +99,6 @@ pub struct ProductUpdateRequest {
     #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
     #[specta(type = Option<Option<String>>)]
     pub maker_code: Option<Option<String>>,
-    pub pos_stock_sync: Option<bool>,
-    pub plu_target: Option<bool>,
     /// 個数の単位どうしの変更だけを許す（SPEC-UNIT-D2・BIZ-01-D8）
     pub stock_unit: Option<ProductStockUnit>,
 }
@@ -131,7 +123,6 @@ pub struct PriceRevisionInput {
 pub struct PriceRevisionResult {
     pub product_code: String,
     pub changed: bool,
-    pub plu_dirty_set: bool,
     pub supplier_assigned: bool,
 }
 
@@ -192,8 +183,6 @@ fn create_fingerprint(req: &ProductCreateRequest) -> String {
         req.initial_stock,
         req.maker_code,
         req.supplier_id,
-        req.pos_stock_sync,
-        req.plu_target,
         req.confirmed_candidate_keys.is_some(),
         req.reregister
             .as_ref()
@@ -397,7 +386,6 @@ fn insert_valid_product(
             (jan.to_string(), None)
         } else {
             // 共有群の新規行は、既存品の予約を再利用した分も含めて最小の仲間に加える（30 §4.3）。
-            instore_code::ensure_issue_open(tx)?;
             let mut group_no = instore_code_repo::min_group_of_jan(tx, jan)?;
             for candidate in candidates
                 .iter()
@@ -413,13 +401,11 @@ fn insert_valid_product(
                 )?;
                 let group = reservation.group_no;
                 group_no = Some(group_no.map_or(group, |current| current.min(group)));
-                // 販売番号が変わるので未反映にする。既存のキー・元JAN・FK・連動の設定は変えない
                 product_repo::update_product(
                     tx,
                     &candidate.product_code,
                     &ProductUpdates {
                         instore_code: Some(reservation.instore_code.clone()),
-                        plu_dirty: Some(true),
                         ..Default::default()
                     },
                 )?;
@@ -435,7 +421,6 @@ fn insert_valid_product(
         }
     } else {
         // 元JAN の無い品は 1 品 1 群。店内コードを不変キーにする
-        instore_code::ensure_issue_open(tx)?;
         let reservation = instore_code::issue(tx, req.department_id, None, None, None, occupied)?;
         (reservation.product_code, Some(reservation.instore_code))
     };
@@ -455,10 +440,6 @@ fn insert_valid_product(
         stock_quantity: req.initial_stock,
         stock_unit: req.stock_unit.as_str().to_string(),
         is_discontinued: false,
-        plu_dirty: true,
-        plu_exported_at: None,
-        plu_target: req.plu_target,
-        pos_stock_sync: req.pos_stock_sync,
     };
 
     match product_repo::insert_product(tx, &new_product) {
@@ -495,7 +476,6 @@ fn insert_valid_product(
             reference_id: None,
             note: Some("初期在庫投入".to_string()),
             business_date: chrono::Local::now().format("%Y-%m-%d").to_string(),
-            settlement_no: None,
         };
         inventory_repo::insert_movement(tx, &movement)?;
     }
@@ -536,50 +516,9 @@ fn insert_valid_product(
     })
 }
 
-/// 商品を更新し、その商品の JAN（更新の前と後）の群がレジへ出す行が変わっていれば、今の代表を未反映にする。
-/// 群から商品が抜けうる書込み（廃番の切替・対象外化・JAN の変更）は全部ここを通す（30 §4.4 手順 5a、33 §16.6）。
-/// 抜けた商品は対象でなくなるので、残る代表を未反映にしないと、確認を終えた後は次の差分がレジの行を書き直せない。
-/// 名称・売価などの変更は、変えた商品が群に残って自分が未反映になるので、ここを通さなくても差分に出る
-fn update_product_tracking_plu_rows(
-    conn: &DbConnection,
-    product_code: &str,
-    old_jan: Option<&str>,
-    updates: &ProductUpdates,
-) -> Result<bool, BizError> {
-    let new_jan = updates
-        .jan_code
-        .as_ref()
-        .map_or(old_jan, |jan| jan.as_deref());
-    let mut jans: Vec<&str> = old_jan.into_iter().chain(new_jan).collect();
-    jans.dedup();
-    let rows = || {
-        jans.iter()
-            .map(|jan| plu_export_service::representative_row(conn, jan))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let rows_before = rows()?;
-    let updated = product_repo::update_product(conn, product_code, updates)?;
-    // 行が同じなら、レジの登録はもう正しいので変えない。行を作れない代表は、商品コードで比べる
-    // （作れない代表に代わったら未反映にして、次の差分の文字コードの検査に名指させる）
-    let output = |rep: plu_export_service::RepresentativeRow| rep.row.ok_or(rep.product_code);
-    for (before, after) in rows_before.into_iter().zip(rows()?) {
-        if let Some(after) = after {
-            let representative = after.product_code.clone();
-            if before.map(output) != Some(output(after)) {
-                let dirty = ProductUpdates {
-                    plu_dirty: Some(true),
-                    ..Default::default()
-                };
-                product_repo::update_product(conn, &representative, &dirty)?;
-            }
-        }
-    }
-    Ok(updated)
-}
-
 /// 商品情報を更新する（FUNC-4.4）
 ///
-/// 売価/原価が変わった場合は price_history に記録し、売価・名称・部門・税率の変更時は plu_dirty=true。
+/// 売価/原価が変わった場合は price_history に記録する。
 pub fn update_product(
     conn: &mut DbConnection,
     product_code: &str,
@@ -596,19 +535,6 @@ pub fn update_product(
     let tx = conn
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
-
-    // 3b. 在庫連動を始める（false → true）保存だけ: 連動しない間の売上（30、ADR D4・D8）。
-    // 同じ元JAN の品は各品の連動を保つ（D-188）
-    if req.pos_stock_sync == Some(true)
-        && !existing.product.pos_stock_sync
-        && !unlinked_sales_counted(&tx, product_code)?
-    {
-        return Err(stocktake_service::recount_required(
-            &tx,
-            product_code,
-            MSG_RECOUNT_REQUIRED,
-        )?);
-    }
 
     // 4. 価格変更チェック + price_history
     let new_selling = req.selling_price.unwrap_or(existing.product.selling_price);
@@ -638,19 +564,8 @@ pub fn update_product(
         )));
     }
 
-    // 5. products UPDATE（plu_dirty は売価の変更・PLU対象化・PLU の file の欄〈名称・部門・税率〉の変更で true。§4.4 手順 4〜4c）
-    let plu_target_enabled = req.plu_target == Some(true) && !existing.product.plu_target;
-    let plu_field_changed = req
-        .name
-        .as_ref()
-        .is_some_and(|name| *name != existing.product.name)
-        || req
-            .department_id
-            .is_some_and(|id| id != existing.product.department_id)
-        || req
-            .tax_rate
-            .is_some_and(|rate| rate != existing.product.tax_rate);
-    let mut updates = ProductUpdates {
+    // 5. products UPDATE
+    let updates = ProductUpdates {
         name: req.name.clone(),
         department_id: req.department_id,
         supplier_id: req.supplier_id,
@@ -658,31 +573,12 @@ pub fn update_product(
         cost_price_centi: req.cost_price_centi,
         tax_rate: req.tax_rate.map(|rate| rate.as_str().to_string()),
         maker_code: req.maker_code.clone(),
-        pos_stock_sync: req.pos_stock_sync,
-        plu_target: req.plu_target,
-        // 同じ単位なら SET に出さない。単位は plu_dirty の理由にならない（BIZ-01-D8）
         stock_unit: req
             .stock_unit
             .filter(|unit| *unit != existing.product.stock_unit),
         ..Default::default()
     };
-    if selling_changed || plu_target_enabled || plu_field_changed {
-        updates.plu_dirty = Some(true);
-    }
-
-    update_product_tracking_plu_rows(
-        &tx,
-        product_code,
-        existing.product.jan_code.as_deref(),
-        &updates,
-    )?;
-    // 連動の切替の TX はその商品を求め直す（値は変わらない。30）
-    if req
-        .pos_stock_sync
-        .is_some_and(|linked| linked != existing.product.pos_stock_sync)
-    {
-        recompute_stock(&tx, product_code)?;
-    }
+    product_repo::update_product(&tx, product_code, &updates)?;
 
     // 6. 操作ログ
     // 変えた field ごとの変更前後をJSON記録（30-biz-product-service.md §4.4 ステップ6・BIZ-01-D7）
@@ -729,16 +625,6 @@ pub fn update_product(
         "maker_code",
         json!(prev.maker_code),
         req.maker_code.as_ref().map(|v| json!(v)),
-    );
-    record(
-        "pos_stock_sync",
-        json!(prev.pos_stock_sync),
-        req.pos_stock_sync.map(|v| json!(v)),
-    );
-    record(
-        "plu_target",
-        json!(prev.plu_target),
-        req.plu_target.map(|v| json!(v)),
     );
     record(
         "stock_unit",
@@ -789,7 +675,6 @@ pub fn revise_product_price(
         return Ok(PriceRevisionResult {
             product_code: input.product_code,
             changed: false,
-            plu_dirty_set: false,
             supplier_assigned: false,
         });
     }
@@ -822,7 +707,6 @@ pub fn revise_product_price(
         selling_price: selling_changed.then_some(input.new_selling_price),
         cost_price_centi: cost_changed.then_some(input.new_cost_price_centi),
         supplier_id: supplier_assigned.then_some(input.assign_supplier_id),
-        plu_dirty: selling_changed.then_some(true),
         ..Default::default()
     };
     product_repo::update_product(&tx, &input.product_code, &updates)?;
@@ -850,7 +734,6 @@ pub fn revise_product_price(
     Ok(PriceRevisionResult {
         product_code: input.product_code,
         changed,
-        plu_dirty_set: selling_changed,
         supplier_assigned,
     })
 }
@@ -868,16 +751,9 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
 
     let updates = ProductUpdates {
         is_discontinued: Some(new_status),
-        plu_dirty: new_status.then_some(true),
-        plu_target: new_status.then_some(false),
         ..Default::default()
     };
-    update_product_tracking_plu_rows(
-        &tx,
-        product_code,
-        existing.product.jan_code.as_deref(),
-        &updates,
-    )?;
+    product_repo::update_product(&tx, product_code, &updates)?;
 
     let action = if new_status { "廃番" } else { "復帰" };
     let log = NewOperationLog {
@@ -980,18 +856,6 @@ fn low_stock_unit_groups() -> (Vec<ProductStockUnit>, Vec<ProductStockUnit>) {
 // バリデーション（内部関数）
 // ---------------------------------------------------------------------------
 
-/// 販売番号（`instore_code ?? jan_code`）が有効か（30 §4.3。商品キーで補わない）
-fn has_valid_sales_number(jan_code: Option<&str>, instore_code: Option<&str>) -> bool {
-    instore_code
-        .or(jan_code)
-        .is_some_and(instore_code::is_valid_sales_number)
-}
-
-/// 新規の商品の PLU 対象の既定（BIZ-01-D2、D-189）: 元JAN があり販売番号が有効なら対象、元JAN の無い品は対象外
-fn should_default_plu_target(jan_code: Option<&str>, instore_code: Option<&str>) -> bool {
-    jan_code.is_some() && has_valid_sales_number(jan_code, instore_code)
-}
-
 /// 売価・原価の範囲（共通規則「入力の上限と安全な整数の範囲」(a)）。外れたら利用者向けの文を返す
 fn price_range_error(label: &str, value: i64, max: i64) -> Option<String> {
     if value < 0 {
@@ -1051,48 +915,6 @@ fn stock_unit_changed_message(existing: ProductStockUnit, csv_value: &str) -> St
         stock_unit_label(existing),
         csv_value
     )
-}
-
-/// 上書きが単位だけを変えるか（BIZ-01-D8 の上書きの `plu_dirty`）。
-/// UPDATE に渡す `Some` の列のうち単位と plu_dirty の他が全て既存と同じなら真（比べる列は UPDATE が書く列と同じ）
-fn overwrite_changes_unit_only(updates: &ProductUpdates, existing: &product_repo::Product) -> bool {
-    fn same<T: PartialEq>(new: &Option<T>, old: &T) -> bool {
-        new.as_ref().is_none_or(|new| new == old)
-    }
-    // field を足したら compile error で比べるかを決めさせるため `..` を置かない
-    let ProductUpdates {
-        jan_code,
-        instore_code,
-        name,
-        department_id,
-        supplier_id,
-        selling_price,
-        cost_price_centi,
-        tax_rate,
-        maker_code,
-        stock_unit,
-        is_discontinued,
-        plu_dirty: _,
-        plu_exported_at,
-        plu_target,
-        pos_stock_sync,
-    } = updates;
-    stock_unit.is_some()
-        && same(jan_code, &existing.jan_code)
-        && instore_code
-            .as_ref()
-            .is_none_or(|new| existing.instore_code.as_ref() == Some(new))
-        && same(name, &existing.name)
-        && same(department_id, &existing.department_id)
-        && same(supplier_id, &existing.supplier_id)
-        && same(selling_price, &existing.selling_price)
-        && same(cost_price_centi, &existing.cost_price_centi)
-        && same(&tax_rate.as_deref(), &existing.tax_rate.as_str())
-        && same(maker_code, &existing.maker_code)
-        && same(is_discontinued, &existing.is_discontinued)
-        && same(plu_exported_at, &existing.plu_exported_at)
-        && same(plu_target, &existing.plu_target)
-        && same(pos_stock_sync, &existing.pos_stock_sync)
 }
 
 /// 小数 2 桁までの数（`^[0-9]+(\.[0-9]{1,2})?$`）を 100 倍の整数にする（浮動小数を通さない）。
@@ -1279,35 +1101,6 @@ fn validate_update_request(
 }
 
 // ---------------------------------------------------------------------------
-// 在庫連動を始める検査（30「計数の置き場と在庫の求め直しの契約」、ADR SPEC-STK-CNT-D4・D8）
-// ---------------------------------------------------------------------------
-
-/// 在庫連動を始める保存の拒否の文（30。一括 import の行の error も同じ文）
-const MSG_RECOUNT_REQUIRED: &str =
-    "連動しない間の売上があります。今の数を入れてから在庫連動にしてください";
-
-/// 一括 import の上書きの行が在庫連動を始めるときの検査（30。preview の行の error と確定の拒否で同じ文）。
-/// 同じ元JAN の品は各品の連動を保つので、元JAN の重なりでは拒まない
-fn import_row_link_error(
-    conn: &DbConnection,
-    row: &ImportRow,
-    existing: &product_repo::Product,
-) -> Result<Option<String>, BizError> {
-    let starts_link = !existing.pos_stock_sync && row.pos_stock_sync == Some(true);
-    if starts_link && !unlinked_sales_counted(conn, &row.product_code)? {
-        return Ok(Some(MSG_RECOUNT_REQUIRED.to_string()));
-    }
-    Ok(None)
-}
-
-/// 一括 import の確定の TX で当たった行の拒否（30。最初に当たった行を名指し、確定全体を戻す）
-fn import_commit_link_error(product_code: &str, message: &str) -> BizError {
-    BizError::ValidationFailed(format!(
-        "商品 {product_code} の行: {message}。読み込みの後に登録か売上が変わったか、上書きを選んだほかの行と重なったため、取込みを止めました（どの行も取り込んでいません）。その行をスキップにするか、ファイルを選び直してもう一度読み込んでください"
-    ))
-}
-
-// ---------------------------------------------------------------------------
 // 一括インポート（BIZ-01 §4.7-4.8）
 // ---------------------------------------------------------------------------
 
@@ -1328,9 +1121,6 @@ pub struct ImportRow {
     pub jan_code: Option<String>,
     pub maker_code: Option<String>,
     pub supplier_id: Option<i64>,
-    pub pos_stock_sync: Option<bool>,
-    #[serde(default)]
-    pub plu_target: Option<bool>,
     /// 任意の `店内コード` 列の値（文字列のまま。列なし・空欄は None。30 §4.8）
     #[serde(default)]
     pub instore_code: Option<String>,
@@ -1354,8 +1144,6 @@ pub struct ImportDuplicateRow {
     pub existing_product_code: String,
     /// 上書き後の表示用。確定に渡す import_row は列の省略や空欄を維持する。
     pub after_sales_number: Option<String>,
-    pub after_plu_target: bool,
-    pub after_pos_stock_sync: bool,
 }
 
 /// インポートプレビュー結果
@@ -1615,10 +1403,6 @@ fn write_import_row(
         if let Some(message) = import_row_commit_error(row, Some(existing.product.stock_unit)) {
             return Err(BizError::ValidationFailed(message));
         }
-        // 在庫連動を始める検査（TX のその時点の状態で、書く前に。30）
-        if let Some(message) = import_row_link_error(tx, row, &existing.product)? {
-            return Err(import_commit_link_error(&row.product_code, &message));
-        }
         // 店内コードの列を省いた行と、既に同じ割当を持つ行は既存の割当を保つ（不変キーは変えない）
         let new_instore_code = row
             .instore_code
@@ -1633,9 +1417,6 @@ fn write_import_row(
                 return Ok(RowWrite::Refused);
             }
         }
-        let toggles_link = row
-            .pos_stock_sync
-            .is_some_and(|linked| linked != existing.product.pos_stock_sync);
         // 単位の変更（前, 後）。再検証を通った行なので個数の単位どうし（BIZ-01-D8）
         let unit_change = row
             .stock_unit
@@ -1644,7 +1425,7 @@ fn write_import_row(
             .filter(|unit| *unit != existing.product.stock_unit)
             .map(|unit| (existing.product.stock_unit, unit));
         // UPDATE: ImportRow → ProductUpdates マッピング（R2-1 + R3-1修正）
-        let mut updates = ProductUpdates {
+        let updates = ProductUpdates {
             jan_code: Some(row.jan_code.clone()),
             instore_code: new_instore_code,
             name: Some(row.name.clone()),
@@ -1654,24 +1435,11 @@ fn write_import_row(
             tax_rate: Some(row.tax_rate.clone()),
             supplier_id: row.supplier_id.map(Some),
             maker_code: row.maker_code.clone().map(Some),
-            pos_stock_sync: row.pos_stock_sync,
             stock_unit: unit_change.map(|(_, new)| new),
-            plu_dirty: Some(true),
             is_discontinued: None,
-            plu_exported_at: None,
-            plu_target: row.plu_target,
         };
-        // 単位だけの上書きは plu_dirty を変えない（BIZ-01-D8）
-        if overwrite_changes_unit_only(&updates, &existing.product) {
-            updates.plu_dirty = None;
-        }
-        let old_jan = existing.product.jan_code.as_deref();
-        if !update_product_tracking_plu_rows(tx, &row.product_code, old_jan, &updates)? {
+        if !product_repo::update_product(tx, &row.product_code, &updates)? {
             return Err(missing());
-        }
-        if toggles_link {
-            // 連動の切替はその商品を求め直す（値は変わらない。30）
-            recompute_stock(tx, &row.product_code)?;
         }
         // 単位を変えた商品ごとに TX の中でログを書く。失敗すれば TX 全体を戻す（BIZ-01-D8）
         if let Some((old, new)) = unit_change {
@@ -1700,7 +1468,6 @@ fn write_import_row(
     // INSERT: デフォルト化は INSERT 時のみ（R2-5対応）
     let stock_unit = row.stock_unit.clone().unwrap_or_else(|| "pcs".to_string());
     let initial_stock = row.initial_stock.unwrap_or(0);
-    let pos_stock_sync = row.pos_stock_sync.unwrap_or(true);
 
     let new_product = NewProduct {
         instore_code: row.instore_code.clone(),
@@ -1716,12 +1483,6 @@ fn write_import_row(
         stock_quantity: initial_stock,
         stock_unit,
         is_discontinued: false,
-        plu_dirty: true,
-        plu_exported_at: None,
-        plu_target: row.plu_target.unwrap_or_else(|| {
-            should_default_plu_target(row.jan_code.as_deref(), row.instore_code.as_deref())
-        }),
-        pos_stock_sync,
     };
     product_repo::insert_product(tx, &new_product)?;
 
@@ -1738,7 +1499,6 @@ fn write_import_row(
                 reference_id: None,
                 note: Some("一括インポートによる初期在庫".to_string()),
                 business_date: chrono::Local::now().format("%Y-%m-%d").to_string(),
-                settlement_no: None,
             },
         )?;
     }
@@ -2086,7 +1846,7 @@ pub(crate) fn check_import_numbers(
 pub(crate) struct RowNumberErrors {
     /// CSV に載らない既存品と同じ元JAN の仲間に入る行の文と、相手の行を名指すか
     color: Option<(String, bool)>,
-    /// 店内コードの文、次に商品コード・JANコードの文。同じ行に CSV の相手・DB の品・PLU の枠の文を並べる。
+    /// 店内コードの文、次に商品コード・JANコードの文。同じ行に CSV の相手・DB の品の文を並べる。
     /// 確定を拒むときは最初の行の先頭の文を使う。
     messages: Vec<ImportNumberError>,
     /// 要採番行なら、その元JAN の仲間の最小の番号
@@ -2130,7 +1890,6 @@ pub(crate) fn describe_number_findings(
         PairTaken(&'a str, &'a str),
         Reissued(&'a str),
         Jan(&'a str),
-        Slot(i64),
         External,
     }
     #[derive(Default)]
@@ -2155,7 +1914,6 @@ pub(crate) fn describe_number_findings(
                     Opponent::Use(NumberUse::Instore(key) | NumberUse::Reserved(key)) => {
                         (Cause::Product(key), Some(COLUMN_INSTORE))
                     }
-                    Opponent::Use(NumberUse::Slot(memory)) => (Cause::Slot(*memory), None),
                     Opponent::Use(NumberUse::External) => (Cause::External, None),
                 };
                 (*row, number.as_str(), *column, cause, other_column)
@@ -2250,7 +2008,7 @@ pub(crate) fn describe_number_findings(
             Cause::Product(_) => {
                 columns.other.contains(&COLUMN_INSTORE) || columns.mine.contains(&COLUMN_INSTORE)
             }
-            Cause::PairTaken(..) | Cause::Reissued(_) | Cause::Slot(_) | Cause::External => true,
+            Cause::PairTaken(..) | Cause::Reissued(_) | Cause::External => true,
             _ => false,
         };
         if persists {
@@ -2345,23 +2103,6 @@ pub(crate) fn describe_number_findings(
                     plain(format!("{overlap}。{recheck}。{contact}"))
                 }
             }
-            Cause::Slot(memory) => {
-                let slot = if columns.mine == [COLUMN_KEY] {
-                    plu_slot_repo::find_slot_by_memory_no(conn, memory)?
-                        .filter(|slot| slot.scanning_code.as_deref() == Some(number))
-                } else {
-                    None
-                };
-                plain(match slot {
-                    Some(slot) => register_slot_message(
-                        number, memory, slot.status == plu_slot_repo::PluSlotStatus::Reserved,
-                    ),
-                    None => format!(
-                        "{column} {number} は {} と重なっています。{recheck}。{contact}",
-                        instore_code::describe_use(conn, &NumberUse::Slot(memory))?
-                    ),
-                })
-            }
             Cause::External if commit => ImportNumberError {
                 message: format!("{column} {number} が、対象外行の外部番号と重なっています。対象外番号の入力を確かめてください。CSVを直した場合だけファイルを選び直してください。{contact}"),
                 has_own_guidance: true,
@@ -2373,19 +2114,6 @@ pub(crate) fn describe_number_findings(
         described.entry(row).or_default().messages.push(error);
     }
     Ok(described)
-}
-
-/// 商品コードが、記録にあるレジの枠の番号と重なる行の文（30 §4.3。枠の番号、PLU を書いても残ること、直し方の順）。
-/// `reserved` の枠はアプリが確保してまだレジへ書いていないこともあるので、レジに登録が残るとは言わない（33 §16.3・§16.4）
-fn register_slot_message(number: &str, memory_no: i64, reserved: bool) -> String {
-    let state = if reserved {
-        "アプリがこの番号を予約しています".to_string()
-    } else {
-        format!("PLU をレジへ書いても、レジの {memory_no} 番のこの登録は残ります")
-    };
-    format!(
-        "商品コード {number} は レジの PLU の {memory_no} 番の登録 と重なっています。{state}。この番号がこの商品の JAN なら、JANコードの欄にも同じ番号を入れてください。違うなら、商品コードを別の番号にしてください。直したら、もう一度読み込んでください。どちらにも当たらないときは、開発の担当へ連絡してください"
-    )
 }
 
 /// 商品マスタCSVファイルをプレビューする（確定と同じ書込みを試して必ず戻す。DB は変わらない）
@@ -2621,46 +2349,7 @@ fn preview_rows(
             _ => None,
         };
 
-        let pos_stock_sync = match row.fields.get("POS在庫連動") {
-            Some(v) if !v.is_empty() => match v.as_str() {
-                "1" | "true" | "はい" => Some(true),
-                "0" | "false" | "いいえ" => Some(false),
-                _ => {
-                    errors.push(format!(
-                        "POS在庫連動の値が不正です: '{}' (1/0/true/false)",
-                        v
-                    ));
-                    None
-                }
-            },
-            _ => None,
-        };
-
-        let mut warnings = Vec::new();
-        let plu_target = match row.fields.get("PLU対象") {
-            Some(value) if !value.is_empty() => match value.as_str() {
-                "1" if has_valid_sales_number(
-                    jan_code.as_deref(),
-                    instore_code.as_deref().or(existing_instore_code),
-                ) =>
-                {
-                    Some(true)
-                }
-                "1" => {
-                    warnings.push(
-                        "レジで使える番号（JANコードか店内コード）が無いため対象外として取り込みます"
-                            .to_string(),
-                    );
-                    Some(false)
-                }
-                "0" => Some(false),
-                _ => {
-                    errors.push(format!("PLU対象の値が不正です: '{}' (1/0/空欄)", value));
-                    None
-                }
-            },
-            _ => None,
-        };
+        let warnings = Vec::new();
 
         // supplier_id 存在確認（R2-6対応）
         if let Some(sid) = supplier_id {
@@ -2679,7 +2368,7 @@ fn preview_rows(
             }
         }
 
-        let mut import_row = if errors.is_empty() {
+        let import_row = if errors.is_empty() {
             Some(ImportRow {
                 instore_code,
                 line_no,
@@ -2694,20 +2383,11 @@ fn preview_rows(
                 jan_code,
                 maker_code,
                 supplier_id,
-                pos_stock_sync,
-                plu_target,
                 warnings,
             })
         } else {
             None
         };
-        // 在庫連動を始める検査（30）: 上書きの候補で当たる行は error 行にする
-        if let (Some(candidate), Some(existing)) = (&import_row, &existing) {
-            if let Some(message) = import_row_link_error(conn, candidate, &existing.product)? {
-                errors.push(message);
-                import_row = None;
-            }
-        }
         checked.push(CheckedRow {
             row,
             errors,
@@ -2804,8 +2484,6 @@ fn preview_rows(
                     .or(import_row.instore_code.as_ref())
                     .or(import_row.jan_code.as_ref())
                     .cloned(),
-                after_plu_target: import_row.plu_target.unwrap_or(existing.plu_target),
-                after_pos_stock_sync: import_row.pos_stock_sync.unwrap_or(existing.pos_stock_sync),
                 import_row,
             });
         } else {

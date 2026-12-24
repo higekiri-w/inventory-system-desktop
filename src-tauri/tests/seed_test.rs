@@ -5,15 +5,9 @@
 //! `#[test]` 属性のみで cargo test に認識される。
 
 use inventory_system_tauri_scaffold_lib::db::init_database;
-use inventory_system_tauri_scaffold_lib::seed_demo::{
-    run_seed, PLU_BUCKET_DEMO_COUNT, SALES_RECORDS,
-};
+use inventory_system_tauri_scaffold_lib::seed_demo::run_seed;
 
-const BASE_PRODUCT_COUNT: i64 = 100;
-
-fn expected_product_count() -> i64 {
-    BASE_PRODUCT_COUNT + i64::from(PLU_BUCKET_DEMO_COUNT)
-}
+const PRODUCT_COUNT: i64 = 100;
 
 /// 一時 DB ファイルを作り、マイグレーション済みの Connection を返す
 fn setup_temp_db() -> (tempfile::TempDir, rusqlite::Connection) {
@@ -25,68 +19,34 @@ fn setup_temp_db() -> (tempfile::TempDir, rusqlite::Connection) {
 }
 
 #[test]
-fn seed_populates_products_with_plu_bucket_demo_rows() {
+fn seed_populates_products() {
     let (_dir, mut conn) = setup_temp_db();
     let summary = run_seed(&mut conn, false).expect("run_seed 失敗");
 
-    assert_eq!(
-        i64::from(summary.products_inserted),
-        expected_product_count()
-    );
+    assert_eq!(i64::from(summary.products_inserted), PRODUCT_COUNT);
     assert_eq!(summary.products_skipped, 0);
 
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
         .expect("SELECT products COUNT 失敗");
-    assert_eq!(count, expected_product_count(), "products 件数");
+    assert_eq!(count, PRODUCT_COUNT, "products 件数");
 }
 
 #[test]
-fn seed_populates_300_sale_records() {
-    let (_dir, mut conn) = setup_temp_db();
-    let summary = run_seed(&mut conn, false).expect("run_seed 失敗");
-
-    assert_eq!(summary.sale_records_inserted, SALES_RECORDS);
-
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sale_records", [], |row| row.get(0))
-        .expect("SELECT sale_records COUNT 失敗");
-    assert_eq!(
-        count, SALES_RECORDS as i64,
-        "sale_records は 300 件であるべき"
-    );
-}
-
-#[test]
-fn seed_populates_400_inventory_movements() {
+fn seed_populates_initial_stock_movements() {
     let (_dir, mut conn) = setup_temp_db();
     let _ = run_seed(&mut conn, false).expect("run_seed 失敗");
 
-    // receiving 100 + sale_auto 300 = 400
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM inventory_movements", [], |row| {
-            row.get(0)
-        })
+    // 商品ごとに、参照の無い入庫（初期在庫）が 1 件
+    let (all, initial): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE movement_type = 'receiving' AND reference_type IS NULL)
+             FROM inventory_movements",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .expect("SELECT inventory_movements COUNT 失敗");
-    assert_eq!(count, 400, "inventory_movements は 400 件であるべき");
-
-    let receiving: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM inventory_movements WHERE movement_type = 'receiving'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("SELECT receiving COUNT 失敗");
-    assert_eq!(receiving, 100, "receiving は 100 件");
-
-    let sale_auto: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM inventory_movements WHERE movement_type = 'sale_auto'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("SELECT sale_auto COUNT 失敗");
-    assert_eq!(sale_auto, 300, "sale_auto は 300 件");
+    assert_eq!((all, initial), (PRODUCT_COUNT, PRODUCT_COUNT));
 }
 
 #[test]
@@ -97,9 +57,6 @@ fn seed_is_idempotent() {
     let products_1: i64 = conn
         .query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
         .expect("1 回目 products count");
-    let sales_1: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sale_records", [], |row| row.get(0))
-        .expect("1 回目 sales count");
     let movements_1: i64 = conn
         .query_row("SELECT COUNT(*) FROM inventory_movements", [], |row| {
             row.get(0)
@@ -119,24 +76,13 @@ fn seed_is_idempotent() {
     );
     assert_eq!(
         i64::from(summary_2.products_skipped),
-        expected_product_count(),
+        PRODUCT_COUNT,
         "2 回目 products は全件 skip"
-    );
-    assert_eq!(
-        summary_2.sale_records_inserted, 0,
-        "2 回目 sales は 0 insert"
-    );
-    assert_eq!(
-        summary_2.sale_records_skipped, SALES_RECORDS,
-        "2 回目 sales は 300 skip"
     );
 
     let products_2: i64 = conn
         .query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
         .expect("2 回目 products count");
-    let sales_2: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sale_records", [], |row| row.get(0))
-        .expect("2 回目 sales count");
     let movements_2: i64 = conn
         .query_row("SELECT COUNT(*) FROM inventory_movements", [], |row| {
             row.get(0)
@@ -147,7 +93,6 @@ fn seed_is_idempotent() {
         .expect("2 回目 suppliers count");
 
     assert_eq!(products_1, products_2, "products 行数が変化してはいけない");
-    assert_eq!(sales_1, sales_2, "sales 行数が変化してはいけない");
     assert_eq!(
         movements_1, movements_2,
         "movements 行数が変化してはいけない"
@@ -171,43 +116,12 @@ fn seed_uses_deterministic_rng() {
     let rows1 = collect_products(&conn1);
     let rows2 = collect_products(&conn2);
 
-    assert_eq!(rows1.len() as i64, expected_product_count());
-    assert_eq!(rows2.len() as i64, expected_product_count());
+    assert_eq!(rows1.len() as i64, PRODUCT_COUNT);
+    assert_eq!(rows2.len() as i64, PRODUCT_COUNT);
     assert_eq!(
         rows1, rows2,
         "決定的 seed: 2 DB 間で product_code / jan_code / selling_price が一致するべき"
     );
-}
-
-#[test]
-fn seed_products_have_valid_ean13_jan_for_plu_export() {
-    // REQ-402 / CV17 1.1.1: UI-08 L3 用のデモ商品はスキャニングPLUに使える13桁JANを持つ。
-    let (_dir, mut conn) = setup_temp_db();
-    let _ = run_seed(&mut conn, false).expect("run_seed 失敗");
-
-    let mut stmt = conn
-        .prepare("SELECT product_code, jan_code FROM products ORDER BY product_code")
-        .expect("prepare jan validation");
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-        })
-        .expect("query_map jan validation");
-
-    let mut checked = 0;
-    for row in rows {
-        let (product_code, jan_code) = row.expect("row jan validation");
-        if product_code == "D028-NO-JAN" || product_code == "D028-BAD-CHECK" {
-            continue;
-        }
-        let jan_code = jan_code.unwrap_or_else(|| panic!("{product_code} jan_code is missing"));
-        assert!(
-            is_valid_ean13(&jan_code),
-            "{product_code} jan_code should be valid EAN-13: {jan_code}"
-        );
-        checked += 1;
-    }
-    assert_eq!(checked, expected_product_count() - 2);
 }
 
 fn collect_products(conn: &rusqlite::Connection) -> Vec<(String, Option<String>, i64)> {
@@ -228,25 +142,6 @@ fn collect_products(conn: &rusqlite::Connection) -> Vec<(String, Option<String>,
         out.push(r.expect("row collect_products"));
     }
     out
-}
-
-fn is_valid_ean13(value: &str) -> bool {
-    if value.len() != 13 || !value.chars().all(|ch| ch.is_ascii_digit()) {
-        return false;
-    }
-    let mut digits = value.chars().map(|ch| ch.to_digit(10).unwrap_or(0));
-    let check_digit = value
-        .chars()
-        .last()
-        .and_then(|ch| ch.to_digit(10))
-        .unwrap_or(99);
-    let sum: u32 = digits
-        .by_ref()
-        .take(12)
-        .enumerate()
-        .map(|(idx, digit)| if idx % 2 == 0 { digit } else { digit * 3 })
-        .sum();
-    (10 - (sum % 10)) % 10 == check_digit
 }
 
 #[test]

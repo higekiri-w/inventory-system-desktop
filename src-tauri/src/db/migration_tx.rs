@@ -10,9 +10,6 @@ use rusqlite::Connection;
 pub(crate) enum FailurePoint {
     Rollback,
     Commit,
-    ForeignKeyRestore,
-    ForeignKeyRestoreNoop,
-    ForeignKeyVerify,
 }
 
 #[cfg(test)]
@@ -115,68 +112,4 @@ pub(crate) fn commit_transaction(conn: &Connection, context: &str) -> Result<(),
             )))
         }
     }
-}
-
-fn execute_foreign_key_restore(
-    conn: &Connection,
-    original_foreign_keys: i64,
-) -> Result<(), rusqlite::Error> {
-    #[cfg(test)]
-    {
-        if should_fail(FailurePoint::ForeignKeyRestore) {
-            return Err(injected_error("foreign_keys restore"));
-        }
-        if should_fail(FailurePoint::ForeignKeyRestoreNoop) {
-            return Ok(());
-        }
-    }
-    conn.execute_batch(&format!("PRAGMA foreign_keys = {original_foreign_keys};"))
-}
-
-pub(crate) fn restore_foreign_keys(
-    conn: &Connection,
-    version: i64,
-    original_foreign_keys: i64,
-) -> Result<(), DbError> {
-    if !conn.is_autocommit() {
-        let message =
-            format!("v{version} transaction 状態不明のためforeign_keysを復元せず、接続破棄必須");
-        tracing::error!("{message}");
-        return Err(DbError::MigrationFailed(message));
-    }
-
-    execute_foreign_key_restore(conn, original_foreign_keys).map_err(|error| {
-        tracing::error!(error = %error, version, "migration foreign_keys restore failed");
-        DbError::MigrationFailed(format!(
-            "v{version} foreign_keys復元失敗: {error}（接続破棄必須）"
-        ))
-    })?;
-
-    let restored = read_foreign_keys_for_verification(conn).map_err(|error| {
-        tracing::error!(error = %error, version, "migration foreign_keys re-read failed");
-        DbError::MigrationFailed(format!(
-            "v{version} foreign_keys再読取失敗: {error}（接続破棄必須）"
-        ))
-    })?;
-    if restored != original_foreign_keys {
-        tracing::error!(
-            expected = original_foreign_keys,
-            actual = restored,
-            version,
-            "migration foreign_keys restore verification failed"
-        );
-        return Err(DbError::MigrationFailed(format!(
-            "v{version} foreign_keys復元検証失敗: expected={original_foreign_keys}, actual={restored}（接続破棄必須）"
-        )));
-    }
-
-    Ok(())
-}
-
-fn read_foreign_keys_for_verification(conn: &Connection) -> Result<i64, rusqlite::Error> {
-    #[cfg(test)]
-    if should_fail(FailurePoint::ForeignKeyVerify) {
-        return Err(injected_error("foreign_keys verify"));
-    }
-    conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
 }

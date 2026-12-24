@@ -86,7 +86,7 @@ fn bundled_binaries_are_main_only_d137() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     assert!(
         !dir.join("src/bin").exists(),
-        "D-137 (1): src-tauri/src/bin/ を置いてはならない。tauri-cli は tauri の crate の src/bin/ の bin を bundle に入れ、MSI で店の PC へ配る（seed_demo_data.exe が作業フォルダーに DB を作り、22 §12 で取り込まれる経路）。開発用の bin は src-tauri/dev-tools/src/bin/ に置く"
+        "D-137 (1): src-tauri/src/bin/ を置いてはならない。tauri-cli は tauri の crate の src/bin/ の bin を bundle に入れ、MSI で店の PC へ配る。開発用の bin は src-tauri/dev-tools/src/bin/ に置く"
     );
     assert!(
         dir.join("src/main.rs").is_file(),

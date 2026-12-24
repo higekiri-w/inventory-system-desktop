@@ -23,7 +23,7 @@ DB_DESIGN.md（索引）→ docs/db-design/{category}-tables.md（詳細）
 | ディレクトリ | 命名パターン | 例 |
 |------------|------------|---|
 | `function-design/` | `{NN}-{layer}-{module}.md` | `20-io-product-repo.md`, `31-biz-inventory-service.md` |
-| `db-design/` | `{category}-tables.md` | `master-tables.md`, `pos-tables.md` |
+| `db-design/` | `{category}-tables.md` | `master-tables.md`, `transaction-tables.md` |
 | `architecture/` | `{layer}-task-specs.md` | `io-task-specs.md`, `cmd-task-specs.md` |
 
 番号は文書の識別に使う。層と担当範囲は親文書の目次とタスク ID で確かめる。
@@ -80,7 +80,7 @@ DB_DESIGN.md（索引）→ docs/db-design/{category}-tables.md（詳細）
 
 ### タスクID・要件ID
 
-- **タスクID**: `BIZ-01`, `IO-02`, `CMD-07` など ARCHITECTURE.md で定義されたID
+- **タスクID**: `BIZ-01`, `IO-01`, `CMD-01` など ARCHITECTURE.md で定義されたID
 - **要件ID**: `REQ-NNN` 形式
 - テスト関数名に REQ 番号を含める: `test_create_product_req101_normal`
 - テスト内にコメントで仕様ID記載: `// REQ-101-01: JANコード入力で商品登録`
@@ -93,7 +93,7 @@ DB_DESIGN.md（索引）→ docs/db-design/{category}-tables.md（詳細）
 - 文書は節の ID（`§12.3`・`BIZ-01-D8` 等）か節の見出しで引く
 - `docs/backlog.md` の申し送りで行番号を使うときは、書いた時点の main の commit を同じ行に添える（例: 「`18db621e` の時点で `src-tauri/src/biz/product_service.rs` の 965 行」）。`docs/Plans.md` は導入の前の関門・ブロッカー・製品の未決判断を持つ所で、行番号の申し送りを置かない
 - 時点を書いた記録（commit・library の版・日付を書いた観測、dated の調査・提案・L3 の記録、decision-log の append-only の本文）の行番号は、その時点の観測としてそのまま残す
-- 対象外: dated の Plan Packet と Test Design Matrix（起票の時点の観測）、data の行番号（CSV・EJ の `line_no` 等の製品の契約）、review の finding と subagent の報告の `path:line`（その時点の版に対する一時の出力。[code_review.md](code_review.md)、[DEV_WORKFLOW.md](DEV_WORKFLOW.md) の Subagent Budget）
+- 対象外: dated の Plan Packet と Test Design Matrix（起票の時点の観測）、data の行番号（CSV の `line_no` 等の製品の契約）、review の finding と subagent の報告の `path:line`（その時点の版に対する一時の出力。[code_review.md](code_review.md)、[DEV_WORKFLOW.md](DEV_WORKFLOW.md) の Subagent Budget）
 
 ---
 
@@ -216,7 +216,7 @@ M2 は [検査スクリプト](../scripts/doc-consistency-check.sh) の `check_t
 
 | カテゴリ | ID | チェック内容 |
 |---------|-----|-----------|
-| 用語・型 | 1-8 | CSV/TSV統一、エラー型整合、レイヤー境界、TX境界 等 |
+| 用語・型 | 1-8 | エラー型整合、手順の連番、SQL の形、レイヤー境界 等 |
 | 適合性 | C1 | DBスキーマ参照（table.column が DB_DESIGN.md に実在） |
 | 適合性 | C2 | 対象の呼出し先の関数名が function-design の定義にあるか |
 | 追跡性 | H1-H3 | REQトレーサビリティ、INV参照漏れ、エラーバリアント網羅 |
@@ -320,8 +320,8 @@ M2 は [検査スクリプト](../scripts/doc-consistency-check.sh) の `check_t
 これは書き直しではなく、#328 の手順書の「期待」の一部だ。
 
 - そのすぐ下に、三角の印の無いふつうの文字で次の 1 行が出る。（場所と見た目）
-- 「レジの登録状況（PLU の書出しに使う）を、2026-12-03 20:00 の精算（精算 130）で読みました。」（画面の文の全文）
-- その下の「新しい日報はありません」や「商品別の売上（Z004）: …」の行は合否に入れない。（見なくてよいもの）
+- 「バックアップを作りました。」（画面の文の全文）
+- その下の「前回のバックアップ: …」の行は合否に入れない。（見なくてよいもの）
 
 ### 7.6 数で測ることについて
 

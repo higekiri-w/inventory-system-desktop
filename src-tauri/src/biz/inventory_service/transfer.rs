@@ -307,7 +307,7 @@ mod tests {
             conn,
             &format!(
                 "SELECT product_code, movement_type, quantity, stock_after, reference_type,
-                        reference_id, business_date, phase, settlement_no
+                        reference_id, business_date
                  FROM inventory_movements
                  WHERE reference_type = 'transfer_record' AND reference_id = {record_id}
                  ORDER BY id"
@@ -338,8 +338,6 @@ mod tests {
             text("transfer_record"),
             Value::Integer(record_id),
             text(DATE),
-            Value::Integer(0),
-            Value::Null,
         ]
     }
 

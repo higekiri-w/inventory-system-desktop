@@ -1,20 +1,20 @@
 //! BIZ-02: 在庫変動ロジック
 //!
 //! ARCHITECTURE.md タスク仕様 BIZ-02 + 31-biz-inventory-service.md §12 に基づく実装。
-//! apply_stock_change（共通在庫変動）+ 5業務関数（入庫/返品/手動販売/廃棄/振替）+ 記録の取消。
+//! apply_stock_change（共通在庫変動）+ 3業務関数（入庫/廃棄/振替）+ 記録の取消。
 
-//! CMD-02〜05 が全シンボルを使用。
+//! CMD-02・05・13 が全シンボルを使用。
 
 mod cancel;
 mod common;
 mod disposal;
 pub(crate) mod drafts;
 mod list;
-mod manual_sale;
 mod receiving;
-mod returns;
 mod transfer;
 
+#[cfg(test)]
+mod cross_feature_tests;
 #[cfg(test)]
 mod invariants;
 #[cfg(test)]
@@ -28,20 +28,12 @@ pub(crate) use common::StockChangeOutcome;
 // 商品の登録の再送（30 §4.2）が同じ指紋の計算と鍵の長さの上限を使う
 pub(crate) use common::{compute_fingerprint, IDEMPOTENCY_KEY_MAX_LEN};
 
-// apply_stock_change は pub(crate) を維持（BIZ-03 CSV取込みから呼び出し可）
 pub(crate) use common::{check_stock_range, validate_business_date};
-pub(crate) use list::resolve_movement_source;
 
 // 入庫
 #[allow(unused_imports)] // generated wire 型として公開する
 pub use receiving::CostDiff;
 pub use receiving::{create_receiving, ReceivingCreateRequest, ReceivingCreateResult};
-
-// 返品
-pub use returns::{create_return, save_receipt_image, ReturnCreateRequest, ReturnCreateResult};
-
-// 手動販売
-pub use manual_sale::{create_manual_sale, ManualSaleCreateRequest, ManualSaleCreateResult};
 
 // 廃棄
 pub use disposal::{create_disposal, DisposalCreateRequest, DisposalCreateResult};
@@ -59,9 +51,9 @@ pub use cancel::{cancel_inventory_record, RecordCancelResult};
 
 // 一覧取得
 pub use list::{
-    get_disposal_record, get_manual_sale_record, get_receiving_record, get_return_record,
-    list_disposals, list_inventory_records, list_movements, list_receivings, list_returns,
-    list_stock_history, StockHistoryItem, StockHistoryQuery, StockHistoryRow,
+    get_disposal_record, get_receiving_record, list_disposals, list_inventory_records,
+    list_movements, list_receivings, list_stock_history, StockHistoryItem, StockHistoryQuery,
+    StockHistoryRow,
 };
 #[allow(unused_imports)]
 // generated wire 型として公開する（finite_enum_contract_tests が読む）

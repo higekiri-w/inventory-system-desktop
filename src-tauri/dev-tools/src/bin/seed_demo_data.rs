@@ -1,7 +1,7 @@
 //! デモデータ投入専用バイナリ（開発ツール）
 //!
-//! Phase 2 UI-00 以降の UI 開発で手動 SQL 投入なしにダッシュボード数値が確認できるよう、
-//! 商品 100 件 / 取引先 5 件 / 売上 30 日分 (300 件) / 在庫変動 400 件 を投入する。
+//! 画面の開発で、手で SQL を流さずに数を確かめられるよう、
+//! 商品 100 件 / 取引先 5 件 / 初期在庫 100 件を投入する。
 //!
 //! 実装本体は `inventory_system_tauri_scaffold_lib::seed_demo` にあり、本バイナリは
 //! CLI 引数パース + init_database 呼出し + 進捗ログ出力のみ担当する。
@@ -173,20 +173,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         "[seed] inventory_movements (receiving): {} inserted / {} skipped",
         summary.receiving_movements_inserted, summary.receiving_movements_skipped
     );
-    println!(
-        "[seed] sale_records: {} inserted / {} skipped",
-        summary.sale_records_inserted, summary.sale_records_skipped
-    );
-    println!(
-        "[seed] inventory_movements (sale_auto): {} inserted / {} skipped",
-        summary.sale_movements_inserted, summary.sale_movements_skipped
-    );
-    if summary.negative_stock_warnings > 0 {
-        println!(
-            "[seed] WARN: {} 件の sale で stock_after が負になりました (seed の乱数特性、補正なし)",
-            summary.negative_stock_warnings
-        );
-    }
     println!("[seed] 完了");
     Ok(())
 }
