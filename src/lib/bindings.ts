@@ -1643,7 +1643,7 @@ export type UpdateSettingRequest = {
 export type Wholesaler = {
 	id: number,
 	name: string,
-	// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+	// 年内の境（`MM-DD`。この月日までに届けば年内、後なら年内か翌年かを聞く。D-204）。None は境なし
 	year_end_cutoff: string | null,
 };
 

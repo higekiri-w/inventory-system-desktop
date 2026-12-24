@@ -218,7 +218,7 @@ pub struct Supplier {
 pub struct Wholesaler {
     pub id: i64,
     pub name: String,
-    /// 年内の境（`MM-DD`。この月日までの伝票の日付が年内）。None は境なし
+    /// 年内の境（`MM-DD`。この月日までに届けば年内、後なら年内か翌年かを聞く。D-204）。None は境なし
     pub year_end_cutoff: Option<String>,
 }
 
