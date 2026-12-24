@@ -206,11 +206,6 @@ pub fn create_receiving(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(DbError::from)?;
-    if crate::db::receiving_draft_repo::has_request(&tx, &normalized_key)? {
-        return Err(BizError::IdempotencyConflict(
-            "下書きの確定に使用した鍵です".into(),
-        ));
-    }
     let mut result = write_receipt(&tx, &req, normalized_key, fingerprint)?;
     tx.commit().map_err(DbError::from)?;
     if result.created {
