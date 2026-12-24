@@ -2478,7 +2478,7 @@ mod tests {
                 StocktakeRecordDetailItem {
                     product_code: "R1-A".into(),
                     product_name: "商品R1-A".into(),
-                    department_name: detail.items[0].department_name.clone(),
+                    department_name: "その他小物".into(),
                     stock_unit: ProductStockUnit::Pcs,
                     count_value: Some(8),
                     count_business_date: Some(D.into()),
@@ -2492,7 +2492,7 @@ mod tests {
                 StocktakeRecordDetailItem {
                     product_code: "R1-L".into(),
                     product_name: "商品R1-L".into(),
-                    department_name: detail.items[1].department_name.clone(),
+                    department_name: "その他小物".into(),
                     stock_unit: ProductStockUnit::M,
                     count_value: Some(150),
                     count_business_date: Some(D.into()),
@@ -2506,7 +2506,7 @@ mod tests {
                 StocktakeRecordDetailItem {
                     product_code: "R1-Z".into(),
                     product_name: "商品R1-Z".into(),
-                    department_name: detail.items[2].department_name.clone(),
+                    department_name: "その他小物".into(),
                     stock_unit: ProductStockUnit::Pcs,
                     count_value: Some(0),
                     count_business_date: Some(D1.into()),
@@ -3928,7 +3928,7 @@ mod tests {
             [third],
         )
         .unwrap();
-        complete_as_shown(&mut conn, third, "2027-12-31", "2028-01-06").unwrap();
+        complete_as_shown(&mut conn, third, "2027-12-31", "2030-03-01").unwrap();
         assert_eq!(last(&conn), third);
 
         // D-167: PC の日付を 12/30 に戻すと、前と同じ 12/31 でも、一覧の読取りと終える関数の両方が断る
@@ -4100,6 +4100,9 @@ mod tests {
         let shown = pick(&conn, fourth, &[], &[]);
         assert_eq!(cost_changes(&shown), [("B", 300, 390), ("F", 400, 480)]);
         assert_eq!(shown.changes.len(), 2);
+        // 「基準日には無かった」と選び直すと、前の答えに勝ち、D の 7 × 300 円が抜ける
+        let without_d = pick(&conn, fourth, &[("D", false)], &[]);
+        assert_eq!(without_d.total_cost, Some(1_500));
         assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 3_600);
 
         // --- 長さの商品は 1 m あたりの原価
@@ -4311,6 +4314,28 @@ mod tests {
         let result = complete_stocktake(&mut conn, &stale);
         assert_stale(&conn, third, result);
         assert_eq!(finish_with(&mut conn, third, &[], &[]), 1_000);
+
+        // --- 見せた後に、同じ日に同じ数をもう一度打つ（違うのは計数の ID だけ）
+        let (_dir, mut conn, first) = completed(&[("A", 8)]);
+        let second = reopen(&mut conn, first);
+        save(&mut conn, "A", 6, J5).unwrap();
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(shown.total_cost, Some(600));
+        let seen = shown.changes[0].current.count_id.unwrap();
+        save(&mut conn, "A", 6, J5).unwrap();
+        let result = finish(&mut conn, &[], shown);
+        assert_stale(&conn, second, result);
+        let shown = pick(&conn, second, &[], &[]);
+        assert_eq!(shown.changes[0].current.count_id, Some(seen + 1));
+        assert_eq!(finish(&mut conn, &[], shown).unwrap().total_cost, 600);
+        let used: i64 = conn
+            .query_row(
+                "SELECT count_id FROM stocktake_items WHERE stocktake_id = ?1",
+                [second],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(used, seen + 1);
 
         // --- 12/31 を基準日にして見た一覧を、12/30 を基準日にして送る
         let (_dir, mut conn, st_id) = counted();

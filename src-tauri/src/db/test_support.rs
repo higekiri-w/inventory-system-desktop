@@ -138,7 +138,7 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
          INSERT INTO stocktakes VALUES
              (1, '2026-12-06T09:00:00', 0, NULL, '2026-12-06T11:00:00', 'completed', 1501, '2026-12-06'),
              (2, '2026-12-07T09:00:00', 1, 1, NULL, 'in_progress', NULL, NULL);
-         INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, 0, 5, 30012, 1, 0);
+         INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, -1, 5, 30012, 1, 2);
          UPDATE instore_code_sequence SET next_group_no = 2;
          INSERT INTO instore_code_groups VALUES (1, 3);
          INSERT INTO instore_code_reservations VALUES
@@ -154,4 +154,6 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
     }
     let replacing = "SELECT id FROM stocktakes WHERE replaces_id IS NOT NULL";
     assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
+    let counted = "SELECT c.id FROM stocktake_items i JOIN stock_counts c ON c.id = i.count_id";
+    assert_eq!(dump(conn, counted).len(), 1, "評価に使った計数を指す行");
 }
