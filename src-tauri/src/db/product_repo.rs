@@ -174,8 +174,6 @@ pub struct NewProduct {
 /// - `None` → 更新しない
 /// - `Some(None)` → NULLにする
 /// - `Some(Some(v))` → 値を更新
-///
-/// jan_code は商品修正時に変更不可（FUNCTION_DESIGN参照）。
 #[derive(Debug, Default)]
 pub struct ProductUpdates {
     pub jan_code: Option<Option<String>>,
@@ -871,8 +869,7 @@ const SELECT_WITH_RELATIONS: &str =
      LEFT JOIN departments d ON p.department_id = d.id
      LEFT JOIN suppliers s ON p.supplier_id = s.id";
 
-/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べ（30 §4.8.1）、復元が復元の前の値を作る
-/// （71 §71.7 手順 2a）
+/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
 pub(crate) fn list_with_relations(
     conn: &DbConnection,
 ) -> Result<Vec<ProductWithRelations>, DbError> {
@@ -883,6 +880,48 @@ pub(crate) fn list_with_relations(
         .query_map([], row_to_product_with_relations)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// 復元の前の商品の 1 行。傷んだ DB から読むので、読めない欄は None（71 §71.7 手順 2a）
+pub(crate) struct SalvagedProduct {
+    pub product_code: Option<String>,
+    pub instore_code: Option<String>,
+    /// 行の全部の欄を読めたときだけ
+    pub product: Option<ProductWithRelations>,
+}
+
+/// 復元の前の商品を、傷んだ行と途中で止まる読取りを許して、読めた分だけ返す（品名の順。71 §71.7 手順 2a）。
+/// 2 つ目は、読取りが途中で止まったときの error
+pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>) {
+    let mut found = Vec::new();
+    // SQL で並べると、全部を読み終えるまで 1 行も返らない
+    let stopped = (|| -> Result<(), DbError> {
+        let mut stmt = conn.prepare(SELECT_WITH_RELATIONS)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            found.push(SalvagedProduct {
+                product_code: row.get("product_code").ok(),
+                instore_code: row.get("instore_code").ok().flatten(),
+                product: row_to_product_with_relations(row).ok(),
+            });
+        }
+        Ok(())
+    })()
+    .err();
+    found.sort_by_cached_key(|row| {
+        let name = row.product.as_ref().map(|found| found.product.name.clone());
+        (name, row.product_code.clone())
+    });
+    (found, stopped)
+}
+
+/// キーの商品が在るか。行の中身は読まない（傷んだ行でも答える）
+pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM products WHERE product_code = ?1)",
+        [product_code],
+        |row| row.get(0),
+    )?)
 }
 
 /// 商品を1件INSERTする
@@ -921,7 +960,7 @@ pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), D
 
 /// jan_code で商品を検索する（複数ヒットの可能性あり）
 ///
-/// 品名の順、同じ名は不変キーの順で返す。
+/// 品名の順、同じ名はキーの順で返す。
 ///
 /// 20-io-product-repo.md §2.3
 pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>, DbError> {

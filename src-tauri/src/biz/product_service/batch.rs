@@ -575,6 +575,24 @@ pub(crate) mod tests {
         assert_eq!(allocation_state(&db), before);
 
         req.confirmations[0].existing.insert(0, "OLD".into());
+        // 見せた行が足りない確かめと、表に無い JAN の確かめが余った要求も断る
+        let mut one_row = req.clone();
+        one_row.confirmations[0].rows.truncate(1);
+        assert!(matches!(
+            create_product_batch(&mut db, one_row),
+            Err(BizError::JanCandidates { .. })
+        ));
+        let mut extra = req.clone();
+        extra.confirmations.push(BatchConfirmation {
+            jan_code: "96385074".into(),
+            existing: vec![],
+            rows: vec![],
+        });
+        assert!(matches!(
+            create_product_batch(&mut db, extra),
+            Err(BizError::ValidationFailed(message)) if message.contains("確認した商品と登録内容が異なります")
+        ));
+        assert_eq!(allocation_state(&db), before);
         let result = create_product_batch(&mut db, req.clone()).unwrap();
         assert_eq!(result.rows.len(), 2);
         assert!(result.rows.iter().all(|row| row.instore_code.is_none()));

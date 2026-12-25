@@ -420,7 +420,7 @@ fn test_create_product_req101_duplicate_jan() {
     req2.jan_code = Some("2000000000039".to_string());
     req2.department_id = 3;
     let result = create_product(&mut conn, req2);
-    // 同じ元JAN の既存品を、不変キーと品名の候補で返す（確認の前は何も書かない。30 §4.2 手順 3、40 §5.3）
+    // 同じ元JAN の既存品を、キーと品名の候補で返す（確認の前は何も書かない。30 §4.2 手順 3、40 §5.3）
     match result {
         Err(BizError::JanCandidates { candidates, .. }) => assert_eq!(
             candidates,
@@ -2276,7 +2276,7 @@ pub(crate) fn allocation_state(conn: &DbConnection) -> (i64, i64, i64) {
     )
 }
 
-/// 同じ元JAN の品を別品として足す要求（`shown` は確認の画面が表示した不変キー）
+/// 同じ元JAN の品を別品として足す要求（`shown` は確認の画面が表示したキー）
 fn color_request(jan_code: &str, shown: Option<Vec<String>>) -> ProductCreateRequest {
     ProductCreateRequest {
         jan_code: Some(jan_code.to_string()),
@@ -2349,7 +2349,7 @@ fn test_replay_req101_same_key_and_content_returns_saved_result_without_second_w
 #[test]
 #[serial]
 fn test_replay_req101_shown_candidates_are_checked_under_write_lock_before_add() {
-    // REQ-101 / 30 §4.2 手順 3、40 §5.3（Test Plan replay）: 同じ元JAN の既存品は不変キーと品名で返り、
+    // REQ-101 / 30 §4.2 手順 3、40 §5.3（Test Plan replay）: 同じ元JAN の既存品はキーと品名で返り、
     // 表示したキーの集合が保存の直前の候補と違えば、何も書かずに新しい集合で確認し直す
     let (_dir, mut conn) = setup_test_db();
     let j = jan(33);
@@ -2424,8 +2424,18 @@ fn test_product_key_req101_corrected_jan_returns_each_history_to_its_product() {
     let (_dir, mut conn) = setup_test_db();
     let (red_jan, blue_jan) = (jan(1), jan(2));
     let red = create(&mut conn, "赤", Some(&blue_jan), None).unwrap();
+    let movements = |conn: &DbConnection| {
+        crate::db::test_support::dump(
+            conn,
+            "SELECT id, product_code FROM inventory_movements ORDER BY id",
+        )
+    };
+    let red_movements = movements(&conn);
     set_jan(&mut conn, &red.product_code, Some(&red_jan), None).unwrap();
     let blue = create(&mut conn, "青", Some(&blue_jan), None).unwrap();
+    // 訂正の前の記録は、同じ ID のまま赤を指す
+    assert_eq!(red_movements.len(), 1);
+    assert_eq!(movements(&conn)[..1], red_movements[..]);
 
     for (saved, name, number) in [(&red, "赤", &red_jan), (&blue, "青", &blue_jan)] {
         assert_eq!(saved.instore_code, None);
@@ -2482,14 +2492,20 @@ fn test_product_key_req101_same_jan_needs_the_shown_products_and_gets_no_instore
     .unwrap();
     shown_red(set_jan(&mut conn, &green, Some(&shared), None).unwrap_err());
     set_jan(&mut conn, &green, Some(&shared), Some(vec![red.clone()])).unwrap();
+    // 店内コードを持つ商品に入れるときも同じ
+    let label = create(&mut conn, "ボタン", None, None).unwrap();
+    assert!(matches!(
+        set_jan(&mut conn, &label.product_code, Some(&shared), None),
+        Err(BizError::JanCandidates { .. })
+    ));
     assert_eq!(
         count_rows(
             &conn,
-            "SELECT COUNT(*) FROM products WHERE instore_code IS NOT NULL"
+            "SELECT COUNT(*) FROM products WHERE instore_code IS NOT NULL AND name <> 'ボタン'"
         ),
         0
     );
-    assert_eq!(allocation_state(&conn).0, 1);
+    assert_eq!(allocation_state(&conn).0, 2);
 }
 
 #[test]
@@ -2505,6 +2521,7 @@ fn test_product_key_req101_jan_and_instore_code_never_share_a_number() {
     for error in [
         create(&mut conn, "針", Some(&number), None).unwrap_err(),
         set_jan(&mut conn, &other.product_code, Some(&number), None).unwrap_err(),
+        set_jan(&mut conn, &label.product_code, Some(&number), None).unwrap_err(),
         batch::create_product_batch(&mut conn, batch::tests::example(Some(&number))).unwrap_err(),
     ] {
         let BizError::ValidationFailedAt { message, .. } = error else {

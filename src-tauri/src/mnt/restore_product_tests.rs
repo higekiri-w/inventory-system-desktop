@@ -255,12 +255,98 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
 }
 
 #[test]
-fn test_restore_missing_req901_unreadable_current_products_or_list_warns_and_continues() {
-    // REQ-901 / 71 §71.7 ステップ 2a: 復元の前の商品・前回の一覧を読めなくても復元は続け、記録（warn）を残す
+fn test_restore_missing_req901_unreadable_rows_do_not_lose_readable_ones() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 商品の行が傷んでいても、キーと店内コードを読めた商品は、一覧と次の番号に残す
+    let (dir, mut conn) = setup_test_db();
+    // 控えの前から傷んでいる行。戻した DB にも在るので、一覧には載らない
+    register(&mut conn, "控えの前の傷んだ商品", None);
+    conn.execute("UPDATE products SET name = X'41'", [])
+        .unwrap();
+    let backup = backup_of(&conn, &dir, "b");
+    let red = register(&mut conn, "赤", None);
+    let blue = register(&mut conn, "青", None);
+    // 控えの番号から進める幅より先まで出している。一番大きい番号は、キーの傷んだ商品が持つ
+    conn.execute_batch("UPDATE instore_code_sequence SET next_no = 5000;")
+        .unwrap();
+    let far = register(&mut conn, "糸", None);
+    register(&mut conn, "キーの傷んだ商品", None);
+    conn.execute_batch(
+        "UPDATE products SET name = X'41' WHERE name = '赤';
+         UPDATE products SET product_code = X'41' WHERE name = 'キーの傷んだ商品';
+         DROP TABLE instore_code_sequence;",
+    )
+    .unwrap();
+
+    let ((mut conn, result), logs) =
+        crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
+    let expected = serde_json::json!([
+        { "product_code": red.product_code, "instore_code": red.instore_code, "previous": null },
+        { "product_code": far.product_code, "instore_code": far.instore_code,
+          "previous": default_previous("糸") },
+        { "product_code": blue.product_code, "instore_code": blue.instore_code,
+          "previous": default_previous("青") },
+    ]);
+    assert_eq!(
+        serde_json::to_value(&result.missing_products).unwrap(),
+        expected
+    );
+    assert_eq!(missing_json(&conn), expected);
+    assert!(
+        logs.contains("WARN") && logs.contains("unreadable=3"),
+        "{logs}"
+    );
+    assert_eq!(
+        register(&mut conn, "次の商品", None).instore_code,
+        Some(instore(2, 6_002))
+    );
+    // 復元の前の値が無い行も、同じキーと同じ番号で入れ直せる
+    assert_eq!(put_back(&mut conn, &red.product_code, None).unwrap(), red);
+}
+
+#[test]
+fn test_restore_missing_req901_broken_page_keeps_rows_read_before_it() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 商品の表の読取りが途中で止まっても、そこまでに読めた商品は残す
+    let (dir, mut conn) = setup_test_db();
+    let backup = backup_of(&conn, &dir, "b");
+    let first = register(&mut conn, "先頭の商品", None);
+    let filler = "あ".repeat(500);
+    for number in 0..20 {
+        register(&mut conn, &format!("{number}{filler}"), None);
+    }
+    register(&mut conn, "TAIL-OF-TABLE", None);
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    drop(conn);
+    let path = dir.path().join("test.db");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let broken = bytes
+        .chunks_mut(4096)
+        .filter(|page| page.windows(13).any(|part| part == b"TAIL-OF-TABLE"))
+        .map(|page| page.fill(0xFF))
+        .count();
+    assert!(broken > 0);
+    std::fs::write(&path, bytes).unwrap();
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let ((_conn, result), logs) =
+        crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
+    let keys: Vec<&str> = result
+        .missing_products
+        .iter()
+        .map(|row| row.product_code.as_str())
+        .collect();
+    assert!(keys.contains(&first.product_code.as_str()), "{keys:?}");
+    assert!(keys.len() < 22, "壊した page の商品まで読めています");
+    assert!(logs.contains("途中で止まった"), "{logs}");
+}
+
+#[test]
+fn test_restore_missing_req901_unreadable_products_or_list_warns_and_continues() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 商品の表か前回の一覧を読めなくても復元は続け、記録（warn）を残す
     let broken = [
         (
-            "UPDATE products SET name = X'41' WHERE name = '控えの後の商品'",
-            "復元の前の商品を読めない",
+            "PRAGMA foreign_keys = OFF; DROP TABLE products;",
+            "途中で止まった",
         ),
         (
             "DELETE FROM products WHERE name = '控えの後の商品';
@@ -278,6 +364,31 @@ fn test_restore_missing_req901_unreadable_current_products_or_list_warns_and_con
         assert_eq!(missing_json(&conn), serde_json::json!([]), "{warning}");
         assert!(logs.contains("WARN") && logs.contains(warning), "{logs}");
     }
+}
+
+#[test]
+fn test_restore_missing_req901_same_request_for_another_product_is_refused() {
+    // REQ-901 / 30 §4.2 手順 2: 同じ再送の鍵で、入れ直す商品だけを替えたら断る。同じ要求なら同じ結果を返す
+    let (dir, mut conn) = setup_test_db();
+    let backup = backup_of(&conn, &dir, "b");
+    let [red, blue] = ["赤", "青"].map(|name| register(&mut conn, name, None));
+    let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+    let request = |key: &str| ProductCreateRequest {
+        idempotency_key: "put-back".to_string(),
+        reregister: Some(key.to_string()),
+        ..default_create_request()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            create_product(&mut conn, request(&red.product_code)).unwrap(),
+            red
+        );
+    }
+    assert!(matches!(
+        create_product(&mut conn, request(&blue.product_code)),
+        Err(BizError::IdempotencyConflict(_))
+    ));
+    assert!(crate::biz::product_service::get_product(&conn, &blue.product_code).is_err());
 }
 
 #[test]

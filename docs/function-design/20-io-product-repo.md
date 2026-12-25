@@ -110,7 +110,7 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 
 #### list_with_relations
 
-**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが店の商品と並べるため（[30](30-biz-product-service.md) §4.8.1）と、復元が戻す前の値を残すため（[71](71-mnt-backup.md) §71.7 手順 2a）に使う
+**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが店の商品と並べるために使う（[30](30-biz-product-service.md) §4.8.1）。読めない行が 1 つでもあれば、全体を error にする
 
 **シグネチャ**:
 ```
@@ -118,6 +118,19 @@ fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>,
 ```
 
 品名の昇順で返し、同じ品名は `product_code` の昇順にする。列と対応付けは `find_by_product_code` と同じ。
+
+#### salvage_products
+
+**関数要求**: 復元の前の DB は傷んでいることがあるので、読めた分だけを返す。使うのは復元だけ（[71](71-mnt-backup.md) §71.7 手順 2a）
+
+**シグネチャ**:
+```
+fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>)
+```
+
+1 行ずつ、キー・店内コード・商品の全体を別々に読み、読めない物は `None` にする。読取りが途中で止まれば、そこまでの行と error を返す。SQL では並べず、読んだ後に、品名、キーの順に並べる。SQL で並べると、途中で止まったときに 1 行も返らない。
+
+在るかだけを見る `product_exists` は、行の中身を読まない。戻した DB の行が傷んでいても、復元を止めないため。
 
 #### insert_product
 

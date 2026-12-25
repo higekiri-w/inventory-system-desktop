@@ -427,7 +427,7 @@ export type CmdError = {
 	error_id: string | null,
 	// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
 	stocktake_recovery: StocktakeRecovery | null,
-	// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+	// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
 	jan_candidates?: JanCandidate[] | null,
 };
 
@@ -700,7 +700,7 @@ export type InventoryRecordSummary = {
 	detail_route: string,
 };
 
-// 同じ元JAN の既存品（確認の画面が不変キーと品名で示す。40 §5.3）
+// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。40 §5.3）
 export type JanCandidate = {
 	product_code: string,
 	name: string,
@@ -962,7 +962,7 @@ export type ProductCreateRequest = {
 	supplier_id: number | null,
 	// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
 	idempotency_key: string,
-	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
+	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品のキー（未確認は None。30 §4.2 手順 3）
 	confirmed_candidate_keys: string[] | null,
 	// 復元で消えた商品を入れ直すとき、その商品のキー。前の店内コードは保存した一覧から引く（TD-1229）
 	reregister: string | null,
@@ -1200,11 +1200,11 @@ export type RestoreBackupResult = {
 
 // 復元で消えた商品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 export type RestoreMissingProduct = {
-	// 商品の不変キー
+	// 商品のキー
 	product_code: string,
-	// 復元の前の店内コード（JAN の商品は null）
+	// 復元の前の店内コード（持っていなければ null。JAN と店内コードの両方を持つ商品もある）
 	instore_code: string | null,
-	// 復元の前の値の 1 組（MNT-01-D14）。範囲の値の並びが壊れていた商品には無い
+	// 復元の前の値の 1 組（MNT-01-D14）。読めない欄か、範囲の値の並びの誤りがあった商品には無い
 	previous: RestorePreviousProduct | null,
 };
 

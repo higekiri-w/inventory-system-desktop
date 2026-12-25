@@ -382,11 +382,11 @@ fn rollback_after_failure(
 /// 復元で消えた商品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct RestoreMissingProduct {
-    /// 商品の不変キー
+    /// 商品のキー
     pub product_code: String,
-    /// 復元の前の店内コード（JAN の商品は null）
+    /// 復元の前の店内コード（持っていなければ null。JAN と店内コードの両方を持つ商品もある）
     pub instore_code: Option<String>,
-    /// 復元の前の値の 1 組（MNT-01-D14）。範囲の値の並びが壊れていた商品には無い
+    /// 復元の前の値の 1 組（MNT-01-D14）。読めない欄か、範囲の値の並びの誤りがあった商品には無い
     pub previous: Option<RestorePreviousProduct>,
 }
 
@@ -490,9 +490,11 @@ pub struct RestoreBackupResult {
 struct InstoreRecord {
     /// 次の通し番号。読めなければ None
     next_serial: Option<i64>,
-    /// 復元の前の全部の商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
+    /// 復元の前の、キーを読めた商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
     /// 商品が先: 復元の前の値は、商品のもの、それが使えなければ前回の一覧の行のもの
     known: Vec<RestoreMissingProduct>,
+    /// キーを読めない商品の店内コード。一覧には載せられないが、番号は使い直さない
+    keyless_codes: Vec<String>,
 }
 
 /// `restore_missing_products` の行。読めなければ警告を残して、無いものとして続ける
@@ -512,28 +514,38 @@ fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
             tracing::warn!(%error, "復元の前の DB の次の店内コードを読めないので、控えの番号から先へ進めます（復元は続けます）");
         })
         .ok();
-    let mut known: Vec<RestoreMissingProduct> = db::product_repo::list_with_relations(conn)
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "復元の前の商品を読めないので、復元で消えた商品の一覧を作れません（復元は続けます）");
-            Vec::new()
-        })
-        .into_iter()
-        .map(|found| {
-            let product_code = found.product.product_code.clone();
-            let instore_code = found.product.instore_code.clone();
-            let previous = RestorePreviousProduct::from_product(found);
-            if previous.is_none() {
-                tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この商品の復元の前の値を商品から採りません（復元は続けます）");
-            }
-            RestoreMissingProduct {
-                product_code,
-                instore_code,
-                previous,
-            }
-        })
-        .collect();
+    let (products, stopped) = db::product_repo::salvage_products(conn);
+    if let Some(error) = stopped {
+        tracing::warn!(%error, read = products.len(), "復元の前の商品の読取りが途中で止まったので、そこまでに読めた商品だけを使います（復元は続けます）");
+    }
+    let unreadable = products.iter().filter(|row| row.product.is_none()).count();
+    if unreadable > 0 {
+        tracing::warn!(unreadable, "復元の前の商品に読めない行があるので、その行は読めた欄だけを使います（復元は続けます）");
+    }
+    let mut known = Vec::new();
+    let mut keyless_codes = Vec::new();
+    for row in products {
+        let Some(product_code) = row.product_code else {
+            keyless_codes.extend(row.instore_code);
+            continue;
+        };
+        let readable = row.product.is_some();
+        let previous = row.product.and_then(RestorePreviousProduct::from_product);
+        if readable && previous.is_none() {
+            tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この商品の復元の前の値を商品から採りません（復元は続けます）");
+        }
+        known.push(RestoreMissingProduct {
+            product_code,
+            instore_code: row.instore_code,
+            previous,
+        });
+    }
     known.extend(read_missing_list(conn));
-    InstoreRecord { next_serial, known }
+    InstoreRecord {
+        next_serial,
+        known,
+        keyless_codes,
+    }
 }
 
 /// 71 §71.7 ステップ 6a: 次の通し番号を先へ進め、復元で消えた商品の一覧を残す。
@@ -547,11 +559,15 @@ fn carry_instore_record(
     instore_code_repo::skip_after_restore(
         tx,
         current.next_serial,
-        known.iter().filter_map(|row| row.instore_code.as_deref()),
+        known
+            .iter()
+            .filter_map(|row| row.instore_code.as_ref())
+            .chain(&current.keyless_codes)
+            .map(String::as_str),
     )?;
     let mut missing: Vec<RestoreMissingProduct> = Vec::new();
     for candidate in known {
-        if db::product_repo::find_by_product_code(tx, &candidate.product_code)?.is_some() {
+        if db::product_repo::product_exists(tx, &candidate.product_code)? {
             continue;
         }
         match missing
@@ -2572,7 +2588,19 @@ mod tests {
         assert_eq!(next(&conn), 1_002);
         conn.execute("UPDATE instore_code_sequence SET next_no = 99999500", [])
             .unwrap();
-        assert_eq!(next(&restore(conn, &backup, &path)), 100_000_000);
+        let conn = restore(conn, &backup, &path);
+        assert_eq!(next(&conn), 100_000_000);
+        // 使い切った DB と、傷んで桁あふれしそうな番号の DB
+        for broken in [100_000_000, i64::MAX] {
+            let (_dir, path, current) = csv_store();
+            current
+                .execute_batch(&format!(
+                    "PRAGMA ignore_check_constraints = ON;
+                     UPDATE instore_code_sequence SET next_no = {broken};"
+                ))
+                .unwrap();
+            assert_eq!(next(&restore(current, &backup, &path)), 100_000_000);
+        }
     }
 
     #[test]

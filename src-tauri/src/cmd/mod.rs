@@ -67,7 +67,7 @@ pub struct CmdError {
     /// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
     // 大きいので Box（serde と specta は中身の型として書くので wire は変わらない）
     pub stocktake_recovery: Option<Box<crate::biz::stocktake_service::StocktakeRecovery>>,
-    /// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+    /// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
     // Box の slice: `Vec` のままだと `Result<_, CmdError>` の Err が 128 bytes に届く（clippy の result_large_err。wire は同じ配列）
     #[serde(default)]
     pub jan_candidates: Option<Box<[crate::biz::product_service::JanCandidate]>>,
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn test_cmd_error_req905_from_jan_candidates() {
         // REQ-905 / REQ-101 / BIZ-01-D11（40 §5.3）: 同じ元JAN の候補の確認は kind duplicate・field jan_code、
-        // 候補は不変キーと品名の配列（先頭の 0 を保つ文字列）、message は BIZ の文のまま
+        // 候補はキーと品名の配列（先頭の 0 を保つ文字列）、message は BIZ の文のまま
         let message = "この元JAN（4901234567887）の商品が既に登録されています";
         let candidates = vec![crate::biz::product_service::JanCandidate {
             product_code: "0401234567887".to_string(),

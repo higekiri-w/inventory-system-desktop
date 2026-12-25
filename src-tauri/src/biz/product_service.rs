@@ -53,13 +53,13 @@ pub struct ProductCreateRequest {
     pub supplier_id: Option<i64>,
     /// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
     pub idempotency_key: String,
-    /// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
+    /// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品のキー（未確認は None。30 §4.2 手順 3）
     pub confirmed_candidate_keys: Option<Vec<String>>,
     /// 復元で消えた商品を入れ直すとき、その商品のキー。前の店内コードは保存した一覧から引く（TD-1229）
     pub reregister: Option<String>,
 }
 
-/// 同じ元JAN の既存品（確認の画面が不変キーと品名で示す。40 §5.3）
+/// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。40 §5.3）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct JanCandidate {
     pub product_code: String,

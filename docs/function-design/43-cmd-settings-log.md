@@ -301,7 +301,7 @@ fn restore_backup(
 `RestoreBackupResult` は次の 2 つを返す。
 
 - `backup_created_at: String`: 選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名。
-- `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（JAN の商品は `null`）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
+- `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（持っていなければ `null`。JAN と店内コードの両方を持つ商品もある）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
 
 同じ一覧を、設定 `restore_missing_products` に同じ形の JSON で残す。復元のほかでは書かない。設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。画面は一覧のキーを `create_product` の `reregister` に渡して、消えた商品を入れ直す（[30](30-biz-product-service.md) §4.2 手順 3）。一覧から 1 行を外す command は、キーだけを受ける形で、復元の画面をつなぐ PR が作る。
 
@@ -324,7 +324,7 @@ fn restore_backup(
 
 持たない値: 作成・更新の日時。
 
-**一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestorePreviousStockRange`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。`stock_range` が値の行は `low <= stock_quantity <= high` を満たす（`low <= high` は products の CHECK〈[master-tables](../db-design/master-tables.md)〉、代表の値が範囲の内にあることは 31 の `DerivedStock` が保つ並び〈写しの値は、範囲を作る選び方の 1 つ。ADR SPEC-STK-CNT-D2〉。両端が等しい範囲は正しい）。書く所（71 §71.7 手順 2a）は、この並びに合わない 1 組を書かず、その商品のキーと店内コードは残す。読む所（71 §71.7 の手順 2a・6a と画面）は、欄が 1 つでも欠けた行と、この並びに合わない行を「行の形が違う」として扱い、`null` と読み替えず、並びを入れ替えて読まない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけたら、復元は記録を残してその一覧を引き継がずに続け（71 §71.7）、画面は読取りの失敗を出す。
+**一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestorePreviousStockRange`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。`stock_range` が値の行は `low <= stock_quantity <= high` を満たす（`low <= high` は products の CHECK〈[master-tables](../db-design/master-tables.md)〉、代表の値が範囲の内にあることは 31 の `DerivedStock` が保つ並び〈写しの値は、範囲を作る選び方の 1 つ。ADR SPEC-STK-CNT-D2〉。両端が等しい範囲は正しい）。書く所（71 §71.7 手順 2a）は、この並びに合わない 1 組と、読めない欄のある 1 組を書かず、その商品のキーと店内コードは残す。読む所（71 §71.7 の手順 2a・6a と画面）は、欄が 1 つでも欠けた行と、この並びに合わない行を「行の形が違う」として扱い、`null` と読み替えず、並びを入れ替えて読まない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけたら、復元は記録を残してその一覧を引き継がずに続け（71 §71.7）、画面は読取りの失敗を出す。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得

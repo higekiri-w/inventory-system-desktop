@@ -727,7 +727,7 @@ AC9 はこの回答行で、回答台帳の ID と受け入れる範囲を原文
 | 守ること・替わる理由 | 処置 | 担当 | 関係するファイル |
 |---|---|---|---|
 | 会計を保存する入口。会計・明細・支払い・返金を識別して保存し、額と増減はそこから求める。通信の形式は IO で受け、BIZ へはアプリの型で渡す。試す段階で日計と在庫へ反映しない。 | 新しく作る | L4 | `src-tauri/src/biz/mod.rs`<br>`src-tauri/src/cmd/mod.rs`<br>`src-tauri/src/lib.rs`<br>`src/lib/bindings.ts` |
-| 控えと復元。商品対応・会計原本の引継ぎ・失った訂正の確認を足す。別の PC なら接続し直す。作業途中での失敗、復元前の DB が読めない場合、再起動も試す。`restore_missing_products`・`restore_jan_cleared_products` が表す不足分を新しい復元処理で区別し、日付だけで取り直す範囲を決めない。 | 作り替える | L8 | `src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/mnt/offsite.rs`<br>`src-tauri/src/mnt/restore.rs`<br>`src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
+| 控えと復元。商品対応・会計原本の引継ぎ・失った訂正の確認を足す。別の PC なら接続し直す。作業途中での失敗、復元前の DB が読めない場合、再起動も試す。`restore_missing_products` が表す消えた商品と、控えの後に直した JAN などの訂正は、分けて確かめる。日付だけで取り直す範囲を決めない。 | 作り替える | L8 | `src-tauri/src/mnt/backup.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/mnt/offsite.rs`<br>`src-tauri/src/mnt/restore.rs`<br>`src-tauri/src/biz/system_service.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
 | 診断とログの整理。設定とログ、失敗の文、控えに鍵が入らないことを確かめる。会計の保存期間をログの掃除に連動させない。 | 残す | L1 | `src-tauri/src/mnt/diagnostic_log.rs`<br>`src-tauri/src/mnt/log_manager.rs`<br>`src-tauri/src/mnt/mod.rs`<br>`src-tauri/src/test_tracing.rs`<br>`src-tauri/src/db/system_repo.rs`<br>`src-tauri/src/cmd/settings_cmd.rs` |
 
 #### 在庫、棚卸し、日と月の売上

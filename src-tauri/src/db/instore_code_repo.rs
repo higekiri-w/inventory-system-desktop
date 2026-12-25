@@ -80,7 +80,7 @@ pub(crate) fn skip_after_restore<'a>(
         .map(|serial| serial + 1)
         .chain(current)
         .fold(next_serial(conn)?, i64::max);
-    set_next_serial(conn, (known + RESTORE_SKIP).min(MAX_SERIAL + 1))
+    set_next_serial(conn, known.saturating_add(RESTORE_SKIP).min(MAX_SERIAL + 1))
 }
 
 /// 復元で消えた商品の一覧から、キーで前の店内コードを引く。一覧に無ければ None、番号の無い商品は Some(None)
