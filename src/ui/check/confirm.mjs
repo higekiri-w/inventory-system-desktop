@@ -161,8 +161,10 @@ const second = () => {
 };
 /** 値札がまだの商品に絞る。tags は、まとめて替える窓も出す */
 const yet = () => {
+  click($("nopen"));
   $("ntag").value = "yet";
   $("ntag").dispatchEvent(new w.Event("change", { bubbles: true }));
+  click($("nopen"));
 };
 const tags = () => {
   yet();
@@ -1062,6 +1064,24 @@ const SCENES = {
     ])
       priced(name, price);
     for (const name of ["コットン糸 赤", "コットン糸 白"]) priced(name, 510, "500円のまま");
+    // 値札がまだの商品に絞っていても、1 商品の操作を開いている間は、値札をまとめて替えるボタンに替わらない
+    for (const [act, v, bad] of [
+      ["売価を変える", 550, ""],
+      ["売価を変える", 550, 510],
+      ["廃棄・破損", 1, 2],
+      ["在庫数を直す", 4, 1],
+    ]) {
+      fail();
+      goods("コットン糸 赤");
+      yet();
+      job(act, v);
+      click($("ggo"));
+      put($("gpane").querySelector("[data-job]"), bad);
+      nothing();
+      eq($("ggo").hidden, true);
+      press("gpane", "やめる");
+      eq([$("ggo").hidden, text("ggo")], [false, "全部の値札を替えた"]);
+    }
     fail();
     sell("コットン糸 白", 520);
     again("gwill", /コットン糸 白を520円にしました/);

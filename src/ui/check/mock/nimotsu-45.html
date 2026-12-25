@@ -920,7 +920,8 @@ function gpane() {
       + `<div class="tiles">${tile("price", "売価を変える", ICO.price)}${tile("count", "在庫数を直す", ICO.count)}${tile("loss", "廃棄・破損", ICO.loss)}</div><div class="menu">${have(i) > 0 && partsOf(i).length ? more1("cut", `ばらして${partsOf(i).length > 1 ? "別の商品" : partsOf(i)[0].name}にする`) : ""}${more1("edit", "登録の内容を直す")}${i.gone || i.sale ? "" : more1("lowedit", "知らせる数を変える")}${more1("noteedit", i.note ? "備考を直す" : "備考を書く")}</div><div class="menu">${sw("sale", "処分価格", i.sale)}${sw("gone", "廃番", i.gone)}</div>`);
 }
 // 下の帯が「全部の値札を替えた」を出している
-const tagging = () => !split && !ready() && $("ntag").value === "yet" && !nshow && !adding && shown().length > 0;
+// 1 商品の操作を開いている間は、打った値で決められなくても、まとめて替えるボタンを出さない
+const tagging = () => !split && !job && $("ntag").value === "yet" && !nshow && !adding && shown().length > 0;
 function gfoot() {
   if (split) { const ok = splitOk(); $("ggo").hidden = !ok; $("ggo").textContent = "この数でばらす"; $("gwill").innerHTML = ok ? `<b>−${split.n}${pick.unit}</b>${split.to.filter(t => t.n > 0).map(t => `${t.i.name} ＋${t.n}${t.i.unit}`).join("、")}` : ""; return; }
   const r = ready();

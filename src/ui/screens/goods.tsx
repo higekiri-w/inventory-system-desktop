@@ -304,9 +304,9 @@ function gpane() {
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
   paneView.redraw();
 }
-/** 下の帯が「全部の値札を替えた」を出している */
+/** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
 const tagging = () =>
-  !S.split && !ready() && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
+  !S.split && !S.job && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
 let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
 export function gfoot(): void {
   const { split, pick } = S;
