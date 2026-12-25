@@ -138,6 +138,7 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 棚卸し | `stocktake_reopen` | 終えた棚卸しを戻す |
 | 棚卸し | `stocktake_cancel` | 棚卸しをやめる |
 | 棚卸し | `stocktake_complete` | 棚卸し確定 |
+| 棚卸し | `stock_count_cancel` | 数の取り消し |
 | 整合性検証 | `integrity_check` | 整合性チェック実行 |
 | 整合性検証 | `integrity_fix` | 整合性補正 |
 | システム管理 | `backup_create` | バックアップ作成 |

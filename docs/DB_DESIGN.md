@@ -36,7 +36,7 @@
 | 15 | price_history | 在庫追跡 | REQ-102 | 価格変更履歴 |
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ（始めた時の印と、差し替える棚卸し） |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 終えた棚卸しの明細（商品ごとの評価。終えるときに書く） |
-| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
+| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ計数。消さず、取り消した日時のほかは書き換えない。D-118・D-203） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
 
@@ -122,6 +122,7 @@ jan_code以外に、以下のインデックスを初期設定する:
 - disposal_create
 - transfer_create（D-143）
 - stocktake_start, stocktake_complete, stocktake_reopen, stocktake_cancel
+- stock_count_cancel
 - backup_create, backup_restore
 - setting_update
 - log_cleanup

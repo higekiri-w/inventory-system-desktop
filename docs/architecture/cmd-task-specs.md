@@ -64,7 +64,9 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | start_stocktake | なし | BIZ-06 開始 | Stocktake |
 | reopen_stocktake | stocktake_id | BIZ-06 いちばん新しく終えた棚卸しを戻す（D-203） | Stocktake |
 | cancel_stocktake | stocktake_id | BIZ-06 やめる（D-203） | なし |
+| read_stocktake_board | stocktake_id | BIZ-06 進行中の一覧（全商品の数・差・前回・印） | StocktakeBoardItem[]（42） |
 | save_stock_count | SaveStockCountRequest（product_code, count_value, business_date） | BIZ-06 計数の保存（今日の数だけ） | StockCountSaveResult（42） |
+| cancel_stock_count | count_id | BIZ-06 保存した数の取り消し | なし |
 | zero_uncounted_items | stocktake_id, product_codes | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
 | set_receiving_item_year | receiving_item_id, answer | BIZ-06 仕入れの明細の年内か翌年かの答えを替える（D-204） | なし |

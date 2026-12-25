@@ -277,7 +277,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - CMD-05b: list_inventory_records / get_disposal_record
 /// - CMD-13: create_transfer / get_transfer_record
 /// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
+/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / read_stocktake_board / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / cancel_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
 /// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
 ///
 /// Phase 2 以降で段階的に拡張する。
@@ -354,10 +354,12 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::start_stocktake,
         cmd::stocktake_cmd::reopen_stocktake,
         cmd::stocktake_cmd::cancel_stocktake,
+        cmd::stocktake_cmd::read_stocktake_board,
         cmd::stocktake_cmd::get_last_completed_stocktake,
         cmd::stocktake_cmd::get_stocktake_record,
         cmd::stocktake_cmd::set_receiving_item_year,
         cmd::stocktake_cmd::save_stock_count,
+        cmd::stocktake_cmd::cancel_stock_count,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
         cmd::stocktake_cmd::preview_completion,
@@ -1168,9 +1170,9 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
-        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27・28 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
         // 変えずに止まり、開けない理由を出す
-        for version in [-1_i64, 1, 27] {
+        for version in [-1_i64, 1, 27, 28] {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app_data");
             std::fs::create_dir_all(&app_data).unwrap();
@@ -1810,10 +1812,12 @@ pub fn run() {
             cmd::stocktake_cmd::start_stocktake,
             cmd::stocktake_cmd::reopen_stocktake,
             cmd::stocktake_cmd::cancel_stocktake,
+            cmd::stocktake_cmd::read_stocktake_board,
             cmd::stocktake_cmd::get_last_completed_stocktake,
             cmd::stocktake_cmd::get_stocktake_record,
             cmd::stocktake_cmd::set_receiving_item_year,
             cmd::stocktake_cmd::save_stock_count,
+            cmd::stocktake_cmd::cancel_stock_count,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,
             cmd::stocktake_cmd::preview_completion,

@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 28;
+pub(crate) const BASE_VERSION: i64 = 29;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -156,7 +156,8 @@ CREATE TABLE stock_counts (
     count_value INTEGER NOT NULL CHECK(count_value >= 0),
     business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     seen_movement_id INTEGER NOT NULL CHECK(seen_movement_id >= 0),
-    counted_at TEXT NOT NULL
+    counted_at TEXT NOT NULL,
+    canceled_at TEXT
 );
 
 CREATE TABLE stocktakes (

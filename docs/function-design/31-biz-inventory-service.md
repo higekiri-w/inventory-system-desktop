@@ -4,7 +4,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D3）の BIZ の中心。会計の売上は、Square の売上から在庫を求める段（[D-194](../adr/2026-12-18-square-register.md) の L6）で足す。
 
-- 求め直しの関数（module `biz::stock_ledger`。シグネチャは下の「求め直しの関数のシグネチャ」）: `derive_stock`（読取りだけ。整合性の検査〈[36](36-biz-integrity-check.md)〉が使う）と、`recompute_stock`（`derive_stock` と同じ規則で求め、写し〈`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`〉を同じ TX で書く）。`DerivedStock` は `stock`（写しの値）、`range: Option<(i64, i64)>`（最小と最大。あれば要再確認）。その商品のいちばん新しい計数 1 つを土台にし、ADR D3 の判定表で、それに入っていない `is_voided=0` の movement の和・決まらない記録・範囲を求める。計算は `derive_ledger`（計数・movement・基準日を引数に取り、DB を読まない）が持ち、棚卸しの評価と完了の後の差（[35](35-biz-stocktake-service.md)）も同じ関数に、使う計数と基準日を渡す。写しを書くのは `recompute_stock` だけ（[21](21-io-inventory-repo.md) の `update_stock_quantity` を呼ぶのはこの関数 1 つ）。
+- 求め直しの関数（module `biz::stock_ledger`。シグネチャは下の「求め直しの関数のシグネチャ」）: `derive_stock`（読取りだけ。整合性の検査〈[36](36-biz-integrity-check.md)〉が使う）と、`recompute_stock`（`derive_stock` と同じ規則で求め、写し〈`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`〉を同じ TX で書く）。`DerivedStock` は `stock`（写しの値）、`range: Option<(i64, i64)>`（最小と最大。あれば要再確認）。その商品の、取り消していないいちばん新しい計数 1 つを土台にし、ADR D3 の判定表で、それに入っていない `is_voided=0` の movement の和・決まらない記録・範囲を求める。計算は `derive_ledger`（計数・movement・基準日を引数に取り、DB を読まない）が持ち、棚卸しの評価と完了の後の差（[35](35-biz-stocktake-service.md)）も同じ関数に、使う計数と基準日を渡す。写しを書くのは `recompute_stock` だけ（[21](21-io-inventory-repo.md) の `update_stock_quantity` を呼ぶのはこの関数 1 つ）。
 - 求め直す商品は ADR の横断の表の「求め直す商品」の列（D2 の原理: 求め直しの入力が変わる TX は、その入力に依る全ての商品を求め直す）。
 - `apply_stock_change` は、movement を業務日付きで INSERT してから、その商品を `recompute_stock` で求め直す。呼ぶのは入出庫の 3 業務（入庫・廃棄・振替）で、header の日付を渡す（日付の意味は品が動いた日〈入庫は品が届いた日で、納品書の日付ではない〉で、ADR D3 の入出庫の窓はこの日付に依る）。`stock_after` は、同じ TX で求め直した写しの値を、その TX で書いた新しい movement に書く。順は、movement を仮の `stock_after`（NOT NULL のため）で INSERT し、`recompute_stock` の後に同じ TX でその TX の新しい movement の `stock_after` だけを UPDATE する（後入力で前に入った記録があっても既存の movement は書き換えない）。在庫の上限の検査（`999999999`）は `recompute_stock` が写しを書く直前の 1 か所に置く（求めた値と範囲の両端に当てる）。
 - 振替（下の §12.6b の `create_transfer`、D-143）も同じ形で `apply_stock_change` を呼ぶ（header の日付 `transfer_date`。日付の意味は品を詰め替え・切り分けた日）。
@@ -124,7 +124,7 @@ struct CountedProduct { product_code: String, count_id: i64, count_value: i64, b
 | 聞くこと | 聞く条件 | 答えの書き方 |
 |---|---|---|
 | 年内に払うか翌年に払うか（仕入れに 1 回） | 問屋に年内の境があり、届いた日の月日が境より後（境の日は聞かない） | 全部の明細に `next_year` と `asked_cutoff`。聞かなければ両方 NULL |
-| もう数えてあるか（商品ごと） | 商品のいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
+| もう数えてあるか（商品ごと） | 商品の、取り消していないいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
 
 - `counted` は商品コードの順。同じ商品の明細が 2 つあっても、聞くのは 1 回。読取りだけで、画面の読取り（[44](44-cmd-inventory.md) §23.4）と、下の手順 5 の確かめが同じこの関数を呼ぶ。
 - `in_count_id` を在庫の求め直しでどう使うかは ADR SPEC-STK-CNT-D3 の「仕入れの答え」、答えの残る限界は同じ ADR の Consequences。

@@ -6,9 +6,10 @@
 
 - `NewMovement` は業務日（`business_date: String`〈YYYY-MM-DD〉）と、もう数えてあるかの答え（`in_count_id: Option<i64>`。[31](31-biz-inventory-service.md) §12.3）を持ち、`insert_movement` が保存する。`MovementRecord` はどちらも持たない（業務記録の詳細の `movements` と同じ形のまま）。業務日は在庫変動の履歴の行が持つ（下の「在庫変動の履歴の読取り」）。
 - `stock_after` の書込み: `update_movement_stock_after`（その TX で INSERT した movement の `stock_after` を、求め直しの後の写しの値に書く。[31](31-biz-inventory-service.md) の `apply_stock_change`。シグネチャは下の code block）。
-- 求め直しの読取り（BIZ の `derive_stock`・`recompute_stock` が呼ぶ）: 商品のいちばん新しい計数（`find_latest_stock_count`）と、商品の `is_voided=0` の movement（`list_ledger_movements_for_product`。id の順）の 2 つ（シグネチャは下の code block。窓の判定は BIZ が ADR D3 の表で行う）。
+- 求め直しの読取り（BIZ の `derive_stock`・`recompute_stock` が呼ぶ）: 商品の、取り消していないいちばん新しい計数（`find_latest_stock_count`）と、商品の `is_voided=0` の movement（`list_ledger_movements_for_product`。id の順）の 2 つ（シグネチャは下の code block。窓の判定は BIZ が ADR D3 の表で行う）。
 - 写しの書込み: `update_stock_quantity` は数量と `stock_recheck`・`stock_range_low`・`stock_range_high` を書く。呼ぶのは `recompute_stock` だけ。
-- 計数の保存: `insert_stock_count`（`stock_counts` へ 1 行 INSERT。UPDATE・DELETE の関数は持たない。保存の時刻 `counted_at` はここで書く）。
+- 計数の保存: `insert_stock_count`（`stock_counts` へ 1 行 INSERT。保存の時刻 `counted_at` はここで書く）。
+- 計数の取り消し: `mark_stock_count_canceled` が `canceled_at` を書く。取り消した日時のほかを書き換える関数と、消す関数は持たない。取り消した計数は、求め直しにも履歴にも入れない（[35](35-biz-stocktake-service.md) の「計数の取り消し」）。
 - 在庫の動きの履歴の読取り: `list_history_movements` と `list_history_counts`。商品別の履歴と全商品の履歴が共有する。条件と返す列は、下の「在庫の動きの履歴の 2 つの読取り」。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数で、`list_ledger_movements_for_product` と共有する。
 - 入出庫の一覧の棚卸し差異の集計は [65](65-inventory-record-traceability.md) の新契約（計数は movement を作らない）。
 
@@ -17,7 +18,7 @@
 ```rust
 // その TX で INSERT した movement 1 行の stock_after を書く。更新が 1 行でなければ DbError::QueryFailed
 pub(crate) fn update_movement_stock_after(conn: &DbConnection, movement_id: i64, stock_after: i64) -> Result<(), DbError>
-// 商品のいちばん新しい計数（id・count_value・business_date・seen_movement_id）。up_to があれば、その id まで。
+// 商品の、取り消していないいちばん新しい計数（id・count_value・business_date・seen_movement_id）。up_to があれば、その id まで。
 // 棚卸しの差異が、棚卸しを始める前の計数を引くのに up_to を使う（35）
 pub(crate) fn find_latest_stock_count(conn: &DbConnection, product_code: &str, up_to: Option<i64>) -> Result<Option<StockCountRow>, DbError>
 // is_voided = 0 の movement（id・quantity・business_date・初期在庫の印・in_count_id）を id の順で。
@@ -32,8 +33,10 @@ pub(crate) struct NewStockCount {
     product_code: String, count_value: i64, business_date: String,
     seen_movement_id: i64, // MAX(inventory_movements.id)（無ければ 0）
 }
-// stock_counts へ 1 行 INSERT し id を返す（UPDATE・DELETE の関数は持たない）。呼ぶのは BIZ-06 の save_stock_count・zero_uncounted_items だけ
+// stock_counts へ 1 行 INSERT し id を返す。呼ぶのは BIZ-06 の save_stock_count・zero_uncounted_items だけ
 pub(crate) fn insert_stock_count(conn: &DbConnection, count: &NewStockCount) -> Result<i64, DbError>
+// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は DbError::NotFound。呼ぶのは BIZ-06 の cancel_stock_count だけ
+pub(crate) fn mark_stock_count_canceled(conn: &DbConnection, id: i64) -> Result<Option<NewStockCount>, DbError>
 // MAX(inventory_movements.id)（無ければ 0）。計数が見た記録の印
 pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>
 // MAX(stock_counts.id)（無ければ 0）。棚卸しを始めた時の印
@@ -45,7 +48,7 @@ pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError>
 ```rust
 // movement の行（MovementRecord〈source は None〉・business_date・initial_stock・product_name・stock_unit）。並べない
 pub(crate) fn list_history_movements(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryMovementRow>, DbError>
-// 計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
+// 取り消していない計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
 pub(crate) fn list_history_counts(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryCountRow>, DbError>
 ```
 

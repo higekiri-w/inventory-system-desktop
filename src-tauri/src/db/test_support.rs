@@ -136,7 +136,8 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              (2, '4901234567894', 'disposal', -1, 5, 'disposal_record', 1, NULL, 1, '2026-12-04T10:00:00', '2026-12-04', NULL),
              (3, '4901234567894', 'transfer', -1, 5, 'transfer_record', 1, NULL, 0, '2026-12-05T10:00:00', '2026-12-05', NULL);
          INSERT INTO stock_counts VALUES
-             (1, '4901234567894', 5, '2026-12-06', 3, '2026-12-06T10:00:00');
+             (1, '4901234567894', 5, '2026-12-06', 3, '2026-12-06T10:00:00', NULL),
+             (2, '4901234567894', 9, '2026-12-07', 3, '2026-12-07T10:00:00', '2026-12-07T10:01:00');
          INSERT INTO stocktakes VALUES
              (1, '2026-12-06T09:00:00', 0, NULL, '2026-12-06T11:00:00', 'completed', 1501, '2026-12-06'),
              (2, '2026-12-07T09:00:00', 1, 1, NULL, 'in_progress', NULL, NULL);
@@ -158,4 +159,6 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
     assert_eq!(dump(conn, replacing).len(), 1, "差し替えた棚卸しを指す行");
     let counted = "SELECT c.id FROM stocktake_items i JOIN stock_counts c ON c.id = i.count_id";
     assert_eq!(dump(conn, counted).len(), 1, "評価に使った計数を指す行");
+    let canceled = "SELECT id FROM stock_counts WHERE canceled_at IS NOT NULL";
+    assert_eq!(dump(conn, canceled).len(), 1, "取り消した計数の行");
 }

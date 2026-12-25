@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn test_stock_ledger_req205_latest_saved_count_wins() {
-        // REQ-205 / SPEC-STK-CNT-D3（土台は最後に保存した計数 1 つ。前の計数の値と日付は使わない）
+        // REQ-205 / SPEC-STK-CNT-D3（土台は取り消していない最後の計数 1 つ。前の計数の値と日付は使わない）
         let (_dir, conn) = setup_test_db();
         seed_product(&conn, "L5");
         insert_count(&conn, "L5", 44, D, 0);
