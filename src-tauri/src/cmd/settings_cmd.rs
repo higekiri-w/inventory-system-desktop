@@ -415,7 +415,10 @@ fn run_auto_backup<R: tauri::Runtime>(
             }
         })
     }))
-    .unwrap_or_else(|panic| Err(CmdError::internal(AUTO_BACKUP_FAILED, panic_text(&*panic))))
+    .unwrap_or_else(|panic| {
+        let detail = format!("自動の控えの途中で panic: {}", panic_text(&*panic));
+        Err(CmdError::internal(AUTO_BACKUP_FAILED, detail))
+    })
 }
 
 /// panic の文（`&str` か `String`）を取り出す
@@ -1501,7 +1504,7 @@ mod tests {
     #[test]
     fn test_auto_backup_timer_req901_d16_same_thread_runs_again_after_panic_in_record() {
         let (_db, conn) = setup_test_db();
-        let (_data, app, _app_data, backup_dir) = tick_app(conn);
+        let (_data, app, _app_data, backup_dir) = timer_app(conn);
         let handle = app.handle().clone();
         let (sender, records) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -1747,11 +1750,15 @@ mod tests {
                 logs.contains(&format!("reason-{point}")),
                 "{section}: 理由が log に無い"
             );
-            assert_eq!(
-                logs.contains("PC の外の控えの途中で panic"),
-                point.starts_with("medium:") || nth == 2,
-                "{section}: 控えと写しのどちらかが log で分からない"
-            );
+            let on_medium = point.starts_with("medium:") || nth == 2;
+            for (step, expected) in [("自動の控え", !on_medium), ("PC の外の控え", on_medium)]
+            {
+                assert_eq!(
+                    logs.contains(&format!("{step}の途中で panic")),
+                    expected,
+                    "{section}: 控えと写しのどちらかが log で分からない"
+                );
+            }
             assert_eq!(
                 failure(&app).map(|failure| failure.message),
                 is_local.then(|| "自動の控えをとれませんでした".to_string()),
@@ -1812,6 +1819,9 @@ mod tests {
         assert!(source.contains(
             "start_auto_backup_timer(app.handle().clone(),std::time::Duration::from_secs(60),"
         ));
+        // guard は Windows でだけ効くので、source で見る（この文字列自身に当たらないよう分けて書く）
+        let timer: String = include_str!("settings_cmd.rs").split_whitespace().collect();
+        assert!(timer.contains(concat!("let_mode=offsite::error_mode", "_guard();loop{")));
     }
 
     #[test]
