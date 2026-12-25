@@ -180,8 +180,14 @@ mod tests {
         dispose(&mut conn, "d2", "2026-11-30", &[("A", 1, 100)]);
         let canceled = dispose(&mut conn, "d3", "2026-12-20", &[("A", 1, 100)]);
         cancel_inventory_record(&mut conn, ReferenceType::DisposalRecord, canceled).unwrap();
-        conn.execute("UPDATE products SET cost_price_centi = 99900", [])
-            .unwrap();
+        // 前の日の廃棄を後から記録しても、紙では日付の順に並ぶ
+        dispose(&mut conn, "d4", "2026-12-19", &[("A", 1, 100)]);
+        // 後で原価を変えても、廃番にしても、前の月の行と金額は変わらない
+        conn.execute(
+            "UPDATE products SET cost_price_centi = 99900, is_discontinued = 1",
+            [],
+        )
+        .unwrap();
 
         let sheet = get_month_stock_sheet(&conn, "2026-12").unwrap();
         assert_eq!(sheet.receivings[0].stock_unit.as_str(), "m");
@@ -199,11 +205,12 @@ mod tests {
         assert_eq!(
             rows(sheet.disposals),
             [
+                row("2026-12-19", None, "A", (1, 100), "100"),
                 row("2026-12-20", None, "A", (2, 8_333), "16666"),
                 row("2026-12-20", None, "B", (7, 38_500), "2695"),
             ]
         );
-        assert_eq!(sheet.disposal_total, 194);
+        assert_eq!(sheet.disposal_total, 195);
 
         let january = get_month_stock_sheet(&conn, "2027-01").unwrap();
         assert_eq!(

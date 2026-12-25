@@ -559,6 +559,25 @@ mod tests {
         let detail =
             crate::biz::inventory_service::get_disposal_record(&conn, result.record_id).unwrap();
         assert_eq!(detail.total_loss_cost, 9_007_199_254_740_991);
+        // 月の合計は記録をまたぐので、1 件ずつは保存できても、足して越えたら読取りで断る（SPEC-UNIT-D11）
+        let total = |conn: &DbConnection| {
+            crate::biz::inventory_service::get_month_stock_sheet(conn, "2026-04")
+                .map(|sheet| sheet.disposal_total)
+        };
+        assert_eq!(total(&conn).unwrap(), 9_007_199_254_740_991);
+        let over = create_disposal(
+            &mut conn,
+            make_disposal_req("x8-month", vec![disposal_item("X8-B", 1, 100)]),
+        )
+        .unwrap();
+        assert!(matches!(total(&conn), Err(BizError::ValidationFailed(_))));
+        crate::biz::inventory_service::cancel_inventory_record(
+            &mut conn,
+            ReferenceType::DisposalRecord,
+            over.record_id,
+        )
+        .unwrap();
+        assert_eq!(total(&conn).unwrap(), 9_007_199_254_740_991);
 
         let mut one_over = limit_lines_900();
         one_over.push(("X8-B".to_string(), 7_209_161, 99_999_900));

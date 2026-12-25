@@ -270,17 +270,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - release build: 呼ばれない（bindings.ts は開発時のみ必要）
 /// - `.gitignore` の `# src/lib/bindings.ts` の行で vendor-in に切替済（旧: gitignore 対象 / 現: PR に含めて push）
 ///
-/// 現時点で specta 適用済み:
-/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / preview_product_csv / commit_import
-/// - CMD-02: read_receiving_questions / create_receiving / list_receivings
-/// - CMD-05: create_disposal / list_disposals
-/// - CMD-05b: list_inventory_records / get_disposal_record
-/// - CMD-13: create_transfer / get_transfer_record
-/// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / read_stocktake_board / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / cancel_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
-/// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
-///
-/// Phase 2 以降で段階的に拡張する。
+/// 適用済みの command は、下の `collect_commands!` が持つ。
 #[cfg(debug_assertions)]
 pub fn export_specta_bindings() -> Result<(), String> {
     let bindings_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
