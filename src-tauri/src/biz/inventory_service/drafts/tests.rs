@@ -735,7 +735,7 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
         assert_eq!(stock_of(&db, &entry.product_code), 3);
     }
     let id = result.receipt.record_id;
-    cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "数量の訂正").unwrap();
+    cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id).unwrap();
     let before = receipt_state(&db);
     let canceled = get_receiving_draft(&db, "A").unwrap();
     assert_eq!(canceled.result.unwrap().receipt.record_id, id);

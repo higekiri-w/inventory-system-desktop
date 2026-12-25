@@ -270,17 +270,7 @@ fn show_pre_window_fatal(message: &str) {
 /// - release build: 呼ばれない（bindings.ts は開発時のみ必要）
 /// - `.gitignore` の `# src/lib/bindings.ts` の行で vendor-in に切替済（旧: gitignore 対象 / 現: PR に含めて push）
 ///
-/// 現時点で specta 適用済み:
-/// - CMD-01: create_product / update_product / toggle_discontinue / search_products / list_departments / list_suppliers / list_wholesalers / create_wholesaler / update_wholesaler / get_product / preview_import / preview_product_csv / commit_import
-/// - CMD-02: read_receiving_questions / create_receiving / list_receivings
-/// - CMD-05: create_disposal / list_disposals
-/// - CMD-05b: list_inventory_records / get_disposal_record
-/// - CMD-13: create_transfer / get_transfer_record
-/// - CMD-06: get_stock_detail / list_low_stock / list_movements / list_stock_history / cancel_inventory_record
-/// - CMD-10: get_active_stocktake / start_stocktake / reopen_stocktake / cancel_stocktake / read_stocktake_board / get_last_completed_stocktake / get_stocktake_record / set_receiving_item_year / save_stock_count / cancel_stock_count / zero_uncounted_items / list_recheck_products / preview_completion / complete_stocktake
-/// - CMD-11: get_settings / update_setting / list_logs / create_backup / check_auto_backup / list_backups / restore_backup
-///
-/// Phase 2 以降で段階的に拡張する。
+/// 適用済みの command は、下の `collect_commands!` が持つ。
 #[cfg(debug_assertions)]
 pub fn export_specta_bindings() -> Result<(), String> {
     let bindings_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -340,6 +330,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::disposal_cmd::list_disposals,
         cmd::disposal_cmd::list_inventory_records,
         cmd::disposal_cmd::get_disposal_record,
+        cmd::disposal_cmd::get_month_stock_sheet,
         // CMD-13: 振替（詰め替え・切り分け）
         cmd::transfer_cmd::create_transfer,
         cmd::transfer_cmd::get_transfer_record,
@@ -1170,9 +1161,9 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
-        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27・28 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜29 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
         // 変えずに止まり、開けない理由を出す
-        for version in [-1_i64, 1, 27, 28] {
+        for version in [-1_i64, 1, 27, 28, 29] {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app_data");
             std::fs::create_dir_all(&app_data).unwrap();
@@ -1798,6 +1789,7 @@ pub fn run() {
             cmd::disposal_cmd::list_disposals,
             cmd::disposal_cmd::list_inventory_records,
             cmd::disposal_cmd::get_disposal_record,
+            cmd::disposal_cmd::get_month_stock_sheet,
             // CMD-13: 振替（詰め替え・切り分け）
             cmd::transfer_cmd::create_transfer,
             cmd::transfer_cmd::get_transfer_record,

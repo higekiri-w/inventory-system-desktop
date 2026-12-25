@@ -1752,8 +1752,7 @@ mod tests {
             .iter()
             .map(|(code, quantity, cost)| {
                 serde_json::json!({
-                    "product_code": code, "disposal_type": "damage", "quantity": quantity,
-                    "cost_price_centi": cost, "reason": "合成の理由",
+                    "product_code": code, "quantity": quantity, "cost_price_centi": cost,
                 })
             })
             .collect::<Vec<_>>());
@@ -1906,8 +1905,7 @@ mod tests {
             "idempotency_key": key,
             "disposal_date": "2026-10-01",
             "items": lines.iter().map(|(code, quantity, cost)| serde_json::json!({
-                "product_code": code, "disposal_type": "damage", "quantity": quantity,
-                "cost_price_centi": cost, "reason": "合成の理由",
+                "product_code": code, "quantity": quantity, "cost_price_centi": cost,
             })).collect::<Vec<_>>(),
         }))
         .unwrap()

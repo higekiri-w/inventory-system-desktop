@@ -705,7 +705,7 @@ AC9 はこの回答行で、回答台帳の ID と受け入れる範囲を原文
 |---|---|---|---|
 | 入庫下書きの新商品と別色。入庫・商品の登録は確定時に一度だけ行い、後で送信が失敗しても入庫をやり直さない（D-191）。 | 作り替える | L3 | `src-tauri/src/biz/inventory_service/drafts.rs`<br>`src-tauri/src/biz/inventory_service/drafts/tests.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/biz/product_service/batch.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_draft_repo.rs` |
 | 入庫、原価の差、仕入先、未保存の保護と明細。回線断でも続けられるようにする。取り寄せた品を店の入庫に混ぜない。 | 残す | L3 | `src-tauri/src/biz/inventory_service/receiving.rs`<br>`src-tauri/src/cmd/receiving_cmd.rs`<br>`src-tauri/src/db/receiving_repo.rs` |
-| 業務記録の重複拒否、同じ要求の再送、理由を付けた取消と履歴。 | 残す | L5 | `src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/db/inventory_common.rs` |
+| 業務記録の重複拒否、同じ要求の再送、取消と履歴。 | 残す | L5 | `src-tauri/src/biz/inventory_service/cancel.rs`<br>`src-tauri/src/biz/inventory_service/common.rs`<br>`src-tauri/src/biz/inventory_service/invariants.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/biz/inventory_service/test_support.rs`<br>`src-tauri/src/db/inventory_common.rs` |
 | 入出庫履歴。会計と訂正の行を足し、元の会計にたどれるようにする。 | 作り替える | L10 | `src-tauri/src/biz/inventory_service/list.rs`<br>`src-tauri/src/biz/inventory_service/mod.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/cmd/inventory_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
 | 廃棄・破損と明細。返品して売り物に戻せない品も、戻した後に廃棄を記録する。 | 残す | L6 | `src-tauri/src/biz/inventory_service/disposal.rs`<br>`src-tauri/src/cmd/disposal_cmd.rs`<br>`src-tauri/src/db/disposal_repo.rs` |
 | 詰め替えと切り分けの両側の履歴。同じ在庫変動の型を使っていても、会計として取り込まない。 | 残す | L6 | `src-tauri/src/biz/inventory_service/transfer.rs`<br>`src-tauri/src/cmd/transfer_cmd.rs`<br>`src-tauri/src/db/transfer_repo.rs` |
@@ -795,7 +795,7 @@ D1〜D14 は本書の SPEC-SQ-D1〜D14。前の機種の観測や完了記録は
 | D-160 | Superseded | L3・8 | 後続の D-168・176 による変更は履歴。 | SD 設定、占有、PLU 印、CV17 の測定をやめる。部門は D3 の送信項目に無い。名称・税の照合を新設する。 |
 | D-161 | 影響なし | 共通 | テキストの LF と CSV のバイト保存。 | CP932 の試験資料は背景。商品 CSV まで改行を変えない。 |
 | D-162 | Superseded in part | L7・8・13 | 控えの期間・写真除外・媒体保全・更新前の備えと演習。 | ②の返品確認を EJ 画面に頼れない。元会計を特定できる代替が要る（X56）。控えの世代数と D12 は別。 |
-| D-163 | 影響なし | L5・6 | アプリの入出庫は理由付きで全体を取り消し、元の動きを無効化して再計算。 | Z004 は比較例。Square 会計をアプリで消す権限にはならない（D8）。 |
+| D-163 | 影響なし | L5・6 | アプリの入出庫は全体を取り消し、元の動きを無効化して再計算。 | Z004 は比較例。Square 会計をアプリで消す権限にはならない（D8）。 |
 | D-165 | Superseded in part | L2・9 | 旧独自コードを戻さず、元 JAN と店内コードを区別。 | スキャニング PLU の受理を前提にせず、紙を出す対象と読取りを O1・P1 で扱う。キーの規則は D-188。 |
 | D-166 | Superseded | L4・5 | 商品側の JAN-8 対応は別。 | Z004 の EEEEEE 除去・返品との共通判定を外す。F2 等は D-188 が改訂済み。売上は D2 の対応で扱う。 |
 | D-168 | Superseded | L8・10 | 済んだ移行と試験は履歴。共通の復元安全・画面更新は別契約。 | PLU 表、精算回数、差分、バイト比較、C17 と CV17 の試験条件を外す。C19 は戻さない。 |

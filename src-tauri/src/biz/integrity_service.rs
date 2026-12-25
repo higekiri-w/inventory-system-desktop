@@ -829,19 +829,13 @@ mod tests {
         assert_no_mismatch(&conn, "計数");
         let disposal = serde_json::from_value(serde_json::json!({
             "idempotency_key": "i2-d", "disposal_date": "2026-04-11",
-            "items": [{ "product_code": "I2", "disposal_type": "damage", "quantity": 1,
-                        "cost_price_centi": 100, "reason": "合成の理由" }],
+            "items": [{ "product_code": "I2", "quantity": 1,
+                        "cost_price_centi": 100 }],
         }))
         .unwrap();
         create_disposal(&mut conn, disposal).unwrap();
         assert_no_mismatch(&conn, "計数の後の廃棄");
-        cancel_inventory_record(
-            &mut conn,
-            ReferenceType::ReceivingRecord,
-            first,
-            "打ち間違い",
-        )
-        .unwrap();
+        cancel_inventory_record(&mut conn, ReferenceType::ReceivingRecord, first).unwrap();
         assert_no_mismatch(&conn, "取消");
         count(&mut conn);
         assert_no_mismatch(&conn, "数え直し");

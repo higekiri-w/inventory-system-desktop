@@ -1,7 +1,7 @@
 //! 入出庫の記録の取消（cancel_inventory_record）
 //!
 //! 31-biz-inventory-service.md §12.6c に基づく実装（D-163）。
-//! 記録を消さず、header に取消の日時と理由を書き、その記録の movement を無効にして、
+//! 記録を消さず、header に取消の日時を書き、その記録の movement を無効にして、
 //! 触れた商品を求め直す（逆向きの movement は作らない）。
 
 use crate::biz::stock_ledger::recompute_stock;
@@ -41,8 +41,8 @@ fn ensure_active(
     record_id: i64,
 ) -> Result<(), BizError> {
     match get_record_cancel(tx, table, record_id) {
-        Ok((None, _)) => Ok(()),
-        Ok((Some(canceled_at), _)) => Err(BizError::ValidationFailed(format!(
+        Ok(None) => Ok(()),
+        Ok(Some(canceled_at)) => Err(BizError::ValidationFailed(format!(
             "この記録は {canceled_at} に取り消し済みです"
         ))),
         Err(DbError::NotFound) => Err(BizError::NotFound(format!(
@@ -59,28 +59,21 @@ pub fn cancel_inventory_record(
     conn: &mut DbConnection,
     record_type: ReferenceType,
     record_id: i64,
-    reason: &str,
 ) -> Result<RecordCancelResult, BizError> {
-    // 1. 種類と理由（TX を開く前。DB の CHECK の trim は半角空白だけを除くので、全角空白・tab はここで止める）
+    // 1. 種類（TX を開く前）
     let Some((table, label)) = cancelable(record_type) else {
         return Err(BizError::ValidationFailed(
             "この種類の記録は取り消せません".to_string(),
         ));
     };
-    let reason = reason.trim();
-    if reason.is_empty() {
-        return Err(BizError::ValidationFailed(
-            "取り消す理由を入れてください".to_string(),
-        ));
-    }
 
     // 2. header（無い記録・取消済みを拒む）。以後の失敗は TX ごと戻る（tx を commit せずに落とす）
     let tx = conn.transaction().map_err(DbError::from)?;
     ensure_active(&tx, table, label, record_id)?;
 
-    // 4. header に取消の日時（created_at と同じ形）と理由を書く
+    // 4. header に取消の日時（created_at と同じ形）を書く
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    if mark_record_canceled(&tx, table, record_id, &now, reason)? != 1 {
+    if mark_record_canceled(&tx, table, record_id, &now)? != 1 {
         // 同じ TX の中なので通常は届かない。届いたら手順 2 と同じ文で拒む
         ensure_active(&tx, table, label, record_id)?;
         return Err(BizError::DatabaseError(DbError::QueryFailed(
@@ -110,7 +103,7 @@ pub fn cancel_inventory_record(
         }
     }
 
-    // 7. 操作ログ（理由は header が持つので写さない）
+    // 7. 操作ログ
     let detail = serde_json::json!({
         "record_type": record_type.as_str(),
         "record_id": record_id,
@@ -151,7 +144,7 @@ mod tests {
         SaveStockCountRequest,
     };
     use crate::constants::MAX_STOCK_QUANTITY;
-    use crate::db::disposal_repo::{DisposalType, InventoryRecordQuery};
+    use crate::db::disposal_repo::InventoryRecordQuery;
     use crate::db::inventory_common::ListQuery;
     use crate::db::inventory_repo::MovementQuery;
     use crate::db::test_support::dump;
@@ -160,7 +153,6 @@ mod tests {
 
     const D: &str = "2026-11-18";
     const D_NEXT: &str = "2026-11-19";
-    const REASON: &str = "打ち間違い";
     const ALL_TYPES: [ReferenceType; 3] = [
         ReferenceType::ReceivingRecord,
         ReferenceType::DisposalRecord,
@@ -220,10 +212,8 @@ mod tests {
                 disposal_date: date.to_string(),
                 items: vec![DisposalItemInput {
                     product_code: code.to_string(),
-                    disposal_type: DisposalType::Disposal,
                     quantity,
                     cost_price_centi: 300,
-                    reason: "汚れ".to_string(),
                 }],
             },
         )
@@ -269,7 +259,7 @@ mod tests {
     }
 
     fn cancel(conn: &mut DbConnection, record_type: ReferenceType, id: i64) -> RecordCancelResult {
-        cancel_inventory_record(conn, record_type, id, REASON).unwrap()
+        cancel_inventory_record(conn, record_type, id).unwrap()
     }
 
     // --- 読取りの helper ---
@@ -296,11 +286,7 @@ mod tests {
         .unwrap()
     }
 
-    fn cancel_columns(
-        conn: &DbConnection,
-        table: &'static str,
-        id: i64,
-    ) -> (Option<String>, Option<String>) {
+    fn canceled_at(conn: &DbConnection, table: &'static str, id: i64) -> Option<String> {
         get_record_cancel(conn, table, id).unwrap()
     }
 
@@ -347,11 +333,10 @@ mod tests {
         conn: &mut DbConnection,
         record_type: ReferenceType,
         id: i64,
-        reason: &str,
         message: &str,
     ) {
         let before = snapshot(conn);
-        let result = cancel_inventory_record(conn, record_type, id, reason);
+        let result = cancel_inventory_record(conn, record_type, id);
         assert!(
             matches!(result, Err(BizError::ValidationFailed(ref m)) if m == message),
             "{message}: {result:?}"
@@ -375,14 +360,7 @@ mod tests {
         ];
         let row_counts = tables.map(|table| rows(&conn, table));
 
-        // 理由は前後の空白（全角を含む）を除いて残す
-        let result = cancel_inventory_record(
-            &mut conn,
-            ReferenceType::ReceivingRecord,
-            target,
-            "　打ち間違い \t",
-        )
-        .unwrap();
+        let result = cancel(&mut conn, ReferenceType::ReceivingRecord, target);
 
         assert!(result.stock_warnings.is_empty());
         // 在庫は「その記録を保存する前」の値。別の入庫は残る
@@ -397,16 +375,11 @@ mod tests {
         );
         // 物理削除しない
         assert_eq!(tables.map(|table| rows(&conn, table)), row_counts);
-        let (canceled_at, cancel_reason) = cancel_columns(&conn, "receiving_records", target);
         assert_eq!(
-            canceled_at.map(|at| at.len()),
+            canceled_at(&conn, "receiving_records", target).map(|at| at.len()),
             Some("2026-11-21T10:00:00".len())
         );
-        assert_eq!(cancel_reason.as_deref(), Some(REASON));
-        assert_eq!(
-            cancel_columns(&conn, "receiving_records", other),
-            (None, None)
-        );
+        assert_eq!(canceled_at(&conn, "receiving_records", other), None);
         assert_eq!(
             last_cancel_log(&conn),
             serde_json::json!({
@@ -579,28 +552,17 @@ mod tests {
         create_test_product(&conn, "CN-002", 10);
         let receiving = receive(&mut conn, "cn-receiving", "CN-001", 3, D);
 
-        // 空・半角空白・全角空白（U+3000）・tab だけの理由
-        for reason in ["", "  ", "\u{3000}", "\t", " \u{3000}\t"] {
-            assert_rejected(
-                &mut conn,
-                ReferenceType::ReceivingRecord,
-                receiving,
-                reason,
-                "取り消す理由を入れてください",
-            );
-        }
         // 取り消せない種類
         assert_rejected(
             &mut conn,
             ReferenceType::Stocktake,
             1,
-            REASON,
             "この種類の記録は取り消せません",
         );
         // 無い ID
         for record_type in ALL_TYPES {
             let before = snapshot(&conn);
-            let result = cancel_inventory_record(&mut conn, record_type, 9_999, REASON);
+            let result = cancel_inventory_record(&mut conn, record_type, 9_999);
             assert!(matches!(result, Err(BizError::NotFound(_))), "{result:?}");
             assert_eq!(snapshot(&conn), before);
         }
@@ -615,7 +577,6 @@ mod tests {
             &mut conn,
             ReferenceType::DisposalRecord,
             disposal,
-            REASON,
             "在庫数が大きすぎます",
         );
 
@@ -641,12 +602,11 @@ mod tests {
             ),
         ] {
             cancel(&mut conn, record_type, id);
-            let canceled_at = cancel_columns(&conn, table, id).0.unwrap();
+            let canceled_at = canceled_at(&conn, table, id).unwrap();
             assert_rejected(
                 &mut conn,
                 record_type,
                 id,
-                "もう一度",
                 &format!("この記録は {canceled_at} に取り消し済みです"),
             );
         }
@@ -793,33 +753,29 @@ mod tests {
         all.push(active_row);
         assert_eq!(sorted(list(&conn, None)), sorted(all));
 
-        // 詳細: 状態・取消の日時・理由
+        // 詳細: 状態・取消の日時
         let details = [
             {
                 let d = get_receiving_record(&conn, ids[0]).unwrap();
-                (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
+                (d.status, d.canceled_at, d.movements.len())
             },
             {
                 let d = get_disposal_record(&conn, ids[1]).unwrap();
-                (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
+                (d.status, d.canceled_at, d.movements.len())
             },
             {
                 let d = get_transfer_record(&conn, ids[2]).unwrap();
-                (d.status, d.canceled_at, d.cancel_reason, d.movements.len())
+                (d.status, d.canceled_at, d.movements.len())
             },
         ];
-        for (status, canceled_at, cancel_reason, movement_count) in details {
+        for (status, canceled_at, movement_count) in details {
             assert_eq!(status, "canceled");
             assert!(canceled_at.is_some());
-            assert_eq!(cancel_reason.as_deref(), Some(REASON));
             // 無効にした movement は関連 movement に出ない
             assert_eq!(movement_count, 0);
         }
         let kept = get_receiving_record(&conn, active).unwrap();
-        assert_eq!(
-            (kept.status.as_str(), kept.canceled_at, kept.cancel_reason),
-            ("active", None, None)
-        );
+        assert_eq!((kept.status.as_str(), kept.canceled_at), ("active", None));
 
         // 作業画面の直近の一覧: 取消済みの行だけ canceled_at を持つ
         let query = ListQuery {

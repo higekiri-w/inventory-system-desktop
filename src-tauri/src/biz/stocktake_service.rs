@@ -3114,7 +3114,6 @@ mod tests {
             conn,
             crate::biz::inventory_service::ReferenceType::ReceivingRecord,
             record_id,
-            "合成の取消",
         )
         .unwrap();
     }

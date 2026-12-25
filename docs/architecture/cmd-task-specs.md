@@ -43,6 +43,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 |-----------|------|-----------|------|
 | create_disposal | DisposalCreateRequest（disposal_date, items[]） | BIZ-02 廃棄記録 | Result（record_id） |
 | list_disposals | ListQuery | BIZ-02 廃棄・破損一覧 | DisposalList |
+| get_month_stock_sheet | month（YYYY-MM） | BIZ-02 月の仕入れと廃棄の紙（[31](../function-design/31-biz-inventory-service.md) §12.6d、D-206） | MonthStockSheet（receivings[], receiving_total, disposals[], disposal_total） |
 
 ### CMD-06: 在庫照会コマンド群
 
@@ -52,7 +53,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | list_low_stock | LowStockQuery（include_discontinued?） | BIZ-01 在庫少一覧 | LowStockList（items[]） |
 | list_movements | MovementQuery（product_code, date_from?, date_to?〈業務日〉, movement_type?, page, per_page） | BIZ-02 在庫変動履歴（movement と計数の合成） | PaginatedResult<StockHistoryItem>（items[]〈movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
 | list_stock_history | StockHistoryQuery（product_code?, keyword?, date_from?, date_to?〈業務日〉, group?, page, per_page） | BIZ-02 全商品の在庫の履歴（list_movements と同じ合成） | PaginatedResult<StockHistoryRow>（items[]〈分類・商品名・単位と、movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
-| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id, reason | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
+| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
 
 ### CMD-10: 棚卸しコマンド群
 

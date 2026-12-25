@@ -23,7 +23,7 @@
 
 **関数要求**: 本書は単一関数ではなく、入出庫系の業務記録一覧・詳細、在庫変動履歴、操作ログ連携、取消/訂正をまたぐ完成形 contract を定義する。本書の query、status、movement reference、cancel/correct の方針を、個別の command / BIZ / IO へ分ける。
 
-**シグネチャ**: 完成形の境界は `listInventoryRecords(query)`、`get*Record(id)`、`getStocktakeRecord(id)`、`listMovements(query)`、`resolveMovementReference(referenceType, referenceId)`、`cancelInventoryRecord(recordType, recordId, reason)`（§65.7.2、D-163。訂正の command は持たない）を基準にする。実装 PR では既存 command 名との互換と生成 binding の具体型を確定する。
+**シグネチャ**: 完成形の境界は `listInventoryRecords(query)`、`get*Record(id)`、`getStocktakeRecord(id)`、`listMovements(query)`、`resolveMovementReference(referenceType, referenceId)`、`cancelInventoryRecord(recordType, recordId)`（§65.7.2、D-163。訂正の command は持たない）を基準にする。実装 PR では既存 command 名との互換と生成 binding の具体型を確定する。
 
 **処理ステップ**: §65.1 で役割を分け、§65.2 で設計判断を固定し、§65.4〜§65.5b で一覧・詳細・取消を、§65.6〜§65.7 で DB / CMD / BIZ の契約を、§65.9 で出力を定義する。
 
@@ -44,11 +44,11 @@
 | REQ-206 / all | TRACE-D1 | 入出庫系の全記録は、保存の直後だけでなく、一覧と詳細で後から参照できるようにする。 | 商業用在庫管理では月末確認、棚卸し、原因調査、入力ミス確認が必要。保存の直後の表示だけでは過去の記録を追えない。 |
 | REQ-207 / movement | TRACE-D2 | 在庫変動履歴の各行は `reference_type + reference_id` から元業務記録の詳細へ遷移できる。元業務記録詳細からも関連 `inventory_movements` を表示する。 | 片方向リンクだけでは「この在庫変動の根拠」と「この記録が動かした在庫」の相互確認ができない。 |
 | REQ-902 / logs | TRACE-D3 | 操作ログは監査・保守ログとして残し、業務記録・在庫変動履歴とは役割を分ける。 | operation_logs は柔軟な JSON ログであり、明細・金額・取消/訂正の正本にすると業務仕様が曖昧になる。 |
-| REQ-208 / cancel | TRACE-D4 | 業務記録の取消は物理削除しない。ヘッダに取消の日時と理由（必須）を書き、記録の movement を無効にして求め直す（TRACE-D6）。明細・無効にした movement は残す。 | 在庫数だけ戻して元記録を消すと、なぜ在庫が戻ったか追えない。記録の詳細・入出庫履歴の「取消済み」と操作ログで、いつ・なぜ取り消したかを追う。2026-11-20、D-163 で「逆方向の在庫変動を追加する」を置き換えた。 |
+| REQ-208 / cancel | TRACE-D4 | 業務記録の取消は物理削除しない。ヘッダに取消の日時を書き、記録の movement を無効にして求め直す（TRACE-D6）。明細・無効にした movement は残す。 | 在庫数だけ戻して元記録を消すと、なぜ在庫が戻ったか追えない。記録の詳細・入出庫履歴の「取消済み」と操作ログで、いつ取り消したかを追う。2026-11-20、D-163 で「逆方向の在庫変動を追加する」を置き換えた。 |
 | REQ-208 / correction | TRACE-D5 | 訂正は「元記録を取り消してから、正しい記録を入れ直す」2 つの操作にする。訂正の command・訂正の列は持たない。 | 既存明細を上書き更新すると、元の入力内容・在庫変動・帳面の根拠が失われる。取消と入れ直しを 1 つの TX にする案（2026-11-20 まで）は、1 台の PC で間に別の書込みが入っても在庫は求め直しで正しく、得るものが少ない（D-163）。 |
 | REQ-303 / ledger | TRACE-D6 | 業務記録の取消は、その記録の movement を `is_voided=1` にし、その商品を同じ TX で求め直す。逆向きの movement は作らない。 | D-118 の後は在庫を記録から求め直すので、逆向きの movement は元の日付で同じ日の計数を要再確認にする（ADR の旧 H5）。無効にする形は要再確認を新しく作らない（D-163。2026-11-20 に「追加行として残す」を置き換えた）。 |
 | REQ-206 / export | TRACE-D8 | 業務記録一覧と詳細は、月末確認・会計・棚卸し確認用に CSV 出力と印刷/控えを持つ。 | 廃棄・破損のロス原価、入庫実績は店外説明や紙確認が必要になる。 |
-| REQ-206 / duplicate | TRACE-D10 | 同日・同商品・同数量・同理由/同金額に近い記録がある場合、保存前に注意表示する。ブロックではなく確認制にする。 | 二重登録は防ぎたいが、同じ商品が同日に複数回入庫・廃棄されることはあり得る。 |
+| REQ-206 / duplicate | TRACE-D10 | 同日・同商品・同数量・同金額に近い記録がある場合、保存前に注意表示する。ブロックではなく確認制にする。 | 二重登録は防ぎたいが、同じ商品が同日に複数回入庫・廃棄されることはあり得る。 |
 | REQ-206 / REQ-210 / transfer | TRACE-D14 | 振替（詰め替え・切り分け。D-143）の記録は入出庫の業務記録の 1 種（record_type `transfer_record`、ヘッダ `transfer_records`・明細 `transfer_items`、業務日付は `transfer_date`）として、ほかの記録と同じ経路で追う: 一覧（件数は明細の数、商品・部門の絞り込みは減らす明細と増やす明細の両方）、詳細（減らした商品と増やした商品を分ける。関連 inventory_movements を持ち、原価・金額・種別・理由は持たない）、在庫変動の履歴の元記録（「詰め替え・切り分け #{id}」。画面の語は全て「詰め替え・切り分け」で、「振替」は設計の中の名前）、操作ログの関連記録（`transfer_create`）。取消はほかの入出庫の記録と同じ（§65.5b・§65.7.2、D-163。記録の全部の明細の movement を無効にし、減らす商品と増やす商品の全部を求め直す。訂正は取り消してから入れ直す、TRACE-D5。2026-11-20 に「向きを入れ替えた振替で戻す」〈D-143 (5)〉を置き換えた。owner の決定 TD-848）。 | 1 つの振替は 2 つ以上の商品の在庫を動かすので、どの商品からどの商品へ移ったかを後から追えないと、端切れや小袋の在庫の出所が分からない。ほかの記録と同じ一覧・詳細・相互リンクに載せ、振替だけの一覧画面を作らない（ヘッダと明細の組で 1 行を足すだけで入出庫履歴に載る。[21](21-io-inventory-repo.md) §10.5a）。 |
 
 ## 65.4 一覧検索
@@ -62,8 +62,7 @@
 | 商品コード / 元JAN / 店内コード / 商品名 | 全業務記録 | 明細 JOIN。商品名は部分一致。棚卸しは明細（`stocktake_items`）を検索母集団とする（進行中の棚卸しは明細が無いので当たらない） | 計数の明細は当時の不変キーで結ぶ。
 | 部門 | 全業務記録 | 商品 master JOIN。棚卸しは明細（`stocktake_items`）から商品 master へ JOIN する |
 | 状態 | 全業務記録 | 正規化した値は `active` / `canceled` / `in_progress` / `replaced`、filter はそれに `all` を足したもの。条件は各 SELECT へ重複実装せず、`UNION ALL` 後の外側 derived table へ 1 回適用して WHERE に実反映する。入庫・廃棄・振替は header の `canceled_at` が NULL なら `active`、値があれば `canceled`（slice 5、D-163。`corrected` は持たない）。`in_progress` と `replaced`（戻して終え直し、差し替えられた）は棚卸しだけが返す |
-| 種別 | disposal / movement | disposal/damage/other、movement_type |
-| 理由キーワード | disposal / cancel | reason / note / cancel_reason |
+| 種別 | movement | movement_type |
 
 ### 65.4.2 並び替え / ページング
 
@@ -86,7 +85,6 @@
 | JAN | no | no | no |
 | 数量 / 単位 | yes | yes | yes |
 | 原価 / ロス原価 | yes | yes | yes |
-| 種別 / 理由 | no | yes | no |
 | 備考 | optional | optional | optional |
 | 関連 inventory_movements | yes | yes | yes |
 | 取消/訂正情報 | yes | yes | yes |
@@ -97,7 +95,7 @@
 
 対象は、入庫・廃棄・振替の有効な記録。command は `cancelInventoryRecord`（§65.7.2）。詳細で中身を確かめてから行う。打ち間違いをアプリの中で直せるようにするためのもの（導入の前の関門 18、owner の決定 TD-833）。
 
-- 取消の理由は必須（前後の空白を除いて空なら拒む）。明細・原価・金額・備考は取消の前のまま残り、関連する在庫変動は空になる（無効にした movement は返さない）。取消を元に戻す操作は無い。
+- 明細・原価・金額・備考は取消の前のまま残り、関連する在庫変動は空になる（無効にした movement は返さない）。取消を元に戻す操作は無い。
 - 完了した棚卸しの明細（差異・ロス原価を含む）と評価額は変わらず、記録の詳細の参考の差だけが変わることがある。
 - 入れ直すときは、元の業務日付を使う。今日の日付で入れ直すと、元の日と今日の間に計数のある商品は在庫が入れ直した数だけずれる。
 - 入庫の下書きは、確定するまで記録の一覧・詳細・取消の対象外。取消は、下書きの復帰でも商品登録の取消でもない（D-191）。
@@ -117,7 +115,6 @@
 | フィールド | 型 | 意味 |
 |---|---|---|
 | canceled_at | TEXT NULL | 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。NULL なら有効 |
-| cancel_reason | TEXT NULL | 取消の理由。`canceled_at` と両方 NULL か両方あり（CHECK）、ありなら前後の空白を除いて空でない |
 
 状態は `canceled_at` の有無で決まり（NULL = `active`、あり = `canceled`。§65.4.1）、状態の列・訂正の列（2026-11-20 までの `status`・`correction_of_record_id`・`corrected_by_record_id`）は持たない（D-163。訂正は取り消してから入れ直す、TRACE-D5）。列と migration の正本は [transaction](../db-design/transaction-tables.md) の「取消の列」。
 
@@ -142,21 +139,21 @@
 
 ### 65.7.2 取消 / 訂正
 
-取消の command は 1 つ（`cancelInventoryRecord(recordType, recordId, reason)`、[44](44-cmd-inventory.md) §23.7b、BIZ は [31](31-biz-inventory-service.md) §12.6c）。`recordType` は `receiving_record`・`disposal_record`・`transfer_record` のどれか。BIZ 層が 1 つの TX で、header の取消の列、記録の movement の無効化と求め直し、操作ログ `inventory_record_cancel` を書く（D-163）。
+取消の command は 1 つ（`cancelInventoryRecord(recordType, recordId)`、[44](44-cmd-inventory.md) §23.7b、BIZ は [31](31-biz-inventory-service.md) §12.6c）。`recordType` は `receiving_record`・`disposal_record`・`transfer_record` のどれか。BIZ 層が 1 つの TX で、header の取消の列、記録の movement の無効化と求め直し、操作ログ `inventory_record_cancel` を書く（D-163）。
 
 | 記録 | 無効にするもの |
 |---|---|
 | 入庫・廃棄 | その記録の movement |
 | 振替 | その記録の明細ごとの movement の全部（減らす商品と増やす商品の両方。D-143 (2)）。全部の商品を求め直す |
 
-取消済みの記録の再取消・無い記録・空の理由・対象の外の種類（棚卸し）は拒む（validation error・not found）。取消の取消・明細ごとの取消・訂正の command は持たない（TRACE-D5）。
+取消済みの記録の再取消・無い記録・対象の外の種類（棚卸し）は拒む（validation error・not found）。取消の取消・明細ごとの取消・訂正の command は持たない（TRACE-D5）。
 
 ## 65.9 出力
 
 | 出力 | 対象 | 用途 |
 |---|---|---|
 | 一覧CSV | 入出庫履歴、種別別履歴 | 月末確認、会計、棚卸し準備 |
-| 明細CSV | 廃棄・破損、入庫 | ロス原因、仕入実績の説明 |
+| 明細CSV | 廃棄・破損、入庫 | ロス、仕入実績の説明 |
 | 詳細印刷 | 各記録詳細 | 店舗控え、税理士・棚卸し確認 |
 
 CSV は UTF-8 BOM 付きとし、既存 report export 方針に合わせる。出力は検索条件を反映する。

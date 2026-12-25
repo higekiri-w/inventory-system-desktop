@@ -130,7 +130,7 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 ```
 
 **ReceivingRecordDetail構造体**:
-- id: i64, receiving_date: String, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, cancel_reason: Option<String>, created_at: String
+- id: i64, receiving_date: String, supplier_id: Option<i64>, supplier_name: Option<String>, wholesaler_name: Option<String>（D-178）, note: Option<String>, status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）, canceled_at: Option<String>, created_at: String
 - total_cost: i64
 - items: Vec<ReceivingRecordDetailItem>
 - movements: Vec<MovementRecord>
@@ -170,10 +170,8 @@ fn insert_disposal_item(conn: &DbConnection, item: &NewDisposalItem) -> Result<(
 **NewDisposalItem構造体**:
 - disposal_record_id: i64
 - product_code: String
-- disposal_type: String（"disposal" / "damage" / "other"）
 - quantity: i64
 - cost_price_centi: i64
-- reason: String
 
 #### list_disposal_records
 
@@ -253,7 +251,6 @@ fn get_disposal_record_detail(
 - disposal_date: String
 - status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b）
 - canceled_at: Option<String>
-- cancel_reason: Option<String>
 - created_at: String
 - total_loss_cost: i64
 - items: Vec<DisposalRecordDetailItem>
@@ -265,10 +262,8 @@ fn get_disposal_record_detail(
 - product_name: String
 - department_name: String
 - stock_unit: ProductStockUnit
-- disposal_type: DisposalType
 - quantity: i64
 - cost_price_centi: i64
-- reason: String
 - line_loss_cost_centi: String（IO は空の文字列で返し、BIZ が埋める）
 
 **処理ステップ**:
@@ -335,7 +330,6 @@ fn get_transfer_record_detail(
 - transfer_date: String
 - status: String（`canceled_at` の有無で `"active"`・`"canceled"`。§10.5b、D-163）
 - canceled_at: Option<String>
-- cancel_reason: Option<String>
 - created_at: String
 - items: Vec<TransferRecordDetailItem>（減らす明細を先、同じ向きの中は明細の id の順）
 - movements: Vec<MovementRecord>
@@ -357,17 +351,17 @@ fn get_transfer_record_detail(
 
 ### 10.5b inventory_common — 記録の取消の列（D-163）
 
-入庫・廃棄・振替の 3 つの header の取消の列（`canceled_at`・`cancel_reason`。[transaction](../db-design/transaction-tables.md) §4-5 の「取消の列」）の読み書き。3 つの表で SQL が表の名前だけ違うので、表の名前を受ける関数を 1 つずつ持つ。`table` は呼ぶ側の literal（`receiving_records`・`disposal_records`・`transfer_records`）だけを渡し、入力から作らない。取り消せる種類と表の対応は BIZ の 1 か所の match が持つ（[31](31-biz-inventory-service.md) §12.6c）。
+入庫・廃棄・振替の 3 つの header の取消の列（`canceled_at`。[transaction](../db-design/transaction-tables.md) §4-5 の「取消の列」）の読み書き。3 つの表で SQL が表の名前だけ違うので、表の名前を受ける関数を 1 つずつ持つ。`table` は呼ぶ側の literal（`receiving_records`・`disposal_records`・`transfer_records`）だけを渡し、入力から作らない。取り消せる種類と表の対応は BIZ の 1 か所の match が持つ（[31](31-biz-inventory-service.md) §12.6c）。
 
 **シグネチャ**:
 ```
-fn get_record_cancel(conn: &DbConnection, table: &'static str, record_id: i64) -> Result<(Option<String>, Option<String>), DbError>
-fn mark_record_canceled(conn: &DbConnection, table: &'static str, record_id: i64, canceled_at: &str, cancel_reason: &str) -> Result<usize, DbError>
+fn get_record_cancel(conn: &DbConnection, table: &'static str, record_id: i64) -> Result<Option<String>, DbError>
+fn mark_record_canceled(conn: &DbConnection, table: &'static str, record_id: i64, canceled_at: &str) -> Result<usize, DbError>
 fn record_status(canceled_at: Option<&str>) -> String
 ```
 
-- `get_record_cancel`: その記録の `(canceled_at, cancel_reason)`。記録が無ければ `DbError::NotFound`。3 つの詳細の読取り（§10.2〜§10.5a の `get_*_record_detail`）と BIZ の取消の手順 2 が使う。
-- `mark_record_canceled`: `UPDATE {table} SET canceled_at = ?, cancel_reason = ? WHERE id = ? AND canceled_at IS NULL`。変えた行数（0 か 1）を返す（取消済みの行は変えない）。
+- `get_record_cancel`: その記録の `canceled_at`。記録が無ければ `DbError::NotFound`。3 つの詳細の読取り（§10.2〜§10.5a の `get_*_record_detail`）と BIZ の取消の手順 2 が使う。
+- `mark_record_canceled`: `UPDATE {table} SET canceled_at = ? WHERE id = ? AND canceled_at IS NULL`。変えた行数（0 か 1）を返す（取消済みの行は変えない）。
 - `record_status`: `canceled_at` が NULL なら `"active"`、値があれば `"canceled"`（[65](65-inventory-record-traceability.md) §65.4.1。詳細の `status` の唯一の置き場）。
 
 #### void_movements_by_reference
@@ -378,6 +372,28 @@ fn void_movements_by_reference(conn: &DbConnection, reference_type: ReferenceTyp
 ```
 
 **処理**: 指定の記録の有効な movement を 1 文の UPDATE で `is_voided = 1` にし、触れた行の商品コードを返す（重複は除かない）。movement の種類は条件に入れない。取消（[31](31-biz-inventory-service.md) §12.6c）が、返ったコードの商品を求め直す。
+
+### 10.5c month_sheet_repo — 月の仕入れと廃棄（D-206）
+
+**関数要求**: 月（`YYYY-MM`）に在庫に入れた入庫の明細と、捨てた廃棄の明細を返す。取り消した記録は除く。月の決まりは [31](31-biz-inventory-service.md) §12.6d。
+
+**シグネチャ**:
+```
+fn list_month_receiving_lines(conn: &DbConnection, month: &str) -> Result<Vec<MonthStockLine>, DbError>
+fn list_month_disposal_lines(conn: &DbConnection, month: &str) -> Result<Vec<MonthStockLine>, DbError>
+```
+
+**MonthStockLine構造体**:
+- business_date: String（在庫に入れた日か、捨てた日）
+- partner_name: Option<String>（問屋、無ければメーカー。廃棄はいつも None）
+- product_name: String
+- stock_unit: ProductStockUnit
+- quantity: i64
+- cost_price_centi: i64（記録した時の原価）
+- line_cost_centi: String（IO は空の文字列で返し、BIZ が埋める）
+
+- 入庫の日は、入庫記録と商品コードで `inventory_movements` から 1 つ引く。同じ商品の明細が 2 つある記録には在庫の動きも 2 つあるので、直に結ぶと行が増える。
+- 並びは、日付、明細の ID の順。
 
 ### 10.6a inventory_repo — 在庫数直接更新
 
