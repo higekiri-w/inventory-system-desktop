@@ -836,7 +836,7 @@ D1〜D14 は本書の SPEC-SQ-D1〜D14。前の機種の観測や完了記録は
 | `docs/adr/2026-10-16-stocktake-count-placement.md` | L6 | 計数と販売の前後の決め方と、完了の条件を足す。記録から求める原則（SPEC-STK-CNT-D2）は残す |
 | `docs/db-design/` | L3・4・5・6・8 | 会計の表と、商品と Square の対応を足す |
 | `docs/diagrams/` | L10 | 会計から在庫までの流れを足し、画面と表を照らし直す |
-| `docs/function-design/10-common-rules.md` | L4a・5 | 会計と行の同一性（D4・D5・D8）の不変条件を足す。個数と cm の整数、原価と丸めは残す |
+| `docs/function-design/10-common-rules.md` | L5 | 会計と行の同一性（D4・D5・D8）の不変条件を足す。個数と cm の整数、原価と丸めは残す |
 | `docs/function-design/20-io-product-repo.md`、`30-biz-product-service.md`、`40-cmd-product.md` | L2・3 | 採番の占有確認と、品ごとの送信状態を足す。登録結果の再照合と送信の再試行を混ぜない |
 | `docs/function-design/21-io-inventory-repo.md`、`31-biz-inventory-service.md`、`44-cmd-inventory.md` | L5・6 | 販売と返品の出入りを、元の明細と訂正にたどれる形で一度だけ反映する。下書きと確定の再送（D-191）は商品の送信から分ける（L3） |
 | `docs/function-design/26-io-product-csv-importer.md`、`38-biz-system-service.md` | L3 | 商品の CSV と設定の検証を保つ |
