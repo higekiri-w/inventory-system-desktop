@@ -1,7 +1,6 @@
 // 設定（#config）。1 か所で変えると、使っている所が全部変わる。前の記録は変えない
 import { Fragment, type InputHTMLAttributes, type ReactNode } from "react";
-import { pending } from "../box";
-import { deliveries } from "../data/box";
+import { deliveries, pending } from "../data/box";
 import {
   DEPTS,
   TAX,

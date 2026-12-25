@@ -87,7 +87,9 @@ for (let k = 0; k < Number(process.env.STEPS); k++) {
   const all = "button, input, select, tbody tr td:first-child";
   const v = [...roots[rnd(roots.length)].querySelectorAll(all)].filter(seen);
   if (!v.length) continue;
-  const e = v[rnd(v.length)];
+  // 確認の窓では、4 回に 3 回、答えて決めるほうへ進む。戻ってばかりだと、決めた後の画面を通らなくなる
+  const on = dialog?.id === "cdlg" && rnd(4) > 0;
+  const e = (on && dialog.querySelector(".need button, #cgo:not(:disabled)")) || v[rnd(v.length)];
   if (e.tagName === "INPUT") {
     e.focus();
     const text = WORDS[rnd(WORDS.length)];

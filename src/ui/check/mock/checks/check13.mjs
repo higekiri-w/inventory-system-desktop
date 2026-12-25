@@ -1,4 +1,4 @@
-import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert"; import {yes} from "../../yes.mjs";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"); const m=html.match(/<script>([\s\S]*)<\/script>/);
 const w=new Window(); w.document.write(html.replace(m[0],"")); w.print=()=>{}; new Function("window","document",m[1])(w,w.document);
@@ -10,7 +10,7 @@ const old=paper(2025,3,15).replace(/^.*現在/,"");
 nav("設定");look();assert.match($("clist").textContent,/在庫が少ないときの知らせホームに出すかを、部門ごとに決めます。今は\d+商品が出ています/);assert.doesNotMatch($("clist").textContent,/店の名前/);
 const like=n=>{[...P.querySelectorAll(".like")].find(b=>b.textContent.startsWith(n)).click();look()}, low=()=>{nav("ホーム");return $("low").textContent};
 // 部門ごとに知らせる・知らせない。仕入れの途中は知らせないので、先に在庫へ入れる
-nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();nav("設定");
+nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();yes($,1);nav("設定");
 like("糸");press("知らせない");assert.doesNotMatch(low(),/コットン糸/);assert.match(low(),/かぎ針 4号/);nav("設定");like("糸");press("おまかせ（売れ方から）");assert.match(low(),/コットン糸 赤3玉/);nav("設定");like("糸");press("決めた数で知らせる");assert.doesNotMatch(low(),/コットン糸 赤/);nav("設定");like("糸");press("おまかせ（売れ方から）");
 // 1商品ごと: 知らせないにすると消え、数を決めるとまた出る
 const G=$("gpane"),open=n=>{nav("商品");$("q").value=n;$("q").dispatchEvent(new w.Event("input",{bubbles:true}));$("list").querySelector("td").click()},gp=t=>{[...G.querySelectorAll("button")].find(b=>b.textContent===t).click();assert.ok((G.textContent.match(/。/g)||[]).length<=2)};

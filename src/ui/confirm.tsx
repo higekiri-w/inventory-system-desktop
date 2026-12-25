@@ -1,0 +1,371 @@
+// 確認の窓（#cdlg）。まとめて動かすボタンを押すと先に出て、窓のボタンを押したときだけ元の処理へ通す。
+// 保存する一覧と、止める条件は data/ が決める。ここは受けて見せるだけ。中身は画面ごとの …Win() が作り、null なら窓を出さない
+import { Fragment, type MouseEvent, type ReactNode } from "react";
+import type { Answer, Change, Stop } from "./data/types";
+import { view } from "./parts";
+import { $, dlgopen } from "./shared";
+import { S } from "./state";
+
+/** 2 つから選ぶ問い。v が無い間は、決められない */
+interface Ask {
+  text: string;
+  yes: string;
+  no: string;
+  v?: Answer;
+  set: (v: Answer) => void;
+  /** 答えの後に添える文 */
+  say?: string;
+}
+/** 数と、小さく添える単位 */
+type Cell = string | number | [n: string | number, unit: string];
+export interface Row {
+  /** 答えを付ける相手 */
+  who: object;
+  name: string;
+  /** 番号。替わると「合っている」が外れる */
+  no: string;
+  c: Cell[];
+  part?: string;
+  ask?: Ask;
+  /** 間違いらしい所。「合っている」を押すまで決められない */
+  stop?: Stop;
+  /** 止めずに知らせること */
+  why?: string[];
+}
+export interface Win {
+  /** 保存する物の全部 */
+  list: Change[];
+  title: string;
+  from?: string;
+  go: string;
+  sums: [string, string][];
+  ask?: Ask;
+  told?: string;
+  /** 残ることの知らせ */
+  note?: string;
+  /** 見出し・幅・class。1 つ目は商品の名 */
+  heads: [string, number?, string?][];
+  rows: Row[];
+}
+export const PRICES: Win["heads"] = [
+  ["商品"],
+  ["今の売価", 122, "num was"],
+  ["新しい売価", 122, "num aft"],
+  ["今の原価", 122, "num was"],
+  ["新しい原価", 122, "num"],
+];
+
+/** 「合っている」を押した相手と、確かめた商品と値 */
+const marks = new Map<object, string>();
+/** 決めた後と、バックアップから戻した後。前の「合っている」を使わない */
+export const forget = () => {
+  marks.clear();
+};
+
+const winView = view();
+let win: Win | null = null;
+let make: () => Win | null = () => null;
+let from: HTMLElement | null = null; // 窓を出したボタン
+let opened = 0;
+let sure = ""; // 決めた一覧。元の処理へ通す間だけ持つ
+
+const text = (w: Win | null) =>
+  JSON.stringify(w?.list, (k, v: unknown) => (k === "who" ? undefined : v));
+const okAt = (r: Row) => JSON.stringify([r.no, r.name, r.stop]);
+const passed = (r: Row) => marks.get(r.who) === okAt(r);
+/** 残っている物の数。stops は、そのうち「合っている」を押していない数。決めるボタンも、もう一度保存も、これが 0 でなければ通さない */
+const leftOf = (w: Win) => {
+  const stops = w.rows.filter((r) => r.stop && !passed(r)).length;
+  const asks = [w.ask, ...w.rows.map((r) => r.ask)].filter((a) => a && !a.v).length;
+  return { stops, need: stops + asks };
+};
+
+/** 窓を出す。出さずに通すときは false */
+export function confirm(b: HTMLElement, of: () => Win | null): boolean {
+  const w = sure ? null : of();
+  if (!w) return false;
+  [win, make, from] = [w, of, b];
+  winView.redraw();
+  dlgopen("cdlg", true);
+  $("clst").scrollTop = 0;
+  opened = Date.now();
+  $("cdlgt").focus();
+  return true;
+}
+/** 元のボタンの処理へ通す */
+function pass(b: HTMLElement, was: string) {
+  sure = was;
+  try {
+    b.click();
+  } finally {
+    sure = "";
+  }
+  if (!S.lostBy) forget();
+}
+/** 保存に失敗したときの、もう一度保存。一覧が決めたときと同じで、残りも無ければ、窓を出さずに通す。
+ *  決めた操作がもう画面に無ければ（別の操作に替わったか、対象が 0 になった）、何もしない */
+export function retry(b: HTMLElement): () => void {
+  const was = sure;
+  const of = make;
+  // 窓を出さない保存は、一覧が無いので、何をどうする操作かで比べる。打ち替えた値は、そのまま保存する
+  const work = () => [S.pick, S.job?.type, !!S.split, S.redit, S.closing];
+  const did = work();
+  return () => {
+    if (!was) {
+      if (!b.hidden && work().every((x, k) => x === did[k])) b.click();
+      return;
+    }
+    const w = of();
+    if (!w) return;
+    if (was === text(w) && !leftOf(w).need) pass(b, was);
+    else if (!b.closest("[hidden]")) b.click();
+  };
+}
+/** 元のボタンの二度押しで、窓のボタンまで押さない。焦点も移さない */
+const early = (e: MouseEvent) => {
+  if (Date.now() - opened >= 500) return;
+  e.preventDefault();
+  e.stopPropagation();
+};
+/** 答えると描き直し、同じボタンへ焦点を戻す */
+function answered(css: string, set: () => void) {
+  set();
+  win = make();
+  winView.redraw();
+  $("cdlg").querySelector<HTMLElement>(css)?.focus({ preventScroll: true });
+}
+
+/** by は、画面に出ている問いの id。読み上げの名にする */
+const Two = ({ ask, q, by }: { ask: Ask; q: string | number; by: string }) => (
+  <span className="seg" role="group" aria-labelledby={by}>
+    {(["yes", "no"] as const).map((x) => (
+      <button
+        type="button"
+        data-q={q}
+        data-v={x}
+        aria-pressed={ask.v === x}
+        key={x}
+        onClick={() => {
+          answered(`[data-q="${q}"][data-v="${x}"]`, () => {
+            ask.set(x);
+          });
+        }}
+      >
+        {ask[x]}
+      </button>
+    ))}
+  </span>
+);
+const Must = ({
+  on,
+  text: t,
+  id,
+  children,
+}: {
+  on: boolean;
+  text: string;
+  id?: string;
+  children: ReactNode;
+}) => (
+  <span className={on ? "" : "need"}>
+    <b id={id}>{t}</b>
+    <br />
+    {children}
+  </span>
+);
+function Why({ r, k }: { r: Row; k: number }) {
+  const on = passed(r);
+  const all: ReactNode[] = [
+    r.stop && (
+      <Must on={on} text={r.stop.why}>
+        <span className="seg one">
+          <button
+            type="button"
+            data-ok={k}
+            aria-pressed={on}
+            aria-label={`${r.name}は、合っている`}
+            onClick={() => {
+              answered(`[data-ok="${k}"]`, () => {
+                if (on) marks.delete(r.who);
+                else marks.set(r.who, okAt(r));
+              });
+            }}
+          >
+            {on ? "✓ 合っている" : "合っている"}
+          </button>
+        </span>
+      </Must>
+    ),
+    r.ask && (
+      <Must on={!!r.ask.v} text={r.ask.text} id={`cq${k}`}>
+        <Two ask={r.ask} q={k} by={`cn${k} cq${k}`} />
+      </Must>
+    ),
+    r.ask?.say,
+    ...(r.why ?? []),
+  ].filter(Boolean);
+  return (
+    <td className="why">
+      {all.map((x, n) => (
+        <Fragment key={n}>
+          {n > 0 && <br />}
+          {x}
+        </Fragment>
+      ))}
+    </td>
+  );
+}
+function Body({ w, n }: { w: Win; n: number }) {
+  const { rows } = w;
+  const unit = rows.length < w.list.length ? "行" : "商品"; // 色違いをまとめた行があれば、行で数える
+  const top = rows.filter((r) => r.ask ?? r.stop);
+  const news = rows.filter((r) => !top.includes(r) && r.why?.length);
+  const rest = rows.filter((r) => !top.includes(r) && !news.includes(r));
+  const has = top.length + news.length > 0;
+  const heads: Win["heads"] = has
+    ? [...w.heads, [top.length ? "確かめること" : "お知らせ", 340, "why"]]
+    : w.heads;
+  const parts: [string, Row[]][] = [
+    ["確かめる商品", top],
+    ["お知らせのある商品", news],
+    ...[...new Set(rest.map((r) => r.part ?? "ほかの商品"))].map((p): [string, Row[]] => [
+      p,
+      rest.filter((r) => (r.part ?? "ほかの商品") === p),
+    ]),
+  ];
+  const named = has || rest.some((r) => r.part);
+  return (
+    <table>
+      <colgroup id="ccols">
+        <Fragment key={n}>
+          {heads.map(([t, width]) => (
+            <col style={width ? { width } : undefined} key={t} />
+          ))}
+        </Fragment>
+      </colgroup>
+      <thead>
+        <tr id="cheads">
+          <Fragment key={n}>
+            {heads.map(([t, , cls = ""]) => (
+              <th className={cls} key={t}>
+                {t}
+              </th>
+            ))}
+          </Fragment>
+        </tr>
+      </thead>
+      <tbody id="crows">
+        <Fragment key={n}>
+          {parts.map(
+            ([t, v]) =>
+              v.length > 0 && (
+                <Fragment key={t}>
+                  {named && (
+                    <tr className="part">
+                      <td colSpan={heads.length}>{`${t}　${v.length}${unit}`}</td>
+                    </tr>
+                  )}
+                  {v.map((r) => (
+                    <tr key={rows.indexOf(r)}>
+                      <th scope="row" id={`cn${rows.indexOf(r)}`}>
+                        {r.name}
+                      </th>
+                      {r.c.map((x, k) => (
+                        <td className={w.heads[k + 1][2] ?? ""} key={k}>
+                          {Array.isArray(x) ? (
+                            <>
+                              {x[0]}
+                              <small className="u">{x[1]}</small>
+                            </>
+                          ) : (
+                            x
+                          )}
+                        </td>
+                      ))}
+                      {has && <Why r={r} k={rows.indexOf(r)} />}
+                    </tr>
+                  ))}
+                </Fragment>
+              ),
+          )}
+        </Fragment>
+      </tbody>
+    </table>
+  );
+}
+const NONE: Win = { list: [], title: "", go: "", sums: [], heads: [], rows: [] };
+export function Confirm() {
+  const n = winView.useKey();
+  const w = win ?? NONE;
+  const { ask } = w;
+  const { stops, need } = leftOf(w);
+  const plain = !w.rows.some((r) => r.ask ?? r.stop ?? r.why?.length);
+  const cls = (on: boolean, name: string) => (win ? (on ? name : "") : undefined);
+  return (
+    <dialog
+      id="cdlg"
+      className={cls(plain, "slim")}
+      aria-labelledby="cdlgt"
+      onMouseDownCapture={early}
+      onClickCapture={early}
+    >
+      <div className="chead">
+        <h2 id="cdlgt" tabIndex={-1}>
+          {w.title}
+        </h2>
+        <p id="cfrom">{w.from}</p>
+      </div>
+      <div id="csum">
+        {w.sums.map(([t, x]) => (
+          <div key={t}>
+            <span>{t}</span>
+            <b>{x}</b>
+          </div>
+        ))}
+      </div>
+      <div id="cyr" className={cls(!!ask && !ask.v, "need")} hidden={!ask && !w.told}>
+        {ask && (
+          <Fragment key={n}>
+            <b id="cyq">{ask.text}</b>
+            <Two ask={ask} q="year" by="cyq" />
+            <span>{ask.say}</span>
+          </Fragment>
+        )}
+        {w.told}
+      </div>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 焦点が当たらないと、キーボードだけでは一覧を動かせない */}
+      <div id="clst" tabIndex={0} role="region" aria-label="商品の一覧">
+        <Body w={w} n={n} />
+      </div>
+      <div className="cfoot">
+        <p id="cleft" role="status" className={cls(need > 0, "ng")}>
+          {need
+            ? `あと${need}${need > 9 ? "か所" : "つ"}${stops ? "確かめると、進めます" : "答えると、入れられます"}。`
+            : w.note}
+        </p>
+        <button
+          type="button"
+          id="cstop"
+          className="tlink2"
+          onClick={() => {
+            dlgopen("cdlg", false);
+          }}
+        >
+          戻って直す
+        </button>
+        <button
+          type="button"
+          id="cgo"
+          className="go"
+          disabled={need > 0}
+          onClick={() => {
+            dlgopen("cdlg", false);
+            if (from) pass(from, text(win));
+          }}
+        >
+          {w.go}
+        </button>
+      </div>
+    </dialog>
+  );
+}
