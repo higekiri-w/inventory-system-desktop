@@ -436,8 +436,9 @@ export function fileWin(): Win {
       ["売価を変える商品", `${list.length - add}商品`],
     ],
     heads: PRICES,
-    rows: list.map(({ who, was, to }) => ({
+    rows: list.map(({ who, no, was, to }) => ({
       who,
+      no,
       name: to.name,
       part: isNew(who) ? "新しい商品" : "売価を変える商品",
       stop: priceStop(was.price, to.price, to.cost),

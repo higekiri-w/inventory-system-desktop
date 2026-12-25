@@ -685,7 +685,7 @@ if (more.length) { Object.assign(more.at(-1), { reg: 120, clash: 120 }); prod("�
 if (SCENE === "empty") for (const v of [items, more, houses, brands]) v.length = 0;
 // once は、今回だけ安い原価で仕入れた分 = { cost: いつもの原価, day: 届いた日, n: 数（まだ在庫に入れていなければ l の数） }
 // 仕入れの見本。slip は伝票の数で、届いた数と違うときだけ持つ。put は在庫に入れた数、log は入れたときの前後。
-const ln = (name, arrived, o = {}) => ({ i: typeof name === "string" ? prod(name) : name, arrived, slip: null, put: 0, added: 0, choice: null, settled: false, oldCost: null, priceChoice: null, tagged: false, log: null, ...o });
+const ln = (name, arrived, o = {}) => ({ i: typeof name === "string" ? prod(name) : name, arrived, slip: null, put: 0, added: 0, choice: null, settled: false, oldCost: null, priceChoice: null, tagged: null, log: null, ...o });
 const put = (name, n, a, o) => ln(name, n, { put: n, added: n, log: [a, a + n], ...o });
 const deliveries = SCENE === "empty" ? [] : [
   { house: "みどり糸店", day: "12月22日", lines: [ln("コットン糸 赤", 2, { slip: 3 }), ln("コットン糸 青", 4, { slip: 3 }), ln("コットン糸 白", 3), ln("ファスナー 20cm 紺", 10, { oldCost: 90 })] },
@@ -702,7 +702,7 @@ if (more.length) Object.assign(more[2], { count: 6, app: 6, day: "12月21日", a
 if (more.length) Object.assign(more[5], { count: 12, app: 12, day: "12月21日" });
 let dv = deliveries[0] ?? { house: "", day: "", lines: [] }, cur = 0;  // 開いている仕入れと、右に大きく出している商品
 let result = null, last = "";     // 在庫に入れた直後だけ、右に結果を出す
-let edit = "", hitsFor = null;    // edit は右で打っている欄（伝票の数か原価）。hitsFor は探している言葉
+let edit = "", hitsFor = null;    // edit は右で打っている欄（伝票の数か原価、登録しかけの商品の売価）。hitsFor は探している言葉
 
 const $ = id => document.getElementById(id);
 // 店主が決めることにだけ印を付ける。届くのを待つだけのものには付けない。
@@ -734,6 +734,7 @@ function asks(l) {
   const i = l.i, u = i.unit, out = [], s = `${short(l)}${u}`, o = `${over(l)}${u}`;
   if (edit === "slip") return ask("伝票の数", `<div>${stepper(`<input data-slip data-u="${u}" inputmode="decimal" value="${l.slip ?? l.arrived ?? ""}" aria-label="伝票の数">`)}</div>`, btn("slipok", "決める", "main"), btn("noedit", "やめる", "undo"));
   if (edit === "cost") return ask("伝票の原価", `<label><input data-cost inputmode="numeric" value="${i.cost}" aria-label="伝票の原価"> 円</label>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo"));
+  if (edit === "price") return ask("新しい売価", priceBox(l), btn("priceok", "決める", "main"));
   if (short(l)) out.push(
     l.settled ? told(`足りない${s}は、伝票を直しました。`, undo()) :
     l.choice === "send" ? ask(`あと${s}届くのを待つ`, btn("came", "届いた", "main"), undo()) :
@@ -745,18 +746,18 @@ function asks(l) {
     l.choice === "back" ? ask(`${o}を返す`, btn("settle", "返した", "main"), undo()) :
     ask(`${o}多い`, btn("buy", "買い取る"), btn("back", "返す")));
   if (l.oldCost) out.push(
-    !l.priceChoice ? ask(`原価が${Math.abs(i.cost - l.oldCost)}円${i.cost > l.oldCost ? "上がった" : "下がった"}`, slim2([["前の原価", `${l.oldCost}円`], ["今回の原価", `${i.cost}円`]]), btn("keep", `${i.price}円のまま売る`), btn("change", "売価を変える"), i.cost < l.oldCost ? btn("once", "今回だけ安い") : "") :
+    !l.priceChoice ? ask(`原価が${Math.abs(i.cost - l.oldCost)}円${i.cost > l.oldCost ? "上がった" : "下がった"}`, slim2([["前の原価", `${l.oldCost}円`], ["今回の原価", `${i.cost}円`]]), i.price === null ? "" : btn("keep", `${i.price}円のまま売る`), btn("change", "売価を変える"), i.cost < l.oldCost ? btn("once", "今回だけ安い") : "") :
     l.priceChoice === "once" ? told(`この分が売れたら、原価を${l.oldCost}円に戻します。`, undo("reprice")) :
     l.priceChoice === "keep" ? told(`${i.price}円のまま売ります。`, undo("reprice")) :
-    l.tagged ? told(`値札${i.reg === l.price ? "とレジ" : ""}を${l.price}円に替えました。`, undo("reprice")) :
+    l.tagged ? told(`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円に替えました。`, undo("reprice")) :
     ask("新しい売価", priceBox(l), btn("tag", "値札を替えた", "main"), undo("reprice")));
   return out.join("") + (dv.old ? "" : `<p class="bare lnk">${btn("slipedit", l.slip === null ? "伝票と数が違う" : "伝票の数を直す")}${btn("costedit", "原価が違う")}${l.put ? "" : btn("drop", "この商品を消す")}</p>`);
 }
 const cap = (t, v, cls = "") => `<span class="n ${cls}"><span class="cap">${t}</span>${v}</span>`;
 const pair = (a, b, before, after) => a === b ? `${a}` : `${cap(before, a, "from")}<span class="ar" aria-hidden="true">→</span>${cap(after, b)}`;
 // 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す。
-// 仕入れで打った売価は、値札を替えるまで行だけが持つ。仕入れで商品の売価を変えるのは saveTag だけで、決めた売価は行にも残し、後で言う
-const priceOf = l => l.price === undefined ? l.i.price : l.price, saveTag = l => { l.i.price = l.price = priceOf(l); l.i.tagWait = false; l.tagged = true; };
+// 仕入れで打った売価は、値札を替えるまで行だけが持つ。仕入れで、店にある商品の売価を変えるのは saveTag だけ
+const priceOf = l => l.price === undefined ? l.i.price : l.price, saveTag = l => { const price = l.i.price = priceOf(l); l.i.tagWait = false; l.price = undefined; l.tagged = { price, reg: sends(l.i) }; };
 // 売価をこれから替える行。打ち間違いは、値札を替えるときに確かめる
 const tagLeft = l => l.priceChoice === "change" && !l.tagged;
 const inOut = l => pending(l) ? [have(l.i), R2(have(l.i) + adds(dv, l))] : l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)];
@@ -781,7 +782,7 @@ function pane() {
   const l = dv.lines[cur];
   if (!l) { P.innerHTML = `<h2 tabindex="-1">${dv.house}</h2><p class="quiet" style="margin-top:8px">届いた商品のバーコードを読むと、左に並びます。</p>`; return; }
   P.innerHTML = `<h2 tabindex="-1">${l.i.name}</h2><p class="label">店の在庫</p><p class="big">${bigOf(l)}</p>
-    ${slim2([["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`], ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`]]), ["売価", `${l.i.price}円`], ["原価", `${l.i.cost}円`]])}${asks(l)}`;
+    ${slim2([["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`], ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`]]), ["売価", l.i.price === null ? "—" : `${l.i.price}円`], ["原価", `${l.i.cost}円`]])}${asks(l)}`;
 }
 function brows() {
   $("rows").innerHTML = dv.lines.map((l, k) => `<tr data-k="${k}" class="end"><td>${l.i.group}</td><td>${words1(l.i.size)}</td><td>${l.i.color}</td><td class="num was"></td><td class="num arrived"><input inputmode="numeric" autocomplete="off" ${dv.old ? "readonly" : ""} value="${l.arrived ?? ""}" aria-label="${l.i.name}の届いた数"></td><td class="num stock"></td><td class="word"></td></tr>`).join("");
@@ -795,14 +796,14 @@ function paint() {
     tr.querySelector("input").classList.toggle("blank", l.arrived === null);
     tr.querySelector(".word").innerHTML = bword(l); tr.querySelector(".word").classList.toggle("quiet", !open(l).length);
   });
-  summary(); pane();  // 先にレジへ送る。右の面が、レジも替わったかを言う
+  pane(); summary();
 }
 // 1件の仕入れが、どこまで済んだか
 const moves = d => d.lines.filter(l => pending(l) !== 0), waits = d => d.lines.flatMap(l => open(l).map(t => [l, t]));
 const ended = d => d.lines.length > 0 && !moves(d).length && !waits(d).length;
 // レジの売価: 値札を替えた商品から送る。つながらないうちは待ち、つながったら送る。食い違いは選ぶまで動かさない
-// sendable はレジへ送れる（登録も値札も済み、食い違いも残っていない）、reaches はつながっていればレジの売価が今の売価と同じになる、sends は今レジの売価が変わる。after は、これから決める分
-const sendable = (i, after) => { const x = { ...i, ...after }; return !x.draft && !x.clash && !x.tagWait; }, unsent = i => i.reg !== i.price && sendable(i);
+// sendable はレジへ送れる（値札が済み、食い違いも残っていない）、reaches はつながっていればレジの売価が今の売価と同じになる、sends は今レジの売価が変わる。after は、これから決める分
+const sendable = (i, after) => { const x = { ...i, ...after }; return !x.clash && !x.tagWait; }, unsent = i => i.reg !== i.price && sendable(i);
 const reaches = (i, after) => i.reg === i.price || sendable(i, after) && i.price > 0, sends = (i, after) => reg.ok && i.reg !== i.price && reaches(i, after), allReach = (v, after) => v.some(i => i.reg !== i.price) && v.every(i => reaches(i, after));  // 1 つでも送らない商品があれば、変わったと言わない
 // 届いた日より後に売れた数で数える。届いた日の売上は、前からある分かもしれないので入れない
 const onceN = i => i.once.n ?? i.once.l.put, onceSold = i => days.filter(x => x.y === 2026 && x.m * 100 + x.d > dkey(i.once.day)).reduce((n, x) => n + x.bills.reduce((a, b) => a + b.lines.reduce((c, l) => c + ((b.item?.name ?? l.name) === i.name && b.answer !== "order" ? l.n : 0), 0), 0), 0);
@@ -810,7 +811,7 @@ const onceDue = i => i.once && onceN(i) > 0 && onceSold(i) >= onceN(i);
 let onceBack = null;  // いま戻した商品と、戻す前の値。ホームを離れるまで取り消せる
 const onceRows = () => (onceBack ? `<li><div class="what"><b>${onceBack.i.name}の原価</b><p>いつもの${onceBack.i.cost}円に戻しました。</p></div><button class="plain" data-once="undo">取り消す</button></li>` : "") + all().filter(onceDue).map(i => `<li><div class="what"><b>${i.name}の原価</b><p>安く仕入れた${onceN(i)}${i.unit}が売れました。<br>今 ${i.cost}円、いつも ${i.once.cost}円</p></div><button class="plain" data-once="${i.name}">${i.once.cost}円に戻す</button></li>`).join("");
 const onceReset = i => { const was = { cost: i.cost, once: i.once }; i.cost = i.once.cost; i.once = null; return was; };
-const flush = () => [...items, ...more].filter(i => sends(i)).forEach(i => { i.reg = i.price; }), matched = () => all().every(i => i.reg === i.price);
+const flush = () => all().filter(i => sends(i)).forEach(i => { i.reg = i.price; }), matched = () => all().every(i => i.reg === i.price);
 const regRow = i => i.clash ? [] : [["レジの売価", i.reg === i.price ? `${i.reg}円` : i.reg ? (unsent(i) ? `<span class="ng">${i.reg}円のまま</span>` : `${i.reg}円のまま`) : `<span class="ng">まだない</span>`]];
 const settleClash = (i, useReg) => { if (useReg) { i.price = i.reg = i.clash; i.tagWait = have(i) > 0; back = null; } i.clash = null; };
 const sentText = (v, one) => !allReach(v) ? "" : reg.ok ? `レジも${one ? `${one.price}円に` : ""}変わりました。` : "レジには、つながると届きます。";
@@ -2330,8 +2331,9 @@ $("rows").addEventListener("input", e => {
 });
 $("rows").addEventListener("focusout", e => { const l = dv.lines[+e.target.closest("tr").dataset.k]; if (l) e.target.value = l.arrived ?? ""; });
 $("rows").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("bq").focus(); } });
-$("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e.target.dataset)) return; const v = digits(e.target.value); dv.lines[cur].price = v ? +v : null; });
-$("pane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("pane").querySelector("[data-act=slipok], [data-act=costok], [data-act=tag]").focus(); });
+$("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e.target.dataset)) return; const v = digits(e.target.value), price = v ? +v : null, l = dv.lines[cur];
+  if (l.i.draft) { l.i.price = price; l.priceChoice = v ? "keep" : null; } else l.price = price; });  // 登録しかけの商品には、貼り替える値札が無い。打った売価を、そのまま登録する売価にする
+$("pane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("pane").querySelector("[data-act=slipok], [data-act=costok], [data-act=priceok], [data-act=tag]").focus(); });
 $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act) return;
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
@@ -2344,7 +2346,7 @@ $("pane").addEventListener("click", e => {
     const b = box(act === "slipok" ? "slip" : "cost"), v = act === "slipok" ? amount(b.value, l.i.unit) ?? "" : digits(b.value);
     if (v === "" || +v >= 1e6 || (act === "costok" && !+v)) { err(b, v !== "" ? "数を確かめる" : "数を打つ"); return; }
     if (act === "slipok") { l.slip = +v === l.arrived ? null : +v; l.choice = null; l.settled = false; }
-    else { const was = l.oldCost ?? l.i.cost; l.i.cost = +v; l.oldCost = was === +v ? null : was; if (l.i.once?.l === l) l.i.once = null; l.priceChoice = null; l.price = undefined; l.tagged = false; }
+    else { const was = l.oldCost ?? l.i.cost; l.i.cost = +v; l.oldCost = was === +v ? null : was; if (l.i.once?.l === l) l.i.once = null; l.priceChoice = null; l.tagged = null; }
     edit = "";
   }
   else if (act === "drop") { dv.lines.splice(cur, 1); bkeep(dv); cur = Math.max(0, Math.min(cur, dv.lines.length - 1)); brows(); paint(); $("bq").focus(); return; }
@@ -2352,9 +2354,10 @@ $("pane").addEventListener("click", e => {
   else if (act === "settle") l.settled = true;
   else if (act === "came") { l.arrived = l.slip; l.choice = null; qty(cur).value = l.arrived; }
   else if (act === "once") { l.priceChoice = act; l.i.once = { cost: l.oldCost, day: dv.day, l }; }
-  else if (act === "keep" || act === "change") l.priceChoice = act;
-  else if (act === "reprice") { if (l.priceChoice === "once") l.i.once = null; l.priceChoice = null; l.price = undefined; l.tagged = false; }
-  else if (act === "tag") { if (!(priceOf(l) > 0)) { err(box("price"), "売価を打つ"); return; } saveTag(l); }
+  else if (act === "keep" || act === "change" && l.i.draft) { l.priceChoice = "keep"; if (act === "change") edit = "price"; }
+  else if (act === "change") l.priceChoice = act;
+  else if (act === "reprice") { if (l.priceChoice === "once") l.i.once = null; l.priceChoice = null; l.price = undefined; l.tagged = null; }
+  else if (act === "tag" || act === "priceok") { if (!(priceOf(l) > 0)) { err(box("price"), "売価を打つ"); return; } if (act === "tag") saveTag(l); else edit = ""; }
   else l.choice = act;
   paint(); ($("pane").querySelector("input") ?? $("pane").querySelector("h2")).focus();
 });
@@ -2400,7 +2403,8 @@ function boxWin() {
       if (short(l) && !l.settled) why.push(`伝票は${l.slip}${u}。${short(l)}${u}足りない`);
       if (over(l) && l.choice !== "buy" && !l.settled) why.push(`伝票は${l.slip}${u}。多い${over(l)}${u}は入れません`);
       if (l.oldCost) why.push(`原価が${yen(l.oldCost)}から${yen(to.cost)}に${to.cost > l.oldCost ? "上がった" : "下がった"}`);
-      return { who: l, name: i.name, ask: q.asks, need: q.asks && !q.v, set: v => { l.counted = [q.at, v]; stocks(); }, why, stop: tagLeft(l) ? undefined : priceStop(undefined, to.price, to.cost), c: [`${sign(to.n)}${small(u)}`, was.have, R2(was.have + to.add), yen(money(to))] };
+      if (to.price === null) why.push("新しい売価がまだ");
+      return { who: l, no: i.no, name: i.name, ask: q.asks, need: q.asks && !q.v, set: v => { l.counted = [q.at, v]; stocks(); }, why, stop: tagLeft(l) ? undefined : priceStop(undefined, to.price, to.cost), c: [`${sign(to.n)}${small(u)}`, was.have, R2(was.have + to.add), yen(money(to))] };
     }),
   };
 }
@@ -2409,7 +2413,7 @@ function priceWin() {
   const l = dv.lines[cur], i = l.i, price = priceOf(l), stop = price ? priceStop(i.price, price, i.cost) : undefined; if (!stop) return null;
   return {
     list: [{ who: l, no: i.no, was: { price: i.price }, to: { price, cost: i.cost } }], title: "この売価に変えますか", go: "これで変える", sums: [], heads: PRICES,
-    rows: [{ who: l, name: i.name, stop, c: [yenOr(i.price), yenOr(price), yenOr(l.oldCost), yen(i.cost)] }],
+    rows: [{ who: l, no: i.no, name: i.name, stop, c: [yenOr(i.price), yenOr(price), yenOr(l.oldCost), yen(i.cost)] }],
   };
 }
 const kmade = () => kready().map(x => { const [size, color] = [ktext(x.size), ktext(x.color)]; return { who: x, no: digits(x.jan), was: {}, to: { qty: knum(x.qty), dept: kval(x, "dept"), item: { group: ktext(x.name), kind: [size, color].filter(Boolean).join(" "), size, color, name: ktitle(x), unit: kval(x, "unit"), price: knum(x.price), cost: knum(x.cost), supplier: kval(x, "maker"), note: ktext(x.note) } } }; });
@@ -2429,7 +2433,7 @@ function fileWin() {
   return {
     list, title: "この内容で取り込みますか", from: "商品一覧.csv", go: "これで取り込む", note: rest ? `決めていない${rest}商品は、取り込まずに残します。` : "",
     sums: [["新しい商品", `${add}商品`], ["売価を変える商品", `${list.length - add}商品`]], heads: PRICES,
-    rows: list.map(({ who, was, to }) => ({ who, name: to.name, part: isNew(who) ? "新しい商品" : "売価を変える商品", stop: priceStop(was.price, to.price, to.cost), c: [yenOr(was.price), yenOr(to.price), yenOr(was.cost), yen(to.cost)] })),
+    rows: list.map(({ who, no, was, to }) => ({ who, no, name: to.name, part: isNew(who) ? "新しい商品" : "売価を変える商品", stop: priceStop(was.price, to.price, to.cost), c: [yenOr(was.price), yenOr(to.price), yenOr(was.cost), yen(to.cost)] })),
   };
 }
 // 1 行の仲間は、今の値段がみな同じ。在庫がなければ、替える値札もない
@@ -2439,7 +2443,7 @@ function repriceWin() {
   return {
     list, title: "この売価に変えますか", go: "これで変える", note: rest ? `まだの行が${rest}つ残ります。` : "",
     sums: [["売価を変える商品", `${list.length}商品`], ["値札を替える商品", `${tags}商品`]], heads: PRICES,
-    rows: f.map(x => { const [{ who: i, was, to }] = xchanges([x]), stop = priceStop(was.price, to.price, to.cost); return { who: x, name: `${xname(x.v)}${x.v.length > 1 ? `（${x.v.length}${i.color ? "色" : "つ"}）` : ""}`, stop, why: !stop && to.price < was.price ? ["売価が下がる"] : [], c: [yenOr(was.price), yen(to.price), yen(was.cost), yen(to.cost)] }; }),
+    rows: f.map(x => { const [{ who: i, was, to }] = xchanges([x]), stop = priceStop(was.price, to.price, to.cost); return { who: x, no: x.v.map(y => y.no).join(), name: `${xname(x.v)}${x.v.length > 1 ? `（${x.v.length}${i.color ? "色" : "つ"}）` : ""}`, stop, why: !stop && to.price < was.price ? ["売価が下がる"] : [], c: [yenOr(was.price), yen(to.price), yen(was.cost), yen(to.cost)] }; }),
   };
 }
 function tagWin() {
@@ -2449,7 +2453,7 @@ function tagWin() {
     list: v.map(i => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })), title: "この値札を、全部替えましたか", go: "全部替えた", sums: [["商品", `${v.length}商品`]],
     ask: allReach(v, { tagWait: false }) && { html: reg.ok ? "レジの売価も、新しい値札と同じになります。" : "レジの売価も、つながると新しい値札と同じになります。" },
     heads: [["商品"], ["店の在庫", 100, "num"], ["今のレジ", 122, "num was"], ["新しい値札", 122, "num aft"]],
-    rows: v.map(i => ({ who: i, name: i.name, c: [`${have(i)}${small(i.unit)}`, yenOr(i.reg), yenOr(i.price)] })),
+    rows: v.map(i => ({ who: i, no: i.no, name: i.name, c: [`${have(i)}${small(i.unit)}`, yenOr(i.reg), yenOr(i.price)] })),
   };
 }
 function regWin() {
@@ -2457,7 +2461,7 @@ function regWin() {
   return {
     list: v.map(i => ({ who: i, no: i.no, was: { price: i.clash }, to: { price: i.price, reg: next(i) } })), title: "レジの売価を、アプリに合わせますか", go: "これで合わせる", sums: [["商品", `${v.length}商品`]],
     heads: [["商品"], ["今のレジ", 122, "num was"], ["新しいレジ", 122, "num aft"]],
-    rows: v.map(i => ({ who: i, name: i.name, stop: priceStop(i.clash, i.price, i.cost), c: [yenOr(i.clash), yenOr(next(i))] })),
+    rows: v.map(i => ({ who: i, no: i.no, name: i.name, stop: priceStop(i.clash, i.price, i.cost), c: [yenOr(i.clash), yenOr(next(i))] })),
   };
 }
 function zeroWin() {
@@ -2467,7 +2471,7 @@ function zeroWin() {
     list: v.map(i => ({ who: i, no: i.no, was: { n: have(i) }, to: { n: 0 } })), title: "この商品を、在庫なしにしますか", from: "2026年の棚卸し", go: "在庫なしにする",
     sums: [["商品", `${v.length}商品`], ["減る在庫", some.length ? both(some.map(i => [have(i), i.unit]), "点") : "なし"], ["減る金額（原価）", yen(some.reduce((n, i) => n + lose(i), 0))]],
     heads: [["商品"], ["今の在庫", 100, "num was"], ["数えた後", 100, "num aft"], ["減る金額", 158, "num"]],
-    rows: v.map(i => ({ who: i, name: i.name, stop: zeroStop(i), c: [`${have(i)}${small(i.unit)}`, 0, have(i) > 0 ? yen(lose(i)) : "—"] })),
+    rows: v.map(i => ({ who: i, no: i.no, name: i.name, stop: zeroStop(i), c: [`${have(i)}${small(i.unit)}`, 0, have(i) > 0 ? yen(lose(i)) : "—"] })),
   };
 }
 // 窓を出すボタン。null を返すときは、窓を出さずにそのまま通す。tag だけは、仕入れの面のボタン

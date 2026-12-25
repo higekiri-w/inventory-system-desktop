@@ -23,8 +23,8 @@ export interface Row {
   /** 答えを付ける相手 */
   who: object;
   name: string;
-  /** 打ち直せる番号。替わると「合っている」が外れる */
-  no?: string;
+  /** 番号。替わると「合っている」が外れる */
+  no: string;
   c: Cell[];
   part?: string;
   ask?: Ask;

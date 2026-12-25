@@ -1228,6 +1228,7 @@ export function tagWin(): Win | null {
     ],
     rows: v.map((i) => ({
       who: i,
+      no: i.no,
       name: i.name,
       c: [[have(i), i.unit], yenOr(i.reg), yenOr(i.price)],
     })),

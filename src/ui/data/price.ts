@@ -2,7 +2,7 @@
 import { dkey, have, yen } from "../shared";
 import { S } from "../state";
 import { reg } from "./config";
-import { all, everything, saveItem } from "./goods";
+import { all, saveItem } from "./goods";
 import { days } from "./sales";
 import type { Item, Stop } from "./types";
 
@@ -20,10 +20,10 @@ export const priceStop = (
   return why.length ? { why: why.join("。"), at: [was, now, cost] } : undefined;
 };
 
-/** レジへ送れる。登録も値札も済み、食い違いも残っていない。after は、これから決める分 */
+/** レジへ送れる。値札が済み、食い違いも残っていない。after は、これから決める分 */
 const ready = (i: Item, after: Partial<Item> = {}) => {
-  const { draft, clash, tagWait } = { ...i, ...after };
-  return !draft && !clash && !tagWait;
+  const { clash, tagWait } = { ...i, ...after };
+  return !clash && !tagWait;
 };
 /** 今の売価が、まだレジに届いていない */
 export const unsent = (i: Item): boolean => i.reg !== i.price && ready(i);
@@ -34,7 +34,7 @@ const reaches = (i: Item, after?: Partial<Item>) =>
 export const sends = (i: Item, after?: Partial<Item>): boolean =>
   reg.ok && i.reg !== i.price && reaches(i, after);
 export function flush(): void {
-  for (const i of everything()) if (sends(i)) saveItem(i, { reg: i.price });
+  for (const i of all()) if (sends(i)) saveItem(i, { reg: i.price });
 }
 /** レジの売価が、どの商品も今の売価と同じ */
 export const matched = (): boolean => all().every((i) => i.reg === i.price);

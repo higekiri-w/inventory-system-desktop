@@ -264,6 +264,7 @@ export function regWin(): Win {
     heads: [["商品"], ["今のレジ", 122, "num was"], ["新しいレジ", 122, "num aft"]],
     rows: v.map((i) => ({
       who: i,
+      no: i.no,
       name: i.name,
       stop: priceStop(i.clash, i.price, i.cost),
       c: [yenOr(i.clash), yenOr(next(i))],

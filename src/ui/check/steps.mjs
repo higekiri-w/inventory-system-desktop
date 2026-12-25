@@ -51,6 +51,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("pane").querySelector("[data-cost]"), 250);
   press("pane", "決める");
   press("pane", "売価を変える");
+  press("pane", "決める"); // 登録しかけの商品には、値札のボタンが無い
   press("pane", "選び直す");
   assert.match($("pane").textContent, /売価.*円/);
 }

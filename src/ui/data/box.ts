@@ -2,6 +2,7 @@
 import { R2, dkey, have } from "../shared";
 import { SCENE } from "../state";
 import { moveStock, product, saveItem } from "./goods";
+import { sends } from "./price";
 import { lateCut } from "./regist";
 import type { Change, Delivery, Item, Line, Received } from "./types";
 
@@ -15,7 +16,7 @@ export const ln = (i: Item, arrived: number | null, o: Partial<Line> = {}): Line
   settled: false,
   oldCost: null,
   priceChoice: null,
-  tagged: false,
+  tagged: null,
   log: null,
   ...o,
 });
@@ -97,11 +98,11 @@ export const adds = (d: Delivery, l: Line) =>
   countOf(d, l).v === "yes" ? 0 : Math.max(pending(l), -l.added);
 /** この行の売価。打っていなければ、商品の売価 */
 export const priceOf = (l: Line) => (l.price === undefined ? l.i.price : l.price);
-/** 値札を替えた。仕入れで商品の売価を変えるのは、ここだけ。決めた売価は行にも残し、後で言う */
+/** 値札を替えた。仕入れで、店にある商品の売価を変えるのは、ここだけ */
 export const saveTag = (l: Line) => {
   const price = priceOf(l);
   saveItem(l.i, { price, tagWait: false });
-  saveLine(l, { price, tagged: true });
+  saveLine(l, { price: undefined, tagged: { price, reg: sends(l.i) } });
 };
 /** 売価をこれから替える行。打ち間違いは、値札を替えるときに確かめる */
 export const tagLeft = (l: Line) => l.priceChoice === "change" && !l.tagged;

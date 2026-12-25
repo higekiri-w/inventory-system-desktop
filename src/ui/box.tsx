@@ -90,7 +90,7 @@ const cur = () => S.cur; // 右に大きく出している商品
 const result = () => S.result; // 在庫に入れた直後だけ、右に結果を出す
 let last = "";
 let undo: (() => void) | null = null; // 在庫に入れた直後だけ、取り消せる
-let edit = ""; // 右で打っている欄（伝票の数か原価）
+let edit = ""; // 右で打っている欄（伝票の数か原価、登録しかけの商品の売価）
 let hitsFor: string | null = null; // 探している言葉
 /** 右の欄のエラー。打ち直して消えた後は、描き直すまで空の text で残る */
 let bad: { box: string; text: string } | null = null;
@@ -175,6 +175,19 @@ function Entry({
     </div>
   );
 }
+const PriceBox = ({ l }: { l: Line }) => (
+  <Entry box="price" label unit=" 円">
+    {(c) => (
+      <input
+        data-price=""
+        className={c}
+        inputMode="numeric"
+        defaultValue={priceOf(l) ?? ""}
+        aria-label={`${l.i.name}の売価`}
+      />
+    )}
+  </Entry>
+);
 function Asks({ l }: { l: Line }) {
   const i = l.i;
   const u = i.unit;
@@ -222,6 +235,15 @@ function Asks({ l }: { l: Line }) {
         </Btn>
         <Btn act="noedit" cls="undo">
           やめる
+        </Btn>
+      </Ask>
+    );
+  if (edit === "price")
+    return (
+      <Ask title="新しい売価">
+        <PriceBox l={l} />
+        <Btn act="priceok" cls="main">
+          決める
         </Btn>
       </Ask>
     );
@@ -284,7 +306,7 @@ function Asks({ l }: { l: Line }) {
                 ["今回の原価", `${i.cost}円`],
               ]}
             />
-            <Btn act="keep">{`${i.price}円のまま売る`}</Btn>
+            {i.price !== null && <Btn act="keep">{`${i.price}円のまま売る`}</Btn>}
             <Btn act="change">売価を変える</Btn>
             {i.cost < l.oldCost && <Btn act="once">今回だけ安い</Btn>}
           </Ask>
@@ -297,22 +319,12 @@ function Asks({ l }: { l: Line }) {
             <Undo act="reprice" />
           </Told>
         ) : l.tagged ? (
-          <Told text={`値札${i.reg === l.price ? "とレジ" : ""}を${l.price}円に替えました。`}>
+          <Told text={`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円に替えました。`}>
             <Undo act="reprice" />
           </Told>
         ) : (
           <Ask title="新しい売価">
-            <Entry box="price" label unit=" 円">
-              {(c) => (
-                <input
-                  data-price=""
-                  className={c}
-                  inputMode="numeric"
-                  defaultValue={priceOf(l) ?? ""}
-                  aria-label={`${i.name}の売価`}
-                />
-              )}
-            </Entry>
+            <PriceBox l={l} />
             <Btn act="tag" cls="main">
               値札を替えた
             </Btn>
@@ -436,7 +448,7 @@ function PaneBody() {
         rows={[
           ["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`],
           ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`] as [string, string]]),
-          ["売価", `${l.i.price}円`],
+          ["売価", l.i.price === null ? "—" : `${l.i.price}円`],
           ["原価", `${l.i.cost}円`],
         ]}
       />
@@ -480,7 +492,13 @@ function paneInput(e: ReactInputEvent) {
   const b = e.target as HTMLInputElement;
   if (!("price" in b.dataset)) return;
   const v = digits(b.value);
-  saveLine(dv().lines[cur()], { price: v ? +v : null });
+  const price = v ? +v : null;
+  const l = dv().lines[cur()];
+  // 登録しかけの商品には、貼り替える値札が無い。打った売価を、そのまま登録する売価にする
+  if (l.i.draft) {
+    saveItem(l.i, { price });
+    saveLine(l, { priceChoice: v ? "keep" : null });
+  } else saveLine(l, { price });
 }
 function paneKey(e: KeyboardEvent) {
   if (
@@ -490,7 +508,7 @@ function paneKey(e: KeyboardEvent) {
   )
     return;
   e.preventDefault();
-  focusIn("pane", "[data-act=slipok], [data-act=costok], [data-act=tag]");
+  focusIn("pane", "[data-act=slipok], [data-act=costok], [data-act=priceok], [data-act=tag]");
 }
 function paneClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
@@ -540,12 +558,7 @@ function paneClick(e: MouseEvent) {
     } else {
       const was = l.oldCost ?? i.cost;
       saveItem(i, { cost: +v, ...(i.once?.l === l ? { once: null } : {}) });
-      saveLine(l, {
-        oldCost: was === +v ? null : was,
-        priceChoice: null,
-        price: undefined,
-        tagged: false,
-      });
+      saveLine(l, { oldCost: was === +v ? null : was, priceChoice: null, tagged: null });
     }
     edit = "";
   } else if (act === "drop") {
@@ -564,16 +577,20 @@ function paneClick(e: MouseEvent) {
   } else if (act === "once") {
     saveLine(l, { priceChoice: act });
     saveItem(i, { once: { cost: l.oldCost, day: dv().day, l } });
-  } else if (act === "keep" || act === "change") saveLine(l, { priceChoice: act });
+  } else if (act === "keep" || (act === "change" && i.draft)) {
+    saveLine(l, { priceChoice: "keep" });
+    if (act === "change") edit = "price";
+  } else if (act === "change") saveLine(l, { priceChoice: act });
   else if (act === "reprice") {
     if (l.priceChoice === "once") saveItem(i, { once: null });
-    saveLine(l, { priceChoice: null, price: undefined, tagged: false });
-  } else if (act === "tag") {
+    saveLine(l, { priceChoice: null, price: undefined, tagged: null });
+  } else if (act === "tag" || act === "priceok") {
     if (!((priceOf(l) ?? 0) > 0)) {
       ng("price", "売価を打つ");
       return;
     }
-    saveTag(l);
+    if (act === "tag") saveTag(l);
+    else edit = "";
   } else saveLine(l, { choice: act });
   paint();
   ($("pane").querySelector("input") ?? $("pane").querySelector<HTMLElement>("h2"))?.focus();
@@ -710,8 +727,8 @@ export function paint(big: number | null = null) {
   tooMany = big;
   bad = null;
   lineView.patch();
-  summary(); // 先にレジへ送る。右の面が、レジも替わったかを言う
   paneView.redraw();
+  summary();
 }
 /** 上の帯と下の帯。summary() から呼ぶ */
 export function boxfoot() {
@@ -805,7 +822,7 @@ export function priceWin(): Win | null {
     go: "これで変える",
     sums: [],
     heads: PRICES,
-    rows: [{ who: l, name: i.name, stop, c }],
+    rows: [{ who: l, no: i.no, name: i.name, stop, c }],
   };
 }
 export function boxWin(): Win {
@@ -863,8 +880,10 @@ export function boxWin(): Win {
         why.push(
           `原価が${yen(l.oldCost)}から${yen(to.cost)}に${to.cost > l.oldCost ? "上がった" : "下がった"}`,
         );
+      if (to.price === null) why.push("新しい売価がまだ");
       return {
         who: l,
+        no: i.no,
         name: i.name,
         ask: count.asks
           ? {

@@ -717,6 +717,7 @@ export function zeroWin(): Win | null {
     ],
     rows: v.map((i) => ({
       who: i,
+      no: i.no,
       name: i.name,
       stop: zeroStop(i),
       c: [[have(i), i.unit], 0, have(i) > 0 ? yen(lose(i)) : "—"],

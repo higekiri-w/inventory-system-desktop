@@ -74,9 +74,10 @@ export interface Line {
   settled: boolean;
   oldCost: number | null;
   priceChoice: string | null;
-  /** 打った売価。値札を替えるまで、商品の売価は変えない。替えた後は、そのとき決めた売価 */
+  /** 打った売価。値札を替えるまで、商品の売価は変えない */
   price?: number | null;
-  tagged: boolean;
+  /** 値札を替えたとき、決めた売価と、レジも変わったか */
+  tagged: { price: number | null; reg: boolean } | null;
   log: [number, number] | null;
   /** もう数えた分か。聞いた数と計数、答え */
   counted?: [at: string, v: Answer];

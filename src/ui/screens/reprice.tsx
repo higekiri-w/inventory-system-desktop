@@ -350,6 +350,7 @@ export function repriceWin(): Win {
       const stop = priceStop(was.price, to.price, to.cost);
       return {
         who: x,
+        no: x.v.map((y) => y.no).join(),
         name: `${nameOf(x.v)}${x.v.length > 1 ? `（${x.v.length}${i.color ? "色" : "つ"}）` : ""}`,
         stop,
         why: !stop && to.price < (was.price ?? 0) ? ["売価が下がる"] : [],
