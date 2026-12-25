@@ -422,51 +422,97 @@ fn test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers(
 }
 
 #[test]
-fn test_restore_missing_req901_broken_index_or_rowid_keeps_each_products_own_values() {
-    // REQ-901 / 71 §71.7 ステップ 2a: 主キーの索引か、商品の表の行番号が壊れても、復元の前の値は、その商品のもの。
-    // 行番号は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（19 byte）の前に在る。赤は 2、青は 3
+fn test_restore_missing_req901_damaged_bytes_keep_each_products_own_key_number_and_values() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 主キーの索引、商品の表の行番号、部門・取引先の登録日時が壊れても、3 商品とも、
+    // 自分のキー・番号・復元の前の値が残る。部門の表も読めなければ、値だけが無い
+    type Damage<'a> = (&'a str, &'a dyn Fn(&mut [u8], &[u8]));
     const INDEX: &str = "sqlite_autoindex_products_1";
-    let red_to_blue = |page: &mut [u8], at: usize| {
-        assert_eq!(page[at], 2);
-        page[at] = 3;
+    let find = |page: &[u8], text: &[u8]| {
+        let mut parts = page.windows(text.len());
+        parts.position(|part| part == text).unwrap()
     };
-    type Damage<'a> = &'a dyn Fn(&mut [u8], usize);
-    let cases: [(&str, &str, Damage); 3] = [
+    // 行番号（赤は 2、青は 3）は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（19 byte）の前に在る
+    let renumber = |page: &mut [u8], at: usize, to: u8| {
+        assert_eq!(page[at], 2);
+        page[at] = to;
+    };
+    let index_red_to_blue = |page: &mut [u8], red: &[u8]| renumber(page, find(page, red) + 36, 3);
+    let table_red_to = |page: &mut [u8], red: &[u8], to| renumber(page, find(page, red) - 20, to);
+    // 登録日時は、名前のすぐ後に在る
+    let created_at = |page: &mut [u8], name: &str| {
+        let at = find(page, name.as_bytes()) + name.len();
+        page[at] = 0xFF;
+    };
+    let cases: [(&str, &[Damage], bool); 6] = [
         (
             "索引の赤が、青の行を指す",
-            INDEX,
-            &|page, key| red_to_blue(page, key + 36),
+            &[(INDEX, &index_red_to_blue)],
+            true,
         ),
-        ("索引の全部を読めない", INDEX, &|page, _| {
-            unreadable(page)
-        }),
+        (
+            "索引の全部を読めない",
+            &[(INDEX, &|page, _| unreadable(page))],
+            true,
+        ),
         (
             "表の赤の行番号が、青と同じ",
-            "products",
-            &|page, key| red_to_blue(page, key - 20),
+            &[("products", &|page, red| table_red_to(page, red, 3))],
+            true,
+        ),
+        (
+            "表の赤の行番号が糸と同じで、部門の表を読めない",
+            &[
+                ("products", &|page, red| table_red_to(page, red, 1)),
+                ("departments", &|page, _| unreadable(page)),
+            ],
+            false,
+        ),
+        (
+            "部門の登録日時を読めない",
+            &[("departments", &|page, _| created_at(page, "ヘア雑貨"))],
+            true,
+        ),
+        (
+            "取引先の登録日時を読めない",
+            &[("suppliers", &|page, _| created_at(page, "取引先"))],
+            true,
         ),
     ];
-    for (label, tree, damage) in cases {
+    for (label, damages, has_values) in cases {
         let (dir, mut conn) = setup_test_db();
         let backup = backup_of(&conn, &dir, "b");
-        let saved = ["糸", "赤", "青"].map(|name| (name, register(&mut conn, name, None)));
-        let red = saved[1].1.product_code.as_bytes();
-        let root = root_page(&conn, tree);
-        let conn = break_pages(
-            conn,
-            &dir,
-            |number, _| number == root,
-            |page| {
-                let key = page.windows(red.len()).position(|part| part == red);
-                damage(page, key.unwrap());
-            },
-        );
+        let supplier =
+            crate::biz::product_service::create_supplier(&conn, "取引先".to_string(), None)
+                .unwrap();
+        let saved = ["糸", "赤", "青"].map(|name| {
+            let request = ProductCreateRequest {
+                name: name.to_string(),
+                supplier_id: Some(supplier.id),
+                ..default_create_request()
+            };
+            (name, create_product(&mut conn, request).unwrap())
+        });
+        for (tree, damage) in damages {
+            let root = root_page(&conn, tree);
+            conn = break_pages(
+                conn,
+                &dir,
+                |number, _| number == root,
+                |page| damage(page, saved[1].1.product_code.as_bytes()),
+            );
+        }
 
-        let (_conn, result) = restore_with_result(conn, &dir, &backup);
+        let (_conn, mut result) = restore_with_result(conn, &dir, &backup);
+        // 値の無い行の順は、キーで決まる
+        result
+            .missing_products
+            .sort_by_key(|row| row.instore_code.clone());
         let expected = saved.each_ref().map(|(name, product)| {
+            let mut previous = default_previous(name);
+            previous["supplier_name"] = "取引先".into();
             serde_json::json!({
                 "product_code": product.product_code, "instore_code": product.instore_code,
-                "previous": default_previous(name),
+                "previous": has_values.then_some(previous),
             })
         });
         assert_eq!(

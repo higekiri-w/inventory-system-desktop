@@ -920,7 +920,7 @@ export type PriceRevisionResult = {
 };
 
 /**
- *  商品マスタの行マッピング（products テーブルの 19 カラム）
+ *  商品マスタの行マッピング
  *
  *  db-design/master-tables.md products
  */

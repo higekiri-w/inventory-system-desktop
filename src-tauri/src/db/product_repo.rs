@@ -106,7 +106,7 @@ pub(crate) fn parse_stock_unit(value: String) -> rusqlite::Result<ProductStockUn
     })
 }
 
-/// 商品マスタの行マッピング（products テーブルの 19 カラム）
+/// 商品マスタの行マッピング
 ///
 /// db-design/master-tables.md products
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -295,7 +295,7 @@ pub enum SortOrder {
 // 内部ヘルパー
 // ---------------------------------------------------------------------------
 
-/// rusqlite::Row → Product の変換（19カラム、インデックス0〜18）
+/// rusqlite::Row → Product の変換
 fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
     Ok(Product {
         product_code: row.get(0)?,
@@ -316,7 +316,7 @@ fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
     })
 }
 
-/// rusqlite::Row → ProductWithRelations の変換（19カラム + dept_name + supplier_name + 写しの 3 列）
+/// rusqlite::Row → ProductWithRelations の変換（列の並びは `RELATION_COLUMNS`）
 fn row_to_product_with_relations(row: &rusqlite::Row) -> rusqlite::Result<ProductWithRelations> {
     let product = row_to_product(row)?;
     Ok(ProductWithRelations {
@@ -892,19 +892,10 @@ pub(crate) struct SalvagedProduct {
 
 /// 復元の前の商品を、傷んだ行と途中で止まる読取りを許して、読めた分だけ返す（品名の順。71 §71.7 手順 2a）。
 /// 商品の欄は、商品の表の 1 回の走査で同じ行から採る（2 度読んで突き合わせると、索引や行番号が傷んだときに、
-/// 別の商品の値が付く）。部門と取引先は名前だけを後から引く（その表が壊れていても、キーと店内コードを失わない）。
+/// 別の商品の値が付く）。部門と取引先は、走査を終えてから名前だけを引く（走査の途中でほかの文が error になると、
+/// SQLite が走査の位置を行番号で探し直し、傷んだ行番号では、行が抜けるか、走査が終わらない）。
 /// 2 つ目は、読取りが途中で止まったときの error
 pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>) {
-    let read_whole = |row: &rusqlite::Row| -> Option<ProductWithRelations> {
-        let mut found = row_to_product_with_relations(row).ok()?;
-        found.department_name = find_department_by_id(conn, found.product.department_id)
-            .ok()??
-            .name;
-        if let Some(id) = found.product.supplier_id {
-            found.supplier_name = find_supplier_by_id(conn, id).ok()?.map(|found| found.name);
-        }
-        Some(found)
-    };
     let mut found = Vec::new();
     // SQL で並べると、全部を読み終えるまで 1 行も返らない
     let stopped = (|| -> Result<(), DbError> {
@@ -917,12 +908,26 @@ pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Op
             found.push(SalvagedProduct {
                 product_code: row.get(0).ok(),
                 instore_code: row.get(14).ok().flatten(),
-                product: read_whole(row),
+                product: row_to_product_with_relations(row).ok(),
             });
         }
         Ok(())
     })()
     .err();
+    let name_of = |table: &str, id: i64| -> rusqlite::Result<Option<String>> {
+        conn.prepare_cached(&format!("SELECT name FROM {table} WHERE id = ?1"))?
+            .query_row([id], |row| row.get(0))
+            .optional()
+    };
+    for row in &mut found {
+        row.product = row.product.take().and_then(|mut found| {
+            found.department_name = name_of("departments", found.product.department_id).ok()??;
+            if let Some(id) = found.product.supplier_id {
+                found.supplier_name = name_of("suppliers", id).ok()?;
+            }
+            Some(found)
+        });
+    }
     found.sort_by_cached_key(|row| {
         let name = row.product.as_ref().map(|found| found.product.name.clone());
         (name, row.product_code.clone())
