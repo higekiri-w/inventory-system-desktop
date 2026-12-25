@@ -2,7 +2,7 @@
 import { Fragment, type ReactNode } from "react";
 import type { Win } from "../confirm";
 import { all, clashes, saveItem } from "../data/goods";
-import { priceStop, reaches, sentText, settleClash } from "../data/price";
+import { matched, priceStop, sends, sentText, settleClash } from "../data/price";
 import { findLinks, saveLink } from "../data/reprice";
 import type { Item, Link as Pair } from "../data/types";
 import { Ask, Btn, H2, List, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
@@ -66,7 +66,7 @@ function Now() {
             決める商品が<em>{n}</em>つあります。
           </Fragment>
         ) : (
-          "全部合いました。"
+          matched() && "全部合いました。"
         ))}
     </p>
   );
@@ -143,7 +143,7 @@ function One({ y }: { y: Row | undefined }) {
   if (!y)
     return (
       <>
-        <H2>全部合いました</H2>
+        <H2>{matched() ? "全部合いました" : "合わせる商品はありません"}</H2>
         <div className="ask">
           <Btn act="lend" cls="main">
             ホームへ
@@ -250,8 +250,7 @@ function Detail() {
 }
 export function regWin(): Win {
   const v = clashes();
-  // 値札がまだの商品は、値札を替えるまでレジへ送らない
-  const next = (i: Item) => (reaches(i, { clash: null }) ? i.price : i.clash);
+  const next = (i: Item) => (sends(i, { clash: null }) ? i.price : i.clash);
   return {
     list: v.map((i) => ({
       who: i,
@@ -277,7 +276,8 @@ function allToApp() {
   S.lback = () => {
     for (const { i, was } of v) saveItem(i, { clash: was, reg: was });
   };
-  said = `${v.length}商品をアプリの売価にしました。`;
+  const n = v.filter(({ i }) => sends(i)).length;
+  said = n ? `${n}商品をアプリの売価にしました。` : sentText(v.map(({ i }) => i));
   next();
 }
 function Foot() {

@@ -1,7 +1,7 @@
 // 仕入れの記録
 import { R2, dkey, have } from "../shared";
 import { SCENE } from "../state";
-import { moveStock, product } from "./goods";
+import { moveStock, product, saveItem } from "./goods";
 import { lateCut } from "./regist";
 import type { Change, Delivery, Item, Line, Received } from "./types";
 
@@ -95,18 +95,35 @@ export const countOf = (d: Delivery, l: Line) => {
 /** 在庫に足す数。もう数えた分は足さず、減らすときは前に足した分までにする */
 export const adds = (d: Delivery, l: Line) =>
   countOf(d, l).v === "yes" ? 0 : Math.max(pending(l), -l.added);
+/** この行の売価。値札を替えるまでは、打った売価 */
+export const priceOf = (l: Line) => (l.price === undefined ? l.i.price : l.price);
+/** 仕入れで変える前の売価 */
+const priceWas = (i: Item) => (i.priceWas === undefined ? i.price : i.priceWas);
+/** 値札を替えた。仕入れで商品の売価を変えるのは、ここだけ。入れ終えた行の売価は窓で確かめたので、次の仕入れでは比べない */
+export const saveTag = (l: Line) => {
+  const { i } = l;
+  const price = priceOf(l);
+  const was = priceWas(i);
+  const wait = !l.put || pending(l) !== 0;
+  saveItem(i, {
+    price,
+    tagWait: false,
+    ...(wait && { priceWas: was === price ? undefined : was }),
+  });
+  saveLine(l, { price: undefined, tagged: true });
+};
 /** 在庫に入れる商品 */
 export const incoming = (d: Delivery) => {
   const year = yearOf(d);
   return moves(d).map((l) => ({
     who: l,
     no: l.i.no,
-    was: { have: have(l.i), price: l.i.priceWas },
+    was: { have: have(l.i), price: priceWas(l.i) },
     to: {
       n: pending(l),
       add: adds(d, l),
       counted: countOf(d, l).v,
-      price: l.i.price,
+      price: priceOf(l),
       cost: l.i.cost,
       inYear: year.asks && year.v ? year.v === "yes" : l.inYear,
     },

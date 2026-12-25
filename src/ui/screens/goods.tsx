@@ -304,6 +304,9 @@ function gpane() {
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
   paneView.redraw();
 }
+/** 下の帯が「全部の値札を替えた」を出している */
+const tagging = () =>
+  !S.split && !ready() && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
 let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
 export function gfoot(): void {
   const { split, pick } = S;
@@ -339,9 +342,8 @@ export function gfoot(): void {
     };
   } else {
     const n = shown().length;
-    const tags = $("ntag").value === "yet" && !S.nshow && !S.adding && n > 0;
     const gone = hidden();
-    foot = tags
+    foot = tagging()
       ? {
           hidden: false,
           go: "全部の値札を替えた",
@@ -1206,9 +1208,9 @@ function press(act: string, name?: string) {
   if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");
   else focusIn("gpane", $("gpane").querySelector(field) ? field : "h2");
 }
-/** 絞り込んだ商品の値札を、まとめて替えたとき。1 商品の変更では出さない */
+/** 絞り込んだ商品の値札を、まとめて替えたとき */
 export function tagWin(): Win | null {
-  if (S.split || ready()) return null;
+  if (!tagging()) return null;
   const v = shown();
   return {
     list: v.map((i) => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })),

@@ -6,12 +6,12 @@ import { Window } from "happy-dom";
 const html = fs.readFileSync(process.argv[2], "utf8");
 const script = /<script>([\s\S]*)<\/script>/.exec(html);
 
-/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面 */
-export function open(scene = "") {
+/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面、edit は見本の書き換え */
+export function open(scene = "", edit = (js) => js) {
   const w = new Window({ url: `http://localhost/${scene}` });
   w.document.write(html.replace(script[0], ""));
   w.print = () => {};
-  new Function("window", "document", script[1])(w, w.document);
+  new Function("window", "document", edit(script[1]))(w, w.document);
   const d = w.document;
   const $ = (id) => d.getElementById(id);
   const click = (e, detail = 1) => {
