@@ -57,7 +57,7 @@ pub struct CountAnswer {
 pub struct ReceivingQuestions {
     /// 年内か翌年かを聞くときの、問屋の境（`MM-DD`）。聞かないなら None
     pub year_end_cutoff: Option<String>,
-    /// もう数えてあるかを聞く商品（商品コードの順）
+    /// もう数えてあるかを聞く商品（受けた順。同じ商品は 1 回）
     pub counted: Vec<CountedProduct>,
 }
 
@@ -129,7 +129,11 @@ pub fn receiving_questions<'a>(
         None => None,
     };
     let mut counted = Vec::new();
-    for product_code in product_codes.into_iter().collect::<BTreeSet<_>>() {
+    let mut seen = BTreeSet::new();
+    for product_code in product_codes {
+        if !seen.insert(product_code) {
+            continue;
+        }
         let count = inventory_repo::find_latest_stock_count(conn, product_code, None)?;
         if let Some(count) = count.filter(|c| c.business_date.as_str() >= receiving_date) {
             counted.push(CountedProduct {
@@ -245,15 +249,13 @@ pub(super) fn validate_receipt(
                 i + 1
             )));
         }
-        let product =
-            product_repo::find_by_product_code(conn, &item.product_code)?.ok_or_else(|| {
-                BizError::NotFound(format!("商品が見つかりません: {}", item.product_code))
-            })?;
+        let product = product_repo::find_by_product_code(conn, &item.product_code)?
+            .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
         line_centis.push(cost_line_centi(
             i128::from(item.cost_price_centi),
             item.quantity,
             price_basis_quantity(product.product.stock_unit),
-            &item.product_code,
+            &product.product.name,
         )?);
     }
     // 円の合計は最初の書込みの前に安全な整数の範囲で確かめる（共通規則 (c)、X8）
@@ -339,7 +341,7 @@ pub(super) fn write_receipt(
         .collect();
 
     // 明細 INSERT + 在庫変動
-    let mut stock_warnings_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut stock_warnings_map: BTreeMap<(String, String), String> = BTreeMap::new();
     for item in &req.items {
         receiving_repo::insert_receiving_item(
             tx,
@@ -369,14 +371,12 @@ pub(super) fn write_receipt(
             ),
         )?;
         if outcome.negative_stock_warning {
-            stock_warnings_map.insert(
-                item.product_code.clone(),
-                negative_stock_warning_message(&item.product_code, &outcome),
-            );
+            let message = negative_stock_warning_message(&outcome);
+            stock_warnings_map.insert((outcome.product_name, item.product_code.clone()), message);
         }
     }
 
-    // BTreeMap → Vec（product_code 昇順・重複排除済み）
+    // 商品名の順、同じ名はキーの順。同じ商品は最後の 1 つ
     let stock_warnings: Vec<String> = stock_warnings_map.into_values().collect();
 
     // 操作ログ
@@ -687,6 +687,16 @@ mod tests {
         let req = answered(&conn, "in", "A", 1, "2025-12-24", None, None, Some(true));
         create_receiving(&mut conn, req).unwrap();
         assert_eq!(stock(&conn, "A"), (3, None));
+        // 聞く順は、受けた順（伝票の行の順）。同じ商品は 1 回だけ
+        create_test_product(&conn, "B", 2);
+        count(&mut conn, "B", 2, "2025-12-26");
+        let asked = receiving_questions(&conn, None, "2025-12-24", ["B", "A", "B"]).unwrap();
+        let order: Vec<_> = asked
+            .counted
+            .iter()
+            .map(|c| c.product_code.as_str())
+            .collect();
+        assert_eq!(order, ["B", "A"]);
         // その後に数え直すと、答えは新しい数に影響しない
         count(&mut conn, "A", 5, "2025-12-27");
         assert_eq!(stock(&conn, "A"), (5, None));
@@ -1608,9 +1618,9 @@ mod tests {
         assert_eq!(
             result.stock_warnings,
             vec![
-                "W-CM: 在庫がマイナスになりました（-0.3 m）".to_string(),
-                "W-M: 在庫がマイナスになりました（-0.3 m）".to_string(),
-                "W-PCS: 在庫がマイナスになりました（-2）".to_string(),
+                "テスト商品 W-CM: 在庫がマイナスになりました（-0.3 m）".to_string(),
+                "テスト商品 W-M: 在庫がマイナスになりました（-0.3 m）".to_string(),
+                "テスト商品 W-PCS: 在庫がマイナスになりました（-2）".to_string(),
             ]
         );
     }

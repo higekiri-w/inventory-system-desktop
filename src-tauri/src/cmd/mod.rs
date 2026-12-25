@@ -185,14 +185,6 @@ impl CmdError {
                 stocktake_recovery: None,
                 jan_candidates: None,
             },
-            BizError::DuplicateProductCode(code) => CmdError {
-                kind: CmdErrorKind::Duplicate,
-                message: format!("この商品コードは既に使用されています: {}", code),
-                field: None,
-                error_id: None,
-                stocktake_recovery: None,
-                jan_candidates: None,
-            },
             // BIZ-01-D11: 商品フォームは kind と field で分け、候補は構造で受ける（message を解析しない。40 §5.3）
             BizError::JanCandidates {
                 message,
@@ -354,7 +346,7 @@ mod tests {
             receiving_cmd::commit_receiving_draft(app.state(), req).unwrap_err()
         });
         assert_eq!(err.kind, CmdErrorKind::NotFound);
-        assert!(err.message.contains("合成品名") && err.message.contains("MISSING"));
+        assert!(err.message.contains("合成品名") && !err.message.contains("MISSING"));
         assert_eq!(logs.matches("ERROR").count(), 1);
         assert!(!logs.contains("合成") && !logs.contains("MISSING"));
     }
@@ -439,17 +431,6 @@ mod tests {
         assert_eq!(cmd_err.kind, CmdErrorKind::Internal);
         assert!(cmd_err.message.contains("データベースエラー"));
         assert!(cmd_err.error_id.is_some());
-    }
-
-    #[test]
-    fn test_cmd_error_req905_from_duplicate() {
-        // REQ-905: 設定管理（設定CRUD/エラー変換）
-        let biz_err = BizError::DuplicateProductCode("TEST-001".to_string());
-        let cmd_err: CmdError = biz_err.into();
-        assert_eq!(cmd_err.kind, CmdErrorKind::Duplicate);
-        assert!(cmd_err.message.contains("TEST-001"));
-        // 商品フォームは field jan_code の有無で同じ元JAN の候補の確認と分ける（40、UI-01b-D26）
-        assert!(cmd_err.field.is_none());
     }
 
     #[test]

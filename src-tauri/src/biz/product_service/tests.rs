@@ -59,6 +59,31 @@ pub(crate) fn default_create_request() -> ProductCreateRequest {
     }
 }
 
+/// 番号からキーを引く（番号の商品が無ければ、渡された文字をそのままキーにする）
+fn key_of(conn: &DbConnection, number: &str) -> String {
+    match batch::lookup_product_number(conn, number)
+        .unwrap()
+        .as_slice()
+    {
+        [found] => found.product.product_code.clone(),
+        _ => number.to_string(),
+    }
+}
+
+fn update_product(
+    conn: &mut DbConnection,
+    number: &str,
+    req: &ProductUpdateRequest,
+) -> Result<ProductUpdateResult, BizError> {
+    let key = key_of(conn, number);
+    super::update_product(conn, &key, req)
+}
+
+fn toggle_discontinue(conn: &mut DbConnection, number: &str) -> Result<bool, BizError> {
+    let key = key_of(conn, number);
+    super::toggle_discontinue(conn, &key)
+}
+
 #[test]
 #[serial]
 fn test_batch_req101_unconfirmed_blocks_only_another_batch() {
@@ -72,7 +97,7 @@ fn test_batch_req101_unconfirmed_blocks_only_another_batch() {
         batch::create_product_batch(&mut db, next),
         Err(BizError::ValidationFailed(_))
     ));
-    assert_eq!(allocation_state(&db), (3, 2, 2, 2, 1));
+    assert_eq!(allocation_state(&db), (3, 2, 1));
     let mut single = default_create_request();
     single.idempotency_key = req.idempotency_key.clone();
     assert!(matches!(
@@ -104,7 +129,6 @@ fn test_batch_req101_second_row_failure_leaves_no_stock_or_reservation() {
     for table in [
         "products",
         "inventory_movements",
-        "instore_code_reservations",
         "product_create_requests",
         "operation_logs",
     ] {
@@ -131,19 +155,19 @@ fn test_create_product_req101_jan() {
     req.department_id = 3; // 毛糸
 
     let result = create_product(&mut conn, req).unwrap();
-    assert_eq!(result.product_code, "2000000000015");
+    assert_eq!(result.instore_code, None);
+    assert_eq!(key_of(&conn, "2000000000015"), result.product_code);
 }
 
 #[test]
 #[serial]
 fn test_create_product_req101_custom_code() {
-    // REQ-101: JAN無しは店内コードを発番して不変キーにする（30 §4.2 手順 3、D-188）
+    // REQ-101: JAN 無しは店内コードを 1 つ付ける（30 §4.2 手順 3、D-214）
     let (_dir, mut conn) = setup_test_db();
     let req = default_create_request(); // jan_code=None, department=ヘア雑貨
 
     let result = create_product(&mut conn, req).unwrap();
-    assert_eq!(result.product_code, "2402000010016");
-    assert_eq!(result.instore_code.as_deref(), Some("2402000010016"));
+    assert_eq!(result.instore_code, Some(instore(2, 1)));
 }
 
 #[test]
@@ -327,7 +351,7 @@ fn test_create_product_req101_accepts_valid_jan_8_and_jan_13() {
         req.department_id = 3;
 
         let result = create_product(&mut conn, req).unwrap();
-        assert_eq!(result.product_code, jan_code);
+        assert_eq!(key_of(&conn, jan_code), result.product_code);
     }
 }
 
@@ -401,7 +425,7 @@ fn test_create_product_req101_duplicate_jan() {
         Err(BizError::JanCandidates { candidates, .. }) => assert_eq!(
             candidates,
             vec![JanCandidate {
-                product_code: "2000000000039".to_string(),
+                product_code: key_of(&conn, "2000000000039"),
                 name: "テスト商品".to_string(),
             }]
         ),
@@ -431,8 +455,8 @@ fn test_create_product_req101_rollback_after_insert() {
         .unwrap();
     assert_eq!(count, 0, "rollback で products に商品が残っていないこと");
 
-    // 採番位置・予約・再送表も巻き戻る（TX 内で進めたが rollback）
-    assert_eq!(allocation_state(&conn), (1, 0, 0, 0, 0));
+    // 次の番号・再送表も巻き戻る（TX 内で進めたが rollback）
+    assert_eq!(allocation_state(&conn), (1, 0, 0));
 }
 
 #[test]
@@ -499,7 +523,7 @@ fn test_update_product_req102_price_change() {
     // price_history が記録された
     let count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM price_history WHERE product_code = '2000000000046'",
+            "SELECT COUNT(*) FROM price_history JOIN products USING (product_code) WHERE jan_code = '2000000000046'",
             [],
             |row| row.get(0),
         )
@@ -525,7 +549,7 @@ fn test_update_product_req102_cost_only_records_price_history() {
 
     let count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM price_history WHERE product_code = '2000000000053'",
+            "SELECT COUNT(*) FROM price_history JOIN products USING (product_code) WHERE jan_code = '2000000000053'",
             [],
             |row| row.get(0),
         )
@@ -536,7 +560,7 @@ fn test_update_product_req102_cost_only_records_price_history() {
 #[test]
 #[serial]
 fn test_update_product_req102_not_found() {
-    // REQ-102: 商品更新 — 存在しない商品コードはNotFound
+    // REQ-102: 商品更新 — 存在しない商品はNotFound
     let (_dir, mut conn) = setup_test_db();
     let req = ProductUpdateRequest {
         name: Some("存在しない".to_string()),
@@ -675,7 +699,10 @@ fn test_update_product_req102_detail_json_non_price_fields() {
     update_product(&mut conn, "2000000000091", &update_req).unwrap();
 
     let detail = latest_update_detail(&conn).expect("detail_json が記録されるべき");
-    assert_eq!(detail_keys(&detail), ["department_id", "name", "tax_rate"]);
+    assert_eq!(
+        detail_keys(&detail),
+        ["department_id", "name", "product_code", "tax_rate"]
+    );
     assert_eq!(
         detail["name"],
         serde_json::json!({"old": "テスト商品", "new": "改名後の商品"})
@@ -709,7 +736,10 @@ fn test_update_product_req102_detail_json_clearable_fields() {
     };
     update_product(&mut conn, "2000000000091", &set_req).unwrap();
     let detail = latest_update_detail(&conn).expect("detail_json が記録されるべき");
-    assert_eq!(detail_keys(&detail), ["maker_code", "supplier_id"]);
+    assert_eq!(
+        detail_keys(&detail),
+        ["maker_code", "product_code", "supplier_id"]
+    );
     assert_eq!(
         detail["supplier_id"],
         serde_json::json!({"old": null, "new": supplier_id})
@@ -727,7 +757,10 @@ fn test_update_product_req102_detail_json_clearable_fields() {
     };
     update_product(&mut conn, "2000000000091", &clear_req).unwrap();
     let detail = latest_update_detail(&conn).expect("clear も detail_json に記録されるべき");
-    assert_eq!(detail_keys(&detail), ["maker_code", "supplier_id"]);
+    assert_eq!(
+        detail_keys(&detail),
+        ["maker_code", "product_code", "supplier_id"]
+    );
     assert_eq!(
         detail["supplier_id"],
         serde_json::json!({"old": supplier_id, "new": null})
@@ -741,7 +774,7 @@ fn test_update_product_req102_detail_json_clearable_fields() {
 #[test]
 #[serial]
 fn test_update_product_req102_detail_json_unchanged_fields_omitted() {
-    // REQ-102 / BIZ-01-D7: 値を持っても同じ field は書かず、変更が無ければ NULL
+    // REQ-102 / BIZ-01-D7: 値を持っても同じ field は書かず、変更が無ければ商品のキーだけ
     let (_dir, mut conn) = setup_test_db();
     let mut req = default_create_request();
     req.jan_code = Some("2000000000091".to_string());
@@ -757,15 +790,18 @@ fn test_update_product_req102_detail_json_unchanged_fields_omitted() {
     };
     update_product(&mut conn, "2000000000091", &req_i).unwrap();
     let detail = latest_update_detail(&conn).expect("detail_json が記録されるべき");
-    assert_eq!(detail_keys(&detail), ["cost_price_centi"]);
+    assert_eq!(detail_keys(&detail), ["cost_price_centi", "product_code"]);
     assert_eq!(
         detail["cost_price_centi"],
         serde_json::json!({"old": 300, "new": 320})
     );
 
-    // (ii) 全 field を更新前と同じ値で送る → NULL（clear 可能 field は Some(None)）
+    // (ii) 全 field を更新前と同じ値で送る → キーだけ（clear 可能 field は Some(None)）
+    let key = key_of(&conn, "2000000000091");
     let req_ii = ProductUpdateRequest {
         name: Some("テスト商品".to_string()),
+        jan_code: Some(Some("2000000000091".to_string())),
+        confirmed_candidate_keys: None,
         department_id: Some(3),
         supplier_id: Some(None),
         selling_price: Some(500),
@@ -775,7 +811,10 @@ fn test_update_product_req102_detail_json_unchanged_fields_omitted() {
         stock_unit: Some(ProductStockUnit::Pcs),
     };
     update_product(&mut conn, "2000000000091", &req_ii).unwrap();
-    assert_eq!(latest_update_detail(&conn), None, "変更が無ければ NULL");
+    assert_eq!(
+        latest_update_detail(&conn),
+        Some(serde_json::json!({ "product_code": key }))
+    );
 
     // (ii-b) 同じ単位と新しい商品名 → 商品名は更新し、key は name だけ（BIZ-01-D8 の同じ単位）
     let req_ii_b = ProductUpdateRequest {
@@ -784,13 +823,13 @@ fn test_update_product_req102_detail_json_unchanged_fields_omitted() {
         ..Default::default()
     };
     update_product(&mut conn, "2000000000091", &req_ii_b).unwrap();
-    let found = product_repo::find_by_product_code(&conn, "2000000000091")
+    let found = product_repo::find_by_product_code(&conn, &key)
         .unwrap()
         .unwrap();
     assert_eq!(found.product.name, "同じ単位で改名");
     assert_eq!(found.product.stock_unit, ProductStockUnit::Pcs);
     let detail = latest_update_detail(&conn).expect("detail_json が記録されるべき");
-    assert_eq!(detail_keys(&detail), ["name"]);
+    assert_eq!(detail_keys(&detail), ["name", "product_code"]);
 
     // (iii) 売価だけ → selling_price だけ（cost_price_centi を書かない）
     let req_iii = ProductUpdateRequest {
@@ -799,7 +838,7 @@ fn test_update_product_req102_detail_json_unchanged_fields_omitted() {
     };
     update_product(&mut conn, "2000000000091", &req_iii).unwrap();
     let detail = latest_update_detail(&conn).expect("detail_json が記録されるべき");
-    assert_eq!(detail_keys(&detail), ["selling_price"]);
+    assert_eq!(detail_keys(&detail), ["product_code", "selling_price"]);
     assert_eq!(
         detail["selling_price"],
         serde_json::json!({"old": 500, "new": 999})
@@ -858,7 +897,7 @@ fn test_update_product_req102_log_failure_rolls_back_all() {
         ..Default::default()
     };
     assert!(update_product(&mut conn, "2000000000091", &req_i).is_err());
-    let found = product_repo::find_by_product_code(&conn, "2000000000091")
+    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000000091"))
         .unwrap()
         .unwrap();
     assert_eq!(found.product.selling_price, 500, "売価が元のまま");
@@ -872,7 +911,7 @@ fn test_update_product_req102_log_failure_rolls_back_all() {
         ..Default::default()
     };
     assert!(update_product(&mut conn, "2000000000091", &req_ii).is_err());
-    let found = product_repo::find_by_product_code(&conn, "2000000000091")
+    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000000091"))
         .unwrap()
         .unwrap();
     assert_eq!(found.product.name, "テスト商品", "名前が元のまま");
@@ -903,6 +942,7 @@ fn test_update_product_req102_stock_unit_between_count_units() {
     // REQ-102 / SPEC-UNIT-D2 / BIZ-01-D7・D8: 個数の単位どうしの変更は通り、数・明細・価格を変えない
     let (_dir, mut conn) = setup_test_db();
     create_unit_product(&mut conn, "2000000009018", ProductStockUnit::Pcs);
+    let key = key_of(&conn, "2000000009018");
     let received = crate::biz::inventory_service::create_receiving(
         &mut conn,
         serde_json::from_value(serde_json::json!({
@@ -910,7 +950,7 @@ fn test_update_product_req102_stock_unit_between_count_units() {
             "supplier_id": null,
             "receiving_date": "2026-10-01",
             "note": null,
-            "items": [{"product_code": "2000000009018", "quantity": 12, "cost_price_centi": 300}],
+            "items": [{"product_code": key, "quantity": 12, "cost_price_centi": 300}],
             "count_answers": [],
         }))
         .unwrap(),
@@ -918,14 +958,14 @@ fn test_update_product_req102_stock_unit_between_count_units() {
     .unwrap();
     product_repo::update_product(
         &conn,
-        "2000000009018",
+        &key,
         &ProductUpdates {
             ..Default::default()
         },
     )
     .unwrap();
     let snapshot = |conn: &DbConnection| {
-        let product = product_repo::find_by_product_code(conn, "2000000009018")
+        let product = product_repo::find_by_product_code(conn, &key)
             .unwrap()
             .unwrap()
             .product;
@@ -936,8 +976,8 @@ fn test_update_product_req102_stock_unit_between_count_units() {
                 .quantity;
         let price_history: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM price_history WHERE product_code = '2000000009018'",
-                [],
+                "SELECT COUNT(*) FROM price_history WHERE product_code = ?1",
+                [&key],
                 |row| row.get(0),
             )
             .unwrap();
@@ -959,14 +999,16 @@ fn test_update_product_req102_stock_unit_between_count_units() {
     };
     update_product(&mut conn, "2000000009018", &req).unwrap();
 
-    let found = product_repo::find_by_product_code(&conn, "2000000009018")
+    let found = product_repo::find_by_product_code(&conn, &key)
         .unwrap()
         .unwrap();
     assert_eq!(found.product.stock_unit, ProductStockUnit::Ball);
     assert_eq!(snapshot(&conn), before, "数・明細・価格は変わらない");
     assert_eq!(
         latest_update_detail(&conn),
-        Some(serde_json::json!({"stock_unit": {"old": "pcs", "new": "ball"}}))
+        Some(serde_json::json!({
+            "product_code": key, "stock_unit": {"old": "pcs", "new": "ball"},
+        }))
     );
 }
 
@@ -981,7 +1023,7 @@ fn test_update_product_req102_rejects_cross_kind_stock_unit() {
         ("2000000009018", ProductStockUnit::Pcs, ProductStockUnit::M),
         ("2000000009025", ProductStockUnit::M, ProductStockUnit::Pcs),
     ] {
-        let before = product_repo::find_by_product_code(&conn, code)
+        let before = product_repo::find_by_product_code(&conn, &key_of(&conn, code))
             .unwrap()
             .unwrap()
             .product;
@@ -995,7 +1037,7 @@ fn test_update_product_req102_rejects_cross_kind_stock_unit() {
             matches!(result, Err(BizError::ValidationFailed(ref message)) if message == "在庫単位は個数の単位どうしでだけ変えられます"),
             "{code}: {result:?}"
         );
-        let after = product_repo::find_by_product_code(&conn, code)
+        let after = product_repo::find_by_product_code(&conn, &key_of(&conn, code))
             .unwrap()
             .unwrap()
             .product;
@@ -1034,12 +1076,15 @@ fn test_update_product_req102_stock_unit_null_keeps_unit() {
     let logs_before = product_update_log_count(&conn);
     let req: ProductUpdateRequest = serde_json::from_str(r#"{"stock_unit":null}"#).unwrap();
     update_product(&mut conn, "2000000009018", &req).unwrap();
-    let found = product_repo::find_by_product_code(&conn, "2000000009018")
+    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000009018"))
         .unwrap()
         .unwrap();
     assert_eq!(found.product.stock_unit, ProductStockUnit::Pcs);
     assert_eq!(product_update_log_count(&conn), logs_before + 1);
-    assert_eq!(latest_update_detail(&conn), None);
+    assert_eq!(
+        detail_keys(&latest_update_detail(&conn).unwrap()),
+        ["product_code"]
+    );
 }
 
 #[test]
@@ -1092,20 +1137,24 @@ fn test_product_update_request_req102_ordinary_fields_omitted_null_value() {
 
 #[test]
 fn test_product_update_request_clearable_fields_omitted_null_value_req102() {
-    // REQ-102 / PRODUCT-PATCH-D1: clear可能2 fieldは omitted=no update、null=clear、value=set。
-    let req: ProductUpdateRequest = serde_json::from_str("{}").unwrap();
-    assert_eq!(req.supplier_id, None);
-    assert_eq!(req.maker_code, None);
-
-    let req: ProductUpdateRequest =
-        serde_json::from_str(r#"{"supplier_id":null,"maker_code":null}"#).unwrap();
-    assert_eq!(req.supplier_id, Some(None));
-    assert_eq!(req.maker_code, Some(None));
-
-    let req: ProductUpdateRequest =
-        serde_json::from_str(r#"{"supplier_id":3,"maker_code":"A-1"}"#).unwrap();
-    assert_eq!(req.supplier_id, Some(Some(3)));
-    assert_eq!(req.maker_code, Some(Some("A-1".to_string())));
+    // REQ-102 / PRODUCT-PATCH-D1: clear 可能 3 field は omitted=no update、null=clear、value=set。
+    let read = |json: &str| {
+        let req: ProductUpdateRequest = serde_json::from_str(json).unwrap();
+        (req.supplier_id, req.maker_code, req.jan_code)
+    };
+    assert_eq!(read("{}"), (None, None, None));
+    assert_eq!(
+        read(r#"{"supplier_id":null,"maker_code":null,"jan_code":null}"#),
+        (Some(None), Some(None), Some(None))
+    );
+    assert_eq!(
+        read(r#"{"supplier_id":3,"maker_code":"A-1","jan_code":"01234565"}"#),
+        (
+            Some(Some(3)),
+            Some(Some("A-1".to_string())),
+            Some(Some("01234565".to_string()))
+        )
+    );
 }
 
 #[test]
@@ -1139,7 +1188,7 @@ fn test_update_product_req102_rollback_after_price_history() {
     assert_eq!(ph_count, 0, "price_history が巻き戻っているべき");
 
     // products の selling_price が変わっていない
-    let found = product_repo::find_by_product_code(&conn, "2000000000107")
+    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000000107"))
         .unwrap()
         .unwrap();
     assert_eq!(found.product.selling_price, 500, "selling_price が元のまま");
@@ -1160,7 +1209,7 @@ fn test_toggle_discontinue_req102_to_discontinued() {
     let new_status = toggle_discontinue(&mut conn, "2000000000114").unwrap();
     assert!(new_status, "廃番になるべき");
 
-    let found = product_repo::find_by_product_code(&conn, "2000000000114")
+    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000000114"))
         .unwrap()
         .unwrap();
     assert!(found.product.is_discontinued);
@@ -1184,7 +1233,7 @@ fn test_toggle_discontinue_req102_to_active() {
 #[test]
 #[serial]
 fn test_toggle_discontinue_req102_not_found() {
-    // REQ-102: 廃番切替 — 存在しない商品コードはNotFound
+    // REQ-102: 廃番切替 — 存在しない商品はNotFound
     let (_dir, mut conn) = setup_test_db();
     let result = toggle_discontinue(&mut conn, "NONEXISTENT");
     assert!(matches!(result, Err(BizError::NotFound(_))));
@@ -1207,7 +1256,7 @@ fn test_search_products_req103_biz_wrapper() {
         supplier_id: None,
         include_unassigned: false,
         is_discontinued: None,
-        sort_key: product_repo::SortKey::ProductCode,
+        sort_key: product_repo::SortKey::Name,
         sort_order: product_repo::SortOrder::Asc,
         page: 1,
         per_page: 50,
@@ -2196,14 +2245,7 @@ pub(crate) fn jan(n: u64) -> String {
     synthetic_ean13(4_900_000_000_000 + n)
 }
 
-fn rejected_at(result: Result<impl std::fmt::Debug, BizError>) -> (String, String) {
-    match result {
-        Err(BizError::ValidationFailedAt { message, field }) => (message, field),
-        other => panic!("ValidationFailedAt を期待しました: {other:?}"),
-    }
-}
-
-// ===== 30 §4.2–4.3: 店内コードの発番・候補の確認・再送（D-188。Test Plan の allocation・replay） =====
+// ===== 30 §4.2–4.3: 店内コードの発番・候補の確認・再送（D-214。Test Plan の T1〜T5・replay） =====
 
 pub(crate) fn count_rows(conn: &DbConnection, sql: &str) -> i64 {
     conn.query_row(sql, [], |row| row.get(0)).unwrap()
@@ -2214,8 +2256,8 @@ fn operation_log_count(conn: &DbConnection) -> i64 {
 }
 
 /// 期待する店内コード（検査数字は製品の計算と別に求める）
-pub(crate) fn instore(department: u64, group: u64, branch: u64) -> String {
-    synthetic_ean13(240_000_000_000 + department * 100_000_000 + group * 1_000 + branch)
+pub(crate) fn instore(department: u64, serial: u64) -> String {
+    synthetic_ean13(240_000_000_000 + department * 100_000_000 + serial)
 }
 
 pub(crate) fn stored(conn: &DbConnection, code: &str) -> product_repo::Product {
@@ -2225,12 +2267,10 @@ pub(crate) fn stored(conn: &DbConnection, code: &str) -> product_repo::Product {
         .product
 }
 
-/// 採番表と書込みの今の位置（次の仲間、仲間の数、予約の数、商品の数、再送表の数）
-pub(crate) fn allocation_state(conn: &DbConnection) -> (i64, i64, i64, i64, i64) {
+/// 番号と書込みの今の位置（次の通し番号、商品の数、再送表の数）
+pub(crate) fn allocation_state(conn: &DbConnection) -> (i64, i64, i64) {
     (
-        count_rows(conn, "SELECT next_group_no FROM instore_code_sequence"),
-        count_rows(conn, "SELECT COUNT(*) FROM instore_code_groups"),
-        count_rows(conn, "SELECT COUNT(*) FROM instore_code_reservations"),
+        count_rows(conn, "SELECT next_no FROM instore_code_sequence"),
         product_count(conn),
         count_rows(conn, "SELECT COUNT(*) FROM product_create_requests"),
     )
@@ -2246,30 +2286,6 @@ fn color_request(jan_code: &str, shown: Option<Vec<String>>) -> ProductCreateReq
     }
 }
 
-fn group_keys(conn: &DbConnection, jan_code: &str) -> Vec<String> {
-    product_repo::find_by_jan_code(conn, jan_code)
-        .unwrap()
-        .into_iter()
-        .map(|product| product.product_code)
-        .collect()
-}
-
-/// 今の候補を全部表示して確認した、という前提で色を足す
-pub(crate) fn add_color(
-    conn: &mut DbConnection,
-    jan_code: &str,
-    department_id: i64,
-) -> Result<ProductCreateResult, BizError> {
-    let shown = group_keys(conn, jan_code);
-    create_product(
-        conn,
-        ProductCreateRequest {
-            department_id,
-            ..color_request(jan_code, Some(shown))
-        },
-    )
-}
-
 fn candidates_of(result: Result<ProductCreateResult, BizError>) -> Vec<(String, String)> {
     match result {
         Err(BizError::JanCandidates { candidates, .. }) => candidates
@@ -2282,187 +2298,9 @@ fn candidates_of(result: Result<ProductCreateResult, BizError>) -> Vec<(String, 
 
 #[test]
 #[serial]
-fn test_allocation_req101_jan_less_products_take_store_wide_groups_across_departments() {
-    // REQ-101 / 30 §4.3（Test Plan allocation）: 元JAN の無い品は 1 品 1 群で、店内コードを不変キーにする。
-    // 仲間番号は店全体で 1 つの順なので、別の部門でも同じ（仲間、枝番）の組を予約しない
-    let (_dir, mut conn) = setup_test_db();
-    let first = create_product(&mut conn, default_create_request()).unwrap(); // 部門 2
-    assert_eq!(first.product_code, "2402000010016");
-    assert_eq!(first.instore_code.as_deref(), Some("2402000010016"));
-    assert!(first.reassigned_product_codes.is_empty());
-    let second = create_product(
-        &mut conn,
-        ProductCreateRequest {
-            department_id: 3,
-            ..default_create_request()
-        },
-    )
-    .unwrap();
-    assert_eq!(second.product_code, instore(3, 2, 1));
-    assert_eq!(allocation_state(&conn), (3, 2, 2, 2, 2));
-    let product = stored(&conn, &first.product_code);
-    assert_eq!(product.instore_code, first.instore_code);
-    assert_eq!(product.jan_code, None);
-    assert_eq!(
-        count_rows(
-            &conn,
-            "SELECT COUNT(*) FROM instore_code_reservations
-                 WHERE group_no = 1 AND branch_no = 1
-                   AND product_code = '2402000010016' AND instore_code = '2402000010016'"
-        ),
-        1
-    );
-}
-
-#[test]
-#[serial]
-fn test_allocation_req101_branch_999_and_group_99999_are_last_and_next_stops_with_cause() {
-    // REQ-101 / 30 §4.3（Test Plan allocation）: 枝 999・仲間 99999 は使え、その次は原因と対処の文で止まる。
-    // 折返し・欠番の再使用はせず、止まったときは何も書かない
-    let (_dir, mut conn) = setup_test_db();
-    let j = jan(31);
-    seed_jan_product(&conn, &j, Some(&j));
-    add_color(&mut conn, &j, 2).unwrap();
-    conn.execute(
-        "UPDATE instore_code_groups SET next_branch_no = 999 WHERE group_no = 1",
-        [],
-    )
-    .unwrap();
-    let last = add_color(&mut conn, &j, 2).unwrap();
-    assert_eq!(last.instore_code, Some(instore(2, 1, 999)));
-
-    let before = allocation_state(&conn);
-    match add_color(&mut conn, &j, 2) {
-        Err(BizError::ValidationFailed(message)) => {
-            assert!(
-                message.contains("枝番（999 まで）を使い切った"),
-                "{message}"
-            );
-            assert!(message.contains("登録済みの品なら"), "{message}");
-            assert!(message.contains("開発の担当へ"), "{message}");
-        }
-        other => panic!("枝番の使い切りは ValidationFailed: {other:?}"),
-    }
-    assert_eq!(allocation_state(&conn), before);
-    assert_eq!(
-        count_rows(
-            &conn,
-            "SELECT next_branch_no FROM instore_code_groups WHERE group_no = 1"
-        ),
-        1000
-    );
-
-    conn.execute("UPDATE instore_code_sequence SET next_group_no = 99999", [])
-        .unwrap();
-    let last_group = create_product(&mut conn, default_create_request()).unwrap();
-    assert_eq!(last_group.product_code, instore(2, 99999, 1));
-    let before = allocation_state(&conn);
-    assert_eq!(before.0, 100_000);
-    match create_product(&mut conn, default_create_request()) {
-        Err(BizError::ValidationFailed(message)) => {
-            assert!(
-                message.contains("仲間番号（99999 まで）を使い切った"),
-                "{message}"
-            );
-            assert!(message.contains("開発の担当へ"), "{message}");
-        }
-        other => panic!("仲間番号の使い切りは ValidationFailed: {other:?}"),
-    }
-    assert_eq!(allocation_state(&conn), before);
-}
-
-#[test]
-#[serial]
-fn test_allocation_req101_checks_whole_13_digits_both_ways() {
-    // REQ-101 / 30 §4.3（Test Plan allocation）: 新しい発番は、既存の元JAN・不変キー・廃番の品の予約が
-    // 持つ 13 桁を飛ばす。逆向き（後から来た元JAN が店内コード・予約・不変キーと同じ）は
-    // 相手と欄を名指して止める。共有の元JAN と本人の番号は許す
-    let (_dir, mut conn) = setup_test_db();
-    let (as_jan, as_key, as_reservation) = (instore(2, 1, 1), instore(2, 1, 2), instore(2, 1, 3));
-    seed_jan_product(&conn, "HOLDS-JAN", Some(&as_jan));
-    seed_jan_product(&conn, &as_key, None);
-    seed_jan_product(&conn, "OLD-KEY", None);
-    conn.execute_batch(&format!(
-            "UPDATE products SET is_discontinued = 1, instore_code = '{as_reservation}' WHERE product_code = 'OLD-KEY';
-             INSERT INTO instore_code_groups (group_no, next_branch_no) VALUES (77, 2);
-             INSERT INTO instore_code_reservations (group_no, branch_no, product_code, instore_code, created_at)
-             VALUES (77, 1, 'OLD-KEY', '{as_reservation}', '2026-12-01T10:00:00');"
-        ))
-        .unwrap();
-
-    let created = create_product(&mut conn, default_create_request()).unwrap();
-    assert_eq!(created.product_code, instore(2, 1, 4));
-
-    let rejected = |conn: &mut DbConnection, jan_code: &str| {
-        let before = allocation_state(conn);
-        let result = create_product(conn, color_request(jan_code, None));
-        assert_eq!(allocation_state(conn), before, "{jan_code}: 何も書かない");
-        rejected_at(result)
-    };
-    let (message, field) = rejected(&mut conn, &created.product_code);
-    assert_eq!(field, "jan_code");
-    // 元JAN の無い品は店内コードが不変キーなので、先に当たる商品コードの欄で名指す
-    assert!(
-        message.contains(&format!(
-            "{}「テスト商品」 の商品コード",
-            created.product_code
-        )),
-        "{message}"
-    );
-    let (message, _) = rejected(&mut conn, &as_reservation);
-    assert!(
-        message.contains("OLD-KEY「商品OLD-KEY」 の店内コード"),
-        "{message}"
-    );
-    let (message, _) = rejected(&mut conn, &as_key);
-    assert!(
-        message.contains(&format!("{as_key}「商品{as_key}」 の商品コード")),
-        "{message}"
-    );
-
-    // 対照: 共有の元JAN は確認して足せ、足した品は店内コードが本人の不変キー
-    let shared = add_color(&mut conn, &as_jan, 2).unwrap();
-    assert_eq!(
-        shared.instore_code.as_deref(),
-        Some(shared.product_code.as_str())
-    );
-    assert_eq!(
-        shared.reassigned_product_codes,
-        vec!["HOLDS-JAN".to_string()]
-    );
-}
-
-#[test]
-#[serial]
-fn test_allocation_req102_department_change_keeps_number_and_next_color_joins_same_group() {
-    // REQ-102 / 30 §4.3（Test Plan allocation）: 部門を変えても発行済みの番号を振り直さない。
-    // 次の色は同じ仲間の次の枝番で、部門の桁は足す品の発番時の部門
-    let (_dir, mut conn) = setup_test_db();
-    let j = jan(32);
-    seed_jan_product(&conn, &j, Some(&j)); // 部門 1
-    let second = add_color(&mut conn, &j, 2).unwrap();
-    assert_eq!(stored(&conn, &j).instore_code, Some(instore(1, 1, 1)));
-    assert_eq!(second.instore_code, Some(instore(2, 1, 2)));
-    update_product(
-        &mut conn,
-        &j,
-        &ProductUpdateRequest {
-            department_id: Some(5),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(stored(&conn, &j).instore_code, Some(instore(1, 1, 1)));
-    let third = add_color(&mut conn, &j, 5).unwrap();
-    assert_eq!(third.instore_code, Some(instore(5, 1, 3)));
-    assert!(third.reassigned_product_codes.is_empty());
-}
-
-#[test]
-#[serial]
 fn test_replay_req101_same_key_and_content_returns_saved_result_without_second_write() {
     // REQ-101 / 30 §4.2 手順 2・8（Test Plan replay）: 応答を失った後に同じ入力・同じ鍵を送り直すと同じ結果で、
-    // 商品・初期在庫の movement・予約は各 1 件。同じ鍵で別の内容は拒み、次の登録は新しい鍵で別の品になる
+    // 商品・初期在庫の movement・番号は各 1 件。同じ鍵で別の内容は拒み、次の登録は新しい鍵で別の品になる
     let (_dir, mut conn) = setup_test_db();
     let request = || ProductCreateRequest {
         initial_stock: 7,
@@ -2475,7 +2313,7 @@ fn test_replay_req101_same_key_and_content_returns_saved_result_without_second_w
     let replayed = create_product(&mut conn, request()).unwrap();
     assert_eq!(replayed, first);
     assert_eq!(allocation_state(&conn), state);
-    assert_eq!(state, (2, 1, 1, 1, 1));
+    assert_eq!(state, (2, 1, 1));
     assert_eq!(operation_log_count(&conn), logs);
     assert_eq!(
         count_rows(&conn, "SELECT COUNT(*) FROM inventory_movements"),
@@ -2505,171 +2343,578 @@ fn test_replay_req101_same_key_and_content_returns_saved_result_without_second_w
     )
     .unwrap();
     assert_ne!(next.product_code, first.product_code);
-    assert_eq!(allocation_state(&conn), (3, 2, 2, 2, 2));
+    assert_eq!(allocation_state(&conn), (3, 2, 2));
 }
 
 #[test]
 #[serial]
-fn test_replay_req101_shown_candidates_are_checked_under_write_lock_before_group_add() {
+fn test_replay_req101_shown_candidates_are_checked_under_write_lock_before_add() {
     // REQ-101 / 30 §4.2 手順 3、40 §5.3（Test Plan replay）: 同じ元JAN の既存品は不変キーと品名で返り、
-    // 表示したキーの集合が保存の直前の候補と違えば、何も書かずに新しい集合で確認し直す。
-    // 一致したら、未割当の既存品にも同じ TX で番号を振り、キーと元JAN は変えない
+    // 表示したキーの集合が保存の直前の候補と違えば、何も書かずに新しい集合で確認し直す
     let (_dir, mut conn) = setup_test_db();
     let j = jan(33);
-    seed_jan_product(&conn, &j, Some(&j));
+    seed_jan_product(&conn, "FIRST", Some(&j));
 
     let before = allocation_state(&conn);
     assert_eq!(
         candidates_of(create_product(&mut conn, color_request(&j, None))),
-        vec![(j.clone(), format!("商品{j}"))]
+        vec![("FIRST".to_string(), "商品FIRST".to_string())]
     );
     assert_eq!(allocation_state(&conn), before);
+    let shown = vec!["FIRST".to_string()];
+    let added = create_product(&mut conn, color_request(&j, Some(shown.clone()))).unwrap();
 
-    let added = create_product(&mut conn, color_request(&j, Some(vec![j.clone()]))).unwrap();
-    assert_eq!(added.instore_code, Some(instore(2, 1, 2)));
-    assert_eq!(added.product_code, instore(2, 1, 2));
-    assert_eq!(added.reassigned_product_codes, vec![j.clone()]);
-    assert_eq!(added.warnings.len(), 1);
-    let first = stored(&conn, &j);
-    assert_eq!(first.instore_code, Some(instore(1, 1, 1)));
-    assert_eq!(first.jan_code.as_deref(), Some(j.as_str()));
-    assert_eq!(stored(&conn, &added.product_code).jan_code, first.jan_code);
-
-    // 確認の後に別の端末相当の変更で候補が増えた: 古い集合では書かず、今の 3 品を返す
-    seed_jan_product(&conn, "LATE", Some(&j));
+    // 確認の後に別の端末相当の変更で候補が増えた: 古い集合では書かず、今の 2 品を品名の順で返す
     let before = allocation_state(&conn);
-    let stale = create_product(
-        &mut conn,
-        color_request(&j, Some(vec![j.clone(), added.product_code.clone()])),
+    let stale = create_product(&mut conn, color_request(&j, Some(shown)));
+    assert_eq!(
+        candidates_of(stale),
+        vec![
+            (added.product_code, "2 色目".to_string()),
+            ("FIRST".to_string(), "商品FIRST".to_string()),
+        ]
     );
-    let mut expected = vec![
-        (j.clone(), format!("商品{j}")),
-        (added.product_code.clone(), "2 色目".to_string()),
-        ("LATE".to_string(), "商品LATE".to_string()),
-    ];
-    expected.sort();
-    assert_eq!(candidates_of(stale), expected);
-    assert_eq!(allocation_state(&conn), before);
-    assert_eq!(stored(&conn, "LATE").instore_code, None);
-
     // 候補が無くなった後の古い確認も書かない（空の集合で確認し直す）
-    let lone = jan(34);
     assert!(candidates_of(create_product(
         &mut conn,
-        color_request(&lone, Some(vec!["GONE".to_string()]))
+        color_request(&jan(34), Some(vec!["GONE".to_string()]))
     ))
     .is_empty());
     assert_eq!(allocation_state(&conn), before);
 }
 
-#[test]
-#[serial]
-fn test_create_product_req101_group_add_rolls_back_on_late_failure() {
-    // REQ-101 / 30 §4.2 エラーハンドリング（旧 Matrix B8 の失敗側の保証を引き継ぐ）:
-    // INSERT の後の失敗で、既存品に付けた番号・予約・採番位置・再送表・ログも全て戻る
-    let (_dir, mut conn) = setup_test_db();
-    let j = jan(19);
-    seed_jan_product(&conn, &j, Some(&j));
-    let (state, logs) = (allocation_state(&conn), operation_log_count(&conn));
-    {
-        let _guard = failpoint::arm(&failpoint::CREATE_PRODUCT_AFTER_INSERT);
-        assert!(create_product(&mut conn, color_request(&j, Some(vec![j.clone()]))).is_err());
-    }
-    let first = stored(&conn, &j);
-    assert_eq!(first.instore_code, None);
-    assert_eq!(allocation_state(&conn), state);
-    assert_eq!(operation_log_count(&conn), logs);
-    // 戻った後の再試行は同じ番号から始まる（失敗が番号を消費しない）
-    let retried = create_product(&mut conn, color_request(&j, Some(vec![j.clone()]))).unwrap();
-    assert_eq!(retried.instore_code, Some(instore(2, 1, 2)));
+fn create(
+    conn: &mut DbConnection,
+    name: &str,
+    jan_code: Option<&str>,
+    shown: Option<Vec<String>>,
+) -> Result<ProductCreateResult, BizError> {
+    create_product(
+        conn,
+        ProductCreateRequest {
+            name: name.to_string(),
+            jan_code: jan_code.map(str::to_string),
+            initial_stock: 2,
+            confirmed_candidate_keys: shown,
+            ..default_create_request()
+        },
+    )
+}
+
+fn set_jan(
+    conn: &mut DbConnection,
+    key: &str,
+    jan_code: Option<&str>,
+    shown: Option<Vec<String>>,
+) -> Result<ProductUpdateResult, BizError> {
+    update_product(
+        conn,
+        key,
+        &ProductUpdateRequest {
+            jan_code: Some(jan_code.map(str::to_string)),
+            confirmed_candidate_keys: shown,
+            ..Default::default()
+        },
+    )
 }
 
 #[test]
-#[serial]
-fn test_create_product_req101_reregister_uses_reserved_pair_without_new_number() {
-    // REQ-101 / 30 §4.2 手順 3、71 §71.7 手順 6a（Test Plan restore_missing の登録の側）: 復元後の再登録は、
-    // 指定のキーの商品が欠落したままで、予約の発行先と番号が指定の組に一致するときだけ保存する。
-    // 新しい番号を振らず、採番位置も進めない
+fn test_product_key_req101_corrected_jan_returns_each_history_to_its_product() {
+    // REQ-101・102 / TD-1356: 赤に青の JAN を付けて登録し、直した後に、青を本来の JAN で登録する
     let (_dir, mut conn) = setup_test_db();
-    let lost = create_product(&mut conn, default_create_request()).unwrap();
-    let code = lost.product_code.clone();
-    conn.execute("DELETE FROM products WHERE product_code = ?1", [&code])
-        .unwrap();
-    let reregister = |product_code: &str, instore_code: &str| ProductCreateRequest {
-        name: "登録し直す品".to_string(),
-        reregister: Some(ProductReregisterTarget {
-            product_code: product_code.to_string(),
-            instore_code: instore_code.to_string(),
-        }),
-        ..default_create_request()
-    };
+    let (red_jan, blue_jan) = (jan(1), jan(2));
+    let red = create(&mut conn, "赤", Some(&blue_jan), None).unwrap();
+    set_jan(&mut conn, &red.product_code, Some(&red_jan), None).unwrap();
+    let blue = create(&mut conn, "青", Some(&blue_jan), None).unwrap();
 
-    // 予約の無い番号・発行先の違う組は、理由と対処の文で拒む（何も書かない）
-    let before = allocation_state(&conn);
-    for (product_code, number) in [(code.as_str(), instore(2, 9, 1)), ("OTHER", code.clone())] {
-        match create_product(&mut conn, reregister(product_code, &number)) {
-            Err(BizError::ValidationFailed(message)) => {
-                assert_eq!(message, MSG_REREGISTER_NO_RESERVATION)
-            }
-            other => panic!("予約の無い再登録は拒む: {other:?}"),
+    for (saved, name, number) in [(&red, "赤", &red_jan), (&blue, "青", &blue_jan)] {
+        assert_eq!(saved.instore_code, None);
+        assert!(![&red_jan, &blue_jan].contains(&&saved.product_code));
+        let found = batch::lookup_product_number(&conn, number).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].product.name, name);
+        assert_eq!(found[0].product.product_code, saved.product_code);
+        assert_eq!(
+            count_rows(
+                &conn,
+                &format!(
+                    "SELECT COUNT(*) FROM inventory_movements WHERE product_code = '{}'",
+                    saved.product_code
+                )
+            ),
+            1
+        );
+    }
+}
+
+#[test]
+fn test_product_key_req101_same_jan_needs_the_shown_products_and_gets_no_instore_code() {
+    // REQ-101・102 / TD-1757: 同じ JAN は、見せた商品と今の商品が同じときだけ通す。店内コードは付けない
+    let (_dir, mut conn) = setup_test_db();
+    let (shared, own) = (jan(1), jan(2));
+    let red = create(&mut conn, "赤", Some(&shared), None)
+        .unwrap()
+        .product_code;
+    let shown_red = |error: BizError| match error {
+        BizError::JanCandidates { candidates, .. } => {
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(
+                (&candidates[0].product_code, candidates[0].name.as_str()),
+                (&red, "赤")
+            );
         }
+        other => panic!("{other:?}"),
+    };
+    let before = allocation_state(&conn);
+    shown_red(create(&mut conn, "青", Some(&shared), None).unwrap_err());
+    assert_eq!(allocation_state(&conn), before);
+    let blue = create(&mut conn, "青", Some(&shared), Some(vec![red.clone()])).unwrap();
+    let green = create(&mut conn, "緑", Some(&own), None)
+        .unwrap()
+        .product_code;
+    // 直すときも同じ。自分は候補に入れない
+    set_jan(
+        &mut conn,
+        &blue.product_code,
+        Some(&own),
+        Some(vec![green.clone()]),
+    )
+    .unwrap();
+    shown_red(set_jan(&mut conn, &green, Some(&shared), None).unwrap_err());
+    set_jan(&mut conn, &green, Some(&shared), Some(vec![red.clone()])).unwrap();
+    assert_eq!(
+        count_rows(
+            &conn,
+            "SELECT COUNT(*) FROM products WHERE instore_code IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(allocation_state(&conn).0, 1);
+}
+
+#[test]
+fn test_product_key_req101_jan_and_instore_code_never_share_a_number() {
+    // REQ-101・102 / TD-884: 店内コードと同じ番号は、登録・訂正・まとめて登録のどれでも JAN に入れない
+    // （入庫の新しい商品は drafts の test_product_key_req201_new_product_checks_its_jan_like_registration）
+    let (_dir, mut conn) = setup_test_db();
+    let label = create(&mut conn, "ボタン", None, None).unwrap();
+    let number = label.instore_code.unwrap();
+    assert_eq!(number, instore(2, 1));
+    let other = create(&mut conn, "糸", Some(&jan(1)), None).unwrap();
+    let before = allocation_state(&conn);
+    for error in [
+        create(&mut conn, "針", Some(&number), None).unwrap_err(),
+        set_jan(&mut conn, &other.product_code, Some(&number), None).unwrap_err(),
+        batch::create_product_batch(&mut conn, batch::tests::example(Some(&number))).unwrap_err(),
+    ] {
+        let BizError::ValidationFailedAt { message, .. } = error else {
+            panic!("{error:?}")
+        };
+        assert!(message.contains("「ボタン」の店内コード"), "{message}");
     }
     assert_eq!(allocation_state(&conn), before);
+    assert_eq!(stored(&conn, &other.product_code).jan_code, Some(jan(1)));
 
-    let restored = create_product(&mut conn, reregister(&code, &code)).unwrap();
-    assert_eq!(restored.product_code, code);
-    assert_eq!(restored.instore_code.as_deref(), Some(code.as_str()));
-    let after = allocation_state(&conn);
-    assert_eq!(
-        (after.0, after.1, after.2, after.3),
-        (before.0, before.1, before.2, before.3 + 1),
-        "採番位置と予約は進まず、商品だけ 1 件増える"
-    );
-    assert_eq!(stored(&conn, &code).name, "登録し直す品");
+    // 出した番号は、持つ商品が無くても断る。まだ出していない頭 24 の番号は、JAN として通す
+    set_jan(&mut conn, &label.product_code, Some(&jan(2)), None).unwrap();
+    conn.execute("UPDATE products SET instore_code = NULL", [])
+        .unwrap();
+    let BizError::ValidationFailedAt { message, .. } =
+        create(&mut conn, "針", Some(&number), None).unwrap_err()
+    else {
+        panic!("ValidationFailedAt を期待しました")
+    };
+    assert_eq!(message, "この番号は店内コードに使う番号なので、JAN にできません。番号なしで登録し、ラベルを貼ってください。復元で消えた商品は、一覧から番号なしで入れ直せます");
+    create(&mut conn, "針", Some(&instore(2, 2)), None).unwrap();
+}
 
-    // 商品がもうあるキーは、書込みの前に拒む
-    let again = create_product(&mut conn, reregister(&code, &code));
-    assert!(
-        matches!(again, Err(BizError::ValidationFailed(ref message)) if message.contains("既に登録されています")),
-        "{again:?}"
-    );
+/// 名前の順とキーの順が逆の、同じ JAN の 2 商品
+pub(crate) fn reversed_pair(conn: &DbConnection, shared: &str) {
+    for (key, name) in [("00-later", "B"), ("11-earlier", "A")] {
+        seed_jan_product(conn, key, Some(shared));
+        conn.execute(
+            "UPDATE products SET name = ?2 WHERE product_code = ?1",
+            [key, name],
+        )
+        .unwrap();
+    }
 }
 
 #[test]
-#[serial]
-fn test_allocation_req101_reregister_checks_jan_like_normal_registration() {
-    // REQ-101 / 30 §4.2 手順 3・§4.3: 復元後の再登録も、入力した元JAN を通常の登録と同じ照合に通す。
-    // ほかの品の店内コード（＝その品の不変キー）と同じ番号の元JAN は、相手と欄を名指し、登録全体を戻して永続変更を残さない
+fn test_product_key_req101_shown_products_are_compared_as_a_set() {
+    // REQ-101 / TD-1757: 見せる順（名前）とキーの順が逆でも、確かめた色を表で足せる。番号からは全部の色が返る
     let (_dir, mut conn) = setup_test_db();
-    let lost = create_product(&mut conn, default_create_request())
+    reversed_pair(&conn, &jan(1));
+    let shown: Vec<String> = batch::lookup_product_number(&conn, &jan(1))
+        .unwrap()
+        .into_iter()
+        .map(|found| found.product.product_code)
+        .collect();
+    assert_eq!(shown, ["11-earlier", "00-later"]);
+    let mut req = batch::tests::example(Some(&jan(1)));
+    req.confirmations[0].existing = shown.clone();
+    assert_eq!(
+        batch::create_product_batch(&mut conn, req)
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let mut req = batch::tests::example(Some(&jan(1)));
+    req.idempotency_key = "only-one-shown".into();
+    req.confirmations[0].existing = shown[..1].to_vec();
+    batch::acknowledge_product_batch(&conn, "batch-replay").unwrap();
+    assert!(matches!(
+        batch::create_product_batch(&mut conn, req),
+        Err(BizError::JanCandidates { .. })
+    ));
+}
+
+#[test]
+fn test_product_key_req102_jan_removed_gets_a_number_and_jan_added_keeps_it() {
+    // REQ-102 / PRODUCT-PATCH-D1: JAN を外すと店内コードが付く。JAN を入れ直しても、貼ったラベルが使えるように番号を残す。
+    // 画面が送る JSON のまま読む: 省くと変えない、null は「JAN がない」、頭の 0 は落とさない
+    let (_dir, mut conn) = setup_test_db();
+    let key = create(&mut conn, "ボタン", Some(&jan(1)), None)
         .unwrap()
         .product_code;
-    let other = create_product(&mut conn, default_create_request())
+    let mut send = |json: serde_json::Value| {
+        let req = serde_json::from_value(json).unwrap();
+        super::update_product(&mut conn, &key, &req).map(|_| {
+            let product = stored(&conn, &key);
+            (product.jan_code, product.instore_code)
+        })
+    };
+    let number = "2402000000017".to_string();
+    assert_eq!(number, instore(2, 1));
+    assert!(send(serde_json::json!({ "jan_code": "4900000000000" })).is_err());
+    assert_eq!(
+        send(serde_json::json!({ "name": "貝ボタン" })).unwrap(),
+        (Some(jan(1)), None)
+    );
+    let labeled = Some(number.clone());
+    assert_eq!(
+        send(serde_json::json!({ "jan_code": null })).unwrap(),
+        (None, labeled.clone())
+    );
+    // 外すたびに番号が替わらない。同じ null を続けて送っても替わらない
+    for (sent, kept) in [
+        (Some("01234565"), Some("01234565")),
+        (None, None),
+        (None, None),
+        (Some("01234565"), Some("01234565")),
+    ] {
+        assert_eq!(
+            send(serde_json::json!({ "jan_code": sent })).unwrap(),
+            (kept.map(str::to_string), labeled.clone())
+        );
+    }
+    for scanned in ["01234565", number.as_str()] {
+        assert_eq!(
+            batch::lookup_product_number(&conn, scanned).unwrap().len(),
+            1
+        );
+    }
+    assert_eq!(allocation_state(&conn).0, 2);
+}
+
+#[test]
+fn test_product_key_req102_department_change_keeps_the_number() {
+    // REQ-102 / TD-1163: 部門を変えても、貼ってあるラベルの番号は変わらない
+    let (_dir, mut conn) = setup_test_db();
+    let key = create(&mut conn, "ボタン", None, None)
         .unwrap()
         .product_code;
-    conn.execute("DELETE FROM products WHERE product_code = ?1", [&lost])
+    let req = ProductUpdateRequest {
+        department_id: Some(5),
+        ..Default::default()
+    };
+    super::update_product(&mut conn, &key, &req).unwrap();
+    assert_eq!(stored(&conn, &key).instore_code, Some(instore(2, 1)));
+}
+
+#[test]
+fn test_product_key_req103_key_is_not_searched_and_not_shown() {
+    // REQ-103: 中の ID は、探す言葉に当たらず、文と記録の見出しに出ない
+    let (_dir, mut conn) = setup_test_db();
+    let key = "0a1b2c3d-0000-4000-8000-000000004901";
+    seed_jan_product(&conn, key, None);
+    conn.execute("UPDATE products SET name = '糸'", []).unwrap();
+    for word in [key, "4901", "0a1b"] {
+        let found = search_products(
+            &conn,
+            ProductSearchQuery {
+                keyword: Some(word.to_string()),
+                ..serde_json::from_str(
+                    r#"{"keyword":null,"department_id":null,"supplier_id":null,"is_discontinued":null,"sort_key":"Name","sort_order":"Asc","page":1,"per_page":10}"#,
+                )
+                .unwrap()
+            },
+        )
         .unwrap();
-    let reregister = |jan_code: Option<String>| ProductCreateRequest {
-        jan_code,
-        reregister: Some(ProductReregisterTarget {
-            product_code: lost.clone(),
-            instore_code: lost.clone(),
-        }),
+        assert_eq!(found.total_count, 0, "{word}");
+        assert!(batch::lookup_product_number(&conn, word)
+            .unwrap()
+            .is_empty());
+    }
+    toggle_discontinue(&mut conn, key).unwrap();
+    set_jan(&mut conn, key, Some(&jan(1)), None).unwrap();
+    revise_product_price(
+        &mut conn,
+        PriceRevisionInput {
+            product_code: key.to_string(),
+            new_selling_price: 777,
+            new_cost_price_centi: 100,
+            assign_supplier_id: None,
+        },
+    )
+    .unwrap();
+    create(&mut conn, "絹糸", None, None).unwrap();
+    // 見出しは商品名だけ。キーは detail_json に残す
+    let logs = crate::db::test_support::dump(
+        &conn,
+        "SELECT summary, json_extract(detail_json, '$.product_code') IS NOT NULL
+         FROM operation_logs ORDER BY id",
+    );
+    let expected = [
+        "商品を廃番しました: 糸",
+        "商品を更新しました: 糸",
+        "商品価格を改定しました: 糸",
+        "商品を登録しました: 絹糸",
+    ]
+    .map(|summary| vec![summary.to_string().into(), 1_i64.into()]);
+    assert_eq!(logs, expected);
+}
+
+#[test]
+fn test_messages_req103_never_contain_the_product_key() {
+    // REQ-103: 失敗の文と注意の文は、中の ID でなく商品名で言う
+    use crate::biz::inventory_service::*;
+    use crate::biz::{stock_ledger, stocktake_service, unit_amount};
+    let (_dir, mut conn) = setup_test_db();
+    let (key, gone) = ("KEY-IS-INSIDE", "KEY-IS-GONE");
+    seed_jan_product(&conn, key, Some(&jan(1)));
+    conn.execute("UPDATE products SET name = '糸'", []).unwrap();
+    let request = |codes: &[&str], extra: serde_json::Value| {
+        let items: Vec<_> = codes
+            .iter()
+            .map(|code| {
+                serde_json::json!({ "product_code": code, "quantity": 3,
+                                    "cost_price_centi": 100, "direction": "out" })
+            })
+            .collect();
+        let mut json = extra;
+        json["idempotency_key"] = uuid::Uuid::new_v4().to_string().into();
+        json["items"] = items.into();
+        json
+    };
+    let disposal = |code: &str| {
+        serde_json::from_value::<DisposalCreateRequest>(request(
+            &[code],
+            serde_json::json!({ "disposal_date": "2026-01-05" }),
+        ))
+        .unwrap()
+    };
+    let receiving = |code: &str| {
+        serde_json::from_value::<ReceivingCreateRequest>(request(
+            &[code],
+            serde_json::json!({ "receiving_date": "2026-01-05", "supplier_id": null,
+                                "wholesaler_id": null, "note": null, "year_answer": null,
+                                "count_answers": [] }),
+        ))
+        .unwrap()
+    };
+    let transfer = |codes: &[&str]| {
+        let mut json = request(codes, serde_json::json!({ "transfer_date": "2026-01-05" }));
+        json["items"][0]["direction"] = "in".into();
+        serde_json::from_value::<TransferCreateRequest>(json).unwrap()
+    };
+    let reregister = |key: &str| ProductCreateRequest {
+        reregister: Some(key.to_string()),
         ..default_create_request()
     };
-    let before = allocation_state(&conn);
-    let (message, field) = rejected_at(create_product(&mut conn, reregister(Some(other.clone()))));
-    assert_eq!(field, "jan_code");
-    assert!(
-        message.contains(&format!("{other}「テスト商品」 の商品コード")),
-        "{message}"
-    );
-    assert_eq!(allocation_state(&conn), before, "何も書かない");
+    let price = |code: &str| batch::BatchPriceChange {
+        product_code: code.to_string(),
+        selling_price: Some(1),
+        cost_price_centi: None,
+    };
+    let prices = |changes| batch::ProductBatchRequest {
+        idempotency_key: uuid::Uuid::new_v4().to_string(),
+        rows: vec![],
+        confirmations: vec![],
+        price_changes: changes,
+    };
 
-    // 対照: ほかと重ならない元JAN なら、予約の組のまま登録し直せる
-    let created = create_product(&mut conn, reregister(Some(jan(71)))).unwrap();
+    // 無い商品・同じ商品の 2 行・負の値。商品が在れば名前を、無ければ「商品が見つかりません」だけを言う
+    let no_ledger = stock_ledger::recompute_stock(&conn.transaction().unwrap(), gone).unwrap_err();
+    let texts = [
+        get_product(&conn, gone).unwrap_err(),
+        get_stock_detail(&conn, gone).unwrap_err(),
+        super::update_product(&mut conn, gone, &Default::default()).unwrap_err(),
+        super::toggle_discontinue(&mut conn, gone).unwrap_err(),
+        create(&mut conn, "針", Some(&jan(1)), None).unwrap_err(),
+        create_product(&mut conn, reregister(key)).unwrap_err(),
+        create_product(&mut conn, reregister(gone)).unwrap_err(),
+        batch::create_product_batch(&mut conn, prices(vec![price(gone)])).unwrap_err(),
+        batch::create_product_batch(&mut conn, prices(vec![price(key), price(key)])).unwrap_err(),
+        no_ledger,
+        create_disposal(&mut conn, disposal(gone)).unwrap_err(),
+        create_receiving(&mut conn, receiving(gone)).unwrap_err(),
+        create_transfer(&mut conn, transfer(&[gone, key])).unwrap_err(),
+        create_transfer(&mut conn, transfer(&[key, key])).unwrap_err(),
+        stocktake_service::save_stock_count(
+            &mut conn,
+            &stocktake_service::SaveStockCountRequest {
+                product_code: gone.to_string(),
+                count_value: 1,
+                business_date: "2026-01-05".to_string(),
+            },
+            "2026-01-05",
+        )
+        .unwrap_err(),
+    ]
+    .map(|error| match error {
+        BizError::ValidationFailed(message)
+        | BizError::ValidationFailedAt { message, .. }
+        | BizError::NotFound(message)
+        | BizError::JanCandidates { message, .. } => message,
+        other => panic!("店の人に見せる文の無い失敗: {other:?}"),
+    });
+    for text in &texts {
+        assert!(!text.contains("KEY-IS"), "{text}");
+    }
+    assert!(texts[13].contains("（糸）"), "{}", texts[13]);
+    assert!(unit_amount::cost_line_centi(-1, 1, 1, "糸")
+        .unwrap_err()
+        .to_string()
+        .contains("（糸）"));
+
+    // 負の在庫の注意: 廃棄・詰め替え・入庫（負のまま）・取り消し
+    let warning = |stock: i64| vec![format!("糸: 在庫がマイナスになりました（{stock}）")];
+    let sold = create_disposal(&mut conn, disposal(key)).unwrap();
+    assert_eq!(sold.stock_warnings, warning(-3));
+    seed_jan_product(&conn, "FILLED", Some(&jan(2)));
+    let moved = create_transfer(&mut conn, transfer(&["FILLED", key])).unwrap();
+    assert_eq!(moved.stock_warnings, warning(-6));
+    let received = create_receiving(&mut conn, receiving(key)).unwrap();
+    assert_eq!(received.stock_warnings, warning(-3));
+    let canceled = cancel_inventory_record(
+        &mut conn,
+        ReferenceType::ReceivingRecord,
+        received.record_id,
+    )
+    .unwrap();
+    assert_eq!(canceled.stock_warnings, warning(-6));
+}
+
+#[test]
+fn test_product_key_req103_lists_follow_names_not_keys() {
+    // REQ-103・201・205・904: 商品の並びは品名の順。キーの順だと、でたらめに見える。伝票もキーの順で入れて確かめる
+    use crate::biz::inventory_service::{self, *};
+    use crate::biz::{integrity_service, stocktake_service};
+    let (_dir, mut conn) = setup_test_db();
+    let shared = jan(1);
+    reversed_pair(&conn, &shared);
+    let (a, b) = ("11-earlier", "00-later");
+    let names = |found: &[ProductWithRelations]| -> Vec<String> {
+        found.iter().map(|row| row.product.name.clone()).collect()
+    };
+
+    for sort_order in ["Asc", "Desc"] {
+        // 売価も在庫も同じ 2 商品
+        let query = serde_json::from_value(serde_json::json!({
+            "keyword": null, "department_id": null, "is_discontinued": null,
+            "sort_key": "SellingPrice", "sort_order": sort_order, "page": 1, "per_page": 10,
+        }));
+        let found = search_products(&conn, query.unwrap()).unwrap();
+        assert_eq!(names(&found.items), ["A", "B"], "{sort_order}");
+    }
+    let found = batch::lookup_product_number(&conn, &shared).unwrap();
+    assert_eq!(names(&found), ["A", "B"]);
+    let candidates = candidates_of(create(&mut conn, "C", Some(&shared), None));
     assert_eq!(
-        (created.product_code, created.instore_code),
-        (lost.clone(), Some(lost.clone()))
+        candidates,
+        [(a, "A"), (b, "B")].map(|(key, name)| (key.to_string(), name.to_string()))
     );
+
+    // 負の在庫の注意: 廃棄・詰め替え・入庫・取り消し
+    seed_jan_product(&conn, "FILLED", Some(&jan(2)));
+    let request = |date: &str, quantity: i64| {
+        let items = [b, a].map(|code| {
+            serde_json::json!({ "product_code": code, "quantity": quantity,
+                                "cost_price_centi": 100, "direction": "out" })
+        });
+        serde_json::json!({
+            "idempotency_key": uuid::Uuid::new_v4().to_string(), date: "2026-01-05",
+            "count_answers": [], "items": items,
+        })
+    };
+    let warned = |stock: i64| {
+        ["A", "B"].map(|name| format!("{name}: 在庫がマイナスになりました（{stock}）"))
+    };
+    let disposal = serde_json::from_value(request("disposal_date", 3)).unwrap();
+    let disposal = create_disposal(&mut conn, disposal).unwrap();
+    assert_eq!(disposal.stock_warnings, warned(-3));
+    let mut transfer = request("transfer_date", 1);
+    transfer["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "product_code": "FILLED", "quantity": 1, "direction": "in" }));
+    let transfer = serde_json::from_value(transfer).unwrap();
+    let transfer = create_transfer(&mut conn, transfer).unwrap();
+    assert_eq!(transfer.stock_warnings, warned(-4));
+    let receiving = serde_json::from_value(request("receiving_date", 1)).unwrap();
+    let receiving = create_receiving(&mut conn, receiving).unwrap();
+    assert_eq!(receiving.stock_warnings, warned(-3));
+    let canceled = inventory_service::cancel_inventory_record(
+        &mut conn,
+        ReferenceType::ReceivingRecord,
+        receiving.record_id,
+    )
+    .unwrap();
+    assert_eq!(canceled.stock_warnings, warned(-4));
+
+    // 在庫の食い違い・数え直す商品
+    conn.execute_batch(
+        "DELETE FROM transfer_items; DELETE FROM inventory_movements;
+         DELETE FROM products WHERE product_code = 'FILLED';
+         UPDATE products SET stock_quantity = 5, stock_recheck = 1, stock_range_low = 5,
+                stock_range_high = 6;",
+    )
+    .unwrap();
+    let mismatches = integrity_service::run_integrity_check(&conn)
+        .unwrap()
+        .mismatches;
+    let found: Vec<_> = mismatches.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(found, ["A", "B"]);
+    let rechecks = stocktake_service::list_recheck_products(&conn).unwrap();
+    let found: Vec<_> = rechecks
+        .iter()
+        .map(|row| row.product_code.as_str())
+        .collect();
+    assert_eq!(found, [a, b]);
+
+    // 棚卸しの全商品と、終えた記録の明細
+    let stocktake = stocktake_service::start_stocktake(&mut conn).unwrap().id;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    for code in [b, a] {
+        let count = stocktake_service::SaveStockCountRequest {
+            product_code: code.to_string(),
+            count_value: 1,
+            business_date: today.clone(),
+        };
+        stocktake_service::save_stock_count(&mut conn, &count, &today).unwrap();
+    }
+    let board = stocktake_service::read_stocktake_board(&conn, stocktake).unwrap();
+    let found: Vec<_> = board.iter().map(|row| row.product_code.as_str()).collect();
+    assert_eq!(found, [a, b]);
+    stocktake_service::test_support::complete_as_shown(&mut conn, stocktake, &today, &today)
+        .unwrap();
+    let record = stocktake_service::get_stocktake_record(&conn, stocktake).unwrap();
+    let found: Vec<_> = record
+        .items
+        .iter()
+        .map(|row| row.product_name.as_str())
+        .collect();
+    assert_eq!(found, ["A", "B"]);
 }

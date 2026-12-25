@@ -105,7 +105,7 @@ pub struct CompleteStocktakeRequest {
     pub today: String,
     /// 基準日（評価額をこの日の終わりの在庫で求める。D-167）
     pub base_date: String,
-    /// 登録日が基準日より後の初期在庫の選択（商品コード → true = 評価に入れる、false = 外す。TD-934）
+    /// 登録日が基準日より後の初期在庫の選択（商品のキー → true = 評価に入れる、false = 外す。TD-934）
     pub initial_stock_choices: HashMap<String, bool>,
     /// 終える前に見せた一覧（`preview_completion` の応答）。今と 1 つでも違えば書かない
     pub shown: CompletionPreview,
@@ -175,11 +175,11 @@ pub struct CompletionPreview {
     pub total_cost: Option<i64>,
     /// 答えに依らず候補の全部（届いた日・明細 id の順）
     pub candidates: Vec<NextYearCandidate>,
-    /// その答えで 0 で止まる品（商品コードの順）
+    /// その答えで 0 で止まる品（商品名の順）
     pub clamped: Vec<NextYearClampedItem>,
     pub unassigned: Vec<NextYearUnassignedReceiving>,
     pub cutoff_exists: bool,
-    /// 戻した棚卸しで、前に終えたときと違う商品（商品コードの順）
+    /// 戻した棚卸しで、前に終えたときと違う商品（商品名の順）
     pub changes: Vec<StocktakeChange>,
 }
 
@@ -491,8 +491,8 @@ fn range_ends(range: Option<(i64, i64)>) -> (Option<i64>, Option<i64>) {
     (range.map(|r| r.0), range.map(|r| r.1))
 }
 
-fn product_not_found(product_code: &str) -> BizError {
-    BizError::NotFound(format!("商品が見つかりません: {product_code}"))
+fn product_not_found() -> BizError {
+    BizError::NotFound("商品が見つかりません".to_string())
 }
 
 /// 計数の値の範囲（Z1: 0 以上、在庫の上限 999999999 以下）
@@ -524,15 +524,14 @@ fn recovery_target(
     }
 }
 
-/// 商品コードの一覧のうち写しが要再確認の商品の対象（取消の結果、要再確認の一覧。40）
+/// 商品のキーの一覧のうち写しが要再確認の商品の対象（取消の結果、要再確認の一覧。40）
 pub(crate) fn recheck_targets(
     conn: &DbConnection,
     product_codes: &[String],
 ) -> Result<Vec<CountRecoveryTarget>, BizError> {
     let mut targets = Vec::new();
     for code in product_codes {
-        let copy =
-            stocktake_repo::find_stock_copy(conn, code)?.ok_or_else(|| product_not_found(code))?;
+        let copy = stocktake_repo::find_stock_copy(conn, code)?.ok_or_else(product_not_found)?;
         if copy.stock_recheck {
             targets.push(recovery_target(&copy, None));
         }
@@ -570,13 +569,13 @@ fn valuation_yen(
     cost_price_centi: i64,
     quantity: i64,
     stock_unit: ProductStockUnit,
-    product_code: &str,
+    product_name: &str,
 ) -> Result<i64, BizError> {
     let line = cost_line_centi(
         i128::from(cost_price_centi),
         quantity,
         price_basis_quantity(stock_unit),
-        product_code,
+        product_name,
     )?;
     cost_total_yen(&[line])
 }
@@ -626,7 +625,7 @@ fn after_completion_diff(
                 item.valuation_cost_price_centi,
                 quantity,
                 item.stock_unit,
-                &item.product_code,
+                &item.product_name,
             )
         };
         let base = i128::from(yen(item.valuation_quantity)?);
@@ -682,7 +681,7 @@ pub fn get_stocktake_record(
                         i128::from(row.valuation_cost_price_centi),
                         -difference,
                         price_basis_quantity(row.stock_unit),
-                        &row.product_code,
+                        &row.product_name,
                     )?
                     .to_string(),
                 ),
@@ -770,7 +769,7 @@ pub fn save_stock_count(
     validate_count_value(req.count_value)?;
     let tx = conn.transaction().map_err(DbError::from)?;
     if stocktake_repo::find_stock_copy(&tx, &req.product_code)?.is_none() {
-        return Err(product_not_found(&req.product_code));
+        return Err(product_not_found());
     }
     let result = insert_count(&tx, &req.product_code, req.count_value, today)?;
     tx.commit().map_err(DbError::from)?;
@@ -800,7 +799,7 @@ pub fn zero_uncounted_items(
         match counted.insert(code.clone(), true) {
             Some(false) => results.push(insert_count(&tx, code, 0, today)?),
             Some(true) => {}
-            None => return Err(product_not_found(code)),
+            None => return Err(product_not_found()),
         }
     }
     tx.commit().map_err(DbError::from)?;
@@ -959,7 +958,7 @@ impl Basis {
                 self.cost_price_centi,
                 quantity,
                 target.stock_unit,
-                code,
+                &target.product_name,
             )?),
             Some(_) => None,
         };
@@ -1054,7 +1053,7 @@ fn may_skip_count(target: &StocktakeTarget) -> bool {
     target.is_discontinued && target.stock_quantity == 0
 }
 
-/// 進行中の棚卸しの全商品を、商品コードの順で返す（35「読取り」）。数は、選びを変えずに終えたときに使うもの
+/// 進行中の棚卸しの全商品を、商品名の順で返す（35「読取り」）。数は、選びを変えずに終えたときに使うもの
 pub fn read_stocktake_board(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -1102,6 +1101,7 @@ pub fn read_stocktake_board(
 /// 評価する 1 商品（終えるときに書く明細と、完了を止める理由）
 struct Valued {
     item: NewStocktakeItem,
+    product_name: String,
     stock_unit: ProductStockUnit,
     blocks: Vec<CompletionBlockReason>,
 }
@@ -1112,13 +1112,16 @@ fn total_of(items: &[Valued]) -> Result<i64, BizError> {
         .iter()
         .map(
             |Valued {
-                 item, stock_unit, ..
+                 item,
+                 product_name,
+                 stock_unit,
+                 ..
              }| {
                 cost_line_centi(
                     i128::from(item.valuation_cost_price_centi),
                     item.valuation_quantity,
                     price_basis_quantity(*stock_unit),
-                    &item.product_code,
+                    product_name,
                 )
             },
         )
@@ -1223,6 +1226,7 @@ fn evaluate(
                 next_year_quantity,
                 product_code: target.product_code,
             },
+            product_name: target.product_name,
             stock_unit: target.stock_unit,
             blocks,
         });
@@ -1294,7 +1298,7 @@ pub fn complete_stocktake(
     for Valued { item, blocks, .. } in &items {
         for block in blocks {
             let copy = stocktake_repo::find_stock_copy(&tx, &item.product_code)?
-                .ok_or_else(|| product_not_found(&item.product_code))?;
+                .ok_or_else(product_not_found)?;
             targets.push(recovery_target(&copy, Some(*block)));
         }
     }
@@ -1942,8 +1946,8 @@ mod tests {
 
         let result = complete(&mut conn, st_id);
         assert!(
-            matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("NG-002")),
-            "負の原価は ValidationFailed（商品コード入り）: {:?}",
+            matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("（商品NG-002）")),
+            "負の原価は ValidationFailed（商品名入り）: {:?}",
             result
         );
 
@@ -2209,13 +2213,9 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let sorted = |mut codes: Vec<&str>| {
-            codes.sort_unstable();
-            uncounted(&codes)
-        };
         assert_eq!(
             blocked(complete(&mut conn, st_id)),
-            sorted(vec!["T3-A", &added])
+            uncounted(&["T3-A", &added])
         );
         assert_eq!(table_rows(&conn, "stocktake_items"), 0);
 
@@ -2227,7 +2227,7 @@ mod tests {
         let again = start(&mut conn);
         assert_eq!(
             blocked(complete(&mut conn, again)),
-            sorted(vec!["T3-A", "T3-B", &added])
+            uncounted(&["T3-A", "T3-B", &added])
         );
         assert_eq!((count_rows(&conn), stocks(&conn)), (rows, before));
 

@@ -381,21 +381,26 @@ mod tests {
             }))
         };
         let null = serde_json::Value::Null;
-        let target =
-            serde_json::json!({ "product_code": "2402000010016", "instore_code": "2402000010016" });
-        let kept = create("01234565".into(), target).unwrap();
+        let kept = create("01234565".into(), "K-1".into()).unwrap();
         assert_eq!(kept.jan_code.as_deref(), Some("01234565"));
-        assert_eq!(kept.reregister.unwrap().instore_code, "2402000010016");
+        assert_eq!(kept.reregister.as_deref(), Some("K-1"));
         assert_eq!(create(null.clone(), null.clone()).unwrap().jan_code, None);
-        assert!(create(1234565.into(), null.clone()).is_err());
-        let numeric =
-            serde_json::json!({ "product_code": "K-1", "instore_code": 2402000010016_i64 });
-        assert!(create(null.clone(), numeric).is_err());
+        assert!(create(1234565.into(), null).is_err());
+        let update = |jan_code: serde_json::Value| {
+            serde_json::from_value::<product_service::ProductUpdateRequest>(
+                serde_json::json!({ "jan_code": jan_code }),
+            )
+        };
+        assert_eq!(
+            update("01234565".into()).unwrap().jan_code,
+            Some(Some("01234565".to_string()))
+        );
+        assert!(update(1234565.into()).is_err());
 
-        // 復元の欠落品: 画面が保存し直す JSON（43 §43.9）と同じ形で、元JAN の先頭の 0 と null、
+        // 復元で消えた商品: 画面が読む JSON（43 §43.9）と同じ形で、番号と元JAN の先頭の 0 と null、
         // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
         let missing = serde_json::json!([
-            { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
+            { "product_code": "K-1", "instore_code": "2402000000017",
               "previous": {
                   "name": "合成", "jan_code": "01234565", "department_name": "ヘア雑貨",
                   "supplier_name": null, "selling_price": 500, "cost_price_centi": 8333,
@@ -403,23 +408,11 @@ mod tests {
                   "stock_range": { "low": -200, "high": 0 }, "maker_code": null,
                   "is_discontinued": true,
               } },
-            { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
-              "previous": null },
+            { "product_code": "K-2", "instore_code": null, "previous": null },
         ]);
         let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
             serde_json::from_value(missing.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), missing);
-
-        // 復元で元JAN を空にした品（71 §71.7、TD-1278）: 画面が読む JSON と同じ形で、番号は文字列、品名の null を保つ
-        let cleared = serde_json::json!([
-            { "product_code": "A-1", "name": "合成A", "number": "2402000010016",
-              "holder_product_code": "K-1", "holder_name": "合成B" },
-            { "product_code": "A-2", "name": "合成C", "number": "2402000020015",
-              "holder_product_code": "2402000020015", "holder_name": null },
-        ]);
-        let parsed: Vec<crate::mnt::backup::RestoreJanClearedProduct> =
-            serde_json::from_value(cleared.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&parsed).unwrap(), cleared);
     }
 
     #[test]

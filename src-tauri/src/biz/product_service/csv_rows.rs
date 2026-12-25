@@ -209,7 +209,7 @@ mod tests {
         }
         conn.execute(
             "UPDATE products SET instore_code = ?1 WHERE product_code = 'K-5'",
-            [instore(1, 5, 1)],
+            [instore(1, 5)],
         )
         .unwrap();
         conn.execute(
@@ -225,7 +225,7 @@ mod tests {
         // REQ-104 / BIZ-01-D15
         let conn = shop();
         let (a, b, c, d) = (jan(1), jan(2), jan(3), jan(4));
-        let code = instore(1, 5, 1);
+        let code = instore(1, 5);
         let csv = make_csv(
             HEADER,
             &[
@@ -324,7 +324,7 @@ mod tests {
         let good = jan(9);
         let last = good[12..].parse::<u8>().unwrap();
         let bad = format!("{}{}", &good[..12], (last + 1) % 10);
-        let code = instore(1, 99, 1);
+        let code = instore(1, 99);
         let with_jan = |jan: &str| format!(",糸,1,500,300,10,{jan},,,");
         let cases = [
             (with_jan("4.90123E+12"), "JANコードが8桁か13桁"),

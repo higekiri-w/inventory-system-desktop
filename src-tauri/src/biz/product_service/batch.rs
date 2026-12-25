@@ -69,8 +69,6 @@ pub struct BatchAssignment {
 #[derive(Debug, Default, Serialize, Deserialize, Type)]
 pub struct ProductBatchResult {
     pub rows: Vec<BatchAssignment>,
-    pub reassigned: Vec<BatchAssignment>,
-    pub warnings: Vec<String>,
     pub price_changes: Vec<BatchPriceResult>,
 }
 
@@ -111,9 +109,6 @@ impl BatchProduct {
                 field,
             },
             BizError::NotFound(message) => BizError::NotFound(prefix(message)),
-            BizError::DuplicateProductCode(message) => {
-                BizError::DuplicateProductCode(prefix(message))
-            }
             other => other,
         }
     }
@@ -231,13 +226,7 @@ pub(crate) fn create_product_batch(
         ));
     }
     let price_changes = revise_prices(&tx, &req.price_changes)?;
-    let mut result = match register_rows(&tx, &req.rows, &req.confirmations)? {
-        Ok(result) => result,
-        Err(conflict) => {
-            tx.rollback().map_err(DbError::from)?;
-            return Err(conflict.describe(conn)?);
-        }
-    };
+    let mut result = register_rows(&tx, &req.rows, &req.confirmations)?;
     result.price_changes = price_changes;
     let json = serde_json::to_string(&result)
         .map_err(|_| DbError::QueryFailed("表の登録結果を記録できません".into()))?;
@@ -292,23 +281,6 @@ fn revise_prices(
     Ok(results)
 }
 
-// 競合の説明は書く前の商品から作るため、呼出元が全体を戻してから引く。
-pub(crate) struct BatchConflict {
-    violation: instore_code::NumberViolation,
-    product_code: String,
-    jan: Option<String>,
-}
-impl BatchConflict {
-    pub(crate) fn describe(self, conn: &DbConnection) -> Result<BizError, BizError> {
-        create_number_error(
-            conn,
-            &self.violation,
-            &self.product_code,
-            self.jan.as_deref(),
-        )
-    }
-}
-
 fn group_candidates(
     tx: &DbConnection,
     rows: &[BatchProduct],
@@ -327,7 +299,9 @@ fn group_candidates(
     for (jan, ids) in &mut by_jan {
         ids.sort();
         let found = product_repo::find_by_jan_code(tx, jan)?;
-        let existing: Vec<_> = found.iter().map(|p| p.product_code.clone()).collect();
+        // 見せた順（品名）と、確かめの順は違うので、そろえて集合で比べる
+        let mut existing: Vec<_> = found.iter().map(|p| p.product_code.clone()).collect();
+        existing.sort();
         let shown = groups.iter().find(|c| c.jan_code == *jan);
         if !existing.is_empty() || ids.len() > 1 || shown.is_some() {
             if !shown.is_some_and(|c| c.existing == existing && c.rows == *ids) {
@@ -365,7 +339,7 @@ pub(crate) fn register_rows(
     tx: &rusqlite::Transaction<'_>,
     rows: &[BatchProduct],
     groups: &[BatchConfirmation],
-) -> Result<Result<ProductBatchResult, BatchConflict>, BizError> {
+) -> Result<ProductBatchResult, BizError> {
     let mut ids = BTreeSet::new();
     let mut inputs = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
@@ -378,81 +352,30 @@ pub(crate) fn register_rows(
     }
     let mut candidates = group_candidates(tx, rows, groups)?;
     let mut result = ProductBatchResult::default();
-    if rows.is_empty() {
-        return Ok(Ok(result));
-    }
-    let before = instore_code::read_number_uses(tx)?;
-    let mut occupied = before.clone();
-    for jan in candidates.keys() {
-        occupied.entry(jan.clone()).or_default();
-    }
-    let mut changed = BTreeSet::new();
     for (i, (row, mut req)) in rows.iter().zip(inputs).enumerate() {
         if let Some(jan) = &req.jan_code {
             req.confirmed_candidate_keys = candidates.get(jan).cloned();
         }
-        let saved = insert_valid_product(tx, &req, &occupied).map_err(|e| row.row_error(i, e))?;
+        let saved = insert_valid_product(tx, &req).map_err(|e| row.row_error(i, e))?;
         if let Some(jan) = &req.jan_code {
             candidates
                 .entry(jan.clone())
                 .or_default()
                 .push(saved.product_code.clone());
         }
-        changed.extend(saved.reassigned_product_codes);
-        result.warnings.extend(saved.warnings);
         result.rows.push(BatchAssignment {
             row_id: row.row_id.clone(),
             product_code: saved.product_code,
             product_name: req.name,
-            instore_code: saved.instore_code,
-            sales_number: None,
-        });
-    }
-    let after = instore_code::read_number_uses(tx)?;
-    if let Some(violation) = instore_code::new_violations(&before, &after)
-        .into_iter()
-        .next()
-    {
-        let entry = result.rows.iter().zip(rows).find(|(a, r)| {
-            r.jan_code.as_ref() == Some(&violation.number)
-                || a.instore_code.as_ref() == Some(&violation.number)
-        });
-        let (product_code, jan) = entry
-            .map(|(a, r)| (a.product_code.clone(), r.jan_code.clone()))
-            .unwrap_or_default();
-        return Ok(Err(BatchConflict {
-            violation,
-            product_code,
-            jan,
-        }));
-    }
-    for (row, source) in result.rows.iter_mut().zip(rows) {
-        if changed.remove(&row.product_code) {
-            row.instore_code = get_product(tx, &row.product_code)?.product.instore_code;
-        }
-        row.sales_number = row
-            .instore_code
-            .as_ref()
-            .or(source.jan_code.as_ref())
-            .filter(|number| instore_code::is_valid_sales_number(number))
-            .cloned();
-    }
-    for key in changed {
-        let p = get_product(tx, &key)?.product;
-        result.reassigned.push(BatchAssignment {
-            row_id: key.clone(),
-            product_code: key,
-            product_name: p.name,
-            sales_number: p
+            sales_number: saved
                 .instore_code
-                .as_ref()
-                .or(p.jan_code.as_ref())
-                .filter(|number| instore_code::is_valid_sales_number(number))
-                .cloned(),
-            instore_code: p.instore_code,
+                .clone()
+                .or(req.jan_code)
+                .filter(|number| instore_code::is_valid_sales_number(number)),
+            instore_code: saved.instore_code,
         });
     }
-    Ok(Ok(result))
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -515,7 +438,7 @@ pub(crate) mod tests {
             (&pending.result.rows[1], "青", 2),
         ] {
             assert_eq!(row.product_name, name);
-            assert_eq!(row.instore_code, Some(instore(1, group, 1)));
+            assert_eq!(row.instore_code, Some(instore(1, group)));
         }
         assert_eq!(
             serde_json::to_value(pending.result).unwrap(),
@@ -543,7 +466,7 @@ pub(crate) mod tests {
                 .idempotency_key,
             "next"
         );
-        assert_eq!(allocation_state(&db), (5, 4, 4, 4, 2));
+        assert_eq!(allocation_state(&db), (5, 4, 2));
     }
 
     #[test]
@@ -593,27 +516,19 @@ pub(crate) mod tests {
             Err(BizError::DatabaseError(_))
         ));
         assert!(get_unconfirmed_product_batch(&db).unwrap().is_none());
-        assert_eq!(allocation_state(&db), (1, 0, 0, 0, 0));
+        assert_eq!(allocation_state(&db), (1, 0, 0));
     }
 
     #[test]
-    fn test_batch_req101_issue_skips_later_rows_external_jan() {
-        // BIZ-01-D12: 先頭行の発番候補を、まだ書いていない次の行が元JANとして使う。
+    fn test_batch_req101_later_row_jan_equal_to_a_new_number_writes_nothing() {
+        // BIZ-01-D12: 先頭行に付けた番号と同じ JAN が次の行にあれば、その行を名指して断り、番号も戻す
         let mut db = init_database(":memory:").unwrap();
         let mut req = example(None);
-        let external = instore(1, 1, 1);
-        req.rows[1].jan_code = Some(external.clone());
+        req.rows[1].jan_code = Some(instore(1, 1));
         req.rows[1].no_jan = false;
-
-        let result = create_product_batch(&mut db, req).unwrap();
-        let issued = &result.rows[0];
-        let scanned = &result.rows[1];
-        assert_eq!(issued.instore_code, Some(instore(1, 1, 2)));
-        assert_eq!(issued.sales_number, issued.instore_code);
-        assert_eq!(scanned.product_code, external);
-        assert_eq!(scanned.instore_code, None);
-        assert_eq!(scanned.sales_number, Some(external));
-        assert_eq!(allocation_state(&db), (2, 1, 1, 2, 1));
+        let error = create_product_batch(&mut db, req).unwrap_err().to_string();
+        assert!(error.contains("「赤」の店内コード"), "{error}");
+        assert_eq!(allocation_state(&db), (1, 0, 0));
     }
 
     #[test]
@@ -638,11 +553,16 @@ pub(crate) mod tests {
 
     #[test]
     fn test_batch_req101_confirmed_set_includes_discontinued_and_ignores_order() {
+        // REQ-101 / TD-1757: 廃番も見せる。見せた順（品名）とキーの順は逆にしてある
         let mut db = init_database(":memory:").unwrap();
         let jan = "01234565";
         for key in ["B", "OLD", "A"] {
             seed_jan_product(&db, key, Some(jan));
         }
+        db.execute_batch(
+            "UPDATE products SET name = CASE product_code WHEN 'A' THEN '3' WHEN 'B' THEN '2' ELSE '1' END",
+        )
+        .unwrap();
         toggle_discontinue(&mut db, "OLD").unwrap();
         let mut req = example(Some(jan));
         req.confirmations[0].existing = vec!["B".into(), "A".into()];
@@ -650,14 +570,14 @@ pub(crate) mod tests {
         assert!(matches!(
             create_product_batch(&mut db, req.clone()),
             Err(BizError::JanCandidates { candidates, .. })
-                if candidates.iter().any(|p| p.product_code == "OLD")
+                if candidates.iter().map(|p| p.product_code.as_str()).eq(["OLD", "B", "A"])
         ));
         assert_eq!(allocation_state(&db), before);
 
         req.confirmations[0].existing.insert(0, "OLD".into());
         let result = create_product_batch(&mut db, req.clone()).unwrap();
         assert_eq!(result.rows.len(), 2);
-        assert_eq!(result.reassigned.len(), 3);
+        assert!(result.rows.iter().all(|row| row.instore_code.is_none()));
         assert!(get_product(&db, "OLD").unwrap().product.is_discontinued);
         req.confirmations[0].existing.reverse();
         let replay = create_product_batch(&mut db, req).unwrap();
@@ -679,13 +599,11 @@ pub(crate) mod tests {
         ));
         let res = create_product_batch(&mut conn, req.clone()).unwrap();
         assert_eq!(res.rows.len(), 2);
-        assert!(res.reassigned.is_empty());
-        assert_ne!(res.rows[0].instore_code, res.rows[1].instore_code);
+        assert_ne!(res.rows[0].product_code, res.rows[1].product_code);
         for (i, row) in res.rows.iter().enumerate() {
             let p = get_product(&conn, &row.product_code).unwrap().product;
-            assert!(row.instore_code.is_some());
-            assert_eq!(row.instore_code, p.instore_code);
-            assert_eq!(row.sales_number, p.instore_code);
+            assert_eq!((&row.instore_code, &p.instore_code), (&None, &None));
+            assert_eq!(row.sales_number.as_deref(), Some("01234565"));
             assert_eq!(p.name, ["赤", "青"][i]);
             assert_eq!(p.stock_quantity, [4, 0][i]);
         }
@@ -711,7 +629,6 @@ pub(crate) mod tests {
         let result = create_product_batch(&mut db, req).unwrap();
         let restored = get_unconfirmed_product_batch(&db).unwrap().unwrap().result;
         for row in [&result.rows[0], &restored.rows[0]] {
-            assert_eq!(row.product_code, "00000000");
             assert_eq!(row.sales_number, None);
         }
     }

@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 32;
+pub(crate) const BASE_VERSION: i64 = 33;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -181,28 +181,7 @@ CREATE TABLE stocktake_items (
 
 CREATE TABLE instore_code_sequence (
     id INTEGER PRIMARY KEY CHECK(id = 1),
-    next_group_no INTEGER NOT NULL CHECK(next_group_no BETWEEN 1 AND 100000)
-);
-
-CREATE TABLE instore_code_groups (
-    group_no INTEGER PRIMARY KEY CHECK(group_no BETWEEN 1 AND 99999),
-    next_branch_no INTEGER NOT NULL CHECK(next_branch_no BETWEEN 1 AND 1000)
-);
-
-CREATE TABLE instore_code_reservations (
-    group_no INTEGER NOT NULL REFERENCES instore_code_groups(group_no),
-    branch_no INTEGER NOT NULL CHECK(branch_no BETWEEN 1 AND 999),
-    product_code TEXT NOT NULL UNIQUE,
-    instore_code TEXT NOT NULL UNIQUE CHECK(length(instore_code) = 13 AND substr(instore_code, 1, 2) = '24' AND instore_code NOT GLOB '*[^0-9]*'),
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (group_no, branch_no)
-);
-
-CREATE TABLE instore_code_csv_lines (
-    csv_content_hash TEXT NOT NULL,
-    csv_line_no INTEGER NOT NULL,
-    instore_code TEXT NOT NULL REFERENCES instore_code_reservations(instore_code),
-    PRIMARY KEY (csv_content_hash, csv_line_no)
+    next_no INTEGER NOT NULL CHECK(next_no BETWEEN 1 AND 100000000)
 );
 
 CREATE TABLE product_create_requests (
@@ -363,5 +342,5 @@ INSERT INTO app_settings (key, value, updated_at) VALUES
 ('tax_rate_reduced',           '8',     '2026-04-03T00:00:00'),
 ('log_retention_days',         '3000',  '2026-04-03T00:00:00');
 
-INSERT INTO instore_code_sequence (id, next_group_no) VALUES (1, 1);
+INSERT INTO instore_code_sequence (id, next_no) VALUES (1, 1);
 "#;

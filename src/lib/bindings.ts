@@ -456,11 +456,11 @@ export type CompletionPreview = {
 	total_cost: number | null,
 	// 答えに依らず候補の全部（届いた日・明細 id の順）
 	candidates: NextYearCandidate[],
-	// その答えで 0 で止まる品（商品コードの順）
+	// その答えで 0 で止まる品（商品名の順）
 	clamped: NextYearClampedItem[],
 	unassigned: NextYearUnassignedReceiving[],
 	cutoff_exists: boolean,
-	// 戻した棚卸しで、前に終えたときと違う商品（商品コードの順）
+	// 戻した棚卸しで、前に終えたときと違う商品（商品名の順）
 	changes: StocktakeChange[],
 };
 
@@ -945,8 +945,6 @@ export type ProductBatchRequest = {
 
 export type ProductBatchResult = {
 	rows: BatchAssignment[],
-	reassigned: BatchAssignment[],
-	warnings: string[],
 	price_changes: BatchPriceResult[],
 };
 
@@ -966,8 +964,8 @@ export type ProductCreateRequest = {
 	idempotency_key: string,
 	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
 	confirmed_candidate_keys: string[] | null,
-	// 復元後の再登録に限り、欠落品の不変キーと予約の店内コードの組（TD-1229）
-	reregister: ProductReregisterTarget | null,
+	// 復元で消えた商品を入れ直すとき、その商品のキー。前の店内コードは保存した一覧から引く（TD-1229）
+	reregister: string | null,
 };
 
 // 商品登録結果（FUNC-4.2。再送表に同じ形で保存する）
@@ -975,9 +973,6 @@ export type ProductCreateResult = {
 	product_code: string,
 	// 店内コード（未割当は null）
 	instore_code: string | null,
-	// 同じ TX で店内コードが付いた、同じ元JAN の既存品の不変キー
-	reassigned_product_codes: string[],
-	warnings: string[],
 };
 
 export type ProductCsvPreview = {
@@ -1007,19 +1002,13 @@ export type ProductCsvRow = {
 	near: string[],
 };
 
-// 復元後の再登録の対象（30 §4.2 手順 3。番号は先頭の 0 を保つ文字列）
-export type ProductReregisterTarget = {
-	product_code: string,
-	instore_code: string,
-};
-
 /**
  *  商品検索条件
  *
  *  20-io-product-repo.md §2.3 search_products
  */
 export type ProductSearchQuery = {
-	// 商品名・不変キー・元JAN・店内コード・メーカー品番の部分一致
+	// 商品名・元JAN・店内コード・メーカー品番の部分一致
 	keyword: string | null,
 	department_id: number | null,
 	supplier_id?: number | null,
@@ -1044,6 +1033,10 @@ export type ProductUpdateRequest = ProductUpdateRequest_Serialize | ProductUpdat
 // 商品更新リクエスト（FUNC-4.4）
 export type ProductUpdateRequest_Deserialize = {
 	name?: string | null,
+	// null は「JAN がない」（店内コードが無ければ付ける）
+	jan_code?: string | null,
+	// JAN を直すとき、確認の画面が表示した同じ JAN のほかの商品（未確認は None）
+	confirmed_candidate_keys?: string[] | null,
 	department_id?: number | null,
 	supplier_id?: number | null,
 	selling_price?: number | null,
@@ -1057,6 +1050,10 @@ export type ProductUpdateRequest_Deserialize = {
 // 商品更新リクエスト（FUNC-4.4）
 export type ProductUpdateRequest_Serialize = {
 	name: string | null,
+	// null は「JAN がない」（店内コードが無ければ付ける）
+	jan_code: string | null,
+	// JAN を直すとき、確認の画面が表示した同じ JAN のほかの商品（未確認は None）
+	confirmed_candidate_keys: string[] | null,
 	department_id: number | null,
 	supplier_id: number | null,
 	selling_price: number | null,
@@ -1131,7 +1128,7 @@ export type ReceivingItemInput = {
 export type ReceivingQuestions = {
 	// 年内か翌年かを聞くときの、問屋の境（`MM-DD`）。聞かないなら None
 	year_end_cutoff: string | null,
-	// もう数えてあるかを聞く商品（商品コードの順）
+	// もう数えてあるかを聞く商品（受けた順。同じ商品は 1 回）
 	counted: CountedProduct[],
 };
 
@@ -1183,7 +1180,7 @@ export type ReceivingRecordWithSupplier = {
 
 // 記録の取消の結果（31 §12.6c）
 export type RecordCancelResult = {
-	// 取消で在庫が負になった商品の文（作成と同じ文。商品コードの順・重複なし）
+	// 取消で在庫が負になった商品の文（作成と同じ文。商品名の順・重複なし）
 	stock_warnings: string[],
 };
 
@@ -1199,33 +1196,15 @@ export type RestoreBackupResult = {
 	// 選んだ控えの作成日時（file 名から読めなければ file 名）
 	backup_created_at: string,
 	missing_products: RestoreMissingProduct[],
-	// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
-	jan_cleared_products: RestoreJanClearedProduct[],
 };
 
-/**
- *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
- *  控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
- */
-export type RestoreJanClearedProduct = {
-	// 元JAN を空にした品の不変キーと品名
-	product_code: string,
-	name: string,
-	// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
-	number: string,
-	// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
-	holder_product_code: string,
-	holder_name: string | null,
-};
-
-// 復元で欠落と分かった品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
+// 復元で消えた商品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 export type RestoreMissingProduct = {
 	// 商品の不変キー
 	product_code: string,
-	instore_code: string,
-	// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
-	has_reservation: boolean,
-	// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+	// 復元の前の店内コード（JAN の商品は null）
+	instore_code: string | null,
+	// 復元の前の値の 1 組（MNT-01-D14）。範囲の値の並びが壊れていた商品には無い
 	previous: RestorePreviousProduct | null,
 };
 
@@ -1266,7 +1245,7 @@ export type SaveStockCountRequest = {
 };
 
 // 検索ソートキー
-export type SortKey = "Name" | "ProductCode" | "StockQuantity" | "SellingPrice";
+export type SortKey = "Name" | "StockQuantity" | "SellingPrice";
 
 // 検索ソート順
 export type SortOrder = "Asc" | "Desc";
@@ -1274,6 +1253,7 @@ export type SortOrder = "Asc" | "Desc";
 // 在庫補正詳細（差は持たず、画面は before → after を並べる。36）
 export type StockAdjustment = {
 	product_code: string,
+	name: string,
 	// 商品の単位（SPEC-UNIT-D3 の表の 11）
 	stock_unit: ProductStockUnit,
 	before: StockCopy,

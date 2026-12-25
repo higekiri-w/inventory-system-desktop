@@ -346,7 +346,7 @@ fn hundredths(text: &str) -> Option<i64> {
 
 fn line_error(row: &DraftLine, new_index: usize, message: &str) -> BizError {
     let label = match &row.product_code {
-        Some(code) => format!("商品 {code}"),
+        Some(_) => "商品".to_string(),
         None => format!("新商品{new_index}行目"),
     };
     error(&format!("{label}「{}」: {message}", row.product_name))
@@ -495,13 +495,7 @@ pub(crate) fn commit_receiving_draft(
     changed(row.state == "editing" && row.revision == req.revision)?;
     let input: DraftInput = decode(&row.payload)?;
     let lines = prepare(&tx, &input)?;
-    let products = match batch::register_rows(&tx, &lines, &req.confirmations)? {
-        Ok(result) => result,
-        Err(violation) => {
-            tx.rollback().map_err(DbError::from)?;
-            return Err(violation.describe(conn)?);
-        }
-    };
+    let products = batch::register_rows(&tx, &lines, &req.confirmations)?;
     let req_data = receipt(&input, &products, &req)?;
     receiving::validate_receipt(&tx, &req_data)?;
     let receipt = receiving::write_receipt(&tx, &req_data, key.clone(), fingerprint)?;

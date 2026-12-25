@@ -57,8 +57,6 @@ pub enum BizError {
     ValidationFailedAt { message: String, field: String },
     /// 対象レコードが見つからない
     NotFound(String),
-    /// 商品コード重複
-    DuplicateProductCode(String),
     /// 新規登録で入れた元JAN の既存品がいて、確認した候補の集合と違う（BIZ-01-D11、30 §4.2 手順 3。何も書いていない）
     JanCandidates {
         message: String,
@@ -66,7 +64,7 @@ pub enum BizError {
     },
     /// IO層エラーのラップ
     DatabaseError(DbError),
-    /// インポートエラー（商品 CSV の読取りと番号入り CSV の準備）
+    /// インポートエラー（商品 CSV の読取り）
     ImportError(String),
     /// 同じ冪等キーで異なる内容のリクエスト
     IdempotencyConflict(String),
@@ -99,9 +97,6 @@ impl fmt::Display for BizError {
                 write!(f, "バリデーションエラー({}): {}", field, message)
             }
             BizError::NotFound(msg) => write!(f, "見つかりません: {}", msg),
-            BizError::DuplicateProductCode(code) => {
-                write!(f, "商品コード重複: {}", code)
-            }
             BizError::JanCandidates { message, .. } => write!(f, "同じ元JAN の確認: {}", message),
             BizError::DatabaseError(e) => write!(f, "データベースエラー: {}", e),
             BizError::ImportError(msg) => write!(f, "インポートエラー: {}", msg),
@@ -117,8 +112,6 @@ impl std::error::Error for BizError {}
 
 /// DbError → BizError の自動変換
 ///
-/// DuplicateKey は DuplicateProductCode に正規化しない（呼び出し元で判断）。
-/// INSERT 時の DuplicateKey → DuplicateProductCode の変換は各BIZ関数内で明示的に行う。
 impl From<DbError> for BizError {
     fn from(err: DbError) -> Self {
         BizError::DatabaseError(err)

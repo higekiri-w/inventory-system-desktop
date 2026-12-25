@@ -1,12 +1,8 @@
 //! MNT-01-D1/D4/D5: crash-consistent restore transaction and startup reconciliation.
 
-use crate::db::instore_code_repo::{
-    self, AllocationTables, NumberPairRule, NumberUse, RESTORE_JAN_CLEARED_PRODUCTS_KEY,
-    RESTORE_MISSING_PRODUCTS_KEY,
-};
+use crate::db::instore_code_repo::{self, RESTORE_MISSING_PRODUCTS_KEY};
 use crate::db::product_repo::{ProductStockUnit, ProductTaxRate, ProductWithRelations};
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -383,15 +379,14 @@ fn rollback_after_failure(
     }
 }
 
-/// 復元で欠落と分かった品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
+/// 復元で消えた商品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct RestoreMissingProduct {
     /// 商品の不変キー
     pub product_code: String,
-    pub instore_code: String,
-    /// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
-    pub has_reservation: bool,
-    /// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+    /// 復元の前の店内コード（JAN の商品は null）
+    pub instore_code: Option<String>,
+    /// 復元の前の値の 1 組（MNT-01-D14）。範囲の値の並びが壊れていた商品には無い
     pub previous: Option<RestorePreviousProduct>,
 }
 
@@ -462,21 +457,16 @@ impl RestorePreviousProduct {
     }
 }
 
-/// 2 つの一覧の行の形の決まり（43 §43.9）のうち、欄の集合: 型の定義が挙げる欄を、入れ子の中まで全部持つ行だけを読む。
-/// serde は `Option` の欄の欠けを None と読むので、読んだ行を書き戻した形と元の JSON を比べて欠けを見つける
-/// （欄の名をここに並べない。型に欄を足せば、この検査もその欄を見る）。広げる前の形の行も、ここで形が違う行になる
-fn parse_restore_rows<T: Serialize + DeserializeOwned>(json: &str) -> Result<Vec<T>, String> {
+/// `restore_missing_products` の行を読む（43 §43.9 の行の形の決まり）。型の定義が挙げる欄を、入れ子の中まで全部持ち、
+/// 範囲の値の並びが合う行だけを通す。serde は `Option` の欄の欠けを None と読むので、読んだ行を書き戻した形と
+/// 元の JSON を比べて欠けを見つける（型に欄を足せば、この検査もその欄を見る）
+fn parse_missing_rows(json: &str) -> Result<Vec<RestoreMissingProduct>, String> {
     let raw: serde_json::Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    let rows: Vec<T> = serde_json::from_value(raw.clone()).map_err(|error| error.to_string())?;
+    let rows: Vec<RestoreMissingProduct> =
+        serde_json::from_value(raw.clone()).map_err(|error| error.to_string())?;
     if serde_json::to_value(&rows).map_err(|error| error.to_string())? != raw {
         return Err("型の定義と欄の集合が違う行があります".to_string());
     }
-    Ok(rows)
-}
-
-/// `restore_missing_products` の行を読む（欄の集合と、範囲の値の並び。43 §43.9 の行の形の決まり）
-fn parse_missing_rows(json: &str) -> Result<Vec<RestoreMissingProduct>, String> {
-    let rows: Vec<RestoreMissingProduct> = parse_restore_rows(json)?;
     let in_order = |row: &RestoreMissingProduct| {
         row.previous
             .as_ref()
@@ -494,258 +484,96 @@ pub struct RestoreBackupResult {
     /// 選んだ控えの作成日時（file 名から読めなければ file 名）
     pub backup_created_at: String,
     pub missing_products: Vec<RestoreMissingProduct>,
-    /// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
-    pub jan_cleared_products: Vec<RestoreJanClearedProduct>,
 }
 
-/// 復元が元JAN を空にした品（71 §71.7 手順 6a の 6）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
-/// 控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct RestoreJanClearedProduct {
-    /// 元JAN を空にした品の不変キーと品名
-    pub product_code: String,
-    pub name: String,
-    /// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
-    pub number: String,
-    /// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
-    pub holder_product_code: String,
-    pub holder_name: Option<String>,
-}
-
-/// 手順 6a の 6 の結果（欠落品、元JAN を空にした品）
-type InstoreCarry = (Vec<RestoreMissingProduct>, Vec<RestoreJanClearedProduct>);
-
-/// 復元の前の DB の採番の 1 組と、欠落品の照合に渡す品（71 §71.7 ステップ 2a）
+/// 復元の前の DB から引き継ぐ番号の記録（71 §71.7 ステップ 2a）
 struct InstoreRecord {
-    /// 採番表。読めなければ None
-    allocation: Option<AllocationTables>,
-    /// 店内コード付きの商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
-    /// 商品が先: 1 組は、商品を読めたら商品のもの、次に有効な前回の一覧の行のもの（手順 6a の 6 の拾い方）
+    /// 次の通し番号。読めなければ None
+    next_serial: Option<i64>,
+    /// 復元の前の全部の商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
+    /// 商品が先: 復元の前の値は、商品のもの、それが使えなければ前回の一覧の行のもの
     known: Vec<RestoreMissingProduct>,
 }
 
-fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
-    let setting = |key| db::system_repo::get_setting(conn, key);
-    let allocation = instore_code_repo::read_allocation(conn);
-    if let Err(error) = &allocation {
-        tracing::warn!(%error, "復元の前の DB の採番表を読めないので、読めた商品と控えだけから次の番号を決めます（復元は続けます）");
-    }
-    // 読めなくても、採用した予約の発行先は手順 6a の 6 が復元の前の値なしで一覧に残す
-    let mut known: Vec<RestoreMissingProduct> = db::product_repo::list_with_instore_code(conn)
+/// `restore_missing_products` の行。読めなければ警告を残して、無いものとして続ける
+fn read_missing_list(conn: &DbConnection) -> Vec<RestoreMissingProduct> {
+    db::system_repo::get_setting(conn, RESTORE_MISSING_PRODUCTS_KEY)
+        .map_err(|error| error.to_string())
+        .and_then(|json| parse_missing_rows(json.as_deref().unwrap_or("[]")))
         .unwrap_or_else(|error| {
-            tracing::warn!(%error, "復元の前の商品を読めないので、復元の後に直す品の一覧に復元の前の値と予約の無い品を載せられません（復元は続けます）");
+            tracing::warn!(%error, "前の復元で消えた商品の一覧を読めないので引き継ぎません（復元は続けます）");
+            Vec::new()
+        })
+}
+
+fn read_current_instore_record(conn: &DbConnection) -> InstoreRecord {
+    let next_serial = instore_code_repo::next_serial(conn)
+        .map_err(|error| {
+            tracing::warn!(%error, "復元の前の DB の次の店内コードを読めないので、控えの番号から先へ進めます（復元は続けます）");
+        })
+        .ok();
+    let mut known: Vec<RestoreMissingProduct> = db::product_repo::list_with_relations(conn)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "復元の前の商品を読めないので、復元で消えた商品の一覧を作れません（復元は続けます）");
             Vec::new()
         })
         .into_iter()
-        .filter_map(|found| {
+        .map(|found| {
             let product_code = found.product.product_code.clone();
-            let instore_code = found.product.instore_code.clone()?;
-            // 範囲の値の並びに合わない写しは 1 組だけを使わず、組は残す（1 組は前回の一覧の行か、無し）
+            let instore_code = found.product.instore_code.clone();
             let previous = RestorePreviousProduct::from_product(found);
             if previous.is_none() {
-                tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この品の復元の前の値を商品から採りません（復元は続けます）");
+                tracing::warn!(%product_code, "復元の前の商品の要再確認の範囲と在庫数の並びが合わないので、この商品の復元の前の値を商品から採りません（復元は続けます）");
             }
-            Some(RestoreMissingProduct {
+            RestoreMissingProduct {
                 product_code,
                 instore_code,
-                has_reservation: false,
                 previous,
-            })
+            }
         })
         .collect();
-    let previous = setting(RESTORE_MISSING_PRODUCTS_KEY)
-        .map_err(|error| error.to_string())
-        .and_then(|json| parse_missing_rows(json.as_deref().unwrap_or("[]")));
-    match previous {
-        Ok(previous) => known.extend(previous),
-        Err(error) => {
-            tracing::warn!(%error, "前回の復元の後に直す品の一覧（控えに無い品）を読めないので引き継ぎません（復元は続けます）")
-        }
-    }
-    InstoreRecord {
-        allocation: allocation.ok(),
-        known,
-    }
+    known.extend(read_missing_list(conn));
+    InstoreRecord { next_serial, known }
 }
 
-/// 71 §71.7 ステップ 6a の 5〜8: 採番の 1 組を決め、割当を検査し、控えに無い品と元JAN を空にした品の一覧を残す。
-/// 戻り値は 2 つの一覧
+/// 71 §71.7 ステップ 6a: 次の通し番号を先へ進め、復元で消えた商品の一覧を残す。
+/// 控えに入っていた一覧の残りも合わせる（前の復元でまだ入れ直していない商品）
 fn carry_instore_record(
     tx: &DbConnection,
-    current: &InstoreRecord,
-    allows_pair: NumberPairRule,
-    is_instore_code: fn(&str) -> bool,
-) -> Result<InstoreCarry, DbError> {
-    let mut numbers = instore_code_repo::read_product_numbers(tx)?;
-    let mut settings = Vec::new();
-    let mut set = |key, value| {
-        settings.push((key, value));
-        db::system_repo::upsert_setting(tx, key, value)
-    };
-    // 5. 控えの表に読めた今の表を足し、読めた番号の一番大きいほうから、いつも決まった幅だけ進める
-    let tables = instore_code_repo::read_allocation(tx)?.merged_for_restore(
-        current.allocation.as_ref(),
-        current
-            .known
-            .iter()
-            .map(|known| known.instore_code.as_str())
-            // 形の合わない番号を読むと、次の仲間番号が使い切りになりうる（欠けた品の一覧からは外さない）
-            .filter(|code| is_instore_code(code)),
-    );
-    instore_code_repo::replace_allocation(tx, &tables)?;
-    // 6. 割当の検査: 同じキーで番号が空なら戻す。一致は保つ。不一致・欠落は予約を残す（入口の割当検査が拒む）
-    let reservations = instore_code_repo::list_reservations(tx)?;
+    current: InstoreRecord,
+) -> Result<Vec<RestoreMissingProduct>, DbError> {
+    let mut known = current.known;
+    known.extend(read_missing_list(tx));
+    instore_code_repo::skip_after_restore(
+        tx,
+        current.next_serial,
+        known.iter().filter_map(|row| row.instore_code.as_deref()),
+    )?;
     let mut missing: Vec<RestoreMissingProduct> = Vec::new();
-    let reserved = reservations
-        .iter()
-        .map(|reservation| RestoreMissingProduct {
-            product_code: reservation.product_code.clone(),
-            instore_code: reservation.instore_code.clone(),
-            has_reservation: true,
-            previous: None,
-        });
-    // 照合の鍵は〈不変キー、店内コード〉の組（番号が同じでもキーが違えば別の行）
-    for candidate in reserved.chain(current.known.iter().cloned()) {
-        if numbers.contains_key(&candidate.product_code) {
+    for candidate in known {
+        if db::product_repo::find_by_product_code(tx, &candidate.product_code)?.is_some() {
             continue;
         }
-        let same = |entry: &&mut RestoreMissingProduct| {
-            entry.product_code == candidate.product_code
-                && entry.instore_code == candidate.instore_code
-        };
-        match missing.iter_mut().find(same) {
-            // 1 組は先に見つけた出どころのものをそのまま使う（欄ごとに混ぜない）
-            Some(entry) => entry.previous = entry.previous.take().or(candidate.previous),
-            // 予約の有無は採用した採番表で判定し直す（無い組も一覧に残し、予約は作らない）
-            None => missing.push(RestoreMissingProduct {
-                has_reservation: reservations.iter().any(|reservation| {
-                    reservation.product_code == candidate.product_code
-                        && reservation.instore_code == candidate.instore_code
-                }),
-                ..candidate
-            }),
-        }
-    }
-    // 予約の番号は発行先のもの。発番は使われている番号を飛ばすので、控えの他品の元JAN が同じ番号なら、その元JAN は
-    // 発番の時点でもう外れていた古い値（TD-1278）。元JAN を空にして一覧に残し、発行先の番号が空なら戻す。
-    // 番号を別の品がキー・店内コードで持つ組は許す組（30 §4.3）に無いので、何も変えず予約を残す（入口の割当検査が拒む）
-    let mut jan_cleared = previous_jan_cleared(tx)?;
-    for reservation in &reservations {
-        let own = NumberUse::Instore(reservation.product_code.clone());
-        let before = instore_code_repo::product_uses_of(tx, &reservation.instore_code)?;
-        let after: Vec<NumberUse> = before
-            .iter()
-            .filter(|held| !matches!(held, NumberUse::Jan(_)))
-            .cloned()
-            .chain([own.clone()])
-            .collect();
-        if !after
-            .iter()
-            .all(|held| *held == own || allows_pair(&own, held, &before, &after))
+        match missing
+            .iter_mut()
+            .find(|row| row.product_code == candidate.product_code)
         {
-            continue;
+            Some(row) => row.previous = row.previous.take().or(candidate.previous),
+            None => missing.push(candidate),
         }
-        // 戻す値は更新前の状態から決める。既に番号が違う品と、控えに無い品はそのまま残す。
-        if let Some((instore, _)) = numbers.get_mut(&reservation.product_code) {
-            instore.get_or_insert_with(|| reservation.instore_code.clone());
-        }
-        for held in &before {
-            if let NumberUse::Jan(key) = held {
-                if let Some((_, jan)) = numbers.get_mut(key) {
-                    *jan = None;
-                }
-            }
-        }
-        for (product_code, name) in
-            instore_code_repo::clear_jan_code(tx, &reservation.instore_code)?
-        {
-            jan_cleared.retain(|entry| entry.product_code != product_code);
-            jan_cleared.push(RestoreJanClearedProduct {
-                product_code,
-                name,
-                number: reservation.instore_code.clone(),
-                holder_product_code: reservation.product_code.clone(),
-                holder_name: db::product_repo::find_by_product_code(tx, &reservation.product_code)?
-                    .map(|found| found.product.name)
-                    .or_else(|| {
-                        current
-                            .known
-                            .iter()
-                            .filter(|known| known.product_code == reservation.product_code)
-                            .find_map(|known| Some(known.previous.as_ref()?.name.clone()))
-                    }),
-            });
-        }
-        instore_code_repo::restore_empty_instore_code(tx, reservation)?;
     }
     let json =
         serde_json::to_string(&missing).map_err(|error| DbError::QueryFailed(error.to_string()))?;
-    set(RESTORE_MISSING_PRODUCTS_KEY, &json)?;
-    let jan_json = serde_json::to_string(&jan_cleared)
-        .map_err(|error| DbError::QueryFailed(error.to_string()))?;
-    set(RESTORE_JAN_CLEARED_PRODUCTS_KEY, &jan_json)?;
-    // 8. trigger が一部の書込みをエラーなしで無視しても、途中の結果を公開しない。
-    if instore_code_repo::read_allocation(tx)? != tables {
-        return Err(DbError::QueryFailed(
-            "採番表を書き戻した結果が、採った一式と違います".to_string(),
-        ));
-    }
-    if instore_code_repo::read_product_numbers(tx)? != numbers {
-        return Err(DbError::QueryFailed(
-            "復元した商品の店内コードか元JANが、戻すはずの値と違います".to_string(),
-        ));
-    }
-    for (key, value) in settings {
-        if db::system_repo::get_setting(tx, key)?.as_deref() != Some(value) {
-            return Err(DbError::QueryFailed(format!(
-                "復元時に設定 {key} を正しく更新できませんでした"
-            )));
-        }
-    }
-    Ok((missing, jan_cleared))
-}
-
-/// 控えの DB に残っていた「元JAN を空にした品」のうち、復元先で今も元JAN が空の品（控えの時点でまだ直していない品は、
-/// 戻した後も直す対象。JAN を入れ直した後に取った控えの一覧に残る品は直し終わりで、ホームと一覧の残数に数えない。71 §71.7 手順 6a の 6）。
-/// key が無いときだけ空。ある値を読めない・解釈できない・行の形が返却値と違う（43 §43.9）ときは `Err`
-/// （手順 6a: 復元先の読み書きの失敗は巻き戻す。空として保存すると、JAN を直す手掛かりが消える）
-fn previous_jan_cleared(tx: &DbConnection) -> Result<Vec<RestoreJanClearedProduct>, DbError> {
-    let Some(json) = db::system_repo::get_setting(tx, RESTORE_JAN_CLEARED_PRODUCTS_KEY)? else {
-        return Ok(Vec::new());
-    };
-    // struct の欄に `deserialize_with` を付けて欠けを拒む形は、specta が型を serialize / deserialize で分けて
-    // bindings.ts の形が変わるので採らない。欄の欠けは `parse_restore_rows` が型の定義から見つける
-    let previous: Vec<RestoreJanClearedProduct> = parse_restore_rows(&json).map_err(|error| {
-        DbError::QueryFailed(format!(
-            "控えの {RESTORE_JAN_CLEARED_PRODUCTS_KEY} を解釈できません: {error}"
-        ))
-    })?;
-    let mut open = Vec::new();
-    for entry in previous {
-        let jan_is_empty = db::product_repo::find_by_product_code(tx, &entry.product_code)?
-            .is_some_and(|found| found.product.jan_code.is_none());
-        if jan_is_empty {
-            open.push(entry);
-        }
-    }
-    Ok(open)
+    db::system_repo::upsert_setting(tx, RESTORE_MISSING_PRODUCTS_KEY, &json)?;
+    Ok(missing)
 }
 
 pub(super) fn restore_backup(
     current_conn: DbConnection,
     backup_path: &Path,
     db_path: &Path,
-    allows_pair: NumberPairRule,
-    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
-    restore_backup_with_ops(
-        current_conn,
-        backup_path,
-        db_path,
-        &StdRestoreFileOps,
-        allows_pair,
-        is_instore_code,
-    )
+    restore_backup_with_ops(current_conn, backup_path, db_path, &StdRestoreFileOps)
 }
 
 fn restore_backup_with_ops(
@@ -753,8 +581,6 @@ fn restore_backup_with_ops(
     backup_path: &Path,
     db_path: &Path,
     ops: &dyn RestoreFileOps,
-    allows_pair: NumberPairRule,
-    is_instore_code: fn(&str) -> bool,
 ) -> Result<(DbConnection, RestoreBackupResult), RestoreError> {
     let paths = RestorePaths::new(db_path);
     if !exists(ops, backup_path)? {
@@ -881,7 +707,7 @@ fn restore_backup_with_ops(
     let backup_created_at = super::backup::extract_datetime_from_backup(backup_name)
         .unwrap_or_else(|| backup_name.to_string());
 
-    let install_result = (|| -> Result<(DbConnection, InstoreCarry), String> {
+    let install_result = (|| -> Result<(DbConnection, Vec<RestoreMissingProduct>), String> {
         ops.copy(backup_path, &paths.main)
             .map_err(|error| io_message("復元DB copy に失敗", error))?;
         ops.sync_file(&paths.main)
@@ -893,8 +719,7 @@ fn restore_backup_with_ops(
         // `committed` の後には元の DB へ戻す経路が無いので、その前に書く
         let instore = (|| {
             let tx = conn.transaction()?;
-            let carried =
-                carry_instore_record(&tx, &current_instore, allows_pair, is_instore_code)?;
+            let carried = carry_instore_record(&tx, current_instore)?;
             tx.commit()?;
             Ok::<_, DbError>(carried)
         })()
@@ -902,7 +727,7 @@ fn restore_backup_with_ops(
         Ok((conn, instore))
     })();
 
-    let (new_conn, (missing_products, jan_cleared_products)) = match install_result {
+    let (new_conn, missing_products) = match install_result {
         Ok(installed) => installed,
         Err(reason) => {
             return Err(rollback_after_failure(
@@ -930,7 +755,6 @@ fn restore_backup_with_ops(
     let result = RestoreBackupResult {
         backup_created_at,
         missing_products,
-        jan_cleared_products,
     };
     Ok((new_conn, result))
 }
@@ -1164,7 +988,6 @@ pub(super) fn complete_reconciled_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biz::instore_code::{allows_pair, is_instore_code_shape};
     use crate::db::test_support::{all_tables, seed_every_table};
     use std::sync::Mutex;
 
@@ -1636,15 +1459,7 @@ mod tests {
         let ops = InjectedOps::new(InjectedFailure::ManifestTempWriteAndCleanup);
 
         let (error, logs) = crate::test_tracing::capture(|| {
-            restore_backup_with_ops(
-                conn,
-                &backup_path,
-                &db_path,
-                &ops,
-                allows_pair,
-                is_instore_code_shape,
-            )
-            .unwrap_err()
+            restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err()
         });
 
         match error {
@@ -1693,15 +1508,7 @@ mod tests {
                 ..InjectedOps::new(failure)
             };
             let current = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
-            let error = restore_backup_with_ops(
-                current,
-                &backup_path,
-                &db_path,
-                &ops,
-                allows_pair,
-                is_instore_code_shape,
-            )
-            .unwrap_err();
+            let error = restore_backup_with_ops(current, &backup_path, &db_path, &ops).unwrap_err();
             assert!(matches!(error, RestoreError::Recovered(_)));
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
             assert_eq!(supplier_names(&reopened), vec!["old-main", "old-wal"]);
@@ -1732,16 +1539,9 @@ mod tests {
                     > 32
             );
             drop(database_with_supplier(&backup_path, "new-only"));
-            let restored = restore_backup_with_ops(
-                conn,
-                &backup_path,
-                &db_path,
-                &ops,
-                allows_pair,
-                is_instore_code_shape,
-            )
-            .unwrap()
-            .0;
+            let restored = restore_backup_with_ops(conn, &backup_path, &db_path, &ops)
+                .unwrap()
+                .0;
             assert_eq!(supplier_names(&restored), vec!["new-only"]);
             drop(restored);
             let reopened = db::open_existing_database(db_path.to_str().unwrap()).unwrap();
@@ -1772,8 +1572,6 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::None),
-            allows_pair,
-            is_instore_code_shape,
         )
         .unwrap_err();
 
@@ -1805,8 +1603,6 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CorruptInstall),
-            allows_pair,
-            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::Recovered(_)));
@@ -1830,8 +1626,6 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &InjectedOps::new(InjectedFailure::RollbackOfRollback),
-                allows_pair,
-                is_instore_code_shape,
             )
             .unwrap_err()
         });
@@ -1879,15 +1673,7 @@ mod tests {
             ..InjectedOps::new(InjectedFailure::RollbackWalAfterMain)
         };
 
-        let error = restore_backup_with_ops(
-            conn,
-            &backup_path,
-            &db_path,
-            &ops,
-            allows_pair,
-            is_instore_code_shape,
-        )
-        .unwrap_err();
+        let error = restore_backup_with_ops(conn, &backup_path, &db_path, &ops).unwrap_err();
         let paths = RestorePaths::new(&db_path);
         assert!(matches!(error, RestoreError::Unrecoverable(_)), "{error:?}");
         assert!(paths.main.exists());
@@ -1977,15 +1763,8 @@ mod tests {
         drop(database_with_supplier(&backup_path, "new"));
         std::fs::write(&paths.manifest_temp, b"previous-attempt").unwrap();
 
-        let error = restore_backup_with_ops(
-            conn,
-            &backup_path,
-            &db_path,
-            &StdRestoreFileOps,
-            allows_pair,
-            is_instore_code_shape,
-        )
-        .unwrap_err();
+        let error =
+            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert_eq!(
             std::fs::read(&paths.manifest_temp).unwrap(),
@@ -2010,15 +1789,8 @@ mod tests {
             "committed-with-temp",
         );
         std::fs::write(&paths.manifest_temp, b"conflicting-attempt").unwrap();
-        let error = restore_backup_with_ops(
-            conn,
-            &backup_path,
-            &db_path,
-            &StdRestoreFileOps,
-            allows_pair,
-            is_instore_code_shape,
-        )
-        .unwrap_err();
+        let error =
+            restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps).unwrap_err();
         assert!(matches!(error, RestoreError::Unrecoverable(_)));
         assert!(paths.manifest.exists() && paths.manifest_temp.exists());
     }
@@ -2379,16 +2151,10 @@ mod tests {
                 .unwrap();
             }
 
-            let restored = restore_backup_with_ops(
-                conn,
-                &backup_path,
-                &db_path,
-                &StdRestoreFileOps,
-                allows_pair,
-                is_instore_code_shape,
-            )
-            .unwrap()
-            .0;
+            let restored =
+                restore_backup_with_ops(conn, &backup_path, &db_path, &StdRestoreFileOps)
+                    .unwrap()
+                    .0;
             assert_eq!(supplier_names(&restored), vec!["replacement"]);
             assert_no_restore_artifacts(&paths);
         }
@@ -2408,8 +2174,6 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &CommittedInterruptOps::new(fail_at),
-                allows_pair,
-                is_instore_code_shape,
             );
             match restore_result {
                 Ok(restored) => drop(restored),
@@ -2449,8 +2213,6 @@ mod tests {
             &backup_path,
             &db_path,
             &InjectedOps::new(InjectedFailure::CommittedDirectorySync),
-            allows_pair,
-            is_instore_code_shape,
         )
         .unwrap_err();
         assert!(matches!(error, RestoreError::DurabilityUnknown(_)));
@@ -2487,8 +2249,6 @@ mod tests {
                 &backup_path,
                 &db_path,
                 &PhaseUpdateFailureOps::new(stage),
-                allows_pair,
-                is_instore_code_shape,
             )
             .unwrap_err();
             assert!(matches!(error, RestoreError::Unrecoverable(_)));
@@ -2700,7 +2460,7 @@ mod tests {
         };
         let before = names_of(dir.path());
 
-        let result = restore_backup(conn, &db_path, &db_path, allows_pair, is_instore_code_shape);
+        let result = restore_backup(conn, &db_path, &db_path);
 
         assert!(
             matches!(result, Err(RestoreError::Recovered(_))),
@@ -2730,6 +2490,141 @@ mod tests {
             .unwrap()
             .file_path
             .into()
+    }
+
+    fn restore(conn: DbConnection, backup: &Path, db_path: &Path) -> DbConnection {
+        restore_backup(conn, backup, db_path).unwrap().0
+    }
+
+    fn count(conn: &DbConnection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    /// JAN の無い商品を 1 つ登録する。戻り値は（キー、店内コード）
+    fn register(conn: &mut DbConnection, name: &str) -> (String, String) {
+        let saved = crate::biz::product_service::create_product(
+            conn,
+            crate::biz::product_service::ProductCreateRequest {
+                name: name.to_string(),
+                ..crate::biz::product_service::tests::default_create_request()
+            },
+        )
+        .unwrap();
+        (saved.product_code, saved.instore_code.unwrap())
+    }
+
+    fn next(conn: &DbConnection) -> i64 {
+        count(conn, "SELECT next_no FROM instore_code_sequence")
+    }
+
+    #[test]
+    fn test_restore_numbering_req901_never_reissues_numbers_after_the_backup() {
+        // REQ-901 / TD-108・1173: 同じ PC・新しい PC・まだ 1 つも出していない控え・戻し直しのどれでも、控えの後の番号を出さない
+        let (dir, path, mut old_pc) = csv_store();
+        let empty = take_backup(&old_pc, &dir.path().join("empty"));
+        register(&mut old_pc, "赤");
+        let backup = take_backup(&old_pc, &dir.path().join("backup"));
+        let (_, lost) = register(&mut old_pc, "控えの後の商品");
+
+        // 新しい PC: 前の PC の番号は分からないので、控えから幅だけ進める
+        let (_new_dir, new_path, new_pc) = csv_store();
+        let mut moved = restore(new_pc, &backup, &new_path);
+        assert_eq!(next(&moved), 1_002);
+        assert_ne!(register(&mut moved, "青").1, lost);
+        // 新しい PC で先に番号を出していても、大きいほうから進める
+        for name in ["a", "b", "c"] {
+            register(&mut moved, name);
+        }
+        assert_eq!(next(&restore(moved, &backup, &new_path)), 2_006);
+        // 1 つも出していない控え
+        let (_dir3, path3, third) = csv_store();
+        assert_eq!(next(&restore(third, &empty, &path3)), 1_001);
+        // 同じ PC
+        assert_eq!(next(&restore(old_pc, &backup, &path)), 1_003);
+    }
+
+    #[test]
+    fn test_restore_numbering_req901_starts_past_every_readable_number() {
+        // REQ-901 / TD-108: 次の番号の表だけが読めなくても、読めた商品と消えた商品の番号より先から始める
+        let (dir, path, conn) = csv_store();
+        let empty = take_backup(&conn, &dir.path().join("empty"));
+        let mut conn = restore(conn, &empty, &path);
+        let (_, lost) = register(&mut conn, "控えの後の商品");
+        assert_eq!(&lost[4..12], "00001001");
+        for times in 1..3 {
+            conn.execute_batch("DROP TABLE instore_code_sequence;")
+                .unwrap();
+            conn = restore(conn, &empty, &path);
+            // 1 回目は商品から、2 回目は消えた商品の一覧から分かる
+            assert_eq!(next(&conn), 2_002, "{times}");
+        }
+        assert_ne!(register(&mut conn, "次の商品").1, lost);
+    }
+
+    #[test]
+    fn test_restore_numbering_req901_unreadable_or_full_counter_does_not_stop_restore() {
+        let (dir, path, mut conn) = csv_store();
+        register(&mut conn, "赤");
+        let backup = take_backup(&conn, &dir.path().join("backup"));
+        conn.execute_batch("DROP TABLE instore_code_sequence;")
+            .unwrap();
+        let conn = restore(conn, &backup, &path);
+        assert_eq!(next(&conn), 1_002);
+        conn.execute("UPDATE instore_code_sequence SET next_no = 99999500", [])
+            .unwrap();
+        assert_eq!(next(&restore(conn, &backup, &path)), 100_000_000);
+    }
+
+    #[test]
+    fn test_restore_numbering_req901_write_failure_recovers_current_db() {
+        // REQ-901: 次の番号か、消えた商品の一覧を書けなければ、復元を成功にせず元の DB へ戻す
+        for trigger in [
+            "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(ABORT, 'x'); END",
+            "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(IGNORE); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(ABORT, 'x'); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(IGNORE); END",
+        ] {
+            let (dir, path, mut conn) = csv_store();
+            conn.execute_batch(&format!("CREATE TRIGGER fail {trigger};")).unwrap();
+            let backup = take_backup(&conn, &dir.path().join("backup"));
+            conn.execute_batch("DROP TRIGGER fail;").unwrap();
+            let (key, _) = register(&mut conn, "今の商品");
+            assert!(matches!(
+                restore_backup(conn, &backup, &path),
+                Err(RestoreError::Recovered(_))
+            ));
+            let conn = db::open_existing_database(path.to_str().unwrap()).unwrap();
+            assert_eq!(count(&conn, &format!("SELECT COUNT(*) FROM products WHERE product_code = '{key}'")), 1);
+            assert_eq!(next(&conn), 2);
+        }
+    }
+
+    #[test]
+    fn test_restore_limit_req901_same_backup_on_two_pcs_reissues_same_number() {
+        // REQ-901: 残る限界（ADR）。番号を出した DB を失うと、同じ番号がもう一度出る。結果は選んだ控えの日時を返す
+        let (dir, path, mut conn) = csv_store();
+        register(&mut conn, "赤");
+        let first = take_backup(&conn, &dir.path().join("first"));
+        let created_at = crate::mnt::backup::list_backups(&dir.path().join("first")).unwrap()[0]
+            .created_at
+            .clone();
+        // 同じ控えを 2 台の PC に戻す
+        let issued = ["2 台目の商品", "3 台目の商品"].map(|name| {
+            let (_new_dir, new_path, new_pc) = csv_store();
+            let (mut restored, result) = restore_backup(new_pc, &first, &new_path).unwrap();
+            assert_eq!(result.backup_created_at, created_at);
+            register(&mut restored, name).1
+        });
+        assert_eq!(issued[0], issued[1]);
+
+        // 戻すのが別の控えでも同じ: 控え①を取る → Q を登録 → 控え②を取る → ①へ戻して A を登録 → 新しい PC に②を戻して B
+        register(&mut conn, "Q");
+        let second = take_backup(&conn, &dir.path().join("second"));
+        let mut conn = restore(conn, &first, &path);
+        let a = register(&mut conn, "A").1;
+        let (_new_dir, new_path, new_pc) = csv_store();
+        let mut new_pc = restore(new_pc, &second, &new_path);
+        assert_eq!(register(&mut new_pc, "B").1, a);
     }
 
     #[test]
@@ -2785,7 +2680,7 @@ mod tests {
                 "{label}"
             );
 
-            match restore_backup(conn, &chosen, &db_path, allows_pair, is_instore_code_shape) {
+            match restore_backup(conn, &chosen, &db_path) {
                 Err(RestoreError::Recovered(message)) => {
                     assert!(message.contains("データの版: "), "{label}: {message}")
                 }
@@ -2800,7 +2695,7 @@ mod tests {
 
     #[test]
     fn test_restore_req903_backup_before_base_version_is_refused() {
-        // REQ-901 / REQ-903: 起点より前の版（前の起点の 31）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
+        // REQ-901 / REQ-903: 起点より前の版（前の起点の 32）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
         // 全部の表も変えない
         let (dir, db_path, conn) = csv_store();
         seed_every_table(&conn);
@@ -2810,7 +2705,7 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-                 INSERT INTO schema_versions VALUES (31, '2026-12-01T00:00:00');
+                 INSERT INTO schema_versions VALUES (32, '2026-12-01T00:00:00');
                  CREATE TABLE products (product_code TEXT PRIMARY KEY);
                  CREATE TABLE operation_logs (created_at TEXT);
                  CREATE TABLE app_settings (key TEXT);",
@@ -2819,9 +2714,9 @@ mod tests {
         let bytes = std::fs::read(&old).unwrap();
         // 確かめの段で「使える控え」にしない（PC の外へ写すときも同じ判定）
         assert!(crate::mnt::backup::inspect_backup(&old).is_err());
-        match restore_backup(conn, &old, &db_path, allows_pair, is_instore_code_shape) {
+        match restore_backup(conn, &old, &db_path) {
             Err(RestoreError::Recovered(message)) => {
-                assert!(message.contains("データの版: 31"), "{message}")
+                assert!(message.contains("データの版: 32"), "{message}")
             }
             other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
         }

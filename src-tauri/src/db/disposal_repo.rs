@@ -392,9 +392,9 @@ pub fn list_inventory_records(
                         JOIN products p_kw ON p_kw.product_code = {item_alias}_kw.product_code
                         WHERE {item_alias}_kw.{item_fk_col} = {header_alias}.id
                           AND (
-                            p_kw.product_code LIKE ?{param_index}
-                            OR p_kw.name LIKE ?{param_index}
+                            p_kw.name LIKE ?{param_index}
                             OR COALESCE(p_kw.jan_code, '') LIKE ?{param_index}
+                            OR COALESCE(p_kw.instore_code, '') LIKE ?{param_index}
                           )
                     )",
                     item_table = spec.item_table,
@@ -435,7 +435,7 @@ pub fn list_inventory_records(
                         FROM {item_table} {item_alias}_rep
                         JOIN products p ON p.product_code = {item_alias}_rep.product_code
                         WHERE {item_alias}_rep.{item_fk_col} = {header_alias}.id
-                        ORDER BY p.product_code ASC
+                        ORDER BY p.name ASC, p.product_code ASC
                         LIMIT 1
                     ),
                     '明細なし'
@@ -962,6 +962,8 @@ mod tests {
                 },
             )
             .unwrap();
+            conn.execute("UPDATE products SET name = product_code", [])
+                .unwrap();
         }
 
         let query = InventoryRecordQuery {
@@ -981,7 +983,7 @@ mod tests {
         assert_eq!(result.items.len(), 1);
         assert_eq!(result.items[0].record_type, "disposal_record");
         assert_eq!(result.items[0].record_id, record_id);
-        assert_eq!(result.items[0].representative_item, "テスト商品");
+        assert_eq!(result.items[0].representative_item, "DSP-LIST-1");
         assert_eq!(result.items[0].item_count, 2);
         assert_eq!(
             result.items[0].detail_route,
@@ -1222,6 +1224,8 @@ mod tests {
         assert_eq!(result.items[0].item_count, 1);
 
         let mut own_keyword = inventory_query("stocktake");
+        conn.execute("UPDATE products SET name = product_code", [])
+            .unwrap();
         own_keyword.product_keyword = Some("AA-STOCK-OWN".to_string());
         assert_eq!(
             list_inventory_records(&conn, &own_keyword)
@@ -1231,6 +1235,8 @@ mod tests {
         );
 
         let mut ghost_keyword = inventory_query("stocktake");
+        conn.execute("UPDATE products SET name = product_code", [])
+            .unwrap();
         ghost_keyword.product_keyword = Some("ZZ-COLLISION-GHOST".to_string());
         assert_eq!(
             list_inventory_records(&conn, &ghost_keyword)
@@ -1301,6 +1307,8 @@ mod tests {
         seed_stocktake_item(&conn, stocktake_id, "POP-A");
         seed_stocktake_item(&conn, stocktake_id, "POP-B");
         let mut query = inventory_query("stocktake");
+        conn.execute("UPDATE products SET name = product_code", [])
+            .unwrap();
         query.product_keyword = Some("POP-B".to_string());
 
         let result = list_inventory_records(&conn, &query).unwrap();
@@ -1327,6 +1335,8 @@ mod tests {
         );
 
         let mut keyword_query = inventory_query("stocktake");
+        conn.execute("UPDATE products SET name = product_code", [])
+            .unwrap();
         keyword_query.product_keyword = Some("FILTER-TARGET".to_string());
         assert_eq!(
             list_inventory_records(&conn, &keyword_query)
@@ -1391,5 +1401,40 @@ mod tests {
         let stocktake = row_of("stocktake", stocktake_id);
         assert_eq!(stocktake.created_at, "2026-08-01T08:30:00");
         assert_eq!(stocktake.business_date, "2026-08-06");
+    }
+
+    #[test]
+    fn test_list_inventory_records_req206_keyword_matches_numbers_not_keys() {
+        // REQ-206: 記録は、商品名・JAN・店内コードで探せる。中の ID には当たらない。代表は商品名の順の 1 つ目
+        let (_dir, conn) = setup_test_db();
+        for (key, name) in [("0a4901", "針"), ("0b7777", "糸")] {
+            seed_product(&conn, key);
+            conn.execute(
+                "UPDATE products SET name = ?2 WHERE product_code = ?1",
+                [key, name],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE products SET instore_code = '2401000000010' WHERE name = '糸'",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO disposal_records (disposal_date, idempotency_key, request_fingerprint, created_at)
+                 VALUES ('2026-01-05', 'k', 'f', '2026-01-05T10:00:00');
+             INSERT INTO disposal_items (disposal_record_id, product_code, quantity, cost_price_centi)
+                 VALUES (1, '0a4901', 1, 1), (1, '0b7777', 1, 1);",
+        )
+        .unwrap();
+        for (word, hits) in [("糸", 1), ("2401000000010", 1), ("4901", 0), ("7777", 0)] {
+            let mut query = inventory_query("disposal_record");
+            query.product_keyword = Some(word.to_string());
+            let found = list_inventory_records(&conn, &query).unwrap();
+            assert_eq!(found.total_count, hits, "{word}");
+            if hits == 1 {
+                assert_eq!(found.items[0].representative_item, "糸");
+            }
+        }
     }
 }

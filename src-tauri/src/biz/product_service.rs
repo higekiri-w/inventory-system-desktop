@@ -3,7 +3,7 @@
 //! 30-biz-product-service.md §4 に基づく実装。
 //! IO層の関数を組み合わせ、トランザクション制御付きの業務ロジックを提供する。
 
-use crate::db::instore_code_repo::{self, NumberUse, NumberUses};
+use crate::db::instore_code_repo;
 use crate::db::product_repo::{self, NewPriceHistory, NewProduct, ProductUpdates};
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{inventory_repo, DbConnection, DbError, PaginatedResult};
@@ -16,7 +16,7 @@ use super::{jan_code, BizError};
 use crate::constants::{MAX_COST_PRICE_CENTI, MAX_SELLING_PRICE, MAX_STOCK_QUANTITY};
 use crate::db::inventory_repo::{MovementType, NewMovement};
 use crate::db::product_repo::{
-    ProductSearchQuery, ProductStockUnit, ProductTaxRate, ProductWithRelations,
+    Product, ProductSearchQuery, ProductStockUnit, ProductTaxRate, ProductWithRelations,
 };
 
 pub use crate::db::product_repo::PriceHistoryEntry;
@@ -55,15 +55,8 @@ pub struct ProductCreateRequest {
     pub idempotency_key: String,
     /// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
     pub confirmed_candidate_keys: Option<Vec<String>>,
-    /// 復元後の再登録に限り、欠落品の不変キーと予約の店内コードの組（TD-1229）
-    pub reregister: Option<ProductReregisterTarget>,
-}
-
-/// 復元後の再登録の対象（30 §4.2 手順 3。番号は先頭の 0 を保つ文字列）
-#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
-pub struct ProductReregisterTarget {
-    pub product_code: String,
-    pub instore_code: String,
+    /// 復元で消えた商品を入れ直すとき、その商品のキー。前の店内コードは保存した一覧から引く（TD-1229）
+    pub reregister: Option<String>,
 }
 
 /// 同じ元JAN の既存品（確認の画面が不変キーと品名で示す。40 §5.3）
@@ -79,9 +72,6 @@ pub struct ProductCreateResult {
     pub product_code: String,
     /// 店内コード（未割当は null）
     pub instore_code: Option<String>,
-    /// 同じ TX で店内コードが付いた、同じ元JAN の既存品の不変キー
-    pub reassigned_product_codes: Vec<String>,
-    pub warnings: Vec<String>,
 }
 
 /// 商品更新リクエスト（FUNC-4.4）
@@ -89,6 +79,12 @@ pub struct ProductCreateResult {
 #[serde(default)]
 pub struct ProductUpdateRequest {
     pub name: Option<String>,
+    /// null は「JAN がない」（店内コードが無ければ付ける）
+    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[specta(type = Option<Option<String>>)]
+    pub jan_code: Option<Option<String>>,
+    /// JAN を直すとき、確認の画面が表示した同じ JAN のほかの商品（未確認は None）
+    pub confirmed_candidate_keys: Option<Vec<String>>,
     pub department_id: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
     #[specta(type = Option<Option<i64>>)]
@@ -155,9 +151,7 @@ fn create_fingerprint(req: &ProductCreateRequest) -> String {
         req.maker_code,
         req.supplier_id,
         req.confirmed_candidate_keys.is_some(),
-        req.reregister
-            .as_ref()
-            .map(|target| (&target.product_code, &target.instore_code)),
+        req.reregister,
     ])
     .to_string();
     compute_fingerprint(
@@ -166,78 +160,58 @@ fn create_fingerprint(req: &ProductCreateRequest) -> String {
     )
 }
 
-/// フォームの登録が作った番号の一致を、欄と相手を名指して拒む文にする（30 §4.3）。
-/// 相手の語は書く前の DB で引くので、TX を戻した後に呼ぶ。入力した欄に写せない一致は、番号と両方の使い方を示す
-fn create_number_error(
+/// 番号を商品に付けてよいかを確かめ、JAN の無い商品には店内コードを 1 つ付ける（30 §4.3。登録・まとめて登録・
+/// 入庫の新しい商品・JAN の訂正が通る 1 か所）。
+/// 同じ JAN のほかの商品は、画面が見せた集合と同じときだけ通す
+fn settle_number(
     conn: &DbConnection,
-    violation: &instore_code::NumberViolation,
-    product_code: &str,
     jan: Option<&str>,
-) -> Result<BizError, BizError> {
-    let own = |held: &NumberUse| match held {
-        NumberUse::Jan(key) if key == product_code => Some(("jan_code", "元JAN")),
-        // 単独品のキーは入力した元JAN
-        NumberUse::Key(key) if key == product_code && jan == Some(product_code) => {
-            Some(("jan_code", "元JAN"))
-        }
-        NumberUse::Instore(key) | NumberUse::Reserved(key) if key == product_code => {
-            Some(("instore_code", "店内コード"))
-        }
-        _ => None,
+    confirmed: Option<&[String]>,
+    department_id: i64,
+) -> Result<Option<String>, BizError> {
+    let Some(jan) = jan else {
+        return instore_code::issue(conn, department_id).map(Some);
     };
-    let (a, b) = (&violation.a, &violation.b);
-    let Some(((field, label), other)) = own(a).map(|own| (own, b)).or(own(b).map(|own| (own, a)))
-    else {
-        return Ok(BizError::ValidationFailed(instore_code::violation_message(
-            conn, violation,
-        )?));
-    };
-    Ok(number_conflict_error(
-        field,
-        label,
-        &violation.number,
-        &instore_code::describe_use(conn, other)?,
-    ))
+    instore_code::check_jan_is_free(conn, jan)?;
+    let candidates = product_repo::find_by_jan_code(conn, jan)?;
+    let current: std::collections::BTreeSet<&str> = candidates
+        .iter()
+        .map(|found| found.product_code.as_str())
+        .collect();
+    let shown: std::collections::BTreeSet<&str> = confirmed
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    if current != shown {
+        return Err(jan_candidates_error(jan, candidates));
+    }
+    Ok(None)
 }
 
-fn number_conflict_error(field: &str, label: &str, number: &str, other: &str) -> BizError {
-    BizError::ValidationFailedAt {
-        message: format!(
-            "この{label}（{number}）は、{other} と同じ番号のため登録できません。元の資料の番号を確かめてください。実際に同じ番号が付いているなら、開発の担当へ連絡してください"
-        ),
-        field: field.to_string(),
+fn jan_candidates_error(jan: &str, candidates: Vec<Product>) -> BizError {
+    BizError::JanCandidates {
+        message: if candidates.is_empty() {
+            "確認した後に、同じ元JANの商品が変わりました。もう一度登録してください".to_string()
+        } else {
+            format!(
+                "この元JAN（{jan}）の商品が既に登録されています。同じ商品なら既存の商品を開き、別の商品（色違いなど）なら確認して追加してください"
+            )
+        },
+        candidates: candidates
+            .into_iter()
+            .map(|found| JanCandidate {
+                product_code: found.product_code,
+                name: found.name,
+            })
+            .collect(),
     }
 }
-
-/// 復元後の再登録の組を照合する（30 §4.2 手順 3）。新しい番号を振らず、採番位置も進めない。
-/// 予約の番号と入力した元JAN の重なりは、通常の登録と同じ関門が書いた後の状態で見る（30 §4.3）
-fn check_reregister_target(
-    conn: &DbConnection,
-    target: &ProductReregisterTarget,
-) -> Result<(), BizError> {
-    if product_repo::find_by_product_code(conn, &target.product_code)?.is_some() {
-        return Err(BizError::ValidationFailed(format!(
-            "この商品（{}）は既に登録されています。一覧を開き直してください",
-            target.product_code
-        )));
-    }
-    let reserved = instore_code_repo::find_reservation_by_instore_code(conn, &target.instore_code)?
-        .is_some_and(|reservation| reservation.product_code == target.product_code);
-    if !reserved || !instore_code::is_instore_code_shape(&target.instore_code) {
-        return Err(BizError::ValidationFailed(
-            MSG_REREGISTER_NO_RESERVATION.to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// 予約の無い欠落品を同じ番号で登録し直せない理由と対処（30 §4.2 手順 3、71 MNT-01-D14）
-pub(crate) const MSG_REREGISTER_NO_RESERVATION: &str = "この番号の予約が見つからないため、同じ番号を指定しては登録できません。商品一覧でこの品を探し、無ければ、商品登録の画面で登録してください。登録した品の番号が前の番号と違うときは、ラベルを貼り替えてください";
 
 /// 商品を新規登録する（FUNC-4.2）
 ///
 /// 再送の照合・候補の照合・発番・商品・初期在庫・再送の結果を 1 つの書込み TX に入れる。
-/// どこで失敗しても、同じ元JAN の既存品に付けた番号と採番位置を含めて全部戻る。
+/// どこで失敗しても、次の番号を含めて全部戻る。
 pub fn create_product(
     conn: &mut DbConnection,
     req: ProductCreateRequest,
@@ -277,20 +251,7 @@ pub fn create_product(
     // 1. バリデーション（読み取りのみ）
     validate_create_request(&req, &tx)?;
 
-    // 番号の占有の関門（30 §4.3）: 書く前の状態を読み、商品を書いた後の状態と比べる
-    let numbers_before = instore_code::read_number_uses(&tx)?;
-
-    let result = insert_valid_product(&tx, &req, &numbers_before)?;
-    let numbers_after = instore_code::read_number_uses(&tx)?;
-    if let Some(violation) = instore_code::new_violations(&numbers_before, &numbers_after).first() {
-        tx.rollback().map_err(DbError::from)?;
-        return Err(create_number_error(
-            conn,
-            violation,
-            &result.product_code,
-            req.jan_code.as_deref(),
-        )?);
-    }
+    let result = insert_valid_product(&tx, &req)?;
     // 8. 再送の鍵・fingerprint・結果を同じ TX で保存して COMMIT
     let result_json = serde_json::to_string(&result).map_err(|error| {
         BizError::DatabaseError(DbError::QueryFailed(format!(
@@ -308,97 +269,44 @@ pub fn create_product(
 fn insert_valid_product(
     tx: &rusqlite::Transaction<'_>,
     req: &ProductCreateRequest,
-    occupied: &NumberUses,
 ) -> Result<ProductCreateResult, BizError> {
-    // 3. 不変キーと店内コードの決定（30 §4.2 手順 3、§4.3）
-    let jan = req.jan_code.as_deref();
-    let mut warnings = Vec::new();
-    let mut reassigned_product_codes = Vec::new();
-    let (product_code, new_instore_code) = if let Some(target) = &req.reregister {
-        check_reregister_target(tx, target)?;
-        (
-            target.product_code.clone(),
-            Some(target.instore_code.clone()),
-        )
-    } else if let Some(jan) = jan {
-        let candidates = product_repo::find_by_jan_code(tx, jan)?;
-        let current: std::collections::BTreeSet<&str> = candidates
-            .iter()
-            .map(|candidate| candidate.product_code.as_str())
-            .collect();
-        let confirmed: std::collections::BTreeSet<&str> = req
-            .confirmed_candidate_keys
-            .iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        // 表示した候補と、書込みロックの下の候補が違えば、何も書かずに新しい候補で確認し直す
-        if current != confirmed {
-            return Err(BizError::JanCandidates {
-                message: if current.is_empty() {
-                    "確認した後に、同じ元JANの商品が変わりました。もう一度登録してください"
-                        .to_string()
-                } else {
-                    format!(
-                        "この元JAN（{jan}）の商品が既に登録されています。同じ商品なら既存の商品を開き、別の商品（色違いなど）なら確認して追加してください"
-                    )
-                },
-                candidates: candidates
-                    .into_iter()
-                    .map(|candidate| JanCandidate {
-                        product_code: candidate.product_code,
-                        name: candidate.name,
-                    })
-                    .collect(),
-            });
-        }
-        if candidates.is_empty() {
-            // 通常の新規の単独品は元JAN を不変キーにし、店内コードは持たない
-            (jan.to_string(), None)
-        } else {
-            // 共有群の新規行は、既存品の予約を再利用した分も含めて最小の仲間に加える（30 §4.3）。
-            let mut group_no = instore_code_repo::min_group_of_jan(tx, jan)?;
-            for candidate in candidates
-                .iter()
-                .filter(|candidate| candidate.instore_code.is_none())
-            {
-                let reservation = instore_code::issue(
-                    tx,
-                    candidate.department_id,
-                    group_no,
-                    Some(&candidate.product_code),
-                    None,
-                    occupied,
-                )?;
-                let group = reservation.group_no;
-                group_no = Some(group_no.map_or(group, |current| current.min(group)));
-                product_repo::update_product(
-                    tx,
-                    &candidate.product_code,
-                    &ProductUpdates {
-                        instore_code: Some(reservation.instore_code.clone()),
-                        ..Default::default()
-                    },
-                )?;
-                warnings.push(format!(
-                    "同じ元JANの商品「{}」に店内コード {} を付けました",
-                    candidate.name, reservation.instore_code
+    // 3. 番号の決定（30 §4.2 手順 3、§4.3）。商品のキーは中の ID で、番号から作らず画面に出さない
+    let (product_code, kept) = match &req.reregister {
+        None => (uuid::Uuid::new_v4().to_string(), None),
+        // 復元で消えた商品は、同じキーで入れ直す。前の店内コードは、誰も使っていなければそのまま使う
+        Some(key) => {
+            if product_repo::find_by_product_code(tx, key)?.is_some() {
+                return Err(BizError::ValidationFailed(
+                    "この商品は既に登録されています。一覧を開き直してください".to_string(),
                 ));
-                reassigned_product_codes.push(candidate.product_code.clone());
             }
-            let reservation =
-                instore_code::issue(tx, req.department_id, group_no, None, None, occupied)?;
-            (reservation.product_code, Some(reservation.instore_code))
+            let Some(before) = instore_code_repo::find_missing_product(tx, key)? else {
+                return Err(BizError::ValidationFailed(
+                    "この商品は、入れ直す商品の一覧にありません。一覧を開き直してください"
+                        .to_string(),
+                ));
+            };
+            let kept = match before {
+                Some(code) if !product_repo::is_number_used(tx, &code)? => Some(code),
+                _ => None,
+            };
+            (key.clone(), kept)
         }
-    } else {
-        // 元JAN の無い品は 1 品 1 群。店内コードを不変キーにする
-        let reservation = instore_code::issue(tx, req.department_id, None, None, None, occupied)?;
-        (reservation.product_code, Some(reservation.instore_code))
+    };
+    let instore = match (kept, &req.jan_code) {
+        (Some(code), None) => Some(code),
+        (kept, jan) => settle_number(
+            tx,
+            jan.as_deref(),
+            req.confirmed_candidate_keys.as_deref(),
+            req.department_id,
+        )?
+        .or(kept),
     };
 
     // 4. products INSERT
     let new_product = NewProduct {
-        instore_code: new_instore_code.clone(),
+        instore_code: instore.clone(),
         product_code: product_code.clone(),
         jan_code: req.jan_code.clone(),
         name: req.name.clone(),
@@ -413,22 +321,7 @@ fn insert_valid_product(
         is_discontinued: false,
     };
 
-    match product_repo::insert_product(tx, &new_product) {
-        Ok(()) => {}
-        // 単独品のキーは入力した元JAN。ほかの品の商品コードと同じ番号なら、欄と相手を名指して止める
-        Err(DbError::DuplicateKey(_)) if jan == Some(product_code.as_str()) => {
-            return Err(number_conflict_error(
-                "jan_code",
-                "元JAN",
-                &product_code,
-                &instore_code::describe_use(tx, &NumberUse::Key(product_code.clone()))?,
-            ));
-        }
-        Err(DbError::DuplicateKey(_)) => {
-            return Err(BizError::DuplicateProductCode(product_code));
-        }
-        Err(e) => return Err(BizError::DatabaseError(e)),
-    }
+    product_repo::insert_product(tx, &new_product)?;
     #[cfg(test)]
     if failpoint::CREATE_PRODUCT_AFTER_INSERT.with(|f| f.get()) {
         return Err(BizError::DatabaseError(DbError::QueryFailed(
@@ -464,16 +357,14 @@ fn insert_valid_product(
     // 6. 操作ログ
     let log = NewOperationLog {
         operation_type: "product_create".to_string(),
-        summary: format!("商品を登録しました: {} ({})", req.name, product_code),
-        detail_json: None,
+        summary: format!("商品を登録しました: {}", req.name),
+        detail_json: Some(serde_json::json!({ "product_code": product_code }).to_string()),
     };
     system_repo::insert_operation_log(tx, &log)?;
 
     Ok(ProductCreateResult {
         product_code,
-        instore_code: new_instore_code,
-        reassigned_product_codes,
-        warnings,
+        instore_code: instore,
     })
 }
 
@@ -496,6 +387,20 @@ pub fn update_product(
     let tx = conn
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+
+    // JAN を直す（30 §4.4）。外したときは、店内コードが無ければ付ける。付けた店内コードは JAN を入れても残す
+    let own = &existing.product;
+    let new_instore_code = match &req.jan_code {
+        Some(jan) if *jan != own.jan_code && (jan.is_some() || own.instore_code.is_none()) => {
+            settle_number(
+                &tx,
+                jan.as_deref(),
+                req.confirmed_candidate_keys.as_deref(),
+                req.department_id.unwrap_or(own.department_id),
+            )?
+        }
+        _ => None,
+    };
 
     // 4. 価格変更チェック + price_history
     let new_selling = req.selling_price.unwrap_or(existing.product.selling_price);
@@ -528,6 +433,8 @@ pub fn update_product(
     // 5. products UPDATE
     let updates = ProductUpdates {
         name: req.name.clone(),
+        jan_code: req.jan_code.clone(),
+        instore_code: new_instore_code.clone(),
         department_id: req.department_id,
         supplier_id: req.supplier_id,
         selling_price: req.selling_price,
@@ -556,6 +463,16 @@ pub fn update_product(
         "name",
         json!(prev.name),
         req.name.as_ref().map(|v| json!(v)),
+    );
+    record(
+        "jan_code",
+        json!(prev.jan_code),
+        req.jan_code.as_ref().map(|v| json!(v)),
+    );
+    record(
+        "instore_code",
+        json!(prev.instore_code),
+        new_instore_code.map(|v| json!(v)),
     );
     record(
         "department_id",
@@ -592,11 +509,11 @@ pub fn update_product(
         json!(prev.stock_unit.as_str()),
         req.stock_unit.map(|v| json!(v.as_str())),
     );
-    let detail = (!changes.is_empty()).then(|| serde_json::Value::Object(changes).to_string());
+    changes.insert("product_code".to_string(), json!(product_code));
     let log = NewOperationLog {
         operation_type: "product_update".to_string(),
-        summary: format!("商品を更新しました: {}", product_code),
-        detail_json: detail,
+        summary: format!("商品を更新しました: {}", existing.product.name),
+        detail_json: Some(serde_json::Value::Object(changes).to_string()),
     };
     system_repo::insert_operation_log(&tx, &log)?;
 
@@ -687,14 +604,20 @@ fn revise_price_in(
             tx,
             &NewOperationLog {
                 operation_type: "product_price_revise".to_string(),
-                summary: format!("商品価格を改定しました: {}", input.product_code),
-                detail_json: Some(format!(
-                    r#"{{"selling_price":{{"old":{},"new":{}}},"cost_price_centi":{{"old":{},"new":{}}}}}"#,
-                    existing.product.selling_price,
-                    input.new_selling_price,
-                    existing.product.cost_price_centi,
-                    input.new_cost_price_centi
-                )),
+                summary: format!("商品価格を改定しました: {}", existing.product.name),
+                detail_json: Some(
+                    serde_json::json!({
+                        "product_code": input.product_code,
+                        "selling_price": {
+                            "old": existing.product.selling_price, "new": input.new_selling_price,
+                        },
+                        "cost_price_centi": {
+                            "old": existing.product.cost_price_centi,
+                            "new": input.new_cost_price_centi,
+                        },
+                    })
+                    .to_string(),
+                ),
             },
         )?;
     }
@@ -726,8 +649,8 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
     let action = if new_status { "廃番" } else { "復帰" };
     let log = NewOperationLog {
         operation_type: "product_discontinue".to_string(),
-        summary: format!("商品を{}しました: {}", action, product_code),
-        detail_json: None,
+        summary: format!("商品を{}しました: {}", action, existing.product.name),
+        detail_json: Some(serde_json::json!({ "product_code": product_code }).to_string()),
     };
     system_repo::insert_operation_log(&tx, &log)?;
 
@@ -737,7 +660,7 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
     Ok(new_status)
 }
 
-/// 商品コードで商品詳細を取得する
+/// 商品のキーで商品詳細を取得する
 ///
 /// CMD-01 get_product 用。BIZ層ではロジックなし。IO層のラッパー。
 pub fn get_product(
@@ -745,7 +668,7 @@ pub fn get_product(
     product_code: &str,
 ) -> Result<ProductWithRelations, BizError> {
     product_repo::find_by_product_code(conn, product_code)?
-        .ok_or_else(|| BizError::NotFound(format!("商品が見つかりません: {}", product_code)))
+        .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))
 }
 
 /// 検索条件に基づいて商品一覧を取得する（FUNC-4.6）
@@ -782,7 +705,7 @@ pub fn get_stock_detail(
     product_code: &str,
 ) -> Result<product_repo::StockDetail, BizError> {
     product_repo::get_stock_detail(conn, product_code).map_err(|e| match e {
-        DbError::NotFound => BizError::NotFound(format!("商品が見つかりません: {}", product_code)),
+        DbError::NotFound => BizError::NotFound("商品が見つかりません".to_string()),
         other => BizError::from(other),
     })
 }
@@ -1003,6 +926,10 @@ fn validate_update_request(
         })
     {
         return Err(BizError::ValidationFailed(message));
+    }
+    if let Some(Some(jan)) = &req.jan_code {
+        jan_code::validate(jan)
+            .map_err(|error| BizError::ValidationFailed(error.message().to_string()))?;
     }
     if let Some(dept_id) = req.department_id {
         if product_repo::find_department_by_id(conn, dept_id)?.is_none() {
