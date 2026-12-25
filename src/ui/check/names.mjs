@@ -12,9 +12,13 @@ const script = /<script>([\s\S]*)<\/script>/.exec(html);
 let clock = Date.now();
 Date.now = () => (clock += 1000);
 
+/** 前に開いた画面。閉じ終わるのを待たないと、メモリに残る */
+let last;
 /** 新しく開いた画面と、名で押す・打つ道具 */
-function open() {
+async function open() {
+  await last?.happyDOM.close();
   const w = new Window({ url: "http://localhost/" });
+  last = w;
   w.document.write(html.replace(script[0], ""));
   w.print = () => {};
   new Function("window", "document", script[1])(w, w.document);
@@ -80,8 +84,8 @@ function open() {
 }
 
 /** N(種類, 番号) は、その種類の中で重ならない名 */
-function walk(N) {
-  const { w, $, click, put, text, nav, press, head, says, pick, row, choose, enter } = open();
+async function walk(N) {
+  const { w, $, click, put, text, nav, press, head, says, pick, row, choose, enter } = await open();
   const [H, M, DEPT, S] = ["問屋", "メーカー", "部門", "大きさ"].map((k) => N(k));
   const NOTE = N("備考", 13); // 番号だけの版でも、商品の名と重ならない
   const G = (k) => N("商品", k);
@@ -449,8 +453,11 @@ function walk(N) {
   assert.equal(head("upane"), T(2));
   nav("文字の大きさ");
   nav("ホーム");
+  walked++;
 }
 
-walk((kind, k = 1) => `${kind}${k}"<u>&amp;'`);
-walk((_, k = 1) => "&amp;".repeat(k));
+let walked = 0;
+await walk((kind, k = 1) => `${kind}${k}"<u>&amp;'`);
+await walk((_, k = 1) => "&amp;".repeat(k));
+assert.equal(walked, 2, "2 周とも、終わりまで待っていない");
 process.exit(0);

@@ -9,7 +9,7 @@ const priceless = (js) =>
   js
     .replace(/(kind: "20cm 紺",[^}]*price: )150/, (_, a) => `${a}0`)
     .replace(/(kind: "30cm 紺",[^}]*price: )180/, (_, a) => `${a}null`);
-const page = open("", process.env.SEED === "5" ? priceless : undefined);
+const page = await open("", process.env.SEED === "5" ? priceless : undefined);
 const { w, d, $, click, nav, press, row, put, enter } = page;
 const text = (id) => $(id).textContent;
 const all = (css) => [...$("cdlg").querySelectorAll(css)];
