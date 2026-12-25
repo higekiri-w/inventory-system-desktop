@@ -35,7 +35,8 @@ export function have(i: Item) {
 export function both(v: [n: number, unit: string][], suffix = "") {
   const sum = (m: boolean) => R2(v.reduce((n, [x, unit]) => n + ((unit === "m") === m ? x : 0), 0));
   const [a, b] = [sum(false), sum(true)];
-  return [a || !b ? `${a}${suffix}` : "", b ? `${b}m` : ""].filter(Boolean).join("、");
+  const t = (n: number) => n.toLocaleString("ja-JP");
+  return [a || !b ? `${t(a)}${suffix}` : "", b ? `${t(b)}m` : ""].filter(Boolean).join("、");
 }
 /** 探すときに比べる形。全角と半角、大文字と小文字、ひらがなとカタカナを同じに見る */
 export function plain(v: string) {
@@ -62,6 +63,8 @@ export function dkey(t: string) {
 }
 
 export const yen = (n: number) => `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ja-JP")}円`;
+/** まだ空の値段は「—」 */
+export const yenOr = (v?: number | null) => ((v ?? null) === null ? "—" : yen(v ?? 0));
 export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.abs(n)}`;
 export const neg = (n: number) => `${n}`.replace("-", "−");
 /** 店内コード */

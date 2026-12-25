@@ -217,13 +217,22 @@ pub fn run() {
                 tracing::warn!(error = %e, "操作ログの自動削除に失敗");
             }
 
-            // 6. 自動バックアップチェック（起動時。失敗してもアプリ起動は続行）
-            run_startup_auto_backup(&conn, &app_data);
-
-            // 7. State管理（setup内でmanage）
+            // 6. State管理（setup内でmanage）
             app.manage(AppState {
                 db: Mutex::new(conn),
             });
+
+            // 7. 自動の控えの時計（起動の直後の 1 回と 60 秒ごと。State を読むので後に始める）
+            run_startup_step(
+                StartupFailureKind::Run,
+                || {
+                    cmd::settings_cmd::start_auto_backup_timer(
+                        app.handle().clone(),
+                        std::time::Duration::from_secs(60),
+                    )
+                },
+                show_pre_window_fatal,
+            )?;
 
             Ok(())
         })
@@ -235,7 +244,7 @@ pub fn run() {
 }
 ```
 
-`app_data_dir` の取得・作成の失敗と、DB 初期化系の失敗は、いずれも `.expect()` によるパニックではなく、`run_startup_step` / `handle_run_failure` を介した fail-closed の経路に統一されている（`src-tauri/src/lib.rs` の `run_startup_step` の定義）。この経路では、利用者向けの固定文言を表示し、プロセスを終了する。操作ログの自動削除（MNT-02）と自動バックアップのチェック（MNT-01）は、DB の初期化の後、State の管理の前に実行される。どちらも、失敗してもアプリの起動は継続する。
+`app_data_dir` の取得・作成の失敗と、DB 初期化系の失敗と、自動の控えの時計の thread を作れない失敗は、いずれも `.expect()` によるパニックではなく、`run_startup_step` / `handle_run_failure` を介した fail-closed の経路に統一されている（`src-tauri/src/lib.rs` の `run_startup_step` の定義）。この経路では、利用者向けの固定文言を表示し、プロセスを終了する。操作ログの自動削除（MNT-02）は、DB の初期化の後、State の管理の前に実行される。自動の控え（MNT-01）は、State の管理の後に始まる時計が裏側で動かす（71 MNT-01-D16）。どちらも、失敗してもアプリの起動は継続する。
 
 **app_data_dirの取得方針（2026-04-13 設計変更）**:
 - Tauri 2.0 の setup hook の中で、`app.path().app_data_dir()` を使用する

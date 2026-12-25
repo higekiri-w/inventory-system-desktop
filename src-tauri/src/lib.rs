@@ -129,19 +129,6 @@ fn prepare_database(app_data: &std::path::Path) -> Result<db::DbConnection, Star
     prepare_database_with_init(app_data, db::open_configured_database)
 }
 
-fn run_startup_auto_backup(conn: &db::DbConnection, app_data: &std::path::Path) {
-    match mnt::backup::resolve_backup_dir(conn, app_data) {
-        Ok(backup_dir) => {
-            if let Err(e) = mnt::backup::check_auto_backup(conn, &backup_dir) {
-                tracing::warn!(error = %e, "自動バックアップチェックに失敗");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "バックアップ保存先の設定読取に失敗（自動バックアップをスキップ）");
-        }
-    }
-}
-
 /// 最初の migration の前に、その版のままの控えを作る（22 §25 MNT-03-D26）
 ///
 /// 設定の保存先で作れない・設定を読めないときは既定の `{app_data}/backups` で作り、既定でも作れなければ
@@ -359,12 +346,11 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::list_logs,
         cmd::settings_cmd::list_log_operation_types,
         cmd::settings_cmd::create_backup,
-        cmd::settings_cmd::check_auto_backup,
+        cmd::settings_cmd::get_auto_backup_failure,
         cmd::settings_cmd::list_backups,
         cmd::settings_cmd::get_effective_backup_dir,
         cmd::settings_cmd::inspect_backup,
         cmd::settings_cmd::prepare_offsite_medium,
-        cmd::settings_cmd::check_offsite_backup,
         cmd::settings_cmd::get_offsite_backup_status,
         cmd::settings_cmd::reset_offsite_state,
         cmd::settings_cmd::stop_offsite_backup,
@@ -953,25 +939,6 @@ mod bindings_generation_tests {
 
         assert_eq!(result.unwrap(), "ready");
         assert!(!fatal_called.get());
-    }
-
-    #[test]
-    fn test_startup_req901_d2_resolve_error_warns_and_skips_auto_backup() {
-        // REQ-901 / MNT-01-D2 / Matrix C5
-        let app_data = tempfile::tempdir().unwrap();
-        let db_path = app_data.path().join("inventory.db");
-        let conn = crate::db::init_database(db_path.to_str().unwrap()).unwrap();
-        crate::db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
-        let _failure = crate::mnt::backup::fail_setting_read("backup_path");
-
-        let (_, logs) =
-            crate::test_tracing::capture(|| super::run_startup_auto_backup(&conn, app_data.path()));
-
-        assert!(logs.contains("WARN") && logs.contains("自動バックアップをスキップ"));
-        assert!(
-            !app_data.path().join("backups").exists(),
-            "resolve失敗時はcheck_auto_backupを呼んではならない"
-        );
     }
 
     #[test]
@@ -1727,13 +1694,22 @@ pub fn run() {
                 tracing::warn!(error = %e, "操作ログの自動削除に失敗");
             }
 
-            // 6. 自動バックアップチェック（起動時。失敗してもアプリ起動は続行）
-            run_startup_auto_backup(&conn, &app_data);
-
-            // 7. State管理（setup 内で manage）
+            // 6. State管理（setup 内で manage）
             app.manage(AppState {
                 db: Mutex::new(conn),
             });
+
+            // 7. 自動の控えの時計（起動の直後の 1 回と 60 秒ごと。State を読むので後に始める）
+            run_startup_step(
+                StartupFailureKind::Run,
+                || {
+                    cmd::settings_cmd::start_auto_backup_timer(
+                        app.handle().clone(),
+                        std::time::Duration::from_secs(60),
+                    )
+                },
+                show_pre_window_fatal,
+            )?;
 
             // 8. 右クリックのメニューを WebView2 の元の 4 項目に絞る（UI-CTX-D1、D-184。失敗は診断ログに warn）
             #[cfg(windows)]
@@ -1815,12 +1791,11 @@ pub fn run() {
             cmd::settings_cmd::list_logs,
             cmd::settings_cmd::list_log_operation_types,
             cmd::settings_cmd::create_backup,
-            cmd::settings_cmd::check_auto_backup,
+            cmd::settings_cmd::get_auto_backup_failure,
             cmd::settings_cmd::list_backups,
             cmd::settings_cmd::get_effective_backup_dir,
             cmd::settings_cmd::inspect_backup,
             cmd::settings_cmd::prepare_offsite_medium,
-            cmd::settings_cmd::check_offsite_backup,
             cmd::settings_cmd::get_offsite_backup_status,
             cmd::settings_cmd::reset_offsite_state,
             cmd::settings_cmd::stop_offsite_backup,

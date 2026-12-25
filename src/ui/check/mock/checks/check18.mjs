@@ -1,5 +1,5 @@
 // 道筋と題名、探す欄の×、仕入れの始め方、売価の一括変更のリスト（TD-1702・1703）
-import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert"; import {yes} from "../../yes.mjs";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"); const m=html.match(/<script>([\s\S]*)<\/script>/);
 const w=new Window(); w.document.write(html.replace(m[0],"")); new Function("window","document",m[1])(w,w.document);
@@ -33,9 +33,9 @@ $("xclear").click();assert.match(R()[0],/ここに並びます/);$("xclear").cli
 // 読むとリストに入り、売価を打って Enter で次を読める。もうある商品はその行へ
 inp($("xq"),"2900000000013");key($("xq"),"Enter");assert.equal(d.activeElement,P(n));assert.equal($("xq").value,"");inp(P(n),110);assert.equal(st(n),"今と同じ");inp(P(n),100);assert.equal(st(n),"下がる");inp(C(n),55);inp(P(n),"1234567");assert.match(st(n),/大きすぎる/);inp(P(n),"");inp($("xq"),"2900000000013");key($("xq"),"Enter");assert.equal(d.activeElement,P(n));inp($("xq"),"2900000000014");key($("xq"),"Enter");assert.match($("xhits").textContent,/藤色は、廃番の商品です/);assert.equal(R().length,n+1);inp($("xq"),"");
 // 離れてもリストは残る。変えた行だけリストから消え、取り消すと戻る
-nav("ホーム");assert.match($("todo").textContent,/売価の一括変更リストの\d商品を、まだ変えていません/);nav("売価の一括変更");assert.equal(R().length,n+1);assert.match($("xwill").textContent,/7商品の売価を変えます（まだの行が1つ残ります）/);$("xgo").click();assert.equal(R().length,1);assert.equal($("xdone").querySelectorAll("tbody tr").length,7);assert.match($("xdone").textContent,/コットン糸 赤500円550円/);B("xdone","取り消す");assert.equal(R().length,n+1);assert.equal(P(0).value,"550");$("xgo").click();B("xdone","続けて変える");
+nav("ホーム");assert.match($("todo").textContent,/売価の一括変更リストの\d商品を、まだ変えていません/);nav("売価の一括変更");assert.equal(R().length,n+1);assert.match($("xwill").textContent,/7商品の売価を変えます（まだの行が1つ残ります）/);$("xgo").click();yes($);assert.equal(R().length,1);assert.equal($("xdone").querySelectorAll("tbody tr").length,7);assert.match($("xdone").textContent,/コットン糸 赤500円550円/);B("xdone","取り消す");assert.equal(R().length,n+1);assert.equal(P(0).value,"550");$("xgo").click();yes($);B("xdone","続けて変える");
 // 値札は在庫のある商品だけ。多ければ1行にまとまり、まとめて済む
-nav("ホーム");assert.match($("todo").textContent,/値札\d商品の値札がまだ/);d.querySelector("[data-tags]").click();assert.ok([...$("list").querySelectorAll(".stock")].every(c=>parseFloat(c.textContent)>0));$("ggo").click();assert.match($("gwill").textContent,/商品の値札を替えました/);nav("ホーム");assert.doesNotMatch($("todo").textContent,/値札/);
+nav("ホーム");assert.match($("todo").textContent,/値札\d商品の値札がまだ/);d.querySelector("[data-tags]").click();assert.ok([...$("list").querySelectorAll(".stock")].every(c=>parseFloat(c.textContent)>0));$("ggo").click();yes($);assert.match($("gwill").textContent,/商品の値札を替えました/);nav("ホーム");assert.doesNotMatch($("todo").textContent,/値札/);
 // 話し合っていない機能は出さない。自動のバックアップは、店が PC を切る前
 assert.doesNotMatch(d.body.textContent,/今は頼まない|発注した|足りないもの/);nav("バックアップ");assert.deepEqual([...$("utime").options].map(o=>parseInt(o.textContent)).filter(h=>h>=17),[]);
 console.log("OK");process.exit(0)

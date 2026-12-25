@@ -294,6 +294,11 @@ pub fn prepare_offsite_medium(
     })
 }
 
+/// CMD の時計の thread が持つ error mode の guard（MNT-01-D16。CMD は IO を直接呼ばない）
+pub(crate) fn error_mode_guard() -> ErrorModeGuard {
+    ErrorModeGuard::new()
+}
+
 /// 用意した媒体が見えていれば、まだ写していない最新の backup を写して確かめる（§71.11.4）
 pub fn check_offsite_backup(
     app_data_dir: &Path,
@@ -660,8 +665,9 @@ fn copy_to_medium(
         .filter(|(name, _)| extract_date_from_backup(name).is_some_and(|date| date <= today))
         .collect();
     copies.sort_by(|a, b| b.0.cmp(&a.0));
+    let exempt = super::backup::cleanup_exempt();
     for (name, path) in copies.into_iter().skip(OFFSITE_KEEP) {
-        if name == file_name {
+        if name == file_name || exempt.contains(&name) {
             continue;
         }
         if let Err(error) = env.ops.remove_file(&path) {

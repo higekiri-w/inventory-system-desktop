@@ -1,11 +1,13 @@
 // CSV から取り込む（#file）。JAN が同じなら同じ商品。JAN がなく名前が近い商品だけ、店の商品と並べて聞く
 import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import { PRICES, type Win } from "../confirm";
 import { file, saveRow } from "../data/bulk";
 import { addItem, all, items, newItem, part, removeItem, saveItem } from "../data/goods";
+import { priceDown, priceStop } from "../data/price";
 import { newNo } from "../data/regist";
-import type { FileRow, Item } from "../data/types";
+import type { Change, FileRow, Item } from "../data/types";
 import { Btn, Err, Field, H2, List, Pane, Table, Told, dataOf, useMark, view } from "../parts";
-import { $, digits, focusIn, have, inst } from "../shared";
+import { $, digits, focusIn, have, inst, yen, yenOr } from "../shared";
 import { S } from "../state";
 import { summary } from "./home";
 
@@ -409,32 +411,56 @@ function press(act: string, near = "") {
   const css = ["[data-act=inext]", "[data-kind]", "h2"];
   focusIn("ipane", css.find((x) => $("ipane").querySelector(x)) ?? "h2");
 }
+/** 取り込む商品 */
+const taken = () =>
+  iready().map((f) => {
+    const from = isNew(f) ? undefined : f.same;
+    const name = from?.name ?? nameOf(f);
+    const was = { price: from?.price, cost: from?.cost };
+    const { group, kind, unit, price, cost, supplier = "", code = "" } = f;
+    const to = { group, kind, ...part(kind), name, unit, price, cost, supplier, code };
+    return { who: f, no: from?.no ?? f.no ?? "", was, to }; // 店にある商品は、店の商品の番号で見分ける
+  }) satisfies Change<FileRow>[];
+export function fileWin(): Win {
+  const list = taken();
+  const add = list.filter((x) => isNew(x.who)).length;
+  const rest = ineeds().length;
+  return {
+    list,
+    title: "この内容で取り込みますか",
+    from: "商品一覧.csv",
+    go: "これで取り込む",
+    note: rest ? `決めていない${rest}商品は、取り込まずに残します。` : "",
+    sums: [
+      ["新しい商品", `${add}商品`],
+      ["売価を変える商品", `${list.length - add}商品`],
+    ],
+    heads: PRICES,
+    rows: list.map(({ who, no, was, to }) => ({
+      who,
+      no,
+      name: to.name,
+      part: isNew(who) ? "新しい商品" : "売価を変える商品",
+      stop: priceStop(was.price, to.price, to.cost),
+      why: priceDown(was.price, to.price, to.cost),
+      c: [yenOr(was.price), yenOr(to.price), yenOr(was.cost), yen(to.cost)],
+    })),
+  };
+}
 function go() {
-  const r = iready();
+  const r = taken();
   const added: Item[] = [];
   const was: [Item, Partial<Item>][] = [];
-  S.iresult = r.map((f) => {
+  S.iresult = r.map(({ who: f, no, to }) => {
     saveRow(f, { done: true });
     if (f.same) {
       const { price, cost, tagWait } = f.same;
       was.push([f.same, { price, cost, tagWait }]);
-      saveItem(f.same, { price: f.price, cost: f.cost, tagWait: true });
-      return [f.same.name, `${price}円`, `${f.price}円`];
+      saveItem(f.same, { price: to.price, cost: to.cost, tagWait: true });
+      return [to.name, yenOr(price), yenOr(to.price)];
     }
-    if (!f.no) saveRow(f, { given: newNo(file.indexOf(f)) });
-    const i = newItem({
-      group: f.group,
-      kind: f.kind,
-      ...part(f.kind),
-      name: nameOf(f),
-      unit: f.unit,
-      price: f.price,
-      cost: f.cost,
-      base: 0,
-      no: f.no ?? f.given ?? "",
-      supplier: f.supplier ?? "",
-      code: f.code ?? "",
-    });
+    if (!no) saveRow(f, { given: newNo(file.indexOf(f)) });
+    const i = newItem({ ...to, base: 0, no: no || (f.given ?? "") });
     addItem(i);
     added.push(i);
     return [i.name, "新しい商品"];
@@ -442,7 +468,7 @@ function go() {
   undo = () => {
     added.forEach(removeItem);
     for (const [i, v] of was) saveItem(i, v);
-    for (const f of r) saveRow(f, { done: false, given: undefined });
+    for (const { who } of r) saveRow(who, { done: false, given: undefined });
     if (added.includes(S.pick)) S.pick = items[0];
     if (added.includes(S.tpick)) S.tpick = items[0];
   };

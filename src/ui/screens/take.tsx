@@ -8,11 +8,12 @@ import {
   type ReactNode,
 } from "react";
 import { paint } from "../box";
+import type { Win } from "../confirm";
 import { deliveries, saveLine } from "../data/box";
 import { all, more } from "../data/goods";
-import { houses } from "../data/regist";
+import { lateCut } from "../data/regist";
 import { days } from "../data/sales";
-import { saveCount } from "../data/take";
+import { saveCount, zeroStop } from "../data/take";
 import type { Item } from "../data/types";
 import {
   Ask,
@@ -30,7 +31,7 @@ import {
   mark,
   view,
 } from "../parts";
-import { $, R2, amount, digits, dkey, focusIn, have, plain, row, yen } from "../shared";
+import { $, R2, amount, both, digits, dkey, focusIn, have, plain, row, yen } from "../shared";
 import { S, type State } from "../state";
 import { prefill, rclear, rpaint } from "./regist";
 import { openSheet } from "./sheet";
@@ -71,8 +72,6 @@ const soldToday = (i: Item) =>
     (n, b) => n + b.lines.reduce((a, l) => a + (l.name === i.name && !b.ask ? l.n : 0), 0),
     0,
   ) - i.moves.reduce((n, m) => n + (m.w === "今日 売れた" ? m.n : 0), 0);
-const lateCut = (house: string) =>
-  ({ "20日": 20, "12月分は翌年": 0 })[houses.find((x) => x.name === house)?.close ?? ""] ?? 31;
 /** 翌年に払う仕入れ: 問屋の締めの日より後に届き、もう在庫に入っている分。数えるのは全部で、原価の合計から引く */
 const lates = () =>
   deliveries
@@ -567,7 +566,7 @@ function Lates({ v }: { v: ReturnType<typeof lates> }) {
   );
 }
 function Sum() {
-  const prev = Math.round(all().reduce((n, x) => n + (x.prev ?? 0) * x.cost, 0));
+  const prev = total(all().map((x) => ({ n: x.prev ?? 0, cost: x.cost })));
   const t = S.tfix ?? tdata();
   const v = S.takeDone ? [] : lates();
   return (
@@ -686,6 +685,45 @@ function Detail() {
 }
 
 // ---- 下の帯
+/** 「在庫なし」をまとめて 0 にするとき。1 商品ずつの保存と、棚卸しを終えるときは出さない */
+export function zeroWin(): Win | null {
+  if (!S.tzero) return null;
+  const v = [...S.tset];
+  const some = v.filter((i) => have(i) > 0);
+  const lose = (i: Item) => total([{ n: have(i), cost: i.cost }]);
+  return {
+    list: v.map((i) => ({ who: i, no: i.no, was: { n: have(i) }, to: { n: 0 } })),
+    title: "この商品を、在庫なしにしますか",
+    from: "2026年の棚卸し",
+    go: "在庫なしにする",
+    sums: [
+      ["商品", `${v.length}商品`],
+      [
+        "減る在庫",
+        some.length
+          ? both(
+              some.map((i) => [have(i), i.unit]),
+              "点",
+            )
+          : "なし",
+      ],
+      ["減る金額（原価）", yen(some.reduce((n, i) => n + lose(i), 0))],
+    ],
+    heads: [
+      ["商品"],
+      ["今の在庫", 100, "num was"],
+      ["数えた後", 100, "num aft"],
+      ["減る金額", 158, "num"],
+    ],
+    rows: v.map((i) => ({
+      who: i,
+      no: i.no,
+      name: i.name,
+      stop: zeroStop(i),
+      c: [[have(i), i.unit], 0, have(i) > 0 ? yen(lose(i)) : "—"],
+    })),
+  };
+}
 function finish(e: MouseEvent) {
   if (e.detail > 1) return; // 続けて2回押しても、終える確認を飛ばさない
   if (S.tzero) {

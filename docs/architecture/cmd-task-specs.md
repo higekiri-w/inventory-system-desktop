@@ -93,9 +93,8 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | list_backups | なし | MNT-01 | BackupList（items[]{filename, created_at, size}） |
 | get_effective_backup_dir | なし | MNT-01（backup::resolve_backup_dir） | 実効バックアップ保存先（文字列） |
 | fix_integrity | product_codes[] | BIZ-07 補正 | Result（fixed_count） |
-| check_auto_backup | なし | MNT-01（backup::check_auto_backup） | Result（bool） |
+| get_auto_backup_failure | なし | なし（裏側の時計が memory に置いた値。[43 §43.7](../function-design/43-cmd-settings-log.md)） | AutoBackupFailure（since, message）か null |
 | prepare_offsite_medium | selected_path | MNT-01（offsite::prepare_offsite_medium、D-114） | OffsiteMediumView |
-| check_offsite_backup | なし | MNT-01（offsite::check_offsite_backup、D-114） | OffsiteCheckResult |
 | get_offsite_backup_status | なし | MNT-01（offsite::offsite_status、D-114） | OffsiteBackupStatus |
 | inspect_backup | backup_path | MNT-01（backup::inspect_backup、D-114） | BackupInspection |
 | reset_offsite_state | なし | MNT-01（backup::create_backup の後に offsite::reset_offsite_state、D-114） | OffsiteCheckResult |

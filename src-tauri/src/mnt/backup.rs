@@ -42,7 +42,7 @@ pub(crate) fn set_step_hook(
 }
 
 #[cfg(test)]
-fn run_step_hook(step: &'static str, path: &Path) -> Result<(), String> {
+pub(crate) fn run_step_hook(step: &'static str, path: &Path) -> Result<(), String> {
     STEP_HOOK.with(|hook| match hook.borrow_mut().as_mut() {
         Some(hook) => hook(step, path),
         None => Ok(()),
@@ -87,6 +87,7 @@ fn fail_metadata(path: &Path) -> MetadataFailureGuard {
 fn get_backup_setting(conn: &DbConnection, key: &str) -> Result<Option<String>, DbError> {
     #[cfg(test)]
     {
+        let _ = run_step_hook("read_setting", Path::new(key));
         SETTING_READ_FAILURE.with(|failure| {
             if failure.borrow().as_deref() == Some(key) {
                 return Err(DbError::QueryFailed(format!(
@@ -748,6 +749,28 @@ fn create_backup_with(
     })
 }
 
+static CLEANUP_EXEMPT: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// 掃除が消さない file 名の組（MNT-01-D16）。掃除はこの guard を持ったまま消す
+pub(crate) fn cleanup_exempt() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>>
+{
+    // poison でもそのまま使う。使えなくすると、掃除も控えの確かめも開き直すまで止まる
+    let exempt = CLEANUP_EXEMPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    let _ = run_step_hook("exempt", Path::new(""));
+    exempt
+}
+
+/// 一覧に出した控えと選んだ控えを、アプリを閉じるまで掃除から外す
+pub(crate) fn exempt_from_cleanup(backup_path: &Path) {
+    if let Some(name) = backup_path.file_name() {
+        cleanup_exempt().insert(name.to_string_lossy().into_owned());
+    }
+}
+
 /// 保持日数を超えた古いバックアップファイルを削除する
 ///
 /// 71-mnt-backup.md §71.5
@@ -765,6 +788,7 @@ pub fn cleanup_old_backups(backup_dir: &Path, retention_days: u32) -> Result<u32
 
     let today = chrono::Local::now().date_naive();
     let mut deleted = 0u32;
+    let exempt = cleanup_exempt();
 
     for entry in entries {
         let entry = entry?;
@@ -773,7 +797,7 @@ pub fn cleanup_old_backups(backup_dir: &Path, retention_days: u32) -> Result<u32
 
         if let Some(file_date) = extract_date_from_backup(&filename_str) {
             let age = today - file_date;
-            if age.num_days() > i64::from(retention_days) {
+            if age.num_days() > i64::from(retention_days) && !exempt.contains(&*filename_str) {
                 if let Err(e) = std::fs::remove_file(entry.path()) {
                     tracing::warn!(
                         file = %filename_str,
@@ -831,7 +855,7 @@ pub fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error
 ///
 /// 71-mnt-backup.md §71.8
 ///
-/// 起動時に呼ばれる。backup_enabled=1の場合のみ動作。
+/// 裏側の時計（MNT-01-D16）が毎回呼ぶ。backup_enabled=1の場合のみ動作。
 /// 今日のバックアップが無ければ即実行、あればbackup_time到達後に2回目実行。
 pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool, DbError> {
     // 1. backup_enabled チェック
@@ -1062,12 +1086,12 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        // lib.rs の 2 つ目は起動の migration の前の控え（22 §25 MNT-03-D26: Err は warn して既定の保存先で作る）
-        assert_eq!(lib.matches("mnt::backup::resolve_backup_dir").count(), 2);
+        // lib.rs に残る 1 つは起動の migration の前の控え（22 §25 MNT-03-D26: Err は warn して既定の保存先で作る）
+        assert_eq!(lib.matches("mnt::backup::resolve_backup_dir").count(), 1);
         assert_eq!(settings.matches("backup::resolve_backup_dir").count(), 1);
         assert_eq!(
             lib.matches("match mnt::backup::resolve_backup_dir").count(),
-            2
+            1
         );
         assert!(settings.contains("backup::resolve_backup_dir(conn, &app_data).map_err(db_err)"));
     }

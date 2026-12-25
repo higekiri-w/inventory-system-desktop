@@ -1,6 +1,16 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ReactNode } from "react";
-import { arrive as boxesAt, boxlist, brows, newBox, openBox, paint } from "../box";
+import {
+  arrive as boxesAt,
+  boxWin,
+  boxlist,
+  brows,
+  newBox,
+  openBox,
+  paint,
+  priceWin,
+} from "../box";
+import { confirm, retry, type Win } from "../confirm";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
 import type { Delivery } from "../data/types";
@@ -8,19 +18,19 @@ import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, amount, clock, digits } from "../shared";
 import { S, SCENE } from "../state";
 import { arrive as backupAt, upaint } from "./backup";
-import { arrive as bulkAt, kadd, kdraw } from "./bulk";
+import { arrive as bulkAt, bulkWin, kadd, kdraw } from "./bulk";
 import { arrive as configAt, cpaint } from "./config";
-import { arrive as fileAt, ipaint } from "./file";
-import { addNew, arrive as goodsAt, gpaint } from "./goods";
+import { arrive as fileAt, fileWin, ipaint } from "./file";
+import { addNew, arrive as goodsAt, gpaint, tagWin } from "./goods";
 import { arrive as homeAt, summary } from "./home";
 import { arrive as registAt, rpaint } from "./regist";
 import { arrive as salesAt, spaint } from "./sales";
 import { pkind, sheetDraw } from "./sheet";
-import { arrive as takeAt, tfind, tpaint } from "./take";
+import { arrive as takeAt, tfind, tpaint, zeroWin } from "./take";
 import { boot } from "./boot";
 import { arrive as histAt, wpaint } from "./hist";
-import { arrive as linkAt, lpaint } from "./link";
-import { arrive as repriceAt, xpaint } from "./reprice";
+import { arrive as linkAt, lpaint, regWin } from "./link";
+import { arrive as repriceAt, repriceWin, xpaint } from "./reprice";
 import { arrive as vendorAt, vpaint } from "./vendor";
 
 interface At {
@@ -267,10 +277,24 @@ export function lostPaint(): void {
   document.body.classList.toggle("lost", !!S.lostBy);
   lostView.patch();
 }
-const SAVES = ["go", "lgo", "ggo", "rgo", "kgo", "xgo", "igo"];
+/** 保存するボタンと、先に出す確認の窓。null なら窓を出さない。tag だけは、仕入れの面のボタン */
+const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
+  const saves: Record<string, () => Win | null> = {
+    go: boxWin,
+    kgo: bulkWin,
+    igo: fileWin,
+    xgo: repriceWin,
+    ggo: tagWin,
+    lgo: regWin,
+    rgo: () => null,
+    tgo: zeroWin,
+    tag: priceWin,
+  };
+  return saves[b.id || (b.dataset.act ?? "")];
+};
 const isSave = (b: HTMLElement) =>
-  SAVES.includes(b.id) || (b.id === "tgo" && S.draft === null && (S.tzero || S.closing));
-/** どの画面の操作よりも先に、保存の失敗と、保存しないまま移ろうとしたことを受ける */
+  b.id === "tgo" ? S.draft === null && (S.tzero || S.closing) : !!b.id && !!winOf(b);
+/** どの画面の操作よりも先に、確認の窓と、保存の失敗と、保存しないまま移ろうとしたことを受ける */
 function guard(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const b = t.closest("button");
@@ -279,12 +303,14 @@ function guard(e: MouseEvent) {
     e.stopImmediatePropagation();
     lostPaint();
   };
-  if (b && isSave(b)) {
+  const win = b && winOf(b);
+  if (win && confirm(b, win)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  } else if (b && isSave(b)) {
     if (S.failNext) {
       S.failNext = false;
-      S.lostBy = () => {
-        b.click();
-      };
+      S.lostBy = retry(b);
       stop();
     } else if (S.lostBy) {
       S.lostBy = S.leaving = null;

@@ -1,12 +1,12 @@
 // レジの商品と合わせる（#link）。名前も JAN も同じなら自動で結び、違うものと、売価の食い違いだけを聞く
 import { Fragment, type ReactNode } from "react";
-import { sentText } from "../data/config";
+import type { Win } from "../confirm";
 import { all, clashes, saveItem } from "../data/goods";
-import { settleClash } from "../data/price";
+import { matched, priceStop, sends, sentText, settleClash } from "../data/price";
 import { findLinks, saveLink } from "../data/reprice";
 import type { Item, Link as Pair } from "../data/types";
 import { Ask, Btn, H2, List, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
-import { NAV, focusIn, yen } from "../shared";
+import { NAV, focusIn, yen, yenOr } from "../shared";
 import { S } from "../state";
 import { summary } from "./home";
 import { prefill, rclear, rpaint } from "./regist";
@@ -66,7 +66,7 @@ function Now() {
             決める商品が<em>{n}</em>つあります。
           </Fragment>
         ) : (
-          "全部合いました。"
+          matched() && "全部合いました。"
         ))}
     </p>
   );
@@ -143,7 +143,7 @@ function One({ y }: { y: Row | undefined }) {
   if (!y)
     return (
       <>
-        <H2>全部合いました</H2>
+        <H2>{matched() ? "全部合いました" : "合わせる商品はありません"}</H2>
         <div className="ask">
           <Btn act="lend" cls="main">
             ホームへ
@@ -193,7 +193,7 @@ function One({ y }: { y: Row | undefined }) {
 function decide(act: string, { x, i }: Row): boolean {
   if (!x) {
     settleClash(i, act === "usereg");
-    said = act === "usereg" ? `${i.name}を${i.price}円にしました。` : sentText(i);
+    said = act === "usereg" ? `${i.name}を${i.price}円にしました。` : sentText([i], i);
     return true;
   }
   const { q } = x;
@@ -248,13 +248,42 @@ function Detail() {
     </Pane>
   );
 }
+export function regWin(): Win {
+  const v = clashes();
+  const next = (i: Item) => (sends(i, { clash: null }) ? i.price : i.clash);
+  return {
+    list: v.map((i) => ({
+      who: i,
+      no: i.no,
+      was: { price: i.clash },
+      to: { price: i.price, reg: next(i) },
+    })),
+    title: "レジの売価を、アプリに合わせますか",
+    go: "これで合わせる",
+    sums: [["商品", `${v.length}商品`]],
+    heads: [
+      ["商品"],
+      ["今のレジ", 122, "num was"],
+      ["アプリの売価", 122, "num"],
+      ["新しいレジ", 122, "num aft"],
+    ],
+    rows: v.map((i) => ({
+      who: i,
+      no: i.no,
+      name: i.name,
+      stop: priceStop(i.clash, i.price, i.cost),
+      c: [yenOr(i.clash), yenOr(i.price), yenOr(next(i))],
+    })),
+  };
+}
 function allToApp() {
   const v = clashes().map((i) => ({ i, was: i.clash }));
   for (const { i } of v) settleClash(i, false);
   S.lback = () => {
     for (const { i, was } of v) saveItem(i, { clash: was, reg: was });
   };
-  said = `${v.length}商品をアプリの売価にしました。`;
+  const n = v.filter(({ i }) => sends(i)).length;
+  said = n ? `${n}商品をアプリの売価にしました。` : sentText(v.map(({ i }) => i));
   next();
 }
 function Foot() {

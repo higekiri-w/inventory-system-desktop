@@ -1,5 +1,5 @@
 // 棚卸し: メーカーごとに片づける。売れた商品: 日・月・年（TD-1704〜1708）
-import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert"; import {yes} from "../../yes.mjs";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"); const m=html.match(/<script>([\s\S]*)<\/script>/);
 const w=new Window(); w.document.write(html.replace(m[0],"")); new Function("window","document",m[1])(w,w.document);
@@ -20,7 +20,7 @@ inp($("tq"),"2900000000888");$("tlist").querySelector("[data-treg]").click();ass
 nav("棚卸し");I("コットン糸 黒").focus();assert.match($("tpane").textContent,/売価500円原価310円前回2玉メーカーみどり糸/);
 // 在庫なしは、チェックを入れた商品だけ。入れなかった商品はまだのまま残り、後から直せる
 const Z=n=>[...$("tlist").children].find(r=>r.dataset.name===n).querySelector(".chk"),left0=N().length;$("tzerob").click();assert.equal($("tlist").querySelectorAll('[aria-pressed="true"]').length,0);assert.ok($("tgo").hidden);assert.equal($("tlist").querySelector("input"),null);Z("コットン糸 生成り").click();Z("ファスナー 30cm 紺").click();sel("tmaker","みどり糸");Z("コットン糸 黒").click();Z("コットン糸 黒").click();sel("tmaker","");
-assert.match($("tpane").textContent,/チェックした2商品コットン糸 生成りアプリでは1玉ファスナー 30cm 紺/);assert.equal($("twill").textContent,"2商品");$("tall").click();assert.equal(N().length,left0);assert.equal($("tgo").textContent,"在庫なしにする");$("tgo").click();$("tleft").click();assert.equal(N().length,left0-2);assert.ok(N().includes("コットン糸 黒"));$("tall").click();assert.equal(I("コットン糸 生成り").value,"0");inp(I("コットン糸 生成り"),1);I("コットン糸 生成り").focus();key(I("コットン糸 生成り"),"Enter");
+assert.match($("tpane").textContent,/チェックした2商品コットン糸 生成りアプリでは1玉ファスナー 30cm 紺/);assert.equal($("twill").textContent,"2商品");$("tall").click();assert.equal(N().length,left0);assert.equal($("tgo").textContent,"在庫なしにする");$("tgo").click();yes($,1);$("tleft").click();assert.equal(N().length,left0-2);assert.ok(N().includes("コットン糸 黒"));$("tall").click();assert.equal(I("コットン糸 生成り").value,"0");inp(I("コットン糸 生成り"),1);I("コットン糸 生成り").focus();key(I("コットン糸 生成り"),"Enter");
 nav("棚卸し");$("tzerob").click();Z("コットン糸 黒").click();assert.equal($("tzerob").textContent,"やめる");$("tzerob").click();assert.equal($("tzerob").textContent,"在庫なしをまとめて選ぶ");assert.ok(N().includes("コットン糸 黒"));assert.equal(I("コットン糸 黒").value,"");
 // 売上: 会計ごとの一覧に、単価と数が出る。何種類か売れた会計は商品ごとに行が分かれ、合計は変わらない
 nav("売上");const G=()=>[...$("slist").children].map(r=>[...r.children].map(c=>c.textContent)),num=t=>+t.replace("−","-").replace(/[^\d-]/g,""),B=(id,t)=>[...$(id).querySelectorAll("button")].find(b=>b.textContent.startsWith(t)).click(),H=()=>[...$("shead").children].map(x=>x.textContent),on=()=>["sday","smonth","smode","stime","sgoods"].filter(i=>$(i).getAttribute("aria-pressed")==="true").join();

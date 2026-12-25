@@ -1,48 +1,10 @@
 // 検査 19 本と乱数が通らない操作を、決まった順に流す。record.mjs と組にして、下絵と移植を比べる。
 import assert from "node:assert";
-import fs from "node:fs";
-import { Window } from "happy-dom";
+import { yes } from "./yes.mjs";
+import { open } from "./open.mjs";
 
-const html = fs.readFileSync(process.argv[2], "utf8");
-const script = /<script>([\s\S]*)<\/script>/.exec(html);
 const dept = "手芸等材料";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面 */
-function open(scene = "") {
-  const w = new Window({ url: `http://localhost/${scene}` });
-  w.document.write(html.replace(script[0], ""));
-  w.print = () => {};
-  new Function("window", "document", script[1])(w, w.document);
-  const d = w.document;
-  const $ = (id) => d.getElementById(id);
-  const click = (e, detail = 1) => {
-    assert.ok(e, "押す所が無い");
-    e.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, detail }));
-  };
-  const button = (at, text) =>
-    [...at.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
-  return {
-    w,
-    d,
-    $,
-    click,
-    nav: (text) => click(button(d.querySelector("nav"), text)),
-    press: (id, text) => click(button($(id), text)),
-    row: (id, text) =>
-      click([...$(id).children].find((r) => r.textContent.includes(text))?.querySelector("td")),
-    put: (e, v) => {
-      assert.ok(e, "打つ所が無い");
-      e.value = String(v);
-      e.dispatchEvent(new w.Event("input", { bubbles: true }));
-    },
-    enter: (e) => {
-      assert.ok(e, "打つ所が無い");
-      const init = { key: "Enter", bubbles: true, cancelable: true };
-      e.dispatchEvent(new w.KeyboardEvent("keydown", init));
-    },
-  };
-}
 
 const HOUSE = "12月22日";
 const ZIP = "ファスナー";
@@ -89,6 +51,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("pane").querySelector("[data-cost]"), 250);
   press("pane", "決める");
   press("pane", "売価を変える");
+  press("pane", "決める"); // 登録しかけの商品には、値札のボタンが無い
   press("pane", "選び直す");
   assert.match($("pane").textContent, /売価.*円/);
 }
@@ -102,6 +65,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("ホーム");
   click($("todo").querySelector('[data-go="bulk"]'));
   click($("kgo"));
+  yes($);
   assert.match($("kwill").textContent, /登録しました/);
   nav("取引先"); // 表に打った、新しいメーカーが増えている
   assert.match($("vlist").textContent, /新しい糸/);
@@ -227,10 +191,12 @@ function typeNew({ $, click, nav, row, put, w }) {
   };
   const back = () => press("trail", "商品一覧.csv");
   click($("igo"));
+  yes($);
   goods("丸ゴム 白");
   back();
   press("ipane", "取り込みを取り消す");
   click($("igo"));
+  yes($);
   row("ilist", "白500円"); // 取り込まない「コットン糸 白」。右に、店の在庫が出る
   goods("コットン糸 白");
   press("gpane", "在庫数を直す");
@@ -715,6 +681,7 @@ function typeNew({ $, click, nav, row, put, w }) {
     if ((b.textContent === "") !== (r === "ファスナー 20cm 白")) click(b);
   }
   click($("tgo"));
+  yes($, 11);
   assert.match($("tnow").textContent, /^数え直す商品が1つ/);
   // 履歴の「そのほか」と、戻しても消える記録の無い控え
   nav("バックアップ");
@@ -749,6 +716,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   };
   $("klist").querySelector("input").dispatchEvent(v);
   click($("kgo"));
+  yes($);
   nav("売価の一括変更");
   click($("xopenlist"));
   assert.match($("pcount").textContent, /先の200行/);
@@ -807,6 +775,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("bdel"));
   receive();
   click($("go"));
+  yes($);
   nav("棚卸し");
   put($("tlist").querySelector("input"), 1);
   enter($("tlist").querySelector("input"));
