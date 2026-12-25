@@ -9,6 +9,8 @@ pub mod integrity_service;
 pub mod inventory_service;
 pub mod jan_code;
 pub mod product_service;
+#[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b〜L6 が使う
+pub(crate) mod register_sales;
 pub mod stock_ledger;
 pub mod stocktake_service;
 pub mod system_service;

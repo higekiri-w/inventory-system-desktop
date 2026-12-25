@@ -149,7 +149,21 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              (1, 2, '4901234567894', '2401000010026', '2026-12-01T09:00:01');
          INSERT INTO instore_code_csv_lines VALUES ('hash-a', 2, '2401000010026');
          INSERT INTO product_create_requests VALUES ('p-1', 'fp-p', '{}', '2026-12-01T09:00:00', NULL);
-         INSERT INTO operation_logs VALUES (1, 'product_create', '合成の登録', NULL, '2026-12-01T09:00:00');",
+         INSERT INTO operation_logs VALUES (1, 'product_create', '合成の登録', NULL, '2026-12-01T09:00:00');
+         INSERT INTO register_documents VALUES
+             ('sale', 'S-1', NULL, 3, '2026-12-08T03:00:00.000000000Z', '{}'),
+             ('payment', 'P-1', 'S-1', NULL, '2026-12-08T03:00:01.000000000Z', '{}');
+         INSERT INTO sales VALUES (1, 'S-1', '2026-12-08', 1, '2026-12-07', 1);
+         INSERT INTO sale_lines VALUES
+             ('S-1', 'L-1', 'handed_over', NULL, NULL, 900, 100, '4901234567894', 1, 2, 'moves', NULL),
+             ('S-1', 'L-2', 'returned', 'S-0', 'L-9', 300, 0, NULL, NULL, NULL, 'ask', 'original_undecided');
+         INSERT INTO sale_moves VALUES ('S-1', 'L-1', 0, '4901234567894', -2);
+         INSERT INTO sale_payments VALUES
+             ('payment', 'P-1', 'S-1', '2026-12-08', 'other', '合成の支払い', 600),
+             ('refund', 'R-1', NULL, '2026-12-09', NULL, NULL, -50);
+         INSERT INTO store_answers VALUES
+             (1, 'S-1', 'L-1', '[[\"4901234567894\",-2]]', NULL, '2026-12-09T09:00:00', NULL),
+             (2, 'S-1', NULL, NULL, '2026-12-07', '2026-12-09T09:01:00', '2026-12-09T09:02:00');",
     )
     .unwrap();
     for (table, rows) in all_tables(conn) {

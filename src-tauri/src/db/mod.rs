@@ -12,6 +12,7 @@ pub mod migration;
 mod migration_tx;
 pub mod product_repo;
 pub mod receiving_repo;
+pub(crate) mod register_sales_repo;
 pub mod stocktake_repo;
 pub mod system_repo;
 pub mod transfer_repo;
