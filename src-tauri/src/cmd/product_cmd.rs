@@ -4,7 +4,7 @@
 
 use crate::biz::instore_csv;
 use crate::biz::product_service::batch;
-use crate::biz::product_service::{self, ImportRow};
+use crate::biz::product_service::{self, ImportRow, PartnerKind};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
 };
@@ -177,12 +177,16 @@ pub fn list_suppliers(state: State<AppState>) -> Result<Vec<Supplier>, CmdError>
 /// 取引先を作成する（同名は既存行を返す）。
 #[tauri::command]
 #[specta::specta]
-pub fn create_supplier(state: State<AppState>, name: String) -> Result<Supplier, CmdError> {
+pub fn create_supplier(
+    state: State<AppState>,
+    name: String,
+    default_wholesaler_id: Option<i64>,
+) -> Result<Supplier, CmdError> {
     let conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::create_supplier(&conn, name).map_err(CmdError::from)
+    product_service::create_supplier(&conn, name, default_wholesaler_id).map_err(CmdError::from)
 }
 
 /// 取引先名を変更する。
@@ -200,19 +204,47 @@ pub fn rename_supplier(
     product_service::rename_supplier(&mut conn, supplier_id, name).map_err(CmdError::from)
 }
 
-/// 重複した取引先を残す側へ統合する。
+/// メーカーか問屋の重複を残す側へまとめる。
 #[tauri::command]
 #[specta::specta]
-pub fn merge_suppliers(
+pub fn merge_partners(
     state: State<AppState>,
+    kind: PartnerKind,
     source_id: i64,
     target_id: i64,
-) -> Result<product_service::SupplierMergeResult, CmdError> {
+) -> Result<(), CmdError> {
     let mut conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::merge_suppliers(&mut conn, source_id, target_id).map_err(CmdError::from)
+    product_service::merge_partners(&mut conn, kind, source_id, target_id).map_err(CmdError::from)
+}
+
+/// 直前のまとめを取り消す。
+#[tauri::command]
+#[specta::specta]
+pub fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::undo_partner_merge(&mut conn).map_err(CmdError::from)
+}
+
+/// メーカーのいつもの問屋を決める。null は直接。
+#[tauri::command]
+#[specta::specta]
+pub fn set_supplier_default_wholesaler(
+    state: State<AppState>,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>,
+) -> Result<(), CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    product_service::set_supplier_default_wholesaler(&conn, supplier_id, wholesaler_id)
+        .map_err(CmdError::from)
 }
 
 /// 取引先全件を関連商品数・入庫記録数付きで返す。

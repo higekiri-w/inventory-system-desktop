@@ -21,7 +21,10 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | update_product | ProductUpdateRequest（product_code, 変更フィールド群） | BIZ-01 商品修正 | Result（success, warnings[]） |
 | toggle_discontinue | product_code | BIZ-01 廃番切替 | Result（success, new_status） |
 | revise_product_price | PriceRevisionInput（product_code, new_selling_price, new_cost_price_centi, assign_supplier_id?） | BIZ-01 行単位価格改定 | PriceRevisionResult（product_code, changed, supplier_assigned） |
-| create_supplier | name | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行） |
+| create_supplier | name, default_wholesaler_id? | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行を変えずに返す） |
+| merge_partners | kind（supplier・wholesaler）, source_id, target_id | BIZ-01 メーカーか問屋の重複をまとめる（D-209） | なし |
+| undo_partner_merge | なし | BIZ-01 直前のまとめを取り消す（D-209） | なし |
+| set_supplier_default_wholesaler | supplier_id, wholesaler_id? | BIZ-01 メーカーのいつもの問屋を決める（D-209） | なし |
 | list_wholesalers | なし | BIZ-01 問屋の一覧（D-178、REQ-108） | Wholesaler[]（id, name, year_end_cutoff?） |
 | create_wholesaler | name, year_end_cutoff? | BIZ-01 問屋の作成 | Wholesaler（同名は validation） |
 | update_wholesaler | wholesaler_id, name, year_end_cutoff? | BIZ-01 問屋の改名・年内の境の変更 | Wholesaler |
@@ -43,6 +46,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 |-----------|------|-----------|------|
 | create_disposal | DisposalCreateRequest（disposal_date, items[]） | BIZ-02 廃棄記録 | Result（record_id） |
 | list_disposals | ListQuery | BIZ-02 廃棄・破損一覧 | DisposalList |
+| get_month_stock_sheet | month（YYYY-MM） | BIZ-02 月の仕入れと廃棄の紙（[31](../function-design/31-biz-inventory-service.md) §12.6d、D-206） | MonthStockSheet（receivings[], receiving_total, disposals[], disposal_total） |
 
 ### CMD-06: 在庫照会コマンド群
 
@@ -52,7 +56,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | list_low_stock | LowStockQuery（include_discontinued?） | BIZ-01 在庫少一覧 | LowStockList（items[]） |
 | list_movements | MovementQuery（product_code, date_from?, date_to?〈業務日〉, movement_type?, page, per_page） | BIZ-02 在庫変動履歴（movement と計数の合成） | PaginatedResult<StockHistoryItem>（items[]〈movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
 | list_stock_history | StockHistoryQuery（product_code?, keyword?, date_from?, date_to?〈業務日〉, group?, page, per_page） | BIZ-02 全商品の在庫の履歴（list_movements と同じ合成） | PaginatedResult<StockHistoryRow>（items[]〈分類・商品名・単位と、movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
-| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id, reason | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
+| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
 
 ### CMD-10: 棚卸しコマンド群
 
@@ -64,7 +68,9 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | start_stocktake | なし | BIZ-06 開始 | Stocktake |
 | reopen_stocktake | stocktake_id | BIZ-06 いちばん新しく終えた棚卸しを戻す（D-203） | Stocktake |
 | cancel_stocktake | stocktake_id | BIZ-06 やめる（D-203） | なし |
+| read_stocktake_board | stocktake_id | BIZ-06 進行中の一覧（全商品の数・差・前回・印） | StocktakeBoardItem[]（42） |
 | save_stock_count | SaveStockCountRequest（product_code, count_value, business_date） | BIZ-06 計数の保存（今日の数だけ） | StockCountSaveResult（42） |
+| cancel_stock_count | count_id | BIZ-06 保存した数の取り消し | なし |
 | zero_uncounted_items | stocktake_id, product_codes | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
 | set_receiving_item_year | receiving_item_id, answer | BIZ-06 仕入れの明細の年内か翌年かの答えを替える（D-204） | なし |
