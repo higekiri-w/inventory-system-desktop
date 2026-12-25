@@ -4,7 +4,6 @@
 //! トランザクション管理はBIZ層が制御する。
 
 pub mod instore_code;
-pub mod instore_csv;
 pub mod integrity_service;
 pub mod inventory_service;
 pub mod jan_code;

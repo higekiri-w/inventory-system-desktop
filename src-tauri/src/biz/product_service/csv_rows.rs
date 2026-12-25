@@ -1,7 +1,19 @@
 //! 商品 CSV の各行を、店の商品と並べて読む（30 §4.8.1）。DB は変えない。
 use super::*;
 use crate::biz::jan_code::{self, JanCodeValidationError};
+use crate::io::product_csv_importer::ParsedRow;
 use std::collections::{HashMap, HashSet};
+
+const COL_JAN: &str = "JANコード";
+const COL_INSTORE: &str = "店内コード";
+
+/// CSV の行の欄の値（列なしと空欄は同じ空文字）
+pub(super) fn field<'a>(row: &'a ParsedRow, column: &str) -> &'a str {
+    row.fields
+        .get(column)
+        .map(String::as_str)
+        .unwrap_or_default()
+}
 
 /// 店の商品と並べる、CSV の 1 行
 #[derive(Debug, serde::Serialize, specta::Type)]
@@ -77,9 +89,9 @@ pub(crate) fn preview_product_csv(
 
     for row in &parsed.rows {
         let mut errors = Vec::new();
-        let cells = read_main_cells(row, &dept_ids, true, &mut errors);
-        let jan = instore_csv::field(row, instore_csv::COL_JAN);
-        let code = instore_csv::field(row, instore_csv::COL_INSTORE);
+        let cells = read_main_cells(row, &dept_ids, &mut errors);
+        let jan = field(row, COL_JAN);
+        let code = field(row, COL_INSTORE);
         if !jan.is_empty() {
             match jan_code::validate(jan) {
                 Ok(()) => {}
@@ -142,7 +154,7 @@ pub(crate) fn preview_product_csv(
             tax_rate: cells.tax_rate.unwrap(),
             stock_unit: cells.unit.unwrap_or(ProductStockUnit::Pcs),
             initial_stock: cells.initial_stock,
-            maker_code: optional(instore_csv::field(row, "メーカー品番")),
+            maker_code: optional(field(row, "メーカー品番")),
             supplier_id,
             same,
             near: near
@@ -342,5 +354,355 @@ mod tests {
             assert_eq!((row.line_no, row.errors.len()), (i + 2, 1), "{row:?}");
             assert!(row.errors[0].starts_with(start), "{}", row.errors[0]);
         }
+    }
+
+    const UNIT_HEADER: &str = "商品名,部門ID,売価,原価,税率,在庫単位,初期在庫";
+
+    /// `在庫単位,初期在庫` の組を 1 行ずつの CSV にして読む
+    fn read_units(cells: &[&str]) -> ProductCsvPreview {
+        let lines: Vec<String> = cells
+            .iter()
+            .map(|cell| format!("合成の商品,1,500,300,10,{cell}"))
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let conn = init_database(":memory:").unwrap();
+        preview_product_csv(&conn, &make_csv(UNIT_HEADER, &lines)).unwrap()
+    }
+
+    fn errors(preview: &ProductCsvPreview) -> Vec<Vec<&str>> {
+        preview
+            .error_rows
+            .iter()
+            .map(|row| row.errors.iter().map(String::as_str).collect())
+            .collect()
+    }
+
+    #[test]
+    fn test_import_req104_reports_every_bad_cell_in_column_order() {
+        // REQ-104: 1 行に誤りがいくつあっても、欄の順に全部の理由を返す
+        let conn = init_database(":memory:").unwrap();
+        let csv = make_csv(
+            "商品名,部門ID,売価,原価,税率,在庫単位,初期在庫,JANコード,取引先ID",
+            &[
+                ",x,約,不明,5,箱入り,x,123,x",
+                "商品,999,-1,-1,10,pcs,約10,,99",
+            ],
+        );
+        let preview = preview_product_csv(&conn, &csv).unwrap();
+        assert_eq!(
+            errors(&preview),
+            [
+                vec![
+                    "商品名が空です",
+                    "部門IDが不正です",
+                    "売価が不正です",
+                    "原価は0以上で、小数は2桁までで入力してください",
+                    "税率は '10', '8', '0' のいずれかで入力してください",
+                    "在庫単位が正しくありません: 箱入り",
+                    "JANコードが8桁か13桁の数字ではありません: 123",
+                    "取引先IDの値が不正です: 'x'",
+                ],
+                vec![
+                    "部門ID 999 が存在しません",
+                    "売価は0以上で入力してください",
+                    "原価は0以上で入力してください",
+                    "初期在庫の値が不正です: '約10'",
+                    "取引先ID 99 が存在しません",
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn test_preview_import_req104_missing_headers() {
+        // REQ-104: 必須列の不足と大きさの上限は、CMD を通さなくても断る。任意の列は無くてよい
+        let conn = init_database(":memory:").unwrap();
+        let read = |bytes: &[u8]| preview_product_csv(&conn, bytes);
+        for (header, missing) in [
+            ("商品名", "部門ID, 売価, 原価, 税率"),
+            ("商品コード,部門ID,売価,原価,税率", "商品名"),
+        ] {
+            let error = read(&make_csv(header, &[])).unwrap_err();
+            assert!(
+                matches!(&error, BizError::ImportError(message)
+                    if *message == format!("必須列が不足しています: {missing}")),
+                "{error:?}"
+            );
+        }
+        let oversize = vec![0; crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT + 1];
+        assert!(matches!(
+            read(&oversize),
+            Err(BizError::ImportError(message))
+                if message == "ファイルサイズが上限（20MB）を超えています"
+        ));
+
+        let minimum = make_csv("商品名,部門ID,売価,原価,税率", &["糸,1,500,300,10"]);
+        assert_eq!(
+            serde_json::to_value(read(&minimum).unwrap().rows).unwrap(),
+            serde_json::json!([{
+                "line_no": 2, "name": "糸", "jan_code": null, "department_id": 1,
+                "selling_price": 500, "cost_price_centi": 30000, "tax_rate": "10",
+                "stock_unit": "pcs", "initial_stock": null, "maker_code": null,
+                "supplier_id": null, "same": null, "near": [],
+            }])
+        );
+    }
+
+    #[test]
+    fn test_import_req104_stock_unit_accepts_ten_codes_and_words() {
+        // REQ-104 / SPEC-UNIT-D10・D-128 / Matrix U4: 10 個の code と語は通り、外した巻・cm は直し方を添えた行の error
+        let ten = [
+            "pcs,",
+            "個,",
+            "sheet,",
+            "枚,",
+            "hon,",
+            "本,",
+            "bag,",
+            "袋,",
+            "box,",
+            "箱,",
+            "kumi,",
+            "組,",
+            "set,",
+            "セット,",
+            "ball,",
+            "玉,",
+            "cho,",
+            "丁,",
+            "m,",
+        ];
+        let preview = read_units(&ten);
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        assert_eq!(preview.rows.len(), ten.len());
+
+        assert_eq!(
+            errors(&read_units(&["cm,130", "巻,3", "roll,3", "kg,3"])),
+            [
+                ["在庫単位が正しくありません: cm（長さは m で入れてください。初期在庫も m の数〈cm の数を 100 で割る〉にしてください）"],
+                ["在庫単位が正しくありません: 巻（巻で数える商品は 個 で入れてください。数は変わりません）"],
+                ["在庫単位が正しくありません: roll（巻で数える商品は 個 で入れてください。数は変わりません）"],
+                ["在庫単位が正しくありません: kg"],
+            ]
+        );
+    }
+
+    #[test]
+    fn test_preview_import_req104_stock_unit_code_and_label_normalized() {
+        // REQ-104 / SPEC-UNIT-D10 / BIZ-01-D8（X12）: code か表示の語を code に正規化する。空は個
+        let units = |cells: &[&str]| -> Vec<&'static str> {
+            read_units(cells)
+                .rows
+                .iter()
+                .map(|row| row.stock_unit.as_str())
+                .collect()
+        };
+        assert_eq!(
+            units(&["玉,", " m ,", "pcs,", "セット,", ","]),
+            ["ball", "m", "pcs", "set", "pcs"]
+        );
+        for (code, label) in [
+            ("pcs", "個"),
+            ("sheet", "枚"),
+            ("hon", "本"),
+            ("bag", "袋"),
+            ("box", "箱"),
+            ("kumi", "組"),
+            ("set", "セット"),
+            ("ball", "玉"),
+            ("cho", "丁"),
+            ("m", "m"),
+        ] {
+            assert_eq!(
+                units(&[&format!("{code},"), &format!("{label},")]),
+                [code, code]
+            );
+        }
+    }
+
+    #[test]
+    fn test_preview_import_req104_initial_stock_in_meters_for_m_rows() {
+        // REQ-104 / SPEC-UNIT-D3 / BIZ-01-D8（X3）: m の行だけ初期在庫を m の数として cm にする
+        let accepted = [
+            ("m,25", 2500),
+            ("m,26.15", 2615),
+            ("m,0", 0),
+            ("m,0.05", 5),
+            ("m,1.15", 115), // f64 で掛けると 114
+            ("m,9999999.99", 999_999_999),
+            ("pcs,25", 25),
+            (",25", 25),
+            ("pcs,999999999", 999_999_999),
+            ("pcs,0", 0),
+        ];
+        let preview = read_units(&accepted.map(|(cell, _)| cell));
+        assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
+        let stocks: Vec<_> = preview.rows.iter().map(|row| row.initial_stock).collect();
+        assert_eq!(stocks, accepted.map(|(_, stock)| Some(stock)));
+
+        let rejected = [
+            ("m,10000000", "在庫数が大きすぎます"),
+            ("m,25.155", "初期在庫の値が不正です: '25.155'"),
+            ("m,-1", "初期在庫の値が不正です: '-1'"),
+            ("m,1e2", "初期在庫の値が不正です: '1e2'"),
+            ("m,.5", "初期在庫の値が不正です: '.5'"),
+            ("m,1.", "初期在庫の値が不正です: '1.'"),
+            ("pcs,25.5", "初期在庫の値が不正です: '25.5'"),
+            (",25.5", "初期在庫の値が不正です: '25.5'"),
+            ("pcs,-1", "初期在庫の値が不正です: '-1'"),
+            ("pcs,1000000000", "在庫数が大きすぎます"),
+        ];
+        let mut cells = rejected.map(|(cell, _)| cell).to_vec();
+        cells.push("pcs,3");
+        let preview = read_units(&cells);
+        assert_eq!(preview.rows.len(), 1, "ほかの行は読める");
+        assert_eq!(errors(&preview), rejected.map(|(_, message)| [message]));
+    }
+
+    #[test]
+    fn test_import_req104_cost_column_parses_two_decimals() {
+        // REQ-104 / SPEC-UNIT-D5・D10 / Y2 / Matrix C7: 原価は小数 2 桁までの円を浮動小数を通さず 1/100 円にする
+        let accepted = [
+            ("83.33", 8333),
+            ("1000", 100_000),
+            ("0", 0),
+            ("0.5", 50),
+            ("0.29", 29), // f64 で掛けると 28
+            ("999999.99", 99_999_999),
+        ];
+        let format_error = "原価は0以上で、小数は2桁までで入力してください";
+        let rejected = [
+            ("83.333", format_error),
+            ("1e3", format_error),
+            ("+5", format_error),
+            (".5", format_error),
+            ("5.", format_error),
+            ("", format_error),
+            ("-1", "原価は0以上で入力してください"),
+            ("-0", "原価は0以上で入力してください"),
+            ("1000000", "原価が大きすぎます"),
+            ("99999999999999999999", "原価が大きすぎます"),
+        ];
+        let lines: Vec<String> = accepted
+            .iter()
+            .map(|(cost, _)| cost)
+            .chain(rejected.iter().map(|(cost, _)| cost))
+            .map(|cost| format!("合成の商品,1,500,{cost},10"))
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let conn = init_database(":memory:").unwrap();
+        let csv = make_csv("商品名,部門ID,売価,原価,税率", &lines);
+        let preview = preview_product_csv(&conn, &csv).unwrap();
+        let costs: Vec<_> = preview
+            .rows
+            .iter()
+            .map(|row| row.cost_price_centi)
+            .collect();
+        assert_eq!(costs, accepted.map(|(_, centi)| centi));
+        assert_eq!(errors(&preview), rejected.map(|(_, message)| [message]));
+    }
+
+    #[test]
+    fn test_import_req104_price_limits_in_preview_and_commit() {
+        // REQ-104 / 共通規則 (a)（X5・X6）/ BIZ-01-D8 / Matrix C3: 売価は 0 以上 999999、原価は 0 以上 999999.99 円
+        let mut conn = init_database(":memory:").unwrap();
+        let csv = make_csv(
+            "商品名,部門ID,売価,原価,税率",
+            &[
+                "上限の端,1,999999,999999.99,10",
+                "売価が外,1,1000000,300,10",
+                "売価が負,1,-100,300,10",
+                "原価が外,1,500,1000000,10",
+            ],
+        );
+        let preview = preview_product_csv(&conn, &csv).unwrap();
+        assert_eq!(preview.rows.len(), 1);
+        assert_eq!(
+            errors(&preview),
+            [
+                ["売価が大きすぎます"],
+                ["売価は0以上で入力してください"],
+                ["原価が大きすぎます"],
+            ]
+        );
+
+        // 登録は、読んだ値を信じずに同じ範囲で確かめ、1 行でも外れれば何も書かない
+        let mut request = batch::tests::example(None);
+        for (selling_price, cost_price_centi, message) in [
+            (1_000_000, 300, "売価が大きすぎます"),
+            (500, 100_000_000, "原価が大きすぎます"),
+            (-1, 300, "売価は0以上で入力してください"),
+            (500, -1, "原価は0以上で入力してください"),
+        ] {
+            request.rows[1].selling_price = selling_price;
+            request.rows[1].cost_price_centi = cost_price_centi;
+            let error = batch::create_product_batch(&mut conn, request.clone()).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+            let count = |table: &str| -> i64 {
+                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+            };
+            assert_eq!([count("products"), count("inventory_movements")], [0, 0]);
+        }
+        request.rows[1].selling_price = preview.rows[0].selling_price.unwrap();
+        request.rows[1].cost_price_centi = preview.rows[0].cost_price_centi;
+        let saved = batch::create_product_batch(&mut conn, request).unwrap();
+        let product = get_product(&conn, &saved.rows[1].product_code)
+            .unwrap()
+            .product;
+        assert_eq!(
+            (product.selling_price, product.cost_price_centi),
+            (999_999, 99_999_999)
+        );
+    }
+
+    #[test]
+    fn test_csv_prepare_req104_rejects_duplicate_column() {
+        // REQ-104 / BIZ-01-D8: 同じ名の列と、名前の無い列の値は、file ごと断る
+        let conn = init_database(":memory:").unwrap();
+        let read =
+            |header: &str, line: &str| preview_product_csv(&conn, &make_csv(header, &[line]));
+        let header = "商品名,部門ID,売価,原価,税率,JANコード";
+        let error = read(&format!("{header},売価"), "合成の品,1,1200,300,10,,500").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("「売価」が 3 列目と 7 列目にあります"),
+            "{error}"
+        );
+        let unnamed = format!("{header},,");
+        let error = read(&unnamed, "合成の品,1,1200,300,10,,合成メモ,").unwrap_err();
+        assert!(error.to_string().contains("7 列目と 8 列目に、列の名前が無いまま値が入っています。列に名前を付けるか、要らない列を消してから読み直してください"), "{error}");
+        // 名前も値も空の末尾の列は通す
+        assert_eq!(
+            read(&unnamed, "合成の品,1,1200,300,10,,,")
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_csv_prepare_req104_shift_into_unnamed_columns_is_field_count_error() {
+        // REQ-104: 列がずれた行は、名前の無い列に当てず、列の数の誤りとして止める
+        let conn = init_database(":memory:").unwrap();
+        let csv = make_csv(
+            "商品名,部門ID,売価,原価,税率,JANコード,,",
+            &[
+                &format!("正常な品,1,500,300,10,{},,", jan(9)),
+                &format!("ずれた,品,1,500,300,10,{},,", jan(10)),
+            ],
+        );
+        let preview = preview_product_csv(&conn, &csv).unwrap();
+        let read: Vec<_> = preview.rows.iter().map(|row| row.line_no).collect();
+        assert_eq!(read, [2]);
+        assert_eq!(preview.error_rows[0].line_no, 3);
+        assert_eq!(
+            errors(&preview),
+            [["行3: フィールド数が不一致です（期待8, 実際9）"]]
+        );
     }
 }

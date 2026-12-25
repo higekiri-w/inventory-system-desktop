@@ -5,12 +5,8 @@ use crate::biz::instore_code::{
     check_instore_assignment, find_products_by_sales_number, AssignmentRefusalReason,
     SalesNumberLookup,
 };
-use crate::biz::product_service::tests::{
-    add_color, default_create_request, instore, jan, make_csv, stored,
-};
-use crate::biz::product_service::{
-    commit_import, create_product, preview_import, ProductCreateRequest,
-};
+use crate::biz::product_service::tests::{add_color, default_create_request, instore, jan, stored};
+use crate::biz::product_service::{create_product, ProductCreateRequest};
 use crate::biz::BizError;
 use crate::db::product_repo::{self, ProductStockUnit};
 use crate::db::test_support::setup_test_db;
@@ -181,20 +177,13 @@ fn stale_jan_backup() -> StaleJan {
     }
 }
 
-/// 商品 CSV の上書きで、品A の元JAN を入れる（元JAN を変える道はこれだけ）
-fn overwrite_jan_of_a(conn: &mut DbConnection, key_a: &str, jan_code: &str) {
-    let csv = make_csv(
-        "商品コード,商品名,部門ID,売価,原価,税率,JANコード",
-        &[&format!("{key_a},品A,2,500,300,10,{jan_code}")],
-    );
-    let preview = preview_import(conn, &csv).unwrap();
-    assert!(preview.error_rows.is_empty(), "{:?}", preview.error_rows);
-    let rows = preview
-        .duplicate_rows
-        .into_iter()
-        .map(|row| row.import_row)
-        .collect();
-    commit_import(conn, rows, vec![key_a.to_string()], "").unwrap();
+/// 品A の元JAN を入れる
+fn set_jan_of_a(conn: &DbConnection, key_a: &str, jan_code: &str) {
+    conn.execute(
+        "UPDATE products SET jan_code = ?2 WHERE product_code = ?1",
+        [key_a, jan_code],
+    )
+    .unwrap();
 }
 
 #[test]
@@ -316,7 +305,7 @@ fn test_restore_assignment_req901_reserved_number_wins_over_stale_backup_jan_and
         color,
     } = stale_jan_backup();
 
-    let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+    let (conn, result) = restore_with_result(conn, &dir, &backup);
     assert_eq!(
         stored(&conn, &key_b).instore_code.as_deref(),
         Some(x.as_str())
@@ -354,7 +343,7 @@ fn test_restore_assignment_req901_reserved_number_wins_over_stale_backup_jan_and
     );
 
     // A を商品 CSV の上書きで直す。画面の一覧は、元JAN が入った品を出さない
-    overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
+    set_jan_of_a(&conn, &key_a, &jan(3));
     assert_eq!(stored(&conn, &key_a).jan_code, Some(jan(3)));
     assert_eq!(
         stored(&conn, &key_b).instore_code.as_deref(),
@@ -395,7 +384,7 @@ fn test_restore_assignment_req901_unreadable_jan_cleared_list_in_backup_rolls_re
     // A が一覧に残ったまま（元JAN は空）取った控え
     let listed_backup = backup_of(&conn, &dir, "listed");
     // 控えの後に進めた状態（巻き戻しの先が、控えでなく復元の直前であることを見分ける）
-    overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
+    set_jan_of_a(&conn, &key_a, &jan(3));
     create_numbered(&mut conn, "控えの後の品").unwrap();
     let state = |conn: &DbConnection| {
         (
@@ -535,14 +524,14 @@ fn test_restore_assignment_req901_backup_taken_after_jan_fix_counts_same_on_home
         key_a,
         ..
     } = stale_jan_backup();
-    let (mut conn, first) = restore_with_result(conn, &dir, &backup);
+    let (conn, first) = restore_with_result(conn, &dir, &backup);
     let home = |result: &RestoreBackupResult| {
         result.missing_products.len() + result.jan_cleared_products.len()
     };
     // 直す前: 欠落した色と A の 2 件を、ホームと一覧が同じに数える
     assert_eq!((home(&first), open_on_fix_list(&conn)), (2, 2));
 
-    overwrite_jan_of_a(&mut conn, &key_a, &jan(3));
+    set_jan_of_a(&conn, &key_a, &jan(3));
     let fixed_backup = backup_of(&conn, &dir, "fixed");
     let (conn, result) = restore_with_result(conn, &dir, &fixed_backup);
 

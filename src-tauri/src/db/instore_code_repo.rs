@@ -115,32 +115,6 @@ pub(crate) fn take_branch(conn: &DbConnection, group_no: i64) -> Result<Option<i
     Ok(Some(branch_no))
 }
 
-/// 持ち込まれた（仲間、枝番）を受け入れ、店の次の仲間番号とその仲間の次の枝番を受入済みの最大値より先に保つ
-/// （30 §4.9 手順 2。下げない）
-pub(crate) fn accept_assignment(
-    conn: &DbConnection,
-    group_no: i64,
-    branch_no: i64,
-) -> Result<(), DbError> {
-    // もうある仲間は 0 行で正しい。足せなかった仲間は、次の UPDATE が 1 行でないことで分かる
-    conn.execute(
-        "INSERT OR IGNORE INTO instore_code_groups (group_no, next_branch_no) VALUES (?1, 1)",
-        params![group_no],
-    )?;
-    write_one_row(
-        conn,
-        "次の枝番",
-        "UPDATE instore_code_groups SET next_branch_no = MAX(next_branch_no, ?2) WHERE group_no = ?1",
-        params![group_no, branch_no + 1],
-    )?;
-    write_one_row(
-        conn,
-        "次の仲間番号",
-        "UPDATE instore_code_sequence SET next_group_no = MAX(next_group_no, ?1) WHERE id = 1",
-        params![group_no + 1],
-    )
-}
-
 /// （仲間、枝番）の組を持つ予約（組は部門をまたいで一意。30 §4.3）
 pub(crate) fn find_reservation_by_pair(
     conn: &DbConnection,
@@ -402,11 +376,6 @@ pub(crate) struct AllocationTables {
 type CsvLine = (String, i64, String);
 
 impl AllocationTables {
-    #[cfg(test)]
-    pub(crate) fn is_initial(&self) -> bool {
-        self.next_group_no == 1 && self.groups.is_empty() && self.reservations.is_empty()
-    }
-
     /// 復元の後に使う一式（71 §71.7 手順 6a の 5）。控えの表（`self`）に、読めた今の表の予約と準備の対応を足す
     /// （ぶつかれば控えが勝つ）。次の番号は、控えの表・今の表・`known`（復元の前の DB で読めた商品と、
     /// 欠けた品の店内コード）の一番大きいほうから、いつも決まった幅だけ進める（上限で止める。使い切りは発番の側が拒む）

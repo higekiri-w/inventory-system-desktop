@@ -56,46 +56,8 @@ export const commands = {
 	 *  BIZ層（product_service）経由で呼び出す。
 	 */
 	getProduct: (productCode: string) => typedError<ProductWithRelations, CmdError>(__TAURI_INVOKE("get_product", { productCode })),
-	/**
-	 *  商品マスタCSVのプレビューを返す（読み取り専用）
-	 *
-	 *  ファイル内容を解析し、有効行・エラー行・重複行に分類して返す。
-	 *  DB書込みは行わない。
-	 */
-	previewImport: (fileBytes: number[]) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_import", { fileBytes })),
 	// 商品 CSV の各行を、店の商品と並べて返す（読み取り専用。30 §4.8.1）
 	previewProductCsv: (fileBytes: number[]) => typedError<ProductCsvPreview, CmdError>(__TAURI_INVOKE("preview_product_csv", { fileBytes })),
-	/**
-	 *  番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
-	 *
-	 *  40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
-	 *  成功時はファイル名・照合した行数・写しの SHA-256（copy_sha256）を返す
-	 */
-	prepareInstoreCodeCsv: (fileBytes: number[], externalNumbers: string) => typedError<PreparedInstoreCsv, CmdError>(__TAURI_INVOKE("prepare_instore_code_csv", { fileBytes, externalNumbers })),
-	/**
-	 *  準備に成功した番号入りCSV の一覧（新しい順）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	listPreparedInstoreCsvs: () => typedError<PreparedInstoreCsvEntry[], CmdError>(__TAURI_INVOKE("list_prepared_instore_csvs")),
-	/**
-	 *  準備直後または一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	previewPreparedInstoreCsv: (fileName: string, expectedSha256: string | null) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_prepared_instore_csv", { fileName, expectedSha256 })),
-	/**
-	 *  一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	exportPreparedInstoreCsv: (fileName: string, destinationPath: string) => typedError<null, CmdError>(__TAURI_INVOKE("export_prepared_instore_csv", { fileName, destinationPath })),
-	/**
-	 *  プレビュー済みの一括インポートを確定する
-	 *
-	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
-	 */
-	commitImport: (validRows: ImportRow[], overwriteCodes: string[], externalNumbers: string) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes, externalNumbers })),
 	// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
 	readReceivingQuestions: (wholesalerId: number | null, receivingDate: string, productCodes: string[]) => typedError<ReceivingQuestions, CmdError>(__TAURI_INVOKE("read_receiving_questions", { wholesalerId, receivingDate, productCodes })),
 	/**
@@ -664,54 +626,11 @@ export type DraftSummary = {
 	count: number,
 };
 
-// 重複行（product_code が既存）
-export type ImportDuplicateRow = {
-	line_no: number,
-	import_row: ImportRow,
-	existing_product_code: string,
-	// 上書き後の表示用。確定に渡す import_row は列の省略や空欄を維持する。
-	after_sales_number: string | null,
-};
-
 // バリデーションエラー行
 export type ImportErrorRow = {
 	line_no: number,
 	raw_data: { [key in string]: string },
 	errors: string[],
-};
-
-// インポートプレビュー結果
-export type ImportPreview = {
-	valid_rows: ImportRow[],
-	error_rows: ImportErrorRow[],
-	duplicate_rows: ImportDuplicateRow[],
-	// 要採番の元行番号（番号入りCSV の準備へ戻す。該当なしは空）
-	needs_number_lines: number[],
-	// §4.3 の衝突・割当不一致を含むときだけ true
-	has_number_conflict: boolean,
-};
-
-/**
- *  一括インポート用行データ
- *
- *  オプション項目は None = CSV に値なし。デフォルト化は commit_import の INSERT 時のみ。
- */
-export type ImportRow = {
-	line_no: number,
-	product_code: string,
-	name: string,
-	department_id: number,
-	selling_price: number,
-	cost_price_centi: number,
-	tax_rate: string,
-	stock_unit: string | null,
-	initial_stock: number | null,
-	jan_code: string | null,
-	maker_code: string | null,
-	supplier_id: number | null,
-	// 任意の `店内コード` 列の値（文字列のまま。列なし・空欄は None。30 §4.8）
-	instore_code?: string | null,
-	warnings?: string[],
 };
 
 export type InspectBackupRequest = {
@@ -968,20 +887,6 @@ export type PrepareOffsiteMediumRequest = {
 	selected_path: string,
 };
 
-// 準備の結果（保存した写しの名前と、読み戻して照合した行数・バイト列の SHA-256。40 §5.4）
-export type PreparedInstoreCsv = {
-	file_name: string,
-	row_count: number,
-	copy_sha256: string,
-};
-
-// 写しの一覧の 1 件（新しい順。40 §5.4）
-export type PreparedInstoreCsvEntry = {
-	file_name: string,
-	// 作った日時（`YYYY-MM-DD HH:MM:SS`。名前から読めなければ空）
-	created_at: string,
-};
-
 // 価格履歴の読取り用行マッピング
 export type PriceHistoryEntry = {
 	id: number,
@@ -1100,13 +1005,6 @@ export type ProductCsvRow = {
 	same: string | null,
 	// 同じ商品かを聞く相手。`same` も `near` も無い行は新しい商品
 	near: string[],
-};
-
-// インポート結果
-export type ProductImportResult = {
-	created_count: number,
-	updated_count: number,
-	skipped_count: number,
 };
 
 // 復元後の再登録の対象（30 §4.2 手順 3。番号は先頭の 0 を保つ文字列）

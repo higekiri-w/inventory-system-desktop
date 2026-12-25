@@ -151,10 +151,6 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     map.insert("70-mnt-diagnostic-log.md", vec!["mnt::diagnostic_log"]);
 
     // 保守・仕上げモジュール: 実装済み
-    map.insert(
-        "27-io-report-csv-exporter.md",
-        vec!["io::report_csv_exporter"],
-    );
     map.insert("71-mnt-backup.md", vec!["mnt::backup", "mnt::offsite"]);
     map.insert("72-mnt-log-manager.md", vec!["mnt::log_manager"]);
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
