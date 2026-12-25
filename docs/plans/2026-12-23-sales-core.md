@@ -58,13 +58,14 @@ Goal Invariant:
 | `lib.rs`・`mnt/restore.rs` の試験 | 断る版に、実装の直前の main の版を足す | 無い |
 | `biz/register_sales/`（新規。`mod.rs`・`outcome.rs`・`book.rs`・`stock.rs` と試験）、`biz/mod.rs` | 34 の関数 | そのまま。節の番号を引く comment と、日が仮になる理由の古い説明 2 つ（`book.rs` の `is_tentative`、`tests/rules.rs` の「支払いが届けば決まる」）を直す |
 | `biz/system_service.rs` | 設定の更新から `register_last_read` を断る | 旧レジの key との配列をやめ、1 つの比較にする。商品のキーの計画が先なら、その key と並べる |
-| `docs/function-design/22-mnt-migration.md` | §3.1 の起点の番号 | 無い |
+| `src-tauri/tests/design_compliance_test.rs` | 設計書と code の対応の一覧に、34 を登録する 1 行。登録の無い設計書があると、この試験が落ちる | 無い |
+| `docs/function-design/22-mnt-migration.md`、`docs/decision-log.md` の D-201 | 起点の番号（22 は §3.1）と、D-201 の開けない版の範囲 | 無い |
 | 上の正本、`docs/FUNCTION_DESIGN.md`、`docs/function-design/38-biz-system-service.md`、`docs/function-design/90-traceability.md` | 「設計済み・未実装」を外す、対応表の再生成 | 無い |
 
-- **起点の番号**: 店に配る版を決めるまでは、移行を足さずに起点を直す（[22 §3.3](../function-design/22-mnt-migration.md) の MNT-03-D21、D-201）。番号は、実装の直前の main の最大の版より大きく、一度でも使った番号とも重ねない。使った番号は 30 まで（main が 27、#445 が 28、#440 が 29、#443 が 30）なので、31 以上になる。前の番号で作った DB と控えは、今ある仕組みが断る。
+- **起点の番号**: 店に配る版を決めるまでは、移行を足さずに起点を直す（[22 §3.3](../function-design/22-mnt-migration.md) の MNT-03-D21、D-201）。番号は、実装の直前の main の最大の版より大きく、一度でも使った番号とも重ねない。使った番号は 31 まで（今の main、`e5bbd723`）なので、32 以上になる。前の番号で作った DB と控えは、今ある仕組みが断る。
 - **使われない code**: 製品のどこからも呼ばないので、そのままでは `dead_code` の警告が `-D warnings` で止まる。`biz/mod.rs` の `register_sales` の行にだけ `#[cfg_attr(not(test), expect(dead_code))]` を付ける。`allow` にしないのは、L4b・L5・L6 で全部が使われた時に、消し忘れを compile が知らせるからだ。`db` と `io` の側には付けない（`register_sales` から使われるので警告が出ない）。試験だけが使う関数を製品の code に置かない。
 - **使い回すもの**: 数量の変換は `biz::product_service::parse_hundredths`、単位の種類は `biz::unit_amount::stock_unit_kind`、上限は `constants::MAX_LINE_QUANTITY`、商品は `db::product_repo::find_by_product_code`、設定は `db::system_repo` の `get_setting`・`upsert_setting`。依存は足さない。
-- 上の表の file のほかは触らない。前からある表の定義、`inventory_movements`、`products` の値、`stock_ledger.rs`、`lib.rs` の command の登録、`src/` も変えない。
+- 上の表の file のほかは触らない。ADR が L4a・5 の担当とする `10-common-rules.md` の不変条件は、L5 で足す。前からある表の定義、`inventory_movements`、`products` の値、`stock_ledger.rs`、`lib.rs` の command の登録、`src/` も変えない。
 
 ## Acceptance Criteria
 
@@ -74,7 +75,7 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のものだ�
 - AC2　`cargo slot test --lib register_sales` の中で、X10・X14・X15・X16・X17・X19〜X22・X31・X40・X42〜X45・X49〜X55・X58 を、それぞれ名前に番号を持つ試験で通す。結果は ADR の「決まりから出る結果」と一致する。先払いと在庫外を見分ける所は L5 が作るので、X44・X45 は、店が「在庫は動かない」と答えた後の結果で比べる。X31 は、幅が 12/29〜1/1 になり、日の答えでその日だけになるところまで見る。
 - AC3　`cargo slot test --lib register_sales` の中で、13 件と AC2 の会計の記録を、決まった種の乱数で並べ替えた 20 通りの順で、1 回の読取りに 1 件ずつ届け、同じものを 2 回届けても、額・在庫・決まらない行の 3 つの結果が同じ。検索に遅れて出る記録があるので、回をまたぐ順はこのとおり変わりうる。外すのは、版も更新日時も同じで中身が違う X19 だけだ。店の答えは、その行が届いた後のいろいろな所で当てる。1 件届くか答えるたびに、4 つの写しが、全部を求め直した結果と同じ。支払いと返金の行は、求め直しが触らないので、原記録から別に作って比べる。`no` は、着く順の比べからだけ外す。
 - AC4　`cargo slot test --lib migration`・`cargo slot test --lib base_version` が `ok`。新しい DB に 6 つの表と索引が空でできる。前からある表・列・索引・初期データの期待値は変わらない（表と索引の一覧が、足した分だけ増える）。実装の直前の main の最大の版の DB と控えは、起動でも復元でも断られ、表・行・版・操作ログが変わらない。試験には、その版を数で書く。起点の番号から計算すると、番号の上げ忘れに気づけないからだ。表の制約が、自動採番でない主キーの NULL、整数でない額・数量・増減、支払方法が NULL で名前だけある行、日が仮でない会計の端末の日、正本に無い値を断る。
-- AC5　前からの動きが変わらない。`cargo slot test` が全部 `ok`。既存の試験の差分は、`db/migration.rs`・`db/test_support.rs`・`lib.rs`・`mnt/restore.rs` の、Scope に書いた所と、`biz/system_service.rs` に足す試験だけ（`git diff --stat origin/main -- src-tauri` と、その file の差分で確かめる）。控えを戻した後も、6 つの表の行が控えと同じ（`cargo slot test --lib restore`）。`rg -n "register_sales::|register_sales_repo::" src-tauri/src --glob '!**/biz/register_sales/**'` の当たりが、`biz/system_service.rs` の key の 1 行だけ。
+- AC5　前からの動きが変わらない。`cargo slot test` が全部 `ok`。既存の試験の差分は、`db/migration.rs`・`db/test_support.rs`・`lib.rs`・`mnt/restore.rs`・`src-tauri/tests/design_compliance_test.rs` の、Scope に書いた所と、`biz/system_service.rs` に足す試験だけ（`git diff --stat origin/main -- src-tauri` と、その file の差分で確かめる）。控えを戻した後も、6 つの表の行が控えと同じ（`cargo slot test --lib restore`）。`rg -n "register_sales::|register_sales_repo::" src-tauri/src --glob '!**/biz/register_sales/**'` の当たりが、`biz/system_service.rs` の key の 1 行だけ。
 - AC6　`cargo slot fmt --check` と `cargo slot clippy --all-targets --all-features -- -D warnings` が exit 0。`src/lib/bindings.ts` に差分が無い。
 - AC7　`rg -in "square|smaregi" src-tauri/src/biz/register_sales src-tauri/src/db/register_sales_repo.rs src-tauri/src/io/register_document.rs` の当たりが 0。
 - AC8　`bash scripts/doc-consistency-check.sh` と `bash scripts/doc-consistency-check.sh --target plan` が ERROR 0。`cargo slot run --bin generate_traceability -- --check` が exit 0。
@@ -82,21 +83,21 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のものだ�
 ## Design Readiness
 
 - **足りるか**: 表・型・決まり・関数は、上の 3 つの正本にある。実装する人が選ぶのは、SQL の書き方と file の中の分け方だけだ。
-- **根拠**: この正本のとおりの Rust の実装と Test Plan の試験を作り、通した（2026-12-24、`b866dfec`）。旧レジを消す前の main の上で、移行として流したもので、今の main の上では build も試験もしていない（未実測）。使う関数と型（`parse_hundredths`・`stock_unit_kind`・`MAX_LINE_QUANTITY`・`find_by_product_code`・`get_setting`・`upsert_setting`、試験の `new_product`・`dump`）は、今の main に同じ名と引数で在る。今の起点の SQL の後に 6 つの表の SQL を続けて流すと通り、前からある表と索引の定義は変わらず、断るはずの 55 行を全部断った（2026-12-25、Python の SQLite 3.46.1。アプリの同梱版では未実測）。
+- **根拠**: この正本のとおりの Rust の実装と Test Plan の試験は、今の main（`e5bbd723`）を取り込んだ手元の copy で通った（2026-12-25、`cargo slot test --offline` で 1,122 本が `ok`、落ちたのは 0）。使う関数と型（`parse_hundredths`・`stock_unit_kind`・`MAX_LINE_QUANTITY`・`find_by_product_code`・`get_setting`・`upsert_setting`、試験の `new_product`・`dump`）は、同じ名と引数のまま使える。6 つの表の制約は、断るはずの 55 行を全部断った（同じ流しの `test_check_constraints_req401_register_sales`）。
 - **仮の決まり**: 集計する日（SPEC-REG-D6）は、店主の答えの前に作る。求めた日を保存しないので、答えが違っても `book` とその試験だけを直せば済む。まだ誰も呼ばないので、店の数字には出ない。
 - **前提が崩れるとき**: 返金と支払いを作った日時が後から動かないことは、据え置きの端末の試し（P4）で確かめる。端末がオフラインで返品か交換を受け、支払いの行が付かないと分かれば（P2）、会計の本文にオフラインの印を足す。完了した会計の行の和の正の部分（負なら 0 円）と、成立した支払いの和が合わない例が見つかれば（P4）、34 の SPEC-REG-D4 の「受け入れる穴」を見直す。同じ試し（P2・P4）で、品や元の行を見分けられないと分かれば、ADR の見直しになり、この芯の一部も作り直しになる。先に始める費用として受ける（TD-1733）。
-- **並行する変更**: #445・#440・#443 と、起点を直すほかの計画とは、起点の番号・hash・表と索引の一覧・`seed_every_table` が重なる。後から入る側が main を取り込み、番号を取り直して hash を替える。
+- **並行する変更**: 起点を直すほかの計画とは、起点の番号・hash・表と索引の一覧・`seed_every_table` が重なる。後から入る側が main を取り込み、番号を取り直して hash を替える。
 - **商品のキーの計画との順**（`docs/plans/2026-12-23-product-key.md`、branch `docs/product-key-plan`）: どちらが先でも成り立つ。会計の芯はキーを文字列として持ち、番号としては読まない。error の文にもキーを出さない。向こうは `products` の列を変えず、`find_by_product_code` を消す物に挙げていない。重なるのは、上の起点の所と、`upsert_setting` が断る key、ADR の D2・L8 の文だ。先に要る条件は無いので、先に用意が整ったほうを入れる。両方そろえば商品のキーを先にする。向こうは変える所が広い R4 で、会計の芯のほうが、main を取り込み直す手間が小さいからだ。
 
 ### 後の段との繋ぎ目
 
-L4a では、どれも変えない。L6 が使う所を、今の main（`f727d5c6`）で確かめた。
+L4a では、どれも変えない。L6 が使う所を、今の main（`e5bbd723`）で確かめた。
 
 | 所 | 今の形 | 会計の芯が渡す物 |
 |---|---|---|
 | `stock_ledger` の `judge` | 計数より前か後かを、記録の ID（`seen_movement_id`）、仕入れの答え（`in_count_id`）、日付の順に決める。決まらなければ、在庫を幅で持つ | `SaleEffect` の `no` と、日の幅 `DaySpan`。記録の ID とは別の番号で、日も 1 つに決まらないことがあるので、そのまま `LedgerMovementRow` にはできない |
-| `stocktake_service` の `insert_count`（D-203） | 数を保存する transaction の中で、記録の ID の最大を境として残す | `no` の境は、数え始める前に取る。入口は 2 つあり、今の `SaveStockCountRequest` にも、「0 にする」の `zero_uncounted_items` の引数にも、それを運ぶ欄は無い |
-| `stocktake_service` の `evaluate`（D-203） | 終えられない理由を商品ごとに集め、終える前の一覧と完了の両方に使う | `open_lines` のまだ決まらない行と、日が仮の会計。品が分からない行は、商品ごとの理由には入らない |
+| `stocktake_service` の `insert_count`（D-203） | 数を保存する transaction の中で、記録の ID の最大を境として残す。保存した数は後から取り消せ、取り消すと、残った中で一番新しい計数に戻る | `no` の境は、数え始める前に取り、計数ごとに残す。戻った計数とは、その計数の境で比べる。入口は 2 つあり、今の `SaveStockCountRequest` にも、「0 にする」の `zero_uncounted_items` の引数にも、それを運ぶ欄は無い |
+| `stocktake_service` の `evaluate`（D-203） | 終えられない理由を商品ごとに集め、終える前の一覧と完了の両方に使う。進行中の一覧（`read_stocktake_board`）は `evaluate` を通らず、要再確認を自分で求める | `open_lines` のまだ決まらない行と、日が仮の会計。`evaluate` に足しただけでは、進行中の一覧に出ない。品が分からない行は、商品ごとの理由には入らない |
 | 仕入れの答え（D-204） | `in_count_id` は仕入れだけが持つ。ほかの記録は日付で決める | 使わない。会計は「もう数えてあるか」を聞かない |
 | `inventory_movements` | `movement_type` と `reference_type` の CHECK に、売上は無い | 寄せるか、`sale_moves` を並べて読むかは L6 が決める |
 
