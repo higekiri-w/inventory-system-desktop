@@ -17,10 +17,10 @@ src-tauri/src/
     integrity_cmd.rs   -- 既存（CMD-11の整合性チェック部分）
   biz/
     system_service.rs  -- BIZ-09 設定・操作ログロジック（38-biz-system-service.md）
-  lib.rs               -- invoke_handler に 16 コマンドを登録（§43.11）
+  lib.rs               -- invoke_handler に 15 コマンドを登録（§43.11）
 ```
 
-**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 12 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。
+**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 10 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。`get_auto_backup_failure`（§43.7）は memory の値を返すだけで、BIZ も MNT も呼ばない。
 
 ---
 
@@ -174,15 +174,27 @@ fn create_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result
 
 ---
 
-### 43.7 check_auto_backup
+### 43.7 get_auto_backup_failure
+
+**関数要求**: 自動の控え（71 MNT-01-D16。裏側の時計が動かし、画面は呼ばない）をとれない状態が続いていれば、その始まりと、画面に出せる文を返す
 
 **シグネチャ**:
 ```
 #[tauri::command]
-fn check_auto_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<bool, CmdError>
+fn get_auto_backup_failure(health: State<AutoBackupHealth>) -> Result<Option<AutoBackupFailure>, CmdError>
+
+struct AutoBackupFailure {
+    since: String,    // 続いている失敗の最初の時刻（YYYY-MM-DD HH:MM:SS）
+    message: String,  // 最後の失敗の、画面に出せる文
+}
 ```
 
-**処理**: `mnt::backup::check_auto_backup(conn, &backup_dir)` を呼び出す。フロントエンドの `setInterval(60秒)` から呼ばれる。
+**処理**: 時計が書いた値を返すだけで、DB も MNT も使わない。値は memory だけに置き（`AppState` と別の managed state の `AutoBackupHealth`）、起動の直後の回が入れ直す。
+
+- 失敗が続く間は `since` を変えず、`message` だけを新しくする。画面は、`since` が `null` から値に変わったときに 1 回だけ知らせればよい
+- 控えをとれた回と、とらなくてよい回（控えの時刻でない、自動の控えが無効）で `null` に戻す
+- `message` は、保存先を `pin_backup_dir` で確かめて、保存先が原因なら §43.6 の表の文、保存先の設定を読めなければ `get_backup_dir` の文、それ以外は panic も含めて「自動の控えをとれませんでした」。panic の中身は診断ログにだけ書く
+- USB メモリへの写しの失敗はここに入れない（§43.8.4 の `last_failure_kind`）
 
 ---
 
@@ -194,7 +206,7 @@ fn check_auto_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Re
 fn list_backups(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<Vec<BackupInfo>, CmdError>
 ```
 
-**処理**: `resolve_backup_dir`でbackup_dirを決定し、`mnt::backup::list_backups(&backup_dir)` を呼び出す。
+**処理**: `resolve_backup_dir`でbackup_dirを決定し、`mnt::backup::list_backups(&backup_dir)` を呼び出す。返す名前は全部、DB の Mutex を放す前に掃除から外す（71 MNT-01-D16 の (4)）。
 ※ `backup_path`設定の読み取りにDB接続が必要なため`state`引数を追加。
 
 ---
@@ -219,24 +231,21 @@ fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle
 
 ### 43.8.2〜43.8.7 PC の外の控えと控えの確かめ（D-114、MNT-01-D8・D9）
 
-6 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。DB の Mutex は設定（`backup_path`）の読取りの間だけ持ち、媒体へ写す・file を開く前に放す（写しの数秒の間、他の command を止めない）。
+5 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。
 
-**実行の thread**: 6 command は `#[tauri::command(async)]` で定義し、main thread で copy・読み戻し・SHA-256・`quick_check`・drive の列挙をしない。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。D-114 の前の repo の command はすべて sync で main thread で動いていたので、その形に倣うと写しの間に画面が固まる（`inspect_backup` の登録の後は、async の無い既存の command だけが main thread で動く）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ。既存の `create_backup`・`check_auto_backup` の実行 thread は変えない（DB の Mutex の中で動く既存の契約。見直しは D-114 の範囲外）
+**実行の thread**: 5 command は `#[tauri::command(async)]` で定義し、main thread で copy・読み戻し・SHA-256・`quick_check`・drive の列挙をしない。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。D-114 の前の repo の command はすべて sync で main thread で動いていたので、その形に倣うと写しの間に画面が固まる（`inspect_backup` の登録の後は、async の無い既存の command だけが main thread で動く）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ。既存の `create_backup` の実行 thread は変えない（DB の Mutex の中で動く既存の契約。見直しは D-114 の範囲外）
 
 | § | command | 入力 → 出力 | 処理 |
 |---|---|---|---|
 | 43.8.2 | `prepare_offsite_medium` | `PrepareOffsiteMediumRequest { selected_path: String }` → `OffsiteMediumView` | `app_data_dir` を取り、`get_backup_dir` で `backup_dir` を読んで lock を放し、`mnt::offsite::prepare_offsite_medium(&app_data_dir, &backup_dir, Path::new(&selected_path))` を呼ぶ（`backup_dir` は 71 §71.11.2 手順 6 の写しの元）。空の `selected_path` は `validation` |
-| 43.8.3 | `check_offsite_backup` | なし → `OffsiteCheckResult` | `backup_dir` を読んで lock を放し、`mnt::offsite::check_offsite_backup(&app_data_dir, &backup_dir)`。共通レイアウトの確認（UI-11b-D16）が `checkAutoBackup` の後に呼ぶ |
 | 43.8.4 | `get_offsite_backup_status` | なし → `OffsiteBackupStatus` | `get_backup_dir` で `backup_dir` を読んで lock を放し、`mnt::offsite::offsite_status(&app_data_dir, &backup_dir, 今日のローカル日付)`（`backup_dir` は写す元と同じで、`local_backup_old` の材料。71 §71.11.5） |
-| 43.8.5 | `inspect_backup` | `InspectBackupRequest { backup_path: String }` → `BackupInspection` | `mnt::backup::inspect_backup(Path::new(&backup_path))`。DB を使わない。空の `backup_path` は `validation` |
+| 43.8.5 | `inspect_backup` | `InspectBackupRequest { backup_path: String }` → `BackupInspection` | 渡された path の file 名を掃除から外してから（71 MNT-01-D16 の (4)）、`mnt::backup::inspect_backup(Path::new(&backup_path))`。DB を使わない。空の `backup_path` は `validation` |
 | 43.8.6 | `reset_offsite_state` | なし → `OffsiteCheckResult` | DB の Mutex を取り、`get_backup_dir` で `backup_dir` を読み、既存の `create_backup_at(conn, &backup_dir)`（§43.6 と同じ書く先の固定・SD の判定・backup の作成と error 写像。操作ログ `backup_create`）を行ってから lock を放し、`mnt::offsite::reset_offsite_state(&app_data_dir, &backup_dir)`（71 §71.11.5a）を呼ぶ。作成が失敗したら MNT の作り直しを呼ばず、§43.6 と同じ写像で返す（記録に触れない）。バックアップ画面の「記録を作り直す」（UI-11b-D14）が呼ぶ |
 | 43.8.7 | `stop_offsite_backup` | なし → `null` | `mnt::offsite::stop_offsite_backup(&app_data_dir)`（71 §71.11.5b）。DB を使わない（lock を取らない）。PC の中の backup に触れない。バックアップ画面の「PC の外の控えをやめる」（確認の後、UI-11b-D14）が呼ぶ。作り直しの command に mode を持たせず別にしたのは、やめるには backup の作成も媒体も要らず、mode にすると request DTO と CMD の分岐が増えるため |
 
 ```
 #[tauri::command(async)]
 fn prepare_offsite_medium(state: State<AppState>, app_handle: tauri::AppHandle, request: PrepareOffsiteMediumRequest) -> Result<OffsiteMediumView, CmdError>
-#[tauri::command(async)]
-fn check_offsite_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<OffsiteCheckResult, CmdError>
 #[tauri::command(async)]
 fn get_offsite_backup_status(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<OffsiteBackupStatus, CmdError>
 #[tauri::command(async)]
@@ -266,7 +275,7 @@ fn stop_offsite_backup(app_handle: tauri::AppHandle) -> Result<(), CmdError>
 | `OffsiteError::SourceUnverified` | `internal` | 「PC の中の最新のバックアップを確かめられなかったため、PC の外へ写していません」 |
 | `inspect_backup` の `DbError` | `validation` | 「この控えを読めませんでした。別の控えを選んでください。」 |
 
-`check_offsite_backup` の失敗の種類は、UI が文言を分けるために `OffsiteBackupStatus.last_failure_kind`（43.8.4）から読む。`CmdError.message` の文字列で分けない（MNT-01-D4 と同じ方針）。
+USB メモリへの写し（71 §71.11.4。時計が呼ぶ）の失敗の種類は、UI が文言を分けるために `OffsiteBackupStatus.last_failure_kind`（43.8.4）から読む。`CmdError.message` の文字列で分けない（MNT-01-D4 と同じ方針）。
 
 **DTO の形**（`#[derive(serde::Serialize, specta::Type)]`、field は snake_case、日時は `YYYY-MM-DD HH:MM:SS` の文字列。`i64` の field のうち、件数〈`product_count`。1 つの SQLite の DB の行の数で、DB の大きさの上限〈約 281 TB、https://www.sqlite.org/limits.html 〉から 2^53 に届かない〉と日数〈`days_since_last_success`。chrono の日付の差〉は JS の安全な整数の範囲に収まる。版〈`BackupInspection.schema_version`・`app_max_version`〉は外の DB の値で範囲を仮定せず、UI は判定にも表示にも使わない〈戻せるかの判定は MNT の `newer_than_app`、71 §71.12。UI-11b-D15 の文は版の数を出さない〉）: `OffsiteMediumView`・`OffsiteCheckResult`（`kind` で分ける tagged enum: `not_prepared` / `no_local_backup` / `medium_missing` / `up_to_date` / `copied { file_name, labels }`）・`OffsiteBackupStatus`・`OffsiteFailureKind`（8 値）・`BackupInspection` は 71 §71.11.1・§71.11.2・§71.11.4・§71.11.5・§71.12 の定義のまま。
 
@@ -347,12 +356,11 @@ PR #164 以降、この文書の command はすべて `#[specta::specta]` を付
     cmd::settings_cmd::list_logs,
     cmd::settings_cmd::list_log_operation_types,
     cmd::settings_cmd::create_backup,
-    cmd::settings_cmd::check_auto_backup,
+    cmd::settings_cmd::get_auto_backup_failure,
     cmd::settings_cmd::list_backups,
     cmd::settings_cmd::get_effective_backup_dir,
     cmd::settings_cmd::inspect_backup,   // §43.8.5、#[tauri::command(async)]
-    cmd::settings_cmd::prepare_offsite_medium,     // §43.8.2〜§43.8.4・§43.8.6〜§43.8.8 も #[tauri::command(async)]
-    cmd::settings_cmd::check_offsite_backup,
+    cmd::settings_cmd::prepare_offsite_medium,     // §43.8.2・§43.8.4・§43.8.6〜§43.8.8 も #[tauri::command(async)]
     cmd::settings_cmd::get_offsite_backup_status,
     cmd::settings_cmd::reset_offsite_state,
     cmd::settings_cmd::stop_offsite_backup,
@@ -361,7 +369,7 @@ PR #164 以降、この文書の command はすべて `#[specta::specta]` を付
 ])
 ```
 
-D-114・D-130 の 7 command（§43.8.2〜§43.8.8）は `#[tauri::command(async)]`（§43.8.2 の「実行の thread」）+ `#[specta::specta]` を付け、`generate_handler!` と `collect_commands!` の両方へ登録する（`scripts/check-command-drift.sh` が 4 つの集合の一致を見る）。`inspect_backup`（§43.8.5）は runtime (a)、残りの 6 command（§43.8.2〜§43.8.4・§43.8.6〜§43.8.8）は PC の外の控えの runtime (b) で登録した。
+D-114・D-130 の 6 command（§43.8.2〜§43.8.8）は `#[tauri::command(async)]`（§43.8.2 の「実行の thread」）+ `#[specta::specta]` を付け、`generate_handler!` と `collect_commands!` の両方へ登録する（`scripts/check-command-drift.sh` が 4 つの集合の一致を見る）。`inspect_backup`（§43.8.5）は runtime (a)、残りの 5 command（§43.8.2・§43.8.4・§43.8.6〜§43.8.8）は PC の外の控えの runtime (b) で登録した。
 
 ---
 
@@ -380,6 +388,7 @@ CMD層のテストは主にBizError → CmdError変換とパラメータの受�
 | `test_list_logs_req902_invalid_page_to_cmderror` | 不正pageのCmdError変換 | REQ-902（是正済み、§43.12.1） |
 | `test_create_backup_cmd11` | バックアップ作成とBackupResult返却 | REQ-905 |
 | `test_list_backups_cmd11` | バックアップ一覧の返却 | REQ-905 |
+| `test_auto_backup_timer_req901_d16_failure_*` ほか（71 §71.10） | 失敗の始まりと文、とれた後の `null` | REQ-901 |
 
 UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchごとのassertionを保持。Test Design Matrix参照）:
 

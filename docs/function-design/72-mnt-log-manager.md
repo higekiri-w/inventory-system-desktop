@@ -78,7 +78,7 @@ fn cleanup_old_logs(conn: &DbConnection) -> Result<(), DbError>
 
 ### 72.5 lib.rs 起動シーケンスの変更
 
-**追加箇所**: `src-tauri/src/lib.rs` の `run` の setup の手順 5。DB の初期化（手順 3-4 の `prepare_database`）の後で、自動バックアップの確認（手順 6 の `run_startup_auto_backup`）の前にある（2026-10-24 に `run` の setup で確かめた）。
+**追加箇所**: `src-tauri/src/lib.rs` の `run` の setup の手順 5。DB の初期化（手順 3-4 の `prepare_database`）の後で、State 管理（手順 6）と自動の控えの時計（手順 7 の `start_auto_backup_timer`）の前にある。
 
 手順 5 のコメント `// 5. 操作ログ自動削除` を変えるときは、起動の test `test_startup_spec_sfv_t3_database_init_failure_has_operator_message`（同じ file の `mod bindings_generation_tests`）も合わせる。この test は、このコメントを、DB の初期化の失敗の分岐の終わりの目印として、文字列で探しているからだ。
 
