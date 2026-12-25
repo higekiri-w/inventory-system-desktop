@@ -282,12 +282,13 @@ export const commands = {
 	listLogOperationTypes: () => typedError<string[], CmdError>(__TAURI_INVOKE("list_log_operation_types")),
 	// バックアップを作成する（§43.6）
 	createBackup: () => typedError<BackupResult, CmdError>(__TAURI_INVOKE("create_backup")),
-	/**
-	 *  自動バックアップチェック（§43.7）
-	 *
-	 *  フロントエンドの setInterval(60秒) から呼ばれる。
-	 */
-	checkAutoBackup: () => typedError<boolean, CmdError>(__TAURI_INVOKE("check_auto_backup")),
+	// 自動の控えをとれない状態が続いていれば、その始まりと文を返す（§43.7）
+	getAutoBackupFailure: () => typedError<{
+	// 続いている失敗の最初の時刻（YYYY-MM-DD HH:MM:SS）
+	since: string,
+	// 最後の失敗の、画面に出せる文
+	message: string,
+} | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
 	/**
@@ -305,8 +306,6 @@ export const commands = {
 	inspectBackup: (request: InspectBackupRequest) => typedError<BackupInspection, CmdError>(__TAURI_INVOKE("inspect_backup", { request })),
 	// USB メモリを PC の外の控えの保存先として用意する（§43.8.2）
 	prepareOffsiteMedium: (request: PrepareOffsiteMediumRequest) => typedError<OffsiteMediumView, CmdError>(__TAURI_INVOKE("prepare_offsite_medium", { request })),
-	// 用意した媒体へまだ写していない最新の backup を写す（§43.8.3）
-	checkOffsiteBackup: () => typedError<OffsiteCheckResult, CmdError>(__TAURI_INVOKE("check_offsite_backup")),
 	// 「PC の外の控え」の card とホームの状態（§43.8.4）
 	getOffsiteBackupStatus: () => typedError<OffsiteBackupStatus, CmdError>(__TAURI_INVOKE("get_offsite_backup_status")),
 	// 読めない記録を作り直す。先に backup を作る（§43.8.6）
@@ -357,6 +356,14 @@ export type AppSetting = {
 	key: string,
 	value: string,
 	updated_at: string,
+};
+
+// 続いている自動の控えの失敗（§43.7）
+export type AutoBackupFailure = {
+	// 続いている失敗の最初の時刻（YYYY-MM-DD HH:MM:SS）
+	since: string,
+	// 最後の失敗の、画面に出せる文
+	message: string,
 };
 
 // §43.8.8

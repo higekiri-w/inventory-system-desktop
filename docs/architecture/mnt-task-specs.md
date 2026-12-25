@@ -33,7 +33,7 @@ SPEC-STK-CNT-D9（[棚卸しの数の置き場と在庫の求め直しの ADR](.
 1. app_settingsからbackup_pathを取得
 2. `VACUUM INTO` で作業名へ書き、共有の検査に通してから上書きしない公開で正式名にする（71 MNT-01-D7）
 3. ファイル名: inventory_backup_{YYYYMMDD_HHMMSS}.db
-4. 自動バックアップのときだけ、backup_retention_days を超えた古いバックアップファイルを削除（手動では消さない。日数を確定できなければ消さない、71 MNT-01-D3）
+4. 自動バックアップのときだけ、backup_retention_days を超えた古いバックアップファイルを削除（手動では消さない。日数を確定できなければ消さない、71 MNT-01-D3。一覧に出した控えと選んだ控えは、アプリを閉じるまで消さない、同 MNT-01-D16）
 5. operation_logsに記録（operation_type='backup_create'）
 
 **リストア:**
@@ -52,7 +52,7 @@ SPEC-STK-CNT-D9（[棚卸しの数の置き場と在庫の求め直しの ADR](.
 （正本は [71 §71.11〜§71.13](../function-design/71-mnt-backup.md)）
 
 **【制御構造】**
-- 自動バックアップ: app_settings.backup_enabled=1 のとき、起動時と 60 秒ごとの確認で、その日の backup が無ければ作り、backup_time を過ぎてその時刻より後の backup が無ければもう 1 本作る（71 §71.8）。アプリ起動中のみ
+- 自動バックアップ: app_settings.backup_enabled=1 のとき、裏側の時計が起動の直後と 60 秒ごとに見て、その日の backup が無ければ作り、backup_time を過ぎてその時刻より後の backup が無ければもう 1 本作る（71 §71.8）。続けて、用意した USB メモリへ写す。画面は始めない・止めない・待たない。アプリ起動中のみ
 - 手動バックアップ: 設定画面のボタンから即時実行
 - リストア中は全操作をブロック（DB接続を一度切断するため）
 
