@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜30）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜31）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30, 31] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "0d33f0fe54e1d9fd01b96058193cab3dac8a4f0106a86d64b84c9678b4af1b9b"
+            "a070e9a9c037a60a418a3bd27a7714d1ee4e2719ecfaad95c6112f1c46faa222"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜30）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜31）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 30);
+        assert!(versions[0] > 31);
     }
 
     #[test]
@@ -869,10 +869,16 @@ mod tests {
                 "receiving_drafts",
                 "receiving_items",
                 "receiving_records",
+                "register_documents",
+                "sale_lines",
+                "sale_moves",
+                "sale_payments",
+                "sales",
                 "schema_versions",
                 "stock_counts",
                 "stocktake_items",
                 "stocktakes",
+                "store_answers",
                 "suppliers",
                 "transfer_items",
                 "transfer_records",
@@ -1070,8 +1076,18 @@ mod tests {
                 "idx_products_is_discontinued products(is_discontinued)",
                 "idx_products_jan_code products(jan_code)",
                 "idx_receiving_records_idempotency UNIQUE receiving_records(idempotency_key)",
+                "idx_register_documents_sale register_documents(sale_id)",
+                "idx_sale_lines_ask sale_lines(outcome)",
+                "idx_sale_lines_original sale_lines(original_sale_id,original_line_id)",
+                "idx_sale_moves_product sale_moves(product_code)",
+                "idx_sale_payments_paid_on sale_payments(paid_on)",
+                "idx_sale_payments_sale sale_payments(sale_id)",
+                "idx_sales_completed_on sales(completed_on)",
+                "idx_sales_device_on sales(device_on)",
                 "idx_stock_counts_product_id stock_counts(product_code,id)",
                 "idx_stocktake_items_count stocktake_items(count_id)",
+                "idx_store_answers_moved_on store_answers(moved_on)",
+                "idx_store_answers_target store_answers(sale_id,line_id,id)",
                 "idx_transfer_items_record_product UNIQUE transfer_items(transfer_record_id,product_code)",
                 "idx_transfer_records_idempotency UNIQUE transfer_records(idempotency_key)",
                 "receiving_drafts_by_state receiving_drafts(state,updated_at,draft_id)",
@@ -1091,6 +1107,8 @@ mod tests {
             "price_history",
             "stocktake_items",
             "stock_counts",
+            "sale_lines",
+            "sale_moves",
         ] {
             assert_eq!(
                 texts(
@@ -1528,6 +1546,96 @@ mod tests {
                 .map(|(line_no, r)| (line_no, r.product_code, r.instore_code))
                 .collect();
         assert_eq!(by_hash, [(2, "N-1".to_string(), CODE.to_string())]);
+    }
+
+    #[test]
+    fn test_check_constraints_req401_register_sales() {
+        // REQ-401 / register-tables: 正本に無い値を断る。通る行と 1 か所だけ違う行を並べる
+        let (_dir, conn) = setup_test_db();
+        seed_product(&conn, "P-1");
+        conn.execute_batch(
+            "INSERT INTO sales VALUES (NULL, 'A', 'd', 1, 'd', 1);
+             INSERT INTO sale_lines VALUES ('A', 'a', 'handed_over', NULL, NULL, 100, 0, 'P-1', 1, 1, 'moves', NULL);
+             INSERT INTO sale_lines VALUES ('A', 'r', 'returned', 'Z', NULL, 0, 0, NULL, NULL, NULL, 'ask', 'unknown_item');
+             INSERT INTO sale_moves VALUES ('A', 'a', 0, 'P-1', -1);
+             INSERT INTO sale_payments VALUES ('payment', 'p', 'A', 'd', 'other', '名前', 100);
+             INSERT INTO sale_payments VALUES ('refund', 'r', NULL, 'd', NULL, NULL, -100);
+             INSERT INTO register_documents VALUES ('payment', 'p', 'A', 1, 'u', '{}');
+             INSERT INTO register_documents VALUES ('sale', 'A', NULL, NULL, 'u', '{}');
+             INSERT INTO store_answers VALUES (NULL, 'A', 'a', '[]', NULL, 'c', NULL);
+             INSERT INTO store_answers VALUES (NULL, 'A', NULL, NULL, 'd', 'c', NULL);",
+        )
+        .unwrap();
+        #[rustfmt::skip]
+        let refused = [
+            // 番号の NULL、整数でない版、会計を指す会計
+            ("register_documents", "NULL, 'x', NULL, NULL, 'u', '{}'"),
+            ("register_documents", "'sale', NULL, NULL, NULL, 'u', '{}'"),
+            ("register_documents", "'other', 'x', NULL, NULL, 'u', '{}'"),
+            ("register_documents", "'payment', 'x', 'A', 0.5, 'u', '{}'"),
+            ("register_documents", "'sale', 'x', 'A', NULL, 'u', '{}'"),
+            // 番号の NULL、同じ会計の 2 行目、日が仮でない会計の端末の日
+            ("sales", "NULL, NULL, 'd', 0, NULL, 0"),
+            ("sales", "NULL, 'A', 'd', 0, NULL, 0"),
+            ("sales", "NULL, 'B', NULL, 0, NULL, 0"),
+            ("sales", "NULL, 'B', 'd', 0, 'd', 0"),
+            ("sales", "NULL, 'B', 'd', 2, NULL, 0"),
+            ("sales", "NULL, 'B', 'd', 0, NULL, 2"),
+            ("sale_lines", "NULL, 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', NULL, 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'B', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'other', NULL, NULL, 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'handed_over', 'Z', NULL, 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'handed_over', NULL, 'z', 1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 0.5, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, -1, 0, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, -1, NULL, NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, '無い品', 1, NULL, 'no_stock', NULL"),
+            // 品と部門は一緒に決まる。無い部門も断る
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, 'P-1', NULL, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, 1, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, 'P-1', 999, NULL, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, 0, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, 1.5, 'no_stock', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'other', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'ask', NULL"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'ask', 'over_returned'"),
+            ("sale_lines", "'A', 'b', 'returned', NULL, NULL, 1, 0, NULL, NULL, NULL, 'moves', 'unknown_item'"),
+            ("sale_moves", "NULL, 'a', 1, 'P-1', 1"),
+            ("sale_moves", "'A', 'a', NULL, 'P-1', 1"),
+            ("sale_moves", "'A', 'a', 2, 'P-1', 1"),
+            ("sale_moves", "'A', 'a', 1, 'P-1', 0"),
+            ("sale_moves", "'A', 'a', 1, 'P-1', 0.5"),
+            ("sale_moves", "'A', 'a', 1, NULL, 1"),
+            ("sale_moves", "'A', 'z', 0, 'P-1', 1"),
+            ("sale_moves", "'A', 'a', 1, '無い品', 1"),
+            ("sale_payments", "NULL, 'x', 'A', 'd', NULL, NULL, 1"),
+            ("sale_payments", "'unlisted', NULL, 'A', 'd', NULL, NULL, 1"),
+            ("sale_payments", "'other', 'x', 'A', 'd', NULL, NULL, 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', NULL, '名前だけ', 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'other', NULL, 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'cash', '名前', 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'coin', NULL, 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'cash', NULL, 0"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'cash', NULL, -1"),
+            ("sale_payments", "'refund', 'x', 'A', 'd', 'cash', NULL, 1"),
+            ("sale_payments", "'payment', 'x', 'A', 'd', 'cash', NULL, 0.5"),
+            // 行への答えは moves だけ、日の答えは moved_on だけを持つ
+            ("store_answers", "NULL, 'A', NULL, NULL, NULL, 'c', NULL"),
+            ("store_answers", "NULL, 'A', 'a', NULL, NULL, 'c', NULL"),
+            ("store_answers", "NULL, 'A', 'a', '[]', 'd', 'c', NULL"),
+            ("store_answers", "NULL, 'A', 'a', NULL, 'd', 'c', NULL"),
+            ("store_answers", "NULL, 'A', NULL, '[]', NULL, 'c', NULL"),
+            ("store_answers", "NULL, NULL, NULL, NULL, 'd', 'c', NULL"),
+        ];
+        for (table, values) in refused {
+            let result = conn.execute(&format!("INSERT INTO {table} VALUES ({values})"), []);
+            assert!(
+                matches!(&result, Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == rusqlite::ErrorCode::ConstraintViolation),
+                "{table} ({values}): {result:?}"
+            );
+        }
     }
 
     #[test]

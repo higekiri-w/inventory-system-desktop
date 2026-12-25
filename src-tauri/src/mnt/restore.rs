@@ -3720,7 +3720,7 @@ mod tests {
 
     #[test]
     fn test_restore_req903_backup_before_base_version_is_refused() {
-        // REQ-901 / REQ-903: 起点より前の版（前の起点の 30）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
+        // REQ-901 / REQ-903: 起点より前の版（前の起点の 31）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
         // 全部の表も変えない
         let (dir, db_path, conn) = csv_store();
         seed_every_table(&conn);
@@ -3730,7 +3730,7 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-                 INSERT INTO schema_versions VALUES (30, '2026-12-01T00:00:00');
+                 INSERT INTO schema_versions VALUES (31, '2026-12-01T00:00:00');
                  CREATE TABLE products (product_code TEXT PRIMARY KEY);
                  CREATE TABLE operation_logs (created_at TEXT);
                  CREATE TABLE app_settings (key TEXT);",
@@ -3741,7 +3741,7 @@ mod tests {
         assert!(crate::mnt::backup::inspect_backup(&old).is_err());
         match restore_backup(conn, &old, &db_path, allows_pair, is_instore_code_shape) {
             Err(RestoreError::Recovered(message)) => {
-                assert!(message.contains("データの版: 30"), "{message}")
+                assert!(message.contains("データの版: 31"), "{message}")
             }
             other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
         }
