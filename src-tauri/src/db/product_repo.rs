@@ -5,6 +5,8 @@
 
 use super::{DbConnection, DbError, PaginatedResult};
 use crate::constants::PAGINATION_MAX_PER_PAGE;
+use rusqlite::OptionalExtension;
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -228,6 +230,7 @@ pub(crate) struct SupplierUsageRow {
     pub supplier: Supplier,
     pub product_count: i64,
     pub receiving_record_count: i64,
+    pub default_wholesaler_id: Option<i64>,
 }
 
 /// 価格履歴INSERT用
@@ -402,7 +405,11 @@ pub fn list_suppliers(conn: &DbConnection) -> Result<Vec<Supplier>, DbError> {
 /// INSERT 失敗（DuplicateKey）時は再SELECTする防御的パターン（同時実行対策）。
 ///
 /// 20-io-product-repo.md §2.5
-pub fn find_or_create_supplier(conn: &DbConnection, name: &str) -> Result<Supplier, DbError> {
+pub fn find_or_create_supplier(
+    conn: &DbConnection,
+    name: &str,
+    default_wholesaler_id: Option<i64>,
+) -> Result<Supplier, DbError> {
     // まず既存を検索
     let mut stmt = conn.prepare("SELECT id, name, created_at FROM suppliers WHERE name = ?1")?;
     let mut rows = stmt.query(rusqlite::params![name])?;
@@ -419,8 +426,8 @@ pub fn find_or_create_supplier(conn: &DbConnection, name: &str) -> Result<Suppli
     // 存在しなければ作成
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     match conn.execute(
-        "INSERT INTO suppliers (name, created_at) VALUES (?1, ?2)",
-        rusqlite::params![name, now],
+        "INSERT INTO suppliers (name, created_at, default_wholesaler_id) VALUES (?1, ?2, ?3)",
+        rusqlite::params![name, now, default_wholesaler_id],
     ) {
         Ok(_) => {
             let id = conn.last_insert_rowid();
@@ -564,25 +571,231 @@ pub fn update_wholesaler(
     Ok(())
 }
 
-/// source の全参照を target へ付け替え、source を削除する。
-pub fn merge_suppliers(
+/// まとめる相手の種類
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PartnerKind {
+    Supplier,
+    Wholesaler,
+}
+
+/// 相手の表と、それを指す所の全部
+struct Partner {
+    table: &'static str,
+    columns: &'static str,
+    /// (表, キー, 列)。外部キーを足したらここにも足す（忘れると、まとめが外部キーの違反で止まる）
+    references: [(&'static str, &'static str, &'static str); 2],
+    /// 下書きの JSON の項目。外部キーが無い
+    draft_key: &'static str,
+}
+
+impl PartnerKind {
+    fn partner(self) -> Partner {
+        match self {
+            Self::Supplier => Partner {
+                table: "suppliers",
+                columns: "id,name,created_at,updated_at,default_wholesaler_id",
+                references: [
+                    ("products", "product_code", "supplier_id"),
+                    ("receiving_records", "id", "supplier_id"),
+                ],
+                draft_key: "supplier_id",
+            },
+            Self::Wholesaler => Partner {
+                table: "wholesalers",
+                columns: "id,name,created_at,updated_at,year_end_cutoff",
+                references: [
+                    ("receiving_records", "id", "wholesaler_id"),
+                    ("suppliers", "id", "default_wholesaler_id"),
+                ],
+                draft_key: "wholesaler_id",
+            },
+        }
+    }
+}
+
+/// まとめが消した行と動かした所。操作ログに残し、取り消しはここにある所だけを戻す
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Merged {
+    kind: PartnerKind,
+    source_id: i64,
+    pub source_name: String,
+    target_id: i64,
+    pub target_name: String,
+    /// `Partner::columns` の順の値
+    row: serde_json::Value,
+    /// `Partner::references` の順の、動かした行のキー
+    moved: Vec<serde_json::Value>,
+    /// 下書きの ID ごとの、付け替えた所
+    drafts: BTreeMap<String, MovedDraft>,
+    /// 残した側の締め日が空のとき、消した側から引き継いだ値
+    inherited_cutoff: Option<String>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct MovedDraft {
+    /// まとめ終わった時の版
+    revision: i64,
+    /// JSON の中の場所
+    places: Vec<String>,
+}
+
+impl MovedDraft {
+    fn repoint(&self, conn: &DbConnection, id: &str, to: i64) -> Result<(), DbError> {
+        for place in &self.places {
+            conn.execute(
+                "UPDATE receiving_drafts SET payload=json_set(payload,?1,?2), revision=revision+1
+                 WHERE draft_id=?3",
+                rusqlite::params![place, to, id],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn draft_revision(conn: &DbConnection, id: &str) -> Result<i64, DbError> {
+    let sql = "SELECT revision FROM receiving_drafts WHERE draft_id=?1";
+    Ok(conn.query_row(sql, [id], |row| row.get(0))?)
+}
+
+fn json(conn: &DbConnection, sql: &str, id: i64) -> Result<serde_json::Value, DbError> {
+    let text: String = conn.query_row(sql, [id], |row| row.get(0))?;
+    serde_json::from_str(&text).map_err(|e| DbError::QueryFailed(e.to_string()))
+}
+
+fn repoint(conn: &DbConnection, merged: &Merged, from: i64, to: i64) -> Result<(), DbError> {
+    for ((table, key, column), keys) in merged.kind.partner().references.iter().zip(&merged.moved) {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET {column}=?1 WHERE {column}=?2
+                 AND {key} IN (SELECT value FROM json_each(?3))"
+            ),
+            rusqlite::params![to, from, keys.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
+/// source を指す所を全部 target へ付け替え、source を消す。どちらかが無ければ None。
+pub(crate) fn merge_partner(
     conn: &DbConnection,
+    kind: PartnerKind,
     source_id: i64,
     target_id: i64,
-) -> Result<(i64, i64), DbError> {
-    let products_updated = conn.execute(
-        "UPDATE products SET supplier_id=?1 WHERE supplier_id=?2",
-        rusqlite::params![target_id, source_id],
-    )? as i64;
-    let receiving_records_updated = conn.execute(
-        "UPDATE receiving_records SET supplier_id=?1 WHERE supplier_id=?2",
-        rusqlite::params![target_id, source_id],
-    )? as i64;
-    let deleted = conn.execute("DELETE FROM suppliers WHERE id=?1", [source_id])?;
-    if deleted == 0 {
-        return Err(DbError::NotFound);
+) -> Result<Option<Merged>, DbError> {
+    let partner = kind.partner();
+    let Partner {
+        table,
+        columns,
+        draft_key,
+        ..
+    } = partner;
+    let name = |id: i64| {
+        conn.query_row(
+            &format!("SELECT name FROM {table} WHERE id=?1"),
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+    };
+    let (Some(source_name), Some(target_name)) = (name(source_id)?, name(target_id)?) else {
+        return Ok(None);
+    };
+    let moved = partner
+        .references
+        .iter()
+        .map(|(table, key, column)| {
+            let sql = format!("SELECT json_group_array({key}) FROM {table} WHERE {column}=?1");
+            json(conn, &sql, source_id)
+        })
+        .collect::<Result<_, _>>()?;
+    // 読めない下書きは飛ばす。開くことも確定することもできないので、消えた ID が残っても害が無い
+    let mut stmt = conn.prepare(
+        "SELECT d.draft_id, t.fullkey FROM receiving_drafts d,
+                json_tree(CASE WHEN json_valid(d.payload) THEN d.payload ELSE '{}' END) t
+         WHERE t.key=?1 AND t.value=?2",
+    )?;
+    let found = stmt.query_map(rusqlite::params![draft_key, source_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    let mut drafts = BTreeMap::<String, MovedDraft>::new();
+    for row in found {
+        let (id, place) = row?;
+        drafts.entry(id).or_default().places.push(place);
     }
-    Ok((products_updated, receiving_records_updated))
+    for (id, draft) in &mut drafts {
+        draft.repoint(conn, id, target_id)?;
+        draft.revision = draft_revision(conn, id)?;
+    }
+    let inherited_cutoff = match kind {
+        PartnerKind::Supplier => None,
+        PartnerKind::Wholesaler => conn
+            .query_row(
+                "UPDATE wholesalers
+                 SET year_end_cutoff=(SELECT year_end_cutoff FROM wholesalers WHERE id=?1)
+                 WHERE id=?2 AND year_end_cutoff IS NULL RETURNING year_end_cutoff",
+                [source_id, target_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten(),
+    };
+    let sql = format!("SELECT json_array({columns}) FROM {table} WHERE id=?1");
+    let merged = Merged {
+        kind,
+        source_id,
+        source_name,
+        target_id,
+        target_name,
+        row: json(conn, &sql, source_id)?,
+        moved,
+        drafts,
+        inherited_cutoff,
+    };
+    repoint(conn, &merged, source_id, target_id)?;
+    conn.execute(&format!("DELETE FROM {table} WHERE id=?1"), [source_id])?;
+    Ok(Some(merged))
+}
+
+/// まとめを戻す。まとめの後に別の相手へ替えたものは動かさない。
+pub(crate) fn unmerge_partner(conn: &DbConnection, merged: &Merged) -> Result<(), DbError> {
+    let Partner { table, columns, .. } = merged.kind.partner();
+    let values: Vec<_> = (0..columns.split(',').count())
+        .map(|i| format!("json_extract(?1,'$[{i}]')"))
+        .collect();
+    conn.execute(
+        &format!(
+            "INSERT INTO {table} ({columns}) VALUES ({})",
+            values.join(",")
+        ),
+        [merged.row.to_string()],
+    )?;
+    repoint(conn, merged, merged.target_id, merged.source_id)?;
+    // 引き継いだ値のままのときだけ空に戻す。店が打ち直した締め日は残す
+    conn.execute(
+        "UPDATE wholesalers SET year_end_cutoff=NULL WHERE id=?1 AND year_end_cutoff=?2",
+        rusqlite::params![merged.target_id, merged.inherited_cutoff],
+    )?;
+    // まとめた後に保存・確定・削除した下書きは、版が進んでいるので戻さない
+    for (id, draft) in &merged.drafts {
+        if draft_revision(conn, id)? == draft.revision {
+            draft.repoint(conn, id, merged.source_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// いつもの問屋を書く。メーカーが無ければ false
+pub(crate) fn set_supplier_default_wholesaler(
+    conn: &DbConnection,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>,
+) -> Result<bool, DbError> {
+    let updated = conn.execute(
+        "UPDATE suppliers SET default_wholesaler_id=?1 WHERE id=?2",
+        rusqlite::params![wholesaler_id, supplier_id],
+    )?;
+    Ok(updated == 1)
 }
 
 /// 取引先全件を商品・入庫記録の独立件数付きで name 昇順に返す。
@@ -592,7 +805,8 @@ pub(crate) fn list_suppliers_with_usage(
     let mut stmt = conn.prepare(
         "SELECT s.id,s.name,s.created_at,
                 (SELECT COUNT(*) FROM products p WHERE p.supplier_id=s.id),
-                (SELECT COUNT(*) FROM receiving_records r WHERE r.supplier_id=s.id)
+                (SELECT COUNT(*) FROM receiving_records r WHERE r.supplier_id=s.id),
+                s.default_wholesaler_id
          FROM suppliers s
          ORDER BY s.name ASC",
     )?;
@@ -605,6 +819,7 @@ pub(crate) fn list_suppliers_with_usage(
             },
             product_count: row.get(3)?,
             receiving_record_count: row.get(4)?,
+            default_wholesaler_id: row.get(5)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
@@ -1253,7 +1468,7 @@ mod tests {
         // REQ-101: 商品登録（部門/取引先/商品INSERT/独自コード発番）
         // FUNC-2.5: find_or_create_supplier — 新規作成
         let (_dir, conn) = setup_test_db();
-        let supplier = find_or_create_supplier(&conn, "ハマナカ").unwrap();
+        let supplier = find_or_create_supplier(&conn, "ハマナカ", None).unwrap();
         assert_eq!(supplier.name, "ハマナカ");
         assert!(supplier.id > 0);
 
@@ -1267,8 +1482,8 @@ mod tests {
         // REQ-101: 商品登録（部門/取引先/商品INSERT/独自コード発番）
         // FUNC-2.5: find_or_create_supplier — 既存レコードを返す
         let (_dir, conn) = setup_test_db();
-        let s1 = find_or_create_supplier(&conn, "ハマナカ").unwrap();
-        let s2 = find_or_create_supplier(&conn, "ハマナカ").unwrap();
+        let s1 = find_or_create_supplier(&conn, "ハマナカ", None).unwrap();
+        let s2 = find_or_create_supplier(&conn, "ハマナカ", None).unwrap();
         assert_eq!(s1.id, s2.id, "同名は同じレコードを返すべき");
 
         let suppliers = list_suppliers(&conn).unwrap();
@@ -1279,9 +1494,9 @@ mod tests {
     fn test_list_suppliers_with_usage_counts() {
         // REQ-107 / SPEC-SUP-D8: 2 参照表を独立集約し、0 件を含め name 昇順で返す。
         let (_dir, conn) = setup_test_db();
-        let supplier_a = find_or_create_supplier(&conn, "あ取引先").unwrap().id;
-        let supplier_b = find_or_create_supplier(&conn, "か取引先").unwrap().id;
-        find_or_create_supplier(&conn, "さ取引先").unwrap();
+        let supplier_a = find_or_create_supplier(&conn, "あ取引先", None).unwrap().id;
+        let supplier_b = find_or_create_supplier(&conn, "か取引先", None).unwrap().id;
+        find_or_create_supplier(&conn, "さ取引先", None).unwrap();
 
         for (code, supplier_id) in [
             ("SUP-A-1", supplier_a),
@@ -1433,7 +1648,7 @@ mod tests {
         // REQ-103: 商品検索（コード検索/JAN検索/一覧検索/ページング）
         // FUNC-2.3: find_by_product_code — supplier_id設定時にsupplier_name取得
         let (_dir, conn) = setup_test_db();
-        let supplier = find_or_create_supplier(&conn, "ハマナカ").unwrap();
+        let supplier = find_or_create_supplier(&conn, "ハマナカ", None).unwrap();
         let mut product = create_test_product("WITH-SUP", "取引先あり商品", 1);
         product.supplier_id = Some(supplier.id);
         insert_product(&conn, &product).unwrap();
@@ -1540,8 +1755,8 @@ mod tests {
     /// REQ-105 取引先 filter 用 fixture。
     /// supplier A 2件 / supplier B 1件 / 未設定 2件を、部門 1 / 2 に分散して投入する。
     fn seed_products_for_supplier_search(conn: &DbConnection) -> (i64, i64) {
-        let supplier_a = find_or_create_supplier(conn, "取引先A").unwrap();
-        let supplier_b = find_or_create_supplier(conn, "取引先B").unwrap();
+        let supplier_a = find_or_create_supplier(conn, "取引先A", None).unwrap();
+        let supplier_b = find_or_create_supplier(conn, "取引先B", None).unwrap();
         let fixtures = [
             ("SUP-A-D1", 1, Some(supplier_a.id)),
             ("SUP-A-D2", 2, Some(supplier_a.id)),
@@ -2089,7 +2304,7 @@ mod tests {
         // REQ-102: 商品更新（売価変更/価格履歴）
         // FUNC-2.3: update_product — Option<Option<T>>でsupplier_idをNULLに設定
         let (_dir, conn) = setup_test_db();
-        let supplier = find_or_create_supplier(&conn, "テスト取引先").unwrap();
+        let supplier = find_or_create_supplier(&conn, "テスト取引先", None).unwrap();
         let mut product = create_test_product("UPD-NULL", "NULL化テスト", 1);
         product.supplier_id = Some(supplier.id);
         insert_product(&conn, &product).unwrap();
@@ -2182,7 +2397,7 @@ mod tests {
         // REQ-101: 商品登録（部門/取引先/商品INSERT/独自コード発番）
         // BIZ-02: supplier_id 存在確認（正常系）
         let (_dir, conn) = setup_test_db();
-        let supplier = find_or_create_supplier(&conn, "テスト取引先A").unwrap();
+        let supplier = find_or_create_supplier(&conn, "テスト取引先A", None).unwrap();
 
         let found = find_supplier_by_id(&conn, supplier.id).unwrap();
         assert!(found.is_some());
@@ -2468,5 +2683,29 @@ mod tests {
         assert_eq!(json["stock_recheck"], true);
         assert_eq!(json["stock_range_low"], -1);
         assert_eq!(json["stock_range_high"], 0);
+    }
+
+    #[test]
+    fn test_partner_req107_req108_references_cover_every_foreign_key() {
+        let (_dir, conn) = setup_test_db();
+        for kind in [PartnerKind::Supplier, PartnerKind::Wholesaler] {
+            let partner = kind.partner();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.name, f.\"from\" FROM sqlite_schema m, pragma_foreign_key_list(m.name) f
+                     WHERE m.type='table' AND f.\"table\"=?1 ORDER BY 1, 2",
+                )
+                .unwrap();
+            let actual: Vec<(String, String)> = stmt
+                .query_map([partner.table], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let mut listed = partner
+                .references
+                .map(|(table, _, column)| (table.to_string(), column.to_string()));
+            listed.sort();
+            assert_eq!(actual, listed);
+        }
     }
 }

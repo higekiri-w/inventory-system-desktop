@@ -264,10 +264,11 @@ fn seed_reset_req205_clears_stock_counts() {
         rusqlite::params![stocktake_id, product_code, count_id],
     )
     .unwrap();
-    // 問屋つきの入庫のある DB でも reset が通る（D-178。子の表を両親の表より先に消す）
+    // 問屋つきの入庫と、いつもの問屋のあるメーカーがある DB でも reset が通る（D-178。子の表を両親の表より先に消す）
     conn.execute_batch(&format!(
         "INSERT INTO wholesalers (name, year_end_cutoff, created_at)
              VALUES ('問屋 A', '12-20', '2026-10-01T00:00:00');
+         UPDATE suppliers SET default_wholesaler_id = last_insert_rowid();
          INSERT INTO receiving_records (receiving_date, wholesaler_id, idempotency_key,
                  request_fingerprint, created_at)
              VALUES ('2026-10-01', last_insert_rowid(), 'seed-reset', 'seed-reset', '2026-10-01T09:00:00');

@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜29）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜30）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27, 28, 29] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "4c7234c42e0f1e1c7ea222c1a8487d6fcce4e4c1810fe90f9ba46d247d16b39c"
+            "0d33f0fe54e1d9fd01b96058193cab3dac8a4f0106a86d64b84c9678b4af1b9b"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜29）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜30）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 29);
+        assert!(versions[0] > 30);
     }
 
     #[test]
@@ -909,7 +909,8 @@ mod tests {
                 "id INTEGER",
                 "name TEXT NOT NULL",
                 "created_at TEXT NOT NULL",
-                "updated_at TEXT"
+                "updated_at TEXT",
+                "default_wholesaler_id INTEGER",
             ]
         );
         assert_eq!(

@@ -2,13 +2,19 @@
 use super::*;
 use crate::biz::inventory_service::{
     cancel_inventory_record,
-    test_support::{create_test_product, setup_test_db, stock_of, write_surface},
+    test_support::{
+        create_test_product, create_test_supplier, setup_test_db, stock_of, write_surface,
+    },
     ReferenceType,
+};
+use crate::biz::product_service::{
+    create_supplier, create_wholesaler, list_suppliers_with_usage, merge_partners, rename_supplier,
+    set_supplier_default_wholesaler, undo_partner_merge, PartnerKind,
 };
 use crate::biz::stocktake_service::{
     start_stocktake, test_support::complete_as_shown, CompletionBlockReason,
 };
-use crate::db::{init_database, instore_code_repo};
+use crate::db::{init_database, instore_code_repo, test_support::dump};
 
 fn save(id: &str) -> DraftSave {
     DraftSave {
@@ -269,6 +275,7 @@ fn answered(db: &mut DbConnection) -> (i64, DraftInput, DraftCommit) {
         .id;
     let mut form = save("A");
     form.input.wholesaler_id = Some(house);
+    form.input.supplier_id = Some(create_test_supplier(db));
     form.input.rows.extend(existing_save().input.rows);
     save_receiving_draft(db, form.clone()).unwrap();
     let year_answer = Some(YearAnswer {
@@ -317,7 +324,7 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
             ("products".into(), 3),
             ("receiving_records".into(), 1),
             (
-                "receiving_records WHERE request_fingerprint LIKE 'draft-v2:%'".into(),
+                "receiving_records WHERE request_fingerprint GLOB 'draft-v2:*'".into(),
                 1,
             ),
             (
@@ -1116,4 +1123,401 @@ fn test_draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
     assert_eq!(d.input.rows[0].auto_numbers, ["0012"]);
     assert!(d.review_row_ids.unwrap().is_empty());
     commit_receiving_draft(&mut db, existing_request()).unwrap();
+}
+
+// ===== 取引先・問屋のまとめと取り消し（30 §4.7.5、REQ-107・108） =====
+
+const PARTNER_TABLES: [&str; 5] = [
+    "products",
+    "receiving_records",
+    "suppliers",
+    "wholesalers",
+    "receiving_drafts",
+];
+
+/// 5 つの表の全部の行。下書きの版だけは、付け替えるたびに進むので外す
+fn partner_rows(db: &DbConnection) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
+    PARTNER_TABLES
+        .iter()
+        .map(|table| {
+            let columns: String = db
+                .query_row(
+                    "SELECT group_concat(name) FROM pragma_table_info(?1) WHERE name<>'revision'",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            dump(db, &format!("SELECT {columns} FROM {table} ORDER BY 1"))
+        })
+        .collect()
+}
+
+/// 元（1）・先（2）・別（3）・なしを指すメーカー・商品・入庫・下書き
+fn partners() -> (tempfile::TempDir, DbConnection) {
+    let (dir, mut db) = setup_test_db();
+    for (name, cutoff) in [("糸店(旧)", Some("12-20")), ("糸店", None), ("手芸", None)] {
+        create_wholesaler(&db, name, cutoff).unwrap();
+    }
+    for (name, house) in [
+        ("甲", Some(1)),
+        ("乙", Some(2)),
+        ("丙", Some(3)),
+        ("丁", None),
+    ] {
+        create_supplier(&db, name.into(), house).unwrap();
+    }
+    db.execute_batch(
+        "UPDATE suppliers SET updated_at='2026-12-01T09:00:00';
+         UPDATE wholesalers SET updated_at='2026-12-01T09:00:00';",
+    )
+    .unwrap();
+    for (i, partner) in [Some(1), Some(2), Some(3), None].into_iter().enumerate() {
+        create_test_product(&db, &format!("P{i}"), 0);
+        db.execute(
+            "UPDATE products SET supplier_id=?1 WHERE product_code=?2",
+            rusqlite::params![partner, format!("P{i}")],
+        )
+        .unwrap();
+        let mut form = save(&format!("D{i}"));
+        form.input.supplier_id = partner;
+        form.input.wholesaler_id = partner;
+        // 伝票と行で相手が違う
+        form.input.rows[1].new_product.as_mut().unwrap().supplier_id = Some(1);
+        save_receiving_draft(&mut db, form).unwrap();
+        let mut done = existing_save();
+        done.draft_id = format!("E{i}");
+        done.input.supplier_id = partner;
+        done.input.wholesaler_id = partner;
+        done.input.rows[0].product_code = Some(format!("P{i}"));
+        done.input.rows[0].product_name = format!("テスト商品 P{i}");
+        save_receiving_draft(&mut db, done).unwrap();
+        commit_receiving_draft(&mut db, done_request(i)).unwrap();
+    }
+    (dir, db)
+}
+
+/// 全部の書込みが同じミリ秒に終わったことにする
+fn same_time(db: &DbConnection) {
+    db.execute_batch(
+        "UPDATE receiving_drafts SET updated_at='2026-12-01T09:00:00.000';
+         CREATE TRIGGER same_time AFTER UPDATE OF updated_at ON receiving_drafts
+         BEGIN UPDATE receiving_drafts SET updated_at='2026-12-01T09:00:00.000'
+               WHERE draft_id=NEW.draft_id; END;",
+    )
+    .unwrap();
+}
+
+fn done_request(i: usize) -> DraftCommit {
+    DraftCommit {
+        draft_id: format!("E{i}"),
+        idempotency_key: format!("done-{i}"),
+        ..existing_request()
+    }
+}
+
+#[test]
+fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them() {
+    // REQ-107・108・201 / 30 §4.7.5: 全部の指す所が動き、取り消すと、下書きの版のほかは全部元に戻る
+    for kind in [PartnerKind::Supplier, PartnerKind::Wholesaler] {
+        let (_dir, mut db) = partners();
+        set_receiving_draft_deleted(&mut db, "D0", 1, true).unwrap();
+        // 「元」の入庫は取消済み。それも付け替わる
+        let done = get_receiving_draft(&db, "E0").unwrap().result.unwrap();
+        let id = done.receipt.record_id;
+        cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id).unwrap();
+        let ids = |db: &DbConnection, sql: &str| -> Vec<Option<i64>> {
+            let mut stmt = db.prepare(sql).unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<_, _>>().unwrap()
+        };
+        let revisions = |db: &DbConnection| -> Vec<i64> {
+            let sql = "SELECT revision FROM receiving_drafts ORDER BY draft_id";
+            ids(db, sql).into_iter().flatten().collect()
+        };
+        let before = partner_rows(&db);
+        let old_revisions = revisions(&db);
+        merge_partners(&mut db, kind, 1, 2).unwrap();
+        // 外部キーの無い下書きも含めて、「元」がどこにも残らない。moved は D0〜D3・E0〜E3 で付け替わる所の数
+        let (key, other, moved) = match kind {
+            PartnerKind::Supplier => (
+                "supplier_id",
+                PartnerKind::Wholesaler,
+                [2, 1, 1, 1, 1, 0, 0, 0],
+            ),
+            PartnerKind::Wholesaler => (
+                "wholesaler_id",
+                PartnerKind::Supplier,
+                [1, 0, 0, 0, 1, 0, 0, 0],
+            ),
+        };
+        // 下書きの版は、付け替えた数だけ進む
+        let advanced = |times: i64| -> Vec<i64> {
+            let pairs = old_revisions.iter().zip(moved);
+            pairs.map(|(old, places)| old + places * times).collect()
+        };
+        assert_eq!(revisions(&db), advanced(1));
+        let expected = [Some(2), Some(2), Some(3), None];
+        assert_eq!(
+            ids(
+                &db,
+                &format!("SELECT {key} FROM receiving_records ORDER BY id")
+            ),
+            expected
+        );
+        assert_eq!(
+            ids(
+                &db,
+                &format!(
+                "SELECT json_extract(payload,'$.{key}') FROM receiving_drafts ORDER BY draft_id"
+            )
+            ),
+            [expected, expected].concat()
+        );
+        match kind {
+            PartnerKind::Supplier => {
+                assert_eq!(
+                    ids(&db, "SELECT supplier_id FROM products WHERE product_code LIKE 'P%' ORDER BY product_code"),
+                    expected
+                );
+                let d2 = get_receiving_draft(&db, "D2").unwrap().input;
+                assert_eq!(d2.supplier_id, Some(3));
+                assert_eq!(
+                    d2.rows[1].new_product.as_ref().unwrap().supplier_id,
+                    Some(2)
+                );
+                // 同じ番号の問屋には触れない（締め日を引き継がない）
+                assert_eq!(partner_rows(&db)[3], before[3]);
+            }
+            PartnerKind::Wholesaler => assert_eq!(
+                ids(
+                    &db,
+                    "SELECT default_wholesaler_id FROM suppliers ORDER BY id"
+                ),
+                expected
+            ),
+        }
+        // 開いたままの古い版では、消えた相手を書き戻せない
+        let mut stale = save("D3");
+        stale.revision = 1;
+        stale.input.supplier_id = Some(1);
+        if matches!(kind, PartnerKind::Supplier) {
+            assert!(save_receiving_draft(&mut db, stale).is_err());
+        }
+        // 済んだ確定の再送は、まとめの後も前の結果を返す
+        assert!(
+            commit_receiving_draft(&mut db, done_request(0))
+                .unwrap()
+                .receipt
+                .idempotent_replay
+        );
+
+        undo_partner_merge(&mut db).unwrap();
+        assert_eq!(partner_rows(&db), before);
+        assert_eq!(revisions(&db), advanced(2));
+        assert!(
+            commit_receiving_draft(&mut db, done_request(0))
+                .unwrap()
+                .receipt
+                .idempotent_replay
+        );
+        // 2 度目と、もっと前のまとめは戻さない
+        let refuses = |db: &mut DbConnection| matches!(undo_partner_merge(db), Err(BizError::ValidationFailed(m)) if m.contains("取り消せるまとめがありません"));
+        assert!(refuses(&mut db));
+        assert_eq!(partner_rows(&db), before);
+        merge_partners(&mut db, kind, 1, 2).unwrap();
+        let first = partner_rows(&db);
+        merge_partners(&mut db, other, 1, 2).unwrap();
+        undo_partner_merge(&mut db).unwrap();
+        assert_eq!(partner_rows(&db), first);
+        assert!(refuses(&mut db));
+        assert_eq!(partner_rows(&db), first);
+    }
+}
+
+#[test]
+fn test_partner_req107_req201_draft_commits_to_the_remaining_partner() {
+    // REQ-107・201 / 30 §4.7.5: 途中の仕入れは、まとめた後もそのまま在庫に入る。最終保存日時では見分けない
+    for kind in [PartnerKind::Supplier, PartnerKind::Wholesaler] {
+        let (_dir, mut db) = partners();
+        same_time(&db);
+        merge_partners(&mut db, kind, 1, 2).unwrap();
+        let d = get_receiving_draft(&db, "D0").unwrap();
+        let mut req = request();
+        req.draft_id = "D0".into();
+        req.revision = d.revision;
+        let id = commit_receiving_draft(&mut db, req)
+            .unwrap()
+            .receipt
+            .record_id;
+        // 後で確定した分は、取り消しても入庫と下書きの両方が残した側のまま
+        undo_partner_merge(&mut db).unwrap();
+        let draft = get_receiving_draft(&db, "D0").unwrap().input;
+        let draft = (draft.supplier_id.unwrap(), draft.wholesaler_id.unwrap());
+        let partner: (i64, i64) = db
+            .query_row(
+                "SELECT supplier_id, wholesaler_id FROM receiving_records WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(draft, partner);
+        match kind {
+            PartnerKind::Supplier => assert_eq!(partner, (2, 1)),
+            PartnerKind::Wholesaler => assert_eq!(partner, (1, 2)),
+        }
+    }
+}
+
+#[test]
+fn test_partner_req107_undo_keeps_what_changed_after_the_merge() {
+    // REQ-107 / 30 §4.7.5: 後で別の相手に替えた商品は動かさない。名前が使われていれば何も変えずに断る
+    let (_dir, mut db) = partners();
+    merge_partners(&mut db, PartnerKind::Supplier, 1, 2).unwrap();
+    db.execute(
+        "UPDATE products SET supplier_id=3 WHERE product_code='P0'",
+        [],
+    )
+    .unwrap();
+    create_supplier(&db, "甲".into(), None).unwrap();
+    let before = partner_rows(&db);
+    assert!(
+        matches!(undo_partner_merge(&mut db), Err(BizError::ValidationFailed(m)) if m.contains("名前"))
+    );
+    assert_eq!(partner_rows(&db), before);
+    rename_supplier(&mut db, 5, "戊".into()).unwrap();
+    undo_partner_merge(&mut db).unwrap();
+    let supplier: i64 = db
+        .query_row(
+            "SELECT supplier_id FROM products WHERE product_code='P0'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(supplier, 3);
+}
+
+#[test]
+fn test_partner_req107_req108_failure_changes_nothing() {
+    // REQ-107・108 / 30 §4.7.5: 下書きか操作ログの書込みに失敗したら、まとめも取り消しも全部戻る
+    for undo in [false, true] {
+        for trigger in [
+            "INSERT ON operation_logs",
+            "UPDATE ON receiving_drafts WHEN OLD.draft_id='E0'",
+        ] {
+            let (_dir, mut db) = partners();
+            if undo {
+                merge_partners(&mut db, PartnerKind::Wholesaler, 1, 2).unwrap();
+            }
+            let before = partner_rows(&db);
+            db.execute_batch(&format!(
+                "CREATE TRIGGER fail BEFORE {trigger} BEGIN SELECT RAISE(ABORT,'fail'); END;"
+            ))
+            .unwrap();
+            let result = if undo {
+                undo_partner_merge(&mut db)
+            } else {
+                merge_partners(&mut db, PartnerKind::Wholesaler, 1, 2)
+            };
+            assert!(
+                matches!(result, Err(BizError::DatabaseError(_))),
+                "{undo} {trigger}"
+            );
+            assert_eq!(partner_rows(&db), before);
+        }
+    }
+}
+
+#[test]
+fn test_partner_req107_unreadable_draft_does_not_stop_the_merge() {
+    // REQ-107 / 30 §4.7.5: JSON として読めない下書きは変えずに飛ばす
+    let (_dir, mut db) = partners();
+    db.execute(
+        "UPDATE receiving_drafts SET payload='{壊' WHERE draft_id='D1'",
+        [],
+    )
+    .unwrap();
+    merge_partners(&mut db, PartnerKind::Supplier, 1, 2).unwrap();
+    let payload: String = db
+        .query_row(
+            "SELECT payload FROM receiving_drafts WHERE draft_id='D1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(payload, "{壊");
+    assert_eq!(
+        get_receiving_draft(&db, "D0").unwrap().input.supplier_id,
+        Some(2)
+    );
+}
+
+#[test]
+fn test_partner_req107_default_wholesaler_is_one_or_none() {
+    // REQ-107 / 30 §4.7.6: いつもの問屋は 1 つか直接。無い問屋と無いメーカーは NotFound
+    let (_dir, db) = partners();
+    for (supplier, house, ok, first) in [
+        (1, Some(3), true, Some(3)),
+        (1, None, true, None),
+        (1, Some(9), false, None),
+        (9, None, false, None),
+    ] {
+        match set_supplier_default_wholesaler(&db, supplier, house) {
+            Ok(()) => assert!(ok),
+            Err(BizError::NotFound(_)) => assert!(!ok),
+            other => panic!("{other:?}"),
+        }
+        // 断った後も、前に保存した問屋のまま
+        let houses: Vec<_> = list_suppliers_with_usage(&db)
+            .unwrap()
+            .iter()
+            .map(|s| (s.id, s.default_wholesaler_id))
+            .collect();
+        assert!(houses.contains(&(1, first)) && houses.contains(&(2, Some(2))));
+    }
+}
+
+#[test]
+fn test_partner_req107_undo_leaves_drafts_saved_after_the_merge() {
+    // REQ-107・201 / 30 §4.7.5: 後で行を消して保存した下書きで、別の行のメーカーを替えない
+    let (_dir, mut db) = partners();
+    // 1 行目は「元」、2 行目は初めから「先」
+    let mut form = save("X");
+    for (row, supplier) in form.input.rows.iter_mut().zip([1, 2]) {
+        row.new_product.as_mut().unwrap().supplier_id = Some(supplier);
+    }
+    save_receiving_draft(&mut db, form).unwrap();
+    same_time(&db);
+    merge_partners(&mut db, PartnerKind::Supplier, 1, 2).unwrap();
+    let opened = get_receiving_draft(&db, "X").unwrap();
+    let mut form = DraftSave {
+        draft_id: "X".into(),
+        revision: opened.revision,
+        input: opened.input,
+    };
+    form.input.rows.remove(0);
+    save_receiving_draft(&mut db, form).unwrap();
+    undo_partner_merge(&mut db).unwrap();
+    let rows = get_receiving_draft(&db, "X").unwrap().input.rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].new_product.as_ref().unwrap().supplier_id, Some(2));
+}
+
+#[test]
+fn test_partner_req106_adding_a_known_name_keeps_its_wholesaler() {
+    // REQ-106・107 / 30 §4.7.2: もうある名前で足しても、いつもの問屋は替わらない
+    let (_dir, db) = partners();
+    let supplier = create_supplier(&db, " 甲 ".into(), Some(2)).unwrap();
+    assert_eq!(supplier.id, 1);
+    let new = create_supplier(&db, "戊".into(), Some(2)).unwrap();
+    assert!(matches!(
+        create_supplier(&db, "己".into(), Some(9)),
+        Err(BizError::NotFound(_))
+    ));
+    let saved: Vec<_> = list_suppliers_with_usage(&db)
+        .unwrap()
+        .iter()
+        .map(|s| (s.id, s.default_wholesaler_id))
+        .collect();
+    assert_eq!(saved.len(), 5);
+    assert!(saved.contains(&(1, Some(1))) && saved.contains(&(new.id, Some(2))));
 }

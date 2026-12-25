@@ -301,7 +301,9 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::product_cmd::list_suppliers,
         cmd::product_cmd::create_supplier,
         cmd::product_cmd::rename_supplier,
-        cmd::product_cmd::merge_suppliers,
+        cmd::product_cmd::merge_partners,
+        cmd::product_cmd::undo_partner_merge,
+        cmd::product_cmd::set_supplier_default_wholesaler,
         cmd::product_cmd::list_suppliers_with_usage,
         cmd::product_cmd::list_wholesalers,
         cmd::product_cmd::create_wholesaler,
@@ -1161,9 +1163,9 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
-        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜29 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜30 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
         // 変えずに止まり、開けない理由を出す
-        for version in [-1_i64, 1, 27, 28, 29] {
+        for version in [-1_i64, 1, 27, 28, 29, 30] {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app_data");
             std::fs::create_dir_all(&app_data).unwrap();
@@ -1760,7 +1762,9 @@ pub fn run() {
             cmd::product_cmd::list_suppliers,
             cmd::product_cmd::create_supplier,
             cmd::product_cmd::rename_supplier,
-            cmd::product_cmd::merge_suppliers,
+            cmd::product_cmd::merge_partners,
+            cmd::product_cmd::undo_partner_merge,
+            cmd::product_cmd::set_supplier_default_wholesaler,
             cmd::product_cmd::list_suppliers_with_usage,
             cmd::product_cmd::list_wholesalers,
             cmd::product_cmd::create_wholesaler,
