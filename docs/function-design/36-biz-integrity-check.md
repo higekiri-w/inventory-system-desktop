@@ -9,8 +9,7 @@
 - `fix_integrity` は、違う商品について `recompute_stock` の結果を写しへ書く（movement を作らない）。`StockAdjustment` と同じ TX の `integrity_fix` 操作ログ（D-051 の Audit）は、4 項目の old / new を持つ。確認の操作は変えない。画面の表し方は 75 の新契約。
 - 計数は movement を作らないので、「SUM と一致」は計数のある商品では成り立たない。突合の相手を SUM にしない。
 - 整合性の補正を計数の証拠にしない（計数を作らない）。
-- 型の形: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（差は持たず、画面は `before` → `after` を並べる）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。
-- 正当な共有群は違反にしない。要割当の欠落、他品の番号・組の衝突、復元後の割当不一致を品名（欠落時はキー）・番号・相手・原因で返す。自動付替えをしない。
+- 型の形: 写しの 4 項目を 1 つの型 `StockCopy`（`stock_quantity: i64`、`stock_recheck: bool`、`stock_range_low: Option<i64>`、`stock_range_high: Option<i64>`）にまとめ、`IntegrityMismatch` は `product_code`・`name`・`stock_unit`・`copy: StockCopy`（写し）・`derived: StockCopy`（求めた値）・`differing_fields: Vec<IntegrityField>`（`quantity` / `recheck` / `range` の generated enum。重複なし、この順）を持つ。`StockAdjustment` は `product_code`・`name`・`stock_unit`・`before: StockCopy`・`after: StockCopy` を持つ（差は持たず、画面は `before` → `after` を並べる）。`integrity_check` と `integrity_fix` の操作ログの detail_json の各要素も同じ key と入れ子で書く。
 
 ### 21.1 モジュール構成
 
@@ -31,7 +30,6 @@ struct IntegrityResult {
     mismatches: Vec<IntegrityMismatch>,  // 不整合商品リスト
     mismatch_count: usize,              // 不整合件数
     checked_count: usize,               // チェック対象商品数
-    allocation_issues: Vec<AllocationIssue>, // 割当の欠落・衝突と原因
 }
 ```
 
@@ -80,6 +78,7 @@ struct IntegrityFixResult {
 ```
 struct StockAdjustment {
     product_code: String,
+    name: String,           // 商品名（画面はキーを描かない）
     stock_unit: ProductStockUnit,
     before: StockCopy,      // 補正前の写し
     after: StockCopy,       // 補正後の写し（= recompute_stock の結果）
@@ -153,10 +152,10 @@ fn fix_integrity(
    - TX の中で全商品の写しを `product_repo::find_all_stock_quantities` で読み、product_codes の各 product_code について:
    a. 商品が存在しない → スキップ（skipped_count++）
    b. 写し（before）と `derive_stock` の値が同じ → スキップ（skipped_count++）
-   c. 違う → `recompute_stock(&tx, product_code)` で写しを書き（BIZ-07-D2: direct update のみ）、その結果を after として adjustments に追加（product_code / stock_unit / before / after）
+   c. 違う → `recompute_stock(&tx, product_code)` で写しを書き（BIZ-07-D2: direct update のみ）、その結果を after として adjustments に追加（product_code / name / stock_unit / before / after）
       - **movement 行は追加しない**。補正 movement を挿入すると記録そのものが変わり、再チェックが収束しない（監査 P7-1 の算術、[D-051](../decision-log.md)）
 4. **TX内: 操作ログ記録（必須、BIZ-07-D3）**
-   - system_repo::insert_operation_log(&tx, &NewOperationLog { operation_type: "integrity_fix", summary: "{fixed_count}件の在庫を補正しました", detail_json: Some(`{"fixed_count","skipped_count","adjustments":[{"product_code","stock_unit","before","after"}]}`) })
+   - system_repo::insert_operation_log(&tx, &NewOperationLog { operation_type: "integrity_fix", summary: "{fixed_count}件の在庫を補正しました", detail_json: Some(`{"fixed_count","skipped_count","adjustments":[{"product_code","name","stock_unit","before","after"}]}`) })
    - ログ記録失敗は補正ごと rollback して BizError::DatabaseError を返す。**旧・第4段階先決事項D-6（操作ログは best-effort）の明示例外**: 補正は movement 行を残さないため操作ログが唯一の監査痕跡であり、痕跡なしの在庫直接書換えを構造的に禁止する（TX 内必須ログの既存 precedent は BIZ-01 product_service の商品更新系 + BIZ-02 inventory_service の業務記録。TX 境界の現状整理は D-051 audit 小見出し参照）
 5. **COMMIT**（tx.commit()）
 6. **結果返却**
@@ -207,6 +206,6 @@ fn fix_integrity(
 
 - **突合の相手（I1〜I3）**: 計数のある商品で写し = 求めた値なら不一致に出ない、違えば出る。数が同じで印か範囲だけが違う商品が `differing_fields` 付きで出る。項目は重複なし・`quantity`・`recheck`・`range` の順
 - **失敗系（BIZ-07-D3）**: `integrity_fix` 操作ログの INSERT を注入失敗させ（SQLite trigger 等）、`BizError::DatabaseError` の返却、全対象商品の写し不変、inventory_movements 行数増 0 を assert する
-- **成功系（BIZ-07-D3 / D2、I4・I5）**: detail_json.adjustments[] の product_code / stock_unit / before / after（それぞれ 4 項目）を具体値で検証する。あわせて**補正前後で inventory_movements の総行数と各対象商品の行数が不変**（新規 movement row 不存在）を assert する — D-051 rejected ②（quantity=0 marker 行）の実装を green のまま通さないため（Contract Audit 2 pass P1-2）
+- **成功系（BIZ-07-D3 / D2、I4・I5）**: detail_json.adjustments[] の product_code / name / stock_unit / before / after（それぞれ 4 項目）を具体値で検証する。あわせて**補正前後で inventory_movements の総行数と各対象商品の行数が不変**（新規 movement row 不存在）を assert する — D-051 rejected ②（quantity=0 marker 行）の実装を green のまま通さないため（Contract Audit 2 pass P1-2）
 - **check のログの形（I6）**: `integrity_check` の detail の各 mismatch が `copy`・`derived`・`differing_fields` を持つ
 - **収束系（BIZ-07-D4）**: 補正成功直後（介在 write なし）に run_integrity_check を実行し、adjustments[].product_code が result.mismatches に存在しないことを assert する。補助 oracle として同一 committed state で写しと `derive_stock` の値が同じことを対象商品ごとに検査する（計数の無い商品では `stock_quantity = SUM(quantity WHERE is_voided = 0)` と同じ）

@@ -1,6 +1,6 @@
 # テーブル定義（マスタ）
 
-> [D-194](../adr/2026-12-18-square-register.md)。商品キー、番号の予約と重複防止を残す。販売単位との対応と比較済みの値を項目ごとに保存する。
+> [D-194](../adr/2026-12-18-square-register.md)。商品のキーと、番号を使い直さない決まりを残す。販売単位との対応と比較済みの値を項目ごとに保存する。
 
 ## 計数の置き場と在庫の求め直しの契約（D-118）
 
@@ -36,7 +36,7 @@
 
 ### 商品の表の再送（D-191）
 
-単独表は既存の `product_create_requests` に表全体で1件。売価と原価の直しだけの要求も1件。単品と異なる版識別子を付けた fingerprint（`batch-v1:` と SHA-256 の十六進表現）で結果形式を区別する。行順・行ID・全商品項目・初期在庫・確認集合・売価と原価の直しを固定順の構造化データで照合し、集合だけを整列する。同じキーで別の種別や違う内容なら、結果の復号前に拒否する。結果は登録時の品名・全行の最終割当・既存品の変更・警告・売価と原価の直しの前と後の値。単独表の確定と同時に未確認の印を付ける（TD-1453）。追加列 `batch_unconfirmed` は未確認だけ整数1、それ以外は NULL。1を一意にする部分索引で未確認を最大1件にする。確認してもキー・照合値・結果は消さない。入庫経由は [入庫の確定結果](transaction-tables.md) が照合先で、単品や表単独の再送記録は作らない。
+単独表は既存の `product_create_requests` に表全体で1件。売価と原価の直しだけの要求も1件。単品と異なる版識別子を付けた fingerprint（`batch-v1:` と SHA-256 の十六進表現）で結果形式を区別する。行順・行ID・全商品項目・初期在庫・確認集合・売価と原価の直しを固定順の構造化データで照合し、集合だけを整列する。同じキーで別の種別や違う内容なら、結果の復号前に拒否する。結果は、登録時の品名・全行のキーと番号・売価と原価の直しの前と後の値。単独表の確定と同時に未確認の印を付ける（TD-1453）。追加列 `batch_unconfirmed` は未確認だけ整数1、それ以外は NULL。1を一意にする部分索引で未確認を最大1件にする。確認してもキー・照合値・結果は消さない。入庫経由は [入庫の確定結果](transaction-tables.md) が照合先で、単品や表単独の再送記録は作らない。
 
 ## 1. products（商品マスタ）
 
@@ -47,9 +47,9 @@
 
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
-| product_code | TEXT | PK | 保存後は不変。新規の通常品は元JAN、共有群の新規行とJAN無し品は店内コード。 |
-| jan_code | TEXT | NULLABLE, INDEX | 任意・非一意の元JAN。現在の候補をまとめる。 |
-| instore_code | TEXT | NULLABLE, UNIQUE（非NULL行） | DB CHECKは先頭`24`、長さ13、ASCII数字のみ。検査数字はBIZが検証する。 |
+| product_code | TEXT | PK | 商品のキー。中の ID（UUID）で、番号から作らず、保存後は変えない。店の人が見る所に出さない（D-214） |
+| jan_code | TEXT | NULLABLE, INDEX | 元JAN。無い商品もあり、色違いは同じ番号を持つので一意にしない。商品の変更で直せる |
+| instore_code | TEXT | NULLABLE, UNIQUE（非NULL行） | 店内コード。登録のときに JAN が無かった商品と、JAN を外した商品に付く（30 §4.3）。DB CHECKは先頭`24`、長さ13、ASCII数字のみ。検査数字はBIZが付ける |
 | name | TEXT | NOT NULL | 商品名（例: ハマナカ アミアミ極太 col.42） |
 | department_id | INTEGER | FK → departments.id, NOT NULL | 所属部門 |
 | supplier_id | INTEGER | FK → suppliers.id, NULLABLE | 主な取引先（任意） |
@@ -64,12 +64,12 @@
 | updated_at | TEXT | NOT NULL | 更新日時（ISO 8601） |
 
 ### 設計意図
-- 不変キーを全履歴のFKに使い、販売番号は店内コード、なければ元JAN（30 §4.3）。
+- キーを全履歴のFKに使い、販売番号は店内コード、なければ元JAN（30 §4.3）。キーが番号と別なので、JAN を直しても記録は元の商品に付いたままになる。
 - **jan_codeにINDEXを張る理由**: バーコードの番号でproductsを検索する。INDEXがないと4000件のフルスキャンになる
 - **jan_codeがNULLABLEな理由**: ボタンのように品番もJANもない商品がある
 - **JANの無い商品の規模（店主回答、2026-03）**: 主に生地とヘア雑貨で、全体の約2割
 - **jan_codeのUNIQUE制約をつけない理由**: 同じJANを複数商品が共有するケースがある（グループコード）。UNIQUE制約をつけると登録できなくなる
-- **jan_code の形式 validation を DB に置かない理由（2026-08-11、JAN 専用欄正規化 change）**: JAN-8/13 + チェックディジット検証は手入力 create 経路の BIZ 保存時（BIZ-01-D1）と、商品 CSV の取込みの preview と commit（BIZ-01-D10、2026-10-27、D-140）が所有し、DB CHECK は追加しない。経路ごとに直し方の文が違い、画面が出せるのは BIZ の error だけだからだ。UNIQUE を付けない既存判断も不変。
+- **jan_code の形式 validation を DB に置かない理由（2026-08-11、JAN 専用欄正規化 change）**: JAN-8/13 + チェックディジット検証は、JAN を入れる登録と変更の BIZ の検査（BIZ-01-D1）と、商品 CSV の読取り（30 §4.8.1）が所有し、DB CHECK は追加しない。経路ごとに直し方の文が違い、画面が出せるのは BIZ の error だけだからだ。UNIQUE を付けない既存判断も不変。
 - **selling_price / cost_price_centi をINTEGERにした理由**: 浮動小数点の丸め誤差を避ける。売価は円の整数、原価はばらした商品の 1 個の原価を小数第 2 位まで持つので 1/100 円の整数（共通規則 SPEC-UNIT-D5）
 - **価格の基準数量（2026-09-25、[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め) SPEC-STK-VAL-D1）**: selling_price / cost_price_centi は、在庫数量で「価格の基準数量」ぶんに対する価格である。基準数量は stock_unit で決まり、個数の 9 単位 = 1（1 個あたり）、`m` = 100（1 m あたり。[共通規則](../function-design/10-common-rules.md) SPEC-UNIT-D4）。反物などの長さ商品は在庫を cm で持ち、価格は値札・仕入れ伝票と同じ 1 m あたりで登録する（店は残り・仕入れ・値札をすべて m で扱う。レジでも数量 1 = 1 m で打てる、未運用）。基準数量の列は持たない（理由・不採用案・見直す条件は 35 §20.5a）。棚卸しの評価額、入庫の原価小計、廃棄のロス原価はこの基準数量で割る（共通規則 SPEC-UNIT-D6）。棚卸し記録詳細のロス原価も BIZ が同じ基準数量で割る（[35](../function-design/35-biz-stocktake-service.md) §20.5a）
 - **stock_quantityを商品テーブルに持つ理由**: 毎回inventory_movementsを集計するより、現在の在庫数をここにキャッシュしておく方が画面表示が速い。写しの 4 項目（`stock_quantity`・要再確認の印・範囲）が記録から求め直した値と合っているかは整合性チェックで突合する（D-118）
@@ -113,23 +113,22 @@
 
 **背景**: 廃番特価品は約150品。全色値下げが大半、指定色値下げは少数。
 
-**方針**: 新しい仕組みは不要。products.selling_price を特価に変える。元の正規売価は price_history に残る。指定の色だけを値下げするときは、色ごとの品（店内コード）の売価を変える。
+**方針**: 新しい仕組みは不要。products.selling_price を特価に変える。元の正規売価は price_history に残る。指定の色だけを値下げするときは、色ごとの商品の売価を変える。
 
 ---
 
-### 店内コードの予約（D-188）
+### 店内コードの次の番号と、登録の再送表（D-214）
 
-在庫DBの採番表には店全体の次の仲間番号、仲間ごとの次の枝番、予約した（仲間番号、枝番）と発行先の不変キー・発行済み13桁を持つ。組と13桁はそれぞれ一意。廃番・事前予約を含めて残す。登録の再送表は idempotency_key を主キーに要求の fingerprint と確定結果を保持する。書込みと衝突検査は30 §4.2–3、受入は§4.9。控えにはこれらの表も入る。復元後に使える割当は71 §71.7で照合する。表の名前は、店全体の次の仲間番号が `instore_code_sequence`（1 行）、仲間ごとの次の枝番が `instore_code_groups`、予約が `instore_code_reservations`、登録の再送表が `product_create_requests`。
-
-番号入りCSV の準備の対応は、`instore_code_csv_lines` に持つ。CSV の内容と元行から、その行の準備が使った予約への結び付きで、列は次の 3 つだ。
+`instore_code_sequence` は、店全体で 1 本の次の通し番号を持つ。行は `id = 1` の 1 つだけ。
 
 | 列 | 型 | 制約 | 意味 |
 |---|---|---|---|
-| `csv_content_hash` | TEXT | NOT NULL、主キーの 1 つ目 | 元の CSV の内容hash（SHA-256）の全桁 |
-| `csv_line_no` | INTEGER | NOT NULL、主キーの 2 つ目 | 元の CSV の行番号（元行） |
-| `instore_code` | TEXT | NOT NULL、`instore_code_reservations(instore_code)` を外部キーで指す | その行の準備が使った予約の店内コード |
+| `id` | INTEGER | PRIMARY KEY、CHECK(id = 1) | 1 行だけにする |
+| `next_no` | INTEGER | NOT NULL、1〜100,000,000 | 次に出す通し番号。初めは 1。100,000,000 は使い切り |
 
-1 つの予約には、対応が何行も付く。内容の違う CSV（訂正版）や別の元行が、同じ予約を使い直すからだ。同じ内容の同じ元行には 1 行だけで、対応が指している予約は消せない。読み書きは 30 §4.8 の BIZ-01-D13、復元が引き継ぐ対応は 71 §71.7 手順 6a の 5。
+番号の形・重なりの検査・進め方は [30](../function-design/30-biz-product-service.md) §4.3、復元の後の進め方は [71](../function-design/71-mnt-backup.md) §71.7。出した番号の一覧は持たない。次の番号を戻さなければ、出した番号は使い直さないからだ。
+
+登録の再送表 `product_create_requests` は、idempotency_key を主キーに、要求の fingerprint と確定結果を保持する。どちらの表も控えに入る。
 
 ## 1a. product_jan_aliases（前の JAN の別名、proposed・未実装、D-122）
 
@@ -157,9 +156,9 @@
 | `product_jan_aliases_yield_on_update` | `AFTER UPDATE OF jan_code ON products`（`NEW.jan_code IS NOT NULL`） | 同じ |
 | `product_jan_aliases_reject_held` | `BEFORE INSERT ON product_jan_aliases`（`products` にその JAN を持つ行がある） | `RAISE(ABORT, 'jan_alias_held_by_product')` |
 
-- 商品がその JAN を持った時点で別名は消える（商品フォームの新規、商品 CSV の新規・上書き、将来の経路、test の fixture のどれでも）。消えた別名は戻らない（その後にその商品が JAN を手放しても、前の別名は生き返らない）。
+- 商品がその JAN を持った時点で別名は消える（登録、商品の変更、将来の経路、test の fixture のどれでも）。消えた別名は戻らない（その後にその商品が JAN を手放しても、前の別名は生き返らない）。
 - 別名の行は書き換えない（repo に更新の関数を置かない。消すのは上の trigger だけ）。別名の UPDATE は DB では拒まない（trigger は INSERT だけを縛る）。別名を更新する経路を足すときは、同じ不変条件の `BEFORE UPDATE` の拒否の trigger を同じ形で足す。商品は物理削除しない（INV-8）ので、`product_code` の参照は切れない。
-- 書く経路は BIZ-01 の商品 CSV の上書き（[30](../function-design/30-biz-product-service.md) BIZ-01-D9）だけ。読む経路は BIZ-01 の preview の warning（30 BIZ-01-D9 の「preview の warning」）と commit の判定表の J5（30 §4.9.2）だけ（問いの判定は `products.jan_code` だけを読み、別名を読まない）。
+- 書く経路は、JAN を直す商品の変更（[30](../function-design/30-biz-product-service.md) §4.9 の BIZ-01-D9）だけにする。
 
 ### migration（D-122、runtime の lane）
 
@@ -175,7 +174,7 @@
 ## 2. departments（部門マスタ）
 
 ### 役割
-商品の現在の所属を管理する。発番時は departments.id を2桁で表示する（1〜20はレジの部門キー、21はノンリンク）。
+商品の現在の所属を管理する。店内コードを付けるとき、departments.id を2桁で番号に入れる（1〜20はレジの部門キー、21はノンリンク）。
 
 ### カラム定義
 
@@ -187,7 +186,7 @@
 
 ### 初期データ（全21部門、C-1/C-3 2026-03-29 確定）
 
-部門の数や割当を今後変える可能性を owner は否定していない（owner回答2026-09-19）。
+部門の数や番号を今後変える可能性を owner は否定していない（owner回答2026-09-19）。
 
 | id | name | JAN無し商品 | 備考 |
 |----|------|-----------|------|

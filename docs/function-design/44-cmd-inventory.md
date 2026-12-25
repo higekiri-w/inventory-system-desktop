@@ -24,6 +24,8 @@ src-tauri/src/
 
 [42](42-cmd-sales-stocktake.md) §22.2 による。
 
+**商品のキー**: 応答の `product_code` は、画面が次の要求で送り返すためだけに持ち、描かない。番号は `jan_code` と `instore_code` を出す（[40](40-cmd-product.md)、D-214）。画面をつなぐ PR が、描いていないことを確かめる。
+
 **list操作のレイヤー呼び出し**: list操作もCMD→BIZ→IOの順で呼び出す。BIZ層にはページパラメータのバリデーション + repo直呼び防止ラッパーを置く。
 
 ---
@@ -37,7 +39,7 @@ CMD-02〜05で発生しうるBizError:
 | BizError | CmdError.kind | 発生場面 |
 |----------|--------------|---------|
 | ValidationFailed(msg) | "validation" | 入力バリデーション（空items、不正日付等） |
-| NotFound(msg) | "not_found" | 存在しない商品コード |
+| NotFound(msg) | "not_found" | 無い商品 |
 | IdempotencyConflict(msg) | "idempotency_conflict" | 同一冪等キーで異なるリクエスト |
 | DatabaseError(_) | "internal" | IO層エラー |
 
@@ -47,7 +49,7 @@ CMD-06で発生しうるBizError:
 
 | BizError | CmdError.kind | 発生場面 |
 |----------|--------------|---------|
-| NotFound(msg) | "not_found" | get_stock_detail: 存在しない商品コード |
+| NotFound(msg) | "not_found" | get_stock_detail: 無い商品 |
 | ValidationFailed(msg) | "validation" | 一覧取得の不正なパラメータ |
 | DatabaseError(_) | "internal" | IO層エラー |
 
@@ -67,8 +69,8 @@ fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<Co
 
 - `list_receiving_drafts`（view は active〈入力中〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みでは、確定の応答と下書きの `record_id` の一致を確かめる。読込み不能を0件にしない。既存行の `auto_numbers` は自動選択した番号の集合。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
 - `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は、届いた日（既定は今日）・問屋・取引先・備考（3 つとも任意）、行ID、商品名、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
-- `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合・2 つの答え（`year_answer`・`count_answers`。31 §12.3）を受ける。未完成の入力や別の版の確定を拒否する。商品の割当は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、再送の見分け方は [31](31-biz-inventory-service.md) に従う。
-- 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定済みなら `CommittedReceipt`（入庫結果・割当）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
+- `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合・2 つの答え（`year_answer`・`count_answers`。31 §12.3）を受ける。未完成の入力や別の版の確定を拒否する。商品の登録は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、再送の見分け方は [31](31-biz-inventory-service.md) に従う。
+- 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定済みなら `CommittedReceipt`（入庫結果・登録した商品）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
 - [40](40-cmd-product.md) と共通で不正入力は validation、異なる版や再送の不一致は idempotency_conflict、DB 障害は internal に変換する。既存の業務エラーの区別を保つ。読取不能や想定外の応答を確定失敗と断定しない。
 - §23.13 の両登録と bindings の再生成を行う。UI の文字列を途中で浮動小数に変えず、確定時に個数・cm、売価は円・原価は1/100円の整数へ変換する。型・範囲・往復は Rust と生成型の両側で検査する。
 
@@ -344,7 +346,7 @@ struct InventoryRecordQuery {
     date_from: Option<String>,        // YYYY-MM-DD
     date_to: Option<String>,          // YYYY-MM-DD
     record_id: Option<i64>,
-    product_keyword: Option<String>,  // 商品コード / 元JAN / 店内コード / 商品名
+    product_keyword: Option<String>,  // 元JAN / 店内コード / 商品名
     department_id: Option<i64>,
     status: Option<String>,           // None は "all" 相当 | "all" | "active" | "canceled" | "in_progress" | "replaced"
     page: u32,
@@ -777,7 +779,7 @@ struct MovementSourceLink {
 
 **設計判断 — is_voided=0 の暗黙フィルタ**: IO層の movement の読取りで `WHERE is_voided = 0` を常に付与する。取り消した記録の変動は返さない。
 
-**全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない。`MovementQuery` の商品コードを任意にすると、渡し忘れが全商品の結果に化けるからだ。
+**全商品の履歴との共有**: 並べて切る処理は `list_stock_history`（次の項）と 1 つの関数を使う。この command の引数と応答は変えない。`MovementQuery` の商品のキーを任意にすると、渡し忘れが全商品の結果に化けるからだ。
 
 **設計判断 — source link の責務**: IO層は movement の `reference_type/reference_id` と計数の `stocktake_id` を取得し、BIZ層が `source` を解決する。既知の `reference_type` は `label` と `route` を返す。`reference_type` または `reference_id` が NULL、または未知の値の場合は movement 行を残したまま `source=None` にする。棚卸しの評価に使っていない計数（進行中の棚卸しで打った数を含む）は `source=None`。
 
@@ -904,8 +906,8 @@ struct StockHistoryRow {
 | `stocktaken` | 棚卸し | 終えた棚卸しの評価に使った計数と、`stocktake` の変動（数えていない商品をまとめて 0 にした記録も入る） |
 | `registered` | 登録したときの数 | 元の記録が無い `receiving`（`INITIAL_STOCK_SQL`） |
 
-- 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。空白も入れて 100 字までで、商品コードの上限（[30](30-biz-product-service.md) の BIZ-01-D5）と同じく UTF-16 code unit で数え、超えたら SQL を組む前に `ValidationFailed` にする。
-- 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
+- 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 4 列（商品名・元JAN・店内コード・メーカー品番）のどれかに部分一致する。空白も入れて 100 字まで（UTF-16 code unit）で、超えたら SQL を組む前に `ValidationFailed` にする。
+- 検査: ページと日付は `list_movements` と同じ。商品のキーも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
 - 並び・`is_voided = 1` と取り消した計数を出さないこと・`source`・`total_count` は `list_movements` と同じ。
 - 前の在庫は返さない。数えた後に入れても、もう数えてあると答えた仕入れと、数えた日より前の日付の廃棄・振替は、在庫を動かさないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の D3、D-204）、`stock_after − quantity` は実際に無かった数になることがある。
 - 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
@@ -1021,7 +1023,7 @@ FROM inventory_movements m
 JOIN products p ON p.product_code = m.product_code
 WHERE m.is_voided = 0
   [AND m.product_code = ?] [AND m.business_date >= ?] [AND m.business_date <= ?]
-  [AND (p の 5 列のどれかに LIKE)]…   -- 語ごと
+  [AND (p の 4 列のどれかに LIKE)]…   -- 語ごと
   [AND m.movement_type = ?]
 
 SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
@@ -1097,7 +1099,7 @@ fn list_stock_history(
 2. 対応するrepo関数を呼び出し
 3. `DbError` → `BizError::DatabaseError` に変換して返す
 
-`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、長すぎる検索語と、商品コードも検索語も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
+`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、長すぎる検索語と、商品のキーも検索語も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
 
 #### product_service に追加する関数
 

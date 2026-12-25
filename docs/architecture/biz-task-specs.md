@@ -6,7 +6,7 @@
 
 SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)）。詳細な契約は下記の source の同名の節を正とする。
 
-- BIZ-01: [30](../function-design/30-biz-product-service.md)。店内コードの発番・群追加、初期在庫の movement と求め直し。
+- BIZ-01: [30](../function-design/30-biz-product-service.md)。商品のキーと番号、初期在庫の movement と求め直し。
 - BIZ-02 / BIZ-07: [31](../function-design/31-biz-inventory-service.md) / [36](../function-design/36-biz-integrity-check.md)。業務日付きの movement、求め直しの関数（写しを書く唯一の経路）、要再確認の判定。整合性は写しと求め直しの比較で、補正は求め直しを写しへ書く（操作ログの必須は変えない）。
 - BIZ-06: [35](../function-design/35-biz-stocktake-service.md)。計数の即保存（今の数だけ）、要再確認の一覧、始める・やめる・戻す、完了の条件（要再確認 0・未計数の片付け・基準日より後の初期在庫の選択・見せた一覧との一致）と評価額の非遡及。
 
@@ -17,17 +17,17 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 
 ### BIZ-01: 商品管理ロジック
 
-**タスク要求**: 商品マスタの登録・修正・廃番管理・店内コード発番・売価変更履歴記録・一括価格改定・取引先追加・価格履歴参照・一括インポートの業務ロジックを提供する
+**タスク要求**: 商品マスタの登録・修正・廃番管理・店内コード・売価変更履歴記録・一括価格改定・取引先追加・価格履歴参照・商品 CSV の読取りの業務ロジックを提供する
 
 **理由**: 商品マスタはシステムの中心であり、入出庫・棚卸しの全てがproductsテーブルを参照する。商品データの整合性を保つルールをBIZ層に集約することで、CMD層やUI層から直接DB操作する事故を防ぐ
 
 **【データ構造】**
 
 入力データ:
-- 商品登録: product_code（JANまたは自動発番）, name, department_id, selling_price, cost_price_centi, tax_rate, stock_unit, 初期在庫数, jan_code（任意）, maker_code（任意）, supplier_id（任意）
-- 商品修正: product_code（変更不可）, 変更対象フィールド群
+- 商品登録: name, department_id, selling_price, cost_price_centi, tax_rate, stock_unit, 初期在庫数, jan_code（任意）, maker_code（任意）, supplier_id（任意）
+- 商品修正: product_code（変更不可）, 変更対象フィールド群（jan_code を含む）
 - 廃番切替: product_code, is_discontinued
-- 一括インポート: CSVファイルバイト列
+- 商品 CSV の読取り: CSVファイルバイト列
 - 価格改定: product_code, new_selling_price, new_cost_price_centi, assign_supplier_id（任意）
 - 取引先追加: name, default_wholesaler_id（いつもの問屋。任意）
 - 価格履歴参照: product_code, limit
@@ -35,18 +35,18 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 出力データ:
 - 登録結果・同じ要求の再送は30 §4.2。
 - 検索結果: 商品一覧（ページング対応）、在庫数・売価・原価含む
-- 一括インポート結果: プレビューデータ（正常行/エラー行/重複行）、取込み結果サマリ
+- 商品 CSV の読取り結果: 店の商品と並べた行と、読めない行
 - 価格改定結果: product_code, changed, supplier_assigned
 - 価格履歴: old/new の売価・原価と changed_at（新しい順）
 
-内部で扱うテーブル: products, departments, suppliers, price_history, inventory_movements, 店内コードの採番表, operation_logs
+内部で扱うテーブル: products, departments, suppliers, price_history, inventory_movements, 店内コードの次の番号, 登録の再送表, operation_logs
 
 **【処理構造】**
 
 **商品新規登録:**
-1. product_codeの決定
-   - 元JANと店内コードを区別し、30 §4.2で不変キーを決める。
-   - product_codeの重複チェック（既存商品との衝突確認）
+1. キーと番号の決定（30 §4.2 手順 3・§4.3）
+   - キーは中の ID を新しく作る
+   - JAN があれば、店内コードと重ならないことと、同じ JAN の商品を見せて確かめたことを見る。無ければ店内コードを 1 つ付ける
 2. 入力バリデーション
    - name: 必須、空文字不可
    - department_id: departmentsに存在すること
@@ -61,6 +61,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 **商品修正:**
 1. product_codeで既存商品を取得（存在しなければエラー）
 2. 入力バリデーション（登録時と同じルール）
+2a. JAN を直すときは、登録と同じ決まりで番号を確かめる（30 §4.3）。外した商品に店内コードが無ければ付ける
 3. 売価または原価が変わる場合 → price_historyにINSERT（old/new両方記録）
 5. productsをUPDATE（updated_at更新）
 6. operation_logsに記録（operation_type='product_update', detail_jsonに変更前後）
@@ -76,24 +77,16 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 2. is_discontinuedを反転
 4. operation_logsに記録（operation_type='product_discontinue'）
 
-**店内コード発番**: 群追加・番号予約・CSV持込みの規則は30 §4.2–4.3、§4.8–4.9。
-
-**一括インポート:**
+**商品 CSV で足す（30 §4.8・§4.8.1）:**
 1. IO-03を呼んでファイル読込み＋エンコーディング判定＋パース
-2. ヘッダ検証（必須列の存在確認）
-3. 各行をバリデーション → 正常行/エラー行/重複行（product_codeが既存）に分類
-4. プレビューデータとして返す（ここでは保存しない）
-5. 利用者が「取り込む」を選択 → 重複行は「上書き」「スキップ」を行ごとに選択可能
-6. トランザクション内で正常行＋上書き対象行をINSERT/UPDATE
-7. 各商品について初期在庫ありならinventory_movementsにINSERT
-8. operation_logsに記録
+2. 見出しと各行を検査し、店の商品と並べて返す（保存しない）
+3. 利用者が選んだ新しい商品と売価・原価の直しを、表の登録（30 §4.2 の BIZ-01-D12）で一度に書く
 
-**前の JAN の別名（D-122、proposed・未実装）:**
-- 上書きで JAN を直す行のうち、前の JAN をその商品だけが持ち、新規の行がその JAN を持たない行に「前の番号のバーコードが付いた現物は店にありますか」を出す（既定「ない」。上書きの選択に依らない条件で広めに出す）。「ある」の行は、commit が実際の上書きの選択で 30 BIZ-01-D9 の判定表を満たすとき（取込みの後にその JAN を誰も持たない等）だけ前の JAN を別名として残し、満たさなければ判定表の error で全体を戻す。商品が JAN を持つと、その JAN の別名は DB の trigger が消す
+**前の JAN の別名（D-122、proposed・未実装）:** JAN を直すときに、前の番号のバーコードが付いた現物が店にあるかを聞き、あると答えた商品だけ前の JAN を残す（30 §4.9）。
 
 **【制御構造】**
-- 予約・再送結果と商品・初期在庫を同じ書込みTXで確定する。
-- 一括インポートは「プレビュー」と「コミット」が別リクエスト。プレビュー結果はフロントエンド側で保持し、コミット時にバックエンドへ送信
+- 次の番号・再送結果と商品・初期在庫を同じ書込みTXで確定する。
+- 商品 CSV は、読取りと登録が別の要求。読んだ結果は画面が持ち、選んだものだけを登録の要求で送る
 - 商品修正中に他の操作が同じ商品を触るケース → 1人運用なので楽観ロック不要。将来拡張でupdated_at一致チェックを追加可能
 
 ---

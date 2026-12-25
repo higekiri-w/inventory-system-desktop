@@ -124,7 +124,6 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 商品管理 | `product_create` | 商品登録 |
 | 商品管理 | `product_update` | 商品修正 |
 | 商品管理 | `product_discontinue` | 廃番切替 |
-| 商品管理 | `product_import` | 商品一括インポート |
 | 商品管理 | `product_price_revise` | 一括価格改定 |
 | 取引先管理 | `supplier_rename` | 取引先の改名 |
 | 取引先管理 | `partner_merge` | 取引先のまとめ（D-209） |
@@ -299,7 +298,12 @@ fn restore_backup(
 ) -> Result<RestoreBackupResult, CmdError>
 ```
 
-`RestoreBackupResult` は `backup_created_at: String`（選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元の前の値の 1 組（71 MNT-01-D14。出どころは 71 §71.7 手順 6a の 6 の拾い方で決まり、どこからも採れなければ `null`）を持つ。欠落がなければ空の一覧を返す。保存先の設定 `restore_missing_products` は、空の一覧でも key が在ることが「復元した DB」の印になる（71 §71.7 手順 6a の 6）ので、復元のほかでは書かない。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`previous`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`previous` の形は下の表（`RestorePreviousProduct`）。71 §71.7 手順6a の 6 で元JANを空にした品の一覧も返す（TD-1278。この復元が空にした品と、控えの一覧に残っていて復元先で今も元JANが空の品）: 一覧が `jan_cleared_products`、各項目が `product_code`・`name`（元JANを空にした品の不変キーと品名）・`number`（外した13桁）・`holder_product_code`・`holder_name`（番号を受け取った品の不変キーと、取得できた品名）（`RestoreJanClearedProduct`。`restore_jan_cleared_products` に保存する JSON も同じ形）。無ければ空の一覧を返す。
+`RestoreBackupResult` は次の 2 つを返す。
+
+- `backup_created_at: String`: 選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名。
+- `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（JAN の商品は `null`）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
+
+同じ一覧を、設定 `restore_missing_products` に同じ形の JSON で残す。復元のほかでは書かない。設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。画面は一覧のキーを `create_product` の `reregister` に渡して、消えた商品を入れ直す（[30](30-biz-product-service.md) §4.2 手順 3）。一覧から 1 行を外す command は、キーだけを受ける形で、復元の画面をつなぐ PR が作る。
 
 `RestorePreviousProduct`（復元の前の値の 1 組。TD-1284・TD-1285・TD-1288・TD-1292、71 MNT-01-D14。登録し直す画面が欄に入れる。`is_discontinued` は欄に入れず、一覧が伝える）:
 
@@ -320,14 +324,14 @@ fn restore_backup(
 
 持たない値: 作成・更新の日時。
 
-**2 つの一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` と `restore_jan_cleared_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestorePreviousStockRange`・`RestoreJanClearedProduct`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。`stock_range` が値の行は `low <= stock_quantity <= high` を満たす（発注 1541 の Finding C4。`low <= high` は products の CHECK〈[master-tables](../db-design/master-tables.md)〉、代表の値が範囲の内にあることは 31 の `DerivedStock` が保つ並び〈写しの値は、範囲を作る選び方の 1 つ。ADR SPEC-STK-CNT-D2〉。両端が等しい範囲は正しい）。書く所（71 §71.7 手順 2a が商品の写しから作る 1 組）は、この並びに合わない 1 組を書かず、その品の商品キーと店内コードの組は残す（1 組は 71 §71.7 手順 6a の 6 の拾い方の次。発注 1544 の Finding K1）。読む所（71 §71.7 の手順 2a・6a と画面）は、欄が 1 つでも欠けた行と、この並びに合わない行（欄は全部ある）を「行の形が違う」として扱い、`null` と読み替えず、並びを入れ替えて読まない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけた後の扱いは読む所ごとに決まっている: 復元先の DB を読む手順 6a は復元を巻き戻し、復元の前の DB を読む手順 2a は記録を残して復元を続け（71 §71.7）、画面は読取りの失敗を出す。
+**一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestorePreviousStockRange`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。`stock_range` が値の行は `low <= stock_quantity <= high` を満たす（`low <= high` は products の CHECK〈[master-tables](../db-design/master-tables.md)〉、代表の値が範囲の内にあることは 31 の `DerivedStock` が保つ並び〈写しの値は、範囲を作る選び方の 1 つ。ADR SPEC-STK-CNT-D2〉。両端が等しい範囲は正しい）。書く所（71 §71.7 手順 2a）は、この並びに合わない 1 組を書かず、その商品のキーと店内コードは残す。読む所（71 §71.7 の手順 2a・6a と画面）は、欄が 1 つでも欠けた行と、この並びに合わない行を「行の形が違う」として扱い、`null` と読み替えず、並びを入れ替えて読まない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけたら、復元は記録を残してその一覧を引き継がずに続け（71 §71.7）、画面は読取りの失敗を出す。
 
 **処理ステップ**:
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得
 2. `db_path = app_data_dir.join("inventory.db")`（ファイルパス。ディレクトリではない）
 3. DB Mutexのロックを取得
 4. `std::mem::replace` で現在の `DbConnection` を取り出す（一時的にin-memory接続を入れる）
-5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path, biz::instore_code::allows_pair, biz::instore_code::is_instore_code_shape)` で分岐する（4 つ目は番号の許す組、5 つ目の `is_instore_code: fn(&str) -> bool` は店内コードの形の判定。決まりは BIZ が持ち、MNT は BIZ を呼ばないので CMD が渡す。71 §71.7 ステップ 6a の 5・6）。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
+5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path)` で分岐する。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
 6. **`?`で早期returnしてはならない**（Mutex内のdummy接続が残るため。71 §71.7「重要: 失敗時の契約」参照）
 
 **注意**: リストア中は他のコマンドがブロックされる（Mutexロック中）。単一ユーザーアプリのため問題なし。本 command の CMD→MNT 直接呼び出しは D-060 (a) の正規経路（DB 接続所有権の交換を要する保守 orchestration に該当）。
@@ -391,12 +395,12 @@ UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchご�
 | `test_list_operation_logs_req902_filter_type` | 日付両方省略時の既存operation_type filter | REQ-902 |
 | `test_find_distinct_operation_types_req902_dedup_order_unknown_and_empty` | empty、重複排除、昇順、未知値保持 | REQ-902 |
 
-§43.9 の復元の結果と、2 つの一覧の行の形の決まり（71 MNT-01-D14）:
+§43.9 の復元の結果と、一覧の行の形の決まり（71 MNT-01-D14）:
 
 | 対象 | 検証内容 | REQ |
 |---|---|---|
 | `RestoreMissingProduct`・`RestorePreviousProduct` の wire（`test_wire_revisit_req101_req104_numbers_keep_leading_zero_and_null_and_reject_numeric_input`） | 番号の先頭の 0・`null`・入れ子の `previous` と `stock_range` が、保存する JSON と結果で同じ形で往復する | REQ-101 / REQ-104 |
-| 行の形の決まり（読む所: 71 §71.7 手順 2a・6a。`test_restore_missing_req901_row_shape_rule_rejects_missing_fields_and_out_of_order_range`、`test_restore_assignment_req901_unreadable_jan_cleared_list_in_backup_rolls_restore_back`） | 欄が 1 つでも欠けた行と、範囲の値の並びに合わない行を、`null` と読み替えず形が違う行として扱う。欄の集合は型の定義から決まり、試験は欄の名を並べない | REQ-901 |
+| 行の形の決まり（読む所: 71 §71.7 手順 2a・6a。`test_restore_missing_req901_row_shape_rule_rejects_missing_fields_and_out_of_order_range`） | 欄が 1 つでも欠けた行と、範囲の値の並びに合わない行を、`null` と読み替えず形が違う行として扱う。欄の集合は型の定義から決まり、試験は欄の名を並べない | REQ-901 |
 
 #### 43.12.1 REQ-902/REQ-905 traceability 是正（UI-11c-D12）
 

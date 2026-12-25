@@ -62,7 +62,7 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 明細ID |
 | receiving_record_id | INTEGER | FK → receiving_records.id, NOT NULL | 親ヘッダ |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL | 商品のキー |
 | quantity | INTEGER | NOT NULL | 入庫数量（個 or cm） |
 | cost_price_centi | INTEGER | NOT NULL | 入庫時点の原価（1/100 円。単価変動に対応） |
 | next_year | INTEGER | NULLABLE, CHECK IN (0, 1) | 年内に払うか翌年に払うかの答え（1 = 翌年、0 = 年内、NULL = 聞いていない。D-204） |
@@ -124,7 +124,7 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 明細ID |
 | disposal_record_id | INTEGER | FK → disposal_records.id, NOT NULL | 親ヘッダ |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL | 商品のキー |
 | quantity | INTEGER | NOT NULL | 数量 |
 | cost_price_centi | INTEGER | NOT NULL | 原価（1/100 円。ロス金額の計算用） |
 
@@ -155,7 +155,7 @@ D-143。BIZ は [31](../function-design/31-biz-inventory-service.md) の `create
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 明細ID |
 | transfer_record_id | INTEGER | FK → transfer_records.id, NOT NULL | 親ヘッダ |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL | 商品のキー |
 | direction | TEXT | NOT NULL, CHECK(direction IN ('out','in')) | `out` = 減らす商品（元）、`in` = 増やす商品（先） |
 | quantity | INTEGER | NOT NULL, CHECK(quantity > 0) | 数量（その商品の在庫の数量の単位。個数は 1 単位、長さは cm。符号は持たず、向きは direction） |
 

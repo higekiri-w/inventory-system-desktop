@@ -6,7 +6,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D9）の詳細を、各文書の同名の節へ展開した。
 
-D-188 の店内コードは、商品登録・CSV が 30、復元が 71 にある。会計の行の品の照合と、店内コードの紙は [Square の ADR](adr/2026-12-18-square-register.md) を参照。
+商品のキーと店内コード（D-214）は、商品登録・商品の変更・CSV が 30、復元が 71 にある。会計の行の品の照合と、店内コードの紙は [Square の ADR](adr/2026-12-18-square-register.md) を参照。
 
 | 境界 | 詳細の source |
 |---|---|
@@ -47,7 +47,7 @@ D-188 の店内コードは、商品登録・CSV が 30、復元が 71 にある
 
 ### 商品の表入力と入庫の下書き（D-191）
 
-商品登録・入庫 → [商品のコマンド](function-design/40-cmd-product.md)・[入庫のコマンド](function-design/44-cmd-inventory.md) → [採番・登録](function-design/30-biz-product-service.md)・[入庫確定](function-design/31-biz-inventory-service.md) → [下書き](db-design/transaction-tables.md)。
+商品登録・入庫 → [商品のコマンド](function-design/40-cmd-product.md)・[入庫のコマンド](function-design/44-cmd-inventory.md) → [番号・登録](function-design/30-biz-product-service.md)・[入庫確定](function-design/31-biz-inventory-service.md) → [下書き](db-design/transaction-tables.md)。
 
 ## 目次
 
@@ -58,7 +58,6 @@ D-188 の店内コードは、商品登録・CSV が 30、復元が 71 にある
 - [IO-01: 商品・部門・取引先リポジトリ](function-design/20-io-product-repo.md) — product_repo, system_repo, stocktake_repo + 棚卸しリポジトリ拡張(BIZ-06用)
 - [IO-01 追加: 在庫変動リポジトリ](function-design/21-io-inventory-repo.md) — 入庫/廃棄/振替repos、計数、在庫の動きの履歴
 - [IO-03: 商品マスタCSVインポーター](function-design/26-io-product-csv-importer.md) — parse_product_csv（純関数、DB非依存）
-- [IO-05: レポートCSVエクスポーター](function-design/27-io-report-csv-exporter.md) — export_csv（UTF-8 BOM付き、純関数）
 
 ### MNT層（保守）
 - [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice。D-114・D-130、実装済み）
@@ -67,7 +66,7 @@ D-188 の店内コードは、商品登録・CSV が 30、復元が 71 にある
 - [MNT-04: アプリケーション診断ログ](function-design/70-mnt-diagnostic-log.md) — init_diagnostics, cleanup_old_log_files, 既存コードへのtracing埋め込み方針
 
 ### BIZ層（ビジネスロジック）
-- [BIZ-01: 商品管理ロジック](function-design/30-biz-product-service.md) — create/update/toggle/search/generate_code + preview_import/commit_import
+- [BIZ-01: 商品管理ロジック](function-design/30-biz-product-service.md) — create/update/toggle/search、店内コード、表の登録、商品 CSV の読取り
 - [BIZ-02: 在庫変動ロジック](function-design/31-biz-inventory-service.md) — apply_stock_change, create_receiving/disposal/transfer
 - [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a。まだどこからも呼ばない）
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start / cancel / reopen_stocktake, save_stock_count, cancel_stock_count, zero_uncounted_items, read_stocktake_board, preview_completion, complete_stocktake
@@ -75,7 +74,7 @@ D-188 の店内コードは、商品登録・CSV が 30、復元が 71 にある
 - [BIZ-09: システム設定・操作ログ](function-design/38-biz-system-service.md) — 設定の取得と更新、操作ログの日付検証と検索（D-060）。
 
 ### CMD層（Tauriコマンド）
-- [CMD-01: 商品コマンド群](function-design/40-cmd-product.md) + 一括インポート
+- [CMD-01: 商品コマンド群](function-design/40-cmd-product.md) + 商品 CSV の読取り
 - [CMD-10/11部分: 棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md) — CMD-10 は棚卸し、CMD-11 は整合性の検査と修正。
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md) — 入庫/廃棄/振替(create/list), 在庫照会(detail/low_stock/movements)
 - [CMD-11残り: 設定・ログ・バックアップコマンド群](function-design/43-cmd-settings-log.md) — settings CRUD, list_logs（UI-11c-D2/D3 期間拡張）, list_log_operation_types（新規、UI-11c-D4）, backup/restore
