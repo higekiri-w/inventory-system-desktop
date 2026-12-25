@@ -1455,26 +1455,24 @@ fn test_partner_req107_unreadable_draft_does_not_stop_the_merge() {
 fn test_partner_req107_default_wholesaler_is_one_or_none() {
     // REQ-107 / 30 §4.7.6: いつもの問屋は 1 つか直接。無い問屋と無いメーカーは NotFound
     let (_dir, db) = partners();
-    for (supplier, house, ok) in [
-        (1, Some(3), true),
-        (1, None, true),
-        (1, Some(9), false),
-        (9, None, false),
+    for (supplier, house, ok, first) in [
+        (1, Some(3), true, Some(3)),
+        (1, None, true, None),
+        (1, Some(9), false, None),
+        (9, None, false, None),
     ] {
-        let result = set_supplier_default_wholesaler(&db, supplier, house);
-        match result {
-            Ok(()) => {
-                assert!(ok);
-                let saved = list_suppliers_with_usage(&db).unwrap();
-                let houses: Vec<_> = saved
-                    .iter()
-                    .map(|s| (s.id, s.default_wholesaler_id))
-                    .collect();
-                assert!(houses.contains(&(supplier, house)) && houses.contains(&(2, Some(2))));
-            }
+        match set_supplier_default_wholesaler(&db, supplier, house) {
+            Ok(()) => assert!(ok),
             Err(BizError::NotFound(_)) => assert!(!ok),
             other => panic!("{other:?}"),
         }
+        // 断った後も、前に保存した問屋のまま
+        let houses: Vec<_> = list_suppliers_with_usage(&db)
+            .unwrap()
+            .iter()
+            .map(|s| (s.id, s.default_wholesaler_id))
+            .collect();
+        assert!(houses.contains(&(1, first)) && houses.contains(&(2, Some(2))));
     }
 }
 
