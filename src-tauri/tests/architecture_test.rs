@@ -457,6 +457,11 @@ const DB_IO_REEXPORT_ALLOWLIST: &[(&str, &str, &str)] = &[
         "crate::db::product_repo::PriceHistoryEntry",
     ), // :17
     (
+        "biz/product_service.rs",
+        "PartnerKind",
+        "crate::db::product_repo::PartnerKind",
+    ), // まとめる相手の種類（30 §4.7.5、40 の入力型は IO の enum）
+    (
         "mnt/backup.rs",
         "open_existing_database",
         "crate::db::open_existing_database",

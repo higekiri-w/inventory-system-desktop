@@ -34,6 +34,7 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 
 - 新規は期待版0の挿入だけ。更新はID・期待版・遷移元の状態を同時に照合する。更新件数0なら再読込み。保存応答を失った場合も同じIDを照合し、内容が違うときは未保存の入力を残して競合を示す。古い応答で新しい文字を戻さない。読めない版を空で上書きしない。
 - 削除と復帰は入力中と削除済みの間だけ。日時・対象ID・操作を同じトランザクションでログに記録し、明細本文をログに写さない。物理削除・期限削除をしない。別の下書き、確定した記録、未完了の仕入れには作用しない。
+- メーカーか問屋のまとめと取り消し（D-209）は、状態を問わず `payload` の相手の ID を付け替え、付け替えた数だけ版を進める。最終保存日時は変えない（[30](../function-design/30-biz-product-service.md) §4.7.5）。
 - 確定は、[31](../function-design/31-biz-inventory-service.md) の業務記録と確定済みへの変更を 1 つのトランザクションで書く（D-205）。版は確定で 1 つ進む。途中で失敗すれば何も残らず、下書きは同じ版の入力中のまま。
 - 結果が分からないときは、同じ要求をもう一度送る。前の結果を返すか断るかは、31 の「下書きからの確定」1 が決める。確定の応答、record_id、送信のキーで見つけた入庫の 3 つの ID が食い違えば、結果を返さない。二重確定、異なる要求や削除との競合を合成データで検査する。
 
@@ -70,21 +71,20 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 ### 設計意図
 - **ヘッダ＋明細に分けた理由**: 1回の入庫で複数商品を記録する（伝票1枚=ヘッダ1件、商品行=明細N件）。画面ラフの入庫リストがこの構造
 - **cost_price_centiを明細に持つ理由**: 入庫時点の原価を記録。商品マスタの原価は後から変わる可能性があるが、入庫時にいくらで仕入れたかは変わらない事実
-- `receiving_records.supplier_id` は取引先統合（SPEC-SUP-D4）で残す側の取引先へ付け替わり得る。統合は同一実体の重複解消であり、入庫日・明細・原価の事実は変更しない
-- **問屋と、年内か翌年かの答え（D-178・D-204）**: 年末の評価で、請求が翌年になる仕入れを外すために持つ（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので、問屋は header に持つ（`suppliers` は商品のメーカー/ブランドで、問屋とは別。[master-tables](master-tables.md) §3a）。問屋を保存の後に直す経路は持たない（直しは取消と入れ直し。D-163）。答えは、終える前の一覧で明細ごとに替えられるので、明細に持つ（[35](../function-design/35-biz-stocktake-service.md) §20.4a）
+- `receiving_records` の `supplier_id` と `wholesaler_id` は、同じ相手の重複をまとめると、残した側へ付け替わる（SPEC-SUP-D4・D-209）。入庫日・明細・原価は変わらない
+- **問屋と、年内か翌年かの答え（D-178・D-204）**: 年末の評価で、請求が翌年になる仕入れを外すために持つ（[ADR SPEC-STK-CNT-D6](../adr/2026-10-16-stocktake-count-placement.md) の「翌年の分」）。1 枚の納品書は 1 つの問屋から来るので、問屋は header に持つ（`suppliers` は商品のメーカー/ブランドで、問屋とは別。[master-tables](master-tables.md) §3a）。1 件の入庫だけの問屋を、保存の後に直す道は持たない（取消と入れ直しをする。D-163）。答えは、終える前の一覧で明細ごとに替えられるので、明細に持つ（[35](../function-design/35-biz-stocktake-service.md) §20.4a）
 
 ### 入出庫記録追跡と取消の列（D-163）
 
 入庫、廃棄・破損、振替の各ヘッダは、後から一覧・詳細で追える業務記録として扱う（[65-inventory-record-traceability.md](../function-design/65-inventory-record-traceability.md) §65.6）。同一キーの再送と内容不一致の判定は [入出庫BIZ](../function-design/31-biz-inventory-service.md) を参照する。
 
-**取消の列**: `receiving_records`・`disposal_records`・`transfer_records`（振替、§11a-11b）の 3 つのヘッダが次の 2 列を持つ。
+**取消の列**: `receiving_records`・`disposal_records`・`transfer_records`（振替、§11a-11b）の 3 つのヘッダが次の列を持つ。
 
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
 | canceled_at | TEXT | NULLABLE | 取消の日時（`YYYY-MM-DDTHH:MM:SS`、ローカル時刻。`created_at` と同じ形）。NULL なら有効 |
-| cancel_reason | TEXT | NULLABLE、CHECK: `(canceled_at IS NULL) = (cancel_reason IS NULL)` かつ `cancel_reason IS NULL OR length(trim(cancel_reason)) > 0` | 取消の理由（必須。BIZ が前後の空白を除いて書く。CHECK の `trim` は半角空白だけを除き、全角空白・tab だけの理由は BIZ が拒む〈31 §12.6c〉） |
 
-- 取消は物理削除しない。ヘッダに 2 列を書き、その記録の `inventory_movements` を `is_voided=1` にして、その商品を同じ TX で求め直す（逆向きの movement は作らない）。明細の行は変えない。
+- 取消は物理削除しない。ヘッダに `canceled_at` を書き、その記録の `inventory_movements` を `is_voided=1` にして、その商品を同じ TX で求め直す（逆向きの movement は作らない）。明細の行は変えない。
 - 状態の列・訂正の列は持たない（状態は `canceled_at` の有無。訂正は取り消してから入れ直す。65 TRACE-D5）。
 - 各業務記録詳細は関連 `inventory_movements`（無効にしたものを除く）を表示し、商品別在庫変動履歴からも元記録へ戻れるようにする。
 
@@ -125,14 +125,11 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 | id | INTEGER | PK AUTOINCREMENT | 明細ID |
 | disposal_record_id | INTEGER | FK → disposal_records.id, NOT NULL | 親ヘッダ |
 | product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
-| disposal_type | TEXT | NOT NULL | 種別。'disposal'（廃棄）/ 'damage'（破損）/ 'other' |
 | quantity | INTEGER | NOT NULL | 数量 |
 | cost_price_centi | INTEGER | NOT NULL | 原価（1/100 円。ロス金額の計算用） |
-| reason | TEXT | NOT NULL | 理由（例: 袋破れ、色焼け） |
 
 ### 設計意図
 - **cost_price_centiを明細に持つ理由**: ロス原価の合計を画面で表示するため（棚卸し時のロス把握）。商品マスタの原価は変わる可能性があるが、廃棄時点の原価を記録しておく
-- **disposal_typeを明細に持つ理由**: 1回の記録で「破損1件＋廃棄2件」のように種別が混在できる
 
 ## 11a-11b. transfer_records + transfer_items（振替〈詰め替え・切り分け〉の記録）
 
@@ -150,8 +147,7 @@ D-143。BIZ は [31](../function-design/31-biz-inventory-service.md) の `create
 | idempotency_key | TEXT | NOT NULL, 非空CHECK, UNIQUE INDEX | 再送を識別するキー |
 | request_fingerprint | TEXT | NOT NULL, 非空CHECK | 同じキーでの内容不一致を検出 |
 | created_at | TEXT | NOT NULL | 作成日時（YYYY-MM-DDTHH:MM:SS） |
-| canceled_at | TEXT | NULLABLE | 取消の日時（§4-5 の「取消の列」と同じ列と CHECK。D-163） |
-| cancel_reason | TEXT | NULLABLE、CHECK は §4-5 の「取消の列」と同じ | 取消の理由（D-163） |
+| canceled_at | TEXT | NULLABLE | 取消の日時（§4-5 の「取消の列」と同じ。D-163） |
 
 ### transfer_items カラム定義
 

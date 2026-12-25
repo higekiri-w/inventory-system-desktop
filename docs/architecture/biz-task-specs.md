@@ -29,7 +29,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 - 廃番切替: product_code, is_discontinued
 - 一括インポート: CSVファイルバイト列
 - 価格改定: product_code, new_selling_price, new_cost_price_centi, assign_supplier_id（任意）
-- 取引先追加: name
+- 取引先追加: name, default_wholesaler_id（いつもの問屋。任意）
 - 価格履歴参照: product_code, limit
 
 出力データ:
@@ -116,7 +116,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 
 廃棄固有の入力:
 - disposal_record: disposal_date
-- disposal_items[]: product_code, disposal_type('disposal'/'damage'/'other'), quantity, cost_price_centi, reason
+- disposal_items[]: product_code, quantity, cost_price_centi
 
 出力データ:
 - 処理結果: 成功/失敗、変動後の在庫数、在庫マイナス警告の有無
@@ -141,7 +141,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 - ヘッダ・明細（年内か翌年かの答えつき）・共通在庫変動処理（もう数えてあるかの答えを `in_count_id` に渡す）・操作ログを一緒に確定する
 
 **廃棄・破損記録の処理手順:**
-1. 入力バリデーション（quantity > 0, cost_price_centi >= 0, reason非空）
+1. 入力バリデーション（quantity > 0, cost_price_centi >= 0）
 2. トランザクション内で実行
    - disposal_recordsにINSERT → record_idを取得
    - 各disposal_itemについて:
@@ -183,7 +183,7 @@ D-191。[表だけの確定](../function-design/30-biz-product-service.md) は B
 
 - 開始は header だけを作る（進行中は1件まで）。始めた後の計数がある商品が「数えた」。やめても数は残る
 - 戻すと、終えた棚卸しを差し替える新しい棚卸しが始まる。前の額と明細は変わらない
-- 計数は `stock_counts` に足し（消さない・書き換えない）、在庫の写しを記録から求め直す（`recompute_stock`）
+- 計数は `stock_counts` に足し（消さず、取り消した日時のほかは書き換えない）、在庫の写しを記録から求め直す（`recompute_stock`）
 - 完了は未計数・要再確認・基準日より後の初期在庫の選択漏れを検査し、通れば商品ごとの明細（使った計数・差異・評価の原価と数量）を書いて total_cost を求める（[35 §20.5a](../function-design/35-biz-stocktake-service.md#205a-評価額の計算価格の基準数量と店の丸め)）。在庫を動かす movement は作らない
 - 年内か翌年かの答えは仕入れの明細が持ち、終える前の一覧で明細ごとに替える。答えの無い候補があれば合計を出さず、終えられない（[35 §20.4a](../function-design/35-biz-stocktake-service.md)）
 - 棚卸し中も入出庫は止めない（計数に入るかは、保存の順と、廃棄・振替は日付、仕入れはもう数えてあるかの答えで決まる。ADR SPEC-STK-CNT-D3）

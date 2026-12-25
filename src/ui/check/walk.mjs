@@ -75,6 +75,8 @@ function type(text) {
 
 go(home);
 for (let k = 0; k < Number(process.env.STEPS); k++) {
+  // happy-dom が WeakRef で触れた物は、同期の処理が続く間は捨てられない。操作ごとに 1 度切って、メモリを半分にする
+  await new Promise(setImmediate);
   if (rnd(100) < 5) {
     go(rnd(5) ? home : menu[rnd(menu.length)]);
     continue;

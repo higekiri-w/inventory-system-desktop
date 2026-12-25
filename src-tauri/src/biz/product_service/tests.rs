@@ -3,7 +3,7 @@ use crate::db::test_support::{new_product, setup_test_db};
 use serial_test::serial;
 
 fn seed_named_supplier(conn: &DbConnection, name: &str) -> i64 {
-    product_repo::find_or_create_supplier(conn, name)
+    product_repo::find_or_create_supplier(conn, name, None)
         .unwrap()
         .id
 }
@@ -1247,8 +1247,8 @@ fn test_list_suppliers_req101_biz_wrapper_returns_all_suppliers() {
     // REQ-101 / 30 §4.7.1: 取引先候補は current product / current page ではなく、
     // BIZ -> IO の list_suppliers から master data 全件を取得する。
     let (_dir, conn) = setup_test_db();
-    product_repo::find_or_create_supplier(&conn, "テスト取引先A").unwrap();
-    product_repo::find_or_create_supplier(&conn, "テスト取引先B").unwrap();
+    product_repo::find_or_create_supplier(&conn, "テスト取引先A", None).unwrap();
+    product_repo::find_or_create_supplier(&conn, "テスト取引先B", None).unwrap();
 
     let result = list_suppliers(&conn).unwrap();
 
@@ -3234,7 +3234,7 @@ fn test_revise_product_price_req105_writes_operation_log() {
 fn test_revise_product_price_req106_assigns_null_supplier_id() {
     let (_dir, mut conn) = setup_test_db();
     let code = create_price_revision_product(&mut conn);
-    let supplier = create_supplier(&conn, "合成取引先A".to_string()).unwrap();
+    let supplier = create_supplier(&conn, "合成取引先A".to_string(), None).unwrap();
     let mut input = revision_input(&code);
     input.assign_supplier_id = Some(supplier.id);
     let result = revise_product_price(&mut conn, input).unwrap();
@@ -3248,8 +3248,8 @@ fn test_revise_product_price_req106_assigns_null_supplier_id() {
 #[test]
 fn test_revise_product_price_req106_keeps_existing_supplier_id() {
     let (_dir, mut conn) = setup_test_db();
-    let first = create_supplier(&conn, "合成取引先A".to_string()).unwrap();
-    let second = create_supplier(&conn, "合成取引先B".to_string()).unwrap();
+    let first = create_supplier(&conn, "合成取引先A".to_string(), None).unwrap();
+    let second = create_supplier(&conn, "合成取引先B".to_string(), None).unwrap();
     let mut request = default_create_request();
     request.supplier_id = Some(first.id);
     let code = create_product(&mut conn, request).unwrap().product_code;
@@ -3281,7 +3281,7 @@ fn test_revise_product_price_req106_unknown_supplier_id_not_found() {
 fn test_revise_product_price_req106_assigns_supplier_when_price_unchanged() {
     let (_dir, mut conn) = setup_test_db();
     let code = create_price_revision_product(&mut conn);
-    let supplier = create_supplier(&conn, "合成取引先".to_string()).unwrap();
+    let supplier = create_supplier(&conn, "合成取引先".to_string(), None).unwrap();
     let before_logs = price_revision_log_count(&conn);
     let result = revise_product_price(
         &mut conn,
@@ -3463,7 +3463,7 @@ fn test_revise_product_price_req105_tx_atomicity_rollback() {
 #[test]
 fn test_create_supplier_req106_trims_and_creates() {
     let (_dir, conn) = setup_test_db();
-    let supplier = create_supplier(&conn, "  合成取引先  ".to_string()).unwrap();
+    let supplier = create_supplier(&conn, "  合成取引先  ".to_string(), None).unwrap();
     assert_eq!(supplier.name, "合成取引先");
     assert_eq!(product_repo::list_suppliers(&conn).unwrap().len(), 1);
 }
@@ -3472,7 +3472,7 @@ fn test_create_supplier_req106_trims_and_creates() {
 fn test_create_supplier_req106_rejects_empty_name() {
     let (_dir, conn) = setup_test_db();
     assert!(matches!(
-        create_supplier(&conn, " \t ".to_string()),
+        create_supplier(&conn, " \t ".to_string(), None),
         Err(BizError::ValidationFailed(_))
     ));
     assert!(product_repo::list_suppliers(&conn).unwrap().is_empty());
@@ -3481,8 +3481,8 @@ fn test_create_supplier_req106_rejects_empty_name() {
 #[test]
 fn test_create_supplier_req106_returns_existing_row_for_duplicate_name() {
     let (_dir, conn) = setup_test_db();
-    let first = create_supplier(&conn, "合成取引先".to_string()).unwrap();
-    let second = create_supplier(&conn, " 合成取引先 ".to_string()).unwrap();
+    let first = create_supplier(&conn, "合成取引先".to_string(), None).unwrap();
+    let second = create_supplier(&conn, " 合成取引先 ".to_string(), None).unwrap();
     assert_eq!(first.id, second.id);
     assert_eq!(product_repo::list_suppliers(&conn).unwrap().len(), 1);
 }
@@ -3704,7 +3704,7 @@ fn test_merge_suppliers_repoints_products_and_receiving_records_then_deletes_req
     seed_supplier_product(&conn, "MERGE-T1", target_id);
     seed_supplier_receiving(&conn, "merge-receiving", source_id);
 
-    let result = merge_suppliers(&mut conn, source_id, target_id).unwrap();
+    merge_partners(&mut conn, PartnerKind::Supplier, source_id, target_id).unwrap();
     let source_products: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM products WHERE supplier_id=?1",
@@ -3733,10 +3733,6 @@ fn test_merge_suppliers_repoints_products_and_receiving_records_then_deletes_req
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(
-        (result.products_updated, result.receiving_records_updated),
-        (2, 1)
-    );
     assert_eq!((source_products, target_products), (0, 3));
     assert_eq!((source_receivings, target_receivings), (0, 1));
     assert!(product_repo::find_supplier_by_id(&conn, source_id)
@@ -3749,7 +3745,7 @@ fn test_merge_suppliers_rejects_same_id_req107() {
     let (_dir, mut conn) = setup_test_db();
     let supplier_id = seed_named_supplier(&conn, "自己統合不可");
     assert!(matches!(
-        merge_suppliers(&mut conn, supplier_id, supplier_id),
+        merge_partners(&mut conn, PartnerKind::Supplier, supplier_id, supplier_id),
         Err(BizError::ValidationFailed(_))
     ));
     assert!(product_repo::find_supplier_by_id(&conn, supplier_id)
@@ -3763,16 +3759,16 @@ fn test_merge_suppliers_not_found_req107() {
     let source_id = seed_named_supplier(&conn, "再実行元");
     let target_id = seed_named_supplier(&conn, "再実行先");
     assert!(matches!(
-        merge_suppliers(&mut conn, 999_999, target_id),
+        merge_partners(&mut conn, PartnerKind::Supplier, 999_999, target_id),
         Err(BizError::NotFound(_))
     ));
     assert!(matches!(
-        merge_suppliers(&mut conn, source_id, 999_999),
+        merge_partners(&mut conn, PartnerKind::Supplier, source_id, 999_999),
         Err(BizError::NotFound(_))
     ));
-    merge_suppliers(&mut conn, source_id, target_id).unwrap();
+    merge_partners(&mut conn, PartnerKind::Supplier, source_id, target_id).unwrap();
     assert!(matches!(
-        merge_suppliers(&mut conn, source_id, target_id),
+        merge_partners(&mut conn, PartnerKind::Supplier, source_id, target_id),
         Err(BizError::NotFound(_))
     ));
 }
@@ -3791,7 +3787,7 @@ fn test_merge_suppliers_single_tx_rollback_on_failure_req107() {
     )
     .unwrap();
 
-    assert!(merge_suppliers(&mut conn, source_id, target_id).is_err());
+    assert!(merge_partners(&mut conn, PartnerKind::Supplier, source_id, target_id).is_err());
     let source_products: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM products WHERE supplier_id=?1",
@@ -3808,7 +3804,7 @@ fn test_merge_suppliers_single_tx_rollback_on_failure_req107() {
         .unwrap();
     let logs: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM operation_logs WHERE operation_type='supplier_merge'",
+            "SELECT COUNT(*) FROM operation_logs WHERE operation_type='partner_merge'",
             [],
             |row| row.get(0),
         )
@@ -3830,7 +3826,13 @@ fn test_merge_suppliers_single_tx_rollback_on_failure_req107() {
                  BEGIN SELECT RAISE(ABORT, 'synthetic operation log failure'); END;",
         )
         .unwrap();
-    assert!(merge_suppliers(&mut log_conn, log_source_id, log_target_id).is_err());
+    assert!(merge_partners(
+        &mut log_conn,
+        PartnerKind::Supplier,
+        log_source_id,
+        log_target_id
+    )
+    .is_err());
     let source_products: i64 = log_conn
         .query_row(
             "SELECT COUNT(*) FROM products WHERE supplier_id=?1",
@@ -3847,7 +3849,7 @@ fn test_merge_suppliers_single_tx_rollback_on_failure_req107() {
         .unwrap();
     let log_count: i64 = log_conn
         .query_row(
-            "SELECT COUNT(*) FROM operation_logs WHERE operation_type='supplier_merge'",
+            "SELECT COUNT(*) FROM operation_logs WHERE operation_type='partner_merge'",
             [],
             |row| row.get(0),
         )
@@ -3866,7 +3868,7 @@ fn test_merge_suppliers_writes_operation_log_req107() {
     seed_supplier_product(&conn, "AUDIT-S1", source_id);
     seed_supplier_product(&conn, "AUDIT-S2", source_id);
     seed_supplier_receiving(&conn, "audit-receiving", source_id);
-    merge_suppliers(&mut conn, source_id, target_id).unwrap();
+    merge_partners(&mut conn, PartnerKind::Supplier, source_id, target_id).unwrap();
 
     let (operation_type, detail): (String, String) = conn
         .query_row(
@@ -3875,14 +3877,19 @@ fn test_merge_suppliers_writes_operation_log_req107() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(operation_type, "supplier_merge");
-    let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+    assert_eq!(operation_type, "partner_merge");
+    let mut detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
     assert_eq!(detail["source_id"], source_id);
     assert_eq!(detail["source_name"], "監査統合元");
     assert_eq!(detail["target_id"], target_id);
     assert_eq!(detail["target_name"], "監査統合先");
-    assert_eq!(detail["products_updated"], 2);
-    assert_eq!(detail["receiving_records_updated"], 1);
+    // 並びは決まっていない
+    let products = detail["moved"][0].as_array_mut().unwrap();
+    products.sort_by_key(|code| code.to_string());
+    assert_eq!(
+        detail["moved"],
+        serde_json::json!([["AUDIT-S1", "AUDIT-S2"], [1]])
+    );
 }
 
 // ===== 共有の元JAN と店内コード（30 §4.2・§4.3・§4.8） =====

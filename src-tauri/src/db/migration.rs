@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜27）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜30）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "f2d85e27760f7f5ef818aecd085558c3a088b3a6cbfc30193e5e751b06f75b2a"
+            "0d33f0fe54e1d9fd01b96058193cab3dac8a4f0106a86d64b84c9678b4af1b9b"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜27）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜30）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 27);
+        assert!(versions[0] > 30);
     }
 
     #[test]
@@ -909,7 +909,8 @@ mod tests {
                 "id INTEGER",
                 "name TEXT NOT NULL",
                 "created_at TEXT NOT NULL",
-                "updated_at TEXT"
+                "updated_at TEXT",
+                "default_wholesaler_id INTEGER",
             ]
         );
         assert_eq!(
@@ -946,7 +947,6 @@ mod tests {
                 "request_fingerprint TEXT NOT NULL",
                 "created_at TEXT NOT NULL",
                 "canceled_at TEXT",
-                "cancel_reason TEXT",
                 "wholesaler_id INTEGER",
             ]
         );
@@ -988,6 +988,7 @@ mod tests {
                 "business_date TEXT NOT NULL",
                 "seen_movement_id INTEGER NOT NULL",
                 "counted_at TEXT NOT NULL",
+                "canceled_at TEXT",
             ]
         );
         assert_eq!(
@@ -1026,10 +1027,20 @@ mod tests {
                 "created_at TEXT NOT NULL",
             ]
         );
+        assert_eq!(
+            columns("disposal_items"),
+            [
+                "id INTEGER",
+                "disposal_record_id INTEGER NOT NULL",
+                "product_code TEXT NOT NULL",
+                "quantity INTEGER NOT NULL",
+                "cost_price_centi INTEGER NOT NULL",
+            ]
+        );
         for table in ["disposal_records", "transfer_records"] {
             assert_eq!(
                 columns(table)[columns(table).len() - 2..],
-                ["canceled_at TEXT", "cancel_reason TEXT"],
+                ["created_at TEXT NOT NULL", "canceled_at TEXT"],
                 "{table}"
             );
         }
@@ -1433,8 +1444,7 @@ mod tests {
 
     #[test]
     fn test_check_constraints_req208_record_headers() {
-        // REQ-208 / REQ-903 / MNT-03-D24: 記録の 3 表の鍵・指紋と、取消の 2 列。取消は日時と理由の両方が要る
-        // （全角空白と tab だけの理由は DB を通り、BIZ が拒む）
+        // REQ-208 / REQ-903 / MNT-03-D24: 記録の 3 表の鍵・指紋
         let (_dir, conn) = setup_test_db();
         for (table, date) in [
             ("receiving_records", "receiving_date"),
@@ -1455,19 +1465,6 @@ mod tests {
             assert_refused(insert(Some(""), "fp"), "CHECK", table);
             assert_refused(insert(Some("key-2"), ""), "CHECK", table);
             assert_refused(insert(Some("key"), "fp-2"), "UNIQUE", table);
-
-            let cancel = |canceled_at: Option<&str>, reason: Option<&str>| {
-                conn.execute(
-                    &format!("UPDATE {table} SET canceled_at = ?1, cancel_reason = ?2"),
-                    params![canceled_at, reason],
-                )
-            };
-            let at = Some("2026-11-21T10:00:00");
-            for (canceled_at, reason) in [(at, None), (None, Some("打ち間違い")), (at, Some("  "))]
-            {
-                assert_refused(cancel(canceled_at, reason), "CHECK", table);
-            }
-            assert_eq!(cancel(at, Some("打ち間違い")).unwrap(), 1);
         }
     }
 

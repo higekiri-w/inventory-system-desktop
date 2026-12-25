@@ -73,7 +73,7 @@ pub fn list_stock_history(
     inventory_service::list_stock_history(&conn, &query).map_err(CmdError::from)
 }
 
-/// 入庫・廃棄・振替の記録を、理由を付けて取り消す
+/// 入庫・廃棄・振替の記録を取り消す
 ///
 /// 44-cmd-inventory.md §23.7b cancel_inventory_record
 // transaction の間に window の close を受けられるよう main thread の外で動かす（44 §23.7b の「実行の thread」）。
@@ -84,13 +84,12 @@ pub fn cancel_inventory_record(
     state: State<AppState>,
     record_type: inventory_service::ReferenceType,
     record_id: i64,
-    reason: String,
 ) -> Result<inventory_service::RecordCancelResult, CmdError> {
     let mut conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    inventory_service::cancel_inventory_record(&mut conn, record_type, record_id, &reason)
+    inventory_service::cancel_inventory_record(&mut conn, record_type, record_id)
         .map_err(CmdError::from)
 }
 
@@ -426,19 +425,14 @@ mod tests {
     fn cancel_inventory_record_cmd_maps_errors() {
         // REQ-208 / 44 §23.7b・§23.3（Test Plan T11）: error の写像、種類の受け方、実行の thread
         let mut conn = setup_db();
-        let error = inventory_service::cancel_inventory_record(
-            &mut conn,
-            ReferenceType::Stocktake,
-            1,
-            "理由",
-        )
-        .unwrap_err();
+        let error =
+            inventory_service::cancel_inventory_record(&mut conn, ReferenceType::Stocktake, 1)
+                .unwrap_err();
         assert_eq!(CmdError::from(error).kind, CmdErrorKind::Validation);
         let not_found = inventory_service::cancel_inventory_record(
             &mut conn,
             ReferenceType::ReceivingRecord,
             404,
-            "理由",
         )
         .unwrap_err();
         assert_eq!(CmdError::from(not_found).kind, CmdErrorKind::NotFound);

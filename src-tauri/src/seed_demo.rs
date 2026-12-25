@@ -111,8 +111,6 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
         "receiving_items",
         "receiving_drafts",
         "receiving_records",
-        // wholesalers は receiving_records から参照される（D-178）
-        "wholesalers",
         "disposal_items",
         "disposal_records",
         // transfer_items は products と transfer_records を参照する（D-143）
@@ -120,6 +118,8 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
         "transfer_records",
         "products",
         "suppliers",
+        // wholesalers は receiving_records と suppliers から参照される（D-178）
+        "wholesalers",
     ];
     for t in tables {
         conn.execute(&format!("DELETE FROM {}", t), [])?;

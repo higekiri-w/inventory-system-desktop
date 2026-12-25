@@ -406,7 +406,16 @@ pub(crate) fn any_product(conn: &DbConnection) -> Result<bool, DbError> {
     )
 }
 
-/// 全部の商品と、いちばん新しい計数と、差し替える棚卸しの明細を、商品コードの順で返す（20 §2.11、35）
+/// 終えた棚卸しの明細が、その計数で評価しているか（20 §2.11）
+pub(crate) fn is_count_valued(conn: &DbConnection, count_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM stocktake_items WHERE count_id = ?1)",
+        [count_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// 全部の商品と、取り消していないいちばん新しい計数と、差し替える棚卸しの明細を、商品コードの順で返す（20 §2.11、35）
 pub(crate) fn list_targets(
     conn: &DbConnection,
     stocktake: &Stocktake,
@@ -417,7 +426,8 @@ pub(crate) fn list_targets(
                 pc.id, pc.count_value, pc.business_date, pc.seen_movement_id,
                 prev.valuation_cost_price_centi, prev.initial_stock_included
          FROM products p
-         LEFT JOIN (SELECT product_code, MAX(id) AS id FROM stock_counts GROUP BY product_code) latest
+         LEFT JOIN (SELECT product_code, MAX(id) AS id FROM stock_counts
+                    WHERE canceled_at IS NULL GROUP BY product_code) latest
            ON latest.product_code = p.product_code
          LEFT JOIN stock_counts c ON c.id = latest.id
          LEFT JOIN stocktake_items prev

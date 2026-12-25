@@ -1,5 +1,4 @@
 use crate::biz::inventory_service::StockHistoryGroup;
-use crate::db::disposal_repo::DisposalType;
 use crate::db::inventory_repo::{MovementType, ReferenceType};
 use crate::db::product_repo::{ProductStockUnit, ProductTaxRate};
 use crate::db::transfer_repo::TransferDirection;
@@ -83,13 +82,6 @@ fn assert_serialize<T: serde::Serialize>(value: T, wire: &str) {
 
 #[test]
 fn test_request_response_enum_wire_roundtrip_req204_req303() {
-    for (value, wire) in [
-        (DisposalType::Disposal, "disposal"),
-        (DisposalType::Damage, "damage"),
-        (DisposalType::Other, "other"),
-    ] {
-        assert_roundtrip(value, wire);
-    }
     for (value, wire) in [
         (ProductTaxRate::Rate10, "10"),
         (ProductTaxRate::Rate8, "8"),
@@ -188,7 +180,6 @@ fn test_request_enum_invalid_literals_are_rejected_req204_req303() {
             assert!(serde_json::from_str::<$ty>("\"invalid\"").is_err())
         };
     }
-    rejects!(DisposalType);
     rejects!(ProductTaxRate);
     rejects!(ProductStockUnit);
     assert!(serde_json::from_str::<ProductStockUnit>("\"kg\"").is_err());
@@ -226,9 +217,6 @@ fn test_canonical_wire_matches_serde_req204_req303() {
             );
         }};
     }
-    parity!(DisposalType::Disposal);
-    parity!(DisposalType::Damage);
-    parity!(DisposalType::Other);
     parity!(ProductTaxRate::Rate10);
     parity!(ProductTaxRate::Rate8);
     parity!(ProductTaxRate::Rate0);
