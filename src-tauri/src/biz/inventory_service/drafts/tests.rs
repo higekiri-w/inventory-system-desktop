@@ -1166,6 +1166,11 @@ fn partners() -> (tempfile::TempDir, DbConnection) {
     ] {
         create_supplier(&db, name.into(), house).unwrap();
     }
+    db.execute_batch(
+        "UPDATE suppliers SET updated_at='2026-12-01T09:00:00';
+         UPDATE wholesalers SET updated_at='2026-12-01T09:00:00';",
+    )
+    .unwrap();
     for (i, partner) in [Some(1), Some(2), Some(3), None].into_iter().enumerate() {
         create_test_product(&db, &format!("P{i}"), 0);
         db.execute(
@@ -1220,18 +1225,37 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
         let done = get_receiving_draft(&db, "E0").unwrap().result.unwrap();
         let id = done.receipt.record_id;
         cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "打ち間違い").unwrap();
-        let before = partner_rows(&db);
-        merge_partners(&mut db, kind, 1, 2).unwrap();
-        // 外部キーの無い下書きも含めて、「元」がどこにも残らない
-        let key = match kind {
-            PartnerKind::Supplier => "supplier_id",
-            PartnerKind::Wholesaler => "wholesaler_id",
-        };
         let ids = |db: &DbConnection, sql: &str| -> Vec<Option<i64>> {
             let mut stmt = db.prepare(sql).unwrap();
             let rows = stmt.query_map([], |r| r.get(0)).unwrap();
             rows.collect::<Result<_, _>>().unwrap()
         };
+        let revisions = |db: &DbConnection| -> Vec<i64> {
+            let sql = "SELECT revision FROM receiving_drafts ORDER BY draft_id";
+            ids(db, sql).into_iter().flatten().collect()
+        };
+        let before = partner_rows(&db);
+        let old_revisions = revisions(&db);
+        merge_partners(&mut db, kind, 1, 2).unwrap();
+        // 外部キーの無い下書きも含めて、「元」がどこにも残らない。moved は D0〜D3・E0〜E3 で付け替わる所の数
+        let (key, other, moved) = match kind {
+            PartnerKind::Supplier => (
+                "supplier_id",
+                PartnerKind::Wholesaler,
+                [2, 1, 1, 1, 1, 0, 0, 0],
+            ),
+            PartnerKind::Wholesaler => (
+                "wholesaler_id",
+                PartnerKind::Supplier,
+                [1, 0, 0, 0, 1, 0, 0, 0],
+            ),
+        };
+        // 下書きの版は、付け替えた数だけ進む
+        let advanced = |times: i64| -> Vec<i64> {
+            let pairs = old_revisions.iter().zip(moved);
+            pairs.map(|(old, places)| old + places * times).collect()
+        };
+        assert_eq!(revisions(&db), advanced(1));
         let expected = [Some(2), Some(2), Some(3), None];
         assert_eq!(
             ids(
@@ -1261,6 +1285,8 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
                     d2.rows[1].new_product.as_ref().unwrap().supplier_id,
                     Some(2)
                 );
+                // 同じ番号の問屋には触れない（締め日を引き継がない）
+                assert_eq!(partner_rows(&db)[3], before[3]);
             }
             PartnerKind::Wholesaler => assert_eq!(
                 ids(
@@ -1287,6 +1313,7 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
 
         undo_partner_merge(&mut db).unwrap();
         assert_eq!(partner_rows(&db), before);
+        assert_eq!(revisions(&db), advanced(2));
         assert!(
             commit_receiving_draft(&mut db, done_request(0))
                 .unwrap()
@@ -1294,10 +1321,16 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
                 .idempotent_replay
         );
         // 2 度目と、もっと前のまとめは戻さない
-        assert!(
-            matches!(undo_partner_merge(&mut db), Err(BizError::ValidationFailed(m)) if m.contains("取り消せるまとめがありません"))
-        );
+        let refuses = |db: &mut DbConnection| matches!(undo_partner_merge(db), Err(BizError::ValidationFailed(m)) if m.contains("取り消せるまとめがありません"));
+        assert!(refuses(&mut db));
         assert_eq!(partner_rows(&db), before);
+        merge_partners(&mut db, kind, 1, 2).unwrap();
+        let first = partner_rows(&db);
+        merge_partners(&mut db, other, 1, 2).unwrap();
+        undo_partner_merge(&mut db).unwrap();
+        assert_eq!(partner_rows(&db), first);
+        assert!(refuses(&mut db));
+        assert_eq!(partner_rows(&db), first);
     }
 }
 
@@ -1430,17 +1463,19 @@ fn test_partner_req107_default_wholesaler_is_one_or_none() {
     ] {
         let result = set_supplier_default_wholesaler(&db, supplier, house);
         match result {
-            Ok(()) => assert!(ok),
+            Ok(()) => {
+                assert!(ok);
+                let saved = list_suppliers_with_usage(&db).unwrap();
+                let houses: Vec<_> = saved
+                    .iter()
+                    .map(|s| (s.id, s.default_wholesaler_id))
+                    .collect();
+                assert!(houses.contains(&(supplier, house)) && houses.contains(&(2, Some(2))));
+            }
             Err(BizError::NotFound(_)) => assert!(!ok),
             other => panic!("{other:?}"),
         }
     }
-    let saved = list_suppliers_with_usage(&db).unwrap();
-    let houses: Vec<_> = saved
-        .iter()
-        .map(|s| (s.id, s.default_wholesaler_id))
-        .collect();
-    assert!(houses.contains(&(1, None)) && houses.contains(&(2, Some(2))));
 }
 
 #[test]

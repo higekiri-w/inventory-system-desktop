@@ -787,11 +787,11 @@ mod tests {
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜28）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。ほかで使った番号（1〜28、29 は #440、30 は #443）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 28);
+        assert!(versions[0] > 30);
     }
 
     #[test]

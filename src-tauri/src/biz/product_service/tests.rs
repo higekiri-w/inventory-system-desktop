@@ -3878,11 +3878,14 @@ fn test_merge_suppliers_writes_operation_log_req107() {
         )
         .unwrap();
     assert_eq!(operation_type, "partner_merge");
-    let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+    let mut detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
     assert_eq!(detail["source_id"], source_id);
     assert_eq!(detail["source_name"], "監査統合元");
     assert_eq!(detail["target_id"], target_id);
     assert_eq!(detail["target_name"], "監査統合先");
+    // 並びは決まっていない
+    let products = detail["moved"][0].as_array_mut().unwrap();
+    products.sort_by_key(|code| code.to_string());
     assert_eq!(
         detail["moved"],
         serde_json::json!([["AUDIT-S1", "AUDIT-S2"], [1]])
