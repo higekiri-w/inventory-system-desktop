@@ -43,7 +43,7 @@ pub(crate) fn set_step_hook(
 }
 
 #[cfg(test)]
-fn run_step_hook(step: &'static str, path: &Path) -> Result<(), String> {
+pub(crate) fn run_step_hook(step: &'static str, path: &Path) -> Result<(), String> {
     STEP_HOOK.with(|hook| match hook.borrow_mut().as_mut() {
         Some(hook) => hook(step, path),
         None => Ok(()),

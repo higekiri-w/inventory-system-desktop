@@ -1,6 +1,6 @@
 //! 取外し可能な drive を探す処理と、その間だけ使う thread の error mode の guard
 //!
-//! PC の外の控え（71 §71.11.3）が使う。この module が使う path は許可の列だけで、file system の API を使わない。
+//! PC の外の控え（71 §71.11.3）が使い、guard は自動の控えの時計（MNT-01-D16）も使う。この module が使う path は許可の列だけで、file system の API を使わない。
 //! test `test_req901_removable_drive_uses_only_allowed_api` が source を検査する。
 
 use std::path::PathBuf;

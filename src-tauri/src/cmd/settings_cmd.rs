@@ -335,6 +335,8 @@ impl AutoBackupHealth {
 
     fn record(&self, result: Result<bool, CmdError>) {
         let mut failure = self.lock();
+        #[cfg(test)]
+        let _ = backup::run_step_hook("record", Path::new(""));
         *failure = result.err().map(|error| AutoBackupFailure {
             since: failure.take().map_or_else(
                 || chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
@@ -353,26 +355,40 @@ pub(crate) fn start_auto_backup_timer<R: tauri::Runtime>(
     app.manage(AutoBackupHealth::default());
     std::thread::Builder::new()
         .name("auto-backup".to_string())
-        .spawn(move || loop {
-            auto_backup_tick(&app);
-            std::thread::sleep(interval);
-        })
+        .spawn(move || run_auto_backup_timer(&app, interval))
         .map(|_| ())
 }
 
-/// 時計の 1 回分。控えをとり、DB の Mutex を放してから USB メモリへ写す
+/// 時計の thread の中身。戻らない
+fn run_auto_backup_timer<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    interval: std::time::Duration,
+) {
+    // 保存先が空の読取り機の drive でも、Windows の「disk がありません」の窓を出さない
+    let _mode = offsite::error_mode_guard();
+    loop {
+        auto_backup_tick(app);
+        std::thread::sleep(interval);
+    }
+}
+
+/// 時計の 1 回分。控えをとり、DB の Mutex を放してから USB メモリへ写す。どこで panic しても戻り、次の回が動く
 fn auto_backup_tick<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let mut backup_dir = None;
-    let result = run_auto_backup(app, &mut backup_dir);
-    app.state::<AutoBackupHealth>().record(result);
-    // 保存先を読めなかった回は、写す元が無い
-    let Some(backup_dir) = backup_dir else { return };
-    // 失敗の種類は PC 側の状態の file が持つ。internal の失敗は CmdError が診断ログにも出す
-    let copied = catch_unwind(AssertUnwindSafe(|| {
-        offsite::check_offsite_backup(&app_data_dir(app)?, &backup_dir).map_err(offsite_error)
+    let mut step = "自動の控え";
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        let mut backup_dir = None;
+        let result = run_auto_backup(app, &mut backup_dir);
+        app.state::<AutoBackupHealth>().record(result);
+        // 保存先を読めなかった回は、写す元が無い
+        let Some(backup_dir) = backup_dir else { return };
+        step = "PC の外の控え";
+        // 失敗の種類は PC 側の状態の file が持つ。internal の失敗は CmdError が診断ログにも出す
+        let _ = app_data_dir(app).and_then(|app_data| {
+            offsite::check_offsite_backup(&app_data, &backup_dir).map_err(offsite_error)
+        });
     }));
-    if let Err(panic) = copied {
-        tracing::error!(detail = panic_text(&*panic), "PC の外の控えの途中で panic");
+    if let Err(panic) = ran {
+        tracing::error!(detail = panic_text(&*panic), "{step}の途中で panic");
     }
 }
 
@@ -1478,6 +1494,36 @@ mod tests {
             }
         }
         wait_for_backup(&backup_dir);
+        assert_eq!(failure(&app), None);
+        system_repo::upsert_setting(&state.db.lock().unwrap(), "backup_enabled", "0").unwrap();
+    }
+
+    #[test]
+    fn test_auto_backup_timer_req901_d16_same_thread_runs_again_after_panic_in_record() {
+        let (_db, conn) = setup_test_db();
+        let (_data, app, _app_data, backup_dir) = tick_app(conn);
+        let handle = app.handle().clone();
+        let (sender, records) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // 注入は thread ごとなので、2 度目の記録が届けば、panic した thread が次の回を動かしている
+            let mut first = true;
+            let _hook = mnt_backup::set_step_hook(move |step, _| {
+                if step == "record" {
+                    let _ = sender.send(());
+                    if std::mem::take(&mut first) {
+                        panic!("reason-record")
+                    }
+                }
+                Ok(())
+            });
+            run_auto_backup_timer(&handle, std::time::Duration::from_millis(20));
+        });
+        for run in 1..=2 {
+            let recorded = records.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(recorded, Ok(()), "{run} 回目が動かない");
+        }
+        assert_eq!(official(&backup_dir).len(), 1);
+        let state = app.state::<AppState>();
         system_repo::upsert_setting(&state.db.lock().unwrap(), "backup_enabled", "0").unwrap();
     }
 
@@ -1539,7 +1585,24 @@ mod tests {
             "inventory_backup_20200101_010206.db",
         ];
         place_good_backups(&app, &backup_dir, &[&backup_dir], &listed);
-        list_backups_core(&app.state::<AppState>(), app.handle()).unwrap();
+        // 名前を足す間、DB は放されていない（放すと、待っていた時計の掃除が先に消しうる）
+        let held: std::rc::Rc<std::cell::RefCell<Vec<bool>>> = Default::default();
+        {
+            let (record, handle) = (std::rc::Rc::clone(&held), app.handle().clone());
+            let _hook = mnt_backup::set_step_hook(move |step, _| {
+                if step == "exempt" {
+                    let state = handle.state::<AppState>();
+                    let is_held = matches!(
+                        state.db.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    );
+                    record.borrow_mut().push(is_held);
+                }
+                Ok(())
+            });
+            list_backups_core(&app.state::<AppState>(), app.handle()).unwrap();
+        }
+        assert_eq!(*held.borrow(), [true; 2]);
         // 一覧を出した後に置いた 2 本
         place_good_backups(&app, &backup_dir, &[&backup_dir], &[chosen, other]);
         inspect_ok(&backup_dir.join(chosen));
@@ -1583,10 +1646,11 @@ mod tests {
     #[test]
     fn test_auto_backup_timer_req901_d16_failure_keeps_first_time_then_clears() {
         let (_db, conn) = setup_test_db();
-        let (_data, app, _app_data, backup_dir) = timer_app(conn);
+        let (_data, app, app_data, backup_dir) = timer_app(conn);
         std::fs::write(&backup_dir, b"not a folder").unwrap();
         auto_backup_tick(app.handle());
         let first = failure(&app).unwrap();
+        chrono::NaiveDateTime::parse_from_str(&first.since, "%Y-%m-%d %H:%M:%S").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         auto_backup_tick(app.handle());
         assert_eq!(failure(&app).unwrap().since, first.since);
@@ -1602,6 +1666,11 @@ mod tests {
         auto_backup_tick(app.handle());
         assert_eq!(failure(&app), None);
         assert_eq!(official(&backup_dir).len(), 1);
+        // USB メモリへの写しの失敗は、ここに入れない
+        std::fs::write(app_data.join("offsite-backup.json"), b"{").unwrap();
+        assert!(mnt::offsite::check_offsite_backup(&app_data, &backup_dir).is_err());
+        auto_backup_tick(app.handle());
+        assert_eq!(failure(&app), None);
     }
 
     #[test]
@@ -1634,6 +1703,7 @@ mod tests {
                 true,
             ),
             ("PC の中の掃除（組の lock の中）", "exempt", 1, true),
+            ("結果の記録（失敗の置き場の lock の中）", "record", 1, false),
             ("USB メモリの lock の中", "medium:lock_acquired", 1, false),
             ("写す前", "medium:before_copy", 1, false),
             ("写しの公開の前", "medium:before_publish", 1, false),
@@ -1676,6 +1746,11 @@ mod tests {
             assert!(
                 logs.contains(&format!("reason-{point}")),
                 "{section}: 理由が log に無い"
+            );
+            assert_eq!(
+                logs.contains("PC の外の控えの途中で panic"),
+                point.starts_with("medium:") || nth == 2,
+                "{section}: 控えと写しのどちらかが log で分からない"
             );
             assert_eq!(
                 failure(&app).map(|failure| failure.message),
@@ -1733,6 +1808,10 @@ mod tests {
             source.find("app.manage(AppState {").unwrap()
                 < source.find("start_auto_backup_timer").unwrap()
         );
+        let source: String = source.split_whitespace().collect();
+        assert!(source.contains(
+            "start_auto_backup_timer(app.handle().clone(),std::time::Duration::from_secs(60),"
+        ));
     }
 
     #[test]

@@ -294,6 +294,11 @@ pub fn prepare_offsite_medium(
     })
 }
 
+/// CMD の時計の thread が持つ error mode の guard（MNT-01-D16。CMD は IO を直接呼ばない）
+pub(crate) fn error_mode_guard() -> ErrorModeGuard {
+    ErrorModeGuard::new()
+}
+
 /// 用意した媒体が見えていれば、まだ写していない最新の backup を写して確かめる（§71.11.4）
 pub fn check_offsite_backup(
     app_data_dir: &Path,
