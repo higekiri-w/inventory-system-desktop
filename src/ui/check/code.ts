@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
-/** 大文字は、渡した物をそのまま input に付ける部品 */
-const PART = /^(input|textarea|select|button|Field|SearchBox|Typed)$/;
+/** 大文字は、中に欄かボタンを持つ部品。act を渡す部品は、名を足さなくても集める */
+const PART = /^(input|textarea|select|button|Field|SearchBox|Typed|Undo)$/;
 const PUT = /^(set|add|push|pop|shift|unshift|splice|sort|reverse|fill|delete|clear)$/;
 const { PlusPlusToken, MinusMinusToken, FirstAssignment, LastAssignment } = ts.SyntaxKind;
 const each = (n: ts.Node, see: (n: ts.Node) => void) => {
@@ -24,7 +24,8 @@ export function sites(file: string, text: string) {
     const tag = n.tagName.getText();
     const { line, character } = src.getLineAndCharacterOfPosition(n.getStart());
     const at = `${path.basename(file)}:${line + 1}:${character + 1} の ${tag}`;
-    if (PART.test(tag)) all.push({ at, end: n.tagName.end });
+    const act = n.attributes.properties.some((p) => p.name?.getText() === "act");
+    if (act || PART.test(tag)) all.push({ at, end: n.tagName.end });
   });
   return all;
 }
@@ -43,7 +44,7 @@ function target(n: ts.Node): ts.Node | undefined {
     return PUT.test(n.expression.name.text) ? n.expression.expression : undefined;
   }
 }
-/** 全部の画面の code から、書いた所、act の名、覚える変数（一番外の let、中身を書き替える const、state.ts の項目）を集める */
+/** 全部の画面の code から、書いた所と、覚える変数（一番外の let、中身を書き替える const、state.ts の項目）を集める */
 export function read(ui: string) {
   const files = fs
     .readdirSync(ui, { recursive: true, encoding: "utf8" })
@@ -52,13 +53,11 @@ export function read(ui: string) {
   const program = ts.createProgram(files, { noLib: true, noResolve: true, types: [] });
   const checker = program.getTypeChecker();
   const put = new Set<ts.Symbol | undefined>();
-  const [parts, acts, kept] = [[] as string[], [] as string[], [] as string[]];
+  const [parts, kept] = [[] as string[], [] as string[]];
   const all = files.flatMap((f) => program.getSourceFile(f) ?? []);
   for (const src of all) {
     parts.push(...sites(src.fileName, src.text).map((x) => x.at));
     each(src, (n) => {
-      if (ts.isJsxAttribute(n) && n.name.getText(src) === "act" && n.initializer)
-        each(n.initializer, (s) => ts.isStringLiteralLike(s) && acts.push(s.text));
       let x = target(n);
       while (x && (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)))
         x = x.expression;
@@ -82,5 +81,5 @@ export function read(ui: string) {
             names(d.name, !(n.declarationList.flags & ts.NodeFlags.Const));
     }
   }
-  return { parts, acts, kept };
+  return { parts, kept };
 }

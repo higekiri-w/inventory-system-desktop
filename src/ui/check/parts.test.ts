@@ -23,7 +23,7 @@ it("画面の欄・ボタンと覚える物は、全部 kinds.json に在る", a
 it("どこからも呼ばない部品の欄と、どの形で書いた変数も集める", () => {
   const ui = path.join(tmp, "ui");
   fs.mkdirSync(path.join(ui, "data"), { recursive: true });
-  const never = `export const Never = () => <b act={"never"}><input /><textarea /></b>;`;
+  const never = `export const Never = () => <b><input /><textarea /><Btn act="back" /><Undo /></b>;`;
   const vars = `let make: () => null = () => null;
 const memo: Record<string, number> = {};
 memo.a = 1;
@@ -35,8 +35,10 @@ Object.assign(size, { wide: 400 });`;
   fs.writeFileSync(path.join(ui, "data-grid.ts"), other);
   fs.writeFileSync(path.join(ui, "data/x.ts"), "let seed = 0;");
   const kept = ["a make", "a memo", "a cache", "a size", "data-grid folded"];
-  const parts = ["a.tsx:1:45 の input", "a.tsx:1:54 の textarea"];
-  expect(read(ui)).toEqual({ parts, acts: ["never"], kept });
+  const parts = ["31 の input", "40 の textarea", "52 の Btn", "70 の Undo"].map(
+    (x) => `a.tsx:1:${x}`,
+  );
+  expect(read(ui)).toEqual({ parts, kept });
 });
 
 it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は数えない", async () => {
@@ -51,38 +53,57 @@ it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は�
   expect(two(pick + renderToStaticMarkup(Stepper({ children: "" })))).toBeUndefined();
 });
 
-// 画面の巡回と配置の測りは入れ替え、書き出した page の main と watch をそのまま動かす
-it("欠けを測る page は、開き終わる前の例外と、一時の焦点の外れを ERROR にする", async () => {
+// 回る道と自己検査は入れ替え、大きさごとの測りは飛ばす。ほかは、書き出した page をそのまま動かす
+it("欠けを測る page は、測れていなければ ERROR にし、知らせの字が違う面も測る", async () => {
   const [app, out] = [path.join(tmp, "small.html"), path.join(tmp, "page.html")];
   const script = `if (window.location.hash === "bad") throw new Error("開き終わる前");`;
-  fs.writeFileSync(app, `<html><head></head><body><script>${script}</script></body></html>`);
+  const body = `<main id="a"><p></p></main><main id="b" hidden></main><dialog id="c"></dialog>`;
+  fs.writeFileSync(app, `<html><head></head><body>${body}<script>${script}</script></body></html>`);
   await promisify(execFile)("node", [path.join(import.meta.dirname, "overflow.mjs"), app, out]);
-  const swap = "\nselfCheck = () => []; run = window.steps;\nmain(";
+  const swap =
+    "\nWINS.length = SIZES.length = 0; selfCheck = () => [window.check]; tour = window.walk;\nmain(";
   const page = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
   const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
-  const result = async (scene: string, at?: "page" | "frame", focus = true) => {
+  const result = async (
+    scene: string,
+    { at = "", focus = true, ids = "abc", check = "自己検査 合格: 見本" } = {},
+  ) => {
     const settings = {
       enableJavaScriptEvaluation: true,
       suppressInsecureJavaScriptEnvironmentWarning: true,
     };
     const top = new Window({ settings });
-    const steps = async (open: (scene: string) => Promise<Window>) => {
+    type Visit = (w: Window, id: string) => Promise<void>;
+    const walk = async (open: (scene: string) => Promise<Window>, _: unknown, visit: Visit) => {
       const frame = await open(scene);
       const w = at === "page" ? top : frame;
       top.document.hasFocus = () => focus;
       if (at) w.dispatchEvent(new w.Event("blur"));
       top.document.hasFocus = () => true; // 結果が出る前に戻る
-      return { out: [], lost: [] };
+      const d = frame.document;
+      for (const id of ids) {
+        for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
+        d.querySelector("dialog")?.toggleAttribute("open", id === "c");
+        for (const text of id === "a" ? ["", "在庫より多い", "あと1個", "あと2個"] : [""]) {
+          if (text) d.querySelectorAll("p")[0].textContent = text;
+          await visit(frame, id);
+        }
+      }
     };
-    Object.assign(top, { steps }).document.write(page);
+    Object.assign(top, { walk, check }).document.write(page);
     const text = () => top.document.querySelector("pre")?.textContent ?? "";
     const said = await vi.waitUntil(() => /^(DONE|ERROR .*)$/m.exec(text())?.[0]);
+    const faces = /測った面 (\d+)/.exec(text())?.[1];
     await top.happyDOM.close();
-    return said;
+    return said === "DONE" ? `DONE ${faces}` : said;
   };
+  const done = "DONE 10"; // a の「知らせ無し・多い・あと9個」と、b と c を、2 周
   expect(await result("bad")).toBe("ERROR 画面の中で例外 Error: 開き終わる前");
-  expect(await result("", "page", false)).toBe(lost);
-  expect(await result("", "frame", false)).toBe(lost);
-  expect(await result("", "page")).toBe("DONE"); // page と中の画面の間の移動
-  expect(await result("", "frame")).toBe("DONE");
+  expect(await result("", { at: "page", focus: false })).toBe(lost);
+  expect(await result("", { at: "frame", focus: false })).toBe(lost);
+  expect(await result("", { at: "page" })).toBe(done); // page と中の画面の間の移動
+  expect(await result("", { at: "frame" })).toBe(done);
+  expect(await result("", { ids: "ac" })).toBe("ERROR 測れなかった画面と窓: b");
+  expect(await result("", { ids: "ab" })).toBe("ERROR 測れなかった画面と窓: c");
+  expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
 });

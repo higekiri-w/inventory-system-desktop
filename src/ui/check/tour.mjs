@@ -273,6 +273,7 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
   starts.push(
     ["empty", 0, false],
     ["empty", -1, [N("boxes"), "#bnewbox", "#dlist button"]],
+    ["empty", -1, [N("config"), "#clist [data-c=demo]"]],
     ["loading", -1, []],
     ["broken", -1, ["[data-act=bootpick]", "[data-act=bootstop]"]],
   );

@@ -34,6 +34,14 @@ async function open(scene) {
   return w;
 }
 const seen = new Set();
+/** 要素と、それを出した部品を呼んだ所の印。呼んだ所は、部品が印を中へ渡さなくても分かるように、React の木を上へたどって読む。
+ *  要素が指すのは初めに描いたときの木なので、描き直した後の alternate も見る */
+const see = (e) => {
+  seen.add(e.dataset.src);
+  let f = e[Object.keys(e).find((k) => k.startsWith("__reactFiber$"))];
+  for (; f; f = f.return)
+    for (const x of [f, f.alternate]) seen.add(x?.memoizedProps?.["data-call"]);
+};
 const valueOf = (e) => kinds.欄[kindOf.get(`欄 ${nameOf(e)}`)]?.入れる;
 const visit = ({ document: d }, at) => {
   for (const e of d.querySelectorAll("[data-go]"))
@@ -52,7 +60,7 @@ const visit = ({ document: d }, at) => {
   }
   for (const e of d.querySelectorAll(ALL)) {
     if (!shown(e)) continue;
-    for (const a of ["data-src", "data-call"]) seen.add(e.getAttribute(a));
+    see(e);
     const name = nameOf(e);
     const label = e.getAttribute("aria-label") ?? e.closest("label")?.textContent ?? "";
     note(
@@ -64,12 +72,8 @@ const visit = ({ document: d }, at) => {
 await tour(open, valueOf, visit, { goods: 1 }); // 表に貼る商品を減らすと、半分の時間で同じ物が出る
 
 const code = read(path.join(import.meta.dirname, ".."));
-const names = [...found.keys()].join();
 for (const at of code.parts)
   if (!seen.has(at)) bad.add(`${at} は、回ったどの画面にも出ない。tour.mjs に押す道を足すか、消す`);
-for (const act of code.acts)
-  if (!names.includes(`[data-act=${act}]`))
-    bad.add(`act="${act}" は、回ったどの画面にも出ない。tour.mjs に押す道を足すか、消す`);
 for (const name of code.kept) note(`覚える物 ${name}`, "code");
 
 for (const [part, at] of found) {

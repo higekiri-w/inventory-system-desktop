@@ -229,19 +229,23 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
 /** 全部を回る。open は場面を開き、resize は窓の大きさを替える */
 async function run(open, resize, fields, tell) {
   const all = new Map();
+  const built = new Set(); // アプリに在る画面と窓
   const screens = new Set();
   const done = new Set();
   const wins = new Set();
   let n = 0;
   const visit = async (w, where) => {
     const d = w.document;
-    screens.add(where);
     const at = screenOf(d);
+    screens.add(at.id);
+    for (const e of d.querySelectorAll("main[id], dialog[id]")) built.add(e.id);
     const css = "input, select, button, .pane h2, dialog h2, dialog thead th"; // 窓は、題と列で見分ける
     const names = [...at.querySelectorAll(css)].filter(shown);
+    const told = [...at.querySelectorAll("p, .ng")].filter(shown); // 知らせは、字でも見分ける
     const key = [
       where,
       ...new Set(names.map((e) => (/^(H2|TH)$/.test(e.tagName) ? e.textContent : nameOf(e)))),
+      ...told.map((e) => e.textContent.replace(/\d/g, "9")),
     ].join();
     if (done.has(key)) return;
     done.add(key);
@@ -294,7 +298,10 @@ async function run(open, resize, fields, tell) {
     `画面と窓 ${screens.size}（${[...screens].join(" ")}）、測った面 ${n}`,
     ...lines,
   ];
-  return { out, lost: WINS.filter((t) => !wins.has(t)) };
+  return {
+    out,
+    lost: [...WINS.filter((t) => !wins.has(t)), ...[...built].filter((id) => !screens.has(id))],
+  };
 }
 /** page と、その中の画面の両方で、画面の script より先に動く。例外と、焦点が外れたことを page の failed に残す。
  *  page と画面の間で焦点が移っただけなら、page の hasFocus() は true のまま */
@@ -338,6 +345,7 @@ async function main(html, fields, made) {
   say([...check, "この page の中を 1 度押すと、測り始める"]);
   while (!document.hasFocus()) await wait(200);
   watch();
+  if (check.some((t) => t.startsWith("自己検査 不合格"))) window.failed ??= "自己検査が不合格";
   const start = Date.now();
   say([...check, "測っています。この page を前に出したまま待つ"]);
   try {
@@ -345,7 +353,7 @@ async function main(html, fields, made) {
       say([...check, `測っています。${n} 面`]);
       await wait(0);
     });
-    if (lost.length) window.failed ??= `測れなかった窓: ${lost.join("、")}`;
+    if (lost.length) window.failed ??= `測れなかった画面と窓: ${lost.join("、")}`;
     say([
       window.failed ? `ERROR ${window.failed}` : "DONE",
       ...check,

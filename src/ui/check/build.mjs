@@ -13,7 +13,7 @@ if (!entry || html.split(/<script/i).length !== 2)
   throw new Error("index.html の script は、入口の 1 つだけにする");
 
 // MARK=1 なら、欄とボタンを書いてある所の全部に印を付ける。parts.mjs が、どれも画面に出たかを見る。
-// data-src は要素そのもの、data-call は、渡した物をそのまま input に付ける部品を呼ぶ所
+// data-src は要素そのもの、data-call は、中に欄かボタンを持つ部品を呼ぶ所
 const mark = {
   name: "mark",
   enforce: "pre",
