@@ -92,6 +92,11 @@ async function compare() {
           (e) => e.scrollWidth > e.clientWidth,
         );
         if (wide) bad.push(`窓の ${wide.textContent} が、となりの列に出る`);
+        for (const e of d.querySelectorAll("#cheads th")) {
+          const text = d.createRange();
+          text.selectNodeContents(e);
+          if (text.getClientRects().length > 1) bad.push(`窓の見出し ${e.textContent} が折れる`);
+        }
       });
       each((d) => id(d, "cdlg").close());
       each((d) => {
@@ -186,6 +191,13 @@ async function compare() {
         });
       }
     });
+    // レジ合わせの窓。売価の列が 3 つ並ぶ
+    to("設定");
+    each((d) => press([...d.querySelectorAll("#clist button")], "見本の場面"));
+    each((d) => press([...d.querySelectorAll("#cpane button")], "レジと違う値段が多いとき"));
+    to("ホーム");
+    each((d) => d.querySelector("#todo [data-go=link]").click());
+    await win("lgo", "レジの売価を、アプリに合わせますか", "商品", () => look("レジ合わせの窓"));
     // 次の大きさのために、貼った行を消す
     each((d) => {
       while (d.querySelectorAll("#klist tr").length > 1)

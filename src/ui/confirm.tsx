@@ -9,7 +9,6 @@ import { S } from "./state";
 /** 2 つから選ぶ問い。v が無い間は、決められない */
 interface Ask {
   text: string;
-  label: string;
   yes: string;
   no: string;
   v?: Answer;
@@ -108,9 +107,12 @@ function pass(b: HTMLElement, was: string) {
 export function retry(b: HTMLElement): () => void {
   const was = sure;
   const of = make;
+  // 窓を出さない保存は、一覧が無いので、何をどうする操作かで比べる。打ち替えた値は、そのまま保存する
+  const work = () => [S.pick, S.job?.type, !!S.split, S.redit, S.closing];
+  const did = work();
   return () => {
     if (!was) {
-      b.click(); // 窓を出さない保存
+      if (!b.hidden && work().every((x, k) => x === did[k])) b.click();
       return;
     }
     const w = of();
@@ -133,8 +135,9 @@ function answered(css: string, set: () => void) {
   $("cdlg").querySelector<HTMLElement>(css)?.focus({ preventScroll: true });
 }
 
-const Two = ({ ask, q }: { ask: Ask; q: string | number }) => (
-  <span className="seg" role="group" aria-label={ask.label}>
+/** by は、画面に出ている問いの id。読み上げの名にする */
+const Two = ({ ask, q, by }: { ask: Ask; q: string | number; by: string }) => (
+  <span className="seg" role="group" aria-labelledby={by}>
     {(["yes", "no"] as const).map((x) => (
       <button
         type="button"
@@ -153,9 +156,19 @@ const Two = ({ ask, q }: { ask: Ask; q: string | number }) => (
     ))}
   </span>
 );
-const Must = ({ on, text: t, children }: { on: boolean; text: string; children: ReactNode }) => (
+const Must = ({
+  on,
+  text: t,
+  id,
+  children,
+}: {
+  on: boolean;
+  text: string;
+  id?: string;
+  children: ReactNode;
+}) => (
   <span className={on ? "" : "need"}>
-    <b>{t}</b>
+    <b id={id}>{t}</b>
     <br />
     {children}
   </span>
@@ -184,8 +197,8 @@ function Why({ r, k }: { r: Row; k: number }) {
       </Must>
     ),
     r.ask && (
-      <Must on={!!r.ask.v} text={r.ask.text}>
-        <Two ask={r.ask} q={k} />
+      <Must on={!!r.ask.v} text={r.ask.text} id={`cq${k}`}>
+        <Two ask={r.ask} q={k} by={`cn${k} cq${k}`} />
       </Must>
     ),
     r.ask?.say,
@@ -254,7 +267,9 @@ function Body({ w, n }: { w: Win; n: number }) {
                   )}
                   {v.map((r) => (
                     <tr key={rows.indexOf(r)}>
-                      <th scope="row">{r.name}</th>
+                      <th scope="row" id={`cn${rows.indexOf(r)}`}>
+                        {r.name}
+                      </th>
                       {r.c.map((x, k) => (
                         <td className={w.heads[k + 1][2] ?? ""} key={k}>
                           {Array.isArray(x) ? (
@@ -311,14 +326,15 @@ export function Confirm() {
       <div id="cyr" className={cls(!!ask && !ask.v, "need")} hidden={!ask && !w.told}>
         {ask && (
           <Fragment key={n}>
-            <b>{ask.text}</b>
-            <Two ask={ask} q="year" />
+            <b id="cyq">{ask.text}</b>
+            <Two ask={ask} q="year" by="cyq" />
             <span>{ask.say}</span>
           </Fragment>
         )}
         {w.told}
       </div>
-      <div id="clst">
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 焦点が当たらないと、キーボードだけでは一覧を動かせない */}
+      <div id="clst" tabIndex={0} role="region" aria-label="商品の一覧">
         <Body w={w} n={n} />
       </div>
       <div className="cfoot">

@@ -3,7 +3,7 @@ import { Fragment, type KeyboardEvent, type ReactNode } from "react";
 import { PRICES, type Win } from "../confirm";
 import { file, saveRow } from "../data/bulk";
 import { addItem, all, items, newItem, part, removeItem, saveItem } from "../data/goods";
-import { priceStop } from "../data/price";
+import { priceDown, priceStop } from "../data/price";
 import { newNo } from "../data/regist";
 import type { Change, FileRow, Item } from "../data/types";
 import { Btn, Err, Field, H2, List, Pane, Table, Told, dataOf, useMark, view } from "../parts";
@@ -419,7 +419,7 @@ const taken = () =>
     const was = { price: from?.price, cost: from?.cost };
     const { group, kind, unit, price, cost, supplier = "", code = "" } = f;
     const to = { group, kind, ...part(kind), name, unit, price, cost, supplier, code };
-    return { who: f, no: f.no ?? "", was, to };
+    return { who: f, no: from?.no ?? f.no ?? "", was, to }; // 店にある商品は、店の商品の番号で見分ける
   }) satisfies Change<FileRow>[];
 export function fileWin(): Win {
   const list = taken();
@@ -442,6 +442,7 @@ export function fileWin(): Win {
       name: to.name,
       part: isNew(who) ? "新しい商品" : "売価を変える商品",
       stop: priceStop(was.price, to.price, to.cost),
+      why: priceDown(was.price, to.price, to.cost),
       c: [yenOr(was.price), yenOr(to.price), yenOr(was.cost), yen(to.cost)],
     })),
   };

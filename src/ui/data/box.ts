@@ -104,8 +104,10 @@ export const saveTag = (l: Line) => {
   saveItem(l.i, { price, tagWait: false });
   saveLine(l, { price: undefined, tagged: { price, reg: sends(l.i) } });
 };
+/** 前の原価。今の原価と同じなら、知らせることも、売価を決め直すことも無い */
+export const costWas = (l: Line) => (l.oldCost === l.i.cost ? null : l.oldCost);
 /** 売価をこれから替える行。打ち間違いは、値札を替えるときに確かめる */
-export const tagLeft = (l: Line) => l.priceChoice === "change" && !l.tagged;
+export const tagLeft = (l: Line) => costWas(l) !== null && l.priceChoice === "change" && !l.tagged;
 /** 在庫に入れる商品 */
 export const incoming = (d: Delivery) => {
   const year = yearOf(d);

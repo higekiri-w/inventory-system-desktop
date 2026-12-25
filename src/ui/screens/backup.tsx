@@ -66,7 +66,7 @@ function lostOf(b: Bak) {
 function swing(x: Lost, s: 1 | -1) {
   const { d, ms } = x;
   // 動きは新しい順に並ぶので、入れ直すときは古い順に当てる。
-  // ponytail: 順が変わらないのは、同じ仕入れの中だけ。間に廃棄や売上があると、入れ直した順になる。つなぐ PR で見本の復元ごと消す
+  // ponytail: 順が変わらないのは、1 回の「入れ直す」の中だけ。別々に入れ直した物は、入れ直した順になる。つなぐ PR で見本の復元ごと消す
   for (const [i, m] of s < 0 ? ms : [...ms].reverse()) {
     if (s < 0) unmove([[i, m]]);
     else moveStock(i, m);

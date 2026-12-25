@@ -13,6 +13,7 @@ import { PRICES, type Win } from "./confirm";
 import {
   addLine as keepLine,
   adds,
+  costWas,
   countOf,
   deliveries,
   dropLine,
@@ -116,8 +117,8 @@ export function open(l: Line): string[] {
     );
   if (over(l) && l.choice !== "buy" && !l.settled)
     list.push(l.choice === "back" ? `${o}を返す` : `${o}多い`);
-  if (l.oldCost && !l.priceChoice)
-    list.push(l.i.cost > l.oldCost ? "原価が上がった" : "原価が違う");
+  const was = costWas(l);
+  if (was && !l.priceChoice) list.push(l.i.cost > was ? "原価が上がった" : "原価が違う");
   if (tagLeft(l)) list.push("値札がまだ");
   return list;
 }
@@ -196,6 +197,7 @@ function Asks({ l }: { l: Line }) {
   const u = i.unit;
   const s = `${short(l)}${u}`;
   const o = `${over(l)}${u}`;
+  const was = costWas(l);
   if (edit === "slip")
     return (
       <Ask title="伝票の数">
@@ -297,24 +299,22 @@ function Asks({ l }: { l: Line }) {
             <Btn act="back">返す</Btn>
           </Ask>
         ))}
-      {l.oldCost !== null &&
-        l.oldCost > 0 &&
+      {was !== null &&
+        was > 0 &&
         (!l.priceChoice ? (
-          <Ask
-            title={`原価が${Math.abs(i.cost - l.oldCost)}円${i.cost > l.oldCost ? "上がった" : "下がった"}`}
-          >
+          <Ask title={`原価が${Math.abs(i.cost - was)}円${i.cost > was ? "上がった" : "下がった"}`}>
             <Slim
               rows={[
-                ["前の原価", `${l.oldCost}円`],
+                ["前の原価", `${was}円`],
                 ["今回の原価", `${i.cost}円`],
               ]}
             />
             {i.price !== null && <Btn act="keep">{`${i.price}円のまま売る`}</Btn>}
             <Btn act="change">売価を変える</Btn>
-            {i.cost < l.oldCost && <Btn act="once">今回だけ安い</Btn>}
+            {i.cost < was && <Btn act="once">今回だけ安い</Btn>}
           </Ask>
         ) : l.priceChoice === "once" ? (
-          <Told text={`この分が売れたら、原価を${l.oldCost}円に戻します。`}>
+          <Told text={`この分が売れたら、原価を${was}円に戻します。`}>
             <Undo act="reprice" />
           </Told>
         ) : l.priceChoice === "keep" ? (
@@ -851,7 +851,6 @@ export function boxWin(): Win {
     ask: year.asks
       ? {
           text: `伝票の日付は、${year.cut ? `12月${year.cut}日` : "11月30日"}までですか`,
-          label: "伝票の日付",
           yes: "はい",
           no: "いいえ",
           v: year.v,
@@ -878,9 +877,10 @@ export function boxWin(): Win {
       if (short(l) && !l.settled) why.push(`伝票は${l.slip}${u}。${short(l)}${u}足りない`);
       if (over(l) && l.choice !== "buy" && !l.settled)
         why.push(`伝票は${l.slip}${u}。多い${over(l)}${u}は入れません`);
-      if (l.oldCost)
+      const before = costWas(l);
+      if (before)
         why.push(
-          `原価が${yen(l.oldCost)}から${yen(to.cost)}に${to.cost > l.oldCost ? "上がった" : "下がった"}`,
+          `原価が${yen(before)}から${yen(to.cost)}に${to.cost > before ? "上がった" : "下がった"}`,
         );
       if (to.price === null) why.push("新しい売価がまだ");
       return {
@@ -890,7 +890,6 @@ export function boxWin(): Win {
         ask: count.asks
           ? {
               text: `この${to.n}${u}は、もう数えましたか`,
-              label: `${i.name}は、もう数えましたか`,
               yes: "はい",
               no: "まだ",
               v: count.v,

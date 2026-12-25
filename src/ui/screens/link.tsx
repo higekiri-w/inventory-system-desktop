@@ -261,13 +261,18 @@ export function regWin(): Win {
     title: "レジの売価を、アプリに合わせますか",
     go: "これで合わせる",
     sums: [["商品", `${v.length}商品`]],
-    heads: [["商品"], ["今のレジ", 122, "num was"], ["新しいレジ", 122, "num aft"]],
+    heads: [
+      ["商品"],
+      ["今のレジ", 122, "num was"],
+      ["アプリの売価", 122, "num"],
+      ["新しいレジ", 122, "num aft"],
+    ],
     rows: v.map((i) => ({
       who: i,
       no: i.no,
       name: i.name,
       stop: priceStop(i.clash, i.price, i.cost),
-      c: [yenOr(i.clash), yenOr(next(i))],
+      c: [yenOr(i.clash), yenOr(i.price), yenOr(next(i))],
     })),
   };
 }

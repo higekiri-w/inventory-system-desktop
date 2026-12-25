@@ -20,6 +20,10 @@ export const priceStop = (
   return why.length ? { why: why.join("。"), at: [was, now, cost] } : undefined;
 };
 
+/** 止めないが、知らせる値下げ */
+export const priceDown = (was: number | null | undefined, now: number | null, cost: number) =>
+  now !== null && now < (was ?? 0) && !priceStop(was, now, cost) ? ["売価が下がる"] : [];
+
 /** レジへ送れる。値札が済み、食い違いも残っていない。after は、これから決める分 */
 const ready = (i: Item, after: Partial<Item> = {}) => {
   const { clash, tagWait } = { ...i, ...after };

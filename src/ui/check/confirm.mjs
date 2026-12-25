@@ -26,6 +26,16 @@ const left = (n) => {
   eq($("cleft").className, n ? "ng" : "");
 };
 const ok = (k = 0) => click(all("[data-ok]")[k]);
+/** 窓の中で、Tab が止まる順 */
+const stops = () =>
+  all('button:not([disabled]), [tabindex="0"]').map(
+    (e) => e.id || `${e.dataset.q ?? "ok"} ${e.dataset.v ?? e.dataset.ok}`,
+  );
+/** 選択肢の組の、読み上げの名 */
+const named = (q) => {
+  const ids = all(`[data-q="${q}"]`)[0].parentElement.getAttribute("aria-labelledby");
+  return (ids ?? "").split(" ").map((id) => $(id)?.textContent);
+};
 const say = (q, v) => click(all(`[data-q="${q}"][data-v=${v}]`)[0]);
 /** 窓を出し、残りの数を見て、戻る */
 const look = (id, n) => {
@@ -46,11 +56,19 @@ const fail = () => {
   click($("upane").querySelector("[data-act=ufail]"));
 };
 /** 失敗した後に、決めた操作が画面から無くなっていれば、もう一度保存は何もしない */
-const nothing = (id) => {
+const nothing = () => {
+  const now = () => d.querySelector("main:not([hidden])").textContent;
   eq($("lost").hidden, false);
-  const was = text(id);
+  const was = now();
   click($("lostdo"));
-  eq([$("cdlg").open, $("lost").hidden, text(id)], [false, true, was]);
+  eq([$("cdlg").open, $("lost").hidden, now()], [false, true, was]);
+};
+/** 失敗した後に、もう一度保存を押すと、そのまま決まる */
+const again = (id, told) => {
+  eq($("lost").hidden, false);
+  click($("lostdo"));
+  eq([$("cdlg").open, $("lost").hidden], [false, true]);
+  assert.match(text(id), told);
 };
 const receiving = () => {
   nav("仕入れ");
@@ -116,14 +134,15 @@ const conf = (item, act) => {
   press("clist", item);
   press("cpane", act);
 };
-/** 商品の画面で、JAN だけを替える */
-const rename = (name, jan) => {
+/** 商品の画面で、登録の内容を 1 つだけ替える */
+const edit = (name, id, v) => {
   goods(name);
   press("gpane", "登録の内容を直す");
-  put($("rjan"), jan);
+  put($(id), v);
   click($("rgo"));
-  assert.match(goods(name), new RegExp(`${jan}`));
+  assert.match(goods(name), new RegExp(`${v}`));
 };
+const rename = (name, jan) => edit(name, "rjan", jan);
 /** 値札のボタンを押す。why があれば窓で止まり、無ければそのまま決まる */
 const tag = (why) => {
   press("pane", "値札を替えた");
@@ -140,10 +159,13 @@ const second = () => {
   put($("bq"), "2900000000007");
   enter($("bq"));
 };
-/** 値札がまだの商品に絞り、まとめて替える窓を出す */
-const tags = () => {
+/** 値札がまだの商品に絞る。tags は、まとめて替える窓も出す */
+const yet = () => {
   $("ntag").value = "yet";
   $("ntag").dispatchEvent(new w.Event("change", { bubbles: true }));
+};
+const tags = () => {
+  yet();
   click($("ggo"));
 };
 /** 1.15m × 50円は 57.5円。どの窓でも 58円 */
@@ -197,6 +219,9 @@ const SCENES = {
     d.dispatchEvent(new w.Event("twice"));
     left(1);
     eq(d.activeElement, $("cdlgt"));
+    eq(named("year"), ["伝票の日付は、12月20日までですか"]);
+    eq(stops(), ["year yes", "year no", "clst", "cstop"]);
+    assert.ok($("clst").getAttribute("aria-label"));
     enter($("cdlgt")); // バーコードの終わりの Enter
     left(1);
     say("year", "no");
@@ -219,8 +244,9 @@ const SCENES = {
     click($("go"));
     left(0);
     click($("cgo"));
-    click($("bnew"));
-    eq($("lost").hidden, false);
+    put($("bq"), "店に無い糸"); // 上の「＋ 商品を登録」は、失敗の帯が出ている間は隠れる
+    press("pane", "＋ 商品を登録");
+    eq([$("bulk").hidden, $("lost").hidden], [false, false]);
     click($("lostdo"));
     eq([$("cdlg").open, $("lost").hidden, stock("コットン糸 赤")], [false, true, "3玉"]);
   },
@@ -241,6 +267,8 @@ const SCENES = {
     eq(parts(), ["確かめる商品　1商品", "お知らせのある商品　3商品", "ほかの商品　1商品"]);
     eq(line("新しい糸").at(-1), "新しい商品。売価500円");
     eq(line("コットン糸 赤").slice(0, 3), ["＋2玉", "4", "6"]);
+    eq(named(0), ["コットン糸 赤", "この2玉は、もう数えましたか"]);
+    eq(stops(), ["year yes", "year no", "clst", "0 yes", "0 no", "cstop"]);
     say(0, "yes");
     left(1);
     eq(line("コットン糸 赤").slice(0, 3), ["＋2玉", "4", "4"]);
@@ -348,7 +376,7 @@ const SCENES = {
     nav("仕入れ");
     row("blist", "12月19日");
     assert.match(text("will"), /＋1点1商品/); // もう数えた分も、まだ入れていない形に戻る
-    nav("バックアップ"); // 入れ直しても、同じ仕入れの中の順は変わらない
+    nav("バックアップ"); // 1 回の「入れ直す」の中の順は変わらない
     press("upane", "入れ直す");
     eq(history(), [
       ["−2", "1"],
@@ -527,8 +555,23 @@ const SCENES = {
       click($("cgo"));
       told(/在庫に入れました/);
     };
-    // 入れてから、並べる時に替える。打ち間違いは、替えるときに止まる
+    // 商品の画面で原価を前の値に戻すと、原価の知らせも、売価を決め直す所も出ない
     at("ファスナー");
+    change(160);
+    for (const [v, n] of [
+      [90, 0],
+      [98, 1],
+    ]) {
+      edit(zip, "rcost", v);
+      at("ファスナー");
+      eq(/値札がまだ/.test(text("rows")), !!n);
+      eq(/原価が|値札/.test(text("pane").replace("原価が違う", "")), !!n);
+      click($("go"));
+      eq(/原価が90円から98円に上がった/.test(line(zip).at(-1)), !!n);
+      click($("cstop"));
+    }
+    press("pane", "選び直す");
+    // 入れてから、並べる時に替える。打ち間違いは、替えるときに止まる
     change(1500);
     receive(1);
     nav("ホーム");
@@ -711,7 +754,7 @@ const SCENES = {
     click($("xgo"));
     click($("cgo"));
     put(field("price"), ""); // 失敗した後に、変える商品が無くなった
-    nothing("reprice");
+    nothing();
     put(field("price"), 7300);
     put(field("cost"), 4464);
     fail();
@@ -898,6 +941,16 @@ const SCENES = {
     click($("lostdo"));
     left(0);
     click($("cgo"));
+    // 数のマイナスは、直す行。空と 0 は、そのまま登録できる
+    const some = (name, n) => [...wool("", name, 500, 300).slice(0, -1), n];
+    paste([some("引く糸", -2), some("空の糸", ""), some("無い糸", 0)]);
+    click($("kgo"));
+    eq([all("tbody tr").length, text("cleft")], [2, "直す行が1つ残ります。"]);
+    click($("cstop"));
+    put($("klist").querySelector("[data-c=qty]"), 2);
+    click($("kgo"));
+    eq([all("tbody tr").length, text("cleft")], [3, ""]);
+    click($("cgo"));
     // 同じ行を別の商品に替えたら、「合っている」は外れる
     paste([wool(22345678, "赤い糸", 30, 200)]);
     click($("kgo"));
@@ -919,7 +972,7 @@ const SCENES = {
     click($("kgo"));
     click($("cgo"));
     put($("klist").querySelector("[data-c=name]"), "");
-    nothing("kwill");
+    nothing();
     nav("商品を登録");
     press("gpane", "CSVから取り込む");
     row("ilist", "20cm 白");
@@ -928,7 +981,27 @@ const SCENES = {
     left(0);
     assert.match(parts().join(), /売価を変える商品.*新しい商品|新しい商品.*売価を変える商品/);
     assert.match(text("cleft"), /取り込まずに残します/);
-    yes($);
+    click($("cstop"));
+    const zip = "ファスナー 20cm 白";
+    const csv = () => {
+      nav("商品を登録");
+      press("gpane", "CSVから取り込む");
+      click($("igo"));
+    };
+    sell(zip, 200); // 止めない値下げは、知らせる
+    csv();
+    left(0);
+    eq(line(zip), ["200円", "160円", "98円", "104円", "売価が下がる"]);
+    click($("cstop"));
+    sell(zip, 400);
+    csv();
+    left(1);
+    assert.match(line(zip).at(-1), /^売価が今の半分以下/);
+    ok();
+    click($("cstop"));
+    rename(zip, 2900000000987); // 店の商品の番号を直したら、確かめ直す
+    csv();
+    yes($, 1);
   },
   /** 値札を全部替えた・レジの売価・在庫なし。1 商品の変更と、1 品ずつの保存では出さない */
   rest() {
@@ -947,7 +1020,7 @@ const SCENES = {
       tags();
       click($("cgo"));
       other();
-      nothing("gwill");
+      nothing();
     }
     // 1 商品だけを探して絞りを外すと、一覧は同じでも、値札を替える操作はもう出ていない
     fail();
@@ -956,12 +1029,92 @@ const SCENES = {
     tags();
     click($("cgo"));
     click($("nchips").querySelector("[data-off=ntag]"));
-    nothing("gwill");
+    nothing();
     priced("コットン糸 赤", 510, "500円のまま");
+    // 窓を出さない保存も、同じ。商品と操作が失敗したときと同じなら、打ち替えた値でそのまま決まる
+    const zip = "ファスナー 20cm 紺";
+    const job = (act, v) => {
+      press("gpane", act);
+      put($("gpane").querySelector("[data-job], [data-cut=n]"), v);
+    };
+    for (const other of [
+      () => {},
+      () => job("廃棄・破損", 1),
+      () => {
+        put($("q"), "コットン糸 黒");
+        job("売価を変える", 530);
+      },
+    ]) {
+      fail();
+      sell(zip, 180);
+      press("gpane", "やめる");
+      other();
+      nothing();
+    }
+    fail();
+    sell(zip, 180);
+    put($("gpane").querySelector("[data-job]"), "");
+    nothing();
+    eq([stock(zip), stock("コットン糸 黒")], ["3本", "2玉"]);
+    for (const [name, price] of [
+      [zip, 150],
+      ["コットン糸 黒", 500],
+    ])
+      priced(name, price);
+    for (const name of ["コットン糸 赤", "コットン糸 白"]) priced(name, 510, "500円のまま");
     fail();
     sell("コットン糸 白", 520);
-    click($("lostdo"));
-    assert.match(text("gwill"), /コットン糸 白を520円にしました/);
+    again("gwill", /コットン糸 白を520円にしました/);
+    fail();
+    sell("コットン糸 白", 520);
+    put($("gpane").querySelector("[data-job]"), 530);
+    again("gwill", /コットン糸 白を530円にしました/);
+    // ばらす・仕入れに足すだけの登録・登録の内容を直す
+    const big = "Dカン 15mm 10個入り";
+    sell(big, 910);
+    const cut = () => {
+      fail();
+      goods(big);
+      yet(); // やめると、同じボタンが「全部の値札を替えた」に替わる
+      job("ばらして", 1);
+      put($("gpane").querySelector('[data-cut="0"]'), 10);
+      eq($("ggo").hidden, false);
+      click($("ggo"));
+    };
+    cut();
+    press("gpane", "やめる");
+    nothing();
+    cut();
+    again("gpane", /今日 ばらした−1/);
+    const add = () => {
+      fail();
+      receiving();
+      put($("bq"), "足す糸");
+      press("pane", "＋ 商品を登録");
+      fill([wool("", "足す糸", 500, 300)]);
+      click($("kgo"));
+    };
+    add();
+    click($("klist").querySelector("[data-del]"));
+    nothing();
+    add();
+    again("rows", /足す糸/);
+    fail(); // 登録に失敗した後に、もう店にある商品を見て、その内容を直しかけた
+    goods(zip);
+    nav("商品を登録");
+    press("gpane", "1つずつ登録");
+    click($("rgo"));
+    put($("rjan"), "2900000000007");
+    press("rpane", "その商品を見る");
+    press("gpane", "登録の内容を直す");
+    put($("rcost"), 96);
+    nothing();
+    fail();
+    goods(zip);
+    press("gpane", "登録の内容を直す");
+    put($("rcost"), 97);
+    click($("rgo"));
+    again("gpane", /原価97円/);
     sell("コットン糸 白", 510);
     tags();
     left(0);
@@ -982,8 +1135,12 @@ const SCENES = {
     click($("todo").querySelector("[data-go=link]"));
     click($("lgo"));
     left(1);
-    eq(line("コットン糸 赤").slice(0, 2), ["320円", "320円"]); // 値札がまだなので、レジは変わらない
-    eq(line("コットン糸 白").slice(0, 2), ["530円", "510円"]);
+    eq(
+      all("thead th").map((x) => x.textContent),
+      ["商品", "今のレジ", "アプリの売価", "新しいレジ", "確かめること"],
+    );
+    eq(line("コットン糸 赤").slice(0, 3), ["320円", "300円", "320円"]); // 値札がまだなので、レジは変わらない
+    eq(line("コットン糸 白").slice(0, 3), ["530円", "510円", "510円"]);
     assert.match(line("コットン糸 赤").at(-1), /売価が原価より安い/);
     yes($, 1);
     // 全部は届いていないので、全部合ったとは言わない
@@ -995,7 +1152,7 @@ const SCENES = {
     conf("見本の場面", "レジと違う値段が多いとき");
     click($("lgo"));
     left(1);
-    eq(line("コットン糸 白").slice(0, 2), ["530円", "530円"]); // つながらない間は、どれも変わらない
+    eq(line("コットン糸 白").slice(0, 3), ["530円", "510円", "530円"]); // つながらない間は、どれも変わらない
     yes($, 1);
     eq(told(), ["レジには、つながると届きます。", "", "合わせる商品はありませんホームへ"]);
     priced("コットン糸 白", 510, "530円のまま");
@@ -1007,7 +1164,7 @@ const SCENES = {
     nav("ホーム");
     click($("todo").querySelector("[data-go=link]"));
     click($("lgo"));
-    eq(line("コットン糸 赤").slice(0, 2), ["320円", "320円"]);
+    eq(line("コットン糸 赤").slice(0, 3), ["320円", "320円", "320円"]);
     yes($);
     eq(told().slice(0, 2), ["4商品をアプリの売価にしました。", "全部合いました。"]);
     paste([tape]);
@@ -1035,21 +1192,32 @@ const SCENES = {
       click($("tgo"));
       click($("cgo"));
       other();
-      nothing("twill");
+      nothing();
     }
     click($("tzerob"));
     const names = [...$("tlist").children].map((r) => r.dataset.name);
     for (const n of names)
       click([...$("tlist").children].find((r) => r.dataset.name === n).querySelector("button"));
     click($("tgo"));
-    const stock = all("[data-ok]").length;
-    assert.ok(stock > 1 && stock < names.length);
-    left(stock);
+    const full = all("[data-ok]").length;
+    assert.ok(full > 1 && full < names.length);
+    left(full);
     eq(line("巻尺").slice(0, 3), ["1.15m", "0", "58円"]);
-    for (let k = 0; k < stock; k++) ok(k);
+    for (let k = 0; k < full; k++) ok(k);
     left(0);
     click($("cgo"));
     assert.match(text("twill"), new RegExp(`${names.length}商品を在庫なしに`));
+    const close = () => {
+      fail();
+      nav("棚卸し");
+      click($("tgo"));
+      click($("tgo"));
+    };
+    close();
+    press("tpane", "まだ終えない");
+    nothing();
+    close();
+    again("tpane", /この額で終えました/);
   },
 };
 SCENES[Object.keys(SCENES)[process.env.SEED]]();

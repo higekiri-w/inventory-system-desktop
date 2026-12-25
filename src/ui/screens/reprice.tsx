@@ -8,7 +8,7 @@ import {
 } from "react";
 import { PRICES, type Win } from "../confirm";
 import { all, deptName, saveItem, serKey, serName } from "../data/goods";
-import { priceStop } from "../data/price";
+import { priceDown, priceStop } from "../data/price";
 import type { Change, Item } from "../data/types";
 import {
   Btn,
@@ -347,13 +347,12 @@ export function repriceWin(): Win {
     heads: PRICES,
     rows: f.map((x) => {
       const [{ who: i, was, to }] = changes([x]);
-      const stop = priceStop(was.price, to.price, to.cost);
       return {
         who: x,
         no: x.v.map((y) => y.no).join(),
         name: `${nameOf(x.v)}${x.v.length > 1 ? `（${x.v.length}${i.color ? "色" : "つ"}）` : ""}`,
-        stop,
-        why: !stop && to.price < (was.price ?? 0) ? ["売価が下がる"] : [],
+        stop: priceStop(was.price, to.price, to.cost),
+        why: priceDown(was.price, to.price, to.cost),
         c: [yenOr(was.price), yen(to.price), yen(was.cost), yen(to.cost)],
       };
     }),

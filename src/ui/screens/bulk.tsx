@@ -89,6 +89,7 @@ function wrong(x: Row, k: number): { word: string; at: Col } | undefined {
   for (const at of ["price", "cost"] as const) if (!(num(x[at]) > 0)) return { word: "まだ", at };
   for (const at of ["price", "cost", "qty"] as const)
     if (num(x[at]) >= (at === "qty" ? 1e4 : 1e6)) return { word: "大きすぎる", at };
+  if (num(x.qty) < 0) return { word: "小さすぎる", at: "qty" };
   for (const at of ["unit", "dept"] as const)
     if (!LISTS[at].includes(val(x, at))) return { word: "選ぶ", at };
   return undefined;
