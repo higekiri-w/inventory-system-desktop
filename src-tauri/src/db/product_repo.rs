@@ -886,23 +886,27 @@ pub(crate) fn list_with_relations(
 pub(crate) struct SalvagedProduct {
     pub product_code: Option<String>,
     pub instore_code: Option<String>,
-    /// 行の全部の欄を読めたときだけ
+    /// 部門と取引先の名前まで、全部を読めたときだけ
     pub product: Option<ProductWithRelations>,
 }
 
 /// 復元の前の商品を、傷んだ行と途中で止まる読取りを許して、読めた分だけ返す（品名の順。71 §71.7 手順 2a）。
+/// キーと店内コードは商品の表だけから読む（部門や取引先の表が壊れていても失わない）。
 /// 2 つ目は、読取りが途中で止まったときの error
 pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>) {
     let mut found = Vec::new();
     // SQL で並べると、全部を読み終えるまで 1 行も返らない
     let stopped = (|| -> Result<(), DbError> {
-        let mut stmt = conn.prepare(SELECT_WITH_RELATIONS)?;
+        let mut stmt = conn.prepare("SELECT product_code, instore_code FROM products")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
+            let product_code: Option<String> = row.get(0).ok();
             found.push(SalvagedProduct {
-                product_code: row.get("product_code").ok(),
-                instore_code: row.get("instore_code").ok().flatten(),
-                product: row_to_product_with_relations(row).ok(),
+                product: product_code
+                    .as_deref()
+                    .and_then(|key| find_by_product_code(conn, key).ok().flatten()),
+                product_code,
+                instore_code: row.get(1).ok().flatten(),
             });
         }
         Ok(())

@@ -491,7 +491,7 @@ struct InstoreRecord {
     /// 次の通し番号。読めなければ None
     next_serial: Option<i64>,
     /// 復元の前の、キーを読めた商品と、前回の一覧の残り（読めなければ無いものとして続ける）。
-    /// 商品が先: 復元の前の値は、商品のもの、それが使えなければ前回の一覧の行のもの
+    /// 商品が先: 店内コードと復元の前の値は、商品のもの、それが使えなければ前回の一覧の行のもの
     known: Vec<RestoreMissingProduct>,
     /// キーを読めない商品の店内コード。一覧には載せられないが、番号は使い直さない
     keyless_codes: Vec<String>,
@@ -574,7 +574,10 @@ fn carry_instore_record(
             .iter_mut()
             .find(|row| row.product_code == candidate.product_code)
         {
-            Some(row) => row.previous = row.previous.take().or(candidate.previous),
+            Some(row) => {
+                row.instore_code = row.instore_code.take().or(candidate.instore_code);
+                row.previous = row.previous.take().or(candidate.previous);
+            }
             None => missing.push(candidate),
         }
     }

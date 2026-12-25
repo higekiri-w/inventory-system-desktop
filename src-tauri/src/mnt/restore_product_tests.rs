@@ -146,6 +146,27 @@ fn set_previous_list(conn: &DbConnection, value: &str) {
     .unwrap();
 }
 
+/// DB を閉じ、選んだ page（番号は 1 から）を読めない値で埋めて開き直す
+fn break_pages(
+    conn: DbConnection,
+    dir: &tempfile::TempDir,
+    chosen: impl Fn(i64, &[u8]) -> bool,
+) -> DbConnection {
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    drop(conn);
+    let path = dir.path().join("test.db");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let broken = (1..)
+        .zip(bytes.chunks_mut(4096))
+        .filter(|(number, page)| chosen(*number, page))
+        .map(|(_, page)| page.fill(0xFF))
+        .count();
+    assert!(broken > 0);
+    std::fs::write(&path, bytes).unwrap();
+    rusqlite::Connection::open(&path).unwrap()
+}
+
 fn sql_literal(rows: &serde_json::Value) -> String {
     format!("'{rows}'")
 }
@@ -314,20 +335,10 @@ fn test_restore_missing_req901_broken_page_keeps_rows_read_before_it() {
         register(&mut conn, &format!("{number}{filler}"), None);
     }
     register(&mut conn, "TAIL-OF-TABLE", None);
-    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-        .unwrap();
-    drop(conn);
-    let path = dir.path().join("test.db");
-    let mut bytes = std::fs::read(&path).unwrap();
-    let broken = bytes
-        .chunks_mut(4096)
-        .filter(|page| page.windows(13).any(|part| part == b"TAIL-OF-TABLE"))
-        .map(|page| page.fill(0xFF))
-        .count();
-    assert!(broken > 0);
-    std::fs::write(&path, bytes).unwrap();
+    let conn = break_pages(conn, &dir, |_, page| {
+        page.windows(13).any(|part| part == b"TAIL-OF-TABLE")
+    });
 
-    let conn = rusqlite::Connection::open(&path).unwrap();
     let ((_conn, result), logs) =
         crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
     let keys: Vec<&str> = result
@@ -338,6 +349,95 @@ fn test_restore_missing_req901_broken_page_keeps_rows_read_before_it() {
     assert!(keys.contains(&first.product_code.as_str()), "{keys:?}");
     assert!(keys.len() < 22, "壊した page の商品まで読めています");
     assert!(logs.contains("途中で止まった"), "{logs}");
+}
+
+#[test]
+fn test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers() {
+    // REQ-901 / TD-108 / 71 §71.7 ステップ 2a: 部門・取引先・次の番号の表が壊れていても、商品の表から読めた
+    // 商品は、全部が一覧に載り、同じキーと同じ番号で入れ直せる。その番号は、別の商品に出ない
+    for (tables, readable) in [
+        (&["departments"][..], [false, false, false]),
+        (&["departments", "instore_code_sequence"], [false; 3]),
+        (&["suppliers"], [true, false, true]),
+    ] {
+        let (dir, mut conn) = setup_test_db();
+        let backup = backup_of(&conn, &dir, "b");
+        // 控えの番号から進める幅の先。次の番号が分からないと、最初の商品の番号がもう一度出る
+        conn.execute_batch("UPDATE instore_code_sequence SET next_no = 1001;")
+            .unwrap();
+        let supplier =
+            crate::biz::product_service::create_supplier(&conn, "取引先".to_string(), None)
+                .unwrap();
+        let lost = [None, Some(supplier.id), None].map(|supplier_id| {
+            create_product(
+                &mut conn,
+                ProductCreateRequest {
+                    supplier_id,
+                    ..default_create_request()
+                },
+            )
+            .unwrap()
+        });
+        let roots = tables.iter().map(|table| -> i64 {
+            conn.query_row(
+                "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap()
+        });
+        let roots: Vec<i64> = roots.collect();
+        let conn = break_pages(conn, &dir, |number, _| roots.contains(&number));
+
+        let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+        // 失った 3 つは 1001〜1003。その次から 1,000 進める
+        assert_eq!(
+            register(&mut conn, "別の商品", None).instore_code,
+            Some(instore(2, 2_004)),
+            "{tables:?}"
+        );
+        assert_eq!(result.missing_products.len(), 3, "{tables:?}");
+        for (product, readable) in lost.iter().zip(readable) {
+            let row = result
+                .missing_products
+                .iter()
+                .find(|row| row.product_code == product.product_code)
+                .unwrap();
+            assert_eq!(row.instore_code, product.instore_code, "{tables:?}");
+            assert_eq!(row.previous.is_some(), readable, "{tables:?}");
+            assert_eq!(
+                &put_back(&mut conn, &product.product_code, None).unwrap(),
+                product,
+                "{tables:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_restore_missing_req901_unreadable_number_comes_from_previous_list() {
+    // REQ-901 / TD-1229 / 71 §71.7 ステップ 6a: 入れ直した商品の店内コードだけを読めなくても、前回の一覧の番号が残る。
+    // 復元の前の値も、商品の全部の欄は読めないので、前回の一覧のもの
+    let (dir, conn, backup, lost) = one_missing_product();
+    let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+    assert_eq!(put_back(&mut conn, &lost.product_code, None).unwrap(), lost);
+    conn.execute_batch(
+        "PRAGMA ignore_check_constraints = ON;
+         UPDATE products SET instore_code = X'FF' WHERE name = '入れ直し';",
+    )
+    .unwrap();
+
+    let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+    let expected = serde_json::json!([{
+        "product_code": lost.product_code, "instore_code": lost.instore_code,
+        "previous": default_previous("控えの後の商品"),
+    }]);
+    assert_eq!(
+        serde_json::to_value(&result.missing_products).unwrap(),
+        expected
+    );
+    assert_eq!(missing_json(&conn), expected);
+    assert_eq!(put_back(&mut conn, &lost.product_code, None).unwrap(), lost);
 }
 
 #[test]

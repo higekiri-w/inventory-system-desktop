@@ -128,7 +128,7 @@ fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>,
 fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>)
 ```
 
-1 行ずつ、キー・店内コード・商品の全体を別々に読み、読めない物は `None` にする。読取りが途中で止まれば、そこまでの行と error を返す。SQL では並べず、読んだ後に、品名、キーの順に並べる。SQL で並べると、途中で止まったときに 1 行も返らない。
+キーと店内コードは、商品の表だけから 1 行ずつ読む。部門や取引先の表が壊れていても、番号を失わないため。商品の全体は、キーごとに `find_by_product_code` で引く。読めない物は `None` にする。読取りが途中で止まれば、そこまでの行と error を返す。SQL では並べず、読んだ後に、品名、キーの順に並べる。SQL で並べると、途中で止まったときに 1 行も返らない。
 
 在るかだけを見る `product_exists` は、行の中身を読まない。戻した DB の行が傷んでいても、復元を止めないため。
 
