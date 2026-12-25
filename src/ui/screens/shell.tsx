@@ -319,9 +319,9 @@ export function crumbs(): void {
   barView.redraw();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
+  here = keyOf(by?.dataset ?? routes[x.go].nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
   trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
-  here = keyOf(by?.dataset ?? routes[x.go].nav ?? { go: x.go });
   document.querySelectorAll("main").forEach((m) => {
     m.hidden = m.id !== x.go;
   });
