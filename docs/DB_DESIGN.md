@@ -1,6 +1,6 @@
 # 在庫管理システム テーブル定義書
 
-> [D-194](adr/2026-12-18-square-register.md)。会計・支払い・返金、書込み済みの範囲、店の訂正、実測に含む明細の表は、L4〜L6 で足す。
+> [D-194](adr/2026-12-18-square-register.md)。会計・支払い・返金と店の訂正の表は L4a（[レジの会計](db-design/register-tables.md)）、実測に含む明細の表は L6 で足す。
 
 ## 計数の置き場と在庫の求め直しの契約（D-118）
 
@@ -27,7 +27,7 @@
 | 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
 | 5 | receiving_items | トランザクション | REQ-201 | 入庫記録明細（商品ごと） |
-| 5a | receiving_drafts | トランザクション | REQ-201 | 入庫下書き・確定待ち・再送結果 |
+| 5a | receiving_drafts | トランザクション | REQ-201 | 入庫下書き・確定結果 |
 | 10 | disposal_records | トランザクション | REQ-204 | 廃棄・破損記録ヘッダ |
 | 11 | disposal_items | トランザクション | REQ-204 | 廃棄・破損記録明細（商品ごと） |
 | 11a | transfer_records | トランザクション | REQ-210 | 振替（詰め替え・切り分け）の記録ヘッダ（D-143） |
@@ -36,9 +36,15 @@
 | 15 | price_history | 在庫追跡 | REQ-102 | 価格変更履歴 |
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ（始めた時の印と、差し替える棚卸し） |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 終えた棚卸しの明細（商品ごとの評価。終えるときに書く） |
-| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
+| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ計数。消さず、取り消した日時のほかは書き換えない。D-118・D-203） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
+| 26 | register_documents | レジの会計 | REQ-401 | レジから読んだ会計・支払い・返金の記録（26〜31 は D-194 の L4a） |
+| 27 | sales | レジの会計 | REQ-401, 501, 502 | 完了した会計 |
+| 28 | sale_lines | レジの会計 | REQ-202, 401, 501, 502 | 会計の行。渡した行と戻った行、行の結論 |
+| 29 | sale_moves | レジの会計 | REQ-202, 401 | 行が動かした品と数 |
+| 30 | sale_payments | レジの会計 | REQ-401, 501, 502 | 成立した受取と返金 |
+| 31 | store_answers | レジの会計 | REQ-203, 401 | 店が直した品・数・売れた日 |
 
 ---
 
@@ -52,6 +58,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 |---------|---------|---------|
 | マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, disposal_records/items, transfer_records/items |
+| レジの会計 | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
 
 ---
@@ -74,13 +81,14 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 ### 日時書式規約（指摘#18対応）
 - `*_date` カラム: YYYY-MM-DD（日付のみ。例: receiving_date, disposal_date, transfer_date）
 - アプリが記録する日時: YYYY-MM-DDTHH:MM:SS（日時。例: created_at, updated_at, canceled_at）
-- タイムゾーン: ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
+- レジの会計から受けた日時は UTC で持ち、日の列だけを日本の日付にする。書式は [レジの会計](db-design/register-tables.md) に従う。
+- タイムゾーン: 上のレジの会計の日時を除き、ローカル（JST）で統一。UTCにしない（1店舗のローカルアプリのため）
 
 ### D-6: 入出庫記録・在庫変動追跡の完成形（2026-06-27 追加）
 
 商業用の在庫管理として、入庫・廃棄破損・振替・棚卸しは、作成後に一覧・詳細・在庫変動履歴から追跡できる必要がある。完成形の DB 方針は [function-design/65-inventory-record-traceability.md](function-design/65-inventory-record-traceability.md) §65.6 を正とする。
 
-- 取消は物理削除せず、ヘッダに取消の日時と理由を書き、その記録の movement を `is_voided=1` にして求め直す（逆向きの movement・状態の列・訂正の列は持たない。訂正は取り消してから入れ直す。[D-163](decision-log.md)、65 §65.6）。
+- 取消は物理削除せず、ヘッダに取消の日時を書き、その記録の movement を `is_voided=1` にして求め直す（逆向きの movement・状態の列・訂正の列は持たない。訂正は取り消してから入れ直す。[D-163](decision-log.md)、65 §65.6）。
 - `operation_logs` は監査・保守ログであり、業務記録や在庫変動履歴の正本にはしない。
 
 ### CHECK制約方針（指摘#17対応）
@@ -90,7 +98,6 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 - inventory_movements.movement_type: CHECK(movement_type IN ('receiving','disposal','stocktake','transfer'))
 - inventory_movements.reference_type: CHECK(reference_type IN ('receiving_record','disposal_record','stocktake','transfer_record') OR reference_type IS NULL)
 - transfer_items.direction: CHECK(direction IN ('out','in'))（D-143）
-- disposal_items.disposal_type: CHECK(disposal_type IN ('disposal','damage','other'))
 - stocktakes.status: CHECK(status IN ('in_progress','completed'))
 
 ### インデックス方針（指摘#16対応）
@@ -122,6 +129,7 @@ jan_code以外に、以下のインデックスを初期設定する:
 - disposal_create
 - transfer_create（D-143）
 - stocktake_start, stocktake_complete, stocktake_reopen, stocktake_cancel
+- stock_count_cancel
 - backup_create, backup_restore
 - setting_update
 - log_cleanup

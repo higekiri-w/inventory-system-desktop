@@ -206,11 +206,6 @@ pub fn create_receiving(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(DbError::from)?;
-    if crate::db::receiving_draft_repo::has_request(&tx, &normalized_key)? {
-        return Err(BizError::IdempotencyConflict(
-            "下書きの確定に使用した鍵です".into(),
-        ));
-    }
     let mut result = write_receipt(&tx, &req, normalized_key, fingerprint)?;
     tx.commit().map_err(DbError::from)?;
     if result.created {
@@ -659,8 +654,8 @@ mod tests {
     fn dispose(conn: &mut DbConnection, code: &str, date: &str) {
         let request = serde_json::from_value(serde_json::json!({
             "idempotency_key": format!("dispose-{date}"), "disposal_date": date,
-            "items": [{ "product_code": code, "disposal_type": "disposal", "quantity": 1,
-                "cost_price_centi": 10_000, "reason": "合成" }],
+            "items": [{ "product_code": code, "quantity": 1,
+                "cost_price_centi": 10_000 }],
         }))
         .unwrap();
         crate::biz::inventory_service::create_disposal(conn, request).unwrap();
@@ -741,7 +736,6 @@ mod tests {
             &mut conn,
             ReferenceType::ReceivingRecord,
             first.record_id,
-            "合成の訂正",
         )
         .unwrap();
         assert_eq!(stock(&conn, "A"), (4, None));
@@ -859,7 +853,7 @@ mod tests {
 
     #[test]
     fn test_receiving_req205_answer_belongs_to_its_count() {
-        // REQ-205 / SPEC-STK-CNT-D3 / D-204: 「はい」はその計数への答え。計数が無くなれば、前の計数とは日付で決める
+        // REQ-205 / SPEC-STK-CNT-D3 / D-204: 「はい」はその計数への答え。計数を取り消せば、前の計数とは日付で決める
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "A", 0);
         count(&mut conn, "A", 2, "2026-12-25");
@@ -869,8 +863,7 @@ mod tests {
         create_receiving(&mut conn, req).unwrap();
         assert_eq!(stock(&conn, "A"), (3, None));
 
-        conn.execute("DELETE FROM stock_counts WHERE id = ?1", [second])
-            .unwrap();
+        crate::biz::stocktake_service::cancel_stock_count(&mut conn, second).unwrap();
         // 前の 2 には、次の日に届いた 1 つが入っていない。1 つ捨てて 2
         dispose(&mut conn, "A", "2026-12-28");
         assert_eq!(stock(&conn, "A"), (2, None));

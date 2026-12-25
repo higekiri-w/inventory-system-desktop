@@ -12,7 +12,7 @@
 |---|---|---|
 | inventory_movements | business_date TEXT | NOT NULL、YYYY-MM-DD（CHECK: 長さ 10 で `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` に合う。窓の判定は日付を文字列の大小で比べるので、`2026-4-7` のような形を DB に入れない。実在する日付かを含む形と暦の検査は、書く側の [31](../function-design/31-biz-inventory-service.md) の「業務日の形と暦の検査」の 1 か所）。入出庫は header の日付（`receiving_date`・`disposal_date`・`transfer_date`）、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）は登録日。業務記録の取消は movement を足さず、元の movement を `is_voided=1` にする（D-163、65 §65.6.2）ので、取消は日付を持つ行を作らない |
 | inventory_movements | in_count_id INTEGER | NULLABLE、CHECK(>= 0)。仕入れの、もう数えてあるかの答え（D-204）。計数の ID = その計数に入っている、0 = 保存の時にあったどの計数にも入っていない、NULL = 業務日で決める（仕入れのほか）。どの計数も指さない 0 を入れるので、外部キーにしない |
-| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT | 全部 NOT NULL。append-only（UPDATE・DELETE しない）。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとにいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。計数の種類と、棚卸しへの参照は持たない（D-203） |
+| stock_counts | id INTEGER PK AUTOINCREMENT、product_code TEXT FK、count_value INTEGER、business_date TEXT、seen_movement_id INTEGER、counted_at TEXT、canceled_at TEXT | canceled_at のほかは NOT NULL。行は消さず、canceled_at のほかは書き換えない。count_value は 0 以上の整数（在庫の数量の単位。長さは cm）。business_date は数えた日（保存した日と同じ。inventory_movements.business_date と同じ形の CHECK）。seen_movement_id は保存の時点の `MAX(inventory_movements.id)`（無ければ 0。id は 1 から始まる）で、そこまでの記録は数に入っている。id は保存の順で、商品ごとに、取り消していないうちでいちばん大きい 1 件だけが在庫の土台になる。counted_at は保存の時刻（表示用。判定に使わない）。canceled_at は取り消した日時（NULL = 取り消していない）で、取り消した計数は求め直しにも履歴にも入れない（[35](../function-design/35-biz-stocktake-service.md) の「計数の取り消し」）。計数の種類と、棚卸しへの参照は持たない（D-203） |
 
 - 記録が計数に入っているかは ADR D3 の窓の判定表で決める。履歴に並べる順（[44](../function-design/44-cmd-inventory.md) §23.8）は使わない。
 - index: stock_counts の `(product_code, id)`（`idx_stock_counts_product_id`）、inventory_movements の `(product_code, business_date)`（`idx_inventory_movements_ledger`）。
@@ -20,13 +20,13 @@
 ### 求め直しと写し（SPEC-STK-CNT-D2・D3）
 
 - 写しは [master](master-tables.md) の `products.stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`。BIZ の求め直しの関数だけが書く（[31](../function-design/31-biz-inventory-service.md) の同名の節）。
-- 求め方: いちばん新しい計数の値 + ADR D3 の判定表でその計数に「入っていない」`is_voided=0` の movement の quantity の和。計数が無ければ全ての `is_voided=0` の movement の和。決まらない記録は写しの値では適用し、範囲は適用する・しないの最小と最大。
+- 求め方: 取り消していないいちばん新しい計数の値 + ADR D3 の判定表でその計数に「入っていない」`is_voided=0` の movement の quantity の和。計数が無ければ全ての `is_voided=0` の movement の和。決まらない記録は写しの値では適用し、範囲は適用する・しないの最小と最大。
 - `stock_after` は、その movement を保存した TX で求め直した写しの値（後入力で前に記録が入っても書き換えない）。在庫推移を鍵の順で求め直して見せる要求は持たない（[65](../function-design/65-inventory-record-traceability.md)）。
 - 計数は movement を作らない（棚卸しの補正の movement〈`movement_type='stocktake'`〉は作らない）。
 
 ### 棚卸し（SPEC-STK-CNT-D6）
 
-- 始めるときに書くのは `stocktakes` の 1 行だけ。商品ごとの行（`stocktake_items`）は、終えるときに 1 度だけ書く。「数えた」は、商品のいちばん新しい計数の id が `start_count_id` より大きいことで決まる（[35](../function-design/35-biz-stocktake-service.md) の「開始・やめる・戻す」）。
+- 始めるときに書くのは `stocktakes` の 1 行だけ。商品ごとの行（`stocktake_items`）は、終えるときに 1 度だけ書く。「数えた」は、商品の、取り消していないいちばん新しい計数の id が `start_count_id` より大きいことで決まる（[35](../function-design/35-biz-stocktake-service.md) の「開始・やめる・戻す」）。
 - 完了の TX で、評価に使った計数・差異・評価数量・原価・初期在庫の選択・翌年の分と、`total_cost`・`base_date` を書き、後から書き換えない（評価数量は ADR SPEC-STK-CNT-D6 の「評価額」のとおり、基準日の時点の在庫から翌年の分を引いて 0 で止めた数）。完了の後の比較は、明細の `count_id` の計数を土台に、今の記録から求める（保存しない。[35](../function-design/35-biz-stocktake-service.md) の「完了」、owner の決定 TD-296）。
 - 終えた棚卸しを戻すときは、終えた行を変えず、`replaces_id` でそれを指す新しい行を始める。やめるときは、進行中の行だけを消す。
 - 翌年の分（D-178）: `stocktake_items.next_year_quantity` は翌年の分 N(p)（0 で止める前の数。候補の無い品は 0）。年内か翌年かの答えは、棚卸しでなく入庫の明細が持つ（[transaction](transaction-tables.md) の `receiving_items`。D-204）。
@@ -113,7 +113,7 @@
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 棚卸しID |
 | started_at | TEXT | NOT NULL | 開始日時 |
-| start_count_id | INTEGER | NOT NULL, CHECK(>= 0) | 始めた時の `MAX(stock_counts.id)`（無ければ 0）。これより大きい id の計数を持つ商品が「数えた」 |
+| start_count_id | INTEGER | NOT NULL, CHECK(>= 0) | 始めた時の `MAX(stock_counts.id)`（無ければ 0）。これより大きい id の、取り消していない計数を持つ商品が「数えた」 |
 | replaces_id | INTEGER | FK → stocktakes.id, NULLABLE, UNIQUE | 差し替える棚卸し（終えた棚卸しを戻したもの）。戻したものでなければ NULL |
 | completed_at | TEXT | NULLABLE | 完了日時。NULLなら作業中 |
 | status | TEXT | NOT NULL, DEFAULT 'in_progress' | 状態。'in_progress' / 'completed' |

@@ -12,11 +12,13 @@ pub mod migration;
 mod migration_tx;
 pub mod product_repo;
 pub mod receiving_repo;
+pub(crate) mod register_sales_repo;
 pub mod stocktake_repo;
 pub mod system_repo;
 pub mod transfer_repo;
 
 // 内部モジュール（非公開）
+pub(crate) mod month_sheet_repo;
 pub(crate) mod receiving_draft_repo;
 mod schema_v_base;
 

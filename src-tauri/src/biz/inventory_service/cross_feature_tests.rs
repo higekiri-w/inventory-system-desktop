@@ -84,8 +84,7 @@ impl World {
             Operation::Dispose => {
                 let request = serde_json::from_value(json!({
                     "idempotency_key":key, "disposal_date":DATE,
-                    "items":[{"product_code":CODES[0],"disposal_type":"disposal",
-                        "quantity":1,"cost_price_centi":50,"reason":"合成検証"}]
+                    "items":[{"product_code":CODES[0],"quantity":1,"cost_price_centi":50}]
                 }))
                 .unwrap();
                 assert!(create_disposal(self.conn_mut(), request).unwrap().created);

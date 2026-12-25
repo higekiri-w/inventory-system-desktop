@@ -25,7 +25,7 @@ pub(super) fn create_test_product(conn: &DbConnection, code: &str, stock: i64) {
 }
 
 pub(super) fn create_test_supplier(conn: &DbConnection) -> i64 {
-    product_repo::find_or_create_supplier(conn, "テスト取引先")
+    product_repo::find_or_create_supplier(conn, "テスト取引先", None)
         .unwrap()
         .id
 }

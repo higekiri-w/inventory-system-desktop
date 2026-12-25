@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub mod product_csv_importer;
 pub(crate) mod product_csv_store;
+pub mod register_document;
 pub(crate) mod removable_drive;
 pub mod report_csv_exporter;
 

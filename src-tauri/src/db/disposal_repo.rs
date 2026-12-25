@@ -11,37 +11,6 @@ use super::{DbConnection, DbError, PaginatedResult};
 // 型定義
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum DisposalType {
-    Disposal,
-    Damage,
-    Other,
-}
-
-impl DisposalType {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Disposal => "disposal",
-            Self::Damage => "damage",
-            Self::Other => "other",
-        }
-    }
-}
-
-fn parse_disposal_type(value: String) -> rusqlite::Result<DisposalType> {
-    match value.as_str() {
-        "disposal" => Ok(DisposalType::Disposal),
-        "damage" => Ok(DisposalType::Damage),
-        "other" => Ok(DisposalType::Other),
-        _ => Err(rusqlite::Error::FromSqlConversionFailure(
-            0,
-            rusqlite::types::Type::Text,
-            format!("unknown disposal_type: {value}").into(),
-        )),
-    }
-}
-
 /// 廃棄記録INSERT用
 ///
 /// 21-io-inventory-repo.md §10.5
@@ -57,10 +26,8 @@ pub struct NewDisposalRecord {
 pub struct NewDisposalItem {
     pub disposal_record_id: i64,
     pub product_code: String,
-    pub disposal_type: String,
     pub quantity: i64,
     pub cost_price_centi: i64,
-    pub reason: String,
 }
 
 /// 廃棄記録一覧表示用
@@ -112,10 +79,8 @@ pub struct DisposalRecordDetailItem {
     pub product_name: String,
     pub department_name: String,
     pub stock_unit: ProductStockUnit,
-    pub disposal_type: DisposalType,
     pub quantity: i64,
     pub cost_price_centi: i64,
-    pub reason: String,
     /// 行のロス原価（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
     // repo は空で返し、BIZ が必ず埋める
     pub line_loss_cost_centi: String,
@@ -129,8 +94,6 @@ pub struct DisposalRecordDetail {
     pub status: String,
     /// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
     pub canceled_at: Option<String>,
-    /// 取消の理由。有効なら None
-    pub cancel_reason: Option<String>,
     pub created_at: String,
     pub items: Vec<DisposalRecordDetailItem>,
     /// ロス原価合計（円。行のロス原価の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -167,15 +130,13 @@ pub fn insert_disposal_record(
 /// disposal_items に1行INSERT
 pub fn insert_disposal_item(conn: &DbConnection, item: &NewDisposalItem) -> Result<(), DbError> {
     conn.execute(
-        "INSERT INTO disposal_items (disposal_record_id, product_code, disposal_type, quantity, cost_price_centi, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO disposal_items (disposal_record_id, product_code, quantity, cost_price_centi)
+         VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![
             item.disposal_record_id,
             item.product_code,
-            item.disposal_type,
             item.quantity,
             item.cost_price_centi,
-            item.reason,
         ],
     )?;
     Ok(())
@@ -585,7 +546,7 @@ pub fn get_disposal_record_detail(
         Err(e) => return Err(DbError::from(e)),
     };
 
-    let (canceled_at, cancel_reason) = get_record_cancel(conn, "disposal_records", record_id)?;
+    let canceled_at = get_record_cancel(conn, "disposal_records", record_id)?;
 
     let mut item_stmt = conn.prepare(
         "SELECT
@@ -594,10 +555,8 @@ pub fn get_disposal_record_detail(
             p.name,
             d.name,
             p.stock_unit,
-            di.disposal_type,
             di.quantity,
-            di.cost_price_centi,
-            di.reason
+            di.cost_price_centi
          FROM disposal_items di
          JOIN products p ON p.product_code = di.product_code
          JOIN departments d ON d.id = p.department_id
@@ -612,10 +571,8 @@ pub fn get_disposal_record_detail(
                 product_name: row.get(2)?,
                 department_name: row.get(3)?,
                 stock_unit: parse_stock_unit(row.get(4)?)?,
-                disposal_type: parse_disposal_type(row.get(5)?)?,
-                quantity: row.get(6)?,
-                cost_price_centi: row.get(7)?,
-                reason: row.get(8)?,
+                quantity: row.get(5)?,
+                cost_price_centi: row.get(6)?,
                 line_loss_cost_centi: String::new(),
             })
         })?
@@ -652,7 +609,6 @@ pub fn get_disposal_record_detail(
         disposal_date,
         status: record_status(canceled_at.as_deref()),
         canceled_at,
-        cancel_reason,
         created_at,
         items,
         total_loss_cost: 0,
@@ -713,7 +669,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "UPDATE disposal_records SET canceled_at = '2026-08-09T10:00:00', cancel_reason = '打ち間違い'
+            "UPDATE disposal_records SET canceled_at = '2026-08-09T10:00:00'
              WHERE id = ?1",
             [id],
         )
@@ -794,10 +750,8 @@ mod tests {
             &NewDisposalItem {
                 disposal_record_id: id,
                 product_code: "IR-DSP-X".to_string(),
-                disposal_type: "damage".to_string(),
                 quantity: 1,
                 cost_price_centi: 100,
-                reason: "破損".to_string(),
             },
         )
         .unwrap();
@@ -821,67 +775,10 @@ mod tests {
         let item = NewDisposalItem {
             disposal_record_id: id,
             product_code: "TEST-DSP".to_string(),
-            disposal_type: "damage".to_string(),
             quantity: 2,
             cost_price_centi: 300,
-            reason: "袋破れ".to_string(),
         };
         insert_disposal_item(&conn, &item).unwrap();
-    }
-
-    #[test]
-    fn test_insert_disposal_req204_check_disposal_type() {
-        // REQ-204: 廃棄・破損記録（CHECK制約 — disposal_type 不正値）
-        // FUNC-10.5: CHECK制約 — disposal_type 不正値
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "TEST-DCHK");
-        let dr = NewDisposalRecord {
-            disposal_date: "2026-04-06".to_string(),
-            idempotency_key: "dsp-chk-1".to_string(),
-            request_fingerprint: "fp".to_string(),
-        };
-        let id = insert_disposal_record(&conn, &dr).unwrap();
-
-        let insert = |disposal_type: &str| {
-            conn.execute(
-                "INSERT INTO disposal_items (disposal_record_id, product_code, disposal_type, quantity, cost_price_centi, reason)
-                 VALUES (?1, 'TEST-DCHK', ?2, 1, 100, 'test')",
-                rusqlite::params![id, disposal_type],
-            )
-        };
-        // 列名の誤りで常に失敗して緑にならないよう、CHECK の文と正の対照を見る（Matrix T2a (i)）
-        let result = insert("invalid");
-        assert!(
-            result
-                .as_ref()
-                .is_err_and(|e| e.to_string().contains("CHECK constraint failed")),
-            "不正 disposal_type は CHECK で拒否: {result:?}"
-        );
-        assert!(insert("damage").is_ok(), "正しい disposal_type は通る");
-    }
-
-    #[test]
-    fn test_disposal_items_req204_reason_no_check() {
-        // REQ-204: 廃棄・破損記録（reason は自由記述 — CHECK制約なし）
-        // disposal_items.reason は CHECK なし（自由記述）— 任意の文字列が入ること
-        let (_dir, conn) = setup_test_db();
-        seed_product(&conn, "TEST-DRSN");
-        let dr = NewDisposalRecord {
-            disposal_date: "2026-04-06".to_string(),
-            idempotency_key: "dsp-rsn-1".to_string(),
-            request_fingerprint: "fp".to_string(),
-        };
-        let id = insert_disposal_record(&conn, &dr).unwrap();
-
-        let item = NewDisposalItem {
-            disposal_record_id: id,
-            product_code: "TEST-DRSN".to_string(),
-            disposal_type: "other".to_string(),
-            quantity: 1,
-            cost_price_centi: 50,
-            reason: "任意の理由テキスト — 自由記述OK".to_string(),
-        };
-        insert_disposal_item(&conn, &item).unwrap(); // CHECK なしなのでOK
     }
 
     #[test]
@@ -986,10 +883,8 @@ mod tests {
             &NewDisposalItem {
                 disposal_record_id: record_id,
                 product_code: "DSP-DET-1".to_string(),
-                disposal_type: "damage".to_string(),
                 quantity: 2,
                 cost_price_centi: 120,
-                reason: "袋破れ".to_string(),
             },
         )
         .unwrap();
@@ -998,10 +893,8 @@ mod tests {
             &NewDisposalItem {
                 disposal_record_id: record_id,
                 product_code: "DSP-DET-2".to_string(),
-                disposal_type: "disposal".to_string(),
                 quantity: 3,
                 cost_price_centi: 80,
-                reason: "期限切れ".to_string(),
             },
         )
         .unwrap();
@@ -1064,10 +957,8 @@ mod tests {
                 &NewDisposalItem {
                     disposal_record_id: record_id,
                     product_code: product_code.to_string(),
-                    disposal_type: "damage".to_string(),
                     quantity: 1,
                     cost_price_centi: 100,
-                    reason: "破損".to_string(),
                 },
             )
             .unwrap();

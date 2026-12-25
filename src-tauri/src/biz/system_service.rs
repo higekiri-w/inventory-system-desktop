@@ -3,6 +3,7 @@
 //! docs/function-design/38-biz-system-service.md に基づく実装。
 
 use crate::biz::BizError;
+use crate::db::register_sales_repo::LAST_READ_KEY;
 use crate::db::system_repo::{self, AppSetting, OperationLog};
 use crate::db::{DbConnection, PaginatedResult};
 
@@ -18,6 +19,12 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
+    // 会計を読み終えた印は、会計の保存だけが進める。先へ進むと、その間の会計を読まない（34）
+    if key == LAST_READ_KEY {
+        return Err(BizError::ValidationFailed(
+            "この設定は、設定の更新からは変えられません".to_string(),
+        ));
+    }
     // 掃除（mnt::backup::run_cleanup）は u32 で読み、0 なら今日より前を全部消し、数字でなければ黙って止まる
     if key == "backup_retention_days"
         && !(value.bytes().all(|byte| byte.is_ascii_digit())
