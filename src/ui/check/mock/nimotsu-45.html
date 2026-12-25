@@ -766,15 +766,16 @@ const table = (heads, rows) => `<table class="res"><colgroup><col>${heads.slice(
 
 // 足す商品を探す。番号が合えば1つ足し、名前なら候補を右に出して選んでもらう。
 const bmatch = t => { const words = plain(t).split(/\s+/).filter(Boolean); return all().filter(i => !i.gone && words.every(x => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x))); };
+const gmatch = t => all().find(i => i.gone && (i.no === digits(t) || plain(i.name).includes(plain(t))));
 const bigOf = l => { const [a, b] = inOut(l); return b === null ? cap("入荷前", a) : `${cap("入荷前", a, "from")}<span class="ar" aria-hidden="true">→</span>${cap("入荷後", b)}`; };
 // 確認の窓で答えると変わる「入荷後」だけを描き直す。打ちかけの欄は作り直さない
 const stocks = () => { dv.lines.forEach((l, k) => { const tr = $("rows").children[k]; if (tr) tr.querySelector(".stock").textContent = `${inOut(l)[1] ?? "—"}`; }); const big = $("pane").querySelector(".big"); if (big) big.innerHTML = bigOf(dv.lines[cur]); };
 function pane() {
   const P = $("pane");
   if (hitsFor !== null) {
-    const f = bmatch(hitsFor), g = !f.length && all().find(i => i.gone && (i.no === digits(hitsFor) || plain(i.name).includes(plain(hitsFor))));
-    if (g) { P.innerHTML = `<h2 tabindex="-1">廃番の商品です</h2>${versusNew(g)}<div class="ask">${btn("ungone", "廃番をやめて足す", "main").replace("data-act", `data-name="${g.name}" data-act`)}</div>`; return; }
-    P.innerHTML = f.length ? `<h2 tabindex="-1">届いた商品を選ぶ</h2>${f.slice(0, 8).map(i => `<button type="button" class="pick2" data-act="addhit" data-name="${i.name}">${i.name}<small>${i.supplier}、店の在庫 ${have(i)}${i.unit}</small></button>`).join("")}${f.length > 8 ? `<p class="quiet" style="margin-top:10px">ほか${f.length - 8}商品</p>` : ""}`
+    const f = bmatch(hitsFor), g = !f.length && gmatch(hitsFor);
+    if (g) { P.innerHTML = `<h2 tabindex="-1">廃番の商品です</h2>${versusNew(g)}<div class="ask">${btn("ungone", "廃番をやめて足す", "main")}</div>`; return; }
+    P.innerHTML = f.length ? `<h2 tabindex="-1">届いた商品を選ぶ</h2>${f.slice(0, 8).map((i, k) => `<button type="button" class="pick2" data-act="addhit" data-k="${k}">${i.name}<small>${i.supplier}、店の在庫 ${have(i)}${i.unit}</small></button>`).join("")}${f.length > 8 ? `<p class="quiet" style="margin-top:10px">ほか${f.length - 8}商品</p>` : ""}`
       : `<h2 tabindex="-1">店にない商品です</h2><p class="quiet" style="margin-top:8px">${hitsFor.replace(/[<&]/g, "")}</p><div class="ask">${btn("toreg", "＋ 商品を登録", "main")}</div>`;
     return;
   }
@@ -2337,8 +2338,8 @@ $("pane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isCompos
 $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act) return;
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
-  if (act === "ungone") { const i = prod(e.target.dataset.name); i.gone = false; addLine(i, false); return; }
-  if (act === "addhit") { addLine(prod(e.target.dataset.name), false); return; }
+  if (act === "ungone") { const i = gmatch(hitsFor); i.gone = false; addLine(i, false); return; }
+  if (act === "addhit") { addLine(bmatch(hitsFor)[e.target.dataset.k], false); return; }
   if (act === "toreg") { const t = hitsFor; hitsFor = null; /^[0-9０-９]+$/.test(t) ? kadd(dv, digits(t)) : kadd(dv, "", t); return; }
   const l = dv.lines[cur], box = k => $("pane").querySelector(`[data-${k}]`);
   if (act === "slipedit") edit = "slip"; else if (act === "costedit") edit = "cost"; else if (act === "noedit") edit = "";

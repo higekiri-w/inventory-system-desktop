@@ -275,7 +275,7 @@ function walk(N) {
   says("trail", H);
   assert.equal(head("pane"), H);
   put($("bq"), T(2));
-  pick("pane", T(2));
+  press("pane", T(2));
   put($("bq"), T(9));
   says("pane", "廃番の商品です", `${T(9)}（廃番）`);
   press("pane", "廃番をやめて足す");

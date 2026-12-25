@@ -163,6 +163,19 @@ const wool = (jan, name, price, cost, maker = "みどり糸") => {
   return [jan, name, maker, price, cost, "玉", "毛糸", 1];
 };
 
+/** 1つずつ登録で、毛糸の商品を足す */
+const single = (jan, name) => {
+  nav("商品を登録");
+  press("gpane", "1つずつ登録");
+  click($("rmk"));
+  press("rpane", "みどり糸");
+  const typed = { rjan: jan, rname: name, rcost: 80, rprice: 210, rqty: 1 };
+  for (const [id, v] of Object.entries(typed)) put($(id), v);
+  $("rdept").value = "毛糸";
+  click($("rgo"));
+  assert.match(text("rwill"), /を登録しました/);
+};
+
 const SCENES = {
   /** 戻る・Esc では何も変わらない。焦点は題。同じ瞬間の二度押しは効かない。決めるボタンの一覧に漏れが無い */
   frame() {
@@ -805,6 +818,52 @@ const SCENES = {
     press("pane", "選び直す");
     change(560);
     tag(/^売価が今の2.4倍/);
+    click($("cstop"));
+    // 名と JAN が同じ登録しかけの商品（130円）があっても、候補で見せた商品（210円）が入る
+    const draft = (jan, name) => {
+      receiving();
+      click($("bnew"));
+      fill([[jan, name, "みどり糸", 100, 50, "m", "毛糸", 1.15]]);
+      click($("kgo"));
+      row("rows", name);
+      cost(60);
+      change(130);
+      press("pane", "決める");
+    };
+    const picked = () => assert.match(text("pane"), /入荷前1\s*届いた数—売価210円原価80円/);
+    const listed = (jan) => {
+      nav("商品");
+      const v = [...$("list").children].map((r) => r.textContent.split(jan)[1]?.trim());
+      return v.filter(Boolean);
+    };
+    const [a, b] = [2900000000777, 2900000000778];
+    draft(a, "消すひも");
+    press("pane", "この商品を消す");
+    single(a, "消すひも");
+    goods("消すひも");
+    press("gpane", "廃番");
+    receiving();
+    put($("bq"), "消すひも");
+    press("pane", "廃番をやめて足す");
+    picked();
+    press("pane", "この商品を消す");
+    put($("bq"), "消すひも");
+    press("pane", "消すひも");
+    picked();
+    put($("rows").querySelector(".cur input"), 2);
+    click($("go"));
+    yes($);
+    eq(listed(a), ["3個210円"]);
+    draft(b, "残すひも");
+    single(b, "残すひも");
+    receiving();
+    click($("go"));
+    yes($);
+    eq(listed(b), ["1.15m130円", "1個210円"]);
+    second();
+    put($("bq"), "残すひも"); // 名も JAN も同じ 2 つが候補に並ぶ
+    click($("pane").querySelectorAll("button")[1]);
+    picked();
   },
   /** まとめて登録と、CSV の取込み。40 商品でも、同じ名でも、1 つずつ確かめる */
   register() {

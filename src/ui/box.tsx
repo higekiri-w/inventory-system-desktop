@@ -32,7 +32,7 @@ import {
   tagLeft,
   yearOf,
 } from "./data/box";
-import { all as items, product, saveItem } from "./data/goods";
+import { all as items, saveItem } from "./data/goods";
 import { priceStop } from "./data/price";
 import { brands, houses } from "./data/regist";
 import type { Delivery, Item, Line } from "./data/types";
@@ -138,12 +138,15 @@ export const dnow = (d: Delivery) =>
       : moves(d).length
         ? `${moves(d).length}商品を、まだ在庫に入れていません。`
         : `残りは${waits(d).length}つです。`;
+// 足す商品の候補。押したときも同じ一覧から、押した所の商品を選ぶ。名前と番号は、2 つの商品で同じことがある
 const bmatch = (t: string) => {
   const words: string[] = plain(t).split(/\s+/).filter(Boolean);
   return items().filter(
     (i) => !i.gone && words.every((x) => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)),
   );
 };
+const gmatch = (t: string) =>
+  items().find((i) => i.gone && (i.no === digits(t) || plain(i.name).includes(plain(t))));
 
 // ---- 右の欄
 function Entry({
@@ -351,9 +354,7 @@ function PaneBody() {
   if (hitsFor !== null) {
     const q = hitsFor;
     const f = bmatch(q);
-    const g =
-      !f.length &&
-      items().find((i) => i.gone && (i.no === digits(q) || plain(i.name).includes(plain(q))));
+    const g = !f.length && gmatch(q);
     if (g)
       return (
         <>
@@ -366,7 +367,7 @@ function PaneBody() {
             ]}
           />
           <div className="ask">
-            <Btn act="ungone" cls="main" name={g.name}>
+            <Btn act="ungone" cls="main">
               廃番をやめて足す
             </Btn>
           </div>
@@ -389,8 +390,8 @@ function PaneBody() {
     return (
       <>
         <H2>届いた商品を選ぶ</H2>
-        {f.slice(0, 8).map((i) => (
-          <button type="button" className="pick2" data-act="addhit" data-name={i.name} key={i.no}>
+        {f.slice(0, 8).map((i, k) => (
+          <button type="button" className="pick2" data-act="addhit" data-k={k} key={k}>
             {i.name}
             <small>
               {i.supplier}、店の在庫 {have(i)}
@@ -524,13 +525,14 @@ function paneClick(e: MouseEvent) {
     return;
   }
   if (act === "ungone") {
-    const i = product(t.dataset.name ?? "");
+    const i = gmatch(hitsFor ?? "");
+    if (!i) return;
     saveItem(i, { gone: false });
     addLine(i, false);
     return;
   }
   if (act === "addhit") {
-    addLine(product(t.dataset.name ?? ""), false);
+    addLine(bmatch(hitsFor ?? "")[Number(t.dataset.k)], false);
     return;
   }
   if (act === "toreg") {
