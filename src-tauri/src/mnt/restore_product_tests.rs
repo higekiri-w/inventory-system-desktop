@@ -422,27 +422,43 @@ fn test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers(
 }
 
 #[test]
-fn test_restore_missing_req901_broken_key_index_keeps_each_products_own_values() {
-    // REQ-901 / 71 §71.7 ステップ 2a: 主キーの索引の 1 か所が別の在る商品を指しても、索引の全部を読めなくても、
-    // 復元の前の値は、その商品のもの
-    for whole_index in [false, true] {
+fn test_restore_missing_req901_broken_index_or_rowid_keeps_each_products_own_values() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 主キーの索引か、商品の表の行番号が壊れても、復元の前の値は、その商品のもの。
+    // 行番号は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（19 byte）の前に在る。赤は 2、青は 3
+    const INDEX: &str = "sqlite_autoindex_products_1";
+    let red_to_blue = |page: &mut [u8], at: usize| {
+        assert_eq!(page[at], 2);
+        page[at] = 3;
+    };
+    type Damage<'a> = &'a dyn Fn(&mut [u8], usize);
+    let cases: [(&str, &str, Damage); 3] = [
+        (
+            "索引の赤が、青の行を指す",
+            INDEX,
+            &|page, key| red_to_blue(page, key + 36),
+        ),
+        ("索引の全部を読めない", INDEX, &|page, _| {
+            unreadable(page)
+        }),
+        (
+            "表の赤の行番号が、青と同じ",
+            "products",
+            &|page, key| red_to_blue(page, key - 20),
+        ),
+    ];
+    for (label, tree, damage) in cases {
         let (dir, mut conn) = setup_test_db();
         let backup = backup_of(&conn, &dir, "b");
         let saved = ["糸", "赤", "青"].map(|name| (name, register(&mut conn, name, None)));
-        let root = root_page(&conn, "sqlite_autoindex_products_1");
-        // 索引の 1 件は、キーのすぐ後に行番号（赤は 2、青は 3）を持つ
-        let red_to_blue = |page: &mut [u8]| {
-            let red = [saved[1].1.product_code.as_bytes(), &[2]].concat();
-            let at = page.windows(red.len()).position(|part| part == red);
-            page[at.unwrap() + red.len() - 1] = 3;
-        };
+        let red = saved[1].1.product_code.as_bytes();
+        let root = root_page(&conn, tree);
         let conn = break_pages(
             conn,
             &dir,
             |number, _| number == root,
-            |page| match whole_index {
-                true => unreadable(page),
-                false => red_to_blue(page),
+            |page| {
+                let key = page.windows(red.len()).position(|part| part == red);
+                damage(page, key.unwrap());
             },
         );
 
@@ -456,7 +472,7 @@ fn test_restore_missing_req901_broken_key_index_keeps_each_products_own_values()
         assert_eq!(
             serde_json::to_value(&result.missing_products).unwrap(),
             serde_json::json!(expected),
-            "索引の全部: {whole_index}"
+            "{label}"
         );
     }
 }

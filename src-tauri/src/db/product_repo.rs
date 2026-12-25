@@ -834,7 +834,7 @@ pub fn find_by_product_code(
     product_code: &str,
 ) -> Result<Option<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS} WHERE p.product_code = ?1"
+        "{RELATION_COLUMNS} {RELATION_TABLES} WHERE p.product_code = ?1"
     ))?;
     let mut rows = stmt.query(rusqlite::params![product_code])?;
     match rows.next()? {
@@ -849,7 +849,7 @@ pub(crate) fn lookup_product_number(
     number: &str,
 ) -> Result<Vec<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS}
+        "{RELATION_COLUMNS} {RELATION_TABLES}
         WHERE p.jan_code=?1 OR p.instore_code=?1 ORDER BY p.name, p.product_code"
     ))?;
     let rows = stmt.query_map([number], row_to_product_with_relations)?;
@@ -857,15 +857,15 @@ pub(crate) fn lookup_product_number(
 }
 
 /// `row_to_product_with_relations` が読む列の並び（商品 + 部門名 + 取引先名 + 写しの 3 列）
-const SELECT_WITH_RELATIONS: &str =
+const RELATION_COLUMNS: &str =
     "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
             p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
             p.stock_quantity, p.stock_unit, p.is_discontinued,
             p.created_at, p.updated_at, p.instore_code,
             d.name AS dept_name,
             s.name AS supplier_name,
-            p.stock_recheck, p.stock_range_low, p.stock_range_high
-     FROM products p
+            p.stock_recheck, p.stock_range_low, p.stock_range_high";
+const RELATION_TABLES: &str = "FROM products p
      LEFT JOIN departments d ON p.department_id = d.id
      LEFT JOIN suppliers s ON p.supplier_id = s.id";
 
@@ -874,7 +874,7 @@ pub(crate) fn list_with_relations(
     conn: &DbConnection,
 ) -> Result<Vec<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS} ORDER BY p.name, p.product_code"
+        "{RELATION_COLUMNS} {RELATION_TABLES} ORDER BY p.name, p.product_code"
     ))?;
     let rows = stmt
         .query_map([], row_to_product_with_relations)?
@@ -891,25 +891,33 @@ pub(crate) struct SalvagedProduct {
 }
 
 /// 復元の前の商品を、傷んだ行と途中で止まる読取りを許して、読めた分だけ返す（品名の順。71 §71.7 手順 2a）。
-/// キーと店内コードは商品の表だけから読む（部門や取引先の表が壊れていても失わない）。商品の全体は、
-/// 同じ行の行番号で引く（キーで引くと、主キーの索引が傷んだときに、別の商品の値が付く）。
+/// 商品の欄は、商品の表の 1 回の走査で同じ行から採る（2 度読んで突き合わせると、索引や行番号が傷んだときに、
+/// 別の商品の値が付く）。部門と取引先は名前だけを後から引く（その表が壊れていても、キーと店内コードを失わない）。
 /// 2 つ目は、読取りが途中で止まったときの error
 pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>) {
-    let by_rowid = format!("{SELECT_WITH_RELATIONS} WHERE p.rowid = ?1");
-    let read_whole = |rowid: i64| {
-        conn.prepare_cached(&by_rowid)?
-            .query_row([rowid], row_to_product_with_relations)
+    let read_whole = |row: &rusqlite::Row| -> Option<ProductWithRelations> {
+        let mut found = row_to_product_with_relations(row).ok()?;
+        found.department_name = find_department_by_id(conn, found.product.department_id)
+            .ok()??
+            .name;
+        if let Some(id) = found.product.supplier_id {
+            found.supplier_name = find_supplier_by_id(conn, id).ok()?.map(|found| found.name);
+        }
+        Some(found)
     };
     let mut found = Vec::new();
     // SQL で並べると、全部を読み終えるまで 1 行も返らない
     let stopped = (|| -> Result<(), DbError> {
-        let mut stmt = conn.prepare("SELECT rowid, product_code, instore_code FROM products")?;
+        // 部門と取引先の名前の列には、仮の値を置く
+        let mut stmt = conn.prepare(&format!(
+            "{RELATION_COLUMNS} FROM products p, (SELECT '' AS name) d, (SELECT NULL AS name) s"
+        ))?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             found.push(SalvagedProduct {
-                product_code: row.get(1).ok(),
-                instore_code: row.get(2).ok().flatten(),
-                product: read_whole(row.get(0)?).ok(),
+                product_code: row.get(0).ok(),
+                instore_code: row.get(14).ok().flatten(),
+                product: read_whole(row),
             });
         }
         Ok(())
