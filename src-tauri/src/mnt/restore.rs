@@ -384,7 +384,8 @@ fn rollback_after_failure(
 pub struct RestoreMissingProduct {
     /// 商品のキー
     pub product_code: String,
-    /// 復元の前の店内コード（持っていなければ null。JAN と店内コードの両方を持つ商品もある）
+    /// 復元の前の店内コード（持っていないか、読めないか、一覧のほかの商品と同じ番号なら null。
+    /// JAN と店内コードの両方を持つ商品もある）
     pub instore_code: Option<String>,
     /// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
     pub previous: Option<RestorePreviousProduct>,
@@ -579,6 +580,19 @@ fn carry_instore_record(
                 row.previous = row.previous.take().or(candidate.previous);
             }
             None => missing.push(candidate),
+        }
+    }
+    // 2 つの商品が同じ番号を持てば、どちらの物か分からない。渡すと、もう一方のラベルで別の商品が出る
+    let mut seen = BTreeSet::new();
+    let shared: BTreeSet<String> = missing
+        .iter()
+        .filter_map(|row| row.instore_code.clone())
+        .filter(|code| !seen.insert(code.clone()))
+        .collect();
+    if !shared.is_empty() {
+        tracing::warn!(?shared, "復元で消えた商品の 2 つ以上が同じ店内コードを持つので、どの商品にもその番号を渡しません（復元は続けます）");
+        for row in &mut missing {
+            row.instore_code.take_if(|code| shared.contains(code));
         }
     }
     let json =

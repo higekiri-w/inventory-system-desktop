@@ -1209,7 +1209,10 @@ export type RestoreBackupResult = {
 export type RestoreMissingProduct = {
 	// 商品のキー
 	product_code: string,
-	// 復元の前の店内コード（持っていなければ null。JAN と店内コードの両方を持つ商品もある）
+	/**
+	 *  復元の前の店内コード（持っていないか、読めないか、一覧のほかの商品と同じ番号なら null。
+	 *  JAN と店内コードの両方を持つ商品もある）
+	 */
 	instore_code: string | null,
 	// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
 	previous: RestorePreviousProduct | null,

@@ -292,6 +292,106 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
 }
 
 #[test]
+fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
+    // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 一覧の 2 つの商品が同じ番号を持てば、どちらの物か分からないので、
+    // どちらにも渡さない。どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
+    let damage_list = |conn: &DbConnection, red: &str, blue: &str| {
+        conn.execute(
+            "UPDATE app_settings SET value = replace(value, ?1, ?2)
+             WHERE key = 'restore_missing_products'",
+            [red, blue],
+        )
+        .unwrap();
+    };
+    for source in ["商品", "前回の一覧", "控えの一覧", "先に起きた重なり"] {
+        for blue_first in [false, true] {
+            let label = format!("{source}、青が先: {blue_first}");
+            let (dir, mut conn) = setup_test_db();
+            let mut backup = backup_of(&conn, &dir, "b");
+            let red = register(&mut conn, "赤", None);
+            let thread = register(&mut conn, "糸", None);
+            // 控えの番号から進める幅の先
+            conn.execute_batch("UPDATE instore_code_sequence SET next_no = 5000;")
+                .unwrap();
+            let blue = register(&mut conn, "青", None);
+            let labels = [&red, &blue].map(|saved| saved.instore_code.clone().unwrap());
+            let (new_dir, new_pc) = setup_test_db();
+            let mut home = &dir;
+            if source == "商品" {
+                // 合成: 赤の番号が傷んで、青の番号に変わった
+                conn.execute_batch("DROP INDEX idx_products_instore_code;")
+                    .unwrap();
+                conn.execute(
+                    "UPDATE products SET instore_code = ?1 WHERE name = '赤'",
+                    [&labels[1]],
+                )
+                .unwrap();
+            } else {
+                conn = restore_with_result(conn, &dir, &backup).0;
+            }
+            match source {
+                "前回の一覧" => damage_list(&conn, &labels[0], &labels[1]),
+                "控えの一覧" => {
+                    damage_list(&conn, &labels[0], &labels[1]);
+                    backup = backup_of(&conn, &dir, "listed");
+                    (home, conn) = (&new_dir, new_pc);
+                }
+                "先に起きた重なり" => {
+                    // 合成: 赤の番号が、青にも付いた（ADR の残る限界）。赤は JAN で入れ直したので、番号を持たない
+                    put_back(&mut conn, &blue.product_code, None).unwrap();
+                    conn.execute("UPDATE products SET instore_code = ?1", [&labels[0]])
+                        .unwrap();
+                    let back = put_back(&mut conn, &red.product_code, Some(&jan(1))).unwrap();
+                    assert_eq!(back.instore_code, None);
+                }
+                _ => {}
+            }
+            conn.execute_batch("DROP TABLE instore_code_sequence;")
+                .unwrap();
+
+            let ((mut conn, result), logs) =
+                crate::test_tracing::capture(|| restore_with_result(conn, home, &backup));
+            assert!(
+                logs.contains("WARN") && logs.contains("同じ店内コード"),
+                "{label}: {logs}"
+            );
+            assert_eq!(
+                missing_json(&conn),
+                serde_json::to_value(&result.missing_products).unwrap()
+            );
+            assert_eq!(result.missing_products.len(), 3, "{label}");
+            for row in &result.missing_products {
+                let kept = (row.product_code == thread.product_code)
+                    .then(|| thread.instore_code.clone().unwrap());
+                assert_eq!(row.instore_code, kept, "{label}");
+                assert!(row.previous.is_some(), "{label}");
+            }
+            // 渡さない番号も、次の番号を進めるのに使う
+            let next = crate::db::instore_code_repo::next_serial(&conn).unwrap();
+            assert!(next > 5_000, "{label}: {next}");
+
+            let mut order = [&red, &blue];
+            if blue_first {
+                order.reverse();
+            }
+            let given = order.map(|saved| {
+                let back = put_back(&mut conn, &saved.product_code, None).unwrap();
+                back.instore_code.unwrap()
+            });
+            assert_ne!(given[0], given[1], "{label}");
+            for number in &labels {
+                let found = crate::db::product_repo::lookup_product_number(&conn, number).unwrap();
+                assert!(found.is_empty(), "{label}: {number} で {found:?}");
+            }
+            assert_eq!(
+                put_back(&mut conn, &thread.product_code, None).unwrap(),
+                thread
+            );
+        }
+    }
+}
+
+#[test]
 fn test_restore_missing_req901_unreadable_rows_do_not_lose_readable_ones() {
     // REQ-901 / 71 §71.7 ステップ 2a: 商品の行が傷んでいても、キーと店内コードを読めた商品は、一覧と次の番号に残す
     let (dir, mut conn) = setup_test_db();
