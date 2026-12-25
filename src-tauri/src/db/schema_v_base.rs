@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 31;
+pub(crate) const BASE_VERSION: i64 = 32;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -227,6 +227,81 @@ CREATE TABLE app_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE register_documents (
+    kind TEXT CHECK(kind IN ('sale','payment','refund')),
+    external_id TEXT,
+    sale_id TEXT,
+    version INTEGER,
+    updated_at TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (kind, external_id),
+    CHECK(kind IS NOT 'sale' OR sale_id IS NULL)
+) STRICT;
+
+CREATE TABLE sales (
+    no INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_id TEXT NOT NULL UNIQUE,
+    completed_on TEXT NOT NULL,
+    day_tentative INTEGER NOT NULL CHECK(day_tentative IN (0,1)),
+    device_on TEXT,
+    late_entry INTEGER NOT NULL CHECK(late_entry IN (0,1)),
+    CHECK(day_tentative = 1 OR device_on IS NULL)
+) STRICT;
+
+CREATE TABLE sale_lines (
+    sale_id TEXT REFERENCES sales(sale_id),
+    line_id TEXT,
+    direction TEXT NOT NULL CHECK(direction IN ('handed_over','returned')),
+    original_sale_id TEXT,
+    original_line_id TEXT,
+    amount_yen INTEGER NOT NULL CHECK(amount_yen >= 0),
+    discount_yen INTEGER NOT NULL CHECK(discount_yen >= 0),
+    product_code TEXT REFERENCES products(product_code),
+    department_id INTEGER REFERENCES departments(id),
+    stock_quantity INTEGER CHECK(stock_quantity > 0),
+    outcome TEXT NOT NULL CHECK(outcome IN ('moves','no_stock','ask')),
+    ask_reason TEXT CHECK(ask_reason IN ('unknown_item','quantity_mismatch','quantity_too_large','original_undecided')),
+    PRIMARY KEY (sale_id, line_id),
+    CHECK((outcome IS 'ask') = (ask_reason IS NOT NULL)),
+    CHECK((product_code IS NULL) = (department_id IS NULL)),
+    CHECK(direction IS 'returned' OR (original_sale_id IS NULL AND original_line_id IS NULL))
+) STRICT;
+
+CREATE TABLE sale_moves (
+    sale_id TEXT,
+    line_id TEXT,
+    position INTEGER CHECK(position IN (0,1)),
+    product_code TEXT NOT NULL REFERENCES products(product_code),
+    delta INTEGER NOT NULL CHECK(delta <> 0),
+    PRIMARY KEY (sale_id, line_id, position),
+    FOREIGN KEY (sale_id, line_id) REFERENCES sale_lines(sale_id, line_id)
+) STRICT;
+
+CREATE TABLE sale_payments (
+    kind TEXT CHECK(kind IN ('payment','refund','unlisted')),
+    external_id TEXT,
+    sale_id TEXT,
+    paid_on TEXT NOT NULL,
+    method TEXT CHECK(method IN ('cash','card','voucher','other')),
+    method_name TEXT,
+    amount_yen INTEGER NOT NULL CHECK(amount_yen <> 0),
+    PRIMARY KEY (kind, external_id),
+    CHECK((method IS 'other') = (method_name IS NOT NULL)),
+    CHECK((kind IS 'refund') = (amount_yen < 0))
+) STRICT;
+
+CREATE TABLE store_answers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_id TEXT NOT NULL,
+    line_id TEXT,
+    moves TEXT,
+    moved_on TEXT,
+    created_at TEXT NOT NULL,
+    canceled_at TEXT,
+    CHECK((line_id IS NOT NULL) = (moves IS NOT NULL)),
+    CHECK((line_id IS NULL) = (moved_on IS NOT NULL))
+) STRICT;
+
 CREATE INDEX idx_stocktake_items_count ON stocktake_items(count_id);
 CREATE UNIQUE INDEX idx_receiving_records_idempotency ON receiving_records(idempotency_key);
 CREATE UNIQUE INDEX idx_disposal_records_idempotency ON disposal_records(idempotency_key);
@@ -243,6 +318,16 @@ CREATE UNIQUE INDEX idx_products_instore_code ON products(instore_code) WHERE in
 CREATE INDEX receiving_drafts_by_state ON receiving_drafts(state,updated_at DESC,draft_id);
 CREATE UNIQUE INDEX idx_product_create_requests_unconfirmed
     ON product_create_requests(batch_unconfirmed) WHERE batch_unconfirmed = 1;
+CREATE INDEX idx_register_documents_sale ON register_documents(sale_id);
+CREATE INDEX idx_sales_completed_on ON sales(completed_on);
+CREATE INDEX idx_sales_device_on ON sales(device_on) WHERE device_on IS NOT NULL;
+CREATE INDEX idx_sale_lines_original ON sale_lines(original_sale_id, original_line_id);
+CREATE INDEX idx_sale_lines_ask ON sale_lines(outcome) WHERE outcome = 'ask';
+CREATE INDEX idx_sale_moves_product ON sale_moves(product_code);
+CREATE INDEX idx_sale_payments_sale ON sale_payments(sale_id);
+CREATE INDEX idx_sale_payments_paid_on ON sale_payments(paid_on);
+CREATE INDEX idx_store_answers_target ON store_answers(sale_id, line_id, id);
+CREATE INDEX idx_store_answers_moved_on ON store_answers(moved_on) WHERE moved_on IS NOT NULL;
 
 INSERT INTO departments (id, name, created_at) VALUES
 (1, 'その他小物', '2026-04-03T00:00:00'),
