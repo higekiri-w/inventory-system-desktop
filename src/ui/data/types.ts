@@ -26,8 +26,6 @@ export interface Item {
   supplier: string;
   base: number;
   price: number | null;
-  /** 仕入れで値札を替える前の売価。在庫に入れるか、元に戻すと忘れる */
-  priceWas?: number | null;
   cost: number;
   /** レジにある売価 */
   reg?: number | null;
@@ -76,7 +74,7 @@ export interface Line {
   settled: boolean;
   oldCost: number | null;
   priceChoice: string | null;
-  /** 打った売価。値札を替えるまで、商品の売価は変えない */
+  /** 打った売価。値札を替えるまで、商品の売価は変えない。替えた後は、そのとき決めた売価 */
   price?: number | null;
   tagged: boolean;
   log: [number, number] | null;

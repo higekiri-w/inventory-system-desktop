@@ -100,6 +100,24 @@ const goods = (name) => {
 /** 商品の画面の、アプリとレジの売価。食い違えば「のまま」が付く */
 const priced = (name, price, reg = `${price}円原価`) =>
   assert.match(goods(name), new RegExp(`売価${price}円レジの売価${reg}`));
+/** 途中の仕入れの 1 行を開く */
+const at = (name, house = "みどり糸店") => {
+  nav("仕入れ");
+  row("blist", `${house}12月22日`);
+  row("rows", name);
+};
+const change = (v) => {
+  press("pane", "売価を変える");
+  type(v);
+};
+/** 値札のボタンを押す。why があれば窓で止まり、無ければそのまま決まる */
+const tag = (why) => {
+  press("pane", "値札を替えた");
+  eq($("cdlg").open, !!why);
+  if (!why) return;
+  left(1);
+  assert.match(all("tbody tr:not(.part)")[0].lastChild.textContent, why);
+};
 /** さくら手芸から、もう 1 つ仕入れを始めて、ファスナーを読む */
 const second = () => {
   nav("仕入れ");
@@ -311,75 +329,71 @@ const SCENES = {
       ["＋2", "1"],
     ]);
   },
-  /** 仕入れの中で変えた売価。空は止めずに知らせ、値を直すと「合っている」が外れる */
+  /** 仕入れで打った売価。値札のボタンを押したときに、今の売価と原価に比べる */
   price() {
+    const white = "コットン糸 白";
     receiving();
     row("rows", "白");
     cost(320);
     press("pane", "売価を変える");
-    const why = () => line("コットン糸 白").at(-1);
-    for (const [v, n, t] of [
-      ["", 1, /新しい売価がまだ/],
-      [0, 2, /今の半分以下。売価が原価より安い.*500円から0円に変える/],
-      [250, 2, /今の半分以下。売価が原価より安い/],
-      [320, 1, /500円から320円に変える/],
-      [319, 2, /売価が原価より安い/],
-      [1000, 2, /今の2倍/],
+    for (const v of ["", 0]) {
+      type(v);
+      tag();
+      assert.match(text("pane"), /売価を打つ/);
+    }
+    for (const [v, t] of [
+      [250, /^売価が今の半分以下。売価が原価より安い/],
+      [319, /^売価が原価より安い/],
+      [1000, /^売価が今の2倍/],
     ]) {
       type(v);
-      click($("go"));
-      left(n);
-      assert.match(why(), t);
+      tag(t);
       click($("cstop"));
+      eq($("pane").querySelector("[data-price]").value, `${v}`); // 打った売価は残る
     }
-    click($("go"));
+    tag(/今の2倍/);
+    eq([text("cdlgt"), text("cgo"), text("csum")], ["この売価に変えますか", "これで変える", ""]);
+    eq(line(white).slice(0, 4), ["500円", "1,000円", "310円", "320円"]);
     ok();
-    left(1);
+    left(0);
     ok(); // もう一度押すと外れる
-    left(2);
+    left(1);
     ok();
     click($("cstop"));
     type(1040); // 出る文は同じ「2倍」でも、値が違えば外れる
-    look("go", 2);
-    type(1000);
-    look("go", 1);
-    // 原価を直すと、打った売価は消えて聞き直す。同じ売価を打っても、「合っている」は外れている
-    cost(330);
-    look("go", 1);
-    press("pane", "売価を変える");
-    type(1000);
-    look("go", 2);
-    cost(3300);
-    press("pane", "売価を変える");
-    type(1000);
-    click($("go"));
-    left(2);
-    assert.match(why(), /原価が310円から3,300円に上がった.*500円から1,000円に変える/);
+    tag(/今の2倍/);
     click($("cstop"));
+    type(1000);
     press("pane", "値札を替えた");
-    press("pane", "この商品を消す"); // 消して読み直しても、変える前の売価と比べる
-    put($("bq"), "2900000000003");
-    enter($("bq"));
-    click($("go"));
-    left(2);
-    assert.match(why(), /今の2倍.*500円から1,000円に変える/);
+    left(0);
     click($("cstop"));
-    row("rows", "青"); // 売価を変えない商品も、原価とは比べる
+    priced(white, 500); // 決めるまで、商品もレジも変わらない
+    // 原価を直すと、打った売価は消えて聞き直す。同じ売価を打っても、「合っている」は外れている
+    at("白");
+    cost(330);
+    change(1000);
+    tag(/今の2倍/);
+    click($("cstop"));
+    type(999); // 打ち直せば、窓を出さずに決まる
+    tag();
+    assert.match(text("pane"), /値札とレジを999円に替えました/);
+    priced(white, 999);
+    // 「在庫に入れる」では、売価の変更は見せず、今の売価が原価より安い商品だけを止める
+    at("青");
     cost(510);
     press("pane", "500円のまま売る");
-    look("go", 3);
+    click($("go"));
+    left(2);
+    assert.match(line("コットン糸 青").at(-1), /^売価が原価より安い/);
+    assert.doesNotMatch(line(white).at(-1), /売価/);
+    click($("cstop"));
+    press("pane", "選び直す");
+    press("pane", "売価を変える"); // これから替える行は、値札のボタンで確かめる
+    look("go", 1);
+    press("pane", "選び直す");
+    look("go", 2);
     // 仕入れで打った売価は、値札を替えるまで、ほかの画面にもレジにも出ない
     const blue = "コットン糸 青";
-    const at = (name, house = "みどり糸店") => {
-      nav("仕入れ");
-      row("blist", `${house}12月22日`);
-      row("rows", name);
-    };
-    const change = (v) => {
-      press("pane", "売価を変える");
-      type(v);
-    };
-    press("pane", "選び直す");
     change(700);
     priced(blue, 500);
     // ほかの画面で、打った売価と同じ値に決め直しても、選び直す・打ち直す・消すで変わらない
@@ -439,71 +453,111 @@ const SCENES = {
     for (const v of [99, 102]) {
       type(1500);
       cost(v);
-      look("go", 2);
+      look("go", 1);
       priced(zip, 150);
       at("ファスナー");
       if (v === 99) press("pane", "売価を変える");
     }
     assert.doesNotMatch(text("pane"), /1500/);
   },
-  /** 仕入れの中で変えて、値札を替えた（レジへも送った）売価。変える前の売価と比べる */
+  /** 値札を替える順。先に替える、入れた後に替える、ほかの画面で決め直してから替える */
   tagged() {
-    receiving();
     const zip = "ファスナー 20cm 紺";
-    const why = () => line(zip).at(-1);
-    row("rows", "ファスナー");
-    press("pane", "売価を変える");
-    type(15000);
-    press("pane", "値札を替えた");
-    click($("go"));
-    left(2);
-    assert.match(why(), /今の100倍.*150円から15,000円に変える/);
-    click($("cstop"));
-    press("pane", "選び直す"); // レジへ送った売価は戻らないので、まだ止める
-    look("go", 2);
-    press("pane", "15000円のまま売る");
-    look("go", 2);
-    press("pane", "選び直す");
-    press("pane", "売価を変える");
-    type(160); // もう一度変えても、初めの 150円と比べる
-    click($("go"));
-    left(1);
-    assert.match(why(), /150円から160円に変える/);
-    click($("cstop"));
-    press("pane", "値札を替えた");
-    click($("go"));
-    left(1);
-    assert.match(why(), /150円から160円に変える/);
-    click($("cstop"));
-    press("pane", "選び直す");
-    press("pane", "売価を変える");
-    type(15000);
-    press("pane", "値札を替えた");
-    cost(99); // 売価を変えた後に原価を直しても、見落とさない
-    look("go", 2);
-    // 入れて取り消すと、入れる前と同じ窓に戻る。入れたままなら、次の回は聞かない
-    const receive = () => {
+    const told = (t) => assert.match(text("pane"), t);
+    const receive = (n) => {
       click($("go"));
-      ok();
-      if (all(".need").length) say("year", "no");
+      left(n);
+      assert.doesNotMatch(line(zip).at(-1), /売価/);
+      if (n) say("year", "no");
       click($("cgo"));
-      assert.match(text("pane"), /在庫に入れました/);
+      told(/在庫に入れました/);
     };
-    receive();
-    press("pane", "この仕入れを取り消す");
-    look("go", 1);
-    receive();
+    // 入れてから、並べる時に替える。打ち間違いは、替えるときに止まる
+    at("ファスナー");
+    change(1500);
+    receive(1);
+    nav("ホーム");
+    assert.match(text("todo"), /ファスナー 20cm 紺は、値札がまだ/);
+    priced(zip, 150);
+    at("ファスナー");
+    tag(/^売価が今の10倍/);
+    click($("cstop"));
+    priced(zip, 150);
+    at("ファスナー");
+    type(160);
+    tag();
+    told(/値札とレジを160円に替えました/);
+    priced(zip, 160);
+    // 数を足してもう一度入れても、決めた売価は聞かない
+    at("ファスナー");
     put($("rows").querySelectorAll("input")[3], 11);
+    receive(0);
+    // 先に替えてから入れる。止められても、合っていれば決まる
+    second();
+    cost(101);
+    change(1600);
+    tag(/^売価が今の10倍/);
+    ok();
+    click($("cgo"));
+    told(/値札とレジを1600円に替えました/);
+    // 替えた後にまた打っても、「在庫に入れる」では何も言わず、商品は替えた売価のまま
+    press("pane", "選び直す");
+    change(160);
     click($("go"));
     left(0);
-    assert.doesNotMatch(why(), /売価/);
+    assert.doesNotMatch(line(zip).at(-1), /売価/);
+    click($("cgo"));
+    press("pane", "この仕入れを取り消す");
+    priced(zip, 1600);
+    fail(); // 保存に失敗しても、もう一度保存で同じに入る
+    at("ファスナー", "さくら手芸");
+    click($("go"));
+    click($("cgo"));
+    click($("lostdo"));
+    told(/在庫に入れました/);
+    priced(zip, 1600);
+    at("ファスナー", "さくら手芸");
+    tag(/^売価が今の半分以下/); // 入れた後でも、今の売価と比べる
+    ok();
+    click($("cgo"));
+    priced(zip, 160);
+    // ほかの画面で決め直しても、仕入れの文は、その行で決めた売価を言う
+    sell(zip, 520);
+    at("ファスナー", "さくら手芸");
+    told(/値札とレジを160円に替えました/);
+    nav("商品");
+    tags();
+    yes($);
+    at("ファスナー", "さくら手芸");
+    told(/値札を160円に替えました/);
+    // 打った後に、商品の画面か一括変更で決め直したら、決め直した売価と比べる
+    for (const [v, set] of [
+      [150, () => sell(zip, 150)],
+      [
+        520,
+        () => {
+          reprice(zip, 520);
+          click($("xgo"));
+          yes($, 1);
+        },
+      ],
+    ]) {
+      at("ファスナー", "さくら手芸");
+      press("pane", "選び直す");
+      change(200);
+      set();
+      at("ファスナー", "さくら手芸");
+      tag(v === 520 && /^売価が今の半分以下/);
+      if (v === 520) eq(line(zip).slice(0, 2), ["520円", "200円"]);
+      else priced(zip, 200);
+    }
     click($("cstop"));
-    // 数えた商品の売価も変えると、2 つ聞く。どちらから答えても、もう 1 つは消えない
+    // 数えた商品の売価が原価より安いと、2 つ聞く。どちらから答えても、もう 1 つは消えない
     count(zip, 14);
-    receiving();
-    row("rows", "ファスナー");
-    press("pane", "売価を変える");
-    type(31000);
+    at("ファスナー", "さくら手芸");
+    cost(600);
+    press("pane", "520円のまま売る");
+    put($("rows").querySelector("input"), 5);
     click($("go"));
     left(2);
     say(0, "yes");
@@ -511,44 +565,17 @@ const SCENES = {
     left(0);
     say(0, "no");
     left(0);
-    click($("cgo"));
-    // 値札を替えずに入れても、商品の売価は変わらず、仕入れに「値札がまだ」が残る
-    priced(zip, 15000);
-    nav("ホーム");
-    assert.match(text("todo"), /ファスナー 20cm 紺は、値札がまだ/);
-    receiving();
-    row("rows", "ファスナー");
-    press("pane", "値札を替えた");
-    priced(zip, 31000);
-    second(); // 前の仕入れの窓で確かめた売価を、次の仕入れでは聞かない
-    click($("go"));
-    assert.doesNotMatch(why(), /売価/);
     click($("cstop"));
-    // 選び直しても、レジの売価には戻らない。後から商品の画面で変えた分は、この仕入れの変更にしない
+    // 選び直すと、レジの売価でなく、商品の売価に戻る。値札のボタンも、レジの売価とは比べない
     sell("コットン糸 白", 520);
-    const mine = () => {
-      nav("仕入れ");
-      row("blist", "みどり糸店12月22日");
-    };
-    mine();
-    put($("rows").querySelectorAll("input")[2], 4);
-    row("rows", "白");
+    at("白");
     cost(320);
-    press("pane", "売価を変える");
-    type(5000);
+    change(5000);
     press("pane", "選び直す");
-    assert.match(text("pane"), /売価520円/);
-    for (const v of [5000, 520]) {
-      press("pane", "売価を変える");
-      type(v);
-      press("pane", "値札を替えた");
-      press("pane", "選び直す");
-    }
-    sell("コットン糸 白", 1500);
-    mine();
-    click($("go"));
-    left(0);
-    assert.doesNotMatch(line("コットン糸 白").at(-1), /売価/);
+    told(/売価520円/);
+    change(1000);
+    tag();
+    told(/値札とレジを1000円に替えました/);
   },
   /** 一括変更の境と、売価が空の商品。失敗した後の、もう一度保存 */
   reprice() {
@@ -644,6 +671,10 @@ const SCENES = {
   },
   /** 売価が空の商品の一括変更。比べる売価が無いので、原価とだけ比べる */
   blank() {
+    receiving(); // 空の売価は、原価と比べない。0円は比べる
+    put($("bq"), "2900000000011");
+    enter($("bq"));
+    look("go", 2);
     reprice("ファスナー 20cm 紺", 10000); // 0円は値として比べる
     click($("xgo"));
     left(1);
@@ -664,16 +695,32 @@ const SCENES = {
     assert.match(text("xdone"), /ファスナー 30cm 紺—114円/);
     receiving();
     click($("bnew"));
-    fill([tape]);
+    fill([tape, wool("", "新しい糸", 500, 300)]);
     click($("kgo"));
     click($("go"));
+    left(3); // 0円と 114円の商品は、原価より安いので止まる
     eq(line("巻尺")[3], "58円");
     click($("cstop"));
-    row("rows", "巻尺"); // 在庫に入れるまでは登録しかけなので、レジには送らない
+    // 新しい商品。値札を替えずに入れると、登録した売価になる。打った売価は、替えるときに確かめる
+    row("rows", "巻尺");
     cost(60);
-    press("pane", "売価を変える");
-    press("pane", "値札を替えた");
-    assert.match(text("pane"), /値札を100円に替えました/);
+    change(230);
+    row("rows", "新しい糸"); // 在庫に入れるまでは登録しかけなので、レジには送らない
+    cost(310);
+    change(550);
+    tag();
+    assert.match(text("pane"), /値札を550円に替えました/);
+    click($("go"));
+    assert.match(line("巻尺").at(-1), /^新しい商品。売価100円原価が/);
+    assert.match(line("新しい糸").at(-1), /^新しい商品。売価550円原価が/);
+    yes($, 3);
+    priced("巻尺", 100, "100円原価");
+    priced("新しい糸", 550);
+    receiving();
+    row("rows", "新しい糸");
+    assert.match(text("pane"), /値札とレジを550円に替えました/);
+    row("rows", "巻尺");
+    tag(/^売価が今の2\.[23]倍/);
   },
   /** まとめて登録と、CSV の取込み。40 商品でも、同じ名でも、1 つずつ確かめる */
   register() {
@@ -816,6 +863,15 @@ const SCENES = {
     priced("コットン糸 白", 510, "530円のまま");
     conf("レジとのつながり", "見本：つながった");
     priced("コットン糸 白", 510);
+    // もうレジと同じ金額の商品は、変わったと数えない
+    conf("見本の場面", "レジと違う値段が多いとき");
+    sell("コットン糸 赤", 320);
+    nav("ホーム");
+    click($("todo").querySelector("[data-go=link]"));
+    click($("lgo"));
+    eq(line("コットン糸 赤").slice(0, 2), ["320円", "320円"]);
+    yes($);
+    eq(told().slice(0, 2), ["4商品をアプリの売価にしました。", "全部合いました。"]);
     paste([tape]);
     click($("kgo"));
     yes($);

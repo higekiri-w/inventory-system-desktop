@@ -9,7 +9,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { Win } from "./confirm";
+import { PRICES, type Win } from "./confirm";
 import {
   addLine as keepLine,
   adds,
@@ -29,10 +29,11 @@ import {
   saveLine,
   saveTag,
   short,
+  tagLeft,
   yearOf,
 } from "./data/box";
 import { all as items, product, saveItem } from "./data/goods";
-import { priceStop, sends } from "./data/price";
+import { priceStop } from "./data/price";
 import { brands, houses } from "./data/regist";
 import type { Delivery, Item, Line } from "./data/types";
 import {
@@ -117,7 +118,7 @@ export function open(l: Line): string[] {
     list.push(l.choice === "back" ? `${o}を返す` : `${o}多い`);
   if (l.oldCost && !l.priceChoice)
     list.push(l.i.cost > l.oldCost ? "原価が上がった" : "原価が違う");
-  if (l.priceChoice === "change" && !l.tagged) list.push("値札がまだ");
+  if (tagLeft(l)) list.push("値札がまだ");
   return list;
 }
 /** 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す */
@@ -296,7 +297,7 @@ function Asks({ l }: { l: Line }) {
             <Undo act="reprice" />
           </Told>
         ) : l.tagged ? (
-          <Told text={`値札${sends(i) ? "とレジ" : ""}を${i.price}円に替えました。`}>
+          <Told text={`値札${i.reg === l.price ? "とレジ" : ""}を${l.price}円に替えました。`}>
             <Undo act="reprice" />
           </Told>
         ) : (
@@ -709,8 +710,8 @@ export function paint(big: number | null = null) {
   tooMany = big;
   bad = null;
   lineView.patch();
+  summary(); // 先にレジへ送る。右の面が、レジも替わったかを言う
   paneView.redraw();
-  summary();
 }
 /** 上の帯と下の帯。summary() から呼ぶ */
 export function boxfoot() {
@@ -790,6 +791,23 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
     paint();
   }
 }
+/** 右の面の「値札を替えた」。打ち間違いらしい売価のときだけ出す */
+export function priceWin(): Win | null {
+  const l = dv().lines[cur()];
+  const { i, oldCost } = l;
+  const price = priceOf(l);
+  const stop = price ? priceStop(i.price, price, i.cost) : undefined; // 空と 0円は、窓より先に断る
+  if (!stop) return null;
+  const c = [yenOr(i.price), yenOr(price), yenOr(oldCost), yen(i.cost)];
+  return {
+    list: [{ who: l, no: i.no, was: { price: i.price }, to: { price, cost: i.cost } }],
+    title: "この売価に変えますか",
+    go: "これで変える",
+    sums: [],
+    heads: PRICES,
+    rows: [{ who: l, name: i.name, stop, c }],
+  };
+}
 export function boxWin(): Win {
   const d = dv();
   const list = incoming(d);
@@ -845,9 +863,6 @@ export function boxWin(): Win {
         why.push(
           `原価が${yen(l.oldCost)}から${yen(to.cost)}に${to.cost > l.oldCost ? "上がった" : "下がった"}`,
         );
-      if (to.price === null) why.push("新しい売価がまだ");
-      else if (was.price !== to.price)
-        why.push(`売価を${yenOr(was.price)}から${yen(to.price)}に変える`);
       return {
         who: l,
         name: i.name,
@@ -866,7 +881,7 @@ export function boxWin(): Win {
               say: count.v === "yes" ? "数えた数に入っているので、在庫は増えません。" : "",
             }
           : undefined,
-        stop: priceStop(was.price, to.price, to.cost),
+        stop: tagLeft(l) ? undefined : priceStop(undefined, to.price, to.cost),
         why,
         c: [[sign(to.n), u], was.have, R2(was.have + to.add), yen(total([to]))],
       };

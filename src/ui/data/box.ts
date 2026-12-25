@@ -95,35 +95,28 @@ export const countOf = (d: Delivery, l: Line) => {
 /** 在庫に足す数。もう数えた分は足さず、減らすときは前に足した分までにする */
 export const adds = (d: Delivery, l: Line) =>
   countOf(d, l).v === "yes" ? 0 : Math.max(pending(l), -l.added);
-/** この行の売価。値札を替えるまでは、打った売価 */
+/** この行の売価。打っていなければ、商品の売価 */
 export const priceOf = (l: Line) => (l.price === undefined ? l.i.price : l.price);
-/** 仕入れで変える前の売価 */
-const priceWas = (i: Item) => (i.priceWas === undefined ? i.price : i.priceWas);
-/** 値札を替えた。仕入れで商品の売価を変えるのは、ここだけ。入れ終えた行の売価は窓で確かめたので、次の仕入れでは比べない */
+/** 値札を替えた。仕入れで商品の売価を変えるのは、ここだけ。決めた売価は行にも残し、後で言う */
 export const saveTag = (l: Line) => {
-  const { i } = l;
   const price = priceOf(l);
-  const was = priceWas(i);
-  const wait = !l.put || pending(l) !== 0;
-  saveItem(i, {
-    price,
-    tagWait: false,
-    ...(wait && { priceWas: was === price ? undefined : was }),
-  });
-  saveLine(l, { price: undefined, tagged: true });
+  saveItem(l.i, { price, tagWait: false });
+  saveLine(l, { price, tagged: true });
 };
+/** 売価をこれから替える行。打ち間違いは、値札を替えるときに確かめる */
+export const tagLeft = (l: Line) => l.priceChoice === "change" && !l.tagged;
 /** 在庫に入れる商品 */
 export const incoming = (d: Delivery) => {
   const year = yearOf(d);
   return moves(d).map((l) => ({
     who: l,
     no: l.i.no,
-    was: { have: have(l.i), price: priceWas(l.i) },
+    was: { have: have(l.i) },
     to: {
       n: pending(l),
       add: adds(d, l),
       counted: countOf(d, l).v,
-      price: priceOf(l),
+      price: l.i.price,
       cost: l.i.cost,
       inYear: year.asks && year.v ? year.v === "yes" : l.inYear,
     },
@@ -169,14 +162,14 @@ export const saveLine = (l: Line, v: Partial<Line>) => {
 /** 在庫に入れる。取り消す関数も返す */
 export const receive = (d: Delivery, list: ReturnType<typeof incoming>) => {
   const was = list.map(({ who: { i, put, added, log, inYear } }) => {
-    const { draft, base, moves, priceWas } = i;
-    return { line: { put, added, log, inYear }, item: { draft, base, moves, priceWas } };
+    const { draft, base, moves } = i;
+    return { line: { put, added, log, inYear }, item: { draft, base, moves } };
   });
   const done = list.map(({ who: l, to: { n, add, inYear } }): Received => {
     const a = have(l.i);
     moveStock(l.i, { w: "今日 仕入れた", n: add, got: n, d, l });
     const b = have(l.i);
-    Object.assign(l.i, { draft: false, priceWas: undefined });
+    saveItem(l.i, { draft: false });
     const put = R2(l.put + n);
     saveLine(l, { put, added: R2(l.added + add), log: [a, b], counted: undefined, inYear });
     return { name: l.i.name, a, b };

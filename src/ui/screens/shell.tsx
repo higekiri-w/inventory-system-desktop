@@ -1,6 +1,15 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ReactNode } from "react";
-import { arrive as boxesAt, boxWin, boxlist, brows, newBox, openBox, paint } from "../box";
+import {
+  arrive as boxesAt,
+  boxWin,
+  boxlist,
+  brows,
+  newBox,
+  openBox,
+  paint,
+  priceWin,
+} from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
@@ -268,7 +277,7 @@ export function lostPaint(): void {
   document.body.classList.toggle("lost", !!S.lostBy);
   lostView.patch();
 }
-/** 保存するボタンと、先に出す確認の窓。1 商品だけの保存なら、窓は null */
+/** 保存するボタンと、先に出す確認の窓。null なら窓を出さない。tag だけは、仕入れの面のボタン */
 const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
   const saves: Record<string, () => Win | null> = {
     go: boxWin,
@@ -279,11 +288,12 @@ const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
     lgo: regWin,
     rgo: () => null,
     tgo: zeroWin,
+    tag: priceWin,
   };
-  return saves[b.id];
+  return saves[b.id || (b.dataset.act ?? "")];
 };
 const isSave = (b: HTMLElement) =>
-  b.id === "tgo" ? S.draft === null && (S.tzero || S.closing) : !!winOf(b);
+  b.id === "tgo" ? S.draft === null && (S.tzero || S.closing) : !!b.id && !!winOf(b);
 /** どの画面の操作よりも先に、確認の窓と、保存の失敗と、保存しないまま移ろうとしたことを受ける */
 function guard(e: MouseEvent) {
   const t = e.target as HTMLElement;

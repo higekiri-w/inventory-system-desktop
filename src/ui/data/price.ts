@@ -27,11 +27,12 @@ const ready = (i: Item, after: Partial<Item> = {}) => {
 };
 /** 今の売価が、まだレジに届いていない */
 export const unsent = (i: Item): boolean => i.reg !== i.price && ready(i);
-/** つながっていれば、レジの売価が今の売価になる */
+/** つながっていれば、レジの売価が今の売価と同じになる */
 const reaches = (i: Item, after?: Partial<Item>) =>
   i.reg === i.price || (ready(i, after) && (i.price ?? 0) > 0);
-/** 今、レジの売価が今の売価になる。送る処理も、窓と結果の文も、これで決める */
-export const sends = (i: Item, after?: Partial<Item>): boolean => reg.ok && reaches(i, after);
+/** 今、レジの売価が変わる。送る処理も、窓と結果の文も、これで決める */
+export const sends = (i: Item, after?: Partial<Item>): boolean =>
+  reg.ok && i.reg !== i.price && reaches(i, after);
 export function flush(): void {
   for (const i of everything()) if (sends(i)) saveItem(i, { reg: i.price });
 }
