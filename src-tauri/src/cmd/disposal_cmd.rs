@@ -82,6 +82,22 @@ pub fn get_disposal_record(
     inventory_service::get_disposal_record(&conn, record_id).map_err(CmdError::from)
 }
 
+/// 月（YYYY-MM）の仕入れと廃棄の紙を返す
+///
+/// 44-cmd-inventory.md §23.7 get_month_stock_sheet
+#[tauri::command]
+#[specta::specta]
+pub fn get_month_stock_sheet(
+    state: State<AppState>,
+    month: String,
+) -> Result<inventory_service::MonthStockSheet, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    inventory_service::get_month_stock_sheet(&conn, &month).map_err(CmdError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::biz::BizError;

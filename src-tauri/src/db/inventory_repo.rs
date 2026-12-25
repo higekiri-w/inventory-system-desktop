@@ -4,6 +4,8 @@
 //!
 //! DB CHECK 制約の有限値を enum と canonical wire 文字列で一元管理する。
 
+use rusqlite::OptionalExtension;
+
 use super::{DbConnection, DbError};
 
 // ---------------------------------------------------------------------------
@@ -117,7 +119,7 @@ pub(crate) struct LedgerMovementRow {
     pub in_count_id: Option<i64>,
 }
 
-/// 計数の保存（21 `insert_stock_count`。`stock_counts` へ 1 行。書換え・削除の関数は持たない）
+/// 計数の保存（21 `insert_stock_count`。`stock_counts` へ 1 行。後から書くのは取り消した日時だけで、削除の関数は持たない）
 #[derive(Debug, Clone)]
 pub(crate) struct NewStockCount {
     pub product_code: String,
@@ -209,7 +211,7 @@ pub(crate) fn update_movement_stock_after(
     Ok(())
 }
 
-/// 商品の、いちばん新しい計数（`up_to` があれば、その ID まで）。無ければ None（21）
+/// 商品の、取り消していないいちばん新しい計数（`up_to` があれば、その ID まで）。無ければ None（21）
 pub(crate) fn find_latest_stock_count(
     conn: &DbConnection,
     product_code: &str,
@@ -217,7 +219,8 @@ pub(crate) fn find_latest_stock_count(
 ) -> Result<Option<StockCountRow>, DbError> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, count_value, business_date, seen_movement_id FROM stock_counts
-         WHERE product_code = ?1 AND (?2 IS NULL OR id <= ?2) ORDER BY id DESC LIMIT 1",
+         WHERE product_code = ?1 AND canceled_at IS NULL AND (?2 IS NULL OR id <= ?2)
+         ORDER BY id DESC LIMIT 1",
     )?;
     let mut rows = stmt.query(rusqlite::params![product_code, up_to])?;
     match rows.next()? {
@@ -276,6 +279,41 @@ pub(crate) fn insert_stock_count(
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は `DbError::NotFound`
+/// （21。BIZ-06 の `cancel_stock_count` だけが呼ぶ）
+pub(crate) fn mark_stock_count_canceled(
+    conn: &DbConnection,
+    id: i64,
+) -> Result<Option<NewStockCount>, DbError> {
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let canceled = conn
+        .query_row(
+            "UPDATE stock_counts SET canceled_at = ?2 WHERE id = ?1 AND canceled_at IS NULL
+             RETURNING product_code, count_value, business_date, seen_movement_id",
+            rusqlite::params![id, now],
+            |row| {
+                Ok(NewStockCount {
+                    product_code: row.get(0)?,
+                    count_value: row.get(1)?,
+                    business_date: row.get(2)?,
+                    seen_movement_id: row.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    let exists = canceled.is_some()
+        || conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM stock_counts WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+    if exists {
+        Ok(canceled)
+    } else {
+        Err(DbError::NotFound)
+    }
 }
 
 /// 記録の取消で、その記録の有効な movement を無効にし、触れた商品のコードを返す（21）
@@ -472,24 +510,21 @@ pub(crate) fn list_history_movements(
     Ok(rows)
 }
 
-/// 計数を、条件（`movement_type` のほか）で絞って返す（並べない。44 §23.9）
+/// 取り消していない計数を、条件（`movement_type` のほか）で絞って返す（並べない。44 §23.9）
 pub(crate) fn list_history_counts(
     conn: &DbConnection,
     filter: &HistoryFilter,
 ) -> Result<Vec<HistoryCountRow>, DbError> {
-    let (conditions, params) = history_conditions(filter, "sc");
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", conditions.join(" AND "))
-    };
+    let (mut conditions, params) = history_conditions(filter, "sc");
+    conditions.push("sc.canceled_at IS NULL".to_string());
     let mut stmt = conn.prepare(&format!(
         "SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
                 (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
                 sc.product_code, p.name
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
-         {where_clause}"
+         WHERE {}",
+        conditions.join(" AND ")
     ))?;
     let rows = stmt
         .query_map(

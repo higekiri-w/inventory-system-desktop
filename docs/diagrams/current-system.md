@@ -45,7 +45,7 @@ flowchart TB
   DISPOSAL[廃棄・破損] -->|減算| CHANGE
   TRANSFER[振替] -->|減らす品は減算・増やす品は加算| CHANGE
   INITIAL[商品登録時の初期在庫] -->|初期履歴 / 元記録参照なし| CHANGE
-  COUNT[計数の保存] --> RECOMPUTE[stock_countsへ追加 + 記録から写しを求め直す / 同一TX]
+  COUNT[計数の保存・取り消し] --> RECOMPUTE[stock_countsへ追加・取り消した日時を書く + 記録から写しを求め直す / 同一TX]
   CANCEL[入庫・廃棄・振替の取消] --> VOID[その記録のmovementをvoid + その商品を記録から求め直す / 同一TX]
 ```
 
@@ -66,7 +66,7 @@ sequenceDiagram
   participant P as products
   participant M as inventory_movements
   U->>H: 開始 / 始めた時の計数の印だけを書く
-  U->>C: 今の数を保存（消さない・書き換えない。後の数だけが効く）
+  U->>C: 今の数を保存（消さない。後の数だけが効く。取り消した数は効かない）
   C->>P: 記録から写しを求め直す（recompute_stock）
   U->>M: 棚卸し中も入庫・廃棄・振替が可能
   M->>P: 記録から写しを求め直す（計数に入っている記録は足さない）

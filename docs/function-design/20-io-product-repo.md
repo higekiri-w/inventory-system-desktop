@@ -242,14 +242,14 @@ fn list_suppliers(conn: &DbConnection) -> Result<Vec<Supplier>, DbError>
 
 **シグネチャ**:
 ```
-fn find_or_create_supplier(conn: &DbConnection, name: &str) -> Result<Supplier, DbError>
+fn find_or_create_supplier(conn: &DbConnection, name: &str, default_wholesaler_id: Option<i64>) -> Result<Supplier, DbError>
 ```
 
 **処理ステップ**:
 1. `name.trim()` で前後空白を除去し、空文字なら SQL を実行せず入力エラーとして返す
 2. SELECT * FROM suppliers WHERE name = ?（trim 後の値）
-3. ヒット → そのSupplierを返す
-4. ヒットなし → INSERT INTO suppliers (name, created_at) VALUES (?, ?) → 作成したSupplierを返す
+3. ヒット → 何も変えずに、そのSupplierを返す
+4. ヒットなし → INSERT INTO suppliers (name, created_at, default_wholesaler_id) VALUES (?, ?, ?) → 作成したSupplierを返す
 
 #### rename_supplier（SPEC-SUP-D3）
 
@@ -270,26 +270,36 @@ fn rename_supplier(
 2. 更新件数が 0 件なら not-found 相当として BIZ が判定できる結果を返す
 3. 更新後の `Supplier` を返す
 
-#### merge_suppliers（SPEC-SUP-D4）
+#### merge_partner・unmerge_partner（SPEC-SUP-D4 / D-209）
 
-**関数要求**: 重複した取引先の参照を残す側へ付け替え、消す側の行を削除する。BIZ-01 が開始した 1 transaction の中で呼び、IO 自身は commit しない。
+**関数要求**: メーカーか問屋の重複を残す側へまとめ、直前のまとめを戻す。BIZ-01 が開始した 1 つのトランザクションの中で呼び、IO 自身は commit しない。
 
 **シグネチャ**:
 ```rust
-fn merge_suppliers(
+fn merge_partner(
     conn: &DbConnection,
+    kind: PartnerKind,
     source_id: i64,
     target_id: i64,
-) -> Result<(i64, i64), DbError>
+) -> Result<Option<Merged>, DbError> // どちらかの行が無ければ None
+
+fn unmerge_partner(conn: &DbConnection, merged: &Merged) -> Result<(), DbError>
 ```
 
-**処理ステップ**:
-1. `UPDATE products SET supplier_id = ? WHERE supplier_id = ?` を実行し、付け替えた商品件数を保持する
-2. `UPDATE receiving_records SET supplier_id = ? WHERE supplier_id = ?` を実行し、付け替えた入庫記録件数を保持する
-3. `DELETE FROM suppliers WHERE id = ?` で source 行を削除する
-4. `(products_updated, receiving_records_updated)` を返す
+- 相手の種類ごとに、表の名、列、指す所の一覧、下書きの JSON の項目名を 1 か所（`PartnerKind::partner`）に持ち、まとめと取り消しの両方が使う。外部キーの一覧が DB の実際と違えば試験が落ちる。
+- 下書きは、`json_tree` で「`supplier_id`（問屋なら `wholesaler_id`）という項目で、値が消す側の ID の所」を探し、`json_set` でそこだけを替える。`json_valid` でない下書きは飛ばす。
+- `Merged` は、まとめが消した行と動かした所の一覧で、BIZ が操作ログの `detail_json` に残す。取り消しは、その一覧にある所だけを戻す。戻す条件は [30](30-biz-product-service.md) §4.7.5。
+- 消えた行を書き戻すとき、同じ名前があれば `DbError::DuplicateKey`。
 
-products と receiving_records の 2 UPDATE を両方完了してから DELETE する。片方だけを更新する経路、参照が残ったまま削除する経路、単独削除関数は設けない。
+#### set_supplier_default_wholesaler（D-209）
+
+```rust
+fn set_supplier_default_wholesaler(
+    conn: &DbConnection,
+    supplier_id: i64,
+    wholesaler_id: Option<i64>,
+) -> Result<bool, DbError> // メーカーが無ければ false
+```
 
 #### list_suppliers_with_usage（SPEC-SUP-D8）
 
@@ -306,6 +316,7 @@ fn list_suppliers_with_usage(
 - supplier: Supplier
 - product_count: i64
 - receiving_record_count: i64
+- default_wholesaler_id: Option<i64>
 
 **処理ステップ**:
 1. suppliers を基点に、products と receiving_records をそれぞれ supplier_id で COUNT する
@@ -326,7 +337,7 @@ fn insert_wholesaler(conn: &DbConnection, name: &str, year_end_cutoff: Option<&s
 fn update_wholesaler(conn: &DbConnection, id: i64, name: &str, year_end_cutoff: Option<&str>) -> Result<(), DbError> // name・year_end_cutoff・updated_at を 1 つの UPDATE で
 ```
 
-`Wholesaler` はそのまま wire に出る（`Supplier` と同じ）。名前と境の検査は BIZ-01（[30](30-biz-product-service.md) §4.7.7）。統合・削除は持たない。
+`Wholesaler` はそのまま wire に出る（`Supplier` と同じ）。名前と境の検査は BIZ-01（[30](30-biz-product-service.md) §4.7.7）。まとめは上の `merge_partner`。
 
 ---
 
@@ -406,6 +417,14 @@ fn insert_operation_log(conn: &DbConnection, log: &NewOperationLog) -> Result<()
 
 **処理ステップ**:
 1. INSERT INTO operation_logs (..., created_at) VALUES (..., 現在日時)
+
+#### latest_partner_log（D-209）
+
+```rust
+fn latest_partner_log(conn: &DbConnection) -> Result<Option<(String, Option<String>)>, DbError>
+```
+
+`partner_merge` と `partner_merge_undo` を合わせて、ID がいちばん大きい操作ログの種類と `detail_json` を返す。どちらも無ければ None。
 
 #### get_setting（第6段階追加）
 
@@ -596,14 +615,16 @@ fn complete_stocktake(conn: &DbConnection, id: i64, total_cost: i64, completed_a
 #### 評価の明細（`pub(crate)`）
 
 ```
+pub(crate) fn is_count_valued(conn: &DbConnection, count_id: i64) -> Result<bool, DbError>
 pub(crate) fn list_targets(conn: &DbConnection, stocktake: &Stocktake) -> Result<Vec<StocktakeTarget>, DbError>
 pub(crate) fn insert_stocktake_item(conn: &DbConnection, stocktake_id: i64, item: &NewStocktakeItem) -> Result<(), DbError>
 pub(crate) fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeRecordItemRow>, DbError>
 ```
 
-- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、いちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。最新の計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
+- `is_count_valued`: 終えた棚卸しの明細（差し替えられた棚卸しのものも含む）が、その計数で評価しているか
+- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、取り消していないいちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。その計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
 - `insert_stocktake_item`: 終えるときに評価の 1 行を書く。書き換える関数は持たない
-- `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品コードの順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細が使う）
+- `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品コードの順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細と、進行中の一覧の前回の数が使う）
 
 #### find_last_completed_stocktake
 

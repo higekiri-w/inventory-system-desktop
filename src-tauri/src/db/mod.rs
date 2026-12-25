@@ -18,6 +18,7 @@ pub mod system_repo;
 pub mod transfer_repo;
 
 // 内部モジュール（非公開）
+pub(crate) mod month_sheet_repo;
 pub(crate) mod receiving_draft_repo;
 mod schema_v_base;
 

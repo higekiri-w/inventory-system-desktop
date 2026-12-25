@@ -5,7 +5,6 @@ mod tests {
     use super::super::disposal::{create_disposal, DisposalCreateRequest, DisposalItemInput};
     use super::super::receiving::{create_receiving, ReceivingCreateRequest, ReceivingItemInput};
     use super::super::test_support::*;
-    use crate::db::disposal_repo::DisposalType;
 
     fn make_receiving_req(key: &str, items: Vec<ReceivingItemInput>) -> ReceivingCreateRequest {
         ReceivingCreateRequest {
@@ -36,13 +35,11 @@ mod tests {
         }
     }
 
-    fn disposal_item(code: &str, qty: i64, cost: i64, reason: &str) -> DisposalItemInput {
+    fn disposal_item(code: &str, qty: i64, cost: i64) -> DisposalItemInput {
         DisposalItemInput {
             product_code: code.to_string(),
-            disposal_type: DisposalType::Disposal,
             quantity: qty,
             cost_price_centi: cost,
-            reason: reason.to_string(),
         }
     }
 
@@ -70,7 +67,7 @@ mod tests {
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "FLAG-D1", 10);
 
-        let req = make_disposal_req("flag-d1", vec![disposal_item("FLAG-D1", 1, 100, "テスト")]);
+        let req = make_disposal_req("flag-d1", vec![disposal_item("FLAG-D1", 1, 100)]);
         let r1 = create_disposal(&mut conn, req.clone()).unwrap();
         assert!(r1.created && !r1.idempotent_replay);
 

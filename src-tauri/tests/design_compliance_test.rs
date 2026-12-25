@@ -92,6 +92,7 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
             "db::stocktake_repo",
             "db::system_repo",
             "db::transfer_repo",
+            "db::month_sheet_repo",
         ],
     );
 
@@ -113,6 +114,7 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
             "biz::inventory_service::disposal",
             "biz::inventory_service::transfer",
             "biz::inventory_service::cancel",
+            "biz::inventory_service::month_sheet",
             "biz::stock_ledger",
         ],
     );

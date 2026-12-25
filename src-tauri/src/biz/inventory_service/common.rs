@@ -480,7 +480,6 @@ mod tests {
         use super::super::receiving::{
             create_receiving, ReceivingCreateRequest, ReceivingItemInput,
         };
-        use crate::db::disposal_repo::DisposalType;
 
         let (_dir, mut conn) = setup_test_db();
         create_test_product(&conn, "E1", 5);
@@ -512,10 +511,8 @@ mod tests {
                 disposal_date: date.clone(),
                 items: vec![DisposalItemInput {
                     product_code: "E1".into(),
-                    disposal_type: DisposalType::Disposal,
                     quantity: 1,
                     cost_price_centi: 100,
-                    reason: "破損".into(),
                 }],
             },
         )

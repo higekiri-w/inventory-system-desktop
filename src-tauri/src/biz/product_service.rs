@@ -28,10 +28,11 @@ mod supplier;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use crate::db::product_repo::PartnerKind;
 pub use supplier::{
     create_supplier, create_wholesaler, list_suppliers, list_suppliers_with_usage,
-    list_wholesalers, merge_suppliers, rename_supplier, update_wholesaler, SupplierMergeResult,
-    SupplierWithUsage,
+    list_wholesalers, merge_partners, rename_supplier, set_supplier_default_wholesaler,
+    undo_partner_merge, update_wholesaler, SupplierWithUsage,
 };
 
 // ---------------------------------------------------------------------------

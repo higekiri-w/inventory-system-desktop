@@ -829,10 +829,8 @@ mod tests {
                 disposal_date: DATE.to_string(),
                 items: vec![super::super::disposal::DisposalItemInput {
                     product_code: "TR-A".to_string(),
-                    disposal_type: crate::db::disposal_repo::DisposalType::Damage,
                     quantity: 1,
                     cost_price_centi: 100,
-                    reason: "合成".to_string(),
                 }],
             },
         )

@@ -127,7 +127,8 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 商品管理 | `product_import` | 商品一括インポート |
 | 商品管理 | `product_price_revise` | 一括価格改定 |
 | 取引先管理 | `supplier_rename` | 取引先の改名 |
-| 取引先管理 | `supplier_merge` | 取引先の統合 |
+| 取引先管理 | `partner_merge` | 取引先のまとめ（D-209） |
+| 取引先管理 | `partner_merge_undo` | 取引先のまとめの取り消し（D-209） |
 | 入出庫 | `receiving_draft_delete` | 入庫下書きの削除（D-191） |
 | 入出庫 | `receiving_draft_restore` | 入庫下書きの復帰（D-191） |
 | 入出庫 | `receiving_create` | 入庫記録 |
@@ -138,6 +139,7 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 棚卸し | `stocktake_reopen` | 終えた棚卸しを戻す |
 | 棚卸し | `stocktake_cancel` | 棚卸しをやめる |
 | 棚卸し | `stocktake_complete` | 棚卸し確定 |
+| 棚卸し | `stock_count_cancel` | 数の取り消し |
 | 整合性検証 | `integrity_check` | 整合性チェック実行 |
 | 整合性検証 | `integrity_fix` | 整合性補正 |
 | システム管理 | `backup_create` | バックアップ作成 |
