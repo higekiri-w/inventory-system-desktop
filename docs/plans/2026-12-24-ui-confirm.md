@@ -123,12 +123,12 @@ D-207 のほかに、次を決める。
 ## Acceptance Criteria
 
 - AC1: `npm test` が exit 0。検査 19 本・`steps.mjs`・`twins.mjs`・`confirm.mjs` の 8 場面・乱数 28 通りの操作のたびに、下絵との違いが 0。
-- AC2: 検査 19 本の差は、窓を通す所と、その import だけ。次の `diff` の出力が空。
+- AC2: 検査 19 本の差は、窓を通す所と、その import と、次の 1 か所だけ。`check21.mjs` の 53 行の「レジの売価150円のまま」から「のまま」を取る。仕入れで打った売価は、値札を替えるまで商品の売価を変えないので（裁定 c2011、D-207 の 3）、打った直後は商品もレジも 150円になる。次の `diff` の出力が、この 1 行の差だけ。
 
   ```bash
   base=$(git merge-base origin/main HEAD)
   for f in src/ui/check/mock/checks/*.mjs; do
-    sed -E 's/;yes\(\$(,[0-9]+)?\)//g; s# import \{yes\} from "../../yes.mjs";##' "$f" | diff -q - <(git show "$base:$f")
+    sed -E 's/;yes\(\$(,[0-9]+)?\)//g; s# import \{yes\} from "../../yes.mjs";##' "$f" | diff - <(git show "$base:$f")
   done
   ```
 
