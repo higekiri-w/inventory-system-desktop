@@ -76,6 +76,21 @@ fn test_register_sales_req401_x17() {
             one_red(200),
         ),
         (
+            "時差の書き方が違う更新日時（日本時間の 12 時 30 分と 13 時）",
+            vec![
+                RegisterDocument {
+                    updated_at: "2026-12-22T12:30:00+09:00".to_string(),
+                    ..red(100)
+                },
+                RegisterDocument {
+                    updated_at: "2026-12-22T04:00:00Z".to_string(),
+                    ..red(200)
+                },
+                pay("P", "A", 200, D).method(None),
+            ],
+            one_red(200),
+        ),
+        (
             "完了の後の取消。受取と返金はそれぞれ残る",
             vec![
                 red(500),
@@ -384,6 +399,11 @@ fn test_register_sales_req401_rejects_bad_input() {
     // 2 件の答えは、渡した行でも戻った行でも受ける
     shop.answer("A/a", &[("赤", 1), ("青", -1)]);
     shop.answer("B/r", &[("青", 1), ("赤", -9_999_999)]);
+    // 取り消した答えは、もう一度取り消せない
+    let answer = shop.answers.last().unwrap().1;
+    shop.withdraw("B/r");
+    let again = withdraw_answer(&mut shop.conn, answer, &shop.links);
+    assert!(matches!(again, Err(BizError::NotFound(_))));
 }
 
 // ---- SPEC-REG-D2・D3
@@ -399,6 +419,13 @@ fn test_register_sales_req401_whole_quantity() {
         (Count, "1.0", Pieces, Some(1)),
         (Count, "1.000", Pieces, Some(1)),
         (Count, "10", Pieces, Some(10)),
+        (Count, "001", Pieces, Some(1)),
+        (Count, "1.00000000000000000000", Pieces, Some(1)),
+        (Count, "1.0.0", Pieces, None),
+        (Count, "1.", Pieces, None),
+        (Count, "1.0.", Pieces, None),
+        (Count, ".0", Pieces, None),
+        (Count, "+1", Pieces, None),
         (Count, "1.5", Pieces, None),
         (Count, "0", Pieces, None),
         (Count, "0.0", Pieces, None),
@@ -413,6 +440,10 @@ fn test_register_sales_req401_whole_quantity() {
         (Length, "1.50", Meter, Some(150)),
         (Length, "0.29", Meter, Some(29)),
         (Length, "1.555", Meter, None),
+        (Length, "1.5.0", Meter, None),
+        (Length, "1.5.", Meter, None),
+        (Length, ".5", Meter, None),
+        (Length, "-1.50", Meter, None),
         (Length, "0", Meter, None),
         (Length, "1", Pieces, None),
         (Length, "1", other(), None),
@@ -721,6 +752,20 @@ fn test_register_sales_req401_money_that_moved() {
     shop.read(vec![refund("F", "", 50, D).updated(D, 15)]);
     assert_eq!(shop.totals(D), only_refund);
 
+    // 返金の支払方法が後から分かれば、同じ番号の読み直しで直す
+    let mut shop = Shop::new();
+    for (method, name) in [
+        (None, "不明"),
+        (Some(PaymentMethod::Card), "カード"),
+        (
+            Some(PaymentMethod::Other("電子マネー".to_string())),
+            "電子マネー",
+        ),
+    ] {
+        shop.read(vec![refund("R", "", 70, D).method(method)]);
+        assert_eq!(shop.totals(D), format!("計-70 / {name}-70 / 差-70"));
+    }
+
     // 支払いの指す会計が A から B へ、B から A へ替わると、両方を求め直す
     let mut shop = Shop::new();
     shop.read(vec![red(100), sale("B", D, vec![out("b", "BLUE", 100)])]);
@@ -908,6 +953,11 @@ fn test_register_sales_req501_tentative_sales() {
         assert_eq!(shop.sum("all").tentative_sales, 0, "{blue:?}");
         assert!(!shop.effects().contains('~'), "{blue:?}");
     }
+
+    // 日が仮でも、紙から打った会計の始まりは不明
+    shop.clear();
+    shop.read(vec![j().paper()]);
+    assert_eq!(shop.effects(), "J 赤-1 ?~01-03 [a]");
 
     // 0 円の交換も、件数には出る
     let exchange = sale(
@@ -1222,6 +1272,33 @@ fn test_register_sales_req501_returned_lines() {
         shop.totals("2027-01-01"),
         "計-60 / 不明-60 / 赤 -60円 / 部1 -60円"
     );
+
+    // 店の日の答えで返金の順が入れ替われば、入れ替わった後の日の順に、行の番号の順で引く
+    let mut shop = Shop::with(vec![
+        sale(
+            "A",
+            D,
+            vec![out("a", "RED", 100).discount(10), out("b", "BLUE", 100)],
+        ),
+        sale(
+            "B",
+            "2027-01-01",
+            vec![
+                back("r", "RED", 100, "A/a").discount(10),
+                back("s", "BLUE", 100, "A/b"),
+            ],
+        )
+        .paper(),
+        refund("R", "B", 100, "2026-12-31"),
+        refund("S", "B", 100, "2027-01-01"),
+    ]);
+    let red = "計-100 / 不明-100 / 赤 -100円 -1個 / 部1 -100円 -1個 / 割引-10";
+    let blue = "計-100 / 不明-100 / 青 -100円 -1個 / 部2 -100円 -1個";
+    assert_eq!(shop.totals("2026-12-31"), red);
+    assert_eq!(shop.totals("2027-01-01"), format!("{blue} / 仮1件"));
+    shop.moved_on("B", "2026-12-30");
+    assert_eq!(shop.totals("2026-12-30"), red);
+    assert_eq!(shop.totals("2026-12-31"), blue);
 }
 
 // ---- SPEC-REG-D7

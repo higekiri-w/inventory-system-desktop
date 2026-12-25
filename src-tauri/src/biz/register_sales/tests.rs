@@ -204,8 +204,14 @@ impl RegisterDocument {
         self.state(MoneyState::Failed)
     }
 
-    fn method(self, method: Option<PaymentMethod>) -> Self {
-        self.with_payment(|payment| payment.method = method)
+    /// 支払いと返金の支払方法
+    fn method(mut self, to: Option<PaymentMethod>) -> Self {
+        match &mut self.body {
+            DocumentBody::Payment(payment) => payment.method = to,
+            DocumentBody::Refund(refund) => refund.method = to,
+            DocumentBody::Sale(_) => panic!("お金でない"),
+        }
+        self
     }
 
     /// オフラインの支払い。`device_at` は端末の時刻
@@ -403,10 +409,12 @@ impl Shop {
         assert_eq!(part, Self::copies(&tx), "部分と全部の求め直しが違う");
         drop(tx);
 
-        let written = "SELECT kind, external_id, sale_id, paid_on, amount_yen FROM sale_payments
-            WHERE kind <> 'unlisted' ORDER BY 1, 2";
+        let written = "SELECT kind, external_id, sale_id, paid_on, method, method_name, amount_yen
+            FROM sale_payments WHERE kind <> 'unlisted' ORDER BY 1, 2";
         let expected = "SELECT kind, external_id, money ->> 'sale_id',
                 date(substr(money ->> 'created_at', 1, 19), '+9 hours'), -- 小数を渡すと丸めて翌日になりうる
+                iif(json_type(money, '$.method') = 'object', 'other', money ->> 'method'),
+                money ->> '$.method.other',
                 iif(kind = 'refund', -1, 1) * (money ->> 'amount_yen')
             FROM (SELECT kind, external_id, body -> ('$.' || kind) AS money FROM register_documents)
             WHERE kind <> 'sale' AND money ->> 'state' = 'settled' AND money ->> 'amount_yen' > 0

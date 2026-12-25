@@ -368,14 +368,14 @@ fn payment_row(row: &Row<'_>) -> rusqlite::Result<PaymentRow> {
     })
 }
 
-/// 入れる日、番号の順
+/// 会計の受け払い。順は決めない
 pub(crate) fn list_payments(
     conn: &DbConnection,
     sale_id: &str,
 ) -> Result<Vec<PaymentRow>, DbError> {
     list(
         conn,
-        &format!("{PAYMENT} WHERE sale_id = ?1 ORDER BY paid_on, external_id"),
+        &format!("{PAYMENT} WHERE sale_id = ?1"),
         [sale_id],
         payment_row,
     )

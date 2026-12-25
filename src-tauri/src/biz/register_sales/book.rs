@@ -138,7 +138,6 @@ pub(super) fn sale_days(conn: &DbConnection, sale_id: &str) -> Result<(i64, Sale
 
 struct BookedSale {
     days: SaleDays,
-    /// 入れる日、番号の順
     money: Vec<PaymentRow>,
     /// 行の番号の順
     lines: Vec<LineRow>,
@@ -183,18 +182,23 @@ fn book(sale: &BookedSale) -> Vec<Entry<'_>> {
         }));
         return entries;
     }
-    // 戻った行だけの会計は、返金が成立した額だけを、返金の日に引く
-    let mut refunds: Vec<_> = entries
+    // 戻った行だけの会計は、返金が成立した額だけを、返金の日に引く。店の日の答えで動いた後の、日と番号の順
+    let mut refunds: Vec<_> = sale
+        .money
         .iter()
-        .filter(|entry| entry.amount_yen < 0)
-        .map(|entry| (entry.day, -entry.amount_yen))
+        .filter(|payment| payment.amount_yen < 0)
+        .map(|refund| {
+            let day = sale.days.money_day(refund.paid_on);
+            (day, &refund.external_id, -refund.amount_yen)
+        })
         .collect();
+    refunds.sort();
     for line in &sale.lines {
         if line.amount_yen == 0 {
             entries.push(line_entry(line, sale.days.day(), 0, true));
         }
         let (mut due, mut first) = (line.amount_yen, true);
-        for (day, left) in &mut refunds {
+        for (day, _, left) in &mut refunds {
             let taken = due.min(*left);
             if taken > 0 {
                 entries.push(line_entry(line, *day, -taken, first));

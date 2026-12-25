@@ -71,12 +71,14 @@ fn answered(moves: &Moves) -> Outcome {
 
 /// 個か cm の整数。端数を丸めず、単位の種類が違えば直さない（SPEC-UNIT-D2〜D4）
 fn whole_quantity(line: &LineBody, kind: StockUnitKind) -> Option<i64> {
+    let decimals = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let text = match line.quantity.split_once('.') {
-        Some(_) => {
+        // `1.0.0` や `1.` は落とさずに渡し、`parse_hundredths` が断る
+        Some((_, fraction)) if decimals(fraction) => {
             let text = line.quantity.trim_end_matches('0');
             text.strip_suffix('.').unwrap_or(text)
         }
-        None => &line.quantity,
+        _ => &line.quantity,
     };
     let hundredths = parse_hundredths(text)??;
     let quantity = match (kind, &line.unit) {
