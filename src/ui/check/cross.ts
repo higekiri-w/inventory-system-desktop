@@ -5,15 +5,14 @@ import path from "node:path";
 import ts from "typescript";
 
 const TEAM = Object.entries({
-  box: ["boxes", "box", "dlg"],
   goods: ["goods"],
   take: ["take", "sheet"],
   bulk: ["bulk", "file"],
-  regist: ["regist", "vendor"],
+  regist: ["regist", "home"],
   sales: ["sales"],
-  reprice: ["reprice", "pickdlg", "hist", "link"],
   config: ["config", "backup"],
-  shell: ["shell", "home", "boot"],
+  shell: ["shell", "boot", "boxes", "box", "dlg"],
+  reprice: ["reprice", "pickdlg", "hist", "link", "vendor"],
 }).flatMap(([team, all]) => all.map((x): [string, string] => [x, team]));
 const teams = new Map(TEAM);
 const team = (x: string) => teams.get(x) ?? x;
@@ -21,16 +20,8 @@ const SET = /^(innerHTML|outerHTML|textContent|hidden|value|checked|disabled|cla
 const CALL =
   /^(setAttribute|removeAttribute|toggleAttribute|insertAdjacent\w+|remove|append|prepend|replace\w+|(add|remove|toggle) of classList)$/;
 
-/** id を変数で持つ所。どれも自分の組の欄だけだと読んで確かめた（shell は、画面の出し入れ） */
-const SEEN = new Set([
-  "legacy/goods.ts id.innerHTML",
-  "legacy/goods.ts id.toggle of classList",
-  "legacy/goods.ts id.value",
-  "legacy/goods.ts x.value",
-  "legacy/regist.ts id.value",
-  "legacy/sales.ts id.setAttribute",
-  "legacy/shell.ts id.hidden",
-]);
+/** id を変数で持つ所。どれも自分の組の欄だけだと読んで確かめた */
+const SEEN = new Set(["screens/goods.tsx id.value", "screens/regist.tsx id.value"]);
 
 export function cross(ui: string) {
   const own = new Map<string, string>();
@@ -47,13 +38,13 @@ export function cross(ui: string) {
       own.set(screen || id, team(cur));
     }
   }
-  const files = ["", "legacy", "screens"]
+  const files = ["", "screens"]
     .flatMap((d) =>
       fs.existsSync(path.join(ui, d))
         ? fs.readdirSync(path.join(ui, d)).map((f) => path.posix.join(d, f))
         : [],
     )
-    .filter((f) => /^(legacy\/.*\.ts|(?!Frame|parts).*\.tsx)$/.test(f));
+    .filter((f) => /^(?!Frame|parts).*\.tsx$/.test(f));
   const found = new Set<string>();
   for (const f of files) {
     const text = fs.readFileSync(path.join(ui, f), "utf8");

@@ -25,9 +25,9 @@
 | REQ-203 | 自動で品を特定できない販売出庫を補って記録できること | UI-04（Square の ADR の L5） | 要求仕様書 v2.1 | deferred |
 | REQ-204 | 廃棄・破損による出庫を記録できること | UI-05, BIZ-02 | 要求仕様書 v2.1 | required |
 | REQ-205 | 棚卸しによる在庫数の補正ができること | UI-10, BIZ-06 | 要求仕様書 v2.1 | required |
-| REQ-206 | 入出庫系の業務記録を後から一覧・詳細で追跡できること | UI-02b, UI-03b, UI-04b, UI-05b, UI-07b, UI-10b | Design Phase 補足 2026-06-27 | required |
+| REQ-206 | 入出庫系の業務記録を後から一覧・詳細で追跡できること | UI-02b, UI-05b, UI-10b, UI-16b | Design Phase 補足 2026-06-27 | required |
 | REQ-207 | 在庫変動履歴から元業務記録へ相互参照できること | UI-06c, BIZ-02 | Design Phase 補足 2026-06-27 | required |
-| REQ-208 | 入出庫系の業務記録を物理削除せず取消・訂正できること | UI-02b, UI-03b, UI-04b, UI-05b, UI-16b, BIZ-02 | Design Phase 補足 2026-06-27 | required |
+| REQ-208 | 入出庫系の業務記録を物理削除せず取消・訂正できること | UI-02b, UI-05b, UI-16b, BIZ-02 | Design Phase 補足 2026-06-27 | required |
 | REQ-209 | 仕入入庫の明細原価が商品マスタの原価と異なる場合に検知し、マスタ原価の更新を提案できること | UI-02, BIZ-02 | Design Phase 補足 2026-08-22 | required |
 | REQ-210 | 仕入れた品を別の商品に詰め替え・切り分けた在庫の動きを記録できること | UI-16, UI-16b, BIZ-02 | Design Phase 補足 2026-10-27（D-143） | required |
 | REQ-301 | 商品別の在庫数を照会できること | UI-00, UI-06a | 要求仕様書 v2.1 | required |

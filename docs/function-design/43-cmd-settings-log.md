@@ -135,7 +135,10 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 | 入出庫 | `transfer_create` | 詰め替え・切り分け記録（D-143） |
 | 入出庫 | `inventory_record_cancel` | 入出庫記録の取消（D-163） |
 | 棚卸し | `stocktake_start` | 棚卸し開始 |
+| 棚卸し | `stocktake_reopen` | 終えた棚卸しを戻す |
+| 棚卸し | `stocktake_cancel` | 棚卸しをやめる |
 | 棚卸し | `stocktake_complete` | 棚卸し確定 |
+| 棚卸し | `stock_count_cancel` | 数の取り消し |
 | 整合性検証 | `integrity_check` | 整合性チェック実行 |
 | 整合性検証 | `integrity_fix` | 整合性補正 |
 | システム管理 | `backup_create` | バックアップ作成 |
@@ -295,7 +298,7 @@ fn restore_backup(
 ) -> Result<RestoreBackupResult, CmdError>
 ```
 
-`RestoreBackupResult` は `backup_created_at: String`（選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元の前の値の 1 組（71 MNT-01-D14。出どころは 71 §71.7 手順 6a の 6 の拾い方で決まり、どこからも採れなければ `null`）を持つ。欠落がなければ空の一覧を返す。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`previous`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`previous` の形は下の表（`RestorePreviousProduct`）。71 §71.7 手順6a の 6 で元JANを空にした品の一覧も返す（TD-1278。この復元が空にした品と、控えの一覧に残っていて復元先で今も元JANが空の品）: 一覧が `jan_cleared_products`、各項目が `product_code`・`name`（元JANを空にした品の不変キーと品名）・`number`（外した13桁）・`holder_product_code`・`holder_name`（番号を受け取った品の不変キーと、取得できた品名）（`RestoreJanClearedProduct`。`restore_jan_cleared_products` に保存する JSON も同じ形）。無ければ空の一覧を返す。
+`RestoreBackupResult` は `backup_created_at: String`（選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名）、71 §71.7 手順6aの割当検査で欠落と分かった品の一覧を返す。各項目は商品の不変キー・店内コード（ともに文字列）、手順6aで照合した予約の有無（真偽値）、復元の前の値の 1 組（71 MNT-01-D14。出どころは 71 §71.7 手順 6a の 6 の拾い方で決まり、どこからも採れなければ `null`）を持つ。欠落がなければ空の一覧を返す。保存先の設定 `restore_missing_products` は、空の一覧でも key が在ることが「復元した DB」の印になる（71 §71.7 手順 6a の 6）ので、復元のほかでは書かない。wire の名前は、一覧が `missing_products`、各項目が `product_code`・`instore_code`・`has_reservation`・`previous`（`RestoreMissingProduct`。71 §71.7 手順6aが `restore_missing_products` に保存する JSON も同じ形）。`previous` の形は下の表（`RestorePreviousProduct`）。71 §71.7 手順6a の 6 で元JANを空にした品の一覧も返す（TD-1278。この復元が空にした品と、控えの一覧に残っていて復元先で今も元JANが空の品）: 一覧が `jan_cleared_products`、各項目が `product_code`・`name`（元JANを空にした品の不変キーと品名）・`number`（外した13桁）・`holder_product_code`・`holder_name`（番号を受け取った品の不変キーと、取得できた品名）（`RestoreJanClearedProduct`。`restore_jan_cleared_products` に保存する JSON も同じ形）。無ければ空の一覧を返す。
 
 `RestorePreviousProduct`（復元の前の値の 1 組。TD-1284・TD-1285・TD-1288・TD-1292、71 MNT-01-D14。登録し直す画面が欄に入れる。`is_discontinued` は欄に入れず、一覧が伝える）:
 
@@ -323,7 +326,7 @@ fn restore_backup(
 2. `db_path = app_data_dir.join("inventory.db")`（ファイルパス。ディレクトリではない）
 3. DB Mutexのロックを取得
 4. `std::mem::replace` で現在の `DbConnection` を取り出す（一時的にin-memory接続を入れる）
-5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path, biz::instore_code::allows_pair)` で分岐する（4 つ目は番号の許す組の判定。決まりは BIZ が持ち、MNT は BIZ を呼ばないので CMD が渡す。71 §71.7 ステップ 6a の 6）。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
+5. `match mnt::backup::restore_backup(old_conn, &backup_path, &db_path, biz::instore_code::allows_pair, biz::instore_code::is_instore_code_shape)` で分岐する（4 つ目は番号の許す組、5 つ目の `is_instore_code: fn(&str) -> bool` は店内コードの形の判定。決まりは BIZ が持ち、MNT は BIZ を呼ばないので CMD が渡す。71 §71.7 ステップ 6a の 5・6）。`Ok` / `Err` の処理・復旧再接続（no-create open）・kind 3 値 wire（`restore_failed_recovered` / `restore_failed_unrecoverable` / `restore_durability_unknown`）は本 doc で再規定しない — 復旧規則・分類の正本は 71-mnt-backup.md §71.7（MNT-01-D1/D4/D5、「CMD 層の呼出し」）で、CMD の `handle_restore_failure`・`terminal_restore_error`（`settings_cmd.rs`）はそれを実装し、独自の規則を定義しない（D-060 (a)/(d)）
 6. **`?`で早期returnしてはならない**（Mutex内のdummy接続が残るため。71 §71.7「重要: 失敗時の契約」参照）
 
 **注意**: リストア中は他のコマンドがブロックされる（Mutexロック中）。単一ユーザーアプリのため問題なし。本 command の CMD→MNT 直接呼び出しは D-060 (a) の正規経路（DB 接続所有権の交換を要する保守 orchestration に該当）。

@@ -1024,17 +1024,17 @@ mod tests {
         );
     }
 
-    /// 計数 8 と、その後に入れた同じ日の 3 個（求めた値は 11、範囲は 8〜11）
+    /// 計数 8 と、その後に入れた同じ日の振替の 3 個（求めた値は 11、範囲は 8〜11）
     fn insert_count_and_same_day_record(conn: &DbConnection, code: &str) {
         insert_count(conn, code, 8, "2026-05-10");
         inventory_repo::insert_movement(
             conn,
             &NewMovement {
                 product_code: code.to_string(),
-                movement_type: MovementType::Receiving,
+                movement_type: MovementType::Transfer,
                 quantity: 3,
                 stock_after: 11,
-                reference_type: Some(ReferenceType::ReceivingRecord),
+                reference_type: Some(ReferenceType::TransferRecord),
                 reference_id: Some(1),
                 note: None,
                 business_date: "2026-05-10".to_string(),

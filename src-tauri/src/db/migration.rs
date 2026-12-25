@@ -3,6 +3,7 @@
 //! 22-mnt-migration.md §3 に基づく実装。
 //! schema_versionsテーブルでバージョン管理し、未適用のマイグレーションを順番に実行する。
 
+use super::instore_code_repo::write_one_row;
 use super::migration_tx;
 use super::schema_v_base::BASE_SCHEMA;
 pub(crate) use super::schema_v_base::BASE_VERSION;
@@ -135,7 +136,9 @@ fn apply_sql_migration(
         ));
     }
 
-    if let Err(e) = conn.execute(
+    if let Err(e) = write_one_row(
+        conn,
+        "schema_versions の行",
         "INSERT INTO schema_versions (version, applied_at) VALUES (?1, ?2)",
         rusqlite::params![version, now],
     ) {
@@ -202,7 +205,7 @@ mod tests {
         init_database,
         migration_tx::{self, FailurePoint},
         product_repo::ProductStockUnit,
-        test_support::{dump, seed_product, setup_test_db},
+        test_support::{all_tables, dump, seed_every_table, seed_product, setup_test_db},
         DbError,
     };
     use rusqlite::types::Value;
@@ -450,12 +453,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("inventory.db");
         let conn = init_database(db_path.to_str().unwrap()).unwrap();
-        let versions_before = schema_version_rows(&conn);
-        assert_eq!(versions_before.last(), Some(&super::app_max_version()));
+        assert_eq!(
+            schema_version_rows(&conn).last(),
+            Some(&super::app_max_version())
+        );
+        seed_every_table(&conn);
+        let before = (schema_objects(&conn), all_tables(&conn));
 
         super::migrate(&conn).unwrap();
 
-        assert_eq!(schema_version_rows(&conn), versions_before);
+        assert_eq!((schema_objects(&conn), all_tables(&conn)), before);
     }
 
     #[test]
@@ -633,6 +640,74 @@ mod tests {
     }
 
     #[test]
+    fn test_migration_req903_d1_failure_at_any_step_keeps_schema_and_every_row() {
+        // REQ-903 / MNT-03-D1: 起点でも、その後の移行でも、SQL の途中・版の記録・確定のどこで止まっても、
+        // 定義と全部の表の全行が前と同じ。版の記録は、trigger の RAISE(IGNORE) で error なしに 0 行で終わる形も失敗
+        let _migrations = synthetic::add(&["ALTER TABLE products ADD COLUMN synthetic TEXT;
+             UPDATE products SET selling_price = 0;
+             DELETE FROM price_history;"]);
+        let latest = super::app_max_version();
+        for version in [BASE_VERSION, latest] {
+            let conn = setup_minimal_migration_db();
+            if version == latest {
+                super::apply_sql_migration(&conn, BASE_VERSION, "起点", super::BASE_SCHEMA)
+                    .unwrap();
+                seed_every_table(&conn);
+            }
+            // 移行の SQL の最後の文だけを失敗させる: 起点は採番の行、合成の移行は価格の履歴の削除
+            let sql_failure = if version == latest {
+                "CREATE TRIGGER fault BEFORE DELETE ON price_history BEGIN SELECT RAISE(ABORT, '合成'); END;"
+            } else {
+                "CREATE TABLE instore_code_sequence (id INTEGER);"
+            };
+            let ignored_record = "CREATE TRIGGER fault BEFORE INSERT ON schema_versions
+                 BEGIN SELECT RAISE(IGNORE); END;";
+            for (fault, remove, reason) in [
+                (
+                    sql_failure,
+                    if version == latest {
+                        "DROP TRIGGER fault;"
+                    } else {
+                        "DROP TABLE instore_code_sequence;"
+                    },
+                    "SQL実行失敗",
+                ),
+                (
+                    ignored_record,
+                    "DROP TRIGGER fault;",
+                    "schema_versions の行を書けませんでした（書いた行: 0）",
+                ),
+                ("", "", "COMMIT失敗"),
+            ] {
+                conn.execute_batch(fault).unwrap();
+                let before = (schema_objects(&conn), all_tables(&conn));
+                let commit_failure = fault
+                    .is_empty()
+                    .then(|| migration_tx::fail_operations(&[FailurePoint::Commit]));
+
+                let error = super::migrate(&conn).unwrap_err();
+
+                drop(commit_failure);
+                assert!(
+                    matches!(&error, DbError::MigrationFailed(message)
+                        if message.contains(&format!("v{version}")) && message.contains(reason)),
+                    "{error}"
+                );
+                assert!(conn.is_autocommit(), "v{version} {reason}");
+                assert_eq!(
+                    (schema_objects(&conn), all_tables(&conn)),
+                    before,
+                    "v{version} {reason}"
+                );
+                conn.execute_batch(remove).unwrap();
+            }
+            // 原因を除けば、同じ DB で当たる
+            super::migrate(&conn).unwrap();
+            assert_eq!(schema_version_rows(&conn), [BASE_VERSION, latest]);
+        }
+    }
+
+    #[test]
     fn test_migration_req903_d1_all_transaction_sites_use_shared_helper() {
         // REQ-903 / MNT-03-D1: 移行の確定と巻戻しは、共通の処理だけが行う
         let source = include_str!("migration.rs")
@@ -706,7 +781,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "f40248bce73993d994b08d75e342cfb93d5cd2faf22cda169d5514880980a37e"
+            "4c7234c42e0f1e1c7ea222c1a8487d6fcce4e4c1810fe90f9ba46d247d16b39c"
         );
     }
 

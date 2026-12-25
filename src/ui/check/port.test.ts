@@ -4,48 +4,26 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
+import { build, compare } from "./compare";
 import { cross } from "./cross";
 
 const here = import.meta.dirname;
 const root = path.join(here, "../../..");
 const mock = path.join(here, "mock/nimotsu-45.html");
 const checks = fs.readdirSync(path.join(here, "mock/checks")).sort();
-const seeds = Array.from({ length: 24 }, (_, k) => k); // 左の目次は 12 項目。1 項目に 2 通り
+const seeds = Array.from({ length: 28 }, (_, k) => k); // 左の目次の 12 項目に 2 通りずつと、目次に無い 4 画面
 const run = promisify(execFile);
 let tmp = "";
 let app = "";
 
-/** 1 本流し、操作のたびの「画面全体と、起きたこと」を 1 行ずつ返す。中で落ちれば、ここで落ちる */
-async function record(script: string, page: string, seed: number, full = -1) {
-  const name = `${path.basename(script)}.${String(seed)}.${path.basename(page)}.${String(full)}`;
-  const out = path.join(tmp, name);
-  await run("node", ["--import", path.join(here, "record.mjs"), script, page], {
-    cwd: root,
-    env: { ...process.env, REC: out, SEED: String(seed), STEPS: "500", FULL: String(full) },
-  });
-  return fs.readFileSync(out, "utf8").trimEnd().split("\n");
-}
 async function same(script: string, seed = 0) {
-  const both = (full?: number) =>
-    Promise.all([mock, app].map((page) => record(script, page, seed, full)));
-  const [a, b] = await both();
-  expect(a.length).toBeGreaterThan(10);
-  const at = a.findIndex((x, k) => x !== b[k]);
-  if (at >= 0) {
-    const [x, y] = await both(at);
-    expect(JSON.parse(y[at] ?? "null")).toEqual(JSON.parse(x[at]));
-    throw new Error(`${String(at)} 番目の操作で違った。流し直すと同じになる（時々起きる違い）`);
-  }
-  expect(b.length).toBe(a.length);
+  expect(await compare(tmp, script, app, seed)).toBe("");
 }
 
 beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "port-"));
   app = path.join(tmp, "app.html");
-  await run("node", [path.join(here, "build.mjs"), app], {
-    cwd: root,
-    env: { ...process.env, NODE_ENV: "production" },
-  });
+  await build(app);
   return () => {
     fs.rmSync(tmp, { recursive: true });
   };

@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn test_fingerprint_req201_deterministic() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.8: request_fingerprint 正規化仕様 — 同じ入力 → 同じハッシュ
         let h1 = compute_fingerprint("a|b", &["x|1".to_string(), "y|2".to_string()]);
         let h2 = compute_fingerprint("a|b", &["x|1".to_string(), "y|2".to_string()]);
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn test_fingerprint_req201_sort_order() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.8: request_fingerprint 正規化仕様 — アイテム順序が異なっても同じハッシュ
         let h1 = compute_fingerprint("h", &["b|2".to_string(), "a|1".to_string()]);
         let h2 = compute_fingerprint("h", &["a|1".to_string(), "b|2".to_string()]);
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn test_fingerprint_req201_different_input() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.8: request_fingerprint 正規化仕様 — 異なる入力 → 異なるハッシュ
         let h1 = compute_fingerprint("a|b", &["x|1".to_string()]);
         let h2 = compute_fingerprint("a|c", &["x|1".to_string()]);
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn test_normalize_idempotency_key_req201_trims_and_checks_byte_length() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-203, REQ-204, REQ-210
+        // Covers: REQ-201, REQ-204, REQ-210
         let max = "a".repeat(255);
         // 「あ」は 3 byte なので 85 文字で 255 byte
         let max_multibyte = "あ".repeat(85);
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn test_check_replay_fingerprint_req201_match_and_conflict() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-203, REQ-204, REQ-210
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.8: 指紋が同じなら再送、違えば conflict
         assert!(check_replay_fingerprint("fp-a", "fp-a").is_ok());
         assert!(matches!(
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_increase() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — 在庫増加: 10 + 5 = 15
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_decrease() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — 在庫減少: 10 - 3 = 7
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_negative_warning() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — 在庫マイナス → 警告フラグ true、処理は続行（INV-3）
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_product_not_found() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — 存在しない商品 → NotFound
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_movement_recorded() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — inventory_movements にレコードが記録されること
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn test_apply_stock_change_req201_update_returns_false() {
         // REQ-201: 共通在庫操作（入庫/廃棄/振替で使用）
-        // Covers: REQ-201, REQ-202, REQ-203, REQ-204
+        // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — update_stock_quantity が false を返す場合（race condition のエッジケース）
         // find→update の間に商品が削除された場合を想定
         // 直接テストは難しいので、存在しない商品コードでのNotFoundをカバー

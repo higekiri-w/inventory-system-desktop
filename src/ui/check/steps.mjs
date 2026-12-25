@@ -36,6 +36,11 @@ function open(scene = "") {
       e.value = String(v);
       e.dispatchEvent(new w.Event("input", { bubbles: true }));
     },
+    enter: (e) => {
+      assert.ok(e, "打つ所が無い");
+      const init = { key: "Enter", bubbles: true, cancelable: true };
+      e.dispatchEvent(new w.KeyboardEvent("keydown", init));
+    },
   };
 }
 
@@ -62,7 +67,13 @@ function typeNew({ $, click, nav, row, put, w }) {
   row("blist", HOUSE);
   click($("bnew"));
   const box = (c) => $("klist").querySelector(`tr [data-c=${c}]`);
-  for (const [c, v] of Object.entries({ name: "しんぴん", price: 300, cost: 200, qty: 2 }))
+  for (const [c, v] of Object.entries({
+    maker: "新しい糸",
+    name: "しんぴん",
+    price: 300,
+    cost: 200,
+    qty: 2,
+  }))
     put(box(c), v);
   box("dept").value = dept;
   box("dept").dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -92,6 +103,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("todo").querySelector('[data-go="bulk"]'));
   click($("kgo"));
   assert.match($("kwill").textContent, /登録しました/);
+  nav("取引先"); // 表に打った、新しいメーカーが増えている
+  assert.match($("vlist").textContent, /新しい糸/);
 }
 {
   // 売価を変えた商品の値札を、仕入れの側で替える
@@ -144,9 +157,753 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.ok($("cal").hidden);
 }
 {
+  // 商品の右の面で、打って Enter を押す。ばらしたのを取り消す
+  const { $, click, nav, press, row, put, enter } = open();
+  const box = (name) => $("gpane").querySelector(`[data-${name}]`);
+  nav("商品");
+  row("list", "15mm 10個入り");
+  press("gpane", "廃棄・破損");
+  enter(box("job"));
+  put(box("job"), 1);
+  enter(box("job"));
+  press("gpane", "やめる");
+  press("gpane", "売価を変える");
+  put(box("job"), 800);
+  enter(box("job"));
+  press("gpane", "やめる");
+  press("gpane", "知らせる数を変える");
+  enter(box("lown"));
+  press("gpane", "やめる");
+  press("gpane", "備考を書く");
+  put(box("note"), "棚の奥");
+  enter(box("note"));
+  press("gpane", "この備考にする");
+  press("gpane", "ばらして");
+  enter(box("cut"));
+  put($("gpane").querySelector('[data-cut="0"]'), 10);
+  enter(box("cut"));
+  click($("ggo"));
+  press("gpane", "今の変更を取り消す");
+  // 原価を戻したのを取り消す
+  row("list", "2cm");
+  press("gpane", "いつもの150円に戻す");
+  press("gpane", "今の変更を取り消す");
+  assert.match($("gpane").textContent, /今回だけ/);
+  // 直した記録を履歴で取り消すと、商品の「今の変更を取り消す」も消える
+  press("gpane", "在庫数を直す");
+  put(box("job"), 3);
+  click($("ggo"));
+  press("gpane", "在庫の履歴を見る");
+  press("wpane", "この記録を取り消す");
+  nav("商品");
+  assert.doesNotMatch($("gpane").textContent, /今の変更を取り消す/);
+}
+{
+  // CSV の右の面で、打って Enter を押す。最後の 1 つを決めると、取り込むボタンへ移る
+  const { d, $, click, nav, press, row, put, enter } = open();
+  nav("商品");
+  click($("more"));
+  press("gpane", "CSVから取り込む");
+  nav("ホーム");
+  click($("todo").querySelector("[data-go=file]"));
+  press("ipane", "同じ商品");
+  enter($("ipane").querySelector("button")); // ボタンの上の Enter は、欄の Enter と分ける
+  press("ipane", "次の商品へ");
+  press("ipane", "ほかの大きさ");
+  put($("ipane").querySelector("[data-kind]"), "7号");
+  enter($("ipane").querySelector("[data-kind]"));
+  press("ipane", "次の商品へ");
+  press("ipane", "売価が違う");
+  press("ipane", "次の商品へ");
+  put($("ipane").querySelector("[data-fprice]"), "");
+  enter($("ipane").querySelector("[data-fprice]"));
+  put($("ipane").querySelector("[data-fprice]"), 120);
+  enter($("ipane").querySelector("[data-fprice]"));
+  assert.equal(d.activeElement, $("igo"));
+  // ホームから開き直すと、取り込んだ後に商品へ移っても、道筋で CSV へ戻れる
+  const goods = (name) => {
+    click($("ibye"));
+    put($("q"), name);
+  };
+  const back = () => press("trail", "商品一覧.csv");
+  click($("igo"));
+  goods("丸ゴム 白");
+  back();
+  press("ipane", "取り込みを取り消す");
+  click($("igo"));
+  row("ilist", "白500円"); // 取り込まない「コットン糸 白」。右に、店の在庫が出る
+  goods("コットン糸 白");
+  press("gpane", "在庫数を直す");
+  put($("gpane").querySelector("[data-job]"), 9);
+  click($("ggo"));
+  back();
+  assert.match($("ipane").textContent, /9玉/);
+  row("ilist", "20cm 白");
+  nav("商品を登録"); // もう決める物が無いので、「商品へ戻る」へ移る
+  press("gpane", "CSVから取り込む");
+  assert.equal(d.activeElement, $("ibye"));
+}
+{
+  // 1つずつ登録で、もう店にある番号を「別の商品」にし、メーカーを Enter で選ぶ・足すのをやめる
+  const { $, click, nav, press, put, enter } = open();
+  const maker = (text) => {
+    click($("rmk"));
+    put($("rpane").querySelector("[data-mq]"), text);
+  };
+  nav("商品");
+  click($("more"));
+  press("gpane", "1つずつ登録");
+  put($("rjan"), "2900000000006");
+  press("rpane", "別の商品");
+  maker("みどり糸");
+  enter($("rpane").querySelector("[data-mq]"));
+  assert.equal($("rmk").textContent, "みどり糸");
+  maker("新しい糸");
+  press("rpane", "「新しい糸」を新しく足す");
+  press("rpane", "やめる");
+}
+{
+  // 問屋をまとめたのを取り消すと、その問屋の仕入れも戻る
+  const { $, click, nav, press } = open();
+  nav("取引先");
+  click($("vh"));
+  press("vpane", "ほかの問屋とまとめる");
+  click($("vpane").querySelector("[data-act=vto]"));
+  press("vpane", "まとめる");
+  press("vpane", "まとめたのを取り消す");
+  nav("仕入れ");
+}
+{
+  // 棚に今ある数を打って Enter を押す
+  const { $, nav, press, row, put, enter } = open();
+  nav("売上");
+  row("slist", "13時20分");
+  press("spane", "店の商品");
+  enter($("spane").querySelector("[data-shelf]"));
+  put($("spane").querySelector("[data-shelf]"), 2);
+  enter($("spane").querySelector("[data-shelf]"));
+}
+{
+  // 部門を足す。レジの商品を結び直し、登録の画面へ道筋で戻る
+  const { $, nav, press, row, put } = open();
+  nav("設定");
+  press("clist", "部門");
+  put($("cpane").querySelector("[data-newd]"), "見本の部門");
+  press("cpane", "部門を足す");
+  assert.match($("cpane").textContent, /見本の部門/);
+  press("clist", "レジとのつながり");
+  press("cpane", "見本：初めてつなぐとき");
+  press("cpane", "Squareにログインする");
+  press("cpane", "この店につなぐ");
+  press("lpane", "別の商品");
+  row("llist", "はさみ");
+  press("lpane", "レジだけに置く");
+  press("trail", "設定"); // 合わせた後の残りの数が出る
+  press("cpane", "レジの商品と合わせる");
+  row("llist", "はさみ");
+  press("lpane", "選び直す");
+  row("llist", "丸ゴム（黒）"); // 値段の違う商品を結び、選び直す
+  press("lpane", "同じ商品");
+  row("llist", "丸ゴム（黒）");
+  press("lpane", "選び直す");
+  row("llist", "はさみ");
+  press("lpane", "店の商品として登録");
+  put($("rjan"), "2900000000006");
+  press("rpane", "その商品を見る");
+  press("trail", "1つずつ登録");
+  assert.ok(!$("regist").hidden);
+}
+{
+  // 2 番目の仕入れを消して「元に戻す」と、2 番目へ戻る
+  const { $, click, nav, press, row, put, enter } = open();
+  const names = () => [...$("blist").children].map((r) => r.textContent).join("\n");
+  nav("仕入れ");
+  click($("bnewbox"));
+  press("dlist", "さくら手芸");
+  put($("bq"), "2900000000015"); // m で数える商品だけの仕入れ
+  enter($("bq"));
+  nav("仕入れ");
+  const before = names();
+  row("blist", "みどり糸店");
+  click($("bdel"));
+  assert.notEqual(names(), before);
+  click($("bundo"));
+  assert.equal(names(), before);
+}
+{
+  // 保存に失敗した後、「もう一度保存」でなく、同じ所からもう一度保存する
+  const { $, click, nav, press, row, put, enter } = open();
+  const fail = () => {
+    nav("バックアップ");
+    click($("upane").querySelector("[data-act=ufail]"));
+  };
+  fail();
+  nav("商品");
+  row("list", "5号");
+  press("gpane", "在庫数を直す");
+  put($("gpane").querySelector("[data-job]"), 3);
+  for (const lost of [false, true]) {
+    click($("ggo"));
+    assert.equal($("lost").hidden, lost);
+  }
+  fail();
+  nav("棚卸し");
+  const box = $("tlist").querySelector("input");
+  put(box, 4);
+  for (const lost of [false, true]) {
+    enter(box);
+    assert.equal($("lost").hidden, lost);
+  }
+}
+{
+  // 番号の無い商品の原価を直し、決めた「知らせる数」を消す。登録した後に開き直すと、欄が空になっている
+  const { $, w, click, nav, press, row, put } = open();
+  nav("商品");
+  row("list", "2cm");
+  press("gpane", "知らせる数を変える");
+  press("gpane", "この数で知らせる");
+  press("gpane", "登録の内容を直す");
+  put($("rcost"), 160);
+  put($("rlow"), "");
+  click($("rgo"));
+  assert.match($("gpane").textContent, /160円/);
+  nav("商品を登録");
+  press("gpane", "1つずつ登録");
+  for (const n of [1, 2]) click($("rmk"), n);
+  for (const [id, v] of Object.entries({ rjan: "2900000000777", rname: "しんぴん", rcost: 200 }))
+    put($(id), v);
+  put($("rprice"), 300);
+  $("rdept").value = dept;
+  $("rdept").dispatchEvent(new w.Event("change", { bubbles: true }));
+  click($("rgo"));
+  assert.match($("rpane").textContent, /登録しました/);
+  nav("商品を登録");
+  press("gpane", "1つずつ登録");
+  assert.equal($("rname").value, "");
+}
+{
+  // 廃番の商品を履歴から見る。答えた会計があるときに、前の控えへ戻す。同じ日の税率を 2 度決める
+  const { $, click, nav, press, row, put } = open();
+  nav("商品");
+  row("list", ZIP);
+  press("gpane", "廃番");
+  press("gpane", "在庫の履歴を見る");
+  press("wpane", "この商品を見る");
+  assert.equal($("ngone").value, "all");
+  nav("売上");
+  row("slist", "13時20分");
+  press("spane", "取り寄せの商品");
+  nav("バックアップ");
+  row("ulist", "12月20日");
+  press("upane", "この時点に戻す");
+  press("upane", "12月20日に戻す");
+  nav("設定");
+  press("clist", "消費税の率");
+  for (const [rate, from] of [
+    [8, "2027-04-01"],
+    [12, "2027-04-01"],
+    [9, "2027-01-01"],
+    [11, "2026-12-25"], // 今月の途中から変わる率。月の紙に、2 つの率が出る
+  ]) {
+    put($("cpane").querySelector("[data-rate]"), rate);
+    put($("cpane").querySelector("[data-from]"), from);
+    press("cpane", "この日から変える");
+  }
+  nav("売上");
+  click($("smonth"));
+  click($("sgo"));
+  assert.match($("paper").textContent, /11%の売上.*10%の売上/);
+}
+{
+  // 右の面・道筋・窓の、ボタンでない所を押す。決めた物も、焦点も動かない
+  const { d, $, click, nav, press } = open();
+  const text = () => {
+    for (const e of d.querySelectorAll("main:not([hidden]) .pane:not([hidden]) h2")) click(e);
+    click($("trail").querySelector("h1"));
+  };
+  for (const b of [...d.querySelectorAll("nav button")].map((x) => x.textContent.trim())) {
+    nav(b);
+    text();
+  }
+  for (const way of ["1つずつ登録", "CSVから取り込む"]) {
+    nav("商品を登録");
+    press("gpane", way);
+    text();
+  }
+  nav("設定");
+  press("clist", "見本の場面");
+  press("cpane", "レジと違う値段が多いとき");
+  text();
+  nav("仕入れ");
+  click($("bnewbox"));
+  click($("dlist").querySelector("p"));
+  press("dlg", "やめる");
+  nav("売価の一括変更");
+  click($("xopenlist"));
+  click($("pgrid"));
+}
+{
+  // 商品の右の面で、足りない数・多すぎる数を打つ。前のばらし方から割り切れない数になる
+  const { w, $, click, nav, press, row, put, enter } = open();
+  const box = (name) => $("gpane").querySelector(`[data-${name}]`);
+  const pick = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  nav("商品");
+  row("list", "15mm 10個入り");
+  press("gpane", "知らせる数を変える");
+  put(box("lown"), 99999);
+  press("gpane", "この数で知らせる");
+  press("gpane", "やめる");
+  press("gpane", "ばらして");
+  put(box("cut"), 2);
+  put(box('cut="0"'), 99999);
+  put(box('cut="0"'), 5);
+  click($("ggo"));
+  press("gpane", "ばらして");
+  put(box("cut"), "");
+  put(box("cut"), 9);
+  put(box('cut="0"'), 1);
+  enter(box("cut"));
+  row("list", "ゴムひも");
+  press("gpane", "在庫数を直す");
+  put(box("job"), "");
+  press("gpane", "＋");
+  // 値札がまだの商品を、まとまりで見る。廃番にして、探す欄で Enter を押す
+  row("list", "5号");
+  press("gpane", "売価を変える");
+  put(box("job"), "");
+  put(box("job"), 700);
+  click($("ggo"));
+  pick("gsort", "fold");
+  row("list", "かぎ針");
+  click($("nchips").querySelector("span"));
+  pick("gsort", "name");
+  row("list", "5号");
+  press("gpane", "廃番");
+  enter($("q"));
+  nav("ホーム");
+  click($("todo").querySelector('[data-name="かぎ針 5号"]'));
+  assert.equal($("ngone").value, "all");
+}
+{
+  // レジとつながらない間に値札を替える。レジと値段が違う商品の値札を替える
+  const { $, click, nav, press, row, put, enter } = open();
+  const box = (name) => $("pane").querySelector(`[data-${name}]`);
+  nav("設定");
+  press("clist", "レジとのつながり");
+  press("cpane", "見本：つながらないとき");
+  nav("仕入れ");
+  row("blist", HOUSE);
+  row("rows", ZIP);
+  press("pane", "売価を変える");
+  put(box("price"), "");
+  press("pane", "値札を替えた");
+  press("pane", "伝票");
+  press("pane", "やめる");
+  put(box("price"), 170);
+  press("pane", "値札を替えた");
+  press("pane", "原価が違う");
+  for (const v of ["", 9999999]) {
+    put(box("cost"), v);
+    press("pane", "決める");
+  }
+  // 今回だけ安い原価を、もう一度直す。数を消した商品を読む
+  for (const v of [80, 70]) {
+    put(box("cost"), v);
+    press("pane", "決める");
+    if (v === 80) press("pane", "今回だけ安い");
+    if (v === 80) press("pane", "原価が違う");
+  }
+  put($("rows").querySelector("input"), "");
+  put($("bq"), "2900000000001");
+  enter($("bq"));
+  nav("設定");
+  press("clist", "見本の場面");
+  nav("商品");
+  row("list", "赤");
+  press("gpane", "売価を変える");
+  put($("gpane").querySelector("[data-job]"), 510);
+  click($("ggo"));
+  nav("設定");
+  press("clist", "見本の場面");
+  press("cpane", "レジと違う値段が多いとき");
+  nav("商品");
+  row("list", "赤");
+  press("gpane", "替えた");
+  press("gpane", "売価を変える");
+  put($("gpane").querySelector("[data-job]"), 520);
+  click($("ggo"));
+  press("gpane", "アプリの520円にする");
+}
+{
+  // 仕入れから「まとめて登録」を開き、そろった行だけ足す。貼り付けは、知らない見出しと、短い行がある
+  const page = open();
+  const { w, $, click, nav, press, row, put } = page;
+  const cell = (k, c) => $("klist").children[k].querySelector(`[data-c=${c}]`);
+  const paste = (e, text) => {
+    const v = new w.Event("paste", { bubbles: true, cancelable: true });
+    v.clipboardData = { getData: () => text };
+    e.dispatchEvent(v);
+  };
+  typeNew(page);
+  paste(cell(1, "name"), "1 つだけ");
+  put(cell(1, "name"), "コットン糸 藤色");
+  assert.match($("klist").children[1].textContent, /廃番/);
+  click($("kgo"));
+  assert.match($("kwill").textContent, /仕入れに足しました/);
+  nav("商品"); // 足した仕入れの一覧を描き直す前に、在庫の数だけが描き直される
+  row("list", ZIP);
+  press("gpane", "処分価格");
+  nav("商品を登録");
+  press("gpane", "まとめて登録");
+  paste(cell(1, "jan"), "品名\t売価\t棚\nリボン\t120\tA");
+  paste(
+    cell(2, "jan"),
+    "みどり糸\t\t麻糸\t480\t300\t玉\nひもだけ\nみどり糸\t2900000000401\t紐\t90\t50\t玉",
+  );
+}
+{
+  // 1つずつ登録: 番号の無い商品の色違い、似た商品から写す、直接のメーカー、ばらすと増える商品
+  const { w, $, click, nav, press, row, put, enter } = open();
+  const typed = (all) => {
+    for (const [id, v] of Object.entries(all)) put($(id), v);
+  };
+  const pick = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  const pf = () => $("rpane").querySelector("[data-pf]");
+  const maker = (text) => {
+    click($("rmk"));
+    put($("rpane").querySelector("[data-mq]"), text);
+  };
+  nav("商品を登録");
+  press("gpane", "1つずつ登録");
+  typed({ rname: "かぎ針" });
+  press("rpane", "かぎ針");
+  maker("新しい糸");
+  press("rpane", "「新しい糸」を新しく足す");
+  press("rpane", "メーカーから直接");
+  click($("rparts"));
+  for (const v of ["2900", "", "かぎ針"]) put(pf(), v);
+  enter(pf());
+  put(pf(), "かぎ針 3");
+  enter(pf());
+  press("rpane", "決める");
+  click($("rnojan"));
+  typed({ rsize: "9号", rqty: 1 });
+  pick("rdept", "雑貨");
+  click($("rgo"));
+  press("rpane", "色違いを続けて登録");
+  press("rpane", "別の商品");
+  click($("rgo"));
+  press("rpane", "別の商品を登録");
+  // 部門が 2 つあるメーカーを選ぶ
+  for (const more of [true, false]) {
+    maker("竹針工房");
+    press("rpane", "竹針工房");
+    if (!more) break;
+    typed({ rjan: "2900000000888", rname: "編み針", rcost: 200, rprice: 300, rqty: 1 });
+    pick("rdept", "雑貨");
+    click($("rgo"));
+    press("rpane", "別の商品を登録");
+  }
+  // 同じ名前の 2 つを、まとまりと、売価の一括変更で見る
+  nav("商品");
+  pick("gsort", "fold");
+  row("list", "2つ");
+  nav("売価の一括変更");
+  put($("xq"), "かぎ針 9号");
+  click($("xhits").querySelector("button"));
+  // 番号のある商品を「JANがない」に、番号の無い商品をその逆に直して、CSV と比べる
+  nav("商品");
+  row("list", "赤");
+  press("gpane", "登録の内容を直す");
+  click($("rnojan"));
+  click($("rgo"));
+  assert.match($("gpane").textContent, /店内コード/);
+  row("list", "2cm");
+  press("gpane", "登録の内容を直す");
+  click($("rnojan"));
+  put($("rjan"), "2900000000999");
+  click($("rgo"));
+  nav("商品を登録");
+  press("gpane", "CSVから取り込む");
+  row("ilist", "2cm");
+}
+{
+  // 取引先と部門に、空の名前と、もうある名前を打つ
+  const { $, nav, press, put } = open();
+  nav("取引先");
+  put($("vpane").querySelector("[data-vr]"), "");
+  press("vpane", "この名前に直す");
+  press("vpane", "＋");
+  for (const v of ["", "みどり糸"]) {
+    put($("vpane").querySelector("[data-vn]"), v);
+    press("vpane", "足す");
+  }
+  nav("設定");
+  press("clist", "部門");
+  put($("cpane").querySelector("[data-newd]"), "糸");
+  press("cpane", "部門を足す");
+}
+{
+  // 売上: 前の日の返品を探す、見つからない商品、大きすぎる数、最後の 1 件、廃番の商品、暦の空いた所、年をまたぐ月
+  const { w, $, click, nav, press, row, put } = open();
+  const pick = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  nav("商品");
+  row("list", "20cm紺");
+  press("gpane", "廃番");
+  nav("売上");
+  row("slist", "11時05分");
+  press("spane", "店の商品");
+  put($("spane").querySelector("[data-item]"), "ない商品");
+  put($("spane").querySelector("[data-item]"), "ファスナー 20cm 紺");
+  click($("hits").querySelector("button"));
+  press("spane", "次の会計へ");
+  press("spane", "店の商品");
+  for (const v of [99999, 2]) {
+    put($("spane").querySelector("[data-shelf]"), v);
+    press("spane", "合わせる");
+  }
+  click($("sgoods"));
+  row("slist", "ファスナー 20cm 紺");
+  press("spane", "この商品を見る");
+  assert.equal($("ngone").value, "all");
+  nav("棚卸し");
+  $("tlist").querySelector('[data-name="ファスナー 20cm 紺"] input').focus();
+  nav("売上");
+  put($("sq"), "はぎれ");
+  click($("slist").querySelector("[data-sall]"));
+  put($("sq"), "返品");
+  row("slist", "返品");
+  assert.match($("spane").textContent, /12月21日/);
+  nav("売上");
+  click($("smonth"));
+  click($("cal").querySelector(".off"));
+  click($("sgoods"));
+  pick("cmonth", "3");
+}
+{
+  // 在庫なしを 13 商品選ぶ。打ちかけを消して、失敗した保存をやり直す。数え直しの商品で、打った数を消す
+  const { $, click, nav, press, row, put, enter } = open();
+  nav("棚卸し");
+  const again = [...$("tlist").children].find((r) => r.textContent.includes("数え直す"));
+  again.querySelector("input").focus();
+  put(again.querySelector("input"), 5);
+  put(again.querySelector("input"), "");
+  nav("バックアップ");
+  click($("upane").querySelector("[data-act=ufail]"));
+  nav("棚卸し");
+  const lost = $("tlist").querySelector('[data-name="かぎ針 4号"] input');
+  lost.focus();
+  put(lost, 4);
+  enter(lost);
+  put(lost, "");
+  click($("lostdo"));
+  click($("tzerob"));
+  for (let k = 0; k < 13; k++) click($("tlist").children[k].querySelector("button"));
+  assert.match($("tpane").textContent, /ほか1商品/);
+  // 数え直す 1 つだけを残す
+  for (const r of [...$("tlist").children].map((x) => x.dataset.name)) {
+    const b = $("tlist").querySelector(`[data-name="${r}"] button`);
+    if ((b.textContent === "") !== (r === "ファスナー 20cm 白")) click(b);
+  }
+  click($("tgo"));
+  assert.match($("tnow").textContent, /^数え直す商品が1つ/);
+  // 履歴の「そのほか」と、戻しても消える記録の無い控え
+  nav("バックアップ");
+  click($("ugo"));
+  row("ulist", "12月22日");
+  press("upane", "この時点に戻す");
+  press("upane", "12月22日に戻す");
+}
+{
+  // 売価の一括変更で、色の無い商品と、処分価格の商品を探す
+  const { w, $, click, nav, press, row, put } = open();
+  nav("在庫の履歴");
+  $("wkind").value = "etc";
+  $("wkind").dispatchEvent(new w.Event("change", { bubbles: true }));
+  nav("商品");
+  row("list", "3号");
+  press("gpane", "処分価格");
+  nav("売価の一括変更");
+  put($("xq"), "2900000000008");
+  put($("xq"), "かぎ針");
+  click($("xhits").querySelector("button"));
+}
+{
+  // 200 を超える商品と記録。先の 200 だけが出る
+  const { w, $, click, nav, press } = open();
+  nav("商品を登録");
+  press("gpane", "まとめて登録");
+  const v = new w.Event("paste", { bubbles: true, cancelable: true });
+  const lines = Array.from({ length: 201 }, (_, k) => `見本 ${k}号\t100\t50\t1\t雑貨\t個`);
+  v.clipboardData = {
+    getData: () => ["商品名\t売価\t原価\t数量\t部門\t単位", ...lines].join("\n"),
+  };
+  $("klist").querySelector("input").dispatchEvent(v);
+  click($("kgo"));
+  nav("売価の一括変更");
+  click($("xopenlist"));
+  assert.match($("pcount").textContent, /先の200行/);
+  press("pickdlg", "やめる");
+  nav("在庫の履歴");
+  assert.match($("wwill").textContent, /新しい200件/);
+}
+{
+  // 使い始めの日。仕入れが無いまま控えから戻し、レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
+  const { w, $, click, nav, press, row, put, enter } = open("#empty");
+  const pick = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  nav("バックアップ");
+  click($("ugo"));
+  row("ulist", "12月22日");
+  press("upane", "この時点に戻す");
+  press("upane", "12月22日に戻す");
+  nav("設定");
+  press("clist", "見本の場面");
+  press("clist", "レジとのつながり");
+  press("cpane", "Squareにログインする");
+  press("cpane", "この店につなぐ");
+  row("llist", "コットン糸 赤");
+  press("lpane", "レジだけに置く");
+  row("llist", "はさみ");
+  press("lpane", "店の商品として登録");
+  put($("rcost"), 700);
+  pick("rdept", "手芸等材料");
+  click($("rgo"));
+  nav("商品");
+  pick("gsort", "house");
+  pick("nhouse", "直接");
+  nav("在庫の履歴");
+  click($("wpaper"));
+  nav("仕入れ");
+  click($("bnewbox"));
+  press("dlist", "問屋を足す");
+  nav("ホーム");
+  click($("todo").querySelector("[data-go=vendor]"));
+  click($("vh"));
+  press("vpane", "＋");
+  put($("vpane").querySelector("[data-vn]"), "みどり糸店");
+  press("vpane", "足す");
+  press("trail", "ホーム"); // 足した後は、「取引先」が途中のものから消える
+  assert.equal($("todo").querySelector("[data-go=vendor]"), null);
+  nav("仕入れ");
+  const receive = () => {
+    click($("bnewbox"));
+    press("dlist", "みどり糸店");
+    put($("bq"), "2900000000202");
+    enter($("bq"));
+  };
+  receive();
+  click($("bdel"));
+  receive();
+  click($("go"));
+  nav("棚卸し");
+  put($("tlist").querySelector("input"), 1);
+  enter($("tlist").querySelector("input"));
+  for (const text of ["棚卸しを終える", "この額で終える"]) {
+    assert.equal($("tgo").textContent, text);
+    click($("tgo"));
+  }
+  press("tpane", "一覧の紙を見る");
+  click($("pprint"));
+  nav("ホーム");
+  assert.match($("todo").textContent, /途中のものはありません/);
+}
+{
+  // 先へ進んだ画面で記録を変え、道筋で前の画面へ戻ると、変わった後の中身が出る
+  const { $, click, nav, press, row, put, enter } = open();
+  const fix = (n) => {
+    press("gpane", "在庫数を直す");
+    put($("gpane").querySelector("[data-job]"), n);
+    click($("ggo"));
+  };
+  nav("在庫の履歴");
+  press("wpane", "この商品を見る");
+  fix(31);
+  press("trail", "在庫の履歴");
+  assert.match($("wlist").textContent, /31/);
+  nav("商品");
+  fix(32);
+  press("gpane", "在庫の履歴を見る");
+  press("wpane", "この記録を取り消す");
+  press("trail", "商品");
+  assert.doesNotMatch($("gpane").textContent, /32/);
+  nav("売上");
+  click($("sgoods"));
+  row("slist", "かぎ針 3号");
+  press("spane", "この商品を見る");
+  fix(34);
+  press("trail", "売上");
+  assert.match($("spane").textContent, /34本/);
+  nav("棚卸し");
+  put($("tq"), "とじ針");
+  enter($("tq"));
+  press("tlist", "＋ 商品を登録");
+  put($("rjan"), "2900000000006");
+  press("rpane", "その商品を見る");
+  fix(33);
+  press("trail", "1つずつ登録");
+  assert.match($("rpane").textContent, /33本/);
+  put($("rcost"), 100);
+  put($("rprice"), 200);
+  $("rdept").value = dept;
+  click($("rnojan"));
+  click($("rgo"));
+  press("trail", "2026年の棚卸し");
+  assert.match($("tlist").textContent, /とじ針/);
+}
+{
+  // 「まとめて登録」をホームから開き直して仕入れに足し、道筋で戻ると、表が空になっている
+  const page = open();
+  const { $, click, nav, press } = page;
+  typeNew(page);
+  nav("ホーム");
+  click($("todo").querySelector("[data-go=bulk]"));
+  click($("kgo"));
+  press("trail", "まとめて登録");
+  assert.equal($("klist").querySelector("[data-c=name]").value, "");
+}
+{
+  // 控えに戻した後の仕入れから商品を全部消し、もう一度入れ直すと、「商品がない」仕入れが一覧に出る
+  const { $, nav, press, row } = open();
+  nav("バックアップ");
+  row("ulist", "12月20日");
+  press("upane", "この時点に戻す");
+  press("upane", "12月20日に戻す");
+  row("ulist", HOUSE);
+  press("upane", "入れ直す");
+  nav("仕入れ");
+  row("blist", HOUSE);
+  for (let k = $("rows").children.length; k; k--) press("pane", "この商品を消す");
+  nav("バックアップ");
+  row("ulist", HOUSE);
+  press("upane", "選び直す");
+  press("upane", "入れ直す");
+  nav("仕入れ");
+  assert.match($("blist").textContent, /商品がない/);
+}
+{
+  // 開いている途中が終わると、ホームが出る
+  const { w, d, $ } = open("#loading");
+  await sleep(4200);
+  d.body.dispatchEvent(new w.Event("look"));
+  assert.ok(!$("home").hidden);
+}
+{
   // 開けないとき。「もう一度開く」は、待ってから同じ所へ戻る
   const { w, d, click, press } = open("#broken");
   const look = () => d.body.dispatchEvent(new w.Event("look"));
+  click(d.querySelector("#bootbox h2"));
   press("bootbox", "もう一度開く");
   await sleep(600);
   look();

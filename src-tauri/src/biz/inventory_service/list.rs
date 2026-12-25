@@ -1173,7 +1173,7 @@ mod tests {
             D2,
             "2026-10-02T09:00:07",
         );
-        // SH-1A の D1 の既定の計数（保存 09:00:07）より新しい
+        // SH-1A の D1 の計数（保存 09:00:07）より新しい
         let on_d1 = insert_history_movement(
             &conn,
             "SH-1B",

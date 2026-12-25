@@ -21,13 +21,13 @@
 | # | テーブル名 | 種別 | 対応REQ | 役割 |
 |---|-----------|------|---------|------|
 | 1 | products | マスタ | REQ-101〜104 | 不変キー、元JAN、店内コード。予約・再送表は [master §1](db-design/master-tables.md)、復元後の照合は71 §71.7。番号入りCSV の準備の対応は `instore_code_csv_lines`（列は内容hash の全桁 `csv_content_hash`・元行 `csv_line_no`・使った予約の店内コード `instore_code`。主キーは内容hash と元行、店内コードは `instore_code_reservations(instore_code)` を外部キーで指す。1 つの予約に対応が何行も付く。master §1）。 |
-| 1a | product_jan_aliases | マスタ | REQ-104, 401 | 前の JAN の別名（JAN を直した商品の前の JAN を同じ商品へたどる。proposed・未実装、D-122） |
+| 1a | product_jan_aliases | マスタ | REQ-104 | 前の JAN の別名（JAN を直した商品の前の JAN を同じ商品へたどる。proposed・未実装、D-122） |
 | 2 | departments | マスタ | REQ-103 | 商品の現在の所属。 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |
 | 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178） |
 | 4 | receiving_records | トランザクション | REQ-201 | 入庫記録ヘッダ |
 | 5 | receiving_items | トランザクション | REQ-201 | 入庫記録明細（商品ごと） |
-| 5a | receiving_drafts | トランザクション | REQ-201 | 入庫下書き・確定待ち・再送結果 |
+| 5a | receiving_drafts | トランザクション | REQ-201 | 入庫下書き・確定結果 |
 | 10 | disposal_records | トランザクション | REQ-204 | 廃棄・破損記録ヘッダ |
 | 11 | disposal_items | トランザクション | REQ-204 | 廃棄・破損記録明細（商品ごと） |
 | 11a | transfer_records | トランザクション | REQ-210 | 振替（詰め替え・切り分け）の記録ヘッダ（D-143） |
