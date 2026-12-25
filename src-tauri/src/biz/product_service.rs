@@ -136,7 +136,7 @@ where
 // 関数
 // ---------------------------------------------------------------------------
 
-/// 登録の要求の fingerprint（30 §4.2 手順 2。再登録で指定したキーと番号も含む）。
+/// 登録の要求の fingerprint（30 §4.2 手順 2。入れ直す商品のキーも含む）。
 /// 既存 5 業務と同じ `compute_fingerprint` を使い、区切りの文字を含む品名でも取り違えないよう header は JSON にする
 fn create_fingerprint(req: &ProductCreateRequest) -> String {
     let header = serde_json::json!([

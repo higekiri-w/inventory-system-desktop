@@ -146,11 +146,27 @@ fn set_previous_list(conn: &DbConnection, value: &str) {
     .unwrap();
 }
 
-/// DB を閉じ、選んだ page（番号は 1 から）を読めない値で埋めて開き直す
+/// 表か索引の根の page の番号
+fn root_page(conn: &DbConnection, name: &str) -> i64 {
+    conn.query_row(
+        "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+        [name],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// 読めない値で page を埋める
+fn unreadable(page: &mut [u8]) {
+    page.fill(0xFF);
+}
+
+/// DB を閉じ、選んだ page（番号は 1 から）を壊して開き直す
 fn break_pages(
     conn: DbConnection,
     dir: &tempfile::TempDir,
     chosen: impl Fn(i64, &[u8]) -> bool,
+    damage: impl Fn(&mut [u8]),
 ) -> DbConnection {
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .unwrap();
@@ -160,7 +176,7 @@ fn break_pages(
     let broken = (1..)
         .zip(bytes.chunks_mut(4096))
         .filter(|(number, page)| chosen(*number, page))
-        .map(|(_, page)| page.fill(0xFF))
+        .map(|(_, page)| damage(page))
         .count();
     assert!(broken > 0);
     std::fs::write(&path, bytes).unwrap();
@@ -335,9 +351,8 @@ fn test_restore_missing_req901_broken_page_keeps_rows_read_before_it() {
         register(&mut conn, &format!("{number}{filler}"), None);
     }
     register(&mut conn, "TAIL-OF-TABLE", None);
-    let conn = break_pages(conn, &dir, |_, page| {
-        page.windows(13).any(|part| part == b"TAIL-OF-TABLE")
-    });
+    let in_tail = |_, page: &[u8]| page.windows(13).any(|part| part == b"TAIL-OF-TABLE");
+    let conn = break_pages(conn, &dir, in_tail, unreadable);
 
     let ((_conn, result), logs) =
         crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
@@ -378,16 +393,8 @@ fn test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers(
             )
             .unwrap()
         });
-        let roots = tables.iter().map(|table| -> i64 {
-            conn.query_row(
-                "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                [table],
-                |row| row.get(0),
-            )
-            .unwrap()
-        });
-        let roots: Vec<i64> = roots.collect();
-        let conn = break_pages(conn, &dir, |number, _| roots.contains(&number));
+        let roots: Vec<i64> = tables.iter().map(|name| root_page(&conn, name)).collect();
+        let conn = break_pages(conn, &dir, |number, _| roots.contains(&number), unreadable);
 
         let (mut conn, result) = restore_with_result(conn, &dir, &backup);
         // 失った 3 つは 1001〜1003。その次から 1,000 進める
@@ -411,6 +418,46 @@ fn test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers(
                 "{tables:?}"
             );
         }
+    }
+}
+
+#[test]
+fn test_restore_missing_req901_broken_key_index_keeps_each_products_own_values() {
+    // REQ-901 / 71 §71.7 ステップ 2a: 主キーの索引の 1 か所が別の在る商品を指しても、索引の全部を読めなくても、
+    // 復元の前の値は、その商品のもの
+    for whole_index in [false, true] {
+        let (dir, mut conn) = setup_test_db();
+        let backup = backup_of(&conn, &dir, "b");
+        let saved = ["糸", "赤", "青"].map(|name| (name, register(&mut conn, name, None)));
+        let root = root_page(&conn, "sqlite_autoindex_products_1");
+        // 索引の 1 件は、キーのすぐ後に行番号（赤は 2、青は 3）を持つ
+        let red_to_blue = |page: &mut [u8]| {
+            let red = [saved[1].1.product_code.as_bytes(), &[2]].concat();
+            let at = page.windows(red.len()).position(|part| part == red);
+            page[at.unwrap() + red.len() - 1] = 3;
+        };
+        let conn = break_pages(
+            conn,
+            &dir,
+            |number, _| number == root,
+            |page| match whole_index {
+                true => unreadable(page),
+                false => red_to_blue(page),
+            },
+        );
+
+        let (_conn, result) = restore_with_result(conn, &dir, &backup);
+        let expected = saved.each_ref().map(|(name, product)| {
+            serde_json::json!({
+                "product_code": product.product_code, "instore_code": product.instore_code,
+                "previous": default_previous(name),
+            })
+        });
+        assert_eq!(
+            serde_json::to_value(&result.missing_products).unwrap(),
+            serde_json::json!(expected),
+            "索引の全部: {whole_index}"
+        );
     }
 }
 
@@ -493,7 +540,7 @@ fn test_restore_missing_req901_same_request_for_another_product_is_refused() {
 
 #[test]
 fn test_restore_missing_req901_previous_set_keeps_products_values_right_before_restore() {
-    // REQ-901 / 71 §71.7 ステップ 2a・6a の 6、43 §43.9、MNT-01-D14（TD-1284・1285・1288・1292）: 控えに無い品の行は、
+    // REQ-901 / 71 §71.7 ステップ 2a・6a、43 §43.9、MNT-01-D14（TD-1284・1285・1288・1292）: 控えに無い品の行は、
     // 復元の直前の products の値の 1 組（部門・取引先は名前、`m` の品は cm、負の在庫数、廃番の印、要再確認の範囲）を持ち、
     // 保存した一覧と復元の結果が同じ形。復元は在庫の記録を作らない。戻し直しは、まだ登録し直して
     // いない品の 1 組を前回の一覧から保ち、登録し直して値を変えた品は今の商品の 1 組だけになる（前回の値と混ぜない）
@@ -648,13 +695,14 @@ fn test_restore_missing_req901_previous_set_keeps_products_values_right_before_r
 fn test_restore_missing_req901_previous_set_comes_from_product_then_valid_previous_list_then_null()
 {
     // REQ-901 / 71 §71.7 ステップ 2a・6a、MNT-01-D14: 同じキーは 1 行。番号と復元の前の値は、商品を読めたら商品のもの。
-    // 商品の範囲の値の並びが壊れていれば、値だけを前回の一覧の行から採り、どちらにも無ければ null にする
+    // 商品に番号が無ければ番号だけを、商品の範囲の値の並びが壊れていれば値だけを、前回の一覧の行から採る。値がどちらにも無ければ null
     // （合わない値を書くと、次の復元が一覧の全体を読めない）。片方だけが壊れても、もう片方を落とさない
     const PRODUCT: u8 = 0;
     const LIST: u8 = 1;
     const NONE: u8 = 2;
     let cases = [
         ("どちらも読める", "", None, PRODUCT),
+        ("商品に番号だけが無い", "instore_code = NULL", None, PRODUCT),
         ("前回の一覧を読めない（BLOB）", "", Some("X'5B5D'"), PRODUCT),
         ("前回の一覧が JSON でない", "", Some("'{'"), PRODUCT),
         (
@@ -697,9 +745,12 @@ fn test_restore_missing_req901_previous_set_comes_from_product_then_valid_previo
             LIST => serde_json::to_value(&listed.previous).unwrap(),
             _ => serde_json::Value::Null,
         };
+        let number = match break_product {
+            "instore_code = NULL" => listed.instore_code,
+            _ => lost.instore_code,
+        };
         let expected = serde_json::json!([{
-            "product_code": lost.product_code, "instore_code": lost.instore_code,
-            "previous": previous,
+            "product_code": lost.product_code, "instore_code": number, "previous": previous,
         }]);
         assert_eq!(
             serde_json::to_value(&result.missing_products).unwrap(),
@@ -709,7 +760,7 @@ fn test_restore_missing_req901_previous_set_comes_from_product_then_valid_previo
         assert_eq!(missing_json(&conn), expected, "{label}");
         assert_eq!(
             logs.contains("並びが合わない"),
-            !break_product.is_empty(),
+            source != PRODUCT,
             "{label}: {logs}"
         );
         // 保存した一覧は行の形の決まりに合う（次の復元が引き継ぐ）
