@@ -275,10 +275,8 @@ struct DisposalCreateRequest {
 }
 struct DisposalItemInput {
     product_code: String,
-    disposal_type: DisposalType,  // "disposal" | "damage" | "other"
     quantity: i64,
     cost_price_centi: i64,
-    reason: String,
 }
 ```
 
@@ -293,8 +291,6 @@ struct DisposalCreateResult {
 ```
 
 **処理ステップ**: create_receiving と同パターン
-
-**enum 契約化（D-061 / D-064）**: 本節の `disposal_type` は generated enum で検査する。値・wire 表現・分岐意味論は不変。**§23.7 廃棄の `reason`（`DisposalItemInput.reason` 等）は CHECK 制約なしの自由記述 field であり D-061 の対象外** — 値集合が存在しないため enum 化してはならない。
 
 ---
 
@@ -403,7 +399,6 @@ struct ReceivingRecordDetail {
     note: Option<String>,
     status: String,                // "active" | "canceled"（canceled_at の有無。§23.7b）
     canceled_at: Option<String>,
-    cancel_reason: Option<String>,
     created_at: String,
     items: Vec<ReceivingRecordDetailItem>,
     total_cost: i64,
@@ -442,7 +437,6 @@ struct DisposalRecordDetail {
     disposal_date: String,
     status: String,                // "active" | "canceled"（canceled_at の有無。§23.7b）
     canceled_at: Option<String>,
-    cancel_reason: Option<String>,
     created_at: String,
     total_loss_cost: i64,
     items: Vec<DisposalRecordDetailItem>,
@@ -455,10 +449,8 @@ struct DisposalRecordDetailItem {
     product_name: String,
     department_name: String,
     stock_unit: ProductStockUnit,
-    disposal_type: DisposalType,
     quantity: i64,
     cost_price_centi: i64,
-    reason: String,
     line_loss_cost_centi: String, // 1/100 円の整数の十進の文字列
 }
 ```
@@ -471,6 +463,33 @@ struct DisposalRecordDetailItem {
 3. Ok → DisposalRecordDetail をそのまま返す
 4. Err(BizError::NotFound) → CmdError.kind="not_found" に変換して返す
 5. Err(other) → CmdError に変換して返す
+
+---
+
+#### get_month_stock_sheet
+
+**関数要求**: 月の仕入れと廃棄の紙に要る行と合計を返す（[31](31-biz-inventory-service.md) §12.6d、D-206）
+
+**シグネチャ（Tauriコマンド）**:
+```
+#[tauri::command]
+fn get_month_stock_sheet(
+    state: State<AppState>,
+    month: String,                 // YYYY-MM
+) -> Result<MonthStockSheet, CmdError>
+```
+
+**出力型**: BIZ層の `MonthStockSheet`。行は IO層の `MonthStockLine`（[21](21-io-inventory-repo.md) §10.5c）
+```
+struct MonthStockSheet {
+    receivings: Vec<MonthStockLine>,
+    receiving_total: i64,          // 円、税抜
+    disposals: Vec<MonthStockLine>,
+    disposal_total: i64,           // 円、税抜
+}
+```
+
+**処理ステップ**: get_disposal_record と同パターン。月の形の誤りは `validation`
 
 ---
 
@@ -538,7 +557,7 @@ BIZ は [31](31-biz-inventory-service.md) §12.6c、画面は [65](65-inventory-
 
 #### cancel_inventory_record
 
-**関数要求**: 入庫・廃棄・振替の記録を、理由を付けて取り消す
+**関数要求**: 入庫・廃棄・振替の記録を取り消す
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -548,7 +567,6 @@ fn cancel_inventory_record(
     state: State<AppState>,
     record_type: ReferenceType,     // "receiving_record" | "disposal_record" | "transfer_record"（"stocktake" は validation。下の「受け方」）
     record_id: i64,
-    reason: String,
 ) -> Result<RecordCancelResult, CmdError>
 ```
 
@@ -556,11 +574,11 @@ fn cancel_inventory_record(
 
 **実行の thread**: `#[tauri::command(async)]` で定義し、取消の transaction（DB の Mutex の待ちと、複数の商品の求め直し）を main thread で動かさない。画面は応答を待つ間 `inventory-record-cancel` の close の止めを持ち、main thread で動く間は native の window の close に確認の窓を出せないため（[UI_TECH_STACK](../UI_TECH_STACK.md) UI-USW-D5 の 8）。形は [43](43-cmd-settings-log.md) §43.8.2 の「実行の thread」と同じで、関数は sync のまま `(async)` を付ける。test は `crate::cmd::assert_commands_run_off_main_thread` で固定する。
 
-**処理ステップ**: create_disposal と同パターン（`state.db.lock()` → `biz::inventory_service::cancel_inventory_record(&mut conn, record_type, record_id, &reason)`。`ValidationFailed` → `validation`、`NotFound` → `not_found`。§23.3）
+**処理ステップ**: create_disposal と同パターン（`state.db.lock()` → `biz::inventory_service::cancel_inventory_record(&mut conn, record_type, record_id)`。`ValidationFailed` → `validation`、`NotFound` → `not_found`。§23.3）
 
 **`record_type` の受け方**: `ReferenceType`（`src-tauri/src/db/inventory_repo.rs`）は command の入力にするので `serde::Deserialize`（`rename_all = "snake_case"`）も持つ。error の境: 定義のある 4 つの値のうち取り消せない `stocktake` は BIZ に届いて `validation`（31 §12.6c の手順 1）。定義に無い文字列は Tauri の引数の変換で拒まれて BIZ に届かず、`CmdError` の kind を持たない invoke の error になる（生成した TS の型は 4 つの値の union なので、画面からは送らない）。
 
-**詳細の DTO**: `get_receiving_record`・`get_disposal_record`・`get_transfer_record` の結果は `canceled_at: Option<String>`・`cancel_reason: Option<String>` を持ち、`status` は `canceled_at` の有無で `"active"`・`"canceled"`。`list_receivings`・`list_disposals` の行も `canceled_at: Option<String>` を持つ。`list_inventory_records` の 3 つの種類の `status` は `canceled_at` から決める（65 §65.4.1）。
+**詳細の DTO**: `get_receiving_record`・`get_disposal_record`・`get_transfer_record` の結果は `canceled_at: Option<String>` を持ち、`status` は `canceled_at` の有無で `"active"`・`"canceled"`。`list_receivings`・`list_disposals` の行も `canceled_at: Option<String>` を持つ。`list_inventory_records` の 3 つの種類の `status` は `canceled_at` から決める（65 §65.4.1）。
 
 **登録（§23.13）**: `lib.rs` の `collect_commands!` と `generate_handler!` に足し、`cargo run --bin generate_bindings` で `src/lib/bindings.ts` を作り直す（`cancelInventoryRecord`・`RecordCancelResult` と上の DTO の field が出る）。
 
@@ -748,7 +766,7 @@ struct MovementSourceLink {
 
 - 出力: `kind` は generated literal union（D-061）。`saved_at` は movement の `created_at` か計数の `counted_at`（どちらも PC の時刻の `%Y-%m-%dT%H:%M:%S`）。`stock_unit` は計数の商品の今の単位で、画面は計数の値をこの単位で描く（商品情報の取得〈`get_stock_detail`〉だけが失敗しても、長さの商品の計数 450 を「4.5 m」と出せる）。計数の `source` は label「棚卸し #{id}」、route `/stocktake/records/{id}`（§23.10 の source の解決の棚卸しの行と同じ）。`MovementRecord` の形は変えない（業務日は履歴の行が持つ）。`total_count` は絞り込みの後の movement と計数の合計。
 - 並び: 新しい順。鍵は業務日で、同じ日の中は、初期在庫（`reference_type` が NULL で `movement_type` が `receiving`。ADR D9）がいちばん古く、その後は `saved_at` の順。同じなら movement を計数より前、id の順を足して全順序にする。順は表示のためだけに使い、計数に入っているかを示さない（ADR D1）。`stock_after` は保存した時点の写しのまま並べ直さない（65）。
-- 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。計数は消さない記録なので全部出す。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
+- 絞り込み: `date_from`・`date_to` は `business_date` の両端を含む範囲で、movement と計数の両方に当てる（並びと同じ軸。保存の時刻では絞らない）。BIZ が値を [31](31-biz-inventory-service.md) の `validate_business_date` で確かめ、外れたら `ValidationFailed`（何も読まない）。`movement_type` が None なら movement と計数の全部、`stocktake` なら `movement_type = 'stocktake'` の movement と計数（計数は棚卸しの数の記録）、ほかの値ならその種類の movement だけ（計数を含めない）。`is_voided = 1` の movement は出さない。取り消した計数も出さない。ページの検査（page ≥ 1、1 ≤ per_page ≤ 200）は BIZ。
 - 合成の置き場: BIZ（§23.10 の `read_history`）。IO は §23.9 の 2 つの読取り（どちらも `pub(crate)` で、並べない）を持つ。BIZ が鍵で並べ、件数を数え、ページを切り、`source` を補う。初期在庫の印の SQL の式は `inventory_repo` の 1 つの定数にし、求め直しの読取り（[21](21-io-inventory-repo.md) の `list_ledger_movements_for_product`）と共有する。理由: 鍵を SQL の `ORDER BY` に写すと、同じ規則を Rust と SQL の 2 か所に持つ。1 商品の履歴を全部読んでから並べるので、読む量は 1 商品の行の数に比例する（単店舗の 1 商品で数千行までを見込む。越えて遅くなれば、鍵を列にした SQL の並べ替えへ移す）。
 
 **処理ステップ**:
@@ -888,7 +906,7 @@ struct StockHistoryRow {
 
 - 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 5 列のどれかに部分一致する。空白も入れて 100 字までで、商品コードの上限（[30](30-biz-product-service.md) の BIZ-01-D5）と同じく UTF-16 code unit で数え、超えたら SQL を組む前に `ValidationFailed` にする。
 - 検査: ページと日付は `list_movements` と同じ。商品コードも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
-- 並び・`is_voided = 1` を出さないこと・`source`・`total_count` は `list_movements` と同じ。
+- 並び・`is_voided = 1` と取り消した計数を出さないこと・`source`・`total_count` は `list_movements` と同じ。
 - 前の在庫は返さない。数えた後に入れても、もう数えてあると答えた仕入れと、数えた日より前の日付の廃棄・振替は、在庫を動かさないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の D3、D-204）、`stock_after − quantity` は実際に無かった数になることがある。
 - 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
 
@@ -1011,7 +1029,8 @@ SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
        sc.product_code, p.name
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
-[WHERE 上と同じ商品・業務日・語の条件]
+WHERE sc.canceled_at IS NULL
+  [AND 上と同じ商品・業務日・語の条件]
 ```
 
 条件を「値が無ければ全部」と 1 つの SQL に書くと、商品を 1 つに決めたときも index を使わず全部の行を読む。だから、値がある分だけ組む。
@@ -1147,6 +1166,7 @@ D-191 では §23.4 と [40](40-cmd-product.md) の追加分を collect_commands
     cmd::disposal_cmd::list_inventory_records,
     cmd::receiving_cmd::get_receiving_record,
     cmd::disposal_cmd::get_disposal_record,
+    cmd::disposal_cmd::get_month_stock_sheet,
     // CMD-06: 在庫照会
     cmd::inventory_cmd::get_stock_detail,
     cmd::inventory_cmd::list_low_stock,

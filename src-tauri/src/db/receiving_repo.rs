@@ -81,8 +81,6 @@ pub struct ReceivingRecordDetail {
     pub status: String,
     /// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
     pub canceled_at: Option<String>,
-    /// 取消の理由。有効なら None
-    pub cancel_reason: Option<String>,
     pub created_at: String,
     pub items: Vec<ReceivingRecordDetailItem>,
     /// 原価合計（円。行の金額の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -249,7 +247,7 @@ pub fn get_receiving_record_detail(
             Err(e) => return Err(DbError::from(e)),
         };
 
-    let (canceled_at, cancel_reason) = get_record_cancel(conn, "receiving_records", record_id)?;
+    let canceled_at = get_record_cancel(conn, "receiving_records", record_id)?;
 
     let mut item_stmt = conn.prepare(
         "SELECT
@@ -316,7 +314,6 @@ pub fn get_receiving_record_detail(
         note,
         status: record_status(canceled_at.as_deref()),
         canceled_at,
-        cancel_reason,
         created_at,
         items,
         total_cost: 0,

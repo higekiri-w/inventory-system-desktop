@@ -82,8 +82,6 @@ pub struct TransferRecordDetail {
     pub status: String,
     /// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None
     pub canceled_at: Option<String>,
-    /// 取消の理由。有効なら None
-    pub cancel_reason: Option<String>,
     pub created_at: String,
     /// 減らす明細を先、同じ向きの中は明細の id の順
     pub items: Vec<TransferRecordDetailItem>,
@@ -175,7 +173,7 @@ pub fn get_transfer_record_detail(
         Err(e) => return Err(DbError::from(e)),
     };
 
-    let (canceled_at, cancel_reason) = get_record_cancel(conn, "transfer_records", record_id)?;
+    let canceled_at = get_record_cancel(conn, "transfer_records", record_id)?;
 
     let mut item_stmt = conn.prepare(
         "SELECT ti.id, ti.product_code, p.name, d.name, p.stock_unit, ti.direction, ti.quantity
@@ -230,7 +228,6 @@ pub fn get_transfer_record_detail(
         transfer_date,
         status: record_status(canceled_at.as_deref()),
         canceled_at,
-        cancel_reason,
         created_at,
         items,
         movements,

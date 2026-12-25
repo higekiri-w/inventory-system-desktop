@@ -4,7 +4,7 @@
 
 [棚卸しの数の置き場と在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md)（SPEC-STK-CNT-D1〜D3）の BIZ の中心。会計の売上は、Square の売上から在庫を求める段（[D-194](../adr/2026-12-18-square-register.md) の L6）で足す。
 
-- 求め直しの関数（module `biz::stock_ledger`。シグネチャは下の「求め直しの関数のシグネチャ」）: `derive_stock`（読取りだけ。整合性の検査〈[36](36-biz-integrity-check.md)〉が使う）と、`recompute_stock`（`derive_stock` と同じ規則で求め、写し〈`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`〉を同じ TX で書く）。`DerivedStock` は `stock`（写しの値）、`range: Option<(i64, i64)>`（最小と最大。あれば要再確認）。その商品のいちばん新しい計数 1 つを土台にし、ADR D3 の判定表で、それに入っていない `is_voided=0` の movement の和・決まらない記録・範囲を求める。計算は `derive_ledger`（計数・movement・基準日を引数に取り、DB を読まない）が持ち、棚卸しの評価と完了の後の差（[35](35-biz-stocktake-service.md)）も同じ関数に、使う計数と基準日を渡す。写しを書くのは `recompute_stock` だけ（[21](21-io-inventory-repo.md) の `update_stock_quantity` を呼ぶのはこの関数 1 つ）。
+- 求め直しの関数（module `biz::stock_ledger`。シグネチャは下の「求め直しの関数のシグネチャ」）: `derive_stock`（読取りだけ。整合性の検査〈[36](36-biz-integrity-check.md)〉が使う）と、`recompute_stock`（`derive_stock` と同じ規則で求め、写し〈`stock_quantity`・`stock_recheck`・`stock_range_low`・`stock_range_high`〉を同じ TX で書く）。`DerivedStock` は `stock`（写しの値）、`range: Option<(i64, i64)>`（最小と最大。あれば要再確認）。その商品の、取り消していないいちばん新しい計数 1 つを土台にし、ADR D3 の判定表で、それに入っていない `is_voided=0` の movement の和・決まらない記録・範囲を求める。計算は `derive_ledger`（計数・movement・基準日を引数に取り、DB を読まない）が持ち、棚卸しの評価と完了の後の差（[35](35-biz-stocktake-service.md)）も同じ関数に、使う計数と基準日を渡す。写しを書くのは `recompute_stock` だけ（[21](21-io-inventory-repo.md) の `update_stock_quantity` を呼ぶのはこの関数 1 つ）。
 - 求め直す商品は ADR の横断の表の「求め直す商品」の列（D2 の原理: 求め直しの入力が変わる TX は、その入力に依る全ての商品を求め直す）。
 - `apply_stock_change` は、movement を業務日付きで INSERT してから、その商品を `recompute_stock` で求め直す。呼ぶのは入出庫の 3 業務（入庫・廃棄・振替）で、header の日付を渡す（日付の意味は品が動いた日〈入庫は品が届いた日で、納品書の日付ではない〉で、ADR D3 の入出庫の窓はこの日付に依る）。`stock_after` は、同じ TX で求め直した写しの値を、その TX で書いた新しい movement に書く。順は、movement を仮の `stock_after`（NOT NULL のため）で INSERT し、`recompute_stock` の後に同じ TX でその TX の新しい movement の `stock_after` だけを UPDATE する（後入力で前に入った記録があっても既存の movement は書き換えない）。在庫の上限の検査（`999999999`）は `recompute_stock` が写しを書く直前の 1 か所に置く（求めた値と範囲の両端に当てる）。
 - 振替（下の §12.6b の `create_transfer`、D-143）も同じ形で `apply_stock_change` を呼ぶ（header の日付 `transfer_date`。日付の意味は品を詰め替え・切り分けた日）。
@@ -124,7 +124,7 @@ struct CountedProduct { product_code: String, count_id: i64, count_value: i64, b
 | 聞くこと | 聞く条件 | 答えの書き方 |
 |---|---|---|
 | 年内に払うか翌年に払うか（仕入れに 1 回） | 問屋に年内の境があり、届いた日の月日が境より後（境の日は聞かない） | 全部の明細に `next_year` と `asked_cutoff`。聞かなければ両方 NULL |
-| もう数えてあるか（商品ごと） | 商品のいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
+| もう数えてあるか（商品ごと） | 商品の、取り消していないいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
 
 - `counted` は商品コードの順。同じ商品の明細が 2 つあっても、聞くのは 1 回。読取りだけで、画面の読取り（[44](44-cmd-inventory.md) §23.4）と、下の手順 5 の確かめが同じこの関数を呼ぶ。
 - `in_count_id` を在庫の求め直しでどう使うかは ADR SPEC-STK-CNT-D3 の「仕入れの答え」、答えの残る限界は同じ ADR の Consequences。
@@ -206,10 +206,8 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 
 **DisposalItemInput構造体**:
 - product_code: String
-- disposal_type: DisposalType（"disposal" / "damage" / "other"）
 - quantity: i64（正の整数のみ）
 - cost_price_centi: i64
-- reason: String
 
 **DisposalCreateResult構造体**:
 - record_id: i64
@@ -220,17 +218,15 @@ fn create_disposal(conn: &mut DbConnection, req: DisposalCreateRequest) -> Resul
 **処理ステップ**:
 0. **業務日の検査（DB を見ない検証の段。冪等性チェックと TX より前）**: `validate_business_date(&req.disposal_date)`
 1. **冪等性チェック**（同パターン）
-2. **バリデーション**: items空、各item の quantity/cost_price_centi/reason/product_code検証（disposal_type 値域は enum 型で検査済み）
+2. **バリデーション**: items空、各item の quantity/cost_price_centi/product_code検証
 3. **request_fingerprint計算**
    - ヘッダ行: "{disposal_date}"
-   - item行: "{product_code}|{quantity}|{cost_price_centi}|{disposal_type}|{reason}"
+   - item行: "{product_code}|{quantity}|{cost_price_centi}"
 4. **TX開始**
 5. insert_disposal_record → record_id
 6. 各item: insert_disposal_item + apply_stock_change(disposal_date, None, -quantity, Disposal, DisposalRecord, record_id)
 7. **操作ログ**(operation_type="disposal_create")（`detail_json` は `record_type: "disposal_record"`・`record_id`・`item_count`・`warning_count`・`idempotency_key`）
 8. **COMMIT**
-
-**enum 契約化（D-061 / D-064）**: `disposal_type` は generated enum 型で検査し、文字列比較 validation は退役した。正常値と DB CHECK 防御は不変。
 
 ---
 
@@ -300,27 +296,27 @@ fn get_transfer_record(conn: &DbConnection, record_id: i64) -> Result<TransferRe
 4. detail.movements の各行に対して `reference_type/reference_id` から `MovementSourceLink` を補完する
 
 **設計判断 — read-only の責務分離**:
-詳細取得は過去記録の確認用途であり、取消/訂正、CSV出力、印刷は別 slice に分ける。CMD 層は read command を thin wrapper とし、表示用集計（原価合計）は IO/BIZ の DTO に入れて UI で再計算しない。取消（§12.6c）の後の詳細は、`status` を `canceled_at` の有無で `active`・`canceled` にし、取消の日時と理由（`canceled_at`・`cancel_reason`）を返す（入庫・廃棄・振替の 3 つ。D-163）。
+詳細取得は過去記録の確認用途であり、取消/訂正、CSV出力、印刷は別 slice に分ける。CMD 層は read command を thin wrapper とし、表示用集計（原価合計）は IO/BIZ の DTO に入れて UI で再計算しない。取消（§12.6c）の後の詳細は、`status` を `canceled_at` の有無で `active`・`canceled` にし、取消の日時（`canceled_at`）を返す（入庫・廃棄・振替の 3 つ。D-163）。
 
 ---
 
 ### 12.6c cancel_inventory_record（入出庫の記録の取消。D-163）
 
-**関数要求**: 打ち間違えて保存した入庫・廃棄・振替の記録を取り消す。記録を消さず、header に取消の日時と理由を書き、その記録の movement を無効にし、触れた商品を求め直す（ADR SPEC-STK-CNT-D7。逆向きの movement は作らない。[65](65-inventory-record-traceability.md) §65.7.2・TRACE-D4・D6）。
+**関数要求**: 打ち間違えて保存した入庫・廃棄・振替の記録を取り消す。記録を消さず、header に取消の日時を書き、その記録の movement を無効にし、触れた商品を求め直す（ADR SPEC-STK-CNT-D7。逆向きの movement は作らない。[65](65-inventory-record-traceability.md) §65.7.2・TRACE-D4・D6）。
 
 **シグネチャ**:
 ```
-fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64, reason: &str) -> Result<RecordCancelResult, BizError>
+fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64) -> Result<RecordCancelResult, BizError>
 // RecordCancelResult { stock_warnings: Vec<String> }（create と同じ負の在庫の文。商品コードの順・重複なし）
 ```
 
 **処理ステップ**（全て 1 つの TX）:
-1. `record_type` が `ReceivingRecord`・`DisposalRecord`・`TransferRecord` 以外なら `ValidationFailed`（「この種類の記録は取り消せません」）。`reason` の前後の空白（Rust の `str::trim`。全角空白・tab を含む）を除いて空なら `ValidationFailed`（「取り消す理由を入れてください」）。TX を開く前に検査する（DB の CHECK の `trim` は半角空白だけを除くので、全角空白・tab だけの理由はここで止める）
+1. `record_type` が `ReceivingRecord`・`DisposalRecord`・`TransferRecord` 以外なら `ValidationFailed`（「この種類の記録は取り消せません」）。TX を開く前に検査する
 2. TX 開始。header を読み、無ければ `NotFound`。`canceled_at` があれば `ValidationFailed`（「この記録は {canceled_at} に取り消し済みです」）
-3. header に `canceled_at`（今の日時、`created_at` と同じ形）と `cancel_reason`（前後の空白を除いた値）を `UPDATE … WHERE id = ? AND canceled_at IS NULL` で書き（`inventory_common::mark_record_canceled`。[21](21-io-inventory-repo.md) §10.5b）、変わった行が 1 でなければ `ValidationFailed`（手順 2 と同じ文。同じ TX の中なので通常は届かない）
+3. header に `canceled_at`（今の日時、`created_at` と同じ形）を `UPDATE … WHERE id = ? AND canceled_at IS NULL` で書き（`inventory_common::mark_record_canceled`。[21](21-io-inventory-repo.md) §10.5b）、変わった行が 1 でなければ `ValidationFailed`（手順 2 と同じ文。同じ TX の中なので通常は届かない）
 4. `inventory_repo::void_movements_by_reference(tx, record_type, record_id)`で無効にし、返った商品コードを重複なく商品コードの順に `recompute_stock` で求め直す。求め直した在庫か範囲の端が上限を外れれば（`check_stock_range`）その error を返して TX 全体を戻す（header・movement・商品の写し・操作ログは取消の前のまま）。振替は明細ごとの movement（§12.6b の手順 8。減らす商品と増やす商品の全部）が返り、その全部の商品を求め直す
 5. 求め直した在庫が負の商品を `negative_stock_warning_message` で `stock_warnings` に入れる
-6. 操作ログ `inventory_record_cancel`（detail: `record_type`・`record_id`・無効にした movement の数 `voided_movement_count`。理由は header が持つので写さない）を同じ TX で書く（74 の関連記録の link は `record_type`・`record_id` で当たる）
+6. 操作ログ `inventory_record_cancel`（detail: `record_type`・`record_id`・無効にした movement の数 `voided_movement_count`）を同じ TX で書く（74 の関連記録の link は `record_type`・`record_id` で当たる）
 7. COMMIT
 
 **設計判断**:
@@ -329,6 +325,30 @@ fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, 
 - 取消の取消・明細ごとの取消・訂正は持たない（TRACE-D5。取り消してから入れ直す）。
 
 **enum 契約化（D-061 / D-064）**: `record_type` は既存の generated enum `ReferenceType` を使い、取り消せる 3 つの値の集合は BIZ の 1 か所の match に置く（残りの `stocktake` は手順 1 で拒む）。command の入力にするので `ReferenceType` に `Deserialize` を足す（44 §23.7b）。
+
+---
+
+### 12.6d get_month_stock_sheet（月の仕入れと廃棄の紙。D-206）
+
+**関数要求**: 月の仕入れと廃棄の紙に要る行と、それぞれの合計（円、税抜）を 1 回で返す。取り消した記録は載せない。
+
+**シグネチャ**:
+```
+fn get_month_stock_sheet(conn: &DbConnection, month: &str) -> Result<MonthStockSheet, BizError>
+// MonthStockSheet { receivings: Vec<MonthStockLine>, receiving_total: i64, disposals: Vec<MonthStockLine>, disposal_total: i64 }
+```
+
+**処理ステップ**:
+1. `month` に `-01` を付けて `validate_business_date` に通す。外れたら `ValidationFailed`
+2. [21](21-io-inventory-repo.md) §10.5c の 2 つの関数で行を読む
+3. 行の金額と合計を SPEC-UNIT-D6 で求める（`cost_line_centi`・`cost_total_yen`・`check_safe_integer`）
+
+**月の決まり**:
+- 仕入れは、在庫の動きの日で決める。1 つの入庫記録の中に、違う日に在庫へ入れた商品が混ざりうる。
+- 廃棄は、記録の日付と動きの日がいつも同じなので、記録の日付で決める。
+- 原価は記録した時のもの、相手と商品の名前は今のものを使う。後で原価を変えても、前の月の金額は変わらない。
+- 商品を登録したときの初めの在庫は、入庫記録が無いので載らない。
+- 記録の無い月は、空の一覧と合計 0 を返す。
 
 ---
 
@@ -360,7 +380,7 @@ enum BizError {
 | 関数 | ヘッダ（含める） | ヘッダ（除外） | item（含める） | item（除外） |
 |------|----------------|---------------|---------------|-------------|
 | create_receiving | supplier_id, receiving_date, wholesaler_id, year_answer | note | product_code, quantity, cost_price_centi。答えごとに count_id, included | — |
-| create_disposal | disposal_date | — | product_code, disposal_type, quantity, cost_price_centi, reason | — |
+| create_disposal | disposal_date | — | product_code, quantity, cost_price_centi | — |
 
 **正規化手順**:
 1. ヘッダ固有値を先頭行に生成
