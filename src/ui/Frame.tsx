@@ -1,22 +1,86 @@
-// 下絵の body の並び
-import { Boxes, Box, Dlg } from "./box";
+// 画面の全部。1 つの画面のことは、この表にだけ足す。並びは下絵の body と同じ
+import { arrive as boxesAt, Box, Boxes, boxlist, Dlg } from "./box";
 import { Confirm } from "./confirm";
-import { Backup } from "./screens/backup";
+import { arrive as homeAt, Home, summary } from "./screens/home";
+import { arrive as goodsAt, Goods, gpaint } from "./screens/goods";
+import { arrive as takeAt, Take, tfind, tpaint } from "./screens/take";
+import { arrive as fileAt, File, ipaint } from "./screens/file";
+import { arrive as salesAt, Sales, spaint } from "./screens/sales";
+import { arrive as registAt, Regist, rpaint } from "./screens/regist";
+import { arrive as vendorAt, Vendor, vpaint } from "./screens/vendor";
+import { arrive as configAt, Config, cpaint } from "./screens/config";
+import { arrive as repriceAt, Pickdlg, Reprice, xpaint } from "./screens/reprice";
+import { arrive as histAt, Hist, wpaint } from "./screens/hist";
+import { arrive as bulkAt, Bulk, kdraw } from "./screens/bulk";
+import { arrive as backupAt, Backup, upaint } from "./screens/backup";
+import { pkind, Sheet, sheetDraw } from "./screens/sheet";
+import { arrive as linkAt, Link, lpaint } from "./screens/link";
 import { Boot } from "./screens/boot";
-import { Bulk } from "./screens/bulk";
-import { Config } from "./screens/config";
-import { File } from "./screens/file";
-import { Goods } from "./screens/goods";
-import { Hist } from "./screens/hist";
-import { Home } from "./screens/home";
-import { Link } from "./screens/link";
-import { Pickdlg, Reprice } from "./screens/reprice";
-import { Regist } from "./screens/regist";
-import { Sales } from "./screens/sales";
-import { Bar, Nav } from "./screens/shell";
-import { Sheet } from "./screens/sheet";
-import { Take } from "./screens/take";
-import { Vendor } from "./screens/vendor";
+import { Bar, Nav, type Go, type Route } from "./screens/shell";
+import { S } from "./state";
+
+const ADD = { go: "goods", add: "1" };
+export const ROUTES: Record<Go, Route> = {
+  home: { title: "ホーム", View: Home, arrive: homeAt, back: summary },
+  boxes: { title: "仕入れ", View: Boxes, arrive: boxesAt, back: boxlist },
+  box: {
+    title: (d) => (d ? `${d.house} ${d.day}` : ""),
+    View: Box,
+    arrive: null,
+    back: null,
+    nav: { go: "boxes" },
+  },
+  goods: {
+    title: () => (S.adding ? "商品を登録" : "商品"),
+    View: Goods,
+    arrive: goodsAt,
+    back: gpaint,
+  },
+  take: {
+    title: "2026年の棚卸し",
+    View: Take,
+    arrive: takeAt,
+    back: () => {
+      tfind();
+      tpaint();
+    },
+  },
+  file: { title: "商品一覧.csv", View: File, arrive: fileAt, back: ipaint, nav: ADD },
+  sales: { title: "売上", View: Sales, arrive: salesAt, back: spaint },
+  regist: {
+    title: () => (S.redit ? "登録の内容を直す" : "1つずつ登録"),
+    View: Regist,
+    arrive: registAt,
+    back: rpaint,
+    nav: ADD,
+  },
+  vendor: { title: "取引先", View: Vendor, arrive: vendorAt, back: vpaint },
+  config: { title: "設定", View: Config, arrive: configAt, back: cpaint },
+  reprice: { title: "売価の一括変更", View: Reprice, arrive: repriceAt, back: xpaint },
+  hist: { title: "在庫の履歴", View: Hist, arrive: histAt, back: wpaint },
+  bulk: {
+    title: () => (S.kfrom ? "商品を登録" : "まとめて登録"),
+    View: Bulk,
+    arrive: bulkAt,
+    back: kdraw,
+    nav: ADD,
+  },
+  backup: { title: "バックアップ", View: Backup, arrive: backupAt, back: upaint },
+  sheet: {
+    title: () => (pkind === "take" ? "棚卸しの一覧" : "仕入れと廃棄の紙"),
+    View: Sheet,
+    arrive: null,
+    back: sheetDraw,
+  },
+  link: {
+    title: "レジの商品と合わせる",
+    View: Link,
+    arrive: linkAt,
+    back: lpaint,
+    nav: { go: "config" },
+  },
+  boot: { title: "店の在庫", View: Boot, arrive: null, back: null },
+};
 
 export function Frame() {
   return (
@@ -26,23 +90,9 @@ export function Frame() {
       <Pickdlg />
       <Confirm />
       <Dlg />
-      <Home />
-      <Boxes />
-      <Box />
-      <Goods />
-      <Take />
-      <File />
-      <Sales />
-      <Regist />
-      <Vendor />
-      <Config />
-      <Reprice />
-      <Hist />
-      <Bulk />
-      <Backup />
-      <Sheet />
-      <Link />
-      <Boot />
+      {Object.entries(ROUTES).map(([go, { View }]) => (
+        <View key={go} />
+      ))}
     </>
   );
 }

@@ -6,10 +6,10 @@ import { view } from "../parts";
 import { $, NAV, clock, dkey, focusIn, yen } from "../shared";
 import { S } from "../state";
 import { summary } from "./home";
-import { REPAINT, enter } from "./shell";
+import { enter, repaint } from "./shell";
 import { amt, tdata, total } from "./take";
 
-export let pkind = "take"; // take 棚卸しの一覧 / hist 仕入れと廃棄
+export let pkind: "take" | "hist" = "take"; // take 棚卸しの一覧 / hist 仕入れと廃棄
 let month = 12;
 let at = ""; // 開いた時刻
 let sent = ""; // 印刷へ送った時刻
@@ -279,7 +279,7 @@ function Will() {
 }
 function back() {
   enter({ go: pkind }, "in");
-  REPAINT[pkind]();
+  repaint(pkind);
   focusIn(pkind === "take" ? "tpane" : "wpane", "h2");
 }
 function print(e: MouseEvent) {
