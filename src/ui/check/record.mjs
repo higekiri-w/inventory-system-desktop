@@ -23,7 +23,7 @@ globalThis.Date = class extends RealDate {
 };
 
 const attrs = (e) =>
-  [...e.attributes].map(({ name, value }) => {
+  Array.from(e.attributes, ({ name, value }) => {
     if (name === "class") return [name, value.trim().split(/\s+/).join(" ")];
     if (name === "style") {
       // 書き方だけの違い（区切りの前後の空白、終わりの「;」、0 の単位）はそろえる。値どうしの間の空白は残す
@@ -43,10 +43,10 @@ const tag = (e, a) =>
 
 /** 許す違いは 1 つだけ: <body> の直下の、ほかの属性の無い <div id="root">。無いものとして中を読む */
 const isRoot = (e) =>
-  e.id === "root" &&
   e.tagName === "DIV" &&
-  e.attributes.length === 1 &&
-  e.parentElement.tagName === "BODY";
+  e.parentElement?.tagName === "BODY" &&
+  e.id === "root" &&
+  e.attributes.length === 1;
 /** id の無い要素は、親からの順番で名指す */
 const where = (e) => {
   if (isRoot(e)) return where(e.parentElement);
@@ -55,29 +55,32 @@ const where = (e) => {
 };
 // 比べないのは、改行を含む半角の空白だけの文字。下絵の静的な HTML の字下げで、両隣が行の中に並ぶ所は無く、表示に出ない。
 // 全角の空白と、改行の無い空白は比べる。続いた半角の空白は 1 つにそろえる
-function inside(node) {
+function inside(node, focused = node.ownerDocument.activeElement, indent = "\n") {
   let s = "";
   let text = "";
   const flush = () => {
     if (text && !/^[ \t\r]*\n[ \t\r\n]*$/.test(text))
-      s += "\n" + JSON.stringify(text.replace(/[ \t\r\n]+/g, " "));
+      s += indent + JSON.stringify(text.replace(/[ \t\r\n]+/g, " "));
     text = "";
   };
   for (const c of node.childNodes) {
-    if (c.nodeType === 3) text += c.data;
-    if (c.nodeType !== 1 || c.tagName === "SCRIPT") continue;
+    const type = c.nodeType;
+    if (type === 3) text += c.data;
+    if (type !== 1) continue;
+    const name = c.tagName;
+    if (name === "SCRIPT") continue;
     flush();
     if (isRoot(c)) {
-      s += inside(c);
+      s += inside(c, focused, indent);
       continue;
     }
     const a = attrs(c);
-    if (/^(INPUT|SELECT)$/.test(c.tagName)) a.push(["~value", c.value]);
-    if (c.ownerDocument.activeElement === c) {
+    if (name === "INPUT" || name === "SELECT") a.push(["~value", c.value]);
+    if (focused === c) {
       a.push(["~focus", ""]);
-      if (c.tagName === "INPUT") a.push(["~select", `${c.selectionStart}-${c.selectionEnd}`]);
+      if (name === "INPUT") a.push(["~select", `${c.selectionStart}-${c.selectionEnd}`]);
     }
-    s += "\n" + tag(c, a) + inside(c).replaceAll("\n", "\n ");
+    s += indent + tag(c, a) + inside(c, focused, indent + " ");
   }
   flush();
   return s;
