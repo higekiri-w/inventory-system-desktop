@@ -1466,6 +1466,7 @@ Use concise ADR-style entries.
 - Guarantee range: 仕組みの前提のうち次は、packet の Contract Probe（計画の固定の前提。2026-11-15、owner の Windows の開発用の PC。PR #250 の issuecomment-6880088967、手順 1〜5 が全部 PASS）で確かめた。probe 用の build（main に、`commit_csv_import` だけの `#[tauri::command(async)]`・`core:window:allow-destroy`・probe 用の close-requested の listener を足した使い捨ての build で、本 lane の実装ではない）で見た範囲: async の command の途中の × と Alt+F4 が JS の listener に届き、窓は閉じない。sync の command（`rollback_csv_import`）の途中の × は、command が終わるまで処理されない。listener が止めなかった × で窓が閉じる（`onCloseRequested` の包みが `allow-destroy` の下で呼ぶ `destroy`）。取込みの途中（commit の前）で閉じると取込みは残らず、待てば済んでいる。`sessionStorage` の印は、起動し直した直後は無く、F5 の後は有る。tauri 2.11.1・wry 0.55.1 の source から読んだ判断のまま残るのは、probe が async にしなかった 3 command（`rollback_csv_import`・`commit_daily_report_import`・`rollback_daily_report_import`）も同じ属性で同じに動くこと、取消を途中で閉じても DB が commit の前か後のどちらかになること、読み直しの後に閉じられること。本 lane の実装（listener・確認の窓・4 command）を Windows の実機で見る L3（packet の L3-1〜L3-6）は未確認で、外れたら設計へ戻す。JS の thread が固まったとき、読み直しの後に新しい page が登録するまでの短い間、読み直しの後の登録の失敗で `destroy()` も失敗したとき、main thread が塞がっている間（進行中に入る直前に送られた command が後から届いた等。4 command が終わるまで）は閉じられない。取込み・取消の途中に page を読み直して離れた後の × は確認なく閉じる。WebView2 が回線の断で `offline` の event を出すかは未確認（出さないなら、(8) の既定の前と後で振舞いは同じ）。Windows のサインアウト・シャットダウン・タスクマネージャーでの終了は対象外。
 - Revisit: L3 で前提が外れたとき。窓が 2 つ以上になったとき（store を窓の label ごとに持つ）。ほかの進行中の処理に close の止めが要ると分かったとき（その lane で `useWindowCloseGuard` の 1 行を足し、その処理の command を main thread の外に置く）。進行中の止めの間に周期や裏で DB の command を呼ぶものを足すとき（止めの間は呼ばないか、main thread の外に置く）。tauri の版上げで close-requested の listener の扱いが変わったとき。
 - Superseded in part by: D-194（2026-12-22）。窓を閉じるときの未保存保護、進行中の確認、失敗時の出口を維持。⑦⑧の旧 4 操作・タブ・回線不要の前提を点検。ローカル作業を止めず、通信断後に重複なく復帰する（D3・4・9）。
+- Superseded in part by: D-213（2026-12-25）。(8) の「進行中の止めの間は、自動バックアップの確認を呼ばない」をやめる。自動の控えは裏側の時計が動かし、窓を閉じるときに控えの終わりを待たない。
 
 ## D-154: L3 の後の lane の手が docs と frontend の test の file の中にある版は closure と owner の承認で L3 を使い回す（2026-11-15）
 
@@ -2118,3 +2119,17 @@ Use concise ADR-style entries.
   - 取り消しは、画面で見ていたまとめかを確かめず、いちばん新しいまとめを戻す。
 - Compatibility: 終えた棚卸しの評価額は変わらず、記録の詳細の参考の差だけが、今の境と答えで求め直される。終えていない棚卸しの翌年の分は、まとめた後の境で決まり、その境について聞いた答えが無い仕入れは、終える前の一覧で答える（D-204）。引き継いだ境を取り消しで空に戻すと、翌年の分も年内に戻ることがある。版 30 までの DB と控えは開けない（D-201）。
 - Revisit: 直前より前のまとめを取り消したいとき。店の PC を 2 台以上にするとき。相手だけの削除が要るとき。
+
+## D-213: 自動の控えと USB メモリへの写しは、画面に頼らず裏側の時計で動かす（2026-12-25）
+
+- Status: accepted（Plan Packet `docs/plans/2026-12-23-be-auto-backup-timer.md`）
+- Decision:
+  1. アプリが開いている間、裏側の専用の thread が、起動の直後と 60 秒ごとに、控えをとるかを決め、USB メモリへ写す。画面は、始めない・止めない・待たない。画面が呼んでいた 2 つの command は消す。
+  2. 一覧に出した控えと、選んで確かめた控えは、アプリを閉じるまで自動の掃除で消さない。時計は止めない。
+  3. 控えをとれない状態が続いていれば、始まりの時刻と原因の文を、画面が読める。知らせ方は、画面をつなぐ PR が決める。
+  4. 窓を閉じるときに、控えの終わりを待たない。D-153 の (8) の「進行中の止めの間は、自動バックアップの確認を呼ばない」もやめる。
+- Why: 画面が呼ぶ形だと、呼び忘れた画面では、開いている間の控えも USB メモリへの写しも動かず、そのことに誰も気づけない。止める command を持つ形も同じで、画面が「やめた」を伝え忘れると控えが止まったままになる。守りたいのは戻す元が消えないことなので、掃除の側で直に守る。D-153 が止めの間に確認を呼ばなかったのは、main thread で動く command が DB を待つと × が効かなくなるからだった。時計は main thread の外で動くので、その理由は無くなった。
+- Alternatives: [71](function-design/71-mnt-backup.md) §71.8 の MNT-01-D16 が持つ。
+- Guarantee range: 守るのは自動の掃除に対してだけで、使う人が file を消したときと、アプリを開き直した後は含めない。控えをとる途中で窓を閉じると、その回の控えは残らないことがある。データは DB にあり、次に開いた直後の回が、その日の控えが要るかを決め直す。控えをとる間は、DB を使うほかの操作が待つ。待つのが main thread で動く操作なら、× もその間は待つ。
+- Compatibility: 控えをとる条件・残す日数・30 本は変えない。PC の中の掃除は、今は開いた時にだけ動くが、開いている間も動くようになる。USB メモリへの自動の写しと 30 本の掃除は、画面を入れ替えてから（D-200）自動では動いていなかったので、この決定で動き始める。DB・設定・控えの名前の形は変わらない。
+- Revisit: 控えをとる間に画面が待つのが、店の PC で目立ったとき。

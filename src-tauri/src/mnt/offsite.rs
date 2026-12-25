@@ -660,8 +660,9 @@ fn copy_to_medium(
         .filter(|(name, _)| extract_date_from_backup(name).is_some_and(|date| date <= today))
         .collect();
     copies.sort_by(|a, b| b.0.cmp(&a.0));
+    let exempt = super::backup::cleanup_exempt();
     for (name, path) in copies.into_iter().skip(OFFSITE_KEEP) {
-        if name == file_name {
+        if name == file_name || exempt.contains(&name) {
             continue;
         }
         if let Err(error) = env.ops.remove_file(&path) {
