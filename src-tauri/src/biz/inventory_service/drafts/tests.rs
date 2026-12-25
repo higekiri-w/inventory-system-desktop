@@ -742,7 +742,7 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
         assert_eq!(stock_of(&db, &entry.product_code), 3);
     }
     let id = result.receipt.record_id;
-    cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "数量の訂正").unwrap();
+    cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id).unwrap();
     let before = receipt_state(&db);
     let canceled = get_receiving_draft(&db, "A").unwrap();
     assert_eq!(canceled.result.unwrap().receipt.record_id, id);
@@ -1224,7 +1224,7 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
         // 「元」の入庫は取消済み。それも付け替わる
         let done = get_receiving_draft(&db, "E0").unwrap().result.unwrap();
         let id = done.receipt.record_id;
-        cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id, "打ち間違い").unwrap();
+        cancel_inventory_record(&mut db, ReferenceType::ReceivingRecord, id).unwrap();
         let ids = |db: &DbConnection, sql: &str| -> Vec<Option<i64>> {
             let mut stmt = db.prepare(sql).unwrap();
             let rows = stmt.query_map([], |r| r.get(0)).unwrap();

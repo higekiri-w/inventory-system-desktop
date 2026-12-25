@@ -146,6 +146,12 @@ export const commands = {
 	 */
 	getDisposalRecord: (recordId: number) => typedError<DisposalRecordDetail, CmdError>(__TAURI_INVOKE("get_disposal_record", { recordId })),
 	/**
+	 *  月（YYYY-MM）の仕入れと廃棄の紙を返す
+	 *
+	 *  44-cmd-inventory.md §23.7 get_month_stock_sheet
+	 */
+	getMonthStockSheet: (month: string) => typedError<MonthStockSheet, CmdError>(__TAURI_INVOKE("get_month_stock_sheet", { month })),
+	/**
 	 *  振替の記録を作成する
 	 *
 	 *  44-cmd-inventory.md §23.7a create_transfer
@@ -182,11 +188,11 @@ export const commands = {
 	 */
 	listStockHistory: (query: StockHistoryQuery) => typedError<PaginatedResult<StockHistoryRow>, CmdError>(__TAURI_INVOKE("list_stock_history", { query })),
 	/**
-	 *  入庫・廃棄・振替の記録を、理由を付けて取り消す
+	 *  入庫・廃棄・振替の記録を取り消す
 	 *
 	 *  44-cmd-inventory.md §23.7b cancel_inventory_record
 	 */
-	cancelInventoryRecord: (recordType: ReferenceType, recordId: number, reason: string) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId, reason })),
+	cancelInventoryRecord: (recordType: ReferenceType, recordId: number) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId })),
 	/**
 	 *  進行中の棚卸しを取得する
 	 *
@@ -214,6 +220,8 @@ export const commands = {
 	reopenStocktake: (stocktakeId: number) => typedError<Stocktake, CmdError>(__TAURI_INVOKE("reopen_stocktake", { stocktakeId })),
 	// 進行中の棚卸しをやめる（数えた数は残る。42）
 	cancelStocktake: (stocktakeId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stocktake", { stocktakeId })),
+	// 進行中の棚卸しの一覧（全商品の数・差・前回・印。読取りだけ。42）
+	readStocktakeBoard: (stocktakeId: number) => typedError<StocktakeBoardItem[], CmdError>(__TAURI_INVOKE("read_stocktake_board", { stocktakeId })),
 	/**
 	 *  最後に完了した棚卸しを取得する
 	 *
@@ -234,6 +242,8 @@ export const commands = {
 	setReceivingItemYear: (receivingItemId: number, answer: YearAnswer) => typedError<null, CmdError>(__TAURI_INVOKE("set_receiving_item_year", { receivingItemId, answer })),
 	// 今の数を保存する（棚卸しが無いときも使う。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
 	saveStockCount: (request: SaveStockCountRequest) => typedError<StockCountSaveResult, CmdError>(__TAURI_INVOKE("save_stock_count", { request })),
+	// 保存した数を 1 つ取り消す（42、35「計数の取り消し」）
+	cancelStockCount: (countId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stock_count", { countId })),
 	// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
 	zeroUncountedItems: (stocktakeId: number, productCodes: string[]) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
@@ -555,10 +565,8 @@ export type DisposalCreateResult = {
 
 export type DisposalItemInput = {
 	product_code: string,
-	disposal_type: DisposalType,
 	quantity: number,
 	cost_price_centi: number,
-	reason: string,
 };
 
 // 廃棄・破損詳細
@@ -568,8 +576,6 @@ export type DisposalRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	items: DisposalRecordDetailItem[],
 	// ロス原価合計（円。行のロス原価の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -584,10 +590,8 @@ export type DisposalRecordDetailItem = {
 	product_name: string,
 	department_name: string,
 	stock_unit: ProductStockUnit,
-	disposal_type: DisposalType,
 	quantity: number,
 	cost_price_centi: number,
-	reason: string,
 	// 行のロス原価（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
 	line_loss_cost_centi: string,
 };
@@ -600,8 +604,6 @@ export type DisposalRecordSummary = {
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
 	canceled_at: string | null,
 };
-
-export type DisposalType = "disposal" | "damage" | "other";
 
 export type DraftCommit = {
 	draft_id: string,
@@ -798,6 +800,31 @@ export type LogQuery = {
 	operation_type: string | null,
 	start_date: string | null,
 	end_date: string | null,
+};
+
+// 月の紙の 1 行（入庫か廃棄の明細 1 つ）
+export type MonthStockLine = {
+	// 在庫に入れた日か、捨てた日
+	business_date: string,
+	// 仕入れ先（問屋、無ければメーカー）。廃棄と、相手の無い入庫は None
+	partner_name: string | null,
+	product_name: string,
+	stock_unit: ProductStockUnit,
+	quantity: number,
+	// 記録した時の原価
+	cost_price_centi: number,
+	// 行の金額（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
+	line_cost_centi: string,
+};
+
+// 月の仕入れと廃棄の紙
+export type MonthStockSheet = {
+	receivings: MonthStockLine[],
+	// 仕入れの合計（円、税抜）
+	receiving_total: number,
+	disposals: MonthStockLine[],
+	// 廃棄の合計（円、税抜）
+	disposal_total: number,
 };
 
 /**
@@ -1222,8 +1249,6 @@ export type ReceivingRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None（D-163）
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	items: ReceivingRecordDetailItem[],
 	// 原価合計（円。行の金額の和を円未満で四捨五入した値。SPEC-UNIT-D6）
@@ -1466,6 +1491,20 @@ export type StocktakeBasis = {
 	yen: number | null,
 };
 
+// 進行中の棚卸しの一覧の 1 行（42）。商品の名前や在庫は、商品の一覧が持つ
+export type StocktakeBoardItem = {
+	product_code: string,
+	// 前回の棚卸しの評価数量
+	previous_quantity: number | null,
+	// この棚卸しで数えた数と日
+	count_value: number | null,
+	count_date: string | null,
+	difference: number | null,
+	// `CompletionBlockReason` の `uncounted`・`recheck` と同じ
+	uncounted: boolean,
+	recheck: boolean,
+};
+
 // 前に終えたときと数か原価が違う商品と、その選び（TD-1766・1768）
 export type StocktakeChange = {
 	product_code: string,
@@ -1606,8 +1645,6 @@ export type TransferRecordDetail = {
 	status: string,
 	// 取消の日時（`YYYY-MM-DDTHH:MM:SS`）。有効なら None
 	canceled_at: string | null,
-	// 取消の理由。有効なら None
-	cancel_reason: string | null,
 	created_at: string,
 	// 減らす明細を先、同じ向きの中は明細の id の順
 	items: TransferRecordDetailItem[],

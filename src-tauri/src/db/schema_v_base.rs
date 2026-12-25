@@ -71,7 +71,6 @@ CREATE TABLE receiving_records (
     request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint) > 0),
     created_at TEXT NOT NULL,
     canceled_at TEXT,
-    cancel_reason TEXT CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL) AND (cancel_reason IS NULL OR length(trim(cancel_reason)) > 0)),
     wholesaler_id INTEGER REFERENCES wholesalers(id)
 );
 
@@ -104,18 +103,15 @@ CREATE TABLE disposal_records (
     idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) > 0),
     request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint) > 0),
     created_at TEXT NOT NULL,
-    canceled_at TEXT,
-    cancel_reason TEXT CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL) AND (cancel_reason IS NULL OR length(trim(cancel_reason)) > 0))
+    canceled_at TEXT
 );
 
 CREATE TABLE disposal_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     disposal_record_id INTEGER NOT NULL REFERENCES disposal_records(id),
     product_code TEXT NOT NULL REFERENCES products(product_code),
-    disposal_type TEXT NOT NULL CHECK(disposal_type IN ('disposal','damage','other')),
     quantity INTEGER NOT NULL,
-    cost_price_centi INTEGER NOT NULL,
-    reason TEXT NOT NULL
+    cost_price_centi INTEGER NOT NULL
 );
 
 CREATE TABLE transfer_records (
@@ -124,8 +120,7 @@ CREATE TABLE transfer_records (
     idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) > 0),
     request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint) > 0),
     created_at TEXT NOT NULL,
-    canceled_at TEXT,
-    cancel_reason TEXT CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL) AND (cancel_reason IS NULL OR length(trim(cancel_reason)) > 0))
+    canceled_at TEXT
 );
 
 CREATE TABLE transfer_items (
@@ -157,7 +152,8 @@ CREATE TABLE stock_counts (
     count_value INTEGER NOT NULL CHECK(count_value >= 0),
     business_date TEXT NOT NULL CHECK(length(business_date) = 10 AND business_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     seen_movement_id INTEGER NOT NULL CHECK(seen_movement_id >= 0),
-    counted_at TEXT NOT NULL
+    counted_at TEXT NOT NULL,
+    canceled_at TEXT
 );
 
 CREATE TABLE stocktakes (

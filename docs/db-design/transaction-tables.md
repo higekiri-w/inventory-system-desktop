@@ -78,14 +78,13 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 
 入庫、廃棄・破損、振替の各ヘッダは、後から一覧・詳細で追える業務記録として扱う（[65-inventory-record-traceability.md](../function-design/65-inventory-record-traceability.md) §65.6）。同一キーの再送と内容不一致の判定は [入出庫BIZ](../function-design/31-biz-inventory-service.md) を参照する。
 
-**取消の列**: `receiving_records`・`disposal_records`・`transfer_records`（振替、§11a-11b）の 3 つのヘッダが次の 2 列を持つ。
+**取消の列**: `receiving_records`・`disposal_records`・`transfer_records`（振替、§11a-11b）の 3 つのヘッダが次の列を持つ。
 
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
 | canceled_at | TEXT | NULLABLE | 取消の日時（`YYYY-MM-DDTHH:MM:SS`、ローカル時刻。`created_at` と同じ形）。NULL なら有効 |
-| cancel_reason | TEXT | NULLABLE、CHECK: `(canceled_at IS NULL) = (cancel_reason IS NULL)` かつ `cancel_reason IS NULL OR length(trim(cancel_reason)) > 0` | 取消の理由（必須。BIZ が前後の空白を除いて書く。CHECK の `trim` は半角空白だけを除き、全角空白・tab だけの理由は BIZ が拒む〈31 §12.6c〉） |
 
-- 取消は物理削除しない。ヘッダに 2 列を書き、その記録の `inventory_movements` を `is_voided=1` にして、その商品を同じ TX で求め直す（逆向きの movement は作らない）。明細の行は変えない。
+- 取消は物理削除しない。ヘッダに `canceled_at` を書き、その記録の `inventory_movements` を `is_voided=1` にして、その商品を同じ TX で求め直す（逆向きの movement は作らない）。明細の行は変えない。
 - 状態の列・訂正の列は持たない（状態は `canceled_at` の有無。訂正は取り消してから入れ直す。65 TRACE-D5）。
 - 各業務記録詳細は関連 `inventory_movements`（無効にしたものを除く）を表示し、商品別在庫変動履歴からも元記録へ戻れるようにする。
 
@@ -126,14 +125,11 @@ ID は空でない文字列主キー、上限128バイト。版は1以上の安�
 | id | INTEGER | PK AUTOINCREMENT | 明細ID |
 | disposal_record_id | INTEGER | FK → disposal_records.id, NOT NULL | 親ヘッダ |
 | product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
-| disposal_type | TEXT | NOT NULL | 種別。'disposal'（廃棄）/ 'damage'（破損）/ 'other' |
 | quantity | INTEGER | NOT NULL | 数量 |
 | cost_price_centi | INTEGER | NOT NULL | 原価（1/100 円。ロス金額の計算用） |
-| reason | TEXT | NOT NULL | 理由（例: 袋破れ、色焼け） |
 
 ### 設計意図
 - **cost_price_centiを明細に持つ理由**: ロス原価の合計を画面で表示するため（棚卸し時のロス把握）。商品マスタの原価は変わる可能性があるが、廃棄時点の原価を記録しておく
-- **disposal_typeを明細に持つ理由**: 1回の記録で「破損1件＋廃棄2件」のように種別が混在できる
 
 ## 11a-11b. transfer_records + transfer_items（振替〈詰め替え・切り分け〉の記録）
 
@@ -151,8 +147,7 @@ D-143。BIZ は [31](../function-design/31-biz-inventory-service.md) の `create
 | idempotency_key | TEXT | NOT NULL, 非空CHECK, UNIQUE INDEX | 再送を識別するキー |
 | request_fingerprint | TEXT | NOT NULL, 非空CHECK | 同じキーでの内容不一致を検出 |
 | created_at | TEXT | NOT NULL | 作成日時（YYYY-MM-DDTHH:MM:SS） |
-| canceled_at | TEXT | NULLABLE | 取消の日時（§4-5 の「取消の列」と同じ列と CHECK。D-163） |
-| cancel_reason | TEXT | NULLABLE、CHECK は §4-5 の「取消の列」と同じ | 取消の理由（D-163） |
+| canceled_at | TEXT | NULLABLE | 取消の日時（§4-5 の「取消の列」と同じ。D-163） |
 
 ### transfer_items カラム定義
 

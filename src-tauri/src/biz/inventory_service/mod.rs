@@ -10,6 +10,7 @@ mod common;
 mod disposal;
 pub(crate) mod drafts;
 mod list;
+mod month_sheet;
 mod receiving;
 mod transfer;
 
@@ -47,6 +48,9 @@ pub use transfer::{
 };
 // 詳細の型は IO の型（21 §10.5a）。CMD が db を直に参照しないよう BIZ から出す
 pub use crate::db::transfer_repo::TransferRecordDetail;
+
+// 月の仕入れと廃棄の紙（31 §12.6d）
+pub use month_sheet::{get_month_stock_sheet, MonthStockSheet};
 
 // 記録の取消（D-163、31 §12.6c）。種類は IO の enum（44 §23.7b の入力型）で、CMD が db を直に参照しないよう BIZ から出す
 pub use crate::db::inventory_repo::ReferenceType;

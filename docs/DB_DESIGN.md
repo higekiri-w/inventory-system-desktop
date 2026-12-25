@@ -36,7 +36,7 @@
 | 15 | price_history | 在庫追跡 | REQ-102 | 価格変更履歴 |
 | 16 | stocktakes | 棚卸し | REQ-205 | 棚卸しヘッダ（始めた時の印と、差し替える棚卸し） |
 | 17 | stocktake_items | 棚卸し | REQ-205 | 終えた棚卸しの明細（商品ごとの評価。終えるときに書く） |
-| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ append-only の計数。D-118・D-203） |
+| 17a | stock_counts | 棚卸し | REQ-205 | 計数の置き場（数えた日を持つ計数。消さず、取り消した日時のほかは書き換えない。D-118・D-203） |
 | 18 | operation_logs | システム | QR-06 | 操作ログ |
 | 19 | app_settings | システム | QR系 | アプリ設定（キー・バリューストア） |
 
@@ -80,7 +80,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 
 商業用の在庫管理として、入庫・廃棄破損・振替・棚卸しは、作成後に一覧・詳細・在庫変動履歴から追跡できる必要がある。完成形の DB 方針は [function-design/65-inventory-record-traceability.md](function-design/65-inventory-record-traceability.md) §65.6 を正とする。
 
-- 取消は物理削除せず、ヘッダに取消の日時と理由を書き、その記録の movement を `is_voided=1` にして求め直す（逆向きの movement・状態の列・訂正の列は持たない。訂正は取り消してから入れ直す。[D-163](decision-log.md)、65 §65.6）。
+- 取消は物理削除せず、ヘッダに取消の日時を書き、その記録の movement を `is_voided=1` にして求め直す（逆向きの movement・状態の列・訂正の列は持たない。訂正は取り消してから入れ直す。[D-163](decision-log.md)、65 §65.6）。
 - `operation_logs` は監査・保守ログであり、業務記録や在庫変動履歴の正本にはしない。
 
 ### CHECK制約方針（指摘#17対応）
@@ -90,7 +90,6 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 - inventory_movements.movement_type: CHECK(movement_type IN ('receiving','disposal','stocktake','transfer'))
 - inventory_movements.reference_type: CHECK(reference_type IN ('receiving_record','disposal_record','stocktake','transfer_record') OR reference_type IS NULL)
 - transfer_items.direction: CHECK(direction IN ('out','in'))（D-143）
-- disposal_items.disposal_type: CHECK(disposal_type IN ('disposal','damage','other'))
 - stocktakes.status: CHECK(status IN ('in_progress','completed'))
 
 ### インデックス方針（指摘#16対応）
@@ -122,6 +121,7 @@ jan_code以外に、以下のインデックスを初期設定する:
 - disposal_create
 - transfer_create（D-143）
 - stocktake_start, stocktake_complete, stocktake_reopen, stocktake_cancel
+- stock_count_cancel
 - backup_create, backup_restore
 - setting_update
 - log_cleanup
