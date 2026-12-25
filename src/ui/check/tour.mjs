@@ -33,6 +33,24 @@ export function twice(row) {
   const all = [...row.querySelectorAll(ALL)].map((e) => nameOf(e) + (e.dataset.step ?? ""));
   return all.find((x, k) => all.indexOf(x) < k);
 }
+/** 今出ている欄とボタンを、中に持つ部品を呼んだ所の印。部品が印を中へ渡さなくても分かるように、React の今の描画の木を読む */
+export function callsOf(root) {
+  const out = new Set();
+  const walk = (first, above) => {
+    for (let f = first; f; f = f.sibling) {
+      const call = f.memoizedProps?.["data-call"];
+      const all = call ? [...above, call] : above;
+      const e = f.stateNode;
+      if (typeof f.type === "string" && e.matches(ALL) && shown(e)) for (const x of all) out.add(x);
+      walk(f.child, all);
+    }
+  };
+  walk(
+    root[Object.keys(root).find((k) => k.startsWith("__reactContainer$"))].stateNode.current,
+    [],
+  );
+  return out;
+}
 export const screenOf = (d) =>
   [...d.querySelectorAll("dialog")].find((x) => x.open) ??
   [...d.querySelectorAll("main")].find((m) => !m.hidden);

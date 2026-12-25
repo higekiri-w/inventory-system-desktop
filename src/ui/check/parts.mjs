@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Window } from "happy-dom";
 import { read } from "./code.ts";
-import { ALL, enlarge, GROUP, nameOf, shown, tour, twice } from "./tour.mjs";
+import { ALL, callsOf, enlarge, GROUP, nameOf, shown, tour, twice } from "./tour.mjs";
 
 const page = fs.readFileSync(process.argv[2], "utf8");
 const kinds = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8"));
@@ -34,14 +34,6 @@ async function open(scene) {
   return w;
 }
 const seen = new Set();
-/** 要素と、それを出した部品を呼んだ所の印。呼んだ所は、部品が印を中へ渡さなくても分かるように、React の木を上へたどって読む。
- *  要素が指すのは初めに描いたときの木なので、描き直した後の alternate も見る */
-const see = (e) => {
-  seen.add(e.dataset.src);
-  let f = e[Object.keys(e).find((k) => k.startsWith("__reactFiber$"))];
-  for (; f; f = f.return)
-    for (const x of [f, f.alternate]) seen.add(x?.memoizedProps?.["data-call"]);
-};
 const valueOf = (e) => kinds.欄[kindOf.get(`欄 ${nameOf(e)}`)]?.入れる;
 const visit = ({ document: d }, at) => {
   for (const e of d.querySelectorAll("[data-go]"))
@@ -58,9 +50,10 @@ const visit = ({ document: d }, at) => {
         `1 つの行に「${two}」が 2 つ在る。欄は data-*、ボタンは data-act を付けて、名を分ける`,
       );
   }
+  for (const x of callsOf(d.getElementById("root"))) seen.add(x);
   for (const e of d.querySelectorAll(ALL)) {
     if (!shown(e)) continue;
-    see(e);
+    seen.add(e.dataset.src);
     const name = nameOf(e);
     const label = e.getAttribute("aria-label") ?? e.closest("label")?.textContent ?? "";
     note(

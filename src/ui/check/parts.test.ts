@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Window } from "happy-dom";
+import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { Stepper } from "../parts";
+import { Btn, Field, Stepper } from "../parts";
 import { read } from "./code";
 import { build } from "./compare";
 
@@ -51,6 +52,34 @@ it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は�
   const pick = `<button class="pick">選ぶ</button>`;
   expect(two(pick + pick)).toBe("#list button.pick");
   expect(two(pick + renderToStaticMarkup(Stepper({ children: "" })))).toBeUndefined();
+});
+
+// どの画面も初めは隠れて描かれ、開いたときに中身が替わる
+it("隠れている間だけ在ったボタンと欄は、出たと数えない", async () => {
+  const { callsOf } = await vi.importActual<{ callsOf: (root: unknown) => Set<string> }>(
+    "./tour.mjs",
+  );
+  const window = new Window();
+  vi.stubGlobal("window", window); // react-dom は、読み込むときと、描き終えた後にも見るので、戻さない
+  vi.stubGlobal("document", window.document);
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const box = window.document.createElement("div");
+  const root = createRoot(box as unknown as HTMLElement);
+  const call = (at: string) => ({ "data-call": at });
+  const draw = (n: number) => {
+    const [btn, field] = [`Btn ${n}`, `Field ${n}`];
+    const all = [
+      h(Btn, { act: "extra", children: "確認", key: "b", ...call(btn) }),
+      h(Field, { key: "f", ...call(field) }),
+    ];
+    flushSync(() => {
+      root.render(h("div", { hidden: n === 0 }, all));
+    });
+    return [...callsOf(box)];
+  };
+  expect(draw(0)).toEqual([]);
+  for (const n of [1, 2, 3]) expect(draw(n)).toEqual([`Btn ${n}`, `Field ${n}`]);
 });
 
 // 回る道と自己検査は入れ替え、大きさごとの測りは飛ばす。ほかは、書き出した page をそのまま動かす
