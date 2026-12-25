@@ -29,15 +29,30 @@ beforeAll(async () => {
   };
 });
 
+/** confirm.mjs の場面の順 */
+const windows = [
+  "戻る・Esc・二度押し・題の焦点、ボタンの一覧",
+  "仕入れの 2 つの問いと、取り消し",
+  "仕入れの中で変えた売価",
+  "値札を替えた後の売価",
+  "一括変更の境、保存の失敗、戻した後",
+  "売価が空の商品",
+  "まとめて登録の 40 商品と CSV",
+  "値札・レジ・在庫なしと、窓を出さない保存",
+].map((name, scene): [string, number] => [name, scene]);
+
 describe("下絵 45 と同じに動く", () => {
   it("検査は 19 本ある", () => {
     expect(checks).toHaveLength(19);
   });
-  it.concurrent.each(checks)("検査 19 本を直さずに流し、操作のたびに同じ: %s", async (f) => {
+  it.concurrent.each(checks)("検査 19 本を流し、操作のたびに同じ: %s", async (f) => {
     await same(path.join(here, "mock/checks", f));
   });
   it.concurrent("19 本と乱数が通らない操作のたびに同じ", async () => {
     await same(path.join(here, "steps.mjs"));
+  });
+  it.concurrent.each(windows)("確認の窓（D-207）、操作のたびに同じ: %s", async (_, scene) => {
+    await same(path.join(here, "confirm.mjs"), scene);
   });
   it.concurrent.each(seeds)("乱数の操作のたびに同じ: 種 %i", async (seed) => {
     await same(path.join(here, "walk.mjs"), seed);

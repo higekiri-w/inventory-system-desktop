@@ -1,4 +1,4 @@
-import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
+import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert"; import {yes} from "../../yes.mjs";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"); const m=html.match(/<script>([\s\S]*)<\/script>/);
 const w=new Window(); w.document.write(html.replace(m[0],"")); new Function("window","document",m[1])(w,w.document);
@@ -18,12 +18,12 @@ assert.match(P.textContent,/ファイル店の商品/);assert.equal(cells("JAN")
 const row=n=>[...d.querySelectorAll("#ilist tr")][n].querySelector("td").click();
 assert.equal(cells("店内コード"),undefined);row(6);assert.equal(cells("店内コード").textContent,"店内コード24000000000122400000000012");assert.equal(cells("JAN").textContent,"JANなしなし");row(8);assert.equal(cells("店内コード"),undefined);row(9);assert.equal(cells("店内コード").textContent,"店内コード自動で付く");assert.ok(P.querySelector("td")&&!P.querySelector(".err"));
 // 決めないまま入れても、赤は二重に入らない
-$("igo").click();say("決めずに入れた");nav("商品");assert.equal(names().filter(n=>n==="コットン糸 赤").length,1);assert.equal(names().length,before.length+4);
+$("igo").click();yes($);say("決めずに入れた");nav("商品");assert.equal(names().filter(n=>n==="コットン糸 赤").length,1);assert.equal(names().length,before.length+4);
 nav("ホーム");assert.match($("todo").textContent,/商品一覧.csv の商品決めることが5つ/);[...d.querySelectorAll("#todo button")].find(b=>b.dataset.go==="file").click();
 // 選んだものが黒く残り、別のほうを押せば選び直せる。比べる表は消えない
 press("同じ商品");assert.equal(on(),"同じ商品");assert.equal(words()[0],"変えない");assert.ok(cells("JAN"));press("別の商品");assert.equal(on(),"別の商品");assert.equal(words()[0],"新しく登録");press("同じ商品");press("次の商品へ");assert.equal(title(),"かぎ針");
 assert.equal(P.querySelectorAll(".vs thead th").length,2);press("ほかの大きさ");const k=()=>P.querySelector("[data-kind]");k().value="４号";press("決める");const before2=$("iwill").textContent;assert.equal(k().closest(".two").nextElementSibling.textContent,"もう店にあります");assert.equal(d.activeElement,k());inp(k(),"");assert.equal(P.querySelector(".err"),null);press("決める");assert.equal(P.querySelector(".err").textContent,"大きさを打つ");assert.equal(P.querySelector(".err .mk"),null);assert.ok(P.querySelector(".err .ng"));assert.equal($("iwill").textContent,before2);k().value="7号";press("決める");assert.equal(title(),"かぎ針 7号");
 press("4号");assert.equal(title(),"かぎ針 4号");assert.equal(on(),"4号");assert.equal(P.querySelectorAll(".vs thead th").length,3);press("次の商品へ");
 press("売価が違う2品とも");assert.equal(words()[3],"売価を変える");press("次の商品へ");assert.equal(title(),"丸ゴム 白");inp(P.querySelector("[data-fprice]"),"１１０");assert.equal(words()[7],"新しく登録");say("全部決めた");
-$("igo").click();say("入れた");nav("商品");assert.equal(names().length,before.length+5);assert.match($("list").textContent,/160円/);nav("ホーム");assert.match($("todo").textContent,/ファスナー 20cm 白の値札160円に替える/);assert.doesNotMatch($("todo").textContent,/商品一覧/);
+$("igo").click();yes($);say("入れた");nav("商品");assert.equal(names().length,before.length+5);assert.match($("list").textContent,/160円/);nav("ホーム");assert.match($("todo").textContent,/ファスナー 20cm 白の値札160円に替える/);assert.doesNotMatch($("todo").textContent,/商品一覧/);
 console.log("OK");process.exit(0)

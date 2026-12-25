@@ -15,6 +15,9 @@ export const brands: Brand[] = [
 ];
 if (SCENE === "empty") houses.length = brands.length = 0;
 export const houseOf = (brand: string) => brands.find((b) => b.name === brand)?.house ?? "";
+/** 年内に払う分の境の日。無ければ 31 */
+export const lateCut = (house: string) =>
+  ({ "20日": 20, "12月分は翌年": 0 })[houses.find((x) => x.name === house)?.close ?? ""] ?? 31;
 export const addBrand = (name: string, house = "") => {
   brands.push({ name, house });
 };

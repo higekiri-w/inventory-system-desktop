@@ -3,9 +3,14 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import { Window } from "happy-dom";
+import { yes } from "./yes.mjs";
 
 const html = fs.readFileSync(process.argv[2], "utf8");
 const script = /<script>([\s\S]*)<\/script>/.exec(html);
+
+// 確認の窓は、出てすぐの操作を受けない。時計を、読むたびに 1 秒進める
+let clock = Date.now();
+Date.now = () => (clock += 1000);
 
 /** 新しく開いた画面と、名で押す・打つ道具 */
 function open() {
@@ -270,13 +275,16 @@ function walk(N) {
   says("trail", H);
   assert.equal(head("pane"), H);
   put($("bq"), T(2));
-  pick("pane", T(2));
+  // press は前後の空白を除いて比べるので、ここは出ている字をそのまま比べて、名の前に足された空白を見つける
+  click([...$("pane").querySelectorAll("button")].find((b) => b.textContent.startsWith(T(2))));
   put($("bq"), T(9));
   says("pane", "廃番の商品です", `${T(9)}（廃番）`);
   press("pane", "廃番をやめて足す");
   assert.equal(head("pane"), T(9));
   for (const x of $("rows").querySelectorAll("input")) put(x, 2);
   click($("go"));
+  says("cdlg", H, T(2), T(9));
+  yes($, 1);
   says("pane", "在庫に入れました", T(2), T(9));
   put($("bq"), G(10));
   says("pane", "店にない商品です", G(10).replace(/[<&]/g, "")); // ここは下絵が自分で字を抜く
@@ -293,6 +301,8 @@ function walk(N) {
   assert.equal(head("pane"), T(10));
   says("trail", H);
   click($("go"));
+  says("cdlg", T(10));
+  yes($);
   says("pane", T(10));
   goods(T(10));
   says("gpane", M, H, NOTE);
@@ -313,6 +323,8 @@ function walk(N) {
   const unknown = $("klist").children[1].querySelector("[data-c=dept]");
   assert.equal(unknown.options[unknown.selectedIndex].textContent, N("部門", 2));
   click($("kgo"));
+  says("cdlg", T(11), N("メーカー", 4));
+  yes($);
   assert.equal(cell("name").value, G(2));
   click(cell("jan").closest("tr").querySelector("[data-del]"));
   goods(T(11));
@@ -327,6 +339,8 @@ function walk(N) {
   says("xlist", G(2), S);
   put($("xlist").querySelector("[data-f=price]"), 125);
   click($("xgo"));
+  says("cdlg", T(2));
+  yes($);
   says("xdone", T(2));
   press("xdone", "続けて変える");
   click($("xopenlist"));
@@ -376,6 +390,8 @@ function walk(N) {
   says("ipane", M); // 店の商品のメーカー
   press("ipane", "売価が違う");
   click($("igo"));
+  says("cdlg", T(3));
+  yes($);
   says("ipane", "取り込みました", T(3));
 
   // レジの商品と合わせる
@@ -387,6 +403,13 @@ function walk(N) {
   says("llist", T(2));
   row("llist", "丸ゴム（黒）");
   says("lpane", T(2));
+
+  // 値札をまとめて替える
+  nav("商品");
+  choose($("ntag"), "yet", "値札");
+  click($("ggo"));
+  says("cdlg", T(2), T(3), T(4));
+  yes($);
 
   // 棚卸し: 数える、在庫なしにする、終える、紙
   nav("棚卸し");
@@ -407,6 +430,8 @@ function walk(N) {
     );
   says("tpane", B);
   click($("tgo"));
+  says("cdlg", A, B);
+  yes($, 13);
   click($("tgo"));
   says("tpane", `${H} 12月22日`);
   click($("tgo"));

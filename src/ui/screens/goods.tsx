@@ -8,7 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { paint } from "../box";
-import { sentText } from "../data/config";
+import type { Win } from "../confirm";
+import { reg } from "../data/config";
 import {
   all,
   deptName,
@@ -23,7 +24,7 @@ import {
   serName,
   unmove,
 } from "../data/goods";
-import { flush, onceDue, settleClash, unsent } from "../data/price";
+import { allReach, flush, onceDue, sentText, settleClash, unsent } from "../data/price";
 import { houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
@@ -48,7 +49,7 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, R2, amount, digits, focusIn, have, inst, plain, sign } from "../shared";
+import { $, R2, amount, digits, focusIn, have, inst, plain, sign, yenOr } from "../shared";
 import { S, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
@@ -303,6 +304,9 @@ function gpane() {
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
   paneView.redraw();
 }
+/** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
+const tagging = () =>
+  !S.split && !S.job && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
 let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
 export function gfoot(): void {
   const { split, pick } = S;
@@ -338,9 +342,8 @@ export function gfoot(): void {
     };
   } else {
     const n = shown().length;
-    const tags = $("ntag").value === "yet" && !S.nshow && !S.adding && n > 0;
     const gone = hidden();
-    foot = tags
+    foot = tagging()
       ? {
           hidden: false,
           go: "全部の値札を替えた",
@@ -1143,7 +1146,7 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
   },
   tagged: (i) => {
     saveItem(i, { tagWait: false });
-    S.said = `${i.name}の値札を替えました。${i.clash ? "" : sentText(i)}`;
+    S.said = `${i.name}の値札を替えました。${sentText([i], i)}`;
     S.back = null;
   },
   oncego: (i) => {
@@ -1162,7 +1165,7 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
   },
   useapp: (i) => {
     settleClash(i, false);
-    S.said = i.tagWait ? "" : sentText(i);
+    S.said = sentText([i], i);
   },
   usereg: (i) => {
     settleClash(i, true);
@@ -1205,6 +1208,32 @@ function press(act: string, name?: string) {
   if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");
   else focusIn("gpane", $("gpane").querySelector(field) ? field : "h2");
 }
+/** 絞り込んだ商品の値札を、まとめて替えたとき */
+export function tagWin(): Win | null {
+  if (!tagging()) return null;
+  const v = shown();
+  return {
+    list: v.map((i) => ({ who: i, no: i.no, was: { price: i.reg }, to: { price: i.price } })),
+    title: "この値札を、全部替えましたか",
+    go: "全部替えた",
+    sums: [["商品", `${v.length}商品`]],
+    told: allReach(v, { tagWait: false })
+      ? `レジの売価も、${reg.ok ? "" : "つながると"}新しい値札と同じになります。`
+      : "",
+    heads: [
+      ["商品"],
+      ["店の在庫", 100, "num"],
+      ["今のレジ", 122, "num was"],
+      ["新しい値札", 122, "num aft"],
+    ],
+    rows: v.map((i) => ({
+      who: i,
+      no: i.no,
+      name: i.name,
+      c: [[have(i), i.unit], yenOr(i.reg), yenOr(i.price)],
+    })),
+  };
+}
 /** 下の帯のボタン */
 function go() {
   const i = S.pick;
@@ -1230,9 +1259,10 @@ function go() {
   } else {
     const v = shown();
     for (const x of v) saveItem(x, { tagWait: false });
+    const sent = sentText(v); // 描き直すと、レジへ送ってしまう
     $("ntag").value = "";
     refind();
-    S.said = `${v.length}商品の値札を替えました。${sentText()}`;
+    S.said = `${v.length}商品の値札を替えました。${sent}`;
     gfoot();
     summary();
     focusIn("gpane", "h2");
