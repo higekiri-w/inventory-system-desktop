@@ -182,9 +182,10 @@ mod tests {
         cancel_inventory_record(&mut conn, ReferenceType::DisposalRecord, canceled).unwrap();
         // 前の日の廃棄を後から記録しても、紙では日付の順に並ぶ
         dispose(&mut conn, "d4", "2026-12-19", &[("A", 1, 100)]);
-        // 後で原価を変えても、廃番にしても、前の月の行と金額は変わらない
+        // 後で原価を変えても、廃番にしても、前の月の行と金額は変わらない。廃番は B だけにして、現役の商品の原価の誤りも見つける
         conn.execute(
-            "UPDATE products SET cost_price_centi = 99900, is_discontinued = 1",
+            "UPDATE products
+             SET cost_price_centi = 99900, is_discontinued = (product_code = 'B')",
             [],
         )
         .unwrap();
