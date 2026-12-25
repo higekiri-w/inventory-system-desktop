@@ -70,7 +70,8 @@ pub fn rename_supplier(
         .any(|supplier| supplier.id != supplier_id && supplier.name == trimmed)
     {
         return Err(BizError::ValidationFailed(
-            "同じ名前の取引先があります。重複している場合は「統合」を使ってください。".to_string(),
+            "同じ名前の取引先があります。重複している場合は「まとめる」を使ってください。"
+                .to_string(),
         ));
     }
 
@@ -82,7 +83,7 @@ pub fn rename_supplier(
         Ok(supplier) => supplier,
         Err(DbError::DuplicateKey(_)) => {
             return Err(BizError::ValidationFailed(
-                "同じ名前の取引先があります。重複している場合は「統合」を使ってください。"
+                "同じ名前の取引先があります。重複している場合は「まとめる」を使ってください。"
                     .to_string(),
             ))
         }

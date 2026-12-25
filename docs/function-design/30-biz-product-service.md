@@ -366,7 +366,7 @@ fn rename_supplier(
 1. `supplier_id` の取引先を取得し、不存在は `BizError::NotFound` とする
 2. `name` を trim し、空文字は `BizError::ValidationFailed` とする
 3. trim 後の name が現在名と同じなら既存 `Supplier` を返し、DB 更新と操作ログ記録は行わない
-4. 他の取引先が同じ name を使っている場合は `BizError::ValidationFailed` とし、UI が「統合」を案内できる validation message を返す
+4. 他の取引先が同じ name を使っている場合は `BizError::ValidationFailed` とし、UI が「まとめる」を案内できる validation message を返す
 5. 1 transaction を開始し、`product_repo::rename_supplier` で name と `updated_at` を現在日時へ更新する
 6. 同じ transaction 内で `insert_operation_log(operation_type = "supplier_rename")` を呼び、取引先 ID と変更前後の名称を記録する
 7. 全処理成功で commit し、更新後の `Supplier` を返す。途中失敗は rollback する

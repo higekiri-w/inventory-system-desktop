@@ -221,7 +221,7 @@ fn create_supplier(
 ) -> Result<Supplier, CmdError>
 ```
 
-BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存 `Supplier { id, name }` を返す。無い問屋は `not_found`。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
+BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存の `Supplier` を返す。無い問屋は `not_found`。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
 
 #### rename_supplier コマンド（SPEC-SUP-D3 / REQ-107）
 
