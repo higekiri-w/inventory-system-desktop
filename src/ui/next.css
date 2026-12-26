@@ -362,6 +362,10 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
+  /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
+  .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
+  /* まとめて登録の結果。表の代わりに出る */
+  #kdone { border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
   /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }

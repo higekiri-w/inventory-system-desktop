@@ -206,7 +206,7 @@ const SCENES = {
     // 下の帯のボタンが増えたら、窓を出すかを決めて、ここに足す
     const foot = [...d.querySelectorAll("main > footer > button:not([data-go])")].map((b) => b.id);
     const asks = ["go", "ggo", "tgo", "igo", "xgo", "kgo", "lgo"];
-    const free = ["bundo", "sback", "sgo", "rgo", "wpaper", "ugo", "pback", "pprint", "lundo"];
+    const free = ["bundo", "sback", "sgo", "rgo", "wpaper", "ugo", "pback", "pprint"];
     eq(foot.toSorted(), [...asks, ...free].toSorted());
     receiving();
     const was = $("box").innerHTML;
@@ -404,8 +404,8 @@ const SCENES = {
     press("pane", "選び直す");
     press("pane", "売価を変える");
     for (const [v, t] of [
-      [250, /^売価が今の半分以下。売価が原価より安い/],
-      [319, /^売価が原価より安い/],
+      [250, /^売価が今の半分以下。売価が原価の320円より安い/],
+      [319, /^売価が原価の320円より安い/],
       [1000, /^売価が今の2倍/],
     ]) {
       type(v);
@@ -452,7 +452,7 @@ const SCENES = {
     press("pane", "500円のまま売る");
     click($("go"));
     left(2);
-    assert.match(line("コットン糸 青").at(-1), /^売価が原価より安い/);
+    assert.match(line("コットン糸 青").at(-1), /^売価が原価の510円より安い/);
     assert.doesNotMatch(line(white).at(-1), /売価/);
     ok();
     left(1);
@@ -486,7 +486,7 @@ const SCENES = {
     nav("商品");
     tags();
     yes($);
-    eq(text("gwill"), "1商品の値札を替えました。レジも変わりました。");
+    assert.match(text("gpane"), /^1商品の値札を替えましたレジも変わりました。/);
     at("青");
     eq(typed(), "700");
     press("pane", "この商品を消す");
@@ -826,7 +826,7 @@ const SCENES = {
     eq(news(), [
       "新しい商品。売価100円原価が50円から60円に上がった",
       "新しい商品。売価160円原価が50円から120円に上がった",
-      "売価が原価より安い合っている新しい商品。売価55円原価が50円から60円に上がった",
+      "売価が原価の60円より安い合っている新しい商品。売価55円原価が50円から60円に上がった",
       "新しい商品。売価—原価が300円から310円に上がった新しい売価がまだ",
     ]);
     click($("cstop"));
@@ -933,7 +933,7 @@ const SCENES = {
     ok(1);
     eq(text("cleft"), "直す行が1つ残ります。");
     click($("cgo"));
-    assert.match(text("kwill"), /40商品を登録しました。直す行が1つ/);
+    assert.match(text("kdone"), /40商品を登録しました残りの1行へ/);
     fail(); // 失敗した後に、窓に出ない JAN を直しても、窓からやり直す
     paste([wool(12345670, "番号の糸", 500, 300)]);
     click($("kgo"));
@@ -1139,7 +1139,7 @@ const SCENES = {
     tags();
     left(0);
     eq($("cdlg").className, "slim");
-    eq(line("コットン糸 赤"), ["1玉", "500円", "510円"]);
+    eq(line("コットン糸 赤"), ["1玉", "500円", "510円", "510円"]);
     assert.match(text("cyr"), /レジの売価も/);
     yes($);
     sell("コットン糸 赤", 300);
@@ -1148,9 +1148,9 @@ const SCENES = {
     sell("コットン糸 黒", 530);
     put($("q"), "コットン糸 黒");
     tags();
-    eq([$("cyr").hidden, line("コットン糸 黒")], [true, ["2玉", "520円", "530円"]]);
+    eq([$("cyr").hidden, line("コットン糸 黒")], [true, ["2玉", "520円", "530円", "520円"]]);
     yes($);
-    eq(text("gwill"), "1商品の値札を替えました。");
+    assert.match(text("gpane"), /^1商品の値札を替えました今のレジ/);
     nav("ホーム");
     click($("todo").querySelector("[data-go=link]"));
     click($("lgo"));
@@ -1161,11 +1161,11 @@ const SCENES = {
     );
     eq(line("コットン糸 赤").slice(0, 3), ["320円", "300円", "320円"]); // 値札がまだなので、レジは変わらない
     eq(line("コットン糸 白").slice(0, 3), ["530円", "510円", "510円"]);
-    assert.match(line("コットン糸 赤").at(-1), /売価が原価より安い/);
+    assert.match(line("コットン糸 赤").at(-1), /売価が原価の310円より安い/);
     yes($, 1);
     // 全部は届いていないので、全部合ったとは言わない
-    const told = () => ["lwill", "lnow", "lpane"].map(text);
-    eq(told(), ["5商品をアプリの売価にしました。", "", "合わせる商品はありませんホームへ"]);
+    const told = () => [text("lnow"), $("lpane").querySelector(".label").textContent];
+    eq(told(), ["", "レジの5商品が変わりました。"]);
     priced("コットン糸 赤", 300, "320円のまま");
     press("gpane", "替えた");
     conf("レジとのつながり", "見本：つながらないとき");
@@ -1174,7 +1174,7 @@ const SCENES = {
     left(1);
     eq(line("コットン糸 白").slice(0, 3), ["530円", "510円", "530円"]); // つながらない間は、どれも変わらない
     yes($, 1);
-    eq(told(), ["レジには、つながると届きます。", "", "合わせる商品はありませんホームへ"]);
+    eq(told(), ["", "レジには、つながると届きます。"]);
     priced("コットン糸 白", 510, "530円のまま");
     conf("レジとのつながり", "見本：つながった");
     priced("コットン糸 白", 510);
@@ -1186,7 +1186,7 @@ const SCENES = {
     click($("lgo"));
     eq(line("コットン糸 赤").slice(0, 3), ["320円", "320円", "320円"]);
     yes($);
-    eq(told().slice(0, 2), ["4商品をアプリの売価にしました。", "全部合いました。"]);
+    eq(told(), ["全部合いました。", "レジの4商品が変わりました。"]);
     paste([tape]);
     click($("kgo"));
     yes($);
@@ -1226,7 +1226,7 @@ const SCENES = {
     for (let k = 0; k < full; k++) ok(k);
     left(0);
     click($("cgo"));
-    assert.match(text("twill"), new RegExp(`${names.length}商品を在庫なしに`));
+    assert.match(text("tpane"), new RegExp(`${names.length}商品を在庫なしに`));
     const close = () => {
       fail();
       nav("棚卸し");

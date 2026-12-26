@@ -47,6 +47,28 @@ export interface Win {
   heads: [string, number?, string?][];
   rows: Row[];
 }
+/** 数と、小さく添える単位 */
+const show = (x: Cell): ReactNode =>
+  Array.isArray(x) ? (
+    <>
+      {x[0]}
+      <small className="u">{x[1]}</small>
+    </>
+  ) : (
+    x
+  );
+/** 決めた後に出す表（Table へ渡す）。窓で見せた行と値を、変える前に取っておく */
+export interface Kept {
+  heads: string[];
+  rows: [string, ...ReactNode[]][];
+}
+export const kept = (w: Win, ...cols: string[]): Kept => ({
+  heads: ["商品", ...cols],
+  rows: w.rows.map((r) => [
+    r.name,
+    ...cols.map((t) => show(r.c[w.heads.findIndex((h) => h[0] === t) - 1])),
+  ]),
+});
 export const PRICES: Win["heads"] = [
   ["商品"],
   ["今の売価", 122, "num was"],
@@ -272,14 +294,7 @@ function Body({ w, n }: { w: Win; n: number }) {
                       </th>
                       {r.c.map((x, k) => (
                         <td className={w.heads[k + 1][2] ?? ""} key={k}>
-                          {Array.isArray(x) ? (
-                            <>
-                              {x[0]}
-                              <small className="u">{x[1]}</small>
-                            </>
-                          ) : (
-                            x
-                          )}
+                          {show(x)}
                         </td>
                       ))}
                       {has && <Why r={r} k={rows.indexOf(r)} />}

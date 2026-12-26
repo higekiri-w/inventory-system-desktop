@@ -24,7 +24,7 @@ it("画面の欄・ボタンと覚える物は、全部 kinds.json に在る", a
 it("どこからも呼ばない部品の欄と、どの形で書いた変数も集める", () => {
   const ui = path.join(tmp, "ui");
   fs.mkdirSync(path.join(ui, "data"), { recursive: true });
-  const never = `export const Never = () => <b><input /><textarea /><Btn act="back" /><Undo /></b>;`;
+  const never = `export const Never = () => <b><input /><textarea /><Btn act="back" /><Undo /><Stepper /></b>;`;
   const vars = `let make: () => null = () => null;
 const memo: Record<string, number> = {};
 memo.a = 1;
@@ -36,7 +36,7 @@ Object.assign(size, { wide: 400 });`;
   fs.writeFileSync(path.join(ui, "data-grid.ts"), other);
   fs.writeFileSync(path.join(ui, "data/x.ts"), "let seed = 0;");
   const kept = ["a make", "a memo", "a cache", "a size", "data-grid folded"];
-  const parts = ["31 の input", "40 の textarea", "52 の Btn", "70 の Undo"].map(
+  const parts = ["31 の input", "40 の textarea", "52 の Btn", "70 の Undo", "78 の Stepper"].map(
     (x) => `a.tsx:1:${x}`,
   );
   expect(read(ui)).toEqual({ parts, kept });
@@ -95,7 +95,7 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
   const result = async (
     scene: string,
-    { at = "", focus = true, ids = "abc", check = "自己検査 合格: 見本" } = {},
+    { at = "", focus = true, ids = "abc", stop = false, check = "自己検査 合格: 見本" } = {},
   ) => {
     const settings = {
       enableJavaScriptEvaluation: true,
@@ -109,6 +109,7 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       top.document.hasFocus = () => focus;
       if (at) w.dispatchEvent(new w.Event("blur"));
       top.document.hasFocus = () => true; // 結果が出る前に戻る
+      if (stop) throw new Error("道の途中");
       const d = frame.document;
       for (const id of ids) {
         for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
@@ -130,6 +131,10 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   expect(await result("bad")).toBe("ERROR 画面の中で例外 Error: 開き終わる前");
   expect(await result("", { at: "page", focus: false })).toBe(lost);
   expect(await result("", { at: "frame", focus: false })).toBe(lost);
+  // 焦点が外れて道が止まったら、そちらを先に言う
+  const stop = { focus: false, stop: true };
+  expect(await result("", { at: "page", ...stop })).toBe(`${lost}。その後、Error: 道の途中`);
+  expect(await result("", stop)).toBe("ERROR Error: 道の途中");
   expect(await result("", { at: "page" })).toBe(done); // page と中の画面の間の移動
   expect(await result("", { at: "frame" })).toBe(done);
   expect(await result("", { ids: "ac" })).toBe("ERROR 測れなかった画面と窓: b");

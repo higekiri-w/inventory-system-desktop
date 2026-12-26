@@ -41,6 +41,11 @@ const windows = [
   "値札・レジ・在庫なしと、窓を出さない保存",
 ].map((name, scene): [string, number] => [name, scene]);
 
+/** after.mjs の場面の順 */
+const after = ["二度押し", "まとめて登録", "全部の値札", "在庫なし", "レジ", "仕入れへ戻る"].map(
+  (name, scene): [string, number] => [name, scene],
+);
+
 describe("下絵 45 と同じに動く", () => {
   it("検査は 19 本ある", () => {
     expect(checks).toHaveLength(19);
@@ -53,6 +58,9 @@ describe("下絵 45 と同じに動く", () => {
   });
   it.concurrent.each(windows)("確認の窓（D-207）、操作のたびに同じ: %s", async (_, scene) => {
     await same(path.join(here, "confirm.mjs"), scene);
+  });
+  it.concurrent.each(after)("決めた後（D-215）、操作のたびに同じ: %s", async (_, scene) => {
+    await same(path.join(here, "after.mjs"), scene);
   });
   it.concurrent.each(seeds)("乱数の操作のたびに同じ: 種 %i", async (seed) => {
     await same(path.join(here, "walk.mjs"), seed);
