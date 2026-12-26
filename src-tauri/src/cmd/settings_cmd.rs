@@ -33,6 +33,8 @@ pub struct LogQuery {
 #[derive(Debug, serde::Deserialize, specta::Type)]
 pub struct RestoreBackupRequest {
     pub backup_path: String,
+    /// 画面が、復元 1 回ごとに作る番号（71 MNT-01-D19）
+    pub request_id: String,
 }
 
 #[derive(Debug, serde::Deserialize, specta::Type)]
@@ -81,10 +83,11 @@ fn validation(message: &str) -> CmdError {
 }
 
 /// 保存先が原因でない自動の控えの失敗の固定の文（43 §43.7）
-const AUTO_BACKUP_FAILED: &str = "自動の控えをとれませんでした";
+const AUTO_BACKUP_FAILED: &str = "自動のバックアップをとれませんでした";
 
 /// 控えを読めないときの固定の文（43 §43.8.5 のエラーの写像）
-const UNREADABLE_BACKUP: &str = "この控えを読めませんでした。別の控えを選んでください。";
+const UNREADABLE_BACKUP: &str =
+    "このバックアップを読めませんでした。別のバックアップを選んでください。";
 
 /// 書く先の固定の失敗を 43 §43.6 の固定の文へ写す
 fn backup_dir_error(error: backup::BackupDirError) -> CmdError {
@@ -290,7 +293,7 @@ pub fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, C
 }
 
 /// バックアップを作成する（§43.6）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn create_backup(
     state: State<AppState>,
@@ -448,8 +451,31 @@ pub fn get_effective_backup_dir(
     Ok(backup_dir.to_string_lossy().to_string())
 }
 
+/// 今の店のデータについて、バックアップの画面が見せる値（§43.8.0）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct BackupScreenState {
+    /// 最後の記録の時刻。バックアップの確かめと同じ関数で読む
+    pub last_operation_at: Option<String>,
+    /// 戻した後のバックアップの印（71 MNT-01-D17）
+    pub restored_backup: Option<String>,
+}
+
+/// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, CmdError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    Ok(BackupScreenState {
+        last_operation_at: backup::last_operation_at(&conn).map_err(db_err)?,
+        restored_backup: backup::restored_backup(&conn).map_err(db_err)?,
+    })
+}
+
 /// バックアップ一覧を取得する（§43.8）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_backups(
     state: State<AppState>,
@@ -474,6 +500,13 @@ fn list_backups_core<R: tauri::Runtime>(
         backup::exempt_from_cleanup(Path::new(&listed.file_path));
     }
     Ok(backups)
+}
+
+/// 差してある USB メモリのバックアップの一覧（§43.8、71 §71.11.6a）。DB を使わない
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_medium_backups() -> Result<Vec<backup::BackupInfo>, CmdError> {
+    Ok(offsite::list_medium_backups())
 }
 
 /// 控えを変えずに確かめる（§43.8.5、71 §71.12）
@@ -579,23 +612,68 @@ pub fn check_backup_dir_choice(request: BackupDirChoiceRequest) -> Result<(), Cm
     offsite::check_backup_dir_choice(Path::new(&request.selected_path)).map_err(offsite_error)
 }
 
+/// 最後に受けた復元の番号と、その結果。結果が無いのは、途中で落ちたとき
+type LastRestore = Option<(
+    String,
+    Option<Result<backup::RestoreBackupResult, CmdError>>,
+)>;
+static LAST_RESTORE: std::sync::Mutex<LastRestore> = std::sync::Mutex::new(None);
+
+/// 同じ番号の復元は 1 回だけ動かし、もう一度来たら、持っている結果を返す（71 MNT-01-D19）。
+/// Tauri は、画面が返事を読めないと、同じ要求をもう 1 度送る
+fn restore_once(
+    last: &std::sync::Mutex<LastRestore>,
+    request_id: String,
+    restore: impl FnOnce() -> Result<backup::RestoreBackupResult, CmdError>,
+) -> Result<backup::RestoreBackupResult, CmdError> {
+    // 初めから終わりまで持つので、1 回目が動いている間に来た物は、ここで待つ。poison でも中の番号を読む
+    let mut last = last
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match &*last {
+        Some((id, result)) if *id == request_id => {
+            return result.clone().unwrap_or_else(|| {
+                let detail = "同じ番号の復元が、結果を残さずに途中で落ちている".to_string();
+                Err(terminal_restore_error(
+                    backup::RestoreError::DurabilityUnknown(detail),
+                ))
+            });
+        }
+        _ => *last = Some((request_id.clone(), None)),
+    }
+    let result = restore();
+    *last = Some((request_id, Some(result.clone())));
+    result
+}
+
 /// バックアップから復元する（§43.9）
-///
-/// DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
-/// **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn restore_backup(
     state: State<AppState>,
     app_handle: tauri::AppHandle,
     request: RestoreBackupRequest,
 ) -> Result<backup::RestoreBackupResult, CmdError> {
+    restore_once(&LAST_RESTORE, request.request_id, || {
+        run_restore(&state, &app_handle, &request.backup_path)
+    })
+}
+
+/// 復元の 1 回の中身
+///
+/// DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
+/// **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
+fn run_restore(
+    state: &AppState,
+    app_handle: &tauri::AppHandle,
+    backup_path: &str,
+) -> Result<backup::RestoreBackupResult, CmdError> {
     let app_data = app_handle
         .path()
         .app_data_dir()
         .map_err(|e| CmdError::internal("アプリデータの保存先を取得できませんでした", e))?;
     let db_path = app_data.join("inventory.db");
-    let backup_path = std::path::Path::new(&request.backup_path);
+    let backup_path = std::path::Path::new(backup_path);
 
     // Mutex ロック取得
     let mut guard = state
@@ -922,7 +1000,7 @@ mod tests {
             assert_eq!(error.kind, CmdErrorKind::Validation);
             assert_eq!(
                 error.message,
-                "この控えを読めませんでした。別の控えを選んでください。"
+                "このバックアップを読めませんでした。別のバックアップを選んでください。"
             );
             assert_eq!(error.error_id, None);
         }
@@ -973,10 +1051,15 @@ mod tests {
 
     #[test]
     fn test_inspect_backup_cmd_req901_runs_off_main_thread() {
-        // REQ-901 / 43 §43.8.2「実行の thread」: D-114 の command は main thread で動かない
+        // REQ-901 / 43 §43.8.2「実行の thread」: 待つ command は main thread で動かない
         let file = syn::parse_file(include_str!("settings_cmd.rs")).unwrap();
-        // runtime (a) の 1 command と、(b) の残りの 5 command
+        // バックアップの画面が呼ぶ command。戻す間も、戻した直後に時計がとる間も、DB の Mutex を待つ
         let names = vec![
+            "create_backup",
+            "restore_backup",
+            "list_backups",
+            "list_medium_backups",
+            "get_backup_screen_state",
             "inspect_backup",
             "prepare_offsite_medium",
             "get_offsite_backup_status",
@@ -1629,6 +1712,183 @@ mod tests {
     }
 
     #[test]
+    fn test_list_medium_backups_req901_d18_listed_survive_medium_cleanup() {
+        // REQ-901 / MNT-01-D16・D18: 返した名は、30 本を超えても残る。一覧に出していない古い物は消える
+        let (_db, conn) = setup_test_db();
+        let (data, app, app_data, backup_dir) = timer_app(conn);
+        let root = offsite_medium_root(data.path());
+        let _media = mnt::offsite::set_test_media(vec![root.clone()], |_| {});
+        mnt::offsite::prepare_offsite_medium(&app_data, &backup_dir, &root).unwrap();
+        let medium = root.join("InventoryBackup");
+        let listed = [
+            "inventory_backup_20200104_010204.db",
+            "inventory_backup_20200104_010203.db",
+        ];
+        let other = "inventory_backup_20200104_010205.db";
+        place_good_backups(&app, &backup_dir, &[&medium], &listed);
+        let found: Vec<String> = list_medium_backups()
+            .unwrap()
+            .into_iter()
+            .map(|b| b.file_name)
+            .collect();
+        assert_eq!(found, listed);
+        place_good_backups(&app, &backup_dir, &[&medium], &[other]);
+        for day in 1..=29 {
+            std::fs::write(
+                medium.join(format!("inventory_backup_202002{day:02}_000000.db")),
+                b"x",
+            )
+            .unwrap();
+        }
+        auto_backup_tick(app.handle());
+        assert_eq!(failure(&app), None);
+        assert!(listed.iter().all(|name| medium.join(name).exists()));
+        assert!(!medium.join(other).exists());
+        assert_eq!(official(&medium).len(), 32);
+    }
+
+    #[test]
+    fn test_restore_mark_req901_d17_next_tick_takes_the_restored_content() {
+        // REQ-901 / MNT-01-D17: 戻した後に、操作ログを書けなくても、DB を開き直しても、最初の回が戻した中身でとる。
+        // 印に前の名が入ったバックアップへ戻しても、また 1 本とる。戻せなかった後は、印が変わらない
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inventory.db");
+        let conn = db::init_database(path.to_str().unwrap()).unwrap();
+        let (_data, app, _app_data, backup_dir) = timer_app(conn);
+        let state = app.state::<AppState>();
+        let run = |sql: &str| state.db.lock().unwrap().execute_batch(sql).unwrap();
+        let supplier = |name: &str| {
+            run(&format!(
+                "INSERT INTO suppliers (name, created_at) VALUES ('{name}', '2026-12-26T00:00:00')"
+            ));
+        };
+        let mark = || {
+            get_backup_screen_state(app.state())
+                .unwrap()
+                .restored_backup
+        };
+        let made = || official(&backup_dir);
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(1100));
+        // 戻して、閉じて、開き直す
+        let restore = |backup: &Path| {
+            let mut guard = state.db.lock().unwrap();
+            let empty = rusqlite::Connection::open_in_memory().unwrap();
+            let result =
+                mnt_backup::restore_backup(std::mem::replace(&mut *guard, empty), backup, &path)
+                    .map(|_| ());
+            *guard = db::open_existing_database(path.to_str().unwrap()).unwrap();
+            result
+        };
+        // 自動を切ってあっても、とる
+        run("UPDATE app_settings SET value = '0' WHERE key = 'backup_enabled'");
+        supplier("戻した中身");
+        let first = PathBuf::from(
+            create_backup_at(&state.db.lock().unwrap(), &backup_dir)
+                .unwrap()
+                .file_path,
+        );
+        rusqlite::Connection::open(&first)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_log BEFORE INSERT ON operation_logs
+                 WHEN NEW.operation_type = 'backup_restore'
+                 BEGIN SELECT RAISE(ABORT, 'x'); END;",
+            )
+            .unwrap();
+        assert_eq!(mark(), None);
+
+        let mut chosen = first;
+        for round in 1..=2 {
+            supplier(&format!("消える {round}"));
+            let before = made();
+            restore(&chosen).unwrap();
+            assert_eq!(mark().as_deref(), Some(""), "{round}");
+            wait();
+            auto_backup_tick(app.handle());
+            assert_eq!(failure(&app), None, "{round}");
+            let name = made().into_iter().find(|n| !before.contains(n)).unwrap();
+            assert_eq!(mark(), Some(name.clone()), "{round}");
+            assert_eq!(made().len(), before.len() + 1, "{round}");
+            let names: String = rusqlite::Connection::open(backup_dir.join(&name))
+                .unwrap()
+                .query_row("SELECT group_concat(name) FROM suppliers", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(names, "戻した中身", "{round}");
+            wait();
+            auto_backup_tick(app.handle());
+            assert_eq!(made().len(), before.len() + 1, "{round}: 次の回はとらない");
+            // 次は、印に名が入った物へ戻す
+            chosen = PathBuf::from(
+                create_backup_at(&state.db.lock().unwrap(), &backup_dir)
+                    .unwrap()
+                    .file_path,
+            );
+        }
+
+        let (before, kept) = (mark(), made());
+        assert!(restore(&backup_dir.join("無い.db")).is_err());
+        assert_eq!(mark(), before);
+        wait();
+        auto_backup_tick(app.handle());
+        assert_eq!(made(), kept);
+    }
+
+    #[test]
+    fn test_restore_once_req901_d19_same_number_runs_once() {
+        // REQ-901 / MNT-01-D19: 同じ番号は 1 回だけ動かし、同じ結果を返す。動いている間に来た物は待つ。
+        // 途中で落ちた番号は、分からないと返す。違う番号は動かす
+        let last = Mutex::new(None);
+        let done = |at: &str| {
+            Ok(backup::RestoreBackupResult {
+                backup_created_at: at.to_string(),
+                missing_products: Vec::new(),
+            })
+        };
+        let again = |id: &str| restore_once(&last, id.to_string(), || done("もう一度動いた"));
+        let (started, wait_started) = std::sync::mpsc::channel();
+        let (finish, wait_finish) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let last = &last;
+            let first = scope.spawn(move || {
+                restore_once(last, "1".to_string(), || {
+                    started.send(()).unwrap();
+                    wait_finish.recv().unwrap();
+                    done("1 回目")
+                })
+            });
+            wait_started.recv().unwrap();
+            let second = scope.spawn(|| again("1"));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let early = second.is_finished();
+            finish.send(()).unwrap(); // 先に終わらせる。落ちた後に、1 回目を待ち続けない
+            assert!(!early, "1 回目が済む前に返した");
+            for run in [first, second] {
+                assert_eq!(run.join().unwrap().unwrap().backup_created_at, "1 回目");
+            }
+        });
+
+        let failed = || CmdError::restore_failed_recovered("戻せない");
+        let id = |result: Result<_, CmdError>| result.unwrap_err().error_id.unwrap();
+        let first = id(restore_once(&last, "2".to_string(), || Err(failed())));
+        assert_eq!(id(again("2")), first);
+        assert_eq!(again("3").unwrap().backup_created_at, "もう一度動いた");
+
+        let died = catch_unwind(AssertUnwindSafe(|| {
+            let _ = restore_once(&last, "4".to_string(), || panic!("probe"));
+        }));
+        assert!(died.is_err());
+        for _ in 0..2 {
+            assert_eq!(
+                again("4").unwrap_err().kind,
+                CmdErrorKind::RestoreDurabilityUnknown
+            );
+        }
+        assert_eq!(again("5").unwrap().backup_created_at, "もう一度動いた");
+    }
+
+    #[test]
     fn test_auto_backup_timer_req901_d16_failure_keeps_first_time_then_clears() {
         let (_db, conn) = setup_test_db();
         let (_data, app, app_data, backup_dir) = timer_app(conn);
@@ -1743,7 +2003,7 @@ mod tests {
             }
             assert_eq!(
                 failure(&app).map(|failure| failure.message),
-                is_local.then(|| "自動の控えをとれませんでした".to_string()),
+                is_local.then(|| "自動のバックアップをとれませんでした".to_string()),
                 "{section}"
             );
             if point == "medium:before_copy" {
@@ -1826,7 +2086,7 @@ mod tests {
         auto_backup_tick(app.handle());
         assert_eq!(
             failure(&app).unwrap().message,
-            "自動の控えをとれませんでした"
+            "自動のバックアップをとれませんでした"
         );
         assert_eq!(official(&root.join("InventoryBackup")), [old]);
     }

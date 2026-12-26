@@ -54,7 +54,7 @@ pub enum CmdErrorKind {
 /// UI向け構造化エラー
 ///
 /// docs/function-design/40-cmd-product.md §5.3
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct CmdError {
     /// エラー分類
     pub kind: CmdErrorKind,
