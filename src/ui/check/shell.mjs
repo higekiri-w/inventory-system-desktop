@@ -276,6 +276,39 @@ const SCENES = [
       eq(goods || no === "—" || pane().includes(`JAN ${no}`), true, `${name} の JAN`);
       eq(goods && pane().includes("JAN"), false, `${name} の JAN は、商品の画面で読む`);
     }
+    // 棚卸しの前回: 1 商品の面が出ない 2 つの場面でも、押した行の名と前回が、右の枠のいちばん上に出る
+    const t = await at(960);
+    const rows = t.$("tlist").children;
+    const readPrev = (least) => {
+      eq(rows.length >= least, true, `行が ${rows.length} しか無い`);
+      for (let k = 0; k < rows.length; k++) {
+        const want = `${rows[k].dataset.name} 前回 ${rows[k].children[3].textContent.replace("—", "なし")}`;
+        t.$("tpane").scrollTop = 50;
+        t.click(rows[k].querySelector("td"));
+        const [name, list] = t.$("tpane").firstElementChild.children;
+        const [dt, dd] = list?.querySelectorAll("dt, dd") ?? [];
+        eq(
+          `${name?.textContent} ${dt?.textContent} ${dd?.textContent.replace(/(\d)\D+$/, "$1")}`,
+          want,
+        );
+        eq(t.$("tpane").scrollTop, 0, "下まで動かしてあっても、上に戻す");
+      }
+    };
+    t.nav("棚卸し");
+    t.click(t.$("tzerob"));
+    readPrev(14);
+    eq(t.$("tpane").textContent.includes(`チェックした${rows.length}商品`), true);
+    t.click(t.$("tzerob"));
+    t.click(t.$("tall"));
+    for (let b; (b = t.d.querySelector("#tlist input.blank")); ) {
+      b.focus();
+      t.put(b, 1);
+      t.click(t.$("tgo"));
+    }
+    t.click(t.$("tgo"));
+    t.click(t.$("tgo"));
+    eq(t.$("tnow").textContent, "終わりました。");
+    readPrev(16);
     // 金額だけの会計は、数が 1 でなくても、一覧と同じに単価と数を出さない
     const two = await at(960, "", (js) =>
       js.replace(/(["']{2}, (?:n: )?)1(, (?:yen: )?500\b)/, "$12$2"),

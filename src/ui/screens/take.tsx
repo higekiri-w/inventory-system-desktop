@@ -385,7 +385,8 @@ function register() {
 }
 function listClick(e: MouseEvent) {
   const i = itemAt(e);
-  if (!S.takeDone) trOf(e)?.querySelector("input")?.focus();
+  trOf(e)?.querySelector("input")?.focus();
+  $("tpane").scrollTop = 0; // 押した行の名と前回は、いちばん上に出る
   if (S.tzero && i) {
     if (!S.tset.delete(i)) S.tset.add(i);
     tpaint();
@@ -523,6 +524,17 @@ function Left({ id, left, children }: { id: string; left: boolean; children: Rea
 }
 
 // ---- 右の面
+const prevRow = (i: Item): [string, string] => [
+  "前回",
+  i.prev === null ? "なし" : `${i.prev}${i.unit}`,
+];
+/** 1 商品の面が出ない間も、押した行の前回を読めるようにする。狭い窓では、一覧の前回の列を隠すため */
+const Prev = ({ i }: { i: Item }) => (
+  <div style={{ marginBottom: 22 }}>
+    <h3 style={{ marginTop: 0 }}>{i.name}</h3>
+    <Slim rows={[prevRow(i)]} />
+  </div>
+);
 /** アプリに数が残っている商品を先に見せる */
 function Zero() {
   const v = [...S.tset].sort((a, b) => have(b) - have(a));
@@ -636,7 +648,7 @@ function One({ i }: { i: Item }) {
         rows={[
           [i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`],
           ["原価", `${i.cost}円`],
-          ["前回", i.prev === null ? "なし" : `${i.prev}${i.unit}`],
+          prevRow(i),
           ["メーカー", i.supplier || "なし"],
           ...(late ? [["翌年に払う分", `${late}${i.unit}`] as [string, string]] : []),
         ]}
@@ -679,7 +691,13 @@ function press(e: MouseEvent) {
 }
 function Shown() {
   const i = pick();
-  if (S.tzero) return <Zero />;
+  if (S.tzero)
+    return (
+      <>
+        {i && <Prev i={i} />}
+        <Zero />
+      </>
+    );
   if (done)
     return (
       <>
@@ -695,7 +713,14 @@ function Shown() {
         <p style={{ marginTop: 8 }}>商品を登録すると、ここで数えられます。</p>
       </>
     );
-  return S.closing || S.takeDone ? <Sum /> : <One i={i} />;
+  return S.closing || S.takeDone ? (
+    <>
+      {S.takeDone && <Prev i={i} />}
+      <Sum />
+    </>
+  ) : (
+    <One i={i} />
+  );
 }
 function Detail() {
   const n = paneView.useKey();

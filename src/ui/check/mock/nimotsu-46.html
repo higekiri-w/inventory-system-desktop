@@ -1189,24 +1189,27 @@ function tmakers() {
 }
 const tmark = () => $("tlist").querySelectorAll("tr").forEach(r => r.classList.toggle("cur", !tdone && !closing && r.dataset.name === tpick?.name));
 const row = i => i && [...$("tlist").children].find(r => r.dataset.name === i.name);
+const prevRow = i => ["前回", i.prev == null ? "なし" : `${i.prev}${i.unit}`];
+// 1 商品の面が出ない間も、押した行の前回を読めるようにする。狭い窓では、一覧の前回の列を隠すため
+const prevTop = i => i ? `<div style="margin-bottom:22px"><h3 style="margin-top:0">${i.name}</h3>${slim2([prevRow(i)])}</div>` : "";
 function tpaneDraw() {
   if (tzero) {
     const v = [...tset].sort((a, b) => have(b) - have(a));  // アプリに数が残っている商品を先に見せる
-    $("tpane").innerHTML = `<h2 tabindex="-1">在庫なしを選ぶ</h2><p style="margin-top:8px">棚にない商品に、チェックを入れます。入れなかった商品は、まだのまま残ります。</p>${v.length ? `<h3>チェックした${v.length}商品</h3>${slim2(v.slice(0, 12).map(i => [i.name, have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "—"]))}${v.length > 12 ? `<p class="quiet">ほか${v.length - 12}商品</p>` : ""}` : ""}`; return;
+    $("tpane").innerHTML = `${prevTop(tpick)}<h2 tabindex="-1">在庫なしを選ぶ</h2><p style="margin-top:8px">棚にない商品に、チェックを入れます。入れなかった商品は、まだのまま残ります。</p>${v.length ? `<h3>チェックした${v.length}商品</h3>${slim2(v.slice(0, 12).map(i => [i.name, have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "—"]))}${v.length > 12 ? `<p class="quiet">ほか${v.length - 12}商品</p>` : ""}` : ""}`; return;
   }
   if (tdone) { $("tpane").innerHTML = `<h2 tabindex="-1">${tdone[1].length}商品を在庫なしにしました</h2><p class="label">「全部」から直せます。</p>${table(...tdone)}`; return; }
   if (!tpick) { $("tpane").innerHTML = `<h2 tabindex="-1">まだ商品がありません</h2><p style="margin-top:8px">商品を登録すると、ここで数えられます。</p>`; return; }
   const i = tpick, prev = total(all().map(x => ({ n: x.prev ?? 0, cost: x.cost })));
   if (closing || takeDone) {
     const t = tfix ?? tdata(), v = takeDone ? [] : lates();
-    $("tpane").innerHTML = `<h2 tabindex="-1">原価の合計</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(t.sum)}</p><p class="quiet">前回は${yen(prev)}でした。</p>${t.late.length || v.length ? slim2([["数えた分", yen(t.gross)], ["翌年に払う分", t.gross > t.sum ? `−${yen(t.gross - t.sum)}` : "0円"]]) : ""}`
+    $("tpane").innerHTML = `${takeDone ? prevTop(tpick) : ""}<h2 tabindex="-1">原価の合計</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(t.sum)}</p><p class="quiet">前回は${yen(prev)}でした。</p>${t.late.length || v.length ? slim2([["数えた分", yen(t.gross)], ["翌年に払う分", t.gross > t.sum ? `−${yen(t.gross - t.sum)}` : "0円"]]) : ""}`
       + (v.length ? `<h3>締め日の後に届いた仕入れ</h3>${v.map(({ d, l }, k) => `<div class="ny"><span>${l.i.name}<small>${l.put}${l.i.unit}　${d.house} ${d.day}</small></span><span class="seg">${[["late", "翌年", !l.inYear], ["inyear", "年内", l.inYear]].map(([a, w, on]) => `<button type="button" data-act="${a}" data-k="${k}" aria-pressed="${!!on}" aria-label="${l.i.name}は${w}に払う">${w}</button>`).join("")}</span></div>`).join("")}` : "")
       + (takeDone ? told("この額で終えました。") + `<div class="ask">${btn("tpaper", tprinted ? "一覧の紙をもう一度見る" : "一覧の紙を見る", "main")}</div>` : ask("この額で終えますか", `<p>終えると、数えた数は後から直せません。</p>`, btn("stay", "まだ終えない")));
     return;
   }
   const late = R2(lates().reduce((n, { l }) => n + (l.i === i && !l.inYear ? l.put : 0), 0));
   $("tpane").innerHTML = `<h2 tabindex="-1">${i.name}</h2><p class="label">アプリの数</p><p class="big">${draft === null ? have(i) : pair(have(i), draft, "アプリの数", "数えた数")}<small>${i.unit}</small></p>
-    ${slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ["原価", `${i.cost}円`], ["前回", i.prev == null ? "なし" : `${i.prev}${i.unit}`], ["メーカー", i.supplier || "なし"], ...(late ? [["翌年に払う分", `${late}${i.unit}`]] : [])])}`
+    ${slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ["原価", `${i.cost}円`], prevRow(i), ["メーカー", i.supplier || "なし"], ...(late ? [["翌年に払う分", `${late}${i.unit}`]] : [])])}`
     + (draft !== null ? told(`${draft}${i.unit}で保存します。`)
       : i.again ? ask("もう一度数える", `<p>${i.again}</p>`)
       : i.count === null ? told(`${soldToday(i) > 0 ? `今日、${soldToday(i)}${i.unit}売れました。` : ""}${late ? "箱のままの分も合わせた数を打ってください。" : "今、棚にある数を打ってください。"}`) + `<div class="ask">${btn("zero", "在庫なし（0にする）")}</div>`
@@ -1247,7 +1250,7 @@ function onward() {
   if (r) r.querySelector("input").focus(); else ($("tgo").hidden ? $("tq") : $("tgo")).focus();
 }
 $("tlist").addEventListener("focusin", e => { const i = view.find(x => x.name === e.target.closest("tr").dataset.name); if (i && (i !== tpick || closing)) { if (lostBy && draft !== null) row(tpick)?.querySelector("input").focus(); else tselect(i); } });
-$("tlist").addEventListener("click", e => { if (!takeDone && !e.target.closest("th")) e.target.closest("tr")?.querySelector("input")?.focus(); });
+$("tlist").addEventListener("click", e => { if (!e.target.closest("th")) e.target.closest("tr")?.querySelector("input")?.focus(); $("tpane").scrollTop = 0; });  // 押した行の名と前回は、いちばん上に出る
 $("tlist").addEventListener("input", e => {
   const v = amount(e.target.value, tpick.unit), big = v >= 1e4;
   draft = v !== null && !big ? v : null;
