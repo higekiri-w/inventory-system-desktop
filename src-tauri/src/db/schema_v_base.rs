@@ -365,9 +365,8 @@ INSERT INTO app_settings (key, value, updated_at) VALUES
 ('stock_low_threshold',        '3',     '2026-04-03T00:00:00'),
 ('stock_low_threshold_fabric', '500',   '2026-04-03T00:00:00'),
 ('backup_enabled',             '1',     '2026-04-03T00:00:00'),
-('backup_time',                '23:00', '2026-04-03T00:00:00'),
+('backup_time',                '16:00', '2026-04-03T00:00:00'),
 ('backup_path',                '',      '2026-04-03T00:00:00'),
-('backup_retention_days',      '3',     '2026-04-03T00:00:00'),
 ('tax_rate_standard',          '10',    '2026-04-03T00:00:00'),
 ('tax_rate_reduced',           '8',     '2026-04-03T00:00:00'),
 ('log_retention_days',         '3000',  '2026-04-03T00:00:00');

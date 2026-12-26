@@ -251,7 +251,7 @@ export const commands = {
 	// 最後の失敗の、画面に出せる文
 	message: string,
 } | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
-	// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+	// 最後の記録の時刻、戻した後のバックアップの印、毎日の自動バックアップの決まりを返す（§43.8.0）
 	getBackupScreenState: () => typedError<BackupScreenState, CmdError>(__TAURI_INVOKE("get_backup_screen_state")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
@@ -389,6 +389,10 @@ export type BackupScreenState = {
 	last_operation_at: string | null,
 	// 戻した後のバックアップの印（71 MNT-01-D17）
 	restored_backup: string | null,
+	// 毎日の自動バックアップをとるか。時計と同じ関数で読む
+	auto_backup: boolean,
+	// 毎日とる時刻（HH:MM）。空か、時計が読めなければ無い
+	backup_time: string | null,
 };
 
 export type BatchAssignment = {

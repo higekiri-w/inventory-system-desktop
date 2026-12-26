@@ -423,6 +423,7 @@ CMD層のテストは主にBizError → CmdError変換とパラメータの受�
 | `test_create_backup_cmd11` | バックアップ作成とBackupResult返却 | REQ-905 |
 | `test_list_backups_cmd11` | バックアップ一覧の返却 | REQ-905 |
 | `test_auto_backup_timer_req901_d16_failure_*` ほか（71 §71.10） | 失敗の始まりと文、とれた後の `null` | REQ-901 |
+| `test_backup_screen_state_req901_time_is_what_the_timer_reads` | 自動でとるかと、とる時刻を、時計が読むとおりに返す | REQ-901 |
 
 UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchごとのassertionを保持。Test Design Matrix参照）:
 
