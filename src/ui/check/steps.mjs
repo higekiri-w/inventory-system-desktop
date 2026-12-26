@@ -1073,9 +1073,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   // 1 件だけの一覧では、移る先が無い。ばらす数を打ったまま絞り込みを開いて ↓ を押しても、選び直さず、数を残す
   put($("q"), "Dカン 15mm 10個入り");
   assert.equal(all().length, 1);
+  from(0); // 開いたままの絞り込みを閉じる
   click($("gpane").querySelector("[data-act=cut]"));
   put($("gpane").querySelector("[data-cut]"), 7);
   click($("nopen"));
+  assert.equal($("gpane").hidden, true);
   $("q").focus();
   for (const k of ["ArrowDown", "ArrowUp"]) key(k);
   click($("nopen"));
