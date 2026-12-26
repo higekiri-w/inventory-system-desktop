@@ -165,7 +165,7 @@ fn create_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result
 2. `backup_dir = app_data_dir.join("backups")` でバックアップディレクトリ決定
    - `backup_path`設定があればそちらを優先（空文字ならデフォルト使用）
 3. `mnt::backup::pin_backup_dir(&backup_dir)`（71 §71.4 の「書く先の固定」）で書く先を確かめ、`Err` なら下の固定の文の `validation` を返す（D-114。手動の backup で原因を名指す）
-4. `mnt::backup::create_backup(conn, &backup_dir)` を呼び出す（中で同じ固定と判定をもう一度行う）
+4. `mnt::backup::create_backup(conn, &backup_dir)` を呼び出す（中で同じ固定と判定をもう一度行う）。失敗は `internal` で「バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。」を返す。原因は診断ログにだけ書く
 
 | `BackupDirError` | `CmdError` | 固定の文 |
 |---|---|---|

@@ -547,7 +547,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | `test_check_auto_backup_req901_entry_error_propagates_without_creating_backup` | 個別entry errorをQueryFailedへ返し、create/cleanup副作用なし |
 | `test_check_auto_backup_req901_d17_*` | MNT-01-D17: 印が空なら、今日の分が在っても、自動を切ってあっても 1 本とって名を書き、次の回はとらない。とれなければ空のまま、次の回でとる。この回は掃除をしない。印が無いか名なら、ほかの条件のまま |
 | `test_restore_mark_req901_d17_*`（`cmd/settings_cmd.rs`） | MNT-01-D17: 戻した後に、操作ログを書けなくても、DB を開き直しても、最初の回が戻した中身でとる。印に前の名が入ったバックアップへ戻しても、また 1 本とる。戻せなかった後は、印が変わらない |
-| `test_restore_once_req901_d19_*`（`cmd/settings_cmd.rs`） | MNT-01-D19: 同じ番号は 1 回だけ動かし、同じ結果を返す。動いている間に来た物は待つ。途中で落ちた番号は `restore_durability_unknown`。違う番号は動かす |
+| `test_restore_once_req901_d19_*`・`test_restore_command_req901_d19_*`（`cmd/settings_cmd.rs`） | MNT-01-D19: command の口が、要求の番号を渡す。同じ番号は 1 回だけ動かし、同じ結果を返す。動いている間に来た物は待つ。途中で落ちた番号は `restore_durability_unknown`。違う番号は動かす |
 | `test_list_medium_backups_req901_d18_*`（`mnt/offsite.rs`・`cmd/settings_cmd.rs`） | MNT-01-D18: 記録の無い PC でも、目印のある USB メモリの正式な名の物だけを新しい順に返し、何も書かない。返した path で確かめが通る。返した名は、30 本を超えても残る |
 | `test_last_operation_req901_d9_*` | §71.12 手順 4: 最後の記録は、バックアップと復元を除く。今の DB と、バックアップの file で、同じ値になる |
 | `test_auto_backup_timer_req901_d16_*`（`cmd/settings_cmd.rs`） | MNT-01-D16: 起動の直後と間隔の後に動く。回が重なっても 1 本。DB を持つ操作を待つ。空の接続では何も作らない。一覧に出した控えと選んだ控えが、PC の中と USB メモリの掃除で残る。失敗の始まりと原因の文。どこで panic しても次の回・保存・確かめが動く。控えをとれない回も写す |

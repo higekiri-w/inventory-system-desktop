@@ -2208,7 +2208,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn test_list_medium_backups_req901_d18_needs_no_state_and_writes_nothing() {
         // REQ-901 / MNT-01-D18: 記録の無い PC でも、目印のある USB メモリの正式な名の物だけを新しい順に返し、
@@ -2252,6 +2251,7 @@ mod tests {
         assert!(list_with(&std_env(&[])).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn test_check_offsite_req901_d11_backup_dir_same_folder_writes_nothing() {
         // REQ-901 / MNT-01-D11 / 71 §71.11.4 手順 3: 同じ folder なら写さず・消さず、last_failure に残す

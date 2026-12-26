@@ -85,6 +85,10 @@ fn validation(message: &str) -> CmdError {
 /// 保存先が原因でない自動の控えの失敗の固定の文（43 §43.7）
 const AUTO_BACKUP_FAILED: &str = "自動のバックアップをとれませんでした";
 
+/// 保存先が原因でない、バックアップの失敗の固定の文（43 §43.6）
+const BACKUP_FAILED: &str =
+    "バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。";
+
 /// 控えを読めないときの固定の文（43 §43.8.5 のエラーの写像）
 const UNREADABLE_BACKUP: &str =
     "このバックアップを読めませんでした。別のバックアップを選んでください。";
@@ -108,7 +112,8 @@ fn create_backup_at(
     backup_dir: &Path,
 ) -> Result<backup::BackupResult, CmdError> {
     backup::pin_backup_dir(backup_dir).map_err(backup_dir_error)?;
-    backup::create_backup(conn, backup_dir).map_err(db_err)
+    backup::create_backup(conn, backup_dir)
+        .map_err(|error| CmdError::internal(BACKUP_FAILED, error))
 }
 
 /// PC の外の控えの失敗を 43 §43.8.2〜§43.8.7 のエラーの写像の表の固定の文へ写す（kind を足さない）
@@ -654,8 +659,17 @@ pub fn restore_backup(
     app_handle: tauri::AppHandle,
     request: RestoreBackupRequest,
 ) -> Result<backup::RestoreBackupResult, CmdError> {
-    restore_once(&LAST_RESTORE, request.request_id, || {
-        run_restore(&state, &app_handle, &request.backup_path)
+    restore_backup_core(&LAST_RESTORE, &state, &app_handle, request)
+}
+
+fn restore_backup_core<R: tauri::Runtime>(
+    last: &std::sync::Mutex<LastRestore>,
+    state: &AppState,
+    app_handle: &tauri::AppHandle<R>,
+    request: RestoreBackupRequest,
+) -> Result<backup::RestoreBackupResult, CmdError> {
+    restore_once(last, request.request_id, || {
+        run_restore(state, app_handle, &request.backup_path)
     })
 }
 
@@ -663,9 +677,9 @@ pub fn restore_backup(
 ///
 /// DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
 /// **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
-fn run_restore(
+fn run_restore<R: tauri::Runtime>(
     state: &AppState,
-    app_handle: &tauri::AppHandle,
+    app_handle: &tauri::AppHandle<R>,
     backup_path: &str,
 ) -> Result<backup::RestoreBackupResult, CmdError> {
     let app_data = app_handle
@@ -1763,9 +1777,13 @@ mod tests {
             ));
         };
         let mark = || {
-            get_backup_screen_state(app.state())
-                .unwrap()
-                .restored_backup
+            let screen = get_backup_screen_state(app.state()).unwrap();
+            // 最後の記録は、確かめと同じ関数で読む（バックアップの記録を入れない）
+            assert_eq!(
+                screen.last_operation_at,
+                mnt_backup::last_operation_at(&state.db.lock().unwrap()).unwrap()
+            );
+            screen.restored_backup
         };
         let made = || official(&backup_dir);
         let wait = || std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -1886,6 +1904,64 @@ mod tests {
             );
         }
         assert_eq!(again("5").unwrap().backup_created_at, "もう一度動いた");
+    }
+
+    #[test]
+    fn test_restore_command_req901_d19_passes_the_number_of_the_request() {
+        // REQ-901 / MNT-01-D19: command の口が、要求の番号を渡す。同じ要求の 2 回目は DB を動かさず、
+        // 違う番号の要求は動かす
+        let (_data, app, app_data, backup_dir) =
+            offsite_app(rusqlite::Connection::open_in_memory().unwrap());
+        let state = app.state::<AppState>();
+        let path = app_data.join("inventory.db");
+        *state.db.lock().unwrap() = db::init_database(path.to_str().unwrap()).unwrap();
+        let chosen = create_backup_at(&state.db.lock().unwrap(), &backup_dir).unwrap();
+        let last = Mutex::new(None);
+        let restore = |id: &str| {
+            let request = RestoreBackupRequest {
+                backup_path: chosen.file_path.clone(),
+                request_id: id.to_string(),
+            };
+            restore_backup_core(&last, &state, app.handle(), request).unwrap();
+        };
+        let suppliers = || {
+            let conn = state.db.lock().unwrap();
+            conn.query_row("SELECT COUNT(*) FROM suppliers", [], |row| row.get(0))
+                .unwrap()
+        };
+        let add = || {
+            let conn = state.db.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO suppliers (name, created_at) VALUES ('後から', '2026-12-27T00:00:00')",
+            )
+            .unwrap();
+        };
+        let first: i64 = suppliers();
+        add();
+        restore("a");
+        assert_eq!(suppliers(), first);
+        add();
+        restore("a");
+        assert_eq!(suppliers(), first + 1, "同じ要求が、もう一度戻した");
+        restore("b");
+        assert_eq!(suppliers(), first);
+    }
+
+    #[test]
+    fn test_create_backup_req901_other_failures_say_so_in_plain_words() {
+        // REQ-901 / 43 §43.6: 保存先が原因でない失敗（空きが無いなど）も、店の人が読める文にする
+        let (dir, conn) = setup_test_db();
+        let _hook = mnt_backup::set_step_hook(|step, _| match step {
+            "vacuumed" => Err("database or disk is full".to_string()),
+            _ => Ok(()),
+        });
+        let error = create_backup_at(&conn, &dir.path().join("backups")).unwrap_err();
+        assert_eq!(error.kind, CmdErrorKind::Internal);
+        assert_eq!(
+            error.message,
+            "バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。"
+        );
+        assert!(error.error_id.is_some());
     }
 
     #[test]
