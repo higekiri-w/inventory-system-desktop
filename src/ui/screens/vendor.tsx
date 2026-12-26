@@ -11,7 +11,7 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { Btn, Err, H2, List, Pane, SearchBox, dataOf, view } from "../parts";
+import { Btn, Err, H2, List, Missing, Pane, SearchBox, dataOf, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
 import { S } from "../state";
 
@@ -21,7 +21,6 @@ S.vnew = false;
 let brand = true; // メーカーを見ている。false は問屋
 let picked: string | undefined = brands.at(0)?.name;
 let said = "";
-let query = "";
 /** 名前の欄のエラー */
 let bad: string | undefined;
 /** 取り消すボタンを出すか。右の面を作り直すときに決める */
@@ -29,6 +28,7 @@ let undoable = false;
 const vendorView = view();
 
 const list = (): { name: string }[] => (brand ? brands : houses);
+const hit = (x: { name: string }) => plain(x.name).includes(plain($("vq").value));
 const now = () => list().find((x) => x.name === picked);
 const used = (n: string) =>
   brand ? all().filter((i) => i.supplier === n).length : brands.filter((b) => b.house === n).length;
@@ -40,9 +40,18 @@ const close = () => {
 export function vpaint() {
   bad = undefined;
   undoable = !!S.vundo;
-  query = plain($("vq").value);
+  picked ??= list().find(hit)?.name;
   vendorView.redraw();
 }
+/** 探す字が変わったとき。選んだ相手が一覧から外れたら、一覧の初めの相手を選ぶ */
+const refind = () => {
+  if (!list().some((x) => x.name === picked && hit(x))) {
+    picked = undefined;
+    S.vmerge = S.vundo = null;
+    said = "";
+  }
+  vpaint();
+};
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
   close();
@@ -88,7 +97,7 @@ function Rows() {
   const all = brand
     ? brands.map((b) => ({ name: b.name, tie: b.house || "直接" }))
     : houses.map((h) => ({ name: h.name, tie: h.close }));
-  const v = n ? all.filter((x) => plain(x.name).includes(query)) : [];
+  const v = n ? all.filter(hit) : [];
   return (
     <List
       id="vlist"
@@ -216,7 +225,7 @@ function Body() {
   if (S.vnew) return <New />;
   return (
     <>
-      {x && <One name={x.name} />}
+      {x ? <One name={x.name} /> : list().length > 0 && <Missing id="vq" />}
       {undoable && (
         <p className="bare">
           <Btn act="vback" cls="undo">
@@ -356,7 +365,7 @@ export const Vendor = () => (
           autoComplete="off"
           placeholder="名前で探す"
           aria-label="取引先を探す"
-          onInput={vpaint}
+          onInput={refind}
         />
         <div className="seg">
           <Kind id="vb" on={true}>

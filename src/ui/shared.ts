@@ -31,6 +31,8 @@ export function amount(v: string, unit: string) {
 export function have(i: Item) {
   return R2(i.base);
 }
+/** 見せる在庫。数え直すまで決まらなければ「3〜5」 */
+export const stock = (i: Item) => i.range?.join("〜") ?? have(i);
 /** 数と単位の組を足す。m だけは混ぜずに、後ろへ分けて出す */
 export function both(v: [n: number, unit: string][], suffix = "") {
   const sum = (m: boolean) => R2(v.reduce((n, [x, unit]) => n + ((unit === "m") === m ? x : 0), 0));

@@ -531,6 +531,7 @@
       "goods chips",
       "goods sorted",
       "goods rows",
+      "goods drawn",
       "goods folds",
       "goods sort",
       "goods words",
@@ -552,7 +553,6 @@
       "take rows",
       "take cells",
       "take asked",
-      "vendor query",
       "vendor bad",
       "vendor undoable"
     ]
