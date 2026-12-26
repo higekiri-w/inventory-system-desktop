@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import assert from "node:assert";
+import "./assert.mjs";
 const { Window } = await import(
   createRequire(process.cwd() + "/package.json")
     .resolve("happy-dom")
@@ -46,6 +47,7 @@ for (const main of d.querySelectorAll("main")) {
     o = sales ? 1 : 0;
   main.append(grip);
   for (const e of main.children) {
+    if (e.tagName === "DIALOG") continue; // 開いた窓は、ます目の外に出る
     if (e !== grip) n++;
     // 1 列の画面の面（まとめて登録の結果）は、一覧と同じ場所に出る
     if (e.classList.contains("left") || (one && e.classList.contains("pane")))

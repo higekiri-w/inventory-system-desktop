@@ -53,6 +53,7 @@ async function compare() {
     const nav = (d) => [...d.querySelectorAll("nav button")];
     const rows = (d) => [...d.querySelectorAll("main:not([hidden]) tbody tr")];
     for (const [k, b] of nav(docs()[0]).entries()) {
+      if (b.dataset.go === "backup") continue; // 店のデータにつないだので、下絵と比べない（record.mjs と同じ）
       const go = () => docs().forEach((d) => nav(d)[k].click());
       go();
       await look(b.textContent);

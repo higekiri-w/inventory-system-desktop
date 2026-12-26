@@ -74,12 +74,6 @@ const receiving = () => {
   nav("仕入れ");
   row("blist", "12月22日");
 };
-const restore = () => {
-  nav("バックアップ");
-  row("ulist", "12月20日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月20日に戻す");
-};
 /** 棚卸しで数える */
 const count = (name, n) => {
   nav("棚卸し");
@@ -222,7 +216,7 @@ const SCENES = {
     });
     d.dispatchEvent(new w.Event("twice"));
     left(1);
-    eq(d.activeElement, $("cdlgt"));
+    assert.ok(d.activeElement === $("cdlgt"));
     eq(named("year"), ["伝票の日付は、12月20日までですか"]);
     eq(stops(), ["year yes", "year no", "clst", "cstop"]);
     assert.ok($("clst").getAttribute("aria-label"));
@@ -311,7 +305,7 @@ const SCENES = {
     assert.match(text("pane"), /コットン糸 赤44/);
     press("pane", "この仕入れを取り消す");
     eq(rows(), was);
-    eq(d.activeElement, $("go"));
+    assert.ok(d.activeElement === $("go"));
     look("go", 1); // 決めた後は、数えたかを聞き直す
     click($("go"));
     say(0, "yes");
@@ -375,18 +369,6 @@ const SCENES = {
     left(1);
     say(0, "yes");
     click($("cgo"));
-    restore(); // どの仕入れも、入れる前の数に戻る
-    eq([red, "コットン糸 白", "Dカン 15mm 10個入り"].map(stock), ["1玉", "5玉", "0袋"]);
-    nav("仕入れ");
-    row("blist", "12月19日");
-    assert.match(text("will"), /＋1点1商品/); // もう数えた分も、まだ入れていない形に戻る
-    nav("バックアップ"); // 1 回の「入れ直す」の中の順は変わらない
-    press("upane", "入れ直す");
-    eq(history(), [
-      ["−2", "1"],
-      ["＋1", "2"],
-      ["＋2", "1"],
-    ]);
   },
   /** 仕入れで打った売価。値札のボタンを押したときに、今の売価と原価に比べる */
   price() {
@@ -773,13 +755,6 @@ const SCENES = {
     eq([$("cdlg").open, $("lost").hidden, $("xdone").hidden], [false, true, false]);
     press("xdone", "取り消す");
     look("xgo", 1); // 決めた後は、前の印を使わない
-    // 戻した後も、前の印を使わない
-    click($("xgo"));
-    ok();
-    click($("cstop"));
-    restore();
-    nav("売価の一括変更");
-    look("xgo", 1);
   },
   /** 売価が空の商品の一括変更。比べる売価が無いので、原価とだけ比べる */
   blank() {

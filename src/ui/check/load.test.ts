@@ -61,6 +61,10 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
         name: `問屋${id}`,
         year_end_cutoff,
       }));
+    if (cmd === "list_backups" || cmd === "list_medium_backups") return [];
+    if (cmd === "get_backup_screen_state")
+      return { last_operation_at: null, restored_backup: null };
+    if (cmd === "get_auto_backup_failure") return null;
     throw new Error(`呼ばないはずの command: ${cmd}`);
   });
   return { calls, asked, state };
@@ -79,7 +83,7 @@ const find = (v: string) => {
   $("q").dispatchEvent(new Event("input", { bubbles: true }));
 };
 const shown = () => [...document.querySelectorAll("main")].filter((m) => !m.hidden);
-const seen = (e: Element) => !e.closest("[hidden]");
+const seen = (e: Element) => !e.closest("[hidden], dialog:not([open])");
 const text = (e?: Element | null) => e?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 async function open(until = "nav") {
   await import("../../main");
@@ -766,6 +770,10 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     click(b);
     const [m, ...rest] = shown();
     expect(rest).toEqual([]);
+    if (m.id === "backup")
+      await vi.waitFor(() => {
+        expect(text($("unow"))).toBe("まだバックアップはありません。");
+      });
     screens[text(b)] = `${text($("trail"))}: ${text(m).slice(0, 7)}`;
     for (const x of document.querySelectorAll("#bar button, main button"))
       if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
@@ -785,9 +793,15 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  expect(calls).toHaveLength(n);
+  // バックアップの画面は、開いたときに 4 つを読む。書く command は呼ばない
+  expect(calls.slice(n)).toEqual([
+    "get_backup_screen_state",
+    "get_auto_backup_failure",
+    "list_backups",
+    "list_medium_backups",
+  ]);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
-  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(9);
+  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(8);
   expect([...buttons].sort()).toEqual(
     [
       ...[
@@ -804,6 +818,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       // 取引先は、裏側へ書ける（partner.test.ts）
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "直接"],
       ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],
+      ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
     ].sort(),
   );
   // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024

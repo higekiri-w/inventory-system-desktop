@@ -366,7 +366,7 @@ ARCHITECTURE.md の 5 層分割（UI / CMD / BIZ / IO / MNT）に従い、`src-t
 
 ## 12. 画面
 
-下絵 46 から移した画面を、組ごとに本物のデータへつないでいる途中（[D-200](decision-log.md)）。アプリの窓で見るなら `npm run tauri dev`。商品と取引先は店のデータで動き、ほかの画面には「まだ使えません」と出る。`npm run dev` は、裏側が無いのでデータを読めない。見本のデータで全部の画面を見るなら、`node src/ui/check/build.mjs <出力.html>` で書き出した page をブラウザで開く。配布の build（`npm run tauri build`）は、全部の組をつなぐまで止まる。技術は [UI_TECH_STACK.md](UI_TECH_STACK.md)。
+下絵 46 から移した画面を、組ごとに本物のデータへつないでいる途中（[D-200](decision-log.md)）。アプリの窓で見るなら `npm run tauri dev`。商品・取引先・バックアップは店のデータで動き、ほかの画面には「まだ使えません」と出る。`npm run dev` は、裏側が無いのでデータを読めない。見本のデータで全部の画面を見るなら、`node src/ui/check/build.mjs <出力.html>` で書き出した page をブラウザで開く。配布の build（`npm run tauri build`）は、全部の組をつなぐまで止まる。技術は [UI_TECH_STACK.md](UI_TECH_STACK.md)。
 
 ---
 

@@ -43,7 +43,7 @@
 | REQ-902 | ログ管理（操作ログ記録/一覧/自動削除） | MNT-02 | 開発拡張 | required |
 | REQ-903 | マイグレーション/DB基盤（初期化/スキーマ更新） | MNT-03, IO-01 | 開発拡張 | required |
 | REQ-904 | 整合性チェック（在庫数突合/修復） | BIZ-07, UI-13 | 開発拡張 | required |
-| REQ-905 | 設定管理（設定CRUD/エラー変換） | CMD-11, UI-11a | 開発拡張 | required |
+| REQ-905 | 設定管理（設定CRUD/エラー変換） | CMD-11, CMD-14, UI-11a | 開発拡張 | required |
 | REQ-908 | 日付と番号で過去の会計を特定し、記録どおりに見られること | UI-09c（Square の ADR の L7） | 開発拡張（D-121、D-194） | deferred |
 
 ## 補足

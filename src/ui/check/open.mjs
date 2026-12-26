@@ -2,6 +2,7 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import { Window } from "happy-dom";
+import "./assert.mjs";
 import { shown } from "./tour.mjs";
 
 const html = fs.readFileSync(process.argv[2], "utf8");

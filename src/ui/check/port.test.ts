@@ -35,7 +35,7 @@ const windows = [
   "仕入れの 2 つの問いと、取り消し",
   "仕入れの中で変えた売価",
   "値札を替えた後の売価",
-  "一括変更の境、保存の失敗、戻した後",
+  "一括変更の境と、保存の失敗",
   "売価が空の商品",
   "まとめて登録の 40 商品と CSV",
   "値札・レジ・在庫なしと、窓を出さない保存",
@@ -95,6 +95,9 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   #root { display: contents; }
   /* まだつないでいない画面と、開けない画面 */
   .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
+  /* バックアップ。戻す間は、右の面を薄くしない */
+  main[inert]:has(.busy) { opacity: 1; }
+  #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
 `;
   expect(css(page)).toBe(
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
@@ -117,7 +120,9 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .readdirSync(src, { recursive: true, encoding: "utf8" })
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
-  expect(uses(call).sort()).toEqual(["load", "regist", "send"].map((f) => `ui/data/${f}.ts`));
+  expect(uses(call).sort()).toEqual(
+    ["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+  );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });
 

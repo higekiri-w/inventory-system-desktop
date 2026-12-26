@@ -2,10 +2,12 @@
 //!
 //! docs/function-design/38-biz-system-service.md に基づく実装。
 
+use crate::biz::register_link::LINK_KEY;
 use crate::biz::BizError;
 use crate::db::instore_code_repo::RESTORE_MISSING_PRODUCTS_KEY;
+use crate::db::register_items_repo::ITEMS_READ_KEY;
 use crate::db::register_sales_repo::LAST_READ_KEY;
-use crate::db::system_repo::{self, AppSetting, OperationLog};
+use crate::db::system_repo::{self, AppSetting, OperationLog, RESTORED_BACKUP_KEY};
 use crate::db::{DbConnection, PaginatedResult};
 
 const INVALID_DATE_MESSAGE: &str = "開始日・終了日はYYYY-MM-DD形式で入力してください";
@@ -13,16 +15,28 @@ const REVERSED_DATE_RANGE_MESSAGE: &str =
     "開始日は終了日と同じ日か、それより前の日付にしてください";
 const INVALID_BACKUP_RETENTION_DAYS_MESSAGE: &str = "保存日数は 1 以上の整数で入れてください";
 
-/// 全設定を取得する。
+/// 全設定を取得する。会計を読み終えた印（読めなかった記録の番号が入る）は返さない（§38.2）。
 pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError> {
-    system_repo::get_all_settings(conn).map_err(BizError::from)
+    let mut settings = system_repo::get_all_settings(conn)?;
+    settings.retain(|setting| setting.key != LAST_READ_KEY);
+    Ok(settings)
 }
 
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
-    // 会計を読み終えた印は、会計の保存だけが進める。先へ進むと、その間の会計を読まない（34）。
-    // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）
-    if [LAST_READ_KEY, RESTORE_MISSING_PRODUCTS_KEY].contains(&key) {
+    // 会計と商品を読み終えた印は、読取りの保存だけが進める。先へ進むと、その間の会計や商品を読まない（34・37）。
+    // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）。
+    // 戻した後のバックアップの印は、復元と時計だけが書く。書き換えると、戻した後の 1 本をとらない（71 MNT-01-D17）。
+    // つないだ店舗は、店舗を確かめた接続だけが書く（45 SPEC-LINK-D3）
+    if [
+        LAST_READ_KEY,
+        ITEMS_READ_KEY,
+        RESTORE_MISSING_PRODUCTS_KEY,
+        RESTORED_BACKUP_KEY,
+        LINK_KEY,
+    ]
+    .contains(&key)
+    {
         return Err(BizError::ValidationFailed(
             "この設定は、設定の更新からは変えられません".to_string(),
         ));
@@ -112,20 +126,69 @@ mod tests {
     }
 
     #[test]
-    fn test_upsert_setting_req901_refuses_the_missing_products_list() {
-        // REQ-901 / 38 §38.3 / 71 §71.7: 復元で消えた商品の一覧は、設定の更新からは変えられない
+    fn test_get_settings_req905_hides_read_mark() {
+        // REQ-905 / 38 §38.2: 会計を読み終えた印だけを一覧から除き、ほかの設定は順も値も変えない
         let (_dir, conn) = db::test_support::setup_test_db();
-        let key = "restore_missing_products";
-        system_repo::upsert_setting(&conn, key, "[]").unwrap();
+        let before = system_repo::get_all_settings(&conn).unwrap();
+        system_repo::upsert_setting(&conn, "register_last_read", r#"["ばんごう",[]]"#).unwrap();
+        let shown = |settings: Vec<AppSetting>| -> Vec<_> {
+            let settings = settings.into_iter();
+            settings.map(|one| (one.key, one.value)).collect()
+        };
+        assert!(before.len() > 1);
+        assert_eq!(shown(get_all_settings(&conn).unwrap()), shown(before));
+    }
+
+    #[test]
+    fn test_upsert_setting_req901_refuses_the_missing_products_list() {
+        // REQ-901 / 38 §38.3 / 71 §71.7・MNT-01-D17: 復元で消えた商品の一覧と、戻した後のバックアップの印は、
+        // 設定の更新からは変えられない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        for (key, now, value) in [
+            (
+                "restore_missing_products",
+                "[]",
+                r#"[{"product_code":"A","instore_code":"2401000000010"}]"#,
+            ),
+            ("restored_backup", "", "x.db"),
+        ] {
+            system_repo::upsert_setting(&conn, key, now).unwrap();
+            assert!(matches!(
+                upsert_setting(&conn, key, value),
+                Err(BizError::ValidationFailed(message))
+                    if message == "この設定は、設定の更新からは変えられません"
+            ));
+            assert_eq!(
+                system_repo::get_setting(&conn, key).unwrap(),
+                Some(now.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn test_upsert_setting_req901_refuses_register_items_read() {
+        // REQ-901 / REQ-402 / 38 §38.3: レジの商品を読み終えた印は、設定の更新からは変えられない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        let key = "register_items_read";
         assert!(matches!(
-            upsert_setting(&conn, key, r#"[{"product_code":"A","instore_code":"2401000000010"}]"#),
+            upsert_setting(&conn, key, "先の印"),
             Err(BizError::ValidationFailed(message))
                 if message == "この設定は、設定の更新からは変えられません"
         ));
-        assert_eq!(
-            system_repo::get_setting(&conn, key).unwrap(),
-            Some("[]".to_string())
-        );
+        assert_eq!(system_repo::get_setting(&conn, key).unwrap(), None);
+    }
+
+    #[test]
+    fn test_req905_link_setting_cannot_be_updated() {
+        // REQ-905 / 38 §38.3 / 45 SPEC-LINK-D3: つないだ店舗は、設定の更新からは変えられない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        let key = "register_link";
+        assert!(matches!(
+            upsert_setting(&conn, key, r#"{"location_id":"L2","seller":"","shop":""}"#),
+            Err(BizError::ValidationFailed(message))
+                if message == "この設定は、設定の更新からは変えられません"
+        ));
+        assert_eq!(system_repo::get_setting(&conn, key).unwrap(), None);
     }
 
     #[test]

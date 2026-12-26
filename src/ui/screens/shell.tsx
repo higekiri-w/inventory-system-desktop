@@ -2,6 +2,7 @@
 import { Fragment, type ComponentType, type ReactNode } from "react";
 import { boxWin, brows, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
+import { done } from "../data/backup";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
 import { bar, held, hold, lostPaint, lostView } from "../data/send";
@@ -398,5 +399,5 @@ export function init(all: Record<Go, Route>) {
       goTo(NAV("home"), "nav");
     }, 4000);
   } else if (SCENE === "broken") boot("broken");
-  else goTo(NAV(on("home") ? "home" : "goods"), "nav");
+  else goTo(NAV(done.v ? "backup" : on("home") ? "home" : "goods"), "nav");
 }

@@ -19,6 +19,7 @@
 
 use crate::biz::unit_amount::{stock_unit_kind, StockUnitKind};
 use crate::db::product_repo::ProductStockUnit;
+use crate::db::register_sales_repo::LAST_READ_KEY;
 use crate::db::DbError;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -95,7 +96,7 @@ pub struct SeedSummary {
     pub receiving_movements_skipped: u32,
 }
 
-/// 対象 DB を全 DELETE（departments / app_settings / schema_versions は保護）
+/// 対象 DB を全 DELETE（departments / schema_versions と、会計を読み終えた印のほかの app_settings は保護）
 ///
 /// `--reset` フラグ経由で呼ばれる。seed 対象テーブルのみを FK 順序で削除する。
 pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
@@ -114,6 +115,13 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
         // transfer_items は products と transfer_records を参照する（D-143）
         "transfer_items",
         "transfer_records",
+        // 会計は products を参照する。原記録か読み終えた印が残ると、読み直しても行が作り直されない（28）
+        "sale_moves",
+        "sale_lines",
+        "sales",
+        "sale_payments",
+        "register_documents",
+        "store_answers",
         "products",
         "suppliers",
         // wholesalers は receiving_records と suppliers から参照される（D-178）
@@ -122,6 +130,7 @@ pub fn delete_all(conn: &Connection) -> Result<(), SeedError> {
     for t in tables {
         conn.execute(&format!("DELETE FROM {}", t), [])?;
     }
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", [LAST_READ_KEY])?;
     Ok(())
 }
 

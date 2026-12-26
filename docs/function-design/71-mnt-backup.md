@@ -201,7 +201,7 @@ fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error>
 
 ### 入庫の下書きと復元の境界（D-191）
 
-同じ DB の控えを戻すと、下書きと結果も控えの時点に戻る。別の時点の下書きをマージしない。控えの後の入力と確定はその DB だけからは判定できない。復元後は古い画面・保存要求を引き継がず、伝票と入庫履歴を照合するよう案内する。自動で確定しない。再開時に商品と候補を引き直す。下書きから、復元で消えた商品を自動で入れ直さない。控えの後の操作まで再送防止を保証しない。復元処理自体の変更は範囲外。
+同じ DB の控えを戻すと、下書きと結果も控えの時点に戻る。別の時点の下書きをマージしない。控えの後の入力と確定はその DB だけからは判定できない。復元後は古い画面・保存要求を引き継がず、伝票と入庫履歴を照合するよう案内する（案内は、消えた記録の一覧を出す[関門 22](../Plans.md#導入の前の関門)が受け持つ）。自動で確定しない。再開時に商品と候補を引き直す。下書きから、復元で消えた商品を自動で入れ直さない。控えの後の操作まで再送防止を保証しない。復元処理自体の変更は範囲外。
 
 ### 71.7 restore_backup
 
@@ -252,8 +252,8 @@ fn restore_backup(
 - 決定: restore の失敗は「**退避復元済み**（元 DB 一式を元の名前へ戻せた）」と「**状態不明/未復旧**（巻き戻し失敗・二重失敗を含む）」を区別して呼び出し元へ伝える。CMD 層の復旧再接続は次の契約に従う:
   - 「退避復元済み」の場合のみ再接続を試みる。再接続は **create 能力のない open**（`SQLITE_OPEN_CREATE` を含まない `open_with_flags`）で行い、成功時のみ recoverable（再試行可能エラー）として返す
   - 「状態不明/未復旧」の場合、または no-create 再接続が失敗した場合は、再接続を試みず unrecoverable（`アプリを再起動してください` を含む既存文言）を返す
-  - 区別の伝搬は message 文字列比較に依存せず型・variant レベルで行う。**実装 PR1 確定形**: MNT 層は `RestoreError::Recovered | Unrecoverable | DurabilityUnknown`、CMD wire は `CmdError.kind` の `restore_failed_recovered | restore_failed_unrecoverable | restore_durability_unknown` を用いる（`DbError` の汎用 variant は追加しない）。**CMD → UI の伝搬も同じ構造化分類識別子で行い、frontend が文言の部分一致で分岐しない**（68 §68.7 参照。Codex 再々レビュー P2-2）
-- Why: この決定の前の CMD は、復旧の再接続に `db::init_database` を使っていた。これは create 能力を持つため、二重失敗で main が `{db_path}.restore_backup` 側に残ったまま `{db_path}` が不在の状態では**空 DB を新規作成して migration まで成功**し、復旧不能な状態が recoverable として UI（68 §68.7 の `restore_failed_recovered`）に渡る。operator は「現在のデータに戻した」と誤認して空 DB へ入力を続ける — 本設計が塞ぐべき空 DB 隠蔽経路そのもの
+  - 区別の伝搬は message 文字列比較に依存せず型・variant レベルで行う。**実装 PR1 確定形**: MNT 層は `RestoreError::Recovered | Unrecoverable | DurabilityUnknown`、CMD wire は `CmdError.kind` の `restore_failed_recovered | restore_failed_unrecoverable | restore_durability_unknown` を用いる（`DbError` の汎用 variant は追加しない）。**CMD → UI の伝搬も同じ構造化分類識別子で行い、frontend が文言の部分一致で分岐しない**（[51](51-ui-restore.md) の UI-RST-D3。Codex 再々レビュー P2-2）
+- Why: この決定の前の CMD は、復旧の再接続に `db::init_database` を使っていた。これは create 能力を持つため、二重失敗で main が `{db_path}.restore_backup` 側に残ったまま `{db_path}` が不在の状態では**空 DB を新規作成して migration まで成功**し、復旧不能な状態が recoverable として UI（`restore_failed_recovered`）に渡る。operator は「現在のデータに戻した」と誤認して空 DB へ入力を続ける — 本設計が塞ぐべき空 DB 隠蔽経路そのもの
 - Rejected alternatives: 前の実装のままの、create-capable な `init_database` による復旧（上記の偽装経路）/ message 文字列での分岐追加のみ（文字列は契約として脆く、監査 P3-4 = 順 8 で是正予定の分裂をさらに深める）
 - 見直し契機: 順 8（error 表示 contract 統一)で CmdError に相関 ID / kind 拡張が入るとき — 順 8 は PR #25（D-053）で消化済み。kind の generated enum 化（D-061、順14）でも本契約の variant 対応・分類意味論・wire 文字列表現は不変（型のみ `CmdErrorKind` へ強化）
 
@@ -262,7 +262,7 @@ fn restore_backup(
 - 決定: 逐次 rename は I/O エラーには MNT-01-D1 で巻き戻せるが、プロセス中断・電源断には原子的でない。次の durable manifest + 起動時 reconcile で「元 snapshot または新 snapshot のどちらか一方が完全な形で残り再接続可能」の不変条件を再起動をまたいで保証する:
   - **前提: single-instance 保証**。本契約は同時に 1 プロセスのみが restore / reconcile を実行することを前提とする。single-instance ガード（`tauri-plugin-single-instance` 等）の導入を**実装 PR1 の前提条件**とし、ガードなしで本契約を実装してはならない — 固定名の manifest / 退避名は多重プロセスに対して防御せず、後発 attempt の退避 rename が先発 attempt の旧 main を置換し得る（Codex 再レビュー P1-3）。**実装 PR1 確定形**: `tauri-plugin-single-instance = 2.4.3` を Rust plugin として mutation を行う setup より先に登録する（npm guest bindings 不要）。plugin 初期化が失敗した場合は setup mutation へ進まず起動を fail-closed 中止する
   - restore は最初のファイル mutation より前に durable manifest `{db_path}.restore_manifest` を作成する。manifest は (a) 一意 attempt ID（診断・テスト固定用）、(b) **退避対象の存在集合**（`{db_path}` / `-wal` / `-shm` それぞれの退避開始時点での有無）、(c) **phase**（`active` = 作成時 / `committed` = 新接続確立済み）を記録する。**manifest の不在を「復元完了」の判定に使ってはならない** — manifest 導入前の実装も同じ固定退避名 `.restore_backup` を使っており、manifest なしの退避遺物は「旧形式実装の任意時点中断の残骸（唯一の実データを含み得る）」と区別できない（Codex 再々レビュー P1-2）
-  - **durability 契約**（Codex 再レビュー P1-2）: (a) manifest は「内容書込み → `sync_all` → 親 directory sync」の完了後にのみファイル mutation へ進む。(b) rename（退避・巻き戻し・元名復帰とも）は親 directory sync で永続化する。(c) 本体コピー完了後、`open_existing_database` より前に新 main の `sync_all` + 親 directory sync を行う（userspace のコピー完了・page cache 経由の open 成功を永続化の根拠にしない）。(d) 成功時は新接続確立の直後（退避ファイル削除より前）に **phase=committed を原子的に durable 更新**（canonical 一時ファイル `{db_path}.restore_manifest.tmp` への書込み + `sync_all` + canonical 名への rename + 親 directory sync）する。cleanup は「退避ファイル群の unlink → **親 directory sync** → manifest unlink → 親 directory sync」の順で段階ごとに永続化する — 退避削除の永続化前に manifest を削除すると、電源断時の unlink 永続順序逆転で「manifest なし + 退避遺物あり」（fail-closed 行き）が**正常完了後に**出現し得る（Codex 第 4 round P2-1）。失敗時は巻き戻し完了後に manifest を durable 削除する。phase=committed の永続化前に退避ファイルを削除してはならない。(e) **cleanup 段階の失敗分類**（Codex 第 5 round P2-3 で精密化）: phase=committed への更新失敗は失敗点で 2 分する。(i) canonical 名への rename **前**の失敗（temp 書込み / sync / rename 自体の Err）= manifest は active **確定**。新接続を公開せず退避も削除せず Err — 次回起動の reconcile が active 一致分岐で旧データへ復帰する（既承認の巻き戻り受容窓と同じ挙動）。(ii) rename 成功**後**の親 directory sync 失敗 = **durability 不明**（名前空間上は committed 済みだが、電断をまたぐと active / committed のどちらへ回復するか確定できない）。新接続を公開せず退避も削除せず、unrecoverable（再起動必須）として返す — 事後状態を一意に断定せず、再起動時の reconcile が**実際に回復した canonical phase に従う**（active なら旧データ復帰、committed なら新 snapshot 採用。どちらも中核不変条件内）。この分類の operator 文言は**失敗を断定しない**: 「復元が完了したか確定できませんでした。アプリを再起動してください。」とし（unrecoverable 分類内の表示専用文言差し替え — 68 §68.7 の terminal 分岐・構造化識別子契約は不変）、結果は再起動後に確定する — 「失敗しました」と断定すると committed 回復（復元成功）時に事実と矛盾する（独立検証 round P2）。phase=committed 永続化後の cleanup 失敗（退避削除・manifest 削除）は復元成功を覆さない — committed manifest を残したまま新接続を返して warn を記録し、残骸は次回起動の reconcile（committed 分岐）が冪等に再処理する。ただし manifest unlink 成功後の親 directory sync 失敗では事後状態は「committed manifest 残置 **または** absent」のいずれか — committed なら次回 reconcile が再処理、absent なら（退避削除は既に durable のため）遺物なしの正常状態であり、どちらも安全に収束する。契約・テストはこの二値性を前提とし、単一状態を断定しない
+  - **durability 契約**（Codex 再レビュー P1-2）: (a) manifest は「内容書込み → `sync_all` → 親 directory sync」の完了後にのみファイル mutation へ進む。(b) rename（退避・巻き戻し・元名復帰とも）は親 directory sync で永続化する。(c) 本体コピー完了後、`open_existing_database` より前に新 main の `sync_all` + 親 directory sync を行う（userspace のコピー完了・page cache 経由の open 成功を永続化の根拠にしない）。(d) 成功時は新接続確立の直後（退避ファイル削除より前）に **phase=committed を原子的に durable 更新**（canonical 一時ファイル `{db_path}.restore_manifest.tmp` への書込み + `sync_all` + canonical 名への rename + 親 directory sync）する。cleanup は「退避ファイル群の unlink → **親 directory sync** → manifest unlink → 親 directory sync」の順で段階ごとに永続化する — 退避削除の永続化前に manifest を削除すると、電源断時の unlink 永続順序逆転で「manifest なし + 退避遺物あり」（fail-closed 行き）が**正常完了後に**出現し得る（Codex 第 4 round P2-1）。失敗時は巻き戻し完了後に manifest を durable 削除する。phase=committed の永続化前に退避ファイルを削除してはならない。(e) **cleanup 段階の失敗分類**（Codex 第 5 round P2-3 で精密化）: phase=committed への更新失敗は失敗点で 2 分する。(i) canonical 名への rename **前**の失敗（temp 書込み / sync / rename 自体の Err）= manifest は active **確定**。新接続を公開せず退避も削除せず Err — 次回起動の reconcile が active 一致分岐で旧データへ復帰する（既承認の巻き戻り受容窓と同じ挙動）。(ii) rename 成功**後**の親 directory sync 失敗 = **durability 不明**（名前空間上は committed 済みだが、電断をまたぐと active / committed のどちらへ回復するか確定できない）。新接続を公開せず退避も削除せず、unrecoverable（再起動必須）として返す — 事後状態を一意に断定せず、再起動時の reconcile が**実際に回復した canonical phase に従う**（active なら旧データ復帰、committed なら新 snapshot 採用。どちらも中核不変条件内）。この分類の文は**失敗を断定しない**（画面の文は [51](51-ui-restore.md) の UI-RST-D3）。結果は再起動後に確定する — 「失敗しました」と断定すると committed 回復（復元成功）時に事実と矛盾する（独立検証 round P2）。phase=committed 永続化後の cleanup 失敗（退避削除・manifest 削除）は復元成功を覆さない — committed manifest を残したまま新接続を返して warn を記録し、残骸は次回起動の reconcile（committed 分岐）が冪等に再処理する。ただし manifest unlink 成功後の親 directory sync 失敗では事後状態は「committed manifest 残置 **または** absent」のいずれか — committed なら次回 reconcile が再処理、absent なら（退避削除は既に durable のため）遺物なしの正常状態であり、どちらも安全に収束する。契約・テストはこの二値性を前提とし、単一状態を断定しない
   - 退避 rename は main → WAL → SHM の順で固定する（ファイル mutation は manifest 存在下でのみ行う）
   - 起動シーケンス（lib.rs）は DB の準備より前に reconcile を実行する: canonical manifest・**manifest 一時ファイル（`.restore_manifest.tmp`）**・`.restore_backup` 遺物のいずれかが存在する場合、**DB を開かず・新規作成もせず**、次の決定論的規則で解消してから通常起動に進む（temp を起動条件に含めないと temp-only 孤児が reconcile に到達せず残り続ける — Codex 第 5 round P2-1）
     - manifest **あり（phase=active）** + 退避側の実在集合が manifest 記録集合と**一致** = 退避完了後（本体コピー / 接続確立前）の中断。元名側に存在する DB 一式（main / WAL / SHM すべて — この attempt が生成した信頼できない世代）を削除してから、退避集合を rename で元名へ戻し、manifest を durable 削除する。記録集合に無い種別の元名側残骸（例: 元 DB が clean で WAL 無しと記録したのに `open_existing_database` が生成した新世代 WAL が残る）もこの削除で必ず除去する — **存在ビットだけでは旧世代と attempt 生成世代を区別できないため、記録集合との一致/不一致を世代判定に使う**（Codex 再レビュー P1-1）
@@ -296,11 +296,12 @@ fn restore_backup(
 6. `db::open_existing_database(db_path)` で新しい接続を作成
    - PRAGMA再設定＋マイグレーション実行が含まれる
    - 新しすぎる版の backup は差し替え後の open で拒否され、現在の DB に戻る（MNT-03-D11、22 §3.2。ステップ8の巻き戻しで `RestoreError::Recovered`）
-6a. 復元した DB に、次の通し番号と、復元で消えた商品の一覧を書く（`carry_instore_record`）。1 つの TX で行う。どの読み書きが失敗しても、新しい接続を公開せずに閉じ、復元全体のステップ 8「失敗の場合」に進む。巻き戻せたときに `RestoreError::Recovered` を返す。
+6a. 復元した DB に、次の通し番号と、復元で消えた商品の一覧と、戻した後のバックアップがまだという印を書く。1 つの TX で行う。どの読み書きが失敗しても、新しい接続を公開せずに閉じ、復元全体のステップ 8「失敗の場合」に進む。巻き戻せたときに `RestoreError::Recovered` を返す。
    1. **次の通し番号**（`instore_code_repo::skip_after_restore`）: 次の 4 つの一番大きいほうから、いつも 1,000（`RESTORE_SKIP`、TD-1173）進める。控えの次の番号、復元の前の DB の次の番号、手順 2a で読めた店内コードの次、消えた商品の一覧（手順 2a のものと、控えに入っていたもの）の店内コードの次。次の 2 で渡さない番号も含む。読めないものは飛ばす。上限を越えるときは使い切りの値（100,000,000）で止め、復元は失敗させない。傷んで大きすぎる値になった番号も同じに扱う。店内コードは、復元の直後から待たずに付けられる。
       - いつも進めるのは、失った PC が控えの後に番号を出したかを、控えにも今の DB にも残らない番号からは知れないためだ。残る重なりは [Square の ADR](../adr/2026-12-18-square-register.md#復元の後の番号に残る限界) に書く。
    2. **復元で消えた商品の一覧**: 手順 2a の商品と前回の一覧の行に、控えの DB に入っていた一覧の残りを合わせ、戻した DB に同じキーが無いものを、キーごとに 1 行で載せる（在るかだけを見て、行の中身は読まない）。控えの一覧を読めないときは、記録を残して引き継がずに続ける。店内コードと、復元の前の値の 1 組は、それぞれ、商品のもの、無ければ一覧の行のもの、どちらにも無ければ `null` にする。手順 2a の商品、前回の一覧、控えの一覧の中で、2 つ以上の別の商品が同じ番号を店内コードか元 JAN（1 組に在る物）に持てば、どちらの物か分からないので、消えたどの商品の店内コードにもせずに `null` にし、警告を残す（キーと 1 組は残す）。元 JAN どうしの重なりだけなら、何も変えず、警告も出さない。キーを読めない商品は、店内コードだけを、1 つの別の商品の物と数える。戻した DB の商品の番号はここでは数えず、入れ直すときに照らす（[30](30-biz-product-service.md) §4.2 手順 3）。`app_settings` の `restore_missing_products` に JSON 配列で保存し（TD-1231。行の形は 43 §43.9）、43 §43.9 の成功結果にも入れる。復元のたびに書き、0 件なら空配列にする。
-   - 次の番号も一覧も、書けた行が 1 行でなければ失敗にする（`instore_code_repo::write_one_row`）。trigger などで error なしに 0 行で終わっても、復元を成功にしない（TD-1557）。
+   3. **戻した後のバックアップの印**: `app_settings` の `restored_backup` を空の文字にする（MNT-01-D17）。バックアップに前の印が入っていても、上書きする。
+   - 次の番号も一覧も印も、書けた行が 1 行でなければ失敗にする（`instore_code_repo::write_one_row`）。trigger などで error なしに 0 行で終わっても、復元を成功にしない（TD-1557）。
    - 控えの商品の JAN と店内コードは変えない。
 
    引き継がないもの: 商品の側の列（売価・名称ほか）と操作ログ。起動時の reconcile と `cleanup_committed` には足さない（ステップ 6a は `committed` の前に済むので、中断しても元の DB か、6a を終えた DB のどちらかが残る。MNT-01-D5 の不変条件のまま）
@@ -337,7 +338,15 @@ fn restore_backup(
 - **CMD層が `?` で早期returnすると、Mutex内がdummy接続のまま残り、以降の全コマンドが失敗する**
 - CMD層は必ず `match` で処理する。`Err` パスの再接続は MNT-01-D4 に従う: 「退避復元済み」の場合のみ **no-create open** で再接続し、それ以外（状態不明/未復旧、または no-create 再接続の失敗）は unrecoverable（再起動誘導文言）を返す。create 能力のある `init_database` を復旧再接続に使ってはならない
 
-**CMD 層の呼出し**: `settings_cmd.rs` の `restore_backup` が Mutex の接続を `std::mem::replace` で dummy と入れ替えて `backup::restore_backup` に渡し、`Ok` なら新しい接続を guard に戻す。`Err` は `handle_restore_failure` が分ける: `RestoreError::Recovered` だけ `backup::open_existing_database`（`SQLITE_OPEN_CREATE` なしの open）で再接続し、成功なら `restore_failed_recovered`、失敗なら `restore_failed_unrecoverable`。`Unrecoverable`・`DurabilityUnknown` は再接続せず `terminal_restore_error` が `restore_failed_unrecoverable`・`restore_durability_unknown` にする（画面の分岐は 68 §68.7）
+**CMD 層の呼出し**: `settings_cmd.rs` の `restore_backup` が Mutex の接続を `std::mem::replace` で dummy と入れ替えて `backup::restore_backup` に渡し、`Ok` なら新しい接続を guard に戻す。`Err` は `handle_restore_failure` が分ける: `RestoreError::Recovered` だけ `backup::open_existing_database`（`SQLITE_OPEN_CREATE` なしの open）で再接続し、成功なら `restore_failed_recovered`、失敗なら `restore_failed_unrecoverable`。`Unrecoverable`・`DurabilityUnknown` は再接続せず `terminal_restore_error` が `restore_failed_unrecoverable`・`restore_durability_unknown` にする（画面の分岐は [51](51-ui-restore.md) の UI-RST-D3）
+
+**MNT-01-D19: 1 回の復元は、1 回だけ動かす**
+
+- 決定: 要求に、画面が 1 回ごとに作る番号（`request_id`、`crypto.randomUUID()`）を持たせる。窓を読み直しても、時計を直しても重ならない。CMD は、最後に受けた番号と、その結果を memory に 1 組だけ持つ（`settings_cmd.rs` の static の Mutex 1 つ）。この Mutex を、復元の初めから終わりまで持ち続ける。
+  - 同じ番号がもう一度来たら、復元を動かさずに、持っている結果を返す。1 回目がまだ動いていれば、終わるのを待ってから返す。
+  - 番号は動かす前に入れる。結果の無い番号がもう一度来たら、1 回目が途中で落ちているので、`restore_durability_unknown` を返す。
+- Why: Tauri は、画面が返事を読めないと、同じ要求をもう 1 度送る（2.11.1 の `ipc-protocol.js`）。1 回目が済んだ後に USB メモリが抜けていると、2 回目は「対象が無い」で `restore_failed_recovered` になり、戻したのに「元のまま」と言う。2 回とも通ると、店内コードの番号がもう 1,000 進む。
+- Rejected alternatives: 番号と結果を DB か file に残す（アプリを開き直すと、送り直しは来ない）／ 番号を時計か通し番号から作る（時計を直すか窓を読み直すと、前の番号と同じになる。裏側は別の時点へ戻さずに、前の成功を返す）／ 同じ path の 2 回目を断る（同じ物へ戻し直す操作まで断る）
 
 **エラーハンドリング**:
 - バックアップファイル不在 → `RestoreError::Recovered`
@@ -368,6 +377,7 @@ fn check_auto_backup(
 戻り値: `true` = バックアップ実行、`false` = スキップ
 
 **処理ステップ**:
+0. `system_repo::get_setting(conn, "restored_backup")` が空の文字なら、`create_backup` で 1 本とり、出来た file の名をその設定に書いて `Ok(true)` を返す。下の手順 1〜5 も掃除もしない（MNT-01-D17）
 1. `system_repo::get_setting(conn, "backup_enabled")` を取得
    - `None` or 値 ≠ "1" → `Ok(false)` を返す
 2. 今日の日付を `YYYYMMDD` 形式で取得
@@ -453,15 +463,34 @@ entry error / filename filter の production-only / test-only 分岐が存在し
   1. 時計は、裏側の専用の thread 1 本が持つ。控えも写しも file を待つ同期の処理なので、非同期の runtime の上に置かない。時刻の予約はせず、毎回 PC の時計で判定し直す。だから、PC が眠っていた間の分は、起きた後の回で動く。
   2. DB の Mutex は 1 回に 1 度だけ取り、放してから USB メモリへ写す。掃除から外す組の lock はどこで取ってもよいが、持っている間にほかの lock を取らない。
   3. 保存の途中と復元の間は、DB の Mutex を待つ。
-  4. 一覧に出した控え（`list_backups` の command が返した名前）と、選んだ控え（`inspect_backup` の command に渡された path の file 名）は、アプリを閉じるまで掃除から外す。組は `mnt::backup` に 1 つ置き、控えを消す 2 か所（§71.5 と §71.11.4 手順 4g）が、組の lock を持ったまま消して、組にある名前を飛ばす。path でなく名前で比べるのは、USB メモリの掃除が volume の識別の path で動き、選んだ path は drive 文字の形だからだ。守るのは正式名（`.db`）の控えだけなので、画面は、一覧の控えと `.db` の file だけを選ばせる。
+  4. 一覧に出した控え（`list_backups` と `list_medium_backups` の command が返した名前）と、選んだ控え（`inspect_backup` の command に渡された path の file 名）は、アプリを閉じるまで掃除から外す。組は `mnt::backup` に 1 つ置き、控えを消す 2 か所（§71.5 と §71.11.4 手順 4g）が、組の lock を持ったまま消して、組にある名前を飛ばす。path でなく名前で比べるのは、USB メモリの掃除が volume の識別の path で動き、選んだ path は drive 文字の形だからだ。守るのは正式名（`.db`）の控えだけなので、画面は、一覧の控えと `.db` の file だけを選ばせる。
   5. 終了の途中は待たずに終える。途中の作業名は `.db.partial` で、一覧にも今日の判定にも入らず、次に控えをとるか写すときに消える（§71.4 手順 3、§71.11.4 手順 4b）。横に SQLite の `.db.partial-journal`（1 KB ほど）が残ることがあり、これは消えないが、控えとして数えない。
   6. 二重に動かさない守りは足さない。DB の Mutex の中で「今日の控えがあるか」を見てからとるので、回が重なっても、後の回は `false` になる。写しも、USB メモリの lock と「同じ名前・同じ size があれば写さない」で 1 回になる。
 - 失敗と panic: 1 回分の全体の panic を 1 か所で受け、控えと写しのどちらで起きたかと理由を診断ログに書いて、同じ thread が次の回を動かす。DB の Mutex を持つ間の panic だけは、その guard の内側で先に受けて、控えの失敗にする。外側で受けると Mutex が使えなくなり、DB を使う command が、アプリを開き直すまで全部失敗する。控えの失敗は、画面が `get_auto_backup_failure`（43 §43.7）で読む。写しの失敗の種類は、PC 側の状態の file が持つ（§71.11.5）。
 - Why: 画面が呼ぶ形だと、画面が command を呼ばない間は控えも写しも動かない。
 - Rejected alternatives: 画面が控えを選んでいる間は時計を止める command を足す（画面が「やめた」を伝え忘れると、控えが 1 本もできなくなる）／ 止めた時計を、時間が来たら自動で再開する（確かめている途中に再開すれば、選んだ控えが消える）／ DB の Mutex を `try_lock` で試し、取れなければ飛ばす（次の回まで控えが遅れる）／ Tauri の event で失敗を知らせる（画面の読み直しの間に届いた分を失う）／ 失敗を DB か file に残す（DB を読めないことも原因になる。起動の直後の回が入れ直すので要らない）
-- 保証の範囲: 控えが消えないと言えるのは、自動の掃除に対してだけだ。使う人がエクスプローラーで消す、USB メモリを抜く、アプリを閉じて開き直す場合は含めない。守った分だけ、日数か 30 本を超えて残り、アプリを開き直した後に掃除が動いた時に減る。また、`backup_enabled` が `1` でないときと、`backup_time` を読めないとき（定時の分だけ）は、開いている間も控えをとらない。控えをとる途中で窓を閉じたときは、正式な名になる前ならその回の控えは残らず、次に開いた直後の回が、その日の控えが要るかを決め直す
+- 保証の範囲: 控えが消えないと言えるのは、自動の掃除に対してだけだ。使う人がエクスプローラーで消す、USB メモリを抜く、アプリを閉じて開き直す場合は含めない。守った分だけ、日数か 30 本を超えて残り、アプリを開き直した後に掃除が動いた時に減る。また、`backup_enabled` が `1` でないときと、`backup_time` を読めないとき（定時の分だけ）は、開いている間も控えをとらない（戻した後の 1 本は除く、MNT-01-D17）。控えをとる途中で窓を閉じたときは、正式な名になる前ならその回の控えは残らず、次に開いた直後の回が、その日の控えが要るかを決め直す
 - Compatibility: 控えをとる条件・残す日数・30 本・控えの名前の形は変えない。PC の中の掃除は、開いた時だけでなく、開いている間も動く。USB メモリへの自動の写しと 30 本の掃除は、呼ぶ画面が無くて止まっていたもので、この時計で動き始める
 - 見直し契機: 控えをとる間に画面が待つのが、店の PC で目立ったとき
+
+**MNT-01-D17: 戻した後のバックアップは、時刻でなく印で決める**
+
+- 決定: 設定 `restored_backup` を印にする。値は 3 つ。
+
+  | 値 | 意味 | 書く所 |
+  |---|---|---|
+  | 行が無い | 戻したことが無い | — |
+  | 空の文字 | 戻した。戻した後の 1 本は、まだ | §71.7 手順 6a。復元を決めるのと同じトランザクション |
+  | file の名 | 戻した後の 1 本 | 上の手順 0 |
+
+  - 印が空の間は、今日の分が在っても、`backup_enabled` が `1` でなくても、`backup_time` の前でも、時計の次の回がとる。とれなければ印は空のままなので、とれるまで毎回試す。原因の文は、ほかの回と同じく `get_auto_backup_failure`（43 §43.7）で読める。
+  - 閉じて開き直しても、印は DB に在るので、起動の直後の回がとる。もう一度戻すと、また空になる。戻せずに元の DB へ帰ったときは、元の印のまま。
+  - 出来た 1 本の file の中では、印は空のまま（名を書く前に写すため）。その file へ戻すと、手順 6a が上書きするので害は無い。
+  - 設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。書くのは上の 2 か所だけ。
+- この回に掃除をしないのは、戻す前にとった物を、戻した直後に消さないため。掃除は、次にその日の分をとる回がする。
+- Why: 戻す前にとった物が「今日の分」に数えられ、戻した後の 1 本が、定時か次の日まで無い。新しい PC では、戻す前の空の DB だけが残る。
+- Rejected alternatives: 操作ログの `backup_restore` の時刻と、file の名の時刻を比べる（ログを書けなくても復元は成功になるので、時刻が無いことがある。時計が進んでいた間の file や記録が在ると、とった物と取り違える）／ `restore_missing_products` の `updated_at` と比べる（時計が進んでいた間の file は、同じように取り違える）／ 画面が戻した後にとる（画面が落ちるか閉じられると、とらない）／ 裏側が戻した直後に別の thread でとる（早くなるのは 1 分ほどだけで、名が秒までなので、同じ秒を避ける待ちが要る）
+- 残ること: とった後の後始末（親 directory の sync、印の書込み）が失敗し続けると、file が出来たまま印が空なので、毎回 1 本ずつ増える。画面にはとれない理由が出続ける。時計が同じ日の中で進んでいた PC では、先の時刻の名の file が写す元に選ばれ、戻した後の 1 本は USB メモリへ写らない（MNT-01-D12 の見直し契機と同じ）
 
 ---
 
@@ -516,6 +545,11 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | `test_check_auto_backup_req901_already_backed_up` | 今日のバックアップありでスキップ |
 | `test_check_auto_backup_req901_scheduled_time` | backup_time到達で2回目のバックアップ実行 |
 | `test_check_auto_backup_req901_entry_error_propagates_without_creating_backup` | 個別entry errorをQueryFailedへ返し、create/cleanup副作用なし |
+| `test_check_auto_backup_req901_d17_*` | MNT-01-D17: 印が空なら、今日の分が在っても、自動を切ってあっても 1 本とって名を書き、次の回はとらない。とれなければ空のまま、次の回でとる。この回は掃除をしない。印が無いか名なら、ほかの条件のまま |
+| `test_restore_mark_req901_d17_*`（`cmd/settings_cmd.rs`） | MNT-01-D17: 戻した後に、操作ログを書けなくても、DB を開き直しても、最初の回が戻した中身でとる。印に前の名が入ったバックアップへ戻しても、また 1 本とる。戻せなかった後は、印が変わらない |
+| `test_restore_once_req901_d19_*`・`test_restore_command_req901_d19_*`（`cmd/settings_cmd.rs`） | MNT-01-D19: command の口が、要求の番号を渡す。同じ番号は 1 回だけ動かし、同じ結果を返す。動いている間に来た物は待つ。途中で落ちた番号は `restore_durability_unknown`。違う番号は動かす |
+| `test_list_medium_backups_req901_d18_*`（`mnt/offsite.rs`・`cmd/settings_cmd.rs`） | MNT-01-D18: 記録の無い PC でも、目印のある USB メモリの正式な名の物だけを新しい順に返し、何も書かない。返した path で確かめが通る。返した名は、30 本を超えても残る |
+| `test_last_operation_req901_d9_*` | §71.12 手順 4: 最後の記録は、バックアップと復元を除く。今の DB と、バックアップの file で、同じ値になる |
 | `test_auto_backup_timer_req901_d16_*`（`cmd/settings_cmd.rs`） | MNT-01-D16: 起動の直後と間隔の後に動く。回が重なっても 1 本。DB を持つ操作を待つ。空の接続では何も作らない。一覧に出した控えと選んだ控えが、PC の中と USB メモリの掃除で残る。失敗の始まりと原因の文。どこで panic しても次の回・保存・確かめが動く。控えをとれない回も写す |
 | `test_create_backup_req901_metadata_error_propagates_without_success_log` | metadata errorをsize 0成功へ変換しない |
 | `test_list_backups_req901_metadata_error_propagates` | metadata errorでpartial/inaccurate listを返さない |
@@ -678,7 +712,7 @@ struct OffsiteMediumView { label: String, drive_root: String, newest_copy: Optio
 - 媒体の入っていない読取り機・読めない root は黙って飛ばす（探すたびに error にしない）
 - **reparse point を追わない**（媒体の上の規則）: 媒体の `InventoryBackup` が reparse point なら、その媒体を「用意済みの媒体」としない（目印を読まず、何も書かない）。`InventoryBackup` の中の entry（目印・目印の作業名〈`offsite-medium.json.tmp`〉・正式名・写しの作業名〈`.partial`〉）が reparse point なら、その entry を目印・写し・作業名として数えず、開かず、消さない（目印の作業名を書くのは用意だけなので、その判定は §71.11.2 手順 3b が持つ）。判定は Windows では `GetFileAttributesW` の `FILE_ATTRIBUTE_REPARSE_POINT`。Microsoft の資料: directory が reparse point かは `GetFileAttributes` の戻り値の `FILE_ATTRIBUTE_REPARSE_POINT` で見る。symbolic link を指す path には link 自身の属性を返す。junction は同じ PC の別の local volume の directory も指せる（https://learn.microsoft.com/en-us/windows/win32/fileio/determining-whether-a-directory-is-a-volume-mount-point 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileattributesw 、https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions ）。volume GUID path への固定は root を固定するだけで、その下の junction の転送先を制限しないので、別に要る。Windows 以外（test）は `std::fs::symlink_metadata` の `file_type().is_symlink()`。`GetFileAttributesW` は既存の feature `Win32_Storage_FileSystem`。判定は目印の読み直しと同じ時点（作業名へ写す直前・公開の直前・掃除の直前）にも行う
 - PC の中の側（`backup_dir`・`app_data_dir`）の規則: `backup_dir` 自身が reparse point かは見ない（利用者が選んだ保存先で、既存の契約〈MNT-01-D10 の棄却案と同じく、選んだ設定を壊さない〉）。entry の名前は媒体と同じ完全一致の規則（§71.3、§71.4 手順 3）で扱う。消す操作（作業名の掃除・保持日数の掃除）は entry が symbolic link なら link だけを消し、指す先を消さない（Microsoft の `DeleteFileW` の資料: symbolic link を指す path では link が消え、target は消えない。https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew ）。写す元は共有の検査（§71.12）が中身を確かめる
-- **error の dialog を出さない**: 媒体を探す・読み書きする間（§71.11.2〜§71.11.5a と §71.11.5c の各関数の本体。やめる〈§71.11.5b〉は媒体を探さず・読み書きせず、drive も列挙しないので対象の外）は、その thread の error mode を `SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old)` にし、終わったら `old` へ戻す。自動の控えの時計（MNT-01-D16）は PC の中の保存先も 60 秒ごとに読むので、thread の入口で同じ設定をし、thread が生きている間は戻さない。Microsoft の資料: `SEM_FAILCRITICALERRORS` は critical-error-handler の message box を出さず error を呼んだ thread へ返す。`SetThreadErrorMode` は呼んだ thread だけの設定で（thread は process の error mode を継ぎ、process 全体の `SetErrorMode` より「system の通常の振舞いを乱さない」ので Windows 7 以降は推奨される）、Windows 7 以降（https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-setthreaderrormode 、https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode ）。空の読取り機で dialog が出るかを前提にしない（packet の Contract Probe の P3）。`windows-sys` の `Win32::System::Diagnostics::Debug::SetThreadErrorMode` で、feature `Win32_System_Diagnostics_Debug` は #172 で既存の `windows-sys` に追加済みで、そのまま使う（依存・feature の追加は不要）
+- **error の dialog を出さない**: §71.11 の、媒体を探す・読み書きする入口（どの関数も本体の初めから。やめる〈§71.11.5b〉は媒体に触れないので入らない）では、その thread の error mode を `SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old)` にし、終わったら `old` へ戻す。自動の控えの時計（MNT-01-D16）は PC の中の保存先も 60 秒ごとに読むので、thread の入口で同じ設定をし、thread が生きている間は戻さない。Microsoft の資料: `SEM_FAILCRITICALERRORS` は critical-error-handler の message box を出さず error を呼んだ thread へ返す。`SetThreadErrorMode` は呼んだ thread だけの設定で（thread は process の error mode を継ぎ、process 全体の `SetErrorMode` より「system の通常の振舞いを乱さない」ので Windows 7 以降は推奨される）、Windows 7 以降（https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-setthreaderrormode 、https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode ）。空の読取り機で dialog が出るかを前提にしない（packet の Contract Probe の P3）。`windows-sys` の `Win32::System::Diagnostics::Debug::SetThreadErrorMode` で、feature `Win32_System_Diagnostics_Debug` は #172 で既存の `windows-sys` に追加済みで、そのまま使う（依存・feature の追加は不要）
 - drive 文字は覚えない（入れ替えで変わる。MNT-01-D10 の Why）
 - **媒体の固定**: 探して照合した媒体への 1 回の確認の中の読み書きは、drive 文字ではなく volume の識別で行う。root（`E:\`）を `pin_to_volume`（§71.4 の「書く先の固定」。PC の中の保存先と同じ関数と test の注入点）に通して実体の volume GUID path（`\\?\Volume{GUID}\`）を得て、以後その path の下の `InventoryBackup\` を使う（媒体の `InventoryBackup` の reparse point の判定は下の規則のまま別に行う）。Microsoft の資料: drive 文字の割当ては volume の抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（OS が volume の導入・format のときに割り当てる）（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume）。途中で抜かれれば path が無くなって `Io` になり、同じ文字に別の媒体が割り当たってもそちらへ書かない。加えて、作業名へ写す直前・公開の直前・掃除の直前に目印を読み直し、`medium_id` が照合した値と違う・読めなければその媒体の残りをやめる（`Io`。Windows 以外の test は root の path を `pin_to_volume` で固定し、この読み直しで入れ替わりを見る）
 - **PC の中の保存先と同じ folder の判定**（MNT-01-D11。用意〈§71.11.2 手順 3c〉・確認〈§71.11.4 手順 3〉・保存先の選択の確かめ〈§71.11.5c〉で同じ 1 つの関数を使う）: 比べる 2 つの path を、どちらも `pin_to_volume`（§71.4 の「書く先の固定」）で固定した `actual` にしてから比べる。片方は PC の中の保存先（`backup_dir`、または保存先に選ぼうとしている folder）を固定した `actual`、もう片方は上の「媒体の固定」で得た root の実体の path に `InventoryBackup` を付けた path。component ごとに同じなら同じ実体の folder とする（Windows は ASCII の大文字・小文字を区別しない。在る component は `GetFinalPathNameByHandleW` が disk の上の名前で返し、まだ無い末尾の component は正規化した形のまま付くので、まだ無い `inventorybackup` も同じ folder と見なす）。設定の `backup_path` の文字列・drive 文字の path は比べない（junction・symbolic link・drive 文字の違いで同じ folder を見落とさないため。`pin_to_volume` は辿った先の volume GUID path を返す）。保存先を固定できない（`pin_to_volume` が `Err`）ときは同じ folder と見なさない（固定できない保存先には PC の中の backup も書かれず〈§71.4 手順 0〉、その古さは `local_backup_old` が知らせる、§71.11.5）。同じ folder だけを止め、保存先が `InventoryBackup` の中の folder や媒体の root のときは止めない（PC の中の保持日数の掃除〈§71.5〉と媒体の掃除〈§71.11.4 手順 4g〉は、どちらも自分の folder の直下の規約の名前の file だけを見るので、互いの file を消さない）。Windows 以外（test）も `pin_to_volume`（在る祖先を `std::fs::canonicalize` し、まだ無い末尾を付ける）で同じ関数を通し、symbolic link を junction の代わりにする
@@ -720,7 +754,7 @@ enum OffsiteCheckResult {
 5. 1 つ以上写せたら `last_success = { at: 今, file_name, medium_id: 最後に写した媒体, sha256 }`、`last_failure = None` を書き `Copied`。写すものが無ければ `UpToDate`（状態を変えない）
 6. 手順 4 のどれかが失敗したら、その媒体の残りを止め、`last_failure = { at, kind, medium_id }` を書いて `Err`（他の媒体へ写せていれば `last_success` も書く）
 
-**排他**: 用意（§71.11.2）と 60 秒の確認が重ならないよう、`mnt::offsite` の中の 1 つの `Mutex<()>` で直列にする（ponytail: process 全体の lock。媒体ごとの lock は複数の媒体を同時に扱う要件が出たとき）。lock は公開関数（`prepare_offsite_medium`・`check_offsite_backup`・`reset_offsite_state`・`stop_offsite_backup`）の入口で 1 回だけ取る。用意の手順 6 は lock を取らない内部関数（`check_offsite_backup` の本体）を呼ぶ（`std::sync::Mutex` は再入できず、入口の関数を呼ぶと自分を待って止まる）。守るデータの無い `Mutex<()>`（状態は file の側にあり、lock は直列にするためだけ）なので、lock を持った thread の panic による poison は `PoisonError::into_inner` で受けて続ける（止めると以後の確認・用意・作り直し・やめるが全部止まり、知らせだけが残る）。`offsite_status` は書かないので lock を取らない。DB の Mutex は持たない（時計も command も、入口を呼ぶ前に放す）。60 秒の確認と競合しうる操作ごとの扱い:
+**排他**: 用意（§71.11.2）と 60 秒の確認が重ならないよう、`mnt::offsite` の中の 1 つの `Mutex<()>` で直列にする（ponytail: process 全体の lock。媒体ごとの lock は複数の媒体を同時に扱う要件が出たとき）。lock は公開関数（`prepare_offsite_medium`・`check_offsite_backup`・`reset_offsite_state`・`stop_offsite_backup`・`list_medium_backups`）の入口で 1 回だけ取る。用意の手順 6 は lock を取らない内部関数（`check_offsite_backup` の本体）を呼ぶ（`std::sync::Mutex` は再入できず、入口の関数を呼ぶと自分を待って止まる）。守るデータの無い `Mutex<()>`（状態は file の側にあり、lock は直列にするためだけ）なので、lock を持った thread の panic による poison は `PoisonError::into_inner` で受けて続ける（止めると以後の確認・用意・作り直し・やめるが全部止まり、知らせだけが残る）。`offsite_status` は書かないので lock を取らない。DB の Mutex は持たない（時計も command も、入口を呼ぶ前に放す）。60 秒の確認と競合しうる操作ごとの扱い:
 
 | 操作 | 競合 | 扱い |
 |---|---|---|
@@ -856,6 +890,26 @@ fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError>
 
 アプリ側の知らせは、どの型でも「差してある媒体へ写せたか」と「最後に写せた日」だけで、持ち帰った媒体の古さはアプリから見えない（C・C' の残るもの）。C で入れ替えが途絶えても、差しっぱなしの 1 本への毎日の写しとホームの知らせ（UI-00-D12）は続き、守りは A と同じに戻る（アプリの振舞いは変わらない）。
 
+#### 71.11.6a list_medium_backups（MNT-01-D18）
+
+**関数要求**: 差してある USB メモリに在る写しを、復元の画面の一覧に出す形で返す。何も書かない。
+
+**シグネチャ**:
+```
+fn list_medium_backups() -> Vec<BackupInfo>
+```
+
+**処理ステップ**:
+1. §71.11.4 の lock を取り、媒体を探す（§71.11.3 の `find_media`）。PC 側の状態は読まない
+2. 媒体ごとに、正式名の写し（reparse point の entry を除く）を集める。大きさを読めない entry は飛ばす
+3. 返す名前を全部、lock を持ったまま掃除から外す（MNT-01-D16 の (4)）
+4. 新しい順に返す。`file_path` は drive 文字の形（`E:\InventoryBackup\…`）
+
+**MNT-01-D18**:
+
+- 決定: 目印の在る USB メモリなら、この PC で用意した物でなくても一覧に出す。新しい PC には PC 側の状態が無いからだ。写す先には決めない（決めるのは `prepare_offsite_medium`）
+- Rejected alternatives: file を選ぶ窓（店の人に folder を探させる。依存も 1 つ増える）／ PC 側の状態に在る媒体だけを返す（新しい PC で 1 つも出ない）
+
 #### 71.11.7 保証の範囲
 
 - 読み戻しの照合は、写した直後に OS が返す bytes が元と同じことを確かめる。Windows の file cache から返る可能性があり、媒体の記憶素子の故障までは保証しない。媒体を抜き差しした後の「控えを確かめる」（§71.12）は媒体から読み直す（packet の Contract Probe の P2）
@@ -870,7 +924,6 @@ fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError>
 - PC の中の保存先（`backup_path`）を媒体の `InventoryBackup` と同じ folder にしない（MNT-01-D11）: 保存先を選ぶとき（§71.11.5c）・用意するとき（§71.11.2 手順 3c）・確認のたび（§71.11.4 手順 3）に、固定した path で比べて止め、card とホームが「保存先を選ぶ」で選び直す直し方を名指す（43 §43.8.2〜§43.8.7 の表、68 UI-11b-D14 の (4)、53 UI-00-D12 の (4)）。例外: 保存先を選んだ時点で目印の無かった folder（手で作った `InventoryBackup` 等）が後で用意された場合と、選んだ後に drive 文字の割当てが替わって保存先の path が別の用意済みの媒体の `InventoryBackup` を指すようになった場合は、選ぶときに止まらない。前者は用意が、後者は次の確認が止めて知らせる。確認が止めている間も PC の中の保持日数の掃除（§71.5。本決定は変えない）はその folder の古い写しを日付で消すので、保存先を選び直すまで、その媒体の写しは保持日数の分に減る（data は PC の中の backup と同じ file で、失うのは媒体の上の古い世代）
 - 「PC の外の控えをやめる」（§71.11.5b）は全部の媒体の登録をまとめて外す。1 本だけを外す操作は持たない（1 本だけ外したいときは、やめてから残す媒体を用意し直す。見直し契機に置く）
 - PC の日付より先の日付の名前の backup の file（PC の時計が先へ進んでいた間に作った file、時計が戻っている間の本当の日付の file、手で置いた file）は、PC の中では写す元と backup の古さの判定に使わず、媒体の上では掃除の 30 本に数えない（MNT-01-D12、§71.11.4 手順 2・4g）。アプリはその file を PC の中でも媒体の上でも消さず・名前を変えない。PC の中では一覧（§71.6）に今のまま出て、保持日数の掃除（§71.5）は PC の日付がその日付 + 保持日数を過ぎるまで消さない。媒体の上では PC の日付がその日付になるまで 30 本の外に残るので、その間の媒体の写しは 30 本より多くなる（先の日付の名前の本数に上限は無い。空きが足りなくなれば写しが `StorageFull` で失敗して `last_failure` に残り〈§71.11.4 のエラーの表〉、`stale` の知らせは「USB メモリの空きが足りません」の文を続ける〈68 UI-11b-D14 の (4)〉）。PC の日付がその日付になった日には写す元と 30 本の数に戻り、同じ日の backup より名前の時刻が後なら、その日は古い中身のその file が最新として写る（それより名前の日時が後の backup ができた時に直る）。先の日付の成功の記録は無いものとして知らせる側に倒すので、写す元が既に媒体にあって確認が `UpToDate` でも「まだ写せていません」の知らせが出る（§71.11.4 のエラーの表の「公開の後の失敗」と同じ扱い）。成功の記録の有効さは読取りの日と記録の `min(写した日, 控えの日付)` を比べて決め（§71.11.5）、記録の更新は §71.11.4 手順 5・6 に従う
-- 新しい PC で戻した直後は、その PC の起動時の自動 backup と復元の事前バックアップ（どちらも空の DB の控え）が今日の backup と数えられ、写す元の最新になる。アプリは空の DB の控えを区別しない（店の記録の有無を判定する業務の規則を backup に持たない）ので、§71.13 の本番の復元の手順で、媒体を登録し直す前に手動の backup を作る
 - 持ち帰った媒体の古さはアプリから見えない。店の型 C では、PC と差しっぱなしの 1 本を同時に失ったとき（盗難・火事）に戻れるのは最後の入れ替えの時点までで、訪問の間隔は決まっていない（TD-199）ので失う日数に上限は無い（§71.11.6、D-114 の Guarantee range）
 
 **MNT-01-D8: PC の外の控えは、目印を置いた取外し可能な媒体へ、確かめ済みの backup を写して読み戻しで照合する（D-114）**
@@ -903,7 +956,7 @@ fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError>
 
 控えの作成日時を復元結果へ渡す。移行停止は成功にせず、手順8の元DB復帰の結果を区別する。
 
-**関数要求**: 選んだ backup file を変えずに開き、この版のアプリで戻せるか（版）、壊れていないか（`quick_check`）、何が入っているか（商品の数・最後の記録）を返す。復元の前の確かめ（UI-11b-D15）と、復元の予行演習の短い確かめ（§71.13）と、`create_backup` の作業名の検査（MNT-01-D7 の手順 4a）と、PC の外へ写す元の検査（§71.11.4 手順 3a）が使う。どの入口も同じ 1 つの関数と下の「使える控え」の判定を使い、別の判定を書かない。
+**関数要求**: 選んだ backup file を変えずに開き、この版のアプリで戻せるか（版）、壊れていないか（`quick_check`）、何が入っているか（商品の数・最後の記録）を返す。復元の前の確かめ（[51](51-ui-restore.md) の UI-RST-D2）と、復元の予行演習の短い確かめ（§71.13）と、`create_backup` の作業名の検査（MNT-01-D7 の手順 4a）と、PC の外へ写す元の検査（§71.11.4 手順 3a）が使う。どの入口も同じ 1 つの関数と下の「使える控え」の判定を使い、別の判定を書かない。
 
 **シグネチャ**:
 ```
@@ -919,7 +972,7 @@ struct BackupInspection {
     newer_than_app: bool,             // schema_version > app_max_version
     quick_check_ok: bool,
     product_count: Option<i64>,       // 版がアプリ以下で quick_check が ok のときだけ
-    last_operation_at: Option<String>,// 同上。operation_logs の created_at の最大
+    last_operation_at: Option<String>,// 同上。バックアップと復元のほかの操作ログの、created_at の最大
 }
 ```
 
@@ -928,19 +981,19 @@ struct BackupInspection {
 2. 版を `read_current_version_without_ddl`（22 §3.2 の手順 1。migrate と同じ関数を `pub(crate)` で共有し、同じ判定を二重に書かない）で読み、`app_max_version()` と比べる
 2a. **このアプリの backup か**: 版が起点（`BASE_VERSION`）より小さい（版の無い 0、負、起点より前）なら `DbError::QueryFailed`（読めない控え。理由は [22 §3.2](22-mnt-migration.md) の MNT-03-D11）。版が `app_max_version()` 以下なら、必須の表 `products`・`operation_logs`・`app_settings`（`db/schema_v_base.rs`）が `sqlite_master` に全部あることを確かめ、無ければ `DbError::QueryFailed`。新しすぎる版は表を見ない（新しい版の表の形を古い版が決めつけない）
 3. `PRAGMA quick_check` の結果が 1 行の `ok` なら `quick_check_ok = true`
-4. `newer_than_app = false` かつ `quick_check_ok` のときだけ `SELECT COUNT(*) FROM products` と `SELECT MAX(created_at) FROM operation_logs` を読む。失敗は `None`（検査の結果を変えない）
+4. `newer_than_app = false` かつ `quick_check_ok` のときだけ `SELECT COUNT(*) FROM products` と `operation_logs` の `created_at` の最大を読む。バックアップと復元の記録（`backup_create`・`backup_restore`）は除く。何もしていない日でも、自動のバックアップの時刻が最後の記録に見えるためだ。今の DB の値（43 §43.8.0）と同じ関数で読む。失敗は `None`（検査の結果を変えない）
 5. `BackupInspection` を返す
 
-**使える控え**（共有の判定）: `inspect_backup` が `Ok` で、`newer_than_app = false` かつ `quick_check_ok = true`。復元の詳細（UI-11b-D15）はこれを満たす控えだけを確認の手順へ進め、`create_backup` の手順 4a と §71.11.4 の手順 3a は満たさない file を公開・写し・成功の記録・掃除へ進めない。
+**使える控え**（共有の判定）: `inspect_backup` が `Ok` で、`newer_than_app = false` かつ `quick_check_ok = true`。復元の前の確かめ（51 の UI-RST-D2）はこれを満たす控えだけを確認の手順へ進め、`create_backup` の手順 4a と §71.11.4 の手順 3a は満たさない file を公開・写し・成功の記録・掃除へ進めない。
 
-**エラーハンドリング**: 開けない・版を読めない（`schema_versions` の確認の失敗を含む）・このアプリの backup でない（手順 2a）→ `DbError`（CMD は「この控えを読めませんでした」、43 §43.8.5）。file の metadata の失敗 → `DbError::QueryFailed`（MNT-01-D6 と同じく 0 に倒さない）。
+**エラーハンドリング**: 開けない・版を読めない（`schema_versions` の確認の失敗を含む）・このアプリの backup でない（手順 2a）→ `DbError`（CMD は「このバックアップを読めませんでした」、43 §43.8.5）。file の metadata の失敗 → `DbError::QueryFailed`（MNT-01-D6 と同じく 0 に倒さない）。
 
 **MNT-01-D9: 復元の前に控えを確かめ、新しすぎる版と壊れた控えを、確認の手順へ進む前に固有の文言で止める（D-114）**
 
-- 決定: 復元の詳細（UI-11b の `restore_detail`）は、選んだ控え（一覧の行・選んだ file のどちらも）に `inspect_backup` を行う。`newer_than_app` なら「この控えは、より新しい版のアプリで作られています。この版のアプリでは戻せません。新しい版のアプリを入れてから戻してください（今のデータは変わっていません）。」、`quick_check_ok = false` なら「この控えは壊れているため戻せません。別の控えを選んでください。」、`inspect_backup` が `Err`（このアプリの backup でない空の・別用途の DB を含む、§71.12 手順 2a）なら「この控えを読めませんでした。別の控えを選んでください。」を出し、復元へ進む button を出さない（事前バックアップも作らない）。差し替えの後の open の拒否（MNT-03-D11）は今のまま最後の守りとして残し、確かめた後に file が替わって新しすぎる版・開けない file になった場合などは、その経路の既存の文言（`restore_failed_recovered`）になる。確かめた後に file が替わった場合（同じ drive 文字の媒体の入れ替えを含む）、差し替えの後の open が止めるのは新しすぎる版と開けない file までで、このアプリのものでない DB は止まらない（restore の契約は変えない、Non-scope。復元の前の事前バックアップ〈D-032〉から戻せる）。作り直しの起点の migration（22 §16 の vB、§19 の v9）より前の版の開発・試験 DB の控えで、その migration の止まる検査（22 §16 の vB、§19）に当たるものも、確かめは「戻せます」になり、差し替えの後の migrate で止まって同じ文言になる（確かめは版・このアプリの backup か〈§71.12 手順 2a〉・`quick_check` を見て、migration の止まる条件は見ない）。店の初回の版はそれらの migration を含む（D-123 (4)）ので、店で作る控えはこの形にならない。作り直しの手順（22 §16）は古い控えも移す
+- 決定: 復元の画面は、選んだ物に `inspect_backup` を行う。`newer_than_app`・`quick_check_ok = false`・`Err`（このアプリの backup でない空の・別用途の DB を含む、§71.12 手順 2a）なら、それぞれの理由（文は [51](51-ui-restore.md) の UI-RST-D2 と 43 §43.8.5）を出し、復元へ進む button を出さない（事前バックアップも作らない）。差し替えの後の open の拒否（MNT-03-D11）は今のまま最後の守りとして残し、確かめた後に file が替わって新しすぎる版・開けない file になった場合などは、その経路の既存の文言（`restore_failed_recovered`）になる。確かめた後に file が替わった場合（同じ drive 文字の媒体の入れ替えを含む）、差し替えの後の open が止めるのは新しすぎる版と開けない file までで、このアプリのものでない DB は止まらない（restore の契約は変えない、Non-scope。復元の前の事前バックアップ〈D-032〉から戻せる）。作り直しの起点の migration（22 §16 の vB、§19 の v9）より前の版の開発・試験 DB の控えで、その migration の止まる検査（22 §16 の vB、§19）に当たるものも、確かめは「戻せます」になり、差し替えの後の migrate で止まって同じ文言になる（確かめは版・このアプリの backup か〈§71.12 手順 2a〉・`quick_check` を見て、migration の止まる条件は見ない）。店の初回の版はそれらの migration を含む（D-123 (4)）ので、店で作る控えはこの形にならない。作り直しの手順（22 §16）は古い控えも移す
 - Why: 新しすぎる版の backup の復元は、事前バックアップ・2 段の確認・差し替えの後の open で初めて拒否され、画面は「もう一度お試しください」になる。同じ backup で何度試しても失敗するのに、版の事情が利用者に伝わらない（`docs/backlog.md` の「保存と起動の守りの follow-up」の (2)）。壊れた backup は差し替えの後の open で見つからず、壊れた DB に戻りうる。確認の手順へ進む前に止めれば、DB にも事前バックアップにも触れない
 - Rejected alternatives: restore の error に新しい kind（例: 新しすぎる版）を足す（MNT-01-D4 の 3 値の wire と復旧の分類を変える。文言は事前バックアップと 2 段の確認の後にしか出ない）／ `restore_failed_recovered` の message の中身で分ける（MNT-01-D4 が禁じる文字列の判定）／ 版の判定を restore にもう 1 つ書く（MNT-03-D11 が避けた二重化。本決定は同じ関数を共有する）／ 確かめに `integrity_check` を使う（遅い。MNT-01-D7 と同じ理由で `quick_check`）
-- Compatibility: `restore_backup` の command・`RestoreBackupRequest`・`RestoreError` の 3 値・`CmdErrorKind` の restore の 3 値・UI-11b-D2〜D5 の 2 段の確認と break-glass は変えない。MNT-03-D11 の「restore に版の事前検査は足さない」は「restore の中には足さず、復元の前の確かめ（本決定）が同じ関数で文言と早い停止を受け持つ」に改めた（22 §3.2）
+- Compatibility: `RestoreError` の 3 値・`CmdErrorKind` の restore の 3 値は変えない。MNT-03-D11 の「restore に版の事前検査は足さない」は「restore の中には足さず、復元の前の確かめ（本決定）が同じ関数で文言と早い停止を受け持つ」に改めた（22 §3.2）
 - 見直し契機: 古い版のアプリで新しい DB を読む互換を設けるとき（MNT-03-D11 と同じ）。backup の file の形（`VACUUM INTO`）を替えるとき
 
 ---
@@ -953,9 +1006,9 @@ PC の外の控えが「ある」だけでなく「戻せる」ことを、店�
 
 | 段 | いつ | だれ | 手順 | 合格 |
 |---|---|---|---|---|
-| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップ画面の「控えを選んで確かめる」→ 差した媒体の `InventoryBackup` の最新の file を選ぶ（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。(2) card が「差してある控え: 控え N」と今日の日時になるのを待つ（確かめている間も 60 秒ごとの確認は動く）。A は (1) の代わりに、差してある媒体の最新の file を選ぶ | (1)「この控えは戻せます」と、作成日時がこの媒体を前に差していた最後の日（前回の入れ替えの日。A なら前の営業日）以降で、最後の記録がその日の作業と合う。(1) で 60 秒の写しが先に済んでいた場合は、最新が今日の控えになるので、2 番目に新しい file で (1) を見る。(2) card に今日の日時と、差した媒体の札 |
+| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押す（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。(2) 1 分ほど待って「USBメモリをもう一度見る」を押す（確かめている間も 60 秒ごとの確認は動く）。A も、同じ行で見る。このパソコンにも在る行は、パソコンの物から確かめるため（[51](51-ui-restore.md) の UI-RST-D2）。前の入れ替えから残す日数がたっていなければ、その行は無い。(2) だけを見て、(1) は次の回に見る | (1)「この時点に戻す」が出て（押さない）、最後の記録が、その行の日の作業と合う。(2) いちばん上の行が、今日の日時の「このパソコン・USBメモリ」になる |
 | 通しの演習 | 運用を始める前（go-live の前。関門 12 の受入とは別の日でよい）と、migration を含むアプリの更新の後 | owner | 開発用の Windows で、[initial-load-runbook.md](../initial-load-runbook.md#復元の通しの演習) の「復元の通しの演習」の手順で行う | 戻った後の画面で、商品の数が、戻す前に控えた数と合う |
-| 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動 → バックアップ画面の「控えを選んで確かめる」→ 媒体の最新の控え → 確かめの結果を見る → 2 段の確認 → 戻る → **バックアップ画面の「今すぐバックアップを作成」を押す**（新しい PC の起動時の自動 backup と復元の事前バックアップは空の DB の控えで、今日の backup と数えられ、押さないと媒体へ写る最新が空の控えになる）。押す前に「現在の保存先」が新しい PC の中の folder かを見て、古い PC の path（戻した DB の `backup_path`）なら「保存先を選ぶ」で選び直す →「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。登録し直した後、「控えを選んで確かめる」で媒体の最新の控えを開き、商品の数と最後の記録の日時が戻した結果と合う（空の控えが写っていない） |
+| 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動し、USB メモリを差す → バックアップの画面で、USB メモリのいちばん新しい物を選んで戻す（[51](51-ui-restore.md)）→「現在の保存先」が新しい PC の中の folder かを見て、古い PC の path（戻した DB の `backup_path`）なら「保存先を選ぶ」で選び直す →「新しいバックアップ」が「とりました」になるのを待つ（MNT-01-D17。先に媒体を登録すると、空の DB の控えが最新として写る）→「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押すと、「この時点に戻す」が出て（押さない）、商品の数と最後の記録が、その行の日の店の記録と合う。このパソコンにも在る行は、パソコンの物から確かめるので、USB メモリの中身を確かめたことにならない（上の短い確かめと同じ）。「USBメモリ」とだけ書いてある行が無ければ、この確かめは次の短い確かめの回に回す。登録し直した後に写った 1 本を USB メモリの側で確かめる操作は、まだ無い（[backlog](../backlog.md#offsite-screen)） |
 
-- 店の PC で通しの演習（実際の復元）をしない（演習の data と PC は TD-842、D-162）: 復元は店の今のデータを控えの時点へ戻す破壊的な操作（UI-11b、D-032）で、演習のために店の記録を巻き戻さない
+- 店の PC で通しの演習（実際の復元）をしない（演習の data と PC は TD-842、D-162）: 復元は店の今のデータを控えの時点へ戻す破壊的な操作（D-032）で、演習のために店の記録を巻き戻さない
 - 開発用の Windows に店のデータを置く間の扱い（消す時期）は owner の判断。repo に実データ・backup file を置かない（AGENTS.md の Safety）
