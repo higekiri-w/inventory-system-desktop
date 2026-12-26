@@ -1114,10 +1114,22 @@ it("UI-RST-D6・UI-WRITE-D1・REQ-901: 選んだ時刻だけを送り、書け�
     ["12月22日 12時00分 このパソコン・USBメモリ"],
   ]);
   expect(pane()).toContain("このパソコンの保存先C:\\c");
+  // 返事を受けてから選んだ物は、どれも、その時刻を送る
+  for (const [t, value] of [
+    ["15時", "15:00"],
+    ["16時", "16:00"],
+  ]) {
+    await set(t);
+    expect(took()).toEqual(["update_setting"]);
+    expect(sent.at(-1)?.args).toEqual({ request: { key: "backup_time", value } });
+    world.time = value;
+    await reply("ok", null);
+    expect([time(), text($("uwill"))]).toEqual([t, `毎日${t}にとります。`]);
+  }
   // 下の帯の文は、画面を出るまで
   await press("nav", "取引先");
   await press("nav", "バックアップ");
-  expect([time(), text($("uwill"))]).toEqual(["12時", ""]);
+  expect([time(), text($("uwill"))]).toEqual(["16時", ""]);
 });
 
 it("UI-RST-D6・UI-WRITE-D3・REQ-901: 書けなければ、前の時刻のまま。もう一度保存は、同じ物を送る", async () => {
@@ -1167,15 +1179,27 @@ it("UI-RST-D6・UI-RST-D1・REQ-901: 読めるまで時刻を出さない。遅�
   world.made = false;
   await press("nav", "バックアップ");
   expect(pane()).toBe("バックアップの決まりこのパソコンの保存先C:\\b");
+  expect([text($("unow")), text($("uoff"))]).toEqual(["裏側の文（E-1）", ""]);
   world.made = null;
+  // 保存先だけを読めなければ、理由を出し、ほかは出す
+  world.dir = Promise.reject(err("internal")) as never;
   await press("nav", "バックアップ");
-  // 書けた後の読取りが失敗したら、書けたと言い、時刻は出さない
+  expect([time(), text($("unow"))]).toEqual(["16時", "裏側の文（E-1）"]);
+  expect(rows()).toEqual([`${LAST} このパソコン・USBメモリ`]);
+  expect(pane()).not.toContain("保存先");
+  world.dir = first().dir;
+  await press("nav", "バックアップ");
+  // 書けた後の読取りが失敗したら、書けたと言い、時刻は出さない。次に読めたら、理由を消して時刻を出す
   await set("12時");
   world.made = false;
   await reply("ok", null);
   expect([time(), text($("unow"))]).toEqual([null, "裏側の文（E-1）"]);
   expect(text($("uwill"))).toBe("毎日12時にとります。");
   world.made = null;
+  world.time = "12:00";
+  await wait();
+  expect([time(), text($("unow"))]).toEqual(["12時", `最後は、${LAST}です。`]);
+  world.time = "16:00";
   await press("nav", "バックアップ");
   // 書けた後の読取りの間に画面を出て、戻る。前の返事は、後から来ても使わない
   for (const how of ["ok", "no"] as const) {

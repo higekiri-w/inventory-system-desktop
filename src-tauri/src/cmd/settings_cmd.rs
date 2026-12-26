@@ -1557,7 +1557,7 @@ mod tests {
         PathBuf,
     );
 
-    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま。残す日数は 3）
+    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま）
     fn timer_app(conn: DbConnection) -> TimerApp {
         system_repo::upsert_setting(&conn, "backup_time", "").unwrap();
         tick_app(conn)

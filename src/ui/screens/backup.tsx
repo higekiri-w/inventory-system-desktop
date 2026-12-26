@@ -105,7 +105,7 @@ async function reload() {
   const lists = await readLists();
   if (!wanted(n)) return;
   now = v;
-  got = { ...lists, bad: lists.bad || v.bad };
+  got = lists;
   backView.patch();
   next(n);
 }
@@ -238,6 +238,7 @@ function Now() {
           (!got
             ? "読んでいます。"
             : got.bad ||
+              (now?.bad ?? "") ||
               (top
                 ? `最後は、${when(top.at)}です。`
                 : isNew() && !got.usb.length

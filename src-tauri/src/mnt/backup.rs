@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn test_check_auto_backup_req901_d3_keeps_thirty_days() {
         // REQ-901 / MNT-01-D3: 1 本とれたら、30 日前の物は残り、31 日前の物は消える。前の設定の行が在っても変わらない
-        for old_setting in [None, Some("3"), Some("abc")] {
+        for old_setting in [None, Some(""), Some("3"), Some("90"), Some("abc")] {
             let (dir, conn) = setup_test_db();
             if let Some(value) = old_setting {
                 db::system_repo::upsert_setting(&conn, "backup_retention_days", value).unwrap();
@@ -1683,46 +1683,37 @@ mod tests {
 
     #[test]
     fn test_check_auto_backup_req901_scheduled_time() {
-        // REQ-901: バックアップ
-        // Task: MNT-01
-        // MNT-01: backup_time到達で2回目のバックアップ実行
+        // REQ-901 / MNT-01-D3 / §71.8: 今日の 1 本が在れば、とる時刻の前は、とらず消さない。
+        // 過ぎれば 2 本目をとり、30 日前の物は残り、31 日前の物は消える
         let (dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("backups");
-        std::fs::create_dir_all(&backup_dir).unwrap();
+        let set_time = |time| db::system_repo::upsert_setting(&conn, "backup_time", time).unwrap();
 
-        // backup_enabled を有効化
-        db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
+        // 0 時の前後の 3 分は待つ。今日の 000000 の物より後で、もう過ぎた時刻と、まだ来ない時刻の両方が要る
+        while matches!(
+            chrono::Local::now().format("%H%M").to_string().as_str(),
+            "2358" | "2359" | "0000"
+        ) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let kept = write_backup_days_old(&backup_dir, 30);
+        let expired = write_backup_days_old(&backup_dir, 31);
+        let today = chrono::Local::now().format("%Y%m%d");
+        let early = backup_dir.join(format!("{BACKUP_PREFIX}{today}_000000{BACKUP_EXT}"));
+        std::fs::write(&early, "synthetic backup").unwrap();
 
-        // backup_time を 00:00 に設定（テスト実行時には必ず過ぎている）
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:00").unwrap();
+        set_time("23:59");
+        let before = names_in(&backup_dir);
+        assert!(!check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(names_in(&backup_dir), before);
 
-        // 今日の「早朝」バックアップ（00:00より前の00:00:00はありえないが、テスト用）
-        // backup_time(00:00) 以前のバックアップとして判定されるよう、
-        // check_auto_backup の「backup_time以降のバックアップがあるか」チェックを通過させる必要がある。
-        // ただし 00:00 の場合、000000 >= 000000 は true なので、
-        // backup_time を "00:01" にして 000000 < 000100 を成立させる。
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:01").unwrap();
-
-        let today = chrono::Local::now().format("%Y%m%d").to_string();
-        let early_backup = backup_dir.join(format!(
-            "{}{}_{}{}",
-            BACKUP_PREFIX, today, "000000", BACKUP_EXT
-        ));
-        std::fs::write(&early_backup, "dummy").unwrap();
-
-        let result = check_auto_backup(&conn, &backup_dir).unwrap();
-        assert!(
-            result,
-            "backup_time以降のバックアップが無ければ実行されるべき"
+        set_time("00:01");
+        assert!(check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(
+            (kept.exists(), expired.exists(), early.exists()),
+            (true, false, true)
         );
-
-        // 合計2ファイル（ダミー + 新規作成）
-        let list = list_backups(&backup_dir).unwrap();
-        assert!(
-            list.len() >= 2,
-            "ダミー + 新規のバックアップが存在するべき: 実際={}",
-            list.len()
-        );
+        assert_eq!(list_backups(&backup_dir).unwrap().len(), 3);
     }
 
     #[test]
