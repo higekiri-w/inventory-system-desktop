@@ -65,7 +65,8 @@ export function fit(): void {
   $("menub").setAttribute("aria-expanded", String(on));
 }
 const inMenu = (e: EventTarget | null) => !!(e as HTMLElement).closest("nav, #menub");
-function closeMenu() {
+/** 重ねたメニューを閉じる。閉じていれば何もしない */
+export function closeMenu(): void {
   if (!menu.float || !menu.over) return;
   menu.over = false;
   fit();

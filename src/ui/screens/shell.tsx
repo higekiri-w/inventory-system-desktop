@@ -6,7 +6,7 @@ import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
 import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
-import { fit, toggleMenu, watchFit } from "../fit";
+import { closeMenu, fit, toggleMenu, watchFit } from "../fit";
 import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
 import { S, SCENE, on } from "../state";
@@ -353,6 +353,7 @@ export function goTo(t: HTMLElement, way: "in" | "nav"): void {
     way === "nav" ? t : undefined,
   );
   routes[go].arrive?.(t);
+  closeMenu(); // 焦点を取らない画面（まだ使えません）へ移っても閉じる
 }
 /** 道筋で戻ったときと同じに描き直す */
 export const repaint = (go: Go) => {

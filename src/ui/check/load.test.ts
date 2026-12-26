@@ -806,6 +806,13 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],
     ].sort(),
   );
+  // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024
+  click($("menub"));
+  const menu = () => $("menub").getAttribute("aria-expanded");
+  expect([menu(), document.activeElement?.textContent]).toEqual(["true", "商品"]);
+  nav("仕入れ");
+  expect(text(shown()[0])).toMatch(/^まだ使えません/);
+  expect([menu(), document.activeElement?.id]).toEqual(["false", "menub"]);
 });
 
 it("D-200: 描く間の例外は、その画面だけで受ける", async () => {
