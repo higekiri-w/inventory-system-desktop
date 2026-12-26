@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>店の在庫（下絵 45）</title>
+<title>店の在庫（下絵 46）</title>
 <style>
   :root { --ink: #111; --sub: #4a4a4a; --rule: #c3cad2; --edge: #767676; --side: #e6ebf1; --paper: #fff; }
   * { box-sizing: border-box; }
@@ -69,10 +69,10 @@
   td.arrived input.blank { border: 2px solid var(--ink); }
   td.stock { font-size: 22px; } td.was { font-size: 20px; color: var(--sub); } #rows td.stock { font-weight: 700; }
   #rows td { font-size: 20px; } #rows .was, #rows .stock, #box th.was, #box th.stock { padding-right: 12px; } #rows td:first-child { padding-left: 10px; font-weight: 700; }
-  #box .word { padding-left: 14px; } col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 76px; } col.b5 { width: 100px; }
+  #box .word { padding-left: 14px; }
   .backl { display: block; background: none; border: 0; padding: 0 0 4px; color: #0067c0; font-size: 18px; text-decoration: underline; text-underline-offset: 5px; }
   #box .find { display: flex; gap: 10px; padding-top: 4px; } #box .find input { flex: 1; min-width: 0; } #box .find button { height: 50px; padding: 0 16px; font: inherit; background: var(--side); color: inherit; border: 0; border-radius: 4px; white-space: nowrap; } #box .find button:hover { background: #d5dde6; } #box .find input { height: 50px; font-size: 20px; }
-  #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; } col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 108px; }
+  #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; }
   .pick2 { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; font-size: 20px; color: inherit; } .pick2:hover { background: #d5dde6; } .pick2 * { pointer-events: none; } .pick2 small { display: block; font-size: 16px; color: var(--sub); }
   .from { color: var(--sub); font-size: 18px; }
   .word { padding-left: 24px; font-weight: 700; white-space: nowrap; }
@@ -118,7 +118,7 @@
   .find { padding: 14px 32px 14px; }
   .find input { width: 100%; height: 56px; font-size: 24px; padding: 0 16px; border: 2px solid var(--ink); background: var(--paper); }
   .find input::placeholder { color: var(--sub); opacity: 1; }
-  col.g1 { width: 150px; } col.g2 { width: 126px; } col.g5 { width: 96px; } col.g3 { width: 90px; } col.g4 { width: 100px; }
+
   .pick { background: none; border: 0; padding: 0; font-size: 20px; text-align: left; }
   .pane .big small { font-size: 26px; font-weight: 400; margin-left: 6px; }
   .pane .ask button.main { background: #0067c0; border-color: #0067c0; color: #fff; } .pane .ask button.main:hover { background: #00549d; }
@@ -164,7 +164,7 @@
   .gone { margin-left: 8px; padding: 0 6px; border: 1px solid var(--edge); font-size: 15px; font-weight: 400; white-space: nowrap; }
   #goods .find button { flex: none; height: 50px; padding: 0 24px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-size: 20px; font-weight: 700; } #goods .find button:hover { background: #00549d; }
   .mates { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; margin-top: 14px; border-top: 2px solid var(--ink); } .mates button { display: flex; justify-content: space-between; height: 44px; align-items: center; background: none; border: 0; border-bottom: 1px solid var(--rule); padding: 0 4px; font: inherit; color: inherit; } .mates button:hover { background: #f4f8fc; } .mates button * { pointer-events: none; } .mates b { font-size: 20px; }
-  col.f1 { width: 130px; } col.f2 { width: 150px; } col.f3 { width: 150px; } col.f4 { width: 100px; }
+
   .vs { margin: 8px 0 0; table-layout: fixed; }
   .vs th, .vs td { height: 31px; padding: 0 6px 0 0; font-size: 16px; font-weight: 400; vertical-align: middle; cursor: auto; color: var(--sub); overflow-wrap: anywhere; line-height: 1.25; }
   .vs thead th { position: static; font-size: 18px; font-weight: 700; color: var(--ink); border-bottom: 1px solid var(--edge); padding-bottom: 4px; }
@@ -206,11 +206,11 @@
   #sales .find { display: flex; gap: 10px; padding: 8px 32px 12px; }
   #sales .find input { flex: 1; min-width: 0; height: 50px; font-size: 20px; }
   #sales .find button { height: 50px; padding: 0 18px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--ink); white-space: nowrap; }
-  #sales .find select { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; font-size: 18px; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #sales .find select { font-size: 17px; } #slist .word { padding-left: 10px; font-size: 17px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } col.q1 { width: 100px; } col.q3 { width: 78px; } col.q4 { width: 48px; } col.q5 { width: 76px; } col.q6 { width: 88px; } col.q7 { width: 142px; } col.j2 { width: 128px; } col.j3 { width: 84px; } col.j4 { width: 66px; } col.j5 { width: 74px; } col.j6 { width: 112px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
+  #sales .find select { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; font-size: 18px; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #sales .find select { font-size: 17px; } #slist .word { padding-left: 10px; font-size: 17px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
   #sales .find button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
   .days { display: flex; align-items: center; gap: 12px; } #stitle, #ptitle { margin: 0; font-size: 26px; min-width: 190px; text-align: center; white-space: nowrap; }
   .days button { height: 44px; padding: 0 14px; font: inherit; color: inherit; background: var(--side); border: 0; border-radius: 4px; white-space: nowrap; } .days button:hover:enabled { background: #d5dde6; } .days button:disabled { color: #8a8a8a; cursor: default; }
-  #cal { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 16px; } #cal .wk, #cal .grid { display: grid; grid-template-columns: repeat(7, 1fr) 1.05fr; } #cal .wk span { text-align: center; font-size: 16px; padding: 4px 0; background: var(--side); }
+  #cal { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 16px; } #cal .wk, #cal .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 108px; } #cal .wk span { text-align: center; font-size: 16px; padding: 4px 0; background: var(--side); }
   #cal .grid > * { height: 74px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 4px 8px; } #cal .off { color: #8a8a8a; }
   #cal .grid button { background: none; border-top: 0; border-left: 0; border-radius: 0; font: inherit; color: inherit; text-align: right; display: flex; flex-direction: column; } #cal .grid button > * { pointer-events: none; } #cal .grid button:hover { background: #f4f8fc; }
   #cal i { font-style: normal; font-size: 16px; align-self: flex-start; } #cal b { align-self: flex-end; font-size: 18px; } #cal .mk { align-self: flex-end; margin: 0; padding: 0 4px; font-size: 15px; line-height: 1.3; }
@@ -219,8 +219,7 @@
   #ym select { height: 44px; font: inherit; font-size: 22px; font-weight: 700; padding: 0 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--paper); color: inherit; margin-right: 6px; }
   #cal { padding-top: 14px !important; } #cal .on { background: #dbe9f8 !important; outline: 2px solid #0067c0; outline-offset: -2px; }
   #sales header { padding: 14px 32px 0; } #sales .now em { font-size: calc(44px * var(--k)); line-height: 52px; } #sales .now { min-height: 52px; }
-  col.s1 { width: 118px; } col.s2 { width: 210px; } col.s3 { width: 92px; } col.s4 { width: 112px; }
-  #sales td.item { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
+  #sales td.item { font-size: 18px; padding-right: 8px; word-break: keep-all; overflow-wrap: anywhere; }
   #sales td:first-child { padding-left: 10px; }
   .pane .three { grid-template-columns: 1fr 1fr 1fr; } .pane .ask .three button { font-size: 18px; }
   .pane .ask #hits button { height: 46px; font-size: 18px; }
@@ -249,14 +248,14 @@
   .form .err { margin-top: 2px; font-size: 16px; } .form input:focus { border: 2px solid #0067c0; }
   #rpane .like { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; color: inherit; } #rpane .like:hover { background: #d5dde6; } #rpane .like * { pointer-events: none; } #rpane .like small { display: block; font-size: 16px; color: var(--sub); }
   .seg { display: flex; } .seg button + button { border-left: 0; }
-  col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t6 { width: 56px; } col.t4 { width: 68px; } col.t5 { width: 100px; } #tlist td { font-size: 20px; } #tlist td:first-child { padding-left: 10px; font-weight: 700; } #tlist .chk { width: 78px; height: 42px; font: inherit; font-size: 24px; font-weight: 700; background: var(--paper); border: 2px solid var(--ink); color: #0067c0; } #tlist .chk[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #tlist .chk * { pointer-events: none; } #tlist .word { padding-left: 16px; font-size: 18px; } #take .find select { max-width: 230px; }
+  #tlist td { font-size: 20px; } #tlist td:first-child { padding-left: 10px; font-weight: 700; } #tlist .chk { width: 78px; height: 42px; font: inherit; font-size: 24px; font-weight: 700; background: var(--paper); border: 2px solid var(--ink); color: #0067c0; } #tlist .chk[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #tlist .chk * { pointer-events: none; } #tlist .word { padding-left: 16px; font-size: 18px; white-space: normal; word-break: auto-phrase; line-height: 1.25; } #take .find select { max-width: 230px; }
   td.arrived input[readonly] { border-color: transparent; background: none; }
 
   .split.one { grid-template-columns: minmax(0, 1fr); } .two2 { display: flex; gap: 10px; } .two2 input { flex: 1 1 200px; min-width: 0; } .two2 input, .two2 select { height: 50px !important; font-size: 20px !important; } .two2 select { font: inherit; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; }
-  col.x1 { width: 112px; } col.x2 { width: 66px; } col.x3 { width: 104px; } col.x4 { width: 76px; } col.x5 { width: 100px; } col.x6 { width: 88px; } col.x7 { width: 44px; } #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .split { color: #0067c0; font-size: 16px; text-decoration: underline; text-underline-offset: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 19px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
+  #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .split { color: #0067c0; font-size: 16px; text-decoration: underline; text-underline-offset: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 19px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
 
-  col.w1 { width: 104px; } col.w2 { width: 92px; } col.w4 { width: 136px; } col.w5 { width: 62px; } col.w6 { width: 118px; } th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
-  #ktable { min-width: 1080px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k1 { width: 150px; } col.km { width: 108px; } col.k3 { width: 80px; } col.k4 { width: 84px; } col.k5 { width: 66px; } col.k6 { width: 54px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } col.kn { width: 96px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 15px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist .jan { font-size: 17px; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
+  th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
+  #ktable { min-width: 1080px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k3 { width: 80px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 15px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist .jan { font-size: 17px; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
   .kadd { display: flex; gap: 24px; padding: 10px; } .kadd .link { background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 5px; }
   col.u1 { width: 240px; } col.u3 { width: 110px; } #ulist td { font-size: 20px; } #ulist td:first-child { padding-left: 10px; } #upane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #upane select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
 
@@ -274,26 +273,13 @@
     tr.cur td { border-bottom: 3px solid Highlight; }
   }
 
-  @media (max-width: 1340px) {
-    .opt3 { display: none; }
-    col.g1 { width: 124px; } col.b1 { width: 116px; } col.b2 { width: 90px; } col.b3 { width: 76px; } col.b4, col.b6 { width: 66px; } col.b5 { width: 92px; } col.d1 { width: 170px; } col.x1 { width: 100px; } col.x2 { width: 58px; } col.x3 { width: 96px; } col.x4 { width: 66px; } col.x5 { width: 94px; } col.x6 { width: 82px; }
-    col.g2 { width: 108px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; }
-    col.f1 { width: 112px; } col.f2 { width: 120px; } col.f3 { width: 136px; } col.f4 { width: 72px; }
-    col.s1 { width: 104px; } col.s2 { width: 180px; } col.s3 { width: 78px; } col.s4 { width: 94px; }
-    col.t1 { width: 116px; } col.t2 { width: 84px; } col.t3 { width: 98px; } col.t6 { width: 50px; } col.t4 { width: 62px; } col.t5 { width: 92px; }
-  }
-  @media (max-width: 1280px) {
-    body { grid-template-columns: 160px minmax(0, 1fr); }
-    nav button { padding: 0 14px; gap: 8px; } nav .sub { padding-left: 46px; font-size: 15px; } .word { font-size: 16px; padding-left: 18px; }
-    header, #take header, #bar { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
-    .pane { padding: 22px 20px; } .pane .big { font-size: calc(60px * max(var(--k), .85)); } .pane .big .from { font-size: calc(34px * max(var(--k), .85)); }
-    .opt, .opt3 { display: none; } col.s2 { width: 160px; } .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal { padding: 0 20px 16px; } #cal .grid > * { padding: 4px; } #cal b { font-size: 16px; }
-    .vs col:first-child { width: 68px; } .vs tbody th { font-size: 14px; } .vs td.jan { font-size: 16px; padding-right: 4px; }
+  @container list (max-width: 760px) {
+    header, #take header { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
+    .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal { padding: 0 20px 16px; } #cal .grid > * { padding: 4px; } #cal b { font-size: 16px; }
   }
 
   /* ---- 仕上げ: 面（左の灰、一覧の白、右の淡い青灰）で分け、押せるものは白い面と細い線、角は 6px にそろえる ---- */
   :root { --rule: #d8dfe7; --soft: #f2f6fa; --line: #aeb8c3; --blue: #0067c0; }
-  html { overflow: auto; } body { min-width: 1280px; min-height: 680px; }  /* これより狭い窓は考えない */
   .pane { background: var(--soft); border-left: 1px solid var(--rule); } #bar { border-bottom-color: var(--rule); } nav { border-right: 1px solid var(--rule); }
   nav button { margin: 1px 8px; padding: 0 14px; border-radius: 6px; } nav button:hover { background: #d8dfe7; text-decoration: none; } nav button[aria-current] { background: var(--ink); } nav .sub { padding-left: 50px; }
   .pane h2 { line-height: 1.35; } .pane .label { font-size: 16px; margin-top: 14px; } .pane .big { margin: 2px 0 8px; }
@@ -314,7 +300,7 @@
   thead th { background: #e9eff5 !important; font-size: 15px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 19px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
   td.num, thead .num { padding-right: 10px; } .u { margin-left: 3px; font-size: 15px; color: var(--sub); font-weight: 400; }
   .mk { border-radius: 3px; }
-  #list col, .wide { } .wide { display: none; } @media (min-width: 1560px) { .wide { display: table-cell; } col.wide { display: table-column; } col.g6 { width: 150px; } col.g7 { width: 150px; } }
+  .wide { display: none; }
   /* 商品の操作 */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; } .tiles button { display: grid; justify-items: center; align-content: center; gap: 4px; height: 84px; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 0 #0000000d; } .tiles button:hover, .menu button:hover { background: #e6edf4; } .tiles svg { width: 26px; height: 26px; } .tiles button *, .menu button * { pointer-events: none; }
   .tiles svg, .menu svg, #todo svg, .way svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -324,7 +310,7 @@
   .tiles button { font-size: 14px; } #slist .item, #shead th:nth-child(2) { padding-left: 12px; } #slist.gs .item { padding-left: 10px; } #sspan { margin-left: auto !important; } #ssum { margin-left: auto; } #ssum:not([hidden]) + #sspan { margin-left: 0 !important; } #ssum[aria-pressed="true"] { background: var(--ink) !important; color: #fff; }
   #ktable thead th { padding-left: 4px !important; padding-right: 4px !important; } #ktable thead .num { padding-right: 10px !important; }
   #xlist td { font-size: 17px; padding-right: 8px; } #xlist td:nth-child(8) { padding: 0; } #xlist .split { display: block; white-space: nowrap; padding: 0; font-size: 15px; } #xlist td:nth-child(4) { padding-right: 10px; }
-  #wlist td { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist .pick { font-size: 17px !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } col.w1 { width: 104px; } col.w2 { width: 84px; } col.w4 { width: 126px; } col.w5 { width: 60px; } col.w6 { width: 108px; }
+  #wlist td { font-size: 17px; white-space: nowrap; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist .pick { font-size: 17px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
   .pane .ask button.sub2 { background: #fff; border: 1px solid var(--line); } .pane .ask button.sub2:hover { background: #e6edf4; } #vpane input { text-align: left !important; width: 100% !important; font-size: 20px !important; height: 46px !important; } #dlg, #pickdlg { border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; }
   /* ホーム */
   .home ul { border-top: 1px solid var(--line); } .home li { gap: 18px; padding: 16px 4px; border-bottom-color: var(--rule); } #todo svg { width: 28px; height: 28px; flex: none; margin-top: 2px; color: #444; } #low .pick, .link { text-decoration: none; } #low .pick:hover { text-decoration: underline; }
@@ -332,25 +318,62 @@
   /* ばらす商品、翌年に払う仕入れ、保存の失敗 */
   .cutrow { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 4px 12px; font-size: 20px; font-weight: 700; } .cutrow .err { grid-column: 1 / -1; grid-row: 2; margin: 0; } .got { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 4px; font-size: 20px; } .got b { font-weight: 700; } .cuts > strong { font-size: 22px !important; margin: 20px 0 8px !important; }
   .ny { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); } .ny small { display: block; font-size: 15px; color: var(--sub); } .ny .seg { flex: none; } .ny .seg button { height: 40px; padding: 0 12px; font: inherit; font-size: 16px; }
-  #wlist td:nth-child(3) { padding-right: 8px; } col.w4 { width: 120px; } col.w6 { width: 110px; }
-  col.h1 { width: 92px; } col.h2 { width: 166px; } .vs td.jan { font-size: 16px; } #llist td { font-size: 19px; } #llist .word { padding-left: 14px; }
+  #wlist td:nth-child(3) { padding-right: 8px; }
+  .vs td.jan { font-size: 16px; } #llist td { font-size: 19px; } #llist .word { padding-left: 14px; }
   #bootbox { width: 560px; max-width: 90%; margin: 72px auto; } #bootbox h2 { font-size: 28px; margin-bottom: 10px; } #bootbox p { font-size: 18px; margin-top: 6px; } #bootbox h3 { font-size: 18px; margin: 32px 0 4px; } #bootbox .ask button { display: block; min-width: 260px; height: 54px; margin-top: 20px; padding: 0 24px; font: inherit; font-size: 20px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; } #bootbox .ask button.main { background: var(--blue); border-color: var(--blue); color: #fff; } #bootbox button.undo { min-width: 0; height: auto; padding: 4px 0; font: inherit; font-size: 18px; font-weight: 400; background: none; border: 0; color: var(--blue); text-decoration: underline; text-underline-offset: 5px; }
   /* 売上の一覧: 5桁の金額と「支払いなし」まで入る幅にする。支払いの列は広い窓でだけ出す（右の欄にはいつも出る） */
-  col.q3 { width: 92px; } col.q4 { width: 48px; } col.q5 { width: 112px; } col.q6 { width: 98px; } col.q7 { width: 138px; } @media (max-width: 1559px) { .opt3 { display: none; } }
-  .now { line-height: max(48px, calc(64px * var(--k))); } #sales .now { line-height: 52px; height: 52px; } #spane dl dd { white-space: nowrap; padding-left: 8px; }  /* 大きい数字がない文でも、上にくっつかない */
+  @container list (max-width: 971.98px) { .opt3 { display: none; } }
+  .now { line-height: max(48px, calc(64px * var(--k))); } #sales .now { line-height: 52px; height: 52px; } #spane dl dd { white-space: nowrap; padding-left: 8px; } #spane dl dt { white-space: pre-line; }  /* 大きい数字がない文でも、上にくっつかない */
   /* 線の決まり: 行と行の間にだけ引く。まとまりの境目は、次のまとまりの上の線だけにする */
   .pane dl div:last-child, .pane .ny:last-of-type, .pane .vs tbody tr:last-child > *, .pane .res tbody tr:last-child > * { border-bottom: 0; } .ways { border-top: 0; padding-top: 0; }
   /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
-  .nw { white-space: nowrap; } col.g2 { width: 170px !important; } col.x2 { width: 78px !important; }
+  .nw { white-space: nowrap; }
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #klist .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; font-size: 17px; padding: 0 6px; }  /* 13桁を切らさない */
-  @media (max-width: 1420px) { col.g1 { width: 124px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; } }  /* 状態の「仕入れの途中」が入るだけ空ける */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; } #hpaper .tlink2 { margin-left: 10px; }
   .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 17px; }
-  #lost { display: flex; align-items: center; gap: 14px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost #bar > .go { display: none; }
+  #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
   :is(#paper, #ppaper) .grp td { font-weight: 700; padding-top: 3mm; border-bottom: 1.5px solid #000; } :is(#paper, #ppaper) .gap { padding-left: 6mm !important; }
+  /* ---- 外側（46）: 上は1本。まず真ん中が縮み、640 に届いたら右の枠が 280 まで縮む。窓が 1280 を切ると左のメニューを畳む。下限は 960×600。
+     縦は形を変えず、枠の中だけが縮む。float は「並べる広さがない」、shut は「いま畳んでいる」。付け外しは script の fit() ---- */
+  html { overflow: auto; } body { --nav: 196px; --pad: 32px; min-width: 960px; min-height: 600px; grid-template: auto minmax(0, 1fr) / var(--nav) minmax(0, 1fr); }
+  @media (max-width: 1280px) { body { --pad: 20px; } }
+  #bar { grid-column: 1 / -1; gap: 8px; min-height: 48px; padding: 0 0 0 8px; } nav { grid-column: 1; grid-row: 1 / 3; z-index: 5; border-top: 48px solid var(--side); padding: 0 0 4px; }  /* メニューの地は窓の上まで続け、ボタンだけをその上に置く */
+  #trail { margin-left: max(0px, var(--nav) + var(--pad) - 60px); }
+  #menub { position: relative; z-index: 6; flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 6px; } #menub:hover { background: #e6edf4; } #menub svg { width: 26px; height: 26px; stroke-width: 1.8; } #bar svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .lost #bar { flex-wrap: wrap; } .lost #lost { order: 9; flex: 1 1 100%; flex-wrap: wrap; gap: 4px 14px; padding: 0 12px 8px calc(var(--nav) + 12px); }
+  body:is(.float, .shut) { --nav: 0px; } .shut nav { display: none; } .float nav { width: 196px; box-shadow: 8px 0 24px #0003; }
+
+  .split { grid-template-columns: minmax(0, 1fr) var(--pane, 360px); } .pane { padding: 22px 12px 22px 20px; scrollbar-gutter: stable; container: pane / inline-size; } .pane input, td input { scroll-margin-block: 48px; }
+  /* 右の枠は窓の下まで。下の操作は真ん中の下だけに置く。紙を出すときのように右の枠がなければ、いっぱいに広げる */
+  .split > .left { grid-column: 1; grid-row: 1; } #steps { grid-row: 1; } .split > .pane { grid-column: 2; grid-row: 1 / -1; } #spane { grid-row: 2 / -1; } .split > footer { grid-column: 1; grid-row: 2; } main:not(:has(> .pane:not([hidden]))) > footer { grid-column: 1 / -1; }
+  /* 右の枠の境目: 掴むか、左右の矢印で幅を変える。当たる幅は 12、見える線は 3 */
+  #grip { grid-column: 2; grid-row: 1 / -1; justify-self: start; z-index: 3; width: 12px; margin-left: -4px; cursor: col-resize; touch-action: none; user-select: none; } #sales > #grip { grid-row: 2 / -1; } main:not(:has(> .pane:not([hidden]))) > #grip { display: none; }
+  #grip::after { content: ""; display: block; width: 3px; height: 100%; margin-left: 3px; forced-color-adjust: none; } #grip:is(:hover, :focus-visible, .on)::after { background: var(--blue); } #grip:focus-visible { outline: none; }
+  footer { height: auto; min-height: 64px; padding-top: 4px; padding-bottom: 4px; } footer button { height: 48px; white-space: nowrap; } footer button:not(.back) { flex: 0 99 328px; width: auto; min-width: max-content; padding: 0 12px; }
+  .find, .hrow, .days, #steps, .pfind { flex-wrap: wrap; }
+
+  /* 足すボタンは、いつも一覧のすぐ上の右端 */
+  :is(#goods, #box, #boxes) .find .go.add { flex: none; margin-left: auto; height: 50px; padding: 0 16px; font-size: 20px; font-weight: 700; background: var(--blue) !important; color: #fff !important; border: 1px solid var(--blue) !important; box-shadow: none !important; } .find .go.add:hover { background: #00549d !important; }
+  #goods .find #q { flex: 1 1 240px; } #box .find { flex-wrap: nowrap; } .addrow { display: flex; align-items: center; gap: 14px; padding-top: 12px; padding-bottom: 10px; } .addrow p { font-size: 20px; } #boxes .sheet { padding-top: 0; }
+
+  /* 一覧の列は、窓でなく一覧そのものの幅で決める。720 より狭いとき（下限 640）は、大事でない列を隠し、残りを中身の入る幅まで詰める */
+  main:not(#sheet) > .left { container: list / inline-size; }
+  @container list (min-width: 1100px) { .wide { display: table-cell; } col.wide { display: table-column; } }
+  @container list (max-width: 719.98px) {
+    .sheet { padding: 0 12px 16px; } header, .find, .home { padding-left: 12px !important; padding-right: 12px !important; } #cal { padding: 14px 12px 16px !important; }
+    #box .was, col.b4 { display: none; } #take .find select { max-width: 170px; }
+
+  }
+  .pane .big { font-size: min(calc(76px * var(--k)), 18.4cqi); white-space: normal; } .pane .big .from { font-size: min(calc(44px * var(--k)), 11cqi); } .pane .big:is(.yen, [style]) { font-size: min(calc(52px * var(--k)), 14cqi) !important; }
+  .pane .ask > button, .pane .ask > .two > button { height: auto; min-height: 54px; } .pane .ask > button.undo { min-height: 40px; } .pane .jan { white-space: normal; } :is(.tiles, .pane .ask) button { word-break: auto-phrase; text-wrap: balance; line-height: 1.3; } .sbox input:placeholder-shown { padding-right: 8px !important; }
+  @container pane (max-width: 310px) { .vs col:first-child { width: 68px; } .vs tbody th { font-size: 14px; } .vs td.jan { font-size: 16px; padding-right: 4px; } }
+  @container pane (max-width: 289.98px) {  /* 右の枠が 340 より狭いとき。280 でも中身がはみ出さない形。横に並べた組は、縦に積む */
+    .cutrow { grid-template-columns: minmax(0, 1fr); } .cutrow .err { grid-row: auto; } .res col.r2 { width: 64px; } .vs col:first-child { width: 56px; } .vs td.jan { padding-right: 0; } .duo { gap: 6px; } #npane .duo input { padding: 0 4px; } .ny { flex-wrap: wrap; }
+    #cpane .row2 { grid-template-columns: minmax(0, 1fr); } #cpane .size { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 104px; } #cpane .size span { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
+  }
   @media print {
     html, body { height: auto; display: block; zoom: 1; min-width: 0; min-height: 0; overflow: visible; } nav, #bar, main:not(#sales, #sheet), #sales > :not(#desk), #sheet > footer, #phead { display: none !important; }
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
@@ -368,22 +391,55 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
+  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しは折る */
+  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(17px, 5.9cqi); }
   /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
   .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
   /* まとめて登録の結果。表の代わりに出る */
-  #kdone { border-left: 0; } #kdone > * { max-width: 640px; }
+  #kdone { grid-column: 1; grid-row: 1; border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
   /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
-  #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; } col.x4 { width: 92px !important; } col.x5 { width: 102px !important; } col.x6 { width: 94px !important; }
+  #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
   #klist input { font-size: 17px; } #klist .n { padding: 0 4px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 70px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
-  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; } #gpane .big.yen { font-size: 36px; } #gpane .big.yen .from { font-size: 24px; }
+  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
+  col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
+  col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 120px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
+  col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 78px; } col.b5 { width: 100px; }
+  col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t4, col.t6 { width: 76px; } col.t5 { width: 100px; }
+  col.f1 { width: 130px; } col.f2, col.f3 { width: 150px; } col.f4 { width: 106px; }
+  col.x1 { width: 112px; } col.x2 { width: 84px; } col.x3 { width: 104px; } col.x4 { width: 98px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
+  col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 138px; }
+  col.j2 { width: 128px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
+  col.w1 { width: 98px; } col.w2 { width: 84px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 104px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
+  #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
+  @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } #cal .grid:not(.yr) > * { padding: 4px; } }
+  @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
+    .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
+    col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
+    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x4 { width: 97px; } col.x6 { width: 94px; } #xlist .word { padding-left: 6px; white-space: normal; line-height: 1.25; }
+  }
+  /* 列を隠すのは、720 より狭いときだけ。メニューを並べている間は、右の枠が一覧に 720 を残すので、窓を広げて列が消えない */
+  @container list (max-width: 719.98px) {  /* 窓 1080 より狭いとき */
+    .opt { display: none; }
+    col.g1 { width: 116px; } col.g2 { width: 98px; } col.g5 { width: 60px; } col.b1 { width: 116px; } col.b3 { width: 64px; } col.t1 { width: 112px; } col.t2 { width: 88px; } col.t3 { width: 80px; }
+    col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 96px; } col.x2 { width: 78px; } col.x3 { width: 52px; } col.x4 { width: 92px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
+    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; } #xlist .arrived .c { width: 86px; }
+    #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; } #cal .grid:not(.yr) > * { padding: 4px 2px; }
+  }
+  /* 右の枠: 売価は 1 行に入る大きさまで縮め、長ければ折る。−＋の欄とボタンの 2 つ並びは、4 桁が入らない幅では縦に積む */
+  .pane .big.yen { font-size: min(36px, 11.6cqi) !important; } .pane .big.yen .from { font-size: min(24px, 7.7cqi); }
+  @container pane (max-width: 299.98px) { .pane .two:has(.step) { grid-template-columns: minmax(0, 1fr); } }
+  /* 確認の窓: 窓が狭いときは、確かめる列を細くして、商品の名に場所を残す */
+  @media (max-width: 1100px) { #cdlg { width: calc(100vw - 24px); } #cdlg:not(.slim) #ccols col:last-child { width: 250px !important; } }
 </style>
 </head>
 <body data-color="blue" data-size="m">
-<nav aria-label="店の在庫">
+<div id="bar"><button type="button" id="menub" aria-label="メニュー" title="メニュー" aria-controls="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><ol id="trail" aria-label="ここまでの道筋"></ol><div id="lost" role="alert" hidden><span class="ng">保存できませんでした。</span><span id="lostkeep">打った内容は残っています。</span><button type="button" id="lostgo" class="tlink2">保存しないで移る</button><button type="button" id="lostdo" class="go">もう一度保存</button></div></div>
+<nav id="menu" aria-label="店の在庫">
   <button data-go="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>ホーム</button>
   <button data-go="boxes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-4 9 4v9l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v9"/></svg>仕入れ</button>
   <button data-go="goods"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></svg>商品</button>
@@ -397,7 +453,6 @@
   <button data-go="config" class="low">設定</button>
   <button data-go="config" data-c="size" class="low">文字の大きさ</button>
 </nav>
-<div id="bar"><ol id="trail" aria-label="ここまでの道筋"></ol><button type="button" id="bnewbox" class="go">＋ 新しい仕入れ</button><button type="button" id="bnew" class="go">＋ 商品を登録</button><button type="button" id="more" class="go">＋ 商品を登録</button><div id="lost" role="alert" hidden><span class="ng">保存できませんでした。</span><span id="lostkeep">打った内容は残っています。</span><button type="button" id="lostgo" class="tlink2">保存しないで移る</button><button type="button" id="lostdo" class="go">もう一度保存</button></div></div>
 <dialog id="pickdlg" aria-labelledby="pickt"><h2 id="pickt">変える商品を選ぶ</h2>
   <div class="pfind"><input id="pq" type="search" autocomplete="off" placeholder="名前、番号" aria-label="名前か番号で絞る"><input id="pmaker" type="search" list="nmakers" autocomplete="off" placeholder="メーカー" aria-label="メーカーで絞る"><select id="pdept" aria-label="部門で絞る"></select></div>
   <div class="phead"><span id="pcount" role="status"></span><button type="button" id="pall" class="tlink2"></button></div><div id="pgrid"></div>
@@ -427,13 +482,13 @@
 
 <main id="boxes" class="split one" hidden>
   <div class="left">
+    <div class="find addrow"><p id="bwill" role="status"></p><button type="button" id="bundo" class="tlink2" hidden>元に戻す</button><button type="button" id="bnewbox" class="go add">＋ 新しい仕入れ</button></div>
     <div class="sheet"><table>
       <colgroup><col class="d1"><col class="d2"><col class="d3"><col class="d4"><col></colgroup>
       <thead><tr><th>仕入れ先</th><th>届いた日</th><th class="num">商品</th><th class="num">点数</th><th class="word quiet">状態</th></tr></thead>
       <tbody id="blist"></tbody>
     </table></div>
   </div>
-  <footer><p id="bwill"></p><button type="button" id="bundo" class="back" hidden>元に戻す</button></footer>
 </main>
 
 <main id="box" class="split" hidden>
@@ -441,7 +496,7 @@
     <header class="hrow">
       <p class="now" id="now" role="status"></p><button type="button" id="bdel" class="tlink2">この仕入れを消す</button>
     </header>
-    <div class="find" id="bfind"><input id="bq" type="search" autocomplete="off" placeholder="届いた商品のバーコードを読む、名前を打つ" aria-label="届いた商品を足す"></div>
+    <div class="find" id="bfind"><input id="bq" type="search" autocomplete="off" placeholder="届いた商品のバーコードを読む、名前を打つ" aria-label="届いた商品を足す"><button type="button" id="bnew" class="go add">＋ 商品を登録</button></div>
     <div class="sheet">
       <table>
         <colgroup><col class="b1"><col class="b2"><col class="b3"><col class="b4"><col class="b5"><col class="b6"><col></colgroup>
@@ -460,7 +515,7 @@
 
 <main id="goods" class="split" hidden>
   <div class="left">
-    <div class="find"><input id="q" type="search" autocomplete="off" placeholder="名前、色、番号、備考で探す" aria-label="商品を探す"><button id="nopen" type="button" aria-pressed="false" aria-controls="npane">絞り込み・並び</button><div id="nchips"></div></div>
+    <div class="find"><input id="q" type="search" autocomplete="off" placeholder="名前、色、番号、備考で探す" aria-label="商品を探す"><button id="nopen" type="button" aria-pressed="false" aria-controls="npane">絞り込み・並び</button><button type="button" id="more" class="go add">＋ 商品を登録</button><div id="nchips"></div></div>
     <div class="sheet">
       <table>
         <colgroup><col class="g1"><col class="g2"><col class="g5"><col class="g6 wide"><col class="g7 wide"><col class="g3"><col class="g4"><col></colgroup>
@@ -526,7 +581,7 @@
 <main id="sales" class="split" hidden>
   <ol id="steps" aria-label="閉店の流れ"></ol>
   <div class="left" id="sleft">
-    <header><div class="days"><button id="sprev"></button><h2 id="stitle"></h2><span id="ym"><select id="cyear" aria-label="年"></select><select id="cmonth" aria-label="月"></select></span><button id="snext"></button><button id="ssum">内訳</button><div class="seg" id="sspan"><button id="sday">日</button><button id="smonth">月</button><button id="smode">年</button></div></div><p class="now" id="snow" role="status"></p></header>
+    <header><div class="days"><button id="sprev"></button><h2 id="stitle"></h2><span id="ym"><select id="cyear" aria-label="年"></select><select id="cmonth" aria-label="月"></select></span><button id="snext"></button><button id="stoday"></button><button id="ssum">内訳</button><div class="seg" id="sspan"><button id="sday">日</button><button id="smonth">月</button><button id="smode">年</button></div></div><p class="now" id="snow" role="status"></p></header>
     <div class="find">
       <input id="sq" type="search" autocomplete="off" placeholder="商品、金額、日付、番号" aria-label="売上を探す">
       <div class="seg" id="sview"><button id="stime"></button><button id="sgoods">商品ごと</button></div>
@@ -589,7 +644,7 @@
   </div>
   <section id="xpane" class="pane" aria-label="リストに入れる商品">
     <div id="xdone" hidden></div>
-    <div id="xpick"><h2 tabindex="-1">変える商品を足す</h2><div class="xfind"><input id="xq" type="search" autocomplete="off" placeholder="読む、名前か番号を打つ" aria-label="変える商品を探す"></div><div id="xhits"></div><div class="ask"><button type="button" id="xopenlist" class="sub2">一覧から選ぶ</button></div></div>
+    <div id="xpick"><h2 tabindex="-1">変える商品を足す</h2><div class="xfind"><input id="xq" type="search" autocomplete="off" placeholder="読む、名前、番号" aria-label="変える商品を探す"></div><div id="xhits"></div><div class="ask"><button type="button" id="xopenlist" class="sub2">一覧から選ぶ</button></div></div>
   </section>
   <footer><p id="xwill"></p><button id="xgo">売価を変える</button></footer>
 </main>
@@ -651,6 +706,7 @@
 </main>
 
 <main id="boot" class="split one" hidden><div class="left"><div id="bootbox" role="status"></div></div></main>
+
 
 <script>
 const SCENE = (window.location?.hash ?? "").replace("#", "");  // 見本の場面: empty 使い始めの日 / loading 開いている途中 / broken 開けないとき
@@ -757,8 +813,8 @@ function asks(l) {
     !l.priceChoice ? ask(`原価が${Math.abs(i.cost - l.oldCost)}円${i.cost > l.oldCost ? "上がった" : "下がった"}`, slim2([["前の原価", `${l.oldCost}円`], ["今回の原価", `${i.cost}円`]]), i.price === null ? "" : btn("keep", `${i.price}円のまま売る`), btn("change", "売価を変える"), i.cost < l.oldCost ? btn("once", "今回だけ安い") : "") :
     l.priceChoice === "once" ? told(`この分が売れたら、原価を${l.oldCost}円に戻します。`, undo("reprice")) :
     l.priceChoice === "keep" ? told(`${i.price}円のまま売ります。`, undo("reprice")) :
-    l.tagged ? told(`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円に替えました。`, undo("reprice")) :
-    ask("新しい売価", priceBox(l), btn("tag", "値札を替えた", "main"), undo("reprice")));
+    l.tagged ? told(`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円にしました。`, undo("reprice")) :
+    ask("新しい売価", priceBox(l), btn("tag", "値札を貼った", "main"), undo("reprice")));
   return out.join("") + (dv.old ? "" : `<p class="bare lnk">${btn("slipedit", l.slip === null ? "伝票と数が違う" : "伝票の数を直す")}${btn("costedit", "原価が違う")}${l.put ? "" : btn("drop", "この商品を消す")}</p>`);
 }
 const cap = (t, v, cls = "") => `<span class="n ${cls}"><span class="cap">${t}</span>${v}</span>`;
@@ -1133,24 +1189,27 @@ function tmakers() {
 }
 const tmark = () => $("tlist").querySelectorAll("tr").forEach(r => r.classList.toggle("cur", !tdone && !closing && r.dataset.name === tpick?.name));
 const row = i => i && [...$("tlist").children].find(r => r.dataset.name === i.name);
+const prevRow = i => ["前回", i.prev == null ? "なし" : `${i.prev}${i.unit}`];
+// 1 商品の面が出ない間も、押した行の前回を読めるようにする。狭い窓では、一覧の前回の列を隠すため
+const prevTop = i => i ? `<div style="margin-bottom:22px"><h3 style="margin-top:0">${i.name}</h3>${slim2([prevRow(i)])}</div>` : "";
 function tpaneDraw() {
   if (tzero) {
     const v = [...tset].sort((a, b) => have(b) - have(a));  // アプリに数が残っている商品を先に見せる
-    $("tpane").innerHTML = `<h2 tabindex="-1">在庫なしを選ぶ</h2><p style="margin-top:8px">棚にない商品に、チェックを入れます。入れなかった商品は、まだのまま残ります。</p>${v.length ? `<h3>チェックした${v.length}商品</h3>${slim2(v.slice(0, 12).map(i => [i.name, have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "—"]))}${v.length > 12 ? `<p class="quiet">ほか${v.length - 12}商品</p>` : ""}` : ""}`; return;
+    $("tpane").innerHTML = `${prevTop(tpick)}<h2 tabindex="-1">在庫なしを選ぶ</h2><p style="margin-top:8px">棚にない商品に、チェックを入れます。入れなかった商品は、まだのまま残ります。</p>${v.length ? `<h3>チェックした${v.length}商品</h3>${slim2(v.slice(0, 12).map(i => [i.name, have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "—"]))}${v.length > 12 ? `<p class="quiet">ほか${v.length - 12}商品</p>` : ""}` : ""}`; return;
   }
   if (tdone) { $("tpane").innerHTML = `<h2 tabindex="-1">${tdone[1].length}商品を在庫なしにしました</h2><p class="label">「全部」から直せます。</p>${table(...tdone)}`; return; }
   if (!tpick) { $("tpane").innerHTML = `<h2 tabindex="-1">まだ商品がありません</h2><p style="margin-top:8px">商品を登録すると、ここで数えられます。</p>`; return; }
   const i = tpick, prev = total(all().map(x => ({ n: x.prev ?? 0, cost: x.cost })));
   if (closing || takeDone) {
     const t = tfix ?? tdata(), v = takeDone ? [] : lates();
-    $("tpane").innerHTML = `<h2 tabindex="-1">原価の合計</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(t.sum)}</p><p class="quiet">前回は${yen(prev)}でした。</p>${t.late.length || v.length ? slim2([["数えた分", yen(t.gross)], ["翌年に払う分", t.gross > t.sum ? `−${yen(t.gross - t.sum)}` : "0円"]]) : ""}`
+    $("tpane").innerHTML = `${takeDone ? prevTop(tpick) : ""}<h2 tabindex="-1">原価の合計</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(t.sum)}</p><p class="quiet">前回は${yen(prev)}でした。</p>${t.late.length || v.length ? slim2([["数えた分", yen(t.gross)], ["翌年に払う分", t.gross > t.sum ? `−${yen(t.gross - t.sum)}` : "0円"]]) : ""}`
       + (v.length ? `<h3>締め日の後に届いた仕入れ</h3>${v.map(({ d, l }, k) => `<div class="ny"><span>${l.i.name}<small>${l.put}${l.i.unit}　${d.house} ${d.day}</small></span><span class="seg">${[["late", "翌年", !l.inYear], ["inyear", "年内", l.inYear]].map(([a, w, on]) => `<button type="button" data-act="${a}" data-k="${k}" aria-pressed="${!!on}" aria-label="${l.i.name}は${w}に払う">${w}</button>`).join("")}</span></div>`).join("")}` : "")
       + (takeDone ? told("この額で終えました。") + `<div class="ask">${btn("tpaper", tprinted ? "一覧の紙をもう一度見る" : "一覧の紙を見る", "main")}</div>` : ask("この額で終えますか", `<p>終えると、数えた数は後から直せません。</p>`, btn("stay", "まだ終えない")));
     return;
   }
   const late = R2(lates().reduce((n, { l }) => n + (l.i === i && !l.inYear ? l.put : 0), 0));
   $("tpane").innerHTML = `<h2 tabindex="-1">${i.name}</h2><p class="label">アプリの数</p><p class="big">${draft === null ? have(i) : pair(have(i), draft, "アプリの数", "数えた数")}<small>${i.unit}</small></p>
-    ${slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ["原価", `${i.cost}円`], ["前回", i.prev == null ? "なし" : `${i.prev}${i.unit}`], ["メーカー", i.supplier || "なし"], ...(late ? [["翌年に払う分", `${late}${i.unit}`]] : [])])}`
+    ${slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ["原価", `${i.cost}円`], prevRow(i), ["メーカー", i.supplier || "なし"], ...(late ? [["翌年に払う分", `${late}${i.unit}`]] : [])])}`
     + (draft !== null ? told(`${draft}${i.unit}で保存します。`)
       : i.again ? ask("もう一度数える", `<p>${i.again}</p>`)
       : i.count === null ? told(`${soldToday(i) > 0 ? `今日、${soldToday(i)}${i.unit}売れました。` : ""}${late ? "箱のままの分も合わせた数を打ってください。" : "今、棚にある数を打ってください。"}`) + `<div class="ask">${btn("zero", "在庫なし（0にする）")}</div>`
@@ -1191,7 +1250,7 @@ function onward() {
   if (r) r.querySelector("input").focus(); else ($("tgo").hidden ? $("tq") : $("tgo")).focus();
 }
 $("tlist").addEventListener("focusin", e => { const i = view.find(x => x.name === e.target.closest("tr").dataset.name); if (i && (i !== tpick || closing)) { if (lostBy && draft !== null) row(tpick)?.querySelector("input").focus(); else tselect(i); } });
-$("tlist").addEventListener("click", e => { if (!takeDone && !e.target.closest("th")) e.target.closest("tr")?.querySelector("input")?.focus(); });
+$("tlist").addEventListener("click", e => { if (!e.target.closest("th")) e.target.closest("tr")?.querySelector("input")?.focus(); $("tpane").scrollTop = 0; });  // 押した行の名と前回は、いちばん上に出る
 $("tlist").addEventListener("input", e => {
   const v = amount(e.target.value, tpick.unit), big = v >= 1e4;
   draft = v !== null && !big ? v : null;
@@ -1671,7 +1730,7 @@ $("cpane").addEventListener("click", e => {
   if (act === "reglinks") { goTo(LINKGO, "in"); return; }
   if (act === "scene") { window.location.hash = e.target.dataset.name; window.location.reload(); return; }
   if (act === "many") { all().filter(i => !i.gone && !i.clash).slice(0, 5).forEach(i => { i.clash = i.reg = i.price + 20; }); summary(); goTo(LINKGO, "in"); return; }
-  if (act === "csize") document.body.dataset.size = e.target.dataset.name;
+  if (act === "csize") { document.body.dataset.size = e.target.dataset.name; fit(); }
   if (act === "cone") { cdept = e.target.dataset.name; csaid = ""; } if (act === "cback") { cdept = csaid = ""; }
   if (act === "cpace") { deptLimit[cdept] = "pace"; csaid = `${cdept}は、売れ方から知らせます。`; }
   if (act === "con") { if (typeof deptLimit[cdept] !== "number") deptLimit[cdept] = 1; csaid = `${cdept}は、${deptLimit[cdept]}以下で知らせます。`; } if (act === "coff") { deptLimit[cdept] = null; csaid = `${cdept}は、知らせません。`; }
@@ -1708,7 +1767,7 @@ for (let t = new Date(2026, 11, 21), k = 0; SCENE !== "empty" && t.getFullYear()
   sell(ours[k * 2 % ours.length]); sell(ours[(k * 2 + 1) % ours.length]); for (let n = 0; left > 1500 && n < 18; n++) sell(rest[(n + k) % rest.length]);
   list.push(line("はぎれ", 1, left));
   const unprinted = y === 2026 && m === 12 && d === 19;
-  past.push({ y, m, d, printed: unprinted ? null : { at: "17時32分", body: null }, bills: list.map((l, n) => ({ when: `${10 + n % 8}時${String(n * 7 % 60).padStart(2, "0")}分`, no: 100000 + past.length * 10 + n, pay: n % 3 ? "現金" : "PayPay", lines: [l], ask: null, answer: null, item: null })) });
+  past.push({ y, m, d, printed: unprinted ? null : { at: "17時32分", body: null }, bills: list.map((l, n) => ({ when: `${10 + n % 8}時${String(n * 7 % 60).padStart(2, "0")}分`, no: 100000 + past.length * 100 + n, pay: n % 3 ? "現金" : "PayPay", lines: [l], ask: null, answer: null, item: null })) });
   if (back) past.at(-1).bills.unshift({ when: "16時50分", no: 100099, pay: "現金", lines: [back], ask: null, kind: "back", from: "12月17日", answer: null, item: null });
   k++;
 }
@@ -1730,13 +1789,16 @@ const sneed = b => b.ask === "unknown" && !(b.answer === "order" || b.answer ===
 const bname = b => b.item?.name ?? (b.lines[0].name || (b.answer === "order" ? "取り寄せの商品" : b.answer === "other" ? "在庫にない商品" : "金額だけ"));
 const bnames = b => b.lines.length > 1 ? `${bname(b)} ほか${b.lines.length - 1}品` : bname(b);
 const clock = () => { const t = new Date(); return `${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分`; };
+const sunit = name => !name ? "" : all().find(g => g.name === name)?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本");
+// 右の枠の商品の名と、1 つでなければ、その下に「750円 × 10玉」。金額だけの会計は、一覧と同じに名だけ
+const counted = (b, l, name) => Math.abs(l.n) === 1 || !(l.name || b.item) ? name : `${name}\n${yen(Math.round(l.yen / l.n))} × ${Math.abs(l.n)}${sunit(b.item?.name ?? l.name)}`;
 // 商品別: 同じ商品はまとめる。商品が不明の会計は、時刻をつけて1行で残す。
 function goodsSold(x = day0) {
   const m = new Map();
   x.bills.forEach(b => b.lines.forEach(l => {
-    const name = b.item?.name ?? l.name, i = all().find(g => g.name === name), unsure = !name && !b.answer;
+    const name = b.item?.name ?? l.name, i = all().find(g => g.name === name);
     const key = name || (b.answer === "order" ? "取り寄せの商品" : b.answer === "other" ? "在庫にない商品" : `商品が不明の会計（${b.when}）`);
-    const r = m.get(key) ?? { name: key, no: i?.no ?? JANS[name.split(" ")[0]] ?? "", unit: unsure || !name ? "" : i?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本"), n: 0, yen: 0, dept: dept(b, l) };
+    const r = m.get(key) ?? { name: key, no: i?.no ?? JANS[name.split(" ")[0]] ?? "", unit: sunit(name), n: 0, yen: 0, dept: dept(b, l) };
     r.n += l.n; r.yen += l.yen; m.set(key, r);
   }));
   return [...m.values()].filter(x => x.n || x.yen).sort((a, b) => a.dept.localeCompare(b.dept, "ja") || b.yen - a.yen);
@@ -1777,27 +1839,29 @@ function sglist() {
   const { label } = sgset(), v = sgrows(); if (!v.some(x => x.name === sgpick)) sgpick = v[0]?.name ?? "";
   $("scols").innerHTML = `<col><col class="j2 opt"><col class="j3"><col class="j4">${label ? `<col class="j5">` : ""}<col class="j6">`; $("shead").className = $("slist").className = "gs";
   $("shead").innerHTML = `<th>商品</th><th class="opt">JAN</th><th class="num">単価</th><th class="num">数</th>${label ? `<th class="num">${label}</th>` : ""}<th class="num">金額</th>`;
-  $("slist").innerHTML = v.map(x => `<tr data-g="${esc(x.name)}" class="end ${x.name === sgpick ? "cur" : ""}"><td class="item"><button class="pick" style="font-size:18px">${x.name}</button></td><td class="opt jan" style="font-size:16px">${x.no || "—"}</td><td class="num">${x.n ? yen(Math.round(x.yen / x.n)) : "—"}</td><td class="num"><b style="font-size:20px">${neg(x.n)}</b></td>${label ? `<td class="num quiet">${x.was || "—"}</td>` : ""}<td class="num">${yen(x.yen)}</td></tr>`).join("") || `<tr><td colspan="6">${$("sq").value.trim() ? "見つかりません。" : "売れた商品はありません。"}</td></tr>`;
+  $("slist").innerHTML = v.map(x => `<tr data-g="${esc(x.name)}" class="end ${x.name === sgpick ? "cur" : ""}"><td class="item"><button class="pick" style="font-size:18px">${x.name}</button></td><td class="opt jan" style="font-size:16px">${x.no || "—"}</td><td class="num">${x.n ? yen(Math.round(x.yen / x.n)) : "—"}</td><td class="num"><b style="font-size:20px">${neg(x.n)}</b></td>${label ? `<td class="num quiet">${x.was || "—"}</td>` : ""}<td class="num">${yen(x.yen)}</td></tr>`).join("") || `<tr><td colspan="5">${$("sq").value.trim() ? "見つかりません。" : "売れた商品はありません。"}</td></tr>`;
 }
 // 選んだ商品: 傾向が分かるよう、この6か月の数を並べる
 function sgpane() {
   const x = sgrows().find(y => y.name === sgpick), P = $("spane"); if (!x) { P.innerHTML = `<h2 tabindex="-1">商品がありません</h2>`; return; }
   const [y0, m0] = smonth && !syear ? [cy, cm] : smonth ? [cy, 12] : [day0.y, day0.m], i = prod(x.name);
   const six = Array.from({ length: 6 }, (_, k) => new Date(y0, m0 - 1 - k, 1)).filter(t => t.getFullYear() >= 2025).map(t => [`${t.getFullYear() === y0 ? "" : `${t.getFullYear()}年`}${t.getMonth() + 1}月`, monthOf(t.getFullYear(), t.getMonth() + 1).reduce((n, z) => n + z.bills.reduce((a, b) => a + b.lines.reduce((c, l) => c + ((b.item?.name ?? l.name) === x.name ? l.n : 0), 0), 0), 0)]);
-  P.innerHTML = `<h2 tabindex="-1">${x.name}</h2><p class="quiet">${x.dept}</p><p class="big">${x.n}<small>${x.unit}</small></p><p class="quiet">${yen(x.yen)}${i ? `、店の在庫 ${have(i)}${i.unit}` : ""}</p><h3>月ごとの数</h3>${slim2(six.map(([a, n]) => [a, `${n}${x.unit}`]))}${i ? `<div class="ask">${btn("sgsee", "この商品を見る", "sub2")}</div>` : ""}`;
+  P.innerHTML = `<h2 tabindex="-1">${x.name}</h2><p class="quiet">${i || !x.no ? x.dept : `${x.dept}、JAN ${x.no}`}</p><p class="big">${x.n}<small>${x.unit}</small></p><p class="quiet">${yen(x.yen)}${i ? `、店の在庫 ${have(i)}${i.unit}` : ""}</p><h3>月ごとの数</h3>${slim2(six.map(([a, n]) => [a, `${n}${x.unit}`]))}${i ? `<div class="ask">${btn("sgsee", "この商品を見る", "sub2")}</div>` : ""}`;
 }
+const bn = b => b.lines.reduce((n, l) => n + l.n, 0);
+const slisted = () => sfound().sort((a, b) => sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? bn(b) - bn(a) : 0).slice(0, 60);  // 一覧に出す会計。並べ替えた先頭の 60 件
 function slist() {
   const found = sfind(), cal = smonth && !sgoods && !found, v = sgoods ? "goods" : "time";
   $("cal").hidden = !cal; $("stable").hidden = cal; $("ssort").hidden = cal;
   $("ssort").innerHTML = SORTS[v].map(([k, t]) => `<option value="${k}">${t}</option>`).join(""); $("ssort").value = sorts[v];
   if (cal) { calendar(); return; }
   if (sgoods) { sglist(); return; }
-  const bn = b => b.lines.reduce((n, l) => n + l.n, 0), list = (found ? sfound() : [...day0.bills]).sort((a, b) => sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? bn(b) - bn(a) : 0).slice(0, 60), days1 = found && (sall || smonth), more = found && !sall ? sfound(true).length - sfound().length : 0;
-  $("shead").className = $("slist").className = ""; $("scols").innerHTML = `<col class="q1"><col><col class="q3"><col class="q4"><col class="q5 opt3"><col class="q6"><col class="q7">`;
-  $("shead").innerHTML = `<th>${days1 ? "日" : "時刻"}</th><th>商品</th><th class="num">単価</th><th class="num">数</th><th class="opt3" style="padding-left:10px">支払い</th><th class="num">金額</th><th class="word quiet">状態</th>`;
+  const list = slisted(), days1 = found && (sall || smonth), more = found && !sall ? sfound(true).length - sfound().length : 0;
+  $("shead").className = $("slist").className = ""; $("scols").innerHTML = `<col class="q1"><col><col class="q3 opt"><col class="q4"><col class="q5 opt3"><col class="q6"><col class="q7">`;
+  $("shead").innerHTML = `<th>${days1 ? "日" : "時刻"}</th><th>商品</th><th class="num opt">単価</th><th class="num">数</th><th class="opt3" style="padding-left:10px">支払い</th><th class="num">金額</th><th class="word quiet">状態</th>`;
   // 1つの会計で何種類か売れたら、商品ごとに行を分け、時刻と状態は先頭の行にだけ出す
-  $("slist").innerHTML = list.map(b => b.lines.map((l, k) => { const name = k ? l.name : bname(b), known = l.name || b.item; return `<tr data-no="${b.no}" class="${k === b.lines.length - 1 ? "end" : ""} ${b === bpick && !ssum ? "cur" : ""}"><td>${k ? "" : days1 ? sday(b.day) : b.when}</td><td class="item"><button class="pick" style="font-size:18px">${name}</button></td><td class="num">${known ? yen(Math.round(l.yen / l.n)) : "—"}</td><td class="num"><b style="font-size:20px">${known ? neg(l.n) : "—"}</b></td><td class="opt3" style="padding-left:10px">${k ? "" : b.pay}</td><td class="num">${yen(l.yen)}</td><td class="word ${!k && sneed(b) ? "" : "quiet"}">${b.kind ? (k ? "" : `${BNAME[b.kind]}　`) + lword(b, l) : k ? "" : sneed(b) ? mk(sneed(b)) : b.answer === "order" ? "取り寄せ" : ""}</td></tr>`; }).join("")).join("") || `<tr><td colspan="6">${found ? "見つかりません。" : "会計はまだありません。"}</td></tr>`;
-  if (more) $("slist").insertAdjacentHTML("beforeend", `<tr><td colspan="7">ほかの日に${more}件あります。<button type="button" class="tlink2" data-sall="1" style="margin-left:14px">全部の日から探す</button></td></tr>`);
+  $("slist").innerHTML = list.map(b => b.lines.map((l, k) => { const name = k ? l.name : bname(b), known = l.name || b.item; return `<tr data-no="${b.no}" class="${k === b.lines.length - 1 ? "end" : ""} ${b === bpick && !ssum ? "cur" : ""}"><td>${k ? "" : days1 ? sday(b.day) : b.when}</td><td class="item"><button class="pick" style="font-size:18px">${name}</button></td><td class="num opt">${known ? yen(Math.round(l.yen / l.n)) : "—"}</td><td class="num"><b style="font-size:20px">${known ? neg(l.n) : "—"}</b></td><td class="opt3" style="padding-left:10px">${k ? "" : b.pay}</td><td class="num">${yen(l.yen)}</td><td class="word ${!k && sneed(b) ? "" : "quiet"}">${b.kind ? (k ? "" : `${BNAME[b.kind]}　`) + lword(b, l) : k ? "" : sneed(b) ? mk(sneed(b)) : b.answer === "order" ? "取り寄せ" : ""}</td></tr>`; }).join("")).join("") || `<tr><td colspan="5">${found ? "見つかりません。" : "会計はまだありません。"}</td></tr>`;
+  if (more) $("slist").insertAdjacentHTML("beforeend", `<tr><td colspan="5">ほかの日に${more}件あります。<button type="button" class="tlink2" data-sall="1" style="margin-left:14px">全部の日から探す</button></td></tr>`);
 }
 // カレンダー: 金額と、片付いていないことだけを出す。片付いた日には何も付けない。
 const todoOf = x => x.bills.some(sneed) ? "確かめる" : stale(x) ? "紙と違う" : !x.printed && x !== today ? "紙がまだ" : "";
@@ -1824,37 +1888,38 @@ const spoiled = b => b.spoil && b.spoil.i.moves.includes(b.spoil.m);
 function backPane(b) {
   const back = b.lines.filter(l => l.n < 0 && prod(l.name));
   $("spane").innerHTML = `<h2 tabindex="-1">${b.day !== day0 ? `${sday(b.day)} ` : ""}${b.when}の${bkind(b)}</h2><p class="quiet">${b.pay}、番号 ${b.no}</p><p class="big" style="font-size:calc(52px * var(--k))">${yen(byen(b))}</p>`
-    + slim2([...b.lines.map(l => [`${lword(b, l)}　${l.name}${l.n * l.n > 1 ? ` ×${Math.abs(l.n)}` : ""}`, yen(l.yen)]), ["元の会計", b.from]]) + `<h3>在庫（直してあります）</h3>${slim2(b.lines.filter(l => prod(l.name)).map(l => [l.name, `${sign(-l.n)}${prod(l.name).unit}`]))}`
+    + slim2([...b.lines.map(l => [counted(b, l, `${lword(b, l)}　${l.name}`), yen(l.yen)]), ["元の会計", b.from]]) + `<h3>在庫（直してあります）</h3>${slim2(b.lines.filter(l => prod(l.name)).map(l => [l.name, `${sign(-l.n)}${prod(l.name).unit}`]))}`
     + (back.length ? `<div class="ask">${spoiled(b) ? `<p>戻った商品を、廃棄にしました。</p>${undo("unspoil")}` : btn("spoil", "売り物にできないので廃棄する", "sub2")}</div>` : "");
 }
 function spane() {
   if (sgoods) { sgpane(); return; }
   const opt = (b, a, label) => `<button type="button" data-act="${a}" aria-pressed="${b.answer === a}">${label}</button>`;
-  if (smonth && syear) {
+  const sum = !(sfind() && bpick);  // 探した会計を選んでいる間は、月と年でも、その会計を出す
+  if (sum && smonth && syear) {
     const v = Array.from({ length: 12 }, (_, k) => [monthSum(cy, k + 1), monthSum(cy - 1, k + 1)]), sum = k => v.reduce((n, x) => n + x[k], 0), most = v.map((x, k) => [k + 1, x[0]]).sort((a, b) => b[1] - a[1])[0];
     $("spane").innerHTML = `<h2 tabindex="-1">${cy}年の売上</h2><p class="big" style="font-size:calc(48px * var(--k))">${yen(sum(0))}</p>${slim([...(sum(1) ? [[`${cy - 1}年`, sum(1)]] : []), [`いちばん多い月（${most[0]}月）`, most[1]]])}<div class="ask"><p>月を押すと、その月が開きます。</p></div>`;
     return;
   }
-  if (smonth) {
+  if (sum && smonth) {
     const x = day0, n = x.bills.filter(sneed).length, here = x.y === cy && x.m === cm;
     $("spane").innerHTML = !here ? `<h2 tabindex="-1">${cy}年${cm}月</h2><div class="ask"><p>日を押すと、その日の売上が出ます。</p></div>` : `<h2 tabindex="-1">${dname(x)}</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(stotal(x))}</p><h3>支払い別</h3>${slim(sums(b => b.pay, x))}<h3>部門別</h3>${slim(sums(dept, x).slice(0, 4))}`
       + `<div class="ask"><p>${n ? `確かめる会計が${n}つあります。` : stale(x) ? "刷った後に、売上が変わりました。" : x.printed ? `日報は${x.printed.at}に刷りました。` : "日報は、まだ刷っていません。"}</p>${btn("openday", "この日の会計を見る", "main")}</div>`;
     return;
   }
-  if (ssum) {
+  if (ssum || (sfind() && !bpick)) {
     $("spane").innerHTML = `<h2 tabindex="-1">${dname(day0)}の内訳</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(stotal())}</p><h3>支払い別</h3>${slim(sums(b => b.pay))}<h3>部門別</h3>${slim(sums(dept))}`;
     return;
   }
   if (!bpick) { $("spane").innerHTML = `<h2 tabindex="-1">会計はまだありません</h2><p style="margin-top:8px">レジで会計すると、ここに出ます。</p>`; return; }
   if (bpick.kind) { backPane(bpick); return; }
-  const b = bpick, need = sneed(b), next = !need && day0.bills.some(sneed) ? btn("snext", "次の会計へ", "main") : "";
+  const b = bpick, need = sneed(b), next = !need && !sfind() && day0.bills.some(sneed) ? btn("snext", "次の会計へ", "main") : "";
   let q = "";
   if (b.ask === "unknown") q = `<div class="ask"><strong>${mk("何が売れましたか", !!need)}</strong><div class="two three">${opt(b, "item", "店の商品")}${opt(b, "order", "取り寄せ")}${opt(b, "other", "在庫にない")}</div>`
     + (b.answer === "item" ? `<div style="margin-top:12px"><input class="text" data-item placeholder="商品を探す" aria-label="売れた商品を探す"><div id="hits"></div></div>` : "") + next + "</div>";
   if (b.ask === "short") q = `<div class="ask"><strong>${mk("在庫の数と合わない", b.answer === null)}</strong><div class="two">${opt(b, "order", "取り寄せの商品")}${opt(b, "shop", "店の商品")}</div>${b.answer === "shop" ? `<p style="margin-top:14px">${mk("棚に今ある数", b.shelf === undefined)}</p><div class="two" style="margin-top:8px">${stepper(`<input data-shelf inputmode="numeric" value="${b.shelf ?? ""}" aria-label="棚に今ある数">`)}${btn("shelf", "合わせる")}</div>` : ""}${next}</div>`;
   const stockOf = b.moved?.i ?? (b.ask === "short" ? all().find(i => i.name === b.lines[0].name) : null);
   $("spane").innerHTML = `<h2 tabindex="-1">${b.day !== day0 ? `${sday(b.day)} ` : ""}${b.when}の会計</h2><p class="quiet">${b.pay}、番号 ${b.no}</p><p class="big" style="font-size:calc(52px * var(--k))">${yen(byen(b))}</p>`
-    + `<dl class="slim">${b.lines.map((l, k) => `<div><dt>${k ? l.name : bname(b)}${l.name || b.item ? ` ×${l.n}` : ""}</dt><dd>${yen(l.yen)}</dd></div>`).join("")}${stockOf ? `<div><dt>店の在庫</dt><dd>${have(stockOf)}${stockOf.unit}</dd></div>` : ""}</dl>${q}`;
+    + `<dl class="slim">${b.lines.map((l, k) => `<div><dt>${counted(b, l, k ? l.name : bname(b))}</dt><dd>${yen(l.yen)}</dd></div>`).join("")}${stockOf ? `<div><dt>店の在庫</dt><dd>${have(stockOf)}${stockOf.unit}</dd></div>` : ""}</dl>${q}`;
   if (b.answer === "item") hits();
 }
 // 金額が同じ商品を先に出す。金額だけで決めず、店主に選んでもらう。
@@ -1895,8 +1960,8 @@ function sfoot() {
   $("sleft").hidden = $("spane").hidden = desk; $("desk").hidden = !desk;
   $("stitle").textContent = found ? "全部の日の会計" : dname(day0); $("stitle").hidden = smonth && !found; $("ym").hidden = !smonth || found;
   $("cyear").value = `${cy}`; $("cmonth").value = `${cm}`; $("cmonth").hidden = syear;
-  $("sprev").hidden = $("snext").hidden = found; $("sprev").textContent = smonth ? "‹ 前" : "‹ 前の日"; $("snext").textContent = smonth ? "次 ›" : "次の日 ›";
-  $("sprev").disabled = smonth ? cy === 2025 && (syear || cm === 1) : at === days.length - 1; $("snext").disabled = smonth ? cy === 2026 && (syear || cm === 12) : at === 0;
+  $("sprev").hidden = $("snext").hidden = $("stoday").hidden = found; $("stoday").textContent = syear ? "今年" : smonth ? "今月" : "今日"; $("sprev").textContent = smonth ? "‹ 前" : "‹ 前の日"; $("snext").textContent = smonth ? "次 ›" : "次の日 ›";
+  $("sprev").disabled = smonth ? cy === 2025 && (syear || cm === 1) : at === days.length - 1; $("snext").disabled = smonth ? cy === 2026 && (syear || cm === 12) : at === 0; $("stoday").disabled = $("snext").disabled;
   $("snow").innerHTML = found || smonth ? "" : (n ? `確かめる会計が${n}つあります。` : stale() ? "刷った後に、売上が変わりました。" : p ? "日報は刷りました。" : "確かめる会計はありません。").replace(/\d+/, "<em>$&</em>"); $("snow").hidden = smonth;
   for (const [id, on] of [["sday", !smonth], ["smonth", smonth && !syear], ["smode", syear], ["stime", !sgoods], ["sgoods", sgoods]]) $(id).setAttribute("aria-pressed", on);
   $("stime").textContent = syear ? "月ごと" : smonth ? "日ごと" : "会計ごと";
@@ -1908,27 +1973,32 @@ function sfoot() {
   $("swill").innerHTML = part ? `${sfound().length}件` : sstep === 4 ? `${p.at}に印刷へ送りました。` : smonth ? (syear ? `<b>${yen(year)}</b>${cy}年の合計` : `<b>${yen(monthSum(cy, cm))}</b>${cm}月の合計`) : found ? `${sfound().length}件${sfound().length > 60 ? "（新しい60件を出しています）" : ""}` : `<b>${yen(stotal())}</b>会計 ${day0.bills.length}件${day0 === today && reg.state !== "new" ? `、${reg.at}まで` : ""}${n && desk ? "、不明の分も載ります" : ""}`;
 }
 const spaint = () => { slist(); spane(); sfoot(); if (sstep > 1) paperDraw(); };
-const openDay = x => { sall = false; day0 = x; smonth = syear = ssum = sgoods = false; sstep = 1; $("sq").value = ""; bpick = x.bills.find(sneed) ?? x.bills[0]; spaint(); };
+// 探す言葉・探す所（年・月・全部の日）・並びを替えた後。選んでいた会計が一覧に無ければ選び直し、一覧が空なら集計を出す
+const turned = () => { if (!sgoods && (!smonth || sfind())) { const f = slisted(); if (!f.includes(bpick)) bpick = f[0]; } spaint(); };
+const firstOf = x => x.bills.find(sneed) ?? x.bills[0];
+const openDay = x => { sall = false; day0 = x; smonth = syear = ssum = sgoods = false; sstep = 1; $("sq").value = ""; bpick = firstOf(x); spaint(); };
 const bchoose = b => { if (!sfind() && b.day !== day0) day0 = b.day; bpick = b; ssum = false; sstep = 1; spaint(); $("spane").querySelector("h2").focus(); };
-$("sq").addEventListener("input", () => { if (!$("sq").value.trim()) sall = false; if (!sgoods) { const f = sfound(); ssum = false; if (f.length && !f.includes(bpick)) bpick = f[0]; } spaint(); });
-for (const [id, on] of [["stime", false], ["sgoods", true]]) $(id).addEventListener("click", () => { sgoods = on; sall = ssum = false; $("sq").value = ""; spaint(); });
+$("sq").addEventListener("input", () => { if (!$("sq").value.trim()) sall = false; if (!sgoods) ssum = false; turned(); });
+for (const [id, on] of [["stime", false], ["sgoods", true]]) $(id).addEventListener("click", () => { sgoods = on; sall = ssum = false; $("sq").value = ""; turned(); });
 // 期間を替えても、見方（会計ごと・商品ごと）と並びはそのまま
-const span = (m, y) => { sall = false; if (m && !smonth) { cy = day0.y; cm = day0.m; } smonth = m; syear = y; ssum = false; sstep = 1; if (!sgoods) $("sq").value = ""; spaint(); };
+const span = (m, y) => { sall = false; if (m && !smonth) { cy = day0.y; cm = day0.m; } smonth = m; syear = y; ssum = false; sstep = 1; if (!m && !day0.bills.includes(bpick)) bpick = firstOf(day0); if (!sgoods) $("sq").value = ""; spaint(); };
 $("sday").addEventListener("click", () => span(false, false)); $("smonth").addEventListener("click", () => span(true, false)); $("smode").addEventListener("click", () => span(true, true));
-$("ssort").addEventListener("change", e => { sorts[sgoods ? "goods" : "time"] = e.target.value; spaint(); });
-$("slist").addEventListener("click", e => { if (e.target.dataset.sall) { sall = true; spaint(); $("sq").focus(); return; } const g = e.target.closest("tr")?.dataset.g; if (g !== undefined) { sgpick = g; spaint(); $("spane").querySelector("h2").focus(); return; } const no = +e.target.closest("tr")?.dataset.no; if (no) bchoose(days.flatMap(x => x.bills).find(b => b.no === no)); });
+$("ssort").addEventListener("change", e => { sorts[sgoods ? "goods" : "time"] = e.target.value; turned(); });
+$("slist").addEventListener("click", e => { if (e.target.dataset.sall) { sall = true; turned(); $("sq").focus(); return; } const g = e.target.closest("tr")?.dataset.g; if (g !== undefined) { sgpick = g; spaint(); $("spane").querySelector("h2").focus(); return; } const no = +e.target.closest("tr")?.dataset.no; if (no) bchoose(days.flatMap(x => x.bills).find(b => b.no === no)); });
+const toDay = x => { const g = sgoods, q = $("sq").value; openDay(x); if (g) { sgoods = true; $("sq").value = q; spaint(); } };  // 日を移っても、見方はそのまま
+$("stoday").addEventListener("click", () => { if (smonth) { cy = 2026; cm = 12; turned(); } else toDay(today); $("sprev").focus(); });
 for (const [id, step] of [["sprev", 1], ["snext", -1]]) $(id).addEventListener("click", () => {
-  if (!smonth) { const g = sgoods, q = $("sq").value; openDay(days[days.indexOf(day0) + step]); if (g) { sgoods = true; $("sq").value = q; spaint(); } return; }
+  if (!smonth) { toDay(days[days.indexOf(day0) + step]); return; }
   if (syear) cy -= step; else { const t = new Date(cy, cm - 1 - step, 1); cy = t.getFullYear(); cm = t.getMonth() + 1; }
-  spaint();
+  turned();
 });
 $("cyear").innerHTML = [2026, 2025].map(y => `<option value="${y}">${y}年</option>`).join("");
 $("cmonth").innerHTML = Array.from({ length: 12 }, (_, k) => `<option value="${k + 1}">${k + 1}月</option>`).join("");
-$("cyear").addEventListener("change", e => { cy = +e.target.value; spaint(); });
-$("cmonth").addEventListener("change", e => { cm = +e.target.value; spaint(); });
+$("cyear").addEventListener("change", e => { cy = +e.target.value; turned(); });
+$("cmonth").addEventListener("change", e => { cm = +e.target.value; turned(); });
 
 
-$("cal").addEventListener("click", e => { const mo = e.target.closest("[data-m]"); if (mo) { cm = +mo.dataset.m; syear = false; spaint(); $("spane").querySelector("h2").focus(); return; } const b = e.target.closest("[data-d]"); if (!b) return; day0 = monthOf(cy, cm).find(x => x.d === +b.dataset.d); bpick = day0.bills.find(sneed) ?? day0.bills[0]; spaint(); $("cal").querySelector(".on").focus(); });
+$("cal").addEventListener("click", e => { const mo = e.target.closest("[data-m]"); if (mo) { cm = +mo.dataset.m; syear = false; spaint(); $("spane").querySelector("h2").focus(); return; } const b = e.target.closest("[data-d]"); if (!b) return; day0 = monthOf(cy, cm).find(x => x.d === +b.dataset.d); bpick = firstOf(day0); spaint(); $("cal").querySelector(".on").focus(); });
 $("cal").addEventListener("dblclick", e => { if (e.target.closest("[data-d]")) openDay(day0); });
 $("ssum").addEventListener("click", () => { ssum = !ssum; spaint(); });
 $("spane").addEventListener("input", e => { if ("shelf" in e.target.dataset) err(e.target, ""); else hits(); });
@@ -2585,8 +2655,8 @@ const SCREENS = Object.keys(LABEL), NAVOF = { link: '[data-go="config"]', box: '
 let trail = [];
 function crumbs() {
   const t = x => esc(typeof LABEL[x.go] === "function" ? LABEL[x.go](x) : LABEL[x.go]), at = trail.at(-1); if (!at) return;
-  $("trail").innerHTML = trail.map((x, k) => `<li>${x === at ? `<h1>${t(x)}</h1>` : `<button type="button" data-crumb="${k}">${t(x)}</button>`}</li>`).join("");
-  $("more").hidden = at.go !== "goods" || adding; $("bnewbox").hidden = at.go !== "boxes"; $("bnew").hidden = at.go !== "box" || !!at.d.old;
+  $("trail").innerHTML = trail.map((x, k) => `<li>${x === at ? `<h1>${t(x)}</h1>` : `<button type="button" data-crumb="${k}" title="${t(x)}">${t(x)}</button>`}</li>`).join("");
+  $("more").hidden = at.go !== "goods" || adding; $("bnewbox").hidden = at.go !== "boxes"; $("bnew").hidden = at.go !== "box" || !!at.d.old; fit();
 }
 function enter(x, way, by) {
   const k = trail.findIndex(y => y.go === x.go && y.d === x.d); trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
@@ -2627,6 +2697,39 @@ function goTo(t, way) {
   if (go === "goods") { const n = t.dataset.name; if (n && prod(n)?.gone) $("ngone").value = "all"; if (n) choose(all().find(i => i.name === n)); else { adding = !!t.dataset.add; job = split = null; ser = null; if (!shown().includes(pick)) pick = shown()[0]; gpaint(); } (adding ? $("gpane").querySelector("button") : $("q")).focus(); }
   if (go === "file") { started = true; iresult = null; ipaint(); inext(); }
 }
+// 左のメニュー: 並べる広さがあれば、人が選んだとおりに開け閉めする。なければ自動で畳み、ボタンで上に重ねて出す
+const shell = { float: false, docked: true, over: false };  // float は並べる広さがないとき。docked は並べているとき、over は重ねているときに、開いているか
+const inMenu = e => !!e?.closest?.("nav, #menub");
+function fit() {
+  const was = shell.float, menu = $("menu"); shell.float = window.innerWidth < 1280;  // 196 + 360 + いちばん幅の要る表（売価の一括変更）721 = 1277
+  if (was && !shell.float && shell.over) shell.docked = true;
+  if (was !== shell.float) shell.over = false;
+  const on = shell.float ? shell.over : shell.docked;
+  if (!on && menu.contains(document.activeElement)) $("menub").focus();
+  document.body.classList.toggle("float", shell.float); document.body.classList.toggle("shut", !on);
+  const p = document.querySelector("main:not([hidden]):not(.one) > .pane"); if (p && grip.parentElement !== p.parentElement) p.before(grip);
+  document.body.style.setProperty("--pane", `${paneW()}px`); for (const [k, v] of [["now", paneW()], ["min", 280], ["max", paneMax()]]) grip.setAttribute(`aria-value${k}`, v);
+  $("menub").hidden = !$("boot").hidden; $("menub").setAttribute("aria-expanded", on);
+}
+// 右の枠の幅: 280〜480。一覧に 640（メニューを並べている間は、列を隠さない 720）を残せなければ、その手前で止める。want は人が選んだ幅で、窓が狭くて出せない間も覚えておき、広げたら戻る
+let want = 360, drag = null;
+const grip = Object.assign(document.createElement("div"), { id: "grip", tabIndex: 0 });
+for (const [k, v] of [["role", "separator"], ["aria-orientation", "vertical"], ["aria-label", "右の枠の幅"]]) grip.setAttribute(k, v);
+const zoomed = () => document.body.dataset.size === "s" ? .9 : 1;
+const paneMax = () => Math.max(280, Math.min(480, Math.floor(Math.max(960, window.innerWidth / zoomed())) - (shell.docked && !shell.float ? 196 + 720 : 640))), paneW = () => Math.min(Math.max(280, want), paneMax());
+const setPane = w => { const v = Math.round(Math.min(Math.max(280, w), paneMax())); if (v !== paneW()) want = v; fit(); };
+grip.addEventListener("pointerdown", e => { if (e.button) return; drag = [e.clientX, paneW()]; grip.setPointerCapture?.(e.pointerId); grip.classList.add("on"); });
+grip.addEventListener("mousedown", e => e.preventDefault());  // 掴んでも焦点を移さない。打ちかけの欄から離れると、その数が保存される
+grip.addEventListener("pointermove", e => { if (drag) setPane(drag[1] + (drag[0] - e.clientX) / zoomed()); });
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(t, () => { drag = null; grip.classList.remove("on"); });
+grip.addEventListener("keydown", e => { const d = { ArrowLeft: 16, ArrowRight: -16 }[e.key]; if (d) { e.preventDefault(); setPane(paneW() + d); } });
+const closeMenu = () => { if (!shell.float || !shell.over) return; shell.over = false; fit(); if (document.activeElement === document.body) $("menub").focus(); };
+$("menub").addEventListener("click", () => { const k = shell.float ? "over" : "docked"; shell[k] = !shell[k]; fit(); if (shell.float && shell.over) ($("menu").querySelector("[aria-current]") ?? $("menu").querySelector("button")).focus(); });
+document.addEventListener("focusin", e => { if (!inMenu(e.target)) closeMenu(); });
+document.addEventListener("click", e => { if (!inMenu(e.target)) closeMenu(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && shell.float && shell.over) { e.preventDefault(); closeMenu(); } });
+// 窓を縮めても、いま打っている欄を見える所に置く
+window.addEventListener("resize", () => { fit(); const a = document.activeElement; if (a?.matches?.("input, select")) a.scrollIntoView?.({ block: "nearest" }); });
 brows(); paint();
 $("hq").addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.isComposing) return;

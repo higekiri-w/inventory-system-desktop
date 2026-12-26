@@ -378,6 +378,14 @@ it("UI-RST-D1・REQ-901: 一覧を読めないか、自動でとれていなけ�
   expect(left()).toEqual(["裏側の文（E-1）", "自動のバックアップをとれませんでした"]);
 });
 
+it("D-208: 右の枠の境目は、開いたときも、戻して読み直した後も、右の面の前に在る", async () => {
+  const next = () => $("grip").nextElementSibling?.id;
+  await visit();
+  expect(next()).toBe("upane");
+  await restored();
+  expect([$("backup").hidden, next()]).toEqual([false, "upane"]);
+});
+
 it("UI-RST-D2・REQ-901: 今と戻した後を並べる。戻せない物は理由だけ", async () => {
   await visit();
   await press("#ulist", LAST);

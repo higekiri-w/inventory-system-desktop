@@ -1,19 +1,20 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ComponentType, type ReactNode } from "react";
-import { boxWin, brows, newBox, openBox, paint, priceWin } from "../box";
+import { boxWin, brows, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { done } from "../data/backup";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
 import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
+import { closeMenu, fit, toggleMenu, watchFit } from "../fit";
 import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
-import { bulkWin, kadd } from "./bulk";
+import { bulkWin } from "./bulk";
 import { fileWin } from "./file";
-import { addNew, tagWin } from "./goods";
+import { tagWin } from "./goods";
 import { summary } from "./home";
 import { regWin } from "./link";
 import { repriceWin } from "./reprice";
@@ -97,7 +98,7 @@ function Item({
 export function Nav() {
   barView.useKey();
   return (
-    <nav aria-label="店の在庫" inert={trail.at(-1)?.go === "boot"}>
+    <nav id="menu" aria-label="店の在庫" inert={trail.at(-1)?.go === "boot"}>
       <Item go="home" icon={<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" />}>
         ホーム
       </Item>
@@ -165,6 +166,18 @@ export function Bar() {
   const at = trail.at(-1);
   return (
     <div id="bar">
+      <button
+        type="button"
+        id="menub"
+        aria-label="メニュー"
+        title="メニュー"
+        aria-controls="menu"
+        onClick={toggleMenu}
+      >
+        <Svg>
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </Svg>
+      </button>
       <ol id="trail" aria-label="ここまでの道筋">
         <Fragment key={n}>
           {trail.map((x, k) => (
@@ -175,6 +188,7 @@ export function Bar() {
                 <button
                   type="button"
                   data-crumb={k}
+                  title={title(x)}
                   onClick={() => {
                     back(x);
                   }}
@@ -186,37 +200,28 @@ export function Bar() {
           ))}
         </Fragment>
       </ol>
-      <button
-        type="button"
-        id="bnewbox"
-        className="go"
-        hidden={at?.go !== "boxes" || !on("boxes")}
-        onClick={newBox}
-      >
-        ＋ 新しい仕入れ
-      </button>
-      <button
-        type="button"
-        id="bnew"
-        className="go"
-        hidden={at?.go !== "box" || !!at.d?.old}
-        onClick={() => {
-          kadd(S.dv);
-        }}
-      >
-        ＋ 商品を登録
-      </button>
-      <button
-        type="button"
-        id="more"
-        className="go"
-        hidden={at?.go !== "goods" || S.adding || !on("regist")}
-        onClick={addNew}
-      >
-        ＋ 商品を登録
-      </button>
       <LostBar />
     </div>
+  );
+}
+/** 一覧のすぐ上の右端に置く、足すボタン。出すかどうかは、今いる所で決まる */
+export function Add({
+  id,
+  when,
+  onClick,
+  children,
+}: {
+  id: string;
+  when: (at: At) => boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  barView.useKey();
+  const at = trail.at(-1);
+  return (
+    <button type="button" id={id} className="go add" hidden={!!at && !when(at)} onClick={onClick}>
+      {children}
+    </button>
   );
 }
 /** 保存に失敗したとき。画面はそのまま残し、上の帯で言う。移ろうとしたら、先に聞く */
@@ -321,6 +326,7 @@ function guard(e: MouseEvent) {
 /** 道筋と、左の目次の印を描き直す */
 export function crumbs(): void {
   barView.redraw();
+  fit();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
   // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
@@ -348,6 +354,7 @@ export function goTo(t: HTMLElement, way: "in" | "nav"): void {
     way === "nav" ? t : undefined,
   );
   routes[go].arrive?.(t);
+  closeMenu(); // 焦点を取らない画面（まだ使えません）へ移っても閉じる
 }
 /** 道筋で戻ったときと同じに描き直す */
 export const repaint = (go: Go) => {
@@ -383,6 +390,7 @@ export function init(all: Record<Go, Route>) {
     e.preventDefault();
     bump(t as HTMLInputElement, e.key === "ArrowUp" ? 1 : -1);
   });
+  watchFit();
   brows();
   paint();
   if (SCENE === "loading") {

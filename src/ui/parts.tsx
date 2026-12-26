@@ -46,7 +46,7 @@ export function view() {
 export const Shut = ({ id, title, children }: { id: string; title: string; children: string }) => (
   <main id={id} className="split one" hidden>
     <div className="left">
-      <div className="shut">
+      <div className="shutpage">
         <h2>{title}</h2>
         <p>{children}</p>
       </div>

@@ -105,8 +105,8 @@ export const routes = Object.fromEntries(
 export function Frame() {
   return (
     <>
-      <Nav />
       <Bar />
+      <Nav />
       <Pickdlg />
       <Confirm />
       <Dlg />

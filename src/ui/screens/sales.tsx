@@ -101,6 +101,16 @@ const dept = (b: Bill, l: SaleLine) =>
 const pay = (b: Bill) => b.pay;
 /** 登録しかけの商品は除く */
 const named = (name?: string): Item | undefined => all().find((i) => i.name === name);
+const unitOf = (name: string) =>
+  !name
+    ? ""
+    : (named(name)?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本"));
+const each = (l: { yen: number; n: number }) => yen(Math.round(l.yen / l.n));
+/** 右の枠の商品の名と、1 つでなければ、その下に「750円 × 10玉」。金額だけの会計は、一覧と同じに名だけ */
+const counted = (b: Bill, l: SaleLine, name: string) =>
+  Math.abs(l.n) === 1 || !(l.name || b.item)
+    ? name
+    : `${name}\n${each(l)} × ${Math.abs(l.n)}${unitOf(b.item?.name ?? l.name)}`;
 
 interface Sold {
   name: string;
@@ -121,9 +131,7 @@ function goodsSold(x: Bills) {
       const r = m.get(key) ?? {
         name: key,
         no: i?.no ?? JANS[name.split(" ")[0]] ?? "",
-        unit: !name
-          ? ""
-          : (i?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本")),
+        unit: unitOf(name),
         n: 0,
         yen: 0,
         dept: dept(b, l),
@@ -165,6 +173,14 @@ function found(allDays = everywhere) {
     return w.every((x) => text.includes(x));
   });
 }
+const count = (b: Bill) => b.lines.reduce((n, l) => n + l.n, 0);
+/** 一覧に出す会計。並べ替えた先頭の 60 件 */
+const listed = () =>
+  found()
+    .sort((a, b) =>
+      sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? count(b) - count(a) : 0,
+    )
+    .slice(0, 60);
 /** 今見ている期間と、くらべる 1 つ前（月なら前の月、年なら前の年） */
 function span(): { now: Bills; was: Bills | null; label: string } {
   if (per === "day") return { now: day0, was: null, label: "" };
@@ -213,13 +229,23 @@ export function spaint(): void {
 const toPane = () => {
   focusIn("spane", "h2");
 };
+/** 探す言葉・探す所（年・月・全部の日）・並びを替えた後。選んでいた会計が一覧に無ければ選び直し、一覧が空なら集計を出す */
+function turned() {
+  q = $("sq").value;
+  if (!byGoods && !calendar()) {
+    const f = listed();
+    if (!(bpick && f.includes(bpick))) bpick = f.at(0);
+  }
+  spaint();
+}
+const firstOf = (x: Day) => x.bills.find(sneed) ?? x.bills.at(0);
 /** その日の会計を、確かめるものから選んで開く */
 function turnTo(x: Day) {
   everywhere = inside = false;
   day0 = x;
   per = "day";
   step = 1;
-  bpick = x.bills.find(sneed) ?? x.bills.at(0);
+  bpick = firstOf(x);
 }
 export const openDay = (x: Day): void => {
   turnTo(x);
@@ -244,6 +270,7 @@ function setPer(v: typeof per) {
   per = v;
   everywhere = inside = false;
   step = 1;
+  if (v === "day" && !(bpick && day0.bills.includes(bpick))) bpick = firstOf(day0);
   if (!byGoods) $("sq").value = "";
   spaint();
 }
@@ -286,26 +313,42 @@ function Steps() {
 }
 
 // ---- 上の帯
+/** ほかの日を開く。見方と、商品ごとの探す言葉はそのまま */
+function toDay(x: Day) {
+  turnTo(x);
+  if (!byGoods) $("sq").value = "";
+  spaint();
+}
+const NOW = { day: "今日", month: "今月", year: "今年" };
+/** 今日・今月・今年へ戻る */
+function toNow() {
+  if (per === "day") toDay(today);
+  else {
+    [cy, cm] = [2026, 12];
+    turned();
+  }
+  $("sprev").focus();
+}
 /** 日・月・年を 1 つ動かす。1 で前へ、-1 で次へ */
 function move(back: 1 | -1) {
   if (per === "day") {
-    turnTo(days[days.indexOf(day0) + back]);
-    if (!byGoods) $("sq").value = "";
+    toDay(days[days.indexOf(day0) + back]);
+    return;
   } else if (per === "year") cy -= back;
   else {
     const t = new Date(cy, cm - 1 - back, 1);
     cy = t.getFullYear();
     cm = t.getMonth() + 1;
   }
-  spaint();
+  turned();
 }
 const onYear = heard((v) => {
   cy = Number(v);
-  spaint();
+  turned();
 });
 const onMonth = heard((v) => {
   cm = Number(v);
-  spaint();
+  turned();
 });
 function Now() {
   const on = frameView.useKey() > 0;
@@ -334,6 +377,7 @@ function Head() {
   const at = days.indexOf(day0);
   const pressed = (v: boolean) => (on ? v : undefined);
   const end = (y: number, m: number) => cy === y && (per === "year" || cm === m);
+  const last = per === "day" ? at === 0 : end(2026, 12);
   return (
     <header>
       <div className="days">
@@ -365,12 +409,15 @@ function Head() {
         <button
           id="snext"
           hidden={wide()}
-          disabled={on && (per === "day" ? at === 0 : end(2026, 12))}
+          disabled={on && last}
           onClick={() => {
             move(-1);
           }}
         >
           {on && (per === "day" ? "次の日 ›" : "次 ›")}
+        </button>
+        <button id="stoday" hidden={wide()} disabled={on && last} onClick={toNow}>
+          {on && NOW[per]}
         </button>
         <button
           id="ssum"
@@ -425,17 +472,12 @@ function lookBy(goods: boolean) {
   byGoods = goods;
   everywhere = inside = false;
   $("sq").value = "";
-  spaint();
+  turned();
 }
 function typed() {
-  q = $("sq").value;
-  if (!q.trim()) everywhere = false;
-  if (!byGoods) {
-    const f = found();
-    inside = false;
-    if (f.length && !(bpick && f.includes(bpick))) bpick = f[0];
-  }
-  spaint();
+  if (!$("sq").value.trim()) everywhere = false;
+  if (!byGoods) inside = false;
+  turned();
 }
 function Find() {
   const on = frameView.useKey() > 0;
@@ -483,7 +525,7 @@ function Find() {
         hidden={calendar()}
         onChange={(e) => {
           sorts[kind] = e.target.value;
-          spaint();
+          turned();
         }}
       >
         {on && (
@@ -548,7 +590,7 @@ function DayCell({ x }: { x: Day }) {
       aria-label={`${dname(x)} ${yen(stotal(x))} ${todo}`}
       onClick={() => {
         day0 = x;
-        bpick = x.bills.find(sneed) ?? x.bills.at(0);
+        bpick = firstOf(x);
         spaint();
         focusIn("cal", ".on");
       }}
@@ -611,7 +653,7 @@ const COUNT = { fontSize: 20 };
 const PAY = { paddingLeft: 10 };
 const Empty = ({ children }: { children: string }) => (
   <tr>
-    <td colSpan={6}>{children}</td>
+    <td colSpan={5}>{children}</td>
   </tr>
 );
 function GoodsLines({ label }: { label: string }) {
@@ -627,7 +669,7 @@ function GoodsLines({ label }: { label: string }) {
       <td className="opt jan" style={{ fontSize: 16 }}>
         {x.no || "—"}
       </td>
-      <td className="num">{x.n ? yen(Math.round(x.yen / x.n)) : "—"}</td>
+      <td className="num">{x.n ? each(x) : "—"}</td>
       <td className="num">
         <b style={COUNT}>{neg(x.n)}</b>
       </td>
@@ -652,7 +694,7 @@ function Line({ b, k, dated }: { b: Bill; k: number; dated: boolean }) {
           {k ? l.name : bname(b)}
         </button>
       </td>
-      <td className="num">{known ? yen(Math.round(l.yen / l.n)) : "—"}</td>
+      <td className="num opt">{known ? each(l) : "—"}</td>
       <td className="num">
         <b style={COUNT}>{known ? neg(l.n) : "—"}</b>
       </td>
@@ -673,12 +715,7 @@ function Line({ b, k, dated }: { b: Bill; k: number; dated: boolean }) {
   );
 }
 function BillLines({ dated }: { dated: boolean }) {
-  const count = (b: Bill) => b.lines.reduce((n, l) => n + l.n, 0);
-  const list = (finding() ? found() : [...day0.bills])
-    .sort((a, b) =>
-      sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? count(b) - count(a) : 0,
-    )
-    .slice(0, 60);
+  const list = listed();
   const more = finding() && !everywhere ? found(true).length - found().length : 0;
   return (
     <>
@@ -688,7 +725,7 @@ function BillLines({ dated }: { dated: boolean }) {
       {!list.length && <Empty>{finding() ? "見つかりません。" : "会計はまだありません。"}</Empty>}
       {more > 0 && (
         <tr>
-          <td colSpan={7}>
+          <td colSpan={5}>
             {`ほかの日に${more}件あります。`}
             <button type="button" className="tlink2" data-sall="1" style={{ marginLeft: 14 }}>
               全部の日から探す
@@ -702,7 +739,7 @@ function BillLines({ dated }: { dated: boolean }) {
 function listClick(e: MouseEvent) {
   if (dataOf(e)?.sall) {
     everywhere = true;
-    spaint();
+    turned();
     $("sq").focus();
     return;
   }
@@ -730,7 +767,7 @@ const BillCols = () => (
   <>
     <col className="q1" />
     <col />
-    <col className="q3" />
+    <col className="q3 opt" />
     <col className="q4" />
     <col className="q5 opt3" />
     <col className="q6" />
@@ -751,7 +788,7 @@ const BillHead = ({ dated }: { dated: boolean }) => (
   <>
     <th>{dated ? "日" : "時刻"}</th>
     <th>商品</th>
-    <th className="num">単価</th>
+    <th className="num opt">単価</th>
     <th className="num">数</th>
     <th className="opt3" style={PAY}>
       支払い
@@ -810,7 +847,7 @@ function OneGoods() {
   return (
     <>
       <H2>{x.name}</H2>
-      <p className="quiet">{x.dept}</p>
+      <p className="quiet">{i || !x.no ? x.dept : `${x.dept}、JAN ${x.no}`}</p>
       <p className="big">
         {x.n}
         <small>{x.unit}</small>
@@ -912,7 +949,7 @@ function Returned({ b }: { b: Bill }) {
       <Slim
         rows={[
           ...b.lines.map((l): [string, string] => [
-            `${lword(b, l)}　${l.name}${Math.abs(l.n) > 1 ? ` ×${Math.abs(l.n)}` : ""}`,
+            counted(b, l, `${lword(b, l)}　${l.name}`),
             yen(l.yen),
           ]),
           ["元の会計", b.from],
@@ -1009,7 +1046,7 @@ function Shelf({ b }: { b: Bill }) {
 }
 function OneBill({ b }: { b: Bill }) {
   const need = !!sneed(b);
-  const next = !need && day0.bills.some(sneed) && (
+  const next = !need && !finding() && day0.bills.some(sneed) && (
     <Btn act="snext" cls="main">
       次の会計へ
     </Btn>
@@ -1021,7 +1058,7 @@ function OneBill({ b }: { b: Bill }) {
       <Slim
         rows={[
           ...b.lines.map((l, k): [string, string] => [
-            `${k ? l.name : bname(b)}${l.name || b.item ? ` ×${l.n}` : ""}`,
+            counted(b, l, k ? l.name : bname(b)),
             yen(l.yen),
           ]),
           ...(i ? [["店の在庫", `${have(i)}${i.unit}`] satisfies [string, string]] : []),
@@ -1083,9 +1120,8 @@ function OneBill({ b }: { b: Bill }) {
 }
 function Body() {
   if (byGoods) return <OneGoods />;
-  if (per === "year") return <OneYear />;
-  if (per === "month") return <OneMonth />;
-  if (inside)
+  if (per !== "day" && !(finding() && bpick)) return per === "year" ? <OneYear /> : <OneMonth />;
+  if (inside || (finding() && !bpick))
     return (
       <>
         <H2>{`${dname(day0)}の内訳`}</H2>

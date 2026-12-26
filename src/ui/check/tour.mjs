@@ -12,7 +12,7 @@ export function nameOf(e) {
   if (e.matches(".clr")) return ".clr"; // 探す欄の ×
   if (e.matches("[data-step]")) return "[data-step]"; // −＋
   const at = e.parentElement.closest("[id]:not(#root)");
-  const box = at ? `#${at.id}` : e.closest("nav") ? "nav" : "main";
+  const box = at ? `#${at.id}` : "main";
   const data = [...e.attributes]
     .map(({ name, value }) => [name.replace(/^data-/, ""), value, name])
     .filter(

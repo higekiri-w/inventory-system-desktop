@@ -776,7 +776,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       });
     screens[text(b)] = `${text($("trail"))}: ${text(m).slice(0, 7)}`;
     for (const x of document.querySelectorAll("#bar button, main button"))
-      if (seen(x)) buttons.add(text(x));
+      if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
   }
   nav("商品");
   expect($("q").placeholder).toBe("名前、色、番号で探す"); // 備考は、まだ読まない
@@ -804,13 +804,30 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
   expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(8);
   expect([...buttons].sort()).toEqual(
     [
-      ...["×", "絞り込み・並び", "糸 00001", "糸 00002", "メーカー", "問屋", "見本社", "空の社"],
+      ...[
+        "メニュー",
+        "×",
+        "絞り込み・並び",
+        "糸 00001",
+        "糸 00002",
+        "メーカー",
+        "問屋",
+        "見本社",
+        "空の社",
+      ],
       // 取引先は、裏側へ書ける（partner.test.ts）
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "直接"],
       ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],
       ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
     ].sort(),
   );
+  // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024
+  click($("menub"));
+  const menu = () => $("menub").getAttribute("aria-expanded");
+  expect([menu(), document.activeElement?.textContent]).toEqual(["true", "商品"]);
+  nav("仕入れ");
+  expect(text(shown()[0])).toMatch(/^まだ使えません/);
+  expect([menu(), document.activeElement?.id]).toEqual(["false", "menub"]);
 });
 
 it("D-200: 描く間の例外は、その画面だけで受ける", async () => {
