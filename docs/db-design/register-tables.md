@@ -17,7 +17,7 @@
 | 求めた結果の写し | `sales`・`sale_lines`・`sale_moves`・`sale_payments` | 上の 2 つから、会計ごとに作り直す |
 
 - 日計・月計・部門別・支払別の表は置かない。読むたびに求める（SPEC-SQ-D4）。行ごとの「もう入れた額」も持たない。
-- どこまで読んだか、読めなかった期間、読み始めの時刻は、[app_settings](tracking-system-tables.md) の 1 つの key `register_last_read` に置く。中身は `[印, [[始まり, 終わり], …], 読み始めの時刻]` の JSON で、始まりが分からなければ null。時刻は日本時間（[28](../function-design/28-io-square-sales.md) の SPEC-SQR-D6）。読んだ記録と同じ transaction で書くので、印だけが進むことは無い。設定の更新からは書けない（[38 §38.3](../function-design/38-biz-system-service.md)）。
+- 読み終えた印、読めなかった期間、最後に成功した読取りを始めた時の PC の時刻（`read_at`）は、[app_settings](tracking-system-tables.md) の 1 つの key `register_last_read` に置く。中身は `[印, [[始まり, 終わり], …], read_at]` の JSON で、始まりが分からなければ null。時刻は日本時間（[28](../function-design/28-io-square-sales.md) の SPEC-SQR-D6）。読んだ記録と同じ transaction で書くので、印だけが進むことは無い。設定の更新からは書けない（[38 §38.3](../function-design/38-biz-system-service.md)）。
 - 表・列・値の名前に、特定のレジの語を使わない（SPEC-SQ-D1）。状態は、レジの言葉をアプリの言葉に直して本文に持つ。
 - レジや接続先を見分ける列は置かない。1 つの DB は 1 つの店舗にだけつなぐ（SPEC-SQ-D10）ので、いつも同じ値になるからだ。つないだ店舗は app_settings の `register_link` に 1 つだけ持つ（[45](../function-design/45-cmd-register-link.md) の SPEC-LINK-D3）。
 - 6 つの表はどれも `STRICT` で作る。ふつうの表では、主キーの列に NULL が入り、整数の列に 0.5 が入るからだ。NULL を含みうる列を比べる CHECK は、`=` でなく `IS` で書く。`=` だと、NULL との比較が NULL になって通ってしまう。
