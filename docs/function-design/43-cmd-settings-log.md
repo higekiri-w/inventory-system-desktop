@@ -165,7 +165,7 @@ fn create_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result
 2. `backup_dir = app_data_dir.join("backups")` でバックアップディレクトリ決定
    - `backup_path`設定があればそちらを優先（空文字ならデフォルト使用）
 3. `mnt::backup::pin_backup_dir(&backup_dir)`（71 §71.4 の「書く先の固定」）で書く先を確かめ、`Err` なら下の固定の文の `validation` を返す（D-114。手動の backup で原因を名指す）
-4. `mnt::backup::create_backup(conn, &backup_dir)` を呼び出す（中で同じ固定と判定をもう一度行う）
+4. `mnt::backup::create_backup(conn, &backup_dir)` を呼び出す（中で同じ固定と判定をもう一度行う）。失敗は `internal` で「バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。」を返す。原因は診断ログにだけ書く
 
 | `BackupDirError` | `CmdError` | 固定の文 |
 |---|---|---|
@@ -228,7 +228,12 @@ fn list_backups(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<
 **処理**: `resolve_backup_dir`でbackup_dirを決定し、`mnt::backup::list_backups(&backup_dir)` を呼び出す。返す名前は全部、DB の Mutex を放す前に掃除から外す（71 MNT-01-D16 の (4)）。
 ※ `backup_path`設定の読み取りにDB接続が必要なため`state`引数を追加。
 
-USB メモリの物は `list_medium_backups`（`#[tauri::command(async)]`、引数なし → `Result<Vec<BackupInfo>, CmdError>`）が返す。DB を使わず、`mnt::offsite::list_medium_backups()`（71 §71.11.6a）の結果を `Ok` で返すだけ。
+USB メモリの物は、次の command が返す。DB を使わず、`mnt::offsite::list_medium_backups()`（71 §71.11.6a）の結果を `Ok` で返すだけ。
+
+```
+#[tauri::command(async)]
+fn list_medium_backups() -> Result<Vec<BackupInfo>, CmdError>
+```
 
 ---
 

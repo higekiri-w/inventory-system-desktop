@@ -8,6 +8,7 @@ pub mod integrity_cmd;
 pub mod inventory_cmd;
 pub mod product_cmd;
 pub mod receiving_cmd;
+pub mod register_link_cmd;
 pub mod settings_cmd;
 pub mod stocktake_cmd;
 pub mod transfer_cmd;
@@ -54,7 +55,7 @@ pub enum CmdErrorKind {
 /// UI向け構造化エラー
 ///
 /// docs/function-design/40-cmd-product.md §5.3
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct CmdError {
     /// エラー分類
     pub kind: CmdErrorKind,

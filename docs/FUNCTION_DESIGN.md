@@ -58,9 +58,10 @@
 - [IO-01: 商品・部門・取引先リポジトリ](function-design/20-io-product-repo.md) — product_repo, system_repo, stocktake_repo + 棚卸しリポジトリ拡張(BIZ-06用)
 - [IO-01 追加: 在庫変動リポジトリ](function-design/21-io-inventory-repo.md) — 入庫/廃棄/振替repos、計数、在庫の動きの履歴
 - [IO-03: 商品マスタCSVインポーター](function-design/26-io-product-csv-importer.md) — parse_product_csv（純関数、DB非依存）
+- [IO: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と、会計の芯への訳（D-194 の L4b。まだどこからも呼ばない）
 
 ### MNT層（保守）
-- [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice。D-114・D-130、実装済み）
+- [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice / list_medium_backups。D-114・D-130、実装済み）
 - [MNT-02: 操作ログ管理](function-design/72-mnt-log-manager.md) — cleanup_old_logs（起動時自動削除）
 - [MNT-03: スキーママイグレーション](function-design/22-mnt-migration.md) — 適用順と対応上限は `src-tauri/src/db/migration.rs` の `migrations()` と `app_max_version()`、各版の変更理由と回復手順はリンク先を参照。
 - [MNT-04: アプリケーション診断ログ](function-design/70-mnt-diagnostic-log.md) — init_diagnostics, cleanup_old_log_files, 既存コードへのtracing埋め込み方針
@@ -70,6 +71,7 @@
 - [BIZ-02: 在庫変動ロジック](function-design/31-biz-inventory-service.md) — apply_stock_change, create_receiving/disposal/transfer
 - [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a。まだどこからも呼ばない）
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start / cancel / reopen_stocktake, save_stock_count, cancel_stock_count, zero_uncounted_items, read_stocktake_board, preview_completion, complete_stocktake
+- [BIZ-10: レジの商品との照合](function-design/37-biz-register-items.md) — read, next, done, link, choose, retry, differences（D-194 の L3a。まだどこからも呼ばない）
 - [BIZ-07: 整合性チェックロジック](function-design/36-biz-integrity-check.md) — run_integrity_check, fix_integrity
 - [BIZ-09: システム設定・操作ログ](function-design/38-biz-system-service.md) — 設定の取得と更新、操作ログの日付検証と検索（D-060）。
 
@@ -78,6 +80,7 @@
 - [CMD-10/11部分: 棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md) — CMD-10 は棚卸し、CMD-11 は整合性の検査と修正。
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md) — 入庫/廃棄/振替(create/list), 在庫照会(detail/low_stock/movements)
 - [CMD-11残り: 設定・ログ・バックアップコマンド群](function-design/43-cmd-settings-log.md) — settings CRUD, list_logs（UI-11c-D2/D3 期間拡張）, list_log_operation_types（新規、UI-11c-D4）, backup/restore
+- [CMD-14・BIZ-11・IO-12・IO-13: レジとの接続（鍵・店舗・通信の部品）](function-design/45-cmd-register-link.md) — D-194 の L1。画面は 2 本目でつなぐ
 
 ### 記録と取消
 

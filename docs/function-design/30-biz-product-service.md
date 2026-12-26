@@ -172,12 +172,12 @@ fn update_product(conn: &mut DbConnection, product_code: &str, req: &ProductUpda
 Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` とし、後者はmissingとnullを区別するcustom deserializerを維持する。`ProductUpdateRequest` 全体にserde defaultを明示して、tauri-spectaがcommand入力用のgenerated `ProductUpdateRequest_Deserialize`を全property optionalとして生成できるようにする。`ProductUpdateRequest_Serialize` はcommand入力契約ではなく、frontendは `_Deserialize` を直接使う。
 
 **処理ステップ**:
-1. product_repo::find_by_product_code(product_code) → existing
+1. **トランザクション開始（BEGIN）**の後、product_repo::find_by_product_code(product_code) → existing
    - None → BizError::NotFound("商品が見つかりません")
 2. バリデーション（Someのフィールドのみ。create_productと同じルール）
    - stock_unit は上の検査の後に、今の単位との個数の単位どうしの変更だけを許す（BIZ-01-D8）
    - jan_code は BIZ-01-D1 の形を確かめる
-3. **トランザクション開始（BEGIN）**
+3. **番号**
    - jan_code が値を持ち、今と違えば、§4.3 の `settle_number` を通す。JAN を外した商品に店内コードがもうあれば、新しい番号は付けない
 4. **価格変更チェック**
    - selling_priceまたはcost_price_centiがSomeで、既存値と異なる場合:
@@ -186,11 +186,14 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
      - old_cost_centi, new_cost_centiも同様
 5. **productsをUPDATE**
    - ProductUpdatesを構築してproduct_repo::update_product()を呼ぶ
+   - 売価が変わるときは、まだ貼ってある値札の額（`old_tag_price`）も決める。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、§4.4.1 と同じ関数を通る
 6. **操作ログ記録**
    - operation_type = "product_update"
    - summary = "商品を更新しました: {変更前の商品名}"
    - detail_json = 商品のキーと、変更した field ごとの変更前後（BIZ-01-D7）
 7. **COMMIT**
+
+transaction の開始と確定のほかは `update_product_in` が行う。レジの値に合わせる処理（[37](37-biz-register-items.md) の SPEC-RITEM-D7）も、自分で開いた transaction の中でこれを呼ぶ。
 
 **エラーハンドリング**:
 - 商品が見つからない → BizError::NotFound
@@ -223,7 +226,7 @@ fn revise_product_price(
 
 1. 商品を取得し、不存在は `BizError::NotFound` とする。`new_selling_price`（円）/ `new_cost_price_centi`（1/100 円）は 0 以上の整数だけを受け付ける
 2. 売価・原価とも現値と同じなら価格改定は no-op（`changed=false`）。price_history と `product_price_revise` operation log は書かない
-3. 変更がある場合は 1 transaction で、価格改定用の部分更新、price_history の old/new 4 値（`old_selling` / `new_selling` / `old_cost_centi` / `new_cost_centi`）、`system_repo::insert_operation_log(operation_type = "product_price_revise")` を書く
+3. 変更がある場合は 1 transaction で、価格改定用の部分更新、price_history の old/new 4 値（`old_selling` / `new_selling` / `old_cost_centi` / `new_cost_centi`）、`system_repo::insert_operation_log(operation_type = "product_price_revise")` を書く。売価が変わるときは、`old_tag_price` も同じ部分更新で書く（[37](37-biz-register-items.md) の SPEC-RITEM-D3）
 4. `assign_supplier_id` が Some の場合も、**supplier_id が NULL のときだけ**設定する。既存の非 NULL 値は上書きしない（SPEC-PRV-D6）。結果の `supplier_assigned` はこの成否を表す
 5. 途中失敗は products / price_history / operation_logs の変更をまとめて rollback する
 
@@ -490,22 +493,6 @@ error の無い行ごとに、廃番も含む店の全商品から候補を集�
 - **再送と未確認の結果は、表の登録と同じ仕組みを使う**（§4.2）。直しの内容も照合値に入れ、結果に前と後の値を残す。
 
 ---
-
-### 4.9 前の JAN の別名（BIZ-01-D9、proposed・未実装、D-122）
-
-**関数要求**: 商品の JAN を直すときに「前の番号のバーコードが付いた現物は店にありますか」を 1 回聞き、「ある」と答えた商品だけ、前の JAN をその商品の別名として残す（owner の決定、repo 外の回答台帳 TD-284・TD-286）。「ない」（既定）なら別名を作らない。別名を残すか、売上をどう扱うかは Square の ADR の L3 で決める（[master-tables](../db-design/master-tables.md) §1a。別名の表と不変条件も同じ節）。
-
-**別名を作る条件**（3 つ全てを満たす商品だけ、前の JAN を別名にする）:
-
-1. 直す前の JAN（`A`）が空でない。
-2. 直す前に `A` を持つ商品がその商品 1 つだけ（`find_by_jan_code(A)` が 1 件）。共有 JAN（同じ JAN を複数の商品が持つ）の商品は、たどる先が 1 つに決まらないので聞かない。
-3. 直した後に `A` を持つ商品が無い。
-
-JAN を外す変更（`A` → なし）も「直す」に入る。
-
-**経路**: JAN を変えるのは、商品の変更（§4.4）だけである。問いの出し方と答えの運び方は、L3 で作ると決めたときに、この経路に書く。それまでは別名を作らない。商品が JAN を持つ全ての経路で、その JAN の別名は DB の trigger が消す（BIZ は消さない。master-tables §1a）。
-
-**理由と却下**（詳細は decision-log D-122）: 問いを JAN を変える経路の 1 か所に置き、消すのは DB の trigger に任せる。却下: JAN を書く経路ごとに別名を消す（経路の挙げ漏れで古い別名が生き返る）、`product_repo` の INSERT / UPDATE の関数の中で消す（`products.jan_code` を別の SQL で書く将来の経路・migration が漏れる）。
 
 ### 4.10 BizError列挙型（Phase 5 拡張）
 

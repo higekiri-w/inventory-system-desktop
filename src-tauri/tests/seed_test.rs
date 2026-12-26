@@ -296,3 +296,55 @@ fn seed_reset_req205_clears_stock_counts() {
         assert_eq!(rows, 0, "{table}");
     }
 }
+
+#[test]
+fn seed_reset_req401_clears_register_sales() {
+    // REQ-401 / 28: 会計のある DB でも --reset が通り、会計の 6 つの表と読み終えた印が消える。
+    // 原記録か印が残ると、読み直しても行が作り直されない。ほかの設定は残る
+    let (_dir, mut conn) = setup_temp_db();
+    run_seed(&mut conn, false).expect("run_seed 失敗");
+    conn.execute_batch(
+        "INSERT INTO register_documents (kind, external_id, updated_at, body)
+             VALUES ('sale', 'A', '2026-12-22T03:00:00.000000000Z', '{}');
+         INSERT INTO sales (sale_id, completed_on, day_tentative, late_entry)
+             VALUES ('A', '2026-12-22', 0, 0);
+         INSERT INTO sale_lines (sale_id, line_id, direction, amount_yen, discount_yen,
+                 product_code, department_id, stock_quantity, outcome)
+             SELECT 'A', 'a', 'handed_over', 100, 0, product_code, department_id, 1, 'moves'
+             FROM products LIMIT 1;
+         INSERT INTO sale_moves (sale_id, line_id, position, product_code, delta)
+             SELECT 'A', 'a', 0, product_code, -1 FROM sale_lines;
+         INSERT INTO sale_payments (kind, external_id, sale_id, paid_on, amount_yen)
+             VALUES ('payment', 'P', 'A', '2026-12-22', 100);
+         INSERT INTO store_answers (sale_id, line_id, moves, created_at)
+             VALUES ('A', 'a', '[]', '2026-12-22T12:00:00');
+         INSERT INTO app_settings (key, value, updated_at)
+             VALUES ('register_last_read', '[\"{}\",[]]', '2026-12-22T12:00:00');",
+    )
+    .unwrap();
+    let count = |conn: &rusqlite::Connection, from: &str| -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {from}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let tables = [
+        "register_documents",
+        "sales",
+        "sale_lines",
+        "sale_moves",
+        "sale_payments",
+        "store_answers",
+        "app_settings WHERE key = 'register_last_read'",
+    ];
+    for table in tables {
+        assert_eq!(count(&conn, table), 1, "{table}");
+    }
+    let settings = count(&conn, "app_settings");
+
+    run_seed(&mut conn, true).expect("--reset の run_seed 失敗");
+    for table in tables {
+        assert_eq!(count(&conn, table), 0, "{table}");
+    }
+    assert_eq!(count(&conn, "app_settings"), settings - 1);
+}

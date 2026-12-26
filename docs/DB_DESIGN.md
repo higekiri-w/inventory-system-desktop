@@ -21,7 +21,6 @@
 | # | テーブル名 | 種別 | 対応REQ | 役割 |
 |---|-----------|------|---------|------|
 | 1 | products | マスタ | REQ-101〜104 | 商品のキー、元JAN、店内コード。店内コードの次の番号（`instore_code_sequence`）と登録の再送表は [master §1](db-design/master-tables.md)、復元の後の番号は71 §71.7。 |
-| 1a | product_jan_aliases | マスタ | REQ-104 | 前の JAN の別名（JAN を直した商品の前の JAN を同じ商品へたどる。proposed・未実装、D-122） |
 | 2 | departments | マスタ | REQ-103 | 商品の現在の所属。 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |
 | 3a | wholesalers | マスタ | REQ-108, 201, 205 | 問屋マスタ（名前と年内の境。D-178） |
@@ -45,6 +44,8 @@
 | 29 | sale_moves | レジの会計 | REQ-202, 401 | 行が動かした品と数 |
 | 30 | sale_payments | レジの会計 | REQ-401, 501, 502 | 成立した受取と返金 |
 | 31 | store_answers | レジの会計 | REQ-203, 401 | 店が直した品・数・売れた日 |
+| 32 | register_items | レジの商品 | REQ-402 | レジの商品と店の商品の対応、最後に見た値、前に一致した値（D-194 の L3a） |
+| 33 | register_sends | レジの商品 | REQ-402 | 返事を待つ送信と、止まった送信（D-194 の L3a） |
 
 ---
 
@@ -56,9 +57,9 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 
 | グループ | ファイル | テーブル |
 |---------|---------|---------|
-| マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
+| マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, departments, suppliers, wholesalers |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, disposal_records/items, transfer_records/items |
-| レジの会計 | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers |
+| レジの会計 | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers, register_items, register_sends |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
 
 ---

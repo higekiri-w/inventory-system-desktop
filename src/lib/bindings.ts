@@ -251,8 +251,12 @@ export const commands = {
 	// 最後の失敗の、画面に出せる文
 	message: string,
 } | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
+	// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+	getBackupScreenState: () => typedError<BackupScreenState, CmdError>(__TAURI_INVOKE("get_backup_screen_state")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
+	// 差してある USB メモリのバックアップの一覧（§43.8、71 §71.11.6a）。DB を使わない
+	listMediumBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_medium_backups")),
 	/**
 	 *  実効バックアップ保存先を取得する（§43.8.1）
 	 *
@@ -276,13 +280,19 @@ export const commands = {
 	stopOffsiteBackup: () => typedError<null, CmdError>(__TAURI_INVOKE("stop_offsite_backup")),
 	// 保存先に選ぼうとする folder を確かめる。DB を使わず、保存しない（§43.8.8）
 	checkBackupDirChoice: (request: BackupDirChoiceRequest) => typedError<null, CmdError>(__TAURI_INVOKE("check_backup_dir_choice", { request })),
-	/**
-	 *  バックアップから復元する（§43.9）
-	 *
-	 *  DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
-	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
-	 */
+	// バックアップから復元する（§43.9）
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
+	// 貼られた鍵を確かめ、つなげる店舗を返す。何も保存しない
+	checkRegisterKey: (request: CheckRegisterKeyRequest) => typedError<RegisterKeyShops, CmdError>(__TAURI_INVOKE("check_register_key", { request })),
+	// 選んだ店舗につなぎ、鍵と店舗を保存する
+	connectRegister: (request: ConnectRegisterRequest) => typedError<ConnectRegisterResult, CmdError>(__TAURI_INVOKE("connect_register", { request })),
+	// 今の接続を返す。まだつないでいなければ null
+	getRegisterLink: () => typedError<{
+	// 事業者の名
+	seller: string,
+	shop: string,
+	problem: LinkProblem | null,
+} | null, CmdError>(__TAURI_INVOKE("get_register_link")),
 };
 
 /* Types */
@@ -358,7 +368,7 @@ export type BackupInspection = {
 	quick_check_ok: boolean,
 	// 版がアプリ以下で quick_check が ok のときだけ
 	product_count: number | null,
-	// 同上。`operation_logs.created_at` の最大
+	// 同上。最後の記録の時刻（`last_operation_at`）
 	last_operation_at: string | null,
 };
 
@@ -371,6 +381,14 @@ export type BackupResult = {
 	file_path: string,
 	file_name: string,
 	size_bytes: number,
+};
+
+// 今の店のデータについて、バックアップの画面が見せる値（§43.8.0）
+export type BackupScreenState = {
+	// 最後の記録の時刻。バックアップの確かめと同じ関数で読む
+	last_operation_at: string | null,
+	// 戻した後のバックアップの印（71 MNT-01-D17）
+	restored_backup: string | null,
 };
 
 export type BatchAssignment = {
@@ -416,6 +434,10 @@ export type BatchProduct = {
 	initial_stock: number | null,
 	maker_code: string | null,
 	supplier_id: number | null,
+};
+
+export type CheckRegisterKeyRequest = {
+	key: string,
 };
 
 /**
@@ -469,6 +491,16 @@ export type CompletionPreview = {
 	cutoff_exists: boolean,
 	// 戻した棚卸しで、前に終えたときと違う商品（商品名の順）
 	changes: StocktakeChange[],
+};
+
+export type ConnectRegisterRequest = {
+	key: string,
+	shop_id: string,
+};
+
+export type ConnectRegisterResult = {
+	// 真なら、別の文字をコピーするよう案内する
+	key_left_in_clipboard: boolean,
 };
 
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
@@ -719,6 +751,9 @@ export type LastStocktakeSummary = {
 	completed_at: string,
 	total_cost: number,
 };
+
+// 続いている問題。画面が、つなぎ直しか待つかを案内する
+export type LinkProblem = "needs_reconnect" | "unreachable";
 
 export type LogQuery = {
 	page: number,
@@ -1194,8 +1229,31 @@ export type RecordCancelResult = {
 // 参照先種別（db-design/tracking-system-tables.md: inventory_movements.reference_type CHECK制約に対応）
 export type ReferenceType = "receiving_record" | "disposal_record" | "stocktake" | "transfer_record";
 
+// 貼った鍵で選べる店舗
+export type RegisterKeyShops = {
+	// 前につないだ店舗だけを返している
+	connected_before: boolean,
+	shops: RegisterShop[],
+};
+
+export type RegisterLinkView = {
+	// 事業者の名
+	seller: string,
+	shop: string,
+	problem: LinkProblem | null,
+};
+
+export type RegisterShop = {
+	id: string,
+	// 事業者の名
+	seller: string,
+	name: string,
+};
+
 export type RestoreBackupRequest = {
 	backup_path: string,
+	// 画面が、復元 1 回ごとに作る番号（71 MNT-01-D19）
+	request_id: string,
 };
 
 // 復元の成功の結果（43 §43.9）

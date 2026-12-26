@@ -255,6 +255,7 @@ Use concise ADR-style entries.
 - Why: Restore has no true Undo: the MNT restore path deletes `.restore_backup` temporary files after success, so the UI must not imply a reversible operation. The operator is a non-IT owner who must be able to complete the flow alone. At the same time, DB-corruption recovery must remain possible when the current state cannot be backed up, so the break-glass checkbox is limited to that failure case.
 - Impact: `docs/function-design/68-ui-backup-restore.md` is the UI source doc. Implementation must auto-run `createBackup` before `restoreBackup`, block the normal restore path until that backup succeeds, show checkbox text `今の状態は保存できませんが、復元を続けます` only after pre-backup failure, use a two-step selection + final AlertDialog flow, include the target datetime in the restore button label, call `queryClient.clear()` after success, navigate home, and show success feedback there. A double failure (`restoreBackup` fails and CMD cannot re-establish the DB connection) must show a full-page destructive Alert, disable page operations, and tell the operator to close and reopen the app. Backend restore semantics are unchanged.
 - Alternatives considered: making the pre-restore backup only recommended (rejected: it weakens the default data-safety path for the normal case); using three confirmation steps (rejected: more dialogs become ritual and reduce attention rather than safety); requiring app restart after every successful restore (rejected: backend returns a valid new connection on success, so mandatory restart adds operator burden without safety value).
+- Superseded in part by: D-219（2026-12-26）。画面の部品（2 段の確かめ、残せないときのチェックの欄）と、戻した後の行き先（ホーム）。戻す前に必ず残すことと、残せないときだけ本人が認めて続けることは変わらない。
 
 ## D-033
 - Decision: Move GitHub-hosted CI to completed-HEAD final-only execution and split merge evidence into L0 pre-push, L1 `scripts/local-ci.sh`, and L2 hosted final. Hosted CI uses Ready PR `opened` / `ready_for_review` events plus `workflow_dispatch`, removes `push: main` and synchronize execution, cancels superseded runs, and defaults to one hosted run per change. Pure docs-only R0/R1 changes that do not touch workflow/release contracts use zero hosted runs; eligible non-doc R0/R1 may explicitly use the PR-body `Hosted CI: skip` token only with matching Risk text and a repository-owner Ready event. Workflow/release contract changes require one hosted final even when docs-only, using explicit dispatch when event filtering applies. Manual dispatch always runs all gates, including a zero-diff dispatch on `main`.
@@ -1139,7 +1140,7 @@ Use concise ADR-style entries.
 
 ## D-122: JAN を直した商品の前の JAN を、問いに「ある」と答えたときだけ商品の側の別名にし、売上の取込みで同じ商品へたどる（2026-10-17）
 
-- Status: accepted（design lane「JAN を直した商品の前の JAN の枠で売れた分を同じ商品へたどる」の design の出力。Plan Packet `docs/archive/plans/2026-10-17-jan-alias-design.md`。owner の決定は repo 外の回答台帳 TD-284・TD-286〈下の「owner の決定」〉。正本は [master-tables](db-design/master-tables.md) §1a、[30](function-design/30-biz-product-service.md) §4.8・§4.9・§4.9.2（BIZ-01-D9）、32 §15.3 手順 4 b、[20](function-design/20-io-product-repo.md) IO-01-D5、[22 §18](function-design/22-mnt-migration.md)（MNT-03-D16）、[42](function-design/42-cmd-sales-stocktake.md) §22.6、60 UI-01c-D17、51 UI-01b-D25）
+- Status: superseded（by D-194。別名は作らないと決め（TD-1927）、前の JAN の別名について残っていた未実装の設計は L3a で消した。design lane「JAN を直した商品の前の JAN の枠で売れた分を同じ商品へたどる」の design の出力。Plan Packet `docs/archive/plans/2026-10-17-jan-alias-design.md`。owner の決定は repo 外の回答台帳 TD-284・TD-286〈下の「owner の決定」〉。正本は [master-tables](db-design/master-tables.md) §1a、[30](function-design/30-biz-product-service.md) §4.8・§4.9・§4.9.2（BIZ-01-D9）、32 §15.3 手順 4 b、[20](function-design/20-io-product-repo.md) IO-01-D5、[22 §18](function-design/22-mnt-migration.md)（MNT-03-D16）、[42](function-design/42-cmd-sales-stocktake.md) §22.6、60 UI-01c-D17、51 UI-01b-D25）
 - Context: D-117 は、商品の JAN を直した後に前の JAN の枠（レジに残る）で売れた分を、前の JAN を持つ商品が無ければ `unmatched_product` の行エラーで知らせる所で閉じた。owner は TD-284 で、JAN を直すときに前の番号の現物を 1 回聞き、ある → 前の JAN をその商品の別名として残し同じ商品へたどる、ない → 行エラーで知らせる（黙って誤った商品へ付けない）と決めた。D-117 の Plan Review round 1 の是正で別名を PLU の枠（`plu_slots.alias_product_code`）に足した形は、round 2 で 4 件の継ぎ目（まだレジに書いていない `reserved` の枠の別名と枠の状態の CHECK、別名を消す経路が商品 CSV の上書きだけ、同じ前の JAN を共有する複数の商品の同時の変更、答えを運ぶ CMD・UI の境界）が見つかり、owner は TD-286 で別名を D-117 から外し、売上の取込み・商品 CSV・商品フォームとの継ぎ目まで含めて最初から設計すると決めた。
 - Decision: (1) 前の JAN の別名は商品の側の表 `product_jan_aliases`（`old_jan` が PRIMARY KEY、`product_code`、`created_at`）に置く。売上の取込み（BIZ-03）は JAN を持つ商品が無い行でだけ別名を引き、ヒット 1 件と同じ形で同じ商品へ入れる。引き当ての規則は 1 つの関数に置き、preview と D-118 の確定の TX の取り直しが同じものを使う。(2) 別名は PLU の枠と独立にする。枠の状態（`free` / `external` / `reserved` / `active`）・照合・prepare・confirm・書出しは別名を読まず書かず、別名の JAN の枠は D-117 のとおり「対象の商品を持たない JAN の枠」として残る。問いの条件にも枠の有無・状態を使わない。(3) 不変条件は「どの商品も持たない JAN だけが別名」の 1 つで、DB の trigger で両方向を縛る: 商品の INSERT と `jan_code` の UPDATE がその JAN の別名を消し、商品が持つ JAN の別名の INSERT を拒む。消すのは trigger だけで、JAN を書く経路ごとに消す処理を書かない。(4) 別名は、直す前の JAN が空でなく、直す前にその JAN を持つ商品がその商品だけで、直した後に誰も持たない商品にだけ作る。問いを出す条件と別名が成り立つ条件は分ける: preview は上書きの選択に依らない条件（直す前の JAN が空でない、その商品だけが持つ、その商品の行が JAN を直す、新規の行がその JAN を持たない）だけで問いを出し（共有 JAN には聞かない。上書きを選ぶかが分からない別の重複行は数えず、問いは広めに出る）、選択に依る条件（上書きを選んだ別の行がその JAN を持たない）は commit が実際の選択で判定する。既定は「ない」。(5) 今 JAN を変える経路は商品 CSV の上書きだけで、preview の重複行に `old_jan_question`（前の JAN か null）、`commit_import` に 3 つ目の引数 `old_jan_aliases`（「ある」と答えた上書きの行の `{product_code, old_jan}` の組。`old_jan` は問いで見せた値をそのまま返す。空 = 全て「ない」）を足す。commit の判定（TX を開く前の組の形、TX の中で行を処理する前の `P.jan_code = old_jan`・「その JAN を持つ商品が P だけ」・warning を見せていない別名の行、全行の後の「誰も持たない」）と、満たさないときの error・回復は 30 §4.9.2 の判定表（J1〜J7）の 1 か所に置き、満たさなければ原因を名指しする message で戻す（答えを黙って捨てず、問いで見せていない番号を別名にせず、別名の warning を見せずに別名を消さない）。上書きを選んだ別の行 Q が前の JAN を新しい JAN として持つときの error（判定表の J6、field `old_jan_aliases`）だけは、preview をやり直さずに答えを直すか Q をスキップして確定し直せる（増える wire はこの error の 1 種類）。(6) 商品フォームは問いを出さず、edit の JAN は読取専用のまま。JAN を変える経路を新しく作るときは同じ問いと答えの運び方を入れ、入れるまでは別名を作らない。(7) 商品 CSV の行の JAN が別の商品の別名に当たるときは、既存の行の `warnings` で知らせて取り込む（trigger が別名を消す）。商品フォームの create は警告しない。(8) `products` を作り直す migration（vB・D-118 の写しの列の migration を含む）は、作り直しの前に別名の表の側の trigger を消し、作り直しの後に 3 つの trigger を作り直す（[22 §18](function-design/22-mnt-migration.md)）。最新の版までの migrate の後に 3 つの trigger があることを test で確かめる。
 - Why: (1)(2) 別名は「売上の行の JAN からどの商品へたどるか」の規則で、レジに枠があるかに依らない。枠の列に置くと、枠の状態の CHECK・照合の遷移の全ての行で別名の扱いを決める必要があり（round 2 の `reserved` の枠と CHECK の指摘はその 1 つ）、枠の規則を変えるたびに別名の継ぎ目が増える。商品の側に置けば枠の規則は D-117 のまま変えない。(3) round 2 の「消す経路が商品 CSV の上書きだけ」の型は、経路を挙げる形が残る限り将来の経路でも再び起きる。商品の JAN の書込みは全て `products` の INSERT / UPDATE を通るので、表の trigger で全ての経路を覆え、別名と商品の JAN の取り合い（引く順）も起きない。(4) 共有 JAN はたどる先が 1 つに決まらず（同時の変更の指摘）、店内コードまで在庫連動の外（TD-296 の 6b）なので聞かない。直した後に別の商品が持つ JAN は、その商品で引き当たるので別名が要らない。枠の状態を条件にしないのは、レジがアプリの JAN を別の枠にも持つ観測（`external`）があり、アプリがレジの全ての枠を知る前提を置かないため。(5) 答えの形を既存の `overwrite_codes`（選んだ行の product_code の一覧）にそろえ、CMD・BIZ・UI・generated の呼出しの正本に同じ field を書いた（round 2 の境界の指摘）。preview の判定は上書きの選択に依らない条件だけで決め（問いは広めに出る）、選択に依る条件（上書きを選んだ別の行が前の JAN を新しい JAN として持たない）は commit が実際の選択で判定する。判定を BIZ の 1 か所に置き、UI に規則を写さない。(6)(7) 商品フォームの create は `product_code = jan_code` で、商品フォームで登録した商品の前の JAN は商品コードの重複で止まる。
@@ -1150,6 +1151,7 @@ Use concise ADR-style entries.
 - Revisit: 商品フォームの edit で JAN を変えられるようにするとき（同じ問いを足す）。別名の一覧・削除の画面が要る事情が出たとき。売上の引き当て以外で前の JAN を引きたい事情が出たとき（棚卸しで前のバーコードの現物を数える等）。店内コード（JAN の無い商品・共有 JAN）を入れるとき（店内コードを直す場合に同じ問いが要るか）。前の JAN の枠の前の値段で売れることが受け入れられない商品が出たとき（D-117 の Revisit と同じ条件）。
 - Superseded in part by: D-194（2026-12-22）。JAN 訂正で過去の売上を別の品に付けない。旧 JAN からの売上照合は販売単位 ID に替える。別名の用途・CSV の問い・トリガーを残すかは未決。D-188 の Compatibility で未実装と記したのは D-122 の別名だ。
 - Superseded in part by: D-214（2026-12-25）。JAN を直す経路を、商品 CSV の上書きから商品の変更（[30](function-design/30-biz-product-service.md) §4.4）に替えた。別名を作るなら、問いはその経路に置く。
+- Superseded by: D-194（2026-12-26、owner の決定、repo 外の回答台帳 TD-1927）。残っていた別名の表・問い・トリガーも作らない。会計は[レジの商品との対応](function-design/37-biz-register-items.md)でたどるので、集計には要らない。前のバーコードが付いた現物は、レジの画面で商品を選んで売る。
 
 ## D-123: 開発・試験 DB はリリースの前まで作り直してよい（作り直しを 1 回にまとめる順を外す）（2026-10-18）
 
@@ -2041,7 +2043,7 @@ Use concise ADR-style entries.
 - Compatibility: 版 24 までの DB と控えは開けない。前の決定（D-005・011・022・025・027・028・071・072・096・103〜105・109・111・117・121・149・158・160・166・168・172・181・183・189 ほか）は、当時の記録として文を変えない。消した文書への link は文字にした。
 - Revisit: 前のレジへ戻すとき。`keep/old-register` から要る所だけを取り出す。
 - Superseded in part by: D-203（2026-12-24）。(4) の起点の番号と、開けない版の範囲を替えた（起点は版 26、版 25 までを断る）。その後、D-204 が起点を版 27 に、D-205 が版 28 に、計数の取り消し（[35](function-design/35-biz-stocktake-service.md)）が版 29 に、D-206 が版 30 に、D-209 が版 31 に、会計の芯（D-194 の L4a）が版 32 にし、版 31 までを断る。畳む条件は変えない。
-- Superseded in part by: D-214（2026-12-25）。(3) の進める幅を、通し番号 1 本の 1,000 に替えた。(4) の起点は版 33 になり、版 32 までを断る。
+- Superseded in part by: D-214（2026-12-25）。(3) の進める幅を、通し番号 1 本の 1,000 に替えた。(4) の起点は版 33 になり、版 32 までを断る。その後、商品をレジへ送る芯（D-194 の L3a）が版 34 にし、版 33 までを断る。
 
 ## D-202: merge 済みの計画は、移し先を作らずに tree から消してよい（2026-12-24）
 
@@ -2186,6 +2188,31 @@ Use concise ADR-style entries.
 - Alternatives: 結果の額を、商品を読み直して作る（上のとおり、決めた時の値にならない）; 時間がたったら結果を消す（読み終える前に消える）; 窓を閉じた後の決まった時間の押しを全部捨てる（関係の無い初めの押しまで捨てる。`detail` を数えない環境が見つかったら、同じ場所の続け押しだけに絞って使う）。
 - Guarantee range: 捨てるのは mouse の続け押しだけ。窓を閉じた後に同じ場所を続けて押す、わざとの 2 回目も捨てる（少し待って押せば届く）。1 商品だけの変更の取り消しと、まとめて登録の取り消しは含まない。
 - Revisit: 窓の出る画面を店の版で初めて開けるとき（WebView2 で 2 回目が捨てられるかを Windows で見る）。本物のデータにつなぐとき（結果の表を、送った一覧から作る。D-207 の 6）。
+
+## D-219: バックアップの画面で、確かめてから戻し、戻した後は窓を読み直して、同じ画面で結果を見せる（2026-12-26）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1927 の 7〜9・TD-1288。Plan Packet `docs/plans/2026-12-26-restore-screen.md`）
+- Decision: 決まりは [51](function-design/51-ui-restore.md) の UI-RST-D1〜D4 と、[71](function-design/71-mnt-backup.md) の MNT-01-D17〜D19 が持つ。D-032 から替わるのは次の 3 つ。
+  1. 確かめは、右の面で 1 回。ボタンに、戻す日と時刻を書く。
+  2. 今の内容を残せないときは、チェックの欄でなく「残さずに戻す」のボタンで続ける。
+  3. 戻した後は、窓を読み直して、ホームでなくバックアップの画面を開き、戻した時点・新しいバックアップがとれたか・消えた商品を見せる。
+- Why: 戻す前の画面には、読んであった商品、打ちかけ、失敗した要求が残る。画面ごとに捨てる形だと、1 つ忘れると、戻す前の値が戻したデータに書かれる。読み直せば、全部が一度に消える（D-191）。戻した後に要る物（新しいバックアップがとれたか、もう一度戻す一覧）は、どれもバックアップの画面に在る。
+- Alternatives: 51 の「採らなかった形」と、71 の 3 つの決定の Rejected alternatives が持つ。
+- Guarantee range: 51 の「受け入れる穴」と、71 の MNT-01-D17 の「残ること」。戻すと消える記録の種類ごとの件数は、まだ出さない（[関門 22](Plans.md#導入の前の関門)）。
+- Revisit: 消えた商品を入れ直す操作を足すとき。Square の L8 で、戻した後に売上を受け取り直すとき。
+
+## D-216: Square とは、店のアプリの本番の鍵を 1 回貼ってつなぐ（2026-12-26）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1931・TD-1932。Plan Packet `docs/plans/2026-12-26-register-link.md`）
+- Decision:
+  1. 店の Square のアカウントで作ったアプリの本番の Access Token を、店の PC のアプリに 1 回貼る。つなぐたびに Square の側で鍵を作り直し、前の鍵を止める。開発者は鍵を受け取らない。
+  2. 鍵は Windows の資格情報だけに置く。つながったら、コピーの中身が貼った鍵と同じときだけ空にし、空にできなければ画面で知らせる。コピーの履歴を消すことと、ほかの PC との共有を切ることは、導入の手順に入れる。
+  3. ログインの形（PKCE）は作らない。後で移るときに、鍵を得る所と保管の中身だけを替えれば済む境を保つ。そのための設定や使わない code は置かない。
+- Why: 店が 1 つ、PC が 1 台で、サーバーは無い。この鍵には期限が無いので、つないだ後に店の人がすることが無く、期限で売上の受取りが止まる日も無い。
+- Alternatives: PKCE（権限を絞れるが、本番で PC の中へ戻れるかを公式の文書が決めておらず、更新の鍵が 90 日で切れる）; 中継のサーバー（動かし続ける物が増える）; アプリの秘密を MSI に入れる（公式の文書が禁じる）。
+- Guarantee range: 鍵が漏れると、返金や客の情報を含む店の Square の全部に手が届く。同じ Windows の利用者で動く悪いプログラムからは守れない。公式の文書は「Partner developers」が店に鍵を求めることを禁じており、店が自分で作って自分の PC に貼る形は当たらないと読んだが、Square には確かめていない。
+- Compatibility: DB の表も版も変えない。
+- Revisit: Square がこの使い方を断るか、鍵に期限を付けたとき。2 つ目の店が使うとき。
 
 ## D-221: パソコンの中のバックアップは 30 日残し、とる時刻だけを画面で選ぶ（2026-12-26）
 

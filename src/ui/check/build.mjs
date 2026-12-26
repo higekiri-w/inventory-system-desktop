@@ -36,7 +36,7 @@ const [{ output }] = await build({
   resolve: {
     alias: [
       {
-        find: /^.*\/lib\/bindings$/,
+        find: /^(.*\/lib\/bindings|@tauri-apps\/api\/window)$/,
         replacement: path.join(import.meta.dirname, "sample/back.ts"),
       },
     ],
