@@ -921,7 +921,7 @@ function gpane() {
     $("gpane").innerHTML = `<h2 tabindex="-1">商品を登録</h2><div class="ways"><button class="big1" data-go="regist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></svg><span>1つずつ登録<small>ふだんはこちら</small></span></button><button class="mid" data-go="bulk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14"/></svg><span>まとめて登録<small>表に打つ、貼り付ける</small></span></button><button class="link" data-go="file">CSVから取り込む</button></div>`;
     return;
   }
-  $("gpane").innerHTML = `<h2 tabindex="-1">${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}</h2>${i.supplier ? `<p class="quiet">${i.supplier}</p>` : ""}<p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
+  $("gpane").innerHTML = `<h2 tabindex="-1">${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
     + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `<div>${stepper(`<input data-job data-u="${i.unit}" inputmode="decimal" value="${job.type === "count" ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo"))
       : noteEdit ? `<div class="ask"><strong style="font-size:22px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["いつもの原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ["問屋", houseOf(i.supplier) || "直接"], [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
@@ -1004,14 +1004,10 @@ $("todo").addEventListener("click", e => {
   summary(); $("todo").querySelector("[data-once]")?.focus();
 });
 $("q").addEventListener("input", () => refind());
-const walk = e => {  // 上下の矢印で、一覧の隣の商品を選ぶ。選んだら true
-  const f = shown(), k = f.indexOf(pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key], to = step && (f[k + step] ?? f[k]);
-  if (!to) return false;
-  e.preventDefault(); choose(to); document.querySelector("#list .cur")?.scrollIntoView?.({ block: "nearest" }); return true;
-};
 $("q").addEventListener("keydown", e => {
   if (e.isComposing) return;
-  walk(e);
+  const f = shown(), k = f.indexOf(pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step && (f[k + step] ?? f[k])) { e.preventDefault(); choose(f[k + step] ?? f[k]); document.querySelector("#list .cur")?.scrollIntoView?.({ block: "nearest" }); }
   if (e.key === "Enter") { e.preventDefault(); lookUp(); }
 });
 const samen = () => { const no = plain($("q").value).trim(); const hit = all().filter(i => no && i.no === no), live = hit.filter(i => !i.gone); return !hit.length && !/^(\d{8}|\d{13})$/.test(no) ? undefined : live.length ? live : hit; };  // 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined
@@ -1040,7 +1036,7 @@ $("gpane").addEventListener("input", e => {
   err(e.target, job.v !== null && !ready() ? jobs[job.type].bad : "");
   gfoot();
 });
-$("gpane").addEventListener("keydown", e => { if (e.target.tagName === "H2" && walk(e)) $("gpane").querySelector("h2").focus(); if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); if ("cut" in e.target.dataset) { (splitOk() ? $("ggo") : [...$("gpane").querySelectorAll("[data-cut]")].find(b => !b.value) ?? e.target).focus(); return; } if ("note" in e.target.dataset) { gpaneFocus("noteok"); return; } if ("lown" in e.target.dataset) { $("gpane").querySelector("[data-act=lowone]").focus(); return; } if (ready()) $("ggo").focus(); else if (job.v === null) err(e.target, "数を打つ"); } });
+$("gpane").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); if ("cut" in e.target.dataset) { (splitOk() ? $("ggo") : [...$("gpane").querySelectorAll("[data-cut]")].find(b => !b.value) ?? e.target).focus(); return; } if ("note" in e.target.dataset) { gpaneFocus("noteok"); return; } if ("lown" in e.target.dataset) { $("gpane").querySelector("[data-act=lowone]").focus(); return; } if (ready()) $("ggo").focus(); else if (job.v === null) err(e.target, "数を打つ"); } });
 $("gpane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act) return;
   if (act === "mate") { choose(all().find(i => i.name === e.target.dataset.name)); $("gpane").querySelector("h2").focus(); return; }

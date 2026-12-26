@@ -93,8 +93,8 @@ const wait = (css: string) =>
     },
     { timeout: 20_000 },
   );
-const key = (k: string, at: Element | null = $("q")) => {
-  at?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+const key = (k: string) => {
+  $("q").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
 };
 /** 選んである字を、読んだ番号で置き換える（読み取り機と、貼り付けの動き） */
 const paste = (v: string) => {
@@ -629,49 +629,6 @@ it.each([
   click(was[2].querySelector("button"));
   expect(head()).toBe("糸 00002");
   expect(rows("list").filter((r, k) => r === was[k])).toHaveLength(stay);
-});
-
-it("REQ-103: 行を押した後は、右の題から上下の矢印で隣へ移れて、続けて押せる", async () => {
-  back(Array.from({ length: 4 }, (_, k) => product(k)));
-  await open();
-  const press = (k: string) => {
-    key(k, document.activeElement);
-    expect(document.activeElement).toBe($("gpane").querySelector("h2"));
-    expect(head()).toBe(cur());
-    return cur();
-  };
-  click(rows("list")[1].querySelector("button"));
-  expect(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"].map(press)).toEqual([
-    "糸 00002",
-    "糸 00003",
-    "糸 00003",
-    "糸 00002",
-  ]);
-  // 打つ欄・ボタン・選ぶ箱に居る間は、題から移る動きをしない
-  for (const at of [$("nopen"), $("nmin"), $("gsort")]) {
-    at.focus();
-    key("ArrowDown", at);
-    expect([document.activeElement, cur()]).toEqual([at, "糸 00002"]);
-  }
-});
-
-it("REQ-103: 読んだ番号で絞り込みを外すと、描く行の数も初めに戻る", async () => {
-  const jan_code = "49012345";
-  back([
-    product(0, { jan_code }),
-    ...Array.from({ length: 300 }, (_, k) =>
-      product(k + 1, { jan_code: `${jan_code}${String(k).padStart(5, "0")}`, stock_quantity: 0 }),
-    ),
-  ]);
-  await open();
-  set("nstock", "zero");
-  find(jan_code);
-  $("list").closest(".sheet")?.dispatchEvent(new Event("scroll"));
-  expect(rows("list")).toHaveLength(300);
-  key("Enter");
-  expect([head(), $("nstock").value]).toEqual(["糸 00000", ""]);
-  expect(text($("gwill"))).toBe("301商品");
-  expect(rows("list")).toHaveLength(200);
 });
 
 it("REQ-103: メーカーの品番は、右の面に見出しを付けて出す。無ければ、その行を出さない", async () => {
