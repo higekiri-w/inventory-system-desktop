@@ -82,18 +82,18 @@ it("隠れている間だけ在ったボタンと欄は、出たと数えない"
   for (const n of [1, 2, 3]) expect(draw(n)).toEqual([`Btn ${n}`, `Field ${n}`]);
 });
 
-// 回る道と自己検査は入れ替え、大きさは 1 つにし、測りは飛ばす。ほかは、書き出した page をそのまま動かす
+// 回る道と自己検査は入れ替え、大きさは 1 つにし、字は全部 1 つの箱に描いた形にする。ほかは、書き出した page をそのまま動かす
 it("欠けを測る page は、測れていなければ ERROR にし、知らせの字が違う面も測る", async () => {
   const [app, out] = [path.join(tmp, "small.html"), path.join(tmp, "page.html")];
   const script = `if (window.location.hash === "bad") throw new Error("開き終わる前");`;
   const table = `<table class="res tall"><tr><td>99,999円</td></tr></table>`;
   const body = `<div id="grip" aria-valuenow="280"></div>
-<main id="a"><p></p><div id="gpane">${table}</div><div id="lpane">${table}</div><div id="kdone"></div></main>
-<main id="b" hidden></main><dialog id="c"></dialog>`;
+<main id="a"><p></p><div id="gpane">${table}</div><div id="lpane">${table}</div><div id="kdone">${table}</div></main>
+<main id="b" hidden></main><dialog id="c">窓</dialog>`;
   fs.writeFileSync(app, `<html><head></head><body>${body}<script>${script}</script></body></html>`);
   await promisify(execFile)("node", [path.join(import.meta.dirname, "overflow.mjs"), app, out]);
   const swap =
-    "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); measure = () => {}; selfCheck = () => [window.check]; tour = window.walk;\nmain(";
+    "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
   const page = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
   const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
   const result = async (
@@ -121,6 +121,9 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       top.document.hasFocus = () => true; // 結果が出る前に戻る
       if (stop) throw new Error("道の途中");
       const d = frame.document;
+      const box = { left: 0, top: 0, right: 9, bottom: 9 };
+      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () =>
+        [box] as unknown as DOMRectList;
       edit?.(d as unknown as Document);
       for (const id of ids) {
         for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
@@ -157,15 +160,25 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     d.querySelector(css)?.replaceChildren(v);
   for (const [edit, lost] of [
     [miss("#kdone"), bulk],
+    [miss("#kdone table"), bulk],
     [miss("#gpane .res"), tag],
     [miss("#lpane .res"), reg],
     [text("#gpane td", "9,999円"), tag],
+    [text("#gpane td", "999,999円"), tag],
     [text("#lpane td", "9,999円"), reg],
+    [text("#lpane td", "999,999円"), reg],
     [
       (d: Document) => d.querySelector("#grip")?.setAttribute("aria-valuenow", "281"),
       `${tag}、${reg}`,
     ],
   ] as const)
     expect(await result("", { edit })).toBe(`ERROR 測れなかった画面と窓: ${lost}`);
+  // 結果が窓の後ろに在るだけでは、測ったことにならない
+  const behind = (d: Document) => {
+    d.body.append(...d.querySelectorAll("#gpane, #lpane, #kdone"));
+  };
+  expect(await result("", { ids: "c", edit: behind })).toBe(
+    `ERROR 測れなかった画面と窓: ${bulk}、${tag}、${reg}、a、b`,
+  );
   expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
 });

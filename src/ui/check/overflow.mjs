@@ -23,14 +23,14 @@ const WINS =
   "この内容で在庫に入れますか｜この内容で登録しますか｜この内容で取り込みますか｜この売価に変えますか｜この値札を、全部替えましたか｜レジの売価を、アプリに合わせますか｜この商品を、在庫なしにしますか".split(
     "｜",
   );
-/** 決めた後の結果（D-215）。右の枠の表は、幅 280 で 5 桁の額を測っていなければ ERROR */
+/** 決めた後の結果の表（D-215）。測った升が無いか、右の枠の表で、幅 280 で 5 桁の額の升を測っていなければ ERROR */
 const RESULTS = {
   まとめて登録の結果: "#kdone",
   値札の結果: "#gpane .res.tall",
   レジ合わせの結果: "#lpane .res.tall",
 };
 
-/** 今の画面を 1 度測る。見つけた物を found(重さ, 部品, 何が, px) へ渡す */
+/** 今の画面を 1 度測る。見つけた物を found(重さ, 部品, 何が, px) へ渡し、字を測った升を返す */
 function measure(w, fields, found) {
   const d = w.document;
   const root = [...d.querySelectorAll("dialog")].find((x) => x.open) ?? d.body;
@@ -93,6 +93,7 @@ function measure(w, fields, found) {
     return cell?.closest("tbody") ? column(cell) : nameOf(e);
   };
   const seen = [];
+  const cells = new Set();
   const add = (e, r, text, box) => {
     const c = clip(box);
     const v = [
@@ -112,6 +113,7 @@ function measure(w, fields, found) {
     range.selectNodeContents(t);
     const rects = [...(range.getClientRects?.() ?? [])];
     if (!rects.length) continue;
+    if (e.closest("td")) cells.add(e.closest("td"));
     let box = e;
     while (box !== root && style(box).display === "inline") box = box.parentElement;
     const b = box.getBoundingClientRect();
@@ -180,6 +182,7 @@ function measure(w, fields, found) {
       Math.max(r.right - w.innerWidth, r.bottom - w.innerHeight, -r.left, -r.top),
     );
   }
+  return [...cells];
 }
 /** わざと欠けさせた物と、欠けていない物を置き、見分けられるかを見る。字の幅も、この PC の字で測る */
 function selfCheck(win) {
@@ -281,7 +284,7 @@ async function run(open, resize, fields, tell) {
       for (const [size, name] of Object.entries(TEXT)) {
         d.body.dataset.size = size;
         setPane(w, pane);
-        measure(w, fields, (level, part, what, px) => {
+        const cells = measure(w, fields, (level, part, what, px) => {
           if (!level || (px <= 0.5 && level !== "種類が分からない")) return;
           const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
           const x = all.get(k) ?? { px: 0, on: new Set() };
@@ -289,13 +292,16 @@ async function run(open, resize, fields, tell) {
           if (px > x.px) Object.assign(x, { px, what });
           x.on.add(`${wide}x${high}（枠 ${pane}）${name}`);
         });
-        for (const [t, css] of Object.entries(RESULTS)) {
-          const e = d.querySelector(css);
-          if (!e || !shown(e)) continue;
-          const now = d.getElementById("grip")?.getAttribute("aria-valuenow");
-          if (css === "#kdone" || (now === "280" && /\d\d,\d{3}円/.test(e.textContent)))
+        const narrow = d.getElementById("grip")?.getAttribute("aria-valuenow") === "280";
+        for (const [t, css] of Object.entries(RESULTS))
+          if (
+            cells.some(
+              (e) =>
+                e.closest(css) &&
+                (css === "#kdone" || (narrow && /^\d\d,\d{3}円$/.test(e.textContent.trim()))),
+            )
+          )
             results.add(t);
-        }
       }
     }
     d.body.dataset.size = was;
