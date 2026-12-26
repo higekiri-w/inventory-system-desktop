@@ -60,7 +60,7 @@ Goal Invariant:
 | 打って、別の相手を押す | 送らない。別の相手の欄には、その相手の名が出る。戻ると、打った字と印が在る |
 | 打って Enter、返事を待つ間に、もう 1 度 Enter か、別の相手を押す | `hold` が欄も一覧も止めるので、届かない |
 | 書けた直後に、続けて Enter | 焦点は題に在るので、何も起きない |
-| 名を断られた直後に、続けて Enter | 焦点は欄に戻る。同じ名をもう 1 度送り、また断られるだけ |
+| 今ある相手の改名を断られた直後に、続けて Enter | 焦点は欄に戻る。同じ名をもう 1 度送り、また断られるだけ |
 | 打ちかけのまま、統合か締め日か問屋を断られ、続けて Enter | 焦点は題へ移るので、何も起きない。欄へ移すと、打ちかけの名が決まってしまう |
 | 足す欄で名を打って Enter。または、足す欄でバーコードを読む | 送らない。「足す」を押したときだけ送る |
 | 失敗して「保存しない」 | 字と印は残る。焦点は題へ移るので、続けた Enter は届かない |
@@ -75,8 +75,8 @@ Goal Invariant:
 | file | すること |
 |---|---|
 | `src/ui/screens/vendor.tsx` | 名前の欄（Enter、印、元へ戻すボタン）。打ちかけを相手ごとに持つ `half`（`Map` 1 つ）。断られたときの焦点（名は欄へ、ほかは題へ）。統合の面と、向き（開いているほうが残る）。「もうあります」の文 |
-| `src/ui/screens/goods.tsx` | 矢印で動く `walk` を 1 つにし、探す欄と右の題の両方から呼ぶ。打つ欄を開いている間は動かさない条件も、`walk` の中に 1 つだけ置く。まとまりの行を押したときは、ばらす欄と備考の欄も閉じる（閉じないと、見えない欄のせいで矢印が止まる）。絞り込みで外れた商品 `missed` と、押したとき `unhide`（Enter の `lookUp` を呼ぶだけ） |
-| `src/ui/check/mock/nimotsu-46.html`・`src/ui/next.css` | 同じ動きと CSS。`look46.py`（1 本目の計画の 4）は、1 本目の出力には流せない。1 本目が入る前の下絵 46 から、`a` を付けた物と付けない物の 2 つを作り、その差分を main の下絵に当てる |
+| `src/ui/screens/goods.tsx` | 矢印で動く `walk` を 1 つにし、探す欄と右の題の両方から呼ぶ。矢印を止める条件は、`walk` の中の「右の面に打つ欄が見えているか」1 つ（`#gpane:not([hidden]) input`）。欄を開いた印（`lowEdit`・`noteEdit`・`S.job`・`S.split`）は数えないので、欄を閉じる所ごとに印を消さなくてよい。絞り込みを開くと欄は隠れるので、矢印で動き、行を押したときと同じに、打ちかけのばらす数は消える（ほかの欄の打ちかけの字は、前から、絞り込みを開いた時に消える）。まとまりの行を押したときは `S.split` も消す。残すと、下の帯に「この数でばらす」が出たままになる。絞り込みで外れた商品 `missed` と、押したとき `unhide`（Enter の `lookUp` を呼ぶだけ） |
+| `src/ui/check/mock/nimotsu-46.html`・`src/ui/next.css` | 同じ動きと CSS。打ちかけの枠と地は `.half` だけで決め、断られた印（`.bad`）で外さない。`look46.py`（1 本目の計画の 4）は、1 本目の出力には流せない。1 本目が入る前の下絵 46 から、`a` を付けた物と付けない物の 2 つを作り、その差分を main の下絵に当てる |
 | `src/ui/check/overflow.mjs` | 欄の中に置く「元の名前に戻す」を、探す欄の「×」と同じに、右に空けた分だけ重なりと数えない。空けていなければ見つける自己検査を 1 つ足す |
 | `src/ui/check/partner.test.ts`・`load.test.ts`・`steps.mjs`・`names.mjs`・`twins.mjs`・`twins.test.ts`・`tour.mjs`・`kinds.json`、`mock/checks/check20.mjs` | 下の Test Plan。`kinds.json` に、元へ戻すボタン・外れた商品のボタン・`vendor half` を足し、「この名前に直す」を消す |
 
@@ -114,16 +114,16 @@ Goal Invariant:
 
 | 見た物 | 結果 |
 |---|---|
-| 大きさ（`git diff --shortstat`） | 14 file、+598 −226。うち検査が 10 file |
+| 大きさ（`git diff --shortstat`） | 14 file、+627 −224。うち検査が 10 file |
 | 下絵との比べ: 前からの検査 20 本、`steps`、`confirm` 8、`after` 6、`shell` 5、`twins` 4、乱数 28 | 違い 0 |
 | `load`・`rows`・`partner`・`parts`・`names`・`twins` の試験 | 全部通った |
-| 下の誤り B1〜B30 | 全部、検査の文で落ちた |
+| 下の誤り B1〜B34 | 全部、検査の文で落ちた |
 | `overflow.mjs` の直し | まだ。Chrome でしか測れない（AC4） |
 
 ## Acceptance Criteria
 
 - AC1: `npm test` が exit 0。下絵との比べは、操作のたびに違い 0 で、許す違いを増やさない。
-- AC2: Test Plan の誤り B1〜B30 を 1 つずつ入れて `ulimit -d 4000000; CARGO=npx ~/.cargo/bin/cargo-slot vitest run --maxWorkers=2 --maxConcurrency=2 src/ui/check` を流すと、書いてある検査が `failed` になる。落ちた訳が検査の文であることを見る。メモリの上限か強制終了で終わった物は数えない。落ちた文も記録する。
+- AC2: Test Plan の誤り B1〜B34 を 1 つずつ入れて `ulimit -d 4000000; CARGO=npx ~/.cargo/bin/cargo-slot vitest run --maxWorkers=2 --maxConcurrency=2 src/ui/check` を流すと、書いてある検査が `failed` になる。落ちた訳が検査の文であることを見る。メモリの上限か強制終了で終わった物は数えない。落ちた文も記録する。
 - AC3: `git diff --name-only origin/main...HEAD -- src-tauri src/lib package.json package-lock.json` が空。`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh` が exit 0。
 - AC4: Ready の前に、Coordinator が、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流す。`DONE` で、自己検査の「「元の名前に戻す」が字に掛かる名前の欄だけを見つける」が合格し、「誤り」の段に、main の結果に無い `#vpane`・`#gpane` の行が無い。
 - AC5: owner が L3 を見て、結果が `PASS`。
@@ -164,11 +164,11 @@ T1 は `partner.test.ts`、T2 は `load.test.ts`、T3 は `port.test.ts`・`twin
 |---|---|---|---|---|
 | UI-WRITE-D9 | 知らないうちに名を書く | integration | T1「名前は、Enter でだけ決まる」「名前のほかの操作を断られても」 | B1 欄を離れたら決める。B14 足す欄でも Enter で決まる。B26 どの操作を断られても、焦点を欄へ移す。B2 変換中の Enter で決める。B8 元へ戻すと名を送る。B13 締め日を決めると打ちかけの名も送る |
 | UI-WRITE-D9 | 打ちかけが消える。別の相手に出る。決めた後も残る | integration | 同じ | B3 問屋を決めると消える。B4 相手で分けない。B5 決めた後も印が残る。B30 取り消したときに、なくした相手の打ちかけを消す |
-| UI-WRITE-D9 | まだ決まっていないと分からない。断った訳が残る。名を断られた後に、欄へ戻らない | integration | 同じ | B9 印を出さない。B10 打ち直しても訳が残る。B27 名を断られても、焦点を題へ移す。B15 統合の途中で足すと、欄が出ない |
+| UI-WRITE-D9 | まだ決まっていないと分からない。断った訳が残る。名を断られた後に、欄へ戻らない | integration | 同じ | B9 印を出さない。B10 打ち直しても訳が残る。B27 名を断られても、焦点を題へ移す。B33 断られると、枠と地が消える。B34 枠を、ふだんと同じ太さにする。B15 統合の途中で足すと、欄が出ない |
 | UI-WRITE-D4 | 残すほうが消える | integration | T1「メーカーを統合してから」 | B6 向きを逆に送る。B7 取り消すと、なくしたほうを開く |
 | UI-WRITE-D4 | 移る数を誤る | integration | T1 同じ、「開いた後に足した」 | B11 仕入れの数を言わない。B12 残るほうの数を言う |
 | UI-WRITE-D6 | もう在る名を送る | integration | T1「空の名、もう在る名」 | B25 直すときだけ、もう在る名でも送る |
-| UI-READ-D7 の 4 | 打ちかけが消える。続けて押せない。まとまりを飛ばす | integration | T2「行を押した後は」、T3 `steps.mjs` | B16 変換中も動く。B17 打つ欄を開いていても動く（題と探す欄の両方で見る）。B28 ばらす数を打っている間だけ動く。B29 まとまりを押しても、ばらす欄を閉じない。B18 まとまりを 1 つと数えない。B19 焦点を題へ戻さない |
+| UI-READ-D7 の 4 | 打ちかけが消える。続けて押せない。見えない欄のせいで止まる。まとまりを飛ばす | integration | T2「行を押した後は」、T3 `steps.mjs` | B16 変換中も動く。B17 打つ欄を開いていても動く（題と探す欄の両方で見る）。B28 ばらす数を打っている間だけ動く。B31 打つ欄が出ているかを、印で数える（売価・備考・知らせる数・ばらす数の 4 つから「＋ 新しい商品」か絞り込みへ移って見る）。B32 隠れた欄でも止める。B29 まとまりを押しても、下の帯に「この数でばらす」が残る。B18 まとまりを 1 つと数えない。B19 焦点を題へ戻さない |
 | UI-READ-D6 | 描いていない行へ動いて、見えない | integration | T2「405 商品の最後で」「行を押した後は」 | B20 選ぶ行まで描かない |
 | UI-READ-D7 の 1 | 別の商品を出す。隠れたままになる。登録されていないと言う | integration | T2「絞り込みで外れた商品の番号を」「同じ番号の廃番は」 | B21 いつも 1 つ目を出す。B22 絞り込みを外さない。B23 空の面にする。B24 焦点を探す欄へ戻さない |
 | D-200 | 下絵と動きがずれる。押す所の足し忘れ | integration | T3、T4 | 下絵だけ、かアプリだけを直す |
