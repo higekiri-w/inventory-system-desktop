@@ -442,15 +442,6 @@ async function walk(N) {
   press("tpane", "一覧の紙を見る");
   says("ppaper", M, T(2), H);
 
-  // バックアップ: 戻した後の、入れ直す記録
-  nav("バックアップ");
-  row("ulist", "12月20日 16時00分");
-  press("upane", "この時点に戻す");
-  press("upane", "12月20日に戻す");
-  row("ulist", H);
-  assert.equal(head("upane"), H);
-  row("ulist", T(2));
-  assert.equal(head("upane"), T(2));
   nav("文字の大きさ");
   nav("ホーム");
   walked++;

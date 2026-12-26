@@ -1,0 +1,953 @@
+// @vitest-environment happy-dom
+// バックアップから戻す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-RST-D1〜D4）
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { RestoreMissingProduct } from "../../lib/bindings";
+
+const item = (name: string) => ({
+  product_code: `P-${name}`,
+  jan_code: null,
+  instore_code: null,
+  name,
+  department_name: "糸",
+  supplier_name: "甲社",
+  selling_price: 100,
+  cost_price_centi: 5000,
+  maker_code: null,
+  stock_quantity: 1,
+  stock_unit: "ball",
+  is_discontinued: false,
+  stock_range_low: null,
+  stock_range_high: null,
+});
+/** 「1220 160000」の形で書く */
+const bak = (t: string, dir = "C:\\b") => {
+  const [d, h] = t.split(" ");
+  const name = `inventory_backup_2026${d}_${h}.db`;
+  const at = `2026-${d.slice(0, 2)}-${d.slice(2)} ${h.slice(0, 2)}:${h.slice(2, 4)}:${h.slice(4)}`;
+  return { file_name: name, file_path: `${dir}\\${name}`, size_bytes: 1, created_at: at };
+};
+const fine = { newer_than_app: false, quick_check_ok: true, product_count: 1 };
+const broken = { ...fine, quick_check_ok: false };
+const first = () => ({
+  goods: [item("糸1"), item("糸2")],
+  pc: [bak("1221 230000"), bak("1220 230000")],
+  usb: [bak("1221 230000", "E:\\InventoryBackup"), bak("1101 230000", "E:\\InventoryBackup")],
+  looks: ((): unknown => ({ ...fine, last_operation_at: "2026-12-21T17:30:00" })) as (
+    path: string,
+  ) => unknown,
+  /** 時計が印に入れた名。戻していなければ null、まだなら空。読めなければ false */
+  made: null as string | null | false,
+  failure: null as object | null,
+  /** 返事を待たせる読取り。command の名と、済むのを待つ物 */
+  slow: {} as Record<string, Promise<void> | undefined>,
+  /** 送った読取り */
+  asked: [] as string[],
+});
+let world = first();
+let sent: { cmd: string; args: unknown; ok: (v: unknown) => void; no: (e: unknown) => void }[] = [];
+let checked = 0;
+let quit = 0;
+let reloads = 0;
+const HELD = ["create_backup", "restore_backup"];
+const took = () => {
+  const v = sent.slice(checked).map((x) => x.cmd);
+  checked = sent.length;
+  return v;
+};
+const settle = async () => {
+  for (let k = 0; k < 40; k++) await Promise.resolve();
+};
+const reply = async (how: "ok" | "no", v: unknown) => {
+  const x = sent.at(-1);
+  if (!x) throw new Error("送った物が無い");
+  x[how](v);
+  await settle();
+};
+const kept = bak("1222 160510");
+const saved = { file_path: kept.file_path, file_name: kept.file_name, size_bytes: 1 };
+const err = (kind: string) =>
+  ({ kind, message: "裏側の文", field: null, error_id: "E-1" }) as unknown as Error;
+const gone = (
+  name: string,
+  instore_code: string | null,
+  is_discontinued: boolean,
+): RestoreMissingProduct => ({
+  product_code: `K-${name}`,
+  instore_code,
+  previous: {
+    name,
+    jan_code: null,
+    department_name: "糸",
+    supplier_name: null,
+    selling_price: 100,
+    cost_price_centi: 5000,
+    tax_rate: "10",
+    stock_unit: "ball",
+    stock_quantity: 1,
+    stock_range: null,
+    maker_code: null,
+    is_discontinued,
+  },
+});
+// 商品の名は重なる（UI-READ-D2）
+const missing = [
+  gone("糸3", "2412000000012", true),
+  gone("糸4", null, false),
+  gone("糸4", "2412000000029", false),
+];
+const back = { backup_created_at: "2026-12-20 23:00:00", missing_products: missing };
+
+const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+const text = (e?: Element | null) => e?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+/** 本物の browser と同じく、inert の中と、窓が出ている間の窓の外には届かない */
+const click = async (e?: Element | null, after = 1000, detail = 1) => {
+  if (!e) throw new Error("押す所が無い");
+  vi.setSystemTime(Date.now() + after);
+  const win = document.querySelector("dialog[open]");
+  if (!e.closest("[inert]") && (!win || win.contains(e)))
+    e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+  await settle();
+};
+const find = (box: string, t: string) =>
+  [...(document.querySelector(box)?.querySelectorAll("button") ?? [])].find((x) => text(x) === t);
+const press = async (box: string, t: string, after?: number) => {
+  const b = find(box, t);
+  if (!b) throw new Error(`「${t}」が無い: ${text(document.querySelector(box))}`);
+  await click(b, after);
+};
+const rows = () =>
+  [...$("ulist").querySelectorAll("tr")].map((r) => [...r.children].map(text).join(" "));
+const main = () => text($("upane").querySelector("strong"));
+const win = () => ($("udlg").hasAttribute("open") ? text($("udlg")) : "");
+const pane = () => text($("upane"));
+const LAST = "12月21日 23時00分";
+const BACK = "12月20日 23時00分";
+
+const heard: Parameters<typeof document.addEventListener>[] = [];
+const hear = document.addEventListener.bind(document);
+async function open() {
+  for (const a of heard.splice(0)) document.removeEventListener(...a);
+  vi.useRealTimers();
+  vi.resetModules();
+  document.body.innerHTML = '<div id="root"></div>';
+  mockIPC((cmd, args) => {
+    const page = { total_count: 2, page: 1, per_page: 200 };
+    const READS: Record<string, () => unknown> = {
+      search_products: () => ({ items: world.goods, ...page }),
+      list_suppliers_with_usage: () => [
+        {
+          id: 1,
+          name: "甲社",
+          default_wholesaler_id: null,
+          product_count: 0,
+          receiving_record_count: 0,
+        },
+      ],
+      list_wholesalers: () => [],
+      list_backups: () => world.pc,
+      list_medium_backups: () => world.usb,
+      inspect_backup: () =>
+        world.looks((args as { request: { backup_path: string } }).request.backup_path),
+      get_backup_screen_state: () => {
+        if (world.made === false) throw err("internal");
+        return { last_operation_at: "2026-12-22T16:00:00", restored_backup: world.made };
+      },
+      get_auto_backup_failure: () => world.failure,
+      "plugin:window|destroy": () => {
+        quit++;
+      },
+    };
+    if (cmd in READS) world.asked.push(cmd);
+    if (cmd in READS) return world.slow[cmd]?.then(READS[cmd]) ?? READS[cmd]();
+    if (!HELD.includes(cmd)) throw new Error(`知らない command ${cmd}`);
+    return new Promise((ok, no) => sent.push({ cmd, args, ok, no }));
+  });
+  Object.assign(window, {
+    __TAURI_INTERNALS__: {
+      ...(window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__,
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    },
+  });
+  await import("../../main");
+  await vi.waitFor(
+    () => {
+      if (!document.querySelector("nav")) throw new Error(text(document.body));
+    },
+    { timeout: 20_000 },
+  );
+  vi.useFakeTimers({ now: new Date(2026, 11, 22, 16, 5) });
+}
+const visit = async () => {
+  await open();
+  await press("nav", "バックアップ");
+};
+/** 「もっと前に戻す」から、確かめまで進む */
+const choose = async (t = BACK) => {
+  if (find("#backup", "もっと前に戻す")) await press("#backup", "もっと前に戻す");
+  await press("#ulist", t);
+  await press("#upane", "この時点に戻す");
+};
+beforeEach(() => {
+  document.addEventListener = (...a: (typeof heard)[number]) => {
+    heard.push(a);
+    hear(...a);
+  };
+  world = first();
+  sent = [];
+  checked = quit = reloads = 0;
+  window.sessionStorage.clear();
+  vi.spyOn(window.location, "reload").mockImplementation(() => {
+    reloads++;
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  expect(took()).toEqual([]);
+});
+
+it("UI-RST-D1・REQ-901: 初めは最新の 1 行。押すと全部。同じ名は、このパソコンの 1 行にまとめる", async () => {
+  await visit();
+  expect(text($("unow"))).toBe(`最後は、${LAST}です。`);
+  expect(rows()).toEqual([`${LAST} このパソコン・USBメモリ`]);
+  await press("#backup", "もっと前に戻す");
+  expect(rows()).toEqual([
+    `${LAST} このパソコン・USBメモリ`,
+    `${BACK} このパソコン`,
+    "11月1日 23時00分 USBメモリ",
+  ]);
+  // 同じ分の物が 2 つ在れば、秒も出す
+  world.pc = [bak("1222 160440"), bak("1222 160410")];
+  await press("#backup", "USBメモリをもう一度見る");
+  expect(rows().slice(0, 2)).toEqual([
+    "12月22日 16時04分40秒 このパソコン",
+    "12月22日 16時04分10秒 このパソコン",
+  ]);
+  // 入り直すと、1 行に戻る
+  await press("nav", "取引先");
+  await press("nav", "バックアップ");
+  expect(rows()).toHaveLength(1);
+});
+
+const hold = (cmd: string) =>
+  new Promise<{ ok: () => Promise<void>; no: () => Promise<void> }>((give) => {
+    world.slow = {
+      [cmd]: new Promise<void>((ok, no) => {
+        const then = (f: () => void) => () => {
+          f();
+          world.slow = {};
+          return settle();
+        };
+        give({
+          ok: then(ok),
+          no: then(() => {
+            no(err("internal"));
+          }),
+        });
+      }),
+    };
+  });
+it.each([
+  ["list_backups", `${LAST} USBメモリ`],
+  ["list_medium_backups", `${LAST} このパソコン`],
+  ["get_backup_screen_state", `${LAST} このパソコン・USBメモリ`],
+])(
+  "UI-RST-D1・REQ-901: %s が済むまで、行を出さない。読めないと分かれば、済んだとする",
+  async (cmd, row) => {
+    const { goods } = world;
+    world.goods = [];
+    const blank = await hold(cmd);
+    await visit();
+    expect([rows(), text($("unow"))]).toEqual([[], "読んでいます。"]);
+    await blank.ok();
+    expect(rows()[0]).toBe(`${LAST} USBメモリ・このパソコン`);
+    world.goods = goods;
+    let late = await hold(cmd);
+    await visit();
+    expect([rows(), text($("unow"))]).toEqual([[], "読んでいます。"]);
+    await late.no();
+    expect([rows(), text($("unow"))]).toEqual([[row], "裏側の文（E-1）"]);
+    late = await hold(cmd);
+    await press("nav", "バックアップ");
+    expect([rows(), text($("unow"))]).toEqual([[], "読んでいます。"]);
+    await late.ok();
+    expect(text($("unow"))).toBe(`最後は、${LAST}です。`);
+    await press("#ulist", LAST);
+    expect(pane()).toContain("最後の記録12月22日 16時00分12月21日 17時30分");
+  },
+);
+
+it("UI-RST-D1・REQ-901: 今の内容を読み終えるまで、一覧を読み始めない。その間にとれた物も、先頭に出る", async () => {
+  const late = await hold("get_backup_screen_state");
+  await visit();
+  const wants = () => world.asked.filter((x) => /^list_(medium_)?backups$/.test(x));
+  expect(wants()).toEqual([]);
+  world.pc = [bak("1222 160440"), ...world.pc];
+  await late.ok();
+  expect(wants()).toEqual(["list_backups", "list_medium_backups"]);
+  expect(rows()).toEqual(["12月22日 16時04分 このパソコン"]);
+});
+
+it("UI-RST-D1・REQ-901: 遅れて来た USB メモリの物も、最新を決めるのと、こわれた物の代わりに使う", async () => {
+  world.usb = [bak("1222 090000", "E:\\InventoryBackup"), ...world.usb];
+  world.looks = (path) => (path.startsWith("E:") ? fine : broken);
+  const late = await hold("list_medium_backups");
+  await visit();
+  expect(rows()).toEqual([]);
+  await late.ok();
+  expect(rows()).toEqual(["12月22日 9時00分 USBメモリ"]);
+  await choose(LAST);
+  expect(main()).toBe("この時点に戻しますか");
+});
+
+it("UI-RST-D1・REQ-901: このパソコンの一覧が 0 件でも、USB メモリの物を出す", async () => {
+  world.pc = [];
+  await visit();
+  expect([rows(), text($("unow"))]).toEqual([[`${LAST} USBメモリ`], `最後は、${LAST}です。`]);
+});
+
+it("UI-RST-D1・REQ-901: 商品が 1 つも無ければ、USB メモリの物を先に出す。無ければ、差すように言う", async () => {
+  world.goods = [];
+  world.pc = [bak("1222 160400")]; // 起動の時に出来た、空の物
+  await visit();
+  expect(rows()).toEqual([
+    `${LAST} USBメモリ`,
+    "11月1日 23時00分 USBメモリ",
+    "12月22日 16時04分 このパソコン",
+  ]);
+  world.usb = [];
+  await press("#backup", "USBメモリをもう一度見る");
+  expect(text($("unow"))).toBe("USBメモリを差してください。");
+});
+
+it("UI-RST-D1・REQ-901: 今より先の名の物しか無ければ、最新と言わず、全部を出す", async () => {
+  world.pc = [bak("1222 230000")];
+  world.usb = [];
+  await visit();
+  expect(rows()).toEqual(["12月22日 23時00分 このパソコン"]);
+  expect(text($("unow"))).toBe("");
+});
+
+it("UI-RST-D1・REQ-901: 読み直しを始めたら、前の一覧を消す。使うのは、最後の読取りの返事だけ", async () => {
+  await visit();
+  await press("#backup", "もっと前に戻す");
+  await press("#ulist", "11月1日 23時00分");
+  await press("#upane", "この時点に戻す");
+  const late: ((v: unknown) => void)[] = [];
+  const slow = () => new Promise((ok) => late.push(ok)) as never;
+  [world.pc, world.usb] = [slow(), slow()];
+  await press("#backup", "USBメモリをもう一度見る");
+  expect([rows(), text($("unow")), pane()]).toEqual([[], "読んでいます。", "どこまで戻しますか"]);
+  [world.pc, world.usb] = [first().pc, []];
+  await press("#backup", "USBメモリをもう一度見る");
+  const now = [`${LAST} このパソコン`, `${BACK} このパソコン`];
+  expect(rows()).toEqual(now);
+  late[0]([bak("1001 230000")]); // 前の読取りの返事
+  late[1]([]);
+  await settle();
+  expect([rows(), text($("unow"))]).toEqual([now, `最後は、${LAST}です。`]);
+});
+
+it("UI-RST-D1・REQ-901: 今より先の名の物は、最新として出さない。年が違えば、年も出す", async () => {
+  const old = { ...bak("1231 230000"), file_name: "inventory_backup_20251231_230000.db" };
+  world.pc = [bak("1222 230000"), ...world.pc, { ...old, created_at: "2025-12-31 23:00:00" }];
+  world.usb = [];
+  await visit();
+  expect(text($("unow"))).toBe(`最後は、${LAST}です。`);
+  expect(rows()).toEqual([`${LAST} このパソコン`]);
+  await press("#backup", "もっと前に戻す");
+  expect(rows().slice(2)).toEqual([
+    "2025年12月31日 23時00分 このパソコン",
+    "12月22日 23時00分 このパソコン",
+  ]);
+});
+
+it("UI-RST-D1・REQ-901: 一覧を読めないか、自動でとれていなければ、理由を出す", async () => {
+  world.failure = { since: "", message: "自動のバックアップをとれませんでした" };
+  await visit();
+  const left = () => [text($("unow")), text($("uauto"))];
+  expect(left()).toEqual([`最後は、${LAST}です。`, "自動のバックアップをとれませんでした"]);
+  world.pc = Promise.reject(err("internal")) as never;
+  await press("nav", "バックアップ");
+  expect(left()).toEqual(["裏側の文（E-1）", "自動のバックアップをとれませんでした"]);
+});
+
+it("UI-RST-D2・REQ-901: 今と戻した後を並べる。戻せない物は理由だけ", async () => {
+  await visit();
+  await press("#ulist", LAST);
+  expect(pane()).toContain("商品の数21");
+  expect(pane()).toContain("最後の記録12月22日 16時00分12月21日 17時30分");
+  for (const [v, t] of [
+    [() => broken, "こわれています"],
+    [() => ({ ...fine, newer_than_app: true }), "新しい版のアプリで作った"],
+    [() => Promise.reject(err("validation")), "裏側の文（E-1）"],
+  ] as const) {
+    world.looks = v;
+    await press("#ulist", LAST);
+    expect(pane()).toContain(t);
+    expect(find("#upane", "この時点に戻す")).toBeUndefined();
+  }
+});
+
+it("UI-RST-D2・REQ-901: パソコンの物がこわれていれば、同じ名の USB メモリの物を使う", async () => {
+  const looked: string[] = [];
+  world.looks = (path) => {
+    looked.push(path);
+    return path.startsWith("E:") ? fine : broken;
+  };
+  await visit();
+  await choose(LAST);
+  expect(looked.map((x) => x[0])).toEqual(["C", "E"]);
+  await press("#upane", `${LAST}に戻す`);
+  await reply("ok", saved);
+  expect(took()).toEqual(["create_backup", "restore_backup"]);
+  expect(sent.at(-1)?.args).toMatchObject({ request: { backup_path: world.usb[0].file_path } });
+});
+
+it("UI-RST-D2・REQ-901: 商品が 1 つも無ければ、同じ名の物は USB メモリから確かめる", async () => {
+  world.goods = [];
+  // 商品が 1 つも無い物へも戻せる
+  world.looks = () => ({ ...fine, product_count: 0 });
+  await visit();
+  await press("#ulist", LAST);
+  expect(pane()).toContain("商品の数00");
+  expect(find("#upane", "この時点に戻す")).toBeDefined();
+  world.looks = (path) => ({ ...fine, product_count: path.startsWith("E:") ? 77 : 0 });
+  await choose(LAST);
+  expect(pane()).toContain("商品の数077");
+  await press("#upane", `${LAST}に戻す`);
+  await reply("ok", saved);
+  expect(took()).toEqual(["create_backup", "restore_backup"]);
+  expect(sent.at(-1)?.args).toMatchObject({ request: { backup_path: world.usb[0].file_path } });
+});
+
+it("UI-RST-D2・REQ-901: 商品が 1 つも無く、USB メモリにも無ければ、このパソコンの物で戻せる", async () => {
+  world.goods = [];
+  world.usb = [];
+  world.looks = () => ({ ...fine, product_count: 77 });
+  await visit();
+  expect(text($("unow"))).toBe("USBメモリを差してください。");
+  await choose(LAST);
+  expect(pane()).toContain("商品の数077");
+  await press("#upane", `${LAST}に戻す`);
+  await reply("ok", saved);
+  expect(took()).toEqual(["create_backup", "restore_backup"]);
+  expect(sent.at(-1)?.args).toMatchObject({ request: { backup_path: world.pc[0].file_path } });
+});
+
+it.each([
+  ["在る", "CEF"],
+  ["1 つも無い", "EF"],
+])(
+  "UI-RST-D2・REQ-901: USB メモリが 2 本在り、1 本目の物がこわれていれば、2 本目の物を使う（商品が%s）",
+  async (_, order) => {
+    if (order === "EF") world.goods = [];
+    world.usb = ["E", "F"].map((d) => bak("1221 230000", `${d}:\\InventoryBackup`));
+    let looked = "";
+    world.looks = (path) => {
+      looked += path[0];
+      return path.startsWith("F:") ? fine : broken;
+    };
+    await visit();
+    await choose(LAST);
+    expect(looked).toBe(order);
+    await press("#upane", `${LAST}に戻す`);
+    await reply("ok", saved);
+    expect(took()).toEqual(["create_backup", "restore_backup"]);
+    expect(sent.at(-1)?.args).toMatchObject({ request: { backup_path: world.usb[1].file_path } });
+  },
+);
+
+it.each([
+  ["このパソコンの物が新しい版", "C:", { ...fine, newer_than_app: true }, "新しい版のアプリで"],
+  ["商品が無く、USB メモリの物が新しい版", "E:", { ...fine, newer_than_app: true }, "新しい版の"],
+  ["商品が無く、USB メモリの物がこわれている", "E:", broken, "こわれています"],
+  ["商品が無く、USB メモリの物を読めない", "E:", null, "裏側の文（E-1）"],
+])(
+  "UI-RST-D2・REQ-901: %sなら、その理由で止め、同じ名の別の物を使わない",
+  async (_, dir, v, why) => {
+    if (dir === "E:") world.goods = [];
+    world.looks = (path) =>
+      path.startsWith(dir) ? (v ?? Promise.reject(err("validation"))) : fine;
+    await visit();
+    await press("#ulist", LAST);
+    expect(pane()).toContain(why);
+    expect(find("#upane", "この時点に戻す")).toBeUndefined();
+  },
+);
+
+it("UI-RST-D2・REQ-901: 確かめは、最後に選んだ 1 回だけを使う。選び直し、読み直し、出て戻ると捨てる", async () => {
+  world.usb = [bak("1101 230000", "E:\\InventoryBackup")];
+  await visit();
+  const late: ((v: unknown) => void)[] = [];
+  world.looks = () => ({ then: (f: (v: unknown) => void) => late.push(f) });
+  await press("#backup", "もっと前に戻す");
+  await press("#ulist", LAST);
+  await press("#ulist", BACK); // 別の行
+  late[1]({ ...fine, product_count: 7, last_operation_at: null });
+  late[0](broken);
+  await settle();
+  expect(pane()).toContain("商品の数27");
+  await press("#ulist", BACK); // 同じ行をもう一度
+  await press("#ulist", BACK);
+  late[3](broken);
+  late[2](fine);
+  await settle();
+  expect(pane()).toContain("こわれています");
+  // 確かめまで進んだ後に、USB メモリを抜いて読み直す
+  world.looks = () => fine;
+  await press("#ulist", "11月1日 23時00分");
+  await press("#upane", "この時点に戻す");
+  world.usb = [];
+  await press("#backup", "USBメモリをもう一度見る");
+  expect(pane()).toBe("どこまで戻しますか");
+  await choose();
+  await press("nav", "取引先");
+  await press("nav", "バックアップ");
+  expect(pane()).toBe("どこまで戻しますか");
+});
+
+it("UI-RST-D3・REQ-901: 2 度押しでも 1 回ずつ送る。残して、戻して、読み直す", async () => {
+  await visit();
+  await press("#backup", "もっと前に戻す");
+  await press("#ulist", BACK);
+  await press("#upane", "この時点に戻す");
+  await press("#upane", `${BACK}に戻す`, 150); // 1 回目の押しの、2 回目
+  expect(took()).toEqual([]);
+  const b = find("#upane", `${BACK}に戻す`);
+  await click(b);
+  await click(b, 0);
+  expect([took(), main()]).toEqual([["create_backup"], "今の内容を残しています"]);
+  vi.advanceTimersByTime(600);
+  expect($("lost").hidden).toBe(true); // 上の帯に「保存しています」を出さない
+  await reply("ok", saved);
+  expect([took(), main()]).toEqual([["restore_backup"], "戻しています"]);
+  const { request } = sent.at(-1)?.args as { request: Record<string, string> };
+  expect(request.backup_path).toBe(bak("1220 230000").file_path);
+  await press("nav", "取引先");
+  await click($("ugo"));
+  expect([$("backup").hidden, took()]).toEqual([false, []]);
+  await reply("ok", back);
+  expect([took(), reloads, main()]).toEqual([[], 1, "戻しています"]);
+  // 読み直しが遅れても、古い画面は動かない
+  await press("nav", "取引先");
+  await click($("ugo"));
+  expect([$("backup").hidden, took()]).toEqual([false, []]);
+});
+
+it("UI-WRITE-D1・REQ-901: 左の行を押した後は、右の面の押しをすぐ受ける", async () => {
+  await visit();
+  await press("#ulist", LAST);
+  await press("#upane", "この時点に戻す", 200);
+  expect(main()).toBe("この時点に戻しますか");
+});
+
+it.each([
+  ["断り", err("validation"), "裏側の文（E-1）"],
+  ["失敗", err("internal"), "裏側の文（E-1）"],
+  ["例外", new Error("届かない"), ""],
+])(
+  "D-032・REQ-901: 今の内容を残せなければ止まる（%s）。「残さずに戻す」を押したときだけ戻す",
+  async (_, e, why) => {
+    await visit();
+    await choose();
+    await press("#upane", `${BACK}に戻す`);
+    await reply("no", e);
+    expect(text($("upane").querySelector(".ask"))).toBe(
+      `今の内容を残せません${why}このまま戻すと、今の内容は取り返せません。残さずに戻すやめる`,
+    );
+    expect(document.activeElement).toBe($("upane").querySelector("h2"));
+    expect($("lost").hidden).toBe(true);
+    await press("#upane", "残さずに戻す", 150); // 早すぎる押し
+    expect(took()).toEqual(["create_backup"]);
+    await press("#upane", "やめる");
+    expect([took(), pane()]).toEqual([[], "どこまで戻しますか"]);
+    await choose();
+    await press("#upane", `${BACK}に戻す`);
+    await reply("no", e);
+    await press("#upane", "残さずに戻す");
+    expect(main()).toBe("戻しています");
+    expect(took()).toEqual(["create_backup", "restore_backup"]);
+  },
+);
+
+it.each(["internal", "restore_failed_recovered"])(
+  "MNT-01-D4・REQ-901: %s は元のまま。続けられる",
+  async (kind) => {
+    await visit();
+    await choose();
+    await press("#upane", `${BACK}に戻す`);
+    await reply("ok", saved);
+    await reply("no", err(kind));
+    expect([took().length, win(), reloads]).toEqual([2, "", 0]);
+    expect(text($("uwill"))).toBe("戻せませんでした。データは、元のままです。（E-1）");
+    expect($("lost").hidden).toBe(true);
+    expect(pane()).toBe("どこまで戻しますか");
+    await choose();
+    await press("#upane", `${BACK}に戻す`);
+    expect(took()).toEqual(["create_backup"]);
+  },
+);
+
+it.each([
+  ["開けない", err("restore_failed_unrecoverable")],
+  ["確定したか分からない", err("restore_durability_unknown")],
+  ["文字だけ", "引数が違う"],
+  ["例外", new Error("返事を読めない")],
+])("MNT-01-D4・REQ-901: %s は、戻せたかが分からない。閉じるほかは押せない", async (_, e) => {
+  await visit();
+  await choose();
+  await press("#upane", `${BACK}に戻す`);
+  await reply("ok", saved);
+  await reply("no", e);
+  expect(took()).toHaveLength(2);
+  expect($("udlg").getAttribute("closedby")).toBe("none");
+  expect(win()).toMatch(
+    /^アプリを開き直してください戻せたかを、確かめられませんでした。.*開き直しても始まらないときは、出てくる案内のとおりにしてください。アプリを閉じる$/,
+  );
+  expect([...$("udlg").querySelectorAll("button")].map(text)).toEqual(["アプリを閉じる"]);
+  await press("nav", "商品");
+  await click($("ugo"));
+  expect([$("backup").hidden, reloads]).toEqual([false, 0]);
+  await press("#udlg", "アプリを閉じる");
+  expect(quit).toBe(1);
+});
+
+/** 戻して、読み直す。読み直した後の一覧には、戻す前の物が在る */
+const restored = async (v: object = back) => {
+  await visit();
+  await choose();
+  await press("#upane", `${BACK}に戻す`);
+  await reply("ok", saved);
+  await reply("ok", v);
+  expect([took().length, reloads]).toEqual([2, 1]);
+  world.pc = [kept, ...world.pc];
+  world.made = "";
+  await open();
+  expect($("backup").hidden).toBe(false);
+  await press("nav", "バックアップ"); // 時計を偽の物に替えたので、もう一度入る
+};
+const wait = () => vi.advanceTimersByTimeAsync(5000);
+it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバックアップの今が出る。とれなくても閉じられる", async () => {
+  await restored();
+  expect(pane()).toContain(`${BACK}に戻しました`);
+  // 戻す前の物も、後の名の物も、「とりました」にしない
+  world.pc = [bak("1222 230000"), bak("1222 160530"), ...world.pc];
+  await wait();
+  expect(pane()).toContain("新しいバックアップこの後、自動でとります");
+  expect(pane()).toContain("消えた商品 3糸3（廃番）2412000000012糸4番号なし糸42412000000029");
+  expect(pane()).toContain("読んで商品が出ないラベルは、はがしてください。");
+  world.failure = { since: "", message: "自動のバックアップをとれませんでした" };
+  await wait();
+  expect(pane()).toContain("とれません。自動で、とり直します");
+  expect(pane()).toContain("自動のバックアップをとれませんでした");
+  expect(find("#upane", "閉じる")).toBeDefined();
+  // とったかを読めなくても、とれない理由は出す
+  world.made = false;
+  world.failure = { since: "", message: "別の理由" };
+  await wait();
+  expect(pane()).toContain("別の理由");
+  // とれたら、前の理由は出さない
+  world.made = bak("1222 160600").file_name;
+  await wait();
+  expect(pane()).toContain("新しいバックアップとりました");
+  expect(pane()).not.toContain("別の理由");
+  world.failure = null;
+  await press("nav", "バックアップ");
+  await press("#upane", "戻す前の内容に戻す");
+  expect(pane()).toContain("12月22日 16時05分10秒"); // 同じ分に、後から出来た物が在っても
+  // ほかの画面へ移って戻っても、閉じるまで残る
+  await press("nav", "取引先");
+  await press("nav", "バックアップ");
+  expect(pane()).toContain("に戻しました");
+  await press("#upane", "閉じる");
+  expect(pane()).not.toContain("に戻しました");
+  await open();
+  expect($("goods").hidden).toBe(false);
+});
+
+/** 戻した後の 1 本が、16 時 6 分にできた */
+const made = () => {
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 6, 30));
+  world.made = bak("1222 160600").file_name;
+  world.failure = null;
+  world.pc = [bak("1222 160600"), ...world.pc];
+  world.asked = [];
+};
+const lists = () => world.asked.filter((x) => x === "list_backups").length;
+it.each([false, true])(
+  "UI-RST-D4・REQ-901: とれたら、一覧も 1 回だけ読み直す（先に結果を閉じた: %s）",
+  async (closed) => {
+    world.failure = { since: "", message: "自動のバックアップをとれませんでした" };
+    await restored();
+    expect(text($("uauto"))).toBe("自動のバックアップをとれませんでした");
+    if (closed) await press("#upane", "閉じる");
+    made();
+    await wait();
+    expect([text($("unow")), text($("uauto"))]).toEqual(["最後は、12月22日 16時06分です。", ""]);
+    expect(rows()).toEqual(["12月22日 16時06分 このパソコン"]);
+    expect(pane()).toContain(
+      closed ? "どこまで戻しますか" : `${BACK}に戻しました新しいバックアップとりました`,
+    );
+    await wait();
+    expect(lists()).toBe(1);
+  },
+);
+
+it("UI-RST-D1・REQ-901: 画面を出るか入り直した後は、前の読取りが、次の要求を出さない", async () => {
+  await restored();
+  world.asked = [];
+  let late = await hold("get_backup_screen_state");
+  await press("nav", "バックアップ");
+  await press("nav", "取引先");
+  await late.ok();
+  expect(lists()).toBe(0);
+  late = await hold("get_backup_screen_state");
+  await press("nav", "バックアップ");
+  world.slow = {};
+  await press("nav", "バックアップ");
+  await late.ok();
+  expect(lists()).toBe(1);
+  // 印を見ている間に出れば、次は見ない
+  await press("nav", "取引先");
+  world.asked = [];
+  await wait();
+  expect(world.asked).toEqual([]);
+});
+
+it("UI-RST-D4・REQ-901: 行を選んだ後は、とれたかを見ない。戻し終わってから見直し、失敗の文は残す", async () => {
+  await restored();
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 6));
+  await press("#upane", "戻す前の内容に戻す");
+  made();
+  await wait();
+  expect([world.asked, pane()]).toEqual([[], expect.stringContaining("商品の数21")]);
+  await press("#upane", "この時点に戻す");
+  await press("#upane", "12月22日 16時05分に戻す");
+  await wait();
+  expect(main()).toBe("今の内容を残しています");
+  await reply("no", err("validation"));
+  await wait();
+  expect(main()).toBe("今の内容を残せません");
+  await press("#upane", "残さずに戻す");
+  await wait();
+  expect([took(), main(), lists()]).toEqual([
+    ["create_backup", "restore_backup"],
+    "戻しています",
+    0,
+  ]);
+  world.made = "";
+  await reply("no", err("restore_failed_recovered"));
+  made();
+  await wait();
+  expect(text($("unow"))).toBe("最後は、12月22日 16時06分です。");
+  expect(text($("uwill"))).toBe("戻せませんでした。データは、元のままです。（E-1）");
+});
+
+it.each(["確かめの面", "残せない面"])(
+  "UI-RST-D4・REQ-901: %sで「やめる」を押すと、選びを外し、とれたかをまた見る",
+  async (where) => {
+    await restored();
+    await choose(LAST);
+    if (where === "残せない面") {
+      await press("#upane", `${LAST}に戻す`);
+      await reply("no", err("internal"));
+      expect(took()).toEqual(["create_backup"]);
+    }
+    await press("#upane", "やめる");
+    expect(pane()).toContain(`${BACK}に戻しました`);
+    made();
+    await wait();
+    expect([text($("unow")), lists()]).toEqual(["最後は、12月22日 16時06分です。", 1]);
+  },
+);
+
+it("UI-RST-D4・REQ-901: 行を選ぶ前に見始めた返事は、選んだ後に来ても使わない", async () => {
+  await restored();
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 6));
+  const late = await hold("get_backup_screen_state");
+  await wait();
+  await press("#upane", "戻す前の内容に戻す");
+  made();
+  await late.ok();
+  expect([pane(), lists()]).toEqual([expect.stringContaining("商品の数21"), 0]);
+});
+
+it("UI-RST-D4・REQ-901: 残さずに戻すと、「戻す前の内容に戻す」を出さない", async () => {
+  await restored();
+  await choose(LAST);
+  await press("#upane", `${LAST}に戻す`);
+  await reply("no", err("internal"));
+  await press("#upane", "残さずに戻す");
+  await reply("ok", back);
+  expect(took()).toEqual(["create_backup", "restore_backup"]);
+  await open();
+  await press("nav", "バックアップ");
+  expect(pane()).toContain("に戻しました");
+  expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
+});
+
+it("UI-RST-D4・REQ-901: 「戻す前の内容に戻す」は、残した物そのものを戻す。このパソコンに無ければ出さない", async () => {
+  await restored();
+  world.goods = [];
+  world.usb = [{ ...kept, file_path: `E:\\InventoryBackup\\${kept.file_name}` }];
+  await open();
+  await press("nav", "バックアップ");
+  await press("#upane", "戻す前の内容に戻す");
+  await press("#upane", "この時点に戻す");
+  await press("#upane", "12月22日 16時05分に戻す");
+  await reply("ok", saved);
+  expect(took()).toEqual(["create_backup", "restore_backup"]);
+  expect(sent.at(-1)?.args).toMatchObject({ request: { backup_path: kept.file_path } });
+  await reply("ok", back);
+  world.goods = first().goods;
+  await open();
+  await press("nav", "バックアップ");
+  // こわれていても、同じ名の USB メモリの物は使わない
+  world.looks = (path) => (path.startsWith("C:") ? broken : fine);
+  await press("#upane", "戻す前の内容に戻す");
+  expect(pane()).toContain("こわれています");
+  world.pc = [];
+  await press("nav", "バックアップ");
+  expect(rows()).toEqual(["12月22日 16時05分 USBメモリ"]);
+  expect(pane()).toContain("に戻しました");
+  expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
+});
+
+it("UI-RST-D4・REQ-901: 新しいパソコンで戻した後は、分からないことを言い、戻す前の物を勧めない", async () => {
+  world.goods = [];
+  await visit();
+  await press("#ulist", LAST);
+  await press("#upane", "この時点に戻す");
+  await press("#upane", `${LAST}に戻す`);
+  await reply("no", err("internal"));
+  await press("#upane", "残さずに戻す");
+  await reply("ok", { ...back, missing_products: [] });
+  expect([took().length, reloads]).toEqual([2, 1]);
+  world.made = "";
+  await open();
+  await press("nav", "バックアップ");
+  expect(pane()).toContain("この後に登録した商品は、このパソコンからは分かりません。");
+  expect(pane()).not.toContain("消えた商品");
+  expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
+});
+
+it("MNT-01-D19・REQ-901: 戻すたびに、違う番号を付ける。窓を読み直しても、時計が同じでも重ならない", async () => {
+  const ids: unknown[] = [];
+  for (let k = 0; k < 3; k++) {
+    await visit();
+    for (const fails of [true, false]) {
+      await choose();
+      await press("#upane", `${BACK}に戻す`);
+      vi.setSystemTime(new Date(2026, 11, 22, 17, 0));
+      await reply("ok", saved);
+      ids.push((sent.at(-1)?.args as { request: { request_id: string } }).request.request_id);
+      expect(took()).toEqual(["create_backup", "restore_backup"]);
+      if (fails) await reply("no", err("restore_failed_recovered"));
+    }
+    await reply("ok", back);
+  }
+  expect(ids.filter(Boolean)).toHaveLength(6);
+  expect(new Set(ids).size).toBe(6);
+});
+
+const full = (f: () => Promise<void>) => async () => {
+  const real = window.sessionStorage;
+  const store = {
+    getItem: (k: string) => real.getItem(k),
+    removeItem: (k: string) => {
+      real.removeItem(k);
+    },
+    setItem: () => {
+      throw new Error("いっぱい");
+    },
+  };
+  Object.defineProperty(window, "sessionStorage", { value: store, configurable: true });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await f().finally(() => {
+    Object.defineProperty(window, "sessionStorage", { value: real, configurable: true });
+  });
+};
+it("UI-RST-D4・REQ-901: 結果を置けないか、返事の形が違っても、読み直す。前の結果を、次の結果として出さない", async () => {
+  await restored();
+  await full(async () => {
+    for (const v of [back, null]) {
+      reloads = 0;
+      await visit();
+      await choose(LAST);
+      await press("#upane", `${LAST}に戻す`);
+      await reply("ok", saved);
+      await reply("ok", v);
+      expect([took().length, reloads]).toEqual([2, 1]);
+      await press("nav", "取引先");
+      expect($("backup").hidden).toBe(false);
+    }
+  })();
+  await visit();
+  expect(pane()).toBe("どこまで戻しますか");
+});
+
+it.each(["前の結果を消せ", "番号を作れ"])(
+  "UI-RST-D3・REQ-901: %sなければ、戻さずに、選び直せる形へ戻る",
+  async (what) => {
+    await restored();
+    await choose(LAST);
+    await press("#upane", `${LAST}に戻す`);
+    const real = window.sessionStorage;
+    const fail = () => {
+      throw new Error("できない");
+    };
+    const id = vi.spyOn(crypto, "randomUUID");
+    if (what === "番号を作れ") id.mockImplementation(fail);
+    else
+      Object.defineProperty(window, "sessionStorage", {
+        value: { removeItem: fail },
+        configurable: true,
+      });
+    await reply("ok", saved);
+    Object.defineProperty(window, "sessionStorage", { value: real, configurable: true });
+    id.mockRestore();
+    expect(took()).toEqual(["create_backup"]);
+    expect([pane(), $("lost").hidden]).toEqual(["どこまで戻しますか", true]);
+    expect(text($("uwill"))).toMatch(/^戻せませんでした。データは、元のままです。/);
+    await choose(LAST);
+    await press("#upane", `${LAST}に戻す`);
+    expect(took()).toEqual(["create_backup"]);
+  },
+);
+
+it("UI-RST-D3・REQ-901: USB メモリの物から戻して元のままなら、差さっているかを見るように言う", async () => {
+  await visit();
+  await press("#backup", "もっと前に戻す");
+  await press("#ulist", "11月1日 23時00分");
+  await press("#upane", "この時点に戻す");
+  await press("#upane", "11月1日 23時00分に戻す");
+  await reply("ok", saved);
+  await reply("no", err("restore_failed_recovered"));
+  expect(took()).toHaveLength(2);
+  expect(text($("uwill"))).toBe(
+    "戻せませんでした。データは、元のままです。（E-1）USBメモリが差さっているか、確かめてください。",
+  );
+});
+
+it("REQ-901: 今すぐバックアップ。2 度押しでも 1 回。とった物が一覧に出る。失敗は上の帯、断りは下の帯に出る", async () => {
+  await visit();
+  await click($("ugo"));
+  await click($("ugo"), 0);
+  world.pc = [kept, ...world.pc];
+  const late = await hold("list_medium_backups");
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 5, 10));
+  await reply("ok", saved);
+  await click($("ugo"), 150);
+  expect([took(), text($("uwill"))]).toEqual([["create_backup"], "バックアップをとりました。"]);
+  await late.ok(); // USB メモリの一覧が遅くても、文は先に出る
+  expect(rows()).toEqual(["12月22日 16時05分 このパソコン"]);
+  await click($("ugo"));
+  await reply("no", err("validation"));
+  expect([took().length, text($("uwill"))]).toEqual([1, "裏側の文"]);
+  await click($("ugo"));
+  await reply("no", err("internal"));
+  expect(took()).toHaveLength(1);
+  expect(text($("lost"))).toContain("保存できませんでした。（E-1）");
+});
