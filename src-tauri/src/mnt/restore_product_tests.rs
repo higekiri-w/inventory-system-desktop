@@ -295,8 +295,9 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
 
 #[test]
 fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
-    // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 復元の前の 2 つの商品が同じ番号を持てば、どちらの物か分からないので、
-    // どちらにも渡さない。片方が控えに在っても同じ。どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
+    // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 復元の前に読めた物で、2 つの商品が同じ番号を持てば、どちらの物か
+    // 分からないので、どちらにも渡さない。片方が控えに在るか、キーを読めないか、その番号を一覧にだけ残していても同じ。
+    // どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
     let damage_list = |conn: &DbConnection, red: &str, blue: &str| {
         conn.execute(
             "UPDATE app_settings SET value = replace(value, ?1, ?2)
@@ -326,6 +327,8 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
         "先に起きた重なり",
         "商品、青は控えに在り番号は控えの後",
         "商品、青は番号も控えに在る",
+        "商品、青はキーを読めない",
+        "商品、青は前の番号が控えの一覧に在る",
     ] {
         for blue_first in [false, true] {
             let label = format!("{source}、青が先: {blue_first}");
@@ -342,16 +345,32 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
             }
             .map(|saved| stored(&conn, &saved.product_code));
             let mut backup = backup_of(&conn, &dir, "b");
+            // 青が、別の控えの系列で付いた前の番号と、今の番号の 2 つを持つ
+            let mut blue_renumbered = None;
+            if source == "商品、青は前の番号が控えの一覧に在る" {
+                let key = register(&mut conn, "青", Some(&jan(2))).product_code;
+                let with_blue = backup_of(&conn, &dir, "with_blue");
+                let old_number = drop_jan(&mut conn, &key);
+                conn = restore_with_result(conn, &dir, &backup).0;
+                backup = backup_of(&conn, &dir, "listed");
+                conn = restore_with_result(conn, &dir, &with_blue).0;
+                blue_renumbered = Some((key, old_number));
+            }
             let red = register(&mut conn, "赤", None);
             let thread = register(&mut conn, "糸", None);
             far_number(&conn);
-            let blue = match &blue_in_backup {
-                Some(before) => before.product_code.clone(),
-                None => register(&mut conn, "青", None).product_code,
+            let blue = match (&blue_in_backup, &blue_renumbered) {
+                (Some(before), _) => before.product_code.clone(),
+                (None, Some((key, _))) => key.clone(),
+                (None, None) => register(&mut conn, "青", None).product_code,
             };
+            let blue_number = drop_jan(&mut conn, &blue);
             let labels = [
                 red.instore_code.clone().unwrap(),
-                drop_jan(&mut conn, &blue),
+                blue_renumbered
+                    .as_ref()
+                    .map_or(&blue_number, |(_, old_number)| old_number)
+                    .clone(),
             ];
             let (new_dir, new_pc) = setup_test_db();
             let mut home = &dir;
@@ -368,6 +387,13 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 conn = restore_with_result(conn, &dir, &backup).0;
             }
             match source {
+                "商品、青はキーを読めない" => {
+                    conn.execute(
+                        "UPDATE products SET product_code = X'FF' WHERE name = '青'",
+                        [],
+                    )
+                    .unwrap();
+                }
                 "前回の一覧" => damage_list(&conn, &labels[0], &labels[1]),
                 "控えの一覧" => {
                     damage_list(&conn, &labels[0], &labels[1]);
@@ -397,7 +423,8 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 missing_json(&conn),
                 serde_json::to_value(&result.missing_products).unwrap()
             );
-            let listed = if blue_in_backup.is_some() { 2 } else { 3 };
+            let blue_listed = blue_in_backup.is_none() && source != "商品、青はキーを読めない";
+            let listed = if blue_listed { 3 } else { 2 };
             assert_eq!(result.missing_products.len(), listed, "{label}");
             // 控えに在る商品の JAN と番号は、控えのまま
             if let Some(before) = &blue_in_backup {
@@ -406,8 +433,14 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 assert_eq!(after.instore_code, before.instore_code, "{label}");
             }
             for row in &result.missing_products {
-                let kept = (row.product_code == thread.product_code)
-                    .then(|| thread.instore_code.clone().unwrap());
+                // 重ならない番号は渡す
+                let kept = if row.product_code == thread.product_code {
+                    thread.instore_code.clone()
+                } else if row.product_code == blue && blue_renumbered.is_some() {
+                    Some(blue_number.clone())
+                } else {
+                    None
+                };
                 assert_eq!(row.instore_code, kept, "{label}");
                 assert!(row.previous.is_some(), "{label}");
             }
@@ -422,6 +455,9 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
             let given = order.map(|key| {
                 if key == &blue && blue_in_backup.is_some() {
                     return drop_jan(&mut conn, key);
+                }
+                if key == &blue && !blue_listed {
+                    return register(&mut conn, "青", None).instore_code.unwrap();
                 }
                 let back = put_back(&mut conn, key, None).unwrap();
                 back.instore_code.unwrap()
@@ -705,6 +741,38 @@ fn test_restore_missing_req901_unreadable_number_comes_from_previous_list() {
     );
     assert_eq!(missing_json(&conn), expected);
     assert_eq!(put_back(&mut conn, &lost.product_code, None).unwrap(), lost);
+}
+
+#[test]
+fn test_restore_missing_req901_number_held_by_unreadable_key_is_not_given_back() {
+    // REQ-901 / 71 §71.7 ステップ 6a（MNT-01-D14 の Guarantee range）: キーを読めない商品は、別の商品と数える。
+    // 一覧の同じ商品とも見分けられないので、正しい番号でも渡さない。キーで入れ直せて、新しい番号が付く
+    let (dir, mut conn, backup, lost) = one_missing_product();
+    // 2 回目は、商品と前回の一覧の両方に在る。同じキーなら 1 つの商品なので、番号を渡す
+    for _ in 0..2 {
+        conn = restore_with_result(conn, &dir, &backup).0;
+        assert_eq!(put_back(&mut conn, &lost.product_code, None).unwrap(), lost);
+    }
+    conn.execute(
+        "UPDATE products SET product_code = X'FF' WHERE name = '入れ直し'",
+        [],
+    )
+    .unwrap();
+
+    let (mut conn, result) = restore_with_result(conn, &dir, &backup);
+    assert_eq!(
+        serde_json::to_value(&result.missing_products).unwrap(),
+        serde_json::json!([{
+            "product_code": lost.product_code, "instore_code": null,
+            "previous": default_previous("入れ直し"),
+        }])
+    );
+    let back = put_back(&mut conn, &lost.product_code, None).unwrap();
+    assert_eq!(back.product_code, lost.product_code);
+    assert!(back.instore_code.is_some() && back.instore_code != lost.instore_code);
+    let label = lost.instore_code.unwrap();
+    let found = crate::db::product_repo::lookup_product_number(&conn, &label).unwrap();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

@@ -384,7 +384,7 @@ fn rollback_after_failure(
 pub struct RestoreMissingProduct {
     /// 商品のキー
     pub product_code: String,
-    /// 復元の前の店内コード（持っていないか、読めないか、復元の前のほかの商品と同じ番号なら null。
+    /// 復元の前の店内コード（持っていないか、読めないか、ほかの商品も持つ番号なら null。
     /// JAN と店内コードの両方を持つ商品もある）
     pub instore_code: Option<String>,
     /// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
@@ -566,41 +566,50 @@ fn carry_instore_record(
             .chain(&current.keyless_codes)
             .map(String::as_str),
     )?;
-    // キーごとに 1 行へ合わせる（並びは、初めに出た順）
-    let mut merged: Vec<RestoreMissingProduct> = Vec::new();
+    // 読めた物の中で、2 つ以上の別の商品が同じ番号を持てば、どちらの物か分からない。渡すと、もう一方のラベルで
+    // 別の商品が出る。キーごとに合わせると見えなくなる番号もあるので、合わせる前に見る。
+    // キーを読めない商品（None）は、1 つの別の商品と数える
+    let mut holders: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
+    for row in &known {
+        if let Some(code) = &row.instore_code {
+            holders
+                .entry(code)
+                .or_default()
+                .insert(Some(&row.product_code));
+        }
+    }
+    for code in &current.keyless_codes {
+        holders.entry(code).or_default().insert(None);
+    }
+    let shared: BTreeSet<String> = holders
+        .into_iter()
+        .filter(|(_, keys)| keys.len() > 1)
+        .map(|(code, _)| code.to_string())
+        .collect();
+    if !shared.is_empty() {
+        tracing::warn!(?shared, "復元の前の 2 つ以上の商品が同じ店内コードを持つので、復元で消えたどの商品にもその番号を渡しません（復元は続けます）");
+    }
+    // 控えに無い商品を、キーごとに 1 行へ合わせる（並びは、初めに出た順）
+    let mut missing: Vec<RestoreMissingProduct> = Vec::new();
     let mut position = BTreeMap::new();
     for candidate in known {
+        if db::product_repo::product_exists(tx, &candidate.product_code)? {
+            continue;
+        }
         match position.entry(candidate.product_code.clone()) {
             Entry::Occupied(at) => {
-                let row: &mut RestoreMissingProduct = &mut merged[*at.get()];
+                let row: &mut RestoreMissingProduct = &mut missing[*at.get()];
                 row.instore_code = row.instore_code.take().or(candidate.instore_code);
                 row.previous = row.previous.take().or(candidate.previous);
             }
             Entry::Vacant(slot) => {
-                slot.insert(merged.len());
-                merged.push(candidate);
+                slot.insert(missing.len());
+                missing.push(candidate);
             }
         }
     }
-    // 2 つの商品が同じ番号を持てば、どちらの物か分からない。渡すと、もう一方のラベルで別の商品が出る。
-    // もう一方が控えに在っても同じなので、控えに在る商品を除く前に見る
-    let mut seen = BTreeSet::new();
-    let shared: BTreeSet<String> = merged
-        .iter()
-        .filter_map(|row| row.instore_code.clone())
-        .filter(|code| !seen.insert(code.clone()))
-        .collect();
-    if !shared.is_empty() {
-        tracing::warn!(?shared, "復元の前の 2 つ以上の商品が同じ店内コードを持つので、復元で消えたどの商品にもその番号を渡しません（復元は続けます）");
-        for row in &mut merged {
-            row.instore_code.take_if(|code| shared.contains(code));
-        }
-    }
-    let mut missing = Vec::new();
-    for row in merged {
-        if !db::product_repo::product_exists(tx, &row.product_code)? {
-            missing.push(row);
-        }
+    for row in &mut missing {
+        row.instore_code.take_if(|code| shared.contains(code));
     }
     let json =
         serde_json::to_string(&missing).map_err(|error| DbError::QueryFailed(error.to_string()))?;
