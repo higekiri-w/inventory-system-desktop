@@ -10,7 +10,7 @@
 
 Risk: R4
 
-Reason: パソコンの中の古いバックアップを自動で消す日数を、3 日から 30 日に替える。消える物は減り、店の人が日数を変える所も無いが、直すのは、戻せない物を消す処理そのものなので、高い側で見る（`docs/DEV_WORKFLOW.md` の Risk Tiers の「破壊的なデータの lifecycle」と、Design Phase Rules の「高い側の Risk で比べる」）。
+Reason: パソコンの中の古いバックアップを自動で消す日数を、3 日から 30 日に替える。店の設定（3 日）より消える物は減り、店の人が日数を変える所も無いが、直すのは、戻せない物を消す処理そのものなので、高い側で見る（`docs/DEV_WORKFLOW.md` の Risk Tiers の「破壊的なデータの lifecycle」と、Design Phase Rules の「高い側の Risk で比べる」）。
 
 ## Goal
 
@@ -51,7 +51,7 @@ command・表・列・DB の版は足さない。
 
 | | file | すること | 設計書 |
 |---|---|---|---|
-| S1 | `mnt/backup.rs` | 残す日数を、決まった値 30 日の 1 つにする。設定を読む枝と、読めないときに掃除を飛ばす枝を消す。今の日数の試験 4 つ（`test_run_cleanup_req901_d3_*` の 3 つと `test_check_auto_backup_req901_d3_db_error_skips_cleanup_but_keeps_backup`）を、T1 に替える。`cleanup_old_backups` は変えない | 71 の MNT-01-D3 |
+| S1 | `mnt/backup.rs` | 残す日数を、決まった値 30 日の 1 つにする。設定を読む枝と、読めないときに掃除を飛ばす枝を消す。`test_check_auto_backup_req901_d17_takes_one_while_the_mark_is_empty`（復元の PR）の 10 日前の物は、31 日前に替える。今の日数の試験 4 つ（`test_run_cleanup_req901_d3_*` の 3 つと `test_check_auto_backup_req901_d3_db_error_skips_cleanup_but_keeps_backup`）を、T1 に替える。`cleanup_old_backups` は変えない | 71 の MNT-01-D3 |
 | S2 | `mnt/backup.rs`・`cmd/settings_cmd.rs`・`src/lib/bindings.ts` | `check_auto_backup` の中の「自動でとるか」と「とる時刻」を、1 つずつの関数に出す。`get_backup_screen_state` が、同じ関数の答えを `auto_backup`・`backup_time` で返す。型を生成し直す | 43 §43.8.0、71 §71.8 |
 | S3 | `biz/system_service.rs` | `backup_retention_days` の検査と試験を消す。`backup_time` は、空か、時計が読める時刻のときだけ保存する | 38 §38.3 |
 | S4 | `db/schema_v_base.rs`・`db/migration.rs`・`db/system_repo.rs` | `backup_time` の初めの値を `16:00` にし、`backup_retention_days` の行を消す。起点の hash と、初めの設定の数を見る試験 2 つを、9 件から 8 件に替える。起点の版は上げない。表の形が同じなので、同じ版で前に作った DB を断る理由が無い | D-221、22 の MNT-03-D21 |
@@ -64,7 +64,7 @@ command・表・列・DB の版は足さない。
 | file | すること |
 |---|---|
 | `src/ui/data/backup.ts` | `readNow` が、時刻・切ってあること・保存先も返す。`update_setting` を呼ぶ `askTime` |
-| `src/ui/screens/backup.tsx` | 何も選んでいないときの右の面を「バックアップの決まり」にする（51 の UI-RST-D6）。題の「どこまで戻しますか」は消す。左の、とれない理由の行に、切ってあることも出す |
+| `src/ui/screens/backup.tsx` | 何も選んでいないときの右の面を「バックアップの決まり」にする（51 の UI-RST-D6）。題の「どこまで戻しますか」は消す。左の、とれない理由の下に、切ってあることを別の行で出す |
 
 ### 3. 検査
 
@@ -78,13 +78,12 @@ command・表・列・DB の版は足さない。
 
 ### 4. 文書
 
-38・43・51・71・[tracking](../db-design/tracking-system-tables.md)・DB_DESIGN・mnt-task-specs・D-221 と、backlog の旧レジの SD の項は、この計画と一緒に直した。残りは実装と同じ commit で直す。
+38・43・51・71・72・[tracking](../db-design/tracking-system-tables.md)・DB_DESIGN・mnt-task-specs・D-221・Plans・project-memory、backlog の USB メモリ・クラウド・旧レジの SD の項、2 つの手順書の Google ドライブの 1 文は、この計画と一緒に直した。残りは実装と同じ commit で直す。
 
-- `docs/initial-load-runbook.md`: 「backup の保持」の行を 30 日にする。流れ 3 の手順 8 は、「バックアップの画面を開き、「自動ではとっていません」と出ていないこと、時刻が 16時 になっていること、保存先が出ていることを見る。店がもっと早くパソコンを切るなら、早い時刻を選ぶ」に替える。
+- `docs/initial-load-runbook.md`: 「backup の保持」の行を 30 日にし、出所を `mnt/backup.rs` と 71 の MNT-01-D3 に替える。流れ 3 の手順 8 は、次の文に替える。「バックアップの画面を開き、切ってあると出ていないこと、時刻が 16時 になっていること、保存先が出ていることを見る。店がもっと早くパソコンを切るなら、早い時刻を選ぶ。PC の外の控えを用意する（保存先の folder を Google ドライブと同期する。71 §71.13、関門 3）。今日の物がドライブの側に出るまで、業務の入力を始めない」
 - 71 §71.13 の「本番の復元」と、`docs/msi-distribution-runbook.md` の、新しいパソコンで保存先を選び直す所: 選び直す所が無く、設定も空のままなので、消す。
-- `docs/Plans.md` の関門 3 の「保持日数は今のまま」と、`docs/backlog.md` の、保持日数を 3 日のままとした所を、30 日（TD-1975）に替える。
 - `docs/backlog.md` の「つなぐ順」の表の「設定とバックアップ」の行を、下の分け方に替える。守りの一覧は、14〜16 を消し、17 を USB メモリの PR、28 をホームの組に移し、29 は、保存先を変える所を置かないので消す。
-- `90-traceability.md` を生成し直す。D-221 の Status を accepted にする。
+- `90-traceability.md` を生成し直す。
 
 ### 5. バックアップがとれない・消えすぎる列
 
@@ -95,9 +94,10 @@ command・表・列・DB の版は足さない。
 | 時刻を、パソコンを切った後にする | その日の分は、朝の 1 本だけになる。選べるのは 16時 まで |
 | 時刻を、今より前に替える | その時刻より後の物がまだ無ければ、時計の次の回が 1 本とる。害は無い |
 | 読めない時刻が入っている | 「決まった時刻にはとりません」と出る。裏側は、読めない時刻を保存しない（S3） |
-| 自動を切ってある店のデータを開く、そこへ戻す | 「自動ではとっていません。」と出る。画面から切る所は無い |
+| 自動を切ってある店のデータを開く、そこへ戻す | 「毎日の自動バックアップは切ってあります。」と出る。戻した後の 1 本はとり、そのことは別に出る |
 | 前の時点へ戻す | とる時刻は、その時点の値になる。残す日数は変わらない |
-| パソコンの日付が 30 日より先へ飛ぶ | 前の物が消える。前から在る列で、3 日より起きにくくなる |
+| パソコンの日付がずれる | 先へずれると、ずれた日数だけ、残る日が減る。昔の日付でとった物は、直した後に消える。前から在る列で、3 日より起きにくくなる |
+| 前の版で、日数を 30 日より長くするか、読めない値にしてある | 31 日前からの物が消える。店に配った版はまだ無いので、当たる店は無い |
 
 ### 6. owner に見せる物
 
@@ -108,7 +108,7 @@ owner に見せた。初めの 1 つは、おすすめのとおりに決まっ�
 | **決まった。** 新しく入れたアプリを、設定を変えずに使う | 毎日 23 時にとる。店は、早い日は 16 時半、平日は 17 時 10 分にパソコンを切る（TD-1593）ので、とれるのは朝に開いたときの 1 本だけ | 毎日 16 時にもとる。その日の 16 時までの分が残り、その後の分は、次の朝の 1 本に入る | 初めを 16時 にする。早い日に間に合う中で、いちばん遅い。導入の日に合わせる手間（TD-844）も減る |
 | 3 日続けて休み、次の朝に開く | 前のバックアップが全部消え、今朝の 1 本だけになる | 30 日ぶん残る（TD-1975） | 決定ずみ |
 | 「バックアップ」を開く | 題の「どこまで戻しますか」だけが出る | 「バックアップの決まり」と、毎日とる時刻、このパソコンの保存先が出る。保存先は、見えるだけ（L-224） | — |
-| 自動を切ってある店のデータを開く | 何も言わない | 「自動ではとっていません。」と出る | — |
+| 自動を切ってある店のデータを開く | 何も言わない | 「毎日の自動バックアップは切ってあります。」と出る | — |
 
 ### 7. 分け方
 
@@ -121,12 +121,12 @@ owner に見せた。初めの 1 つは、おすすめのとおりに決まっ�
 | 部門を消す・足す（R3 の見込み） | 使わない部門を消し、要る部門を足せる | 消した印の列と command | 上と同じ表なので、その後 |
 | 消費税の率（R3 の見込み） | 消費税が変わる日を、前もって入れておける | 日付つきの率の表 | Square の L7 |
 
-USB メモリの PR を、店に配る版の前に入れるかは、起票の前に owner に確かめる。backlog は「配る版の前に要る」と書くが、その後 owner は、PC の外の置き場を Google ドライブの同期から始め、USB メモリは基本なくてもよいと決めている（TD-1569・TD-1575）。
+USB メモリの PR は、店に配る版の後に入れる（TD-1976 の 13）。配る版の PC の外の控えは、Google ドライブの同期にし、店へ入れる前に関門 3 で通す（71 §71.13）。
 
 ## Acceptance Criteria
 
 - AC1: `cargo test` と `npm test` が exit 0 で、Test Plan の T1〜T9 を含む。
-- AC2: Test Plan の誤りを 1 つずつ入れると、N1〜N12 は `cargo test`、M1〜M19 は `npm test` の当たる試験が、期待との違いで落ちる。落ちた文も記録する。待ちが足りないか、メモリの上限や強制終了で落ちた物は数えない。
+- AC2: Test Plan の誤りを 1 つずつ入れると、N1〜N13 は `cargo test`、M1〜M17 は `npm test` の当たる試験が、期待との違いで落ちる。落ちた文も記録する。待ちが足りないか、メモリの上限や強制終了で落ちた物は数えない。
 - AC3: `git diff origin/main...HEAD -- src-tauri/src/mnt/offsite.rs src-tauri/src/mnt/restore.rs src-tauri/capabilities package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock` が空。`cleanup_old_backups` の中身に差が無い。`schema_v_base.rs` の差は、設定の 2 行だけ。
 - AC4: `generate_bindings` と `cargo run --bin generate_traceability` で生成し直した後、`cargo fmt --check`・`cargo clippy --all-targets --all-features -- -D warnings`・`cargo check --release`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh`・`bash scripts/check-command-drift.sh`・`cargo run --bin generate_traceability -- --check` が exit 0。
 - AC5: `rg -n 'どこまで戻しますか' src/ui docs/function-design`、`rg -n 'backup_retention_days' src src-tauri/src docs/function-design docs/db-design docs/architecture`（T1 と 71 の試験の表の、前の行が在る場合だけを除く）、`rg -n '23:00|保持日数は 3 日' docs/initial-load-runbook.md src-tauri/src/db/schema_v_base.rs src-tauri/src/mnt/backup.rs` が何も出さない。
@@ -141,17 +141,17 @@ USB メモリの PR を、店に配る版の前に入れるかは、起票の前
   - `backup_time` と `backup_retention_days` を読むのは `mnt/backup.rs` だけで、毎回 DB から読む。だから、書いた時刻は時計の次の回から効く。
   - 掃除を呼ぶのは `check_auto_backup` の 2 か所で、どちらも 1 本とれた直後。手動・戻す前・戻した後の 1 本（MNT-01-D17）・更新の前の 1 本は、掃除をしない。
   - `backup_enabled` と `backup_path` を書く画面は、この PR の後も無い。新しい DB では、`1` と空。
-- 絶対保証の抜け道: 「30 日残る」のは、自動の掃除に対してだけ。人が file を消す、パソコンの日付が先へ飛ぶ、パソコンが壊れる、は含まない。
+- 絶対保証の抜け道: 「30 日残る」のは、自動の掃除に対してだけ。人が file を消す、パソコンの日付がずれる、パソコンが壊れる、は含まない。
 - 前提の調べ（2026-12-26）: `<select value>` は、`onChange` の後に `value` を替えなければ、欄が元の値に戻る。入れてある react-dom 19.2.4 の `restoreStateOfTarget` を読み、試しでも、返事の前は前の時刻のままだった。
 - 未確認の前提: Google ドライブの同期に、今の保存先（`%APPDATA%` の下の、ふつうは見えない folder）を入れられること。入れられなければ、保存先を変える所が要る（D-221 の Revisit）。この PR の完了には要らない。
-- 判定: ready（#459 と復元の画面が main に入ってから始める）。時刻の答えが 16時 でなくても、直すのは S4 の 1 行。
+- 判定: ready（#459 と復元の画面が main に入ってから始める）。
 
 ## Contract Ledger
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
 | MNT-01-D3（替える）、D-221 の 1 | 71 §71.5・§71.8 | S1 | T1 | 非対象（日付を進める手順が要る） |
-| §71.8 手順 1・5、MNT-01-D16・D17 | 71 | S2。動きは変えない | T2、今ある `test_check_auto_backup_req901_*`・`test_auto_backup_timer_req901_d16_*` | 非対象 |
+| §71.8 手順 1・5、MNT-01-D16・D17 | 71 | S2。動きは変えない | T2、T1、今ある `test_check_auto_backup_req901_*`・`test_auto_backup_timer_req901_d16_*` | 非対象 |
 | 43 §43.8.0 | 43 | S2 | T2 | L3-1 |
 | 38 §38.3 手順 1（替える） | 38 | S3 | T3 | 非対象 |
 | D-221 の 2、MNT-03-D21 | decision-log、22 §3.3 | S4 | T4、今ある `test_migration_req903_base_schema_is_pinned` | L3-1 |
@@ -172,18 +172,18 @@ T1〜T4 は Rust（合成の DB と一時の folder）。T5〜T9 は `src/ui/che
 |---|---|---|---|---|
 | MNT-01-D3 | 30 日の内の物が消える。いつまでも消えない。前の設定が効く | unit | T1 `test_check_auto_backup_req901_d3_keeps_thirty_days`（足す。30 日前と 31 日前の物を置いて 1 本とると、30 日前だけが残る。設定に `backup_retention_days` の `3`・`abc` が在っても同じ） | N1〜N3 |
 | §71.8、43 §43.8.0 | 画面の時刻と、時計の時刻が違う。切ってあるのに、とると言う | unit | T2 `test_backup_screen_state_req901_time_is_what_the_timer_reads`（足す。`16:00`・`9:00` は HH:MM で返り、空・`24:60`・`1600` は無い。`backup_enabled` が `0` か、行が無ければ偽） | N4・N5 |
-| 38 §38.3 | 読めない時刻が残り、黙ってとらない | unit | T3 `test_upsert_setting_req901_backup_time_is_readable_by_the_timer`（足す。`16時`・`24:00`・`1600`・空白だけ・全角を断り、前の値が残る。`00:00`・`16:00`・`23:59`・空は通る。ほかの key は、今ある `test_upsert_setting_req905_other_keys_are_not_validated`） | N6〜N8 |
-| D-221 の 2、実行の thread | 新しい店で、パソコンを切った後の時刻になる。とっている間に窓が固まる | unit | T4（今ある `test_get_all_settings_req905_returns_seeded_settings` に、時刻が `16:00` で、日数の行が無いことを足す。今ある `test_inspect_backup_cmd_req901_runs_off_main_thread` の名の列に、2 つを足す） | N9〜N12 |
+| 38 §38.3 | 読めない時刻が残り、黙ってとらない | unit | T3 `test_upsert_setting_req901_backup_time_is_readable_by_the_timer`（足す。`16時`・`24:00`・`1600`・空白だけ・全角を断り、前の値が残る。`00:00`・`16:00`・`23:59`・空は通る。ほかの key は、今ある `test_upsert_setting_req905_other_keys_are_not_validated`。説明を時刻の検査に替え、`backup_time` の行を外す） | N6〜N8 |
+| D-221 の 2、実行の thread | 新しい店で、パソコンを切った後の時刻になる。とっている間に窓が固まる | unit | T4（今ある `test_get_all_settings_req905_returns_seeded_settings` を、初めの設定 8 件の key の列と、時刻が `16:00` であることの比べにする。今ある `test_inspect_backup_cmd_req901_runs_off_main_thread` の名の列に、2 つを足す） | N9〜N12 |
 | UI-RST-D6 | 違う時刻を見せる | integration | T5「UI-RST-D6: 毎日とる時刻が %s なら「%s」と出す」 | M1〜M3 |
-| UI-RST-D1・D6 | 切ってあるのに言わない。とれない理由が隠れる | integration | T6「UI-RST-D6: 自動を切ってあれば、とっていないと言い、時刻を出さない。戻した後も同じ」 | M4〜M6・M18 |
-| UI-RST-D6、UI-WRITE-D1・D2 | 書ける前に変わったと見せる。別の設定に書く | integration | T7「UI-RST-D6: 選んだ時刻だけを送り、書けてから値を変える。入り直すと、読み直す」 | M7〜M10・M13 |
-| UI-RST-D6、UI-WRITE-D3 | 失敗したのに、変わったと見せる | integration | T8「UI-RST-D6: 書けなければ、前の時刻のまま。もう一度保存は、同じ物を送る」 | M14・M15 |
-| UI-RST-D1・D6 | 読めないのに時刻を出す。遅れた返事で、前の値に戻る | integration | T9「UI-RST-D6: 読めるまで時刻を出さない。遅れて届いた前の返事は、使わない」「UI-RST-D6: 戻した後の 1 本を待つ間に時刻を替えても、前の時刻に戻って見えない」 | M11・M12・M16・M17・M19 |
+| UI-RST-D1・D6 | 切ってあるのに言わない。切ってあることと、戻した後の 1 本のことが、片方を隠す | integration | T6「UI-RST-D6: 自動を切ってあれば、そう言い、時刻を出さない。戻した後の 1 本のことは、別に出す」（1 本を待つ間、とれないとき、とれた後の 3 つで見る） | M4〜M6・M16 |
+| UI-RST-D6、UI-WRITE-D1・D2 | 書ける前に変わったと見せる。別の設定に書く | integration | T7「UI-RST-D6: 選んだ時刻だけを送り、書けたら読み直して見せる」 | M7〜M12 |
+| UI-RST-D6、UI-WRITE-D3 | 失敗したのに、変わったと見せる | integration | T8「UI-RST-D6: 書けなければ、前の時刻のまま。もう一度保存は、同じ物を送る」 | M13・M14 |
+| UI-RST-D1・D6 | 読めないのに時刻を出す。遅れた返事で、前の値に戻る。「読んでいます。」のまま止まる | integration | T9「UI-RST-D6: 読めるまで時刻を出さない。遅れて届いた前の返事は、使わない」「UI-RST-D6: 戻した後の 1 本が出来て、（印を見ている間・一覧を読み直す間）に時刻を書けても、一覧と新しい時刻が出る」 | M11・M15・M17 |
 
 1 つずつ入れる誤り:
 
-- 裏側: N1 日数を 3 にする。N2 日数を 31 にする。N3 日数を、前の設定から読む。N4 時刻を、読めるか見ずにそのまま返す。N5 切ってあっても、とると返す。N6 時刻を確かめない。N7 空の時刻を断る。N8 時刻の確かめを、ほかの key にも掛ける。N9 初めの時刻を `23:00` のままにする（hash は、その SQL に合わせる。T4 の値の比べで落ちることを見る）。N10 日数の行を残す（同じ）。N11・N12 2 つの command の `(async)` を、1 つずつ外す。
-- 画面: M1 候補に無い時刻を出さない。M2 分のある時刻を、時だけで出す。M3 時刻が無くても、16時 と出す。M4 切ってあっても言わない。M5 切ってあっても時刻を出す。M6 切ってあると、とれない理由を出さない。M7 返事の前に値を変える。M8 画面の言葉（16時）を送る。M9 別の設定に書く。M10 書けた値を見せない。M11 書いた後、途中の読取りを捨てない。M12 書いた後、印（MNT-01-D17）を見続けない。M13 書けた後、焦点を欄に戻さない。M14 断られた理由を出さない。M15 失敗しても、書けたとする。M16 読めないと、16時 と出す。M17 読む間も、前の時刻を出す。M18 保存先を出さない。M19 遅れて届いた返事も使う。
+- 裏側: N1 日数を 3 にする。N2 日数を 31 にする。N3 日数を、前の設定から読む。N4 時刻を、読めるか見ずにそのまま返す。N5 切ってあっても、とると返す。N6 時刻を確かめない。N7 空の時刻を断る。N8 時刻の確かめを、ほかの key にも掛ける。N9 初めの時刻を `23:00` のままにする（hash は、その SQL に合わせる。T4 の値の比べで落ちることを見る）。N10 日数の行を残す（同じ）。N11・N12 2 つの command の `(async)` を、1 つずつ外す。N13 戻した後の 1 本をとる回でも、掃除をする（31 日前の物が消えて、復元の PR の試験が落ちる）。
+- 画面: M1 候補に無い時刻を出さない。M2 分のある時刻を、時だけで出す。M3 時刻が無くても、16時 と出す。M4 切ってあっても言わない。M5 切ってあっても時刻を出す。M6 とれない理由が在ると、切ってあることを出さない。M7 返事の前に値を変える。M8 画面の言葉（16時）を送る。M9 別の設定に書く。M10 書けた後、読み直さない。M11 書けた後、読み直さずに、途中の読取りだけを捨てる。M12 書けた後、焦点を題へ移さない。M13 断られた理由を出さない。M14 失敗しても、書けたとする。M15 読めないか、読む間に、時刻を出す。M16 保存先を出さない。M17 遅れて届いた返事も使う。
 
 状態の移り変わり（段の順に見た）:
 
@@ -191,8 +191,8 @@ T1〜T4 は Rust（合成の DB と一時の folder）。T5〜T9 は `src/ui/che
 |---|---|---|
 | 入口と出口 | 左の目次、戻した結果を閉じた後、「やめる」の後 | T5〜T9、復元の `restore.test.ts` |
 | 値の形 | 候補に在る、無い（23時、9時30分）、空、読めない。自動が切ってある、設定の行が無い | T2・T5・T6 |
-| 印の寿命 | 時刻（画面に入るたびに読む。書けたら、読み直すまで）、下の帯の文（画面を出るまで） | T7・T9 |
-| 順番と割り込み | 返事を待つ間の 2 つ目、失敗してもう一度、「保存しない」、断られる、前の読取りの失敗が後の成功の後に届く、書く間に 5 秒ごとの読取りが重なる | T7〜T9 |
+| 印の寿命 | 時刻（画面に入るたびと、書けた後に読む）、下の帯の文（画面を出るまで） | T7・T9 |
+| 順番と割り込み | 返事を待つ間の 2 つ目、失敗してもう一度、「保存しない」、断られる、前の読取りの失敗が後の成功の後に届く、書く間に、5 秒ごとの読取りか、一覧の読み直しが重なる | T7〜T9 |
 | まわり | 裏側の時計、掃除、戻した後の 1 本 | T1・T2・T9、今ある試験 |
 | 見た目と手 | 長い保存先の折り返し、選ぶ欄の字の欠け、キーボードで選ぶ | AC7、L3-1 |
 
@@ -201,6 +201,7 @@ T1〜T4 は Rust（合成の DB と一時の folder）。T5〜T9 は `src/ui/che
 | 試験 | 前 → 後 | 理由 |
 |---|---|---|
 | `test_run_cleanup_req901_d3_*` の 3 つ、`test_check_auto_backup_req901_d3_db_error_skips_cleanup_but_keeps_backup`、`test_upsert_setting_req901_backup_retention_days_accepts_only_positive_integers` | 消す。T1 に替える | 日数を設定から読まなくなり、確かめる枝が無い（TD-1975） |
+| `test_check_auto_backup_req901_d17_takes_one_while_the_mark_is_empty` | 10 日前の物 → 31 日前の物 | 30 日残すと、10 日前の物は掃除が動いても残り、誤りを見つけられない |
 | `restore.test.ts` の、何も選んでいない右の面 | 「どこまで戻しますか」→「バックアップの決まり」と欄 | UI-RST-D6 |
 | `load.test.ts` の「D-200: つないでいない画面は…」 | バックアップを開いたときの command を 1 つ足す | 保存先を読む |
 
@@ -210,14 +211,8 @@ T1〜T4 は Rust（合成の DB と一時の folder）。T5〜T9 は `src/ui/che
 
 復元の画面の実装（branch `feat/restore-screen` の `e6512cce`）の写しの上に、画面の側だけを作って確かめた。製品の code にはしない。Rust は読んだだけで、流していない。
 
-どれも、頭に `ulimit -d 4000000;` を付けて `CARGO=npx ~/.cargo/bin/cargo-slot` で流した。
-
-| 流した物 | 出力 |
-|---|---|
-| `vitest run --maxWorkers=2 --maxConcurrency=2 src/ui/check/restore.test.ts src/ui/check/partner.test.ts src/ui/check/load.test.ts` | `Tests  110 passed (110)` |
-| `vitest run`（同じ引数で）`parts.test.ts names.test.ts load.test.ts` | `Tests  34 passed (34)` |
-| `vitest run`（同じ引数で）`port.test.ts -t` に、`check16`・`check18`・`check21`・`check22`・`steps`・乱数 2 種・CSS・command・別の組の欄の試験の名 | `10 passed`、`57 skipped`。飛ばした 57 件は流していない |
-| M1〜M19 を 1 つずつ入れて `restore.test.ts -t RST-D6` | 19 個とも `AssertionError` で落ちた。M17 は初め通ったので、T9 に見る所を足した |
+- 見たのは、1 つ前の版（`c92419d2`）の形。`ulimit -d 4000000; CARGO=npx ~/.cargo/bin/cargo-slot vitest run --maxWorkers=2 --maxConcurrency=2` で、`restore.test.ts`・`partner.test.ts`・`load.test.ts` が `Tests  110 passed (110)`、`parts.test.ts`・`names.test.ts`・`load.test.ts` が `Tests  34 passed (34)`。下絵との比べは、67 件のうち 10 件だけを流した。
+- その後に替えた 2 つ（書けた後に全部を読み直すこと、切ってあることを別の行に出すこと）と、それを見る T6・T7・T9 の終わりは、まだ流していない。M1〜M17 も、この形では流していない。AC2 が見る。
 
 ## L3
 
@@ -232,7 +227,8 @@ T1〜T4 は Rust（合成の DB と一時の folder）。T5〜T9 は `src/ui/che
 
 ## Recovery
 
-- merge の後に code の誤りが見つかったら、`git revert` で戻す。DB の形は変えない。選んだ時刻は店のデータに残り、前の版も同じ key を読む。前の版は、日数の設定の行が無ければ 3 日で掃除する。だから、戻した版を店で動かすと、次に 1 本とれたときに 3 日より前の物が消える。店に配った後に戻すなら、先に保存先の folder を別の場所へ写す。
+- merge の後に code の誤りが見つかったら、`git revert` で戻す。表の形は変えない。選んだ時刻は店のデータに残り、前の版も同じ key を読む。
+- 店に配った後に戻す commit では、`mnt/backup.rs` の `DEFAULT_RETENTION_DAYS` を 30 にし、起点の SQL は戻さない（22 の MNT-03-D21）。前の版は、日数の設定の行が無ければこの値で掃除するので、3 のまま戻すと、次に 1 本とれたときに 3 日より前の物が消えるためだ。店ですることは無い。
 - 掃除に消された物は、パソコンの中からは戻せない。USB メモリに写してあれば、新しい 30 本の中から戻せる。
 
 ## Data Safety

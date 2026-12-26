@@ -123,7 +123,7 @@ Keep it factual and stable.
 - No sales-record system other than the register; daily reports are register → Excel transcription → print only — owner回答2026-09-19
 - Single store, not multiple locations — owner回答2026-09-19
 - 個別の従業員アカウントは設けず、PC の同時利用は少ない（2026-09-19）。返品・交換の設計は、レジ担当とアプリへの記録者が異なる場合も想定する（TD-1021）。
-- No off-PC or network backup destination is in use now — owner回答2026-09-19。導入では、アプリが USB メモリへ自動で写す PC の外の控えを型 C（2 本の入れ替え。1 本を差しっぱなし、1 本を owner が持ち帰る）で使い、「外部に保存するなら置き場所は店」（owner回答2026-09-23）はこれで見直した。USB は用意済みで、USB の控えは任意。クラウドは範囲外（外部のサービスに頼らない）— owner決定2026-10-08・2026-10-20・2026-10-22（repo 外の回答台帳 TD-196・TD-346・TD-381）— `docs/decision-log.md`（D-114）
+- No off-PC or network backup destination is in use now — owner回答2026-09-19。導入では、アプリが USB メモリへ自動で写す PC の外の控えを型 C（2 本の入れ替え。1 本を差しっぱなし、1 本を owner が持ち帰る）で使い、「外部に保存するなら置き場所は店」（owner回答2026-09-23）はこれで見直した。USB は用意済みで、USB の控えは任意（TD-196・TD-346・TD-381）。配る版では、先に Google ドライブの同期で PC の外に残し、USB メモリの画面はその後に入れる — owner決定2026-10-08〜2026-10-22・2026-12-18・2026-12-27（repo 外の回答台帳 TD-1569・TD-1575・TD-1976 の 13）— `docs/decision-log.md`（D-114）
 - No accounting/bookkeeping software — owner回答2026-09-19。当時は在庫表が最も近いものだった。
 - No barcode label printer in the store; rejected earlier as impractical for a non-IT elderly-adjacent operator and because some items have no JAN — owner回答2026-09-19
 - 9 月 23 日の回答では、棚卸しは机の PC と棚を往復して入力していた。9 月 28 日の訪店時には、店主は台に PC を置き、キャスター付きの椅子に座って移動していた。キャスター付きの作業台は、owner は「わからん、ないと思う」と答えた（2026-09-19）— owner 回答・観察 2026-09（repo 外の回答台帳 L-076・L-162・TD-032）
