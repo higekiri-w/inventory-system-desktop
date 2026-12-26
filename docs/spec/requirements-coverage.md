@@ -36,7 +36,7 @@
 | REQ-302 | 在庫切れ・在庫少の商品を一覧できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
 | REQ-303 | 在庫変動を、商品別にも全商品でも時系列で追跡できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md`; `function-design/65-inventory-record-traceability.md` | partial | 商品別は現行。全商品は読取り（`list_stock_history`）まであり、見る画面は後続。 |
 | REQ-401 | レジの売上データを検証・取込できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金を ID ごとに保存し、額と増減はそこから求める。 |
-| REQ-402 | 商品マスタの商品をレジに登録・更新できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L3。商品を照合して送り、初回登録と再送で品を増やさない。 |
+| REQ-402 | 商品マスタの商品をレジに登録・更新できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md`; `function-design/37-biz-register-items.md` | deferred | L3。商品を照合して送り、初回登録と再送で品を増やさない。照合の芯（L3a）は在り、通信（L3b）と画面（L3c）は後続。 |
 | REQ-908 | 日付と番号で過去の会計を特定し、記録のまま見られる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | 開発拡張（D-121）。L7。元の会計を一つに決められることを先に確かめる。 |
 | REQ-403 | — | `adr/2026-12-18-square-register.md` | superseded | D-201 |
 | REQ-501 | 日次売上を商品・部門の観点で確認できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L7。商品名と JAN を明細に示し、商品別・部門別・支払別を同じ明細から集計する。 |

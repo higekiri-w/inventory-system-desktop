@@ -70,6 +70,7 @@ fn apply_stock_change(      // pub(crate)
 **処理ステップ**:
 1. product_repo::find_by_product_code(conn, product_code) → product
    - None → BizError::NotFound("商品が見つかりません: {product_code}")
+   - quantity が正で、在庫の多いほう（要再確認なら範囲の上、ほかは写し）が 0 以下なら、`old_tag_price` を NULL にする。売り切れの後に入った品には、今の売価の値札が付いている（[37](37-biz-register-items.md) の SPEC-RITEM-D3）
 2. inventory_repo::insert_movement(conn, &NewMovement { product_code, movement_type, quantity, stock_after: 今の写しの stock_quantity（仮の値。NOT NULL のため）, reference_type: Some(reference_type), reference_id: Some(reference_id), note, business_date, in_count_id }) → movement_id
 3. biz::stock_ledger::recompute_stock(conn, product_code) → stock_after = 求め直した写しの値（写しを書く。在庫の上限の外は書く前に `ValidationFailed("在庫数が大きすぎます")` で TX 全体を戻す）
 4. [21](21-io-inventory-repo.md) の `update_movement_stock_after(conn, movement_id, stock_after)`（この呼出しが INSERT した movement だけ）
