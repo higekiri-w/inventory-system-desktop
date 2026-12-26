@@ -7,7 +7,7 @@ use crate::biz::BizError;
 use crate::db::instore_code_repo::RESTORE_MISSING_PRODUCTS_KEY;
 use crate::db::register_items_repo::ITEMS_READ_KEY;
 use crate::db::register_sales_repo::LAST_READ_KEY;
-use crate::db::system_repo::{self, AppSetting, OperationLog};
+use crate::db::system_repo::{self, AppSetting, OperationLog, RESTORED_BACKUP_KEY};
 use crate::db::{DbConnection, PaginatedResult};
 
 const INVALID_DATE_MESSAGE: &str = "開始日・終了日はYYYY-MM-DD形式で入力してください";
@@ -25,12 +25,14 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
     // 会計と商品を読み終えた印は、読取りの保存だけが進める。先へ進むと、その間の会計や商品を読まない（34・37）。
-    // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）
+    // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）。
+    // 戻した後のバックアップの印は、復元と時計だけが書く。書き換えると、戻した後の 1 本をとらない（71 MNT-01-D17）。
     // つないだ店舗は、店舗を確かめた接続だけが書く（45 SPEC-LINK-D3）
     if [
         LAST_READ_KEY,
         ITEMS_READ_KEY,
         RESTORE_MISSING_PRODUCTS_KEY,
+        RESTORED_BACKUP_KEY,
         LINK_KEY,
     ]
     .contains(&key)
@@ -139,19 +141,28 @@ mod tests {
 
     #[test]
     fn test_upsert_setting_req901_refuses_the_missing_products_list() {
-        // REQ-901 / 38 §38.3 / 71 §71.7: 復元で消えた商品の一覧は、設定の更新からは変えられない
+        // REQ-901 / 38 §38.3 / 71 §71.7・MNT-01-D17: 復元で消えた商品の一覧と、戻した後のバックアップの印は、
+        // 設定の更新からは変えられない
         let (_dir, conn) = db::test_support::setup_test_db();
-        let key = "restore_missing_products";
-        system_repo::upsert_setting(&conn, key, "[]").unwrap();
-        assert!(matches!(
-            upsert_setting(&conn, key, r#"[{"product_code":"A","instore_code":"2401000000010"}]"#),
-            Err(BizError::ValidationFailed(message))
-                if message == "この設定は、設定の更新からは変えられません"
-        ));
-        assert_eq!(
-            system_repo::get_setting(&conn, key).unwrap(),
-            Some("[]".to_string())
-        );
+        for (key, now, value) in [
+            (
+                "restore_missing_products",
+                "[]",
+                r#"[{"product_code":"A","instore_code":"2401000000010"}]"#,
+            ),
+            ("restored_backup", "", "x.db"),
+        ] {
+            system_repo::upsert_setting(&conn, key, now).unwrap();
+            assert!(matches!(
+                upsert_setting(&conn, key, value),
+                Err(BizError::ValidationFailed(message))
+                    if message == "この設定は、設定の更新からは変えられません"
+            ));
+            assert_eq!(
+                system_repo::get_setting(&conn, key).unwrap(),
+                Some(now.to_string())
+            );
+        }
     }
 
     #[test]

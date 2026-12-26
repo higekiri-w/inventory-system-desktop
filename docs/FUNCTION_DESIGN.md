@@ -61,7 +61,7 @@
 - [IO: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と、会計の芯への訳（D-194 の L4b。まだどこからも呼ばない）
 
 ### MNT層（保守）
-- [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice。D-114・D-130、実装済み）
+- [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice / list_medium_backups。D-114・D-130、実装済み）
 - [MNT-02: 操作ログ管理](function-design/72-mnt-log-manager.md) — cleanup_old_logs（起動時自動削除）
 - [MNT-03: スキーママイグレーション](function-design/22-mnt-migration.md) — 適用順と対応上限は `src-tauri/src/db/migration.rs` の `migrations()` と `app_max_version()`、各版の変更理由と回復手順はリンク先を参照。
 - [MNT-04: アプリケーション診断ログ](function-design/70-mnt-diagnostic-log.md) — init_diagnostics, cleanup_old_log_files, 既存コードへのtracing埋め込み方針
@@ -89,6 +89,7 @@
 ### UI層
 
 - [画面: 商品と取引先を読む](function-design/50-ui-read.md) — 開くときの読み方、値の形、まだ使えない所、行の数、選ぶ商品（UI-READ-D1〜D7）
+- [画面: バックアップから戻す](function-design/51-ui-restore.md) — 一覧、確かめ、失敗の 3 つの見せ方、戻した後の窓の読み直し（UI-RST-D1〜D4）
 - [画面: 店のデータへ書く](function-design/52-ui-write.md) — 送って返事を受ける形、失敗と断り、もう一度保存、取引先のまとめと取り消し（UI-WRITE-D1〜D6）
 
 ほかの画面の設計書は、その画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。

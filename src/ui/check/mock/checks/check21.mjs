@@ -55,16 +55,6 @@ function start(){
   nav("ホーム");has(T("todo"),/Dカン 15mmの売価レジと値段が違う/);open(ONE);B("gpane","レジの120円にする");has(T("gpane"),/売価120円.*値札を 120円に替える替えた/);nav("ホーム");not(T("todo"),/レジと値段が違う/);
   const s=start();s.open(ONE);s.B("gpane","アプリの100円にする");has(s.T("gpane"),/売価100円レジの売価100円/);not(s.T("gpane"),/値札を/);
 }
-{ // 戻した後: 数が戻り、入れ直すと決めた記録だけがもう一度入る
-  const {$,T,nav,B,open,big,inp,count}=start(), pickB=k=>{nav("バックアップ");$("ulist").children[k].querySelector("td").click();B("upane","この時点に戻す")}, todo=()=>T("todo");
-  open("かぎ針 3号");B("gpane","廃棄・破損");inp($("gpane").querySelector("[data-job]"),1);$("ggo").click();open(BAG);B("gpane","ばらして");inp($("gpane").querySelector('[data-cut="0"]'),10);$("ggo").click();
-  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();yes($,1);eq(big("コットン糸 白"),"8玉");nav("棚卸し");$("tall").click();
-  pickB(1);has(T("upane"),/売れた\d+件（自動で戻る）/);has(T("upane"),/仕入れ2件/);has(T("upane"),/ばらした1件/);B("upane","12月20日に戻す");has(T("uwill"),/売上は、レジから自動で受け取り直します/);
-  eq(big("コットン糸 白"),"5玉");eq(big("かぎ針 3号"),"4本");eq(big(BAG),"0袋");eq(big(ONE),"2個");nav("仕入れ");not(T("blist"),/12月2[12]日/);
-  nav("バックアップ");eq([...$("ulist").children].map(r=>r.children[0].textContent).join(),"12月22日,12月22日,12月22日,12月21日");nav("ホーム");has(todo(),/バックアップから戻した後入れ直すか決める記録が4件あります/);nav("バックアップ");const n=t=>[...$("ulist").children].find(r=>r.textContent.includes(t)).querySelector("td").click();
-  n("みどり糸店");B("upane","入れ直す");n("廃棄");B("upane","入れない");n("ばらした");B("upane","入れ直す");nav("ホーム");has(todo(),/記録が1件あります/);nav("バックアップ");n("まだ");B("upane","入れ直す");has(T("unow"),/全部決めました/);
-  n("廃棄");B("upane","選び直す");assert.ok($("ugo").hidden);B("upane","入れない");eq(big(BAG),"2袋");eq(big(ONE),"12個");eq(big("コットン糸 白"),"8玉");eq(big("かぎ針 3号"),"4本");nav("仕入れ");has(T("blist"),/12月22日[\s\S]*12月21日/);nav("バックアップ");has($("ulist").children[0].textContent,/戻す前の自動/);
-}
 { // 保存の失敗: 打った内容が残り、もう一度保存でき、移る前に聞く
   const {$,T,d,nav,B,open,inp,key}=start(), arm=()=>{nav("バックアップ");B("upane","見本：次の保存に失敗する")}, job=()=>$("gpane").querySelector("[data-job]");
   assert.ok($("lost").hidden);arm();open("かぎ針 3号");B("gpane","在庫数を直す");inp(job(),9);$("ggo").click();eq($("lost").hidden,false);has(T("lost"),/^保存できませんでした。/);eq(job().value,"9");d.querySelector('nav [data-go="home"]').click();eq($("goods").hidden,false);eq($("lostgo").hidden,false);$("lostdo").click();assert.ok($("lost").hidden);eq($("gpane").querySelector(".big").textContent,"9本");

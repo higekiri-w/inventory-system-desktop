@@ -82,6 +82,10 @@ for (let k = 0; k < Number(process.env.STEPS); k++) {
     continue;
   }
   const main = [...d.querySelectorAll("main")].find((x) => !x.hidden);
+  if (main.id === "backup") {
+    go(menu[rnd(menu.length)]); // 下絵と比べない画面
+    continue;
+  }
   const dialog = [...d.querySelectorAll("dialog")].find((x) => x.open);
   const roots = dialog ? [dialog] : [main, main, main, d.getElementById("bar")];
   const all = "button, input, select, tbody tr td:first-child";

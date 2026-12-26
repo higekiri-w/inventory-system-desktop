@@ -51,6 +51,7 @@ const isRoot = (e) =>
 /** id の無い要素は、親からの順番で名指す */
 const where = (e) => {
   if (isRoot(e)) return where(e.parentElement);
+  if (e.closest("main#backup")) return "backup";
   if (e.id || !e.parentElement) return e.id || e.tagName;
   return `${where(e.parentElement)}>${[...e.parentElement.children].indexOf(e)}`;
 };
@@ -69,7 +70,8 @@ function inside(node, focused = node.ownerDocument.activeElement, indent = "\n")
     if (type === 3) text += c.data;
     if (type !== 1) continue;
     const name = c.tagName;
-    if (name === "SCRIPT") continue;
+    // バックアップの画面は店のデータにつないだので、下絵と比べない（restore.test.ts が見る）
+    if (name === "SCRIPT" || (name === "MAIN" && c.id === "backup")) continue;
     flush();
     if (isRoot(c)) {
       s += inside(c, focused, indent);
@@ -170,6 +172,7 @@ const target = owner("dispatchEvent");
 const dispatch = target.dispatchEvent;
 target.dispatchEvent = function (e) {
   if (e.type === "error" && this.document) errors.push(e.error ?? e.message);
+  const at = this.nodeType === 1 ? where(this) : this.nodeName; // 押すと描き直されて、外れる物がある
   depth++;
   try {
     return dispatch.call(this, e);
@@ -178,7 +181,7 @@ target.dispatchEvent = function (e) {
     const body = this.ownerDocument?.body;
     if (!depth && body?.querySelector("main")) {
       const line = [
-        `${e.type} ${e.key ?? ""} ${this.nodeType === 1 ? where(this) : this.nodeName} 止めた ${e.defaultPrevented}`,
+        `${e.type} ${e.key ?? ""} ${at} 止めた ${e.defaultPrevented}`,
         calls.splice(0),
         tag(body, attrs(body)) + inside(body),
       ];
