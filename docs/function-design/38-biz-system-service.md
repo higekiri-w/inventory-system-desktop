@@ -6,7 +6,7 @@
 
 ## 38.2 get_all_settings
 
-**関数要求**: 保存済みのシステム設定を一覧で返す。
+**関数要求**: 保存済みのシステム設定を一覧で返す。`register_last_read`（会計を読み終えた印）だけは返さない。読めなかった記録の番号が入り、画面に使い道が無いからだ（[28](28-io-square-sales.md)）。
 
 **シグネチャ**:
 ```rust
@@ -15,7 +15,7 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 **処理ステップ**:
 1. `system_repo::get_all_settings(conn)` を呼び出す。
-2. 取得した設定を順序を変えずに返す。
+2. `register_last_read` を除き、ほかの設定を順序を変えずに返す。
 
 **エラーハンドリング**: `DbError` は `BizError::DatabaseError` へ変換する。
 
