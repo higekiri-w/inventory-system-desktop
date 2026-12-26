@@ -71,13 +71,15 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 支払いと返金が指す注文と、戻りの行が指す元の注文のうち、この回に完了した内容で受け取っていないものを、`POST /v2/orders/batch-retrieve`（1 回に 100 件まで）で読む。`location_id` を付け、返った注文の店舗が違えば渡さない。支払いと返金の分を先に読み、増えた注文も含めて、元の注文を 1 度だけ足す。それ以上はたどらない。
 
-返金の直後は、返品の注文がまだ検索に出ない。会計の直後は、検索に未完了の注文だけが出ていることがある。どちらも番号で読めばその場で入るので、閉店の前の返品と会計も、その日の商品別に出る。番号で読んでも無い注文は、無いまま渡す。芯は、返金の額だけを先に引き、注文が届いた回に商品を結ぶ。
+返金の直後は、返品の注文がまだ検索に出ないことがある。会計の直後は、検索に未完了の注文だけが出ていることがある。どちらも番号で読めばその場で入る見込みで、そうなれば、閉店の前の返品と会計も、その日の商品別に出る。ただし、検索に出る前に番号でまとめて読めるかは、確かめ切れていない。2026-12-26 の試しでは、返金を送ってから約 2 秒で番号で読めたが、直後の検索にも出ていた。番号で読んでも無い注文は、無いまま渡す。芯は、返金の額だけを先に引き、注文が届いた回に商品を結ぶ。
 
 ほかの記録は番号で読み直さない。支払いの付いていない未完了の注文と、処理中の返金は、変われば更新時刻が動くので、次の `read_new` に入る。
 
 ### SPEC-SQR-D3 訳
 
 下の表に無い欄は読まない。客の番号・名・連絡先の欄は、型に持たせない。商品を選ばない販売の行（商品の番号が無い行）だけは、レジで打ったメモを名として 7 年残す。ほかの行の `note` は読まない。メモが無いと、後で見ても額しか分からないからだ。メモに客の名が書いてあれば、それも残る（owner の決定、TD-1927）。
+
+表の「無いとき」は、応答に欄ごと無いことを指す。sandbox の応答で見た欄は、無いときはどれも欄ごと無く、null は 1 つも無かった（2026-12-26）。
 
 **注文 → 会計（`SaleBody`）**
 
@@ -170,7 +172,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 1. 取込みは 1 つずつ順に行う。時計と画面が重なったら、後のほうは前が終わるのを待つ。
 2. DB を持って印を取り、DB を放してから `read_new` を呼ぶ。通信を待つ間、店の操作を止めない。
-3. もう一度 DB を持ち、その lock の中で、次の順に行う。DB の印が読み始めと同じかを見て、違えば捨てる。品の対応を読む。`receive` を呼ぶ。印を見るのは、読んでいる間に控えを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。対応をここで読むのは、読んでいる間に店が商品を結ぶと、その会計だけが古い対応で未決のまま残るからだ。
+3. もう一度 DB を持ち、その lock の中で、次の順に行う。DB の印が読み始めと同じかを見て、違えば捨てる。品の対応を読む。`receive` を呼ぶ。印を見るのは、読んでいる間にバックアップを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。対応をここで読むのは、読んでいる間に店が商品を結ぶと、その会計だけが古い対応で未決のまま残るからだ。
 4. `read_new` の分を保存した後に、`read_older` を 1 回呼び、別に保存する。人が待つのは前の半分だけになる。
 
 読む時は、次の 3 つにする（owner の決定、TD-1927）。
@@ -181,7 +183,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 開いている間 | 裏で 10 分ごとに読む。失敗しても次の回が同じ所から読む | いない |
 | 売上の画面を開いたとき（閉店を含む） | その場で読む。前の数字を出したまま、終われば替える | 1 日 50 会計なら 3〜4 秒の見込み |
 
-3〜4 秒は、7 日分で注文 1 回・支払い 4 回・返金 1 回・指す先 1 回の計 7 回に、1 回 0.45 秒を掛けた計算。50 会計は仮の数で、0.45 秒は商品を登録する API の実測（平均 0.43 秒）から置いた。会計の一覧の秒数は未実測。
+3〜4 秒は、7 日分の計 7 回を足した約 3.3 秒から置いた。内訳は、注文 1 回 0.72 秒、支払い 4 回で 1.60 秒（1 回 0.40 秒）、返金 1 回 0.29 秒、指す先 1 回 0.72 秒。50 会計は仮の数。秒数は sandbox で測った（2026-12-26）。ただし、指す先の 1 回だけは測っておらず、注文の一覧と同じと置いた。測ったページは注文 50 件、支払いと返金が 24 件ずつで、注文 500 件・支払い 100 件の満ちたページは測れていない。満ちたページが遅ければ、待つ時間は延びる。
 
 ### やらないこと
 
@@ -196,4 +198,4 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 ### 出所
 
 - 公式の文書（2026-12-26 に読んだ）: [SearchOrders](https://developer.squareup.com/reference/square_2024-01-18/orders-api/search-orders)・[BatchRetrieveOrders](https://developer.squareup.com/reference/square/orders-api/batch-retrieve-orders)・[ListPayments](https://developer.squareup.com/reference/square/payments-api/list-payments)・[ListPaymentRefunds](https://developer.squareup.com/reference/square/refunds-api/list-payment-refunds)・[Payment](https://developer.squareup.com/reference/square/objects/Payment)・[PaymentRefund](https://developer.squareup.com/reference/square/objects/PaymentRefund)・[OrderReturn](https://developer.squareup.com/reference/square/objects/OrderReturn)・[OrderReturnLineItem](https://developer.squareup.com/reference/square/objects/OrderReturnLineItem)・[OrderLineItemItemType](https://developer.squareup.com/reference/square/enums/OrderLineItemItemType)・[ExternalPaymentDetails](https://developer.squareup.com/reference/square_2024-01-18/objects/ExternalPaymentDetails)・[DestinationDetailsExternalRefundDetails](https://developer.squareup.com/reference/square/objects/DestinationDetailsExternalRefundDetails)・[Create Orders](https://developer.squareup.com/docs/orders-api/create-orders)。
-- 試し: ADR の「Square の挙動」。試し用アカウントの注文 17 件では、行の和の正の部分と成立した支払いの和、行の和の負の部分と返金の額が、全部合った（2026-12-23 の結果を 2026-12-26 に計算し直した）。
+- 試し: ADR の「Square の挙動」。試し用アカウントの注文 17 件では、行の和の正の部分と成立した支払いの和、行の和の負の部分と返金の額が、全部合った（2026-12-23 の結果を 2026-12-26 に計算し直した）。無い欄の形、1 ページの秒数、返金の直後の読取りは、2026-12-26 の sandbox の試し（TD-1933）。
