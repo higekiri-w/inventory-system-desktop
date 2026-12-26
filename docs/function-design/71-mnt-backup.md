@@ -387,7 +387,7 @@ fn check_auto_backup(
      `DbError::QueryFailed` を返し、backup作成・cleanup判定へ進まない
 4. 今日のバックアップが1件もない場合:
    - `create_backup(conn, backup_dir)` を実行
-   - `cleanup_old_backups` を実行（保持日数は **MNT-01-D3** の確定条件を満たす場合のみ）
+   - `cleanup_old_backups` を実行（30 日。**MNT-01-D3**）
    - `Ok(true)` を返す
 5. 今日のバックアップがある場合:
    a. `system_repo::get_setting(conn, "backup_time")` を取得（初めの値は `16:00`。店がパソコンを切る時刻より前にする、[D-221](../decision-log.md)）
@@ -405,7 +405,6 @@ fn check_auto_backup(
   今日のbackup有無を推測しない
 - `backup_time` のパース失敗 → 定時バックアップをスキップ（`tracing::warn!` で警告）
 - `create_backup` 失敗 → エラーをそのまま返す
-- `backup_retention_days` の読取失敗・parse 失敗 → **MNT-01-D3** に従い cleanup をスキップ
 
 **MNT-01-D6: filesystem failure の継続 / 伝搬境界**
 
@@ -449,13 +448,13 @@ create / cleanup 副作用なしを検証する。実装レビューでは publi
 entry error / filename filter の production-only / test-only 分岐が存在しないことを
 明示確認する。
 
-**MNT-01-D3: 破壊的 cleanup は保持日数を確定できた場合のみ実行**
+**MNT-01-D3: パソコンの中の物は、30 日残す**
 
-- 決定: `cleanup_old_backups`（ファイル削除）を駆動する保持日数は、(a) `backup_retention_days` の読取が成功しかつ数値として parse できた、または (b) 設定行が存在しない（未設定 = 初期状態、既定 3 日を適用）、のどちらかの場合のみ確定とする。**DB error での読取失敗、および設定値はあるが数値として parse できない場合は、既定値へ fallback せず cleanup 自体をスキップ**して `tracing::warn!` を記録する（バックアップ作成の成否には影響させない）
-- Why: 読取失敗を既定 3 日へ潰すと、例えば 90 日保持を設定済みの利用者の設定読取だけが失敗したとき、4 日目以降のバックアップを誤って削除する（監査 P3-1 の中核経路）。cleanup の skip は「バックアップが溜まる」方向の安全な失敗であり、次回成功時に自然回復する
-- Rejected alternatives: 前の実装の `.ok().flatten().unwrap_or(3日)`（destructive fallback そのもの）/ parse 失敗も既定適用（未設定と設定破損を区別できず、破損時に削除が走る）
-- 保持日数（既定 3 日、PC の日付で消す）を今のまま使うことは owner が決めた（D-162 の (1)、TD-673）。書込みの時の検査（1 以上の整数だけ保存する）も決めた（D-162 の (3)、TD-841。実装は backlog の項目）
-- 見直し契機: 設定値の書込み時 validation（数値以外を保存不能にする）が導入され、parse 失敗経路が構造的に消えたとき
+- 決定: 残す日数は 30 日で、`mnt/backup.rs` の決まった値 1 つが持つ。設定からは読まず、画面からも変えられない。自動の 1 本がとれた後に、名の日付が、パソコンの今日から 30 日を越えて前の物を消す（owner の決定、repo 外の回答台帳 TD-1975。[D-221](../decision-log.md)）
+- Why: 前の 3 日だと、3 日続けて店を休んだ次の朝に、前の物が全部消える。選べる形だと、間違えて短くしたときに、古い物が消えて戻せない。設定に置くと、前の時点へ戻したときに、日数まで前の値に戻る
+- Rejected alternatives: 画面で選ばせ、消えることを知らせる（知らせと、選び直せる条件が増える。上の Why）／ 設定に残し、初めの値だけを 30 にする（前の時点へ戻すと変わりうる。読めない値の扱いも要る）
+- 残ること: 掃除は 1 本とれた後にだけ動くので、ディスクの空きが無くてとれない間は、古い物も消えず、空きは自分では増えない。とれない理由はバックアップの画面に出る（43 §43.7）。パソコンの日付が 30 日より先へ飛ぶと、前の物は消える
+- 見直し契機: 店の DB が大きくなり、30 日ぶんで空きが足りなくなったとき
 
 **MNT-01-D16: 自動の控えと USB メモリへの写しは、画面に頼らず裏側の時計で動かす（D-213）**
 
@@ -569,8 +568,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | 補完処理の行分類・集約（MNT-01-D5 / R4、Codex 第 8 round P2 の回帰固定） | 既存 `backup_restore` 記録の fixture 5 種 — (1) `detail_json = NULL` の旧形式 row、(2) valid JSON だが `attempt_id` キー欠落、(3) 別 attempt ID、(4) malformed JSON、(5) exact match + malformed row の併存 — に対し、(1)(2)(3) = NoMatch として INSERT へ進み記録がちょうど 2 件（旧 + 新）になる、(4) = Failed で manifest 残置、(5) = AlreadyPresent が勝ち INSERT なしで manifest 削除、を検証 |
 | cleanup durability 順序（MNT-01-D5 (d)/(e) / T0・R1・R4） | phase=committed 更新と cleanup の**各操作直後**の failpoint 中断で「manifest なし + 退避あり」（fail-closed 誤爆）に入らないことを検証（temp 残骸の前処理 = T0、rename 前中断の復帰 = R1、committed 再開 = R4）。oracle は中断点で分割する（Codex 第 5 round P2-2）: canonical への rename **前**（temp write / sync 直後）= temp を durable 削除して active 一致分岐で旧 snapshot へ復帰。rename の dir sync **完了後** = committed 分岐で冪等に完了。rename 後〜dir sync 前 = 実際に回復した canonical phase に従い旧 / 新 snapshot の**双方を許容**（temp を commit 判定に使わないことを assert）。cleanup（退避 unlink / dir sync / manifest unlink / dir sync）各操作直後 = committed 分岐で冪等完了（manifest unlink 後の sync 中断は committed 残置 / absent の双方を許容）。temp 残骸（canonical あり / temp 単独 × 退避有無）は**実 startup dispatcher 経由**で reconcile に到達し durable 削除され遺物ゼロになることを統合テストで固定（Codex 第 5 round P2-1）。phase 更新失敗の 2 分類（rename 前 = active 確定 Err / rename 後 sync 失敗 = durability 不明 unrecoverable + 非断定文言）と cleanup 失敗時の復元成功維持 + warn を固定する。**log 補完の恒久性**（Codex 第 6 round P2 の回帰固定）: 7c INSERT 直前 / 直後・manifest 削除直前の各中断、および committed 分岐再開時の `open_configured_database`（起動の `prepare_database` が呼ぶ）の失敗 → 再々起動、の全系列で operation_log の `backup_restore` 記録が**ちょうど 1 件**（`detail_json.attempt_id` 冪等）存在し manifest 残骸ゼロへ収束することを assert する。補完処理の 3 値 oracle（Codex 第 7 round P2-1/P2-2 の回帰固定）: (1) 7c INSERT commit 成功 → 7d 前中断 → 次回起動で `AlreadyPresent` → manifest durable 削除、で記録ちょうど 1 件 + 残骸ゼロ（既存一致 row + committed marker の専用 fixture）。(2) committed recovery → 補完 `Failed` 持続 → 新規 restore 開始で最終補完も `Failed` → warn + durable 削除で restore がブロックされず、log は best-effort（診断ログに warn が残る）という採用方針どおりの挙動。(3) active / temp / 退避遺物では committed 例外が発火せず従来どおり fail-closed。起動が warn のみで継続すること、manifest 残置で次回再試行されることを含む |
 | single-instance ガード（MNT-01-D5 前提） | 二重起動時に後発 instance が restore / reconcile へ到達しないことを検証（`tauri-plugin-single-instance` 等の導入は実装 PR1 の前提条件） |
-| retention 読取失敗（MNT-01-D3） | `backup_retention_days` の読取 DB error / 非数値値を注入し、cleanup が実行されず（削除 0 件）warn が記録されることを検証 |
-| retention 未設定（MNT-01-D3） | 設定行なしで既定 3 日が適用されることを検証（既存挙動の固定） |
+| 残す日数（MNT-01-D3） | 自動の 1 本をとった後に、30 日前の物が残り、31 日前の物が消える。前の設定の行（`backup_retention_days`）が在っても変わらない |
 | resolve_backup_dir の DB error（MNT-01-D2） | `get_setting` の DB error 注入で `Err` が返ることを検証（未設定/空文字 → 既定 dir と区別） |
 
 **D-114 の追加（(a) の行は runtime の (a) が、PC の外の控えの行は (b) が入れる。test 名は runtime の lane が決め、`req901` と決定 ID を含める）**:
@@ -932,7 +930,7 @@ fn list_medium_backups() -> Vec<BackupInfo>
 **MNT-01-D11: PC の中の保存先を、PC の外の控えの媒体の `InventoryBackup` と同じ folder にしない（D-130）**
 
 - 決定: PC の中の保存先（`backup_dir`）と媒体の `{root}\InventoryBackup` を、どちらも `pin_to_volume` で固定した path で比べ（§71.11.3 の「PC の中の保存先と同じ folder の判定」）、同じ実体の folder なら書かずに `OffsiteError::BackupDirIsMediumFolder` を返す。判定の時点は 3 つで、同じ関数を使う: 保存先を選ぶとき（§71.11.5c。保存する前に止める）、用意するとき（§71.11.2 手順 3c。手順 4 の書込みの前）、確認のたび（§71.11.4 手順 3。写す元の検査と写しの前）。確認の失敗は `last_failure` に残し、card とホームは「保存先を選ぶ」で PC の中の別の folder を選び直す直し方を名指す（43 §43.8.2〜§43.8.7 の表、68 UI-11b-D14 の (4)、53 UI-00-D12 の (4)）
-- Why: owner 決定（2026-10-23、repo 外の回答台帳 TD-398。同じ日の TD-396 の B〈起票の推奨〉を置き換えた）。同じ folder のままだと、PC の中の保持日数の掃除（§71.5、既定 3 日）が媒体の写しを日付で消し（`OFFSITE_KEEP` の 30 本が 3 日分になる）、写す元と写す先が同じ file なので手順 4a が毎回 `UpToDate` になって `last_success` が書かれず、3 日後に「差してあるのに写せない」の知らせ（UI-11b-D14 の (5)）が原因を名指さずに出る。回避を手順書の文に回さず、起きたその画面で原因と直し方を名指す（D-127）。保存先を選ぶ時点でも止めるのは、用意の後に保存先を選ぶ順では、確認が止めても保持日数の掃除が媒体の写しを消し続けるため（確認の失敗では掃除を止められない）
+- Why: owner 決定（2026-10-23、repo 外の回答台帳 TD-398。同じ日の TD-396 の B〈起票の推奨〉を置き換えた）。同じ folder のままだと、PC の中の保持日数の掃除（§71.5）が媒体の写しを日付で消し、写す元と写す先が同じ file なので手順 4a が毎回 `UpToDate` になって `last_success` が書かれず、3 日後に「差してあるのに写せない」の知らせ（UI-11b-D14 の (5)）が原因を名指さずに出る。回避を手順書の文に回さず、起きたその画面で原因と直し方を名指す（D-127）。保存先を選ぶ時点でも止めるのは、用意の後に保存先を選ぶ順では、確認が止めても保持日数の掃除が媒体の写しを消し続けるため（確認の失敗では掃除を止められない）
 - Rejected alternatives: §71.11.7 に「PC の中の保存先にこの folder を選ばない」と 1 文足すだけ（起票の推奨の B。回避を文に回し、起きた画面で名指さない）／ backlog に残す（C）／ `backup_path` の文字列と drive 文字の path を比べる（junction・symbolic link・大文字・小文字の違いで見落とす）／ 用意と確認だけで止め、保存先の選択では止めない（上の Why の掃除）／ 保存先の選択だけで止める（用意の前に選んだ保存先と、drive 文字の割当ての変化を見落とす）／ 保存先に取外し可能な drive を選べなくする（既に選んだ人の設定を壊す。MNT-01-D10 の棄却案と同じ）／ 同じ folder のときは PC の中の保持日数の掃除を止める（§71.5 の契約を変え、PC の中の backup が無制限に溜まる）
 - Compatibility: 既存の `backup_path` の値は書き換えない。用意の前の店（状態の file が無い）は、保存先の選択だけが目印のある媒体の `InventoryBackup` を止め、ほかは今のまま。`OffsiteFailureKind` に 1 値、`OffsiteError` に 1 値、command を 1 つ（43 §43.8.8）足す。`CmdErrorKind` は変えない
 - 見直し契機: PC の中の保存先に USB メモリそのものを使う運用を owner が求めたとき。媒体の root や `InventoryBackup` の中の folder を保存先にした組み合わせで、互いの掃除が file を消す経路が見つかったとき
@@ -1001,7 +999,7 @@ PC の外の控えが「ある」だけでなく「戻せる」ことを、店�
 
 | 段 | いつ | だれ | 手順 | 合格 |
 |---|---|---|---|---|
-| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押す（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。(2) 1 分ほど待って「USBメモリをもう一度見る」を押す（確かめている間も 60 秒ごとの確認は動く）。A も、同じ行で見る。このパソコンにも在る行は、パソコンの物から確かめるため（[51](51-ui-restore.md) の UI-RST-D2）。前の入れ替えから残す日数がたっていなければ、その行は無い。(2) だけを見て、(1) は次の回に見る | (1)「この時点に戻す」が出て（押さない）、最後の記録が、その行の日の作業と合う。(2) いちばん上の行が、今日の日時の「このパソコン・USBメモリ」になる |
+| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押す（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。(2) 1 分ほど待って「USBメモリをもう一度見る」を押す（確かめている間も 60 秒ごとの確認は動く）。A も、同じ行で見る。このパソコンにも在る行は、パソコンの物から確かめるため（[51](51-ui-restore.md) の UI-RST-D2）。前の入れ替えから 30 日たっていなければ、その行は無い。(2) だけを見て、(1) は次の回に見る | (1)「この時点に戻す」が出て（押さない）、最後の記録が、その行の日の作業と合う。(2) いちばん上の行が、今日の日時の「このパソコン・USBメモリ」になる |
 | 通しの演習 | 運用を始める前（go-live の前。関門 12 の受入とは別の日でよい）と、migration を含むアプリの更新の後 | owner | 開発用の Windows で、[initial-load-runbook.md](../initial-load-runbook.md#復元の通しの演習) の「復元の通しの演習」の手順で行う | 戻った後の画面で、商品の数が、戻す前に控えた数と合う |
 | 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動し、USB メモリを差す → バックアップの画面で、USB メモリのいちばん新しい物を選んで戻す（[51](51-ui-restore.md)）→「現在の保存先」が新しい PC の中の folder かを見て、古い PC の path（戻した DB の `backup_path`）なら「保存先を選ぶ」で選び直す →「新しいバックアップ」が「とりました」になるのを待つ（MNT-01-D17。先に媒体を登録すると、空の DB の控えが最新として写る）→「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。登録し直した後、バックアップの画面で媒体の最新の控えを開き、商品の数と最後の記録の日時が戻した結果と合う（空の控えが写っていない） |
 

@@ -22,7 +22,7 @@ SPEC-STK-CNT-D9（[棚卸しの数の置き場と在庫の求め直しの ADR](.
 
 **【データ構造】**
 
-入力（バックアップ）: なし（app_settingsからbackup_path, backup_retention_daysを読む）
+入力（バックアップ）: なし（app_settingsからbackup_pathを読む）
 入力（リストア）: バックアップファイルパス
 
 出力: バックアップファイルパス / リストア結果
@@ -33,7 +33,7 @@ SPEC-STK-CNT-D9（[棚卸しの数の置き場と在庫の求め直しの ADR](.
 1. app_settingsからbackup_pathを取得
 2. `VACUUM INTO` で作業名へ書き、共有の検査に通してから上書きしない公開で正式名にする（71 MNT-01-D7）
 3. ファイル名: inventory_backup_{YYYYMMDD_HHMMSS}.db
-4. 自動バックアップのときだけ、backup_retention_days を超えた古いバックアップファイルを削除（手動では消さない。日数を確定できなければ消さない、71 MNT-01-D3。一覧に出した控えと選んだ控えは、アプリを閉じるまで消さない、同 MNT-01-D16）
+4. 自動バックアップのときだけ、30 日を超えた古いバックアップファイルを削除（手動では消さない。71 MNT-01-D3。一覧に出した控えと選んだ控えは、アプリを閉じるまで消さない、同 MNT-01-D16）
 5. operation_logsに記録（operation_type='backup_create'）
 
 **リストア:**

@@ -21,7 +21,7 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 ## 38.3 upsert_setting
 
-**関数要求**: 指定キーの設定値を追加または更新する。`backup_retention_days`（バックアップの保存日数）は、1 以上の整数でなければ保存しない（店の決定 TD-841。掃除 [71](71-mnt-backup.md) MNT-01-D3 は `0` で今日より前の控えを全部消し、数字でない値で黙って止まるため）。`backup_time`（毎日とる時刻）は、時計が読める時刻か、空（定時の分をとらない）でなければ保存しない（時計は、読めない時刻だと定時の分を黙ってとらないため。71 §71.8 手順 5）。`register_last_read`（会計を読み終えた印）は保存しない: 会計の保存だけが進める（[34](34-biz-sales-service.md)。先へ進むと、その間の会計を読まない）。`restore_missing_products`（復元で消えた商品の一覧）も保存しない: 復元だけが書く（[71](71-mnt-backup.md) §71.7。書き換えると、入れ直しに別の商品の番号を渡せる）。ほかの key は検査しない。
+**関数要求**: 指定キーの設定値を追加または更新する。`backup_time`（毎日とる時刻）だけは値を検査し、時計が読める時刻か、空（決まった時刻にはとらない）でなければ保存しない（読めない時刻だと、時計がその分を黙ってとらないため。[71](71-mnt-backup.md) §71.8 手順 5）。`register_last_read`（会計を読み終えた印）は保存しない: 会計の保存だけが進める（[34](34-biz-sales-service.md)。先へ進むと、その間の会計を読まない）。`restore_missing_products`（復元で消えた商品の一覧）も保存しない: 復元だけが書く（[71](71-mnt-backup.md) §71.7。書き換えると、入れ直しに別の商品の番号を渡せる）。ほかの key は検査しない。
 
 **シグネチャ**:
 ```rust
@@ -33,9 +33,8 @@ pub fn upsert_setting(
 ```
 
 **処理ステップ**:
-1. `key` が `backup_retention_days` のとき、`value` が ASCII の数字だけ（空・前後の空白・`+`・`-`・小数・指数・全角を含まない）で、`i32` として読めて 1 以上であることを確かめる。外れたら保存せず `BizError::ValidationFailed("保存日数は 1 以上の整数で入れてください")` を返す。
+1. `key` が `backup_time` のとき、`value` が空か、時計と同じ読み方（`NaiveTime::parse_from_str` の `%H:%M`）で読めることを確かめる。外れたら保存せず `BizError::ValidationFailed("時刻は 16:00 の形で入れてください")` を返す。
 1a. `key` が `register_last_read` か `restore_missing_products` なら保存せず `BizError::ValidationFailed("この設定は、設定の更新からは変えられません")` を返す（画面はこの key を書かない。wire からの書込みだけに当たる）。
-1b. `key` が `backup_time` のとき、`value` が空か、時計と同じ読み方（`NaiveTime::parse_from_str` の `%H:%M`）で読めることを確かめる。外れたら保存せず `BizError::ValidationFailed("時刻は 16:00 の形で入れてください")` を返す。
 2. `key` と `value` を `system_repo::upsert_setting` へ渡す。
 3. repository の成功結果を返す。
 
@@ -90,7 +89,7 @@ pub fn list_distinct_operation_types(
 ## 38.6 テスト
 
 - REQ-905: 初期設定一覧取得と設定 upsert の永続化を BIZ public 関数経由で検証する。
-- REQ-901 / MNT-01-D3: `backup_retention_days` は `0`・`-1`・空・`abc`・`1.5`・前後の空白・`+3`・指数・全角・`i32` の上限の外を拒否して保存せず、`1`・`3`・`30`・`i32` の上限を保存することを検証する。ほかの key は検査しないことを検証する。
+- REQ-901: `backup_time` は `16時`・`24:00`・`1600`・空白だけ・全角を拒否して保存せず、`00:00`・`16:00`・`23:59`・空を保存することを検証する。ほかの key は検査しないことを検証する。
 - REQ-902: strict ASCII `YYYY-MM-DD`、実在暦日、同日許可、範囲逆転の validation 契約を検証する。
 - REQ-902: repository error が `BizError::DatabaseError` へ変換されることを検証する。
 - REQ-902: operation type 一覧の repository 委譲を検証する。

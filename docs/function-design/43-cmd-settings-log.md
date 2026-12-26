@@ -67,7 +67,7 @@ struct RestoreBackupRequest {
 
 **シグネチャ**:
 ```
-#[tauri::command(async)]
+#[tauri::command]
 fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 ```
 
@@ -200,7 +200,7 @@ struct AutoBackupFailure {
 
 ### 43.8.0 get_backup_screen_state
 
-**関数要求**: バックアップの画面が、今の店のデータについて見せる 2 つの値を返す。
+**関数要求**: バックアップの画面が、今の店のデータについて見せる 4 つの値を返す。
 
 **シグネチャ**:
 ```
@@ -210,6 +210,8 @@ fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, 
 struct BackupScreenState {
     last_operation_at: Option<String>,  // 最後の記録の時刻。71 §71.12 手順 4 と同じ関数
     restored_backup: Option<String>,    // 戻した後のバックアップの印（71 MNT-01-D17）。そのまま返す
+    auto_backup: bool,                  // 自動でとるか。71 §71.8 手順 1 と同じ関数
+    backup_time: Option<String>,        // 毎日とる時刻（HH:MM）。空か、読めなければ無い。71 §71.8 手順 5 と同じ関数
 }
 ```
 
@@ -252,7 +254,7 @@ fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle
 
 5 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。
 
-**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup`・`get_settings`・`update_setting`・`get_effective_backup_dir` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
+**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup`・`update_setting`・`get_effective_backup_dir` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
 
 | § | command | 入力 → 出力 | 処理 |
 |---|---|---|---|
