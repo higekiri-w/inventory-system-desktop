@@ -225,6 +225,102 @@ fn test_register_items_req402_three_thousand_products_go_on_after_restart() {
     );
 }
 
+#[test]
+fn test_register_items_req402_prints_how_long_it_holds_the_db() {
+    // REQ-402 / 39 SPEC-RSYNC-D1: 3,000 商品とレジの 5,000 点で、DB を持つ時間を出す。0.2 秒を越えたら直し方を決める
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inventory.db");
+    let mut conn = crate::db::init_database(path.to_str().unwrap()).unwrap();
+    let add = |conn: &DbConnection, n: usize| {
+        let product = product_repo::NewProduct {
+            name: format!("商品 {n}"),
+            jan_code: Some(number(&n.to_string())),
+            ..crate::db::test_support::new_product(&format!("P{n:04}"))
+        };
+        product_repo::insert_product(conn, &product).unwrap();
+    };
+    let tx = conn.transaction().unwrap();
+    (0..3_000).for_each(|n| add(&tx, n));
+    tx.commit().unwrap();
+    // 2,900 点は番号で結ばれ、50 点は名前だけが同じ候補、残りは店の商品と関わらない
+    let items = |price: i64| -> Vec<RegisterItem> {
+        let item = |n: usize| {
+            let jan = (n < 2_900).then(|| n.to_string());
+            let name = if n < 2_950 { n } else { n + 10_000 };
+            let name = format!("商品 {name}");
+            RegisterItem {
+                external_id: format!("v{n:04}"),
+                mark: None,
+                values: Some(values(&name, price, jan.as_deref(), None)),
+            }
+        };
+        (0..5_000).map(item).collect()
+    };
+    let took = |what: &str, work: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        work();
+        println!("{what}: {:?}", start.elapsed());
+    };
+    let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let first = items(500);
+    took("read（初めての全部）", &mut || {
+        read(&mut conn, first.clone(), "1", None).unwrap();
+    });
+    took("read（変わっていない全部）", &mut || {
+        read(&mut conn, first.clone(), "2", Some("1")).unwrap();
+    });
+    let changed = items(510);
+    took("read（全部の売価が変わった）", &mut || {
+        read(&mut conn, changed.clone(), "3", Some("2")).unwrap();
+    });
+    took("differences（保存する物が無い）", &mut || {
+        let found = differences(&mut conn).unwrap();
+        assert_eq!(
+            (found.open_items.len(), found.to_choose.len()),
+            (2_100, 2_900)
+        );
+    });
+    add(&conn, 13_000); // 関わらなかった品と、名前が同じになる
+    took(
+        "differences（新しい候補を保存する）",
+        &mut || {
+            let found = differences(&mut conn).unwrap();
+            let candidates = found
+                .open_items
+                .iter()
+                .filter(|open| !open.candidates.is_empty());
+            assert_eq!(candidates.count(), 51);
+        },
+    );
+    let mut sending = None;
+    took("next", &mut || {
+        sending = next(&mut conn, "3", now).unwrap();
+    });
+    // 結んだ品の SKU の直し。書かずに読んだ答えは、商品も読む
+    let update = sending.take().unwrap();
+    let Step::Update {
+        external_id,
+        seen,
+        body,
+    } = update.step
+    else {
+        panic!("直しが先");
+    };
+    let mut answer = |answer: fn(RegisterItem) -> Answer, values: ItemValues, key: &str| {
+        let item = RegisterItem {
+            external_id: external_id.clone(),
+            mark: None,
+            values: Some(values),
+        };
+        let start = std::time::Instant::now();
+        assert!(done(&mut conn, key, answer(item)).unwrap());
+        println!("done: {:?}", start.elapsed());
+        next(&mut conn, "3", now).unwrap().unwrap().send_key
+    };
+    let again = answer(Answer::NotWritten, seen, &update.send_key);
+    answer(Answer::Accepted, body, &again);
+}
+
 // ---- T2・T3
 
 #[test]
