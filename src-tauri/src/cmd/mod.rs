@@ -67,7 +67,7 @@ pub struct CmdError {
     /// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
     // 大きいので Box（serde と specta は中身の型として書くので wire は変わらない）
     pub stocktake_recovery: Option<Box<crate::biz::stocktake_service::StocktakeRecovery>>,
-    /// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+    /// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
     // Box の slice: `Vec` のままだと `Result<_, CmdError>` の Err が 128 bytes に届く（clippy の result_large_err。wire は同じ配列）
     #[serde(default)]
     pub jan_candidates: Option<Box<[crate::biz::product_service::JanCandidate]>>,
@@ -180,14 +180,6 @@ impl CmdError {
             BizError::NotFound(msg) => CmdError {
                 kind: CmdErrorKind::NotFound,
                 message: msg,
-                field: None,
-                error_id: None,
-                stocktake_recovery: None,
-                jan_candidates: None,
-            },
-            BizError::DuplicateProductCode(code) => CmdError {
-                kind: CmdErrorKind::Duplicate,
-                message: format!("この商品コードは既に使用されています: {}", code),
                 field: None,
                 error_id: None,
                 stocktake_recovery: None,
@@ -354,7 +346,7 @@ mod tests {
             receiving_cmd::commit_receiving_draft(app.state(), req).unwrap_err()
         });
         assert_eq!(err.kind, CmdErrorKind::NotFound);
-        assert!(err.message.contains("合成品名") && err.message.contains("MISSING"));
+        assert!(err.message.contains("合成品名") && !err.message.contains("MISSING"));
         assert_eq!(logs.matches("ERROR").count(), 1);
         assert!(!logs.contains("合成") && !logs.contains("MISSING"));
     }
@@ -442,20 +434,9 @@ mod tests {
     }
 
     #[test]
-    fn test_cmd_error_req905_from_duplicate() {
-        // REQ-905: 設定管理（設定CRUD/エラー変換）
-        let biz_err = BizError::DuplicateProductCode("TEST-001".to_string());
-        let cmd_err: CmdError = biz_err.into();
-        assert_eq!(cmd_err.kind, CmdErrorKind::Duplicate);
-        assert!(cmd_err.message.contains("TEST-001"));
-        // 商品フォームは field jan_code の有無で同じ元JAN の候補の確認と分ける（40、UI-01b-D26）
-        assert!(cmd_err.field.is_none());
-    }
-
-    #[test]
     fn test_cmd_error_req905_from_jan_candidates() {
         // REQ-905 / REQ-101 / BIZ-01-D11（40 §5.3）: 同じ元JAN の候補の確認は kind duplicate・field jan_code、
-        // 候補は不変キーと品名の配列（先頭の 0 を保つ文字列）、message は BIZ の文のまま
+        // 候補はキーと品名の配列（先頭の 0 を保つ文字列）、message は BIZ の文のまま
         let message = "この元JAN（4901234567887）の商品が既に登録されています";
         let candidates = vec![crate::biz::product_service::JanCandidate {
             product_code: "0401234567887".to_string(),

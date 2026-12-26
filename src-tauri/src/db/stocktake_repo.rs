@@ -415,7 +415,7 @@ pub(crate) fn is_count_valued(conn: &DbConnection, count_id: i64) -> Result<bool
     )?)
 }
 
-/// 全部の商品と、取り消していないいちばん新しい計数と、差し替える棚卸しの明細を、商品コードの順で返す（20 §2.11、35）
+/// 全部の商品と、取り消していないいちばん新しい計数と、差し替える棚卸しの明細を、商品名の順で返す（20 §2.11、35）
 pub(crate) fn list_targets(
     conn: &DbConnection,
     stocktake: &Stocktake,
@@ -433,7 +433,7 @@ pub(crate) fn list_targets(
          LEFT JOIN stocktake_items prev
            ON prev.stocktake_id = ?1 AND prev.product_code = p.product_code
          LEFT JOIN stock_counts pc ON pc.id = prev.count_id
-         ORDER BY p.product_code",
+         ORDER BY p.name, p.product_code",
     )?;
     let rows = stmt
         .query_map([stocktake.replaces_id], |row| {
@@ -478,7 +478,7 @@ fn count_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<StockCou
     }))
 }
 
-/// 終えた棚卸しの評価の行を、商品コードの順で返す（進行中なら空。20 §2.11）
+/// 終えた棚卸しの評価の行を、商品名の順で返す（進行中なら空。20 §2.11）
 pub(crate) fn list_stocktake_items(
     conn: &DbConnection,
     stocktake_id: i64,
@@ -493,7 +493,7 @@ pub(crate) fn list_stocktake_items(
          JOIN departments d ON d.id = p.department_id
          LEFT JOIN stock_counts c ON c.id = si.count_id
          WHERE si.stocktake_id = ?1
-         ORDER BY si.product_code",
+         ORDER BY p.name, si.product_code",
     )?;
     let rows = stmt
         .query_map([stocktake_id], |row| {
@@ -539,10 +539,10 @@ pub(crate) fn find_stock_copy(
     }
 }
 
-/// 写しが要再確認（`stock_recheck = 1`）の商品コードを商品コードの順で返す（35「読取り」）
+/// 写しが要再確認（`stock_recheck = 1`）の商品のキーを商品名の順で返す（35「読取り」）
 pub(crate) fn list_recheck_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT product_code FROM products WHERE stock_recheck = 1 ORDER BY product_code",
+        "SELECT product_code FROM products WHERE stock_recheck = 1 ORDER BY name, product_code",
     )?;
     let rows = stmt
         .query_map([], |row| row.get(0))?
@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn test_list_stocktake_items_req205_basic() {
-        // REQ-205: 商品コードの順で、その棚卸しの明細だけを返す（数えていない廃番は計数なし）
+        // REQ-205: 商品名の順で、その棚卸しの明細だけを返す（数えていない廃番は計数なし）
         let (_dir, conn) = setup_test_db();
         for code in ["LS-001", "LS-002", "LS-003"] {
             seed_product(&conn, code);
@@ -916,7 +916,7 @@ mod tests {
 
     #[test]
     fn test_list_targets_req205_all_products() {
-        // REQ-205: 通常・廃番・廃番で在庫 0 の全部が対象になり、商品コードの順で返る
+        // REQ-205: 通常・廃番・廃番で在庫 0 の全部が対象になり、商品名の順で返る
         let (_dir, conn) = setup_test_db();
         assert!(!any_product(&conn).unwrap());
         seed_product_custom(&conn, "EP-003", true, 0, 100, 1);

@@ -199,8 +199,8 @@ fn mnt_rejects_direct_and_grouped_biz_imports() {
     let file = dir.path().join("restore.rs");
     for source in [
         "fn f() { let v = vec![crate::biz::x()]; }",
-        "fn f() { let _rule = crate::biz::instore_code::allows_pair; }",
-        "fn f() { use crate::{db::DbError, biz::{instore_code::allows_pair as rule}}; }",
+        "fn f() { let _rule = crate::biz::instore_code::is_valid_sales_number; }",
+        "fn f() { use crate::{db::DbError, biz::{instore_code::is_valid_sales_number as rule}}; }",
     ] {
         fs::write(&file, source).unwrap();
         assert_eq!(find_forbidden_imports(&file, &["biz"]).len(), 1, "{source}");

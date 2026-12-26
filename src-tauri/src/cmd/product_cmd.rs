@@ -2,9 +2,8 @@
 //!
 //! docs/function-design/40-cmd-product.md §5.4 + 42-cmd-sales-stocktake.md §22.6 に基づく実装。
 
-use crate::biz::instore_csv;
 use crate::biz::product_service::batch;
-use crate::biz::product_service::{self, ImportRow, PartnerKind};
+use crate::biz::product_service::{self, PartnerKind};
 use crate::biz::{
     Department, PaginatedResult, ProductSearchQuery, ProductWithRelations, Supplier, Wholesaler,
 };
@@ -339,26 +338,6 @@ pub fn get_product(
 // 一括インポート（§22.6）
 // ---------------------------------------------------------------------------
 
-/// 商品マスタCSVのプレビューを返す（読み取り専用）
-///
-/// ファイル内容を解析し、有効行・エラー行・重複行に分類して返す。
-/// DB書込みは行わない。
-#[tauri::command]
-#[specta::specta]
-pub fn preview_import(
-    state: State<AppState>,
-    file_bytes: Vec<u8>,
-) -> Result<product_service::ImportPreview, CmdError> {
-    if file_bytes.len() > constants::CSV_IMPORT_FILE_SIZE_LIMIT {
-        return Err(CmdError::import_file_too_large());
-    }
-    let conn = state
-        .db
-        .lock()
-        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
-}
-
 /// 商品 CSV の各行を、店の商品と並べて返す（読み取り専用。30 §4.8.1）
 #[tauri::command(async)]
 #[specta::specta]
@@ -374,107 +353,6 @@ pub fn preview_product_csv(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     product_service::csv_rows::preview_product_csv(&conn, &file_bytes).map_err(CmdError::from)
-}
-
-/// アプリのデータの保存先（番号入りCSV の置き場の親）
-fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CmdError> {
-    use tauri::Manager;
-    app.path()
-        .app_data_dir()
-        .map_err(|error| CmdError::internal("アプリデータの保存先を取得できません", error))
-}
-
-/// 番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
-///
-/// 40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
-/// 成功時はファイル名・照合した行数・写しの SHA-256（copy_sha256）を返す
-#[tauri::command]
-#[specta::specta]
-pub fn prepare_instore_code_csv(
-    state: State<AppState>,
-    app: tauri::AppHandle,
-    file_bytes: Vec<u8>,
-    external_numbers: String,
-) -> Result<instore_csv::PreparedInstoreCsv, CmdError> {
-    let app_data_dir = app_data_dir(&app)?;
-    let mut conn = state
-        .db
-        .lock()
-        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    instore_csv::prepare_instore_code_csv(&mut conn, &app_data_dir, &file_bytes, &external_numbers)
-        .map_err(CmdError::from)
-}
-
-/// 準備に成功した番号入りCSV の一覧（新しい順）
-///
-/// 40-cmd-product.md §5.4
-#[tauri::command]
-#[specta::specta]
-pub fn list_prepared_instore_csvs(
-    app: tauri::AppHandle,
-) -> Result<Vec<instore_csv::PreparedInstoreCsvEntry>, CmdError> {
-    instore_csv::list_prepared_instore_csvs(&app_data_dir(&app)?).map_err(CmdError::from)
-}
-
-/// 準備直後または一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
-///
-/// 40-cmd-product.md §5.4
-#[tauri::command]
-#[specta::specta]
-pub fn preview_prepared_instore_csv(
-    state: State<AppState>,
-    app: tauri::AppHandle,
-    file_name: String,
-    expected_sha256: Option<String>,
-) -> Result<product_service::ImportPreview, CmdError> {
-    let file_bytes = instore_csv::read_prepared_instore_csv(
-        &app_data_dir(&app)?,
-        &file_name,
-        expected_sha256.as_deref(),
-    )
-    .map_err(CmdError::from)?;
-    let conn = state
-        .db
-        .lock()
-        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::preview_import(&conn, &file_bytes).map_err(CmdError::from)
-}
-
-/// 一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
-///
-/// 40-cmd-product.md §5.4
-#[tauri::command]
-#[specta::specta]
-pub fn export_prepared_instore_csv(
-    app: tauri::AppHandle,
-    file_name: String,
-    destination_path: String,
-) -> Result<(), CmdError> {
-    instore_csv::export_prepared_instore_csv(
-        &app_data_dir(&app)?,
-        &file_name,
-        std::path::Path::new(&destination_path),
-    )
-    .map_err(CmdError::from)
-}
-
-/// プレビュー済みの一括インポートを確定する
-///
-/// valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
-#[tauri::command]
-#[specta::specta]
-pub fn commit_import(
-    state: State<AppState>,
-    valid_rows: Vec<ImportRow>,
-    overwrite_codes: Vec<String>,
-    external_numbers: String,
-) -> Result<product_service::ProductImportResult, CmdError> {
-    let mut conn = state
-        .db
-        .lock()
-        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::commit_import(&mut conn, valid_rows, overwrite_codes, &external_numbers)
-        .map_err(CmdError::from)
 }
 
 // ---------------------------------------------------------------------------
@@ -503,34 +381,26 @@ mod tests {
             }))
         };
         let null = serde_json::Value::Null;
-        let target =
-            serde_json::json!({ "product_code": "2402000010016", "instore_code": "2402000010016" });
-        let kept = create("01234565".into(), target).unwrap();
+        let kept = create("01234565".into(), "K-1".into()).unwrap();
         assert_eq!(kept.jan_code.as_deref(), Some("01234565"));
-        assert_eq!(kept.reregister.unwrap().instore_code, "2402000010016");
+        assert_eq!(kept.reregister.as_deref(), Some("K-1"));
         assert_eq!(create(null.clone(), null.clone()).unwrap().jan_code, None);
-        assert!(create(1234565.into(), null.clone()).is_err());
-        let numeric =
-            serde_json::json!({ "product_code": "K-1", "instore_code": 2402000010016_i64 });
-        assert!(create(null.clone(), numeric).is_err());
+        assert!(create(1234565.into(), null).is_err());
+        let update = |jan_code: serde_json::Value| {
+            serde_json::from_value::<product_service::ProductUpdateRequest>(
+                serde_json::json!({ "jan_code": jan_code }),
+            )
+        };
+        assert_eq!(
+            update("01234565".into()).unwrap().jan_code,
+            Some(Some("01234565".to_string()))
+        );
+        assert!(update(1234565.into()).is_err());
 
-        // 取込みの行: preview が返した値を、確定がそのまま受ける
-        let row = serde_json::json!({
-            "line_no": 2, "product_code": "01234565", "name": "合成", "department_id": 1,
-            "selling_price": 500, "cost_price_centi": 300, "tax_rate": "10", "stock_unit": null,
-            "initial_stock": null, "jan_code": null, "maker_code": null, "supplier_id": null,
-            "instore_code": "2402000010016", "warnings": [],
-        });
-        let parsed: product_service::ImportRow = serde_json::from_value(row.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&parsed).unwrap(), row);
-        let mut numeric_row = row.clone();
-        numeric_row["instore_code"] = 2402000010016_i64.into();
-        assert!(serde_json::from_value::<product_service::ImportRow>(numeric_row).is_err());
-
-        // 復元の欠落品: 画面が保存し直す JSON（43 §43.9）と同じ形で、元JAN の先頭の 0 と null、
+        // 復元で消えた商品: 画面が読む JSON（43 §43.9）と同じ形で、番号と元JAN の先頭の 0 と null、
         // 入れ子の復元の前の値の 1 組（43 §43.9 の `RestorePreviousProduct`）を保つ
         let missing = serde_json::json!([
-            { "product_code": "K-1", "instore_code": "2402000010016", "has_reservation": true,
+            { "product_code": "K-1", "instore_code": "2402000000017",
               "previous": {
                   "name": "合成", "jan_code": "01234565", "department_name": "ヘア雑貨",
                   "supplier_name": null, "selling_price": 500, "cost_price_centi": 8333,
@@ -538,73 +408,11 @@ mod tests {
                   "stock_range": { "low": -200, "high": 0 }, "maker_code": null,
                   "is_discontinued": true,
               } },
-            { "product_code": "2402000020015", "instore_code": "2402000020015", "has_reservation": false,
-              "previous": null },
+            { "product_code": "K-2", "instore_code": null, "previous": null },
         ]);
         let parsed: Vec<crate::mnt::backup::RestoreMissingProduct> =
             serde_json::from_value(missing.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), missing);
-
-        // 復元で元JAN を空にした品（71 §71.7、TD-1278）: 画面が読む JSON と同じ形で、番号は文字列、品名の null を保つ
-        let cleared = serde_json::json!([
-            { "product_code": "A-1", "name": "合成A", "number": "2402000010016",
-              "holder_product_code": "K-1", "holder_name": "合成B" },
-            { "product_code": "A-2", "name": "合成C", "number": "2402000020015",
-              "holder_product_code": "2402000020015", "holder_name": null },
-        ]);
-        let parsed: Vec<crate::mnt::backup::RestoreJanClearedProduct> =
-            serde_json::from_value(cleared.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&parsed).unwrap(), cleared);
-    }
-
-    #[test]
-    fn test_preview_import_req104_empty_file_validation() {
-        // REQ-104 / BIZ-01-VAL-D1: 実CMDを空bytesで呼び、wire tripleを独立転記で固定する。
-        let (_dir, conn) = setup_test_db();
-        let app = tauri::test::mock_builder()
-            .manage(AppState {
-                db: Mutex::new(conn),
-            })
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-
-        let err = preview_import(app.state::<AppState>(), vec![]).unwrap_err();
-
-        assert_eq!(err.kind, CmdErrorKind::Validation);
-        assert_eq!(err.message, "ファイルが空です");
-        assert_eq!(err.field, None);
-    }
-
-    #[test]
-    fn test_import_products_req104_rejects_oversize_file() {
-        // REQ-104 / UI-01c-D15: 上限ちょうどは CMD guard を通過し、+1 は CMD で早期拒否する。
-        let (_dir, conn) = setup_test_db();
-        let app = tauri::test::mock_builder()
-            .manage(AppState {
-                db: Mutex::new(conn),
-            })
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-
-        let mut boundary = vec![0xEF, 0xBB, 0xBF];
-        boundary.extend_from_slice(
-            "商品コード,商品名,部門ID,売価,原価,税率\nPI-001,商品,1,500,300,10\n".as_bytes(),
-        );
-        boundary.resize(crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT, b'\n');
-        let boundary_result = preview_import(app.state::<AppState>(), boundary);
-        assert!(
-            boundary_result.is_ok(),
-            "上限ちょうどの有効CSVは受理されるべき: {boundary_result:?}"
-        );
-
-        let err = preview_import(
-            app.state::<AppState>(),
-            vec![0; crate::constants::CSV_IMPORT_FILE_SIZE_LIMIT + 1],
-        )
-        .unwrap_err();
-        assert_eq!(err.kind, CmdErrorKind::Validation);
-        assert_eq!(err.message, "ファイルサイズが上限(20MB)を超えています");
-        assert_eq!(err.field, None);
     }
 
     #[test]

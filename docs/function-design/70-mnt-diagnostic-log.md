@@ -321,7 +321,7 @@ tracing::warn!(error = %e, "操作ログ記録に失敗");
 #### 70.7.3 BIZ層: INFO/WARNログの追加
 
 **INFOログ追加箇所**（主要処理の完了記録）:
-- `biz/product_service.rs`: create_product完了、commit_import完了
+- `biz/product_service.rs`: create_product完了
 - `biz/stocktake_service.rs`: 棚卸し開始、棚卸し確定
 - `biz/integrity_service.rs`: 整合性チェック完了（不整合件数含む）
 
@@ -392,7 +392,7 @@ tracing::info!(
 #### 手動検証
 
 - アプリの起動後に、`app_data/logs/` ディレクトリにログファイルが存在すること
-- エラーになる操作（存在しない商品コードの検索等）で、ERROR レベルが記録されること
+- エラーになる操作（無い商品の読取り等）で、ERROR レベルが記録されること
 - 在庫がマイナスになる操作で、WARN レベルが記録されること
 
 ---

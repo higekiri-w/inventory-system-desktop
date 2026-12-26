@@ -65,11 +65,11 @@ struct CmdError {
 BizError → CmdError の変換ルール:
 - BizError::ValidationFailed(msg) → CmdError { kind: CmdErrorKind::Validation, message: msg, field: None }
 - BizError::ValidationFailedAt { message, field } → CmdError { kind: CmdErrorKind::Validation, message, field: Some(field) }
-- BizError::DuplicateProductCode(code) → CmdError { kind: CmdErrorKind::Duplicate, message: "この商品コードは既に使用されています: {code}" }
+- BizError::JanCandidates { message, candidates } → CmdError { kind: CmdErrorKind::Duplicate, message, field: Some("jan_code"), jan_candidates: Some(candidates) }（同じ元JAN の商品。§5.3）
 - BizError::NotFound(msg) → CmdError { kind: CmdErrorKind::NotFound, message: msg }
 - BizError::DatabaseError(_) → CmdError { kind: CmdErrorKind::Internal, message: "データベースエラーが発生しました。もう一度お試しください", error_id: Some(発行) }
 - BizError::StocktakeGuard { message, recovery } → CmdError { kind: CmdErrorKind::StocktakeGuard, message, stocktake_recovery: Some(recovery) }（冒頭の D-118 の節）
-- BizError::ImportError(msg) → CmdError { kind: CmdErrorKind::ImportError, message: msg }（商品 CSV の読取りと番号入り CSV の準備の失敗。画面が「ファイルを選び直す」を案内するために validation と分ける）
+- BizError::ImportError(msg) → CmdError { kind: CmdErrorKind::ImportError, message: msg }（商品 CSV の読取りの失敗。画面が「ファイルを選び直す」を案内するために validation と分ける）
 - BizError::IdempotencyConflict(msg) → CmdError { kind: CmdErrorKind::IdempotencyConflict, message: msg }
 
 #### 商品の表（CMD-01、REQ-101・103、D-191）
@@ -81,10 +81,11 @@ fn get_unconfirmed_product_batch(state: State<AppState>) -> Result<Option<batch:
 fn acknowledge_product_batch(state: State<AppState>, idempotency_key: String) -> Result<(), CmdError>
 ```
 
-- `lookup_product_number(number)` は文字列を受け、[20](20-io-product-repo.md) の完全一致を返す。商品コード・元JAN・店内コードと一致種別を保ち、廃番を示す。UI は入庫候補と登録確認を分ける。検索失敗は空配列に置き換えない。
-- `create_product_batch(req)` は `ProductBatchRequest` として `idempotency_key` と順序付き `rows`、別品と確認した群 `confirmations` を受ける。行は `row_id`（表内で一意の文字列）、単品の新規商品項目、任意の `initial_stock`。`price_changes` は店の商品の売価・原価の直しで、1 件は `product_code` と `selling_price`・`cost_price_centi`（null の項目には触れない。[30](30-biz-product-service.md) §4.8.1）。`rows` と `price_changes` は片方が空でもよく、両方が空なら断る。単品の再送キー・再登録指定・候補キーは行に持たない。確認は元JANごとの既存商品キーと今回の行IDの集合。未確認のJANを番号なしの null に置き換えない。番号は文字列、数量・価格は単品と同じ整数。検証は BIZ に委ねる。
-- `get_unconfirmed_product_batch` は未確認の単独表だけをキー・登録時刻・保存した結果とともに返す。正常に読み終えて該当なしの場合だけ空とする。`acknowledge_product_batch` は表示したキーが一致する単独表だけを確認済みにする。同じ確認の再送は安全に受け、古いキーで次の結果を消さない。どちらも登録や再発番を行わない。JAN なしでの確定直後に終了し、次回の表で同じ番号に辿れること、再送・古い確認・連打・読取り失敗・単品との混同を検査する。
-- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（未割当は null）、確定時の販売番号 `sales_number`、新たに番号が付いた既存品と警告、値の変わった直し `price_changes`（キー・商品名・売価と原価の前と後）。直しの error の欄の名は `<キー>.price` とし、文にキーを出さない。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
+- 番号は元JAN（`jan_code`）と店内コード（`instore_code`）を画面に出す。商品のキー（`product_code`）は、画面が次の要求で送り返すためだけに持ち、描かない（D-214）。画面をつなぐ PR が、描いていないことを確かめる。
+- `lookup_product_number(number)` は文字列を受け、元JAN か店内コードが完全一致する商品を全部、商品名の順で返す（[20](20-io-product-repo.md)）。廃番を示す。UI は入庫候補と登録確認を分ける。検索失敗は空配列に置き換えない。
+- `create_product_batch(req)` は `ProductBatchRequest` として `idempotency_key` と順序付き `rows`、別品と確認した群 `confirmations` を受ける。行は `row_id`（表内で一意の文字列）、単品の新規商品項目、任意の `initial_stock`。`price_changes` は店の商品の売価・原価の直しで、1 件は `product_code` と `selling_price`・`cost_price_centi`（null の項目には触れない。[30](30-biz-product-service.md) §4.8.1）。`rows` と `price_changes` は片方が空でもよく、両方が空なら断る。単品の再送キー・入れ直しの指定・候補キーは行に持たない。確認は元JANごとの既存商品のキーと今回の行IDの集合。未確認のJANを番号なしの null に置き換えない。番号は文字列、数量・価格は単品と同じ整数。検証は BIZ に委ねる。
+- `get_unconfirmed_product_batch` は未確認の単独表だけをキー・登録時刻・保存した結果とともに返す。正常に読み終えて該当なしの場合だけ空とする。`acknowledge_product_batch` は表示したキーが一致する単独表だけを確認済みにする。同じ確認の再送は安全に受け、古いキーで次の結果を消さない。どちらも登録や番号付けを行わない。JAN なしでの確定直後に終了し、次回の表で同じ番号に辿れること、再送・古い確認・連打・読取り失敗・単品との混同を検査する。
+- `ProductBatchResult` は入力順の `row_id`・`product_code`・`instore_code`（付かなければ null）、確定時の販売番号 `sales_number`、値の変わった直し `price_changes`（キー・商品名・売価と原価の前と後）。直しの error の欄の名は `<キー>.price` とし、文にキーを出さない。エラーでは行ID・欄・理由、候補差戻しでは現在の候補を識別できるようにする。コマンドは [44 §23.13](44-cmd-inventory.md) と同じ両登録と bindings の生成を行う。
 
 ### 5.4 各コマンドの関数仕様
 
@@ -330,29 +331,17 @@ struct PriceHistoryEntry {
 
 #### get_product コマンド
 
-get_productは不変キー完全一致、search_products は20 §2.3を使い、元JANと店内コード（未割当はnull）を含める。
+get_product はキーの完全一致、search_products は20 §2.3を使い、元JANと店内コード（無ければ null）を含める。
 
 **処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果）。
 
-#### prepare_instore_code_csv・preview_import・preview_product_csv・commit_import
-
-`prepare_instore_code_csv` は対象CSVと対象外番号を30 §4.8に渡す。写しが `CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、大きさの超過を返し、保存・一覧追加・予約確定は行わない。読戻しの不一致は30 §4.8の理由と位置（値なら行と欄、列数か引用符が合わないなら該当行）を返し、一覧・予約を増やさない。成功時はファイル名、照合した行数と写しの SHA-256 を返す。
-
-一覧は `{app_data}/product-csv/` の準備に成功した写しを新しい順に返す。「USB などへ書き出す」は選択行と同じバイト列を外部の保存先へ写す（仮 file に全部を書いてから置き換え、失敗しても保存先に元からある file を変えない）。previewは任意の「店内コード」列を文字列で保ち、commitは上書き・割当を再照合する。
+#### preview_product_csv
 
 ```rust
-fn prepare_instore_code_csv(state: State<AppState>, app: AppHandle, file_bytes: Vec<u8>, external_numbers: String) -> Result<PreparedInstoreCsv, CmdError>
-fn list_prepared_instore_csvs(app: AppHandle) -> Result<Vec<PreparedInstoreCsvEntry>, CmdError>
-fn preview_prepared_instore_csv(state: State<AppState>, app: AppHandle, file_name: String, expected_sha256: Option<String>) -> Result<ImportPreview, CmdError>
-fn export_prepared_instore_csv(app: AppHandle, file_name: String, destination_path: String) -> Result<(), CmdError>
 fn preview_product_csv(state: State<AppState>, file_bytes: Vec<u8>) -> Result<ProductCsvPreview, CmdError>
 ```
 
-- 準備と確定の `external_numbers` は元表の対象外の行の外部番号を 1 行 1 番号で並べた文字列（空でよい。先頭の 0 を保つ）。数字でない行は行を示して `validation` で拒む。確定時の引数と変換は [42 §22.6](42-cmd-sales-stocktake.md#commit_import) に従う。照合だけに使い、写しや商品には保存しない。
-- `PreparedInstoreCsv { file_name, row_count, copy_sha256 }`（`row_count` は読み戻して照合した行数、`copy_sha256` はそのときの写しの SHA-256 を小文字の16進文字列で表した全64桁）、`PreparedInstoreCsvEntry { file_name, created_at }`（`created_at` は `YYYY-MM-DD HH:MM:SS`）。
-- `prepare_instore_code_csv` の採番前・採番後の番号衝突に限り、`BizError::ValidationFailedAt` から `CmdError` の `kind=validation`、`field=file_bytes` を返す（TD-1350・1351）。対象外番号の書式不正は `validation` で `field` なし、写しの保存失敗は `import_error` のまま。30 §4.3・§4.8で検出した衝突の全件を、元の行番号を添えて改行で区切った `message` にする。確定の拒否は30 §4.9の先頭の理由を返す。
-- `preview_import` は、`file_bytes` が `constants::CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、BIZ を呼ぶ前に `validation` で断る。BIZ も同じ上限で断る（[30](30-biz-product-service.md) §4.8、D-054）。画面だけで断ると、command を直に呼んだときに抜ける。
-- `preview_prepared_instore_csv` は準備直後または一覧で選んだ写しを読み直し、`preview_import` と同じ `ImportPreview` を返す（番号の検査の試しの書込みは必ず戻す。DBは変わらない）。`file_name` は置き場の中の `.csv` の名前だけを受け、区切り・上の階層を含む名前は `validation` で拒む。
-- 準備直後とその再試行は `expected_sha256` に準備結果の `copy_sha256` を渡す。一覧の閲覧だけは null。検査は BIZ（30 §4.8）の `read_prepared_instore_csv` で、読み込んだ写しの SHA-256 と文字列で完全一致するかを確かめる。値が不正または不一致なら `validation`・`field=expected_sha256` で「準備したときとファイルの内容が違います。元のCSVを選び直して、もう一度準備してください。」を返し、preview しない。予約や写しは変更しない。これは読取り間の取り違えを防ぐ照合で、確定時は引き続き §4.9（30）の検査を通す。
-- `preview_product_csv` は、商品 CSV の各行を店の商品と並べて `ProductCsvPreview { rows, shop, error_rows }` を返す（[30](30-biz-product-service.md) §4.8.1）。DB は変えない。大きさは `preview_import` と同じく、DB の lock と BIZ の前に断る。全商品を読むので、main thread で動かさない（`#[tauri::command(async)]`）。
-- 写しの名前は `product-csv-<作成日時>-<内容hashの先頭8桁>.csv`。30 §4.8 の条件で同一の写しを再利用するときだけ一覧を増やさない。元CSVが同じでも既存の写しの内容が変わっていれば、別の写しを作る。
+商品 CSV の各行を店の商品と並べて `ProductCsvPreview { rows, shop, error_rows }` を返す（[30](30-biz-product-service.md) §4.8・§4.8.1）。DB は変えない。確定は `create_product_batch` が受ける。
+
+- `file_bytes` が `constants::CSV_IMPORT_FILE_SIZE_LIMIT` を超えたら、DB の lock と BIZ の前に `validation` で断る。BIZ も同じ上限で断る（D-054）。画面だけで断ると、command を直に呼んだときに抜ける。
+- 全商品を読むので、main thread で動かさない（`#[tauri::command(async)]`）。

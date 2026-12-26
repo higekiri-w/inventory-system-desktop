@@ -14,7 +14,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 
 ### CMD-01: 商品コマンド群
 
-`create_product`・`search_products`・`get_product` と商品 CSV の `prepare_instore_code_csv`・`list_prepared_instore_csvs`・`preview_prepared_instore_csv`・`export_prepared_instore_csv`・`preview_import`・`preview_product_csv`・`commit_import` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
+`create_product`・`search_products`・`get_product` と商品 CSV の `preview_product_csv` は [40 §5.4](../function-design/40-cmd-product.md#54-各コマンドの関数仕様)。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -60,7 +60,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 ### CMD-10: 棚卸しコマンド群
 
-番号から商品を引く道は、棚卸しでなく商品の読取りに置く（D-188・D-203）。
+番号から商品を引く道は、棚卸しでなく商品の読取りに置く（D-203・D-214）。
 
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
@@ -81,7 +81,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 
 ### CMD-11: 設定・ログコマンド群
 
-`restore_backup` は [43 §43.9](../function-design/43-cmd-settings-log.md#439-restore_backup)、`run_integrity_check` は [42 §22.7](../function-design/42-cmd-sales-stocktake.md#run_integrity_check)、割当の診断は [36 §21](../function-design/36-biz-integrity-check.md)。
+`restore_backup` は [43 §43.9](../function-design/43-cmd-settings-log.md#439-restore_backup)、`run_integrity_check` は [42 §22.7](../function-design/42-cmd-sales-stocktake.md#run_integrity_check)。
 
 | コマンド名 | 入力 | 呼び出すBIZ/MNT/IO | 出力 |
 |-----------|------|-----------|------|

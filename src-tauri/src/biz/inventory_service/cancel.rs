@@ -10,14 +10,14 @@ use crate::db::inventory_common::{get_record_cancel, mark_record_canceled};
 use crate::db::inventory_repo::{self, ReferenceType};
 use crate::db::{product_repo, system_repo, DbConnection, DbError};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::common::{negative_stock_warning_message, StockChangeOutcome};
 
 /// 記録の取消の結果（31 §12.6c）
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct RecordCancelResult {
-    /// 取消で在庫が負になった商品の文（作成と同じ文。商品コードの順・重複なし）
+    /// 取消で在庫が負になった商品の文（作成と同じ文。商品名の順・重複なし）
     pub stock_warnings: Vec<String>,
 }
 
@@ -81,25 +81,25 @@ pub fn cancel_inventory_record(
         )));
     }
 
-    // 5. movement を無効にし、その商品を重複なく商品コードの順に求め直す。
+    // 5. movement を無効にし、その商品を重複なく求め直す。
     //    求め直しの上限の error は TX 全体を戻す
     let voided = inventory_repo::void_movements_by_reference(&tx, record_type, record_id)?;
     let codes: BTreeSet<&str> = voided.iter().map(String::as_str).collect();
     // 6. 求め直した在庫が負の商品を知らせる（止めない。INV-3）
-    let mut stock_warnings = Vec::new();
+    let mut stock_warnings = BTreeMap::new();
     for code in codes {
         let stock_after = recompute_stock(&tx, code)?.stock;
         if stock_after < 0 {
             let product = product_repo::find_by_product_code(&tx, code)?
-                .ok_or_else(|| BizError::NotFound(format!("商品が見つかりません: {code}")))?;
-            stock_warnings.push(negative_stock_warning_message(
-                code,
-                &StockChangeOutcome {
-                    stock_after,
-                    negative_stock_warning: true,
-                    stock_unit: product.product.stock_unit,
-                },
-            ));
+                .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
+            let outcome = StockChangeOutcome {
+                product_name: product.product.name,
+                stock_after,
+                negative_stock_warning: true,
+                stock_unit: product.product.stock_unit,
+            };
+            let message = negative_stock_warning_message(&outcome);
+            stock_warnings.insert((outcome.product_name, code), message);
         }
     }
 
@@ -120,7 +120,10 @@ pub fn cancel_inventory_record(
 
     // 8. COMMIT
     tx.commit().map_err(DbError::from)?;
-    Ok(RecordCancelResult { stock_warnings })
+    Ok(RecordCancelResult {
+        // 商品名の順、同じ名はキーの順
+        stock_warnings: stock_warnings.into_values().collect(),
+    })
 }
 
 #[cfg(test)]
@@ -875,7 +878,7 @@ mod tests {
         assert_eq!(stock_of(&conn, "CX-SOLD"), -2);
         assert_eq!(
             result.stock_warnings,
-            ["CX-SOLD: 在庫がマイナスになりました（-2）"]
+            ["テスト商品 CX-SOLD: 在庫がマイナスになりました（-2）"]
         );
     }
 }

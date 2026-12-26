@@ -160,9 +160,7 @@ pub(crate) fn recompute_stock(
         check_stock_range(high)?;
     }
     if !inventory_repo::update_stock_quantity(tx, product_code, derived.stock, derived.range)? {
-        return Err(BizError::NotFound(format!(
-            "商品が見つかりません: {product_code}"
-        )));
+        return Err(BizError::NotFound("商品が見つかりません".to_string()));
     }
     Ok(derived)
 }

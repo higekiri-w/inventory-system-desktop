@@ -8,7 +8,6 @@
 |---|---|
 | product_repo の更新型 | `ProductUpdates` は `stock_quantity` を持たない（数量の更新は [21](21-io-inventory-repo.md) の `update_stock_quantity` だけ）。商品の読取りの 4 つ（`find_by_product_code`・`search_products`・`get_stock_detail`・`list_low_stock_products`。`ProductWithRelations` を返す関数）は `stock_recheck`・`stock_range_low`・`stock_range_high` を返す（SELECT の取引先名の後の 3 列で、`get_stock_detail` の最終入庫日はその後ろ）。`Product` を返す読取り（JAN の照合）は写しの 3 列を返さない |
 | 計数の読取り・保存 | [21](21-io-inventory-repo.md) の `insert_stock_count` と `find_latest_stock_count`。棚卸しの表は §2.9・§2.11 |
-| 割当診断 | 36 §21に必要な未割当・衝突を商品キー・番号付きで読む。 |
 
 SQL の失敗・整数の範囲外・FK 違反は DbError として返し、IO で前後や回復の可否を決めない。
 
@@ -75,7 +74,7 @@ fn find_by_product_code(conn: &DbConnection, product_code: &str) -> Result<Optio
 
 #### 番号の完全一致（D-191）
 
-`lookup_product_number` は商品コード・元JAN・店内コードの等価検索の和を不変キーで一意にし、キー順で全件を返す。1品の複数列が一致しても1件。商品キーが共有元JANに一致しても後の色を隠さない。登録時の元JAN照合は廃番を含む `find_by_jan_code` を維持。名前などの部分一致は従来の検索を使う。
+`lookup_product_number` は、元JAN か店内コードが完全一致する商品を、商品名の順（同じ名はキーの順）で全件返す。両方が一致しても1件。商品のキーは見ない（D-214）。登録時の元JAN照合は廃番を含む `find_by_jan_code` を維持。名前などの部分一致は従来の検索を使う。
 
 #### search_products
 
@@ -87,12 +86,12 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 ```
 
 **ProductSearchQuery構造体**:
-- keyword: Option<String>（下記の keyword 条件の 5 列に部分一致。SPEC-PRV-D2）
+- keyword: Option<String>（下記の keyword 条件の 4 列に部分一致。SPEC-PRV-D2）
 - department_id: Option<i64>
 - supplier_id: Option<i64>（`None` なら取引先条件なし）
 - include_unassigned: bool（`supplier_id` 指定時だけ有効。true なら未設定商品も含める）
 - is_discontinued: Option<bool>（Noneなら全件、Some(false)なら現行品のみ）
-- sort_key: SortKey（Name / ProductCode / StockQuantity / SellingPrice）
+- sort_key: SortKey（Name / StockQuantity / SellingPrice）
 - sort_order: SortOrder（Asc / Desc）
 - page: u32（1始まり）
 - per_page: u32（1以上を要求し、D-031 の `PAGINATION_MAX_PER_PAGE = 200` で200上限クランプ）
@@ -100,18 +99,18 @@ fn search_products(conn: &DbConnection, query: &ProductSearchQuery) -> Result<Pa
 **処理ステップ**:
 1. page / per_page の入力ガードを行う（page >= 1、per_page >= 1）。per_page は D-031 の `PAGINATION_MAX_PER_PAGE = 200` でクランプする。(page - 1) * clamped_per_page の overflow は offset 計算時に DbError::QueryFailed。
 2. WHERE句の構築:
-   - keywordは商品名・不変キー・元JAN・店内コード・メーカー品番を同じWHEREで検索し、COUNTとページに共用する。この条件は `push_keyword_condition`（`pub(crate)`）に置き、在庫の履歴の読取り（[21](21-io-inventory-repo.md) の `HistoryFilter`）も語ごとに使う。
+   - keywordは商品名・元JAN・店内コード・メーカー品番を同じWHEREで検索し、COUNTとページに共用する。商品のキーは中の ID なので見ない（`49` のような数字が ID の中の字に当たる）。この条件は `push_keyword_condition`（`pub(crate)`）に置き、在庫の履歴の読取り（[21](21-io-inventory-repo.md) の `HistoryFilter`）も語ごとに使う。
    - department_idがSome → `p.department_id = ?`
    - supplier_idがSome → include_unassigned が true なら `(p.supplier_id = ? OR p.supplier_id IS NULL)`、false なら `p.supplier_id = ?`。supplier_id が None なら flag を無視して条件を加えない（SPEC-PRVB-D1）
    - is_discontinuedがSome → `p.is_discontinued = ?`
 2. COUNT(*) でtotal_countを取得
-3. `search_products` は絞り込み後の各商品を `sort_key` と `sort_order` で並べる。同値なら不変の `product_code` の昇順で順を確定し、ページを切る前に全件に適用する。元JANの一致は順序に使わない（REQ-103、TD-1380）。
+3. `search_products` は絞り込み後の各商品を `sort_key` と `sort_order` で並べる。同値なら商品名の昇順、同じ名なら `product_code` の昇順で順を確定し、ページを切る前に全件に適用する。元JANの一致は順序に使わない（REQ-103、TD-1380）。
 4. LIMIT clamped_per_page OFFSET (page - 1) * clamped_per_page で取得
 5. PaginatedResult { items, total_count, page, per_page: clamped_per_page } を返す
 
 #### list_with_relations
 
-**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが、店の商品と並べるために使う（[30](30-biz-product-service.md) §4.8.1）
+**関数要求**: 廃番を含む全商品を、部門名・取引先名を付けて 1 回で読む。商品 CSV の読取りが店の商品と並べるために使う（[30](30-biz-product-service.md) §4.8.1）。読めない行が 1 つでもあれば、全体を error にする
 
 **シグネチャ**:
 ```
@@ -119,6 +118,19 @@ fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>,
 ```
 
 品名の昇順で返し、同じ品名は `product_code` の昇順にする。列と対応付けは `find_by_product_code` と同じ。
+
+#### salvage_products
+
+**関数要求**: 復元の前の DB は傷んでいることがあるので、読めた分だけを返す。使うのは復元だけ（[71](71-mnt-backup.md) §71.7 手順 2a）
+
+**シグネチャ**:
+```
+fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>)
+```
+
+キー・店内コード・商品のほかの欄は、商品の表の 1 回の走査で、同じ行から採る。2 度読んで突き合わせると、索引や行番号が傷んだときに、別の商品の値が付くため。部門と取引先は、走査を終えてから、名前の列だけを引く。その表が壊れていても、番号を失わないため。走査の途中で引くと、引けなかったときに SQLite が走査の位置を行番号で探し直し、傷んだ行番号では、行が抜けるか、走査が終わらない。商品の欄か名前を読めなければ、商品の全体を `None` にする。読取りが途中で止まれば、そこまでの行と error を返す。SQL では並べず、読んだ後に、品名、キーの順に並べる。SQL で並べると、途中で止まったときに 1 行も返らない。
+
+在るかだけを見る `product_exists` は、行の中身を読まない。戻した DB の行が傷んでいても、復元を止めないため。
 
 #### insert_product
 
@@ -130,7 +142,7 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 ```
 
 **NewProduct構造体**:
-- product_code, jan_code, instore_code（未割当は None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued
+- product_code, jan_code, instore_code（付いていなければ None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued
 
 **処理ステップ**:
 1. INSERT INTO products (...) VALUES (...)を実行
@@ -150,8 +162,9 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpdates) -> Result<bool, DbError>
 ```
 
-**ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
-- instore_code: Option\<String\>（未割当の品に保存する番号。None は既存の割当を保持）
+**ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code, jan_code）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
+- jan_code: Option\<Option\<String\>\>
+- instore_code: Option\<String\>（店内コードの無い商品に付ける番号。None は今の番号を保つ）
 - name: Option\<String\>
 - department_id: Option\<i64\>
 - supplier_id: Option\<Option\<i64\>\>
@@ -176,7 +189,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 
 #### find_by_jan_code
 
-**関数要求**: 元JANは全候補を返す。店内コードは一意検索、指定済みキーは find_by_product_code で完全一致。
+**関数要求**: 同じ元JAN の商品を、廃番も含めて全部返す。店内コードの商品は `find_by_instore_code`（一意）、番号が使われているかだけは `is_number_used`（元JAN か店内コード）で引く。
 
 **シグネチャ**:
 ```
@@ -184,7 +197,7 @@ fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>,
 ```
 
 **処理ステップ**:
-1. SELECT * FROM products WHERE jan_code = ? ORDER BY product_code ASC
+1. SELECT * FROM products WHERE jan_code = ? ORDER BY name ASC, product_code ASC
 2. 結果をVecで返す（0件ならVec空）
 
 **エラーハンドリング**:
@@ -192,7 +205,7 @@ fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>,
 
 #### 前の JAN の別名（IO-01-D5、proposed・未実装、D-122）
 
-`product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の商品 CSV の上書き）が所有する。
+`product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の `update_product`）が所有する。
 
 ```rust
 fn find_jan_alias(conn: &DbConnection, jan_code: &str) -> Result<Option<String>, DbError>
@@ -225,7 +238,7 @@ fn find_department_by_id(conn: &DbConnection, id: i64) -> Result<Option<Departme
 fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, DbError>
 ```
 
-部門の取得は発番欄を公開しない。採番と再送の書込みは master §1 の予約を呼出元TXで扱う。
+店内コードの次の番号と登録の再送表は `instore_code_repo` が持ち、呼出元の TX で書く（[master §1](../db-design/master-tables.md)）。
 
 ### 2.5 product_repo — 取引先リポジトリ（同ファイル内）
 
@@ -358,7 +371,7 @@ fn insert_price_history(conn: &DbConnection, history: &NewPriceHistory) -> Resul
 
 #### list_price_history（SPEC-PRV-D9）
 
-**関数要求**: 商品コードに紐付く価格履歴を新しい順で取得する
+**関数要求**: 商品のキーに紐付く価格履歴を新しい順で取得する
 
 **シグネチャ**:
 ```rust
@@ -622,9 +635,9 @@ pub(crate) fn list_stocktake_items(conn: &DbConnection, stocktake_id: i64) -> Re
 ```
 
 - `is_count_valued`: 終えた棚卸しの明細（差し替えられた棚卸しのものも含む）が、その計数で評価しているか
-- `list_targets`: 全部の商品を、商品コードの順で返す。商品ごとに、取り消していないいちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。その計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
+- `list_targets`: 全部の商品を、商品名の順（同じ名はキーの順）で返す。商品ごとに、取り消していないいちばん新しい計数、それが始めた後のものか（`counted_after_start`）、今の原価と写しの在庫、差し替える棚卸しの明細（計数・原価・初期在庫の選択。無ければ None）を持つ。その計数は商品ごとの `MAX(id)` をまとめて 1 回で求め、商品ごとに読み直さない
 - `insert_stocktake_item`: 終えるときに評価の 1 行を書く。書き換える関数は持たない
-- `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品コードの順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細と、進行中の一覧の前回の数が使う）
+- `list_stocktake_items`: 終えた棚卸しの明細を、評価に使った計数・商品名・部門名・単位と一緒に、商品名の順で返す（進行中なら空。[35](35-biz-stocktake-service.md) §20.6a の記録の詳細と、進行中の一覧の前回の数が使う）
 
 #### find_last_completed_stocktake
 
@@ -648,16 +661,16 @@ pub(crate) fn list_unassigned_receiving_items(conn: &DbConnection, after: &str, 
 pub(crate) fn update_receiving_item_year(conn: &DbConnection, receiving_item_id: i64, cutoff: &str, next_year: bool) -> Result<bool, DbError>
 ```
 
-- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`asked_cutoff`・`next_year`・`receiving_date`・商品コード・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（境 < 届いた日 ≤ 基準日）と、今の境への答えかどうかは SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
+- `list_next_year_candidate_rows`: 取り消していない入庫（`canceled_at IS NULL`）の明細を、入庫の問屋（`wholesaler_id`）のうち境のあるもの（`year_end_cutoff IS NOT NULL`）と products に JOIN し、明細 id・入庫 id・問屋名・境・`asked_cutoff`・`next_year`・`receiving_date`・商品のキー・商品名・数量・単位を、届いた日・明細 id の順で返す。日付の比べ（境 < 届いた日 ≤ 基準日）と、今の境への答えかどうかは SQL に置かず BIZ-06 の `next_year_breakdown` が持つ（[35](35-biz-stocktake-service.md) の「完了」。規則を 2 か所に書かない）
 - `list_wholesaler_cutoffs`: 境のある問屋の `year_end_cutoff`（境のある問屋の有無と、問屋の決まらない入庫の範囲の始まりを BIZ が求める）
-- `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品コード・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
+- `list_unassigned_receiving_items`: 取り消していない `wholesaler_id IS NULL` の入庫のうち `after < receiving_date <= base_date` のものの明細（入庫 id・届いた日・商品のキー・商品名・数量・単位。届いた日・入庫 id・明細 id の順）
 - `update_receiving_item_year`: 明細の `next_year` と `asked_cutoff` を書く。明細が無い・入庫が取り消してある・`cutoff` が問屋の今の境でないときは、書かずに false
 
 #### 要再確認の一覧の読取り（`pub(crate)`）
 
 ```
 pub(crate) fn find_stock_copy(conn: &DbConnection, product_code: &str) -> Result<Option<StockCopyRow>, DbError> // 商品の写し（名前・単位・在庫・要再確認の印と範囲）
-pub(crate) fn list_recheck_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError> // 写しが要再確認の商品コード（商品コードの順。35「読取り」）
+pub(crate) fn list_recheck_product_codes(conn: &DbConnection) -> Result<Vec<String>, DbError> // 写しが要再確認の商品のキー（商品名の順。35「読取り」）
 ```
 
 #### find_all_stock_quantities

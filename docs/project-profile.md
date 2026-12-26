@@ -32,8 +32,8 @@ AI Quality Workflow を inventory-system に適用するための project-local 
 - Stock consistency is based on `products.stock_quantity` and non-voided `inventory_movements`. Automatic repair is not allowed without user confirmation.
 - Inventory operations that write header + items + stock quantity + movement history must be transactional.
 - Operation logs are business audit logs; diagnostic logs are developer-facing file logs. They are separate systems.
-- Product CSV import is `Preview -> Commit`; the commit validates every row again.
-- Product codes are immutable: the JAN of an ordinary product, or an in-store code (`24` + 11 digits, D-188) for shared-JAN and JAN-less products.
+- Product CSV rows are read next to the shop's products; only the rows the user picks are registered, through the same batch registration that validates every row again.
+- Product keys (`product_code`) are immutable internal IDs and are never shown to store staff. Staff read the JAN or the in-store code (`24` + 11 digits), which only JAN-less products get (D-214).
 - Fabric (length) stock uses `m` (stored as integer cm); display and thresholds must respect `stock_unit`.
 - Report CSV exports use UTF-8 BOM for Excel compatibility.
 - `src/lib/bindings.ts` is generated from Rust via tauri-specta and committed. Rust type changes must regenerate and commit this file.
@@ -119,7 +119,7 @@ Project-specific failure modes to test:
 - Tauri `CmdError` mapping and frontend user-facing messages.
 - tauri-specta bindings drift after Rust DTO or command changes.
 - Import-in-progress and unsaved-changes behavior where applicable.
-- UI text matching business meaning, especially "商品コード", "在庫切れ", and "在庫少".
+- UI text matching business meaning, especially "店内コード", "在庫切れ", and "在庫少".
 - Operator-facing status indicators must not be color-only. Tests should assert business labels, roles, icons, or values for states such as "在庫切れ" and "在庫少", not only color classes.
 - Windows native behavior for Japanese input, file dialogs, and L3 operator demo.
 - Windows native L3 for operator-facing UI should include readability and state-distinction checks for the actual non-IT store operator.

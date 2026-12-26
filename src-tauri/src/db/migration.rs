@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜31）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜32）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30, 31] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30, 31, 32] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "a070e9a9c037a60a418a3bd27a7714d1ee4e2719ecfaad95c6112f1c46faa222"
+            "7292e21ce2935fa0f46eac9c2e1c820aeeaf8600260445f6cedf209b8ca306d1"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜31）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜32）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 31);
+        assert!(versions[0] > 32);
     }
 
     #[test]
@@ -857,9 +857,6 @@ mod tests {
                 "departments",
                 "disposal_items",
                 "disposal_records",
-                "instore_code_csv_lines",
-                "instore_code_groups",
-                "instore_code_reservations",
                 "instore_code_sequence",
                 "inventory_movements",
                 "operation_logs",
@@ -1024,14 +1021,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            columns("instore_code_reservations"),
-            [
-                "group_no INTEGER NOT NULL",
-                "branch_no INTEGER NOT NULL",
-                "product_code TEXT NOT NULL",
-                "instore_code TEXT NOT NULL",
-                "created_at TEXT NOT NULL",
-            ]
+            columns("instore_code_sequence"),
+            ["id INTEGER", "next_no INTEGER NOT NULL"]
         );
         assert_eq!(
             columns("disposal_items"),
@@ -1487,65 +1478,23 @@ mod tests {
     }
 
     #[test]
-    fn test_check_constraints_req101_req104_instore_code_tables() {
-        // REQ-101 / REQ-104 / D-188 / MNT-03-D31: 採番の初めの値、予約の一意、番号入り CSV の準備の対応の
-        // 外部キーと主キー。採番表の一式は、読んで書き戻しても変わらない
-        const CODE: &str = "2401000010019";
-        const HASH: &str = "synthetic-hash";
+    fn test_check_constraints_req101_instore_code_tables() {
+        // REQ-101 / D-214 / MNT-03-D31: 次の通し番号は 1 行だけで 1 から始まり、使い切り（上限の次）まで持てる
         let (_dir, conn) = setup_test_db();
         assert_eq!(
-            dump(&conn, "SELECT id, next_group_no FROM instore_code_sequence"),
+            dump(&conn, "SELECT id, next_no FROM instore_code_sequence"),
             [vec![Value::Integer(1), Value::Integer(1)]]
         );
-        let reserve = |branch: i64, product_code: &str, code: &str| {
-            conn.execute(
-                "INSERT INTO instore_code_reservations VALUES (1, ?1, ?2, ?3, '2026-12-01T00:00:00')",
-                params![branch, product_code, code],
-            )
-        };
-        assert_refused(reserve(1, "N-1", CODE), "FOREIGN KEY", "無い仲間");
-        conn.execute("INSERT INTO instore_code_groups VALUES (1, 2)", [])
-            .unwrap();
-        assert_eq!(reserve(1, "N-1", CODE).unwrap(), 1);
-        assert_refused(reserve(2, "N-1", "2401000020018"), "UNIQUE", "同じキー");
-        assert_refused(reserve(2, "N-2", CODE), "UNIQUE", "同じ番号");
-        assert_refused(reserve(2, "N-2", "4901234567894"), "CHECK", "番号の形");
-
-        let line = |line_no: i64, code: &str| {
-            conn.execute(
-                "INSERT INTO instore_code_csv_lines VALUES (?1, ?2, ?3)",
-                params![HASH, line_no, code],
-            )
-        };
-        assert_eq!(line(2, CODE).unwrap(), 1);
-        assert_refused(line(2, CODE), "UNIQUE", "同じ内容の同じ元行");
-        assert_refused(line(9, "2401000090011"), "FOREIGN KEY", "予約に無い番号");
+        let set = |next: i64| conn.execute("UPDATE instore_code_sequence SET next_no = ?1", [next]);
+        assert_eq!(set(100_000_000).unwrap(), 1);
+        for outside in [0, 100_000_001] {
+            assert_refused(set(outside), "CHECK", "通し番号の範囲");
+        }
         assert_refused(
-            conn.execute("DELETE FROM instore_code_reservations", []),
-            "FOREIGN KEY",
-            "対応が指す予約",
+            conn.execute("INSERT INTO instore_code_sequence VALUES (2, 1)", []),
+            "CHECK",
+            "2 行目",
         );
-
-        let tables = || {
-            [
-                "SELECT * FROM instore_code_sequence",
-                "SELECT * FROM instore_code_groups",
-                "SELECT * FROM instore_code_reservations",
-                "SELECT * FROM instore_code_csv_lines",
-            ]
-            .map(|sql| dump(&conn, sql))
-        };
-        let before = tables();
-        let allocation = crate::db::instore_code_repo::read_allocation(&conn).unwrap();
-        crate::db::instore_code_repo::replace_allocation(&conn, &allocation).unwrap();
-        assert_eq!(tables(), before);
-        let by_hash: Vec<_> =
-            crate::db::instore_code_repo::list_reservations_by_csv_hash(&conn, HASH)
-                .unwrap()
-                .into_iter()
-                .map(|(line_no, r)| (line_no, r.product_code, r.instore_code))
-                .collect();
-        assert_eq!(by_hash, [(2, "N-1".to_string(), CODE.to_string())]);
     }
 
     #[test]

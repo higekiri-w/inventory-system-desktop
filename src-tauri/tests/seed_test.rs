@@ -30,6 +30,15 @@ fn seed_populates_products() {
         .query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
         .expect("SELECT products COUNT 失敗");
     assert_eq!(count, PRODUCT_COUNT, "products 件数");
+    // キーは製品と同じ ID の形（番号や部門の略号に見えるものを使わない）
+    let ids: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM products WHERE product_code LIKE '________-____-____-____-____________'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("SELECT キーの形 失敗");
+    assert_eq!(ids, PRODUCT_COUNT);
 }
 
 #[test]

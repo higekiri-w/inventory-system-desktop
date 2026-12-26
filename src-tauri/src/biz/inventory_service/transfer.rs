@@ -129,17 +129,13 @@ pub fn create_transfer(
                 "明細{n}: 数量が大きすぎます"
             )));
         }
+        let product = product_repo::find_by_product_code(conn, &item.product_code)?
+            .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
         // 向きを問わない（減らす商品を同じ記録で増やすことはできない）
         if !seen.insert(item.product_code.as_str()) {
             return Err(BizError::ValidationFailed(format!(
                 "明細{n}: 同じ商品が2回入っています（{}）",
-                item.product_code
-            )));
-        }
-        if product_repo::find_by_product_code(conn, &item.product_code)?.is_none() {
-            return Err(BizError::NotFound(format!(
-                "商品が見つかりません: {}",
-                item.product_code
+                product.product.name
             )));
         }
     }
@@ -172,7 +168,7 @@ pub fn create_transfer(
     };
 
     // 8. 明細ごとに明細と movement（減らす明細は -quantity、増やす明細は +quantity）
-    let mut stock_warnings_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut stock_warnings_map: BTreeMap<(String, String), String> = BTreeMap::new();
     for item in &req.items {
         transfer_repo::insert_transfer_item(
             &tx,
@@ -199,13 +195,11 @@ pub fn create_transfer(
             None,
         )?;
         if outcome.negative_stock_warning {
-            stock_warnings_map.insert(
-                item.product_code.clone(),
-                negative_stock_warning_message(&item.product_code, &outcome),
-            );
+            let message = negative_stock_warning_message(&outcome);
+            stock_warnings_map.insert((outcome.product_name, item.product_code.clone()), message);
         }
     }
-    // 商品コードの昇順・重複なし
+    // 商品名の順、同じ名はキーの順。同じ商品は最後の 1 つ
     let stock_warnings: Vec<String> = stock_warnings_map.into_values().collect();
 
     // 9. 操作ログ
@@ -437,12 +431,12 @@ mod tests {
             (
                 "b4-cross",
                 vec![out("TR-A", 1), into("TR-A", 1)],
-                "明細2: 同じ商品が2回入っています（TR-A）",
+                "明細2: 同じ商品が2回入っています（テスト商品 TR-A）",
             ),
             (
                 "b4-same",
                 vec![out("TR-A", 1), into("TR-B", 1), into("TR-B", 2)],
-                "明細3: 同じ商品が2回入っています（TR-B）",
+                "明細3: 同じ商品が2回入っています（テスト商品 TR-B）",
             ),
         ] {
             let before = write_surface(&conn, &TABLES);
@@ -544,7 +538,7 @@ mod tests {
             req("b8", DATE, vec![out("TR-A", 1), into("TR-NONE", 1)]),
         );
         assert!(
-            matches!(result, Err(BizError::NotFound(ref m)) if m == "商品が見つかりません: TR-NONE"),
+            matches!(result, Err(BizError::NotFound(ref m)) if m == "商品が見つかりません"),
             "{result:?}"
         );
         assert_eq!(write_surface(&conn, &TABLES), before);
@@ -642,8 +636,8 @@ mod tests {
         assert_eq!(
             result.stock_warnings,
             vec![
-                "TR-Y: 在庫がマイナスになりました（-2）".to_string(),
-                "TR-Z: 在庫がマイナスになりました（-2）".to_string(),
+                "テスト商品 TR-Y: 在庫がマイナスになりました（-2）".to_string(),
+                "テスト商品 TR-Z: 在庫がマイナスになりました（-2）".to_string(),
             ]
         );
         let logs: Vec<(String, String, String)> = {

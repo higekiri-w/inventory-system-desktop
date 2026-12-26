@@ -14,21 +14,22 @@ pub(crate) const IDEMPOTENCY_KEY_MAX_LEN: usize = 255;
 /// 共通在庫変動の結果（31-biz-inventory-service.md §12.2）
 #[derive(Debug)]
 pub struct StockChangeOutcome {
+    pub product_name: String,
     pub stock_after: i64,
     pub negative_stock_warning: bool,
     pub stock_unit: ProductStockUnit,
 }
 
 /// 保存の結果の在庫警告の文。長さの商品の在庫は m の形で入れる（SPEC-UNIT-D3 の表の 10）
-pub(super) fn negative_stock_warning_message(
-    product_code: &str,
-    outcome: &StockChangeOutcome,
-) -> String {
+pub(super) fn negative_stock_warning_message(outcome: &StockChangeOutcome) -> String {
     let stock = match stock_unit_kind(outcome.stock_unit) {
         StockUnitKind::Length => format_length_m(outcome.stock_after),
         StockUnitKind::Count => outcome.stock_after.to_string(),
     };
-    format!("{product_code}: 在庫がマイナスになりました（{stock}）")
+    format!(
+        "{}: 在庫がマイナスになりました（{stock}）",
+        outcome.product_name
+    )
 }
 
 /// request_fingerprint を計算する（31-biz-inventory-service.md §12.8。商品の登録の再送も同じ計算を使う。30 §4.2）
@@ -135,7 +136,7 @@ pub(crate) fn apply_stock_change(
 ) -> Result<StockChangeOutcome, BizError> {
     // 1. 商品存在確認
     let product = product_repo::find_by_product_code(conn, product_code)?
-        .ok_or_else(|| BizError::NotFound(format!("商品が見つかりません: {}", product_code)))?;
+        .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
 
     // 2. movement を仮の stock_after（今の写し）で INSERT
     let movement_id = inventory_repo::insert_movement(
@@ -159,6 +160,7 @@ pub(crate) fn apply_stock_change(
 
     // 4. 負在庫警告（INV-3: 処理は止めない）
     Ok(StockChangeOutcome {
+        product_name: product.product.name,
         stock_after,
         negative_stock_warning: stock_after < 0,
         stock_unit: product.product.stock_unit,
@@ -423,7 +425,7 @@ mod tests {
         // Covers: REQ-201, REQ-204, REQ-210
         // FUNC-12.2: 共通在庫変動処理 — update_stock_quantity が false を返す場合（race condition のエッジケース）
         // find→update の間に商品が削除された場合を想定
-        // 直接テストは難しいので、存在しない商品コードでのNotFoundをカバー
+        // 直接テストは難しいので、無い商品の NotFound（文にキーを出さない）を見る
         let (_dir, mut conn) = setup_test_db();
         let tx = conn.transaction().unwrap();
 
@@ -438,7 +440,9 @@ mod tests {
             None,
             None,
         );
-        assert!(matches!(result, Err(BizError::NotFound(_))));
+        assert!(
+            matches!(result, Err(BizError::NotFound(message)) if message == "商品が見つかりません")
+        );
     }
 
     #[test]

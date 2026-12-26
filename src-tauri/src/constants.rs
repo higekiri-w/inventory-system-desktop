@@ -11,10 +11,7 @@ pub(crate) const CSV_IMPORT_FILE_SIZE_LIMIT_MB: usize = 20;
 pub const CSV_IMPORT_FILE_SIZE_LIMIT: usize = CSV_IMPORT_FILE_SIZE_LIMIT_MB * 1024 * 1024;
 
 // --- 商品マスタ ---
-/// 商品コードの長さ上限（BIZ-01-D5）。
-///
-/// UTF-16 code unit で数える。画面も同じ数え方にし、登録できる商品コードを
-/// 探す欄でも打てるようにする（D-151）。
+/// 入庫の下書きに残す、商品を決めた番号（JAN か店内コード）の長さ上限。
 pub const PRODUCT_CODE_MAX_LEN: usize = 100;
 
 // --- 入力の上限と安全な整数の範囲（10-common-rules.md SPEC-UNIT-D11 の続き (a)） ---

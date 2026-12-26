@@ -125,15 +125,13 @@ pub fn create_disposal(
                 i + 1
             )));
         }
-        let product =
-            product_repo::find_by_product_code(conn, &item.product_code)?.ok_or_else(|| {
-                BizError::NotFound(format!("商品が見つかりません: {}", item.product_code))
-            })?;
+        let product = product_repo::find_by_product_code(conn, &item.product_code)?
+            .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
         line_centis.push(cost_line_centi(
             i128::from(item.cost_price_centi),
             item.quantity,
             price_basis_quantity(product.product.stock_unit),
-            &item.product_code,
+            &product.product.name,
         )?);
     }
     // 円の合計は最初の書込みの前に安全な整数の範囲で確かめる（共通規則 (c)、X8）
@@ -165,7 +163,7 @@ pub fn create_disposal(
         Err(e) => return Err(BizError::DatabaseError(e)),
     };
 
-    let mut stock_warnings_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut stock_warnings_map: BTreeMap<(String, String), String> = BTreeMap::new();
     for item in &req.items {
         disposal_repo::insert_disposal_item(
             &tx,
@@ -189,14 +187,12 @@ pub fn create_disposal(
             None,
         )?;
         if outcome.negative_stock_warning {
-            stock_warnings_map.insert(
-                item.product_code.clone(),
-                negative_stock_warning_message(&item.product_code, &outcome),
-            );
+            let message = negative_stock_warning_message(&outcome);
+            stock_warnings_map.insert((outcome.product_name, item.product_code.clone()), message);
         }
     }
 
-    // BTreeMap → Vec（product_code 昇順・重複排除済み）
+    // 商品名の順、同じ名はキーの順。同じ商品は最後の 1 つ
     let stock_warnings: Vec<String> = stock_warnings_map.into_values().collect();
 
     let detail = serde_json::json!({
@@ -623,9 +619,9 @@ mod tests {
         assert_eq!(
             result.stock_warnings,
             vec![
-                "W-CM: 在庫がマイナスになりました（-0.3 m）".to_string(),
-                "W-M: 在庫がマイナスになりました（-0.3 m）".to_string(),
-                "W-PCS: 在庫がマイナスになりました（-2）".to_string(),
+                "テスト商品 W-CM: 在庫がマイナスになりました（-0.3 m）".to_string(),
+                "テスト商品 W-M: 在庫がマイナスになりました（-0.3 m）".to_string(),
+                "テスト商品 W-PCS: 在庫がマイナスになりました（-2）".to_string(),
             ]
         );
     }

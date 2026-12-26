@@ -106,7 +106,7 @@ pub(crate) fn parse_stock_unit(value: String) -> rusqlite::Result<ProductStockUn
     })
 }
 
-/// 商品マスタの行マッピング（products テーブルの 19 カラム）
+/// 商品マスタの行マッピング
 ///
 /// db-design/master-tables.md products
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -174,8 +174,6 @@ pub struct NewProduct {
 /// - `None` → 更新しない
 /// - `Some(None)` → NULLにする
 /// - `Some(Some(v))` → 値を更新
-///
-/// jan_code は商品修正時に変更不可（FUNCTION_DESIGN参照）。
 #[derive(Debug, Default)]
 pub struct ProductUpdates {
     pub jan_code: Option<Option<String>>,
@@ -261,7 +259,7 @@ pub struct PriceHistoryEntry {
 /// 20-io-product-repo.md §2.3 search_products
 #[derive(Debug, serde::Deserialize, specta::Type)]
 pub struct ProductSearchQuery {
-    /// 商品名・不変キー・元JAN・店内コード・メーカー品番の部分一致
+    /// 商品名・元JAN・店内コード・メーカー品番の部分一致
     pub keyword: Option<String>,
     pub department_id: Option<i64>,
     #[serde(default)]
@@ -282,7 +280,6 @@ pub struct ProductSearchQuery {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub enum SortKey {
     Name,
-    ProductCode,
     StockQuantity,
     SellingPrice,
 }
@@ -298,7 +295,7 @@ pub enum SortOrder {
 // 内部ヘルパー
 // ---------------------------------------------------------------------------
 
-/// rusqlite::Row → Product の変換（19カラム、インデックス0〜18）
+/// rusqlite::Row → Product の変換
 fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
     Ok(Product {
         product_code: row.get(0)?,
@@ -319,7 +316,7 @@ fn row_to_product(row: &rusqlite::Row) -> rusqlite::Result<Product> {
     })
 }
 
-/// rusqlite::Row → ProductWithRelations の変換（19カラム + dept_name + supplier_name + 写しの 3 列）
+/// rusqlite::Row → ProductWithRelations の変換（列の並びは `RELATION_COLUMNS`）
 fn row_to_product_with_relations(row: &rusqlite::Row) -> rusqlite::Result<ProductWithRelations> {
     let product = row_to_product(row)?;
     Ok(ProductWithRelations {
@@ -837,7 +834,7 @@ pub fn find_by_product_code(
     product_code: &str,
 ) -> Result<Option<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS} WHERE p.product_code = ?1"
+        "{RELATION_COLUMNS} {RELATION_TABLES} WHERE p.product_code = ?1"
     ))?;
     let mut rows = stmt.query(rusqlite::params![product_code])?;
     match rows.next()? {
@@ -852,32 +849,32 @@ pub(crate) fn lookup_product_number(
     number: &str,
 ) -> Result<Vec<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS}
-        WHERE p.product_code=?1 OR p.jan_code=?1 OR p.instore_code=?1 ORDER BY p.product_code"
+        "{RELATION_COLUMNS} {RELATION_TABLES}
+        WHERE p.jan_code=?1 OR p.instore_code=?1 ORDER BY p.name, p.product_code"
     ))?;
     let rows = stmt.query_map([number], row_to_product_with_relations)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// `row_to_product_with_relations` が読む列の並び（商品 + 部門名 + 取引先名 + 写しの 3 列）
-const SELECT_WITH_RELATIONS: &str =
+const RELATION_COLUMNS: &str =
     "SELECT p.product_code, p.jan_code, p.name, p.department_id, p.supplier_id,
             p.selling_price, p.cost_price_centi, p.tax_rate, p.maker_code,
             p.stock_quantity, p.stock_unit, p.is_discontinued,
             p.created_at, p.updated_at, p.instore_code,
             d.name AS dept_name,
             s.name AS supplier_name,
-            p.stock_recheck, p.stock_range_low, p.stock_range_high
-     FROM products p
+            p.stock_recheck, p.stock_range_low, p.stock_range_high";
+const RELATION_TABLES: &str = "FROM products p
      LEFT JOIN departments d ON p.department_id = d.id
      LEFT JOIN suppliers s ON p.supplier_id = s.id";
 
-/// 店内コードの付いた商品の全件（部門名・取引先名付き。71 §71.7 手順 2a が復元の前の値の 1 組を作る）
-pub(crate) fn list_with_instore_code(
+/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
+pub(crate) fn list_with_relations(
     conn: &DbConnection,
 ) -> Result<Vec<ProductWithRelations>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS} WHERE p.instore_code IS NOT NULL ORDER BY p.product_code"
+        "{RELATION_COLUMNS} {RELATION_TABLES} ORDER BY p.name, p.product_code"
     ))?;
     let rows = stmt
         .query_map([], row_to_product_with_relations)?
@@ -885,17 +882,66 @@ pub(crate) fn list_with_instore_code(
     Ok(rows)
 }
 
-/// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
-pub(crate) fn list_with_relations(
-    conn: &DbConnection,
-) -> Result<Vec<ProductWithRelations>, DbError> {
-    let mut stmt = conn.prepare(&format!(
-        "{SELECT_WITH_RELATIONS} ORDER BY p.name, p.product_code"
-    ))?;
-    let rows = stmt
-        .query_map([], row_to_product_with_relations)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+/// 復元の前の商品の 1 行。傷んだ DB から読むので、読めない欄は None（71 §71.7 手順 2a）
+pub(crate) struct SalvagedProduct {
+    pub product_code: Option<String>,
+    pub instore_code: Option<String>,
+    /// 部門と取引先の名前まで、全部を読めたときだけ
+    pub product: Option<ProductWithRelations>,
+}
+
+/// 復元の前の商品を、傷んだ行と途中で止まる読取りを許して、読めた分だけ返す（品名の順。71 §71.7 手順 2a）。
+/// 商品の欄は、商品の表の 1 回の走査で同じ行から採る（2 度読んで突き合わせると、索引や行番号が傷んだときに、
+/// 別の商品の値が付く）。部門と取引先は、走査を終えてから名前だけを引く（走査の途中でほかの文が error になると、
+/// SQLite が走査の位置を行番号で探し直し、傷んだ行番号では、行が抜けるか、走査が終わらない）。
+/// 2 つ目は、読取りが途中で止まったときの error
+pub(crate) fn salvage_products(conn: &DbConnection) -> (Vec<SalvagedProduct>, Option<DbError>) {
+    let mut found = Vec::new();
+    // SQL で並べると、全部を読み終えるまで 1 行も返らない
+    let stopped = (|| -> Result<(), DbError> {
+        // 部門と取引先の名前の列には、仮の値を置く
+        let mut stmt = conn.prepare(&format!(
+            "{RELATION_COLUMNS} FROM products p, (SELECT '' AS name) d, (SELECT NULL AS name) s"
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            found.push(SalvagedProduct {
+                product_code: row.get(0).ok(),
+                instore_code: row.get(14).ok().flatten(),
+                product: row_to_product_with_relations(row).ok(),
+            });
+        }
+        Ok(())
+    })()
+    .err();
+    let name_of = |table: &str, id: i64| -> rusqlite::Result<Option<String>> {
+        conn.prepare_cached(&format!("SELECT name FROM {table} WHERE id = ?1"))?
+            .query_row([id], |row| row.get(0))
+            .optional()
+    };
+    for row in &mut found {
+        row.product = row.product.take().and_then(|mut found| {
+            found.department_name = name_of("departments", found.product.department_id).ok()??;
+            if let Some(id) = found.product.supplier_id {
+                found.supplier_name = name_of("suppliers", id).ok()?;
+            }
+            Some(found)
+        });
+    }
+    found.sort_by_cached_key(|row| {
+        let name = row.product.as_ref().map(|found| found.product.name.clone());
+        (name, row.product_code.clone())
+    });
+    (found, stopped)
+}
+
+/// キーの商品が在るか。行の中身は読まない（傷んだ行でも答える）
+pub(crate) fn product_exists(conn: &DbConnection, product_code: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM products WHERE product_code = ?1)",
+        [product_code],
+        |row| row.get(0),
+    )?)
 }
 
 /// 商品を1件INSERTする
@@ -934,7 +980,7 @@ pub fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), D
 
 /// jan_code で商品を検索する（複数ヒットの可能性あり）
 ///
-/// ORDER BY product_code ASC で返す。
+/// 品名の順、同じ名はキーの順で返す。
 ///
 /// 20-io-product-repo.md §2.3
 pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>, DbError> {
@@ -943,7 +989,7 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
                 selling_price, cost_price_centi, tax_rate, maker_code,
                 stock_quantity, stock_unit, is_discontinued,
                 created_at, updated_at, instore_code
-         FROM products WHERE jan_code = ?1 ORDER BY product_code ASC",
+         FROM products WHERE jan_code = ?1 ORDER BY name ASC, product_code ASC",
     )?;
     let rows = stmt.query_map(rusqlite::params![jan_code], row_to_product)?;
     let mut products = Vec::new();
@@ -953,8 +999,16 @@ pub fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Produ
     Ok(products)
 }
 
+/// この番号を元JAN か店内コードに持つ商品があるか（30 §4.3 の発番と入れ直し）
+pub(crate) fn is_number_used(conn: &DbConnection, number: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM products WHERE jan_code = ?1 OR instore_code = ?1)",
+        [number],
+        |row| row.get(0),
+    )?)
+}
+
 /// 店内コードで商品を 1 件引く（値があるときだけ一意。20 §2.3）
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn find_by_instore_code(
     conn: &DbConnection,
     instore_code: &str,
@@ -973,7 +1027,7 @@ pub(crate) fn find_by_instore_code(
     }
 }
 
-/// 商品名・商品コード・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
+/// 商品名・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
 /// 商品の検索と在庫の履歴（21 の `HistoryFilter`）が共有する
 ///
 /// 20-io-product-repo.md §2.3
@@ -984,7 +1038,7 @@ pub(crate) fn push_keyword_condition(
 ) {
     let idx = params.len() + 1;
     conditions.push(format!(
-        "(p.name LIKE ?{idx} OR p.product_code LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
+        "(p.name LIKE ?{idx} OR p.jan_code LIKE ?{idx} OR p.instore_code LIKE ?{idx} OR p.maker_code LIKE ?{idx})",
     ));
     params.push(Box::new(format!("%{keyword}%")));
 }
@@ -1044,7 +1098,6 @@ pub fn search_products(
     // ORDER BY句
     let order_column = match query.sort_key {
         SortKey::Name => "p.name",
-        SortKey::ProductCode => "p.product_code",
         SortKey::StockQuantity => "p.stock_quantity",
         SortKey::SellingPrice => "p.selling_price",
     };
@@ -1076,7 +1129,7 @@ pub fn search_products(
          LEFT JOIN departments d ON p.department_id = d.id
          LEFT JOIN suppliers s ON p.supplier_id = s.id
          {where_clause}
-         ORDER BY {order_column} {order_dir}, p.product_code ASC
+         ORDER BY {order_column} {order_dir}, p.name ASC, p.product_code ASC
          LIMIT {per_page} OFFSET {offset}"
     );
     let mut stmt = conn.prepare(&data_sql)?;
@@ -1212,7 +1265,7 @@ pub fn insert_price_history(conn: &DbConnection, history: &NewPriceHistory) -> R
     Ok(())
 }
 
-/// 商品コードに紐付く価格履歴を新しい順で取得する。
+/// 商品のキーに紐付く価格履歴を新しい順で取得する。
 pub fn list_price_history(
     conn: &DbConnection,
     product_code: &str,
@@ -1253,14 +1306,14 @@ pub struct StockCopyRow {
     pub stock_range_high: Option<i64>,
 }
 
-/// 全商品の写しの 4 項目と単位・名前を商品コードの順で取得する（BIZ-07 整合性チェック用）
+/// 全商品の写しの 4 項目と単位・名前を商品名の順で取得する（BIZ-07 整合性チェック用）
 ///
 /// 20-io-product-repo.md の `find_all_stock_quantities` の項
 pub fn find_all_stock_quantities(conn: &DbConnection) -> Result<Vec<StockCopyRow>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT product_code, name, stock_unit, stock_quantity, stock_recheck,
                 stock_range_low, stock_range_high
-         FROM products ORDER BY product_code ASC",
+         FROM products ORDER BY name ASC, product_code ASC",
     )?;
     let rows = stmt
         .query_map([], |row| {
@@ -1681,23 +1734,22 @@ mod tests {
     }
 
     #[test]
-    fn test_find_by_jan_code_req103_multiple_ordered_by_product_code() {
+    fn test_find_by_jan_code_req103_multiple_ordered_by_name() {
         // REQ-103: 商品検索（コード検索/JAN検索/一覧検索/ページング）
-        // FUNC-2.3: find_by_jan_code — 複数ヒット時にORDER BY product_code ASC
+        // FUNC-2.3: find_by_jan_code — 複数ヒット時は品名の順（キーの順ではない）
         let (_dir, conn) = setup_test_db();
-        let mut p1 = create_test_product("FS-0002", "ファスナーB", 19);
+        let mut p1 = create_test_product("FS-0001", "ファスナーB", 19);
         p1.jan_code = Some("4976383999999".to_string());
         insert_product(&conn, &p1).unwrap();
 
-        let mut p2 = create_test_product("FS-0001", "ファスナーA", 19);
+        let mut p2 = create_test_product("FS-0002", "ファスナーA", 19);
         p2.jan_code = Some("4976383999999".to_string());
         insert_product(&conn, &p2).unwrap();
 
         let products = find_by_jan_code(&conn, "4976383999999").unwrap();
         assert_eq!(products.len(), 2);
-        // ORDER BY product_code ASC であること
-        assert_eq!(products[0].product_code, "FS-0001");
-        assert_eq!(products[1].product_code, "FS-0002");
+        assert_eq!(products[0].product_code, "FS-0002");
+        assert_eq!(products[1].product_code, "FS-0001");
     }
 
     // ===== FUNC-2.3: search_products テスト =====
@@ -1710,7 +1762,7 @@ mod tests {
             supplier_id: None,
             include_unassigned: false,
             is_discontinued: None,
-            sort_key: SortKey::ProductCode,
+            sort_key: SortKey::Name,
             sort_order: SortOrder::Asc,
             page: 1,
             per_page: 50,
@@ -2033,14 +2085,13 @@ mod tests {
     }
 
     #[test]
-    fn test_search_products_req103_list_search_pages_in_product_code_order_without_gap_or_overlap()
-    {
-        // REQ-103 / TD-1380（20 §2.3）: 元JAN の共有・有無にかかわらず商品コード順。
+    fn test_search_products_req103_list_search_pages_in_name_order_without_gap_or_overlap() {
+        // REQ-103 / TD-1380（20 §2.3）: 元JAN の共有・有無にかかわらず商品名の順。
         // 品名と販売番号（instore_code ?? jan_code）は DB のとおり。店内コードの完全一致は該当の 1 品。
         // 複数ページの検索は、総件数 = 全ページの該当キー数で、重複・漏れが無い
         let (_dir, conn) = setup_test_db();
         let (jan_a, jan_b) = ("4901234567887", "4901234567894");
-        // 商品コードの順では同じ元JAN の品（K-1・K-4・K-6）が離れる並び
+        // 商品名の順では同じ元JAN の品（K-1・K-4・K-6）が離れる並び
         let rows = [
             ("K-1", "あ 赤", Some(jan_a), Some("2401000010019")),
             ("K-2", "い 単独", None, Some("2401000020018")),
@@ -2093,7 +2144,7 @@ mod tests {
 
     #[test]
     fn test_search_products_req103_list_search_sorts_each_product_before_paging() {
-        use SortKey::{Name, ProductCode, SellingPrice, StockQuantity};
+        use SortKey::{Name, SellingPrice, StockQuantity};
         use SortOrder::{Asc, Desc};
 
         // REQ-103 / TD-1380: 赤と青は元JANを共有。同値の E と A は商品キーの逆順で登録する。
@@ -2125,8 +2176,6 @@ mod tests {
             (Name, Desc, ["D", "A", "E", "C", "B"]),
             (SellingPrice, Asc, ["D", "C", "A", "E", "B"]),
             (SellingPrice, Desc, ["B", "A", "E", "C", "D"]),
-            (ProductCode, Asc, ["A", "B", "C", "D", "E"]),
-            (ProductCode, Desc, ["E", "D", "C", "B", "A"]),
         ] {
             query.sort_key = key;
             query.sort_order = order;
@@ -2490,11 +2539,7 @@ mod tests {
         insert_product(&conn, &by_name).unwrap();
         insert_product(&conn, &by_code).unwrap();
         insert_product(&conn, &by_jan).unwrap();
-        for (keyword, expected) in [
-            ("NEEDLE-NAME", "LEG-001"),
-            ("CODE-NEEDLE", "CODE-NEEDLE"),
-            ("987654321", "LEG-003"),
-        ] {
+        for (keyword, expected) in [("NEEDLE-NAME", "LEG-001"), ("987654321", "LEG-003")] {
             let mut query = default_search_query();
             query.keyword = Some(keyword.to_string());
             let result = search_products(&conn, &query).unwrap();

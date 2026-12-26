@@ -116,7 +116,7 @@ fn test_draft_req201_req902_revision_delete_and_restore() {
     assert_eq!(old.input.rows[1].quantity, "1.");
     assert!(old.input.rows[1].new_product.as_ref().unwrap().manual_cost);
     assert_eq!(count(&db, "products"), 0);
-    assert_eq!(count(&db, "instore_code_reservations"), 0);
+    assert_eq!(instore_code_repo::next_serial(&db).unwrap(), 1);
     let rev = set_receiving_draft_deleted(&mut db, "A", 1, true).unwrap();
     let deleted = list_receiving_drafts(&db, "deleted", 1).unwrap();
     assert_eq!(deleted.len(), 1);
@@ -339,7 +339,8 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
         }
         let movements = db
             .prepare(
-                "SELECT product_code, movement_type, in_count_id FROM inventory_movements
+                "SELECT name, movement_type, in_count_id
+                 FROM inventory_movements JOIN products USING (product_code)
                  WHERE reference_type = 'receiving_record' AND reference_id = ?1 ORDER BY id",
             )
             .unwrap()
@@ -350,7 +351,7 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
         // 数え直しの前に答えた計数は 1。新しい 2 品は聞かれないので 0
         assert_eq!(
             movements,
-            [("01234565", 0), ("2401000010026", 0), ("R", 1)].map(|(code, count_id)| (
+            [("赤", 0), ("青", 0), ("テスト商品 R", 1)].map(|(code, count_id)| (
                 code.into(),
                 "receiving".into(),
                 Some(count_id)
@@ -458,13 +459,11 @@ fn receipt_state(db: &DbConnection) -> Vec<i64> {
             "receiving_items",
             "products",
             "inventory_movements",
-            "instore_code_reservations",
-            "instore_code_groups",
             "stocktake_items",
             "operation_logs",
         ],
     );
-    state.push(instore_code_repo::next_group_no(db).unwrap());
+    state.push(instore_code_repo::next_serial(db).unwrap());
     state
 }
 
@@ -645,8 +644,8 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
     new[1].row_id = "new-blue".into();
     // 赤に最後の番号を割り当てた後、青で使い切りになる。
     db.execute(
-        "UPDATE instore_code_sequence SET next_group_no=?1",
-        [instore_code_repo::MAX_GROUP_NO],
+        "UPDATE instore_code_sequence SET next_no=?1",
+        [instore_code_repo::MAX_SERIAL],
     )
     .unwrap();
     for line in &mut new {
@@ -661,7 +660,7 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
     let BizError::ValidationFailedAt { message, .. } = &error else {
         panic!("{error:?}")
     };
-    assert!(message.contains("使い切った"), "{message}");
+    assert!(message.contains("使い切りました"), "{message}");
     assert!(message.contains("新商品2行目「青」"), "{message}");
     assert_eq!(receipt_state(&db), before);
     let saved = get_receiving_draft(&db, "A").unwrap();
@@ -673,8 +672,8 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
 
     // 失敗で最後の番号も戻っている。残りが無い状態で既存品だけの入庫を試す。
     db.execute(
-        "UPDATE instore_code_sequence SET next_group_no=?1",
-        [instore_code_repo::MAX_GROUP_NO + 1],
+        "UPDATE instore_code_sequence SET next_no=?1",
+        [instore_code_repo::MAX_SERIAL + 1],
     )
     .unwrap();
     let mut other = existing_save();
@@ -693,24 +692,34 @@ fn test_draft_req101_req201_number_exhaustion_only_blocks_new_numbers() {
 }
 
 #[test]
-fn test_draft_req101_req201_number_conflict_undoes_registered_products() {
-    // REQ-101・201 / 30 §4.3: 商品を書いた後に番号の重なりを見つけても、商品も番号も残さない
+fn test_product_key_req201_new_product_checks_its_jan_like_registration() {
+    // REQ-101・201 / 30 §4.3: 入庫の新しい商品も、店内コードと同じ番号の JAN と、見せていない同じ JAN の商品を断る。
+    // 先の行で登録した商品と番号も、入庫も残さない
     let (_dir, mut db) = setup_test_db();
     create_test_product(&db, "R", 0);
-    let number = product_service::tests::instore(1, 1, 1);
-    db.execute("UPDATE products SET instore_code = ?1", [&number])
-        .unwrap();
-    let mut form = save("A");
-    form.input.rows[1].new_product.as_mut().unwrap().jan_code = number;
-    save_receiving_draft(&mut db, form).unwrap();
-    let mut req = request();
-    req.confirmations.clear();
-    let before = receipt_state(&db);
-    let error = commit_receiving_draft(&mut db, req).unwrap_err();
-    assert!(error.to_string().contains("同じ番号のため"), "{error}");
-    assert_eq!(receipt_state(&db), before);
-    let saved = get_receiving_draft(&db, "A").unwrap();
-    assert_eq!((saved.state.as_str(), saved.revision), ("editing", 1));
+    db.execute(
+        "UPDATE products SET instore_code = '2401000000010', jan_code = '4901234567894'",
+        [],
+    )
+    .unwrap();
+    for (draft, jan_code, reason) in [
+        ("A", "2401000000010", "「テスト商品 R」の店内コード"),
+        ("B", "4901234567894", "もう一度確認してください"),
+    ] {
+        let mut form = save(draft);
+        let red = form.input.rows[0].new_product.as_mut().unwrap();
+        (red.jan_code, red.no_jan) = (String::new(), true);
+        form.input.rows[1].new_product.as_mut().unwrap().jan_code = jan_code.into();
+        save_receiving_draft(&mut db, form).unwrap();
+        let mut req = request();
+        req.draft_id = draft.into();
+        req.confirmations.clear();
+        let before = receipt_state(&db);
+        let error = commit_receiving_draft(&mut db, req).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(receipt_state(&db), before);
+        assert_eq!(get_receiving_draft(&db, draft).unwrap().state, "editing");
+    }
 }
 
 /// 完了を止める「まだ」の商品
@@ -761,7 +770,7 @@ fn test_draft_req201_req205_req208_new_products_stay_uncounted_and_replay_keeps_
     );
     assert_eq!(count(&db, "receiving_items"), 2);
     assert_eq!(count(&db, "inventory_movements WHERE is_voided=1"), 2);
-    assert_eq!(count(&db, "instore_code_reservations"), 2);
+    assert_eq!(instore_code_repo::next_serial(&db).unwrap(), 1);
     for entry in &result.products.rows {
         let product = product_service::get_product(&db, &entry.product_code)
             .unwrap()
@@ -964,7 +973,8 @@ fn test_draft_req201_mixed_existing_red_new_blue_green_once() {
     req.confirmations[0].existing = vec!["R".into()];
     req.confirmations[0].rows = vec!["青".into(), "緑".into()];
     let res = commit_receiving_draft(&mut db, req.clone()).unwrap();
-    assert_eq!(res.products.reassigned[0].product_code, "R");
+    // 同じ JAN の色違いには、足した色にも前からの色にも店内コードを付けない（TD-1757）
+    assert_eq!(count(&db, "products WHERE instore_code IS NULL"), 3);
     assert_eq!(
         product_service::get_product(&db, "R")
             .unwrap()
@@ -995,7 +1005,7 @@ fn test_draft_req201_mixed_existing_red_new_blue_green_once() {
         )
         .unwrap();
     assert_eq!(totals, (3, 9, 270000));
-    assert_eq!(count(&db, "instore_code_reservations"), 3);
+    assert_eq!(instore_code_repo::next_serial(&db).unwrap(), 1);
 }
 
 #[test]
@@ -1110,7 +1120,8 @@ fn test_draft_req201_invalid_auto_numbers_never_replace_saved_input() {
 }
 
 #[test]
-fn test_draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
+fn test_draft_req201_numeric_product_key_does_not_select_the_product() {
+    // REQ-201・103: キーだけに当たる番号では商品が決まらず、選び直しになる
     let (_dir, mut db) = setup_test_db();
     create_test_product(&db, "0012", 0);
     let mut a = existing_save();
@@ -1120,9 +1131,15 @@ fn test_draft_req201_numeric_product_key_is_not_required_to_be_a_jan() {
     line.auto_numbers = vec!["0012".into()];
     save_receiving_draft(&mut db, a).unwrap();
     let d = get_receiving_draft(&db, "A").unwrap();
-    assert_eq!(d.input.rows[0].auto_numbers, ["0012"]);
-    assert!(d.review_row_ids.unwrap().is_empty());
-    commit_receiving_draft(&mut db, existing_request()).unwrap();
+    assert_eq!(d.review_row_ids.unwrap(), ["R"]);
+    let error = commit_receiving_draft(&mut db, existing_request()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(": 商品「テスト商品 0012」: 番号に一致する商品が変わりました"),
+        "{error}"
+    );
+    assert_eq!(count(&db, "receiving_records"), 0);
 }
 
 // ===== 取引先・問屋のまとめと取り消し（30 §4.7.5、REQ-107・108） =====

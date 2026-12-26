@@ -56,46 +56,8 @@ export const commands = {
 	 *  BIZ層（product_service）経由で呼び出す。
 	 */
 	getProduct: (productCode: string) => typedError<ProductWithRelations, CmdError>(__TAURI_INVOKE("get_product", { productCode })),
-	/**
-	 *  商品マスタCSVのプレビューを返す（読み取り専用）
-	 *
-	 *  ファイル内容を解析し、有効行・エラー行・重複行に分類して返す。
-	 *  DB書込みは行わない。
-	 */
-	previewImport: (fileBytes: number[]) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_import", { fileBytes })),
 	// 商品 CSV の各行を、店の商品と並べて返す（読み取り専用。30 §4.8.1）
 	previewProductCsv: (fileBytes: number[]) => typedError<ProductCsvPreview, CmdError>(__TAURI_INVOKE("preview_product_csv", { fileBytes })),
-	/**
-	 *  番号入りCSV を準備する（要採番行に店内コードを入れた写しを保存し、読み戻して照合する）
-	 *
-	 *  40-cmd-product.md §5.4 / 30 §4.8。`external_numbers` は元表の対象外の行の外部番号（1 行 1 番号。照合だけに使う）。
-	 *  成功時はファイル名・照合した行数・写しの SHA-256（copy_sha256）を返す
-	 */
-	prepareInstoreCodeCsv: (fileBytes: number[], externalNumbers: string) => typedError<PreparedInstoreCsv, CmdError>(__TAURI_INVOKE("prepare_instore_code_csv", { fileBytes, externalNumbers })),
-	/**
-	 *  準備に成功した番号入りCSV の一覧（新しい順）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	listPreparedInstoreCsvs: () => typedError<PreparedInstoreCsvEntry[], CmdError>(__TAURI_INVOKE("list_prepared_instore_csvs")),
-	/**
-	 *  準備直後または一覧で選んだ番号入りCSV を読み直して preview する（DB書込みなし）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	previewPreparedInstoreCsv: (fileName: string, expectedSha256: string | null) => typedError<ImportPreview, CmdError>(__TAURI_INVOKE("preview_prepared_instore_csv", { fileName, expectedSha256 })),
-	/**
-	 *  一覧で選んだ番号入りCSV と同じバイト列を、利用者が選んだ保存先へ写す（「USB などへ書き出す」）
-	 *
-	 *  40-cmd-product.md §5.4
-	 */
-	exportPreparedInstoreCsv: (fileName: string, destinationPath: string) => typedError<null, CmdError>(__TAURI_INVOKE("export_prepared_instore_csv", { fileName, destinationPath })),
-	/**
-	 *  プレビュー済みの一括インポートを確定する
-	 *
-	 *  valid_rows の INSERT/UPDATE と、overwrite_codes の上書き処理をトランザクション内で実行。
-	 */
-	commitImport: (validRows: ImportRow[], overwriteCodes: string[], externalNumbers: string) => typedError<ProductImportResult, CmdError>(__TAURI_INVOKE("commit_import", { validRows, overwriteCodes, externalNumbers })),
 	// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
 	readReceivingQuestions: (wholesalerId: number | null, receivingDate: string, productCodes: string[]) => typedError<ReceivingQuestions, CmdError>(__TAURI_INVOKE("read_receiving_questions", { wholesalerId, receivingDate, productCodes })),
 	/**
@@ -472,7 +434,7 @@ export type CmdError = {
 	error_id: string | null,
 	// 棚卸しの守りの拒否の回復先（`stocktake_guard` だけ Some。40）
 	stocktake_recovery: StocktakeRecovery | null,
-	// 同じ元JAN の既存品（確認の画面が示す不変キーと品名。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
+	// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。kind `duplicate`・field `jan_code` だけ Some。40 §5.3）
 	jan_candidates?: JanCandidate[] | null,
 };
 
@@ -501,11 +463,11 @@ export type CompletionPreview = {
 	total_cost: number | null,
 	// 答えに依らず候補の全部（届いた日・明細 id の順）
 	candidates: NextYearCandidate[],
-	// その答えで 0 で止まる品（商品コードの順）
+	// その答えで 0 で止まる品（商品名の順）
 	clamped: NextYearClampedItem[],
 	unassigned: NextYearUnassignedReceiving[],
 	cutoff_exists: boolean,
-	// 戻した棚卸しで、前に終えたときと違う商品（商品コードの順）
+	// 戻した棚卸しで、前に終えたときと違う商品（商品名の順）
 	changes: StocktakeChange[],
 };
 
@@ -671,54 +633,11 @@ export type DraftSummary = {
 	count: number,
 };
 
-// 重複行（product_code が既存）
-export type ImportDuplicateRow = {
-	line_no: number,
-	import_row: ImportRow,
-	existing_product_code: string,
-	// 上書き後の表示用。確定に渡す import_row は列の省略や空欄を維持する。
-	after_sales_number: string | null,
-};
-
 // バリデーションエラー行
 export type ImportErrorRow = {
 	line_no: number,
 	raw_data: { [key in string]: string },
 	errors: string[],
-};
-
-// インポートプレビュー結果
-export type ImportPreview = {
-	valid_rows: ImportRow[],
-	error_rows: ImportErrorRow[],
-	duplicate_rows: ImportDuplicateRow[],
-	// 要採番の元行番号（番号入りCSV の準備へ戻す。該当なしは空）
-	needs_number_lines: number[],
-	// §4.3 の衝突・割当不一致を含むときだけ true
-	has_number_conflict: boolean,
-};
-
-/**
- *  一括インポート用行データ
- *
- *  オプション項目は None = CSV に値なし。デフォルト化は commit_import の INSERT 時のみ。
- */
-export type ImportRow = {
-	line_no: number,
-	product_code: string,
-	name: string,
-	department_id: number,
-	selling_price: number,
-	cost_price_centi: number,
-	tax_rate: string,
-	stock_unit: string | null,
-	initial_stock: number | null,
-	jan_code: string | null,
-	maker_code: string | null,
-	supplier_id: number | null,
-	// 任意の `店内コード` 列の値（文字列のまま。列なし・空欄は None。30 §4.8）
-	instore_code?: string | null,
-	warnings?: string[],
 };
 
 export type InspectBackupRequest = {
@@ -788,7 +707,7 @@ export type InventoryRecordSummary = {
 	detail_route: string,
 };
 
-// 同じ元JAN の既存品（確認の画面が不変キーと品名で示す。40 §5.3）
+// 同じ元JAN の既存品（確認の画面は品名を見せ、キーは描かずに送り返す。40 §5.3）
 export type JanCandidate = {
 	product_code: string,
 	name: string,
@@ -975,20 +894,6 @@ export type PrepareOffsiteMediumRequest = {
 	selected_path: string,
 };
 
-// 準備の結果（保存した写しの名前と、読み戻して照合した行数・バイト列の SHA-256。40 §5.4）
-export type PreparedInstoreCsv = {
-	file_name: string,
-	row_count: number,
-	copy_sha256: string,
-};
-
-// 写しの一覧の 1 件（新しい順。40 §5.4）
-export type PreparedInstoreCsvEntry = {
-	file_name: string,
-	// 作った日時（`YYYY-MM-DD HH:MM:SS`。名前から読めなければ空）
-	created_at: string,
-};
-
 // 価格履歴の読取り用行マッピング
 export type PriceHistoryEntry = {
 	id: number,
@@ -1015,7 +920,7 @@ export type PriceRevisionResult = {
 };
 
 /**
- *  商品マスタの行マッピング（products テーブルの 19 カラム）
+ *  商品マスタの行マッピング
  *
  *  db-design/master-tables.md products
  */
@@ -1047,8 +952,6 @@ export type ProductBatchRequest = {
 
 export type ProductBatchResult = {
 	rows: BatchAssignment[],
-	reassigned: BatchAssignment[],
-	warnings: string[],
 	price_changes: BatchPriceResult[],
 };
 
@@ -1066,10 +969,10 @@ export type ProductCreateRequest = {
 	supplier_id: number | null,
 	// 初回の送信の前に画面が用意した再送の鍵（30 §4.2 手順 2。同じ鍵・同じ内容の再送は同じ結果を返す）
 	idempotency_key: string,
-	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品の不変キー（未確認は None。30 §4.2 手順 3）
+	// 別品として足すときに、確認の画面が表示した同じ元JAN の既存品のキー（未確認は None。30 §4.2 手順 3）
 	confirmed_candidate_keys: string[] | null,
-	// 復元後の再登録に限り、欠落品の不変キーと予約の店内コードの組（TD-1229）
-	reregister: ProductReregisterTarget | null,
+	// 復元で消えた商品を入れ直すとき、その商品のキー。前の店内コードは保存した一覧から引く（TD-1229）
+	reregister: string | null,
 };
 
 // 商品登録結果（FUNC-4.2。再送表に同じ形で保存する）
@@ -1077,9 +980,6 @@ export type ProductCreateResult = {
 	product_code: string,
 	// 店内コード（未割当は null）
 	instore_code: string | null,
-	// 同じ TX で店内コードが付いた、同じ元JAN の既存品の不変キー
-	reassigned_product_codes: string[],
-	warnings: string[],
 };
 
 export type ProductCsvPreview = {
@@ -1109,26 +1009,13 @@ export type ProductCsvRow = {
 	near: string[],
 };
 
-// インポート結果
-export type ProductImportResult = {
-	created_count: number,
-	updated_count: number,
-	skipped_count: number,
-};
-
-// 復元後の再登録の対象（30 §4.2 手順 3。番号は先頭の 0 を保つ文字列）
-export type ProductReregisterTarget = {
-	product_code: string,
-	instore_code: string,
-};
-
 /**
  *  商品検索条件
  *
  *  20-io-product-repo.md §2.3 search_products
  */
 export type ProductSearchQuery = {
-	// 商品名・不変キー・元JAN・店内コード・メーカー品番の部分一致
+	// 商品名・元JAN・店内コード・メーカー品番の部分一致
 	keyword: string | null,
 	department_id: number | null,
 	supplier_id?: number | null,
@@ -1153,6 +1040,10 @@ export type ProductUpdateRequest = ProductUpdateRequest_Serialize | ProductUpdat
 // 商品更新リクエスト（FUNC-4.4）
 export type ProductUpdateRequest_Deserialize = {
 	name?: string | null,
+	// null は「JAN がない」（店内コードが無ければ付ける）
+	jan_code?: string | null,
+	// JAN を直すとき、確認の画面が表示した同じ JAN のほかの商品（未確認は None）
+	confirmed_candidate_keys?: string[] | null,
 	department_id?: number | null,
 	supplier_id?: number | null,
 	selling_price?: number | null,
@@ -1166,6 +1057,10 @@ export type ProductUpdateRequest_Deserialize = {
 // 商品更新リクエスト（FUNC-4.4）
 export type ProductUpdateRequest_Serialize = {
 	name: string | null,
+	// null は「JAN がない」（店内コードが無ければ付ける）
+	jan_code: string | null,
+	// JAN を直すとき、確認の画面が表示した同じ JAN のほかの商品（未確認は None）
+	confirmed_candidate_keys: string[] | null,
 	department_id: number | null,
 	supplier_id: number | null,
 	selling_price: number | null,
@@ -1240,7 +1135,7 @@ export type ReceivingItemInput = {
 export type ReceivingQuestions = {
 	// 年内か翌年かを聞くときの、問屋の境（`MM-DD`）。聞かないなら None
 	year_end_cutoff: string | null,
-	// もう数えてあるかを聞く商品（商品コードの順）
+	// もう数えてあるかを聞く商品（受けた順。同じ商品は 1 回）
 	counted: CountedProduct[],
 };
 
@@ -1292,7 +1187,7 @@ export type ReceivingRecordWithSupplier = {
 
 // 記録の取消の結果（31 §12.6c）
 export type RecordCancelResult = {
-	// 取消で在庫が負になった商品の文（作成と同じ文。商品コードの順・重複なし）
+	// 取消で在庫が負になった商品の文（作成と同じ文。商品名の順・重複なし）
 	stock_warnings: string[],
 };
 
@@ -1308,33 +1203,18 @@ export type RestoreBackupResult = {
 	// 選んだ控えの作成日時（file 名から読めなければ file 名）
 	backup_created_at: string,
 	missing_products: RestoreMissingProduct[],
-	// 復元の後に JAN を入れ直す品（この復元が元JAN を空にした品と、控えの一覧に残っていて今も元JAN が空の品）
-	jan_cleared_products: RestoreJanClearedProduct[],
 };
 
-/**
- *  復元が元JAN を空にした品（71 §71.7 手順 6a の 6）。`app_settings` の `restore_jan_cleared_products` にも同じ形で残す。
- *  控えの元JAN と同じ番号を、控えより後に別の品の店内コードとして発行していたので、控えの元JAN を古いものとして外した
- */
-export type RestoreJanClearedProduct = {
-	// 元JAN を空にした品の不変キーと品名
-	product_code: string,
-	name: string,
-	// 空にした元JAN（いまは `holder_product_code` の品の店内コード）
-	number: string,
-	// その番号の発行先の不変キーと品名（発行先が控えに無く、品名も分からなければ None）
-	holder_product_code: string,
-	holder_name: string | null,
-};
-
-// 復元で欠落と分かった品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
+// 復元で消えた商品（43 §43.9）。`app_settings` の `restore_missing_products` にも同じ形で残す
 export type RestoreMissingProduct = {
-	// 商品の不変キー
+	// 商品のキー
 	product_code: string,
-	instore_code: string,
-	// 採用した採番表に、このキーと番号の予約があるか（無ければ同じ番号で登録し直せない）
-	has_reservation: boolean,
-	// 復元の前の値の 1 組（MNT-01-D14）。商品も前回の一覧の行も読めなかった品と、準備だけの予約には無い
+	/**
+	 *  復元の前の店内コード（持っていないか、読めないか、ほかの商品の番号と重なるので渡さなければ null。
+	 *  JAN と店内コードの両方を持つ商品もある）
+	 */
+	instore_code: string | null,
+	// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
 	previous: RestorePreviousProduct | null,
 };
 
@@ -1375,7 +1255,7 @@ export type SaveStockCountRequest = {
 };
 
 // 検索ソートキー
-export type SortKey = "Name" | "ProductCode" | "StockQuantity" | "SellingPrice";
+export type SortKey = "Name" | "StockQuantity" | "SellingPrice";
 
 // 検索ソート順
 export type SortOrder = "Asc" | "Desc";
@@ -1383,6 +1263,7 @@ export type SortOrder = "Asc" | "Desc";
 // 在庫補正詳細（差は持たず、画面は before → after を並べる。36）
 export type StockAdjustment = {
 	product_code: string,
+	name: string,
 	// 商品の単位（SPEC-UNIT-D3 の表の 11）
 	stock_unit: ProductStockUnit,
 	before: StockCopy,

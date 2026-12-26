@@ -43,7 +43,7 @@ pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>
 pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError>
 ```
 
-在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品コード・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
+在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品のキー・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
 
 ```rust
 // movement の行（MovementRecord〈source は None〉・business_date・initial_stock・product_name・stock_unit）。並べない
@@ -202,7 +202,7 @@ fn list_inventory_records(
 - date_from: Option<String>（YYYY-MM-DD）
 - date_to: Option<String>（YYYY-MM-DD）
 - record_id: Option<i64>
-- product_keyword: Option<String>（商品コード / 元JAN / 店内コード / 商品名）
+- product_keyword: Option<String>（元JAN / 店内コード / 商品名の部分一致）
 - department_id: Option<i64>
 - status: Option<String>（None は "all" 相当。正規化後の許容値は "all" / "active" / "canceled" / "in_progress" / "replaced"）
 - page: u32
@@ -371,7 +371,7 @@ fn record_status(canceled_at: Option<&str>) -> String
 fn void_movements_by_reference(conn: &DbConnection, reference_type: ReferenceType, reference_id: i64) -> Result<Vec<String>, DbError>
 ```
 
-**処理**: 指定の記録の有効な movement を 1 文の UPDATE で `is_voided = 1` にし、触れた行の商品コードを返す（重複は除かない）。movement の種類は条件に入れない。取消（[31](31-biz-inventory-service.md) §12.6c）が、返ったコードの商品を求め直す。
+**処理**: 指定の記録の有効な movement を 1 文の UPDATE で `is_voided = 1` にし、触れた行の商品のキーを返す（重複は除かない）。movement の種類は条件に入れない。取消（[31](31-biz-inventory-service.md) §12.6c）が、返った商品を求め直す。
 
 ### 10.5c month_sheet_repo — 月の仕入れと廃棄（D-206）
 
@@ -392,7 +392,7 @@ fn list_month_disposal_lines(conn: &DbConnection, month: &str) -> Result<Vec<Mon
 - cost_price_centi: i64（記録した時の原価）
 - line_cost_centi: String（IO は空の文字列で返し、BIZ が埋める）
 
-- 入庫の日は、入庫記録と商品コードで `inventory_movements` から 1 つ引く。同じ商品の明細が 2 つある記録には在庫の動きも 2 つあるので、直に結ぶと行が増える。
+- 入庫の日は、入庫記録と商品のキーで `inventory_movements` から 1 つ引く。同じ商品の明細が 2 つある記録には在庫の動きも 2 つあるので、直に結ぶと行が増える。
 - 並びは、日付、明細の ID の順。
 
 ### 10.6a inventory_repo — 在庫数直接更新

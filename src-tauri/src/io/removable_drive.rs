@@ -143,8 +143,8 @@ mod tests {
             "use windows_sys::Win32::Storage::FileSystem::*;",
             "use windows_sys::Win32::Storage::FileSystem as f;",
             "use super::move_no_replace;",
-            "use super::report_csv_exporter::export_csv;",
-            "use crate::io::report_csv_exporter;",
+            "use super::product_csv_importer::parse_product_csv;",
+            "use crate::io::product_csv_importer;",
         ] {
             let mutated = format!("{body}\n{mutant}\n");
             assert!(!violations(&mutated).is_empty(), "red にならない: {mutant}");
