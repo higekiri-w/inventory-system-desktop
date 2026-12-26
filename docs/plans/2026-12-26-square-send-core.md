@@ -48,7 +48,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 |---|---|---|---|
 | L3a | **この packet** | 表、違いの求め方、送る品の選び方、結果の受け方、値札の記録 | 無い |
 | L3b | 送受信 | Square の型との訳、1 点ずつの送信、時計、command | L1・L3a、P7・P14・P17 |
-| L3c | 画面 | 「レジの商品と合わせる」・商品・ホーム・設定 | L3b、同じ画面をつなぐ PR、P15 |
+| L3c | 画面 | 「レジの商品と合わせる」・商品・ホーム・設定。合格の条件と下絵の直しは 37 の「L3c に渡すこと」 | L3b、同じ画面をつなぐ PR、P15 |
 
 L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しいのは、返事を失った後と、両側で直した後の決まりで、これは通信が無くても全部試せる。L1 は認証の方式の決定を待つが、L3a は待たずに進められる。
 
@@ -58,7 +58,7 @@ L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しい�
 
 | 正本 | 決めていること |
 |---|---|
-| [37](../function-design/37-biz-register-items.md) | 型、SPEC-RITEM-D1〜D8、関数、L3b に渡すこと |
+| [37](../function-design/37-biz-register-items.md) | 型、SPEC-RITEM-D1〜D8、関数、L3b と L3c に渡すこと |
 | [レジの商品の表](../db-design/register-tables.md) | 32 と 33、読んだ所の印 |
 | [商品の表](../db-design/master-tables.md) | `old_tag_price` |
 | [Square の ADR](../adr/2026-12-18-square-register.md) | D2・D3、Square の挙動、P3・P17、L3a〜L3c、X1・X2・X4・X8・X81。sandbox の試し（2026-12-25・26）の答えを入れた |
@@ -72,7 +72,7 @@ L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しい�
 | `io/register_item.rs`（新規）、`io/mod.rs` | adapter が渡す型 |
 | `db/register_items_repo.rs`（新規）、`db/mod.rs` | 2 つの表の読み書き |
 | `biz/register_items/`（新規。`mod.rs`・`judge.rs`・`tests.rs`）、`biz/mod.rs` | 37 の関数。まだどこからも呼ばないので、`biz/mod.rs` の行にだけ `#[cfg_attr(not(test), expect(dead_code))]` を付ける |
-| `biz/product_service.rs` | `update_product` の中身を、開いている transaction で動く `update_product_in` に分ける（`revise_price_in` と同じ形）。`update_product_in` と `revise_price_in` が、`old_tag_price` を決める 1 つの関数を通る。`tag_replaced` を足す |
+| `biz/product_service.rs` | `update_product` の中身を、開いている transaction で動く `update_product_in` に分ける（`revise_price_in` と同じ形）。`update_product_in` と `revise_price_in` が、`old_tag_price` を決める 1 つの関数を通る。`tag_replaced` と `undo_tag_replaced` を足す |
 | `db/product_repo.rs` | `ProductUpdates` に `old_tag_price`。`Product` には足さない（command の型を変えないため）。読む関数を 1 つ足す |
 | `biz/system_service.rs` | 設定の更新から `register_items_read` を断る。今ある一覧に key を 1 つ足す |
 | `db/schema_v_base.rs`、`db/migration.rs`、`db/test_support.rs` | 表 2 つ・列 1 つ・索引 1 つと、起点の番号・hash・一覧・`seed_every_table` |
@@ -91,7 +91,7 @@ Rust の command は `src-tauri/` で流す。
 
 - AC1　`cargo slot test --lib register_items` で、Test Plan の `register_items` の試験が全部 `ok`。
 - AC2　乱数の試験 `test_register_items_req402_random_operations_keep_the_rules` が、決まった種の 1,000 通りで `ok`。登録、売価と名前の直し、値札の交換、レジの側の直しと削除、返事の消失、送る前と後の停止、遅れて出る検索、控えを戻すことを混ぜ、失敗定義の 1〜4 番目を毎回確かめる。
-- AC3　`cargo slot test --lib old_tag_price` が `ok`。37 の D3 の表の 3 行、前の額へ戻したとき、2 回続けて直したとき、画面に出ていた売価が古いときを見る。
+- AC3　`cargo slot test --lib old_tag_price` が `ok`。37 の D3 の表の 3 行、前の額へ戻したとき、2 回続けて直したとき、画面に出ていた売価が古いときを見る。「替えた」を取り消すと、次に送る物が前の額になり、送る前に取り消せば何も送らない。
 - AC4　合成の 3,000 商品で、まだ 1 つも無いレジへ、`next` と `done` の繰り返しで全部を送り終える。途中で止めて DB を開き直しても続きから進み、同じ商品を 2 度作らない。途中で直した売価と、途中で登録した商品は、次の 1 回で出る。`next` 1 回の時間を PR に書く（今は未実測）。
 - AC5　`cargo slot test --lib migration`・`cargo slot test --lib base_version` が `ok`。新しい DB に 2 つの表と列ができ、実装の直前の main の最大の版の DB と控えは、起動でも復元でも断られ、中身が変わらない。
 - AC6　前からの動きが変わらない。`cargo slot test` が全部 `ok`。`git diff origin/main -- src src-tauri/src/mnt src-tauri/src/biz/register_sales` に、`mnt/restore.rs` の試験のほかの差分が無い。
@@ -125,8 +125,8 @@ Rust の command は `src-tauri/` で流す。
 - **残る限界**: 控えを戻してすぐ全部を読んだとき、直前に作った品が検索にまだ出ていないと、2 つ目を作る（同じ試しで、戻す時間を 0 にすると二重 157）。後から出た品は、結ばれていない品として「レジの商品と合わせる」に出る。sandbox で見た遅れは 7 秒まで。
 - **値が後で決まる物**: `RESEND_WINDOW`。日をまたぐ再送の 2 回目（2026-12-27 13:23 以降）で、品が増えなければ 24 時間、増えるか流していなければ、P17 と一緒に確かめる 10 分にする。数は L3b で決めてよく、この PR の試験は定数を使って境の前後を見る。
 - **前提が崩れるとき**: P17 で、印が店の画面に出るか編集で消えれば、店に見せない独自項目に替える。変わるのは L3b の訳だけで、表と決まりは変わらない。P1 で、据え置きの端末が色を選べなければ、店内コードを付ける相手が変わる（D-214 の Revisit）が、SKU の作り方は同じだ。
-- **まだ決まっていない所**: 値札の「替えた」を取り消すと、レジへ前の売価をもう一度送る（TD-1927）。今の 37 では送られない。取り消すと「値札を待つ」に戻り、D2 の順 4 で売価を送らなくなるからだ。商品 120 円・貼ってある額 100 円・レジ 120 円・前に一致した額 120 円という形は、レジの売価を選んだ直後と同じなので、違いからは見分けられない。37 の D2 か、取り消しの記録のどちらかを足す必要がある。
-- 判定: not ready。上の 1 つが決まれば ready。
+- **「替えた」の取り消し**（TD-1927）: 値札を待つ間も、レジの売価を貼ってある額に合わせる（TD-1930）。取り消しは特別な処理なしで成り立つ。決まりをこの形に替え、取り消しも混ぜた模型で、20,000 通りの違反は 0 件（2026-12-26、`python3 -I model_a.py`。file は repo の外）。
+- 判定: ready。
 
 ### L1 に求める物
 
@@ -156,7 +156,7 @@ owner が流す。script は別の発注で作る。商品 3 点と m の単位 
 |---|---|---|---|---|
 | SPEC-RITEM-D1（一覧を持たない） | 37 | `register_items` の `next` | T1・T12 | 画面は L3c |
 | SPEC-RITEM-D2（違いの判断） | 37 | `judge.rs` | T2・T3・T12 | — |
-| SPEC-RITEM-D3（値札）、TD-1590 | 37、master-tables §1 | `product_service`・`product_repo` | T4・T5 | 印の画面は L3c |
+| SPEC-RITEM-D3（値札）、TD-1590・1927・1930 | 37、master-tables §1 | `product_service`・`product_repo` | T4・T5・T15 | 印の画面は L3c |
 | SPEC-RITEM-D4（結び方）、SPEC-SQ-D2 | 37、register-tables 32 | `read`・`link`・`unlink` | T6・T7 | 会計で使った品の付け替えは L5 |
 | SPEC-RITEM-D5（次の 1 つ） | 37、register-tables 33 | `next` | T1・T8・T11 | 送信は L3b |
 | SPEC-RITEM-D6（結果）、SPEC-SQ-D3 | 37 | `done`・`retry` | T8・T9・T12 | 税の番号の読み直しは L3b |
@@ -176,6 +176,7 @@ owner が流す。script は別の発注で作る。商品 3 点と m の単位 
 | D2 | T3 改名を送っただけで、選ぶ前の売価の違いが消える（X3） | unit | `test_register_items_req402_rename_keeps_the_price_question` | B をまとめて進める |
 | D3 | T4 値札を替える前に送る（X5・X6） | unit | `test_old_tag_price_req402_waits_until_the_tag_is_replaced` | `old_tag_price` を見ない。片方の書く所だけで決める |
 | D3 | T5 古い画面の「替えた」で、新しい売価まで送る | unit | `test_old_tag_price_req402_refuses_an_outdated_price` | 売価を比べない |
+| D2・D3 | T15 「替えた」を取り消しても、レジが新しい額のまま残る（TD-1927） | unit | `test_old_tag_price_req402_undo_sends_the_old_price_again` | A に、貼ってある額でなく売価を使う |
 | D4 | T6 色違いを取り違える。候補が在るのに新しく作る（X1・X8） | unit | `test_register_items_req402_links_only_a_unique_match` | 番号だけで結ぶ。候補の間も作る |
 | D4、34 | T7 先に読んだ会計が、結んだ後も決まらない | unit | `test_register_items_req402_link_settles_open_sales` | `settle_open` を呼ばない。`gone` の行を `links` から外す |
 | D5・D6 | T8 返事を失った後に二重に作る。直後と、時間を過ぎた後（X4） | unit | `test_register_items_req402_lost_reply_never_creates_twice` | キーを作り直す。時間を見ない。印で結ばない |
