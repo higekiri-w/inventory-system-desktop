@@ -2,7 +2,9 @@
 #![cfg(test)]
 
 use crate::biz::product_service::tests::{default_create_request, instore, jan, stored};
-use crate::biz::product_service::{create_product, ProductCreateRequest, ProductCreateResult};
+use crate::biz::product_service::{
+    create_product, update_product, ProductCreateRequest, ProductCreateResult, ProductUpdateRequest,
+};
 use crate::biz::BizError;
 use crate::db::product_repo::ProductStockUnit;
 use crate::db::test_support::setup_test_db;
@@ -293,8 +295,8 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
 
 #[test]
 fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
-    // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 一覧の 2 つの商品が同じ番号を持てば、どちらの物か分からないので、
-    // どちらにも渡さない。どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
+    // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 復元の前の 2 つの商品が同じ番号を持てば、どちらの物か分からないので、
+    // どちらにも渡さない。片方が控えに在っても同じ。どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
     let damage_list = |conn: &DbConnection, red: &str, blue: &str| {
         conn.execute(
             "UPDATE app_settings SET value = replace(value, ?1, ?2)
@@ -303,21 +305,57 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
         )
         .unwrap();
     };
-    for source in ["商品", "前回の一覧", "控えの一覧", "先に起きた重なり"] {
+    let far_number = |conn: &DbConnection| {
+        // 控えの番号から進める幅の先
+        conn.execute_batch("UPDATE instore_code_sequence SET next_no = 5000;")
+            .unwrap();
+    };
+    // JAN を外す（番号が無ければ付く）
+    let drop_jan = |conn: &mut DbConnection, key: &str| {
+        let request = ProductUpdateRequest {
+            jan_code: Some(None),
+            ..Default::default()
+        };
+        update_product(conn, key, &request).unwrap();
+        stored(conn, key).instore_code.unwrap()
+    };
+    for source in [
+        "商品",
+        "前回の一覧",
+        "控えの一覧",
+        "先に起きた重なり",
+        "商品、青は控えに在り番号は控えの後",
+        "商品、青は番号も控えに在る",
+    ] {
         for blue_first in [false, true] {
             let label = format!("{source}、青が先: {blue_first}");
             let (dir, mut conn) = setup_test_db();
+            let blue_in_backup = match source {
+                "商品、青は控えに在り番号は控えの後" => {
+                    Some(register(&mut conn, "青", Some(&jan(2))))
+                }
+                "商品、青は番号も控えに在る" => {
+                    far_number(&conn);
+                    Some(register(&mut conn, "青", None))
+                }
+                _ => None,
+            }
+            .map(|saved| stored(&conn, &saved.product_code));
             let mut backup = backup_of(&conn, &dir, "b");
             let red = register(&mut conn, "赤", None);
             let thread = register(&mut conn, "糸", None);
-            // 控えの番号から進める幅の先
-            conn.execute_batch("UPDATE instore_code_sequence SET next_no = 5000;")
-                .unwrap();
-            let blue = register(&mut conn, "青", None);
-            let labels = [&red, &blue].map(|saved| saved.instore_code.clone().unwrap());
+            far_number(&conn);
+            let blue = match &blue_in_backup {
+                Some(before) => before.product_code.clone(),
+                None => register(&mut conn, "青", None).product_code,
+            };
+            let labels = [
+                red.instore_code.clone().unwrap(),
+                drop_jan(&mut conn, &blue),
+            ];
             let (new_dir, new_pc) = setup_test_db();
             let mut home = &dir;
-            if source == "商品" {
+            if source.starts_with("商品") {
                 // 合成: 赤の番号が傷んで、青の番号に変わった
                 conn.execute_batch("DROP INDEX idx_products_instore_code;")
                     .unwrap();
@@ -338,7 +376,7 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 }
                 "先に起きた重なり" => {
                     // 合成: 赤の番号が、青にも付いた（ADR の残る限界）。赤は JAN で入れ直したので、番号を持たない
-                    put_back(&mut conn, &blue.product_code, None).unwrap();
+                    put_back(&mut conn, &blue, None).unwrap();
                     conn.execute("UPDATE products SET instore_code = ?1", [&labels[0]])
                         .unwrap();
                     let back = put_back(&mut conn, &red.product_code, Some(&jan(1))).unwrap();
@@ -359,7 +397,14 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 missing_json(&conn),
                 serde_json::to_value(&result.missing_products).unwrap()
             );
-            assert_eq!(result.missing_products.len(), 3, "{label}");
+            let listed = if blue_in_backup.is_some() { 2 } else { 3 };
+            assert_eq!(result.missing_products.len(), listed, "{label}");
+            // 控えに在る商品の JAN と番号は、控えのまま
+            if let Some(before) = &blue_in_backup {
+                let after = stored(&conn, &blue);
+                assert_eq!(after.jan_code, before.jan_code, "{label}");
+                assert_eq!(after.instore_code, before.instore_code, "{label}");
+            }
             for row in &result.missing_products {
                 let kept = (row.product_code == thread.product_code)
                     .then(|| thread.instore_code.clone().unwrap());
@@ -370,18 +415,31 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
             let next = crate::db::instore_code_repo::next_serial(&conn).unwrap();
             assert!(next > 5_000, "{label}: {next}");
 
-            let mut order = [&red, &blue];
+            let mut order = [&red.product_code, &blue];
             if blue_first {
                 order.reverse();
             }
-            let given = order.map(|saved| {
-                let back = put_back(&mut conn, &saved.product_code, None).unwrap();
+            let given = order.map(|key| {
+                if key == &blue && blue_in_backup.is_some() {
+                    return drop_jan(&mut conn, key);
+                }
+                let back = put_back(&mut conn, key, None).unwrap();
                 back.instore_code.unwrap()
             });
             assert_ne!(given[0], given[1], "{label}");
             for number in &labels {
                 let found = crate::db::product_repo::lookup_product_number(&conn, number).unwrap();
-                assert!(found.is_empty(), "{label}: {number} で {found:?}");
+                // 番号も控えに在る青だけは、青のラベルで青が出る
+                let owner = blue_in_backup
+                    .as_ref()
+                    .filter(|before| before.instore_code.as_ref() == Some(number));
+                assert!(
+                    found
+                        .iter()
+                        .map(|row| &row.product.product_code)
+                        .eq(owner.map(|before| &before.product_code)),
+                    "{label}: {number} で {found:?}"
+                );
             }
             assert_eq!(
                 put_back(&mut conn, &thread.product_code, None).unwrap(),
