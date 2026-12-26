@@ -605,24 +605,45 @@ it("REQ-103: 下まで動かした後に商品を選んでも、行を作り直�
   expect(marked()).toEqual([was[5]]);
 });
 
-it("REQ-103: 一覧の在庫の列に、範囲の在庫が 1 行で入る", async () => {
-  back([product(1)]);
+it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側も、範囲でない在庫も、列に入る", async () => {
+  const m = { stock_unit: "m", stock_quantity: 199875 } as const;
+  const range = { stock_recheck: true, stock_range_low: 10025, stock_range_high: 12075 };
+  back([
+    product(1, m),
+    product(2, { ...m, ...range }),
+    product(3, { stock_unit: "hon", stock_quantity: 29977 }),
+  ]);
   await open();
-  const table = $("list").closest("table");
-  const cols = [...(table?.querySelectorAll("col") ?? [])];
-  // 字の幅は BIZ UDPゴシックの表から。数字 0.76em、点 0.31em、「〜」と「袋」1em、m 0.94em、太い「在庫なし」3.87em
-  const need = (n: number, unit: number) => n * 22 + 3 + unit * 15 + 10; // next.css の td.stock・.u・td.num
-  const stock = parseFloat(cols.at(-3)?.style.width ?? "");
-  expect(stock).toBeGreaterThan(need(10 * 0.76 + 2 * 0.31 + 1, 0.94)); // 100.25〜120.75m
-  expect(stock).toBeGreaterThan(need(6 * 0.76 + 1, 1)); // 100〜120袋
-  const state = parseFloat(cols.at(-1)?.style.width ?? "");
-  expect(state).toBeGreaterThan(24 + 3.87 * 18); // .word の左の空きと「在庫なし」
-  // 残りは全部、3 列に渡る品名へ
+  const cells = rows("list").map((r) => r.querySelector<HTMLElement>("td.stock"));
+  expect(cells.map(text)).toEqual(["1998.75m", "100.25〜120.75m", "29977本"]);
+  // 折ってよい印は、範囲の「〜」の後だけ
+  expect(cells.map((c) => c?.style.whiteSpace)).toEqual(["", "normal", ""]);
+  expect(cells.map((c) => c?.querySelectorAll("wbr").length)).toEqual([0, 1, 0]);
+  const parts = [...(cells[1]?.childNodes ?? [])] as HTMLElement[];
+  expect(parts.map((e) => [e.tagName, e.className, text(e)])).toEqual([
+    ["SPAN", "nw", "100.25〜"],
+    ["WBR", "", ""],
+    ["SPAN", "nw", "120.75m"],
+  ]);
+  // 字の幅は BIZ UDPゴシックの表から（em）。空きと字の大きさは next.css の td.stock・.u・td.num・.word
+  const EM: Partial<Record<string, number>> = { ".": 0.31, m: 0.94, "〜": 1, 本: 1 };
+  const wide = (t: string) => {
+    const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
+    const em = (v: string) => Array.from(v, (c) => EM[c] ?? 0.76).reduce((a, b) => a + b, 0);
+    return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+  };
+  const cols = [...($("list").closest("table")?.querySelectorAll("col") ?? [])];
+  const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
+  for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
+    expect(stock).toBeGreaterThan(wide(t));
+  expect(state).toBeGreaterThan(24 + 3.87 * 18); // 太い「在庫なし」
+  // 残りは全部、3 列に渡る品名へ。1280 の窓（一覧は 679px、売価は 80px）でも、350px は残す
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",
     "",
     "",
   ]);
+  expect(679 - 80 - stock - state).toBeGreaterThan(350);
 });
 
 it("REQ-103: 1 商品も無い店でも開く", async () => {

@@ -602,6 +602,8 @@ function Row({ i, k }: { i: Item; k: number }) {
   const last = flat || rows.at(k + 1)?.group !== i.group;
   const bySize = i.size || !i.color;
   const pick = (t?: ReactNode) => <button className="pick">{t}</button>;
+  const unit = <small className="u">{i.unit}</small>;
+  const range = whole && i.range; // 列に入らなければ、「〜」の後でだけ折る
   return (
     <>
       {byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
@@ -640,9 +642,22 @@ function Row({ i, k }: { i: Item; k: number }) {
         <td className="wide jan" style={{ fontSize: 16 }}>
           {inst(i.no) ? "—" : i.no}
         </td>
-        <td className="num stock">
-          {stock(i)}
-          <small className="u">{i.unit}</small>
+        <td className="num stock" style={range ? { whiteSpace: "normal" } : undefined}>
+          {range ? (
+            <>
+              <span className="nw">{`${range[0]}〜`}</span>
+              <wbr />
+              <span className="nw">
+                {range[1]}
+                {unit}
+              </span>
+            </>
+          ) : (
+            <>
+              {stock(i)}
+              {unit}
+            </>
+          )}
         </td>
         <td className="num">{`${i.price}円`}</td>
         <td className={i.tagWait ? "word" : "word quiet"}>
@@ -1474,7 +1489,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「100.25〜120.75m」（230px）、状態は「在庫なし」（94px）が 1 行に入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（135px）と、折った「100.25〜」（123px）、状態は「在庫なし」（94px）が入り、残りが品名 */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1505,7 +1520,7 @@ export const Goods = () => (
             )}
             <col className="g6 wide" />
             <col className="g7 wide" />
-            <col className="g3" style={room(240)} />
+            <col className="g3" style={room(140)} />
             <col className="g4" />
             <col style={room(100)} />
           </colgroup>
