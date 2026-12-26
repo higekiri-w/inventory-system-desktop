@@ -42,6 +42,3 @@ export const saveReg = (v: Partial<Pick<typeof reg, "state" | "from" | "at">>) =
 };
 
 export const baks: Backup[] = [];
-export const addBackup = (at: string, why: string) => {
-  baks.unshift({ day: "12月22日", at, why });
-};

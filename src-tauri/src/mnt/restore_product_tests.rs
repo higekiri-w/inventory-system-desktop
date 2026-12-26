@@ -1227,6 +1227,7 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
     // 移行だけを当てた控えの写しも同じ期待値と比べる
     use crate::db::instore_code_repo::RESTORE_MISSING_PRODUCTS_KEY;
     use crate::db::migration::{synthetic, BASE_VERSION};
+    use crate::db::system_repo::RESTORED_BACKUP_KEY;
     use crate::db::test_support::{all_tables, dump, seed_every_table};
     use crate::mnt::backup::RestoreError;
     use rusqlite::types::Value;
@@ -1276,12 +1277,14 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
         assert_eq!(all_tables(&reopened), in_current);
     }
 
-    // 復元が書く次の番号の表と一覧の設定の行を除いて比べる。番号は restore.rs の試験が見る
+    // 復元が書く次の番号の表と、一覧と印の設定の行を除いて比べる。番号は restore.rs の試験が見る
     let kept = |mut tables: Vec<(String, Vec<Vec<Value>>)>| {
         tables.retain(|(table, _)| table != "instore_code_sequence");
         for (table, rows) in &mut tables {
             rows.retain(|row| match (table.as_str(), &row[..]) {
-                ("app_settings", [Value::Text(key), ..]) => key != RESTORE_MISSING_PRODUCTS_KEY,
+                ("app_settings", [Value::Text(key), ..]) => {
+                    key != RESTORE_MISSING_PRODUCTS_KEY && key != RESTORED_BACKUP_KEY
+                }
                 _ => true,
             });
         }

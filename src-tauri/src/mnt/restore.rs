@@ -775,6 +775,7 @@ fn restore_backup_with_ops(
         let instore = (|| {
             let tx = conn.transaction()?;
             let carried = carry_instore_record(&tx, current_instore)?;
+            db::system_repo::upsert_setting(&tx, db::system_repo::RESTORED_BACKUP_KEY, "")?;
             tx.commit()?;
             Ok::<_, DbError>(carried)
         })()
@@ -2644,12 +2645,14 @@ mod tests {
 
     #[test]
     fn test_restore_numbering_req901_write_failure_recovers_current_db() {
-        // REQ-901: 次の番号か、消えた商品の一覧を書けなければ、復元を成功にせず元の DB へ戻す
+        // REQ-901: 次の番号か、消えた商品の一覧か、戻した後のバックアップの印を書けなければ、復元を成功にせず元の DB へ戻す
         for trigger in [
             "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(ABORT, 'x'); END",
             "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(IGNORE); END",
             "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(ABORT, 'x'); END",
             "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(IGNORE); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restored_backup' BEGIN SELECT RAISE(ABORT, 'x'); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restored_backup' BEGIN SELECT RAISE(IGNORE); END",
         ] {
             let (dir, path, mut conn) = csv_store();
             conn.execute_batch(&format!("CREATE TRIGGER fail {trigger};")).unwrap();

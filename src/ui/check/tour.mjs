@@ -95,6 +95,7 @@ const link = [...reg, "[data-act=regnew]", "[data-act=reglogin]", "[data-act=reg
 const many = [N("config"), "#clist [data-c=demo]", "[data-act=many]"];
 const regist = ["nav [data-add]", "#gpane [data-go=regist]"];
 const tags = [N("goods"), "#nopen", "#ntag ← yet", "#nclose", "#ggo", "#cdlg #cgo"];
+const restore = ["#ulist tr", "[data-act=uasks]", "[data-act=urun]"];
 const maker = ["#rmk", "[data-mq] ← 見本の新しいメーカー", "[data-act=rnew]"];
 const PATHS = [
   [
@@ -193,12 +194,10 @@ const PATHS = [
     "#xq ← Dカン",
     "[data-act=xadd]",
     ...link,
-    N("backup"),
-    "#ulist tr",
-    "[data-act=uasks]",
-    "[data-act=urun]",
     N("home"),
   ],
+  // 今の内容を残せずに止まり、やめて選び直す。2 度目は「戻しています」のまま（読み直しは enlarge が消す）
+  [N("backup"), "#umore", "[data-act=ufail]", ...restore, "[data-act=ustop]", ...restore],
   [
     N("backup"),
     "[data-act=ufail]",
@@ -247,6 +246,7 @@ const PATHS = [
 async function click(d, e) {
   const was = d.querySelector("dialog[open]");
   e.click();
+  await new Promise((done) => setTimeout(done)); // 裏側の返事を待つ
   if (was || !d.querySelector("dialog[open]")) return;
   const from = Date.now();
   while (Date.now() - from < 550) await new Promise((done) => setTimeout(done, 50));
@@ -299,6 +299,9 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     ["empty", -1, [N("boxes"), "#bnewbox", "#dlist button"]],
     ["empty", -1, [N("config"), "#clist [data-c=demo]"]],
     ["loading", -1, []],
+    // 戻した後の結果から。戻せたかが分からない窓と、残さずに戻す面まで
+    ["restored", -1, [N("backup"), "[data-act=uundo]", "[data-act=uasks]", "[data-act=urun]"]],
+    ["restored", -1, ["[data-act=uclose]", "[data-act=ufail]", ...restore, "[data-act=ugone]"]],
     ["broken", -1, ["[data-act=bootpick]", "[data-act=bootstop]"]],
   );
   for (const [scene, start, late] of starts) {

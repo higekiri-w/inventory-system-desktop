@@ -92,8 +92,8 @@ export const PRICES: Win["heads"] = [
 
 /** 「合っている」を押した相手と、確かめた商品と値 */
 const marks = new Map<object, string>();
-/** 決めた後と、バックアップから戻した後。前の「合っている」を使わない */
-export const forget = () => {
+/** 決めた後。前の「合っている」を使わない */
+const forget = () => {
   marks.clear();
 };
 

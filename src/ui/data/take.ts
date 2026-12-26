@@ -14,7 +14,3 @@ export const saveCount = (i: Item, count: number, app: number) => {
   saveItem(i, { app, count, day: "今日", again: "", countId: ++counts });
   if (n) moveStock(i, { w: "今日 棚卸しで数えた", n });
 };
-/** 「まだ数えていない」に戻す */
-export const forgetCount = (i: Item) => {
-  saveItem(i, { count: null, app: null, day: "", again: "" });
-};

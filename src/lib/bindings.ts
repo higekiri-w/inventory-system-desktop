@@ -251,8 +251,12 @@ export const commands = {
 	// 最後の失敗の、画面に出せる文
 	message: string,
 } | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
+	// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+	getBackupScreenState: () => typedError<BackupScreenState, CmdError>(__TAURI_INVOKE("get_backup_screen_state")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
+	// 差してある USB メモリのバックアップの一覧（§43.8、71 §71.11.6a）。DB を使わない
+	listMediumBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_medium_backups")),
 	/**
 	 *  実効バックアップ保存先を取得する（§43.8.1）
 	 *
@@ -276,12 +280,7 @@ export const commands = {
 	stopOffsiteBackup: () => typedError<null, CmdError>(__TAURI_INVOKE("stop_offsite_backup")),
 	// 保存先に選ぼうとする folder を確かめる。DB を使わず、保存しない（§43.8.8）
 	checkBackupDirChoice: (request: BackupDirChoiceRequest) => typedError<null, CmdError>(__TAURI_INVOKE("check_backup_dir_choice", { request })),
-	/**
-	 *  バックアップから復元する（§43.9）
-	 *
-	 *  DB接続の所有権を移転するため、Mutex内の接続をstd::mem::replaceで取り出す。
-	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
-	 */
+	// バックアップから復元する（§43.9）
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
 	// 貼られた鍵を確かめ、つなげる店舗を返す。何も保存しない
 	checkRegisterKey: (request: CheckRegisterKeyRequest) => typedError<RegisterKeyShops, CmdError>(__TAURI_INVOKE("check_register_key", { request })),
@@ -369,7 +368,7 @@ export type BackupInspection = {
 	quick_check_ok: boolean,
 	// 版がアプリ以下で quick_check が ok のときだけ
 	product_count: number | null,
-	// 同上。`operation_logs.created_at` の最大
+	// 同上。最後の記録の時刻（`last_operation_at`）
 	last_operation_at: string | null,
 };
 
@@ -382,6 +381,14 @@ export type BackupResult = {
 	file_path: string,
 	file_name: string,
 	size_bytes: number,
+};
+
+// 今の店のデータについて、バックアップの画面が見せる値（§43.8.0）
+export type BackupScreenState = {
+	// 最後の記録の時刻。バックアップの確かめと同じ関数で読む
+	last_operation_at: string | null,
+	// 戻した後のバックアップの印（71 MNT-01-D17）
+	restored_backup: string | null,
 };
 
 export type BatchAssignment = {
@@ -1245,6 +1252,8 @@ export type RegisterShop = {
 
 export type RestoreBackupRequest = {
 	backup_path: string,
+	// 画面が、復元 1 回ごとに作る番号（71 MNT-01-D19）
+	request_id: string,
 };
 
 // 復元の成功の結果（43 §43.9）

@@ -333,8 +333,8 @@ export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...Reac
   );
 export const Slim = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="slim">
-    {rows.map(([a, b]) => (
-      <div key={a}>
+    {rows.map(([a, b], k) => (
+      <div key={k}>
         <dt>{a}</dt>
         <dd>{b}</dd>
       </div>

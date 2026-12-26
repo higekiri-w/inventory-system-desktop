@@ -420,7 +420,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal($("rname").value, "");
 }
 {
-  // 廃番の商品を履歴から見る。答えた会計があるときに、前の控えへ戻す。同じ日の税率を 2 度決める
+  // 廃番の商品を履歴から見る。同じ日の税率を 2 度決める
   const { $, click, nav, press, row, put } = await open();
   nav("商品");
   row("list", ZIP);
@@ -431,10 +431,6 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("売上");
   row("slist", "13時20分");
   press("spane", "取り寄せの商品");
-  nav("バックアップ");
-  row("ulist", "12月20日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月20日に戻す");
   nav("設定");
   press("clist", "消費税の率");
   for (const [rate, from] of [
@@ -729,7 +725,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 在庫なしを 13 商品選ぶ。打ちかけを消して、失敗した保存をやり直す。数え直しの商品で、打った数を消す
-  const { $, click, nav, press, row, put, enter } = await open();
+  const { $, click, nav, put, enter } = await open();
   nav("棚卸し");
   const again = [...$("tlist").children].find((r) => r.textContent.includes("数え直す"));
   again.querySelector("input").focus();
@@ -755,12 +751,6 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("tgo"));
   yes($, 11);
   assert.match($("tnow").textContent, /^数え直す商品が1つ/);
-  // 履歴の「そのほか」と、戻しても消える記録の無い控え
-  nav("バックアップ");
-  click($("ugo"));
-  row("ulist", "12月22日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月22日に戻す");
 }
 {
   // 売価の一括変更で、色の無い商品と、処分価格の商品を探す
@@ -797,17 +787,12 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("wwill").textContent, /新しい200件/);
 }
 {
-  // 使い始めの日。仕入れが無いまま控えから戻し、レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
+  // 使い始めの日。レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
   const { w, $, click, nav, press, row, put, enter } = await open("#empty");
   const pick = (id, v) => {
     $(id).value = v;
     $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
   };
-  nav("バックアップ");
-  click($("ugo"));
-  row("ulist", "12月22日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月22日に戻す");
   nav("設定");
   press("clist", "見本の場面");
   press("clist", "レジとのつながり");
@@ -913,25 +898,6 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("kgo"));
   press("trail", "まとめて登録");
   assert.equal($("klist").querySelector("[data-c=name]").value, "");
-}
-{
-  // 控えに戻した後の仕入れから商品を全部消し、もう一度入れ直すと、「商品がない」仕入れが一覧に出る
-  const { $, nav, press, row } = await open();
-  nav("バックアップ");
-  row("ulist", "12月20日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月20日に戻す");
-  row("ulist", HOUSE);
-  press("upane", "入れ直す");
-  nav("仕入れ");
-  row("blist", HOUSE);
-  for (let k = $("rows").children.length; k; k--) press("pane", "この商品を消す");
-  nav("バックアップ");
-  row("ulist", HOUSE);
-  press("upane", "選び直す");
-  press("upane", "入れ直す");
-  nav("仕入れ");
-  assert.match($("blist").textContent, /商品がない/);
 }
 {
   // 見つからない間は、前に選んだ商品を右に残さず、見つからないことと打った字を出す。探す字を消すと、初めの商品を選ぶ

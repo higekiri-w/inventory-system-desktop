@@ -240,12 +240,6 @@ function onward() {
   (input(later) ?? ($("tgo").hidden ? $("tq") : $("tgo"))).focus();
 }
 
-/** バックアップから戻した後。終えた印と打ちかけを捨てる */
-export const forget = (): void => {
-  S.takeDone = S.closing = S.tprinted = false;
-  S.tfix = S.draft = null;
-  S.tsaid = "";
-};
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
   S.tpick = pick() ?? all()[0];

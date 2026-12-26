@@ -158,6 +158,7 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     map.insert("71-mnt-backup.md", vec!["mnt::backup", "mnt::offsite"]);
     map.insert("72-mnt-log-manager.md", vec!["mnt::log_manager"]);
     map.insert("50-ui-read.md", vec![]); // 画面。Rust の関数を持たない
+    map.insert("51-ui-restore.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("52-ui-write.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
     // CMD-14・BIZ-11・IO-12・IO-13: レジとの接続

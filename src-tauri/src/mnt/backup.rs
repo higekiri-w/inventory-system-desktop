@@ -5,6 +5,7 @@
 //! docs/function-design/71-mnt-backup.md に基づく実装。
 
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
+use crate::db::system_repo::RESTORED_BACKUP_KEY;
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
 use crate::io::REGISTER_SD_FOLDER;
 use std::path::{Path, PathBuf};
@@ -196,7 +197,7 @@ pub struct BackupInspection {
     pub quick_check_ok: bool,
     /// 版がアプリ以下で quick_check が ok のときだけ
     pub product_count: Option<i64>,
-    /// 同上。`operation_logs.created_at` の最大
+    /// 同上。最後の記録の時刻（`last_operation_at`）
     pub last_operation_at: Option<String>,
 }
 
@@ -577,11 +578,7 @@ pub fn inspect_backup(backup_path: &Path) -> Result<BackupInspection, DbError> {
         (
             conn.query_row("SELECT COUNT(*) FROM products", [], |row| row.get(0))
                 .ok(),
-            conn.query_row("SELECT MAX(created_at) FROM operation_logs", [], |row| {
-                row.get::<_, Option<String>>(0)
-            })
-            .ok()
-            .flatten(),
+            last_operation_at(&conn).ok().flatten(),
         )
     } else {
         (None, None)
@@ -602,6 +599,22 @@ pub fn inspect_backup(backup_path: &Path) -> Result<BackupInspection, DbError> {
         product_count,
         last_operation_at,
     })
+}
+
+/// 最後の記録の時刻（71 §71.12 手順 4）。今の DB と、バックアップの file で、同じ関数を使う。
+/// バックアップと復元の記録は除く。何もしていない日でも、自動のバックアップの時刻が最後の記録に見えるため
+pub(crate) fn last_operation_at(conn: &DbConnection) -> Result<Option<String>, DbError> {
+    Ok(conn.query_row(
+        "SELECT MAX(created_at) FROM operation_logs
+         WHERE operation_type NOT IN ('backup_create', 'backup_restore')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// 戻した後のバックアップの印（MNT-01-D17）。行が無ければ None
+pub(crate) fn restored_backup(conn: &DbConnection) -> Result<Option<String>, DbError> {
+    db::system_repo::get_setting(conn, RESTORED_BACKUP_KEY)
 }
 
 /// バックアップディレクトリを解決する
@@ -855,9 +868,17 @@ pub fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error
 ///
 /// 71-mnt-backup.md §71.8
 ///
-/// 裏側の時計（MNT-01-D16）が毎回呼ぶ。backup_enabled=1の場合のみ動作。
+/// 裏側の時計（MNT-01-D16）が毎回呼ぶ。戻した後の 1 本がまだなら、それだけをとる。
+/// ほかは、backup_enabled=1の場合のみ動作。
 /// 今日のバックアップが無ければ即実行、あればbackup_time到達後に2回目実行。
 pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool, DbError> {
+    // 0. 戻した後の 1 本（MNT-01-D17）。掃除をしないのは、戻す前にとった物を、戻した直後に消さないため
+    if restored_backup(conn)?.as_deref() == Some("") {
+        let made = create_backup(conn, backup_dir)?;
+        db::system_repo::upsert_setting(conn, RESTORED_BACKUP_KEY, &made.file_name)?;
+        return Ok(true);
+    }
+
     // 1. backup_enabled チェック
     let enabled = db::system_repo::get_setting(conn, "backup_enabled")?;
     if enabled.as_deref() != Some("1") {
@@ -1666,6 +1687,54 @@ mod tests {
             !result,
             "今日のバックアップがあり、backup_time未設定ならスキップされるべき"
         );
+    }
+
+    #[test]
+    fn test_check_auto_backup_req901_d17_takes_one_while_the_mark_is_empty() {
+        // REQ-901 / MNT-01-D17: 印が空なら、今日の分が在っても、自動を切ってあっても 1 本とって名を入れ、
+        // 次の回はとらない。とれなければ空のまま、次の回でとる。印が無いか名なら、今までどおり
+        let (dir, conn) = setup_test_db();
+        let backup_dir = dir.path().join("backups");
+        let set = |key, value| db::system_repo::upsert_setting(&conn, key, value).unwrap();
+        let mark = || restored_backup(&conn).unwrap();
+        // 名は秒までで、同じ名を上書きしない
+        let next = || {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            check_auto_backup(&conn, &backup_dir)
+        };
+        set("backup_time", "");
+        set("backup_enabled", "0");
+        assert!(!next().unwrap());
+        set("backup_enabled", "1");
+        assert!(next().unwrap());
+        assert_eq!(mark(), None);
+
+        let old = write_backup_days_old(&backup_dir, 10);
+        for enabled in ["0", "1"] {
+            set("backup_enabled", enabled);
+            set(RESTORED_BACKUP_KEY, "");
+            let before = names_in(&backup_dir);
+            {
+                let _hook = set_step_hook(|step, _| match step {
+                    "vacuumed" => Err("probe".to_string()),
+                    _ => Ok(()),
+                });
+                assert!(next().is_err());
+            }
+            assert_eq!(
+                (names_in(&backup_dir), mark()),
+                (before, Some(String::new()))
+            );
+
+            assert!(next().unwrap());
+            let made = list_backups(&backup_dir).unwrap().remove(0).file_name;
+            assert_eq!(mark(), Some(made), "自動を切ってある: {enabled}");
+            let after = names_in(&backup_dir);
+            assert!(!next().unwrap());
+            assert_eq!(names_in(&backup_dir), after);
+        }
+        assert_eq!(list_backups(&backup_dir).unwrap().len(), 4);
+        assert!(old.exists(), "戻した後の 1 本をとる回は、掃除をしない");
     }
 
     #[test]
@@ -2605,5 +2674,29 @@ mod tests {
             inspection.last_operation_at.as_deref(),
             Some("2026-03-04T18:30:00")
         );
+    }
+
+    #[test]
+    fn test_last_operation_req901_d9_skips_backups_and_restores() {
+        // REQ-901 / MNT-01-D9 / 71 §71.12 手順 4: 最後の記録は、バックアップと復元を除く。
+        // 今の DB と、バックアップの file で、同じ値になる
+        let (dir, conn) = setup_test_db();
+        let backup_dir = dir.path().join("backups");
+        conn.execute("DELETE FROM operation_logs", []).unwrap();
+        create_backup(&conn, &backup_dir).unwrap();
+        assert_eq!(last_operation_at(&conn).unwrap(), None);
+        conn.execute_batch(
+            "INSERT INTO operation_logs (operation_type, summary, created_at) VALUES
+             ('product_create', '商品', '2026-12-20T10:00:00'),
+             ('backup_create', 'バックアップ', '2026-12-21T10:00:00'),
+             ('backup_restore', '復元', '2026-12-22T10:00:00');",
+        )
+        .unwrap();
+        let last = Some("2026-12-20T10:00:00".to_string());
+        assert_eq!(last_operation_at(&conn).unwrap(), last);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let made = create_backup(&conn, &backup_dir).unwrap();
+        let inspection = inspect_backup(Path::new(&made.file_path)).unwrap();
+        assert_eq!(inspection.last_operation_at, last);
     }
 }
