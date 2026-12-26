@@ -204,6 +204,9 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     type Visit = (w: Window, id: string) => Promise<void>;
     const walk = async (open: (scene: string) => Promise<Window>, _: unknown, visit: Visit) => {
       const frame = await open(scene);
+      // 本物の browser では、場面どうしが page の sessionStorage を共用する
+      if (top.sessionStorage.length) throw new Error("前の場面の値が残っている");
+      top.sessionStorage.setItem("restored", "戻した結果");
       const w = at === "page" ? top : frame;
       top.document.hasFocus = () => focus;
       if (at) w.dispatchEvent(new w.Event("blur"));

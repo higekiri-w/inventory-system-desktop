@@ -51,7 +51,12 @@ export const commands = {
     S.failNext = false;
     return reply(bad ? "失敗の見本" : "", { file_path: "" });
   },
-  restoreBackup: () =>
-    restored ? refuse("restore_durability_unknown") : reply("", { missing_products: [] }),
+  restoreBackup: ({ backup_path }: { backup_path: string }) =>
+    restored
+      ? refuse("restore_durability_unknown")
+      : reply("", {
+          backup_created_at: baks("").find((b) => backup_path.endsWith(b.file_name))?.created_at,
+          missing_products: [],
+        }),
 };
 export const getCurrentWindow = () => ({ destroy: () => undefined });

@@ -371,6 +371,7 @@ async function main(html, fields, made) {
   const open = async (scene) => {
     window.focus(); // 焦点の在る画面を消すと、page からも焦点が外れる
     frame?.remove();
+    window.sessionStorage.clear(); // 場面どうしが共用する。前の場面で戻した結果が残ると、次の場面がそこから始まる
     frame = document.createElement("iframe");
     Object.assign(frame.style, { width: "1366px", height: "768px", border: 0 });
     frame.srcdoc = enlarge(html, scene);
