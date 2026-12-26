@@ -48,6 +48,7 @@ import {
   dataOf,
   heard,
   mark,
+  noHit,
   useMark,
   view,
 } from "../parts";
@@ -418,6 +419,8 @@ function same() {
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
 }
+/** 打った番号の商品が、店の全部に無い */
+const unknown = () => same()?.length === 0;
 /** 一覧から選ぶ商品。番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない */
 function aim(f: Item[]) {
   const m = same();
@@ -449,6 +452,7 @@ export function lookUp(): void {
   let f = shown();
   if (!keep && m?.some((i) => !f.includes(i))) {
     unfilter();
+    drawn = PART;
     if (m.some((i) => i.gone)) showGone();
     S.said = "";
     f = shown();
@@ -501,20 +505,23 @@ export function arrive(t: HTMLElement): void {
 
 // ---- 探す欄と、絞り込みの印
 const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
+/** 上下の矢印で、一覧の隣の商品を選ぶ。選んだら true */
+function walk(e: KeyboardEvent) {
+  const step = STEP[e.key];
+  if (!step) return false;
+  const f = shown();
+  const k = f.indexOf(S.pick);
+  const to = k + step in f ? k + step : k; // 端で移る先が無ければ、今の商品のまま、その行を見せる
+  if (!(to in f)) return false;
+  e.preventDefault();
+  drawn = Math.max(drawn, to + PART); // 選ぶ行まで描く
+  choose(f[to]);
+  document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+  return true;
+}
 function findKey(e: KeyboardEvent) {
   if (e.nativeEvent.isComposing) return;
-  const step = STEP[e.key];
-  if (step) {
-    const f = shown();
-    const k = f.indexOf(S.pick);
-    const to = k + step in f ? k + step : k; // 端で移る先が無ければ、今の商品のまま、その行を見せる
-    if (to in f) {
-      e.preventDefault();
-      drawn = Math.max(drawn, to + PART); // 選ぶ行まで描く
-      choose(f[to]);
-      document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
-    }
-  }
+  walk(e);
   if (e.key === "Enter") {
     e.preventDefault();
     lookUp();
@@ -736,8 +743,12 @@ function Rows() {
           : rows.slice(0, drawn).map((i, k) => <Row i={i} k={k} key={k} />)}
         {n > 0 && !folds && !rows.length && (
           <tr>
-            <td colSpan={6}>
-              {all().length ? "見つかりません。" : "まだ商品がありません。"}
+            <td colSpan={6} style={{ overflowWrap: "anywhere" }}>
+              {!all().length
+                ? "まだ商品がありません。"
+                : unknown()
+                  ? "この番号の商品はありません。"
+                  : noHit("q", "商品")}
               {goneCount > 0 && (
                 <button
                   type="button"
@@ -1026,6 +1037,7 @@ function Facts({ i }: { i: Item }) {
   const no = (t: string) => <span className="jan">{t}</span>;
   v.push([inst(i.no) ? "店内コード" : "JAN", no(i.no)]);
   if (i.inst) v.push(["店内コード", no(i.inst)]);
+  if (i.code) v.push(["品番", i.code]);
   if (i.note) v.push(["備考", i.note]);
   return <Slim rows={v} />;
 }
@@ -1136,7 +1148,7 @@ const One = ({ i }: { i: Item }) => (
       {i.gone && <span className="gone">廃番</span>}
       {i.sale && <span className="gone">処分価格</span>}
     </H2>
-    <p className="quiet">{`${i.supplier} ${i.code}`}</p>
+    {i.supplier && <p className="quiet">{i.supplier}</p>}
     <p className="label">{S.job?.type === "price" ? "売価" : "店の在庫"}</p>
     <Big i={i} />
     <Work i={i} />
@@ -1150,7 +1162,8 @@ function Body() {
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
   // 同じ番号の商品が並んだときは、押すまで空
-  return rows.length && same()?.length !== 0 ? null : <Missing id="q" key={n} />;
+  if (unknown()) return <Missing id="q" title="この番号の商品は、登録されていません" key={n} />;
+  return rows.length ? null : <Missing id="q" title="合う商品はありません" key={n} />;
 }
 
 // ---- 右の面の操作
@@ -1196,6 +1209,8 @@ function typed(e: ReactInputEvent) {
 }
 function paneKey(e: KeyboardEvent) {
   const box = e.target as HTMLInputElement;
+  // 行を押した後は、題に焦点が在る。描き直すと外れるので、続けて押せるよう戻す
+  if (box.tagName === "H2" && walk(e)) focusIn("gpane", "h2");
   if (e.key !== "Enter" || e.nativeEvent.isComposing || box.tagName !== "INPUT") return;
   e.preventDefault();
   const empty = () =>

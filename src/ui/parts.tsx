@@ -89,12 +89,17 @@ export const H2 = ({ children, cls }: { children: ReactNode; cls?: string }) => 
     {children}
   </h2>
 );
-/** 探すか絞って、1 つも無いときの右の面。番号の読み違いに気づけるよう、探す欄 id に打った字も出す */
-export function Missing({ id }: { id: string }) {
+/** 探すか絞って、1 つも無いときの一覧の文。id は探す欄 */
+export const noHit = (id: string, what: string) => {
+  const typed = $(id).value.trim();
+  return `${typed && `「${typed}」に`}合う${what}はありません。`;
+};
+/** そのときの右の面。番号の読み違いに気づけるよう、探す欄 id に打った字も出す */
+export function Missing({ id, title }: { id: string; title: string }) {
   const typed = $(id).value;
   return (
     <>
-      <H2>見つかりません</H2>
+      <H2>{title}</H2>
       {typed.trim() && <p style={{ overflowWrap: "anywhere" }}>{typed}</p>}
     </>
   );
