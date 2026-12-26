@@ -296,7 +296,8 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
 #[test]
 fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
     // REQ-901 / TD-108 / 71 §71.7 ステップ 6a: 復元の前に読めた物で、2 つの商品が同じ番号を持てば、どちらの物か
-    // 分からないので、どちらにも渡さない。片方が控えに在るか、キーを読めないか、その番号を一覧にだけ残していても同じ。
+    // 分からないので、どちらにも渡さない。片方が控えに在るか、キーを読めないか、その番号を一覧にだけ残すか、
+    // 元 JAN に持っていても同じ。
     // どの順で入れ直しても、貼ってあるラベルで別の商品が出ない
     let damage_list = |conn: &DbConnection, red: &str, blue: &str| {
         conn.execute(
@@ -329,6 +330,7 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
         "商品、青は番号も控えに在る",
         "商品、青はキーを読めない",
         "商品、青は前の番号が控えの一覧に在る",
+        "商品、青は元 JAN に持つ",
     ] {
         for blue_first in [false, true] {
             let label = format!("{source}、青が先: {blue_first}");
@@ -359,12 +361,17 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
             let red = register(&mut conn, "赤", None);
             let thread = register(&mut conn, "糸", None);
             far_number(&conn);
+            // 頭が 24 の元 JAN（店内コードと同じ形）
+            let blue_jan = (source == "商品、青は元 JAN に持つ").then(|| instore(2, 9_000_000));
             let blue = match (&blue_in_backup, &blue_renumbered) {
                 (Some(before), _) => before.product_code.clone(),
                 (None, Some((key, _))) => key.clone(),
-                (None, None) => register(&mut conn, "青", None).product_code,
+                (None, None) => register(&mut conn, "青", blue_jan.as_deref()).product_code,
             };
-            let blue_number = drop_jan(&mut conn, &blue);
+            let blue_number = match &blue_jan {
+                Some(number) => number.clone(),
+                None => drop_jan(&mut conn, &blue),
+            };
             let labels = [
                 red.instore_code.clone().unwrap(),
                 blue_renumbered
@@ -416,7 +423,7 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
             let ((mut conn, result), logs) =
                 crate::test_tracing::capture(|| restore_with_result(conn, home, &backup));
             assert!(
-                logs.contains("WARN") && logs.contains("同じ店内コード"),
+                logs.contains("WARN") && logs.contains("その番号を渡しません"),
                 "{label}: {logs}"
             );
             assert_eq!(
@@ -442,7 +449,10 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                     None
                 };
                 assert_eq!(row.instore_code, kept, "{label}");
-                assert!(row.previous.is_some(), "{label}");
+                let previous = row.previous.as_ref().unwrap();
+                if row.product_code == blue && blue_jan.is_some() {
+                    assert_eq!(previous.jan_code, blue_jan, "{label}");
+                }
             }
             // 渡さない番号も、次の番号を進めるのに使う
             let next = crate::db::instore_code_repo::next_serial(&conn).unwrap();
@@ -482,6 +492,40 @@ fn test_restore_missing_req901_number_shared_by_two_products_goes_to_neither() {
                 thread
             );
         }
+    }
+}
+
+#[test]
+fn test_restore_missing_req901_products_sharing_jan_keep_jan_and_numbers() {
+    // REQ-901 / 71 §71.7 ステップ 6a: 元 JAN どうしが同じ商品（色違い）はふつうに在る。警告を出さず、
+    // 元 JAN も店内コードも残す
+    let (dir, mut conn) = setup_test_db();
+    let backup = backup_of(&conn, &dir, "b");
+    let pair = ["赤", "青"].map(|name| register(&mut conn, name, None));
+    for (saved, confirmed) in pair
+        .iter()
+        .zip([None, Some(vec![pair[0].product_code.clone()])])
+    {
+        let request = ProductUpdateRequest {
+            jan_code: Some(Some(jan(1))),
+            confirmed_candidate_keys: confirmed,
+            ..Default::default()
+        };
+        update_product(&mut conn, &saved.product_code, &request).unwrap();
+    }
+
+    let ((mut conn, result), logs) =
+        crate::test_tracing::capture(|| restore_with_result(conn, &dir, &backup));
+    assert!(!logs.contains("その番号を渡しません"), "{logs}");
+    assert_eq!(result.missing_products.len(), 2);
+    for (row, saved) in result.missing_products.iter().zip(&pair) {
+        assert_eq!(row.product_code, saved.product_code);
+        assert_eq!(row.instore_code, saved.instore_code);
+        assert_eq!(row.previous.as_ref().unwrap().jan_code, Some(jan(1)));
+        assert_eq!(
+            &put_back(&mut conn, &saved.product_code, None).unwrap(),
+            saved
+        );
     }
 }
 

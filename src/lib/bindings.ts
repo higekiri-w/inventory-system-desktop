@@ -1210,7 +1210,7 @@ export type RestoreMissingProduct = {
 	// 商品のキー
 	product_code: string,
 	/**
-	 *  復元の前の店内コード（持っていないか、読めないか、ほかの商品も持つ番号なら null。
+	 *  復元の前の店内コード（持っていないか、読めないか、ほかの商品も店内コードか元 JAN に持つ番号なら null。
 	 *  JAN と店内コードの両方を持つ商品もある）
 	 */
 	instore_code: string | null,

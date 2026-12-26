@@ -310,7 +310,7 @@ fn restore_backup(
 `RestoreBackupResult` は次の 2 つを返す。
 
 - `backup_created_at: String`: 選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名。
-- `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（持っていないか、読めないか、ほかの商品も持つ番号なら `null`。JAN と店内コードの両方を持つ商品もある）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
+- `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（持っていないか、読めないか、ほかの商品も店内コードか元 JAN に持つ番号なら `null`。JAN と店内コードの両方を持つ商品もある）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
 
 同じ一覧を、設定 `restore_missing_products` に同じ形の JSON で残す。復元のほかでは書かない。設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。画面は一覧のキーを `create_product` の `reregister` に渡して、消えた商品を入れ直す（[30](30-biz-product-service.md) §4.2 手順 3）。一覧から 1 行を外す command は、キーだけを受ける形で、復元の画面をつなぐ PR が作る。
 

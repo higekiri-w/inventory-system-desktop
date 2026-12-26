@@ -384,7 +384,7 @@ fn rollback_after_failure(
 pub struct RestoreMissingProduct {
     /// 商品のキー
     pub product_code: String,
-    /// 復元の前の店内コード（持っていないか、読めないか、ほかの商品も持つ番号なら null。
+    /// 復元の前の店内コード（持っていないか、読めないか、ほかの商品も店内コードか元 JAN に持つ番号なら null。
     /// JAN と店内コードの両方を持つ商品もある）
     pub instore_code: Option<String>,
     /// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
@@ -566,14 +566,18 @@ fn carry_instore_record(
             .chain(&current.keyless_codes)
             .map(String::as_str),
     )?;
-    // 読めた物の中で、2 つ以上の別の商品が同じ番号を持てば、どちらの物か分からない。渡すと、もう一方のラベルで
-    // 別の商品が出る。キーごとに合わせると見えなくなる番号もあるので、合わせる前に見る。
+    // 読めた物の中で、2 つ以上の別の商品が同じ番号を店内コードか元 JAN に持てば、どちらの物か分からない。
+    // 渡すと、もう一方のラベルで別の商品が出る。キーごとに合わせると見えなくなる番号もあるので、合わせる前に見る。
     // キーを読めない商品（None）は、1 つの別の商品と数える
     let mut holders: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
     for row in &known {
-        if let Some(code) = &row.instore_code {
+        let jan = row
+            .previous
+            .as_ref()
+            .and_then(|found| found.jan_code.as_ref());
+        for number in row.instore_code.iter().chain(jan) {
             holders
-                .entry(code)
+                .entry(number)
                 .or_default()
                 .insert(Some(&row.product_code));
         }
@@ -584,11 +588,8 @@ fn carry_instore_record(
     let shared: BTreeSet<String> = holders
         .into_iter()
         .filter(|(_, keys)| keys.len() > 1)
-        .map(|(code, _)| code.to_string())
+        .map(|(number, _)| number.to_string())
         .collect();
-    if !shared.is_empty() {
-        tracing::warn!(?shared, "復元の前の 2 つ以上の商品が同じ店内コードを持つので、復元で消えたどの商品にもその番号を渡しません（復元は続けます）");
-    }
     // 控えに無い商品を、キーごとに 1 行へ合わせる（並びは、初めに出た順）
     let mut missing: Vec<RestoreMissingProduct> = Vec::new();
     let mut position = BTreeMap::new();
@@ -608,8 +609,13 @@ fn carry_instore_record(
             }
         }
     }
+    // 元 JAN どうしの重なり（色違い）はふつうに在るので、店内コードを渡さなかったときだけ警告する
+    let mut withheld = BTreeSet::new();
     for row in &mut missing {
-        row.instore_code.take_if(|code| shared.contains(code));
+        withheld.extend(row.instore_code.take_if(|code| shared.contains(code)));
+    }
+    if !withheld.is_empty() {
+        tracing::warn!(?withheld, "復元で消えた商品の店内コードを、ほかの商品も店内コードか元 JAN に持つので、その番号を渡しません（復元は続けます）");
     }
     let json =
         serde_json::to_string(&missing).map_err(|error| DbError::QueryFailed(error.to_string()))?;
