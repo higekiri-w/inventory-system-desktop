@@ -669,13 +669,13 @@ fn test_restore_missing_req901_damaged_bytes_keep_each_products_own_key_number_a
         let mut parts = page.windows(text.len());
         parts.position(|part| part == text).unwrap()
     };
-    // 行番号（赤は 2、青は 3）は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（19 byte）の前に在る
+    // 行番号（赤は 2、青は 3）は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（20 byte）の前に在る
     let renumber = |page: &mut [u8], at: usize, to: u8| {
         assert_eq!(page[at], 2);
         page[at] = to;
     };
     let index_red_to_blue = |page: &mut [u8], red: &[u8]| renumber(page, find(page, red) + 36, 3);
-    let table_red_to = |page: &mut [u8], red: &[u8], to| renumber(page, find(page, red) - 20, to);
+    let table_red_to = |page: &mut [u8], red: &[u8], to| renumber(page, find(page, red) - 21, to);
     // 登録日時は、名前のすぐ後に在る
     let created_at = |page: &mut [u8], name: &str| {
         let at = find(page, name.as_bytes()) + name.len();

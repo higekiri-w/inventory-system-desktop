@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_migration_req903_db_before_base_version_is_refused_without_writes() {
-        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜32）の DB は、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11: 起点より前の版（負、1、前の起点の 25〜33）の DB は、表・行・版・操作ログを
         // 変えずに断る。file の header は、版を読む前の WAL の設定で変わりうる
         let read_all = |path: &std::path::Path| {
             let conn = Connection::open(path).unwrap();
@@ -746,7 +746,7 @@ mod tests {
             ]
             .map(|sql| dump(&conn, sql))
         };
-        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30, 31, 32] {
+        for version in [-1_i64, 1, 25, 26, 27, 28, 29, 30, 31, 32, 33] {
             for journal in ["DELETE", "WAL"] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("inventory.db");
@@ -781,17 +781,17 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "7292e21ce2935fa0f46eac9c2e1c820aeeaf8600260445f6cedf209b8ca306d1"
+            "28cb5bb03f0d85f427476e17bc456d5df2ec8f07084e6f12ffd96c61425c33dd"
         );
     }
 
     #[test]
     fn test_migration_req903_base_version_is_above_every_used_version() {
-        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜32）を使い直さない
+        // REQ-903 / MNT-03-D22: 新しい DB の版は起点だけ。前に使った番号（1〜33）を使い直さない
         let (_dir, conn) = setup_test_db();
         let versions = schema_version_rows(&conn);
         assert_eq!(versions, [BASE_VERSION]);
-        assert!(versions[0] > 32);
+        assert!(versions[0] > 33);
     }
 
     #[test]
@@ -867,6 +867,8 @@ mod tests {
                 "receiving_items",
                 "receiving_records",
                 "register_documents",
+                "register_items",
+                "register_sends",
                 "sale_lines",
                 "sale_moves",
                 "sale_payments",
@@ -937,6 +939,7 @@ mod tests {
                 "stock_range_low INTEGER",
                 "stock_range_high INTEGER",
                 "instore_code TEXT",
+                "old_tag_price INTEGER",
             ]
         );
         assert_eq!(
@@ -1068,6 +1071,7 @@ mod tests {
                 "idx_products_jan_code products(jan_code)",
                 "idx_receiving_records_idempotency UNIQUE receiving_records(idempotency_key)",
                 "idx_register_documents_sale register_documents(sale_id)",
+                "idx_register_items_product UNIQUE register_items(product_code)",
                 "idx_sale_lines_ask sale_lines(outcome)",
                 "idx_sale_lines_original sale_lines(original_sale_id,original_line_id)",
                 "idx_sale_moves_product sale_moves(product_code)",
@@ -1100,6 +1104,8 @@ mod tests {
             "stock_counts",
             "sale_lines",
             "sale_moves",
+            "register_items",
+            "register_sends",
         ] {
             assert_eq!(
                 texts(
@@ -1576,6 +1582,61 @@ mod tests {
             ("store_answers", "NULL, 'A', 'a', NULL, 'd', 'c', NULL"),
             ("store_answers", "NULL, 'A', NULL, '[]', NULL, 'c', NULL"),
             ("store_answers", "NULL, NULL, NULL, NULL, 'd', 'c', NULL"),
+        ];
+        for (table, values) in refused {
+            let result = conn.execute(&format!("INSERT INTO {table} VALUES ({values})"), []);
+            assert!(
+                matches!(&result, Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == rusqlite::ErrorCode::ConstraintViolation),
+                "{table} ({values}): {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_check_constraints_req402_register_items() {
+        // REQ-402 / register-tables 32・33: 正本に無い値を断る。通る行と 1 か所だけ違う行を並べる
+        let (_dir, conn) = setup_test_db();
+        for code in ["P-1", "P-2", "P-3"] {
+            seed_product(&conn, code);
+        }
+        conn.execute_batch(
+            "INSERT INTO register_items VALUES ('now', 'P-1', 'P-1', '{}', '{}', '[]', 0, 0, 0);
+             INSERT INTO register_items VALUES ('gone', 'P-1', NULL, '{}', '{}', '[]', 0, 1, 1);
+             INSERT INTO register_items VALUES ('open', NULL, NULL, '{}', '{}', '[]', 0, 0, 0);
+             INSERT INTO register_items VALUES ('only', NULL, NULL, '{}', '{}', '[]', 1, 0, 0);
+             INSERT INTO register_sends VALUES ('P-1', 'k-1', 'now', '{}', '{}', 't', 1, 1, NULL);
+             INSERT INTO register_sends VALUES ('P-2', 'k-2', NULL, NULL, '{}', 't', 2, 2, 'unknown');",
+        )
+        .unwrap();
+        #[rustfmt::skip]
+        let refused = [
+            ("register_items", "NULL, NULL, NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'now', NULL, NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', '無い品', NULL, '{}', '{}', '[]', 0, 0, 0"),
+            // 1 つの商品を、レジの今の 2 つの品に結ばない
+            ("register_items", "'x', 'P-1', NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, NULL, '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', NULL, '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', NULL, 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 2, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 2, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 1, 2"),
+            ("register_items", "'x', 'P-3', NULL, '{}', '{}', '[]', 1, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 0, 1"),
+            ("register_sends", "NULL, 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-1', 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'無い品', 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k-1', NULL, NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', NULL, NULL, NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k', 'x', NULL, '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, '{}', '{}', 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, NULL, 't', 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, '{}', NULL, 1, 9, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, '{}', 't', 0, 9, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, '{}', 't', 1, NULL, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, '{}', 't', 1, 2, NULL"),
+            ("register_sends", "'P-3', 'k', NULL, NULL, '{}', 't', 1, 9, 'other'"),
         ];
         for (table, values) in refused {
             let result = conn.execute(&format!("INSERT INTO {table} VALUES ({values})"), []);
