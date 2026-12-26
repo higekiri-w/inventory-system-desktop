@@ -1,0 +1,235 @@
+# 画面をつなぐ: 設定から Square の鍵を貼ってつなぎ、今つながっているかが分かる
+
+[Square の ADR](../adr/2026-12-18-square-register.md) の L1 の 2 本目。1 本目（裏側）は `docs/plans/2026-12-26-register-link.md`。
+
+## Workflow State
+
+- Risk: R4
+- Plan Commit: pending
+- Amendments: none
+
+## Risk
+
+Risk: R4
+
+Reason: 店の Square を全部操作できる鍵（secret）を、初めて画面で受け取る。欄の作り方を誤ると、WebView2 の自動入力や画面の属性に鍵が残る。1 本目と同じ理由で、いちばん高い側で見る。DB の形と版・依存は変えない。
+
+## Goal
+
+店の PC で、設定の「レジとのつながり」に鍵を貼ると店の Square につながり、つながった・切れた・鍵が古い、が画面で分かるようにする。
+
+Goal Invariant:
+
+### 最小完了条件
+
+- 初めてのとき、鍵を貼って「確かめる」を押すと、店の名が出る。「この店につなぐ」を押すと「つながりました」に替わり、アプリを開き直しても、貼り直さずにつながっている。
+- 設定を開くと、今つながっているか、回線が切れているか、鍵が古いかが、その時に Square に確かめた結果で見える。
+- 鍵が古いときは、その場の欄に新しい鍵を貼ると、前と同じ店に、聞かれずにつながる。
+
+### 失敗定義
+
+- 鍵が、画面の文・属性・`sessionStorage`・`localStorage`・`console`・WebView2 の自動入力のどこかに残る。画面を離れた後も、欄に残る。
+- つながっていないのに「つながっています」と言う。確かめる前に言うことを含む。
+- 選んでいない店につなぐ。店を見せずに、初めての店につなぐ。
+- つなぐ途中にもう一度押せて、片方が失敗と言う。
+- コピーに鍵が残ったかもしれないのに、言わない。
+
+### 非目的
+
+- 商品を送ること、会計を読むこと、「今すぐ受け取る」「最後に受け取った」「レジの商品と合わせる」（L3b・L3c・L4b・L5）。「レジへ送り始める」も、L3b の 2 本目が足す。今までどおり、つなぐまで出さない。
+- 設定のほかの決まり（文字の大きさ、知らせ、部門、消費税）。
+- つながらないことを、ほかの画面で知らせること。ホームをつなぐ PR が、通信しない `get_register_link` を読んで出す。
+- 接続をやめる、別の店舗へ替える（45 §45.6）。ログインの形（45 §45.7）。
+
+Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
+
+## Scope
+
+起点は、窓の形（#465。下絵は `nimotsu-46.html` になる）と見せ方の直し（D-220）が入った main。仕入れ（D-223）が作る 52 の UI-WRITE-D11 は、待たない。先に入っていれば従い、後なら、後から入る側が合わせる。どちらでも、この画面の要求は `send` に `quiet` を付けた 1 件のままで、`look`・`what`・`read` は付けない。
+
+画面の決まりは [58](../function-design/58-ui-register-link.md) の UI-LINK-D1〜D3、裏側に足す物は [45](../function-design/45-cmd-register-link.md) §45.3 の `recheck` と §45.5 の `check_register_link`。どちらも、この計画と一緒に書いた。
+
+### 1. 裏側（`src-tauri/` から）
+
+| file | すること |
+|---|---|
+| `src/biz/register_link.rs` | `recheck` を足す。`open` に付いた `expect(dead_code)` を外す。まだ使わない `Link` の口と欄には、clippy が言う所にだけ付け直す。試験 R1〜R3 |
+| `src/cmd/register_link_cmd.rs`・`src/lib.rs`（登録 2 か所）・`../src/lib/bindings.ts` | `check_register_link` を足し、生成し直す。今ある IPC の試験と、鍵が残らない試験に、この command を足す |
+| `tests/design_compliance_test.rs` | 設計書の対応表に `58-ui-register-link.md` の 1 行を足す。Rust の関数を持たないので、中身は空 |
+
+足りない裏側はこの 1 つだけ。`get_register_link` は、起動の後に 1 度も `open` していないと、鍵が古くても問題なしと返す。`open` を呼ぶ製品の code は、まだ無い。L3b の 2 本目が入れば時計が 1 分ごとに呼ぶが、回線を直した人や Square で鍵を作り直した人が、開いた時に今の答えを見る役は残る。
+
+### 2. 画面
+
+| file | すること |
+|---|---|
+| `src/ui/screens/connect.tsx`（足す） | 右の面、開いた時の確かめ、30 秒ごとの確かめ直し、鍵の欄、店舗、つながった後。`config.tsx` の `Reg`・`Login`・`Check`・`Received`・`regNow` を移して替える。まだ読まない値と操作は、`on("sales")`・`on("link")` のときだけ出す（UI-READ-D4） |
+| `src/ui/screens/config.tsx` | まだつないでいない決まりを、一覧に出さない。「設定」は「レジとのつながり」を選んだ形で開く。目次の「文字の大きさ」から来たときは、右の面に「まだ使えません」「この設定は、作っている途中です。」。一覧の 1 文を、`linkView` でも描き直す |
+| `src/ui/data/config.ts` | `askNow`・`askJoin`。裏側の返事を、画面に出してよい文だけに直す。見本の売上のための `reg` は、そのまま残す |
+| `src/ui/screens/shell.tsx` | `enter` が、`input[type=password]` を空にする |
+| `src/ui/state.ts` | `live` に `config` を足す。分け目の名 `rules`（設定のうち、まだつないでいない物の全部）を型に足す |
+
+気を付けること（試しで踏んだか、code を読んで分かったこと）:
+
+- 店の版では、`reg.state` を `"on"` にしない。商品と売価の文（`data/price.ts`・`goods.tsx`）が `reg.ok` を見て「レジも変わりました」と言うが、商品はまだ送っていない。今の接続は `connect.tsx` が別に持つ。
+- 鍵の欄を持つ間は、`patch` だけで描く。`redraw` は欄を作り直し、貼った鍵が消える。だから `config.tsx` の `press`（終わりに `show` を呼ぶ）を通さない。
+- 欄が外れたときに空にする `ref` の関数は、部品の外に 1 つ置く。描くたびに作ると、React が毎回外れたとみなし、返事が来るたびに鍵が消える。
+- `cpaint` は、描く外で一覧の 1 文を呼ぶ。その関数の中で `useKey` を呼ぶと、例外で止まる。
+
+### 3. 検査
+
+| file | すること |
+|---|---|
+| `src/ui/check/connect.test.ts`（足す） | T1〜T6 |
+| `src/ui/check/load.test.ts` | つないでいない画面の試験: 「設定」は開く、「文字の大きさ」は「この設定は、作っている途中です。」、読む command に `check_register_link` が増える（設定と文字の大きさで 1 回ずつ） |
+| `src/ui/check/port.test.ts` | command を呼んでよい file に `data/config.ts` を足す |
+| `src/ui/check/sample/back.ts` | 見本の裏側に 3 つの command を足す。今の `reg.state` から返す。返事は、続けて `.then` できる形で、その場で返す。`data/config.ts` は `async`・`await` を使わず `.then` でつなぐ。検査の操作は、返事をその場で受ける前提で書いてあるためだ |
+| `src/ui/check/mock/`（下絵と `checks/check20.mjs`・`check22.mjs`）・`steps.mjs`・`names.mjs`・`after.mjs`・`tour.mjs`・`kinds.json` | 下の「下絵も直す所」に合わせる。鍵の欄に字を入れる操作を、ログインの代わりに入れる |
+
+下絵も直す所:
+
+| 今の下絵 | 直した後 | 理由 |
+|---|---|---|
+| 「Squareにログインする」 | 鍵の欄と「確かめる」。鍵が古いときは「つなぎ直す」 | D-216 |
+| 「この店につなぎますか」の表に「使い道　本番」 | 事業者と店舗だけ | 店に配る版は本番にしかつながらない（ADR の D10） |
+| 「ちがう店です」 | 無い。別の鍵を貼れば、前の店は消える | UI-LINK-D3 |
+| つなぎ直すときも、店を見せて聞く | 聞かずにつなぐ | 同じ |
+| 「もう一度つなぐ」 | 無い。30 秒ごとに自分で確かめる | UI-LINK-D2 |
+| つないだ後、下の帯に「つなぎました。」 | 右の面が「つながりました」に替わる | 下の表の 2 |
+| つながっているときに、鍵を貼る道が無い | 「鍵を貼り直す」 | UI-LINK-D2 |
+
+見本では、初めてつなぐと、今までどおり「レジの商品と合わせる」を開く（`on("link")`）。
+
+### 4. 文書
+
+58・45・[配布の手順書](../msi-distribution-runbook.md)の「Square につなぐ」の手順 4・`docs/FUNCTION_DESIGN.md` の索引は、この計画と一緒に直した。残りは実装と同じ commit で直す。
+
+- 45 の「状態」の行を「実装済み」にする。
+- `docs/backlog.md` のつなぐ順の表: 順 6 の「足りないもの」から「接続」を外す。順 7 に「つながらないこと・つなぎ直しが要ることの知らせ（`get_register_link` を読む）」を足す。
+- `docs/diagrams/current-system.md` の、command を呼ぶ画面に「レジとのつながり」を足す。
+- `90-traceability.md` を生成し直す（Rust の試験の数が変わる）。
+
+### 5. owner に見せる物
+
+計画の承認を求めるときに、この表のまま見せる。**決めてもらう物は無い。** どれも、店の答えか前の決定で決まっている。
+
+| 店の場面 | 今の結果 | 直した後の結果 | 店の答え・前の決定 |
+|---|---|---|---|
+| 1. 初めてレジとつなぐ | 「まだ使えません」 | 手順書のとおりに Square で鍵をコピーし、欄に貼って「確かめる」。店の名が出たら「この店につなぐ」。押すのは 2 回 | ブラウザーからコピーしてアプリに貼る（TD-1931・TD-1932） |
+| 2. つながった | 場面が無い | 右の面の題が「つながりました」に替わり、店の名が出る。コピーに鍵が残ったかもしれないときだけ、その下に赤い字で言う | 下の帯だけの成功は気づきにくい（TD-1904・TD-1986） |
+| 3. 違う店の名が出た | 「ちがう店です」を押す（下絵） | 押さなければよい。正しい鍵を貼ると、前の店は消える | 何もしないことに意味を持たせる（TD-1989） |
+| 4. 店の回線が切れた日に、設定を開く | 場面が無い | 「レジとつながりません。」「インターネットを確かめてください。…」。回線が戻ると、押さなくても、30 秒ほどで「つながっています」に替わる | 同じ |
+| 5. 鍵を作り直した後や、パソコンを替えた後に、設定を開く | 場面が無い | 「つなぎ直しが必要です。」と欄が出る。新しい鍵を貼って「つなぎ直す」で終わる。同じ店かは聞かない | 前と同じ店だけを受け付ける（D-216、45 の SPEC-LINK-D3） |
+| 6. 「設定」を開く | 「まだ使えません」 | 「レジとのつながり」だけが出る。目次の「文字の大きさ」は、まだ「まだ使えません」 | 組ごとに順に入れる（D-200） |
+
+### 6. ほかの計画との境
+
+- L3b の 1 本目（`feat/square-item-sync`）も、`register_link.rs` の `open` の印と 45 を触る。後から入るほうが、main を取り込んで合わせる。
+- 見せ方の直し（D-220）が、ボタンの種類と `config.tsx`・`kinds.json` を替える。「鍵を貼り直す」と「つなぎ直す」の見た目は、D-220 の決まりで選ぶ。
+- 「レジへ送り始める」と、送る前の数・「あと○商品」は、L3b の 2 本目（`docs/plans/2026-12-27-square-clock.md`、D-235）が足す。出す場所は、58 の UI-LINK-D2 に空けてある。この PR は、そこに何も出さない。受け取った売上の数は L5 が足す。
+- 配布の手順書の「Square につなぐ」は、L3b の 2 本目も直す。この計画が替えるのは手順 4 だけで、あちらはその節の後ろに 2 節を足すだけなので、両方を残す。
+
+## Acceptance Criteria
+
+- AC1: `cargo test`・`npm test` が exit 0 で、R1〜R4 と T1〜T6 を含む。
+- AC2: Test Plan の誤り N1〜N8 と M1〜M31 を 1 つずつ入れると、当たる試験が、検査の文（`AssertionError`・`panicked at`）で落ちる。メモリの上限・強制終了・時間切れで落ちた物は数えない。
+- AC3: `git diff origin/main...HEAD -- src-tauri/src/db src-tauri/capabilities src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock package.json package-lock.json src-tauri/src/io` が空。
+- AC4: `bindings.ts` の差が、`checkRegisterLink` の 1 つだけ。`bash scripts/check-command-drift.sh` が exit 0。
+- AC5: `cargo fmt --check`・`cargo clippy --all-targets --all-features -- -D warnings`・`cargo check --release`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh`・`cargo run --bin generate_traceability -- --check` が exit 0。
+- AC6: 下絵との比べは、操作のたびに違い 0 で、許す違いを増やさない。`rg -n 'reglogin|regno|Squareにログイン|使い道' src/ui` が何も出さない。
+- AC7: owner が L3-1〜L3-4 を見て、結果が `PASS`。
+- AC8: Ready の前に、Coordinator が、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流す。`DONE` で、「誤り」の段に、main の結果に無い `#cpane`・`#clist` の行が無い。
+
+## Design Readiness
+
+- 引用する設計正本: 58（この PR で足す）、45 の SPEC-LINK-D1〜D7・§45.3・§45.5・§45.6、52 の UI-WRITE-D1・D3、50 の UI-READ-D4、D-216・D-200、ADR の D10。
+- 必要な設計成果物: updated in this PR。`docs/decision-log.md` には足さない。つなぎ方は D-216、画面の決まりは 58 が持ち、ほかの画面に効く新しい決まりは無い。
+- 守りの一覧（repo の外の `guards-*.md`）: レジとの接続に当たる行は無い（`guards-shell.md` の終わりに、裏側がまだ無いと在るだけ）。守りは 45 と、1 本目の審査の裁定から取った。
+- 1 本目の審査から受けた物: 店舗の記録を DB に書けなかった場合（R1）、形の違う 2xx（R2）、`connect` が走っている間は押せなくする（UI-LINK-D3、T1）。
+- 前提・制約: 窓は 1 つ、店舗は 1 つ。店の PC はほかの用事にも使われている見込みで（TD-1931）、同じ Windows の利用者で動く悪いプログラムからは守れない（D-216 の Guarantee range のまま）。
+- 絶対保証の抜け道: 58 の「受け入れる穴」。JavaScript の文字は消した時を選べないので、memory の中の鍵は、つないだ後もしばらく残りうる。45 と同じく、memory の dump は守る範囲に入れない。
+- 未実測の前提（L3 で見る）: Windows の資格情報に書いた鍵が、アプリと PC の再起動の後も読めること。コピーの中身が空になること。Windows の TLS で Square と話せること。Square の sandbox の画面にも「Replace」が在るか。
+- まだ確かめられない前提: 本番の、作ったばかりのアプリでも「Replace」を押せるか、前の鍵がすぐ止まるか。店の本番のアカウントで初めてつなぐ時（L13）に見る。止まらなくても、「鍵を貼り直す」で新しい鍵に替えられる。
+- 判定: ready。
+
+## Contract Ledger
+
+| 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
+|---|---|---|---|---|
+| UI-LINK-D1、SPEC-LINK-D2・X85 | 58、45 §45.2 | `connect.tsx`・`data/config.ts`・`shell.tsx` | T1〜T5 の終わりの確かめ、T2・T5、R4 | L3-1。memory の dump は非対象 |
+| UI-LINK-D2、45 §45.3 の `recheck`・`problem` | 58、45 | `connect.tsx`・`register_link.rs` | T3〜T5、R3 | L3-2・L3-3・L3-4 |
+| UI-LINK-D3、SPEC-LINK-D1・D3 | 58、45 | `connect.tsx`・`data/config.ts` | T1〜T3。裏側は、今ある `test_req905_link_rejects_another_shop` | L3-1・L3-3 |
+| SPEC-LINK-D3（記録を書けない） | 45 §45.3 の `connect` | 変えない | R1 | 非対象（故障を入れる手順は L3 に置かない） |
+| SPEC-LINK-D6（読めない成功の応答） | 45 | 変えない | R2 | 非対象 |
+| SPEC-LINK-D7 | 45 | `connect.tsx` の `key_left_in_clipboard` | T3。裏側は、今ある `test_req905_link_clears_only_the_pasted_key` | L3-1 |
+| 45 §45.5 の command | 45 | `register_link_cmd.rs`・`lib.rs`・`bindings.ts` | R4、`check-command-drift.sh` | — |
+| UI-WRITE-D1・D3、CMD-ERR-D1 | 52 | `connect.tsx` | T1・T2 | L3-1 |
+| UI-READ-D4、D-200 | 50 | `state.ts`・`config.tsx`・下絵 | T5・T6 | — |
+| SPEC-LINK-D4・D5、SPEC-SQ-D1 | 45、ADR | 変えない | 今ある試験 | 非対象 |
+
+除外: UI-WRITE-D11（送る列）は、仕入れの PR が作って試験も持つ。D-207（確認の窓）は、動かす商品の一覧が無いので通らない。
+
+## Test Plan
+
+R は `cargo test`、T1〜T5 は `src/ui/check/connect.test.ts`、T6 は `load.test.ts`・`port.test.ts` と、下絵との比べ。Rust の試験は、1 本目と同じ、試験の中の偽の Square だけを使う。
+
+| Contract | Failure Mode | Test Type | Test Name | Would fail if... |
+|---|---|---|---|---|
+| SPEC-LINK-D3 | 店舗を書けなかったのに、つながったと言う。書けていないのにコピーを消す | integration | R1 `test_req905_link_record_save_failure_can_be_retried`。`app_settings` に、`register_link` の書込みだけを断る trigger を置く。初めてと、つなぎ直しの両方で、返事が DB の失敗、記録は前のまま、コピーの中身もそのまま。初めてなら `current` は `None`。trigger を外して同じ鍵でもう一度つなぐと通る | N1・N2 |
+| SPEC-LINK-D6 | 形の違う 2xx を「店が無い」と読み、鍵が悪いと案内する | integration | R2 `test_req905_link_misshaped_shops_are_unreachable`。`{"locations":{}}`、`{"locations":[{"name":"店"}]}`、`{"locations":null}`、`"店"` の 200 で、`check_key` と `connect` が `Unreachable`、`open` の後の `problem` が `unreachable`。記録も鍵も変わらない。`{}` だけは 0 件（Square は、無い欄を省く） | N3・N4 |
+| 45 §45.3 の `recheck` | 起動の直後に、古い鍵を「問題なし」と言う | integration | R3 `test_req905_link_recheck_asks_square`。起動したばかりの状態で、200・401・503 が順に、問題なし・`needs_reconnect`・`unreachable` になる。記録が無ければ `None`、鍵が無ければ `needs_reconnect` で、どちらも通信しない。記録を読めなければ DB の失敗 | N5・N6 |
+| 45 §45.5、SPEC-LINK-D2 | 呼ぶと panic する。確かめずに、覚えている状態を返す。返事に鍵が入る | integration | R4 今ある `test_req905_link_commands_run_over_ipc` と `test_req905_link_key_never_reaches_files_or_replies` に、`check_register_link` と同じ形の command を足し、401 の後に `needs_reconnect` が返ることを見る | N7・N8 |
+| UI-LINK-D1・D3 | 選んでいない店につなぐ。待つ間にもう一度押せる。鍵が残る | integration | T1「初めて: 確かめると店が出て、選んだ店につなぐ」（店舗 2 つ） | M1・M3・M6・M8・M9・M15・M22・M29〜M31 |
+| UI-LINK-D1・D3 | 前の鍵の店につなぐ。断られた訳が見えない。失敗が上の帯へ行き、鍵が残る | integration | T2「別の鍵に替えたら、前の鍵の店は消える。断られたら欄の下に出し、同じ鍵でもう一度押せる」 | M4・M5・M10〜M12・M23 |
+| UI-LINK-D2・D3、SPEC-LINK-D7 | 鍵が古いのに気づけない。同じ店か聞く。コピーに残ったと言わない | integration | T3「鍵が古い: 前と同じ店なら、聞かずにつなぐ。コピーに残れば言う」 | M7・M13・M20・M26 |
+| UI-LINK-D2 | 回線が戻っても替わらない。貼っている間に面が替わる。見ていないのに通信し続ける。前の返事で、つないだ後の形が戻る | integration | T4「つながらない間だけ 30 秒ごとに見て、戻ったら替わる。貼り直しを始めたら見ない」 | M16〜M19・M24・M28 |
+| UI-LINK-D1・D2 | 離れた後も欄に鍵が在る。遅れた返事で、古い状態に戻る。DB の失敗を、まだつないでいないと言う | integration | T5「画面を離れたら欄を空にし、前の返事は使わない」 | M2・M14・M21・M25・M27 |
+| UI-READ-D4、D-200 | まだ使えない決まりが出る。下絵と動きがずれる | integration | T6 今ある「つないでいない画面は…」と、下絵との比べ | M27、下絵だけかアプリだけを直す |
+
+状態の移り変わり: 開いた直後（確かめる前）→ 5 つの返事（T3〜T5）、送っている間（T1・T3）、断り・失敗・返事なし（T2）、もう一度（T2）、つながった後（T1・T3）、開き直し（T3・T5）、回線の戻り（T4）、アプリの開き直し（R3・L3-2）。
+
+裏側に入れる誤り: N1 記録の書込みの失敗を捨てて、つながったと返す。N2 記録を書く前に、コピーを空にする。N3 形の違う応答を、0 件とみなす（`unwrap_or_default`）。N4 店舗の番号に `serde(default)` を付ける。N5 `recheck` が `open` を呼ばない。N6 `open` の失敗を、そのまま返す。N7 command の中身が、`recheck` でなく `current` を呼ぶ。N8 失敗の文に、鍵を足す。
+
+製品の `check_register_link` そのものは、IPC の試験を通らない（1 本目の 3 つと同じ。登録の検査が、型の引数の付いた command を受けない）。`off_runtime` に渡す 1 行は review で見て、動くことは L3-2 で見る。
+
+画面に入れる誤り: M1 欄を `type="text"` にする。M2 画面を離れても、欄を空にしない。M3 鍵を属性に写す。M4 文字だけの返事を、そのまま出す。M5 例外の中身を出す。M6 続け押しを受ける。M7 前と同じ店でも聞く。M8 初めてでも、聞かずにつなぐ。M9 選んだ店でなく、1 つ目につなぐ。M10 鍵を打ち替えても、店を残す。M11 断られた訳を出さない。M12 診断ログの番号を出さない。M13 コピーに残ったことを言わない。M14 遅れた返事を使う。M15 つないだ後、状態を替えない。M16 30 秒ごとに見ない。M17 つながっていても見続ける。M18 画面を離れても見続ける。M19 貼り直しの間も見続ける。M20 開くたびに確かめない。M21 DB の失敗を、まだつないでいないとする。M22 待つ間に、窓を止めない。M23 失敗を上の帯に出す。M24 つながっていないのに、一覧でつながっていると言う。M25 確かめる途中を、一覧で言わない。M26 Enter を受けない。M27 まだつないでいない決まりを出す。M28 鍵を送る前に始めた確かめの返事を、後で使う。M29 つないだ後も、欄を残す。M30 外れた欄に、鍵を残す。M31 欄を空にする関数を、描くたびに作る。
+
+### 試しの結果
+
+画面の側だけを、`859583b1` の写しの上に作って確かめた（製品の code にはしない。写しは repo の外）。`bindings.ts` の 1 つは手で足した。裏側・下絵・見本の裏側・下絵との比べは、試していない。
+
+- 5 file で +63 −110（`git diff --shortstat 859583b1`）、足した `connect.tsx` が 208 行、`connect.test.ts` が 240 行（`wc -l`）。
+- T1〜T5 は通った。`load.test.ts` は、Scope の 3 に書いた 1 つの試験だけが、増えた `check_register_link` の 2 回で落ちた（ほかの 27 件は通った）。
+- 誤り M1〜M31 は、どれも `connect.test.ts` が検査の文（`AssertionError`）で落ちた。初めは M5・M24・M25・M28 が通ったので、例外で断る返事、一覧の 1 文、前の返事が後から届く順を、試験に足した。
+- Scope の 2 の「気を付けること」のうち、`ref` の関数と `cpaint` の 2 つは、試しで実際に落ちた物。
+
+## L3
+
+開発用の Windows で、合成の DB を使い、`npm run tauri dev` を動かして続ける。開発用の build は、Square の試験の環境（sandbox）にだけつながる。使う鍵は、owner の試し用のアカウントの、Developer Console の「Sandbox」の側の物。店の PC と本番の鍵は使わない。DB は Coordinator が、同じ commit の `src-tauri` で `cargo run --bin seed_demo_data -- --db <新しい file>` で作って渡す。鍵の無い所から始めるため、先に Windows の「資格情報マネージャー」の「Windows 資格情報」に `InventorySystem/Square/sandbox` が在れば消す。
+
+| | 操作 | そのすぐ後に見る物（合格） |
+|---|---|---|
+| L3-1 初めてつなぐ | 「設定」を押す | 右の面の題が「Squareにつなぐ」で、「Squareの鍵」の欄が在る |
+| | Square の画面で Sandbox の Access token をコピーし、欄に貼って「確かめる」を押す | 欄は黒い丸だけで、字は見えない。欄の下に「この店につなぎますか」と、試し用の事業者と店舗の名が出る |
+| | 「この店につなぐ」を押す | 右の面の題が「つながりました」に替わり、欄が消える |
+| | メモ帳を開いて、Ctrl と V を押す | 何も貼られない。画面に「コピーした鍵が残っています。…」と出ていたら、貼られてもよい |
+| L3-2 残る | アプリを閉じ、パソコンを再起動して、アプリの「設定」を開く | 鍵を貼らずに、「つながっています。」と、同じ事業者と店舗が出る |
+| L3-3 鍵が古い | Square の画面で、Sandbox の鍵を作り直す（「Replace」）。アプリで「商品」、「設定」の順に押す | 「つなぎ直しが必要です。」と、鍵の欄が出る |
+| | 新しい鍵をコピーして貼り、「つなぎ直す」を押す | 店を聞かれずに、「つながりました」に替わる |
+| L3-4 回線が切れる | パソコンの Wi-Fi を切り（LAN なら線を抜き）、「商品」、「設定」の順に押す | 「レジとつながりません。」と「インターネットを確かめてください。…」が出る |
+| | そのまま Wi-Fi を戻し、何も押さずに 1 分待つ | 「つながっています。」に替わる |
+
+L3-3 で、Sandbox の鍵を作り直すボタンが無ければ、代わりに「資格情報マネージャー」で `InventorySystem/Square/sandbox` を消して、「商品」、「設定」の順に押す。見る物は同じ。どちらでしたかを、結果に書く。
+
+## Recovery
+
+- つなぐのに失敗した: 店舗の記録は前のまま残る。もう一度貼れば続けられる（45 §45.3、R1）。
+- 鍵が漏れたかもしれない: 手順書の「Square につなぐ」で作り直し、「鍵を貼り直す」か、出てきた欄に貼る。
+- 初めてつなぐときに違う店を選んだ: この PR だけの版では、まだ何も送らず、受け取らない。アプリを閉じて、管理者が記録 `register_link` を直す。L3b・L4b が入った後の扱いは、45 §45.6 のまま。
+- この PR を戻す: revert で足りる。DB の版も形も変わらない。`register_link` の記録と資格情報の鍵は残るが、読む所が無くなるだけで、もう一度入れればそのまま使える。鍵だけを消したければ、「資格情報マネージャー」で消す。
+
+## Data Safety
+
+- 試験の鍵・店舗・事業者の名は、全部、合成の値。本物の鍵を、repo・PR・試験の出力・CI の secret・報告に置かない。
+- CI は Square につながない。L3 で使うのは試験の環境の鍵だけで、owner がその場で貼り、Coordinator にも渡さない。L3 の画面を写すときは、Square の画面を入れない。
+- 店の DB で変わるのは、`app_settings` の `register_link` の 1 行だけ。Square の側には、何も書かない（店舗の一覧を読むだけ）。

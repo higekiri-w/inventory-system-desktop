@@ -80,7 +80,7 @@
 - [CMD-10/11部分: 棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md) — CMD-10 は棚卸し、CMD-11 は整合性の検査と修正。
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md) — 入庫/廃棄/振替(create/list), 在庫照会(detail/low_stock/movements)
 - [CMD-11残り: 設定・ログ・バックアップコマンド群](function-design/43-cmd-settings-log.md) — settings CRUD, list_logs（UI-11c-D2/D3 期間拡張）, list_log_operation_types（新規、UI-11c-D4）, backup/restore
-- [CMD-14・BIZ-11・IO-12・IO-13: レジとの接続（鍵・店舗・通信の部品）](function-design/45-cmd-register-link.md) — D-194 の L1。画面は 2 本目でつなぐ
+- [CMD-14・BIZ-11・IO-12・IO-13: レジとの接続（鍵・店舗・通信の部品）](function-design/45-cmd-register-link.md) — D-194 の L1。画面は [58](function-design/58-ui-register-link.md)
 
 ### 記録と取消
 
@@ -91,6 +91,7 @@
 - [画面: 商品と取引先を読む](function-design/50-ui-read.md) — 開くときの読み方、値の形、まだ使えない所、行の数、選ぶ商品（UI-READ-D1〜D7）
 - [画面: バックアップから戻す](function-design/51-ui-restore.md) — 一覧、確かめ、失敗の 3 つの見せ方、戻した後の窓の読み直し（UI-RST-D1〜D4）
 - [画面: 店のデータへ書く](function-design/52-ui-write.md) — 送って返事を受ける形、失敗と断り、もう一度保存、取引先のまとめと取り消し（UI-WRITE-D1〜D6）
+- [画面: レジとつなぐ](function-design/58-ui-register-link.md) — 鍵を画面に残さない、今の状態の確かめ、つなぐ・つなぎ直す（UI-LINK-D1〜D3）
 
 ほかの画面の設計書は、その画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。
 

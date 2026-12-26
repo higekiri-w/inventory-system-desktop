@@ -2,7 +2,7 @@
 
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-216](../decision-log.md)
-> **状態**: 実装済み。画面は 2 本目でつなぐ（貼る欄が出るまで、店では使えない）
+> **状態**: 実装済み。画面と `check_register_link` は、2 本目（[58](58-ui-register-link.md)、`docs/plans/2026-12-27-register-link-ui.md`）で入れる。それまでは、貼る欄が無いので、店では使えない
 >
 > 対応仕様: REQ-905
 
@@ -16,7 +16,7 @@
 | `io/clipboard.rs` | コピーの中身が貼った鍵と同じなら空にする |
 | `io/square_api.rs` | Square の宛先・版・認証の header・送れる操作・送り直し・失敗の分け方。DB を知らない |
 | `biz/register_link.rs` | つないだ店舗の記録、鍵と店舗の確かめ、L3・L4b に渡す `Link` |
-| `cmd/register_link_cmd.rs` | 画面の 3 つの command |
+| `cmd/register_link_cmd.rs` | 画面の 4 つの command |
 
 ## 45.2 決まり
 
@@ -102,6 +102,7 @@ fn LinkState::new(release: bool) -> LinkState   // default() は new(!cfg!(debug
 fn check_key(db: &Mutex<DbConnection>, state: &LinkState, key: &str) -> Result<KeyShops, LinkError>
 fn connect(db: &Mutex<DbConnection>, state: &LinkState, key: &str, shop_id: &str) -> Result<bool, LinkError>  // コピーの中身に鍵が残ったかもしれなければ true
 fn current(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Option<LinkView>, LinkError>
+fn recheck(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Option<LinkView>, LinkError>
 fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError>
 ```
 
@@ -114,6 +115,8 @@ DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は�
 **connect**: `check_key` と同じことをもう一度行い、`shop_id` が返る店舗の中に在ることを確かめる。次に DB の lock を取り、その中で記録を読み直す。通信の前と後で店舗の記録が替わっていれば、鍵も記録も書かずに断る。見るのは記録だけで、同じなら、確かめた店舗をそのまま書いてよい。鍵を資格情報に、続けて記録を DB に書き、lock を放す。終わりに `problem` とコピーの中身を空にする（SPEC-LINK-D7）。鍵を書けなければ、記録を書かずに失敗を返す。記録を書けなければ、店舗の記録は前のまま残る。初めてなら「まだつないでいない」ままで、もう一度貼れば続けられる。復元の時に、つなぐ途中の要求そのものを止めるのは L8 が持つ。
 
 **current**: 通信しない。記録が無ければ `None`。鍵が無ければ `needs_reconnect`、鍵の置き場を読めなければ `unreachable`、在れば `problem` の値を添えて返す。
+
+**recheck**: `open` を呼び、通っても通らなくても、続けて `current` を返す。`Link` は捨てる。DB の失敗は、`current` が同じ記録を読んで返す。設定の画面が、開いた時の本当の状態を見せるために使う。`problem` は memory にだけ在るので、`current` だけだと、起動の後に 1 度も `open` していない間も「問題なし」になるためだ。記録か鍵が無ければ、`open` と同じく通信しない。
 
 **open**: 記録と鍵を読み、店舗の一覧を 1 回読む。`problem` を書くのは `open` と `connect` だけ。仕事の途中で鍵が使えなくなったときは、次の `open` で画面の状態が替わる。
 
@@ -143,14 +146,15 @@ fn Link::is_current(&self, conn: &DbConnection) -> Result<bool, DbError>
 
 ## 45.5 command
 
-**処理ステップ**: 3 つとも `register_link_cmd.rs` に置く。45.3 の同じ役の関数を 1 つ呼び、結果を下の型と文に直すところまでを、同期の関数 1 つにする。`async fn` は、それを `spawn_blocking` に渡すだけにする。
+**処理ステップ**: 4 つとも `register_link_cmd.rs` に置く。45.3 の同じ役の関数を 1 つ呼び、結果を下の型と文に直すところまでを、同期の関数 1 つにする。`async fn` は、それを `spawn_blocking` に渡すだけにする。
 
 **シグネチャ**:
 
 ```text
 async fn check_register_key(request: CheckRegisterKeyRequest) -> Result<RegisterKeyShops, CmdError>
 async fn connect_register(request: ConnectRegisterRequest) -> Result<ConnectRegisterResult, CmdError>
-async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>
+async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>     // current。通信しない
+async fn check_register_link() -> Result<Option<RegisterLinkView>, CmdError>   // recheck。Square に 1 回確かめる
 ```
 
 - 受ける: `CheckRegisterKeyRequest { key }`、`ConnectRegisterRequest { key, shop_id }`。どちらも `Debug` で鍵を出さない。
