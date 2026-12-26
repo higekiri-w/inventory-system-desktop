@@ -10,7 +10,7 @@
 
 Risk: R3
 
-Reason: アプリの開き方と、全部の画面の出し方が変わる（`docs/DEV_WORKFLOW.md` の Risk Tiers の「状態を持つ画面」）。Rust・DB・command・依存は変えない。
+Reason: アプリの開き方と、全部の画面の出し方が変わる（`docs/DEV_WORKFLOW.md` の Risk Tiers の「状態を持つ画面」）。製品の Rust・DB・command・依存は変えない。
 
 ## Goal
 
@@ -106,6 +106,7 @@ Goal Invariant:
 | `docs/backlog.md` | 「つなぐ PR で守ること」から、済む 2 行（読む土台と見本、印）を外す。「下絵は商品を名前で見分けている」の行は、初めの 2 文を「商品を名で引く所は、その画面を開ける PR が、商品そのものか商品のキー（`product_code`）に替える」に替え、キーを描かない決まりと、つなぐ PR ごとに確かめることは残す。つなぐ順の表の「登録と取引先」の行に、いつもの問屋を見せる所を足す。つなぐ順の表の 1 の行と、Q40 の「最初につなぐ PR」の句を外す |
 | `src/ui/check/kinds.json` | 足した変数 2 つ（描いた行の数、描けない画面を外した表）を登録し、消した変数 1 つ（取引先の探す字）を外す |
 | `docs/function-design/90-traceability.md` | 生成し直す（試験に REQ を付けるため） |
+| `src-tauri/tests/design_compliance_test.rs` | 設計書の対応表に `50-ui-read.md` の 1 行を足す。Rust の関数を持たないので、中身は空にする。表に無い設計書が在ると、この検査が落ちる |
 
 `list_departments` は呼ばない。この版の部門の候補は、商品が持つ部門から出る。メーカーの商品の数も、読んだ商品から数える。
 
@@ -131,7 +132,7 @@ Goal Invariant:
 - AC1: `npm test` が exit 0。下絵との比べは、見本を移した後も、操作のたびに違い 0（許す違いは今と同じで、増やさない。D7 などの直しは、下絵も同じに直す）。
 - AC2: Test Plan の誤り M1〜M53 を 1 つずつ入れると、どれも `load.test.ts`（M22・M23・M27・M40 は `port.test.ts`）が落ちる。落ちた文も記録し、待ちが足りずに落ちただけの物は数えない（M38 は、待っても「読んでいます」のままなのが、入れた誤りの姿）。
 - AC3: `npm run build` の後、`rg -l 'みどり糸店|さくら手芸|Dカン' dist` が何も出さない。見本の商品・問屋の名で見る。開けない画面の file に残る見本（`data/reprice.ts` の `findLinks`、`shared.ts` の `JANS`、設定の字の見本）は、その組の PR が消す。
-- AC4: `git diff --exit-code origin/main...HEAD -- src-tauri src/lib package.json package-lock.json vite.config.ts index.html` が exit 0。
+- AC4: `git diff --exit-code origin/main...HEAD -- src-tauri ':(exclude)src-tauri/tests/design_compliance_test.rs' src/lib package.json package-lock.json vite.config.ts index.html` が exit 0。`git diff --numstat origin/main...HEAD -- src-tauri/tests/design_compliance_test.rs` は 1 行の追加、削除 0 で、足した行は `50-ui-read.md` の対応だけ。
 - AC5: `npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh`・`cargo run --bin generate_traceability -- --check` が exit 0。`TAURI_ENV_PLATFORM=windows npm run build` は「店に配る版は作れません」で落ちる。
 - AC6: owner が L3-1〜L3-3 を見て、結果が `PASS`。
 - AC7: Ready の前に、Coordinator が、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流し（起こせなければ owner に 1 度だけ頼む）、出た文を PR の comment に貼る。1 行目がその HEAD の版で `-dirty` が付かず、次の行が `DONE`。「誤り」の段に、main の結果（`af7c4212` の 27 行。repo の外の `.local/reports/ui-map/overflow-result-2026-12-26-af7c4212.md`）に無い物が 1 つも無い（部品の名と、はみ出しか重なりかの種類で比べる）。流す間（3 分ほど）は PC に触らない。触ると焦点が外れて `ERROR` になる（TD-1919・1920・1922）。この page は見本の版を測るので、店の版だけの形（3 列に渡す品名、範囲の在庫）は L3-2 で見る。
