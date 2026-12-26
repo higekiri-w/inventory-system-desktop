@@ -390,7 +390,7 @@ fn check_auto_backup(
    - `cleanup_old_backups` を実行（保持日数は **MNT-01-D3** の確定条件を満たす場合のみ）
    - `Ok(true)` を返す
 5. 今日のバックアップがある場合:
-   a. `system_repo::get_setting(conn, "backup_time")` を取得
+   a. `system_repo::get_setting(conn, "backup_time")` を取得（初めの値は `16:00`。店がパソコンを切る時刻より前にする、[D-221](../decision-log.md)）
    b. `None` or 空文字 → `Ok(false)` を返す（定時バックアップ未設定）
    c. `backup_time` を `HH:MM` 形式でパース。現在時刻と比較
    d. 現在時刻 < `backup_time` → `Ok(false)` を返す（まだ時間前）

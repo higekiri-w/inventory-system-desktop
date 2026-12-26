@@ -2,7 +2,7 @@
 
 > **親文書**: [ARCHITECTURE.md](ARCHITECTURE.md)
 
-画面は、下絵 45 を React と TypeScript に移したもの（`src/ui/`）。見た目・言葉・操作の順は `src/ui/next.css` と画面の code が持ち、下絵と同じに動くかは `src/ui/check/port.test.ts` が確かめる。画面を足すときは、`src/ui/Frame.tsx` の表に書く。欄・ボタン・覚える変数を足すときは `src/ui/check/kinds.json` にも書き、足し忘れは `parts.test.ts` が止める。見た目を変える PR は、その HEAD から `src/ui/check/overflow.mjs` で書き出した page を Windows の Chrome で開き、欠け・重なり・はみ出しを見る（CI では流さない）。部品の library・CSS の道具・画面の道筋の library は使わない（[D-200](decision-log.md)）。command は `src/lib/bindings.ts` に生成された関数から呼び、名を文字列で書いて直に呼ばない。command を呼ぶのは `src/ui/data/` だけ（[50](function-design/50-ui-read.md)）。
+画面は、下絵 45 を React と TypeScript に移したもの（`src/ui/`）。見た目・言葉・操作の順は `src/ui/next.css` と画面の code が持ち、下絵と同じに動くかは `src/ui/check/port.test.ts` が確かめる。画面を足すときは、`src/ui/Frame.tsx` の表に書く。欄・ボタン・覚える変数を足すときは `src/ui/check/kinds.json` にも書き、足し忘れは `parts.test.ts` が止める。見た目を変える PR は、その HEAD から `src/ui/check/overflow.mjs` で書き出した page を Windows の Chrome で開き、欠け・重なり・はみ出しを見る（CI では流さない）。部品の library・CSS の道具・画面の道筋の library は使わない（[D-200](decision-log.md)）。文字の大きさは `<body>` の `data-size` で替え、選んだ値は WebView の `localStorage` の `inventory.textSize.v1` に置く（[D-221](decision-log.md)）。command は `src/lib/bindings.ts` に生成された関数から呼び、名を文字列で書いて直に呼ばない。command を呼ぶのは `src/ui/data/` だけ（[50](function-design/50-ui-read.md)）。
 
 ### 6.9 環境変数設計（.env / VITE_ prefix 公開性）
 

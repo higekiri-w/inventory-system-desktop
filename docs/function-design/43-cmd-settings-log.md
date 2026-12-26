@@ -67,7 +67,7 @@ struct RestoreBackupRequest {
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 ```
 
@@ -79,7 +79,7 @@ fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn update_setting(state: State<AppState>, request: UpdateSettingRequest) -> Result<(), CmdError>
 ```
 
@@ -236,7 +236,7 @@ USB メモリの物は `list_medium_backups`（`#[tauri::command(async)]`、引�
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<String, CmdError>
 ```
 
@@ -252,7 +252,7 @@ fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle
 
 5 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。
 
-**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
+**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup`・`get_settings`・`update_setting`・`get_effective_backup_dir` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
 
 | § | command | 入力 → 出力 | 処理 |
 |---|---|---|---|
@@ -309,7 +309,7 @@ USB メモリへの写し（71 §71.11.4。時計が呼ぶ）の失敗の種類�
 fn check_backup_dir_choice(request: BackupDirChoiceRequest) -> Result<(), CmdError>
 ```
 
-drive の列挙をするので、§43.8.2〜§43.8.7 の「実行の thread」と同じく `#[tauri::command(async)]` + `#[specta::specta]` で定義する。`update_setting` に `backup_path` の key だけの分岐を足さないのは、`update_setting` が key に依らない設定の保存の入口（BIZ-09）で、main thread で動く既存の command の実行 thread を変えないため。
+drive の列挙をするので、§43.8.2〜§43.8.7 の「実行の thread」と同じく `#[tauri::command(async)]` + `#[specta::specta]` で定義する。`update_setting` に `backup_path` の key だけの分岐を足さないのは、drive の列挙を設定の保存の入口（BIZ-09）に持ち込まないため。保存先を変える画面は無いので（[51](51-ui-restore.md) の UI-RST-D6）、今この command を呼ぶ所は無い。
 
 ---
 
