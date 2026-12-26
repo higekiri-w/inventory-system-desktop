@@ -1,8 +1,15 @@
 // 画面の状態。1 つの file だけが使う物も入っている。描くときに読むだけの入れ物で、欄の中身は持たない
 import type { Backup, Bill, Delivery, Item, Link, Lost, Move, Received } from "./data/types";
+import type { Go } from "./screens/shell";
 
 /** 見本の場面。empty 使い始めの日 / loading 開いている途中 / broken 開けないとき */
 export const SCENE = window.location.hash.replace("#", "");
+
+/** 店のデータにつないだ所。画面の名と、1 つの画面の中の分け目。見本（check/sample）は all で全部を出す。
+ *  つなぐ PR が 1 つずつ足し、全部つないだら on ごと消す。
+ *  goodsEdit 商品を直す / list 商品の一覧の計画で増える欄 */
+export const live = new Set<Go | "goodsEdit" | "list" | "all">(["goods", "vendor"]);
+export const on = (part: Parameters<typeof live.has>[0]) => live.has("all") || live.has(part);
 
 export interface State {
   /** 取り消せる直前の操作 */

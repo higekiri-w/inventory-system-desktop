@@ -18,7 +18,7 @@ function start(){
   for(const n of ["かぎ針 3号",ONE,"コットン糸 白"]){open(n);not(T("gpane"),/ばらして/)}
   open(BAG);B("gpane","ばらしてDカン 15mmにする");eq(got("gpane"),ONE);eq(d.activeElement,cut("n"));assert.ok($("ggo").hidden);eq($("gpane").querySelector("[type=search],.text"),null);
   inp(cut("n"),9);has(T("gpane"),/在庫より多い/);inp(cut(0),10);assert.ok($("ggo").hidden);inp(cut("n"),1);has(T("gpane"),/袋をばらしてDカン 15mmを−＋個増やす/);inp(cut(0),"あ");has(T("gpane"),/数を打つ/);assert.ok($("ggo").hidden);inp(cut(0),10);
-  eq($("gpane").querySelector(".big").textContent,"今の在庫3→ばらした後2袋");eq(T("gwill"),"−1袋Dカン 15mm ＋10個");$("ggo").click();eq(big(BAG),"2袋");eq(big(ONE),"12個");has(T("gpane"),/原価55円/);
+  eq($("gpane").querySelector(".big").textContent,"今の在庫3→ばらした後2袋");eq(T("gwill"),"−1袋Dカン 15mm ＋10個");$("ggo").click();eq(big(BAG),"2袋");eq(big(ONE),"12個");has(T("gpane"),/原価（税抜）55円/);
   // 前の数が先に入り、ばらす数につれて動く。自分で直した数は動かない
   open(BAG);B("gpane","ばらして");eq(cut("n").value,"1");eq(cut(0).value,"10");eq($("ggo").hidden,false);inp(cut("n"),2);eq(cut(0).value,"20");eq(T("gwill"),"−2袋Dカン 15mm ＋20個");inp(cut(0),18);inp(cut("n"),1);eq(cut(0).value,"18");B("gpane","やめる");
   nav("在庫の履歴");inp($("wq"),"Dカン");eq([...$("wlist").children].filter(r=>/ばらした/.test(r.textContent)).length,2);$("wlist").querySelector("td").click();B("wpane","この記録を取り消す");eq(big(BAG),"3袋");eq(big(ONE),"2個");open(BAG);B("gpane","ばらして");eq(cut(0).value,"");

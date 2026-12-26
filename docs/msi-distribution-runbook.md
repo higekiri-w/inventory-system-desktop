@@ -67,7 +67,7 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
    - `tauri dev` の後の改行だけの変更（§4.6 の「クリーンインストールの後に初めて build するときの落とし穴」の autocrlf の項）: その項のとおり、`git diff --ignore-cr-at-eol --stat` の出力が空（「LF will be replaced by CRLF」の warning の行を除いて）のときだけ、`git restore .` で戻して確かめ直す。
    - それ以外の変更がある: その clone の MSI を配布しない。
 2. `npm ci --ignore-scripts`（[AGENTS.md](../AGENTS.md) の npm 供給網ガード、D-030）。
-3. `npm run tauri build`。「画面がまだ全部つながっていません。店に配る版は作れません。」で止まったら、その commit は見本のデータで動く画面を含むので、配らない。止めを外して作り直さない（[D-200](decision-log.md)）。`failed to run light.exe` で止まったら、Windows の「設定 → アプリ → オプション機能 → Windows のその他の機能」で VBSCRIPT を有効にしてやり直す（[Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/)、2026-10-17 に確かめた）。それ以外で止まったら、その commit の MSI を配布しない。
+3. `npm run tauri build`。「画面がまだ全部つながっていません。店に配る版は作れません。」で止まったら、その commit には「まだ使えません」と出る画面が残っているので、配らない。止めを外して作り直さない（[D-200](decision-log.md)）。`failed to run light.exe` で止まったら、Windows の「設定 → アプリ → オプション機能 → Windows のその他の機能」で VBSCRIPT を有効にしてやり直す（[Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/)、2026-10-17 に確かめた）。それ以外で止まったら、その commit の MSI を配布しない。
 4. 出来た MSI を `src-tauri\target\release\bundle\msi\` で探す。file の名前は `在庫管理システム_{version}_x64_ja-JP.msi` の形で、`bundle\` の下にできる installer は MSI だけ（M1、2026-10-24）。
 5. `Get-FileHash <MSI の path> -Algorithm SHA256` を取り、配布の記録に MSI の名前・SHA-256・commit・扱える DB の版を書く。
 

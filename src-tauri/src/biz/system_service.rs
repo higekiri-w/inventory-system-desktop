@@ -4,6 +4,7 @@
 
 use crate::biz::BizError;
 use crate::db::instore_code_repo::RESTORE_MISSING_PRODUCTS_KEY;
+use crate::db::register_items_repo::ITEMS_READ_KEY;
 use crate::db::register_sales_repo::LAST_READ_KEY;
 use crate::db::system_repo::{self, AppSetting, OperationLog};
 use crate::db::{DbConnection, PaginatedResult};
@@ -20,9 +21,9 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
-    // 会計を読み終えた印は、会計の保存だけが進める。先へ進むと、その間の会計を読まない（34）。
+    // 会計と商品を読み終えた印は、読取りの保存だけが進める。先へ進むと、その間の会計や商品を読まない（34・37）。
     // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）
-    if [LAST_READ_KEY, RESTORE_MISSING_PRODUCTS_KEY].contains(&key) {
+    if [LAST_READ_KEY, ITEMS_READ_KEY, RESTORE_MISSING_PRODUCTS_KEY].contains(&key) {
         return Err(BizError::ValidationFailed(
             "この設定は、設定の更新からは変えられません".to_string(),
         ));
@@ -126,6 +127,19 @@ mod tests {
             system_repo::get_setting(&conn, key).unwrap(),
             Some("[]".to_string())
         );
+    }
+
+    #[test]
+    fn test_upsert_setting_req901_refuses_register_items_read() {
+        // REQ-901 / REQ-402 / 38 §38.3: レジの商品を読み終えた印は、設定の更新からは変えられない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        let key = "register_items_read";
+        assert!(matches!(
+            upsert_setting(&conn, key, "先の印"),
+            Err(BizError::ValidationFailed(message))
+                if message == "この設定は、設定の更新からは変えられません"
+        ));
+        assert_eq!(system_repo::get_setting(&conn, key).unwrap(), None);
     }
 
     #[test]

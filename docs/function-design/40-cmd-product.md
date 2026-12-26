@@ -138,7 +138,7 @@ fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bo
 
 #### search_products コマンド
 
-**処理ステップ**: biz::product_service::search_products()を呼ぶ。`supplier_id` / `include_unassigned` は UI-14 の取引先 filter としてそのまま BIZ-01 wrapper を通し、抽出判断は IO-01 が所有する（SPEC-PRVB-D1）。
+**処理ステップ**: biz::product_service::search_products()を呼ぶ。`supplier_id` / `include_unassigned` は取引先の絞り込みとしてそのまま BIZ-01 wrapper を通し、抽出判断は IO-01 が所有する（SPEC-PRVB-D1）。
 
 #### list_departments コマンド
 
@@ -157,11 +157,11 @@ fn list_departments(state: State<AppState>) -> Result<Vec<Department>, CmdError>
 3. 部門選択用の項目を返す。
 4. Err(BizError) → CmdErrorに変換して返す
 
-**設計判断**: UI-01a の部門フィルタは、検索結果の現在ページから候補を派生しない。候補は departments 初期データ 21 件を正とし、`product_repo::list_departments` を BIZ 経由で公開する。
+**設計判断**: 部門の候補は、検索結果の 1 ページから作らない。departments 初期データ 21 件を正とし、`product_repo::list_departments` を BIZ 経由で公開する。
 
 #### list_suppliers コマンド
 
-**関数要求**: UI-01b の取引先選択候補として、取引先マスタ全件を取得する。
+**関数要求**: 取引先マスタ全件を取得する。
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -176,7 +176,7 @@ fn list_suppliers(state: State<AppState>) -> Result<Vec<Supplier>, CmdError>
 3. Ok → `Vec<Supplier>` をそのまま返す
 4. Err(BizError) → CmdErrorに変換して返す
 
-**設計判断（SPEC-PRV-D6）**: UI-01b / UI-14 の取引先候補は complete master data から取得する。初回 UI-01b で保留した `find_or_create_supplier` の公開境界は、本 Design Phase で `create_supplier` CMD として消化する。
+**設計判断（SPEC-PRV-D6）**: 候補の一覧は、取引先マスタの全件を正とする。新しい取引先は `create_supplier` が作る。
 
 #### revise_product_price コマンド（SPEC-PRV-D5 / REQ-105）
 
@@ -213,7 +213,7 @@ CMD は DB 接続を取得し、BIZ-01 `revise_product_price` を呼んで結果
 wire contract: `create_supplier(name: String, default_wholesaler_id: Option<i64>) -> Result<Supplier, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn create_supplier(
     state: State<AppState>,
@@ -222,14 +222,14 @@ fn create_supplier(
 ) -> Result<Supplier, CmdError>
 ```
 
-BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存の `Supplier` を返す。無い問屋は `not_found`。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
+BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存の `Supplier` を返す。無い問屋は `not_found`。
 
 #### rename_supplier コマンド（SPEC-SUP-D3 / REQ-107）
 
 wire contract: `rename_supplier(supplier_id: i64, name: String) -> Result<Supplier, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn rename_supplier(
     state: State<AppState>,
@@ -243,7 +243,7 @@ CMD は DB 接続を取得して `biz::product_service::rename_supplier` を呼�
 #### merge_partners・undo_partner_merge コマンド（SPEC-SUP-D4 / D-209 / REQ-107・108）
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn merge_partners(
     state: State<AppState>,
@@ -251,14 +251,16 @@ fn merge_partners(
     source_id: i64,    // 消す側
     target_id: i64,    // 残す側
 ) -> Result<(), CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 ```
 
 `PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。まとめは、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前のまとめだけを戻す。もう取り消した、まとめが無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
 
-まとめと取り消しの後は、画面がメーカー・問屋・商品・仕入れ・棚卸しの翌年の分を読み直す。
+まとめと取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
+
+取引先を書く 7 つの command は、main thread で動かさない（同じ UI-WRITE-D5）。
 
 #### list_suppliers_with_usage コマンド（SPEC-SUP-D8 / REQ-107）
 
@@ -277,7 +279,7 @@ fn list_suppliers_with_usage(
 #### set_supplier_default_wholesaler コマンド（D-209 / REQ-107）
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn set_supplier_default_wholesaler(
     state: State<AppState>,
@@ -294,10 +296,10 @@ fn set_supplier_default_wholesaler(
 #[tauri::command]
 #[specta::specta]
 fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn create_wholesaler(state: State<AppState>, name: String, year_end_cutoff: Option<String>) -> Result<Wholesaler, CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn update_wholesaler(state: State<AppState>, wholesaler_id: i64, name: String, year_end_cutoff: Option<String>) -> Result<Wholesaler, CmdError>
 ```

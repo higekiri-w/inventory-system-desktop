@@ -31,7 +31,7 @@ import {
   view,
 } from "../parts";
 import { $, digits, focusIn, have, plain } from "../shared";
-import { S, SCENE } from "../state";
+import { S, SCENE, on } from "../state";
 import { summary } from "./home";
 import { lrest, makeLinks } from "./link";
 import { deptOptions } from "./regist";
@@ -59,7 +59,8 @@ export const lowLine = (i: Item): number => {
 };
 export const coming = (i: Item): boolean =>
   deliveries.some((d) => d.lines.some((l) => l.i === i && pending(l) > 0));
-export const few = (i: Item): boolean => !i.gone && !i.sale && have(i) <= lowLine(i);
+/** 売れ方を読むまでは、少ないと言わない */
+export const few = (i: Item): boolean => on("sales") && !i.gone && !i.sale && have(i) <= lowLine(i);
 export const isLow = (i: Item): boolean => few(i) && !coming(i);
 export const ruleText = (i: Item): string => {
   const r = ruleOf(i);

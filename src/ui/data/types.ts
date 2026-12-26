@@ -1,4 +1,4 @@
-// 記録の型。どの組も使う。組ごとの読む・書く関数と見本は、同じ folder の <組>.ts が持つ
+// 記録の型。どの組も使う。組ごとの読む・書く関数は、同じ folder の <組>.ts が持つ
 /** 保存する 1 商品。窓で見せる・止める・保存する・もう一度保存で比べる、の 4 つがこれを見る。つなぐ PR は、これを要求に写す */
 export interface Change<W extends object = object, V = object> {
   /** 書く相手。比べるときは見ない */
@@ -22,9 +22,14 @@ export interface Item {
   color: string;
   unit: string;
   no: string;
+  /** JAN もある商品の、店内コード */
+  inst?: string;
   code?: string;
   supplier: string;
+  dept?: string;
   base: number;
+  /** 数え直すまで決まらない在庫の、少ないときと多いとき */
+  range?: [low: number, high: number];
   price: number | null;
   cost: number;
   /** レジにある売価 */
@@ -98,12 +103,17 @@ export interface Received {
   b: number;
 }
 export interface House {
+  id: number;
   name: string;
-  close: string;
+  /** 年内の境（MM-DD）。null は締め日なし */
+  cut: string | null;
 }
 export interface Brand {
+  id: number;
   name: string;
   house: string;
+  /** 仕入れの記録の数。店の版だけが読む */
+  got?: number;
 }
 export interface SaleLine {
   name: string;

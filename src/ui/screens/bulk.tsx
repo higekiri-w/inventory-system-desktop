@@ -1,15 +1,15 @@
 // まとめて登録（#bulk）。そろった行だけ登録し、足りない行は表に残す
-import { Fragment, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Fragment, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { openBox, select } from "../box";
-import type { Win } from "../confirm";
+import { kept, type Kept, type Win } from "../confirm";
 import { addLine, deliveries, ln } from "../data/box";
 import { DEPTS } from "../data/config";
 import { addItem, all, depts, newItem, saveDept, topDept } from "../data/goods";
 import { priceStop } from "../data/price";
 import { addBrand, brands, houses, newNo } from "../data/regist";
-import type { Change, Delivery } from "../data/types";
-import { Field, List, Opt, dataOf, useMark, view } from "../parts";
-import { $, NAV, UNITS, both, digits, yen } from "../shared";
+import type { Change, Delivery, Item } from "../data/types";
+import { Btn, Field, H2, List, Opt, Pane, Table, dataOf, useMark, view } from "../parts";
+import { $, NAV, UNITS, both, digits, focusIn, yen } from "../shared";
 import { S } from "../state";
 import { narrow } from "./goods";
 import { summary } from "./home";
@@ -51,6 +51,8 @@ const blank = (): Row => ({
 });
 let rows = [blank(), blank(), blank()];
 let said = "";
+/** 登録した直後だけ、表の代わりに出す結果。first は「登録した商品を見る」で開く商品 */
+let done: { res: Kept; first: Item } | null = null;
 /** 行に入れていないときに使う、上の欄の値 */
 let common = { maker: "", dept: "", unit: "" };
 S.kfrom = null;
@@ -131,6 +133,7 @@ function push(x: Row) {
 }
 export const kadd = (d: Delivery, jan = "", name = ""): void => {
   S.kfrom = d;
+  done = S.result = null;
   $("kmaker").value = houses.some((h) => h.name === d.house) ? "" : d.house;
   narrow();
   enter({ go: "bulk" }, "in", NAV("boxes"));
@@ -144,6 +147,7 @@ export const forget = (): void => {
 };
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
+  done = null;
   narrow();
   kdraw();
   if (last() < 0) $("kmaker").focus();
@@ -390,6 +394,7 @@ function register({ no, to: { item, qty, dept } }: ReturnType<typeof made>[0], d
   if (depts[group.split(" ")[0]] === undefined) saveDept(group, dept);
   addItem(i);
   if (d) addLine(d, ln(i, qty || null));
+  return i;
 }
 /** 仕入れに足すだけなら、在庫に入れるときに確かめる */
 export function bulkWin(): Win | null {
@@ -431,7 +436,9 @@ export function bulkWin(): Win | null {
 function go() {
   const r = made();
   const d = S.kfrom;
-  for (const x of r) register(x, d);
+  const w = bulkWin(); // 仕入れに足すだけなら null
+  const res = w && kept(w, "売価", "店の数");
+  const got = r.map((x) => register(x, d));
   rows = rows.filter((x) => !r.some((y) => y.who === x) && !isBlank(x));
   const rest = rows.length;
   while (rows.length < 3) rows.push(blank());
@@ -442,7 +449,14 @@ function go() {
     select(d.lines.length - r.length);
     return;
   }
-  said = `${r.length}商品を${d ? "仕入れに足しました" : "登録しました"}。`;
+  if (res) {
+    done = { res, first: got[0] };
+    said = "";
+    kdraw();
+    focusIn("kdone", "h2");
+    return;
+  }
+  said = `${r.length}商品を仕入れに足しました。`;
   kdraw();
   focusCell(0, "jan");
 }
@@ -453,11 +467,11 @@ function Foot() {
   return (
     <footer>
       <p id="kwill">
-        {n > 0 && <b>{n}商品</b>}
-        {said}
-        {rest > 0 && (n ? `直す行が${rest}つ残ります` : `直す行が${rest}つあります。`)}
+        {!done && n > 0 && <b>{n}商品</b>}
+        {!done && said}
+        {!done && rest > 0 && (n ? `直す行が${rest}つ残ります` : `直す行が${rest}つあります。`)}
       </p>
-      <button id="kgo" hidden={on && !n} onClick={go}>
+      <button id="kgo" hidden={on && (!n || !!done)} onClick={go}>
         {on && (S.kfrom ? "仕入れに足す" : "そろった行を登録")}
       </button>
     </footer>
@@ -500,9 +514,49 @@ function Count() {
     </th>
   );
 }
+function Done() {
+  const n = rowsView.useKey();
+  const rest = kfull().length;
+  return (
+    <Pane
+      id="kdone"
+      aria-label="登録した商品"
+      hidden={!done}
+      onClick={(e) => {
+        if (dataOf(e)?.act !== "kagain") return;
+        done = null;
+        kdraw();
+        focusCell(0, "jan");
+      }}
+    >
+      {done && (
+        <Fragment key={n}>
+          <H2>{`${done.res.rows.length}商品を登録しました`}</H2>
+          <div className="ask">
+            <Btn act="kagain" cls="main">
+              {rest ? `残りの${rest}行へ` : "続けて登録"}
+            </Btn>
+            <button type="button" className="sub2" data-go="goods" data-name={done.first.name}>
+              登録した商品を見る
+            </button>
+          </div>
+          <Table {...done.res} />
+        </Fragment>
+      )}
+    </Pane>
+  );
+}
+function Left({ children }: { children: ReactNode }) {
+  rowsView.useKey();
+  return (
+    <div className="left" hidden={!!done}>
+      {children}
+    </div>
+  );
+}
 export const Bulk = () => (
   <main id="bulk" className="split one" hidden>
-    <div className="left">
+    <Left>
       <Common />
       <div className="sheet">
         <table id="ktable">
@@ -540,7 +594,8 @@ export const Bulk = () => (
         </table>
         <More />
       </div>
-    </div>
+    </Left>
+    <Done />
     <Foot />
   </main>
 );

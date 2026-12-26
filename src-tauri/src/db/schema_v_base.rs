@@ -3,7 +3,7 @@
 //! 店へ入れる版から後の変更は、ここを直さず新しい版の migration を足す。
 
 /// 起点の版。畳む前の最大の版より大きくし、番号を使い直さない（畳む前の DB を見分けるため）
-pub(crate) const BASE_VERSION: i64 = 33;
+pub(crate) const BASE_VERSION: i64 = 34;
 
 pub(super) const BASE_SCHEMA: &str = r#"
 CREATE TABLE departments (
@@ -49,7 +49,8 @@ CREATE TABLE products (
         (stock_recheck = 0 AND stock_range_low IS NULL AND stock_range_high IS NULL)
         OR (stock_recheck = 1 AND stock_range_low IS NOT NULL AND stock_range_high IS NOT NULL
             AND stock_range_low <= stock_range_high)),
-    instore_code TEXT CHECK(instore_code IS NULL OR (length(instore_code) = 13 AND substr(instore_code, 1, 2) = '24' AND instore_code NOT GLOB '*[^0-9]*'))
+    instore_code TEXT CHECK(instore_code IS NULL OR (length(instore_code) = 13 AND substr(instore_code, 1, 2) = '24' AND instore_code NOT GLOB '*[^0-9]*')),
+    old_tag_price INTEGER
 );
 
 CREATE TABLE price_history (
@@ -281,6 +282,32 @@ CREATE TABLE store_answers (
     CHECK((line_id IS NULL) = (moved_on IS NOT NULL))
 ) STRICT;
 
+CREATE TABLE register_items (
+    external_id TEXT PRIMARY KEY,
+    product_code TEXT REFERENCES products(product_code),
+    mark TEXT,
+    seen TEXT NOT NULL,
+    base TEXT NOT NULL DEFAULT '{}',
+    register_only INTEGER NOT NULL DEFAULT 0 CHECK(register_only IN (0,1)),
+    gone INTEGER NOT NULL DEFAULT 0 CHECK(gone IN (0,1)),
+    remake INTEGER NOT NULL DEFAULT 0 CHECK(remake IN (0,1)),
+    CHECK(product_code IS NULL OR register_only = 0),
+    CHECK(gone = 1 OR remake = 0)
+) STRICT;
+
+CREATE TABLE register_sends (
+    product_code TEXT PRIMARY KEY REFERENCES products(product_code),
+    send_key TEXT NOT NULL UNIQUE,
+    external_id TEXT,
+    expected TEXT,
+    body TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 1 CHECK(tries >= 1),
+    tried_order INTEGER NOT NULL UNIQUE,
+    stopped TEXT CHECK(stopped IN ('refused','unknown')),
+    CHECK((external_id IS NULL) = (expected IS NULL))
+) STRICT;
+
 CREATE INDEX idx_stocktake_items_count ON stocktake_items(count_id);
 CREATE UNIQUE INDEX idx_receiving_records_idempotency ON receiving_records(idempotency_key);
 CREATE UNIQUE INDEX idx_disposal_records_idempotency ON disposal_records(idempotency_key);
@@ -307,6 +334,8 @@ CREATE INDEX idx_sale_payments_sale ON sale_payments(sale_id);
 CREATE INDEX idx_sale_payments_paid_on ON sale_payments(paid_on);
 CREATE INDEX idx_store_answers_target ON store_answers(sale_id, line_id, id);
 CREATE INDEX idx_store_answers_moved_on ON store_answers(moved_on) WHERE moved_on IS NOT NULL;
+CREATE UNIQUE INDEX idx_register_items_product
+    ON register_items(product_code) WHERE product_code IS NOT NULL AND gone = 0;
 
 INSERT INTO departments (id, name, created_at) VALUES
 (1, 'その他小物', '2026-04-03T00:00:00'),
