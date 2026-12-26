@@ -376,10 +376,10 @@ fn sort_out(shop: &Shop, mark: &mut Mark, rows: &[(Kind, Value)]) -> Vec<Registe
     docs
 }
 
-/// この店舗の、営業を始めた後に閉じたか、まだ閉じていない注文。店舗の無い注文は、訳が外す
+/// この店舗の、営業を始めた後に閉じたか、まだ閉じていない注文。店舗の番号が無いか空の注文は、訳が外す
 fn in_scope(shop: &Shop, order: &Value) -> bool {
     let elsewhere = order["location_id"].as_str();
-    let elsewhere = elsewhere.is_some_and(|location| location != shop.location);
+    let elsewhere = elsewhere.is_some_and(|location| !["", shop.location].contains(&location));
     !elsewhere && instant(&order["closed_at"]).is_none_or(|at| at >= shop.start)
 }
 

@@ -398,21 +398,25 @@ const SECRETS: [&str; 7] = [
 #[test]
 fn test_register_sales_req401_reading_one_bad_record() {
     // REQ-401 / SPEC-SQR-D4: 1 件だけを外し、ほかは入る。その日は、直るまで「読めない日」に残る
-    let noon = jst("2026-12-22", 12);
+    // 朝 8 時は、世界時ではまだ前の日。日の幅を日本の日付で作らないと、1 日ずれる
+    let morning = jst("2026-12-22", 8);
     let id = |name: &str| format!("ばんごう{name}");
     let world = |list: List, broken: &str, fields: &Value| {
         let mut till = Till::new(jst("2026-12-01", 0));
         let lines = |note: &str, yen| vec![with(line("a", "RED", yen), json!({ "note": note }))];
         let records = [
-            (Orders, order(&id("A"), noon, lines("ひみつ", 100), vec![])),
-            (Payments, payment(&id("PA"), &id("A"), 100, noon)),
             (
                 Orders,
-                order(&id("B"), noon, lines("ひみつ", 98765), vec![]),
+                order(&id("A"), morning, lines("ひみつ", 100), vec![]),
             ),
-            (Payments, payment(&id("PB"), &id("B"), 98765, noon)),
-            (Orders, red_back(&id("R"), &id("A"), 100, noon)),
-            (Refunds, refund(&id("F"), &id("R"), 100, noon)),
+            (Payments, payment(&id("PA"), &id("A"), 100, morning)),
+            (
+                Orders,
+                order(&id("B"), morning, lines("ひみつ", 98765), vec![]),
+            ),
+            (Payments, payment(&id("PB"), &id("B"), 98765, morning)),
+            (Orders, red_back(&id("R"), &id("A"), 100, morning)),
+            (Refunds, refund(&id("F"), &id("R"), 100, morning)),
         ];
         for (of, body) in records {
             let version = till.square.put(of, body);
@@ -441,6 +445,7 @@ fn test_register_sales_req401_reading_one_bad_record() {
         ("state", json!({ "state": "ひみつの状態" }), "12-19~12-22"),
         ("closed_at", json!({ "closed_at": null }), "12-19~12-22"),
         ("location_id", json!({ "location_id": null }), "12-19~12-22"),
+        ("location_id", json!({ "location_id": "" }), "12-19~12-22"),
         ("uid", json!({ "line_items": [secret_line] }), "12-19~12-22"),
         ("uid", json!({ "line_items": twice }), "12-19~12-22"),
         (
@@ -562,7 +567,7 @@ fn test_register_sales_req401_reading_one_bad_record() {
 
     // 応答の全体が知らない形なら、その回は何も残らない。error は中身を持たない
     let mut till = world(Orders, "B", &json!({ "id": null }));
-    till.square.now = noon + seconds(60);
+    till.square.now = morning + seconds(60);
     let (stopped, log) = capture(|| till.fetch(false).err());
     assert_eq!(
         (format!("{stopped:?}").as_str(), log.as_str()),
