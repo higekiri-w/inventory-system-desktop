@@ -255,6 +255,7 @@ Use concise ADR-style entries.
 - Why: Restore has no true Undo: the MNT restore path deletes `.restore_backup` temporary files after success, so the UI must not imply a reversible operation. The operator is a non-IT owner who must be able to complete the flow alone. At the same time, DB-corruption recovery must remain possible when the current state cannot be backed up, so the break-glass checkbox is limited to that failure case.
 - Impact: `docs/function-design/68-ui-backup-restore.md` is the UI source doc. Implementation must auto-run `createBackup` before `restoreBackup`, block the normal restore path until that backup succeeds, show checkbox text `今の状態は保存できませんが、復元を続けます` only after pre-backup failure, use a two-step selection + final AlertDialog flow, include the target datetime in the restore button label, call `queryClient.clear()` after success, navigate home, and show success feedback there. A double failure (`restoreBackup` fails and CMD cannot re-establish the DB connection) must show a full-page destructive Alert, disable page operations, and tell the operator to close and reopen the app. Backend restore semantics are unchanged.
 - Alternatives considered: making the pre-restore backup only recommended (rejected: it weakens the default data-safety path for the normal case); using three confirmation steps (rejected: more dialogs become ritual and reduce attention rather than safety); requiring app restart after every successful restore (rejected: backend returns a valid new connection on success, so mandatory restart adds operator burden without safety value).
+- Superseded in part by: D-219（2026-12-26）。画面の部品（2 段の確かめ、残せないときのチェックの欄）と、戻した後の行き先（ホーム）。戻す前に必ず残すことと、残せないときだけ本人が認めて続けることは変わらない。
 
 ## D-033
 - Decision: Move GitHub-hosted CI to completed-HEAD final-only execution and split merge evidence into L0 pre-push, L1 `scripts/local-ci.sh`, and L2 hosted final. Hosted CI uses Ready PR `opened` / `ready_for_review` events plus `workflow_dispatch`, removes `push: main` and synchronize execution, cancels superseded runs, and defaults to one hosted run per change. Pure docs-only R0/R1 changes that do not touch workflow/release contracts use zero hosted runs; eligible non-doc R0/R1 may explicitly use the PR-body `Hosted CI: skip` token only with matching Risk text and a repository-owner Ready event. Workflow/release contract changes require one hosted final even when docs-only, using explicit dispatch when event filtering applies. Manual dispatch always runs all gates, including a zero-diff dispatch on `main`.
@@ -2185,3 +2186,15 @@ Use concise ADR-style entries.
 - Alternatives: 結果の額を、商品を読み直して作る（上のとおり、決めた時の値にならない）; 時間がたったら結果を消す（読み終える前に消える）; 窓を閉じた後の決まった時間の押しを全部捨てる（関係の無い初めの押しまで捨てる。`detail` を数えない環境が見つかったら、同じ場所の続け押しだけに絞って使う）。
 - Guarantee range: 捨てるのは mouse の続け押しだけ。窓を閉じた後に同じ場所を続けて押す、わざとの 2 回目も捨てる（少し待って押せば届く）。1 商品だけの変更の取り消しと、まとめて登録の取り消しは含まない。
 - Revisit: 窓の出る画面を店の版で初めて開けるとき（WebView2 で 2 回目が捨てられるかを Windows で見る）。本物のデータにつなぐとき（結果の表を、送った一覧から作る。D-207 の 6）。
+
+## D-219: バックアップの画面で、確かめてから戻し、戻した後は窓を読み直して、同じ画面で結果を見せる（2026-12-26）
+
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1927 の 7〜9・TD-1288。Plan Packet `docs/plans/2026-12-26-restore-screen.md`）
+- Decision: 決まりは [51](function-design/51-ui-restore.md) の UI-RST-D1〜D4 と、[71](function-design/71-mnt-backup.md) の MNT-01-D17〜D19 が持つ。D-032 から替わるのは次の 3 つ。
+  1. 確かめは、右の面で 1 回。ボタンに、戻す日と時刻を書く。
+  2. 今の内容を残せないときは、チェックの欄でなく「残さずに戻す」のボタンで続ける。
+  3. 戻した後は、窓を読み直して、ホームでなくバックアップの画面を開き、戻した時点・新しいバックアップがとれたか・消えた商品を見せる。
+- Why: 戻す前の画面には、読んであった商品、打ちかけ、失敗した要求が残る。画面ごとに捨てる形だと、1 つ忘れると、戻す前の値が戻したデータに書かれる。読み直せば、全部が一度に消える（D-191）。戻した後に要る物（新しいバックアップがとれたか、もう一度戻す一覧）は、どれもバックアップの画面に在る。
+- Alternatives: 51 の「採らなかった形」と、71 の 3 つの決定の Rejected alternatives が持つ。
+- Guarantee range: 51 の「受け入れる穴」と、71 の MNT-01-D17 の「残ること」。戻すと消える記録の種類ごとの件数は、まだ出さない（[関門 22](Plans.md#導入の前の関門)）。
+- Revisit: 消えた商品を入れ直す操作を足すとき。Square の L8 で、戻した後に売上を受け取り直すとき。

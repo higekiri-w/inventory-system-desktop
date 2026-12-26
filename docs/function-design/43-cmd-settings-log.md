@@ -226,7 +226,12 @@ fn list_backups(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<
 **処理**: `resolve_backup_dir`でbackup_dirを決定し、`mnt::backup::list_backups(&backup_dir)` を呼び出す。返す名前は全部、DB の Mutex を放す前に掃除から外す（71 MNT-01-D16 の (4)）。
 ※ `backup_path`設定の読み取りにDB接続が必要なため`state`引数を追加。
 
-USB メモリの物は `list_medium_backups`（`#[tauri::command(async)]`、引数なし → `Result<Vec<BackupInfo>, CmdError>`）が返す。DB を使わず、`mnt::offsite::list_medium_backups()`（71 §71.11.6a）の結果を `Ok` で返すだけ。
+USB メモリの物は、次の command が返す。DB を使わず、`mnt::offsite::list_medium_backups()`（71 §71.11.6a）の結果を `Ok` で返すだけ。
+
+```
+#[tauri::command(async)]
+fn list_medium_backups() -> Result<Vec<BackupInfo>, CmdError>
+```
 
 ---
 
