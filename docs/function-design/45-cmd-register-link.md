@@ -23,7 +23,7 @@
 店の Square のアカウントで Developer Console に入り、店の名義のアプリを 1 つ作る。その本番の Access Token を、店の PC のアプリに 1 回貼る。開発者は鍵を受け取らない（owner の決定、repo 外の回答台帳 TD-1932）。
 
 - **理由**: 公式の文書は、自分のアカウントだけを使う連携ならこの鍵を本番で使ってよいとし（[Access tokens](https://developer.squareup.com/docs/build-basics/access-tokens)）、期限は無いと書く（[本番移行](https://developer.squareup.com/docs/oauth-api/movetoprod)）。sandbox の鍵でも、状態の応答に期限の欄は無かった（2026-12-26）。だから、店の人がふだんすることは無く、期限の前の知らせも要らない。
-- **限界**: この鍵は店の Square の全部の操作ができ、権限を絞れない。返金と客の情報も入る。アプリは SPEC-LINK-D5 の一覧に在る操作しか送らないが、鍵そのものが漏れたときの範囲は狭まらない。漏れたとき、PC を替えたとき、PC を捨てるときは、Developer Console の「Replace」で新しい鍵を作る。前の鍵はすぐ使えなくなる（[Square の担当者の回答 2026-11-13](https://developer.squareup.com/forums/t/app-integration-removal/28484)。試してはいない）。
+- **限界**: この鍵は店の Square の全部の操作ができ、権限を絞れない。返金と客の情報も入る。アプリは SPEC-LINK-D5 の一覧に在る操作しか送らないが、鍵そのものが漏れたときの範囲は狭まらない。だから、つなぐたびに Developer Console の「Replace」で鍵を作り直す。前の鍵は、どの PC に残っていても、すぐ使えなくなる（[Square の担当者の回答 2026-11-13](https://developer.squareup.com/forums/t/app-integration-removal/28484)。試してはいない）。
 - **読み方が残る所**: 同じ本番移行の頁は、「Partner developers」が、自分のアプリを使う店に鍵を求めることを禁じる。店が自分のアプリを作り、店の PC にだけ貼る形は当たらないと読んだ。Square に確かめた答えではない。
 
 ### SPEC-LINK-D2　鍵は Windows の資格情報だけに置く
@@ -38,7 +38,7 @@
 
 - つないだ店舗は `app_settings` の key `register_link` に持つ（形は [app_settings の節](../db-design/tracking-system-tables.md)）。鍵ではないのでバックアップに入ってよい。別の PC にバックアップを戻すと、店舗の記録は在り、鍵が無い。だから貼り直しを求め、同じ店舗だけを受け付けられる。
 - 記録が在るときは、その店舗が見える鍵だけを受け付ける。別の店舗へ替える道は作らない。1 つの DB は 1 つの店舗にだけつなぐ。
-- 記録が在るのに読めないときは、「まだつないでいない」とみなさず、DB の失敗としてつながない。
+- 記録が在るのに読めないときは、「まだつないでいない」とみなさず、DB の失敗としてつながない。鍵を貼り直しても直らない。
 - L3・L4b は、ひとまとまりの仕事を始めるたびに `open` を呼ぶ。`open` は店舗の一覧を 1 回読み、記録の店舗が営業中で見えることを確かめてから `Link` を返す。前に確かめた結果を覚えておく仕組みは持たない。復元や貼り直しの後も、次の仕事が自分で確かめ直す。
 - 設定の更新（38 §38.3）から `register_link` は書けない。
 
@@ -77,7 +77,7 @@
 - 鍵はブラウザーからコピーして貼る。`connect` が成功した後、コピーの中身（クリップボード）の文字が貼った鍵と同じときだけ空にする。違う物が入っていれば触らない。比べるときは、前後の空白を除く。
 - クリップボードを開いたまま、読む・比べる・空にするを続けて行う。その間はほかのアプリが中身を替えられないので、別の物を消すことは無い。画面の側の `navigator.clipboard` では、読むのと消すのが別々になる。
 - ほかのアプリが開いていれば、50 ミリ秒ずつあけて 5 回まで試す。空にできなくても、つながったことは変えず、鍵が残ったかもしれないことを画面へ返す。そのときだけ、画面が別の文字をコピーするよう案内する。
-- Windows のコピーの履歴（Win+V）と、ほかの PC との共有に入った分は消えない。[配布の手順書](../msi-distribution-runbook.md)の「Square につなぐ」が、共有を先に切り、終わりに履歴を消す。
+- Windows のコピーの履歴（Win+V）と、ほかの PC との共有に入った分は消えない。[配布の手順書](../msi-distribution-runbook.md)の「Square につなぐ」が、共有を先に切り、つながらなかったときは別の文字をコピーし、終わりに履歴を消す。
 
 ## 45.3 関数
 
@@ -94,23 +94,24 @@ fn clear_if_same(secret: &Secret) -> std::io::Result<()>   // Err なら、鍵�
 fn host(release: bool) -> &'static str
 
 // biz/register_link.rs
+fn LinkState::new(release: bool) -> LinkState   // default() は new(!cfg!(debug_assertions))
 fn check_key(db: &Mutex<DbConnection>, state: &LinkState, key: &str) -> Result<KeyShops, LinkError>
 fn connect(db: &Mutex<DbConnection>, state: &LinkState, key: &str, shop_id: &str) -> Result<bool, LinkError>  // コピーの中身に鍵が残ったかもしれなければ true
 fn current(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Option<LinkView>, LinkError>
 fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError>
 ```
 
-`LinkState` は managed state に 1 つ置き、宛先、資格情報の名前、待ち時間（2 つの期限と、送り直しの間）、最後の問題 `problem` を持つ。製品では、宛先と名前を build から、待ち時間を定数から入れる。試験は、同じ 3 つに偽の Square の宛先・試験ごとの名前・短い時間を入れる。この 3 つを差し替える口は、ここだけにする。
+`LinkState` は managed state に 1 つ置き、宛先、資格情報の名前、待ち時間（2 つの期限と、送り直しの間）、最後の問題 `problem` を持つ。`new` が、宛先と名前を引数から、待ち時間を定数から入れる。製品が置くのは `LinkState::default()` だけ。試験は、同じ 3 つに偽の Square の宛先・試験ごとの名前・短い時間を入れる。この 3 つを差し替える口は、ここだけにする。
 
 DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は放す。
 
-**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読む。記録が無ければ営業中の店舗を全部返し、1 つも無ければ断る。記録が在ればその店舗だけを返し、一覧に無ければ「前とちがう店の鍵」として断る。
+**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読み、営業中の店舗だけを選ぶ。1 つも無ければ断る。記録が無ければ、選んだ店舗を全部返す。記録が在ればその店舗だけを返し、選んだ中に無ければ「前とちがう店の鍵」として断る。
 
-**connect**: `check_key` と同じことをもう一度行い、`shop_id` が返る店舗の中に在ることを確かめる。次に DB の lock を取り、その中で記録を読み直す。通信の間にバックアップを戻して、確かめたときの記録と違っていれば、鍵も記録も書かずに断る。同じなら、鍵を資格情報に、続けて記録を DB に書き、lock を放す。終わりに `problem` とコピーの中身を空にする（SPEC-LINK-D7）。鍵を書けなければ、記録を書かずに失敗を返す。記録を書けなければ、店舗の記録は前のまま残る。初めてなら「まだつないでいない」ままで、もう一度貼れば続けられる。
+**connect**: `check_key` と同じことをもう一度行い、`shop_id` が返る店舗の中に在ることを確かめる。次に DB の lock を取り、その中で記録を読み直す。通信の前と後で店舗の記録が替わっていれば、鍵も記録も書かずに断る。見るのは記録だけで、同じなら、確かめた店舗をそのまま書いてよい。鍵を資格情報に、続けて記録を DB に書き、lock を放す。終わりに `problem` とコピーの中身を空にする（SPEC-LINK-D7）。鍵を書けなければ、記録を書かずに失敗を返す。記録を書けなければ、店舗の記録は前のまま残る。初めてなら「まだつないでいない」ままで、もう一度貼れば続けられる。復元の時に、つなぐ途中の要求そのものを止めるのは L8 が持つ。
 
 **current**: 通信しない。記録が無ければ `None`。鍵が無ければ `needs_reconnect`、鍵の置き場を読めなければ `unreachable`、在れば `problem` の値を添えて返す。
 
-**open**: 記録と鍵を読み、店舗の一覧を 1 回読む。`problem` を書くのは `open` と `connect` だけ。仕事の途中で鍵が使えなくなると、画面の状態は次の `open` まで変わらない。L3 は 1 分ごと、L4b は 10 分ごとに `open` を呼ぶので、遅れはそこまでに収まる。
+**open**: 記録と鍵を読み、店舗の一覧を 1 回読む。`problem` を書くのは `open` と `connect` だけ。仕事の途中で鍵が使えなくなったときは、次の `open` で画面の状態が替わる。
 
 | 結果 | 返す値 | `problem` |
 |---|---|---|
@@ -138,7 +139,7 @@ fn Link::is_current(&self, conn: &DbConnection) -> Result<bool, DbError>
 
 ## 45.5 command
 
-**処理ステップ**: 3 つとも `register_link_cmd.rs` に置く。`async fn` の中で `spawn_blocking` を使い、45.3 の同じ役の関数を 1 つ呼んで、結果を下の型と文に直す。
+**処理ステップ**: 3 つとも `register_link_cmd.rs` に置く。45.3 の同じ役の関数を 1 つ呼び、結果を下の型と文に直すところまでを、同期の関数 1 つにする。`async fn` は、それを `spawn_blocking` に渡すだけにする。
 
 **シグネチャ**:
 
@@ -164,7 +165,7 @@ async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>
 ## 45.6 やらないこと
 
 - **接続をやめるボタン**。PC の中の鍵を消しても Square の側では生きている。止めるのは Developer Console の「Replace」で、前の PC の鍵も一緒に止まる。
-- 別の店舗への切替え。初めてつなぐときに違う店舗を選んだら、つなぐ直前に作ったバックアップへ戻す。記録の無い状態に戻るので、正しい鍵を貼れる（[配布の手順書](../msi-distribution-runbook.md#square-につなぐ)）。
+- 別の店舗への切替え。初めてつなぐときに違う店舗を選んだら、送受信がもう始まっているので、戻さずにアプリを閉じて管理者へ渡す。
 - 2 つ以上の店舗、レジを選ぶ設定、レジ共通の trait。
 - 混み具合を先に測って遅らせること。Square は上限の数を公表していないので、429 が来たら待つ。
 

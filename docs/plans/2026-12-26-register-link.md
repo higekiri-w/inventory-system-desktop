@@ -85,9 +85,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - 合成の鍵で「つなぐ → 断られる → 貼り直す → バックアップを作る」を通した後、試験の app data の folder の全部の file（DB・WAL・バックアップ）、捕まえたログの行、command の応答と失敗の文に、鍵の文字列が無い（`test_req905_link_key_never_reaches_files_or_replies`）。
 - つながった後、コピーの中身が鍵なら空になり、違う文字ならそのまま残る。空にできなければ、つながったまま `key_left_in_clipboard` が真になる。断られたときは、鍵でも残る（`test_req905_link_clears_only_the_pasted_key`）。
 - 記録と違う店舗の鍵では、`check_key`・`connect`・`open` の全部が断り、記録も資格情報の鍵も変わらない。
-- `connect` の通信の間に DB が替わると、鍵も記録も書かずに断る（`test_req905_link_connect_stops_after_db_swap`）。
+- `connect` の通信の前と後で店舗の記録が替わっていれば、鍵も記録も書かずに断る（`test_req905_link_connect_stops_when_record_changed`）。
 - 記録だけが在って鍵が無い DB（別の PC にバックアップを戻した形）で、`current` が `needs_reconnect` を返し、`open` が `NeedsReconnect` を返す。同じ店舗の鍵を貼ると続けられる。
-- `host(true)` は本番、`host(false)` は sandbox だけで、設定と環境変数で変わらない（`test_req905_square_host_by_build`）。
+- `LinkState::new(true)` の宛先と資格情報の名前は本番、`new(false)` は sandbox で、試験の build の `default()` は sandbox になる。設定と環境変数で変わらない（`test_req905_square_host_by_build`）。
 - 送れる操作（GET か POST と path の組）の一覧が、試験に書いた一覧と一致する。一覧に在る path でも、組が違えば送らない（`test_req905_square_operations_are_listed`）。
 - Windows の runner で、資格情報に書いた鍵を読み戻せて、上書きもでき、読み戻した種類と保存の範囲が `CRED_TYPE_GENERIC`・`CRED_PERSIST_LOCAL_MACHINE` で、クリップボードに置いた鍵だけが消える。`windows-observe.yml` は試験が落ちても job が緑になるので、「cargo test: success」の行を読んで確かめる。
 - `cargo run --bin generate_bindings` の後の `bindings.ts` の差分が、3 つの command とその型だけ。
@@ -112,8 +112,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 |---|---|---|---|---|
 | SPEC-LINK-D1 | 45 §45.2 | `register_link.rs`・`register_link_cmd.rs` | `test_req905_link_connects_then_opens_without_pasting_again` | 鍵を作る手順は 2 本目の L3 |
 | SPEC-LINK-D2 | 45 §45.2 | `secret_store.rs`、command の型 | `test_req905_link_key_never_reaches_files_or_replies`、`test_req905_secret_debug_is_masked`、`test_req905_credential_round_trip`（Windows だけ） | memory の dump は非対象 |
-| SPEC-LINK-D3 | 45 §45.2・§45.3 | `register_link.rs`・`system_service.rs` | `test_req905_link_rejects_another_shop`、`test_req905_link_connect_stops_after_db_swap`、`test_req905_link_restored_record_without_key`、`test_req905_link_setting_cannot_be_updated`、`test_req905_link_key_save_failure_keeps_record` | — |
-| SPEC-LINK-D4 | 45 §45.2 | `square_api.rs` | `test_req905_square_host_by_build`、`test_req905_square_does_not_follow_redirect` | — |
+| SPEC-LINK-D3 | 45 §45.2・§45.3 | `register_link.rs`・`system_service.rs` | `test_req905_link_rejects_another_shop`、`test_req905_link_connect_stops_when_record_changed`、`test_req905_link_restored_record_without_key`、`test_req905_link_setting_cannot_be_updated`、`test_req905_link_key_save_failure_keeps_record` | 読み直しと書込みを同じ lock の中で続けることは review で見る。店舗の記録が同じ DB への入れ替えは L8 |
+| SPEC-LINK-D4 | 45 §45.2・§45.3 | `square_api.rs`・`register_link.rs` | `test_req905_square_host_by_build`、`test_req905_square_does_not_follow_redirect` | — |
 | SPEC-LINK-D5 | 45 §45.2 | `square_api.rs` | `test_req905_square_operations_are_listed`、`test_req905_square_retries_then_stops` | L3・L4b が操作を足す |
 | SPEC-LINK-D6 | 45 §45.2 | `square_api.rs` | `test_req905_square_errors_split_four_ways` | 前の `call` が届いたかは L3a（37） |
 | SPEC-LINK-D7 | 45 §45.2 | `clipboard.rs`・`register_link.rs` | `test_req905_link_clears_only_the_pasted_key`、`test_req905_clipboard_round_trip`（Windows だけ） | 履歴と共有は手順書 |
@@ -129,9 +129,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Test Plan
 
-偽の Square は、試験の中で `std::net::TcpListener` を 1 つ開き、決めた応答を順に返す。届いた要求の header と中身も残す。通信する試験は全部、`LinkState`（45 §45.3）に偽の Square の宛先・試験ごとの資格情報の名前・短い待ち時間を入れて動かす。だから CI は Square へ通信しない。コピーの中身は PC に 1 つなので、`connect` まで進む試験と `clipboard.rs` の試験は、今ある `serial_test` で 1 列にする。鍵の保存と、コピーの後始末の失敗は、Windows の外で使う memory の代わりに、次の 1 回を失敗させる印を試験だけが立てて起こす。
+偽の Square は、試験の中で `std::net::TcpListener` を 1 つ開き、決めた応答を順に返す。届いた要求の header と中身も残す。通信する試験は全部、`LinkState`（45 §45.3）に偽の Square の宛先・試験ごとの資格情報の名前・短い待ち時間を入れて動かす。だから CI は Square へ通信しない。L1 の一覧に POST は無いので、送り直しと失敗の分け方の試験は、一覧の判定の後の処理に合成の POST を渡す。コピーの中身は PC に 1 つなので、`connect` まで進む試験と `clipboard.rs` の試験は、今ある `serial_test` で 1 列にする。鍵の保存と、コピーの後始末の失敗は、Windows の外で使う memory の代わりに、次の 1 回を失敗させる印を試験だけが立てて起こす。
 
-ログの試験は、command が `spawn_blocking` に渡すのと同じ同期の関数を、`test_tracing::capture` の中で呼ぶ。`capture` は呼んだ thread の行しか集めないので、command から呼ぶと何も集まらないまま通る。先に、断られた回の行（path と 401）が集まっていることを確かめてから、鍵が無いことを見る。
+ログの試験は、command が `spawn_blocking` に渡す同期の関数（`CmdError` に直すところまでを含む。45 §45.5）を、`test_tracing::capture` の中で呼ぶ。`capture` は呼んだ thread の行しか集めないので、command から呼ぶと何も集まらないまま通る。先に、断られた回の行（path と 401）が集まっていることを確かめてから、鍵が無いことを見る。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
@@ -140,11 +140,11 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | SPEC-LINK-D2 | `{:?}` で鍵が出る | unit | `test_req905_secret_debug_is_masked` | `Secret` か request の型に `derive(Debug)` で中身を出す |
 | SPEC-LINK-D2 | Windows で書けない・読めない、次の朝に消えている | unit（Windows） | `test_req905_credential_round_trip` | 種類・長さ・文字の数え方を誤る。保存の範囲を `CRED_PERSIST_SESSION` にする |
 | SPEC-LINK-D3 | 別の店舗の鍵を受け付ける | integration | `test_req905_link_rejects_another_shop` | 記録との比較を外す。記録の店舗が営業中でない場合も通す。営業中の店舗が 0 件か、`shop_id` が一覧に無いのに通す。読めない記録を「まだつないでいない」とみなす |
-| SPEC-LINK-D3 | 確かめている間に戻したバックアップの記録を書き換える | integration | `test_req905_link_connect_stops_after_db_swap` | 書く前に記録を読み直さない、または lock の外で読み直す |
+| SPEC-LINK-D3 | 確かめている間に戻したバックアップの記録を書き換える | integration | `test_req905_link_connect_stops_when_record_changed` | 書く前に記録を読み直さない |
 | SPEC-LINK-D3 | 別の PC で前の接続が続いて見える | integration | `test_req905_link_restored_record_without_key` | 鍵が無いことを `Unreachable` か「つながっている」にする |
 | SPEC-LINK-D3 | 画面から店舗の記録を書き換える | unit | `test_req905_link_setting_cannot_be_updated` | `upsert_setting` の比較から key を外す |
 | SPEC-LINK-D3 | 鍵の保存に失敗したのに記録だけが進む | integration | `test_req905_link_key_save_failure_keeps_record` | `connect` が記録を先に書く |
-| SPEC-LINK-D4 | 店の版が試験の環境につながる | unit | `test_req905_square_host_by_build` | `host(true)` か `host(false)` の宛先を替える |
+| SPEC-LINK-D4 | 店の版が試験の環境につながる | unit | `test_req905_square_host_by_build` | `new(true)` か `new(false)` の宛先か名前を替える、`default()` の build の見方を逆にする |
 | SPEC-LINK-D4 | 鍵が別の宛先へ渡る | integration | `test_req905_square_does_not_follow_redirect` | redirect に従う |
 | SPEC-LINK-D5 | 使うと決めていない操作を送れる | unit | `test_req905_square_operations_are_listed` | `ALLOWED` に 1 つ足す、一覧に無い path を送る、`/v2/locations` を POST で送る |
 | SPEC-LINK-D5 | すぐあきらめる、または送り続ける | integration | `test_req905_square_retries_then_stops` | 429・503・切断のどれかで送り直さない、400 で送り直す、5 回目を送る、送り直しで中身が変わる、認証か `Square-Version` の header が無い |
@@ -160,9 +160,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Recovery
 
-- つなぐ途中で失敗しても、店舗の記録は前のまま残る。初めてなら「まだつないでいない」に、つなぎ直しなら前の店舗のままになる。どちらも、もう一度貼れば続けられる。
-- 鍵が漏れた、PC を失った、PC を替えた: Developer Console の「Replace」で新しい鍵を作り、使う PC に貼る。前の鍵は止まる。手順は配布の手順書に書いた。
-- 初めてつなぐときに違う店舗を選んだ: 業務の入力を始める前なら、つなぐ直前に作ったバックアップへ戻すと、記録の無い状態に戻り、正しい鍵を貼れる。始めた後なら管理者が直す。
+- つなぐ途中で失敗しても、店舗の記録は前のまま残る。初めてなら「まだつないでいない」に、つなぎ直しなら前の店舗のままになる。どちらも、もう一度貼れば続けられる。店舗の記録を読めないときだけは、貼り直しでは直らず、DB の失敗として直す。
+- 鍵が漏れた、PC を替えた: 配布の手順書の「Square につなぐ」を行う。つなぐたびに鍵を作り直すので、前の鍵は止まる。PC を失ったときは、いちばん先に鍵の作り直しだけを行う。
+- 初めてつなぐときに違う店舗を選んだ: 送受信がもう始まっているので、戻さずにアプリを閉じて管理者へ渡す。
 - Square がこの鍵の使い方を断った: 45 §45.7 のとおり、鍵を得る所と保管の中身を替える。DB も L3・L4b も変えない。
 - この PR を戻す: command を呼ぶ画面がまだ無いので、revert で足りる。DB の版は変わらず、残った `register_link` の行は誰も読まない。資格情報に残った鍵は、Windows の「資格情報マネージャー」で消せる。
 
