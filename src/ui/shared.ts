@@ -47,6 +47,8 @@ export function plain(v: string) {
     .toLowerCase()
     .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
 }
+/** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
+export const byText = new Intl.Collator("ja", { numeric: true }).compare;
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();

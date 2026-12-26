@@ -1006,9 +1006,9 @@ const aim = f => { const m = samen(); return m ? (m.length === 1 && f.includes(m
 const relist = keep => { ser = null; said = ""; const f = shown(), i = keep && f.includes(pick) ? pick : aim(f); if (i !== pick) choose(i); else gpaint(); };
 const refind = () => relist(false), resift = () => relist(true);  // 探す字が変わったとき。並べ替え・絞り込みを変えたときは、選んだ商品が一覧に残る限り、そのまま
 const lookUp = () => {  // Enter。読んだ番号の商品が絞り込みで外れていれば、絞り込みを外して出す
-  const m = samen() ?? [], f = shown();
-  if (!m.includes(pick) && m.some(i => !f.includes(i))) { NARROW.forEach(id => { $(id).value = ""; }); if (m.some(i => i.gone)) $("ngone").value = "all"; nshow = false; refind(); }
-  else if (f.length) choose(f.includes(pick) ? pick : aim(f));
+  const m = samen(), keep = m?.includes(pick);  // keep は、番号の全部が合う商品を、もう選んである
+  if (!keep && m?.some(i => !shown().includes(i))) { NARROW.forEach(id => { $(id).value = ""; }); if (m.some(i => i.gone)) $("ngone").value = "all"; said = ""; }
+  nshow = false; choose(keep ? pick : aim(shown()));
   $("q").select();
 };
 for (const id of [...NARROW, "gsort"]) $(id).addEventListener(["nmaker", "nmin", "nmax"].includes(id) ? "input" : "change", resift);

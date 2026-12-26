@@ -5,6 +5,7 @@ import {
   type ProductStockUnit,
   type ProductWithRelations,
 } from "../../lib/bindings";
+import { byText } from "../shared";
 import { items } from "./goods";
 import { brands, houses } from "./regist";
 import type { Item } from "./types";
@@ -87,7 +88,7 @@ export async function load() {
   }
   const makers = await read(commands.listSuppliers());
   const wholesalers = await read(commands.listWholesalers());
-  items.push(...found);
+  items.push(...found.sort((a, b) => byText(a.name, b.name))); // 画面と同じ順。開いた直後に、一覧の初めの商品を選ぶ
   brands.push(...makers.map(({ name }) => ({ name, house: "" })));
   houses.push(...wholesalers.map((w) => ({ name: w.name, close: closeOf(w.year_end_cutoff) })));
 }

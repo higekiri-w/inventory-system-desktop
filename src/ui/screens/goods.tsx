@@ -51,7 +51,20 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, R2, amount, digits, focusIn, have, inst, plain, sign, stock, yenOr } from "../shared";
+import {
+  $,
+  R2,
+  amount,
+  byText,
+  digits,
+  focusIn,
+  have,
+  inst,
+  plain,
+  sign,
+  stock,
+  yenOr,
+} from "../shared";
 import { S, on, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
@@ -189,7 +202,6 @@ const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（直接）` : "仕入れ先なし");
-const byText = (a: string, b: string) => a.localeCompare(b, "ja", { numeric: true });
 /** 在庫なし。範囲で出す商品は、多いほうも 0 のときだけ */
 const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
@@ -427,14 +439,17 @@ const resift = () => {
 };
 /** Enter。読んだ番号の商品が絞り込みで外れていれば、絞り込みを外して出す（この if を消せば、外さない形に戻る） */
 export function lookUp(): void {
-  const m = same() ?? [];
-  const f = shown();
-  if (!m.includes(S.pick) && m.some((i) => !f.includes(i))) {
+  const m = same();
+  const keep = m?.includes(S.pick); // 番号の全部が合う商品を、もう選んである
+  let f = shown();
+  if (!keep && m?.some((i) => !f.includes(i))) {
     unfilter();
     if (m.some((i) => i.gone)) showGone();
-    S.nshow = false;
-    refind();
-  } else if (f.length) choose(f.includes(S.pick) ? S.pick : aim(f));
+    S.said = "";
+    f = shown();
+  }
+  S.nshow = false;
+  choose(keep ? S.pick : aim(f));
   $("q").select(); // 次に読む番号で置き換わる
 }
 const nset = (on: boolean) => {
@@ -483,16 +498,17 @@ export function arrive(t: HTMLElement): void {
 const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 function findKey(e: KeyboardEvent) {
   if (e.nativeEvent.isComposing) return;
-  const f = shown();
   const step = STEP[e.key];
-  // 端で移る先が無ければ、今の商品のまま、その行を見せる
-  const to =
-    step && (f.find((_, k) => k === f.indexOf(S.pick) + step) ?? f.find((i) => i === S.pick));
-  if (to) {
-    e.preventDefault();
-    drawn = Math.max(drawn, f.indexOf(to) + PART); // 選ぶ行まで描く
-    choose(to);
-    document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+  if (step) {
+    const f = shown();
+    const k = f.indexOf(S.pick);
+    const to = k + step in f ? k + step : k; // 端で移る先が無ければ、今の商品のまま、その行を見せる
+    if (to in f) {
+      e.preventDefault();
+      drawn = Math.max(drawn, to + PART); // 選ぶ行まで描く
+      choose(f[to]);
+      document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+    }
   }
   if (e.key === "Enter") {
     e.preventDefault();

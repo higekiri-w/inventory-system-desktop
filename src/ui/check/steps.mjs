@@ -914,7 +914,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 読んだ番号の商品が絞り込みで外れていれば、Enter で絞り込みを外して出す。端の矢印は、今の行を見せる
-  const { w, $, nav, click, put, enter } = await open();
+  const { w, $, nav, click, press, put, enter } = await open();
   const names = () => [...$("list").children].map((r) => r.dataset.name);
   const cur = () => $("list").querySelector(".cur")?.dataset.name;
   const set = (id, v) => {
@@ -931,6 +931,28 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(cur(), "コットン糸 赤");
   assert.match($("gpane").textContent, /^コットン糸 赤/);
   assert.equal(`${$("nstock").value}${$("nmaker").value}${$("gpane").hidden}`, "false");
+  // 矢印で隣を見ても、Enter で、読んだ番号の商品へ戻る。無い番号なら、見つからないと出す。開いた絞り込みは閉じる
+  const down = () =>
+    $("q").dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  put($("q"), "綿テープ");
+  press("gpane", "備考を書く");
+  put($("gpane").querySelector("[data-note]"), "2900000000001");
+  press("gpane", "この備考にする");
+  for (const [no, found] of [
+    ["2900000000001", /^コットン糸 赤/],
+    ["29000000", /^見つかりません29000000$/],
+  ]) {
+    put($("q"), no);
+    enter($("q"));
+    assert.match($("gpane").textContent, found);
+    down();
+    assert.doesNotMatch($("gpane").textContent, found);
+    click($("nopen"));
+    enter($("q"));
+    assert.match($("gpane").textContent, found);
+    assert.equal($("gpane").hidden, false);
+  }
+  put($("q"), "2900000000001");
   put($("q"), "");
   set("gsort", "low");
   assert.equal(cur(), "コットン糸 赤");

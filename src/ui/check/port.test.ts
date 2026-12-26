@@ -77,13 +77,17 @@ it("CSS は、足した所を除いて下絵のまま", () => {
 it("command を呼ぶのは data/load.ts だけで、見本を読むのは検査だけ", () => {
   // 検査の版は、裏側が無いので、口を持たない
   expect(fs.readFileSync(app, "utf8")).not.toContain("__TAURI");
+  // command の口は、bindings も @tauri-apps/api も、この名のどれかを通る。開発の時だけ動く分岐も、本文で見つける
+  const call = /@tauri-apps|bindings|__TAURI/;
+  expect('if (import.meta.env.DEV) void import("../lib/bindings");').toMatch(call);
+  expect('window.__TAURI_INTERNALS__.invoke("list_products");').toMatch(call);
   const src = path.join(root, "src");
   const uses = (word: RegExp) =>
     fs
       .readdirSync(src, { recursive: true, encoding: "utf8" })
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
-  expect(uses(/@tauri-apps|bindings|__TAURI/)).toEqual(["ui/data/load.ts"]);
+  expect(uses(call)).toEqual(["ui/data/load.ts"]);
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });
 
