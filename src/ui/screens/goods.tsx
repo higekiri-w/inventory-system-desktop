@@ -382,13 +382,16 @@ function glist() {
 let series: Item[] = []; // 選んでいるまとまりの商品
 let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
 function gpane() {
-  errs = {};
+  // 数を打っている間は、絞り込みを開いても絞り直しても、欄と訳を作り直さない。欄だけ空に戻ると、下の帯のボタンが、見えない数で決まる
+  const typing = !!S.job && !!$("gpane").querySelector("[data-job]");
+  if (!typing) errs = {};
   turned = 0;
   const g = $("ngone").value;
   series = all()
     .filter((i) => serKey(i) === S.ser && goneOk(i, g))
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
-  paneView.redraw();
+  if (typing) paneView.patch();
+  else paneView.redraw();
 }
 /** 右の面で、数や字を打っている */
 const busy = () => !!S.job || !!S.split || noteEdit || lowEdit;

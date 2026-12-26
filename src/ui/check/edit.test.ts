@@ -589,6 +589,31 @@ it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した
   await ok();
   expect([box()?.value, why(), $("ggo").hidden]).toEqual(["15", "在庫より多い", true]);
 });
+it("UI-WRITE-D7: 絞り込みを開いて閉じても、打った字と訳は残り、見えない数は決められない", async () => {
+  await open();
+  pick(0);
+  for (const [what, v, says] of [
+    ["売価を変える", "700", ""],
+    ["在庫数を直す", "9", ""],
+    ["在庫数を直す", "", ""],
+    ["廃棄・破損", "4", "在庫より多い"],
+  ]) {
+    press(what);
+    type(box(), v);
+    const was = [v, why(), $("ggo").hidden, said()];
+    expect([was[1], was[2]]).toEqual([says, !v || !!says]);
+    click($("nopen"));
+    click($("nclose"));
+    expect([box()?.value, why(), $("ggo").hidden, said()]).toEqual(was);
+    // 絞り直しても、同じ商品を見ている間は同じ
+    $("gsort").value = "low";
+    $("gsort").dispatchEvent(new Event("change", { bubbles: true }));
+    expect([box()?.value, why(), $("ggo").hidden]).toEqual(was.slice(0, 3));
+    press("やめる");
+  }
+  press("売価を変える");
+  expect([box()?.value, $("ggo").hidden]).toEqual(["", true]); // やめたら、前の字は残らない
+});
 it("UI-WRITE-D8: 取り消して一覧から外れた商品の代わりに、ほかの行を青くしない", async () => {
   await open();
   pick(4);
