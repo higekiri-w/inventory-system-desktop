@@ -58,7 +58,7 @@
 - [IO-01: 商品・部門・取引先リポジトリ](function-design/20-io-product-repo.md) — product_repo, system_repo, stocktake_repo + 棚卸しリポジトリ拡張(BIZ-06用)
 - [IO-01 追加: 在庫変動リポジトリ](function-design/21-io-inventory-repo.md) — 入庫/廃棄/振替repos、計数、在庫の動きの履歴
 - [IO-03: 商品マスタCSVインポーター](function-design/26-io-product-csv-importer.md) — parse_product_csv（純関数、DB非依存）
-- [IO: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と、会計の芯への訳（D-194 の L4b。設計済み・未実装）
+- [IO: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と、会計の芯への訳（D-194 の L4b。まだどこからも呼ばない）
 
 ### MNT層（保守）
 - [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / check_backup_dir_choice。D-114・D-130、実装済み）

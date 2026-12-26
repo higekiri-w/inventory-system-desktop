@@ -6,6 +6,8 @@ pub mod product_csv_importer;
 pub mod register_document;
 pub mod register_item;
 pub(crate) mod removable_drive;
+#[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b の 2 本目が使う
+pub(crate) mod square_sales;
 
 /// レジの SD の機種の folder（drive 直下からの 2 つの要素）。控えを SD の上に書かない守り（71 MNT-01-D10、
 /// D-114）が使う。要素ごとに `join` し、区切りを含む 1 つの文字列にしない
