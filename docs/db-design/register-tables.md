@@ -46,7 +46,7 @@
 | sale_id | TEXT | NULLABLE, INDEX | 支払い・返金が指す会計の番号。会計の行では NULL（CHECK）。相手がまだ届いていないことがあるので、外部キーは付けない |
 | version | INTEGER | NULLABLE | レジ側の版。無いことがある |
 | updated_at | TEXT | NOT NULL | レジ側の更新日時 |
-| body | TEXT | NOT NULL | 内容（JSON）。形は [34](../function-design/34-biz-sales-service.md) の `DocumentBody` |
+| body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。止まった送信は、今送る値と比べて、まだ止めておくかを決める |
 
 ### 設計意図
 - **応答をそのまま残さない理由**: レジを替えて接続部を外した日に読めなくなる。客の情報も一緒に残りうる。
