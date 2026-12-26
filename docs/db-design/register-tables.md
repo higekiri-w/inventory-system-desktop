@@ -46,7 +46,7 @@
 | sale_id | TEXT | NULLABLE, INDEX | 支払い・返金が指す会計の番号。会計の行では NULL（CHECK）。相手がまだ届いていないことがあるので、外部キーは付けない |
 | version | INTEGER | NULLABLE | レジ側の版。無いことがある |
 | updated_at | TEXT | NOT NULL | レジ側の更新日時 |
-| body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。止まった送信は、今送る値と比べて、まだ止めておくかを決める |
+| body | TEXT | NOT NULL | 内容（JSON）。形は [34](../function-design/34-biz-sales-service.md) の `DocumentBody` |
 
 ### 設計意図
 - **応答をそのまま残さない理由**: レジを替えて接続部を外した日に読めなくなる。客の情報も一緒に残りうる。
@@ -211,7 +211,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | send_key | TEXT | NOT NULL, UNIQUE | その送信を識別するキー（UUID）。送り直しでも変えない |
 | external_id | TEXT | NULLABLE | 直す相手の番号。新しく作るなら NULL |
 | expected | TEXT | NULLABLE | 直す前に見ていた値（JSON）。新しく作るなら NULL（CHECK） |
-| body | TEXT | NOT NULL | 送る値の全部（JSON）。直す送信では送り直さず、前の送信が届いていたかを確かめるために使う |
+| body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。止まった送信は、今送る値と比べて、まだ止めておくかを決める |
 | sent_at | TEXT | NOT NULL | 初めて試した日時（UTC） |
 | tries | INTEGER | NOT NULL, DEFAULT 1, CHECK(1 以上) | 送り始めた回数。返事を待つ行を順に試すためと、新しく作る送信の 2 回目からを見分けるために使う。時刻でなく数で持つので、PC の時計が戻っても順が狂わない |
 | stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','unknown')) | 止めた理由。NULL なら返事を待っている |
