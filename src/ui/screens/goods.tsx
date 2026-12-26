@@ -309,6 +309,7 @@ function further(e: UIEvent) {
 }
 function glist() {
   narrow();
+  const was = rows;
   rows = shown();
   sort = $("gsort").value;
   words = typedWords();
@@ -319,7 +320,11 @@ function glist() {
     for (const i of rows) g.set(serKey(i), [...(g.get(serKey(i)) ?? []), i]);
     folds = [...g.values()];
   }
-  listView.redraw();
+  // 並ぶ商品が同じなら、行を作り直さずに描く。下まで動かした後は何千行も在り、押すたびに待つため。
+  // PART までの短い一覧は待たないので、下絵と同じに作り直す（比べる検査は、押した行が外れることも見る）
+  if (rows.length > PART && rows.length === was.length && rows.every((i, k) => i === was[k]))
+    listView.patch();
+  else listView.redraw();
 }
 let series: Item[] = []; // 選んでいるまとまりの商品
 let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
@@ -1469,6 +1474,8 @@ function Foot() {
     </footer>
   );
 }
+/** 大きさと色に分けるまでの幅。在庫は「100.25〜120.75m」（230px）、状態は「在庫なし」（94px）が 1 行に入り、残りが品名 */
+const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
     <div className="left">
@@ -1487,14 +1494,20 @@ export const Goods = () => (
       <div className="sheet" onScroll={further}>
         <table>
           <colgroup>
-            <col className="g1" />
-            <col className="g2" />
-            <col className="g5" />
+            {on("list") ? (
+              <>
+                <col className="g1" />
+                <col className="g2" />
+                <col className="g5" />
+              </>
+            ) : (
+              <col span={3} />
+            )}
             <col className="g6 wide" />
             <col className="g7 wide" />
-            <col className="g3" />
+            <col className="g3" style={room(240)} />
             <col className="g4" />
-            <col />
+            <col style={room(100)} />
           </colgroup>
           <thead>
             <tr>

@@ -588,6 +588,43 @@ it("REQ-103: 3,000 商品でも、描く行は 200 ずつで、終わりまで�
   expect(cur()).toBe("糸 00199");
 });
 
+it("REQ-103: 下まで動かした後に商品を選んでも、行を作り直さない", async () => {
+  back(Array.from({ length: 1000 }, (_, k) => product(k)));
+  await open();
+  const sheet = $("list").closest(".sheet");
+  for (let k = 0; k < 4; k++) sheet?.dispatchEvent(new Event("scroll"));
+  const was = rows("list");
+  expect(was).toHaveLength(1000);
+  const kept = () => rows("list").filter((r, k) => r === was[k]).length;
+  const marked = () => rows("list").filter((r) => r.classList.contains("cur"));
+  click(was[2].querySelector("button"));
+  expect([kept(), head()]).toEqual([1000, "糸 00002"]);
+  expect(marked()).toEqual([was[2]]);
+  for (let k = 0; k < 3; k++) key("ArrowDown");
+  expect([kept(), head()]).toEqual([1000, "糸 00005"]);
+  expect(marked()).toEqual([was[5]]);
+});
+
+it("REQ-103: 一覧の在庫の列に、範囲の在庫が 1 行で入る", async () => {
+  back([product(1)]);
+  await open();
+  const table = $("list").closest("table");
+  const cols = [...(table?.querySelectorAll("col") ?? [])];
+  // 字の幅は BIZ UDPゴシックの表から。数字 0.76em、点 0.31em、「〜」と「袋」1em、m 0.94em、太い「在庫なし」3.87em
+  const need = (n: number, unit: number) => n * 22 + 3 + unit * 15 + 10; // next.css の td.stock・.u・td.num
+  const stock = parseFloat(cols.at(-3)?.style.width ?? "");
+  expect(stock).toBeGreaterThan(need(10 * 0.76 + 2 * 0.31 + 1, 0.94)); // 100.25〜120.75m
+  expect(stock).toBeGreaterThan(need(6 * 0.76 + 1, 1)); // 100〜120袋
+  const state = parseFloat(cols.at(-1)?.style.width ?? "");
+  expect(state).toBeGreaterThan(24 + 3.87 * 18); // .word の左の空きと「在庫なし」
+  // 残りは全部、3 列に渡る品名へ
+  expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
+    "3",
+    "",
+    "",
+  ]);
+});
+
 it("REQ-103: 1 商品も無い店でも開く", async () => {
   back([]);
   await open();
