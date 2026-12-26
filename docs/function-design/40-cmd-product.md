@@ -213,7 +213,7 @@ CMD は DB 接続を取得し、BIZ-01 `revise_product_price` を呼んで結果
 wire contract: `create_supplier(name: String, default_wholesaler_id: Option<i64>) -> Result<Supplier, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn create_supplier(
     state: State<AppState>,
@@ -222,14 +222,14 @@ fn create_supplier(
 ) -> Result<Supplier, CmdError>
 ```
 
-BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存の `Supplier` を返す。無い問屋は `not_found`。UI-01b と UI-14 は成功後に `list_suppliers` を再取得する。
+BIZ-01 が name を trim し、空文字を validation error とする。同名が既にあれば、いつもの問屋も変えずに既存の `Supplier` を返す。無い問屋は `not_found`。
 
 #### rename_supplier コマンド（SPEC-SUP-D3 / REQ-107）
 
 wire contract: `rename_supplier(supplier_id: i64, name: String) -> Result<Supplier, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn rename_supplier(
     state: State<AppState>,
@@ -243,7 +243,7 @@ CMD は DB 接続を取得して `biz::product_service::rename_supplier` を呼�
 #### merge_partners・undo_partner_merge コマンド（SPEC-SUP-D4 / D-209 / REQ-107・108）
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn merge_partners(
     state: State<AppState>,
@@ -251,14 +251,16 @@ fn merge_partners(
     source_id: i64,    // 消す側
     target_id: i64,    // 残す側
 ) -> Result<(), CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 ```
 
 `PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。まとめは、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前のまとめだけを戻す。もう取り消した、まとめが無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
 
-まとめと取り消しの後は、画面がメーカー・問屋・商品・仕入れ・棚卸しの翌年の分を読み直す。
+まとめと取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
+
+取引先を書く 7 つの command は、main thread で動かさない（同じ UI-WRITE-D5）。
 
 #### list_suppliers_with_usage コマンド（SPEC-SUP-D8 / REQ-107）
 
@@ -277,7 +279,7 @@ fn list_suppliers_with_usage(
 #### set_supplier_default_wholesaler コマンド（D-209 / REQ-107）
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn set_supplier_default_wholesaler(
     state: State<AppState>,
@@ -294,10 +296,10 @@ fn set_supplier_default_wholesaler(
 #[tauri::command]
 #[specta::specta]
 fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn create_wholesaler(state: State<AppState>, name: String, year_end_cutoff: Option<String>) -> Result<Wholesaler, CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn update_wholesaler(state: State<AppState>, wholesaler_id: i64, name: String, year_end_cutoff: Option<String>) -> Result<Wholesaler, CmdError>
 ```
