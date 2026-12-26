@@ -50,6 +50,11 @@ impl Field {
         }
     }
 
+    /// 比べる項目か。レジでほかの色とまとまっている間は、名前と税を比べない
+    pub fn compared(self, seen: &ItemValues) -> bool {
+        !(seen.shared && matches!(self, Self::Name | Self::Tax))
+    }
+
     fn copy(self, from: &ItemValues, to: &mut ItemValues) {
         match self {
             Self::Name => to.name.clone_from(&from.name),
@@ -75,8 +80,7 @@ pub(super) struct Verdict {
 pub(super) fn judge(app: &ItemValues, seen: &ItemValues, base: &Base) -> Verdict {
     let (mut body, mut ask, mut zero) = (seen.clone(), Vec::new(), false);
     for field in Field::ALL {
-        let grouped = seen.shared && matches!(field, Field::Name | Field::Tax);
-        if field.same(app, seen) || grouped {
+        if field.same(app, seen) || !field.compared(seen) {
             continue;
         }
         if field == Field::Sku {

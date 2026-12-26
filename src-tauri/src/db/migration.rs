@@ -781,7 +781,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "6a27786cba2a5fd544c0a8d923273df34d8fdbb9aeca5c3142a2f7a26db129a5"
+            "28cb5bb03f0d85f427476e17bc456d5df2ec8f07084e6f12ffd96c61425c33dd"
         );
     }
 
@@ -1601,28 +1601,29 @@ mod tests {
             seed_product(&conn, code);
         }
         conn.execute_batch(
-            "INSERT INTO register_items VALUES ('now', 'P-1', 'P-1', '{}', '{}', 0, 0, 0);
-             INSERT INTO register_items VALUES ('gone', 'P-1', NULL, '{}', '{}', 0, 1, 1);
-             INSERT INTO register_items VALUES ('open', NULL, NULL, '{}', '{}', 0, 0, 0);
-             INSERT INTO register_items VALUES ('only', NULL, NULL, '{}', '{}', 1, 0, 0);
+            "INSERT INTO register_items VALUES ('now', 'P-1', 'P-1', '{}', '{}', '[]', 0, 0, 0);
+             INSERT INTO register_items VALUES ('gone', 'P-1', NULL, '{}', '{}', '[]', 0, 1, 1);
+             INSERT INTO register_items VALUES ('open', NULL, NULL, '{}', '{}', '[]', 0, 0, 0);
+             INSERT INTO register_items VALUES ('only', NULL, NULL, '{}', '{}', '[]', 1, 0, 0);
              INSERT INTO register_sends VALUES ('P-1', 'k-1', 'now', '{}', '{}', 't', 1, 1, NULL);
              INSERT INTO register_sends VALUES ('P-2', 'k-2', NULL, NULL, '{}', 't', 2, 2, 'unknown');",
         )
         .unwrap();
         #[rustfmt::skip]
         let refused = [
-            ("register_items", "NULL, NULL, NULL, '{}', '{}', 0, 0, 0"),
-            ("register_items", "'now', NULL, NULL, '{}', '{}', 0, 0, 0"),
-            ("register_items", "'x', '無い品', NULL, '{}', '{}', 0, 0, 0"),
+            ("register_items", "NULL, NULL, NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'now', NULL, NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', '無い品', NULL, '{}', '{}', '[]', 0, 0, 0"),
             // 1 つの商品を、レジの今の 2 つの品に結ばない
-            ("register_items", "'x', 'P-1', NULL, '{}', '{}', 0, 0, 0"),
-            ("register_items", "'x', NULL, NULL, NULL, '{}', 0, 0, 0"),
-            ("register_items", "'x', NULL, NULL, '{}', NULL, 0, 0, 0"),
-            ("register_items", "'x', NULL, NULL, '{}', '{}', 2, 0, 0"),
-            ("register_items", "'x', NULL, NULL, '{}', '{}', 0, 2, 0"),
-            ("register_items", "'x', NULL, NULL, '{}', '{}', 0, 1, 2"),
-            ("register_items", "'x', 'P-3', NULL, '{}', '{}', 1, 0, 0"),
-            ("register_items", "'x', NULL, NULL, '{}', '{}', 0, 0, 1"),
+            ("register_items", "'x', 'P-1', NULL, '{}', '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, NULL, '{}', '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', NULL, '[]', 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', NULL, 0, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 2, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 2, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 1, 2"),
+            ("register_items", "'x', 'P-3', NULL, '{}', '{}', '[]', 1, 0, 0"),
+            ("register_items", "'x', NULL, NULL, '{}', '{}', '[]', 0, 0, 1"),
             ("register_sends", "NULL, 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),
             ("register_sends", "'P-1', 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),
             ("register_sends", "'無い品', 'k', NULL, NULL, '{}', 't', 1, 9, NULL"),

@@ -91,6 +91,8 @@ struct Item {
     mark: Option<String>,
     seen: ItemValues,
     base: Base,
+    /// 候補になった商品。まだ結んでいない間だけ使う（D4）
+    candidates: BTreeSet<String>,
     register_only: bool,
     gone: bool,
     remake: bool,
@@ -139,6 +141,7 @@ fn load_items(conn: &DbConnection, external_id: Option<&str>) -> Result<Items, B
             mark: row.mark,
             seen: parse(&row.seen)?,
             base: parse(&row.base)?,
+            candidates: parse(&row.candidates)?,
             register_only: row.register_only,
             gone: row.gone,
             remake: row.remake,
@@ -250,6 +253,7 @@ impl Shelf {
                     mark: item.mark.clone(),
                     seen: json(&item.seen)?,
                     base: json(&item.base)?,
+                    candidates: json(&item.candidates)?,
                     register_only: item.register_only,
                     gone: item.gone,
                     remake: item.remake,
@@ -284,7 +288,7 @@ impl Shelf {
                 continue;
             };
             for field in Field::ALL {
-                if field.same(&app, &item.seen) {
+                if field.compared(&item.seen) && field.same(&app, &item.seen) {
                     item.base.insert(field.key().to_string(), field.of(&app));
                 }
             }
@@ -308,6 +312,7 @@ impl Shelf {
             mark: None,
             seen: values.clone(),
             base: Base::new(),
+            candidates: BTreeSet::new(),
             register_only: false,
             gone: false,
             remake: false,
@@ -382,6 +387,16 @@ impl Shelf {
         }
         !by_mark.is_empty() || !by_number.is_empty()
     }
+
+    /// 今の値で候補になる組を、品の行に書き足す（D4）。後で値が変わっても、店が答えるまで消さない
+    fn add_candidates(&mut self) {
+        let found = View::new(self).find_candidates();
+        for (external_id, product_codes) in found {
+            if let Some(item) = self.items.get_mut(&external_id) {
+                item.candidates.extend(product_codes);
+            }
+        }
+    }
 }
 
 /// 名前・JAN・m が同じかを比べる組。JAN が無ければ、代わりに店内コードと SKU を比べる
@@ -405,8 +420,6 @@ struct View<'a> {
     current: HashMap<&'a str, (&'a str, &'a Item)>,
     /// 消えた品が在り、「もう一度送る」の答えが無い商品
     lost: HashSet<&'a str>,
-    /// まだ結んでいない品 → 店が選ぶ候補の商品
-    candidates: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// 候補になっている商品。店が答えるまで作らない
     held: HashSet<&'a str>,
 }
@@ -418,7 +431,6 @@ impl<'a> View<'a> {
             products: HashMap::new(),
             current: HashMap::new(),
             lost: HashSet::new(),
-            candidates: BTreeMap::new(),
             held: HashSet::new(),
         };
         for product in &shelf.products {
@@ -435,9 +447,15 @@ impl<'a> View<'a> {
                 _ => {}
             }
         }
-        view.candidates = view.find_candidates();
-        view.held = view.candidates.values().flatten().copied().collect();
+        let held = view.open().flat_map(|(_, item)| view.candidates(item));
+        view.held = held.map(String::as_str).collect();
         view
+    }
+
+    /// 店が選ぶ候補の商品。ほかの品に結んだ商品は除く
+    fn candidates(&self, item: &'a Item) -> impl Iterator<Item = &'a String> + '_ {
+        let free = |code: &&String| !self.current.contains_key(code.as_str());
+        item.candidates.iter().filter(free)
     }
 
     /// まだ結んでいない品
@@ -447,9 +465,9 @@ impl<'a> View<'a> {
     }
 
     /// 名前・番号・印のどれかが同じ商品。作る送信の行が在る商品は、送った値でも見る（D4 の 3）
-    fn find_candidates(&self) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
+    fn find_candidates(&self) -> Vec<(String, Vec<String>)> {
         if self.open().next().is_none() {
-            return BTreeMap::new(); // ふだんはこちら。全部の名前と番号の索引を作らない
+            return Vec::new(); // ふだんはこちら。全部の名前と番号の索引を作らない
         }
         let mut by_name: HashMap<&str, Vec<&'a str>> = HashMap::new();
         let mut by_number: HashMap<&str, Vec<&'a str>> = HashMap::new();
@@ -481,8 +499,9 @@ impl<'a> View<'a> {
                     .into_iter()
                     .chain(numbered.chain(named).flatten().copied())
                     .filter(|code| !self.current.contains_key(code))
+                    .map(str::to_string)
                     .collect();
-                (external_id.as_str(), found)
+                (external_id.clone(), found)
             })
             .collect()
     }
@@ -553,10 +572,9 @@ impl<'a> View<'a> {
         ready.then_some(app)
     }
 
-    /// 断られた後に送る値が変わり、もう効かない行。候補の間は、作る送信の行を残す。送った値が候補の元だからだ
+    /// 断られた後に送る値が変わったか、送る物が無くなり、もう効かない行
     fn is_stale(&self, product_code: &str, attempt: &Attempt) -> bool {
         attempt.stopped == Some(Stopped::Refused)
-            && !(attempt.target.is_none() && self.held.contains(product_code))
             && self
                 .products
                 .get(product_code)
@@ -626,6 +644,7 @@ pub(crate) fn read(
     }
     let linked = shelf.join();
     shelf.agree();
+    shelf.add_candidates();
     shelf.save_links(&tx, linked)?;
     system_repo::upsert_setting(&tx, repo::ITEMS_READ_KEY, read_to)?;
     commit(tx)
@@ -643,6 +662,7 @@ pub(crate) fn next(
     }
     let mut shelf = Shelf::load(&tx)?;
     shelf.agree();
+    shelf.add_candidates();
     for attempt in shelf.sends.values_mut() {
         let waits_to_create = attempt.target.is_none() && attempt.stopped.is_none();
         if waits_to_create && !within(attempt.sent_at).contains(&now) {
@@ -807,19 +827,15 @@ pub(crate) fn links(conn: &DbConnection) -> Result<ItemLinks, BizError> {
 }
 
 pub(crate) fn differences(conn: &DbConnection) -> Result<Differences, BizError> {
-    let shelf = Shelf::load(conn)?;
+    let mut shelf = Shelf::load(conn)?;
+    shelf.add_candidates(); // 保存はしない。登録したばかりの商品も、次の `next` を待たずに出す
     let view = View::new(&shelf);
     let mut found = Differences::default();
     for (external_id, item) in view.open() {
-        let candidates = view.candidates.get(external_id.as_str());
         found.open_items.push(OpenItem {
             external_id: external_id.clone(),
             values: item.seen.clone(),
-            candidates: candidates
-                .into_iter()
-                .flatten()
-                .map(|code| code.to_string())
-                .collect(),
+            candidates: view.candidates(item).cloned().collect(),
         });
     }
     for product in &shelf.products {
@@ -904,6 +920,12 @@ pub(crate) fn unlink(conn: &mut DbConnection, external_id: &str) -> Result<(), B
     let mut shelf = Shelf::load(&tx)?;
     let item = shelf.items.get(external_id).ok_or_else(no_item)?;
     let product_code = item.product_code.clone().ok_or_else(no_product)?;
+    if item.gone {
+        // 通すと、作り直した送信の行まで消え、届いていた品をもう 1 つ作る
+        return Err(refused(
+            "レジに無い品なので、外せません。もう一度作るなら、「もう一度送る」を押してください",
+        ));
+    }
     if is_waiting(&shelf, &product_code) {
         return Err(waiting());
     }
@@ -954,13 +976,14 @@ pub(crate) fn choose(
     let view = View::new(&shelf);
     let product = view.products.get(product_code).ok_or_else(no_product)?;
     let (external_id, item) = view.current.get(product_code).ok_or_else(no_item)?;
-    if sides_of(product, item) != *shown {
+    let (external_id, seen) = (external_id.to_string(), &item.seen);
+    let ask = judge(&shown.app, seen, &item.base).ask;
+    // 選ぶ項目がもう無いのも、見せた画面が古い
+    if sides_of(product, item) != *shown || ask.is_empty() {
         return Err(refused(
             "見ている間に値が変わりました。もう一度確かめてください",
         ));
     }
-    let (external_id, seen) = (external_id.to_string(), &item.seen);
-    let ask = judge(&shown.app, seen, &item.base).ask;
     if side == Side::Register {
         take_register_values(&tx, product_code, &ask, seen)?;
     }
@@ -1024,13 +1047,7 @@ pub(crate) fn retry(conn: &mut DbConnection, product_code: &str) -> Result<(), B
     let tx = begin(conn)?;
     let mut shelf = Shelf::load(&tx)?;
     let stopped = shelf.sends.get(product_code);
-    if let Some(attempt) = stopped.filter(|attempt| attempt.stopped.is_some()) {
-        // 送った値が候補の元なので、消すと、店が答える前に同じ商品をもう 1 つ作る
-        if attempt.target.is_none() && View::new(&shelf).held.contains(product_code) {
-            return Err(refused(
-                "レジに、同じ商品かもしれない品があります。先に、その品をこの商品と結ぶか、「レジだけに置く」を選んでください",
-            ));
-        }
+    if stopped.is_some_and(|attempt| attempt.stopped.is_some()) {
         shelf.sends.remove(product_code);
     }
     for item in shelf.items.values_mut() {
@@ -1106,7 +1123,9 @@ pub(crate) fn undo_tag_replaced(
 ) -> Result<(), BizError> {
     let tx = begin(conn)?;
     let product = find_product(&tx, product_code)?;
-    if product.selling_price != selling_price || product.old_tag_price.is_some() {
+    // 売価と同じ額と 0 円以下は、`tag_replaced` が返さない額
+    let real = old_tag_price > 0 && old_tag_price != selling_price;
+    if product.selling_price != selling_price || product.old_tag_price.is_some() || !real {
         return Err(refused("売価が変わったので、取り消せません"));
     }
     set_old_tag(&tx, product_code, Some(old_tag_price))?;

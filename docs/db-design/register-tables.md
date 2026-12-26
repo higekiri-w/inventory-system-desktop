@@ -177,7 +177,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 > [D-194](../adr/2026-12-18-square-register.md) の L3a。処理は [37](../function-design/37-biz-register-items.md) にある。
 
 ### 役割
-レジで売る 1 つの品（色ごとの販売単位）を 1 行で持つ。店の商品との対応、レジで最後に見た値、前に一致した値を残す。
+レジで売る 1 つの品（色ごとの販売単位）を 1 行で持つ。店の商品との対応、レジで最後に見た値、前に一致した値、店が答えるまでの候補を残す。
 
 ### register_items カラム定義
 
@@ -188,6 +188,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`） |
 | seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`） |
 | base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、一致した値が無い。`null` は「空で一致した」なので、無いことと分けて読む |
+| candidates | TEXT | NOT NULL, DEFAULT '[]' | 同じ物かもしれない店の商品（JSON、`product_code` の一覧）。足すだけで、値を直しても消さない。使うのは、`product_code` が NULL で、`register_only` と `gone` が 0 の間だけ（37 の SPEC-RITEM-D4） |
 | register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めるか、商品から外せば 1。商品に結ぶと 0 に戻る。`product_code` があれば 0（CHECK） |
 | gone | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | レジで消えたことを読めれば 1。検索に出ないだけでは 1 にしない |
 | remake | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 消えた品に、店が「もう一度送る」と答えれば 1。`gone` が 0 なら 0（CHECK）。0 の間は、その商品を作り直さない |
