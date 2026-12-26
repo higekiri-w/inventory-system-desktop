@@ -121,7 +121,7 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
-    ["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    ["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

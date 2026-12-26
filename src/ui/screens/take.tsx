@@ -326,7 +326,7 @@ function entered(e: FocusEvent) {
 }
 function typed(e: ReactInputEvent) {
   const i = S.tpick;
-  const v = amount((e.target as HTMLInputElement).value, i.unit);
+  const { n: v } = amount((e.target as HTMLInputElement).value, i.unit);
   const big = v !== null && v >= 1e4;
   S.draft = big ? null : v;
   const c = cellAt(i);

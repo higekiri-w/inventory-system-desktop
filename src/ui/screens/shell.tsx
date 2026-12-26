@@ -9,7 +9,7 @@ import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
 import { closeMenu, fit, toggleMenu, watchFit } from "../fit";
 import { ICON, Svg, view } from "../parts";
-import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
+import { $, NAV, afterShut, clock, typedIn } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin } from "./bulk";
@@ -365,10 +365,12 @@ export const regTry = (): void => {
   summary();
 };
 
-/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ */
+/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ。受けない字は、動かさない */
 function bump(box: HTMLInputElement, n: number) {
-  const v = box.dataset.u === "m" ? (amount(box.value, "m") ?? 0) + n / 10 : +digits(box.value) + n;
-  box.value = String(R2(Math.max(0, v)));
+  const m = box.dataset.u === "m";
+  const { whole, why } = typedIn(box);
+  if (why) return;
+  box.value = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
