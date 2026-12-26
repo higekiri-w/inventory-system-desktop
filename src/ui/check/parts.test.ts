@@ -42,67 +42,93 @@ Object.assign(size, { wide: 400 });`;
   expect(read(ui)).toEqual({ parts, kept });
 });
 
-// 包んでいなければ、違いの説明を作るうちにメモリの上限に当たる
-it("検査が画面の部品をそのまま比べても、違えば短い文で落ち、同じなら通る", async () => {
+// 部品の代わりに字を渡した元の関数と、落ち方も文も同じになる。部品が元の関数に渡ると、違いの説明を作るうちにメモリの上限に当たる
+it("検査が画面の部品をそのまま比べても、元の関数には短い字だけが渡る", async () => {
   const code = `
 import assert from "node:assert";
 import { Window } from "happy-dom";
+const was = { ...assert };
+const leaked = [];
+const hasPart = (v) =>
+  typeof v?.nodeType === "number" || (Array.isArray(v) && Object.values(v).some(hasPart));
+for (const key of Object.keys(was).filter((k) => /equal$/i.test(k)))
+  assert[key] = (...args) => {
+    if (!hasPart(args)) return was[key](...args);
+    leaked.push(key);
+    throw new Error("部品が渡った");
+  };
+await import(process.argv[1]);
 const d = new Window().document;
 d.body.innerHTML = '<input id="hq"><b class="x"></b><i></i>';
-const [q, b, i] = d.body.children;
-const same = assert.strictEqual;
-const told = (f) => {
+const names = ['<input id="hq"> #1', '<b class="x"> #2', '<i> #3'];
+const custom = new TypeError("渡した Error");
+const bad = {
+  get value() {
+    throw new RangeError("比べる途中");
+  },
+};
+const add = (list, more) => Object.assign(list, more);
+const all = {
+  AssertionError: [
+    (a, q, b) => a.equal(q, b),
+    ({ strictEqual: same }, q, b, i) => same(q, i, "焦点"),
+    (a, q, b) => a.deepEqual([1, [q]], [1, [b]]),
+    (a, q) => a.deepEqual([q, 1], [q, 2]),
+    (a, q, b) =>
+      a.deepStrictEqual(
+        q,
+        b,
+      ),
+    (a, q) => a.equal(q, null),
+    ({ strictEqual: same }, q) => same(null, q),
+    (a, q) => a.notEqual(q, q),
+    (a, q) => a.strictEqual([q], [q]),
+    (a, q) => a.deepStrictEqual([q], null),
+    (a, q) => a.deepStrictEqual([[q]], [null]),
+    (a, q) => a.deepStrictEqual(undefined, [[q]]),
+    (a, q, b) => a.deepStrictEqual([q, , ], [q, b]),
+    (a, q) => a.deepStrictEqual([q, undefined], [q, , ]),
+    (a, q) => a.deepStrictEqual(add([q], { more: 1 }), add([q], { more: 2 })),
+    (a, q, b) => a.deepEqual(add([1], { more: q }), add([1], { more: b })),
+    (a) => a.notDeepStrictEqual({ nodeType: "x" }, { nodeType: "x" }),
+  ],
+  TypeError: [
+    (a, q) => a.notEqual(q),
+    (a, q, b) => a.equal(q, b, custom),
+  ],
+  RangeError: [(a, q) => a.notDeepEqual([q, bad], [q, { value: 1 }])],
+  通った: [
+    (a, q) => a.equal(q, q),
+    ({ strictEqual: same }) => same(d.querySelector("u"), null),
+    (a, q) => a.deepEqual([1, [q]], [1, [q]]),
+    (a, q, b) => a.notStrictEqual(q, b),
+    (a, q, b) => a.notDeepEqual([q], [b]),
+    (a, q, b, i, list = [q]) => a.strictEqual(list, list),
+  ],
+};
+const told = (f, ...args) => {
   try {
-    f();
+    f(...args);
     return "通った";
   } catch (e) {
-    return e instanceof assert.AssertionError ? e.message : "ほかの例外";
+    return e.name + ": " + e.message;
   }
 };
-const all = [
-  () => assert.equal(q, b),
-  () => same(q, i, "焦点"),
-  () => assert.deepEqual([1, [q]], [1, [b]]),
-  () => assert.deepEqual([q, 1], [q, 2]),
-  () =>
-    assert.deepStrictEqual(
-      q,
-      b,
-    ),
-  () => assert.equal(q, null),
-  () => same(null, q),
-  () => assert.notEqual(q, q),
-  () => assert.equal(q, q),
-  () => same(d.querySelector("u"), null),
-  () => assert.deepEqual([1, [q]], [1, [q]]),
-  () => assert.notStrictEqual(q, b),
-  () => assert.notDeepEqual([q], [b]),
-];
-console.log(JSON.stringify(all.map(told)));
+const wrong = [];
+for (const [want, list] of Object.entries(all))
+  for (const f of list) {
+    const got = told(f, assert, ...d.body.children);
+    const plain = told(f, was, ...names);
+    if (got !== plain || !got.startsWith(want)) wrong.push([String(f), got, plain]);
+  }
+console.log(JSON.stringify({ leaked, wrong }));
 `;
-  const args = [
-    "--max-old-space-size=512",
-    "--import",
-    path.join(import.meta.dirname, "assert.mjs"),
-  ];
+  const args = ["--max-old-space-size=512", "--input-type=module", "-e", code];
   const { stdout } = await promisify(execFile)("node", [
     ...args,
-    "--input-type=module",
-    "-e",
-    code,
+    path.join(import.meta.dirname, "assert.mjs"),
   ]);
-  const [hq, x] = ['<input id="hq">', '<b class="x">'];
-  expect(JSON.parse(stdout)).toEqual([
-    `画面の部品が違う: ${hq} と ${x}`,
-    `焦点: 画面の部品が違う: ${hq} と <i>`,
-    `画面の部品が違う: [1, [${hq}]] と [1, [${x}]]`,
-    `画面の部品が違う: [${hq}, 1] と [${hq}, 2]`,
-    `画面の部品が違う: ${hq} と ${x}`,
-    `画面の部品が違う: ${hq} と null`,
-    `画面の部品が違う: null と ${hq}`,
-    `画面の部品が同じ: ${hq} と ${hq}`,
-    ...Array<string>(5).fill("通った"),
-  ]);
+  expect(JSON.parse(stdout)).toEqual({ leaked: [], wrong: [] });
 });
 
 it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は数えない", async () => {
