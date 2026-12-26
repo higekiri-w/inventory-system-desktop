@@ -1131,7 +1131,7 @@ function tmakers() {
   const now = $("tmaker").value, m = new Map(); all().forEach(i => m.set(i.supplier, (m.get(i.supplier) ?? 0) + (i.count === null || i.again ? 1 : 0)));
   $("tmaker").innerHTML = `<option value="">すべてのメーカー</option>` + [...m].map(([n, k]) => `<option value="${esc(n)}">${esc(n || "メーカーなし")}　${k ? `あと${k}` : "済み"}</option>`).join(""); $("tmaker").value = m.has(now) ? now : "";
 }
-const tmark = () => $("tlist").querySelectorAll("tr").forEach(r => r.classList.toggle("cur", !closing && r.dataset.name === tpick?.name));
+const tmark = () => $("tlist").querySelectorAll("tr").forEach(r => r.classList.toggle("cur", !tdone && !closing && r.dataset.name === tpick?.name));
 const row = i => i && [...$("tlist").children].find(r => r.dataset.name === i.name);
 function tpaneDraw() {
   if (tzero) {
@@ -2421,8 +2421,13 @@ const adds = (d, l) => countOf(d, l).v === "yes" ? 0 : Math.max(pending(l), -l.a
 const incoming = d => { const year = yearOf(d); return moves(d).map(l => ({ who: l, no: l.i.no, was: { have: have(l.i) }, to: { n: pending(l), add: adds(d, l), counted: countOf(d, l).v, price: l.i.price, cost: l.i.cost, inYear: year.asks && year.v ? year.v === "yes" : l.inYear } })); };
 // by は、画面に出ている問いの id。読み上げの名にする
 const seg2 = (k, v, a, b, by) => `<span class="seg" role="group" aria-labelledby="${by}">${[["yes", a], ["no", b]].map(([x, w]) => `<button type="button" data-q="${k}" data-v="${x}" aria-pressed="${v === x}">${w}</button>`).join("")}</span>`;
-// 決めた後に出す表。窓で見せた行と値を、変える前に取っておく
-const kept = (w, ...cols) => [["商品", ...cols], w.rows.map(r => [r.name, ...cols.map(t => r.c[w.heads.findIndex(h => h[0] === t) - 1])])];
+// 窓に並べる順のまとまり。初めの 2 つは、確かめる商品とお知らせのある商品
+const cparts = ({ rows }) => {
+  const top = rows.filter(r => r.ask || r.stop), news = rows.filter(r => !top.includes(r) && r.why?.length), rest = rows.filter(r => !top.includes(r) && !news.includes(r));
+  return [["確かめる商品", top], ["お知らせのある商品", news], ...[...new Set(rest.map(r => r.part ?? "ほかの商品"))].map(p => [p, rest.filter(r => (r.part ?? "ほかの商品") === p)])];
+};
+// 決めた後に出す表。窓で見せた行と値を、窓の順のまま、変える前に取っておく
+const kept = (w, ...cols) => [["商品", ...cols], cparts(w).flatMap(([, v]) => v).map(r => [r.name, ...cols.map(t => r.c[w.heads.findIndex(h => h[0] === t) - 1])])];
 const small = u => `<small class="u">${u}</small>`, yenOr = v => (v ?? null) === null ? "—" : yen(v);
 // 打ち間違いらしい売価。空の売価は比べない。0円からは倍率を出せないので、値で言う
 const priceStop = (was, now, cost) => {
@@ -2527,17 +2532,16 @@ const ctext = w => JSON.stringify(w?.list, (k, v) => k === "who" ? undefined : v
 const leftOf = w => { const stops = w.rows.filter(r => r.stop && !passed(r)).length; return { stops, need: stops + w.rows.filter(r => r.need).length + (w.ask?.need ? 1 : 0) }; };
 const cdo = (b, sure) => { csure = sure; try { b.click(); } finally { csure = ""; } if (!lostBy) marks.clear(); };
 function cdraw() {
-  const w = cwin = cmake(), top = w.rows.filter(r => r.ask || r.stop), hard = top.length > 0, has = hard || w.rows.some(r => r.why?.length), heads = has ? [...w.heads, [hard ? "確かめること" : "お知らせ", 340, "why"]] : w.heads;
+  const w = cwin = cmake(), parts = cparts(w), [[, top], [, news]] = parts, hard = top.length > 0, has = hard || news.length > 0, heads = has ? [...w.heads, [hard ? "確かめること" : "お知らせ", 340, "why"]] : w.heads;
   const okay = r => { const on = passed(r); return `<span class="${on ? "" : "need"}"><b>${r.stop.why}</b><br><span class="seg one"><button type="button" data-ok="${w.rows.indexOf(r)}" aria-pressed="${on}" aria-label="${r.name}は、合っている">${on ? "✓ " : ""}合っている</button></span></span>`; };
   const row = r => `<tr><th scope="row" id="cn${w.rows.indexOf(r)}">${r.name}</th>${r.c.map((x, k) => `<td class="${w.heads[k + 1][2] ?? ""}">${x}</td>`).join("")}${has ? `<td class="why">${[...(r.stop ? [okay(r)] : []), ...(r.why ?? [])].join("<br>")}</td>` : ""}</tr>`;
-  const part = (t, x) => x.length ? `<tr class="part"><td colspan="${heads.length}">${t}　${x.length}${unit}</td></tr>${x.map(row).join("")}` : "";
-  const news = w.rows.filter(r => !top.includes(r) && r.why?.length), rest = w.rows.filter(r => !top.includes(r) && !news.includes(r)), parts = [...new Set(rest.map(r => r.part ?? "ほかの商品"))];
+  const part = ([t, x]) => x.length ? `<tr class="part"><td colspan="${heads.length}">${t}　${x.length}${unit}</td></tr>${x.map(row).join("")}` : "";
   const { stops, need } = leftOf(w), unit = w.rows.length < w.list.length ? "行" : "商品";  // 色違いをまとめた行があれば、行で数える
   $("cdlg").className = has ? "" : "slim"; $("cdlgt").textContent = w.title; $("cfrom").textContent = w.from ?? ""; $("cgo").textContent = w.go;
   $("csum").innerHTML = w.sums.map(([t, x]) => `<div><span>${t}</span><b>${x}</b></div>`).join("");
   $("cyr").hidden = !w.ask; $("cyr").className = w.ask?.need ? "need" : ""; $("cyr").innerHTML = w.ask ? w.ask.html : "";
   $("ccols").innerHTML = heads.map(([, n]) => `<col${n ? ` style="width:${n}px"` : ""}>`).join(""); $("cheads").innerHTML = heads.map(([t, , c]) => `<th class="${c ?? ""}">${t}</th>`).join("");
-  $("crows").innerHTML = part("確かめる商品", top) + part("お知らせのある商品", news) + (top.length + news.length || rest[0]?.part ? parts.map(p => part(p, rest.filter(r => (r.part ?? "ほかの商品") === p))).join("") : rest.map(row).join(""));
+  $("crows").innerHTML = has || w.rows.some(r => r.part) ? parts.map(part).join("") : w.rows.map(row).join("");
   $("cgo").disabled = need > 0; $("cleft").className = need ? "ng" : "";
   $("cleft").textContent = need ? `あと${need}${need > 9 ? "か所" : "つ"}${stops ? "確かめると、進めます" : "答えると、入れられます"}。` : w.note ?? "";
 }

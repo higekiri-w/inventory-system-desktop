@@ -57,17 +57,30 @@ const show = (x: Cell): ReactNode =>
   ) : (
     x
   );
-/** 決めた後に出す表（Table へ渡す）。窓で見せた行と値を、変える前に取っておく */
+/** 窓に並べる順のまとまり。初めの 2 つは、確かめる商品とお知らせのある商品 */
+const partsOf = ({ rows }: Win): [string, Row[]][] => {
+  const top = rows.filter((r) => r.ask ?? r.stop);
+  const news = rows.filter((r) => !top.includes(r) && r.why?.length);
+  const rest = rows.filter((r) => !top.includes(r) && !news.includes(r));
+  return [
+    ["確かめる商品", top],
+    ["お知らせのある商品", news],
+    ...[...new Set(rest.map((r) => r.part ?? "ほかの商品"))].map((p): [string, Row[]] => [
+      p,
+      rest.filter((r) => (r.part ?? "ほかの商品") === p),
+    ]),
+  ];
+};
+/** 決めた後に出す表（Table へ渡す）。窓で見せた行と値を、窓の順のまま、変える前に取っておく */
 export interface Kept {
   heads: string[];
   rows: [string, ...ReactNode[]][];
 }
 export const kept = (w: Win, ...cols: string[]): Kept => ({
   heads: ["商品", ...cols],
-  rows: w.rows.map((r) => [
-    r.name,
-    ...cols.map((t) => show(r.c[w.heads.findIndex((h) => h[0] === t) - 1])),
-  ]),
+  rows: partsOf(w)
+    .flatMap(([, v]) => v)
+    .map((r) => [r.name, ...cols.map((t) => show(r.c[w.heads.findIndex((h) => h[0] === t) - 1]))]),
 });
 export const PRICES: Win["heads"] = [
   ["商品"],
@@ -240,22 +253,13 @@ function Why({ r, k }: { r: Row; k: number }) {
 function Body({ w, n }: { w: Win; n: number }) {
   const { rows } = w;
   const unit = rows.length < w.list.length ? "行" : "商品"; // 色違いをまとめた行があれば、行で数える
-  const top = rows.filter((r) => r.ask ?? r.stop);
-  const news = rows.filter((r) => !top.includes(r) && r.why?.length);
-  const rest = rows.filter((r) => !top.includes(r) && !news.includes(r));
+  const parts = partsOf(w);
+  const [[, top], [, news]] = parts;
   const has = top.length + news.length > 0;
   const heads: Win["heads"] = has
     ? [...w.heads, [top.length ? "確かめること" : "お知らせ", 340, "why"]]
     : w.heads;
-  const parts: [string, Row[]][] = [
-    ["確かめる商品", top],
-    ["お知らせのある商品", news],
-    ...[...new Set(rest.map((r) => r.part ?? "ほかの商品"))].map((p): [string, Row[]] => [
-      p,
-      rest.filter((r) => (r.part ?? "ほかの商品") === p),
-    ]),
-  ];
-  const named = has || rest.some((r) => r.part);
+  const named = has || rows.some((r) => r.part);
   return (
     <table>
       <colgroup id="ccols">

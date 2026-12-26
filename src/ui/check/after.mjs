@@ -91,11 +91,20 @@ const fail = () => {
   nav("バックアップ");
   press("upane", "見本：次の");
 };
-/** 額が 3 つ並ぶ結果。1 商品を「名 今のレジ 選んだ額 新しいレジ」の 1 行にする */
-const rows = (id) =>
-  [...$(id).querySelectorAll(".res tbody")].map((r) =>
-    [...r.querySelectorAll("th, td")].map((c) => c.textContent).join(" "),
+/** 額が 3 つ並ぶ結果の面の、題から終わりまで。top は表の上の文とボタン、want は 1 商品ずつの「名 今のレジ 選んだ額 新しいレジ」 */
+const faced = (id, top, heads, want) => {
+  const cells = [...$(id).querySelectorAll(".res tbody")].map((r) =>
+    [...r.querySelectorAll("th, td")].map((c) => c.textContent),
   );
+  eq(
+    cells.map((r) => r.join(" ")),
+    want,
+  );
+  eq(text(id), top + heads.join("") + cells.flat().join(""));
+};
+/** 窓に並んだ商品の名 */
+const asked = () => all("tbody tr:not(.part) th").map((c) => c.textContent);
+const listed = (id) => [...$(id).querySelectorAll(".res tbody th")].map((c) => c.textContent);
 /** 結果の間は、一覧に選んだ印が無く、焦点は題に在る */
 const marks = (list, pane) => {
   eq($(list).querySelectorAll(".cur").length, 0);
@@ -116,6 +125,8 @@ const SCENES = {
     receiving();
     click($("go"));
     twice($("cstop"), "box");
+    push($("go"), 2); // 窓の下に在ったのが保存のボタンでも、窓はもう 1 度開かない
+    eq($("cdlg").open, false);
     click($("go"));
     decide((e) => twice(e, "box"));
     assert.match(text("pane"), /^在庫に入れました/);
@@ -192,6 +203,17 @@ const SCENES = {
     eq([$("kgo").hidden, text("kwill")], [false, "1商品"]);
     register();
     shown(true);
+    // 確かめる商品は、窓でも結果でも先に並ぶ。開くのは、登録した順の 1 つ目
+    bulk();
+    fill([wool("ふつうの糸", 500), wool("安い糸", 200)]);
+    let names;
+    register((e) => {
+      names = asked();
+      click(e);
+    });
+    eq([names, listed("kdone")], [["安い糸", "ふつうの糸"], names]);
+    press("kdone", "登録した商品を見る");
+    assert.match(text("gpane"), /^ふつうの糸/);
     bulk(); // 目次から入り直す
     shown(false);
     fill([wool("五", 500)]);
@@ -221,6 +243,12 @@ const SCENES = {
   },
   /** 結果の額は窓と同じ。次の仕事を始めたら外れる */
   tags() {
+    /** 右の面と下の帯の全部。帯は、ふだんの数だけで、決めるボタンも出ない */
+    const told = (sent, want, n = 16) => {
+      const heads = ["今のレジ", "新しい値札", "新しいレジ"];
+      faced("gpane", `${want.length}商品の値札を替えました${sent}`, heads, want);
+      eq([text("gwill"), $("ggo").hidden], [`${n}商品、ほかに廃番1`, true]);
+    };
     const outs = [
       () => click(item("コットン糸 白")),
       () => put($("q"), "コットン糸 白"),
@@ -234,17 +262,11 @@ const SCENES = {
       sell("コットン糸 赤", now[0]);
       sell("コットン糸 白", now[1]);
       tags((e) => twice(e, "goods"));
-      assert.match(
-        text("gpane"),
-        /^2商品の値札を替えましたレジも変わりました。今のレジ新しい値札新しいレジ/,
-      );
-      eq(
-        rows("gpane"),
+      told(
+        "レジも変わりました。",
         ["赤", "白"].map((c, n) => `コットン糸 ${c} ${was[n]}円 ${now[n]}円 ${now[n]}円`),
       );
       was = now;
-      assert.doesNotMatch(text("gwill"), /替えました|変わりました/);
-      eq($("ggo").hidden, true);
       marks("list", "gpane");
       out();
       assert.doesNotMatch(text("gpane"), /値札を替えました/);
@@ -264,8 +286,7 @@ const SCENES = {
     sell("コットン糸 赤", 590);
     sell("コットン糸 赤", 600);
     tags();
-    eq(rows("gpane"), ["コットン糸 赤 600円 600円 600円"]);
-    assert.doesNotMatch(text("gpane") + text("gwill"), /変わりました/);
+    told("", ["コットン糸 赤 600円 600円 600円"]);
     // つながらないときも、決めた額が出る。レジにまだ無い商品も
     online(false);
     bulk();
@@ -274,16 +295,15 @@ const SCENES = {
     sell("開店の糸", 550);
     sell("コットン糸 赤", 610);
     tags();
-    assert.match(text("gpane"), /^2商品の値札を替えましたレジには、つながると届きます。今のレジ/);
-    eq(rows("gpane"), ["コットン糸 赤 600円 610円 600円", "開店の糸 — 550円 —"]);
+    const far = "レジには、つながると届きます。";
+    told(far, ["コットン糸 赤 600円 610円 600円", "開店の糸 — 550円 —"], 17);
     // レジとの違いが残る商品は、値札を替えても、その商品だけレジへ届かない。行で分かり、変わったとは言わない
     online(true);
     conf("見本の場面", "レジと違う値段が多いとき");
     sell("コットン糸 黒", 530);
     sell("ゴムひも 5mm", 90);
     tags();
-    assert.match(text("gpane"), /^2商品の値札を替えました今のレジ/);
-    eq(rows("gpane"), ["コットン糸 黒 520円 530円 520円", "ゴムひも 5mm 80円 90円 90円"]);
+    told("", ["コットン糸 黒 520円 530円 520円", "ゴムひも 5mm 80円 90円 90円"], 17);
   },
   /** 数は窓と同じ。次の行へ焦点が移る前に、探す・絞る・始める、のどれでも外れる */
   take() {
@@ -294,6 +314,8 @@ const SCENES = {
       click($("tgo"));
       decide((e) => twice(e, "take"));
       assert.match(text("tpane"), new RegExp(`^${names.length}商品を在庫なしにしました`));
+      eq($("tgo").hidden, true);
+      marks("tlist", "tpane");
     };
     const gone = () => assert.doesNotMatch(text("tpane"), /在庫なしにしました/);
     zero("かぎ針 5号", "ゴムひも 5mm");
@@ -301,8 +323,7 @@ const SCENES = {
       text("tpane"),
       "2商品を在庫なしにしました「全部」から直せます。商品今の在庫数えた後かぎ針 5号2本0ゴムひも 5mm12.5m0",
     );
-    assert.doesNotMatch(text("twill"), /在庫なしに/);
-    marks("tlist", "tpane");
+    assert.match(text("twill"), /^\d+品のうち\d+品を数えました。$/);
     click($("tall")); // 「全部」から直す
     gone();
     const box = $("tlist").querySelector('[data-name="かぎ針 5号"] input');
@@ -342,6 +363,13 @@ const SCENES = {
     click($("tzerob")); // まとめて選ぶのを始めて、やめる
     click($("tzerob"));
     gone();
+    // 同じ名の 2 商品の 1 つだけを決める。残ったほうの行に、選んだ印は付かない（zero が見る）
+    bulk();
+    const twin = (jan, price, n, unit) => [jan, "同名糸", "みどり糸", price, 100, unit, "毛糸", n];
+    fill([twin(12345678, 500, 2, "玉"), twin(12345679, 200, 9, "本")]);
+    register();
+    zero("同名糸");
+    eq($("tlist").querySelectorAll('[data-name="同名糸"]').length, 1);
     // 残りの全部を在庫なしにして、そのまま終える
     nav("棚卸し");
     click($("tzerob"));
@@ -356,42 +384,37 @@ const SCENES = {
   /** 商品ごとの「新しいレジ」と、変わった数。届いていないのに、変わった・全部合ったと言わない */
   link() {
     /** レジと違う 5 商品を作って、全部をアプリの売価にする */
-    const settle = (f) => {
+    const settle = () => {
       conf("見本の場面", "レジと違う値段が多いとき");
       click($("lgo"));
-      decide(f);
-      assert.match(text("lpane"), /^アプリの売価を選びました/);
+      decide();
       marks("llist", "lpane");
     };
-    const said = () => text("lpane") + text("lwill") + text("lnow");
-    /** 値札がまだで届かない商品が在り、1 つも届いていない。題のすぐ下はボタン */
-    const none = () => {
-      assert.match(text("lpane"), /^アプリの売価を選びました(次の商品へ|ホームへ)取り消す今のレジ/);
-      assert.doesNotMatch(said(), /変わりました|合いました/);
+    /** 右の面・下の帯・上の帯の全部。left は、まだ決めていない商品の数。決めるボタンは出ない */
+    const told = (sent, want, { left = 0, now = "" } = {}) => {
+      const top = `アプリの売価を選びました${sent}${left ? "次の商品へ" : "ホームへ"}取り消す`;
+      faced("lpane", top, ["今のレジ", "アプリの売価", "新しいレジ"], want);
+      const count = left ? `決める商品が${left}つあります。` : now;
+      eq([text("lwill"), text("lnow"), $("lgo").hidden], ["", count, true]);
     };
+    const all6 = () => told("レジの6商品が変わりました。", six(true), { now: "全部合いました。" });
     conf("見本の場面", "レジと違う値段が多いとき");
-    const was = text("llist");
+    const whole = () => ["llist", "lpane", "lwill", "lnow"].map(text);
+    const was = whole();
     click($("lgo"));
     decide((e) => twice(e, "link"));
-    assert.match(
-      text("lpane"),
-      /^アプリの売価を選びましたレジの6商品が変わりました。ホームへ取り消す今のレジアプリの売価新しいレジ/,
-    );
-    eq(rows("lpane"), six(true));
-    assert.doesNotMatch(text("lwill"), /変わりました|売価にしました/);
-    press("lpane", "取り消す");
-    eq(text("llist"), was);
-    click($("lgo"));
+    all6();
+    press("lpane", "取り消す"); // 右の面も、決める前に戻る
+    eq(whole(), was);
+    click($("lgo")); // レジの額も戻っているので、もう 1 度決めても同じ
     decide();
+    all6();
     press("lpane", "ホームへ");
     eq(face(), "home");
     // 値札がまだの商品が混じる。決めた額が出て、変わった数だけを上で言う
     sell("コットン糸 赤", 300);
     settle();
-    assert.match(text("lpane"), /レジの4商品が変わりました。/);
-    eq(rows("lpane"), [RED, ...six(true).slice(1, 5)]);
-    assert.doesNotMatch(text("lpane"), /全部合いました/);
-    eq(text("lnow"), "");
+    told("レジの4商品が変わりました。", [RED, ...six(true).slice(1, 5)]);
     // 1 つずつ決めて、決める商品が無くなる。値札がまだの商品が残るので、全部合ったとは言わない
     conf("見本の場面", "レジと違う値段が多いとき");
     const use = () => $("lpane").querySelector("[data-act=useapp]");
@@ -411,6 +434,7 @@ const SCENES = {
       },
     ]) {
       settle();
+      told("レジの4商品が変わりました。", [RED, ...six(true).slice(1, 5)], { left: 3 });
       out();
       assert.match(text("lpane"), /同じ商品ですか/);
     }
@@ -418,21 +442,20 @@ const SCENES = {
     tags();
     online(false);
     settle();
-    assert.match(text("lpane"), /^アプリの売価を選びましたレジには、つながると届きます。/);
-    eq(rows("lpane"), [RED, ...six(false).slice(1, 5)]);
+    told("レジには、つながると届きます。", [RED, ...six(false).slice(1, 5)], { left: 3 });
     // つながらず、値札がまだの商品も在る
     sell("コットン糸 青", 490);
     settle();
-    none();
-    eq(rows("lpane"), [RED, "コットン糸 青 510円 490円 510円", ...six(false).slice(2, 5)]);
+    const blue = "コットン糸 青 510円 490円 510円";
+    told("", [RED, blue, ...six(false).slice(2, 5)], { left: 3 });
     // つながっていて、5 商品とも値札がまだ
     online(true);
     for (const n of COLORS) sell(n, 530);
     settle();
-    none();
-    eq(
-      rows("lpane"),
+    told(
+      "",
       COLORS.map((n) => `${n} 550円 530円 550円`),
+      { left: 3 },
     );
   },
   /** 登録の途中で「もう一度保存」が通ったら、道筋で戻った所に、結果と取り消しが在る */

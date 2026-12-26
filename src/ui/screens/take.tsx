@@ -266,7 +266,10 @@ function Row({ i, k }: { i: Item; k: number }) {
   const on = S.tset.has(i);
   const zero = on && have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "";
   return (
-    <tr data-name={i.name} className={!S.closing && i.name === pick()?.name ? "end cur" : "end"}>
+    <tr
+      data-name={i.name}
+      className={!done && !S.closing && i.name === pick()?.name ? "end cur" : "end"}
+    >
       <td>{i.group}</td>
       <td>
         <Words t={i.size} />
