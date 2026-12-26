@@ -4,6 +4,7 @@
 
 mod examples;
 mod order;
+mod reading;
 mod rules;
 
 use super::book::{sales_between, GroupTotal, SalesTotals};

@@ -15,9 +15,11 @@ const REVERSED_DATE_RANGE_MESSAGE: &str =
     "開始日は終了日と同じ日か、それより前の日付にしてください";
 const INVALID_BACKUP_RETENTION_DAYS_MESSAGE: &str = "保存日数は 1 以上の整数で入れてください";
 
-/// 全設定を取得する。
+/// 全設定を取得する。会計を読み終えた印（読めなかった記録の番号が入る）は返さない（§38.2）。
 pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError> {
-    system_repo::get_all_settings(conn).map_err(BizError::from)
+    let mut settings = system_repo::get_all_settings(conn)?;
+    settings.retain(|setting| setting.key != LAST_READ_KEY);
+    Ok(settings)
 }
 
 /// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
@@ -119,6 +121,20 @@ mod tests {
         assert!(settings
             .iter()
             .any(|setting| setting.key == "backup_enabled"));
+    }
+
+    #[test]
+    fn test_get_settings_req905_hides_read_mark() {
+        // REQ-905 / 38 §38.2: 会計を読み終えた印だけを一覧から除き、ほかの設定は順も値も変えない
+        let (_dir, conn) = db::test_support::setup_test_db();
+        let before = system_repo::get_all_settings(&conn).unwrap();
+        system_repo::upsert_setting(&conn, "register_last_read", r#"["ばんごう",[]]"#).unwrap();
+        let shown = |settings: Vec<AppSetting>| -> Vec<_> {
+            let settings = settings.into_iter();
+            settings.map(|one| (one.key, one.value)).collect()
+        };
+        assert!(before.len() > 1);
+        assert_eq!(shown(get_all_settings(&conn).unwrap()), shown(before));
     }
 
     #[test]

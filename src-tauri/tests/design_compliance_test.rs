@@ -131,6 +131,8 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         vec!["io::product_csv_importer"],
     );
 
+    map.insert("28-io-square-sales.md", vec!["io::square_sales"]);
+
     map.insert("34-biz-sales-service.md", vec!["biz::register_sales"]);
 
     map.insert(
