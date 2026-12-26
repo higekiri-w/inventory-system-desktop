@@ -26,7 +26,8 @@ const OVERLAP: i64 = MINUTE;
 const ASK: [&str; 4] = ["name", "price_yen", "tax_rate", "jan"];
 const FIELDS: [&str; 5] = ["name", "price_yen", "tax_rate", "jan", "sku"];
 
-type Backup = Vec<(String, Vec<Vec<Cell>>)>;
+/// 全部の表と、その時に店が答えていない候補
+type Backup = (Vec<(String, Vec<Vec<Cell>>)>, BTreeSet<(String, String)>);
 
 /// 印の文から決まる、検査数字の正しい 13 桁
 pub(super) fn number(label: &str) -> String {
@@ -217,8 +218,8 @@ pub struct World {
     ghost: BTreeSet<String>,
     told: BTreeSet<String>,
     only: BTreeSet<String>,
-    /// 作る送信の行が在る間に候補になった組と、その時に送った値
-    asked: BTreeMap<(String, String), ItemValues>,
+    /// 一度でも候補になった、レジの品と商品の組。店が答えるまで作らない
+    asked: BTreeSet<(String, String)>,
     pub twins: BTreeSet<(String, String)>,
     /// 名前も番号も単位も同じで、人にも分けられない組の数
     pub twin_count: usize,
@@ -261,7 +262,7 @@ impl World {
             ghost: BTreeSet::new(),
             told: BTreeSet::new(),
             only: BTreeSet::new(),
-            asked: BTreeMap::new(),
+            asked: BTreeSet::new(),
             twins: BTreeSet::new(),
             twin_count: 0,
             day: 0,
@@ -457,6 +458,9 @@ impl World {
         };
         self.reg.insert(i.clone(), sold);
         self.owner.insert(i.clone(), owner.map(str::to_string));
+        if !by_app {
+            self.edits.extend(ASK.map(|field| (i.clone(), field)));
+        }
         i
     }
 
@@ -585,19 +589,27 @@ impl World {
         self.store(got);
     }
 
-    /// 作る送信の行が在る商品と、送った値か今の値が同じ名前か番号の、まだ結んでいない品
+    /// レジに無い商品のうち、今の値か、作る送信で送った値と、名前か番号が同じ品が在る物
     fn remember_asked(&mut self) {
-        let items = self.items();
-        for (p, send) in self.sends() {
-            if send.external_id.is_some() {
+        let (items, sends) = (self.items(), self.sends());
+        let read = |json: &str| -> ItemValues { serde_json::from_str(json).unwrap() };
+        let open: Vec<(&String, ItemValues)> = items
+            .iter()
+            .filter(|(_, item)| item.product_code.is_none() && !item.register_only && !item.gone)
+            .map(|(i, item)| (i, read(&item.seen)))
+            .collect();
+        for (p, row) in self.rows() {
+            let linked = |item: &ItemRow| !item.gone && item.product_code.as_ref() == Some(&p);
+            if items.values().any(linked) {
                 continue;
             }
-            let sent: ItemValues = serde_json::from_str(&send.body).unwrap();
-            for (i, item) in &items {
-                let seen: ItemValues = serde_json::from_str(&item.seen).unwrap();
-                let open = item.product_code.is_none() && !item.register_only && !item.gone;
-                if open && (seen.name == sent.name || share_number(&seen, &sent)) {
-                    self.asked.insert((i.clone(), p.clone()), sent.clone());
+            let send = sends.get(&p).filter(|send| send.external_id.is_none());
+            let sent = send.map(|send| read(&send.body));
+            for app in [Some(row.facts()), sent].into_iter().flatten() {
+                for (i, seen) in &open {
+                    if seen.name == app.name || share_number(seen, &app) {
+                        self.asked.insert((i.to_string(), p.clone()));
+                    }
                 }
             }
         }
@@ -643,6 +655,9 @@ impl World {
         let now = self.clock();
         let sending = next(&mut self.conn, mark, now).unwrap();
         self.forgive();
+        if last_read(&self.conn).unwrap().as_deref() == Some(mark) {
+            self.remember_asked();
+        }
         if let Some(sending) = &sending {
             let p = &sending.product_code;
             let sure = !self.wrong.contains(p) && !self.stale.contains(p);
@@ -666,13 +681,10 @@ impl World {
     fn check_create(&self, sending: &Sending, new: &ItemValues) {
         let p = &sending.product_code;
         self.check_price(sending, new.price_yen);
-        if self.allow.contains(p) {
-            return;
-        }
         let items = self.items();
         for (i, sold) in &self.reg {
             let owner = self.owner[i].as_ref();
-            if sold.by_app && owner == Some(p) {
+            if sold.by_app && owner == Some(p) && !self.allow.contains(p) {
                 assert!(sold.dead, "二重に作った: {p} と {i}");
                 let linked = items.get(i).and_then(|item| item.product_code.as_ref());
                 assert_ne!(linked, Some(p), "店が消した品を作り直した: {p}");
@@ -686,15 +698,13 @@ impl World {
                 continue;
             };
             let seen: ItemValues = serde_json::from_str(&item.seen).unwrap();
-            let asked = self.asked.get(&(i.clone(), p.clone()));
-            for sent in asked.into_iter().chain([new]) {
-                let same_name = sold.v.name == sent.name && seen.name == sent.name;
-                let same_number = share_number(&sold.v, sent) && share_number(&seen, sent);
-                assert!(
-                    !same_name && !same_number,
-                    "同じ名前か番号の品 {i} が在るのに、聞かずに {p} を作った"
-                );
-            }
+            let asked = self.asked.contains(&(i.clone(), p.clone()));
+            let same_name = sold.v.name == new.name && seen.name == new.name;
+            let same_number = share_number(&sold.v, new) && share_number(&seen, new);
+            assert!(
+                !asked && !same_name && !same_number,
+                "同じ名前か番号の品 {i} が在るのに、聞かずに {p} を作った"
+            );
         }
     }
 
@@ -976,8 +986,9 @@ impl World {
                 };
                 let facts = row.facts();
                 for field in ASK {
+                    let grouped = last.shared && ["name", "tax_rate"].contains(&field);
                     let value = get(&facts, field);
-                    if get(last, field) == value {
+                    if !grouped && get(last, field) == value {
                         if get(&self.reg[&i].v, field) == value {
                             self.edits.remove(&(i.clone(), field));
                         }
@@ -1349,7 +1360,7 @@ impl World {
     }
 
     pub fn backup(&self) -> Backup {
-        all_tables(&self.conn)
+        (all_tables(&self.conn), self.asked.clone())
     }
 
     fn pick_backup(&mut self) -> Backup {
@@ -1357,7 +1368,7 @@ impl World {
     }
 
     /// 控えを戻し、`forget_base` を呼ぶ。在庫は、棚の本当の数に合わせる
-    pub fn restore(&mut self, old: &Backup) {
+    pub fn restore(&mut self, (old, asked): &Backup) {
         self.conn
             .execute_batch("PRAGMA foreign_keys = OFF; BEGIN;")
             .unwrap();
@@ -1381,7 +1392,7 @@ impl World {
         self.wrong.clear();
         self.last.clear();
         self.agreed.clear();
-        self.asked.clear();
+        self.asked.clone_from(asked);
         self.pressed.clear();
         self.stale.clear();
         let items = self.items();
@@ -1455,19 +1466,32 @@ impl World {
                 assert!(ghost, "消えた品を送れているとした: {p}");
                 continue;
             }
-            let (facts, said) = (row.facts(), shown(&["ask", "refused", "zero"]));
+            let facts = row.facts();
+            // 店が選ぶのは、両方が同じだった最後の値から、レジの値が変わっている項目だけ
+            let asked = |field: &'static str| {
+                let agreed = self.agreed.get(&(item.external_id.clone(), field));
+                shown(&["ask"])
+                    && get(&sold.v, field) != get(&facts, field)
+                    && agreed != Some(&get(&sold.v, field))
+            };
+            let said = |field: &'static str| match field {
+                _ if shown(&["refused"]) => true,
+                "sku" => asked("jan"),
+                "price_yen" if row.believed() == 0 => shown(&["zero", "ask"]),
+                _ => asked(field),
+            };
             for field in FIELDS {
                 let grouped = sold.v.shared && ["name", "tax_rate"].contains(&field);
                 let same = get(&sold.v, field) == get(&facts, field);
                 assert!(
-                    same || grouped || said,
+                    same || grouped || said(field),
                     "違うのに出ない: {p} の {field}。レジ {:?}、店 {facts:?}",
                     sold.v
                 );
             }
             let wrong_label = self.label[&p].is_some() && sold.v.price_yen != self.label[&p];
             assert!(
-                !wrong_label || said || self.stale.contains(&p),
+                !wrong_label || said("price_yen") || self.stale.contains(&p),
                 "レジの額が札と違うのに出ない: {p}"
             );
         }
@@ -1596,6 +1620,11 @@ impl World {
                 self.reprice(&p, price);
             }
             240..=269 => {
+                // 半分は、候補が出ている商品を直す
+                let open = self.found().open_items.into_iter();
+                let asked: Vec<String> = open.flat_map(|open| open.candidates).collect();
+                let asked = self.any(&asked).filter(|_| self.rng.gen_bool(0.5));
+                let p = asked.unwrap_or(p);
                 let (head, tail) = (["", "", " ", "\u{3000}"], ["", "", " ", "\u{3000}"]);
                 let name = format!("{}r{now}{}", self.text(&head), self.text(&tail));
                 self.rename(&p, &name);
@@ -1681,7 +1710,7 @@ impl World {
                     .iter()
                     .any(|what| state.contains(what))
                 {
-                    let _ = self.retry(&p); // 候補の間は断る
+                    self.retry(&p).unwrap();
                 }
             }
             770..=799 => {

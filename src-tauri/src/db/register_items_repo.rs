@@ -16,6 +16,7 @@ pub(crate) struct ItemRow {
     pub mark: Option<String>,
     pub seen: String,
     pub base: String,
+    pub candidates: String,
     pub register_only: bool,
     pub gone: bool,
     pub remake: bool,
@@ -31,7 +32,7 @@ pub(crate) fn list_items(
         None => "?1 IS NULL",
     };
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT external_id, product_code, mark, seen, base, register_only, gone, remake
+        "SELECT external_id, product_code, mark, seen, base, candidates, register_only, gone, remake
          FROM register_items WHERE {filter}"
     ))?;
     let rows = statement.query_map([external_id], |row| {
@@ -41,9 +42,10 @@ pub(crate) fn list_items(
             mark: row.get(2)?,
             seen: row.get(3)?,
             base: row.get(4)?,
-            register_only: row.get(5)?,
-            gone: row.get(6)?,
-            remake: row.get(7)?,
+            candidates: row.get(5)?,
+            register_only: row.get(6)?,
+            gone: row.get(7)?,
+            remake: row.get(8)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -60,12 +62,13 @@ pub(crate) fn list_links(conn: &DbConnection) -> Result<HashMap<String, String>,
 
 pub(crate) fn save_item(conn: &DbConnection, row: &ItemRow) -> Result<(), DbError> {
     conn.prepare_cached(
-        "INSERT INTO register_items (external_id, product_code, mark, seen, base, register_only,
-             gone, remake)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO register_items (external_id, product_code, mark, seen, base, candidates,
+             register_only, gone, remake)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(external_id) DO UPDATE SET
              product_code = excluded.product_code, mark = excluded.mark, seen = excluded.seen,
-             base = excluded.base, register_only = excluded.register_only, gone = excluded.gone,
+             base = excluded.base, candidates = excluded.candidates,
+             register_only = excluded.register_only, gone = excluded.gone,
              remake = excluded.remake",
     )?
     .execute(params![
@@ -74,6 +77,7 @@ pub(crate) fn save_item(conn: &DbConnection, row: &ItemRow) -> Result<(), DbErro
         row.mark,
         row.seen,
         row.base,
+        row.candidates,
         row.register_only,
         row.gone,
         row.remake,
