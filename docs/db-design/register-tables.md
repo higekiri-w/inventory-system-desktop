@@ -187,8 +187,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | product_code | TEXT | NULLABLE, FK → products.product_code | 結んだ店の商品。NULL なら、まだ結んでいない |
 | mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`） |
 | seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`） |
-| base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、まだ一度も一致していない。`null` は「空で一致した」なので、無いことと分けて読む |
-| shared | INTEGER | NOT NULL, CHECK(0 か 1) | レジで、ほかの色と 1 つの商品にまとまっていれば 1 |
+| base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、一致した値が無い。`null` は「空で一致した」なので、無いことと分けて読む |
 | register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めるか、商品から外せば 1。`product_code` があれば 0（CHECK） |
 | gone | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | レジで消えたことを読めれば 1。検索に出ないだけでは 1 にしない |
 | remake | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 消えた品に、店が「もう一度送る」と答えれば 1。`gone` が 0 なら 0（CHECK）。0 の間は、その商品を作り直さない |
@@ -214,7 +213,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | expected | TEXT | NULLABLE | 直す前に見ていた値（JSON）。新しく作るなら NULL（CHECK） |
 | body | TEXT | NOT NULL | 送る値の全部（JSON）。直す送信では送り直さず、前の送信が届いていたかを確かめるために使う |
 | sent_at | TEXT | NOT NULL | 初めて試した日時（UTC） |
-| tried_at | TEXT | NOT NULL | 最後に試した日時（UTC）。`sent_at` と同じなら、まだ 1 回しか試していない |
+| tried_at | TEXT | NOT NULL | 最後に試した日時（UTC）。返事が無ければ、その回が終わった日時に進める。1 回が 2 分を越えることがあるからだ。`sent_at` と同じなら、まだ 1 回しか試していない |
 | stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','tax','unknown')) | 止めた理由。NULL なら返事を待っている |
 
 - 2 つの表も `STRICT` で作る。
