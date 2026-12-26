@@ -1,18 +1,40 @@
 // メーカーと問屋の記録と、登録で出す番号
+import { commands } from "../../lib/bindings";
 import type { Brand, House } from "./types";
 
 export const houses: House[] = [];
 export const brands: Brand[] = [];
 export const houseOf = (brand: string) => brands.find((b) => b.name === brand)?.house ?? "";
+/** 問屋を通さない仕入れ先 */
+export const DIRECT = "直接";
+/** 商品の仕入れ先を言う言葉。メーカーの無い商品は空 */
+export const dealer = (brand: string) => houseOf(brand) || (brand && DIRECT);
+/** 締め日の言葉と、年内の境（D-209） */
+export const CLOSE: Record<string, string | null> = {
+  "20日": "12-20",
+  月末: "12-31",
+  "12月分は翌年": "11-30",
+  締め日なし: null,
+};
+export const closeOf = (cut: string | null) =>
+  Object.keys(CLOSE).find((k) => CLOSE[k] === cut) ??
+  String(cut).replace(/^0?(\d+)-0?(\d+)$/, "$1月$2日");
 /** 年内に払う分の境の日。無ければ 31 */
 export const lateCut = (house: string) =>
-  ({ "20日": 20, "12月分は翌年": 0 })[houses.find((x) => x.name === house)?.close ?? ""] ?? 31;
-export const addBrand = (name: string, house = "") => {
-  brands.push({ name, house });
+  ({ "12-20": 20, "11-30": 0 })[houses.find((x) => x.name === house)?.cut ?? ""] ?? 31;
+/** id は、裏側へ送った画面だけが渡す */
+export const addBrand = (name: string, house = "", id = 0) => {
+  const b: Brand = { id, name, house };
+  brands.push(b);
+  return b;
 };
-export const addHouse = (name: string) => {
-  houses.push({ name, close: "月末" });
+export const addHouse = (name: string, id: number) => {
+  const h: House = { id, name, cut: CLOSE.月末 };
+  houses.push(h);
+  return h;
 };
+/** 名の比べ方。取り込んだ名には、全角の英数字が在りうる */
+export const nameKey = (v: string) => v.normalize("NFKC").trim();
 export const saveBrand = (b: Brand, v: Partial<Brand>) => {
   Object.assign(b, v);
 };
@@ -27,6 +49,21 @@ export const removeFrom = <T>(list: T[], x: T) => {
     list.splice(k, 0, x);
   };
 };
+
+// ---- 裏側へ書く要求。送るのは send.ts。画面の入れ物は、返事が来てから上の関数で直す
+export const askBrand = (name: string) => commands.createSupplier(name, null);
+export const askHouse = (name: string) => commands.createWholesaler(name, CLOSE.月末);
+export const askBrandName = (b: Brand, name: string) => commands.renameSupplier(b.id, name);
+export const askBrandHouse = (b: Brand, house: string) =>
+  commands.setSupplierDefaultWholesaler(b.id, houses.find((h) => h.name === house)?.id ?? null);
+/** 名前と境を一緒に書くので、変えないほうも今の値を送る */
+export const askHouseSave = (h: House, v: Partial<House>) => {
+  const { id, name, cut } = { ...h, ...v };
+  return commands.updateWholesaler(id, name, cut);
+};
+export const askMerge = (from: Brand | House, to: Brand | House) =>
+  commands.mergePartners("cut" in from ? "wholesaler" : "supplier", from.id, to.id);
+export const askUnmerge = () => commands.undoPartnerMerge();
 
 let count = 0;
 /** 見本の店内コードを 1 つ出す。取り込むファイルの商品は、行の番号で決まる */

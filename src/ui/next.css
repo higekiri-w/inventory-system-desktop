@@ -336,7 +336,7 @@
   .pane dl div:last-child, .pane .ny:last-of-type, .pane .vs tbody tr:last-child > *, .pane .res tbody tr:last-child > * { border-bottom: 0; } .ways { border-top: 0; padding-top: 0; }
   /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
   .nw { white-space: nowrap; } col.g2 { width: 170px !important; } col.x2 { width: 78px !important; }
-  nav[inert] { opacity: .45; }
+  [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #klist .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; font-size: 17px; padding: 0 6px; }  /* 13桁を切らさない */
   @media (max-width: 1420px) { col.g1 { width: 124px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; } }  /* 状態の「仕入れの途中」が入るだけ空ける */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }

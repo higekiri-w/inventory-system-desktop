@@ -230,13 +230,55 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 問屋をまとめたのを取り消すと、その問屋の仕入れも戻る
-  const { $, click, nav, press } = await open();
+  const { w, $, click, nav, press, row, put } = await open();
   nav("取引先");
   click($("vh"));
   press("vpane", "ほかの問屋とまとめる");
   click($("vpane").querySelector("[data-act=vto]"));
   press("vpane", "まとめる");
   press("vpane", "まとめたのを取り消す");
+  // 残したほうの締め日が空なら、消えたほうを引き継ぐ。取り消すと空に戻る（D-209 の 3）
+  const close = () => $("vpane").querySelector("[aria-pressed=true]").textContent;
+  row("vlist", "さくら手芸");
+  press("vpane", "締め日なし");
+  row("vlist", "みどり糸店");
+  press("vpane", "ほかの問屋とまとめる");
+  click($("vpane").querySelector("[data-act=vto]"));
+  press("vpane", "まとめる");
+  assert.equal(close(), "20日");
+  press("vpane", "この名前に直す"); // 名を変えずに押しても、取り消すボタンは効いたまま
+  press("vpane", "まとめたのを取り消す");
+  assert.equal(close(), "20日");
+  row("vlist", "さくら手芸");
+  assert.equal(close(), "締め日なし");
+  // 「直接」という問屋は作れない。探していた字に合わない名へ直すと、探す字を消して、一覧にも出す
+  press("vpane", "＋");
+  put($("vpane").querySelector("[data-vn]"), "直接");
+  press("vpane", "足す");
+  assert.equal($("vpane").querySelector(".err").textContent, "この名前は使えません");
+  // 探しても、右の面が替わらなければ、打ちかけの名は残る
+  put($("vq"), "みどり");
+  assert.equal($("vpane").querySelector("[data-vn]").value, "直接");
+  put($("vq"), "");
+  press("vpane", "やめる");
+  row("vlist", "さくら手芸");
+  put($("vpane").querySelector("[data-vr]"), "ＡＢ商店");
+  put($("vq"), "手芸");
+  press("vpane", "この名前に直す");
+  assert.deepEqual([$("vq").value, $("vlist").querySelector(".cur").dataset.name], ["", "AB商店"]);
+  // 続けて押した 2 回目は、替わった中身のボタンに当たらない。左の行は、すぐ押せる
+  const d = w.document;
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    press("vpane", "ほかの問屋とまとめる");
+    click($("vpane").querySelector("[data-act=vto]"));
+    assert.ok(!$("vpane").querySelector("[data-act=vjoin]"));
+    click($("vlist").querySelector("tr"));
+    press("vpane", "月末");
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  assert.equal($("vpane").querySelector("h2").textContent, "みどり糸店");
+  assert.equal(close(), "月末");
   nav("仕入れ");
 }
 {

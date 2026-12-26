@@ -20,7 +20,7 @@ Mermaid対応のMarkdown viewerで図を表示できる。非対応viewerでは�
 
 ```mermaid
 flowchart LR
-  UI[React画面。商品と取引先を読む所だけが command を呼ぶ] -.->|invoke| CMD[Tauri CMD]
+  UI[React画面。商品と取引先だけが command を呼ぶ] -.->|invoke| CMD[Tauri CMD]
   CMD --> BIZ[BIZ / 業務規則・TX]
   BIZ --> REPO[IO / DB repository]
   REPO --> DB[(SQLite)]

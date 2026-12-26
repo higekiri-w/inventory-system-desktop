@@ -457,6 +457,7 @@
       "bulk said",
       "link said",
       "vendor said",
+      "vendor turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
@@ -554,8 +555,7 @@
       "take rows",
       "take cells",
       "take asked",
-      "vendor bad",
-      "vendor undoable"
+      "vendor bad"
     ]
   }
 }

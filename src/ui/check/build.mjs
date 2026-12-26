@@ -33,6 +33,14 @@ const [{ output }] = await build({
   logLevel: "error",
   mode: "production",
   plugins: [process.env.MARK && mark, react()],
+  resolve: {
+    alias: [
+      {
+        find: /^.*\/lib\/bindings$/,
+        replacement: path.join(import.meta.dirname, "sample/back.ts"),
+      },
+    ],
+  },
   define: { "process.env.NODE_ENV": '"production"' },
   build: {
     write: false,

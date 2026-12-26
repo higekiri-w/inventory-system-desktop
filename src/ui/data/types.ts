@@ -103,12 +103,17 @@ export interface Received {
   b: number;
 }
 export interface House {
+  id: number;
   name: string;
-  close: string;
+  /** 年内の境（MM-DD）。null は締め日なし */
+  cut: string | null;
 }
 export interface Brand {
+  id: number;
   name: string;
   house: string;
+  /** 仕入れの記録の数。店の版だけが読む */
+  got?: number;
 }
 export interface SaleLine {
   name: string;

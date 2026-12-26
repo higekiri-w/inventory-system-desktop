@@ -35,7 +35,8 @@ import { $, R2, amount, both, digits, dkey, focusIn, have, plain, row, yen } fro
 import { S, type State } from "../state";
 import { prefill, rclear, rpaint } from "./regist";
 import { openSheet } from "./sheet";
-import { goTo, lostPaint } from "./shell";
+import { lostPaint } from "../data/send";
+import { goTo } from "./shell";
 
 /** 一覧の行に出している物。打っている間は、記録と違う。app は行を作ったときの数で、後は showApp が書く */
 interface Cell {
