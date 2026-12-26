@@ -39,6 +39,8 @@ const first = () => ({
   /** 時計が印に入れた名。戻していなければ null、まだなら空。読めなければ false */
   made: null as string | null | false,
   failure: null as object | null,
+  /** 今の、最後の記録の時刻 */
+  last: "2026-12-22T16:00:00",
   /** 返事を待たせる読取り。command の名と、済むのを待つ物 */
   slow: {} as Record<string, Promise<void> | undefined>,
   /** 送った読取り */
@@ -72,12 +74,13 @@ const gone = (
   name: string,
   instore_code: string | null,
   is_discontinued: boolean,
+  jan_code: string | null = null,
 ): RestoreMissingProduct => ({
   product_code: `K-${name}`,
   instore_code,
   previous: {
     name,
-    jan_code: null,
+    jan_code,
     department_name: "糸",
     supplier_name: null,
     selling_price: 100,
@@ -95,6 +98,8 @@ const missing = [
   gone("糸3", "2412000000012", true),
   gone("糸4", null, false),
   gone("糸4", "2412000000029", false),
+  gone("布1", "2412000000036", false, "4900000000013"),
+  { ...gone("", "2412000000043", false), previous: null },
 ];
 const back = { backup_created_at: "2026-12-20 23:00:00", missing_products: missing };
 
@@ -151,7 +156,7 @@ async function open() {
         world.looks((args as { request: { backup_path: string } }).request.backup_path),
       get_backup_screen_state: () => {
         if (world.made === false) throw err("internal");
-        return { last_operation_at: "2026-12-22T16:00:00", restored_backup: world.made };
+        return { last_operation_at: world.last, restored_backup: world.made };
       },
       get_auto_backup_failure: () => world.failure,
       "plugin:window|destroy": () => {
@@ -390,11 +395,25 @@ it("UI-RST-D2・REQ-901: 今と戻した後を並べる。戻せない物は理�
   }
 });
 
-it("UI-RST-D2・REQ-901: パソコンの物がこわれていれば、同じ名の USB メモリの物を使う", async () => {
+it("UI-RST-D2・REQ-901: 最後の記録が同じ分で違えば、両方に秒まで出す", async () => {
+  world.last = "2026-12-22T16:00:55";
+  world.looks = () => ({ ...fine, last_operation_at: "2026-12-22T16:00:45" });
+  await visit();
+  await press("#ulist", LAST);
+  expect(pane()).toContain("最後の記録12月22日 16時00分55秒12月22日 16時00分45秒");
+  world.looks = () => ({ ...fine, last_operation_at: world.last });
+  await press("#ulist", LAST);
+  expect(pane()).toContain("最後の記録12月22日 16時00分12月22日 16時00分この時点に戻す");
+});
+
+it.each([
+  ["こわれていれば", () => broken],
+  ["読めなければ", () => Promise.reject(err("validation"))],
+])("UI-RST-D2・REQ-901: パソコンの物が%s、同じ名の USB メモリの物を使う", async (_, bad) => {
   const looked: string[] = [];
   world.looks = (path) => {
     looked.push(path);
-    return path.startsWith("E:") ? fine : broken;
+    return path.startsWith("E:") ? fine : bad();
   };
   await visit();
   await choose(LAST);
@@ -508,6 +527,26 @@ it("UI-RST-D2・REQ-901: 確かめは、最後に選んだ 1 回だけを使う�
   expect(pane()).toBe("どこまで戻しますか");
 });
 
+it.each(["別の行を選ぶ", "画面を出る"])(
+  "UI-RST-D2・REQ-901: 確かめの途中で%sと、前の行の、次の置き場を読まない",
+  async (how) => {
+    const looked: string[] = [];
+    let late: (v: unknown) => void = () => undefined;
+    world.looks = (path) => {
+      looked.push(path);
+      return looked.length > 1 ? fine : new Promise((ok) => (late = ok));
+    };
+    await visit();
+    await press("#backup", "もっと前に戻す");
+    await press("#ulist", LAST);
+    if (how === "画面を出る") await press("nav", "取引先");
+    else await press("#ulist", BACK);
+    late(broken);
+    await settle();
+    expect(looked).toEqual(world.pc.map((b) => b.file_path).slice(0, how === "画面を出る" ? 1 : 2));
+  },
+);
+
 it("UI-RST-D3・REQ-901: 2 度押しでも 1 回ずつ送る。残して、戻して、読み直す", async () => {
   await visit();
   await press("#backup", "もっと前に戻す");
@@ -585,17 +624,19 @@ it.each(["internal", "restore_failed_recovered"])(
     expect($("lost").hidden).toBe(true);
     expect(pane()).toBe("どこまで戻しますか");
     await choose();
+    expect(text($("uwill"))).toBe("");
     await press("#upane", `${BACK}に戻す`);
     expect(took()).toEqual(["create_backup"]);
   },
 );
 
 it.each([
-  ["開けない", err("restore_failed_unrecoverable")],
-  ["確定したか分からない", err("restore_durability_unknown")],
-  ["文字だけ", "引数が違う"],
-  ["例外", new Error("返事を読めない")],
-])("MNT-01-D4・REQ-901: %s は、戻せたかが分からない。閉じるほかは押せない", async (_, e) => {
+  ["開けない", err("restore_failed_unrecoverable"), "（E-1）"],
+  ["確定したか分からない", err("restore_durability_unknown"), "（E-1）"],
+  ["断り", err("validation"), "（E-1）"],
+  ["文字だけ", "引数が違う", ""],
+  ["例外", new Error("返事を読めない"), ""],
+])("MNT-01-D4・REQ-901: %s は、戻せたかが分からない。閉じるほかは押せない", async (_, e, id) => {
   await visit();
   await choose();
   await press("#upane", `${BACK}に戻す`);
@@ -603,13 +644,34 @@ it.each([
   await reply("no", e);
   expect(took()).toHaveLength(2);
   expect($("udlg").getAttribute("closedby")).toBe("none");
-  expect(win()).toMatch(
-    /^アプリを開き直してください戻せたかを、確かめられませんでした。.*開き直しても始まらないときは、出てくる案内のとおりにしてください。アプリを閉じる$/,
+  expect(win()).toBe(
+    `アプリを開き直してください戻せたかを、確かめられませんでした。${id}開き直しても始まらないときは、出てくる案内のとおりにしてください。アプリを閉じる`,
   );
   expect([...$("udlg").querySelectorAll("button")].map(text)).toEqual(["アプリを閉じる"]);
   await press("nav", "商品");
   await click($("ugo"));
   expect([$("backup").hidden, reloads]).toEqual([false, 0]);
+  await press("#udlg", "アプリを閉じる");
+  expect(quit).toBe(1);
+});
+
+it("UI-RST-D4・REQ-901: 戻した後に窓を読み直せなければ、戻したと言い、閉じるほかは押せない", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(window.location, "reload").mockImplementation(() => {
+    throw new Error("読み直せない");
+  });
+  await visit();
+  await choose();
+  await press("#upane", `${BACK}に戻す`);
+  await reply("ok", saved);
+  await reply("ok", back);
+  expect(took()).toHaveLength(2);
+  expect($("lost").hidden).toBe(true); // 「もう一度保存」も「保存しない」も出さない
+  expect(win()).toBe(
+    "アプリを開き直してください戻しました。窓を読み直せませんでした。開き直しても始まらないときは、出てくる案内のとおりにしてください。アプリを閉じる",
+  );
+  await press("nav", "取引先");
+  expect([$("backup").hidden, took()]).toEqual([false, []]);
   await press("#udlg", "アプリを閉じる");
   expect(quit).toBe(1);
 });
@@ -636,7 +698,9 @@ it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバック�
   world.pc = [bak("1222 230000"), bak("1222 160530"), ...world.pc];
   await wait();
   expect(pane()).toContain("新しいバックアップこの後、自動でとります");
-  expect(pane()).toContain("消えた商品 3糸3（廃番）2412000000012糸4番号なし糸42412000000029");
+  expect(pane()).toContain(
+    "消えた商品 5糸3（廃番）2412000000012糸4番号なし糸42412000000029布14900000000013名前が分からない商品2412000000043",
+  );
   expect(pane()).toContain("読んで商品が出ないラベルは、はがしてください。");
   world.failure = { since: "", message: "自動のバックアップをとれませんでした" };
   await wait();
@@ -646,8 +710,10 @@ it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバック�
   // とったかを読めなくても、とれない理由は出す
   world.made = false;
   world.failure = { since: "", message: "別の理由" };
+  world.asked = [];
   await wait();
   expect(pane()).toContain("別の理由");
+  expect(lists()).toBe(0);
   // とれたら、前の理由は出さない
   world.made = bak("1222 160600").file_name;
   await wait();
@@ -815,7 +881,7 @@ it("UI-RST-D4・REQ-901: 「戻す前の内容に戻す」は、残した物そ�
   expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
 });
 
-it("UI-RST-D4・REQ-901: 新しいパソコンで戻した後は、分からないことを言い、戻す前の物を勧めない", async () => {
+it("UI-RST-D4・REQ-901: 新しいパソコンで戻した後は、分からないことを言う。残せなかったときは、戻す前の物を勧めない", async () => {
   world.goods = [];
   await visit();
   await press("#ulist", LAST);
@@ -823,12 +889,12 @@ it("UI-RST-D4・REQ-901: 新しいパソコンで戻した後は、分からな�
   await press("#upane", `${LAST}に戻す`);
   await reply("no", err("internal"));
   await press("#upane", "残さずに戻す");
-  await reply("ok", { ...back, missing_products: [] });
+  await reply("ok", { backup_created_at: "2026-12-21 23:00:00", missing_products: [] });
   expect([took().length, reloads]).toEqual([2, 1]);
   world.made = "";
   await open();
   await press("nav", "バックアップ");
-  expect(pane()).toContain("この後に登録した商品は、このパソコンからは分かりません。");
+  expect(pane()).toContain(`${LAST}より後に登録した商品は、このパソコンからは分かりません。`);
   expect(pane()).not.toContain("消えた商品");
   expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
 });
@@ -947,6 +1013,7 @@ it("REQ-901: 今すぐバックアップ。2 度押しでも 1 回。とった�
   await reply("no", err("validation"));
   expect([took().length, text($("uwill"))]).toEqual([1, "裏側の文"]);
   await click($("ugo"));
+  expect(text($("uwill"))).toBe(""); // 待つ間も、失敗した後も、前の文を残さない
   await reply("no", err("internal"));
   expect(took()).toHaveLength(1);
   expect(text($("lost"))).toContain("保存できませんでした。（E-1）");

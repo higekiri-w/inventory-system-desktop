@@ -48,13 +48,20 @@ const list = () => {
   const v = merge(got?.pc ?? [], got?.usb ?? [], clock, isNew());
   return { ...v, full: all || isNew() || (v.rows.length > 0 && !v.top) };
 };
-/** 「12月20日 16時00分」。同じ分の物が 2 つ在るときだけ、秒も出す */
-const when = (at: string) => {
+const sameMinute = (a: string, b: string) => a.slice(0, 16) === b.slice(0, 16);
+/** 「12月20日 16時00分」。twin なら秒も出す */
+const say = (at: string, twin: boolean) => {
   const [, y, m, d, h, min, sec] = /^(\d+)-(\d+)-(\d+)[ T](\d+):(\d+):(\d+)/.exec(at) ?? [];
   if (!y) return at;
   const year = +y === new Date().getFullYear() ? "" : `${y}年`;
-  const twin = list().rows.filter((b) => b.at.slice(0, 16) === at.slice(0, 16)).length > 1;
   return `${year}${+m}月${+d}日 ${+h}時${min}分${twin ? `${sec}秒` : ""}`;
+};
+/** バックアップの時刻。同じ分の物が 2 つ在るときだけ、秒も出す */
+const when = (at: string) => say(at, list().rows.filter((b) => sameMinute(b.at, at)).length > 1);
+/** 今と戻した後の、最後の記録。同じ分で違えば、消える記録が在ると分かるように、両方に秒まで出す */
+const pair = (a: string | null | undefined, b: string | null) => {
+  const twin = !!a && !!b && a !== b && sameMinute(a, b);
+  return [a, b].map((t) => (t ? say(t, twin) : "—"));
 };
 /** 戻す直前にとった、このパソコンの物。残す日数を過ぎて消えていれば無い */
 const before = (): Bak | null => {
@@ -81,8 +88,10 @@ const stop = () => {
   clearTimeout(timer);
   return ++loads;
 };
+/** この画面に居るか */
+const here = () => !!document.querySelector("#backup:not([hidden])");
 /** n 回目の読取りが、まだ要るか。読み直しを始めたか、ほかの画面へ移ったら要らない */
-const wanted = (n: number) => n === loads && !!document.querySelector("#backup:not([hidden])");
+const wanted = (n: number) => n === loads && here();
 /** 読み直す。前の一覧と選んだ物は、読む前に捨てる */
 async function reload() {
   const n = stop();
@@ -157,9 +166,10 @@ function choose(b: Bak | null) {
   step = null;
   seen = null;
   const n = ++asked;
+  const still = () => n === asked && here();
   if (b)
-    void look(b).then((v) => {
-      if (n !== asked) return;
+    void look(b, still).then((v) => {
+      if (!still()) return;
       seen = v;
       backView.patch();
     });
@@ -265,7 +275,7 @@ const Result = ({ v }: { v: NonNullable<typeof done.v> }) => (
         <Slim rows={v.gone} />
       </>
     )}
-    {v.blank && <p>この後に登録した商品は、このパソコンからは分かりません。</p>}
+    {v.blank && <p>{`${when(v.at)}より後に登録した商品は、このパソコンからは分かりません。`}</p>}
     <p>読んで商品が出ないラベルは、はがしてください。</p>
     <div className="ask">
       {before() && (
@@ -321,7 +331,7 @@ function One({ b }: { b: Bak }) {
             heads={["", "今", "戻した後"]}
             rows={[
               ["商品の数", everything().length, v.goods ?? "—"],
-              ["最後の記録", now?.last ? when(now.last) : "—", v.last ? when(v.last) : "—"],
+              ["最後の記録", ...pair(now?.last, v.last)],
             ]}
           />
           <div className="ask">
@@ -337,8 +347,10 @@ const soon = (e: MouseEvent) => e.detail > 0 && Date.now() - turned < 500;
 function press(e: MouseEvent) {
   const a = dataOf(e)?.act;
   if (!a || soon(e)) return;
-  if (a === "urun" || a === "ugone") start(a === "ugone");
-  if (a === "urun" || a === "ugone") return;
+  if (a === "urun" || a === "ugone") {
+    start(a === "ugone");
+    return;
+  }
   if (a === "ufail") S.failNext = true;
   if (a === "uasks") step = "ask";
   if (a === "ustop") {
@@ -372,14 +384,14 @@ function Detail() {
   );
 }
 
-// ---- 結果が分からないときの窓。アプリを閉じるほかは、何も受けない
+// ---- 戻せたか分からないか、窓を読み直せないときの窓。アプリを閉じるほかは、何も受けない
 function Unknown() {
   winView.useKey();
   return (
     // Esc でも閉じない。lint の表に closedby がまだ無いので、広げて渡す
     <dialog id="udlg" aria-labelledby="udlgt" {...{ closedby: "none" }}>
       <h2 id="udlgt">アプリを開き直してください</h2>
-      <p>{`戻せたかを、確かめられませんでした。${why}`}</p>
+      <p>{why}</p>
       <p>開き直しても始まらないときは、出てくる案内のとおりにしてください。</p>
       <button type="button" id="uend" className="go" onClick={quit}>
         アプリを閉じる
@@ -396,6 +408,8 @@ function Will() {
 /** 今すぐとる */
 function take(e: MouseEvent) {
   if (soon(e)) return;
+  said = "";
+  backView.patch();
   send({
     ask: askBackup,
     done: () => {

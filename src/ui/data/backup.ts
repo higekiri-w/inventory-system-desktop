@@ -33,10 +33,11 @@ export function merge(pc: BackupInfo[], usb: BackupInfo[], now: string, blank: b
 const textOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** 確かめた結果。使う置き場と中身か、戻せない理由 */
 export type Look = (Place & { goods: number | null; last: string | null }) | { no: string };
-/** 置き場の順に確かめ、こわれているか読めないときだけ、次の置き場へ進む（UI-RST-D2） */
-export async function look(b: Bak): Promise<Look> {
+/** 置き場の順に確かめ、こわれているか読めないときだけ、次の置き場へ進む（UI-RST-D2）。still が偽になれば、続きを読まない */
+export async function look(b: Bak, still: () => boolean): Promise<Look> {
   let no = "";
   for (const p of b.places) {
+    if (!still()) break;
     if (!p.usb && p !== b.places[0]) break; // USB メモリの物の代わりに、このパソコンの物は使わない
     try {
       const v = await read(commands.inspectBackup({ backup_path: p.path }));
@@ -122,9 +123,9 @@ async function ask<T>(f: () => Promise<Reply<T>>): Promise<{ v: T } | { e: CmdEr
     return { e: null };
   }
 }
-/** 戻せずに終わったとき。kept 今の内容を残せない / same 元のまま / lost どちらか分からない */
+/** 窓を読み直さずに終わったとき。kept 今の内容を残せない / same 元のまま / stuck 戻せたか分からないか、戻したのに窓を読み直せない */
 export interface Failed {
-  is: "kept" | "same" | "lost";
+  is: "kept" | "same" | "stuck";
   why: string;
 }
 /** 復元 1 回の番号。Tauri は、返事を読めないと、同じ要求をもう 1 度送る。裏側が番号で見分け、2 度は戻さない（MNT-01-D19） */
@@ -160,7 +161,7 @@ export async function restore(
   if ("e" in r) {
     // 元のままと言えるのは、この 2 つだけ（MNT-01-D4）
     const same = r.e?.kind === "internal" || r.e?.kind === "restore_failed_recovered";
-    return end(same ? "same" : "lost", r.e);
+    return same ? end("same", r.e) : end("stuck", r.e, "戻せたかを、確かめられませんでした。");
   }
   try {
     const gone = r.v.missing_products.map(({ previous: p, instore_code: no }): [string, string] => [
@@ -172,6 +173,12 @@ export async function restore(
   } catch (e) {
     console.error(e); // 結果を見せられないだけで、データは戻っている
   }
-  window.location.reload();
+  try {
+    window.location.reload();
+  } catch (e) {
+    // ここで受けないと、古い画面へ戻れて、戻したデータへ書ける
+    console.error(e);
+    return end("stuck", null, "戻しました。窓を読み直せませんでした。");
+  }
   return new Promise<never>(() => undefined);
 }

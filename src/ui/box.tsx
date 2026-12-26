@@ -1067,7 +1067,7 @@ export const arrive: (t: HTMLElement) => void = () => {
 function Dword({ d }: { d: Delivery }) {
   const w = waits(d);
   if (ended(d)) return "済み";
-  if (!w.length) return d.lines.length ? "入れていない" : "商品がない";
+  if (!w.length) return "入れていない";
   return (
     <>
       {mark(w[0][1])}

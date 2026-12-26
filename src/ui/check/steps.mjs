@@ -787,7 +787,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("wwill").textContent, /新しい200件/);
 }
 {
-  // 使い始めの日。仕入れが無いまま控えから戻し、レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
+  // 使い始めの日。レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
   const { w, $, click, nav, press, row, put, enter } = await open("#empty");
   const pick = (id, v) => {
     $(id).value = v;
