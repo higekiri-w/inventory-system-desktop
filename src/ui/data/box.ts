@@ -95,11 +95,6 @@ export const removeDelivery = (d: Delivery) => {
 export const restoreDelivery = (d: Delivery, at: number) => {
   deliveries.splice(at, 0, d);
 };
-/** 届いた日の順の所へ戻す */
-export const insertDelivery = (d: Delivery) => {
-  deliveries.unshift(d);
-  deliveries.sort((a, b) => dkey(b.day) - dkey(a.day));
-};
 export const saveDelivery = (d: Delivery, v: Partial<Delivery>) => {
   Object.assign(d, v);
 };

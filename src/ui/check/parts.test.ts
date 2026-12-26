@@ -42,6 +42,95 @@ Object.assign(size, { wide: 400 });`;
   expect(read(ui)).toEqual({ parts, kept });
 });
 
+// 部品の代わりに字を渡した元の関数と、落ち方も文も同じになる。部品が元の関数に渡ると、違いの説明を作るうちにメモリの上限に当たる
+it("検査が画面の部品をそのまま比べても、元の関数には短い字だけが渡る", async () => {
+  const code = `
+import assert from "node:assert";
+import { Window } from "happy-dom";
+const was = { ...assert };
+const leaked = [];
+const hasPart = (v) =>
+  typeof v?.nodeType === "number" || (Array.isArray(v) && Object.values(v).some(hasPart));
+for (const key of Object.keys(was).filter((k) => /equal$/i.test(k)))
+  assert[key] = (...args) => {
+    if (!hasPart(args)) return was[key](...args);
+    leaked.push(key);
+    throw new Error("部品が渡った");
+  };
+await import(process.argv[1]);
+const d = new Window().document;
+d.body.innerHTML = '<input id="hq"><b class="x"></b><i></i>';
+const names = ['<input id="hq"> #1', '<b class="x"> #2', '<i> #3'];
+const custom = new TypeError("渡した Error");
+const bad = {
+  get value() {
+    throw new RangeError("比べる途中");
+  },
+};
+const add = (list, more) => Object.assign(list, more);
+const all = {
+  AssertionError: [
+    (a, q, b) => a.equal(q, b),
+    ({ strictEqual: same }, q, b, i) => same(q, i, "焦点"),
+    (a, q, b) => a.deepEqual([1, [q]], [1, [b]]),
+    (a, q) => a.deepEqual([q, 1], [q, 2]),
+    (a, q, b) =>
+      a.deepStrictEqual(
+        q,
+        b,
+      ),
+    (a, q) => a.equal(q, null),
+    ({ strictEqual: same }, q) => same(null, q),
+    (a, q) => a.notEqual(q, q),
+    (a, q) => a.strictEqual([q], [q]),
+    (a, q) => a.deepStrictEqual([q], null),
+    (a, q) => a.deepStrictEqual([[q]], [null]),
+    (a, q) => a.deepStrictEqual(undefined, [[q]]),
+    (a, q, b) => a.deepStrictEqual([q, , ], [q, b]),
+    (a, q) => a.deepStrictEqual([q, undefined], [q, , ]),
+    (a, q) => a.deepStrictEqual(add([q], { more: 1 }), add([q], { more: 2 })),
+    (a, q, b) => a.deepEqual(add([1], { more: q }), add([1], { more: b })),
+    (a) => a.notDeepStrictEqual({ nodeType: "x" }, { nodeType: "x" }),
+  ],
+  TypeError: [
+    (a, q) => a.notEqual(q),
+    (a, q, b) => a.equal(q, b, custom),
+  ],
+  RangeError: [(a, q) => a.notDeepEqual([q, bad], [q, { value: 1 }])],
+  通った: [
+    (a, q) => a.equal(q, q),
+    ({ strictEqual: same }) => same(d.querySelector("u"), null),
+    (a, q) => a.deepEqual([1, [q]], [1, [q]]),
+    (a, q, b) => a.notStrictEqual(q, b),
+    (a, q, b) => a.notDeepEqual([q], [b]),
+    (a, q, b, i, list = [q]) => a.strictEqual(list, list),
+  ],
+};
+const told = (f, ...args) => {
+  try {
+    f(...args);
+    return "通った";
+  } catch (e) {
+    return e.name + ": " + e.message;
+  }
+};
+const wrong = [];
+for (const [want, list] of Object.entries(all))
+  for (const f of list) {
+    const got = told(f, assert, ...d.body.children);
+    const plain = told(f, was, ...names);
+    if (got !== plain || !got.startsWith(want)) wrong.push([String(f), got, plain]);
+  }
+console.log(JSON.stringify({ leaked, wrong }));
+`;
+  const args = ["--max-old-space-size=512", "--input-type=module", "-e", code];
+  const { stdout } = await promisify(execFile)("node", [
+    ...args,
+    path.join(import.meta.dirname, "assert.mjs"),
+  ]);
+  expect(JSON.parse(stdout)).toEqual({ leaked: [], wrong: [] });
+});
+
 it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は数えない", async () => {
   const { twice } = await vi.importActual<{ twice: (row: unknown) => unknown }>("./tour.mjs");
   const two = (cells: string) => {
@@ -82,20 +171,30 @@ it("隠れている間だけ在ったボタンと欄は、出たと数えない"
   for (const n of [1, 2, 3]) expect(draw(n)).toEqual([`Btn ${n}`, `Field ${n}`]);
 });
 
-// 回る道と自己検査は入れ替え、大きさごとの測りは飛ばす。ほかは、書き出した page をそのまま動かす
+// 回る道と自己検査は入れ替え、大きさは 1 つにし、字は全部 1 つの箱に描いた形にする。ほかは、書き出した page をそのまま動かす
 it("欠けを測る page は、測れていなければ ERROR にし、知らせの字が違う面も測る", async () => {
   const [app, out] = [path.join(tmp, "small.html"), path.join(tmp, "page.html")];
   const script = `if (window.location.hash === "bad") throw new Error("開き終わる前");`;
-  const body = `<main id="a"><p></p></main><main id="b" hidden></main><dialog id="c"></dialog>`;
+  const table = `<table class="res tall"><tr><td>99,999円</td></tr></table>`;
+  const body = `<div id="grip" aria-valuenow="280"></div>
+<main id="a"><p></p><div id="gpane">${table}</div><div id="lpane">${table}</div><div id="kdone">${table}</div></main>
+<main id="b" hidden></main><dialog id="c">窓</dialog>`;
   fs.writeFileSync(app, `<html><head></head><body>${body}<script>${script}</script></body></html>`);
   await promisify(execFile)("node", [path.join(import.meta.dirname, "overflow.mjs"), app, out]);
   const swap =
-    "\nWINS.length = SIZES.length = 0; selfCheck = () => [window.check]; tour = window.walk;\nmain(";
+    "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
   const page = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
   const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
   const result = async (
     scene: string,
-    { at = "", focus = true, ids = "abc", stop = false, check = "自己検査 合格: 見本" } = {},
+    {
+      at = "",
+      focus = true,
+      ids = "abc",
+      stop = false,
+      check = "自己検査 合格: 見本",
+      edit = undefined as ((d: Document) => void) | undefined,
+    } = {},
   ) => {
     const settings = {
       enableJavaScriptEvaluation: true,
@@ -105,12 +204,19 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     type Visit = (w: Window, id: string) => Promise<void>;
     const walk = async (open: (scene: string) => Promise<Window>, _: unknown, visit: Visit) => {
       const frame = await open(scene);
+      // 本物の browser では、場面どうしが page の sessionStorage を共用する
+      if (top.sessionStorage.length) throw new Error("前の場面の値が残っている");
+      top.sessionStorage.setItem("restored", "戻した結果");
       const w = at === "page" ? top : frame;
       top.document.hasFocus = () => focus;
       if (at) w.dispatchEvent(new w.Event("blur"));
       top.document.hasFocus = () => true; // 結果が出る前に戻る
       if (stop) throw new Error("道の途中");
       const d = frame.document;
+      const box = { left: 0, top: 0, right: 9, bottom: 9 };
+      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () =>
+        [box] as unknown as DOMRectList;
+      edit?.(d as unknown as Document);
       for (const id of ids) {
         for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
         d.querySelector("dialog")?.toggleAttribute("open", id === "c");
@@ -139,5 +245,32 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   expect(await result("", { at: "frame" })).toBe(done);
   expect(await result("", { ids: "ac" })).toBe("ERROR 測れなかった画面と窓: b");
   expect(await result("", { ids: "ab" })).toBe("ERROR 測れなかった画面と窓: c");
+  // 決めた後の結果（D-215）は、画面を開いただけでは測ったことにならない。右の枠の表は、幅 280 と 5 桁の額も要る
+  const [tag, reg, bulk] = ["値札の結果", "レジ合わせの結果", "まとめて登録の結果"];
+  const miss = (css: string) => (d: Document) => d.querySelector(css)?.remove();
+  const text = (css: string, v: string) => (d: Document) =>
+    d.querySelector(css)?.replaceChildren(v);
+  for (const [edit, lost] of [
+    [miss("#kdone"), bulk],
+    [miss("#kdone table"), bulk],
+    [miss("#gpane .res"), tag],
+    [miss("#lpane .res"), reg],
+    [text("#gpane td", "9,999円"), tag],
+    [text("#gpane td", "999,999円"), tag],
+    [text("#lpane td", "9,999円"), reg],
+    [text("#lpane td", "999,999円"), reg],
+    [
+      (d: Document) => d.querySelector("#grip")?.setAttribute("aria-valuenow", "281"),
+      `${tag}、${reg}`,
+    ],
+  ] as const)
+    expect(await result("", { edit })).toBe(`ERROR 測れなかった画面と窓: ${lost}`);
+  // 結果が窓の後ろに在るだけでは、測ったことにならない
+  const behind = (d: Document) => {
+    d.body.append(...d.querySelectorAll("#gpane, #lpane, #kdone"));
+  };
+  expect(await result("", { ids: "c", edit: behind })).toBe(
+    `ERROR 測れなかった画面と窓: ${bulk}、${tag}、${reg}、a、b`,
+  );
   expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
 });

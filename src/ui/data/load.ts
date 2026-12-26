@@ -23,7 +23,7 @@ const UNIT: Record<ProductStockUnit, string> = {
   m: "m",
 };
 /** 断られたら、裏側の文のまま投げる。番号があれば、診断ログと突き合わせるために添える */
-async function read<T>(
+export async function read<T>(
   r: Promise<{ status: "ok"; data: T } | { status: "error"; error: CmdError | string }>,
 ) {
   const v = await r;
