@@ -34,13 +34,7 @@ function press(e: MouseEvent) {
   }
 }
 function Body() {
-  if (kind === "loading")
-    return (
-      <>
-        <h2>開いています</h2>
-        <p>商品と売上を読んでいます。</p>
-      </>
-    );
+  if (kind === "loading") return <h2>開いています</h2>;
   if (to)
     return (
       <>
@@ -49,7 +43,7 @@ function Body() {
         <p>売上は、レジから自動で受け取り直します。</p>
         <div className="ask">
           <Btn act="bootrun">この時点に戻す</Btn>
-          <Btn act="bootstop" cls="undo">
+          <Btn act="bootstop" cls="undo drop">
             やめる
           </Btn>
         </div>
@@ -84,7 +78,12 @@ export function Boot() {
     <main id="boot" className="split one" hidden>
       <div className="left">
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- 中のボタンの操作を、ここでまとめて受ける */}
-        <div id="bootbox" role="status" onClick={press}>
+        <div
+          id="bootbox"
+          role="status"
+          className={n ? (kind === "loading" ? "wait" : "") : undefined}
+          onClick={press}
+        >
           <Fragment key={n}>{n > 0 && <Body />}</Fragment>
         </div>
       </div>

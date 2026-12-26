@@ -20,7 +20,7 @@ import {
   saveItem,
   topDept,
 } from "../data/goods";
-import { addBrand, brands, houseOf, houses, newNo } from "../data/regist";
+import { DIRECT, addBrand, brands, houseOf, houses, newNo } from "../data/regist";
 import { paceMemo, renameSold } from "../data/sales";
 import type { Item } from "../data/types";
 import { Btn, Err, H2, Pane, Slim, Stepper, dataOf, useMark, view } from "../parts";
@@ -296,7 +296,7 @@ const Parts = () => (
         <b>{i.name}</b>
         <button
           type="button"
-          className="tlink2"
+          className="tlink2 drop"
           data-act="rpdel"
           data-k={k}
           aria-label={`${i.name}を外す`}
@@ -330,14 +330,14 @@ function MakerHits() {
           <Like act="rbrand" name={b.name} key={k}>
             {b.name}
             <small>
-              {b.house ? `問屋 ${b.house}` : "直接"}、商品{" "}
+              {b.house ? `問屋 ${b.house}` : DIRECT}、商品{" "}
               {all().filter((i) => i.supplier === b.name).length}
             </small>
           </Like>
         ))}
         {query && !brands.some((b) => b.name === query) && (
           <div className="ask">
-            <Btn act="rnew" cls="sub2">{`「${query}」を新しく足す`}</Btn>
+            <Btn act="rnew" cls="main">{`＋ 新しいメーカー「${query}」`}</Btn>
           </div>
         )}
       </Fragment>
@@ -362,13 +362,13 @@ const Houses = () => (
   <>
     <H2>{adding}</H2>
     <p style={{ marginTop: 8 }}>どの問屋から仕入れますか</p>
-    {[...houses.map((h) => h.name), "メーカーから直接"].map((n) => (
+    {[...houses.map((h) => h.name), ""].map((n) => (
       <Like act="rhouse" name={n} key={n}>
-        {n}
+        {n || DIRECT}
       </Like>
     ))}
     <p className="bare">
-      <Btn act="rnoadd" cls="undo">
+      <Btn act="rnoadd" cls="undo drop">
         やめる
       </Btn>
     </p>
@@ -392,12 +392,12 @@ const Done = ({ i }: { i: Item }) => (
     />
     <div className="ask">
       <Btn act="rnext" cls="main">
-        色違いを続けて登録
+        ＋ 色違いの商品
       </Btn>
-      <Btn act="ragain" cls="sub2">
-        別の商品を登録
+      <Btn act="ragain" cls="main">
+        ＋ 新しい商品
       </Btn>
-      <Btn act="rview" cls="undo">
+      <Btn act="rview" cls="undo to">
         この商品を見る
       </Btn>
     </div>
@@ -463,7 +463,7 @@ function Now({ f }: { f: Typed }) {
         />
       )}
       {f.dept && <p className="quiet">消費税 {taxOf()}%</p>}
-      {maker && <p className="quiet">問屋 {houseOf(maker) || "なし（直接）"}</p>}
+      {maker && <p className="quiet">{houseOf(maker) ? `問屋 ${houseOf(maker)}` : DIRECT}</p>}
       {hit && <Same i={hit} />}
       {like.length > 0 && <Copy v={like} />}
     </>
@@ -546,7 +546,7 @@ function press({ act, name = "", k }: DOMStringMap) {
     rpaint();
   }
   if (act === "rhouse") {
-    addBrand(adding, houses.some((h) => h.name === name) ? name : "");
+    addBrand(adding, name);
     setMaker(adding);
   }
   if (act === "rnext" || act === "ragain") {

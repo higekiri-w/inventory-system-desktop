@@ -242,7 +242,7 @@ function LostBar() {
       <button
         type="button"
         id="lostgo"
-        className="tlink2"
+        className="tlink2 drop"
         hidden={!S.leaving && !held}
         onClick={() => {
           const t = S.leaving;
