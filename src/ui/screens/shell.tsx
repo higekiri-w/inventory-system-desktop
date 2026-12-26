@@ -7,7 +7,7 @@ import { reg, saveReg } from "../data/config";
 import type { Delivery } from "../data/types";
 import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, amount, clock, digits } from "../shared";
-import { S, SCENE } from "../state";
+import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin, kadd } from "./bulk";
 import { fileWin } from "./file";
@@ -189,7 +189,7 @@ export function Bar() {
         type="button"
         id="bnewbox"
         className="go"
-        hidden={at?.go !== "boxes"}
+        hidden={at?.go !== "boxes" || !on("boxes")}
         onClick={newBox}
       >
         ＋ 新しい仕入れ
@@ -209,7 +209,7 @@ export function Bar() {
         type="button"
         id="more"
         className="go"
-        hidden={at?.go !== "goods" || S.adding}
+        hidden={at?.go !== "goods" || S.adding || !on("regist")}
         onClick={addNew}
       >
         ＋ 商品を登録
@@ -384,5 +384,5 @@ export function init(all: Record<Go, Route>) {
       goTo(NAV("home"), "nav");
     }, 4000);
   } else if (SCENE === "broken") boot("broken");
-  else goTo(NAV("home"), "nav");
+  else goTo(NAV(on("home") ? "home" : "goods"), "nav");
 }

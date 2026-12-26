@@ -65,8 +65,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const css = (html: string) => /<style>([\s\S]*)<\/style>/.exec(html)?.[1];
   const mine = `  /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
-  /* 見本をアプリから外す PR で、一緒に消す */
-  body::after { content: "作りかけの版です。データは見本で、保存されません"; position: fixed; left: 50%; top: 0; transform: translateX(-50%); padding: 0 12px; background: #ffc800; color: #111; font-size: 13px; pointer-events: none; z-index: 9; }
+  /* まだつないでいない画面と、開けない画面 */
+  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }
 `;
   expect(css(page)).toBe(
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,

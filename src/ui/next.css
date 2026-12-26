@@ -372,5 +372,5 @@
   .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; } #gpane .big.yen { font-size: 36px; } #gpane .big.yen .from { font-size: 24px; }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
-  /* 見本をアプリから外す PR で、一緒に消す */
-  body::after { content: "作りかけの版です。データは見本で、保存されません"; position: fixed; left: 50%; top: 0; transform: translateX(-50%); padding: 0 12px; background: #ffc800; color: #111; font-size: 13px; pointer-events: none; z-index: 9; }
+  /* まだつないでいない画面と、開けない画面 */
+  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }

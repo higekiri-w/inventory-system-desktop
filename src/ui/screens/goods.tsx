@@ -52,7 +52,7 @@ import {
   view,
 } from "../parts";
 import { $, R2, amount, digits, focusIn, have, inst, plain, sign, stock, yenOr } from "../shared";
-import { S, type State } from "../state";
+import { S, on, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
 import { summary } from "./home";
@@ -575,10 +575,12 @@ const NoteHit = ({ i }: { i: Item }) =>
   );
 function Row({ i, k }: { i: Item; k: number }) {
   const byHouse = sort === "house";
-  const flat = byHouse || sort === "low";
+  const whole = !on("list"); // 大きさと色に分けるまでは、品名を 3 列に渡して出す
+  const flat = whole || byHouse || sort === "low";
   const first = flat || !k || rows[k - 1].group !== i.group;
   const last = flat || rows.at(k + 1)?.group !== i.group;
   const bySize = i.size || !i.color;
+  const pick = (t?: ReactNode) => <button className="pick">{t}</button>;
   return (
     <>
       {byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
@@ -591,19 +593,28 @@ function Row({ i, k }: { i: Item; k: number }) {
         </tr>
       )}
       <tr data-name={i.name} className={`${last ? "end" : ""} ${i === S.pick ? "cur" : ""}`}>
-        {first && (
-          <th scope="rowgroup" rowSpan={flat ? 1 : rows.filter((x) => x.group === i.group).length}>
-            {i.group}
-            {byHouse && i.code && <small className="hit">{i.code}</small>}
-          </th>
+        {whole ? (
+          <td className="kind" colSpan={3} style={PICK}>
+            {pick(i.name)}
+          </td>
+        ) : (
+          <>
+            {first && (
+              <th
+                scope="rowgroup"
+                rowSpan={flat ? 1 : rows.filter((x) => x.group === i.group).length}
+              >
+                {i.group}
+                {byHouse && i.code && <small className="hit">{i.code}</small>}
+              </th>
+            )}
+            <td className="kind">{bySize && pick(i.size ? <Words t={i.size} /> : "—")}</td>
+            <td style={PICK}>
+              {bySize ? i.color : pick(i.color)}
+              <NoteHit i={i} />
+            </td>
+          </>
         )}
-        <td className="kind">
-          {bySize && <button className="pick">{i.size ? <Words t={i.size} /> : "—"}</button>}
-        </td>
-        <td style={PICK}>
-          {bySize ? i.color : <button className="pick">{i.color}</button>}
-          <NoteHit i={i} />
-        </td>
         <td className="wide">{i.supplier}</td>
         <td className="wide jan" style={{ fontSize: 16 }}>
           {inst(i.no) ? "—" : i.no}
@@ -730,30 +741,36 @@ const Switch = ({ act, on, children }: { act: string; on?: boolean; children: st
     <span className="sw" />
   </button>
 );
-const Ways = () => (
-  <>
-    <H2>商品を登録</H2>
-    <div className="ways">
-      <button className="big1" data-go="regist">
-        <Svg>{ICON.tag}</Svg>
-        <span>
-          1つずつ登録<small>ふだんはこちら</small>
-        </span>
-      </button>
-      <button className="mid" data-go="bulk">
-        <Svg>
-          <path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14" />
-        </Svg>
-        <span>
-          まとめて登録<small>表に打つ、貼り付ける</small>
-        </span>
-      </button>
-      <button className="link" data-go="file">
-        CSVから取り込む
-      </button>
-    </div>
-  </>
-);
+const Ways = () =>
+  on("regist") ? (
+    <>
+      <H2>商品を登録</H2>
+      <div className="ways">
+        <button className="big1" data-go="regist">
+          <Svg>{ICON.tag}</Svg>
+          <span>
+            1つずつ登録<small>ふだんはこちら</small>
+          </span>
+        </button>
+        <button className="mid" data-go="bulk">
+          <Svg>
+            <path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14" />
+          </Svg>
+          <span>
+            まとめて登録<small>表に打つ、貼り付ける</small>
+          </span>
+        </button>
+        <button className="link" data-go="file">
+          CSVから取り込む
+        </button>
+      </div>
+    </>
+  ) : (
+    <>
+      <H2>商品を登録</H2>
+      <p>まだ使えません。作っている途中です。</p>
+    </>
+  );
 const Series = ({ i }: { i: Item }) => (
   <>
     <H2>{serName(i)}</H2>
@@ -964,12 +981,12 @@ function regPrice(i: Item) {
 }
 function Facts({ i }: { i: Item }) {
   const v: [string, ReactNode][] = [[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`]];
-  if (!i.clash) v.push(["レジの売価", regPrice(i)]);
+  if (!i.clash && on("link")) v.push(["レジの売価", regPrice(i)]);
   v.push(["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`]);
   if (i.once) v.push(["いつもの原価", `${i.once.cost}円`]);
-  if (!i.gone && !i.sale) v.push(["知らせる数", ruleText(i)]);
+  if (!i.gone && !i.sale && on("list")) v.push(["知らせる数", ruleText(i)]);
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
-  v.push(["問屋", houseOf(i.supplier) || "直接"]);
+  if (on("house")) v.push(["問屋", houseOf(i.supplier) || "直接"]);
   const no = (t: string) => <span className="jan">{t}</span>;
   v.push([inst(i.no) ? "店内コード" : "JAN", no(i.no)]);
   if (i.inst) v.push(["店内コード", no(i.inst)]);
@@ -1065,10 +1082,14 @@ function Work({ i }: { i: Item }) {
   if (lowEdit) return <Low i={i} />;
   return (
     <>
-      <Recent i={i} />
+      {on("hist") && <Recent i={i} />}
       <Facts i={i} />
-      <Asks i={i} />
-      <Menus i={i} />
+      {on("goodsEdit") && (
+        <>
+          <Asks i={i} />
+          <Menus i={i} />
+        </>
+      )}
     </>
   );
 }
@@ -1362,8 +1383,19 @@ const useOn = (id: string) => {
   );
 };
 const onNarrow = heard(resift);
-const Sel = ({ id, label, children }: { id: string; label: string; children: ReactNode }) => (
-  <label>
+const Sel = ({
+  id,
+  label,
+  off,
+  children,
+}: {
+  id: string;
+  label: string;
+  /** まだ絞れない欄。値を読む所があるので、隠すだけにする */
+  off?: boolean;
+  children: ReactNode;
+}) => (
+  <label hidden={off}>
     {label}
     <select id={id} className={useOn(id)} ref={onNarrow}>
       {children}
@@ -1374,7 +1406,7 @@ const Sel = ({ id, label, children }: { id: string; label: string; children: Rea
 function Names({ id, label, of }: { id: string; label: string; of: "house" | "dept" }) {
   narrowView.useKey();
   return (
-    <Sel id={id} label={label}>
+    <Sel id={id} label={label} off={of === "house" && !on("house")}>
       {lists && <option value="">すべて</option>}
       {lists?.[of].map((n) => (
         <option key={n}>{n}</option>
@@ -1428,7 +1460,7 @@ export const Goods = () => (
         <SearchBox
           id="q"
           autoComplete="off"
-          placeholder="名前、色、番号、備考で探す"
+          placeholder={`名前、色、番号${on("list") ? "、備考" : ""}で探す`}
           aria-label="商品を探す"
           onInput={refind}
           onKeyDown={findKey}
@@ -1450,9 +1482,9 @@ export const Goods = () => (
           </colgroup>
           <thead>
             <tr>
-              <th>商品</th>
-              <th className="kind">大きさ</th>
-              <th>色・柄</th>
+              <th colSpan={on("list") ? undefined : 3}>商品</th>
+              {on("list") && <th className="kind">大きさ</th>}
+              {on("list") && <th>色・柄</th>}
               <th className="wide">メーカー</th>
               <th className="wide">JAN</th>
               <th className="num">店の在庫</th>
@@ -1475,7 +1507,7 @@ export const Goods = () => (
       <Names id="ndept" label="部門" of="dept" />
       <Sel id="nstock" label="在庫">
         <option value="">すべて</option>
-        <option value="low">少ない</option>
+        {on("sales") && <option value="low">少ない</option>}
         <option value="zero">0</option>
       </Sel>
       <div className="duo">
@@ -1488,7 +1520,7 @@ export const Goods = () => (
           aria-label="売価、いくらまで"
         />
       </div>
-      <Sel id="nsold" label="売れ方">
+      <Sel id="nsold" label="売れ方" off={!on("sales")}>
         <option value="">すべて</option>
         <option value="no">3か月売れていない</option>
       </Sel>
@@ -1497,12 +1529,12 @@ export const Goods = () => (
         <option value="all">廃番も出す</option>
         <option value="only">廃番だけ</option>
       </Sel>
-      <Sel id="nsale" label="処分価格">
+      <Sel id="nsale" label="処分価格" off={!on("list")}>
         <option value="">すべて</option>
         <option value="only">処分価格だけ</option>
         <option value="no">処分価格は出さない</option>
       </Sel>
-      <Sel id="ntag" label="値札">
+      <Sel id="ntag" label="値札" off={!on("list")}>
         <option value="">すべて</option>
         <option value="yet">値札がまだ</option>
       </Sel>
@@ -1510,8 +1542,8 @@ export const Goods = () => (
         <Sel id="gsort" label="並び">
           <option value="name">名前の順</option>
           <option value="low">在庫が少ない順</option>
-          <option value="house">問屋ごと</option>
-          <option value="fold">色違いをまとめる</option>
+          {on("house") && <option value="house">問屋ごと</option>}
+          {on("list") && <option value="fold">色違いをまとめる</option>}
         </Sel>
       </div>
       <div className="ask">

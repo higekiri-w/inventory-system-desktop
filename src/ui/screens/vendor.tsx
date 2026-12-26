@@ -11,9 +11,9 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { Btn, Err, H2, List, Missing, Pane, SearchBox, dataOf, view } from "../parts";
+import { Btn, Err, H2, List, Missing, Pane, SearchBox, Slim, dataOf, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
-import { S } from "../state";
+import { S, on } from "../state";
 
 S.vmerge = null;
 S.vundo = null;
@@ -85,8 +85,8 @@ function Heads() {
       {n > 0 && (
         <Fragment key={n}>
           <th>{brand ? "メーカー" : "問屋"}</th>
-          <th>{brand ? "いつもの問屋" : "締め日"}</th>
-          <th className="num">{brand ? "商品" : "メーカー"}</th>
+          <th>{!brand ? "締め日" : on("house") && "いつもの問屋"}</th>
+          <th className="num">{brand ? "商品" : on("house") && "メーカー"}</th>
         </Fragment>
       )}
     </tr>
@@ -95,7 +95,7 @@ function Heads() {
 function Rows() {
   const n = vendorView.useKey();
   const all = brand
-    ? brands.map((b) => ({ name: b.name, tie: b.house || "直接" }))
+    ? brands.map((b) => ({ name: b.name, tie: on("house") && (b.house || "直接") }))
     : houses.map((h) => ({ name: h.name, tie: h.close }));
   const v = n ? all.filter(hit) : [];
   return (
@@ -118,7 +118,7 @@ function Rows() {
               <button className="pick">{x.name}</button>
             </td>
             <td>{x.tie}</td>
-            <td className="num">{used(x.name)}</td>
+            <td className="num">{(brand || on("house")) && used(x.name)}</td>
           </tr>
         ))}
         {n > 0 && !v.length && (
@@ -186,6 +186,13 @@ const One = ({ name }: { name: string }) => {
   const ties = brand
     ? [...houses.map((h) => h.name), "直接"]
     : ["20日", "月末", "12月分は翌年", "締め日なし"];
+  if (!on("vendorEdit"))
+    return (
+      <>
+        <H2>{name}</H2>
+        <Slim rows={[brand ? ["商品", uses(name)] : ["締め日", tie]]} />
+      </>
+    );
   return (
     <>
       <H2>{name}</H2>
@@ -233,9 +240,11 @@ function Body() {
           </Btn>
         </p>
       )}
-      <div className="ask">
-        <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
-      </div>
+      {on("vendorEdit") && (
+        <div className="ask">
+          <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
+        </div>
+      )}
     </>
   );
 }

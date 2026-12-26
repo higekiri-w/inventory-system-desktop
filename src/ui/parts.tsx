@@ -1,4 +1,5 @@
 import {
+  Component,
   Fragment,
   useState,
   useSyncExternalStore,
@@ -39,6 +40,40 @@ export function view() {
       patch();
     },
   };
+}
+
+/** 中身を出せない画面。hidden は enter() が付け外しする */
+export const Shut = ({ id, title, children }: { id: string; title: string; children: string }) => (
+  <main id={id} className="split one" hidden>
+    <div className="left">
+      <div className="shut">
+        <h2>{title}</h2>
+        <p>{children}</p>
+      </div>
+    </div>
+  </main>
+);
+/** 描く間の例外を、その画面だけで受ける。ほかの画面は使える */
+export class Catch extends Component<
+  { go: string; broke: () => void; children: ReactNode },
+  { bad: boolean }
+> {
+  state = { bad: false };
+  static getDerivedStateFromError = () => ({ bad: true });
+  componentDidCatch() {
+    this.props.broke();
+    // 描き直した main は隠れている。今開いている画面なら出す
+    if (![...document.querySelectorAll("main")].some((m) => !m.hidden))
+      document.querySelector(`main#${this.props.go}`)?.removeAttribute("hidden");
+  }
+  render() {
+    if (!this.state.bad) return this.props.children;
+    return (
+      <Shut id={this.props.go} title="この画面を開けません">
+        アプリを閉じて、開き直してください。
+      </Shut>
+    );
+  }
 }
 
 /** 右の面と、一覧の中身。中のボタン・欄・行の操作を、ここでまとめて受ける */

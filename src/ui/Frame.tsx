@@ -16,11 +16,12 @@ import { arrive as backupAt, Backup, upaint } from "./screens/backup";
 import { pkind, Sheet, sheetDraw } from "./screens/sheet";
 import { arrive as linkAt, Link, lpaint } from "./screens/link";
 import { Boot } from "./screens/boot";
+import { Catch, Shut } from "./parts";
 import { Bar, Nav, type Go, type Route } from "./screens/shell";
-import { S } from "./state";
+import { S, on } from "./state";
 
 const ADD = { go: "goods", add: "1" };
-export const ROUTES: Record<Go, Route> = {
+const ROUTES: Record<Go, Route> = {
   home: { title: "ホーム", View: Home, arrive: homeAt, back: summary },
   boxes: { title: "仕入れ", View: Boxes, arrive: boxesAt, back: boxlist },
   box: {
@@ -81,6 +82,25 @@ export const ROUTES: Record<Go, Route> = {
   },
   boot: { title: "店の在庫", View: Boot, arrive: null, back: null },
 };
+/** つないでいない画面は、題と目次の印だけを残す */
+const yet = (go: string, { title, nav }: Route): Route => ({
+  title,
+  nav,
+  arrive: null,
+  back: null,
+  View: () => (
+    <Shut id={go} title="まだ使えません">
+      この画面は、作っている途中です。
+    </Shut>
+  ),
+});
+/** 描けなくなった画面は、もう欄が無いので、開いたときと戻ったときの動きも外す */
+const broke = (go: string) => () => {
+  Object.assign(routes[go as Go], { arrive: null, back: null });
+};
+export const routes = Object.fromEntries(
+  Object.entries(ROUTES).map(([go, r]) => [go, on(go as Go) ? r : yet(go, r)]),
+) as Record<Go, Route>;
 
 export function Frame() {
   return (
@@ -90,8 +110,10 @@ export function Frame() {
       <Pickdlg />
       <Confirm />
       <Dlg />
-      {Object.entries(ROUTES).map(([go, { View }]) => (
-        <View key={go} />
+      {Object.entries(routes).map(([go, { View }]) => (
+        <Catch key={go} go={go} broke={broke(go)}>
+          <View />
+        </Catch>
       ))}
     </>
   );

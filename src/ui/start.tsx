@@ -2,12 +2,12 @@
 import "./next.css";
 import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
-import { Frame, ROUTES } from "./Frame";
+import { Frame, routes } from "./Frame";
 import { init } from "./screens/shell";
 
 export function start(root: Root) {
   flushSync(() => {
     root.render(<Frame />);
   });
-  init(ROUTES);
+  init(routes);
 }
