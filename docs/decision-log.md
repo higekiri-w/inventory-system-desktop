@@ -2211,7 +2211,7 @@ Use concise ADR-style entries.
 
 ## D-223: 書く物は 1 本の列に並べ、移る前と閉じる前に空にする。途中の仕入れは自動で残し、取り消した仕入れは同じ中身の途中に戻す（2026-12-27）
 
-- Status: proposed（途中の自動の保存は owner の決定、repo 外の回答台帳 TD-1746。確認の窓は TD-1826〜1832、失敗の帯は TD-1927 の 5。ほかは Plan Packet `docs/plans/2026-12-27-receiving.md` の owner の表を待つ）
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1990。途中の自動の保存は TD-1746、確認の窓は TD-1826〜1832、失敗の帯は TD-1927 の 5。Plan Packet `docs/plans/2026-12-27-receiving.md`）
 - Decision:
   1. 書く物は、どの画面も 1 本の列に並べ、前の返事が来てから次を送る。止める書込み（`send`）と、止めない書込み（`post`）の 2 つ。移る・閉じる・決めるときは、列が空になってから進む。決まりの全文は [52](function-design/52-ui-write.md) の UI-WRITE-D11。
   2. 途中の仕入れは、`post` で自動で残す（[53](function-design/53-ui-receiving.md) の UI-RCV-D2）。
