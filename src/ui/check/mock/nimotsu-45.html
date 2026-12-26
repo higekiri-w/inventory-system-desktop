@@ -705,8 +705,9 @@ let result = null, last = "";     // 在庫に入れた直後だけ、右に結�
 let edit = "", hitsFor = null;    // edit は右で打っている欄（伝票の数か原価、登録しかけの商品の売価）。hitsFor は探している言葉
 
 const $ = id => document.getElementById(id);
-// 探すか絞って、1 つも無いときの右の面。番号の読み違いに気づけるよう、打った字も出す
-const noHit = id => { const q = $(id).value; return `<h2 tabindex="-1">見つかりません</h2>${q.trim() ? `<p style="overflow-wrap:anywhere">${esc(q)}</p>` : ""}`; };
+// 探すか絞って、1 つも無いときの、一覧の文と右の面。番号の読み違いに気づけるよう、打った字も出す
+const noRow = (id, what) => { const q = $(id).value.trim(); return `${q && `「${esc(q)}」に`}合う${what}はありません。`; };
+const noHit = (id, title) => { const q = $(id).value; return `<h2 tabindex="-1">${title}</h2>${q.trim() ? `<p style="overflow-wrap:anywhere">${esc(q)}</p>` : ""}`; };
 // 店主が決めることにだけ印を付ける。届くのを待つだけのものには付けない。
 const mark = t => /(足りない|多い|返す|替える|数え直す|上がった|まだ|もう一度数える|ですか|違う)$/.test(t) ? `<span class="mk">${t}</span>` : t;
 const short = l => l.slip !== null && l.arrived !== null && l.arrived < l.slip ? R2(l.slip - l.arrived) : 0;
@@ -908,14 +909,14 @@ const recent = i => { const v = events().filter(e => e.i === i).slice(0, 2); ret
 function gpane() {
   if (ser && !adding) { serPane(); return; }
   const i = pick;
-  if (!adding && !i && all().length) { $("gpane").innerHTML = shown().length && samen()?.length !== 0 ? "" : noHit("q"); return; }
+  if (!adding && !i && all().length) { $("gpane").innerHTML = unknown() ? noHit("q", "この番号の商品は、登録されていません") : shown().length ? "" : noHit("q", "合う商品はありません"); return; }
   if (adding || !all().length) {
     $("gpane").innerHTML = `<h2 tabindex="-1">商品を登録</h2><div class="ways"><button class="big1" data-go="regist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></svg><span>1つずつ登録<small>ふだんはこちら</small></span></button><button class="mid" data-go="bulk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14"/></svg><span>まとめて登録<small>表に打つ、貼り付ける</small></span></button><button class="link" data-go="file">CSVから取り込む</button></div>`;
     return;
   }
-  $("gpane").innerHTML = `<h2 tabindex="-1">${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}</h2><p class="quiet">${i.supplier} ${i.code}</p><p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
+  $("gpane").innerHTML = `<h2 tabindex="-1">${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
     + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `<div>${stepper(`<input data-job data-u="${i.unit}" inputmode="decimal" value="${job.type === "count" ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo"))
-      : noteEdit ? `<div class="ask"><strong style="font-size:22px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["いつもの原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ["問屋", houseOf(i.supplier) || "直接"], [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.note ? [["備考", esc(i.note)]] : [])])
+      : noteEdit ? `<div class="ask"><strong style="font-size:22px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["いつもの原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ["問屋", houseOf(i.supplier) || "直接"], [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `いつもの${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")
       + (i.clash ? ask("レジと値段が違う", btn("useapp", `アプリの${i.price}円にする`), btn("usereg", `レジの${i.clash}円にする`)) : "")
@@ -980,7 +981,7 @@ function glist() {
     ${first ? `<th scope="rowgroup" rowspan="${size}">${i.group}${byHouse && i.code ? `<small class="hit">${i.code}</small>` : ""}</th>` : ""}
     <td class="kind">${i.size || !i.color ? `<button class="pick">${i.size ? words1(i.size) : "—"}</button>` : ""}</td><td style="font-size:20px">${i.size || !i.color ? i.color : `<button class="pick">${i.color}</button>`}${noteHit(i)}</td><td class="wide">${i.supplier}</td><td class="wide jan" style="font-size:16px">${inst(i.no) ? "—" : i.no}</td><td class="num stock">${have(i)}<small class="u">${i.unit}</small></td><td class="num">${i.price}円</td>
     <td class="word ${i.tagWait ? "" : "quiet"}">${i.tagWait ? mark("値札がまだ") : i.clash ? mark("レジと違う") : stateTag(i)}</td></tr>`;
-  }).join("") || `<tr><td colspan="6">${all().length ? "見つかりません。" : "まだ商品がありません。"}${hidden() ? `<button type="button" class="backl" data-seegone="1" style="display:inline;padding:0 12px">廃番の${hidden()}商品を見る</button>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" style="overflow-wrap:anywhere">${!all().length ? "まだ商品がありません。" : unknown() ? "この番号の商品はありません。" : noRow("q", "商品")}${hidden() ? `<button type="button" class="backl" data-seegone="1" style="display:inline;padding:0 12px">廃番の${hidden()}商品を見る</button>` : ""}</td></tr>`;
 }
 const noteHit = i => { const w = plain($("q").value).split(/\s+/).filter(Boolean); return i.note && w.some(x => !plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)) ? `<small class="hit">備考　${esc(i.note)}</small>` : ""; };
 const stateTag = i => unsent(i) ? "レジにまだ" : i.gone ? "廃番" : coming(i) && (have(i) <= 0 || few(i)) ? "仕入れの途中" : have(i) <= 0 ? `<span class="out">在庫なし</span>` : i.sale ? "処分価格" : few(i) ? "少ない" : "";
@@ -1002,6 +1003,7 @@ $("q").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); lookUp(); }
 });
 const samen = () => { const no = plain($("q").value).trim(); const hit = all().filter(i => no && i.no === no), live = hit.filter(i => !i.gone); return !hit.length && !/^(\d{8}|\d{13})$/.test(no) ? undefined : live.length ? live : hit; };  // 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined
+const unknown = () => samen()?.length === 0;  // 打った番号の商品が、店の全部に無い
 const aim = f => { const m = samen(); return m ? (m.length === 1 && f.includes(m[0]) ? m[0] : undefined) : f.includes(pick) ? pick : f[0]; };  // 番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない
 const relist = keep => { ser = null; said = ""; const f = shown(), i = keep && f.includes(pick) ? pick : aim(f); if (i !== pick) choose(i); else gpaint(); };
 const refind = () => relist(false), resift = () => relist(true);  // 探す字が変わったとき。並べ替え・絞り込みを変えたときは、選んだ商品が一覧に残る限り、そのまま
@@ -1542,7 +1544,7 @@ function vpaint() {
   const b = vmode === "b", f = vfound(); vpickN ??= f[0]?.name;
   $("vb").setAttribute("aria-pressed", b); $("vh").setAttribute("aria-pressed", !b);
   $("vhead").innerHTML = b ? `<th>メーカー</th><th>いつもの問屋</th><th class="num">商品</th>` : `<th>問屋</th><th>締め日</th><th class="num">メーカー</th>`;
-  $("vlist").innerHTML = f.map(x => `<tr data-name="${x.name}" class="${x.name === vpickN && !vnew ? "cur" : ""}"><td style="padding-left:10px"><button class="pick">${x.name}</button></td><td>${b ? x.house || "直接" : x.close}</td><td class="num">${b ? all().filter(i => i.supplier === x.name).length : brands.filter(y => y.house === x.name).length}</td></tr>`).join("") || `<tr><td colspan="3">${(b ? brands : houses).length ? "見つかりません。" : "まだありません。"}</td></tr>`;
+  $("vlist").innerHTML = f.map(x => `<tr data-name="${x.name}" class="${x.name === vpickN && !vnew ? "cur" : ""}"><td style="padding-left:10px"><button class="pick">${x.name}</button></td><td>${b ? x.house || "直接" : x.close}</td><td class="num">${b ? all().filter(i => i.supplier === x.name).length : brands.filter(y => y.house === x.name).length}</td></tr>`).join("") || `<tr><td colspan="3" style="overflow-wrap:anywhere">${(b ? brands : houses).length ? noRow("vq", b ? "メーカー" : "問屋") : "まだありません。"}</td></tr>`;
   const x = (b ? brands : houses).find(y => y.name === vpickN);
   const list = b ? brands : houses, uses = n => b ? `${all().filter(i => i.supplier === n).length}商品` : `${brands.filter(y => y.house === n).length}メーカー`;
   if (vmerge !== null && x) {
@@ -1551,7 +1553,7 @@ function vpaint() {
   }
   const pickOne = (now, list, act) => `<div class="ask"><strong style="font-size:20px">${b ? "いつもの問屋" : "締め日"}</strong>${list.map(n => `<button type="button" data-act="${act}" data-name="${n}" aria-pressed="${n === now}">${n}</button>`).join("")}</div>`;
   $("vpane").innerHTML = vnew ? `<h2 tabindex="-1">新しい${b ? "メーカー" : "問屋"}</h2><input class="search" data-vn autocomplete="off" aria-label="名前"><div class="ask">${btn("vsave", "足す", "main")}${btn("vstop", "やめる", "undo")}</div>`
-    : (x ? `<h2 tabindex="-1">${x.name}</h2>${pickOne(b ? x.house || "直接" : x.close, b ? [...houses.map(h => h.name), "直接"] : CLOSE, "vset")}<div class="ask"><label style="font-size:16px">名前<input class="search" data-vr value="${esc(x.name)}" autocomplete="off" style="margin-top:2px"></label>${btn("vrename", "この名前に直す", "sub2")}${list.length > 1 ? btn("vmerge", `ほかの${b ? "メーカー" : "問屋"}とまとめる`, "undo") : ""}</div>` : list.length ? noHit("vq") : "") + (vundo ? `<p class="bare">${btn("vback", "まとめたのを取り消す", "undo")}</p>` : "") + `<div class="ask">${btn("vadd", `＋ ${b ? "メーカー" : "問屋"}を足す`, "sub2")}</div>`;
+    : (x ? `<h2 tabindex="-1">${x.name}</h2>${pickOne(b ? x.house || "直接" : x.close, b ? [...houses.map(h => h.name), "直接"] : CLOSE, "vset")}<div class="ask"><label style="font-size:16px">名前<input class="search" data-vr value="${esc(x.name)}" autocomplete="off" style="margin-top:2px"></label>${btn("vrename", "この名前に直す", "sub2")}${list.length > 1 ? btn("vmerge", `ほかの${b ? "メーカー" : "問屋"}とまとめる`, "undo") : ""}</div>` : list.length ? noHit("vq", `合う${b ? "メーカー" : "問屋"}はありません`) : "") + (vundo ? `<p class="bare">${btn("vback", "まとめたのを取り消す", "undo")}</p>` : "") + `<div class="ask">${btn("vadd", `＋ ${b ? "メーカー" : "問屋"}を足す`, "sub2")}</div>`;
   $("vwill").textContent = vsaid || (b ? `メーカー ${brands.length}` : `問屋 ${houses.length}`);
 }
 // 探す字が変わったとき。選んだ相手が一覧から外れたら、一覧の初めの相手を選ぶ

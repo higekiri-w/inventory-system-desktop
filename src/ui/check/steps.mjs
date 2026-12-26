@@ -249,14 +249,16 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("vq"), "はな");
   assert.equal(head(), "はな服飾");
   put($("vq"), "<b>無い</b>");
-  assert.equal($("vpane").textContent, "見つかりません<b>無い</b>＋ メーカーを足す");
+  assert.equal($("vpane").textContent, "合うメーカーはありません<b>無い</b>＋ メーカーを足す");
+  assert.equal($("vlist").textContent, "「<b>無い</b>」に合うメーカーはありません。");
   put($("vq"), "");
   assert.equal(head(), $("vlist").querySelector(".cur").dataset.name);
   put($("vq"), "無い");
   click($("vh"));
   assert.equal(head(), "みどり糸店");
   put($("vq"), "無い");
-  assert.equal($("vpane").textContent, "見つかりません無い＋ 問屋を足す");
+  assert.equal($("vpane").textContent, "合う問屋はありません無い＋ 問屋を足す");
+  assert.equal($("vlist").textContent, "「無い」に合う問屋はありません。");
 }
 {
   // 棚に今ある数を打って Enter を押す
@@ -885,12 +887,15 @@ function typeNew({ $, click, nav, row, put, w }) {
   const { $, nav, press, row, put, enter } = await open();
   nav("商品");
   row("list", "赤");
+  const none = "この番号の商品は、登録されていません";
   put($("q"), "9999999999994");
-  assert.equal($("gpane").textContent, "見つかりません9999999999994");
+  assert.equal($("gpane").textContent, `${none}9999999999994`);
   enter($("q"));
-  assert.equal($("gpane").textContent, "見つかりません9999999999994");
+  assert.equal($("gpane").textContent, `${none}9999999999994`);
+  assert.equal($("list").textContent, "この番号の商品はありません。");
   put($("q"), "<b>赤</b>"); // 打った字は、字のまま出す
-  assert.equal($("gpane").textContent, "見つかりません<b>赤</b>");
+  assert.equal($("gpane").textContent, "合う商品はありません<b>赤</b>");
+  assert.equal($("list").textContent, "「<b>赤</b>」に合う商品はありません。");
   // 番号の一部だけが合う商品は、一覧に並んでいても選ばない
   put($("q"), "2900000");
   const some = $("list").textContent;
@@ -898,16 +903,19 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("q"), "29000000");
   for (let k = 0; k < 2; k++) {
     assert.equal($("list").textContent, some);
-    assert.equal($("gpane").textContent, "見つかりません29000000");
+    assert.equal($("gpane").textContent, `${none}29000000`);
     enter($("q"));
   }
   put($("q"), "2900000000001");
   enter($("q"));
   assert.match($("gpane").textContent, /2900000000001/);
   put($("nmin"), 99999);
-  assert.equal($("gpane").textContent, "見つかりません2900000000001");
+  // 店に在る番号は、絞り込みで外れていても「登録されていません」と言わない
+  assert.equal($("gpane").textContent, "合う商品はありません2900000000001");
+  assert.equal($("list").textContent, "「2900000000001」に合う商品はありません。");
   put($("q"), "");
-  assert.equal($("gpane").textContent, "見つかりません");
+  assert.equal($("gpane").textContent, "合う商品はありません");
+  assert.equal($("list").textContent, "合う商品はありません。");
   put($("q"), "2900000000001");
   press("nchips", "99999円から");
   assert.match($("gpane").textContent, /2900000000001/);
@@ -940,7 +948,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("gpane", "この備考にする");
   for (const [no, found] of [
     ["2900000000001", /^コットン糸 赤/],
-    ["29000000", /^見つかりません29000000$/],
+    ["29000000", /^この番号の商品は、登録されていません29000000$/],
   ]) {
     put($("q"), no);
     enter($("q"));
