@@ -138,7 +138,7 @@ fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bo
 
 #### search_products コマンド
 
-**処理ステップ**: biz::product_service::search_products()を呼ぶ。`supplier_id` / `include_unassigned` は UI-14 の取引先 filter としてそのまま BIZ-01 wrapper を通し、抽出判断は IO-01 が所有する（SPEC-PRVB-D1）。
+**処理ステップ**: biz::product_service::search_products()を呼ぶ。`supplier_id` / `include_unassigned` は取引先の絞り込みとしてそのまま BIZ-01 wrapper を通し、抽出判断は IO-01 が所有する（SPEC-PRVB-D1）。
 
 #### list_departments コマンド
 
@@ -157,11 +157,11 @@ fn list_departments(state: State<AppState>) -> Result<Vec<Department>, CmdError>
 3. 部門選択用の項目を返す。
 4. Err(BizError) → CmdErrorに変換して返す
 
-**設計判断**: UI-01a の部門フィルタは、検索結果の現在ページから候補を派生しない。候補は departments 初期データ 21 件を正とし、`product_repo::list_departments` を BIZ 経由で公開する。
+**設計判断**: 部門の候補は、検索結果の 1 ページから作らない。departments 初期データ 21 件を正とし、`product_repo::list_departments` を BIZ 経由で公開する。
 
 #### list_suppliers コマンド
 
-**関数要求**: UI-01b の取引先選択候補として、取引先マスタ全件を取得する。
+**関数要求**: 取引先マスタ全件を取得する。
 
 **シグネチャ（Tauriコマンド）**:
 ```
@@ -176,7 +176,7 @@ fn list_suppliers(state: State<AppState>) -> Result<Vec<Supplier>, CmdError>
 3. Ok → `Vec<Supplier>` をそのまま返す
 4. Err(BizError) → CmdErrorに変換して返す
 
-**設計判断（SPEC-PRV-D6）**: UI-01b / UI-14 の取引先候補は complete master data から取得する。初回 UI-01b で保留した `find_or_create_supplier` の公開境界は、本 Design Phase で `create_supplier` CMD として消化する。
+**設計判断（SPEC-PRV-D6）**: 候補の一覧は、取引先マスタの全件を正とする。新しい取引先は `create_supplier` が作る。
 
 #### revise_product_price コマンド（SPEC-PRV-D5 / REQ-105）
 

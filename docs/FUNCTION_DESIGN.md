@@ -85,7 +85,9 @@
 
 ### UI層
 
-画面の設計書は、画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。
+- [画面: 商品と取引先を読む](function-design/50-ui-read.md) — 開くときの読み方、値の形、まだ使えない所、行の数、選ぶ商品（UI-READ-D1〜D7）
+
+ほかの画面の設計書は、その画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。
 
 ### トレーサビリティ
 - [REQ トレーサビリティマトリクス](function-design/90-traceability.md) — AUTO-GENERATED（`cd src-tauri && cargo run --bin generate_traceability` で再生成。REQ ↔ 設計書 ↔ テスト対応表、`-- --check` が CI / pre-push の drift gate）
