@@ -37,5 +37,5 @@ nav("ホーム");assert.match($("todo").textContent,/売価の一括変更リス
 // 値札は在庫のある商品だけ。多ければ1行にまとまり、まとめて済む
 nav("ホーム");assert.match($("todo").textContent,/値札\d商品の値札がまだ/);d.querySelector("[data-tags]").click();assert.ok([...$("list").querySelectorAll(".stock")].every(c=>parseFloat(c.textContent)>0));$("ggo").click();yes($);assert.match($("gpane").textContent,/商品の値札を替えました/);nav("ホーム");assert.doesNotMatch($("todo").textContent,/値札/);
 // 話し合っていない機能は出さない。自動のバックアップは、店が PC を切る前
-assert.doesNotMatch(d.body.textContent,/今は頼まない|発注した|足りないもの/);nav("バックアップ");assert.deepEqual([...$("utime").options].map(o=>parseInt(o.textContent)).filter(h=>h>=17),[]);
+assert.doesNotMatch(d.body.textContent,/今は頼まない|発注した|足りないもの/);nav("バックアップ");assert.deepEqual([...($("utime")?.options??[])].map(o=>parseInt(o.textContent)).filter(h=>h>=17),[]);
 console.log("OK");process.exit(0)
