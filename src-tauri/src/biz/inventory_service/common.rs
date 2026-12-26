@@ -5,7 +5,7 @@ use crate::biz::unit_amount::{format_length_m, stock_unit_kind, StockUnitKind};
 use crate::biz::BizError;
 use crate::constants::MAX_STOCK_QUANTITY;
 use crate::db::inventory_repo::{self, MovementType, NewMovement, ReferenceType};
-use crate::db::product_repo::{self, ProductStockUnit};
+use crate::db::product_repo::{self, ProductStockUnit, ProductUpdates};
 use sha2::{Digest, Sha256};
 
 /// 冪等性キーの最大長（UUID v4 = 36文字だが、余裕を持って255）
@@ -137,6 +137,18 @@ pub(crate) fn apply_stock_change(
     // 1. 商品存在確認
     let product = product_repo::find_by_product_code(conn, product_code)?
         .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
+
+    // 売り切れの後に入った品には、今の売価の値札が付いている（37 の D3）
+    let most_stock = product
+        .stock_range_high
+        .unwrap_or(product.product.stock_quantity);
+    if quantity > 0 && most_stock <= 0 {
+        let updates = ProductUpdates {
+            old_tag_price: Some(None),
+            ..Default::default()
+        };
+        product_repo::update_product(conn, product_code, &updates)?;
+    }
 
     // 2. movement を仮の stock_after（今の写し）で INSERT
     let movement_id = inventory_repo::insert_movement(

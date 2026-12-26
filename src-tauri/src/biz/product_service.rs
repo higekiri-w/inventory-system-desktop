@@ -376,24 +376,34 @@ pub fn update_product(
     product_code: &str,
     req: &ProductUpdateRequest,
 ) -> Result<ProductUpdateResult, BizError> {
-    // 1. 既存商品の取得
-    let existing = product_repo::find_by_product_code(conn, product_code)?
-        .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
-
-    // 2. バリデーション
-    validate_update_request(req, existing.product.stock_unit, conn)?;
-
-    // 3. BEGIN
     let tx = conn
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    let result = update_product_in(&tx, product_code, req)?;
+    tx.commit()
+        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    Ok(result)
+}
+
+/// 開いている TX の中で商品を直す（30 §4.4）。確定は呼出元
+pub(super) fn update_product_in(
+    tx: &rusqlite::Transaction<'_>,
+    product_code: &str,
+    req: &ProductUpdateRequest,
+) -> Result<ProductUpdateResult, BizError> {
+    // 1. 既存商品の取得
+    let existing = product_repo::find_by_product_code(tx, product_code)?
+        .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
+
+    // 2. バリデーション
+    validate_update_request(req, existing.product.stock_unit, tx)?;
 
     // JAN を直す（30 §4.4）。外したときは、店内コードが無ければ付ける。付けた店内コードは JAN を入れても残す
     let own = &existing.product;
     let new_instore_code = match &req.jan_code {
         Some(jan) if *jan != own.jan_code && (jan.is_some() || own.instore_code.is_none()) => {
             settle_number(
-                &tx,
+                tx,
                 jan.as_deref(),
                 req.confirmed_candidate_keys.as_deref(),
                 req.department_id.unwrap_or(own.department_id),
@@ -420,7 +430,7 @@ pub fn update_product(
             old_cost_centi: existing.product.cost_price_centi,
             new_cost_centi,
         };
-        product_repo::insert_price_history(&tx, &history)?;
+        product_repo::insert_price_history(tx, &history)?;
     }
 
     #[cfg(test)]
@@ -444,9 +454,12 @@ pub fn update_product(
         stock_unit: req
             .stock_unit
             .filter(|unit| *unit != existing.product.stock_unit),
+        old_tag_price: selling_changed
+            .then(|| old_tag_after(tx, product_code, new_selling))
+            .transpose()?,
         ..Default::default()
     };
-    product_repo::update_product(&tx, product_code, &updates)?;
+    product_repo::update_product(tx, product_code, &updates)?;
 
     // 6. 操作ログ
     // 変えた field ごとの変更前後をJSON記録（30-biz-product-service.md §4.4 ステップ6・BIZ-01-D7）
@@ -515,13 +528,23 @@ pub fn update_product(
         summary: format!("商品を更新しました: {}", existing.product.name),
         detail_json: Some(serde_json::Value::Object(changes).to_string()),
     };
-    system_repo::insert_operation_log(&tx, &log)?;
-
-    // 7. COMMIT
-    tx.commit()
-        .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
+    system_repo::insert_operation_log(tx, &log)?;
 
     Ok(ProductUpdateResult { warnings: vec![] })
+}
+
+/// 売価を直した後に、まだ貼ってある前の値札の額（37 の D3）。替える値札が無ければ None。
+/// 売価を書く前に、売価が変わるときだけ呼ぶ
+fn old_tag_after(
+    conn: &DbConnection,
+    product_code: &str,
+    new_selling: i64,
+) -> Result<Option<i64>, BizError> {
+    let products = product_repo::list_register_products(conn, Some(product_code))?;
+    let product = products.first().ok_or(DbError::NotFound)?;
+    let on_shelf = product.old_tag_price.unwrap_or(product.selling_price);
+    let waits = product.most_stock > 0 && on_shelf != 0 && on_shelf != new_selling;
+    Ok(waits.then_some(on_shelf))
 }
 
 /// 売価・原価だけを安全に改定し、未紐付けの場合だけ取引先を補完する。
@@ -595,6 +618,9 @@ fn revise_price_in(
         selling_price: selling_changed.then_some(input.new_selling_price),
         cost_price_centi: cost_changed.then_some(input.new_cost_price_centi),
         supplier_id: supplier_assigned.then_some(input.assign_supplier_id),
+        old_tag_price: selling_changed
+            .then(|| old_tag_after(tx, &input.product_code, input.new_selling_price))
+            .transpose()?,
         ..Default::default()
     };
     product_repo::update_product(tx, &input.product_code, &updates)?;
