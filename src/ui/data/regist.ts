@@ -1,19 +1,8 @@
 // メーカーと問屋の記録と、登録で出す番号
-import { SCENE } from "../state";
 import type { Brand, House } from "./types";
 
-export const houses: House[] = [
-  { name: "みどり糸店", close: "20日" },
-  { name: "さくら手芸", close: "月末" },
-];
-export const brands: Brand[] = [
-  { name: "みどり糸", house: "みどり糸店" },
-  { name: "竹針工房", house: "みどり糸店" },
-  { name: "あさひ金具", house: "みどり糸店" },
-  { name: "はな服飾", house: "さくら手芸" },
-  { name: "ひかり産業", house: "" },
-];
-if (SCENE === "empty") houses.length = brands.length = 0;
+export const houses: House[] = [];
+export const brands: Brand[] = [];
 export const houseOf = (brand: string) => brands.find((b) => b.name === brand)?.house ?? "";
 /** 年内に払う分の境の日。無ければ 31 */
 export const lateCut = (house: string) =>

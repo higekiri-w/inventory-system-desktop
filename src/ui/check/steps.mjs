@@ -240,6 +240,25 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("仕入れ");
 }
 {
+  // 取引先を探して無ければ、前の相手を右に残さない。ほかの相手が見つかれば、その初めの相手を選ぶ
+  const { $, click, nav, press, row, put } = await open();
+  nav("取引先");
+  const head = () => $("vpane").querySelector("h2").textContent;
+  row("vlist", "みどり糸");
+  press("vpane", "ほかのメーカーとまとめる");
+  put($("vq"), "はな");
+  assert.equal(head(), "はな服飾");
+  put($("vq"), "<b>無い</b>");
+  assert.equal($("vpane").textContent, "見つかりません<b>無い</b>＋ メーカーを足す");
+  put($("vq"), "");
+  assert.equal(head(), $("vlist").querySelector(".cur").dataset.name);
+  put($("vq"), "無い");
+  click($("vh"));
+  assert.equal(head(), "みどり糸店");
+  put($("vq"), "無い");
+  assert.equal($("vpane").textContent, "見つかりません無い＋ 問屋を足す");
+}
+{
   // 棚に今ある数を打って Enter を押す
   const { $, nav, press, row, put, enter } = await open();
   nav("売上");
@@ -860,6 +879,103 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("upane", "入れ直す");
   nav("仕入れ");
   assert.match($("blist").textContent, /商品がない/);
+}
+{
+  // 見つからない間は、前に選んだ商品を右に残さず、見つからないことと打った字を出す。探す字を消すと、初めの商品を選ぶ
+  const { $, nav, press, row, put, enter } = await open();
+  nav("商品");
+  row("list", "赤");
+  put($("q"), "9999999999994");
+  assert.equal($("gpane").textContent, "見つかりません9999999999994");
+  enter($("q"));
+  assert.equal($("gpane").textContent, "見つかりません9999999999994");
+  put($("q"), "<b>赤</b>"); // 打った字は、字のまま出す
+  assert.equal($("gpane").textContent, "見つかりません<b>赤</b>");
+  // 番号の一部だけが合う商品は、一覧に並んでいても選ばない
+  put($("q"), "2900000");
+  const some = $("list").textContent;
+  assert.ok($("gpane").querySelector(".jan"));
+  put($("q"), "29000000");
+  for (let k = 0; k < 2; k++) {
+    assert.equal($("list").textContent, some);
+    assert.equal($("gpane").textContent, "見つかりません29000000");
+    enter($("q"));
+  }
+  put($("q"), "2900000000001");
+  enter($("q"));
+  assert.match($("gpane").textContent, /2900000000001/);
+  put($("nmin"), 99999);
+  assert.equal($("gpane").textContent, "見つかりません2900000000001");
+  put($("q"), "");
+  assert.equal($("gpane").textContent, "見つかりません");
+  put($("q"), "2900000000001");
+  press("nchips", "99999円から");
+  assert.match($("gpane").textContent, /2900000000001/);
+}
+{
+  // 読んだ番号の商品が絞り込みで外れていれば、Enter で絞り込みを外して出す。端の矢印は、今の行を見せる
+  const { w, $, nav, click, press, put, enter } = await open();
+  const names = () => [...$("list").children].map((r) => r.dataset.name);
+  const cur = () => $("list").querySelector(".cur")?.dataset.name;
+  const set = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change"));
+  };
+  nav("商品");
+  click($("nopen"));
+  set("nstock", "zero");
+  put($("nmaker"), "みどり");
+  put($("q"), "2900000000001");
+  assert.equal($("nstock").value, "zero");
+  enter($("q"));
+  assert.equal(cur(), "コットン糸 赤");
+  assert.match($("gpane").textContent, /^コットン糸 赤/);
+  assert.equal(`${$("nstock").value}${$("nmaker").value}${$("gpane").hidden}`, "false");
+  // 矢印で隣を見ても、Enter で、読んだ番号の商品へ戻る。無い番号なら、見つからないと出す。開いた絞り込みは閉じる
+  const down = () =>
+    $("q").dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  put($("q"), "綿テープ");
+  press("gpane", "備考を書く");
+  put($("gpane").querySelector("[data-note]"), "2900000000001");
+  press("gpane", "この備考にする");
+  for (const [no, found] of [
+    ["2900000000001", /^コットン糸 赤/],
+    ["29000000", /^見つかりません29000000$/],
+  ]) {
+    put($("q"), no);
+    enter($("q"));
+    assert.match($("gpane").textContent, found);
+    down();
+    assert.doesNotMatch($("gpane").textContent, found);
+    click($("nopen"));
+    enter($("q"));
+    assert.match($("gpane").textContent, found);
+    assert.equal($("gpane").hidden, false);
+  }
+  put($("q"), "2900000000001");
+  put($("q"), "");
+  set("gsort", "low");
+  assert.equal(cur(), "コットン糸 赤");
+  for (const k of ["ArrowDown", "ArrowUp"]) {
+    for (let n = 0; n <= names().length; n++)
+      $("q").dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true }));
+    assert.equal(cur(), names().at(k === "ArrowDown" ? -1 : 0));
+  }
+  set("ngone", "all");
+  put($("q"), "藤色");
+  const gone = $("gpane").querySelector(".jan").textContent;
+  set("ngone", "");
+  // 廃番の商品も、番号を読めば印つきで出る。ホームの探す欄からも同じ
+  for (const [go, box] of [
+    ["商品", "q"],
+    ["ホーム", "hq"],
+  ]) {
+    nav(go);
+    put($(box), gone);
+    enter($(box));
+    assert.equal(cur(), "コットン糸 藤色");
+    assert.match($("gpane").textContent, /^コットン糸 藤色廃番/);
+  }
 }
 {
   // 開いている途中が終わると、ホームが出る

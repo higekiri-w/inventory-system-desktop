@@ -11,9 +11,9 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { Btn, Err, H2, List, Pane, SearchBox, dataOf, view } from "../parts";
+import { Btn, Err, H2, List, Missing, Pane, SearchBox, Slim, dataOf, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
-import { S } from "../state";
+import { S, on } from "../state";
 
 S.vmerge = null;
 S.vundo = null;
@@ -21,7 +21,6 @@ S.vnew = false;
 let brand = true; // メーカーを見ている。false は問屋
 let picked: string | undefined = brands.at(0)?.name;
 let said = "";
-let query = "";
 /** 名前の欄のエラー */
 let bad: string | undefined;
 /** 取り消すボタンを出すか。右の面を作り直すときに決める */
@@ -29,6 +28,7 @@ let undoable = false;
 const vendorView = view();
 
 const list = (): { name: string }[] => (brand ? brands : houses);
+const hit = (x: { name: string }) => plain(x.name).includes(plain($("vq").value));
 const now = () => list().find((x) => x.name === picked);
 const used = (n: string) =>
   brand ? all().filter((i) => i.supplier === n).length : brands.filter((b) => b.house === n).length;
@@ -40,9 +40,18 @@ const close = () => {
 export function vpaint() {
   bad = undefined;
   undoable = !!S.vundo;
-  query = plain($("vq").value);
+  picked ??= list().find(hit)?.name;
   vendorView.redraw();
 }
+/** 探す字が変わったとき。選んだ相手が一覧から外れたら、一覧の初めの相手を選ぶ */
+const refind = () => {
+  if (!list().some((x) => x.name === picked && hit(x))) {
+    picked = undefined;
+    S.vmerge = S.vundo = null;
+    said = "";
+  }
+  vpaint();
+};
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
   close();
@@ -76,8 +85,8 @@ function Heads() {
       {n > 0 && (
         <Fragment key={n}>
           <th>{brand ? "メーカー" : "問屋"}</th>
-          <th>{brand ? "いつもの問屋" : "締め日"}</th>
-          <th className="num">{brand ? "商品" : "メーカー"}</th>
+          <th>{!brand ? "締め日" : on("house") && "いつもの問屋"}</th>
+          <th className="num">{brand ? "商品" : on("house") && "メーカー"}</th>
         </Fragment>
       )}
     </tr>
@@ -86,9 +95,9 @@ function Heads() {
 function Rows() {
   const n = vendorView.useKey();
   const all = brand
-    ? brands.map((b) => ({ name: b.name, tie: b.house || "直接" }))
+    ? brands.map((b) => ({ name: b.name, tie: on("house") && (b.house || "直接") }))
     : houses.map((h) => ({ name: h.name, tie: h.close }));
-  const v = n ? all.filter((x) => plain(x.name).includes(query)) : [];
+  const v = n ? all.filter(hit) : [];
   return (
     <List
       id="vlist"
@@ -109,7 +118,7 @@ function Rows() {
               <button className="pick">{x.name}</button>
             </td>
             <td>{x.tie}</td>
-            <td className="num">{used(x.name)}</td>
+            <td className="num">{(brand || on("house")) && used(x.name)}</td>
           </tr>
         ))}
         {n > 0 && !v.length && (
@@ -177,6 +186,13 @@ const One = ({ name }: { name: string }) => {
   const ties = brand
     ? [...houses.map((h) => h.name), "直接"]
     : ["20日", "月末", "12月分は翌年", "締め日なし"];
+  if (!on("vendorEdit"))
+    return (
+      <>
+        <H2>{name}</H2>
+        <Slim rows={[brand ? ["商品", uses(name)] : ["締め日", tie]]} />
+      </>
+    );
   return (
     <>
       <H2>{name}</H2>
@@ -216,7 +232,7 @@ function Body() {
   if (S.vnew) return <New />;
   return (
     <>
-      {x && <One name={x.name} />}
+      {x ? <One name={x.name} /> : list().length > 0 && <Missing id="vq" />}
       {undoable && (
         <p className="bare">
           <Btn act="vback" cls="undo">
@@ -224,9 +240,11 @@ function Body() {
           </Btn>
         </p>
       )}
-      <div className="ask">
-        <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
-      </div>
+      {on("vendorEdit") && (
+        <div className="ask">
+          <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
+        </div>
+      )}
     </>
   );
 }
@@ -356,7 +374,7 @@ export const Vendor = () => (
           autoComplete="off"
           placeholder="名前で探す"
           aria-label="取引先を探す"
-          onInput={vpaint}
+          onInput={refind}
         />
         <div className="seg">
           <Kind id="vb" on={true}>

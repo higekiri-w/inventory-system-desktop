@@ -14,7 +14,7 @@ import { rrest } from "./backup";
 import { kfull } from "./bulk";
 import { isLow } from "./config";
 import { ineeds, inowText, iready } from "./file";
-import { refind, setFind } from "./goods";
+import { lookUp, refind, setFind } from "./goods";
 import { lrest, lrows } from "./link";
 import { xrows, xsum } from "./reprice";
 import { stale, stotal } from "./sales";
@@ -423,6 +423,7 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
   goTo(NAV("goods"), "in");
   setFind(v);
   refind();
+  lookUp();
 }
 export const Home = () => (
   <main id="home" className="split" hidden>

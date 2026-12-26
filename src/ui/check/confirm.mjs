@@ -1134,7 +1134,7 @@ const SCENES = {
     press("gpane", "登録の内容を直す");
     put($("rcost"), 97);
     click($("rgo"));
-    again("gpane", /原価97円/);
+    again("gpane", /原価（税抜）97円/);
     sell("コットン糸 白", 510);
     tags();
     left(0);
