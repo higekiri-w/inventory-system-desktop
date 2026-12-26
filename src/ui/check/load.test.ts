@@ -768,7 +768,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     expect(rest).toEqual([]);
     screens[text(b)] = `${text($("trail"))}: ${text(m).slice(0, 7)}`;
     for (const x of document.querySelectorAll("#bar button, main button"))
-      if (seen(x)) buttons.add(text(x));
+      if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
   }
   nav("商品");
   expect($("q").placeholder).toBe("名前、色、番号で探す"); // 備考は、まだ読まない
@@ -790,7 +790,17 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
   expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(9);
   expect([...buttons].sort()).toEqual(
     [
-      ...["×", "絞り込み・並び", "糸 00001", "糸 00002", "メーカー", "問屋", "見本社", "空の社"],
+      ...[
+        "メニュー",
+        "×",
+        "絞り込み・並び",
+        "糸 00001",
+        "糸 00002",
+        "メーカー",
+        "問屋",
+        "見本社",
+        "空の社",
+      ],
       // 取引先は、裏側へ書ける（partner.test.ts）
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "直接"],
       ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],

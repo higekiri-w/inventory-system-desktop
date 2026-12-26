@@ -101,6 +101,16 @@ const dept = (b: Bill, l: SaleLine) =>
 const pay = (b: Bill) => b.pay;
 /** 登録しかけの商品は除く */
 const named = (name?: string): Item | undefined => all().find((i) => i.name === name);
+const unitOf = (name: string) =>
+  !name
+    ? ""
+    : (named(name)?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本"));
+const each = (l: { yen: number; n: number }) => yen(Math.round(l.yen / l.n));
+/** 右の枠の商品の名と、1 つでなければ、その下に「750円 × 10玉」 */
+const counted = (b: Bill, l: SaleLine, name: string) =>
+  Math.abs(l.n) === 1
+    ? name
+    : `${name}\n${each(l)} × ${Math.abs(l.n)}${unitOf(b.item?.name ?? l.name)}`;
 
 interface Sold {
   name: string;
@@ -121,9 +131,7 @@ function goodsSold(x: Bills) {
       const r = m.get(key) ?? {
         name: key,
         no: i?.no ?? JANS[name.split(" ")[0]] ?? "",
-        unit: !name
-          ? ""
-          : (i?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本")),
+        unit: unitOf(name),
         n: 0,
         yen: 0,
         dept: dept(b, l),
@@ -286,11 +294,27 @@ function Steps() {
 }
 
 // ---- 上の帯
+/** ほかの日を開く。見方と、商品ごとの探す言葉はそのまま */
+function toDay(x: Day) {
+  turnTo(x);
+  if (!byGoods) $("sq").value = "";
+  spaint();
+}
+const NOW = { day: "今日", month: "今月", year: "今年" };
+/** 今日・今月・今年へ戻る */
+function toNow() {
+  if (per === "day") toDay(today);
+  else {
+    [cy, cm] = [2026, 12];
+    spaint();
+  }
+  $("sprev").focus();
+}
 /** 日・月・年を 1 つ動かす。1 で前へ、-1 で次へ */
 function move(back: 1 | -1) {
   if (per === "day") {
-    turnTo(days[days.indexOf(day0) + back]);
-    if (!byGoods) $("sq").value = "";
+    toDay(days[days.indexOf(day0) + back]);
+    return;
   } else if (per === "year") cy -= back;
   else {
     const t = new Date(cy, cm - 1 - back, 1);
@@ -334,6 +358,7 @@ function Head() {
   const at = days.indexOf(day0);
   const pressed = (v: boolean) => (on ? v : undefined);
   const end = (y: number, m: number) => cy === y && (per === "year" || cm === m);
+  const last = per === "day" ? at === 0 : end(2026, 12);
   return (
     <header>
       <div className="days">
@@ -365,12 +390,15 @@ function Head() {
         <button
           id="snext"
           hidden={wide()}
-          disabled={on && (per === "day" ? at === 0 : end(2026, 12))}
+          disabled={on && last}
           onClick={() => {
             move(-1);
           }}
         >
           {on && (per === "day" ? "次の日 ›" : "次 ›")}
+        </button>
+        <button id="stoday" hidden={wide()} disabled={on && last} onClick={toNow}>
+          {on && NOW[per]}
         </button>
         <button
           id="ssum"
@@ -611,7 +639,7 @@ const COUNT = { fontSize: 20 };
 const PAY = { paddingLeft: 10 };
 const Empty = ({ children }: { children: string }) => (
   <tr>
-    <td colSpan={6}>{children}</td>
+    <td colSpan={5}>{children}</td>
   </tr>
 );
 function GoodsLines({ label }: { label: string }) {
@@ -627,7 +655,7 @@ function GoodsLines({ label }: { label: string }) {
       <td className="opt jan" style={{ fontSize: 16 }}>
         {x.no || "—"}
       </td>
-      <td className="num">{x.n ? yen(Math.round(x.yen / x.n)) : "—"}</td>
+      <td className="num">{x.n ? each(x) : "—"}</td>
       <td className="num">
         <b style={COUNT}>{neg(x.n)}</b>
       </td>
@@ -652,7 +680,7 @@ function Line({ b, k, dated }: { b: Bill; k: number; dated: boolean }) {
           {k ? l.name : bname(b)}
         </button>
       </td>
-      <td className="num">{known ? yen(Math.round(l.yen / l.n)) : "—"}</td>
+      <td className="num opt">{known ? each(l) : "—"}</td>
       <td className="num">
         <b style={COUNT}>{known ? neg(l.n) : "—"}</b>
       </td>
@@ -688,7 +716,7 @@ function BillLines({ dated }: { dated: boolean }) {
       {!list.length && <Empty>{finding() ? "見つかりません。" : "会計はまだありません。"}</Empty>}
       {more > 0 && (
         <tr>
-          <td colSpan={7}>
+          <td colSpan={5}>
             {`ほかの日に${more}件あります。`}
             <button type="button" className="tlink2" data-sall="1" style={{ marginLeft: 14 }}>
               全部の日から探す
@@ -730,7 +758,7 @@ const BillCols = () => (
   <>
     <col className="q1" />
     <col />
-    <col className="q3" />
+    <col className="q3 opt" />
     <col className="q4" />
     <col className="q5 opt3" />
     <col className="q6" />
@@ -751,7 +779,7 @@ const BillHead = ({ dated }: { dated: boolean }) => (
   <>
     <th>{dated ? "日" : "時刻"}</th>
     <th>商品</th>
-    <th className="num">単価</th>
+    <th className="num opt">単価</th>
     <th className="num">数</th>
     <th className="opt3" style={PAY}>
       支払い
@@ -912,7 +940,7 @@ function Returned({ b }: { b: Bill }) {
       <Slim
         rows={[
           ...b.lines.map((l): [string, string] => [
-            `${lword(b, l)}　${l.name}${Math.abs(l.n) > 1 ? ` ×${Math.abs(l.n)}` : ""}`,
+            counted(b, l, `${lword(b, l)}　${l.name}`),
             yen(l.yen),
           ]),
           ["元の会計", b.from],
@@ -1021,7 +1049,7 @@ function OneBill({ b }: { b: Bill }) {
       <Slim
         rows={[
           ...b.lines.map((l, k): [string, string] => [
-            `${k ? l.name : bname(b)}${l.name || b.item ? ` ×${l.n}` : ""}`,
+            counted(b, l, k ? l.name : bname(b)),
             yen(l.yen),
           ]),
           ...(i ? [["店の在庫", `${have(i)}${i.unit}`] satisfies [string, string]] : []),

@@ -502,7 +502,7 @@ function Choose() {
         <SearchBox
           id="xq"
           autoComplete="off"
-          placeholder="読む、名前か番号を打つ"
+          placeholder="読む、名前、番号"
           aria-label="変える商品を探す"
           onInput={findHits}
           onKeyDown={findKey}

@@ -93,7 +93,7 @@ function typeNew({ $, click, nav, row, put, w }) {
     });
   assert.equal($("pane").querySelector("h2").textContent, name);
   press("pane", "売価を変える");
-  press("pane", "値札を替えた");
+  press("pane", "値札を貼った");
   nav("ホーム");
 }
 {
@@ -537,11 +537,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   row("rows", ZIP);
   press("pane", "売価を変える");
   put(box("price"), "");
-  press("pane", "値札を替えた");
+  press("pane", "値札を貼った");
   press("pane", "伝票");
   press("pane", "やめる");
   put(box("price"), 170);
-  press("pane", "値札を替えた");
+  press("pane", "値札を貼った");
   press("pane", "原価が違う");
   for (const v of ["", 9999999]) {
     put(box("cost"), v);

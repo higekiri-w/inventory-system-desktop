@@ -1,0 +1,213 @@
+// 外側の形（D-208）: check24.mjs が通らない境と、ほかの操作との重なり。下絵とアプリで比べ、決まりは両方で確かめる
+import assert from "node:assert";
+import { open } from "./open.mjs";
+
+const eq = assert.strictEqual;
+/** 決まった幅の窓で開いた画面。size は窓の大きさを変え、その後の画面も記録に残す */
+async function at(width, scene = "") {
+  const x = await open(scene, undefined, width);
+  const { w, d, $ } = x;
+  const key = (k, e = d.activeElement) =>
+    e.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  return {
+    ...x,
+    key,
+    size(W, H = 700) {
+      w.happyDOM.setViewport({ width: W, height: H });
+      w.dispatchEvent(new w.Event("resize"));
+      key("Shift", d.body); // 窓の event は記録に残らないので、何もしないキーで 1 行残す
+    },
+    shape: () => ["float", "shut"].filter((c) => d.body.classList.contains(c)).join(),
+    now: () => Number($("grip").getAttribute("aria-valuenow")),
+    point: (t, x, button = 0) =>
+      $("grip").dispatchEvent(new w.MouseEvent(t, { clientX: x, button, bubbles: true })),
+  };
+}
+const SCENES = [
+  async function 窓の幅の境とメニュー() {
+    const { $, d, size, shape, click, key, nav } = await at(1280);
+    eq(shape(), "");
+    size(1279);
+    eq(shape(), "float,shut");
+    key("Escape", d.body); // 閉じているときの Esc は何もしない
+    click($("menub"));
+    eq($("menub").getAttribute("aria-expanded"), "true");
+    size(1200); // 重ねて開いたまま、狭いままで大きさを変えても閉じない
+    eq(shape(), "float");
+    $("hq").focus();
+    eq(shape(), "float,shut", "メニューの外へ移ると閉じる");
+    eq(d.activeElement.id, "hq", "移った先の焦点は取らない");
+    click($("menub"));
+    click(d.querySelector("#home h2")); // 押せる物の無い所を押す
+    eq(shape(), "float,shut");
+    size(1280);
+    eq(shape(), "");
+    size(1000);
+    click($("menub"));
+    size(1366);
+    size(1000);
+    eq(shape(), "float,shut", "広げて戻すと、重ねて開いた形は残らない");
+    size(1280);
+    d.querySelector('nav [data-go="take"]').focus();
+    click($("menub"));
+    eq(d.activeElement.id, "menub", "畳むメニューの中の焦点は、ボタンへ移す");
+    nav("売上");
+    eq(shape(), "shut", "並べる広さがあれば、行き先を選んでも手で畳んだまま");
+    size(1000);
+    click($("menub"));
+    size(1280);
+    eq(shape(), "", "重ねて開いたまま広げたら、手で畳んだ後でも並べて開く");
+  },
+  async function 右の枠の幅() {
+    const x = await at(1366);
+    const { $, d, key, now, nav, size, point, click, press } = x;
+    nav("商品");
+    $("grip").focus();
+    key("ArrowUp");
+    eq(now(), 360, "上下の矢印では動かない");
+    point("pointerdown", 1000, 2);
+    point("pointermove", 900);
+    eq(now(), 360, "右のボタンでは掴まない");
+    point("pointerdown", 1000);
+    point("pointermove", 990);
+    point("lostpointercapture", 990);
+    point("pointermove", 900);
+    eq(now(), 370, "掴みが外れたら、離したのと同じ");
+    size(1280);
+    eq(
+      $("grip").getAttribute("aria-valuemax"),
+      "364",
+      "メニューを並べている間は、一覧に 720 を残す",
+    );
+    click($("menub"));
+    eq($("grip").getAttribute("aria-valuemax"), "480", "手で畳めば、一覧に残すのは 640");
+    click($("menub"));
+    size(960);
+    eq(now(), 320);
+    key("ArrowLeft", $("grip"));
+    size(1366);
+    eq(now(), 370, "出せない幅へ押しても、選んだ幅は変わらない");
+    click($("nopen"));
+    eq($("grip").parentElement.id, "goods");
+    for (const t of [
+      "仕入れ",
+      "棚卸し",
+      "在庫の履歴",
+      "取引先",
+      "バックアップ",
+      "設定",
+      "売価の一括変更",
+      "ホーム",
+    ]) {
+      nav(t);
+      eq(now(), 370, t);
+    }
+    click(d.querySelector("nav [data-c=size]"));
+    size(1366);
+    eq($("grip").getAttribute("aria-valuemax"), "450");
+    click(d.querySelector("#cpane [data-act=csize]:last-of-type"));
+    eq($("grip").getAttribute("aria-valuemax"), "480", "文字「小さい」を選ぶと、すぐに合わせ直す");
+    point("pointerdown", 1000);
+    point("pointermove", 991);
+    point("pointerup", 991);
+    size(960);
+    // まとめて登録の結果（D-215）は、一覧の場所に出る。境目は付けない
+    nav("商品を登録");
+    press("gpane", "まとめて登録");
+    const e = new x.w.Event("paste", { bubbles: true, cancelable: true });
+    const rows = [
+      ["JAN", "商品名", "メーカー", "売価", "原価", "単位", "部門", "数量"],
+      ["", "見本の糸", "みどり糸", 500, 300, "玉", "毛糸", 1],
+    ];
+    e.clipboardData = { getData: () => rows.map((r) => r.join("\t")).join("\n") };
+    d.querySelector("#klist [data-c=jan]").dispatchEvent(e);
+    click($("kgo"));
+    while ($("cgo").disabled) click($("cdlg").querySelector('[data-ok][aria-pressed="false"]'));
+    click($("cgo"));
+    eq($("kdone").hidden, false);
+    size(1000);
+    eq($("grip").closest("#bulk"), null);
+  },
+  async function 足すボタンと保存の失敗() {
+    const { $, d, nav, click, row, put } = await at(1000);
+    const hidden = () => ["more", "bnewbox", "bnew"].map((id) => $(id).hidden).join();
+    nav("仕入れ");
+    eq(hidden(), "true,false,true");
+    row("blist", "みどり糸");
+    eq(hidden(), "true,true,false");
+    click($("bnew"));
+    eq($("bulk").hidden, false);
+    nav("仕入れ");
+    row("blist", "ひかり産業12月4日"); // 済んだ仕入れ
+    eq($("box").hidden, false);
+    eq(hidden(), "true,true,true");
+    nav("商品");
+    eq(hidden(), "false,true,true");
+    click($("more"));
+    eq(hidden(), "true,true,true");
+    nav("バックアップ");
+    click(d.querySelector("[data-act=ufail]"));
+    nav("商品");
+    click(d.querySelector("#gpane [data-act=count]"));
+    put(d.querySelector("#gpane [data-job]"), 3);
+    click($("ggo"));
+    eq(d.body.classList.contains("lost"), true);
+    click($("menub"));
+    nav("売上"); // 重ねたメニューから移ろうとしても、先に聞く
+    eq($("lostgo").hidden, false);
+    eq($("goods").hidden, false);
+    click($("lostdo"));
+    eq(d.body.classList.contains("lost"), false);
+  },
+  async function 確認の窓とメニューと開けない画面() {
+    const { $, d, nav, click, row, size, shape } = await at(1366);
+    nav("仕入れ");
+    row("blist", "みどり糸");
+    size(1000);
+    click($("menub"));
+    click($("go"));
+    eq($("cdlg").open, true);
+    eq(shape(), "float,shut");
+    size(1366);
+    size(960, 600);
+    eq($("cdlg").open, true, "窓の大きさを変えても、確認の窓は開いたまま");
+    click($("menub")); // 後ろのボタンは本物では押せない。押されても、窓の中身は変わらない
+    click($("cstop"));
+    eq(d.querySelector("#box").hidden, false);
+    // 開けないときは、メニューのボタンも出さない
+    const boot = await at(1000, "#broken");
+    eq(boot.$("menub").hidden, true);
+    boot.click(boot.d.querySelector("[data-act=bootpick]"));
+    eq(boot.$("menub").hidden, true);
+    (await at(1000, "#empty")).nav("仕入れ");
+  },
+  async function 今日へ戻る() {
+    const { $, nav, click, put, row } = await at(1100);
+    nav("売上");
+    row("slist", "ウール毛糸");
+    assert.match($("spane").textContent, /750円 × 10玉/);
+    const today = $("stitle").textContent;
+    eq($("stoday").disabled, true);
+    click($("sprev"));
+    click($("ssum")); // 内訳を見ている日から
+    click($("stoday"));
+    eq($("stitle").textContent, today);
+    put($("sq"), "コットン");
+    click($("slist").querySelector("[data-sall]"));
+    eq($("stoday").hidden, true, "全部の日から探している間は出さない");
+    put($("sq"), "");
+    click($("sprev"));
+    click($("smonth"));
+    click($("sprev"));
+    click($("stoday"));
+    eq($("cmonth").value, "12");
+    click($("smode"));
+    click($("sprev"));
+    click($("stoday"));
+    eq($("cyear").value, "2026");
+    click($("sday"));
+    eq($("stoday").disabled, false, "見ていた前の日へ戻る");
+  },
+];
+await SCENES[Number(process.env.SEED)]();
+process.exit(0);

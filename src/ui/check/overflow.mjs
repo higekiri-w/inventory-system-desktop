@@ -8,10 +8,14 @@ import path from "node:path";
 import { enlarge, nameOf, screenOf, shown, tour } from "./tour.mjs"; // 出力の page では、tour.mjs の本文がそのまま入る
 
 /* global document, window -- measure から main までは、出力の page の中で動く */
+// 窓の幅と高さ、右の枠の幅（狭い窓では、出せる幅まで）
 const SIZES = [
-  [1366, 768],
-  [1280, 680],
-  [1920, 1040],
+  [960, 600, 280],
+  [960, 600, 480],
+  [1280, 680, 360],
+  [1366, 768, 360],
+  [1366, 768, 480],
+  [1920, 1040, 360],
 ];
 const TEXT = { l: "大きい", m: "ふつう", s: "小さい" };
 /** 確認の窓の題（D-207 の 7 つの操作）。1 つでも測れなければ ERROR */
@@ -227,6 +231,18 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
     [`字は BIZ UDPゴシック（数字の幅 ${digit}、76 のはず）`, Math.abs(digit - 76) < 1],
   ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
 }
+/** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
+function setPane(w, want) {
+  w.dispatchEvent(new w.Event("resize"));
+  const press = (key, n) => {
+    for (let k = 0; k < n; k++)
+      w.document
+        .getElementById("grip")
+        ?.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+  };
+  press("ArrowRight", 13);
+  press("ArrowLeft", Math.ceil((want - 280) / 16));
+}
 /** 全部を回る。open は場面を開き、resize は窓の大きさを替える */
 async function run(open, resize, fields, tell) {
   const all = new Map();
@@ -253,17 +269,18 @@ async function run(open, resize, fields, tell) {
     if (done.has(key)) return;
     done.add(key);
     const was = d.body.dataset.size;
-    for (const [wide, high] of SIZES) {
+    for (const [wide, high, pane] of SIZES) {
       await resize(w, wide, high);
       for (const [size, name] of Object.entries(TEXT)) {
         d.body.dataset.size = size;
+        setPane(w, pane);
         measure(w, fields, (level, part, what, px) => {
           if (!level || (px <= 0.5 && level !== "種類が分からない")) return;
           const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
           const x = all.get(k) ?? { px: 0, on: new Set() };
           all.set(k, x);
           if (px > x.px) Object.assign(x, { px, what });
-          x.on.add(`${wide}x${high} ${name}`);
+          x.on.add(`${wide}x${high}（枠 ${pane}）${name}`);
         });
       }
     }
@@ -391,7 +408,7 @@ fs.writeFileSync(
 <script>
 ${lib}
 const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)};
-${[measure, selfCheck, run, watch, main].join("\n")}
+${[measure, selfCheck, setPane, run, watch, main].join("\n")}
 main(...${data});
 </script>`,
 );

@@ -72,7 +72,7 @@ import { coming, few, lowLine, ruleText } from "./config";
 import { events } from "./hist";
 import { summary } from "./home";
 import { openEdit, rpaint } from "./regist";
-import { crumbs } from "./shell";
+import { Add, crumbs } from "./shell";
 
 S.adding = false;
 S.pick = items[0];
@@ -470,7 +470,7 @@ const nset = (on: boolean) => {
   gpaint();
   focusIn(on ? "npane" : "gpane", "h2");
 };
-/** 上の「＋ 商品を登録」 */
+/** 探す欄の右の「＋ 商品を登録」 */
 export function addNew() {
   done = null;
   S.adding = true;
@@ -1540,6 +1540,13 @@ export const Goods = () => (
           onKeyDown={findKey}
         />
         <Open />
+        <Add
+          id="more"
+          when={(at) => at.go === "goods" && !S.adding && on("regist")}
+          onClick={addNew}
+        >
+          ＋ 商品を登録
+        </Add>
         <Chips />
       </div>
       <div className="sheet" onScroll={further}>

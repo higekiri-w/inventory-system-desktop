@@ -9,7 +9,7 @@ import { cross } from "./cross";
 
 const here = import.meta.dirname;
 const root = path.join(here, "../../..");
-const mock = path.join(here, "mock/nimotsu-45.html");
+const mock = path.join(here, "mock/nimotsu-46.html");
 const checks = fs.readdirSync(path.join(here, "mock/checks")).sort();
 const seeds = Array.from({ length: 28 }, (_, k) => k); // 左の目次の 12 項目に 2 通りずつと、目次に無い 4 画面
 const run = promisify(execFile);
@@ -46,14 +46,23 @@ const after = ["二度押し", "まとめて登録", "全部の値札", "在庫�
   (name, scene): [string, number] => [name, scene],
 );
 
-describe("下絵 45 と同じに動く", () => {
-  it("検査は 19 本ある", () => {
-    expect(checks).toHaveLength(19);
+/** shell.mjs の場面の順 */
+const shells = [
+  "窓の幅の境とメニュー",
+  "右の枠の幅",
+  "足すボタンと保存の失敗",
+  "確認の窓とメニューと開けない画面",
+  "今日へ戻る",
+].map((name, scene): [string, number] => [name, scene]);
+
+describe("下絵 46 と同じに動く", () => {
+  it("検査は 20 本ある", () => {
+    expect(checks).toHaveLength(20);
   });
-  it.concurrent.each(checks)("検査 19 本を流し、操作のたびに同じ: %s", async (f) => {
+  it.concurrent.each(checks)("検査 20 本を流し、操作のたびに同じ: %s", async (f) => {
     await same(path.join(here, "mock/checks", f));
   });
-  it.concurrent("19 本と乱数が通らない操作のたびに同じ", async () => {
+  it.concurrent("20 本と乱数が通らない操作のたびに同じ", async () => {
     await same(path.join(here, "steps.mjs"));
   });
   it.concurrent.each(windows)("確認の窓（D-207）、操作のたびに同じ: %s", async (_, scene) => {
@@ -62,9 +71,20 @@ describe("下絵 45 と同じに動く", () => {
   it.concurrent.each(after)("決めた後（D-215）、操作のたびに同じ: %s", async (_, scene) => {
     await same(path.join(here, "after.mjs"), scene);
   });
+  it.concurrent.each(shells)("外側の形（D-208）、操作のたびに同じ: %s", async (_, scene) => {
+    await same(path.join(here, "shell.mjs"), scene);
+  });
   it.concurrent.each(seeds)("乱数の操作のたびに同じ: 種 %i", async (seed) => {
     await same(path.join(here, "walk.mjs"), seed);
   });
+});
+
+it("右の枠の幅を、開き直しても覚える（D-208）", async () => {
+  await run("node", [path.join(here, "pane.mjs"), app], { cwd: root });
+});
+
+it("外側のます目に、行と列が全部書いてある", async () => {
+  await run("node", [path.join(here, "cells.mjs"), app], { cwd: root });
 });
 
 it("CSS は、足した所を除いて下絵のまま", () => {
@@ -74,7 +94,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const mine = `  /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
   /* まだつないでいない画面と、開けない画面 */
-  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }
+  .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
 `;
   expect(css(page)).toBe(
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,

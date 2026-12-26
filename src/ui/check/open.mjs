@@ -1,4 +1,4 @@
-// steps.mjs と confirm.mjs が使う、画面を開く道具
+// steps.mjs・confirm.mjs・shell.mjs・pane.mjs が使う、画面を開く道具
 import assert from "node:assert";
 import fs from "node:fs";
 import { Window } from "happy-dom";
@@ -9,11 +9,12 @@ const script = /<script>([\s\S]*)<\/script>/.exec(html);
 
 /** 前に開いた画面。閉じ終わるのを待たないと、メモリに残る */
 let last;
-/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面、edit は見本の書き換え */
-export async function open(scene = "", edit = (js) => js) {
+/** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面、edit は見本の書き換え、store は localStorage の代わり */
+export async function open(scene = "", edit = (js) => js, width = 1024, store) {
   await last?.happyDOM.close();
-  const w = new Window({ url: `http://localhost/${scene}` });
+  const w = new Window({ url: `http://localhost/${scene}`, width });
   last = w;
+  if (store) Object.defineProperty(w, "localStorage", { value: store });
   w.document.write(html.replace(script[0], ""));
   w.print = () => {};
   new Function("window", "document", edit(script[1]))(w, w.document);

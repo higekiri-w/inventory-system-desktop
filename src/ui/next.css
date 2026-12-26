@@ -63,10 +63,10 @@
   td.arrived input.blank { border: 2px solid var(--ink); }
   td.stock { font-size: 22px; } td.was { font-size: 20px; color: var(--sub); } #rows td.stock { font-weight: 700; }
   #rows td { font-size: 20px; } #rows .was, #rows .stock, #box th.was, #box th.stock { padding-right: 12px; } #rows td:first-child { padding-left: 10px; font-weight: 700; }
-  #box .word { padding-left: 14px; } col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 76px; } col.b5 { width: 100px; }
+  #box .word { padding-left: 14px; }
   .backl { display: block; background: none; border: 0; padding: 0 0 4px; color: #0067c0; font-size: 18px; text-decoration: underline; text-underline-offset: 5px; }
   #box .find { display: flex; gap: 10px; padding-top: 4px; } #box .find input { flex: 1; min-width: 0; } #box .find button { height: 50px; padding: 0 16px; font: inherit; background: var(--side); color: inherit; border: 0; border-radius: 4px; white-space: nowrap; } #box .find button:hover { background: #d5dde6; } #box .find input { height: 50px; font-size: 20px; }
-  #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; } col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 108px; }
+  #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; }
   .pick2 { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; font-size: 20px; color: inherit; } .pick2:hover { background: #d5dde6; } .pick2 * { pointer-events: none; } .pick2 small { display: block; font-size: 16px; color: var(--sub); }
   .from { color: var(--sub); font-size: 18px; }
   .word { padding-left: 24px; font-weight: 700; white-space: nowrap; }
@@ -112,7 +112,7 @@
   .find { padding: 14px 32px 14px; }
   .find input { width: 100%; height: 56px; font-size: 24px; padding: 0 16px; border: 2px solid var(--ink); background: var(--paper); }
   .find input::placeholder { color: var(--sub); opacity: 1; }
-  col.g1 { width: 150px; } col.g2 { width: 126px; } col.g5 { width: 96px; } col.g3 { width: 90px; } col.g4 { width: 100px; }
+
   .pick { background: none; border: 0; padding: 0; font-size: 20px; text-align: left; }
   .pane .big small { font-size: 26px; font-weight: 400; margin-left: 6px; }
   .pane .ask button.main { background: #0067c0; border-color: #0067c0; color: #fff; } .pane .ask button.main:hover { background: #00549d; }
@@ -158,7 +158,7 @@
   .gone { margin-left: 8px; padding: 0 6px; border: 1px solid var(--edge); font-size: 15px; font-weight: 400; white-space: nowrap; }
   #goods .find button { flex: none; height: 50px; padding: 0 24px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-size: 20px; font-weight: 700; } #goods .find button:hover { background: #00549d; }
   .mates { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; margin-top: 14px; border-top: 2px solid var(--ink); } .mates button { display: flex; justify-content: space-between; height: 44px; align-items: center; background: none; border: 0; border-bottom: 1px solid var(--rule); padding: 0 4px; font: inherit; color: inherit; } .mates button:hover { background: #f4f8fc; } .mates button * { pointer-events: none; } .mates b { font-size: 20px; }
-  col.f1 { width: 130px; } col.f2 { width: 150px; } col.f3 { width: 150px; } col.f4 { width: 100px; }
+
   .vs { margin: 8px 0 0; table-layout: fixed; }
   .vs th, .vs td { height: 31px; padding: 0 6px 0 0; font-size: 16px; font-weight: 400; vertical-align: middle; cursor: auto; color: var(--sub); overflow-wrap: anywhere; line-height: 1.25; }
   .vs thead th { position: static; font-size: 18px; font-weight: 700; color: var(--ink); border-bottom: 1px solid var(--edge); padding-bottom: 4px; }
@@ -200,11 +200,11 @@
   #sales .find { display: flex; gap: 10px; padding: 8px 32px 12px; }
   #sales .find input { flex: 1; min-width: 0; height: 50px; font-size: 20px; }
   #sales .find button { height: 50px; padding: 0 18px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--ink); white-space: nowrap; }
-  #sales .find select { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; font-size: 18px; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #sales .find select { font-size: 17px; } #slist .word { padding-left: 10px; font-size: 17px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } col.q1 { width: 100px; } col.q3 { width: 78px; } col.q4 { width: 48px; } col.q5 { width: 76px; } col.q6 { width: 88px; } col.q7 { width: 142px; } col.j2 { width: 128px; } col.j3 { width: 84px; } col.j4 { width: 66px; } col.j5 { width: 74px; } col.j6 { width: 112px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
+  #sales .find select { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; font-size: 18px; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #sales .find select { font-size: 17px; } #slist .word { padding-left: 10px; font-size: 17px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
   #sales .find button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
   .days { display: flex; align-items: center; gap: 12px; } #stitle, #ptitle { margin: 0; font-size: 26px; min-width: 190px; text-align: center; white-space: nowrap; }
   .days button { height: 44px; padding: 0 14px; font: inherit; color: inherit; background: var(--side); border: 0; border-radius: 4px; white-space: nowrap; } .days button:hover:enabled { background: #d5dde6; } .days button:disabled { color: #8a8a8a; cursor: default; }
-  #cal { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 16px; } #cal .wk, #cal .grid { display: grid; grid-template-columns: repeat(7, 1fr) 1.05fr; } #cal .wk span { text-align: center; font-size: 16px; padding: 4px 0; background: var(--side); }
+  #cal { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 16px; } #cal .wk, #cal .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 108px; } #cal .wk span { text-align: center; font-size: 16px; padding: 4px 0; background: var(--side); }
   #cal .grid > * { height: 74px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 4px 8px; } #cal .off { color: #8a8a8a; }
   #cal .grid button { background: none; border-top: 0; border-left: 0; border-radius: 0; font: inherit; color: inherit; text-align: right; display: flex; flex-direction: column; } #cal .grid button > * { pointer-events: none; } #cal .grid button:hover { background: #f4f8fc; }
   #cal i { font-style: normal; font-size: 16px; align-self: flex-start; } #cal b { align-self: flex-end; font-size: 18px; } #cal .mk { align-self: flex-end; margin: 0; padding: 0 4px; font-size: 15px; line-height: 1.3; }
@@ -214,7 +214,7 @@
   #cal { padding-top: 14px !important; } #cal .on { background: #dbe9f8 !important; outline: 2px solid #0067c0; outline-offset: -2px; }
   #sales header { padding: 14px 32px 0; } #sales .now em { font-size: calc(44px * var(--k)); line-height: 52px; } #sales .now { min-height: 52px; }
   col.s1 { width: 118px; } col.s2 { width: 210px; } col.s3 { width: 92px; } col.s4 { width: 112px; }
-  #sales td.item { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
+  #sales td.item { font-size: 18px; padding-right: 8px; word-break: keep-all; overflow-wrap: anywhere; }
   #sales td:first-child { padding-left: 10px; }
   .pane .three { grid-template-columns: 1fr 1fr 1fr; } .pane .ask .three button { font-size: 18px; }
   .pane .ask #hits button { height: 46px; font-size: 18px; }
@@ -243,14 +243,14 @@
   .form .err { margin-top: 2px; font-size: 16px; } .form input:focus { border: 2px solid #0067c0; }
   #rpane .like { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; color: inherit; } #rpane .like:hover { background: #d5dde6; } #rpane .like * { pointer-events: none; } #rpane .like small { display: block; font-size: 16px; color: var(--sub); }
   .seg { display: flex; } .seg button + button { border-left: 0; }
-  col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t6 { width: 56px; } col.t4 { width: 68px; } col.t5 { width: 100px; } #tlist td { font-size: 20px; } #tlist td:first-child { padding-left: 10px; font-weight: 700; } #tlist .chk { width: 78px; height: 42px; font: inherit; font-size: 24px; font-weight: 700; background: var(--paper); border: 2px solid var(--ink); color: #0067c0; } #tlist .chk[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #tlist .chk * { pointer-events: none; } #tlist .word { padding-left: 16px; font-size: 18px; } #take .find select { max-width: 230px; }
+  #tlist td { font-size: 20px; } #tlist td:first-child { padding-left: 10px; font-weight: 700; } #tlist .chk { width: 78px; height: 42px; font: inherit; font-size: 24px; font-weight: 700; background: var(--paper); border: 2px solid var(--ink); color: #0067c0; } #tlist .chk[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #tlist .chk * { pointer-events: none; } #tlist .word { padding-left: 16px; font-size: 18px; white-space: normal; word-break: auto-phrase; line-height: 1.25; } #take .find select { max-width: 230px; }
   td.arrived input[readonly] { border-color: transparent; background: none; }
 
   .split.one { grid-template-columns: minmax(0, 1fr); } .two2 { display: flex; gap: 10px; } .two2 input { flex: 1 1 200px; min-width: 0; } .two2 input, .two2 select { height: 50px !important; font-size: 20px !important; } .two2 select { font: inherit; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; }
-  col.x1 { width: 112px; } col.x2 { width: 66px; } col.x3 { width: 104px; } col.x4 { width: 76px; } col.x5 { width: 100px; } col.x6 { width: 88px; } col.x7 { width: 44px; } #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .split { color: #0067c0; font-size: 16px; text-decoration: underline; text-underline-offset: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 19px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
+  #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .split { color: #0067c0; font-size: 16px; text-decoration: underline; text-underline-offset: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 19px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
 
-  col.w1 { width: 104px; } col.w2 { width: 92px; } col.w4 { width: 136px; } col.w5 { width: 62px; } col.w6 { width: 118px; } th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
-  #ktable { min-width: 1080px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k1 { width: 150px; } col.km { width: 108px; } col.k3 { width: 80px; } col.k4 { width: 84px; } col.k5 { width: 66px; } col.k6 { width: 54px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } col.kn { width: 96px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 15px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist .jan { font-size: 17px; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
+  th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
+  #ktable { min-width: 1080px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k1 { width: 150px; } col.km { width: 108px; } col.k3 { width: 80px; } col.k4 { width: 84px; } col.k5 { width: 66px; } col.k6 { width: 62px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } col.kn { width: 96px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 15px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist .jan { font-size: 17px; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
   .kadd { display: flex; gap: 24px; padding: 10px; } .kadd .link { background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 5px; }
   col.u1 { width: 240px; } col.u3 { width: 110px; } #ulist td { font-size: 20px; } #ulist td:first-child { padding-left: 10px; } #upane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #upane select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
 
@@ -268,26 +268,20 @@
     tr.cur td { border-bottom: 3px solid Highlight; }
   }
 
-  @media (max-width: 1340px) {
-    .opt3 { display: none; }
-    col.g1 { width: 124px; } col.b1 { width: 116px; } col.b2 { width: 90px; } col.b3 { width: 76px; } col.b4, col.b6 { width: 66px; } col.b5 { width: 92px; } col.d1 { width: 170px; } col.x1 { width: 100px; } col.x2 { width: 58px; } col.x3 { width: 96px; } col.x4 { width: 66px; } col.x5 { width: 94px; } col.x6 { width: 82px; }
-    col.g2 { width: 108px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; }
-    col.f1 { width: 112px; } col.f2 { width: 120px; } col.f3 { width: 136px; } col.f4 { width: 72px; }
+  @container list (max-width: 800px) {
+
+
+
     col.s1 { width: 104px; } col.s2 { width: 180px; } col.s3 { width: 78px; } col.s4 { width: 94px; }
-    col.t1 { width: 116px; } col.t2 { width: 84px; } col.t3 { width: 98px; } col.t6 { width: 50px; } col.t4 { width: 62px; } col.t5 { width: 92px; }
+
   }
-  @media (max-width: 1280px) {
-    body { grid-template-columns: 160px minmax(0, 1fr); }
-    nav button { padding: 0 14px; gap: 8px; } nav .sub { padding-left: 46px; font-size: 15px; } .word { font-size: 16px; padding-left: 18px; }
-    header, #take header, #bar { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
-    .pane { padding: 22px 20px; } .pane .big { font-size: calc(60px * max(var(--k), .85)); } .pane .big .from { font-size: calc(34px * max(var(--k), .85)); }
-    .opt, .opt3 { display: none; } col.s2 { width: 160px; } .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal { padding: 0 20px 16px; } #cal .grid > * { padding: 4px; } #cal b { font-size: 16px; }
-    .vs col:first-child { width: 68px; } .vs tbody th { font-size: 14px; } .vs td.jan { font-size: 16px; padding-right: 4px; }
+  @container list (max-width: 760px) {
+    header, #take header { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
+    col.s2 { width: 160px; } .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal { padding: 0 20px 16px; } #cal .grid > * { padding: 4px; } #cal b { font-size: 16px; }
   }
 
   /* ---- 仕上げ: 面（左の灰、一覧の白、右の淡い青灰）で分け、押せるものは白い面と細い線、角は 6px にそろえる ---- */
   :root { --rule: #d8dfe7; --soft: #f2f6fa; --line: #aeb8c3; --blue: #0067c0; }
-  html { overflow: auto; } body { min-width: 1280px; min-height: 680px; }  /* これより狭い窓は考えない */
   .pane { background: var(--soft); border-left: 1px solid var(--rule); } #bar { border-bottom-color: var(--rule); } nav { border-right: 1px solid var(--rule); }
   nav button { margin: 1px 8px; padding: 0 14px; border-radius: 6px; } nav button:hover { background: #d8dfe7; text-decoration: none; } nav button[aria-current] { background: var(--ink); } nav .sub { padding-left: 50px; }
   .pane h2 { line-height: 1.35; } .pane .label { font-size: 16px; margin-top: 14px; } .pane .big { margin: 2px 0 8px; }
@@ -308,7 +302,7 @@
   thead th { background: #e9eff5 !important; font-size: 15px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 19px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
   td.num, thead .num { padding-right: 10px; } .u { margin-left: 3px; font-size: 15px; color: var(--sub); font-weight: 400; }
   .mk { border-radius: 3px; }
-  #list col, .wide { } .wide { display: none; } @media (min-width: 1560px) { .wide { display: table-cell; } col.wide { display: table-column; } col.g6 { width: 150px; } col.g7 { width: 150px; } }
+  .wide { display: none; }
   /* 商品の操作 */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; } .tiles button { display: grid; justify-items: center; align-content: center; gap: 4px; height: 84px; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 0 #0000000d; } .tiles button:hover, .menu button:hover { background: #e6edf4; } .tiles svg { width: 26px; height: 26px; } .tiles button *, .menu button * { pointer-events: none; }
   .tiles svg, .menu svg, #todo svg, .way svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -318,7 +312,7 @@
   .tiles button { font-size: 14px; } #slist .item, #shead th:nth-child(2) { padding-left: 12px; } #slist.gs .item { padding-left: 10px; } #sspan { margin-left: auto !important; } #ssum { margin-left: auto; } #ssum:not([hidden]) + #sspan { margin-left: 0 !important; } #ssum[aria-pressed="true"] { background: var(--ink) !important; color: #fff; }
   #ktable thead th { padding-left: 4px !important; padding-right: 4px !important; } #ktable thead .num { padding-right: 10px !important; }
   #xlist td { font-size: 17px; padding-right: 8px; } #xlist td:nth-child(8) { padding: 0; } #xlist .split { display: block; white-space: nowrap; padding: 0; font-size: 15px; } #xlist td:nth-child(4) { padding-right: 10px; }
-  #wlist td { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist .pick { font-size: 17px !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } col.w1 { width: 104px; } col.w2 { width: 84px; } col.w4 { width: 126px; } col.w5 { width: 60px; } col.w6 { width: 108px; }
+  #wlist td { font-size: 17px; white-space: nowrap; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist .pick { font-size: 17px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
   .pane .ask button.sub2 { background: #fff; border: 1px solid var(--line); } .pane .ask button.sub2:hover { background: #e6edf4; } #vpane input { text-align: left !important; width: 100% !important; font-size: 20px !important; height: 46px !important; } #dlg, #pickdlg { border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; }
   /* ホーム */
   .home ul { border-top: 1px solid var(--line); } .home li { gap: 18px; padding: 16px 4px; border-bottom-color: var(--rule); } #todo svg { width: 28px; height: 28px; flex: none; margin-top: 2px; color: #444; } #low .pick, .link { text-decoration: none; } #low .pick:hover { text-decoration: underline; }
@@ -326,25 +320,62 @@
   /* ばらす商品、翌年に払う仕入れ、保存の失敗 */
   .cutrow { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 4px 12px; font-size: 20px; font-weight: 700; } .cutrow .err { grid-column: 1 / -1; grid-row: 2; margin: 0; } .got { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 4px; font-size: 20px; } .got b { font-weight: 700; } .cuts > strong { font-size: 22px !important; margin: 20px 0 8px !important; }
   .ny { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); } .ny small { display: block; font-size: 15px; color: var(--sub); } .ny .seg { flex: none; } .ny .seg button { height: 40px; padding: 0 12px; font: inherit; font-size: 16px; }
-  #wlist td:nth-child(3) { padding-right: 8px; } col.w4 { width: 120px; } col.w6 { width: 110px; }
-  col.h1 { width: 92px; } col.h2 { width: 166px; } .vs td.jan { font-size: 16px; } #llist td { font-size: 19px; } #llist .word { padding-left: 14px; }
+  #wlist td:nth-child(3) { padding-right: 8px; }
+  .vs td.jan { font-size: 16px; } #llist td { font-size: 19px; } #llist .word { padding-left: 14px; }
   #bootbox { width: 560px; max-width: 90%; margin: 72px auto; } #bootbox h2 { font-size: 28px; margin-bottom: 10px; } #bootbox p { font-size: 18px; margin-top: 6px; } #bootbox h3 { font-size: 18px; margin: 32px 0 4px; } #bootbox .ask button { display: block; min-width: 260px; height: 54px; margin-top: 20px; padding: 0 24px; font: inherit; font-size: 20px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; } #bootbox .ask button.main { background: var(--blue); border-color: var(--blue); color: #fff; } #bootbox button.undo { min-width: 0; height: auto; padding: 4px 0; font: inherit; font-size: 18px; font-weight: 400; background: none; border: 0; color: var(--blue); text-decoration: underline; text-underline-offset: 5px; }
   /* 売上の一覧: 5桁の金額と「支払いなし」まで入る幅にする。支払いの列は広い窓でだけ出す（右の欄にはいつも出る） */
-  col.q3 { width: 92px; } col.q4 { width: 48px; } col.q5 { width: 112px; } col.q6 { width: 98px; } col.q7 { width: 138px; } @media (max-width: 1559px) { .opt3 { display: none; } }
-  .now { line-height: max(48px, calc(64px * var(--k))); } #sales .now { line-height: 52px; height: 52px; } #spane dl dd { white-space: nowrap; padding-left: 8px; }  /* 大きい数字がない文でも、上にくっつかない */
+  @container list (max-width: 971.98px) { .opt3 { display: none; } }
+  .now { line-height: max(48px, calc(64px * var(--k))); } #sales .now { line-height: 52px; height: 52px; } #spane dl dd { white-space: nowrap; padding-left: 8px; } #spane dl dt { white-space: pre-line; }  /* 大きい数字がない文でも、上にくっつかない */
   /* 線の決まり: 行と行の間にだけ引く。まとまりの境目は、次のまとまりの上の線だけにする */
   .pane dl div:last-child, .pane .ny:last-of-type, .pane .vs tbody tr:last-child > *, .pane .res tbody tr:last-child > * { border-bottom: 0; } .ways { border-top: 0; padding-top: 0; }
   /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
-  .nw { white-space: nowrap; } col.g2 { width: 170px !important; } col.x2 { width: 78px !important; }
+  .nw { white-space: nowrap; }
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #klist .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; font-size: 17px; padding: 0 6px; }  /* 13桁を切らさない */
-  @media (max-width: 1420px) { col.g1 { width: 124px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; } }  /* 状態の「仕入れの途中」が入るだけ空ける */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; } #hpaper .tlink2 { margin-left: 10px; }
   .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 17px; }
-  #lost { display: flex; align-items: center; gap: 14px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost #bar > .go { display: none; }
+  #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
   :is(#paper, #ppaper) .grp td { font-weight: 700; padding-top: 3mm; border-bottom: 1.5px solid #000; } :is(#paper, #ppaper) .gap { padding-left: 6mm !important; }
+  /* ---- 外側（46）: 上は1本。まず真ん中が縮み、640 に届いたら右の枠が 280 まで縮む。窓が 1280 を切ると左のメニューを畳む。下限は 960×600。
+     縦は形を変えず、枠の中だけが縮む。float は「並べる広さがない」、shut は「いま畳んでいる」。付け外しは script の fit() ---- */
+  html { overflow: auto; } body { --nav: 196px; --pad: 32px; min-width: 960px; min-height: 600px; grid-template: auto minmax(0, 1fr) / var(--nav) minmax(0, 1fr); }
+  @media (max-width: 1280px) { body { --pad: 20px; } }
+  #bar { grid-column: 1 / -1; gap: 8px; min-height: 48px; padding: 0 0 0 8px; } nav { grid-column: 1; grid-row: 1 / 3; z-index: 5; border-top: 48px solid var(--side); padding: 0 0 4px; }  /* メニューの地は窓の上まで続け、ボタンだけをその上に置く */
+  #trail { margin-left: max(0px, var(--nav) + var(--pad) - 60px); }
+  #menub { position: relative; z-index: 6; flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 6px; } #menub:hover { background: #e6edf4; } #menub svg { width: 26px; height: 26px; stroke-width: 1.8; } #bar svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .lost #bar { flex-wrap: wrap; } .lost #lost { order: 9; flex: 1 1 100%; flex-wrap: wrap; gap: 4px 14px; padding: 0 12px 8px calc(var(--nav) + 12px); }
+  body:is(.float, .shut) { --nav: 0px; } .shut nav { display: none; } .float nav { width: 196px; box-shadow: 8px 0 24px #0003; }
+
+  .split { grid-template-columns: minmax(0, 1fr) var(--pane, 360px); } .pane { padding: 22px 12px 22px 20px; scrollbar-gutter: stable; container: pane / inline-size; } .pane input, td input { scroll-margin-block: 48px; }
+  /* 右の枠は窓の下まで。下の操作は真ん中の下だけに置く。紙を出すときのように右の枠がなければ、いっぱいに広げる */
+  .split > .left { grid-column: 1; grid-row: 1; } #steps { grid-row: 1; } .split > .pane { grid-column: 2; grid-row: 1 / -1; } #spane { grid-row: 2 / -1; } .split > footer { grid-column: 1; grid-row: 2; } main:not(:has(> .pane:not([hidden]))) > footer { grid-column: 1 / -1; }
+  /* 右の枠の境目: 掴むか、左右の矢印で幅を変える。当たる幅は 12、見える線は 3 */
+  #grip { grid-column: 2; grid-row: 1 / -1; justify-self: start; z-index: 3; width: 12px; margin-left: -4px; cursor: col-resize; touch-action: none; user-select: none; } #sales > #grip { grid-row: 2 / -1; } main:not(:has(> .pane:not([hidden]))) > #grip { display: none; }
+  #grip::after { content: ""; display: block; width: 3px; height: 100%; margin-left: 3px; forced-color-adjust: none; } #grip:is(:hover, :focus-visible, .on)::after { background: var(--blue); } #grip:focus-visible { outline: none; }
+  footer { height: auto; min-height: 64px; padding-top: 4px; padding-bottom: 4px; } footer button { height: 48px; white-space: nowrap; } footer button:not(.back) { flex: 0 99 328px; width: auto; min-width: max-content; padding: 0 12px; }
+  .find, .hrow, .days, #steps, .pfind { flex-wrap: wrap; }
+
+  /* 足すボタンは、いつも一覧のすぐ上の右端 */
+  :is(#goods, #box, #boxes) .find .go.add { flex: none; margin-left: auto; height: 50px; padding: 0 16px; font-size: 20px; font-weight: 700; background: var(--blue) !important; color: #fff !important; border: 1px solid var(--blue) !important; box-shadow: none !important; } .find .go.add:hover { background: #00549d !important; }
+  #goods .find #q { flex: 1 1 240px; } #box .find { flex-wrap: nowrap; } .addrow { display: flex; align-items: center; gap: 14px; padding-top: 12px; padding-bottom: 10px; } .addrow p { font-size: 20px; } #boxes .sheet { padding-top: 0; }
+
+  /* 一覧の列は、窓でなく一覧そのものの幅で決める。720 より狭いとき（下限 640）は、大事でない列を隠し、残りを中身の入る幅まで詰める */
+  main:not(#sheet) > .left { container: list / inline-size; }
+  @container list (min-width: 1100px) { .wide { display: table-cell; } col.wide { display: table-column; } }
+  @container list (max-width: 719.98px) {
+    .sheet { padding: 0 12px 16px; } header, .find, .home { padding-left: 12px !important; padding-right: 12px !important; } #cal { padding: 14px 12px 16px !important; }
+    #box .was, col.b4 { display: none; } #take .find select { max-width: 170px; }
+
+  }
+  .pane .big { font-size: min(calc(76px * var(--k)), 18.4cqi); white-space: normal; } .pane .big .from { font-size: min(calc(44px * var(--k)), 11cqi); } .pane .big:is(.yen, [style]) { font-size: min(calc(52px * var(--k)), 14cqi) !important; }
+  .pane .ask > button, .pane .ask > .two > button { height: auto; min-height: 54px; } .pane .ask > button.undo { min-height: 40px; } .pane .jan { white-space: normal; } :is(.tiles, .pane .ask) button { word-break: auto-phrase; text-wrap: balance; line-height: 1.3; } .sbox input:placeholder-shown { padding-right: 8px !important; }
+  @container pane (max-width: 310px) { .vs col:first-child { width: 68px; } .vs tbody th { font-size: 14px; } .vs td.jan { font-size: 16px; padding-right: 4px; } }
+  @container pane (max-width: 289.98px) {  /* 右の枠が 340 より狭いとき。280 でも中身がはみ出さない形。横に並べた組は、縦に積む */
+    .cutrow { grid-template-columns: minmax(0, 1fr); } .cutrow .err { grid-row: auto; } .res col.r2 { width: 64px; } .vs col:first-child { width: 56px; } .vs td.jan { padding-right: 0; } .duo { gap: 6px; } #npane .duo input { padding: 0 4px; } .ny { flex-wrap: wrap; }
+    #cpane .row2 { grid-template-columns: minmax(0, 1fr); } #cpane .size { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 104px; } #cpane .size span { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
+  }
   @media print {
     html, body { height: auto; display: block; zoom: 1; min-width: 0; min-height: 0; overflow: visible; } nav, #bar, main:not(#sales, #sheet), #sales > :not(#desk), #sheet > footer, #phead { display: none !important; }
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
@@ -362,19 +393,51 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
+  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しは折る */
+  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(17px, 5.9cqi); }
   /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
   .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
   /* まとめて登録の結果。表の代わりに出る */
-  #kdone { border-left: 0; } #kdone > * { max-width: 640px; }
+  #kdone { grid-column: 1; grid-row: 1; border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
   /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
-  #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; } col.x4 { width: 92px !important; } col.x5 { width: 102px !important; } col.x6 { width: 94px !important; }
+  #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
   #klist input { font-size: 17px; } #klist .n { padding: 0 4px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 70px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
-  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; } #gpane .big.yen { font-size: 36px; } #gpane .big.yen .from { font-size: 24px; }
+  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
+  col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
+  col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 120px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
+  col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 78px; } col.b5 { width: 100px; }
+  col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t4, col.t6 { width: 76px; } col.t5 { width: 100px; }
+  col.f1 { width: 130px; } col.f2, col.f3 { width: 150px; } col.f4 { width: 106px; }
+  col.x1 { width: 112px; } col.x2 { width: 84px; } col.x3 { width: 104px; } col.x4 { width: 98px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
+  col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 138px; }
+  col.j2 { width: 128px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
+  col.w1 { width: 98px; } col.w2 { width: 84px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 104px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
+  #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
+  @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } #cal .grid:not(.yr) > * { padding: 4px; } }
+  @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
+    .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
+    col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
+    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x4 { width: 97px; } col.x6 { width: 94px; } #xlist .word { padding-left: 6px; white-space: normal; line-height: 1.25; }
+  }
+  /* 列を隠すのは、720 より狭いときだけ。メニューを並べている間は、右の枠が一覧に 720 を残すので、窓を広げて列が消えない */
+  @container list (max-width: 719.98px) {  /* 窓 1080 より狭いとき */
+    .opt { display: none; }
+    col.g1 { width: 116px; } col.g2 { width: 98px; } col.g5 { width: 60px; } col.b1 { width: 116px; } col.b3 { width: 64px; } col.t1 { width: 112px; } col.t2 { width: 88px; } col.t3 { width: 80px; }
+    col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 96px; } col.x2 { width: 78px; } col.x3 { width: 52px; } col.x4 { width: 92px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
+    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; } #xlist .arrived .c { width: 86px; }
+    #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; } #cal .grid:not(.yr) > * { padding: 4px 2px; }
+  }
+  /* 右の枠: 売価は 1 行に入る大きさまで縮め、長ければ折る。−＋の欄とボタンの 2 つ並びは、4 桁が入らない幅では縦に積む */
+  .pane .big.yen { font-size: min(36px, 11.6cqi) !important; } .pane .big.yen .from { font-size: min(24px, 7.7cqi); }
+  @container pane (max-width: 299.98px) { .pane .two:has(.step) { grid-template-columns: minmax(0, 1fr); } }
+  /* 確認の窓: 窓が狭いときは、確かめる列を細くして、商品の名に場所を残す */
+  @media (max-width: 1100px) { #cdlg { width: calc(100vw - 24px); } #cdlg:not(.slim) #ccols col:last-child { width: 250px !important; } }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
   /* まだつないでいない画面と、開けない画面 */
-  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }
+  .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
