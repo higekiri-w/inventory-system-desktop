@@ -19,7 +19,7 @@ CMD層は薄いラッパーのため、各コマンドの仕様は「どのBIZ�
 | コマンド名 | 入力 | 呼び出すBIZ | 出力 |
 |-----------|------|-----------|------|
 | update_product | ProductUpdateRequest（product_code, 変更フィールド群） | BIZ-01 商品修正 | Result（success, warnings[]） |
-| toggle_discontinue | product_code | BIZ-01 廃番切替 | Result（success, new_status） |
+| set_discontinued | product_code, discontinued | BIZ-01 廃番にするか、やめる | なし |
 | revise_product_price | PriceRevisionInput（product_code, new_selling_price, new_cost_price_centi, assign_supplier_id?） | BIZ-01 行単位価格改定 | PriceRevisionResult（product_code, changed, supplier_assigned） |
 | create_supplier | name, default_wholesaler_id? | BIZ-01 取引先（メーカー/ブランド）追加 | Supplier（同名は既存行を変えずに返す） |
 | merge_partners | kind（supplier・wholesaler）, source_id, target_id | BIZ-01 メーカーか問屋の重複をまとめる（D-209） | なし |

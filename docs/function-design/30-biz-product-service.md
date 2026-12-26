@@ -233,24 +233,25 @@ fn revise_product_price(
 
 ---
 
-### 4.5 toggle_discontinue
+### 4.5 set_discontinued
 
-**関数要求**: 商品の廃番フラグを反転する（BIZ-01-D3 / SPEC-PLS-D4）
+**関数要求**: 商品を廃番にするか、廃番をやめる（REQ-102）
 
 **シグネチャ**:
 ```
-fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<bool, BizError>
+fn set_discontinued(conn: &mut DbConnection, product_code: &str, discontinued: bool) -> Result<(), BizError>
 ```
 
 **処理ステップ**:
 1. product_repo::find_by_product_code(product_code) → existing
    - None → BizError::NotFound
-2. new_status = !existing.is_discontinued
+2. 今の値と同じなら、何も書かずに成功する（操作ログも書かない）
 3. **トランザクション開始**
-4. product_repo::update_product() を呼ぶ
+4. product_repo::update_product() で `is_discontinued` を書く
 5. system_repo::insert_operation_log(operation_type="product_discontinue")
 6. **COMMIT**
-7. new_statusを返す（trueなら廃番になった、falseなら復帰した）
+
+反転にしない。画面が見ていた値と DB の値が違うか、同じ要求が 2 度届くと、押したのと逆になるためだ（[52](52-ui-write.md) の UI-WRITE-D7）。
 
 ---
 
