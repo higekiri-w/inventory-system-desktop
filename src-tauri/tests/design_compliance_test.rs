@@ -147,6 +147,7 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         ],
     );
 
+    map.insert("50-ui-read.md", vec![]); // 画面。Rust の関数を持たない
     // MNT-04: 診断ログ
     map.insert("70-mnt-diagnostic-log.md", vec!["mnt::diagnostic_log"]);
 
