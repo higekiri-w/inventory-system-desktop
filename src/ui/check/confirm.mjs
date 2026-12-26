@@ -222,7 +222,7 @@ const SCENES = {
     });
     d.dispatchEvent(new w.Event("twice"));
     left(1);
-    eq(d.activeElement === $("cdlgt"), true);
+    assert.ok(d.activeElement === $("cdlgt"));
     eq(named("year"), ["伝票の日付は、12月20日までですか"]);
     eq(stops(), ["year yes", "year no", "clst", "cstop"]);
     assert.ok($("clst").getAttribute("aria-label"));
@@ -311,7 +311,7 @@ const SCENES = {
     assert.match(text("pane"), /コットン糸 赤44/);
     press("pane", "この仕入れを取り消す");
     eq(rows(), was);
-    eq(d.activeElement === $("go"), true);
+    assert.ok(d.activeElement === $("go"));
     look("go", 1); // 決めた後は、数えたかを聞き直す
     click($("go"));
     say(0, "yes");

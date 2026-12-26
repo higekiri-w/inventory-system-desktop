@@ -42,16 +42,67 @@ Object.assign(size, { wide: 400 });`;
   expect(read(ui)).toEqual({ parts, kept });
 });
 
-// 部品のまま比べると、落ちたときに Node が違いの説明を作り続け、10GB を超えて PC ごと止まる。真偽で比べる
-it("検査は、画面の部品をそのまま assert へ渡さない", () => {
-  const raw =
-    /(?:\beq|[eE]qual)\((?:\w+\.activeElement,|[^;]*?(?:querySelector|closest)\([^()]*\), ?null\))/;
-  const files = fs.globSync("**/*.mjs", { cwd: import.meta.dirname });
-  expect(files).toContain(path.join("mock", "checks", "check21.mjs"));
-  const bad = files.filter((f) =>
-    raw.test(fs.readFileSync(path.join(import.meta.dirname, f), "utf8")),
-  );
-  expect(bad).toEqual([]);
+// 包んでいなければ、違いの説明を作るうちにメモリの上限に当たる
+it("検査が画面の部品をそのまま比べても、違えば短い文で落ち、同じなら通る", async () => {
+  const code = `
+import assert from "node:assert";
+import { Window } from "happy-dom";
+const d = new Window().document;
+d.body.innerHTML = '<input id="hq"><b class="x"></b><i></i>';
+const [q, b, i] = d.body.children;
+const same = assert.strictEqual;
+const told = (f) => {
+  try {
+    f();
+    return "通った";
+  } catch (e) {
+    return e instanceof assert.AssertionError ? e.message : "ほかの例外";
+  }
+};
+const all = [
+  () => assert.equal(q, b),
+  () => same(q, i, "焦点"),
+  () => assert.deepEqual([1, [q]], [1, [b]]),
+  () => assert.deepEqual([q, 1], [q, 2]),
+  () =>
+    assert.deepStrictEqual(
+      q,
+      b,
+    ),
+  () => assert.equal(q, null),
+  () => same(null, q),
+  () => assert.notEqual(q, q),
+  () => assert.equal(q, q),
+  () => same(d.querySelector("u"), null),
+  () => assert.deepEqual([1, [q]], [1, [q]]),
+  () => assert.notStrictEqual(q, b),
+  () => assert.notDeepEqual([q], [b]),
+];
+console.log(JSON.stringify(all.map(told)));
+`;
+  const args = [
+    "--max-old-space-size=512",
+    "--import",
+    path.join(import.meta.dirname, "assert.mjs"),
+  ];
+  const { stdout } = await promisify(execFile)("node", [
+    ...args,
+    "--input-type=module",
+    "-e",
+    code,
+  ]);
+  const [hq, x] = ['<input id="hq">', '<b class="x">'];
+  expect(JSON.parse(stdout)).toEqual([
+    `画面の部品が違う: ${hq} と ${x}`,
+    `焦点: 画面の部品が違う: ${hq} と <i>`,
+    `画面の部品が違う: [1, [${hq}]] と [1, [${x}]]`,
+    `画面の部品が違う: [${hq}, 1] と [${hq}, 2]`,
+    `画面の部品が違う: ${hq} と ${x}`,
+    `画面の部品が違う: ${hq} と null`,
+    `画面の部品が違う: null と ${hq}`,
+    `画面の部品が同じ: ${hq} と ${hq}`,
+    ...Array<string>(5).fill("通った"),
+  ]);
 });
 
 it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は数えない", async () => {

@@ -8,18 +8,18 @@ const N=()=>[...$("tlist").querySelectorAll("[data-name]")].map(r=>r.dataset.nam
 // 数えた日は聞かない。初めは、まだの商品だけが並ぶ
 nav("棚卸し");assert.doesNotMatch($("take").textContent,/紙に/);assert.equal($("tleft").getAttribute("aria-pressed"),"true");assert.ok(!N().includes("かぎ針 3号")&&N().includes("ファスナー 20cm 白"));assert.match($("tnow").textContent,/^あと\d+品です。数え直す商品が1つあります。$/);
 // メーカーで絞ると、あといくつかが出て、終わると済みになる
-assert.equal(opt("竹針工房"),"竹針工房　あと2");sel("tmaker","竹針工房");assert.deepEqual(N(),["かぎ針 4号","かぎ針 5号"]);assert.equal(d.activeElement===I("かぎ針 4号"),true);inp(d.activeElement,1);key(d.activeElement,"Enter");assert.equal(opt("竹針工房"),"竹針工房　あと1");assert.equal(d.activeElement===I("かぎ針 5号"),true);inp(d.activeElement,2);key(d.activeElement,"Enter");assert.equal(opt("竹針工房"),"竹針工房　済み");$("tleft").click();assert.match($("tlist").textContent,/ここは全部数えました/);
+assert.equal(opt("竹針工房"),"竹針工房　あと2");sel("tmaker","竹針工房");assert.deepEqual(N(),["かぎ針 4号","かぎ針 5号"]);assert.ok(d.activeElement===I("かぎ針 4号"));inp(d.activeElement,1);key(d.activeElement,"Enter");assert.equal(opt("竹針工房"),"竹針工房　あと1");assert.ok(d.activeElement===I("かぎ針 5号"));inp(d.activeElement,2);key(d.activeElement,"Enter");assert.equal(opt("竹針工房"),"竹針工房　済み");$("tleft").click();assert.match($("tlist").textContent,/ここは全部数えました/);
 // 今日もう売れた商品には、それを先に見せる
 sel("tmaker","");I("綿テープ 2cm 生成り").focus();assert.match($("tpane").textContent,/今日、3本売れました。今、棚にある数を打ってください。/);I("コットン糸 黒").focus();assert.doesNotMatch($("tpane").textContent,/今日/);
 // 読むと、絞り込みに関わらずその商品へ行き、打つと次を読める。数え終えた商品も直せる
-sel("tmaker","はな服飾");inp($("tq"),"2900000000008");key($("tq"),"Enter");assert.equal(d.activeElement===I("かぎ針 3号"),true);inp(d.activeElement,3);key(d.activeElement,"Enter");assert.equal(d.activeElement===$("tq"),true);assert.equal($("tleft").getAttribute("aria-pressed"),"true");
+sel("tmaker","はな服飾");inp($("tq"),"2900000000008");key($("tq"),"Enter");assert.ok(d.activeElement===I("かぎ針 3号"));inp(d.activeElement,3);key(d.activeElement,"Enter");assert.ok(d.activeElement===$("tq"));assert.equal($("tleft").getAttribute("aria-pressed"),"true");
 inp($("tq"),"かぎ針 3");assert.match($("tlist").textContent,/もう数えた商品です/);
 // 棚にあるのに登録がない商品は、登録して戻れる
 inp($("tq"),"2900000000888");$("tlist").querySelector("[data-treg]").click();assert.equal(T(),"2026年の棚卸し › 1つずつ登録");assert.equal($("rjan").value,"2900000000888");for(const [i,v] of [["rname","貝ボタン"],["rcost",30],["rprice",80]])inp($(i),v);sel("rdept","手芸等材料");$("rgo").click();$("trail").querySelector("button").click();assert.ok(N().includes("貝ボタン"));
 // 棚卸しの右に、売価と原価が出る
 nav("棚卸し");I("コットン糸 黒").focus();assert.match($("tpane").textContent,/売価500円原価310円前回2玉メーカーみどり糸/);
 // 在庫なしは、チェックを入れた商品だけ。入れなかった商品はまだのまま残り、後から直せる
-const Z=n=>[...$("tlist").children].find(r=>r.dataset.name===n).querySelector(".chk"),left0=N().length;$("tzerob").click();assert.equal($("tlist").querySelectorAll('[aria-pressed="true"]').length,0);assert.ok($("tgo").hidden);assert.equal($("tlist").querySelector("input")===null,true);Z("コットン糸 生成り").click();Z("ファスナー 30cm 紺").click();sel("tmaker","みどり糸");Z("コットン糸 黒").click();Z("コットン糸 黒").click();sel("tmaker","");
+const Z=n=>[...$("tlist").children].find(r=>r.dataset.name===n).querySelector(".chk"),left0=N().length;$("tzerob").click();assert.equal($("tlist").querySelectorAll('[aria-pressed="true"]').length,0);assert.ok($("tgo").hidden);assert.ok($("tlist").querySelector("input")===null);Z("コットン糸 生成り").click();Z("ファスナー 30cm 紺").click();sel("tmaker","みどり糸");Z("コットン糸 黒").click();Z("コットン糸 黒").click();sel("tmaker","");
 assert.match($("tpane").textContent,/チェックした2商品コットン糸 生成りアプリでは1玉ファスナー 30cm 紺/);assert.equal($("twill").textContent,"2商品");$("tall").click();assert.equal(N().length,left0);assert.equal($("tgo").textContent,"在庫なしにする");$("tgo").click();yes($,1);$("tleft").click();assert.equal(N().length,left0-2);assert.ok(N().includes("コットン糸 黒"));$("tall").click();assert.equal(I("コットン糸 生成り").value,"0");inp(I("コットン糸 生成り"),1);I("コットン糸 生成り").focus();key(I("コットン糸 生成り"),"Enter");
 nav("棚卸し");$("tzerob").click();Z("コットン糸 黒").click();assert.equal($("tzerob").textContent,"やめる");$("tzerob").click();assert.equal($("tzerob").textContent,"在庫なしをまとめて選ぶ");assert.ok(N().includes("コットン糸 黒"));assert.equal(I("コットン糸 黒").value,"");
 // 売上: 会計ごとの一覧に、単価と数が出る。何種類か売れた会計は商品ごとに行が分かれ、合計は変わらない
