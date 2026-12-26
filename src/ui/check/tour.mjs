@@ -86,7 +86,7 @@ export function enlarge(html, scene = "") {
   return s;
 }
 
-/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす */
+/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす。「×」は窓を閉じる */
 const N = (go) => `nav [data-go=${go}]`;
 const box = [N("boxes"), "#blist tr〈足りない〉"];
 const sure = ["?#cdlg [data-ok][aria-pressed=false] *", "#cdlg #cgo"];
@@ -221,8 +221,17 @@ const PATHS = [
     "#cdlg #cgo",
   ],
   [N("take"), "#tq ← ない商品", "[data-treg]"],
-  // 保存できず（check/sample/back.ts）、やめる
-  [N("vendor"), "[data-act=vadd]", "[data-vn] ← 失敗の見本", "[data-act=vsave]", "#lostgo"],
+  // 保存できず（check/sample/back.ts）、窓の × を 2 回押し、やめる
+  [
+    N("vendor"),
+    "[data-act=vadd]",
+    "[data-vn] ← 失敗の見本",
+    "[data-act=vsave]",
+    "×",
+    "×",
+    "#bwait",
+    "#lostgo",
+  ],
   [
     N("take"),
     "#tzerob",
@@ -312,6 +321,11 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     if (Array.isArray(late)) {
       await visit(w, screenOf(d).id);
       for (const step of late) {
+        if (step === "×") {
+          w.dispatchEvent(new w.Event("cross"));
+          await visit(w, screenOf(d).id);
+          continue;
+        }
         const [, may, css, text = "", v] = /^(\??)(.*?)(?:〈(.*)〉)?(?: ← (.*)| \*)?$/.exec(step);
         const get = () =>
           [...d.querySelectorAll(css)].find((e) => shown(e) && e.textContent.includes(text));

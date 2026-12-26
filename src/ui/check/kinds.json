@@ -391,6 +391,8 @@
       "#tpane [data-act=stay]",
       "#upane [data-act=ustop]",
       "#uend",
+      "#bwait",
+      "#bbye",
       "#bootbox [data-act=bootstop]",
       "#cstop"
     ],
@@ -464,6 +466,8 @@
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
+      "shell stuck",
+      "shell asking",
       "box undo"
     ],
     "その画面へ入り直すと消える": [
@@ -534,6 +538,7 @@
       "confirm win",
       "confirm make",
       "confirm from",
+      "confirm decide",
       "confirm opened"
     ],
     "描くたびに作り直す写し": [

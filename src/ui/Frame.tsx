@@ -17,7 +17,7 @@ import { pkind, Sheet, sheetDraw } from "./screens/sheet";
 import { arrive as linkAt, Link, lpaint } from "./screens/link";
 import { Boot } from "./screens/boot";
 import { Catch, Shut } from "./parts";
-import { Bar, Nav, type Go, type Route } from "./screens/shell";
+import { Bar, Bye, Nav, type Go, type Route } from "./screens/shell";
 import { S, on } from "./state";
 
 const ADD = { go: "goods", add: "1" };
@@ -96,7 +96,7 @@ const yet = (go: string, { title, nav }: Route): Route => ({
 });
 /** 描けなくなった画面は、もう欄が無いので、開いたときと戻ったときの動きも外す */
 const broke = (go: string) => () => {
-  Object.assign(routes[go as Go], { arrive: null, back: null });
+  Object.assign(routes[go as Go], { arrive: null, back: null, take: undefined });
 };
 export const routes = Object.fromEntries(
   Object.entries(ROUTES).map(([go, r]) => [go, on(go as Go) ? r : yet(go, r)]),
@@ -110,6 +110,7 @@ export function Frame() {
       <Pickdlg />
       <Confirm />
       <Dlg />
+      <Bye />
       {Object.entries(routes).map(([go, { View }]) => (
         <Catch key={go} go={go} broke={broke(go)}>
           <View />

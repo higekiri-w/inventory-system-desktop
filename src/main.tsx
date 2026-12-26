@@ -1,5 +1,6 @@
 // 店の版の入口。商品と取引先を読み終えてから、画面を開く
 import "./ui/next.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { load } from "./ui/data/load";
@@ -7,6 +8,31 @@ import { load } from "./ui/data/load";
 const box = document.getElementById("root");
 if (!box) throw new Error("#root がない");
 const root = createRoot(box);
+
+/** 窓の ×。画面を開くまでは無く、そのまま閉じる */
+let shut: ((bye: () => void) => void) | undefined;
+/** × の受け口を 1 つ置く。壊れたら、止めずに閉じる（D-153 の (4)） */
+async function watch() {
+  const bye = () => void getCurrentWindow().destroy();
+  try {
+    await getCurrentWindow().onCloseRequested((e) => {
+      if (!shut) return;
+      try {
+        shut(bye);
+      } catch (x) {
+        console.error(x);
+        return;
+      }
+      e.preventDefault();
+    });
+    sessionStorage.setItem("shut", "1");
+  } catch (e) {
+    console.error(e);
+    // 読み直した後は、前の受け口が裏側に残り、× が効かない
+    if (sessionStorage.getItem("shut")) bye();
+  }
+}
+void watch();
 
 const show = (children: ReactNode) => {
   root.render(
@@ -50,6 +76,7 @@ async function open() {
     );
     return;
   }
+  shut = ui.shut;
   try {
     ui.start(root);
   } catch (e) {

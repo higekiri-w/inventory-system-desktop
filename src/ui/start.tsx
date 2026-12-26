@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
 import { Frame, routes } from "./Frame";
 import { init } from "./screens/shell";
+export { close as shut } from "./screens/shell";
 
 export function start(root: Root) {
   flushSync(() => {

@@ -97,7 +97,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
   /* バックアップ。戻す間は、右の面を薄くしない */
   main[inert]:has(.busy) { opacity: 1; }
-  #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
+  #udlg, #bdlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop, #bdlg::backdrop { background: #0006; } #udlg h2, #bdlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go, #bdlg .go { margin-top: 20px; } #bdlg .link { margin-left: 20px; background: none; border: 0; font-size: 18px; text-decoration: underline; text-underline-offset: 5px; }
 `;
   expect(css(page)).toBe(
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
@@ -121,7 +121,8 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
-    ["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    // main.tsx は、窓の × を受ける所だけ
+    ["main.tsx", ...["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`)],
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

@@ -459,16 +459,16 @@ it("UI-WRITE-D3: 失敗したら値は前のまま。もう一度保存は同じ
 });
 
 it.each([
-  ["例外", new Error("届かない")],
-  ["文字だけ", "引数が違う"],
-  ["番号の無い internal", { ...broken, error_id: null }],
-])("UI-WRITE-D3: %s の返事も、失敗として受ける。前の失敗の番号は残らない", async (_, e) => {
+  ["例外", new Error("届かない"), "保存できたか分かりません。"],
+  ["文字だけ", "引数が違う", "保存できませんでした。"],
+  ["番号の無い internal", { ...broken, error_id: null }, "保存できませんでした。"],
+])("UI-WRITE-D3: %s の返事も、帯で受ける。前の失敗の番号は残らない", async (_, e, say) => {
   await open();
   add("メーカー", "丙社");
   const ask = ["create_supplier", { name: "丙社", defaultWholesalerId: null }];
   const unnumbered = () => {
     expect(took()).toEqual([ask]);
-    expect(lost()).toBe("保存できませんでした。打った内容は残っています。保存しないもう一度保存");
+    expect(lost()).toBe(`${say}打った内容は残っています。保存しないもう一度保存`);
     expect(usable()).toEqual(TWO);
     expect(nameBox()?.value).toBe("丙社");
   };
@@ -476,7 +476,8 @@ it.each([
   unnumbered();
   click($("lostdo"));
   await no(broken);
-  expect([took(), lost()]).toEqual([[ask], LOST]);
+  // 1 度でも返事を失えば、書けたかは分からないまま
+  expect([took(), lost()]).toEqual([[ask], `${say}（E-1）保存しないもう一度保存`]);
   click($("lostdo"));
   await no(e);
   unnumbered();

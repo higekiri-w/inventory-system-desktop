@@ -23,7 +23,7 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { send } from "../data/send";
+import { send, type Job } from "../data/send";
 import type { Brand, House } from "../data/types";
 import { Btn, Err, H2, List, Missing, Pane, SearchBox, dataOf, noHit, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
@@ -311,7 +311,7 @@ function typed(taken: string, own?: Partner) {
 }
 /** 送って、返事を受ける。put は、画面の入れ物を直し、見せる相手と、下の帯の文を返す */
 function write<T>(
-  ask: Parameters<typeof send<T>>[0]["ask"],
+  ask: Job<T>["ask"],
   put: (v: T) => [to: Partner, text: string, undo?: () => void],
 ) {
   send<T>({
