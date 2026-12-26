@@ -893,16 +893,22 @@ fn test_square_sales_req401_pages() {
     assert_eq!(ids(&read), all);
     assert_eq!(square.asked.len(), 9, "3 ページずつ");
     // 続きの印のほかは、前のページと同じ要求
-    for pages in square.asked.chunks(3) {
-        for page in pages {
-            let page = with(page.1.clone(), json!({ "cursor": null }));
-            assert_eq!(page, pages[0].1);
+    let same_but_cursor = |asked: &[(&str, Value)]| {
+        for pages in asked.chunks(3) {
+            for page in pages {
+                let page = with(page.1.clone(), json!({ "cursor": null }));
+                assert_eq!(page, pages[0].1);
+            }
         }
-    }
+    };
+    same_but_cursor(&square.asked);
 
     let older = mark(NOON, NOON, NOON, json!("2026-12-25T00:00:00Z"));
+    square.asked.clear();
     let older = older_from(&mut square, START, &older).unwrap().unwrap();
     assert_eq!(ids(&older), all);
+    assert_eq!(square.asked.len(), 9, "古い範囲も 3 ページずつ");
+    same_but_cursor(&square.asked);
     for calls in 0..9 {
         square.cut = Some(calls);
         let stopped = new_from(&mut square, START, None).err();

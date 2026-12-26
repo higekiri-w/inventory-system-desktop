@@ -283,6 +283,17 @@ export const commands = {
 	 *  **? 演算子はreplace後に使用禁止** — dummy接続がguardに残るのを防ぐため。
 	 */
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
+	// 貼られた鍵を確かめ、つなげる店舗を返す。何も保存しない
+	checkRegisterKey: (request: CheckRegisterKeyRequest) => typedError<RegisterKeyShops, CmdError>(__TAURI_INVOKE("check_register_key", { request })),
+	// 選んだ店舗につなぎ、鍵と店舗を保存する
+	connectRegister: (request: ConnectRegisterRequest) => typedError<ConnectRegisterResult, CmdError>(__TAURI_INVOKE("connect_register", { request })),
+	// 今の接続を返す。まだつないでいなければ null
+	getRegisterLink: () => typedError<{
+	// 事業者の名
+	seller: string,
+	shop: string,
+	problem: LinkProblem | null,
+} | null, CmdError>(__TAURI_INVOKE("get_register_link")),
 };
 
 /* Types */
@@ -418,6 +429,10 @@ export type BatchProduct = {
 	supplier_id: number | null,
 };
 
+export type CheckRegisterKeyRequest = {
+	key: string,
+};
+
 /**
  *  UI向け構造化エラー
  *
@@ -469,6 +484,16 @@ export type CompletionPreview = {
 	cutoff_exists: boolean,
 	// 戻した棚卸しで、前に終えたときと違う商品（商品名の順）
 	changes: StocktakeChange[],
+};
+
+export type ConnectRegisterRequest = {
+	key: string,
+	shop_id: string,
+};
+
+export type ConnectRegisterResult = {
+	// 真なら、別の文字をコピーするよう案内する
+	key_left_in_clipboard: boolean,
 };
 
 // 入庫実原価と商品マスタ原価の差分（SPEC-PRV-D8 / REQ-209）
@@ -719,6 +744,9 @@ export type LastStocktakeSummary = {
 	completed_at: string,
 	total_cost: number,
 };
+
+// 続いている問題。画面が、つなぎ直しか待つかを案内する
+export type LinkProblem = "needs_reconnect" | "unreachable";
 
 export type LogQuery = {
 	page: number,
@@ -1193,6 +1221,27 @@ export type RecordCancelResult = {
 
 // 参照先種別（db-design/tracking-system-tables.md: inventory_movements.reference_type CHECK制約に対応）
 export type ReferenceType = "receiving_record" | "disposal_record" | "stocktake" | "transfer_record";
+
+// 貼った鍵で選べる店舗
+export type RegisterKeyShops = {
+	// 前につないだ店舗だけを返している
+	connected_before: boolean,
+	shops: RegisterShop[],
+};
+
+export type RegisterLinkView = {
+	// 事業者の名
+	seller: string,
+	shop: string,
+	problem: LinkProblem | null,
+};
+
+export type RegisterShop = {
+	id: string,
+	// 事業者の名
+	seller: string,
+	name: string,
+};
 
 export type RestoreBackupRequest = {
 	backup_path: string,

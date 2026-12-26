@@ -1155,11 +1155,7 @@ fn test_register_sales_req401_reading_adr_examples() {
             ("2027-01-05", reds(100, 1)),
         ];
         let sums = sums.each_ref().map(|(day, want)| (*day, want.as_str()));
-        let effects = till.shop.effects();
-        till.check("X18", &sums, &effects, "");
-        let mut moved: Vec<_> = effects.split(" / ").collect();
-        moved.sort();
-        assert_eq!(moved, sold_days, "X18 在庫の動いた日");
+        till.check("X18", &sums, &sold_days.join(" / "), "");
         assert_eq!(till.shop.stock(), "赤-36");
         till.read_older();
     }
