@@ -73,6 +73,9 @@ fn test_batch_req201_draft_commands_are_async() {
             "acknowledge_product_batch",
             "preview_product_csv",
             "search_products",
+            "get_product",
+            "update_product",
+            "set_discontinued",
             "create_supplier",
             "rename_supplier",
             "set_supplier_default_wholesaler",
@@ -105,7 +108,7 @@ pub fn create_product(
 }
 
 /// 商品情報を更新する
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn update_product(
     state: State<AppState>,
@@ -133,17 +136,20 @@ pub fn revise_product_price(
     product_service::revise_product_price(&mut conn, input).map_err(CmdError::from)
 }
 
-/// 廃番状態を切り替える
-///
-/// 戻り値は is_discontinued の新しい値。
-#[tauri::command]
+/// 商品を廃番にするか、廃番をやめる
+#[tauri::command(async)]
 #[specta::specta]
-pub fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bool, CmdError> {
+pub fn set_discontinued(
+    state: State<AppState>,
+    product_code: String,
+    discontinued: bool,
+) -> Result<(), CmdError> {
     let mut conn = state
         .db
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
-    product_service::toggle_discontinue(&mut conn, &product_code).map_err(CmdError::from)
+    product_service::set_discontinued(&mut conn, &product_code, discontinued)
+        .map_err(CmdError::from)
 }
 
 /// 商品を検索する（ページング対応）
@@ -330,7 +336,7 @@ pub fn list_price_history(
 /// 商品詳細を取得する
 ///
 /// BIZ層（product_service）経由で呼び出す。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn get_product(
     state: State<AppState>,

@@ -79,9 +79,13 @@ fn update_product(
     super::update_product(conn, &key, req)
 }
 
-fn toggle_discontinue(conn: &mut DbConnection, number: &str) -> Result<bool, BizError> {
+fn set_discontinued(
+    conn: &mut DbConnection,
+    number: &str,
+    discontinued: bool,
+) -> Result<(), BizError> {
     let key = key_of(conn, number);
-    super::toggle_discontinue(conn, &key)
+    super::set_discontinued(conn, &key, discontinued)
 }
 
 #[test]
@@ -1194,48 +1198,68 @@ fn test_update_product_req102_rollback_after_price_history() {
     assert_eq!(found.product.selling_price, 500, "selling_price が元のまま");
 }
 
-// ===== FUNC-4.5: toggle_discontinue テスト =====
+// ===== FUNC-4.5: set_discontinued テスト =====
+
+/// 廃番かと、廃番の操作ログの文（古い順）
+fn discontinued_state(conn: &DbConnection, number: &str) -> (bool, Vec<String>) {
+    let product = product_repo::find_by_product_code(conn, &key_of(conn, number))
+        .unwrap()
+        .unwrap()
+        .product;
+    let mut logs = conn
+        .prepare("SELECT summary FROM operation_logs WHERE operation_type = 'product_discontinue' ORDER BY id")
+        .unwrap();
+    let logs = logs.query_map([], |row| row.get(0)).unwrap();
+    (product.is_discontinued, logs.map(Result::unwrap).collect())
+}
 
 #[test]
 #[serial]
-fn test_toggle_discontinue_req102_to_discontinued() {
-    // REQ-102: false→true（廃番化）
+fn test_set_discontinued_req102_writes_the_given_value() {
+    // REQ-102: 廃番にして、やめる
     let (_dir, mut conn) = setup_test_db();
     let mut req = default_create_request();
     req.jan_code = Some("2000000000114".to_string());
-    req.department_id = 3;
+    let name = req.name.clone();
     create_product(&mut conn, req).unwrap();
+    let stopped = format!("商品を廃番しました: {name}");
 
-    let new_status = toggle_discontinue(&mut conn, "2000000000114").unwrap();
-    assert!(new_status, "廃番になるべき");
+    set_discontinued(&mut conn, "2000000000114", true).unwrap();
+    let state = discontinued_state(&conn, "2000000000114");
+    assert_eq!(state, (true, vec![stopped.clone()]));
 
-    let found = product_repo::find_by_product_code(&conn, &key_of(&conn, "2000000000114"))
-        .unwrap()
-        .unwrap();
-    assert!(found.product.is_discontinued);
+    set_discontinued(&mut conn, "2000000000114", false).unwrap();
+    let state = discontinued_state(&conn, "2000000000114");
+    let resumed = format!("商品を復帰しました: {name}");
+    assert_eq!(state, (false, vec![stopped, resumed]));
 }
 
 #[test]
 #[serial]
-fn test_toggle_discontinue_req102_to_active() {
-    // REQ-102: true→false（復帰）
+fn test_set_discontinued_req102_same_value_writes_nothing() {
+    // REQ-102: 同じ要求が 2 度届いても、元へ戻らず、操作ログも増えない
     let (_dir, mut conn) = setup_test_db();
     let mut req = default_create_request();
     req.jan_code = Some("2000000000121".to_string());
-    req.department_id = 3;
     create_product(&mut conn, req).unwrap();
 
-    toggle_discontinue(&mut conn, "2000000000121").unwrap(); // → true
-    let new_status = toggle_discontinue(&mut conn, "2000000000121").unwrap(); // → false
-    assert!(!new_status, "復帰するべき");
+    set_discontinued(&mut conn, "2000000000121", false).unwrap();
+    let state = discontinued_state(&conn, "2000000000121");
+    assert_eq!(state, (false, vec![]));
+
+    set_discontinued(&mut conn, "2000000000121", true).unwrap();
+    let once = discontinued_state(&conn, "2000000000121");
+    set_discontinued(&mut conn, "2000000000121", true).unwrap();
+    assert_eq!((once.0, once.1.len()), (true, 1));
+    assert_eq!(discontinued_state(&conn, "2000000000121"), once);
 }
 
 #[test]
 #[serial]
-fn test_toggle_discontinue_req102_not_found() {
-    // REQ-102: 廃番切替 — 存在しない商品はNotFound
+fn test_set_discontinued_req102_not_found() {
+    // REQ-102: 廃番にする — 存在しない商品はNotFound
     let (_dir, mut conn) = setup_test_db();
-    let result = toggle_discontinue(&mut conn, "NONEXISTENT");
+    let result = set_discontinued(&mut conn, "NONEXISTENT", true);
     assert!(matches!(result, Err(BizError::NotFound(_))));
 }
 
@@ -2674,7 +2698,7 @@ fn test_product_key_req103_key_is_not_searched_and_not_shown() {
             .unwrap()
             .is_empty());
     }
-    toggle_discontinue(&mut conn, key).unwrap();
+    set_discontinued(&mut conn, key, true).unwrap();
     set_jan(&mut conn, key, Some(&jan(1)), None).unwrap();
     revise_product_price(
         &mut conn,
@@ -2768,7 +2792,7 @@ fn test_messages_req103_never_contain_the_product_key() {
         get_product(&conn, gone).unwrap_err(),
         get_stock_detail(&conn, gone).unwrap_err(),
         super::update_product(&mut conn, gone, &Default::default()).unwrap_err(),
-        super::toggle_discontinue(&mut conn, gone).unwrap_err(),
+        super::set_discontinued(&mut conn, gone, true).unwrap_err(),
         create(&mut conn, "針", Some(&jan(1)), None).unwrap_err(),
         create_product(&mut conn, reregister(key)).unwrap_err(),
         create_product(&mut conn, reregister(gone)).unwrap_err(),

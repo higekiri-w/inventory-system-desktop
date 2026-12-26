@@ -18,12 +18,8 @@ export const commands = {
 	updateProduct: (productCode: string, req: ProductUpdateRequest_Deserialize) => typedError<ProductUpdateResult, CmdError>(__TAURI_INVOKE("update_product", { productCode, req })),
 	// 商品価格を改定する。
 	reviseProductPrice: (input: PriceRevisionInput) => typedError<PriceRevisionResult, CmdError>(__TAURI_INVOKE("revise_product_price", { input })),
-	/**
-	 *  廃番状態を切り替える
-	 *
-	 *  戻り値は is_discontinued の新しい値。
-	 */
-	toggleDiscontinue: (productCode: string) => typedError<boolean, CmdError>(__TAURI_INVOKE("toggle_discontinue", { productCode })),
+	// 商品を廃番にするか、廃番をやめる
+	setDiscontinued: (productCode: string, discontinued: boolean) => typedError<null, CmdError>(__TAURI_INVOKE("set_discontinued", { productCode, discontinued })),
 	// 商品を検索する（ページング対応）
 	searchProducts: (query: ProductSearchQuery) => typedError<PaginatedResult<ProductWithRelations>, CmdError>(__TAURI_INVOKE("search_products", { query })),
 	// 部門選択候補を全件取得する

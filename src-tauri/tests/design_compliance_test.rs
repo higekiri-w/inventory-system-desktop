@@ -47,7 +47,7 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     ("db::inventory_common", "validate_and_offset"),
     // CMD-01 の4関数: 40-cmd-product.md §5.4 に記載あるがコードブロック未使用のため regex 検出不可
     ("cmd::product_cmd", "update_product"),
-    ("cmd::product_cmd", "toggle_discontinue"),
+    ("cmd::product_cmd", "set_discontinued"),
     ("cmd::product_cmd", "search_products"),
     ("cmd::product_cmd", "get_product"),
     // BIZ ラッパー: CMD→DB直接依存を避けるためPR-6で追加。設計書は IO-01経由 と記載
