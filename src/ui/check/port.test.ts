@@ -74,20 +74,17 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(page.match(/<style|<link/g)).toHaveLength(1);
 });
 
-it("画面が見本のデータの間は、入口から読む code のどこからも command を呼ばない", () => {
-  // command の口は、bindings も @tauri-apps/api も、この名の 1 つを通る
+it("command を呼ぶのは data/load.ts だけで、見本を読むのは検査だけ", () => {
+  // 検査の版は、裏側が無いので、口を持たない
   expect(fs.readFileSync(app, "utf8")).not.toContain("__TAURI");
-  // 開発の時だけ動く分岐は、まとめた JS から消える。本文も見る
-  const calls = (text: string) => /@tauri-apps|bindings|__TAURI/.test(text);
-  const dev = (call: string) => `if (import.meta.env.DEV) void ${call};`;
-  expect(calls(dev('import("../lib/bindings")'))).toBe(true);
-  expect(calls(dev('window.__TAURI_INTERNALS__.invoke("list_products")'))).toBe(true);
   const src = path.join(root, "src");
-  const used = fs
-    .readdirSync(src, { recursive: true, encoding: "utf8" })
-    .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
-    .filter((f) => calls(fs.readFileSync(path.join(src, f), "utf8")));
-  expect(used).toEqual([]);
+  const uses = (word: RegExp) =>
+    fs
+      .readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
+      .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
+  expect(uses(/@tauri-apps|bindings|__TAURI/)).toEqual(["ui/data/load.ts"]);
+  expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });
 
 it("全部の組をつなぐまで、配布の build は止まる", async () => {
