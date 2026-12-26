@@ -9,6 +9,8 @@ pub mod register_item;
 pub(crate) mod removable_drive;
 pub(crate) mod secret_store;
 pub(crate) mod square_api;
+#[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b の 2 本目が使う
+pub(crate) mod square_items;
 #[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b の 2 本目が使う
 pub(crate) mod square_sales;
 

@@ -29,6 +29,9 @@ const FIELDS: [&str; 5] = ["name", "price_yen", "tax_rate", "jan", "sku"];
 /// 全部の表と、その時に店が答えていない候補
 type Backup = (Vec<(String, Vec<Vec<Cell>>)>, BTreeSet<(String, String)>);
 
+/// 商品ごとの、画面に出る訳
+pub type States = BTreeMap<String, BTreeSet<&'static str>>;
+
 /// 印の文から決まる、検査数字の正しい 13 桁
 pub(super) fn number(label: &str) -> String {
     ean(&format!("49{:010}", hash(label) % 10_000_000_000))
@@ -378,21 +381,21 @@ impl World {
         self.reg[i].v.price_yen
     }
 
-    // ---- 画面に出る物
+    // ---- 画面に出る物。どれも `differences` を呼び、新しい候補を保存する
 
-    pub fn found(&self) -> Differences {
-        differences(&self.conn).unwrap()
+    pub fn found(&mut self) -> Differences {
+        differences(&mut self.conn).unwrap()
     }
 
-    pub fn counts(&self) -> (usize, usize) {
+    pub fn counts(&mut self) -> (usize, usize) {
         let found = self.found();
         (found.unsent, found.waiting)
     }
 
     /// 商品ごとに、画面に出る訳
-    fn states(&self) -> BTreeMap<String, BTreeSet<&'static str>> {
+    pub fn states(&mut self) -> States {
         let found = self.found();
-        let mut states: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
+        let mut states = States::new();
         let mut add = |p: &str, what| {
             states.entry(p.to_string()).or_default().insert(what);
         };
@@ -427,7 +430,7 @@ impl World {
     }
 
     /// 訳を、空白で区切った文で返す
-    pub fn state(&self, p: &str) -> String {
+    pub fn state(&mut self, p: &str) -> String {
         let state = self.states().remove(p).unwrap_or_default();
         state.into_iter().collect::<Vec<_>>().join(" ")
     }
@@ -790,7 +793,6 @@ impl World {
         let taken = waiting.next().is_some();
         let go = done(&mut self.conn, &sending.send_key, answer.clone()).unwrap();
         if taken {
-            // 書かずに読んだだけの値は、両方が同じだった証拠にしない
             let (item, written) = match answer {
                 Answer::Accepted(item) => (Some(item), true),
                 Answer::NotWritten(item) => (Some(item), false),
@@ -816,6 +818,12 @@ impl World {
                         self.edits.remove(&key);
                     }
                     self.agreed.insert(key, value);
+                }
+                if !written {
+                    // 書かずに読んだ値は、店の商品と同じ項目だけが、両方が同じだった証拠になる
+                    if let Some(row) = self.find_row(&sending.product_code) {
+                        self.same_now(&i, &row);
+                    }
                 }
             }
         }
@@ -975,25 +983,30 @@ impl World {
         }
     }
 
+    /// アプリに届いた最後の値が店の商品と同じ項目を、両方が同じだった値として覚える
+    fn same_now(&mut self, i: &str, row: &Row) {
+        let Some(last) = self.last.get(i) else { return };
+        let facts = row.facts();
+        for field in ASK {
+            let grouped = last.shared && ["name", "tax_rate"].contains(&field);
+            let value = get(&facts, field);
+            if !grouped && get(last, field) == value {
+                if get(&self.reg[i].v, field) == value {
+                    self.edits.remove(&(i.to_string(), field));
+                }
+                self.agreed.insert((i.to_string(), field), value);
+            }
+        }
+    }
+
     /// 届いた最後の値・レジの値・アプリの値が同じなら、もう守る物でない
     fn forgive(&mut self) {
         let rows: HashMap<String, Row> = self.rows().into_iter().collect();
         if last_read(&self.conn).unwrap().is_some() {
             for (i, item) in self.items() {
                 let row = item.product_code.as_ref().and_then(|p| rows.get(p));
-                let (Some(row), Some(last), false) = (row, self.last.get(&i), item.gone) else {
-                    continue;
-                };
-                let facts = row.facts();
-                for field in ASK {
-                    let grouped = last.shared && ["name", "tax_rate"].contains(&field);
-                    let value = get(&facts, field);
-                    if !grouped && get(last, field) == value {
-                        if get(&self.reg[&i].v, field) == value {
-                            self.edits.remove(&(i.clone(), field));
-                        }
-                        self.agreed.insert((i.clone(), field), value);
-                    }
+                if let (Some(row), false) = (row, item.gone) {
+                    self.same_now(&i, row);
                 }
             }
         }
@@ -1290,7 +1303,7 @@ impl World {
         }
     }
 
-    pub fn shown(&self, p: &str) -> Option<Sides> {
+    pub fn shown(&mut self, p: &str) -> Option<Sides> {
         let mut asks = self.found().to_choose.into_iter();
         asks.find(|(code, _)| code == p).map(|(_, sides)| sides)
     }
@@ -1432,8 +1445,14 @@ impl World {
     // ---- 確かめ
 
     /// 送り終えたはずの時に、レジ・現物の札・画面に出る物を照らす
-    pub fn look_over(&self) {
-        let (states, items, sends) = (self.states(), self.items(), self.sends());
+    pub fn look_over(&mut self) {
+        let states = self.states();
+        self.look_over_shown(&states);
+    }
+
+    /// 画面に `states` が出ているとして照らす
+    pub fn look_over_shown(&self, states: &States) {
+        let (items, sends) = (self.items(), self.sends());
         for (p, row) in self.rows() {
             if self.stuck.contains_key(&p) || self.wrong.contains(&p) {
                 continue;
@@ -1477,7 +1496,8 @@ impl World {
             let said = |field: &'static str| match field {
                 _ if shown(&["refused"]) => true,
                 "sku" => asked("jan"),
-                "price_yen" if row.believed() == 0 => shown(&["zero", "ask"]),
+                // ほかの項目の問いが在っても、0 円の表示漏れは見逃さない
+                "price_yen" if row.believed() == 0 => shown(&["zero"]) || asked(field),
                 _ => asked(field),
             };
             for field in FIELDS {

@@ -13,6 +13,8 @@ pub(crate) mod register_items;
 pub(crate) mod register_link;
 #[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b〜L6 が使う
 pub(crate) mod register_sales;
+#[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b の 2 本目が使う
+pub(crate) mod register_sync;
 pub mod stock_ledger;
 pub mod stocktake_service;
 pub mod system_service;
