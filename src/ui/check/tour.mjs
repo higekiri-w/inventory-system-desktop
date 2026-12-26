@@ -92,6 +92,7 @@ const box = [N("boxes"), "#blist tr〈足りない〉"];
 const sure = ["?#cdlg [data-ok][aria-pressed=false] *", "#cdlg #cgo"];
 const reg = [N("config"), "#clist [data-c=reg]"];
 const link = [...reg, "[data-act=regnew]", "[data-act=reglogin]", "[data-act=regyes]"];
+const many = [N("config"), "#clist [data-c=demo]", "[data-act=many]"];
 const regist = ["nav [data-add]", "#gpane [data-go=regist]"];
 const tags = [N("goods"), "#nopen", "#ntag ← yet", "#nclose", "#ggo", "#cdlg #cgo"];
 const maker = ["#rmk", "[data-mq] ← 見本の新しいメーカー", "[data-act=rnew]"];
@@ -179,6 +180,9 @@ const PATHS = [
     "[data-act=lredo]",
     "[data-act=lreg]",
   ],
+  // 全部合わせた後の、次の商品へ。1 つずつ合わせて、合わせる商品が無くなる
+  [...link, ...many, "#lgo", ...sure],
+  [...many, "[data-act=useapp] *"],
   // 途中のものを全部残して、ホームへ
   [
     ...regist,

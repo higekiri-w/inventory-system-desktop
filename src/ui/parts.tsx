@@ -272,36 +272,65 @@ export const Err = ({ children }: { children: ReactNode }) => (
     <span className="ng">{children}</span>
   </p>
 );
-/** 結果の表。行の値が見出しより少ないときは、1 つ目の値を右の端まで広げる */
-export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
-  <table className="res">
-    <colgroup>
-      <col />
-      {heads.slice(1).map((h) => (
-        <col className="r2" key={h} />
-      ))}
-    </colgroup>
+/** 額が 3 つ並ぶ結果の表。右の面に横 1 列では入らないので、名を上の段に置く */
+const Tall = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
+  <table className="res tall">
     <thead>
       <tr>
-        {heads.map((h) => (
+        {heads.slice(1).map((h) => (
           <th key={h}>{h}</th>
         ))}
       </tr>
     </thead>
-    <tbody>
-      {rows.map(([name, ...v], n) => (
-        <tr key={n}>
-          <th scope="row">{name}</th>
-          {v.length < heads.length - 1 ? (
-            <td colSpan={heads.length - 1}>{v[0]}</td>
-          ) : (
-            v.map((x, k) => <td key={k}>{x}</td>)
-          )}
+    {rows.map(([name, ...v], n) => (
+      <tbody key={n}>
+        <tr>
+          <th scope="rowgroup" colSpan={v.length}>
+            {name}
+          </th>
         </tr>
-      ))}
-    </tbody>
+        <tr>
+          {v.map((x, k) => (
+            <td key={k}>{x}</td>
+          ))}
+        </tr>
+      </tbody>
+    ))}
   </table>
 );
+/** 結果の表。行の値が見出しより少ないときは、1 つ目の値を右の端まで広げる */
+export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) =>
+  heads.length > 3 ? (
+    <Tall heads={heads} rows={rows} />
+  ) : (
+    <table className="res">
+      <colgroup>
+        <col />
+        {heads.slice(1).map((h) => (
+          <col className="r2" key={h} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          {heads.map((h) => (
+            <th key={h}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([name, ...v], n) => (
+          <tr key={n}>
+            <th scope="row">{name}</th>
+            {v.length < heads.length - 1 ? (
+              <td colSpan={heads.length - 1}>{v[0]}</td>
+            ) : (
+              v.map((x, k) => <td key={k}>{x}</td>)
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 export const Slim = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="slim">
     {rows.map(([a, b]) => (

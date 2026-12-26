@@ -7,7 +7,7 @@ import { reg, saveReg } from "../data/config";
 import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
 import { ICON, Svg, view } from "../parts";
-import { $, NAV, R2, amount, clock, digits } from "../shared";
+import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin, kadd } from "./bulk";
@@ -149,7 +149,7 @@ export function Nav() {
 /** 道筋で戻ったときは、絞り込みや打ちかけをそのまま残す */
 function back(x: At) {
   if (x.d) {
-    openBox(x.d);
+    openBox(x.d, true);
     return;
   }
   enter(x, "in");
@@ -322,6 +322,7 @@ export function crumbs(): void {
   barView.redraw();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
+  // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
   const { nav } = routes[x.go];
   here = keyOf(by?.dataset ?? nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
@@ -366,6 +367,8 @@ function bump(box: HTMLInputElement, n: number) {
 export function init(all: Record<Go, Route>) {
   routes = all;
   lostPaint();
+  document.addEventListener("mousedown", afterShut, true);
+  document.addEventListener("click", afterShut, true);
   document.addEventListener("click", guard, true);
   document.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;

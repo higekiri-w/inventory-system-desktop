@@ -66,7 +66,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("todo").querySelector('[data-go="bulk"]'));
   click($("kgo"));
   yes($);
-  assert.match($("kwill").textContent, /登録しました/);
+  assert.match($("kdone").textContent, /登録しました/);
   nav("取引先"); // 表に打った、新しいメーカーが増えている
   assert.match($("vlist").textContent, /新しい糸/);
 }
