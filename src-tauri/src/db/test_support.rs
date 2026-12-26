@@ -161,12 +161,18 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              (1, 'S-1', 'L-1', '[[\"4901234567894\",-2]]', NULL, '2026-12-09T09:00:00', NULL),
              (2, 'S-1', NULL, NULL, '2026-12-07', '2026-12-09T09:01:00', '2026-12-09T09:02:00');
          INSERT INTO register_items VALUES
-             ('V-1', '4901234567894', '4901234567894', '{}', '{}', 0, 0, 0),
-             ('V-2', '2402000010016', NULL, '{}', '{}', 0, 1, 1),
-             ('V-3', NULL, NULL, '{}', '{}', 1, 0, 0);
+             ('V-1', '4901234567894', '4901234567894', '{}', '{\"price_yen\":500}', '[]', 0, 0, 0),
+             ('V-2', '2402000010016', NULL, '{}', '{}', '[]', 0, 1, 1),
+             ('V-3', NULL, NULL, '{}', '{}', '[]', 1, 0, 0),
+             ('V-4', NULL, NULL, '{}', '{}', '[\"2402000010016\"]', 0, 0, 0);
          INSERT INTO register_sends VALUES
              ('4901234567894', 'k-1', 'V-1', '{}', '{}', '2026-12-09T00:00:00Z', 1, 1, NULL),
-             ('2402000010016', 'k-2', NULL, NULL, '{}', '2026-12-09T00:01:00Z', 2, 2, 'unknown');",
+             ('2402000010016', 'k-2', NULL, NULL, '{}', '2026-12-09T00:01:00Z', 2, 2, 'unknown');
+         UPDATE register_items SET seen =
+             '{\"name\":\"合成の品\",\"price_yen\":500,\"tax_rate\":\"10\",\"jan\":\"4901234567894\",
+               \"sku\":\"4901234567894\",\"meter\":false,\"shared\":false}';
+         UPDATE register_sends SET body = (SELECT seen FROM register_items),
+             expected = (SELECT seen FROM register_items i WHERE i.external_id = register_sends.external_id);",
     )
     .unwrap();
     for (table, rows) in all_tables(conn) {

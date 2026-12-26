@@ -288,6 +288,7 @@ CREATE TABLE register_items (
     mark TEXT,
     seen TEXT NOT NULL,
     base TEXT NOT NULL DEFAULT '{}',
+    candidates TEXT NOT NULL DEFAULT '[]',
     register_only INTEGER NOT NULL DEFAULT 0 CHECK(register_only IN (0,1)),
     gone INTEGER NOT NULL DEFAULT 0 CHECK(gone IN (0,1)),
     remake INTEGER NOT NULL DEFAULT 0 CHECK(remake IN (0,1)),

@@ -172,12 +172,12 @@ fn update_product(conn: &mut DbConnection, product_code: &str, req: &ProductUpda
 Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` とし、後者はmissingとnullを区別するcustom deserializerを維持する。`ProductUpdateRequest` 全体にserde defaultを明示して、tauri-spectaがcommand入力用のgenerated `ProductUpdateRequest_Deserialize`を全property optionalとして生成できるようにする。`ProductUpdateRequest_Serialize` はcommand入力契約ではなく、frontendは `_Deserialize` を直接使う。
 
 **処理ステップ**:
-1. product_repo::find_by_product_code(product_code) → existing
+1. **トランザクション開始（BEGIN）**の後、product_repo::find_by_product_code(product_code) → existing
    - None → BizError::NotFound("商品が見つかりません")
 2. バリデーション（Someのフィールドのみ。create_productと同じルール）
    - stock_unit は上の検査の後に、今の単位との個数の単位どうしの変更だけを許す（BIZ-01-D8）
    - jan_code は BIZ-01-D1 の形を確かめる
-3. **トランザクション開始（BEGIN）**
+3. **番号**
    - jan_code が値を持ち、今と違えば、§4.3 の `settle_number` を通す。JAN を外した商品に店内コードがもうあれば、新しい番号は付けない
 4. **価格変更チェック**
    - selling_priceまたはcost_price_centiがSomeで、既存値と異なる場合:
@@ -193,7 +193,7 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
    - detail_json = 商品のキーと、変更した field ごとの変更前後（BIZ-01-D7）
 7. **COMMIT**
 
-transaction を開くことと確定のほかは、`update_product_in` が、呼出元の開いた transaction の中で行う。`update_product` は、先に transaction を開き、これを呼んで確定する。レジの値に合わせる処理（[37](37-biz-register-items.md) の SPEC-RITEM-D7）も、同じ `update_product_in` を呼ぶ。
+transaction の開始と確定のほかは `update_product_in` が行う。レジの値に合わせる処理（[37](37-biz-register-items.md) の SPEC-RITEM-D7）も、自分で開いた transaction の中でこれを呼ぶ。
 
 **エラーハンドリング**:
 - 商品が見つからない → BizError::NotFound
