@@ -1,15 +1,6 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
-import { Fragment, type ReactNode } from "react";
-import {
-  arrive as boxesAt,
-  boxWin,
-  boxlist,
-  brows,
-  newBox,
-  openBox,
-  paint,
-  priceWin,
-} from "../box";
+import { Fragment, type ComponentType, type ReactNode } from "react";
+import { boxWin, brows, newBox, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
@@ -17,24 +8,48 @@ import type { Delivery } from "../data/types";
 import { ICON, Svg, view } from "../parts";
 import { $, NAV, R2, amount, clock, digits } from "../shared";
 import { S, SCENE } from "../state";
-import { arrive as backupAt, upaint } from "./backup";
-import { arrive as bulkAt, bulkWin, kadd, kdraw } from "./bulk";
-import { arrive as configAt, cpaint } from "./config";
-import { arrive as fileAt, fileWin, ipaint } from "./file";
-import { addNew, arrive as goodsAt, gpaint, tagWin } from "./goods";
-import { arrive as homeAt, summary } from "./home";
-import { arrive as registAt, rpaint } from "./regist";
-import { arrive as salesAt, spaint } from "./sales";
-import { pkind, sheetDraw } from "./sheet";
-import { arrive as takeAt, tfind, tpaint, zeroWin } from "./take";
 import { boot } from "./boot";
-import { arrive as histAt, wpaint } from "./hist";
-import { arrive as linkAt, lpaint, regWin } from "./link";
-import { arrive as repriceAt, repriceWin, xpaint } from "./reprice";
-import { arrive as vendorAt, vpaint } from "./vendor";
+import { bulkWin, kadd } from "./bulk";
+import { fileWin } from "./file";
+import { addNew, tagWin } from "./goods";
+import { summary } from "./home";
+import { regWin } from "./link";
+import { repriceWin } from "./reprice";
+import { zeroWin } from "./take";
 
+/** 画面の名。ここに足すと、Frame.tsx の表に書くまで型で止まる */
+export type Go =
+  | "home"
+  | "boxes"
+  | "box"
+  | "goods"
+  | "take"
+  | "file"
+  | "sales"
+  | "regist"
+  | "vendor"
+  | "config"
+  | "reprice"
+  | "hist"
+  | "bulk"
+  | "backup"
+  | "sheet"
+  | "link"
+  | "boot";
+export interface Route {
+  title: string | ((d?: Delivery) => string);
+  View: ComponentType;
+  /** その画面へ移ってきたとき。null の画面は、openBox・openSheet・boot が開く */
+  arrive: ((t: HTMLElement) => void) | null;
+  /** 道筋で戻ったときの描き直し */
+  back: (() => void) | null;
+  /** 左の目次に無い画面で、印を付けるボタン */
+  nav?: DOMStringMap;
+}
+/** init で受け取る。画面の file はこの file を読むので、ここからは読み込まない */
+let routes: Record<Go, Route>;
 interface At {
-  go: string;
+  go: Go;
   d?: Delivery;
 }
 
@@ -47,42 +62,10 @@ let here = ""; // 左の目次で印を付けるボタン（keyOf）
 const barView = view();
 const lostView = view();
 
-const title = ({ go, d }: At) => {
-  const names: Record<string, string> = {
-    link: "レジの商品と合わせる",
-    boot: "店の在庫",
-    home: "ホーム",
-    boxes: "仕入れ",
-    box: d ? `${d.house} ${d.day}` : "",
-    goods: S.adding ? "商品を登録" : "商品",
-    regist: S.redit ? "登録の内容を直す" : "1つずつ登録",
-    bulk: S.kfrom ? "商品を登録" : "まとめて登録",
-    file: "商品一覧.csv",
-    sheet: pkind === "take" ? "棚卸しの一覧" : "仕入れと廃棄の紙",
-    sales: "売上",
-    take: "2026年の棚卸し",
-    hist: "在庫の履歴",
-    vendor: "取引先",
-    config: "設定",
-    backup: "バックアップ",
-    reprice: "売価の一括変更",
-  };
-  return names[go];
-};
-
 // ---- 左の目次
 /** 同じ画面へ行くボタンが 2 つあるので、data-* の 3 つで見分ける */
 const keyOf = ({ go, add, c }: DOMStringMap) => [go, add, c].join();
-const ADD = { go: "goods", add: "1" };
-/** 左の目次に無い画面で、印を付けるボタン */
-const NAVOF: Partial<Record<string, DOMStringMap>> = {
-  link: { go: "config" },
-  box: { go: "boxes" },
-  regist: ADD,
-  bulk: ADD,
-  file: ADD,
-};
-function Go({
+function Item({
   go,
   add,
   c,
@@ -90,7 +73,7 @@ function Go({
   icon,
   children,
 }: {
-  go: string;
+  go: Go;
   add?: string;
   c?: string;
   cls?: string;
@@ -114,28 +97,28 @@ export function Nav() {
   barView.useKey();
   return (
     <nav aria-label="店の在庫" inert={trail.at(-1)?.go === "boot"}>
-      <Go go="home" icon={<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" />}>
+      <Item go="home" icon={<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" />}>
         ホーム
-      </Go>
-      <Go go="boxes" icon={ICON.box}>
+      </Item>
+      <Item go="boxes" icon={ICON.box}>
         仕入れ
-      </Go>
-      <Go go="goods" icon={ICON.tag}>
+      </Item>
+      <Item go="goods" icon={ICON.tag}>
         商品
-      </Go>
-      <Go go="goods" add="1" cls="sub">
+      </Item>
+      <Item go="goods" add="1" cls="sub">
         商品を登録
-      </Go>
-      <Go go="reprice" cls="sub">
+      </Item>
+      <Item go="reprice" cls="sub">
         売価の一括変更
-      </Go>
-      <Go go="sales" icon={ICON.receipt}>
+      </Item>
+      <Item go="sales" icon={ICON.receipt}>
         売上
-      </Go>
-      <Go go="take" icon={ICON.list}>
+      </Item>
+      <Item go="take" icon={ICON.list}>
         棚卸し
-      </Go>
-      <Go
+      </Item>
+      <Item
         go="hist"
         icon={
           <>
@@ -145,19 +128,19 @@ export function Nav() {
         }
       >
         在庫の履歴
-      </Go>
-      <Go go="vendor" cls="low push">
+      </Item>
+      <Item go="vendor" cls="low push">
         取引先
-      </Go>
-      <Go go="backup" cls="low">
+      </Item>
+      <Item go="backup" cls="low">
         バックアップ
-      </Go>
-      <Go go="config" cls="low">
+      </Item>
+      <Item go="config" cls="low">
         設定
-      </Go>
-      <Go go="config" c="size" cls="low">
+      </Item>
+      <Item go="config" c="size" cls="low">
         文字の大きさ
-      </Go>
+      </Item>
     </nav>
   );
 }
@@ -170,8 +153,12 @@ function back(x: At) {
     return;
   }
   enter(x, "in");
-  REPAINT[x.go]();
+  repaint(x.go);
 }
+const title = ({ go, d }: At) => {
+  const t = routes[go].title;
+  return typeof t === "string" ? t : t(d);
+};
 export function Bar() {
   const n = barView.useKey();
   const at = trail.at(-1);
@@ -332,16 +319,17 @@ export function crumbs(): void {
   barView.redraw();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
+  const { nav } = routes[x.go];
+  here = keyOf(by?.dataset ?? nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
   trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
-  here = keyOf(by?.dataset ?? NAVOF[x.go] ?? { go: x.go });
   document.querySelectorAll("main").forEach((m) => {
     m.hidden = m.id !== x.go;
   });
   crumbs();
 }
 export function goTo(t: HTMLElement, way: "in" | "nav"): void {
-  const go = t.dataset.go ?? "";
+  const go = t.dataset.go as Go;
   S.onceBack = null;
   if (go === "box") {
     openBox(deliveries[Number(t.dataset.d)]);
@@ -354,77 +342,11 @@ export function goTo(t: HTMLElement, way: "in" | "nav"): void {
     way === "nav" || go === "home" || go === "boxes" ? "nav" : "in",
     way === "nav" ? t : undefined,
   );
-  arriveOf(go)(t);
+  routes[go].arrive?.(t);
 }
-// 画面の file はこの file も読むので、2 つの表とも、関数は呼ぶときに引く
-/** その画面へ移ってきたときにすること */
-const arriveOf = (go: string) => {
-  const screens: Record<string, (t: HTMLElement) => void> = {
-    home: homeAt,
-    link: linkAt,
-    reprice: repriceAt,
-    hist: histAt,
-    bulk: bulkAt,
-    backup: backupAt,
-    config: configAt,
-    vendor: vendorAt,
-    regist: registAt,
-    boxes: boxesAt,
-    sales: salesAt,
-    take: takeAt,
-    goods: goodsAt,
-    file: fileAt,
-  };
-  return screens[go];
-};
-/** 道筋で戻ったときの描き直し */
-export const REPAINT: Record<string, () => void> = {
-  link: () => {
-    lpaint();
-  },
-  home: () => {
-    summary();
-  },
-  boxes: () => {
-    boxlist();
-  },
-  goods: () => {
-    gpaint();
-  },
-  regist: () => {
-    rpaint();
-  },
-  bulk: () => {
-    kdraw();
-  },
-  file: () => {
-    ipaint();
-  },
-  sales: () => {
-    spaint();
-  },
-  take: () => {
-    tfind();
-    tpaint();
-  },
-  hist: () => {
-    wpaint();
-  },
-  sheet: () => {
-    sheetDraw();
-  },
-  vendor: () => {
-    vpaint();
-  },
-  config: () => {
-    cpaint();
-  },
-  backup: () => {
-    upaint();
-  },
-  reprice: () => {
-    xpaint();
-  },
+/** 道筋で戻ったときと同じに描き直す */
+export const repaint = (go: Go) => {
+  routes[go].back?.();
 };
 export const regTry = (): void => {
   if (reg.ok) saveReg({ at: clock() });
@@ -438,7 +360,8 @@ function bump(box: HTMLInputElement, n: number) {
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
-export function init() {
+export function init(all: Record<Go, Route>) {
+  routes = all;
   lostPaint();
   document.addEventListener("click", guard, true);
   document.addEventListener("click", (e) => {
