@@ -70,6 +70,7 @@
 - [BIZ-02: 在庫変動ロジック](function-design/31-biz-inventory-service.md) — apply_stock_change, create_receiving/disposal/transfer
 - [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a。まだどこからも呼ばない）
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start / cancel / reopen_stocktake, save_stock_count, cancel_stock_count, zero_uncounted_items, read_stocktake_board, preview_completion, complete_stocktake
+- [BIZ-10: レジの商品との照合](function-design/37-biz-register-items.md) — read, next, done, link, choose, retry, differences（D-194 の L3a、設計済み・未実装）
 - [BIZ-07: 整合性チェックロジック](function-design/36-biz-integrity-check.md) — run_integrity_check, fix_integrity
 - [BIZ-09: システム設定・操作ログ](function-design/38-biz-system-service.md) — 設定の取得と更新、操作ログの日付検証と検索（D-060）。
 

@@ -58,7 +58,7 @@ D-191（REQ-201）。[下書きと確定結果](db-design/transaction-tables.md)
 |---------|---------|---------|
 | マスタ | [db-design/master-tables.md](db-design/master-tables.md) | products, product_jan_aliases（proposed、D-122）, departments, suppliers, wholesalers |
 | トランザクション | [db-design/transaction-tables.md](db-design/transaction-tables.md) | receiving_records/items, receiving_drafts, disposal_records/items, transfer_records/items |
-| レジの会計 | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers |
+| レジの会計 | [db-design/register-tables.md](db-design/register-tables.md) | register_documents, sales, sale_lines, sale_moves, sale_payments, store_answers, register_items・register_sends（L3a、設計済み・未実装） |
 | 在庫追跡・棚卸し・システム | [db-design/tracking-system-tables.md](db-design/tracking-system-tables.md) | inventory_movements, price_history, stocktakes/items, stock_counts, operation_logs, app_settings |
 
 ---

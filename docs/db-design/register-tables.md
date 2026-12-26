@@ -169,3 +169,50 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 ### 設計意図
 - **上書きしない理由**: 青への付替えだけを取り消したら、その前の答えに戻る（X40）。同じ相手に効いている答えが 2 つ以上あれば、`id` が一番大きいものを使う。
 - **足していない列**: 根拠の種類（控え・記憶など）は、店に選んでもらう言葉が決まる L5 で足す。
+
+---
+
+## 32. register_items（レジの商品と、店の商品の対応）
+
+> [D-194](../adr/2026-12-18-square-register.md) の L3a。32 と 33 は設計済み・未実装。処理は [37](../function-design/37-biz-register-items.md) にある。
+
+### 役割
+レジで売る 1 つの品（色ごとの販売単位）を 1 行で持つ。店の商品との対応、レジで最後に見た値、前に一致した値を残す。
+
+### register_items カラム定義
+
+| カラム名 | 型 | 制約 | 説明 |
+|---------|---|----|------|
+| external_id | TEXT | PK | レジの番号。会計の行が指す番号と同じ |
+| product_code | TEXT | NULLABLE, FK → products.product_code | 結んだ店の商品。NULL なら、まだ結んでいない |
+| mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`）。読み直しで分かったまま持つ |
+| seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`） |
+| base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、まだ一度も一致していない |
+| shared | INTEGER | NOT NULL, CHECK(0 か 1) | レジで、ほかの色と 1 つの商品にまとまっていれば 1 |
+| register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めれば 1。`product_code` があれば 0（CHECK） |
+| gone | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | レジで消えたことを読めれば 1。検索に出ないだけでは 1 にしない |
+
+- 一意の索引: `product_code`（NULL でなく、`gone` が 0 の行だけ）。1 つの商品を、レジの今の 2 つの品に結ばない。
+- `product_code` は、一度会計で使った番号では変えない。消えた品の行も残す。過去の会計が、売ったときの商品にたどれるようにするためだ。
+
+---
+
+## 33. register_sends（返事を待つ送信と、止まった送信）
+
+### 役割
+商品 1 つにつき、送っている途中か、人が見るまで止めてある送信を 1 行だけ持つ。これから送る物は、ここに書かない。商品の値と `register_items` の違いから、いつでも求められるからだ。
+
+### register_sends カラム定義
+
+| カラム名 | 型 | 制約 | 説明 |
+|---------|---|----|------|
+| product_code | TEXT | PK, FK → products.product_code | 商品 |
+| send_key | TEXT | NOT NULL, UNIQUE | その送信を識別するキー（UUID）。送り直しでも変えない |
+| external_id | TEXT | NULLABLE | 直す相手の番号。新しく作るなら NULL |
+| expected | TEXT | NULLABLE | 直す前に見ていた値（JSON）。新しく作るなら NULL（CHECK） |
+| body | TEXT | NOT NULL | 送る値の全部（JSON） |
+| sent_at | TEXT | NOT NULL | 初めて送った日時（UTC） |
+| stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','tax','unknown','gone')) | 止めた理由。NULL なら返事を待っている |
+
+- 2 つの表も `STRICT` で作る。
+- **どこまで読んだか**は、[app_settings](tracking-system-tables.md) の key `register_items_read` に置く。商品と会計では読み方も進み方も違うので、`register_last_read` とは分ける。設定の更新からは書けない。

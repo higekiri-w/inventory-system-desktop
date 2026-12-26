@@ -60,6 +60,7 @@
 | stock_quantity | INTEGER | NOT NULL, DEFAULT 0 | 在庫数（個 or 枚 or cm。長さの商品〈`m`〉は cm の整数） |
 | stock_unit | TEXT | NOT NULL, DEFAULT 'pcs' | 数量単位。10 個の code（CHECK。上の「単位と原価の精度の契約」） |
 | is_discontinued | BOOLEAN | NOT NULL, DEFAULT 0 | 廃番フラグ。1=廃番 |
+| old_tag_price | INTEGER | NULLABLE | まだ貼ってある、前の売価の値札の額。NULL なら、値札は今の売価と同じ。書き方は [37](../function-design/37-biz-register-items.md) の SPEC-RITEM-D3（L3a、設計済み・未実装） |
 | created_at | TEXT | NOT NULL | 作成日時（ISO 8601） |
 | updated_at | TEXT | NOT NULL | 更新日時（ISO 8601） |
 
