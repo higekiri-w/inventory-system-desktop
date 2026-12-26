@@ -1141,6 +1141,13 @@ fn test_register_sales_req401_reading_adr_examples() {
         }
     }
     till.read(first + TimeDelta::days(36));
+    let mut sold_days: Vec<_> = (0..36)
+        .map(|n| {
+            let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + TimeDelta::days(n);
+            format!("S{n} 赤-1 {} [a]", day.format("%m-%d"))
+        })
+        .collect();
+    sold_days.sort();
     for _ in 0..6 {
         let sums = [
             ("all", reds(3600, 36)),
@@ -1148,7 +1155,11 @@ fn test_register_sales_req401_reading_adr_examples() {
             ("2027-01-05", reds(100, 1)),
         ];
         let sums = sums.each_ref().map(|(day, want)| (*day, want.as_str()));
-        till.check("X18", &sums, &till.shop.effects(), "");
+        let effects = till.shop.effects();
+        till.check("X18", &sums, &effects, "");
+        let mut moved: Vec<_> = effects.split(" / ").collect();
+        moved.sort();
+        assert_eq!(moved, sold_days, "X18 在庫の動いた日");
         assert_eq!(till.shop.stock(), "赤-36");
         till.read_older();
     }
