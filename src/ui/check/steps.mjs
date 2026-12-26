@@ -229,28 +229,27 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("rpane", "やめる");
 }
 {
-  // 問屋をまとめたのを取り消すと、その問屋の仕入れも戻る
-  const { w, $, click, nav, press, row, put } = await open();
+  // 問屋の統合を取り消すと、その問屋の仕入れも戻る
+  const { w, $, click, nav, press, row, put, enter } = await open();
   nav("取引先");
   click($("vh"));
-  press("vpane", "ほかの問屋とまとめる");
+  press("vpane", "ほかの問屋をここへ統合する");
   click($("vpane").querySelector("[data-act=vto]"));
-  press("vpane", "まとめる");
-  press("vpane", "まとめたのを取り消す");
+  press("vpane", "統合する");
+  press("vpane", "統合を取り消す");
   // 残したほうの締め日が空なら、消えたほうを引き継ぐ。取り消すと空に戻る（D-209 の 3）
   const close = () => $("vpane").querySelector("[aria-pressed=true]").textContent;
   row("vlist", "さくら手芸");
   press("vpane", "締め日なし");
-  row("vlist", "みどり糸店");
-  press("vpane", "ほかの問屋とまとめる");
+  press("vpane", "ほかの問屋をここへ統合する");
   click($("vpane").querySelector("[data-act=vto]"));
-  press("vpane", "まとめる");
+  press("vpane", "統合する");
   assert.equal(close(), "20日");
-  press("vpane", "この名前に直す"); // 名を変えずに押しても、取り消すボタンは効いたまま
-  press("vpane", "まとめたのを取り消す");
-  assert.equal(close(), "20日");
-  row("vlist", "さくら手芸");
+  enter($("vpane").querySelector("[data-vr]")); // 名を変えずに Enter を押しても、取り消すボタンは効いたまま
+  press("vpane", "統合を取り消す");
   assert.equal(close(), "締め日なし");
+  row("vlist", "みどり糸店");
+  assert.equal(close(), "20日");
   // 「直接」という問屋は作れない。探していた字に合わない名へ直すと、探す字を消して、一覧にも出す
   press("vpane", "＋");
   put($("vpane").querySelector("[data-vn]"), "直接");
@@ -262,24 +261,24 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("vq"), "");
   press("vpane", "やめる");
   row("vlist", "さくら手芸");
-  // もう在る名を断られた後、元の名に戻して押すと、断った訳が消える
+  // もう在る名を断られた後、元の名に戻すと、断った訳が消える
   for (const [name, why] of [
     ["みどり糸店", 1],
     ["さくら手芸", 0],
   ]) {
     put($("vpane").querySelector("[data-vr]"), name);
-    press("vpane", "この名前に直す");
+    enter($("vpane").querySelector("[data-vr]"));
     assert.equal($("vpane").querySelectorAll(".err").length, why);
   }
   put($("vpane").querySelector("[data-vr]"), "ＡＢ商店");
   put($("vq"), "手芸");
-  press("vpane", "この名前に直す");
+  enter($("vpane").querySelector("[data-vr]"));
   assert.deepEqual([$("vq").value, $("vlist").querySelector(".cur").dataset.name], ["", "AB商店"]);
   // 続けて押した 2 回目は、替わった中身のボタンに当たらない。左の行は、すぐ押せる
   const d = w.document;
   d.addEventListener("twice", () => {
     // この中の操作は、record.mjs の時計が進まない
-    press("vpane", "ほかの問屋とまとめる");
+    press("vpane", "ほかの問屋をここへ統合する");
     click($("vpane").querySelector("[data-act=vto]"));
     assert.ok(!$("vpane").querySelector("[data-act=vjoin]"));
     click($("vlist").querySelector("tr"));
@@ -296,7 +295,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("取引先");
   const head = () => $("vpane").querySelector("h2").textContent;
   row("vlist", "みどり糸");
-  press("vpane", "ほかのメーカーとまとめる");
+  press("vpane", "ほかのメーカーをここへ統合する");
   put($("vq"), "はな");
   assert.equal(head(), "はな服飾");
   put($("vq"), "<b>無い</b>");
@@ -669,10 +668,10 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 取引先と部門に、空の名前と、もうある名前を打つ
-  const { $, nav, press, put } = await open();
+  const { $, nav, press, put, enter } = await open();
   nav("取引先");
   put($("vpane").querySelector("[data-vr]"), "");
-  press("vpane", "この名前に直す");
+  enter($("vpane").querySelector("[data-vr]"));
   press("vpane", "＋");
   for (const v of ["", "みどり糸"]) {
     put($("vpane").querySelector("[data-vn]"), v);
@@ -928,8 +927,18 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("gpane").textContent, /2900000000001/);
   put($("nmin"), 99999);
   // 店に在る番号は、絞り込みで外れていても「登録されていません」と言わない
-  assert.equal($("gpane").textContent, "合う商品はありません2900000000001");
-  assert.equal($("list").textContent, "「2900000000001」に合う商品はありません。");
+  assert.equal($("gpane").textContent, "絞り込みで外れていますコットン糸 赤500円");
+  assert.equal($("list").textContent, "この番号の商品は、絞り込みで外れています。");
+  // 出した商品を押すと、Enter と同じ画面になる
+  const face = () => ["gpane", "list", "nchips"].map((id) => $(id).textContent).join();
+  press("gpane", "コットン糸 赤");
+  const pressed = face();
+  assert.match(pressed, /^コットン糸 赤みどり糸/);
+  put($("nmin"), 99999);
+  put($("q"), "2900000000001");
+  enter($("q"));
+  assert.equal(face(), pressed);
+  put($("nmin"), 99999);
   put($("q"), "");
   assert.equal($("gpane").textContent, "合う商品はありません");
   assert.equal($("list").textContent, "合う商品はありません。");
@@ -1001,6 +1010,96 @@ function typeNew({ $, click, nav, row, put, w }) {
     assert.equal(cur(), "コットン糸 藤色");
     assert.match($("gpane").textContent, /^コットン糸 藤色廃番/);
   }
+}
+{
+  // 行を押した後は、右の題から上下の矢印で隣へ移り、続けて押せる。変換中・打つ欄を開いている間・ボタンに居る間は、移らない
+  const { w, d, $, click, nav, put } = await open();
+  const cur = () => {
+    const r = $("list").querySelector(".cur");
+    return r.dataset.name ?? r.dataset.ser;
+  };
+  const key = (k, isComposing = false) =>
+    d.activeElement.dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, isComposing }),
+    );
+  const title = () => $("gpane").querySelector("h2");
+  nav("商品");
+  const all = () => [...$("list").children].map((r) => r.dataset.name ?? r.dataset.ser);
+  const from = (at) => click($("list").children[at].querySelector("td"));
+  let names = all();
+  from(3);
+  for (const [k, at, ime] of [
+    ["ArrowDown", 4],
+    ["ArrowDown", 5],
+    ["ArrowUp", 4],
+    ["ArrowDown", 4, true],
+  ]) {
+    key(k, ime);
+    assert.equal(cur(), names[at]);
+    assert.ok(d.activeElement === title(), "焦点が題に無い");
+  }
+  for (let n = 0; n <= names.length; n++) key("ArrowUp");
+  assert.equal(cur(), names[0]);
+  assert.ok(d.activeElement === title(), "焦点が題に無い");
+  $("gpane").querySelector("[data-act=edit]").focus();
+  key("ArrowDown");
+  // 題からも、探す欄からも、打ちかけの字を残す
+  const cuts = names.indexOf("Dカン 15mm 10個入り");
+  for (const [act, css, at = 0] of [
+    ["price", "[data-job]"],
+    ["noteedit", "[data-note]"],
+    ["lowedit", "[data-lown]"],
+    ["cut", "[data-cut]", cuts],
+  ]) {
+    from(at);
+    click($("gpane").querySelector(`[data-act=${act}]`));
+    put($("gpane").querySelector(css), 7);
+    for (const e of [title(), $("q")]) {
+      e.focus();
+      key("ArrowDown");
+      assert.deepEqual([cur(), $("gpane").querySelector(css)?.value], [names[at], "7"]);
+    }
+    // 「＋ 新しい商品」か絞り込みへ移って、欄が見えなくなれば、探す欄から動く
+    for (const go of ["more", "nopen"]) {
+      from(at);
+      click($("gpane").querySelector(`[data-act=${act}]`));
+      put($("gpane").querySelector(css), 7);
+      click($(go));
+      $("q").focus();
+      key("ArrowDown");
+      assert.equal(cur(), names[at + 1], `${act} の欄から ${go} へ移った後の ↓`);
+    }
+  }
+  // 1 件だけの一覧では、移る先が無い。ばらす数を打ったまま絞り込みを開いて ↓ を押しても、選び直さず、数を残す
+  put($("q"), "Dカン 15mm 10個入り");
+  assert.equal(all().length, 1);
+  click($("gpane").querySelector("[data-act=cut]"));
+  put($("gpane").querySelector("[data-cut]"), 7);
+  click($("nopen"));
+  $("q").focus();
+  for (const k of ["ArrowDown", "ArrowUp"]) key(k);
+  click($("nopen"));
+  assert.equal($("gpane").querySelector("[data-cut]")?.value, "7", "ばらす数が消えた");
+  put($("q"), "");
+  // ばらす数を打ったまま、まとまりを押す。見えない欄の「この数でばらす」を残さない
+  from(cuts);
+  click($("gpane").querySelector("[data-act=cut]"));
+  for (const box of $("gpane").querySelectorAll("[data-cut]")) put(box, 1);
+  assert.equal($("ggo").hidden, false);
+  // 色違いをまとめた一覧では、まとまりの行を 1 つと数える。右の面も、まとまりのまま動く
+  $("gsort").value = "fold";
+  $("gsort").dispatchEvent(new w.Event("change"));
+  names = all();
+  const at = names.findIndex((x, k) => /\|/.test(x) && /\|/.test(names[k + 1]));
+  from(at);
+  assert.equal($("ggo").hidden, true, "ばらす数のボタンが残っている");
+  key("ArrowDown");
+  assert.equal(cur(), names[at + 1]);
+  assert.match($("gpane").textContent, /店の在庫の合計/);
+  key("ArrowUp");
+  key("ArrowUp");
+  assert.equal(cur(), names[at - 1]);
+  nav("ホーム");
 }
 {
   // 開いている途中が終わると、ホームが出る
