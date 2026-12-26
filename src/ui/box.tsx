@@ -743,12 +743,6 @@ export const select = (k: number) => {
   edit = "";
   paint();
 };
-/** バックアップから戻した後。開いていた仕入れがもう無ければ、替える */
-export function forget(): void {
-  if (deliveries.includes(S.dv)) return;
-  resetBox();
-  brows();
-}
 const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;

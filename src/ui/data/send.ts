@@ -10,6 +10,8 @@ interface Job<T> {
   done: (v: T) => void;
   /** 裏側が、理由を付けて断った */
   refused: (why: string) => void;
+  /** 待っていることを、送った面で見せる。上の帯に「保存しています」を出さない（UI-RST-D3） */
+  quiet?: boolean;
 }
 
 export const lostView = view();
@@ -36,7 +38,7 @@ export function send<T>(job: Job<T>): void {
 /** await にしないのは、検査の見本（check/sample/back.ts）が、その場で返事をするため */
 function run<T>(job: Job<T>) {
   const slow = setTimeout(() => {
-    bar.wait = true;
+    bar.wait = !job.quiet;
     lostPaint();
   }, 500);
   const end = () => {

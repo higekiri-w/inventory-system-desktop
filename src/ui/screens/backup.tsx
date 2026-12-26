@@ -1,459 +1,413 @@
-// バックアップ（#backup）。戻した後は、売上は自動で受け取り直し、仕入れや廃棄は、入れ直すかを 1 件ずつ店主が決める
-import { Fragment } from "react";
-import { forget as forgetBox, paint } from "../box";
-import { forget as forgetMarks } from "../confirm";
-import { deliveries, insertDelivery, removeDelivery, saveLine } from "../data/box";
-import { addBackup, baks } from "../data/config";
-import { everything, moveStock, msOf, saveItem, unmove } from "../data/goods";
-import { settle, today } from "../data/sales";
-import { forgetCount } from "../data/take";
-import type { Backup as Bak, Item, Lost, Move } from "../data/types";
-import { Ask, Btn, H2, List, Opt, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
-import { R2, clock, dkey, focusIn, sign } from "../shared";
-import { S } from "../state";
-import { forget as forgetBulk } from "./bulk";
-import { events, forget as forgetHist } from "./hist";
-import { forget as forgetTake } from "./take";
+// バックアップ（#backup）。初めは最新の 1 つだけを出し、確かめてから戻す（UI-RST-D1〜D4）
+import { Fragment, type MouseEvent } from "react";
+import {
+  askBackup,
+  done,
+  forgetDone,
+  look,
+  merge,
+  quit,
+  readLists,
+  readNow,
+  restore,
+  type Bak,
+  type Look,
+} from "../data/backup";
+import { everything } from "../data/goods";
+import { send } from "../data/send";
+import { Btn, H2, List, Pane, Slim, Table, dataOf, view } from "../parts";
+import { dlgopen, focusIn } from "../shared";
+import { S, on } from "../state";
 
-S.upick = null;
-S.uask = false;
-S.usaid = "";
-S.rl = null;
-let time = "16時";
-let keep = "3日";
-let usb = false;
-let cur = 0; // 戻した後の一覧で、選んでいる行
+/** 両方の一覧。読む間は null */
+let got: Awaited<ReturnType<typeof readLists>> | null = null;
+/** 最後に読めた、今の内容 */
+let now: Awaited<ReturnType<typeof readNow>> | null = null;
+let loads = 0;
+/** 「もっと前に戻す」を押した */
+let all = false;
+let pick: Bak | null = null;
+/** 最後に選んだ 1 回の、確かめた結果。読む間は null */
+let seen: Look | null = null;
+let asked = 0;
+/** 右の面の段。ask 確かめる / keep 残している / none 残せない / back 戻している。null は、選んだ所 */
+let step: "ask" | "keep" | "none" | "back" | null = null;
+let said = "";
+let why = "";
+/** 右の面の押しか返事で、右の面の中身が替わった時。左の押しで替わったら 0 */
+let turned = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
 const backView = view();
-const saidView = view(); // 決まりを選んだとき、下の帯だけを描く
+const winView = view();
 
-export const rrest = (): number => (S.rl ?? []).filter((x) => !x.done).length;
+const isNew = () => !everything().length;
+const two = (n: number) => String(n).padStart(2, "0");
+const list = () => {
+  const t = new Date();
+  const clock = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+  const v = merge(got?.pc ?? [], got?.usb ?? [], clock, isNew());
+  return { ...v, full: all || isNew() || (v.rows.length > 0 && !v.top) };
+};
+/** 「12月20日 16時00分」。同じ分の物が 2 つ在るときだけ、秒も出す */
+const when = (at: string) => {
+  const [, y, m, d, h, min, sec] = /^(\d+)-(\d+)-(\d+)[ T](\d+):(\d+):(\d+)/.exec(at) ?? [];
+  if (!y) return at;
+  const year = +y === new Date().getFullYear() ? "" : `${y}年`;
+  const twin = list().rows.filter((b) => b.at.slice(0, 16) === at.slice(0, 16)).length > 1;
+  return `${year}${+m}月${+d}日 ${+h}時${min}分${twin ? `${sec}秒` : ""}`;
+};
+/** 戻す直前にとった、このパソコンの物。残す日数を過ぎて消えていれば無い */
+const before = (): Bak | null => {
+  const b = got?.pc.find((x) => x.file_path === done.v?.kept);
+  return b
+    ? { name: b.file_name, at: b.created_at, places: [{ path: b.file_path, usb: false }] }
+    : null;
+};
+
 export function upaint(): void {
   backView.redraw();
 }
-const show = () => {
+const show = (at = Date.now()) => {
+  turned = at;
   upaint();
   focusIn("upane", "h2");
 };
+const go = (to: typeof step) => {
+  step = to;
+  show();
+};
+/** 途中の読取りの返事を使わず、次も見ない */
+const stop = () => {
+  clearTimeout(timer);
+  return ++loads;
+};
+/** n 回目の読取りが、まだ要るか。読み直しを始めたか、ほかの画面へ移ったら要らない */
+const wanted = (n: number) => n === loads && !!document.querySelector("#backup:not([hidden])");
+/** 読み直す。前の一覧と選んだ物は、読む前に捨てる */
+async function reload() {
+  const n = stop();
+  got = null;
+  choose(null);
+  upaint();
+  // 印を先に読む。一覧を読む間に 1 本とれても、次に見たときに分かる
+  const v = await readNow();
+  if (!wanted(n)) return;
+  const lists = await readLists();
+  if (!wanted(n)) return;
+  now = v;
+  got = { ...lists, bad: lists.bad || v.bad };
+  backView.patch();
+  next(n);
+}
+/** 印が空の間、5 秒ごとに見る。行を選ぶと止まる（UI-RST-D4） */
+function next(n: number) {
+  if (now?.mark === null || now?.mark) return;
+  timer = setTimeout(() => {
+    if (!wanted(n)) return;
+    void readNow().then((v) => {
+      if (!wanted(n)) return;
+      now = v;
+      if (v.mark) void reload();
+      else next(n);
+      backView.patch();
+    });
+  }, 5000);
+}
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
-  if (S.rl && !rrest()) S.rl = null;
-  S.upick = null;
-  S.uask = false;
-  S.usaid = "";
-  show();
+  all = false;
+  said = "";
+  void reload();
+  show(0);
 };
 
 // ---- 戻す
-const lateBy = (b: Bak) => (day: string) => dkey(day.replace("今日", "12月22日")) > dkey(b.day);
-/** 戻すと消える記録の数。戻した後の一覧と同じ数え方で、仕入れは 1 件の仕入れごと、ばらしたのは 1 回ごと */
-function lostOf(b: Bak) {
-  const late = lateBy(b);
-  const kinds = [
-    ...deliveries.filter((d) => late(d.day)).map(() => "仕入れ"),
-    ...events()
-      .filter(
-        (e) =>
-          late(e.day) &&
-          !(e.d && late(e.d.day)) &&
-          !(e.m?.d && late(e.m.d.day)) &&
-          !(e.m?.ms && e.m.ms[0][1] !== e.m),
-      )
-      .map((e) => (e.b ? "売れた" : e.kind === "仕入れた" ? "仕入れ" : e.kind)),
-  ];
-  return [...new Set(kinds)].map((k) => ({ k, n: kinds.filter((x) => x === k).length }));
-}
-/** 記録の 1 件を、在庫と仕入れから外す（-1）か、入れ直す（1） */
-function swing(x: Lost, s: 1 | -1) {
-  const { d, ms } = x;
-  // 動きは新しい順に並ぶので、入れ直すときは古い順に当てる。
-  // ponytail: 順が変わらないのは、1 回の「入れ直す」の中だけ。別々に入れ直した物は、入れ直した順になる。つなぐ PR で見本の復元ごと消す
-  for (const [i, m] of s < 0 ? ms : [...ms].reverse()) {
-    if (s < 0) unmove([[i, m]]);
-    else moveStock(i, m);
-    if (m.l && !d) {
-      const { put, added } = m.l;
-      saveLine(m.l, { put: R2(put + s * (m.got ?? 0)), added: R2(added + s * m.n) });
-    }
-  }
-  if (!d) return;
-  // 見本の初めから在庫に入っている分には、動きの記録が無い
-  for (const l of d.lines) {
-    const moved = ms.reduce((n, [, m]) => n + (m.l === l ? m.n : 0), 0);
-    saveItem(l.i, { base: R2(l.i.base + s * (l.added - moved)) });
-  }
-  if (s < 0) removeDelivery(d);
-  else insertDelivery(d);
-}
-/** 今日の在庫の動き。1 回の操作で動いた分は 1 件にまとめる */
-function movedToday() {
-  const seen = new Set<Move>();
-  const out: { kind: string; m: Move; ms: [Item, Move][] }[] = [];
-  for (const i of everything())
-    for (const m of i.moves) {
-      if (!m.w.startsWith("今日 ") || seen.has(m)) continue;
-      const ms = msOf(i, m);
-      for (const [, y] of ms) seen.add(y);
-      out.push({ kind: m.w.slice(3), m, ms });
-    }
-  return out;
-}
-function restore(b: Bak) {
-  const late = lateBy(b);
-  for (const x of today.bills.filter((y) => y.answer)) settle(x, null); // 会計の答えは、売上の「確かめる」に戻る
-  const mine = movedToday();
-  const list: Lost[] = [
-    ...deliveries
-      .filter((d) => late(d.day))
-      .map((d) => ({
-        kind: "仕入れ",
-        day: d.day,
-        title: d.house,
-        rows: d.lines.map((l): [string, string] => [
-          l.i.name,
-          l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`,
-        ]),
-        d,
-        ms: mine.filter((x) => x.m.d === d).flatMap((x) => x.ms),
-      })),
-    ...mine
-      .filter((x) => !(x.m.d && late(x.m.d.day)) && !["売れた", "棚卸しで数えた"].includes(x.kind))
-      .map(({ kind, ms }) => ({
-        kind,
-        day: "12月22日",
-        title: ms[0][0].name,
-        rows: ms.map(([i, m]): [string, string] => [i.name, `${sign(m.got ?? m.n)}${i.unit}`]),
-        ms,
-      })),
-  ].sort((x, y) => dkey(y.day) - dkey(x.day));
-  // 数えた商品は、棚卸しの「まだ」に戻る
-  for (const x of mine.filter((y) => y.kind === "棚卸しで数えた")) unmove(x.ms);
-  for (const i of everything()) if (i.count !== null && late(i.day)) forgetCount(i);
-  forgetTake();
-  forgetHist();
-  S.back = S.result = null;
-  for (const x of list) swing(x, -1);
-  S.rl = list.length ? list : null;
-  cur = 0;
-  forgetMarks();
-  forgetBox();
-  forgetBulk();
+function start(skip: boolean) {
+  if (!seen || "no" in seen) return;
+  const { path, usb: fromUsb } = seen;
+  send({
+    quiet: true,
+    ask: () => restore(path, { skip, blank: isNew() }, go),
+    done: ({ is, why: t }) => {
+      why = t;
+      if (is === "kept") {
+        go("none");
+        return;
+      }
+      if (is === "same") {
+        said = `戻せませんでした。データは、元のままです。${t}${fromUsb ? "USBメモリが差さっているか、確かめてください。" : ""}`;
+        void reload();
+        show();
+        return;
+      }
+      winView.redraw();
+      dlgopen("udlg", true);
+    },
+    refused: () => undefined,
+  });
 }
 
 // ---- 左の一覧
+function choose(b: Bak | null) {
+  if (b) {
+    stop();
+    said = "";
+  }
+  pick = b;
+  step = null;
+  seen = null;
+  const n = ++asked;
+  if (b)
+    void look(b).then((v) => {
+      if (n !== asked) return;
+      seen = v;
+      backView.patch();
+    });
+}
 function Now() {
-  const k = backView.useKey();
-  const n = rrest();
-  return (
-    <p className="now" id="unow" role="status">
-      {k > 0 &&
-        (n ? (
-          <Fragment key={k}>
-            入れ直すか決める記録が<em>{n}</em>件あります。
-          </Fragment>
-        ) : S.rl ? (
-          "全部決めました。"
-        ) : baks.length ? (
-          `最後は、${baks[0].day}の${baks[0].at}です。`
-        ) : (
-          "まだバックアップはありません。"
-        ))}
-    </p>
-  );
-}
-function Cols() {
   const n = backView.useKey();
+  const { rows, top } = list();
   return (
-    <colgroup id="ucols">
-      {n > 0 && (
-        <Fragment key={n}>
-          <col className={S.rl ? "r3" : "u1"} />
-          {S.rl && <col className="r4" />}
-          <col />
-          <col className={S.rl ? "r5" : "u3"} />
-        </Fragment>
-      )}
-    </colgroup>
+    <>
+      <p className="now" id="unow" role="status">
+        {n > 0 &&
+          (!got
+            ? "読んでいます。"
+            : got.bad ||
+              (top
+                ? `最後は、${when(top.at)}です。`
+                : isNew() && !got.usb.length
+                  ? "USBメモリを差してください。"
+                  : rows.length
+                    ? ""
+                    : "まだバックアップはありません。"))}
+      </p>
+      <p className="ng" id="uauto" role="status">
+        {got && now?.auto}
+      </p>
+    </>
   );
 }
-function Heads() {
-  const n = backView.useKey();
-  return (
-    <tr id="uhead">
-      {n > 0 && (
-        <Fragment key={n}>
-          {(S.rl ? ["日", "何を", "中身"] : ["いつ", "どうして"]).map((t) => (
-            <th key={t}>{t}</th>
-          ))}
-          {S.rl ? <th className="word quiet">状態</th> : <th className="num last">大きさ</th>}
-        </Fragment>
-      )}
-    </tr>
-  );
-}
-const LostRow = ({ x, k }: { x: Lost; k: number }) => (
-  <tr data-k={k} className={k === cur ? "end cur" : "end"}>
-    <td>{x.day}</td>
-    <td>{x.kind}</td>
-    <td>
-      <button className="pick">{x.title}</button>
-    </td>
-    <td className={x.done ? "word quiet" : "word"}>
-      {x.done ? (x.done === "yes" ? "入れ直した" : "入れない") : mark("まだ")}
-    </td>
-  </tr>
-);
-const BakRow = ({ b, k }: { b: Bak; k: number }) => (
-  <tr data-k={k} className={b === S.upick ? "end cur" : "end"}>
-    <td>
-      <button className="pick">{`${b.day} ${b.at}`}</button>
-    </td>
-    <td>{b.why}</td>
-    <td className="num last">4.2MB</td>
-  </tr>
-);
 function Rows() {
   const n = backView.useKey();
+  const v = list();
+  const rows = v.full ? v.rows : v.rows.slice(0, 1);
   return (
     <List
       id="ulist"
       onClick={(e) => {
-        const k = dataOf(e, "tr")?.k;
-        if (k === undefined) return;
-        if (S.rl) cur = +k;
-        else {
-          S.upick = baks[+k];
-          S.uask = false;
-          S.usaid = "";
-        }
-        show();
+        const b = list().rows.find((x) => x.name === dataOf(e, "tr")?.k);
+        if (!b) return;
+        choose(b);
+        show(0);
       }}
     >
       {n > 0 && (
         <Fragment key={n}>
-          {S.rl
-            ? S.rl.map((x, k) => <LostRow x={x} k={k} key={k} />)
-            : baks.map((b, k) => <BakRow b={b} k={k} key={k} />)}
+          {rows.map((b) => (
+            <tr data-k={b.name} className={b.name === pick?.name ? "end cur" : "end"} key={b.name}>
+              <td>
+                <button className="pick">{when(b.at)}</button>
+              </td>
+              <td>
+                {[...new Set(b.places.map((p) => (p.usb ? "USBメモリ" : "このパソコン")))].join(
+                  "・",
+                )}
+              </td>
+            </tr>
+          ))}
         </Fragment>
       )}
     </List>
   );
 }
+function More() {
+  backView.useKey();
+  return (
+    <p className="bare">
+      <button
+        type="button"
+        id="umore"
+        className="tlink2"
+        onClick={() => {
+          all = true;
+          void reload();
+        }}
+      >
+        {list().full ? "USBメモリをもう一度見る" : "もっと前に戻す"}
+      </button>
+    </p>
+  );
+}
 
 // ---- 右の面
-const Choice = ({
-  id,
-  label,
-  now,
-  list,
-  set,
-}: {
-  id: string;
-  label: string;
-  now: string;
-  list: string[];
-  /** 選んだ物を残し、下の帯の文を返す */
-  set: (v: string) => string;
-}) => (
-  <label>
-    {label}
-    <select
-      id={id}
-      onChange={(e) => {
-        S.usaid = set(e.target.value);
-        saidView.patch();
-      }}
-    >
-      {list.map((x) => (
-        <Opt on={x === now} key={x}>
-          {x}
-        </Opt>
-      ))}
-    </select>
-  </label>
-);
-const Rules = () => (
+const Result = ({ v }: { v: NonNullable<typeof done.v> }) => (
   <>
-    <H2>バックアップの決まり</H2>
-    <Choice
-      id="utime"
-      label="毎日とる時刻"
-      now={time}
-      list={["12時", "15時", "16時"]}
-      set={(v) => {
-        time = v;
-        return `毎日${v}にとります。`;
-      }}
+    <H2>{`${when(v.at)}に戻しました`}</H2>
+    <Slim
+      rows={[
+        [
+          "新しいバックアップ",
+          !now
+            ? "確かめています"
+            : now.mark
+              ? "とりました"
+              : now.auto
+                ? "とれません。自動で、とり直します"
+                : "この後、自動でとります",
+        ],
+      ]}
     />
-    <Choice
-      id="ukeep"
-      label="残す日数"
-      now={keep}
-      list={["3日", "7日", "14日", "30日"]}
-      set={(v) => {
-        keep = v;
-        return `${v}ぶん残します。`;
-      }}
-    />
-    <Choice
-      id="uusb"
-      label="USBメモリにも写す"
-      now={usb ? "写す" : "写さない"}
-      list={["写さない", "写す"]}
-      set={(v) => {
-        usb = v === "写す";
-        return usb ? "USBメモリを差すと、そこにも写します。" : "USBメモリには写しません。";
-      }}
-    />
-    <p className="quiet" style={{ marginTop: 14 }}>
-      ふだんは何もしなくても、このパソコンに残ります。
-    </p>
-    <p className="bare">
-      <Btn act="ufail" cls="undo">
-        見本：次の保存に失敗する
-      </Btn>
-    </p>
+    {!now?.mark && now?.auto && <p className="ng">{now.auto}</p>}
+    {v.gone.length > 0 && (
+      <>
+        <h3>{`消えた商品　${v.gone.length}`}</h3>
+        <Slim rows={v.gone} />
+      </>
+    )}
+    {v.blank && <p>この後に登録した商品は、このパソコンからは分かりません。</p>}
+    <p>読んで商品が出ないラベルは、はがしてください。</p>
+    <div className="ask">
+      {before() && (
+        <Btn act="uundo" cls="sub2">
+          戻す前の内容に戻す
+        </Btn>
+      )}
+      <Btn act="uclose">閉じる</Btn>
+    </div>
   </>
 );
-function Sure({ b }: { b: Bak }) {
-  const lost = lostOf(b);
+const Step = ({ b }: { b: Bak }) => {
+  if (step === null)
+    return (
+      <Btn act="uasks" cls="sub2">
+        この時点に戻す
+      </Btn>
+    );
+  if (step === "keep" || step === "back")
+    return (
+      <strong className="busy">
+        {step === "keep" ? "今の内容を残しています" : "戻しています"}
+      </strong>
+    );
   return (
-    <Ask title="この時点に戻しますか">
+    <>
+      <strong>{step === "ask" ? "この時点に戻しますか" : "今の内容を残せません"}</strong>
+      {step === "none" && <p className="ng">{why}</p>}
       <p>
-        {`${lost.some((x) => x.k !== "売れた") ? "この後に入れた、次の記録は消えます。" : "消える記録はありません。"}今の内容は、戻す前に自動で残します。`}
+        {step === "ask"
+          ? "この後に入れた物は、全部消えます。今の内容は、戻す前に自動で残します。"
+          : "このまま戻すと、今の内容は取り返せません。"}
       </p>
-      {lost.length > 0 && (
-        <Slim
-          rows={lost.map(({ k, n }) => [k, `${n}件${k === "売れた" ? "（自動で戻る）" : ""}`])}
-        />
-      )}
-      <Btn act="urun">{`${b.day}に戻す`}</Btn>
+      <Btn act={step === "ask" ? "urun" : "ugone"}>
+        {step === "ask" ? `${when(b.at)}に戻す` : "残さずに戻す"}
+      </Btn>
       <Btn act="ustop" cls="undo">
         やめる
       </Btn>
-    </Ask>
+    </>
+  );
+};
+function One({ b }: { b: Bak }) {
+  const v = seen;
+  return (
+    <>
+      <H2>{when(b.at)}</H2>
+      {!v && <p>確かめています。</p>}
+      {v && "no" in v && <p className="ng">{v.no}</p>}
+      {v && !("no" in v) && (
+        <>
+          <Table
+            heads={["", "今", "戻した後"]}
+            rows={[
+              ["商品の数", everything().length, v.goods ?? "—"],
+              ["最後の記録", now?.last ? when(now.last) : "—", v.last ? when(v.last) : "—"],
+            ]}
+          />
+          <div className="ask">
+            <Step b={b} />
+          </div>
+        </>
+      )}
+    </>
   );
 }
-const One = ({ b }: { b: Bak }) => (
-  <>
-    <H2>{`${b.day} ${b.at}`}</H2>
-    {S.uask ? (
-      <Sure b={b} />
-    ) : (
-      <>
-        <p className="quiet" style={{ marginTop: 8 }}>
-          {b.why}
-        </p>
-        <div className="ask">
-          <Btn act="uasks" cls="sub2">
-            この時点に戻す
-          </Btn>
-          <Btn act="uclose" cls="undo">
-            決まりを見る
-          </Btn>
-        </div>
-      </>
-    )}
-  </>
-);
-const Redo = ({ x }: { x: Lost }) => (
-  <>
-    <H2>{x.title}</H2>
-    <p className="quiet">{`${x.day}　${x.kind}`}</p>
-    <Slim rows={x.rows} />
-    {x.done ? (
-      <Told text={x.done === "yes" ? "入れ直しました。" : "入れません。"}>
-        <Undo act="rundo" />
-      </Told>
-    ) : (
-      <Ask title="もう一度入れますか">
-        <Btn act="ryes">入れ直す</Btn>
-        <Btn act="rno">入れない</Btn>
-      </Ask>
-    )}
-  </>
-);
-/** 入れ直すかを決めて、まだの記録へ進む */
-function decide(list: Lost[], yes: boolean) {
-  const x = list[cur];
-  x.done = yes ? "yes" : "no";
-  if (yes) swing(x, 1);
-  S.usaid = "";
-  const k = list.findIndex((y) => !y.done);
-  if (k >= 0) cur = k;
-  paint();
-}
-function undecide(x: Lost) {
-  if (x.done === "yes") swing(x, -1);
-  x.done = "";
-  paint();
-}
-function press(act: string) {
-  if (act === "uasks") S.uask = true;
-  if (act === "ustop") S.uask = false;
-  if (act === "uclose") S.upick = null;
-  if (act === "urun" && S.upick) {
-    const b = S.upick;
-    addBackup(clock(), "戻す前の自動");
-    S.upick = null;
-    S.uask = false;
-    S.usaid = `${b.day} ${b.at}に戻しました。売上は、レジから自動で受け取り直します。`;
-    restore(b);
-    paint();
+/** 素早い 2 回目の押しが、替わった中身のボタンに当たらないように（UI-WRITE-D1）。detail が 0 なのは、キーボードと検査 */
+const soon = (e: MouseEvent) => e.detail > 0 && Date.now() - turned < 500;
+function press(e: MouseEvent) {
+  const a = dataOf(e)?.act;
+  if (!a || soon(e)) return;
+  if (a === "urun" || a === "ugone") start(a === "ugone");
+  if (a === "urun" || a === "ugone") return;
+  if (a === "ufail") S.failNext = true;
+  if (a === "uasks") step = "ask";
+  if (a === "ustop") {
+    choose(null);
+    next(stop());
   }
-  if (S.rl && (act === "ryes" || act === "rno")) decide(S.rl, act === "ryes");
-  if (S.rl && act === "rundo") undecide(S.rl[cur]);
-  if (act === "ufail") {
-    S.failNext = true;
-    S.usaid = "次に保存すると、失敗します。";
-  }
+  if (a === "uundo") choose(before());
+  if (a === "uclose") forgetDone();
   show();
-}
-function Body() {
-  if (S.rl) return <Redo x={S.rl[cur]} />;
-  return S.upick ? <One b={S.upick} /> : <Rules />;
 }
 function Detail() {
   const n = backView.useKey();
   return (
-    <Pane
-      id="upane"
-      aria-label="バックアップの決まりと、選んだ控え"
-      onClick={(e) => {
-        const act = dataOf(e)?.act;
-        if (act) press(act);
-      }}
-    >
-      {n > 0 && <Body key={n} />}
+    <Pane id="upane" aria-label="選んだバックアップ" onClick={press}>
+      {n > 0 &&
+        (pick ? (
+          <One b={pick} key={n} />
+        ) : done.v ? (
+          <Result v={done.v} />
+        ) : (
+          <H2>どこまで戻しますか</H2>
+        ))}
+      {on("all") && (
+        <p className="bare">
+          <Btn act="ufail" cls="undo">
+            見本：次の保存に失敗する
+          </Btn>
+        </p>
+      )}
     </Pane>
+  );
+}
+
+// ---- 結果が分からないときの窓。アプリを閉じるほかは、何も受けない
+function Unknown() {
+  winView.useKey();
+  return (
+    // Esc でも閉じない。lint の表に closedby がまだ無いので、広げて渡す
+    <dialog id="udlg" aria-labelledby="udlgt" {...{ closedby: "none" }}>
+      <h2 id="udlgt">アプリを開き直してください</h2>
+      <p>{`戻せたかを、確かめられませんでした。${why}`}</p>
+      <p>開き直しても始まらないときは、出てくる案内のとおりにしてください。</p>
+      <button type="button" id="uend" className="go" onClick={quit}>
+        アプリを閉じる
+      </button>
+    </dialog>
   );
 }
 
 // ---- 下の帯
 function Will() {
   backView.useKey();
-  saidView.useKey();
-  return <p id="uwill">{S.usaid}</p>;
+  return <p id="uwill">{said}</p>;
 }
-/** 今すぐとる。戻した後の一覧では、バックアップの一覧へ戻る */
-function go() {
-  if (S.rl) {
-    S.rl = null;
-    S.usaid = "";
-  } else {
-    addBackup(clock(), "自分で");
-    S.upick = null;
-    S.uask = false;
-    S.usaid = "バックアップをとりました。";
-  }
-  show();
-}
-function Go() {
-  backView.useKey();
-  return (
-    <button id="ugo" hidden={rrest() > 0} onClick={go}>
-      {S.rl ? "バックアップの一覧へ" : "今すぐバックアップ"}
-    </button>
-  );
+/** 今すぐとる */
+function take(e: MouseEvent) {
+  if (soon(e)) return;
+  send({
+    ask: askBackup,
+    done: () => {
+      turned = Date.now();
+      said = "バックアップをとりました。";
+      void reload();
+    },
+    refused: (t) => {
+      said = t;
+      backView.patch();
+    },
+  });
 }
 export const Backup = () => (
   <main id="backup" className="split" hidden>
@@ -463,18 +417,28 @@ export const Backup = () => (
       </header>
       <div className="sheet">
         <table>
-          <Cols />
+          <colgroup>
+            <col className="u1" />
+            <col />
+          </colgroup>
           <thead>
-            <Heads />
+            <tr id="uhead">
+              <th>いつ</th>
+              <th>どこに</th>
+            </tr>
           </thead>
           <Rows />
         </table>
+        <More />
       </div>
     </div>
     <Detail />
+    <Unknown />
     <footer>
       <Will />
-      <Go />
+      <button id="ugo" onClick={take}>
+        今すぐバックアップ
+      </button>
     </footer>
   </main>
 );
