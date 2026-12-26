@@ -108,7 +108,7 @@ const listed = (id) => [...$(id).querySelectorAll(".res tbody th")].map((c) => c
 /** 結果の間は、一覧に選んだ印が無く、焦点は題に在る */
 const marks = (list, pane) => {
   eq($(list).querySelectorAll(".cur").length, 0);
-  eq(d.activeElement, $(pane).querySelector("h2"));
+  eq(d.activeElement === $(pane).querySelector("h2"), true);
 };
 
 const COLORS = ["赤", "青", "白", "黒", "生成り"].map((c) => `コットン糸 ${c}`);
@@ -163,7 +163,7 @@ const SCENES = {
     fill([wool("糸の一", 500), wool("糸の二", 520), wool("糸の三", 0)]);
     register((e) => twice(e, "bulk"));
     shown(true);
-    eq(d.activeElement, $("kdone").querySelector("h2"));
+    eq(d.activeElement === $("kdone").querySelector("h2"), true);
     eq(
       text("kdone"),
       "2商品を登録しました残りの1行へ登録した商品を見る商品売価店の数糸の一500円1玉糸の二520円1玉",

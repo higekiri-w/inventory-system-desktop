@@ -42,6 +42,18 @@ Object.assign(size, { wide: 400 });`;
   expect(read(ui)).toEqual({ parts, kept });
 });
 
+// 部品のまま比べると、落ちたときに Node が違いの説明を作り続け、10GB を超えて PC ごと止まる。真偽で比べる
+it("検査は、画面の部品をそのまま assert へ渡さない", () => {
+  const raw =
+    /(?:\beq|[eE]qual)\((?:\w+\.activeElement,|[^;]*?(?:querySelector|closest)\([^()]*\), ?null\))/;
+  const files = fs.globSync("**/*.mjs", { cwd: import.meta.dirname });
+  expect(files).toContain(path.join("mock", "checks", "check21.mjs"));
+  const bad = files.filter((f) =>
+    raw.test(fs.readFileSync(path.join(import.meta.dirname, f), "utf8")),
+  );
+  expect(bad).toEqual([]);
+});
+
 it("1 つの行の同じ名のボタンを見つけ、「−」と「＋」は数えない", async () => {
   const { twice } = await vi.importActual<{ twice: (row: unknown) => unknown }>("./tour.mjs");
   const two = (cells: string) => {
