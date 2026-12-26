@@ -103,6 +103,31 @@ it("CSS は、足した所を除いて下絵のまま", () => {
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
   );
   expect(page.match(/<style|<link/g)).toHaveLength(1);
+  const look = String(css(page));
+  // 書体は 1 つ。下線で押せることを示さない（D-220）
+  expect(look).not.toMatch(/underline|UDGothic/);
+  // 字の大きさは 16・18・20・24 だけ。ほかは、画面いっぱいの面の題・窓の合計・数を打つ欄と、大きく見せる額
+  const px = (text: string, re: RegExp) => new Set([...text.matchAll(re)].map((m) => Number(m[1])));
+  const sizes = px(look, /font(?:-size)?: ?(?:min\()?([\d.]+)px/g);
+  expect([...sizes].sort((x, y) => x - y)).toEqual([16, 18, 20, 24, 28, 30, 34, 36]);
+  for (const f of ["", "screens"].flatMap((d) =>
+    fs.readdirSync(path.join(root, "src/ui", d)).map((x) => path.join("src/ui", d, x)),
+  ))
+    if (f.endsWith(".tsx"))
+      for (const n of px(fs.readFileSync(path.join(root, f), "utf8"), /fontSize: ?"?([\d.]+)/g))
+        expect([f, [16, 18, 20, 24].includes(n)]).toEqual([f, true]);
+  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は字の 5.13 倍で、左に 6 空ける
+  const col = /\.res col\.r2 \{ width: calc\((min\(\S+ \S+\)) \* ([\d.]+) \+ ([\d.]+)px\); \}/.exec(
+    look,
+  );
+  expect([...look.matchAll(/\.res td \{ font-size: ([^;]+); \}/g)].at(-1)?.[1]).toBe(col?.[1]);
+  expect(look.match(/col\.r2/g)).toHaveLength(1);
+  expect(Number(col?.[2])).toBeGreaterThan(5.13);
+  expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
+  // 一覧の文は、左の端に付けない（TD-1956）
+  expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
+  // すぐ読み終えたときに、文字を光らせない（D-220）
+  expect(look).toContain("\n  #bootbox.wait { animation: late .3s .5s backwards; }");
   // 保存のたびにちらつかせない（UI-WRITE-D5）
   expect(css(page)).toContain("\n  [inert] { opacity: .45; transition: opacity 0s .5s; }");
 });
