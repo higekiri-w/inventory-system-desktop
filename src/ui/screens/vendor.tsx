@@ -11,7 +11,7 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { Btn, Err, H2, List, Missing, Pane, SearchBox, Slim, dataOf, view } from "../parts";
+import { Btn, Err, H2, List, Missing, Pane, SearchBox, Slim, dataOf, noHit, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
 import { S, on } from "../state";
 
@@ -28,6 +28,7 @@ let undoable = false;
 const vendorView = view();
 
 const list = (): { name: string }[] => (brand ? brands : houses);
+const kind = () => (brand ? "メーカー" : "問屋");
 const hit = (x: { name: string }) => plain(x.name).includes(plain($("vq").value));
 const now = () => list().find((x) => x.name === picked);
 const used = (n: string) =>
@@ -123,7 +124,9 @@ function Rows() {
         ))}
         {n > 0 && !v.length && (
           <tr>
-            <td colSpan={3}>{all.length ? "見つかりません。" : "まだありません。"}</td>
+            <td colSpan={3} style={{ overflowWrap: "anywhere" }}>
+              {all.length ? noHit("vq", kind()) : "まだありません。"}
+            </td>
           </tr>
         )}
       </Fragment>
@@ -232,7 +235,11 @@ function Body() {
   if (S.vnew) return <New />;
   return (
     <>
-      {x ? <One name={x.name} /> : list().length > 0 && <Missing id="vq" />}
+      {x ? (
+        <One name={x.name} />
+      ) : (
+        list().length > 0 && <Missing id="vq" title={`合う${kind()}はありません`} />
+      )}
       {undoable && (
         <p className="bare">
           <Btn act="vback" cls="undo">
