@@ -126,7 +126,7 @@ const SCENES = [
     click($("cgo"));
     eq($("kdone").hidden, false);
     size(1000);
-    eq($("grip").closest("#bulk"), null);
+    eq($("grip").closest("#bulk") === null, true);
   },
   async function 足すボタンと保存の失敗() {
     const { $, d, nav, click, row, put } = await at(1000);
