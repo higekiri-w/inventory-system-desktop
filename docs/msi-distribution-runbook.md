@@ -81,7 +81,19 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 2. MSI を開いて入れる。管理者の確認（UAC）が出て、全員向けに Program Files の下の製品名の folder へ入る（M2）。browser を通さずに写した MSI では SmartScreen の警告は出ない（M3。どちらも 2026-10-24 に開発用の Windows で確かめた）。警告が出たら、SHA-256 が記録と同じときだけ続ける。
 3. アプリを起動し、ホームが出ることと、データの folder（`%APPDATA%\com.inventory-system.desktop`）に `inventory.db` ができたことを確かめる。起動しなければ入力を始めず、画面に出た文言を末尾の詳細まで全文控えて止める。
 4. 設定の「バックアップ・復元」で保存先を確かめ、手動バックアップを 1 回作る。
-5. 配布の記録の確認の結果を書く。
+5. [Square につなぐ](#square-につなぐ)。
+6. 配布の記録の確認の結果を書く。
+
+### Square につなぐ
+
+設定の画面に鍵を貼る欄が入った版（[45](function-design/45-cmd-register-link.md)）から行う。店の PC で、店の Square のアカウントを持つ人がする。鍵は店の Square の全部の操作ができるので、紙・メール・写真に残さず、ほかの人に渡さない（[D-215](decision-log.md)）。
+
+1. Windows の「設定 → システム → クリップボード」を開き、「デバイス間のクリップボードの履歴」（Windows 10 では「デバイス間での同期」）をオフにする。鍵をコピーする前に切らないと、ほかの PC にも鍵が渡る。
+2. ブラウザーで Square の Developer Console（`https://developer.squareup.com/apps`）に、店のアカウントで入る。店のアプリが無ければ 1 つ作る。
+3. そのアプリの「Credentials」を開き、上の切替えを「Production」にして、「Production Access token」の「Show」を押し、鍵をコピーする。
+4. アプリの設定の「レジとのつながり」に貼り、出てきた事業者と店舗の名が店のものなのを見てから、つなぐ。つながると、アプリがコピーの中身を空にする。
+5. Windows キーと V を押し、「すべてクリア」を押す。コピーの履歴に残った鍵は、アプリからは消えない。ピン留めした物は残るので、鍵をピン留めしない。
+6. ブラウザーの Developer Console を閉じる。
 
 ## 流れ 3: 更新の前の backup
 
@@ -196,6 +208,7 @@ DB を戻しても、レジの側（商品の登録・販売）は戻らない�
 | PC の外の控えの状態（用意した媒体の一覧と最後に写せた日時） | データの folder の `offsite-backup.json`（と `offsite-backup.json.stopped-*`） | 無い。媒体を登録し直す（71 §71.13） | 写さず、新しい PC で媒体を登録し直す（目印を引き継ぐ。71 §71.11.2 手順 4） |
 | 診断ログ | データの folder の `logs/` | 失う | 写さない。古い PC の片付けまで古い PC に残る |
 | WebView の保存（表示サイズ） | `%LOCALAPPDATA%\com.inventory-system.desktop` | 失う | 写さない。新しい PC で選び直す |
+| Square の鍵 | Windows の資格情報（`InventorySystem/Square/production`） | Developer Console の「Replace」で新しい鍵を作り、前の PC の鍵を止めてから、[Square につなぐ](#square-につなぐ)で新しい PC に貼る。PC を失ったと分かったら、新しい PC を待たずに「Replace」だけ先に行う | 写さない。左と同じ手順で新しい PC に貼る。古い PC はそこで売上を受け取れなくなる |
 | 保存先の設定 | DB の `backup_path`（戻した DB が古い PC の path を持ちうる） | 新しい PC の中の folder を選び直す（71 §71.13） | 同じ |
 | MSI | 配布の記録と保管の MSI | 最後に使っていたと分かる記録で版を決める（上の「新しい PC へ入れる版」） | 古い PC の「設定 → アプリ」に出る今の版 |
 

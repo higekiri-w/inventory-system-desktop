@@ -299,7 +299,7 @@ impl From<BizError> for CmdError {
 
 #### 70.7.2 BIZ層: eprintln! の tracing::warn! 置換
 
-> [D-194](../adr/2026-12-18-square-register.md) の L4 からは、再接続の結果も残す。鍵や応答の全文は出さない。
+> [D-194](../adr/2026-12-18-square-register.md) の L1 からは、Square との通信の失敗も残す。書くのは path・status・code だけで、鍵・query・応答の本文は書かない（[45](45-cmd-register-link.md) の SPEC-LINK-D6）。
 
 **対象**: 既存の `eprintln!("警告: 操作ログ記録に失敗しました: {}", e)` を、`tracing::warn!` に置き換える
 

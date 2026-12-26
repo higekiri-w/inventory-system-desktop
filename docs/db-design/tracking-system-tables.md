@@ -202,3 +202,5 @@
 | tax_rate_reduced | 8 | 軽減税率 |
 | log_retention_days | 3000 | 操作ログ保持日数（帳簿書類の 7 年に足りる長さ。[72](../function-design/72-mnt-log-manager.md) MNT-02-D1、D-136） |
 | log_last_cleanup_date | 2026-03-29 | 最後にログ削除チェックした日付 |
+
+つないだ店舗は、初めてつないだときに `register_link` に入る。中身は `{"location_id","seller","shop"}` の JSON で、鍵は入れない（[45](../function-design/45-cmd-register-link.md) の SPEC-LINK-D2・D3）。
