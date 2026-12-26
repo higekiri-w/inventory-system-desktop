@@ -1778,10 +1778,10 @@ mod tests {
         };
         let mark = || {
             let screen = get_backup_screen_state(app.state()).unwrap();
-            // 最後の記録は、確かめと同じ関数で読む（バックアップの記録を入れない）
+            // 最後の記録に、バックアップと復元の記録を入れない
             assert_eq!(
-                screen.last_operation_at,
-                mnt_backup::last_operation_at(&state.db.lock().unwrap()).unwrap()
+                screen.last_operation_at.as_deref(),
+                Some("2026-12-26T09:00:00")
             );
             screen.restored_backup
         };
@@ -1800,6 +1800,10 @@ mod tests {
         // 自動を切ってあっても、とる
         run("UPDATE app_settings SET value = '0' WHERE key = 'backup_enabled'");
         supplier("戻した中身");
+        run(
+            "INSERT INTO operation_logs (operation_type, summary, created_at)
+             VALUES ('product_update', 'ふつうの操作', '2026-12-26T09:00:00')",
+        );
         let first = PathBuf::from(
             create_backup_at(&state.db.lock().unwrap(), &backup_dir)
                 .unwrap()

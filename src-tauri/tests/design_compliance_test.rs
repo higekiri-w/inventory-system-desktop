@@ -131,6 +131,8 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         vec!["io::product_csv_importer"],
     );
 
+    map.insert("28-io-square-sales.md", vec!["io::square_sales"]);
+
     map.insert("34-biz-sales-service.md", vec!["biz::register_sales"]);
 
     map.insert(
@@ -159,6 +161,17 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     map.insert("51-ui-restore.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("52-ui-write.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
+    // CMD-14・BIZ-11・IO-12・IO-13: レジとの接続
+    map.insert(
+        "45-cmd-register-link.md",
+        vec![
+            "cmd::register_link_cmd",
+            "biz::register_link",
+            "io::square_api",
+            "io::secret_store",
+            "io::clipboard",
+        ],
+    );
     // CMD-02〜06: 入出庫・在庫照会コマンド群（実装済み）
     // §23.9 IO層関数、§23.10 BIZ層 list ラッパーも含む
     map.insert(

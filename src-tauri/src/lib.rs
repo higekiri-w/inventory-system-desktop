@@ -358,6 +358,10 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::stop_offsite_backup,
         cmd::settings_cmd::check_backup_dir_choice,
         cmd::settings_cmd::restore_backup,
+        // CMD-14: レジとの接続
+        cmd::register_link_cmd::check_register_key,
+        cmd::register_link_cmd::connect_register,
+        cmd::register_link_cmd::get_register_link,
     ]);
 
     // 一時 file（同じ directory 内）へ生成・整形・定数追記まで終えてから置換する。
@@ -1700,6 +1704,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(conn),
             });
+            app.manage(biz::register_link::LinkState::default());
 
             // 7. 自動の控えの時計（起動の直後の 1 回と 60 秒ごと。State を読むので後に始める）
             run_startup_step(
@@ -1805,6 +1810,10 @@ pub fn run() {
             cmd::settings_cmd::stop_offsite_backup,
             cmd::settings_cmd::check_backup_dir_choice,
             cmd::settings_cmd::restore_backup,
+            // CMD-14: レジとの接続
+            cmd::register_link_cmd::check_register_key,
+            cmd::register_link_cmd::connect_register,
+            cmd::register_link_cmd::get_register_link,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| {

@@ -85,7 +85,7 @@ export const askBackup = () => commands.createBackup();
 /** アプリを閉じる。DB を開けないので、閉じる前にすることは無い */
 export const quit = () => void getCurrentWindow().destroy();
 
-/** 戻した結果。kept は戻す前に残した物の path、gone は消えた商品の [名前, 番号]、blank は商品が 1 つも無い所へ戻したか */
+/** 戻した結果。kept は戻す前に残した物の path、gone は消えた商品の [名前, 番号]、blank は戻す前のこのパソコンに商品が 1 つも無かったか */
 interface Done {
   at: string;
   kept: string | null;

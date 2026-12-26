@@ -89,9 +89,9 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | update_setting | key, value | BIZ-09 | Result（success） |
 | list_logs | LogQuery（page, per_page, operation_type?, start_date?, end_date?） | BIZ-09（日付validation所有） | LogList（items[], total_count） |
 | list_log_operation_types | なし | BIZ-09 | operation_type一覧（distinct） |
-| create_backup | なし | MNT-01 | Result（backup_path） |
-| list_backups | なし | MNT-01 | BackupList（items[]{filename, created_at, size}） |
-| list_medium_backups | なし | MNT-01（offsite::list_medium_backups） | 差してある USB メモリの BackupList |
+| create_backup | なし | MNT-01 | BackupResult（43 §43.6） |
+| list_backups | なし | MNT-01 | BackupInfo[]（43 §43.8） |
+| list_medium_backups | なし | MNT-01（offsite::list_medium_backups） | 差してある USB メモリの BackupInfo[]（43 §43.8） |
 | get_backup_screen_state | なし | MNT-01（backup::last_operation_at・backup::restored_backup） | BackupScreenState（last_operation_at, restored_backup） |
 | get_effective_backup_dir | なし | MNT-01（backup::resolve_backup_dir） | 実効バックアップ保存先（文字列） |
 | fix_integrity | product_codes[] | BIZ-07 補正 | Result（fixed_count） |
