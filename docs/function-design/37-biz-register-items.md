@@ -8,7 +8,7 @@
 
 ```
 src-tauri/src/
-  io/register_item.rs          -- adapter が渡す型だけ
+  io/register_item.rs          -- adapter と受け渡す型だけ（下の「型」のうち Sides のほか）
   db/register_items_repo.rs    -- 2 つの表の読み書き。違いの判断をしない
   biz/register_items/
     mod.rs      -- 下の関数
@@ -19,7 +19,7 @@ src-tauri/src/
 
 ```rust
 pub struct RegisterItem {              // レジの、売る単位 1 つ
-    pub external_id: String,
+    pub external_id: String,           // 商品でなく、色ごとの番号
     pub mark: Option<String>,          // アプリが作ったときの印
     pub values: Option<ItemValues>,    // None = レジで消えた
 }
@@ -41,7 +41,7 @@ pub(crate) enum Step {
 pub(crate) enum Answer {
     Accepted(RegisterItem),            // レジが受け、入った値を返した
     NotWritten(RegisterItem),          // 書かずに、番号で読んだ物を返した
-    Refused(Refusal),                  // 断られ、書かれていないのが確か（Tax | Other）
+    Refused,                           // その商品が断られ、書かれていないのが確か
     NotSent,                           // つながらない・期限切れ・混み合いで、この 1 回が受け付けられていないのが確か
     Unknown,                           // 返事が無い
 }
@@ -50,7 +50,7 @@ pub(crate) struct Sides {              // 店に見せる両側。choose へそ�
 }
 ```
 
-店の商品の側の値は、商品から作る。`price_yen` は、貼ってある値札の額（D3）。`sku` は店内コード、無ければ JAN。`meter` は単位が `m` のときだけ true。`shared` はいつも false。
+店の商品の側の値は、商品から作る。`name` は、商品名の前後の空白（全角も）を取った物。レジが取って返すので、残すと、いつまでも違いになる（2026-12-26 の sandbox）。`price_yen` は、貼ってある値札の額（D3）。`sku` は店内コード、無ければ JAN。`meter` は単位が `m` のときだけ true。`shared` はいつも false。
 
 ### 決まり
 
@@ -97,24 +97,25 @@ pub(crate) struct Sides {              // 店に見せる両側。choose へそ�
    - 名前・JAN・`meter` が同じ。JAN は、空も 1 つの値として比べる。両方とも空なら、SKU が店内コードと同じ。
    - 双方向に 1 つだけ。
    - その商品に、今の品も、消えた品も、`register_sends` の行も無い。
-3. ほかは結ばず、番号（商品の店内コードか JAN が、レジの JAN か SKU と同じ）か印が同じ商品を、候補として出す。
+3. ほかは結ばず、名前、番号（商品の店内コードか JAN が、レジの JAN か SKU と同じ）、印のどれかが同じ商品を、候補として出す。
 
 候補になっている商品は、店が答えるまで新しく作らない。先に作ると、レジに 2 つ並ぶ。復元で消えた商品を同じキーで入れ直したときも、同じ印の品が在れば候補なので、次に読んで結ぶまで作らない。
 
 結んだときは、同じ transaction で [34](34-biz-sales-service.md) の `settle_open` を呼ぶ。B は空から始めるので、値が違えば店が選ぶ。ただし 1 で、その商品の新しく作る送信が返事を待っていれば、読んだ値が送った値と同じ項目だけ、B にする。結べば、`register_sends` の行を消す。
 
-レジの番号は、別の商品に付け替えない。だから 34 の `ItemLinks` の型は変えない。`unlink` は、その番号を持つ会計がまだ無く、返事を待つ行も無いときだけ通す。外した品は `register_only` にするので、次に読んでも結び直さない。会計がある品の付け替えは L5 が作る。
+レジの番号は、別の商品に付け替えない。だから 34 の `ItemLinks` の型は変えない。`unlink` は、その番号を持つ会計がまだ無く、返事を待つ行も無いときだけ通す。外した品は `register_only` にし、`link` するまで結び直さない。会計がある品の付け替えは L5 が作る。
 
 前の JAN は別名として残さない。前のバーコードが付いた現物は、レジの画面で商品を選んで売る（TD-1927）。
 
-**SPEC-RITEM-D5　次に送る 1 つ。** 一度も最後まで読んでいなければ、何も送らない。レジに在る品をもう 1 つ作らないためだ。次の順で選ぶ。返事を待つ行は、`tried_at` から 2 分たった物だけを、古い順に選ぶ。
+**SPEC-RITEM-D5　次に送る 1 つ。** 一度も最後まで読んでいなければ、何も送らない。レジに在る品をもう 1 つ作らないためだ。次の順で選ぶ。
 
-1. 返事を待つ、新しく作る送信。`sent_at` から `RESEND_WINDOW`（7 分）の中だけ、同じキー・同じ中身で返す。過ぎていれば `unknown` で止める。同じキーで品が増えないと確かめたのは 10 分で（TD-1933）、接続の部品の中の送り直しに 2 分あまりかかるからだ。
-2. レジに在る商品の直し。
-3. まだ無い商品を、登録の新しい順。廃番、送る売価が 0 円、D4 の候補になっている商品、消えた品が在って「もう一度送る」の答えが無い物は作らない。
-4. 返事を待つ、直す送信。中身は送り直さず、`Look` を返し、読んだ後に求め直す。待つ間に、値札の取り消しなどで、送る値が変わっているかもしれないからだ。期限が無いので、最後に置く。先に置くと、失敗し続ける商品が 2 つ在るだけで、ほかの商品が届かなくなる。
+1. レジに在る商品の直し。
+2. まだ無い商品を、登録の新しい順。廃番、送る売価が 0 円、D4 の候補になっている商品、消えた品が在って「もう一度送る」の答えが無い物は作らない。
+3. 返事を待つ行を、試した回数の少ない順、同じなら古い順。新しく作る送信は、同じキー・同じ中身で返す。直す送信は `Look` を返し、読んだ後に求め直す。待つ間に、値札の取り消しなどで、送る値が変わっているかもしれないからだ。
 
-初めに約 3,000 商品を送っている間も、今日直した売価と、今日登録した商品が先に届く。選んだら、送る前に `register_sends` に 1 行を保存（返事を待つ行なら `tried_at` を更新）して commit する。通信の間は DB を持たない。
+新しく作る送信を返すのは、`sent_at` から `RESEND_WINDOW`（7 分）の中だけ。過ぎたか、時計が戻って経過が負なら、`unknown` で止める。同じキーで品が増えないと確かめたのは 10 分で（TD-1933）、接続の部品の中の送り直しは 3 分で終わる（45 の D5）。
+
+初めに約 3,000 商品を送っている間も、今日直した売価と、今日登録した商品が先に届く。返事を失った物だけは、ほかの全部の後になる。先に置くと、失敗し続ける商品が、ほかの商品を止めるからだ。選んだら、送る前に `register_sends` に 1 行を保存（返事を待つ行なら `tries` を 1 増やす）して commit する。通信の間は DB を持たない。
 
 **SPEC-RITEM-D6　結果の受け方**
 
@@ -122,13 +123,13 @@ pub(crate) struct Sides {              // 店に見せる両側。choose へそ�
 |---|---|
 | `Accepted` | 返った値を S にし、行を消す。送った項目の B は、返った値が送った値と同じならその値、違えば無しにする。無しなら、D2 で店が選ぶ。SKU は選べないので、SKU が違えば `refused` で止める。止めないと、同じ品を送り続ける |
 | `NotWritten` | 読んだ値を S にし、行を消す。送った項目のうち、読んだ値が送った値と同じ物は、前の送信が届いていたので、B を進める |
-| `Refused` | `refused` か `tax` で止める。ほかの商品は続ける |
+| `Refused` | `refused` で止める。ほかの商品は続ける |
 | `NotSent` | 行を消す。違いが残っているので、次に送る |
-| `Unknown` | 行を残し、`tried_at` を今にする |
+| `Unknown` | 行を残す |
 
-- 2 回目から後（`tried_at` ≠ `sent_at`）は、前の回が届いたかもしれない。`Accepted` と `NotWritten` のほかは、全部 `Unknown` と同じに扱う。
+- 新しく作る送信の 2 回目から後（`tries` が 2 以上）は、前の回が届いたかもしれない。`Accepted` のほかは、全部 `Unknown` と同じに扱う。
 - 受けるのは、返事を待つ行への結果だけ。止まった行と、もう無い `send_key` への結果は捨てる。通信の間に、控えを戻したときに来る。
-- `refused` と `tax` は、送る値が前と変われば、止めるのをやめて新しいキーで送る。
+- `refused` が効くのは、送る値がその行の `body` と同じ間だけ。変わるか、送る物が無くなれば、行を消す。
 - レジで消えた品は、行の `gone` を 1 にし、その品を直す `register_sends` の行を消す。その商品は、廃番から戻したときも、黙って作り直さない。画面は「レジに無い」と「もう一度送る」を出す（TD-1927）。
 - `unknown` で止めた商品に、画面は「レジに在るか分からない」と「もう一度送る」を出す（TD-1927）。
 - `retry` は、止めた行を消し、消えた品の行の `remake` を 1 にする。`unknown` で本当は届いていた品が後から読めたときは、印で結び、止めた行も消える。
@@ -149,6 +150,7 @@ pub(crate) struct Sides {              // 店に見せる両側。choose へそ�
 - 直しの返事を失い、アプリが読み直す前に、店がレジで元の値へ戻すと、もう一度送る。レジの版で見分けると、画像など、関係の無い変更でも聞くことになる。
 - 送る物を選んでから届くまでの間に値札の「替えた」を取り消すと、一度は新しい額で届き、すぐ次の送信で前の額に直る。まだレジに無い商品は同じ中身を送り直すので、返事を待つ間（長くて 7 分）の取り消しも同じ。
 - 登録してから送るまでの間に取った控えへ戻すと、その後で送って店がレジで消した品は、作り直される。消えた品には番号と名前しか付いて来ないので（TD-1937）、控えに対応が無ければ、どの商品か分からない。
+- 新しい商品が 900 点ほど並ぶ間に、作る送信が届かず、返事も無ければ、7 分を過ぎて「レジに在るか分からない」になる。「もう一度送る」を 1 回押せば届く。
 - 新しい商品の返事を失い、送り直すまでに店がその品を消すと、「レジに無い」が出るのは、次にその商品を直したときになる。
 - 控えを戻すと、値札の記録も控えの時に戻る。もう替えた札なら、「替えた」をもう一度押すまで、レジは前の額になる。
 - 売り切れていないのに在庫が 0 になっている間に、売価を直すか、仕入れを入れると、前の札の額が消え、レジは札より先に新しい額になる。仕入れの記録を取り消して入れ直す間に 0 になったときも同じ。
@@ -157,15 +159,15 @@ pub(crate) struct Sides {              // 店に見せる両側。choose へそ�
 ### 関数
 
 ```rust
-pub(crate) fn read(conn: &mut DbConnection, items: Vec<RegisterItem>, read_to: &str) -> Result<(), BizError>;
+pub(crate) fn read(conn: &mut DbConnection, items: Vec<RegisterItem>, read_to: &str, started: Option<&str>) -> Result<(), BizError>;
 pub(crate) fn last_read(conn: &DbConnection) -> Result<Option<String>, BizError>; // None なら全部を読む
 pub(crate) fn next(conn: &mut DbConnection, now: DateTime<Utc>) -> Result<Option<Sending>, BizError>;
-pub(crate) fn done(conn: &mut DbConnection, send_key: &str, answer: Answer, now: DateTime<Utc>) -> Result<(), BizError>;
+pub(crate) fn done(conn: &mut DbConnection, send_key: &str, answer: Answer) -> Result<(), BizError>;
 pub(crate) fn links(conn: &DbConnection) -> Result<ItemLinks, BizError>;        // gone の行も入れる
 pub(crate) fn differences(conn: &DbConnection) -> Result<Differences, BizError>; // 画面に出す物
 pub(crate) fn link(conn: &mut DbConnection, external_id: &str, product_code: &str) -> Result<(), BizError>;
 pub(crate) fn unlink(conn: &mut DbConnection, external_id: &str) -> Result<(), BizError>;
-pub(crate) fn set_register_only(conn: &mut DbConnection, external_id: &str, on: bool) -> Result<(), BizError>;
+pub(crate) fn set_register_only(conn: &mut DbConnection, external_id: &str) -> Result<(), BizError>;
 pub(crate) fn choose(conn: &mut DbConnection, product_code: &str, side: Side, shown: &Sides) -> Result<(), BizError>;
 pub(crate) fn retry(conn: &mut DbConnection, product_code: &str) -> Result<(), BizError>;
 pub(crate) fn forget_base(tx: &Transaction<'_>) -> Result<(), BizError>;
@@ -173,9 +175,9 @@ pub(crate) fn tag_replaced(conn: &mut DbConnection, product_code: &str, shown_pr
 pub(crate) fn undo_tag_replaced(conn: &mut DbConnection, product_code: &str, old_tag_price: i64, selling_price: i64) -> Result<(), BizError>;
 ```
 
-- `read` は、最後まで読み終えた 1 回分を、全部か無しで保存し、どこまで読んだかを同じ transaction で進める。渡す側は、全部を読む回も、消えた品を含める。含めないと、控えを戻した後に、消えた品を「送れている」とみなす。消えた品は、`register_items` に行の在る物だけに当てる。
+- `read` は、最後まで読み終えた 1 回分を、全部か無しで保存し、どこまで読んだかを同じ transaction で進める。`started` は、読み始める前の `last_read`。その transaction の中で今の値と違えば、何も保存しない。読む間に控えを戻すか、別の読取りが済むと、戻した DB に新しい印だけが入って、送った商品をもう一度作るからだ。渡す側は、全部を読む回も、消えた品を含める。含めないと、控えを戻した後に、消えた品を「送れている」とみなす。消えた品は、`register_items` に行の在る物だけに当てる。
 - `link` は、レジの品と商品のどちらかがもう結ばれている、`meter` が違う、返事を待つ行が在る、のどれかなら断る。止まった行は、`link` でも `unlink` でも消す。
-- `differences` は、まだ結んでいない品と候補、店が選ぶ商品と `Sides`、止まった商品と理由、レジに無い商品、送る売価が 0 円なので送っていない商品、これから送る商品の数、値札を待つ商品の数を返す。どれも無ければ空で、画面は何も出さない。
+- `differences` は、まだ結んでいない品と候補、店が選ぶ商品と `Sides`、止まった商品と理由、レジに無い商品、送る売価が 0 円なので送っていない商品、これから送る商品の数、返事を待つ商品の数、値札を待つ商品の数を返す。返事を待つ商品は、これから送る数に入れない。どれも無ければ空で、画面は何も出さない。
 - 商品が約 4,000 件なので、`next` と `differences` は毎回全部を比べる。
 
 ### L3b に渡すこと
@@ -183,12 +185,14 @@ pub(crate) fn undo_tag_replaced(conn: &mut DbConnection, product_code: &str, old
 - `Update` は、送る直前に番号で 1 件読み、`seen` と違えば `NotWritten` を返して書かない。同じなら、読んだ物の決まった項目だけを替え、読んだ版を付けて全体を送る。版の競合で断られたら、読み直して `NotWritten` にする。`Look` は読むだけで、`NotWritten` を返す。
 - 番号での読取りの 404 は「消えた」と読み、値の無い `RegisterItem` を `NotWritten` で返す（TD-1937）。ほかの 4xx と、訳せない応答は `Refused`、つながらないか返事が無いときは `NotSent`。まだ何も書いていないからだ。
 - 鍵が断られたときも `NotSent` にする。`Unknown` か `NotSent` の後は、続けて送るのを止め、次の 1 分ごとの読取りが通ってから続ける。止めないと、Square の全体が止まっている間に、待つ行が商品の数だけ増え、どれも「レジに在るか分からない」になる。
-- 税の番号は、続けて送り始めるときに 1 回、`next` を呼ぶ前に読む。`next` の後は、ほかの読取りをはさまずに送る。はさむと、送り直しが 10 分を越えうる。断られたときは、税の番号がまだ使えるかを読み直して、`Tax` か `Other` かを決める。
+- 税の番号は、続けて送り始めるときに 1 回、`next` を呼ぶ前に読む。`next` の後は、ほかの読取りをはさまずに送る。はさむと、送り直しが 10 分を越えうる。断られたとき、付けた税がもう無ければ、商品のせいではないので `NotSent` にする。次の回が税を用意し直す。
+- 「もう一度送る」は、`retry` の前に、レジを印で 1 回探す。在れば、`read` に渡して結ぶ（`read_to` は今の値のまま）。検索に遅れて出る品を、2 つ作らないためだ。
 - レジにつなぐのは、[初期投入の手順書](../initial-load-runbook.md)の流れ 3 の手順 9 の後。つなぐ前は、時計を動かさない。つなぐと、取り込みを取り消せなくなる（[32](../db-design/register-tables.md)）。
 - 時計は、自動の控えの thread（[71](71-mnt-backup.md) の MNT-01-D16）と同じ形で 1 本だけ動かす。違いが在るかは 5 秒ごとに DB だけを見る。送る物が在る間は続けて 1 点ずつ送る。レジの側の変更は、開いたとき、続けて送り始めるとき、「レジの商品と合わせる」を開いたとき、開いている間は 1 分ごとに、変わった分だけを読む。前に読んだ所より少し前から重ねる。前の応答の `latest_time` から続けて読んで抜けは無かったが（TD-1937）、読んでいる最中の書込みは試していないからだ。同じ品を何度読んでも結果は同じなので、害は無い。間隔と重ねる幅は L3b の計画で決める。
 
 ### L3c に渡すこと
 
 - 値札がまだの商品では、レジの売価が、札を替えるまで貼ってある額のままだと分かるように見せる（TD-1930）。「レジに合わせる」を押した直後に、レジが貼ってある額へ戻る理由が、同じ画面の「値札を○円に替える」から分かることを、L3c の合格の条件に入れる。
-- 「レジに無い」・「レジに在るか分からない」・送る売価が 0 円で送っていない商品を、同じ所に理由と一緒に出す。
+- 「レジに無い」・「レジに在るか分からない」・断られた商品・送る売価が 0 円で送っていない商品を、同じ所に理由と一緒に出す。返事を待つ商品は、数だけを出す。
+- 名前だけが同じ品も候補に出る。同じ物なら結び、別の物なら「レジだけに置く」を押す。押すまで、その商品はレジに作られない。「レジだけに置く」をやめるときは、商品に結ぶ。
 - 下絵 45 の窓「レジの売価を、アプリに合わせますか」の「新しいレジ」の列は、値札がまだの商品で「レジは変わらない」と見ている。貼ってある額に直し、`src/ui/check/confirm.mjs` の期待も一緒に直す。

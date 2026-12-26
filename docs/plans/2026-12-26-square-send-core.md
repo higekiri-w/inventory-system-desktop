@@ -71,7 +71,7 @@ L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しい�
 
 | file | 変更 |
 |---|---|
-| `io/register_item.rs`（新規）、`io/mod.rs` | adapter が渡す型 |
+| `io/register_item.rs`（新規）、`io/mod.rs` | adapter と受け渡す型（`RegisterItem`・`ItemValues`・`Step`・`Sending`・`Answer`）。io は biz を使えないので、ここに置く |
 | `db/register_items_repo.rs`（新規）、`db/mod.rs` | 2 つの表の読み書き |
 | `biz/register_items/`（新規。`mod.rs`・`judge.rs`・`tests.rs`）、`biz/mod.rs` | 37 の関数（`tag_replaced`・`undo_tag_replaced` もここに置く）。まだどこからも呼ばないので、`biz/mod.rs` の行にだけ `#[cfg_attr(not(test), expect(dead_code))]` を付ける |
 | `biz/product_service.rs` | `update_product` の中身を、開いている transaction で動く `update_product_in` に分ける（`revise_price_in` と同じ形）。`update_product_in` と `revise_price_in` が、`old_tag_price` を決める 1 つの関数を通る |
@@ -93,7 +93,7 @@ L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しい�
 Rust の command は `src-tauri/` で流す。
 
 - AC1　`cargo slot test --lib register_items` で、Test Plan の `register_items` の試験が全部 `ok`。
-- AC2　乱数の試験 `test_register_items_req402_random_operations_keep_the_rules` が、決まった種の 1,000 通りで `ok`。登録、売価（0 円を含む）と名前と税と番号の直し、値札の交換と取り消し、売り切れと入荷、数の打ち間違いと直し、廃番、レジの側の直し（空の売価と税を含む）・まとめ・削除、両側の選択、結ぶ・外す・もう一度送る、返事の消失、`NotSent`、`Refused`、送る前と後の停止、続けて失敗する商品、変わった分だけの読取り、遅れて出る検索、控えを戻すことを混ぜ、送ってから返事が来るまでの間にも操作を入れる。失敗定義の 1〜5 番目を確かめ、5 番目は、3 商品が失敗し続けている最中に見る。現物の札の額・店の直し・品の正しい相手は、製品の判断の関数と B を使わずに追う。同じ file に、Test Plan の T12 の固定の列も置く。
+- AC2　乱数の試験 `test_register_items_req402_random_operations_keep_the_rules` が、決まった種の 1,000 通りで `ok`。登録、売価（0 円を含む）と名前と税と番号の直し、値札の交換と取り消し、売り切れと入荷、数の打ち間違いと直し、廃番、レジの側の直し（空の売価と税を含む）・まとめ・削除、両側の選択、結ぶ・外す・もう一度送る、返事の消失、`NotSent`、`Refused`、送る前と後の停止、続けて失敗する商品、変わった分だけの読取り、遅れて出る検索、控えを戻すこと、PC の時計のずれと眠り、「レジだけに置く」、番号の無い手作りの品、前後に空白の在る商品名を混ぜ、送ってから返事が来るまでの間と、読んでから保存するまでの間にも操作を入れる。失敗定義の 1〜5 番目を確かめ、5 番目は、3 商品が失敗し続けている最中に見る。現物の札の額・店の直し・品の正しい相手は、製品の判断の関数と B を使わずに追う。同じ file に、Test Plan の T12 の固定の列も置く。
 - AC3　`cargo slot test --lib old_tag_price` が `ok`。37 の D3 の表の 3 行、0 円から直したとき、在庫の写しが 0 で範囲が 0〜1 のとき、売り切れて入荷したとき（仕入れと、詰め替え・切り分け）、数を 0 と打って直したとき、廃棄を取り消したとき、前の額へ戻したとき、2 回続けて直したとき、画面に出ていた売価が古いときを見る。まとめての価格改定と商品 CSV の売価の直しが途中で失敗すれば、値札の額も全部戻る。「替えた」を取り消すと、次に送る物が前の額になり、送る物を選ぶ前に取り消せば何も送らない。
 - AC4　合成の 3,000 商品で、まだ 1 つも無いレジへ、`next` と `done` の繰り返しで全部を送り終える。途中で止めて DB を開き直しても続きから進み、同じ商品を 2 度作らない。途中で直した、レジに在って送れる売価か、途中で登録した商品は、次の 1 回で出る。両方なら、直し、登録の順に続けて出る。`next` 1 回の時間を PR に書く（今は未実測。Square の側は、5,000 点が在る時で 1 点 0.46 秒）。
 - AC5　`cargo slot test --lib migration`・`cargo slot test --lib base_version` が `ok`。新しい DB に 2 つの表と列ができ、実装の直前の main の最大の版の DB と控えは、起動でも復元でも断られ、中身が変わらない。
@@ -114,10 +114,11 @@ Rust の command は `src-tauri/` で流す。
 | [再送のキー](https://developer.squareup.com/docs/build-basics/common-api-patterns/idempotency) | 期限が書かれていない | sandbox で確かめた 10 分の中で終わるように、7 分までに送り始める |
 | 今の code | 会計の芯に、対応を足した側が呼ぶ `settle_open` が在る。自動の控えに、裏で動く thread が在る | そのまま使う。送る待ちの一覧の表は作らない |
 
-- **決まりを先に試した**: 37 の決まりだけを書いた合成のレジと店で、固定の操作の列 64 本と、乱数の操作 60 分ぶんを 80,000 通り流し、違反は 0 件（2026-12-26、Python、通信なし。`python3 -I -B model.py fixed`、`random 0 40000`・`random 40000 80000`。file は repo の外）。計画の審査 2 回で見つかった操作の反例は、固定の列に入れた（取り込みの取り消しは表の決まりなので除く）。乱数では、送ってから返事が来るまでの間にも操作を入れ、3 商品が失敗し続けている最中に、ほかの商品が全部届くことも見る。
-- **誤りを入れて試した**: 決まりを 46 個、1 つずつ外すと、どれも固定の列で落ちた（`python3 -I -B model.py faults 1000`）。乱数 1,000 通りでも落ちたのは 27 個。落ちにくい物が在るので、Rust の試験でも固定の列を使う。Rust の実装ではまだ確かめていない。会計の求め直しは、この試しに入っていない。
+- **決まりを先に試した**: 37 の決まりだけを書いた合成のレジと店で、固定の操作の列 75 本と、乱数の操作を 48,000 通り流し、違反は 0 件（2026-12-26、Python、通信なし。`python3 -I -B model.py fixed`、`random 0 12000` から 12,000 ずつ 4 本。file は repo の外）。計画の審査と反例探しで見つかった操作の列は、固定の列に入れた（取り込みの取り消しは表の決まりなので除く）。乱数では、3 商品が失敗し続けている最中に、ほかの商品が全部届くことも見る。
+- **誤りを入れて試した**: 決まりを 55 個、1 つずつ外すか前の形に戻すと、どれも固定の列で落ちた（`python3 -I -B model.py faults 300`）。乱数 300 通りでも落ちたのは 31 個。落ちにくい物が在るので、Rust の試験でも固定の列を使う。Rust の実装ではまだ確かめていない。会計の求め直しは、この試しに入っていない。
+- **大量の登録の間に返事を失うと**（同じ合成のレジ、1 分に 130 点）: 届いていれば、次の読取りで結ばれ、店には何も見えない。届いていなければ、ほかの新しい商品の後に送り直す。260 点なら 3 分、650 点なら 6 分で届いた。1,000 点では 7 分を過ぎ、「レジに在るか分からない」と「もう一度送る」が出た。
 - **残る限界**: 37 の「受け入れる穴」のほかに 1 つ。控えを戻してすぐ全部を読んだとき、直前に作った品が検索にまだ出ていないと、2 つ目を作る。後から出た品は、結ばれていない品として出る。sandbox では、作って 0.2 秒で変わった分の読取りに出た（TD-1934）。
-- **値が後で決まる物**: 無い。`RESEND_WINDOW` は 7 分、後回しは 2 分に決めた（37 の D5）。日をまたぐ再送の 2 回目（2026-12-27 13:23 以降）の答えは待たない。読む間隔と重ねる幅は L3b が決める。
+- **値が後で決まる物**: 無い。`RESEND_WINDOW` は 7 分に決めた（37 の D5）。日をまたぐ再送の 2 回目（2026-12-27 13:23 以降）の答えは待たない。読む間隔と重ねる幅は L3b が決める。
 - **前提が崩れるとき**: P1 で、据え置きの端末が色を選べなければ、店内コードを付ける相手が変わる（D-214 の Revisit）が、SKU の作り方は同じだ。
 - **「替えた」の取り消し**（TD-1927）: 値札を待つ間も、レジの売価を貼ってある額に合わせる（TD-1930）。取り消しは特別な処理なしで成り立つ。上の試しに、取り消しも入っている。
 - **売り切れた商品**（TD-1936）: 在庫が無くなった時に「値札がまだ」が消え、レジも新しい売価にする。`old_tag_price` を消すのは、その後に品が入った時（37 の D3）。
@@ -127,7 +128,7 @@ Rust の command は `src-tauri/` で流す。
 ### L1 に求める物
 
 1. 認証・版の header・店舗の確かめを済ませ、1 件の要求を送って、次の 4 つを見分けて返すこと: 受けた（2xx の本文）、断られた（エラーの一覧つき）、受け付けられていないのが確か（つながらない・期限切れ・混み合い）、分からない。
-2. 自動の送り直しで、呼ぶ側が渡したキーと本文を変えないこと。
+2. 自動の送り直しで、呼ぶ側が渡したキーと本文を変えないこと。初めの回を出してから 3 分を過ぎたら、PC が眠っていた場合も、時計が戻った場合も、もう出さずに「分からない」を返すこと。L1 の実装で 45 の D5 に足す。入るまで、L3b は送り始めない。
 3. 混み合い（429）の待ち方。会計の読取りと商品の送信が、同じ待ち方を使うこと。
 4. 今つながっているか、つなぎ直しが要るかを読めること。別の店舗に替わったときに、前の要求の答えを渡さないこと。
 
@@ -157,7 +158,7 @@ Rust の command は `src-tauri/` で流す。
 | SPEC-RITEM-D3（値札）、TD-1590・1927・1930・1936 | 37、master-tables §1 | `product_service`・`product_repo`・`apply_stock_change`・`tag_replaced`・`undo_tag_replaced` | T4・T5・T15 | 印の画面は L3c |
 | SPEC-RITEM-D4（結び方）、SPEC-SQ-D2 | 37、register-tables 32 | `read`・`link`・`unlink` | T6・T7 | 会計で使った品の付け替えは L5 |
 | SPEC-RITEM-D5（次の 1 つ） | 37、register-tables 33 | `next` | T1・T8・T9・T11 | 送信と、返事が無い間の止め方は L3b |
-| SPEC-RITEM-D6（結果）、SPEC-SQ-D3 | 37 | `done`・`retry` | T8・T9・T12 | 税の番号の読み直しは L3b |
+| SPEC-RITEM-D6（結果）、SPEC-SQ-D3 | 37 | `done`・`retry` | T8・T9・T12 | 税の用意と、「もう一度送る」の前に印で探すことは L3b |
 | SPEC-RITEM-D7（選び方） | 37 | `choose`・`update_product_in` | T10・T12 | 画面は L3c |
 | SPEC-RITEM-D8（控えの後）、SPEC-SQ-D11 | 37 | `forget_base` | T11・T12 | 呼ぶのは L8 |
 | 34 の `settle_open`・`ItemLinks` | 34 | `link`・`read`・`links` | T7 | 芯は変えない |
@@ -171,17 +172,17 @@ Rust の command は `src-tauri/` で流す。
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
 | D1・D5 | T1 登録・まとめて登録・仕入れの確定の商品が送られない。初めの大量の送信の後ろで待たされる。0 円の商品が黙って落ちる | unit | `test_register_items_req402_new_products_and_price_changes_come_first` | 直しと新しい商品を先にする順を外す。全部読む前に送る。0 円を送る。0 円を `differences` に出さない |
-| D2 | T2 D2 の表の行のどれかか、`shared` の除外が違う。一致していない値を B にする | unit | `test_register_items_req402_judges_each_field` | 行の順を入れ替える。`shared` の名前を送る。JAN を選ぶ間に SKU を送る。B の空と、B が無いことを同じにする。返った値が違っても、送った値を B にする |
+| D2 | T2 D2 の表の行のどれかか、`shared` の除外が違う。一致していない値を B にする | unit | `test_register_items_req402_judges_each_field` | 行の順を入れ替える。`shared` の名前を送る。JAN を選ぶ間に SKU を送る。B の空と、B が無いことを同じにする。返った値が違っても、送った値を B にする。商品名の前後の空白を残す |
 | D2 | T3 改名を送っただけで、選ぶ前の売価の違いが消える（X3） | unit | `test_register_items_req402_rename_keeps_the_price_question` | B をまとめて進める |
 | D3 | T4 値札を替える前に送る（X5・X6）。札が無いのに前の額のままになる。数を打ち間違えて直すと、前の額を忘れる | unit | `test_old_tag_price_req402_waits_until_the_tag_is_replaced` | `old_tag_price` を見ない。片方の書く所だけで決める。在庫を写しだけで見る。0 円の札を残す。売り切れの間も前の額を送る。0 になった時に NULL にする。その後の入荷で NULL にしない。売価が変わらない保存でも決め直す |
 | D3 | T5 古い画面の「替えた」で、新しい売価まで送る | unit | `test_old_tag_price_req402_refuses_an_outdated_price` | 売価を比べない。別の札がまだのときも取り消す |
 | D2・D3 | T15 「替えた」を取り消しても、レジが新しい額のまま残る（TD-1927） | unit | `test_old_tag_price_req402_undo_sends_the_old_price_again` | A に、貼ってある額でなく売価を使う |
-| D4 | T6 色違いや、店が作り直した品を取り違える。候補が在るのに新しく作る（X1・X8）。外した品をまた結ぶ | unit | `test_register_items_req402_links_only_a_unique_match` | 番号だけで結ぶ。JAN が違うか、片側だけ空でも結ぶ。`meter` を見ない。消えた品が在る商品も番号で結ぶ。同じ印が 2 つでも結ぶ。候補の間も作る。`unlink` で `register_only` にしない |
+| D4 | T6 色違いや、店が作り直した品を取り違える。候補が在るのに新しく作る（X1・X8）。外した品をまた結ぶ | unit | `test_register_items_req402_links_only_a_unique_match` | 名前だけか、番号だけで結ぶ。名前だけが同じ品が在るのに作る。JAN が違うか、片側だけ空でも結ぶ。`meter` を見ない。消えた品が在る商品も番号で結ぶ。同じ印が 2 つでも結ぶ。候補の間も作る。`unlink` で `register_only` にしない。`register_only` を `link` のほかでやめられる |
 | D4、34 | T7 先に読んだ会計が、結んだ後も決まらない | unit | `test_register_items_req402_link_settles_open_sales` | `settle_open` を呼ばない。`gone` の行を `links` から外す。途中の失敗で、対応か会計の片方だけが残る |
-| D5・D6 | T8 返事を失った後に二重に作る。直後、続く `NotSent` か `Refused` の後、時間を過ぎた後（X4）。取り消した直しを送る | unit | `test_register_items_req402_lost_reply_never_creates_twice` | キーを作り直す。2 回目からの `NotSent` で行を消すか、`Refused` で止める。時間を見ない。印で結ばない。直す送信を、保存した中身のまま送り直す。もう無い `send_key` か、止まった行への結果を受ける |
-| D6 | T9 1 つ断られるか、いくつかの返事が無いままだと、後ろが止まる（返事が無ければ止め、読取りの後に続ける動きを通し、失敗の最中に見る）。同じ品を送り続ける。店が消した品を、廃番から戻したときも含めて作り直す | unit | `test_register_items_req402_stopped_product_does_not_block_others` | `refused` を止めない。待つ行を後回しにしない。後回しを、始めた時から数える。待つ直しを先にする。SKU が違って返っても止めない。`gone` を見ない |
+| D5・D6 | T8 返事を失った後に二重に作る。直後、続く `NotSent` か `Refused` の後、時間を過ぎた後、時計が戻った後（X4）。取り消した直しを送る | unit | `test_register_items_req402_lost_reply_never_creates_twice` | キーを作り直す。2 回目からの `NotSent` で行を消すか、`Refused` で止める。時間を見ない。経過が負なのに待つ。印で結ばない。直す送信を、保存した中身のまま送り直す。もう無い `send_key` か、止まった行への結果を受ける |
+| D6 | T9 1 つ断られるか、いくつかの返事が無いままだと、後ろが止まる（返事が無ければ止め、読取りの後に続ける動きを通し、失敗の最中に見る）。同じ品を送り続ける。番号で読めない商品が、何も出ずに止まる。直し終えた商品に「断られた」が残る。店が消した品を、廃番から戻したときも含めて作り直す | unit | `test_register_items_req402_stopped_product_does_not_block_others` | `refused` を止めない。待つ行を先にする。待つ行を、時刻の順で選ぶ。直す送信の `Refused` で止めない。送る物が無くなっても `refused` の行を残す。SKU が違って返っても止めない。`gone` を見ない |
 | D7 | T10 見せた後に変わった値で決まる。検査に通らない値が入る | unit | `test_register_items_req402_choice_uses_the_shown_values` | 見せた両側のどちらか（`shared` を含む）を比べない。空の売価か税を「変えない」として通す。商品の変更の検査を通さない |
-| D5・D8 | T11 開き直した後と、控えを戻した後に、古い値か古い番号を送る（X9）。消えた品を「送れている」とする | integration | `test_register_items_req402_restart_and_restored_copy` | B を空にしない。待っていた送信を続ける。前の「もう一度送る」の答えを使う。全部を読む回に、消えた品を受けない |
+| D5・D8 | T11 開き直した後と、控えを戻した後に、古い値か古い番号を送る（X9）。消えた品を「送れている」とする。読んでいる間に戻すと、送った商品をもう一度作る | integration | `test_register_items_req402_restart_and_restored_copy` | B を空にしない。待っていた送信を続ける。前の「もう一度送る」の答えを使う。全部を読む回に、消えた品を受けない。`read` が `started` を比べない |
 | D1〜D8 | T12 組み合わせで壊れる | unit（乱数と、固定の操作の列） | `test_register_items_req402_random_operations_keep_the_rules` | 値札を見ずに送る。B をまとめて進める。ほかの行の誤りは、固定の列で 1 つずつ落とす |
 | 38 | T13 設定の更新から印を進める | unit | `test_upsert_setting_req901_refuses_register_items_read` | key を一覧に足さない |
 | 22 | T14 前の版の DB を開く。1 つの商品がレジの 2 つの品に結ばれる | unit | `test_check_constraints_req402_register_items`、今ある `base_version` の試験 | 起点の番号を上げない。一意の索引か CHECK を外す |
