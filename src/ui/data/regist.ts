@@ -24,7 +24,7 @@ export const lateCut = (house: string) =>
   ({ "12-20": 20, "11-30": 0 })[houses.find((x) => x.name === house)?.cut ?? ""] ?? 31;
 /** id は、裏側へ送った画面だけが渡す */
 export const addBrand = (name: string, house = "", id = 0) => {
-  const b: Brand = { id, name, house };
+  const b: Brand = { id, name, house, got: 0 };
   brands.push(b);
   return b;
 };

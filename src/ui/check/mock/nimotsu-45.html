@@ -1567,7 +1567,7 @@ $("vpane").addEventListener("click", e => {
   if (act === "vset") { const x = list.find(y => y.name === vpickN), n = e.target.dataset.name; if (vmode === "b") x.house = n === "直接" ? "" : n; else x.close = n; vundo = null; vsaid = `${x.name}を「${n}」にしました。`; }
   const swap = (from, to) => { if (vmode === "b") [...items, ...more].forEach(i => { if (i.supplier === from) i.supplier = to; }); else { brands.forEach(y => { if (y.house === from) y.house = to; }); deliveries.forEach(d => { if (d.house === from) d.house = to; }); } };
   if (act === "vrename") {
-    const box = $("vpane").querySelector("[data-vr]"), n = box.value.normalize("NFKC").trim(), x = list.find(y => y.name === vpickN); if (n === x.name) return;
+    const box = $("vpane").querySelector("[data-vr]"), n = box.value.normalize("NFKC").trim(), x = list.find(y => y.name === vpickN); if (n === x.name) { if (box.classList.contains("bad")) { vturned = Date.now(); err(box, ""); } return; }
     const t = no(n, list.filter(y => y !== x), "もうあります。まとめるなら下から"); if (t) { vturned = Date.now(); err(box, t); return; }
     vundo = null; swap(x.name, n); vsaid = `${x.name}を${n}に直しました。`; x.name = vpickN = n;
   }

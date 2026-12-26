@@ -330,8 +330,14 @@ function write<T>(
   });
 }
 function rename(x: Partner) {
-  if ($("vpane").querySelector("input")?.value.trim() === x.name) return;
-  const n = typed("もうあります。まとめるなら下から", x);
+  const raw = $("vpane").querySelector("input")?.value.trim();
+  const n = raw === x.name ? raw : typed("もうあります。まとめるなら下から", x);
+  // 直す物が無ければ送らず、前に断った訳だけを消す
+  if (n === x.name && bad) {
+    bad = undefined;
+    vendorView.patch();
+    turned = Date.now();
+  }
   if (!n || n === x.name) return;
   write<{ name: string }>(
     () => ("cut" in x ? askHouseSave(x, { name: n }) : askBrandName(x, n)),

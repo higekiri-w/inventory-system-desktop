@@ -262,6 +262,15 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("vq"), "");
   press("vpane", "やめる");
   row("vlist", "さくら手芸");
+  // もう在る名を断られた後、元の名に戻して押すと、断った訳が消える
+  for (const [name, why] of [
+    ["みどり糸店", 1],
+    ["さくら手芸", 0],
+  ]) {
+    put($("vpane").querySelector("[data-vr]"), name);
+    press("vpane", "この名前に直す");
+    assert.equal($("vpane").querySelectorAll(".err").length, why);
+  }
   put($("vpane").querySelector("[data-vr]"), "ＡＢ商店");
   put($("vq"), "手芸");
   press("vpane", "この名前に直す");
