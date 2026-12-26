@@ -87,6 +87,7 @@
 ### UI層
 
 - [画面: 商品と取引先を読む](function-design/50-ui-read.md) — 開くときの読み方、値の形、まだ使えない所、行の数、選ぶ商品（UI-READ-D1〜D7）
+- [画面: 店のデータへ書く](function-design/52-ui-write.md) — 送って返事を受ける形、失敗と断り、もう一度保存、取引先のまとめと取り消し（UI-WRITE-D1〜D6）
 
 ほかの画面の設計書は、その画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。
 

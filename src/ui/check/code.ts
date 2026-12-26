@@ -1,11 +1,11 @@
 // 画面の code を構文の木で読み、欄とボタンを書いた所と、覚える変数を集める。parts.mjs（照らす）と build.mjs（印を付ける）が使う。
-// ponytail: 書き替えは、名から直に続く所だけを見る。別の const に取ってから書き替える形が出たら広げる
+// ponytail: 書き替えは、名から直に続く所だけを見る。別の const に取ってから、分割代入で、copyWithin で書き替える形が出たら広げる
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
 /** 大文字は、中に欄かボタンを持つ部品。act を渡す部品は、名を足さなくても集める */
-const PART = /^(input|textarea|select|button|Field|SearchBox|Typed|Undo)$/;
+const PART = /^(input|textarea|select|button|Field|SearchBox|Stepper|Typed|Undo)$/;
 const PUT = /^(set|add|push|pop|shift|unshift|splice|sort|reverse|fill|delete|clear)$/;
 const { PlusPlusToken, MinusMinusToken, FirstAssignment, LastAssignment } = ts.SyntaxKind;
 const each = (n: ts.Node, see: (n: ts.Node) => void) => {

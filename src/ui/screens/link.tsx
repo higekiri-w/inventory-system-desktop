@@ -1,11 +1,11 @@
 // レジの商品と合わせる（#link）。名前も JAN も同じなら自動で結び、違うものと、売価の食い違いだけを聞く
 import { Fragment, type ReactNode } from "react";
-import type { Win } from "../confirm";
+import { kept, type Kept, type Win } from "../confirm";
 import { all, clashes, saveItem } from "../data/goods";
 import { matched, priceStop, sends, sentText, settleClash } from "../data/price";
 import { findLinks, saveLink } from "../data/reprice";
 import type { Item, Link as Pair } from "../data/types";
-import { Ask, Btn, H2, List, Pane, Slim, Told, Undo, dataOf, mark, view } from "../parts";
+import { Ask, Btn, H2, List, Pane, Slim, Table, Told, Undo, dataOf, mark, view } from "../parts";
 import { NAV, focusIn, yen, yenOr } from "../shared";
 import { S } from "../state";
 import { summary } from "./home";
@@ -16,6 +16,8 @@ S.links = [];
 S.lpick = 0;
 S.lback = null;
 let said = "";
+/** 全部合わせた直後だけ、右に出す結果 */
+let did: { res: Kept; sent: string } | null = null;
 const linkView = view();
 
 export function makeLinks() {
@@ -51,7 +53,7 @@ const next = () => {
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
   S.lpick = 0;
-  S.lback = null;
+  S.lback = did = null;
   next();
 };
 
@@ -82,13 +84,13 @@ function Rows() {
         if (k === undefined) return;
         S.lpick = +k;
         said = "";
-        S.lback = null;
+        S.lback = did = null;
         show();
       }}
     >
       <Fragment key={n}>
         {v.map(({ x, i }, k) => (
-          <tr data-k={k} className={k === S.lpick ? "end cur" : "end"} key={k}>
+          <tr data-k={k} className={!did && k === S.lpick ? "end cur" : "end"} key={k}>
             <td style={{ paddingLeft: 10 }}>
               <button className="pick">{x ? x.q.name : i.name}</button>
             </td>
@@ -140,6 +142,28 @@ function Versus({ x: { q, i } }: { x: Pair }) {
   );
 }
 function One({ y }: { y: Row | undefined }) {
+  if (did)
+    return (
+      <>
+        <H2>アプリの売価を選びました</H2>
+        {did.sent && <p className="label">{did.sent}</p>}
+        <div className="ask">
+          {lrest() ? (
+            <Btn act="lnext" cls="main">
+              次の商品へ
+            </Btn>
+          ) : (
+            <Btn act="lend" cls="main">
+              ホームへ
+            </Btn>
+          )}
+          <Btn act="lundo" cls="undo">
+            取り消す
+          </Btn>
+        </div>
+        <Table {...did.res} />
+      </>
+    );
   if (!y)
     return (
       <>
@@ -215,8 +239,13 @@ function decide(act: string, { x, i }: Row): boolean {
 }
 function press(act: string | undefined) {
   if (!act) return;
+  if (act === "lundo") S.lback?.();
   said = "";
-  S.lback = null;
+  S.lback = did = null;
+  if (act === "lundo" || act === "lnext") {
+    next();
+    return;
+  }
   if (act === "lend") {
     goTo(NAV("home"), "nav");
     return;
@@ -278,12 +307,14 @@ export function regWin(): Win {
 }
 function allToApp() {
   const v = clashes().map((i) => ({ i, was: i.clash }));
+  const res = kept(regWin(), "今のレジ", "アプリの売価", "新しいレジ");
   for (const { i } of v) settleClash(i, false);
   S.lback = () => {
     for (const { i, was } of v) saveItem(i, { clash: was, reg: was });
   };
   const n = v.filter(({ i }) => sends(i)).length;
-  said = n ? `${n}商品をアプリの売価にしました。` : sentText(v.map(({ i }) => i));
+  did = { res, sent: n ? `レジの${n}商品が変わりました。` : sentText(v.map(({ i }) => i)) };
+  said = "";
   next();
 }
 function Foot() {
@@ -292,19 +323,6 @@ function Foot() {
   return (
     <footer>
       <p id="lwill">{n > 0 && (said || (c > 3 ? `値段が違う商品が${c}つあります。` : ""))}</p>
-      <button
-        id="lundo"
-        className="back"
-        hidden={!S.lback}
-        onClick={() => {
-          S.lback?.();
-          S.lback = null;
-          said = "";
-          next();
-        }}
-      >
-        元に戻す
-      </button>
       <button id="lgo" hidden={n > 0 && c < 4} onClick={allToApp}>
         全部アプリの売価にする
       </button>

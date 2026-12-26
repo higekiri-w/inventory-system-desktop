@@ -33,7 +33,7 @@ function start(scene=""){
   conf("レジとのつながり");B("cpane","見本：期限が切れたとき");nav("ホーム");has(T("hlink"),/つなぎ直してください.*つなぎ直す/);$("hlink").querySelector("button").click();B("cpane","Squareにログインする");has(T("cpane"),/前と同じ店です/);B("cpane","この店につなぐ");eq(vis(),"config");has(T("cpane"),/売上は自動で受け取ります/);
 }
 { // 値段の食い違いが多いとき: ホームは1行で、まとめて直して戻せる
-  const {$,T,nav,B,conf,vis}=start();conf("見本の場面");B("cpane","レジと違う値段が多いとき");eq(vis(),"link");eq($("llist").children.length,6);nav("ホーム");eq($("todo").querySelectorAll('[data-go="link"]').length,1);not(T("todo"),/の売価レジと/);$("todo").querySelector('[data-go="link"]').click();$("lgo").click();yes($);has(T("lnow"),/全部合いました/);has(T("lwill"),/6商品をアプリの売価にしました/);$("lundo").click();eq($("llist").children.length,6);
+  const {$,T,nav,B,conf,vis}=start();conf("見本の場面");B("cpane","レジと違う値段が多いとき");eq(vis(),"link");eq($("llist").children.length,6);nav("ホーム");eq($("todo").querySelectorAll('[data-go="link"]').length,1);not(T("todo"),/の売価レジと/);$("todo").querySelector('[data-go="link"]').click();$("lgo").click();yes($);has(T("lnow"),/全部合いました/);has(T("lpane"),/レジの6商品が変わりました/);B("lpane","取り消す");eq($("llist").children.length,6);
 }
 { // 使い始めの日: どの画面も空で開け、することだけがホームに並び、済むと消える
   const {d,$,T,nav,B,vis,inp,errs}=start("empty");eq(vis(),"home");eq(T("htotal"),"0円");eq(T("hyest"),"");eq($("todo").children.length,3);has(T("todo"),/レジ.*商品.*取引先/);

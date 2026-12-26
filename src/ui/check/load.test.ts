@@ -50,10 +50,10 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
       const items = hit.slice((page - 1) * per_page, page * per_page);
       return { items, total_count: hit.length, page, per_page };
     }
-    if (cmd === "list_suppliers")
+    if (cmd === "list_suppliers_with_usage")
       return [
-        { id: 1, name: "見本社" },
-        { id: 2, name: "空の社" },
+        { id: 1, name: "見本社", default_wholesaler_id: 0 },
+        { id: 2, name: "空の社", default_wholesaler_id: null },
       ];
     if (cmd === "list_wholesalers")
       return ["12-20", "11-30", null, "12-05", "12-31"].map((year_end_cutoff, id) => ({
@@ -107,9 +107,17 @@ const set = (id: string, v: string) => {
   $(id).value = v;
   $(id).dispatchEvent(new Event("change"));
 };
+/** 店に無い番号を読んだときの、右の面の見出し */
+const UNKNOWN = "この番号の商品は、登録されていません";
 /** 右の面の見出し */
 const head = () => text($("gpane").querySelector("h2"));
 const names = () => rows("list").map((r) => r.dataset.name);
+/** 取引先の右の面。相手が居れば、名と、今の結び先か締め日 */
+const partner = () => {
+  const pane = $("vpane");
+  const now = pane.querySelector("[aria-pressed=true]");
+  return now ? `${text(pane.querySelector("h2"))}: ${text(now)}` : text(pane);
+};
 /** 一覧で印の付いた商品 */
 const cur = () => rows("list").find((r) => r.classList.contains("cur"))?.dataset.name;
 // 開き直すたびに、前の画面が document に付けた受け口を外す
@@ -134,7 +142,7 @@ it("REQ-103: 200 を超えても全部を読み、読むだけの command しか
   expect(calls).toEqual([
     "search_products",
     "search_products",
-    "list_suppliers",
+    "list_suppliers_with_usage",
     "list_wholesalers",
   ]);
   // 並びが変わると、ページの境で商品が抜けるか重なる。廃番も読む（20 §2.3）
@@ -149,7 +157,7 @@ it("REQ-103: 200 を超えても全部を読み、読むだけの command しか
 
 it.each([
   ["2 ページ目の商品", 2, "裏側の文（E-1）"],
-  ["メーカー", "list_suppliers", "文字で断る"],
+  ["メーカー", "list_suppliers_with_usage", "文字で断る"],
   ["問屋", "list_wholesalers", "文字で断る"],
 ])(
   "REQ-103: %s を読めなければ 0 商品と言わず、もう一度で、重ならずに開く",
@@ -239,15 +247,15 @@ it("REQ-103: 値の形。同じ名、m と 1/100 円、範囲の在庫、番号 
     );
     return text($("gpane"));
   };
-  // 右の面の字の全部。まだ読まない問屋・レジの売価・知らせる数は出さない
+  // 右の面の字の全部。まだ読まないレジの売価・知らせる数は出さない
   expect(pane("同じ糸", 1)).toBe(
-    "同じ糸見本社 店の在庫3枚売価222円原価（税抜）310.5円JAN4900000000002店内コード2400000000017",
+    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017",
   );
   expect(pane("同じ糸", 0)).toContain("111円");
   expect(pane("ゴム 黒")).toContain("店の在庫12.5m1mの売価503円原価（税抜）83.33円");
   expect(pane("ゴム 白")).toContain("店の在庫0〜5玉");
   expect(pane("ゴム 茶")).toContain("店の在庫12.5〜13.5m");
-  expect(pane("店内の糸")).toContain("310.5円店内コード2400000000024");
+  expect(pane("店内の糸")).toContain("310.5円問屋問屋0店内コード2400000000024");
   expect(text($("gwill"))).toBe("9商品、ほかに廃番1");
   // 一覧の在庫と状態。「少ない」は、売れ方を読むまで言わない
   const cells = (r: HTMLElement) => [...r.children].slice(-3).map(text);
@@ -314,16 +322,26 @@ it("REQ-103: 番号を読むと、全部が同じ番号の商品だけを選ぶ�
   key("Enter");
   expect(text($("gpane").querySelector("h2"))).toBe(one);
   // 前の商品の名・値段・ボタンを残さず、打った字をそのまま出す
-  expect(read("9999999999994")).toBe("見つかりません");
-  expect(text($("list"))).toBe("見つかりません。");
-  expect(text($("gpane"))).toBe("見つかりません9999999999994");
+  expect(read("9999999999994")).toBe(UNKNOWN);
+  expect(text($("list"))).toBe("この番号の商品はありません。");
+  expect(text($("gpane"))).toBe(`${UNKNOWN}9999999999994`);
   find("<b>甲</b>");
-  expect(text($("gpane"))).toBe("見つかりません<b>甲</b>");
+  expect(text($("gpane"))).toBe("合う商品はありません<b>甲</b>");
+  expect(text($("list"))).toBe("「<b>甲</b>」に合う商品はありません。");
   expect($("gpane").querySelectorAll("b, button")).toHaveLength(0);
   find("");
   $("nmin").value = "99999";
   $("nmin").dispatchEvent(new Event("input", { bubbles: true }));
-  expect(text($("gpane"))).toBe("見つかりません");
+  expect(text($("gpane"))).toBe("合う商品はありません");
+  expect(text($("list"))).toBe("合う商品はありません。");
+  // 店に在る番号は、絞り込みで外れていても「登録されていません」と言わない
+  find("4901234712348");
+  expect(text($("gpane"))).toBe("合う商品はありません4901234712348");
+  expect(text($("list"))).toBe("「4901234712348」に合う商品はありません。");
+  find("9999999999994");
+  expect(text($("gpane"))).toBe(`${UNKNOWN}9999999999994`);
+  expect(text($("list"))).toBe("この番号の商品はありません。");
+  find("");
   $("nmin").value = "";
   $("nmin").dispatchEvent(new Event("input", { bubbles: true }));
   expect(text($("gpane").querySelector("h2"))).toBe(names()[0]);
@@ -340,11 +358,11 @@ it("REQ-103: 店に無い番号を読むと、番号の一部だけが合う商�
   expect([names(), head(), cur()]).toEqual([["甲", "丁"], "甲", "甲"]);
   find("49012347");
   key("Enter");
-  expect(all()).toEqual([["甲", "丁"], undefined, "見つかりません49012347"]);
+  expect(all()).toEqual([["甲", "丁"], undefined, `${UNKNOWN}49012347`]);
   // 並べ替えても、もう一度 Enter を押しても、値段は出ない
   set("gsort", "low");
   key("Enter");
-  expect(all()[2]).toBe("見つかりません49012347");
+  expect(all()[2]).toBe(`${UNKNOWN}49012347`);
   // 押せば出る。名で探すのは、今までどおり
   click(rows("list")[1].querySelector("button"));
   expect(head()).toBe(names()[1]);
@@ -366,7 +384,8 @@ it("REQ-103: 番号を読んだ後に矢印で隣を見ても、もう一度 Ent
   await open();
   const to = (name: string) => {
     for (let k = 0; k < 9; k++) key("ArrowUp");
-    while (cur() !== name) key("ArrowDown");
+    for (let k = 0; k < names().length && cur() !== name; k++) key("ArrowDown");
+    expect(cur()).toBe(name);
   };
   const enter = () => {
     key("Enter");
@@ -380,10 +399,10 @@ it("REQ-103: 番号を読んだ後に矢印で隣を見ても、もう一度 Ent
   expect(text($("gpane"))).toContain("222円");
   // 店に無い番号。一部だけが合う甲の値段を残さない
   find("90123471");
-  expect(enter()).toEqual([undefined, "見つかりません"]);
+  expect(enter()).toEqual([undefined, UNKNOWN]);
   key("ArrowDown");
   expect(cur()).toBe("甲");
-  expect(enter()).toEqual([undefined, "見つかりません"]);
+  expect(enter()).toEqual([undefined, UNKNOWN]);
   // 2 つ在れば、押したほうは残り、番号の合わない丁は残らない
   find(two);
   expect(enter()).toEqual([undefined, ""]);
@@ -412,7 +431,7 @@ it("REQ-103: 絞り込みを開いたまま Enter を押すと、右の面に結
   for (const [stock, typed, name, after] of [
     ["", "49012347", "乙", ""],
     ["zero", "4901234712348", "甲", "zero"],
-    ["zero", "9999999999994", "見つかりません", "zero"],
+    ["zero", "9999999999994", UNKNOWN, "zero"],
     ["zero", "甲", "甲", "zero"],
     ["zero", "49012347", "乙", ""],
   ]) {
@@ -519,7 +538,7 @@ it("REQ-103: 見つからなかった番号の直後に読んでも、前の番�
   await open();
   for (const [no, name] of [
     ["49012347", "乙"],
-    ["9999999999994", "見つかりません"],
+    ["9999999999994", UNKNOWN],
     ["49012347", "乙"],
   ]) {
     paste(no);
@@ -605,6 +624,53 @@ it("REQ-103: 下まで動かした後に商品を選んでも、行を作り直�
   expect(marked()).toEqual([was[5]]);
 });
 
+it.each([
+  [200, 0],
+  [201, 200],
+])("REQ-103: %i 商品の一覧で行を押すと、前の行が %i 行残る", async (n, stay) => {
+  back(Array.from({ length: n }, (_, k) => product(k)));
+  await open();
+  const was = rows("list");
+  expect(was).toHaveLength(200);
+  click(was[2].querySelector("button"));
+  expect(head()).toBe("糸 00002");
+  expect(rows("list").filter((r, k) => r === was[k])).toHaveLength(stay);
+});
+
+it("REQ-103: メーカーの品番は、右の面に見出しを付けて出す。無ければ、その行を出さない", async () => {
+  back([
+    product(1, { maker_code: "L-9007", instore_code: "2400000000017" }),
+    product(2),
+    product(3, { maker_code: "L-9008", supplier_name: null }),
+  ]);
+  await open();
+  const pane = (k: number) => {
+    click(rows("list")[k].querySelector("button"));
+    const facts = [...$("gpane").querySelectorAll("dl.slim > div")].map((r) =>
+      [...r.children].map(text),
+    );
+    return [text($("gpane").querySelector("p.quiet")), facts.slice(2)];
+  };
+  expect(pane(0)).toEqual([
+    "見本社",
+    [
+      ["問屋", "問屋0"],
+      ["JAN", "4900000000001"],
+      ["店内コード", "2400000000017"],
+      ["品番", "L-9007"],
+    ],
+  ]);
+  expect(pane(1)).toEqual([
+    "見本社",
+    [
+      ["問屋", "問屋0"],
+      ["JAN", "4900000000002"],
+    ],
+  ]);
+  expect(pane(2)[1]).toContainEqual(["品番", "L-9008"]);
+  expect($("gpane").querySelector("p.quiet")).toBeNull();
+});
+
 it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側も、範囲でない在庫も、列に入る", async () => {
   const m = { stock_unit: "m", stock_quantity: 199875 } as const;
   const range = { stock_recheck: true, stock_range_low: 10025, stock_range_high: 12075 };
@@ -653,22 +719,21 @@ it("REQ-103: 1 商品も無い店でも開く", async () => {
   expect(text($("gpane"))).toBe("商品を登録まだ使えません。作っている途中です。");
 });
 
-it("REQ-106・REQ-108: 取引先の一覧と締め日。まだ読まない結び先を「直接」と言わない", async () => {
+it("REQ-106・REQ-108: 取引先の一覧。いつもの問屋と締め日", async () => {
   back([product(1)]);
   await open();
   nav("取引先");
-  expect(rows("vlist").map(text)).toEqual(["見本社1", "空の社0"]);
+  expect(rows("vlist").map(text)).toEqual(["見本社問屋01", "空の社直接0"]);
   click($("vh"));
   expect(rows("vlist").map(text)).toEqual([
-    "問屋020日",
-    "問屋112月分は翌年",
-    "問屋2締め日なし",
-    "問屋312月5日",
-    "問屋4月末",
+    "問屋020日1",
+    "問屋112月分は翌年0",
+    "問屋2締め日なし0",
+    "問屋312月5日0",
+    "問屋4月末0",
   ]);
   click(rows("vlist")[2].querySelector("button"));
-  expect(text($("vpane"))).toBe("問屋2締め日締め日なし");
-  expect(text($("vendor"))).not.toContain("直接");
+  expect(partner()).toBe("問屋2: 締め日なし");
 });
 
 it("REQ-106・REQ-108: 取引先を探して無ければ、前の相手を右の面に残さない", async () => {
@@ -678,19 +743,20 @@ it("REQ-106・REQ-108: 取引先を探して無ければ、前の相手を右の
   const search = (v: string) => {
     $("vq").value = v;
     $("vq").dispatchEvent(new Event("input", { bubbles: true }));
-    return text($("vpane"));
+    return partner();
   };
-  expect(search("見本")).toBe("見本社商品1商品");
-  expect(search("空")).toBe("空の社商品0商品"); // ほかの相手だけが見つかれば、その相手
-  expect(search("無い社")).toBe("見つかりません無い社");
-  expect(text($("vlist"))).toBe("見つかりません。");
-  expect(search("")).toBe("見本社商品1商品");
+  expect(search("見本")).toBe("見本社: 問屋0");
+  expect(search("空")).toBe("空の社: 直接"); // ほかの相手だけが見つかれば、その相手
+  expect(search("無い社")).toBe("合うメーカーはありません無い社＋ メーカーを足す");
+  expect(text($("vlist"))).toBe("「無い社」に合うメーカーはありません。");
+  expect(search("")).toBe("見本社: 問屋0");
   click($("vh"));
-  expect(search("無い社")).toBe("見つかりません無い社");
-  expect(search("問屋3")).toBe("問屋3締め日12月5日");
+  expect(search("無い社")).toBe("合う問屋はありません無い社＋ 問屋を足す");
+  expect(text($("vlist"))).toBe("「無い社」に合う問屋はありません。");
+  expect(search("問屋3")).toBe("問屋3: 12月5日");
 });
 
-it("D-200: つないでいない画面は「まだ使えません」で、記録を変えるボタンが 1 つも無い", async () => {
+it("D-200: つないでいない画面は「まだ使えません」で、つないだ画面のほかに、記録を変えるボタンが無い", async () => {
   const { calls } = back([product(1), product(2)]);
   await open();
   const n = calls.length;
@@ -709,6 +775,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、記録
   click($("nopen"));
   const fields = [...$("npane").querySelectorAll("label")].filter(seen).map((x) => x.firstChild);
   expect(fields.map((x) => x?.textContent)).toEqual([
+    "問屋",
     "メーカー",
     "部門",
     "在庫",
@@ -717,12 +784,17 @@ it("D-200: つないでいない画面は「まだ使えません」で、記録
     "廃番",
     "並び",
   ]);
-  expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順"]);
+  expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
   expect(calls).toHaveLength(n);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
   expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(9);
   expect([...buttons].sort()).toEqual(
-    ["×", "絞り込み・並び", "糸 00001", "糸 00002", "メーカー", "問屋", "見本社", "空の社"].sort(),
+    [
+      ...["×", "絞り込み・並び", "糸 00001", "糸 00002", "メーカー", "問屋", "見本社", "空の社"],
+      // 取引先は、裏側へ書ける（partner.test.ts）
+      ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "直接"],
+      ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],
+    ].sort(),
   );
 });
 

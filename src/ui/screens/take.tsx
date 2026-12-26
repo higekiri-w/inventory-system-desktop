@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { paint } from "../box";
-import type { Win } from "../confirm";
+import { kept, type Kept, type Win } from "../confirm";
 import { deliveries, saveLine } from "../data/box";
 import { all, more } from "../data/goods";
 import { lateCut } from "../data/regist";
@@ -25,6 +25,7 @@ import {
   Pane,
   SearchBox,
   Slim,
+  Table,
   Told,
   Words,
   dataOf,
@@ -35,7 +36,8 @@ import { $, R2, amount, both, digits, dkey, focusIn, have, plain, row, yen } fro
 import { S, type State } from "../state";
 import { prefill, rclear, rpaint } from "./regist";
 import { openSheet } from "./sheet";
-import { goTo, lostPaint } from "./shell";
+import { lostPaint } from "../data/send";
+import { goTo } from "./shell";
 
 /** 一覧の行に出している物。打っている間は、記録と違う。app は行を作ったときの数で、後は showApp が書く */
 interface Cell {
@@ -59,6 +61,8 @@ let rows: Item[] = []; // 一覧に出している商品
 let cells: Cell[] = []; // rows と同じ並び。同じ名の商品も、行ごとに持つ
 let asked = ""; // 一覧を描いたときの、探す言葉
 let wasLeft = true;
+/** まとめて在庫なしにした直後だけ、右に出す結果 */
+let done: Kept | null = null;
 const listView = view();
 const paneView = view(); // 右の面と、上下の帯
 
@@ -164,6 +168,13 @@ const find = () => {
   tfind();
   draw();
 };
+/** 探す・絞るを変えたとき。前の結果は外す */
+const seek = () => {
+  const had = done;
+  done = null;
+  find();
+  if (had) paneView.redraw();
+};
 export const tpaint = (): void => {
   draw();
   paneView.redraw();
@@ -179,7 +190,7 @@ const cellAt = (i: Item): Cell | undefined => cells[rows.findIndex((x) => x.name
 const input = (i?: Item) => row(i)?.querySelector("input");
 function select(i: Item) {
   S.tpick = i;
-  S.draft = null;
+  S.draft = done = null;
   S.closing = false;
   listView.patch();
   paneView.redraw();
@@ -241,7 +252,7 @@ export const arrive: (t: HTMLElement) => void = () => {
   S.tzero = false;
   S.tset = new Set();
   S.closing = false;
-  S.draft = null;
+  S.draft = done = null;
   S.scanned = false;
   S.onlyLeft = !S.takeDone;
   $("tq").value = $("tmaker").value = "";
@@ -256,7 +267,10 @@ function Row({ i, k }: { i: Item; k: number }) {
   const on = S.tset.has(i);
   const zero = on && have(i) > 0 ? `アプリでは${have(i)}${i.unit}` : "";
   return (
-    <tr data-name={i.name} className={!S.closing && i.name === pick()?.name ? "end cur" : "end"}>
+    <tr
+      data-name={i.name}
+      className={!done && !S.closing && i.name === pick()?.name ? "end cur" : "end"}
+    >
       <td>{i.group}</td>
       <td>
         <Words t={i.size} />
@@ -411,7 +425,7 @@ function flipZero() {
   S.tzero = !S.tzero;
   S.tset = new Set();
   if (S.tzero) {
-    S.draft = null;
+    S.draft = done = null;
     S.closing = false;
     S.onlyLeft = true;
   }
@@ -455,7 +469,7 @@ function findKey(e: KeyboardEvent) {
     S.onlyLeft = false;
     $("tmaker").value = "";
   }
-  find();
+  seek();
   const hit = rows.find((i) => i.no === no) ?? (rows.length === 1 ? rows[0] : undefined);
   if (hit) {
     select(hit);
@@ -475,7 +489,7 @@ function Makers() {
       id="tmaker"
       aria-label="メーカーで絞る"
       onChange={() => {
-        find();
+        seek();
         focusIn("tlist", "input");
       }}
     >
@@ -500,7 +514,7 @@ function Left({ id, left, children }: { id: string; left: boolean; children: Rea
       aria-pressed={S.onlyLeft === left}
       onClick={() => {
         S.onlyLeft = left;
-        find();
+        seek();
       }}
     >
       {children}
@@ -666,6 +680,14 @@ function press(e: MouseEvent) {
 function Shown() {
   const i = pick();
   if (S.tzero) return <Zero />;
+  if (done)
+    return (
+      <>
+        <H2>{`${done.rows.length}商品を在庫なしにしました`}</H2>
+        <p className="label">「全部」から直せます。</p>
+        <Table {...done} />
+      </>
+    );
   if (!i)
     return (
       <>
@@ -728,6 +750,7 @@ function finish(e: MouseEvent) {
   if (e.detail > 1) return; // 続けて2回押しても、終える確認を飛ばさない
   if (S.tzero) {
     const v = [...S.tset];
+    const w = zeroWin();
     S.tzero = false;
     S.tset = new Set();
     find();
@@ -736,7 +759,8 @@ function finish(e: MouseEvent) {
       S.tpick = i;
       save(0);
     }
-    S.tsaid = `${v.length}商品を在庫なしにしました。「全部」から直せます。`;
+    done = w && kept(w, "今の在庫", "数えた後");
+    S.tsaid = "";
     tfind();
     tpaint();
     focusIn("tpane", "h2");
@@ -746,6 +770,7 @@ function finish(e: MouseEvent) {
     if (save(S.draft)) onward();
     return;
   }
+  done = null;
   if (!S.closing) S.closing = true;
   else {
     S.closing = false;
@@ -804,7 +829,7 @@ export const Take = () => (
           autoComplete="off"
           placeholder="読む、名前か番号を打つ"
           aria-label="数える商品を探す"
-          onInput={find}
+          onInput={seek}
           onKeyDown={findKey}
         />
         <Makers />

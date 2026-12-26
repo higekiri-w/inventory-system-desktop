@@ -9,7 +9,7 @@ import {
   type UIEvent,
 } from "react";
 import { paint } from "../box";
-import type { Win } from "../confirm";
+import { kept, type Kept, type Win } from "../confirm";
 import { reg } from "../data/config";
 import {
   all,
@@ -25,8 +25,8 @@ import {
   serName,
   unmove,
 } from "../data/goods";
-import { allReach, flush, onceDue, sentText, settleClash, unsent } from "../data/price";
-import { houseOf } from "../data/regist";
+import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
+import { dealer, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
 import {
@@ -44,10 +44,12 @@ import {
   Slim,
   Stepper,
   Svg,
+  Table,
   Words,
   dataOf,
   heard,
   mark,
+  noHit,
   useMark,
   view,
 } from "../parts";
@@ -82,6 +84,8 @@ S.nshow = false;
 S.ser = null;
 let lowEdit = false;
 let noteEdit = false;
+/** 全部の値札を替えた直後だけ、右に出す結果 */
+let done: { res: Kept; sent: string } | null = null;
 
 const narrowView = view(); // 絞り込みと、その印
 const listView = view();
@@ -221,7 +225,7 @@ export function shown(g = $("ngone").value): Item[] {
   const f = found().filter(
     (i) =>
       goneOk(i, g) &&
-      (!house || (houseOf(i.supplier) || "直接") === house) &&
+      (!house || dealer(i.supplier) === house) &&
       (!maker || plain(i.supplier).includes(plain(maker))) &&
       (!dept || deptName(i) === dept) &&
       (!stock || (stock === "low" ? few(i) : soldOut(i))) &&
@@ -262,7 +266,7 @@ export function narrow(): void {
   const one = (v: string[]) => [...new Set(v)].filter(Boolean);
   const [house, dept] = [$("nhouse").value, $("ndept").value];
   lists = {
-    house: one(all().map((i) => houseOf(i.supplier) || "直接")),
+    house: one(all().map((i) => dealer(i.supplier))),
     dept: one(all().map(deptName)),
     maker: one(all().map((i) => i.supplier)),
   };
@@ -401,6 +405,7 @@ export const gpaint = (): void => {
   crumbs();
 };
 export const choose = (i: Item): void => {
+  done = null;
   if (i !== S.pick) S.back = null;
   S.pick = i;
   S.job = S.split = null;
@@ -418,6 +423,8 @@ function same() {
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
 }
+/** 打った番号の商品が、店の全部に無い */
+const unknown = () => same()?.length === 0;
 /** 一覧から選ぶ商品。番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない */
 function aim(f: Item[]) {
   const m = same();
@@ -426,6 +433,7 @@ function aim(f: Item[]) {
 }
 /** keep なら、選んだ商品が一覧に残る限り、そのまま */
 function relist(keep: boolean) {
+  done = null;
   S.ser = null;
   S.said = "";
   drawn = PART;
@@ -464,6 +472,7 @@ const nset = (on: boolean) => {
 };
 /** 上の「＋ 商品を登録」 */
 export function addNew() {
+  done = null;
   S.adding = true;
   S.nshow = false;
   narrow();
@@ -477,6 +486,7 @@ export function addNew() {
 export function arrive(t: HTMLElement): void {
   const low = t.id === "lowall";
   drawn = PART;
+  done = null;
   wide();
   if (low) $("nstock").value = "low";
   $("gsort").value = low ? "house" : "name";
@@ -615,7 +625,10 @@ function Row({ i, k }: { i: Item; k: number }) {
           <td className="wide" />
         </tr>
       )}
-      <tr data-name={i.name} className={`${last ? "end" : ""} ${i === S.pick ? "cur" : ""}`}>
+      <tr
+        data-name={i.name}
+        className={`${last ? "end" : ""} ${!done && i === S.pick ? "cur" : ""}`}
+      >
         {whole ? (
           <td className="kind" colSpan={3} style={PICK}>
             {pick(i.name)}
@@ -675,7 +688,7 @@ function Fold({ v }: { v: Item[] }) {
   const p = v.map((x) => x.price ?? 0);
   const max = Math.max(...p);
   const tags = v.some((x) => x.tagWait);
-  const cur = S.ser ? serKey(i) === S.ser : v.includes(S.pick);
+  const cur = S.ser ? serKey(i) === S.ser : !done && v.includes(S.pick);
   return (
     <tr
       className={cur ? "end cur" : "end"}
@@ -711,6 +724,7 @@ function listClick(e: MouseEvent) {
   S.nshow = false;
   const { ser } = dataOf(e, "tr") ?? {};
   if (ser) {
+    done = null;
     S.ser = ser;
     S.adding = lowEdit = false;
     S.job = null;
@@ -736,8 +750,12 @@ function Rows() {
           : rows.slice(0, drawn).map((i, k) => <Row i={i} k={k} key={k} />)}
         {n > 0 && !folds && !rows.length && (
           <tr>
-            <td colSpan={6}>
-              {all().length ? "見つかりません。" : "まだ商品がありません。"}
+            <td colSpan={6} style={{ overflowWrap: "anywhere" }}>
+              {!all().length
+                ? "まだ商品がありません。"
+                : unknown()
+                  ? "この番号の商品はありません。"
+                  : noHit("q", "商品")}
               {goneCount > 0 && (
                 <button
                   type="button"
@@ -1022,10 +1040,11 @@ function Facts({ i }: { i: Item }) {
   if (i.once) v.push(["いつもの原価", `${i.once.cost}円`]);
   if (!i.gone && !i.sale && on("list")) v.push(["知らせる数", ruleText(i)]);
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
-  if (on("house")) v.push(["問屋", houseOf(i.supplier) || "直接"]);
+  if (i.supplier) v.push(["問屋", dealer(i.supplier)]);
   const no = (t: string) => <span className="jan">{t}</span>;
   v.push([inst(i.no) ? "店内コード" : "JAN", no(i.no)]);
   if (i.inst) v.push(["店内コード", no(i.inst)]);
+  if (i.code) v.push(["品番", i.code]);
   if (i.note) v.push(["備考", i.note]);
   return <Slim rows={v} />;
 }
@@ -1136,7 +1155,7 @@ const One = ({ i }: { i: Item }) => (
       {i.gone && <span className="gone">廃番</span>}
       {i.sale && <span className="gone">処分価格</span>}
     </H2>
-    <p className="quiet">{`${i.supplier} ${i.code}`}</p>
+    {i.supplier && <p className="quiet">{i.supplier}</p>}
     <p className="label">{S.job?.type === "price" ? "売価" : "店の在庫"}</p>
     <Big i={i} />
     <Work i={i} />
@@ -1146,11 +1165,19 @@ function Body() {
   const n = paneView.useKey();
   const i = S.pick as Item | undefined;
   if (!n) return null;
+  if (done)
+    return (
+      <Fragment key={n}>
+        <H2>{`${done.res.rows.length}商品の値札を替えました`}</H2>
+        {done.sent && <p className="label">{done.sent}</p>}
+        <Table {...done.res} />
+      </Fragment>
+    );
   if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
-  // 同じ番号の商品が並んだときは、押すまで空
-  return rows.length && same()?.length !== 0 ? null : <Missing id="q" key={n} />;
+  if (unknown()) return <Missing id="q" title="この番号の商品は、登録されていません" key={n} />;
+  return rows.length ? null : <Missing id="q" title="合う商品はありません" key={n} />;
 }
 
 // ---- 右の面の操作
@@ -1342,13 +1369,19 @@ export function tagWin(): Win | null {
       ["商品"],
       ["店の在庫", 100, "num"],
       ["今のレジ", 122, "num was"],
-      ["新しい値札", 122, "num aft"],
+      ["新しい値札", 122, "num"],
+      ["新しいレジ", 122, "num aft"],
     ],
     rows: v.map((i) => ({
       who: i,
       no: i.no,
       name: i.name,
-      c: [[have(i), i.unit], yenOr(i.reg), yenOr(i.price)],
+      c: [
+        [have(i), i.unit],
+        yenOr(i.reg),
+        yenOr(i.price),
+        yenOr(sends(i, { tagWait: false }) ? i.price : i.reg),
+      ],
     })),
   };
 }
@@ -1375,13 +1408,16 @@ function go() {
     };
     S.job = null;
   } else {
+    const w = tagWin();
+    if (!w) return;
+    const res = kept(w, "今のレジ", "新しい値札", "新しいレジ");
     const v = shown();
     for (const x of v) saveItem(x, { tagWait: false });
     const sent = sentText(v); // 描き直すと、レジへ送ってしまう
     $("ntag").value = "";
     resift();
-    S.said = `${v.length}商品の値札を替えました。${sent}`;
-    gfoot();
+    done = { res, sent };
+    gpaint();
     summary();
     focusIn("gpane", "h2");
     return;
@@ -1442,7 +1478,7 @@ const Sel = ({
 function Names({ id, label, of }: { id: string; label: string; of: "house" | "dept" }) {
   narrowView.useKey();
   return (
-    <Sel id={id} label={label} off={of === "house" && !on("house")}>
+    <Sel id={id} label={label}>
       {lists && <option value="">すべて</option>}
       {lists?.[of].map((n) => (
         <option key={n}>{n}</option>
@@ -1586,7 +1622,7 @@ export const Goods = () => (
         <Sel id="gsort" label="並び">
           <option value="name">名前の順</option>
           <option value="low">在庫が少ない順</option>
-          {on("house") && <option value="house">問屋ごと</option>}
+          <option value="house">問屋ごと</option>
           {on("list") && <option value="fold">色違いをまとめる</option>}
         </Sel>
       </div>

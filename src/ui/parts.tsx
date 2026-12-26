@@ -89,12 +89,17 @@ export const H2 = ({ children, cls }: { children: ReactNode; cls?: string }) => 
     {children}
   </h2>
 );
-/** 探すか絞って、1 つも無いときの右の面。番号の読み違いに気づけるよう、探す欄 id に打った字も出す */
-export function Missing({ id }: { id: string }) {
+/** 探すか絞って、1 つも無いときの一覧の文。id は探す欄 */
+export const noHit = (id: string, what: string) => {
+  const typed = $(id).value.trim();
+  return `${typed && `「${typed}」に`}合う${what}はありません。`;
+};
+/** そのときの右の面。番号の読み違いに気づけるよう、探す欄 id に打った字も出す */
+export function Missing({ id, title }: { id: string; title: string }) {
   const typed = $(id).value;
   return (
     <>
-      <H2>見つかりません</H2>
+      <H2>{title}</H2>
       {typed.trim() && <p style={{ overflowWrap: "anywhere" }}>{typed}</p>}
     </>
   );
@@ -267,36 +272,65 @@ export const Err = ({ children }: { children: ReactNode }) => (
     <span className="ng">{children}</span>
   </p>
 );
-/** 結果の表。行の値が見出しより少ないときは、1 つ目の値を右の端まで広げる */
-export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
-  <table className="res">
-    <colgroup>
-      <col />
-      {heads.slice(1).map((h) => (
-        <col className="r2" key={h} />
-      ))}
-    </colgroup>
+/** 額が 3 つ並ぶ結果の表。右の面に横 1 列では入らないので、名を上の段に置く */
+const Tall = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
+  <table className="res tall">
     <thead>
       <tr>
-        {heads.map((h) => (
+        {heads.slice(1).map((h) => (
           <th key={h}>{h}</th>
         ))}
       </tr>
     </thead>
-    <tbody>
-      {rows.map(([name, ...v], n) => (
-        <tr key={n}>
-          <th scope="row">{name}</th>
-          {v.length < heads.length - 1 ? (
-            <td colSpan={heads.length - 1}>{v[0]}</td>
-          ) : (
-            v.map((x, k) => <td key={k}>{x}</td>)
-          )}
+    {rows.map(([name, ...v], n) => (
+      <tbody key={n}>
+        <tr>
+          <th scope="rowgroup" colSpan={v.length}>
+            {name}
+          </th>
         </tr>
-      ))}
-    </tbody>
+        <tr>
+          {v.map((x, k) => (
+            <td key={k}>{x}</td>
+          ))}
+        </tr>
+      </tbody>
+    ))}
   </table>
 );
+/** 結果の表。行の値が見出しより少ないときは、1 つ目の値を右の端まで広げる */
+export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) =>
+  heads.length > 3 ? (
+    <Tall heads={heads} rows={rows} />
+  ) : (
+    <table className="res">
+      <colgroup>
+        <col />
+        {heads.slice(1).map((h) => (
+          <col className="r2" key={h} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          {heads.map((h) => (
+            <th key={h}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([name, ...v], n) => (
+          <tr key={n}>
+            <th scope="row">{name}</th>
+            {v.length < heads.length - 1 ? (
+              <td colSpan={heads.length - 1}>{v[0]}</td>
+            ) : (
+              v.map((x, k) => <td key={k}>{x}</td>)
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 export const Slim = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="slim">
     {rows.map(([a, b]) => (

@@ -4,9 +4,10 @@ import { boxWin, brows, newBox, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
+import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
 import { ICON, Svg, view } from "../parts";
-import { $, NAV, R2, amount, clock, digits } from "../shared";
+import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin, kadd } from "./bulk";
@@ -60,7 +61,6 @@ S.leaving = null;
 let trail: At[] = [];
 let here = ""; // 左の目次で印を付けるボタン（keyOf）
 const barView = view();
-const lostView = view();
 
 // ---- 左の目次
 /** 同じ画面へ行くボタンが 2 つあるので、data-* の 3 つで見分ける */
@@ -149,7 +149,7 @@ export function Nav() {
 /** 道筋で戻ったときは、絞り込みや打ちかけをそのまま残す */
 function back(x: At) {
   if (x.d) {
-    openBox(x.d);
+    openBox(x.d, true);
     return;
   }
   enter(x, "in");
@@ -221,25 +221,32 @@ export function Bar() {
 /** 保存に失敗したとき。画面はそのまま残し、上の帯で言う。移ろうとしたら、先に聞く */
 function LostBar() {
   lostView.useKey();
+  if (bar.wait)
+    return (
+      <div id="lost" role="status">
+        保存しています
+      </div>
+    );
   return (
     <div id="lost" role="alert" hidden={!S.lostBy}>
       <span className="ng">保存できませんでした。</span>
       <span id="lostkeep" hidden={!!S.leaving}>
-        打った内容は残っています。
+        {held && bar.id ? `（${bar.id}）` : "打った内容は残っています。"}
       </span>
       <button
         type="button"
         id="lostgo"
         className="tlink2"
-        hidden={!S.leaving}
+        hidden={!S.leaving && !held}
         onClick={() => {
           const t = S.leaving;
           S.lostBy = S.leaving = S.draft = null;
-          lostPaint();
-          t?.click();
+          hold(false);
+          if (t) t.click();
+          else document.querySelector<HTMLElement>("main:not([hidden]) .pane h2")?.focus();
         }}
       >
-        保存しないで移る
+        {held ? "保存しない" : "保存しないで移る"}
       </button>
       <button
         type="button"
@@ -259,10 +266,6 @@ function LostBar() {
       </button>
     </div>
   );
-}
-export function lostPaint(): void {
-  document.body.classList.toggle("lost", !!S.lostBy);
-  lostView.patch();
 }
 /** 保存するボタンと、先に出す確認の窓。null なら窓を出さない。tag だけは、仕入れの面のボタン */
 const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
@@ -319,6 +322,7 @@ export function crumbs(): void {
   barView.redraw();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
+  // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
   const { nav } = routes[x.go];
   here = keyOf(by?.dataset ?? nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
@@ -363,6 +367,8 @@ function bump(box: HTMLInputElement, n: number) {
 export function init(all: Record<Go, Route>) {
   routes = all;
   lostPaint();
+  document.addEventListener("mousedown", afterShut, true);
+  document.addEventListener("click", afterShut, true);
   document.addEventListener("click", guard, true);
   document.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;

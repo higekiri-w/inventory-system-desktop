@@ -13,7 +13,7 @@ export const priceStop = (
   cost: number,
 ): Stop | undefined => {
   if (now === null) return undefined;
-  const why = now < cost ? ["売価が原価より安い"] : [];
+  const why = now < cost ? [`売価が原価の${yen(cost)}より安い`] : [];
   if (was === 0 && now > 0) why.unshift(`売価が0円から${yen(now)}に上がる`);
   if (was && now >= was * 2) why.unshift(`売価が今の${Math.floor((now / was) * 10) / 10}倍`);
   if (was && now * 2 <= was) why.unshift("売価が今の半分以下");

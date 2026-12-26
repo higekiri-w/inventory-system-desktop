@@ -2,6 +2,7 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import { Window } from "happy-dom";
+import { shown } from "./tour.mjs";
 
 const html = fs.readFileSync(process.argv[2], "utf8");
 const script = /<script>([\s\S]*)<\/script>/.exec(html);
@@ -30,7 +31,12 @@ export async function open(scene = "", edit = (js) => js) {
     $,
     click,
     nav: (text) => click(button(d.querySelector("nav"), text)),
-    press: (id, text) => click(button($(id), text)),
+    press: (id, text) => {
+      const b = button($(id), text);
+      assert.ok(b && shown(b) && !b.disabled, `見えて押せるボタンが無い: ${text}`);
+      assert.ok(!b.closest("[inert], fieldset[disabled]"), `止めてある所のボタン: ${text}`);
+      click(b);
+    },
     row: (id, text) =>
       click([...$(id).children].find((r) => r.textContent.includes(text))?.querySelector("td")),
     put: (e, v) => {

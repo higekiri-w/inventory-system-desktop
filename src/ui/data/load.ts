@@ -63,10 +63,6 @@ function toItem(p: ProductWithRelations): Item {
     again: "",
   };
 }
-/** 年内の境を、締め日の言葉にする（D-209） */
-const closeOf = (cut: string | null) =>
-  ({ "": "締め日なし", "12-20": "20日", "12-31": "月末", "11-30": "12月分は翌年" })[cut ?? ""] ??
-  String(cut).replace(/^0?(\d+)-0?(\d+)$/, "$1月$2日");
 
 /** 全部読めてから入れる。途中で失敗したら、何も入れずに投げる */
 export async function load() {
@@ -86,9 +82,16 @@ export async function load() {
     found.push(...r.items.map(toItem));
     more = page * r.per_page < r.total_count;
   }
-  const makers = await read(commands.listSuppliers());
+  const makers = await read(commands.listSuppliersWithUsage());
   const wholesalers = await read(commands.listWholesalers());
   items.push(...found.sort((a, b) => byText(a.name, b.name))); // 画面と同じ順。開いた直後に、一覧の初めの商品を選ぶ
-  brands.push(...makers.map(({ name }) => ({ name, house: "" })));
-  houses.push(...wholesalers.map((w) => ({ name: w.name, close: closeOf(w.year_end_cutoff) })));
+  houses.push(...wholesalers.map((w) => ({ id: w.id, name: w.name, cut: w.year_end_cutoff })));
+  brands.push(
+    ...makers.map((b) => ({
+      id: b.id,
+      name: b.name,
+      house: houses.find((h) => h.id === b.default_wholesaler_id)?.name ?? "",
+      got: b.receiving_record_count,
+    })),
+  );
 }
