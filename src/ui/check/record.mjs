@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { Window } from "happy-dom";
+import "./assert.mjs";
 
 const out = fs.openSync(process.env.REC, "w");
 const full = Number(process.env.FULL ?? -1); // この番号の 1 行だけ、中身を全部書く
