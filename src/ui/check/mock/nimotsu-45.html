@@ -705,6 +705,8 @@ let result = null, last = "";     // 在庫に入れた直後だけ、右に結�
 let edit = "", hitsFor = null;    // edit は右で打っている欄（伝票の数か原価、登録しかけの商品の売価）。hitsFor は探している言葉
 
 const $ = id => document.getElementById(id);
+// 探すか絞って、1 つも無いときの右の面。番号の読み違いに気づけるよう、打った字も出す
+const noHit = id => { const q = $(id).value; return `<h2 tabindex="-1">見つかりません</h2>${q.trim() ? `<p style="overflow-wrap:anywhere">${esc(q)}</p>` : ""}`; };
 // 店主が決めることにだけ印を付ける。届くのを待つだけのものには付けない。
 const mark = t => /(足りない|多い|返す|替える|数え直す|上がった|まだ|もう一度数える|ですか|違う)$/.test(t) ? `<span class="mk">${t}</span>` : t;
 const short = l => l.slip !== null && l.arrived !== null && l.arrived < l.slip ? R2(l.slip - l.arrived) : 0;
@@ -866,7 +868,7 @@ let adding = false, pick = items[0], job = null, said = "", back = null;  // job
 function found() {
   const words = plain($("q").value).split(/\s+/).filter(Boolean);
   return all().filter(i => words.every(x => plain(`${i.name} ${i.no} ${i.code ?? ""} ${i.note ?? ""}`).includes(x)))
-    .sort((a, b) => a.group.localeCompare(b.group, "ja") || (a.size ?? "").localeCompare(b.size ?? "", "ja", { numeric: true }) || (a.color ?? "").localeCompare(b.color ?? "", "ja", { numeric: true }));
+    .sort((a, b) => a.group.localeCompare(b.group, "ja", { numeric: true }) || (a.size ?? "").localeCompare(b.size ?? "", "ja", { numeric: true }) || (a.color ?? "").localeCompare(b.color ?? "", "ja", { numeric: true }));
 }
 const jobs = {
   loss: { ask: i => `廃棄・破損数`, go: "在庫から引く", after: "引いた後", to: (i, v) => R2(have(i) - v), ok: (i, v) => v > 0 && v <= have(i), bad: "在庫より多い" },
@@ -906,13 +908,14 @@ const recent = i => { const v = events().filter(e => e.i === i).slice(0, 2); ret
 function gpane() {
   if (ser && !adding) { serPane(); return; }
   const i = pick;
-  if (adding || !i) {
+  if (!adding && !i && all().length) { $("gpane").innerHTML = shown().length && samen()?.length !== 0 ? "" : noHit("q"); return; }
+  if (adding || !all().length) {
     $("gpane").innerHTML = `<h2 tabindex="-1">商品を登録</h2><div class="ways"><button class="big1" data-go="regist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></svg><span>1つずつ登録<small>ふだんはこちら</small></span></button><button class="mid" data-go="bulk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14"/></svg><span>まとめて登録<small>表に打つ、貼り付ける</small></span></button><button class="link" data-go="file">CSVから取り込む</button></div>`;
     return;
   }
   $("gpane").innerHTML = `<h2 tabindex="-1">${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}</h2><p class="quiet">${i.supplier} ${i.code}</p><p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
     + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `<div>${stepper(`<input data-job data-u="${i.unit}" inputmode="decimal" value="${job.type === "count" ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo"))
-      : noteEdit ? `<div class="ask"><strong style="font-size:22px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["いつもの原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ["問屋", houseOf(i.supplier) || "直接"], [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.note ? [["備考", esc(i.note)]] : [])])
+      : noteEdit ? `<div class="ask"><strong style="font-size:22px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["いつもの原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ["問屋", houseOf(i.supplier) || "直接"], [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `いつもの${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")
       + (i.clash ? ask("レジと値段が違う", btn("useapp", `アプリの${i.price}円にする`), btn("usereg", `レジの${i.clash}円にする`)) : "")
@@ -939,7 +942,7 @@ let nshow = false;  // 右の欄に、絞り込みと並びを出しているか
 const goneOk = (i, g) => g === "all" || !!i.gone === (g === "only");
 const orderTo = i => houseOf(i.supplier) || (i.supplier ? `${i.supplier}（直接）` : "仕入れ先なし");  // 発注する相手
 function shown(g = $("ngone").value) {
-  const [h, m, d, k, n, , t, sale, min, max] = NARROW.map(id => $(id).value.trim()), f = found().filter(i => goneOk(i, g) && (!h || (houseOf(i.supplier) || "直接") === h) && (!m || plain(i.supplier).includes(plain(m))) && (!d || deptName(i) === d) && (!k || (k === "low" ? few(i) : have(i) === 0)) && (!n || pace(i) === 0) && (!t || i.tagWait) && (!sale || !!i.sale === (sale === "only")) && (!digits(min) || i.price >= +digits(min)) && (!digits(max) || i.price <= +digits(max)));
+  const [h, m, d, k, n, , t, sale, min, max] = NARROW.map(id => $(id).value.trim()), f = found().filter(i => goneOk(i, g) && (!h || (houseOf(i.supplier) || "直接") === h) && (!m || plain(i.supplier).includes(plain(m))) && (!d || deptName(i) === d) && (!k || (k === "low" ? few(i) : have(i) <= 0)) && (!n || pace(i) === 0) && (!t || i.tagWait) && (!sale || !!i.sale === (sale === "only")) && (!digits(min) || i.price >= +digits(min)) && (!digits(max) || i.price <= +digits(max)));
   if (sortBy() === "house") return f.sort((a, b) => !houseOf(a.supplier) - !houseOf(b.supplier) || orderTo(a).localeCompare(orderTo(b), "ja") || have(a) - have(b) || pace(b) - pace(a));
   return sortBy() === "low" ? f.sort((a, b) => have(a) - have(b) || pace(b) - pace(a)) : f;
 }
@@ -995,14 +998,23 @@ $("q").addEventListener("input", () => refind());
 $("q").addEventListener("keydown", e => {
   if (e.isComposing) return;
   const f = shown(), k = f.indexOf(pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-  if (step && f[k + step]) { e.preventDefault(); choose(f[k + step]); document.querySelector("#list .cur")?.scrollIntoView?.({ block: "nearest" }); }
-  if (e.key === "Enter") { e.preventDefault(); if (f.length) { choose(f.includes(pick) ? pick : f[0]); $("q").select(); } }
+  if (step && (f[k + step] ?? f[k])) { e.preventDefault(); choose(f[k + step] ?? f[k]); document.querySelector("#list .cur")?.scrollIntoView?.({ block: "nearest" }); }
+  if (e.key === "Enter") { e.preventDefault(); lookUp(); }
 });
-const refind = () => { ser = null; said = ""; const f = shown(); if (f.length && !f.includes(pick)) choose(f[0]); else gpaint(); };
-for (const id of [...NARROW, "gsort"]) $(id).addEventListener(["nmaker", "nmin", "nmax"].includes(id) ? "input" : "change", refind);
+const samen = () => { const no = plain($("q").value).trim(); const hit = all().filter(i => no && i.no === no), live = hit.filter(i => !i.gone); return !hit.length && !/^(\d{8}|\d{13})$/.test(no) ? undefined : live.length ? live : hit; };  // 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined
+const aim = f => { const m = samen(); return m ? (m.length === 1 && f.includes(m[0]) ? m[0] : undefined) : f.includes(pick) ? pick : f[0]; };  // 番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない
+const relist = keep => { ser = null; said = ""; const f = shown(), i = keep && f.includes(pick) ? pick : aim(f); if (i !== pick) choose(i); else gpaint(); };
+const refind = () => relist(false), resift = () => relist(true);  // 探す字が変わったとき。並べ替え・絞り込みを変えたときは、選んだ商品が一覧に残る限り、そのまま
+const lookUp = () => {  // Enter。読んだ番号の商品が絞り込みで外れていれば、絞り込みを外して出す
+  const m = samen(), keep = m?.includes(pick);  // keep は、番号の全部が合う商品を、もう選んである
+  if (!keep && m?.some(i => !shown().includes(i))) { NARROW.forEach(id => { $(id).value = ""; }); if (m.some(i => i.gone)) $("ngone").value = "all"; said = ""; }
+  nshow = false; choose(keep ? pick : aim(shown()));
+  $("q").select();
+};
+for (const id of [...NARROW, "gsort"]) $(id).addEventListener(["nmaker", "nmin", "nmax"].includes(id) ? "input" : "change", resift);
 $("nopen").addEventListener("click", () => nset(!nshow)); $("nclose").addEventListener("click", () => nset(false));
-$("nchips").addEventListener("click", e => { const id = e.target.dataset.off; if (!id) return; (id === "all" ? NARROW : [id]).forEach(x => { $(x).value = ""; }); refind(); $("q").focus(); });
-$("list").addEventListener("click", e => { if (e.target.dataset.seegone) { $("ngone").value = "all"; refind(); return; } nshow = false; const k = e.target.closest("tr")?.dataset.ser; if (k) { ser = k; adding = lowEdit = false; job = null; gpaint(); $("gpane").querySelector("h2").focus(); return; } const n = e.target.closest("tr")?.dataset.name; if (n && !e.target.closest("th")) { choose(all().find(i => i.name === n)); $("gpane").querySelector("h2").focus(); } });
+$("nchips").addEventListener("click", e => { const id = e.target.dataset.off; if (!id) return; (id === "all" ? NARROW : [id]).forEach(x => { $(x).value = ""; }); resift(); $("q").focus(); });
+$("list").addEventListener("click", e => { if (e.target.dataset.seegone) { $("ngone").value = "all"; resift(); return; } nshow = false; const k = e.target.closest("tr")?.dataset.ser; if (k) { ser = k; adding = lowEdit = false; job = null; gpaint(); $("gpane").querySelector("h2").focus(); return; } const n = e.target.closest("tr")?.dataset.name; if (n && !e.target.closest("th")) { choose(all().find(i => i.name === n)); $("gpane").querySelector("h2").focus(); } });
 $("gpane").addEventListener("input", e => {
   if ("lown" in e.target.dataset || "note" in e.target.dataset) { err(e.target, ""); return; }
   if ("cut" in e.target.dataset) {
@@ -1051,7 +1063,7 @@ $("gpane").addEventListener("click", e => {
 });
 $("ggo").addEventListener("click", () => {
   if (split) { cutrun(); gpaint(); paint(); $("gpane").querySelector("h2").focus(); return; }
-  if (!ready()) { const v = shown(); v.forEach(i => { i.tagWait = false; }); const sent = sentText(v); $("ntag").value = ""; refind(); said = `${v.length}商品の値札を替えました。${sent}`; gfoot(); summary(); $("gpane").querySelector("h2").focus(); return; }
+  if (!ready()) { const v = shown(); v.forEach(i => { i.tagWait = false; }); const sent = sentText(v); $("ntag").value = ""; resift(); said = `${v.length}商品の値札を替えました。${sent}`; gfoot(); summary(); $("gpane").querySelector("h2").focus(); return; }
   const i = pick, v = job.v, was = { base: i.base, price: i.price, tagWait: i.tagWait, moves: i.moves };
   if (job.type === "price") { i.price = v; i.tagWait = true; said = `${i.name}を${v}円にしました。値札がまだです。`; }
   else {
@@ -1525,8 +1537,9 @@ $("rgo").addEventListener("click", () => {
 // ここから「取引先」の画面。メーカーは商品に、問屋は仕入れに結ぶ。
 let vmerge = null, vundo = null, vmode = "b", vpickN = brands[0]?.name, vnew = false, vsaid = "";
 const CLOSE = ["20日", "月末", "12月分は翌年", "締め日なし"];
+const vfound = () => (vmode === "b" ? brands : houses).filter(x => plain(x.name).includes(plain($("vq").value)));
 function vpaint() {
-  const b = vmode === "b", f = (b ? brands : houses).filter(x => plain(x.name).includes(plain($("vq").value)));
+  const b = vmode === "b", f = vfound(); vpickN ??= f[0]?.name;
   $("vb").setAttribute("aria-pressed", b); $("vh").setAttribute("aria-pressed", !b);
   $("vhead").innerHTML = b ? `<th>メーカー</th><th>いつもの問屋</th><th class="num">商品</th>` : `<th>問屋</th><th>締め日</th><th class="num">メーカー</th>`;
   $("vlist").innerHTML = f.map(x => `<tr data-name="${x.name}" class="${x.name === vpickN && !vnew ? "cur" : ""}"><td style="padding-left:10px"><button class="pick">${x.name}</button></td><td>${b ? x.house || "直接" : x.close}</td><td class="num">${b ? all().filter(i => i.supplier === x.name).length : brands.filter(y => y.house === x.name).length}</td></tr>`).join("") || `<tr><td colspan="3">${(b ? brands : houses).length ? "見つかりません。" : "まだありません。"}</td></tr>`;
@@ -1538,10 +1551,11 @@ function vpaint() {
   }
   const pickOne = (now, list, act) => `<div class="ask"><strong style="font-size:20px">${b ? "いつもの問屋" : "締め日"}</strong>${list.map(n => `<button type="button" data-act="${act}" data-name="${n}" aria-pressed="${n === now}">${n}</button>`).join("")}</div>`;
   $("vpane").innerHTML = vnew ? `<h2 tabindex="-1">新しい${b ? "メーカー" : "問屋"}</h2><input class="search" data-vn autocomplete="off" aria-label="名前"><div class="ask">${btn("vsave", "足す", "main")}${btn("vstop", "やめる", "undo")}</div>`
-    : (x ? `<h2 tabindex="-1">${x.name}</h2>${pickOne(b ? x.house || "直接" : x.close, b ? [...houses.map(h => h.name), "直接"] : CLOSE, "vset")}<div class="ask"><label style="font-size:16px">名前<input class="search" data-vr value="${esc(x.name)}" autocomplete="off" style="margin-top:2px"></label>${btn("vrename", "この名前に直す", "sub2")}${list.length > 1 ? btn("vmerge", `ほかの${b ? "メーカー" : "問屋"}とまとめる`, "undo") : ""}</div>` : "") + (vundo ? `<p class="bare">${btn("vback", "まとめたのを取り消す", "undo")}</p>` : "") + `<div class="ask">${btn("vadd", `＋ ${b ? "メーカー" : "問屋"}を足す`, "sub2")}</div>`;
+    : (x ? `<h2 tabindex="-1">${x.name}</h2>${pickOne(b ? x.house || "直接" : x.close, b ? [...houses.map(h => h.name), "直接"] : CLOSE, "vset")}<div class="ask"><label style="font-size:16px">名前<input class="search" data-vr value="${esc(x.name)}" autocomplete="off" style="margin-top:2px"></label>${btn("vrename", "この名前に直す", "sub2")}${list.length > 1 ? btn("vmerge", `ほかの${b ? "メーカー" : "問屋"}とまとめる`, "undo") : ""}</div>` : list.length ? noHit("vq") : "") + (vundo ? `<p class="bare">${btn("vback", "まとめたのを取り消す", "undo")}</p>` : "") + `<div class="ask">${btn("vadd", `＋ ${b ? "メーカー" : "問屋"}を足す`, "sub2")}</div>`;
   $("vwill").textContent = vsaid || (b ? `メーカー ${brands.length}` : `問屋 ${houses.length}`);
 }
-$("vq").addEventListener("input", vpaint);
+// 探す字が変わったとき。選んだ相手が一覧から外れたら、一覧の初めの相手を選ぶ
+$("vq").addEventListener("input", () => { if (!vfound().some(x => x.name === vpickN)) { vpickN = undefined; vmerge = vundo = null; vsaid = ""; } vpaint(); });
 for (const [id, m] of [["vb", "b"], ["vh", "h"]]) $(id).addEventListener("click", () => { vmode = m; vnew = false; vmerge = vundo = null; vsaid = ""; $("vq").value = ""; vpickN = (m === "b" ? brands : houses)[0]?.name; vpaint(); });
 $("vlist").addEventListener("click", e => { const n = e.target.closest("tr")?.dataset.name; if (n) { vpickN = n; vnew = false; vmerge = vundo = null; vsaid = ""; vpaint(); $("vpane").querySelector("h2").focus(); } });
 $("vpane").addEventListener("click", e => {
@@ -2579,14 +2593,14 @@ function goTo(t, way) {
   if (go === "sales") { openDay(days[+(t.dataset.day ?? 0)]); $("spane").querySelector("h2").focus(); }
   if (go === "take") { tpick ??= all()[0]; tzero = false; tset = new Set(); closing = false; draft = null; scanned = false; onlyLeft = !takeDone; $("tq").value = $("tmaker").value = ""; segs(); tfind(); tpaint(); if (!takeDone) (row(tpick)?.querySelector("input") ?? $("tq")).focus(); }
   if (go === "goods") { wide(); if (t.id === "lowall") $("nstock").value = "low"; $("gsort").value = t.id === "lowall" ? "house" : "name"; said = ""; nshow = false; if (t.dataset.tags) $("ntag").value = t.dataset.tags; }
-  if (go === "goods") { const n = t.dataset.name; if (n && prod(n)?.gone) $("ngone").value = "all"; if (n) choose(all().find(i => i.name === n)); else { adding = !!t.dataset.add; job = split = null; ser = null; if (!shown().includes(pick)) pick = shown()[0] ?? pick; gpaint(); } (adding ? $("gpane").querySelector("button") : $("q")).focus(); }
+  if (go === "goods") { const n = t.dataset.name; if (n && prod(n)?.gone) $("ngone").value = "all"; if (n) choose(all().find(i => i.name === n)); else { adding = !!t.dataset.add; job = split = null; ser = null; if (!shown().includes(pick)) pick = shown()[0]; gpaint(); } (adding ? $("gpane").querySelector("button") : $("q")).focus(); }
   if (go === "file") { started = true; iresult = null; ipaint(); inext(); }
 }
 brows(); paint();
 $("hq").addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.isComposing) return;
   e.preventDefault(); const v = $("hq").value; $("hq").value = "";
-  goTo(NAV("goods"), "in"); $("q").value = v; refind();
+  goTo(NAV("goods"), "in"); $("q").value = v; refind(); lookUp();
 });
 // 探す欄には、打った言葉を消す × を付ける
 document.querySelectorAll('input[type="search"]').forEach(b => {

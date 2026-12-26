@@ -316,7 +316,7 @@ fn set_supplier_default_wholesaler(
 
 #### list_suppliers_with_usage（SPEC-SUP-D8）
 
-**関数要求**: UI-15 の一覧用に、取引先全件と関連商品数・入庫記録数を name 昇順で返す。0 件の取引先も一覧から落とさない。
+**関数要求**: 取引先全件と関連商品数・入庫記録数を name 昇順で返す。0 件の取引先も一覧から落とさない。
 
 **シグネチャ**:
 ```rust

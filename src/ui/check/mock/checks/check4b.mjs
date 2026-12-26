@@ -12,7 +12,7 @@ nav("商品"); assert.equal(names().length,16); assert.equal(d.activeElement,$("
 nav("商品"); assert.equal(names().length,16); inp($("q"),"こっとん 赤"); assert.deepEqual(names(),["コットン糸 赤"]); assert.equal(title(),"コットン糸 赤"); assert.equal(bigt(),"3玉"); assert.match($("gpane").textContent,/今日 仕入れた＋2/);
 // 番号と Enter、上下の矢印
 inp($("q"),"2900000000009"); key($("q"),"Enter"); assert.equal(title(),"かぎ針 4号"); inp($("q"),"かぎ針"); key($("q"),"ArrowDown"); console.log("矢印の後:",title(),names().join("/"));
-inp($("q"),"ぞんざいしない"); assert.match($("list").textContent,/見つかりません/); assert.ok(title());
+inp($("q"),"ぞんざいしない"); assert.match($("list").textContent,/見つかりません/); assert.equal($("gpane").textContent,"見つかりませんぞんざいしない");
 // 捨てた: 在庫より多くは引けない、引ける、取り消せる
 inp($("q"),"コットン糸 赤"); act("loss"); job(9); assert.equal($("ggo").hidden,true); assert.match($("gpane").querySelector(".ask .err").textContent,/在庫より多い/); job("１"); assert.equal(bigt(),"今の在庫3→引いた後2玉"); assert.equal($("ggo").textContent,"在庫から引く"); console.log("下の帯:",$("gwill").textContent); $("ggo").click(); assert.equal(bigt(),"2玉"); act("back"); assert.equal(bigt(),"3玉");
 act("count"); job(0); assert.equal($("ggo").hidden,false); job(3); assert.equal($("ggo").hidden,true); act("stop");

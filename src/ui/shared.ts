@@ -31,6 +31,8 @@ export function amount(v: string, unit: string) {
 export function have(i: Item) {
   return R2(i.base);
 }
+/** 見せる在庫。数え直すまで決まらなければ「3〜5」 */
+export const stock = (i: Item) => i.range?.join("〜") ?? have(i);
 /** 数と単位の組を足す。m だけは混ぜずに、後ろへ分けて出す */
 export function both(v: [n: number, unit: string][], suffix = "") {
   const sum = (m: boolean) => R2(v.reduce((n, [x, unit]) => n + ((unit === "m") === m ? x : 0), 0));
@@ -45,6 +47,8 @@ export function plain(v: string) {
     .toLowerCase()
     .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
 }
+/** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
+export const byText = new Intl.Collator("ja", { numeric: true }).compare;
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();

@@ -282,13 +282,13 @@ fn list_departments(conn: &DbConnection) -> Result<Vec<Department>, BizError>
 1. product_repo::list_departments(conn) を呼ぶ
 2. 結果をそのまま返す（DbError → BizError::DatabaseErrorに変換）
 
-**設計判断**: UI-01a 商品検索・一覧の部門フィルタは全 21 部門を候補として表示する必要がある。`search_products` の現在ページ `items` から部門候補を作ると、検索条件・ページング・廃番状態で候補が欠けるため採用しない。
+**設計判断**: 部門は全 21 件を返す。`search_products` の 1 ページの `items` から候補を作ると、検索条件・ページング・廃番状態で候補が欠けるため採用しない。
 
 ---
 
 ### 4.7.1 list_suppliers（BIZ層のラッパー）
 
-**関数要求**: UI-01b の取引先選択候補として、取引先マスタ全件を取得する。取引先は任意項目だが、選択候補は current product / current page から派生しない。
+**関数要求**: 取引先マスタ全件を取得する。検索結果の 1 ページや、開いている商品からは作らない。
 
 **シグネチャ**:
 ```
@@ -299,7 +299,7 @@ fn list_suppliers(conn: &DbConnection) -> Result<Vec<product_repo::Supplier>, Bi
 1. product_repo::list_suppliers(conn) を呼ぶ
 2. 結果をそのまま返す（DbError → BizError::DatabaseErrorに変換）
 
-**設計判断（SPEC-PRV-D6）**: 初回 UI-01b で保留した inline 新規取引先作成は、価格改定支援の Design Phase で `create_supplier` として消化する。候補一覧は引き続き complete master data を正とする。
+**設計判断（SPEC-PRV-D6）**: 候補の一覧は、取引先マスタの全件を正とする。新しい取引先は `create_supplier` が作る。
 
 ### 4.7.2 create_supplier（SPEC-PRV-D6 / REQ-106）
 

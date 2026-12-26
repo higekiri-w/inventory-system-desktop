@@ -1,4 +1,5 @@
 import {
+  Component,
   Fragment,
   useState,
   useSyncExternalStore,
@@ -8,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { $ } from "./shared";
 
 /** 下絵の「描き直す関数」1 つ分。redraw は中身を作り直し（欄の値と焦点も新しくなる）、patch は作り直さずに描く。
  *  下絵は描いた直後に focus を動かすので、どちらもその場で DOM へ反映する。 */
@@ -40,6 +42,40 @@ export function view() {
   };
 }
 
+/** 中身を出せない画面。hidden は enter() が付け外しする */
+export const Shut = ({ id, title, children }: { id: string; title: string; children: string }) => (
+  <main id={id} className="split one" hidden>
+    <div className="left">
+      <div className="shut">
+        <h2>{title}</h2>
+        <p>{children}</p>
+      </div>
+    </div>
+  </main>
+);
+/** 描く間の例外を、その画面だけで受ける。ほかの画面は使える */
+export class Catch extends Component<
+  { go: string; broke: () => void; children: ReactNode },
+  { bad: boolean }
+> {
+  state = { bad: false };
+  static getDerivedStateFromError = () => ({ bad: true });
+  componentDidCatch() {
+    this.props.broke();
+    // 描き直した main は隠れている。今開いている画面なら出す
+    if (![...document.querySelectorAll("main")].some((m) => !m.hidden))
+      document.querySelector(`main#${this.props.go}`)?.removeAttribute("hidden");
+  }
+  render() {
+    if (!this.state.bad) return this.props.children;
+    return (
+      <Shut id={this.props.go} title="この画面を開けません">
+        アプリを閉じて、開き直してください。
+      </Shut>
+    );
+  }
+}
+
 /** 右の面と、一覧の中身。中のボタン・欄・行の操作を、ここでまとめて受ける */
 export const Pane = (props: HTMLAttributes<HTMLElement>) => <section {...props} className="pane" />;
 export const List = (props: HTMLAttributes<HTMLTableSectionElement>) => <tbody {...props} />;
@@ -53,6 +89,16 @@ export const H2 = ({ children, cls }: { children: ReactNode; cls?: string }) => 
     {children}
   </h2>
 );
+/** 探すか絞って、1 つも無いときの右の面。番号の読み違いに気づけるよう、探す欄 id に打った字も出す */
+export function Missing({ id }: { id: string }) {
+  const typed = $(id).value;
+  return (
+    <>
+      <H2>見つかりません</H2>
+      {typed.trim() && <p style={{ overflowWrap: "anywhere" }}>{typed}</p>}
+    </>
+  );
+}
 /** 付けた印を外した後は、下絵と同じく空の class が残る */
 export function useMark(on: boolean, name: string) {
   const [was, setWas] = useState(on);

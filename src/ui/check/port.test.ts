@@ -65,8 +65,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const css = (html: string) => /<style>([\s\S]*)<\/style>/.exec(html)?.[1];
   const mine = `  /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
-  /* 見本をアプリから外す PR で、一緒に消す */
-  body::after { content: "作りかけの版です。データは見本で、保存されません"; position: fixed; left: 50%; top: 0; transform: translateX(-50%); padding: 0 12px; background: #ffc800; color: #111; font-size: 13px; pointer-events: none; z-index: 9; }
+  /* まだつないでいない画面と、開けない画面 */
+  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }
 `;
   expect(css(page)).toBe(
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
@@ -74,20 +74,21 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(page.match(/<style|<link/g)).toHaveLength(1);
 });
 
-it("画面が見本のデータの間は、入口から読む code のどこからも command を呼ばない", () => {
-  // command の口は、bindings も @tauri-apps/api も、この名の 1 つを通る
+it("command を呼ぶのは data/load.ts だけで、見本を読むのは検査だけ", () => {
+  // 検査の版は、裏側が無いので、口を持たない
   expect(fs.readFileSync(app, "utf8")).not.toContain("__TAURI");
-  // 開発の時だけ動く分岐は、まとめた JS から消える。本文も見る
-  const calls = (text: string) => /@tauri-apps|bindings|__TAURI/.test(text);
-  const dev = (call: string) => `if (import.meta.env.DEV) void ${call};`;
-  expect(calls(dev('import("../lib/bindings")'))).toBe(true);
-  expect(calls(dev('window.__TAURI_INTERNALS__.invoke("list_products")'))).toBe(true);
+  // command の口は、bindings も @tauri-apps/api も、この名のどれかを通る。開発の時だけ動く分岐も、本文で見つける
+  const call = /@tauri-apps|bindings|__TAURI/;
+  expect('if (import.meta.env.DEV) void import("../lib/bindings");').toMatch(call);
+  expect('window.__TAURI_INTERNALS__.invoke("list_products");').toMatch(call);
   const src = path.join(root, "src");
-  const used = fs
-    .readdirSync(src, { recursive: true, encoding: "utf8" })
-    .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
-    .filter((f) => calls(fs.readFileSync(path.join(src, f), "utf8")));
-  expect(used).toEqual([]);
+  const uses = (word: RegExp) =>
+    fs
+      .readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
+      .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
+  expect(uses(call)).toEqual(["ui/data/load.ts"]);
+  expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });
 
 it("全部の組をつなぐまで、配布の build は止まる", async () => {
