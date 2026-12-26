@@ -211,9 +211,10 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | send_key | TEXT | NOT NULL, UNIQUE | その送信を識別するキー（UUID）。送り直しでも変えない |
 | external_id | TEXT | NULLABLE | 直す相手の番号。新しく作るなら NULL |
 | expected | TEXT | NULLABLE | 直す前に見ていた値（JSON）。新しく作るなら NULL（CHECK） |
-| body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。止まった送信は、今送る値と比べて、まだ止めておくかを決める |
+| body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。`refused` で止まった送信は、今送る値と比べて、まだ止めておくかを決める |
 | sent_at | TEXT | NOT NULL | 初めて試した日時（UTC） |
-| tries | INTEGER | NOT NULL, DEFAULT 1, CHECK(1 以上) | 送り始めた回数。返事を待つ行を順に試すためと、新しく作る送信の 2 回目からを見分けるために使う。時刻でなく数で持つので、PC の時計が戻っても順が狂わない |
+| tries | INTEGER | NOT NULL, DEFAULT 1, CHECK(1 以上) | 送り始めた回数。新しく作る送信の 2 回目からを見分けるために使う |
+| tried_order | INTEGER | NOT NULL, UNIQUE | 最後に試した順。送る物を選ぶたびに、この表で一番大きい数より 1 大きくする。返事を待つ行は、小さいほうから試す。時刻でなく数で持つので、PC の時計が戻っても順が狂わない |
 | stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','unknown')) | 止めた理由。NULL なら返事を待っている |
 
 - 2 つの表も `STRICT` で作る。
