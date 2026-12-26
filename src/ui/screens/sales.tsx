@@ -106,9 +106,9 @@ const unitOf = (name: string) =>
     ? ""
     : (named(name)?.unit ?? (name.startsWith("ウール") ? "玉" : name === "はぎれ" ? "枚" : "本"));
 const each = (l: { yen: number; n: number }) => yen(Math.round(l.yen / l.n));
-/** 右の枠の商品の名と、1 つでなければ、その下に「750円 × 10玉」 */
+/** 右の枠の商品の名と、1 つでなければ、その下に「750円 × 10玉」。金額だけの会計は、一覧と同じに名だけ */
 const counted = (b: Bill, l: SaleLine, name: string) =>
-  Math.abs(l.n) === 1
+  Math.abs(l.n) === 1 || !(l.name || b.item)
     ? name
     : `${name}\n${each(l)} × ${Math.abs(l.n)}${unitOf(b.item?.name ?? l.name)}`;
 
@@ -221,13 +221,24 @@ export function spaint(): void {
 const toPane = () => {
   focusIn("spane", "h2");
 };
+/** 探した結果から選び直す。月と年は、見つからなければ外して、集計を出す */
+function repick() {
+  const f = found();
+  if (!(bpick && f.includes(bpick)) && (f.length || per !== "day")) bpick = f.at(0);
+}
+/** 探す所（年・月・全部の日）を替えた後 */
+function turned() {
+  if (finding()) repick();
+  spaint();
+}
+const firstOf = (x: Day) => x.bills.find(sneed) ?? x.bills.at(0);
 /** その日の会計を、確かめるものから選んで開く */
 function turnTo(x: Day) {
   everywhere = inside = false;
   day0 = x;
   per = "day";
   step = 1;
-  bpick = x.bills.find(sneed) ?? x.bills.at(0);
+  bpick = firstOf(x);
 }
 export const openDay = (x: Day): void => {
   turnTo(x);
@@ -252,6 +263,7 @@ function setPer(v: typeof per) {
   per = v;
   everywhere = inside = false;
   step = 1;
+  if (v === "day" && !(bpick && day0.bills.includes(bpick))) bpick = firstOf(day0);
   if (!byGoods) $("sq").value = "";
   spaint();
 }
@@ -306,7 +318,7 @@ function toNow() {
   if (per === "day") toDay(today);
   else {
     [cy, cm] = [2026, 12];
-    spaint();
+    turned();
   }
   $("sprev").focus();
 }
@@ -321,15 +333,15 @@ function move(back: 1 | -1) {
     cy = t.getFullYear();
     cm = t.getMonth() + 1;
   }
-  spaint();
+  turned();
 }
 const onYear = heard((v) => {
   cy = Number(v);
-  spaint();
+  turned();
 });
 const onMonth = heard((v) => {
   cm = Number(v);
-  spaint();
+  turned();
 });
 function Now() {
   const on = frameView.useKey() > 0;
@@ -459,9 +471,8 @@ function typed() {
   q = $("sq").value;
   if (!q.trim()) everywhere = false;
   if (!byGoods) {
-    const f = found();
     inside = false;
-    if (f.length && !(bpick && f.includes(bpick))) bpick = f[0];
+    repick();
   }
   spaint();
 }
@@ -576,7 +587,7 @@ function DayCell({ x }: { x: Day }) {
       aria-label={`${dname(x)} ${yen(stotal(x))} ${todo}`}
       onClick={() => {
         day0 = x;
-        bpick = x.bills.find(sneed) ?? x.bills.at(0);
+        bpick = firstOf(x);
         spaint();
         focusIn("cal", ".on");
       }}
@@ -730,7 +741,7 @@ function BillLines({ dated }: { dated: boolean }) {
 function listClick(e: MouseEvent) {
   if (dataOf(e)?.sall) {
     everywhere = true;
-    spaint();
+    turned();
     $("sq").focus();
     return;
   }
@@ -838,7 +849,7 @@ function OneGoods() {
   return (
     <>
       <H2>{x.name}</H2>
-      <p className="quiet">{x.dept}</p>
+      <p className="quiet">{i || !x.no ? x.dept : `${x.dept}、JAN ${x.no}`}</p>
       <p className="big">
         {x.n}
         <small>{x.unit}</small>
@@ -1037,7 +1048,7 @@ function Shelf({ b }: { b: Bill }) {
 }
 function OneBill({ b }: { b: Bill }) {
   const need = !!sneed(b);
-  const next = !need && day0.bills.some(sneed) && (
+  const next = !need && per === "day" && day0.bills.some(sneed) && (
     <Btn act="snext" cls="main">
       次の会計へ
     </Btn>
@@ -1111,8 +1122,7 @@ function OneBill({ b }: { b: Bill }) {
 }
 function Body() {
   if (byGoods) return <OneGoods />;
-  if (per === "year") return <OneYear />;
-  if (per === "month") return <OneMonth />;
+  if (per !== "day" && !(finding() && bpick)) return per === "year" ? <OneYear /> : <OneMonth />;
   if (inside)
     return (
       <>

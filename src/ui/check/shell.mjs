@@ -4,8 +4,8 @@ import { open } from "./open.mjs";
 
 const eq = assert.strictEqual;
 /** 決まった幅の窓で開いた画面。size は窓の大きさを変え、その後の画面も記録に残す */
-async function at(width, scene = "") {
-  const x = await open(scene, undefined, width);
+async function at(width, scene = "", edit = undefined) {
+  const x = await open(scene, edit, width);
   const { w, d, $ } = x;
   const key = (k, e = d.activeElement) =>
     e.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -38,8 +38,10 @@ const SCENES = [
     eq(shape(), "float,shut", "メニューの外へ移ると閉じる");
     eq(d.activeElement.id, "hq", "移った先の焦点は取らない");
     click($("menub"));
-    click(d.querySelector("#home h2")); // 押せる物の無い所を押す
+    d.activeElement.blur(); // 本物は、押せる物の無い所を押すと、先に焦点が外れる
+    click(d.querySelector("#home h2"));
     eq(shape(), "float,shut");
+    eq(d.activeElement.id, "menub", "閉じた後の焦点は、ボタンへ戻す");
     size(1280);
     eq(shape(), "");
     size(1000);
@@ -60,7 +62,7 @@ const SCENES = [
   },
   async function 右の枠の幅() {
     const x = await at(1366);
-    const { $, d, key, now, nav, size, point, click, press } = x;
+    const { $, d, key, now, nav, size, point, click, press, put } = x;
     nav("商品");
     $("grip").focus();
     key("ArrowUp");
@@ -127,6 +129,23 @@ const SCENES = [
     eq($("kdone").hidden, false);
     size(1000);
     eq($("grip").closest("#bulk") === null, true);
+    // 紙を出している間は、右の枠が無い。刷ってホームへ戻り、もう一度開いても、境目は売上に在る
+    nav("売上");
+    for (const t of ["紙を見る", "刷る", "ホームへ戻る"]) press("sales", t);
+    nav("売上");
+    eq($("grip").parentElement.id, "sales");
+    // 数を打つ途中で境目を掴んでも、焦点が動かず、打ちかけの数を保存しない
+    nav("棚卸し");
+    const box = d.activeElement;
+    put(box, 12);
+    const down = new x.w.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    point("pointerdown", 1000);
+    if ($("grip").dispatchEvent(down)) $("grip").focus(); // 止めなければ、本物は焦点を移す
+    point("pointermove", 990);
+    point("pointerup", 990);
+    eq(d.activeElement === box, true, "打っている欄の焦点");
+    eq(box.value, "12");
+    eq($("twill").textContent, `${box.closest("tr").dataset.name} 12本`, "まだ保存していない");
   },
   async function 足すボタンと保存の失敗() {
     const { $, d, nav, click, row, put } = await at(1000);
@@ -182,7 +201,7 @@ const SCENES = [
     (await at(1000, "#empty")).nav("仕入れ");
   },
   async function 今日へ戻る() {
-    const { $, nav, click, put, row } = await at(1100);
+    const { $, w, nav, click, press, put, row } = await at(1100);
     nav("売上");
     row("slist", "ウール毛糸");
     assert.match($("spane").textContent, /750円 × 10玉/);
@@ -207,6 +226,63 @@ const SCENES = [
     eq($("cyear").value, "2026");
     click($("sday"));
     eq($("stoday").disabled, false, "見ていた前の日へ戻る");
+    // 狭い窓で隠す列（単価・支払い・JAN）は、行を押せば右の枠か、そこから開く商品の画面で読める
+    const pane = () => $("spane").textContent;
+    const cur = () => $("slist").querySelector("tr.cur");
+    const month = (v) => {
+      $("cmonth").value = String(v);
+      $("cmonth").dispatchEvent(new w.Event("change", { bubbles: true }));
+    };
+    nav("売上");
+    for (const per of ["smonth", "smode"]) {
+      click($(per));
+      const sum = pane();
+      put($("sq"), "ウール");
+      for (const no of [...$("slist").querySelectorAll("tr")].map((r) => r.dataset.no)) {
+        if (!no) continue; // 「ほかの日に○件」の行
+        const line = $("slist").querySelector(`[data-no="${no}"]`);
+        const [, name, each, n, pay] = [...line.children].map((c) => c.textContent);
+        click(line.querySelector("td"));
+        const want = [`${pay}、番号 ${no}`, `${name}\n${each} × ${n}玉`];
+        eq(want.filter((t) => !pane().includes(t)).join(), "", `${per} の検索で選んだ会計`);
+      }
+      eq(pane().includes("次の会計へ"), false, "探した結果の外へ移るボタンは出さない");
+      put($("sq"), "無い言葉");
+      eq(pane(), sum, "見つからなければ、集計に戻る");
+      put($("sq"), "ウール");
+      put($("sq"), "");
+      eq(pane(), sum, "検索をやめたら、集計に戻る");
+    }
+    click($("smonth"));
+    put($("sq"), "ウール");
+    month(11);
+    assert.match(cur()?.textContent ?? "", /^11月/, "月を替えたら、その月の結果から選び直す");
+    eq(pane().includes(`番号 ${cur().dataset.no}`), true);
+    put($("sq"), "無い言葉");
+    click($("sday"));
+    assert.match(pane(), /番号/, "見つからないまま日へ戻っても、その日の会計を出す");
+    // 月の検索で開いた会計に答えると、探す言葉に合わなくなっても、答えた会計を出したままにする
+    click($("smonth"));
+    month(12);
+    put($("sq"), "金額だけ");
+    press("spane", "取り寄せ");
+    assert.match(pane(), /番号 1044.*取り寄せの商品/s);
+    put($("sq"), "");
+    click($("sgoods"));
+    for (const r of $("slist").children) {
+      const [name, no] = [...r.children].map((c) => c.textContent);
+      click(r.querySelector("td"));
+      const goods = pane().includes("この商品を見る");
+      eq(goods || no === "—" || pane().includes(`JAN ${no}`), true, `${name} の JAN`);
+      eq(goods && pane().includes("JAN"), false, `${name} の JAN は、商品の画面で読む`);
+    }
+    // 金額だけの会計は、数が 1 でなくても、一覧と同じに単価と数を出さない
+    const two = await at(960, "", (js) =>
+      js.replace(/(["']{2}, (?:n: )?)1(, (?:yen: )?500\b)/, "$12$2"),
+    );
+    two.nav("売上");
+    two.row("slist", "金額だけ");
+    assert.match(two.$("spane").textContent, /番号 1044.*金額だけ500円/s);
   },
 ];
 await SCENES[Number(process.env.SEED)]();

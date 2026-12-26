@@ -55,7 +55,7 @@ export function fit(): void {
   if (!on && $("menu").contains(document.activeElement)) $("menub").focus();
   document.body.classList.toggle("float", menu.float);
   document.body.classList.toggle("shut", !on);
-  const pane = document.querySelector("main:not([hidden]):not(.one) > .pane:not([hidden])");
+  const pane = document.querySelector("main:not([hidden]):not(.one) > .pane");
   if (pane && grip.parentElement !== pane.parentElement) pane.before(grip);
   document.body.style.setProperty("--pane", `${width()}px`);
   grip.setAttribute("aria-valuenow", String(width()));
@@ -89,6 +89,10 @@ export function watchFit(): void {
     drag = { x: e.clientX, w: width() };
     grip.setPointerCapture(e.pointerId);
     grip.classList.add("on");
+  });
+  // 掴んでも焦点を移さない。打ちかけの欄から離れると、その数が保存される
+  grip.addEventListener("mousedown", (e) => {
+    e.preventDefault();
   });
   grip.addEventListener("pointermove", (e) => {
     if (drag) setWidth(drag.w + (drag.x - e.clientX) / zoomed());
