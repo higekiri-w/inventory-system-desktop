@@ -25,7 +25,7 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- 合成の Square を相手に、途中で止まる・2 度読む・遅れて検索に出る・後で直される、のどれが起きても、読み始めた時点で検索に出ていた分の額・商品別・在庫・決まらない行が、1 度に読んだ結果と同じになる。
+- 合成の Square を相手に、途中で止まる・2 度読む・遅れて検索に出る・後で直される、のどれが起きても、読み始めた時点で検索に出ていた記録が、それより古くない内容で全部入り、そこから出る額・商品別・在庫・決まらない行が、1 度に読んだ結果と同じになる。
 - 読めない記録が 1 件あっても、ほかの会計は入り、その日が「読めない日」として芯に渡る。
 
 ### 失敗定義
@@ -80,8 +80,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 
 - AC1　`cargo slot test --lib square_sales` が全部 `ok`。28 の訳の表の全部の行と、「場合ごとの結果」の 6 つが、期待した型になる。期待の値は、訳の関数を使わずに手で書く。
-- AC2　`cargo slot test --lib register_sales` が全部 `ok`。その中の通しの試験で、決まった種の乱数で作った 20 通りの 40 日分を、いろいろな所で止めながら読み、読み終えるたびに、読み始めた時点で検索に出ていた 7 日以内（ちょうど 7 日を含む）の記録が、その中身で全部入っている。固定の場面（Test Plan の `…fixed_cases`）は、手で書いた期待と一致する。最後の額・商品別・部門別・在庫・決まらない行は、何も起きない Square を 1 度で読んだ結果と同じ。
-- AC3　`cargo slot test --lib register_sales` の中で、X10・X11・X12・X13・X15・X16・X17・X18・X19・X22・X24・X43・X52・X53・X54 の Square の側を、合成の応答から始めて通し、ADR の「決まりから出る結果」と一致する。X11 は、止まった後と遅れて出た会計が 1 回ずつ入る所まで、X18 は、間の会計が 1 回ずつ入る所までを見る。2 つの例の「読めない期間を示す」は L8 に渡す。
+- AC2　`cargo slot test --lib register_sales` が全部 `ok`。その中の通しの試験で、決まった種の乱数で作った 20 通りの 40 日分を、いろいろな所で止めながら読み、読み終えるたびに、読み始めた時点で検索に出ていた 7 日以内（ちょうど 7 日を含む）の記録が、それより古くない内容（新旧は SPEC-REG-D1）で全部入っている。固定の場面（Test Plan の `…fixed_cases`）は、手で書いた期待と一致する。最後の額・商品別・部門別・在庫・決まらない行は、何も起きない Square を 1 度で読んだ結果と同じ。
+- AC3　`cargo slot test --lib register_sales` の中で、X10・X11・X12・X13・X15・X16・X17・X18・X19・X22・X24・X43・X52・X53・X54 の Square の側を、合成の応答から始めて通し、ADR の「決まりから出る結果」と一致する。X11 は、止まった後と遅れて出た会計が 1 回ずつ入る所まで、X18 は、間の会計が 1 回ずつ入る所までを見る。この 2 つの「読めない期間を示す」は L8 に渡す。X17 は、古い応答と、同じ時刻の訂正までを見る。取込みの重なりは、28 の D6 と一緒に 2 本目へ渡す。
 - AC4　`cargo slot test --test seed_test`・`cargo slot test --lib get_settings`・`cargo slot test --test design_compliance_test`・`cargo slot test --test architecture_test` が `ok`。
 - AC5　`cargo slot fmt --check` と `cargo slot clippy --all-targets --all-features -- -D warnings` が exit 0。repo の根元で流す `git diff --stat origin/main -- src-tauri/src/biz/register_sales ':!src-tauri/src/biz/register_sales/tests*' src-tauri/src/db src-tauri/Cargo.toml src/lib/bindings.ts` が空。
 - AC6　`bash scripts/doc-consistency-check.sh` が ERROR 0。`cargo slot run --bin generate_traceability -- --check` が exit 0。
@@ -89,7 +89,7 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 ## Design Readiness
 
 - 引用する設計正本: 28 の全部、[34](../function-design/34-biz-sales-service.md) の SPEC-REG-D1〜D6、[register-tables](../db-design/register-tables.md) 26、[ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D4・D5・D8・D9・D14。
-- 必要な設計成果物: 28 を新しく足し、34 の「やらないこと」と register-tables 26 の後から足す項目を合わせた。DB の変更は無い。
+- 必要な設計成果物: 28 を新しく足し、34 の「やらないこと」・SPEC-REG-D1 と、register-tables 26 の後から足す項目を合わせた。DB の変更は無い。
 - plan にしかない durable な判断: 無い。読み方と訳は 28、範囲の順は ADR に置く。
 - owner の決定（TD-1927、2026-12-26）: 1 本目を端末の試し（P2・P4）の前に始める。商品を選ばない会計のメモを、会計の名として 7 年残す。会計は 10 分ごとと、売上の画面を開いたときに読む。
 - 前提の版: 商品のキー（#453、`2a5c4070`）が入った main。#453 は、会計の芯・6 つの表・印の置き場を変えていない。商品のキーは中の ID で、この PR の訳には出てこない。対応は、Square の商品の番号とキーの間で L3 が持つ。
@@ -108,6 +108,7 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 
 - 7 日より遅れて一覧に出た返金は、古い範囲が一巡するまで入らない。実測の遅れは 1 時間ほどまでで、遅れても次の巡回で必ず入るので、番号で毎回読み直す処理は足さない。
 - 長い期間を区切る処理と、取得できる期間を過ぎた分を「読めない日」にする処理は、この PR に入れない。初回は営業を始めた日から読むので短い。古いバックアップに戻した後の取り直しは L8 が持つ。X11・X18 の「読めない期間を示す」も L8 に渡す。
+- 店は Square を始めた日から読む。それより前に、店が Square で受けた支払いは無いとみなす。在れば、始めた後に完了した会計では、前に受けた分も始めた後の売上に入る。試しの会計を残したまま本番を始めないことは、L7 に渡す。
 - 支払いには、いつも注文の番号が付くとみなす。sandbox の 24 件（2026-12-26）と試し用アカウントの 14 件の全部に在った。公式の文書に、必ず付くとは書かれていない。番号の無い支払いが来たら「読めない日」に出て額を落とすので、本当に来るなら扱いを決め直す。
 
 ### 手元の試し
@@ -174,10 +175,10 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 |---|---|---|---|---|
 | SPEC-SQR-D1・SPEC-SQ-D4（読む範囲と印） | 28、ADR D4 | `square_sales/mod.rs` | `…requests`・`…pages`・`…fixed_cases`・`…random_days` | 非対象（画面が無い） |
 | SPEC-SQR-D2・SPEC-SQ-D8 | 28、ADR D8 | `square_sales/mod.rs` | `…missing_orders`・`…fixed_cases` | 同上 |
-| SPEC-SQR-D3・SPEC-SQ-D1・D5 | 28、ADR D1・D5 | `square_sales/translate.rs` | `…translates_every_field`・`…cases` | 同上 |
+| SPEC-SQR-D3・SPEC-SQ-D1・D5・D8 | 28、ADR D1・D5・D8 | `square_sales/translate.rs` | `…translates_every_field`・`…cases` | 同上 |
 | SPEC-SQR-D4 | 28 | 両方の file | `…one_bad_record` | 同上 |
 | SPEC-SQR-D5・SPEC-SQ-D9 | 28、ADR D9 | `translate.rs` の先頭の 5 つの関数 | `…translates_every_field` | 端末の答えは P2・P4 |
-| SPEC-SQR-D6 | 28 | 無い | 無い | 2 本目と L10 |
+| SPEC-SQR-D6・X17 の取込みの重なり | 28、ADR X17 | 無い | 無い | 2 本目と L10 |
 | SPEC-REG-D1・D2・D4〜D6 | 34 | 変えない | `…fixed_cases`・`…random_days`・`…adr_examples` | 芯の試験は #451 が持つ |
 | SPEC-SQ-D10・D14 | ADR | 変えない。店舗は引数で受け、製品から呼ばない | clippy の `expect(dead_code)` | L1・L10 |
 | REQ-905・設定の一覧 | 38 §38.2 | `system_service.rs` | `test_get_settings_req905_hides_read_mark` | wire の型は変わらない |
@@ -190,13 +191,13 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
 | SPEC-SQR-D3・D5 | 欄の取り違え | 単体 | `test_square_sales_req401_translates_every_field` | 28 の表のどれかの行で、値か「無いとき」が違う。税を足す、割引を 2 度引く、知らない状態を完了とする、処理中の返金を成立とする、版の無い注文に版を付ける。支払いに、チップを含まない額を使う。返金の `EXTERNAL` を、種類が在るのに商品券としない、種類が無いのに支払方法の名にする。商品を選んだ行か、返品の行の `note` を残す。商品を選ばない販売の行のメモを落とす。別々の返品の行が、同じ番号になる |
-| SPEC-SQR-D3 | 場合の取り違え | 単体 | `test_square_sales_req401_cases` | 交換・0 円の交換（支払いの行が在る形と無い形）・金額だけの返金・値下げと割引・単位の無い `1.5`・店に無い品のどれかが、表と違う。商品も元の行も無い品の返品を、金額だけの返金として渡す |
+| SPEC-SQR-D3 | 場合の取り違え | 単体 | `test_square_sales_req401_cases` | 交換・0 円の交換（支払いの行が在る形と無い形）・金額だけの返金・値下げと割引・単位の無い `1.5`・店に無い品のどれかが、表と違う。商品も元の行も無い品の返品を、金額だけの返金として渡す。元の行の番号だけが在り、元の会計の番号が無い返品を渡す。元の番号がどちらも無い、商品の返品を落とす |
 | SPEC-SQR-D1 | 読む範囲が狭い | 単体 | `test_square_sales_req401_requests` | 店舗か `begin_time` を付けない、並びが更新順でない、境の時刻を含めない、PC の時計を使う、番号で読んだ注文の時刻で印を進める、`start` より前に完了した注文を渡す、`start` より前に作って後から完了した注文を落とす、0 件の応答 `{}` で止まる、読めない印で止まる |
 | SPEC-SQR-D1 | ページの途中で終わる | 単体・失敗の注入 | `test_square_sales_req401_pages` | 続きの印を捨てる、更新時刻が同じ行がページをまたぐと落ちる、2 ページ目が失敗したのに 1 ページ目だけを返す |
 | SPEC-SQR-D2 | 商品が出ない、ほかの店舗が混ざる | 単体 | `test_square_sales_req401_missing_orders` | 検索に出ない返品の注文か、7 日より前の元の注文を足さない。未完了で受け取った注文を、支払いが指しているのに読まない。店舗を付けずに読むか、違う店舗の注文を渡す。番号で読んでも無い注文で止まる。100 件を超える番号を 1 回で送る |
-| SPEC-SQR-D4 | 1 件で全部が止まる、黙って落とす | negative・結合（DB） | `test_register_sales_req401_reading_one_bad_record` | 壊れた注文・支払い・返金の 1 件ずつで、ほかの会計が入らない、`unreadable` に日が出ない、次の回で日が消える、直った後も日が残る。芯が断る形を渡す。日の幅が、`created_at` の 3 日前から始まらない、更新時刻が読めないときに読み始めの日で終わらない、終わりが始まりより前になる。12/31 にオフラインで売り、1/1 に届いた注文が読めないとき、12/31 が入らない。壊れた記録に入れたメモ・商品名・番号・額・応答の一部が、log か error の文に出る |
+| SPEC-SQR-D4 | 1 件で全部が止まる、黙って落とす | negative・結合（DB） | `test_register_sales_req401_reading_one_bad_record` | 壊れた注文・支払い・返金の 1 件ずつで、ほかの会計が入らない、`unreadable` に日が出ない、次の回で日が消える、直った後も日が残る。芯が断る形を渡す。日の幅が、`created_at` の 3 日前と端末の日の早いほうから始まらない、更新時刻が読めないときに読み始めの日で終わらない、終わりが始まりより前になる。12/31 にオフラインで売り、1/1 に届いた注文が読めないとき、12/31 が入らない。端末の日が 12/28 で、1/3 に届いた支払いか注文が読めないとき、12/28 が入らない。壊れた記録に入れたメモ・商品名・番号・額・応答の一部が、log か error の文に出る |
 | SPEC-SQR-D1・D2・SPEC-REG-D1 | 抜け・二重・古いまま | 結合（DB） | `test_register_sales_req401_reading_fixed_cases` | 次のどれかで、保存するたびの原記録・印・額・在庫が、手で書いた期待と違う: 読む間に会計が済む。検索に未完了の注文だけが出ている。始める前の保留を後から会計する。始める前に済んだ会計を返品する。古い版が新しい時刻で届く。更新時刻が同じまま支払方法が直る。ちょうど 7 日前の注文が遅れて出る。新しい分を保存した後、古い範囲で止まる。古い範囲が一巡して、9 日遅れた返金が入る |
-| SPEC-SQR-D1・SPEC-REG-D1 | 抜け・二重 | 性質・失敗の注入（DB） | `test_register_sales_req401_reading_random_days` | AC2。通信の各回と、保存の途中で止める。遅れは 0 秒〜9 日、PC を閉じるのは 15 日まで。読み終えるたびの比べで 1 件でも足りない |
+| SPEC-SQR-D1・SPEC-REG-D1 | 抜け・二重 | 性質・失敗の注入（DB） | `test_register_sales_req401_reading_random_days` | AC2。通信の各回と、保存の途中で止める。遅れは 0 秒〜9 日、PC を閉じるのは 15 日まで。読み終えるたびの比べで、1 件でも足りないか、読み始めに検索に出ていた内容より古い |
 | ADR の X | 例と違う | 結合（DB） | `test_register_sales_req401_reading_adr_examples` | AC3 の例のどれかの結果が違う |
 | SPEC-SQR-D1 | バックアップを戻した後に抜ける | 結合（DB） | `test_register_sales_req401_reading_after_older_backup` | 前の DB の写しに戻して読むと、間の会計が抜けるか、二重になる |
 | REQ-905 | 印の中身が画面へ出る | 結合 | `test_get_settings_req905_hides_read_mark` | 一覧に `register_last_read` が在る。ほかの設定が欠ける |
@@ -208,6 +209,6 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 
 - 範囲: 7 日の重なりを無くす。境を含めない。返金を読まない。`read_older` を呼ばない。古い範囲を、一番古い印から始める。3 つの種類の印を 1 つにする。`start` の境を、注文を作った日に戻す。
 - 指す先: 返品の注文を足さない。元の注文を足さない。未完了で受け取った注文を読まない。違う店舗の注文を渡す。
-- 訳: 返金を、注文の中の返金から作る。戻った行の `uid` だけを行の番号にする。単位の無い小数を m とする。0 円の支払いを読めないとする。注文の番号が無い支払いを渡す。支払いの額を `amount_money` に戻す。返金の `EXTERNAL` をそのまま支払方法の名にする。商品も元の行も無い品の返品を渡す。
-- 読めない記録: 全部を止める。黙って落とす。次の回で忘れる。日の幅を `created_at` の日から始める。
+- 訳: 返金を、注文の中の返金から作る。戻った行の `uid` だけを行の番号にする。単位の無い小数を m とする。0 円の支払いを読めないとする。注文の番号が無い支払いを渡す。支払いの額を `amount_money` に戻す。返金の `EXTERNAL` をそのまま支払方法の名にする。商品も元の行も無い品の返品を渡す。元の行の番号だけが在る返品を渡す。
+- 読めない記録: 全部を止める。黙って落とす。次の回で忘れる。日の幅を `created_at` の日から始める。日の幅に、端末の日を使わない。
 - 宿題: 印を設定の一覧に出す。`--reset` で原記録か印を残す。

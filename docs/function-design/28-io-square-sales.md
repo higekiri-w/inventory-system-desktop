@@ -99,7 +99,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 |---|---|---|---|
 | `line_id` | `uid` | `[returns[].uid, 行の uid]` の JSON の文字。どの返品のどの行かに戻せる | 読めない記録。同じ会計で重なったときも同じ |
 | `direction` | `HandedOver` | `Returned` | — |
-| `original` | `None` | 会計は `returns[].source_order_id`、行は `source_line_item_uid` | 会計が無ければ `None`、行だけ無ければ会計だけ |
+| `original` | `None` | 会計は `returns[].source_order_id`、行は `source_line_item_uid` | どちらも無ければ `None`、行だけ無ければ会計だけ。行の番号だけが在れば、読めない記録。そのまま渡すと、店が訂正した後の品でなく、レジで打った品が戻る |
 | `item_id` | `catalog_object_id` | 同じ | `None`（金額だけ） |
 | `name` | 商品の番号が在れば、`name` と `variation_name` を空白でつなぐ。無ければ `note`、それも無ければ `name` | `name` と `variation_name` を空白でつなぐ | 空の文字 |
 | `jan` | 注文の行に JAN の欄は無いので、いつも `None` | 同じ | — |
@@ -144,7 +144,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 読めない記録は、その 1 件だけを外して、残りを渡す。外した記録の種類・番号・日の幅を印の `skipped` に残し、日の幅を `unreadable` として毎回渡す。後で読めれば `skipped` から消す。
 
-日の幅は日本の日付で、`created_at` の日の 3 日前から、`updated_at` の日まで。オフラインの会計は、つないだ後の時刻で作られるので、芯の `OFFLINE_DAYS` と同じだけ前へ広げる。`created_at` が読めなければ始まりは不明、`updated_at` が読めなければ終わりはこの回の読み始めの日にする。終わりが始まりより前なら、始まりにそろえる。
+日の幅は日本の日付で、始まりは、`created_at` の日の 3 日前と、読めた端末の日の、早いほう。終わりは `updated_at` の日。オフラインの会計は、つないだ後の時刻で作られるので、芯が売れた日の幅を広げる式（SPEC-REG-D5）にそろえる。端末の日は、支払いならその支払い、注文ならそれを指す支払いから取る。`created_at` が読めなければ始まりは不明、`updated_at` が読めなければ終わりはこの回の読み始めの日にする。終わりが始まりより前なら、始まりにそろえる。
 
 | 外した記録 | その日の売上 |
 |---|---|
