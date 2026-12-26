@@ -860,11 +860,11 @@ struct MovementSourceLink {
 
 #### list_stock_history
 
-**関数要求**: 全商品の在庫の動き（movement と計数）を、商品・検索語・業務日・分類で絞り、新しい順にページング取得する。見る画面はまだ無い
+**関数要求**: 全商品の在庫の動き（movement と計数）を、商品・業務日・分類で絞り、新しい順にページング取得する。見る画面は [56](56-ui-history.md)
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)] // 画面が待つ間に窓を止めない（52 の UI-WRITE-D5）
 fn list_stock_history(
     state: State<AppState>,
     query: StockHistoryQuery,
@@ -874,8 +874,7 @@ fn list_stock_history(
 **入力型**:
 ```
 struct StockHistoryQuery {
-    product_code: Option<String>,     // 完全一致
-    keyword: Option<String>,          // 空白（全角を含む）で分け、全部の語を含む商品だけ
+    product_codes: Option<Vec<String>>, // どれかに完全一致。None は全部の商品、空の並びは 0 件
     date_from: Option<String>,        // YYYY-MM-DD（業務日）
     date_to: Option<String>,          // YYYY-MM-DD（業務日）
     group: Option<StockHistoryGroup>,
@@ -906,11 +905,11 @@ struct StockHistoryRow {
 | `stocktaken` | 棚卸し | 終えた棚卸しの評価に使った計数と、`stocktake` の変動（数えていない商品をまとめて 0 にした記録も入る） |
 | `registered` | 登録したときの数 | 元の記録が無い `receiving`（`INITIAL_STOCK_SQL`） |
 
-- 検索語: 語ごとに、商品の検索（[20](20-io-product-repo.md) §2.3）と同じ 4 列（商品名・元JAN・店内コード・メーカー品番）のどれかに部分一致する。空白も入れて 100 字まで（UTF-16 code unit）で、超えたら SQL を組む前に `ValidationFailed` にする。
-- 検査: ページと日付は `list_movements` と同じ。商品のキーも検索語も `date_from` も無い要求（空白だけの検索語を含む）は `ValidationFailed` にし、全商品・全期間を黙って読まない。
+- 商品: 打った字に合う商品は、画面が読んである全部の商品から選び、キーの並びで渡す（56 の UI-HIST-D2、D-226）。裏側は検索語を受けない。
+- 検査: ページと日付は `list_movements` と同じ。`product_codes` も `date_from` も無い要求は `ValidationFailed` にし、全商品・全期間を黙って読まない。
 - 並び・`is_voided = 1` と取り消した計数を出さないこと・`source`・`total_count` は `list_movements` と同じ。
 - 前の在庫は返さない。数えた後に入れても、もう数えてあると答えた仕入れと、数えた日より前の日付の廃棄・振替は、在庫を動かさないので（[在庫の求め直しの ADR](../adr/2026-10-16-stocktake-count-placement.md) の D3、D-204）、`stock_after − quantity` は実際に無かった数になることがある。
-- 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を、検索語だけなら全期間を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
+- 読む量: 商品を決めれば、その商品の分だけを読む。決めなければ期間の分を読む。条件に合う行は全部メモリに載せ、並べてからページを切る。店の PC での速さは未実測。遅ければ、`list_movements` と同じく、鍵を列にした SQL の並べ替えへ移す。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）
@@ -994,9 +993,8 @@ ORDER BY p.stock_quantity ASC, p.name ASC
 **シグネチャ**（どちらも `pub(crate)`。BIZ の `read_history` だけが呼ぶ）:
 ```
 struct HistoryFilter<'a> {
-    product_code: Option<&'a str>,          // 完全一致
+    product_codes: Option<&'a [String]>,    // どれかに完全一致。list_movements は 1 つだけを渡す
     movement_type: Option<MovementType>,    // movement にだけ当てる
-    words: Vec<&'a str>,                    // 全部の語を含む商品だけ
     date_from: Option<&'a str>,
     date_to: Option<&'a str>,
 }
@@ -1022,8 +1020,7 @@ SELECT m.id, m.product_code, m.movement_type, m.quantity, m.stock_after, m.refer
 FROM inventory_movements m
 JOIN products p ON p.product_code = m.product_code
 WHERE m.is_voided = 0
-  [AND m.product_code = ?] [AND m.business_date >= ?] [AND m.business_date <= ?]
-  [AND (p の 4 列のどれかに LIKE)]…   -- 語ごと
+  [AND m.product_code IN (?, …)] [AND m.business_date >= ?] [AND m.business_date <= ?]
   [AND m.movement_type = ?]
 
 SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
@@ -1032,7 +1029,7 @@ SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
 WHERE sc.canceled_at IS NULL
-  [AND 上と同じ商品・業務日・語の条件]
+  [AND 上と同じ商品・業務日の条件]
 ```
 
 条件を「値が無ければ全部」と 1 つの SQL に書くと、商品を 1 つに決めたときも index を使わず全部の行を読む。だから、値がある分だけ組む。
@@ -1099,7 +1096,7 @@ fn list_stock_history(
 2. 対応するrepo関数を呼び出し
 3. `DbError` → `BizError::DatabaseError` に変換して返す
 
-`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、長すぎる検索語と、商品のキーも検索語も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
+`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、`product_codes` も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
 
 #### product_service に追加する関数
 

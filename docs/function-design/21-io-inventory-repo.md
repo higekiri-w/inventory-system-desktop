@@ -43,7 +43,7 @@ pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>
 pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError>
 ```
 
-在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品のキー・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
+在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品のキーの並び・種別・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
 
 ```rust
 // movement の行（MovementRecord〈source は None〉・business_date・initial_stock・product_name・stock_unit）。並べない
