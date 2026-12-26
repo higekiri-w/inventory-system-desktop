@@ -18,7 +18,7 @@ Square の会計・返金・返品を、漏れも二重も無く、[会計の芯
 
 | 順 | 中身 | 先に要るもの |
 |---|---|---|
-| 1 本目（この PR） | 読む順と範囲、読み終えた印、芯の型への訳。通信は、呼ぶ側が渡す関数に任せる | 商品のキー（#453）と、L3 の PR に載る ADR の直しが main に在ること。L1 は要らない。端末の試し（P2・P4）も待たない（owner の決定、TD-1927） |
+| 1 本目（この PR） | 読む順と範囲、読み終えた印、芯の型への訳。通信は、呼ぶ側が渡す関数に任せる | 実装の前に、L3 の PR に載る ADR の直しが main に在ること。L1 は要らない。端末の試し（P2・P4）も待たない（owner の決定、TD-1927） |
 | 2 本目 | L1 の通信と L3 の対応の表につなぎ、裏で読む時計と、その場で読む command を作る。L10 まで時計は始めない | 1 本目、L1、L3 |
 
 Goal Invariant:
@@ -52,13 +52,13 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `src-tauri/src/io/square_sales/mod.rs`・`translate.rs`（新規）、`src-tauri/src/io/mod.rs` | 28 の関数と訳。`pub(crate) mod` で登録し、`#[cfg_attr(not(test), expect(dead_code))]` を付ける。2 本目で使うと compile が知らせる |
 | `src-tauri/src/io/square_sales/tests.rs`・`fake.rs`（新規、試験だけ） | 訳と読む順の試験。`fake.rs` は、検索に出るまでの遅れ・ページ・失敗を持つ合成の Square で、下の試験も使う |
 | `src-tauri/src/biz/register_sales/tests.rs`・`tests/reading.rs`（新規） | 合成の Square から読んで芯に保存する、通しの試験。io から biz は呼べないので、ここに置く |
-| `src-tauri/src/biz/system_service.rs` | `get_all_settings` が `register_last_read` を返さない。印には読めなかった記録の番号が入り、画面には使い道が無い |
-| `src-tauri/src/seed_demo.rs`、`src-tauri/tests/seed_test.rs` | 開発用の `--reset` が、`sale_moves`・`sale_lines`・`sales`・`sale_payments`・`register_documents`・`store_answers` と、設定の `register_last_read` を消す |
+| `src-tauri/src/biz/system_service.rs` | `get_all_settings` が `register_last_read` だけを除いて返す。設定の更新を断る key の一覧（`upsert_setting`）は変えない。印には読めなかった記録の番号が入り、画面には使い道が無い |
+| `src-tauri/src/seed_demo.rs`、`src-tauri/tests/seed_test.rs` | 開発用の `--reset`（`delete_all`）が、`sale_moves`・`sale_lines`・`sales`・`sale_payments`・`register_documents`・`store_answers` と、設定の `register_last_read` を消す。外部キーがあるので、6 つの表はこの順で、`products` より前に置く |
 | `src-tauri/tests/design_compliance_test.rs` | 28 と module の対応を 1 行足す |
 | `docs/adr/2026-12-18-square-register.md` | 下の表の 5 か所 |
 | `docs/function-design/38-biz-system-service.md` の §38.2、`docs/function-design/28-io-square-sales.md`・`docs/FUNCTION_DESIGN.md`・`docs/function-design/90-traceability.md` | 設定の一覧の但し書き、「未実装」を外す、対応表の再生成 |
 
-`--reset` で `sale_lines`・`sale_moves` だけを消すと、商品を消すときの外部キーの失敗は止まる。しかし、原記録が残るので、読み直しても「前と同じ内容」として飛ばされ、行が二度と作られない。印が残れば、読み直しもされない。だから、会計の 6 つの表と印を一緒に消す。
+`--reset` で `sale_lines`・`sale_moves` だけを消すと、商品を消すときの外部キーの失敗は止まる。しかし、原記録が残るので、読み直しても「前と同じ内容」として飛ばされ、行が二度と作られない。印が残れば、読み直しもされない。だから、会計の 6 つの表と印を一緒に消す。今の起点の SQL で SQLite に表を作り、会計を 1 件入れて試すと、今の順は `products` で外部キーの失敗になり、上の順なら全部消えた（2026-12-26、main は `2a5c4070`。script は repo の外）。
 
 **ADR の直し**。branch `keep/1226-square-adr-sandbox` の直しが同じ行に当たるので、それが main に入ってから、実装の初めの commit で直す。それまでに ADR と 28 が違う所は、この表のとおり 28 を正しいとする。
 
@@ -89,7 +89,8 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 - 必要な設計成果物: 28 を新しく足し、34 の「やらないこと」と register-tables 26 の後から足す項目を合わせた。DB の変更は無い。
 - plan にしかない durable な判断: 無い。読み方と訳は 28、範囲の順は ADR に置く。
 - owner の決定（TD-1927、2026-12-26）: 1 本目を端末の試し（P2・P4）の前に始める。商品を選ばない会計のメモを、会計の名として 7 年残す。会計は 10 分ごとと、売上の画面を開いたときに読む。
-- 判定: not ready。残る理由は、商品のキー（#453）と L3 の ADR の直しが main に入った後の、載せ直しだけ。
+- 前提の版: 商品のキー（#453、`2a5c4070`）が入った main。#453 は、会計の芯・6 つの表・印の置き場を変えていない。商品のキーは中の ID で、この PR の訳には出てこない。対応は、Square の商品の番号とキーの間で L3 が持つ。
+- 判定: ready。計画の審査に出せる。実装は、L3 の ADR の直しが main に入ってから始める。
 
 ### 二重に入らない理由
 
@@ -170,7 +171,7 @@ Rust の command は `src-tauri/` で流す。期待は実装の後のもの。
 | ADR の X | 例と違う | 結合（DB） | `test_register_sales_req401_reading_adr_examples` | AC3 の例のどれかの結果が違う |
 | SPEC-SQR-D1 | 控えを戻した後に抜ける | 結合（DB） | `test_register_sales_req401_reading_after_older_backup` | 前の DB の写しに戻して読むと、間の会計が抜けるか、二重になる |
 | REQ-905 | 印の中身が画面へ出る | 結合 | `test_get_settings_req905_hides_read_mark` | 一覧に `register_last_read` が在る。ほかの設定が欠ける |
-| `--reset` | 会計の在る DB で落ちる、行が作り直されない | 結合（DB） | `seed_reset_req401_clears_register_sales` | 6 つの表か印が残る。ほかの設定を消す |
+| `--reset` | 会計の在る DB で落ちる、行が作り直されない | 結合（DB） | `seed_reset_req401_clears_register_sales` | 会計が 1 件ある DB で落ちる。6 つの表か印が残る。ほかの設定を消す |
 
 画面の状態の遷移は無い。再起動・再試行・失敗は、`…random_days` と `…pages` が見る。
 
