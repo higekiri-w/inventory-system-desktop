@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
+import { sites } from "./code.ts";
 
 const root = path.join(import.meta.dirname, "../../..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -11,12 +12,27 @@ const entry = /<script type="module" src="\/([^"]+)"><\/script>/.exec(html);
 if (!entry || html.split(/<script/i).length !== 2)
   throw new Error("index.html の script は、入口の 1 つだけにする");
 
+// MARK=1 なら、欄とボタンを書いてある所の全部に印を付ける。parts.mjs が、どれも画面に出たかを見る。
+// data-src は要素そのもの、data-call は、中に欄かボタンを持つ部品を呼ぶ所
+const mark = {
+  name: "mark",
+  enforce: "pre",
+  transform: (code, id) =>
+    id.endsWith(".tsx")
+      ? sites(id, code).reduceRight(
+          (t, { at, end }) =>
+            `${t.slice(0, end)} data-${/[A-Z]\w*$/.test(at) ? "call" : "src"}="${at}"${t.slice(end)}`,
+          code,
+        )
+      : undefined,
+};
+
 const [{ output }] = await build({
   configFile: false,
   root,
   logLevel: "error",
   mode: "production",
-  plugins: [react()],
+  plugins: [process.env.MARK && mark, react()],
   define: { "process.env.NODE_ENV": '"production"' },
   build: {
     write: false,

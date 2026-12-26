@@ -18,7 +18,7 @@ import { refind, setFind } from "./goods";
 import { lrest, lrows } from "./link";
 import { xrows, xsum } from "./reprice";
 import { stale, stotal } from "./sales";
-import { goTo } from "./shell";
+import { goTo, type Go } from "./shell";
 import { takeNow } from "./take";
 
 const homeView = view();
@@ -40,7 +40,7 @@ interface Row {
   sub?: string;
   p: ReactNode;
   /** 続ける先の画面。無ければ、その場で済む */
-  go?: string;
+  go?: Go;
   data?: Record<`data-${string}`, string | number>;
   /** その場で済ませる操作。once はその目印 */
   once?: string;
@@ -104,7 +104,7 @@ function sales(): Rows {
       label: "売上を続ける",
     },
     ...past.map(
-      (x) =>
+      (x): Row | false =>
         !x.printed && {
           t: `${dname(x)}の売上`,
           p: "日報を刷っていません。",
@@ -240,7 +240,7 @@ const tags = (): Rows =>
   );
 
 /** 続ける先ごとの絵。バックアップには無い */
-const ICONS: Partial<Record<string, ReactNode>> = {
+const ICONS: Partial<Record<Go, ReactNode>> = {
   box: ICON.box,
   vendor: ICON.box,
   goods: ICON.tag,

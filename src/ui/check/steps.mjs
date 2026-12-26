@@ -11,7 +11,7 @@ const ZIP = "ファスナー";
 
 {
   // 売価の欄を空にしたまま、原価を直す
-  const { $, nav, press, row, put } = open();
+  const { $, nav, press, row, put } = await open();
   nav("仕入れ");
   row("blist", HOUSE);
   row("rows", ZIP);
@@ -42,7 +42,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // レジの売価がまだ無い商品で、売価の選び直しをする
-  const page = open();
+  const page = await open();
   const { $, click, press, row, put } = page;
   typeNew(page);
   click($("kgo"));
@@ -57,7 +57,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 打ちかけの登録を残して、元の仕入れを消す。続きは仕入れでなく、店の商品として登録する
-  const page = open();
+  const page = await open();
   const { $, click, nav, press } = page;
   typeNew(page);
   press("trail", "みどり糸店");
@@ -72,7 +72,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 売価を変えた商品の値札を、仕入れの側で替える
-  const { $, click, nav, press, row, put } = open();
+  const { $, click, nav, press, row, put } = await open();
   nav("商品");
   row("list", ZIP);
   assert.ok($("gpane").querySelector("[data-act=price]"));
@@ -98,7 +98,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 続けて 2 回押しても、確かめを飛ばさず、2 回は刷らない
-  const { $, click, nav } = open();
+  const { $, click, nav } = await open();
   nav("棚卸し");
   for (const n of [1, 2]) click($("tgo"), n);
   nav("在庫の履歴");
@@ -109,7 +109,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 暦の日を続けて 2 回押すと、その日を開く
-  const { w, $, click, nav } = open();
+  const { w, $, click, nav } = await open();
   nav("売上");
   click($("smonth"));
   const day = $("cal").querySelector("[data-d]");
@@ -122,7 +122,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 商品の右の面で、打って Enter を押す。ばらしたのを取り消す
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   const box = (name) => $("gpane").querySelector(`[data-${name}]`);
   nav("商品");
   row("list", "15mm 10個入り");
@@ -164,7 +164,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // CSV の右の面で、打って Enter を押す。最後の 1 つを決めると、取り込むボタンへ移る
-  const { d, $, click, nav, press, row, put, enter } = open();
+  const { d, $, click, nav, press, row, put, enter } = await open();
   nav("商品");
   click($("more"));
   press("gpane", "CSVから取り込む");
@@ -211,7 +211,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 1つずつ登録で、もう店にある番号を「別の商品」にし、メーカーを Enter で選ぶ・足すのをやめる
-  const { $, click, nav, press, put, enter } = open();
+  const { $, click, nav, press, put, enter } = await open();
   const maker = (text) => {
     click($("rmk"));
     put($("rpane").querySelector("[data-mq]"), text);
@@ -230,7 +230,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 問屋をまとめたのを取り消すと、その問屋の仕入れも戻る
-  const { $, click, nav, press } = open();
+  const { $, click, nav, press } = await open();
   nav("取引先");
   click($("vh"));
   press("vpane", "ほかの問屋とまとめる");
@@ -241,7 +241,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 棚に今ある数を打って Enter を押す
-  const { $, nav, press, row, put, enter } = open();
+  const { $, nav, press, row, put, enter } = await open();
   nav("売上");
   row("slist", "13時20分");
   press("spane", "店の商品");
@@ -251,7 +251,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 部門を足す。レジの商品を結び直し、登録の画面へ道筋で戻る
-  const { $, nav, press, row, put } = open();
+  const { $, nav, press, row, put } = await open();
   nav("設定");
   press("clist", "部門");
   put($("cpane").querySelector("[data-newd]"), "見本の部門");
@@ -281,7 +281,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 2 番目の仕入れを消して「元に戻す」と、2 番目へ戻る
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   const names = () => [...$("blist").children].map((r) => r.textContent).join("\n");
   nav("仕入れ");
   click($("bnewbox"));
@@ -298,7 +298,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 保存に失敗した後、「もう一度保存」でなく、同じ所からもう一度保存する
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   const fail = () => {
     nav("バックアップ");
     click($("upane").querySelector("[data-act=ufail]"));
@@ -323,7 +323,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 番号の無い商品の原価を直し、決めた「知らせる数」を消す。登録した後に開き直すと、欄が空になっている
-  const { $, w, click, nav, press, row, put } = open();
+  const { $, w, click, nav, press, row, put } = await open();
   nav("商品");
   row("list", "2cm");
   press("gpane", "知らせる数を変える");
@@ -349,7 +349,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 廃番の商品を履歴から見る。答えた会計があるときに、前の控えへ戻す。同じ日の税率を 2 度決める
-  const { $, click, nav, press, row, put } = open();
+  const { $, click, nav, press, row, put } = await open();
   nav("商品");
   row("list", ZIP);
   press("gpane", "廃番");
@@ -382,7 +382,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 右の面・道筋・窓の、ボタンでない所を押す。決めた物も、焦点も動かない
-  const { d, $, click, nav, press } = open();
+  const { d, $, click, nav, press } = await open();
   const text = () => {
     for (const e of d.querySelectorAll("main:not([hidden]) .pane:not([hidden]) h2")) click(e);
     click($("trail").querySelector("h1"));
@@ -410,7 +410,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 商品の右の面で、足りない数・多すぎる数を打つ。前のばらし方から割り切れない数になる
-  const { w, $, click, nav, press, row, put, enter } = open();
+  const { w, $, click, nav, press, row, put, enter } = await open();
   const box = (name) => $("gpane").querySelector(`[data-${name}]`);
   const pick = (id, v) => {
     $(id).value = v;
@@ -455,7 +455,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // レジとつながらない間に値札を替える。レジと値段が違う商品の値札を替える
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   const box = (name) => $("pane").querySelector(`[data-${name}]`);
   nav("設定");
   press("clist", "レジとのつながり");
@@ -505,7 +505,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 仕入れから「まとめて登録」を開き、そろった行だけ足す。貼り付けは、知らない見出しと、短い行がある
-  const page = open();
+  const page = await open();
   const { w, $, click, nav, press, row, put } = page;
   const cell = (k, c) => $("klist").children[k].querySelector(`[data-c=${c}]`);
   const paste = (e, text) => {
@@ -532,7 +532,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 1つずつ登録: 番号の無い商品の色違い、似た商品から写す、直接のメーカー、ばらすと増える商品
-  const { w, $, click, nav, press, row, put, enter } = open();
+  const { w, $, click, nav, press, row, put, enter } = await open();
   const typed = (all) => {
     for (const [id, v] of Object.entries(all)) put($(id), v);
   };
@@ -601,7 +601,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 取引先と部門に、空の名前と、もうある名前を打つ
-  const { $, nav, press, put } = open();
+  const { $, nav, press, put } = await open();
   nav("取引先");
   put($("vpane").querySelector("[data-vr]"), "");
   press("vpane", "この名前に直す");
@@ -617,7 +617,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 売上: 前の日の返品を探す、見つからない商品、大きすぎる数、最後の 1 件、廃番の商品、暦の空いた所、年をまたぐ月
-  const { w, $, click, nav, press, row, put } = open();
+  const { w, $, click, nav, press, row, put } = await open();
   const pick = (id, v) => {
     $(id).value = v;
     $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -657,7 +657,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 在庫なしを 13 商品選ぶ。打ちかけを消して、失敗した保存をやり直す。数え直しの商品で、打った数を消す
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   nav("棚卸し");
   const again = [...$("tlist").children].find((r) => r.textContent.includes("数え直す"));
   again.querySelector("input").focus();
@@ -692,7 +692,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 売価の一括変更で、色の無い商品と、処分価格の商品を探す
-  const { w, $, click, nav, press, row, put } = open();
+  const { w, $, click, nav, press, row, put } = await open();
   nav("在庫の履歴");
   $("wkind").value = "etc";
   $("wkind").dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -706,7 +706,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 200 を超える商品と記録。先の 200 だけが出る
-  const { w, $, click, nav, press } = open();
+  const { w, $, click, nav, press } = await open();
   nav("商品を登録");
   press("gpane", "まとめて登録");
   const v = new w.Event("paste", { bubbles: true, cancelable: true });
@@ -726,7 +726,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 使い始めの日。仕入れが無いまま控えから戻し、レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
-  const { w, $, click, nav, press, row, put, enter } = open("#empty");
+  const { w, $, click, nav, press, row, put, enter } = await open("#empty");
   const pick = (id, v) => {
     $(id).value = v;
     $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -790,7 +790,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 先へ進んだ画面で記録を変え、道筋で前の画面へ戻ると、変わった後の中身が出る
-  const { $, click, nav, press, row, put, enter } = open();
+  const { $, click, nav, press, row, put, enter } = await open();
   const fix = (n) => {
     press("gpane", "在庫数を直す");
     put($("gpane").querySelector("[data-job]"), n);
@@ -833,7 +833,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 「まとめて登録」をホームから開き直して仕入れに足し、道筋で戻ると、表が空になっている
-  const page = open();
+  const page = await open();
   const { $, click, nav, press } = page;
   typeNew(page);
   nav("ホーム");
@@ -844,7 +844,7 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 控えに戻した後の仕入れから商品を全部消し、もう一度入れ直すと、「商品がない」仕入れが一覧に出る
-  const { $, nav, press, row } = open();
+  const { $, nav, press, row } = await open();
   nav("バックアップ");
   row("ulist", "12月20日");
   press("upane", "この時点に戻す");
@@ -863,14 +863,14 @@ function typeNew({ $, click, nav, row, put, w }) {
 }
 {
   // 開いている途中が終わると、ホームが出る
-  const { w, d, $ } = open("#loading");
+  const { w, d, $ } = await open("#loading");
   await sleep(4200);
   d.body.dispatchEvent(new w.Event("look"));
   assert.ok(!$("home").hidden);
 }
 {
   // 開けないとき。「もう一度開く」は、待ってから同じ所へ戻る
-  const { w, d, click, press } = open("#broken");
+  const { w, d, click, press } = await open("#broken");
   const look = () => d.body.dispatchEvent(new w.Event("look"));
   click(d.querySelector("#bootbox h2"));
   press("bootbox", "もう一度開く");
@@ -882,11 +882,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("bootbox", "この時点に戻す");
 }
 {
-  const { press } = open("#broken");
+  const { press } = await open("#broken");
   press("bootbox", "見本：ふだん");
 }
 {
-  const { nav, press } = open();
+  const { nav, press } = await open();
   nav("設定");
   press("clist", "見本の場面");
   press("cpane", "使い始めの日");

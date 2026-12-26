@@ -12,10 +12,10 @@ const root = path.join(here, "../../..");
 const mock = path.join(here, "mock/nimotsu-45.html");
 
 /** アプリの画面を 1 つの HTML にまとめる */
-export async function build(app: string) {
+export async function build(app: string, env = {}) {
   await run("node", [path.join(here, "build.mjs"), app], {
     cwd: root,
-    env: { ...process.env, NODE_ENV: "production" },
+    env: { ...process.env, NODE_ENV: "production", ...env },
   });
 }
 /** 操作のたびの「画面全体と、起きたこと」を 1 行ずつ返す。中で落ちれば、ここで落ちる */
