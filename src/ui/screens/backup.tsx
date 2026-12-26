@@ -1,7 +1,8 @@
-// バックアップ（#backup）。初めは最新の 1 つだけを出し、確かめてから戻す（UI-RST-D1〜D4）
+// バックアップ（#backup）。初めは最新の 1 つだけを出し、確かめてから戻す。何も選んでいなければ、とる時刻を選べる（UI-RST-D1〜D4・D6）
 import { Fragment, type MouseEvent } from "react";
 import {
   askBackup,
+  askTime,
   done,
   forgetDone,
   look,
@@ -104,7 +105,7 @@ async function reload() {
   const lists = await readLists();
   if (!wanted(n)) return;
   now = v;
-  got = { ...lists, bad: lists.bad || v.bad };
+  got = lists;
   backView.patch();
   next(n);
 }
@@ -129,6 +130,59 @@ export const arrive: (t: HTMLElement) => void = () => {
   void reload();
   show(0);
 };
+
+// ---- 決まり（UI-RST-D6）
+/** 「16時」「9時30分」 */
+const hour = (t: string) => `${+t.slice(0, 2)}時${t.endsWith(":00") ? "" : `${t.slice(3)}分`}`;
+function setTime(time: string) {
+  said = "";
+  backView.patch();
+  send({
+    ask: () => askTime(time),
+    done: () => {
+      said = `毎日${hour(time)}にとります。`;
+      void reload();
+      show();
+    },
+    refused: (t) => {
+      said = t;
+      show();
+    },
+  });
+}
+function Rules() {
+  const { time, dir } = (got && now) ?? {};
+  const hours = ["12:00", "15:00", "16:00"];
+  return (
+    <>
+      <H2>バックアップの決まり</H2>
+      {time !== undefined && (
+        <label>
+          毎日とる時刻
+          <select
+            id="utime"
+            value={time}
+            onChange={(e) => {
+              setTime(e.target.value);
+            }}
+          >
+            {(hours.includes(time) ? hours : [time, ...hours]).map((t) => (
+              <option value={t} key={t}>
+                {t ? hour(t) : "決まった時刻にはとりません"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {dir && (
+        <>
+          <p className="label">このパソコンの保存先</p>
+          <p style={{ overflowWrap: "anywhere" }}>{dir}</p>
+        </>
+      )}
+    </>
+  );
+}
 
 // ---- 戻す
 function start(skip: boolean) {
@@ -184,6 +238,7 @@ function Now() {
           (!got
             ? "読んでいます。"
             : got.bad ||
+              (now?.bad ?? "") ||
               (top
                 ? `最後は、${when(top.at)}です。`
                 : isNew() && !got.usb.length
@@ -194,6 +249,9 @@ function Now() {
       </p>
       <p className="ng" id="uauto" role="status">
         {got && now?.auto}
+      </p>
+      <p className="ng" id="uoff" role="status">
+        {got && now?.off && "毎日の自動バックアップは切ってあります。"}
       </p>
     </>
   );
@@ -365,14 +423,7 @@ function Detail() {
   const n = backView.useKey();
   return (
     <Pane id="upane" aria-label="選んだバックアップ" onClick={press}>
-      {n > 0 &&
-        (pick ? (
-          <One b={pick} key={n} />
-        ) : done.v ? (
-          <Result v={done.v} />
-        ) : (
-          <H2>どこまで戻しますか</H2>
-        ))}
+      {n > 0 && (pick ? <One b={pick} key={n} /> : done.v ? <Result v={done.v} /> : <Rules />)}
       {on("all") && (
         <p className="bare">
           <Btn act="ufail" cls="undo">

@@ -155,8 +155,8 @@ const BACKUP_PREFIX: &str = "inventory_backup_";
 const BACKUP_EXT: &str = ".db";
 /// 作業名の接尾辞（MNT-01-D7。`.db` で終わらないので正式名の規約に掛からない）
 pub(super) const PARTIAL_SUFFIX: &str = ".partial";
-/// デフォルトのバックアップ保持日数（設定行が存在しない場合）
-const DEFAULT_RETENTION_DAYS: u32 = 3;
+/// パソコンの中のバックアップを残す日数（MNT-01-D3）
+const RETENTION_DAYS: u32 = 30;
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -864,6 +864,28 @@ pub fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error
     Ok(backups)
 }
 
+/// 毎日の自動バックアップをとるか（§71.8 手順 1）。時計と画面が同じ答えを使う
+pub(crate) fn auto_backup_enabled(conn: &DbConnection) -> Result<bool, DbError> {
+    let enabled = db::system_repo::get_setting(conn, "backup_enabled")?;
+    Ok(enabled.as_deref() == Some("1"))
+}
+
+/// 毎日とる時刻。空か、読めなければ無い（§71.8 手順 5）。時計と画面が同じ答えを使う
+pub(crate) fn auto_backup_time(conn: &DbConnection) -> Result<Option<chrono::NaiveTime>, DbError> {
+    let backup_time = match db::system_repo::get_setting(conn, "backup_time")? {
+        Some(t) if !t.is_empty() => t,
+        _ => return Ok(None),
+    };
+    let parsed = chrono::NaiveTime::parse_from_str(&backup_time, "%H:%M");
+    if parsed.is_err() {
+        tracing::warn!(
+            backup_time = %backup_time,
+            "backup_timeのパースに失敗（定時バックアップをスキップ）"
+        );
+    }
+    Ok(parsed.ok())
+}
+
 /// 自動バックアップの条件を判定し、必要なら実行する
 ///
 /// 71-mnt-backup.md §71.8
@@ -880,8 +902,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
     }
 
     // 1. backup_enabled チェック
-    let enabled = db::system_repo::get_setting(conn, "backup_enabled")?;
-    if enabled.as_deref() != Some("1") {
+    if !auto_backup_enabled(conn)? {
         return Ok(false);
     }
 
@@ -909,26 +930,13 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
     // 4. 今日のバックアップが無い → 即実行
     if today_files.is_empty() {
         create_backup(conn, backup_dir)?;
-        run_cleanup(conn, backup_dir);
+        run_cleanup(backup_dir);
         return Ok(true);
     }
 
-    // 5. backup_time チェック
-    let backup_time = match db::system_repo::get_setting(conn, "backup_time")? {
-        Some(t) if !t.is_empty() => t,
-        _ => return Ok(false),
-    };
-
-    // 6. HH:MM パース
-    let target_time = match chrono::NaiveTime::parse_from_str(&backup_time, "%H:%M") {
-        Ok(t) => t,
-        Err(_) => {
-            tracing::warn!(
-                backup_time = %backup_time,
-                "backup_timeのパースに失敗（定時バックアップをスキップ）"
-            );
-            return Ok(false);
-        }
+    // 5・6. backup_time チェックと HH:MM パース
+    let Some(target_time) = auto_backup_time(conn)? else {
+        return Ok(false);
     };
 
     // 7. 現在時刻がbackup_time より前 → スキップ
@@ -952,7 +960,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
 
     // 9. backup_time以降のバックアップなし → 実行
     create_backup(conn, backup_dir)?;
-    run_cleanup(conn, backup_dir);
+    run_cleanup(backup_dir);
     Ok(true)
 }
 
@@ -985,31 +993,9 @@ where
     Ok(names)
 }
 
-/// cleanup_old_backups を設定値で実行するヘルパー（エラーはwarnのみ）
-fn run_cleanup(conn: &DbConnection, backup_dir: &Path) {
-    let retention_days = match get_backup_setting(conn, "backup_retention_days") {
-        Ok(Some(value)) => match value.parse::<u32>() {
-            Ok(days) => days,
-            Err(e) => {
-                tracing::warn!(
-                    backup_retention_days = %value,
-                    error = %e,
-                    "backup_retention_daysのparseに失敗（cleanupをスキップ）"
-                );
-                return;
-            }
-        },
-        Ok(None) => DEFAULT_RETENTION_DAYS,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "backup_retention_daysの読取に失敗（cleanupをスキップ）"
-            );
-            return;
-        }
-    };
-
-    if let Err(e) = cleanup_old_backups(backup_dir, retention_days) {
+/// 残す日数を過ぎた物を消す。1 本とれた後にだけ呼ぶ（エラーは warn のみ）
+fn run_cleanup(backup_dir: &Path) {
+    if let Err(e) = cleanup_old_backups(backup_dir, RETENTION_DAYS) {
         tracing::warn!(error = %e, "古いバックアップの削除に失敗");
     }
 }
@@ -1118,76 +1104,36 @@ mod tests {
     }
 
     #[test]
-    fn test_run_cleanup_req901_d3_missing_setting_uses_default() {
-        // REQ-901 / MNT-01-D3 / Matrix D1
-        let (dir, conn) = setup_test_db();
-        conn.execute(
-            "DELETE FROM app_settings WHERE key = 'backup_retention_days'",
-            [],
-        )
-        .unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
+    fn test_check_auto_backup_req901_d3_keeps_thirty_days() {
+        // REQ-901 / MNT-01-D3: 1 本とれたら、30 日前の物は残り、31 日前の物は消える。前の設定の行が在っても変わらない
+        for old_setting in [None, Some(""), Some("3"), Some("90"), Some("abc")] {
+            let (dir, conn) = setup_test_db();
+            if let Some(value) = old_setting {
+                db::system_repo::upsert_setting(&conn, "backup_retention_days", value).unwrap();
+            }
+            let backup_dir = dir.path().join("backups");
+            let kept = write_backup_days_old(&backup_dir, 30);
+            let expired = write_backup_days_old(&backup_dir, 31);
 
-        run_cleanup(&conn, &backup_dir);
+            // とれなかった回は、何も消さない
+            {
+                let _hook = set_step_hook(|step, _| match step {
+                    "vacuumed" => Err("probe".to_string()),
+                    _ => Ok(()),
+                });
+                assert!(check_auto_backup(&conn, &backup_dir).is_err());
+            }
+            assert!(expired.exists());
 
-        assert!(!expired.exists(), "未設定時は既定3日で削除するべき");
-    }
+            assert!(check_auto_backup(&conn, &backup_dir).unwrap());
 
-    #[test]
-    fn test_check_auto_backup_req901_d3_db_error_skips_cleanup_but_keeps_backup() {
-        // REQ-901 / MNT-01-D3 / Matrix D2
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
-        let _failure = fail_setting_read("backup_retention_days");
-
-        let (result, logs) = crate::test_tracing::capture(|| check_auto_backup(&conn, &backup_dir));
-
-        assert!(result.unwrap(), "cleanup失敗でもbackup作成は成功するべき");
-        assert!(
-            expired.exists(),
-            "保持日数を読めない場合は削除してはならない"
-        );
-        assert!(
-            list_backups(&backup_dir).unwrap().len() >= 2,
-            "既存syntheticファイルに加えて新規backupが作成されるべき"
-        );
-        assert!(
-            logs.contains("WARN") && logs.contains("cleanup"),
-            "logs={logs:?}"
-        );
-    }
-
-    #[test]
-    fn test_run_cleanup_req901_d3_parse_error_skips_cleanup() {
-        // REQ-901 / MNT-01-D3 / Matrix D3
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_retention_days", "abc").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
-
-        let (_, logs) = crate::test_tracing::capture(|| run_cleanup(&conn, &backup_dir));
-
-        assert!(expired.exists(), "parse不能時は削除してはならない");
-        assert!(
-            logs.contains("WARN") && logs.contains("parse"),
-            "logs={logs:?}"
-        );
-    }
-
-    #[test]
-    fn test_run_cleanup_req901_d3_uses_valid_retention() {
-        // REQ-901 / MNT-01-D3 / Matrix D4
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_retention_days", "90").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let four_days_old = write_backup_days_old(&backup_dir, 4);
-
-        run_cleanup(&conn, &backup_dir);
-
-        assert!(four_days_old.exists(), "設定した90日基準を使うべき");
+            assert_eq!(
+                (kept.exists(), expired.exists()),
+                (true, false),
+                "前の設定: {old_setting:?}"
+            );
+            assert_eq!(list_backups(&backup_dir).unwrap().len(), 2);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1670,8 +1616,6 @@ mod tests {
         // backup_enabled を有効化
         db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
 
-        // 初期スキーマで backup_time='23:00' が設定されるため、明示的にクリア
-        // （23時以降にテスト実行すると定時バックアップ判定に入り失敗するため）
         db::system_repo::upsert_setting(&conn, "backup_time", "").unwrap();
 
         // 今日のダミーバックアップファイルを作成
@@ -1709,7 +1653,7 @@ mod tests {
         assert!(next().unwrap());
         assert_eq!(mark(), None);
 
-        let old = write_backup_days_old(&backup_dir, 10);
+        let old = write_backup_days_old(&backup_dir, 31);
         for enabled in ["0", "1"] {
             set("backup_enabled", enabled);
             set(RESTORED_BACKUP_KEY, "");
@@ -1739,46 +1683,37 @@ mod tests {
 
     #[test]
     fn test_check_auto_backup_req901_scheduled_time() {
-        // REQ-901: バックアップ
-        // Task: MNT-01
-        // MNT-01: backup_time到達で2回目のバックアップ実行
+        // REQ-901 / MNT-01-D3 / §71.8: 今日の 1 本が在れば、とる時刻の前は、とらず消さない。
+        // 過ぎれば 2 本目をとり、30 日前の物は残り、31 日前の物は消える
         let (dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("backups");
-        std::fs::create_dir_all(&backup_dir).unwrap();
+        let set_time = |time| db::system_repo::upsert_setting(&conn, "backup_time", time).unwrap();
 
-        // backup_enabled を有効化
-        db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
+        // 0 時の前後の 3 分は待つ。今日の 000000 の物より後で、もう過ぎた時刻と、まだ来ない時刻の両方が要る
+        while matches!(
+            chrono::Local::now().format("%H%M").to_string().as_str(),
+            "2358" | "2359" | "0000"
+        ) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let kept = write_backup_days_old(&backup_dir, 30);
+        let expired = write_backup_days_old(&backup_dir, 31);
+        let today = chrono::Local::now().format("%Y%m%d");
+        let early = backup_dir.join(format!("{BACKUP_PREFIX}{today}_000000{BACKUP_EXT}"));
+        std::fs::write(&early, "synthetic backup").unwrap();
 
-        // backup_time を 00:00 に設定（テスト実行時には必ず過ぎている）
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:00").unwrap();
+        set_time("23:59");
+        let before = names_in(&backup_dir);
+        assert!(!check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(names_in(&backup_dir), before);
 
-        // 今日の「早朝」バックアップ（00:00より前の00:00:00はありえないが、テスト用）
-        // backup_time(00:00) 以前のバックアップとして判定されるよう、
-        // check_auto_backup の「backup_time以降のバックアップがあるか」チェックを通過させる必要がある。
-        // ただし 00:00 の場合、000000 >= 000000 は true なので、
-        // backup_time を "00:01" にして 000000 < 000100 を成立させる。
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:01").unwrap();
-
-        let today = chrono::Local::now().format("%Y%m%d").to_string();
-        let early_backup = backup_dir.join(format!(
-            "{}{}_{}{}",
-            BACKUP_PREFIX, today, "000000", BACKUP_EXT
-        ));
-        std::fs::write(&early_backup, "dummy").unwrap();
-
-        let result = check_auto_backup(&conn, &backup_dir).unwrap();
-        assert!(
-            result,
-            "backup_time以降のバックアップが無ければ実行されるべき"
+        set_time("00:01");
+        assert!(check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(
+            (kept.exists(), expired.exists(), early.exists()),
+            (true, false, true)
         );
-
-        // 合計2ファイル（ダミー + 新規作成）
-        let list = list_backups(&backup_dir).unwrap();
-        assert!(
-            list.len() >= 2,
-            "ダミー + 新規のバックアップが存在するべき: 実際={}",
-            list.len()
-        );
+        assert_eq!(list_backups(&backup_dir).unwrap().len(), 3);
     }
 
     #[test]

@@ -195,9 +195,8 @@
 | stock_low_threshold | 3 | 在庫少の閾値（個） |
 | stock_low_threshold_fabric | 500 | 在庫少の閾値（cm、生地用） |
 | backup_enabled | 1 | 自動バックアップON/OFF |
-| backup_time | 23:00 | バックアップ時刻 |
+| backup_time | 16:00 | 毎日とる時刻。店がパソコンを切る時刻より前にする（[D-221](../decision-log.md)） |
 | backup_path | C:\在庫管理\backup\ | バックアップ保存先 |
-| backup_retention_days | 3 | バックアップ保持日数 |
 | tax_rate_standard | 10 | 標準税率 |
 | tax_rate_reduced | 8 | 軽減税率 |
 | log_retention_days | 3000 | 操作ログ保持日数（帳簿書類の 7 年に足りる長さ。[72](../function-design/72-mnt-log-manager.md) MNT-02-D1、D-136） |
