@@ -5,7 +5,7 @@ use crate::db::product_repo::PartnerKind;
 use crate::db::system_repo::{self, NewOperationLog};
 use crate::db::{product_repo, DbConnection, DbError};
 
-/// UI-15 一覧用の取引先と利用件数。
+/// 取引先と利用件数。
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct SupplierWithUsage {
     pub id: i64,

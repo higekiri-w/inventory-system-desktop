@@ -73,6 +73,13 @@ fn test_batch_req201_draft_commands_are_async() {
             "acknowledge_product_batch",
             "preview_product_csv",
             "search_products",
+            "create_supplier",
+            "rename_supplier",
+            "set_supplier_default_wholesaler",
+            "merge_partners",
+            "undo_partner_merge",
+            "create_wholesaler",
+            "update_wholesaler",
         ],
     );
 }
@@ -174,7 +181,7 @@ pub fn list_suppliers(state: State<AppState>) -> Result<Vec<Supplier>, CmdError>
 }
 
 /// 取引先を作成する（同名は既存行を返す）。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn create_supplier(
     state: State<AppState>,
@@ -189,7 +196,7 @@ pub fn create_supplier(
 }
 
 /// 取引先名を変更する。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn rename_supplier(
     state: State<AppState>,
@@ -204,7 +211,7 @@ pub fn rename_supplier(
 }
 
 /// メーカーか問屋の重複を残す側へまとめる。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn merge_partners(
     state: State<AppState>,
@@ -220,7 +227,7 @@ pub fn merge_partners(
 }
 
 /// 直前のまとめを取り消す。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError> {
     let mut conn = state
@@ -231,7 +238,7 @@ pub fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError> {
 }
 
 /// メーカーのいつもの問屋を決める。null は直接。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn set_supplier_default_wholesaler(
     state: State<AppState>,
@@ -271,7 +278,7 @@ pub fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdEr
 }
 
 /// 問屋を作る（年内の境は `MM-DD`。null と空は境なし）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn create_wholesaler(
     state: State<AppState>,
@@ -287,7 +294,7 @@ pub fn create_wholesaler(
 }
 
 /// 問屋の名前と年内の境を変える
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn update_wholesaler(
     state: State<AppState>,
