@@ -22,9 +22,14 @@ export interface Item {
   color: string;
   unit: string;
   no: string;
+  /** JAN もある商品の、店内コード */
+  inst?: string;
   code?: string;
   supplier: string;
+  dept?: string;
   base: number;
+  /** 数え直すまで決まらない在庫の、少ないときと多いとき */
+  range?: [low: number, high: number];
   price: number | null;
   cost: number;
   /** レジにある売価 */
