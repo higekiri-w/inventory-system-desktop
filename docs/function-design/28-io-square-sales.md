@@ -16,11 +16,15 @@ src-tauri/src/io/square_sales/
 
 ```rust
 pub(crate) struct Request { pub path: &'static str, pub query: Vec<(&'static str, String)>, pub body: Option<Value> } // body があれば POST
-pub(crate) struct Shop<'a> { pub location: &'a str, pub start: DateTime<Utc> } // start は、Square で営業を始めた時刻
+pub(crate) struct Shop<'a> {
+    pub location: &'a str,
+    pub start: DateTime<Utc>, // Square で営業を始めた時刻
+    pub today: NaiveDate,     // この回の読み始めの日。読めない日の幅（SPEC-SQR-D4）だけに使う
+}
 pub(crate) struct Reading {
     pub docs: Vec<RegisterDocument>,
     pub mark: String,                                       // 読み終えた印。中身はこの module だけが読む
-    pub unreadable: Vec<(Option<NaiveDate>, NaiveDate)>,    // 読めない記録がある日。芯の ReadEnd へそのまま渡す
+    pub unreadable: Vec<(Option<NaiveDate>, NaiveDate)>,    // 読めない記録がある日。芯の DaySpan には、呼ぶ側（2 本目）が直す
 }
 pub(crate) struct BadReply; // 応答が、知っている形でない。中身を持たない
 
@@ -41,7 +45,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 現金の返金で、元の支払いの更新時刻が動かない | 返金の一覧を、支払いとは別に読む |
 | オフラインの会計が、後から届く | 注文も支払いも、つないだ後の時刻で作られる。端末の時刻では絞らない（値の無い支払いが外れるため） |
 
-**`read_new`**: 注文、支払い、返金の順に読む。先に注文を読むので、読んでいる間に売れた会計は「支払いだけがある」形になり、SPEC-SQR-D2 で注文を足せる。
+**`read_new`**: 注文、支払い、返金の順に読む。先に注文を読むので、読んでいる間に済んだ会計は「支払いは在るが、完了した注文が無い」形になり、SPEC-SQR-D2 で注文を足せる。
 
 | 種類 | 読み方 | 1 ページ |
 |---|---|---|
@@ -49,7 +53,9 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 支払い | `GET /v2/payments`。`location_id`、`begin_time` は `start`、`updated_at_begin_time`、`sort_field=UPDATED_AT`、`sort_order=ASC` | 100 |
 | 返金 | `GET /v2/refunds`。支払いと同じ | 100 |
 
-- `location_id` と `begin_time` は必ず付ける。省くと、主な店舗の、作ってから 1 年以内のものだけになる。`start` より前に作られた注文は渡さない。
+- `location_id` と `begin_time` は必ず付ける。店舗を省くと、支払いは主な店舗だけ、返金は全部の店舗になる。`begin_time` を省くと、作ってから 1 年以内のものだけになる。
+- `start` より前に閉じた注文（`closed_at` で見る）は渡さない。境は、注文を作った日でなく、売り上げが成立した日に置く。始める前の保留を後から会計した分も、商品と在庫に入る。
+- 一覧の欄が無い応答（`{}`）は、0 件と読む。
 - 始まりは、種類ごとに、前に読んだ一番新しい更新時刻の 7 日前。前が無ければ `start`。PC の時計は使わない。
 - 印に入れる更新時刻は、一覧で受け取った値だけを使う。前より新しいときだけ進める。
 
@@ -63,15 +69,15 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 ### SPEC-SQR-D2 指す先の注文
 
-支払いと返金が指す注文と、戻りの行が指す元の注文のうち、この回にまだ受け取っていないものを、`POST /v2/orders/batch-retrieve`（1 回に 100 件まで）で読む。支払いと返金の分を先に読み、増えた注文も含めて、元の注文を 1 度だけ足す。それ以上はたどらない。
+支払いと返金が指す注文と、戻りの行が指す元の注文のうち、この回に完了した内容で受け取っていないものを、`POST /v2/orders/batch-retrieve`（1 回に 100 件まで）で読む。`location_id` を付け、返った注文の店舗が違えば渡さない。支払いと返金の分を先に読み、増えた注文も含めて、元の注文を 1 度だけ足す。それ以上はたどらない。
 
-返金の直後は、返品の注文がまだ検索に出ない。番号で読めばその場で入るので、閉店の前に受けた返品も、その日の商品別に出る。番号で読んでも無い注文は、無いまま渡す。芯は、返金の額だけを先に引き、注文が届いた回に商品を結ぶ。
+返金の直後は、返品の注文がまだ検索に出ない。会計の直後は、検索に未完了の注文だけが出ていることがある。どちらも番号で読めばその場で入るので、閉店の前の返品と会計も、その日の商品別に出る。番号で読んでも無い注文は、無いまま渡す。芯は、返金の額だけを先に引き、注文が届いた回に商品を結ぶ。
 
-ほかの記録は番号で読み直さない。未完了の注文と処理中の返金は、変われば更新時刻が動くので、次の `read_new` に入る。
+ほかの記録は番号で読み直さない。支払いの付いていない未完了の注文と、処理中の返金は、変われば更新時刻が動くので、次の `read_new` に入る。
 
 ### SPEC-SQR-D3 訳
 
-下の表に無い欄は読まない。客の番号・名・連絡先の欄は、型に持たせない。商品を選ばない会計（金額だけ）では、レジで打ったメモを会計の名として 7 年残す。メモが無いと、後で見ても額しか分からないからだ。メモに客の名が書いてあれば、それも残る（owner の決定、TD-1927）。
+下の表に無い欄は読まない。客の番号・名・連絡先の欄は、型に持たせない。商品を選ばない販売の行（商品の番号が無い行）だけは、レジで打ったメモを名として 7 年残す。ほかの行の `note` は読まない。メモが無いと、後で見ても額しか分からないからだ。メモに客の名が書いてあれば、それも残る（owner の決定、TD-1927）。
 
 **注文 → 会計（`SaleBody`）**
 
@@ -89,11 +95,11 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 | 芯の欄 | 渡した行（`line_items`） | 戻った行（`returns[].return_line_items`） | 無いとき |
 |---|---|---|---|
-| `line_id` | `uid` | `returns[].uid` と行の `uid` を `/` でつなぐ | 読めない記録。同じ会計で重なったときも同じ |
+| `line_id` | `uid` | `[returns[].uid, 行の uid]` の JSON の文字。どの返品のどの行かに戻せる | 読めない記録。同じ会計で重なったときも同じ |
 | `direction` | `HandedOver` | `Returned` | — |
 | `original` | `None` | 会計は `returns[].source_order_id`、行は `source_line_item_uid` | 会計が無ければ `None`、行だけ無ければ会計だけ |
 | `item_id` | `catalog_object_id` | 同じ | `None`（金額だけ） |
-| `name` | `name` と `variation_name` を空白でつなぐ | 同じ | 名前が無ければ `note`。それも無ければ空の文字 |
+| `name` | 商品の番号が在れば、`name` と `variation_name` を空白でつなぐ。無ければ `note`、それも無ければ `name` | `name` と `variation_name` を空白でつなぐ | 空の文字 |
 | `jan` | 注文の行に JAN の欄は無いので、いつも `None` | 同じ | — |
 | `quantity` | `quantity` の文字のまま | 同じ | 読めない記録 |
 | `unit` | `quantity_unit.measurement_unit`（SPEC-SQR-D5） | 同じ | `Count` |
@@ -109,13 +115,17 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | `state` | `COMPLETED` → `Settled`、`APPROVED`・`PENDING` → `Pending`、`CANCELED`・`FAILED` → `Failed` | `COMPLETED` → `Settled`、`PENDING` → `Pending`、`REJECTED`・`FAILED` → `Failed` | 読めない記録 |
 | `created_at` | `created_at` | 同じ | 読めない記録 |
 | `sale_id` | `order_id` | `order_id`（返品の注文を指す） | 支払いは読めない記録、返金は `None` |
-| `amount_yen` | `amount_money` | 同じ | 読めない記録 |
-| `method` | `source_type` と `external_details.type`（SPEC-SQR-D5） | `destination_type` | `None`（不明） |
+| `amount_yen` | `total_money`（レジで受け取った総額。`amount_money` はチップを含まない） | `amount_money` | 読めない記録 |
+| `method` | `source_type` と `external_details.type`（SPEC-SQR-D5） | `destination_type` と `destination_details.external_details.type`。支払いと同じ関数 | `None`（不明） |
 | `offline`・`device_at` | `is_offline_payment`・`offline_payment_details.client_created_at`（SPEC-SQR-D5） | — | `false`・`None` |
 
-円でない額、負の額、読めない日時、作った時刻の無い注文も、読めない記録にする。芯は形の壊れた記録が 1 件でもあれば全部を断るので、芯が断る形を、ここで 1 件ずつ外しておく。
+円でない額、負の額、読めない日時、店舗の無い注文も、読めない記録にする。芯は形の壊れた記録が 1 件でもあれば全部を断るので、芯が断る形を、ここで 1 件ずつ外しておく。
 
 注文の番号が無い支払いをそのまま渡すと、支払いの額と、注文の「まだ届いていない受取」とで二重に入る。だから読めない記録にする。前に番号があった支払いなら、前の内容が残る。
+
+戻った行のうち、金額だけの返金とみなすのは、`item_type` が `CUSTOM_AMOUNT` の行だけにする。品の返品なのに、商品の番号も元の行も無ければ、その注文を読めない記録にする。そのまま渡すと、芯は金額だけの返金と同じに扱い、品が戻らないことに誰も気づけない。
+
+支払いの総額が行の和より多ければ、差は日計に入り、芯の `gap_yen`（日計と商品別の差）に出る。少なければ `unlisted` に出る。
 
 **場合ごとの結果**
 
@@ -123,7 +133,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 |---|---|---|
 | 交換 | 1 つの会計に、渡した行と戻った行 | 差額だけを受け取り、2 つの品が動く |
 | 0 円の交換 | 同じ。0 円の支払いが付いても付かなくてもよい | 額は 0 円、品は動く |
-| 金額だけの返金 | 戻った行に、元の会計だけがある。商品の番号は無い | 返金の額だけを引き、品は動かない |
+| 金額だけの返金 | `CUSTOM_AMOUNT` の戻った行に、元の会計だけがある。商品の番号は無い | 返金の額だけを引き、品は動かない |
 | 値下げ | 「価格の調整」は直した後の額、割引 0 円。登録した割引は行に配られた額 | 額は受け取ったとおり。品は 1 個ずつ減る |
 | 単位の無い小数の数量 | `Count` と、`1.5` などの文字 | 額は入り、数量は店に聞く。長さとは決めない |
 | 店に無い品 | 商品の番号と名前 | 額は入り、品は店に聞く |
@@ -132,11 +142,11 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 読めない記録は、その 1 件だけを外して、残りを渡す。外した記録の種類・番号・日の幅を印の `skipped` に残し、日の幅を `unreadable` として毎回渡す。後で読めれば `skipped` から消す。
 
-日の幅は日本の日付で、`created_at` の日から `updated_at` の日まで。`created_at` が読めなければ始まりは不明、`updated_at` が読めなければ終わりはその回に読んだ一番新しい更新時刻の日にする。
+日の幅は日本の日付で、`created_at` の日の 3 日前から、`updated_at` の日まで。オフラインの会計は、つないだ後の時刻で作られるので、芯の `OFFLINE_DAYS` と同じだけ前へ広げる。`created_at` が読めなければ始まりは不明、`updated_at` が読めなければ終わりはこの回の読み始めの日にする。終わりが始まりより前なら、始まりにそろえる。
 
 | 外した記録 | その日の売上 |
 |---|---|
-| 注文 | 額は支払いから入る。商品別に出ない |
+| 注文 | 額は支払いと返金から入る。商品別と在庫に出ない |
 | 支払い | 額は注文の行から入る。支払方法が分からない |
 | 返金 | 引かれず、多く出る |
 
@@ -151,16 +161,17 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 紙から打った印 | 見分けない | 印の付け方を店主に聞く（L5） |
 | オフラインの印と端末の時刻 | `is_offline_payment` と `client_created_at` | スマホの 2 件で付いた。据え置きの端末は P2 |
 | 数量の単位 | 無ければ `Count`、`length_unit` が `METRIC_METER` なら `Meter`、ほかは `Other` | スマホの布の会計では m が付いた。公式の文書には、小数でも単位が付かないことがあると書かれている。据え置きの端末は P4 |
-| 支払方法 | `CASH` → 現金、`CARD` → カード、`EXTERNAL` の `OTHER_GIFT_CARD` → 商品券、ほかは Square の言葉のまま `Other` | 現金と商品券はスマホで確かめた。電子マネーは P4 |
+| 支払方法（支払いと返金で同じ） | `CASH` → 現金、`CARD` → カード。`EXTERNAL` は種類で決め、`OTHER_GIFT_CARD` → 商品券、ほかの種類はその言葉の `Other`、種類が無ければ不明。残りは Square の言葉のまま `Other` | 現金と、商品券の支払いはスマホで確かめた。電子マネーと、商品券の返金に種類が残るかは P4。公式の文書では、返金の行き先の詳細は、API で行き先を指定した返金にだけ入る |
 | 返金と返品のつなぎ | 返金の `order_id` | 試し用アカウントの 4 件で合った。据え置きの端末は P4 |
 
 ### SPEC-SQR-D6 呼ぶ側の決まり（L4b の 2 本目と L10）
 
 この module の外にある決まりを、作る前に決めておく。
 
-1. DB を持って印と品の対応を取り、DB を放してから `read_new` を呼び、もう一度 DB を持って `receive` を呼ぶ。通信を待つ間、店の操作を止めない。
-2. `receive` の直前に、同じ lock の中で、DB の印が読み始めと同じかを見る。違えば捨てる。読んでいる間に控えを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。取込みが 2 つ重なったときも、同じ 1 つの確かめで足りる。
-3. `read_new` の分を保存した後に、`read_older` を 1 回呼び、別に保存する。人が待つのは前の半分だけになる。
+1. 取込みは 1 つずつ順に行う。時計と画面が重なったら、後のほうは前が終わるのを待つ。
+2. DB を持って印を取り、DB を放してから `read_new` を呼ぶ。通信を待つ間、店の操作を止めない。
+3. もう一度 DB を持ち、その lock の中で、次の順に行う。DB の印が読み始めと同じかを見て、違えば捨てる。品の対応を読む。`receive` を呼ぶ。印を見るのは、読んでいる間に控えを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。対応をここで読むのは、読んでいる間に店が商品を結ぶと、その会計だけが古い対応で未決のまま残るからだ。
+4. `read_new` の分を保存した後に、`read_older` を 1 回呼び、別に保存する。人が待つのは前の半分だけになる。
 
 読む時は、次の 3 つにする（owner の決定、TD-1927）。
 
@@ -170,7 +181,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 開いている間 | 裏で 10 分ごとに読む。失敗しても次の回が同じ所から読む | いない |
 | 売上の画面を開いたとき（閉店を含む） | その場で読む。前の数字を出したまま、終われば替える | 1 日 50 会計なら 3〜4 秒の見込み |
 
-3〜4 秒は、7 日分で注文 1 回・支払い 4 回・返金 1 回・指す先 1 回の計 7 回に、これまでの API の応答の約 0.45 秒を掛けた値で、本番の一覧では未実測。
+3〜4 秒は、7 日分で注文 1 回・支払い 4 回・返金 1 回・指す先 1 回の計 7 回に、1 回 0.45 秒を掛けた計算。50 会計は仮の数で、0.45 秒は商品を登録する API の実測（平均 0.43 秒）から置いた。会計の一覧の秒数は未実測。
 
 ### やらないこと
 
@@ -184,5 +195,5 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 ### 出所
 
-- 公式の文書（2026-12-26 に読んだ）: [SearchOrders](https://developer.squareup.com/reference/square_2024-01-18/orders-api/search-orders)・[BatchRetrieveOrders](https://developer.squareup.com/reference/square/orders-api/batch-retrieve-orders)・[ListPayments](https://developer.squareup.com/reference/square/payments-api/list-payments)・[ListPaymentRefunds](https://developer.squareup.com/reference/square/refunds-api/list-payment-refunds)・[Payment](https://developer.squareup.com/reference/square/objects/Payment)・[PaymentRefund](https://developer.squareup.com/reference/square/objects/PaymentRefund)・[OrderReturn](https://developer.squareup.com/reference/square/objects/OrderReturn)・[OrderReturnLineItem](https://developer.squareup.com/reference/square/objects/OrderReturnLineItem)・[ExternalPaymentDetails](https://developer.squareup.com/reference/square_2024-01-18/objects/ExternalPaymentDetails)・[Create Orders](https://developer.squareup.com/docs/orders-api/create-orders)。
+- 公式の文書（2026-12-26 に読んだ）: [SearchOrders](https://developer.squareup.com/reference/square_2024-01-18/orders-api/search-orders)・[BatchRetrieveOrders](https://developer.squareup.com/reference/square/orders-api/batch-retrieve-orders)・[ListPayments](https://developer.squareup.com/reference/square/payments-api/list-payments)・[ListPaymentRefunds](https://developer.squareup.com/reference/square/refunds-api/list-payment-refunds)・[Payment](https://developer.squareup.com/reference/square/objects/Payment)・[PaymentRefund](https://developer.squareup.com/reference/square/objects/PaymentRefund)・[OrderReturn](https://developer.squareup.com/reference/square/objects/OrderReturn)・[OrderReturnLineItem](https://developer.squareup.com/reference/square/objects/OrderReturnLineItem)・[OrderLineItemItemType](https://developer.squareup.com/reference/square/enums/OrderLineItemItemType)・[ExternalPaymentDetails](https://developer.squareup.com/reference/square_2024-01-18/objects/ExternalPaymentDetails)・[DestinationDetailsExternalRefundDetails](https://developer.squareup.com/reference/square/objects/DestinationDetailsExternalRefundDetails)・[Create Orders](https://developer.squareup.com/docs/orders-api/create-orders)。
 - 試し: ADR の「Square の挙動」。試し用アカウントの注文 17 件では、行の和の正の部分と成立した支払いの和、行の和の負の部分と返金の額が、全部合った（2026-12-23 の結果を 2026-12-26 に計算し直した）。
