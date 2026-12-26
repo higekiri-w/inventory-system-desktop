@@ -115,7 +115,8 @@ Rust の command は `src-tauri/` で流す。
 | 今の code | 会計の芯に、対応を足した側が呼ぶ `settle_open` が在る。自動の控えに、裏で動く thread が在る | そのまま使う。送る待ちの一覧の表は作らない |
 
 - **決まりを先に試した**: 37 と、後の時計（L3b の設計書 39）の決まりを、1 つの合成の Square と合成の店で流した（2026-12-26、Python、通信なし。file は repo の外）。固定の操作の列 136 本が ok（`python3 -I -B final.py fixed`）。乱数の操作は 40,000 通りで違反 0（`python3 -I -B final.py random 0 1000` から 1,000 ずつ 40 本。人にも分けられない組は 6 つ）。審査と反例探しで受けた操作の列は、固定の列に入れた（取り込みの取り消しは表の決まりなので除く。受け入れる穴のうち、時計が 3 分より多く戻る場合は流していない）。
-- **誤りを入れて試した**: 決まりを 93 個、1 つずつ外すか前の形に戻すと、どれも固定の列で落ちた（`python3 -I -B final.py faults 100`）。乱数 100 通りでも落ちたのは 30 個。落ちにくい物が在るので、Rust の試験でも固定の列を使う。Rust の実装ではまだ確かめていない。会計の求め直しは、この試しに入っていない。
+- **誤りを入れて試した**: 決まりを 93 個、1 つずつ外すか前の形に戻した。固定の列の回（`python3 -I -B final.py faults 0`）では、93 個とも落ちた。乱数の回（`python3 -I -B final.py faults 100`）で、乱数 100 通りで落ちたのは 30 個。乱数の回は先に流した物で、そのとき固定の列で落ちなかった 1 個（`findall`）は、列を足した後の固定の回で落ちた。落ちにくい物が在るので、Rust の試験でも固定の列を使う。会計の求め直しは、この試しに入っていない。
+- **Rust の実装での測定**（2026-12-26、WSL）: 3,000 商品を送り終えるまでの `next` は、最適化した組み立てで平均 4.3 ms・最大 11.9 ms（`cargo slot test --release --lib three_thousand -- --nocapture` の出力「next 3004 回: 平均 4.319372ms、最大 11.862955ms」）。乱数は 40,000 通りで違反 0、人にも分けられない組は 7 つ（乱数の試験の種の数を 40,000 に替えて流した）。誤りは 116 個を 1 つずつ入れ、115 個が固定の試験で落ちた。残る 1 個は、候補を送った値で見るときに、送った店内コードを見ない形で、店内コードは後から消えないので動きが変わらない。
 - **大量の登録の間に返事を失うと**（同じ試し、1 点 0.45 秒）: 届いていれば、次の読取りで結ばれ、店には何も見えない。届いていなければ、ほかの新しい商品の後に送り直す。260 点なら 2 分、650 点なら 5 分で届いた。1,000 点では 7 分を過ぎ、「レジに在るか分からない」と「もう一度送る」が出た。
 - **失敗し続ける商品が在ると**（同じ試し）: 3 回失敗してから回復した直しは、失敗し続ける商品が 3 つなら 4 分、12 なら 13 分で届いた。新しい商品の作成が届かず、返事も無いときは、3 つなら 4 分で届き、6 つなら 7 分を過ぎて「レジに在るか分からない」になった。
 - **残る限界**: 37 の「受け入れる穴」のほかに 1 つ。控えを戻してすぐ全部を読んだとき、直前に作った品が検索にまだ出ていないと、2 つ目を作る。後から出た品は、結ばれていない品として出る。sandbox では、作って 0.2 秒で変わった分の読取りに出た（TD-1934）。
@@ -172,20 +173,22 @@ Rust の command は `src-tauri/` で流す。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| D1・D5 | T1 登録・まとめて登録・仕入れの確定の商品が送られない。初めの大量の送信の後ろで待たされる。0 円の商品が黙って落ちる | unit | `test_register_items_req402_new_products_and_price_changes_come_first` | 直しと新しい商品を先にする順を外す。全部読む前に送る。0 円を送る。0 円を `differences` に出さない |
+| D1・D5 | T1 登録・まとめて登録・仕入れの確定の商品が送られない。初めの大量の送信の後ろで待たされる。0 円の商品が黙って落ちる | unit | `test_register_items_req402_new_products_and_price_changes_come_first`、`test_register_items_req402_three_thousand_products_go_on_after_restart`（AC4） | 直しと新しい商品を先にする順を外す。全部読む前に送る。0 円を送る。0 円を `differences` に出さない |
 | D2 | T2 D2 の表の行のどれかか、`shared` の除外が違う。一致していない値を B にする | unit | `test_register_items_req402_judges_each_field` | 行の順を入れ替える。`shared` の名前を送る。JAN を選ぶ間に SKU を送る。B の空と、B が無いことを同じにする。返った値が違っても、送った値を B にする。商品名の前後の空白を残す |
 | D2 | T3 改名を送っただけで、または、書かずに読んだ値がたまたま同じなだけで、選ぶ前の売価の違いが消える（X3） | unit | `test_register_items_req402_rename_keeps_the_price_question` | B をまとめて進める。`NotWritten` か、印で結んだだけで B を進める（作成の返事を失い、アプリの売価を直してから、印で結ぶ） |
 | D3 | T4 値札を替える前に送る（X5・X6）。札が無いのに前の額のままになる。数を打ち間違えて直すと、前の額を忘れる | unit | `test_old_tag_price_req402_waits_until_the_tag_is_replaced` | `old_tag_price` を見ない。片方の書く所だけで決める。在庫を写しだけで見る。0 円の札を残す。売り切れの間も前の額を送る。0 になった時に NULL にする。その後の入荷で NULL にしない。売価が変わらない保存でも決め直す |
 | D3 | T5 古い画面の「替えた」で、新しい売価まで送る | unit | `test_old_tag_price_req402_refuses_an_outdated_price` | 売価を比べない。別の札がまだのときも取り消す |
 | D2・D3 | T15 「替えた」を取り消しても、レジが新しい額のまま残る（TD-1927） | unit | `test_old_tag_price_req402_undo_sends_the_old_price_again` | A に、貼ってある額でなく売価を使う |
-| D4 | T6 色違いや、店が作り直した品を取り違える。候補が在るのに新しく作る（X1・X8）。外した品をまた結ぶ | unit | `test_register_items_req402_links_only_a_unique_match` | 名前だけか、番号だけで結ぶ。名前だけが同じ品が在るのに作る。JAN が違うか、片側だけ空でも結ぶ。`meter` を見ない。消えた品が在る商品も番号で結ぶ。同じ印が 2 つでも結ぶ。候補の間も作る。返事を待つ作成の候補を、今の値だけで見る（待つ間に、名前か番号を直す）。`unlink` で `register_only` にしない。`register_only` を `link` のほかでやめられる |
+| D4 | T6 色違いや、店が作り直した品を取り違える。候補が在るのに新しく作る（X1・X8）。外した品をまた結ぶ | unit | `test_register_items_req402_links_only_a_unique_match`、`test_register_items_req402_mark_links_only_the_same_unit`、`test_register_items_req402_candidate_stays_until_the_shop_answers` | 名前だけか、番号だけで結ぶ。名前だけが同じ品が在るのに作る。JAN が違うか、片側だけ空でも結ぶ。`meter` を見ない。消えた品が在る商品も番号で結ぶ。同じ印が 2 つでも結ぶ。候補の間も作る。返事を待つ作成の候補を、今の値だけで見る（待つ間に、名前か番号を直す。送った番号と、レジの SKU だけが同じ組も見る）。候補の間に、「もう一度送る」（7 分を過ぎた後）か、断られた後の訂正で、作る送信の行を消す。個数と m の違う物を、印で結ぶ。`unlink` で `register_only` にしない。`register_only` を `link` のほかでやめられる |
 | D4、34 | T7 先に読んだ会計が、結んだ後も決まらない | unit | `test_register_items_req402_link_settles_open_sales` | `settle_open` を呼ばない。`gone` の行を `links` から外す。途中の失敗で、対応か会計の片方だけが残る |
 | D5・D6 | T8 返事を失った後に二重に作る。直後、続く `NotSent` か `Refused` の後、時間を過ぎた後、時計が戻った後、選んでから出すまでの眠りの後（X4）。取り消した直しを送る | unit | `test_register_items_req402_lost_reply_never_creates_twice` | キーを作り直す。2 回目からの `NotSent` で行を消すか、`Refused` で止める。時間を見ない。経過が負なのに待つ。`within` が無いか、広い。印で結ばない。直す送信を、保存した中身のまま送り直す。もう無い `send_key` か、止まった行への結果を受ける。`unknown` の行を、値を直しただけで消す |
 | D6 | T9 1 つ断られるか、いくつかの返事が無いままだと、後ろが止まる（返事が無ければ止め、読取りの後に続ける動きを通し、失敗の最中に見る）。同じ品を送り続ける。番号で読めない商品が、何も出ずに止まる。直し終えた商品に「断られた」が残る。店が消した品を、廃番から戻したときも含めて作り直す | unit | `test_register_items_req402_stopped_product_does_not_block_others` | `refused` を止めない。待つ行を先にする。待つ行を、試した回数か、時計の時刻の順で選ぶ（2 回失敗してから回復した直しが、後から書込みだけが失敗し続ける商品の後ろで、届かない）。`done` が、行が待つまま残っても続けてよいと返す（同じ回に同じ作成を何度も出す）。`differences` の、これから送る数と返事を待つ数が、未送信 1・返事待ち 1・断られた 1 を置いて 1 と 1 にならない。断られた値を直した直後に、これから送る数に入らない。直す送信の `Refused` で止めない。送る物が無くなっても `refused` の行を残す。SKU が違って返っても止めない。`gone` を見ない |
 | D7 | T10 見せた後に変わった値で決まる。検査に通らない値が入る | unit | `test_register_items_req402_choice_uses_the_shown_values` | 見せた両側のどちらか（`shared` を含む）を比べない。空の売価か税を「変えない」として通す。商品の変更の検査を通さない |
 | D5・D8 | T11 開き直した後と、控えを戻した後に、古い値か古い番号を送る（X9）。消えた品を「送れている」とする。読んでいる間に戻すと、送った商品をもう一度作る | integration | `test_register_items_req402_restart_and_restored_copy` | B を空にしない。待っていた送信を続ける。前の「もう一度送る」の答えを使う。全部を読む回に、消えた品を受けない。`read` が `started` を、`next` が `read_to` を比べない |
-| D1〜D8 | T12 組み合わせで壊れる | unit（乱数と、固定の操作の列） | `test_register_items_req402_random_operations_keep_the_rules` | 値札を見ずに送る。B をまとめて進める。ほかの行の誤りは、固定の列で 1 つずつ落とす |
+| D1〜D8 | T12 組み合わせで壊れる | unit（乱数と、固定の操作の列） | `test_register_items_req402_random_operations_keep_the_rules`、`test_register_items_req402_fixed_operations_keep_the_rules` | 値札を見ずに送る。B をまとめて進める。ほかの行の誤りは、固定の列で 1 つずつ落とす |
 | 38 | T13 設定の更新から印を進める | unit | `test_upsert_setting_req901_refuses_register_items_read` | key を一覧に足さない |
 | 22 | T14 前の版の DB を開く。1 つの商品がレジの 2 つの品に結ばれる | unit | `test_check_constraints_req402_register_items`、今ある `base_version` の試験 | 起点の番号を上げない。一意の索引か CHECK を外す |
+
+先に読んだ会計は、`done` が返事を受けて結んだときにも決まる（T7）。別の商品に結んである番号が返っても、付け替えない（T8）。設定の更新の試験（T13）は `test_upsert_setting_req901_refuses_register_items_read`。
 
 状態の遷移は、initial（一度も読んでいない）、pending（返事待ち）、success、refetch（読み直し）、restart、failure、retry を T1・T8・T9・T11 が受け持つ。Writer は、Would fail if の列を 1 つずつ注入して red を確かめる。

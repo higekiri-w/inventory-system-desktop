@@ -1,6 +1,6 @@
-# テーブル定義（レジの会計）
+# テーブル定義（レジの会計と商品）
 
-> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。書く関数をまだどこからも呼ばないので、表は空のままで、`inventory_movements` にも触れない。
+> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯。26〜31）と L3a（商品を送る芯。32・33）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。書く関数をまだどこからも呼ばないので、表は空のままで、`inventory_movements` にも触れない。
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 > **処理**: [34](../function-design/34-biz-sales-service.md)
 
@@ -174,7 +174,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 
 ## 32. register_items（レジの商品と、店の商品の対応）
 
-> [D-194](../adr/2026-12-18-square-register.md) の L3a。32 と 33 は設計済み・未実装。処理は [37](../function-design/37-biz-register-items.md) にある。
+> [D-194](../adr/2026-12-18-square-register.md) の L3a。処理は [37](../function-design/37-biz-register-items.md) にある。
 
 ### 役割
 レジで売る 1 つの品（色ごとの販売単位）を 1 行で持つ。店の商品との対応、レジで最後に見た値、前に一致した値を残す。
@@ -214,7 +214,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | body | TEXT | NOT NULL | 送る値の全部（JSON）。新しく作る送信は、この中身で送り直す。`refused` で止まった送信は、今送る値と比べて、まだ止めておくかを決める |
 | sent_at | TEXT | NOT NULL | 初めて試した日時（UTC） |
 | tries | INTEGER | NOT NULL, DEFAULT 1, CHECK(1 以上) | 送り始めた回数。新しく作る送信の 2 回目からを見分けるために使う |
-| tried_order | INTEGER | NOT NULL, UNIQUE | 最後に試した順。送る物を選ぶたびに、この表で一番大きい数より 1 大きくする。返事を待つ行は、小さいほうから試す。時刻でなく数で持つので、PC の時計が戻っても順が狂わない |
+| tried_order | INTEGER | NOT NULL, UNIQUE | 最後に試した順。送る物を選ぶたびに、この表で一番大きい数より 1 大きくする（空の表なら 1）。返事を待つ行は、小さいほうから試す。時刻でなく数で持つので、PC の時計が戻っても順が狂わない |
 | stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','unknown')) | 止めた理由。NULL なら返事を待っている |
 
 - 2 つの表も `STRICT` で作る。

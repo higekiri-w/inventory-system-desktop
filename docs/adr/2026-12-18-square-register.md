@@ -746,7 +746,7 @@ AC9 はこの回答行で、回答台帳の ID と受け入れる範囲を原文
 | 日次・月次の集計と出力。画面と同じ明細・合計にする。CSV の書出し（文字の扱いと出力失敗の通知を含む）も L7 で作る。 | 新しく作る | L7 | `src-tauri/src/io/mod.rs` |
 | 売上が遅れて届く、取り消す、計数に含む、完了後に差が出る例を、売上と棚卸しの試験に足す。 | 作り替える | L6 | `src-tauri/src/biz/integrity_service.rs`<br>`src-tauri/src/db/test_support.rs` |
 
-D-122 の `product_jan_aliases` は [商品マスタの設計](../db-design/master-tables.md) にある未実装の案だ。作らないと決めた（TD-1927）ので、L3a で設計書から消す。
+D-122 の `product_jan_aliases` は、商品マスタの設計に在った未実装の案だ。作らないと決めた（TD-1927）ので、L3a で設計書から消した。
 
 ## これまでの決定との関係
 
