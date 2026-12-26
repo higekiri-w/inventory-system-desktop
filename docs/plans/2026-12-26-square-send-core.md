@@ -73,13 +73,13 @@ L3a を先に出すのは、会計の芯（L4a）と同じ理由だ。難しい�
 |---|---|
 | `io/register_item.rs`（新規）、`io/mod.rs` | adapter と受け渡す型（`RegisterItem`・`ItemValues`・`Step`・`Sending`・`Answer`）。io は biz を使えないので、ここに置く |
 | `db/register_items_repo.rs`（新規）、`db/mod.rs` | 2 つの表の読み書き |
-| `biz/register_items/`（新規。`mod.rs`・`judge.rs`・`tests.rs`）、`biz/mod.rs` | 37 の関数（`tag_replaced`・`undo_tag_replaced` もここに置く）。まだどこからも呼ばないので、`biz/mod.rs` の行にだけ `#[cfg_attr(not(test), expect(dead_code))]` を付ける |
+| `biz/register_items/`（新規。`mod.rs`・`judge.rs`・`tests.rs`）、`biz/mod.rs` | 37 の関数（`tag_replaced`・`undo_tag_replaced` もここに置く）。まだどこからも呼ばないので、`biz/mod.rs` の行と、L3b の adapter だけが作る `Answer` に `#[cfg_attr(not(test), expect(dead_code))]` を付ける |
 | `biz/product_service.rs` | `update_product` の中身を、開いている transaction で動く `update_product_in` に分ける（`revise_price_in` と同じ形）。`update_product_in` と `revise_price_in` が、`old_tag_price` を決める 1 つの関数を通る |
 | `biz/inventory_service/common.rs` | `apply_stock_change` が、在庫の多いほうも 0 以下の商品の数を増やすとき、`old_tag_price` を NULL にする（TD-1936） |
 | `db/product_repo.rs` | `ProductUpdates` に `old_tag_price`。`Product` には足さない（command の型を変えないため）。読む関数を 1 つ足す |
 | `biz/system_service.rs` | 設定の更新から `register_items_read` を断る。今ある一覧に key を 1 つ足す |
 | `db/schema_v_base.rs`、`db/migration.rs`、`db/test_support.rs` | 表 2 つ・列 1 つ・索引 1 つと、起点の番号・hash・一覧・`seed_every_table` |
-| `lib.rs`・`mnt/restore.rs` の試験、`src-tauri/tests/design_compliance_test.rs` | 断る版の数。37 の登録 |
+| `lib.rs`・`mnt/restore.rs` の試験、`mnt/restore_product_tests.rs`（列が 1 つ増えて、行の先頭の byte の数が 1 ずれる）、`src-tauri/tests/design_compliance_test.rs` | 断る版の数。37 の登録 |
 | `docs/function-design/22-mnt-migration.md`・`docs/decision-log.md`（D-201）・`docs/function-design/38-biz-system-service.md`・`docs/function-design/30-biz-product-service.md`（§4.4 から 37 の D3 を指す）・`docs/function-design/20-io-product-repo.md`（`ProductUpdates` の列と、価格改定が書く列）・`docs/function-design/31-biz-inventory-service.md`（§12.2 から 37 の D3 を指す）・`docs/spec/requirements.md`・`docs/spec/requirements-coverage.md`（REQ-402 の行）・`docs/function-design/90-traceability.md`（生成） | 同期 |
 | 上の設計の正本、`docs/FUNCTION_DESIGN.md`、`docs/DB_DESIGN.md`（番号つきの一覧の 32・33 と、分類の表） | 「設計済み・未実装」を外す |
 
@@ -97,7 +97,7 @@ Rust の command は `src-tauri/` で流す。
 - AC3　`cargo slot test --lib old_tag_price` が `ok`。37 の D3 の表の 3 行、0 円から直したとき、在庫の写しが 0 で範囲が 0〜1 のとき、売り切れて入荷したとき（仕入れと、詰め替え・切り分け）、数を 0 と打って直したとき、廃棄を取り消したとき、前の額へ戻したとき、2 回続けて直したとき、画面に出ていた売価が古いときを見る。まとめての価格改定と商品 CSV の売価の直しが途中で失敗すれば、値札の額も全部戻る。「替えた」を取り消すと、次に送る物が前の額になり、送る物を選ぶ前に取り消せば何も送らない。
 - AC4　合成の 3,000 商品で、まだ 1 つも無いレジへ、`next` と `done` の繰り返しで全部を送り終える。途中で止めて DB を開き直しても続きから進み、同じ商品を 2 度作らない。途中で直した、レジに在って送れる売価か、途中で登録した商品は、次の 1 回で出る。両方なら、直し、登録の順に続けて出る。`next` 1 回の時間を PR に書く（今は未実測。Square の側は、5,000 点が在る時で 1 点 0.46 秒）。
 - AC5　`cargo slot test --lib migration`・`cargo slot test --lib base_version` が `ok`。新しい DB に 2 つの表と列ができ、実装の直前の main の最大の版の DB と控えは、起動でも復元でも断られ、中身が変わらない。
-- AC6　前からの動きが変わらない。`cargo slot test` が全部 `ok`。`git diff origin/main -- src src-tauri/src/mnt src-tauri/src/biz/register_sales` に、`mnt/restore.rs` の試験のほかの差分が無い。
+- AC6　前からの動きが変わらない。`cargo slot test` が全部 `ok`。`git diff origin/main -- src src-tauri/src/mnt src-tauri/src/biz/register_sales` に、`mnt/restore.rs` と `mnt/restore_product_tests.rs` の試験のほかの差分が無い。
 - AC7　`rg -in "square" src-tauri/src/biz/register_items src-tauri/src/db/register_items_repo.rs src-tauri/src/io/register_item.rs` の当たりが 0。
 - AC8　`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。
 
