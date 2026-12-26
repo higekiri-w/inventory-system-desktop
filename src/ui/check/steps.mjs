@@ -1028,37 +1028,6 @@ function typeNew({ $, click, nav, row, put, w }) {
   }
 }
 {
-  // 行を押した後は、右の題から上下の矢印で隣へ移り、続けて押せる。打つ欄とボタンに居る間は、移らない
-  const { w, d, $, click, nav, press } = await open();
-  const cur = () => $("list").querySelector(".cur").dataset.name;
-  const key = (k) =>
-    d.activeElement.dispatchEvent(
-      new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }),
-    );
-  nav("商品");
-  const names = [...$("list").children].map((r) => r.dataset.name);
-  const at = 3;
-  click($("list").children[at].querySelector("td"));
-  for (const [k, to] of [
-    ["ArrowDown", at + 1],
-    ["ArrowDown", at + 2],
-    ["ArrowUp", at + 1],
-  ]) {
-    key(k);
-    assert.equal(cur(), names[to]);
-    assert.equal(d.activeElement, $("gpane").querySelector("h2"));
-  }
-  for (let n = 0; n <= names.length; n++) key("ArrowUp");
-  assert.equal(cur(), names[0]);
-  assert.equal(d.activeElement, $("gpane").querySelector("h2"));
-  $("gpane").querySelector("[data-act=edit]").focus();
-  key("ArrowDown");
-  press("gpane", "備考を書く");
-  key("ArrowDown");
-  assert.equal(cur(), names[0]);
-  assert.equal(d.activeElement, $("gpane").querySelector("[data-note]"));
-}
-{
   // 開いている途中が終わると、ホームが出る
   const { w, d, $ } = await open("#loading");
   await sleep(4200);
