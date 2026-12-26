@@ -113,6 +113,7 @@ fn list_receiving_records(conn: &DbConnection, query: &ListQuery) -> Result<Pagi
 
 **ReceivingRecordWithSupplier構造体**:
 - id: i64, supplier_id: Option<i64>, supplier_name: Option<String>, receiving_date: String, wholesaler_name: Option<String>（None = 問屋を選んでいない。D-178）, note: Option<String>, created_at: String, canceled_at: Option<String>（取消の日時。有効なら None。D-163）
+- item_count: i64（明細の数）, piece_total: i64, length_total_cm: i64（数の和。長さの商品は cm で分ける。取り消した記録も、明細のまま数える）
 
 **処理ステップ**:
 1. WHERE句構築: date_from/date_to → receiving_date >= ? / receiving_date <= ?
@@ -138,6 +139,7 @@ fn get_receiving_record_detail(conn: &DbConnection, record_id: i64) -> Result<Re
 **ReceivingRecordDetailItem構造体**:
 - id: i64, product_code: String, product_name: String, department_name: String, stock_unit: ProductStockUnit
 - quantity: i64, cost_price_centi: i64, line_cost_centi: String（IO は空の文字列で返し、BIZ が埋める）
+- stock_before: Option<i64>, stock_after: Option<i64>（入れた時の在庫の前と後。同じ記録・同じ商品の `inventory_movements` の 1 つ目から取る。取り消した記録でも出す。後は `stock_after`。前は、もう数えた分〈`in_count_id` が 0 より大きい〉なら後と同じ、ほかは後から数を引いた値。動きが無ければ両方 None）
 
 **処理ステップ**:
 1. receiving_records のヘッダを record_id で取得する。存在しない場合は DbError::NotFound
