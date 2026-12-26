@@ -185,22 +185,24 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 |---------|---|----|------|
 | external_id | TEXT | PK | レジの番号。会計の行が指す番号と同じ |
 | product_code | TEXT | NULLABLE, FK → products.product_code | 結んだ店の商品。NULL なら、まだ結んでいない |
-| mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`）。読み直しで分かったまま持つ |
+| mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`） |
 | seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`） |
-| base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、まだ一度も一致していない |
+| base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、まだ一度も一致していない。`null` は「空で一致した」なので、無いことと分けて読む |
 | shared | INTEGER | NOT NULL, CHECK(0 か 1) | レジで、ほかの色と 1 つの商品にまとまっていれば 1 |
-| register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めれば 1。`product_code` があれば 0（CHECK） |
+| register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めるか、商品から外せば 1。`product_code` があれば 0（CHECK） |
 | gone | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | レジで消えたことを読めれば 1。検索に出ないだけでは 1 にしない |
+| remake | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 消えた品に、店が「もう一度送る」と答えれば 1。`gone` が 0 なら 0（CHECK）。0 の間は、その商品を作り直さない |
 
 - 一意の索引: `product_code`（NULL でなく、`gone` が 0 の行だけ）。1 つの商品を、レジの今の 2 つの品に結ばない。
 - `product_code` は、一度会計で使った番号では変えない。消えた品の行も残す。過去の会計が、売ったときの商品にたどれるようにするためだ。
+- 32 と 33 が商品を指すので、レジと結んだ商品と、送った商品は消せない。初期投入で入れた商品をまとめて消す取り消しができるのは、レジにつなぐ前だけだ（[手順書](../initial-load-runbook.md)）。
 
 ---
 
 ## 33. register_sends（返事を待つ送信と、止まった送信）
 
 ### 役割
-商品 1 つにつき、送っている途中か、人が見るまで止めてある送信を 1 行だけ持つ。これから送る物は、ここに書かない。商品の値と `register_items` の違いから、いつでも求められるからだ。
+商品 1 つにつき、送っている途中か、人が見るまで止めてある送信を 1 行だけ持つ。これから送る物は、ここに書かない。商品の値と `register_items` の違いから、いつでも求められるからだ。レジで消えた品のことは、32 が持つ。
 
 ### register_sends カラム定義
 
@@ -210,9 +212,10 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | send_key | TEXT | NOT NULL, UNIQUE | その送信を識別するキー（UUID）。送り直しでも変えない |
 | external_id | TEXT | NULLABLE | 直す相手の番号。新しく作るなら NULL |
 | expected | TEXT | NULLABLE | 直す前に見ていた値（JSON）。新しく作るなら NULL（CHECK） |
-| body | TEXT | NOT NULL | 送る値の全部（JSON） |
-| sent_at | TEXT | NOT NULL | 初めて送った日時（UTC） |
-| stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','tax','unknown','gone')) | 止めた理由。NULL なら返事を待っている |
+| body | TEXT | NOT NULL | 送る値の全部（JSON）。直す送信では送り直さず、前の送信が届いていたかを確かめるために使う |
+| sent_at | TEXT | NOT NULL | 初めて試した日時（UTC） |
+| tried_at | TEXT | NOT NULL | 最後に試した日時（UTC）。`sent_at` と同じなら、まだ 1 回しか試していない |
+| stopped | TEXT | NULLABLE, CHECK(stopped IN ('refused','tax','unknown')) | 止めた理由。NULL なら返事を待っている |
 
 - 2 つの表も `STRICT` で作る。
 - **どこまで読んだか**は、[app_settings](tracking-system-tables.md) の key `register_items_read` に置く。商品と会計では読み方も進み方も違うので、`register_last_read` とは分ける。設定の更新からは書けない。
