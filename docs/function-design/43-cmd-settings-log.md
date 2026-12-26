@@ -17,10 +17,10 @@ src-tauri/src/
     integrity_cmd.rs   -- 既存（CMD-11の整合性チェック部分）
   biz/
     system_service.rs  -- BIZ-09 設定・操作ログロジック（38-biz-system-service.md）
-  lib.rs               -- invoke_handler に 15 コマンドを登録（§43.11）
+  lib.rs               -- invoke_handler に 17 コマンドを登録（§43.11）
 ```
 
-**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 10 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。`get_auto_backup_failure`（§43.7）は memory の値を返すだけで、BIZ も MNT も呼ばない。
+**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 12 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。`get_auto_backup_failure`（§43.7）は memory の値を返すだけで、BIZ も MNT も呼ばない。
 
 ---
 
@@ -52,6 +52,7 @@ struct LogQuery {
 #[derive(Debug, serde::Deserialize, specta::Type)]
 struct RestoreBackupRequest {
     backup_path: String,
+    request_id: String,  // 復元 1 回の番号（71 MNT-01-D19）
 }
 
 ```
@@ -155,7 +156,7 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn create_backup(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<BackupResult, CmdError>
 ```
 
@@ -192,8 +193,25 @@ struct AutoBackupFailure {
 
 - 失敗が続く間は `since` を変えず、`message` だけを新しくする。画面は、`since` が `null` から値に変わったときに 1 回だけ知らせればよい
 - 控えをとれた回と、とらなくてよい回（控えの時刻でない、自動の控えが無効）で `null` に戻す
-- `message` は、保存先を `pin_backup_dir` で確かめて、保存先が原因なら §43.6 の表の文、保存先の設定を読めなければ `get_backup_dir` の文、それ以外は panic も含めて「自動の控えをとれませんでした」。panic の中身は診断ログにだけ書く
+- `message` は、保存先を `pin_backup_dir` で確かめて、保存先が原因なら §43.6 の表の文、保存先の設定を読めなければ `get_backup_dir` の文、それ以外は panic も含めて「自動のバックアップをとれませんでした」。panic の中身は診断ログにだけ書く
 - USB メモリへの写しの失敗はここに入れない（§43.8.4 の `last_failure_kind`）
+
+---
+
+### 43.8.0 get_backup_screen_state
+
+**関数要求**: バックアップの画面が、今の店のデータについて見せる 2 つの値を返す。
+
+**シグネチャ**:
+```
+#[tauri::command(async)]
+fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, CmdError>
+
+struct BackupScreenState {
+    last_operation_at: Option<String>,  // 最後の記録の時刻。71 §71.12 手順 4 と同じ関数
+    restored_backup: Option<String>,    // 戻した後のバックアップの印（71 MNT-01-D17）。そのまま返す
+}
+```
 
 ---
 
@@ -201,12 +219,14 @@ struct AutoBackupFailure {
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn list_backups(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<Vec<BackupInfo>, CmdError>
 ```
 
 **処理**: `resolve_backup_dir`でbackup_dirを決定し、`mnt::backup::list_backups(&backup_dir)` を呼び出す。返す名前は全部、DB の Mutex を放す前に掃除から外す（71 MNT-01-D16 の (4)）。
 ※ `backup_path`設定の読み取りにDB接続が必要なため`state`引数を追加。
+
+USB メモリの物は `list_medium_backups`（`#[tauri::command(async)]`、引数なし → `Result<Vec<BackupInfo>, CmdError>`）が返す。DB を使わず、`mnt::offsite::list_medium_backups()`（71 §71.11.6a）の結果を `Ok` で返すだけ。
 
 ---
 
@@ -232,7 +252,7 @@ fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle
 
 5 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。
 
-**実行の thread**: 5 command は `#[tauri::command(async)]` で定義し、main thread で copy・読み戻し・SHA-256・`quick_check`・drive の列挙をしない。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。D-114 の前の repo の command はすべて sync で main thread で動いていたので、その形に倣うと写しの間に画面が固まる（`inspect_backup` の登録の後は、async の無い既存の command だけが main thread で動く）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ。既存の `create_backup` の実行 thread は変えない（DB の Mutex の中で動く既存の契約。見直しは D-114 の範囲外）
+**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
 
 | § | command | 入力 → 出力 | 処理 |
 |---|---|---|---|
@@ -257,7 +277,7 @@ fn stop_offsite_backup(app_handle: tauri::AppHandle) -> Result<(), CmdError>
 
 **エラーの写像**（`CmdError.kind` の値は既存の `validation` / `internal` だけを使い、`CmdErrorKind` に値を足さない）:
 
-| MNT の失敗 | `CmdError` | 固定の文（UI が出す。UI-11b-D14〜D16） |
+| MNT の失敗 | `CmdError` | 固定の文（画面での出し方は、その画面の設計書が決める） |
 |---|---|---|
 | `OffsiteError::NotRemovable` | `validation` | 「USB メモリを選んでください（この場所は PC の外の控えに使えません）」 |
 | `OffsiteError::RegisterSd { sd_folder }` | `validation` | 「これはレジの SD カードです（{sd_folder} が見つかりました）。控えは USB メモリに作ってください。USB メモリにレジの SD の写しを置いているなら、写しを drive の直下でなく folder の中へ移してください」 |
@@ -272,11 +292,11 @@ fn stop_offsite_backup(app_handle: tauri::AppHandle) -> Result<(), CmdError>
 | `OffsiteError::StopFailed` | `internal` | 「PC の外の控えをやめる操作を終えられませんでした。「PC の外の控えをやめる」がまだ出ていれば、もう一度押してください」（記録の状態は断言しない。card は取り直した status で決める、68 §68.4 手順 5） |
 | `OffsiteError::StateResetFailed` | `internal` | 「PC の外の控えの記録の作り直しを終えられませんでした。「記録を作り直す」がまだ出ていれば、もう一度押してください」（記録の状態は断言しない。card は取り直した status で決める、68 §68.4 手順 4） |
 | `OffsiteError::SourceUnverified` | `internal` | 「PC の中の最新のバックアップを確かめられなかったため、PC の外へ写していません」 |
-| `inspect_backup` の `DbError` | `validation` | 「この控えを読めませんでした。別の控えを選んでください。」 |
+| `inspect_backup` の `DbError` | `validation` | 「このバックアップを読めませんでした。別のバックアップを選んでください。」 |
 
 USB メモリへの写し（71 §71.11.4。時計が呼ぶ）の失敗の種類は、UI が文言を分けるために `OffsiteBackupStatus.last_failure_kind`（43.8.4）から読む。`CmdError.message` の文字列で分けない（MNT-01-D4 と同じ方針）。
 
-**DTO の形**（`#[derive(serde::Serialize, specta::Type)]`、field は snake_case、日時は `YYYY-MM-DD HH:MM:SS` の文字列。`i64` の field のうち、件数〈`product_count`。1 つの SQLite の DB の行の数で、DB の大きさの上限〈約 281 TB、https://www.sqlite.org/limits.html 〉から 2^53 に届かない〉と日数〈`days_since_last_success`。chrono の日付の差〉は JS の安全な整数の範囲に収まる。版〈`BackupInspection.schema_version`・`app_max_version`〉は外の DB の値で範囲を仮定せず、UI は判定にも表示にも使わない〈戻せるかの判定は MNT の `newer_than_app`、71 §71.12。UI-11b-D15 の文は版の数を出さない〉）: `OffsiteMediumView`・`OffsiteCheckResult`（`kind` で分ける tagged enum: `not_prepared` / `no_local_backup` / `medium_missing` / `up_to_date` / `copied { file_name, labels }`）・`OffsiteBackupStatus`・`OffsiteFailureKind`（8 値）・`BackupInspection` は 71 §71.11.1・§71.11.2・§71.11.4・§71.11.5・§71.12 の定義のまま。
+**DTO の形**（`#[derive(serde::Serialize, specta::Type)]`、field は snake_case、日時は `YYYY-MM-DD HH:MM:SS` の文字列。`i64` の field のうち、件数〈`product_count`。1 つの SQLite の DB の行の数で、DB の大きさの上限〈約 281 TB、https://www.sqlite.org/limits.html 〉から 2^53 に届かない〉と日数〈`days_since_last_success`。chrono の日付の差〉は JS の安全な整数の範囲に収まる。版〈`BackupInspection.schema_version`・`app_max_version`〉は外の DB の値で範囲を仮定せず、UI は判定にも表示にも使わない〈戻せるかの判定は MNT の `newer_than_app`、71 §71.12。画面の文は版の数を出さない〉）: `OffsiteMediumView`・`OffsiteCheckResult`（`kind` で分ける tagged enum: `not_prepared` / `no_local_backup` / `medium_missing` / `up_to_date` / `copied { file_name, labels }`）・`OffsiteBackupStatus`・`OffsiteFailureKind`（8 値）・`BackupInspection` は 71 §71.11.1・§71.11.2・§71.11.4・§71.11.5・§71.12 の定義のまま。
 
 ### 43.8.8 check_backup_dir_choice（保存先に選ぼうとする folder の確かめ、D-130、MNT-01-D11）
 
@@ -299,7 +319,7 @@ drive の列挙をするので、§43.8.2〜§43.8.7 の「実行の thread」�
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn restore_backup(
     state: State<AppState>,
     app_handle: tauri::AppHandle,
@@ -312,7 +332,7 @@ fn restore_backup(
 - `backup_created_at: String`: 選んだ控えの作成日時。控えの一覧と同じ文字列で、file 名から読めなければ file 名。
 - `missing_products: Vec<RestoreMissingProduct>`: 復元で消えた商品の一覧（71 §71.7 手順 6a）。無ければ空。1 行は、商品のキー `product_code`、復元の前の店内コード `instore_code`（持っていないか、読めないか、ほかの商品の番号と重なるので渡さなければ `null`。JAN と店内コードの両方を持つ商品もある）、復元の前の値の 1 組 `previous`（71 MNT-01-D14。採れなければ `null`）を持つ。
 
-同じ一覧を、設定 `restore_missing_products` に同じ形の JSON で残す。復元のほかでは書かない。設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。画面は一覧のキーを `create_product` の `reregister` に渡して、消えた商品を入れ直す（[30](30-biz-product-service.md) §4.2 手順 3）。一覧から 1 行を外す command は、キーだけを受ける形で、復元の画面をつなぐ PR が作る。
+同じ一覧を、設定 `restore_missing_products` に同じ形の JSON で残す。復元のほかでは書かない。設定の更新（`upsert_setting`）は、この key を断る（[38](38-biz-system-service.md) §38.3）。画面は一覧のキーを `create_product` の `reregister` に渡して、消えた商品を入れ直す（[30](30-biz-product-service.md) §4.2 手順 3）。入れ直す行と入れない行をまとめて 1 回で決める command は、復元の画面をつなぐ PR の次の PR が作る。
 
 `RestorePreviousProduct`（復元の前の値の 1 組。TD-1284・TD-1285・TD-1288・TD-1292、71 MNT-01-D14。登録し直す画面が欄に入れる。`is_discontinued` は欄に入れず、一覧が伝える）:
 
@@ -336,6 +356,7 @@ fn restore_backup(
 **一覧の行の形の決まり**（71 MNT-01-D14。この段落が正本で、読む所は写しを持たない）: `restore_missing_products` に保存する行は、型（`RestoreMissingProduct`・`RestorePreviousProduct`・`RestorePreviousStockRange`）の定義が挙げる欄を、入れ子の中まで全部持つ。値が無い欄は `null` を書き、欄を省かない。`stock_range` が値の行は `low <= stock_quantity <= high` を満たす（`low <= high` は products の CHECK〈[master-tables](../db-design/master-tables.md)〉、代表の値が範囲の内にあることは 31 の `DerivedStock` が保つ並び〈写しの値は、範囲を作る選び方の 1 つ。ADR SPEC-STK-CNT-D2〉。両端が等しい範囲は正しい）。書く所（71 §71.7 手順 2a）は、この並びに合わない 1 組と、読めない欄のある 1 組を書かず、その商品のキーと店内コードは残す。読む所（71 §71.7 の手順 2a・6a と画面）は、欄が 1 つでも欠けた行と、この並びに合わない行を「行の形が違う」として扱い、`null` と読み替えず、並びを入れ替えて読まない。必須の欄の集合は型の定義（Rust の型と、その生成物の `bindings.ts`）の 1 か所から決まる。読む所が欄の名を持つときは、型の定義と食い違えば compile か試験が落ちる形にし、欄を名指しで 1 つずつ見る検査（欄を足したときの足し忘れが黙って通る形）にしない。形が違う行を見つけたら、復元は記録を残してその一覧を引き継がずに続け（71 §71.7）、画面は読取りの失敗を出す。
 
 **処理ステップ**:
+0. `request_id` が、最後に受けた番号と同じなら、下を動かさずに、持っている結果を返す（71 MNT-01-D19）
 1. `app_handle.path().app_data_dir()` でapp_data_dirを取得
 2. `db_path = app_data_dir.join("inventory.db")`（ファイルパス。ディレクトリではない）
 3. DB Mutexのロックを取得
@@ -361,7 +382,9 @@ PR #164 以降、この文書の command はすべて `#[specta::specta]` を付
     cmd::settings_cmd::list_log_operation_types,
     cmd::settings_cmd::create_backup,
     cmd::settings_cmd::get_auto_backup_failure,
+    cmd::settings_cmd::get_backup_screen_state,
     cmd::settings_cmd::list_backups,
+    cmd::settings_cmd::list_medium_backups,
     cmd::settings_cmd::get_effective_backup_dir,
     cmd::settings_cmd::inspect_backup,   // §43.8.5、#[tauri::command(async)]
     cmd::settings_cmd::prepare_offsite_medium,     // §43.8.2・§43.8.4・§43.8.6〜§43.8.8 も #[tauri::command(async)]
