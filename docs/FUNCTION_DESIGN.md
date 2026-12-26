@@ -79,6 +79,7 @@
 - [CMD-10/11部分: 棚卸し・整合性コマンド群](function-design/42-cmd-sales-stocktake.md) — CMD-10 は棚卸し、CMD-11 は整合性の検査と修正。
 - [CMD-02〜05: 入出庫コマンド群 / CMD-06: 在庫照会コマンド群](function-design/44-cmd-inventory.md) — 入庫/廃棄/振替(create/list), 在庫照会(detail/low_stock/movements)
 - [CMD-11残り: 設定・ログ・バックアップコマンド群](function-design/43-cmd-settings-log.md) — settings CRUD, list_logs（UI-11c-D2/D3 期間拡張）, list_log_operation_types（新規、UI-11c-D4）, backup/restore
+- [CMD-14・BIZ-11・IO-12・IO-13: レジとの接続（鍵・店舗・通信の部品）](function-design/45-cmd-register-link.md) — D-194 の L1。画面は 2 本目でつなぐ
 
 ### 記録と取消
 

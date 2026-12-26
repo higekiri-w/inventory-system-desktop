@@ -2,10 +2,13 @@
 
 use std::path::Path;
 
+pub(crate) mod clipboard;
 pub mod product_csv_importer;
 pub mod register_document;
 pub mod register_item;
 pub(crate) mod removable_drive;
+pub(crate) mod secret_store;
+pub(crate) mod square_api;
 
 /// レジの SD の機種の folder（drive 直下からの 2 つの要素）。控えを SD の上に書かない守り（71 MNT-01-D10、
 /// D-114）が使う。要素ごとに `join` し、区切りを含む 1 つの文字列にしない
