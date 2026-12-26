@@ -80,9 +80,11 @@ it("CSS は、足した所を除いて下絵のまま", () => {
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
   );
   expect(page.match(/<style|<link/g)).toHaveLength(1);
+  // 保存のたびにちらつかせない（UI-WRITE-D5）
+  expect(css(page)).toContain("\n  [inert] { opacity: .45; transition: opacity 0s .5s; }");
 });
 
-it("command を呼ぶのは data/load.ts だけで、見本を読むのは検査だけ", () => {
+it("command を呼ぶのは data/ の決まった file だけで、見本を読むのは検査だけ", () => {
   // 検査の版は、裏側が無いので、口を持たない
   expect(fs.readFileSync(app, "utf8")).not.toContain("__TAURI");
   // command の口は、bindings も @tauri-apps/api も、この名のどれかを通る。開発の時だけ動く分岐も、本文で見つける
@@ -95,7 +97,7 @@ it("command を呼ぶのは data/load.ts だけで、見本を読むのは検査
       .readdirSync(src, { recursive: true, encoding: "utf8" })
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
-  expect(uses(call)).toEqual(["ui/data/load.ts"]);
+  expect(uses(call).sort()).toEqual(["load", "regist", "send"].map((f) => `ui/data/${f}.ts`));
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });
 

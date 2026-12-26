@@ -242,7 +242,9 @@ async function run(open, resize, fields, tell) {
     for (const e of d.querySelectorAll("main[id], dialog[id]")) built.add(e.id);
     const css = "input, select, button, .pane h2, dialog h2, dialog thead th"; // 窓は、題と列で見分ける
     const names = [...at.querySelectorAll(css)].filter(shown);
-    const told = [...at.querySelectorAll("p, .ng")].filter(shown); // 知らせは、字でも見分ける
+    const told = [...at.querySelectorAll("p, .ng"), ...d.querySelectorAll("#lost > *")].filter(
+      shown,
+    ); // 知らせは、字でも見分ける
     const key = [
       where,
       ...new Set(names.map((e) => (/^(H2|TH)$/.test(e.tagName) ? e.textContent : nameOf(e)))),

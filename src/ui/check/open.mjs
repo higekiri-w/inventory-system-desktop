@@ -34,6 +34,7 @@ export async function open(scene = "", edit = (js) => js) {
     press: (id, text) => {
       const b = button($(id), text);
       assert.ok(b && shown(b) && !b.disabled, `見えて押せるボタンが無い: ${text}`);
+      assert.ok(!b.closest("[inert], fieldset[disabled]"), `止めてある所のボタン: ${text}`);
       click(b);
     },
     row: (id, text) =>

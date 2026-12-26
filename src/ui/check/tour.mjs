@@ -222,6 +222,8 @@ const PATHS = [
     "#cdlg #cgo",
   ],
   [N("take"), "#tq ← ない商品", "[data-treg]"],
+  // 保存できず（check/sample/back.ts）、やめる
+  [N("vendor"), "[data-act=vadd]", "[data-vn] ← 失敗の見本", "[data-act=vsave]", "#lostgo"],
   [
     N("take"),
     "#tzerob",

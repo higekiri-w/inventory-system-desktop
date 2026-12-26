@@ -1485,7 +1485,7 @@ export type Supplier = {
 	created_at: string,
 };
 
-// UI-15 一覧用の取引先と利用件数。
+// 取引先と利用件数。
 export type SupplierWithUsage = {
 	id: number,
 	name: string,

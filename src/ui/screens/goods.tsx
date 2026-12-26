@@ -26,7 +26,7 @@ import {
   unmove,
 } from "../data/goods";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
-import { houseOf } from "../data/regist";
+import { dealer, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
 import {
@@ -225,7 +225,7 @@ export function shown(g = $("ngone").value): Item[] {
   const f = found().filter(
     (i) =>
       goneOk(i, g) &&
-      (!house || (houseOf(i.supplier) || "直接") === house) &&
+      (!house || dealer(i.supplier) === house) &&
       (!maker || plain(i.supplier).includes(plain(maker))) &&
       (!dept || deptName(i) === dept) &&
       (!stock || (stock === "low" ? few(i) : soldOut(i))) &&
@@ -266,7 +266,7 @@ export function narrow(): void {
   const one = (v: string[]) => [...new Set(v)].filter(Boolean);
   const [house, dept] = [$("nhouse").value, $("ndept").value];
   lists = {
-    house: one(all().map((i) => houseOf(i.supplier) || "直接")),
+    house: one(all().map((i) => dealer(i.supplier))),
     dept: one(all().map(deptName)),
     maker: one(all().map((i) => i.supplier)),
   };
@@ -1040,7 +1040,7 @@ function Facts({ i }: { i: Item }) {
   if (i.once) v.push(["いつもの原価", `${i.once.cost}円`]);
   if (!i.gone && !i.sale && on("list")) v.push(["知らせる数", ruleText(i)]);
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
-  if (on("house")) v.push(["問屋", houseOf(i.supplier) || "直接"]);
+  if (i.supplier) v.push(["問屋", dealer(i.supplier)]);
   const no = (t: string) => <span className="jan">{t}</span>;
   v.push([inst(i.no) ? "店内コード" : "JAN", no(i.no)]);
   if (i.inst) v.push(["店内コード", no(i.inst)]);
@@ -1478,7 +1478,7 @@ const Sel = ({
 function Names({ id, label, of }: { id: string; label: string; of: "house" | "dept" }) {
   narrowView.useKey();
   return (
-    <Sel id={id} label={label} off={of === "house" && !on("house")}>
+    <Sel id={id} label={label}>
       {lists && <option value="">すべて</option>}
       {lists?.[of].map((n) => (
         <option key={n}>{n}</option>
@@ -1622,7 +1622,7 @@ export const Goods = () => (
         <Sel id="gsort" label="並び">
           <option value="name">名前の順</option>
           <option value="low">在庫が少ない順</option>
-          {on("house") && <option value="house">問屋ごと</option>}
+          <option value="house">問屋ごと</option>
           {on("list") && <option value="fold">色違いをまとめる</option>}
         </Sel>
       </div>

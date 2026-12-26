@@ -89,11 +89,7 @@ const SCENES = [
     nav("取引先");
     merge();
     press("vpane", "この名前に直す");
-    try {
-      press("vpane", "まとめたのを取り消す");
-    } catch {
-      // 下絵は、戻す物が無いので例外で止まり、画面は変わらない
-    }
+    press("vpane", "まとめたのを取り消す");
     nav("取引先");
     merge();
     put($("vpane").querySelector("[data-vr]"), "");
