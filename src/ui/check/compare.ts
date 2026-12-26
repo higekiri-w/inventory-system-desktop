@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const here = import.meta.dirname;
 const root = path.join(here, "../../..");
-const mock = path.join(here, "mock/nimotsu-45.html");
+const mock = path.join(here, "mock/nimotsu-46.html");
 
 /** アプリの画面を 1 つの HTML にまとめる */
 export async function build(app: string, env = {}) {

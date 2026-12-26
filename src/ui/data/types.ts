@@ -162,16 +162,6 @@ export interface Backup {
   at: string;
   why: string;
 }
-/** バックアップから戻して消えた記録の 1 件 */
-export interface Lost {
-  kind: string;
-  day: string;
-  title: string;
-  rows: [string, string][];
-  d?: Delivery;
-  ms: [Item, Move][];
-  done?: string;
-}
 /** レジの商品と、店の商品の組 */
 export interface Link {
   q: { name: string; no: string; price: number };

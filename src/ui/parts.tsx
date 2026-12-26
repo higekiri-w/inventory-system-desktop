@@ -46,7 +46,7 @@ export function view() {
 export const Shut = ({ id, title, children }: { id: string; title: string; children: string }) => (
   <main id={id} className="split one" hidden>
     <div className="left">
-      <div className="shut">
+      <div className="shutpage">
         <h2>{title}</h2>
         <p>{children}</p>
       </div>
@@ -333,8 +333,8 @@ export const Table = ({ heads, rows }: { heads: string[]; rows: [string, ...Reac
   );
 export const Slim = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="slim">
-    {rows.map(([a, b]) => (
-      <div key={a}>
+    {rows.map(([a, b], k) => (
+      <div key={k}>
         <dt>{a}</dt>
         <dd>{b}</dd>
       </div>

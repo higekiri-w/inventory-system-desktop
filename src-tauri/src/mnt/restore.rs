@@ -775,6 +775,7 @@ fn restore_backup_with_ops(
         let instore = (|| {
             let tx = conn.transaction()?;
             let carried = carry_instore_record(&tx, current_instore)?;
+            db::system_repo::upsert_setting(&tx, db::system_repo::RESTORED_BACKUP_KEY, "")?;
             tx.commit()?;
             Ok::<_, DbError>(carried)
         })()
@@ -2644,12 +2645,14 @@ mod tests {
 
     #[test]
     fn test_restore_numbering_req901_write_failure_recovers_current_db() {
-        // REQ-901: 次の番号か、消えた商品の一覧を書けなければ、復元を成功にせず元の DB へ戻す
+        // REQ-901: 次の番号か、消えた商品の一覧か、戻した後のバックアップの印を書けなければ、復元を成功にせず元の DB へ戻す
         for trigger in [
             "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(ABORT, 'x'); END",
             "BEFORE UPDATE ON instore_code_sequence BEGIN SELECT RAISE(IGNORE); END",
             "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(ABORT, 'x'); END",
             "BEFORE INSERT ON app_settings WHEN NEW.key = 'restore_missing_products' BEGIN SELECT RAISE(IGNORE); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restored_backup' BEGIN SELECT RAISE(ABORT, 'x'); END",
+            "BEFORE INSERT ON app_settings WHEN NEW.key = 'restored_backup' BEGIN SELECT RAISE(IGNORE); END",
         ] {
             let (dir, path, mut conn) = csv_store();
             conn.execute_batch(&format!("CREATE TRIGGER fail {trigger};")).unwrap();
@@ -2762,7 +2765,7 @@ mod tests {
 
     #[test]
     fn test_restore_req903_backup_before_base_version_is_refused() {
-        // REQ-901 / REQ-903: 起点より前の版（前の起点の 32）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
+        // REQ-901 / REQ-903: 起点より前の版（前の起点の 33）の控えは断り、今の DB へ戻る。控えの file も、今の DB の
         // 全部の表も変えない
         let (dir, db_path, conn) = csv_store();
         seed_every_table(&conn);
@@ -2772,7 +2775,7 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-                 INSERT INTO schema_versions VALUES (32, '2026-12-01T00:00:00');
+                 INSERT INTO schema_versions VALUES (33, '2026-12-01T00:00:00');
                  CREATE TABLE products (product_code TEXT PRIMARY KEY);
                  CREATE TABLE operation_logs (created_at TEXT);
                  CREATE TABLE app_settings (key TEXT);",
@@ -2783,7 +2786,7 @@ mod tests {
         assert!(crate::mnt::backup::inspect_backup(&old).is_err());
         match restore_backup(conn, &old, &db_path) {
             Err(RestoreError::Recovered(message)) => {
-                assert!(message.contains("データの版: 32"), "{message}")
+                assert!(message.contains("データの版: 33"), "{message}")
             }
             other => panic!("Recovered を期待: {:?}", other.map(|_| ())),
         }

@@ -10,7 +10,6 @@ import { bills, days, daysLeft, past, sneed, today } from "../data/sales";
 import { ICON, SearchBox, Svg, mark, view } from "../parts";
 import { $, NAV, dname, focusIn, have, rtitle, rval, yen } from "../shared";
 import { S } from "../state";
-import { rrest } from "./backup";
 import { kfull } from "./bulk";
 import { isLow } from "./config";
 import { ineeds, inowText, iready } from "./file";
@@ -162,12 +161,6 @@ function halfway(): Rows {
       p: `リストの${xsum(xrows)}商品を、まだ変えていません。`,
       go: "reprice",
       label: "売価の一括変更を続ける",
-    },
-    rrest() > 0 && {
-      t: "バックアップから戻した後",
-      p: `入れ直すか決める記録が${rrest()}件あります。`,
-      go: "backup",
-      label: "入れ直す記録を続ける",
     },
   ];
 }

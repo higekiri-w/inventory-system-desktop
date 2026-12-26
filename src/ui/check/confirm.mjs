@@ -74,12 +74,6 @@ const receiving = () => {
   nav("仕入れ");
   row("blist", "12月22日");
 };
-const restore = () => {
-  nav("バックアップ");
-  row("ulist", "12月20日");
-  press("upane", "この時点に戻す");
-  press("upane", "12月20日に戻す");
-};
 /** 棚卸しで数える */
 const count = (name, n) => {
   nav("棚卸し");
@@ -147,7 +141,7 @@ const edit = (name, id, v) => {
 const rename = (name, jan) => edit(name, "rjan", jan);
 /** 値札のボタンを押す。why があれば窓で止まり、無ければそのまま決まる */
 const tag = (why) => {
-  press("pane", "値札を替えた");
+  press("pane", "値札を貼った");
   eq($("cdlg").open, !!why);
   if (!why) return;
   left(1);
@@ -208,7 +202,7 @@ const SCENES = {
     // 下の帯のボタンが増えたら、窓を出すかを決めて、ここに足す
     const foot = [...d.querySelectorAll("main > footer > button:not([data-go])")].map((b) => b.id);
     const asks = ["go", "ggo", "tgo", "igo", "xgo", "kgo", "lgo"];
-    const free = ["bundo", "sback", "sgo", "rgo", "wpaper", "ugo", "pback", "pprint"];
+    const free = ["sback", "sgo", "rgo", "wpaper", "ugo", "pback", "pprint"];
     eq(foot.toSorted(), [...asks, ...free].toSorted());
     receiving();
     const was = $("box").innerHTML;
@@ -222,7 +216,7 @@ const SCENES = {
     });
     d.dispatchEvent(new w.Event("twice"));
     left(1);
-    eq(d.activeElement, $("cdlgt"));
+    assert.ok(d.activeElement === $("cdlgt"));
     eq(named("year"), ["伝票の日付は、12月20日までですか"]);
     eq(stops(), ["year yes", "year no", "clst", "cstop"]);
     assert.ok($("clst").getAttribute("aria-label"));
@@ -311,7 +305,7 @@ const SCENES = {
     assert.match(text("pane"), /コットン糸 赤44/);
     press("pane", "この仕入れを取り消す");
     eq(rows(), was);
-    eq(d.activeElement, $("go"));
+    assert.ok(d.activeElement === $("go"));
     look("go", 1); // 決めた後は、数えたかを聞き直す
     click($("go"));
     say(0, "yes");
@@ -375,18 +369,6 @@ const SCENES = {
     left(1);
     say(0, "yes");
     click($("cgo"));
-    restore(); // どの仕入れも、入れる前の数に戻る
-    eq([red, "コットン糸 白", "Dカン 15mm 10個入り"].map(stock), ["1玉", "5玉", "0袋"]);
-    nav("仕入れ");
-    row("blist", "12月19日");
-    assert.match(text("will"), /＋1点1商品/); // もう数えた分も、まだ入れていない形に戻る
-    nav("バックアップ"); // 1 回の「入れ直す」の中の順は変わらない
-    press("upane", "入れ直す");
-    eq(history(), [
-      ["−2", "1"],
-      ["＋1", "2"],
-      ["＋2", "1"],
-    ]);
   },
   /** 仕入れで打った売価。値札のボタンを押したときに、今の売価と原価に比べる */
   price() {
@@ -402,7 +384,7 @@ const SCENES = {
     }
     type(500); // 同じ金額なら、レジは変わらない
     tag();
-    assert.match(text("pane"), /値札を500円に替えました/);
+    assert.match(text("pane"), /値札を500円にしました/);
     press("pane", "選び直す");
     press("pane", "売価を変える");
     for (const [v, t] of [
@@ -428,7 +410,7 @@ const SCENES = {
     tag(/今の2倍/);
     click($("cstop"));
     type(1000);
-    press("pane", "値札を替えた");
+    press("pane", "値札を貼った");
     left(0);
     click($("cstop"));
     priced(white, 500); // 決めるまで、商品もレジも変わらない
@@ -446,7 +428,7 @@ const SCENES = {
     click($("cstop"));
     type(999); // 打ち直せば、窓を出さずに決まる
     tag();
-    assert.match(text("pane"), /値札とレジを999円に替えました/);
+    assert.match(text("pane"), /値札とレジを999円にしました/);
     priced(white, 999);
     // 「在庫に入れる」では、売価の変更は見せず、今の売価が原価より安い商品だけを止める
     at("青");
@@ -591,7 +573,7 @@ const SCENES = {
     at("ファスナー");
     type(160);
     tag();
-    told(/値札とレジを160円に替えました/);
+    told(/値札とレジを160円にしました/);
     priced(zip, 160);
     // 数を足してもう一度入れても、決めた売価は聞かない
     at("ファスナー");
@@ -604,7 +586,7 @@ const SCENES = {
     tag(/^売価が今の10倍/);
     ok();
     click($("cgo"));
-    told(/値札とレジを1600円に替えました/);
+    told(/値札とレジを1600円にしました/);
     // 替えた後にまた打っても、「在庫に入れる」では何も言わず、商品は替えた売価のまま
     press("pane", "選び直す");
     change(160);
@@ -629,7 +611,7 @@ const SCENES = {
     // ほかの画面で決め直しても、仕入れの文は、その行で決めた売価を言う
     sell(zip, 520);
     at("ファスナー", "さくら手芸");
-    told(/値札とレジを160円に替えました/);
+    told(/値札とレジを160円にしました/);
     // 打った後に、商品の画面か一括変更で決め直したら、決め直した売価と比べる
     for (const [v, set] of [
       [150, () => sell(zip, 150)],
@@ -675,7 +657,7 @@ const SCENES = {
     told(/売価520円/);
     change(1000);
     tag();
-    told(/値札とレジを1000円に替えました/);
+    told(/値札とレジを1000円にしました/);
     // つながらない間は、違う金額でも同じ金額でも、レジも替えたとは言わない
     conf("レジとのつながり", "見本：つながらないとき");
     for (const v of [1000, 1100]) {
@@ -683,7 +665,7 @@ const SCENES = {
       press("pane", "選び直す");
       change(v);
       tag();
-      told(new RegExp(`値札を${v}円に替えました`));
+      told(new RegExp(`値札を${v}円にしました`));
     }
     priced("コットン糸 白", 1100, "1000円のまま");
     conf("レジとのつながり", "見本：つながった");
@@ -773,13 +755,6 @@ const SCENES = {
     eq([$("cdlg").open, $("lost").hidden, $("xdone").hidden], [false, true, false]);
     press("xdone", "取り消す");
     look("xgo", 1); // 決めた後は、前の印を使わない
-    // 戻した後も、前の印を使わない
-    click($("xgo"));
-    ok();
-    click($("cstop"));
-    restore();
-    nav("売価の一括変更");
-    look("xgo", 1);
   },
   /** 売価が空の商品の一括変更。比べる売価が無いので、原価とだけ比べる */
   blank() {

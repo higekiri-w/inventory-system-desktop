@@ -7,6 +7,9 @@ use super::{DbConnection, DbError};
 use crate::constants::PAGINATION_MAX_PER_PAGE;
 use rusqlite::OptionalExtension;
 
+/// 戻した後のバックアップの印（71 MNT-01-D17）。空の文字は「戻した。戻した後の 1 本は、まだ」、ほかはその 1 本の名
+pub(crate) const RESTORED_BACKUP_KEY: &str = "restored_backup";
+
 // ---------------------------------------------------------------------------
 // 型定義
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 import { Fragment, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { openBox, select } from "../box";
 import { kept, type Kept, type Win } from "../confirm";
-import { addLine, deliveries, ln } from "../data/box";
+import { addLine, ln } from "../data/box";
 import { DEPTS } from "../data/config";
 import { addItem, all, depts, newItem, saveDept, topDept } from "../data/goods";
 import { priceStop } from "../data/price";
@@ -140,10 +140,6 @@ export const kadd = (d: Delivery, jan = "", name = ""): void => {
   if (jan || name) push({ ...blank(), jan, name });
   else kdraw();
   focusCell(jan || name ? last() : 0, jan ? "name" : "jan");
-};
-/** バックアップから戻した後。元の仕入れがもう無ければ、仕入れへは足さない */
-export const forget = (): void => {
-  if (S.kfrom && !deliveries.includes(S.kfrom)) S.kfrom = null;
 };
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
