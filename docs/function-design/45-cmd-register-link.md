@@ -1,7 +1,7 @@
 # レジとの接続（鍵・店舗・通信の部品）
 
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
-> **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-215](../decision-log.md)
+> **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-216](../decision-log.md)
 > **状態**: 設計済み・未実装
 
 ## 45.1 持つもの

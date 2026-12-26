@@ -2168,7 +2168,7 @@ Use concise ADR-style entries.
 - Compatibility: 列と型の名前（`product_code`）は変えない。DB は起点の版 33 で作り直し、版 32 までの DB と控えは開けない（D-201）。操作ログの `product_import` は、新しく書かない。
 - Revisit: 据え置きの端末で、同じ JAN の色を選べないと分かったとき（同じ JAN の商品にも店内コードを付ける。替えるのは [30](function-design/30-biz-product-service.md) §4.3 の `settle_number` だけ）。`24` の番号をスキャナーで読めないと分かったとき（ADR の P1）。
 
-## D-215: Square とは、店のアプリの本番の鍵を 1 回貼ってつなぐ（2026-12-26）
+## D-216: Square とは、店のアプリの本番の鍵を 1 回貼ってつなぐ（2026-12-26）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-1931・TD-1932。Plan Packet `docs/plans/2026-12-26-register-link.md`）
 - Decision:

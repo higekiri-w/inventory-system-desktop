@@ -86,7 +86,7 @@ repo の現物で確かめた（2026-10-17、`src-tauri/tauri.conf.json`・`.git
 
 ### Square につなぐ
 
-設定の画面に鍵を貼る欄が入った版（[45](function-design/45-cmd-register-link.md)）から行う。店の PC で、店の Square のアカウントを持つ人がする。鍵は店の Square の全部の操作ができるので、紙・メール・写真に残さず、ほかの人に渡さない（[D-215](decision-log.md)）。
+設定の画面に鍵を貼る欄が入った版（[45](function-design/45-cmd-register-link.md)）から行う。店の PC で、店の Square のアカウントを持つ人がする。鍵は店の Square の全部の操作ができるので、紙・メール・写真に残さず、ほかの人に渡さない（[D-216](decision-log.md)）。
 
 1. Windows の「設定 → システム → クリップボード」を開き、「デバイス間のクリップボードの履歴」（Windows 10 では「デバイス間での同期」）をオフにする。鍵をコピーする前に切らないと、ほかの PC にも鍵が渡る。
 2. ブラウザーで Square の Developer Console（`https://developer.squareup.com/apps`）に、店のアカウントで入る。店のアプリが無ければ 1 つ作る。

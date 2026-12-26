@@ -22,7 +22,7 @@ Goal Invariant:
 
 ### 最小完了条件
 
-つなぎ方は、店のアプリの本番の鍵を 1 回貼る形に決まった（owner の決定、repo 外の回答台帳 TD-1932、[D-215](../decision-log.md)）。
+つなぎ方は、店のアプリの本番の鍵を 1 回貼る形に決まった（owner の決定、repo 外の回答台帳 TD-1932、[D-216](../decision-log.md)）。
 
 鍵を 1 回貼って店舗を確かめると、アプリを閉じても PC を再起動しても、貼り直さずに同じ店舗へつながる。商品を送る処理（L3）と会計を読む処理（L4b）は、確かめ済みの店舗にだけ話す部品を 1 つ受け取る。
 
@@ -71,9 +71,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 退けた手段: `keyring` crate（`windows-sys` で足りる）、`ureq`（同じ役の crate が 2 つになる）、WinHTTP を直に呼ぶ（unsafe が増え、Linux で試せない）、`tauri-plugin-http`（画面から通信できるようになる）、`tauri-plugin-clipboard-manager`（依存が増え、比べてから消すまでを 1 続きにできない）、鍵を暗号化した file（自分で守る file が増え、控えに混ざる道ができる）。
 
-文書: 45、ADR の D10・P5・L1・X85〜X87 と Square の挙動の表の認証の行、decision-log の D-215、ARCHITECTURE、38 §38.3、70、app_settings の節、[配布の手順書](../msi-distribution-runbook.md)、Plans。
+文書: 45、ADR の D10・P5・L1・X85〜X87 と Square の挙動の表の認証の行、decision-log の D-216、ARCHITECTURE、38 §38.3、70、app_settings の節、[配布の手順書](../msi-distribution-runbook.md)、Plans。
 
-**L3a とのつながり**: 商品を送る芯（L3a）が先に main に入る。同じ ADR を直すので、L3a が触る X9・X81 と、その隣の X84 は、この PR では変えていない。L3a が入った後の取込みで、3 行の開始条件の「P5 と認証方式の判断」を「L1（D-215）」に直す。開始条件の言葉だけで、決まりは変わらない。
+**L3a とのつながり**: 商品を送る芯（L3a）が先に main に入る。同じ ADR を直すので、L3a が触る X9・X81 と、その隣の X84 は、この PR では変えていない。L3a が入った後の取込みで、3 行の開始条件の「P5 と認証方式の判断」を「L1（D-216）」に直す。開始条件の言葉だけで、決まりは変わらない。
 
 **2 本目（画面）**: 画面から command を読む土台が main に入ってから始める。L3 と L4b は 2 本目を待たずに始められる。2 本目に渡す 1 文: 設定の「Squareにログインする」を、鍵を貼る欄（打った字を見せず、つながるか画面を離れたら空にする）と「確かめる」に替え、手順は配布の手順書の「Square につなぐ」とそろえる。コピーの中身を空にするのは `connect_register` がするので、画面は何もしない。
 
@@ -92,9 +92,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Design Readiness
 
-- 引用する設計正本: 45 の SPEC-LINK-D1〜D7 と §45.7、D-215、ADR の SPEC-SQ-D1・D3・D10・D11 と X9・X81・X84〜X87、[43](../function-design/43-cmd-settings-log.md) §43.7、[38](../function-design/38-biz-system-service.md) §38.3、[71](../function-design/71-mnt-backup.md) §71.4。
+- 引用する設計正本: 45 の SPEC-LINK-D1〜D7 と §45.7、D-216、ADR の SPEC-SQ-D1・D3・D10・D11 と X9・X81・X84〜X87、[43](../function-design/43-cmd-settings-log.md) §43.7、[38](../function-design/38-biz-system-service.md) §38.3、[71](../function-design/71-mnt-backup.md) §71.4。
 - 必要な設計成果物: この PR で直した（Scope の「文書」）。
-- plan にしかない durable な判断: 無い。方式は D-215、部品の決まりは 45 に在る。依存を選んだ理由はこの packet と PR に置く。
+- plan にしかない durable な判断: 無い。方式は D-216、部品の決まりは 45 に在る。依存を選んだ理由はこの packet と PR に置く。
 - 前提・制約と延期した gap:
   - 公式の 3 つの文（自分のアカウントだけの連携なら本番で使える、期限が無い、Partner developers は店に鍵を求めてはならない）は、原文の頁で確かめてある。残る不確かさは読み方で、店が自分のアプリを作って自分の PC に貼る形が 3 つ目に当たらない、というのは私たちの読みだ。Square に確かめた答えではない。違うと分かったら、45 §45.7 の道で移る。
   - 「Replace」で前の鍵がすぐ止まることは、公式のフォーラムの担当者の回答で、試していない。
