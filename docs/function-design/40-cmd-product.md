@@ -267,7 +267,7 @@ fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 wire contract: `list_suppliers_with_usage() -> Result<Vec<SupplierWithUsage>, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn list_suppliers_with_usage(
     state: State<AppState>,
