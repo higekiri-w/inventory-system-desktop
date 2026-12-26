@@ -8,7 +8,7 @@ const nav=n=>[...d.querySelectorAll("nav button")].find(b=>b.textContent===n).cl
 const names=()=>[...d.querySelectorAll("#list tr[data-name]")].map(r=>r.dataset.name), title=()=>$("gpane").querySelector("h2").textContent, bigt=()=>$("gpane").querySelector(".big").textContent;
 const act=a=>$("gpane").querySelector(`[data-act=${a}]`).click(), job=v=>inp($("gpane").querySelector("[data-job]"),v);
 // 仕入れで入れた数が「商品」に出る
-nav("商品"); assert.equal(names().length,16); assert.equal(d.activeElement===$("q"),true); nav("仕入れ"); $("blist").querySelector("[data-d] td").click(); $("go").click();yes($,1);
+nav("商品"); assert.equal(names().length,16); assert.equal(d.activeElement,$("q")); nav("仕入れ"); $("blist").querySelector("[data-d] td").click(); $("go").click();yes($,1);
 nav("商品"); assert.equal(names().length,16); inp($("q"),"こっとん 赤"); assert.deepEqual(names(),["コットン糸 赤"]); assert.equal(title(),"コットン糸 赤"); assert.equal(bigt(),"3玉"); assert.match($("gpane").textContent,/今日 仕入れた＋2/);
 // 番号と Enter、上下の矢印
 inp($("q"),"2900000000009"); key($("q"),"Enter"); assert.equal(title(),"かぎ針 4号"); inp($("q"),"かぎ針"); key($("q"),"ArrowDown"); console.log("矢印の後:",title(),names().join("/"));

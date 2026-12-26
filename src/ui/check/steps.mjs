@@ -183,7 +183,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   enter($("ipane").querySelector("[data-fprice]"));
   put($("ipane").querySelector("[data-fprice]"), 120);
   enter($("ipane").querySelector("[data-fprice]"));
-  assert.equal(d.activeElement === $("igo"), true);
+  assert.equal(d.activeElement, $("igo"));
   // ホームから開き直すと、取り込んだ後に商品へ移っても、道筋で CSV へ戻れる
   const goods = (name) => {
     click($("ibye"));
@@ -207,7 +207,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   row("ilist", "20cm 白");
   nav("商品を登録"); // もう決める物が無いので、「商品へ戻る」へ移る
   press("gpane", "CSVから取り込む");
-  assert.equal(d.activeElement === $("ibye"), true);
+  assert.equal(d.activeElement, $("ibye"));
 }
 {
   // 1つずつ登録で、もう店にある番号を「別の商品」にし、メーカーを Enter で選ぶ・足すのをやめる
@@ -835,7 +835,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("vpane").querySelector("[data-vn]"), "みどり糸店");
   press("vpane", "足す");
   press("trail", "ホーム"); // 足した後は、「取引先」が途中のものから消える
-  assert.equal($("todo").querySelector("[data-go=vendor]") === null, true);
+  assert.equal($("todo").querySelector("[data-go=vendor]"), null);
   nav("仕入れ");
   const receive = () => {
     click($("bnewbox"));
