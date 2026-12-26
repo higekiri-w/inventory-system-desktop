@@ -186,7 +186,7 @@ impl Shelf {
         Self::with(conn, products, load_items(conn, None)?)
     }
 
-    /// 答えを受けるときの、その 1 件だけ。大量に送る間、1 回ごとに全部を読まない
+    /// 答えを受けるときの、その 1 件だけ。大量に送る間、1 回ごとに全部を読まない。商品は、要るときに読む
     fn load_one(conn: &DbConnection, external_id: &str) -> Result<Self, BizError> {
         Self::with(conn, Vec::new(), load_items(conn, Some(external_id))?)
     }
@@ -391,11 +391,21 @@ impl Shelf {
     /// 今の値で候補になる組を、品の行に書き足す（D4）。後で値が変わっても、店が答えるまで消さない
     fn add_candidates(&mut self) {
         let found = View::new(self).find_candidates();
+        if found.is_empty() {
+            return; // まだ結んでいない品が無い
+        }
         for (external_id, product_codes) in found {
             if let Some(item) = self.items.get_mut(&external_id) {
                 item.candidates.extend(product_codes);
             }
         }
+        // 断られた作る送信は、送った値でも候補を探した後に消す。残すと、答えた後に送り直すかが、呼ぶ順で変わる
+        let held = View::new(self).held;
+        let held: HashSet<String> = held.into_iter().map(str::to_string).collect();
+        self.sends.retain(|code, attempt| {
+            let refused = attempt.target.is_none() && attempt.stopped == Some(Stopped::Refused);
+            !(refused && held.contains(code))
+        });
     }
 }
 
@@ -766,6 +776,9 @@ pub(crate) fn done(
         Answer::NotWritten(item) if attempt.target.is_some() => {
             shelf.saw(item);
             shelf.sends.remove(&product_code);
+            // 次の `next` に任せると、その前に回が終わったときに一致を忘れる
+            shelf.products = product_repo::list_register_products(&tx, Some(&product_code))?;
+            shelf.agree();
         }
         Answer::Refused if surely_not_written => shelf.stop(&product_code),
         Answer::NotSent if surely_not_written => {
@@ -826,9 +839,13 @@ pub(crate) fn links(conn: &DbConnection) -> Result<ItemLinks, BizError> {
     Ok(repo::list_links(conn)?)
 }
 
-pub(crate) fn differences(conn: &DbConnection) -> Result<Differences, BizError> {
-    let mut shelf = Shelf::load(conn)?;
-    shelf.add_candidates(); // 保存はしない。登録したばかりの商品も、次の `next` を待たずに出す
+/// 画面に出す物。新しい候補を保存する。画面に出した候補が、次に読む前の直しで消えると、もう 1 つ作る（D4）
+pub(crate) fn differences(conn: &mut DbConnection) -> Result<Differences, BizError> {
+    let tx = begin(conn)?;
+    let mut shelf = Shelf::load(&tx)?;
+    shelf.add_candidates();
+    shelf.save(&tx)?;
+    commit(tx)?;
     let view = View::new(&shelf);
     let mut found = Differences::default();
     for (external_id, item) in view.open() {
@@ -899,6 +916,12 @@ pub(crate) fn link(
     if item.product_code.is_some() || view.current.contains_key(product_code) {
         return Err(refused(
             "もう結んであります。画面を開き直して、もう一度確かめてください",
+        ));
+    }
+    if item.gone {
+        // 結ぶと外せず、後で届いた会計が、この商品に付く
+        return Err(refused(
+            "レジで消えた商品なので、結べません。画面を開き直して、もう一度確かめてください",
         ));
     }
     if !same_meter(product, &item.seen) {

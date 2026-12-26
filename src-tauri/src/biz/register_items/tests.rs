@@ -4,7 +4,7 @@ mod world;
 
 use super::judge::Verdict;
 use super::*;
-use serde_json::json;
+use serde_json::{json, Value};
 use world::{instore, number, values, Fate, Stuck, World, MINUTE};
 
 #[test]
@@ -218,7 +218,7 @@ fn test_register_items_req402_three_thousand_products_go_on_after_restart() {
     let last = last.unwrap();
     assert_eq!((last.send_key, last.step), (lost.send_key, lost.step));
     assert_eq!(created.len(), 3_001);
-    assert_eq!(differences(&conn).unwrap(), Differences::default());
+    assert_eq!(differences(&mut conn).unwrap(), Differences::default());
     println!(
         "next {calls} 回: 平均 {:?}、最大 {longest:?}",
         spent / calls
@@ -361,9 +361,9 @@ fn test_register_items_req402_judges_each_field() {
     w.calm(1);
     w.share("v001", false);
     w.rest();
+    assert_eq!(w.state("p"), "ask");
     let v = &w.reg["v001"].v;
     assert_eq!((v.name.as_str(), v.tax_rate.as_deref()), ("赤", Some("10")));
-    assert_eq!(w.state("p"), "ask");
 
     // 商品名の前後の空白は取る。中の空白は残る
     let mut w = World::empty();
@@ -372,10 +372,8 @@ fn test_register_items_req402_judges_each_field() {
     assert_eq!((w.state("p").as_str(), w.sends().len()), ("", 0));
     w.rename("p", "\u{3000}紅 糸 ");
     w.rest();
-    assert_eq!(
-        (w.reg["v001"].v.name.as_str(), w.state("p").as_str()),
-        ("紅 糸", "")
-    );
+    assert_eq!(w.reg["v001"].v.name, "紅 糸");
+    assert_eq!(w.state("p"), "");
 
     // 返った値が送った値と違えば、送った値を「一致した値」にしない。後で店に聞く
     for by_mark in [false, true] {
@@ -417,11 +415,9 @@ fn test_register_items_req402_rename_keeps_the_price_question() {
     w.calm(1);
     w.rename("p", "紅");
     w.rest();
+    assert_eq!(w.state("p"), "ask");
     let v = &w.reg["v001"].v;
-    assert_eq!(
-        (v.name.as_str(), v.price_yen, w.state("p").as_str()),
-        ("紅", Some(110), "ask")
-    );
+    assert_eq!((v.name.as_str(), v.price_yen), ("紅", Some(110)));
 
     // アプリが書いていない 120 円を、店がレジで付けた。アプリは 130 円。聞かずに上書きしない
     for lost in [false, true] {
@@ -453,6 +449,68 @@ fn test_register_items_req402_rename_keeps_the_price_question() {
     w.now += MINUTE;
     w.pull();
     assert_eq!((w.take(), w.state("p").as_str()), (None, "ask"));
+
+    // 送る前に、店がレジも 120 円に直していた。読み直した時に両方が 120 円だったので、次の `next` の前に
+    // 回が終わるか、アプリを閉じても、店がレジで 100 円へ戻した値を上書きしない
+    let base = |w: &World| -> Value { serde_json::from_str(&w.items()["v001"].base).unwrap() };
+    for between in ["次の送信を選ぶ", "回が終わる", "開き直す"] {
+        let mut w = World::sent();
+        w.reprice("p", 120);
+        w.replace("p");
+        let sending = w.take().unwrap();
+        w.shop_edit("v001", "price_yen", json!(120));
+        assert!(w.send(&sending, Fate::Ok));
+        assert_eq!(base(&w)["price_yen"], 120, "{between}");
+        match between {
+            "次の送信を選ぶ" => assert_eq!(w.take(), None),
+            "回が終わる" => {}
+            _ => w.reopen(),
+        }
+        w.shop_edit("v001", "price_yen", json!(100));
+        w.rest();
+        let shown = (w.at("v001"), w.state("p"));
+        assert_eq!(shown, (Some(100), "ask".to_string()), "{between}");
+        w.choose_now("p", Side::App).unwrap();
+        w.rest();
+        assert_eq!(w.at("v001"), Some(120));
+    }
+
+    // 店が結んだ後は、`next` が一致を記録する。次の読取りの前に直した名前を、聞かずに送る
+    let mut w = World::new();
+    w.add("p", "赤", 100, Some("J1"));
+    w.hand(values("赤", 100, None, None), Some("p"));
+    w.pull();
+    w.link("v001", "p").unwrap();
+    assert_eq!(base(&w), json!({}));
+    assert_eq!(w.take(), None, "JAN は店が選ぶ");
+    w.rename("p", "紅");
+    assert_eq!(body_of(&w.step(Fate::Ok)).name, "紅");
+    assert_eq!(w.reg["v001"].v.name, "紅");
+
+    // レジで色がまとまっている間に読み直した名前と税は、同じでも一致の記録に入れない
+    let mut w = World::new();
+    let grouped = ItemValues {
+        shared: true,
+        ..values("赤", 100, Some("J1"), Some("J1"))
+    };
+    w.hand(grouped, Some("p"));
+    w.pull();
+    w.add_as("p", "赤", 100, Some("J1"), 0, "10", false);
+    w.link("v001", "p").unwrap();
+    assert_eq!(w.take(), None, "売価の一致だけを記録する");
+    w.reprice("p", 120);
+    let sending = w.take().unwrap();
+    w.shop_edit("v001", "price_yen", json!(120));
+    assert!(w.send(&sending, Fate::Ok));
+    let expected = json!({"price_yen": 120, "jan": number("J1"), "sku": number("J1")});
+    assert_eq!(base(&w), expected);
+    w.rename("p", "紅");
+    w.set_tax("p", ProductTaxRate::Rate8);
+    w.share("v001", false);
+    w.rest();
+    assert_eq!(w.state("p"), "ask");
+    let v = &w.reg["v001"].v;
+    assert_eq!((v.name.as_str(), v.tax_rate.as_deref()), ("赤", Some("10")));
 
     // 100 円で作って返事を失い、130 円に直してから、印で結ぶ
     let mut w = World::empty();
@@ -758,7 +816,7 @@ fn test_register_items_req402_links_only_a_unique_match() {
         assert_eq!(w.live().len(), 2, "別の物なら作る");
     }
     // 番号も名前も違えば、候補でもない
-    let w = one(values("緑", 100, Some("J2"), None), None, Some("J1"));
+    let mut w = one(values("緑", 100, Some("J2"), None), None, Some("J1"));
     assert_eq!((w.live().len(), w.state("p").as_str()), (2, ""));
     // 単位が違えば、店が選んでも結ばない
     let meter = ItemValues {
@@ -998,28 +1056,69 @@ fn test_register_items_req402_candidate_stays_until_the_shop_answers() {
 }
 
 #[test]
+fn test_register_items_req402_refused_create_becomes_a_candidate() {
+    // REQ-402 / SPEC-RITEM-D4・D6 / T6: 断られた作成の行は、候補を残した時に消える。答えた後に送るかが、
+    // 間に `next` を呼んだかで変わらない
+    let begin = |fate: Fate, renamed: bool| {
+        let mut w = World::empty();
+        w.add("p", "赤", 100, Some("J1"));
+        w.step(fate);
+        if renamed {
+            w.rename("p", "紅"); // 名前が同じなのは、送った値だけになる
+        }
+        w.hand(values("赤", 500, None, None), None);
+        w.now += MINUTE;
+        w.pull();
+        assert_eq!(
+            w.items()["v001"].candidates,
+            "[\"p\"]",
+            "{fate:?} {renamed}"
+        );
+        w
+    };
+    for renamed in [false, true] {
+        let sent = [false, true].map(|by_next| {
+            let mut w = begin(Fate::Refused, renamed);
+            assert_eq!(w.sends().len(), 0, "断られた行は消える: {renamed}");
+            if by_next {
+                assert_eq!(w.take(), None);
+            }
+            w.set_only("v001");
+            let sending = w.take().expect("答えれば作る");
+            sending.step
+        });
+        assert!(matches!(sent[0], Step::Create(_)));
+        assert_eq!(sent[0], sent[1], "間に `next` を呼んだかで変わらない");
+        // 返事を待つ行と、在るか分からない行は消さない。届いているかもしれない
+        let mut w = begin(Fate::Gone, renamed);
+        assert_eq!(w.sends()["p"].stopped, None);
+        w.now += 8 * MINUTE;
+        assert_eq!(w.take(), None);
+        w.pull();
+        assert_eq!(w.sends()["p"].stopped.as_deref(), Some("unknown"));
+    }
+}
+
+#[test]
 fn test_register_items_req402_candidate_survives_edits_before_the_first_send() {
     // REQ-402 / SPEC-RITEM-D4・D8 / T6: まだ送っていない商品も、候補が出た後の直しで、候補から外れない
     let red = |jan: Option<&str>| values("赤", 100, jan, None);
-    let begin = |hand: ItemValues, by_next: bool| {
+    // 候補を初めに保存する関数ごとに見る。ほかの 2 つを先に呼ぶと、保存の漏れが隠れる
+    //（`World` の `state`・`counts`・`found` は `differences` を呼ぶ）
+    let begin = |hand: ItemValues, way: &str| {
         let mut w = World::new();
         w.hand(hand, Some("p"));
-        if by_next {
+        if way != "read" {
             w.pull();
         }
         w.add("p", "赤", 100, Some("J1"));
-        if by_next {
-            let shown = (w.state("p"), w.counts());
-            assert_eq!(shown, ("candidate".to_string(), (0, 0)), "登録の直後");
-            assert_eq!(
-                w.take(),
-                None,
-                "読んだ後に登録した商品は、送る物を選ぶ時に候補になる"
-            );
-        } else {
-            w.pull();
+        match way {
+            "read" => w.pull(),
+            "next" => assert_eq!(w.take(), None, "読んだ後に登録した商品も候補になる"),
+            _ => assert_eq!(w.counts(), (0, 0), "画面を開いた時に候補になる"),
         }
-        assert_eq!((w.state("p").as_str(), w.sends().len()), ("candidate", 0));
+        let saved = w.items()["v001"].candidates.clone();
+        assert_eq!((saved.as_str(), w.sends().len()), ("[\"p\"]", 0), "{way}");
         w
     };
     type Change = fn(&mut World);
@@ -1033,10 +1132,10 @@ fn test_register_items_req402_candidate_survives_edits_before_the_first_send() {
             w.restore(&old);
         },
     ];
-    for by_next in [false, true] {
+    for way in ["read", "next", "differences"] {
         for change in changes {
             for link in [true, false] {
-                let mut w = begin(red(None), by_next);
+                let mut w = begin(red(None), way);
                 change(&mut w);
                 w.rest();
                 assert_eq!((w.live().len(), w.state("p").as_str()), (1, "candidate"));
@@ -1059,7 +1158,7 @@ fn test_register_items_req402_candidate_survives_edits_before_the_first_send() {
                 name: "緑".to_string(),
                 ..red(Some("J1"))
             },
-            by_next,
+            way,
         );
         w.set_jan("p", "J2");
         w.rest();
@@ -1077,10 +1176,13 @@ fn test_register_items_req402_candidate_survives_edits_before_the_first_send() {
     w.hand(red(None), Some("p"));
     w.hand(red(None), None);
     w.pull();
-    let candidates = |w: &World| w.found().open_items.into_iter().map(|open| open.candidates);
-    assert_eq!(candidates(&w).collect::<Vec<_>>(), [["p"], ["p"]]);
+    let candidates = |w: &mut World| {
+        let open = w.found().open_items.into_iter();
+        open.map(|open| open.candidates).collect::<Vec<_>>()
+    };
+    assert_eq!(candidates(&mut w), [["p"], ["p"]]);
     w.link("v001", "p").unwrap();
-    assert_eq!(candidates(&w).collect::<Vec<_>>(), [Vec::<String>::new()]);
+    assert_eq!(candidates(&mut w), [Vec::<String>::new()]);
     // 結んである商品は、複製した品の候補にならない。複製を別の品に直した後は、答えを待たずに作り直せる
     let mut w = World::sent();
     let copy = ItemValues {
@@ -1161,6 +1263,27 @@ fn test_register_items_req402_link_settles_open_sales() {
     // 会計で使った品は外せない
     refused_with(w.unlink("v001"), "会計した記録がある");
     assert_eq!(w.current("p").as_deref(), Some("v001"));
+    // レジで消えた品には、古い画面からも結べない。後で届いた会計は、違う商品に付かない
+    let mut w = World::new();
+    w.add("p", "赤", 100, Some("J1"));
+    w.hand(values("赤", 100, None, None), None);
+    w.hand(values("赤", 100, None, None), Some("p"));
+    w.pull();
+    assert_eq!(w.found().open_items.len(), 2);
+    w.delete("v001", 0);
+    w.now += MINUTE;
+    w.pull();
+    refused_with(w.link("v001", "p"), "レジで消えた商品");
+    sold(&mut w, "v001");
+    assert_eq!(
+        (w.items()["v001"].product_code.as_ref(), product(&w)),
+        (None, None)
+    );
+    w.link("v002", "p").unwrap();
+    assert_eq!(
+        (w.current("p").as_deref(), product(&w)),
+        (Some("v002"), None)
+    );
     // 番号か印で結んだとき、作った返事を後から受けたとき
     for way in ["番号", "印", "返事"] {
         let mut w = World::empty();
@@ -1642,7 +1765,7 @@ fn test_register_items_req402_choice_uses_the_shown_values() {
         w.calm(1);
         w.choose_now("p", side).unwrap();
         w.rest();
-        let v = &w.reg["v001"].v;
+        assert_eq!(w.state("p"), "");
         let expected = match side {
             Side::App => values("赤", 100, Some("J1"), Some("J1")),
             Side::Register => ItemValues {
@@ -1650,7 +1773,7 @@ fn test_register_items_req402_choice_uses_the_shown_values() {
                 ..values("青", 110, Some("J2"), Some("J2"))
             },
         };
-        assert_eq!((v, w.state("p").as_str()), (&expected, ""));
+        assert_eq!(w.reg["v001"].v, expected);
     }
     // レジで JAN を消した。レジに合わせると、店内コードが付く
     let mut w = World::sent();
@@ -1879,9 +2002,9 @@ fn test_register_items_req402_fixed_operations_keep_the_rules() {
     w.pull();
     assert_eq!((w.owner["v001"].as_deref(), w.twin_count), (Some("q"), 1));
     // 全部の表の試験データも、照合が読める
-    let conn = crate::db::init_database(":memory:").unwrap();
+    let mut conn = crate::db::init_database(":memory:").unwrap();
     crate::db::test_support::seed_every_table(&conn);
-    let found = differences(&conn).unwrap();
+    let found = differences(&mut conn).unwrap();
     assert_eq!(found.open_items[0].candidates, ["2402000010016"]);
     // 乱数の回の見張りは、売価の問いが在っても、まだ届いていない改名を見逃さない
     let mut w = World::sent();
@@ -1892,6 +2015,30 @@ fn test_register_items_req402_fixed_operations_keep_the_rules() {
     let missed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.look_over()));
     assert!(missed.is_err());
     w.rest();
+    // 名前の問いが在っても、0 円の表示漏れを見逃さない
+    let mut w = World::empty();
+    w.add_as("p", "赤", 100, Some("J1"), 0, "10", false);
+    w.calm(1);
+    w.shop_edit("v001", "name", json!("青"));
+    w.reprice("p", 0);
+    w.calm(1);
+    let mut states = w.states();
+    assert_eq!(w.state("p"), "ask zero");
+    w.look_over_shown(&states);
+    states.get_mut("p").unwrap().remove("zero");
+    let look = std::panic::AssertUnwindSafe(|| w.look_over_shown(&states));
+    let missed = std::panic::catch_unwind(look).expect_err("見逃した");
+    let said = missed.downcast_ref::<String>().unwrap();
+    assert!(said.contains("違うのに出ない: p の price_yen"), "{said}");
+    // 売価そのものを店が選ぶなら、0 円は出なくてよい
+    let mut w = World::empty();
+    w.add_as("p", "赤", 100, Some("J1"), 0, "10", false);
+    w.calm(1);
+    w.shop_edit("v001", "price_yen", json!(110));
+    w.reprice("p", 0);
+    w.calm(1);
+    assert_eq!(w.state("p"), "ask");
+    w.look_over();
     // 店がレジだけの商品にしていない品と、結んだ品と、待つ送信が混ざっていても、数が合う
     let mut w = World::sent_all(&["p", "q", "r"]);
     w.rename("p", "p2");
