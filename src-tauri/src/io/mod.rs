@@ -3,10 +3,8 @@
 use std::path::Path;
 
 pub mod product_csv_importer;
-pub(crate) mod product_csv_store;
 pub mod register_document;
 pub(crate) mod removable_drive;
-pub mod report_csv_exporter;
 
 /// レジの SD の機種の folder（drive 直下からの 2 つの要素）。控えを SD の上に書かない守り（71 MNT-01-D10、
 /// D-114）が使う。要素ごとに `join` し、区切りを含む 1 つの文字列にしない

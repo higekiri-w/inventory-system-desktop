@@ -1,4 +1,4 @@
-## 22. CMD-10: 棚卸しコマンド群 / CMD-01 追加: 一括インポート / CMD-11 部分: 整合性チェック
+## 22. CMD-10: 棚卸しコマンド群 / CMD-11 部分: 整合性チェック
 
 ### 計数の置き場と在庫の求め直しの契約（D-118・D-203）
 
@@ -19,7 +19,7 @@
 
 - CMD は PC の今日（`today`、ローカルの日付）を BIZ へ渡す（[35](35-biz-stocktake-service.md) の新契約。BIZ は時計を読まない）。UI から today を受けない。`save_stock_count` の `business_date` は画面が数を受けた日で、今日と違えば BIZ が断る。
 - `Stocktake` は `id`・`started_at`・`start_count_id`・`replaces_id`・`status`・`completed_at`・`total_cost`・`base_date`。
-- `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品コード → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）・`shown`（見せた一覧。`preview_completion` の応答をそのまま渡す。商品ごとの選びもこの中の `changes` が運ぶ。CMD は落とさず既定値にも替えずに BIZ へ渡す）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked` と `confirmation_changed`。
+- `complete_stocktake` の入力は `stocktake_id`・`base_date`（基準日、`YYYY-MM-DD`）・`initial_stock_choices`（登録日が基準日より後の初期在庫の商品の選択。商品のキー → true = 評価に入れる、false = 外す。当たらない商品の選択は BIZ が使わない。D-167）・`shown`（見せた一覧。`preview_completion` の応答をそのまま渡す。商品ごとの選びもこの中の `changes` が運ぶ。CMD は落とさず既定値にも替えずに BIZ へ渡す）で、PC の今日は CMD が渡す。拒否は [40 の回復型](40-cmd-product.md) の `completion_blocked` と `confirmation_changed`。
 - get_stocktake_record は、終えたときに書いた明細、差し替えの前後、完了の後の差（35 の新契約の「完了」）を BIZ から透過する。
 - `run_integrity_check` / `fix_integrity` の command の署名は変えず、結果の型（`IntegrityMismatch`・`StockAdjustment`）は [36](36-biz-integrity-check.md) の新契約の 4 項目と `differing_fields` を透過する（75）。
 
@@ -209,59 +209,6 @@ CMD-10 の command は `get_active_stocktake`・`start_stocktake`・`reopen_stoc
 
 ---
 
-### 22.6 CMD-01 追加: 一括インポートコマンド
-
-40-cmd-product.md（5.4節）に以下のコマンドを追加する。
-
-#### preview_import
-
-**関数要求**: 商品マスタCSVのプレビューを返す
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-fn preview_import(
-    state: State<AppState>,
-    file_bytes: Vec<u8>,
-) -> Result<ImportPreview, CmdError>
-```
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得
-2. biz::product_service::preview_import(&conn, &file_bytes) を呼ぶ
-3. BIZ層が空ファイルを `ValidationFailed("ファイルが空です")` として拒否する
-4. Ok → ImportPreview を返す
-5. Err(BizError) → CmdError に変換
-
-#### commit_import
-
-**関数要求**: プレビュー済みの一括インポートを確定する
-
-**シグネチャ（Tauriコマンド）**:
-```
-#[tauri::command]
-fn commit_import(
-    state: State<AppState>,
-    valid_rows: Vec<ImportRow>,
-    overwrite_codes: Vec<String>,
-    external_numbers: String,
-) -> Result<ProductImportResult, CmdError>
-```
-
-`external_numbers` は入力がない場合も空文字を渡す必須引数（40 §5.4、TD-1352）。準備時の結果に依存せず、BIZ が30 §4.9に従い再検査する。
-
-未実装の別件 D-122 のみ、末尾に `old_jan_aliases: Vec<OldJanAliasAnswer>` を追加する。`old_jan_aliases` は、前の JAN の問い（[30](30-biz-product-service.md) BIZ-01-D9）に「ある」と答えた上書きの行の `{ product_code, old_jan }` の組（`OldJanAliasAnswer`、30 §4.8。`old_jan` は preview の `old_jan_question` の値をそのまま返す）。省略できる引数にはしない（UI は 1 つの build で常に送る。空の一覧が全て「ない」）。generated の呼出しは `commands.commitImport(validRows, overwriteCodes, externalNumbers, oldJanAliases)`。CMD は検査を持たず BIZ に渡すだけ（形の検査と commit の判定は BIZ の §4.9 手順 0b・2 e.）。error の型・field・message・回復は 30 §4.9.2 の判定表（J1〜J7）が持ち、CMD は既存の変換（§22.3 の `ValidationFailedAt` の行と、40 §5.3 の `ValidationFailed → "validation"`）でそのまま写す: `ValidationFailedAt { message, field }` は kind `validation` で field を保ち（現物 `src-tauri/src/cmd/mod.rs` の `impl From<BizError> for CmdError` の `field: Some(field)`、test `test_cmd_error_req205_from_validation_failed_at_preserves_field`）、`ValidationFailed` は kind `validation`・field null になる。field `"old_jan_aliases"` が付くのは判定表の J6 だけ（増える wire はこの field の値だけ）。
-
-確定の TX で行が割当の衝突に当たったときの error（kind `validation`、field null、最初に当たった行を名指す message で確定全体を戻す）と回復は [30](30-biz-product-service.md) §4.9 が持ち、CMD は既存の変換で写す。`ProductImportResult`の形は変えない。
-
-**処理ステップ**:
-1. state.db.lock() でDB接続を取得
-2. biz::product_service::commit_import(&mut conn, valid_rows, overwrite_codes, &external_numbers) を呼ぶ
-3. Ok → ProductImportResult を返す
-4. Err(BizError) → CmdError に変換
-
----
-
 ### 22.7 CMD-11 部分: 整合性チェックコマンド
 
 CMD-11 のうち、BIZ-07 に対応する2コマンドを本書に置く。
@@ -324,7 +271,7 @@ command は、lib.rs の `export_specta_bindings()` 内 `collect_commands![...]`
 
 ### 22.10 validation test contract
 
-CMD-01 `preview_import`、CMD-11 `fix_integrity` のvalidation / conversion
+CMD-01 `preview_product_csv`、CMD-11 `fix_integrity` のvalidation / conversion
 testは、`tauri::test::mock_builder`でmanaged `AppState`を構築し、対象のproduction
 command関数を呼ぶ。test内で `is_empty()`、閾値比較、mode変換、`CmdError`構築を
 再実装してはならない。

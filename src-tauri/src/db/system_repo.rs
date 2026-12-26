@@ -115,12 +115,13 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, DbError>
 /// 20-io-product-repo.md §2.8
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    conn.execute(
+    super::instore_code_repo::write_one_row(
+        conn,
+        "設定",
         "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3",
         rusqlite::params![key, value, now],
-    )?;
-    Ok(())
+    )
 }
 
 /// 操作ログをページング付きで取得する（第6段階追加）

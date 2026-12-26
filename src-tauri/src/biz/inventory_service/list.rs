@@ -21,7 +21,7 @@ use crate::db::{DbConnection, DbError, PaginatedResult};
 /// per_page の上限
 const MAX_PER_PAGE: u32 = 200;
 
-/// 在庫の履歴の検索語の長さの上限（44 §23.8 list_stock_history）。商品コードの上限と同じく UTF-16 code unit で数える
+/// 在庫の履歴の検索語の長さの上限（44 §23.8 list_stock_history）。UTF-16 code unit で数える
 const HISTORY_KEYWORD_MAX_LEN: usize = 100;
 
 /// ページパラメータのバリデーション
@@ -113,7 +113,7 @@ pub fn get_receiving_record(
                     i128::from(item.cost_price_centi),
                     item.quantity,
                     price_basis_quantity(item.stock_unit),
-                    &item.product_code,
+                    &item.product_name,
                 )?;
                 item.line_cost_centi = centi.to_string();
                 line_centis.push(centi);
@@ -149,7 +149,7 @@ pub fn get_disposal_record(
                     i128::from(item.cost_price_centi),
                     item.quantity,
                     price_basis_quantity(item.stock_unit),
-                    &item.product_code,
+                    &item.product_name,
                 )?;
                 item.line_loss_cost_centi = centi.to_string();
                 line_centis.push(centi);
@@ -1324,7 +1324,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_product_code_is_exact() {
-        // REQ-303 / AC3（T3）: 商品コードは完全一致。コードや名前の一部が重なる別の商品は出ない
+        // REQ-303 / AC3（T3）: 商品のキーは完全一致。キーや名前の一部が重なる別の商品は出ない
         let conn = setup_db();
         let target = seed_named_movement(&conn, "SH-3", "毛糸");
         seed_named_movement(&conn, "SH-30", "毛糸 赤");
@@ -1349,7 +1349,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_keyword_requires_every_word() {
-        // REQ-303 / REQ-103 / AC3（T4）: 空白（全角を含む）で分けた全部の語を含む商品だけ。語ごとに 5 列のどれかへ部分一致
+        // REQ-303 / REQ-103 / AC3（T4）: 空白（全角を含む）で分けた全部の語を含む商品だけ。語ごとに 4 列のどれかへ部分一致
         let conn = setup_db();
         let red = seed_named_movement(&conn, "SH-4A", "合太 毛糸 赤");
         let blue = seed_named_movement(&conn, "SH-4B", "合太 毛糸 青");
@@ -1367,7 +1367,9 @@ mod tests {
             ("　赤　毛糸 ", vec![("c", count), ("m", red)]),
             ("毛糸 MK-77", vec![("m", blue)]),
             ("青 49000", vec![("m", blue)]),
-            ("24000000 SH-4B", vec![("m", blue)]),
+            ("24000000 青", vec![("m", blue)]),
+            // 中の ID には当たらない
+            ("SH-4B", vec![]),
             ("赤 青", vec![]),
         ] {
             // 検索語があれば期間の始まりは無くてよい
@@ -1384,7 +1386,7 @@ mod tests {
             assert_eq!(result.total_count as usize, expected.len(), "{keyword}");
         }
 
-        // 商品コードと検索語は両方を満たす行だけ。別の商品の検索語なら 0 件
+        // 商品のキーと検索語は両方を満たす行だけ。別の商品の検索語なら 0 件
         let result = list_stock_history(
             &conn,
             &StockHistoryQuery {

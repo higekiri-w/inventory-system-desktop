@@ -142,12 +142,7 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              (1, '2026-12-06T09:00:00', 0, NULL, '2026-12-06T11:00:00', 'completed', 1501, '2026-12-06'),
              (2, '2026-12-07T09:00:00', 1, 1, NULL, 'in_progress', NULL, NULL);
          INSERT INTO stocktake_items VALUES (1, '4901234567894', 1, -1, 5, 30012, 1, 2);
-         UPDATE instore_code_sequence SET next_group_no = 2;
-         INSERT INTO instore_code_groups VALUES (1, 3);
-         INSERT INTO instore_code_reservations VALUES
-             (1, 1, '2402000010016', '2402000010016', '2026-12-01T09:00:00'),
-             (1, 2, '4901234567894', '2401000010026', '2026-12-01T09:00:01');
-         INSERT INTO instore_code_csv_lines VALUES ('hash-a', 2, '2401000010026');
+         UPDATE instore_code_sequence SET next_no = 1003;
          INSERT INTO product_create_requests VALUES ('p-1', 'fp-p', '{}', '2026-12-01T09:00:00', NULL);
          INSERT INTO operation_logs VALUES (1, 'product_create', '合成の登録', NULL, '2026-12-01T09:00:00');
          INSERT INTO register_documents VALUES

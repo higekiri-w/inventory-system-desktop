@@ -26,7 +26,7 @@
 | REQ-101 | 商品を新規登録できる | `spec/requirements.md`; `function-design/30-biz-product-service.md` | current | — |
 | REQ-102 | 商品情報を修正し、変更履歴と連携状態を保てる | `spec/requirements.md`; `function-design/30-biz-product-service.md`; `adr/2026-12-18-square-register.md` | current | D-194 では変更した項目だけを送り、売価は値札の交換を待つ。 |
 | REQ-103 | 商品を検索・一覧表示できる | `spec/requirements.md`; `function-design/30-biz-product-service.md` | current | — |
-| REQ-104 | 商品マスタを CSV から一括取込できる | `spec/requirements.md`; `function-design/26-io-product-csv-importer.md`; `function-design/30-biz-product-service.md` | current | — |
+| REQ-104 | 商品マスタを CSV から一括取込できる | `spec/requirements.md`; `function-design/26-io-product-csv-importer.md`; `function-design/30-biz-product-service.md` | current | 読取りは `preview_product_csv`、登録は `create_product_batch`（30 §4.8・§4.8.1）。番号は登録のときにアプリが付ける。 |
 | REQ-201 | 仕入入庫を在庫変動と業務記録として保存できる | `spec/requirements.md`; `function-design/31-biz-inventory-service.md` | current | — |
 | REQ-202 | 返品・交換と在庫への反映有無を記録できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L5。同じ返品を二度記録せず、金額だけの返金と区別する。 |
 | REQ-203 | 自動で品を特定できない販売出庫を補って記録できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L5。元の行に品を結ぶ。レジ外の分は実例を確認する。 |
@@ -41,12 +41,12 @@
 | REQ-403 | — | `adr/2026-12-18-square-register.md` | superseded | D-201 |
 | REQ-501 | 日次売上を商品・部門の観点で確認できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L7。商品名と JAN を明細に示し、商品別・部門別・支払別を同じ明細から集計する。 |
 | REQ-502 | 月次売上を商品・部門・比較の観点で集計できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L7。会計明細から月計を求める。 |
-| SP-101 | 商品コード、名称、分類、価格、在庫単位等を検証して商品を登録する | `function-design/30-biz-product-service.md` | current | 同じ元 JAN は別品の確認後に別のキーを割り当てる（D-188）。 |
+| SP-101 | 商品コード、名称、分類、価格、在庫単位等を検証して商品を登録する | `function-design/30-biz-product-service.md` | current | キーは中の ID。同じ元 JAN は、今の商品を見せて別品と確かめてから足す（D-214）。 |
 | SP-102 | 商品情報の変更、廃番、売価履歴を一貫して扱う | `function-design/30-biz-product-service.md`; `adr/2026-12-18-square-register.md` | current | D-194 では変更した項目だけを送り、売価は値札の交換を待つ。 |
 | SP-102-08 | 取引先（メーカー）・部門で商品を絞り込み、売価・原価を一括で改定する（REQ-105） | `spec/requirements.md`; `function-design/30-biz-product-service.md` | current | 2026-08-21 原典全数突合で dropped-silently と判明し復活 |
 | SP-103 | コード・名称・分類・状態で商品を検索し、業務単位で数量を表示する | `function-design/30-biz-product-service.md` | partial | 商品一覧での取引先名による検索と、長さの表示単位を切り替える操作は含まない。 |
 | SP-103-04 | 商品一覧の基本列で原価を確認できる（REQ-103） | `spec/requirements.md` | partial | 画面をつなぐ PR で定める |
-| SP-104 | 一括取込前に行検証と重複時の選択を行い、正常な対象だけを確定して結果を示す | `function-design/30-biz-product-service.md`; `adr/2026-12-18-square-register.md` | partial | テンプレート配布は現行非スコープ。 |
+| SP-104 | 一括取込前に行検証と重複時の選択を行い、正常な対象だけを確定して結果を示す | `function-design/30-biz-product-service.md`; `adr/2026-12-18-square-register.md` | partial | 店の商品と同じ行は、売価と原価だけを選んで直せる（30 §4.8.1）。テンプレート配布は現行非スコープ。 |
 | SP-201 | 複数商品の仕入入庫を数量・原価・任意の取引先とともに記録する | `function-design/31-biz-inventory-service.md`; `function-design/65-inventory-record-traceability.md` | current | — |
 | SP-202 | 返品・交換の増減方向と POS 側処理有無を記録し、二重反映を避けて証跡を追跡可能にする | `adr/2026-12-18-square-register.md` | deferred | L5。 |
 | SP-203 | 自動取込で品を特定できない販売を理由・数量とともに記録し、在庫を減算する | `adr/2026-12-18-square-register.md` | deferred | L5。レジ外の分は実例を確認する。 |

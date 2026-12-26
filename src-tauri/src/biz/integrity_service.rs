@@ -68,6 +68,7 @@ pub struct IntegrityFixResult {
 #[derive(Debug, serde::Serialize, specta::Type)]
 pub struct StockAdjustment {
     pub product_code: String,
+    pub name: String,
     /// 商品の単位（SPEC-UNIT-D3 の表の 11）
     pub stock_unit: ProductStockUnit,
     pub before: StockCopy,
@@ -224,6 +225,7 @@ pub fn fix_integrity(
         let after = StockCopy::from(&recompute_stock(&tx, product_code)?);
         adjustments.push(StockAdjustment {
             product_code: product_code.clone(),
+            name: row.name,
             stock_unit: row.stock_unit,
             before,
             after,
@@ -238,6 +240,7 @@ pub fn fix_integrity(
         "adjustments": adjustments.iter().map(|a| {
             serde_json::json!({
                 "product_code": a.product_code,
+                "name": a.name,
                 "stock_unit": a.stock_unit,
                 "before": a.before,
                 "after": a.after,
@@ -574,10 +577,10 @@ mod tests {
         assert_eq!(
             detail["adjustments"],
             serde_json::json!([
-                {"product_code": "T2-DOWN", "stock_unit": "pcs", "before": plain_json(10), "after": plain_json(7)},
-                {"product_code": "T2-UP", "stock_unit": "pcs", "before": plain_json(3), "after": plain_json(8)},
-                {"product_code": "T2-VOID", "stock_unit": "pcs", "before": plain_json(6), "after": plain_json(4)},
-                {"product_code": "T2-ZERO", "stock_unit": "pcs", "before": plain_json(5), "after": plain_json(0)}
+                {"product_code": "T2-DOWN", "name": "商品T2-DOWN", "stock_unit": "pcs", "before": plain_json(10), "after": plain_json(7)},
+                {"product_code": "T2-UP", "name": "商品T2-UP", "stock_unit": "pcs", "before": plain_json(3), "after": plain_json(8)},
+                {"product_code": "T2-VOID", "name": "商品T2-VOID", "stock_unit": "pcs", "before": plain_json(6), "after": plain_json(4)},
+                {"product_code": "T2-ZERO", "name": "商品T2-ZERO", "stock_unit": "pcs", "before": plain_json(5), "after": plain_json(0)}
             ])
         );
     }
@@ -1018,8 +1021,8 @@ mod tests {
         assert_eq!(
             latest_log_detail(&conn, "integrity_fix")["adjustments"],
             serde_json::json!([
-                {"product_code": "IU-M", "stock_unit": "m", "before": plain_json(2750), "after": plain_json(2700)},
-                {"product_code": "IU-PCS", "stock_unit": "pcs", "before": plain_json(5), "after": plain_json(8)}
+                {"product_code": "IU-M", "name": "商品IU-M", "stock_unit": "m", "before": plain_json(2750), "after": plain_json(2700)},
+                {"product_code": "IU-PCS", "name": "商品IU-PCS", "stock_unit": "pcs", "before": plain_json(5), "after": plain_json(8)}
             ])
         );
     }
@@ -1203,6 +1206,7 @@ mod tests {
                 "skipped_count": 0,
                 "adjustments": [{
                     "product_code": "I5",
+                    "name": "商品I5",
                     "stock_unit": "pcs",
                     "before": {"stock_quantity": 9, "stock_recheck": true, "stock_range_low": 3, "stock_range_high": 9},
                     "after": plain_json(4),
@@ -1229,6 +1233,7 @@ mod tests {
                 "skipped_count": 1,
                 "adjustments": [{
                     "product_code": "A",
+                    "name": "商品A",
                     "stock_unit": "pcs",
                     "before": plain_json(7),
                     "after": plain_json(5),

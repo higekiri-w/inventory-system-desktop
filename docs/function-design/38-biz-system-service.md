@@ -21,7 +21,7 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
 
 ## 38.3 upsert_setting
 
-**関数要求**: 指定キーの設定値を追加または更新する。`backup_retention_days`（バックアップの保存日数）だけは値を検査し、1 以上の整数でなければ保存しない（店の決定 TD-841。掃除 [71](71-mnt-backup.md) MNT-01-D3 は `0` で今日より前の控えを全部消し、数字でない値で黙って止まるため）。`register_last_read`（会計を読み終えた印）は保存しない: 会計の保存だけが進める（[34](34-biz-sales-service.md)。先へ進むと、その間の会計を読まない）。ほかの key は検査しない。
+**関数要求**: 指定キーの設定値を追加または更新する。`backup_retention_days`（バックアップの保存日数）だけは値を検査し、1 以上の整数でなければ保存しない（店の決定 TD-841。掃除 [71](71-mnt-backup.md) MNT-01-D3 は `0` で今日より前の控えを全部消し、数字でない値で黙って止まるため）。`register_last_read`（会計を読み終えた印）は保存しない: 会計の保存だけが進める（[34](34-biz-sales-service.md)。先へ進むと、その間の会計を読まない）。`restore_missing_products`（復元で消えた商品の一覧）も保存しない: 復元だけが書く（[71](71-mnt-backup.md) §71.7。書き換えると、入れ直しに別の商品の番号を渡せる）。ほかの key は検査しない。
 
 **シグネチャ**:
 ```rust
@@ -34,7 +34,7 @@ pub fn upsert_setting(
 
 **処理ステップ**:
 1. `key` が `backup_retention_days` のとき、`value` が ASCII の数字だけ（空・前後の空白・`+`・`-`・小数・指数・全角を含まない）で、`i32` として読めて 1 以上であることを確かめる。外れたら保存せず `BizError::ValidationFailed("保存日数は 1 以上の整数で入れてください")` を返す。
-1a. `key` が `register_last_read` なら保存せず `BizError::ValidationFailed("この設定は、設定の更新からは変えられません")` を返す（画面はこの key を書かない。wire からの書込みだけに当たる）。
+1a. `key` が `register_last_read` か `restore_missing_products` なら保存せず `BizError::ValidationFailed("この設定は、設定の更新からは変えられません")` を返す（画面はこの key を書かない。wire からの書込みだけに当たる）。
 2. `key` と `value` を `system_repo::upsert_setting` へ渡す。
 3. repository の成功結果を返す。
 

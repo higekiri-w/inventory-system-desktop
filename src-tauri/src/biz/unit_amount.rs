@@ -61,11 +61,11 @@ pub fn cost_line_centi(
     cost_price_centi: i128,
     quantity: i64,
     basis: i64,
-    product_code: &str,
+    product_name: &str,
 ) -> Result<i128, BizError> {
     if cost_price_centi < 0 || quantity < 0 {
         return Err(BizError::ValidationFailed(format!(
-            "評価額を計算できません。原価か数量が負の値です（商品 {product_code}）"
+            "評価額を計算できません。原価か数量が負の値です（{product_name}）"
         )));
     }
     let centi_times_basis = cost_price_centi
@@ -183,14 +183,14 @@ mod tests {
 
     #[test]
     fn test_valuation_req205_negative_input_rejected() {
-        // REQ-205 / SPEC-STK-VAL-D5: 負の原価・数量は商品コード入りの ValidationFailed
+        // REQ-205 / SPEC-STK-VAL-D5: 負の原価・数量は商品名入りの ValidationFailed
         for result in [
-            cost_line_centi(-100, 1, 1, "NEG-001"),
-            cost_line_centi(100, -1, 1, "NEG-001"),
+            cost_line_centi(-100, 1, 1, "負の品"),
+            cost_line_centi(100, -1, 1, "負の品"),
         ] {
             assert!(
-                matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("NEG-001")),
-                "負の入力は ValidationFailed（商品コード入り）: {:?}",
+                matches!(result, Err(BizError::ValidationFailed(ref msg)) if msg.contains("負の品")),
+                "負の入力は ValidationFailed（商品名入り）: {:?}",
                 result
             );
         }

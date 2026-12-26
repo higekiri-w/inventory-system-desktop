@@ -46,7 +46,7 @@
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 変動ID |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL | 商品のキー |
 | movement_type | TEXT | NOT NULL, CHECK(movement_type IN ('receiving','disposal','stocktake','transfer')) | 変動種別 |
 | quantity | INTEGER | NOT NULL | 変動数量。在庫視点で常にプラス=増加、マイナス=減少 |
 | stock_after | INTEGER | NOT NULL | 変動後の在庫数 |
@@ -88,7 +88,7 @@
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
 | id | INTEGER | PK AUTOINCREMENT | 履歴ID |
-| product_code | TEXT | FK → products.product_code, NOT NULL | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL | 商品のキー |
 | old_selling | INTEGER | NOT NULL | 変更前売価 |
 | new_selling | INTEGER | NOT NULL | 変更後売価 |
 | old_cost_centi | INTEGER | NOT NULL | 変更前原価（1/100 円） |
@@ -127,7 +127,7 @@
 | カラム名 | 型 | 制約 | 説明 |
 |---------|---|----|------|
 | stocktake_id | INTEGER | FK → stocktakes.id, NOT NULL, PK の一部 | 親ヘッダ |
-| product_code | TEXT | FK → products.product_code, NOT NULL, PK の一部 | 商品コード |
+| product_code | TEXT | FK → products.product_code, NOT NULL, PK の一部 | 商品のキー |
 | count_id | INTEGER | FK → stock_counts.id, NULLABLE | 評価に使った計数（棚卸しを始める前の計数のこともある）。評価に使う計数が無い商品だけ NULL |
 | difference | INTEGER | NULLABLE | 数えた数と、数えた時点の帳簿の差（35「読取り」）。この棚卸しで数えていない商品は NULL |
 | valuation_quantity | INTEGER | NOT NULL, CHECK(>= 0) | 評価数量（式は ADR SPEC-STK-CNT-D6 の「評価額」） |

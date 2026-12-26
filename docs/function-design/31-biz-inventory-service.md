@@ -28,7 +28,7 @@ pub(crate) fn recompute_stock(tx: &rusqlite::Transaction<'_>, product_code: &str
 - 入庫・廃棄の明細の原価は `cost_price_centi`（1/100 円、`決定（owner、D-113 J2）`。原価の lane、D-128）。BIZ は明細の原価も 0 以上・`99999999`（`999999.99` 円。`MAX_COST_PRICE_CENTI`）以下を負の検査の隣（`src-tauri/src/biz/inventory_service/receiving.rs` の `create_receiving`・`src-tauri/src/biz/inventory_service/disposal.rs` の `create_disposal` の `MAX_COST_PRICE_CENTI` の検査）で検査し、超えれば `ValidationFailed("原価が大きすぎます")`（SPEC-UNIT-D5。UI を通らない IPC でも上限を超える値を保存しない）。§12.3 の原価の差分（CostDiff）は 1/100 円の値で完全一致を比べる。§12.8 の fingerprint の item 行の原価は 1/100 円の 10 進文字列にする。
 - §12.6a の入庫・廃棄の記録詳細は、明細の数量・原価・商品の単位から行の金額と合計を BIZ が求める（SPEC-UNIT-D6。`biz::unit_amount`）。IO は金額を計算しない（[21](21-io-inventory-repo.md) §10.2・§10.5 の手順 3）。wire は行の金額を 1/100 円の整数の十進の文字列（`line_cost_centi`・`line_loss_cost_centi`。i128 の値を損失なく運ぶ。SPEC-UNIT-D6）、合計を円の整数（`total_cost`・`total_loss_cost`、今の型のまま）で返す。入庫の丸めは TD-023 と同じ（`決定（owner、D-113 J3）`）、廃棄も TD-023 に合わせる。
 - 記録詳細と入出庫の行の `stock_unit` は `ProductStockUnit`（SPEC-UNIT-D11）。
-- 入庫・廃棄の保存の結果の在庫警告 `stock_warnings`（`{商品コード}: 在庫がマイナスになりました（{stock_after}）`。`src-tauri/src/biz/inventory_service/` の `receiving.rs`・`disposal.rs` の `create_*` が同じ関数〈`negative_stock_warning_message`〉で書く）は、長さの商品（`m`）の `stock_after` を SPEC-UNIT-D3 の m の形に整形して入れる（-30 → `（-0.3 m）`）。個数の商品の文は `（-2）`。整形は TS の formatter と同じ規則の Rust の関数 1 つ（`format_length_m`）で行い、golden の表を共有する（SPEC-UNIT-D9）。owner の決定 TD-203（SPEC-UNIT-D3 の表示する所の表の 10）。
+- 入庫・廃棄の保存の結果の在庫警告 `stock_warnings`（`{商品名}: 在庫がマイナスになりました（{stock_after}）`。`src-tauri/src/biz/inventory_service/` の `receiving.rs`・`disposal.rs` の `create_*` が同じ関数〈`negative_stock_warning_message`〉で書く）は、長さの商品（`m`）の `stock_after` を SPEC-UNIT-D3 の m の形に整形して入れる（-30 → `（-0.3 m）`）。個数の商品の文は `（-2）`。整形は TS の formatter と同じ規則の Rust の関数 1 つ（`format_length_m`）で行い、golden の表を共有する（SPEC-UNIT-D9）。owner の決定 TD-203（SPEC-UNIT-D3 の表示する所の表の 10）。
 
 ### 12.1 モジュール構成
 
@@ -126,7 +126,7 @@ struct CountedProduct { product_code: String, count_id: i64, count_value: i64, b
 | 年内に払うか翌年に払うか（仕入れに 1 回） | 問屋に年内の境があり、届いた日の月日が境より後（境の日は聞かない） | 全部の明細に `next_year` と `asked_cutoff`。聞かなければ両方 NULL |
 | もう数えてあるか（商品ごと） | 商品の、取り消していないいちばん新しい計数の日が、届いた日か、それより後 | 動きの `in_count_id`。「はい」は計数の ID、「まだ」と聞かないときは 0（どの計数にも入っていない） |
 
-- `counted` は商品コードの順。同じ商品の明細が 2 つあっても、聞くのは 1 回。読取りだけで、画面の読取り（[44](44-cmd-inventory.md) §23.4）と、下の手順 5 の確かめが同じこの関数を呼ぶ。
+- `counted` は、受けた商品の順（伝票の行の順）。同じ商品の明細が 2 つあっても、聞くのは 1 回。読取りだけで、画面の読取り（[44](44-cmd-inventory.md) §23.4）と、下の手順 5 の確かめが同じこの関数を呼ぶ。
 - `in_count_id` を在庫の求め直しでどう使うかは ADR SPEC-STK-CNT-D3 の「仕入れの答え」、答えの残る限界は同じ ADR の Consequences。
 - 年内か翌年かの答えは、棚卸しを終える前の一覧で明細ごとに替えられる（[35](35-biz-stocktake-service.md) §20.4a）。
 
@@ -186,9 +186,9 @@ struct CountedProduct { product_code: String, count_id: i64, count_value: i64, b
 
    照合値は、確定の要求（下書きの ID・版・キー・別の商品だと確かめた内容・2 つの答え〈§12.3〉）だけから作り、`draft-v2:` を付けて入庫記録の `request_fingerprint` に残す。入力の中身は、保存のたびに版が進んで版が決めるので入れない。答えは下書きに保存せず、版では決まらないので入れる。§12.8 の照合値にはこの頭が付かないので、`create_receiving` の入庫と同じキーは「照合値が違う」になる。
 2. 保存した版を使って検証。原価・数量の途中の入力はこの時点で [共通規則](10-common-rules.md) に従って検査し、欠落を0で補わない。問屋、取引先、既存商品、原価・数量・合計金額は §12.3 と同じ。§12.3 の聞くことは下書きの届いた日で求め、答えは確定の要求で受ける。在庫に入れるときに聞くことなので、下書きには保存しない。答えに過不足があれば確定を断り、下書きは入力中のまま残る。既存品は再読込みし、廃番・欠落・単位変更・商品名の変更は行を示して確認に戻す。番号から自動で追加・加算した行は、先頭ゼロを保った照合番号ごとに当時の唯一の有効な商品キーを保持する。繰り返し読んだ同じ根拠はまとめる。直前の加算を戻すと根拠も直前に戻る。[20](20-io-product-repo.md) の完全一致で再開時と確定の書込みロック下（今回の新商品登録前）に再照合し、同じ1件でなくなった行だけを確認に戻す。番号に対し手で選び直したらその自動選択の根拠を外して保存し直す。既存のキー・単位・廃番検査と新規行の別品確認は省かない。新規行に初期在庫を指定できない。実原価は入庫明細に、通常原価は商品に記録する。
-3. [30 §4.2](30-biz-product-service.md) の一括登録を同じトランザクション内で実行し、行IDを確定商品キーへ解決する。既存行を含め、1商品1明細を検査する。新しい番号が必要なときだけ番号の枯渇で伝票全体を止め、予約も残さず入力へ戻す。既存品だけの別伝票まで止めない。
+3. [30 §4.2](30-biz-product-service.md) の一括登録を同じトランザクション内で実行し、行IDを登録した商品のキーへ解決する。既存行を含め、1商品1明細を検査する。新しい番号が必要なときだけ、番号の使い切りで伝票全体を止め、何も残さず入力へ戻す。既存品だけの別伝票まで止めない。
 4. §12.3 の伝票・明細・在庫変動・ログを書き、確定結果と下書きの確定済みへの変更も同時に確定する。版は確定で 1 つ進む。途中で失敗したときも、答えの過不足で断ったときも、商品と番号を含め全体を戻し、版は進めない。同じ内容か、答えだけを直した要求なら、同じ版と同じキーでもう一度確定できる。計数などのない赤2玉と赤・青・緑各3玉なら、入庫3明細・計9玉、実原価が各300円なら税抜2,700円、現在庫は順に5・3・3。12日着の赤3玉を、13日に5玉と数えた後で入力すれば、5玉に入れて数えたかを聞く。「はい」なら履歴は+3で現在庫は5、「まだ」なら現在庫は8。数えた日に着いた分も同じで、要再確認にはならない（D-204）。
-5. 成功後だけ原価差を調べ、再送では再提示しない。取消は [65](65-inventory-record-traceability.md) の D-163。入庫の移動を無効にして在庫を求め直し、商品・割当・履歴・元の確定結果を残す。古い確定を再送しても入庫は復活しない。正しい訂正は別の入庫で行う。
+5. 成功後だけ原価差を調べ、再送では再提示しない。取消は [65](65-inventory-record-traceability.md) の D-163。入庫の移動を無効にして在庫を求め直し、商品・番号・履歴・元の確定結果を残す。古い確定を再送しても入庫は復活しない。正しい訂正は別の入庫で行う。
 
 ### 12.6 create_disposal（廃棄・破損記録）
 
@@ -264,7 +264,7 @@ fn create_transfer(conn: &mut DbConnection, req: TransferCreateRequest) -> Resul
 5. **明細の検証（DB 参照あり。明細の番号は items の順の 1 から）**: quantity が 0 以下なら `明細{n}: 数量は1以上必要です`、`MAX_LINE_QUANTITY` を越えれば `明細{n}: 数量が大きすぎます`（[共通規則](10-common-rules.md) の「入力の上限と安全な整数の範囲」(a)）。同じ product_code が items に 2 回目に現れたら `明細{n}: 同じ商品が2回入っています（{product_code}）`（向きを問わない。減らす商品を同じ記録で増やすことはできない）。商品が無ければ `BizError::NotFound("商品が見つかりません: {product_code}")`
 6. **TX開始**
 7. insert_transfer_record → record_id（IO が冪等キーの重複を返したら、廃棄の §12.6 と同じく再送の判定へ回す）
-8. 各 item を items の順に: insert_transfer_item + apply_stock_change(transfer_date, 減らす明細は -quantity・増やす明細は +quantity, Transfer, TransferRecord, record_id, None)。在庫が負になった商品は `negative_stock_warning_message` を `stock_warnings` に足す（商品コードの昇順・重複なし。廃棄と同じ）
+8. 各 item を items の順に: insert_transfer_item + apply_stock_change(transfer_date, 減らす明細は -quantity・増やす明細は +quantity, Transfer, TransferRecord, record_id, None)。在庫が負になった商品は `negative_stock_warning_message` を `stock_warnings` に足す（商品名の順、同じ名はキーの順。重複なし。廃棄と同じ）
 9. **操作ログ**（operation_type=`"transfer_create"`、summary `詰め替え・切り分け記録作成（{明細の数}明細）`、detail_json は `record_type: "transfer_record"`・`record_id`・`out_count`・`in_count`・`warning_count`・`idempotency_key`）
 10. **COMMIT**
 
@@ -307,14 +307,14 @@ fn get_transfer_record(conn: &DbConnection, record_id: i64) -> Result<TransferRe
 **シグネチャ**:
 ```
 fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64) -> Result<RecordCancelResult, BizError>
-// RecordCancelResult { stock_warnings: Vec<String> }（create と同じ負の在庫の文。商品コードの順・重複なし）
+// RecordCancelResult { stock_warnings: Vec<String> }（create と同じ負の在庫の文。商品名の順・重複なし）
 ```
 
 **処理ステップ**（全て 1 つの TX）:
 1. `record_type` が `ReceivingRecord`・`DisposalRecord`・`TransferRecord` 以外なら `ValidationFailed`（「この種類の記録は取り消せません」）。TX を開く前に検査する
 2. TX 開始。header を読み、無ければ `NotFound`。`canceled_at` があれば `ValidationFailed`（「この記録は {canceled_at} に取り消し済みです」）
 3. header に `canceled_at`（今の日時、`created_at` と同じ形）を `UPDATE … WHERE id = ? AND canceled_at IS NULL` で書き（`inventory_common::mark_record_canceled`。[21](21-io-inventory-repo.md) §10.5b）、変わった行が 1 でなければ `ValidationFailed`（手順 2 と同じ文。同じ TX の中なので通常は届かない）
-4. `inventory_repo::void_movements_by_reference(tx, record_type, record_id)`で無効にし、返った商品コードを重複なく商品コードの順に `recompute_stock` で求め直す。求め直した在庫か範囲の端が上限を外れれば（`check_stock_range`）その error を返して TX 全体を戻す（header・movement・商品の写し・操作ログは取消の前のまま）。振替は明細ごとの movement（§12.6b の手順 8。減らす商品と増やす商品の全部）が返り、その全部の商品を求め直す
+4. `inventory_repo::void_movements_by_reference(tx, record_type, record_id)`で無効にし、返った商品を重複なく `recompute_stock` で求め直す。求め直した在庫か範囲の端が上限を外れれば（`check_stock_range`）その error を返して TX 全体を戻す（header・movement・商品の写し・操作ログは取消の前のまま）。振替は明細ごとの movement（§12.6b の手順 8。減らす商品と増やす商品の全部）が返り、その全部の商品を求め直す
 5. 求め直した在庫が負の商品を `negative_stock_warning_message` で `stock_warnings` に入れる
 6. 操作ログ `inventory_record_cancel`（detail: `record_type`・`record_id`・無効にした movement の数 `voided_movement_count`）を同じ TX で書く（74 の関連記録の link は `record_type`・`record_id` で当たる）
 7. COMMIT

@@ -59,7 +59,7 @@
 |---|---|---|
 | 日付範囲 | 全業務記録 | 業務日付で検索。created_at ではない |
 | 記録ID | 全業務記録 | ID exact match |
-| 商品コード / 元JAN / 店内コード / 商品名 | 全業務記録 | 明細 JOIN。商品名は部分一致。棚卸しは明細（`stocktake_items`）を検索母集団とする（進行中の棚卸しは明細が無いので当たらない） | 計数の明細は当時の不変キーで結ぶ。
+| 元JAN / 店内コード / 商品名 | 全業務記録 | 明細 JOIN。どれも部分一致。商品のキーは見ない（D-214）。代表の商品は、記録の明細のうち、商品名の順の 1 つ目。棚卸しは明細（`stocktake_items`）を検索母集団とする（進行中の棚卸しは明細が無いので当たらない） | 計数の明細は商品のキーで結ぶ。
 | 部門 | 全業務記録 | 商品 master JOIN。棚卸しは明細（`stocktake_items`）から商品 master へ JOIN する |
 | 状態 | 全業務記録 | 正規化した値は `active` / `canceled` / `in_progress` / `replaced`、filter はそれに `all` を足したもの。条件は各 SELECT へ重複実装せず、`UNION ALL` 後の外側 derived table へ 1 回適用して WHERE に実反映する。入庫・廃棄・振替は header の `canceled_at` が NULL なら `active`、値があれば `canceled`（slice 5、D-163。`corrected` は持たない）。`in_progress` と `replaced`（戻して終え直し、差し替えられた）は棚卸しだけが返す |
 | 種別 | movement | movement_type |
@@ -81,7 +81,7 @@
 |---|---:|---:|---:|
 | 記録ID / 業務日付 / 作成日時 / 状態 | yes | yes | yes |
 | 明細数 | yes | yes | yes |
-| 商品コード / 商品名 / 部門 | yes | yes | yes |
+| 商品名 / 部門 | yes | yes | yes |
 | JAN | no | no | no |
 | 数量 / 単位 | yes | yes | yes |
 | 原価 / ロス原価 | yes | yes | yes |

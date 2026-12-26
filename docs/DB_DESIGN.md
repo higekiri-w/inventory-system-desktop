@@ -20,7 +20,7 @@
 
 | # | テーブル名 | 種別 | 対応REQ | 役割 |
 |---|-----------|------|---------|------|
-| 1 | products | マスタ | REQ-101〜104 | 不変キー、元JAN、店内コード。予約・再送表は [master §1](db-design/master-tables.md)、復元後の照合は71 §71.7。番号入りCSV の準備の対応は `instore_code_csv_lines`（列は内容hash の全桁 `csv_content_hash`・元行 `csv_line_no`・使った予約の店内コード `instore_code`。主キーは内容hash と元行、店内コードは `instore_code_reservations(instore_code)` を外部キーで指す。1 つの予約に対応が何行も付く。master §1）。 |
+| 1 | products | マスタ | REQ-101〜104 | 商品のキー、元JAN、店内コード。店内コードの次の番号（`instore_code_sequence`）と登録の再送表は [master §1](db-design/master-tables.md)、復元の後の番号は71 §71.7。 |
 | 1a | product_jan_aliases | マスタ | REQ-104 | 前の JAN の別名（JAN を直した商品の前の JAN を同じ商品へたどる。proposed・未実装、D-122） |
 | 2 | departments | マスタ | REQ-103 | 商品の現在の所属。 |
 | 3 | suppliers | マスタ | REQ-201 | 取引先マスタ。サジェスト入力の元データ |

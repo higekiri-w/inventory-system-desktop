@@ -33,16 +33,14 @@ pub const BASE_TIMESTAMP: &str = "2026-03-22T09:00:00";
 /// 乱数の決定 seed
 pub const RNG_SEED: u64 = 42;
 
-/// 部門別 seed 仕様 (department_id, 件数, product_code_prefix, stock_unit, name_template)
-///
-/// 接頭辞は seed だけのもの。
-pub const DEPARTMENT_SEED_PLAN: &[(i64, u32, &str, &str, &str)] = &[
-    (3, 17, "KE", "pcs", "毛糸"),
-    (8, 17, "NU", "m", "無地生地"),
-    (4, 17, "SY", "pcs", "手芸材料"),
-    (18, 17, "BT", "pcs", "ボタン"),
-    (19, 16, "FS", "pcs", "ファスナー"),
-    (20, 16, "NR", "pcs", "針"),
+/// 部門別 seed 仕様 (department_id, 件数, stock_unit, name_template)
+pub const DEPARTMENT_SEED_PLAN: &[(i64, u32, &str, &str)] = &[
+    (3, 17, "pcs", "毛糸"),
+    (8, 17, "m", "無地生地"),
+    (4, 17, "pcs", "手芸材料"),
+    (18, 17, "pcs", "ボタン"),
+    (19, 16, "pcs", "ファスナー"),
+    (20, 16, "pcs", "針"),
 ];
 
 /// 架空の取引先 5 件
@@ -225,7 +223,7 @@ fn seed_products(
         ) ON CONFLICT(product_code) DO NOTHING",
     )?;
 
-    for (dept_id, count, prefix, stock_unit, name_label) in DEPARTMENT_SEED_PLAN {
+    for (dept_id, count, stock_unit, name_label) in DEPARTMENT_SEED_PLAN {
         let unit = ProductStockUnit::from_code(stock_unit).ok_or_else(|| {
             SeedError::Db(DbError::QueryFailed(format!(
                 "seed の在庫単位が一覧にありません: {stock_unit}"
@@ -234,7 +232,8 @@ fn seed_products(
         // 数量の種類で在庫の桁と在庫少の基準が変わる（SPEC-UNIT-D10）
         let is_length = stock_unit_kind(unit) == StockUnitKind::Length;
         for i in 1..=*count {
-            let product_code = format!("{}{:04}", prefix, i);
+            // 製品と同じ ID の形。画面がキーを描いてしまえば、開発の画面ですぐ分かる
+            let product_code = format!("00000000-0000-4000-8000-{dept_id:08}{i:04}");
             let jan_code = gen_ean13(&mut rng);
             let name = format!("{} #{:02}", name_label, i);
             let supplier_idx = rng.gen_range(0..supplier_ids.len());
