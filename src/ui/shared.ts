@@ -52,7 +52,19 @@ export const byText = new Intl.Collator("ja", { numeric: true }).compare;
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();
-  else d.close();
+  else {
+    d.close();
+    shut = true;
+  }
+}
+/** 窓を閉じた押しが、続けて 2 回目以降を数えている間 */
+let shut = false;
+/** 窓を閉じた押しの 2 回目は、窓の下に在った物へ届くので捨てる。code から押した分（detail が 0）は通す */
+export function afterShut(e: MouseEvent) {
+  if (e.detail === 1) shut = false;
+  if (!shut || e.detail < 2) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
 }
 /** 左の目次のボタン */
 export function NAV(go: string) {

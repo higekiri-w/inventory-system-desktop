@@ -9,7 +9,7 @@ import {
   type UIEvent,
 } from "react";
 import { paint } from "../box";
-import type { Win } from "../confirm";
+import { kept, type Kept, type Win } from "../confirm";
 import { reg } from "../data/config";
 import {
   all,
@@ -25,7 +25,7 @@ import {
   serName,
   unmove,
 } from "../data/goods";
-import { allReach, flush, onceDue, sentText, settleClash, unsent } from "../data/price";
+import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
 import { houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
@@ -44,6 +44,7 @@ import {
   Slim,
   Stepper,
   Svg,
+  Table,
   Words,
   dataOf,
   heard,
@@ -83,6 +84,8 @@ S.nshow = false;
 S.ser = null;
 let lowEdit = false;
 let noteEdit = false;
+/** 全部の値札を替えた直後だけ、右に出す結果 */
+let done: { res: Kept; sent: string } | null = null;
 
 const narrowView = view(); // 絞り込みと、その印
 const listView = view();
@@ -402,6 +405,7 @@ export const gpaint = (): void => {
   crumbs();
 };
 export const choose = (i: Item): void => {
+  done = null;
   if (i !== S.pick) S.back = null;
   S.pick = i;
   S.job = S.split = null;
@@ -429,6 +433,7 @@ function aim(f: Item[]) {
 }
 /** keep なら、選んだ商品が一覧に残る限り、そのまま */
 function relist(keep: boolean) {
+  done = null;
   S.ser = null;
   S.said = "";
   drawn = PART;
@@ -467,6 +472,7 @@ const nset = (on: boolean) => {
 };
 /** 上の「＋ 商品を登録」 */
 export function addNew() {
+  done = null;
   S.adding = true;
   S.nshow = false;
   narrow();
@@ -480,6 +486,7 @@ export function addNew() {
 export function arrive(t: HTMLElement): void {
   const low = t.id === "lowall";
   drawn = PART;
+  done = null;
   wide();
   if (low) $("nstock").value = "low";
   $("gsort").value = low ? "house" : "name";
@@ -618,7 +625,10 @@ function Row({ i, k }: { i: Item; k: number }) {
           <td className="wide" />
         </tr>
       )}
-      <tr data-name={i.name} className={`${last ? "end" : ""} ${i === S.pick ? "cur" : ""}`}>
+      <tr
+        data-name={i.name}
+        className={`${last ? "end" : ""} ${!done && i === S.pick ? "cur" : ""}`}
+      >
         {whole ? (
           <td className="kind" colSpan={3} style={PICK}>
             {pick(i.name)}
@@ -678,7 +688,7 @@ function Fold({ v }: { v: Item[] }) {
   const p = v.map((x) => x.price ?? 0);
   const max = Math.max(...p);
   const tags = v.some((x) => x.tagWait);
-  const cur = S.ser ? serKey(i) === S.ser : v.includes(S.pick);
+  const cur = S.ser ? serKey(i) === S.ser : !done && v.includes(S.pick);
   return (
     <tr
       className={cur ? "end cur" : "end"}
@@ -714,6 +724,7 @@ function listClick(e: MouseEvent) {
   S.nshow = false;
   const { ser } = dataOf(e, "tr") ?? {};
   if (ser) {
+    done = null;
     S.ser = ser;
     S.adding = lowEdit = false;
     S.job = null;
@@ -1154,6 +1165,14 @@ function Body() {
   const n = paneView.useKey();
   const i = S.pick as Item | undefined;
   if (!n) return null;
+  if (done)
+    return (
+      <Fragment key={n}>
+        <H2>{`${done.res.rows.length}商品の値札を替えました`}</H2>
+        {done.sent && <p className="label">{done.sent}</p>}
+        <Table {...done.res} />
+      </Fragment>
+    );
   if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
@@ -1350,13 +1369,19 @@ export function tagWin(): Win | null {
       ["商品"],
       ["店の在庫", 100, "num"],
       ["今のレジ", 122, "num was"],
-      ["新しい値札", 122, "num aft"],
+      ["新しい値札", 122, "num"],
+      ["新しいレジ", 122, "num aft"],
     ],
     rows: v.map((i) => ({
       who: i,
       no: i.no,
       name: i.name,
-      c: [[have(i), i.unit], yenOr(i.reg), yenOr(i.price)],
+      c: [
+        [have(i), i.unit],
+        yenOr(i.reg),
+        yenOr(i.price),
+        yenOr(sends(i, { tagWait: false }) ? i.price : i.reg),
+      ],
     })),
   };
 }
@@ -1383,13 +1408,16 @@ function go() {
     };
     S.job = null;
   } else {
+    const w = tagWin();
+    if (!w) return;
+    const res = kept(w, "今のレジ", "新しい値札", "新しいレジ");
     const v = shown();
     for (const x of v) saveItem(x, { tagWait: false });
     const sent = sentText(v); // 描き直すと、レジへ送ってしまう
     $("ntag").value = "";
     resift();
-    S.said = `${v.length}商品の値札を替えました。${sent}`;
-    gfoot();
+    done = { res, sent };
+    gpaint();
     summary();
     focusIn("gpane", "h2");
     return;

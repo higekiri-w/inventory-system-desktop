@@ -753,14 +753,15 @@ const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;
 };
-export function openBox(d: Delivery) {
+/** back は、道筋で戻ったとき。登録の途中で「もう一度保存」が通っていれば、結果が出る */
+export function openBox(d: Delivery, back = false) {
+  if (!back) S.result = null;
   S.dv = d;
   S.cur = nextOf();
-  S.result = null;
   hitsFor = null;
   edit = "";
   $("bq").value = "";
-  if (!d.old) last = "";
+  if (!d.old && !S.result) last = "";
   enter({ go: "box", d }, "in");
   brows();
   paint();

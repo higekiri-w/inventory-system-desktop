@@ -1,6 +1,7 @@
 // 全部の画面と窓を、大きい値で開いて回り、欠ける・重なる・はみ出す所を並べる 1 つの HTML を書き出す。
 // 使い方: node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/overflow.mjs <アプリ.html> <出力.html>。
 // 出力を Windows の Chrome で開き、前に出したまま待つと、数分で DONE と結果が出る。CI では流さない。
+// ponytail: 見ない形は 3 つ。直書きの display: none で隠した所（出ていると数える）、字の上下の欠け、選ぶ欄（select）の字の欠け。画面に出たら足す
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -362,7 +363,7 @@ async function main(html, fields, made) {
     ]);
     frame.remove();
   } catch (e) {
-    say([`ERROR ${e.stack}`, ...check]);
+    say([`ERROR ${window.failed ? `${window.failed}。その後、` : ""}${e.stack}`, ...check]);
   }
 }
 
