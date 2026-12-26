@@ -669,13 +669,13 @@ fn test_restore_missing_req901_damaged_bytes_keep_each_products_own_key_number_a
         let mut parts = page.windows(text.len());
         parts.position(|part| part == text).unwrap()
     };
-    // 行番号（赤は 2、青は 3）は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（19 byte）の前に在る
+    // 行番号（赤は 2、青は 3）は、索引ではキー（36 byte）のすぐ後、表では列の型の並び（20 byte）の前に在る
     let renumber = |page: &mut [u8], at: usize, to: u8| {
         assert_eq!(page[at], 2);
         page[at] = to;
     };
     let index_red_to_blue = |page: &mut [u8], red: &[u8]| renumber(page, find(page, red) + 36, 3);
-    let table_red_to = |page: &mut [u8], red: &[u8], to| renumber(page, find(page, red) - 20, to);
+    let table_red_to = |page: &mut [u8], red: &[u8], to| renumber(page, find(page, red) - 21, to);
     // 登録日時は、名前のすぐ後に在る
     let created_at = |page: &mut [u8], name: &str| {
         let at = find(page, name.as_bytes()) + name.len();
@@ -1227,6 +1227,7 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
     // 移行だけを当てた控えの写しも同じ期待値と比べる
     use crate::db::instore_code_repo::RESTORE_MISSING_PRODUCTS_KEY;
     use crate::db::migration::{synthetic, BASE_VERSION};
+    use crate::db::system_repo::RESTORED_BACKUP_KEY;
     use crate::db::test_support::{all_tables, dump, seed_every_table};
     use crate::mnt::backup::RestoreError;
     use rusqlite::types::Value;
@@ -1276,12 +1277,14 @@ fn test_restore_route_req901_req903_migration_failure_recovers_and_success_keeps
         assert_eq!(all_tables(&reopened), in_current);
     }
 
-    // 復元が書く次の番号の表と一覧の設定の行を除いて比べる。番号は restore.rs の試験が見る
+    // 復元が書く次の番号の表と、一覧と印の設定の行を除いて比べる。番号は restore.rs の試験が見る
     let kept = |mut tables: Vec<(String, Vec<Vec<Value>>)>| {
         tables.retain(|(table, _)| table != "instore_code_sequence");
         for (table, rows) in &mut tables {
             rows.retain(|row| match (table.as_str(), &row[..]) {
-                ("app_settings", [Value::Text(key), ..]) => key != RESTORE_MISSING_PRODUCTS_KEY,
+                ("app_settings", [Value::Text(key), ..]) => {
+                    key != RESTORE_MISSING_PRODUCTS_KEY && key != RESTORED_BACKUP_KEY
+                }
                 _ => true,
             });
         }

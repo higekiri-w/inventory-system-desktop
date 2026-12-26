@@ -1,3 +1,4 @@
+import { done } from "../../data/backup";
 import { DEPTS, baks, deptLimit, reg } from "../../data/config";
 import { SCENE } from "../../state";
 
@@ -25,3 +26,10 @@ baks.push(
         why: "毎日の自動",
       }))),
 );
+if (SCENE === "restored")
+  done.v = {
+    at: "2026-12-20 16:00:00",
+    kept: "このパソコンinventory_backup_20261221_160000.db",
+    gone: [["見本の消えた商品", "2412000000012"]],
+    blank: false,
+  };

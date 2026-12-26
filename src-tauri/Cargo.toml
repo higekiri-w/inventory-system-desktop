@@ -40,12 +40,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
 rand = "0.8"
+# D-216（45 SPEC-LINK-D4）: Square との HTTPS。TLS は下の Windows だけに付ける（試験は PC の中の平文の相手と話す）
+reqwest = { version = "=0.13.2", default-features = false, features = ["blocking", "json"] }
 tauri-plugin-dialog = "2.7.1"
 tauri-plugin-fs = "2.5.1"
 tauri-plugin-single-instance = "=2.4.3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
+reqwest = { version = "=0.13.2", default-features = false, features = ["native-tls"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
 # UI-CTX-D1（D-184）: WebView2 の ContextMenuRequested を直に呼ぶ。wry の推移の依存として lock にある版に固定し、新しい crate を増やさない。
 # ponytail: tauri（wry）を上げるときは、この 2 つも Cargo.lock の wry の依存の版に合わせて上げる（合わないと 2 つの版が lock に並ぶ）。
 webview2-com = "=0.38.2"

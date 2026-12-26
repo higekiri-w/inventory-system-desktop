@@ -80,6 +80,8 @@ fn test_batch_req201_draft_commands_are_async() {
             "undo_partner_merge",
             "create_wholesaler",
             "update_wholesaler",
+            "list_suppliers_with_usage",
+            "list_wholesalers",
         ],
     );
 }
@@ -254,7 +256,7 @@ pub fn set_supplier_default_wholesaler(
 }
 
 /// 取引先全件を関連商品数・入庫記録数付きで返す。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_suppliers_with_usage(
     state: State<AppState>,
@@ -267,7 +269,7 @@ pub fn list_suppliers_with_usage(
 }
 
 /// 問屋を全件返す（40。D-178 / REQ-108）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdError> {
     let conn = state

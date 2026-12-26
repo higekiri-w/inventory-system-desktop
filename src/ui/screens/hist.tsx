@@ -99,10 +99,6 @@ export function wpaint() {
 }
 const pick = () => S.wpick as Happened | null;
 
-/** バックアップから戻した後。選んでいた記録を外す */
-export const forget = () => {
-  S.wpick = null;
-};
 /** この画面へ移ってきたとき */
 export function arrive(t: HTMLElement) {
   $("wq").value = t.dataset.name ?? "";

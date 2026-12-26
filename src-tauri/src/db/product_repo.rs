@@ -189,6 +189,8 @@ pub struct ProductUpdates {
     /// 値を検査しない（個数の単位どうしの判定は BIZ、BIZ-01-D8）
     pub stock_unit: Option<ProductStockUnit>,
     pub is_discontinued: Option<bool>,
+    /// まだ貼ってある、前の売価の値札の額。決め方は BIZ（37 の D3）
+    pub old_tag_price: Option<Option<i64>>,
 }
 
 /// 部門マスタの行マッピング
@@ -869,6 +871,53 @@ const RELATION_TABLES: &str = "FROM products p
      LEFT JOIN departments d ON p.department_id = d.id
      LEFT JOIN suppliers s ON p.supplier_id = s.id";
 
+/// レジの商品と比べるのに要る、商品の列（37）。`old_tag_price` は command の型の `Product` に足さない
+#[derive(Debug, Clone)]
+pub(crate) struct RegisterProduct {
+    pub product_code: String,
+    pub name: String,
+    pub jan_code: Option<String>,
+    pub instore_code: Option<String>,
+    pub tax_rate: String,
+    pub stock_unit: ProductStockUnit,
+    pub is_discontinued: bool,
+    pub selling_price: i64,
+    pub old_tag_price: Option<i64>,
+    /// 在庫の多いほう。要再確認なら範囲の上、ほかは写し
+    pub most_stock: i64,
+}
+
+/// 全商品か、キーの 1 商品。登録の順（行番号の順。時計が戻っても順が狂わない）
+pub(crate) fn list_register_products(
+    conn: &DbConnection,
+    product_code: Option<&str>,
+) -> Result<Vec<RegisterProduct>, DbError> {
+    let filter = match product_code {
+        Some(_) => "product_code = ?1",
+        None => "?1 IS NULL",
+    };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT product_code, name, jan_code, instore_code, tax_rate, stock_unit, is_discontinued,
+                selling_price, old_tag_price, COALESCE(stock_range_high, stock_quantity)
+         FROM products WHERE {filter} ORDER BY rowid"
+    ))?;
+    let rows = stmt.query_map([product_code], |row| {
+        Ok(RegisterProduct {
+            product_code: row.get(0)?,
+            name: row.get(1)?,
+            jan_code: row.get(2)?,
+            instore_code: row.get(3)?,
+            tax_rate: row.get(4)?,
+            stock_unit: parse_stock_unit(row.get(5)?)?,
+            is_discontinued: row.get(6)?,
+            selling_price: row.get(7)?,
+            old_tag_price: row.get(8)?,
+            most_stock: row.get(9)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// 廃番を含む全商品（部門名・取引先名付き、品名の順）。商品 CSV の読取りが店の商品と並べる（30 §4.8.1）
 pub(crate) fn list_with_relations(
     conn: &DbConnection,
@@ -1223,6 +1272,11 @@ pub fn update_product(
     if let Some(disc) = updates.is_discontinued {
         set_clauses.push(format!("is_discontinued = ?{}", idx));
         params.push(Box::new(disc));
+        idx += 1;
+    }
+    if let Some(price) = updates.old_tag_price {
+        set_clauses.push(format!("old_tag_price = ?{}", idx));
+        params.push(Box::new(price));
         idx += 1;
     }
 

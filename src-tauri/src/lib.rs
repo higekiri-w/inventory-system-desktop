@@ -347,7 +347,9 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::list_log_operation_types,
         cmd::settings_cmd::create_backup,
         cmd::settings_cmd::get_auto_backup_failure,
+        cmd::settings_cmd::get_backup_screen_state,
         cmd::settings_cmd::list_backups,
+        cmd::settings_cmd::list_medium_backups,
         cmd::settings_cmd::get_effective_backup_dir,
         cmd::settings_cmd::inspect_backup,
         cmd::settings_cmd::prepare_offsite_medium,
@@ -356,6 +358,10 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::stop_offsite_backup,
         cmd::settings_cmd::check_backup_dir_choice,
         cmd::settings_cmd::restore_backup,
+        // CMD-14: レジとの接続
+        cmd::register_link_cmd::check_register_key,
+        cmd::register_link_cmd::connect_register,
+        cmd::register_link_cmd::get_register_link,
     ]);
 
     // 一時 file（同じ directory 内）へ生成・整形・定数追記まで終えてから置換する。
@@ -1124,9 +1130,9 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
-        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜32 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜33 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
         // 変えずに止まり、開けない理由を出す
-        for version in [-1_i64, 1, 27, 28, 29, 30, 31, 32] {
+        for version in [-1_i64, 1, 27, 28, 29, 30, 31, 32, 33] {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app_data");
             std::fs::create_dir_all(&app_data).unwrap();
@@ -1698,6 +1704,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(conn),
             });
+            app.manage(biz::register_link::LinkState::default());
 
             // 7. 自動の控えの時計（起動の直後の 1 回と 60 秒ごと。State を読むので後に始める）
             run_startup_step(
@@ -1792,7 +1799,9 @@ pub fn run() {
             cmd::settings_cmd::list_log_operation_types,
             cmd::settings_cmd::create_backup,
             cmd::settings_cmd::get_auto_backup_failure,
+            cmd::settings_cmd::get_backup_screen_state,
             cmd::settings_cmd::list_backups,
+            cmd::settings_cmd::list_medium_backups,
             cmd::settings_cmd::get_effective_backup_dir,
             cmd::settings_cmd::inspect_backup,
             cmd::settings_cmd::prepare_offsite_medium,
@@ -1801,6 +1810,10 @@ pub fn run() {
             cmd::settings_cmd::stop_offsite_backup,
             cmd::settings_cmd::check_backup_dir_choice,
             cmd::settings_cmd::restore_backup,
+            // CMD-14: レジとの接続
+            cmd::register_link_cmd::check_register_key,
+            cmd::register_link_cmd::connect_register,
+            cmd::register_link_cmd::get_register_link,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| {

@@ -19,7 +19,7 @@ SQL の失敗・整数の範囲外・FK 違反は DbError として返し、IO �
 src-tauri/src/
   db/
     mod.rs          -- DB接続管理、初期化
-    product_repo.rs -- products, product_jan_aliases（proposed、D-122）, departments, suppliers, price_history
+    product_repo.rs -- products, departments, suppliers, price_history
     inventory_repo.rs -- inventory_movements, receiving_*
     disposal_repo.rs -- disposal_*, 入出庫の一覧
     transfer_repo.rs -- transfer_*
@@ -119,6 +119,16 @@ fn list_with_relations(conn: &DbConnection) -> Result<Vec<ProductWithRelations>,
 
 品名の昇順で返し、同じ品名は `product_code` の昇順にする。列と対応付けは `find_by_product_code` と同じ。
 
+#### list_register_products
+
+**関数要求**: レジの商品と比べるのに要る商品の列だけを、全商品か、キーの 1 商品について返す（[37](37-biz-register-items.md)）。順は登録の順（行番号の順。時計が戻っても狂わない）。
+
+```rust
+fn list_register_products(conn: &DbConnection, product_code: Option<&str>) -> Result<Vec<RegisterProduct>, DbError>
+```
+
+`RegisterProduct` は、キー・商品名・JAN・店内コード・税率・単位・廃番・売価・`old_tag_price`・`most_stock`（在庫の多いほう。要再確認なら範囲の上、ほかは写し）を持つ。`old_tag_price` を `Product` に足さないのは、command の型を変えないため。
+
 #### salvage_products
 
 **関数要求**: 復元の前の DB は傷んでいることがあるので、読めた分だけを返す。使うのは復元だけ（[71](71-mnt-backup.md) §71.7 手順 2a）
@@ -174,6 +184,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 - maker_code: Option\<Option\<String\>\>
 - stock_unit: Option\<ProductStockUnit\>（D-119。値の検査〈個数の単位どうし〉は BIZ-01-D8、repo は code の文字列で SET するだけ）
 - is_discontinued: Option\<bool\>
+- old_tag_price: Option\<Option\<i64\>\>（まだ貼ってある、前の売価の値札の額。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、repo は渡された値を書くだけ）
 
 **処理ステップ**:
 1. Someのフィールドだけ SET句に含めるUPDATEを構築
@@ -182,7 +193,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 4. affected_rows == 1 → Ok(true)
 5. affected_rows == 0 → Ok(false)（該当商品なし）
 
-`revise_product_price` はこの部分更新契約を使い、`ProductUpdates` には `selling_price` / `cost_price_centi` / 商品の `supplier_id` が NULL の場合だけの `supplier_id` だけを設定する（SPEC-PRV-D5 / SPEC-PRV-D6）。BIZ-01 が旧値との比較と transaction を所有し、IO は全項目更新や業務判断を行わない。
+`revise_product_price` はこの部分更新契約を使い、`ProductUpdates` には `selling_price` / `cost_price_centi` / 商品の `supplier_id` が NULL の場合だけの `supplier_id`、売価が変わるときの `old_tag_price` だけを設定する（SPEC-PRV-D5 / SPEC-PRV-D6、[37](37-biz-register-items.md) の SPEC-RITEM-D3）。BIZ-01 が旧値との比較と transaction を所有し、IO は全項目更新や業務判断を行わない。
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
@@ -202,25 +213,6 @@ fn find_by_jan_code(conn: &DbConnection, jan_code: &str) -> Result<Vec<Product>,
 
 **エラーハンドリング**:
 - SQL実行失敗 → DbError::QueryFailed(詳細)
-
-#### 前の JAN の別名（IO-01-D5、proposed・未実装、D-122）
-
-`product_jan_aliases`（[master-tables](../db-design/master-tables.md) §1a）の読取りと追加。transaction は呼出側（BIZ-01 の `update_product`）が所有する。
-
-```rust
-fn find_jan_alias(conn: &DbConnection, jan_code: &str) -> Result<Option<String>, DbError>
-fn insert_jan_alias(conn: &DbConnection, old_jan: &str, product_code: &str) -> Result<(), DbError>
-```
-
-- `find_jan_alias`: `SELECT product_code FROM product_jan_aliases WHERE old_jan = ?1`。比べ方は `find_by_jan_code` と同じ文字列の一致（JAN を数に変えない）。無ければ `None`。
-- `insert_jan_alias`: `created_at` に現在日時を入れて 1 行 INSERT する。更新・削除の関数は置かない（消すのは `products` の trigger だけ）。
-- `insert_product`・`update_product` は別名を扱わない。`products.jan_code` を書くと、DB の trigger が同じ JAN の別名を同じ transaction の中で消す（master-tables §1a。IO の関数は何もしない）。
-
-**エラーハンドリング**:
-既存の `From<rusqlite::Error>`（`src-tauri/src/db/mod.rs` の DbError の変換）のまま、新しい変換を足さない:
-- 別名の表の trigger の拒否（`RAISE(ABORT)`、その JAN を持つ商品がある）・SQL 実行失敗 → DbError::QueryFailed(詳細)（BIZ-01 が先に条件を確かめるので、trigger の拒否は通常は起きない）
-- 外部キー違反（787、商品が無い）→ DbError::ForeignKeyViolation(SQLite の message)
-- PRIMARY KEY 重複（1555）→ DbError::DuplicateKey(SQLite の message)（不変条件により、その JAN を持つ商品が直前まであった別名は無いので、通常は起きない）
 
 ### 2.4 product_repo — 部門リポジトリ（同ファイル内）
 
