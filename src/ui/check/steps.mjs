@@ -150,7 +150,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("gpane", "今の変更を取り消す");
   // 原価を戻したのを取り消す
   row("list", "2cm");
-  press("gpane", "いつもの150円に戻す");
+  press("gpane", "元の150円に戻す");
   press("gpane", "今の変更を取り消す");
   assert.match($("gpane").textContent, /今回だけ/);
   // 直した記録を履歴で取り消すと、商品の「今の変更を取り消す」も消える
@@ -225,7 +225,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   enter($("rpane").querySelector("[data-mq]"));
   assert.equal($("rmk").textContent, "みどり糸");
   maker("新しい糸");
-  press("rpane", "「新しい糸」を新しく足す");
+  press("rpane", "＋ 新しいメーカー「新しい糸」");
   press("rpane", "やめる");
 }
 {
@@ -250,14 +250,14 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(close(), "締め日なし");
   row("vlist", "みどり糸店");
   assert.equal(close(), "20日");
-  // 「直接」という問屋は作れない。探していた字に合わない名へ直すと、探す字を消して、一覧にも出す
-  press("vpane", "＋");
-  put($("vpane").querySelector("[data-vn]"), "直接");
+  // 「問屋なし」という問屋は作れない。探していた字に合わない名へ直すと、探す字を消して、一覧にも出す
+  click($("vadd"));
+  put($("vpane").querySelector("[data-vn]"), "問屋なし");
   press("vpane", "足す");
   assert.equal($("vpane").querySelector(".err").textContent, "この名前は使えません");
   // 探しても、右の面が替わらなければ、打ちかけの名は残る
   put($("vq"), "みどり");
-  assert.equal($("vpane").querySelector("[data-vn]").value, "直接");
+  assert.equal($("vpane").querySelector("[data-vn]").value, "問屋なし");
   put($("vq"), "");
   press("vpane", "やめる");
   row("vlist", "さくら手芸");
@@ -299,7 +299,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("vq"), "はな");
   assert.equal(head(), "はな服飾");
   put($("vq"), "<b>無い</b>");
-  assert.equal($("vpane").textContent, "合うメーカーはありません<b>無い</b>＋ メーカーを足す");
+  assert.equal($("vpane").textContent, "合うメーカーはありません<b>無い</b>");
   assert.equal($("vlist").textContent, "「<b>無い</b>」に合うメーカーはありません。");
   put($("vq"), "");
   assert.equal(head(), $("vlist").querySelector(".cur").dataset.name);
@@ -307,7 +307,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("vh"));
   assert.equal(head(), "みどり糸店");
   put($("vq"), "無い");
-  assert.equal($("vpane").textContent, "合う問屋はありません無い＋ 問屋を足す");
+  assert.equal($("vpane").textContent, "合う問屋はありません無い");
   assert.equal($("vlist").textContent, "「無い」に合う問屋はありません。");
 }
 {
@@ -326,7 +326,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("設定");
   press("clist", "部門");
   put($("cpane").querySelector("[data-newd]"), "見本の部門");
-  press("cpane", "部門を足す");
+  press("cpane", "＋ 新しい部門");
   assert.match($("cpane").textContent, /見本の部門/);
   press("clist", "レジとのつながり");
   press("cpane", "見本：初めてつなぐとき");
@@ -617,8 +617,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   typed({ rname: "かぎ針" });
   press("rpane", "かぎ針");
   maker("新しい糸");
-  press("rpane", "「新しい糸」を新しく足す");
-  press("rpane", "メーカーから直接");
+  press("rpane", "＋ 新しいメーカー「新しい糸」");
+  press("rpane", "問屋なし");
   click($("rparts"));
   for (const v of ["2900", "", "かぎ針"]) put(pf(), v);
   enter(pf());
@@ -629,10 +629,10 @@ function typeNew({ $, click, nav, row, put, w }) {
   typed({ rsize: "9号", rqty: 1 });
   pick("rdept", "雑貨");
   click($("rgo"));
-  press("rpane", "色違いを続けて登録");
+  press("rpane", "＋ 色違いの商品");
   press("rpane", "別の商品");
   click($("rgo"));
-  press("rpane", "別の商品を登録");
+  press("rpane", "＋ 新しい商品");
   // 部門が 2 つあるメーカーを選ぶ
   for (const more of [true, false]) {
     maker("竹針工房");
@@ -641,7 +641,7 @@ function typeNew({ $, click, nav, row, put, w }) {
     typed({ rjan: "2900000000888", rname: "編み針", rcost: 200, rprice: 300, rqty: 1 });
     pick("rdept", "雑貨");
     click($("rgo"));
-    press("rpane", "別の商品を登録");
+    press("rpane", "＋ 新しい商品");
   }
   // 同じ名前の 2 つを、まとまりと、売価の一括変更で見る
   nav("商品");
@@ -672,7 +672,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("取引先");
   put($("vpane").querySelector("[data-vr]"), "");
   enter($("vpane").querySelector("[data-vr]"));
-  press("vpane", "＋");
+  $("vadd").click();
   for (const v of ["", "みどり糸"]) {
     put($("vpane").querySelector("[data-vn]"), v);
     press("vpane", "足す");
@@ -680,7 +680,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("設定");
   press("clist", "部門");
   put($("cpane").querySelector("[data-newd]"), "糸");
-  press("cpane", "部門を足す");
+  press("cpane", "＋ 新しい部門");
 }
 {
   // 売上: 前の日の返品を探す、見つからない商品、大きすぎる数、最後の 1 件、廃番の商品、暦の空いた所、年をまたぐ月
@@ -806,16 +806,16 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("rgo"));
   nav("商品");
   pick("gsort", "house");
-  pick("nhouse", "直接");
+  pick("nhouse", "-");
   nav("在庫の履歴");
   click($("wpaper"));
   nav("仕入れ");
   click($("bnewbox"));
-  press("dlist", "問屋を足す");
+  press("dlist", "＋ 新しい問屋");
   nav("ホーム");
   click($("todo").querySelector("[data-go=vendor]"));
   click($("vh"));
-  press("vpane", "＋");
+  click($("vadd"));
   put($("vpane").querySelector("[data-vn]"), "みどり糸店");
   press("vpane", "足す");
   press("trail", "ホーム"); // 足した後は、「取引先」が途中のものから消える
@@ -873,7 +873,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("棚卸し");
   put($("tq"), "とじ針");
   enter($("tq"));
-  press("tlist", "＋ 商品を登録");
+  press("tlist", "＋ 新しい商品");
   put($("rjan"), "2900000000006");
   press("rpane", "その商品を見る");
   fix(33);
@@ -1100,6 +1100,33 @@ function typeNew({ $, click, nav, row, put, w }) {
   key("ArrowUp");
   assert.equal(cur(), names[at - 1]);
   nav("ホーム");
+}
+{
+  // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る
+  const { w, $, click, nav, put, press, row } = await open();
+  nav("商品を登録");
+  press("gpane", "まとめて登録");
+  const typed = { maker: "<b>甲</b>", name: "しるし糸", price: 300, cost: 200, qty: 2 };
+  for (const [c, v] of Object.entries(typed)) put($("klist").querySelector(`tr [data-c=${c}]`), v);
+  $("klist").querySelector("tr [data-c=dept]").value = "雑貨";
+  $("klist")
+    .querySelector("tr [data-c=dept]")
+    .dispatchEvent(new w.Event("change", { bubbles: true }));
+  click($("kgo"));
+  yes($);
+  nav("商品");
+  row("list", "しるし糸");
+  press("gpane", "登録の内容を直す");
+  put($("rcode"), "<i>7</i>");
+  click($("rgo"));
+  $("gsort").value = "house";
+  $("gsort").dispatchEvent(new w.Event("change"));
+  put($("q"), "しるし糸");
+  assert.match(
+    $("list").textContent,
+    /^<b>甲<\/b>（問屋なし）\s1商品\s*しるし糸<i>7<\/i>\s*—<b>甲<\/b>/,
+  );
+  assert.ok([...$("nmakers").children].some((o) => o.value === "<b>甲</b>"));
 }
 {
   // 開いている途中が終わると、ホームが出る

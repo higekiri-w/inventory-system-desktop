@@ -5,8 +5,13 @@ import type { Brand, House } from "./types";
 export const houses: House[] = [];
 export const brands: Brand[] = [];
 export const houseOf = (brand: string) => brands.find((b) => b.name === brand)?.house ?? "";
-/** 問屋を通さない仕入れ先 */
-export const DIRECT = "直接";
+/** 問屋を通さない仕入れ先を見せる字。同じ名の問屋も在りうるので、値には使わない。結び先が無いことは "" で持つ */
+export const DIRECT = "問屋なし";
+/** 商品を、結び先の問屋で絞るときの値。名の頭に「=」を付け、結び先なしの「-」と分ける */
+export const houseKey = (brand: string) => {
+  const h = houseOf(brand);
+  return h ? `=${h}` : brand && "-";
+};
 /** 商品の仕入れ先を言う言葉。メーカーの無い商品は空 */
 export const dealer = (brand: string) => houseOf(brand) || (brand && DIRECT);
 /** 締め日の言葉と、年内の境（D-209） */
