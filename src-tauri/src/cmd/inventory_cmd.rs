@@ -60,7 +60,7 @@ pub fn list_movements(
 /// 全商品の在庫の履歴（movement と計数）をフィルタ付きでページング取得する
 ///
 /// 44-cmd-inventory.md §23.8 list_stock_history
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_stock_history(
     state: State<AppState>,
@@ -455,6 +455,15 @@ mod tests {
         crate::cmd::assert_commands_run_off_main_thread(
             include_str!("inventory_cmd.rs"),
             &["cancel_inventory_record"],
+        );
+    }
+
+    #[test]
+    fn test_list_stock_history_req303_runs_off_main_thread() {
+        // REQ-303 / UI-WRITE-D5: 自動のバックアップが DB を持つ間も、読む画面の窓を止めない
+        crate::cmd::assert_commands_run_off_main_thread(
+            include_str!("inventory_cmd.rs"),
+            &["list_stock_history"],
         );
     }
 }

@@ -1382,10 +1382,8 @@ export type StockHistoryKind = "movement" | "count";
 
 // 在庫の履歴の検索条件（44 §23.8 list_stock_history）
 export type StockHistoryQuery = {
-	// 完全一致
-	product_code: string | null,
-	// 空白（全角を含む）で分け、全部の語を含む商品だけを残す
-	keyword: string | null,
+	// どれかに完全一致。null は全部の商品、空の並びは 0 件
+	product_codes: string[] | null,
 	// YYYY-MM-DD（業務日。両端を含む）
 	date_from: string | null,
 	date_to: string | null,

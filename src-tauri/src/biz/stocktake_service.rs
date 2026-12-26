@@ -4194,7 +4194,7 @@ mod tests {
         assert_eq!(fixed(&conn, second), (Some(10), 12, Some(0)));
         // 2 回の評価に使った計数は履歴で 1 行のままで、後の記録を指す
         let query = serde_json::json!({
-            "product_code": "A", "keyword": null, "date_from": null, "date_to": null,
+            "product_codes": ["A"], "date_from": null, "date_to": null,
             "group": null, "page": 1, "per_page": 50,
         });
         let history = crate::biz::inventory_service::list_stock_history(

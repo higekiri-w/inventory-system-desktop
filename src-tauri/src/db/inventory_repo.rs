@@ -401,12 +401,10 @@ pub struct MovementRecord {
 /// 「無ければ全部」を 1 つの SQL に書くと、SQLite は商品の index を使わず全部の行を読む
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFilter<'a> {
-    /// 完全一致
-    pub product_code: Option<&'a str>,
+    /// どれかに完全一致（空の並びは 0 件）
+    pub product_codes: Option<&'a [String]>,
     /// movement にだけ当てる（計数を読むかは BIZ が決める）
     pub movement_type: Option<MovementType>,
-    /// 全部の語を含む商品だけ（語ごとに商品の検索と同じ 5 列の部分一致）
-    pub words: Vec<&'a str>,
     /// 業務日の範囲（両端を含む）
     pub date_from: Option<&'a str>,
     pub date_to: Option<&'a str>,
@@ -419,8 +417,14 @@ fn history_conditions(
 ) -> (Vec<String>, Vec<Box<dyn rusqlite::types::ToSql>>) {
     let mut conditions = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    if let Some(codes) = filter.product_codes {
+        let places: Vec<_> = (1..=codes.len()).map(|n| format!("?{n}")).collect();
+        conditions.push(format!("{table}.product_code IN ({})", places.join(",")));
+        for code in codes {
+            params.push(Box::new(code.clone()));
+        }
+    }
     for (value, condition) in [
-        (filter.product_code, "product_code ="),
         (filter.date_from, "business_date >="),
         (filter.date_to, "business_date <="),
     ] {
@@ -428,9 +432,6 @@ fn history_conditions(
             conditions.push(format!("{table}.{condition} ?{}", params.len() + 1));
             params.push(Box::new(value.to_string()));
         }
-    }
-    for word in &filter.words {
-        super::product_repo::push_keyword_condition(word, &mut conditions, &mut params);
     }
     (conditions, params)
 }
