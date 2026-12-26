@@ -23,6 +23,12 @@ const WINS =
   "この内容で在庫に入れますか｜この内容で登録しますか｜この内容で取り込みますか｜この売価に変えますか｜この値札を、全部替えましたか｜レジの売価を、アプリに合わせますか｜この商品を、在庫なしにしますか".split(
     "｜",
   );
+/** 決めた後の結果（D-215）。右の枠の表は、幅 280 で 5 桁の額を測っていなければ ERROR */
+const RESULTS = {
+  まとめて登録の結果: "#kdone",
+  値札の結果: "#gpane .res.tall",
+  レジ合わせの結果: "#lpane .res.tall",
+};
 
 /** 今の画面を 1 度測る。見つけた物を found(重さ, 部品, 何が, px) へ渡す */
 function measure(w, fields, found) {
@@ -250,6 +256,7 @@ async function run(open, resize, fields, tell) {
   const screens = new Set();
   const done = new Set();
   const wins = new Set();
+  const results = new Set();
   let n = 0;
   const visit = async (w, where) => {
     const d = w.document;
@@ -282,6 +289,13 @@ async function run(open, resize, fields, tell) {
           if (px > x.px) Object.assign(x, { px, what });
           x.on.add(`${wide}x${high}（枠 ${pane}）${name}`);
         });
+        for (const [t, css] of Object.entries(RESULTS)) {
+          const e = d.querySelector(css);
+          if (!e || !shown(e)) continue;
+          const now = d.getElementById("grip")?.getAttribute("aria-valuenow");
+          if (css === "#kdone" || (now === "280" && /\d\d,\d{3}円/.test(e.textContent)))
+            results.add(t);
+        }
       }
     }
     d.body.dataset.size = was;
@@ -315,12 +329,17 @@ async function run(open, resize, fields, tell) {
   });
   const out = [
     `確かめた窓 ${wins.size}: 「${[...wins].join("」「")}」`,
+    `確かめた結果 ${results.size}: 「${[...results].join("」「")}」`,
     `画面と窓 ${screens.size}（${[...screens].join(" ")}）、測った面 ${n}`,
     ...lines,
   ];
   return {
     out,
-    lost: [...WINS.filter((t) => !wins.has(t)), ...[...built].filter((id) => !screens.has(id))],
+    lost: [
+      ...WINS.filter((t) => !wins.has(t)),
+      ...Object.keys(RESULTS).filter((t) => !results.has(t)),
+      ...[...built].filter((id) => !screens.has(id)),
+    ],
   };
 }
 /** page と、その中の画面の両方で、画面の script より先に動く。例外と、焦点が外れたことを page の failed に残す。
@@ -407,7 +426,7 @@ fs.writeFileSync(
   `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><body>
 <script>
 ${lib}
-const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)};
+const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
 ${[measure, selfCheck, setPane, run, watch, main].join("\n")}
 main(...${data});
 </script>`,

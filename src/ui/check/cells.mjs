@@ -9,10 +9,6 @@ const { Window } = await import(
 );
 const html = fs.readFileSync(process.argv[2], "utf8"),
   m = html.match(/<script>([\s\S]*)<\/script>/);
-if (!html.includes('id: "grip"')) {
-  console.log("46 より前の下絵は見ない");
-  process.exit(0);
-}
 const w = new Window({ width: 1366, height: 700, url: "http://localhost/" });
 w.document.write(html.replace(m[0], ""));
 new Function("window", "document", m[1])(w, w.document);
@@ -38,6 +34,8 @@ function cell(e, cols, rows) {
 const eq = (e, c, r, v) => assert.equal(cell(e, c, r), v, e.id || e.tagName);
 eq(d.getElementById("bar"), 2, 2, "1/2 1/3");
 eq(d.querySelector("nav"), 2, 2, "1/3 1/2");
+const grip = d.getElementById("grip");
+assert.ok(grip, "右の枠の境目が無い");
 let n = 0;
 for (const main of d.querySelectorAll("main")) {
   eq(main, 2, 2, "2/3 2/3");
@@ -46,9 +44,9 @@ for (const main of d.querySelectorAll("main")) {
     rows = sales ? 3 : 2,
     cols = one ? 1 : 2,
     o = sales ? 1 : 0;
-  main.append(d.getElementById("grip") ?? "");
+  main.append(grip);
   for (const e of main.children) {
-    n++;
+    if (e !== grip) n++;
     // 1 列の画面の面（まとめて登録の結果）は、一覧と同じ場所に出る
     if (e.classList.contains("left") || (one && e.classList.contains("pane")))
       eq(e, cols, rows, `${1 + o}/${2 + o} 1/2`);
@@ -61,6 +59,7 @@ for (const main of d.querySelectorAll("main")) {
     else if (e.id !== "grip") assert.fail("知らない子 " + (e.id || e.tagName));
   }
 }
+assert.ok(n, "見る要素が 1 つも無い");
 // 画面の中で使う class が、fit() が body に付ける float・shut と同じ名だと、全体の幅と余白が変わる
 const body = () => {
   const { width, maxWidth, margin } = w.getComputedStyle(d.body);
@@ -88,7 +87,7 @@ for (const [size, zoom] of [
   for (let width = 960; width <= 2400; width++) {
     w.happyDOM.setViewport({ width });
     w.dispatchEvent(new w.Event("resize"));
-    const max = Number(d.getElementById("grip").getAttribute("aria-valuemax"));
+    const max = Number(grip.getAttribute("aria-valuemax"));
     const menu = d.body.matches(".float, .shut") ? 0 : 196;
     const now = [];
     for (let want = 280; want <= 480; want++) now.push(width / zoom - menu - Math.min(want, max));

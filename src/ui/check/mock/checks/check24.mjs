@@ -2,7 +2,6 @@
 import {createRequire} from "node:module"; import fs from "node:fs"; import assert from "node:assert";
 const {Window}=await import(createRequire(process.cwd()+"/package.json").resolve("happy-dom").replace(/\.cjs$/,".js"));
 const html=fs.readFileSync(process.argv[2],"utf8"), m=html.match(/<script>([\s\S]*)<\/script>/), eq=assert.equal;
-if(!html.includes('id: "grip"')){console.log("46 より前の下絵は見ない");process.exit(0)}
 function start(W,scene=""){const w=new Window({width:W,height:700,url:"http://localhost/"+scene});w.document.write(html.replace(m[0],""));new Function("window","document",m[1])(w,w.document);const d=w.document,$=i=>d.getElementById(i);
   return {w,d,$,size:(W,H=700)=>{w.happyDOM.setViewport({width:W,height:H});w.dispatchEvent(new w.Event("resize"))},key:(k,t)=>(t??d.activeElement).dispatchEvent(new w.KeyboardEvent("keydown",{key:k,bubbles:true,cancelable:true})),nav:n=>[...d.querySelectorAll("nav button")].find(b=>b.textContent===n),cls:()=>["float","shut"].filter(c=>d.body.classList.contains(c)).join(),inp:(e,v)=>{e.value=v;e.dispatchEvent(new w.Event("input",{bubbles:true}))}}}
 { const {d,$,size,key,nav,cls}=start(1366); eq(cls(),"");
