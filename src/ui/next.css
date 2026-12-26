@@ -336,7 +336,7 @@
   .pane dl div:last-child, .pane .ny:last-of-type, .pane .vs tbody tr:last-child > *, .pane .res tbody tr:last-child > * { border-bottom: 0; } .ways { border-top: 0; padding-top: 0; }
   /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
   .nw { white-space: nowrap; } col.g2 { width: 170px !important; } col.x2 { width: 78px !important; }
-  nav[inert] { opacity: .45; }
+  [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #klist .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; font-size: 17px; padding: 0 6px; }  /* 13桁を切らさない */
   @media (max-width: 1420px) { col.g1 { width: 124px; } col.g5 { width: 76px; } col.g3 { width: 78px; } col.g4 { width: 80px; } }  /* 状態の「仕入れの途中」が入るだけ空ける */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
@@ -362,6 +362,10 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
+  /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
+  .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
+  /* まとめて登録の結果。表の代わりに出る */
+  #kdone { border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
   /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
@@ -372,5 +376,5 @@
   .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; } #gpane .big.yen { font-size: 36px; } #gpane .big.yen .from { font-size: 24px; }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
-  /* 見本をアプリから外す PR で、一緒に消す */
-  body::after { content: "作りかけの版です。データは見本で、保存されません"; position: fixed; left: 50%; top: 0; transform: translateX(-50%); padding: 0 12px; background: #ffc800; color: #111; font-size: 13px; pointer-events: none; z-index: 9; }
+  /* まだつないでいない画面と、開けない画面 */
+  .shut { width: 560px; max-width: 90%; margin: 72px auto; } .shut h2 { font-size: 28px; margin-bottom: 10px; }

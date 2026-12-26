@@ -119,6 +119,8 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
         ],
     );
 
+    map.insert("37-biz-register-items.md", vec!["biz::register_items"]);
+
     map.insert("38-biz-system-service.md", vec!["biz::system_service"]);
 
     map.insert("40-cmd-product.md", vec!["cmd::product_cmd"]);
@@ -153,6 +155,8 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     // 保守・仕上げモジュール: 実装済み
     map.insert("71-mnt-backup.md", vec!["mnt::backup", "mnt::offsite"]);
     map.insert("72-mnt-log-manager.md", vec!["mnt::log_manager"]);
+    map.insert("50-ui-read.md", vec![]); // 画面。Rust の関数を持たない
+    map.insert("52-ui-write.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
     // CMD-02〜06: 入出庫・在庫照会コマンド群（実装済み）
     // §23.9 IO層関数、§23.10 BIZ層 list ラッパーも含む

@@ -33,7 +33,7 @@ function start(scene=""){
   conf("レジとのつながり");B("cpane","見本：期限が切れたとき");nav("ホーム");has(T("hlink"),/つなぎ直してください.*つなぎ直す/);$("hlink").querySelector("button").click();B("cpane","Squareにログインする");has(T("cpane"),/前と同じ店です/);B("cpane","この店につなぐ");eq(vis(),"config");has(T("cpane"),/売上は自動で受け取ります/);
 }
 { // 値段の食い違いが多いとき: ホームは1行で、まとめて直して戻せる
-  const {$,T,nav,B,conf,vis}=start();conf("見本の場面");B("cpane","レジと違う値段が多いとき");eq(vis(),"link");eq($("llist").children.length,6);nav("ホーム");eq($("todo").querySelectorAll('[data-go="link"]').length,1);not(T("todo"),/の売価レジと/);$("todo").querySelector('[data-go="link"]').click();$("lgo").click();yes($);has(T("lnow"),/全部合いました/);has(T("lwill"),/6商品をアプリの売価にしました/);$("lundo").click();eq($("llist").children.length,6);
+  const {$,T,nav,B,conf,vis}=start();conf("見本の場面");B("cpane","レジと違う値段が多いとき");eq(vis(),"link");eq($("llist").children.length,6);nav("ホーム");eq($("todo").querySelectorAll('[data-go="link"]').length,1);not(T("todo"),/の売価レジと/);$("todo").querySelector('[data-go="link"]').click();$("lgo").click();yes($);has(T("lnow"),/全部合いました/);has(T("lpane"),/レジの6商品が変わりました/);B("lpane","取り消す");eq($("llist").children.length,6);
 }
 { // 使い始めの日: どの画面も空で開け、することだけがホームに並び、済むと消える
   const {d,$,T,nav,B,vis,inp,errs}=start("empty");eq(vis(),"home");eq(T("htotal"),"0円");eq(T("hyest"),"");eq($("todo").children.length,3);has(T("todo"),/レジ.*商品.*取引先/);
@@ -62,10 +62,10 @@ function start(scene=""){
 }
 { // 今回だけ安い原価: その数が売れたらホームに出て、金額を見て1回で戻せ、取り消せる
   const {d,$,T,nav,B,big,inp}=start(), row=()=>[...$("todo").children].find(l=>/の原価/.test(l.textContent));
-  nav("ホーム");has(row().textContent,/綿テープ 2cm 生成りの原価安く仕入れた5本が売れました。今 130円、いつも 150円150円に戻す/);row().querySelector("button").click();has(row().textContent,/いつもの150円に戻しました。取り消す/);big("綿テープ 2cm 生成り");has(T("gpane"),/原価150円/);not(T("gpane"),/今回だけ/);nav("ホーム");eq(row(),undefined);
-  const s=start();s.nav("ホーム");const r2=()=>[...s.$("todo").children].find(l=>/の原価/.test(l.textContent));r2().querySelector("button").click();r2().querySelector("button").click();has(r2().textContent,/150円に戻す/);s.big("綿テープ 2cm 生成り");has(s.T("gpane"),/原価130円（今回だけ）いつもの原価150円.*原価を戻しますか/);s.B("gpane","130円のままにする");s.nav("ホーム");eq(r2(),undefined);
+  nav("ホーム");has(row().textContent,/綿テープ 2cm 生成りの原価安く仕入れた5本が売れました。今 130円、いつも 150円150円に戻す/);row().querySelector("button").click();has(row().textContent,/いつもの150円に戻しました。取り消す/);big("綿テープ 2cm 生成り");has(T("gpane"),/原価（税抜）150円/);not(T("gpane"),/今回だけ/);nav("ホーム");eq(row(),undefined);
+  const s=start();s.nav("ホーム");const r2=()=>[...s.$("todo").children].find(l=>/の原価/.test(l.textContent));r2().querySelector("button").click();r2().querySelector("button").click();has(r2().textContent,/150円に戻す/);s.big("綿テープ 2cm 生成り");has(s.T("gpane"),/原価（税抜）130円（今回だけ）いつもの原価150円.*原価を戻しますか/);s.B("gpane","130円のままにする");s.nav("ホーム");eq(r2(),undefined);
   // 仕入れで選ぶ: 安くなったときだけ出る。まだ売れていなければホームに出ない。選び直せる
-  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();not(T("pane"),/今回だけ安い/);$("rows").children[2].querySelector("td").click();B("pane","原価が違う");inp($("pane").querySelector("[data-cost]"),250);B("pane","決める");has(T("pane"),/原価が60円下がった/);B("pane","今回だけ安い");has(T("pane"),/この分が売れたら、原価を310円に戻します/);$("go").click();yes($,1);big("コットン糸 白");has(T("gpane"),/原価250円（今回だけ）いつもの原価310円/);not(T("gpane"),/原価を戻しますか/);nav("ホーム");eq(row(),undefined);
-  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[2].querySelector("td").click();B("pane","選び直す");B("pane","500円のまま売る");big("コットン糸 白");has(T("gpane"),/原価250円/);not(T("gpane"),/今回だけ/);
+  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();not(T("pane"),/今回だけ安い/);$("rows").children[2].querySelector("td").click();B("pane","原価が違う");inp($("pane").querySelector("[data-cost]"),250);B("pane","決める");has(T("pane"),/原価が60円下がった/);B("pane","今回だけ安い");has(T("pane"),/この分が売れたら、原価を310円に戻します/);$("go").click();yes($,1);big("コットン糸 白");has(T("gpane"),/原価（税抜）250円（今回だけ）いつもの原価310円/);not(T("gpane"),/原価を戻しますか/);nav("ホーム");eq(row(),undefined);
+  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[2].querySelector("td").click();B("pane","選び直す");B("pane","500円のまま売る");big("コットン糸 白");has(T("gpane"),/原価（税抜）250円/);not(T("gpane"),/今回だけ/);
 }
 console.log("OK");process.exit(0)

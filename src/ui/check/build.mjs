@@ -7,10 +7,10 @@ import { sites } from "./code.ts";
 
 const root = path.join(import.meta.dirname, "../../..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-// 入口は、店の版と同じ index.html が名指すものを使う
+// index.html は店の版と同じ物を使い、入口だけを、見本を詰める main.tsx に替える
 const entry = /<script type="module" src="\/([^"]+)"><\/script>/.exec(html);
-if (!entry || html.split(/<script/i).length !== 2)
-  throw new Error("index.html の script は、入口の 1 つだけにする");
+if (entry?.[1] !== "src/main.tsx" || html.split(/<script/i).length !== 2)
+  throw new Error("index.html の script は、入口の src/main.tsx の 1 つだけにする");
 
 // MARK=1 なら、欄とボタンを書いてある所の全部に印を付ける。parts.mjs が、どれも画面に出たかを見る。
 // data-src は要素そのもの、data-call は、中に欄かボタンを持つ部品を呼ぶ所
@@ -33,12 +33,20 @@ const [{ output }] = await build({
   logLevel: "error",
   mode: "production",
   plugins: [process.env.MARK && mark, react()],
+  resolve: {
+    alias: [
+      {
+        find: /^.*\/lib\/bindings$/,
+        replacement: path.join(import.meta.dirname, "sample/back.ts"),
+      },
+    ],
+  },
   define: { "process.env.NODE_ENV": '"production"' },
   build: {
     write: false,
     minify: false,
     cssMinify: false,
-    lib: { entry: path.join(root, entry[1]), formats: ["iife"], name: "app" },
+    lib: { entry: path.join(import.meta.dirname, "main.tsx"), formats: ["iife"], name: "app" },
   },
 });
 const js = output.find((f) => f.type === "chunk").code.replaceAll("</script", "<\\/script");

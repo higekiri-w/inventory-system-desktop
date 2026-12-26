@@ -196,7 +196,6 @@
     ],
     "前に戻す": [
       "#bundo",
-      "#lundo",
       "#todo [data-once=undo]",
       "#gpane [data-act=back]",
       "#pane [data-act=undo]",
@@ -207,6 +206,7 @@
       "#lpane [data-act=lredo]",
       "#upane [data-act=rundo]",
       "#xdone [data-act=xundo]",
+      "#lpane [data-act=lundo]",
       "#pane [data-act=unrecv]"
     ],
     "表と欄を直す": [
@@ -245,6 +245,9 @@
       "#crows [data-q][data-v=no]"
     ],
     "画面と面を開く": [
+      "#kdone [data-act=kagain]",
+      "#kdone [data-go=goods]",
+      "#lpane [data-act=lnext]",
       "nav [data-go=home]",
       "nav [data-go=boxes]",
       "nav [data-go=goods]",
@@ -428,7 +431,8 @@
       "file undo",
       "shell trail",
       "shell here",
-      "shell routes"
+      "shell routes",
+      "Frame routes"
     ],
     "打ちかけ。済むか消すまで残る": [
       "S.rnone",
@@ -446,6 +450,7 @@
       "confirm marks"
     ],
     "次の操作で消える。画面を移っても残る": [
+      "shared shut",
       "S.back",
       "S.result",
       "S.tsaid",
@@ -456,12 +461,17 @@
       "bulk said",
       "link said",
       "vendor said",
+      "vendor turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
       "box undo"
     ],
     "その画面へ入り直すと消える": [
+      "bulk done",
+      "goods done",
+      "link did",
+      "take done",
       "S.bgone",
       "S.adding",
       "S.nshow",
@@ -531,6 +541,7 @@
       "goods chips",
       "goods sorted",
       "goods rows",
+      "goods drawn",
       "goods folds",
       "goods sort",
       "goods words",
@@ -552,9 +563,7 @@
       "take rows",
       "take cells",
       "take asked",
-      "vendor query",
-      "vendor bad",
-      "vendor undoable"
+      "vendor bad"
     ]
   }
 }

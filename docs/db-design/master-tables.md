@@ -60,6 +60,7 @@
 | stock_quantity | INTEGER | NOT NULL, DEFAULT 0 | 在庫数（個 or 枚 or cm。長さの商品〈`m`〉は cm の整数） |
 | stock_unit | TEXT | NOT NULL, DEFAULT 'pcs' | 数量単位。10 個の code（CHECK。上の「単位と原価の精度の契約」） |
 | is_discontinued | BOOLEAN | NOT NULL, DEFAULT 0 | 廃番フラグ。1=廃番 |
+| old_tag_price | INTEGER | NULLABLE | まだ貼ってある、前の売価の値札の額。NULL なら、値札は今の売価と同じか、替える値札が無い。在庫が 0 以下の間は使わない。書き方と使い方は [37](../function-design/37-biz-register-items.md) の SPEC-RITEM-D3 |
 | created_at | TEXT | NOT NULL | 作成日時（ISO 8601） |
 | updated_at | TEXT | NOT NULL | 更新日時（ISO 8601） |
 
@@ -130,47 +131,6 @@
 
 登録の再送表 `product_create_requests` は、idempotency_key を主キーに、要求の fingerprint と確定結果を保持する。どちらの表も控えに入る。
 
-## 1a. product_jan_aliases（前の JAN の別名、proposed・未実装、D-122）
-
-### 役割
-
-商品の JAN を直したときに、前の JAN のバーコードが付いた現物が店にあると答えた商品について、前の JAN をその商品の別名として持つ（owner の決定、repo 外の回答台帳 TD-284・TD-286。D-122）。売上は販売単位の ID で追い、別名からは引かない。別名を残すかは、ほかの用途と合わせて L3 で決める（[Square の ADR](../adr/2026-12-18-square-register.md) の D2）。
-
-### カラム定義
-
-| カラム名 | 型 | 制約 | 説明 |
-|---|---|---|---|
-| old_jan | TEXT | PRIMARY KEY, CHECK(old_jan <> '') | 前の JAN。直す前の `products.jan_code` の文字列をそのまま持つ（数に変えない。照合は `products.jan_code` と同じ文字列の一致） |
-| product_code | TEXT | NOT NULL, REFERENCES products(product_code) | 別名でたどる先の商品 |
-| created_at | TEXT | NOT NULL | 別名を書いた日時（日時書式規約） |
-
-1 つの前の JAN は 1 つの商品だけを指す（PRIMARY KEY）。1 つの商品は複数の別名を持てる（JAN を 2 回直したとき）。
-
-### 不変条件と trigger
-
-**どの商品も持たない JAN だけが別名になれる**（D-122 (3)）。DB の trigger で両方向を縛る（経路ごとの消去を書かない）:
-
-| trigger | 契機 | 処理 |
-|---|---|---|
-| `product_jan_aliases_yield_on_insert` | `AFTER INSERT ON products`（`NEW.jan_code IS NOT NULL`） | `DELETE FROM product_jan_aliases WHERE old_jan = NEW.jan_code` |
-| `product_jan_aliases_yield_on_update` | `AFTER UPDATE OF jan_code ON products`（`NEW.jan_code IS NOT NULL`） | 同じ |
-| `product_jan_aliases_reject_held` | `BEFORE INSERT ON product_jan_aliases`（`products` にその JAN を持つ行がある） | `RAISE(ABORT, 'jan_alias_held_by_product')` |
-
-- 商品がその JAN を持った時点で別名は消える（登録、商品の変更、将来の経路、test の fixture のどれでも）。消えた別名は戻らない（その後にその商品が JAN を手放しても、前の別名は生き返らない）。
-- 別名の行は書き換えない（repo に更新の関数を置かない。消すのは上の trigger だけ）。別名の UPDATE は DB では拒まない（trigger は INSERT だけを縛る）。別名を更新する経路を足すときは、同じ不変条件の `BEFORE UPDATE` の拒否の trigger を同じ形で足す。商品は物理削除しない（INV-8）ので、`product_code` の参照は切れない。
-- 書く経路は、JAN を直す商品の変更（[30](../function-design/30-biz-product-service.md) §4.9 の BIZ-01-D9）だけにする。
-
-### migration（D-122、runtime の lane）
-
-表と 3 つの trigger を作る migration を 1 本足す（番号はその lane が決める。店に配る版を決める前なら起点に足す。[22 §3.3](../function-design/22-mnt-migration.md)）。`products` を作り直す migration は、作り直しの前に `product_jan_aliases_reject_held` を消し、作り直しの後に 3 つの trigger を作り直す（`DROP TABLE products` は `products` の 2 つの trigger を消し、残った別名の表の側の trigger が `products` を参照するため `ALTER TABLE products_new RENAME TO products` が失敗する）。
-
-### 設計意図
-
-- **商品の側に別の表を置く理由**: 別名は前の JAN から商品へたどる規則で、商品の今の値とは別に持つ。
-- **trigger で消す理由**: 消す処理を JAN を書く経路ごとに書く形は、経路の挙げ漏れで古い別名が生き返る（同じ round 2 の指摘）。商品の JAN の書込みは全て `products` の INSERT / UPDATE を通るので、表の trigger 1 か所で全ての経路を覆う。
-
----
-
 ## 2. departments（部門マスタ）
 
 ### 役割
@@ -231,9 +191,9 @@
 
 ### 設計意図
 - **持つのは名前といつもの問屋だけ**: 住所・電話番号等は発注システムの領域（スコープ外）。在庫管理システムでは値上げ連絡の主体となるメーカー/ブランドの識別だけが必要
-- **漸進補完（SPEC-PRV-D1 / SPEC-PRV-D6）**: 約 80 社を事前一括投入せず、UI-01b / UI-14 から必要なメーカー/ブランドを追加する。`products.supplier_id` は NULL 可のまま、UI-14 で取引先を指定して行確定したときに未設定の商品だけへ漸進的に設定し、既存値は上書きしない
+- **漸進補完（SPEC-PRV-D1 / SPEC-PRV-D6）**: 約 80 社を事前一括投入せず、必要になったメーカー/ブランドを、画面から足す。`products.supplier_id` は NULL 可のまま、売価の一括変更で取引先を指定して行確定したときに未設定の商品だけへ漸進的に設定し、既存値は上書きしない
 - **問屋は `suppliers` に入れない**: 値上げ連絡の絞り込み主体はメーカー/ブランドで、問屋は入庫の 1 回ごとに決まる（1 つのメーカーの品を別の問屋から仕入れることがある）。`suppliers` に種別カラムを足さず、問屋は `wholesalers`（§3a）と `receiving_records.wholesaler_id` で持つ（D-178。D-075 (6) を改めた）。`default_wholesaler_id` は、ふだんの問屋を 1 つ覚えておくだけで、入庫の問屋は入庫ごとに決まる。本システムは発注を扱わない
-- **名称変更（SPEC-SUP-D3 / D5）**: UI-15 の改名は `name` を更新し、実際に名称が変わったときだけ `updated_at` を現在日時へ更新する。同値 no-op では更新しない。新規作成時は NULL を許容し、改名前の値として扱う
+- **名称変更（SPEC-SUP-D3 / D5）**: 取引先の画面の改名は `name` を更新し、実際に名称が変わったときだけ `updated_at` を現在日時へ更新する。同値 no-op では更新しない。新規作成時は NULL を許容し、改名前の値として扱う
 - **重複のまとめ（SPEC-SUP-D4・D-209）**: メーカーも問屋も、下の「指す所の一覧」を 1 つのトランザクションで残す側へ付け替えてから、消す側の行を DELETE する。相手だけの削除は設けない
 
   | 指す所 | メーカー（suppliers） | 問屋（wholesalers） |
