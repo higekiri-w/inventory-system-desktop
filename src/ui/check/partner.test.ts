@@ -295,10 +295,6 @@ it("UI-WRITE-D6: 空の名、もう在る名、問屋の「直接」は、送る
   expect(why()).toBe("名前を打つ");
   rename("AB社");
   expect(why()).toBe("もうあります。まとめるなら下から");
-  rename("甲社"); // 元に戻して押せば、断った訳は消える
-  expect(why()).toBe("");
-  press("ほかのメーカーとまとめる", 100); // ボタンがずれるので、続けて押した 2 回目は受けない
-  expect(head()).toBe("甲社");
   add("メーカー", "ab社"); // 大文字と小文字は、別の名
   expect(took()).toEqual([["create_supplier", { name: "ab社", defaultWholesalerId: null }]]);
   await ok({ id: 7, name: "ab社" });
@@ -315,6 +311,16 @@ it("UI-WRITE-D6: 空の名、もう在る名、問屋の「直接」は、送る
   press("やめる");
   rename("直接");
   expect(why()).toBe("この名前は使えません");
+});
+
+it("UI-WRITE-D3: 断られた後、元の名に戻して押せば、送らずに、断った訳が消える", async () => {
+  await open();
+  rename("乙社");
+  expect(why()).toBe("もうあります。まとめるなら下から");
+  rename("甲社");
+  expect([why(), took()]).toEqual(["", []]);
+  press("ほかのメーカーとまとめる", 100); // ボタンがずれるので、続けて押した 2 回目は受けない
+  expect(head()).toBe("甲社");
 });
 
 it("UI-WRITE-D1: 続けて押した 2 回目は、替わった中身のボタンを押さない。少しずれた 2 回目も同じ", async () => {
@@ -454,17 +460,24 @@ it.each([
   ["例外", new Error("届かない")],
   ["文字だけ", "引数が違う"],
   ["番号の無い internal", { ...broken, error_id: null }],
-])("UI-WRITE-D3: %s の返事も、失敗として受ける", async (_, e) => {
+])("UI-WRITE-D3: %s の返事も、失敗として受ける。前の失敗の番号は残らない", async (_, e) => {
   await open();
   add("メーカー", "丙社");
-  await no(broken);
-  click($("lostdo"));
-  await no(e); // 前の失敗の番号は残らない
   const ask = ["create_supplier", { name: "丙社", defaultWholesalerId: null }];
-  expect(took()).toEqual([ask, ask]);
-  expect(lost()).toBe("保存できませんでした。打った内容は残っています。保存しないもう一度保存");
-  expect(usable()).toEqual(TWO);
-  expect(nameBox()?.value).toBe("丙社");
+  const unnumbered = () => {
+    expect(took()).toEqual([ask]);
+    expect(lost()).toBe("保存できませんでした。打った内容は残っています。保存しないもう一度保存");
+    expect(usable()).toEqual(TWO);
+    expect(nameBox()?.value).toBe("丙社");
+  };
+  await no(e); // 初めの失敗
+  unnumbered();
+  click($("lostdo"));
+  await no(broken);
+  expect([took(), lost()]).toEqual([[ask], LOST]);
+  click($("lostdo"));
+  await no(e);
+  unnumbered();
 });
 
 it("UI-WRITE-D3: 断られたら、名前の欄の下に理由を出し、打った字を残す。もう一度保存が断られたときも同じ", async () => {
@@ -541,19 +554,19 @@ it("UI-WRITE-D4: 取り消しに失敗して保存しないを押しても、も
   expect(took()).toEqual([merged("supplier", 1, 2), UNDO, UNDO]);
   expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
   click($("vh"));
-  const joined = async (to: string) => {
+  const joined = async (from: number, to: string) => {
     merge("問屋", to);
     await ok();
-    expect([took(), has(undo)]).toEqual([[merged("wholesaler", 11, 12)], true]);
+    expect([took(), has(undo)]).toEqual([[merged("wholesaler", from, 12)], true]);
   };
-  await joined("西問屋0メーカー");
+  await joined(11, "西問屋0メーカー");
   type($("vq"), "南");
   expect([head(), has(undo)]).toEqual(["南問屋", false]);
   type($("vq"), "");
   add("問屋", "東問屋");
-  await ok({ id: 11, name: "東問屋" });
-  took();
-  await joined("西問屋1メーカー");
+  expect(took()).toEqual([["create_wholesaler", { name: "東問屋", yearEndCutoff: "12-31" }]]);
+  await ok({ id: 14, name: "東問屋" });
+  await joined(14, "西問屋1メーカー");
   press("ほかの問屋とまとめる");
   press("やめる");
   expect([head(), has(undo)]).toEqual(["西問屋", false]);
