@@ -48,7 +48,7 @@ const took = () => {
 };
 /** 返事が画面に届くまで進める */
 const settle = async () => {
-  for (let k = 0; k < 10; k++) await Promise.resolve();
+  for (let k = 0; k < 40; k++) await Promise.resolve();
 };
 const reply = async (how: "ok" | "no", v: unknown) => {
   const last = sent.at(-1);
@@ -84,8 +84,10 @@ const press = (t: string, after?: number, detail?: number) => {
 const pick = (name: string) => {
   click(button("#vlist", name));
 };
-const nav = (t: string) => {
+/** 取引先へ入ると、仕入れの件数を読み直す */
+const nav = async (t: string) => {
   click(button("nav", t));
+  await settle();
 };
 const type = (e: HTMLInputElement | null, v: string) => {
   if (!e) throw new Error("打つ欄が無い");
@@ -123,7 +125,7 @@ const lost = () => {
   for (const e of box.querySelectorAll("[hidden]")) e.remove();
   return box.hidden ? "" : text(box);
 };
-const LOST = "保存できませんでした。（E-1）保存しないもう一度保存";
+const LOST = "甲社を保存できませんでした。（E-1）保存しないもう一度保存";
 /** 今、押すか打てる物の全部と、焦点の在る所。待つ間は 0 個、失敗の後は 2 つだけ */
 const usable = () => {
   const all = document.querySelectorAll("a[href], button, input, select, textarea, [tabindex='0']");
@@ -133,8 +135,8 @@ const usable = () => {
 const TWO = ["lostgo", "lostdo", "焦点 lostdo"];
 const list = () => [...$("list").querySelectorAll("tr")]; // 行を押すと、一覧は描き直される
 /** 商品の一覧の、メーカーと問屋 */
-const goods = () => {
-  nav("商品");
+const goods = async () => {
+  await nav("商品");
   const v = list().map((_, k) => {
     const r = list()[k];
     const name = text(r.querySelector(".wide"));
@@ -142,7 +144,7 @@ const goods = () => {
     const dl = [...$("gpane").querySelectorAll("dl.slim > div")];
     return `${name}/${text(dl.find((x) => text(x).startsWith("問屋")))}`;
   });
-  nav("取引先");
+  await nav("取引先");
   return v;
 };
 /** 送る物 */
@@ -186,7 +188,7 @@ async function open(o: Partial<typeof reads> = {}) {
     { timeout: 20_000 },
   );
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 22) });
-  nav("取引先");
+  await nav("取引先");
 }
 beforeEach(() => {
   vi.resetModules();
@@ -207,12 +209,12 @@ afterEach(() => {
 it("REQ-107: いつもの問屋が、取引先と商品の両方に出る。メーカーの無い商品は、直接と言わない", async () => {
   await open();
   expect(rows()).toEqual(["甲社東問屋2", "乙社直接1"]);
-  expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
-  nav("商品");
+  expect(await goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
+  await nav("商品");
   $("nhouse").value = "直接";
   $("nhouse").dispatchEvent(new Event("change"));
   expect(list().map((r) => r.dataset.name)).toEqual(["糸3"]);
-  nav("取引先");
+  await nav("取引先");
   click($("vh"));
   expect(rows()).toEqual(["東問屋20日1", "西問屋締め日なし0", "南問屋12月5日0"]);
 });
@@ -237,7 +239,7 @@ it("REQ-106・107: メーカー。返事が来てから、返事の値で、取�
     await ok();
     expect(tie()).toBe(name);
   }
-  expect(goods()).toEqual(["甲 商会/問屋西問屋", "甲 商会/問屋西問屋", "乙社/問屋直接", "/"]);
+  expect(await goods()).toEqual(["甲 商会/問屋西問屋", "甲 商会/問屋西問屋", "乙社/問屋直接", "/"]);
 
   add("メーカー", "丙社");
   expect(took()).toEqual([["create_supplier", { name: "丙社", defaultWholesalerId: null }]]);
@@ -286,7 +288,7 @@ it("REQ-108: 問屋。名と締め日を一緒に送り、変えないほうは�
   rename("東商店");
   expect(took()).toEqual([cut(11, "東商店", "12-20")]);
   await ok({ id: 11, name: "東商店" });
-  expect(goods()[0]).toBe("甲社/問屋東商店");
+  expect((await goods())[0]).toBe("甲社/問屋東商店");
 });
 
 it("UI-WRITE-D6: 空の名、もう在る名、問屋の「直接」は、送る前に断る。全角と半角は、同じ名とみなす", async () => {
@@ -375,7 +377,7 @@ it("UI-WRITE-D1: 返事が来るまで、上の帯のほかは何も受けない
   window.dispatchEvent(new Event("resize")); // 待つ間に窓の大きさを変えても、後でメニューのボタンが消えない（D-208）
   press("締め日なし");
   pick("西問屋");
-  nav("商品");
+  await nav("商品");
   expect([head(), rows()[0], $("goods").hidden]).toEqual(["東問屋", "東問屋20日1", true]);
   await ok({ id: 11, name: "東問屋" });
   expect(shut()).not.toContain(true);
@@ -430,7 +432,7 @@ it("UI-WRITE-D3: 失敗したら値は前のまま。もう一度保存は同じ
   // どちらかを押すまで、ほかは何も受けない
   press("西問屋");
   pick("乙社");
-  nav("商品");
+  await nav("商品");
   expect([head(), $("goods").hidden]).toEqual(["甲社", true]);
   click($("lostdo"));
   click($("lostdo"), 0);
@@ -459,9 +461,9 @@ it("UI-WRITE-D3: 失敗したら値は前のまま。もう一度保存は同じ
 });
 
 it.each([
-  ["例外", new Error("届かない"), "保存できたか分かりません。"],
-  ["文字だけ", "引数が違う", "保存できませんでした。"],
-  ["番号の無い internal", { ...broken, error_id: null }, "保存できませんでした。"],
+  ["例外", new Error("届かない"), "丙社を保存できたか分かりません。"],
+  ["文字だけ", "引数が違う", "丙社を保存できませんでした。"],
+  ["番号の無い internal", { ...broken, error_id: null }, "丙社を保存できませんでした。"],
 ])("UI-WRITE-D3: %s の返事も、帯で受ける。前の失敗の番号は残らない", async (_, e, say) => {
   await open();
   add("メーカー", "丙社");
@@ -510,7 +512,7 @@ it("UI-WRITE-D4: メーカーをまとめてから取り消すと、動いた物
   expect(took()).toEqual([merged("supplier", 1, 2), UNDO]);
   // 元から乙社の商品は、甲社へ動かない
   expect([rows(), head()]).toEqual([["甲社東問屋3", "乙社直接1", "丙社直接0"], "甲社"]);
-  expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
+  expect(await goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
   pick("乙社");
   expect(moves("丙社0商品")).toBe("1商品と仕入れ2件が丙社に移り、乙社はなくなります。");
   press("やめる");
@@ -524,7 +526,7 @@ it("UI-WRITE-D4: メーカーをまとめてから取り消すと、動いた物
   expect(moves("丙社0商品")).toBe("4商品と仕入れ9件が丙社に移り、乙社はなくなります。");
   press("やめる");
   expect(took()).toEqual([merged("supplier", 1, 2)]);
-  expect(goods().sort()).toEqual(["/", ...Array<string>(3).fill("乙社/問屋直接")]);
+  expect((await goods()).sort()).toEqual(["/", ...Array<string>(3).fill("乙社/問屋直接")]);
   // 移って戻ると、取り消すボタンは無い
   expect(has("まとめたのを取り消す")).toBe(false);
 });
@@ -555,7 +557,7 @@ it("UI-WRITE-D4: 取り消しに失敗して保存しないを押しても、も
   press(undo);
   await ok();
   expect(took()).toEqual([merged("supplier", 1, 2), UNDO, UNDO]);
-  expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
+  expect(await goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋直接", "/"]);
   click($("vh"));
   const joined = async (from: number, to: string) => {
     merge("問屋", to);
@@ -613,7 +615,7 @@ it("UI-WRITE-D4: 問屋をまとめた直後の取り消し。引き継いだ締
   await ok();
   expect(took()).toEqual([merged("wholesaler", 11, 13), UNDO]);
   expect(rows()).toEqual(["東問屋20日1", "西問屋締め日なし0", "南問屋12月5日0"]);
-  expect(goods()[0]).toBe("甲社/問屋東問屋");
+  expect((await goods())[0]).toBe("甲社/問屋東問屋");
 });
 
 it("UI-WRITE-D5: 長く待つときだけ「保存しています」を出す。もう一度保存でも同じ", async () => {

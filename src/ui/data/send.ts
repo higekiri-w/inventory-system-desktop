@@ -30,7 +30,7 @@ export function lostPaint(): void {
   lostView.patch();
 }
 /** 上の帯に出す物。wait 待ちが長い / on 列の先頭が失敗した（S.lostBy が「もう一度」） / id 診断ログと突き合わせる番号（CMD-ERR-D1） / why 断られた訳 /
- *  read 読めなかった / unsure 書けたか分からない / drop 「保存しない」。無ければ「もう一度読む」だけ / left まだ書けていない数 / bye 空になったら閉じる */
+ *  read 読んでいるか、読めなかった / unsure 書けたか分からない / drop 「保存しない」。無ければ「もう一度読む」だけ / left まだ書けていない数 / bye 空になったら閉じる */
 export const bar = {
   wait: false,
   on: false,
@@ -150,6 +150,7 @@ function run<T>(job: Job<T>, me: Entry) {
   const wait = <R>(ask: () => Promise<Reply<R>>, then: (r: Reply<R>) => void, lost: () => void) => {
     const slow = setTimeout(() => {
       bar.wait = !job.quiet;
+      bar.read = !!job.read;
       lostPaint();
     }, 500);
     const over = () => {

@@ -10,6 +10,7 @@ import {
   askBrand,
   askBrandHouse,
   askBrandName,
+  askCounts,
   askHouse,
   askHouseSave,
   askMerge,
@@ -79,6 +80,16 @@ export const arrive: (t: HTMLElement) => void = () => {
   close();
   vpaint();
   $("vq").focus();
+  // 仕入れを入れた後は、メーカーごとの件数が替わっている
+  send<unknown>({
+    read: true,
+    what: "取引先",
+    ask: askCounts,
+    done: () => {
+      if (S.vnew) focusIn("vpane", "input");
+      else $("vq").focus();
+    },
+  });
 };
 
 function Kind({ id, on, children }: { id: string; on: boolean; children: string }) {
@@ -311,10 +322,12 @@ function typed(taken: string, own?: Partner) {
 }
 /** 送って、返事を受ける。put は、画面の入れ物を直し、見せる相手と、下の帯の文を返す */
 function write<T>(
+  what: string,
   ask: Job<T>["ask"],
   put: (v: T) => [to: Partner, text: string, undo?: () => void],
 ) {
   send<T>({
+    what,
     ask,
     done: (v) => {
       const [to, text, undo] = put(v);
@@ -340,6 +353,7 @@ function rename(x: Partner) {
   }
   if (!n || n === x.name) return;
   write<{ name: string }>(
+    x.name,
     () => ("cut" in x ? askHouseSave(x, { name: n }) : askBrandName(x, n)),
     ({ name }) => {
       const from = x.name;
@@ -352,6 +366,7 @@ function rename(x: Partner) {
 }
 function join(x: Partner, to: Partner) {
   write(
+    x.name,
     () => askMerge(x, to),
     () => {
       const was = { ...to };
@@ -369,7 +384,7 @@ function join(x: Partner, to: Partner) {
         to,
         `${x.name}を${to.name}にまとめました。`,
         () => {
-          write(askUnmerge, () => {
+          write(x.name, askUnmerge, () => {
             undo();
             return [x, "取り消しました。"];
           });
@@ -382,6 +397,7 @@ function add() {
   const n = typed("もうあります");
   if (!n) return;
   write<{ id: number; name: string }>(
+    n,
     () => (brand ? askBrand(n) : askHouse(n)),
     ({ id, name }) => {
       // 裏側が、もう在る相手を返すことがある
@@ -398,6 +414,7 @@ function set(x: Partner, n: string) {
   const cut = "cut" in x && !(n in CLOSE) ? x.cut : CLOSE[n]; // 選ぶ物に無い今の締め日を押したら、そのまま
   const house = n === DIRECT ? "" : n;
   write<unknown>(
+    x.name,
     () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, house)),
     () => {
       if ("cut" in x) saveHouse(x, { cut });

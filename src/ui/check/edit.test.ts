@@ -385,6 +385,7 @@ it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身�
   await ok();
   expect(names()).toHaveLength(7);
   nav("取引先");
+  await settle(); // 仕入れの件数を読み直す
   nav("商品");
   expect([names().length, undos()]).toEqual([6, []]); // 先頭の 1 行は、入り直すと消える
   $("ngone").value = "all";

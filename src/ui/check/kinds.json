@@ -90,6 +90,10 @@
         "#rpane [data-mq]",
         "#spane [data-item]"
       ]
+    },
+    "届いた日": {
+      "入れる": "2026-12-18",
+      "部品": ["#bday"]
     }
   },
   "選ぶ欄": {
@@ -188,7 +192,8 @@
       "#upane [data-act=ugone]",
       "#bootbox [data-act=bootrun]",
       "#ugo",
-      "#wpane [data-act=wcancel]"
+      "#wpane [data-act=wcancel]",
+      "#pane [data-act=repick]"
     ],
     "前に戻す": [
       "#bundo",
@@ -375,7 +380,8 @@
       "#umore",
       "#bootbox [data-act=bootpick]",
       "#bootbox [data-act=boottry]",
-      "#xdone [data-act=xmore]"
+      "#xdone [data-act=xmore]",
+      "#bagain"
     ],
     "やめる": [
       "#dstop",
@@ -450,7 +456,9 @@
       "regist adding",
       "regist other",
       "regist errs",
-      "confirm marks"
+      "confirm marks",
+      "box dirty",
+      "box dayBad"
     ],
     "次の操作で消える。画面を移っても残る": [
       "shared shut",
@@ -472,7 +480,8 @@
       "confirm sure",
       "shell stuck",
       "shell asking",
-      "box undo"
+      "box undo",
+      "box turned"
     ],
     "その画面へ入り直すと消える": [
       "bulk done",
@@ -544,7 +553,10 @@
       "confirm make",
       "confirm from",
       "confirm decide",
-      "confirm opened"
+      "confirm opened",
+      "box missed",
+      "box why",
+      "box first"
     ],
     "描くたびに作り直す写し": [
       "box bad",
@@ -580,7 +592,8 @@
       "take rows",
       "take cells",
       "take asked",
-      "vendor bad"
+      "vendor bad",
+      "box read"
     ]
   }
 }

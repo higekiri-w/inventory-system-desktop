@@ -1,10 +1,11 @@
 // 検査の見本の裏側。build.mjs が src/lib/bindings と、アプリの窓を閉じる所を差し替える。その場で返事をする。
 // 名に「失敗の見本」を入れると失敗する（上の帯を見るため。tour.mjs）
 import { everything, moveStock, saveItem, unmove } from "../../data/goods";
+import { brands, houses, lateCut } from "../../data/regist";
 import type { Item, Move } from "../../data/types";
-import { R2, have } from "../../shared";
+import { R2, dkey, have, today } from "../../shared";
 import { S, SCENE } from "../../state";
-export { MAX_SELLING_PRICE } from "../../../lib/bindings.ts"; // 数字は写さない。.ts を付けると、差し替わらない
+export { MAX_COST_PRICE_CENTI, MAX_SELLING_PRICE } from "../../../lib/bindings.ts"; // 数字は写さない。.ts を付けると、差し替わらない
 
 let last = 100;
 interface Now {
@@ -18,7 +19,7 @@ const at = (r: unknown): Now => ({
   },
 });
 const error = { kind: "internal", message: "", error_id: "E-20261226-120000-abcd" };
-const reply = (name = "", data: object | null = null) =>
+const reply = (name = "", data: object | number | null = null) =>
   at(name.includes("失敗の見本") ? { status: "error", error } : { status: "ok", data });
 const named = (id: number, name: string) => reply(name, { id, name });
 const refuse = (kind: string) =>
@@ -50,6 +51,22 @@ const back = (id: number) => {
   if (m) unmove([m]);
   return reply();
 };
+// store の場面の、店の仕入れ。途中は、選び直す行の在る物・番号を調べられなかった物・読めない物。済みは、入れた物と取り消した物
+let gone = false;
+const rowOf = (k: number, quantity: string) => {
+  const i = everything()[k];
+  i.key ??= `見本${k}`;
+  return {
+    ...{ row_id: `${k}`, product_code: i.key, product_name: i.name, quantity },
+    ...{ stock_unit: i.unit === "本" ? "hon" : "ball", cost_price: "99999.99" },
+    ...{ new_product: null, auto_numbers: [i.no] },
+  };
+};
+const drafts = ["選び直す", "調べられない", "読めない"];
+const recs = [1, 2].map((id) => ({
+  ...{ id, receiving_date: today(), wholesaler_name: houses.at(0)?.name, supplier_name: null },
+  ...{ canceled_at: id === 2 ? "" : null, item_count: 2, piece_total: 19998, length_total_cm: 0 },
+}));
 export const commands = {
   createSupplier: (name: string) => named(++last, name),
   createWholesaler: (name: string) => named(++last, name),
@@ -58,6 +75,54 @@ export const commands = {
   setSupplierDefaultWholesaler: () => reply(),
   mergePartners: () => reply(),
   undoPartnerMerge: () => reply(),
+  listSuppliersWithUsage: () => reply("", []),
+  // 仕入れ。中身は画面の中の見本が持つ。問いは、開いている仕入れの締め日と、棚卸しの見本から
+  // 数が 9998 の行が在れば、失敗する
+  saveReceivingDraft: (r: { revision: number; input: { rows: { quantity: string }[] } }) => {
+    const bad = r.input.rows.some((x) => x.quantity === "9998");
+    return reply(bad ? "失敗の見本" : "", r.revision + 1);
+  },
+  listReceivingDrafts: () =>
+    reply(
+      "",
+      drafts.map((draft_id) => ({ draft_id })),
+    ),
+  getReceivingDraft: (draft_id: string) =>
+    draft_id === drafts[2]
+      ? refuse("validation")
+      : reply("", {
+          ...{ draft_id, revision: 1, state: "editing", result: null },
+          input: {
+            ...{ receiving_date: today(), wholesaler_id: null, supplier_id: brands.at(0)?.id },
+            ...{ note: "", rows: [rowOf(0, "9999"), rowOf(5, "9999")] },
+          },
+          review_row_ids: draft_id === drafts[1] ? null : ["0"],
+        }),
+  listReceivings: () => reply("", { items: recs, total_count: 2, page: 1, per_page: 200 }),
+  getReceivingRecord: () =>
+    reply("", {
+      ...{ ...recs[0], note: null, supplier_id: null, total_cost: 1999800, items: [] },
+      canceled_at: gone ? "" : null,
+      items: [rowOf(0, ""), rowOf(5, "")].map((r) => ({
+        ...{ product_code: r.product_code, product_name: r.product_name, stock_unit: r.stock_unit },
+        ...{ quantity: 9999, cost_price_centi: 9999999, stock_before: 9999, stock_after: 19998 },
+      })),
+    }),
+  readReceivingQuestions: (_: unknown, _date: string, keys: string[]) => {
+    const { house, day } = S.dv;
+    const cut = lateCut(house);
+    const late = cut < 31 && dkey(day) > 1200 + cut;
+    const counted = keys.map(of).filter((i) => {
+      const at = dkey(i.day.replace("今日", "12月22日"));
+      return i.count !== null && at >= dkey(day);
+    });
+    return reply("", {
+      year_end_cutoff: late ? (cut ? `12-${cut}` : "11-30") : null,
+      counted: counted.map((i) => ({ product_code: i.key, count_id: i.countId ?? 0 })),
+    });
+  },
+  commitReceivingDraft: () => reply("", { receipt: { record_id: ++last } }),
+  setReceivingDraftDeleted: (_: string, revision: number) => reply("", revision + 1),
   listBackups: () => reply("", SCENE === "empty" ? [] : baks("このパソコン")),
   listMediumBackups: () => reply("", SCENE === "empty" ? [] : baks("USBメモリ")),
   inspectBackup: () =>
@@ -102,7 +167,10 @@ export const commands = {
   createDisposal: ({ items: [r] }: { items: { product_code: string; quantity: number }[] }) =>
     stock(r.product_code, "今日 廃棄・破損", (i) => -r.quantity / size(i)),
   cancelStockCount: (id: number) => back(id),
-  cancelInventoryRecord: (_: string, id: number) => back(id),
+  cancelInventoryRecord: (kind: string, id: number) => {
+    gone ||= kind === "receiving_record";
+    return back(id);
+  },
   getProduct: (key: string) => {
     const i = of(key);
     return reply("", {

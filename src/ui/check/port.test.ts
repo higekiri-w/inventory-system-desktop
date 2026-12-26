@@ -42,9 +42,15 @@ const windows = [
 ].map((name, scene): [string, number] => [name, scene]);
 
 /** after.mjs の場面の順 */
-const after = ["二度押し", "まとめて登録", "全部の値札", "在庫なし", "レジ", "仕入れへ戻る"].map(
-  (name, scene): [string, number] => [name, scene],
-);
+const after = [
+  "二度押し",
+  "まとめて登録",
+  "全部の値札",
+  "在庫なし",
+  "レジ",
+  "仕入れへ戻る",
+  "仕入れの数・番号・原価・日・取り消し",
+].map((name, scene): [string, number] => [name, scene]);
 
 /** shell.mjs の場面の順 */
 const shells = [
@@ -122,7 +128,10 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
     // main.tsx は、窓の × を受ける所だけ
-    ["main.tsx", ...["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`)],
+    [
+      "main.tsx",
+      ...["backup", "box", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    ],
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

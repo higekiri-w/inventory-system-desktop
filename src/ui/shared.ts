@@ -21,13 +21,17 @@ export function R2(x: number) {
 export function digits(v: string) {
   return v.normalize("NFKC").replace(/[^0-9]/g, "");
 }
-/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
+/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm、単位「原価」は 1/100円）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
 export function amount(v: string, unit?: string, max?: number) {
   const t = v.trim().replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-  const m = unit === "m";
+  const m = unit === "m" || unit === "原価";
   const [, a, b = ""] = (m ? /^(\d+)(?:\.(\d{1,2}))?$/ : /^(\d+)$/).exec(t) ?? [];
   if (!a)
-    return { n: null, whole: 0, why: t && (m ? "0.01mまでの数で打つ" : "0から9の数字だけで打つ") };
+    return {
+      n: null,
+      whole: 0,
+      why: t && (m ? `0.01${unit === "m" ? "m" : "円"}までの数で打つ` : "0から9の数字だけで打つ"),
+    };
   const whole = m ? +a * 100 + +b.padEnd(2, "0") : +a;
   const n = m ? whole / 100 : whole;
   const big = max !== undefined && (a.length >= 8 || n > max);
@@ -104,6 +108,11 @@ export const inst = (no?: string) => !!no && no.startsWith("24");
 export const today = () => {
   const t = new Date();
   return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate());
+};
+/** 「2026-12-27」を「12月27日」に。now と同じ年でなければ、年も付ける */
+export const dayName = (date: string, now: string) => {
+  const [y, m, d] = date.split("-");
+  return `${y === now.slice(0, 4) ? "" : `${y}年`}${+m}月${+d}日`;
 };
 export const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;

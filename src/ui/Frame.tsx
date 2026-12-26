@@ -1,5 +1,5 @@
 // 画面の全部。1 つの画面のことは、この表にだけ足す。並びは下絵の body と同じ
-import { arrive as boxesAt, Box, Boxes, boxlist, Dlg } from "./box";
+import { arrive as boxesAt, Box, Boxes, boxesBack, Dlg, take as boxTake } from "./box";
 import { Confirm } from "./confirm";
 import { arrive as homeAt, Home, summary } from "./screens/home";
 import { arrive as goodsAt, Goods, gpaint } from "./screens/goods";
@@ -23,12 +23,13 @@ import { S, on } from "./state";
 const ADD = { go: "goods", add: "1" };
 const ROUTES: Record<Go, Route> = {
   home: { title: "ホーム", View: Home, arrive: homeAt, back: summary },
-  boxes: { title: "仕入れ", View: Boxes, arrive: boxesAt, back: boxlist },
+  boxes: { title: "仕入れ", View: Boxes, arrive: boxesAt, back: boxesBack },
   box: {
     title: (d) => (d ? `${d.house} ${d.day}` : ""),
     View: Box,
     arrive: null,
     back: null,
+    take: boxTake,
     nav: { go: "boxes" },
   },
   goods: {

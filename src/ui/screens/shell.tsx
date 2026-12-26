@@ -1,6 +1,6 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ComponentType, type ReactNode } from "react";
-import { boxWin, brows, openBox, paint, priceWin } from "../box";
+import { brows, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { done } from "../data/backup";
 import { deliveries } from "../data/box";
@@ -153,7 +153,7 @@ export function Nav() {
 /** 道筋で戻ったときは、絞り込みや打ちかけをそのまま残す */
 function back(x: At) {
   if (x.d) {
-    openBox(x.d, true);
+    openBox(x.d);
     return;
   }
   enter(x, "in");
@@ -232,7 +232,7 @@ function LostBar() {
   if (bar.wait && held)
     return (
       <div id="lost" role="status">
-        保存しています
+        {bar.read ? "読んでいます" : "保存しています"}
       </div>
     );
   return (
@@ -294,7 +294,6 @@ function LostBar() {
 /** 保存するボタンと、先に出す確認の窓。null なら窓を出さない。tag だけは、仕入れの面のボタン */
 const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
   const saves: Record<string, () => Win | null> = {
-    go: boxWin,
     kgo: bulkWin,
     igo: fileWin,
     xgo: repriceWin,
@@ -319,6 +318,10 @@ function take() {
   return ok;
 }
 /** 消える数を見せて選んでもらっている間の、窓を閉じる物と、その数 */
+/** 打ちかけを積み、列が空になってから go。決めるボタンが使う */
+export function leave(go: () => void): void {
+  if (take()) send({ done: go });
+}
 let asking: { bye: () => void; n: number } | null = null;
 const byeView = view();
 /** 窓の ×。書き終えてから bye を呼ぶ。待つ間か、欄へ戻した後にもう一度押したら、選ぶ窓を出す */

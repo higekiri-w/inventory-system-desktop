@@ -470,10 +470,9 @@ export const choose = (i: Item): void => {
 };
 /** 選んでいない印。S.pick の型には出していない */
 const none = undefined as unknown as Item;
-/** 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
-function same() {
-  const no = typedWords().join(" ");
-  const hit = all().filter((i) => no && (i.no === no || i.inst === no));
+/** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。初めは、探す欄に打った番号を、絞り込みに関わらず店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
+export function same(no = typedWords().join(" "), list = all()) {
+  const hit = list.filter((i) => no && (i.no === no || i.inst === no));
   if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
@@ -1342,6 +1341,7 @@ function write<T>(
   const a = TEXT[at](i);
   const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
   send<Wrote<T>>({
+    what: i.name,
     ask,
     done: ({ v, now }) => {
       saveItem(i, now);

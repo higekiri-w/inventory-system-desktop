@@ -86,7 +86,7 @@ export function enlarge(html, scene = "") {
   return s;
 }
 
-/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす。「×」は窓を閉じる */
+/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ（値の終わりが ⏎ なら Enter も）、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす。「×」は窓を閉じる */
 const N = (go) => `nav [data-go=${go}]`;
 const box = [N("boxes"), "#blist tr〈足りない〉"];
 const sure = ["?#cdlg [data-ok][aria-pressed=false] *", "#cdlg #cgo"];
@@ -116,6 +116,15 @@ const PATHS = [
     "[data-act=costok]",
     "[data-act=once]",
   ],
+  // 足せなかった番号が 5 つ並び、数を読めず、選べない日
+  [
+    ...box,
+    ...[1, 2, 3, 4, 5].map((n) => `#bq ← 499999999999${n}⏎`),
+    "#rows input ← 2900000000999",
+    "#bday ← 2030-01-01",
+  ],
+  // 前に入れた仕入れを取り消す
+  [N("boxes"), "#blist tr:last-child", "#bdel"],
   // 登録しかけの商品は、値札のボタンでなく「決める」で売価を決める
   [
     ...box,
@@ -262,8 +271,10 @@ async function click(d, e) {
 }
 function put(w, e, v) {
   e.focus();
-  e.value = v;
+  e.value = v.replace("⏎", "");
   e.dispatchEvent(new w.Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  if (v.endsWith("⏎"))
+    e.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 }
 /** 商品を n 個足す。人と同じく、まとめて登録の表に貼る */
 async function addGoods(w, n, visit) {
@@ -312,6 +323,18 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     ["restored", -1, [N("backup"), "[data-act=uundo]", "[data-act=uasks]", "[data-act=urun]"]],
     ["restored", -1, ["[data-act=uclose]", "[data-act=ufail]", ...restore, "[data-act=ugone]"]],
     ["broken", -1, ["[data-act=bootpick]", "[data-act=bootstop]"]],
+    // 店の版の仕入れ。選び直す行、保存の失敗、番号を調べられなかった物、済みと、その取り消し
+    [
+      "store",
+      -1,
+      [
+        ...[N("boxes"), "#blist tr:nth-child(2)", "[data-act=repick]", "#rows input ← 9998"],
+        ...["[data-act=costedit]", "[data-cost] ← 99999.99", "[data-act=costok]", "#lostgo"],
+        ...[N("boxes"), "#blist tr:nth-child(3)", "#bagain"],
+        ...[N("boxes"), "#blist tr:nth-child(6)", "#bdel"],
+        ...["#go", "#cgo"],
+      ],
+    ],
   );
   for (const [scene, start, late] of starts) {
     const w = await open(scene);
