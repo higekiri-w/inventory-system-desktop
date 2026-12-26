@@ -1,6 +1,6 @@
 ## 28. IO: Square の会計を読む（D-194 の L4b）
 
-Square の注文・支払い・返金を読み、[会計の芯](34-biz-sales-service.md)が受ける型に直す。芯は変えない。入口を切り替える L10 まで、製品のどこからも呼ばない（SPEC-SQ-D14）。外の決まりは [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D4・D5・D8・D9 にある。
+Square の注文・支払い・返金を読み、[会計の芯](34-biz-sales-service.md)が受ける型に直す。入口を切り替える L10 まで、時計も画面も動かさない（SPEC-SQ-D14）。外の決まりは [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D4・D5・D8・D9 にある。
 
 ### 置き場所
 
@@ -8,23 +8,24 @@ Square の注文・支払い・返金を読み、[会計の芯](34-biz-sales-ser
 src-tauri/src/io/square_sales/
   mod.rs        -- 読む範囲、ページ送り、指す先の注文、読み終えた印
   translate.rs  -- 1 件ずつの訳と、端末でしか確かめられない決めごと（SPEC-SQR-D5）
+src-tauri/src/biz/register_sales_sync.rs   -- 1 回分を読んで保存する（SPEC-SQR-D6）
+src-tauri/src/cmd/register_sales_cmd.rs    -- 時計と、その場で読む command（SPEC-SQR-D7）
 ```
 
-通信はしない。鍵・版の header・再試行・店舗の確かめを持つ通信の部品は L1 が作り、呼ぶ側が関数として渡す。だから、この module は L1 より先に作れて、試験では合成の Square を渡せる。
+`io/square_sales` は通信をしない。鍵・版の header・再試行・店舗の確かめは [45](45-cmd-register-link.md) が持ち、呼ぶ側が関数として渡す。だから、試験では合成の Square を渡せる。要求の型は 45 の `square_api::Request` を使い、自分では持たない。
 
 ### 型と関数
 
 ```rust
-pub(crate) struct Request { pub path: &'static str, pub query: Vec<(&'static str, String)>, pub body: Option<Value> } // body があれば POST
 pub(crate) struct Shop<'a> {
     pub location: &'a str,
-    pub start: DateTime<Utc>, // Square で営業を始めた時刻
+    pub start: DateTime<Utc>, // これより前の会計は無いとみなす時刻（SPEC-SQR-D1）
     pub today: NaiveDate,     // この回の読み始めの日。読めない日の幅（SPEC-SQR-D4）だけに使う
 }
 pub(crate) struct Reading {
     pub docs: Vec<RegisterDocument>,
     pub mark: String,                                       // 読み終えた印。中身はこの module だけが読む
-    pub unreadable: Vec<(Option<NaiveDate>, NaiveDate)>,    // 読めない記録がある日。芯の DaySpan には、呼ぶ側（2 本目）が直す
+    pub unreadable: Vec<(Option<NaiveDate>, NaiveDate)>,    // 読めない記録がある日。芯の DaySpan には、呼ぶ側が直す
 }
 pub(crate) struct BadReply; // 応答が、知っている形でない。中身を持たない
 
@@ -54,6 +55,8 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 返金 | `GET /v2/refunds`。支払いと同じ | 100 |
 
 - `location_id` と `begin_time` は必ず付ける。店舗を省くと、支払いは主な店舗だけ、返金は全部の店舗になる。`begin_time` を省くと、作ってから 1 年以内のものだけになる。
+- `start` は、呼ぶ側の code に置く定数で、2026-12-01 の日本時間 0 時。店が Square に替えると決めた月の初めで（TD-1560）、店の会計は全部これより後になる。店に聞かず、設定も持たない。PC の今日や、つないだ日から始めると、つなぐ前に Square で受けた会計が抜ける。
+- 一覧の行に店舗の番号が在って、頼んだ店舗と違えば、印を進める前に除く。支払いと返金も同じ。残すと、よその店の額が自店の日計に入り、印もよその店の時刻で進む（45 §45.4 の 2）。番号が無いか空の注文は除かず、読めない記録にする（SPEC-SQR-D4）。
 - `start` より前に閉じた注文（`closed_at` で見る）は渡さない。境は、注文を作った日でなく、売り上げが成立した日に置く。始める前の保留を後から会計した分も、商品と在庫に入る。
 - 一覧の欄が無い応答（`{}`）は、0 件と読む。sandbox では、注文・支払い・返金のどれも、0 件のとき `{}` だけが返った（2026-12-26）。
 - 始まりは、種類ごとに、前に読んだ一番新しい更新時刻の 7 日前。前が無ければ `start`。PC の時計は使わない。
@@ -166,24 +169,64 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 支払方法（支払いと返金で同じ） | `CASH` → 現金、`CARD` → カード。`EXTERNAL` は種類で決め、`OTHER_GIFT_CARD` → 商品券、ほかの種類はその言葉の `Other`、種類が無ければ不明。残りは Square の言葉のまま `Other` | 現金と、商品券の支払いはスマホで確かめた。電子マネーと、商品券の返金に種類が残るかは P4。公式の文書では、返金の行き先の詳細は、API で行き先を指定した返金にだけ入る。sandbox のカードの返金 27 件には、どれにも無かった |
 | 返金と返品のつなぎ | 返金の `order_id` | 試し用アカウントの 4 件で合った。据え置きの端末は P4 |
 
-### SPEC-SQR-D6 呼ぶ側の決まり（L4b の 2 本目と L10）
+### SPEC-SQR-D6 1 回分を読んで保存する
 
-この module の外にある決まりを、作る前に決めておく。
+> SPEC-SQR-D6・D7 は、L4b の 2 本目で作る（設計済み・未実装）。
 
-1. 取込みは 1 つずつ順に行う。時計と画面が重なったら、後のほうは前が終わるのを待つ。
-2. DB を持って印を取り、DB を放してから `read_new` を呼ぶ。通信を待つ間、店の操作を止めない。
-3. もう一度 DB を持ち、その lock の中で、次の順に行う。DB の印が読み始めと同じかを見て、違えば捨てる。品の対応を読む。`receive` を呼ぶ。印を見るのは、読んでいる間にバックアップを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。対応をここで読むのは、読んでいる間に店が商品を結ぶと、その会計だけが古い対応で未決のまま残るからだ。
-4. `read_new` の分を保存した後に、`read_older` を 1 回呼び、別に保存する。人が待つのは前の半分だけになる。
+`biz/register_sales_sync.rs` の `read_once` が、DB と通信の順だけを決める。呼ぶのは、D7 の時計と command の 2 つ。
 
-読む時は、次の 3 つにする（owner の決定、TD-1927）。
+```rust
+pub(crate) enum Part { New, Older } // read_new か read_older
+pub(crate) fn read_once(db: &Mutex<DbConnection>, state: &LinkState, part: Part, now: &dyn Fn() -> DateTime<Utc>) -> Result<(), LinkError>;
+```
 
-| いつ | 何をするか | 待つ人 |
+1. 順番の lock（この file の `static` の Mutex 1 つ）を取り、終わるまで持つ。取込みは 1 つずつになり、重なった要求は、前の回が終わってから自分で読む。前の回の結果で済ませると、読み始めた後に済んだ会計が、押した人の画面に出ない。
+2. `register_link::open` で店舗を確かめ、`Link` を受ける。
+3. `now()` を日本時間にし、**読み始めの時刻**とする。`Shop` の `today` は、その日。
+4. DB を持ち、芯の `last_read` を読んで、放す。
+5. `read_new` か `read_older` を呼ぶ。通信の間、DB は持たない。`Older` で、まだ一度も読んでいないか、古い範囲が無ければ、ここで終わる。
+6. もう一度 DB を持ち、その lock の中で、次の順に行う。`last_read` が 4 と違えば、何も書かずに終わる。37 の `links` で品の対応を読む。芯の `receive` を呼ぶ。
+
+- 6 で `last_read` を比べるのは、読む間にバックアップを戻すと、戻した DB に新しい印だけが入り、間の会計が抜けるからだ。対応を 6 で読むのは、読む間に店が商品を結ぶと、その会計だけが古い対応で未決のまま残るからだ。
+- DB を持つ所は、どれも 45 §45.4 の `with_db` を通す。店舗が替わっていれば書かず、panic はその中で受ける。
+- **読めなかった日は、2 つの形で残る。** どちらも、会計と同じ transaction で `register_last_read` に入る。
+  - 読み始めの時刻（34 の `ReadEnd` の `read_at`）。これより後は、まだ読んでいない。つながらない日も PC を閉じていた日も、時刻が進まないので、0 円の日と見分けられる。`New` が保存した時だけ進め、`Older` は前の値のまま渡す。
+  - 読めない記録がある日（SPEC-SQR-D4 の `unreadable`）。
+- 失敗は `LinkError` にして返す。`CallError` は 45 の直し方、`BadReply` は `Unreachable`、芯の失敗は 39 と同じ `Db`。どこで失敗しても止まっても、DB は前の回のままで、次の回が同じ所から読む。
+
+### SPEC-SQR-D7 時計と、その場で読む command
+
+どちらも `cmd/register_sales_cmd.rs` に置く。
+
+| いつ（owner の決定、TD-1927） | 何をするか | 待つ人 |
 |---|---|---|
-| アプリを開いたとき | 裏で 1 回読む。画面は前に読んだ数字で開く | いない |
-| 開いている間 | 裏で 10 分ごとに読む。失敗しても次の回が同じ所から読む | いない |
-| 売上の画面を開いたとき（閉店を含む） | その場で読む。前の数字を出したまま、終われば替える | 1 日 50 会計なら 3〜4 秒の見込み |
+| アプリを開いたとき | 時計の 1 回目。画面は前に読んだ数字で開く | いない |
+| 開いている間 | 時計が 10 分ごとに読む。失敗しても次の回が同じ所から読む | いない |
+| 売上の画面を開いたとき（閉店を含む） | 画面が command を呼ぶ。前の数字を出したまま、終われば替える | 1 日 50 会計なら 3〜4 秒の見込み |
 
-3〜4 秒は、7 日分の計 7 回を足した約 3.3 秒から置いた。内訳は、注文 1 回 0.72 秒、支払い 4 回で 1.60 秒（1 回 0.40 秒）、返金 1 回 0.29 秒、指す先 1 回 0.72 秒。50 会計は仮の数。秒数は sandbox で測った（2026-12-26）。ただし、指す先の 1 回だけは測っておらず、注文の一覧と同じと置いた。測ったページは注文 50 件、支払いと返金が 24 件ずつで、注文 500 件・支払い 100 件の満ちたページは測れていない。満ちたページが遅ければ、待つ時間は延びる。
+```rust
+pub(crate) fn start_register_sales_timer<R: tauri::Runtime>(app: tauri::AppHandle<R>, interval: Duration) -> std::io::Result<()>;
+async fn read_register_sales(app: AppHandle) -> Result<RegisterSalesRead, CmdError>;
+
+pub struct RegisterSalesRead {
+    pub read_at: Option<String>,             // 読み始めの時刻（日本時間）。一度も読み終えていなければ null
+    pub unreadable: Vec<UnreadableDays>,     // { from, to }。from が null なら始まりは分からない
+    pub problem: Option<LinkProblem>,        // この回が済まなかった訳
+}
+```
+
+- **時計**は、39 の D5 と同じく、自分だけの thread を 1 本持つ。1 回分は `Part::New` で、済めば続けて `Part::Older`。その後 `interval`（製品では 10 分）眠る。まだつないでいなければ、通信もしない。どこで panic しても次の回が動く。
+- 39 と違う所は 2 つ。5 秒ごとに起きる仕組みは持たない。急いで送る物が無く、急ぐ人は command で読むからだ。command は時計の thread に頼まず、自分で `read_once` を呼ぶ。39 の `opened` のように、thread だけが持つ物が無く、順番は D6 の 1 が守るからだ。
+- **command** は `Part::New` だけを読み、済んだ後の `last_read` を返す。つながらないことは失敗にせず、`problem` で返す。前の数字と「どこまで読めたか」は、そのまま使えるからだ。`Err` は DB の失敗だけ。まだつないでいなければ、`problem` も `read_at` も null。45 §45.5 と同じ `off_runtime` を通す。
+- 画面からは、読む道（[50](50-ui-read.md)）で呼ぶ。店の人が書いた物は無いので、書く物を送る列（[52](52-ui-write.md)）には積まない。途中でアプリを閉じても、D6 のとおり何も壊れない。
+- **L10 まで、時計を始めず、画面からも呼ばない**（SPEC-SQ-D14）。L10 が、`lib.rs` で時計を始める 1 行を足す。
+
+3〜4 秒は、7 日分の計 7 回を足した約 3.3 秒から置いた。内訳は、注文 1 回 0.72 秒、支払い 4 回で 1.60 秒（1 回 0.40 秒）、返金 1 回 0.29 秒、指す先 1 回 0.72 秒。店舗の確かめ 1 回は入れていない。50 会計は仮の数。秒数は sandbox で測った（2026-12-26）。ただし、指す先の 1 回だけは測っておらず、注文の一覧と同じと置いた。測ったページは注文 50 件、支払いと返金が 24 件ずつで、注文 500 件・支払い 100 件の満ちたページは測れていない。満ちたページが遅ければ、待つ時間は延びる。時計の回と重なれば、その残りも待つ。
+
+### 受け入れる穴
+
+- 店の Square のアカウントで練習の会計を打つと、その日の売上に入る。Square の側にも本物の会計として残るので、アプリだけで除くと、2 つの額が合わなくなる。その日のうちにレジで返金すれば、日計は 0 円に戻る。
+- 端末がまだ送っていない会計は、`read_at` が新しくても入っていない。PC からは分からない（ADR の D7・D9）。
 
 ### やらないこと
 
@@ -191,7 +234,8 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 |---|---|
 | 鍵、版の header、429 の再試行、店舗の確かめ | L1 |
 | 商品の番号と品の対応の表 | L3 |
-| 時計、「今すぐ読む」command、失敗の見せ方、`start` の決め方 | L4b の 2 本目と L10 |
+| 時計を始めること。`read_at` と読めない日を画面と紙に出すこと、読んだ後に画面の数字を替えること | L7・L10 |
+| 在庫を動かすこと | L6 |
 | 税・レシートの番号・元の支払いの番号を残すこと。使う画面が決まったら欄を足し、印を消して読み直せば入る | L7 |
 | Webhook と Events API。前者は受けるサーバーが要り、後者は 28 日までしか読めない | 作らない |
 
