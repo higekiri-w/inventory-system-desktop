@@ -2,7 +2,9 @@
 
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-216](../decision-log.md)
-> **状態**: 設計済み・未実装
+> **状態**: 実装済み。画面は 2 本目でつなぐ（貼る欄が出るまで、店では使えない）
+>
+> 対応仕様: REQ-905
 
 ## 45.1 持つもの
 
@@ -56,6 +58,7 @@
 - 全部の要求に `Square-Version: 2026-12-16` を付ける。sandbox の試しに使った版で、定数 1 か所に置く。
 - 店舗の一覧（鍵の確かめと `open`）は 1 回だけ送る。人が待っているか、次の回が自分で試し直すからだ。
 - `Link::call` は、429、5xx、つながらない、応答が来ない、のときだけ送り直す。初めの 1 回と、1 秒・2 秒・4 秒（それぞれ 0〜1 秒のずれを足す）あけた 3 回で終える。つなぐのを 5 秒、応答の本文を読み終えるまでの 1 回の全体を 30 秒で切る。全体の期限は要求ごとに付ける。client に付けると、応答を待つ間と本文を読む間を別々に測る。会計の読取りも商品の送信も、同じ待ち方になる。
+- `Link::call` は、呼ぶ側が出してよい時刻の範囲（`within`）を渡したら、初めの回も送り直しも、出す直前に、UTC の時刻がその中に在るかを見る。範囲は両端を含む。外なら出さず、そこまでの結果で終える。届いたかもしれない回が 1 回でもあれば `Unanswered`、無ければ `NotSent`。PC が眠っていた場合も、時計が戻った場合も、これで止まる。会計と、ほかの読取りは `None` を渡す。
 
 ### SPEC-LINK-D6　失敗は 4 つに分ける
 
@@ -63,7 +66,7 @@
 |---|---|---|
 | `NeedsReconnect` | 401 | その回をやめる。画面はつなぎ直しを案内する |
 | `Refused { status, errors }` | 401・429 を除く 4xx。`errors` は Square の `category`・`code`・`field` | 中身を直す、または読み直す（版の競合を含む） |
-| `NotSent` | 全部の回が、つなぐ前の失敗か 429 だった | この `call` では届いていない |
+| `NotSent` | 出した回の全部が、つなぐ前の失敗か 429 だった（`within` の外で、1 回も出さなかったときを含む） | この `call` では届いていない |
 | `Unanswered` | 届いたかもしれない回があり、成功で終わらなかった | 届いたかは分からない。更新なら、同じキー・同じ中身のまま後で確かめる |
 
 届いたかもしれない回とは、送った後の切断・時間切れ、5xx、別の宛先へ移す応答（3xx）、読めない成功の応答のことだ。1 回でもあれば、その後は成功のほかの全部を `Unanswered` にする。
@@ -92,6 +95,7 @@ fn clear_if_same(secret: &Secret) -> std::io::Result<()>   // Err なら、鍵�
 
 // io/square_api.rs
 fn host(release: bool) -> &'static str
+fn Client::open_shops(&self) -> Result<Vec<Shop>, CallError>   // 営業中の店舗（`status` が `ACTIVE`）だけ。送り直さない
 
 // biz/register_link.rs
 fn LinkState::new(release: bool) -> LinkState   // default() は new(!cfg!(debug_assertions))
@@ -105,7 +109,7 @@ fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError>
 
 DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は放す。
 
-**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読み、営業中の店舗だけを選ぶ。1 つも無ければ断る。記録が無ければ、選んだ店舗を全部返す。記録が在ればその店舗だけを返し、選んだ中に無ければ「前とちがう店の鍵」として断る。
+**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読み、営業中の店舗だけを選ぶ。記録が在ればその店舗だけを返し、選んだ中に無ければ「前につないだ店舗を確認できない」として断る。違う店の鍵のときも、その店舗が営業中でないときも、これに当たる。記録が無ければ、選んだ店舗を全部返し、1 つも無ければ断る。
 
 **connect**: `check_key` と同じことをもう一度行い、`shop_id` が返る店舗の中に在ることを確かめる。次に DB の lock を取り、その中で記録を読み直す。通信の前と後で店舗の記録が替わっていれば、鍵も記録も書かずに断る。見るのは記録だけで、同じなら、確かめた店舗をそのまま書いてよい。鍵を資格情報に、続けて記録を DB に書き、lock を放す。終わりに `problem` とコピーの中身を空にする（SPEC-LINK-D7）。鍵を書けなければ、記録を書かずに失敗を返す。記録を書けなければ、店舗の記録は前のまま残る。初めてなら「まだつないでいない」ままで、もう一度貼れば続けられる。復元の時に、つなぐ途中の要求そのものを止めるのは L8 が持つ。
 
@@ -127,7 +131,7 @@ DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は�
 
 ```text
 fn Link::location_id(&self) -> &str
-fn Link::call(&self, request: &Request) -> Result<serde_json::Value, CallError>   // 2xx の本文
+fn Link::call(&self, request: &Request, within: Option<RangeInclusive<DateTime<Utc>>>) -> Result<serde_json::Value, CallError>   // 2xx の本文
 fn Link::is_current(&self, conn: &DbConnection) -> Result<bool, DbError>
 ```
 
@@ -156,11 +160,12 @@ async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>
 |---|---|---|
 | 鍵の形が違う | `validation` | 鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください |
 | 401・403 | `validation` | この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください |
-| 記録と違う店 | `validation` | 前とちがう店の鍵です。前につないだ店の鍵を貼ってください |
-| 営業中の店舗が無い、`shop_id` が一覧に無い、確かめた後に記録が変わった | `validation` | つなげる店が見つかりません。もう一度「確かめる」を押してください |
+| 記録の店舗が、営業中の店舗の中に無い（違う店の鍵を含む） | `validation` | 前につないだ店舗を確認できません。Square で店と営業状態を確かめてください |
+| 記録が無く営業中の店舗も無い、`shop_id` が一覧に無い、確かめた後に記録が変わった | `validation` | つなげる店が見つかりません。もう一度「確かめる」を押してください |
 | ほかの通信の失敗の全部 | `internal` | Square につながりません。インターネットを確かめて、もう一度押してください |
 | 資格情報に書けない | `internal` | 鍵をこの PC に保存できませんでした |
 | DB の失敗、記録を読めない | `internal` | ほかの command の DB の失敗と同じ文 |
+| 処理が途中で落ちた | `internal` | レジとの接続の処理を終えられませんでした。もう一度お試しください |
 
 ## 45.6 やらないこと
 
