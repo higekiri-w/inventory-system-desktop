@@ -1071,6 +1071,16 @@ fn test_register_items_req402_candidate_survives_edits_before_the_first_send() {
             (vec!["v002".to_string()], "")
         );
     }
+    // 2 つの品の候補になった商品を片方に結べば、もう片方の候補から外れる
+    let mut w = World::new();
+    w.add("p", "赤", 100, Some("J1"));
+    w.hand(red(None), Some("p"));
+    w.hand(red(None), None);
+    w.pull();
+    let candidates = |w: &World| w.found().open_items.into_iter().map(|open| open.candidates);
+    assert_eq!(candidates(&w).collect::<Vec<_>>(), [["p"], ["p"]]);
+    w.link("v001", "p").unwrap();
+    assert_eq!(candidates(&w).collect::<Vec<_>>(), [Vec::<String>::new()]);
     // 結んである商品は、複製した品の候補にならない。複製を別の品に直した後は、答えを待たずに作り直せる
     let mut w = World::sent();
     let copy = ItemValues {
