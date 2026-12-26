@@ -16,14 +16,14 @@ function start(){
 { // ばらす: 相手を登録した商品にだけ出る。1回で両方が動き、原価は変わらず、取り消すと両方戻る
   const {$,T,d,nav,inp,key,B,open,big}=start(), cut=k=>$("gpane").querySelector(`[data-cut="${k}"]`), got=p=>[...$(p).querySelectorAll(".got b")].map(x=>x.textContent).join();
   for(const n of ["かぎ針 3号",ONE,"コットン糸 白"]){open(n);not(T("gpane"),/ばらして/)}
-  open(BAG);B("gpane","ばらしてDカン 15mmにする");eq(got("gpane"),ONE);eq(d.activeElement,cut("n"));assert.ok($("ggo").hidden);eq($("gpane").querySelector("[type=search],.text"),null);
+  open(BAG);B("gpane","ばらしてDカン 15mmにする");eq(got("gpane"),ONE);assert.ok(d.activeElement===cut("n"));assert.ok($("ggo").hidden);assert.ok(!$("gpane").querySelector("[type=search],.text"));
   inp(cut("n"),9);has(T("gpane"),/在庫より多い/);inp(cut(0),10);assert.ok($("ggo").hidden);inp(cut("n"),1);has(T("gpane"),/袋をばらしてDカン 15mmを−＋個増やす/);inp(cut(0),"あ");has(T("gpane"),/数を打つ/);assert.ok($("ggo").hidden);inp(cut(0),10);
   eq($("gpane").querySelector(".big").textContent,"今の在庫3→ばらした後2袋");eq(T("gwill"),"−1袋Dカン 15mm ＋10個");$("ggo").click();eq(big(BAG),"2袋");eq(big(ONE),"12個");has(T("gpane"),/原価（税抜）55円/);
   // 前の数が先に入り、ばらす数につれて動く。自分で直した数は動かない
   open(BAG);B("gpane","ばらして");eq(cut("n").value,"1");eq(cut(0).value,"10");eq($("ggo").hidden,false);inp(cut("n"),2);eq(cut(0).value,"20");eq(T("gwill"),"−2袋Dカン 15mm ＋20個");inp(cut(0),18);inp(cut("n"),1);eq(cut(0).value,"18");B("gpane","やめる");
   nav("在庫の履歴");inp($("wq"),"Dカン");eq([...$("wlist").children].filter(r=>/ばらした/.test(r.textContent)).length,2);$("wlist").querySelector("td").click();B("wpane","この記録を取り消す");eq(big(BAG),"3袋");eq(big(ONE),"2個");open(BAG);B("gpane","ばらして");eq(cut(0).value,"");
   // 相手は登録で変える。何種類でも持て、増えた分だけ打てばよい
-  B("gpane","増える商品を変える");eq(T("trail"),"商品登録の内容を直す");eq(got("rpane"),ONE);const pf=()=>$("rpane").querySelector("[data-pf]");eq(d.activeElement,pf());inp(pf(),"10個入り");has(T("rphits"),/見つかりません/);inp(pf(),"2900000000013");key(pf(),"Enter");eq(got("rpane"),ONE+",丸ゴム 黒");B("rpane","決める");eq(T("rparts"),ONE+"、丸ゴム 黒");$("rgo").click();
+  B("gpane","増える商品を変える");eq(T("trail"),"商品登録の内容を直す");eq(got("rpane"),ONE);const pf=()=>$("rpane").querySelector("[data-pf]");assert.ok(d.activeElement===pf());inp(pf(),"10個入り");has(T("rphits"),/見つかりません/);inp(pf(),"2900000000013");key(pf(),"Enter");eq(got("rpane"),ONE+",丸ゴム 黒");B("rpane","決める");eq(T("rparts"),ONE+"、丸ゴム 黒");$("rgo").click();
   B("gpane","ばらして別の商品にする");inp(cut(1),4);eq(T("gwill"),"−1袋丸ゴム 黒 ＋4本");$("ggo").click();eq(big("丸ゴム 黒"),"16本");eq(big(ONE),"2個");
   open(BAG);B("gpane","登録の内容を直す");$("rparts").click();B("rpane","外す");B("rpane","外す");B("rpane","決める");eq(T("rparts"),"なし");$("rgo").click();not(T("gpane"),/ばらして/);
   // 新しい商品でも、登録のときに決められる。次の登録には残らない
@@ -69,7 +69,7 @@ function start(){
   const {$,T,d,nav,B,open,inp,key}=start(), arm=()=>{nav("バックアップ");B("upane","見本：次の保存に失敗する")}, job=()=>$("gpane").querySelector("[data-job]");
   assert.ok($("lost").hidden);arm();open("かぎ針 3号");B("gpane","在庫数を直す");inp(job(),9);$("ggo").click();eq($("lost").hidden,false);has(T("lost"),/^保存できませんでした。/);eq(job().value,"9");d.querySelector('nav [data-go="home"]').click();eq($("goods").hidden,false);eq($("lostgo").hidden,false);$("lostdo").click();assert.ok($("lost").hidden);eq($("gpane").querySelector(".big").textContent,"9本");
   arm();open("かぎ針 3号");B("gpane","在庫数を直す");inp(job(),5);$("ggo").click();d.querySelector('nav [data-go="home"]').click();$("lostgo").click();eq($("home").hidden,false);assert.ok($("lost").hidden);open("かぎ針 3号");eq($("gpane").querySelector(".big").textContent,"9本");
-  arm();nav("棚卸し");const R=n=>[...$("tlist").children].find(r=>r.dataset.name===n),e=()=>R("コットン糸 黒").querySelector("input");e().focus();inp(e(),7);key(e(),"Enter");eq($("lost").hidden,false);eq(d.activeElement,e());R("コットン糸 白").querySelector("input").focus();eq(d.activeElement,e());eq(e().value,"7");$("lostdo").click();assert.ok($("lost").hidden);$("tall").click();eq(e().value,"7");
+  arm();nav("棚卸し");const R=n=>[...$("tlist").children].find(r=>r.dataset.name===n),e=()=>R("コットン糸 黒").querySelector("input");e().focus();inp(e(),7);key(e(),"Enter");eq($("lost").hidden,false);assert.ok(d.activeElement===e());R("コットン糸 白").querySelector("input").focus();assert.ok(d.activeElement===e());eq(e().value,"7");$("lostdo").click();assert.ok($("lost").hidden);$("tall").click();eq(e().value,"7");
 }
 { // マウスで押せる: .click() は pointer-events を通り抜けるので、どのボタンも none に当たらないことを見る
   const {d,$,nav,open}=start(), dead=[...html.match(/<style>([\s\S]*)<\/style>/)[1].matchAll(/([^{}]+)\{[^{}]*pointer-events: none/g)].map(x=>x[1].replace(/\/\*[\s\S]*?\*\//g,"").trim());assert.ok(dead.length>5);
