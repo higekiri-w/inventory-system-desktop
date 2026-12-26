@@ -210,14 +210,15 @@ impl Client {
         let mut maybe_delivered = false;
         let mut retries = retries.iter();
         loop {
-            // 初めの回も送り直しも、出す直前に見る
+            // 組み立ての間に PC が眠ることがあるので、組み立て終えてから時刻を見る。初めの回も送り直しも同じ
+            let built = self.build(request);
             if within
                 .as_ref()
                 .is_some_and(|within| !within.contains(&now()))
             {
                 break;
             }
-            match self.attempt(request) {
+            match self.attempt(request, built) {
                 Attempt::Done(body) => return Ok(body),
                 Attempt::Refused(error) if !maybe_delivered => return Err(error),
                 Attempt::Refused(_) | Attempt::Unreadable => return Err(CallError::Unanswered),
@@ -235,15 +236,8 @@ impl Client {
         })
     }
 
-    fn attempt(&self, request: &Request) -> Attempt {
-        #[derive(Default, serde::Deserialize)]
-        struct Errors {
-            #[serde(default)]
-            errors: Vec<RefusedReason>,
-        }
-
-        let (method, path) = (request.method(), request.path);
-        let mut url = reqwest::Url::parse(&format!("{}{path}", self.host))
+    fn build(&self, request: &Request) -> reqwest::blocking::Request {
+        let mut url = reqwest::Url::parse(&format!("{}{}", self.host, request.path))
             .expect("宛先と path は決まった文字");
         if !request.query.is_empty() {
             url.query_pairs_mut().extend_pairs(&request.query);
@@ -252,8 +246,22 @@ impl Client {
             Some(body) => self.http.post(url).json(body),
             None => self.http.get(url),
         };
+        let Ok(built) = builder.timeout(self.waits.whole).build() else {
+            unreachable!("決まった宛先と JSON の値からは、いつも組み立てられる")
+        };
+        built
+    }
+
+    fn attempt(&self, request: &Request, built: reqwest::blocking::Request) -> Attempt {
+        #[derive(Default, serde::Deserialize)]
+        struct Errors {
+            #[serde(default)]
+            errors: Vec<RefusedReason>,
+        }
+
+        let (method, path) = (request.method(), request.path);
         // reqwest の失敗の文には query が入るので、ログに書かない（SPEC-LINK-D6）
-        let response = match builder.timeout(self.waits.whole).send() {
+        let response = match self.http.execute(built) {
             Ok(response) => response,
             Err(error) => {
                 let maybe_delivered = !error.is_connect();
@@ -288,7 +296,13 @@ impl Client {
             .unwrap_or_default()
             .errors;
         let codes: Vec<&str> = errors.iter().map(|error| error.code.as_str()).collect();
-        tracing::warn!(method, path, status, ?codes, "レジに断られました");
+        tracing::warn!(
+            method,
+            path,
+            status,
+            ?codes,
+            "レジの応答が成功ではありません"
+        );
         match status {
             401 => Attempt::Refused(CallError::NeedsReconnect),
             429 => Attempt::Again {
@@ -430,19 +444,28 @@ pub(crate) mod fake {
         Box::new(|_| {})
     }
 
+    fn start_of_body(stream: &mut TcpStream) {
+        write(stream, "HTTP/1.1 200 X\r\ncontent-length: 100\r\n\r\n{");
+    }
+
     /// 頭と本文の初めだけを `after` の後に返し、相手が切るまで止まる
     pub(crate) fn stall(after: Duration) -> Reply {
         Box::new(move |stream| {
             std::thread::sleep(after);
-            write(stream, "HTTP/1.1 200 X\r\ncontent-length: 100\r\n\r\n{");
+            start_of_body(stream);
             let _ = stream.read(&mut [0]);
         })
+    }
+
+    /// 頭と本文の初めだけを返して切る
+    pub(crate) fn cut_in_body() -> Reply {
+        Box::new(start_of_body)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fake::{cut, error, shops, stall, status, FakeSquare, Reply, QUICK};
+    use super::fake::{cut, cut_in_body, error, shops, stall, status, FakeSquare, Reply, QUICK};
     use super::*;
     use crate::io::secret_store;
     use chrono::TimeDelta;
@@ -691,6 +714,69 @@ mod tests {
             (Duration::from_millis(1100)..Duration::from_millis(1900)).contains(&took),
             "{took:?}"
         );
+    }
+
+    #[cfg(target_os = "linux")] // 待ちの列が埋まったときの動きは OS で違う
+    #[test]
+    fn test_req905_square_connect_limit_is_not_sent() {
+        // REQ-905 / 45 SPEC-LINK-D5・D6: つなぐ期限で切れたら、まだ送っていない。全体の期限まで待たない
+        use std::net::{TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        // 誰も受けない接続で列を埋めると、次からは、つなぐ途中で止まる
+        let mut waiting = Vec::new();
+        while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+            waiting.push(stream);
+        }
+        let waits = Waits {
+            connect: Duration::from_millis(300),
+            whole: Duration::from_millis(1500),
+            ..QUICK
+        };
+        let host = format!("http://{address}");
+        let result = client(&host, &waits).send(&update(), None, &[], Utc::now);
+        assert_eq!(result, Err(CallError::NotSent));
+    }
+
+    #[test]
+    fn test_req905_square_waits_before_each_retry() {
+        // REQ-905 / 45 SPEC-LINK-D5: 送り直しの前に、決めた間をあける
+        let retries = [Duration::from_millis(100); 3];
+        let square = FakeSquare::start((0..4).map(|_| error(503, "DOWN")).collect());
+        let started = Instant::now();
+        let result = client(&square.host, &QUICK).send(&update(), None, &retries, Utc::now);
+        assert_eq!(result, Err(CallError::Unanswered));
+        assert_eq!(square.received().len(), 4);
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+    }
+
+    #[test]
+    fn test_req905_square_retries_a_cut_body() {
+        // REQ-905 / 45 SPEC-LINK-D5・D6: 途中で切れた 2xx は、届いたかもしれない回として送り直す
+        let square = FakeSquare::start(vec![cut_in_body(), status(200, "{}")]);
+        assert_eq!(send(&square), Ok(serde_json::json!({})));
+        assert_eq!(square.received().len(), 2);
+        let square = FakeSquare::start(vec![cut_in_body(), error(400, "BAD")]);
+        assert_eq!(send(&square), Err(CallError::Unanswered));
+        assert_eq!(square.received().len(), 2);
+    }
+
+    #[test]
+    fn test_req905_square_window_is_checked_after_building() {
+        // REQ-905 / 45 SPEC-LINK-D5: 要求を組み立てる間に範囲を過ぎたら出さない（途中で PC が眠った形）
+        let square = FakeSquare::start(vec![status(200, "{}")]);
+        let client = client(&square.host, &QUICK);
+        // 組み立てに 5 ミリ秒より長くかかる中身
+        let request = Request {
+            body: Some(serde_json::json!(vec![120; 2_000_000])),
+            ..update()
+        };
+        let now = Utc::now();
+        let within = now..=now + TimeDelta::milliseconds(5);
+        let result = client.send(&request, Some(within), &[], Utc::now);
+        assert_eq!(result, Err(CallError::NotSent));
+        assert_eq!(square.received().len(), 0);
     }
 
     #[test]

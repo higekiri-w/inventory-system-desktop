@@ -15,11 +15,25 @@ pub(crate) fn clear_if_same(secret: &Secret) -> io::Result<()> {
     }
 }
 
+/// 初めの NUL までの文字。`limit` 文字の中に NUL が無ければ `None`
+///
+/// 確保された大きさは文字の長さとは限らず、終わりの後は書かれていないことがある。だから、長さを決めてから slice にする
+///
+/// # Safety
+///
+/// `start` から、初めの NUL まで（`limit` 文字の中に無ければ `limit` 文字）を読めること
+#[cfg(any(windows, test))]
+unsafe fn until_nul(start: *const u16, limit: usize) -> Option<String> {
+    let length = (0..limit).find(|&index| unsafe { start.add(index).read() } == 0)?;
+    let units = unsafe { std::slice::from_raw_parts(start, length) };
+    Some(String::from_utf16_lossy(units))
+}
+
 use system::Clipboard;
 
 #[cfg(windows)]
 mod system {
-    use super::io;
+    use super::{io, until_nul};
     use std::time::Duration;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
@@ -50,7 +64,7 @@ mod system {
 
         /// 文字が入っていなければ `None`
         pub(super) fn text(&self) -> io::Result<Option<String>> {
-            // SAFETY: この thread が開いている間だけ handle を使う。長さは確保された大きさを越えない
+            // SAFETY: この thread が開いている間だけ handle を使う。探すのは確保された大きさの中だけ
             unsafe {
                 if IsClipboardFormatAvailable(CF_UNICODETEXT.into()) == 0 {
                     return Ok(None);
@@ -63,14 +77,12 @@ mod system {
                 if start.is_null() {
                     return Err(io::Error::last_os_error());
                 }
-                let units = std::slice::from_raw_parts(start.cast::<u16>(), GlobalSize(handle) / 2);
-                let end = units
-                    .iter()
-                    .position(|unit| *unit == 0)
-                    .unwrap_or(units.len());
-                let text = String::from_utf16_lossy(&units[..end]);
+                // 大きさを読めなければ 0 で、終わりが無いときと同じ失敗になる
+                let text = until_nul(start.cast(), GlobalSize(handle) / 2);
                 GlobalUnlock(handle);
-                Ok(Some(text))
+                text.map(Some).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "コピーの中身の終わりが無い")
+                })
             }
         }
 
@@ -172,16 +184,34 @@ pub(crate) fn text() -> String {
         .unwrap_or_default()
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::io::secret_store;
 
+    #[test]
+    fn test_req905_clipboard_text_ends_at_nul() {
+        // REQ-905 / 45 SPEC-LINK-D7: 確保された大きさは探す上限だけに使う。終わりが無ければ読めない
+        let read = |units: &[u16], limit: usize| {
+            assert!(limit <= units.len());
+            // SAFETY: limit は units の長さまで
+            unsafe { until_nul(units.as_ptr(), limit) }
+        };
+        let text: Vec<u16> = "鍵a".encode_utf16().collect();
+        let long: Vec<u16> = [&text[..], &[0, 0x41, 0xD800, 0]].concat();
+        assert_eq!(read(&long, long.len()).as_deref(), Some("鍵a"));
+        assert_eq!(read(&long, 3).as_deref(), Some("鍵a"));
+        assert_eq!(read(&long, 2), None);
+        assert_eq!(read(&text, text.len()), None);
+        assert_eq!(read(&[0, 0x41], 2).as_deref(), Some(""));
+        assert_eq!(read(&[], 0), None);
+    }
+
+    #[cfg(windows)]
     #[test]
     #[serial_test::serial(clipboard)]
     fn test_req905_clipboard_round_trip() {
         // REQ-905 / 45 SPEC-LINK-D7: クリップボードに置いた鍵だけが消え、違う文字は残る。2 回続けて開ける
-        let secret = secret_store::parse("synthetic-key-clipboard").unwrap();
+        let secret = crate::io::secret_store::parse("synthetic-key-clipboard").unwrap();
         for other in ["買い物のメモ", "synthetic-key-clipboard-2", "synthetic-key"] {
             put(other);
             clear_if_same(&secret).unwrap();
