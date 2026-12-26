@@ -112,7 +112,7 @@ fn create_product(state: State<AppState>, req: ProductCreateRequest) -> Result<P
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn update_product(state: State<AppState>, product_code: String, req: ProductUpdateRequest) -> Result<ProductUpdateResult, CmdError>
 ```
@@ -125,16 +125,16 @@ fn update_product(state: State<AppState>, product_code: String, req: ProductUpda
 
 **処理ステップ**: create_productと同パターン。biz::product_service::update_product()を呼ぶ
 
-#### toggle_discontinue コマンド
+#### set_discontinued コマンド
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
-fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bool, CmdError>
+fn set_discontinued(state: State<AppState>, product_code: String, discontinued: bool) -> Result<(), CmdError>
 ```
 
-**処理ステップ**: biz::product_service::toggle_discontinue()を呼ぶ
+**処理ステップ**: biz::product_service::set_discontinued()を呼ぶ
 
 #### search_products コマンド
 
@@ -335,7 +335,7 @@ struct PriceHistoryEntry {
 
 get_product はキーの完全一致、search_products は20 §2.3を使い、元JANと店内コード（無ければ null）を含める。
 
-**処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果）。
+**処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果）。商品を直した直後にも呼ぶので、`#[tauri::command(async)]` で定義する（[52](52-ui-write.md) の UI-WRITE-D5・D7）。
 
 #### preview_product_csv
 

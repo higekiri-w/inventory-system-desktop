@@ -1,0 +1,639 @@
+// @vitest-environment happy-dom
+// 商品を直す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（D-217、UI-WRITE-D1〜D3）。
+// 送った物は、いつも列を丸ごと比べる。件数だけを見ると、相手や値を誤っても通る
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const item = (key: string, name: string, o: object = {}) => ({
+  product_code: key,
+  jan_code: null as string | null,
+  instore_code: null,
+  name,
+  department_name: "糸",
+  supplier_name: "甲社",
+  selling_price: 500,
+  cost_price_centi: 31050,
+  maker_code: null,
+  stock_quantity: 3,
+  stock_unit: "ball",
+  is_discontinued: false,
+  stock_range_low: null as number | null,
+  stock_range_high: null as number | null,
+  ...o,
+});
+/** 裏側の商品。書いた後の値は、試験が返事の前に入れる */
+let db: ReturnType<typeof item>[] = [];
+const set = (key: string, o: object) => {
+  Object.assign(db.find((x) => x.product_code === key) ?? {}, o);
+};
+let unread: unknown; // 書けた後の読み直しだけが失敗する
+let sent: { cmd: string; args: unknown; ok: (v: unknown) => void; no: (e: unknown) => void }[] = [];
+let checked = 0;
+const took = () => {
+  const v = sent.slice(checked).map(({ cmd, args }) => [cmd, args]);
+  checked = sent.length;
+  return v;
+};
+const settle = async () => {
+  for (let k = 0; k < 20; k++) await Promise.resolve();
+};
+const reply = async (how: "ok" | "no", v: unknown) => {
+  const last = sent.at(-1);
+  if (!last) throw new Error("送った物が無い");
+  last[how](v);
+  await settle();
+};
+const ok = (v: unknown = null) => reply("ok", v);
+const no = (e: unknown) => reply("no", e);
+const broken = { kind: "internal", message: "裏側の文", field: null, error_id: "E-1" };
+const denied = { kind: "validation", message: "断る訳", field: null, error_id: null };
+
+const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+const text = (e?: Element | null) => e?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+const live = (e: Element) => !e.closest("[hidden], [inert], dialog:not([open]), :disabled");
+const click = (e?: Element | null, after = 1000, detail = 1) => {
+  if (!e) throw new Error("押す所が無い");
+  vi.setSystemTime(Date.now() + after);
+  if (live(e))
+    e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+};
+const button = (root: Element, t: string) => {
+  const b = [...root.querySelectorAll("button")].find((x) => text(x) === t);
+  if (!b) throw new Error(`「${t}」が無い: ${text(root)}`);
+  return b;
+};
+const press = (t: string, after?: number) => {
+  click(button($("gpane"), t), after);
+};
+const rows = () => [...$("list").querySelectorAll("tr")];
+const pick = (k: number) => {
+  click(rows()[k].querySelector(".pick"));
+};
+const type = (e: HTMLInputElement | null, v: string) => {
+  if (!e) throw new Error("打つ欄が無い");
+  e.value = v;
+  e.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const box = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
+const job = (what: string, v: string) => {
+  press(what);
+  type(box(), v);
+  click($("ggo"));
+};
+/** その行の、在庫・売価・状態。無い行なら "" */
+const row = (k: number) => [...(rows().at(k)?.querySelectorAll("td") ?? [])].slice(-3).map(text);
+const names = () => rows().map((r) => text(r.querySelector(".pick")));
+const head = () => text($("gpane").querySelector("h2"));
+const big = () => text($("gpane").querySelector(".big"));
+const did = () => text($("gpane").querySelector(".un1"));
+const why = () => text($("gpane").querySelector("[role=alert]"));
+const said = () => text($("gwill"));
+const undos = () =>
+  rows()
+    .map((r, k) => (r.querySelector("[data-un]") ? k : -1))
+    .filter((k) => k >= 0);
+const back = (k: number, after?: number) => {
+  click(rows()[k].querySelector("[data-un]"), after);
+};
+
+const heard: Parameters<typeof document.addEventListener>[] = [];
+const hear = document.addEventListener.bind(document);
+beforeEach(() => {
+  document.addEventListener = (...a: (typeof heard)[number]) => {
+    heard.push(a);
+    hear(...a);
+  };
+  vi.resetModules();
+  window.matchMedia = () => ({ matches: false }) as MediaQueryList;
+  Element.prototype.animate = () => ({}) as Animation;
+  db = [
+    item("K-1", "糸1"),
+    item("K-2", "糸1", { selling_price: 510, stock_quantity: 8 }), // 同じ名
+    item("K-3", "糸3", { stock_quantity: 5, stock_range_low: 3, stock_range_high: 5 }),
+    item("K-4", "紐4", { stock_unit: "m", stock_quantity: 1250 }),
+    ...[5, 6, 7].map((n) => item(`K-${n}`, `紐${n}`)),
+  ];
+  sent = [];
+  checked = 0;
+  unread = undefined;
+  document.body.innerHTML = "";
+  mockIPC((cmd, a) => {
+    if (cmd === "search_products")
+      return { items: db, total_count: db.length, page: 1, per_page: 200 };
+    if (cmd === "list_suppliers_with_usage" || cmd === "list_wholesalers") return [];
+    if (cmd === "get_product") {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- 裏側は CmdError をそのまま投げる
+      if (unread) throw unread;
+      return db.find((x) => x.product_code === (a as { productCode: string }).productCode);
+    }
+    return new Promise((done, fail) => {
+      sent.push({ cmd, args: a, ok: done, no: fail });
+    });
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const a of heard.splice(0)) document.removeEventListener(...a);
+  vi.useRealTimers();
+  expect(took(), "見ていない要求").toEqual([]);
+});
+async function open() {
+  const root = document.createElement("div");
+  root.id = "root";
+  document.body.append(root);
+  await import("../../main");
+  await vi.waitFor(
+    () => {
+      if (!document.querySelector("#list tr")) throw new Error("まだ開いていない");
+    },
+    { timeout: 20_000 },
+  );
+  // 朝の 8 時。UTC の日付は、まだ前の日
+  vi.useFakeTimers({ now: new Date(2026, 11, 26, 8), toFake: ["Date"] });
+}
+const price = (key: string, v: number) => [
+  "update_product",
+  { productCode: key, req: { selling_price: v } },
+];
+
+it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の面に前の値と取り消すが残る。取り消すと前の売価を送る", async () => {
+  await open();
+  pick(1); // 同じ名の 2 行目
+  job("売価を変える", "700");
+  expect(took()).toEqual([price("K-2", 700)]);
+  expect(row(1)).toEqual(["8玉", "510円", ""]);
+  set("K-2", { selling_price: 700, stock_quantity: 9 });
+  await ok({ warnings: [] });
+  expect([row(0), row(1)]).toEqual([
+    ["3玉", "500円", ""],
+    ["9玉", "510円→700円", "✓ 取り消す"],
+  ]);
+  expect([big(), did(), said()]).toEqual(["前510→後700円", "✓取り消す", "糸1を700円にしました。"]);
+  expect(document.body.innerHTML).not.toContain("K-2");
+  press("取り消す");
+  expect(took()).toEqual([price("K-2", 510)]);
+  set("K-2", { selling_price: 510 });
+  await ok({ warnings: [] });
+  expect([row(1), did(), big()]).toEqual([["9玉", "510円", ""], "", "9玉"]);
+});
+it("UI-WRITE-D7・REQ-205: 在庫数を直す。今日の数を送り、取り消すのは数でなく記録。範囲の在庫も元へ戻る", async () => {
+  await open();
+  pick(2);
+  expect(row(2)[0]).toBe("3〜5玉");
+  press("在庫数を直す");
+  expect(box()?.value).toBe("");
+  type(box(), "5");
+  expect(said()).toBe("糸3");
+  click($("ggo"));
+  expect(took()).toEqual([
+    [
+      "save_stock_count",
+      { request: { product_code: "K-3", count_value: 5, business_date: "2026-12-26" } },
+    ],
+  ]);
+  set("K-3", { stock_range_low: null, stock_range_high: null });
+  await ok({ id: 31, stock: 5 });
+  expect([row(2), big()]).toEqual([["3〜5玉→5玉", "500円", "✓ 取り消す"], "前3〜5→後5玉"]);
+  back(2);
+  expect(took()).toEqual([["cancel_stock_count", { countId: 31 }]]);
+  set("K-3", { stock_range_low: 3, stock_range_high: 5 });
+  await ok();
+  expect(row(2)).toEqual(["3〜5玉", "500円", ""]);
+});
+it("UI-WRITE-D3・D7、REQ-204・REQ-208: 廃棄。m は cm で送る。もう一度保存は同じ鍵。範囲で返れば、数え直しを頼む", async () => {
+  await open();
+  pick(3);
+  job("廃棄・破損", "1.5");
+  const [[cmd, a]] = took() as [string, { req: { idempotency_key: string } }][];
+  const key = a.req.idempotency_key;
+  const req = {
+    idempotency_key: key,
+    disposal_date: "2026-12-26",
+    items: [{ product_code: "K-4", quantity: 150, cost_price_centi: 31050 }],
+  };
+  expect([cmd, a, key.length]).toEqual(["create_disposal", { req }, 36]);
+  await no(broken);
+  expect([row(3)[0], big()]).toEqual(["12.5m", "今の在庫12.5→引いた後11m"]);
+  click($("lostdo"));
+  expect(took()).toEqual([["create_disposal", { req }]]);
+  set("K-4", { stock_quantity: 1100, stock_range_low: 1100, stock_range_high: 1250 });
+  await ok({ record_id: 9 });
+  expect(row(3)[0]).toBe("12.5m→11〜12.5m");
+  expect(said()).toBe("紐4は、11〜12.5mになりました。棚の数を「在庫数を直す」で打ってください。");
+  press("取り消す");
+  expect(took()).toEqual([
+    ["cancel_inventory_record", { recordType: "disposal_record", recordId: 9 }],
+  ]);
+  set("K-4", { stock_quantity: 1250, stock_range_low: null, stock_range_high: null });
+  await ok({ stock_warnings: [] });
+  expect(row(3)).toEqual(["12.5m", "500円", ""]);
+});
+it("UI-WRITE-D8・REQ-102: 廃番。反転でなく、決めた値を送る。一覧から消えた行は先頭に残り、数に入れない。探し直すと消える", async () => {
+  await open();
+  pick(5);
+  press("廃番");
+  expect(took()).toEqual([["set_discontinued", { productCode: "K-6", discontinued: true }]]);
+  set("K-6", { is_discontinued: true });
+  await ok();
+  expect(names()).toEqual(["紐6", "糸1", "糸1", "糸3", "紐4", "紐5", "紐7"]);
+  expect([row(0)[2], did(), head()]).toEqual([
+    "廃番✓ 取り消す",
+    "✓ 廃番 しない → する取り消す",
+    "紐6廃番",
+  ]);
+  pick(2);
+  expect(row(2)[1]).toBe("510円"); // 先頭の 1 行の分だけ、ずれない
+  expect(big()).toBe("8玉");
+  back(0);
+  expect(took()).toEqual([["set_discontinued", { productCode: "K-6", discontinued: false }]]);
+  set("K-6", { is_discontinued: false });
+  await ok();
+  expect([names()[0], undos()]).toEqual(["糸1", []]);
+  pick(5);
+  press("廃番");
+  took();
+  set("K-6", { is_discontinued: true });
+  await ok();
+  type($("q"), "紐");
+  expect(names()).toEqual(["紐4", "紐5", "紐7"]);
+});
+it("UI-WRITE-D8: 新しい 5 商品だけに残り、同じ商品は後の 1 つだけ", async () => {
+  await open();
+  for (const [k, key] of ["K-1", "K-2", "K-3", "K-4", "K-5", "K-6"].entries()) {
+    pick(k);
+    job("売価を変える", "900");
+    expect(took()).toEqual([price(key, 900)]);
+    set(key, { selling_price: 900 });
+    await ok({ warnings: [] });
+  }
+  expect(undos()).toEqual([1, 2, 3, 4, 5]);
+  job("売価を変える", "950");
+  expect(took()).toEqual([price("K-6", 950)]);
+  set("K-6", { selling_price: 950 });
+  await ok({ warnings: [] });
+  press("取り消す");
+  expect(took()).toEqual([price("K-6", 900)]);
+  set("K-6", { selling_price: 900 });
+  await ok({ warnings: [] });
+  expect(undos()).toEqual([1, 2, 3, 4]);
+});
+it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は戻らない。打っている途中の字は残る", async () => {
+  await open();
+  for (const [k, key] of [
+    [0, "K-1"],
+    [1, "K-2"],
+  ] as const) {
+    pick(k);
+    job("売価を変える", "900");
+    took();
+    set(key, { selling_price: 900 });
+    await ok({ warnings: [] });
+  }
+  pick(3);
+  press("廃棄・破損");
+  type(box(), "2");
+  back(0);
+  expect(took()).toEqual([price("K-1", 500)]);
+  back(1, 100); // 待つ間は届かない
+  set("K-1", { selling_price: 500 });
+  await ok({ warnings: [] });
+  back(1, 100);
+  expect([box()?.value, said(), undos()]).toEqual(["2", "−2m紐4", [1]]);
+  expect(document.activeElement).toBe(box());
+});
+it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
+  await open();
+  pick(0);
+  job("在庫数を直す", "9");
+  took();
+  await no(denied);
+  expect([why(), box()?.value, row(0)[0]]).toEqual(["断る訳", "9", "3玉"]);
+  click($("ggo"));
+  took();
+  set("K-1", { stock_quantity: 9 });
+  await ok({ id: 1, stock: 9 });
+  pick(3);
+  back(0);
+  took();
+  await no(denied);
+  expect([head(), why(), row(0)[0], undos()]).toEqual(["糸1", "断る訳", "3玉→9玉", [0]]);
+});
+it("UI-WRITE-D7・REQ-205: 日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
+  await open();
+  pick(0);
+  job("在庫数を直す", "9");
+  const first = took();
+  await no(broken);
+  vi.setSystemTime(new Date(2026, 11, 27, 9));
+  click($("lostdo"));
+  expect(took()).toEqual(first);
+  await no(denied);
+  expect([why(), box()?.value]).toEqual(["断る訳", "9"]);
+});
+it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
+  await open();
+  pick(0);
+  job("廃棄・破損", "1");
+  const first = took();
+  await no(broken);
+  vi.setSystemTime(new Date(2026, 11, 27, 9));
+  click($("lostdo"));
+  expect(took()).toEqual(first);
+  await no(broken);
+});
+it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範囲の在庫は、多いほうまで廃棄できる", async () => {
+  await open();
+  pick(0);
+  job("売価を変える", "700");
+  took();
+  set("K-1", { selling_price: 700 });
+  await ok({ warnings: [] });
+  const { items, saveItem } = await import("../data/goods");
+  saveItem(items[0], { price: 800 });
+  pick(2);
+  expect(undos()).toEqual([]);
+  press("廃棄・破損");
+  type(box(), "6");
+  expect(why()).toBe("在庫より多い");
+  type(box(), "5");
+  expect(why()).toBe("");
+});
+it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身に当たらない。目次へ移って戻っても、取り消すは残る", async () => {
+  await open();
+  pick(0);
+  press("廃番");
+  took();
+  set("K-1", { is_discontinued: true });
+  await ok();
+  press("廃番", 100);
+  press("廃棄・破損", 100);
+  expect([took(), box()]).toEqual([[], null]);
+  press("取り消す", 600);
+  expect(took()).toEqual([["set_discontinued", { productCode: "K-1", discontinued: false }]]);
+  set("K-1", { is_discontinued: false });
+  await ok();
+  job("売価を変える", "700");
+  took();
+  set("K-1", { selling_price: 700 });
+  await ok({ warnings: [] });
+  const nav = (t: string) => {
+    click([...document.querySelectorAll("nav button")].find((b) => text(b) === t));
+  };
+  press("廃番");
+  took();
+  set("K-1", { is_discontinued: true });
+  await ok();
+  expect(names()).toHaveLength(7);
+  nav("取引先");
+  nav("商品");
+  expect([names().length, undos()]).toEqual([6, []]); // 先頭の 1 行は、入り直すと消える
+  $("ngone").value = "all";
+  $("ngone").dispatchEvent(new Event("change", { bubbles: true }));
+  expect(undos()).toEqual([0]);
+});
+it.each([broken, new Error("届かない")])(
+  "UI-WRITE-D7: 書けた後に読めなければ、画面で計算せず、窓を読み直す: %o",
+  async (e) => {
+    await open();
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
+    unread = e;
+    pick(3);
+    job("廃棄・破損", "1");
+    took();
+    expect(reload).not.toHaveBeenCalled();
+    await ok({ record_id: 1 });
+    // 読み直すまで、前の値のまま、何も受けない。失敗とも書けたとも言わない
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect([row(3)[0], $("lost").hidden, said()]).toEqual(["12.5m", true, "−1m紐4"]);
+    click($("ggo"));
+    expect(took()).toEqual([]);
+  },
+);
+it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、裏側の値。取り消した後も同じ", async () => {
+  await open();
+  pick(0);
+  job("在庫数を直す", "9");
+  took();
+  set("K-1", { stock_quantity: 8 }); // 待つ間に 1 玉売れた
+  await ok({ id: 1, stock: 9 });
+  expect([row(0)[0], big(), said()]).toEqual(["3玉→8玉", "前3→後8玉", "糸1は、8玉になりました。"]);
+  press("取り消す");
+  took();
+  set("K-1", { stock_quantity: 2 });
+  await ok();
+  expect([row(0), big(), said()]).toEqual([
+    ["2玉", "500円", ""],
+    "2玉",
+    "糸1は、2玉に戻りました。",
+  ]);
+  job("廃棄・破損", "1");
+  took();
+  set("K-1", { stock_quantity: 1 });
+  await ok({ record_id: 5 });
+  press("取り消す");
+  took();
+  set("K-1", { stock_quantity: 7 });
+  await ok({ stock_warnings: [] });
+  expect([row(0)[0], big(), said()]).toEqual(["7玉", "7玉", "糸1は、7玉に戻りました。"]);
+});
+it("UI-WRITE-D8: もう取り消してあって断られたら、訳を出し、今の値にする", async () => {
+  await open();
+  pick(0);
+  job("廃棄・破損", "1");
+  took();
+  set("K-1", { stock_quantity: 2 });
+  await ok({ record_id: 5 });
+  press("取り消す");
+  took();
+  set("K-1", { stock_quantity: 3 }); // 取り消しは済んでいて、返事だけが届いていなかった
+  await no(broken);
+  click($("lostdo"));
+  took();
+  await no(denied);
+  const now = ["断る訳", ["3玉", "500円", ""], "3玉", true, "7商品"];
+  expect([why(), row(0), big(), $("lost").hidden, said()]).toEqual(now);
+});
+/** 数の欄が受ける字と、断る字（SPEC-UNIT-D3、UI-WRITE-D7）。送る整数か、断る訳 */
+const INT = "0から9の数字だけで打つ";
+const DEC = "0.01mまでの数で打つ";
+const BIG = "数が大きすぎる";
+const READS: [typed: string, whole: number | string, m: number | string, yen: number | string][] = [
+  // 打つ字、玉、m（送るのは cm）、売価
+  ["17", 17, 1700, 17],
+  [" １７ ", 17, 1700, 17],
+  ["007", 7, 700, 7],
+  ["９．５", INT, 950, INT],
+  ["1.5", INT, 150, INT],
+  ["0.29", INT, 29, INT],
+  ["1.234", INT, DEC, INT],
+  ["1.", INT, DEC, INT],
+  [".5", INT, DEC, INT],
+  ["1e2", INT, DEC, INT],
+  ["-1", INT, DEC, INT],
+  ["1,000", INT, DEC, INT],
+  ["1²", INT, DEC, INT],
+  ["①", INT, DEC, INT],
+  ["2玉", INT, DEC, INT],
+  ["9999", 9999, 999900, 9999],
+  ["9999.01", INT, BIG, INT],
+  ["10000", BIG, BIG, 10000],
+  ["999999", BIG, BIG, 999999],
+  ["1000000", BIG, BIG, BIG],
+  ["9999999", BIG, BIG, BIG],
+  ["00000017", BIG, BIG, BIG],
+  ["49012347", BIG, BIG, BIG],
+  ["4901234567894", BIG, BIG, BIG],
+  ["", "", "", ""],
+];
+it("UI-WRITE-D7・SPEC-UNIT-D3: 数の欄は、受ける字だけを数にし、ほかは訳を出して送らない", async () => {
+  await open();
+  const { items, saveItem } = await import("../data/goods");
+  for (const k of [0, 3]) saveItem(items[k], { base: 60_000_000 }); // 在庫より多い、では断らない
+  const sends = {
+    save_stock_count: "count_value",
+    create_disposal: "quantity",
+    update_product: "selling_price",
+  };
+  for (const [v, whole, m, yen] of READS)
+    for (const [k, what, want] of [
+      [0, "在庫数を直す", whole],
+      [0, "廃棄・破損", whole],
+      [3, "在庫数を直す", m],
+      [3, "廃棄・破損", m],
+      [0, "売価を変える", yen],
+    ] as const) {
+      pick(k);
+      press(what);
+      type(box(), v);
+      if (!v) expect([k, what, why()]).toEqual([k, what, ""]); // 空にした直後は、訳を出さない
+      // 読取り機は、番号の後に Enter を打つ
+      box()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const refused = typeof want === "string";
+      expect([v, k, what, why(), $("ggo").hidden]).toEqual([
+        v,
+        k,
+        what,
+        refused ? want || "数を打つ" : "",
+        refused,
+      ]);
+      click($("ggo"));
+      const got = took().map(([cmd, a]) =>
+        Number(
+          new RegExp(`"${sends[cmd as keyof typeof sends]}":(\\d+)`).exec(JSON.stringify(a))?.[1],
+        ),
+      );
+      expect([v, k, what, got]).toEqual([v, k, what, refused ? [] : [want]]);
+      if (!refused) await no(denied);
+    }
+});
+it("UI-WRITE-D7: −＋ と上下の矢印も、同じ読み方。受けない字は、動かさない", async () => {
+  await open();
+  const { items, saveItem } = await import("../data/goods");
+  for (const k of [0, 3]) saveItem(items[k], { base: 60_000_000 });
+  const ways: Record<string, (n: number) => void> = {
+    矢印: (n) =>
+      box()?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: n > 0 ? "ArrowUp" : "ArrowDown", bubbles: true }),
+      ),
+    ボタン: (n) => {
+      click($("gpane").querySelector(`[data-step="${n}"]`));
+    },
+  };
+  for (const [way, step] of Object.entries(ways)) {
+    for (const [v, whole, m] of READS)
+      for (const [k, unit, want] of [
+        [0, 1, whole],
+        [3, 0.1, m],
+      ] as const)
+        for (const n of [1, -1]) {
+          pick(k);
+          press("在庫数を直す");
+          type(box(), v);
+          step(n);
+          const now = typeof want === "number" ? (k ? want / 100 : want) : 0;
+          const after =
+            want && typeof want === "string"
+              ? v
+              : String(Math.max(0, +(now + n * unit).toFixed(2)));
+          expect([way, k, v, n, box()?.value]).toEqual([way, k, v, n, after]);
+          if (want && typeof want === "string")
+            expect([why(), $("ggo").hidden]).toEqual([want, true]);
+        }
+    // 上限を越えたら、そこで訳が出る。打ち直すまで動かない
+    pick(0);
+    press("在庫数を直す");
+    type(box(), "9998");
+    for (const [v, says] of [
+      ["9999", ""],
+      ["10000", BIG],
+      ["10000", BIG],
+    ]) {
+      step(1);
+      expect([way, box()?.value, why()]).toEqual([way, v, says]);
+    }
+  }
+});
+it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した字の下に訳を出す", async () => {
+  await open();
+  pick(0);
+  job("在庫数を直す", "20");
+  took();
+  set("K-1", { stock_quantity: 20 });
+  await ok({ id: 1, stock: 20 });
+  press("廃棄・破損");
+  type(box(), "15");
+  expect(did()).toBe(""); // 打っている間は、右の面に出さない
+  back(0);
+  took();
+  set("K-1", { stock_quantity: 3 });
+  await ok();
+  expect([box()?.value, why(), $("ggo").hidden]).toEqual(["15", "在庫より多い", true]);
+});
+it("UI-WRITE-D7: 絞り込みを開いて閉じても、打った字と訳は残り、見えない数は決められない", async () => {
+  await open();
+  pick(0);
+  for (const [what, v, says] of [
+    ["売価を変える", "700", ""],
+    ["在庫数を直す", "9", ""],
+    ["在庫数を直す", "", ""],
+    ["廃棄・破損", "4", "在庫より多い"],
+  ]) {
+    press(what);
+    type(box(), v);
+    const was = [v, why(), $("ggo").hidden, said()];
+    expect([was[1], was[2]]).toEqual([says, !v || !!says]);
+    click($("nopen"));
+    click($("nclose"));
+    expect([box()?.value, why(), $("ggo").hidden, said()]).toEqual(was);
+    // 絞り直しても、同じ商品を見ている間は同じ
+    $("gsort").value = "low";
+    $("gsort").dispatchEvent(new Event("change", { bubbles: true }));
+    expect([box()?.value, why(), $("ggo").hidden]).toEqual(was.slice(0, 3));
+    press("やめる");
+  }
+  press("売価を変える");
+  expect([box()?.value, $("ggo").hidden]).toEqual(["", true]); // やめたら、前の字は残らない
+});
+it("UI-WRITE-D8: 取り消して一覧から外れた商品の代わりに、ほかの行を青くしない", async () => {
+  await open();
+  pick(4);
+  job("在庫数を直す", "0");
+  took();
+  set("K-5", { stock_quantity: 0 });
+  await ok({ id: 1, stock: 0 });
+  const { items, saveItem } = await import("../data/goods");
+  saveItem(items[6], { base: 0 });
+  $("nstock").value = "zero";
+  $("nstock").dispatchEvent(new Event("change", { bubbles: true }));
+  expect(names()).toEqual(["紐5", "紐7"]);
+  const lit: string[] = [];
+  Element.prototype.animate = function (this: Element) {
+    if (this.closest("#list")) lit.push(text(this));
+    return {} as Animation;
+  };
+  back(0);
+  took();
+  set("K-5", { stock_quantity: 3 });
+  await ok();
+  expect([names(), lit]).toEqual([["紐7"], []]);
+});

@@ -60,7 +60,7 @@ const read = () => ({
   cost: digits($("rcost").value),
   price: digits($("rprice").value),
   unit: $("runit").value,
-  qty: amount(rval("rqty"), $("runit").value),
+  qty: amount($("rqty").value, $("runit").value).n,
   low: digits($("rlow").value),
   note: rval("rnote"),
   /** 原価と売価の、どちらかがまだ空 */

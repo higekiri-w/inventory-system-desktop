@@ -122,7 +122,7 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
     // main.tsx は、窓の × を受ける所だけ
-    ["main.tsx", ...["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`)],
+    ["main.tsx", ...["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`)],
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

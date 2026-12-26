@@ -454,6 +454,10 @@ const SCENES = {
     change(700);
     priced(blue, 500);
     // ほかの画面で、打った売価と同じ値に決め直しても、選び直す・打ち直す・消すで変わらない
+    goods(blue); // 在庫が無いと、替える値札も無い
+    press("gpane", "在庫数を直す");
+    put($("gpane").querySelector("[data-job]"), 1);
+    click($("ggo"));
     sell(blue, 520);
     sell(blue, 700);
     at("青");
