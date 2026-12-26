@@ -8,10 +8,14 @@ import path from "node:path";
 import { enlarge, nameOf, screenOf, shown, tour } from "./tour.mjs"; // 出力の page では、tour.mjs の本文がそのまま入る
 
 /* global document, window -- measure から main までは、出力の page の中で動く */
+// 窓の幅と高さ、右の枠の幅（狭い窓では、出せる幅まで）
 const SIZES = [
-  [1366, 768],
-  [1280, 680],
-  [1920, 1040],
+  [960, 600, 280],
+  [960, 600, 480],
+  [1280, 680, 360],
+  [1366, 768, 360],
+  [1366, 768, 480],
+  [1920, 1040, 360],
 ];
 const TEXT = { l: "大きい", m: "ふつう", s: "小さい" };
 /** 確認の窓の題（D-207 の 7 つの操作）。1 つでも測れなければ ERROR */
@@ -19,8 +23,14 @@ const WINS =
   "この内容で在庫に入れますか｜この内容で登録しますか｜この内容で取り込みますか｜この売価に変えますか｜この値札を、全部替えましたか｜レジの売価を、アプリに合わせますか｜この商品を、在庫なしにしますか".split(
     "｜",
   );
+/** 決めた後の結果の表（D-215）。測った升が無いか、右の枠の表で、幅 280 で 5 桁の額の升を測っていなければ ERROR */
+const RESULTS = {
+  まとめて登録の結果: "#kdone",
+  値札の結果: "#gpane .res.tall",
+  レジ合わせの結果: "#lpane .res.tall",
+};
 
-/** 今の画面を 1 度測る。見つけた物を found(重さ, 部品, 何が, px) へ渡す */
+/** 今の画面を 1 度測る。見つけた物を found(重さ, 部品, 何が, px) へ渡し、字を測った升を返す */
 function measure(w, fields, found) {
   const d = w.document;
   const root = [...d.querySelectorAll("dialog")].find((x) => x.open) ?? d.body;
@@ -83,6 +93,7 @@ function measure(w, fields, found) {
     return cell?.closest("tbody") ? column(cell) : nameOf(e);
   };
   const seen = [];
+  const cells = new Set();
   const add = (e, r, text, box) => {
     const c = clip(box);
     const v = [
@@ -102,6 +113,7 @@ function measure(w, fields, found) {
     range.selectNodeContents(t);
     const rects = [...(range.getClientRects?.() ?? [])];
     if (!rects.length) continue;
+    if (e.closest("td")) cells.add(e.closest("td"));
     let box = e;
     while (box !== root && style(box).display === "inline") box = box.parentElement;
     const b = box.getBoundingClientRect();
@@ -170,6 +182,7 @@ function measure(w, fields, found) {
       Math.max(r.right - w.innerWidth, r.bottom - w.innerHeight, -r.left, -r.top),
     );
   }
+  return [...cells];
 }
 /** わざと欠けさせた物と、欠けていない物を置き、見分けられるかを見る。字の幅も、この PC の字で測る */
 function selfCheck(win) {
@@ -227,6 +240,18 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
     [`字は BIZ UDPゴシック（数字の幅 ${digit}、76 のはず）`, Math.abs(digit - 76) < 1],
   ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
 }
+/** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
+function setPane(w, want) {
+  w.dispatchEvent(new w.Event("resize"));
+  const press = (key, n) => {
+    for (let k = 0; k < n; k++)
+      w.document
+        .getElementById("grip")
+        ?.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+  };
+  press("ArrowRight", 13);
+  press("ArrowLeft", Math.ceil((want - 280) / 16));
+}
 /** 全部を回る。open は場面を開き、resize は窓の大きさを替える */
 async function run(open, resize, fields, tell) {
   const all = new Map();
@@ -234,6 +259,7 @@ async function run(open, resize, fields, tell) {
   const screens = new Set();
   const done = new Set();
   const wins = new Set();
+  const results = new Set();
   let n = 0;
   const visit = async (w, where) => {
     const d = w.document;
@@ -253,18 +279,29 @@ async function run(open, resize, fields, tell) {
     if (done.has(key)) return;
     done.add(key);
     const was = d.body.dataset.size;
-    for (const [wide, high] of SIZES) {
+    for (const [wide, high, pane] of SIZES) {
       await resize(w, wide, high);
       for (const [size, name] of Object.entries(TEXT)) {
         d.body.dataset.size = size;
-        measure(w, fields, (level, part, what, px) => {
+        setPane(w, pane);
+        const cells = measure(w, fields, (level, part, what, px) => {
           if (!level || (px <= 0.5 && level !== "種類が分からない")) return;
           const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
           const x = all.get(k) ?? { px: 0, on: new Set() };
           all.set(k, x);
           if (px > x.px) Object.assign(x, { px, what });
-          x.on.add(`${wide}x${high} ${name}`);
+          x.on.add(`${wide}x${high}（枠 ${pane}）${name}`);
         });
+        const narrow = d.getElementById("grip")?.getAttribute("aria-valuenow") === "280";
+        for (const [t, css] of Object.entries(RESULTS))
+          if (
+            cells.some(
+              (e) =>
+                e.closest(css) &&
+                (css === "#kdone" || (narrow && /^\d\d,\d{3}円$/.test(e.textContent.trim()))),
+            )
+          )
+            results.add(t);
       }
     }
     d.body.dataset.size = was;
@@ -298,12 +335,17 @@ async function run(open, resize, fields, tell) {
   });
   const out = [
     `確かめた窓 ${wins.size}: 「${[...wins].join("」「")}」`,
+    `確かめた結果 ${results.size}: 「${[...results].join("」「")}」`,
     `画面と窓 ${screens.size}（${[...screens].join(" ")}）、測った面 ${n}`,
     ...lines,
   ];
   return {
     out,
-    lost: [...WINS.filter((t) => !wins.has(t)), ...[...built].filter((id) => !screens.has(id))],
+    lost: [
+      ...WINS.filter((t) => !wins.has(t)),
+      ...Object.keys(RESULTS).filter((t) => !results.has(t)),
+      ...[...built].filter((id) => !screens.has(id)),
+    ],
   };
 }
 /** page と、その中の画面の両方で、画面の script より先に動く。例外と、焦点が外れたことを page の failed に残す。
@@ -329,6 +371,7 @@ async function main(html, fields, made) {
   const open = async (scene) => {
     window.focus(); // 焦点の在る画面を消すと、page からも焦点が外れる
     frame?.remove();
+    window.sessionStorage.clear(); // 場面どうしが共用する。前の場面で戻した結果が残ると、次の場面がそこから始まる
     frame = document.createElement("iframe");
     Object.assign(frame.style, { width: "1366px", height: "768px", border: 0 });
     frame.srcdoc = enlarge(html, scene);
@@ -390,8 +433,8 @@ fs.writeFileSync(
   `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><body>
 <script>
 ${lib}
-const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)};
-${[measure, selfCheck, run, watch, main].join("\n")}
+const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
+${[measure, selfCheck, setPane, run, watch, main].join("\n")}
 main(...${data});
 </script>`,
 );

@@ -260,14 +260,14 @@ fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 
 まとめと取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
 
-取引先を書く 7 つの command は、main thread で動かさない（同じ UI-WRITE-D5）。
+取引先を書く 7 つの command と、読む `list_suppliers_with_usage`・`list_wholesalers` は、main thread で動かさない（同じ UI-WRITE-D5）。
 
 #### list_suppliers_with_usage コマンド（SPEC-SUP-D8 / REQ-107）
 
 wire contract: `list_suppliers_with_usage() -> Result<Vec<SupplierWithUsage>, CmdError>`。
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn list_suppliers_with_usage(
     state: State<AppState>,
@@ -293,7 +293,7 @@ fn set_supplier_default_wholesaler(
 #### list_wholesalers・create_wholesaler・update_wholesaler コマンド（D-178 / REQ-108）
 
 ```rust
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn list_wholesalers(state: State<AppState>) -> Result<Vec<Wholesaler>, CmdError>
 #[tauri::command(async)]

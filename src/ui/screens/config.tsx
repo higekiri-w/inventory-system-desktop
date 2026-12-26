@@ -17,6 +17,7 @@ import { all, deptName, saveItem } from "../data/goods";
 import { unsent } from "../data/price";
 import { bills, pace } from "../data/sales";
 import type { Item } from "../data/types";
+import { fit } from "../fit";
 import {
   Btn,
   Err,
@@ -636,7 +637,10 @@ function press(act: string, { name = "", day = "" }: DOMStringMap) {
     removeTax(day);
     S.csaid = `${jday(day)}からの変更を消しました。`;
   }
-  if (act === "csize") document.body.dataset.size = name;
+  if (act === "csize") {
+    document.body.dataset.size = name;
+    fit();
+  }
   if (act === "cone") S.cdept = name;
   if (act === "cback") S.cdept = "";
   if (act === "cone" || act === "cback") S.csaid = "";

@@ -5,8 +5,8 @@
 //! 作業名へ写し、読み戻しの SHA-256 で照合してから上書きしない公開で正式名にする。状態は DB の外。
 
 use super::backup::{
-    extract_date_from_backup, extract_datetime_from_backup, inspect_backup, is_usable_backup,
-    list_backups, partial_name, pin_to_volume, BackupInfo,
+    exempt_from_cleanup, extract_date_from_backup, extract_datetime_from_backup, inspect_backup,
+    is_usable_backup, list_backups, partial_name, pin_to_volume, BackupInfo,
 };
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
 use crate::io::removable_drive::{removable_drive_roots, ErrorModeGuard};
@@ -310,6 +310,12 @@ pub fn check_offsite_backup(
     })
 }
 
+/// 差してある USB メモリに在る写しを、新しい順に返す。何も書かない（§71.11.6a、MNT-01-D18）
+pub fn list_medium_backups() -> Vec<BackupInfo> {
+    let _mode = ErrorModeGuard::new();
+    with_production_env(production_roots(), list_with)
+}
+
 /// 画面とホームが出す状態を返す。書かない・lock を取らない（§71.11.5）
 pub fn offsite_status(
     app_data_dir: &Path,
@@ -594,6 +600,32 @@ fn check_body(
         file_name: source.file_name,
         labels,
     })
+}
+
+/// PC 側の状態は読まない。新しい PC には無いので、目印の在る媒体なら、この PC で用意した物でなくても返す
+fn list_with(env: &Env<'_>) -> Vec<BackupInfo> {
+    let _lock = lock(env);
+    let mut backups = Vec::new();
+    for medium in find_media(&env.roots) {
+        for (file_name, path) in official_copies(&medium.dir) {
+            let (Some(created_at), Ok(metadata)) =
+                (extract_datetime_from_backup(&file_name), path.metadata())
+            else {
+                continue;
+            };
+            let listed = medium.drive_root.join(OFFSITE_DIR_NAME).join(&file_name);
+            // lock を放す前に掃除から外す。放した後だと、待っていた時計の掃除が先に消しうる
+            exempt_from_cleanup(&listed);
+            backups.push(BackupInfo {
+                file_name,
+                file_path: listed.to_string_lossy().into_owned(),
+                size_bytes: metadata.len(),
+                created_at,
+            });
+        }
+    }
+    backups.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    backups
 }
 
 /// §71.11.4 手順 4b〜4g（1 つの媒体）
@@ -2174,6 +2206,49 @@ mod tests {
             (snapshot(&unmarked), snapshot(&foreign), snapshot(&fx.app)),
             before
         );
+    }
+
+    #[test]
+    fn test_list_medium_backups_req901_d18_needs_no_state_and_writes_nothing() {
+        // REQ-901 / MNT-01-D18: 記録の無い PC でも、目印のある USB メモリの正式な名の物だけを新しい順に返し、
+        // 何も書かない。返した path で確かめが通る
+        let fx = Fx::new();
+        write_marker(
+            &fx.root,
+            &serde_json::json!({"format": 1, "medium_id": "other-pc", "label": "控え 1", "prepared_at": "2026-10-01 09:00:00"}),
+        );
+        let (older, newer) = (
+            "inventory_backup_20251231_235959.db",
+            "inventory_backup_20260101_000000.db",
+        );
+        for name in [older, newer, "inventory_backup_manual.db", "店の控え.db"] {
+            put_backup(&fx.medium(), name);
+        }
+        std::fs::write(fx.medium().join(partial_name(newer)), b"half").unwrap();
+        // 目印の無い USB メモリ
+        let unmarked = fx.base.join("F");
+        put_backup(&unmarked.join(OFFSITE_DIR_NAME), newer);
+
+        let before = snapshot(&fx.base);
+        let listed = list_with(&std_env(&[fx.root.clone(), unmarked]));
+        assert_eq!(
+            listed
+                .iter()
+                .map(|b| (b.file_name.as_str(), b.created_at.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (newer, "2026-01-01 00:00:00"),
+                (older, "2025-12-31 23:59:59")
+            ]
+        );
+        for backup in &listed {
+            let path = Path::new(&backup.file_path);
+            assert_eq!(path, fx.medium().join(&backup.file_name));
+            assert_eq!(backup.size_bytes, backup_bytes().len() as u64);
+            assert!(is_usable_backup(&inspect_backup(path).unwrap()));
+        }
+        assert_eq!(snapshot(&fx.base), before);
+        assert!(list_with(&std_env(&[])).is_empty());
     }
 
     #[cfg(unix)]
