@@ -91,7 +91,7 @@ Rust の command は `src-tauri/` で流す。
 - AC3　送る要求の本文は、`ITEM`・`TAX`・`MEASUREMENT_UNIT` の 3 種類だけ。`ALLOWED` に、品を消す操作と、まとめて送る操作が無い（45 の今ある試験の一覧を直す）。
 - AC4　合成の 3,000 商品と、5,000 点の偽の Square で、全部の読取りの保存（37 の `read`）と、`next`・`done`・`differences` の 1 回ずつの、DB を持つ時間を PR に書く（今は未実測）。`differences` は、新しい候補を保存する回も測る。0.2 秒を越えたら、2 本目の前に直し方を決める。
 - AC5　製品の build から書けない。`rg -n -B1 '"/v2/catalog/object"' src/io/square_api.rs` で、`ALLOWED` の当たりが 1 つだけで、すぐ上の行が `#[cfg(test)]`。一覧に無い操作は、45 の D5 が送らずに止める。
-- AC6　`cargo slot test --lib register_items` と `cargo slot test --test seed_test` が全部 `ok`。C1〜C5 と `--reset` は、直しを 1 つずつ外すと、Test Plan の当たる試験が落ちる。候補の保存は、`read`・`next`・`differences` の 3 か所を 1 つずつ外し、それぞれの列が落ちる。
+- AC6　`cargo slot test --lib register_items` と `cargo slot test --test seed_test` が全部 `ok`。C1〜C5 と `--reset` は、直しを 1 つずつ外すと、Test Plan の当たる試験が落ちる。候補の保存は、`read`・`next`・`differences` の 3 か所を 1 つずつ外し、それぞれの列が落ちる。C5 は、`done` からだけ、レジで色がまとまっている間は名前と税を比べない決まりを外しても、その列が落ちる。
 - AC7　`cargo slot test`、`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。`git diff --stat f437c362 -- src src-tauri/Cargo.toml src-tauri/src/db src/lib/bindings.ts`（repo の根元）が空。packet の検査は `WORKFLOW_BASE_SHA=f437c362 bash scripts/doc-consistency-check.sh --target plan`。main を取り込んだら、どちらの起点も、取り込んだ main の SHA に替える。
 
 ## Design Readiness
@@ -187,7 +187,7 @@ L3a の計画と同じ、1 つの試し（合成の Square と合成の店。37 
 | C2（37 の「関数」） | 消えた品に、古い画面から結べて、外せない | unit | 今ある `test_register_items_req402_link_settles_open_sales` に列を足す | `link` が消えた品を断らない（候補が 2 つ出る → レジで消える → 違うほうに結ぶ → 会計が届く） |
 | C3（37 の D4・D6） | 断られた作成をもう一度送るかが、呼ぶ順で変わる | unit | `test_register_items_req402_refused_create_becomes_a_candidate` | 候補を残す所で行を消さない（断られる → 名前の同じ品を読む → 「レジだけに置く」を、間に `next` を呼ぶ・呼ばないの両方で流し、送信が同じにならない）。`unknown` か、返事を待つ行も消す。候補を残す前に消し、送った値での候補を失う |
 | C4（37 の D2） | 0 円の表示漏れを、乱数の見張りが見逃す | unit（見張りの確かめ） | 今ある `test_register_items_req402_fixed_operations_keep_the_rules` に列を足す | 名前の問いが在る 0 円の商品で、`differences` が 0 円を出さなくても通る |
-| C5（37 の D2） | `NotWritten` で読んだ一致を忘れ、店がレジで戻した値を、聞かずに上書きする | unit | 今ある `test_register_items_req402_rename_keeps_the_price_question` に列を足す | `done` が基準を進めない（100 円を 120 円に直す → 店がレジも 120 円にする → `NotWritten` → 店が 100 円に戻す → 店が選ぶ。`NotWritten` の後に、`next` を挟む列と、60 秒の終わりか開き直しで挟まない列の両方）。`next` の `agree` を外す（店が品を結ぶ → `next` → 次の読取りの前に名前を直す → 聞かずに送る） |
+| C5（37 の D2） | `NotWritten` で読んだ一致を忘れ、店がレジで戻した値を、聞かずに上書きする | unit | 今ある `test_register_items_req402_rename_keeps_the_price_question` に列を足す | `done` が基準を進めない（100 円を 120 円に直す → 店がレジも 120 円にする → `NotWritten` → 店が 100 円に戻す → 店が選ぶ。`NotWritten` の後に、`next` を挟む列と、60 秒の終わりか開き直しで挟まない列の両方）。`next` の `agree` を外す（店が品を結ぶ → `next` → 次の読取りの前に名前を直す → 聞かずに送る）。`done` が、色がまとまっている間の名前と税まで一致と記録する（赤と青がまとまった品の赤を、名前も税も売価も同じ商品に結ぶ → `next` が売価の一致を記録する → 100 円を 120 円に直し、値札を替える → 次の `next` が直しを選ぶ → 店がレジも 120 円にする → `NotWritten` → 店がアプリの名前と税を直す → レジで色を分ける → 名前と税を店が選ぶ。`done` の直後に `register_items` の `base` を直に読み、売価だけが進み、名前と税の記録が無いことも見る）。試験の側が覚える一致（`World::answered`）は、製品の判定を呼ばずに決める |
 | 開発用の `--reset` | レジの商品の在る DB で落ちるか、印だけが残って二重に作る | 結合（DB） | `seed_reset_req402_clears_register_items` | 2 つの表のどちらかか、印が残る。`products` の後に消す。ほかの設定を消す |
 | 45 の D5 | 使うと決めていない操作を送る | unit | `test_req905_square_operations_are_listed` | 消す操作か、まとめて送る操作を足す |
 
