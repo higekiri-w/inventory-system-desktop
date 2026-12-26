@@ -2189,7 +2189,7 @@ Use concise ADR-style entries.
 
 ## D-221: パソコンの中のバックアップは 30 日残し、とる時刻だけを画面で選ぶ（2026-12-26）
 
-- Status: proposed（1 は owner の決定、repo 外の回答台帳 TD-1975。2 は、owner が計画を承認するまで仮。Plan Packet `docs/plans/2026-12-26-backup-rules.md`）
+- Status: accepted（owner の決定、repo 外の回答台帳 TD-1975・TD-1976 の 12。Plan Packet `docs/plans/2026-12-26-backup-rules.md`）
 - Decision:
   1. 残す日数は 30 日に決め、設定からも画面からも変えられないようにする（[71](function-design/71-mnt-backup.md) の MNT-01-D3）。
   2. 毎日とる時刻の初めの値を 23:00 から 16:00 にする。店がパソコンを切るのは、いちばん早い日で 16 時半、平日は 17 時 10 分（店の答え、同 TD-1593）。時刻は、画面で選び直せる。
