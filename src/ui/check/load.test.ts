@@ -63,8 +63,14 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
       }));
     if (cmd === "list_backups" || cmd === "list_medium_backups") return [];
     if (cmd === "get_backup_screen_state")
-      return { last_operation_at: null, restored_backup: null };
+      return {
+        last_operation_at: null,
+        restored_backup: null,
+        auto_backup: true,
+        backup_time: "16:00",
+      };
     if (cmd === "get_auto_backup_failure") return null;
+    if (cmd === "get_effective_backup_dir") return "C:\\b";
     throw new Error(`呼ばないはずの command: ${cmd}`);
   });
   return { calls, asked, state };
@@ -793,10 +799,11 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  // バックアップの画面は、開いたときに 4 つを読む。書く command は呼ばない
+  // バックアップの画面は、開いたときに 5 つを読む。書く command は呼ばない
   expect(calls.slice(n)).toEqual([
     "get_backup_screen_state",
     "get_auto_backup_failure",
+    "get_effective_backup_dir",
     "list_backups",
     "list_medium_backups",
   ]);
