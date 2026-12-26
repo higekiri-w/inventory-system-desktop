@@ -384,7 +384,7 @@ fn rollback_after_failure(
 pub struct RestoreMissingProduct {
     /// 商品のキー
     pub product_code: String,
-    /// 復元の前の店内コード（持っていないか、読めないか、ほかの商品も店内コードか元 JAN に持つ番号なら null。
+    /// 復元の前の店内コード（持っていないか、読めないか、ほかの商品の番号と重なるので渡さなければ null。
     /// JAN と店内コードの両方を持つ商品もある）
     pub instore_code: Option<String>,
     /// 復元の前の値の 1 組（MNT-01-D14）。商品と前回の一覧のどちらからも採れなければ null
@@ -566,9 +566,9 @@ fn carry_instore_record(
             .chain(&current.keyless_codes)
             .map(String::as_str),
     )?;
-    // 読めた物の中で、2 つ以上の別の商品が同じ番号を店内コードか元 JAN に持てば、どちらの物か分からない。
-    // 渡すと、もう一方のラベルで別の商品が出る。キーごとに合わせると見えなくなる番号もあるので、合わせる前に見る。
-    // キーを読めない商品（None）は、1 つの別の商品と数える
+    // 復元の前の商品と 2 つの一覧の中で、2 つ以上の別の商品が同じ番号を店内コードか元 JAN（1 組に在る物）に持てば、
+    // どちらの物か分からない。渡すと、もう一方のラベルで別の商品が出る。キーごとに合わせると見えなくなる番号も
+    // あるので、合わせる前に見る。キーを読めない商品（None）は、店内コードだけを、1 つの別の商品の物と数える
     let mut holders: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
     for row in &known {
         let jan = row
