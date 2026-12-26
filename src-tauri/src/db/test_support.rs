@@ -111,13 +111,14 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
          INSERT INTO suppliers VALUES (1, '合成の取引先', '2026-12-01T09:00:00', NULL, 1);
          INSERT INTO products (product_code, jan_code, name, department_id, supplier_id, selling_price,
              cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued,
-             created_at, updated_at, stock_recheck, stock_range_low, stock_range_high, instore_code) VALUES
+             created_at, updated_at, stock_recheck, stock_range_low, stock_range_high, instore_code,
+             old_tag_price) VALUES
              ('4901234567894', '4901234567894', '単独', 1, 1, 500, 30012, '10', 'M-1', 5, 'pcs', 0,
-              '2026-12-01T09:00:00', '2026-12-02T09:00:00', 0, NULL, NULL, '2401000010026'),
+              '2026-12-01T09:00:00', '2026-12-02T09:00:00', 0, NULL, NULL, '2401000010026', 400),
              ('2402000010016', NULL, '番号の品', 2, NULL, 300, 10050, '8', NULL, 700, 'm', 0,
-              '2026-12-01T09:00:00', '2026-12-01T09:00:00', 1, 650, 700, '2402000010016'),
+              '2026-12-01T09:00:00', '2026-12-01T09:00:00', 1, 650, 700, '2402000010016', NULL),
              ('OLD-1', '4901234567870', '廃番の品', 3, NULL, 100, 1000, '0', NULL, 0, 'ball', 1,
-              '2026-12-01T09:00:00', '2026-12-03T09:00:00', 0, NULL, NULL, NULL);
+              '2026-12-01T09:00:00', '2026-12-03T09:00:00', 0, NULL, NULL, NULL, NULL);
          INSERT INTO price_history VALUES (1, '4901234567894', 400, 500, 28000, 30012, '2026-12-02T09:00:00');
          INSERT INTO receiving_records VALUES
              (1, 1, '2026-12-03', '合成の入庫', 'r-1', 'fp-r', '2026-12-03T10:00:00', NULL, 1);
@@ -158,7 +159,14 @@ pub(crate) fn seed_every_table(conn: &DbConnection) {
              ('refund', 'R-1', NULL, '2026-12-09', NULL, NULL, -50);
          INSERT INTO store_answers VALUES
              (1, 'S-1', 'L-1', '[[\"4901234567894\",-2]]', NULL, '2026-12-09T09:00:00', NULL),
-             (2, 'S-1', NULL, NULL, '2026-12-07', '2026-12-09T09:01:00', '2026-12-09T09:02:00');",
+             (2, 'S-1', NULL, NULL, '2026-12-07', '2026-12-09T09:01:00', '2026-12-09T09:02:00');
+         INSERT INTO register_items VALUES
+             ('V-1', '4901234567894', '4901234567894', '{}', '{}', 0, 0, 0),
+             ('V-2', '2402000010016', NULL, '{}', '{}', 0, 1, 1),
+             ('V-3', NULL, NULL, '{}', '{}', 1, 0, 0);
+         INSERT INTO register_sends VALUES
+             ('4901234567894', 'k-1', 'V-1', '{}', '{}', '2026-12-09T00:00:00Z', 1, 1, NULL),
+             ('2402000010016', 'k-2', NULL, NULL, '{}', '2026-12-09T00:01:00Z', 2, 2, 'unknown');",
     )
     .unwrap();
     for (table, rows) in all_tables(conn) {
