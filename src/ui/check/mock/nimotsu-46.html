@@ -1848,13 +1848,15 @@ function sgpane() {
   const six = Array.from({ length: 6 }, (_, k) => new Date(y0, m0 - 1 - k, 1)).filter(t => t.getFullYear() >= 2025).map(t => [`${t.getFullYear() === y0 ? "" : `${t.getFullYear()}年`}${t.getMonth() + 1}月`, monthOf(t.getFullYear(), t.getMonth() + 1).reduce((n, z) => n + z.bills.reduce((a, b) => a + b.lines.reduce((c, l) => c + ((b.item?.name ?? l.name) === x.name ? l.n : 0), 0), 0), 0)]);
   P.innerHTML = `<h2 tabindex="-1">${x.name}</h2><p class="quiet">${i || !x.no ? x.dept : `${x.dept}、JAN ${x.no}`}</p><p class="big">${x.n}<small>${x.unit}</small></p><p class="quiet">${yen(x.yen)}${i ? `、店の在庫 ${have(i)}${i.unit}` : ""}</p><h3>月ごとの数</h3>${slim2(six.map(([a, n]) => [a, `${n}${x.unit}`]))}${i ? `<div class="ask">${btn("sgsee", "この商品を見る", "sub2")}</div>` : ""}`;
 }
+const bn = b => b.lines.reduce((n, l) => n + l.n, 0);
+const slisted = () => sfound().sort((a, b) => sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? bn(b) - bn(a) : 0).slice(0, 60);  // 一覧に出す会計。並べ替えた先頭の 60 件
 function slist() {
   const found = sfind(), cal = smonth && !sgoods && !found, v = sgoods ? "goods" : "time";
   $("cal").hidden = !cal; $("stable").hidden = cal; $("ssort").hidden = cal;
   $("ssort").innerHTML = SORTS[v].map(([k, t]) => `<option value="${k}">${t}</option>`).join(""); $("ssort").value = sorts[v];
   if (cal) { calendar(); return; }
   if (sgoods) { sglist(); return; }
-  const bn = b => b.lines.reduce((n, l) => n + l.n, 0), list = (found ? sfound() : [...day0.bills]).sort((a, b) => sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? bn(b) - bn(a) : 0).slice(0, 60), days1 = found && (sall || smonth), more = found && !sall ? sfound(true).length - sfound().length : 0;
+  const list = slisted(), days1 = found && (sall || smonth), more = found && !sall ? sfound(true).length - sfound().length : 0;
   $("shead").className = $("slist").className = ""; $("scols").innerHTML = `<col class="q1"><col><col class="q3 opt"><col class="q4"><col class="q5 opt3"><col class="q6"><col class="q7">`;
   $("shead").innerHTML = `<th>${days1 ? "日" : "時刻"}</th><th>商品</th><th class="num opt">単価</th><th class="num">数</th><th class="opt3" style="padding-left:10px">支払い</th><th class="num">金額</th><th class="word quiet">状態</th>`;
   // 1つの会計で何種類か売れたら、商品ごとに行を分け、時刻と状態は先頭の行にだけ出す
@@ -1904,13 +1906,13 @@ function spane() {
       + `<div class="ask"><p>${n ? `確かめる会計が${n}つあります。` : stale(x) ? "刷った後に、売上が変わりました。" : x.printed ? `日報は${x.printed.at}に刷りました。` : "日報は、まだ刷っていません。"}</p>${btn("openday", "この日の会計を見る", "main")}</div>`;
     return;
   }
-  if (ssum) {
+  if (ssum || (sfind() && !bpick)) {
     $("spane").innerHTML = `<h2 tabindex="-1">${dname(day0)}の内訳</h2><p class="big" style="font-size:calc(52px * var(--k))">${yen(stotal())}</p><h3>支払い別</h3>${slim(sums(b => b.pay))}<h3>部門別</h3>${slim(sums(dept))}`;
     return;
   }
   if (!bpick) { $("spane").innerHTML = `<h2 tabindex="-1">会計はまだありません</h2><p style="margin-top:8px">レジで会計すると、ここに出ます。</p>`; return; }
   if (bpick.kind) { backPane(bpick); return; }
-  const b = bpick, need = sneed(b), next = !need && !smonth && day0.bills.some(sneed) ? btn("snext", "次の会計へ", "main") : "";
+  const b = bpick, need = sneed(b), next = !need && !sfind() && day0.bills.some(sneed) ? btn("snext", "次の会計へ", "main") : "";
   let q = "";
   if (b.ask === "unknown") q = `<div class="ask"><strong>${mk("何が売れましたか", !!need)}</strong><div class="two three">${opt(b, "item", "店の商品")}${opt(b, "order", "取り寄せ")}${opt(b, "other", "在庫にない")}</div>`
     + (b.answer === "item" ? `<div style="margin-top:12px"><input class="text" data-item placeholder="商品を探す" aria-label="売れた商品を探す"><div id="hits"></div></div>` : "") + next + "</div>";
@@ -1971,18 +1973,17 @@ function sfoot() {
   $("swill").innerHTML = part ? `${sfound().length}件` : sstep === 4 ? `${p.at}に印刷へ送りました。` : smonth ? (syear ? `<b>${yen(year)}</b>${cy}年の合計` : `<b>${yen(monthSum(cy, cm))}</b>${cm}月の合計`) : found ? `${sfound().length}件${sfound().length > 60 ? "（新しい60件を出しています）" : ""}` : `<b>${yen(stotal())}</b>会計 ${day0.bills.length}件${day0 === today && reg.state !== "new" ? `、${reg.at}まで` : ""}${n && desk ? "、不明の分も載ります" : ""}`;
 }
 const spaint = () => { slist(); spane(); sfoot(); if (sstep > 1) paperDraw(); };
-// 探した結果から選び直す。月と年は、見つからなければ外して、集計を出す
-const repick = () => { const f = sfound(); if (!f.includes(bpick) && (f.length || smonth)) bpick = f[0]; };
-const turned = () => { if (sfind()) repick(); spaint(); };  // 探す所（年・月・全部の日）を替えた後
+// 探す言葉・探す所（年・月・全部の日）・並びを替えた後。選んでいた会計が一覧に無ければ選び直し、一覧が空なら集計を出す
+const turned = () => { if (!sgoods && (!smonth || sfind())) { const f = slisted(); if (!f.includes(bpick)) bpick = f[0]; } spaint(); };
 const firstOf = x => x.bills.find(sneed) ?? x.bills[0];
 const openDay = x => { sall = false; day0 = x; smonth = syear = ssum = sgoods = false; sstep = 1; $("sq").value = ""; bpick = firstOf(x); spaint(); };
 const bchoose = b => { if (!sfind() && b.day !== day0) day0 = b.day; bpick = b; ssum = false; sstep = 1; spaint(); $("spane").querySelector("h2").focus(); };
-$("sq").addEventListener("input", () => { if (!$("sq").value.trim()) sall = false; if (!sgoods) { ssum = false; repick(); } spaint(); });
-for (const [id, on] of [["stime", false], ["sgoods", true]]) $(id).addEventListener("click", () => { sgoods = on; sall = ssum = false; $("sq").value = ""; spaint(); });
+$("sq").addEventListener("input", () => { if (!$("sq").value.trim()) sall = false; if (!sgoods) ssum = false; turned(); });
+for (const [id, on] of [["stime", false], ["sgoods", true]]) $(id).addEventListener("click", () => { sgoods = on; sall = ssum = false; $("sq").value = ""; turned(); });
 // 期間を替えても、見方（会計ごと・商品ごと）と並びはそのまま
 const span = (m, y) => { sall = false; if (m && !smonth) { cy = day0.y; cm = day0.m; } smonth = m; syear = y; ssum = false; sstep = 1; if (!m && !day0.bills.includes(bpick)) bpick = firstOf(day0); if (!sgoods) $("sq").value = ""; spaint(); };
 $("sday").addEventListener("click", () => span(false, false)); $("smonth").addEventListener("click", () => span(true, false)); $("smode").addEventListener("click", () => span(true, true));
-$("ssort").addEventListener("change", e => { sorts[sgoods ? "goods" : "time"] = e.target.value; spaint(); });
+$("ssort").addEventListener("change", e => { sorts[sgoods ? "goods" : "time"] = e.target.value; turned(); });
 $("slist").addEventListener("click", e => { if (e.target.dataset.sall) { sall = true; turned(); $("sq").focus(); return; } const g = e.target.closest("tr")?.dataset.g; if (g !== undefined) { sgpick = g; spaint(); $("spane").querySelector("h2").focus(); return; } const no = +e.target.closest("tr")?.dataset.no; if (no) bchoose(days.flatMap(x => x.bills).find(b => b.no === no)); });
 const toDay = x => { const g = sgoods, q = $("sq").value; openDay(x); if (g) { sgoods = true; $("sq").value = q; spaint(); } };  // 日を移っても、見方はそのまま
 $("stoday").addEventListener("click", () => { if (smonth) { cy = 2026; cm = 12; turned(); } else toDay(today); $("sprev").focus(); });

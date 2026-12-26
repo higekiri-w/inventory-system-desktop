@@ -173,6 +173,14 @@ function found(allDays = everywhere) {
     return w.every((x) => text.includes(x));
   });
 }
+const count = (b: Bill) => b.lines.reduce((n, l) => n + l.n, 0);
+/** 一覧に出す会計。並べ替えた先頭の 60 件 */
+const listed = () =>
+  found()
+    .sort((a, b) =>
+      sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? count(b) - count(a) : 0,
+    )
+    .slice(0, 60);
 /** 今見ている期間と、くらべる 1 つ前（月なら前の月、年なら前の年） */
 function span(): { now: Bills; was: Bills | null; label: string } {
   if (per === "day") return { now: day0, was: null, label: "" };
@@ -221,14 +229,13 @@ export function spaint(): void {
 const toPane = () => {
   focusIn("spane", "h2");
 };
-/** 探した結果から選び直す。月と年は、見つからなければ外して、集計を出す */
-function repick() {
-  const f = found();
-  if (!(bpick && f.includes(bpick)) && (f.length || per !== "day")) bpick = f.at(0);
-}
-/** 探す所（年・月・全部の日）を替えた後 */
+/** 探す言葉・探す所（年・月・全部の日）・並びを替えた後。選んでいた会計が一覧に無ければ選び直し、一覧が空なら集計を出す */
 function turned() {
-  if (finding()) repick();
+  q = $("sq").value;
+  if (!byGoods && !calendar()) {
+    const f = listed();
+    if (!(bpick && f.includes(bpick))) bpick = f.at(0);
+  }
   spaint();
 }
 const firstOf = (x: Day) => x.bills.find(sneed) ?? x.bills.at(0);
@@ -465,16 +472,12 @@ function lookBy(goods: boolean) {
   byGoods = goods;
   everywhere = inside = false;
   $("sq").value = "";
-  spaint();
+  turned();
 }
 function typed() {
-  q = $("sq").value;
-  if (!q.trim()) everywhere = false;
-  if (!byGoods) {
-    inside = false;
-    repick();
-  }
-  spaint();
+  if (!$("sq").value.trim()) everywhere = false;
+  if (!byGoods) inside = false;
+  turned();
 }
 function Find() {
   const on = frameView.useKey() > 0;
@@ -522,7 +525,7 @@ function Find() {
         hidden={calendar()}
         onChange={(e) => {
           sorts[kind] = e.target.value;
-          spaint();
+          turned();
         }}
       >
         {on && (
@@ -712,12 +715,7 @@ function Line({ b, k, dated }: { b: Bill; k: number; dated: boolean }) {
   );
 }
 function BillLines({ dated }: { dated: boolean }) {
-  const count = (b: Bill) => b.lines.reduce((n, l) => n + l.n, 0);
-  const list = (finding() ? found() : [...day0.bills])
-    .sort((a, b) =>
-      sorts.time === "yen" ? byen(b) - byen(a) : sorts.time === "n" ? count(b) - count(a) : 0,
-    )
-    .slice(0, 60);
+  const list = listed();
   const more = finding() && !everywhere ? found(true).length - found().length : 0;
   return (
     <>
@@ -1048,7 +1046,7 @@ function Shelf({ b }: { b: Bill }) {
 }
 function OneBill({ b }: { b: Bill }) {
   const need = !!sneed(b);
-  const next = !need && per === "day" && day0.bills.some(sneed) && (
+  const next = !need && !finding() && day0.bills.some(sneed) && (
     <Btn act="snext" cls="main">
       次の会計へ
     </Btn>
@@ -1123,7 +1121,7 @@ function OneBill({ b }: { b: Bill }) {
 function Body() {
   if (byGoods) return <OneGoods />;
   if (per !== "day" && !(finding() && bpick)) return per === "year" ? <OneYear /> : <OneMonth />;
-  if (inside)
+  if (inside || (finding() && !bpick))
     return (
       <>
         <H2>{`${dname(day0)}の内訳`}</H2>

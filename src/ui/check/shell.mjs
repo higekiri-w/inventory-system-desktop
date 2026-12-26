@@ -317,6 +317,76 @@ const SCENES = [
     two.row("slist", "金額だけ");
     assert.match(two.$("spane").textContent, /番号 1044.*金額だけ500円/s);
   },
+  async function 売上の一覧と右の枠() {
+    const { $, w, nav, click, press, put } = await at(960);
+    const no = () =>
+      /番号 (\d+)$/.exec($("spane").querySelector("p.quiet")?.textContent)?.[1] ?? "集計";
+    const list = () => [...new Set([...$("slist").children].map((r) => r.dataset.no))];
+    /** 右の枠の会計が、一覧の選んだ行と同じか、集計。その番号を返す */
+    const same = (what) => {
+      const cur = $("stable").hidden ? null : $("slist").querySelector("tr.cur");
+      eq(no(), cur?.dataset.no ?? "集計", what);
+      return no();
+    };
+    const sort = (v) => {
+      $("ssort").value = v;
+      $("ssort").dispatchEvent(new w.Event("change", { bubbles: true }));
+    };
+    const pick = (n) => click($("slist").querySelector(`[data-no="${n}"] td`));
+    nav("売上");
+    for (const per of ["smonth", "smode", "sday"]) {
+      sort("yen");
+      click($(per));
+      same(`${per} を開いた`);
+      put($("sq"), "現金"); // 金額が多い順のまま探す
+      eq(list().includes(same(`${per} で探した`)), true);
+      const [, second] = list();
+      pick(second);
+      put($("sq"), "現金 円"); // 当たらない言葉
+      eq(same(`${per} で見つからない`), "集計");
+      put($("sq"), "現金");
+      pick(second);
+      put($("sq"), "現 金");
+      eq(same(`${per} で言葉を変えた`), second, "残っていれば、選んだまま");
+      for (const v of ["n", "t", "yen"]) {
+        const was = list().filter(Boolean).at(-1); // いちばん下は、並びを替えると 60 件から外れることがある
+        pick(was);
+        sort(v);
+        eq(same(`${per} の並びを ${v} にした`), list().includes(was) ? was : list()[0]);
+      }
+      const all = $("slist").querySelector("[data-sall]");
+      if (all) {
+        click(all);
+        sort("t");
+        same(`${per} から、全部の日を探した`);
+      }
+      put($("sq"), "");
+      eq(same(`${per} の検索を消した`) === "集計", per !== "sday");
+      sort("yen");
+      put($("sq"), "現金 円");
+      click($("sgoods"));
+      click($("stime"));
+      eq(same(`${per} を商品ごとから戻した`) === "集計", per !== "sday");
+      put($("sq"), "現金");
+      click($(per === "sday" ? "smonth" : "sday"));
+      eq(same(`${per} から期間を替えた`) === "集計", per === "sday");
+      click($("sday"));
+    }
+    click($("smonth"));
+    put($("sq"), "現金");
+    for (let n = 0; n < 3; n++) {
+      click($("sprev"));
+      eq(list().includes(same("月を替えた")), true);
+    }
+    // 答えて言葉に合わなくなった会計は、次に探すか並べ替えるまで出したまま。探している間は、一覧に無い会計へ移るボタンを出さない
+    click($("sday"));
+    put($("sq"), "金額だけ");
+    press("spane", "取り寄せ");
+    eq(no(), "1044");
+    eq($("spane").textContent.includes("次の会計へ"), false);
+    sort("t");
+    eq(same("答えた後に並べ替えた"), "集計");
+  },
 ];
 await SCENES[Number(process.env.SEED)]();
 process.exit(0);
