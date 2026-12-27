@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 pub(crate) use translate::Kinds;
-use translate::Meaning;
+use translate::{live_colors, Meaning};
 
 const SEARCH: &str = "/v2/catalog/search";
 const RETRIEVE: &str = "/v2/catalog/batch-retrieve";
@@ -103,9 +103,14 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
                     return None;
                 }
                 for color in colors {
-                    items.push(translate::color_item(location, &kinds, object, color)?);
+                    // 値を読むと、前に見た番号を空で上書きする
+                    if color["is_deleted"] == true {
+                        items.push(translate::gone(translate::text(&color["id"])?));
+                    } else {
+                        items.push(translate::color_item(location, &kinds, object, color)?);
+                        known.extend(color["id"].as_str());
+                    }
                 }
-                known.extend(live_colors(object).filter_map(|color| color["id"].as_str()));
             }
             // 37 が持つのは色の番号なので、消えた商品でなく、消えた色を見る
             ("ITEM", true) => {}
@@ -290,11 +295,6 @@ fn made_color<'a>(item: &'a Value, product_code: &str) -> Option<&'a Value> {
         && color["version"].is_i64()
         && own["item_id"] == translate::text(&item["id"])?;
     color_of(item, color["id"].as_str()?).filter(|_| mine)
-}
-
-fn live_colors(item: &Value) -> impl Iterator<Item = &Value> {
-    let colors = translate::colors(item).iter();
-    colors.filter(|color| color["is_deleted"] != true)
 }
 
 /// この商品に要る税と単位のうち、無い物だけを作る。単位は、商品を作るときだけ入れる

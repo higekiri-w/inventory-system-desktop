@@ -117,6 +117,11 @@ pub(super) fn colors(item: &Value) -> &[Value] {
     colors.map_or(&[], Vec::as_slice)
 }
 
+pub(super) fn live_colors(item: &Value) -> impl Iterator<Item = &Value> {
+    let colors = colors(item).iter();
+    colors.filter(|color| color["is_deleted"] != true)
+}
+
 pub(super) fn gone(external_id: String) -> RegisterItem {
     RegisterItem {
         external_id,
@@ -135,7 +140,7 @@ pub(super) fn color_item(
     color: &Value,
 ) -> Option<RegisterItem> {
     let (data, own) = (&item["item_data"], &color["item_variation_data"]);
-    let shared = colors(item).len() > 1;
+    let shared = live_colors(item).count() > 1;
     let mut name = text(&data["name"]).unwrap_or_default();
     if let (true, Some(color)) = (shared, text(&own["name"])) {
         name = format!("{name} {color}");

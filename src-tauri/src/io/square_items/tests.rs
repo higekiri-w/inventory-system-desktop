@@ -705,7 +705,7 @@ fn test_square_items_req402_requests() {
     for reading in arrive(|_| {}) {
         assert_eq!(reading.unwrap().items, [row(values())]);
     }
-    let changes: [(&str, Change); 11] = [
+    let changes: [(&str, Change); 12] = [
         ("商品の種類が無い", |item| {
             item.as_object_mut().unwrap().remove("type");
         }),
@@ -725,6 +725,13 @@ fn test_square_items_req402_requests() {
         ("商品の中では、色が消えている", |item| {
             item["item_data"]["variations"][0]["is_deleted"] = json!(true)
         }),
+        (
+            "商品の中に、番号の無い消えた色も在る",
+            |item| {
+                let colors = item["item_data"]["variations"].as_array_mut().unwrap();
+                colors.push(json!({"type": "ITEM_VARIATION", "is_deleted": true}));
+            },
+        ),
         ("色の番号が無い", |item| {
             item["item_data"]["variations"][0]["id"] = json!(null)
         }),

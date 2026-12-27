@@ -3,6 +3,7 @@
 //! 商品がレジで 2 つになっていないか、店の直しを消していないかは、偽の Square の側で見る。
 
 use super::*;
+use crate::biz::instore_code;
 use crate::biz::product_service::{update_product, ProductUpdateRequest};
 use crate::biz::register_items::{
     choose, differences, forget_base, link, links, retry, set_register_only, Differences, Side,
@@ -12,7 +13,7 @@ use crate::biz::register_link::{test_support::Pc, LINK_KEY};
 use crate::db::product_repo::{self, NewProduct, ProductTaxRate};
 use crate::db::register_items_repo as repo;
 use crate::db::system_repo;
-use crate::db::test_support::{all_tables, new_product};
+use crate::db::test_support::{all_tables, new_product, setup_test_db};
 use crate::io::register_item::ItemValues;
 use crate::io::secret_store;
 use crate::io::square_api::fake::{cut, status, FakeSquare, Reply};
@@ -1349,6 +1350,114 @@ fn test_register_sync_req402_panic_keeps_db() {
     assert!(
         matches!(error, LinkError::Db(DbError::QueryFailed(text)) if text.contains("合成の断り"))
     );
+}
+
+/// 番号・消えたか・まとまっているか・名前・SKU
+type Color = (String, bool, bool, String, Value);
+
+/// 赤と青の 2 色の商品を読んだ後、`changed` を読む。返すのは、DB に残る色と、次に付く店内コード
+fn read_after_two_colors(changed: Vec<Value>) -> (Vec<Color>, String) {
+    let (_dir, mut conn) = setup_test_db();
+    for objects in [vec![item_of(vec![red(), blue()])], changed] {
+        let page = json!({"objects": objects, "latest_time": "2026-12-26T03:00:00Z"});
+        let no_kinds = json!({"latest_time": "2026-12-26T03:00:00Z"});
+        let mut replies = VecDeque::from([no_kinds, page]);
+        let mut call = |_: &Request, _: Within| Ok(replies.pop_front().unwrap());
+        let reading = square_items::read(&mut call, LOCATION, None).expect("読める");
+        let started = register_items::last_read(&conn).unwrap();
+        register_items::read(&mut conn, reading.items, &reading.mark, started.as_deref()).unwrap();
+    }
+    let rows = repo::list_items(&conn, None).unwrap().into_iter();
+    let mut rows: Vec<_> = rows
+        .map(|row| {
+            let seen: ItemValues = serde_json::from_str(&row.seen).unwrap();
+            let sku = json!(seen.sku);
+            (row.external_id, row.gone, seen.shared, seen.name, sku)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    (rows, instore_code::issue(&conn, 1).unwrap())
+}
+
+fn item_of(colors: Vec<Value>) -> Value {
+    json!({"type": "ITEM", "id": "I1", "version": 1,
+        "item_data": {"name": "糸", "is_taxable": false, "variations": colors}})
+}
+
+/// 店内コードの形の、1 番目の番号を持つ色
+fn red() -> Value {
+    json!({"type": "ITEM_VARIATION", "id": "V1", "version": 1,
+        "item_variation_data": {"item_id": "I1", "name": "赤", "sku": "2401000000010"}})
+}
+
+fn blue() -> Value {
+    json!({"type": "ITEM_VARIATION", "id": "V2", "version": 1,
+        "item_variation_data": {"item_id": "I1", "name": "青", "sku": "4900000000023"}})
+}
+
+#[test]
+fn test_register_sync_req402_color_deleted_inside_an_item() {
+    // REQ-402・REQ-101 / SPEC-RSYNC-D2・D3、30 §4.3: 消えた色は、商品の中に在っても消えたと読み、前の番号を残す
+    let gone = |id: &str| json!({"type": "ITEM_VARIATION", "id": id, "is_deleted": true});
+    let mut whole = red();
+    whole["is_deleted"] = json!(true);
+    let red_row = || {
+        (
+            "V1".to_string(),
+            true,
+            true,
+            "糸 赤".to_string(),
+            json!("2401000000010"),
+        )
+    };
+    let blue_row = |gone: bool, shared: bool, name: &str| {
+        (
+            "V2".to_string(),
+            gone,
+            shared,
+            name.to_string(),
+            json!("4900000000023"),
+        )
+    };
+    let one = || vec![red_row(), blue_row(false, false, "糸")];
+    let both = || vec![red_row(), blue_row(true, true, "糸 青")];
+    let mut wrong = Vec::new();
+    for (name, changed, expected) in [
+        ("単独だけ", vec![item_of(vec![blue()]), gone("V1")], one()),
+        (
+            "商品の中だけ",
+            vec![item_of(vec![gone("V1"), blue()])],
+            one(),
+        ),
+        (
+            "商品の中だけ、中身つき",
+            vec![item_of(vec![whole, blue()])],
+            one(),
+        ),
+        (
+            "両方",
+            vec![item_of(vec![gone("V1"), blue()]), gone("V1")],
+            one(),
+        ),
+        (
+            "両方、単独が先",
+            vec![gone("V1"), item_of(vec![gone("V1"), blue()])],
+            one(),
+        ),
+        (
+            "全部の色が、商品の中で",
+            vec![item_of(vec![gone("V1"), gone("V2")])],
+            both(),
+        ),
+    ] {
+        // 消えた色の番号は、次に登録する商品に付かない
+        let expected = (expected, "2401000000027".to_string());
+        let found = read_after_two_colors(changed);
+        if found != expected {
+            wrong.push((name, found));
+        }
+    }
+    assert!(wrong.is_empty(), "期待と違う形: {wrong:#?}");
 }
 
 // ---- 乱数
