@@ -897,9 +897,10 @@ it("REQ-201・D-204・UI-RCV-D5: 聞くことを読んでから窓を出し、�
   world.got = 6;
   await nav("取引先");
   expect(cmds()).toEqual(["list_suppliers_with_usage"]);
-  await press("#vpane", "ほかのメーカーとまとめる");
-  await press("#vpane", "乙社");
-  expect(text($("vpane"))).toContain("6件");
+  await click([...$("vlist").querySelectorAll("td")].find((c) => text(c) === "乙社"));
+  await press("#vpane", "ほかのメーカーをここへ統合する");
+  await click($("vpane").querySelector('[data-name="甲社"]'));
+  expect(text($("vpane"))).toContain("と仕入れ6件が移る");
   await nav("商品");
   const stock = [...$("list").querySelectorAll("tr")].find((r) => text(r).includes("毛糸 赤"));
   expect(text(stock?.querySelector(".stock"))).toBe("7玉");
