@@ -79,7 +79,7 @@ fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn update_setting(state: State<AppState>, request: UpdateSettingRequest) -> Result<(), CmdError>
 ```
 
@@ -200,7 +200,7 @@ struct AutoBackupFailure {
 
 ### 43.8.0 get_backup_screen_state
 
-**関数要求**: バックアップの画面が、今の店のデータについて見せる 2 つの値を返す。
+**関数要求**: バックアップの画面が、今の店のデータについて見せる 4 つの値を返す。
 
 **シグネチャ**:
 ```
@@ -210,6 +210,8 @@ fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, 
 struct BackupScreenState {
     last_operation_at: Option<String>,  // 最後の記録の時刻。71 §71.12 手順 4 と同じ関数
     restored_backup: Option<String>,    // 戻した後のバックアップの印（71 MNT-01-D17）。そのまま返す
+    auto_backup: bool,                  // 自動でとるか。71 §71.8 手順 1 と同じ関数
+    backup_time: Option<String>,        // 毎日とる時刻（HH:MM）。空か、読めなければ無い。71 §71.8 手順 5 と同じ関数
 }
 ```
 
@@ -241,7 +243,7 @@ fn list_medium_backups() -> Result<Vec<BackupInfo>, CmdError>
 
 **シグネチャ**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle) -> Result<String, CmdError>
 ```
 
@@ -257,7 +259,7 @@ fn get_effective_backup_dir(state: State<AppState>, app_handle: tauri::AppHandle
 
 5 command とも MNT-01（71 §71.11・§71.12）を呼ぶだけの薄い入口で、規則を持たない（CMD → MNT の直接呼出しは backup 系の正規経路、D-060 (a)）。
 
-**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
+**実行の thread**: 5 command と `create_backup`・`list_backups`・`restore_backup`・`update_setting`・`get_effective_backup_dir` は、`#[tauri::command(async)]` で定義する。copy・読み戻し・SHA-256・`quick_check`・drive の列挙や、DB の Mutex を待つ間に、窓を止めないため。Tauri v2 の公式資料: async の無い command は `#[tauri::command(async)]` で定義しない限り main thread で実行される（https://v2.tauri.app/develop/calling-rust/ ）。関数は sync のまま `(async)` を付ける形にし（`async fn` にして `State` の借用の制約を持ち込まない）、`#[specta::specta]` と `collect_commands!` / `generate_handler!` への登録は他の command と同じ
 
 | § | command | 入力 → 出力 | 処理 |
 |---|---|---|---|
@@ -314,7 +316,7 @@ USB メモリへの写し（71 §71.11.4。時計が呼ぶ）の失敗の種類�
 fn check_backup_dir_choice(request: BackupDirChoiceRequest) -> Result<(), CmdError>
 ```
 
-drive の列挙をするので、§43.8.2〜§43.8.7 の「実行の thread」と同じく `#[tauri::command(async)]` + `#[specta::specta]` で定義する。`update_setting` に `backup_path` の key だけの分岐を足さないのは、`update_setting` が key に依らない設定の保存の入口（BIZ-09）で、main thread で動く既存の command の実行 thread を変えないため。
+drive の列挙をするので、§43.8.2〜§43.8.7 の「実行の thread」と同じく `#[tauri::command(async)]` + `#[specta::specta]` で定義する。`update_setting` に `backup_path` の key だけの分岐を足さないのは、drive の列挙を設定の保存の入口（BIZ-09）に持ち込まないため。保存先を変える画面は無いので（[51](51-ui-restore.md) の UI-RST-D6）、今この command を呼ぶ所は無い。
 
 ---
 
@@ -421,6 +423,7 @@ CMD層のテストは主にBizError → CmdError変換とパラメータの受�
 | `test_create_backup_cmd11` | バックアップ作成とBackupResult返却 | REQ-905 |
 | `test_list_backups_cmd11` | バックアップ一覧の返却 | REQ-905 |
 | `test_auto_backup_timer_req901_d16_failure_*` ほか（71 §71.10） | 失敗の始まりと文、とれた後の `null` | REQ-901 |
+| `test_backup_screen_state_req901_time_is_what_the_timer_reads` | 自動でとるかと、とる時刻を、時計が読むとおりに返す | REQ-901 |
 
 UI-11c 実装 PR で追加・確認した実テスト（結合testはbranchごとのassertionを保持。Test Design Matrix参照）:
 

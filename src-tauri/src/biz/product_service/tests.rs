@@ -1,5 +1,7 @@
 use super::*;
+use crate::biz::register_items;
 use crate::db::test_support::{new_product, setup_test_db};
+use crate::io::register_item::{ItemValues, RegisterItem};
 use serial_test::serial;
 
 fn seed_named_supplier(conn: &DbConnection, name: &str) -> i64 {
@@ -172,6 +174,22 @@ fn test_create_product_req101_custom_code() {
 
     let result = create_product(&mut conn, req).unwrap();
     assert_eq!(result.instore_code, Some(instore(2, 1)));
+}
+
+#[test]
+#[serial]
+fn test_create_product_req101_register_numbers_never_stop_registration() {
+    // REQ-101 / 30 §4.3（BIZ-01-D6）: レジを一度も読んでいなくても、レジに同じ番号が在っても、登録は止まらない
+    let (_dir, mut conn) = setup_test_db();
+    let before = create_product(&mut conn, default_create_request()).unwrap();
+    assert_eq!(before.instore_code, Some(instore(2, 1)));
+
+    read_register(
+        &mut conn,
+        vec![register_item("V2", None, Some(&instore(2, 2)))],
+    );
+    let after = create_product(&mut conn, default_create_request()).unwrap();
+    assert_eq!(after.instore_code, Some(instore(2, 3)));
 }
 
 #[test]
@@ -2289,6 +2307,33 @@ pub(crate) fn stored(conn: &DbConnection, code: &str) -> product_repo::Product {
         .unwrap()
         .unwrap_or_else(|| panic!("商品 {code} がありません"))
         .product
+}
+
+/// レジの、まだ印の無い品
+pub(crate) fn register_item(
+    external_id: &str,
+    jan: Option<&str>,
+    sku: Option<&str>,
+) -> RegisterItem {
+    RegisterItem {
+        external_id: external_id.to_string(),
+        mark: None,
+        values: Some(ItemValues {
+            name: format!("レジの品 {external_id}"),
+            price_yen: Some(500),
+            tax_rate: Some("10".to_string()),
+            jan: jan.map(str::to_string),
+            sku: sku.map(str::to_string),
+            meter: false,
+            shared: false,
+        }),
+    }
+}
+
+/// レジの商品を、製品の読取りで保存する
+pub(crate) fn read_register(conn: &mut DbConnection, items: Vec<RegisterItem>) {
+    let started = register_items::last_read(conn).unwrap();
+    register_items::read(conn, items, "1", started.as_deref()).unwrap();
 }
 
 /// 番号と書込みの今の位置（次の通し番号、商品の数、再送表の数）

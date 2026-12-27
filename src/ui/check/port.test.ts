@@ -88,6 +88,10 @@ it("外側のます目に、行と列が全部書いてある", async () => {
   await run("node", [path.join(here, "cells.mjs"), app], { cwd: root });
 });
 
+it("打つ数と、表の額・数・決まった言葉が、欄と列に入る（D-208）", async () => {
+  await run("node", [path.join(here, "widths.mjs"), app], { cwd: root });
+});
+
 it("CSS は、足した所を除いて下絵のまま", () => {
   // 置いてある next.css でなく、入口から実際に取り込まれたものを見る。足した所も、書いてあるとおりの文だけを許す
   const page = fs.readFileSync(app, "utf8").split("<script>")[0];
@@ -98,6 +102,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
   /* バックアップ。戻す間は、右の面を薄くしない */
   main[inert]:has(.busy) { opacity: 1; }
+  /* 時刻が読めないときの長い言葉は、狭い枠で「とりません」が切れないように縮める */
+  #utime:has([value=""]) { font-size: min(20px, 6cqi); }
   #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
 `;
   expect(css(page)).toBe(
