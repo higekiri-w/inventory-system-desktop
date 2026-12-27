@@ -12,10 +12,6 @@ pub(crate) mod square_api;
 #[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b の 2 本目が使う
 pub(crate) mod square_sales;
 
-/// レジの SD の機種の folder（drive 直下からの 2 つの要素）。控えを SD の上に書かない守り（71 MNT-01-D10、
-/// D-114）が使う。要素ごとに `join` し、区切りを含む 1 つの文字列にしない
-pub(crate) const REGISTER_SD_FOLDER: [&str; 2] = ["CASIO", "SR500_550_4000"];
-
 /// 既存の file を置き換えずに `source` を `destination` へ移す（71 §71.4.1 の上書きしない公開。
 /// MNT-01-D7・D8 の公開が共有する 1 か所）。
 /// 移す先が既にあれば失敗し（`AlreadyExists`）、既存の file を変えない
