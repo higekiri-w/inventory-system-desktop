@@ -134,7 +134,7 @@
   thead th:first-child { padding-left: 10px !important; } tbody th { padding-left: 10px !important; } .vs th, .vs thead th { padding-left: 0 !important; } .vs thead th { background: none !important; }
   tbody tr:hover td { background: #f4f8fc; }
   .pane .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .pane .two button { padding: 0; }
+  .pane .two button { padding: 0; overflow-wrap: anywhere; }
   .pane .bare button { background: none; border: 0; padding: 0; height: 44px; }
   .pane .tlink { background: none; border: 0; padding: 0 0 0 10px; font: inherit; color: #0067c0; }
   .more { margin-left: 10px; color: var(--sub); font-weight: 400; font-size: 16px; }
@@ -221,7 +221,7 @@
   #sales td.item { font-size: 18px; padding-right: 8px; word-break: keep-all; overflow-wrap: anywhere; }
   #sales td:first-child { padding-left: 10px; }
   .pane .three { grid-template-columns: 1fr 1fr 1fr; } .pane .ask .three button { font-size: 18px; }
-  .pane .ask #hits button { height: 46px; font-size: 18px; }
+  .pane .ask #hits button { height: auto; min-height: 46px; padding: 4px 6px; font-size: 18px; }
   .pane dl.slim div { padding: 4px 0; } .pane dl.slim dd { font-size: 18px; }
   .form { flex: 1; min-height: 0; overflow: auto; padding: 12px 32px 20px; } #boxes .sheet, #hist .find { padding-top: 14px; }
   .form h2 { font-size: 18px; margin: 10px 0 4px; padding: 3px 10px; background: var(--side); }
@@ -229,7 +229,7 @@
   .form label { font-size: 16px; color: var(--sub); display: block; } .form input, .form select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 12px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
   .form .n { text-align: right; } .form .jan { font-size: 24px; }
   .form .row > button { height: 46px; margin-top: 26px; font: inherit; color: inherit; background: var(--side); border: 0; } .form .row > button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
-  .step { display: grid; grid-template-columns: 50px minmax(0, 1fr) 50px; margin-top: 2px; } .step input { margin: 0 !important; text-align: center !important; width: 100% !important; border: 1px solid var(--edge); }
+  .step { display: grid; grid-template-columns: 50px minmax(0, 1fr) 50px; margin-top: 2px; } .step input { margin: 0 !important; padding: 0 !important; text-align: center !important; width: 100% !important; border: 1px solid var(--edge); }
   .step button, .pane .ask .step button { width: auto; height: auto; min-height: 46px; margin: 0; padding: 0; font: inherit; font-size: 24px; font-weight: 700; line-height: 1; background: var(--side); color: var(--ink); border: 1px solid var(--edge); } .step button:hover { background: #d5dde6; }
   .form .cap { font-size: 16px; color: var(--sub); display: block; }
   .form .pickbox { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 12px; text-align: left; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); } .form .pickbox:hover { background: #f4f8fc; } .form .pickbox.on { border: 2px solid #0067c0; background: #dbe9f8; }
@@ -240,7 +240,7 @@
   #clist b { display: block; font-size: 20px; } #clist span { display: block; } #clist small { display: block; font-size: 16px; color: var(--sub); } #clist svg { width: 28px; height: 28px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #cpane .lead { margin: 6px 0 14px; }
   #cpane .like { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rule); background: none; padding: 7px 6px; font: inherit; font-size: 18px; color: inherit; } #cpane .like:hover { background: #f4f8fc; } #cpane .like * { pointer-events: none; } #cpane .like small { display: block; font-size: 16px; color: var(--sub); }
-  #cpane .size { display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 10px; width: 100%; height: 104px; margin-top: 10px; padding: 0 14px; text-align: left; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--edge); zoom: calc(1 / var(--z)); } #cpane .size[aria-pressed="true"] { background: #dbe9f8; border: 2px solid #0067c0; } #cpane .size * { pointer-events: none; } #cpane .size em { font-style: normal; font-weight: 700; line-height: 1; } #cpane .size b { font-size: 18px; }
+  #cpane .size { display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 10px; width: 100%; min-height: 104px; margin-top: 10px; padding: 0 14px; text-align: left; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--edge); zoom: calc(1 / var(--z)); } #cpane .size[aria-pressed="true"] { background: #dbe9f8; border: 2px solid #0067c0; } #cpane .size * { pointer-events: none; } #cpane .size em { font-style: normal; font-weight: 700; line-height: 1; } #cpane .size b { font-size: 18px; }
   #cpane .row2 { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; margin-top: 10px; } #cpane label { font-size: 16px; color: var(--sub); } #cpane input { display: block; width: 100%; height: 48px; font: inherit; font-size: 20px; padding: 0 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); }
   #cpane .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } #cpane .ask .chips button { width: auto; height: 38px; margin: 0; padding: 0 12px; font-size: 16px; font-weight: 400; border-width: 1px; }
   col.v1 { width: 260px; } col.v2 { width: 200px; }
@@ -274,7 +274,7 @@
 
   @container list (max-width: 760px) {
     header, #take header { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
-    .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal { padding: 0 20px 16px; } #cal .grid > * { padding: 4px; } #cal b { font-size: 16px; }
+    .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal b { font-size: 16px; }
   }
 
   /* ---- 仕上げ: 面（左の灰、一覧の白、右の淡い青灰）で分け、押せるものは白い面と細い線、角は 6px にそろえる ---- */
@@ -309,7 +309,7 @@
   .tiles button { font-size: 16px; } #slist .item, #shead th:nth-child(2) { padding-left: 12px; } #slist.gs .item { padding-left: 10px; } #sspan { margin-left: auto !important; } #ssum { margin-left: auto; } #ssum:not([hidden]) + #sspan { margin-left: 0 !important; } #ssum[aria-pressed="true"] { background: var(--ink) !important; color: #fff; }
   #ktable thead th { padding-left: 4px !important; padding-right: 4px !important; } #ktable thead .num { padding-right: 10px !important; }
   #xlist td { font-size: 18px; padding-right: 8px; } #xlist td:nth-child(8) { padding: 0; } #xlist td:nth-child(4) { padding-right: 10px; }
-  #wlist td { font-size: 18px; white-space: nowrap; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist .pick { font-size: 18px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+  #wlist td { font-size: 18px; white-space: nowrap; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist td:nth-child(4) { white-space: normal; word-break: auto-phrase; } #wlist .pick { font-size: 18px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
   .pane .ask button.sub2 { background: #fff; border: 1px solid var(--line); } .pane .ask button.sub2:hover { background: #e6edf4; } #vpane input { text-align: left !important; width: 100% !important; font-size: 20px !important; height: 46px !important; } #dlg, #pickdlg { border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; }
   /* ホーム */
   .home ul { border-top: 1px solid var(--line); } .home li { gap: 18px; padding: 16px 4px; border-bottom-color: var(--rule); } #todo svg { width: 28px; height: 28px; flex: none; margin-top: 2px; color: #444; }
@@ -362,7 +362,7 @@
   main:not(#sheet) > .left { container: list / inline-size; }
   @container list (min-width: 1100px) { .wide { display: table-cell; } col.wide { display: table-column; } }
   @container list (max-width: 719.98px) {
-    .sheet { padding: 0 12px 16px; } header, .find, .home { padding-left: 12px !important; padding-right: 12px !important; } #cal { padding: 14px 12px 16px !important; }
+    .sheet { padding: 0 12px 16px; } header, .find, .home { padding-left: 12px !important; padding-right: 12px !important; }
     #box .was, col.b4 { display: none; } #take .find select { max-width: 170px; }
 
   }
@@ -371,7 +371,7 @@
   @container pane (max-width: 310px) { .vs col:first-child { width: 68px; } .vs tbody th { font-size: 16px; } .vs td.jan { font-size: 16px; padding-right: 4px; } }
   @container pane (max-width: 289.98px) {  /* 右の枠が 340 より狭いとき。280 でも中身がはみ出さない形。横に並べた組は、縦に積む */
     .cutrow { grid-template-columns: minmax(0, 1fr); } .cutrow .err { grid-row: auto; } .vs col:first-child { width: 56px; } .vs td.jan { padding-right: 0; } .duo { gap: 6px; } #npane .duo input { padding: 0 4px; } .ny { flex-wrap: wrap; }
-    #cpane .row2 { grid-template-columns: minmax(0, 1fr); } #cpane .size { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 104px; } #cpane .size span { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
+    #cpane .row2 { grid-template-columns: minmax(0, 1fr); } #cpane .size { grid-template-columns: minmax(0, 1fr) auto; } #cpane .size span { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
   }
   @media print {
     html, body { height: auto; display: block; zoom: 1; min-width: 0; min-height: 0; overflow: visible; } nav, #bar, main:not(#sales, #sheet), #sales > :not(#desk), #sheet > footer, #phead { display: none !important; }
@@ -390,8 +390,8 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
-  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しは折る */
-  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(18px, 5.9cqi); }
+  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しと、切れ目の無い名（品番）は折る */
+  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(18px, 5.9cqi); } .res tbody th { overflow-wrap: anywhere; }
   /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
   .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
   /* まとめて登録の結果。表の代わりに出る */
@@ -401,9 +401,9 @@
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
   #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
-  #klist input { font-size: 18px; } #klist .n { padding: 0 4px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 70px; } col.kn { width: 72px; }
+  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
-  .pane .ask .step input { font-size: 20px; padding: 0; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  .pane .ask .step input { font-size: 20px; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
   /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
   col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
   col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 120px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
@@ -415,7 +415,8 @@
   col.j2 { width: 128px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
   col.w1 { width: 98px; } col.w2 { width: 84px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 104px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
   #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
-  @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } #cal .grid:not(.yr) > * { padding: 4px; } }
+  @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } }
+  @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 5 桁の額が入る。6 桁は約束しない。測った大きさ（check/tour.mjs の SIZES）では、窓 960 だけ、となりの額に 7px 掛かる */
   @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
     .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
     col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
@@ -426,8 +427,8 @@
     .opt { display: none; }
     col.g1 { width: 116px; } col.g2 { width: 98px; } col.g5 { width: 60px; } col.b1 { width: 116px; } col.b3 { width: 64px; } col.t1 { width: 112px; } col.t2 { width: 88px; } col.t3 { width: 80px; }
     col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 96px; } col.x2 { width: 78px; } col.x3 { width: 52px; } col.x4 { width: 92px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
-    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; } #xlist .arrived .c { width: 86px; }
-    #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; } #cal .grid:not(.yr) > * { padding: 4px 2px; }
+    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; padding: 0 6px; } #xlist .arrived .c { width: 86px; }
+    #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; }
   }
   /* 右の枠: 売価は 1 行に入る大きさまで縮め、長ければ折る。−＋の欄とボタンの 2 つ並びは、4 桁が入らない幅では縦に積む */
   .pane .big.yen { font-size: min(36px, 11.6cqi) !important; } .pane .big.yen .from { font-size: min(24px, 7.7cqi); }
