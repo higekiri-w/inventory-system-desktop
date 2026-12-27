@@ -133,7 +133,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ## Acceptance Criteria
 
 - AC1: `cargo test`・`npm test` が exit 0 で、R1〜R4 と T1〜T6 を含む。
-- AC2: Test Plan の誤り N1〜N9 と M1〜M41 を 1 つずつ入れると、当たる試験が、検査の文（`AssertionError`・`panicked at`）で落ちる。メモリの上限・強制終了・時間切れで落ちた物は数えない。
+- AC2: Test Plan に挙げた誤りを 1 通りずつ入れると、当たる試験が、検査の文（`AssertionError`・`panicked at`）で落ちる。メモリの上限・強制終了・時間切れで落ちた物は数えない。
 - AC3: `git diff origin/main...HEAD -- src-tauri/src/db src-tauri/capabilities src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock package.json package-lock.json src-tauri/src/io` が空。
 - AC4: `bindings.ts` の差が、`checkRegisterLink` の 1 つだけ。`bash scripts/check-command-drift.sh` が exit 0。
 - AC5: `cargo fmt --check`・`cargo clippy --all-targets --all-features -- -D warnings`・`cargo check --release`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh`・`cargo run --bin generate_traceability -- --check` が exit 0。
@@ -157,7 +157,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| UI-LINK-D1、SPEC-LINK-D2・X85 | 58、45 §45.2 | `connect.tsx`・`data/config.ts`・`config.tsx`・`shell.tsx`・`next.css` | T1〜T5（貼った後・待つ間・返事の後に見る）、T2・T5・T6、R4 | L3-1。memory の dump は非対象 |
+| UI-LINK-D1、SPEC-LINK-D2・X85 | 58、45 §45.2 | `connect.tsx`・`data/config.ts`・`config.tsx`・`shell.tsx`・`next.css` | T1〜T5（貼った後・待つ間・返事の後に見る）、T6、R4 | L3-1。memory の dump は非対象 |
 | UI-LINK-D2、45 §45.3 の `recheck`・`problem` | 58、45 | `connect.tsx`・`register_link.rs` | T3〜T5、R3 | L3-2・L3-3・L3-4 |
 | UI-LINK-D3、SPEC-LINK-D1・D3・X87 | 58、45 | `connect.tsx`・`data/config.ts` | T1〜T3。裏側は、今ある `test_req905_link_rejects_another_shop` | L3-1・L3-3 |
 | SPEC-LINK-D3（記録を書けない） | 45 §45.3 の `connect` | 変えない | R1 | 非対象（故障を入れる手順は L3 に置かない） |
@@ -193,7 +193,7 @@ R は `cargo test`、T1〜T5 は `src/ui/check/connect.test.ts`、T6 は `load.t
 
 製品の `check_register_link` そのものは、IPC の試験を通らない（1 本目の 3 つと同じ。登録の検査が、型の引数の付いた command を受けない）。`off_runtime` に渡す 1 行は review で見て、動くことは L3-2 で見る。
 
-画面に入れる誤り（M19・M28・M31 は、決まりごと消した）: M1 欄を `type="text"` にする。M2 画面を離れても、欄を空にしない。M3 鍵を属性に写す。M4 文字だけの返事を、そのまま出す。M5 例外の中身を出す。M6 続け押しを受ける。M7 前と同じ店でも聞く。M8 初めてでも、聞かずにつなぐ。M9 選んだ店でなく 1 つ目につなぐ、または、画面に出す店の名だけを入れ替える（2 つ）。M10 鍵を打ち替えても、店を残す。M11 断られた訳を出さない。M12 診断ログの番号を出さない。M13 コピーに残ったことを言わない。M14 遅れた返事を使う。M15 つないだ後、状態を替えない。M16 30 秒ごとに見ない。M17 つながっていても見続ける。M18 画面を離れても見続ける。M20 開くたびに確かめない。M21 DB の失敗を、まだつないでいないとする。M22 待つ間に、窓を止めない。M23 失敗を上の帯に出す。M24 つながっていないのに、一覧でつながっていると言う。M25 確かめる途中を、一覧で言わない。M26 Enter を受けない。M27 まだつないでいない決まりを出す。M29 つないだ後も、欄を残す。M30 つながっても、欄を空にしない。M32 返事を待つ間だけ、鍵を属性に写す。M33 最後の `connect_register` の失敗だけを、上の帯に出す。M34 貼り直す間も、右の面で前の状態を言う。M35 同じく、左の一覧で言う。M36 つながらない面に「鍵を貼り直す」を出す。M37 左の「レジとのつながり」を押しても、確かめ直さない。M38 面を作り直す前に、欄・店・断りの文を空にしない。M39 開いた時の確かめの失敗に、「もう一度押してください」と言う。M40 つないだ直後に「つながっています。」を重ねる。M41 断りの文だけを残す。
+画面に入れる誤り（M19・M28・M31 は、決まりごと消した）: M1 欄を `type="text"` にする。M2 画面を離れても、欄を空にしない。M3 鍵を属性に写す。M4 文字だけの返事を、そのまま出す。M5 例外の中身を出す。M6 続け押しを受ける。M7 前と同じ店でも聞く。M8 初めてでも、聞かずにつなぐ。M9 選んだ店でなく 1 つ目につなぐ、または、画面に出す店の名だけを入れ替える（2 つ）。M10 鍵を打ち替えても、店を残す。M11 断られた訳を出さない。M12 診断ログの番号を出さない。M13 コピーに残ったことを言わない。M14 遅れた返事を使う。M15 つないだ後、状態を替えない。M16 30 秒ごとに見ない。M17 つながっていても見続ける。M18 画面を離れても見続ける。M20 開くたびに確かめない。M21 DB の失敗を、まだつないでいないとする。M22 待つ間に、窓を止めない。M23 失敗を上の帯に出す。M24 つながっていないのに、一覧でつながっていると言う。M25 確かめる途中を、一覧で言わない。M26 Enter を受けない。M27 まだつないでいない決まりを出す。M29 つないだ後も、欄を残す。M30 つながっても、欄を空にしない。M32 返事を待つ間だけ、鍵を属性に写す。M33 最後の `connect_register` の失敗だけを、上の帯に出す、または、要求をオブジェクトのまま `console` に出す（2 つ）。M34 貼り直す間も、右の面で前の状態を言う。M35 同じく、左の一覧で言う。M36 つながらない面に「鍵を貼り直す」を出す。M37 左の「レジとのつながり」を押しても、確かめ直さない。M38 面を作り直す前に、欄・店・断りの文を空にしない。M39 開いた時の確かめの失敗に、「もう一度押してください」と言う。M40 つないだ直後に「つながっています。」を重ねる。M41 断りの文だけを残す。
 
 ### 試しの結果
 
@@ -201,9 +201,7 @@ R は `cargo test`、T1〜T5 は `src/ui/check/connect.test.ts`、T6 は `load.t
 
 - 6 file で +69 −110（`git diff --no-index --numstat`）、足した `connect.tsx` が 217 行、`connect.test.ts` が 300 行（`wc -l`）。
 - T1〜T5 と、`port.test.ts` の CSS・command の 2 つは通った。`load.test.ts` は、Scope の 3 に書いた 1 つの試験だけが、増えた `check_register_link` の 2 回で落ちた（ほかの 27 件は通った）。
-- M1〜M41 は、どれも `connect.test.ts` が検査の文（`AssertionError`）で落ちた。
-- 審査が見つけた 6 つの操作（切れた面で貼り直す、貼り直しに失敗する、貼る途中に前の返事が来る、「文字の大きさ」から一覧で戻る、店が出たまま一覧を押す、同じく「設定を探す」に打つ）は、直す前の写しで全部落ち、直した後に全部通った。
-- Scope の 2 の「気を付けること」のうち、`blank` を描き直す前に呼ぶことと、`cpaint` の 2 つは、試しで実際に落ちた物。
+- 画面の誤り 39 通りは、どれも `connect.test.ts` が検査の文（`AssertionError`）で落ちた。M33 の 2 つ目は、その後に足したので、まだ入れていない。
 
 ## L3
 
@@ -215,7 +213,7 @@ R は `cargo test`、T1〜T5 は `src/ui/check/connect.test.ts`、T6 は `load.t
 - Windows の「資格情報マネージャー」の「Windows 資格情報」に `InventorySystem/Square/sandbox` が在れば、owner が、消してよい試しの物と確かめてから消す。
 - 配布の手順書の「[Square につなぐ](../msi-distribution-runbook.md#square-につなぐ)」の手順 1（コピーの共有を切る）をする。
 
-終わったら、同じ節の手順 5・6（コピーの後始末）をしてから、「予行演習の準備と片付け」の「終わった後」のとおりに戻す。
+終わったら、途中でやめたときも、不合格のときも、同じ節の手順 5・6（コピーの後始末）をしてから、「予行演習の準備と片付け」の「終わった後」のとおりに戻す。
 
 | | 操作 | そのすぐ後に見る物（合格） |
 |---|---|---|
