@@ -123,6 +123,12 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
 
     map.insert("38-biz-system-service.md", vec!["biz::system_service"]);
 
+    // BIZ-12・IO-14: 商品をレジへ送り、レジの商品を読む
+    map.insert(
+        "39-biz-register-sync.md",
+        vec!["biz::register_sync", "io::square_items"],
+    );
+
     map.insert("40-cmd-product.md", vec!["cmd::product_cmd"]);
 
     // 商品 CSV 取込みパーサー: 実装済み
