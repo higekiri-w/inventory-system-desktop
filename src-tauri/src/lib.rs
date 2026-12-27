@@ -362,6 +362,8 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::register_link_cmd::check_register_key,
         cmd::register_link_cmd::connect_register,
         cmd::register_link_cmd::get_register_link,
+        // CMD-15: 会計の読取り
+        cmd::register_sales_cmd::read_register_sales,
     ]);
 
     // 一時 file（同じ directory 内）へ生成・整形・定数追記まで終えてから置換する。
@@ -1814,6 +1816,8 @@ pub fn run() {
             cmd::register_link_cmd::check_register_key,
             cmd::register_link_cmd::connect_register,
             cmd::register_link_cmd::get_register_link,
+            // CMD-15: 会計の読取り
+            cmd::register_sales_cmd::read_register_sales,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| {

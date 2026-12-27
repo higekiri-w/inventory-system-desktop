@@ -11,7 +11,6 @@ pub(crate) mod secret_store;
 pub(crate) mod square_api;
 #[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b の 2 本目が使う
 pub(crate) mod square_items;
-#[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b の 2 本目が使う
 pub(crate) mod square_sales;
 
 /// レジの SD の機種の folder（drive 直下からの 2 つの要素）。控えを SD の上に書かない守り（71 MNT-01-D10、

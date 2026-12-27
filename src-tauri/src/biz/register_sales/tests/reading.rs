@@ -49,6 +49,7 @@ impl Till {
         let end = ReadEnd {
             mark: reading.mark,
             unreadable: days.map(|(from, to)| DaySpan { from, to }).collect(),
+            read_at: String::new(),
         };
         receive(&mut self.shop.conn, reading.docs, &end, &self.shop.links)
     }

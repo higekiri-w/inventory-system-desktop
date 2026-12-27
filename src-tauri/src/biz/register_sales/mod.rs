@@ -1,7 +1,7 @@
 //! 会計の芯（34、SPEC-REG-D1〜D7。D-194 の L4a）
 //!
-//! レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。まだどこからも呼ばない。
-//! 通信（L4b）・店が答える画面（L5）・在庫への反映（L6）は、この module の関数を使う側が持つ。
+//! レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。
+//! 通信（`register_sales_sync`）・店が答える画面（L5）・在庫への反映（L6）は、この module の関数を使う側が持つ。
 
 mod book;
 mod outcome;
@@ -23,7 +23,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use outcome::{Item, Moves, Outcome, SoldLine, Source};
 use rusqlite::Transaction;
 use std::collections::{BTreeSet, HashMap};
-use stock::{DaySpan, LineKey};
+pub(crate) use stock::DaySpan;
+use stock::LineKey;
 
 /// レジ側の商品の番号 → `product_code`。L3 の表ができるまで引数で受ける
 pub(crate) type ItemLinks = HashMap<String, String>;
@@ -64,6 +65,8 @@ fn commit(tx: Transaction<'_>) -> Result<(), BizError> {
 pub(crate) struct ReadEnd {
     pub mark: String,
     pub unreadable: Vec<DaySpan>,
+    /// 最後に成功した読取りを始めた時の、PC の時刻。芯は比べない
+    pub read_at: String,
 }
 
 /// 最後まで読み終えた 1 回の読取りを、全部か無しで保存し、求め直して、印を進める
@@ -83,7 +86,7 @@ pub(crate) fn receive(
         changed.extend(keep(&tx, doc)?);
     }
     settle(&tx, &changed, links)?;
-    let json = serde_json::json!([end.mark, stock::spans_to_json(&end.unreadable)]);
+    let json = serde_json::json!([end.mark, stock::spans_to_json(&end.unreadable), end.read_at]);
     system_repo::upsert_setting(&tx, repo::LAST_READ_KEY, &json.to_string())?;
     commit(tx)
 }
@@ -92,10 +95,11 @@ pub(crate) fn last_read(conn: &DbConnection) -> Result<Option<ReadEnd>, BizError
     let Some(json) = system_repo::get_setting(conn, repo::LAST_READ_KEY)? else {
         return Ok(None);
     };
-    let (mark, unreadable) = parse_saved(&json)?;
+    let (mark, unreadable, read_at) = parse_saved(&json)?;
     Ok(Some(ReadEnd {
         mark,
         unreadable: stock::spans_from_json(unreadable)?,
+        read_at,
     }))
 }
 
