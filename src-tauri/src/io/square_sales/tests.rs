@@ -992,3 +992,66 @@ fn test_square_sales_req401_missing_orders() {
     square.cut = Some(6);
     assert_eq!(new_from(&mut square, START, None).err(), Some(Stop::Cut));
 }
+
+#[test]
+fn test_square_sales_req401_other_shop() {
+    // REQ-401 / SPEC-SQR-D1、45 §45.4 の 2: 頼んでいない店舗の行が混ざっても、記録・印・番号で読む注文に入らない
+    let elsewhere = |row: Value| with(row, json!({ "location_id": "よそ" }));
+    let later = noon() + TimeDelta::days(1);
+    let by_number = |square: &Square| {
+        let asked = square.asked.iter();
+        let asked = asked.filter_map(|(_, body)| body.get("order_ids").cloned());
+        asked.collect::<Vec<_>>()
+    };
+    let noon_text = "2026-12-22T03:00:00Z";
+    // 1 ページに 1 件なら、よその店の行は 2 ページ目に来る
+    for page in [None, Some(1)] {
+        let mut square = Square {
+            now: utc("2026-12-31T00:00:00Z"),
+            mixed: true,
+            page,
+            ..Square::default()
+        };
+        square.put(List::Orders, order("O", noon(), vec![], vec![]));
+        square.put(List::Payments, payment("P", "O", 1, noon()));
+        square.put(List::Refunds, refund("F", "O", 1, noon()));
+        // よその店の行のほうが新しい。どれも、まだ受け取っていない注文を指す
+        let source = vec![returns("r", "XS", vec![back("b", "RED", 1, "s")])];
+        square.put(List::Orders, elsewhere(order("X", later, vec![], source)));
+        square.put(List::Payments, elsewhere(payment("XP", "XO", 1, later)));
+        square.put(List::Refunds, elsewhere(refund("XF", "XR", 1, later)));
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), ["O", "P", "F"], "{page:?}");
+        let saved = mark(noon_text, noon_text, noon_text, json!(null));
+        assert_eq!(read.mark, saved, "{page:?}");
+        assert!(read.unreadable.is_empty());
+        let older = mark(NOON, NOON, NOON, json!("2026-12-25T00:00:00Z"));
+        let read = older_from(&mut square, START, &older).unwrap().unwrap();
+        assert_eq!(ids(&read), ["O", "P", "F"], "古い範囲 {page:?}");
+        assert_eq!(by_number(&square), Vec::<Value>::new());
+
+        // 自店の支払いと返品が指す注文を番号で読むと、よその店の注文が返る
+        square.put(List::Payments, payment("Q", "X", 1, noon()));
+        let source = vec![returns("r", "Y", vec![back("b", "RED", 1, "s")])];
+        square.put(List::Orders, order("R", noon(), vec![], source));
+        square.put(List::Orders, elsewhere(order("Y", later, vec![], vec![])));
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), ["O", "R", "P", "Q", "F"], "{page:?}");
+        assert_eq!(by_number(&square), [json!(["X"]), json!(["Y"])]);
+        assert!(read.unreadable.is_empty());
+    }
+    // 店舗の番号が無いか空の注文は除かず、読めない日に残す
+    for location in [json!(null), json!("")] {
+        let mut square = Square {
+            now: utc("2026-12-31T00:00:00Z"),
+            ..Square::default()
+        };
+        let made = order("O", noon(), vec![], vec![]);
+        square.put(List::Orders, with(made, json!({ "location_id": location })));
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), Vec::<&str>::new());
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let days = [(Some(day("2026-12-19")), day("2026-12-22"))];
+        assert_eq!(read.unreadable, days);
+    }
+}

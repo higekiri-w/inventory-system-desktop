@@ -9,6 +9,7 @@ mod tests;
 mod translate;
 
 use crate::io::register_document::RegisterDocument;
+use crate::io::square_api::Request;
 use chrono::{DateTime, Days, NaiveDate, SecondsFormat, TimeDelta, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,16 +19,9 @@ const WEEK: TimeDelta = TimeDelta::days(7);
 /// 番号のまとめ読みの、1 回の件数
 const BATCH: usize = 100;
 
-/// `body` があれば POST
-pub(crate) struct Request {
-    pub path: &'static str,
-    pub query: Vec<(&'static str, String)>,
-    pub body: Option<Value>,
-}
-
 pub(crate) struct Shop<'a> {
     pub location: &'a str,
-    /// Square で営業を始めた時刻
+    /// これより前の会計は無いとみなす時刻（SPEC-SQR-D1）
     pub start: DateTime<Utc>,
     /// この回の読み始めの日。読めない日の幅だけに使う
     pub today: NaiveDate,
@@ -201,7 +195,7 @@ fn list<E: From<BadReply>>(
     let mut cursor = None;
     loop {
         let reply = call(&page(shop, kind, from, to, cursor))?;
-        let (found, next) = opened(reply, kind)?;
+        let (found, next) = opened(reply, kind, shop)?;
         rows.extend(found);
         if next.is_none() {
             return Ok(rows);
@@ -265,12 +259,13 @@ fn post(path: &'static str, body: Value) -> Request {
     }
 }
 
-/// 応答の一覧と、続きの印。一覧の欄が無ければ 0 件
-fn opened(reply: Value, kind: Kind) -> Result<(Vec<Value>, Option<String>), BadReply> {
+/// 応答の一覧と、続きの印。一覧の欄が無ければ 0 件。
+/// よその店舗の行は、ここだけで除く。残すと、自店の日計にも印にも入る
+fn opened(reply: Value, kind: Kind, shop: &Shop) -> Result<(Vec<Value>, Option<String>), BadReply> {
     let Value::Object(mut reply) = reply else {
         return Err(BadReply);
     };
-    let rows = match reply.remove(kind.name()) {
+    let mut rows = match reply.remove(kind.name()) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(rows)) => rows,
         Some(_) => return Err(BadReply),
@@ -278,6 +273,11 @@ fn opened(reply: Value, kind: Kind) -> Result<(Vec<Value>, Option<String>), BadR
     if rows.iter().any(|row| id_of(row).is_empty()) {
         return Err(BadReply);
     }
+    // 店舗の番号が無いか空の行は残す。注文なら、訳が読めない記録にする
+    rows.retain(|row| match row["location_id"].as_str() {
+        None | Some("") => true,
+        Some(location) => location == shop.location,
+    });
     match reply.remove("cursor") {
         None | Some(Value::Null) => Ok((rows, None)),
         Some(Value::String(cursor)) => Ok((rows, Some(cursor).filter(|text| !text.is_empty()))),
@@ -340,7 +340,7 @@ fn add_orders<E: From<BadReply>>(
     for ids in wanted.chunks(BATCH) {
         let body = json!({ "location_id": shop.location, "order_ids": ids });
         let reply = call(&post("/v2/orders/batch-retrieve", body))?;
-        let (orders, _) = opened(reply, Kind::Order)?;
+        let (orders, _) = opened(reply, Kind::Order, shop)?;
         rows.extend(orders.into_iter().map(|order| (Kind::Order, order)));
     }
     Ok(())
@@ -376,11 +376,9 @@ fn sort_out(shop: &Shop, mark: &mut Mark, rows: &[(Kind, Value)]) -> Vec<Registe
     docs
 }
 
-/// この店舗の、営業を始めた後に閉じたか、まだ閉じていない注文。店舗の番号が無いか空の注文は、訳が外す
+/// `start` から後に閉じたか、まだ閉じていない注文
 fn in_scope(shop: &Shop, order: &Value) -> bool {
-    let elsewhere = order["location_id"].as_str();
-    let elsewhere = elsewhere.is_some_and(|location| !["", shop.location].contains(&location));
-    !elsewhere && instant(&order["closed_at"]).is_none_or(|at| at >= shop.start)
+    instant(&order["closed_at"]).is_none_or(|at| at >= shop.start)
 }
 
 /// 外した記録が入るはずの日の幅。オフラインの会計は、つないだ後の時刻で作られる（SPEC-REG-D5 の 3 日）

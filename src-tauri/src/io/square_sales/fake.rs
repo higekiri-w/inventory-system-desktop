@@ -247,6 +247,8 @@ pub(crate) struct Square {
     pub cut: Option<usize>,
     /// 受けた要求（path と、query か body）
     pub asked: Vec<(&'static str, Value)>,
+    /// よその店舗の行も、一覧に混ぜて返す
+    pub mixed: bool,
 }
 
 impl Square {
@@ -350,10 +352,11 @@ impl Square {
                 && from.is_none_or(|from| version.updated >= from)
                 && to.is_none_or(|to| version.updated <= to)
                 && made_from.is_none_or(|from| version.made >= from)
-                && matches!(
-                    version.body["location_id"].as_str(),
-                    None | Some("" | LOCATION)
-                )
+                && (self.mixed
+                    || matches!(
+                        version.body["location_id"].as_str(),
+                        None | Some("" | LOCATION)
+                    ))
         });
         // 続きの印は、前のページの最後の行を指す。読む間に行が動いても、残りを飛ばさない
         let mut rows: Vec<_> = rows
