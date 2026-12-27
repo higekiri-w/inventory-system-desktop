@@ -1,6 +1,6 @@
 // 欄に打つ数と、表の額・数・決まった言葉が、1 行で入るかを、CSS と字の幅から計算する（D-208）。描いて見るのは overflow.mjs
 // 使い方: node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/widths.mjs <アプリ.html>。大きさと入れる値は、overflow.mjs と同じ物を使う
-// ponytail: 計算しない物は 2 つ。商品の名と、横に並べる flex の中の欄。欠けが出たら足す
+// ponytail: 計算しない物は 2 つ。結果の表以外の商品の名と、横に並べる flex の中の欄。欠けが出たら足す
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -174,7 +174,9 @@ function look() {
       // 結果の表の名。切れ目の無い 7 桁の品番が 1 行に入るか、折れるか。折れれば行が高くなり、額には掛からない
       for (const e of main.querySelectorAll(".res tbody th")) {
         if (!shown(e)) continue;
-        const t = /anywhere|break-word/.test(style(e).overflowWrap) ? "9" : "9999999";
+        const { overflowWrap, whiteSpace } = style(e);
+        const folds = /anywhere|break-word/.test(overflowWrap) && !/nowrap|^pre$/.test(whiteSpace);
+        const t = folds ? "9" : "9999999";
         see(`${nameOf(e.closest("table"))} の名`, t, style(e).fontSize, inner(e));
       }
       // 月の表の 1 日。6 桁の額は、SIZES の大きさのうち、一覧が 720 より狭い所では入らない（となりの額に 7px 掛かる）
