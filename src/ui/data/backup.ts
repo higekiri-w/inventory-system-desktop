@@ -1,4 +1,4 @@
-// バックアップの一覧と確かめ、とる、戻す。戻した結果は、窓を読み直しても残る所に置く（UI-RST-D1〜D4）
+// バックアップの一覧と確かめ、とる、戻す、とる時刻を選ぶ。戻した結果は、窓を読み直しても残る所に置く（UI-RST-D1〜D4・D6）
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { commands, type BackupInfo, type CmdError } from "../../lib/bindings";
 import { read } from "./load";
@@ -59,17 +59,22 @@ const or = <T>(ask: Promise<T>, none: T) =>
     (v) => ({ v, no: "" }),
     (e: unknown) => ({ v: none, no: textOf(e) }),
   );
-/** 今の内容。last は最後の記録、mark は戻した後のバックアップの印（MNT-01-D17。空ならまだ、読めなければ undefined）、auto は自動でとれていない理由 */
+/** 今の内容と、バックアップの決まり。last は最後の記録、mark は戻した後のバックアップの印（MNT-01-D17。空ならまだ、読めなければ undefined）、auto は自動でとれていない理由、
+ *  off は毎日の自動を切ってあるか、time は毎日とる時刻（とらなければ空。切ってあるか、読めなければ undefined）、dir はこのパソコンの保存先（読めなければ空） */
 export async function readNow() {
-  const [s, auto] = await Promise.all([
+  const [s, auto, dir] = await Promise.all([
     or(read(commands.getBackupScreenState()), null),
     or(read(commands.getAutoBackupFailure()), null),
+    or(read(commands.getEffectiveBackupDir()), ""),
   ]);
   return {
     last: s.v?.last_operation_at ?? null,
     mark: s.v?.restored_backup,
     auto: auto.v?.message ?? "",
-    bad: s.no || auto.no,
+    off: s.v?.auto_backup === false,
+    time: s.v?.auto_backup ? (s.v.backup_time ?? "") : undefined,
+    dir: dir.v,
+    bad: s.no || auto.no || dir.no,
   };
 }
 /** 両方の一覧。読めない物は空にする */
@@ -81,8 +86,11 @@ export async function readLists() {
   return { pc: pc.v, usb: usb.v, bad: pc.no || usb.no };
 }
 export const askBackup = () => commands.createBackup();
+/** 毎日とる時刻を書く。time は「16:00」の形 */
+export const askTime = (time: string) =>
+  commands.updateSetting({ key: "backup_time", value: time });
 
-/** アプリを閉じる。DB を開けないので、閉じる前にすることは無い */
+/** アプリを閉じる。戻せたか分からないときと、戻したのに窓を読み直せないときに使う。どちらも、画面に残った物を書いてはいけないので、閉じる前に何もしない */
 export const quit = () => void getCurrentWindow().destroy();
 
 /** 戻した結果。kept は戻す前に残した物の path、gone は消えた商品の [名前, 番号]、blank は戻す前のこのパソコンに商品が 1 つも無かったか */
