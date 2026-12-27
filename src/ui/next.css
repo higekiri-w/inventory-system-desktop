@@ -20,17 +20,17 @@
   [tabindex="-1"]:focus-visible { outline: none; }
 
   nav { grid-row: 1 / 3; } main { grid-column: 2; grid-row: 2; }
-  #bar { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 8px 32px; border-bottom: 1px solid var(--edge); } #trail { display: flex; align-items: baseline; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; } #trail li:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #trail li + li::before { content: "›"; margin: 0 10px; color: var(--sub); } #trail h1 { display: inline; font-size: 24px; } #trail button { background: none; border: 0; padding: 4px 0; font-size: 18px; color: #0067c0; }
+  #bar { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 8px 32px; border-bottom: 1px solid var(--edge); } #trail { display: flex; align-items: baseline; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; } #trail li:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #trail li + li::before { content: "›"; margin: 0 10px; color: var(--sub); } #trail h1 { display: inline; font-size: 24px; } #trail button { background: none; border: 0; font-size: 18px; color: #0067c0; }
   .go { height: 50px; padding: 0 22px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-size: 20px; font-weight: 700; white-space: nowrap; } .go:hover { background: #00549d; }
-  #dlg { width: 440px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); font: inherit; color: inherit; } #dlg::backdrop { background: #0006; } #dlg h2 { font-size: 24px; margin-bottom: 8px; } #dlg p { margin-top: 18px; font-size: 16px; color: var(--sub); } #dlg .link { margin-top: 16px; background: none; border: 0; padding: 6px 0; font-size: 18px; }
+  #dlg { width: 440px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); font: inherit; color: inherit; } #dlg::backdrop { background: #0006; } #dlg h2 { font-size: 24px; margin-bottom: 8px; } #dlg p { margin-top: 18px; font-size: 16px; color: var(--sub); } #dlg .link { margin-top: 16px; }
   .sbox { display: block; position: relative; flex: 1 1 200px; min-width: 0; } .sbox input { width: 100% !important; padding-right: 46px !important; } .sbox input::-webkit-search-cancel-button { display: none; } .sbox .clr { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 42px; height: auto !important; padding: 0 !important; background: none !important; color: var(--ink) !important; border: 0 !important; font-size: 24px !important; font-weight: 400 !important; line-height: 1; } .sbox .clr:hover { background: var(--side) !important; } .sbox input:placeholder-shown + .clr { display: none; }
-  .hrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .tlink2 { background: none; border: 0; padding: 6px 0; color: #0067c0; font-size: 18px; white-space: nowrap; }
+  .hrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   #pickdlg { width: min(1120px, 94vw); height: min(700px, 90vh); padding: 22px 26px; border: 2px solid var(--ink); font: inherit; color: inherit; } #pickdlg[open] { display: flex; flex-direction: column; } #pickdlg::backdrop { background: #0006; } #pickdlg h2 { font-size: 24px; } .pfind { display: flex; gap: 10px; margin-top: 10px; } .pfind input, .pfind select { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; } .phead, .pfoot { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
   #pgrid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); grid-auto-rows: 46px; gap: 4px 10px; align-content: start; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); padding: 8px 2px; } #pgrid button { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 10px; text-align: left; font: inherit; color: inherit; background: none; border: 1px solid var(--rule); } #pgrid button:hover { background: #f4f8fc; } #pgrid button[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #pgrid button * { pointer-events: none; } #pgrid i { font-style: normal; font-weight: 700; color: #0067c0; } #pgrid span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pgrid small { font-size: 16px; color: var(--sub); }
   .hit { display: block; font-size: 16px; color: var(--sub); font-weight: 400; }
   nav { display: flex; flex-direction: column; overflow: auto; background: var(--side); padding: 20px 0 12px; }
   nav button { background: none; border: 0; text-align: left; padding: 0 24px; height: 50px; font-size: 20px; }
-  nav button[aria-current] { background: var(--ink); color: var(--paper); font-weight: 700; text-decoration: none; }
+  nav button[aria-current] { background: var(--ink); color: var(--paper); font-weight: 700; }
   nav button:focus-visible { outline-offset: -5px; }
   nav button[aria-current]:focus-visible { outline-color: var(--paper); }
   nav button { display: flex; align-items: center; gap: 12px; flex: none; }
@@ -66,7 +66,7 @@
   td.stock { font-size: 20px; } td.was { font-size: 20px; color: var(--sub); } #rows td.stock { font-weight: 700; }
   #rows td { font-size: 20px; } #rows .was, #rows .stock, #box th.was, #box th.stock { padding-right: 12px; } #rows td:first-child { padding-left: 10px; font-weight: 700; }
   #box .word { padding-left: 14px; }
-  .backl { display: block; background: none; border: 0; padding: 0 0 4px; color: #0067c0; font-size: 18px; }
+  .backl { display: block; }
   #box .find { display: flex; gap: 10px; padding-top: 4px; } #box .find input { flex: 1; min-width: 0; } #box .find button { height: 50px; padding: 0 16px; font: inherit; background: var(--side); color: inherit; border: 0; border-radius: 4px; white-space: nowrap; } #box .find button:hover { background: #d5dde6; } #box .find input { height: 50px; font-size: 20px; }
   #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; }
   .pick2 { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; font-size: 20px; color: inherit; } .pick2:hover { background: #d5dde6; } .pick2 * { pointer-events: none; } .pick2 small { display: block; font-size: 16px; color: var(--sub); }
@@ -87,7 +87,6 @@
   .pane .ask strong { display: block; font-size: 24px; line-height: 1.35; margin-bottom: 12px; }
   .pane .ask button { display: block; width: 100%; height: 54px; margin-top: 10px; font-size: 20px; background: var(--paper); border: 2px solid var(--ink); font-weight: 700; }
   .pane .ask button:hover { background: var(--side); }
-  .pane .ask button.undo { width: auto; height: 40px; border: 0; padding: 0; font-size: 18px; font-weight: 400; }
   .pane .ask input { width: 150px; height: 60px; font-size: 34px; text-align: right; padding: 0 12px; border: 2px solid var(--ink); }
   .pane dl { margin-top: 14px; border-top: 2px solid var(--ink); }
   .pane dl div { display: flex; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--rule); }
@@ -119,21 +118,18 @@
   .pane .big small { font-size: 24px; font-weight: 400; margin-left: 6px; }
   .pane .ask button.main { background: #0067c0; border-color: #0067c0; color: #fff; } .pane .ask button.main:hover { background: #00549d; }
   .pane .ask button.sub2 { background: var(--side); border-color: var(--side); } .pane .ask button.sub2:hover { background: #d5dde6; }
-  .pane .ask button.undo, .pane .bare button, .note button.undo, #low .pick, .link { color: #0067c0; }
   .ways { display: grid; gap: 12px; margin-top: 18px; padding-top: 18px; border-top: 2px solid var(--ink); }
   .ways button { display: flex; align-items: center; gap: 16px; text-align: left; border: 0; border-radius: 6px; padding: 0 18px; }
   .ways svg { width: 34px; height: 34px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
   .ways span { display: block; pointer-events: none; } .ways small { display: block; font-size: 16px; font-weight: 400; }
   .ways .big1 { height: 104px; background: #0067c0; color: #fff; font-size: 24px; font-weight: 700; } .ways .big1:hover { background: #00549d; }
   .ways .mid { height: 78px; background: var(--side); font-size: 20px; font-weight: 700; } .ways .mid:hover { background: #d5dde6; }
-  .ways .link { background: none; padding: 0 2px; height: 44px; font-size: 18px; }
   thead th { background: var(--side) !important; border-bottom: 1px solid var(--edge) !important; color: var(--ink) !important; font-weight: 700 !important; }
   thead th:first-child { padding-left: 10px !important; } tbody th { padding-left: 10px !important; } .vs th, .vs thead th { padding-left: 0 !important; } .vs thead th { background: none !important; }
   tbody tr:hover td { background: #f4f8fc; }
   .pane .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .pane .two button { padding: 0; overflow-wrap: anywhere; }
-  .pane .bare button { background: none; border: 0; padding: 0; height: 44px; }
-  .pane .tlink { background: none; border: 0; padding: 0 0 0 10px; font: inherit; color: #0067c0; }
+  .pane .bare button { border: 0; height: 44px; }
   .more { margin-left: 10px; color: var(--sub); font-weight: 400; font-size: 16px; }
   .pane .lnk { display: flex; flex-wrap: wrap; gap: 0 18px; }
   .pane .ask.bare { margin: 0; padding: 0; border: 0; }
@@ -141,7 +137,6 @@
   .pane h3 { margin: 22px 0 0; font-size: 18px; }
   .pane h3.cut { margin-top: 24px; padding-top: 18px; border-top: 2px solid var(--ink); font-size: 20px; }
   #low small { font-size: 16px; font-weight: 400; margin-left: 8px; }
-  #low .pick { padding: 4px 0; }
   .pane h3 + dl { margin-top: 6px; border-top: 1px solid var(--edge); }
 
   #take header { padding: 14px 32px 0; }
@@ -166,7 +161,6 @@
   .vs thead th { position: static; font-size: 18px; font-weight: 700; color: var(--ink); border-bottom: 1px solid var(--edge); padding-bottom: 4px; }
   .vs col { width: auto; } .vs col:first-child { width: 82px; }
   .jan { white-space: nowrap; }
-  .vs td.jan { font-size: 18px; }
   .err { margin-top: 10px; font-weight: 700; }
   .ng { color: #b3261e; font-weight: 700; }
   .pane .ask input.bad { border-color: #b3261e; }
@@ -225,7 +219,7 @@
   .form h2 { font-size: 18px; margin: 10px 0 4px; padding: 3px 10px; background: var(--side); }
   .form .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin-bottom: 8px; align-items: start; } .form .w2 { grid-column: span 2; }
   .form label { font-size: 16px; color: var(--sub); display: block; } .form input, .form select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 12px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
-  .form .n { text-align: right; } .form .jan { font-size: 24px; }
+  .form .n { text-align: right; } .form .jan { font-size: 16px; }
   .form .row > button { height: 46px; margin-top: 26px; font: inherit; color: inherit; background: var(--side); border: 0; } .form .row > button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
   .step { display: grid; grid-template-columns: 50px minmax(0, 1fr) 50px; margin-top: 2px; } .step input { margin: 0 !important; padding: 0 !important; text-align: center !important; width: 100% !important; border: 1px solid var(--edge); }
   .step button, .pane .ask .step button { width: auto; height: auto; min-height: 46px; margin: 0; padding: 0; font: inherit; font-size: 24px; font-weight: 700; line-height: 1; background: var(--side); color: var(--ink); border: 1px solid var(--edge); } .step button:hover { background: #d5dde6; }
@@ -252,8 +246,8 @@
   #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 18px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
 
   th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
-  #ktable { min-width: 1080px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k3 { width: 80px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 16px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist .jan { font-size: 18px; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
-  .kadd { display: flex; gap: 24px; padding: 10px; } .kadd .link { background: none; border: 0; padding: 4px 0; }
+  #ktable { min-width: 1118px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k3 { width: 80px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 16px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
+  .kadd { display: flex; gap: 24px; padding: 10px; }
   col.u1 { width: 240px; } col.u3 { width: 110px; } #ulist td { font-size: 20px; } #ulist td:first-child { padding-left: 10px; } #upane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #upane select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
 
   /* 色は、消えても文字だけで通じる所にだけ足す */
@@ -278,7 +272,7 @@
   /* ---- 仕上げ: 面（左の灰、一覧の白、右の淡い青灰）で分け、押せるものは白い面と細い線、角は 6px にそろえる ---- */
   :root { --rule: #d8dfe7; --soft: #f2f6fa; --line: #aeb8c3; --blue: #0067c0; }
   .pane { background: var(--soft); border-left: 1px solid var(--rule); } #bar { border-bottom-color: var(--rule); } nav { border-right: 1px solid var(--rule); }
-  nav button { margin: 1px 8px; padding: 0 14px; border-radius: 6px; } nav button:hover { background: #d8dfe7; text-decoration: none; } nav button[aria-current] { background: var(--ink); } nav .sub { padding-left: 50px; }
+  nav button { margin: 1px 8px; padding: 0 14px; border-radius: 6px; } nav button:hover { background: #d8dfe7; } nav button[aria-current] { background: var(--ink); } nav .sub { padding-left: 50px; }
   .pane h2 { line-height: 1.35; } .pane .label { font-size: 16px; margin-top: 14px; } .pane .big { margin: 2px 0 8px; }
   .pane dl, .pane dl.slim, .pane h3 + dl { border-top: 1px solid var(--rule); } .pane dl div { padding: 8px 0; } .pane dt { color: var(--sub); } .pane dd { font-size: 18px; text-align: right; } .pane dl.slim dd { font-size: 18px; }
   .pane .ask { border-top: 1px solid var(--line); } .pane h3 { font-size: 16px; color: var(--sub); } .pane h3.cut { border-top: 1px solid var(--line); color: var(--ink); font-size: 20px; }
@@ -286,7 +280,7 @@
   .pane .ask button:hover, .pick2:hover, .plain:hover, .days button:hover:enabled, #box .find button:hover, #goods .find #nopen:hover, .ways .mid:hover, .form .pickbox:hover { background: #e6edf4; }
   .pane .ask button { font-weight: 600; } .plain { height: 44px; font-size: 18px; font-weight: 600; } .days button:disabled { background: none; box-shadow: none; }
   .pane .ask button.main, .go, .ways .big1 { background: var(--blue); border-color: var(--blue); color: #fff; border-radius: 6px; } .pane .ask button.main:hover, .go:hover { background: #00549d; }
-  .pane .ask button.undo { background: none; border: 0; box-shadow: none; } .pane .ask button[aria-pressed="true"], #goods .find #nopen[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .pane .ask button[aria-pressed="true"], #goods .find #nopen[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
   footer button { border-radius: 6px; }
   .find input, #sales .find input, #take .find input, #goods .find input, .xfind input, .pfind input, .pfind select, .two2 input, #box .find input, .pane input:not([type="date"]), .form input, .form select, #npane select, #npane input, #klist input, #klist select { border: 1px solid #8a8a8a; border-radius: 6px; } td.arrived input { border-radius: 6px; } td.arrived input.blank { border: 2px solid var(--ink); }
   .step { border-radius: 6px; overflow: hidden; border: 1px solid #8a8a8a; } .pane .step input, .step input { border: 0 !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; } .step button, .pane .ask .step button { border: 0; border-radius: 0; box-shadow: none; }
@@ -316,7 +310,7 @@
   .cutrow { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 4px 12px; font-size: 20px; font-weight: 700; } .cutrow .err { grid-column: 1 / -1; grid-row: 2; margin: 0; } .got { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 4px; font-size: 20px; } .got b { font-weight: 700; } .cuts > strong { font-size: 20px !important; margin: 20px 0 8px !important; }
   .ny { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); } .ny small { display: block; font-size: 16px; color: var(--sub); } .ny .seg { flex: none; } .ny .seg button { height: 40px; padding: 0 12px; font: inherit; font-size: 16px; }
   #wlist td:nth-child(3) { padding-right: 8px; }
-  .vs td.jan { font-size: 16px; } #llist td { font-size: 18px; } #llist .word { padding-left: 14px; }
+  #llist td { font-size: 18px; } #llist .word { padding-left: 14px; }
   #bootbox { width: 560px; max-width: 90%; margin: auto; padding: 24px 0; text-align: center; } #bootbox h2 { font-size: 28px; margin-bottom: 10px; } #bootbox p { font-size: 18px; margin-top: 6px; } #bootbox h3 { font-size: 18px; margin: 32px 0 4px; } #bootbox .ask button { display: block; min-width: 260px; height: 54px; margin: 20px auto 0; padding: 0 24px; font: inherit; font-size: 20px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; } #bootbox .ask button.main { background: var(--blue); border-color: var(--blue); color: #fff; }
   /* 売上の一覧: 5桁の金額と「支払いなし」まで入る幅にする。支払いの列は広い窓でだけ出す（右の欄にはいつも出る） */
   @container list (max-width: 971.98px) { .opt3 { display: none; } }
@@ -326,10 +320,9 @@
   /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
   .nw { white-space: nowrap; }
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
-  #klist .jan { font-size: 18px; padding: 0 6px; }  /* 13桁を切らさない */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
-  #hpaper { margin-top: 12px; font-size: 18px; } #hpaper .tlink2 { margin-left: 10px; }
-  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
+  #hpaper { margin-top: 12px; font-size: 18px; }
+  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
   #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
   :is(#paper, #ppaper) .grp td { font-weight: 700; padding-top: 3mm; border-bottom: 1.5px solid #000; } :is(#paper, #ppaper) .gap { padding-left: 6mm !important; }
@@ -365,8 +358,8 @@
 
   }
   .pane .big { font-size: min(calc(76px * var(--k)), 18.4cqi); white-space: normal; } .pane .big .from { font-size: min(calc(44px * var(--k)), 11cqi); } .pane .big:is(.yen, [style]) { font-size: min(calc(52px * var(--k)), 14cqi) !important; }
-  .pane .ask > button, .pane .ask > .two > button { height: auto; min-height: 54px; } .pane .ask > button.undo { min-height: 40px; } .pane .jan { white-space: normal; } :is(.tiles, .pane .ask) button { word-break: auto-phrase; text-wrap: balance; line-height: 1.3; } .sbox input:placeholder-shown { padding-right: 8px !important; }
-  @container pane (max-width: 310px) { .vs col:first-child { width: 68px; } .vs tbody th { font-size: 16px; } .vs td.jan { font-size: 16px; padding-right: 4px; } }
+  .pane .ask > button, .pane .ask > .two > button { height: auto; min-height: 54px; } .pane .jan { white-space: normal; overflow-wrap: anywhere; } :is(.tiles, .pane .ask) button { word-break: auto-phrase; text-wrap: balance; line-height: 1.3; } .sbox input:placeholder-shown { padding-right: 8px !important; }
+  @container pane (max-width: 310px) { .vs col:first-child { width: 68px; } .vs tbody th { font-size: 16px; } .vs td.jan { padding-right: 4px; } }
   @container pane (max-width: 289.98px) {  /* 右の枠が 340 より狭いとき。280 でも中身がはみ出さない形。横に並べた組は、縦に積む */
     .cutrow { grid-template-columns: minmax(0, 1fr); } .cutrow .err { grid-row: auto; } .vs col:first-child { width: 56px; } .vs td.jan { padding-right: 0; } .duo { gap: 6px; } #npane .duo input { padding: 0 4px; } .ny { flex-wrap: wrap; }
     #cpane .row2 { grid-template-columns: minmax(0, 1fr); } #cpane .size { grid-template-columns: minmax(0, 1fr) auto; } #cpane .size span { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
@@ -399,32 +392,32 @@
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
   #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
-  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 3px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
+  #klist .n { padding: 0 2px; } #klist .jan { padding: 0 3px; font-size: 16px; } col.k1 { width: 172px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
   .pane .ask .step input { font-size: 20px; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
-  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（広いほうの BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
+  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（広いほうの BIZ UDPゴシックの字の幅から。余白込み）。番号 13 桁は 16px で 158。幅の無い 1 列が、残りを取る ---- */
   col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
-  col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 120px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
+  col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 170px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
   col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 78px; } col.b5 { width: 100px; }
   col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t4, col.t6 { width: 76px; } col.t5 { width: 100px; }
   col.f1 { width: 130px; } col.f2, col.f3 { width: 150px; } col.f4 { width: 106px; }
-  col.x1 { width: 112px; } col.x2 { width: 84px; } col.x3 { width: 104px; } col.x4 { width: 98px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
-  col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 138px; }
-  col.j2 { width: 128px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
-  col.w1 { width: 98px; } col.w2 { width: 84px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 104px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
+  col.x1 { width: 112px; } col.x2 { width: 88px; } col.x3 { width: 104px; } col.x4 { width: 104px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
+  col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 144px; }
+  col.j2 { width: 164px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
+  col.w1 { width: 98px; } col.w2 { width: 90px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 108px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
   #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
   @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } }
   @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 5 桁の額が入る。6 桁は約束しない。測った大きさ（check/tour.mjs の SIZES）では、窓 960 だけ、となりの額に 7px 掛かる */
   @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
     .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
     col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
-    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x4 { width: 97px; } col.x6 { width: 94px; } #xlist .word { padding-left: 6px; white-space: normal; line-height: 1.25; }
+    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x6 { width: 94px; } #xlist .word { padding-left: 6px; white-space: normal; line-height: 1.25; }
   }
   /* 列を隠すのは、720 より狭いときだけ。メニューを並べている間は、右の枠が一覧に 720 を残すので、窓を広げて列が消えない */
   @container list (max-width: 719.98px) {  /* 窓 1080 より狭いとき */
     .opt { display: none; }
     col.g1 { width: 116px; } col.g2 { width: 98px; } col.g5 { width: 60px; } col.b1 { width: 116px; } col.b3 { width: 64px; } col.t1 { width: 112px; } col.t2 { width: 88px; } col.t3 { width: 80px; }
-    col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 96px; } col.x2 { width: 78px; } col.x3 { width: 52px; } col.x4 { width: 92px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
+    col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 86px; } col.x2 { width: 82px; } col.x3 { width: 64px; } col.x4 { width: 98px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
     #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; padding: 0 6px; } #xlist .arrived .c { width: 86px; }
     #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; }
   }
@@ -446,10 +439,6 @@
   #bootbox.wait { animation: late .3s .5s backwards; } @keyframes late { from { opacity: 0; } }  /* 0.5 秒は見せず、薄い所から出す。すぐ読み終えても、文字が光らない */
   #bootbox .ask button.undo { min-width: 0; height: 40px; font-size: 18px; font-weight: 400; color: #b3261e; border-color: #d9a39e; }
   #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
-  /* 書体を 1 つにした分の、番号の欄と列の幅。13 桁は 16px で 158 */
-  col.g7 { width: 170px; } col.j2 { width: 164px; } col.k1 { width: 172px; } #klist .jan, .form .jan { font-size: 16px; } #ktable { min-width: 1118px; } .pane .jan { overflow-wrap: anywhere; }
-  col.w2 { width: 90px; } col.w6 { width: 108px; } col.q7 { width: 144px; } col.x2 { width: 88px; } col.x4 { width: 104px; }
-  @container list (max-width: 719.98px) { col.x1 { width: 86px; } col.x2 { width: 82px; } col.x3 { width: 64px; } col.x4 { width: 98px; } }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
   /* まだつないでいない画面と、開けない画面 */
