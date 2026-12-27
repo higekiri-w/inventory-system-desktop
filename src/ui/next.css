@@ -1,4 +1,7 @@
 
+  /* 書体（D-220 の 4）。Meiryo UI を 6% 大きくして使う。無い PC では、下の body の並びで BIZ UDPゴシックが 100% のまま出る。local は 1 つの太さしか指さないので、太字も名指しする */
+  @font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }
+  @font-face { font-family: "Meiryo UI 106"; font-weight: 700; src: local("Meiryo UI Bold"), local("MeiryoUI-Bold"); size-adjust: 106%; }
   :root { --ink: #111; --sub: #4a4a4a; --rule: #c3cad2; --edge: #767676; --side: #e6ebf1; --paper: #fff; }
   * { box-sizing: border-box; }
   body { --k: 1; --z: 1; zoom: var(--z); } body[data-size="m"] { --k: .75; } body[data-size="s"] { --k: .75; --z: .9; }
@@ -7,7 +10,7 @@
   body {
     display: grid; grid-template: auto minmax(0, 1fr) / 196px minmax(0, 1fr);
     background: var(--paper); color: var(--ink);
-    font: 18px/1.5 "BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;
+    font: 18px/1.5 "Meiryo UI 106", "BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;
     font-variant-numeric: tabular-nums;
   }
   button, input { font: inherit; color: inherit; border-radius: 0; }
@@ -182,7 +185,8 @@
   #steps li[aria-current] { color: var(--ink); font-weight: 700; font-size: 20px; } #steps li[aria-current] b { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   #sleft, #spane { grid-row: 2; } #sales > footer { grid-row: 3; }
   #desk { grid-row: 2; grid-column: 1 / -1; } .desk { flex: 1; min-height: 0; overflow: auto; background: #d3d9e0; padding: 24px; }
-  :is(#paper, #ppaper) { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 14mm; background: #fff; color: #000; font-size: 11pt; line-height: 1.25; }
+  /* 紙は、枚数が変わらないように、前からの書体を名指しする */
+  :is(#paper, #ppaper) { font-family: "BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 14mm; background: #fff; color: #000; font-size: 11pt; line-height: 1.25; }
   :is(#paper, #ppaper) h1 { font-size: 20pt; } :is(#paper, #ppaper) h2 { font-size: 12pt; margin: 5mm 0 1mm; }
   :is(#paper, #ppaper) .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 2mm; }
   :is(#paper, #ppaper) .top p { text-align: right; } :is(#paper, #ppaper) .sum { font-size: 24pt; font-weight: 700; margin-top: 4mm; } :is(#paper, #ppaper) .sum small { font-size: 11pt; font-weight: 400; margin-left: 4mm; }
@@ -269,7 +273,7 @@
 
   @container list (max-width: 760px) {
     header, #take header, #bmiss { padding-left: 20px; } .sheet { padding: 0 20px 16px; } .find, #take .find { padding-left: 20px; padding-right: 20px; }
-    .days { gap: 6px; } .days button { padding: 0 8px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal b { font-size: 16px; }
+    .days { gap: 5px; } .days button { padding: 0 5px; font-size: 16px; } #stitle { font-size: 20px; min-width: 130px; } #cal b { font-size: 16px; }  /* 窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る */
   }
 
   /* ---- 仕上げ: 面（左の灰、一覧の白、右の淡い青灰）で分け、押せるものは白い面と細い線、角は 6px にそろえる ---- */
@@ -397,14 +401,14 @@
   /* まとめて登録の結果。表の代わりに出る */
   #kdone { grid-column: 1; grid-row: 1; border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
-  /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。BIZ UDPゴシックの数字は 0.76em */
+  /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。幅は、控えの BIZ UDPゴシック（数字は 0.76em）で決める。Meiryo UI の 106%（太字で 0.72em）は、その中に入る */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
   #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
-  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
+  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 3px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
   .pane .ask .step input { font-size: 20px; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
-  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
+  /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（広いほうの BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */
   col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
   col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 120px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
   col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 78px; } col.b5 { width: 100px; }

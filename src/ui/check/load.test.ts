@@ -745,12 +745,22 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     ["WBR", "", ""],
     ["SPAN", "nw", "120.75m"],
   ]);
-  // 字の幅は BIZ UDPゴシックの表から（em）。空きと字の大きさは next.css の td.stock・.u・td.num・.word
-  const EM: Partial<Record<string, number>> = { ".": 0.31, m: 0.94, "〜": 1, 本: 1 };
+  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css の td.stock・.u・td.num・.word
+  const BIZ: { [c: string]: number | undefined; d: number } = {
+    d: 0.76,
+    ".": 0.33,
+    m: 0.96,
+    "〜": 1,
+    本: 1,
+  };
+  const MEIRYO: typeof BIZ = { d: 0.72, ".": 0.37, m: 1.09, "〜": 1.06, 本: 1.06 };
   const wide = (t: string) => {
     const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
-    const em = (v: string) => Array.from(v, (c) => EM[c] ?? 0.76).reduce((a, b) => a + b, 0);
-    return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+    const all = [BIZ, MEIRYO].map((EM) => {
+      const em = (v: string) => Array.from(v, (c) => EM[c] ?? EM.d).reduce((a, b) => a + b, 0);
+      return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+    });
+    return Math.max(...all);
   };
   const cols = [...($("list").closest("table")?.querySelectorAll("col") ?? [])];
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
