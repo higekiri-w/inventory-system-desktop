@@ -250,16 +250,18 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
 /** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
 function setPane(w, want) {
   w.dispatchEvent(new w.Event("resize"));
-  const is = (name) => Number(w.document.getElementById("grip")?.getAttribute(`aria-value${name}`));
-  if (is("now") === Math.min(want, is("max"))) return; // 1 つ押すたびに、全部を並べ直す
+  const grip = w.document.getElementById("grip");
+  if (!grip && !w.document.querySelector("main:not([hidden]) > .pane")) return; // 開けない画面には、右の枠が無い
+  const is = (name) => Number(grip?.getAttribute(`aria-value${name}`));
+  const fits = () => is("now") === Math.min(want, is("max"));
+  if (fits()) return; // 1 つ押すたびに、全部を並べ直す
   const press = (key, n) => {
     for (let k = 0; k < n; k++)
-      w.document
-        .getElementById("grip")
-        ?.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+      grip?.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
   };
   for (let k = 0; k < 13 && is("now") > 280; k++) press("ArrowRight", 1);
   press("ArrowLeft", Math.ceil((want - 280) / 16));
+  if (!fits()) window.failed ??= `右の枠の幅が ${want} にならない`;
 }
 /** 全部を回る。open は場面を開き、resize は窓の大きさを替える。keep は、焦点が外れた道をやり直す */
 async function run(open, resize, fields, tell, rest, keep) {
@@ -274,7 +276,6 @@ async function run(open, resize, fields, tell, rest, keep) {
   const visit = async (w, where) => {
     const d = w.document;
     const at = screenOf(d);
-    screens.add(at.id);
     for (const e of d.querySelectorAll("main[id], dialog[id]")) built.add(e.id);
     const css = "input, select, button, .pane h2, dialog h2, dialog thead th"; // 窓は、題と列で見分ける
     const names = [...at.querySelectorAll(css)].filter(shown);
@@ -312,9 +313,7 @@ async function run(open, resize, fields, tell, rest, keep) {
           throw Object.assign(new Error("測る途中で面が変わった"), { again: true });
         }
         const cells = step.value;
-        const narrow =
-          SIZES.every((x) => x[2] > 280) ||
-          d.getElementById("grip")?.getAttribute("aria-valuenow") === "280";
+        const narrow = pane === 280 || SIZES.every((x) => x[2] > 280);
         for (const [t, css] of Object.entries(RESULTS))
           if (
             cells.some(
@@ -329,6 +328,7 @@ async function run(open, resize, fields, tell, rest, keep) {
     d.body.dataset.size = was;
     rest.late();
     done.add(key);
+    screens.add(at.id);
     for (const t of tables) results.add(t);
     for (const [on, level, part, what, px] of found) {
       const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
