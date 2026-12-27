@@ -1,5 +1,14 @@
 // 全部の画面と窓を開いて回る。parts.mjs は happy-dom で、overflow.mjs が書き出す page は browser で、同じ物を使う。
 // page へは文字のまま入れるので、ここでは import を使わない。
+// 窓の幅と高さ、右の枠の幅（狭い窓では、出せる幅まで）
+export const SIZES = [
+  [960, 600, 280],
+  [960, 600, 480],
+  [1280, 680, 360],
+  [1366, 768, 360],
+  [1366, 768, 480],
+  [1920, 1040, 360],
+];
 export const shown = (e) => {
   const box = e.closest("dialog");
   return !e.closest("[hidden]") && (!box || box.open);

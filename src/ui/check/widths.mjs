@@ -1,0 +1,250 @@
+// 欄に打つ数と、表の額・数・決まった言葉が、1 行で入るかを、CSS と字の幅から計算する（D-208）。描いて見るのは overflow.mjs
+// 使い方: node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/widths.mjs <アプリ.html>。大きさと入れる値は、overflow.mjs と同じ物を使う
+// ponytail: 計算しない物は 2 つ。商品の名と、横に並べる flex の中の欄。欠けが出たら足す
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { open } from "./open.mjs";
+import { enlarge, nameOf, SIZES, shown } from "./tour.mjs";
+import { yes } from "./yes.mjs";
+
+// 確認の窓は、出てすぐの操作を受けない。時計を、読むたびに 1 秒進める
+let clock = Date.now();
+Date.now = () => (clock += 1000);
+
+const { 欄 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8"));
+/** 数を打つ欄の名 → 入れる値 */
+const values = new Map(
+  ["金額", "数", "知らせる数"].flatMap((k) =>
+    欄[k].部品.map((name) => [name, 欄[k].測る ?? [欄[k].入れる]]),
+  ),
+);
+const BAR = 15; // Windows の Chrome の、縦の scroll の幅
+/** BIZ UDPゴシックの太い字の幅（em）。ここに無い字は、いちばん広い 1 で数える */
+const EM = { 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
+const wide = (t) => [...t].reduce((a, c) => a + (EM[c] ?? (/\d/.test(c) ? 0.76 : 1)), 0);
+
+const OPS = {
+  "*": (a, b) => a * b,
+  "/": (a, b) => a / b,
+  "+": (a, b) => a + b,
+  "-": (a, b) => a - b,
+};
+/** happy-dom が読まない @container・cqi・min() を、幅を 1 つに決めて先に解いた CSS */
+function solve(css, { win, list, pane, z }) {
+  const on = (w) => (_, q) => {
+    const all = [...q.matchAll(/\((min|max)-width: ([\d.]+)px\)/g)];
+    return `@media ${all.every(([, m, v]) => (m === "min" ? w >= +v : w <= +v)) ? "all" : "print"} {`;
+  };
+  let s = css
+    .replace(/@media (\([^{]*width[^{]*)\{/g, on(win))
+    .replace(/@container list (\([^{]*)\{/g, on(list))
+    .replace(/@container pane (\([^{]*)\{/g, on(pane))
+    .replaceAll("var(--k)", ".75") // 「大きい」は、大きい数字の見出しだけが違う
+    .replaceAll("var(--z)", z)
+    .replace(/([\d.]+)cqi/g, (_, v) => `${(v * pane) / 100}px`);
+  for (let was; was !== s; ) {
+    was = s;
+    s = s.replace(/\b(calc|min|max)\(([\d., px*/+-]+)\)/g, (_, f, args) => {
+      const all = args.split(",").map((x) => {
+        const [first, ...rest] = x
+          .replaceAll("px", "")
+          .trim()
+          .split(/ ([*/+-]) /);
+        return rest.reduce((n, op, k) => (k % 2 ? n : OPS[op](n, +rest[k + 1])), +first);
+      });
+      return `${f === "min" ? Math.min(...all) : Math.max(...all)}px`;
+    });
+  }
+  return s;
+}
+
+const px = (v) => parseFloat(v) || 0;
+const sum = (all) => all.reduce((a, b) => a + b, 0);
+/** 部品の中身の幅を返す関数。一覧と右の枠の幅から、順に下りる。計算しない所は NaN */
+function ruler(w, list, pane) {
+  const style = (e) => w.getComputedStyle(e);
+  const seen = (all) => [...all].filter((e) => style(e).display !== "none");
+  const inner = (e, whole = outer(e)) => {
+    const s = style(e);
+    const sides = [s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth];
+    return whole - sum(sides.map(px)) - (/auto|scroll/.test(s.overflowY || s.overflow) ? BAR : 0);
+  };
+  /** 幅の決まった列と、残りを分ける列。gap は列の間 */
+  const share = (room, all, gap = 0) => {
+    const rest =
+      room - gap * (all.length - 1) - sum(all.map((v) => (v.endsWith("px") ? px(v) : 0)));
+    const fr = sum(all.map((v) => (v.endsWith("fr") ? px(v) : 0)));
+    return all.map((v) =>
+      v.endsWith("px") ? px(v) : v.endsWith("fr") ? (rest * px(v)) / fr : NaN,
+    );
+  };
+  const columns = (table) => {
+    const all = seen(table.querySelectorAll("col")).map((c) => style(c).width);
+    const n = all.length || Math.max(...[...table.rows].map((r) => seen(r.cells).length));
+    const cols = Array.from({ length: n }, (_, k) => (/px$/.test(all[k]) ? all[k] : "1fr"));
+    return share(Math.max(px(style(table).minWidth), inner(table.parentElement)), cols);
+  };
+  const tracks = (e) => {
+    const s = style(e);
+    const gap = px((s.columnGap || s.gap || "0").split(" ").at(-1));
+    const all = s.gridTemplateColumns
+      .replace(/minmax\([^,]+, ([^()]+)\)/g, "$1")
+      .replace(/repeat\((\d+), ([^()]+)\)/g, (_, n, v) => Array(+n).fill(v).join(" "))
+      .split(" ");
+    return [share(inner(e), all, gap), gap];
+  };
+  const outer = (e) => {
+    if (e.matches("main > .left")) return list;
+    if (e.matches("main > .pane")) return pane;
+    const s = style(e);
+    if (e.matches("main, body, dialog") || s.position === "absolute") return NaN;
+    const up = e.parentElement;
+    if (e.matches("td")) {
+      const row = seen(up.cells); // 縦につないだ升は左に在るので、右から数える
+      const span = (all) => sum(all.map((c) => c.colSpan));
+      const from = -span(row.slice(row.indexOf(e)));
+      return sum(columns(e.closest("table")).slice(from, from + e.colSpan || undefined));
+    }
+    if (s.width.endsWith("px")) return px(s.width);
+    let room = inner(up);
+    const { display, flexDirection } = style(up);
+    if (display === "flex" && flexDirection !== "column") return NaN;
+    if (display === "grid") {
+      const [all, gap] = tracks(up);
+      const span = Number(/span (\d)/.exec(s.gridColumn)?.[1] ?? 1);
+      const at = seen(up.children).indexOf(e) % all.length;
+      room = sum(all.slice(at, at + span)) + gap * (span - 1);
+    }
+    if (s.width.endsWith("%")) return (room * px(s.width)) / 100;
+    return e.matches("input") ? NaN : room - px(s.marginLeft) - px(s.marginRight);
+  };
+  return { inner, style };
+}
+
+const did = new Set();
+const bad = new Map();
+/** 今の画面の欄と表を、大きさを替えて全部計算する */
+function look() {
+  const main = [...d.querySelectorAll("main")].find((m) => !m.hidden);
+  const one = main.matches(".one");
+  for (const [win, , want] of SIZES)
+    for (const z of [1, 0.9]) {
+      const nav = win < 1280 ? 0 : 196;
+      const side = Math.min(want, Math.floor(win / z) - nav - (nav ? 720 : 640));
+      const list = win / z - nav - (one ? 0 : side);
+      const pane = one ? list : side;
+      const inPane = pane - 20 - 12 - 1 - BAR; // next.css の .pane の余白と線
+      d.querySelector("style").textContent = solve(css, { win, list, pane: inPane, z });
+      const { inner, style } = ruler(x.w, list, pane);
+      const see = (name, t, size, room) => {
+        if (Number.isNaN(room)) return;
+        did.add(name);
+        const short = wide(t) * px(size) - room;
+        const k = `${name}: 「${t}」が入らない`;
+        if (short > 0.5)
+          bad.set(k, [...(bad.get(k) ?? []), `${win}・枠 ${side}・${z}: ${short.toFixed(1)}px`]);
+      };
+      for (const e of main.querySelectorAll("input")) {
+        const name = nameOf(e);
+        if (!values.has(name) || !shown(e)) continue;
+        // 空の間と、直す間は、枠が太くなる
+        const was = e.className;
+        const rooms = ["", " blank", " bad"].map((c) => {
+          e.className = was + c;
+          return inner(e);
+        });
+        e.className = was;
+        for (const v of values.get(name)) see(name, v, style(e).fontSize, Math.min(...rooms));
+      }
+      for (const e of main.querySelectorAll("tbody td")) {
+        const t = e.textContent.trim();
+        if (!t || !shown(e) || style(e).display === "none" || e.querySelector("input")) continue;
+        const last = [...e.querySelectorAll("*")].at(-1) ?? e;
+        // 額は 5 桁、数は 4 桁と小数まで。字だけの升は、折らないと決めた所を見る
+        const number = /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t);
+        if (!number && (/\d/.test(t) || style(last).whiteSpace !== "nowrap")) continue;
+        const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
+        see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
+      }
+      // 月の表の 1 日。6 桁の額は、一覧が 720 より狭いと入らない（となりの額に 7px 掛かる）
+      const day = main.querySelector("#cal .grid:not(.yr) button b");
+      const most = list < 720 ? "80,480" : "800,480";
+      if (day) see("#cal の 1 日", most, style(day).fontSize, inner(day.parentElement));
+    }
+}
+
+const html = fs.readFileSync(process.argv[2], "utf8");
+const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
+const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
+const one = (css) => {
+  const e = d.querySelector(css);
+  assert.ok(e, `「${css}」が無い`);
+  return e;
+};
+const go = (name) => click(one(`nav [data-go=${name}]`));
+/** 押すたびに見る */
+const see = (...all) => {
+  for (const css of all) {
+    click(one(css));
+    look();
+  }
+};
+const act = (name) => `[data-act=${name}]`;
+
+go("goods");
+see("#nopen", "#nclose");
+for (const [name, stop] of [["price"], ["count"], ["loss"], ["lowedit", "lowstop"]]) {
+  see(`#gpane ${act(name)}`);
+  click(one(`#gpane ${act(stop ?? "stop")}`));
+}
+see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("cut")}`);
+click(one(`#gpane ${act("cutstop")}`));
+go("boxes");
+see("#blist [data-d] td", `#pane ${act("costedit")}`);
+click(one(`#pane ${act("noedit")}`));
+see(`#pane ${act("slipedit")}`, '#rows [data-k="3"] td', `#pane ${act("change")}`);
+go("sales");
+see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#smonth");
+go("take");
+see("#tall");
+go("config");
+see("#clist [data-c=low]", `#cpane ${act("cone")}`, `#cpane ${act("con")}`);
+// 登録すると、在庫の履歴に「登録したときの数」が出る
+click(one("nav [data-add]"));
+see("#gpane [data-go=regist]");
+click($("rnojan"));
+for (const [id, v] of Object.entries({ rname: "新しい糸", rprice: 500, rcost: 200, rqty: 9999 }))
+  put($(id), v);
+$("rdept").value = $("rdept").options[1].value;
+click($("rgo"));
+go("hist");
+look();
+// 売価を変えた結果の、「前」と「新しい」
+go("reprice");
+put($("xq"), "ファスナー 20cm 紺");
+see("#xhits button");
+put(one("#xlist [data-f=price]"), 99998);
+click($("xgo"));
+yes($, 1);
+look();
+click(one("nav [data-add]"));
+see("#gpane [data-go=bulk]");
+click(one("nav [data-add]"));
+see("#gpane [data-go=file]");
+x.row("ilist", "売価がない");
+look();
+
+assert.deepEqual(
+  [...bad].map(([k, all]) => `${k}〔${all.join("、")}〕`),
+  [],
+);
+assert.deepEqual(
+  [...values.keys()].filter((name) => !did.has(name)),
+  [],
+  "計算していない欄",
+);
+for (const t of ["#wlist の升 5", "#cal の 1 日", "#xdone table.res の升 2"])
+  assert.ok(did.has(t), `計算していない升: ${t}`);
+console.log("OK", did.size);
+process.exit(0);

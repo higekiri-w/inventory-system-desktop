@@ -88,6 +88,10 @@ it("外側のます目に、行と列が全部書いてある", async () => {
   await run("node", [path.join(here, "cells.mjs"), app], { cwd: root });
 });
 
+it("打つ数と、表の額・数・決まった言葉が、欄と列に入る（D-208）", async () => {
+  await run("node", [path.join(here, "widths.mjs"), app], { cwd: root });
+});
+
 it("CSS は、足した所を除いて下絵のまま", () => {
   // 置いてある next.css でなく、入口から実際に取り込まれたものを見る。足した所も、書いてあるとおりの文だけを許す
   const page = fs.readFileSync(app, "utf8").split("<script>")[0];

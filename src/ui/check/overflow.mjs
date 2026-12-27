@@ -5,18 +5,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { enlarge, nameOf, screenOf, shown, tour } from "./tour.mjs"; // 出力の page では、tour.mjs の本文がそのまま入る
+import { enlarge, nameOf, SIZES, screenOf, shown, tour } from "./tour.mjs"; // 出力の page では、tour.mjs の本文がそのまま入る
 
 /* global document, window -- measure から main までは、出力の page の中で動く */
-// 窓の幅と高さ、右の枠の幅（狭い窓では、出せる幅まで）
-const SIZES = [
-  [960, 600, 280],
-  [960, 600, 480],
-  [1280, 680, 360],
-  [1366, 768, 360],
-  [1366, 768, 480],
-  [1920, 1040, 360],
-];
 const TEXT = { l: "大きい", m: "ふつう", s: "小さい" };
 /** 確認の窓の題（D-207 の 7 つの操作）。1 つでも測れなければ ERROR */
 const WINS =
@@ -433,7 +424,7 @@ fs.writeFileSync(
   `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><body>
 <script>
 ${lib}
-const SIZES = ${JSON.stringify(SIZES)}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
+const TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
 ${[measure, selfCheck, setPane, run, watch, main].join("\n")}
 main(...${data});
 </script>`,
