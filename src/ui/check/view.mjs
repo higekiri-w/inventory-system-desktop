@@ -1,11 +1,11 @@
 // 下絵と移植を 1 つの HTML に並べ、同じ操作をして、全部の要素の位置と大きさを browser で比べる。
 // 使い方: node src/ui/check/build.mjs <移植.html> の後に、node src/ui/check/view.mjs <移植.html> <出力.html>。
-// 出力を Windows の Chrome か Edge で開くと、店の窓・いちばん小さい窓・大きい窓の順に比べ、終わると DONE と結果だけを出す。
+// 出力を Windows の Chrome か Edge で開くと、店の窓・開くときの幅・大きい窓・いちばん小さい窓の順に比べ、終わると DONE と結果だけを出す。
 // headless では --headless=new --virtual-time-budget=600000 --window-size=2000,2300 --dump-dom を付ける。
 import fs from "node:fs";
 import path from "node:path";
 
-const mock = path.join(import.meta.dirname, "mock/nimotsu-45.html");
+const mock = path.join(import.meta.dirname, "mock/nimotsu-46.html");
 const quote = (f) => fs.readFileSync(f, "utf8").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
 /* global document, DataTransfer -- 次の関数だけは、出力の page の中で動く。外の名は使えない */
@@ -25,9 +25,16 @@ async function compare() {
     [1366, 768],
     [1280, 680],
     [1920, 1040],
+    [960, 600],
   ]) {
     for (const f of frames) Object.assign(f, { width: w, height: h });
     await wait(300);
+    // 右の枠の幅は、前にこの browser で開いた page の物が残る。下絵とそろえる
+    for (const d of docs())
+      for (const key of [...Array(13).fill("ArrowRight"), ...Array(5).fill("ArrowLeft")])
+        d.getElementById("grip").dispatchEvent(
+          new d.defaultView.KeyboardEvent("keydown", { key, bubbles: true }),
+        );
     let n = 0;
     const bad = [];
     const look = async (at) => {
@@ -46,6 +53,7 @@ async function compare() {
     const nav = (d) => [...d.querySelectorAll("nav button")];
     const rows = (d) => [...d.querySelectorAll("main:not([hidden]) tbody tr")];
     for (const [k, b] of nav(docs()[0]).entries()) {
+      if (b.dataset.go === "backup") continue; // 店のデータにつないだので、下絵と比べない（record.mjs と同じ）
       const go = () => docs().forEach((d) => nav(d)[k].click());
       go();
       await look(b.textContent);
@@ -105,6 +113,16 @@ async function compare() {
     };
     to("棚卸し");
     fits(["#tlist td.arrived input"], "9999");
+    // 在庫なしに選んだ商品の、状態の言葉
+    each((d) => id(d, "tzerob").click());
+    each((d) => {
+      for (let b; (b = d.querySelector("#tlist .chk[aria-pressed=false]")); ) b.click();
+    });
+    await look("在庫なしを選んだ後");
+    each((d) => {
+      for (const e of d.querySelectorAll("#tlist .word"))
+        if (e.scrollWidth > e.clientWidth) bad.push(`状態の「${e.textContent}」が欄を出る`);
+    });
     to("売価の一括変更");
     each((d) => {
       put(d, "#xq", "ファスナー 20cm 紺");

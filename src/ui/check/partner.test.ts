@@ -368,16 +368,18 @@ it("UI-WRITE-D1: 返事が来るまで、上の帯のほかは何も受けない
   click($("vh"));
   press("月末");
   const shut = () =>
-    ["nav", "#trail", "#vq", "#vlist", "#vpane", "#lost"].map(
+    ["nav", "#trail", "#menub", "#vq", "#vlist", "#vpane", "#grip", "#lost"].map(
       (css) => !!document.querySelector(css)?.closest("[inert]"),
     );
-  expect(shut()).toEqual([true, true, true, true, true, false]);
+  expect(shut()).toEqual([true, true, true, true, true, true, true, false]);
+  window.dispatchEvent(new Event("resize")); // 待つ間に窓の大きさを変えても、後でメニューのボタンが消えない（D-208）
   press("締め日なし");
   pick("西問屋");
   nav("商品");
   expect([head(), rows()[0], $("goods").hidden]).toEqual(["東問屋", "東問屋20日1", true]);
   await ok({ id: 11, name: "東問屋" });
   expect(shut()).not.toContain(true);
+  expect($("menub").hidden).toBe(false);
   expect([head(), rows()[0]]).toEqual(["東問屋", "東問屋月末1"]);
   pick("西問屋");
   press("20日", 0);
