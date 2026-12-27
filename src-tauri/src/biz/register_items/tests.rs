@@ -516,10 +516,8 @@ fn test_register_items_req402_judges_each_field() {
     };
     w.answered(&sending, Answer::Accepted(item));
     let base: Value = serde_json::from_str(&w.items()["v001"].base).unwrap();
-    assert_eq!(
-        (&base["name"], &base["price_yen"]),
-        (&json!("赤"), &json!(null))
-    );
+    assert_eq!((&base["name"], base.get("price_yen")), (&json!("赤"), None));
+    assert_eq!(w.agreed("v001", "price_yen"), None, "見張りも覚えない");
 }
 
 #[test]

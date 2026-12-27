@@ -86,6 +86,7 @@ fn kinds() -> Kinds {
         unit("U-粗い", "METRIC_METER", 1),
         unit("U-cm", "METRIC_CENTIMETER", 0),
     ])
+    .unwrap()
 }
 
 fn values() -> ItemValues {
@@ -616,7 +617,7 @@ fn test_square_items_req402_requests() {
     next["cursor"] = json!("商品の続き");
     assert_eq!(script.sent[3].1, next);
 
-    // どのページの失敗でも、崩れた応答でも、何も渡さない
+    // どのページの失敗でも、崩れた応答でも、何も渡さない。分かれた読取りでは、どのページにも物が在る
     let mut passed = Vec::new();
     for at in 0..4 {
         let with = |key: &str, value: Value| {
@@ -624,7 +625,16 @@ fn test_square_items_req402_requests() {
             reply[key] = value;
             Ok(reply)
         };
-        let mut broken = vec![
+        // 中身のそろった物の、欄を 1 つだけ崩す
+        let with_object = |key: &str, value: Value| {
+            let mut reply = pages().remove(at).unwrap();
+            reply["objects"][0][key] = value;
+            Ok(reply)
+        };
+        let mut no_list = pages().remove(at).unwrap();
+        no_list.as_object_mut().unwrap().remove("objects");
+        let kind = if at < 2 { "TAX" } else { "ITEM" };
+        for (name, reply) in [
             ("返事が無い", Err(CallError::Unanswered)),
             ("空", Ok(json!({}))),
             ("配列", Ok(json!([]))),
@@ -632,16 +642,20 @@ fn test_square_items_req402_requests() {
             ("真偽", Ok(json!(false))),
             ("null", Ok(json!(null))),
             ("時刻が無い", with("latest_time", json!(null))),
+            ("一覧が無い", Ok(no_list)),
+            ("一覧が null", with("objects", json!(null))),
+            ("一覧が空", with("objects", json!([]))),
             ("一覧が別の形", with("objects", json!({}))),
-            ("番号の無い物", with("objects", json!([{}]))),
+            ("番号の無い物", with_object("id", json!(null))),
+            ("種類の無い物", with_object("type", json!(null))),
+            ("知らない種類の物", with_object("type", json!("IMAGE"))),
+            (
+                "中身の無い物",
+                with("objects", json!([{"id": "X", "type": kind}])),
+            ),
             ("続きの印が数字", with("cursor", json!(7))),
             ("errors が在る", with("errors", json!([{"code": "合成"}]))),
-        ];
-        if at % 2 == 1 {
-            // 初めのページだけは、一覧の欄が無ければ 0 件
-            broken.push(("続きのページに一覧が無い", with("objects", json!(null))));
-        }
-        for (name, reply) in broken {
+        ] {
             let mut replies = pages();
             replies[at] = reply;
             if Script::new(replies).read(None).is_some() {
@@ -649,9 +663,33 @@ fn test_square_items_req402_requests() {
             }
         }
     }
-    // 番号の無い色。色の一覧を読めない商品を飛ばすと、レジに在るのに、もう 1 つ作る
+    // 商品を読めたと言えないのに飛ばすと、レジに在るのに、もう 1 つ作る。色は、同じページか、親より前のページに来る
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 5] = [
+    let arrive = |change: Change| {
+        let mut item = item();
+        change(&mut item);
+        let color = json!({"type": "ITEM_VARIATION", "id": "V1"});
+        let together = vec![taxes(), Ok(page(vec![item.clone(), color.clone()]))];
+        let earlier = vec![
+            taxes(),
+            more(page(vec![color]), "商品の続き"),
+            Ok(page(vec![item])),
+        ];
+        [together, earlier].map(|replies| Script::new(replies).read(None))
+    };
+    for reading in arrive(|_| {}) {
+        assert_eq!(reading.unwrap().items, [row(values())]);
+    }
+    let changes: [(&str, Change); 8] = [
+        ("商品の種類が無い", |item| {
+            item.as_object_mut().unwrap().remove("type");
+        }),
+        ("知らない種類の商品", |item| {
+            item["type"] = json!("IMAGE")
+        }),
+        ("色が、どの商品の中にも無い", |item| {
+            item["item_data"]["variations"][0]["id"] = json!("V2")
+        }),
         ("色の番号が無い", |item| {
             item["item_data"]["variations"][0]["id"] = json!(null)
         }),
@@ -672,13 +710,10 @@ fn test_square_items_req402_requests() {
         }),
     ];
     for (name, change) in changes {
-        let mut item = item();
-        change(&mut item);
-        // 色が別の物として届いても、値は親の商品から読む
-        let color = json!({"type": "ITEM_VARIATION", "id": "V1"});
-        let mut script = Script::new(vec![taxes(), Ok(page(vec![item, color]))]);
-        if script.read(None).is_some() {
-            passed.push((1, name));
+        for (at, reading) in arrive(change).into_iter().enumerate() {
+            if reading.is_some() {
+                passed.push((at, name));
+            }
         }
     }
     assert_eq!(passed, [], "読み終えたとみなした");
@@ -1114,7 +1149,7 @@ fn test_square_items_req402_makes_missing_tax() {
 
     // 小数 1 桁の m は使わない。2 つ目は作れないので、その商品が断られる
     let mut square = Square::new();
-    let mut coarse = Kinds::new(&[unit("U1", "METRIC_METER", 1)]);
+    let mut coarse = Kinds::new(&[unit("U1", "METRIC_METER", 1)]).unwrap();
     square.hook = Some(Box::new(|_, path, body| {
         let unit = path == WRITE && body["object"]["type"] == "MEASUREMENT_UNIT";
         unit.then_some(Fault::Refused(400, "INVALID_VALUE"))
@@ -1123,7 +1158,7 @@ fn test_square_items_req402_makes_missing_tax() {
     assert_eq!((answer, square.live().len()), (Answer::Refused, 0));
 
     // 同じ意味の物が 2 つ在れば、番号の小さいほう
-    let two = Kinds::new(&[tax("T2", "10.0"), tax("T1", "10"), tax("T0", "8.0")]);
+    let two = Kinds::new(&[tax("T2", "10.0"), tax("T1", "10"), tax("T0", "8.0")]).unwrap();
     assert_eq!(two.find(Meaning::Tax10), Some("T1"));
     // 頼んだ意味でないか、版が無いか、`errors` の在る税が返れば、商品を書かない
     let mut no_version = tax("T3", "10.0");
@@ -1138,7 +1173,7 @@ fn test_square_items_req402_makes_missing_tax() {
         assert_eq!((answer, script.sent.len()), (Answer::Unknown, 1), "{wrong}");
     }
     // 店が先に作った、小数 3 桁の m は使う
-    let mut fine = Kinds::new(&[unit("U3", "METRIC_METER", 3)]);
+    let mut fine = Kinds::new(&[unit("U3", "METRIC_METER", 3)]).unwrap();
     let mut script = Script::new(vec![Ok(json!({}))]);
     script.send(&mut fine, &create("0", true));
     let own = own(&mut script.sent[0].1["object"]).take();

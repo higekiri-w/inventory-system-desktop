@@ -15,6 +15,7 @@ use crate::io::square_api::{CallError, Request};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::ops::RangeInclusive;
 pub(crate) use translate::Kinds;
 use translate::Meaning;
@@ -51,8 +52,8 @@ fn post(path: &'static str, body: Value) -> Request {
     }
 }
 
-/// 応答の一覧（欄が無ければ None）と、続きの印。知らない形なら失敗。受け方は `square_sales` の `opened` と同じ
-fn opened(reply: Value) -> Option<(Option<Vec<Value>>, Option<String>)> {
+/// 応答の一覧（欄が無ければ空）と、続きの印。知らない形なら失敗。物の番号と種類は、使う側が見る
+fn opened(reply: Value) -> Option<(Vec<Value>, Option<String>)> {
     let Value::Object(mut reply) = reply else {
         return None;
     };
@@ -60,14 +61,10 @@ fn opened(reply: Value) -> Option<(Option<Vec<Value>>, Option<String>)> {
         return None;
     }
     let rows = match reply.remove("objects") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(rows)) => Some(rows),
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(rows)) => rows,
         Some(_) => return None,
     };
-    let mut ids = rows.iter().flatten().map(|row| translate::text(&row["id"]));
-    if ids.any(|id| id.is_none()) {
-        return None;
-    }
     match reply.remove("cursor") {
         None | Some(Value::Null) => Some((rows, None)),
         Some(Value::String(cursor)) => Some((rows, Some(cursor).filter(|text| !text.is_empty()))),
@@ -84,7 +81,8 @@ fn written(reply: &Value) -> Option<&Value> {
 
 // ---- 読む（SPEC-RSYNC-D2）
 
-/// `mark` の後に変わった商品か、`mark` が無ければ全部を読む。途中で失敗したら、何も渡さない
+/// `mark` の後に変わった商品か、`mark` が無ければ全部を読む。途中で失敗したら、何も渡さない。
+/// 飛ばすのは、消えた商品と、親と一緒に読んだ色だけ。ほかを飛ばすと、レジに在る商品に気づかず、もう 1 つ作る
 pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Reading> {
     let kinds = read_kinds(call)?;
     let mut body = json!({
@@ -95,12 +93,11 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
         body["begin_time"] = json!(from);
     }
     let (found, at) = search(call, body)?;
-    let mut items = Vec::new();
+    let (mut items, mut loose) = (Vec::new(), Vec::new());
     for object in &found {
         let external_id = translate::text(&object["id"])?;
-        match (object["type"].as_str(), object["is_deleted"] == true) {
-            (Some("ITEM"), false) => {
-                // 飛ばすと、レジに在る商品に気づかず、もう 1 つ作る
+        match (object["type"].as_str()?, object["is_deleted"] == true) {
+            ("ITEM", false) => {
                 let colors = translate::colors(object);
                 if colors.is_empty() {
                     return None;
@@ -110,9 +107,16 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
                 }
             }
             // 37 が持つのは色の番号なので、消えた商品でなく、消えた色を見る
-            (Some("ITEM_VARIATION"), true) => items.push(translate::gone(external_id)),
-            _ => {}
+            ("ITEM", true) => {}
+            ("ITEM_VARIATION", true) => items.push(translate::gone(external_id)),
+            // 値は、親の商品から読む。親は、後のページに来ることもある
+            ("ITEM_VARIATION", false) => loose.push(external_id),
+            _ => return None,
         }
+    }
+    let known: HashSet<&String> = items.iter().map(|item| &item.external_id).collect();
+    if !loose.iter().all(|color| known.contains(color)) {
+        return None;
     }
     let mark = json!(Mark {
         at,
@@ -136,11 +140,11 @@ fn since(mark: &str, kinds: &Kinds) -> Option<String> {
 
 fn read_kinds(call: Call) -> Option<Kinds> {
     let (found, _) = search(call, json!({ "object_types": ["TAX", "MEASUREMENT_UNIT"] }))?;
-    Some(Kinds::new(&found))
+    Kinds::new(&found)
 }
 
 /// 続きが無くなるまで読む。返すのは、物の全部と、初めのページの `latest_time`。
-/// どのページにも時刻が、続きのページには一覧も在る。崩れた応答を終わりと読むと、残りの商品に気づかず、もう 1 つ作る
+/// どのページにも時刻が在る。崩れた応答を終わりと読むと、残りの商品に気づかず、もう 1 つ作る
 fn search(call: Call, mut body: Value) -> Option<(Vec<Value>, String)> {
     body["limit"] = json!(1_000);
     let (mut found, mut at) = (Vec::new(), None);
@@ -148,12 +152,12 @@ fn search(call: Call, mut body: Value) -> Option<(Vec<Value>, String)> {
         let reply = call(&post(SEARCH, body.clone()), None).ok()?;
         let time = translate::text(&reply["latest_time"])?;
         let (rows, cursor) = opened(reply)?;
-        // 0 件なら、Square は一覧の欄ごと省く
-        if rows.is_none() && at.is_some() {
+        // 0 件をふつうの終わりと認めるのは、初めのページで、続きも無いときだけ
+        if rows.is_empty() && (at.is_some() || cursor.is_some()) {
             return None;
         }
         at.get_or_insert(time);
-        found.extend(rows.into_iter().flatten());
+        found.extend(rows);
         match cursor {
             Some(cursor) => body["cursor"] = json!(cursor),
             None => return Some((found, at?)),
@@ -265,8 +269,7 @@ fn retrieve(call: Call, id: &str) -> Result<Value, Answer> {
     let body = json!({ "object_ids": [id], "include_deleted_objects": true });
     let reply = call(&post(RETRIEVE, body), None).map_err(|error| failed(&error))?;
     let (found, _) = opened(reply).ok_or(Answer::Unknown)?;
-    let mut found = found.into_iter().flatten();
-    let found = found.find(|object| object["id"] == id);
+    let found = found.into_iter().find(|object| object["id"] == id);
     found.ok_or(Answer::Unknown)
 }
 

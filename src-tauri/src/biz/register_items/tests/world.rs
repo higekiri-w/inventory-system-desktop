@@ -808,11 +808,15 @@ impl World {
                     }),
                     Step::Look { .. } => ASK.map(|field| (field, None)),
                 };
+                let mut judged = Vec::new();
                 for (field, value) in sent {
-                    let Some(value) = value.filter(|value| written && get(&v, field) == *value)
-                    else {
+                    let Some(value) = value.filter(|_| written) else {
                         continue;
                     };
+                    judged.push(field);
+                    if get(&v, field) != value {
+                        continue;
+                    }
                     let key = (i.clone(), field);
                     if get(&self.reg[&i].v, field) == value {
                         self.edits.remove(&key);
@@ -821,7 +825,7 @@ impl World {
                 }
                 // 送っていない値は、店の商品と同じ項目だけが、両方が同じだった証拠になる
                 if let Some(row) = self.find_row(&sending.product_code) {
-                    self.same_now(&i, &row);
+                    self.same_now(&i, &row, &judged);
                 }
             }
         }
@@ -981,11 +985,11 @@ impl World {
         }
     }
 
-    /// アプリに届いた最後の値が店の商品と同じ項目を、両方が同じだった値として覚える
-    fn same_now(&mut self, i: &str, row: &Row) {
+    /// アプリに届いた最後の値が店の商品と同じ項目を、両方が同じだった値として覚える。`judged` は、もう決めた項目
+    fn same_now(&mut self, i: &str, row: &Row, judged: &[&str]) {
         let Some(last) = self.last.get(i) else { return };
         let facts = row.facts();
-        for field in ASK {
+        for field in ASK.into_iter().filter(|field| !judged.contains(field)) {
             let grouped = last.shared && ["name", "tax_rate"].contains(&field);
             let value = get(&facts, field);
             if !grouped && get(last, field) == value {
@@ -997,6 +1001,11 @@ impl World {
         }
     }
 
+    /// 見張りが覚えている、両方が同じだった値
+    pub fn agreed(&self, i: &str, field: &'static str) -> Option<&Value> {
+        self.agreed.get(&(i.to_string(), field))
+    }
+
     /// 届いた最後の値・レジの値・アプリの値が同じなら、もう守る物でない
     fn forgive(&mut self) {
         let rows: HashMap<String, Row> = self.rows().into_iter().collect();
@@ -1004,7 +1013,7 @@ impl World {
             for (i, item) in self.items() {
                 let row = item.product_code.as_ref().and_then(|p| rows.get(p));
                 if let (Some(row), false) = (row, item.gone) {
-                    self.same_now(&i, row);
+                    self.same_now(&i, row, &[]);
                 }
             }
         }
