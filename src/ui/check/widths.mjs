@@ -100,7 +100,7 @@ function ruler(w, list, pane) {
     const s = style(e);
     if (e.matches("main, body, dialog") || s.position === "absolute") return NaN;
     const up = e.parentElement;
-    if (e.matches("td")) {
+    if (e.matches("td, th")) {
       const row = seen(up.cells); // 縦につないだ升は左に在るので、右から数える
       const span = (all) => sum(all.map((c) => c.colSpan));
       const from = -span(row.slice(row.indexOf(e)));
@@ -134,9 +134,13 @@ function look() {
       const side = Math.min(want, Math.floor(win / z) - nav - (nav ? 720 : 640));
       const list = win / z - nav - (one ? 0 : side);
       const pane = one ? list : side;
-      const inPane = pane - 20 - 12 - 1 - BAR; // next.css の .pane の余白と線
-      d.querySelector("style").textContent = solve(css, { win, list, pane: inPane, z });
+      const use = (inPane) =>
+        (d.querySelector("style").textContent = solve(css, { win, list, pane: inPane, z }));
       const { inner, style } = ruler(x.w, list, pane);
+      // 字の大きさは、枠の中身の幅で決まる。余白と線は、同じ CSS から先に読む
+      use(pane);
+      const box = main.querySelector(":scope > .pane");
+      if (box) use(inner(box, pane));
       const see = (name, t, size, room) => {
         if (Number.isNaN(room)) return;
         did.add(name);
@@ -167,7 +171,13 @@ function look() {
         const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
         see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
       }
-      // 月の表の 1 日。6 桁の額は、一覧が 720 より狭いと入らない（となりの額に 7px 掛かる）
+      // 結果の表の名。切れ目の無い 7 桁の品番が 1 行に入るか、折れるか。折れれば行が高くなり、額には掛からない
+      for (const e of main.querySelectorAll(".res tbody th")) {
+        if (!shown(e)) continue;
+        const t = /anywhere|break-word/.test(style(e).overflowWrap) ? "9" : "9999999";
+        see(`${nameOf(e.closest("table"))} の名`, t, style(e).fontSize, inner(e));
+      }
+      // 月の表の 1 日。6 桁の額は、SIZES の大きさのうち、一覧が 720 より狭い所では入らない（となりの額に 7px 掛かる）
       const day = main.querySelector("#cal .grid:not(.yr) button b");
       const most = list < 720 ? "80,480" : "800,480";
       if (day) see("#cal の 1 日", most, style(day).fontSize, inner(day.parentElement));
@@ -244,7 +254,12 @@ assert.deepEqual(
   [],
   "計算していない欄",
 );
-for (const t of ["#wlist の升 5", "#cal の 1 日", "#xdone table.res の升 2"])
+for (const t of [
+  "#wlist の升 5",
+  "#cal の 1 日",
+  "#xdone table.res の升 2",
+  "#xdone table.res の名",
+])
   assert.ok(did.has(t), `計算していない升: ${t}`);
 console.log("OK", did.size);
 process.exit(0);

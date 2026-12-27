@@ -385,8 +385,8 @@
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
-  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しは折る */
-  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(17px, 5.9cqi); }
+  /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しと、切れ目の無い名（品番）は折る */
+  .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(17px, 5.9cqi); } .res tbody th { overflow-wrap: anywhere; }
   /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
   .res.tall thead th { padding-left: 0 !important; text-align: right; } .res.tall tbody th { height: 32px; border-bottom: 0; vertical-align: bottom; } .pane .res.tall tbody:not(:last-child) td { border-bottom: 1px solid var(--edge); }
   /* まとめて登録の結果。表の代わりに出る */
@@ -411,7 +411,7 @@
   col.w1 { width: 98px; } col.w2 { width: 84px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 104px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
   #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
   @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } }
-  @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 6 桁の額が入る。720 より狭いときは、となりの額に 7px 掛かる */
+  @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 5 桁の額が入る。6 桁は約束しない。測った大きさ（check/tour.mjs の SIZES）では、窓 960 だけ、となりの額に 7px 掛かる */
   @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
     .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
     col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
