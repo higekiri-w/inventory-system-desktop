@@ -5,7 +5,7 @@ D-194 の L2。店に届く物: JAN の無い商品を登録したとき、レ�
 ## Workflow State
 
 - Risk: R3
-- Plan Commit: pending
+- Plan Commit: 1382801952b266c9cfd8b215a0d5a2d96087f252
 - Amendments: none
 
 ## Risk
