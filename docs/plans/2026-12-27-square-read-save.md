@@ -63,6 +63,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 |---|---|---|
 | `io/square_sales/mod.rs` | R1・R2。`Shop.start` の注記を 28 の D1 に合わせる | |
 | `io/square_sales/tests.rs`・`fake.rs` | R1 の試験。合成の Square に、よその店舗の行も混ぜて返す切替えと、path と中身で受ける口を足す | |
+| `io/square_sales/translate.rs` | 欄の読み方を 1 つにし、在って `null` の欄を「無い」と読まない（28 の D3）。返品の一覧の `null` を空と読むと、200 円の日計が 500 円になるため | |
+| `io/register_document.rs` | 新旧の比べ方（`Age`）を `biz/register_sales/mod.rs` から移し、保存と、読めない日を消すときの両方で使う（34 の SPEC-REG-D1、28 の D4）。別々に決めると、読めない日が早く消えるか、いつまでも残るため | |
 | `io/mod.rs` | `square_sales` の `expect(dead_code)` を外す | ○ |
 | `io/square_api.rs` | `ALLOWED` に、読む 4 つを足す。`POST /v2/orders/search`・`POST /v2/orders/batch-retrieve`・`GET /v2/payments`・`GET /v2/refunds`。一覧の試験 | ○ |
 | `biz/register_link.rs` | `with_db` を `register_sync.rs` から移し、2 つの時計で使う（45 §45.4）。panic の文は「レジの処理が途中で止まりました」にする。使い始めた物の `expect(dead_code)` を外す | ○ |
@@ -78,7 +80,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | 34 の頭、`docs/FUNCTION_DESIGN.md` の BIZ-05 の行、`docs/db-design/register-tables.md` の頭 | 会計の芯を「まだどこからも呼ばない」とする句を消す。register-tables は「会計の表は L10 まで空のまま」に替える | |
 
 - 使い回す物: 送り直しと失敗の分け方は `Link::call`、対応は `register_items::links`、保存は `receive`、時計の形は自動の控え（`start_auto_backup_timer`）。依存は足さない。
-- 触らない物: 表と `db/`、`Cargo.toml`、`io/square_items/`、`io/square_sales/translate.rs`、`src/` の画面、`biz/system_service.rs`（`register_last_read` は、もう設定の一覧に出ず、設定の更新からも書けない）、`seed_demo.rs`（`--reset` は、もうこの key を消す）。
+- 触らない物: 表と `db/`、`Cargo.toml`、`io/square_items/`、`src/` の画面、`biz/system_service.rs`（`register_last_read` は、もう設定の一覧に出ず、設定の更新からも書けない）、`seed_demo.rs`（`--reset` は、もうこの key を消す）。
 
 ## Acceptance Criteria
 
@@ -91,7 +93,7 @@ Rust の command は `src-tauri/` で流す。0 件でも成功するので、�
 - AC5　L10 の前に動かない。`rg -n 'start_register_sales_timer' src/lib.rs` が 0 件。`rg -n 'readRegisterSales|read_register_sales' ../src --glob '!**/bindings.ts'` が 0 件。
 - AC6　`bindings.ts` の差分が、`read_register_sales` とその型だけ。`npm run typecheck`（repo の根元）が exit 0。
 - AC7　保存の間に DB を持つ時間を、合成の会計と `cargo slot test --release` の build で測り、PR に command と出力を書く（今は未実測）。7 日分の 350 会計を読み直した回と、初めの 3,000 会計の回。7 日分が 0.2 秒を越えたら、L10 の前に直し方を決める。
-- AC8　`cargo slot test`、`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。`git diff --stat origin/main -- src ':!src/lib/bindings.ts' src-tauri/Cargo.toml src-tauri/src/db src-tauri/src/io/square_items src-tauri/src/io/square_sales/translate.rs`（repo の根元）が空。
+- AC8　`cargo slot test`、`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`bash scripts/doc-consistency-check.sh`、`cargo slot run --bin generate_traceability -- --check` が exit 0。`git diff --stat origin/main -- src ':!src/lib/bindings.ts' src-tauri/Cargo.toml src-tauri/src/db src-tauri/src/io/square_items`（repo の根元）が空。
 
 ## Design Readiness
 
@@ -146,8 +148,9 @@ Rust の command は `src-tauri/` で流す。0 件でも成功するので、�
 |---|---|---|---|---|
 | SPEC-SQR-D1（よその店舗・`start`） | 28 | `square_sales/mod.rs`（R1）、`register_sales_sync.rs` の定数 | `test_square_sales_req401_other_shop`・`…fixed_cases` | 画面が無い |
 | 28 の「型と関数」（`Request`） | 28、45 の D5 | R2 | AC2、今ある `square_sales` の試験 | — |
-| SPEC-SQR-D2・D3・D5 | 28 | 変えない | 今ある試験 | 端末の答えは P2・P4 |
-| SPEC-SQR-D4（読めない日） | 28 | 変えない。`DaySpan` に直して渡す | `…fixed_cases` | 見せ方は L7 |
+| SPEC-SQR-D2・D5 | 28 | 変えない | 今ある試験 | 端末の答えは P2・P4 |
+| SPEC-SQR-D3（在って `null` の欄） | 28 | `square_sales/translate.rs` | `test_square_sales_req401_translates_every_field`・`test_register_sales_req401_reading_one_bad_record` | 端末の答えは P2・P4 |
+| SPEC-SQR-D4（読めない日） | 28、34 の SPEC-REG-D1 | `square_sales/mod.rs`・`square_sales/translate.rs`、`register_document.rs` の `Age`。`DaySpan` に直して渡す | `…fixed_cases`、`test_register_sales_req401_reading_same_order_as_saving`・`test_register_sales_req401_reading_stale_content_keeps_days`・`test_register_sales_req401_reading_unreadable_over_midnight` | 見せ方は L7 |
 | SPEC-SQR-D6（1 回分） | 28 | `register_sales_sync.rs` | `…fixed_cases`・`…one_at_a_time`・`…releases_db_while_calling` | — |
 | SPEC-SQR-D7（時計と command） | 28 | `register_sales_cmd.rs`・`lib.rs` | `…timer`・`…over_ipc`、AC5 | 始めるのも呼ぶのも L10 |
 | SPEC-REG-D1・`ReadEnd` | 34、register-tables | `register_sales/mod.rs` | `test_register_sales_req401_read_is_all_or_nothing`（`read_at` を足す）・`…fixed_cases` | — |
