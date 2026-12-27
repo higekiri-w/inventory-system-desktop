@@ -814,10 +814,11 @@ impl World {
                         continue;
                     };
                     judged.push(field);
+                    let key = (i.clone(), field);
                     if get(&v, field) != value {
+                        self.agreed.remove(&key);
                         continue;
                     }
-                    let key = (i.clone(), field);
                     if get(&self.reg[&i].v, field) == value {
                         self.edits.remove(&key);
                     }

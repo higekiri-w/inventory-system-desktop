@@ -93,7 +93,7 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
         body["begin_time"] = json!(from);
     }
     let (found, at) = search(call, body)?;
-    let (mut items, mut loose) = (Vec::new(), Vec::new());
+    let (mut items, mut loose, mut known) = (Vec::new(), Vec::new(), HashSet::new());
     for object in &found {
         let external_id = translate::text(&object["id"])?;
         match (object["type"].as_str()?, object["is_deleted"] == true) {
@@ -105,6 +105,7 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
                 for color in colors {
                     items.push(translate::color_item(location, &kinds, object, color)?);
                 }
+                known.extend(live_colors(object).filter_map(|color| color["id"].as_str()));
             }
             // 37 が持つのは色の番号なので、消えた商品でなく、消えた色を見る
             ("ITEM", true) => {}
@@ -114,8 +115,7 @@ pub(crate) fn read(call: Call, location: &str, mark: Option<&str>) -> Option<Rea
             _ => return None,
         }
     }
-    let known: HashSet<&String> = items.iter().map(|item| &item.external_id).collect();
-    if !loose.iter().all(|color| known.contains(color)) {
+    if !loose.iter().all(|color| known.contains(color.as_str())) {
         return None;
     }
     let mark = json!(Mark {
@@ -316,7 +316,10 @@ fn make_missing_kinds(
         });
         let reply = call(&post(WRITE, body), None).map_err(|error| failed(&error))?;
         let made = written(&reply).ok_or(Answer::Unknown)?;
-        if !made["version"].is_i64() || kinds.add(made) != Some(want) {
+        if made["version"].is_i64() {
+            kinds.add(made);
+        }
+        if kinds.find(want).is_none() {
             return Err(Answer::Unknown);
         }
     }

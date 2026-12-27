@@ -534,7 +534,9 @@ fn test_square_items_req402_updates_only_chosen_fields() {
 fn test_square_items_req402_requests() {
     // REQ-402 / SPEC-RSYNC-D2: 税と単位、続けて商品を、終わりまで読む。全部か、前の印の 60 秒前から
     let mark = |kinds: Value| json!({"at": "2026-12-26T03:00:00.5Z", "kinds": kinds}).to_string();
-    let taxes = || Ok(page(vec![tax("T10", "10.0"), tax("T8", "8.0")]));
+    // 消えた税は、中身が無くても、種類と番号が在れば飛ばす
+    let gone_tax = || json!({"type": "TAX", "id": "T7", "is_deleted": true});
+    let taxes = || Ok(page(vec![tax("T10", "10.0"), gone_tax(), tax("T8", "8.0")]));
     let nothing = || Ok(json!({"latest_time": "2026-12-26T04:00:00Z"}));
     let kinds_body = json!({"object_types": ["TAX", "MEASUREMENT_UNIT"], "limit": 1000});
     let items_body = json!({"object_types": ["ITEM", "ITEM_VARIATION"],
@@ -653,6 +655,29 @@ fn test_square_items_req402_requests() {
                 "中身の無い物",
                 with("objects", json!([{"id": "X", "type": kind}])),
             ),
+            (
+                "中身の無い単位",
+                with("objects", json!([{"id": "X", "type": "MEASUREMENT_UNIT"}])),
+            ),
+            (
+                "番号も種類も無い、消えた物",
+                with("objects", json!([{"is_deleted": true}])),
+            ),
+            (
+                "番号の無い、消えた物",
+                with("objects", json!([{"type": kind, "is_deleted": true}])),
+            ),
+            (
+                "知らない種類の、消えた物",
+                with(
+                    "objects",
+                    json!([{"id": "X", "type": "IMAGE", "is_deleted": true}]),
+                ),
+            ),
+            (
+                "親と一緒に来た、種類の無い色",
+                with("objects", json!([item(), {"id": "V1"}])),
+            ),
             ("続きの印が数字", with("cursor", json!(7))),
             ("errors が在る", with("errors", json!([{"code": "合成"}]))),
         ] {
@@ -680,7 +705,7 @@ fn test_square_items_req402_requests() {
     for reading in arrive(|_| {}) {
         assert_eq!(reading.unwrap().items, [row(values())]);
     }
-    let changes: [(&str, Change); 8] = [
+    let changes: [(&str, Change); 11] = [
         ("商品の種類が無い", |item| {
             item.as_object_mut().unwrap().remove("type");
         }),
@@ -689,6 +714,16 @@ fn test_square_items_req402_requests() {
         }),
         ("色が、どの商品の中にも無い", |item| {
             item["item_data"]["variations"][0]["id"] = json!("V2")
+        }),
+        (
+            "商品が無く、同じ番号の消えた色が在る",
+            |item| *item = json!({"type": "ITEM_VARIATION", "id": "V1", "is_deleted": true}),
+        ),
+        ("商品が消えている", |item| {
+            item["is_deleted"] = json!(true)
+        }),
+        ("商品の中では、色が消えている", |item| {
+            item["item_data"]["variations"][0]["is_deleted"] = json!(true)
         }),
         ("色の番号が無い", |item| {
             item["item_data"]["variations"][0]["id"] = json!(null)
@@ -803,6 +838,25 @@ fn test_square_items_req402_answers_table() {
             "使わない税になった",
             vec![Ok(page(vec![other]))],
             Answer::Refused,
+        ),
+        (
+            "税が、消えた物として返る",
+            vec![Ok(page(vec![
+                json!({"type": "TAX", "id": "T10", "is_deleted": true}),
+            ]))],
+            Answer::NotSent,
+        ),
+        (
+            "番号も種類も無い、消えた物が返る",
+            vec![Ok(page(vec![json!({"is_deleted": true})]))],
+            Answer::Unknown,
+        ),
+        (
+            "知らない種類の、消えた物が返る",
+            vec![Ok(page(vec![
+                json!({"type": "IMAGE", "id": "T10", "is_deleted": true}),
+            ]))],
+            Answer::Unknown,
         ),
         (
             "読み直せない",
@@ -1160,12 +1214,15 @@ fn test_square_items_req402_makes_missing_tax() {
     // 同じ意味の物が 2 つ在れば、番号の小さいほう
     let two = Kinds::new(&[tax("T2", "10.0"), tax("T1", "10"), tax("T0", "8.0")]).unwrap();
     assert_eq!(two.find(Meaning::Tax10), Some("T1"));
-    // 頼んだ意味でないか、版が無いか、`errors` の在る税が返れば、商品を書かない
+    // 頼んだ意味でないか、版が無いか、消えたか、`errors` の在る税が返れば、商品を書かない
     let mut no_version = tax("T3", "10.0");
     no_version["version"] = json!(null);
+    let mut gone = tax("T3", "10.0");
+    gone["is_deleted"] = json!(true);
     for wrong in [
         json!({"catalog_object": tax("T3", "5.0")}),
         json!({"catalog_object": no_version}),
+        json!({"catalog_object": gone}),
         json!({"catalog_object": tax("T3", "10.0"), "errors": [{"code": "合成"}]}),
     ] {
         let mut script = Script::new(vec![Ok(wrong.clone()), Ok(json!({}))]);

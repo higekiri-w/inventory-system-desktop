@@ -60,25 +60,28 @@ impl Meaning {
 pub(crate) struct Kinds(BTreeMap<String, Meaning>);
 
 impl Kinds {
-    /// 消えた物は入れない。読めない物が 1 つでも在れば None。飛ばすと、店に在る税をもう 1 つ作る
+    /// 読めない物が 1 つでも在れば None。飛ばすと、店に在る税をもう 1 つ作る
     pub(super) fn new(objects: &[Value]) -> Option<Self> {
         let mut kinds = Self::default();
-        for object in objects.iter().filter(|object| object["is_deleted"] != true) {
+        for object in objects {
             kinds.add(object)?;
         }
         Some(kinds)
     }
 
-    /// 足した物の意味。番号か、種類に合う中身が無ければ足さない
-    pub(super) fn add(&mut self, object: &Value) -> Option<Meaning> {
+    /// 消えた物は足さない。番号か種類が無いか、消えていないのに中身が無ければ、読めないので None
+    pub(super) fn add(&mut self, object: &Value) -> Option<()> {
         let data = match object["type"].as_str()? {
             "TAX" => &object["tax_data"],
             "MEASUREMENT_UNIT" => &object["measurement_unit_data"],
             _ => return None,
         };
-        let meaning = data.is_object().then(|| Meaning::of(object))?;
-        self.0.insert(text(&object["id"])?, meaning);
-        Some(meaning)
+        let id = text(&object["id"])?;
+        if object["is_deleted"] != true {
+            let meaning = data.is_object().then(|| Meaning::of(object))?;
+            self.0.insert(id, meaning);
+        }
+        Some(())
     }
 
     /// その意味の物の番号。2 つ在れば小さいほう

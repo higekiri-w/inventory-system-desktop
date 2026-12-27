@@ -518,6 +518,23 @@ fn test_register_items_req402_judges_each_field() {
     let base: Value = serde_json::from_str(&w.items()["v001"].base).unwrap();
     assert_eq!((&base["name"], base.get("price_yen")), (&json!("赤"), None));
     assert_eq!(w.agreed("v001", "price_yen"), None, "見張りも覚えない");
+
+    // 値を直した商品でも同じ。前の一致も残さない
+    let mut w = World::sent();
+    assert_eq!(w.agreed("v001", "price_yen"), Some(&json!(100)));
+    w.reprice("p", 120);
+    w.replace("p");
+    let sending = w.take().unwrap();
+    w.shop_edit("v001", "price_yen", json!(110));
+    let item = RegisterItem {
+        external_id: "v001".to_string(),
+        mark: Some("p".to_string()),
+        values: Some(w.reg["v001"].v.clone()),
+    };
+    w.answered(&sending, Answer::Accepted(item));
+    let base: Value = serde_json::from_str(&w.items()["v001"].base).unwrap();
+    assert_eq!((&base["name"], base.get("price_yen")), (&json!("赤"), None));
+    assert_eq!(w.agreed("v001", "price_yen"), None, "見張りも忘れる");
 }
 
 #[test]
