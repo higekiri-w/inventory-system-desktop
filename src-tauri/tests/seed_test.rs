@@ -348,3 +348,41 @@ fn seed_reset_req401_clears_register_sales() {
     }
     assert_eq!(count(&conn, "app_settings"), settings - 1);
 }
+
+#[test]
+fn seed_reset_req402_clears_register_items() {
+    // REQ-402 / 37: レジの商品のある DB でも --reset が通り、2 つの表と読み終えた印が消える。
+    // どちらの表も商品を指す。印だけが残ると、レジに在る商品をもう 1 つ作る。ほかの設定は残る
+    let (_dir, mut conn) = setup_temp_db();
+    run_seed(&mut conn, false).expect("run_seed 失敗");
+    conn.execute_batch(
+        "INSERT INTO register_items (external_id, product_code, seen)
+             SELECT 'v1', product_code, '{}' FROM products LIMIT 1;
+         INSERT INTO register_sends (product_code, send_key, body, sent_at, tries, tried_order)
+             SELECT product_code, 'k1', '{}', '2026-12-22T03:00:00Z', 1, 1 FROM products LIMIT 1;
+         INSERT INTO app_settings (key, value, updated_at)
+             VALUES ('register_items_read', '印', '2026-12-22T12:00:00');",
+    )
+    .unwrap();
+    let count = |conn: &rusqlite::Connection, from: &str| -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {from}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let rows = [
+        "register_items",
+        "register_sends",
+        "app_settings WHERE key = 'register_items_read'",
+    ];
+    for from in rows {
+        assert_eq!(count(&conn, from), 1, "{from}");
+    }
+    let settings = count(&conn, "app_settings");
+
+    run_seed(&mut conn, true).expect("--reset の run_seed 失敗");
+    for from in rows {
+        assert_eq!(count(&conn, from), 0, "{from}");
+    }
+    assert_eq!(count(&conn, "app_settings"), settings - 1);
+}

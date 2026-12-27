@@ -113,7 +113,7 @@ pub(crate) struct LinkView {
     pub problem: Option<LinkProblem>,
 }
 
-fn lock(db: &Mutex<DbConnection>) -> Result<MutexGuard<'_, DbConnection>, DbError> {
+pub(super) fn lock(db: &Mutex<DbConnection>) -> Result<MutexGuard<'_, DbConnection>, DbError> {
     db.lock()
         .map_err(|error| DbError::ConnectionFailed(error.to_string()))
 }
@@ -267,13 +267,14 @@ impl Link {
         &self.location_id
     }
 
-    /// 2xx の本文を返す。`within` を渡すと、初めの回も送り直しも、その間だけ出す
+    /// 2xx の本文を返す。`within` を渡すと、初めの回も送り直しも、`now` がその間だけ出す
     pub(crate) fn call(
         &self,
         request: &Request,
         within: Option<RangeInclusive<DateTime<Utc>>>,
+        now: &dyn Fn() -> DateTime<Utc>,
     ) -> Result<serde_json::Value, CallError> {
-        self.client.call(request, within)
+        self.client.call(request, within, now)
     }
 
     /// この DB の店舗が、つないだ時と同じか。送る物を選ぶ時と結果を保存する時に、同じ lock の中で見る
@@ -435,10 +436,11 @@ mod tests {
         };
         let past = DateTime::<Utc>::UNIX_EPOCH;
         assert_eq!(
-            link.call(&request, Some(past..=past)),
+            link.call(&request, Some(past..=past), &Utc::now),
             Err(CallError::NotSent)
         );
-        let body = link.call(&request, None).unwrap();
+        // 時刻は、渡した時計で見る
+        let body = link.call(&request, Some(past..=past), &|| past).unwrap();
         assert_eq!(body["locations"][0]["id"], "L1");
         let received = square.received();
         assert_eq!(received.len(), 4);
