@@ -1,6 +1,6 @@
 //! レジの商品との照合の 2 つの表の読み書き（docs/db-design/register-tables.md の 32・33、37）
 //!
-//! 違いの判断をしない。JSON の中身も読まない。transaction は BIZ の `register_items` が持つ。
+//! 違いの判断をしない。JSON の中身を読むのは、番号と会計を探す 2 つだけ。transaction は BIZ が持つ。
 
 use super::{DbConnection, DbError};
 use rusqlite::params;
@@ -58,6 +58,18 @@ pub(crate) fn list_links(conn: &DbConnection) -> Result<HashMap<String, String>,
     )?;
     let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// 前に読んだレジの商品が、この番号を SKU か JAN に持つか（30 §4.3）。結んだ品・レジだけの品・消えた品も見る。
+/// ponytail: 全部の行の JSON を読む（合成の 4,000 行で 1 回 3 ms ほど）。登録が遅いと分かったら番号の列と索引を足す
+pub(crate) fn is_number_seen(conn: &DbConnection, number: &str) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM register_items
+             WHERE ?1 IN (json_extract(seen, '$.sku'), json_extract(seen, '$.jan')))",
+        [number],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn save_item(conn: &DbConnection, row: &ItemRow) -> Result<(), DbError> {

@@ -3,7 +3,7 @@
 //! 形は `24`＋発番時の部門 2 桁＋通し番号 8 桁＋EAN-13 の検査数字。部門の桁は見た目だけで、読み返さない（TD-1163）。
 
 use crate::db::instore_code_repo;
-use crate::db::{product_repo, DbConnection};
+use crate::db::{product_repo, register_items_repo, DbConnection};
 
 use super::{jan_code, BizError};
 
@@ -18,7 +18,7 @@ fn compose(department_id: i64, serial: i64) -> String {
     format!("{body}{check}")
 }
 
-/// 新しい店内コードを 1 つ出す。商品が使っている番号は飛ばす。
+/// 新しい店内コードを 1 つ出す。商品が使っている番号と、前に読んだレジの商品の番号は飛ばす。
 /// 通し番号は戻さないので、使わなくなった番号も別の商品に付かない（TD-108）
 pub(crate) fn issue(conn: &DbConnection, department_id: i64) -> Result<String, BizError> {
     if !(1..=99).contains(&department_id) {
@@ -33,7 +33,9 @@ pub(crate) fn issue(conn: &DbConnection, department_id: i64) -> Result<String, B
             )
         })?;
         let code = compose(department_id, serial);
-        if !product_repo::is_number_used(conn, &code)? {
+        if !product_repo::is_number_used(conn, &code)?
+            && !register_items_repo::is_number_seen(conn, &code)?
+        {
             return Ok(code);
         }
     }

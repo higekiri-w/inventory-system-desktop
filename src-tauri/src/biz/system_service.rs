@@ -13,7 +13,7 @@ use crate::db::{DbConnection, PaginatedResult};
 const INVALID_DATE_MESSAGE: &str = "開始日・終了日はYYYY-MM-DD形式で入力してください";
 const REVERSED_DATE_RANGE_MESSAGE: &str =
     "開始日は終了日と同じ日か、それより前の日付にしてください";
-const INVALID_BACKUP_RETENTION_DAYS_MESSAGE: &str = "保存日数は 1 以上の整数で入れてください";
+const INVALID_BACKUP_TIME_MESSAGE: &str = "時刻は 16:00 の形で入れてください";
 
 /// 全設定を取得する。会計を読み終えた印（読めなかった記録の番号が入る）は返さない（§38.2）。
 pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError> {
@@ -22,7 +22,7 @@ pub fn get_all_settings(conn: &DbConnection) -> Result<Vec<AppSetting>, BizError
     Ok(settings)
 }
 
-/// 設定値を挿入または更新する。`backup_retention_days` だけ値を検査する（§38.3）。
+/// 設定値を挿入または更新する。`backup_time` だけ値を検査する（§38.3）。
 pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(), BizError> {
     // 会計と商品を読み終えた印は、読取りの保存だけが進める。先へ進むと、その間の会計や商品を読まない（34・37）。
     // 復元で消えた商品の一覧は、復元だけが書く。書き換えると、入れ直しに別の商品の番号を渡せる（71 §71.7）。
@@ -41,13 +41,13 @@ pub fn upsert_setting(conn: &DbConnection, key: &str, value: &str) -> Result<(),
             "この設定は、設定の更新からは変えられません".to_string(),
         ));
     }
-    // 掃除（mnt::backup::run_cleanup）は u32 で読み、0 なら今日より前を全部消し、数字でなければ黙って止まる
-    if key == "backup_retention_days"
-        && !(value.bytes().all(|byte| byte.is_ascii_digit())
-            && matches!(value.parse::<i32>(), Ok(days) if days >= 1))
+    // 時計（mnt::backup::auto_backup_time）と同じ読み方。読めない時刻だと、時計がその分を黙ってとらない
+    if key == "backup_time"
+        && !value.is_empty()
+        && chrono::NaiveTime::parse_from_str(value, "%H:%M").is_err()
     {
         return Err(BizError::ValidationFailed(
-            INVALID_BACKUP_RETENTION_DAYS_MESSAGE.to_string(),
+            INVALID_BACKUP_TIME_MESSAGE.to_string(),
         ));
     }
     system_repo::upsert_setting(conn, key, value).map_err(BizError::from)
@@ -115,14 +115,26 @@ mod tests {
 
     #[test]
     fn test_get_all_settings_req905_returns_seeded_settings() {
-        // REQ-905 / BIZ-09: BIZ 経由で初期設定を取得する。
+        // REQ-905 / BIZ-09 / D-221: BIZ 経由で初期設定を取得する。とる時刻は、店がパソコンを切る前
         let (_dir, conn) = db::test_support::setup_test_db();
 
         let settings = get_all_settings(&conn).unwrap();
 
-        assert!(settings
-            .iter()
-            .any(|setting| setting.key == "backup_enabled"));
+        let keys: Vec<_> = settings.iter().map(|one| one.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "backup_enabled",
+                "backup_path",
+                "backup_time",
+                "log_retention_days",
+                "stock_low_threshold",
+                "stock_low_threshold_fabric",
+                "tax_rate_reduced",
+                "tax_rate_standard",
+            ]
+        );
+        assert_eq!(settings[2].value, "16:00");
     }
 
     #[test]
@@ -205,61 +217,39 @@ mod tests {
     }
 
     #[test]
-    fn test_upsert_setting_req901_backup_retention_days_accepts_only_positive_integers() {
-        // REQ-901 / BIZ-09 / MNT-01-D3: 保存日数は 1 以上の整数だけ保存し、それ以外は理由を返して保存しない
+    fn test_upsert_setting_req901_backup_time_is_readable_by_the_timer() {
+        // REQ-901 / 38 §38.3: 毎日とる時刻は、時計が読める時刻か空だけを保存し、ほかは理由を返して前の値を残す
         let (_dir, conn) = db::test_support::setup_test_db();
-        for invalid in [
-            "0",
-            "-1",
-            "",
-            "abc",
-            "1.5",
-            " 3",
-            "3 ",
-            "+3",
-            "1e2",
-            "３",
-            "2147483648",
-        ] {
-            let result = upsert_setting(&conn, "backup_retention_days", invalid);
+        let saved = || system_repo::get_setting(&conn, "backup_time").unwrap();
+        for valid in ["00:00", "23:59", "", "16:00"] {
+            upsert_setting(&conn, "backup_time", valid).unwrap();
+            assert_eq!(saved().as_deref(), Some(valid));
+            let read = crate::mnt::backup::auto_backup_time(&conn).unwrap();
+            assert_eq!(read.is_some(), !valid.is_empty(), "{valid:?}");
+        }
+        for invalid in ["16時", "24:00", "1600", " ", "１６：００"] {
             assert!(
                 matches!(
-                    result,
+                    upsert_setting(&conn, "backup_time", invalid),
                     Err(BizError::ValidationFailed(ref message))
-                        if message == "保存日数は 1 以上の整数で入れてください"
+                        if message == "時刻は 16:00 の形で入れてください"
                 ),
-                "{invalid:?} must be rejected"
+                "{invalid:?} を断らない"
             );
-            assert_eq!(
-                system_repo::get_setting(&conn, "backup_retention_days").unwrap(),
-                Some("3".to_string()),
-                "{invalid:?} must not be saved"
-            );
-        }
-        for valid in ["1", "3", "30", "2147483647"] {
-            upsert_setting(&conn, "backup_retention_days", valid).unwrap();
-            assert_eq!(
-                system_repo::get_setting(&conn, "backup_retention_days").unwrap(),
-                Some(valid.to_string())
-            );
+            assert_eq!(saved().as_deref(), Some("16:00"), "{invalid:?}");
         }
     }
 
     #[test]
     fn test_upsert_setting_req905_other_keys_are_not_validated() {
-        // REQ-905 / BIZ-09: 保存日数の検査はほかの key に掛けない
+        // REQ-905 / BIZ-09: 時刻の検査はほかの key に掛けない
         let (_dir, conn) = db::test_support::setup_test_db();
 
         upsert_setting(&conn, "stock_low_threshold", "0").unwrap();
-        upsert_setting(&conn, "backup_time", "").unwrap();
 
         assert_eq!(
             system_repo::get_setting(&conn, "stock_low_threshold").unwrap(),
             Some("0".to_string())
-        );
-        assert_eq!(
-            system_repo::get_setting(&conn, "backup_time").unwrap(),
-            Some(String::new())
         );
     }
 
