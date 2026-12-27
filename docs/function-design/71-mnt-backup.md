@@ -95,9 +95,9 @@ pub fn pin_to_volume(dir: &Path) -> std::io::Result<PathBuf>
 ```
 
 - `pin_to_volume(dir)` は、実体の path（下の `actual`）を返す。(1) `dir` を正規化する。Windows は `GetFullPathNameW`（絶対化、`.`・`..`・`/` の解決、末尾の空白・ピリオドの扱い。`\\?\` の path は文字の解釈を止めるので、正規化を先にしないと判定した folder と作る folder が別になる。https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file の Win32 File Namespaces）。Windows 以外は絶対化と `.`・`..` の字句の解決（同じ役割）。(2) 正規化した path のうち既に在る最も近い祖先を開き、実体の path を得る。Windows は `CreateFileW`（`FILE_FLAG_BACKUP_SEMANTICS`、`FILE_FLAG_OPEN_REPARSE_POINT` なし）で開いて `GetFinalPathNameByHandleW(…, VOLUME_NAME_GUID)` で `\\?\Volume{GUID}\…` を得て、handle を閉じる（https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew ）。junction・symbolic link・mounted folder は辿った先の実体になる。handle は保たない（junction の target を指すので、保っても drive 文字の移動は防げない）。Windows 以外は `std::fs::canonicalize`（symbolic link を辿る）。(3) まだ無い末尾の component を、正規化した形のまま `Path::join` で付けて `actual` にする。どこかで失敗したら `Err`（固定できない）
-- 作成・公開・掃除は `actual` で行い、返す `BackupResult.file_path`（wire・表示）は `{backup_dir}/{ファイル名}` のまま。drive 文字の割当ては抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume ）ので、判定の後に drive 文字が別の媒体へ移っても `actual` は元の volume しか指さず、元の volume が抜かれていれば書込みは失敗する（`DbError::QueryFailed`）
+- 作成・公開・掃除は `actual` で行い、返す `BackupResult.file_path`（wire・表示）は `{backup_dir}/{ファイル名}` のまま。drive 文字の割当ては抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume ）ので、固定の後に drive 文字が別の媒体へ移っても `actual` は元の volume しか指さず、元の volume が抜かれていれば書込みは失敗する（`DbError::QueryFailed`）
 - 固定できない保存先（Mount Manager を通らない仮想 drive・RAM disk・network。`GetFinalPathNameByHandleW` の Remarks は、Mount Manager に無い volume は `VOLUME_NAME_GUID` で失敗しうるとする）には書かない。ふつうの失敗として返し（43 §43.6・§43.7）、理由は診断ログに書く。network の保存先は旧い形でも `VACUUM INTO` が失敗する既知の問題（`docs/backlog.md` の UNC の保留）で、固定の追加による退行ではない
-- test は Windows 以外の同じ関数を通す（symbolic link を junction の代わりにし、判定の後に link の指す先を替える注入で drive 文字の移動を模す。§71.8 の注入境界と同じ形）。`VACUUM INTO` が実体の path（`\\?\Volume{GUID}\…`）の作業名へ書けて上書きしない公開で正式名へ移せること（P7）、取外し可能な drive と NTFS の folder で `GetFinalPathNameByHandleW(VOLUME_NAME_GUID)` が成功すること（P8）、公開の後の親 directory の sync（P9）、§71.12 の URI の open（P10）は、Windows に同梱の SQLite の probe で 2026-10-23 に FAT32・NTFS、2026-10-31 に exFAT で PASS（PR #190 の Contract Probe）。実の binary での確かめは同じ PR の L3。使う API（`GetFullPathNameW`・`CreateFileW`・`GetFinalPathNameByHandleW`・`MoveFileExW`）は既存の feature `Win32_Storage_FileSystem` にある（`windows-sys 0.61.2` の source、2026-11-01）
+- test は Windows 以外の同じ関数を通す（symbolic link を junction の代わりにし、固定の後に link の指す先を替える注入で drive 文字の移動を模す。§71.8 の注入境界と同じ形）。`VACUUM INTO` が実体の path（`\\?\Volume{GUID}\…`）の作業名へ書けて上書きしない公開で正式名へ移せること（P7）、取外し可能な drive と NTFS の folder で `GetFinalPathNameByHandleW(VOLUME_NAME_GUID)` が成功すること（P8）、公開の後の親 directory の sync（P9）、§71.12 の URI の open（P10）は、Windows に同梱の SQLite の probe で 2026-10-23 に FAT32・NTFS、2026-10-31 に exFAT で PASS（PR #190 の Contract Probe）。実の binary での確かめは同じ PR の L3。使う API（`GetFullPathNameW`・`CreateFileW`・`GetFinalPathNameByHandleW`・`MoveFileExW`）は既存の feature `Win32_Storage_FileSystem` にある（`windows-sys 0.61.2` の source、2026-11-01）
 
 **エラーハンドリング**:
 - ディレクトリ作成失敗 → `DbError::QueryFailed` に変換して返す
@@ -384,8 +384,7 @@ fn check_auto_backup(
    - directory iterator の個別 entry error → 「entryなし」に変換せず
      `DbError::QueryFailed` を返し、backup作成・cleanup判定へ進まない
 4. 今日のバックアップが1件もない場合:
-   - `create_backup(conn, backup_dir)` を実行
-   - `cleanup_old_backups` を実行（30 日。**MNT-01-D3**）
+   - `pin_to_volume`（§71.4）で `backup_dir` を 1 度だけ固定し、その path を `create_backup` と `cleanup_old_backups`（30 日。**MNT-01-D3**）の両方に渡す。間に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する（MNT-01-D10）。固定できなければ、どちらもせずに `DbError::QueryFailed`
    - `Ok(true)` を返す
 5. 今日のバックアップがある場合:
    a. `system_repo::get_setting(conn, "backup_time")` を取得（初めの値は `16:00`。店がパソコンを切る時刻より前にする、[D-221](../decision-log.md)）
@@ -394,7 +393,7 @@ fn check_auto_backup(
    d. 現在時刻 < `backup_time` → `Ok(false)` を返す（まだ時間前）
    e. `backup_time` 以降に作成されたバックアップがあるか確認
       - ファイル名の `HHMMSS` 部分を `backup_time` と比較
-   f. `backup_time` 以降のバックアップなし → `create_backup` + `cleanup_old_backups` を実行 → `Ok(true)`
+   f. `backup_time` 以降のバックアップなし → 手順 4 と同じ
    g. `backup_time` 以降のバックアップあり → `Ok(false)`
 
 **エラーハンドリング**:
@@ -588,7 +587,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | MNT-01-D7 作業名 | `VACUUM INTO` の失敗・検査の失敗を注入し、正式名の file が無く、作業名の file が消え、成功の操作ログが無い。作業名の削除の失敗も注入すると `tracing::warn!` で、次の `create_backup` の手順 3 が消す（中断の残りと同じ）。前回の作業名の掃除は規約に合う名前の `.partial` だけを消し、`notes.db.partial` 等を残す |
 | MNT-01-D7 公開 | 同じ名前の正式名が既にあるとき、既存の file の bytes が前後で同じで、作業名が消え、`DbError::QueryFailed`（§71.4.1）。注入した file 操作の記録で `sync_file` → 上書きしない公開 → `sync_parent` の順。sync・公開・親 directory の sync の各点の失敗で、成功の操作ログが無い |
 | MNT-01-D7 今日の判定 | 作業名 `inventory_backup_{今日}_{HHMMSS}.db.partial` だけ、または規約外の `inventory_backup_{今日}_manual.db` だけがある dir で `check_auto_backup` が backup を作る（今日の backup と数えない） |
-| MNT-01-D10 | 固定の後に `backup_dir` の途中の link の指す先を別の folder へ替える注入で、作成も掃除も、替えた先の一覧と bytes が前後で同じ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先では、何も書かず・消さない。祖先か媒体の root に関係の無い folder が在っても、作成・掃除・写し・一覧は変わらない |
+| MNT-01-D10 | 固定の後に `backup_dir` の途中の link の指す先を別の folder へ替える注入で、作成も掃除も、替えた先の一覧と bytes が前後で同じ。自動の 1 回（§71.8）は、作成の公開の後に替えても同じ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先では、何も書かず・消さない。祖先か媒体の root に関係の無い folder が在っても、作成・掃除・写し・一覧は変わらない |
 | MNT-01-D8 用意 | 取外し可能でない root を拒む。目印が既にある媒体は同じ `medium_id` を使い、写しの file を消さない |
 | MNT-01-D8 写し | 用意していない（`NotPrepared`）・媒体が見えない（`MediumMissing`）ときは何も書かず `last_success` を変えない。写しの成功で正式名の file・`last_success`（hash を含む）が残る。同じ名前・同じ size が既にあれば写さない。写す元が共有の検査に通らない（壊れた・空の・このアプリのものでない正式名）と、媒体に何も書かず `last_failure` が `source_unverified`、`last_success` は前後で同じ |
 | MNT-01-D8 中断 | 公開の前（copy・`sync_all`・公開そのもの）の失敗の注入: 正式名が無い、`last_success` が前後で同じ、`last_failure` が `io` / `storage_full`、次の呼出しで作業名が消えて写り `Copied`。公開の後（親 directory の sync）の失敗の注入: 検査済みの正式名が残り、`last_success` は前後で同じ、`last_failure` が `io`、次の呼出しは `UpToDate`（状態を変えない）、PC の中に新しい backup を置いた後の呼出しで `Copied` と `last_success` の更新 |
@@ -895,7 +894,7 @@ fn list_medium_backups() -> Vec<BackupInfo>
 - 用意した後に状態の file が壊れたら、写さずに知らせる（黙って止まらない）。ホームとバックアップ画面は「記録を読めない」側の文と、直す操作「記録を作り直す」を出す（UI-00-D12、68 §68.11）。作り直しは読めない file を退避して差してある控えを登録し直す（§71.11.5a）。`format` が 1 でない数の記録（新しい版のアプリの記録）は作り直さず、新しい版のアプリを入れる文を出す。用意の前（状態の file が無い）は何もせず、ホームも知らせない
 - 作り直しは用意済みの媒体が 1 本も見えないと止まる（`NoMediumAttached`。知らせが消える側でなく、残る側に倒した）。媒体を全部失ったとき・USB の控えを使わないときは、画面の「PC の外の控えをやめる」（§71.11.5b）で知らせを止める
 - 作り直しのときに差していない媒体は登録されないまま残り、入れ替えの後はその媒体が「用意済み」にならず USB の確認の文が出る（差してあるのに未登録の目印の媒体を名指す文は範囲の外。出所: Final Review の closure〈AI の review〉が出した改善の候補で、owner の確認の前の要件にしない）
-- 原因が PC の中の backup の古さ（自動 backup の無効・保存先への書込みの失敗の継続）のときは、USB を差し直しても直らないので、画面とホームは USB の文でなく PC の中の backup の直し方を出す（§71.11.5 の `local_backup_old`）。
+- 原因が PC の中の backup の古さ（自動 backup の無効・保存先への書込みの失敗の継続）のときは、USB を差し直しても直らない。`local_backup_old`（§71.11.5）で見分ける
 - 媒体の `InventoryBackup\` はアプリが持つ。中の §71.3 の規約の名前の file は、手で置いた物も写しとして数え（同じ名前・同じ size なら写さない、§71.11.4 手順 4a）、名前の日付が今日以前のものの新しい 30 本と、一覧に出した控え・選んだ控え（MNT-01-D16）を残して、古いものを消す（同 手順 4g。今日より後の名前のものは下の MNT-01-D12 の項）。手で保つ控え（更新の前の backup 等）は `InventoryBackup\` の外に置く
 - PC の中の保存先（`backup_path`）を媒体の `InventoryBackup` と同じ folder にしない（MNT-01-D11）: 用意するとき（§71.11.2 手順 3c）と確認のたび（§71.11.4 手順 3）に、固定した path で比べて止める（文は 43 §43.8.2〜§43.8.7 の表）。確認が止めている間も PC の中の保持日数の掃除（§71.5。本決定は変えない）はその folder の古い写しを日付で消すので、同じ folder の間、その媒体の写しは保持日数の分に減る（data は PC の中の backup と同じ file で、失うのは媒体の上の古い世代）
 - 「PC の外の控えをやめる」（§71.11.5b）は全部の媒体の登録をまとめて外す。1 本だけを外す操作は持たない（1 本だけ外したいときは、やめてから残す媒体を用意し直す。見直し契機に置く）

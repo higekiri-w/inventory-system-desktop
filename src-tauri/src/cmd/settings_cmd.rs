@@ -930,11 +930,17 @@ mod tests {
             );
             assert_eq!(names(&backup_dir), before, "書かない・消さない");
 
-            let error = create_backup_at(&conn, &backup_dir).unwrap_err();
+            let (result, logs) =
+                crate::test_tracing::capture(|| create_backup_at(&conn, &backup_dir));
+            let error = result.unwrap_err();
             assert_eq!(error.kind, CmdErrorKind::Internal);
             assert_eq!(
                 error.message,
                 "バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。"
+            );
+            assert!(
+                logs.contains("injected unpinnable"),
+                "診断ログに理由が無い: {logs}"
             );
             assert_eq!(names(&backup_dir), before);
         }
@@ -1973,13 +1979,17 @@ mod tests {
         let (_db, conn) = setup_test_db();
         let (_data, app, _app_data, _backup_dir) = timer_app(conn);
         let _hook = mnt_backup::set_step_hook(|step, _| match step {
-            "pin_to_volume" => Err("probe".to_string()),
+            "pin_to_volume" => Err("injected unpinnable".to_string()),
             _ => Ok(()),
         });
-        auto_backup_tick(app.handle());
+        let ((), logs) = crate::test_tracing::capture(|| auto_backup_tick(app.handle()));
         assert_eq!(
             failure(&app).unwrap().message,
             "自動のバックアップをとれませんでした"
+        );
+        assert!(
+            logs.contains("injected unpinnable"),
+            "診断ログに理由が無い: {logs}"
         );
     }
 

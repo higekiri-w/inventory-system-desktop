@@ -435,7 +435,7 @@ fn sqlite_uri_path(path: &str) -> String {
 // 公開関数
 // ---------------------------------------------------------------------------
 
-/// 書く先を正規化し、判定した volume に固定する（71 §71.4 の「書く先の固定」）
+/// 書く先を正規化し、確かめた volume に固定する（71 §71.4 の「書く先の固定」）
 ///
 /// 既に在る最も近い祖先の実体の path に、まだ無い末尾の component を付けて返す。
 pub fn pin_to_volume(dir: &Path) -> std::io::Result<PathBuf> {
@@ -584,7 +584,7 @@ pub(crate) fn default_backup_dir(app_data: &Path) -> PathBuf {
 /// 71-mnt-backup.md §71.4
 ///
 /// 作業名へ `VACUUM INTO` し、共有の検査に通してから上書きしない公開で正式名にする（MNT-01-D7）。
-/// 書く先は判定した volume に固定する（MNT-01-D10）。
+/// 書く先は確かめた volume に固定する（MNT-01-D10）。
 pub fn create_backup(conn: &DbConnection, backup_dir: &Path) -> Result<BackupResult, DbError> {
     create_backup_with(
         conn,
@@ -876,8 +876,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
 
     // 4. 今日のバックアップが無い → 即実行
     if today_files.is_empty() {
-        create_backup(conn, backup_dir)?;
-        run_cleanup(backup_dir);
+        create_and_clean_up(conn, backup_dir)?;
         return Ok(true);
     }
 
@@ -906,8 +905,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
     }
 
     // 9. backup_time以降のバックアップなし → 実行
-    create_backup(conn, backup_dir)?;
-    run_cleanup(backup_dir);
+    create_and_clean_up(conn, backup_dir)?;
     Ok(true)
 }
 
@@ -940,11 +938,16 @@ where
     Ok(names)
 }
 
-/// 残す日数を過ぎた物を消す。1 本とれた後にだけ呼ぶ（エラーは warn のみ）
-fn run_cleanup(backup_dir: &Path) {
-    if let Err(e) = cleanup_old_backups(backup_dir, RETENTION_DAYS) {
+/// 1 本とり、とれた後にだけ、残す日数を過ぎた物を消す（掃除のエラーは warn のみ）。
+/// 間に保存先の先が替わっても書いた側だけを掃除するよう、1 度だけ固定した path を両方に渡す（MNT-01-D10）
+fn create_and_clean_up(conn: &DbConnection, backup_dir: &Path) -> Result<(), DbError> {
+    let pinned = pin_to_volume(backup_dir)
+        .map_err(|e| DbError::QueryFailed(format!("バックアップの保存先を固定できません: {e}")))?;
+    create_backup(conn, &pinned)?;
+    if let Err(e) = cleanup_old_backups(&pinned, RETENTION_DAYS) {
         tracing::warn!(error = %e, "古いバックアップの削除に失敗");
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1628,6 +1631,16 @@ mod tests {
         assert!(old.exists(), "戻した後の 1 本をとる回は、掃除をしない");
     }
 
+    /// 0 時の前後の 3 分は待つ。今日の 000000 の物より後で、もう過ぎた時刻と、まだ来ない時刻の両方が要る
+    fn wait_out_midnight() {
+        while matches!(
+            chrono::Local::now().format("%H%M").to_string().as_str(),
+            "2358" | "2359" | "0000"
+        ) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
     #[test]
     fn test_check_auto_backup_req901_scheduled_time() {
         // REQ-901 / MNT-01-D3 / §71.8: 今日の 1 本が在れば、とる時刻の前は、とらず消さない。
@@ -1636,13 +1649,7 @@ mod tests {
         let backup_dir = dir.path().join("backups");
         let set_time = |time| db::system_repo::upsert_setting(&conn, "backup_time", time).unwrap();
 
-        // 0 時の前後の 3 分は待つ。今日の 000000 の物より後で、もう過ぎた時刻と、まだ来ない時刻の両方が要る
-        while matches!(
-            chrono::Local::now().format("%H%M").to_string().as_str(),
-            "2358" | "2359" | "0000"
-        ) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
+        wait_out_midnight();
         let kept = write_backup_days_old(&backup_dir, 30);
         let expired = write_backup_days_old(&backup_dir, 31);
         let today = chrono::Local::now().format("%Y%m%d");
@@ -2127,9 +2134,9 @@ mod tests {
         assert_eq!(snapshot(&old_register), before, "写しに触れない");
     }
 
-    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、固定の直後に `{tmp}/other` への link へ替える
+    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、手順 `at` の直後に `{tmp}/other` への link へ替える
     #[cfg(unix)]
-    fn swap_drive_after_pin(root: &Path) -> (PathBuf, StepHookGuard) {
+    fn swap_drive_at(at: &'static str, root: &Path) -> (PathBuf, StepHookGuard) {
         let vol_a = root.join("vol-a");
         let other = root.join("other");
         std::fs::create_dir_all(&vol_a).unwrap();
@@ -2138,7 +2145,7 @@ mod tests {
         std::os::unix::fs::symlink(&vol_a, &drive).unwrap();
         let swapped = drive.clone();
         let guard = set_step_hook(move |step, _| {
-            if step == "pinned" {
+            if step == at {
                 std::fs::remove_file(&swapped).unwrap();
                 std::os::unix::fs::symlink(&other, &swapped).unwrap();
             }
@@ -2153,7 +2160,7 @@ mod tests {
         // REQ-901 / MNT-01-D10 / 71 §71.4 手順 0: 固定の後に drive 文字が別の媒体へ移っても、固定した volume に書く
         let dir = tempfile::tempdir().unwrap();
         let (_db_dir, conn) = setup_test_db();
-        let (backup_dir, _hook) = swap_drive_after_pin(dir.path());
+        let (backup_dir, _hook) = swap_drive_at("pinned", dir.path());
 
         let result = create_backup(&conn, &backup_dir).unwrap();
 
@@ -2177,14 +2184,54 @@ mod tests {
         // REQ-901 / MNT-01-D10 / 71 §71.5 手順 0: 掃除も固定した volume でだけ消す
         let dir = tempfile::tempdir().unwrap();
         let pinned_old = write_backup_days_old(&dir.path().join("vol-a/backups"), 10);
-        let other_old = write_backup_days_old(&dir.path().join("other/backups"), 10);
-        let (backup_dir, _hook) = swap_drive_after_pin(dir.path());
+        write_backup_days_old(&dir.path().join("other/backups"), 10);
+        let other = dir.path().join("other");
+        let before = snapshot(&other);
+        let (backup_dir, _hook) = swap_drive_at("pinned", dir.path());
 
         let deleted = cleanup_old_backups(&backup_dir, 3).unwrap();
 
         assert_eq!(deleted, 1);
         assert!(!pinned_old.exists());
-        assert!(other_old.exists(), "入れ替わった先の物を消した");
+        assert_eq!(snapshot(&other), before, "入れ替わった先に触れた");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_check_auto_backup_req901_d10_cleans_only_where_it_wrote() {
+        // REQ-901 / MNT-01-D3・D10 / 71 §71.8 手順 4・5f: 1 本とれた後に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する
+        wait_out_midnight();
+        for time_passed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (_db_dir, conn) = setup_test_db();
+            let written = dir.path().join("vol-a/backups");
+            let other = dir.path().join("other");
+            let expired = write_backup_days_old(&written, 31);
+            write_backup_days_old(&other.join("backups"), 31);
+            let mut left = 1;
+            if time_passed {
+                db::system_repo::upsert_setting(&conn, "backup_time", "00:01").unwrap();
+                std::fs::write(written.join(name_at(fixed_now("000000"))), "synthetic").unwrap();
+                left = 2;
+            }
+            let before = snapshot(&other);
+            let (backup_dir, _hook) = swap_drive_at("sync_parent", dir.path());
+
+            assert!(check_auto_backup(&conn, &backup_dir).unwrap());
+
+            assert_eq!(
+                std::fs::read_link(dir.path().join("E")).unwrap(),
+                other,
+                "fixture の前提"
+            );
+            assert_eq!(
+                snapshot(&other),
+                before,
+                "替わった先に触れた（時刻を過ぎた道: {time_passed}）"
+            );
+            assert!(!expired.exists(), "書いた側を掃除していない");
+            assert_eq!(names_in(&written).len(), left);
+        }
     }
 
     #[cfg(unix)]
@@ -2231,8 +2278,11 @@ mod tests {
         } else {
             assert_eq!(pinned, expected);
         }
+        // 71 §71.8: 自動の 1 回は、固定ずみの path をもう一度固定する。folder を作る前も後も同じ path
+        assert_eq!(pin_to_volume(&pinned).unwrap(), pinned);
 
         let result = create_backup(&conn, &configured).unwrap();
+        assert_eq!(pin_to_volume(&pinned).unwrap(), pinned);
         assert_eq!(names_in(&root.join("a/c/d")), vec![result.file_name]);
         assert!(!root.join("a/b").exists(), "正規化の前の folder を作らない");
     }
