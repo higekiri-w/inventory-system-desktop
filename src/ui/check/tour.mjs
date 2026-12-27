@@ -295,8 +295,13 @@ async function addGoods(w, n, visit) {
 }
 
 /** open(場面) で開き、押していない物が無くなるまで押し、押す・打つたびに visit(窓, 場所) を呼ぶ。
- *  valueOf(欄) は打つ値で、undefined なら打たない */
-export async function tour(open, valueOf, visit, { goods = 40, limit = 320, paths = true } = {}) {
+ *  valueOf(欄) は打つ値で、undefined なら打たない。keep は、1 つの道を歩く関数を受けて呼ぶ */
+export async function tour(
+  open,
+  valueOf,
+  visit,
+  { goods = 40, limit = 320, paths = true, keep = (walk) => walk() } = {},
+) {
   const menu = [...(await open("")).document.querySelectorAll("nav button")].map(
     (b) => b.dataset.go,
   );
@@ -313,7 +318,7 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     ["restored", -1, ["[data-act=uclose]", "[data-act=ufail]", ...restore, "[data-act=ugone]"]],
     ["broken", -1, ["[data-act=bootpick]", "[data-act=bootstop]"]],
   );
-  for (const [scene, start, late] of starts) {
+  const walk = async (scene, start, late) => {
     const w = await open(scene);
     const d = w.document;
     const home = () => d.querySelectorAll("nav button")[start]?.click();
@@ -336,7 +341,7 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
         } while (step.endsWith(" *") && get());
         await visit(w, screenOf(d).id);
       }
-      continue;
+      return;
     }
     home();
     const did = new Map(); // 部品の名 → 押したときの字
@@ -394,5 +399,6 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
       if (start < 0 || homes++ > 25) break;
       home();
     }
-  }
+  };
+  for (const at of starts) await keep(() => walk(...at));
 }

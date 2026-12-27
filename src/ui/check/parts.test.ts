@@ -11,6 +11,7 @@ import { Btn, Field, Stepper } from "../parts";
 import { read } from "./code";
 import { build } from "./compare";
 
+type Keep = (walk: () => Promise<void>) => Promise<void>;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parts-"));
 
 // UI-01b・UI-10・UI-14 ほか、全部の画面を見本のデータで開く（D-200）。REQ を満たした印ではない
@@ -184,14 +185,17 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   const swap =
     "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
   const page = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
-  const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
   const result = async (
     scene: string,
     {
       at = "",
+      mid = "", // この画面を測っている途中で外れる
       focus = true,
       ids = "abc",
       stop = false,
+      times = 1, // 焦点が外れる回数
+      flash = false, // 「在庫より多い」が、page が手を離すとすぐ変わる
+      hash = "",
       check = "自己検査 合格: 見本",
       edit = undefined as ((d: Document) => void) | undefined,
     } = {},
@@ -200,47 +204,89 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       enableJavaScriptEvaluation: true,
       suppressInsecureJavaScriptEnvironmentWarning: true,
     };
-    const top = new Window({ settings });
+    const top = new Window({ settings, url: `http://localhost/${hash}` });
     type Visit = (w: Window, id: string) => Promise<void>;
-    const walk = async (open: (scene: string) => Promise<Window>, _: unknown, visit: Visit) => {
+    type Open = (scene: string) => Promise<Window>;
+    let flashed = 0; // 「在庫より多い」の間に測った字
+    let late = 0; // 焦点が外れたまま測り終えた面
+    let turns = 0; // 2 周を通した、歩いた回数
+    const walk = (open: Open, _: unknown, visit: Visit, { keep }: { keep: Keep }) =>
+      keep(() => once(open, visit, turns++ < times));
+    const once = async (open: Open, visit: Visit, first: boolean) => {
       const frame = await open(scene);
       // 本物の browser では、場面どうしが page の sessionStorage を共用する
       if (top.sessionStorage.length) throw new Error("前の場面の値が残っている");
       top.sessionStorage.setItem("restored", "戻した結果");
       const w = at === "page" ? top : frame;
-      top.document.hasFocus = () => focus;
-      if (at) w.dispatchEvent(new w.Event("blur"));
-      top.document.hasFocus = () => true; // 結果が出る前に戻る
-      if (stop) throw new Error("道の途中");
+      const blur = () => {
+        if (!first) return;
+        top.document.hasFocus = () => focus;
+        w.dispatchEvent(new w.Event("blur"));
+      };
+      if (at && !mid) blur();
+      if (stop && (first || focus)) throw new Error("道の途中");
       const d = frame.document;
       const box = { left: 0, top: 0, right: 9, bottom: 9 };
-      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () =>
-        [box] as unknown as DOMRectList;
+      let now = "";
+      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () => {
+        if (mid && now === mid) blur(); // 面を測っている途中
+        if (flash && d.querySelector("p")?.textContent === "在庫より多い") {
+          flashed++;
+          for (const from = Date.now(); Date.now() - from < 45; ); // 手を離すまで待たせる
+        }
+        return [box] as unknown as DOMRectList;
+      };
       edit?.(d as unknown as Document);
       for (const id of ids) {
+        now = id;
         for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
         d.querySelector("dialog")?.toggleAttribute("open", id === "c");
         for (const text of id === "a" ? ["", "在庫より多い", "あと1個", "あと2個"] : [""]) {
-          if (text) d.querySelectorAll("p")[0].textContent = text;
+          const p = d.querySelectorAll("p")[0];
+          if (text) p.textContent = text;
+          if (flash && text === "在庫より多い") setTimeout(() => (p.textContent = "変わった"));
           await visit(frame, id);
+          if (!top.document.hasFocus()) late++;
         }
       }
     };
     Object.assign(top, { walk, check }).document.write(page);
     const text = () => top.document.querySelector("pre")?.textContent ?? "";
-    const said = await vi.waitUntil(() => /^(DONE|ERROR .*)$/m.exec(text())?.[0]);
+    let waits = 0;
+    const said = await vi.waitUntil(
+      () => {
+        if (text().includes("この page を押してください")) {
+          waits++;
+          top.document.hasFocus = () => true;
+        }
+        return /^(DONE|ERROR .*)$/m.exec(text())?.[0];
+      },
+      { timeout: 20000 },
+    );
     const faces = /測った面 (\d+)/.exec(text())?.[1];
+    const redo = /測り直した回数 (\d+)/.exec(text())?.[1];
+    const left = top.document.body.children.length; // 終わったら、結果だけが残る
     await top.happyDOM.close();
-    return said === "DONE" ? `DONE ${faces}` : said;
+    expect(waits > 0).toBe(!!at && !focus);
+    expect(late).toBe(0);
+    if (flash) expect(flashed).toBeGreaterThanOrEqual(2 * 3 * 4); // 2 周、文字 3 段、字 4 つ
+    if (said !== "DONE") return said;
+    expect(left).toBe(1);
+    return `DONE ${faces}${redo === "0" ? "" : `、測り直し ${redo}`}`;
   };
   const done = "DONE 10"; // a の「知らせ無し・多い・あと9個」と、b と c を、2 周
   expect(await result("bad")).toBe("ERROR 画面の中で例外 Error: 開き終わる前");
-  expect(await result("", { at: "page", focus: false })).toBe(lost);
-  expect(await result("", { at: "frame", focus: false })).toBe(lost);
-  // 焦点が外れて道が止まったら、そちらを先に言う
-  const stop = { focus: false, stop: true };
-  expect(await result("", { at: "page", ...stop })).toBe(`${lost}。その後、Error: 道の途中`);
-  expect(await result("", stop)).toBe("ERROR Error: 道の途中");
+  // 焦点が外れたら、戻るのを待って測り直す。測った面は、数え直さない
+  const away = { focus: false };
+  for (const at of ["page", "frame"]) {
+    expect(await result("", { at, ...away })).toBe(`${done}、測り直し 1`);
+    expect(await result("", { at, ...away, mid: "c" })).toBe(`${done}、測り直し 1`);
+    expect(await result("", { at, ...away, times: 3 })).toBe(`${done}、測り直し 3`);
+    expect(await result("", { at, ...away, stop: true })).toBe(`${done}、測り直し 1`); // 外れたせいで止まった道
+  }
+  expect(await result("", { stop: true })).toBe("ERROR Error: 道の途中");
+  // 画面に順番を返すと変わる面も、全部の大きさで測る
+  expect(await result("", { flash: true })).toBe(done);
   expect(await result("", { at: "page" })).toBe(done); // page と中の画面の間の移動
   expect(await result("", { at: "frame" })).toBe(done);
   expect(await result("", { ids: "ac" })).toBe("ERROR 測れなかった画面と窓: b");
@@ -273,6 +319,11 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     `ERROR 測れなかった画面と窓: ${bulk}、${tag}、${reg}、a、b`,
   );
   expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
+  // 大きさを 1 つだけ測る
+  expect(await result("", { hash: "#1024x768-280" })).toBe(done);
+  expect(await result("", { hash: "#1024x768-360" })).toBe(
+    "ERROR 番地の終わりの大きさ「1024x768-360」が無い",
+  );
 });
 
 it("見本の裏側は、戻した返事に、選んだ物の時刻を入れる", async () => {
